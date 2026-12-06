@@ -57,7 +57,7 @@ fn datum(art: Art, text: &str, abrechnungstag: Option<Datum>, stand: &Stand) -> 
         }
         Art::Auftrag | Art::Zustand | Art::Stopp => orderdatum(art, text, abrechnungstag),
         Art::Topf => abrechnungstag,
-        Art::Format | Art::KiGrenzen => None,
+        Art::Format | Art::KiGrenzen | Art::IbkrPilot => None,
     }
 }
 
