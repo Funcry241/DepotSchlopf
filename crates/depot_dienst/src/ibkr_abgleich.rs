@@ -1,11 +1,14 @@
 //! Einrichtung und Zeitplan für den lesenden Abgleich mit dem IBKR-Papierjournal.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use depot_journal::Journal;
-use depot_kern::ibkr_papier::{ABGLEICH_HALT, ABGLEICH_OK};
+use depot_kern::ibkr_papier::{
+    ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND,
+    ABGLEICH_KONTOSTRUKTUR, ABGLEICH_OK, MAX_AUSFUEHRUNGEN, ausfuehrungs_id_gueltig,
+};
 use depot_kern::{Boerse, Datum, Zeitpunkt};
 
 use crate::http::{feld, umleitung};
@@ -15,9 +18,10 @@ use crate::zeitplan::{lies_uhrzeit, uhrzeit_text};
 
 const ZEITPLAN: &str = "abgleich-zeitplan.txt";
 const LETZTER_START: &str = "abgleich-zeitplan-start.txt";
-const VORGABE: (u8, u8) = (9, 0);
+const VORGABE: (u8, u8) = (18, 0);
 const JOURNAL: &str = "journal.txt";
 const PRAXISTAGE: usize = 5;
+const LUECKENDATEN: usize = 5;
 
 fn ordner(d: &Dienst) -> Option<PathBuf> {
     let konto = crate::ibkr_papier::konto(d)?;
@@ -60,8 +64,135 @@ fn zeitplan(ordner: &Path) -> Result<Plan, String> {
 #[derive(Default)]
 struct Nachweis {
     tage: BTreeSet<Datum>,
+    erster_tag: Option<Datum>,
     letzter: Option<(Datum, bool)>,
+    letzter_erfolg: Option<Datum>,
+    letzter_halt: Option<(Datum, Option<String>)>,
+    kontostruktur: Option<(Datum, Option<String>)>,
+    ausfuehrungstage: BTreeMap<Datum, (Zeitpunkt, usize)>,
+    letzter_ausfuehrungsfehler: Option<(Datum, String)>,
     eingerichtet: bool,
+}
+
+fn im_ausfuehrungsfenster(tag: Datum, zeit: Zeitpunkt) -> bool {
+    zeit.frankfurt_tag() == Some(tag)
+        && Boerse::Xetra.handelstag(tag)
+        && Boerse::Xetra
+            .schluss(tag)
+            .is_some_and(|schluss| zeit > schluss)
+}
+
+fn plan_vor_ausfuehrungsfenster(plan: Plan, jetzt: Zeitpunkt) -> bool {
+    plan.aktiv
+        && jetzt.frankfurt_tag().is_some_and(|tag| {
+            Zeitpunkt::frankfurt(tag, plan.uhrzeit.0, plan.uhrzeit.1, 0)
+                .zip(Boerse::Xetra.schluss(tag))
+                .is_some_and(|(zeit, schluss)| zeit <= schluss)
+        })
+}
+
+fn sicherer_grund(code: &str) -> Option<String> {
+    let text = match code {
+        "gateway" => "Gateway-Abruf fehlgeschlagen",
+        "zeitfenster" => "Abrufzeit oder Gateway-Tagesgrenze ungeklärt",
+        "daten" => "Broker-Daten fehlen oder sind ungültig",
+        "zuordnung" => "Kontraktzuordnung fehlt oder ist ungültig",
+        "abgleich" => "Abweichung vom Papierjournal",
+        _ => return None,
+    };
+    Some(text.to_owned())
+}
+
+fn struktur(text: &str) -> Option<String> {
+    matches!(
+        text,
+        "Einzelkonto"
+            | "Gemeinschaftskonto"
+            | "Treuhandkonto"
+            | "Organisationskonto"
+            | "Partnerschaftskonto"
+    )
+    .then(|| text.to_owned())
+}
+
+fn ausfuehrungsnachweis(tag: Datum, text: &str) -> Option<(Zeitpunkt, usize)> {
+    let mut felder = text.split(' ');
+    let zeit = Zeitpunkt::lies(felder.next()?)?;
+    if !im_ausfuehrungsfenster(tag, zeit) {
+        return None;
+    }
+    let anzahl = felder.next()?.parse::<usize>().ok()?;
+    if anzahl > MAX_AUSFUEHRUNGEN {
+        return None;
+    }
+    let mut ids = BTreeSet::new();
+    for id in felder {
+        if ids.len() == anzahl || !ausfuehrungs_id_gueltig(id) || !ids.insert(id) {
+            return None;
+        }
+    }
+    (ids.len() == anzahl).then_some((zeit, anzahl))
+}
+
+impl Nachweis {
+    fn beobachte(&mut self, tag: Datum, text: &str) {
+        let mut teile = text.split(ABGLEICH_FELDTRENNER);
+        let Some(anfang) = teile.next() else {
+            return;
+        };
+        let titel = anfang.split_once(". ").map_or(anfang, |(titel, _)| titel);
+        if !matches!(titel, ABGLEICH_OK | ABGLEICH_HALT) {
+            return;
+        }
+        if Boerse::Xetra.handelstag(tag) {
+            self.erster_tag = Some(self.erster_tag.map_or(tag, |erster| erster.min(tag)));
+            if titel == ABGLEICH_OK {
+                self.tage.insert(tag);
+            }
+        }
+        let ok = titel == ABGLEICH_OK;
+        self.letzter = Some((tag, ok));
+        if ok {
+            self.letzter_erfolg = Some(tag);
+        } else {
+            self.letzter_halt = Some((tag, None));
+        }
+        for teil in teile {
+            if let Some(text) = teil.strip_prefix(ABGLEICH_KONTOSTRUKTUR) {
+                self.kontostruktur = Some((tag, struktur(text)));
+            } else if let Some(text) = teil.strip_prefix(ABGLEICH_AUSFUEHRUNGEN) {
+                if let Some(beleg) = ausfuehrungsnachweis(tag, text) {
+                    self.ausfuehrungstage.insert(tag, beleg);
+                } else if let Some(grund) = text.strip_prefix("fehlt ").and_then(sicherer_grund) {
+                    self.letzter_ausfuehrungsfehler = Some((tag, grund));
+                }
+            } else if !ok && let Some(code) = teil.strip_prefix(ABGLEICH_HALTGRUND) {
+                self.letzter_halt = Some((tag, sicherer_grund(code)));
+            }
+        }
+    }
+
+    fn ausfuehrungsluecken(&self, jetzt: Zeitpunkt) -> (usize, Vec<Datum>) {
+        let mut anzahl: usize = 0;
+        let mut daten = VecDeque::new();
+        let (Some(mut tag), Some(heute)) = (self.erster_tag, jetzt.frankfurt_tag()) else {
+            return (anzahl, Vec::new());
+        };
+        while tag < heute || im_ausfuehrungsfenster(tag, jetzt) {
+            if Boerse::Xetra.handelstag(tag) && !self.ausfuehrungstage.contains_key(&tag) {
+                anzahl = anzahl.saturating_add(1);
+                if daten.len() == LUECKENDATEN {
+                    daten.pop_front();
+                }
+                daten.push_back(tag);
+            }
+            let Some(folgetag) = tag.plus_tage(1) else {
+                break;
+            };
+            tag = folgetag;
+        }
+        (anzahl, daten.into())
+    }
 }
 
 fn nachweis(ordner: &Path) -> Result<Nachweis, depot_journal::JournalFehler> {
@@ -75,15 +206,7 @@ fn nachweis(ordner: &Path) -> Result<Nachweis, depot_journal::JournalFehler> {
             ..Nachweis::default()
         };
         for (tag, text) in stand.beobachtungen() {
-            let titel = text
-                .split_once(". ")
-                .map_or(text.as_str(), |(anfang, _)| anfang);
-            if titel == ABGLEICH_OK && Boerse::Xetra.handelstag(*tag) {
-                n.tage.insert(*tag);
-            }
-            if matches!(titel, ABGLEICH_OK | ABGLEICH_HALT) {
-                n.letzter = Some((*tag, titel == ABGLEICH_OK));
-            }
+            n.beobachte(*tag, text);
         }
         n
     })
@@ -116,7 +239,9 @@ pub(crate) fn zum_zeitplan_faellig(d: &Dienst, jetzt: Zeitpunkt) -> bool {
     let Ok(journal) = nachweis(&ordner) else {
         return false;
     };
-    journal.eingerichtet && schreibe_ganz(&vermerk, &heute).is_ok() && !journal.tage.contains(&tag)
+    let schon_belegt = journal.tage.contains(&tag)
+        && (!im_ausfuehrungsfenster(tag, jetzt) || journal.ausfuehrungstage.contains_key(&tag));
+    journal.eingerichtet && schreibe_ganz(&vermerk, &heute).is_ok() && !schon_belegt
 }
 
 fn zurueck(meldung: &str) -> Vec<u8> {
@@ -163,7 +288,111 @@ pub(crate) fn starten(d: &Dienst, art: Art, jetzt: Zeitpunkt) -> Vec<u8> {
     zurueck("eingereiht")
 }
 
-pub(crate) fn status(d: &Dienst) -> String {
+fn nachweise_anzeigen(s: &mut String, n: &Nachweis, jetzt: Zeitpunkt) {
+    use depot_lage::{datum_text, html::maskiere};
+
+    match n.letzter_erfolg {
+        Some(tag) => {
+            let _ = write!(
+                s,
+                "<p>Letzter erfolgreicher Journalabgleich am {}.</p>",
+                datum_text(tag)
+            );
+        }
+        None => s.push_str("<p>Noch kein erfolgreicher Journalabgleich belegt.</p>"),
+    }
+    if let Some((tag, grund)) = &n.letzter_halt {
+        let grund = grund.as_deref().unwrap_or("Grund nicht protokolliert");
+        let _ = write!(
+            s,
+            "<p class=\"offen\">Letzter Halt am {} · {}.</p>",
+            datum_text(*tag),
+            maskiere(grund)
+        );
+    }
+
+    s.push_str("<h4>IBKR-Ausführungen</h4>");
+    let letzter_abruf = n
+        .ausfuehrungstage
+        .last_key_value()
+        .and_then(|(&tag, &(zeit, anzahl))| {
+            let (_, stunde, minute, sekunde, _) = zeit.in_frankfurt()?;
+            Some((tag, stunde, minute, sekunde, anzahl))
+        });
+    match letzter_abruf {
+        Some((tag, stunde, minute, sekunde, anzahl)) => {
+            let einheit = if anzahl == 1 {
+                "sichtbare Ausführungsmeldung"
+            } else {
+                "sichtbare Ausführungsmeldungen"
+            };
+            let _ = write!(
+                s,
+                "<p>Letzter belegter Ausführungsabruf für diesen API-Client am {} · \
+                 Stand {stunde:02}:{minute:02}:{sekunde:02} Uhr (Frankfurter Zeit) · {anzahl} {einheit}.</p>",
+                datum_text(tag)
+            );
+        }
+        None => {
+            s.push_str("<p class=\"offen\">Ausführungsabruf nach Xetra-Schluss nicht belegt.</p>");
+        }
+    }
+    let (luecken, letzte_luecken) = n.ausfuehrungsluecken(jetzt);
+    if luecken > 0 {
+        let gezeigt = letzte_luecken.len();
+        let tage = letzte_luecken
+            .into_iter()
+            .map(datum_text)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let einheit = if luecken == 1 {
+            "Xetra-Handelstag"
+        } else {
+            "Xetra-Handelstage"
+        };
+        let zusatz = if luecken > gezeigt {
+            format!(" · letzte {gezeigt}")
+        } else {
+            String::new()
+        };
+        let _ = write!(
+            s,
+            "<p class=\"offen\">Fehlender Ausführungsabruf · {luecken} {einheit}{zusatz} ({tage}).</p>"
+        );
+    }
+    if let Some((tag, grund)) = &n.letzter_ausfuehrungsfehler {
+        let _ = write!(
+            s,
+            "<p class=\"offen\">Letzter offener Ausführungsnachweis am {} · {}.</p>",
+            datum_text(*tag),
+            maskiere(grund)
+        );
+    }
+    s.push_str("<p>Abdeckung des gesamten IBKR-Kontos · nicht belegt.</p>");
+
+    s.push_str("<h4>IBKR-Konto und weitere Nachweise</h4>");
+    if let Some((tag, struktur)) = &n.kontostruktur {
+        let struktur = struktur.as_deref().unwrap_or("nicht belegt");
+        let _ = write!(
+            s,
+            "<p>Kontostruktur laut IBKR · {} · Abruf am {}.</p>",
+            maskiere(struktur),
+            datum_text(*tag)
+        );
+    } else {
+        s.push_str("<p>Kontostruktur laut IBKR · nicht belegt.</p>");
+    }
+    s.push_str(
+        "<p>Cash- oder Margin-Konto · nicht belegt.</p>\
+         <details><summary>Weitere offene E2-Nachweise</summary><ul>\
+         <li>Handelsrechte</li><li>Kommissionen und Kostenquote</li><li>Valuta der Buchungen</li>\
+         <li>Teilfüllungen, Korrekturen und Wiederanlauf beim Orderversand</li>\
+         <li>Technische Abnahme</li><li>Drei Monate tatsächlicher IBKR-Papierhandel</li>\
+         </ul></details>",
+    );
+}
+
+pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let mut s = marke(&d.start);
     let Some(ordner) = ordner(d) else {
         s.push_str("<p>Speichere zuerst die Papierkontonummer.</p>");
@@ -190,14 +419,6 @@ pub(crate) fn status(d: &Dienst) -> String {
         s,
         "<p><b>{tage} von {PRAXISTAGE} Handelstagen belegt.</b></p>"
     );
-    if let Some((tag, ok)) = n.letzter {
-        let stand = if ok { "ohne Abweichung" } else { "mit Halt" };
-        let _ = write!(
-            s,
-            "<p>Letzter Journalabgleich am {} · {stand}.</p>",
-            depot_lage::datum_text(tag)
-        );
-    }
     if let Some(a) = z
         .verlauf
         .iter()
@@ -208,8 +429,19 @@ pub(crate) fn status(d: &Dienst) -> String {
     {
         s.push_str("<p class=\"offen\">Der jüngste Abgleich im Dienst war nicht erfolgreich. Details stehen unter <a href=\"/\">Live</a>.</p>");
     }
-    if zeitplan(&ordner).is_ok_and(|t| t.aktiv) && !z.zeitplan.an {
-        s.push_str("<p>Der automatische Abgleich wartet auf den eingeschalteten DepotSchlopf-Zeitplan.</p>");
+    nachweise_anzeigen(&mut s, &n, jetzt);
+    if let Ok(plan) = zeitplan(&ordner)
+        && plan.aktiv
+    {
+        if !z.zeitplan.an {
+            s.push_str("<p>Der automatische Abgleich wartet auf den eingeschalteten DepotSchlopf-Zeitplan.</p>");
+        }
+        if plan_vor_ausfuehrungsfenster(plan, jetzt) {
+            s.push_str(
+                "<p class=\"offen\">Der geplante Abgleich liegt vor oder bei Xetra-Schluss. \
+                 Für den Ausführungsnachweis starte den Abruf nach Xetra-Schluss und vor Mitternacht (Frankfurter Zeit).</p>",
+            );
+        }
     }
     s.push_str(&auftrag_knopf(
         &d.token,
@@ -221,7 +453,7 @@ pub(crate) fn status(d: &Dienst) -> String {
     s
 }
 
-pub(crate) fn einrichtung(d: &Dienst, felder: &[(String, String)]) -> String {
+pub(crate) fn einrichtung(d: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt) -> String {
     let Some(ordner) = ordner(d) else {
         return String::new();
     };
@@ -255,7 +487,176 @@ pub(crate) fn einrichtung(d: &Dienst, felder: &[(String, String)]) -> String {
          <label>Uhrzeit (Frankfurter Zeit) <input type=\"time\" name=\"uhrzeit\" value=\"{uhrzeit}\" required></label>\
          <p class=\"leise\">Für den automatischen Abgleich müssen der DepotSchlopf-Zeitplan eingeschaltet und das Gateway verbunden sein.</p>\
          <button type=\"submit\" data-speichern-hervorheben>Abgleichszeitplan speichern</button></form></div>",
-        status(d),
+        status(d, jetzt),
         depot_lage::html::maskiere(&d.token),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Ort(PathBuf);
+
+    impl Ort {
+        fn neu() -> Result<Self, String> {
+            static NR: AtomicUsize = AtomicUsize::new(0);
+            let nr = NR.fetch_add(1, Ordering::Relaxed);
+            let pfad = std::env::temp_dir()
+                .join(format!("depot-ibkr-abgleich-{}-{nr}", std::process::id()));
+            fs::create_dir(&pfad).map_err(|e| e.to_string())?;
+            Ok(Self(pfad))
+        }
+    }
+
+    impl Drop for Ort {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn zeit(text: &str) -> Result<Zeitpunkt, String> {
+        Zeitpunkt::lies(text).ok_or_else(|| format!("Testzeit unlesbar: {text}"))
+    }
+
+    fn tag(text: &str) -> Result<Datum, String> {
+        Datum::lies(text).ok_or_else(|| format!("Testdatum unlesbar: {text}"))
+    }
+
+    #[test]
+    fn journal_behaelt_halt_und_nullabruf_nach_neuem_lesevorgang() -> Result<(), String> {
+        let ort = Ort::neu()?;
+        let pfad = ort.0.join(JOURNAL);
+        Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        let montag = tag("2026-12-07")?;
+        let dienstag = tag("2026-12-08")?;
+        let mittwoch = tag("2026-12-09")?;
+        let donnerstag = tag("2026-12-10")?;
+        {
+            let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+            for (tag, text) in [
+                (montag, format!("{ABGLEICH_OK}. Alter Saldenbericht")),
+                (
+                    dienstag,
+                    [
+                        ABGLEICH_OK.to_owned(),
+                        format!("{ABGLEICH_KONTOSTRUKTUR}Partnerschaftskonto"),
+                        format!("{ABGLEICH_AUSFUEHRUNGEN}2026-12-08T17:00:00Z 0"),
+                    ]
+                    .join(ABGLEICH_FELDTRENNER),
+                ),
+                (
+                    mittwoch,
+                    format!(
+                        "{ABGLEICH_OK}{ABGLEICH_FELDTRENNER}{ABGLEICH_AUSFUEHRUNGEN}fehlt daten"
+                    ),
+                ),
+                (
+                    donnerstag,
+                    format!("{ABGLEICH_HALT}{ABGLEICH_FELDTRENNER}{ABGLEICH_HALTGRUND}gateway"),
+                ),
+            ] {
+                j.beobachte(tag, &text).map_err(|e| format!("{e:?}"))?;
+            }
+        }
+        let n = nachweis(&ort.0).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(n.tage, BTreeSet::from([montag, dienstag, mittwoch]));
+        assert_eq!(n.letzter_erfolg, Some(mittwoch));
+        assert_eq!(
+            n.letzter_halt,
+            Some((donnerstag, sicherer_grund("gateway")))
+        );
+        assert_eq!(
+            n.ausfuehrungstage,
+            BTreeMap::from([(dienstag, (zeit("2026-12-08T17:00:00Z")?, 0))])
+        );
+        assert_eq!(
+            n.letzter_ausfuehrungsfehler,
+            sicherer_grund("daten").map(|g| (mittwoch, g))
+        );
+        assert_eq!(
+            n.kontostruktur,
+            Some((dienstag, Some("Partnerschaftskonto".to_owned())))
+        );
+        assert_eq!(
+            n.ausfuehrungsluecken(zeit("2026-12-10T16:30:00Z")?),
+            (2, vec![montag, mittwoch])
+        );
+        assert_eq!(
+            n.ausfuehrungsluecken(zeit("2026-12-10T16:36:00Z")?),
+            (3, vec![montag, mittwoch, donnerstag])
+        );
+        assert_eq!(
+            n.ausfuehrungsluecken(zeit("2026-12-13T19:00:00Z")?),
+            (4, vec![montag, mittwoch, donnerstag, tag("2026-12-11")?])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn nur_eindeutige_ids_im_xetra_fenster_belegen_ausfuehrungen() -> Result<(), String> {
+        let normal = tag("2026-12-29")?;
+        let kurz = tag("2026-12-30")?;
+        let feiertag = tag("2026-12-31")?;
+        for (tag, nachweis) in [
+            (normal, "2026-12-29T16:35:00Z 0"),
+            (normal, "2026-12-29T23:00:00Z 0"),
+            (normal, "2026-12-29T17:00:00Z 2 id1 id1"),
+            (normal, "2026-12-29T17:00:00Z 1 -id"),
+            (normal, "2026-12-29T17:00:00Z 2 id1"),
+            (normal, "2026-12-29T17:00:00Z 129"),
+            (kurz, "2026-12-30T13:05:00Z 0"),
+            (feiertag, "2026-12-31T19:00:00Z 0"),
+        ] {
+            assert_eq!(ausfuehrungsnachweis(tag, nachweis), None, "{nachweis}");
+        }
+        assert_eq!(
+            ausfuehrungsnachweis(kurz, "2026-12-30T13:06:00Z 2 123.x-5_6 789.3"),
+            Some((zeit("2026-12-30T13:06:00Z")?, 2))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn speichert_keine_fremden_haltgruende_oder_kontostrukturen_im_nachweis() -> Result<(), String>
+    {
+        let tag = tag("2026-12-07")?;
+        let mut n = Nachweis::default();
+        let text = [
+            ABGLEICH_HALT.to_owned(),
+            format!("{ABGLEICH_HALTGRUND}Broker meldet DU12345"),
+            format!("{ABGLEICH_KONTOSTRUKTUR}<script>"),
+            format!("{ABGLEICH_AUSFUEHRUNGEN}fehlt <script>"),
+        ]
+        .join(ABGLEICH_FELDTRENNER);
+        n.beobachte(tag, &text);
+        assert_eq!(n.letzter_halt, Some((tag, None)));
+        assert_eq!(n.kontostruktur, Some((tag, None)));
+        assert_eq!(n.letzter_ausfuehrungsfehler, None);
+        Ok(())
+    }
+
+    #[test]
+    fn aktive_fruehplaene_warnen_am_tatsaechlichen_xetra_schluss() -> Result<(), String> {
+        let normal = zeit("2026-12-29T17:00:00Z")?;
+        let kurz = zeit("2026-12-30T17:00:00Z")?;
+        let plan = Plan {
+            aktiv: true,
+            uhrzeit: (15, 0),
+        };
+        assert!(plan_vor_ausfuehrungsfenster(plan, normal));
+        assert!(!plan_vor_ausfuehrungsfenster(plan, kurz));
+        assert_eq!(Plan::default().uhrzeit, (18, 0));
+        assert!(!plan_vor_ausfuehrungsfenster(
+            Plan {
+                aktiv: true,
+                ..Plan::default()
+            },
+            normal
+        ));
+        Ok(())
+    }
 }

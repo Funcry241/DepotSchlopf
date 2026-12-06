@@ -1,0 +1,13 @@
+klasse: Funktion
+zweck: Lesende IBKR-Papierabgleiche mit Kontostruktur und sichtbaren Ausführungsmeldungen dauerhaft belegen
+pfade:
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/src/ibkr_papier.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/tests/dienst/ibkr_papier.rs
+crates/depot_kern/src/ibkr_papier.rs
+crates/depot_sammler/src/ibkr.rs
+crates/depot_sammler/src/ibkr/abgleich.rs
+crates/depot_sammler/src/ibkr/ausfuehrungen.rs
+crates/depot_sammler/src/ibkr/diagnose.rs
+docs/kaltstart.md

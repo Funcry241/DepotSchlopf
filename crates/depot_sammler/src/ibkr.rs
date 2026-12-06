@@ -1,6 +1,7 @@
 //! Lesender Einzelabruf beim lokalen IB Gateway für das ausdrücklich angegebene Papierkonto.
 
 pub(super) mod abgleich;
+mod ausfuehrungen;
 mod diagnose;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -210,18 +211,19 @@ fn summen_lesen(
     client: &Client,
     konto: &str,
     diagnose_aktiv: bool,
-) -> Result<Salden, &'static str> {
+    struktur_lesen: bool,
+) -> Result<(Salden, &'static str), &'static str> {
     let mut tags = vec![
         AccountSummaryTags::TOTAL_CASH_VALUE,
         AccountSummaryTags::SETTLED_CASH,
         AccountSummaryTags::AVAILABLE_FUNDS,
         AccountSummaryTags::LEDGER_ALL,
     ];
+    if diagnose_aktiv || struktur_lesen {
+        tags.push(AccountSummaryTags::ACCOUNT_TYPE);
+    }
     if diagnose_aktiv {
-        tags.extend([
-            AccountSummaryTags::ACCOUNT_TYPE,
-            AccountSummaryTags::BUYING_POWER,
-        ]);
+        tags.push(AccountSummaryTags::BUYING_POWER);
     }
     let zeilen = client
         .account_summary(&AccountGroup("All".into()), &tags)
@@ -246,7 +248,41 @@ fn summen_lesen(
         diagnose::summen(&summen, konto);
     }
     gelesen?;
-    salden(&summen, konto)
+    let struktur = if struktur_lesen {
+        kontostruktur(&summen, konto)?
+    } else {
+        "unbekannt"
+    };
+    Ok((salden(&summen, konto)?, struktur))
+}
+
+fn kontostruktur_text(wert: &str) -> &'static str {
+    if wert.eq_ignore_ascii_case("INDIVIDUAL") {
+        "Einzelkonto"
+    } else if wert.eq_ignore_ascii_case("JOINT") {
+        "Gemeinschaftskonto"
+    } else if wert.eq_ignore_ascii_case("TRUST") {
+        "Treuhandkonto"
+    } else if wert.eq_ignore_ascii_case("ORG") || wert.eq_ignore_ascii_case("ORGANIZATION") {
+        "Organisationskonto"
+    } else if wert.eq_ignore_ascii_case("PARTNERSHIP") {
+        "Partnerschaftskonto"
+    } else {
+        "unbekannt"
+    }
+}
+
+fn kontostruktur(zeilen: &[AccountSummary], konto: &str) -> Result<&'static str, &'static str> {
+    let mut treffer = zeilen
+        .iter()
+        .filter(|a| a.tag == AccountSummaryTags::ACCOUNT_TYPE);
+    let Some(struktur) = treffer.next() else {
+        return Ok("unbekannt");
+    };
+    if struktur.account != konto || treffer.next().is_some() {
+        return Err("Kontostruktur des Papierkontos nicht eindeutig zugeordnet.");
+    }
+    Ok(kontostruktur_text(&struktur.value))
 }
 
 fn positionen_lesen(
@@ -326,9 +362,14 @@ fn orders_lesen(
     Ok(orders)
 }
 
-fn auszug(client: &Client, konto: &str, diagnose_aktiv: bool) -> Result<Auszug, &'static str> {
+fn auszug(
+    client: &Client,
+    konto: &str,
+    diagnose_aktiv: bool,
+    struktur_lesen: bool,
+) -> Result<(Auszug, &'static str), &'static str> {
     konten_pruefen(client, konto, diagnose_aktiv)?;
-    let salden = summen_lesen(client, konto, diagnose_aktiv);
+    let salden = summen_lesen(client, konto, diagnose_aktiv, struktur_lesen);
     if !diagnose_aktiv && let Err(e) = salden {
         return Err(e);
     }
@@ -357,11 +398,15 @@ fn auszug(client: &Client, konto: &str, diagnose_aktiv: bool) -> Result<Auszug, 
                 .map_or("unbekannt", |o| diagnose::passt_zum_start(o.is_empty())),
         ));
     }
-    Ok(Auszug {
-        salden: salden?,
-        positionen: positionen?,
-        orders: orders?,
-    })
+    let (salden, struktur) = salden?;
+    Ok((
+        Auszug {
+            salden,
+            positionen: positionen?,
+            orders: orders?,
+        },
+        struktur,
+    ))
 }
 
 fn kontonummer(wurzel: &Path) -> Result<String, &'static str> {
@@ -379,11 +424,15 @@ fn hole(konto: &str) -> Result<Auszug, &'static str> {
 }
 
 fn hole_mit_diagnose(konto: &str, diagnose_aktiv: bool) -> Result<Auszug, &'static str> {
-    let client = Client::connect(ADRESSE, CLIENT_ID).map_err(|e| {
+    let client = verbinde(diagnose_aktiv)?;
+    auszug(&client, konto, diagnose_aktiv, false).map(|(a, _)| a)
+}
+
+fn verbinde(diagnose_aktiv: bool) -> Result<Client, &'static str> {
+    Client::connect(ADRESSE, CLIENT_ID).map_err(|e| {
         diagnose::fehler(diagnose_aktiv, &e);
         GATEWAY_NICHT_BEREIT
-    })?;
-    auszug(&client, konto, diagnose_aktiv)
+    })
 }
 
 fn vermerke_abruf(wurzel: &Path, konto: &str, auszug: Option<&Auszug>) -> Result<(), &'static str> {
@@ -496,6 +545,35 @@ pub fn zeige_papier(wurzel: &Path) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kontostruktur_ist_eindeutig_und_enthaelt_keine_rohwerte() {
+        let zeile = |konto: &str, text: &str| AccountSummary {
+            account: konto.into(),
+            currency: String::new(),
+            tag: AccountSummaryTags::ACCOUNT_TYPE.into(),
+            value: text.into(),
+        };
+        assert_eq!(kontostruktur(&[], "DU1234"), Ok("unbekannt"));
+        assert_eq!(
+            kontostruktur(&[zeile("DU1234", "INDIVIDUAL")], "DU1234"),
+            Ok("Einzelkonto")
+        );
+        for rohwert in ["CASH", "MARGIN", "DIESES_PASSWORT_NICHT_AUSGEBEN"] {
+            assert_eq!(
+                kontostruktur(&[zeile("DU1234", rohwert)], "DU1234"),
+                Ok("unbekannt")
+            );
+        }
+        assert!(kontostruktur(&[zeile("All", "INDIVIDUAL")], "DU1234").is_err());
+        assert!(
+            kontostruktur(
+                &[zeile("DU1234", "JOINT"), zeile("DU1234", "JOINT")],
+                "DU1234"
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn geld_und_stueck_sind_exakt() {
