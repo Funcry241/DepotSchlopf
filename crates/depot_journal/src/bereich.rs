@@ -132,6 +132,37 @@ impl Bereich<Papier> {
         Ok(Self::neu(daten, daten.to_owned(), konto.to_owned(), 4002))
     }
 
+    /// Speichert die Papierkonto-Einrichtung. Eine Kontoumstellung während einer
+    /// Verwechslung verlangt anschließend wieder beide Identitätsbelege.
+    pub fn einrichten(daten: &Path, konto: &str) -> Result<(), BereichFehler> {
+        if !kontonummer_gueltig(konto) {
+            return Err(BereichFehler::Kontonummer);
+        }
+        let _halt = crate::bereichshalt::sperren(daten).map_err(|_| BereichFehler::Kontobeleg)?;
+        let ziel = daten.join(KONTO_DATEI);
+        pfad_pruefen(&ziel)?;
+        datei_da(&ziel).map_err(|_| BereichFehler::Kontobeleg)?;
+        let alt = match fs::read_to_string(&ziel) {
+            Ok(text) => Some(text),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+                ) =>
+            {
+                None
+            }
+            Err(_) => return Err(BereichFehler::Kontobeleg),
+        };
+        if alt.is_none_or(|alt| alt.trim() != konto) {
+            crate::bereichshalt::vor_kontowechsel(daten, false)
+                .map_err(|_| BereichFehler::Kontobeleg)?;
+            schreibe_atomar(&ziel, format!("{konto}\n").as_bytes())
+                .map_err(|_| BereichFehler::Kontobeleg)?;
+        }
+        Ok(())
+    }
+
     /// Prüft den aktuellen Kontobeleg und die tatsächlichen Verbindungsdaten unmittelbar
     /// vor dem Senden. Der Aufrufer ermittelt den Baum aus dem laufenden Programm.
     pub fn pruefe_versand(&self, port: u16, konto: &str, baum: &str) -> Result<(), BereichFehler> {
@@ -208,6 +239,9 @@ impl Bereich<Echt> {
         if !echtkonto_gueltig(konto) {
             return Err(BereichFehler::Kontonummer);
         }
+        // Eine gleichzeitige Aufhebung des gemeinsamen Halts muss alle zu diesem
+        // Zeitpunkt eingerichteten Echtgeldbereiche sicher unter E3 verriegeln.
+        let _halt = crate::bereichshalt::sperren(daten).map_err(|_| BereichFehler::Kontobeleg)?;
         let ordner = daten.join("echt");
         pfad_pruefen(&ordner)?;
         fs::create_dir_all(&ordner).map_err(|_| BereichFehler::Kontobeleg)?;
@@ -216,6 +250,10 @@ impl Bereich<Echt> {
             Some(alt) if alt.konto == konto => Ok(alt),
             Some(_) => Err(BereichFehler::FremdesKonto),
             None => {
+                // Vor dem Schreiben: selbst bei einem Abbruch zwischen Umgebungsbeleg
+                // und Rückmeldung darf das neue Konto bei der Freigabe nicht fehlen.
+                crate::bereichshalt::vor_kontowechsel(daten, true)
+                    .map_err(|_| BereichFehler::Kontobeleg)?;
                 let text = format!("echt\n{konto}\n");
                 schreibe_atomar(&ordner.join(ECHT_BELEG), text.as_bytes())
                     .map_err(|_| BereichFehler::Kontobeleg)?;

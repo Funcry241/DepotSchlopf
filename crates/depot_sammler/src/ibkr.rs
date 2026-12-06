@@ -386,13 +386,12 @@ fn orders_lesen(
     Ok(orders)
 }
 
-fn auszug(
+fn auszug_nach_kontopruefung(
     client: &Client,
     bereich: &Bereich<Papier>,
     diagnose_aktiv: bool,
     struktur_lesen: bool,
 ) -> Result<(Auszug, &'static str), &'static str> {
-    konten_pruefen(client, bereich, diagnose_aktiv)?;
     let konto = bereich.konto();
     let salden = summen_lesen(client, konto, diagnose_aktiv, struktur_lesen);
     if !diagnose_aktiv && let Err(e) = salden {
@@ -443,7 +442,8 @@ fn papierbereich(wurzel: &Path) -> Result<Bereich<Papier>, &'static str> {
 
 fn hole(bereich: &Bereich<Papier>) -> Result<Auszug, &'static str> {
     let client = verbinde(bereich, false).map_err(|_| GATEWAY_NICHT_BEREIT)?;
-    auszug(&client, bereich, false, false).map(|(a, _)| a)
+    konten_pruefen(&client, bereich, false)?;
+    auszug_nach_kontopruefung(&client, bereich, false, false).map(|(a, _)| a)
 }
 
 fn port_verweigert(fehler: &ibapi::Error) -> bool {
@@ -490,8 +490,19 @@ fn abruf_mit_beleg(
     diagnose: bool,
     struktur_lesen: bool,
 ) -> Result<(Client, Auszug, &'static str), &'static str> {
-    let ergebnis = verbinde(bereich, diagnose).and_then(|client| {
-        let (auszug, struktur) = auszug(&client, bereich, diagnose, struktur_lesen)?;
+    let sitzung = identitaet::papier(
+        bereich,
+        diagnose,
+        || {
+            let client = verbinde(bereich, diagnose)?;
+            let konten = konten_lesen(&client, diagnose)?;
+            Ok((client, konten))
+        },
+        crate::jetzt,
+    );
+    let ergebnis = sitzung.and_then(|client| {
+        let (auszug, struktur) =
+            auszug_nach_kontopruefung(&client, bereich, diagnose, struktur_lesen)?;
         Ok((client, auszug, struktur))
     });
     let stand = ergebnis

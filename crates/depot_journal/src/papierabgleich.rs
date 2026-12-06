@@ -1,5 +1,5 @@
-//! Ein vollständiger Kontoabgleich gilt nur für das gesperrte Papierjournal und den Dienststart,
-//! in dem er begonnen und erfolgreich beendet wurde.
+//! Ein vollständiger Kontoabgleich gilt nur für sein Papierjournal und dieselbe
+//! Generation seit Dienststart und letzter Haltaufhebung.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,11 +8,13 @@ use crate::bereich::{Bereich, Papier};
 use crate::datei::{datei_da, kein_link_im_pfad, schreibe_atomar};
 use crate::{Art, Journal};
 use depot_kern::ibkr_papier::ABGLEICH_OK;
+use sha2::{Digest, Sha256};
 
 const GENERATION: &str = "dienstgeneration.txt";
+const NACH_HALT: &str = "dienst-nach-halt-v1;";
+const WIEDERANLAUF: &str = "abgleich-nach-halt.txt";
 const BELEG: &str = "abgleich-dienststart.txt";
-pub const FEHLT: &str =
-    "Frischer vollständiger Abgleich des eigenen Papierkontos seit Dienststart fehlt.";
+pub const FEHLT: &str = "Vollständiger Papierabgleich nötig.";
 
 fn hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -51,6 +53,13 @@ fn sperrdatei(daten: &Path, anlegen: bool) -> Result<fs::File, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Serialisiert Dienststart und Haltaufhebung mit Abgleichbelegen und Versand.
+pub(crate) fn generation_sperren(daten: &Path) -> Result<fs::File, String> {
+    let sperre = sperrdatei(daten, true)?;
+    sperre.lock().map_err(|e| e.to_string())?;
+    Ok(sperre)
+}
+
 /// Hält die geprüfte Generation über den letzten Nachweis und den eigentlichen Transportaufruf.
 pub(crate) fn fuer_versand_sperren(daten: &Path) -> Result<fs::File, String> {
     let sperre = sperrdatei(daten, false)?;
@@ -66,9 +75,18 @@ pub fn dienststart(daten: &Path, kennung: &str) -> Result<(), String> {
     let pfad = daten.join(GENERATION);
     kein_link_im_pfad(&pfad).map_err(|e| format!("{e:?}"))?;
     fs::create_dir_all(daten).map_err(|e| e.to_string())?;
-    let sperre = sperrdatei(daten, true)?;
-    sperre.lock().map_err(|e| e.to_string())?;
-    schreiben(&pfad, &format!("dienst-v1;{kennung}\n"))
+    let _sperre = generation_sperren(daten)?;
+    let format = if halt_vermerkt(daten)? {
+        NACH_HALT
+    } else {
+        "dienst-v1;"
+    };
+    schreiben(&pfad, &format!("{format}{kennung}\n"))
+}
+
+fn halt_vermerkt(daten: &Path) -> Result<bool, String> {
+    Ok(vorhanden(&daten.join(WIEDERANLAUF))?
+        || lesen(&daten.join(GENERATION))?.is_some_and(|text| text.starts_with(NACH_HALT)))
 }
 
 fn generation(daten: &Path) -> Result<Option<String>, String> {
@@ -76,10 +94,25 @@ fn generation(daten: &Path) -> Result<Option<String>, String> {
         return Ok(None);
     };
     text.strip_prefix("dienst-v1;")
+        .or_else(|| text.strip_prefix(NACH_HALT))
         .and_then(|s| s.strip_suffix('\n'))
         .filter(|s| hex64(s))
         .map(|s| Some(s.to_owned()))
-        .ok_or_else(|| "Ungültige Dienstgeneration.".into())
+        .ok_or_else(|| "Ungültige Generation des Papierabgleichs.".into())
+}
+
+/// Der Aufrufer hält den exklusiven Generationslock bis der Halt dauerhaft aufgehoben ist.
+/// Auch Belege derzeit abgemeldeter Papierkonten und bereits laufende Abgleiche verfallen.
+pub(crate) fn nach_halt_entwerten(daten: &Path, angebot: &str) -> Result<(), String> {
+    let vorher = generation(daten)?;
+    // Der Hinweis gilt auch bei einer Haltaufhebung vor dem allerersten Dienststart.
+    schreiben(&daten.join(WIEDERANLAUF), "Papierabgleich erforderlich.\n")?;
+    if let Some(alt) = vorher {
+        // Ein Verlust des zusätzlichen Hinweises darf einen alten Versandbeleg nie reaktivieren.
+        let neu = Sha256::digest(format!("{alt};{angebot}"));
+        schreiben(&daten.join(GENERATION), &format!("{NACH_HALT}{neu:x}\n"))?;
+    }
+    Ok(())
 }
 
 fn ordner(p: &Bereich<Papier>) -> PathBuf {
@@ -105,6 +138,8 @@ impl<'a> Papierabgleich<'a> {
         if !journal.liegt_an(&ort.join("journal.txt")) {
             return Err("Abgleich gehört zu einem anderen Journal.".into());
         }
+        let sperre = sperrdatei(papier.daten(), true)?;
+        sperre.lock_shared().map_err(|e| e.to_string())?;
         // Auch bei Abbruch, Gatewayfehler oder unvollständiger Sicht ist der alte Erfolg entwertet.
         schreiben(&ort.join(BELEG), "begonnen\n")?;
         let generation = generation(papier.daten())?;
@@ -131,6 +166,7 @@ impl<'a> Papierabgleich<'a> {
             // Der reine CLI-Abgleich funktioniert auch vor dem allerersten Dienststart.
             return Ok(());
         };
+        let _sperre = fuer_versand_sperren(self.papier.daten())?;
         if generation(self.papier.daten())?.as_deref() != Some(&generation_alt)
             || Bereich::<Papier>::laden(self.papier.daten()).as_ref() != Ok(self.papier)
         {
@@ -161,6 +197,42 @@ impl<'a> Papierabgleich<'a> {
     }
 }
 
+fn belegstand<'a>(zeile: &'a str, lauf: &str) -> Option<(u64, &'a str)> {
+    let mut felder = zeile.split(';');
+    if felder.next()? != "papierabgleich-v1" || felder.next()? != lauf {
+        return None;
+    }
+    let ende = felder.next()?.parse().ok()?;
+    let hash = felder.next().filter(|h| hex64(h))?;
+    felder.next().is_none().then_some((ende, hash))
+}
+
+/// Günstige, rein lesende Anzeige aus dem kontogebundenen Abschlussbeleg.
+/// Der Versand prüft zusätzlich die vollständige Bindung an das gesperrte Journal.
+pub fn nach_halt_noetig(daten: &Path) -> bool {
+    if halt_vermerkt(daten) == Ok(false) {
+        return false;
+    }
+    let Ok(Some(lauf)) = generation(daten) else {
+        return true;
+    };
+    let Ok(papier) = Bereich::<Papier>::laden(daten) else {
+        return true;
+    };
+    let ort = ordner(&papier);
+    let Ok(Some(text)) = lesen(&ort.join(BELEG)) else {
+        return true;
+    };
+    let Some((ende, _)) = text.strip_suffix('\n').and_then(|z| belegstand(z, &lauf)) else {
+        return true;
+    };
+    let journal = ort.join("journal.txt");
+    let Ok((laenge, _)) = Journal::hintergrund_abdruck(&journal) else {
+        return true;
+    };
+    ende >= laenge || !fs::metadata(journal).is_ok_and(|m| m.is_file() && m.len() == laenge)
+}
+
 pub(crate) fn frisch(papier: &Bereich<Papier>, journal: &mut Journal) -> bool {
     let Some(lauf) = generation(papier.daten()).ok().flatten() else {
         return false;
@@ -171,10 +243,9 @@ pub(crate) fn frisch(papier: &Bereich<Papier>, journal: &mut Journal) -> bool {
     let Some(zeile) = text.strip_suffix('\n') else {
         return false;
     };
-    let mut felder = zeile.split(';');
-    if felder.next() != Some("papierabgleich-v1") || felder.next() != Some(&lauf) {
+    let Some((ende, hash)) = belegstand(zeile, &lauf) else {
         return false;
-    }
+    };
     if journal
         .stand()
         .beobachtungen()
@@ -185,7 +256,5 @@ pub(crate) fn frisch(papier: &Bereich<Papier>, journal: &mut Journal) -> bool {
     {
         return false;
     }
-    let ende = felder.next().and_then(|n| n.parse::<u64>().ok());
-    let hash = felder.next().filter(|h| hex64(h));
-    matches!((ende, hash, felder.next()), (Some(ende), Some(hash), None) if journal.hat_abschnitt(ende, hash))
+    journal.hat_abschnitt(ende, hash)
 }

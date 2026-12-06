@@ -36,7 +36,7 @@ pub fn testen() -> DialogErgebnis {
 }
 
 #[cfg(windows)]
-fn zeige(text: &str) -> DialogErgebnis {
+pub(super) fn zeige(text: &str) -> DialogErgebnis {
     const DIALOG: &str = "
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -120,6 +120,6 @@ try {
 }
 
 #[cfg(not(windows))]
-fn zeige(_text: &str) -> DialogErgebnis {
+pub(super) fn zeige(_text: &str) -> DialogErgebnis {
     DialogErgebnis::NichtVerfuegbar
 }
