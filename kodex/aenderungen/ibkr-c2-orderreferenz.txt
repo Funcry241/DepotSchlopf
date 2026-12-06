@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Journalgebundene IBKR-Pilotorders im lesenden Kontoabgleich eindeutig erkennen
+pfade:
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_sammler/src/ibkr/abgleich.rs
+crates/depot_sammler/src/ibkr/abgleich/pilot_tests.rs

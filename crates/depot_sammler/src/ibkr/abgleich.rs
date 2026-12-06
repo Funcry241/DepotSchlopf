@@ -94,8 +94,14 @@ fn kontrakte(text: &str) -> Result<BTreeMap<i32, Isin>, &'static str> {
     Ok(karte)
 }
 
-fn vergleiche(stand: &Stand, a: &Auszug, karte: &BTreeMap<i32, Isin>) -> Result<(), String> {
+fn vergleiche(
+    stand: &Stand,
+    konto: &str,
+    a: &Auszug,
+    karte: &BTreeMap<i32, Isin>,
+) -> Result<(), String> {
     bereich(stand)?;
+    let pilot = stand.pilotauftragskennung(konto)?;
     let isin_von = |id| {
         karte
             .get(id)
@@ -108,12 +114,21 @@ fn vergleiche(stand: &Stand, a: &Auszug, karte: &BTreeMap<i32, Isin>) -> Result<
         .collect::<Result<BTreeMap<_, _>, &str>>()?;
     let mut offene = BTreeSet::new();
     for o in &a.orders {
-        let nummer = o
-            .referenz
-            .parse::<u64>()
-            .ok()
-            .filter(|n| *n != 0 && n.to_string() == o.referenz)
-            .ok_or("Offene Order hat keine eindeutige DepotSchlopf-Referenz.")?;
+        let nummer = if let Some(p) = pilot.filter(|p| p.referenz == o.referenz) {
+            if u64::try_from(o.dauerhafte_id).ok() != Some(p.broker_id)
+                || u64::try_from(o.kontrakt).ok() != Some(p.kontrakt)
+            {
+                return Err("Broker-ID oder Kontrakt des Pilotauftrags weicht ab.".into());
+            }
+            p.nr
+        } else {
+            o.referenz
+                .parse::<u64>()
+                .ok()
+                .filter(|n| *n != 0 && n.to_string() == o.referenz)
+                .filter(|n| pilot.is_none_or(|p| p.nr != *n))
+                .ok_or("Offene Order hat keine eindeutige DepotSchlopf-Referenz.")?
+        };
         let soll = stand
             .auftrag(nummer)
             .filter(|l| l.zustand.beim_broker())
@@ -178,7 +193,7 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
             };
             let karte = kontrakte(&text)?;
             fehlercode = "abgleich";
-            vergleiche(journal.stand(), &auszug, &karte)
+            vergleiche(journal.stand(), &konto, &auszug, &karte)
         })();
         if let Some(bericht) = &saldenbericht {
             println!("[IBKR-Papier] {bericht}");
@@ -251,6 +266,9 @@ fn belegtext(
 }
 
 #[cfg(test)]
+mod pilot_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ibkr::{OffeneOrder, Salden};
@@ -316,15 +334,15 @@ mod tests {
                 orders: Vec::new(),
             };
             let karte = kontrakte("123 DE0007164600")?;
-            assert!(vergleiche(journal.stand(), &a, &karte).is_ok());
+            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte).is_ok());
             a.salden.gesamt = Cent::NULL;
-            assert!(vergleiche(journal.stand(), &a, &karte).is_err());
+            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte).is_err());
             a.salden.gesamt = start;
             a.salden.abgerechnet = None;
             a.salden.verfuegbar = Some(Cent::NULL);
-            assert!(vergleiche(journal.stand(), &a, &karte).is_ok());
+            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte).is_ok());
             a.positionen.insert(123, 1);
-            assert!(vergleiche(journal.stand(), &a, &karte).is_err());
+            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte).is_err());
             a.positionen.clear();
             a.orders.push(OffeneOrder {
                 dauerhafte_id: 4,
@@ -333,7 +351,7 @@ mod tests {
                 richtung: "Kauf",
                 stueck: 1,
             });
-            assert!(vergleiche(journal.stand(), &a, &karte).is_err());
+            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte).is_err());
             Ok(())
         })();
         let _ = std::fs::remove_dir_all(ordner);

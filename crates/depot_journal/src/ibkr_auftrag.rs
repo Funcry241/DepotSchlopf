@@ -92,6 +92,43 @@ pub struct Suche<'a> {
     pub broker_id: Option<u64>,
 }
 
+/// Im Journal bestätigte Identität einer IBKR-Papierorder.
+#[derive(Clone, Copy, Debug)]
+pub struct Pilotauftragskennung<'a> {
+    pub nr: u64,
+    pub referenz: &'a str,
+    pub broker_id: u64,
+    pub kontrakt: u64,
+}
+
+impl Stand {
+    /// Liefert die Pilotkennung für den lesenden Kontoabgleich. Ein ungeklärter
+    /// Pilotversuch muss zuerst im Pilotablauf geklärt werden.
+    pub fn pilotauftragskennung(
+        &self,
+        konto: &str,
+    ) -> Result<Option<Pilotauftragskennung<'_>>, &'static str> {
+        let Some(pilot) = &self.ibkr_pilot else {
+            return Ok(None);
+        };
+        if pilot.versand.konto != konto {
+            return Err("Pilotjournal gehört zu einem anderen Papierkonto.");
+        }
+        let Some((broker_id, _)) = pilot.broker else {
+            return Err("Dauerhafte Broker-ID des Pilotauftrags ist nicht belegt.");
+        };
+        if pilot.halt.is_some() || pilot.abgleich.is_none() {
+            return Err("Pilotauftrag muss vor dem Kontoabgleich geklärt werden.");
+        }
+        Ok(Some(Pilotauftragskennung {
+            nr: pilot.versand.nr,
+            referenz: &pilot.versand.referenz,
+            broker_id,
+            kontrakt: pilot.versand.kontrakt,
+        }))
+    }
+}
+
 /// Eine eindeutige Ausführung. Fehlende Provision bleibt offen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ausfuehrungsnachweis {

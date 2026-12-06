@@ -1,0 +1,312 @@
+use std::fs;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use depot_journal::ibkr_auftrag::{
+    Brokerausfall, Brokerorder, EuroTageslimit, Kontrakt, Papierbroker, Papierpilot, Suche,
+    Vorpruefung,
+};
+use depot_journal::{AuftragsZustand, KontoStatus, Meldung};
+use depot_kern::{
+    BeraterId, Cent, Datum, Grenzen, Herkunft, Instrument, InstrumentArt, Kurs, Kurse, Universum,
+    Vorschlag, Zeitpunkt,
+};
+use depot_regelwerk::{Eingabe, GenehmigterAuftrag, Kennungsvergabe, entscheide};
+
+use super::super::{OffeneOrder, Salden};
+use super::*;
+
+const KONTO: &str = "DU12345";
+const ANDERES_KONTO: &str = "DU54321";
+const KONTRAKT: i32 = 73;
+const BROKER_ID: i64 = 9_876_543_210;
+const START: Cent = LANGFRIST.startkapital;
+const KURS: Cent = Cent(5_000);
+
+fn vorbedingung<T, E: std::fmt::Debug>(r: Result<T, E>) -> Result<T, String> {
+    r.map_err(|fehler| format!("{fehler:?}"))
+}
+
+struct Testjournal(PathBuf);
+
+impl Testjournal {
+    fn neu() -> Result<Self, String> {
+        static NR: AtomicU32 = AtomicU32::new(0);
+        let nr = NR.fetch_add(1, Ordering::Relaxed);
+        let wurzel =
+            std::env::temp_dir().join(format!("depot-ibkr-c2-{}-{nr}", std::process::id()));
+        vorbedingung(fs::create_dir(&wurzel))?;
+        let test = Self(wurzel);
+        vorbedingung(fs::create_dir_all(ordner(&test.0, KONTO)))?;
+        vorbedingung(Journal::einrichten(&test.pfad()))?;
+        let mut journal = test.oeffnen()?;
+        let topf = vorbedingung(Topf::neu(TopfId::A, START))?;
+        vorbedingung(journal.setze_topf(&topf))?;
+        Ok(test)
+    }
+
+    fn pfad(&self) -> PathBuf {
+        ordner(&self.0, KONTO).join("journal.txt")
+    }
+
+    fn oeffnen(&self) -> Result<Journal, String> {
+        vorbedingung(Journal::oeffnen(&self.pfad()))
+    }
+}
+
+impl Drop for Testjournal {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn genehmigung(isin: &Isin, zeit: Zeitpunkt) -> Result<GenehmigterAuftrag, String> {
+    let universum = Universum::neu(vec![Instrument {
+        isin: isin.clone(),
+        name: "Prüfwert".into(),
+        art: InstrumentArt::Aktie,
+    }]);
+    let datum = zeit.frankfurt_tag().ok_or("Datum fehlt")?;
+    let kurs = vorbedingung(Kurs::neu(KURS, "EUR", datum, zeit, Herkunft::Simulation))?;
+    let kurse = vorbedingung(Kurse::neu(zeit, vec![(isin.clone(), kurs)]))?;
+    let topf = vorbedingung(Topf::neu(TopfId::A, START))?;
+    let vorschlag = Vorschlag {
+        berater: BeraterId::Dachs,
+        zielgewichte_bp: BTreeMap::from([(isin.clone(), 2_800)]),
+        begruendung: BTreeMap::from([(isin.clone(), "Offline-Prüfung".into())]),
+        erwartung_bp: BTreeMap::new(),
+        limit_bp: BTreeMap::new(),
+        stopp_bp: BTreeMap::new(),
+        belege: BTreeMap::new(),
+        park: None,
+    };
+    let entscheidung = entscheide(
+        &Eingabe {
+            grenzen: &Grenzen::standard(),
+            universum: &universum,
+            topf: &topf,
+            kurse: &kurse,
+            vorschlag: Some(&vorschlag),
+            halt: false,
+            vor_valuta: &[],
+        },
+        &mut Kennungsvergabe::nach(0),
+    );
+    match entscheidung.kaeufe.as_slice() {
+        [kauf] if entscheidung.verkaeufe.is_empty() => Ok(kauf.clone()),
+        _ => Err(format!("Kein einzelner genehmigter Kauf: {entscheidung:?}")),
+    }
+}
+
+struct Probebroker {
+    zeit: Zeitpunkt,
+    referenz: String,
+    bestaetigung_fehlt: bool,
+}
+
+impl Papierbroker for Probebroker {
+    fn vorpruefung(&mut self, konto: &str, isin: &Isin) -> Result<Vorpruefung, Brokerausfall> {
+        Ok(Vorpruefung {
+            konto: konto.into(),
+            papier: true,
+            kontoart: LANGFRIST.kontoart.into(),
+            waehrung: LANGFRIST.waehrung.into(),
+            tarif: LANGFRIST.tarif.into(),
+            aktien_etf_rechte: true,
+            auszug: Kontoauszug {
+                bargeld: START,
+                ..Kontoauszug::default()
+            },
+            abgerechnet: Some(START),
+            verfuegbar: Some(START),
+            kontrakt: Kontrakt {
+                id: u64::try_from(KONTRAKT).map_err(|_| Brokerausfall::Unvollstaendig)?,
+                isin: isin.clone(),
+                waehrung: LANGFRIST.waehrung.into(),
+                routing: LANGFRIST.routing.into(),
+                fortlaufender_handel: true,
+                letzter_kurs: KURS,
+                vortagesschluss: KURS,
+                geld: Cent(4_999),
+                brief: Cent(5_001),
+                abruf: self.zeit,
+            },
+        })
+    }
+
+    fn sende(&mut self, order: &EuroTageslimit<'_>) -> Result<Brokerorder, Brokerausfall> {
+        self.referenz = order.referenz().into();
+        if self.bestaetigung_fehlt {
+            return Err(Brokerausfall::KeineAntwort);
+        }
+        let auftrag = order.genehmigung().auftrag();
+        Ok(Brokerorder {
+            konto: order.konto().into(),
+            kontrakt: order.kontrakt(),
+            referenz: order.referenz().into(),
+            broker_id: u64::try_from(BROKER_ID).map_err(|_| Brokerausfall::Unvollstaendig)?,
+            angelegt: Some(self.zeit),
+            richtung: auftrag.richtung,
+            stueck: auftrag.stueck,
+            limit: auftrag.limit,
+            orderart: "LMT".into(),
+            gueltigkeit: "DAY".into(),
+            waehrung: LANGFRIST.waehrung.into(),
+            zustand: KontoStatus::Offen,
+            korrektur: false,
+            ausfuehrungen: Vec::new(),
+            auszug: Kontoauszug {
+                bargeld: START,
+                offene: BTreeSet::from([auftrag.kennung.nr()]),
+                ..Kontoauszug::default()
+            },
+        })
+    }
+
+    fn suche(&mut self, _: &Suche<'_>) -> Result<Option<Brokerorder>, Brokerausfall> {
+        Err(Brokerausfall::KeineAntwort)
+    }
+}
+
+fn zeit_und_isin() -> Result<(Zeitpunkt, Isin), String> {
+    let tag = Datum::neu(2026, 12, 4).ok_or("Datum fehlt")?;
+    let zeit = Zeitpunkt::frankfurt(tag, 10, 0, 0).ok_or("Zeit fehlt")?;
+    Ok((zeit, vorbedingung(Isin::neu("DE0007164600"))?))
+}
+
+fn order(referenz: String, stueck: u64) -> OffeneOrder {
+    OffeneOrder {
+        dauerhafte_id: BROKER_ID,
+        referenz,
+        kontrakt: KONTRAKT,
+        richtung: "Kauf",
+        stueck,
+    }
+}
+
+fn auszug(orders: Vec<OffeneOrder>) -> Auszug {
+    Auszug {
+        salden: Salden {
+            gesamt: START,
+            abgerechnet: Some(START),
+            verfuegbar: Some(START),
+        },
+        positionen: BTreeMap::new(),
+        orders,
+    }
+}
+
+#[test]
+fn abgleich_erkennt_pilotauftrag_aus_dem_wieder_geoeffneten_journal() -> Result<(), String> {
+    let (zeit, isin) = zeit_und_isin()?;
+    let genehmigung = genehmigung(&isin, zeit)?;
+    let test = Testjournal::neu()?;
+    let mut broker = Probebroker {
+        zeit,
+        referenz: String::new(),
+        bestaetigung_fehlt: false,
+    };
+    let mut pilot = vorbedingung(Papierpilot::oeffnen(&test.0, KONTO))?;
+    assert_eq!(
+        vorbedingung(pilot.starten(&mut broker, &genehmigung, zeit))?,
+        AuftragsZustand::Angenommen
+    );
+    drop(pilot);
+
+    let journal = test.oeffnen()?;
+    let stand = journal.stand();
+    let karte = BTreeMap::from([(KONTRAKT, isin.clone())]);
+    assert!(broker.referenz.starts_with("c1-"));
+    let auftrag = genehmigung.auftrag();
+    let echte_order = || order(broker.referenz.clone(), auftrag.stueck);
+    let passender_auszug = auszug(vec![echte_order()]);
+    vergleiche(stand, KONTO, &passender_auszug, &karte)?;
+    assert!(vergleiche(stand, ANDERES_KONTO, &passender_auszug, &karte).is_err());
+
+    let mut fremde_referenz = broker.referenz.clone();
+    let letztes_zeichen = fremde_referenz.pop().ok_or("Referenz fehlt")?;
+    fremde_referenz.push(if letztes_zeichen == '0' { '1' } else { '0' });
+    for (grund, abweichung) in [
+        (
+            "falsche dauerhafte Broker-ID",
+            OffeneOrder {
+                dauerhafte_id: BROKER_ID + 1,
+                ..echte_order()
+            },
+        ),
+        (
+            "numerischer Alias",
+            OffeneOrder {
+                referenz: auftrag.kennung.nr().to_string(),
+                ..echte_order()
+            },
+        ),
+        (
+            "fremde Pilot-Referenz",
+            OffeneOrder {
+                referenz: fremde_referenz,
+                ..echte_order()
+            },
+        ),
+    ] {
+        assert!(
+            vergleiche(stand, KONTO, &auszug(vec![abweichung]), &karte).is_err(),
+            "Abgleich akzeptiert: {grund}"
+        );
+    }
+
+    let anderer_kontrakt = OffeneOrder {
+        kontrakt: KONTRAKT + 1,
+        ..echte_order()
+    };
+    let andere_karte = BTreeMap::from([(KONTRAKT + 1, isin)]);
+    assert!(vergleiche(stand, KONTO, &auszug(vec![anderer_kontrakt]), &andere_karte).is_err());
+    assert!(vergleiche(stand, KONTO, &auszug(Vec::new()), &karte).is_err());
+    Ok(())
+}
+
+#[test]
+fn unbekannter_versand_bleibt_auch_mit_passender_referenz_offen() -> Result<(), String> {
+    let (zeit, isin) = zeit_und_isin()?;
+    let genehmigung = genehmigung(&isin, zeit)?;
+    let test = Testjournal::neu()?;
+    let mut broker = Probebroker {
+        zeit,
+        referenz: String::new(),
+        bestaetigung_fehlt: true,
+    };
+    let mut pilot = vorbedingung(Papierpilot::oeffnen(&test.0, KONTO))?;
+    assert!(pilot.starten(&mut broker, &genehmigung, zeit).is_err());
+    assert!(broker.referenz.starts_with("c1-"));
+    drop(pilot);
+
+    let journal = test.oeffnen()?;
+    let stand = journal.stand();
+    assert_eq!(
+        stand.auftrag(1).map(|auftrag| auftrag.zustand),
+        Some(AuftragsZustand::Unbekannt)
+    );
+    let karte = BTreeMap::from([(KONTRAKT, isin)]);
+    let offene_order = order(broker.referenz, genehmigung.auftrag().stueck);
+    assert!(vergleiche(stand, KONTO, &auszug(vec![offene_order]), &karte).is_err());
+    assert!(vergleiche(stand, KONTO, &auszug(Vec::new()), &karte).is_err());
+    Ok(())
+}
+
+#[test]
+fn bisherige_numerische_referenz_bleibt_fuer_andere_auftraege_gueltig() -> Result<(), String> {
+    let (zeit, isin) = zeit_und_isin()?;
+    let genehmigung = genehmigung(&isin, zeit)?;
+    let test = Testjournal::neu()?;
+    let mut journal = test.oeffnen()?;
+    let auftrag = genehmigung.auftrag();
+    let nummer = auftrag.kennung.nr();
+    vorbedingung(journal.reserviere_auftrag(&Grenzen::standard(), TopfId::A, &genehmigung))?;
+    vorbedingung(journal.melde(nummer, &Meldung::Gesendet))?;
+    vorbedingung(journal.melde(nummer, &Meldung::Angenommen))?;
+    drop(journal);
+
+    let stand = test.oeffnen()?;
+    let karte = BTreeMap::from([(KONTRAKT, isin)]);
+    let auszug = auszug(vec![order(nummer.to_string(), auftrag.stueck)]);
+    vergleiche(stand.stand(), KONTO, &auszug, &karte)
+}
