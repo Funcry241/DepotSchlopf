@@ -80,6 +80,29 @@ pub(super) fn bericht(
     fehler: &str,
     nachher: &str,
 ) -> String {
+    bericht_mit_anzahl(stand, zeitraum, ablauf, fehler, nachher).0
+}
+
+fn orderbewegungen(stand: &Stand, zeitraum: Zeitraum) -> (usize, usize) {
+    let versendet = stand
+        .auftraege()
+        .iter()
+        .filter(|a| a.versand.is_some_and(|t| zeitraum.enthaelt(t)))
+        .count();
+    let fuellungen = stand
+        .ausfuehrungsfolge()
+        .filter(|(_, f)| f.kurszeit.is_some_and(|t| zeitraum.enthaelt(t)))
+        .count();
+    (versendet, fuellungen)
+}
+
+pub(super) fn bericht_mit_anzahl(
+    stand: Option<&Stand>,
+    zeitraum: Zeitraum,
+    ablauf: &str,
+    fehler: &str,
+    nachher: &str,
+) -> (String, usize) {
     let mut text = format!("# Prüfbericht · {}\n\n", zeitraum.titel());
     let in_zeitraum = |tag| (zeitraum.von..=zeitraum.bis).contains(&tag);
     let handelstage = zeitraum
@@ -101,15 +124,7 @@ pub(super) fn bericht(
             .iter()
             .filter(|b| in_zeitraum(b.datum))
             .count();
-        let versendet = stand
-            .auftraege()
-            .iter()
-            .filter(|a| a.versand.is_some_and(|t| zeitraum.enthaelt(t)))
-            .count();
-        let fuellungen = stand
-            .ausfuehrungsfolge()
-            .filter(|(_, f)| f.kurszeit.is_some_and(|t| zeitraum.enthaelt(t)))
-            .count();
+        let (versendet, fuellungen) = orderbewegungen(stand, zeitraum);
         let rueckzuege = abstimmungsvermerke(stand, zeitraum, "Rückzug ohne Begründung");
         let widersprueche = abstimmungsvermerke(stand, zeitraum, "Widersprüchliche Bestätigung");
         let erwartungen_fehlen = fehlende_ertragserwartungen(stand, zeitraum);
@@ -129,6 +144,7 @@ pub(super) fn bericht(
     }
     let pflichtgrund_fehlt = pflichtgrund_fehlt(stand, zeitraum);
     text.push_str("| Prüffrage | Ampel | Belege und Grenzen |\n|---|---|---|\n");
+    let mut rote_punkte = 0_usize;
     for (frage, belege) in [
         (
             "Ablauf",
@@ -174,11 +190,14 @@ pub(super) fn bericht(
             _ if stand.is_none() => "Rot",
             _ => "Gelb",
         };
+        if ampel == "Rot" || ampel.starts_with("Rot (") {
+            rote_punkte = rote_punkte.saturating_add(1);
+        }
         let _ = writeln!(text, "| {frage} | {ampel} | {belege} |");
     }
     text.push_str(&entscheidungen);
     text.push_str(&nichthandeln);
-    text
+    (text, rote_punkte)
 }
 
 fn pflichtgrund_fehlt(stand: Option<&Stand>, zeitraum: Zeitraum) -> bool {

@@ -368,6 +368,47 @@ fn handelsbilanz_zeigt_offenen_verlust_ohne_verkauf() -> Result<(), String> {
     assert!(bilanz.contains("offen, bewertet zum letzten Schluss"));
     assert!(bilanz.contains("Realisiert + offen: -23,00 €"), "{bilanz}");
     assert!(bilanz.contains("Käufe nicht zugeordnet: 1"), "{bilanz}");
+    let (_, ampel) = some(html.split_once("id=\"papier-reife\""), "Papier-Ampel")?;
+    assert!(
+        ampel.contains("0 von 30 abgeschlossen (Verkäufe mit belegtem Netto) · 1 offene Position"),
+        "{ampel}"
+    );
+    let berichtszeit = some(Zeitpunkt::lies("2026-11-07T18:00:00Z"), "Berichtszeit")?;
+    let berichtsseite = get(&d, "/depot", berichtszeit);
+    let (_, ampel) = some(
+        berichtsseite.split_once("id=\"papier-reife\""),
+        "Papier-Ampel am Berichtstag",
+    )?;
+    assert!(
+        ampel.contains("Prüfbericht ohne Rot (06.11.–07.11.) · 4 rote Punkte"),
+        "{ampel}"
+    );
+    assert!(ampel.contains("href=\"/#analyse-zeitraum\""), "{ampel}");
+    Ok(())
+}
+
+#[test]
+fn papier_ampel_zaehlt_kernanlage_nicht_als_offene_position() -> Result<(), String> {
+    use depot_journal::Art::{Auftrag, Begruendung, Topf, Zustand};
+    let wurzel = ordner()?;
+    let journal = depot_journal::inhalt_fuer(&[
+        (Topf, "A;500000;"),
+        (Auftrag, "1;A;IE00B4L5Y983;Kauf;1;10000;Umschichtung"),
+        (Zustand, "1;gesendet"),
+        (Zustand, "1;angenommen"),
+        (Zustand, "1;ausfuehrung;1;10000;150"),
+        (Begruendung, "2026-11-05;Kernanlage;1"),
+    ]);
+    let vermerk = some(depot_journal::vermerk_fuer(&journal, 0), "Journalvermerk")?;
+    fs::write(wurzel.join("daten/journal.txt"), journal).map_err(|e| e.to_string())?;
+    fs::write(wurzel.join("daten/journal.vermerk"), vermerk).map_err(|e| e.to_string())?;
+    let d = dienst(wurzel, true);
+    let html = get(&d, "/depot", donnerstag(18, 0)?);
+    let (_, ampel) = some(html.split_once("id=\"papier-reife\""), "Papier-Ampel")?;
+    assert!(
+        ampel.contains("0 offene Positionen · Kernanlage zählt nicht"),
+        "{ampel}"
+    );
     Ok(())
 }
 
@@ -408,7 +449,11 @@ fn depot_ohne_technik() -> Result<(), String> {
     assert!(!handelsbilanz.contains("class=\"handelskarte-skala\""));
     assert!(handelsbilanz.contains("Keine abgeschlossenen Verkäufe im Zeitraum."));
 
-    assert!(handelsbilanz.contains("Papierhandels-Reife"));
+    assert!(handelsbilanz.contains("<h3>Papier-Ampel V8</h3>"));
+    assert!(
+        handelsbilanz.contains("docs/ARCHITEKTUR.md#18-festschreibung-startwerte"),
+        "{handelsbilanz}"
+    );
     assert!(handelsbilanz.contains("0 von 40"));
     assert!(handelsbilanz.contains("0 von 30"));
     assert!(handelsbilanz.contains("Nicht belegt"));

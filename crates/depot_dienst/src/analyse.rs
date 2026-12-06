@@ -822,12 +822,30 @@ fn ausfuehrungen_csv(
     csv
 }
 
-pub(crate) fn reifebericht(d: &Dienst, stand: &Stand, jetzt: Zeitpunkt) -> Option<bool> {
-    let bis = jetzt.frankfurt_tag()?;
-    let start = stand.tagesschluesse().first()?.0;
-    let von = start.max(bis.plus_tage(1_i64.saturating_sub(i64::from(MAX_TAGE)))?);
+#[derive(Debug)]
+pub(crate) struct Reifebericht {
+    pub(crate) von: Datum,
+    pub(crate) bis: Datum,
+    pub(crate) rote_punkte: usize,
+}
+
+pub(crate) fn reifebericht(
+    d: &Dienst,
+    stand: &Stand,
+    jetzt: Zeitpunkt,
+) -> Result<Reifebericht, &'static str> {
+    let bis = jetzt.frankfurt_tag().ok_or("Berichtsdatum fehlt")?;
+    let start = stand
+        .tagesschluesse()
+        .first()
+        .ok_or("Kein Tagesschluss für den Prüfzeitraum belegt")?
+        .0;
+    let frueh = bis
+        .plus_tage(1_i64.saturating_sub(i64::from(MAX_TAGE)))
+        .ok_or("Prüfzeitraum nicht berechenbar")?;
+    let von = start.max(frueh);
     if von > bis {
-        return None;
+        return Err("Kein Tagesschluss bis zum Berichtsdatum belegt");
     }
     let zeitraum = Zeitraum { von, bis };
     let daten = d.wurzel.join("daten");
@@ -836,18 +854,18 @@ pub(crate) fn reifebericht(d: &Dienst, stand: &Stand, jetzt: Zeitpunkt) -> Optio
     let fehler = fehler::Belege::laden(&daten, &ablauf, zeitraum, &mut luecken);
     let buch = depot_lage::ausfuehrung::ausfuehrungsbuch(stand);
     let nachher = nachher::auswertung(stand, &buch, zeitraum, jetzt);
-    let bericht = pruefbericht::bericht(
+    let (_, rote_punkte) = pruefbericht::bericht_mit_anzahl(
         Some(stand),
         zeitraum,
         ablauf.ampel(),
         fehler.ampel(true),
         nachher.ampel(),
     );
-    Some(
-        !bericht
-            .lines()
-            .any(|l| l.starts_with("**Rot:") || l.contains("| Rot")),
-    )
+    Ok(Reifebericht {
+        von,
+        bis,
+        rote_punkte,
+    })
 }
 
 struct Betrieb {

@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use depot_kern::{Cent, Preis, TopfId, Zeitpunkt};
+use depot_kern::{Cent, Datum, Preis, TopfId, Zeitpunkt};
 use depot_lage::depotverlauf::{Tagespunkt, Zeitraum, depotverlauf, im_zeitraum};
 use depot_lage::html::{geldwechsel, maskiere, prozent};
 use depot_lage::{DepotLage, Tagesergebnis, Zugang, datum_text, zeit_text};
@@ -293,6 +293,78 @@ fn entwicklung(
     text.push_str("</section>");
 }
 
+fn reifezeile(text: &mut String, titel: &str, wert: &str, erfuellt: Option<bool>) {
+    let (klasse, status) = match erfuellt {
+        Some(true) => ("gut", "Erfüllt"),
+        Some(false) => ("halt", "Offen"),
+        None => ("offen", "Nicht belegt"),
+    };
+    let _ = write!(
+        text,
+        "<li><strong class=\"{klasse}\">{status}</strong> · {titel} · {wert}</li>"
+    );
+}
+
+fn reifedatum(tag: Datum) -> String {
+    format!("{:02}.{:02}.", tag.tag(), tag.monat())
+}
+
+fn reife_werte(text: &mut String, reife: &depot_lage::reife::Reife) {
+    let paar = |(depot, korb)| format!("{} / Korb {}", prozent(depot), prozent(korb));
+    let netto_status = reife.netto_erfuellt();
+    let mut netto = reife.netto_tag.zip(reife.netto_bp).map_or_else(
+        || "Kein vollständiger Nettovergleich".to_owned(),
+        |(tag, werte)| format!("am {}: {}", reifedatum(tag), paar(werte)),
+    );
+    if netto_status.is_none() {
+        if let Some(tag) = reife.letzter_vergleichstag {
+            let grund = reife
+                .luecken
+                .iter()
+                .find(|(datum, _)| *datum == tag)
+                .map_or("Nettovergleich nicht berechenbar", |(_, grund)| grund);
+            let _ = write!(netto, " · {} {}", reifedatum(tag), maskiere(grund));
+        } else {
+            netto.push_str(" · Kein Vergleichstag");
+        }
+    }
+    reifezeile(
+        text,
+        "Netto über dem Korb nach gebuchten Ausführungskosten und KI-Kosten",
+        &netto,
+        netto_status,
+    );
+    let mut rueckgang = reife.rueckgang_bp.map_or_else(
+        || "Kein belegbarer Rückgang".to_owned(),
+        |werte| {
+            if reife.luecken.is_empty() {
+                paar(werte)
+            } else {
+                format!("Untergrenze {}", paar(werte))
+            }
+        },
+    );
+    if !reife.luecken.is_empty() {
+        let _ = write!(rueckgang, " · Lücken: {}", reife.luecken.len());
+        for (tag, grund) in reife.luecken.iter().take(5) {
+            let _ = write!(rueckgang, " · {} {}", reifedatum(*tag), maskiere(grund));
+        }
+        if reife.luecken.len() > 5 {
+            rueckgang.push_str(" · …");
+        }
+    } else if reife.letzter_vergleichstag.is_none() {
+        rueckgang.push_str(" · Kein Vergleichstag");
+    } else if reife.rueckgang_bp.is_none() {
+        rueckgang.push_str(" · Berechnung fehlgeschlagen");
+    }
+    reifezeile(
+        text,
+        "Größter Rückgang höchstens wie beim Korb",
+        &rueckgang,
+        reife.rueckgang_erfuellt(),
+    );
+}
+
 fn reifeampel(
     d: &crate::Dienst,
     stand: &depot_journal::Stand,
@@ -301,52 +373,60 @@ fn reifeampel(
     text: &mut String,
 ) {
     let reife = depot_lage::reife::ermittle(stand, werte, &depot_kern::Grenzen::standard());
-    let pruefbericht = crate::analyse::reifebericht(d, stand, jetzt);
-    let paar = |werte: Option<(i64, i64)>| {
-        werte.map_or_else(
-            || "–".into(),
-            |(p, k)| format!("{} / Korb {}", prozent(p), prozent(k)),
-        )
+    text.push_str("<section id=\"papier-reife\"><h3>Papier-Ampel V8</h3><p>Zeigt, ob der interne Papierhandel trägt. Die Echtgeldfreigabe richtet sich nach <a href=\"https://github.com/Funcry241/DepotSchlopf/blob/main/docs/ARCHITEKTUR.md#18-festschreibung-startwerte\">Kapitel 18 der Architektur</a>.</p><ul>");
+    reifezeile(
+        text,
+        "40 abgeschlossene Börsentage",
+        &format!("{} von 40", reife.handelstage),
+        Some(reife.genug_tage()),
+    );
+    let offen = if reife.offene_positionen == 1 {
+        "offene Position"
+    } else {
+        "offene Positionen"
     };
-    text.push_str("<section id=\"papier-reife\"><h3>Papierhandels-Reife</h3><p>Reine Anzeige. Alle fünf Kriterien werden einzeln geprüft.</p><ul>");
-    for (titel, wert, erfuellt) in [
-        (
-            "40 abgeschlossene Börsentage",
-            format!("{} von 40", reife.handelstage),
-            Some(reife.genug_tage()),
+    let kern = if reife.kernanlage {
+        " · Kernanlage zählt nicht"
+    } else {
+        ""
+    };
+    reifezeile(
+        text,
+        "30 abgeschlossene Trades",
+        &format!(
+            "{} von 30 abgeschlossen (Verkäufe mit belegtem Netto) · {} {offen}{kern}",
+            reife.trades, reife.offene_positionen
         ),
-        (
-            "30 abgeschlossene Trades",
-            format!("{} von 30", reife.trades),
-            Some(reife.genug_trades()),
-        ),
-        (
-            "Netto über dem Korb nach gebuchten Ausführungskosten und KI-Kosten",
-            paar(reife.netto_bp),
-            reife.netto_erfuellt(),
-        ),
-        (
-            "Größter Rückgang höchstens wie beim Korb",
-            paar(reife.rueckgang_bp),
-            reife.rueckgang_erfuellt(),
-        ),
-        (
-            "Prüfbericht ohne Rot im aktuellen Exportzeitraum",
-            String::new(),
-            pruefbericht,
-        ),
-    ] {
-        let (klasse, status) = match erfuellt {
-            Some(true) => ("gut", "Erfüllt"),
-            Some(false) => ("halt", "Offen"),
-            None => ("offen", "Nicht belegt"),
-        };
+        Some(reife.genug_trades()),
+    );
+    reife_werte(text, &reife);
+    match crate::analyse::reifebericht(d, stand, jetzt) {
+        Ok(bericht) => {
+            let titel = format!(
+                "Prüfbericht ohne Rot ({}–{})",
+                reifedatum(bericht.von),
+                reifedatum(bericht.bis),
+            );
+            let punkte = match bericht.rote_punkte {
+                0 => "0 rote Punkte".to_owned(),
+                1 => "1 roter Punkt".to_owned(),
+                anzahl => format!("{anzahl} rote Punkte"),
+            };
+            let wert = format!("{punkte} · <a href=\"/#analyse-zeitraum\">Zum Analyse-Export</a>");
+            reifezeile(text, &titel, &wert, Some(bericht.rote_punkte == 0));
+        }
+        Err(grund) => reifezeile(text, "Prüfbericht ohne Rot", grund, None),
+    }
+    text.push_str("</ul>");
+    for (tag, grund) in &reife.ausgelassen {
         let _ = write!(
             text,
-            "<li><strong class=\"{klasse}\">{status}</strong> · {titel} {wert}</li>"
+            "<p class=\"leise\">{} kein Vergleichstag: {}</p>",
+            reifedatum(*tag),
+            maskiere(grund),
         );
     }
-    text.push_str("</ul></section>");
+    text.push_str("</section>");
 }
 
 pub fn inhalt(d: &crate::Dienst, jetzt: Zeitpunkt, zeitraum: Zeitraum) -> (String, bool) {
@@ -465,6 +545,41 @@ mod tests {
             html.contains("data-wert=\"1000\">10,00 €</span> (frei ab 17.11.2026)"),
             "{html}"
         );
+    }
+
+    #[test]
+    fn papierampel_zeigt_alten_vergleich_und_hoechstens_fuenf_luecken() -> Result<(), String> {
+        let datum = |tag| Datum::neu(2026, 11, tag).ok_or("Datum".to_owned());
+        let reife = depot_lage::reife::Reife {
+            netto_tag: Some(datum(3)?),
+            netto_bp: Some((100, 50)),
+            letzter_vergleichstag: Some(datum(11)?),
+            rueckgang_bp: Some((0, 100)),
+            luecken: [4, 5, 6, 9, 10, 11]
+                .into_iter()
+                .map(|tag| Ok((datum(tag)?, "Korbkurs <ISIN> fehlt".into())))
+                .collect::<Result<_, String>>()?,
+            ..Default::default()
+        };
+        let mut html = String::new();
+        reife_werte(&mut html, &reife);
+        assert_eq!(html.matches("Nicht belegt</strong>").count(), 2, "{html}");
+        assert!(html.contains("am 03.11.: +1,00 % / Korb +0,50 %"), "{html}");
+        assert!(
+            html.contains("11.11. Korbkurs &lt;ISIN&gt; fehlt"),
+            "{html}"
+        );
+        assert!(
+            html.contains("Untergrenze ±0,00 % / Korb +1,00 %"),
+            "{html}"
+        );
+        assert!(html.contains("Lücken: 6"), "{html}");
+        let (_, luecken) = html.split_once("Lücken: 6").ok_or("Lücken fehlen")?;
+        assert_eq!(luecken.matches("Korbkurs").count(), 5, "{html}");
+        assert!(!luecken.contains("11.11."), "{html}");
+        assert!(luecken.contains("· …"), "{html}");
+        assert!(!html.contains("<ISIN>"), "{html}");
+        Ok(())
     }
 
     #[test]
