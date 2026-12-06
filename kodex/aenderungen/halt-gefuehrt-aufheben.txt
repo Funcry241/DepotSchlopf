@@ -1,5 +1,5 @@
 klasse: Funktion
-zweck: Den Papierhandel nach einem Halt mit geprüften Kontobelegen und persönlicher Bestätigung wieder zulassen
+zweck: Den Papierhandel nach einem Halt mit geprüften Kontobelegen, persönlicher Bestätigung und neuem Abgleich wieder zulassen
 pfade:
 README.md
 crates/depot_dienst/src/assets/stil.css
@@ -17,7 +17,9 @@ crates/depot_journal/src/bereichshalt.rs
 crates/depot_journal/src/bereichshalt/aufheben.rs
 crates/depot_journal/src/bereichshalt/identitaet.rs
 crates/depot_journal/src/bereichshalt/speicher.rs
+crates/depot_journal/src/papierabgleich.rs
 crates/depot_journal/tests/halt_wiederanlauf.rs
+crates/depot_journal/tests/ibkr_auftrag.rs
 crates/depot_sammler/src/ibkr.rs
 crates/depot_sammler/src/ibkr/identitaet.rs
 crates/depot_sammler/src/main.rs

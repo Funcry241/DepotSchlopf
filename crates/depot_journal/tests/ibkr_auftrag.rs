@@ -918,6 +918,159 @@ fn dienstneustart_sperrt_bis_zum_eigenen_frischen_papierabgleich() -> Result<(),
     Ok(())
 }
 
+fn pruefe_wiederanlauf_nach_halt(t: &Testfall) -> Result<(), String> {
+    use depot_journal::bereichshalt::{papier_angebot, papier_aufheben, pruefe};
+    use depot_journal::papierabgleich::FEHLT;
+
+    let daten = t.wurzel.join("daten");
+    let angebot = papier_angebot(&daten, t.zeit)?.ok_or("Haltangebot fehlt")?;
+    let mut broker = t.broker();
+    broker.schicken = Ok(t.antwort(KontoStatus::Offen, Vec::new())?);
+    assert!(papier_aufheben(&daten, "falscher Abdruck", t.zeit).is_err());
+    assert!(pruefe(&daten, &daten).is_err());
+
+    papier_aufheben(&daten, angebot.abdruck(), t.zeit)?;
+    pruefe(&daten, &daten)?;
+    {
+        let mut pilot = t.oeffnen()?;
+        let ergebnis = pilot.starten(&mut broker, &t.genehmigung, t.zeit);
+        assert!(
+            matches!(ergebnis, Err(Pilotfehler::Vorpruefung(grund)) if grund == FEHLT),
+            "Der Abgleich vor dem Halt darf keinen Versand erlauben: {ergebnis:?}"
+        );
+        assert_eq!(broker.sendungen, 0);
+        assert!(pilot.stand().auftrag(1).is_none());
+    }
+    {
+        let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+        frischer_abgleich(&daten, &mut journal)?;
+    }
+    // Ein verspäteter zweiter Klick darf den inzwischen neu erbrachten Beleg nicht entwerten.
+    assert!(papier_aufheben(&daten, angebot.abdruck(), t.zeit).is_err());
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.starten(&mut broker, &t.genehmigung, t.zeit))?,
+        Z::Angenommen
+    );
+    assert_eq!(broker.sendungen, 1);
+    Ok(())
+}
+
+#[test]
+fn wiederanlauf_nach_papierhalt_verlangt_neuen_abgleich_vor_versand() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    depot_journal::bereichshalt::setzen(&t.wurzel.join("daten"))?;
+    pruefe_wiederanlauf_nach_halt(&t)
+}
+
+#[test]
+fn wiederanlauf_nach_nothalt_verlangt_neuen_abgleich_vor_versand() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    depot_journal::bereichshalt::nothalt(&t.wurzel.join("daten"))?;
+    pruefe_wiederanlauf_nach_halt(&t)
+}
+
+#[test]
+fn wiederanlauf_nach_kontoverwechslung_verlangt_neuen_abgleich_vor_versand() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    use depot_journal::bereichshalt::{probe_beginnen, probe_bestaetigen, pruefe_gatewaykonten};
+
+    let t = Testfall::mit_papierkonto()?;
+    let daten = t.wurzel.join("daten");
+    let echt = vorbedingung(Bereich::<Echt>::einrichten(&daten, "U54321"))?;
+    assert!(pruefe_gatewaykonten(&daten, 4002, &[echt.konto().into()]).is_err());
+    for (port, konto) in [(4002, KONTO), (4001, echt.konto())] {
+        let lauf = probe_beginnen(&daten, port)?.ok_or("Identitätsprobe fehlt")?;
+        probe_bestaetigen(&daten, Some(&lauf), port, &[konto.into()], t.zeit)?;
+    }
+    pruefe_wiederanlauf_nach_halt(&t)
+}
+
+#[test]
+fn wiederanlauf_nach_halt_verwirft_schon_laufenden_abgleich() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Papier};
+    use depot_journal::bereichshalt::{papier_angebot, papier_aufheben, setzen};
+    use depot_journal::papierabgleich::{FEHLT, Papierabgleich};
+
+    let t = Testfall::mit_papierkonto()?;
+    let daten = t.wurzel.join("daten");
+    let papier = vorbedingung(Bereich::<Papier>::laden(&daten))?;
+    let tag = t.zeit.frankfurt_tag().ok_or("Tag")?;
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    let mut lauf = Papierabgleich::beginne(&papier, &mut journal, tag)?;
+    setzen(&daten)?;
+    let angebot = papier_angebot(&daten, t.zeit)?.ok_or("Haltangebot fehlt")?;
+    papier_aufheben(&daten, angebot.abdruck(), t.zeit)?;
+    vorbedingung(
+        lauf.journal()
+            .beobachte(tag, depot_kern::ibkr_papier::ABGLEICH_OK),
+    )?;
+    assert_eq!(lauf.abschliessen(), Err(FEHLT.into()));
+    drop(journal);
+
+    let mut broker = t.broker();
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(pilot.starten(&mut broker, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Vorpruefung(grund)) if grund == FEHLT));
+    assert_eq!(broker.sendungen, 0);
+    drop(pilot);
+
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    frischer_abgleich(&daten, &mut journal)?;
+    drop(journal);
+    broker.schicken = Ok(t.antwort(KontoStatus::Offen, Vec::new())?);
+    assert_eq!(
+        vorbedingung(t.oeffnen()?.starten(&mut broker, &t.genehmigung, t.zeit))?,
+        Z::Angenommen
+    );
+    assert_eq!(broker.sendungen, 1);
+    Ok(())
+}
+
+#[test]
+fn wiederanlauf_nach_halt_verlorener_beleg_reaktiviert_alten_abgleich_nicht() -> Result<(), String>
+{
+    use depot_journal::bereichshalt::{papier_angebot, papier_aufheben, setzen};
+    use depot_journal::papierabgleich::FEHLT;
+
+    let t = Testfall::mit_papierkonto()?;
+    let daten = t.wurzel.join("daten");
+    setzen(&daten)?;
+    let angebot = papier_angebot(&daten, t.zeit)?.ok_or("Haltangebot fehlt")?;
+    papier_aufheben(&daten, angebot.abdruck(), t.zeit)?;
+    vorbedingung(fs::remove_file(daten.join("abgleich-nach-halt.txt")))?;
+    assert!(depot_journal::papierabgleich::nach_halt_noetig(&daten));
+    let mut broker = t.broker();
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(pilot.starten(&mut broker, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Vorpruefung(grund)) if grund == FEHLT));
+    assert_eq!(broker.sendungen, 0);
+    assert!(pilot.stand().auftrag(1).is_none());
+    Ok(())
+}
+
+#[test]
+fn wiederanlauf_nach_halt_bei_schreibfehler_bleibt_gesperrt() -> Result<(), String> {
+    use depot_journal::bereichshalt::{papier_angebot, papier_aufheben, pruefe, setzen};
+
+    let t = Testfall::mit_papierkonto()?;
+    let daten = t.wurzel.join("daten");
+    setzen(&daten)?;
+    let angebot = papier_angebot(&daten, t.zeit)?.ok_or("Haltangebot fehlt")?;
+    let markierung = daten.join("abgleich-nach-halt.txt");
+    vorbedingung(fs::create_dir(&markierung))?;
+    assert!(papier_aufheben(&daten, angebot.abdruck(), t.zeit).is_err());
+    assert!(pruefe(&daten, &daten).is_err());
+    let mut broker = t.broker();
+    assert!(matches!(
+        t.oeffnen()?.starten(&mut broker, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Bereichshalt(_))
+    ));
+    assert_eq!(broker.sendungen, 0);
+    vorbedingung(fs::remove_dir(&markierung))?;
+    pruefe_wiederanlauf_nach_halt(&t)
+}
+
 #[test]
 fn sendesitzung_prueft_port_und_einziges_gatewaykonto_vor_der_reservierung() -> Result<(), String> {
     use depot_journal::bereich::BereichFehler;

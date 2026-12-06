@@ -9,6 +9,74 @@ fn stand_im_formular(html: &str) -> Option<&str> {
 }
 
 #[test]
+fn kopf_fuehrt_nach_dem_letzten_halt_bis_zum_neuen_papierabgleich() -> Result<(), String> {
+    use depot_journal::Journal;
+    use depot_journal::bereich::{Bereich, Papier};
+    use depot_journal::papierabgleich::{Papierabgleich, dienststart};
+
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let d = dienst(wurzel, false);
+    let zeit = donnerstag(18, 0)?;
+    let tag = zeit.frankfurt_tag().ok_or("Tag")?;
+    dienststart(&daten, &"1".repeat(64))?;
+    let kopf = || get(&d, "/papier/teil/kopf", zeit);
+    let hinweis = "Papierabgleich nötig.";
+    assert!(!kopf().contains(hinweis));
+    halt::setzen(&daten)?;
+    halt::nothalt(&daten)?;
+    let aufheben = || -> Result<(), String> {
+        let seite = get(&d, "/papier/", zeit);
+        let abdruck = stand_im_formular(&seite).ok_or("Haltangebot")?;
+        let post = formular_post(
+            "/papier/halt-aufheben",
+            &format!("t={TOKEN}&abdruck={abdruck}"),
+        );
+        let ja = Attrappe {
+            sperrfreigabe: true,
+            ..Attrappe::default()
+        };
+        assert_eq!(status(&behandle(&d, &ja, &post, zeit))?, 303);
+        Ok(())
+    };
+    aufheben()?;
+    let weiterer_halt = kopf();
+    assert!(weiterer_halt.contains("href=\"/papier/#bereichshalt\""));
+    assert!(!weiterer_halt.contains(hinweis));
+    aufheben()?;
+    let ohne_konto = kopf();
+    assert!(ohne_konto.contains(hinweis));
+    assert!(ohne_konto.contains("href=\"/papier/einrichtung#ibkr-papier\""));
+    assert!(get(&d, "/papier/einrichtung", zeit).contains("id=\"ibkr-papier\""));
+    assert!(!get(&d, "/echt/", zeit).contains(hinweis));
+
+    let konto = "DU12345";
+    Bereich::<Papier>::einrichten(&daten, konto).map_err(|e| e.to_string())?;
+    let papier = Bereich::<Papier>::laden(&daten).map_err(|e| e.to_string())?;
+    let ordner = daten.join("ibkr-papier").join(konto);
+    fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let pfad = ordner.join("journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    Journal::oeffnen(&pfad)
+        .and_then(|mut j| j.eroeffne_ibkr_papier(konto, depot_kern::Cent(100_000)))
+        .map_err(|e| format!("{e:?}"))?;
+    let ziel = get(&d, "/papier/einrichtung", zeit);
+    assert_eq!(ziel.matches(hinweis).count(), 1);
+    assert!(ziel.contains("id=\"ibkr-abgleich\"") && ziel.contains("Jetzt abgleichen"));
+    assert!(kopf().contains("href=\"/papier/einrichtung#ibkr-abgleich\""));
+    {
+        let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        let mut lauf = Papierabgleich::beginne(&papier, &mut j, tag)?;
+        lauf.journal()
+            .beobachte(tag, depot_kern::ibkr_papier::ABGLEICH_OK)
+            .map_err(|e| format!("{e:?}"))?;
+        lauf.abschliessen()?;
+    }
+    assert!(!kopf().contains(hinweis));
+    Ok(())
+}
+
+#[test]
 fn gefuehrter_papierhalt_prueft_herkunft_bereich_bestaetigung_und_wiederholung()
 -> Result<(), String> {
     let ort = ordner()?;

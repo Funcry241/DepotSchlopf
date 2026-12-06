@@ -2,13 +2,38 @@
 
 use crate::ib_gateway_start::Anmeldung;
 use crate::seiten::UpdateSperre;
-use crate::werkbank::{Art, Zustand};
+use crate::werkbank::{Art, Dienst, Zustand};
 use depot_kern::{Boerse, Datum};
+
+#[derive(Default)]
+pub(super) enum Wiederanlauf {
+    #[default]
+    KeinEingriff,
+    Halt(String),
+    AbgleichNoetig {
+        konto_gespeichert: bool,
+    },
+}
+
+impl Wiederanlauf {
+    pub(super) fn lesen(d: &Dienst) -> Self {
+        let daten = d.wurzel.join("daten");
+        if let Err(grund) = depot_journal::bereichshalt::pruefe(&daten, &daten) {
+            Self::Halt(grund)
+        } else if depot_journal::papierabgleich::nach_halt_noetig(&daten) {
+            Self::AbgleichNoetig {
+                konto_gespeichert: crate::ibkr_papier::gespeichert(d),
+            }
+        } else {
+            Self::KeinEingriff
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Kopf {
     pub(super) gateway_getrennt: bool,
-    pub(super) papierhalt: Option<String>,
+    pub(super) wiederanlauf: Wiederanlauf,
     naechster_abgleich: Option<(Datum, (u8, u8))>,
     pub(super) postausgang: Option<&'static str>,
 }
@@ -16,12 +41,12 @@ pub(super) struct Kopf {
 impl Kopf {
     pub(super) fn aus(
         anmeldung: Anmeldung,
-        papierhalt: Option<String>,
+        wiederanlauf: Wiederanlauf,
         stau: Option<bool>,
         naechster_abgleich: Option<(Datum, (u8, u8))>,
     ) -> Self {
         Self {
-            papierhalt,
+            wiederanlauf,
             naechster_abgleich,
             gateway_getrennt: matches!(anmeldung, Anmeldung::Noetig),
             postausgang: match stau {

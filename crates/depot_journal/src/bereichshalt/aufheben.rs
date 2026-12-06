@@ -95,6 +95,8 @@ pub fn papier_aufheben(
     gesehen: &str,
     bestaetigt_am: Zeitpunkt,
 ) -> Result<(), String> {
+    // Wie beim Versand: zuerst die Abgleichgeneration, danach die Haltverwaltung sperren.
+    let _generation = crate::papierabgleich::generation_sperren(daten)?;
     let _sperre = speicher::sperren(daten)?;
     let angebot = papier_angebot(daten, bestaetigt_am)?
         .filter(|a| a.abdruck() == gesehen)
@@ -106,6 +108,7 @@ pub fn papier_aufheben(
     }
     let pfad = daten.join(angebot.marker);
     let bisher = speicher::lesen(&pfad)?.ok_or("Dieser Halt ist bereits aufgehoben.")?;
+    crate::papierabgleich::nach_halt_entwerten(daten, gesehen)?;
     std::fs::remove_file(&pfad).map_err(|_| "Der Halt konnte nicht aufgehoben werden.")?;
     if verzeichnis_sync(&pfad).is_err() {
         speicher::schreiben(&pfad, &bisher)?;

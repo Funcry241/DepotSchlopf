@@ -407,7 +407,7 @@ fn betriebsleiste(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let daten = d.wurzel.join("daten");
     let anmeldung = ib_gateway_start::anmeldung(d, jetzt);
     let nachrichten = depot_journal::postausgang::staut_sich(&daten);
-    let papierhalt = depot_journal::bereichshalt::pruefe(&daten, &daten).err();
+    let wiederanlauf = betriebskopf::Wiederanlauf::lesen(d);
     let kurssperre = seiten::kurssperre_status(&d.wurzel.join("daten"), tag);
     let abgleich = tag.and_then(|tag| ibkr_abgleich::naechster_termin(d, tag));
     let z = d.sperre();
@@ -420,7 +420,7 @@ fn betriebsleiste(d: &Dienst, jetzt: Zeitpunkt) -> String {
         kurssperre.as_deref(),
         sperre.as_ref(),
         update_freigabe_offen,
-        &betriebskopf::Kopf::aus(anmeldung, papierhalt, nachrichten.ok(), abgleich),
+        &betriebskopf::Kopf::aus(anmeldung, wiederanlauf, nachrichten.ok(), abgleich),
     )
 }
 
