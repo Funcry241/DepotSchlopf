@@ -3,21 +3,21 @@
 pub(super) mod abgleich;
 mod ausfuehrungen;
 mod diagnose;
+pub(super) mod identitaet;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use depot_journal::bereich::{Bereich, BereichFehler, Papier};
 use depot_kern::Cent;
-use depot_kern::ibkr_papier::{KONTO_DATEI, kontonummer_gueltig};
 use ibapi::Client;
 use ibapi::accounts::types::AccountGroup;
 use ibapi::accounts::{AccountSummary, AccountSummaryResult, AccountSummaryTags, PositionUpdate};
 use ibapi::orders::{Action, Orders};
 use ibapi::subscriptions::SubscriptionItem;
 
-const ADRESSE: &str = "127.0.0.1:4002";
 const CLIENT_ID: i32 = 356;
 const FRIST: Duration = Duration::from_secs(15);
 const GATEWAY_NICHT_BEREIT: &str =
@@ -179,8 +179,8 @@ fn stueck(menge: f64) -> Result<u64, &'static str> {
         .map_err(|_| "Gateway meldet keine nichtnegative ganze Stückzahl.")
 }
 
-fn konten_pruefen(client: &Client, konto: &str, diagnose_aktiv: bool) -> Result<(), &'static str> {
-    let konten = client.managed_accounts().map_err(|e| {
+fn konten_lesen(client: &Client, diagnose_aktiv: bool) -> Result<Vec<String>, &'static str> {
+    client.managed_accounts().map_err(|e| {
         diagnose::fehler(diagnose_aktiv, &e);
         match e {
             ibapi::Error::Timeout => KONTOLISTE_TIMEOUT,
@@ -192,8 +192,31 @@ fn konten_pruefen(client: &Client, konto: &str, diagnose_aktiv: bool) -> Result<
             }
             _ => KONTOLISTE_FEHLT,
         }
-    })?;
-    let passend = matches!(konten.as_slice(), [gemeldet] if gemeldet == konto);
+    })
+}
+
+fn konten_pruefen(
+    client: &Client,
+    bereich: &Bereich<Papier>,
+    diagnose_aktiv: bool,
+) -> Result<(), &'static str> {
+    let konten = konten_lesen(client, diagnose_aktiv)?;
+    papierkonten_pruefen(bereich, &konten, diagnose_aktiv)
+}
+
+fn papierkonten_pruefen(
+    bereich: &Bereich<Papier>,
+    konten: &[String],
+    diagnose_aktiv: bool,
+) -> Result<(), &'static str> {
+    depot_journal::bereichshalt::pruefe_gatewaykonten(bereich.daten(), bereich.port(), konten)
+        .map_err(|grund| {
+            if diagnose_aktiv {
+                diagnose::zeile(&grund);
+            }
+            "Not-Halt: Kontoverwechslung. Sperrstatus und Konten beider Bereiche prüfen."
+        })?;
+    let passend = matches!(konten, [gemeldet] if gemeldet == bereich.konto());
     if diagnose_aktiv {
         diagnose::zeile(&format!(
             "Verwaltete Konten: {} | genau das konfigurierte Konto: {}",
@@ -364,11 +387,12 @@ fn orders_lesen(
 
 fn auszug(
     client: &Client,
-    konto: &str,
+    bereich: &Bereich<Papier>,
     diagnose_aktiv: bool,
     struktur_lesen: bool,
 ) -> Result<(Auszug, &'static str), &'static str> {
-    konten_pruefen(client, konto, diagnose_aktiv)?;
+    konten_pruefen(client, bereich, diagnose_aktiv)?;
+    let konto = bereich.konto();
     let salden = summen_lesen(client, konto, diagnose_aktiv, struktur_lesen);
     if !diagnose_aktiv && let Err(e) = salden {
         return Err(e);
@@ -409,27 +433,27 @@ fn auszug(
     ))
 }
 
-fn kontonummer(wurzel: &Path) -> Result<String, &'static str> {
-    let konto = std::fs::read_to_string(wurzel.join("daten").join(KONTO_DATEI))
-        .map_err(|_| KONTO_DATEI_FEHLT)?;
-    let konto = konto.trim();
-    if !kontonummer_gueltig(konto) {
-        return Err(KONTO_FORMAT);
-    }
-    Ok(konto.to_owned())
+fn papierbereich(wurzel: &Path) -> Result<Bereich<Papier>, &'static str> {
+    Bereich::<Papier>::laden(&wurzel.join("daten")).map_err(|e| match e {
+        BereichFehler::Kontonummer => KONTO_FORMAT,
+        _ => KONTO_DATEI_FEHLT,
+    })
 }
 
-fn hole(konto: &str) -> Result<Auszug, &'static str> {
-    hole_mit_diagnose(konto, false)
+fn hole(bereich: &Bereich<Papier>) -> Result<Auszug, &'static str> {
+    hole_mit_diagnose(bereich, false)
 }
 
-fn hole_mit_diagnose(konto: &str, diagnose_aktiv: bool) -> Result<Auszug, &'static str> {
-    let client = verbinde(diagnose_aktiv)?;
-    auszug(&client, konto, diagnose_aktiv, false).map(|(a, _)| a)
+fn hole_mit_diagnose(
+    bereich: &Bereich<Papier>,
+    diagnose_aktiv: bool,
+) -> Result<Auszug, &'static str> {
+    let client = verbinde(bereich, diagnose_aktiv)?;
+    auszug(&client, bereich, diagnose_aktiv, false).map(|(a, _)| a)
 }
 
-fn verbinde(diagnose_aktiv: bool) -> Result<Client, &'static str> {
-    Client::connect(ADRESSE, CLIENT_ID).map_err(|e| {
+fn verbinde(bereich: &Bereich<Papier>, diagnose_aktiv: bool) -> Result<Client, &'static str> {
+    Client::connect(&format!("127.0.0.1:{}", bereich.port()), CLIENT_ID).map_err(|e| {
         diagnose::fehler(diagnose_aktiv, &e);
         GATEWAY_NICHT_BEREIT
     })
@@ -449,9 +473,9 @@ fn vermerke_abruf(wurzel: &Path, konto: &str, auszug: Option<&Auszug>) -> Result
 
 /// Meldet das Ergebnis des lesenden Tests an die Oberfläche, ohne Kontostand oder Kontonummer auszugeben.
 pub fn pruefe_papier(wurzel: &Path) -> ExitCode {
-    let ergebnis = kontonummer(wurzel).and_then(|konto| {
-        let ergebnis = hole_mit_diagnose(&konto, true);
-        if let Err(grund) = vermerke_abruf(wurzel, &konto, ergebnis.as_ref().ok()) {
+    let ergebnis = papierbereich(wurzel).and_then(|bereich| {
+        let ergebnis = hole_mit_diagnose(&bereich, true);
+        if let Err(grund) = vermerke_abruf(wurzel, bereich.konto(), ergebnis.as_ref().ok()) {
             diagnose::zeile(grund);
             if ergebnis.is_ok() {
                 return Err(grund);
@@ -511,7 +535,7 @@ pub fn pruefe_papier(wurzel: &Path) -> ExitCode {
 }
 
 pub fn zeige_papier(wurzel: &Path) -> ExitCode {
-    let a = match kontonummer(wurzel).and_then(|konto| hole(&konto)) {
+    let a = match papierbereich(wurzel).and_then(|bereich| hole(&bereich)) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("[IBKR-Papier] {e}");
@@ -715,6 +739,7 @@ mod tests {
 
     #[test]
     fn nur_exakt_konfigurierte_papierkontonummern() {
+        use depot_kern::ibkr_papier::kontonummer_gueltig;
         assert!(kontonummer_gueltig("DU1234"));
         assert!(kontonummer_gueltig("DUR1234"));
         assert!(!kontonummer_gueltig("U1234"));

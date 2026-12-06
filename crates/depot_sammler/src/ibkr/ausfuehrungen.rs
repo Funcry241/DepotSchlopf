@@ -1,6 +1,7 @@
 //! Befristeter Ausführungsabruf der bestehenden IBKR-Papier-Sitzung.
 //! Der Nachweis erfasst die Antwort dieser API-Sitzung bis zum Abrufzeitpunkt.
 
+use depot_journal::bereich::{Bereich, Papier};
 use std::collections::BTreeSet;
 
 use depot_kern::ibkr_papier::{MAX_AUSFUEHRUNGEN, ausfuehrungs_id_gueltig};
@@ -173,7 +174,12 @@ fn verbindung_unterbrochen(code: i32) -> bool {
     )
 }
 
-pub(super) fn lesen(client: &Client, konto: &str, tag: Datum) -> Result<Nachweis, Fehler> {
+pub(super) fn lesen(
+    client: &Client,
+    bereich: &Bereich<Papier>,
+    tag: Datum,
+) -> Result<Nachweis, Fehler> {
+    let konto = bereich.konto();
     let hinweise = client.notice_stream().map_err(|_| Fehler::Gateway)?;
     // Aus dem Gateway-Handshake übernehmen wir den aktuellen UTC-Versatz.
     // Nur ein mit Frankfurt übereinstimmendes Tagesfenster deckt auch den
@@ -197,7 +203,7 @@ pub(super) fn lesen(client: &Client, konto: &str, tag: Datum) -> Result<Nachweis
     if ende < begann {
         return Err(Fehler::Zeitfenster);
     }
-    super::konten_pruefen(client, konto, false).map_err(|_| Fehler::Gateway)?;
+    super::konten_pruefen(client, bereich, false).map_err(|_| Fehler::Gateway)?;
     if !client.is_connected()
         || std::iter::from_fn(|| hinweise.try_next()).any(|n| verbindung_unterbrochen(n.code))
     {

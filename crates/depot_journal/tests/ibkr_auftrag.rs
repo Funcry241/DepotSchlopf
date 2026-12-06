@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use depot_journal::ibkr_auftrag::{
     Ausfuehrungsnachweis, Brokerausfall, Brokerorder, EuroTageslimit, Haltgrund, Kontrakt,
-    Papierbroker, Papierpilot, Pilotfehler, Suche, Vorpruefung,
+    Papierbroker, Papierpilot, Papiersender, Pilotfehler, Suche, Vorpruefung,
 };
 use depot_journal::{Art, AuftragsZustand as Z, Journal, KontoStatus, Kontoauszug, Meldung};
 use depot_kern::{
@@ -33,6 +33,57 @@ impl Drop for Testfall {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.wurzel);
     }
+}
+
+const BAUM: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn programmbeleg(daten: &std::path::Path) -> Result<(), String> {
+    use depot_journal::programmbeleg::{PROGRAMME, Stand};
+    static ABDRUCK: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
+    let abdruck = ABDRUCK
+        .get_or_init(|| {
+            let bytes = vorbedingung(fs::read(vorbedingung(std::env::current_exe())?))?;
+            Ok(depot_kern::abdruck::sha256_hex(&bytes))
+        })
+        .clone()?;
+    depot_journal::papierabgleich::dienststart(daten, &"1".repeat(64))?;
+    let name = BAUM.get(..16).ok_or("Standzeiger")?;
+    let ordner = daten.join("programm").join(name);
+    vorbedingung(fs::create_dir_all(&ordner))?;
+    let stand = Stand {
+        baum: BAUM.into(),
+        ordner,
+        abdruecke: PROGRAMME
+            .iter()
+            .map(|n| (n.to_string(), abdruck.clone()))
+            .collect(),
+    };
+    vorbedingung(fs::write(stand.ordner.join("stand.txt"), stand.als_text()))?;
+    vorbedingung(fs::write(
+        daten.join("programm/aktuell.txt"),
+        format!("{name}\n"),
+    ))?;
+    vorbedingung(fs::write(
+        daten.join("geprueft.txt"),
+        format!("geprueft-v1;{BAUM}\n"),
+    ))?;
+    vorbedingung(fs::write(
+        daten.join(depot_kern::ibkr_papier::KONTO_DATEI),
+        KONTO,
+    ))
+}
+
+fn frischer_abgleich(daten: &std::path::Path, journal: &mut Journal) -> Result<(), String> {
+    let papier = vorbedingung(depot_journal::bereich::Bereich::<
+        depot_journal::bereich::Papier,
+    >::laden(daten))?;
+    let tag = Datum::neu(2026, 12, 4).ok_or("Tag")?;
+    let mut lauf = depot_journal::papierabgleich::Papierabgleich::beginne(&papier, journal, tag)?;
+    vorbedingung(
+        lauf.journal()
+            .beobachte(tag, depot_kern::ibkr_papier::ABGLEICH_OK),
+    )?;
+    lauf.abschliessen()
 }
 
 fn vorbedingung<T, E: std::fmt::Debug>(r: Result<T, E>) -> Result<T, String> {
@@ -89,7 +140,7 @@ fn genehmigung(
 }
 
 impl Testfall {
-    fn neu() -> Result<Self, String> {
+    fn altjournal() -> Result<Self, String> {
         let test = Self::uninitialisiert()?;
         let mut j = vorbedingung(Journal::oeffnen(&test.pfad))?;
         let topf = vorbedingung(Topf::neu(TopfId::A, START))?;
@@ -118,6 +169,7 @@ impl Testfall {
             zeit,
         };
         vorbedingung(fs::create_dir_all(ordner))?;
+        programmbeleg(&test.wurzel.join("daten"))?;
         vorbedingung(Journal::einrichten(&test.pfad))?;
         Ok(test)
     }
@@ -126,6 +178,7 @@ impl Testfall {
         let test = Self::uninitialisiert()?;
         let mut journal = vorbedingung(Journal::oeffnen(&test.pfad))?;
         vorbedingung(journal.eroeffne_ibkr_papier(KONTO, START))?;
+        frischer_abgleich(&test.wurzel.join("daten"), &mut journal)?;
         Ok(test)
     }
 
@@ -153,6 +206,10 @@ impl Testfall {
 
     fn broker(&self) -> Fake {
         Fake {
+            port: 4002,
+            gateway_konten: vec![KONTO.into()],
+            wechsel: None,
+            identitaetspruefungen: 0,
             vorpruefung: Vorpruefung {
                 konto: KONTO.into(),
                 papier: true,
@@ -272,7 +329,16 @@ impl Testfall {
 }
 
 #[derive(Debug)]
+enum Sitzungswechsel {
+    Konto(String),
+    Halt(PathBuf),
+}
+
 struct Fake {
+    port: u16,
+    gateway_konten: Vec<String>,
+    wechsel: Option<(u32, Sitzungswechsel)>,
+    identitaetspruefungen: u32,
     vorpruefung: Vorpruefung,
     pfad: PathBuf,
     vorpruefungen: u32,
@@ -325,17 +391,8 @@ impl Papierbroker for Fake {
         Ok(self.vorpruefung.clone())
     }
 
-    fn sende(&mut self, order: &EuroTageslimit<'_>) -> Result<Brokerorder, Brokerausfall> {
-        self.sendungen = self.sendungen.saturating_add(1);
-        self.referenz = order.referenz().into();
-        // Der Pilot sperrt die Journaldatei weiterhin exklusiv. Der separat synchronisierte
-        // Vermerk bindet den bestätigten Stand genau zum Zeitpunkt des simulierten Versands.
-        self.versandvermerk = fs::read(self.pfad.with_extension("vermerk"))
-            .ok()
-            .map(|vermerk| (self.referenz.clone(), vermerk));
-        self.schicken
-            .clone()
-            .map(|order| Self::fuelle_referenz(order, &self.referenz))
+    fn versandverbindung(&mut self) -> Result<&mut dyn Papiersender, Brokerausfall> {
+        Ok(self)
     }
 
     fn suche(&mut self, anfrage: &Suche<'_>) -> Result<Option<Brokerorder>, Brokerausfall> {
@@ -348,6 +405,37 @@ impl Papierbroker for Fake {
         self.abgleichen
             .clone()
             .map(|order| order.map(|o| Self::fuelle_referenz(o, anfrage.referenz)))
+    }
+}
+
+impl Papiersender for Fake {
+    fn identitaet(&mut self) -> Result<(u16, Vec<String>), Brokerausfall> {
+        self.identitaetspruefungen = self.identitaetspruefungen.saturating_add(1);
+        if let Some((_, wechsel)) = self
+            .wechsel
+            .take_if(|(nr, _)| *nr == self.identitaetspruefungen)
+        {
+            match wechsel {
+                Sitzungswechsel::Konto(neu) => self.gateway_konten = vec![neu],
+                Sitzungswechsel::Halt(pfad) => {
+                    fs::write(pfad, []).map_err(|_| Brokerausfall::Unvollstaendig)?;
+                }
+            }
+        }
+        Ok((self.port, self.gateway_konten.clone()))
+    }
+
+    fn sende(&mut self, order: &EuroTageslimit<'_>) -> Result<Brokerorder, Brokerausfall> {
+        self.sendungen = self.sendungen.saturating_add(1);
+        self.referenz = order.referenz().into();
+        // Der Pilot sperrt die Journaldatei weiterhin exklusiv. Der separat synchronisierte
+        // Vermerk bindet den bestätigten Stand genau zum Zeitpunkt des simulierten Versands.
+        self.versandvermerk = fs::read(self.pfad.with_extension("vermerk"))
+            .ok()
+            .map(|vermerk| (self.referenz.clone(), vermerk));
+        self.schicken
+            .clone()
+            .map(|order| Self::fuelle_referenz(order, &self.referenz))
     }
 }
 
@@ -633,7 +721,7 @@ fn papiereroeffnung_bindet_konto_und_budget_einmalig() -> Result<(), String> {
 
 #[test]
 fn papiereroeffnung_verweigert_legacy_journal_und_falschen_versandbeleg() -> Result<(), String> {
-    let legacy = Testfall::neu()?;
+    let legacy = Testfall::altjournal()?;
     let mut journal = vorbedingung(Journal::oeffnen(&legacy.pfad))?;
     assert_eq!(
         journal.stand().ibkr_papier_ueberschuss(KONTO),
@@ -645,6 +733,17 @@ fn papiereroeffnung_verweigert_legacy_journal_und_falschen_versandbeleg() -> Res
             .is_err()
     );
     assert_eq!(journal.stand().startgeld_je_topf(TopfId::A), Some(START));
+
+    drop(journal);
+    let mut pilot = legacy.oeffnen()?;
+    let mut broker = legacy.broker();
+    assert!(matches!(
+        pilot.starten(&mut broker, &legacy.genehmigung, legacy.zeit),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
+    assert_eq!(broker.vorpruefungen, 0);
+    assert_eq!(broker.sendungen, 0);
+    assert!(pilot.stand().auftrag(1).is_none());
 
     let falsch = Testfall::uninitialisiert()?;
     let mut journal = vorbedingung(Journal::oeffnen(&falsch.pfad))?;
@@ -687,6 +786,7 @@ fn papierpilot_rechnet_mittel_und_ausfuehrung_mit_festem_ueberschuss_ab() -> Res
     let ueberschuss = Cent(900_000);
     let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
     vorbedingung(journal.eroeffne_ibkr_papier(KONTO, gesamt))?;
+    frischer_abgleich(&t.wurzel.join("daten"), &mut journal)?;
     drop(journal);
 
     let mut fake = t.broker();
@@ -759,8 +859,252 @@ fn papierpilot_rechnet_mittel_und_ausfuehrung_mit_festem_ueberschuss_ab() -> Res
 }
 
 #[test]
+fn dienstneustart_sperrt_bis_zum_eigenen_frischen_papierabgleich() -> Result<(), String> {
+    use depot_journal::papierabgleich::{FEHLT, Papierabgleich, dienststart};
+    let t = Testfall::mit_papierkonto()?;
+    let daten = t.wurzel.join("daten");
+    let papier = vorbedingung(depot_journal::bereich::Bereich::<
+        depot_journal::bereich::Papier,
+    >::laden(&daten))?;
+    let pfad = t.pfad.with_file_name("abgleich-dienststart.txt");
+    let vorhanden = vorbedingung(fs::read_to_string(&pfad))?;
+    let tag = t.zeit.frankfurt_tag().ok_or("Tag")?;
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    {
+        let mut lauf = Papierabgleich::beginne(&papier, &mut journal, tag)?;
+        // Die Sitzung dauert über den Neustart hinweg.
+        dienststart(&daten, &"2".repeat(64))?;
+        vorbedingung(
+            lauf.journal()
+                .beobachte(tag, depot_kern::ibkr_papier::ABGLEICH_OK),
+        )?;
+        assert!(lauf.abschliessen().is_err());
+    }
+    drop(journal);
+    let mut broker = t.broker();
+    for beleg in [
+        vorhanden.clone(),
+        vorhanden.replace(&"1".repeat(64), &"2".repeat(64)),
+        String::from("begonnen\n"),
+    ] {
+        vorbedingung(fs::write(&pfad, beleg))?;
+        let mut pilot = t.oeffnen()?;
+        assert!(
+            matches!(pilot.starten(&mut broker, &t.genehmigung, t.zeit), Err(Pilotfehler::Vorpruefung(grund)) if grund == FEHLT)
+        );
+        assert_eq!(broker.sendungen, 0);
+        assert!(pilot.stand().auftrag(1).is_none());
+    }
+    // Ein Abruf ohne abschließende Erfolgsbeobachtung zählt ebenfalls nicht.
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    assert!(
+        Papierabgleich::beginne(&papier, &mut journal, tag)?
+            .abschliessen()
+            .is_err()
+    );
+    frischer_abgleich(&daten, &mut journal)?;
+    drop(journal);
+    // Echtgeld ist eingerichtet, sein Gateway bleibt abgeschaltet und hat keinen Beleg.
+    let echt = vorbedingung(depot_journal::bereich::Bereich::<
+        depot_journal::bereich::Echt,
+    >::einrichten(&daten, "U54321"))?;
+    assert_eq!(vorbedingung(echt.letzte_gatewayidentitaet())?, None);
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starten(&mut broker, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
+    ));
+    assert_eq!(broker.sendungen, 1);
+    Ok(())
+}
+
+#[test]
+fn sendesitzung_prueft_port_und_einziges_gatewaykonto_vor_der_reservierung() -> Result<(), String> {
+    use depot_journal::bereich::BereichFehler;
+    for (port, konten, verriegelt) in [
+        (4001, vec![KONTO], true),
+        (4002, vec!["U12345"], true),
+        (4002, vec![KONTO, "U12345"], true),
+        (4002, vec!["DU54321"], false),
+        (4002, vec![], false),
+    ] {
+        let t = Testfall::mit_papierkonto()?;
+        let mut pilot = t.oeffnen()?;
+        let mut broker = t.broker();
+        broker.port = port;
+        broker.gateway_konten = konten.into_iter().map(str::to_owned).collect();
+        let ergebnis = pilot.starten(&mut broker, &t.genehmigung, t.zeit);
+        if verriegelt {
+            assert!(
+                matches!(ergebnis, Err(Pilotfehler::Bereichshalt(grund)) if grund.contains("Kontoverwechslung"))
+            );
+        } else {
+            assert!(matches!(
+                ergebnis,
+                Err(Pilotfehler::Bereich(BereichFehler::Gateway))
+            ));
+        }
+        assert_eq!(broker.sendungen, 0);
+        assert!(pilot.stand().auftrag(1).is_none());
+        if verriegelt {
+            let mut korrekt = t.broker();
+            assert!(matches!(
+                pilot.starten(&mut korrekt, &t.genehmigung, t.zeit),
+                Err(Pilotfehler::Bereichshalt(grund)) if grund.contains("Kontoverwechslung")
+            ));
+            assert_eq!(korrekt.sendungen, 0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn kontowechsel_oder_halt_nach_reservierung_verwirft_ohne_versand() -> Result<(), String> {
+    use depot_journal::bereich::BereichFehler;
+    for erwartet in [BereichFehler::Gateway, BereichFehler::Halt] {
+        let t = Testfall::mit_papierkonto()?;
+        let mut pilot = t.oeffnen()?;
+        let mut broker = t.broker();
+        broker.wechsel = Some((
+            2,
+            if erwartet == BereichFehler::Gateway {
+                Sitzungswechsel::Konto("DU54321".into())
+            } else {
+                Sitzungswechsel::Halt(t.wurzel.join("daten/bereich.halt"))
+            },
+        ));
+        let ergebnis = pilot.starten(&mut broker, &t.genehmigung, t.zeit);
+        if erwartet == BereichFehler::Gateway {
+            assert!(matches!(
+                ergebnis,
+                Err(Pilotfehler::Bereich(BereichFehler::Gateway))
+            ));
+        } else {
+            assert!(matches!(ergebnis, Err(Pilotfehler::Bereichshalt(_))));
+        }
+        assert_eq!(broker.sendungen, 0);
+        assert_eq!(
+            pilot.stand().auftrag(1).map(|a| a.zustand),
+            Some(Z::Verworfen)
+        );
+        drop(pilot);
+        assert_eq!(
+            vorbedingung(t.oeffnen()?.abgleichen(&mut broker))?,
+            Z::Verworfen
+        );
+        assert!(broker.gesucht.is_empty());
+        assert_eq!(broker.sendungen, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn nothalt_nach_dauerhaftem_versandvermerk_sperrt_den_transport_und_wiederholungen()
+-> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let mut pilot = t.oeffnen()?;
+    let mut broker = t.broker();
+    broker.wechsel = Some((3, Sitzungswechsel::Halt(t.wurzel.join("daten/not-halt"))));
+    assert!(matches!(
+        pilot.starten(&mut broker, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Bereichshalt(grund)) if grund.contains("Not-Halt")
+    ));
+    assert_eq!(broker.sendungen, 0);
+    assert_eq!(
+        pilot.stand().auftrag(1).map(|a| a.zustand),
+        Some(Z::Gesendet)
+    );
+    drop(pilot);
+
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.abgleichen(&mut broker),
+        Err(Pilotfehler::Halt(Haltgrund::KeinEindeutigerAuftrag))
+    ));
+    assert!(pilot.starten(&mut broker, &t.genehmigung, t.zeit).is_err());
+    assert_eq!(broker.gesucht.len(), 1);
+    assert_eq!(broker.sendungen, 0);
+    Ok(())
+}
+
+#[test]
+fn der_offene_pilot_liest_kontobeleg_halt_und_programmstand_fuer_jeden_versuch_neu()
+-> Result<(), String> {
+    use depot_journal::bereich::BereichFehler;
+    let t = Testfall::mit_papierkonto()?;
+    let daten = t.wurzel.join("daten");
+    let mut pilot = t.oeffnen()?;
+    let mut broker = t.broker();
+    let standpfad = "programm/0123456789abcdef/stand.txt";
+    let stand = vorbedingung(fs::read_to_string(daten.join(standpfad)))?;
+    // Nur der Sammler weicht ab. Ein gleiches anderes Programm belegt den Versand nicht.
+    let falscher_stand = stand
+        .lines()
+        .map(|z| {
+            if z.starts_with("depot_sammler=") {
+                format!("depot_sammler={}\n", "0".repeat(64))
+            } else {
+                format!("{z}\n")
+            }
+        })
+        .collect::<String>();
+    for (pfad, neu, erwartet) in [
+        (
+            "ibkr-papierkonto.txt",
+            Some("DU54321"),
+            BereichFehler::FremdesKonto,
+        ),
+        ("ibkr-papierkonto.txt", None, BereichFehler::Kontobeleg),
+        (
+            "geprueft.txt",
+            Some("geprueft-v1;fremd\n"),
+            BereichFehler::Programmstand,
+        ),
+        (
+            "programm/aktuell.txt",
+            Some("../fremd\n"),
+            BereichFehler::Programmstand,
+        ),
+        (
+            standpfad,
+            Some(falscher_stand.as_str()),
+            BereichFehler::Programmstand,
+        ),
+        (standpfad, None, BereichFehler::Programmstand),
+    ] {
+        let pfad = daten.join(pfad);
+        let alt = vorbedingung(fs::read(&pfad))?;
+        match neu {
+            Some(text) => vorbedingung(fs::write(&pfad, text))?,
+            None => vorbedingung(fs::remove_file(&pfad))?,
+        }
+        assert!(matches!(
+            pilot.starten(&mut broker, &t.genehmigung, t.zeit),
+            Err(Pilotfehler::Bereich(grund)) if grund == erwartet
+        ));
+        vorbedingung(fs::write(pfad, alt))?;
+        assert_eq!(broker.sendungen, 0);
+        assert!(pilot.stand().auftrag(1).is_none());
+    }
+    for halt in ["bereich.halt", "not-halt", "HALT"] {
+        let pfad = daten.join(halt);
+        vorbedingung(fs::write(&pfad, []))?;
+        assert!(pilot.starten(&mut broker, &t.genehmigung, t.zeit).is_err());
+        assert_eq!(broker.sendungen, 0);
+        assert!(pilot.stand().auftrag(1).is_none());
+        vorbedingung(fs::remove_file(pfad))?;
+    }
+    assert!(matches!(
+        pilot.starten(&mut broker, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
+    ));
+    assert_eq!(broker.sendungen, 1);
+    Ok(())
+}
+
+#[test]
 fn vorpruefung_sperrt_ungeeignete_papierkonto_und_kontrakt_belege() -> Result<(), String> {
-    let t = Testfall::neu()?;
+    let t = Testfall::mit_papierkonto()?;
     let baseline = vorbedingung(fs::read(&t.pfad))?;
     let faelle: [fn(&mut Vorpruefung); 15] = [
         |n| n.konto = "DU54321".into(),
@@ -828,7 +1172,7 @@ fn vorpruefung_sperrt_ungeeignete_papierkonto_und_kontrakt_belege() -> Result<()
 #[test]
 fn verbindungsverlust_klaert_offen_gefuellt_und_unbekannt_ohne_neuversand() -> Result<(), String> {
     for ziel in [Some(KontoStatus::Offen), Some(KontoStatus::Gefuellt), None] {
-        let t = Testfall::neu()?;
+        let t = Testfall::mit_papierkonto()?;
         let mut fake = t.broker();
         {
             let mut p = t.oeffnen()?;
@@ -876,7 +1220,7 @@ fn verbindungsverlust_klaert_offen_gefuellt_und_unbekannt_ohne_neuversand() -> R
 
 #[test]
 fn teilfuellung_wartet_auf_provision_und_bucht_doppelte_belege_nur_einmal() -> Result<(), String> {
-    let t = Testfall::neu()?;
+    let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
     let offen = t.ausfuehrung("F1.01", 2, 28_800, None)?;
     fake.schicken = Ok(t.antwort(KontoStatus::Offen, vec![offen.clone()])?);
@@ -1000,7 +1344,7 @@ fn pruefe_wiederholten_abgleich(
 
 #[test]
 fn storno_nach_teilfuellung_gibt_nur_den_rest_frei() -> Result<(), String> {
-    let t = Testfall::neu()?;
+    let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
     let gebuehr = Cent(100);
     let teil = t.ausfuehrung("F1.01", 2, 1, Some(gebuehr))?;
@@ -1021,7 +1365,7 @@ fn storno_nach_teilfuellung_gibt_nur_den_rest_frei() -> Result<(), String> {
 
 #[test]
 fn verfall_ohne_fuellung_gibt_die_ganze_reservierung_frei() -> Result<(), String> {
-    let t = Testfall::neu()?;
+    let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
     fake.schicken = Ok(t.antwort(KontoStatus::Offen, Vec::new())?);
     let mut pilot = t.oeffnen()?;
@@ -1040,7 +1384,7 @@ fn verfall_ohne_fuellung_gibt_die_ganze_reservierung_frei() -> Result<(), String
 
 #[test]
 fn direkte_ablehnung_nach_versand_gibt_reservierung_ohne_buchung_frei() -> Result<(), String> {
-    let t = Testfall::neu()?;
+    let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
     let ablehnung = t.antwort(KontoStatus::Abgelehnt, Vec::new())?;
     fake.schicken = Ok(ablehnung.clone());
@@ -1059,7 +1403,7 @@ fn direkte_ablehnung_nach_versand_gibt_reservierung_ohne_buchung_frei() -> Resul
 
 #[test]
 fn spaete_korrektur_haelt_ohne_zweite_buchung() -> Result<(), String> {
-    let t = Testfall::neu()?;
+    let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
     let aus = t.ausfuehrung("F1.01", 2, 1, Some(Cent(100)))?;
     let bericht = t.antwort(KontoStatus::Offen, vec![aus.clone()])?;
@@ -1102,7 +1446,7 @@ fn spaete_korrektur_haelt_ohne_zweite_buchung() -> Result<(), String> {
 
 #[test]
 fn ausfuehrung_und_korrektur_im_selben_abruf_buchen_nichts() -> Result<(), String> {
-    let t = Testfall::neu()?;
+    let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
     let erstfassung = t.ausfuehrung("F1.01", 2, 1, Some(Cent(100)))?;
     let korrektur = t.ausfuehrung("F1.02", 1, 1, Some(Cent(100)))?;
@@ -1119,7 +1463,7 @@ fn ausfuehrung_und_korrektur_im_selben_abruf_buchen_nichts() -> Result<(), Strin
 
 #[test]
 fn fremder_versuch_erhaelt_keine_brokerbindung() -> Result<(), String> {
-    let t = Testfall::neu()?;
+    let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
     let mut anderer = t.antwort(KontoStatus::Offen, Vec::new())?;
     anderer.referenz = "c1-000000000000000000000012".into();
@@ -1145,7 +1489,7 @@ fn fremder_versuch_erhaelt_keine_brokerbindung() -> Result<(), String> {
 
 #[test]
 fn fehlerhafter_mehrausfuehrungsbeleg_bucht_nichts() -> Result<(), String> {
-    let t = Testfall::neu()?;
+    let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
     let erste = t.ausfuehrung("F1.01", 2, 1, Some(Cent(100)))?;
     let mut zweite = t.ausfuehrung("F2.01", 1, 2, Some(Cent(100)))?;
@@ -1180,7 +1524,7 @@ fn setze_fixture(pfad: &std::path::Path, eintraege: &[(Art, &str)]) -> Result<()
 
 #[test]
 fn wiederanlauf_vor_und_nach_versandbeleg_und_wiederlesen() -> Result<(), String> {
-    let t = Testfall::neu()?;
+    let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
     let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
     assert!(journal.anhaengen(Art::IbkrPilot, "kennung;1;4711").is_err());
@@ -1241,7 +1585,7 @@ fn wiederanlauf_vor_und_nach_versandbeleg_und_wiederlesen() -> Result<(), String
 
 #[test]
 fn vor_pilot_belegte_alte_zustaende_bleiben_lesbar() -> Result<(), String> {
-    let t = Testfall::neu()?;
+    let t = Testfall::altjournal()?;
     let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
     vorbedingung(journal.reserviere_auftrag(&Grenzen::standard(), TopfId::A, &t.genehmigung))?;
     vorbedingung(journal.melde(1, &Meldung::Gesendet))?;

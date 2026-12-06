@@ -36,6 +36,7 @@ fn profilkopf_zeigt_das_starteigene_papierprofil_auf_jeder_seite() -> Result<(),
         );
         assert!(profilkopf.contains("IBKR-Papierkonto · ••••1234"), "{pfad}");
         assert!(!profilkopf.contains(konto), "{pfad}");
+        assert!(profilkopf.contains("/papier/#bereichshalt"), "{pfad}");
     }
 
     let depot = get(&d, "/papier/depot", zeit);
@@ -123,6 +124,109 @@ fn nicht_eingerichteter_echtgeldpfad_greift_nicht_auf_papierkonto_zu() -> Result
 
     fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[test]
+fn lokale_echt_einrichtung_ist_getrennt_vom_papierkonto_und_handelt_nicht() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let papierkonto = daten.join("ibkr-papierkonto.txt");
+    fs::write(&papierkonto, "DU76543210").map_err(|e| e.to_string())?;
+    let d = dienst(wurzel.clone(), false);
+    let zeit = donnerstag(12, 0)?;
+    let anlegen = |pfad, f: &str| behandle(&d, &Attrappe::default(), &formular_post(pfad, f), zeit);
+    let konto = "U12346789";
+    let formular = format!("t={TOKEN}&konto={konto}");
+
+    assert!(get(&d, "/echt/einrichtung", zeit).contains("Konto lokal zuordnen"));
+    assert!(!daten.join("echt").exists());
+    for pfad in [
+        "/einrichtung",
+        "/papier/einrichtung",
+        "/papier/echt/einrichtung",
+    ] {
+        assert_eq!(status(&anlegen(pfad, &formular))?, 404);
+    }
+    let ohne_token = anlegen("/echt/einrichtung", "konto=U12346789");
+    assert_eq!(status(&ohne_token)?, 403);
+    assert!(text(&ohne_token).contains("data-betriebsprofil=\"echtgeld\""));
+    assert_eq!(
+        status(&anlegen(
+            "/echt/einrichtung",
+            &format!("t={TOKEN}&konto=DU76543210")
+        ))?,
+        409
+    );
+    assert!(!daten.join("echt/umgebung.txt").exists());
+    let antwort = anlegen("/echt/einrichtung", &formular);
+    assert_eq!(status(&antwort)?, 303);
+    assert!(text(&antwort).contains("Location: /echt/\r\n"));
+    let html = get(&d, "/echt/", zeit);
+    assert!(html.contains("IBKR-Echtkonto · ••••6789"));
+    assert!(html.contains("Echtgeldhandel ist noch nicht freigegeben"));
+    assert!(html.contains("action=\"/echt/export\""));
+    assert_eq!(status(&anlegen("/echt/export", "t=falsch"))?, 403);
+    let beleg = anlegen("/echt/export", &format!("t={TOKEN}"));
+    assert_eq!(status(&beleg)?, 200);
+    assert!(text(&beleg).contains("application/zip"));
+    assert!(!html.contains(konto));
+    assert!(!html.contains("••••3210"));
+    assert!(get(&d, "/?profil=echt", zeit).contains("IBKR-Papierkonto · ••••3210"));
+    for pfad in ["/echt/ibkr-papier", "/echt/ausfuehren"] {
+        let antwort = anlegen(pfad, &format!("t={TOKEN}&art=papier&konto=DU99999"));
+        assert_eq!(status(&antwort)?, 404);
+        assert!(text(&antwort).contains("data-betriebsprofil=\"echtgeld\""));
+        assert!(text(&antwort).contains("href=\"/echt/\">Zurück"));
+    }
+    assert_eq!(
+        fs::read_to_string(papierkonto).map_err(|e| e.to_string())?,
+        "DU76543210"
+    );
+    assert!(d.sperre().warteschlange.is_empty());
+    assert!(!daten.join("echt/journal.txt").exists());
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}
+
+#[test]
+fn haltformulare_sperren_nur_ihren_bereich_und_nothalt_beide() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let d = dienst(wurzel.clone(), false);
+    let zeit = donnerstag(12, 0)?;
+    let formular =
+        |ziel, inhalt: &str| behandle(&d, &Attrappe::default(), &formular_post(ziel, inhalt), zeit);
+    let tokenfeld = format!("t={TOKEN}");
+    assert_eq!(
+        status(&formular(
+            "/echt/einrichtung",
+            &format!("{tokenfeld}&konto=U12346789")
+        ))?,
+        303
+    );
+    assert!(get(&d, "/echt/", zeit).contains("action=\"/echt/halt\""));
+    assert!(get(&d, "/papier/", zeit).contains("action=\"/papier/halt\""));
+    for pfad in ["/halt", "/echt/halt", "/not-halt", "/papier/not-halt"] {
+        let _ = get(&d, pfad, zeit);
+        assert_eq!(status(&formular(pfad, "t=falsch"))?, 403);
+    }
+    let echt = daten.join("echt");
+    let pruefe = |bereich| depot_journal::bereichshalt::pruefe(&daten, bereich);
+    assert!(pruefe(&daten).is_ok() && pruefe(&echt).is_ok());
+    assert_eq!(status(&formular("/echt/halt", &tokenfeld))?, 303);
+    assert!(pruefe(&daten).is_ok() && pruefe(&echt).is_err());
+    assert!(get(&d, "/echt/", zeit).contains("<strong>Halt</strong>"));
+    assert_eq!(status(&formular("/not-halt", &tokenfeld))?, 303);
+    assert!(pruefe(&daten).is_err() && pruefe(&echt).is_err());
+    assert!(get(&d, "/", zeit).contains("<strong>Halt</strong>"));
+    let gemeldet = ["U12345".to_owned()];
+    assert!(depot_journal::bereichshalt::pruefe_gatewaykonten(&daten, 4002, &gemeldet).is_err());
+    for pfad in ["/papier/", "/echt/"] {
+        assert!(
+            get(&d, pfad, zeit).contains("Not-Halt: Kontoverwechslung"),
+            "{pfad}"
+        );
+    }
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
 }
 
 #[test]

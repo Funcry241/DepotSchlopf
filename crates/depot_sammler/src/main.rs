@@ -725,13 +725,14 @@ fn main() -> ExitCode {
         ["termine"] => termine(&wurzel, &journal),
         ["estr-index"] => estr_index(),
         ["nachrichten"] => nachrichten(&wurzel, &journal),
+        ["ibkr", "echt", "pruefen"] => ibkr::identitaet::ausfuehren(&wurzel),
         ["ibkr", "papier"] => ibkr::zeige_papier(&wurzel),
         ["ibkr", "papier", "pruefen"] => ibkr::pruefe_papier(&wurzel),
         ["ibkr", "journal-einrichten"] => ibkr::abgleich::einrichten(&wurzel),
         ["ibkr", "abgleichen"] => ibkr::abgleich::abgleichen(&wurzel),
         _ => {
             eprintln!(
-                "Aufruf: run.cmd kurse [xetra|nyse|diagnose] | run.cmd kurse einrichten | run.cmd nachrichten | run.cmd termine | run.cmd ibkr [papier|journal-einrichten|abgleichen]"
+                "Aufruf: run.cmd kurse [xetra|nyse|diagnose] | run.cmd kurse einrichten | run.cmd nachrichten | run.cmd termine | run.cmd ibkr [papier|journal-einrichten|abgleichen] | run.cmd ibkr echt pruefen"
             );
             ExitCode::from(2)
         }

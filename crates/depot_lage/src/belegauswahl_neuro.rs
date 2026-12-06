@@ -18,7 +18,7 @@ pub fn eingaben(
     limit: usize,
 ) -> String {
     let kopf = format!(
-        "{{\"format\":\"neuro2026-vorbereitung-v1\",\"schema\":\"{SCHEMA}\",\"merkmale_sha\":\"{}\",\"journal_sha\":\"{}\",\"journal_bytes\":{},\"von\":\"{}\",\"bis\":\"{}\"}}\n",
+        "{{\"format\":\"neuro2026-vorbereitung-v1\",\"schema\":\"{SCHEMA}\",\"merkmale_sha\":\"{}\",\"bereich\":\"papier\",\"journal_sha\":\"{}\",\"journal_bytes\":{},\"von\":\"{}\",\"bis\":\"{}\"}}\n",
         sha256_hex(SCHEMA.as_bytes()),
         sha256_hex(original.as_bytes()),
         original.len(),
@@ -102,7 +102,7 @@ pub fn eingaben(
                         rang.paarmerkmale(text, &these, i.saturating_add(1));
                     let _ = writeln!(
                         aus,
-                        "{{\"tag\":\"{tag}\",\"stichtag\":\"{zeit}\",\"berater\":\"{wer:?}\",\"isin\":\"{isin}\",\"ref\":\"{tag}#{platz}:{hash}\",\"x\":[{bezug},{termin},{platz}],\"grundrang\":{}}}",
+                        "{{\"tag\":\"{tag}\",\"bereich\":\"papier\",\"stichtag\":\"{zeit}\",\"berater\":\"{wer:?}\",\"isin\":\"{isin}\",\"ref\":\"{tag}#{platz}:{hash}\",\"x\":[{bezug},{termin},{platz}],\"grundrang\":{}}}",
                         rangindex.saturating_add(1)
                     );
                     if aus.len() > limit {

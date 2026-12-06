@@ -484,14 +484,14 @@ fn analyseexport_enthaelt_genaue_paare_und_urteilsanzahl() -> Result<(), String>
     faelle.sort_by_key(|fall| fall.grundmerkmale);
 
     let mut erwartet = format!(
-        "{{\"format\":\"depot-belegpaar-v1\",\"merkmale\":[\"wertbezug\",\"termin\",\"thesenwortanteil\",\"aktualitaet\"],\"journal_sha\":\"{abdruck}\",\"von\":\"{tag}\",\"bis\":\"{tag}\",\"urteile_lesbar\":true,\"menschlich_bearbeitet\":1,\"menschlich_bewertet\":1,\"ki_uebereinstimmungen\":0}}\n"
+        "{{\"format\":\"depot-belegpaar-v1\",\"merkmale\":[\"wertbezug\",\"termin\",\"thesenwortanteil\",\"aktualitaet\"],\"bereich\":\"papier\",\"journal_sha\":\"{abdruck}\",\"von\":\"{tag}\",\"bis\":\"{tag}\",\"urteile_lesbar\":true,\"menschlich_bearbeitet\":1,\"menschlich_bewertet\":1,\"ki_uebereinstimmungen\":0}}\n"
     );
     for (index, fall) in faelle.iter().enumerate() {
         let z = fall.zuordnung();
         let platz = index.saturating_add(1);
         writeln!(
             erwartet,
-            "{{\"tag\":\"{tag}\",\"stichtag\":\"{zeit}\",\"fall_id\":\"{}\",\"berater\":\"Maus\",\"isin\":\"DE0007164600\",\"thesentag\":\"2026-11-04\",\"thesen_sha\":\"{}\",\"ref\":\"{}\",\"x\":[0.000,0.000,0.000,0.994],\"fragenplatz\":{platz},\"grundrang\":{platz}}}",
+            "{{\"tag\":\"{tag}\",\"bereich\":\"papier\",\"stichtag\":\"{zeit}\",\"fall_id\":\"{}\",\"berater\":\"Maus\",\"isin\":\"DE0007164600\",\"thesentag\":\"2026-11-04\",\"thesen_sha\":\"{}\",\"ref\":\"{}\",\"x\":[0.000,0.000,0.000,0.994],\"fragenplatz\":{platz},\"grundrang\":{platz}}}",
             fall.kennung, z.thesen_sha, z.referenz
         ).map_err(|e| e.to_string())?;
     }

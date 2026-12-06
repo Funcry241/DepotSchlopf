@@ -2,8 +2,8 @@ use std::fs;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use depot_journal::ibkr_auftrag::{
-    Brokerausfall, Brokerorder, EuroTageslimit, Kontrakt, Papierbroker, Papierpilot, Suche,
-    Vorpruefung,
+    Brokerausfall, Brokerorder, EuroTageslimit, Kontrakt, Papierbroker, Papierpilot, Papiersender,
+    Suche, Vorpruefung,
 };
 use depot_journal::{AuftragsZustand, KontoStatus, Meldung};
 use depot_kern::{
@@ -22,6 +22,57 @@ const BROKER_ID: i64 = 9_876_543_210;
 const START: Cent = LANGFRIST.startkapital;
 const KURS: Cent = Cent(5_000);
 
+const BAUM: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn programmbeleg(daten: &std::path::Path) -> Result<(), String> {
+    use depot_journal::programmbeleg::{PROGRAMME, Stand};
+    static ABDRUCK: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
+    let abdruck = ABDRUCK
+        .get_or_init(|| {
+            let bytes = vorbedingung(fs::read(vorbedingung(std::env::current_exe())?))?;
+            Ok(depot_kern::abdruck::sha256_hex(&bytes))
+        })
+        .clone()?;
+    depot_journal::papierabgleich::dienststart(daten, &"1".repeat(64))?;
+    let name = BAUM.get(..16).ok_or("Standzeiger")?;
+    let ordner = daten.join("programm").join(name);
+    vorbedingung(fs::create_dir_all(&ordner))?;
+    let stand = Stand {
+        baum: BAUM.into(),
+        ordner,
+        abdruecke: PROGRAMME
+            .iter()
+            .map(|n| (n.to_string(), abdruck.clone()))
+            .collect(),
+    };
+    vorbedingung(fs::write(stand.ordner.join("stand.txt"), stand.als_text()))?;
+    vorbedingung(fs::write(
+        daten.join("programm/aktuell.txt"),
+        format!("{name}\n"),
+    ))?;
+    vorbedingung(fs::write(
+        daten.join("geprueft.txt"),
+        format!("geprueft-v1;{BAUM}\n"),
+    ))?;
+    vorbedingung(fs::write(
+        daten.join(depot_kern::ibkr_papier::KONTO_DATEI),
+        KONTO,
+    ))
+}
+
+fn frischer_abgleich(daten: &std::path::Path, journal: &mut Journal) -> Result<(), String> {
+    let papier = vorbedingung(depot_journal::bereich::Bereich::<
+        depot_journal::bereich::Papier,
+    >::laden(daten))?;
+    let tag = Datum::neu(2026, 12, 4).ok_or("Tag")?;
+    let mut lauf = depot_journal::papierabgleich::Papierabgleich::beginne(&papier, journal, tag)?;
+    vorbedingung(
+        lauf.journal()
+            .beobachte(tag, depot_kern::ibkr_papier::ABGLEICH_OK),
+    )?;
+    lauf.abschliessen()
+}
+
 fn vorbedingung<T, E: std::fmt::Debug>(r: Result<T, E>) -> Result<T, String> {
     r.map_err(|fehler| format!("{fehler:?}"))
 }
@@ -37,10 +88,16 @@ impl Testjournal {
         vorbedingung(fs::create_dir(&wurzel))?;
         let test = Self(wurzel);
         vorbedingung(fs::create_dir_all(ordner(&test.0, KONTO)))?;
+        programmbeleg(&test.0.join("daten"))?;
         vorbedingung(Journal::einrichten(&test.pfad()))?;
+        Ok(test)
+    }
+
+    fn papierpilot() -> Result<Self, String> {
+        let test = Self::neu()?;
         let mut journal = test.oeffnen()?;
-        let topf = vorbedingung(Topf::neu(TopfId::A, START))?;
-        vorbedingung(journal.setze_topf(&topf))?;
+        vorbedingung(journal.eroeffne_ibkr_papier(KONTO, START))?;
+        frischer_abgleich(&test.0.join("daten"), &mut journal)?;
         Ok(test)
     }
 
@@ -133,6 +190,20 @@ impl Papierbroker for Probebroker {
         })
     }
 
+    fn versandverbindung(&mut self) -> Result<&mut dyn Papiersender, Brokerausfall> {
+        Ok(self)
+    }
+
+    fn suche(&mut self, _: &Suche<'_>) -> Result<Option<Brokerorder>, Brokerausfall> {
+        Err(Brokerausfall::KeineAntwort)
+    }
+}
+
+impl Papiersender for Probebroker {
+    fn identitaet(&mut self) -> Result<(u16, Vec<String>), Brokerausfall> {
+        Ok((4002, vec![KONTO.into()]))
+    }
+
     fn sende(&mut self, order: &EuroTageslimit<'_>) -> Result<Brokerorder, Brokerausfall> {
         self.referenz = order.referenz().into();
         if self.bestaetigung_fehlt {
@@ -160,10 +231,6 @@ impl Papierbroker for Probebroker {
                 ..Kontoauszug::default()
             },
         })
-    }
-
-    fn suche(&mut self, _: &Suche<'_>) -> Result<Option<Brokerorder>, Brokerausfall> {
-        Err(Brokerausfall::KeineAntwort)
     }
 }
 
@@ -199,7 +266,7 @@ fn auszug(orders: Vec<OffeneOrder>) -> Auszug {
 fn abgleich_erkennt_pilotauftrag_aus_dem_wieder_geoeffneten_journal() -> Result<(), String> {
     let (zeit, isin) = zeit_und_isin()?;
     let genehmigung = genehmigung(&isin, zeit)?;
-    let test = Testjournal::neu()?;
+    let test = Testjournal::papierpilot()?;
     let mut broker = Probebroker {
         zeit,
         referenz: String::new(),
@@ -268,7 +335,7 @@ fn abgleich_erkennt_pilotauftrag_aus_dem_wieder_geoeffneten_journal() -> Result<
 fn unbekannter_versand_bleibt_auch_mit_passender_referenz_offen() -> Result<(), String> {
     let (zeit, isin) = zeit_und_isin()?;
     let genehmigung = genehmigung(&isin, zeit)?;
-    let test = Testjournal::neu()?;
+    let test = Testjournal::papierpilot()?;
     let mut broker = Probebroker {
         zeit,
         referenz: String::new(),
@@ -298,6 +365,7 @@ fn bisherige_numerische_referenz_bleibt_fuer_andere_auftraege_gueltig() -> Resul
     let genehmigung = genehmigung(&isin, zeit)?;
     let test = Testjournal::neu()?;
     let mut journal = test.oeffnen()?;
+    vorbedingung(journal.setze_topf(&vorbedingung(Topf::neu(TopfId::A, START))?))?;
     let auftrag = genehmigung.auftrag();
     let nummer = auftrag.kennung.nr();
     vorbedingung(journal.reserviere_auftrag(&Grenzen::standard(), TopfId::A, &genehmigung))?;

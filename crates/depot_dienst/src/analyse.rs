@@ -19,6 +19,7 @@ mod ablauf;
 mod entscheidungsgrundlage;
 mod fehler;
 mod historie;
+mod ibkr_belege;
 mod journal;
 mod ki_kosten;
 mod kursgrundlage;
@@ -29,6 +30,8 @@ mod nachher;
 mod orders;
 mod pruefbericht;
 mod schutz;
+
+pub(crate) use ibkr_belege::echt_exportieren;
 
 const MIB: u64 = 1024 * 1024;
 const JOURNAL_MAX: u64 = 48 * MIB;
@@ -674,6 +677,7 @@ fn archiv<'a>(
             zeitraum.von, zeitraum.bis
         )
     };
+    manifest.push_str("bereich=papier\n");
     let mut zip = Zip::default();
     let mut summe = 0_usize;
     let mut bericht = String::from("\n## Schwärzungsbericht\n\n");
@@ -775,7 +779,7 @@ fn ausfuehrungen_csv(
 ) -> String {
     use depot_lage::ausfuehrung::Richtung;
     let mut csv = String::from(
-        "Nr;Topf;ISIN;Richtung;Stück;Versand UTC;Frist UTC;Zustand;Bezug EUR;Limit EUR;Limit bp;Füllpreis EUR;Füllpreis bp;Schluss EUR;Schluss bp;Modellspread bp\n",
+        "Nr;Topf;ISIN;Richtung;Stück;Versand UTC;Frist UTC;Zustand;Bezug EUR;Limit EUR;Limit bp;Füllpreis EUR;Füllpreis bp;Schluss EUR;Schluss bp;Modellspread bp;Bereich\n",
     );
     let Some(stand) = stand else { return csv };
     let preis = |wert: Option<depot_kern::Preis>| {
@@ -801,7 +805,7 @@ fn ausfuehrungen_csv(
         };
         let _ = writeln!(
             csv,
-            "{};{:?};{};{richtung};{};{};{};{};{};{};{};{};{};{};{};{}",
+            "{};{:?};{};{richtung};{};{};{};{};{};{};{};{};{};{};{};{};Papier",
             z.nr,
             z.topf,
             z.isin,
@@ -1073,11 +1077,12 @@ pub(crate) fn exportieren(
     pruefbericht.push_str(&massstab::bericht(massstab, |von, bis| {
         massstab::geldmarkt(d, &daten, von, bis)
     }));
+    let ibkr_belege = ibkr_belege::papier(&daten, zeitraum, &mut luecken);
     let datum = zeitraum.titel();
     let liesmich = format!(
         "# DepotSchlopf · Analyse-Export {datum}\n\n## Aktueller Depotstand\n{kurz}\n\
-         ## Datenbasis\nPapiergeld. Zeiten ohne Zeitzonenangabe stehen in Frankfurter Ortszeit. \
-         Depotstand und Konfiguration beziehen sich auf den Exportzeitpunkt.\n\
+         ## Datenbasis\nBereich Papiergeld. Das interne Papierdepot und das IBKR-Papierkonto haben getrennte Journale. Zeiten ohne Zeitzonenangabe stehen in Frankfurter Ortszeit. \
+         Der IBKR-Belegindex nennt die Eröffnung und datierbare Einträge im Zeitraum. Depotstand und Konfiguration beziehen sich auf den Exportzeitpunkt.\n\
          Rohdaten, Laufprotokolle und vollständige Prompts sind nie enthalten.\n\
          Alpha-Vantage- und Tiingo-Schlüssel ohne festes Präfix erkennt der Export am hinterlegten Wert.\n\
          ## Lücken\n{luecken}"
@@ -1100,6 +1105,7 @@ pub(crate) fn exportieren(
         ("06_konfiguration.md", konfiguration),
         ("07_version.md", programmstand(d.version.as_deref())),
         ("ausfuehrungen.csv", ausfuehrungen),
+        ("ibkr_papierbelege.csv", ibkr_belege),
         ("neuro2026_eingaben.jsonl", neuroeingaben),
         ("neuro2026_belegpaare.jsonl", neuropaare),
     ];
@@ -1250,9 +1256,9 @@ mod tests {
         let zeitraum = Zeitraum { von: tag, bis: tag };
         let csv = ausfuehrungen_csv(Some(&Stand::default()), &[], zeitraum);
         assert!(csv.starts_with("Nr;Topf;ISIN;Richtung;Stück;"));
-        assert!(
-            csv.contains("Füllpreis EUR;Füllpreis bp;Schluss EUR;Schluss bp;Modellspread bp\n")
-        );
+        assert!(csv.contains(
+            "Füllpreis EUR;Füllpreis bp;Schluss EUR;Schluss bp;Modellspread bp;Bereich\n"
+        ));
         assert_eq!(csv, ausfuehrungen_csv(None, &[], zeitraum));
         Ok(())
     }

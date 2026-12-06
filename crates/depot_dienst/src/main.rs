@@ -37,14 +37,27 @@ const VERBINDUNGEN_MAX: usize = 32;
 fn bediene(d: &Arc<Dienst>, u: &Arc<dyn Umwelt>, mut strom: TcpStream) {
     let _ = strom.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = strom.set_write_timeout(Some(Duration::from_secs(10)));
-    let antwort = match http::lies(&mut strom) {
+    let antwort = match http::lies_mit_profil(&mut strom) {
         Ok(anfrage) => match jetzt() {
             Some(t) => behandle_am_desktop(d, u, &anfrage, t),
-            None => depot_dienst::seiten::fehler(500, "Uhr liefert keinen Zeitpunkt"),
+            None => depot_dienst::seiten::fehler_im_profil(
+                depot_dienst::seiten::Betriebsprofil::aus_pfad(&anfrage.pfad),
+                500,
+                "Uhr liefert keinen Zeitpunkt",
+            ),
         },
-        Err(http::LeseFehler::ZuGross) => depot_dienst::seiten::fehler(413, "Anfrage zu groß"),
-        Err(http::LeseFehler::Kaputt) => depot_dienst::seiten::fehler(400, "Anfrage unlesbar"),
-        Err(http::LeseFehler::Abgebrochen) => return,
+        Err((http::LeseFehler::Abgebrochen, _)) => return,
+        Err((fehler, profil)) => {
+            let (status, grund) = if fehler == http::LeseFehler::ZuGross {
+                (413, "Anfrage zu groß")
+            } else {
+                (400, "Anfrage unlesbar")
+            };
+            profil.map_or_else(
+                || http::antwort(status, "text/plain; charset=utf-8", grund.as_bytes()),
+                |profil| depot_dienst::seiten::fehler_im_profil(profil, status, grund),
+            )
+        }
     };
     let _ = strom.write_all(&antwort);
     let _ = strom.flush();
@@ -238,6 +251,20 @@ fn main() -> ExitCode {
     }
 }
 
+fn kontingente_aufraeumen(wurzel: &std::path::Path) {
+    if let Some((heute, ..)) = jetzt().and_then(depot_kern::Zeitpunkt::in_frankfurt)
+        && let Ok(abrufe) = depot_lage::abrufkontingent::Abrufe::sperren(&wurzel.join("daten"))
+        && let Err(e) = abrufe.raeume_auf(heute)
+    {
+        eprintln!("[Dienst] Altes Alpha-Vantage-Kontingent konnte nicht aufgeräumt werden: {e}");
+    }
+    if let Some((heute, ..)) = jetzt().and_then(depot_kern::Zeitpunkt::in_frankfurt)
+        && let Err(e) = depot_lage::gespraeche::raeume_gemini_auf(&wurzel.join("daten"), heute)
+    {
+        eprintln!("[Dienst] Altes Gemini-Kontingent konnte nicht aufgeräumt werden: {e}");
+    }
+}
+
 fn dienst_starten() -> ExitCode {
     let mut ohne_browser = false;
     let mut herkunft = Herkunft::Unbekannt;
@@ -283,20 +310,16 @@ fn dienst_starten() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Err(e) =
+        depot_journal::papierabgleich::dienststart(&wurzel.join("daten"), &neues_token())
+    {
+        eprintln!("[Dienst] Startgeneration für den Kontoabgleich nicht gesichert: {e}");
+        return ExitCode::FAILURE;
+    }
     depot_dienst::gespraeche_beim_start(&wurzel);
     let token = neues_token();
     let umwelt: Arc<dyn Umwelt> = Arc::new(System);
-    if let Some((heute, ..)) = jetzt().and_then(depot_kern::Zeitpunkt::in_frankfurt)
-        && let Ok(abrufe) = depot_lage::abrufkontingent::Abrufe::sperren(&wurzel.join("daten"))
-        && let Err(e) = abrufe.raeume_auf(heute)
-    {
-        eprintln!("[Dienst] Altes Alpha-Vantage-Kontingent konnte nicht aufgeräumt werden: {e}");
-    }
-    if let Some((heute, ..)) = jetzt().and_then(depot_kern::Zeitpunkt::in_frankfurt)
-        && let Err(e) = depot_lage::gespraeche::raeume_gemini_auf(&wurzel.join("daten"), heute)
-    {
-        eprintln!("[Dienst] Altes Gemini-Kontingent konnte nicht aufgeräumt werden: {e}");
-    }
+    kontingente_aufraeumen(&wurzel);
     let (starter, meldung, version) = starter_fuer(&wurzel, &herkunft);
     let melder = {
         let u = Arc::clone(&umwelt);

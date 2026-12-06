@@ -69,10 +69,43 @@ fn finde(heu: &[u8], nadel: &[u8]) -> Option<usize> {
 /// # Errors
 /// Kopf oder Rumpf zu gross, Form falsch, Verbindung abgebrochen.
 pub fn lies(r: &mut impl Read) -> Result<Anfrage, LeseFehler> {
-    let mut puffer: Vec<u8> = Vec::with_capacity(2048);
+    lies_mit_profil(r).map_err(|(fehler, _)| fehler)
+}
+
+/// Liest wie [`lies`]. Bei einem Lesefehler liefert die vollständig gelesene Anfragezeile
+/// das Anzeigeprofil, auch wenn ein späterer Header oder der Formularrumpf abgelehnt wird.
+///
+/// # Errors
+/// Neben dem Lesefehler steht `None`, falls keine gültige Anfragezeile gelesen wurde.
+pub fn lies_mit_profil(
+    r: &mut impl Read,
+) -> Result<Anfrage, (LeseFehler, Option<crate::seiten::Betriebsprofil>)> {
+    let mut puffer = Vec::with_capacity(2048);
+    lies_gepuffert(r, &mut puffer).map_err(|fehler| {
+        let profil = finde(&puffer, b"\r\n")
+            .and_then(|ende| std::str::from_utf8(puffer.get(..ende)?).ok())
+            .and_then(anfrageziel)
+            .map(|(_, ziel)| {
+                crate::seiten::Betriebsprofil::aus_pfad(ziel.split('?').next().unwrap_or(ziel))
+            });
+        (fehler, profil)
+    })
+}
+
+fn anfrageziel(zeile: &str) -> Option<(&str, &str)> {
+    let mut teile = zeile.split(' ');
+    let (Some(methode), Some(ziel), Some("HTTP/1.1" | "HTTP/1.0"), None) =
+        (teile.next(), teile.next(), teile.next(), teile.next())
+    else {
+        return None;
+    };
+    ziel.starts_with('/').then_some((methode, ziel))
+}
+
+fn lies_gepuffert(r: &mut impl Read, puffer: &mut Vec<u8>) -> Result<Anfrage, LeseFehler> {
     let mut stueck = [0_u8; 2048];
     let kopf_ende = loop {
-        if let Some(i) = finde(&puffer, b"\r\n\r\n") {
+        if let Some(i) = finde(puffer, b"\r\n\r\n") {
             break i;
         }
         if puffer.len() > KOPF_MAX {
@@ -91,18 +124,7 @@ pub fn lies(r: &mut impl Read) -> Result<Anfrage, LeseFehler> {
         .map_err(|_| LeseFehler::Kaputt)?;
     let mut zeilen = kopf_text.split("\r\n");
     let erste = zeilen.next().ok_or(LeseFehler::Kaputt)?;
-    let mut teile = erste.split(' ');
-    let (Some(methode), Some(ziel), Some(version), None) =
-        (teile.next(), teile.next(), teile.next(), teile.next())
-    else {
-        return Err(LeseFehler::Kaputt);
-    };
-    if version != "HTTP/1.1" && version != "HTTP/1.0" {
-        return Err(LeseFehler::Kaputt);
-    }
-    if !ziel.starts_with('/') {
-        return Err(LeseFehler::Kaputt);
-    }
+    let (methode, ziel) = anfrageziel(erste).ok_or(LeseFehler::Kaputt)?;
     let (pfad, abfrage) = ziel.split_once('?').unwrap_or((ziel, ""));
     let mut kopf = Vec::new();
     for z in zeilen {

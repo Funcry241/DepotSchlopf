@@ -24,6 +24,7 @@ mod analyse;
 pub mod autostart;
 mod belegpruefung;
 mod belegurteile;
+mod bereichsweb;
 mod depotseite;
 mod desktopdialog;
 mod gemini;
@@ -310,6 +311,7 @@ fn live_inhalt(d: &Dienst, jetzt: Zeitpunkt) -> String {
     }
     drop(z);
     html.push_str(&neuroschlopf::live(d));
+    html.push_str(&bereichsweb::papierhalt(d));
     html
 }
 
@@ -797,6 +799,26 @@ fn ist_formular(a: &Anfrage) -> bool {
         })
 }
 
+fn geprueftes_formular(
+    d: &Dienst,
+    a: &Anfrage,
+) -> Result<Vec<(String, String)>, (u16, &'static str)> {
+    if !herkunft_erlaubt(a.kopf("origin")) {
+        return Err((403, "Abgelehnt: fremde Herkunft"));
+    }
+    if !ist_formular(a) {
+        return Err((400, "Abgelehnt: nur Formulare"));
+    }
+    let f = formular(&a.rumpf).ok_or((400, "Abgelehnt: Formular unlesbar"))?;
+    if !feld(&f, "t").is_some_and(|token| gleich(token, &d.token)) {
+        return Err((
+            403,
+            "Diese Seite ist veraltet. Öffne Live oder die Einrichtung erneut und wiederhole die Aktion.",
+        ));
+    }
+    Ok(f)
+}
+
 fn post(
     d: &Dienst,
     u: &dyn Umwelt,
@@ -805,25 +827,15 @@ fn post(
     hintergrund: Option<desktopdialog::Umgebung<'_>>,
     pfad: &str,
 ) -> Vec<u8> {
-    if !herkunft_erlaubt(a.kopf("origin")) {
-        return seiten::fehler(403, "Abgelehnt: fremde Herkunft");
-    }
-    if !ist_formular(a) {
-        return seiten::fehler(400, "Abgelehnt: nur Formulare");
-    }
-    let Some(f) = formular(&a.rumpf) else {
-        return seiten::fehler(400, "Abgelehnt: Formular unlesbar");
+    let f = match geprueftes_formular(d, a) {
+        Ok(f) => f,
+        Err((status, grund)) => return seiten::fehler(status, grund),
     };
-    if !feld(&f, "t").is_some_and(|token| gleich(token, &d.token)) {
-        return seiten::fehler(
-            403,
-            "Diese Seite ist veraltet. Öffne Live oder die Einrichtung erneut und wiederhole die Aktion.",
-        );
-    }
     if let Some(antwort) = desktopdialog::post(d, u, hintergrund, pfad, &f, jetzt) {
         return antwort;
     }
     match pfad {
+        "/halt" | "/not-halt" => bereichsweb::papier_anhalten(d, pfad),
         "/ausfuehren" => auftrag_einreihen(d, &f, jetzt),
         "/update-freigabe" => update_freigabe_starten(d, &f),
         "/export" => analyse::exportieren(d, u, jetzt, &f),
@@ -1185,18 +1197,12 @@ fn behandle_anfrage(
     jetzt: Zeitpunkt,
     hintergrund: Option<desktopdialog::Umgebung<'_>>,
 ) -> Vec<u8> {
+    let profil = seiten::Betriebsprofil::aus_pfad(&a.pfad);
     if !host_erlaubt(a.kopf("host")) {
-        return seiten::fehler(403, "Abgelehnt: fremder Host");
+        return seiten::fehler_im_profil(profil, 403, "Abgelehnt: fremder Host");
     }
-    if a.methode == "GET" && matches!(a.pfad.as_str(), "/echt" | "/echt/") {
-        return antwort(200, HTML, seiten::echtgeld_nicht_eingerichtet().as_bytes());
-    }
-    if a.pfad == "/echt" || a.pfad.starts_with("/echt/") {
-        return antwort(
-            404,
-            "text/plain; charset=utf-8",
-            b"Echtgeld nicht eingerichtet.",
-        );
+    if matches!(profil, seiten::Betriebsprofil::Echtgeld) {
+        return bereichsweb::echt(d, a);
     }
     let pfad = http::papierpfad(&a.pfad);
     match a.methode.as_str() {

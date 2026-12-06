@@ -1,0 +1,144 @@
+//! Das vom Dienst gesicherte Manifest und der Identitätsnachweis für den Papierversand.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::datei::{datei_da, kein_link_im_pfad};
+
+/// Die Programme eines Stands.
+pub const PROGRAMME: [&str; 4] = [
+    "depot_waechter",
+    "depot_dienst",
+    "depot_sammler",
+    "depot_berater",
+];
+
+const KOPF: &str = "programm-v1";
+/// Der Dateiname eines Programms auf diesem System (`.exe` unter Windows).
+pub fn datei(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+pub fn ist_baum(s: &str) -> bool {
+    (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Ein gesicherter Stand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stand {
+    pub baum: String,
+    pub ordner: PathBuf,
+    /// Je Programm sein Abdruck.
+    pub abdruecke: Vec<(String, String)>,
+}
+
+impl Stand {
+    pub fn programm(&self, name: &str) -> PathBuf {
+        self.ordner.join(datei(name))
+    }
+
+    pub fn kurz(&self) -> &str {
+        self.baum.get(..10).unwrap_or(&self.baum)
+    }
+
+    pub fn als_text(&self) -> String {
+        let mut t = format!("{KOPF}\nbaum={}\n", self.baum);
+        for (n, a) in &self.abdruecke {
+            let _ = writeln!(t, "{n}={a}");
+        }
+        t
+    }
+}
+
+/// Liest `stand.txt` streng: Kopf, Baum, je Programm genau ein Abdruck in fester Reihenfolge.
+///
+/// # Errors
+/// Jede andere Form.
+pub fn lies(text: &str, ordner: PathBuf) -> Result<Stand, String> {
+    let mut z = text.lines();
+    if z.next() != Some(KOPF) {
+        return Err("stand.txt: Kopf fehlt".into());
+    }
+    let baum = z
+        .next()
+        .and_then(|l| l.strip_prefix("baum="))
+        .filter(|b| ist_baum(b))
+        .ok_or("stand.txt: Baum fehlt")?
+        .to_string();
+    let mut abdruecke = Vec::new();
+    for name in PROGRAMME {
+        let a = z
+            .next()
+            .and_then(|l| l.strip_prefix(name))
+            .and_then(|l| l.strip_prefix('='))
+            .filter(|a| a.len() == 64 && a.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| format!("stand.txt: Abdruck von {name} fehlt"))?;
+        abdruecke.push((name.to_string(), a.to_string()));
+    }
+    let s = Stand {
+        baum,
+        ordner,
+        abdruecke,
+    };
+    if z.next().is_some() || s.als_text() != text {
+        return Err("stand.txt: nicht in eigener Form".into());
+    }
+    Ok(s)
+}
+
+fn lese_beleg(pfad: &Path) -> Result<String, &'static str> {
+    if !kein_link_im_pfad(pfad)
+        .and_then(|()| datei_da(pfad))
+        .map_err(|_| "Unsicherer Pfad zum Programmbeleg")?
+    {
+        return Err("Programmbeleg fehlt");
+    }
+    fs::read_to_string(pfad).map_err(|_| "Programmbeleg nicht lesbar")
+}
+
+pub(crate) fn aktiver_stand(daten: &Path) -> Result<Stand, &'static str> {
+    let verzeichnis = daten.join("programm");
+    let auswahl = lese_beleg(&verzeichnis.join("aktuell.txt"))?;
+    let name = auswahl.strip_suffix('\n').ok_or("Ungültiger Standzeiger")?;
+    if name.len() != 16 || !name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err("Ungültiger Standzeiger");
+    }
+    let ordner = verzeichnis.join(name);
+    let text = lese_beleg(&ordner.join("stand.txt"))?;
+    let stand = lies(&text, ordner).map_err(|_| "Ungültiger Programmbeleg")?;
+    if !stand.baum.starts_with(name) {
+        return Err("Standzeiger und Programmbeleg widersprechen sich");
+    }
+    Ok(stand)
+}
+
+fn eigener_abdruck() -> Result<String, &'static str> {
+    // Unter Linux verweist /proc/self/exe auch nach einem Austausch auf die gestartete Datei.
+    #[cfg(target_os = "linux")]
+    let exe = Path::new("/proc/self/exe");
+    #[cfg(not(target_os = "linux"))]
+    let exe = std::env::current_exe().map_err(|_| "Laufendes Programm nicht bestimmbar")?;
+    let bytes = fs::read(exe).map_err(|_| "Laufendes Programm nicht lesbar")?;
+    Ok(depot_kern::abdruck::sha256_hex(&bytes))
+}
+
+/// Welcher gesicherte Baum enthält genau den laufenden schreibenden Sammler?
+pub(crate) fn laufender_sammlerbaum(daten: &Path) -> Result<String, &'static str> {
+    // Der Prozess bleibt derselbe. Standzeiger und Manifest werden bei jeder Prüfung neu gelesen.
+    static EIGENER_ABDRUCK: std::sync::OnceLock<Result<String, &'static str>> =
+        std::sync::OnceLock::new();
+    let ist = EIGENER_ABDRUCK
+        .get_or_init(eigener_abdruck)
+        .as_ref()
+        .map_err(|e| *e)?;
+    let stand = aktiver_stand(daten)?;
+    if !stand
+        .abdruecke
+        .iter()
+        .any(|(name, soll)| name == "depot_sammler" && soll == ist)
+    {
+        return Err("Laufendes Programm entspricht nicht dem gesicherten Sammler");
+    }
+    Ok(stand.baum)
+}

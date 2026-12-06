@@ -50,6 +50,8 @@
 pub mod abrufkontingent;
 pub mod anbieter;
 pub mod auftrag;
+pub mod bereich;
+pub mod bereichshalt;
 pub mod datei;
 pub mod dateiersatz;
 pub mod gespraeche;
@@ -66,6 +68,8 @@ pub mod kursbeleg;
 pub mod kurssperre;
 pub mod nachrichtbeleg;
 pub mod neurofrage;
+pub mod papierabgleich;
+pub mod programmbeleg;
 pub mod rss_abruf;
 pub mod splitverdacht;
 pub use kasse::KiZweck;

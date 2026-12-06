@@ -41,6 +41,19 @@ fn http_lehnt_unklare_anfragen_ab() {
 }
 
 #[test]
+fn fehler_im_rumpf_behaelt_das_profil_der_anfragezeile() {
+    for (pfad, echt) in [
+        ("/echt/halt?x=1", true),
+        ("/papier/halt", false),
+        ("/echtgeld", false),
+    ] {
+        let roh = format!("POST {pfad} HTTP/1.1\r\nContent-Length: 99999\r\n\r\n");
+        assert!(matches!(http::lies_mit_profil(&mut roh.as_bytes()),
+            Err((LeseFehler::ZuGross, Some(profil))) if matches!(profil, seiten::Betriebsprofil::Echtgeld) == echt));
+    }
+}
+
+#[test]
 fn fremder_host_wird_abgelehnt() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let umw = Attrappe::default();
