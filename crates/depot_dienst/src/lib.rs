@@ -457,6 +457,7 @@ fn einrichtungsseite(
         d,
         &a.abfrage,
         ibkr_papier::gespeichert(d),
+        jetzt,
     ));
     let zustand = d.sperre();
     let gespeichert = seiten::Einrichtung {
@@ -562,7 +563,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
         "/export" => seiten::fehler(405, "Verwende das Analyse-Exportformular."),
         "/teil/verbindung" | "/teil/status" => verbindungsstatus(d, tag),
         "/teil/sicherung" => antwort(200, HTML, sicherungsinfo(d, jetzt).as_bytes()),
-        "/teil/ibkr-abgleich" => antwort(200, HTML, ibkr_abgleich::status(d).as_bytes()),
+        "/teil/ibkr-abgleich" => antwort(200, HTML, ibkr_abgleich::status(d, jetzt).as_bytes()),
         "/teil/ibkr-depot" => antwort(200, HTML, ibkr_papier::depot(d).as_bytes()),
         "/teil/ibkr-einstiegslink" => antwort(200, HTML, ibkr_papier::einstiegslink(d).as_bytes()),
         "/teil/ibkr-papier" => antwort(200, HTML, ibkr_papier::status(d).as_bytes()),

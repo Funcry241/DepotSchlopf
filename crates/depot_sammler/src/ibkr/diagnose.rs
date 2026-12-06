@@ -71,12 +71,8 @@ fn form(a: &AccountSummary, konto: &str) -> String {
         _ => "unbekannt",
     };
     let name = tag(&a.tag);
-    let wert = if name == AccountSummaryTags::ACCOUNT_TYPE
-        && a.account == konto
-        && (1..=20).contains(&a.value.len())
-        && a.value.bytes().all(|b| b.is_ascii_uppercase())
-    {
-        a.value.clone()
+    let wert = if name == AccountSummaryTags::ACCOUNT_TYPE && a.account == konto {
+        super::kontostruktur_text(&a.value).to_owned()
     } else {
         wertform(&a.value)
     };
@@ -216,12 +212,12 @@ mod tests {
         zeile.value = "PARTNERSHIP".into();
         assert_eq!(
             form(&zeile, "DUR1234"),
-            "AccountType | leer | eigen | PARTNERSHIP"
+            "AccountType | leer | eigen | Partnerschaftskonto"
         );
         zeile.value = "DUR8675309".into();
         assert_eq!(
             form(&zeile, "DUR1234"),
-            "AccountType | leer | eigen | Text oder anderes Format"
+            "AccountType | leer | eigen | unbekannt"
         );
     }
 
