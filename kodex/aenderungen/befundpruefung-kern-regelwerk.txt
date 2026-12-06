@@ -1,0 +1,4 @@
+klasse: DokuOnly
+zweck: Acht Kern-, Regelwerk- und Kassenbuchbefunde nach unabhängiger Gegenprüfung schließen
+pfade:
+docs/BEFUNDE.md
