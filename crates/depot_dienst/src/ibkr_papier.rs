@@ -50,17 +50,38 @@ pub(crate) fn depot(d: &Dienst) -> String {
 
     let mut s = crate::seiten::marke(&d.start);
     s.push_str("<section id=\"ibkr-depot\"><h2>IBKR-Papierkonto</h2>");
-    let stand = konto(d)
-        .map(|konto| depot_journal::ibkr_abruf::lesen(&d.wurzel, &konto))
+    let konto = konto(d);
+    let stand = konto
+        .as_deref()
+        .map(|konto| depot_journal::ibkr_abruf::lesen(&d.wurzel, konto))
+        .transpose()
+        .map(Option::flatten);
+    let budget = konto
+        .as_deref()
+        .map(|konto| crate::ibkr_abgleich::journalbargeld(&d.wurzel, konto))
         .transpose()
         .map(Option::flatten);
     match stand {
         Ok(Some(stand)) => {
             if let Some((zeit, betrag)) = stand.erfolg {
+                match budget {
+                    Ok(budget) => {
+                        let (bezeichnung, wert) = budget
+                            .map_or(("Broker-Bargeld", betrag), |wert| {
+                                ("Bargeld im Handelsbudget", wert)
+                            });
+                        let _ = write!(
+                            s,
+                            "<p>{bezeichnung} <strong class=\"gross\">{wert}</strong></p>"
+                        );
+                    }
+                    Err(_) => s.push_str(
+                        "<p class=\"offen\">Das IBKR-Papierjournal ist gerade nicht lesbar.</p>",
+                    ),
+                }
                 let _ = write!(
                     s,
-                    "<p>Bargeld <strong class=\"gross\">{betrag}</strong></p>\
-                     <p class=\"leise\">Letzter erfolgreicher Papierabruf {}</p>",
+                    "<p class=\"leise\">Letzter erfolgreicher Papierabruf {}</p>",
                     zeit_text(zeit)
                 );
             } else {
@@ -197,7 +218,7 @@ pub(crate) fn einrichtung(
          Aktiviere <b>Schreibgeschützte API</b> und <b>Nur Verbindungen vom lokalen Host zulassen</b>. Lass das Gateway geöffnet und warte auf <b>verbunden</b>.</li>\
          <li>Wähle im Gateway <b>Konfigurieren → Einstellungen → Sperren und schließen → Automatischer Neustart</b>. \
          Stelle <b>03:00 Uhr Ortszeit</b> ein. Im 12-Stunden-Format wählst du <b>03:00 AM</b>. Klicke auf <b>Übernehmen</b>.</li>\
-         <li>Für den Journalstart sind <b>1.000 €</b> vorgesehen. Öffne bei abweichendem Bargeldbestand im Client Portal den <b>Paper-Modus</b> und suche in den <b>Einstellungen</b> nach <b>Paper Trading Account Reset</b>. Prüfe dort, ob IBKR 1.000 € in EUR anbietet.</li></ol>";
+         <li>Für die Ersteinrichtung braucht das Papierkonto mindestens <b>1.000 €</b> verfügbares EUR-Bargeld. Positionen und offene Orders müssen leer sein. DepotSchlopf hält darüber hinausgehendes Bargeld einmalig als festen Papierüberschuss fest.</li></ol>";
     let formular = format!(
         "<form method=\"post\" action=\"/ibkr-papier\" data-aenderungen>\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\

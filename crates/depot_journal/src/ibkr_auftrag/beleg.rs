@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use depot_kern::ibkr_papier::kontonummer_gueltig;
 use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_kern::{Cent, Isin, TopfId, Zeitpunkt};
 use depot_regelwerk::Richtung;
@@ -185,7 +184,10 @@ impl Abgleich {
             .toepfe()
             .get(&TopfId::A)
             .ok_or("Langfristtopf fehlt")?;
-        if topf.bargeld() != self.bargeld || topf.stueck(&isin) != self.bestand {
+        let ueberschuss = stand.ibkr_papier_ueberschuss(&pilot.versand.konto)?;
+        if topf.bargeld().checked_add(ueberschuss) != Some(self.bargeld)
+            || topf.stueck(&isin) != self.bestand
+        {
             return Err("Kontostand weicht nach dem Abgleich ab".into());
         }
         Ok(())
@@ -403,6 +405,7 @@ pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
     let nr = eintrag.nr();
     let lage = stand.auftrag(nr).ok_or("Pilotauftrag fehlt")?;
     if let Eintrag::Versand(versand) = eintrag {
+        stand.ibkr_papier_ueberschuss(&versand.konto)?;
         if stand.ibkr_pilot.is_some()
             || !ausgangskonto(stand)
             || stand.auftraege().len() != 1
@@ -413,7 +416,6 @@ pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
             || lage.beleg.anlass.zwingend()
             || lage.beleg.stopp_bp.is_some()
             || !lage.beleg.nach.is_empty()
-            || !kontonummer_gueltig(&versand.konto)
             || versand.kontrakt == 0
             || !versand.referenz.strip_prefix("c1-").is_some_and(|hash| {
                 hash.len() == 24

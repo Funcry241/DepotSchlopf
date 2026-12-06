@@ -85,6 +85,16 @@ fn genehmigung(
 
 impl Testfall {
     fn neu() -> Result<Self, String> {
+        let test = Self::uninitialisiert()?;
+        let mut j = vorbedingung(Journal::oeffnen(&test.pfad))?;
+        let topf = vorbedingung(Topf::neu(TopfId::A, START))?;
+        vorbedingung(j.setze_topf(&topf))?;
+        let datum = test.zeit.frankfurt_tag().ok_or("Datum")?;
+        vorbedingung(j.beobachte(datum, "Bestehender lesender Papierabgleich"))?;
+        Ok(test)
+    }
+
+    fn uninitialisiert() -> Result<Self, String> {
         let nr = NR.fetch_add(1, Ordering::Relaxed);
         let wurzel =
             std::env::temp_dir().join(format!("depot-ibkr-c1-{}-{nr}", std::process::id()));
@@ -104,9 +114,6 @@ impl Testfall {
         };
         vorbedingung(fs::create_dir_all(ordner))?;
         vorbedingung(Journal::einrichten(&test.pfad))?;
-        let mut j = vorbedingung(Journal::oeffnen(&test.pfad))?;
-        vorbedingung(j.setze_topf(&topf))?;
-        vorbedingung(j.beobachte(datum, "Bestehender lesender Papierabgleich"))?;
         Ok(test)
     }
 
@@ -307,6 +314,181 @@ impl Papierbroker for Fake {
             .clone()
             .map(|order| order.map(|o| Self::fuelle_referenz(o, anfrage.referenz)))
     }
+}
+
+#[test]
+fn papiereroeffnung_bindet_konto_und_budget_einmalig() -> Result<(), String> {
+    let t = Testfall::uninitialisiert()?;
+    let gesamt = Cent(1_000_000);
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    assert!(journal.eroeffne_ibkr_papier("U12345", gesamt).is_err());
+    assert!(journal.eroeffne_ibkr_papier(KONTO, Cent(99_999)).is_err());
+    assert!(
+        journal
+            .anhaengen(Art::IbkrPapierStart, "DU12345;1000000")
+            .is_err()
+    );
+    assert!(journal.eintraege().is_empty());
+    assert!(journal.stand().toepfe().is_empty());
+
+    vorbedingung(journal.eroeffne_ibkr_papier(KONTO, gesamt))?;
+    assert_eq!(
+        journal.eintraege(),
+        &[(Art::IbkrPapierStart, "DU12345;1000000".into())]
+    );
+    assert!(
+        journal
+            .eroeffne_ibkr_papier(KONTO, Cent(1_100_000))
+            .is_err()
+    );
+    let falscher_topf = vorbedingung(Topf::neu(TopfId::A, gesamt))?;
+    assert!(journal.setze_topf(&falscher_topf).is_err());
+    drop(journal);
+
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    assert_eq!(journal.stand().startgeld_je_topf(TopfId::A), Some(START));
+    assert_eq!(
+        journal.stand().ibkr_papier_ueberschuss(KONTO),
+        Ok(Cent(900_000))
+    );
+    assert!(journal.stand().ibkr_papier_ueberschuss("DU54321").is_err());
+    assert!(journal.stand().ibkr_papier_ueberschuss("U12345").is_err());
+    vorbedingung(journal.reserviere_auftrag(&Grenzen::standard(), TopfId::A, &t.genehmigung))?;
+    assert!(journal.melde(1, &Meldung::Gesendet).is_err());
+    drop(journal);
+
+    let mut pilot = t.oeffnen()?;
+    let mut broker = t.broker();
+    assert_eq!(vorbedingung(pilot.abgleichen(&mut broker))?, Z::Verworfen);
+    assert_eq!(broker.sendungen, 0);
+    Ok(())
+}
+
+#[test]
+fn papiereroeffnung_verweigert_legacy_journal_und_falschen_versandbeleg() -> Result<(), String> {
+    let legacy = Testfall::neu()?;
+    let mut journal = vorbedingung(Journal::oeffnen(&legacy.pfad))?;
+    assert_eq!(
+        journal.stand().ibkr_papier_ueberschuss(KONTO),
+        Ok(Cent::NULL)
+    );
+    assert!(
+        journal
+            .eroeffne_ibkr_papier(KONTO, Cent(1_000_000))
+            .is_err()
+    );
+    assert_eq!(journal.stand().startgeld_je_topf(TopfId::A), Some(START));
+
+    let falsch = Testfall::uninitialisiert()?;
+    let mut journal = vorbedingung(Journal::oeffnen(&falsch.pfad))?;
+    vorbedingung(journal.eroeffne_ibkr_papier("DU54321", Cent(1_000_000)))?;
+    drop(journal);
+    assert!(matches!(
+        Papierpilot::oeffnen(&falsch.wurzel, KONTO),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
+
+    let t = Testfall::uninitialisiert()?;
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    vorbedingung(journal.eroeffne_ibkr_papier(KONTO, START))?;
+    vorbedingung(journal.reserviere_auftrag(&Grenzen::standard(), TopfId::A, &t.genehmigung))?;
+    let vorgeschichte = journal.eintraege().to_vec();
+    drop(journal);
+    for konto in ["DU54321", "U12345"] {
+        let versuch = format!(
+            "versuch;1;{konto};{KONTRAKT};c1-000000000000000000000001;{}",
+            t.zeit
+        );
+        let eintraege: Vec<_> = vorgeschichte
+            .iter()
+            .map(|(art, text)| (*art, text.as_str()))
+            .chain([(Art::IbkrPilot, versuch.as_str())])
+            .collect();
+        setze_fixture(&t.pfad, &eintraege)?;
+        assert!(matches!(
+            Journal::oeffnen(&t.pfad),
+            Err(depot_journal::JournalFehler::Halt(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn papierpilot_rechnet_mittel_und_ausfuehrung_mit_festem_ueberschuss_ab() -> Result<(), String> {
+    let t = Testfall::uninitialisiert()?;
+    let gesamt = Cent(1_000_000);
+    let ueberschuss = Cent(900_000);
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    vorbedingung(journal.eroeffne_ibkr_papier(KONTO, gesamt))?;
+    drop(journal);
+
+    let mut fake = t.broker();
+    let mut pilot = t.oeffnen()?;
+    fake.vorpruefung.auszug.bargeld = Cent(1_000_001);
+    fake.vorpruefung.abgerechnet = Some(gesamt);
+    fake.vorpruefung.verfuegbar = Some(gesamt);
+    assert!(matches!(
+        pilot.starten(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
+    fake.vorpruefung.auszug.bargeld = gesamt;
+    fake.vorpruefung.verfuegbar = Some(Cent(900_001));
+    assert!(matches!(
+        pilot.starten(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
+    fake.vorpruefung.verfuegbar = Some(gesamt);
+    fake.vorpruefung.abgerechnet = Some(Cent(900_001));
+    assert!(matches!(
+        pilot.starten(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
+    assert_eq!(fake.sendungen, 0);
+    assert!(pilot.stand().auftraege().is_empty());
+
+    fake.vorpruefung.abgerechnet = Some(gesamt);
+    let ausfuehrung = t.ausfuehrung(
+        "GEFUELLT.01",
+        t.genehmigung.auftrag().stueck,
+        1,
+        Some(Cent(50)),
+    )?;
+    let mut brokerstand = t.antwort(KontoStatus::Gefuellt, vec![ausfuehrung])?;
+    let journalbargeld = brokerstand.auszug.bargeld;
+    let rohbestand = journalbargeld
+        .checked_add(ueberschuss)
+        .ok_or("Gesamtbargeld")?;
+    brokerstand.auszug.bargeld = rohbestand;
+    fake.schicken = Ok(brokerstand);
+    assert_eq!(
+        vorbedingung(pilot.starten(&mut fake, &t.genehmigung, t.zeit))?,
+        Z::Gefuellt
+    );
+    assert_eq!(fake.sendungen, 1);
+    drop(pilot);
+
+    let journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    assert_eq!(
+        journal
+            .stand()
+            .toepfe()
+            .get(&TopfId::A)
+            .ok_or("Topf")?
+            .bargeld(),
+        journalbargeld
+    );
+    assert_eq!(
+        journal.stand().ibkr_papier_ueberschuss(KONTO),
+        Ok(ueberschuss)
+    );
+    let beleg = format!("abgleich;1;{ID};gefuellt;{};", rohbestand.0);
+    assert!(
+        journal
+            .eintraege()
+            .iter()
+            .any(|(art, text)| *art == Art::IbkrPilot && text.starts_with(&beleg))
+    );
+    Ok(())
 }
 
 #[test]

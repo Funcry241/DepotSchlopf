@@ -174,9 +174,9 @@ pub(super) fn summen(zeilen: &[AccountSummary], konto: &str) {
     let passt = gesamt
         .and_then(super::eurocent)
         .map_or("unbekannt", |betrag| {
-            passt_zum_start(betrag == depot_kern::messlatte::ibkr::LANGFRIST.startkapital)
+            passt_zum_start(betrag >= depot_kern::messlatte::ibkr::LANGFRIST.startkapital)
         });
-    zeile(&format!("Gesamtbargeld passt zum Journalstart: {passt}"));
+    zeile(&format!("Gesamtbargeld erreicht das Startbudget: {passt}"));
 }
 
 pub(super) fn passt_zum_start(passt: bool) -> &'static str {

@@ -13,10 +13,10 @@ use depot_kern::ibkr_papier::{
     ABGLEICH_KONTOSTRUKTUR, ABGLEICH_OK,
 };
 use depot_kern::messlatte::ibkr::LANGFRIST;
-use depot_kern::{Isin, Topf, TopfId};
+use depot_kern::{Cent, Isin, Topf, TopfId};
 use depot_regelwerk::Richtung;
 
-use super::{Auszug, ausfuehrungen, auszug, kontonummer, saldo_text, verbinde};
+use super::{Auszug, ausfuehrungen, auszug, hole, kontonummer, saldo_text, verbinde};
 
 fn ordner(wurzel: &Path, konto: &str) -> PathBuf {
     wurzel.join("daten").join("ibkr-papier").join(konto)
@@ -44,20 +44,37 @@ pub(crate) fn einrichten(wurzel: &Path) -> ExitCode {
         let mut journal = Journal::oeffnen(&pfad).map_err(|_| "Journal nicht verfügbar.")?;
         if !journal.stand().toepfe().is_empty() {
             bereich(journal.stand())?;
+            journal.stand().ibkr_papier_ueberschuss(&konto)?;
             println!("[IBKR-Papier] Journal bereits eingerichtet.");
             return Ok(());
         }
-        let topf = Topf::neu(TopfId::A, LANGFRIST.startkapital)
-            .map_err(|_| "IBKR-Startkapital unzulässig.")?;
-        journal
-            .setze_topf(&topf)
-            .map_err(|_| "Startkapital konnte nicht belegt werden.")?;
+        eroeffne(&mut journal, &konto, &hole(&konto)?)?;
         println!(
-            "[IBKR-Papier] Separates Journal eingerichtet. Soll-Bargeld: {} Cent.",
-            LANGFRIST.startkapital.0
+            "[IBKR-Papier] Separates Journal eingerichtet. Handelsbudget: {}.",
+            LANGFRIST.startkapital
         );
         Ok(())
     })())
+}
+
+pub(super) fn startbestand(a: &Auszug) -> Result<Cent, &'static str> {
+    let gesamt = a.salden.gesamt;
+    if !a.positionen.is_empty() || !a.orders.is_empty() {
+        return Err("Für den Journalstart müssen Positionen und offene Orders leer sein.");
+    }
+    if gesamt < LANGFRIST.startkapital {
+        return Err("Der EUR-Bestand reicht für das Handelsbudget von 1.000 € nicht aus.");
+    }
+    if a.salden.verfuegbar.is_none_or(|wert| wert < gesamt) {
+        return Err("Das EUR-Bargeld ist nicht vollständig als verfügbar belegt.");
+    }
+    Ok(gesamt)
+}
+
+fn eroeffne(journal: &mut Journal, konto: &str, a: &Auszug) -> Result<(), &'static str> {
+    journal
+        .eroeffne_ibkr_papier(konto, startbestand(a)?)
+        .map_err(|_| "Eröffnungsbestand konnte nicht dauerhaft belegt werden.")
 }
 
 fn bereich(stand: &Stand) -> Result<&Topf, &'static str> {
@@ -101,6 +118,7 @@ fn vergleiche(
     karte: &BTreeMap<i32, Isin>,
 ) -> Result<(), String> {
     bereich(stand)?;
+    let ueberschuss = stand.ibkr_papier_ueberschuss(konto)?;
     let pilot = stand.pilotauftragskennung(konto)?;
     let isin_von = |id| {
         karte
@@ -147,7 +165,11 @@ fn vergleiche(
     }
 
     let konto = Kontoauszug {
-        bargeld: a.salden.gesamt,
+        bargeld: a
+            .salden
+            .gesamt
+            .checked_sub(ueberschuss)
+            .ok_or("Bargeld nach Abzug des festen Papierüberschusses nicht darstellbar.")?,
         bestand,
         offene,
         ..Kontoauszug::default()
@@ -166,6 +188,8 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
         let ordner = ordner(wurzel, &konto);
         let pfad = ordner.join("journal.txt");
         let mut journal = Journal::oeffnen(&pfad).map_err(|_| "Journal nicht verfügbar.")?;
+        bereich(journal.stand())?;
+        let ueberschuss = journal.stand().ibkr_papier_ueberschuss(&konto)?;
         let beginn = crate::jetzt().ok_or("Uhrzeit nicht verfügbar.")?;
         let tag = beginn.frankfurt_tag().ok_or("Datum nicht verfügbar.")?;
         let nach_schluss = ausfuehrungen::nach_schluss(tag, beginn);
@@ -198,6 +222,9 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
         if let Some(bericht) = &saldenbericht {
             println!("[IBKR-Papier] {bericht}");
         }
+        println!(
+            "[IBKR-Papier] Fester Papierüberschuss außerhalb des Handelsbudgets: {ueberschuss}."
+        );
         let beleg = belegtext(
             vergleich.is_err().then_some(fehlercode),
             saldenbericht.as_deref(),
@@ -272,7 +299,6 @@ mod pilot_tests;
 mod tests {
     use super::*;
     use crate::ibkr::{OffeneOrder, Salden};
-    use depot_kern::Cent;
 
     #[test]
     fn belegt_null_ausfuehrungen_und_fehler_getrennt_vom_kontoabgleich() -> Result<(), &'static str>
@@ -363,5 +389,61 @@ mod tests {
         assert!(kontrakte("123 DE0007164600").is_ok());
         assert!(kontrakte("123 DE0007164600\n124 DE0007164600").is_err());
         assert!(kontrakte("123 US0378331005").is_err());
+    }
+
+    #[test]
+    fn eroeffnung_begrenzt_handelsbudget_und_gleicht_brokersaldo_centgenau_ab() -> Result<(), String>
+    {
+        let konto = "DU12345";
+        let ordner =
+            std::env::temp_dir().join(format!("depot-ibkr-eroeffnung-{}", std::process::id()));
+        std::fs::create_dir(&ordner).map_err(|e| e.to_string())?;
+        let ergebnis = (|| {
+            let pfad = ordner.join("journal.txt");
+            let fehler = |e| format!("{e:?}");
+            Journal::einrichten(&pfad).map_err(fehler)?;
+            let mut journal = Journal::oeffnen(&pfad).map_err(fehler)?;
+            let mut abruf = Auszug {
+                salden: Salden {
+                    gesamt: Cent(350_000),
+                    abgerechnet: None,
+                    verfuegbar: Some(Cent(349_999)),
+                },
+                positionen: BTreeMap::new(),
+                orders: Vec::new(),
+            };
+            assert!(eroeffne(&mut journal, konto, &abruf).is_err());
+            abruf.salden.verfuegbar = Some(Cent(350_000));
+            abruf.positionen.insert(123, 1);
+            assert!(eroeffne(&mut journal, konto, &abruf).is_err());
+            abruf.positionen.clear();
+            abruf.orders.push(OffeneOrder {
+                dauerhafte_id: 1,
+                referenz: "fremd".into(),
+                kontrakt: 123,
+                richtung: "Kauf",
+                stueck: 1,
+            });
+            assert!(eroeffne(&mut journal, konto, &abruf).is_err());
+            abruf.orders.clear();
+            eroeffne(&mut journal, konto, &abruf)?;
+            drop(journal);
+
+            let journal = Journal::oeffnen(&pfad).map_err(fehler)?;
+            let stand = journal.stand();
+            assert_eq!(bereich(stand)?.bargeld(), LANGFRIST.startkapital);
+            assert_eq!(stand.ibkr_papier_ueberschuss(konto)?, Cent(250_000));
+            let karte = BTreeMap::new();
+            vergleiche(stand, konto, &abruf, &karte)?;
+            assert!(vergleiche(stand, "DU54321", &abruf, &karte).is_err());
+            assert!(vergleiche(stand, "U12345", &abruf, &karte).is_err());
+            for geaendert in [Cent(349_999), Cent(350_001)] {
+                abruf.salden.gesamt = geaendert;
+                assert!(vergleiche(stand, konto, &abruf, &karte).is_err());
+            }
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(ordner);
+        ergebnis
     }
 }

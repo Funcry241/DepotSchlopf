@@ -386,10 +386,19 @@ fn zeilen_anwenden<'a>(
         schritt().map_err(halt)?;
         let nr = eintraege.len().saturating_add(2);
         let (art, inhalt) = trenne(z).ok_or_else(|| halt(format!("Zeile {nr}: Art unbekannt")))?;
+        pruefe_erstanlage(art, eintraege.is_empty())
+            .map_err(|e| halt(format!("Zeile {nr}: {e}")))?;
         stand
             .anwenden(art, inhalt)
             .map_err(|e| halt(format!("Zeile {nr}: {e}")))?;
         eintraege.push((art, inhalt.to_string()));
+    }
+    Ok(())
+}
+
+fn pruefe_erstanlage(art: Art, neues_journal: bool) -> Result<(), &'static str> {
+    if art == Art::IbkrPapierStart && !neues_journal {
+        return Err("IBKR-Papiereröffnung muss der erste Journaleintrag sein");
     }
     Ok(())
 }
@@ -920,6 +929,9 @@ impl Journal {
             Art::Zustand | Art::Stopp | Art::IbkrPilot => Err(JournalFehler::Abgelehnt(
                 "Auftragszustände entstehen nur über melde und gleiche_ab".into(),
             )),
+            Art::IbkrPapierStart => Err(JournalFehler::Abgelehnt(
+                "IBKR-Papiereröffnung nur über eroeffne_ibkr_papier".into(),
+            )),
             Art::Kapitalmassnahme => Err(JournalFehler::Abgelehnt(
                 "Kapitalmaßnahmen nur über buche_kapitalmassnahmen".into(),
             )),
@@ -967,6 +979,8 @@ impl Journal {
         if inhalt.chars().any(char::is_control) {
             return Err(JournalFehler::Abgelehnt("Steuerzeichen im Eintrag".into()));
         }
+        pruefe_erstanlage(art, self.eintraege.is_empty())
+            .map_err(|grund| JournalFehler::Abgelehnt(grund.into()))?;
         let mut stand = self.stand.clone();
         stand
             .anwenden(art, inhalt)
@@ -984,6 +998,12 @@ impl Journal {
 
     pub(crate) fn schreibe_ibkr_pilot(&mut self, inhalt: &str) -> Result<(), JournalFehler> {
         self.schreibe_eintrag(Art::IbkrPilot, inhalt)
+    }
+
+    /// Belegt den verifizierten EUR-Kontostand und legt den Langfristtopf gemeinsam an.
+    /// Der Aufrufer prüft vorab, dass das Papierkonto ohne Positionen und Orders ist.
+    pub fn eroeffne_ibkr_papier(&mut self, konto: &str, gesamt: Cent) -> Result<(), JournalFehler> {
+        self.schreibe_eintrag(Art::IbkrPapierStart, &format!("{konto};{}", gesamt.0))
     }
 
     /// Vermerkt den Plan, schreibt und synchronisiert die Zeile, rueckt den Stand vor.

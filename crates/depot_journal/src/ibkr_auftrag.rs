@@ -223,6 +223,10 @@ impl Papierpilot {
         let daten = wurzel.join("daten");
         let pfad = daten.join("ibkr-papier").join(konto).join("journal.txt");
         let journal = Journal::oeffnen(&pfad)?;
+        journal
+            .stand()
+            .ibkr_papier_ueberschuss(konto)
+            .map_err(Pilotfehler::Vorpruefung)?;
         if journal
             .stand()
             .ibkr_pilot
@@ -258,7 +262,7 @@ impl Papierpilot {
         let nachweis = broker
             .vorpruefung(&self.konto, &auftrag.isin)
             .map_err(|_| Pilotfehler::Vorpruefung("Broker-Vorprüfung fehlt"))?;
-        pruefe_nachweis(&self.konto, genehmigung, &nachweis, jetzt).ok_or(
+        pruefe_nachweis(self.stand(), &self.konto, genehmigung, &nachweis, jetzt).ok_or(
             Pilotfehler::Vorpruefung("Konto, Rechte, Kontrakt, Kurs oder Deckung nicht belegt"),
         )?;
         if crate::datei::datei_da(&self.halt_datei)? {
@@ -441,22 +445,26 @@ impl Papierpilot {
     }
 }
 
-pub(crate) fn pruefe_journalart(stand: &Stand, art: Art) -> Result<(), String> {
-    if stand.ibkr_pilot.is_some()
-        && matches!(
-            art,
-            Art::Auftrag
-                | Art::Zustand
-                | Art::Stopp
-                | Art::Topf
-                | Art::TopfUmbuchung
-                | Art::Kapitalmassnahme
-                | Art::Abrechnungstag
-                | Art::Abschluss
-                | Art::NotbremseFreigabe
-                | Art::PapierFreigabe
-        )
-    {
+pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result<(), String> {
+    let pilot_belegt = stand.ibkr_pilot.is_some();
+    if !pilot_belegt && !stand.hat_ibkr_papier_start() {
+        return Ok(());
+    }
+    let gesperrt = match art {
+        Art::Stopp
+        | Art::Topf
+        | Art::TopfUmbuchung
+        | Art::Kapitalmassnahme
+        | Art::Abrechnungstag
+        | Art::Abschluss
+        | Art::NotbremseFreigabe
+        | Art::PapierFreigabe => true,
+        Art::Auftrag => pilot_belegt || stand.letzte_kennung() != 0 || !inhalt.starts_with("1;"),
+        // Nach einem Abbruch vor dem Versandbeleg darf der Wiederanlauf die Reservierung lösen.
+        Art::Zustand => pilot_belegt || inhalt != "1;verworfen",
+        _ => false,
+    };
+    if gesperrt {
         return Err("IBKR-Pilotkonto: Handelsstand nur über Pilotbelege".into());
     }
     Ok(())
@@ -524,6 +532,7 @@ fn waehrend_xetra(zeit: Zeitpunkt) -> Option<()> {
 }
 
 fn pruefe_nachweis(
+    stand: &Stand,
     konto: &str,
     genehmigung: &GenehmigterAuftrag,
     n: &Vorpruefung,
@@ -532,6 +541,11 @@ fn pruefe_nachweis(
     let k = &n.kontrakt;
     let a = genehmigung.auftrag();
     waehrend_xetra(jetzt)?;
+    let ueberschuss = stand.ibkr_papier_ueberschuss(konto).ok()?;
+    let journalbargeld = stand.toepfe().get(&TopfId::A)?.bargeld();
+    let erwartetes_gesamtbargeld = journalbargeld.checked_add(ueberschuss)?;
+    let abgerechnet = n.abgerechnet?.checked_sub(ueberschuss)?;
+    let verfuegbar = journalbargeld.min(n.verfuegbar?.checked_sub(ueberschuss)?);
     let auszug = &n.auszug;
     let alter = jetzt.sekunden_seit(k.abruf)?;
     let abstand = Grenzen::standard().limit_abstand_bp();
@@ -564,9 +578,9 @@ fn pruefe_nachweis(
         && n.waehrung == LANGFRIST.waehrung
         && n.tarif == LANGFRIST.tarif
         && n.aktien_etf_rechte
-        && auszug.bargeld == LANGFRIST.startkapital
-        && n.abgerechnet? >= bedarf
-        && n.verfuegbar? >= bedarf
+        && auszug.bargeld == erwartetes_gesamtbargeld
+        && abgerechnet >= bedarf
+        && verfuegbar >= bedarf
         && auszug.bestand.is_empty()
         && auszug.offene.is_empty()
         && auszug.fremde_waehrungen.is_empty()
