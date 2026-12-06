@@ -917,7 +917,7 @@ impl Journal {
             Art::Auftrag => Err(JournalFehler::Abgelehnt(
                 "Aufträge entstehen nur über reserviere_auftrag".into(),
             )),
-            Art::Zustand | Art::Stopp => Err(JournalFehler::Abgelehnt(
+            Art::Zustand | Art::Stopp | Art::IbkrPilot => Err(JournalFehler::Abgelehnt(
                 "Auftragszustände entstehen nur über melde und gleiche_ab".into(),
             )),
             Art::Kapitalmassnahme => Err(JournalFehler::Abgelehnt(
@@ -980,6 +980,10 @@ impl Journal {
         self.stand = stand;
         self.eintraege.push((art, inhalt.to_string()));
         Ok(())
+    }
+
+    pub(crate) fn schreibe_ibkr_pilot(&mut self, inhalt: &str) -> Result<(), JournalFehler> {
+        self.schreibe_eintrag(Art::IbkrPilot, inhalt)
     }
 
     /// Vermerkt den Plan, schreibt und synchronisiert die Zeile, rueckt den Stand vor.

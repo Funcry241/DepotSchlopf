@@ -1,0 +1,10 @@
+klasse: Funktion
+zweck: Den ersten Langfrist-Papierauftrag mit dauerhafter Reservierung und Wiederanlauf offline prüfen
+pfade:
+crates/depot_dienst/src/analyse/journal.rs
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/src/ibkr_auftrag/beleg.rs
+crates/depot_journal/src/lib.rs
+crates/depot_journal/src/stand.rs
+crates/depot_journal/tests/ibkr_auftrag.rs

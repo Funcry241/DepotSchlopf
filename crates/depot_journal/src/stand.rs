@@ -94,6 +94,8 @@ pub enum Art {
     /// `nr;meldung`: der naechste Zustand eines Auftrags (R37, Kap. 10). Eine Ausfuehrung
     /// steht als `nr;ausfuehrung;stueck;kurs;gebuehr` und bucht sie im Topf.
     Zustand,
+    /// Versand und vollständiger Abgleich des einmaligen IBKR-Papier-Kaufs.
+    IbkrPilot,
     /// Ausführung eines Kaufs mit gleichzeitig belegtem Schutz-Stopp.
     Stopp,
     /// Bestätigter, wertneutraler Split einer Papierposition.
@@ -144,6 +146,7 @@ impl Art {
             Art::Vorbereitung => "vorbereitung",
             Art::Auftrag => "auftrag",
             Art::Zustand => "zustand",
+            Art::IbkrPilot => "ibkr-pilot",
             Art::Stopp => "stopp",
             Art::Kapitalmassnahme => "kapitalmassnahme",
             Art::Ki => "ki",
@@ -177,6 +180,7 @@ impl Art {
             Art::Vorbereitung,
             Art::Auftrag,
             Art::Zustand,
+            Art::IbkrPilot,
             Art::Stopp,
             Art::Kapitalmassnahme,
             Art::Ki,
@@ -262,6 +266,7 @@ pub struct Stand {
     /// freiwilliger Verkauf gesperrt ist (#311 H1a).
     valuta_sperren: BTreeMap<(TopfId, Isin), Datum>,
     auftraege: Vec<AuftragsLage>,
+    pub(crate) ibkr_pilot: Option<crate::ibkr_auftrag::Pilotstand>,
     ausfuehrungsfolge: Vec<(usize, usize)>,
     kapitalmassnahmen: Vec<GebuchteKapitalmassnahme>,
     beobachtungen: Vec<(Datum, String)>,
@@ -855,6 +860,7 @@ impl Stand {
 
     /// Wendet einen Eintrag an. Ein Fehler laesst den Stand unveraendert.
     pub(crate) fn anwenden(&mut self, art: Art, inhalt: &str) -> Result<(), String> {
+        crate::ibkr_auftrag::pruefe_journalart(self, art)?;
         match art {
             Art::Kapitalmassnahme => return self.belege_kapitalmassnahme(inhalt),
             Art::Beobachtung => {
@@ -905,6 +911,7 @@ impl Stand {
             Art::TopfUmbuchung => self.buche_topfgeld(inhalt)?,
             Art::Auftrag => self.belege_auftrag(inhalt)?,
             Art::Zustand | Art::Stopp => self.belege_meldung(art, inhalt)?,
+            Art::IbkrPilot => crate::ibkr_auftrag::anwenden(self, inhalt)?,
             Art::KiGrenzen => self.ki.abdruck(inhalt)?,
             Art::Ki => {
                 let wiederholung = inhalt.rsplit_once(";wiederholung;").map(|(_, nr)| nr);
@@ -1439,7 +1446,12 @@ impl Stand {
 
     /// Wendet die Meldung zu einem Auftrag an: naechster Zustand und bei einer Ausfuehrung die
     /// Buchung im Topf. Ein Fehler laesst den Stand unveraendert.
-    fn melde(&mut self, nr: u64, m: &Meldung, stopp: Option<Cent>) -> Result<(), String> {
+    pub(crate) fn melde(
+        &mut self,
+        nr: u64,
+        m: &Meldung,
+        stopp: Option<Cent>,
+    ) -> Result<(), String> {
         let index = self
             .auftraege
             .iter()

@@ -1,0 +1,666 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use depot_journal::ibkr_auftrag::{
+    Ausfuehrungsnachweis, Brokerausfall, Brokerorder, EuroTageslimit, Haltgrund, Kontrakt,
+    Papierbroker, Papierpilot, Pilotfehler, Suche, Vorpruefung,
+};
+use depot_journal::{Art, AuftragsZustand as Z, Journal, KontoStatus, Kontoauszug, Meldung};
+use depot_kern::{
+    BeraterId, Cent, Datum, Grenzen, Herkunft, Instrument, InstrumentArt, Isin, Kurs, Kurse, Topf,
+    TopfId, Universum, Vorschlag, Zeitpunkt,
+};
+use depot_regelwerk::{Eingabe, GenehmigterAuftrag, Kennungsvergabe, entscheide};
+
+static NR: AtomicU32 = AtomicU32::new(0);
+const KONTO: &str = "DU12345";
+const ID: u64 = 4711;
+const KONTRAKT: u64 = 73;
+const START: Cent = Cent(100_000);
+const KURS: Cent = Cent(5_000);
+
+#[derive(Debug)]
+struct Testfall {
+    wurzel: PathBuf,
+    pfad: PathBuf,
+    genehmigung: GenehmigterAuftrag,
+    zeit: Zeitpunkt,
+}
+
+impl Drop for Testfall {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.wurzel);
+    }
+}
+
+fn vorbedingung<T, E: std::fmt::Debug>(r: Result<T, E>) -> Result<T, String> {
+    r.map_err(|e| format!("{e:?}"))
+}
+
+fn genehmigung(
+    isin: &Isin,
+    zeit: Zeitpunkt,
+    topf: &Topf,
+    gewicht: i64,
+) -> Result<GenehmigterAuftrag, String> {
+    let universum = Universum::neu(vec![Instrument {
+        isin: isin.clone(),
+        name: "Prüfwert".into(),
+        art: InstrumentArt::Aktie,
+    }]);
+    let datum = zeit.frankfurt_tag().ok_or("Tag")?;
+    let kurs = vorbedingung(Kurs::neu(KURS, "EUR", datum, zeit, Herkunft::Simulation))?;
+    let kurse = vorbedingung(Kurse::neu(zeit, vec![(isin.clone(), kurs)]))?;
+    let vorschlag = Vorschlag {
+        erwartung_bp: BTreeMap::new(),
+        limit_bp: BTreeMap::new(),
+        stopp_bp: BTreeMap::new(),
+        berater: BeraterId::Dachs,
+        zielgewichte_bp: [(isin.clone(), gewicht)].into_iter().collect(),
+        begruendung: [(isin.clone(), "Offline-Fixture".into())]
+            .into_iter()
+            .collect(),
+        belege: BTreeMap::new(),
+        park: None,
+    };
+    let ent = entscheide(
+        &Eingabe {
+            grenzen: &Grenzen::standard(),
+            universum: &universum,
+            topf,
+            kurse: &kurse,
+            vorschlag: Some(&vorschlag),
+            halt: false,
+            vor_valuta: &[],
+        },
+        &mut Kennungsvergabe::nach(0),
+    );
+    match ent.kaeufe.as_slice() {
+        [kauf] if ent.verkaeufe.is_empty() => Ok(kauf.clone()),
+        _ => Err(format!("Kein einzelner genehmigter Kauf: {ent:?}")),
+    }
+}
+
+impl Testfall {
+    fn neu() -> Result<Self, String> {
+        let nr = NR.fetch_add(1, Ordering::Relaxed);
+        let wurzel =
+            std::env::temp_dir().join(format!("depot-ibkr-c1-{}-{nr}", std::process::id()));
+        vorbedingung(fs::create_dir(&wurzel))?;
+        let ordner = wurzel.join("daten/ibkr-papier").join(KONTO);
+        let pfad = ordner.join("journal.txt");
+        let datum = Datum::neu(2026, 12, 4).ok_or("Datum")?;
+        let zeit = Zeitpunkt::frankfurt(datum, 10, 0, 0).ok_or("Zeit")?;
+        let isin = vorbedingung(Isin::neu("DE0007164600"))?;
+        let topf = vorbedingung(Topf::neu(TopfId::A, START))?;
+        let genehmigung = genehmigung(&isin, zeit, &topf, 2_800)?;
+        let test = Self {
+            wurzel,
+            pfad,
+            genehmigung,
+            zeit,
+        };
+        vorbedingung(fs::create_dir_all(ordner))?;
+        vorbedingung(Journal::einrichten(&test.pfad))?;
+        let mut j = vorbedingung(Journal::oeffnen(&test.pfad))?;
+        vorbedingung(j.setze_topf(&topf))?;
+        vorbedingung(j.beobachte(datum, "Bestehender lesender Papierabgleich"))?;
+        Ok(test)
+    }
+
+    fn oeffnen(&self) -> Result<Papierpilot, String> {
+        vorbedingung(Papierpilot::oeffnen(&self.wurzel, KONTO))
+    }
+
+    fn broker(&self) -> Fake {
+        Fake {
+            vorpruefung: Vorpruefung {
+                konto: KONTO.into(),
+                papier: true,
+                kontoart: "Cash".into(),
+                waehrung: "EUR".into(),
+                tarif: "Tiered".into(),
+                aktien_etf_rechte: true,
+                auszug: Kontoauszug {
+                    bargeld: START,
+                    ..Kontoauszug::default()
+                },
+                abgerechnet: Some(START),
+                verfuegbar: Some(START),
+                kontrakt: Kontrakt {
+                    id: KONTRAKT,
+                    isin: self.genehmigung.auftrag().isin.clone(),
+                    waehrung: "EUR".into(),
+                    routing: "SmartRouting".into(),
+                    fortlaufender_handel: true,
+                    letzter_kurs: KURS,
+                    vortagesschluss: KURS,
+                    geld: Cent(4_999),
+                    brief: Cent(5_001),
+                    abruf: self.zeit,
+                },
+            },
+            pfad: self.pfad.clone(),
+            vorpruefungen: 0,
+            sendungen: 0,
+            absicht_dauerhaft: false,
+            schicken: Err(Brokerausfall::KeineAntwort),
+            abgleichen: Ok(None),
+            gesucht: Vec::new(),
+            referenz: String::new(),
+        }
+    }
+
+    fn antwort(
+        &self,
+        zustand: KontoStatus,
+        ausfuehrungen: Vec<Ausfuehrungsnachweis>,
+    ) -> Result<Brokerorder, String> {
+        let auftrag = self.genehmigung.auftrag();
+        let stueck = ausfuehrungen
+            .iter()
+            .try_fold(0_u64, |summe, a| summe.checked_add(a.stueck))
+            .ok_or("Fixture-Menge")?;
+        let bargeld = ausfuehrungen
+            .iter()
+            .try_fold(START, |saldo, a| {
+                saldo
+                    .checked_sub(a.kurs.mal_stueck(a.stueck)?)?
+                    .checked_sub(a.gebuehr.unwrap_or(Cent::NULL))
+            })
+            .ok_or("Fixture-Bargeld")?;
+        let auszug = Kontoauszug {
+            bargeld,
+            bestand: (stueck > 0)
+                .then(|| (auftrag.isin.clone(), stueck))
+                .into_iter()
+                .collect(),
+            offene: (zustand == KontoStatus::Offen)
+                .then_some(1)
+                .into_iter()
+                .collect(),
+            ..Kontoauszug::default()
+        };
+        Ok(Brokerorder {
+            konto: KONTO.into(),
+            kontrakt: KONTRAKT,
+            referenz: String::new(),
+            broker_id: ID,
+            angelegt: None,
+            richtung: auftrag.richtung,
+            stueck: auftrag.stueck,
+            limit: auftrag.limit,
+            orderart: "LMT".into(),
+            gueltigkeit: "DAY".into(),
+            waehrung: "EUR".into(),
+            zustand,
+            korrektur: false,
+            ausfuehrungen,
+            auszug,
+        })
+    }
+
+    fn ausfuehrung(
+        &self,
+        id: &str,
+        stueck: u64,
+        spaeter: i64,
+        gebuehr: Option<Cent>,
+    ) -> Result<Ausfuehrungsnachweis, String> {
+        let sekunden = self
+            .zeit
+            .sekunden()
+            .checked_add(spaeter)
+            .ok_or("Zeitüberlauf")?;
+        Ok(Ausfuehrungsnachweis {
+            id: id.into(),
+            platz: "IBIS".into(),
+            zeit: Zeitpunkt::aus_sekunden(sekunden).ok_or("Ausführungszeit")?,
+            stueck,
+            kurs: KURS,
+            gebuehr,
+        })
+    }
+}
+
+#[derive(Debug)]
+struct Fake {
+    vorpruefung: Vorpruefung,
+    pfad: PathBuf,
+    vorpruefungen: u32,
+    sendungen: u32,
+    absicht_dauerhaft: bool,
+    schicken: Result<Brokerorder, Brokerausfall>,
+    abgleichen: Result<Option<Brokerorder>, Brokerausfall>,
+    gesucht: Vec<(String, String, u64, Option<u64>)>,
+    referenz: String,
+}
+
+impl Fake {
+    fn fuelle_referenz(mut order: Brokerorder, referenz: &str) -> Brokerorder {
+        if order.referenz.is_empty() {
+            order.referenz = referenz.into();
+        }
+        order
+    }
+
+    fn suche_erwartet(&self, id: Option<u64>) -> (String, String, u64, Option<u64>) {
+        (KONTO.into(), self.referenz.clone(), 1, id)
+    }
+}
+
+impl Papierbroker for Fake {
+    fn vorpruefung(&mut self, _: &str, _: &Isin) -> Result<Vorpruefung, Brokerausfall> {
+        self.vorpruefungen = self.vorpruefungen.saturating_add(1);
+        Ok(self.vorpruefung.clone())
+    }
+
+    fn sende(&mut self, order: &EuroTageslimit<'_>) -> Result<Brokerorder, Brokerausfall> {
+        self.sendungen = self.sendungen.saturating_add(1);
+        let nr = order.genehmigung().auftrag().kennung.nr();
+        self.referenz = order.referenz().into();
+        self.absicht_dauerhaft = Journal::pruefe_im_hintergrund(
+            &self.pfad,
+            64_000,
+            &mut || Ok(()),
+            |stand, eintraege, _, _, _| {
+                let versuch = format!(
+                    "versuch;{nr};{};{};{};",
+                    order.konto(),
+                    order.kontrakt(),
+                    order.referenz()
+                );
+                stand.auftrag(nr).is_some_and(|l| l.zustand == Z::Gesendet)
+                    && eintraege.last().is_some_and(|(art, text)| {
+                        *art == Art::IbkrPilot && text.starts_with(&versuch)
+                    })
+            },
+        )
+        .unwrap_or(false);
+        self.schicken
+            .clone()
+            .map(|order| Self::fuelle_referenz(order, &self.referenz))
+    }
+
+    fn suche(&mut self, anfrage: &Suche<'_>) -> Result<Option<Brokerorder>, Brokerausfall> {
+        self.gesucht.push((
+            anfrage.konto.into(),
+            anfrage.referenz.into(),
+            anfrage.nr,
+            anfrage.broker_id,
+        ));
+        self.abgleichen
+            .clone()
+            .map(|order| order.map(|o| Self::fuelle_referenz(o, anfrage.referenz)))
+    }
+}
+
+#[test]
+fn vorpruefung_sperrt_ungeeignete_papierkonto_und_kontrakt_belege() -> Result<(), String> {
+    let t = Testfall::neu()?;
+    let mut p = t.oeffnen()?;
+    let baseline = vorbedingung(fs::read(&t.pfad))?;
+    let faelle: [fn(&mut Vorpruefung); 15] = [
+        |n| n.konto = "DU54321".into(),
+        |n| n.papier = false,
+        |n| n.kontoart = "Margin".into(),
+        |n| n.waehrung = "USD".into(),
+        |n| n.tarif = "Fixed".into(),
+        |n| n.aktien_etf_rechte = false,
+        |n| n.verfuegbar = Some(Cent(1)),
+        |n| n.abgerechnet = None,
+        |n| {
+            n.auszug.offene.insert(8);
+        },
+        |n| n.kontrakt.id = 0,
+        |n| n.kontrakt.fortlaufender_handel = false,
+        |n| n.kontrakt.waehrung = "USD".into(),
+        |n| n.kontrakt.brief = Cent(6_000),
+        |n| n.kontrakt.vortagesschluss = Cent(3_000),
+        |n| n.kontrakt.letzter_kurs = Cent(6_000),
+    ];
+    for veraendere in faelle {
+        let mut broker = t.broker();
+        veraendere(&mut broker.vorpruefung);
+        assert!(matches!(
+            p.starten(&mut broker, &t.genehmigung, t.zeit),
+            Err(Pilotfehler::Vorpruefung(_))
+        ));
+        assert_eq!(broker.sendungen, 0);
+        assert_eq!(vorbedingung(fs::read(&t.pfad))?, baseline);
+    }
+    let mut broker = t.broker();
+    let topf = p.stand().toepfe().get(&TopfId::A).cloned().ok_or("Topf")?;
+    for gewicht in [1_500, 3_900] {
+        let genehmigung = genehmigung(&t.genehmigung.auftrag().isin, t.zeit, &topf, gewicht)?;
+        assert_ne!(genehmigung.auftrag().stueck, t.genehmigung.auftrag().stueck);
+        assert!(matches!(
+            p.starten(&mut broker, &genehmigung, t.zeit),
+            Err(Pilotfehler::Vorpruefung(_))
+        ));
+    }
+    assert_eq!(broker.sendungen, 0);
+    assert_eq!(vorbedingung(fs::read(&t.pfad))?, baseline);
+    let samstag = Datum::neu(2026, 12, 5).ok_or("Tag")?;
+    let samstag_vormittag = Zeitpunkt::frankfurt(samstag, 10, 0, 0).ok_or("Zeit")?;
+    broker.vorpruefung.kontrakt.abruf = samstag_vormittag;
+    assert!(matches!(
+        p.starten(&mut broker, &t.genehmigung, samstag_vormittag),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
+    assert_eq!(broker.sendungen, 0);
+    Ok(())
+}
+
+#[test]
+fn verbindungsverlust_klaert_offen_gefuellt_und_unbekannt_ohne_neuversand() -> Result<(), String> {
+    for ziel in [Some(KontoStatus::Offen), Some(KontoStatus::Gefuellt), None] {
+        let t = Testfall::neu()?;
+        let mut fake = t.broker();
+        {
+            let mut p = t.oeffnen()?;
+            assert!(matches!(
+                p.starten(&mut fake, &t.genehmigung, t.zeit),
+                Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
+            ));
+            assert_eq!(fake.sendungen, 1);
+            assert!(fake.absicht_dauerhaft);
+        }
+        let mut p = t.oeffnen()?;
+        assert_eq!(p.stand().auftrag(1).ok_or("Auftrag")?.zustand, Z::Unbekannt);
+        let ergebnis = match ziel {
+            Some(KontoStatus::Offen) => (
+                Some(t.antwort(KontoStatus::Offen, Vec::new())?),
+                Some(Z::Angenommen),
+            ),
+            Some(KontoStatus::Gefuellt) => {
+                let stueck = t.genehmigung.auftrag().stueck;
+                let aus = t.ausfuehrung("F1.01", stueck, 3, Some(Cent(150)))?;
+                (
+                    Some(t.antwort(KontoStatus::Gefuellt, vec![aus])?),
+                    Some(Z::Gefuellt),
+                )
+            }
+            _ => (None, None),
+        };
+        fake.abgleichen = Ok(ergebnis.0);
+        let abgleich = p.abgleichen(&mut fake);
+        if let Some(z) = ergebnis.1 {
+            assert_eq!(vorbedingung(abgleich)?, z);
+            drop(p);
+            let mut p = t.oeffnen()?;
+            let vorher = vorbedingung(fs::read(&t.pfad))?;
+            assert_eq!(vorbedingung(p.abgleichen(&mut fake))?, z);
+            assert_eq!(vorbedingung(fs::read(&t.pfad))?, vorher);
+            assert_eq!(fake.gesucht.last(), Some(&fake.suche_erwartet(Some(ID))));
+        } else {
+            assert!(matches!(
+                abgleich,
+                Err(Pilotfehler::Halt(Haltgrund::KeinEindeutigerAuftrag))
+            ));
+        }
+        assert_eq!(fake.gesucht.first(), Some(&fake.suche_erwartet(None)));
+        assert_eq!(fake.sendungen, 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn teilfuellung_wartet_auf_provision_und_bucht_doppelte_belege_nur_einmal() -> Result<(), String> {
+    let t = Testfall::neu()?;
+    let mut fake = t.broker();
+    let offen = t.ausfuehrung("F1.01", 2, 28_800, None)?;
+    fake.schicken = Ok(t.antwort(KontoStatus::Offen, vec![offen.clone()])?);
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starten(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::GebuehrAusstehend))
+    ));
+    assert!(
+        pilot
+            .stand()
+            .auftrag(1)
+            .ok_or("Auftrag")?
+            .ausfuehrungen
+            .is_empty()
+    );
+    drop(pilot);
+
+    let mut pilot = t.oeffnen()?;
+    let erste = Ausfuehrungsnachweis {
+        gebuehr: Some(Cent(100)),
+        ..offen
+    };
+    let mut teil = t.antwort(KontoStatus::Offen, vec![erste.clone()])?;
+    teil.ausfuehrungen.push(erste.clone());
+    fake.abgleichen = Ok(Some(teil));
+    assert_eq!(vorbedingung(pilot.abgleichen(&mut fake))?, Z::Teilgefuellt);
+    assert_eq!(fake.gesucht.last(), Some(&fake.suche_erwartet(Some(ID))));
+    let lage = pilot.stand().auftrag(1).ok_or("Auftrag")?;
+    assert_eq!(lage.gefuellt(), 2);
+    assert_eq!(lage.ausfuehrungen.len(), 1);
+    assert!(lage.ausfuehrungen.iter().all(|aus| aus.kurszeit.is_none()));
+    let rest = t
+        .genehmigung
+        .auftrag()
+        .stueck
+        .checked_sub(2)
+        .ok_or("Restmenge")?;
+    assert_eq!(lage.offen_stueck(), rest);
+    drop(pilot);
+
+    let zweite = t.ausfuehrung("F2.01", rest, 28_700, Some(Cent(100)))?;
+    fake.abgleichen = Ok(Some(t.antwort(KontoStatus::Gefuellt, vec![zweite, erste])?));
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(vorbedingung(pilot.abgleichen(&mut fake))?, Z::Gefuellt);
+    let lage = pilot.stand().auftrag(1).ok_or("Auftrag")?;
+    assert_eq!(lage.gefuellt(), t.genehmigung.auftrag().stueck);
+    assert_eq!(lage.ausfuehrungen.len(), 2);
+    assert!(pilot.stand().abrechnungen().is_empty());
+    assert_eq!(fake.sendungen, 1);
+    Ok(())
+}
+
+#[test]
+fn spaete_korrektur_haelt_ohne_zweite_buchung() -> Result<(), String> {
+    let t = Testfall::neu()?;
+    let mut fake = t.broker();
+    let aus = t.ausfuehrung("F1.01", 2, 1, Some(Cent(100)))?;
+    let bericht = t.antwort(KontoStatus::Offen, vec![aus.clone()])?;
+    fake.schicken = Ok(bericht.clone());
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.starten(&mut fake, &t.genehmigung, t.zeit))?,
+        Z::Teilgefuellt
+    );
+    let vorher = pilot.stand().toepfe().clone();
+    let korrektur = Ausfuehrungsnachweis {
+        gebuehr: Some(Cent(105)),
+        ..aus
+    };
+    fake.abgleichen = Ok(Some(t.antwort(KontoStatus::Offen, vec![korrektur])?));
+    assert!(matches!(
+        pilot.abgleichen(&mut fake),
+        Err(Pilotfehler::Halt(Haltgrund::Korrektur))
+    ));
+    drop(pilot);
+    let mut pilot = t.oeffnen()?;
+    fake.abgleichen = Ok(Some(bericht));
+    assert!(matches!(
+        pilot.abgleichen(&mut fake),
+        Err(Pilotfehler::Halt(Haltgrund::Korrektur))
+    ));
+    assert_eq!(pilot.stand().toepfe(), &vorher);
+    assert_eq!(
+        pilot
+            .stand()
+            .auftrag(1)
+            .ok_or("Auftrag")?
+            .ausfuehrungen
+            .len(),
+        1
+    );
+    assert_eq!(fake.sendungen, 1);
+    Ok(())
+}
+
+#[test]
+fn ausfuehrung_und_korrektur_im_selben_abruf_buchen_nichts() -> Result<(), String> {
+    let t = Testfall::neu()?;
+    let mut fake = t.broker();
+    let erstfassung = t.ausfuehrung("F1.01", 2, 1, Some(Cent(100)))?;
+    let korrektur = t.ausfuehrung("F1.02", 1, 1, Some(Cent(100)))?;
+    fake.schicken = Ok(t.antwort(KontoStatus::Offen, vec![erstfassung, korrektur])?);
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starten(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::Korrektur))
+    ));
+    let lage = pilot.stand().auftrag(1).ok_or("Auftrag")?;
+    assert!(lage.ausfuehrungen.is_empty());
+    Ok(())
+}
+
+#[test]
+fn fremder_versuch_erhaelt_keine_brokerbindung() -> Result<(), String> {
+    let t = Testfall::neu()?;
+    let mut fake = t.broker();
+    let mut anderer = t.antwort(KontoStatus::Offen, Vec::new())?;
+    anderer.referenz = "c1-000000000000000000000012".into();
+    fake.schicken = Ok(anderer);
+    {
+        let mut pilot = t.oeffnen()?;
+        assert!(matches!(
+            pilot.starten(&mut fake, &t.genehmigung, t.zeit),
+            Err(Pilotfehler::Halt(Haltgrund::Widerspruch))
+        ));
+        let lage = pilot.stand().auftrag(1).ok_or("Auftrag")?;
+        assert_eq!(lage.zustand, Z::Unbekannt);
+    }
+    let journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    assert!(
+        journal
+            .eintraege()
+            .iter()
+            .all(|(art, text)| *art != Art::IbkrPilot || !text.starts_with("kennung;"))
+    );
+    Ok(())
+}
+
+#[test]
+fn fehlerhafter_mehrausfuehrungsbeleg_bucht_nichts() -> Result<(), String> {
+    let t = Testfall::neu()?;
+    let mut fake = t.broker();
+    let erste = t.ausfuehrung("F1.01", 2, 1, Some(Cent(100)))?;
+    let mut zweite = t.ausfuehrung("F2.01", 1, 2, Some(Cent(100)))?;
+    zweite.kurs = Cent(9_000);
+    fake.schicken = Ok(t.antwort(KontoStatus::Offen, vec![erste, zweite])?);
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starten(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::Widerspruch))
+    ));
+    let lage = pilot.stand().auftrag(1).ok_or("Auftrag")?;
+    assert_eq!(lage.zustand, Z::Unbekannt);
+    assert!(lage.ausfuehrungen.is_empty());
+    assert_eq!(
+        pilot
+            .stand()
+            .toepfe()
+            .get(&TopfId::A)
+            .ok_or("Topf")?
+            .bargeld(),
+        START
+    );
+    Ok(())
+}
+
+fn setze_fixture(pfad: &std::path::Path, eintraege: &[(Art, &str)]) -> Result<(), String> {
+    let bytes = depot_journal::inhalt_fuer(eintraege);
+    let vermerk = depot_journal::vermerk_fuer(&bytes, 0).ok_or("Fixture-Vermerk fehlt")?;
+    vorbedingung(fs::write(pfad, bytes))?;
+    vorbedingung(fs::write(pfad.with_extension("vermerk"), vermerk))
+}
+
+#[test]
+fn wiederanlauf_vor_und_nach_versandbeleg_und_wiederlesen() -> Result<(), String> {
+    let t = Testfall::neu()?;
+    let mut fake = t.broker();
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    assert!(journal.anhaengen(Art::IbkrPilot, "kennung;1;4711").is_err());
+    vorbedingung(journal.reserviere_auftrag(&Grenzen::standard(), TopfId::A, &t.genehmigung))?;
+    let vorgeschichte = journal.eintraege().to_vec();
+    drop(journal);
+
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        pilot.stand().auftrag(1).ok_or("Altauftrag")?.zustand,
+        Z::Reserviert
+    );
+    assert_eq!(vorbedingung(pilot.abgleichen(&mut fake))?, Z::Verworfen);
+    assert_eq!(vorbedingung(pilot.abgleichen(&mut fake))?, Z::Verworfen);
+    assert_eq!(
+        depot_journal::verfuegbar(&Grenzen::standard(), pilot.stand(), TopfId::A),
+        Some(START)
+    );
+    assert!(matches!(
+        pilot.starten(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
+    assert!(fake.gesucht.is_empty());
+    assert_eq!(fake.sendungen, 0);
+    drop(pilot);
+
+    // Gültig versiegelt bis zur belegten Absicht, aber Abbruch ohne gebuchte Antwort.
+    let mut eintraege: Vec<_> = vorgeschichte
+        .iter()
+        .map(|(art, text)| (*art, text.as_str()))
+        .collect();
+    let versuch = format!(
+        "versuch;1;{KONTO};{KONTRAKT};c1-000000000000000000000001;{}",
+        t.zeit
+    );
+    eintraege.push((Art::IbkrPilot, &versuch));
+    setze_fixture(&t.pfad, &eintraege)?;
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        pilot.stand().auftrag(1).ok_or("Auftrag")?.zustand,
+        Z::Gesendet
+    );
+    fake.abgleichen = Ok(Some(t.antwort(KontoStatus::Offen, Vec::new())?));
+    assert_eq!(vorbedingung(pilot.abgleichen(&mut fake))?, Z::Angenommen);
+    assert_eq!(fake.sendungen, 0);
+    drop(pilot);
+
+    // Andere Kennung bei gültiger Hash-Kette. Beim Lesen gelten dieselben Belegregeln.
+    eintraege.push((Art::IbkrPilot, "kennung;1;4711;"));
+    eintraege.push((Art::IbkrPilot, "abgleich;1;4712;offen;100000;0;"));
+    setze_fixture(&t.pfad, &eintraege)?;
+    assert!(matches!(
+        Journal::oeffnen(&t.pfad),
+        Err(depot_journal::JournalFehler::Halt(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn vor_pilot_belegte_alte_zustaende_bleiben_lesbar() -> Result<(), String> {
+    let t = Testfall::neu()?;
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    vorbedingung(journal.reserviere_auftrag(&Grenzen::standard(), TopfId::A, &t.genehmigung))?;
+    vorbedingung(journal.melde(1, &Meldung::Gesendet))?;
+    vorbedingung(journal.melde(1, &Meldung::Angenommen))?;
+    let alt = journal.stand().clone();
+    drop(journal);
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(pilot.stand(), &alt);
+    let mut fake = t.broker();
+    assert!(matches!(
+        pilot.abgleichen(&mut fake),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
+    assert!(fake.gesucht.is_empty());
+    Ok(())
+}

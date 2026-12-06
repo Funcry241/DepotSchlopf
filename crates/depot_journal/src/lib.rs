@@ -54,6 +54,7 @@ pub mod datei;
 pub mod dateiersatz;
 pub mod gespraeche;
 pub mod ibkr_abruf;
+pub mod ibkr_auftrag;
 pub mod kasse;
 mod ki_abrechnung;
 mod ki_aufruf;
