@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn erste_praxisstufe_zeigt_den_kontohinweis_bis_zum_speichern() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let d = dienst(wurzel.clone(), true);
+    let zeit = donnerstag(12, 0)?;
+    let link = "<a href=\"/einrichtung#ibkr-papier\">Erst Papierkonto speichern</a>";
+    let stufe = format!("0 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt. {link}.</dd>");
+    for pfad in ["/einrichtung", "/teil/ibkr-abgleich"] {
+        let html = get(&d, pfad, zeit);
+        assert!(html.contains(&stufe), "{pfad}");
+        assert_eq!(html.matches(link).count(), 1);
+    }
+
+    let post = formular_post("/ibkr-papier", &format!("t={TOKEN}&konto=DU1234567"));
+    assert!(text(&behandle(&d, &Attrappe::default(), &post, zeit)).contains("ibkr=gespeichert"));
+    for pfad in ["/einrichtung", "/teil/ibkr-abgleich"] {
+        let html = get(&d, pfad, zeit);
+        assert!(!html.contains(link), "{pfad}");
+        assert!(html.contains("0 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt.</dd>"));
+    }
+
+    let ordner = wurzel.join("daten/ibkr-papier/DU1234567");
+    fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    fs::write(ordner.join("journal.txt"), "ungültiges Journal\n").map_err(|e| e.to_string())?;
+    let html = get(&d, "/teil/ibkr-abgleich", zeit);
+    assert!(html.contains("Das IBKR-Papierjournal ist gerade nicht lesbar."));
+    assert!(html.contains("<dt>Füllprobe</dt><dd>Aktuell nicht prüfbar</dd>"));
+    assert!(!html.contains(link));
+    Ok(())
+}
+
+#[test]
 fn ibkr_papierkonto_in_der_oberflaeche_speichern_und_lesen() -> Result<(), String> {
     let wurzel = ordner()?;
     let jetzt = donnerstag(12, 0)?;
