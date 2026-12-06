@@ -8,6 +8,7 @@ use depot_kern::{Boerse, Datum};
 #[derive(Default)]
 pub(super) struct Kopf {
     pub(super) gateway_getrennt: bool,
+    pub(super) papierhalt: Option<String>,
     naechster_abgleich: Option<(Datum, (u8, u8))>,
     pub(super) postausgang: Option<&'static str>,
 }
@@ -15,10 +16,12 @@ pub(super) struct Kopf {
 impl Kopf {
     pub(super) fn aus(
         anmeldung: Anmeldung,
+        papierhalt: Option<String>,
         stau: Option<bool>,
         naechster_abgleich: Option<(Datum, (u8, u8))>,
     ) -> Self {
         Self {
+            papierhalt,
             naechster_abgleich,
             gateway_getrennt: matches!(anmeldung, Anmeldung::Noetig),
             postausgang: match stau {

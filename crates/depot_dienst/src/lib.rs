@@ -99,6 +99,11 @@ pub trait Umwelt: Send + Sync {
         None
     }
 
+    /// Bestätigung des angezeigten Haltgrunds für den Papierbereich am Windows-Desktop.
+    fn papierhalt_bestaetigen(&self, _grund: &str) -> Option<Zeitpunkt> {
+        None
+    }
+
     fn papierdialog_testen(&self) -> DialogErgebnis {
         DialogErgebnis::NichtVerfuegbar
     }
@@ -159,6 +164,12 @@ impl Umwelt for System {
 
     fn sperre_bestaetigen(&self, sperre: Sperre) -> Option<Zeitpunkt> {
         papierdialog::sperre_bestaetigen(sperre)
+            .then(jetzt)
+            .flatten()
+    }
+
+    fn papierhalt_bestaetigen(&self, grund: &str) -> Option<Zeitpunkt> {
+        (papierdialog::zeige(&bereichsweb::dialogtext(grund)) == DialogErgebnis::Ja)
             .then(jetzt)
             .flatten()
     }
@@ -336,7 +347,7 @@ fn live_inhalt(d: &Dienst, jetzt: Zeitpunkt) -> String {
     }
     drop(z);
     html.push_str(&neuroschlopf::live(d));
-    html.push_str(&bereichsweb::papierhalt(d));
+    html.push_str(&bereichsweb::papierhalt(d, jetzt));
     html
 }
 
@@ -396,6 +407,7 @@ fn betriebsleiste(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let daten = d.wurzel.join("daten");
     let anmeldung = ib_gateway_start::anmeldung(d, jetzt);
     let nachrichten = depot_journal::postausgang::staut_sich(&daten);
+    let papierhalt = depot_journal::bereichshalt::pruefe(&daten, &daten).err();
     let kurssperre = seiten::kurssperre_status(&d.wurzel.join("daten"), tag);
     let abgleich = tag.and_then(|tag| ibkr_abgleich::naechster_termin(d, tag));
     let z = d.sperre();
@@ -408,7 +420,7 @@ fn betriebsleiste(d: &Dienst, jetzt: Zeitpunkt) -> String {
         kurssperre.as_deref(),
         sperre.as_ref(),
         update_freigabe_offen,
-        &betriebskopf::Kopf::aus(anmeldung, nachrichten.ok(), abgleich),
+        &betriebskopf::Kopf::aus(anmeldung, papierhalt, nachrichten.ok(), abgleich),
     )
 }
 
@@ -854,6 +866,9 @@ fn post(
         Ok(f) => f,
         Err((status, grund)) => return seiten::fehler(status, grund),
     };
+    if pfad == "/halt-aufheben" && a.pfad != "/papier/halt-aufheben" {
+        return seiten::fehler(404, "Öffne den Papierbereich, um einen Halt aufzuheben.");
+    }
     if matches!(pfad, "/ib-gateway/waehlen" | "/ib-gateway/starten") && f.len() != 1 {
         return seiten::fehler(400, "Wähle das Programm am Windows-Desktop.");
     }
@@ -1226,7 +1241,7 @@ fn behandle_anfrage(
         return seiten::fehler_im_profil(profil, 403, "Abgelehnt: fremder Host");
     }
     if matches!(profil, seiten::Betriebsprofil::Echtgeld) {
-        return bereichsweb::echt(d, a);
+        return bereichsweb::echt(d, a, jetzt);
     }
     let pfad = http::papierpfad(&a.pfad);
     match a.methode.as_str() {

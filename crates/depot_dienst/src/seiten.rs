@@ -373,6 +373,12 @@ pub fn meldung(abfrage: &str) -> Option<(&'static str, &'static str)> {
             "Der Programmpfad für das IB Gateway ist gespeichert.",
         ),
         "gatewayprogramm_abgebrochen" => ("leise", "Die Auswahl wurde abgebrochen."),
+        "bereichshalt_aufgehoben" => (
+            "gut",
+            "Der bestätigte Halt im Papierbereich ist aufgehoben.",
+        ),
+        "bereichshalt_nicht_bestaetigt" => ("offen", "Nicht bestätigt. Der Halt bleibt bestehen."),
+        "bereichshalt_dialog_belegt" => ("offen", "Schließe zuerst den offenen Windows-Dialog."),
         "gateway_gestartet" => (
             "gut",
             "Öffne das Gateway-Fenster, melde dich im Paper-Trading an und bestätige bei Bedarf am Handy.",
@@ -1164,9 +1170,24 @@ pub fn fehler_im_profil(profil: Betriebsprofil, status: u16, text: &str) -> Vec<
 
 /// Fehler mit festen Wegen zurück. Eingabewerte werden dabei nicht übernommen.
 pub fn fehler(status: u16, text: &str) -> Vec<u8> {
+    fehlerseite(
+        status,
+        text,
+        "<a href=\"/\">Zurück zu Live</a> · <a href=\"/einrichtung\">Zugangsdaten prüfen</a>",
+    )
+}
+
+pub(super) fn haltfehler(status: u16, text: &str) -> Vec<u8> {
+    fehlerseite(
+        status,
+        text,
+        "<a href=\"/papier/#bereichshalt\">Prüfe den Halt</a>",
+    )
+}
+
+fn fehlerseite(status: u16, text: &str, aktion: &str) -> Vec<u8> {
     let inhalt = format!(
-        "<section><h2>Aktion nicht ausgeführt</h2><p>{}</p>\
-         <p><a href=\"/\">Zurück zu Live</a> · <a href=\"/einrichtung\">Zugangsdaten prüfen</a></p></section>",
+        "<section><h2>Aktion nicht ausgeführt</h2><p>{}</p><p>{aktion}</p></section>",
         maskiere(text)
     );
     crate::http::antwort(
@@ -1632,9 +1653,16 @@ fn heute_im_betrieb(
     heute: Option<Datum>,
     betrieb: Option<&depot_lage::Betrieb>,
     kurssperre: bool,
-    gateway_getrennt: bool,
+    kopf: &crate::betriebskopf::Kopf,
 ) -> (&'static str, String, Option<Betriebsaktion>) {
     use depot_lage::Betrieb;
+    if let Some(grund) = &kopf.papierhalt {
+        return (
+            "halt",
+            grund.clone(),
+            Some(("/papier/#bereichshalt", "Prüfe den Halt")),
+        );
+    }
     if kurssperre {
         return (
             "halt",
@@ -1666,7 +1694,7 @@ fn heute_im_betrieb(
             Some(ziel),
         );
     }
-    if gateway_getrennt {
+    if kopf.gateway_getrennt {
         return (
             "halt",
             "Das Papier-Gateway nimmt keine Verbindung an.".into(),
@@ -1711,10 +1739,16 @@ fn heute_im_betrieb(
     }
 }
 
-fn heute_zeile(html: &mut String, klasse: &str, meldung: &str, aktion: Option<Betriebsaktion>) {
+fn heute_zeile(
+    html: &mut String,
+    klasse: &str,
+    beschriftung: &str,
+    meldung: &str,
+    aktion: Option<Betriebsaktion>,
+) {
     let _ = write!(
         html,
-        "<p class=\"{klasse}\" data-heute><b>Heute</b> · {}",
+        "<p class=\"{klasse}\" data-heute>{beschriftung} · {}",
         maskiere(meldung)
     );
     if let Some((ziel, text)) = aktion {
@@ -1747,15 +1781,11 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
 ) -> String {
     let mut s = marke(start);
     let betrieb = z.gesamtstatus();
-    let (klasse, meldung, aktion) = heute_im_betrieb(
-        z,
-        heute,
-        betrieb.as_ref(),
-        kurssperre.is_some(),
-        kopf.gateway_getrennt,
-    );
+    let (klasse, meldung, aktion) =
+        heute_im_betrieb(z, heute, betrieb.as_ref(), kurssperre.is_some(), kopf);
     let ruht = z.aktive_auftraege().next().is_none() && !z.neustart && update_sperre.is_none();
-    let ampel = if ruht {
+    let heute_sichtbar = ruht || kopf.papierhalt.is_some();
+    let ampel = if heute_sichtbar {
         klasse
     } else {
         crate::schmuck::ampel(betrieb.as_ref(), kurssperre.is_some())
@@ -1766,9 +1796,15 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
         otter::pose(z, kurssperre.is_some())
     );
     s.push_str(&crate::schmuck::aussagen(z, heute, update_freigabe_offen));
-    if ruht {
-        heute_zeile(&mut s, klasse, &meldung, aktion);
-    } else {
+    if heute_sichtbar {
+        let beschriftung = if kopf.papierhalt.is_some() {
+            "<strong>Halt</strong>"
+        } else {
+            "<b>Heute</b>"
+        };
+        heute_zeile(&mut s, klasse, beschriftung, &meldung, aktion);
+    }
+    if !ruht {
         let satz =
             crate::betriebskopf::taetigkeit(z, heute, kurssperre.is_some(), update_sperre, kopf);
         let _ = write!(
@@ -1781,7 +1817,12 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
         let _ = write!(s, "<p class=\"offen\">{hinweis}</p>");
     }
     s.push_str("<details id=\"betriebsdetails\"><summary>Einzelheiten zum Betrieb</summary>");
-    if ruht && z.zeitplan.an && !kopf.gateway_getrennt && kurssperre.is_none() {
+    if ruht
+        && kopf.papierhalt.is_none()
+        && z.zeitplan.an
+        && !kopf.gateway_getrennt
+        && kurssperre.is_none()
+    {
         let satz = crate::betriebskopf::taetigkeit(z, heute, false, None, kopf);
         if satz != meldung {
             let _ = write!(s, "<p>{}</p>", maskiere(&satz));

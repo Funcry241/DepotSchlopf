@@ -31,7 +31,11 @@ impl Antwort {
             Self::Meldung(code) if code == "sicherung_dialog_abgebrochen" => {
                 http::umleitung("/einrichtung#sicherung")
             }
+            Self::Meldung(code) if anker == "bereichshalt" => {
+                http::umleitung(&format!("/papier/?m={code}#bereichshalt"))
+            }
             Self::Meldung(code) => http::umleitung(&format!("/einrichtung?m={code}#{anker}")),
+            Self::Fehler(code, text) if anker == "bereichshalt" => seiten::haltfehler(*code, text),
             Self::Fehler(code, text) => seiten::fehler(*code, text),
         }
     }
@@ -39,6 +43,7 @@ impl Antwort {
 
 enum Auftrag {
     Papier(String),
+    Papierhalt(String),
     Sperre(Sperre, String),
     Ordner(String),
     Gatewayprogramm,
@@ -49,6 +54,7 @@ impl Auftrag {
     fn anker(&self) -> &'static str {
         match self {
             Self::Papier(_) => "papierfreigabe",
+            Self::Papierhalt(_) => "bereichshalt",
             Self::Sperre(sperre, _) => sperre.anker(),
             Self::Ordner(_) => "sicherung",
             Self::Gatewayprogramm => "ibkr-papier",
@@ -60,6 +66,7 @@ impl Auftrag {
         let Ok(_dialog) = d.papierdialog.try_lock() else {
             let code = match self {
                 Self::Papier(_) => "papierfreigabe_belegt",
+                Self::Papierhalt(_) => "bereichshalt_dialog_belegt",
                 Self::Sperre(Sperre::Kostenschutz, _) => "kostenschutz_dialog_belegt",
                 Self::Sperre(Sperre::Kurse, _) => "kurssperre_dialog_belegt",
                 Self::Ordner(_) | Self::Gatewayprogramm | Self::Test => "dialogtest_belegt",
@@ -68,6 +75,7 @@ impl Auftrag {
         };
         match self {
             Self::Papier(gesehen) => papier(d, u, &gesehen),
+            Self::Papierhalt(gesehen) => papierhalt_aufheben(d, u, &gesehen, zeit),
             Self::Sperre(sperre, gesehen) => sperre_aufheben(d, u, sperre, &gesehen),
             Self::Ordner(bisher) => match u.sicherungsziel_waehlen() {
                 Ok(Some(ziel)) if !ziel.trim().is_empty() => {
@@ -127,6 +135,17 @@ pub(crate) fn post(
         }
         "/ib-gateway/waehlen" => Auftrag::Gatewayprogramm,
         "/papierdialog-test" => Auftrag::Test,
+        "/halt-aufheben" => {
+            let Some(abdruck) = feld(f, "abdruck").filter(|s| {
+                f.len() == 2 && s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+            }) else {
+                return Some(seiten::haltfehler(
+                    400,
+                    "Der angezeigte Haltstand ist ungültig.",
+                ));
+            };
+            Auftrag::Papierhalt(abdruck.into())
+        }
         "/papierfreigabe" => {
             if feld(f, "geprueft") != Some("ja") {
                 return Some(
@@ -182,6 +201,9 @@ fn starten(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(aktiv) = stand.as_ref().filter(|stand| stand.antwort.is_none()) {
+        if aktiv.anker != anker && (aktiv.anker == "bereichshalt" || anker == "bereichshalt") {
+            return seiten::fehler(409, "Schließe zuerst den offenen Windows-Dialog.");
+        }
         return http::umleitung(&format!("/desktop-dialog?id={}", aktiv.kennung));
     }
     let kennung = crate::neues_token();
@@ -221,6 +243,7 @@ pub(crate) fn inhalt(d: &Dienst, id: &str) -> String {
         return html;
     };
     let (klasse, text) = match &aktiv.antwort {
+        None if aktiv.anker == "bereichshalt" => ("leise", "Bestätige am Windows-Rechner."),
         None => (
             "leise",
             "Die Antwort steht aus. Schau auf den Windows-Desktop. Du kannst dir Zeit lassen.",
@@ -232,11 +255,41 @@ pub(crate) fn inhalt(d: &Dienst, id: &str) -> String {
     };
     let _ = write!(
         html,
-        "<p class=\"{klasse}\" role=\"status\">{}</p><a href=\"/einrichtung#{}\">Zurück zur Einrichtung</a>",
-        depot_lage::html::maskiere(text),
-        aktiv.anker
+        "<p class=\"{klasse}\" role=\"status\">{}</p>",
+        depot_lage::html::maskiere(text)
     );
+    if aktiv.anker == "bereichshalt" {
+        html.push_str("<a href=\"/papier/#bereichshalt\">Öffne den Papierbereich</a>");
+    } else {
+        let _ = write!(
+            html,
+            "<a href=\"/einrichtung#{}\">Zurück zur Einrichtung</a>",
+            aktiv.anker
+        );
+    }
     html
+}
+
+fn papierhalt_aufheben(d: &Dienst, u: &dyn Umwelt, gesehen: &str, zeit: Zeitpunkt) -> Antwort {
+    use depot_journal::bereichshalt;
+    let daten = d.wurzel.join("daten");
+    let angebot = match bereichshalt::papier_angebot(&daten, zeit) {
+        Ok(Some(angebot)) if angebot.abdruck() == gesehen => angebot,
+        Ok(_) => {
+            return Antwort::Fehler(409, "Der Halt hat sich geändert. Prüfe ihn erneut.".into());
+        }
+        Err(grund) => return Antwort::Fehler(409, grund),
+    };
+    let Some(bestaetigt) = u.papierhalt_bestaetigen(angebot.grund()) else {
+        return Antwort::meldung("bereichshalt_nicht_bestaetigt");
+    };
+    match bereichshalt::papier_aufheben(&daten, gesehen, bestaetigt) {
+        Ok(()) => {
+            d.sperre().lage_veraltet = true;
+            Antwort::meldung("bereichshalt_aufgehoben")
+        }
+        Err(grund) => Antwort::Fehler(409, grund),
+    }
 }
 
 fn papier(d: &Dienst, u: &dyn Umwelt, gesehen: &str) -> Antwort {

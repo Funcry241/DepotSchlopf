@@ -8,7 +8,7 @@ use depot_kern::ibkr_papier::{KONTO_DATEI, kontonummer_gueltig};
 use depot_lage::html::maskiere;
 
 use crate::http::{feld, formular, umleitung};
-use crate::werkbank::{Anlass, Art, Dienst, Frueher, lies_falls_da, schreibe_ganz};
+use crate::werkbank::{Anlass, Art, Dienst, Frueher, lies_falls_da};
 
 fn datei(d: &Dienst) -> PathBuf {
     d.wurzel.join("daten").join(KONTO_DATEI)
@@ -121,7 +121,12 @@ pub(crate) fn speichern(d: &Dienst, wert: &str) -> Vec<u8> {
     {
         return zurueck("belegt");
     }
-    if schreibe_ganz(&datei(d), &format!("{konto}\n")).is_err() {
+    if depot_journal::bereich::Bereich::<depot_journal::bereich::Papier>::einrichten(
+        &d.wurzel.join("daten"),
+        konto,
+    )
+    .is_err()
+    {
         return zurueck("schreibfehler");
     }
     z.ibkr_pruefung_ab_nr = z.naechste_nr;

@@ -229,6 +229,11 @@ impl Umwelt for Attrappe {
         self.sperrfreigabe.then(|| donnerstag(18, 1).ok()).flatten()
     }
 
+    fn papierhalt_bestaetigen(&self, _grund: &str) -> Option<Zeitpunkt> {
+        self.warte_im_dialog()?;
+        self.sperrfreigabe.then(|| donnerstag(18, 1).ok()).flatten()
+    }
+
     fn papierdialog_testen(&self) -> depot_dienst::DialogErgebnis {
         depot_dienst::DialogErgebnis::Ja
     }
@@ -542,6 +547,7 @@ fn depot_mit_order() -> Result<Arc<Dienst>, String> {
 
 mod aufgaben;
 mod belegpruefung;
+mod bereichshalt;
 mod depot;
 mod dienstbetrieb;
 mod einrichtung;

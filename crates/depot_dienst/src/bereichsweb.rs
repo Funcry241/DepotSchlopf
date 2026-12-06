@@ -10,30 +10,90 @@ use crate::http::{self, Anfrage};
 use crate::seiten::{self, Betriebsprofil};
 use crate::werkbank::Dienst;
 
-fn haltbedienung(d: &Dienst, bereichsdaten: &Path, profil: Betriebsprofil) -> String {
-    let (name, pfad) = match profil {
-        Betriebsprofil::Papiergeld => ("Papierbereich", "/papier"),
-        Betriebsprofil::Echtgeld => ("Echtgeldbereich", "/echt"),
-    };
-    let stand = match bereichshalt::pruefe(&d.wurzel.join("daten"), bereichsdaten) {
-        Ok(()) => String::new(),
-        Err(grund) => format!(
-            "<p role=\"status\"><strong>Halt</strong> · {}</p>",
-            maskiere(&grund)
-        ),
-    };
-    let token = maskiere(&d.token);
+pub(super) fn dialogtext(grund: &str) -> String {
     format!(
-        "<section id=\"bereichshalt\"><h2>Handel anhalten</h2>{stand}\
-         <form method=\"post\" action=\"{pfad}/halt\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
-         <button>{name} anhalten</button></form>\
-         <form method=\"post\" action=\"{pfad}/not-halt\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
-         <button>Not-Halt für beide Bereiche</button></form></section>"
+        "Halt nur für Papier aufheben?\nBei Ja endet der angezeigte Halt ({grund}), bei Nein bleibt er bestehen."
     )
 }
 
-pub(super) fn papierhalt(d: &Dienst) -> String {
-    haltbedienung(d, &d.wurzel.join("daten"), Betriebsprofil::Papiergeld)
+fn identitaetsproben(daten: &Path) -> String {
+    let papier = "<li>Papier (Port 4002) · <code>run.cmd ibkr papier prüfen</code></li>";
+    let (titel, echt) = match Bereich::<Echt>::laden(daten) {
+        Ok(Some(_)) => (
+            "Prüfe beide Konten",
+            "<li>Echtgeld (Port 4001) · <code>run.cmd ibkr echt prüfen</code></li>",
+        ),
+        Ok(None) => ("Prüfe das Papierkonto", ""),
+        Err(_) => {
+            return "<p>Echtkonto nicht lesbar.</p><a href=\"/echt/\">Prüfe die Einrichtung</a>"
+                .into();
+        }
+    };
+    format!("<details open><summary>{titel}</summary><ul>{papier}{echt}</ul></details>")
+}
+
+fn wiederanlauf(d: &Dienst, profil: Betriebsprofil, jetzt: depot_kern::Zeitpunkt) -> String {
+    if matches!(profil, Betriebsprofil::Echtgeld) {
+        return "<p>Für Echtgeld fehlt noch die persönliche Freigabe mit Windows Hello.</p><p><a href=\"/papier/#bereichshalt\">Öffne den Papierbereich</a></p>".into();
+    }
+    let daten = d.wurzel.join("daten");
+    let angebot = match bereichshalt::papier_angebot(&daten, jetzt) {
+        Ok(Some(angebot)) => angebot,
+        Ok(None) => {
+            return match bereichshalt::ist_kontoverwechslung(&daten) {
+                Ok(true) => identitaetsproben(&daten),
+                Ok(false) => String::new(),
+                Err(grund) => format!("<p>{}</p>", maskiere(&grund)),
+            };
+        }
+        Err(grund) => return format!("<p>{}</p>", maskiere(&grund)),
+    };
+    format!(
+        "<form method=\"post\" action=\"/papier/halt-aufheben\">\
+         <input type=\"hidden\" name=\"t\" value=\"{}\"><input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
+         <button>Hebe den Halt auf</button></form><p>Bestätige am Windows-Rechner.</p>",
+        maskiere(&d.token),
+        maskiere(angebot.abdruck()),
+    )
+}
+
+fn haltbedienung(
+    d: &Dienst,
+    bereichsdaten: &Path,
+    profil: Betriebsprofil,
+    jetzt: depot_kern::Zeitpunkt,
+) -> String {
+    let (name, pfad, stopp) = match profil {
+        Betriebsprofil::Papiergeld => ("Papierbereich", "/papier", "Halte Papier an"),
+        Betriebsprofil::Echtgeld => ("Echtgeldbereich", "/echt", "Halte Echtgeld an"),
+    };
+    let token = maskiere(&d.token);
+    let bedienung = match bereichshalt::pruefe(&d.wurzel.join("daten"), bereichsdaten) {
+        Ok(()) => format!(
+            "<form method=\"post\" action=\"{pfad}/halt\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button>{stopp}</button></form>"
+        ),
+        Err(_) if matches!(profil, Betriebsprofil::Papiergeld) => wiederanlauf(d, profil, jetzt),
+        Err(grund) => format!(
+            "<p role=\"status\"><strong>Halt</strong> · {}</p>{}",
+            maskiere(&grund),
+            wiederanlauf(d, profil, jetzt)
+        ),
+    };
+    format!(
+        "<section id=\"bereichshalt\"><h2>Handel im {name}</h2>{bedienung}</section>\
+         <section class=\"not-halt\" id=\"not-halt\"><h2>Not-Halt</h2>\
+         <form method=\"post\" action=\"{pfad}/not-halt\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
+         <button>Stoppe neue Aufträge in beiden Bereichen</button></form></section>"
+    )
+}
+
+pub(super) fn papierhalt(d: &Dienst, jetzt: depot_kern::Zeitpunkt) -> String {
+    haltbedienung(
+        d,
+        &d.wurzel.join("daten"),
+        Betriebsprofil::Papiergeld,
+        jetzt,
+    )
 }
 
 pub(super) fn papier_anhalten(d: &Dienst, pfad: &str) -> Vec<u8> {
@@ -63,7 +123,7 @@ fn seite(konto: Option<&str>, titel: &str, inhalt: &str) -> Vec<u8> {
 
 const EINRICHTUNG: &str = "/echt/einrichtung";
 
-pub(super) fn echt(d: &Dienst, a: &Anfrage) -> Vec<u8> {
+pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec<u8> {
     let daten = d.wurzel.join("daten");
     match a.methode.as_str() {
         "GET" => {
@@ -72,7 +132,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage) -> Vec<u8> {
             }
             match Bereich::<Echt>::laden(&daten) {
                 Ok(Some(bereich)) => {
-                    let halt = haltbedienung(d, bereich.daten(), Betriebsprofil::Echtgeld);
+                    let halt = haltbedienung(d, bereich.daten(), Betriebsprofil::Echtgeld, jetzt);
                     let token = maskiere(&d.token);
                     seite(
                         Some(bereich.konto()),
@@ -119,6 +179,12 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage) -> Vec<u8> {
                         Err(grund) => fehler(409, &grund.to_string()),
                     };
                 }
+                "/echt/halt-aufheben" => {
+                    return fehler(
+                        409,
+                        "Für Echtgeld ist eine persönliche Freigabe mit Windows Hello erforderlich.",
+                    );
+                }
                 "/echt/not-halt" => bereichshalt::nothalt(&daten),
                 "/echt/halt" | "/echt/export" => match Bereich::<Echt>::laden(&daten) {
                     Ok(Some(bereich)) if a.pfad == "/echt/export" => {
@@ -136,5 +202,16 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage) -> Vec<u8> {
             }
         }
         _ => fehler(405, "Nur GET und POST"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn bestaetigung_nennt_grund_bereich_und_beide_folgen() {
+        let text = super::dialogtext("Gemeinsamer Not-Halt");
+        assert!(text.contains("Halt nur für Papier aufheben?"));
+        assert!(text.contains("Bei Ja endet der angezeigte Halt (Gemeinsamer Not-Halt)"));
+        assert!(text.contains("bei Nein bleibt er bestehen."));
     }
 }

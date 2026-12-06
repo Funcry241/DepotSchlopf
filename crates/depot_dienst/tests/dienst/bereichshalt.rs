@@ -1,0 +1,207 @@
+use super::*;
+use depot_journal::bereichshalt as halt;
+
+fn stand_im_formular(html: &str) -> Option<&str> {
+    let (_, form) = html.split_once("action=\"/papier/halt-aufheben\"")?;
+    let (form, _) = form.split_once("</form>")?;
+    let (_, wert) = form.split_once("name=\"abdruck\" value=\"")?;
+    wert.split_once('"').map(|(wert, _)| wert)
+}
+
+#[test]
+fn gefuehrter_papierhalt_prueft_herkunft_bereich_bestaetigung_und_wiederholung()
+-> Result<(), String> {
+    let ort = ordner()?;
+    let daten = ort.join("daten");
+    let d = dienst(ort, false);
+    let zeit = donnerstag(18, 0)?;
+    let nein = Attrappe::default();
+    let ja = Attrappe {
+        sperrfreigabe: true,
+        ..Attrappe::default()
+    };
+    let rohe_seite = get(&d, "/papier/", zeit);
+    assert!(stand_im_formular(&rohe_seite).is_none());
+    let lokal = rohe_seite
+        .split_once("id=\"bereichshalt\"")
+        .and_then(|(_, s)| s.split_once("</section>"))
+        .map(|(s, _)| s)
+        .ok_or("Haltabschnitt")?;
+    assert!(lokal.contains("action=\"/papier/halt\""));
+    assert!(!lokal.contains("/not-halt"));
+    assert!(rohe_seite.contains("<section class=\"not-halt\" id=\"not-halt\">"));
+    halt::setzen(&daten)?;
+    let seite = get(&d, "/papier/", zeit);
+    let stand = stand_im_formular(&seite).ok_or("Kein Angebot")?;
+    let felder = format!("t={TOKEN}&abdruck={stand}");
+    let ziel = "/papier/halt-aufheben";
+    let senden = |pfad, f: &str, u: &Attrappe| behandle(&d, u, &formular_post(pfad, f), zeit);
+    assert!(seite.contains("<button>Hebe den Halt auf</button>"));
+    assert!(seite.contains("Bestätige am Windows-Rechner."));
+    assert!(get(&d, "/teil/kopf", zeit).contains("href=\"/papier/#bereichshalt\""));
+    assert!(get(&d, ziel, zeit).starts_with("HTTP/1.1 404"));
+    assert_eq!(status(&senden("/halt-aufheben", &felder, &ja))?, 404);
+    assert_eq!(status(&senden("/echt/halt-aufheben", &felder, &ja))?, 409);
+    assert_eq!(
+        status(&senden(ziel, &format!("t=falsch&abdruck={stand}"), &ja))?,
+        403
+    );
+    assert_eq!(
+        status(&senden(ziel, &format!("{felder}&bereich=echt"), &ja))?,
+        400
+    );
+    let fremd = anfrage(
+        "POST",
+        ziel,
+        &[
+            ("Host", HOST),
+            ("Origin", "http://fremd.invalid"),
+            ("Content-Type", "application/x-www-form-urlencoded"),
+        ],
+        &felder,
+    );
+    assert_eq!(status(&behandle(&d, &ja, &fremd, zeit))?, 403);
+    assert!(text(&senden(ziel, &felder, &nein)).contains("bereichshalt_nicht_bestaetigt"));
+    assert!(halt::pruefe(&daten, &daten).is_err());
+    assert!(text(&senden(ziel, &felder, &ja)).contains("bereichshalt_aufgehoben"));
+    halt::pruefe(&daten, &daten)?;
+    halt::setzen(&daten)?;
+    assert_eq!(status(&senden(ziel, &felder, &ja))?, 409);
+    assert!(halt::pruefe(&daten, &daten).is_err());
+    Ok(())
+}
+
+#[test]
+fn vorfall_mit_zwei_gatewaykonten_wird_nur_fuer_papier_aufgehoben() -> Result<(), String> {
+    let ort = ordner()?;
+    let daten = ort.join("daten");
+    let d = dienst(ort, false);
+    let zeit = donnerstag(18, 0)?;
+    let papier = "DU12345678";
+    let echt = "U12345678";
+    fs::write(daten.join("ibkr-papierkonto.txt"), papier).map_err(|e| e.to_string())?;
+    depot_journal::bereich::Bereich::<depot_journal::bereich::Echt>::einrichten(&daten, echt)
+        .map_err(|e| e.to_string())?;
+    assert!(halt::pruefe_gatewaykonten(&daten, 4002, &[echt.into()]).is_err());
+    let pruefen = |port, konto: &str| {
+        let vorfall = halt::probe_beginnen(&daten, port)?;
+        halt::probe_bestaetigen(&daten, vorfall.as_ref(), port, &[konto.into()], zeit)
+    };
+    let start = get(&d, "/papier/", zeit);
+    for befehl in ["run.cmd ibkr papier prüfen", "run.cmd ibkr echt prüfen"] {
+        assert!(start.contains(befehl));
+    }
+    assert!(stand_im_formular(&start).is_none());
+    assert_eq!(start.matches("Not-Halt: Kontoverwechslung").count(), 1);
+    pruefen(4002, papier)?;
+    assert!(stand_im_formular(&get(&d, "/papier/", zeit)).is_none());
+    pruefen(4001, echt)?;
+    let html = get(&d, "/papier/", zeit);
+    let abdruck = stand_im_formular(&html).ok_or("Freigabeangebot")?;
+    let ja = Attrappe {
+        sperrfreigabe: true,
+        ..Attrappe::default()
+    };
+    let aufheben = formular_post(
+        "/papier/halt-aufheben",
+        &format!("t={TOKEN}&abdruck={abdruck}"),
+    );
+    assert_eq!(status(&behandle(&d, &ja, &aufheben, zeit))?, 303);
+    halt::pruefe(&daten, &daten)?;
+    assert!(halt::pruefe(&daten, &daten.join("echt")).is_err());
+    let echt_seite = get(&d, "/echt/", zeit);
+    assert!(echt_seite.contains("Windows Hello"));
+    assert!(!echt_seite.contains("action=\"/echt/halt-aufheben\""));
+    assert!(!html.contains(papier) && !html.contains(echt));
+    Ok(())
+}
+
+#[test]
+fn ohne_echtkonto_reicht_die_frische_papierprobe() -> Result<(), String> {
+    let ort = ordner()?;
+    let daten = ort.join("daten");
+    let d = dienst(ort, false);
+    let zeit = donnerstag(18, 0)?;
+    let papier = "DU12345678";
+    fs::write(daten.join("ibkr-papierkonto.txt"), papier).map_err(|e| e.to_string())?;
+    assert!(halt::pruefe_gatewaykonten(&daten, 4002, &["U12345678".into()]).is_err());
+    let html = get(&d, "/papier/", zeit);
+    assert!(html.contains("Prüfe das Papierkonto"));
+    assert!(html.contains("run.cmd ibkr papier prüfen"));
+    assert!(!html.contains("run.cmd ibkr echt prüfen") && !html.contains("beiden Gateways"));
+    assert!(stand_im_formular(&html).is_none());
+    let vorfall = halt::probe_beginnen(&daten, 4002)?;
+    halt::probe_bestaetigen(&daten, vorfall.as_ref(), 4002, &[papier.into()], zeit)?;
+    let html = get(&d, "/papier/", zeit);
+    let abdruck = stand_im_formular(&html).ok_or("Papierangebot")?;
+    let ja = Attrappe {
+        sperrfreigabe: true,
+        ..Attrappe::default()
+    };
+    let post = formular_post(
+        "/papier/halt-aufheben",
+        &format!("t={TOKEN}&abdruck={abdruck}"),
+    );
+    assert_eq!(status(&behandle(&d, &ja, &post, zeit))?, 303);
+    halt::pruefe(&daten, &daten)?;
+    assert!(!daten.join("echt").exists());
+    Ok(())
+}
+
+#[test]
+fn neuer_halt_waehrend_des_desktopdialogs_bleibt_gesetzt() -> Result<(), String> {
+    let ort = ordner()?;
+    let daten = ort.join("daten");
+    let d = dienst(ort, false);
+    let zeit = donnerstag(18, 0)?;
+    halt::setzen(&daten)?;
+    let html = get(&d, "/papier/", zeit);
+    let abdruck = stand_im_formular(&html).ok_or("Angebot")?;
+    let formular = formular_post(
+        "/papier/halt-aufheben",
+        &format!("t={TOKEN}&abdruck={abdruck}"),
+    );
+    let (meldet, offen) = std::sync::mpsc::channel();
+    let (weiter, wartet) = std::sync::mpsc::channel();
+    let u: Arc<dyn Umwelt> = Arc::new(Attrappe {
+        sperrfreigabe: true,
+        dialogpause: Some(Dialogpause {
+            offen: meldet,
+            weiter: Mutex::new(wartet),
+        }),
+        ..Attrappe::default()
+    });
+    let stand = super::ort(&text(&depot_dienst::behandle_am_desktop(
+        &d, &u, &formular, zeit,
+    )));
+    assert!(stand.starts_with("/desktop-dialog?id="));
+    let limit = std::time::Duration::from_secs(5);
+    offen.recv_timeout(limit).map_err(|e| e.to_string())?;
+    let anderer_dialog = formular_post("/papierdialog-test", &format!("t={TOKEN}"));
+    assert_eq!(
+        status(&depot_dienst::behandle_am_desktop(
+            &d,
+            &u,
+            &anderer_dialog,
+            zeit
+        ))?,
+        409
+    );
+    halt::nothalt(&daten)?;
+    weiter.send(()).map_err(|e| e.to_string())?;
+    let bis = std::time::Instant::now() + limit;
+    loop {
+        let antwort = get(&d, &format!("/teil{stand}"), zeit);
+        if !antwort.contains("Bestätige am Windows-Rechner.") {
+            assert!(antwort.contains("href=\"/papier/#bereichshalt\""));
+            assert!(!antwort.contains("Der bestätigte Halt im Papierbereich ist aufgehoben."));
+            break;
+        }
+        if std::time::Instant::now() >= bis {
+            return Err("Keine Dialogantwort".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(halt::pruefe(&daten, &daten).is_err());
+    Ok(())
+}
