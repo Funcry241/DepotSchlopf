@@ -79,7 +79,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage) -> Vec<u8> {
                         "Echtgeldbereich eingerichtet",
                         &format!(
                             "<p>Das Echtkonto ist lokal zugeordnet. Echtgeldhandel ist noch nicht freigegeben.</p>\
-                             <p>Mit <code>run.cmd ibkr echt pruefen</code> kannst du die Kontoidentität am lokalen Gateway prüfen.</p>\
+                             <p>Mit <code>run.cmd ibkr echt prüfen</code> kannst du die Kontoidentität am lokalen Gateway prüfen.</p>\
                              <form method=\"post\" action=\"/echt/export\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
                              <button>Echtgeldbelege als ZIP herunterladen</button></form>{halt}"
                         ),
