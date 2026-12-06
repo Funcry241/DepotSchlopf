@@ -1506,6 +1506,221 @@ fn vergleich_bis_verwendet_letzten_abschluss_bis_zum_stichtag() -> Result<(), St
     Ok(())
 }
 
+fn reife_journal(ort: &Ort) -> Result<Journal, String> {
+    let mut journal = ort.oeffnen()?;
+    for topf in start()? {
+        vorbedingung(journal.setze_topf(&topf), "Topf einrichten")?;
+    }
+    Ok(journal)
+}
+
+fn reife_abschluss(journal: &mut Journal, tag: Datum) -> Result<(), String> {
+    vorbedingung(
+        journal.schliesse_ab(tag, Cent(1_000_000), &"1".repeat(64)),
+        "Tagesabschluss",
+    )
+}
+
+fn reife_kurse(journal: &mut Journal, tag: Datum, abruf: Datum, preis: Cent) -> Result<(), String> {
+    reife_kurse_fuer(
+        journal,
+        tag,
+        abruf,
+        preis,
+        depot_kern::liste::VERGLEICH_ISIN,
+    )
+}
+
+fn reife_kurse_fuer<'a>(
+    journal: &mut Journal,
+    tag: Datum,
+    abruf: Datum,
+    preis: Cent,
+    isin_liste: impl IntoIterator<Item = &'a str>,
+) -> Result<(), String> {
+    let abruf = some(Zeitpunkt::frankfurt(abruf, 23, 0, 0), "Abrufzeit")?;
+    for isin in isin_liste {
+        let id = vorbedingung(depot_kern::Isin::neu(isin), "Korb-ISIN")?;
+        let boerse = some(depot_kern::liste::boerse_von(&id), "Korbbörse")?;
+        verlaufsbeleg(journal, isin, boerse, tag, abruf, preis)?;
+    }
+    Ok(())
+}
+
+fn reife_lesen(journal: &Journal) -> Result<depot_lage::reife::Reife, String> {
+    Ok(depot_lage::reife::ermittle(
+        journal.stand(),
+        &vorbedingung(beobachtungsliste(), "Werteliste")?,
+        &depot_kern::Grenzen::standard(),
+    ))
+}
+
+#[test]
+fn reife_handel_und_gehaltene_kernanlage_zaehlen_getrennt() -> Result<(), String> {
+    use depot_journal::Art::{Auftrag, Begruendung, Topf, Zustand};
+    for (isin, grund, offen, kern) in [
+        ("DE0007164600", "2026-11-19;Maus;interner Kauf", 1, false),
+        ("IE00B4L5Y983", "2026-11-19;Kernanlage;1", 0, true),
+    ] {
+        let kauf = format!("1;A;{isin};Kauf;10;2000;Umschichtung");
+        let ort = depot_testjournal(&[
+            (Topf, "A;500000;"),
+            (Topf, "B;500000;"),
+            (Auftrag, kauf.as_str()),
+            (Begruendung, grund),
+            (Zustand, "1;gesendet"),
+            (Zustand, "1;angenommen"),
+            (Zustand, "1;ausfuehrung;10;2000;150"),
+        ])?;
+        let stand = reife_lesen(&ort.oeffnen()?)?;
+        assert_eq!(
+            (stand.trades, stand.offene_positionen, stand.kernanlage),
+            (0, offen, kern)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn reife_erster_ausgelassener_kurs_setzt_keinen_ersatzanker() -> Result<(), String> {
+    let ort = Ort::neu()?;
+    let mut journal = reife_journal(&ort)?;
+    let erster = tag(19)?;
+    let spaeter = tag(20)?;
+    reife_abschluss(&mut journal, erster)?;
+    reife_abschluss(&mut journal, spaeter)?;
+    reife_kurse(&mut journal, spaeter, spaeter, Cent(10_000))?;
+    let stand = reife_lesen(&journal)?;
+    assert_eq!(stand.netto_erfuellt(), None);
+    assert_eq!(stand.rueckgang_erfuellt(), None);
+    assert_eq!(stand.rueckgang_bp, None);
+    assert_eq!(stand.netto_tag, None);
+    let (datum, grund) = some(stand.luecken.first(), "Erste Lücke")?;
+    assert_eq!(*datum, erster);
+    assert!(grund.contains("Korbkurs"));
+    Ok(())
+}
+
+#[test]
+fn reife_freitag_nimmt_nur_schlusskurs_und_nachtrag_aendert_keinen_wissensstichtag()
+-> Result<(), String> {
+    const SAP: &str = "DE0007164600";
+    let ort = Ort::neu()?;
+    let mut journal = reife_journal(&ort)?;
+    let donnerstag = tag(19)?;
+    let freitag = tag(20)?;
+    let montag = tag(23)?;
+    reife_kurse(&mut journal, donnerstag, donnerstag, Cent(10_000))?;
+    reife_abschluss(&mut journal, donnerstag)?;
+    let morgens = some(Zeitpunkt::frankfurt(freitag, 7, 30, 0), "Morgenlauf")?;
+    vorbedingung(
+        journal.belege_wissensstichtag(freitag, morgens),
+        "Wissensstichtag",
+    )?;
+    reife_abschluss(&mut journal, freitag)?;
+    let wissen = journal.stand().wissensstichtag(freitag);
+    let belegzahl = journal.stand().kurse_bis_stichtag(freitag).map(<[_]>::len);
+    let uhr = some(Zeitpunkt::frankfurt(freitag, 12, 0, 0), "Mittagskurs")?;
+    let id = vorbedingung(depot_kern::Isin::neu(SAP), "SAP")?;
+    let mittagskurs = vorbedingung(
+        Kurs::neu(Cent(10_000), "EUR", freitag, uhr, Herkunft::Quelle),
+        "Mittagskurs",
+    )?;
+    let beleg = vorbedingung(
+        KursBeleg::neu("alphavantage", uhr, b"mittag", id, mittagskurs),
+        "Mittagsbeleg",
+    )?;
+    vorbedingung(journal.belege_kurs(&beleg), "Mittagskurs im Journal")?;
+    let rest = depot_kern::liste::VERGLEICH_ISIN
+        .into_iter()
+        .filter(|&isin| isin != SAP);
+    reife_kurse_fuer(&mut journal, freitag, freitag, Cent(9_000), rest)?;
+
+    let vor = reife_lesen(&journal)?;
+    assert_eq!(vor.netto_tag, Some(donnerstag));
+    assert_eq!(vor.letzter_vergleichstag, Some(freitag));
+    assert_eq!(vor.netto_erfuellt(), None);
+    let (datum, grund) = some(vor.luecken.first(), "Freitagslücke")?;
+    assert_eq!(*datum, freitag);
+    assert!(grund.contains("Korbkurs DE0007164600"));
+
+    reife_kurse_fuer(&mut journal, freitag, montag, Cent(9_000), [SAP])?;
+    let nach = reife_lesen(&journal)?;
+    assert_eq!(nach.netto_tag, Some(freitag));
+    assert_eq!(nach.netto_erfuellt(), Some(true));
+    assert!(nach.luecken.is_empty());
+    assert_eq!(nach.rueckgang_erfuellt(), Some(true));
+    assert_eq!(journal.stand().wissensstichtag(freitag), wissen);
+    assert_eq!(
+        journal.stand().kurse_bis_stichtag(freitag).map(<[_]>::len),
+        belegzahl
+    );
+    Ok(())
+}
+
+#[test]
+fn reife_mittlere_luecke_ist_untergrenze_und_vollstaendig_nachladbar() -> Result<(), String> {
+    let ort = Ort::neu()?;
+    let mut journal = reife_journal(&ort)?;
+    let erster = tag(19)?;
+    let mitte = tag(20)?;
+    let letzter = tag(23)?;
+    let nachladetag = tag(24)?;
+    for datum in [erster, mitte, letzter] {
+        reife_abschluss(&mut journal, datum)?;
+        if datum != mitte {
+            reife_kurse(&mut journal, datum, datum, Cent(10_000))?;
+        }
+    }
+    let vor = reife_lesen(&journal)?;
+    assert_eq!(vor.netto_tag, Some(letzter));
+    assert_eq!(vor.luecken.len(), 1);
+    assert_eq!(some(vor.luecken.first(), "Mittlere Lücke")?.0, mitte);
+    let (depot, korb) = some(vor.rueckgang_bp, "Untergrenze")?;
+    assert!(depot < korb);
+    assert_eq!(vor.rueckgang_erfuellt(), None);
+
+    reife_kurse(&mut journal, mitte, nachladetag, Cent(9_000))?;
+    let nach = reife_lesen(&journal)?;
+    assert!(nach.luecken.is_empty());
+    assert_eq!(nach.rueckgang_erfuellt(), Some(true));
+
+    let vollstaendig = Ort::neu()?;
+    let mut vollstaendig = reife_journal(&vollstaendig)?;
+    for (tag, preis) in [(erster, 10_000), (mitte, 9_000), (letzter, 10_000)] {
+        reife_abschluss(&mut vollstaendig, tag)?;
+        reife_kurse(&mut vollstaendig, tag, tag, Cent(preis))?;
+    }
+    let ganz = reife_lesen(&vollstaendig)?;
+    assert_eq!(nach.netto_bp, ganz.netto_bp);
+    assert_eq!(nach.rueckgang_bp, ganz.rueckgang_bp);
+    Ok(())
+}
+
+#[test]
+fn reife_zaehlt_korbfeiertag_als_handelstag_ohne_vergleichsluecke() -> Result<(), String> {
+    let ort = Ort::neu()?;
+    let mut journal = reife_journal(&ort)?;
+    let feiertag = tag(26)?;
+    let erster_vergleichstag = tag(27)?;
+    reife_abschluss(&mut journal, feiertag)?;
+    reife_abschluss(&mut journal, erster_vergleichstag)?;
+    reife_kurse(
+        &mut journal,
+        erster_vergleichstag,
+        erster_vergleichstag,
+        Cent(10_000),
+    )?;
+    let stand = reife_lesen(&journal)?;
+    assert_eq!(stand.handelstage, 2);
+    assert_eq!(stand.ausgelassen, [(feiertag, "NYSE geschlossen".into())]);
+    assert!(stand.luecken.is_empty());
+    assert_eq!(stand.netto_tag, Some(erster_vergleichstag));
+    assert_eq!(stand.netto_erfuellt(), Some(true));
+    assert_eq!(stand.rueckgang_erfuellt(), Some(true));
+    Ok(())
+}
+
 #[test]
 fn einstand_teilverkauf_rundet_auf() -> Result<(), String> {
     let depot = depot_vom(&verkaufsbuch(2)?)?;
