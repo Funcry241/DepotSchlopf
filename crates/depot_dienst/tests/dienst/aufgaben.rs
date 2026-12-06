@@ -16,9 +16,24 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
         assert!(!live.contains(&suche), "{id}");
         assert!(!einrichtung.contains(&suche), "{id}");
     }
-    assert!(hier.contains(
-        "id=\"echtkonto\" open><summary><strong>Echtkonto mit 1.000 €</strong> · Später"
-    ));
+    let mut saetze = std::collections::BTreeSet::new();
+    for karte in hier.split("class=\"aufgabe\"").skip(1) {
+        let (_, text) = karte.split_once("<p>").ok_or("Beschreibung fehlt")?;
+        let (text, _) = text
+            .split_once("</p>")
+            .ok_or("Beschreibung unvollständig")?;
+        let teile: Vec<_> = text
+            .split_terminator(['.', '!', '?'])
+            .map(str::trim)
+            .collect();
+        assert!((1..=2).contains(&teile.len()), "{text}");
+        for satz in teile {
+            assert!(saetze.insert(satz), "Doppelter Satz: {satz}");
+        }
+    }
+    assert!(
+        hier.contains("id=\"echtkonto\"><summary><strong>Echtkonto mit 1.000 €</strong> · Später")
+    );
     assert!(get(&dienst, "/echt/", jetzt).contains("href=\"/papier/aufgaben#echtkonto\""));
     assert!(hier.contains("href=\"/echt/\">Echtgeldbereich ansehen"));
     assert!(live.contains("href=\"/aufgaben\">Deine Aufgaben"));
@@ -61,10 +76,13 @@ fn verbindung_und_poststau_erzeugen_nur_die_belegten_meldungen() -> Result<(), S
     let aufgaben = get(&dienst, "/aufgaben", jetzt);
     assert!(aufgaben.contains("IB Gateway anmelden</strong> · Nötig"));
     assert!(aufgaben.contains("Gateway-Programm wählen"));
-    assert!(
-        get(&dienst, "/teil/kopf", jetzt)
-            .contains("Der Papierabruf wartet auf die Verbindung zum IB Gateway.")
-    );
+    let kopf = get(&dienst, "/teil/kopf", jetzt);
+    let sichtbar = kopf
+        .split("<details id=\"betriebsdetails\">")
+        .next()
+        .ok_or("Kopf fehlt")?;
+    assert!(!sichtbar.contains("wartet auf die Verbindung zum IB Gateway"));
+    assert_eq!(sichtbar.matches("data-heute").count(), 1);
     ibkr_abruf::vermerken(&ort, konto, Some((jetzt, depot_kern::Cent::NULL)))
         .map_err(|e| e.to_string())?;
     let aufgaben = get(&dienst, "/aufgaben", jetzt);

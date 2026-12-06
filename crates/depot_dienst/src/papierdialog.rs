@@ -11,19 +11,19 @@ pub enum DialogErgebnis {
 
 pub fn bestaetigen(angebot: &PapierFreigabeAngebot) -> bool {
     zeige(&format!(
-        "Papierhandel freigeben?\nNeue Verlustmessung ab: {}\nVerlust seit historischem Höchststand: {}\nMit Ja darf das Papierdepot ab dem neuen Stand wieder handeln. Bei Nein bleibt die Verlustsperre bestehen.",
-        angebot.neuer_start_text(),
-        angebot.gesamtverlust_text()
+        "Verlust seit dem historischen Höchststand: {verlust}\nNeue Verlustmessung ab {start}\nJa gibt den Papierhandel frei. Bei Nein bleibt die Verlustsperre bestehen.",
+        verlust = angebot.gesamtverlust_text(),
+        start = angebot.neuer_start_text(),
     )) == DialogErgebnis::Ja
 }
 
 pub(crate) fn sperre_bestaetigen(sperre: crate::Sperre) -> bool {
     let text = match sperre {
         crate::Sperre::Kostenschutz => {
-            "Sperre des KI-Kostenschutzes aufheben?\nBestätige nur, wenn du die Kosten beim Anbieter geprüft hast. Mit Ja sind kostenpflichtige Anfragen wieder möglich. Bei Nein bleibt die Kostensperre bestehen."
+            "KI-Kostensperre\nVoraussetzung: Kosten beim Anbieter geprüft\nJa erlaubt wieder kostenpflichtige KI-Anfragen. Bei Nein bleiben sie gesperrt."
         }
         crate::Sperre::Kurse => {
-            "Kurssperre aufheben?\nBestätige nur, wenn du den Schlüssel der Kursquelle geprüft hast. Mit Ja sind neue Kursabrufe möglich. Bei Nein bleibt die Kurssperre bestehen."
+            "Kurssperre\nVoraussetzung: Schlüssel der Kursquelle geprüft\nJa erlaubt wieder reguläre Kursabrufe. Bei Nein bleiben sie gesperrt."
         }
     };
     zeige(text) == DialogErgebnis::Ja
@@ -31,7 +31,7 @@ pub(crate) fn sperre_bestaetigen(sperre: crate::Sperre) -> bool {
 
 pub fn testen() -> DialogErgebnis {
     zeige(
-        "TEST – es wird nichts freigegeben.\nMit Ja oder Nein prüfst du die Rückmeldung. Prüfe, ob Nein vorausgewählt ist.",
+        "Dialogtest · Erwartete Vorauswahl: Nein\nJa und Nein testen die Rückmeldung. Der Test erteilt keine Freigabe.",
     )
 }
 

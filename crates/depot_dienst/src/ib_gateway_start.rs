@@ -113,12 +113,12 @@ fn knopf(token: &str, aktion: &str, text: &str) -> String {
     )
 }
 
-const ANLEITUNG: &str = "<p>Wähle am Windows-Desktop die Datei <code>ibgateway.exe</code> aus deinem lokalen IB-Gateway-Installationsordner. Benutzername und Passwort gibst du im Gateway ein.</p>";
+const ANLEITUNG: &str = "<p>Wähle <code>ibgateway.exe</code> aus dem Installationsordner.</p>";
 
 pub(crate) fn einrichtung(d: &Dienst) -> String {
     let (info, titel) = if pfad(d).is_some() {
         (
-            "<p>Das IB-Gateway-Programm ist hinterlegt.</p>",
+            "<p>Programmpfad gespeichert.</p>",
             "Gateway-Programm ändern",
         )
     } else {

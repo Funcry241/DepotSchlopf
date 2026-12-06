@@ -24,7 +24,7 @@ impl Kopf {
             postausgang: match stau {
                 Some(true) => Some("Handy-Nachrichten stauen sich."),
                 Some(false) => None,
-                None => Some("Der Stand der Handy-Nachrichten lässt sich gerade nicht lesen."),
+                None => Some("Handy-Versandstatus unbekannt."),
             },
         }
     }
@@ -88,7 +88,7 @@ pub(super) fn taetigkeit(
                 "DepotSchlopf wartet auf die Bestätigung der neuen Version."
             }
             UpdateSperre::NichtPruefbar | UpdateSperre::BestaetigungFehlgeschlagen(_) => {
-                "Die Arbeit pausiert, weil die neue Version noch nicht zuverlässig startet."
+                "Neustart noch nicht bestätigt."
             }
         }
         .into();
@@ -97,13 +97,13 @@ pub(super) fn taetigkeit(
         return "Der Papierabruf wartet auf die Verbindung zum IB Gateway.".into();
     }
     if kurssperre {
-        return "Der Kursabruf ist angehalten, bis die Kurssperre geklärt ist.".into();
+        return "Kursabruf angehalten.".into();
     }
     if z.automatik_fehler().is_some() {
         return "Der Zeitplan wartet, bis der gespeicherte Stand wieder lesbar ist.".into();
     }
     if !z.warteschlange.is_empty() {
-        return "Der nächste Auftrag ist eingereiht und wartet auf seinen Start.".into();
+        return "Der nächste Auftrag wartet.".into();
     }
     if !z.lage_veraltet
         && let Some(lage) = &z.lage
@@ -117,11 +117,10 @@ pub(super) fn taetigkeit(
         }
     }
     if !z.zeitplan.an {
-        return "Der Zeitplan ist aus und gerade läuft kein Auftrag.".into();
+        return "Der Zeitplan ist aus.".into();
     }
     if z.verlauf_vermerkfehler.is_some() {
-        return "Der Zeitplan wartet, weil das Ergebnis eines Auftrags noch nicht gespeichert ist."
-            .into();
+        return "Der Zeitplan wartet auf das letzte Ergebnis.".into();
     }
     let Some(tag) = tag else {
         return "DepotSchlopf wartet auf eine eindeutige Ortszeit für den Zeitplan.".into();
@@ -146,6 +145,6 @@ pub(super) fn taetigkeit(
                 crate::zeitplan::uhrzeit_text(uhr)
             )
         }
-        None => "Im Zeitplan ist für die nächsten Tage kein Börsenlauf vorgesehen.".into(),
+        None => "Kein Börsenlauf geplant.".into(),
     }
 }

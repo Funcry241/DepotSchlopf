@@ -32,9 +32,14 @@ fn xetra_entwarnung_bezieht_sich_nur_auf_den_geprueften_verdacht() -> Result<(),
     let d = dienst(wurzel, true);
     let u = Attrappe::default();
     let html = get(&d, "/einrichtung", t);
-    assert!(html.contains("Bei Nein bleibt der Wert gesperrt."));
-    assert!(html.contains("Bei Nein bleibt der Verdacht zur Prüfung offen."));
-    assert!(html.contains("Fehlalarm bestätigen") && html.contains(&splitverdacht::kennung(&sap)));
+    assert_eq!(
+        html.matches("Ohne Bestätigung bleibt der Wert für Aufträge gesperrt.")
+            .count(),
+        1
+    );
+    assert!(html.contains("Fehlalarm bestätigen und Sperre aufheben"));
+    assert!(html.contains("Split im Papierdepot umbuchen"));
+    assert!(html.contains(&splitverdacht::kennung(&sap)));
     let paket = format!("t={TOKEN}&kennung={}", splitverdacht::kennung(&sap));
     let post = |extra| formular_post("/splitverdacht", &format!("{paket}{extra}"));
     assert_eq!(status(&behandle(&d, &u, &post(""), t))?, 400);
@@ -624,7 +629,10 @@ fn doppelklick_startet_nichts_doppelt() -> Result<(), String> {
     let umw = Attrappe::default();
     let t = donnerstag(12, 0)?;
     let bestaetigung = get(&d, "/bestaetigen?art=papier", t);
-    assert!(bestaetigung.contains("echtes KI-Budget") && bestaetigung.contains("Abbrechen"));
+    assert!(
+        bestaetigung.contains("echtes KI-Budget")
+            && bestaetigung.contains("href=\"/\">Nein, Handstart auslassen</a>")
+    );
     assert!(
         wartend(&d).is_empty(),
         "Öffnen der Bestätigung startet nichts"
@@ -1006,7 +1014,7 @@ fn vorbereiten_braucht_bestaetigung_und_automatik_braucht_schlagzeilen() -> Resu
     assert!(
         seite.contains("echtes KI-Budget")
             && seite.contains("geprueft")
-            && seite.contains("Abbrechen")
+            && seite.contains("href=\"/\">Nein, Vorbereitung auslassen</a>")
     );
     let post = formular_post("/ausfuehren", &format!("t={TOKEN}&art=vorbereiten"));
     assert!(
@@ -1725,11 +1733,12 @@ fn simulation_verlangt_kostenbestaetigung_und_reiht_doppelklick_nur_einmal_ein()
     assert!(live.contains("aktion simulation-start"));
     assert!(live.contains("Verbraucht echtes KI-Budget"));
     let seite = get(&d, "/bestaetigen?art=simulation", t);
-    assert!(seite.contains("Maximale KI-Reservierung") && seite.contains("geprueft"));
+    let kosten = depot_lage::simulationskosten().ok_or("Simulationskosten")?;
+    assert!(seite.contains(&format!("KI-Reservierung bis {kosten}")));
+    assert!(seite.contains("name=\"geprueft\" value=\"ja\" required"));
     let ohne = formular_post("/ausfuehren", &format!("t={TOKEN}&art=simulation"));
     assert!(text(&behandle(&d, &Attrappe::default(), &ohne, t)).contains("simulation_bestaetigen"));
     assert!(wartend(&d).is_empty());
-    let kosten = depot_lage::simulationskosten().ok_or("Simulationskosten")?;
     let ohne_betrag = formular_post(
         "/ausfuehren",
         &format!("t={TOKEN}&art=simulation&geprueft=ja"),

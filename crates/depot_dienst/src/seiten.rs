@@ -108,14 +108,17 @@ pub(crate) fn auftrag_bestaetigen(
 ) -> String {
     let mut simulationspreis = String::new();
     let mut klasse = "primaer";
-    let (text, ziel, knopf, haken) = if art == Art::Vorbereiten {
+    let (titel, text, ziel, knopf, nein, haken) = if art == Art::Vorbereiten {
         (
+            "Vorbereitung für den nächsten Handelstag",
             format!(
-                "Dachs und Maus bereiten den nächsten Handelstag unabhängig vor. Das verbraucht echtes KI-Budget. Die Vorbereitung erzeugt keine Orders. {VORBEREITUNG_HAEUFIGKEIT} Möglich {ZEITFENSTER}. Mit Ja beauftragst du die Vorbereitung für die nächste Beratung. Bei Nein entfällt dieser Aufruf."
+                "<p>Dachs und Maus arbeiten unabhängig. Dabei entstehen keine Orders.</p>\
+                     <details><summary>Wann ist die Vorbereitung möglich?</summary><p>{VORBEREITUNG_HAEUFIGKEIT} Möglich {ZEITFENSTER}.</p></details>"
             ),
             "/",
-            Art::Vorbereiten.name(),
-            "Ich nutze das vorhandene KI-Budget für diese Vorbereitung.",
+            "Ja, vorbereiten",
+            "Nein, Vorbereitung auslassen",
+            "Ich gebe echtes KI-Budget für die Vorbereitung frei.".to_owned(),
         )
     } else if art == Art::Simulation {
         let kosten = match simulationskosten {
@@ -133,26 +136,30 @@ pub(crate) fn auftrag_bestaetigen(
             kosten.0
         );
         (
-            format!(
-                "Dachs und Maus beraten mit dem zuletzt belegten Kursstand. Die Simulation erzeugt keine Orders und verbraucht echtes KI-Budget. Maximale KI-Reservierung je Lauf: {kosten}. Mit Ja startest du diesen Probelauf. Bei Nein entfällt der Aufruf und das KI-Budget bleibt verfügbar."
-            ),
+            "KI-Simulation",
+            "<p>Dachs und Maus beraten anhand der letzten belegten Kurse. Dabei entstehen keine Orders.</p>".to_owned(),
             "/#ki-simulation",
-            Art::Simulation.name(),
-            "Ich gebe diesen Betrag für diesen Lauf frei.",
+            "Ja, simulieren",
+            "Nein, Budget behalten",
+            format!("Ich erlaube eine KI-Reservierung bis {kosten} für diesen Lauf."),
         )
     } else if sha.is_some() {
         (
-            "Das Update sichert deine Papierdaten und prüft die neue Version. Mit Ja spielt DepotSchlopf die geprüfte Version ein und startet neu. Bei Nein läuft die bisherige Version weiter.".to_owned(),
+            "Neue Version",
+            "<p>DepotSchlopf sichert deine Papierdaten und prüft das Update vor der Installation.</p>".to_owned(),
             "/einrichtung#update",
-            "Update einspielen",
-            "Ich spiele diese Version ein.",
+            "Ja, Update einspielen",
+            "Nein, bisherige Version behalten",
+            "Ich erlaube den anschließenden Neustart.".to_owned(),
         )
     } else {
         (
-            "Der Papiertag handelt mit Papiergeld. Sind Dachs oder Maus eingerichtet und verfügbar, können ihre Antworten echtes KI-Budget verbrauchen. Mit Ja startest du den Papiertag von Hand. Bei Nein entfällt dieser Handstart.".to_owned(),
+            "Papiertag",
+            "<p>DepotSchlopf handelt mit Papiergeld.</p>".to_owned(),
             "/",
-            "Papiertag starten",
-            "Ich starte jetzt den Papiertag.",
+            "Ja, Papiertag starten",
+            "Nein, Handstart auslassen",
+            "Ich gebe für verfügbare KI-Beratung echtes KI-Budget frei.".to_owned(),
         )
     };
     let stand = sha.map_or_else(String::new, |sha| {
@@ -162,12 +169,12 @@ pub(crate) fn auftrag_bestaetigen(
         )
     });
     format!(
-        "<section><h2>{knopf}</h2><p>{text}</p><form method=\"post\" action=\"/ausfuehren\">\
+        "<section><h2>{titel}</h2>{text}<form method=\"post\" action=\"/ausfuehren\">\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
          <input type=\"hidden\" name=\"art\" value=\"{}\">{stand}{simulationspreis}\
          <label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required> {haken}</label>\
          <div class=\"aktionszeile\"><button class=\"{klasse}\" type=\"submit\">{knopf}</button> \
-         <a href=\"{ziel}\">Abbrechen</a></div></form></section>",
+         <a href=\"{ziel}\">{nein}</a></div></form></section>",
         maskiere(token),
         art.kurz()
     )
@@ -1686,7 +1693,7 @@ fn heute_im_betrieb(
     }
     match betrieb {
         Some(Betrieb::Bereit) if !z.lage_veraltet && heute.is_some() => {
-            ("gut", "Du musst gerade nichts tun.".into(), None)
+            ("gut", "Papierbetrieb bereit.".into(), None)
         }
         Some(b) => (
             "offen",
@@ -1759,19 +1766,27 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
         otter::pose(z, kurssperre.is_some())
     );
     s.push_str(&crate::schmuck::aussagen(z, heute, update_freigabe_offen));
-    let satz = crate::betriebskopf::taetigkeit(z, heute, kurssperre.is_some(), update_sperre, kopf);
-    let _ = write!(
-        s,
-        "<p class=\"betrieb\" data-taetigkeit><strong>{}</strong></p>",
-        maskiere(&satz)
-    );
+    if ruht {
+        heute_zeile(&mut s, klasse, &meldung, aktion);
+    } else {
+        let satz =
+            crate::betriebskopf::taetigkeit(z, heute, kurssperre.is_some(), update_sperre, kopf);
+        let _ = write!(
+            s,
+            "<p class=\"betrieb\" data-taetigkeit><strong>{}</strong></p>",
+            maskiere(&satz)
+        );
+    }
     if let Some(hinweis) = kopf.postausgang {
         let _ = write!(s, "<p class=\"offen\">{hinweis}</p>");
     }
-    if ruht {
-        heute_zeile(&mut s, klasse, &meldung, aktion);
-    }
     s.push_str("<details id=\"betriebsdetails\"><summary>Einzelheiten zum Betrieb</summary>");
+    if ruht && z.zeitplan.an && !kopf.gateway_getrennt && kurssperre.is_none() {
+        let satz = crate::betriebskopf::taetigkeit(z, heute, false, None, kopf);
+        if satz != meldung {
+            let _ = write!(s, "<p>{}</p>", maskiere(&satz));
+        }
+    }
 
     if let Some(a) = z.aktive_auftraege().next() {
         let _ = write!(
@@ -2160,21 +2175,18 @@ fn kostenschutz_teil(token: &str, e: &Einrichtung, s: &mut String) {
     };
     let _ = write!(
         s,
-        "<p><span class=\"halt\">gesperrt</span>: Ein KI-Aufruf hat mehr gekostet als \
-         reserviert, oder seine Kosten sind unbekannt, etwa weil die Verbindung nach dem \
-         Absenden abbrach. Bis zur Prüfung pausieren Dachs und Maus beim Papiertag und bei der Vorbereitung. \
-         Eingeschaltete kostenlose Gemini-Zuarbeit kann weiterlaufen.</p><pre>{}</pre>{}\
-         <p class=\"leise\">So prüfen: im Konto des Anbieters die Kosten des genannten Aufrufs \
-         ansehen. Aufheben ändert nichts am Kassenbuch: Die Reservierung bleibt gebucht und zählt \
-         im Budget. Jeder weitere Aufruf durchläuft wieder die Kostenprüfung und sperrt bei einer \
-         Abweichung erneut. Der Grund bleibt in daten/ki_halt_aufgehoben.txt.</p>\
+        "<p class=\"halt\">Dachs und Maus pausieren bei Papiertag und Vorbereitung: Ein KI-Aufruf kostete mehr als reserviert oder seine Kosten sind offen. \
+         Kostenlose Gemini-Zuarbeit kann weiterlaufen.</p>\
+         <details><summary>Kostenbeleg und Reservierung ansehen</summary><pre>{}</pre>\
+         <p>Die Reservierung bleibt gebucht. Bei neuen Kostenabweichungen sperrt DepotSchlopf die KI erneut.</p>\
+         <p>Der Sperrgrund bleibt unter <code>daten/ki_halt_aufgehoben.txt</code> erhalten.</p></details>{}\
          <form method=\"post\" action=\"/kostenschutz\">\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
          <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
          <label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required> \
          Ich habe die Kosten beim Anbieter geprüft.</label>\
-         <p>Mit Ja im Windows-Dialog dürfen Dachs und Maus wieder kostenpflichtige Anfragen stellen. Bei Nein bleibt die Kostensperre bestehen.</p>\
-         <button type=\"submit\">Sperre aufheben</button></form></section>",
+         <p>Mit Ja im Windows-Dialog erlaubst du wieder kostenpflichtige KI-Anfragen. Bei Nein bleibt die Kostensperre bestehen.</p>\
+         <button type=\"submit\">Freigabedialog öffnen</button></form></section>",
         maskiere(inhalt),
         KI_VERBINDUNG,
         maskiere(token),
@@ -2229,25 +2241,20 @@ fn kurssperre_teil(token: &str, z: &Zustand, e: &Einrichtung, s: &mut String) {
     let _ = write!(
         s,
         "<section id=\"kurssperre\"><h2>Kurssperre</h2>\
-         <p><span class=\"halt\">gesperrt</span>: Kursabrufe sind aus Sicherheitsgründen angehalten. Unklare Altfälle prüft DepotSchlopf automatisch. \
-         Bis zur Freigabe gibt es keine regulären Kursabrufe, \
-         und kein Papiertag beginnt, auch nicht von Hand.</p><pre>{}</pre>\
-         <p>Empfohlen: Zuerst <b>Kurssperre sicher untersuchen</b>. Der Prüfabruf zeigt nur \
-         Quelle, erkannten Zugang und Antwortart. Keine Antwort und keine Kurse werden gespeichert, \
-         die Sperre bleibt bestehen. Ein Abruf je Wert mit 15 Sekunden Abstand verbraucht \
-         Quellenkontingent und können mehrere Minuten dauern. Das Ergebnis steht auf Live \
-         unter Tätigkeit im kopierbaren Protokoll.</p>{}\
-         <p class=\"leise\">So prüfen: Beim Anbieter nachsehen, ob der Schlüssel noch gilt, und \
-         ihn bei Zweifel neu ausstellen und unter Zugangsdaten neu hinterlegen. Aufheben ändert nichts \
-         am Journal. Der nächste Abruf holt alle Kurse neu und prüft sie wie immer. Der Grund \
-         bleibt in daten/kurse_halt_aufgehoben.txt.</p>\
+         <p class=\"halt\">Reguläre Kursabrufe und Papiertage pausieren. Unklare Altfälle prüft DepotSchlopf automatisch.</p>\
+         <details><summary>Sperrgrund und Prüfabruf ansehen</summary><pre>{}</pre>\
+         <p>Die Diagnose liest je Wert einmal im Abstand von 15 Sekunden. Das kann mehrere Minuten dauern.</p>\
+         <p>Unter Live → Tätigkeit siehst du Quelle, erkannten Zugang und Antwortart. Antworten und Kurse werden bei der Diagnose nicht gespeichert.</p>\
+         <p>Erneuere einen zweifelhaften Schlüssel beim Anbieter und hinterlege ihn unter Zugangsdaten.</p>\
+         <p>Nach der Freigabe ruft DepotSchlopf alle Kurse neu ab und prüft sie. Der Sperrgrund bleibt unter <code>daten/kurse_halt_aufgehoben.txt</code> erhalten.</p></details>\
+         <p>Der Prüfabruf verbraucht Quellenkontingent. Die Sperre bleibt bestehen.</p>{}\
          <form method=\"post\" action=\"/kurssperre\">\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
          <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
          <label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required> \
          Ich habe den Schlüssel der Kursquelle geprüft und bei Bedarf erneuert.</label>\
          <p>Mit Ja im Windows-Dialog sind reguläre Kursabrufe wieder möglich. Bei Nein bleibt die Kurssperre bestehen.</p>\
-         <button type=\"submit\">Kurssperre aufheben</button></form></section>",
+         <button type=\"submit\">Freigabedialog öffnen</button></form></section>",
         maskiere(inhalt),
         auftrag_knopf(
             token,
@@ -2481,11 +2488,10 @@ fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String
 
 fn autostart_teil(token: &str, e: &Einrichtung, s: &mut String) {
     const BESTAETIGUNG: &str = "<label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required> \
-         Ich möchte DepotSchlopf künftig von Hand starten.</label> <p>Mit Ja entfernst du den automatischen Start bei der Anmeldung. Bei Nein startet DepotSchlopf weiter mit Windows.</p>";
+         Ja, ich starte DepotSchlopf künftig von Hand.</label> <p>Ohne Bestätigung startet DepotSchlopf weiter mit Windows.</p>";
     s.push_str(
         "<section id=\"autostart\"><h2>Autostart mit Windows</h2>\
-         <p>Optional. Empfohlen, wenn DepotSchlopf bei deiner Windows-Anmeldung von selbst \
-         starten soll. Der Browser bleibt geschlossen.</p>",
+         <p>DepotSchlopf kann bei deiner Windows-Anmeldung starten. Der Browser bleibt geschlossen.</p>",
     );
     match &e.autostart {
         autostart::Stand::An => {
@@ -2638,7 +2644,7 @@ fn zeige_update_angebot(
     if let Some(abdruck) = &angebot.abdruck {
         let _ = write!(
             s,
-            "<details open><summary>Abhängigkeiten und Freigabetext</summary>\
+            "<details><summary>Geänderte Softwarepakete ansehen</summary>\
                  <button type=\"button\" data-protokoll-kopieren>Text kopieren</button>\
                   <span role=\"status\"></span><pre class=\"konsole\" tabindex=\"0\">{}</pre></details>",
             maskiere(&angebot.text)
@@ -2646,21 +2652,22 @@ fn zeige_update_angebot(
         match freigabe {
             Freigabe::Erteilt => s.push_str("<p class=\"gut\">Abhängigkeiten freigegeben.</p>"),
             Freigabe::Wartet => {
-                s.push_str("<p>Das Fenster am Windows-Desktop wartet auf dich. Nimm dir Zeit.</p>");
+                s.push_str("<p>Das Freigabefenster ist auf dem Windows-Desktop geöffnet.</p>");
             }
             Freigabe::Offen | Freigabe::Fehler => {
-                let status = if freigabe == Freigabe::Fehler {
-                    "Das Freigabefenster oder der Freigabebeleg konnte nicht verwendet werden."
+                let fehler = if freigabe == Freigabe::Fehler {
+                    "<p role=\"status\">Die Paketfreigabe ist fehlgeschlagen.</p>"
                 } else {
-                    "Freigabe steht aus."
+                    ""
                 };
                 let _ = write!(
                     s,
-                    "<p>{status} Das Update benötigt geänderte Softwarepakete. Mit Ja im Windows-Dialog erlaubst du diese Pakete für die angebotene Version. Das Einspielen bestätigst du anschließend gesondert. Bei Nein läuft die bisherige Version weiter.</p><form method=\"post\" action=\"/update-freigabe\">\
+                    "{fehler}<dl><dt>Ja</dt><dd>Softwarepakete jetzt freigeben, Installation später gesondert bestätigen.</dd>\
+                         <dt>Nein</dt><dd>Bisherige Version behalten.</dd></dl><form method=\"post\" action=\"/update-freigabe\">\
                          <input type=\"hidden\" name=\"t\" value=\"{}\">\
                          <input type=\"hidden\" name=\"sha\" value=\"{}\">\
                          <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
-                         <button class=\"primaer\" type=\"submit\">Freigabefenster öffnen</button></form>",
+                         <button class=\"primaer\" type=\"submit\">Windows-Dialog öffnen</button></form>",
                     maskiere(token),
                     maskiere(&angebot.neu),
                     maskiere(abdruck),
@@ -2702,8 +2709,7 @@ fn update_teil(
     let _ = write!(
         s,
         "<section id=\"update\"><h2>Update</h2>\
-         <p>Du entscheidest, wann du eine neue Version einspielst. Vor dem Einspielen prüft DepotSchlopf die Version und sichert deine Papierdaten. \
-         Das dauert ein paar Minuten.</p><div data-teil=\"/teil/update\">{}</div>\
+         <p>Vor der Installation prüft DepotSchlopf die neue Version und sichert deine Papierdaten. Das dauert einige Minuten.</p><div data-teil=\"/teil/update\">{}</div>\
          <details><summary>Technische Details</summary><p>Der Dienst prüft die Version aus <code>main</code> \
          in einem eigenen Ordner. Deine Sicherung liegt unter <code>daten/sicherung</code>. \
          Falls der Dienst mit der neuen Version nicht startet, kehrt er zum alten Stand zurück.</p>",
@@ -2732,16 +2738,16 @@ fn papierfreigabe_teil(token: &str, e: &Einrichtung, s: &mut String) {
     let _ = write!(
         s,
         "<section id=\"papierfreigabe\"><h2>Papierhandel nach Verlustsperre freigeben</h2>\
-         <p>Die neue Verlustmessung beginnt nach dem Kontenabgleich bei <strong>{}</strong>. \
-         Gesamtverlust seit dem historischen Höchststand: <strong>{}</strong>. \
-         Der historische Höchststand bleibt erhalten. Nach dem Absenden musst du die Freigabe \
-         im separaten Windows-Dialog bestätigen. Mit Ja darf das Papierdepot ab dem angezeigten Stand wieder handeln. Bei Nein bleibt die Verlustsperre bestehen.</p>\
+         <dl><dt>Ausgangswert nach dem Kontenabgleich</dt><dd><strong>{}</strong></dd>\
+         <dt>Gesamtverlust seit dem historischen Höchststand</dt><dd><strong>{}</strong></dd></dl>\
+         <p>Der historische Höchststand bleibt erhalten.</p>\
          <form method=\"post\" action=\"/papierfreigabe\">\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
          <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
          <label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required> \
-         Ich bestätige die neue Verlustmessung für den Papierhandel.</label>\
-         <button type=\"submit\">Papierhandel freigeben</button></form></section>",
+         Ich bestätige den neuen Ausgangswert.</label>\
+         <p>Mit Ja im Windows-Dialog erlaubst du wieder Papierhandel. Bei Nein bleibt die Verlustsperre bestehen.</p>\
+         <button type=\"submit\">Freigabedialog öffnen</button></form></section>",
         maskiere(&angebot.neuer_start_text()),
         maskiere(&angebot.gesamtverlust_text()),
         maskiere(token),
@@ -2973,7 +2979,7 @@ pub(crate) fn einrichtung_mit_update(
     let _ = write!(
         s,
         "<div id=\"papierdialog-test\"><h3>Windows-Dialog prüfen</h3>\
-         <p>Zeigt den Freigabedialog als Test. Mit Ja oder Nein prüfst du, ob deine Auswahl ankommt. Es wird nichts freigegeben oder gespeichert.</p>\
+         <p>Ja und Nein testen die Rückmeldung. Der Test erteilt keine Freigabe und speichert nichts.</p>\
          <form method=\"post\" action=\"/papierdialog-test\">\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
          <button type=\"submit\">Freigabedialog testen</button></form></div></section>",
@@ -3005,15 +3011,47 @@ mod speicherleiste_tests {
     #[test]
     fn auftragsfreigaben_erklaeren_ja_und_nein_ohne_entscheidungsfrist() {
         use crate::werkbank::Art;
-        for (art, version) in [
-            (Art::Papier, None),
-            (Art::Vorbereiten, None),
-            (Art::Simulation, None),
-            (Art::Update, Some("abcdef")),
+        for (art, version, ja, nein, ziel) in [
+            (
+                Art::Papier,
+                None,
+                "Ja, Papiertag starten",
+                "Nein, Handstart auslassen",
+                "/",
+            ),
+            (
+                Art::Vorbereiten,
+                None,
+                "Ja, vorbereiten",
+                "Nein, Vorbereitung auslassen",
+                "/",
+            ),
+            (
+                Art::Simulation,
+                None,
+                "Ja, simulieren",
+                "Nein, Budget behalten",
+                "/#ki-simulation",
+            ),
+            (
+                Art::Update,
+                Some("abcdef"),
+                "Ja, Update einspielen",
+                "Nein, bisherige Version behalten",
+                "/einrichtung#update",
+            ),
         ] {
             let text = super::auftrag_bestaetigen("token", art, version, Ok(depot_kern::Cent(25)));
             assert!(
-                text.contains("Mit Ja") && text.contains("Bei Nein"),
+                text.contains(&format!("type=\"submit\">{ja}</button>")),
+                "{art:?}"
+            );
+            assert!(
+                text.contains(&format!("<a href=\"{ziel}\">{nein}</a>")),
+                "{art:?}"
+            );
+            assert!(
+                text.contains("name=\"geprueft\" value=\"ja\" required"),
                 "{art:?}"
             );
             for frist in [

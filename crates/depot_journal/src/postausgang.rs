@@ -89,8 +89,7 @@ impl Nachricht {
             ),
             Self::GatewayAnmeldung => (
                 "Gateway-Anmeldung",
-                "Das IB Gateway läuft nicht. Bitte am Rechner starten und die Anmeldung prüfen."
-                    .into(),
+                "IB Gateway aus. Am Rechner starten und anmelden.".into(),
                 "hoch",
             ),
             Self::Stau => (

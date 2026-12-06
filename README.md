@@ -109,6 +109,9 @@ Doppelklick auf `DepotSchlopf.cmd` startet den Dienst und öffnet http://127.0.0
 
 Der Umschalter **Papiergeld | Echtgeld** öffnet den gewählten Bereich im selben Dienst. Das Papierdepot verwendet weiterhin `daten/` und den Papier-Gateway auf Port 4002. Unter `/echt/einrichtung` kannst du ein U-Konto lokal zuordnen. Erst dann entsteht der Bereich in `daten/echt/`. Mit `run.cmd ibkr echt prüfen` prüfst du auf Port 4001, ob am lokalen Gateway genau das zugeordnete Echtkonto angemeldet ist. Der Abruf liest nur die Kontokennung. Die Einrichtung erteilt keine Handelsfreigabe. **Bereich anhalten** sperrt neue Aufträge im gewählten Bereich. **Not-Halt für beide Bereiche** wirkt auch nach einem Neustart. Meldet einer der Gateways die Kontoart des anderen, verriegelt DepotSchlopf beide Bereiche und zeigt **Not-Halt: Kontoverwechslung**. Ein IBKR-Papierauftrag benötigt nach dem Dienststart einen frischen, vollständigen Abgleich des eigenen Papierkontos.
 
+Handy-Meldungen landen zuerst im lokalen Postausgang. Bereits als gesendet abgelegte Meldungen werden dort nicht erneut erstellt. Der Empfangstest am Handy gehört zum ntfy-Versand (WB). Fehlt die Empfangsbestätigung, darf der Sender einmal wiederholen. Dabei kann die Meldung zweimal ankommen.
+
+
 Unter **Deine Aufgaben** siehst du, ob du das IB Gateway anmelden musst, welche Schritte am Handy anstehen und was erst beim Einrichten des Echtgeldbereichs möglich wird. Die Kopfzeile zeigt die aktuelle Tätigkeit. Nach einem belegten Papierabgleich am Handelsabend legt DepotSchlopf einen Kurzbericht für den Handyversand bereit. Der Bericht enthält nur belegte Angaben. Details findest du auf dem Rechner unter **Heute**.
 
 - **Gesamtstatus** oben auf jeder Seite: vollständig bereit, KI eingeschränkt, pausiert oder Eingriff nötig, jeweils mit Gründen und getrenntem Zeitplanstatus (Schlüssel abgelehnt, Anbieterlimit mit nächstem Versuch, fehlendes Guthaben, Budget, Zeitplan aus).

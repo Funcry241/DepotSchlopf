@@ -17,19 +17,30 @@ pub(super) fn formular(dienst: &Dienst) -> String {
             return String::new();
         }
         let mut html = String::from(
-            "<section id=\"splitverdacht\"><h2>Xetra-Splitverdacht</h2>            <p>Der betroffene Wert bleibt für Aufträge gesperrt. Die Bewertung nutzt den zuletzt davor belegten Schlusskurs.</p>",
+            "<section id=\"splitverdacht\"><h2>Xetra-Splitverdacht</h2>\
+             <p>Ohne Bestätigung bleibt der Wert für Aufträge gesperrt. Für die Bewertung gilt der letzte belegte Schlusskurs vor dem Kurssprung.</p>",
         );
         for verdacht in offen.values() {
             let _ = write!(
                 html,
-                "<form method=\"post\" action=\"/splitverdacht\"><p class=\"halt\">{}</p>                 <input type=\"hidden\" name=\"t\" value=\"{}\">                 <input type=\"hidden\" name=\"kennung\" value=\"{}\">                 <label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required>                  Ich habe geprüft, dass dieser Kurssprung kein Split war.</label> <p>Mit Ja hebst du die Auftragssperre für diesen Verdacht auf. Bei Nein bleibt der Wert gesperrt.</p>                  <button type=\"submit\">Fehlalarm bestätigen</button></form>",
+                "<form method=\"post\" action=\"/splitverdacht\"><p class=\"halt\">{}</p>\
+                 <input type=\"hidden\" name=\"t\" value=\"{}\">\
+                 <input type=\"hidden\" name=\"kennung\" value=\"{}\">\
+                 <label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required> \
+                 Ich habe geprüft, dass der Kurssprung kein Split war.</label> \
+                 <button type=\"submit\">Fehlalarm bestätigen und Sperre aufheben</button></form>",
                 maskiere(verdacht.text()),
                 maskiere(&dienst.token),
                 splitverdacht::kennung(verdacht),
             );
             let _ = write!(
                 html,
-                "<form method=\"post\" action=\"/splitverdacht\"><input type=\"hidden\" name=\"aktion\" value=\"umbuchen\">                 <input type=\"hidden\" name=\"t\" value=\"{}\">                 <input type=\"hidden\" name=\"kennung\" value=\"{}\">                 <label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required>                  Ich habe den Split, das Datum und den angezeigten Faktor geprüft.</label> <p>Mit Ja wird der geprüfte Split im Papierdepot verbucht. Bei Nein bleibt der Verdacht zur Prüfung offen.</p>                  <button type=\"submit\">Bestätigten Split umbuchen</button></form>",
+                "<form method=\"post\" action=\"/splitverdacht\"><input type=\"hidden\" name=\"aktion\" value=\"umbuchen\">\
+                 <input type=\"hidden\" name=\"t\" value=\"{}\">\
+                 <input type=\"hidden\" name=\"kennung\" value=\"{}\">\
+                 <label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required> \
+                 Ich habe den Split, das Datum und den angezeigten Faktor geprüft.</label> \
+                 <button type=\"submit\">Split im Papierdepot umbuchen</button></form>",
                 maskiere(&dienst.token),
                 splitverdacht::kennung(verdacht),
             );

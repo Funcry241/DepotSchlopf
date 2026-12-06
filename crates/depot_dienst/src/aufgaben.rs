@@ -46,10 +46,7 @@ pub(super) fn app_bestaetigen(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
     };
     match speichern() {
         Ok(()) => crate::http::umleitung("/aufgaben#ntfy-app"),
-        Err(_) => seiten::fehler(
-            409,
-            "Deine Bestätigung konnte nicht im Aufgabenjournal gespeichert werden.",
-        ),
+        Err(_) => seiten::fehler(409, "Bestätigung fehlgeschlagen. Versuche es erneut."),
     }
 }
 
@@ -71,16 +68,14 @@ struct Aufgabe {
 fn karten(aufgaben: &[Aufgabe]) -> String {
     use StandDerAufgabe::{Erledigt, Noetig, Spaeter};
     let mut html = String::from("<section><h2>Deine Aufgaben</h2>");
-    if aufgaben.iter().all(|a| a.stand == Erledigt) {
-        html.push_str("<p>Keine Aufgaben.</p>");
-    } else if aufgaben.iter().all(|a| a.stand != Noetig) {
-        html.push_str("<p>Im Moment ist kein Schritt nötig.</p>");
+    if aufgaben.iter().all(|a| a.stand != Noetig) {
+        html.push_str("<p>Du musst gerade nichts tun.</p>");
     }
     for stand in [Noetig, Spaeter, Erledigt] {
         for a in aufgaben.iter().filter(|a| a.stand == stand) {
             let (zustand, offen) = match a.stand {
                 Noetig => ("Nötig", " open"),
-                Spaeter => ("Später", " open"),
+                Spaeter => ("Später", ""),
                 Erledigt => ("Erledigt", ""),
             };
             let _ = write!(
@@ -99,18 +94,14 @@ pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
     let (stand, anleitung, aktion) = match ib_gateway_start::anmeldung(d, jetzt) {
         Anmeldung::Noetig => (
             Noetig,
-            "Das Papier-Gateway nimmt keine Verbindung an. Starte es und prüfe die Anmeldung. Bestätige eine Anmeldeanfrage in der IBKR-App.",
+            "Papier-Gateway nicht verbunden. Starte es und bestätige die Anmeldung in der IBKR-App.",
             ib_gateway_start::aktionen(d, &d.token),
         ),
-        Anmeldung::Erledigt => (
-            Erledigt,
-            "Der jüngste Abruf für dein Papierkonto war erfolgreich. Lass das Gateway geöffnet. Falls IBKR später eine neue Anmeldung verlangt, erscheint der Schritt hier wieder.",
-            String::new(),
-        ),
+        Anmeldung::Erledigt => (Erledigt, "Verbunden.", String::new()),
         Anmeldung::Offen => (
             Spaeter,
-            "Für dein Papierkonto fehlt ein aktueller Verbindungsnachweis. Prüfe den Papierabruf in der Einrichtung. Eine nötige Anmeldung erscheint nach dem Prüfergebnis hier.",
-            "<a href=\"/einrichtung#ibkr-papier\">Zum Papierabruf</a>".into(),
+            "Verbindung noch nicht geprüft.",
+            "<a href=\"/einrichtung#ibkr-papier\">Papierabruf prüfen</a>".into(),
         ),
     };
     let gateway = Aufgabe {
@@ -123,20 +114,16 @@ pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
     let (stand, anleitung, aktion) = match app_beleg(&d.wurzel.join("daten/aufgaben-journal.txt")) {
         Ok(false) => (
             Noetig,
-            "Installiere die ntfy-App aus dem App-Store deines Handys. Öffne sie und erlaube Mitteilungen. Bestätige hier die Installation.",
+            "Installiere die ntfy-App und erlaube Mitteilungen.",
             format!(
                 "<form method=\"post\" action=\"/aufgaben/ntfy-app\"><input type=\"hidden\" name=\"t\" value=\"{}\"><button>App ist installiert</button></form>",
                 maskiere(&d.token)
             ),
         ),
-        Ok(true) => (
-            Erledigt,
-            "Du hast die Installation auf deinem Handy bestätigt. Für den Empfang braucht die App zusätzlich deinen persönlichen Kanal. Ob eine Meldung ankommt, zeigt ein gesonderter Zustelltest.",
-            String::new(),
-        ),
+        Ok(true) => (Erledigt, "Installiert.", String::new()),
         Err(_) => (
             Spaeter,
-            "Das Aufgabenjournal lässt sich gerade nicht lesen. Öffne die Seite nach dem laufenden Schreibvorgang erneut. Bleibt der Hinweis bestehen, prüfe die lokale Datensicherung.",
+            "Gerade nicht lesbar. Lade die Seite neu.",
             String::new(),
         ),
     };
@@ -151,14 +138,14 @@ pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
         anker: "windows-hello",
         titel: "Windows Hello für Freigaben",
         stand: Spaeter,
-        anleitung: "Für Echtgeldfreigaben muss DepotSchlopf deine Identität prüfen können. Die Anbindung für diese Prüfung steht noch aus. Sobald sie verfügbar ist, bestätigst du die Einrichtung am Windows-Rechner.",
+        anleitung: "Kommt später.",
         aktion: String::new(),
     };
     let konto = Aufgabe {
         anker: "echtkonto",
         titel: "Echtkonto mit 1.000 €",
         stand: Spaeter,
-        anleitung: "Der Echtbereich zeigt, ob dein Konto lokal zugeordnet ist. Ein verlässlicher Nachweis über 1.000 € für den Handel steht noch aus. Über die Aufnahme des Echtgeldhandels entscheidest du gesondert.",
+        anleitung: "Noch nichts zu tun.",
         aktion: "<a href=\"/echt/\">Echtgeldbereich ansehen</a>".into(),
     };
     let mut aufgaben = vec![gateway, app, hello, konto];
@@ -167,16 +154,20 @@ pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
         let sperre = crate::update_sperre(d, &z);
         if crate::update_entscheidung_offen(d, &z, sperre.as_ref()) {
             aufgaben.push(Aufgabe {
-                anker: "update-entscheidung", titel: "Neue Version prüfen", stand: Noetig,
-                anleitung: "Eine neue Version steht bereit. Lies die Änderungen in der Einrichtung. Entscheide dort, ob du das Update einspielen möchtest.",
-                aktion: "<a href=\"/einrichtung#update\">Zum Update</a>".into(),
+                anker: "update-entscheidung",
+                titel: "Neue Version prüfen",
+                stand: Noetig,
+                anleitung: "Neue Version bereit.",
+                aktion: "<a href=\"/einrichtung#update\">Änderungen ansehen</a>".into(),
             });
         }
         if z.lage.as_ref().is_some_and(|l| l.bild.papierfreigabe_offen) && !z.lage_veraltet {
             aufgaben.push(Aufgabe {
-                anker: "papier-entscheidung", titel: "Papierfreigabe prüfen", stand: Noetig,
-                anleitung: "Nach dem Papier-Halt wartet eine Entscheidung auf dich. Prüfe die letzte Abrechnung und den Wiederanlauf. Entscheide dann im Windows-Dialog über die Papierfreigabe.",
-                aktion: "<a href=\"/einrichtung#papierfreigabe\">Zur Papierfreigabe</a>".into(),
+                anker: "papier-entscheidung",
+                titel: "Papierfreigabe prüfen",
+                stand: Noetig,
+                anleitung: "Papier-Halt wartet auf deine Entscheidung.",
+                aktion: "<a href=\"/einrichtung#papierfreigabe\">Freigabe öffnen</a>".into(),
             });
         }
     }
@@ -209,7 +200,7 @@ mod tests {
             aktion: String::new(),
         }];
         let html = karten(&erledigt);
-        assert!(html.contains("Keine Aufgaben."));
+        assert!(html.contains("Du musst gerade nichts tun."));
         assert!(html.contains("id=\"probe\"><summary>"));
     }
 }
