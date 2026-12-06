@@ -461,7 +461,6 @@ pub fn pruefe_papier(wurzel: &Path) -> ExitCode {
     });
     let text = match &ergebnis {
         Ok(a) => {
-            let start = depot_kern::messlatte::ibkr::LANGFRIST.startkapital;
             let vorhanden = |wert: Option<Cent>| {
                 if wert.is_some() {
                     "geliefert"
@@ -474,14 +473,9 @@ pub fn pruefe_papier(wurzel: &Path) -> ExitCode {
                 vorhanden(a.salden.abgerechnet),
                 vorhanden(a.salden.verfuegbar),
             ));
-            if a.salden.gesamt == start && a.positionen.is_empty() && a.orders.is_empty() {
-                format!(
-                    "Papierkonto lesbar. Gesamtbargeld, Positionen und offene Orders passen zum vorgesehenen Journalstart mit {start}."
-                )
-            } else {
-                format!(
-                    "Papierkonto lesbar. Der Bestand weicht vom vorgesehenen Journalstart mit {start} ab. Prüfe unten die Gateway-Diagnose und im Paper Client Portal den verfügbaren Reset-Betrag. Teste erneut, sobald IBKR den passenden Bestand zeigt."
-                )
+            match abgleich::startbestand(a) {
+                Ok(_) => "Papierkonto lesbar. Der Bestand erlaubt die Ersteinrichtung mit 1.000 € Handelsbudget.".into(),
+                Err(grund) => format!("Papierkonto lesbar. {grund}"),
             }
         }
         Err(grund) => {

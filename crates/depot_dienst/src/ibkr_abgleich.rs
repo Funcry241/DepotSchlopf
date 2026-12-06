@@ -9,7 +9,7 @@ use depot_kern::ibkr_papier::{
     ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND,
     ABGLEICH_KONTOSTRUKTUR, ABGLEICH_OK, MAX_AUSFUEHRUNGEN, ausfuehrungs_id_gueltig,
 };
-use depot_kern::{Boerse, Datum, Zeitpunkt};
+use depot_kern::{Boerse, Cent, Datum, Zeitpunkt};
 
 use crate::http::{feld, umleitung};
 use crate::seiten::{auftrag_knopf, marke};
@@ -23,9 +23,10 @@ const JOURNAL: &str = "journal.txt";
 const PRAXISTAGE: usize = 5;
 const LUECKENDATEN: usize = 5;
 
-fn ordner(d: &Dienst) -> Option<PathBuf> {
+fn kontopfad(d: &Dienst) -> Option<(String, PathBuf)> {
     let konto = crate::ibkr_papier::konto(d)?;
-    Some(d.wurzel.join("daten/ibkr-papier").join(konto))
+    let ordner = d.wurzel.join("daten/ibkr-papier").join(&konto);
+    Some((konto, ordner))
 }
 
 #[derive(Clone, Copy)]
@@ -72,7 +73,14 @@ struct Nachweis {
     kontostruktur: Option<(Datum, Option<String>)>,
     ausfuehrungstage: BTreeMap<Datum, (Zeitpunkt, usize)>,
     letzter_ausfuehrungsfehler: Option<(Datum, String)>,
-    eingerichtet: bool,
+    journalbargeld: Option<Cent>,
+    ueberschuss: Cent,
+}
+
+impl Nachweis {
+    fn eingerichtet(&self) -> bool {
+        self.journalbargeld.is_some()
+    }
 }
 
 #[derive(Default)]
@@ -235,21 +243,35 @@ impl Nachweis {
     }
 }
 
-fn nachweis(ordner: &Path) -> Result<Nachweis, depot_journal::JournalFehler> {
+fn nachweis(ordner: &Path, konto: &str) -> Result<Nachweis, depot_journal::JournalFehler> {
     let pfad = ordner.join(JOURNAL);
     if !Journal::eingerichtet(&pfad)? {
         return Ok(Nachweis::default());
     }
     Journal::pruefe_lesend(&pfad, |stand| {
+        let ueberschuss = stand
+            .ibkr_papier_ueberschuss(konto)
+            .map_err(|grund| depot_journal::JournalFehler::Abgelehnt(grund.into()))?;
         let mut n = Nachweis {
-            eingerichtet: !stand.toepfe().is_empty(),
+            journalbargeld: stand
+                .toepfe()
+                .get(&depot_kern::TopfId::A)
+                .map(depot_kern::Topf::bargeld),
+            ueberschuss,
             ..Nachweis::default()
         };
         for (tag, text) in stand.beobachtungen() {
             n.beobachte(*tag, text);
         }
-        n
-    })
+        Ok(n)
+    })?
+}
+
+pub(crate) fn journalbargeld(
+    wurzel: &Path,
+    konto: &str,
+) -> Result<Option<Cent>, depot_journal::JournalFehler> {
+    nachweis(&wurzel.join("daten/ibkr-papier").join(konto), konto).map(|n| n.journalbargeld)
 }
 
 pub(crate) fn zum_zeitplan_faellig(d: &Dienst, jetzt: Zeitpunkt) -> bool {
@@ -259,7 +281,7 @@ pub(crate) fn zum_zeitplan_faellig(d: &Dienst, jetzt: Zeitpunkt) -> bool {
     if !Boerse::Xetra.handelstag(tag) {
         return false;
     }
-    let Some(ordner) = ordner(d) else {
+    let Some((konto, ordner)) = kontopfad(d) else {
         return false;
     };
     if !zeitplan(&ordner).is_ok_and(|u| u.aktiv && (stunde, minute) >= u.uhrzeit) {
@@ -276,12 +298,12 @@ pub(crate) fn zum_zeitplan_faellig(d: &Dienst, jetzt: Zeitpunkt) -> bool {
     }) {
         return false;
     }
-    let Ok(journal) = nachweis(&ordner) else {
+    let Ok(journal) = nachweis(&ordner, &konto) else {
         return false;
     };
     let schon_belegt = journal.tage.contains(&tag)
         && (!im_ausfuehrungsfenster(tag, jetzt) || journal.ausfuehrungstage.contains_key(&tag));
-    journal.eingerichtet && schreibe_ganz(&vermerk, &heute).is_ok() && !schon_belegt
+    journal.eingerichtet() && schreibe_ganz(&vermerk, &heute).is_ok() && !schon_belegt
 }
 
 fn zurueck(meldung: &str) -> Vec<u8> {
@@ -299,13 +321,13 @@ pub(crate) fn speichern(d: &Dienst, felder: &[(String, String)]) -> Vec<u8> {
     let text = format!("{status};{}\n", uhrzeit_text(zeit));
 
     let z = d.sperre();
-    let Some(ordner) = ordner(d) else {
+    let Some((konto, ordner)) = kontopfad(d) else {
         return zurueck("konto");
     };
     if d.update_offen() || z.neustart || z.auftrag_stand(Art::Update).is_some() {
         return zurueck("belegt");
     }
-    if aktiv && !nachweis(&ordner).is_ok_and(|n| n.eingerichtet) {
+    if aktiv && !nachweis(&ordner, &konto).is_ok_and(|n| n.eingerichtet()) {
         return zurueck("journal");
     }
     match schreibe_ganz(&ordner.join(ZEITPLAN), &text) {
@@ -315,11 +337,10 @@ pub(crate) fn speichern(d: &Dienst, felder: &[(String, String)]) -> Vec<u8> {
 }
 
 pub(crate) fn starten(d: &Dienst, art: Art, jetzt: Zeitpunkt) -> Vec<u8> {
-    let Some(ordner) = ordner(d) else {
+    let Some((konto, ordner)) = kontopfad(d) else {
         return zurueck("konto");
     };
-    if art == Art::IbkrAbgleich && !Journal::eingerichtet(&ordner.join(JOURNAL)).unwrap_or_default()
-    {
+    if art == Art::IbkrAbgleich && !nachweis(&ordner, &konto).is_ok_and(|n| n.eingerichtet()) {
         return zurueck("journal");
     }
     if d.update_offen() || d.von_hand(art, jetzt).is_err() {
@@ -434,16 +455,16 @@ fn nachweise_anzeigen(s: &mut String, n: &Nachweis, jetzt: Zeitpunkt) {
 
 pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let mut s = marke(&d.start);
-    let Some(ordner) = ordner(d) else {
+    let Some((konto, ordner)) = kontopfad(d) else {
         s.push_str("<p>Speichere zuerst die Papierkontonummer.</p>");
         return s;
     };
-    let Ok(n) = nachweis(&ordner) else {
+    let Ok(n) = nachweis(&ordner, &konto) else {
         s.push_str("<p class=\"offen\">Das IBKR-Papierjournal ist gerade nicht lesbar. Ist ein Abgleich aktiv, warte auf seinen Abschluss.</p>");
         return s;
     };
     let z = d.sperre();
-    if !n.eingerichtet {
+    if !n.eingerichtet() {
         s.push_str("<p>Richte das separate IBKR-Papierjournal einmal ein.</p>");
         s.push_str(&auftrag_knopf(
             &d.token,
@@ -454,6 +475,11 @@ pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
         ));
         return s;
     }
+    let _ = write!(
+        s,
+        "<p>Fester Papierüberschuss außerhalb des Handelsbudgets · {}.</p>",
+        n.ueberschuss
+    );
     let reihe = jetzt
         .frankfurt_tag()
         .map_or_else(Praxisreihe::default, |heute| n.praxisreihe(heute));
@@ -512,7 +538,7 @@ pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
 }
 
 pub(crate) fn einrichtung(d: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt) -> String {
-    let Some(ordner) = ordner(d) else {
+    let Some((_, ordner)) = kontopfad(d) else {
         return String::new();
     };
     let plan = zeitplan(&ordner);
@@ -640,7 +666,7 @@ mod tests {
                 j.beobachte(tag, &text).map_err(|e| format!("{e:?}"))?;
             }
         }
-        let n = nachweis(&ort.0).map_err(|e| format!("{e:?}"))?;
+        let n = nachweis(&ort.0, "DU12345").map_err(|e| format!("{e:?}"))?;
         assert_eq!(n.tage, BTreeSet::from([montag, dienstag, mittwoch]));
         assert_eq!(n.letzter_erfolg, Some(mittwoch));
         assert_eq!(

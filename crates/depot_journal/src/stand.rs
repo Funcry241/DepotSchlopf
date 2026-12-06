@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use depot_kern::{Cent, Datum, Grenzen, Herkunft, Isin, Rundung, Topf, TopfId, Zeitpunkt};
+use depot_kern::{ibkr_papier::kontonummer_gueltig, messlatte::ibkr::LANGFRIST};
 use depot_regelwerk::{Anlass, GenehmigterAuftrag, Richtung};
 
 use crate::auftrag::{AuftragsLage, Meldung, lies_meldung, meldung_text};
@@ -96,6 +97,8 @@ pub enum Art {
     Zustand,
     /// Versand und vollständiger Abgleich des einmaligen IBKR-Papier-Kaufs.
     IbkrPilot,
+    /// `konto;gesamt-cent`: Broker-Startbestand und Anlage des festen Langfristtopfs.
+    IbkrPapierStart,
     /// Ausführung eines Kaufs mit gleichzeitig belegtem Schutz-Stopp.
     Stopp,
     /// Bestätigter, wertneutraler Split einer Papierposition.
@@ -147,6 +150,7 @@ impl Art {
             Art::Auftrag => "auftrag",
             Art::Zustand => "zustand",
             Art::IbkrPilot => "ibkr-pilot",
+            Art::IbkrPapierStart => "ibkr-papier-start",
             Art::Stopp => "stopp",
             Art::Kapitalmassnahme => "kapitalmassnahme",
             Art::Ki => "ki",
@@ -181,6 +185,7 @@ impl Art {
             Art::Auftrag,
             Art::Zustand,
             Art::IbkrPilot,
+            Art::IbkrPapierStart,
             Art::Stopp,
             Art::Kapitalmassnahme,
             Art::Ki,
@@ -267,6 +272,7 @@ pub struct Stand {
     valuta_sperren: BTreeMap<(TopfId, Isin), Datum>,
     auftraege: Vec<AuftragsLage>,
     pub(crate) ibkr_pilot: Option<crate::ibkr_auftrag::Pilotstand>,
+    ibkr_papier_start: Option<(String, Cent)>,
     ausfuehrungsfolge: Vec<(usize, usize)>,
     kapitalmassnahmen: Vec<GebuchteKapitalmassnahme>,
     beobachtungen: Vec<(Datum, String)>,
@@ -335,6 +341,23 @@ impl Stand {
     /// Bargeld bei der ersten Buchung des Topfs, sofern diese ohne Positionen war.
     pub fn startgeld_je_topf(&self, topf: TopfId) -> Option<Cent> {
         self.startgeld.get(&topf).copied().flatten()
+    }
+
+    /// Der bei der Erstanlage festgehaltene, nicht handelbare Überschuss des Papierkontos.
+    /// Für bestehende Journale ohne Eröffnungsbeleg bleibt der Überschuss null.
+    pub fn ibkr_papier_ueberschuss(&self, konto: &str) -> Result<Cent, &'static str> {
+        if !kontonummer_gueltig(konto) {
+            return Err("Keine gültige Papierkontokennung");
+        }
+        match &self.ibkr_papier_start {
+            Some((gebunden, ueberschuss)) if gebunden == konto => Ok(*ueberschuss),
+            Some(_) => Err("Journal an ein anderes Papierkonto gebunden"),
+            None => Ok(Cent::NULL),
+        }
+    }
+
+    pub(crate) fn hat_ibkr_papier_start(&self) -> bool {
+        self.ibkr_papier_start.is_some()
     }
 
     /// Schutz-Stopp aus der letzten belegten Kaufausführung dieser Position.
@@ -860,7 +883,7 @@ impl Stand {
 
     /// Wendet einen Eintrag an. Ein Fehler laesst den Stand unveraendert.
     pub(crate) fn anwenden(&mut self, art: Art, inhalt: &str) -> Result<(), String> {
-        crate::ibkr_auftrag::pruefe_journalart(self, art)?;
+        crate::ibkr_auftrag::pruefe_journalart(self, art, inhalt)?;
         match art {
             Art::Kapitalmassnahme => return self.belege_kapitalmassnahme(inhalt),
             Art::Beobachtung => {
@@ -871,13 +894,7 @@ impl Stand {
             Art::Topf => {
                 let t = lies_topf(inhalt).ok_or("Topf unlesbar")?;
                 kanonisch(&topf_text(&t), inhalt)?;
-                self.pruefe_deckung(&t, None)?;
-                self.startgeld
-                    .entry(t.id())
-                    .or_insert_with(|| t.positionen().is_empty().then(|| t.bargeld()));
-                self.stopps
-                    .retain(|(id, isin), _| *id != t.id() || t.stueck(isin) > 0);
-                self.toepfe.insert(t.id(), t);
+                self.belege_topf(t)?;
             }
             // Belege von aussen beginnen keinen Tag: Der Sammler schreibt sie vor dem Papiertag
             // ins selbe Journal; sie fragen niemanden und reservieren nichts.
@@ -912,6 +929,7 @@ impl Stand {
             Art::Auftrag => self.belege_auftrag(inhalt)?,
             Art::Zustand | Art::Stopp => self.belege_meldung(art, inhalt)?,
             Art::IbkrPilot => crate::ibkr_auftrag::anwenden(self, inhalt)?,
+            Art::IbkrPapierStart => self.belege_ibkr_papier_start(inhalt)?,
             Art::KiGrenzen => self.ki.abdruck(inhalt)?,
             Art::Ki => {
                 let wiederholung = inhalt.rsplit_once(";wiederholung;").map(|(_, nr)| nr);
@@ -952,6 +970,43 @@ impl Stand {
             }
         }
         self.seit_abschluss = self.seit_abschluss.saturating_add(1);
+        Ok(())
+    }
+
+    fn belege_topf(&mut self, topf: Topf) -> Result<(), String> {
+        self.pruefe_deckung(&topf, None)?;
+        self.startgeld
+            .entry(topf.id())
+            .or_insert_with(|| topf.positionen().is_empty().then(|| topf.bargeld()));
+        self.stopps
+            .retain(|(id, isin), _| *id != topf.id() || topf.stueck(isin) > 0);
+        self.toepfe.insert(topf.id(), topf);
+        Ok(())
+    }
+
+    fn belege_ibkr_papier_start(&mut self, inhalt: &str) -> Result<(), String> {
+        if self.format != FORMAT || self.ibkr_papier_start.is_some() || !self.toepfe.is_empty() {
+            return Err("IBKR-Papiereröffnung braucht ein neues, leeres Journal".into());
+        }
+        let (konto, gesamt) = inhalt
+            .split_once(';')
+            .ok_or("IBKR-Papiereröffnung unlesbar")?;
+        let gesamt = gesamt
+            .parse::<i64>()
+            .map(Cent)
+            .map_err(|_| "Gesamtbargeld unlesbar")?;
+        kanonisch(&format!("{konto};{}", gesamt.0), inhalt)?;
+        if !kontonummer_gueltig(konto) {
+            return Err("Keine gültige Papierkontokennung".into());
+        }
+        let start = LANGFRIST.startkapital;
+        let ueberschuss = gesamt
+            .checked_sub(start)
+            .filter(|wert| *wert >= Cent::NULL)
+            .ok_or("Gesamtbargeld reicht nicht für das Langfrist-Startbudget")?;
+        let topf = Topf::neu(TopfId::A, start).map_err(|_| "Langfristtopf unzulässig")?;
+        self.belege_topf(topf)?;
+        self.ibkr_papier_start = Some((konto.to_owned(), ueberschuss));
         Ok(())
     }
 

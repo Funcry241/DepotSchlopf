@@ -155,6 +155,43 @@ fn depot_zeigt_letzten_ibkr_abruf_getrennt_von_der_simulation() -> Result<(), St
 }
 
 #[test]
+fn papierdepot_zeigt_das_handelsbudget_und_der_abgleich_den_ueberschuss() -> Result<(), String> {
+    use depot_journal::{Journal, ibkr_abruf::vermerken};
+    use depot_kern::Cent;
+
+    let wurzel = ordner()?;
+    let konto = "DU1234567";
+    let papierpfad = wurzel.join("daten/ibkr-papier").join(konto);
+    fs::create_dir_all(&papierpfad).map_err(|e| e.to_string())?;
+    fs::write(wurzel.join("daten/ibkr-papierkonto.txt"), konto).map_err(|e| e.to_string())?;
+    let pfad = papierpfad.join("journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    journal
+        .eroeffne_ibkr_papier(konto, Cent(350_000))
+        .map_err(|e| format!("{e:?}"))?;
+    drop(journal);
+
+    let zeit = donnerstag(18, 0)?;
+    vermerken(&wurzel, konto, Some((zeit, Cent(350_000)))).map_err(|e| e.to_string())?;
+    let d = dienst(wurzel, true);
+    let depot = get(&d, "/teil/ibkr-depot", zeit);
+    assert!(depot.contains(&format!(
+        "Bargeld im Handelsbudget <strong class=\"gross\">{}</strong>",
+        Cent(100_000)
+    )));
+    assert!(!depot.contains(&Cent(350_000).to_string()));
+    let abgleich = get(&d, "/teil/ibkr-abgleich", zeit);
+    assert!(abgleich.contains(&format!(
+        "Fester Papierüberschuss außerhalb des Handelsbudgets · {}",
+        Cent(250_000)
+    )));
+    assert!(abgleich.contains("0 von 5 aufeinanderfolgenden"));
+    assert!(!abgleich.contains(konto));
+    Ok(())
+}
+
+#[test]
 fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Result<(), String> {
     use depot_journal::Journal;
     use depot_kern::ibkr_papier::{
@@ -185,6 +222,7 @@ fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Res
     fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
     let pfad = daten.join("journal.txt");
     Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    assert!(post("/ausfuehren", "art=ibkr_abgleich").contains("ibkrabgleich=journal"));
     let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
     let topf = Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?;
     j.setze_topf(&topf).map_err(|e| format!("{e:?}"))?;
