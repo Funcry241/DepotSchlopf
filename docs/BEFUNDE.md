@@ -11,7 +11,58 @@ Die Spalte „Abnahme“ nennt, wer den Befund schließt und wann: in welcher St
 
 **Zwischenstände von „offen“:** „Test grün“ heißt, dass der Umbau den roten Test grün gemacht hat und der Test ohne `ignore` im Kodex läuft; geschlossen ist der Befund erst nach der unabhängigen Prüfung. Nachweis für den Kodex in `docs/befunde/kodex.md`, für Kontowächter und Auftragszustände in `docs/befunde/konto.md`, für den Kern in `docs/befunde/kern.md`, für die Persistenzbasis in `docs/befunde/journal.md`. „Test rot“ heißt, dass der Negativtest im Repository steht und am alten Stand fehlschlägt; er ist mit `#[ignore = "offen: …"]` markiert, bis der Umbau ihn grün macht. Nachweis und Befehle stehen in `docs/befunde/negativtests.md`. „Teilnachweis fehlt“ heißt, dass ein Teil des Befunds noch keinen Test hat; die Liste dort sagt, welcher und mit welchem Schnitt er entsteht. Ein grüner Test allein schließt nichts: „geschlossen“ setzt erst die unabhängige Prüfung.
 
-Stand: 04.11.2026, Fassung 4.18, Stufe 2: Schritt 1 (Negativtests für Kern, Regelwerk und KI-Budget) abgenommen; Kodex-Schritt umgebaut; Kodex-Schritt von Maus abgenommen (PR #7); Schnitt Kern umgebaut (1·A01, 1·F01, 1·R06, Preisteil von 1·F03); Maus' Gegenprobe K8-01 als Test übernommen und behoben, von Maus abgenommen (PR #8); Schnitt Regelwerk umgebaut (1·F02, 1·F04–F06, 1·F08, 1·F09, 2·A04, 1·T01, Höchstalter aus 1·R06); Maus' Gegenprogramm K9-01 bis K9-03 als Tests übernommen und behoben, von Maus abgenommen und mit Grenzfreigabe gemergt (PR #9); Schnitt Export-Schutz, Teil Gate (2·W3, Gate-Teil von 1·E01) umgebaut; Maus' Gegenproben K10-01 und K10-02 als Tests übernommen und behoben, von Maus abgenommen und gemergt (PR #10); Schnitt Export-Schutz, Teil Export (1·E01, 1·E02, Export-Teil von 2·W3) umgebaut; Maus' Gegenproben K11-01 bis K11-03 als Tests übernommen und behoben (Export liest nur den Git-Index), von Maus abgenommen und gemergt (PR #11); Schnitt KI-Kostenschutz (1·K01–K06, 1·R02) umgebaut; Maus' Gegenproben K12-01 und K12-02 als Tests übernommen und behoben, Teilnachweis Synchronisationsfehler ergänzt, von Maus abgenommen und mit Grenzfreigabe gemergt (PR #12); Schnitt Persistenzbasis (3·P4, 4·B02, 5·B02, 2·A08, Persistenz von 1·F09) umgebaut, Kassenbuch ins Journal verlegt; Maus' Gegenproben K13-01 und K13-02 als Tests übernommen und behoben; Maus' Gegenprobe K13-03 als Test übernommen und behoben (neue KI-Einträge nur über `reserviere`); von Maus abgenommen und mit Grenzfreigabe gemergt (PR #13); Schnitt Export, Teil Snapshot (1·R04) umgebaut; Maus' Gegenprobe K14-01 als Test übernommen und behoben (Gate prüft eine Kopie des festgehaltenen Stands); Maus' Gegenprobe K14-02 als Test übernommen und behoben (Kopie außerhalb des Projekts, keine geerbten Bau-Einstellungen); Prüfung durch Maus ausstehend. Simulierter Lauf (PR #15) von Maus abgenommen und gemergt; Schritt Kontowächter und Auftragszustände am Papierkonto umgebaut (2·A09, 1·F07, Abgleichteil von 6·N01), Prüfung durch Maus ausstehend. Kein Befund ist technisch geschlossen.
+Stand: 04.11.2026, Fassung 4.18, Stufe 2: Schritt 1 (Negativtests für Kern, Regelwerk und KI-Budget) abgenommen; Kodex-Schritt umgebaut; Kodex-Schritt von Maus abgenommen (PR #7); Schnitt Kern umgebaut (1·A01, 1·F01, 1·R06, Preisteil von 1·F03); Maus' Gegenprobe K8-01 als Test übernommen und behoben, von Maus abgenommen (PR #8); Schnitt Regelwerk umgebaut (1·F02, 1·F04–F06, 1·F08, 1·F09, 2·A04, 1·T01, Höchstalter aus 1·R06); Maus' Gegenprogramm K9-01 bis K9-03 als Tests übernommen und behoben, von Maus abgenommen und mit Grenzfreigabe gemergt (PR #9); Schnitt Export-Schutz, Teil Gate (2·W3, Gate-Teil von 1·E01) umgebaut; Maus' Gegenproben K10-01 und K10-02 als Tests übernommen und behoben, von Maus abgenommen und gemergt (PR #10); Schnitt Export-Schutz, Teil Export (1·E01, 1·E02, Export-Teil von 2·W3) umgebaut; Maus' Gegenproben K11-01 bis K11-03 als Tests übernommen und behoben (Export liest nur den Git-Index), von Maus abgenommen und gemergt (PR #11); Schnitt KI-Kostenschutz (1·K01–K06, 1·R02) umgebaut; Maus' Gegenproben K12-01 und K12-02 als Tests übernommen und behoben, Teilnachweis Synchronisationsfehler ergänzt, von Maus abgenommen und mit Grenzfreigabe gemergt (PR #12); Schnitt Persistenzbasis (3·P4, 4·B02, 5·B02, 2·A08, Persistenz von 1·F09) umgebaut, Kassenbuch ins Journal verlegt; Maus' Gegenproben K13-01 und K13-02 als Tests übernommen und behoben; Maus' Gegenprobe K13-03 als Test übernommen und behoben (neue KI-Einträge nur über `reserviere`); von Maus abgenommen und mit Grenzfreigabe gemergt (PR #13); Schnitt Export, Teil Snapshot (1·R04) umgebaut; Maus' Gegenprobe K14-01 als Test übernommen und behoben (Gate prüft eine Kopie des festgehaltenen Stands); Maus' Gegenprobe K14-02 als Test übernommen und behoben (Kopie außerhalb des Projekts, keine geerbten Bau-Einstellungen); Prüfung durch Maus ausstehend. Simulierter Lauf (PR #15) von Maus abgenommen und gemergt; Schritt Kontowächter und Auftragszustände am Papierkonto umgebaut (2·A09, 1·F07, Abgleichteil von 6·N01), Prüfung durch Maus ausstehend. Zu diesem Zeitpunkt war kein Befund technisch geschlossen.
+
+## Unabhängige Gegenprüfung vom 06.12.2026
+
+Kormoran prüfte mit Rust 1.98.0. Auf `3f3d0c8` bestanden alle zwölf Kern- und 35 Regelwerk-Gegenproben sowie die gezielten Kassenbuchtests im Journal. Der Kodex führt sie beim Workspace-Test ohne `ignore` aus. Die alten Stände lagen in separaten, unveränderten Checkouts. Dort führte `--ignored` die damals ausdrücklich als rot markierten Tests aus.
+
+| Befund | Alter Stand | Nachweis auf `3f3d0c8` |
+| --- | --- | --- |
+| 1·A01 | [`3c4cf4d`](https://github.com/Funcry241/DepotSchlopf/commit/3c4cf4d), zweimal rot. Die alte Geldschnittstelle kappt Überläufe. | `Cent::euro` und `Cent::abs` melden Überläufe. Die jeweils nächsten gültigen Werte bleiben exakt. |
+| 1·F02 | [`6dc1fe9`](https://github.com/Funcry241/DepotSchlopf/commit/6dc1fe9), ein Vorschlag für den falschen Bereich erzeugt einen Auftrag. | Derselbe Vorschlag erzeugt keinen Auftrag. |
+| 1·F05 | `6dc1fe9`, zum Limitpreis überschreitet der geplante Umschlag die Grenze. | `erstkauf_nutzt_den_ganzen_topf` verlangt bei vier gleichen Zielgewichten den Befund `UmschlagGekuerzt` und prüft das tatsächliche Limit. |
+| 1·F06 | `6dc1fe9`, ein Teilverkauf unter der Mindestorder wird genehmigt. | Der Teilverkauf unter dem Mindestbetrag am Limit entfällt. Der getrennte Gegenfall lässt den Verkauf des gesamten Bestands unter dieser Schwelle zu. |
+| 1·F08 | `6dc1fe9`, ein fehlender Vortagskurs wird akzeptiert. | Der Kursprüfer weist die Lücke zurück. `vortag_ganz_ohne_ezb` belegt zusätzlich den typisierten Fehlgrund für den betroffenen Wert und den unterbleibenden Kursbeleg. |
+| 1·F09 | `6dc1fe9`, Notbremse und Umschichtung erzeugen dieselbe Kennung. | Die Kennungen bleiben eindeutig. `befund_1_f09_kennungen_ueberstehen_den_neustart` weist Wiederverwendung und Rückschritt zurück und belegt die nächste gültige Kennung. |
+| 1·K04 | [`b09dab0`](https://github.com/Funcry241/DepotSchlopf/commit/b09dab0533b793ab40edaf84bbf1f510689d8e3f), Löschen, Leeren und Kürzen setzen das verfügbare Budget zurück. | Die drei Gegenproben mit gebuchtem Startstand führen beim Öffnen jeweils zu Halt. |
+| 1·K05 | `b09dab0`, die alte Fassung nimmt vier fehlerhafte Historien an. | Die Gegenproben belegen die Ablehnung von rückläufigem Datum, rückläufigem Zyklus, falschem Reservierungsbetrag und zu vielen Aufrufen im Zyklus. |
+
+**Altstand `3c4cf4d` für die Geldrechnung**
+
+```text
+cargo test --locked --offline -p depot_kern --test befunde befund_1_a01 -- --ignored
+```
+
+Die beiden Gegenproben scheitern am alten Rückgabetyp, der keinen Fehlerwert kennt. Der Quellstand belegt für beide Operationen die sättigende Rechnung.
+
+**Altstand `6dc1fe9` für das Regelwerk**
+
+```text
+cargo test --locked --offline -p depot_regelwerk --test befunde -- --ignored
+```
+
+Die 15 markierten Gegenproben laufen rot, darunter die fünf Regelwerkbefunde in der Tabelle.
+
+**Altstand `b09dab0` und Korrektur `1015c20` für das Kassenbuch**
+
+```text
+cargo test --locked --offline -p depot_ki --test befunde befund_1_k04 -- --ignored
+cargo test --locked --offline -p depot_ki --test befunde befund_1_k05 -- --ignored
+```
+
+Am Altstand scheitern beide Befunde. Auf `1015c20` bestehen dieselben Läufe ohne `-- --ignored`.
+
+**Geprüfter Stand `3f3d0c8`**
+
+```text
+cargo test --locked --offline -p depot_kern --test befunde
+cargo test --locked --offline -p depot_regelwerk --test befunde
+cargo test --locked --offline -p depot_regelwerk --test regelwerk erstkauf_nutzt_den_ganzen_topf -- --exact
+cargo test --locked --offline -p depot_sammler --test tiingo vortag_ganz_ohne_ezb -- --exact
+cargo test --locked --offline -p depot_journal --test befunde befund_1_f09_kennungen_ueberstehen_den_neustart -- --exact
+cargo test --locked --offline -p depot_journal --test ki befund_1_k0
+```
 
 ## Prüfung 1 – Stand 383ee05 (26 Befunde)
 
@@ -24,24 +75,24 @@ Stand: 04.11.2026, Fassung 4.18, Stufe 2: Schritt 1 (Negativtests für Kern, Reg
 | 1·G05 | Essenz D01–D17 kann verschwinden | R26, festes Register | gelöschte oder umbenannte Regel rot | Stufe 2 | berücksichtigt | offen, Test grün |
 | 1·G06 | Unicode-Dateinamen falsch, fehlen im Export | R24, NUL-getrennte Pfadlisten | Datei mit Umlaut und Leerzeichen wird geprüft und exportiert | Stufe 2 | berücksichtigt | offen, Kodex-Test grün, Teilnachweis Export fehlt |
 | 1·F01 | freie Laufzeitgrenzen umgehen die Festschreibung | R19, `FreigegebeneKonfiguration` | gelockerte Grenze außerhalb von Tests lässt sich nicht bauen | Stufe 2 | berücksichtigt | offen, Test grün |
-| 1·F02 | Vorschlag des falschen Beraters angenommen | R20, Vorschlag trägt Bereich und Berater | Vorschlag für fremden Bereich wird abgelehnt | Stufe 2 | berücksichtigt | offen, Test grün |
+| 1·F02 | Vorschlag des falschen Beraters angenommen | R20, Vorschlag trägt Bereich und Berater | Vorschlag für fremden Bereich wird abgelehnt | Stufe 2 | berücksichtigt | geschlossen |
 | 1·F03 | Notaufträge mit Nullkurs möglich | R20, geprüfte Kurstypen; R36 Kursprüfung auch bei Zwang | Nullkurs erzeugt keinen Auftrag, sondern Halt | Stufe 2 | berücksichtigt | offen, Test grün, Teilnachweis fehlt |
 | 1·F04 | Anteils- und Anzahlgrenze gilt nicht für den Bestand | R22, Ziel-, Kauf- und Bestandsgrenze | Marktbewegung über Toleranz sperrt Zukauf und erzeugt Abbaupflicht | Stufe 2 | berücksichtigt | offen, Test grün, Teilnachweis fehlt (Bereiche) |
-| 1·F05 | Umschlaggrenze mit Schlusskurs statt Volumen | R21, Prüfbasis am Limit | Umschlag am Limit über der Grenze wird gekürzt | Stufe 2 | berücksichtigt | offen, Test grün |
-| 1·F06 | Teilverkauf unter Mindestorder am Limit | R21, R36 Matrix (Mindestorder, Gesamtbestand) | Teilverkauf unter Mindestorder am Limit abgelehnt, Gesamtverkauf erlaubt | Stufe 2 | berücksichtigt | offen, Test grün |
+| 1·F05 | Umschlaggrenze mit Schlusskurs statt Volumen | R21, Prüfbasis am Limit | Umschlag am Limit über der Grenze wird gekürzt | Stufe 2 | berücksichtigt | geschlossen |
+| 1·F06 | Teilverkauf unter Mindestorder am Limit | R21, R36 Matrix (Mindestorder, Gesamtbestand) | Teilverkauf unter Mindestorder am Limit abgelehnt, Gesamtverkauf erlaubt | Stufe 2 | berücksichtigt | geschlossen |
 | 1·F07 | „verkauft“ heißt nicht vollständig verkauft | R23, R37 Zustände | Journal meldet nur den Endzustand laut Broker | Stufe 3 | berücksichtigt | offen, Test grün am Papierkonto |
-| 1·F08 | fehlender Vortagskurs still akzeptiert | R20, eigener Zustand „kein Vergleichskurs“ | fehlender Vortag ist kein bestandener Sprungtest | Stufe 2 | berücksichtigt | offen, Test grün |
-| 1·F09 | Auftragskennungen kollidieren | R24, zentrale Vergabe aus dem Journal | Notbremse und Umschichtung im selben Lauf vergeben verschiedene Kennungen | Stufe 2 | berücksichtigt | offen, Test grün |
+| 1·F08 | fehlender Vortagskurs still akzeptiert | R20, eigener Zustand „kein Vergleichskurs“ | fehlender Vortag ist kein bestandener Sprungtest | Stufe 2 | berücksichtigt | geschlossen |
+| 1·F09 | Auftragskennungen kollidieren | R24, zentrale Vergabe aus dem Journal | Notbremse und Umschichtung im selben Lauf vergeben verschiedene Kennungen | Stufe 2 | berücksichtigt | geschlossen |
 | 1·K01 | KI-Grenzen als freie Argumente | R19, gebundene Budgetkonfiguration | gelockerte KI-Grenze lässt sich nicht bauen | Stufe 2 | berücksichtigt | offen, Test grün |
 | 1·K02 | negative Preise, negative Reservierung | R20 | negativer Preis wird beim Laden abgelehnt | Stufe 2 | berücksichtigt | offen, Test grün |
 | 1·K03 | ungültige Kalenderdaten | R20 | 31.02. wird abgelehnt | Stufe 2 | berücksichtigt | offen, Test grün |
-| 1·K04 | leeres oder fehlendes Kassenbuch setzt Grenzen zurück | R25, R38 Commitprotokoll und Anker | gelöschtes, geleertes oder gekürztes Kassenbuch führt zu Halt | Stufe 2 | berücksichtigt | offen, Test grün |
-| 1·K05 | semantisch kaputte Historie akzeptiert | R20, R25, Prüfung der ganzen Historie | Zyklus- oder Summenfehler führt zu Halt | Stufe 2 | berücksichtigt | offen, Test grün |
+| 1·K04 | leeres oder fehlendes Kassenbuch setzt Grenzen zurück | R25, R38 Commitprotokoll und Anker | gelöschtes, geleertes oder gekürztes Kassenbuch führt zu Halt | Stufe 2 | berücksichtigt | geschlossen |
+| 1·K05 | semantisch kaputte Historie akzeptiert | R20, R25, Prüfung der ganzen Historie | Zyklus- oder Summenfehler führt zu Halt | Stufe 2 | berücksichtigt | geschlossen |
 | 1·K06 | zwei Pfade umgehen die Sperre | R24, Sperre über Dateiidentität, Link-Verbot | zweiter Pfad auf dieselbe Datei wird gesperrt | Stufe 2 | berücksichtigt | offen, Test grün |
 | 1·E01 | Konto- und Zugangsdaten im Export | R28 Positivliste und Inhaltsprüfung | Datei mit Geheimnismuster bricht den Export ab | Stufe 2 | berücksichtigt | offen, Test grün (Gate und Export) |
 | 1·E02 | Link exportiert fremde Inhalte | R24, R28 | Link im Projekt wird nicht gelesen | Stufe 2 | berücksichtigt | offen, Test grün |
 | 1·E03 | Festschreibungslauf meldet nie ausgeführte Prüfung | R27 | schreibender Befehl meldet nie „Gate offen“ | Stufe 2 | berücksichtigt | offen |
-| 1·A01 | Geldoperationen sättigen still | R13, geprüfte Rechnung, Überlauf führt zu Halt | Überlauf ergibt Fehler, keinen gekappten Wert | Stufe 2 | berücksichtigt | offen, Test grün |
+| 1·A01 | Geldoperationen sättigen still | R13, geprüfte Rechnung, Überlauf führt zu Halt | Überlauf ergibt Fehler, keinen gekappten Wert | Stufe 2 | berücksichtigt | geschlossen |
 | 1·T01 | Zufallstest beweist die Grenzen nicht | R17, R27 Testnamen versprechen nur, was sie prüfen | gezielte Grenzfälle je harter Grenze | Stufe 2 | berücksichtigt | offen, Test grün |
 
 **Gesonderte Risiken aus Prüfung 1:**
