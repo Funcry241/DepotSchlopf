@@ -1,5 +1,5 @@
-//! Ein einmaliger, offline prüfbarer IBKR-Papier-Kauf. Die Schnittstelle hat keinen Gateway-
-//! Adapter. Versuch, dauerhafte Order-ID und Ausführungen werden im Papierjournal belegt.
+//! Manuelle, offline prüfbare IBKR-Papierproben. Die Schnittstelle hat keinen Gateway-Adapter.
+//! Das Papierjournal belegt jeden Versuch mit dauerhafter Order-ID und Ausführungen.
 
 mod beleg;
 pub(crate) use beleg::anwenden;
@@ -22,6 +22,22 @@ pub(crate) use beleg::Pilotstand;
 
 static VERSUCH_NR: AtomicU64 = AtomicU64::new(0);
 use beleg::{Abgleich, Eintrag, Versand};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Probe {
+    Kauf,
+    Storno,
+    Fuellung,
+}
+
+impl Probe {
+    fn nr(self) -> u64 {
+        match self {
+            Self::Kauf | Self::Storno => 1,
+            Self::Fuellung => 2,
+        }
+    }
+}
 
 /// Angaben für genau ein Papierkonto und einen vom Broker aufgelösten Kontrakt.
 #[derive(Clone, Debug)]
@@ -102,13 +118,23 @@ pub struct Pilotauftragskennung<'a> {
 }
 
 impl Stand {
+    fn letzter_ibkr_pilot(&self) -> Option<&Pilotstand> {
+        self.ibkr_piloten.last_key_value().map(|(_, pilot)| pilot)
+    }
+
+    fn ibkr_id_belegt(&self, nr: u64, id: u64) -> bool {
+        self.ibkr_piloten.iter().any(|(andere_nr, pilot)| {
+            *andere_nr != nr && pilot.broker.is_some_and(|(andere_id, _)| andere_id == id)
+        })
+    }
+
     /// Liefert die Pilotkennung für den lesenden Kontoabgleich. Ein ungeklärter
     /// Pilotversuch muss zuerst im Pilotablauf geklärt werden.
     pub fn pilotauftragskennung(
         &self,
         konto: &str,
     ) -> Result<Option<Pilotauftragskennung<'_>>, &'static str> {
-        let Some(pilot) = &self.ibkr_pilot else {
+        let Some(pilot) = self.letzter_ibkr_pilot() else {
             return Ok(None);
         };
         if pilot.versand.konto != konto {
@@ -186,6 +212,7 @@ pub enum Haltgrund {
     GebuehrAusstehend,
     Korrektur,
     Widerspruch,
+    StornoprobeAusgefuehrt,
 }
 
 impl Haltgrund {
@@ -207,7 +234,7 @@ impl From<JournalFehler> for Pilotfehler {
     }
 }
 
-/// Ein separater Einmalpilot. Nach einer belegten Reservierung gibt es keinen erneuten Start.
+/// Ein einzelner Papierkauf oder eine Stornoprobe mit genau einer anschließenden Füllprobe.
 #[derive(Debug)]
 pub struct Papierpilot {
     konto: String,
@@ -229,9 +256,9 @@ impl Papierpilot {
             .map_err(Pilotfehler::Vorpruefung)?;
         if journal
             .stand()
-            .ibkr_pilot
-            .as_ref()
-            .is_some_and(|p| p.versand.konto != konto)
+            .ibkr_piloten
+            .values()
+            .any(|p| p.versand.konto != konto)
         {
             return Err(Pilotfehler::Vorpruefung(
                 "Journal an ein anderes Papierkonto gebunden",
@@ -254,7 +281,37 @@ impl Papierpilot {
         genehmigung: &GenehmigterAuftrag,
         jetzt: Zeitpunkt,
     ) -> Result<AuftragsZustand, Pilotfehler> {
-        pruefe_start(self.stand(), genehmigung)?;
+        self.starte_probe(Probe::Kauf, broker, genehmigung, jetzt)
+    }
+
+    /// Beginnt die erste manuelle C2-Papierprobe, bei der ein bestätigtes Storno erwartet wird.
+    pub fn starte_stornoprobe(
+        &mut self,
+        broker: &mut impl Papierbroker,
+        genehmigung: &GenehmigterAuftrag,
+        jetzt: Zeitpunkt,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        self.starte_probe(Probe::Storno, broker, genehmigung, jetzt)
+    }
+
+    /// Beginnt die zweite manuelle C2-Papierprobe nach dem belegten Storno ohne Füllung.
+    pub fn starte_fuellprobe(
+        &mut self,
+        broker: &mut impl Papierbroker,
+        genehmigung: &GenehmigterAuftrag,
+        jetzt: Zeitpunkt,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        self.starte_probe(Probe::Fuellung, broker, genehmigung, jetzt)
+    }
+
+    fn starte_probe(
+        &mut self,
+        probe: Probe,
+        broker: &mut impl Papierbroker,
+        genehmigung: &GenehmigterAuftrag,
+        jetzt: Zeitpunkt,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        pruefe_start(self.stand(), probe, genehmigung, jetzt)?;
         if crate::datei::datei_da(&self.halt_datei)? {
             return Err(Pilotfehler::Vorpruefung("HALT-Datei vorhanden"));
         }
@@ -273,6 +330,7 @@ impl Papierpilot {
         self.journal
             .reserviere_auftrag(&Grenzen::standard(), TopfId::A, genehmigung)?;
         self.belege(&Eintrag::Versand(Versand {
+            probe,
             nr,
             konto: self.konto.clone(),
             kontrakt: nachweis.kontrakt.id,
@@ -293,7 +351,11 @@ impl Papierpilot {
         &mut self,
         broker: &mut impl Papierbroker,
     ) -> Result<AuftragsZustand, Pilotfehler> {
-        let Some(pilot) = &self.stand().ibkr_pilot else {
+        let stand = self.stand();
+        let Some(pilot) = stand
+            .letzter_ibkr_pilot()
+            .filter(|p| p.versand.nr == stand.letzte_kennung())
+        else {
             return self.beende_vor_versand();
         };
         if let Some(grund) = pilot.halt.filter(|grund| grund.endgueltig()) {
@@ -313,11 +375,17 @@ impl Papierpilot {
         use AuftragsZustand::{Reserviert, Verworfen};
         let stand = self.stand();
         let kein_auftrag = Pilotfehler::Vorpruefung("Keine Pilotreservierung zum Wiederanlauf");
-        let [lage] = stand.auftraege() else {
+        let Some(lage) = stand.auftraege().last() else {
             return Err(kein_auftrag);
         };
+        let nr = lage.beleg.nr;
+        let probe_bereit = match nr {
+            1 => stand.ibkr_piloten.is_empty(),
+            2 => stornoprobe_belegt(stand),
+            _ => false,
+        };
         if !ausgangskonto(stand)
-            || lage.beleg.nr != 1
+            || !probe_bereit
             || lage.beleg.topf != TopfId::A
             || lage.beleg.richtung != Richtung::Kauf
             || !matches!(lage.zustand, Reserviert | Verworfen)
@@ -325,7 +393,7 @@ impl Papierpilot {
             return Err(kein_auftrag);
         }
         if lage.zustand == Reserviert {
-            self.journal.melde(1, &Meldung::Verworfen)?;
+            self.journal.melde(nr, &Meldung::Verworfen)?;
         }
         Ok(Verworfen)
     }
@@ -351,8 +419,7 @@ impl Papierpilot {
 
     fn pilot(&self) -> Result<&Pilotstand, Pilotfehler> {
         self.stand()
-            .ibkr_pilot
-            .as_ref()
+            .letzter_ibkr_pilot()
             .ok_or(Pilotfehler::Vorpruefung(
                 "Kein belegter Versandversuch. Kein Versand beim Wiederanlauf.",
             ))
@@ -390,6 +457,7 @@ impl Papierpilot {
             .auftrag(nr)
             .ok_or(Pilotfehler::Halt(Haltgrund::Widerspruch))?;
         let ibkr = &pilot.versand;
+        let probe = ibkr.probe;
         let soll = &lage.beleg;
         if order.konto != ibkr.konto
             || order.kontrakt != ibkr.kontrakt
@@ -401,6 +469,7 @@ impl Papierpilot {
             || order.gueltigkeit != "DAY"
             || order.waehrung != LANGFRIST.waehrung
             || order.broker_id == 0
+            || self.stand().ibkr_id_belegt(nr, order.broker_id)
             || order.angelegt.is_some_and(|zeit| !ibkr.zeit_passt(zeit))
             || pilot.broker.is_some_and(|(id, zeit)| {
                 id != order.broker_id
@@ -431,12 +500,15 @@ impl Papierpilot {
         {
             return self.halte(Haltgrund::Korrektur);
         }
-        if pilot.abgleich.as_ref() != Some(&abgleich) || pilot.halt.is_some() {
+        if pilot.abgleich.as_ref() != Some(&abgleich) || pilot.halt != abgleich.probenhalt(probe) {
             match self.belege(&Eintrag::Abgleich(abgleich)) {
                 Ok(()) => {}
                 Err(JournalFehler::Abgelehnt(_)) => return self.halte(Haltgrund::Widerspruch),
                 Err(andere) => return Err(andere.into()),
             }
+        }
+        if let Some(grund) = self.pilot()?.halt {
+            return Err(Pilotfehler::Halt(grund));
         }
         self.stand()
             .auftrag(nr)
@@ -446,8 +518,7 @@ impl Papierpilot {
 }
 
 pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result<(), String> {
-    let pilot_belegt = stand.ibkr_pilot.is_some();
-    if !pilot_belegt && !stand.hat_ibkr_papier_start() {
+    if stand.ibkr_piloten.is_empty() && !stand.hat_ibkr_papier_start() {
         return Ok(());
     }
     let gesperrt = match art {
@@ -459,9 +530,17 @@ pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result
         | Art::Abschluss
         | Art::NotbremseFreigabe
         | Art::PapierFreigabe => true,
-        Art::Auftrag => pilot_belegt || stand.letzte_kennung() != 0 || !inhalt.starts_with("1;"),
+        Art::Auftrag => !match stand.letzte_kennung() {
+            0 => stand.ibkr_piloten.is_empty() && inhalt.starts_with("1;"),
+            1 => stornoprobe_belegt(stand) && inhalt.starts_with("2;"),
+            _ => false,
+        },
         // Nach einem Abbruch vor dem Versandbeleg darf der Wiederanlauf die Reservierung lösen.
-        Art::Zustand => pilot_belegt || inhalt != "1;verworfen",
+        Art::Zustand => !match stand.letzte_kennung() {
+            1 => stand.ibkr_piloten.is_empty() && inhalt == "1;verworfen",
+            2 => stornoprobe_belegt(stand) && inhalt == "2;verworfen",
+            _ => false,
+        },
         _ => false,
     };
     if gesperrt {
@@ -470,21 +549,61 @@ pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result
     Ok(())
 }
 
-fn pruefe_start(stand: &Stand, genehmigung: &GenehmigterAuftrag) -> Result<(), Pilotfehler> {
+fn stornoprobe_belegt(stand: &Stand) -> bool {
+    let Some(pilot) = stand.letzter_ibkr_pilot() else {
+        return false;
+    };
+    pilot.versand.probe == Probe::Storno
+        && pilot.broker.is_some()
+        && pilot.halt.is_none()
+        && pilot
+            .abgleich
+            .as_ref()
+            .is_some_and(Abgleich::storno_ohne_fuellung)
+        && stand
+            .auftrag(1)
+            .is_some_and(|lage| lage.zustand == AuftragsZustand::Storniert)
+}
+
+fn zweites_volumen_passt(stand: &Stand, limit: Cent, stueck: u64) -> bool {
+    stand
+        .auftrag(1)
+        .and_then(|lage| lage.beleg.limit.mal_stueck(lage.beleg.stueck))
+        .zip(limit.mal_stueck(stueck))
+        .is_some_and(|(erstes, zweites)| zweites <= erstes)
+}
+
+fn pruefe_start(
+    stand: &Stand,
+    probe: Probe,
+    genehmigung: &GenehmigterAuftrag,
+    jetzt: Zeitpunkt,
+) -> Result<(), Pilotfehler> {
     let auftrag = genehmigung.auftrag();
-    if !ausgangskonto(stand) || !stand.auftraege().is_empty() || stand.letzte_kennung() != 0 {
+    let bereit = match probe {
+        Probe::Kauf | Probe::Storno => stand.auftraege().is_empty() && stand.letzte_kennung() == 0,
+        Probe::Fuellung => {
+            stand.letzte_kennung() == 1
+                && stornoprobe_belegt(stand)
+                && stand
+                    .letzter_ibkr_pilot()
+                    .is_some_and(|p| jetzt >= p.versand.zeit)
+                && zweites_volumen_passt(stand, auftrag.limit, auftrag.stueck)
+        }
+    };
+    if !ausgangskonto(stand) || !bereit {
         return Err(Pilotfehler::Vorpruefung(
-            "Kein unverbrauchtes Langfrist-Papierjournal",
+            "Das Langfrist-Papierjournal erlaubt diese Probe nicht",
         ));
     }
-    if auftrag.kennung.nr() != 1
+    if auftrag.kennung.nr() != probe.nr()
         || auftrag.richtung != Richtung::Kauf
         || genehmigung.beleg().anlass.zwingend()
         || genehmigung.stopp_bp().is_some()
         || !genehmigung.nach().is_empty()
     {
         return Err(Pilotfehler::Vorpruefung(
-            "Nur ein erster freiwilliger Langfrist-Kauf ist zulässig",
+            "Nur der freiwillige Langfrist-Kauf mit passender Journalnummer ist zulässig",
         ));
     }
     Ok(())

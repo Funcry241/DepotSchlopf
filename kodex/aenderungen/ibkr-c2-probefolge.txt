@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Manuellen Füllversuch im IBKR-Papierjournal auf ein belegtes Storno ohne Füllung begrenzen
+pfade:
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/src/ibkr_auftrag/beleg.rs
+crates/depot_journal/src/stand.rs
+crates/depot_journal/tests/ibkr_auftrag.rs
