@@ -240,5 +240,8 @@ pub(crate) fn einrichtung(
     };
     let abgleich =
         crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default(), jetzt);
-    format!("<section id=\"ibkr-papier\"><h2>IBKR-Papierkonto</h2>{inhalt}{abgleich}</section>")
+    let gateway = crate::ib_gateway_start::einrichtung(d);
+    format!(
+        "<section id=\"ibkr-papier\"><h2>IBKR-Papierkonto</h2>{inhalt}{gateway}{abgleich}</section>"
+    )
 }

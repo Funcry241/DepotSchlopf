@@ -11,26 +11,28 @@ pub enum DialogErgebnis {
 
 pub fn bestaetigen(angebot: &PapierFreigabeAngebot) -> bool {
     zeige(&format!(
-        "Papierhandel freigeben?\nNeue Verlustmessung ab: {}\nVerlust seit historischem Höchststand: {}",
-        angebot.neuer_start_text(),
-        angebot.gesamtverlust_text()
+        "Verlust seit dem historischen Höchststand: {verlust}\nNeue Verlustmessung ab {start}\nJa gibt den Papierhandel frei. Bei Nein bleibt die Verlustsperre bestehen.",
+        verlust = angebot.gesamtverlust_text(),
+        start = angebot.neuer_start_text(),
     )) == DialogErgebnis::Ja
 }
 
 pub(crate) fn sperre_bestaetigen(sperre: crate::Sperre) -> bool {
     let text = match sperre {
         crate::Sperre::Kostenschutz => {
-            "Sperre des KI-Kostenschutzes aufheben?\nBestätige nur, wenn du die Kosten beim Anbieter geprüft hast."
+            "KI-Kostensperre\nVoraussetzung: Kosten beim Anbieter geprüft\nJa erlaubt wieder kostenpflichtige KI-Anfragen. Bei Nein bleiben sie gesperrt."
         }
         crate::Sperre::Kurse => {
-            "Kurssperre aufheben?\nBestätige nur, wenn du den Schlüssel der Kursquelle geprüft hast."
+            "Kurssperre\nVoraussetzung: Schlüssel der Kursquelle geprüft\nJa erlaubt wieder reguläre Kursabrufe. Bei Nein bleiben sie gesperrt."
         }
     };
     zeige(text) == DialogErgebnis::Ja
 }
 
 pub fn testen() -> DialogErgebnis {
-    zeige("TEST – es wird nichts freigegeben.\nPrüfe, ob Nein vorausgewählt ist.")
+    zeige(
+        "Dialogtest · Erwartete Vorauswahl: Nein\nJa und Nein testen die Rückmeldung. Der Test erteilt keine Freigabe.",
+    )
 }
 
 #[cfg(windows)]
@@ -56,7 +58,7 @@ exit 2
 }
 
 #[cfg(windows)]
-fn powershell_dialog(skript: &str) -> std::io::Result<std::process::Command> {
+pub(crate) fn powershell_dialog(skript: &str) -> std::io::Result<std::process::Command> {
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
     use std::process::Command;

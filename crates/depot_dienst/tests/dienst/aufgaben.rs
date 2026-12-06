@@ -1,0 +1,204 @@
+use super::*;
+use depot_dienst::werkbank::Auftrag;
+use depot_journal::{ibkr_abruf, postausgang};
+
+#[test]
+fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
+    let ort = ordner()?;
+    let jetzt = donnerstag(11, 0)?;
+    let dienst = dienst(ort.clone(), false);
+    let hier = get(&dienst, "/papier/aufgaben", jetzt);
+    let live = get(&dienst, "/papier/", jetzt);
+    let einrichtung = get(&dienst, "/papier/einrichtung", jetzt);
+    for id in ["gateway", "ntfy-app", "windows-hello", "echtkonto"] {
+        let suche = format!("class=\"aufgabe\" id=\"{id}\"");
+        assert_eq!(hier.matches(&suche).count(), 1, "{id}");
+        assert!(!live.contains(&suche), "{id}");
+        assert!(!einrichtung.contains(&suche), "{id}");
+    }
+    let mut saetze = std::collections::BTreeSet::new();
+    for karte in hier.split("class=\"aufgabe\"").skip(1) {
+        let (_, text) = karte.split_once("<p>").ok_or("Beschreibung fehlt")?;
+        let (text, _) = text
+            .split_once("</p>")
+            .ok_or("Beschreibung unvollständig")?;
+        let teile: Vec<_> = text
+            .split_terminator(['.', '!', '?'])
+            .map(str::trim)
+            .collect();
+        assert!((1..=2).contains(&teile.len()), "{text}");
+        for satz in teile {
+            assert!(saetze.insert(satz), "Doppelter Satz: {satz}");
+        }
+    }
+    assert!(
+        hier.contains("id=\"echtkonto\"><summary><strong>Echtkonto mit 1.000 €</strong> · Später")
+    );
+    assert!(get(&dienst, "/echt/", jetzt).contains("href=\"/papier/aufgaben#echtkonto\""));
+    assert!(hier.contains("href=\"/echt/\">Echtgeldbereich ansehen"));
+    assert!(live.contains("href=\"/aufgaben\">Deine Aufgaben"));
+    let pfad = ort.join("daten/aufgaben-journal.txt");
+    assert!(!pfad.exists());
+    let bestaetigen = |token| {
+        behandle(
+            &dienst,
+            &Attrappe::default(),
+            &formular_post("/papier/aufgaben/ntfy-app", &format!("t={token}")),
+            jetzt,
+        )
+    };
+    assert_eq!(status(&bestaetigen("falsch"))?, 403);
+    assert!(!pfad.exists());
+    assert_eq!(status(&bestaetigen(TOKEN))?, 303);
+    let vorher = fs::read(&pfad).map_err(|e| e.to_string())?;
+    assert_eq!(status(&bestaetigen(TOKEN))?, 303);
+    assert_eq!(fs::read(&pfad).map_err(|e| e.to_string())?, vorher);
+    let neu = super::dienst(ort.clone(), false);
+    let hier = get(&neu, "/aufgaben", jetzt);
+    assert!(
+        hier.contains("id=\"ntfy-app\"><summary><strong>ntfy-App installieren</strong> · Erledigt")
+    );
+    assert!(!hier.contains("App ist installiert</button>"));
+    assert!(!ort.join("daten/journal.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn verbindung_und_poststau_erzeugen_nur_die_belegten_meldungen() -> Result<(), String> {
+    let ort = ordner()?;
+    let konto = "DU12345";
+    let jetzt = donnerstag(11, 0)?;
+    let dienst = dienst(ort.clone(), false);
+    let daten = ort.join("daten");
+    fs::write(daten.join("ibkr-papierkonto.txt"), konto).map_err(|e| e.to_string())?;
+    ibkr_abruf::port_verweigert(&ort, konto, jetzt).map_err(|e| e.to_string())?;
+    ibkr_abruf::gateway_geschlossen(&ort, konto, jetzt).map_err(|e| e.to_string())?;
+    let aufgaben = get(&dienst, "/aufgaben", jetzt);
+    assert!(aufgaben.contains("IB Gateway anmelden</strong> · Nötig"));
+    assert!(aufgaben.contains("Gateway-Programm wählen"));
+    let kopf = get(&dienst, "/teil/kopf", jetzt);
+    let sichtbar = kopf
+        .split("<details id=\"betriebsdetails\">")
+        .next()
+        .ok_or("Kopf fehlt")?;
+    assert!(!sichtbar.contains("wartet auf die Verbindung zum IB Gateway"));
+    assert_eq!(sichtbar.matches("data-heute").count(), 1);
+    ibkr_abruf::vermerken(&ort, konto, Some((jetzt, depot_kern::Cent::NULL)))
+        .map_err(|e| e.to_string())?;
+    let aufgaben = get(&dienst, "/aufgaben", jetzt);
+    assert!(
+        aufgaben
+            .contains("id=\"gateway\"><summary><strong>IB Gateway anmelden</strong> · Erledigt")
+    );
+    assert!(!aufgaben.contains("Gateway-Programm wählen"));
+    let spaeter = donnerstag(11, 16)?;
+    assert!(get(&dienst, "/aufgaben", spaeter).contains("IB Gateway anmelden</strong> · Später"));
+    let ausgang = daten.join("postausgang");
+    fs::create_dir_all(&ausgang).map_err(|e| e.to_string())?;
+    fs::write(ausgang.join("ueberlauf.json"), b"{}").map_err(|e| e.to_string())?;
+    assert!(postausgang::staut_sich(&daten).map_err(|e| e.to_string())?);
+    assert!(get(&dienst, "/teil/kopf", spaeter).contains("Handy-Nachrichten stauen sich."));
+    assert!(!get(&dienst, "/aufgaben", spaeter).contains("IB Gateway anmelden</strong> · Nötig"));
+    Ok(())
+}
+
+#[test]
+fn kopf_zeigt_fuer_jede_laufende_art_einen_satz() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let jetzt = donnerstag(12, 0)?;
+    for (art, erwartet) in [
+        (Art::Einrichten, "Papierjournal ein"),
+        (Art::Kurse, "jüngsten Börsenkurse"),
+        (Art::Kursdiagnose, "warum der Kursabruf"),
+        (Art::KurseVon(Boerse::Xetra), "von Xetra"),
+        (Art::KurseVon(Boerse::Nyse), "US-Börsen"),
+        (Art::Termine, "Börsentermine"),
+        (Art::Nachrichten, "Schlagzeilen"),
+        (Art::EstrIndex, "Vergleichszins"),
+        (Art::IbkrPapier, "Verbindung zum Papierkonto"),
+        (Art::IbkrJournal, "für das IBKR-Papierkonto"),
+        (Art::IbkrAbgleich, "mit IBKR ab"),
+        (Art::Gemini, "sortiert die eingegangenen Nachrichten"),
+        (Art::NeuroFrage, "passenden Belegen"),
+        (Art::NeuroAbrechnung, "Kosten der Belegsuche"),
+        (Art::Vorbereiten, "nächsten Handelstag"),
+        (Art::Wochenrueckschau, "die Woche zurück"),
+        (Art::Simulation, "Entscheidung mit den Beratern"),
+        (Art::Papier, "Handelstag im Papierdepot"),
+        (Art::Papierdiagnose, "Stand des Papierhandels"),
+        (Art::Sicherung, "lokalen Daten"),
+        (Art::PapierAusgelassen, "Papiertag ist ausgefallen"),
+        (Art::UpdatePruefen, "nach einer neuen Version"),
+        (Art::Update, "spielt die neue Version"),
+    ] {
+        d.sperre().laufend = Some(Auftrag {
+            nr: 1,
+            kennung: "test".into(),
+            art,
+            anlass: Anlass::Hand,
+            start: jetzt,
+            ende: None,
+            erfolg: None,
+            protokoll: Vec::new(),
+            hinweis: None,
+            frueher: Frueher::Nein,
+            update_pause: None,
+        });
+        let html = get(&d, "/teil/kopf", jetzt);
+        let satz = html
+            .split_once("data-taetigkeit><strong>")
+            .and_then(|(_, h)| h.split_once("</strong>"))
+            .map(|(h, _)| h)
+            .ok_or("Kopfsatz fehlt")?;
+        assert!(satz.contains(erwartet), "{art:?}: {satz}");
+        assert!(satz.ends_with('.'));
+        assert!(html.contains("<details id=\"betriebsdetails\"><summary>"));
+    }
+    Ok(())
+}
+
+#[test]
+fn kopf_nennt_den_tatsaechlich_geplanten_papierabgleich() -> Result<(), String> {
+    let ort = ordner()?;
+    let daten = ort.join("daten");
+    let konto = "DU12345";
+    let ordner = daten.join("ibkr-papier").join(konto);
+    fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    fs::write(daten.join("ibkr-papierkonto.txt"), konto).map_err(|e| e.to_string())?;
+    let journal = ordner.join("journal.txt");
+    depot_journal::Journal::einrichten(&journal).map_err(|e| format!("{e:?}"))?;
+    depot_journal::Journal::oeffnen(&journal)
+        .and_then(|mut j| j.eroeffne_ibkr_papier(konto, depot_kern::Cent(100_000)))
+        .map_err(|e| format!("{e:?}"))?;
+    fs::write(ordner.join("abgleich-zeitplan.txt"), "an;18:10\n").map_err(|e| e.to_string())?;
+    let angehalten = dienst(ort.clone(), false);
+    let zeit = donnerstag(12, 0)?;
+    let start = ordner.join("abgleich-zeitplan-start.txt");
+    let satz = "den nächsten Papierabgleich mit IBKR am 05.11.2026 um 18:10 Uhr";
+    let aus = get(&angehalten, "/teil/kopf", zeit);
+    assert!(aus.contains("Der Zeitplan ist aus"));
+    assert!(!aus.contains(satz));
+    assert!(angehalten.schritt(donnerstag(18, 10)?).is_none());
+    assert!(!start.exists());
+
+    let d = dienst(ort, false);
+    {
+        let mut z = d.sperre();
+        let tag = zeit.frankfurt_tag().ok_or("Tag")?;
+        z.zeitplan = Zeitplan {
+            an: true,
+            ..morgenplan_test()
+        };
+        z.boersen = vec![Boerse::Xetra];
+        z.erledigt.setze(Art::Termine, tag);
+        z.erledigt.setze(Art::KurseVon(Boerse::Xetra), tag);
+    }
+    assert!(get(&d, "/teil/kopf", zeit).contains(satz));
+    assert!(!start.exists());
+    fs::write(&start, "2026-11-05\n").map_err(|e| e.to_string())?;
+    assert!(get(&d, "/teil/kopf", zeit).contains("Börsentermine am 06.11.2026 um 07:20 Uhr"));
+    fs::remove_file(&start).map_err(|e| e.to_string())?;
+    fs::write(ordner.join("abgleich-zeitplan.txt"), "aus;18:10\n").map_err(|e| e.to_string())?;
+    assert!(!get(&d, "/teil/kopf", zeit).contains("nächsten Papierabgleich mit IBKR"));
+    Ok(())
+}

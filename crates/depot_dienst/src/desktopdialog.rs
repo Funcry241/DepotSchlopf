@@ -41,6 +41,7 @@ enum Auftrag {
     Papier(String),
     Sperre(Sperre, String),
     Ordner(String),
+    Gatewayprogramm,
     Test,
 }
 
@@ -50,6 +51,7 @@ impl Auftrag {
             Self::Papier(_) => "papierfreigabe",
             Self::Sperre(sperre, _) => sperre.anker(),
             Self::Ordner(_) => "sicherung",
+            Self::Gatewayprogramm => "ibkr-papier",
             Self::Test => "papierdialog-test",
         }
     }
@@ -60,7 +62,7 @@ impl Auftrag {
                 Self::Papier(_) => "papierfreigabe_belegt",
                 Self::Sperre(Sperre::Kostenschutz, _) => "kostenschutz_dialog_belegt",
                 Self::Sperre(Sperre::Kurse, _) => "kurssperre_dialog_belegt",
-                Self::Ordner(_) | Self::Test => "dialogtest_belegt",
+                Self::Ordner(_) | Self::Gatewayprogramm | Self::Test => "dialogtest_belegt",
             };
             return Antwort::meldung(code);
         };
@@ -75,6 +77,21 @@ impl Auftrag {
                     }
                 }
                 Ok(_) => Antwort::meldung("sicherung_dialog_abgebrochen"),
+                Err(text) => Antwort::Fehler(503, text),
+            },
+            Self::Gatewayprogramm => match u.gatewayprogramm_waehlen() {
+                Ok(Some(pfad)) => match depot_journal::gatewayprogramm::speichern(
+                    &d.wurzel.join("daten"),
+                    &pfad,
+                ) {
+                    Ok(()) => Antwort::meldung("gatewayprogramm_gesetzt"),
+                    Err(_) => Antwort::Fehler(
+                        409,
+                        "Wähle die Datei ibgateway.exe aus deiner lokalen Gateway-Installation."
+                            .into(),
+                    ),
+                },
+                Ok(None) => Antwort::meldung("gatewayprogramm_abgebrochen"),
                 Err(text) => Antwort::Fehler(503, text),
             },
             Self::Test => Antwort::meldung(match u.papierdialog_testen() {
@@ -108,6 +125,7 @@ pub(crate) fn post(
                 }
             }
         }
+        "/ib-gateway/waehlen" => Auftrag::Gatewayprogramm,
         "/papierdialog-test" => Auftrag::Test,
         "/papierfreigabe" => {
             if feld(f, "geprueft") != Some("ja") {

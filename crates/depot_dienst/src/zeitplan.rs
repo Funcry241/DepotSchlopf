@@ -585,7 +585,7 @@ pub(crate) fn gemini_zeitfenster(
             .is_some_and(|kursbeginn| kursbeginn.saturating_sub(minuten(zeit)) >= 4)
 }
 
-fn tag_danach(d: Datum) -> Option<Datum> {
+pub(crate) fn tag_danach(d: Datum) -> Option<Datum> {
     let z = depot_kern::Zeitpunkt::neu(d, 12, 0, 0)?;
     depot_kern::Zeitpunkt::aus_sekunden(z.sekunden().checked_add(86_400)?)?.datum()
 }

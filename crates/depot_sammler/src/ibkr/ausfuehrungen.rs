@@ -2,12 +2,12 @@
 //! Der Nachweis erfasst die Antwort dieser API-Sitzung bis zum Abrufzeitpunkt.
 
 use depot_journal::bereich::{Bereich, Papier};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use depot_kern::ibkr_papier::{MAX_AUSFUEHRUNGEN, ausfuehrungs_id_gueltig};
 use depot_kern::{Boerse, Datum, Zeitpunkt};
 use ibapi::Client;
-use ibapi::orders::{Execution, ExecutionFilter, Executions};
+use ibapi::orders::{Execution, ExecutionFilter, ExecutionSide, Executions};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fehler {
@@ -41,6 +41,8 @@ impl Fehler {
 pub(super) struct Nachweis {
     pub(super) zeit: Zeitpunkt,
     pub(super) ids: BTreeSet<String>,
+    /// Eindeutige Brokeraufträge mit einer Ausführung an diesem Tag, nicht die Zahl der Teilfüllungen.
+    pub(super) geschaefte: Option<(usize, usize)>,
 }
 
 struct Fenster {
@@ -105,13 +107,16 @@ impl Fenster {
         })
     }
 
-    fn kennungen(
+    fn nachweis(
         &self,
         konto: &str,
         ende: Zeitpunkt,
         ausfuehrungen: impl IntoIterator<Item = Execution>,
-    ) -> Result<BTreeSet<String>, Fehler> {
+    ) -> Result<Nachweis, Fehler> {
         let mut ids = BTreeSet::new();
+        let mut auftraege = BTreeMap::new();
+        let mut zaehlbar = true;
+        let mut ausfuehrungsgruppen = BTreeSet::new();
         for meldung in ausfuehrungen {
             let zeit = ausfuehrungszeit(&meldung.time).ok_or(Fehler::Daten)?;
             if meldung.account_number != konto
@@ -119,12 +124,32 @@ impl Fenster {
                 || !ausfuehrungs_id_gueltig(&meldung.execution_id)
                 || meldung.execution_id.contains(konto)
                 || ids.len() >= MAX_AUSFUEHRUNGEN
-                || !ids.insert(meldung.execution_id)
             {
                 return Err(Fehler::Daten);
             }
+            // Korrekturen können frühere Ausführungen ersetzen. In Zweifelsfällen bleibt
+            // der bestehende Nachweis intakt, nur die Zahl der Geschäfte entfällt.
+            if let Some((gruppe, _)) = meldung.execution_id.rsplit_once('.') {
+                zaehlbar &= ausfuehrungsgruppen.insert(gruppe.to_owned());
+            }
+            zaehlbar &= meldung.perm_id > 0 && meldung.shares.is_finite() && meldung.shares > 0.0;
+            if let Some(frueher) = auftraege.insert(meldung.perm_id, meldung.side) {
+                zaehlbar &= frueher == meldung.side;
+            }
+            if !ids.insert(meldung.execution_id) {
+                return Err(Fehler::Daten);
+            }
         }
-        Ok(ids)
+        let kaeufe = auftraege
+            .values()
+            .filter(|seite| **seite == ExecutionSide::Bought)
+            .count();
+        let verkaeufe = auftraege.len().saturating_sub(kaeufe);
+        Ok(Nachweis {
+            zeit: ende,
+            ids,
+            geschaefte: zaehlbar.then_some((kaeufe, verkaeufe)),
+        })
     }
 }
 
@@ -215,8 +240,7 @@ pub(super) fn lesen(
         Executions::ExecutionData(daten) => Some(daten.execution),
         Executions::CommissionReport(_) => None,
     });
-    let ids = fenster.kennungen(konto, ende, daten)?;
-    Ok(Nachweis { zeit: ende, ids })
+    fenster.nachweis(konto, ende, daten)
 }
 
 #[cfg(test)]
@@ -267,6 +291,41 @@ mod tests {
     }
 
     #[test]
+    fn zaehlt_kauf_und_verkauf_nach_auftrag_und_verwirft_unklare_zahlen() -> Result<(), Fehler> {
+        let tag = Datum::neu(2026, 12, 7).ok_or(Fehler::Zeitfenster)?;
+        let ende = Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or(Fehler::Zeitfenster)?;
+        let fenster = Fenster::neu(tag, 3_600)?;
+        let fill = |id: &str, perm_id, side| Execution {
+            execution_id: id.into(),
+            account_number: "DU1234".into(),
+            time: "20261207 18:02:52 Europe/Berlin".into(),
+            shares: 1.0,
+            perm_id,
+            side,
+            ..Execution::default()
+        };
+        let kauf = fill("aa.01.01", 42, ExecutionSide::Bought);
+        let teilkauf = fill("aa.02.01", 42, ExecutionSide::Bought);
+        let verkauf = fill("bb.01.01", 43, ExecutionSide::Sold);
+        assert_eq!(
+            fenster
+                .nachweis("DU1234", ende, [kauf.clone(), teilkauf, verkauf])?
+                .geschaefte,
+            Some((1, 1))
+        );
+        for unklar in [
+            fill("aa.01.02", 42, ExecutionSide::Bought),
+            fill("aa.03.01", 0, ExecutionSide::Bought),
+            fill("aa.04.01", 42, ExecutionSide::Sold),
+        ] {
+            let stand = fenster.nachweis("DU1234", ende, [kauf.clone(), unklar])?;
+            assert!(stand.geschaefte.is_none());
+            assert_eq!(stand.ids.len(), 2);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn nur_eindeutige_kennungen_des_richtigen_kontos_im_fenster() -> Result<(), Fehler> {
         let tag = Datum::neu(2026, 11, 20).ok_or(Fehler::Zeitfenster)?;
         let ende = Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or(Fehler::Zeitfenster)?;
@@ -282,14 +341,14 @@ mod tests {
             "DU1234",
             "20261120 18:02:52 Europe/Berlin",
         );
-        assert!(fenster.kennungen("DU1234", ende, [])?.is_empty());
+        assert!(fenster.nachweis("DU1234", ende, [])?.ids.is_empty());
         assert_eq!(
-            fenster.kennungen("DU1234", ende, [gut.clone()])?,
+            fenster.nachweis("DU1234", ende, [gut.clone()])?.ids,
             BTreeSet::from([gut.execution_id.clone()])
         );
         assert_eq!(
-            fenster.kennungen("DU1234", ende, [gut.clone(), gut]),
-            Err(Fehler::Daten)
+            fenster.nachweis("DU1234", ende, [gut.clone(), gut]).err(),
+            Some(Fehler::Daten)
         );
         for (kennung, konto, zeit) in [
             ("0000a.555.01.01", "DU9999", "20261120 18:02:52"),
@@ -299,8 +358,10 @@ mod tests {
             ("0000a|555", "DU1234", "20261120 18:02:52"),
         ] {
             assert_eq!(
-                fenster.kennungen("DU1234", ende, [execution(kennung, konto, zeit)]),
-                Err(Fehler::Daten)
+                fenster
+                    .nachweis("DU1234", ende, [execution(kennung, konto, zeit)])
+                    .err(),
+                Some(Fehler::Daten)
             );
         }
         Ok(())

@@ -22,6 +22,7 @@ const CLIENT_ID: i32 = 356;
 const FRIST: Duration = Duration::from_secs(15);
 const GATEWAY_NICHT_BEREIT: &str =
     "Lokales IB Gateway auf Port 4002 nicht erreichbar oder nicht bereit.";
+const PORT_VERWEIGERT: &str = "Der lokale Papierport 4002 hat den Verbindungsaufbau abgelehnt.";
 const KONTO_NICHT_PASSEND: &str =
     "Im Gateway muss genau das konfigurierte IBKR-Papierkonto angemeldet sein.";
 const KONTOLISTE_FEHLT: &str = "Verwaltete Konten konnten beim Gateway nicht abgerufen werden.";
@@ -441,26 +442,37 @@ fn papierbereich(wurzel: &Path) -> Result<Bereich<Papier>, &'static str> {
 }
 
 fn hole(bereich: &Bereich<Papier>) -> Result<Auszug, &'static str> {
-    hole_mit_diagnose(bereich, false)
+    let client = verbinde(bereich, false).map_err(|_| GATEWAY_NICHT_BEREIT)?;
+    auszug(&client, bereich, false, false).map(|(a, _)| a)
 }
 
-fn hole_mit_diagnose(
-    bereich: &Bereich<Papier>,
-    diagnose_aktiv: bool,
-) -> Result<Auszug, &'static str> {
-    let client = verbinde(bereich, diagnose_aktiv)?;
-    auszug(&client, bereich, diagnose_aktiv, false).map(|(a, _)| a)
+fn port_verweigert(fehler: &ibapi::Error) -> bool {
+    matches!(fehler, ibapi::Error::Io(e) if e.kind() == std::io::ErrorKind::ConnectionRefused)
 }
 
 fn verbinde(bereich: &Bereich<Papier>, diagnose_aktiv: bool) -> Result<Client, &'static str> {
     Client::connect(&format!("127.0.0.1:{}", bereich.port()), CLIENT_ID).map_err(|e| {
         diagnose::fehler(diagnose_aktiv, &e);
-        GATEWAY_NICHT_BEREIT
+        if port_verweigert(&e) {
+            PORT_VERWEIGERT
+        } else {
+            GATEWAY_NICHT_BEREIT
+        }
     })
 }
 
-fn vermerke_abruf(wurzel: &Path, konto: &str, auszug: Option<&Auszug>) -> Result<(), &'static str> {
+fn vermerke_abruf(
+    wurzel: &Path,
+    konto: &str,
+    auszug: Result<&Auszug, &str>,
+) -> Result<(), &'static str> {
+    if matches!(auszug, Err(PORT_VERWEIGERT)) {
+        let jetzt = crate::jetzt().ok_or("Die Uhrzeit des Papierabrufs fehlt.")?;
+        return depot_journal::ibkr_abruf::port_verweigert(wurzel, konto, jetzt)
+            .map_err(|_| "Der Gateway-Status konnte nicht gespeichert werden.");
+    }
     let abruf = auszug
+        .ok()
         .map(|a| {
             crate::jetzt()
                 .map(|zeit| (zeit, a.salden.gesamt))
@@ -471,17 +483,42 @@ fn vermerke_abruf(wurzel: &Path, konto: &str, auszug: Option<&Auszug>) -> Result
         .map_err(|_| "Der Papierabrufstand konnte lokal nicht gespeichert werden.")
 }
 
+/// Papierabruf und Tagesabgleich halten denselben Konto- und Verbindungsstand fest.
+fn abruf_mit_beleg(
+    wurzel: &Path,
+    bereich: &Bereich<Papier>,
+    diagnose: bool,
+    struktur_lesen: bool,
+) -> Result<(Client, Auszug, &'static str), &'static str> {
+    let ergebnis = verbinde(bereich, diagnose).and_then(|client| {
+        let (auszug, struktur) = auszug(&client, bereich, diagnose, struktur_lesen)?;
+        Ok((client, auszug, struktur))
+    });
+    let stand = ergebnis
+        .as_ref()
+        .map(|(_, auszug, _)| auszug)
+        .map_err(|&grund| grund);
+    if let Err(grund) = vermerke_abruf(wurzel, bereich.konto(), stand) {
+        diagnose::zeile(grund);
+        if ergebnis.is_ok() || matches!(ergebnis, Err(PORT_VERWEIGERT)) {
+            return Err(grund);
+        }
+    }
+    ergebnis
+}
+
+fn fehlerausgang(grund: &str) -> ExitCode {
+    if grund == PORT_VERWEIGERT {
+        ExitCode::from(depot_journal::ibkr_abruf::EXIT_PORT_VERWEIGERT)
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 /// Meldet das Ergebnis des lesenden Tests an die Oberfläche, ohne Kontostand oder Kontonummer auszugeben.
 pub fn pruefe_papier(wurzel: &Path) -> ExitCode {
     let ergebnis = papierbereich(wurzel).and_then(|bereich| {
-        let ergebnis = hole_mit_diagnose(&bereich, true);
-        if let Err(grund) = vermerke_abruf(wurzel, bereich.konto(), ergebnis.as_ref().ok()) {
-            diagnose::zeile(grund);
-            if ergebnis.is_ok() {
-                return Err(grund);
-            }
-        }
-        ergebnis
+        abruf_mit_beleg(wurzel, &bereich, true, false).map(|(_, auszug, _)| auszug)
     });
     let text = match &ergebnis {
         Ok(a) => {
@@ -507,14 +544,14 @@ pub fn pruefe_papier(wurzel: &Path) -> ExitCode {
                 KONTO_DATEI_FEHLT | KONTO_FORMAT | KONTO_NICHT_PASSEND => {
                     "Vergleiche die Nummer unter „Paper Trading Account“ im Client Portal und speichere sie hier erneut."
                 }
-                GATEWAY_NICHT_BEREIT => {
-                    "Öffne das IBKR Gateway mit „IB API“ und melde dich im „Paper-Trading“ an. Prüfe Port 4002. Sobald „verbunden“ angezeigt wird, klicke in DepotSchlopf erneut auf „Papierabruf testen“."
+                GATEWAY_NICHT_BEREIT | PORT_VERWEIGERT => {
+                    "Prüfe, ob das IB Gateway auf Port 4002 erreichbar ist, und melde dich bei Bedarf im Paper-Trading an. Teste danach den Papierabruf erneut."
                 }
                 KONTOLISTE_FEHLT
                 | KONTOLISTE_TIMEOUT
                 | KONTOLISTE_VERBINDUNG
                 | KONTOLISTE_FORMAT => {
-                    "Beende das Gateway vollständig, melde dich erneut im Paper-Trading-Modus an und starte den Test, sobald der API-Server „verbunden“ meldet."
+                    "Prüfe die Verbindung und die Gateway-Diagnose. Sobald der API-Server „verbunden“ meldet, starte den Test erneut."
                 }
                 EUR_FEHLT => {
                     "Prüfe im Client Portal im Paper-Modus, ob das Papierkonto Bargeld in EUR führt."
@@ -527,10 +564,9 @@ pub fn pruefe_papier(wurzel: &Path) -> ExitCode {
         }
     };
     println!("{}", depot_kern::hinweis::zeile(&text));
-    if ergebnis.is_ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    match ergebnis {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(grund) => fehlerausgang(grund),
     }
 }
 
@@ -563,6 +599,20 @@ pub fn zeige_papier(wurzel: &Path) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gateway_portbeleg_nur_fuer_die_initial_verweigerte_verbindung() {
+        use std::io::{Error, ErrorKind};
+        let verweigert = ibapi::Error::Io(Error::from(ErrorKind::ConnectionRefused));
+        assert!(super::port_verweigert(&verweigert));
+        for sonst in [
+            ibapi::Error::Io(Error::from(ErrorKind::TimedOut)),
+            ibapi::Error::ConnectionReset,
+            ibapi::Error::ConnectionRejected("Handshake".into()),
+        ] {
+            assert!(!super::port_verweigert(&sonst));
+        }
+    }
 
     #[test]
     fn kontostruktur_ist_eindeutig_und_enthaelt_keine_rohwerte() {

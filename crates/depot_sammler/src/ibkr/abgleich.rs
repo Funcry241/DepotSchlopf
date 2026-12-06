@@ -16,7 +16,11 @@ use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_kern::{Cent, Isin, Topf, TopfId};
 use depot_regelwerk::Richtung;
 
-use super::{Auszug, ausfuehrungen, auszug, hole, papierbereich, saldo_text, verbinde};
+mod abendbericht;
+
+use super::{
+    Auszug, abruf_mit_beleg, ausfuehrungen, fehlerausgang, hole, papierbereich, saldo_text,
+};
 
 fn ordner(wurzel: &Path, konto: &str) -> PathBuf {
     wurzel.join("daten").join("ibkr-papier").join(konto)
@@ -27,7 +31,7 @@ fn ausgang(ergebnis: Result<(), String>) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("[IBKR-Papier] Halt: {e}");
-            ExitCode::FAILURE
+            fehlerausgang(&e)
         }
     }
 }
@@ -189,11 +193,11 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
         let konto = papier.konto();
         let ordner = ordner(wurzel, konto);
         let pfad = ordner.join("journal.txt");
-        let mut journal = Journal::oeffnen(&pfad).map_err(|_| "Journal nicht verfügbar.")?;
+        let mut buch = Journal::oeffnen(&pfad).map_err(|_| "Journal nicht verfügbar.")?;
         let beginn = crate::jetzt().ok_or("Uhrzeit nicht verfügbar.")?;
         let tag = beginn.frankfurt_tag().ok_or("Datum nicht verfügbar.")?;
         let mut abgleich =
-            depot_journal::papierabgleich::Papierabgleich::beginne(&papier, &mut journal, tag)?;
+            depot_journal::papierabgleich::Papierabgleich::beginne(&papier, &mut buch, tag)?;
         let journal = abgleich.journal();
         bereich(journal.stand())?;
         let ueberschuss = journal.stand().ibkr_papier_ueberschuss(konto)?;
@@ -203,8 +207,7 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
         let mut ausfuehrungen = None;
         let mut fehlercode = "gateway";
         let vergleich: Result<(), String> = (|| {
-            let client = verbinde(&papier, false)?;
-            let (auszug, struktur) = auszug(&client, &papier, false, true)?;
+            let (client, auszug, struktur) = abruf_mit_beleg(wurzel, &papier, false, true)?;
             kontostruktur = Some(struktur);
             saldenbericht = Some(format!(
                 "Abgerechnetes Bargeld: {}. Verfügbare Mittel: {}.",
@@ -230,25 +233,39 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
         println!(
             "[IBKR-Papier] Fester Papierüberschuss außerhalb des Handelsbudgets: {ueberschuss}."
         );
-        let beleg = belegtext(
+        let mut beleg = belegtext(
             vergleich.is_err().then_some(fehlercode),
             saldenbericht.as_deref(),
             kontostruktur,
             nach_schluss,
             ausfuehrungen.as_ref(),
         );
+        if nach_schluss {
+            abendbericht::ergaenze_beleg(&mut beleg, vergleich.is_err(), ausfuehrungen.as_ref());
+        }
         if journal.beobachte(tag, &beleg).is_err() {
             return Err(vergleich.err().map_or_else(
                 || "Der Abgleich konnte nicht im Journal belegt werden.".into(),
                 |e| format!("{e} Der Halt konnte nicht im Journal belegt werden."),
             ));
         }
-        vergleich?;
-        println!("[IBKR-Papier] Abgleich ohne Abweichung, im Journal belegt.");
-        if let Some(Err(e)) = ausfuehrungen {
-            return Err(e.text().into());
+        let berichte = abendbericht::belegte_tage(journal.stand().beobachtungen());
+        let abschluss = (|| {
+            vergleich?;
+            if let Some(Err(e)) = ausfuehrungen {
+                return Err(e.text().into());
+            }
+            abgleich.abschliessen()
+        })();
+        drop(buch);
+        if abendbericht::uebergebe(&wurzel.join("daten"), berichte).is_err() {
+            eprintln!(
+                "[IBKR-Papier] Handy-Postausgang nicht verfügbar. Der nächste Abgleich versucht die Übergabe erneut."
+            );
         }
-        abgleich.abschliessen()
+        abschluss?;
+        println!("[IBKR-Papier] Abgleich ohne Abweichung, im Journal belegt.");
+        Ok(())
     })())
 }
 
@@ -312,6 +329,7 @@ mod tests {
         let auszug = Ok(ausfuehrungen::Nachweis {
             zeit,
             ids: BTreeSet::new(),
+            geschaefte: Some((0, 0)),
         });
         assert_eq!(
             belegtext(None, None, Some("Einzelkonto"), true, Some(&auszug)),

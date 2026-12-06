@@ -1,7 +1,7 @@
 //! Lokale Blindprüfung mit einem historischen These-Beleg-Paar pro Seite.
 use std::fmt::Write as _;
 
-use depot_kern::Datum;
+use depot_kern::{Datum, Zeitpunkt};
 use depot_lage::blindpruefung::Prueffall;
 use depot_lage::{datum_text, html::maskiere, zeit_text};
 
@@ -30,7 +30,7 @@ const ANTWORTEN: [(&str, &str); 6] = [
     ),
 ];
 
-fn rahmen(d: &Dienst, heute: Option<Datum>, status: u16, inhalt: &str) -> Vec<u8> {
+fn rahmen(d: &Dienst, jetzt: Zeitpunkt, status: u16, inhalt: &str) -> Vec<u8> {
     let seite = crate::seiten::rahmen(
         PFAD,
         None,
@@ -39,7 +39,7 @@ fn rahmen(d: &Dienst, heute: Option<Datum>, status: u16, inhalt: &str) -> Vec<u8
         d.version.as_deref(),
         (
             crate::profilkopf(d),
-            &crate::betriebsleiste(d, heute),
+            &crate::betriebsleiste(d, jetzt),
             &crate::update_leiste(d),
         ),
         ("", ""),
@@ -49,7 +49,7 @@ fn rahmen(d: &Dienst, heute: Option<Datum>, status: u16, inhalt: &str) -> Vec<u8
 
 fn meldung(
     d: &Dienst,
-    heute: Option<Datum>,
+    jetzt: Zeitpunkt,
     tag: Option<Datum>,
     vergleich: bool,
     code: u16,
@@ -65,7 +65,7 @@ fn meldung(
         "<section><h2>Blindprüfung</h2><p role=\"alert\">{}</p><p><a href=\"{PFAD}{zusatz}\">Blindprüfung erneut öffnen</a></p></section>",
         maskiere(text)
     );
-    rahmen(d, heute, code, &html)
+    rahmen(d, jetzt, code, &html)
 }
 
 fn tagwahl(s: &mut String, gruppe: &Prueftag, vergleich: bool) {
@@ -146,7 +146,7 @@ fn vergleichsfaelle<'a>(
     Ok(faelle)
 }
 
-pub(super) fn get(d: &Dienst, heute: Option<Datum>, abfrage: &str) -> Vec<u8> {
+pub(super) fn get(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
     let Some(f) = crate::http::formular(abfrage.as_bytes()) else {
         return crate::seiten::fehler(400, "Der gewählte Prüftag ist ungültig.");
     };
@@ -164,7 +164,7 @@ pub(super) fn get(d: &Dienst, heute: Option<Datum>, abfrage: &str) -> Vec<u8> {
     };
     seite(
         d,
-        heute,
+        jetzt,
         wahl,
         feld(&f, "gespeichert") == Some("ja"),
         vergleich,
@@ -173,14 +173,14 @@ pub(super) fn get(d: &Dienst, heute: Option<Datum>, abfrage: &str) -> Vec<u8> {
 
 fn seite(
     d: &Dienst,
-    heute: Option<Datum>,
+    jetzt: Zeitpunkt,
     wahl: Option<Datum>,
     gespeichert: bool,
     vergleich: bool,
 ) -> Vec<u8> {
-    let gruppe = match prueftag::laden(d, heute, wahl) {
+    let gruppe = match prueftag::laden(d, jetzt.frankfurt_tag(), wahl) {
         Ok(gruppe) => gruppe,
-        Err(grund) => return meldung(d, heute, wahl, vergleich, 500, &grund),
+        Err(grund) => return meldung(d, jetzt, wahl, vergleich, 500, &grund),
     };
     let titel = if vergleich {
         "Blindprüfung zum Rangvergleich"
@@ -204,17 +204,17 @@ fn seite(
             s.push_str("<p>Keine Bewertung offen.</p>");
         }
         s.push_str("</section>");
-        return rahmen(d, heute, 200, &s);
+        return rahmen(d, jetzt, 200, &s);
     };
     let stichprobe = if vergleich {
         match vergleichsfaelle(d, &gruppe, tag) {
             Ok(faelle) if faelle.is_empty() => {
                 tagwahl(&mut s, &gruppe, vergleich);
                 s.push_str("<p>Für diesen Prüftag liegt keine Stichprobe aus dem Rangvergleich vor.</p></section>");
-                return rahmen(d, heute, 200, &s);
+                return rahmen(d, jetzt, 200, &s);
             }
             Ok(faelle) => Some(faelle),
-            Err(grund) => return meldung(d, heute, Some(tag), vergleich, 500, &grund),
+            Err(grund) => return meldung(d, jetzt, Some(tag), vergleich, 500, &grund),
         }
     } else {
         None
@@ -222,7 +222,7 @@ fn seite(
     let Ok(urteile) = belegurteile::lese(&d.wurzel.join("daten")) else {
         return meldung(
             d,
-            heute,
+            jetzt,
             Some(tag),
             vergleich,
             500,
@@ -262,10 +262,10 @@ fn seite(
             "<section><h3>Prüftag abgeschlossen</h3><p>Keine Bewertung offen.</p></section>",
         );
     }
-    rahmen(d, heute, 200, &s)
+    rahmen(d, jetzt, 200, &s)
 }
 
-pub(super) fn speichern(d: &Dienst, f: &[(String, String)], heute: Option<Datum>) -> Vec<u8> {
+pub(super) fn speichern(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Vec<u8> {
     let tag = feld(f, "tag").and_then(Datum::lies);
     let id = feld(f, "id").unwrap_or_default();
     let auswahl = feld(f, "urteil").unwrap_or_default();
@@ -281,7 +281,7 @@ pub(super) fn speichern(d: &Dienst, f: &[(String, String)], heute: Option<Datum>
     }) else {
         return meldung(
             d,
-            heute,
+            jetzt,
             tag,
             vergleich,
             400,
@@ -292,21 +292,21 @@ pub(super) fn speichern(d: &Dienst, f: &[(String, String)], heute: Option<Datum>
     let Ok(urteil) = belegurteile::aus_form(stufe, richtung) else {
         return meldung(
             d,
-            heute,
+            jetzt,
             Some(tag),
             vergleich,
             400,
             "Diese Bewertung ist ungültig.",
         );
     };
-    let gruppe = match prueftag::laden(d, heute, Some(tag)) {
+    let gruppe = match prueftag::laden(d, jetzt.frankfurt_tag(), Some(tag)) {
         Ok(gruppe) => gruppe,
-        Err(grund) => return meldung(d, heute, Some(tag), vergleich, 500, &grund),
+        Err(grund) => return meldung(d, jetzt, Some(tag), vergleich, 500, &grund),
     };
     let im_vergleich = if vergleich {
         match crate::neuromodell::pruefpool(&d.wurzel.join("daten"), tag) {
             Ok(pool) => pool.contains(id),
-            Err(grund) => return meldung(d, heute, Some(tag), vergleich, 500, &grund),
+            Err(grund) => return meldung(d, jetzt, Some(tag), vergleich, 500, &grund),
         }
     } else {
         true
@@ -318,7 +318,7 @@ pub(super) fn speichern(d: &Dienst, f: &[(String, String)], heute: Option<Datum>
     else {
         return meldung(
             d,
-            heute,
+            jetzt,
             Some(tag),
             vergleich,
             409,
@@ -330,7 +330,7 @@ pub(super) fn speichern(d: &Dienst, f: &[(String, String)], heute: Option<Datum>
         Ok(()) => umleitung(&format!("{PFAD}?tag={tag}&gespeichert=ja{modus}")),
         Err(Speicherfehler::Konflikt) => meldung(
             d,
-            heute,
+            jetzt,
             Some(tag),
             vergleich,
             409,
@@ -338,7 +338,7 @@ pub(super) fn speichern(d: &Dienst, f: &[(String, String)], heute: Option<Datum>
         ),
         Err(Speicherfehler::Ungueltig) => meldung(
             d,
-            heute,
+            jetzt,
             Some(tag),
             vergleich,
             400,
@@ -346,7 +346,7 @@ pub(super) fn speichern(d: &Dienst, f: &[(String, String)], heute: Option<Datum>
         ),
         Err(Speicherfehler::Speicher) => meldung(
             d,
-            heute,
+            jetzt,
             Some(tag),
             vergleich,
             500,

@@ -246,7 +246,7 @@ fn gefundenes_update_ist_global_sichtbar_und_braucht_weiter_bestaetigung() -> Re
     let html = get(&d, &ziel)?;
     assert!(html.contains("name=\"geprueft\" value=\"ja\" required"));
     assert!(html.contains(&format!("name=\"sha\" value=\"{UPDATE_SHA}\"")));
-    assert!(html.contains("class=\"primaer\" type=\"submit\">Update einspielen"));
+    assert!(html.contains("class=\"primaer\" type=\"submit\">Ja, Update einspielen"));
     assert!(
         post_auftrag(&d, &format!("update&sha={UPDATE_SHA}"))?.contains("m=update_bestaetigen")
     );
@@ -354,7 +354,12 @@ fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> 
     let d = dienst(wurzel.clone());
     let html = get(&d, "/teil/update")?;
     assert!(html.contains("Text kopieren") && html.contains("foo-59 1.2.3"));
-    assert!(html.contains("Freigabe steht aus."));
+    assert!(html.contains("action=\"/update-freigabe\""));
+    assert!(html.contains(
+        "<dt>Ja</dt><dd>Softwarepakete jetzt freigeben, Installation später gesondert bestätigen."
+    ));
+    assert!(html.contains("<dt>Nein</dt><dd>Bisherige Version behalten."));
+    assert!(html.contains(">Windows-Dialog öffnen</button>"));
     assert!(get(&d, "/teil/kopf")?.contains("Update-Freigabe wartet auf deine Entscheidung."));
     assert!(!html.contains("Update einspielen"));
     assert!(bestaetige_update(&d)?.contains("m=update_freigabe_fehlt"));
@@ -376,7 +381,10 @@ fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> 
         .map_err(|e| e.to_string())?;
     sperre.try_lock().map_err(|e| e.to_string())?;
     let d = dienst(wurzel.clone());
-    assert!(get(&d, "/teil/update")?.contains("Das Fenster am Windows-Desktop wartet auf dich"));
+    assert!(
+        get(&d, "/teil/update")?
+            .contains("Das Freigabefenster ist auf dem Windows-Desktop geöffnet.")
+    );
     d.einreihen(Art::Nachrichten, Anlass::Hand)?;
     assert_eq!(lauf_ab(&d, mittag()?)?, Art::Nachrichten);
     drop(sperre);
@@ -463,7 +471,7 @@ fn neutrale_updateabschluesse_bleiben_im_verlauf_lesbar() -> Result<(), String> 
         if code == 10 {
             assert!(
                 get(&d, &format!("/bestaetigen?art=update&sha={UPDATE_SHA}"))?
-                    .contains("Ich spiele diese Version ein.")
+                    .contains("Ich erlaube den anschließenden Neustart.")
             );
             assert!(bestaetige_update(&d)?.contains("m=update#update"));
             assert_eq!(lauf_ab(&d, t)?, Art::Update);
@@ -496,7 +504,7 @@ fn einrichtung_zeigt_update_und_sperrt_den_knopf_bis_alle_auftraege_fertig_sind(
     d.verfolge(nr, kind, || mittag().ok());
     let html = get(&d, "/teil/update")?;
     assert!(html.contains(&format!("sha={UPDATE_SHA}\">Update einspielen</a>")));
-    assert!(get(&d, &ziel)?.contains("Ich spiele diese Version ein."));
+    assert!(get(&d, &ziel)?.contains("Ich erlaube den anschließenden Neustart."));
     Ok(())
 }
 
@@ -610,7 +618,7 @@ fn update_bestaetigung_bindet_den_gefundenen_commit() -> Result<(), String> {
     suche_update(&d, t)?;
     let ziel = format!("/bestaetigen?art=update&sha={UPDATE_SHA}");
     assert!(get(&d, "/teil/update")?.contains("Eine neue Version ist verfügbar"));
-    assert!(get(&d, &ziel)?.contains("Ich spiele diese Version ein."));
+    assert!(get(&d, &ziel)?.contains("Ich erlaube den anschließenden Neustart."));
     assert!(get(&d, "/bestaetigen?art=update&sha=alt")?.contains("m=update_suche"));
     assert!(post_auftrag(&d, "update&geprueft=ja&sha=alt")?.contains("m=update_suche"));
     assert!(d.sperre().warteschlange.is_empty());
