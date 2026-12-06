@@ -196,7 +196,7 @@ fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Res
     };
     beobachte(tag(4)?, ABGLEICH_OK)?;
     beobachte(tag(4)?, ABGLEICH_OK)?;
-    assert!(teil().contains("1 von 5 Handelstagen belegt."));
+    assert!(teil().contains("1 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt."));
     assert!(teil().contains("Jetzt abgleichen"));
     assert!(!teil().contains(konto));
     let vorher = get(&d, "/einrichtung", t);
@@ -232,7 +232,8 @@ fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Res
     assert!(neu.schritt(donnerstag(9, 2)?).is_none());
     beobachte(tag(6)?, ABGLEICH_OK)?;
     assert!(neu.schritt(zeitpunkt(6, 9, 0)?).is_none());
-    assert!(teil().contains("2 von 5 Handelstagen belegt."));
+    let freitag = get(&neu, "/teil/ibkr-abgleich", zeitpunkt(6, 9, 0)?);
+    assert!(freitag.contains("1 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt."));
     assert!(neu.schritt(zeitpunkt(7, 9, 0)?).is_none());
     assert!(post("/ibkr-abgleich", "uhrzeit=09%3A00").contains("ibkrabgleich=gespeichert"));
     assert!(!teil().contains(hinweis));
@@ -299,7 +300,7 @@ fn ibkr_nachweise_zeigen_halt_und_ausfuehrungsluecken_auch_nach_erfolg() -> Resu
     let d = dienst(wurzel, true);
     let montag = |h| some(Zeitpunkt::frankfurt(tag(9)?, h, 0, 0), "Montag");
     let vorher = get(&d, "/teil/ibkr-abgleich", montag(10)?);
-    assert!(vorher.contains("2 von 5 Handelstagen belegt."));
+    assert!(vorher.contains("1 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt."));
     assert!(vorher.contains("Letzter erfolgreicher Journalabgleich am 06.11.2026."));
     assert!(vorher.contains("Letzter Halt am 05.11.2026 · Gateway-Abruf fehlgeschlagen."));
     assert!(
@@ -322,5 +323,87 @@ fn ibkr_nachweise_zeigen_halt_und_ausfuehrungsluecken_auch_nach_erfolg() -> Resu
 
     let nachher = get(&d, "/teil/ibkr-abgleich", montag(18)?);
     assert!(nachher.contains("3 Xetra-Handelstage (04.11.2026, 05.11.2026, 09.11.2026)"));
+    Ok(())
+}
+
+#[test]
+fn ibkr_praxistage_bilden_eine_folge_auch_nach_neustart() -> Result<(), String> {
+    use depot_journal::Journal;
+    use depot_kern::ibkr_papier::{ABGLEICH_HALT, ABGLEICH_OK, KONTO_DATEI};
+    use depot_kern::{Cent, Topf, TopfId};
+
+    let wurzel = ordner()?;
+    let konto = "DUR123456";
+    let daten = wurzel.join("daten/ibkr-papier").join(konto);
+    fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
+    fs::write(wurzel.join("daten").join(KONTO_DATEI), konto).map_err(|e| e.to_string())?;
+    let pfad = daten.join("journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let topf = Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?;
+    journal.setze_topf(&topf).map_err(|e| format!("{e:?}"))?;
+    drop(journal);
+
+    let datum = |tag| some(Datum::lies(tag), "Journaltag");
+    let beobachte = |tag, beleg| {
+        let tag = datum(tag)?;
+        Journal::oeffnen(&pfad)
+            .and_then(|mut j| j.beobachte(tag, beleg))
+            .map_err(|e| format!("{e:?}"))
+    };
+    let pruefe = |d: &Dienst, tag, anzahl| -> Result<(), String> {
+        let jetzt = some(Zeitpunkt::frankfurt(datum(tag)?, 18, 30, 0), "Prüfzeit")?;
+        let html = get(d, "/teil/ibkr-abgleich", jetzt);
+        let text = format!("{anzahl} von 5 aufeinanderfolgenden Xetra-Handelstagen belegt.");
+        assert!(html.contains(&text), "{tag}: {text} fehlt in {html}");
+        Ok(())
+    };
+
+    let d = dienst(wurzel.clone(), true);
+    for (tag, anzahl) in [
+        ("2026-12-23", 1),
+        ("2026-12-28", 2),
+        ("2026-12-29", 3),
+        ("2026-12-30", 4),
+        ("2027-01-04", 5),
+    ] {
+        beobachte(tag, ABGLEICH_OK)?;
+        pruefe(&d, tag, anzahl)?;
+    }
+
+    let dienstag = "2027-01-05";
+    beobachte(dienstag, ABGLEICH_OK)?;
+    pruefe(&d, dienstag, 5)?;
+    let dienstag_abend = some(
+        Zeitpunkt::frankfurt(datum(dienstag)?, 18, 30, 0),
+        "Prüfzeit",
+    )?;
+    assert!(
+        get(&d, "/teil/ibkr-abgleich", dienstag_abend).contains("Laufende Reihe seit 23.12.2026.")
+    );
+    beobachte(dienstag, ABGLEICH_HALT)?;
+    pruefe(&d, dienstag, 0)?;
+    beobachte(dienstag, ABGLEICH_OK)?;
+    drop(d);
+    let d = dienst(wurzel, true);
+    pruefe(&d, dienstag, 0)?;
+    assert!(
+        get(&d, "/teil/ibkr-abgleich", dienstag_abend)
+            .contains("Letzter Abbruch der Reihe am 05.01.2027 · Journalhalt.")
+    );
+
+    let mittwoch = "2027-01-06";
+    beobachte(mittwoch, ABGLEICH_OK)?;
+    pruefe(&d, mittwoch, 1)?;
+    pruefe(&d, "2027-01-07", 1)?;
+    let freitag = "2027-01-08";
+    pruefe(&d, freitag, 0)?;
+    let freitag_abend = some(Zeitpunkt::frankfurt(datum(freitag)?, 18, 30, 0), "Prüfzeit")?;
+    assert!(
+        get(&d, "/teil/ibkr-abgleich", freitag_abend)
+            .contains("Letzter Abbruch der Reihe am 07.01.2027 · Journalabgleich fehlt.")
+    );
+    beobachte(freitag, ABGLEICH_OK)?;
+    pruefe(&d, freitag, 1)?;
     Ok(())
 }

@@ -64,6 +64,7 @@ fn zeitplan(ordner: &Path) -> Result<Plan, String> {
 #[derive(Default)]
 struct Nachweis {
     tage: BTreeSet<Datum>,
+    halttage: BTreeSet<Datum>,
     erster_tag: Option<Datum>,
     letzter: Option<(Datum, bool)>,
     letzter_erfolg: Option<Datum>,
@@ -72,6 +73,13 @@ struct Nachweis {
     ausfuehrungstage: BTreeMap<Datum, (Zeitpunkt, usize)>,
     letzter_ausfuehrungsfehler: Option<(Datum, String)>,
     eingerichtet: bool,
+}
+
+#[derive(Default)]
+struct Praxisreihe {
+    anzahl: usize,
+    beginn: Option<Datum>,
+    abbruch: Option<(Datum, &'static str)>,
 }
 
 fn im_ausfuehrungsfenster(tag: Datum, zeit: Zeitpunkt) -> bool {
@@ -155,6 +163,7 @@ impl Nachweis {
         if ok {
             self.letzter_erfolg = Some(tag);
         } else {
+            self.halttage.insert(tag);
             self.letzter_halt = Some((tag, None));
         }
         for teil in teile {
@@ -170,6 +179,37 @@ impl Nachweis {
                 self.letzter_halt = Some((tag, sicherer_grund(code)));
             }
         }
+    }
+
+    fn praxisreihe(&self, heute: Datum) -> Praxisreihe {
+        let mut stand = Praxisreihe::default();
+        let mut tag = self
+            .erster_tag
+            .into_iter()
+            .chain(self.halttage.first().copied())
+            .min();
+        while let Some(datum) = tag.filter(|tag| *tag <= heute) {
+            let abbruch = if self.halttage.contains(&datum) {
+                Some("Journalhalt")
+            } else if self.tage.contains(&datum) {
+                stand.beginn.get_or_insert(datum);
+                stand.anzahl = stand.anzahl.saturating_add(1).min(PRAXISTAGE);
+                None
+            } else if datum < heute && stand.beginn.is_some() && Boerse::Xetra.handelstag(datum) {
+                // Der heutige Abgleich kann bis zum Frankfurter Tageswechsel noch eintreffen.
+                Some("Journalabgleich fehlt")
+            } else {
+                None
+            };
+            if let Some(grund) = abbruch {
+                stand = Praxisreihe {
+                    abbruch: Some((datum, grund)),
+                    ..Praxisreihe::default()
+                };
+            }
+            tag = datum.plus_tage(1);
+        }
+        stand
     }
 
     fn ausfuehrungsluecken(&self, jetzt: Zeitpunkt) -> (usize, Vec<Datum>) {
@@ -414,11 +454,29 @@ pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
         ));
         return s;
     }
-    let tage = n.tage.len().min(PRAXISTAGE);
+    let reihe = jetzt
+        .frankfurt_tag()
+        .map_or_else(Praxisreihe::default, |heute| n.praxisreihe(heute));
     let _ = write!(
         s,
-        "<p><b>{tage} von {PRAXISTAGE} Handelstagen belegt.</b></p>"
+        "<p><b>{} von {PRAXISTAGE} aufeinanderfolgenden Xetra-Handelstagen belegt.</b> \
+         Ein Halt oder ein fehlender Abgleich an einem vergangenen Handelstag setzt den Zähler zurück.</p>",
+        reihe.anzahl
     );
+    if let Some(tag) = reihe.beginn {
+        let _ = write!(
+            s,
+            "<p>Laufende Reihe seit {}.</p>",
+            depot_lage::datum_text(tag)
+        );
+    }
+    if let Some((tag, grund)) = reihe.abbruch {
+        let _ = write!(
+            s,
+            "<p>Letzter Abbruch der Reihe am {} · {grund}.</p>",
+            depot_lage::datum_text(tag)
+        );
+    }
     if let Some(a) = z
         .verlauf
         .iter()
@@ -524,6 +582,26 @@ mod tests {
 
     fn tag(text: &str) -> Result<Datum, String> {
         Datum::lies(text).ok_or_else(|| format!("Testdatum unlesbar: {text}"))
+    }
+
+    #[test]
+    fn praxistage_beruecksichtigen_auch_halt_ausserhalb_des_handels() -> Result<(), String> {
+        let mut n = Nachweis::default();
+        let freitag = tag("2026-12-11")?;
+        let samstag = tag("2026-12-12")?;
+        let montag = tag("2026-12-14")?;
+        n.beobachte(samstag, ABGLEICH_HALT);
+        n.beobachte(freitag, ABGLEICH_OK);
+        assert_eq!(n.praxisreihe(freitag).anzahl, 1);
+        assert_eq!(n.praxisreihe(samstag).anzahl, 0);
+        assert_eq!(
+            n.praxisreihe(montag).abbruch,
+            Some((samstag, "Journalhalt"))
+        );
+        n.beobachte(montag, ABGLEICH_OK);
+        assert_eq!(n.praxisreihe(montag).anzahl, 1);
+        assert_eq!(n.praxisreihe(montag).beginn, Some(montag));
+        Ok(())
     }
 
     #[test]
