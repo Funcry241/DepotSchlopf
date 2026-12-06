@@ -40,7 +40,7 @@ fn live_zeitstrahl_zeigt_boersenzeiten_und_bedingten_papiertag() -> Result<(), S
     let tag = some(t.datum(), "Tag des Zeitplans")?;
     let html = get(&d, "/teil/live", t);
     assert!(!html.contains("<h2>Zeitstrahl</h2><p>Zeitplan aus"));
-    assert_eq!(get(&d, "/", t).matches("Zeitplan aus.").count(), 1);
+    assert_eq!(get(&d, "/", t).matches("Der Zeitplan ist aus.").count(), 1);
     {
         let mut z = d.sperre();
         z.boersen = vec![Boerse::Xetra, Boerse::Nyse];
