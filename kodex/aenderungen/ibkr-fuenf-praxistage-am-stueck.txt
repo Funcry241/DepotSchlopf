@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Fünf aufeinanderfolgende Xetra-Praxistage aus dem IBKR-Papierjournal zählen und bei Halt neu beginnen
+pfade:
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/tests/dienst/ibkr_papier.rs
+docs/kaltstart.md
