@@ -2817,27 +2817,29 @@ mod speicherleiste_tests {
 
     #[test]
     fn profilwechsel_verlinkt_nur_zum_anderen_bereich() {
-        for (profil, name, andere_seite, pfad) in [
+        for (profil, name, andere_seite, pfad, kontosichtbar) in [
             (
                 Betriebsprofil::Papiergeld,
                 "Papiergeld",
                 "Echtgeld",
                 "/echt/",
+                true,
             ),
             (
                 Betriebsprofil::Echtgeld,
                 "Echtgeld",
                 "Papiergeld",
                 "/papier/",
+                false,
             ),
         ] {
-            let kopf = Profilkopf::neu(profil, Some("U12345678"));
+            let kopf = Profilkopf::neu(profil, Some("DU12345678"));
             let seite = super::rahmen("/depot", None, None, "", None, (kopf, "", ""), ("", ""));
             assert!(seite.contains(&format!("data-betriebsprofil=\"{}\"", name.to_lowercase())));
             assert!(seite.contains(&format!("<strong aria-current=\"true\">{name}</strong>")));
             assert!(seite.contains(&format!("<a href=\"{pfad}\">{andere_seite}</a>")));
-            assert!(seite.contains("••••5678"));
-            assert!(!seite.contains("U12345678"));
+            assert_eq!(seite.contains("IBKR-Papierkonto · ••••5678"), kontosichtbar);
+            assert!(!seite.contains("DU12345678"));
         }
     }
 
