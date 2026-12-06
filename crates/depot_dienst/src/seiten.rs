@@ -1788,6 +1788,24 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
         }
     }
 
+    auftragsdetails(&mut s, z, heute, update_sperre.is_some(), klasse == "halt");
+    if update_sperre.is_none() {
+        s.push_str(&update_hinweis(z, None, None));
+    }
+    if let Some(text) = kurssperre {
+        s.push_str(text);
+    }
+    s.push_str("</details>");
+    s
+}
+
+fn auftragsdetails(
+    s: &mut String,
+    z: &Zustand,
+    heute: Option<Datum>,
+    update_gesperrt: bool,
+    halt: bool,
+) {
     if let Some(a) = z.aktive_auftraege().next() {
         let _ = write!(
             s,
@@ -1804,12 +1822,12 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
         }
     } else if z.neustart {
         s.push_str("<div class=\"betrieb aktiv\"><strong>Update: Neustart wird vorbereitet.</strong><p>Die Oberfläche verbindet sich von selbst neu.</p>");
-    } else if update_sperre.is_some() {
+    } else if update_gesperrt {
         s.push_str("<div class=\"betrieb\"><strong>Aufträge warten auf den Abschluss des Updates.</strong>");
         s.push_str(&naechster_abschnitt(z, heute, true));
     } else {
         s.push_str("<div class=\"betrieb\"><strong>Im Moment läuft kein Auftrag.</strong>");
-        if klasse != "halt" && (z.automatik_status() == "an" || !z.warteschlange.is_empty()) {
+        if !halt && (z.automatik_status() == "an" || !z.warteschlange.is_empty()) {
             s.push_str(&naechster_abschnitt(z, heute, false));
         }
         if let Some(a) = z
@@ -1839,14 +1857,6 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
         }
     }
     s.push_str("</div>");
-    if update_sperre.is_none() {
-        s.push_str(&update_hinweis(z, None, None));
-    }
-    if let Some(text) = kurssperre {
-        s.push_str(text);
-    }
-    s.push_str("</details>");
-    s
 }
 
 pub(crate) fn update_leiste(
