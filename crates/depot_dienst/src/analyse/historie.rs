@@ -118,7 +118,7 @@ fn schreibe_belege(
 ) {
     let _ = writeln!(
         belege,
-        "\n## {datum}\n\n- Abschlussabdruck: `{}`\n- Belegter Höchststand: {}",
+        "\n## {datum} · Papier · internes Depot\n\n- Abschlussabdruck: `{}`\n- Belegter Höchststand: {}",
         schluss.abschluss.abdruck, schluss.abschluss.hoechststand
     );
     if schluss.toepfe.is_empty() {

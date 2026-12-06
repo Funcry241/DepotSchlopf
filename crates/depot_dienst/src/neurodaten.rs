@@ -244,7 +244,7 @@ impl Datensatz {
         let urteilsanzahl = self.zeilen.iter().filter(|z| z.urteil.is_some()).count();
         let ki_anzahl = self.zeilen.iter().filter(|z| z.ki_urteil.is_some()).count();
         let kopf = format!(
-            "{{\"format\":\"{SCHEMA}\",\"merkmale\":[\"wertbezug\",\"termin\",\"thesenwortanteil\",\"aktualitaet\"],\"journal_sha\":\"{}\",\"von\":\"{}\",\"bis\":\"{}\",\"urteile_lesbar\":{},\"menschlich_bearbeitet\":{bearbeitet},\"menschlich_bewertet\":{urteilsanzahl},\"ki_uebereinstimmungen\":{ki_anzahl}}}\n",
+            "{{\"format\":\"{SCHEMA}\",\"merkmale\":[\"wertbezug\",\"termin\",\"thesenwortanteil\",\"aktualitaet\"],\"bereich\":\"papier\",\"journal_sha\":\"{}\",\"von\":\"{}\",\"bis\":\"{}\",\"urteile_lesbar\":{},\"menschlich_bearbeitet\":{bearbeitet},\"menschlich_bewertet\":{urteilsanzahl},\"ki_uebereinstimmungen\":{ki_anzahl}}}\n",
             self.journal_sha, self.von, self.bis, self.urteile_lesbar
         );
         let mut aus = kopf.clone();
@@ -265,7 +265,7 @@ impl Datensatz {
             let [wert, termin, wortanteil, aktualitaet] = z.merkmale.map(normalisiert);
             let _ = writeln!(
                 aus,
-                "{{\"tag\":\"{}\",\"stichtag\":\"{}\",\"fall_id\":\"{}\",\"berater\":\"{:?}\",\"isin\":\"{}\",\"thesentag\":\"{}\",\"thesen_sha\":\"{}\",\"ref\":\"{}\",\"x\":[{wert},{termin},{wortanteil},{aktualitaet}],\"fragenplatz\":{},\"grundrang\":{}}}",
+                "{{\"tag\":\"{}\",\"bereich\":\"papier\",\"stichtag\":\"{}\",\"fall_id\":\"{}\",\"berater\":\"{:?}\",\"isin\":\"{}\",\"thesentag\":\"{}\",\"thesen_sha\":\"{}\",\"ref\":\"{}\",\"x\":[{wert},{termin},{wortanteil},{aktualitaet}],\"fragenplatz\":{},\"grundrang\":{}}}",
                 z.tag,
                 fall.stichtag,
                 fall.kennung,

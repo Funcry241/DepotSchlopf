@@ -15,7 +15,6 @@
 //! Termine, Papiertag) starten dann die gesicherten Programme direkt, ebenfalls ohne Cargo; nur
 //! das Update braucht Cargo, denn es prueft mit dem ganzen Gate.
 
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,15 +23,9 @@ use depot_kern::abdruck::sha256_hex;
 
 use crate::werkbank::{Art, Starter, cargo_starter, lies_falls_da, schreibe_ganz};
 
-/// Die Programme eines Stands.
-pub const PROGRAMME: [&str; 4] = [
-    "depot_waechter",
-    "depot_dienst",
-    "depot_sammler",
-    "depot_berater",
-];
+use depot_journal::programmbeleg::ist_baum;
+pub use depot_journal::programmbeleg::{PROGRAMME, Stand, datei, lies};
 
-const KOPF: &str = "programm-v1";
 /// Eine Zeile in `daten/geprueft.txt` (wie in `depot_lauf`): `geprueft-v1;<baum>`.
 const GEPRUEFT_KOPF: &str = "geprueft-v1;";
 
@@ -46,78 +39,6 @@ fn aktuell_pfad(wurzel: &Path) -> PathBuf {
 
 pub fn geprueft_pfad(wurzel: &Path) -> PathBuf {
     wurzel.join("daten").join("geprueft.txt")
-}
-
-/// Der Dateiname eines Programms auf diesem System (`.exe` unter Windows).
-pub fn datei(name: &str) -> String {
-    format!("{name}{}", std::env::consts::EXE_SUFFIX)
-}
-
-fn ist_baum(s: &str) -> bool {
-    (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// Ein gesicherter Stand.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stand {
-    pub baum: String,
-    pub ordner: PathBuf,
-    /// Je Programm sein Abdruck.
-    pub abdruecke: Vec<(String, String)>,
-}
-
-impl Stand {
-    pub fn programm(&self, name: &str) -> PathBuf {
-        self.ordner.join(datei(name))
-    }
-
-    pub fn kurz(&self) -> &str {
-        self.baum.get(..10).unwrap_or(&self.baum)
-    }
-
-    fn als_text(&self) -> String {
-        let mut t = format!("{KOPF}\nbaum={}\n", self.baum);
-        for (n, a) in &self.abdruecke {
-            let _ = writeln!(t, "{n}={a}");
-        }
-        t
-    }
-}
-
-/// Liest `stand.txt` streng: Kopf, Baum, je Programm genau ein Abdruck in fester Reihenfolge.
-///
-/// # Errors
-/// Jede andere Form.
-pub fn lies(text: &str, ordner: PathBuf) -> Result<Stand, String> {
-    let mut z = text.lines();
-    if z.next() != Some(KOPF) {
-        return Err("stand.txt: Kopf fehlt".into());
-    }
-    let baum = z
-        .next()
-        .and_then(|l| l.strip_prefix("baum="))
-        .filter(|b| ist_baum(b))
-        .ok_or("stand.txt: Baum fehlt")?
-        .to_string();
-    let mut abdruecke = Vec::new();
-    for name in PROGRAMME {
-        let a = z
-            .next()
-            .and_then(|l| l.strip_prefix(name))
-            .and_then(|l| l.strip_prefix('='))
-            .filter(|a| a.len() == 64 && a.bytes().all(|b| b.is_ascii_hexdigit()))
-            .ok_or_else(|| format!("stand.txt: Abdruck von {name} fehlt"))?;
-        abdruecke.push((name.to_string(), a.to_string()));
-    }
-    let s = Stand {
-        baum,
-        ordner,
-        abdruecke,
-    };
-    if z.next().is_some() || s.als_text() != text {
-        return Err("stand.txt: nicht in eigener Form".into());
-    }
-    Ok(s)
 }
 
 fn git(wurzel: &Path, args: &[&str]) -> Result<String, String> {

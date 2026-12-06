@@ -552,6 +552,15 @@ pub enum Betriebsprofil {
 }
 
 impl Betriebsprofil {
+    /// Nur das vollständige Pfadsegment „echt“ wählt den Echtgeldbereich.
+    pub fn aus_pfad(pfad: &str) -> Self {
+        if pfad == "/echt" || pfad.starts_with("/echt/") {
+            Self::Echtgeld
+        } else {
+            Self::Papiergeld
+        }
+    }
+
     fn beschriftung(self) -> (&'static str, &'static str) {
         match self {
             Self::Papiergeld => ("papiergeld", "Papiergeld"),
@@ -609,24 +618,34 @@ impl Profilkopf {
                 let stand = self.konto.as_deref().unwrap_or("nicht eingerichtet");
                 format!("<span class=\"profilkonto\">IBKR-Papierkonto · {stand}</span>")
             }
-            Betriebsprofil::Echtgeld => String::new(),
+            Betriebsprofil::Echtgeld => self.konto.as_ref().map_or_else(String::new, |konto| {
+                format!("<span class=\"profilkonto\">IBKR-Echtkonto · {konto}</span>")
+            }),
+        };
+        let halt = match self.profil {
+            Betriebsprofil::Papiergeld => "<a href=\"/papier/#bereichshalt\">Handel anhalten</a>",
+            Betriebsprofil::Echtgeld if self.konto.is_some() => {
+                "<a href=\"/echt/#bereichshalt\">Handel anhalten</a>"
+            }
+            Betriebsprofil::Echtgeld => "",
         };
         format!(
             "<div class=\"profilkopf\"><nav class=\"profilwahl\" aria-label=\"Ansicht wählen\">\
-             {papier}{echt}</nav>{konto}</div>"
+             {papier}{echt}</nav>{konto}{halt}</div>"
         )
     }
 }
 
-pub(crate) fn echtgeld_nicht_eingerichtet() -> String {
+pub(crate) fn echtseite(konto: Option<&str>, titel: &str, inhalt: &str) -> String {
     let profil = Betriebsprofil::Echtgeld;
     let (profilname, _) = profil.beschriftung();
-    let kopf = Profilkopf::neu(profil, None).html();
+    let kopf = Profilkopf::neu(profil, konto).html();
+    let titel = maskiere(titel);
     format!(
         "<!doctype html><html lang=\"de\" data-betriebsprofil=\"{profilname}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>Echtgeld nicht eingerichtet · DepotSchlopf</title><style>{STIL}{STIL_DIENST}</style></head>\
-         <body><main><header>{kopf}</header><h1>Echtgeld nicht eingerichtet</h1></main></body></html>"
+         <title>{titel} · DepotSchlopf</title><style>{STIL}{STIL_DIENST}</style></head>\
+         <body><main><header>{kopf}</header><h1>{titel}</h1>{inhalt}</main></body></html>"
     )
 }
 
@@ -1101,6 +1120,24 @@ fn naechster_abschnitt(z: &Zustand, heute: Option<Datum>, aus_zeigen: bool) -> S
         )
     } else {
         planung
+    }
+}
+
+/// Bei einem erkannten Echtgeldpfad bleibt auch die Fehlermeldung im Echtgeldbereich.
+pub fn fehler_im_profil(profil: Betriebsprofil, status: u16, text: &str) -> Vec<u8> {
+    match profil {
+        Betriebsprofil::Papiergeld => fehler(status, text),
+        Betriebsprofil::Echtgeld => {
+            let inhalt = format!(
+                "<p>{}</p><p><a href=\"/echt/\">Zurück zum Echtgeldbereich</a></p>",
+                maskiere(text)
+            );
+            crate::http::antwort(
+                status,
+                super::HTML,
+                echtseite(None, "Aktion nicht ausgeführt", &inhalt).as_bytes(),
+            )
+        }
     }
 }
 

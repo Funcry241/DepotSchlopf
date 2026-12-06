@@ -18,6 +18,7 @@ use crate::{
     Art, AuftragsZustand, Journal, JournalFehler, KontoStatus, Kontoauszug, Meldung, Stand,
 };
 
+use crate::bereich::{Bereich, BereichFehler, Papier};
 pub(crate) use beleg::Pilotstand;
 
 static VERSUCH_NR: AtomicU64 = AtomicU64::new(0);
@@ -72,7 +73,7 @@ pub struct Kontrakt {
 /// Ein Euro-Tageslimit, das ausschließlich aus der versiegelten Genehmigung entsteht.
 #[derive(Debug)]
 pub struct EuroTageslimit<'a> {
-    konto: &'a str,
+    bereich: &'a Bereich<Papier>,
     kontrakt: u64,
     referenz: &'a str,
     genehmigung: &'a GenehmigterAuftrag,
@@ -80,7 +81,7 @@ pub struct EuroTageslimit<'a> {
 
 impl EuroTageslimit<'_> {
     pub fn konto(&self) -> &str {
-        self.konto
+        self.bereich.konto()
     }
 
     pub fn kontrakt(&self) -> u64 {
@@ -244,11 +245,19 @@ pub enum Brokerausfall {
     Unvollstaendig,
 }
 
+/// Eine bestehende Transportsitzung. Ein Verbindungsverlust beendet den Versuch.
+/// Wiederverbinden oder intern erneut senden ist mit dieser Berechtigung unzulässig.
+pub trait Papiersender {
+    /// Liest den tatsächlichen Peer-Port und alle vom Gateway gemeldeten Konten frisch.
+    fn identitaet(&mut self) -> Result<(u16, Vec<String>), Brokerausfall>;
+    fn sende(&mut self, order: &EuroTageslimit<'_>) -> Result<Brokerorder, Brokerausfall>;
+}
+
 /// Nur ein geprüfter Auftrag kann übertragen werden. Fehlt ein vollständiger Beleg, bleibt der
 /// Versuch ungeklärt. Der Abgleich hat keinen Schreibaufruf beim Broker.
 pub trait Papierbroker {
     fn vorpruefung(&mut self, konto: &str, isin: &Isin) -> Result<Vorpruefung, Brokerausfall>;
-    fn sende(&mut self, order: &EuroTageslimit<'_>) -> Result<Brokerorder, Brokerausfall>;
+    fn versandverbindung(&mut self) -> Result<&mut dyn Papiersender, Brokerausfall>;
     /// Eine eindeutige Sicht auf genau den gesuchten Versuch. Mehrdeutige oder unvollständige
     /// Ordersichten sind ein Fehler. Aus einem Fehlen folgt keine Ablehnung beim Broker.
     fn suche(&mut self, anfrage: &Suche<'_>) -> Result<Option<Brokerorder>, Brokerausfall>;
@@ -275,6 +284,8 @@ impl Haltgrund {
 pub enum Pilotfehler {
     Vorpruefung(&'static str),
     Journal(JournalFehler),
+    Bereich(BereichFehler),
+    Bereichshalt(String),
     Halt(Haltgrund),
 }
 
@@ -288,7 +299,7 @@ impl From<JournalFehler> for Pilotfehler {
 #[derive(Debug)]
 pub struct Papierpilot {
     konto: String,
-    halt_datei: PathBuf,
+    daten: PathBuf,
     journal: Journal,
 }
 
@@ -316,7 +327,7 @@ impl Papierpilot {
         }
         Ok(Self {
             konto: konto.into(),
-            halt_datei: daten.join("HALT"),
+            daten,
             journal,
         })
     }
@@ -362,8 +373,16 @@ impl Papierpilot {
         jetzt: Zeitpunkt,
     ) -> Result<AuftragsZustand, Pilotfehler> {
         pruefe_start(self.stand(), probe, genehmigung, jetzt)?;
-        if crate::datei::datei_da(&self.halt_datei)? {
-            return Err(Pilotfehler::Vorpruefung("HALT-Datei vorhanden"));
+        // Bestehende Journale ohne Eröffnung bleiben für den Abgleich lesbar.
+        if !self.stand().hat_ibkr_papier_start() {
+            return Err(Pilotfehler::Vorpruefung(
+                "Der Eröffnungsbeleg für dieses Papierkonto fehlt im Journal",
+            ));
+        }
+        self.pruefe_halt()?;
+        let bereich = Bereich::<Papier>::laden(&self.daten).map_err(Pilotfehler::Bereich)?;
+        if bereich.konto() != self.konto {
+            return Err(Pilotfehler::Bereich(BereichFehler::FremdesKonto));
         }
         let auftrag = genehmigung.auftrag();
         let nachweis = broker
@@ -372,13 +391,19 @@ impl Papierpilot {
         pruefe_nachweis(self.stand(), &self.konto, genehmigung, &nachweis, jetzt).ok_or(
             Pilotfehler::Vorpruefung("Konto, Rechte, Kontrakt, Kurs oder Deckung nicht belegt"),
         )?;
-        if crate::datei::datei_da(&self.halt_datei)? {
-            return Err(Pilotfehler::Vorpruefung("HALT-Datei vorhanden"));
-        }
+        let sitzung = broker
+            .versandverbindung()
+            .map_err(|_| Pilotfehler::Vorpruefung("Aktuelle Gateway-Sitzung nicht belegt"))?;
+        self.pruefe_versand(&bereich, sitzung)?;
         let nr = auftrag.kennung.nr();
         let referenz = self.neue_referenz(nr, jetzt)?;
         self.journal
             .reserviere_auftrag(&Grenzen::standard(), TopfId::A, genehmigung)?;
+        // Bis zum Versandvermerk ist eine Ablehnung eindeutig und auch nach Absturz verwerfbar.
+        if let Err(fehler) = self.pruefe_versand(&bereich, sitzung) {
+            self.journal.melde(nr, &Meldung::Verworfen)?;
+            return Err(fehler);
+        }
         self.belege(&Eintrag::Versand(Versand {
             probe,
             nr,
@@ -387,13 +412,50 @@ impl Papierpilot {
             referenz: referenz.clone(),
             zeit: jetzt,
         }))?;
-        let meldung = broker.sende(&EuroTageslimit {
-            konto: &self.konto,
+        // Der Vermerk ist jetzt dauerhaft. Scheitert diese letzte Prüfung, darf nur der
+        // lesende Wiederanlauf diesen Versuch klären. Der Auftrag wird keinesfalls erneut gesendet.
+        let generation = crate::papierabgleich::fuer_versand_sperren(&self.daten)
+            .map_err(|_| Pilotfehler::Vorpruefung(crate::papierabgleich::FEHLT))?;
+        self.pruefe_versand(&bereich, sitzung)?;
+        let meldung = sitzung.sende(&EuroTageslimit {
+            bereich: &bereich,
             kontrakt: nachweis.kontrakt.id,
             referenz: &referenz,
             genehmigung,
         });
+        drop(generation);
         self.verarbeite(meldung.map(Some))
+    }
+
+    fn pruefe_halt(&self) -> Result<(), Pilotfehler> {
+        if crate::datei::datei_da(&self.daten.join("HALT"))? {
+            return Err(Pilotfehler::Vorpruefung("HALT-Datei vorhanden"));
+        }
+        crate::bereichshalt::pruefe(&self.daten, &self.daten).map_err(Pilotfehler::Bereichshalt)
+    }
+
+    fn pruefe_versand(
+        &mut self,
+        bereich: &Bereich<Papier>,
+        sitzung: &mut dyn Papiersender,
+    ) -> Result<(), Pilotfehler> {
+        let (port, konten) = sitzung.identitaet().map_err(|_| {
+            Pilotfehler::Vorpruefung("Identität der aktuellen Gateway-Sitzung fehlt")
+        })?;
+        crate::bereichshalt::pruefe_gatewaykonten(&self.daten, port, &konten)
+            .map_err(Pilotfehler::Bereichshalt)?;
+        let [konto] = konten.as_slice() else {
+            return Err(Pilotfehler::Bereich(BereichFehler::Gateway));
+        };
+        self.pruefe_halt()?;
+        if !crate::papierabgleich::frisch(bereich, &mut self.journal) {
+            return Err(Pilotfehler::Vorpruefung(crate::papierabgleich::FEHLT));
+        }
+        let baum = crate::programmbeleg::laufender_sammlerbaum(&self.daten)
+            .map_err(|_| Pilotfehler::Bereich(BereichFehler::Programmstand))?;
+        bereich
+            .pruefe_versand(port, konto, &baum)
+            .map_err(Pilotfehler::Bereich)
     }
 
     /// Der Wiederanlauf sendet nie. Eine Reservierung ohne Versandversuch wird verworfen.

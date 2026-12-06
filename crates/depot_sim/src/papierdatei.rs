@@ -105,6 +105,14 @@ impl Papierdatei {
         self.fehler.as_deref()
     }
 
+    fn versand_erlaubt(&self) -> Result<(), String> {
+        let daten = self
+            .pfad
+            .parent()
+            .ok_or("Papierkonto ohne Datenverzeichnis")?;
+        depot_journal::bereichshalt::pruefe(daten, daten)
+    }
+
     /// Schreibt den neuen Stand. Misslingt es, kehrt das Konto zu `vorher` zurueck, dem
     /// zuletzt geschriebenen Stand, und die Stoerung bleibt stehen.
     fn sichere(&mut self, vorher: Papierkonto) -> bool {
@@ -154,6 +162,9 @@ impl Broker for Papierdatei {
     }
 
     fn sende(&mut self, auftrag: &GenehmigterAuftrag) -> Sendeantwort {
+        if let Err(grund) = self.versand_erlaubt() {
+            return Sendeantwort::Abgelehnt(grund);
+        }
         let vorher = self.konto.clone();
         let antwort = self.konto.sende(auftrag);
         if self.sichere(vorher) {
@@ -164,6 +175,9 @@ impl Broker for Papierdatei {
     }
 
     fn sende_am(&mut self, auftrag: &GenehmigterAuftrag, zeit: Zeitpunkt) -> Sendeantwort {
+        if let Err(grund) = self.versand_erlaubt() {
+            return Sendeantwort::Abgelehnt(grund);
+        }
         let vorher = self.konto.clone();
         let antwort = self.konto.sende_am(auftrag, zeit);
         if self.sichere(vorher) {

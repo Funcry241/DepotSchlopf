@@ -1,0 +1,236 @@
+//! Die lokale Bindung eines IB-Gateway-Kontos an genau einen Depotbereich.
+//! Der Papierordner bleibt bestehen. Ein Echtgeldbereich entsteht ausdrücklich und setzt
+//! zusätzlich zum eigenen Ordner einen gültigen Umgebungsbeleg voraus.
+
+mod gatewaybeleg;
+
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::marker::PhantomData;
+use std::path::{Component, Path, PathBuf};
+
+use depot_kern::ibkr_papier::{KONTO_DATEI, kontonummer_gueltig};
+
+use crate::datei::{datei_da, kein_link_im_pfad, schreibe_atomar};
+
+const ECHT_BELEG: &str = "umgebung.txt";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Papier {}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Echt {}
+
+/// Ein über seinen lokalen Beleg identifiziertes Konto. Es gibt keine Konvertierung
+/// zwischen einem Papier- und einem Echtgeldbereich.
+///
+/// ```compile_fail,E0308
+/// use depot_journal::bereich::{Bereich, Echt, Papier};
+/// fn papierpilot(_: &Bereich<Papier>) {}
+/// fn verwechslung(echt: &Bereich<Echt>) { papierpilot(echt); }
+/// ```
+#[derive(PartialEq, Eq)]
+pub struct Bereich<T> {
+    basis: PathBuf,
+    daten: PathBuf,
+    konto: String,
+    port: u16,
+    art: PhantomData<T>,
+}
+
+// Auch Diagnoseausgaben sollen keine Kontonummer veröffentlichen.
+impl<T> fmt::Debug for Bereich<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Bereich")
+            .field("port", &self.port)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BereichFehler {
+    Kontonummer,
+    Kontobeleg,
+    FremdesKonto,
+    Gateway,
+    Programmstand,
+    Halt,
+    Echtfreigabe,
+}
+
+impl fmt::Display for BereichFehler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Kontonummer => "Die Kontonummer passt nicht zum Bereich.",
+            Self::Kontobeleg => "Der lokale Kontobeleg fehlt, ist ungültig oder nicht lesbar.",
+            Self::FremdesKonto => "Der Bereich ist bereits für ein anderes Konto eingerichtet.",
+            Self::Gateway => "Gateway-Port oder angemeldetes Konto passt nicht zum Bereich.",
+            Self::Programmstand => "Der laufende Programmstand stimmt nicht mit dem geprüften und aktiven Stand überein.",
+            Self::Halt => "Der Bereich oder der gesamte Dienst ist angehalten.",
+            Self::Echtfreigabe => "Für Echtgeldaufträge fehlt die persönliche Freigabe.",
+        })
+    }
+}
+
+impl std::error::Error for BereichFehler {}
+
+impl<T> Bereich<T> {
+    fn neu(basis: &Path, daten: PathBuf, konto: String, port: u16) -> Self {
+        Self {
+            basis: basis.to_owned(),
+            daten,
+            konto,
+            port,
+            art: PhantomData,
+        }
+    }
+
+    pub fn daten(&self) -> &Path {
+        &self.daten
+    }
+
+    pub fn konto(&self) -> &str {
+        &self.konto
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    fn versandbedingungen(&self, port: u16, konto: &str, baum: &str) -> Result<(), BereichFehler> {
+        if self.port != port || self.konto != konto {
+            return Err(BereichFehler::Gateway);
+        }
+        crate::bereichshalt::pruefe(&self.basis, &self.daten).map_err(|_| BereichFehler::Halt)?;
+        let aktiv = crate::programmbeleg::aktiver_stand(&self.basis)
+            .map_err(|_| BereichFehler::Programmstand)?;
+        if aktiv.baum != baum {
+            return Err(BereichFehler::Programmstand);
+        }
+        let geprueft = lies(&self.basis.join("geprueft.txt"))
+            .ok()
+            .flatten()
+            .ok_or(BereichFehler::Programmstand)?;
+        if geprueft
+            .lines()
+            .any(|z| z.strip_prefix("geprueft-v1;") == Some(baum))
+        {
+            Ok(())
+        } else {
+            Err(BereichFehler::Programmstand)
+        }
+    }
+}
+
+impl Bereich<Papier> {
+    /// Lädt die bisherige Papierkonto-Konfiguration am bisherigen Ort.
+    pub fn laden(daten: &Path) -> Result<Self, BereichFehler> {
+        let text = lies(&daten.join(KONTO_DATEI))?.ok_or(BereichFehler::Kontobeleg)?;
+        let konto = text.trim();
+        if !kontonummer_gueltig(konto) {
+            return Err(BereichFehler::Kontonummer);
+        }
+        Ok(Self::neu(daten, daten.to_owned(), konto.to_owned(), 4002))
+    }
+
+    /// Prüft den aktuellen Kontobeleg und die tatsächlichen Verbindungsdaten unmittelbar
+    /// vor dem Senden. Der Aufrufer ermittelt den Baum aus dem laufenden Programm.
+    pub fn pruefe_versand(&self, port: u16, konto: &str, baum: &str) -> Result<(), BereichFehler> {
+        if Self::laden(&self.basis)?.konto != self.konto {
+            return Err(BereichFehler::Kontobeleg);
+        }
+        self.versandbedingungen(port, konto, baum)
+    }
+}
+
+pub(super) fn echtkonto_gueltig(konto: &str) -> bool {
+    konto
+        .strip_prefix('U')
+        .is_some_and(|nr| (1..=20).contains(&nr.len()) && nr.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn pfad_pruefen(pfad: &Path) -> Result<(), BereichFehler> {
+    if pfad.components().any(|teil| teil == Component::ParentDir) {
+        return Err(BereichFehler::Kontobeleg);
+    }
+    kein_link_im_pfad(pfad).map_err(|_| BereichFehler::Kontobeleg)
+}
+
+fn lies(pfad: &Path) -> Result<Option<String>, BereichFehler> {
+    pfad_pruefen(pfad)?;
+    if !datei_da(pfad).map_err(|_| BereichFehler::Kontobeleg)? {
+        return Ok(None);
+    }
+    fs::read_to_string(pfad)
+        .map(Some)
+        .map_err(|_| BereichFehler::Kontobeleg)
+}
+
+fn einrichtung_sperren(ordner: &Path) -> Result<fs::File, BereichFehler> {
+    let pfad = ordner.join("einrichtung.lock");
+    pfad_pruefen(&pfad)?;
+    datei_da(&pfad).map_err(|_| BereichFehler::Kontobeleg)?;
+    let sperre = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(pfad)
+        .map_err(|_| BereichFehler::Kontobeleg)?;
+    sperre.lock().map_err(|_| BereichFehler::Kontobeleg)?;
+    Ok(sperre)
+}
+
+impl Bereich<Echt> {
+    /// Liest zwei vollständige Zeilen aus daten/echt/umgebung.txt: `echt` und das U-Konto.
+    /// Allein das Vorhandensein eines Verzeichnisses richtet keinen Echtgeldbereich ein.
+    pub fn laden(daten: &Path) -> Result<Option<Self>, BereichFehler> {
+        let echt = daten.join("echt");
+        let Some(text) = lies(&echt.join(ECHT_BELEG))? else {
+            return Ok(None);
+        };
+        let mut zeilen = text.lines();
+        if zeilen.next() != Some("echt") {
+            return Err(BereichFehler::Kontobeleg);
+        }
+        let konto = zeilen
+            .next()
+            .filter(|k| echtkonto_gueltig(k))
+            .ok_or(BereichFehler::Kontobeleg)?;
+        if zeilen.next().is_some() {
+            return Err(BereichFehler::Kontobeleg);
+        }
+        Ok(Some(Self::neu(daten, echt, konto.to_owned(), 4001)))
+    }
+
+    /// Erstellt den lokalen Beleg. Eine Wiederholung mit demselben Konto ist idempotent.
+    /// Ein bestehender Beleg für ein anderes Konto oder ein ungültiger Beleg bleibt erhalten.
+    pub fn einrichten(daten: &Path, konto: &str) -> Result<Self, BereichFehler> {
+        if !echtkonto_gueltig(konto) {
+            return Err(BereichFehler::Kontonummer);
+        }
+        let ordner = daten.join("echt");
+        pfad_pruefen(&ordner)?;
+        fs::create_dir_all(&ordner).map_err(|_| BereichFehler::Kontobeleg)?;
+        let _sperre = einrichtung_sperren(&ordner)?;
+        match Self::laden(daten)? {
+            Some(alt) if alt.konto == konto => Ok(alt),
+            Some(_) => Err(BereichFehler::FremdesKonto),
+            None => {
+                let text = format!("echt\n{konto}\n");
+                schreibe_atomar(&ordner.join(ECHT_BELEG), text.as_bytes())
+                    .map_err(|_| BereichFehler::Kontobeleg)?;
+                Ok(Self::neu(daten, ordner, konto.to_owned(), 4001))
+            }
+        }
+    }
+
+    /// E3 muss später eine persönliche, an die einzelne Aktion gebundene Freigabe belegen.
+    /// E1 allein erteilt keine Versandberechtigung für Echtgeld.
+    pub fn pruefe_versand(&self, port: u16, konto: &str, baum: &str) -> Result<(), BereichFehler> {
+        if Self::laden(&self.basis)?.is_none_or(|aktuell| aktuell.konto != self.konto) {
+            return Err(BereichFehler::Kontobeleg);
+        }
+        self.versandbedingungen(port, konto, baum)?;
+        Err(BereichFehler::Echtfreigabe)
+    }
+}

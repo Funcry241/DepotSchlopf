@@ -42,6 +42,7 @@ run.cmd sichern          Daten am eingestellten Ziel sichern und prüfen\n  \
 run.cmd sicherungsprobe <Ordner>  Sicherung in einer temporären Kopie prüfen\n  \
 run.cmd update prüfen   neue Stände auf main suchen und das Angebot speichern\n  \
 run.cmd update           neuen Stand im Prüfordner mit dem Gate prüfen, nur dann vorwärts einspielen\n  \
+run.cmd ibkr echt prüfen   eingerichtetes Echtgeld-Gateway lesend identifizieren\n  \
 run.cmd hilfe            diese Hilfe\nOptionen: --basis <ref> (Standard origin/main)";
 
 /// Offene Reste frueherer Laeufe: Eine liegengebliebene Sperrdatei bedeutet einen Absturz

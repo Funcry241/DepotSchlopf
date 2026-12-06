@@ -14,7 +14,20 @@ pub(super) struct Auszug {
     pub(super) bericht: String,
 }
 
-fn datum(art: Art, text: &str, abrechnungstag: Option<Datum>, stand: &Stand) -> Option<Datum> {
+pub(super) fn datum(
+    art: Art,
+    text: &str,
+    abrechnungstag: &mut Option<Datum>,
+    stand: &Stand,
+) -> Option<Datum> {
+    if art == Art::Abrechnungstag {
+        *abrechnungstag = Datum::lies(text);
+    }
+    let bezug = if matches!(art, Art::Abschluss | Art::NotbremseFreigabe) {
+        abrechnungstag.take()
+    } else {
+        *abrechnungstag
+    };
     let feld = |n| text.split(';').nth(n);
     let tag = |n| Datum::lies(feld(n)?);
     let zeit = |n| Zeitpunkt::lies(feld(n)?);
@@ -55,8 +68,8 @@ fn datum(art: Art, text: &str, abrechnungstag: Option<Datum>, stand: &Stand) -> 
             let sekunden = obj.feld("zeit").or_else(|| obj.feld("start"))?.ganz()?;
             frankfurt(Zeitpunkt::aus_sekunden(sekunden)?)
         }
-        Art::Auftrag | Art::Zustand | Art::Stopp => orderdatum(art, text, abrechnungstag),
-        Art::Topf => abrechnungstag,
+        Art::Auftrag | Art::Zustand | Art::Stopp => orderdatum(art, text, bezug),
+        Art::Topf => bezug,
         Art::Format | Art::KiGrenzen | Art::IbkrPilot | Art::IbkrPapierStart => None,
     }
 }
@@ -83,13 +96,7 @@ pub(super) fn auszug(zeitraum: Zeitraum, stand: &Stand, eintraege: &[(Art, Strin
     let mut undatiert = 0_usize;
     let mut abrechnungstag = None;
     for (index, (art, text)) in eintraege.iter().enumerate() {
-        if *art == Art::Abrechnungstag {
-            abrechnungstag = Datum::lies(text);
-        }
-        let tag = datum(*art, text, abrechnungstag, stand);
-        if matches!(art, Art::Abschluss | Art::NotbremseFreigabe) {
-            abrechnungstag = None;
-        }
+        let tag = datum(*art, text, &mut abrechnungstag, stand);
         let Some(tag) = tag else {
             undatiert = undatiert.saturating_add(1);
             continue;
@@ -110,7 +117,7 @@ pub(super) fn auszug(zeitraum: Zeitraum, stand: &Stand, eintraege: &[(Art, Strin
         // Ein eingerückter Block zeigt den Journaleintrag als Text, auch wenn er Markdown enthält.
         let _ = writeln!(
             aus.bericht,
-            "\n**{tag} · {} · Journalzeile {}**\n\n    {text}",
+            "\n**{tag} · Papier · internes Depot · {} · Journalzeile {}**\n\n    {text}",
             art.name(),
             index.saturating_add(2)
         );
@@ -160,7 +167,10 @@ mod tests {
             .collect();
         let aus = auszug(zeitraum, &Stand::default(), &eintraege);
         assert!(aus.bericht.contains("Nachricht ab Mitternacht"));
-        assert!(aus.bericht.contains("Journalzeile 3"));
+        assert!(
+            aus.bericht
+                .contains("Papier · internes Depot · nachricht · Journalzeile 3")
+        );
         assert!(aus.bericht.contains("A;12345;"));
         assert!(
             aus.bericht

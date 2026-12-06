@@ -126,6 +126,28 @@ fn uhr() -> Option<Zeitpunkt> {
     Zeitpunkt::aus_sekunden(i64::try_from(sekunden).ok()?)
 }
 
+fn start_erlaubt(wurzel: &Path) -> Result<(), String> {
+    let daten = wurzel.join("daten");
+    depot_journal::bereichshalt::pruefe(&daten, &daten)?;
+    if daten
+        .join("update_offen.txt")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        return Err("Das Update ist noch nicht bestätigt. Kein Papiertag während der Probezeit; danach erneut starten.".into());
+    }
+    // Nach einem Sicherheitsabbruch des Sammlers beginnt kein Papiertag, auch nicht von Hand:
+    // Seine Teilkurse werden nie verwendet (Maus, Restbefund zu #34).
+    if let Some(grund) = depot_journal::kurssperre::kurssperre(&daten) {
+        return Err(format!(
+            "daten/{} liegt ({grund}). Kein Papiertag, bis ein Mensch geprüft und die Sperre \
+             in der Einrichtung aufgehoben hat",
+            depot_journal::kurssperre::KURSSPERRE
+        ));
+    }
+    Ok(())
+}
+
 /// Startet den Papiertag mit optionaler Anlassprüfung für automatische Läufe.
 pub fn papier_starten(
     wurzel: &Path,
@@ -135,23 +157,8 @@ pub fn papier_starten(
     maus: &mut dyn Berater,
     anlass_pruefen: bool,
 ) -> Result<Vec<String>, String> {
-    if wurzel
-        .join("daten/update_offen.txt")
-        .try_exists()
-        .map_err(|e| e.to_string())?
-    {
-        return Err("Das Update ist noch nicht bestätigt. Kein Papiertag während der Probezeit; danach erneut starten.".into());
-    }
+    start_erlaubt(wurzel)?;
     let mut zeilen = Vec::new();
-    // Nach einem Sicherheitsabbruch des Sammlers beginnt kein Papiertag, auch nicht von Hand:
-    // Seine Teilkurse werden nie verwendet (Maus, Restbefund zu #34).
-    if let Some(grund) = depot_journal::kurssperre::kurssperre(&wurzel.join("daten")) {
-        return Err(format!(
-            "daten/{} liegt ({grund}). Kein Papiertag, bis ein Mensch geprüft und die Sperre \
-             in der Einrichtung aufgehoben hat",
-            depot_journal::kurssperre::KURSSPERRE
-        ));
-    }
     let pfad = wurzel.join("daten").join("journal.txt");
     let mut j = Journal::oeffnen(&pfad).map_err(|e| {
         format!(

@@ -231,7 +231,7 @@ pub(crate) fn datei_da(pfad: &Path) -> Result<bool, JournalFehler> {
 
 /// Synchronisiert den Verzeichniseintrag einer neuen oder umbenannten Datei.
 #[cfg(unix)]
-fn verzeichnis_sync(pfad: &Path) -> Result<(), String> {
+pub(crate) fn verzeichnis_sync(pfad: &Path) -> Result<(), String> {
     let dir = pfad
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
@@ -248,7 +248,7 @@ fn verzeichnis_sync(pfad: &Path) -> Result<(), String> {
     clippy::unnecessary_wraps,
     reason = "gleiche Schnittstelle wie unter Unix"
 )]
-fn verzeichnis_sync(_: &Path) -> Result<(), String> {
+pub(crate) fn verzeichnis_sync(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -272,7 +272,7 @@ fn sync(datei: &File, was: &'static str) -> std::io::Result<()> {
 /// umbenennen, Verzeichnis synchronisieren. Eine liegen gebliebene Zwischendatei wird zuerst
 /// entfernt; das entfernt nur ihren Namen, nie das Ziel eines Links (K12-01). Eine fremde
 /// Datei wird nie geoeffnet, und das Umbenennen ersetzt nur den Namen des Ziels.
-fn schreibe_atomar(ziel: &Path, inhalt: &[u8]) -> Result<(), String> {
+pub(crate) fn schreibe_atomar(ziel: &Path, inhalt: &[u8]) -> Result<(), String> {
     let mut name = ziel.as_os_str().to_owned();
     name.push(".tmp");
     let tmp = PathBuf::from(name);
@@ -844,6 +844,10 @@ impl Journal {
 
     pub fn stand(&self) -> &Stand {
         &self.stand
+    }
+
+    pub(crate) fn liegt_an(&self, pfad: &Path) -> bool {
+        self.vermerk == vermerk_pfad(pfad)
     }
 
     /// Der bestaetigte Stand: Laenge in Byte und Kette der letzten Zeile. Er gehoert in den

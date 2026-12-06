@@ -1008,6 +1008,26 @@ fn kurssperre_haelt_auch_den_handstart() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn bereichshalt_und_nothalt_verhindern_den_papiertag_vor_der_einrichtung() -> Result<(), String> {
+    for gemeinsam in [false, true] {
+        let ort = Ort::neu()?;
+        let daten = ort.dir.join("daten");
+        if gemeinsam {
+            depot_journal::bereichshalt::nothalt(&daten)?;
+        } else {
+            depot_journal::bereichshalt::setzen(&daten)?;
+        }
+        let lauf =
+            depot_sim::papierlauf::papier(&ort.dir, tag(5)?, &universum()?, &mut Stumm, &mut Stumm);
+        let erwartet = if gemeinsam { "Not-Halt" } else { "angehalten" };
+        assert!(lauf.is_err_and(|grund| grund.contains(erwartet)));
+        assert!(!daten.join("papierkonto.txt").exists());
+        assert!(!daten.join("journal.txt").exists());
+    }
+    Ok(())
+}
+
 /// Abruf je Boerse (Wolfgang, 05.11.2026): Werte verschiedener Boersen werden je kurz nach
 /// ihrem Schluss abgerufen. Das Alter eines Kurses misst sich an seinem eigenen Abruf, nicht am
 /// spaetesten Abruf des Tages: Der Xetra-Kurs von 17:40 Uhr ist nicht zu alt, nur weil ein

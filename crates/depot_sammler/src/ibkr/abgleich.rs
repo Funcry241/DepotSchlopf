@@ -16,7 +16,7 @@ use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_kern::{Cent, Isin, Topf, TopfId};
 use depot_regelwerk::Richtung;
 
-use super::{Auszug, ausfuehrungen, auszug, hole, kontonummer, saldo_text, verbinde};
+use super::{Auszug, ausfuehrungen, auszug, hole, papierbereich, saldo_text, verbinde};
 
 fn ordner(wurzel: &Path, konto: &str) -> PathBuf {
     wurzel.join("daten").join("ibkr-papier").join(konto)
@@ -34,8 +34,9 @@ fn ausgang(ergebnis: Result<(), String>) -> ExitCode {
 
 pub(crate) fn einrichten(wurzel: &Path) -> ExitCode {
     ausgang((|| {
-        let konto = kontonummer(wurzel)?;
-        let ordner = ordner(wurzel, &konto);
+        let papier = papierbereich(wurzel)?;
+        let konto = papier.konto();
+        let ordner = ordner(wurzel, konto);
         std::fs::create_dir_all(&ordner).map_err(|_| "Journalordner nicht verfügbar.")?;
         let pfad = ordner.join("journal.txt");
         if !Journal::eingerichtet(&pfad).map_err(|_| "Journal nicht prüfbar.")? {
@@ -44,11 +45,11 @@ pub(crate) fn einrichten(wurzel: &Path) -> ExitCode {
         let mut journal = Journal::oeffnen(&pfad).map_err(|_| "Journal nicht verfügbar.")?;
         if !journal.stand().toepfe().is_empty() {
             bereich(journal.stand())?;
-            journal.stand().ibkr_papier_ueberschuss(&konto)?;
+            journal.stand().ibkr_papier_ueberschuss(konto)?;
             println!("[IBKR-Papier] Journal bereits eingerichtet.");
             return Ok(());
         }
-        eroeffne(&mut journal, &konto, &hole(&konto)?)?;
+        eroeffne(&mut journal, konto, &hole(&papier)?)?;
         println!(
             "[IBKR-Papier] Separates Journal eingerichtet. Handelsbudget: {}.",
             LANGFRIST.startkapital
@@ -184,22 +185,26 @@ fn vergleiche(
 
 pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
     ausgang((|| {
-        let konto = kontonummer(wurzel)?;
-        let ordner = ordner(wurzel, &konto);
+        let papier = papierbereich(wurzel)?;
+        let konto = papier.konto();
+        let ordner = ordner(wurzel, konto);
         let pfad = ordner.join("journal.txt");
         let mut journal = Journal::oeffnen(&pfad).map_err(|_| "Journal nicht verfügbar.")?;
-        bereich(journal.stand())?;
-        let ueberschuss = journal.stand().ibkr_papier_ueberschuss(&konto)?;
         let beginn = crate::jetzt().ok_or("Uhrzeit nicht verfügbar.")?;
         let tag = beginn.frankfurt_tag().ok_or("Datum nicht verfügbar.")?;
+        let mut abgleich =
+            depot_journal::papierabgleich::Papierabgleich::beginne(&papier, &mut journal, tag)?;
+        let journal = abgleich.journal();
+        bereich(journal.stand())?;
+        let ueberschuss = journal.stand().ibkr_papier_ueberschuss(konto)?;
         let nach_schluss = ausfuehrungen::nach_schluss(tag, beginn);
         let mut saldenbericht = None;
         let mut kontostruktur = None;
         let mut ausfuehrungen = None;
         let mut fehlercode = "gateway";
         let vergleich: Result<(), String> = (|| {
-            let client = verbinde(false)?;
-            let (auszug, struktur) = auszug(&client, &konto, false, true)?;
+            let client = verbinde(&papier, false)?;
+            let (auszug, struktur) = auszug(&client, &papier, false, true)?;
             kontostruktur = Some(struktur);
             saldenbericht = Some(format!(
                 "Abgerechnetes Bargeld: {}. Verfügbare Mittel: {}.",
@@ -207,7 +212,7 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
                 saldo_text(auszug.salden.verfuegbar),
             ));
             if nach_schluss {
-                ausfuehrungen = Some(ausfuehrungen::lesen(&client, &konto, tag));
+                ausfuehrungen = Some(ausfuehrungen::lesen(&client, &papier, tag));
             }
             fehlercode = "zuordnung";
             let text = match std::fs::read_to_string(ordner.join("kontrakte.txt")) {
@@ -217,7 +222,7 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
             };
             let karte = kontrakte(&text)?;
             fehlercode = "abgleich";
-            vergleiche(journal.stand(), &konto, &auszug, &karte)
+            vergleiche(journal.stand(), konto, &auszug, &karte)
         })();
         if let Some(bericht) = &saldenbericht {
             println!("[IBKR-Papier] {bericht}");
@@ -243,7 +248,7 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
         if let Some(Err(e)) = ausfuehrungen {
             return Err(e.text().into());
         }
-        Ok(())
+        abgleich.abschliessen()
     })())
 }
 
