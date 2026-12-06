@@ -1,6 +1,127 @@
 use super::*;
 
 #[test]
+fn profilkopf_zeigt_das_starteigene_papierprofil_auf_jeder_seite() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let konto = "DU98761234";
+    fs::write(wurzel.join("daten/ibkr-papierkonto.txt"), konto).map_err(|e| e.to_string())?;
+    let d = dienst(wurzel.clone(), false);
+    let zeit = donnerstag(12, 0)?;
+
+    for pfad in [
+        "/",
+        "/papier/",
+        "/papier/depot?profil=echtgeld",
+        "/papier/einrichtung",
+    ] {
+        let html = get(&d, pfad, zeit);
+        assert!(html.starts_with("HTTP/1.1 200 "), "{pfad}");
+        assert!(
+            html.contains("<html lang=\"de\" data-betriebsprofil=\"papiergeld\">"),
+            "{pfad}"
+        );
+        let profilkopf = some(
+            html.split_once("class=\"profilkopf\"")
+                .and_then(|(_, kopf)| kopf.split_once("</div>"))
+                .map(|(kopf, _)| kopf),
+            pfad,
+        )?;
+        assert!(
+            profilkopf.contains("<strong aria-current=\"true\">Papiergeld</strong>"),
+            "{pfad}"
+        );
+        assert!(
+            profilkopf.contains("<a href=\"/echt/\">Echtgeld</a>"),
+            "{pfad}"
+        );
+        assert!(profilkopf.contains("••••1234"), "{pfad}");
+        assert!(!profilkopf.contains(konto), "{pfad}");
+    }
+
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[test]
+fn profilwechsel_aendert_nur_die_ansicht() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let kontopfad = daten.join("ibkr-papierkonto.txt");
+    let journalpfad = daten.join("journal.txt");
+    let konto = "DU98761234\n";
+    let journal = depot_journal::inhalt_fuer(&[(depot_journal::Art::Topf, "A;100000;")]);
+    fs::write(&kontopfad, konto).map_err(|e| e.to_string())?;
+    fs::write(&journalpfad, &journal).map_err(|e| e.to_string())?;
+    let d = dienst(wurzel.clone(), false);
+    let zeit = donnerstag(12, 0)?;
+
+    let papier = get(&d, "/papier/", zeit);
+    assert!(papier.contains("<strong aria-current=\"true\">Papiergeld</strong>"));
+    assert!(papier.contains("<a href=\"/echt/\">Echtgeld</a>"));
+
+    let echt = get(&d, "/echt/", zeit);
+    assert!(echt.starts_with("HTTP/1.1 200 "));
+    assert!(echt.contains("data-betriebsprofil=\"echtgeld\""));
+    assert!(echt.contains("<strong aria-current=\"true\">Echtgeld</strong>"));
+    assert!(echt.contains("<a href=\"/papier/\">Papiergeld</a>"));
+    assert!(echt.contains("<h1>Echtgeld nicht eingerichtet</h1>"));
+    assert!(!echt.contains("••••1234"));
+    assert!(!echt.contains("<form"));
+    assert!(!echt.contains("<script"));
+    assert!(!echt.contains("data-teil="));
+    assert!(!echt.to_ascii_lowercase().contains("set-cookie:"));
+
+    let zurueck = get(&d, "/papier/", zeit);
+    assert!(zurueck.contains("<strong aria-current=\"true\">Papiergeld</strong>"));
+    assert_eq!(
+        fs::read_to_string(kontopfad).map_err(|e| e.to_string())?,
+        konto
+    );
+    assert_eq!(fs::read(journalpfad).map_err(|e| e.to_string())?, journal);
+    assert!(!daten.join("echt").exists());
+    {
+        let zustand = d.sperre();
+        assert!(zustand.laufend.is_none());
+        assert!(zustand.warteschlange.is_empty());
+        assert!(zustand.verlauf.is_empty());
+    }
+
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[test]
+fn nicht_eingerichteter_echtgeldpfad_greift_nicht_auf_papierkonto_zu() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let kontopfad = wurzel.join("daten/ibkr-papierkonto.txt");
+    let konto = "DU98761234\n";
+    fs::write(&kontopfad, konto).map_err(|e| e.to_string())?;
+    let d = dienst(wurzel.clone(), false);
+    let zeit = donnerstag(12, 0)?;
+
+    let html = get(&d, "/echt/ibkr-papier", zeit);
+    assert!(html.starts_with("HTTP/1.1 404 "));
+    assert!(!html.contains("data-betriebsprofil=\"papiergeld\""));
+    assert!(!html.contains("••••1234"));
+
+    for pfad in ["/echt/", "/echt/ibkr-papier"] {
+        let post = formular_post(pfad, &format!("t={TOKEN}&konto=DU7654321"));
+        assert_eq!(
+            status(&behandle(&d, &Attrappe::default(), &post, zeit))?,
+            404,
+            "{pfad}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(kontopfad).map_err(|e| e.to_string())?,
+        konto
+    );
+
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[test]
 fn auftrag_laeuft_mit_protokoll_und_eindeutiger_kennung() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let t = donnerstag(12, 0)?;

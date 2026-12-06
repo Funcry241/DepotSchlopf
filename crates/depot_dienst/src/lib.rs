@@ -343,6 +343,13 @@ fn sicherungsinfo(d: &Dienst, jetzt: Zeitpunkt) -> String {
     sicherung::abschnitt(&ziel, &status, hinweis.as_deref())
 }
 
+fn profilkopf(d: &Dienst) -> seiten::Profilkopf {
+    seiten::Profilkopf::neu(
+        seiten::Betriebsprofil::Papiergeld,
+        ibkr_papier::konto(d).as_deref(),
+    )
+}
+
 fn betriebsleiste(d: &Dienst, tag: Option<depot_kern::Datum>) -> String {
     let kurssperre = seiten::kurssperre_status(&d.wurzel.join("daten"), tag);
     let z = d.sperre();
@@ -391,7 +398,11 @@ fn live_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
         seiten::meldung(abfrage),
         &inhalt,
         d.version.as_deref(),
-        (&betriebsleiste(d, heute(jetzt)), &update_leiste(d)),
+        (
+            profilkopf(d),
+            &betriebsleiste(d, heute(jetzt)),
+            &update_leiste(d),
+        ),
         seiten::meldungs_aktion(abfrage),
     );
     antwort(200, HTML, s.as_bytes())
@@ -491,7 +502,7 @@ fn einrichtungsseite(
         gemini::seiten_meldung(&a.abfrage),
         &inhalt,
         d.version.as_deref(),
-        (&betriebsleiste(d, tag), &update_leiste(d)),
+        (profilkopf(d), &betriebsleiste(d, tag), &update_leiste(d)),
         seiten::meldungs_aktion(&a.abfrage),
     );
     antwort(200, HTML, seite.as_bytes())
@@ -505,12 +516,11 @@ fn depot_version(d: &Dienst) -> Option<u64> {
     z.lage.as_ref().map(|lage| lage.depot_version)
 }
 
-fn depot_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
+fn depot_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt, teil: bool) -> Vec<u8> {
     use depot_lage::depotverlauf::Zeitraum;
     let abfrage = formular(a.abfrage.as_bytes()).unwrap_or_default();
     let zeitraum = Zeitraum::aus_abfrage(feld(&abfrage, "zeitraum").unwrap_or_default());
     let version = depot_version(d);
-    let teil = a.pfad == "/teil/depot";
     if teil
         && (version.is_none() || feld(&abfrage, "stand").and_then(|s| s.parse().ok()) == version)
     {
@@ -539,17 +549,21 @@ fn depot_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
         None,
         &inhalt,
         d.version.as_deref(),
-        (&betriebsleiste(d, heute(jetzt)), &update_leiste(d)),
+        (
+            profilkopf(d),
+            &betriebsleiste(d, heute(jetzt)),
+            &update_leiste(d),
+        ),
         seiten::meldungs_aktion(&a.abfrage),
     );
     antwort(200, HTML, html.as_bytes())
 }
 
-fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
+fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) -> Vec<u8> {
     let tag = heute(jetzt);
-    match a.pfad.as_str() {
+    match pfad {
         "/" => live_seite(d, a, jetzt),
-        "/depot" | "/teil/depot" => depot_seite(d, a, jetzt),
+        "/depot" | "/teil/depot" => depot_seite(d, a, jetzt, pfad == "/teil/depot"),
         "/gespraeche" => gespraechsseite(d, a, tag),
         "/neuroschlopf/belegpruefung" => belegpruefung::get(d, tag, &a.abfrage),
         "/neuroschlopf" => {
@@ -614,9 +628,11 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
                 seiten::update_aktionen(&d.token, &d.start, &z, update).as_bytes(),
             )
         }
-        "/desktop-dialog" | "/teil/desktop-dialog" => desktopdialog_seite(d, a, jetzt),
+        "/desktop-dialog" | "/teil/desktop-dialog" => {
+            desktopdialog_seite(d, a, jetzt, pfad == "/desktop-dialog")
+        }
         "/bestaetigen" => auftrag_bestaetigen(d, a, jetzt),
-        "/protokoll" | "/protokoll.txt" => protokoll_lesen(d, a, tag),
+        "/protokoll" | "/protokoll.txt" => protokoll_lesen(d, a, tag, pfad == "/protokoll.txt"),
         "/einrichtung" => einrichtungsseite(d, u, a, jetzt, tag),
         "/app.js" => {
             // Rust-Quelltext normalisierte im früheren Literal CRLF bereits beim Einlesen.
@@ -657,7 +673,7 @@ fn gespraechsseite(d: &Dienst, a: &Anfrage, heute: Option<depot_kern::Datum>) ->
         None,
         &inhalt,
         d.version.as_deref(),
-        (&betriebsleiste(d, heute), &update_leiste(d)),
+        (profilkopf(d), &betriebsleiste(d, heute), &update_leiste(d)),
         ("", ""),
     );
     antwort(200, HTML, seite.as_bytes())
@@ -687,7 +703,12 @@ fn verbindungsstatus(d: &Dienst, tag: Option<depot_kern::Datum>) -> Vec<u8> {
     antwort(200, HTML, text.as_bytes())
 }
 
-fn protokoll_lesen(d: &Dienst, a: &Anfrage, tag: Option<depot_kern::Datum>) -> Vec<u8> {
+fn protokoll_lesen(
+    d: &Dienst,
+    a: &Anfrage,
+    tag: Option<depot_kern::Datum>,
+    rohtext: bool,
+) -> Vec<u8> {
     let formular = formular(a.abfrage.as_bytes()).unwrap_or_default();
     let Some(kennung) = feld(&formular, "lauf").filter(|k| protokoll::gueltige_kennung(k)) else {
         return seiten::fehler(400, "Wähle ein Protokoll unter Live aus.");
@@ -695,7 +716,7 @@ fn protokoll_lesen(d: &Dienst, a: &Anfrage, tag: Option<depot_kern::Datum>) -> V
     match protokoll::lesen(&d.wurzel, kennung) {
         Ok(text) => {
             let text = d.protokoll_datei_bereinigen(&text);
-            if a.pfad == "/protokoll.txt" {
+            if rohtext {
                 return antwort(200, "text/plain; charset=utf-8", text.as_bytes());
             }
             let inhalt = format!(
@@ -709,7 +730,7 @@ fn protokoll_lesen(d: &Dienst, a: &Anfrage, tag: Option<depot_kern::Datum>) -> V
                 None,
                 &inhalt,
                 d.version.as_deref(),
-                (&betriebsleiste(d, tag), &update_leiste(d)),
+                (profilkopf(d), &betriebsleiste(d, tag), &update_leiste(d)),
                 seiten::meldungs_aktion(&a.abfrage),
             );
             antwort(200, HTML, html.as_bytes())
@@ -738,14 +759,14 @@ fn zeitplan_aus_formular(f: &[(String, String)]) -> Option<Zeitplan> {
     })
 }
 
-fn desktopdialog_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
+fn desktopdialog_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt, ganze_seite: bool) -> Vec<u8> {
     let id = a
         .abfrage
         .strip_prefix("id=")
         .filter(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
         .unwrap_or_default();
     let inhalt = desktopdialog::inhalt(d, id);
-    let seite = if a.pfad == "/desktop-dialog" {
+    let seite = if ganze_seite {
         seiten::rahmen(
             "/einrichtung",
             None,
@@ -754,7 +775,11 @@ fn desktopdialog_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
                 "<section><h2>Windows-Dialog</h2><div data-teil=\"/teil/desktop-dialog?id={id}\">{inhalt}</div></section>"
             ),
             d.version.as_deref(),
-            (&betriebsleiste(d, heute(jetzt)), &update_leiste(d)),
+            (
+                profilkopf(d),
+                &betriebsleiste(d, heute(jetzt)),
+                &update_leiste(d),
+            ),
             ("", ""),
         )
     } else {
@@ -778,6 +803,7 @@ fn post(
     a: &Anfrage,
     jetzt: Zeitpunkt,
     hintergrund: Option<desktopdialog::Umgebung<'_>>,
+    pfad: &str,
 ) -> Vec<u8> {
     if !herkunft_erlaubt(a.kopf("origin")) {
         return seiten::fehler(403, "Abgelehnt: fremde Herkunft");
@@ -794,10 +820,10 @@ fn post(
             "Diese Seite ist veraltet. Öffne Live oder die Einrichtung erneut und wiederhole die Aktion.",
         );
     }
-    if let Some(antwort) = desktopdialog::post(d, u, hintergrund, &a.pfad, &f, jetzt) {
+    if let Some(antwort) = desktopdialog::post(d, u, hintergrund, pfad, &f, jetzt) {
         return antwort;
     }
-    match a.pfad.as_str() {
+    match pfad {
         "/ausfuehren" => auftrag_einreihen(d, &f, jetzt),
         "/update-freigabe" => update_freigabe_starten(d, &f),
         "/export" => analyse::exportieren(d, u, jetzt, &f),
@@ -936,7 +962,11 @@ fn auftrag_bestaetigen(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
         None,
         &inhalt,
         d.version.as_deref(),
-        (&betriebsleiste(d, heute(jetzt)), &update_leiste(d)),
+        (
+            profilkopf(d),
+            &betriebsleiste(d, heute(jetzt)),
+            &update_leiste(d),
+        ),
         seiten::meldungs_aktion(&a.abfrage),
     );
     antwort(200, HTML, seite.as_bytes())
@@ -1158,10 +1188,21 @@ fn behandle_anfrage(
     if !host_erlaubt(a.kopf("host")) {
         return seiten::fehler(403, "Abgelehnt: fremder Host");
     }
+    if a.methode == "GET" && matches!(a.pfad.as_str(), "/echt" | "/echt/") {
+        return antwort(200, HTML, seiten::echtgeld_nicht_eingerichtet().as_bytes());
+    }
+    if a.pfad == "/echt" || a.pfad.starts_with("/echt/") {
+        return antwort(
+            404,
+            "text/plain; charset=utf-8",
+            b"Echtgeld nicht eingerichtet.",
+        );
+    }
+    let pfad = http::papierpfad(&a.pfad);
     match a.methode.as_str() {
-        "GET" => get(d, u, a, jetzt),
-        "POST" if a.pfad == http::ESTR_IMPORT => analyse::massstab::importieren(d, a),
-        "POST" => post(d, u, a, jetzt, hintergrund),
+        "GET" => get(d, u, a, jetzt, pfad),
+        "POST" if pfad == http::ESTR_IMPORT => analyse::massstab::importieren(d, a),
+        "POST" => post(d, u, a, jetzt, hintergrund, pfad),
         _ => seiten::fehler(405, "Nur GET und POST"),
     }
 }

@@ -20,6 +20,16 @@ pub const RUMPF_MAX: usize = 16 * 1024;
 pub(crate) const ESTR_IMPORT: &str = "/estr-import";
 pub(crate) const ESTR_MAX: usize = 2 * 1024 * 1024;
 
+/// Die bisherigen URLs bleiben als Papierpfade erreichbar.
+pub(crate) fn papierpfad(pfad: &str) -> &str {
+    if pfad == "/papier" {
+        return "/";
+    }
+    pfad.strip_prefix("/papier")
+        .filter(|rest| rest.starts_with('/'))
+        .unwrap_or(pfad)
+}
+
 /// Eine gelesene Anfrage.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Anfrage {
@@ -123,7 +133,7 @@ pub fn lies(r: &mut impl Read) -> Result<Anfrage, LeseFehler> {
         [l] => l.parse::<usize>().map_err(|_| LeseFehler::Kaputt)?,
         _ => return Err(LeseFehler::Kaputt),
     };
-    let rumpf_max = if a.methode == "POST" && a.pfad == ESTR_IMPORT {
+    let rumpf_max = if a.methode == "POST" && papierpfad(&a.pfad) == ESTR_IMPORT {
         if !host_erlaubt(a.kopf("host")) || !herkunft_erlaubt(a.kopf("origin")) {
             return Err(LeseFehler::Kaputt);
         }

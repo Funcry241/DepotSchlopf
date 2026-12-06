@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Zwischen Papiergeld und der Statusansicht für den nicht eingerichteten Echtgeldbereich wechseln und Anfragen nach Bereichspfad trennen
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/belegpruefung.rs
+crates/depot_dienst/src/http.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/neuro2026.rs
+crates/depot_dienst/src/neuroschlopf.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/live.rs

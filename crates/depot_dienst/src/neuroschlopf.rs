@@ -486,7 +486,11 @@ pub(crate) fn seite(
         None,
         &html,
         d.version.as_deref(),
-        (&crate::betriebsleiste(d, tag), &crate::update_leiste(d)),
+        (
+            crate::profilkopf(d),
+            &crate::betriebsleiste(d, tag),
+            &crate::update_leiste(d),
+        ),
         ("", ""),
     );
     antwort(200, crate::HTML, seite.as_bytes())
