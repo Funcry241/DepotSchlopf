@@ -552,10 +552,10 @@ pub enum Betriebsprofil {
 }
 
 impl Betriebsprofil {
-    fn beschriftung(self) -> (&'static str, &'static str, &'static str) {
+    fn beschriftung(self) -> (&'static str, &'static str) {
         match self {
-            Self::Papiergeld => ("papiergeld", "Papiergeld", "PAPIERGELD"),
-            Self::Echtgeld => ("echtgeld", "Echtgeld", "ECHTGELD"),
+            Self::Papiergeld => ("papiergeld", "Papiergeld"),
+            Self::Echtgeld => ("echtgeld", "Echtgeld"),
         }
     }
 
@@ -595,26 +595,32 @@ impl Profilkopf {
     }
 
     fn html(&self) -> String {
-        let (_, aktiv, kennung) = self.profil.beschriftung();
+        let (_, aktiv) = self.profil.beschriftung();
         let anderes = self.profil.anderes();
-        let (_, inaktiv, _) = anderes.beschriftung();
+        let (_, inaktiv) = anderes.beschriftung();
         let aktiv = format!("<strong aria-current=\"true\">{aktiv}</strong>");
         let inaktiv = format!("<a href=\"{}\">{inaktiv}</a>", anderes.startseite());
         let (papier, echt) = match self.profil {
             Betriebsprofil::Papiergeld => (aktiv, inaktiv),
             Betriebsprofil::Echtgeld => (inaktiv, aktiv),
         };
-        let konto = self.konto.as_deref().unwrap_or("nicht verfügbar");
+        let konto = match self.profil {
+            Betriebsprofil::Papiergeld => {
+                let stand = self.konto.as_deref().unwrap_or("nicht eingerichtet");
+                format!("<span class=\"profilkonto\">IBKR-Papierkonto · {stand}</span>")
+            }
+            Betriebsprofil::Echtgeld => String::new(),
+        };
         format!(
             "<div class=\"profilkopf\"><nav class=\"profilwahl\" aria-label=\"Ansicht wählen\">\
-             {papier}{echt}</nav><span class=\"profilkonto\">{kennung} · Konto {konto}</span></div>"
+             {papier}{echt}</nav>{konto}</div>"
         )
     }
 }
 
 pub(crate) fn echtgeld_nicht_eingerichtet() -> String {
     let profil = Betriebsprofil::Echtgeld;
-    let (profilname, _, _) = profil.beschriftung();
+    let (profilname, _) = profil.beschriftung();
     let kopf = Profilkopf::neu(profil, None).html();
     format!(
         "<!doctype html><html lang=\"de\" data-betriebsprofil=\"{profilname}\"><head><meta charset=\"utf-8\">\
@@ -636,7 +642,7 @@ pub fn rahmen(
     hilfe: (&str, &str),
 ) -> String {
     let (profil, betrieb, update) = kopf;
-    let (profilname, _, _) = profil.profil.beschriftung();
+    let (profilname, _) = profil.profil.beschriftung();
     let profilwahl = profil.html();
     let mut s = String::with_capacity(inhalt.len().saturating_add(4096));
     let nav = |pfad: &str, text: &str| {

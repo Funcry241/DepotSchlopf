@@ -34,9 +34,12 @@ fn profilkopf_zeigt_das_starteigene_papierprofil_auf_jeder_seite() -> Result<(),
             profilkopf.contains("<a href=\"/echt/\">Echtgeld</a>"),
             "{pfad}"
         );
-        assert!(profilkopf.contains("••••1234"), "{pfad}");
+        assert!(profilkopf.contains("IBKR-Papierkonto · ••••1234"), "{pfad}");
         assert!(!profilkopf.contains(konto), "{pfad}");
     }
+
+    let depot = get(&d, "/papier/depot", zeit);
+    assert!(depot.contains("<h2>Internes Papierdepot</h2>"));
 
     fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
     Ok(())
@@ -66,6 +69,7 @@ fn profilwechsel_aendert_nur_die_ansicht() -> Result<(), String> {
     assert!(echt.contains("<a href=\"/papier/\">Papiergeld</a>"));
     assert!(echt.contains("<h1>Echtgeld nicht eingerichtet</h1>"));
     assert!(!echt.contains("••••1234"));
+    assert!(!echt.contains("profilkonto\""));
     assert!(!echt.contains("<form"));
     assert!(!echt.contains("<script"));
     assert!(!echt.contains("data-teil="));
