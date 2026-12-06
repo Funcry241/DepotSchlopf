@@ -15,7 +15,7 @@ Stand: 04.11.2026, Fassung 4.18, Stufe 2: Schritt 1 (Negativtests für Kern, Reg
 
 ## Unabhängige Gegenprüfung vom 06.12.2026
 
-Auf dem geprüften Stand `3f3d0c8` bestanden mit Rust 1.98.0 alle zwölf Kern- und 35 Regelwerk-Gegenproben sowie die gezielten Kassenbuchtests im Journal. Der Kodex führt sie beim Workspace-Test ohne `ignore` aus. Die alten Fassungen wurden separat erneut geprüft.
+Kormoran prüfte mit Rust 1.98.0. Auf `3f3d0c8` bestanden alle zwölf Kern- und 35 Regelwerk-Gegenproben sowie die gezielten Kassenbuchtests im Journal. Der Kodex führt sie beim Workspace-Test ohne `ignore` aus. Die alten Stände lagen in separaten, unveränderten Checkouts. Dort führte `--ignored` die damals ausdrücklich als rot markierten Tests aus.
 
 | Befund | Alter Stand | Nachweis auf `3f3d0c8` |
 | --- | --- | --- |
@@ -27,6 +27,42 @@ Auf dem geprüften Stand `3f3d0c8` bestanden mit Rust 1.98.0 alle zwölf Kern- u
 | 1·F09 | `6dc1fe9`, Notbremse und Umschichtung erzeugen dieselbe Kennung. | Die Kennungen bleiben eindeutig. `befund_1_f09_kennungen_ueberstehen_den_neustart` weist Wiederverwendung und Rückschritt zurück und belegt die nächste gültige Kennung. |
 | 1·K04 | [`b09dab0`](https://github.com/Funcry241/DepotSchlopf/commit/b09dab0533b793ab40edaf84bbf1f510689d8e3f), Löschen, Leeren und Kürzen setzen das verfügbare Budget zurück. | Die drei Gegenproben mit gebuchtem Startstand führen beim Öffnen jeweils zu Halt. |
 | 1·K05 | `b09dab0`, die alte Fassung nimmt vier fehlerhafte Historien an. | Die Gegenproben belegen die Ablehnung von rückläufigem Datum, rückläufigem Zyklus, falschem Reservierungsbetrag und zu vielen Aufrufen im Zyklus. |
+
+**Altstand `3c4cf4d` für die Geldrechnung**
+
+```text
+cargo test --locked --offline -p depot_kern --test befunde befund_1_a01 -- --ignored
+```
+
+Die beiden Gegenproben scheitern am alten Rückgabetyp, der keinen Fehlerwert kennt. Der Quellstand belegt für beide Operationen die sättigende Rechnung.
+
+**Altstand `6dc1fe9` für das Regelwerk**
+
+```text
+cargo test --locked --offline -p depot_regelwerk --test befunde -- --ignored
+```
+
+Die 15 markierten Gegenproben laufen rot, darunter die fünf Regelwerkbefunde in der Tabelle.
+
+**Altstand `b09dab0` und Korrektur `1015c20` für das Kassenbuch**
+
+```text
+cargo test --locked --offline -p depot_ki --test befunde befund_1_k04 -- --ignored
+cargo test --locked --offline -p depot_ki --test befunde befund_1_k05 -- --ignored
+```
+
+Am Altstand scheitern beide Befunde. Auf `1015c20` bestehen dieselben Läufe ohne `-- --ignored`.
+
+**Geprüfter Stand `3f3d0c8`**
+
+```text
+cargo test --locked --offline -p depot_kern --test befunde
+cargo test --locked --offline -p depot_regelwerk --test befunde
+cargo test --locked --offline -p depot_regelwerk --test regelwerk erstkauf_nutzt_den_ganzen_topf -- --exact
+cargo test --locked --offline -p depot_sammler --test tiingo vortag_ganz_ohne_ezb -- --exact
+cargo test --locked --offline -p depot_journal --test befunde befund_1_f09_kennungen_ueberstehen_den_neustart -- --exact
+cargo test --locked --offline -p depot_journal --test ki befund_1_k0
+```
 
 ## Prüfung 1 – Stand 383ee05 (26 Befunde)
 
