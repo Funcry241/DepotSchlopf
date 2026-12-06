@@ -1,0 +1,566 @@
+//! Ein einmaliger, offline prüfbarer IBKR-Papier-Kauf. Die Schnittstelle hat keinen Gateway-
+//! Adapter. Versuch, dauerhafte Order-ID und Ausführungen werden im Papierjournal belegt.
+
+mod beleg;
+pub(crate) use beleg::anwenden;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use depot_kern::ibkr_papier::kontonummer_gueltig;
+use depot_kern::messlatte::ibkr::LANGFRIST;
+use depot_kern::{Boerse, Cent, Grenzen, Isin, TopfId, Zeitpunkt};
+use depot_regelwerk::{GenehmigterAuftrag, Richtung};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    Art, AuftragsZustand, Journal, JournalFehler, KontoStatus, Kontoauszug, Meldung, Stand,
+};
+
+pub(crate) use beleg::Pilotstand;
+
+static VERSUCH_NR: AtomicU64 = AtomicU64::new(0);
+use beleg::{Abgleich, Eintrag, Versand};
+
+/// Angaben für genau ein Papierkonto und einen vom Broker aufgelösten Kontrakt.
+#[derive(Clone, Debug)]
+pub struct Vorpruefung {
+    pub konto: String,
+    pub papier: bool,
+    pub kontoart: String,
+    pub waehrung: String,
+    pub tarif: String,
+    pub aktien_etf_rechte: bool,
+    pub auszug: Kontoauszug,
+    pub abgerechnet: Option<Cent>,
+    pub verfuegbar: Option<Cent>,
+    pub kontrakt: Kontrakt,
+}
+
+/// Belegte Vertrags- und Kursdaten für die Entscheidung vor dem Versand.
+#[derive(Clone, Debug)]
+pub struct Kontrakt {
+    pub id: u64,
+    pub isin: Isin,
+    pub waehrung: String,
+    pub routing: String,
+    pub fortlaufender_handel: bool,
+    pub letzter_kurs: Cent,
+    pub vortagesschluss: Cent,
+    pub geld: Cent,
+    pub brief: Cent,
+    pub abruf: Zeitpunkt,
+}
+
+/// Ein Euro-Tageslimit, das ausschließlich aus der versiegelten Genehmigung entsteht.
+#[derive(Debug)]
+pub struct EuroTageslimit<'a> {
+    konto: &'a str,
+    kontrakt: u64,
+    referenz: &'a str,
+    genehmigung: &'a GenehmigterAuftrag,
+}
+
+impl EuroTageslimit<'_> {
+    pub fn konto(&self) -> &str {
+        self.konto
+    }
+
+    pub fn kontrakt(&self) -> u64 {
+        self.kontrakt
+    }
+
+    /// Für den Broker vorgesehene orderRef. Die Genehmigung trägt die lokale Journalnummer.
+    pub fn referenz(&self) -> &str {
+        self.referenz
+    }
+
+    pub fn genehmigung(&self) -> &GenehmigterAuftrag {
+        self.genehmigung
+    }
+}
+
+/// Identifikation für einen Abgleich, einschließlich bereits bekannter dauerhafter Broker-ID.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Suche<'a> {
+    pub konto: &'a str,
+    /// Für den lokalen Kontoauszug, nachdem die Wire-Referenz geprüft wurde.
+    pub nr: u64,
+    pub referenz: &'a str,
+    pub versuch: Zeitpunkt,
+    pub broker_id: Option<u64>,
+}
+
+/// Eine eindeutige Ausführung. Fehlende Provision bleibt offen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ausfuehrungsnachweis {
+    pub id: String,
+    pub platz: String,
+    pub zeit: Zeitpunkt,
+    pub stueck: u64,
+    pub kurs: Cent,
+    pub gebuehr: Option<Cent>,
+}
+
+/// Vollständige aktuelle Ordersicht, einschließlich vergangener Ausführungen der Order.
+#[derive(Clone, Debug)]
+pub struct Brokerorder {
+    pub konto: String,
+    pub kontrakt: u64,
+    pub referenz: String,
+    pub broker_id: u64,
+    /// Ursprüngliche Anlagezeit beim Broker, nicht die Zeit des Abrufs.
+    pub angelegt: Option<Zeitpunkt>,
+    pub richtung: Richtung,
+    pub stueck: u64,
+    pub limit: Cent,
+    pub orderart: String,
+    pub gueltigkeit: String,
+    pub waehrung: String,
+    pub zustand: KontoStatus,
+    /// Der Broker meldet eine Korrektur oder Stornierung einer Ausführung.
+    pub korrektur: bool,
+    pub ausfuehrungen: Vec<Ausfuehrungsnachweis>,
+    pub auszug: Kontoauszug,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Brokerausfall {
+    KeineAntwort,
+    Unvollstaendig,
+}
+
+/// Nur ein geprüfter Auftrag kann übertragen werden. Fehlt ein vollständiger Beleg, bleibt der
+/// Versuch ungeklärt. Der Abgleich hat keinen Schreibaufruf beim Broker.
+pub trait Papierbroker {
+    fn vorpruefung(&mut self, konto: &str, isin: &Isin) -> Result<Vorpruefung, Brokerausfall>;
+    fn sende(&mut self, order: &EuroTageslimit<'_>) -> Result<Brokerorder, Brokerausfall>;
+    /// Eine eindeutige Sicht auf genau den gesuchten Versuch. Mehrdeutige oder unvollständige
+    /// Ordersichten sind ein Fehler. Aus einem Fehlen folgt keine Ablehnung beim Broker.
+    fn suche(&mut self, anfrage: &Suche<'_>) -> Result<Option<Brokerorder>, Brokerausfall>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Haltgrund {
+    KeineAntwort,
+    Unvollstaendig,
+    KeinEindeutigerAuftrag,
+    GebuehrAusstehend,
+    Korrektur,
+    Widerspruch,
+}
+
+impl Haltgrund {
+    fn endgueltig(self) -> bool {
+        matches!(self, Self::Korrektur | Self::Widerspruch)
+    }
+}
+
+#[derive(Debug)]
+pub enum Pilotfehler {
+    Vorpruefung(&'static str),
+    Journal(JournalFehler),
+    Halt(Haltgrund),
+}
+
+impl From<JournalFehler> for Pilotfehler {
+    fn from(fehler: JournalFehler) -> Self {
+        Self::Journal(fehler)
+    }
+}
+
+/// Ein separater Einmalpilot. Nach einer belegten Reservierung gibt es keinen erneuten Start.
+#[derive(Debug)]
+pub struct Papierpilot {
+    konto: String,
+    halt_datei: PathBuf,
+    journal: Journal,
+}
+
+impl Papierpilot {
+    pub fn oeffnen(wurzel: &Path, konto: &str) -> Result<Self, Pilotfehler> {
+        if !kontonummer_gueltig(konto) {
+            return Err(Pilotfehler::Vorpruefung("Keine gültige Papierkontokennung"));
+        }
+        let daten = wurzel.join("daten");
+        let pfad = daten.join("ibkr-papier").join(konto).join("journal.txt");
+        let journal = Journal::oeffnen(&pfad)?;
+        if journal
+            .stand()
+            .ibkr_pilot
+            .as_ref()
+            .is_some_and(|p| p.versand.konto != konto)
+        {
+            return Err(Pilotfehler::Vorpruefung(
+                "Journal an ein anderes Papierkonto gebunden",
+            ));
+        }
+        Ok(Self {
+            konto: konto.into(),
+            halt_datei: daten.join("HALT"),
+            journal,
+        })
+    }
+
+    pub fn stand(&self) -> &Stand {
+        self.journal.stand()
+    }
+
+    pub fn starten(
+        &mut self,
+        broker: &mut impl Papierbroker,
+        genehmigung: &GenehmigterAuftrag,
+        jetzt: Zeitpunkt,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        pruefe_start(self.stand(), genehmigung)?;
+        if crate::datei::datei_da(&self.halt_datei)? {
+            return Err(Pilotfehler::Vorpruefung("HALT-Datei vorhanden"));
+        }
+        let auftrag = genehmigung.auftrag();
+        let nachweis = broker
+            .vorpruefung(&self.konto, &auftrag.isin)
+            .map_err(|_| Pilotfehler::Vorpruefung("Broker-Vorprüfung fehlt"))?;
+        pruefe_nachweis(&self.konto, genehmigung, &nachweis, jetzt).ok_or(
+            Pilotfehler::Vorpruefung("Konto, Rechte, Kontrakt, Kurs oder Deckung nicht belegt"),
+        )?;
+        if crate::datei::datei_da(&self.halt_datei)? {
+            return Err(Pilotfehler::Vorpruefung("HALT-Datei vorhanden"));
+        }
+        let nr = auftrag.kennung.nr();
+        let referenz = self.neue_referenz(nr, jetzt)?;
+        self.journal
+            .reserviere_auftrag(&Grenzen::standard(), TopfId::A, genehmigung)?;
+        self.belege(&Eintrag::Versand(Versand {
+            nr,
+            konto: self.konto.clone(),
+            kontrakt: nachweis.kontrakt.id,
+            referenz: referenz.clone(),
+            zeit: jetzt,
+        }))?;
+        let meldung = broker.sende(&EuroTageslimit {
+            konto: &self.konto,
+            kontrakt: nachweis.kontrakt.id,
+            referenz: &referenz,
+            genehmigung,
+        });
+        self.verarbeite(meldung.map(Some))
+    }
+
+    /// Der Wiederanlauf sendet nie. Eine Reservierung ohne Versandversuch wird verworfen.
+    pub fn abgleichen(
+        &mut self,
+        broker: &mut impl Papierbroker,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        let Some(pilot) = &self.stand().ibkr_pilot else {
+            return self.beende_vor_versand();
+        };
+        if let Some(grund) = pilot.halt.filter(|grund| grund.endgueltig()) {
+            return Err(Pilotfehler::Halt(grund));
+        }
+        let antwort = broker.suche(&Suche {
+            konto: &self.konto,
+            nr: pilot.versand.nr,
+            referenz: &pilot.versand.referenz,
+            versuch: pilot.versand.zeit,
+            broker_id: pilot.broker.map(|(id, _)| id),
+        });
+        self.verarbeite(antwort)
+    }
+
+    fn beende_vor_versand(&mut self) -> Result<AuftragsZustand, Pilotfehler> {
+        use AuftragsZustand::{Reserviert, Verworfen};
+        let stand = self.stand();
+        let kein_auftrag = Pilotfehler::Vorpruefung("Keine Pilotreservierung zum Wiederanlauf");
+        let [lage] = stand.auftraege() else {
+            return Err(kein_auftrag);
+        };
+        if !ausgangskonto(stand)
+            || lage.beleg.nr != 1
+            || lage.beleg.topf != TopfId::A
+            || lage.beleg.richtung != Richtung::Kauf
+            || !matches!(lage.zustand, Reserviert | Verworfen)
+        {
+            return Err(kein_auftrag);
+        }
+        if lage.zustand == Reserviert {
+            self.journal.melde(1, &Meldung::Verworfen)?;
+        }
+        Ok(Verworfen)
+    }
+
+    fn neue_referenz(&self, nr: u64, jetzt: Zeitpunkt) -> Result<String, Pilotfehler> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| Pilotfehler::Vorpruefung("Zeit für orderRef nicht verfügbar"))?
+            .as_nanos();
+        let (_, journalhash) = self.journal.bestaetigt();
+        let pid = std::process::id();
+        let versuch = VERSUCH_NR.fetch_add(1, Ordering::Relaxed);
+        let basis = format!(
+            "{};{journalhash};{nr};{jetzt};{nanos};{pid};{versuch}",
+            self.konto
+        );
+        let hash = Sha256::digest(basis.as_bytes());
+        let kuerzel = hash
+            .get(..12)
+            .ok_or(Pilotfehler::Vorpruefung("orderRef nicht berechenbar"))?;
+        Ok(format!("c1-{}", crate::datei::hex(kuerzel)))
+    }
+
+    fn pilot(&self) -> Result<&Pilotstand, Pilotfehler> {
+        self.stand()
+            .ibkr_pilot
+            .as_ref()
+            .ok_or(Pilotfehler::Vorpruefung(
+                "Kein belegter Versandversuch. Kein Versand beim Wiederanlauf.",
+            ))
+    }
+
+    fn belege(&mut self, eintrag: &Eintrag) -> Result<(), JournalFehler> {
+        self.journal.schreibe_ibkr_pilot(&eintrag.text())
+    }
+
+    fn halte(&mut self, grund: Haltgrund) -> Result<AuftragsZustand, Pilotfehler> {
+        let pilot = self.pilot()?;
+        if pilot.halt != Some(grund) {
+            self.belege(&Eintrag::Halt {
+                nr: pilot.versand.nr,
+                grund,
+            })?;
+        }
+        Err(Pilotfehler::Halt(grund))
+    }
+
+    fn verarbeite(
+        &mut self,
+        antwort: Result<Option<Brokerorder>, Brokerausfall>,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        let order = match antwort {
+            Ok(Some(order)) => order,
+            Ok(None) => return self.halte(Haltgrund::KeinEindeutigerAuftrag),
+            Err(Brokerausfall::KeineAntwort) => return self.halte(Haltgrund::KeineAntwort),
+            Err(Brokerausfall::Unvollstaendig) => return self.halte(Haltgrund::Unvollstaendig),
+        };
+        let pilot = self.pilot()?;
+        let nr = pilot.versand.nr;
+        let lage = self
+            .stand()
+            .auftrag(nr)
+            .ok_or(Pilotfehler::Halt(Haltgrund::Widerspruch))?;
+        let ibkr = &pilot.versand;
+        let soll = &lage.beleg;
+        if order.konto != ibkr.konto
+            || order.kontrakt != ibkr.kontrakt
+            || order.referenz != ibkr.referenz
+            || order.stueck != soll.stueck
+            || order.limit != soll.limit
+            || order.richtung != soll.richtung
+            || order.orderart != "LMT"
+            || order.gueltigkeit != "DAY"
+            || order.waehrung != LANGFRIST.waehrung
+            || order.broker_id == 0
+            || order.angelegt.is_some_and(|zeit| !ibkr.zeit_passt(zeit))
+            || pilot.broker.is_some_and(|(id, zeit)| {
+                id != order.broker_id
+                    || zeit
+                        .zip(order.angelegt)
+                        .is_some_and(|(alt, neu)| alt != neu)
+            })
+        {
+            return self.halte(Haltgrund::Widerspruch);
+        }
+        let isin = soll.isin.clone();
+        if pilot.broker.is_none() {
+            self.belege(&Eintrag::Kennung {
+                nr,
+                broker_id: order.broker_id,
+                angelegt: order.angelegt,
+            })?;
+        }
+        let abgleich = match Abgleich::neu(nr, &isin, order) {
+            Ok(abgleich) => abgleich,
+            Err(grund) => return self.halte(grund),
+        };
+        let pilot = self.pilot()?;
+        if pilot
+            .abgleich
+            .as_ref()
+            .is_some_and(|alt| abgleich.korrigiert(alt))
+        {
+            return self.halte(Haltgrund::Korrektur);
+        }
+        if pilot.abgleich.as_ref() != Some(&abgleich) || pilot.halt.is_some() {
+            match self.belege(&Eintrag::Abgleich(abgleich)) {
+                Ok(()) => {}
+                Err(JournalFehler::Abgelehnt(_)) => return self.halte(Haltgrund::Widerspruch),
+                Err(andere) => return Err(andere.into()),
+            }
+        }
+        self.stand()
+            .auftrag(nr)
+            .map(|lage| lage.zustand)
+            .ok_or(Pilotfehler::Halt(Haltgrund::Widerspruch))
+    }
+}
+
+pub(crate) fn pruefe_journalart(stand: &Stand, art: Art) -> Result<(), String> {
+    if stand.ibkr_pilot.is_some()
+        && matches!(
+            art,
+            Art::Auftrag
+                | Art::Zustand
+                | Art::Stopp
+                | Art::Topf
+                | Art::TopfUmbuchung
+                | Art::Kapitalmassnahme
+                | Art::Abrechnungstag
+                | Art::Abschluss
+                | Art::NotbremseFreigabe
+                | Art::PapierFreigabe
+        )
+    {
+        return Err("IBKR-Pilotkonto: Handelsstand nur über Pilotbelege".into());
+    }
+    Ok(())
+}
+
+fn pruefe_start(stand: &Stand, genehmigung: &GenehmigterAuftrag) -> Result<(), Pilotfehler> {
+    let auftrag = genehmigung.auftrag();
+    if !ausgangskonto(stand) || !stand.auftraege().is_empty() || stand.letzte_kennung() != 0 {
+        return Err(Pilotfehler::Vorpruefung(
+            "Kein unverbrauchtes Langfrist-Papierjournal",
+        ));
+    }
+    if auftrag.kennung.nr() != 1
+        || auftrag.richtung != Richtung::Kauf
+        || genehmigung.beleg().anlass.zwingend()
+        || genehmigung.stopp_bp().is_some()
+        || !genehmigung.nach().is_empty()
+    {
+        return Err(Pilotfehler::Vorpruefung(
+            "Nur ein erster freiwilliger Langfrist-Kauf ist zulässig",
+        ));
+    }
+    Ok(())
+}
+
+fn ausgangskonto(stand: &Stand) -> bool {
+    stand.format() == crate::FORMAT
+        && stand.papier_halt().is_none()
+        && stand.abrechnungstag().is_none()
+        && stand.abschluss().is_none()
+        && stand.toepfe().len() == 1
+        && stand.startgeld_je_topf(TopfId::A) == Some(LANGFRIST.startkapital)
+        && stand
+            .toepfe()
+            .get(&TopfId::A)
+            .is_some_and(|t| t.bargeld() == LANGFRIST.startkapital && t.positionen().is_empty())
+}
+
+fn kaufvolumen_passt(isin: &Isin, limit: Cent, stueck: u64) -> Option<Cent> {
+    let anteil = if isin.als_str() == LANGFRIST.etf_isin {
+        LANGFRIST.etf_anteil_max_bp
+    } else {
+        LANGFRIST
+            .aktien_isins
+            .contains(&isin.als_str())
+            .then_some(LANGFRIST.aktienanteil_max_bp)?
+    };
+    let volumen = limit.mal_stueck(stueck)?;
+    let plus_puffer = volumen
+        .anteil_bp_auf(depot_kern::BP_GANZ.checked_add(i64::from(LANGFRIST.kaufpuffer_bp))?)?;
+    let hoechstwert = LANGFRIST.startkapital.anteil_bp_ab(i64::from(anteil))?;
+    let gebuehrengrenze = volumen.anteil_bp_ab(i64::from(LANGFRIST.gebuehrenquote_max_bp))?;
+    (limit > Cent::NULL
+        && volumen >= LANGFRIST.mindestorder
+        && plus_puffer <= hoechstwert
+        && LANGFRIST.ordergebuehr_max <= gebuehrengrenze)
+        .then_some(plus_puffer)
+}
+
+fn waehrend_xetra(zeit: Zeitpunkt) -> Option<()> {
+    let tag = zeit.frankfurt_tag()?;
+    let beginn = Zeitpunkt::frankfurt(tag, 9, 0, 0)?;
+    (Boerse::Xetra.handelstag(tag) && zeit >= beginn && zeit < Boerse::Xetra.schluss(tag)?)
+        .then_some(())
+}
+
+fn pruefe_nachweis(
+    konto: &str,
+    genehmigung: &GenehmigterAuftrag,
+    n: &Vorpruefung,
+    jetzt: Zeitpunkt,
+) -> Option<()> {
+    let k = &n.kontrakt;
+    let a = genehmigung.auftrag();
+    waehrend_xetra(jetzt)?;
+    let auszug = &n.auszug;
+    let alter = jetzt.sekunden_seit(k.abruf)?;
+    let abstand = Grenzen::standard().limit_abstand_bp();
+    let max_limit = k
+        .letzter_kurs
+        .anteil_bp_ab(depot_kern::BP_GANZ.checked_add(abstand)?)?;
+    let min_limit = k
+        .letzter_kurs
+        .anteil_bp_auf(depot_kern::BP_GANZ.checked_sub(abstand)?)?;
+    let plus_puffer = kaufvolumen_passt(&a.isin, a.limit, a.stueck)?;
+    let bedarf = plus_puffer
+        .checked_add(LANGFRIST.ordergebuehr_max)?
+        .checked_add(LANGFRIST.gebuehrenpuffer)?;
+    let spread = k.brief.checked_sub(k.geld)?.0.checked_mul(20_000)?;
+    // Kap. 18: maximal 50 Basispunkte der Mitte aus Geld- und Briefkurs.
+    let spreadgrenze = k.brief.checked_add(k.geld)?.0.checked_mul(50)?;
+    let sprung = k
+        .letzter_kurs
+        .checked_sub(k.vortagesschluss)?
+        .abs()?
+        .0
+        .checked_mul(depot_kern::BP_GANZ)?;
+    let sprunggrenze = k
+        .vortagesschluss
+        .0
+        .checked_mul(Grenzen::standard().max_kurssprung_bp())?;
+    (n.konto == konto
+        && n.papier
+        && n.kontoart == LANGFRIST.kontoart
+        && n.waehrung == LANGFRIST.waehrung
+        && n.tarif == LANGFRIST.tarif
+        && n.aktien_etf_rechte
+        && auszug.bargeld == LANGFRIST.startkapital
+        && n.abgerechnet? >= bedarf
+        && n.verfuegbar? >= bedarf
+        && auszug.bestand.is_empty()
+        && auszug.offene.is_empty()
+        && auszug.fremde_waehrungen.is_empty()
+        && k.id > 0
+        && k.isin == a.isin
+        && k.waehrung == LANGFRIST.waehrung
+        && k.routing == LANGFRIST.routing
+        && k.fortlaufender_handel
+        && (0..=Grenzen::standard().kurs_hoechstalter_s()).contains(&alter)
+        && k.letzter_kurs > Cent::NULL
+        && k.vortagesschluss > Cent::NULL
+        && sprung <= sprunggrenze
+        && k.geld > Cent::NULL
+        && k.geld <= k.brief
+        && spread <= spreadgrenze
+        && (min_limit..=max_limit).contains(&a.limit))
+    .then_some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aktiengrenze_rechnet_den_kaufpuffer_mit() -> Result<(), String> {
+        let isin = Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(
+            kaufvolumen_passt(&isin, Cent(29_702), 1),
+            Some(Cent(30_000))
+        );
+        assert_eq!(kaufvolumen_passt(&isin, Cent(29_703), 1), None);
+        Ok(())
+    }
+}
