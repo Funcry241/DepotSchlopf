@@ -395,7 +395,7 @@ fn c2_storno_nachweisen(
 
 #[test]
 fn c2_bewahrt_storno_und_fuellung_als_getrennte_proben_im_selben_journal() -> Result<(), String> {
-    use depot_journal::ibkr_auftrag::Praxisprobe::{Journalbeleg, Offen};
+    use depot_journal::ibkr_auftrag::Praxisprobe::{FuellungAngehalten, Journalbeleg, Offen};
     let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
     let erste = t.probegenehmigung(t.zeit, 2_800, 0, Some(10))?;
@@ -431,7 +431,7 @@ fn c2_bewahrt_storno_und_fuellung_als_getrennte_proben_im_selben_journal() -> Re
     fake.schicken = Err(Brokerausfall::KeineAntwort);
     assert!(matches!(
         pilot.starte_fuellprobe(&mut fake, &zweite, zeit),
-        Err(Pilotfehler::Halt(_))
+        Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
     ));
     let zweite_referenz = fake.referenz.clone();
     assert_ne!(erste_referenz, zweite_referenz);
@@ -448,6 +448,11 @@ fn c2_bewahrt_storno_und_fuellung_als_getrennte_proben_im_selben_journal() -> Re
         vec![fuellung],
     )?));
     let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        pilot.stand().ibkr_praxisproben(KONTO),
+        (Journalbeleg, FuellungAngehalten(Haltgrund::KeineAntwort))
+    );
+    assert_eq!(pilot.stand().ibkr_praxisproben("DU54321"), (Offen, Offen));
     assert_eq!(vorbedingung(pilot.abgleichen(&mut fake))?, Z::Gefuellt);
     assert_eq!(
         fake.gesucht.last(),

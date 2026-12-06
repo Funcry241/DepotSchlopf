@@ -125,6 +125,7 @@ pub enum Praxisprobe {
     Offen,
     Journalbeleg,
     StornoAusgefuehrt,
+    FuellungAngehalten(Haltgrund),
 }
 
 impl Stand {
@@ -134,7 +135,7 @@ impl Stand {
 
     /// Lokale Journalbelege für Storno- und Füllprobe des angegebenen Papierkontos.
     pub fn ibkr_praxisproben(&self, konto: &str) -> (Praxisprobe, Praxisprobe) {
-        use Praxisprobe::{Journalbeleg, Offen, StornoAusgefuehrt};
+        use Praxisprobe::{FuellungAngehalten, Journalbeleg, Offen, StornoAusgefuehrt};
 
         let storno = match self.ibkr_piloten.get(&1) {
             Some(pilot) if pilot.versand.konto == konto && storno_belegt(self, pilot) => {
@@ -148,24 +149,27 @@ impl Stand {
             }
             _ => Offen,
         };
-        let fuellung = self.ibkr_piloten.get(&2).is_some_and(|pilot| {
-            pilot.versand.konto == konto
-                && pilot.versand.probe == Probe::Fuellung
-                && pilot.broker.is_some()
-                && pilot.abgleich.is_some()
-                && pilot.halt.is_none()
-                && self.auftrag(2).is_some_and(|lage| {
-                    lage.zustand == AuftragsZustand::Gefuellt && !lage.ausfuehrungen.is_empty()
-                })
-        });
-        (
-            storno,
-            if storno == Journalbeleg && fuellung {
-                Journalbeleg
-            } else {
-                Offen
-            },
-        )
+        let Some(pilot) = self
+            .ibkr_piloten
+            .get(&2)
+            .filter(|pilot| pilot.versand.konto == konto && pilot.versand.probe == Probe::Fuellung)
+        else {
+            return (storno, Offen);
+        };
+        let fuellung = if let Some(grund) = pilot.halt {
+            FuellungAngehalten(grund)
+        } else if storno == Journalbeleg
+            && pilot.broker.is_some()
+            && pilot.abgleich.is_some()
+            && self.auftrag(2).is_some_and(|lage| {
+                lage.zustand == AuftragsZustand::Gefuellt && !lage.ausfuehrungen.is_empty()
+            })
+        {
+            Journalbeleg
+        } else {
+            Offen
+        };
+        (storno, fuellung)
     }
 
     fn ibkr_id_belegt(&self, nr: u64, id: u64) -> bool {

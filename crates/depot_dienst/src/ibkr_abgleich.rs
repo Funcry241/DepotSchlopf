@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use depot_journal::{Journal, ibkr_auftrag::Praxisprobe};
+use depot_journal::Journal;
+use depot_journal::ibkr_auftrag::{Haltgrund, Praxisprobe};
 use depot_kern::ibkr_papier::{
     ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND,
     ABGLEICH_KONTOSTRUKTUR, ABGLEICH_OK, MAX_AUSFUEHRUNGEN, ausfuehrungs_id_gueltig,
@@ -455,54 +456,87 @@ fn nachweise_anzeigen(s: &mut String, n: &Nachweis, jetzt: Zeitpunkt) {
     );
 }
 
-fn weg_zum_echtgeld(s: &mut String, n: Option<&Nachweis>, reihe: Option<&Praxisreihe>) {
-    s.push_str("<section id=\"echtgeld-nachweise\"><h4>Weg zum Echtgeld</h4><dl>");
-    match reihe {
-        Some(reihe) => {
+#[derive(Clone, Copy)]
+enum Papierstand<'a> {
+    KontoFehlt,
+    JournalUnlesbar,
+    Gelesen(&'a Nachweis, Option<&'a Praxisreihe>),
+}
+
+fn zeige_praxisprobe(s: &mut String, probe: Option<Praxisprobe>) {
+    match probe {
+        Some(Praxisprobe::Journalbeleg) => {
+            s.push_str("Journalbeleg vorhanden · Gateway-Praxis unbestätigt");
+        }
+        Some(Praxisprobe::Offen) => s.push_str("Ausstehend"),
+        Some(Praxisprobe::StornoAusgefuehrt) => {
+            s.push_str("<strong class=\"halt\">Halt · Stornoprobe wurde ausgeführt</strong>");
+        }
+        Some(Praxisprobe::FuellungAngehalten(grund)) => {
+            let ursache = match grund {
+                Haltgrund::KeineAntwort => "Der Broker hat nicht geantwortet.",
+                Haltgrund::Unvollstaendig => "Die Brokerantwort ist unvollständig.",
+                Haltgrund::KeinEindeutigerAuftrag => {
+                    "Der Auftrag lässt sich beim Broker nicht eindeutig zuordnen."
+                }
+                Haltgrund::GebuehrAusstehend => "Die Gebühr der Ausführung steht aus.",
+                Haltgrund::Korrektur => "Die Ausführungsdaten wurden korrigiert.",
+                Haltgrund::Widerspruch => "Die Auftragsdaten widersprechen sich.",
+                Haltgrund::StornoprobeAusgefuehrt => "Die Stornoprobe wurde ausgeführt.",
+            };
             let _ = write!(
                 s,
-                "<dt>IBKR-Papierabgleiche in Folge</dt><dd>{} von {PRAXISTAGE} aufeinanderfolgenden Xetra-Handelstagen belegt.</dd>",
-                reihe.anzahl,
+                "<strong class=\"halt\">Halt · Füllprobe angehalten</strong> · {ursache}"
             );
         }
-        None => s.push_str("<dt>IBKR-Papierabgleiche in Folge</dt><dd>Aktuell nicht prüfbar</dd>"),
+        None => s.push_str("Aktuell nicht prüfbar"),
     }
-    let status = |belegt| match belegt {
-        Some(Praxisprobe::Journalbeleg) => "Journalbeleg vorhanden · Gateway-Praxis unbestätigt",
-        Some(Praxisprobe::Offen) => "Ausstehend",
-        Some(Praxisprobe::StornoAusgefuehrt) => {
-            "<strong class=\"halt\">Halt · Stornoprobe wurde ausgeführt</strong>"
-        }
-        None => "Aktuell nicht prüfbar",
+}
+
+fn weg_zum_echtgeld(s: &mut String, stand: Papierstand<'_>) {
+    s.push_str(
+        "<section id=\"echtgeld-nachweise\"><h4>Weg zum Echtgeld</h4><dl>\
+                <dt>IBKR-Papierabgleiche in Folge</dt><dd>",
+    );
+    let (anzahl, proben) = match stand {
+        Papierstand::KontoFehlt => (Some(0), Some((Praxisprobe::Offen, Praxisprobe::Offen))),
+        Papierstand::JournalUnlesbar => (None, None),
+        Papierstand::Gelesen(n, reihe) => (reihe.map(|r| r.anzahl), Some(n.praxisproben)),
     };
-    let _ = write!(
-        s,
-        "<dt>Stornoprobe</dt><dd>{}</dd><dt>Füllprobe</dt><dd>{}</dd>\
-         <dt>Technische Abnahme</dt><dd>Ausstehend</dd>\
-         <dt>Deine Echtgeldfreigabe</dt><dd>Ausstehend</dd></dl></section>",
-        status(n.map(|n| n.praxisproben.0)),
-        status(n.map(|n| n.praxisproben.1)),
+    if let Some(anzahl) = anzahl {
+        let _ = write!(
+            s,
+            "{anzahl} von {PRAXISTAGE} aufeinanderfolgenden Xetra-Handelstagen belegt."
+        );
+    } else {
+        s.push_str("Aktuell nicht prüfbar");
+    }
+    if matches!(stand, Papierstand::KontoFehlt) {
+        s.push_str(" <a href=\"/einrichtung#ibkr-papier\">Erst Papierkonto speichern</a>.");
+    }
+    s.push_str("</dd><dt>Stornoprobe</dt><dd>");
+    zeige_praxisprobe(s, proben.map(|p| p.0));
+    s.push_str("</dd><dt>Füllprobe</dt><dd>");
+    zeige_praxisprobe(s, proben.map(|p| p.1));
+    s.push_str(
+        "</dd><dt>Technische Abnahme</dt><dd>Ausstehend</dd>\
+                <dt>Deine Echtgeldfreigabe</dt><dd>Ausstehend</dd></dl></section>",
     );
 }
 
 pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let mut s = marke(&d.start);
     let Some((konto, ordner)) = kontopfad(d) else {
-        weg_zum_echtgeld(
-            &mut s,
-            Some(&Nachweis::default()),
-            Some(&Praxisreihe::default()),
-        );
-        s.push_str("<p>Speichere zuerst die Papierkontonummer.</p>");
+        weg_zum_echtgeld(&mut s, Papierstand::KontoFehlt);
         return s;
     };
     let Ok(n) = nachweis(&ordner, &konto) else {
-        weg_zum_echtgeld(&mut s, None, None);
+        weg_zum_echtgeld(&mut s, Papierstand::JournalUnlesbar);
         s.push_str("<p class=\"offen\">Das IBKR-Papierjournal ist gerade nicht lesbar. Ist ein Abgleich aktiv, warte auf seinen Abschluss.</p>");
         return s;
     };
     let reihe = jetzt.frankfurt_tag().map(|heute| n.praxisreihe(heute));
-    weg_zum_echtgeld(&mut s, Some(&n), reihe.as_ref());
+    weg_zum_echtgeld(&mut s, Papierstand::Gelesen(&n, reihe.as_ref()));
     let reihe = reihe.unwrap_or_default();
     let z = d.sperre();
     if !n.eingerichtet() {
@@ -573,11 +607,7 @@ pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
 pub(crate) fn einrichtung(d: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt) -> String {
     let Some((_, ordner)) = kontopfad(d) else {
         let mut s = String::new();
-        weg_zum_echtgeld(
-            &mut s,
-            Some(&Nachweis::default()),
-            Some(&Praxisreihe::default()),
-        );
+        weg_zum_echtgeld(&mut s, Papierstand::KontoFehlt);
         return s;
     };
     let plan = zeitplan(&ordner);
@@ -660,7 +690,7 @@ mod tests {
             ..Praxisreihe::default()
         };
         let mut html = String::new();
-        weg_zum_echtgeld(&mut html, Some(&n), Some(&reihe));
+        weg_zum_echtgeld(&mut html, Papierstand::Gelesen(&n, Some(&reihe)));
         assert!(html.contains("5 von 5"));
         assert_eq!(html.matches("Gateway-Praxis unbestätigt").count(), 2);
         assert!(html.contains("<dt>Technische Abnahme</dt><dd>Ausstehend</dd>"));
@@ -672,9 +702,26 @@ mod tests {
             praxisproben: (Praxisprobe::StornoAusgefuehrt, Praxisprobe::Offen),
             ..Nachweis::default()
         };
-        weg_zum_echtgeld(&mut html, Some(&n), Some(&reihe));
+        weg_zum_echtgeld(&mut html, Papierstand::Gelesen(&n, Some(&reihe)));
         assert!(html.contains("class=\"halt\">Halt · Stornoprobe wurde ausgeführt"));
         assert!(html.contains("<dt>Füllprobe</dt><dd>Ausstehend</dd>"));
+    }
+
+    #[test]
+    fn fuellprobenhalt_zeigt_den_journalgrund_beim_richtigen_schritt() {
+        let n = Nachweis {
+            praxisproben: (
+                Praxisprobe::Journalbeleg,
+                Praxisprobe::FuellungAngehalten(Haltgrund::KeineAntwort),
+            ),
+            ..Nachweis::default()
+        };
+        let mut html = String::new();
+        weg_zum_echtgeld(&mut html, Papierstand::Gelesen(&n, None));
+        assert!(html.contains("<dt>Füllprobe</dt><dd><strong class=\"halt\">Halt · Füllprobe angehalten</strong> · Der Broker hat nicht geantwortet.</dd>"));
+        assert!(html.contains(
+            "<dt>Stornoprobe</dt><dd>Journalbeleg vorhanden · Gateway-Praxis unbestätigt</dd>"
+        ));
     }
 
     #[test]
