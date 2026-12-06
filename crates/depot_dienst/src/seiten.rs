@@ -1494,14 +1494,15 @@ fn heute_im_betrieb(
         );
     }
     if let Some(betrieb @ Betrieb::EingriffNoetig(_)) = betrieb {
-        let ziel = einrichtungsziel(z)
-            .map(|(anker, text)| match anker {
-                "#journal" => ("/einrichtung#journal", text),
-                "#kostenschutz" => ("/einrichtung#kostenschutz", text),
-                "#kurssperre" => ("/einrichtung#kurssperre", text),
-                _ => ("/einrichtung#schluessel", text),
-            })
-            .unwrap_or(("/einrichtung", "Einrichtung prüfen"));
+        let ziel =
+            einrichtungsziel(z).map_or(("/einrichtung", "Einrichtung prüfen"), |(anker, text)| {
+                match anker {
+                    "#journal" => ("/einrichtung#journal", text),
+                    "#kostenschutz" => ("/einrichtung#kostenschutz", text),
+                    "#kurssperre" => ("/einrichtung#kurssperre", text),
+                    _ => ("/einrichtung#schluessel", text),
+                }
+            });
         let grund = betrieb.gruende().first();
         return (
             "halt",

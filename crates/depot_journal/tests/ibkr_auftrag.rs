@@ -545,6 +545,7 @@ fn c2_ungeklaerte_stornoprobe_sperrt_zweite_order_auch_nach_neustart() -> Result
 
 #[test]
 fn c2_stornoprobe_bucht_reale_teilfuellung_und_sperrt_die_fuellprobe() -> Result<(), String> {
+    use depot_journal::ibkr_auftrag::Praxisprobe::{Offen, StornoAusgefuehrt};
     let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
     fake.schicken = Ok(t.antwort(KontoStatus::Offen, Vec::new())?);
@@ -570,7 +571,6 @@ fn c2_stornoprobe_bucht_reale_teilfuellung_und_sperrt_die_fuellprobe() -> Result
     assert!(pilot.starte_fuellprobe(&mut fake, &zweite, t.zeit).is_err());
     assert!(pilot.stand().auftrag(2).is_none());
     assert_eq!(fake.sendungen, 1);
-    use depot_journal::ibkr_auftrag::Praxisprobe::{Offen, StornoAusgefuehrt};
     assert_eq!(
         pilot.stand().ibkr_praxisproben(KONTO),
         (StornoAusgefuehrt, Offen)
