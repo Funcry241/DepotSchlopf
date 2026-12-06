@@ -138,7 +138,7 @@ fn lokale_echt_einrichtung_ist_getrennt_vom_papierkonto_und_handelt_nicht() -> R
     let konto = "U12346789";
     let formular = format!("t={TOKEN}&konto={konto}");
 
-    assert!(get(&d, "/echt/einrichtung", zeit).contains("Konto lokal zuordnen"));
+    assert!(get(&d, "/echt/einrichtung", zeit).contains("<button>Zuordnen</button>"));
     assert!(!daten.join("echt").exists());
     for pfad in [
         "/einrichtung",
@@ -163,7 +163,9 @@ fn lokale_echt_einrichtung_ist_getrennt_vom_papierkonto_und_handelt_nicht() -> R
     assert!(text(&antwort).contains("Location: /echt/\r\n"));
     let html = get(&d, "/echt/", zeit);
     assert!(html.contains("IBKR-Echtkonto · ••••6789"));
-    assert!(html.contains("Echtgeldhandel ist noch nicht freigegeben"));
+    assert_eq!(html.matches("<h1>Echtkonto zugeordnet</h1>").count(), 1);
+    assert_eq!(html.matches("Handel noch nicht freigegeben.").count(), 1);
+    assert!(html.contains("<details><summary>Prüfen, welches Konto angemeldet ist</summary>"));
     assert!(html.contains("action=\"/echt/export\""));
     assert_eq!(status(&anlegen("/echt/export", "t=falsch"))?, 403);
     let beleg = anlegen("/echt/export", &format!("t={TOKEN}"));

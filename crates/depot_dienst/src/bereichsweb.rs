@@ -76,12 +76,12 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage) -> Vec<u8> {
                     let token = maskiere(&d.token);
                     seite(
                         Some(bereich.konto()),
-                        "Echtgeldbereich eingerichtet",
+                        "Echtkonto zugeordnet",
                         &format!(
-                            "<p>Das Echtkonto ist lokal zugeordnet. Echtgeldhandel ist noch nicht freigegeben.</p>\
-                             <p>Mit <code>run.cmd ibkr echt prüfen</code> kannst du die Kontoidentität am lokalen Gateway prüfen.</p>\
+                            "<p>Handel noch nicht freigegeben.</p>\
+                             <details><summary>Prüfen, welches Konto angemeldet ist</summary><code>run.cmd ibkr echt prüfen</code></details>\
                              <form method=\"post\" action=\"/echt/export\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
-                             <button>Echtgeldbelege als ZIP herunterladen</button></form>{halt}"
+                             <button>Herunterladen (ZIP mit Kontobelegen)</button></form>{halt}"
                         ),
                     )
                 }
@@ -91,17 +91,17 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage) -> Vec<u8> {
                         None,
                         "Echtkonto einrichten",
                         &format!(
-                            "<p>Ordne diesem Bereich dein IBKR-Echtkonto zu. Danach bleibt eine gesonderte Handelsfreigabe erforderlich.</p>\
+                            "<p>Die Zuordnung erteilt keine Handelsfreigabe.</p>\
                          <form method=\"post\" action=\"{EINRICHTUNG}\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
                          <label>Echtkontonummer <input name=\"konto\" required autocomplete=\"off\"></label> \
-                         <button>Konto lokal zuordnen</button></form>"
+                         <button>Zuordnen</button></form>"
                         ),
                     )
                 }
                 Ok(None) => seite(
                     None,
                     "Echtgeld nicht eingerichtet",
-                    "<p><a href=\"/echt/einrichtung\">Echtkonto lokal zuordnen</a></p>",
+                    "<p><a href=\"/echt/einrichtung\">Einrichten</a></p>",
                 ),
                 Err(grund) => fehler(409, &grund.to_string()),
             }
