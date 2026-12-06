@@ -544,6 +544,92 @@ pub fn meldungs_aktion(abfrage: &str) -> (&'static str, &'static str) {
     }
 }
 
+/// Die durch den Anfragepfad ausgewählte Ansicht.
+#[derive(Clone, Copy, Debug)]
+pub enum Betriebsprofil {
+    Papiergeld,
+    Echtgeld,
+}
+
+impl Betriebsprofil {
+    fn beschriftung(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Papiergeld => ("papiergeld", "Papiergeld"),
+            Self::Echtgeld => ("echtgeld", "Echtgeld"),
+        }
+    }
+
+    fn anderes(self) -> Self {
+        match self {
+            Self::Papiergeld => Self::Echtgeld,
+            Self::Echtgeld => Self::Papiergeld,
+        }
+    }
+
+    fn startseite(self) -> &'static str {
+        match self {
+            Self::Papiergeld => "/papier/",
+            Self::Echtgeld => "/echt/",
+        }
+    }
+}
+
+/// Angaben des ausgewählten Bereichs für die Kopfzeile.
+#[derive(Debug)]
+pub struct Profilkopf {
+    profil: Betriebsprofil,
+    konto: Option<String>,
+}
+
+impl Profilkopf {
+    /// `konto` stammt aus dem angezeigten Bereich.
+    pub fn neu(profil: Betriebsprofil, konto: Option<&str>) -> Self {
+        let konto = konto.map(|konto| {
+            let letzte_fuenf = konto.as_bytes().iter().rev().take(5);
+            let endung = (letzte_fuenf.filter(|b| b.is_ascii_digit()).count() == 5)
+                .then(|| konto.get(konto.len().saturating_sub(4)..))
+                .flatten();
+            format!("••••{}", endung.unwrap_or_default())
+        });
+        Self { profil, konto }
+    }
+
+    fn html(&self) -> String {
+        let (_, aktiv) = self.profil.beschriftung();
+        let anderes = self.profil.anderes();
+        let (_, inaktiv) = anderes.beschriftung();
+        let aktiv = format!("<strong aria-current=\"true\">{aktiv}</strong>");
+        let inaktiv = format!("<a href=\"{}\">{inaktiv}</a>", anderes.startseite());
+        let (papier, echt) = match self.profil {
+            Betriebsprofil::Papiergeld => (aktiv, inaktiv),
+            Betriebsprofil::Echtgeld => (inaktiv, aktiv),
+        };
+        let konto = match self.profil {
+            Betriebsprofil::Papiergeld => {
+                let stand = self.konto.as_deref().unwrap_or("nicht eingerichtet");
+                format!("<span class=\"profilkonto\">IBKR-Papierkonto · {stand}</span>")
+            }
+            Betriebsprofil::Echtgeld => String::new(),
+        };
+        format!(
+            "<div class=\"profilkopf\"><nav class=\"profilwahl\" aria-label=\"Ansicht wählen\">\
+             {papier}{echt}</nav>{konto}</div>"
+        )
+    }
+}
+
+pub(crate) fn echtgeld_nicht_eingerichtet() -> String {
+    let profil = Betriebsprofil::Echtgeld;
+    let (profilname, _) = profil.beschriftung();
+    let kopf = Profilkopf::neu(profil, None).html();
+    format!(
+        "<!doctype html><html lang=\"de\" data-betriebsprofil=\"{profilname}\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <title>Echtgeld nicht eingerichtet · DepotSchlopf</title><style>{STIL}{STIL_DIENST}</style></head>\
+         <body><main><header>{kopf}</header><h1>Echtgeld nicht eingerichtet</h1></main></body></html>"
+    )
+}
+
 /// Der Seitenrahmen. `teil` ist der Pfad, mit dem `/app.js` den ganzen Inhalt regelmaessig neu
 /// laedt; ohne `teil` erneuert es nur einen Bereich mit `data-teil` im Inhalt (falls vorhanden).
 pub fn rahmen(
@@ -552,10 +638,12 @@ pub fn rahmen(
     meldung: Option<(&str, &str)>,
     inhalt: &str,
     commit: Option<&str>,
-    kopf: (&str, &str),
+    kopf: (Profilkopf, &str, &str),
     hilfe: (&str, &str),
 ) -> String {
-    let (betrieb, update) = kopf;
+    let (profil, betrieb, update) = kopf;
+    let (profilname, _) = profil.profil.beschriftung();
+    let profilwahl = profil.html();
     let mut s = String::with_capacity(inhalt.len().saturating_add(4096));
     let nav = |pfad: &str, text: &str| {
         let aktuell = if pfad == hier {
@@ -586,17 +674,17 @@ pub fn rahmen(
     let figuren = crate::schmuck::figuren();
     let _ = write!(
         s,
-        "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\">\
+        "<!doctype html><html lang=\"de\" data-betriebsprofil=\"{profilname}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <title>DepotSchlopf</title><style>{STIL}{STIL_DIENST}{otter_stil}{herz_stil}</style></head><body>\
          <div id=\"getrennt\" class=\"banner\" hidden>Verbindung zum Dienst getrennt, etwa \
          beim Neustart nach einem Update. Die Seite verbindet sich von selbst neu. Wenn du das schwarze \
          Fenster geschlossen hast, starte DepotSchlopf.cmd erneut.</div>\
          <p id=\"neuverbinden\" hidden><a id=\"neuverbinden-link\" class=\"aktion\" href=\"/einrichtung\">Einrichtung neu laden</a> · Prüfe deine Eingaben vorher. Beim Verlassen fragt dein Browser wegen ungespeicherter Änderungen nach.</p><main>\
-         <div id=\"update-hinweis\" data-teil=\"/teil/update-hinweis\" role=\"status\" aria-live=\"polite\">{update}</div>\
+         <div id=\"update-hinweis\" data-teil=\"/teil/update-hinweis\" role=\"status\" aria-live=\"polite\">{update}</div>{profilwahl}\
          <nav aria-label=\"Hauptnavigation\">\
          <div class=\"nav-kopf\"><h1>{herz}DepotSchlopf</h1><div class=\"nav-status\">{figuren}{version}</div></div>\
-         <div class=\"nav-seiten\">{}{}{}{}{}<span class=\"leise\">Nur Papiergeld.</span></div></nav>\
+         <div class=\"nav-seiten\">{}{}{}{}{}</div></nav>\
          <p class=\"leise\">Lass das schwarze DepotSchlopf-Fenster offen, damit DepotSchlopf läuft. \
          Du kannst es minimieren.</p>",
         nav("/", "Live"),
@@ -1026,7 +1114,16 @@ pub fn fehler(status: u16, text: &str) -> Vec<u8> {
     crate::http::antwort(
         status,
         "text/html; charset=utf-8",
-        rahmen("", None, None, &inhalt, None, ("", ""), ("", "")).as_bytes(),
+        rahmen(
+            "",
+            None,
+            None,
+            &inhalt,
+            None,
+            (Profilkopf::neu(Betriebsprofil::Papiergeld, None), "", ""),
+            ("", ""),
+        )
+        .as_bytes(),
     )
 }
 
@@ -2716,12 +2813,41 @@ pub const APP_JS: &str = include_str!("assets/app.js");
 
 #[cfg(test)]
 mod speicherleiste_tests {
-    use super::STIL_DIENST;
+    use super::{Betriebsprofil, Profilkopf, STIL_DIENST};
+
+    #[test]
+    fn profilwechsel_verlinkt_nur_zum_anderen_bereich() {
+        for (profil, name, andere_seite, pfad, kontosichtbar) in [
+            (
+                Betriebsprofil::Papiergeld,
+                "Papiergeld",
+                "Echtgeld",
+                "/echt/",
+                true,
+            ),
+            (
+                Betriebsprofil::Echtgeld,
+                "Echtgeld",
+                "Papiergeld",
+                "/papier/",
+                false,
+            ),
+        ] {
+            let kopf = Profilkopf::neu(profil, Some("DU12345678"));
+            let seite = super::rahmen("/depot", None, None, "", None, (kopf, "", ""), ("", ""));
+            assert!(seite.contains(&format!("data-betriebsprofil=\"{}\"", name.to_lowercase())));
+            assert!(seite.contains(&format!("<strong aria-current=\"true\">{name}</strong>")));
+            assert!(seite.contains(&format!("<a href=\"{pfad}\">{andere_seite}</a>")));
+            assert_eq!(seite.contains("IBKR-Papierkonto · ••••5678"), kontosichtbar);
+            assert!(!seite.contains("DU12345678"));
+        }
+    }
 
     #[test]
     fn kopfzeile_bleibt_unabhaengig_vom_aktiven_menuepunkt() -> Result<(), &'static str> {
         let kopfzeile = |pfad| -> Result<String, &'static str> {
-            let seite = super::rahmen(pfad, None, None, "", None, ("", ""), ("", ""));
+            let profil = Profilkopf::neu(Betriebsprofil::Papiergeld, None);
+            let seite = super::rahmen(pfad, None, None, "", None, (profil, "", ""), ("", ""));
             let (_, nav) = seite
                 .split_once("<nav aria-label=\"Hauptnavigation\">")
                 .ok_or("Hauptnavigation fehlt")?;

@@ -37,7 +37,11 @@ fn rahmen(d: &Dienst, heute: Option<Datum>, status: u16, inhalt: &str) -> Vec<u8
         None,
         inhalt,
         d.version.as_deref(),
-        (&crate::betriebsleiste(d, heute), &crate::update_leiste(d)),
+        (
+            crate::profilkopf(d),
+            &crate::betriebsleiste(d, heute),
+            &crate::update_leiste(d),
+        ),
         ("", ""),
     );
     antwort(status, crate::HTML, seite.as_bytes())

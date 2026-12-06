@@ -123,7 +123,7 @@ fn depot_zeigt_letzten_ibkr_abruf_getrennt_von_der_simulation() -> Result<(), St
     assert!(einrichtung.contains(">Papierabruf testen</button>"));
     let seite = get(&d, "/depot", t);
     let (ibkr, intern) = some(
-        seite.split_once("<h2>Interne Simulation</h2>"),
+        seite.split_once("<h2>Internes Papierdepot</h2>"),
         "interne Simulation",
     )?;
     assert!(ibkr.contains("data-teil=\"/teil/ibkr-depot\""));

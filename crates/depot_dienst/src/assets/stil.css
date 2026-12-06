@@ -1,5 +1,40 @@
 :root{--konsole:#f0f0ec}@media (prefers-color-scheme:dark){:root{--konsole:#10100f}}:root{--nav-akzent:#005c97}nav{position:relative;display:grid;gap:4px}
 .nav-kopf,.nav-status,.nav-seiten{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px}
+html[data-betriebsprofil=papiergeld] {
+  --grund:#fcf0f1;
+  background:var(--grund);
+}
+@media (prefers-color-scheme:dark) {
+  html[data-betriebsprofil=papiergeld] {--grund:#251b1d}
+}
+.profilkopf,.profilwahl {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:4px 8px;
+}
+.profilkopf {
+  justify-content:space-between;
+  margin:4px 0 12px;
+}
+.profilwahl > * {
+  display:inline-flex;
+  align-items:center;
+  min-height:44px;
+  padding:4px 10px;
+  border:2px solid transparent;
+  border-radius:6px;
+}
+.profilwahl > [aria-current=true] {
+  border-color:currentColor;
+  background:var(--flaeche);
+  font-weight:700;
+}
+.profilkonto {
+  font-variant-numeric:tabular-nums;
+  font-weight:600;
+  overflow-wrap:anywhere;
+}
 .aktion.simulation-start,button.simulation-start:not(:disabled) {
   background:linear-gradient(110deg,#174987,#63358c);
   border-color:#63358c;

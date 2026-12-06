@@ -52,7 +52,11 @@ pub(super) fn seite(d: &Dienst, tag: Option<Datum>) -> Vec<u8> {
         None,
         &inhalt,
         d.version.as_deref(),
-        (&crate::betriebsleiste(d, tag), &crate::update_leiste(d)),
+        (
+            crate::profilkopf(d),
+            &crate::betriebsleiste(d, tag),
+            &crate::update_leiste(d),
+        ),
         ("", ""),
     );
     antwort(200, crate::HTML, html.as_bytes())
