@@ -111,7 +111,7 @@ pub(crate) fn auftrag_bestaetigen(
     let (text, ziel, knopf, haken) = if art == Art::Vorbereiten {
         (
             format!(
-                "Dachs und Maus bereiten den nächsten Handelstag unabhängig vor. Das verbraucht echtes KI-Budget. Die Vorbereitung erzeugt keine Orders. {VORBEREITUNG_HAEUFIGKEIT} Möglich {ZEITFENSTER}."
+                "Dachs und Maus bereiten den nächsten Handelstag unabhängig vor. Das verbraucht echtes KI-Budget. Die Vorbereitung erzeugt keine Orders. {VORBEREITUNG_HAEUFIGKEIT} Möglich {ZEITFENSTER}. Mit Ja beauftragst du die Vorbereitung für die nächste Beratung. Bei Nein entfällt dieser Aufruf."
             ),
             "/",
             Art::Vorbereiten.name(),
@@ -134,7 +134,7 @@ pub(crate) fn auftrag_bestaetigen(
         );
         (
             format!(
-                "Dachs und Maus beraten mit dem zuletzt belegten Kursstand. Die Simulation erzeugt keine Orders und verbraucht echtes KI-Budget. Maximale KI-Reservierung je Lauf: {kosten}."
+                "Dachs und Maus beraten mit dem zuletzt belegten Kursstand. Die Simulation erzeugt keine Orders und verbraucht echtes KI-Budget. Maximale KI-Reservierung je Lauf: {kosten}. Mit Ja startest du diesen Probelauf. Bei Nein entfällt der Aufruf und das KI-Budget bleibt verfügbar."
             ),
             "/#ki-simulation",
             Art::Simulation.name(),
@@ -142,14 +142,14 @@ pub(crate) fn auftrag_bestaetigen(
         )
     } else if sha.is_some() {
         (
-            "Das Update sichert deine Papierdaten und prüft die neue Version. Das dauert ein paar Minuten. Danach startet DepotSchlopf neu.".to_owned(),
+            "Das Update sichert deine Papierdaten und prüft die neue Version. Mit Ja spielt DepotSchlopf die geprüfte Version ein und startet neu. Bei Nein läuft die bisherige Version weiter.".to_owned(),
             "/einrichtung#update",
             "Update einspielen",
             "Ich spiele diese Version ein.",
         )
     } else {
         (
-            "Der Papiertag handelt mit Papiergeld. Sind Dachs oder Maus eingerichtet und verfügbar, können ihre Antworten echtes KI-Budget verbrauchen.".to_owned(),
+            "Der Papiertag handelt mit Papiergeld. Sind Dachs oder Maus eingerichtet und verfügbar, können ihre Antworten echtes KI-Budget verbrauchen. Mit Ja startest du den Papiertag von Hand. Bei Nein entfällt dieser Handstart.".to_owned(),
             "/",
             "Papiertag starten",
             "Ich starte jetzt den Papiertag.",
@@ -361,6 +361,15 @@ pub fn meldung(abfrage: &str) -> Option<(&'static str, &'static str)> {
         "split_gebucht" => ("gut", "Split in Journal und Papierkonto gebucht."),
         "splitverdacht_entwarnt" => ("gut", "Geprüfter Fehlalarm im Journal belegt."),
         "ki_einstellungen_gespeichert" => ("gut", "KI-Einstellungen gespeichert."),
+        "gatewayprogramm_gesetzt" => (
+            "gut",
+            "Der Programmpfad für das IB Gateway ist gespeichert.",
+        ),
+        "gatewayprogramm_abgebrochen" => ("leise", "Die Auswahl wurde abgebrochen."),
+        "gateway_gestartet" => (
+            "gut",
+            "Öffne das Gateway-Fenster, melde dich im Paper-Trading an und bestätige bei Bedarf am Handy.",
+        ),
         "sicherung_ziel" => ("gut", "Sicherungsziel gespeichert."),
         "sicherung_aus" => ("gut", "Sicherung ausgeschaltet."),
         "auftrag" => ("gut", "Auftrag eingereiht. Er steht unter Tätigkeit."),
@@ -613,6 +622,10 @@ impl Profilkopf {
             Betriebsprofil::Papiergeld => (aktiv, inaktiv),
             Betriebsprofil::Echtgeld => (inaktiv, aktiv),
         };
+        let aufgaben = match self.profil {
+            Betriebsprofil::Echtgeld => "<a href=\"/papier/aufgaben#echtkonto\">Deine Aufgaben</a>",
+            Betriebsprofil::Papiergeld => "",
+        };
         let konto = match self.profil {
             Betriebsprofil::Papiergeld => {
                 let stand = self.konto.as_deref().unwrap_or("nicht eingerichtet");
@@ -631,7 +644,7 @@ impl Profilkopf {
         };
         format!(
             "<div class=\"profilkopf\"><nav class=\"profilwahl\" aria-label=\"Ansicht wählen\">\
-             {papier}{echt}</nav>{konto}{halt}</div>"
+             {papier}{echt}</nav>{konto}{aufgaben}{halt}</div>"
         )
     }
 }
@@ -703,10 +716,11 @@ pub fn rahmen(
          <div id=\"update-hinweis\" data-teil=\"/teil/update-hinweis\" role=\"status\" aria-live=\"polite\">{update}</div>{profilwahl}\
          <nav aria-label=\"Hauptnavigation\">\
          <div class=\"nav-kopf\"><h1>{herz}DepotSchlopf</h1><div class=\"nav-status\">{figuren}{version}</div></div>\
-         <div class=\"nav-seiten\">{}{}{}{}{}</div></nav>\
+         <div class=\"nav-seiten\">{}{}{}{}{}{}</div></nav>\
          <p class=\"leise\">Lass das schwarze DepotSchlopf-Fenster offen, damit DepotSchlopf läuft. \
          Du kannst es minimieren.</p>",
         nav("/", "Live"),
+        nav("/aufgaben", "Deine Aufgaben"),
         nav("/depot", "Depot"),
         nav("/gespraeche", "KI-Gespräche"),
         nav("/neuroschlopf", "NeuroSchlopf"),
@@ -1611,6 +1625,7 @@ fn heute_im_betrieb(
     heute: Option<Datum>,
     betrieb: Option<&depot_lage::Betrieb>,
     kurssperre: bool,
+    gateway_getrennt: bool,
 ) -> (&'static str, String, Option<Betriebsaktion>) {
     use depot_lage::Betrieb;
     if kurssperre {
@@ -1642,6 +1657,13 @@ fn heute_im_betrieb(
             "halt",
             grund.cloned().unwrap_or_else(|| "Eingriff nötig.".into()),
             Some(ziel),
+        );
+    }
+    if gateway_getrennt {
+        return (
+            "halt",
+            "Das Papier-Gateway nimmt keine Verbindung an.".into(),
+            Some(("/aufgaben#gateway", "Gateway-Anmeldung prüfen")),
         );
     }
     if z.verlauf
@@ -1682,9 +1704,29 @@ fn heute_im_betrieb(
     }
 }
 
+fn heute_zeile(html: &mut String, klasse: &str, meldung: &str, aktion: Option<Betriebsaktion>) {
+    let _ = write!(
+        html,
+        "<p class=\"{klasse}\" data-heute><b>Heute</b> · {}",
+        maskiere(meldung)
+    );
+    if let Some((ziel, text)) = aktion {
+        let _ = write!(html, " <a href=\"{ziel}\">{text}</a>");
+    }
+    html.push_str("</p>");
+}
+
 /// Gemeinsame, unabhängig von Formularen aufgefrischte Betriebsleiste.
 pub fn betriebsleiste(start: &str, z: &Zustand, heute: Option<Datum>) -> String {
-    betriebsleiste_mit_kurssperre(start, z, heute, None, None, false)
+    betriebsleiste_mit_kurssperre(
+        start,
+        z,
+        heute,
+        None,
+        None,
+        false,
+        &crate::betriebskopf::Kopf::default(),
+    )
 }
 
 pub(crate) fn betriebsleiste_mit_kurssperre(
@@ -1694,12 +1736,18 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
     kurssperre: Option<&str>,
     update_sperre: Option<&UpdateSperre>,
     update_freigabe_offen: bool,
+    kopf: &crate::betriebskopf::Kopf,
 ) -> String {
     let mut s = marke(start);
     let betrieb = z.gesamtstatus();
-    let (klasse, meldung, aktion) =
-        heute_im_betrieb(z, heute, betrieb.as_ref(), kurssperre.is_some());
-    let ruht = z.laufend.is_none() && !z.neustart && update_sperre.is_none();
+    let (klasse, meldung, aktion) = heute_im_betrieb(
+        z,
+        heute,
+        betrieb.as_ref(),
+        kurssperre.is_some(),
+        kopf.gateway_getrennt,
+    );
+    let ruht = z.aktive_auftraege().next().is_none() && !z.neustart && update_sperre.is_none();
     let ampel = if ruht {
         klasse
     } else {
@@ -1711,7 +1759,21 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
         otter::pose(z, kurssperre.is_some())
     );
     s.push_str(&crate::schmuck::aussagen(z, heute, update_freigabe_offen));
-    if let Some(a) = &z.laufend {
+    let satz = crate::betriebskopf::taetigkeit(z, heute, kurssperre.is_some(), update_sperre, kopf);
+    let _ = write!(
+        s,
+        "<p class=\"betrieb\" data-taetigkeit><strong>{}</strong></p>",
+        maskiere(&satz)
+    );
+    if let Some(hinweis) = kopf.postausgang {
+        let _ = write!(s, "<p class=\"offen\">{hinweis}</p>");
+    }
+    if ruht {
+        heute_zeile(&mut s, klasse, &meldung, aktion);
+    }
+    s.push_str("<details id=\"betriebsdetails\"><summary>Einzelheiten zum Betrieb</summary>");
+
+    if let Some(a) = z.aktive_auftraege().next() {
         let _ = write!(
             s,
             "<div class=\"betrieb aktiv\"><strong><progress aria-label=\"Auftrag läuft\"></progress>Jetzt: {}</strong> \
@@ -1732,15 +1794,6 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
         s.push_str(&naechster_abschnitt(z, heute, true));
     } else {
         s.push_str("<div class=\"betrieb\"><strong>Im Moment läuft kein Auftrag.</strong>");
-        let _ = write!(
-            s,
-            "<p class=\"{klasse}\" data-heute><b>Heute</b> · {}",
-            maskiere(&meldung)
-        );
-        if let Some((ziel, text)) = aktion {
-            let _ = write!(s, " <a href=\"{ziel}\">{text}</a>");
-        }
-        s.push_str("</p>");
         if klasse != "halt" && (z.automatik_status() == "an" || !z.warteschlange.is_empty()) {
             s.push_str(&naechster_abschnitt(z, heute, false));
         }
@@ -1777,6 +1830,7 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
     if let Some(text) = kurssperre {
         s.push_str(text);
     }
+    s.push_str("</details>");
     s
 }
 
@@ -2119,7 +2173,7 @@ fn kostenschutz_teil(token: &str, e: &Einrichtung, s: &mut String) {
          <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
          <label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required> \
          Ich habe die Kosten beim Anbieter geprüft.</label>\
-         <p>Das Aufheben braucht ein Ja im Windows-Dialog. Du kannst dir Zeit lassen.</p>\
+         <p>Mit Ja im Windows-Dialog dürfen Dachs und Maus wieder kostenpflichtige Anfragen stellen. Bei Nein bleibt die Kostensperre bestehen.</p>\
          <button type=\"submit\">Sperre aufheben</button></form></section>",
         maskiere(inhalt),
         KI_VERBINDUNG,
@@ -2192,7 +2246,7 @@ fn kurssperre_teil(token: &str, z: &Zustand, e: &Einrichtung, s: &mut String) {
          <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
          <label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required> \
          Ich habe den Schlüssel der Kursquelle geprüft und bei Bedarf erneuert.</label>\
-         <p>Das Aufheben braucht ein Ja im Windows-Dialog. Du kannst dir Zeit lassen.</p>\
+         <p>Mit Ja im Windows-Dialog sind reguläre Kursabrufe wieder möglich. Bei Nein bleibt die Kurssperre bestehen.</p>\
          <button type=\"submit\">Kurssperre aufheben</button></form></section>",
         maskiere(inhalt),
         auftrag_knopf(
@@ -2427,7 +2481,7 @@ fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String
 
 fn autostart_teil(token: &str, e: &Einrichtung, s: &mut String) {
     const BESTAETIGUNG: &str = "<label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required> \
-         Ich möchte DepotSchlopf künftig von Hand starten.</label>";
+         Ich möchte DepotSchlopf künftig von Hand starten.</label> <p>Mit Ja entfernst du den automatischen Start bei der Anmeldung. Bei Nein startet DepotSchlopf weiter mit Windows.</p>";
     s.push_str(
         "<section id=\"autostart\"><h2>Autostart mit Windows</h2>\
          <p>Optional. Empfohlen, wenn DepotSchlopf bei deiner Windows-Anmeldung von selbst \
@@ -2602,7 +2656,7 @@ fn zeige_update_angebot(
                 };
                 let _ = write!(
                     s,
-                    "<p>{status}</p><form method=\"post\" action=\"/update-freigabe\">\
+                    "<p>{status} Das Update benötigt geänderte Softwarepakete. Mit Ja im Windows-Dialog erlaubst du diese Pakete für die angebotene Version. Das Einspielen bestätigst du anschließend gesondert. Bei Nein läuft die bisherige Version weiter.</p><form method=\"post\" action=\"/update-freigabe\">\
                          <input type=\"hidden\" name=\"t\" value=\"{}\">\
                          <input type=\"hidden\" name=\"sha\" value=\"{}\">\
                          <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
@@ -2681,7 +2735,7 @@ fn papierfreigabe_teil(token: &str, e: &Einrichtung, s: &mut String) {
          <p>Die neue Verlustmessung beginnt nach dem Kontenabgleich bei <strong>{}</strong>. \
          Gesamtverlust seit dem historischen Höchststand: <strong>{}</strong>. \
          Der historische Höchststand bleibt erhalten. Nach dem Absenden musst du die Freigabe \
-         im separaten Windows-Dialog bestätigen. Du kannst dir Zeit lassen.</p>\
+         im separaten Windows-Dialog bestätigen. Mit Ja darf das Papierdepot ab dem angezeigten Stand wieder handeln. Bei Nein bleibt die Verlustsperre bestehen.</p>\
          <form method=\"post\" action=\"/papierfreigabe\">\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
          <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
@@ -2919,7 +2973,7 @@ pub(crate) fn einrichtung_mit_update(
     let _ = write!(
         s,
         "<div id=\"papierdialog-test\"><h3>Windows-Dialog prüfen</h3>\
-         <p>Zeigt den Freigabedialog als Test. Es wird nichts freigegeben oder gespeichert.</p>\
+         <p>Zeigt den Freigabedialog als Test. Mit Ja oder Nein prüfst du, ob deine Auswahl ankommt. Es wird nichts freigegeben oder gespeichert.</p>\
          <form method=\"post\" action=\"/papierdialog-test\">\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
          <button type=\"submit\">Freigabedialog testen</button></form></div></section>",
@@ -2947,6 +3001,31 @@ pub const APP_JS: &str = include_str!("assets/app.js");
 #[cfg(test)]
 mod speicherleiste_tests {
     use super::{Betriebsprofil, Profilkopf, STIL_DIENST};
+
+    #[test]
+    fn auftragsfreigaben_erklaeren_ja_und_nein_ohne_entscheidungsfrist() {
+        use crate::werkbank::Art;
+        for (art, version) in [
+            (Art::Papier, None),
+            (Art::Vorbereiten, None),
+            (Art::Simulation, None),
+            (Art::Update, Some("abcdef")),
+        ] {
+            let text = super::auftrag_bestaetigen("token", art, version, Ok(depot_kern::Cent(25)));
+            assert!(
+                text.contains("Mit Ja") && text.contains("Bei Nein"),
+                "{art:?}"
+            );
+            for frist in [
+                "innerhalb",
+                "verbleibende Zeit",
+                "Countdown",
+                "bestätigen bis",
+            ] {
+                assert!(!text.contains(frist), "{art:?}: {frist}");
+            }
+        }
+    }
 
     #[test]
     fn profilwechsel_verlinkt_nur_zum_anderen_bereich() {

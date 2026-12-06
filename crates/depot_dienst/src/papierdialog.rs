@@ -11,7 +11,7 @@ pub enum DialogErgebnis {
 
 pub fn bestaetigen(angebot: &PapierFreigabeAngebot) -> bool {
     zeige(&format!(
-        "Papierhandel freigeben?\nNeue Verlustmessung ab: {}\nVerlust seit historischem Höchststand: {}",
+        "Papierhandel freigeben?\nNeue Verlustmessung ab: {}\nVerlust seit historischem Höchststand: {}\nMit Ja darf das Papierdepot ab dem neuen Stand wieder handeln. Bei Nein bleibt die Verlustsperre bestehen.",
         angebot.neuer_start_text(),
         angebot.gesamtverlust_text()
     )) == DialogErgebnis::Ja
@@ -20,17 +20,19 @@ pub fn bestaetigen(angebot: &PapierFreigabeAngebot) -> bool {
 pub(crate) fn sperre_bestaetigen(sperre: crate::Sperre) -> bool {
     let text = match sperre {
         crate::Sperre::Kostenschutz => {
-            "Sperre des KI-Kostenschutzes aufheben?\nBestätige nur, wenn du die Kosten beim Anbieter geprüft hast."
+            "Sperre des KI-Kostenschutzes aufheben?\nBestätige nur, wenn du die Kosten beim Anbieter geprüft hast. Mit Ja sind kostenpflichtige Anfragen wieder möglich. Bei Nein bleibt die Kostensperre bestehen."
         }
         crate::Sperre::Kurse => {
-            "Kurssperre aufheben?\nBestätige nur, wenn du den Schlüssel der Kursquelle geprüft hast."
+            "Kurssperre aufheben?\nBestätige nur, wenn du den Schlüssel der Kursquelle geprüft hast. Mit Ja sind neue Kursabrufe möglich. Bei Nein bleibt die Kurssperre bestehen."
         }
     };
     zeige(text) == DialogErgebnis::Ja
 }
 
 pub fn testen() -> DialogErgebnis {
-    zeige("TEST – es wird nichts freigegeben.\nPrüfe, ob Nein vorausgewählt ist.")
+    zeige(
+        "TEST – es wird nichts freigegeben.\nMit Ja oder Nein prüfst du die Rückmeldung. Prüfe, ob Nein vorausgewählt ist.",
+    )
 }
 
 #[cfg(windows)]
@@ -56,7 +58,7 @@ exit 2
 }
 
 #[cfg(windows)]
-fn powershell_dialog(skript: &str) -> std::io::Result<std::process::Command> {
+pub(crate) fn powershell_dialog(skript: &str) -> std::io::Result<std::process::Command> {
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
     use std::process::Command;

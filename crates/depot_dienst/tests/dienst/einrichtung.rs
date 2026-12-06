@@ -671,7 +671,9 @@ fn papierfreigabe_ueber_einrichtung_schreibt_bestaetigten_stand() -> Result<(), 
     ));
     let t = donnerstag(12, 0)?;
     assert!(d.schritt(t).is_none());
-    assert!(get(&d, "/einrichtung", t).contains("33,33 %"));
+    let formulartext = get(&d, "/einrichtung", t);
+    assert!(formulartext.contains("33,33 %"));
+    assert!(formulartext.contains("Bei Nein bleibt die Verlustsperre bestehen."));
     assert!(get(&d, "/teil/kopf", t).contains("Papierfreigabe wartet auf deine Entscheidung."));
     let angebot = some(
         depot_lage::papier_freigabe_angebot(&wurzel),
@@ -984,6 +986,7 @@ fn einrichtung_erklaert_abgebrochene_ki_anfragen() -> Result<(), String> {
         mit.contains("Verbindung nach dem Absenden abgebrochen"),
         "{mit}"
     );
+    assert!(mit.contains("Bei Nein bleibt die Kostensperre bestehen."));
     assert!(mit.contains("id=\"ki-verbindung\""), "{mit}");
     Ok(())
 }

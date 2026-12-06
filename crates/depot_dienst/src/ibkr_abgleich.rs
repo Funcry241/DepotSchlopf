@@ -277,6 +277,28 @@ pub(crate) fn journalbargeld(
     nachweis(&wurzel.join("daten/ibkr-papier").join(konto), konto).map(|n| n.journalbargeld)
 }
 
+/// Der im eigenen Abgleichszeitplan vorgesehene Termin; Lesen merkt keinen Start vor.
+pub(crate) fn naechster_termin(d: &Dienst, heute: Datum) -> Option<(Datum, (u8, u8))> {
+    let (_, ordner) = kontopfad(d)?;
+    let plan = zeitplan(&ordner).ok()?;
+    if !plan.aktiv || !Journal::eingerichtet(&ordner.join(JOURNAL)).ok()? {
+        return None;
+    }
+    let letzter_start = lies_falls_da(&ordner.join(LETZTER_START)).ok()?;
+    let letzter_start = match letzter_start.as_deref() {
+        Some(text) => Some(Datum::lies(text.strip_suffix('\n')?)?),
+        None => None,
+    };
+    let mut tag = heute;
+    for _ in 0..8 {
+        if Boerse::Xetra.handelstag(tag) && letzter_start.is_none_or(|letzter| letzter < tag) {
+            return Some((tag, plan.uhrzeit));
+        }
+        tag = crate::zeitplan::tag_danach(tag)?;
+    }
+    None
+}
+
 pub(crate) fn zum_zeitplan_faellig(d: &Dienst, jetzt: Zeitpunkt) -> bool {
     let Some((tag, stunde, minute, ..)) = jetzt.in_frankfurt() else {
         return false;

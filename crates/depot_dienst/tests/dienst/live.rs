@@ -628,7 +628,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 der geprüften Fassung mit Depot-Netzgrafik und Lernkurve.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "82010b048689b0341d6b59b8b07ec452944942f51f612b9c51fd9ceddd0737d8"
+        "67ffe3f88837ee90f8deda4458342667b55e18d84e19d690dbbbdcd80979bc71"
     );
     Ok(())
 }
@@ -655,6 +655,7 @@ fn andere_pre_unveraendert() -> Result<(), String> {
     let html = get(&d, "/einrichtung", donnerstag(12, 0)?);
     assert!(html.contains("<pre>Kosten unbekannt</pre>"));
     assert!(html.contains("<pre>Kursabruf angehalten</pre>"));
+    assert!(html.contains("Bei Nein bleibt die Kurssperre bestehen."));
     assert!(!html.contains("<pre class=\"konsole\""));
     Ok(())
 }

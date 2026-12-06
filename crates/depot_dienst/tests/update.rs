@@ -355,6 +355,10 @@ fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> 
     let html = get(&d, "/teil/update")?;
     assert!(html.contains("Text kopieren") && html.contains("foo-59 1.2.3"));
     assert!(html.contains("Freigabe steht aus."));
+    assert!(
+        html.contains("Mit Ja im Windows-Dialog")
+            && html.contains("Bei Nein läuft die bisherige Version weiter.")
+    );
     assert!(get(&d, "/teil/kopf")?.contains("Update-Freigabe wartet auf deine Entscheidung."));
     assert!(!html.contains("Update einspielen"));
     assert!(bestaetige_update(&d)?.contains("m=update_freigabe_fehlt"));

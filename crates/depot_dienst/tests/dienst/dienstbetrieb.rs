@@ -32,6 +32,8 @@ fn xetra_entwarnung_bezieht_sich_nur_auf_den_geprueften_verdacht() -> Result<(),
     let d = dienst(wurzel, true);
     let u = Attrappe::default();
     let html = get(&d, "/einrichtung", t);
+    assert!(html.contains("Bei Nein bleibt der Wert gesperrt."));
+    assert!(html.contains("Bei Nein bleibt der Verdacht zur Prüfung offen."));
     assert!(html.contains("Fehlalarm bestätigen") && html.contains(&splitverdacht::kennung(&sap)));
     let paket = format!("t={TOKEN}&kennung={}", splitverdacht::kennung(&sap));
     let post = |extra| formular_post("/splitverdacht", &format!("{paket}{extra}"));

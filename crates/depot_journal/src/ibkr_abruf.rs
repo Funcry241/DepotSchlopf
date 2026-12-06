@@ -7,12 +7,23 @@ use std::path::{Path, PathBuf};
 use depot_kern::ibkr_papier::kontonummer_gueltig;
 use depot_kern::{Cent, Zeitpunkt};
 
+/// Prozessausgang des Papierabrufs nach belegter Verbindungsverweigerung.
+pub const EXIT_PORT_VERWEIGERT: u8 = 21;
+
 const FORMAT: &str = "ibkr-abruf-v1";
+
+/// Der Prozess- und Portbeleg beziehen sich auf denselben abgeschlossenen Abruf.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gatewayfehler {
+    PortVerweigert(Zeitpunkt),
+    Geschlossen(Zeitpunkt),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Abrufstand {
     pub erfolg: Option<(Zeitpunkt, Cent)>,
     pub fehlgeschlagen: bool,
+    pub gatewayfehler: Option<Gatewayfehler>,
 }
 
 fn pfad(wurzel: &Path, konto: &str) -> io::Result<PathBuf> {
@@ -30,20 +41,28 @@ fn pfad(wurzel: &Path, konto: &str) -> io::Result<PathBuf> {
 impl Abrufstand {
     fn aus_text(text: &str) -> Option<Self> {
         let mut felder = text.strip_suffix('\n')?.split(';');
-        if felder.next()? != FORMAT {
-            return None;
-        }
+        let format = felder.next()?;
         let status = felder.next()?;
         let zeit = felder.next()?;
         let betrag = felder.next()?;
+        let (fehlgeschlagen, gatewayfehler) = match (format, status) {
+            (FORMAT, "ok") => (false, None),
+            (FORMAT, "fehler") => (true, None),
+            ("ibkr-abruf-v2", "geschlossen") => (
+                true,
+                Some(Gatewayfehler::Geschlossen(Zeitpunkt::lies(felder.next()?)?)),
+            ),
+            ("ibkr-abruf-v2", "port-verweigert") => (
+                true,
+                Some(Gatewayfehler::PortVerweigert(Zeitpunkt::lies(
+                    felder.next()?,
+                )?)),
+            ),
+            _ => return None,
+        };
         if felder.next().is_some() {
             return None;
         }
-        let fehlgeschlagen = match status {
-            "ok" => false,
-            "fehler" => true,
-            _ => return None,
-        };
         let erfolg = if fehlgeschlagen && zeit.is_empty() && betrag.is_empty() {
             None
         } else {
@@ -52,10 +71,21 @@ impl Abrufstand {
         Some(Self {
             erfolg,
             fehlgeschlagen,
+            gatewayfehler,
         })
     }
 
     fn als_text(self) -> String {
+        if let Some(fehler) = self.gatewayfehler {
+            let (art, zeit) = match fehler {
+                Gatewayfehler::PortVerweigert(zeit) => ("port-verweigert", zeit),
+                Gatewayfehler::Geschlossen(zeit) => ("geschlossen", zeit),
+            };
+            let stand = self
+                .erfolg
+                .map_or_else(|| ";".into(), |(am, wert)| format!("{am};{}", wert.0));
+            return format!("ibkr-abruf-v2;{art};{stand};{zeit}\n");
+        }
         let status = if self.fehlgeschlagen { "fehler" } else { "ok" };
         match self.erfolg {
             Some((zeit, betrag)) => format!("{FORMAT};{status};{zeit};{}\n", betrag.0),
@@ -91,6 +121,36 @@ fn regulaer_oder_fehlend(pfad: &Path) -> io::Result<()> {
 /// # Errors
 /// Kontonummer ungültig, lokale Sperre belegt oder Stand nicht speicherbar.
 pub fn vermerken(wurzel: &Path, konto: &str, abruf: Option<(Zeitpunkt, Cent)>) -> io::Result<()> {
+    vermerke(wurzel, konto, abruf, None)
+}
+
+/// Meldet ausschließlich eine abgelehnte erste Verbindung zum lokalen Papierport.
+///
+/// # Errors
+/// Kontonummer ungültig, lokale Sperre belegt oder Stand nicht speicherbar.
+pub fn port_verweigert(wurzel: &Path, konto: &str, zeit: Zeitpunkt) -> io::Result<()> {
+    vermerke(
+        wurzel,
+        konto,
+        None,
+        Some(Gatewayfehler::PortVerweigert(zeit)),
+    )
+}
+
+/// Vermerkt das am Windows-Rechner nachgewiesene Fehlen des Papier-Gateways.
+///
+/// # Errors
+/// Kontonummer ungültig, lokale Sperre belegt oder Stand nicht speicherbar.
+pub fn gateway_geschlossen(wurzel: &Path, konto: &str, zeit: Zeitpunkt) -> io::Result<()> {
+    vermerke(wurzel, konto, None, Some(Gatewayfehler::Geschlossen(zeit)))
+}
+
+fn vermerke(
+    wurzel: &Path,
+    konto: &str,
+    abruf: Option<(Zeitpunkt, Cent)>,
+    gatewayfehler: Option<Gatewayfehler>,
+) -> io::Result<()> {
     let ziel = pfad(wurzel, konto)?;
     let ordner = ziel
         .parent()
@@ -105,7 +165,7 @@ pub fn vermerken(wurzel: &Path, konto: &str, abruf: Option<(Zeitpunkt, Cent)>) -
         .truncate(false)
         .open(sperrpfad)?;
     sperre.try_lock().map_err(io::Error::from)?;
-    let ergebnis = vermerken_gesperrt(wurzel, konto, abruf, &ziel);
+    let ergebnis = vermerken_gesperrt(wurzel, konto, abruf, gatewayfehler, &ziel);
     // Ein gleichzeitig gestarteter Kindprozess kann die Datei bis zum exec erben.
     let _ = sperre.unlock();
     ergebnis
@@ -115,15 +175,27 @@ fn vermerken_gesperrt(
     wurzel: &Path,
     konto: &str,
     abruf: Option<(Zeitpunkt, Cent)>,
+    gatewayfehler: Option<Gatewayfehler>,
     ziel: &Path,
 ) -> io::Result<()> {
-    let erfolg = match abruf {
-        Some(neu) => Some(neu),
-        None => lesen(wurzel, konto)?.and_then(|alt| alt.erfolg),
+    let erfolg = if let Some(neu) = abruf {
+        Some(neu)
+    } else {
+        let alt = lesen(wurzel, konto)?;
+        if let Some(Gatewayfehler::Geschlossen(zeit)) = gatewayfehler
+            && alt.and_then(|stand| stand.gatewayfehler)
+                != Some(Gatewayfehler::PortVerweigert(zeit))
+        {
+            return Err(io::Error::other(
+                "Der Papierabruf hat sich inzwischen geändert.",
+            ));
+        }
+        alt.and_then(|alt| alt.erfolg)
     };
     let text = Abrufstand {
         erfolg,
         fehlgeschlagen: abruf.is_none(),
+        gatewayfehler,
     }
     .als_text();
     let neben = ziel.with_extension("neu");

@@ -21,16 +21,19 @@
 
 pub mod aktualisierung;
 mod analyse;
+mod aufgaben;
 pub mod autostart;
 mod belegpruefung;
 mod belegurteile;
 mod bereichsweb;
+mod betriebskopf;
 mod depotseite;
 mod desktopdialog;
 mod gemini;
 mod gespraeche;
 pub mod hinweis;
 pub mod http;
+mod ib_gateway_start;
 mod ibkr_abgleich;
 mod ibkr_papier;
 mod ki_ausblick;
@@ -106,6 +109,18 @@ pub trait Umwelt: Send + Sync {
         Err("Der Ordnerdialog ist nur unter Windows verfügbar.".into())
     }
 
+    /// # Errors
+    /// Der native Dateidialog ist nicht verfügbar.
+    fn gatewayprogramm_waehlen(&self) -> Result<Option<String>, String> {
+        Err("Der Gateway-Dateidialog benötigt den Windows-Desktop.".into())
+    }
+
+    /// # Errors
+    /// Die gewählte Anwendung fehlt, ist ungeeignet oder lässt sich nicht starten.
+    fn gatewayprogramm_starten(&self, _pfad: &str) -> Result<(), String> {
+        Err("Der Gateway-Start benötigt den Windows-Desktop.".into())
+    }
+
     /// Zeigt einen Windows-Hinweis und wartet nicht darauf. Ab Werk: nichts.
     fn hinweis(&self, _titel: &str, _text: &str) {}
 
@@ -155,6 +170,16 @@ impl Umwelt for System {
     #[cfg(windows)]
     fn sicherungsziel_waehlen(&self) -> Result<Option<String>, String> {
         papierdialog::sicherungsziel_waehlen()
+    }
+
+    #[cfg(windows)]
+    fn gatewayprogramm_waehlen(&self) -> Result<Option<String>, String> {
+        ib_gateway_start::windows::waehlen()
+    }
+
+    #[cfg(windows)]
+    fn gatewayprogramm_starten(&self, pfad: &str) -> Result<(), String> {
+        ib_gateway_start::windows::starten(pfad)
     }
 
     fn hinweis(&self, titel: &str, text: &str) {
@@ -352,18 +377,30 @@ fn profilkopf(d: &Dienst) -> seiten::Profilkopf {
     )
 }
 
-fn betriebsleiste(d: &Dienst, tag: Option<depot_kern::Datum>) -> String {
+fn update_entscheidung_offen(
+    d: &Dienst,
+    z: &werkbank::Zustand,
+    sperre: Option<&seiten::UpdateSperre>,
+) -> bool {
+    sperre.is_none()
+        && z.update_angebot()
+            .is_some_and(|angebot| angebot.passt(d.version.as_deref()) && angebot.abdruck.is_some())
+        && matches!(
+            d.update_freigabe(z),
+            update_angebot::Freigabe::Offen | update_angebot::Freigabe::Wartet
+        )
+}
+
+fn betriebsleiste(d: &Dienst, jetzt: Zeitpunkt) -> String {
+    let tag = heute(jetzt);
+    let daten = d.wurzel.join("daten");
+    let anmeldung = ib_gateway_start::anmeldung(d, jetzt);
+    let nachrichten = depot_journal::postausgang::staut_sich(&daten);
     let kurssperre = seiten::kurssperre_status(&d.wurzel.join("daten"), tag);
+    let abgleich = tag.and_then(|tag| ibkr_abgleich::naechster_termin(d, tag));
     let z = d.sperre();
     let sperre = update_sperre(d, &z);
-    let update_freigabe_offen = sperre.is_none()
-        && z.update_angebot().is_some_and(|angebot| {
-            angebot.passt(d.version.as_deref()) && angebot.abdruck.is_some()
-        })
-        && matches!(
-            d.update_freigabe(&z),
-            update_angebot::Freigabe::Offen | update_angebot::Freigabe::Wartet
-        );
+    let update_freigabe_offen = update_entscheidung_offen(d, &z, sperre.as_ref());
     seiten::betriebsleiste_mit_kurssperre(
         &d.start,
         &z,
@@ -371,6 +408,7 @@ fn betriebsleiste(d: &Dienst, tag: Option<depot_kern::Datum>) -> String {
         kurssperre.as_deref(),
         sperre.as_ref(),
         update_freigabe_offen,
+        &betriebskopf::Kopf::aus(anmeldung, nachrichten.ok(), abgleich),
     )
 }
 
@@ -400,11 +438,7 @@ fn live_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
         seiten::meldung(abfrage),
         &inhalt,
         d.version.as_deref(),
-        (
-            profilkopf(d),
-            &betriebsleiste(d, heute(jetzt)),
-            &update_leiste(d),
-        ),
+        (profilkopf(d), &betriebsleiste(d, jetzt), &update_leiste(d)),
         seiten::meldungs_aktion(abfrage),
     );
     antwort(200, HTML, s.as_bytes())
@@ -504,7 +538,7 @@ fn einrichtungsseite(
         gemini::seiten_meldung(&a.abfrage),
         &inhalt,
         d.version.as_deref(),
-        (profilkopf(d), &betriebsleiste(d, tag), &update_leiste(d)),
+        (profilkopf(d), &betriebsleiste(d, jetzt), &update_leiste(d)),
         seiten::meldungs_aktion(&a.abfrage),
     );
     antwort(200, HTML, seite.as_bytes())
@@ -551,11 +585,7 @@ fn depot_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt, teil: bool) -> Vec<u8>
         None,
         &inhalt,
         d.version.as_deref(),
-        (
-            profilkopf(d),
-            &betriebsleiste(d, heute(jetzt)),
-            &update_leiste(d),
-        ),
+        (profilkopf(d), &betriebsleiste(d, jetzt), &update_leiste(d)),
         seiten::meldungs_aktion(&a.abfrage),
     );
     antwort(200, HTML, html.as_bytes())
@@ -565,15 +595,16 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
     let tag = heute(jetzt);
     match pfad {
         "/" => live_seite(d, a, jetzt),
+        "/aufgaben" => aufgaben::seite(d, jetzt, &a.abfrage),
         "/depot" | "/teil/depot" => depot_seite(d, a, jetzt, pfad == "/teil/depot"),
-        "/gespraeche" => gespraechsseite(d, a, tag),
-        "/neuroschlopf/belegpruefung" => belegpruefung::get(d, tag, &a.abfrage),
+        "/gespraeche" => gespraechsseite(d, a, jetzt),
+        "/neuroschlopf/belegpruefung" => belegpruefung::get(d, jetzt, &a.abfrage),
         "/neuroschlopf" => {
             let ki =
                 zeitstrahl_ki::Aufrufe::lesen(&d.gespraechscache, &d.wurzel.join("daten"), tag);
-            neuroschlopf::seite(d, &ki, tag)
+            neuroschlopf::seite(d, &ki, jetzt)
         }
-        "/neuroschlopf/lernlauf" => neuro2026::seite(d, tag),
+        "/neuroschlopf/lernlauf" => neuro2026::seite(d, jetzt),
         "/neuroschlopf/lernlauf.json" => neuro2026::daten(),
         "/gespraeche/rohtext" => gespraechsrohtext(d, a),
         "/export" => seiten::fehler(405, "Verwende das Analyse-Exportformular."),
@@ -613,7 +644,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
             )
             .as_bytes(),
         ),
-        "/teil/kopf" => antwort(200, HTML, betriebsleiste(d, tag).as_bytes()),
+        "/teil/kopf" => antwort(200, HTML, betriebsleiste(d, jetzt).as_bytes()),
         "/teil/update-hinweis" => antwort(200, HTML, update_leiste(d).as_bytes()),
         "/teil/update" => {
             let z = d.sperre();
@@ -634,7 +665,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
             desktopdialog_seite(d, a, jetzt, pfad == "/desktop-dialog")
         }
         "/bestaetigen" => auftrag_bestaetigen(d, a, jetzt),
-        "/protokoll" | "/protokoll.txt" => protokoll_lesen(d, a, tag, pfad == "/protokoll.txt"),
+        "/protokoll" | "/protokoll.txt" => protokoll_lesen(d, a, jetzt, pfad == "/protokoll.txt"),
         "/einrichtung" => einrichtungsseite(d, u, a, jetzt, tag),
         "/app.js" => {
             // Rust-Quelltext normalisierte im früheren Literal CRLF bereits beim Einlesen.
@@ -659,7 +690,8 @@ pub fn gespraeche_beim_start(wurzel: &std::path::Path) {
     gespraeche::beim_start(wurzel);
 }
 
-fn gespraechsseite(d: &Dienst, a: &Anfrage, heute: Option<depot_kern::Datum>) -> Vec<u8> {
+fn gespraechsseite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
+    let heute = heute(jetzt);
     let abfrage = formular(a.abfrage.as_bytes()).unwrap_or_default();
     let mut inhalt = analyse::formular(d, heute);
     inhalt.push_str(&gespraeche::inhalt(
@@ -675,7 +707,7 @@ fn gespraechsseite(d: &Dienst, a: &Anfrage, heute: Option<depot_kern::Datum>) ->
         None,
         &inhalt,
         d.version.as_deref(),
-        (profilkopf(d), &betriebsleiste(d, heute), &update_leiste(d)),
+        (profilkopf(d), &betriebsleiste(d, jetzt), &update_leiste(d)),
         ("", ""),
     );
     antwort(200, HTML, seite.as_bytes())
@@ -705,12 +737,7 @@ fn verbindungsstatus(d: &Dienst, tag: Option<depot_kern::Datum>) -> Vec<u8> {
     antwort(200, HTML, text.as_bytes())
 }
 
-fn protokoll_lesen(
-    d: &Dienst,
-    a: &Anfrage,
-    tag: Option<depot_kern::Datum>,
-    rohtext: bool,
-) -> Vec<u8> {
+fn protokoll_lesen(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt, rohtext: bool) -> Vec<u8> {
     let formular = formular(a.abfrage.as_bytes()).unwrap_or_default();
     let Some(kennung) = feld(&formular, "lauf").filter(|k| protokoll::gueltige_kennung(k)) else {
         return seiten::fehler(400, "Wähle ein Protokoll unter Live aus.");
@@ -732,7 +759,7 @@ fn protokoll_lesen(
                 None,
                 &inhalt,
                 d.version.as_deref(),
-                (profilkopf(d), &betriebsleiste(d, tag), &update_leiste(d)),
+                (profilkopf(d), &betriebsleiste(d, jetzt), &update_leiste(d)),
                 seiten::meldungs_aktion(&a.abfrage),
             );
             antwort(200, HTML, html.as_bytes())
@@ -777,11 +804,7 @@ fn desktopdialog_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt, ganze_seite: b
                 "<section><h2>Windows-Dialog</h2><div data-teil=\"/teil/desktop-dialog?id={id}\">{inhalt}</div></section>"
             ),
             d.version.as_deref(),
-            (
-                profilkopf(d),
-                &betriebsleiste(d, heute(jetzt)),
-                &update_leiste(d),
-            ),
+            (profilkopf(d), &betriebsleiste(d, jetzt), &update_leiste(d)),
             ("", ""),
         )
     } else {
@@ -831,20 +854,25 @@ fn post(
         Ok(f) => f,
         Err((status, grund)) => return seiten::fehler(status, grund),
     };
+    if matches!(pfad, "/ib-gateway/waehlen" | "/ib-gateway/starten") && f.len() != 1 {
+        return seiten::fehler(400, "Wähle das Programm am Windows-Desktop.");
+    }
     if let Some(antwort) = desktopdialog::post(d, u, hintergrund, pfad, &f, jetzt) {
         return antwort;
     }
     match pfad {
         "/halt" | "/not-halt" => bereichsweb::papier_anhalten(d, pfad),
+        "/aufgaben/ntfy-app" => aufgaben::app_bestaetigen(d, jetzt),
         "/ausfuehren" => auftrag_einreihen(d, &f, jetzt),
         "/update-freigabe" => update_freigabe_starten(d, &f),
         "/export" => analyse::exportieren(d, u, jetzt, &f),
         "/gemini" => gemini::speichern(d, &f),
         "/ki-einstellungen" => ki_einstellungen::speichern(d, &f),
         "/ibkr-abgleich" => ibkr_abgleich::speichern(d, &f),
+        "/ib-gateway/starten" => ib_gateway_start::starten(d, u, jetzt),
         "/ibkr-papier" => ibkr_papier::speichern(d, feld(&f, "konto").unwrap_or_default()),
         "/neuroschlopf" => neuroschlopf::speichern(d, &f),
-        "/neuroschlopf/belegpruefung" => belegpruefung::speichern(d, &f, heute(jetzt)),
+        "/neuroschlopf/belegpruefung" => belegpruefung::speichern(d, &f, jetzt),
         "/schluessel" => {
             let (Some(wer), Some(wert)) =
                 (feld(&f, "wer").and_then(Wer::aus_kurz), feld(&f, "wert"))
@@ -974,11 +1002,7 @@ fn auftrag_bestaetigen(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
         None,
         &inhalt,
         d.version.as_deref(),
-        (
-            profilkopf(d),
-            &betriebsleiste(d, heute(jetzt)),
-            &update_leiste(d),
-        ),
+        (profilkopf(d), &betriebsleiste(d, jetzt), &update_leiste(d)),
         seiten::meldungs_aktion(&a.abfrage),
     );
     antwort(200, HTML, seite.as_bytes())

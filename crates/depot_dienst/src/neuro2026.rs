@@ -1,7 +1,7 @@
 //! Lesende Ansicht des abgeschlossenen Neuro2026-Referenzlaufs.
 use crate::http::antwort;
 use crate::werkbank::Dienst;
-use depot_kern::Datum;
+use depot_kern::Zeitpunkt;
 
 // Der dokumentierte Lauf enthält ausschließlich synthetische Multiplikationsbeispiele.
 const MESSUNG: &str = include_str!("../../../docs/neuroschlopf/lernlauf-v0.1.16.json");
@@ -14,7 +14,7 @@ pub(super) fn daten() -> Vec<u8> {
     )
 }
 
-pub(super) fn seite(d: &Dienst, tag: Option<Datum>) -> Vec<u8> {
+pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
     let (schalter, einrichtung) = match crate::neuroschlopf::einstellung(&d.wurzel.join("daten")) {
         Ok(true) => ("Der lokale Belegvergleich ist eingeschaltet.", ""),
         Ok(false) => (
@@ -54,7 +54,7 @@ pub(super) fn seite(d: &Dienst, tag: Option<Datum>) -> Vec<u8> {
         d.version.as_deref(),
         (
             crate::profilkopf(d),
-            &crate::betriebsleiste(d, tag),
+            &crate::betriebsleiste(d, jetzt),
             &crate::update_leiste(d),
         ),
         ("", ""),

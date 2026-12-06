@@ -137,6 +137,8 @@ struct Attrappe {
     gemini_schluessel: Option<Hinterlegt>,
     gemini_speicherprobe: bool,
     sicherungsziel: Option<String>,
+    gatewaydatei: Option<String>,
+    gatewaystarts: Mutex<Vec<String>>,
     dialogpause: Option<Dialogpause>,
 }
 
@@ -177,6 +179,18 @@ impl Umwelt for Attrappe {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((wer, s));
+        Ok(())
+    }
+
+    fn gatewayprogramm_waehlen(&self) -> Result<Option<String>, String> {
+        Ok(self.gatewaydatei.clone())
+    }
+
+    fn gatewayprogramm_starten(&self, pfad: &str) -> Result<(), String> {
+        self.gatewaystarts
+            .lock()
+            .map_err(|_| "Testsperre")?
+            .push(pfad.into());
         Ok(())
     }
 
@@ -526,6 +540,7 @@ fn depot_mit_order() -> Result<Arc<Dienst>, String> {
     Ok(dienst(wurzel, true))
 }
 
+mod aufgaben;
 mod belegpruefung;
 mod depot;
 mod dienstbetrieb;

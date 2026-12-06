@@ -404,8 +404,9 @@ pub(crate) fn aktivitaetsfragment(d: &Dienst) -> String {
 pub(crate) fn seite(
     d: &Dienst,
     aufrufe: &crate::zeitstrahl_ki::Aufrufe,
-    tag: Option<Datum>,
+    jetzt: depot_kern::Zeitpunkt,
 ) -> Vec<u8> {
+    let tag = jetzt.frankfurt_tag();
     let daten = d.wurzel.join("daten");
     let ein = einstellung(&daten);
     let mut html = String::from(
@@ -488,7 +489,7 @@ pub(crate) fn seite(
         d.version.as_deref(),
         (
             crate::profilkopf(d),
-            &crate::betriebsleiste(d, tag),
+            &crate::betriebsleiste(d, jetzt),
             &crate::update_leiste(d),
         ),
         ("", ""),

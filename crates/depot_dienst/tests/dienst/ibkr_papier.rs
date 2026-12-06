@@ -476,3 +476,78 @@ fn ibkr_praxistage_bilden_eine_folge_auch_nach_neustart() -> Result<(), String> 
     pruefe(&d, freitag, 1)?;
     Ok(())
 }
+
+#[test]
+fn gateway_start_nur_vom_desktop_mit_token_und_frischem_anmeldebedarf() -> Result<(), String> {
+    use depot_journal::{gatewayprogramm, ibkr_abruf};
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let d = dienst(wurzel.clone(), true);
+    let zeit = donnerstag(12, 0)?;
+    #[cfg(windows)]
+    let exe = {
+        let pfad = wurzel.join("ibgateway.exe");
+        fs::write(&pfad, []).map_err(|e| e.to_string())?;
+        pfad.to_str().ok_or("Testordner")?.to_owned()
+    };
+    #[cfg(not(windows))]
+    let exe = r"C:\Programme\IB Gateway\ibgateway.exe".to_owned();
+    let u = Attrappe {
+        gatewaydatei: Some(exe.clone()),
+        ..Default::default()
+    };
+    let sende =
+        |pfad, rumpf: &str, zeit| text(&behandle(&d, &u, &formular_post(pfad, rumpf), zeit));
+    let token = format!("t={TOKEN}");
+    assert!(get(&d, "/einrichtung", zeit).contains("Gateway-Programm wählen"));
+    assert!(get(&d, "/ib-gateway/waehlen", zeit).contains("404"));
+    assert!(sende("/ib-gateway/waehlen", "t=fremd", zeit).contains("403"));
+    assert!(
+        sende(
+            "/ib-gateway/waehlen",
+            &format!("{token}&pfad=anderes.exe"),
+            zeit
+        )
+        .contains("400")
+    );
+    assert!(
+        gatewayprogramm::lesen(&daten)
+            .map_err(|e| e.to_string())?
+            .is_none()
+    );
+    assert!(sende("/ibkr-papier", &format!("{token}&konto=DUR123"), zeit).contains("gespeichert"));
+    ibkr_abruf::port_verweigert(&wurzel, "DUR123", zeit).map_err(|e| e.to_string())?;
+    ibkr_abruf::gateway_geschlossen(&wurzel, "DUR123", zeit).map_err(|e| e.to_string())?;
+    assert!(sende("/ib-gateway/starten", &token, zeit).contains("/einrichtung#ibkr-papier"));
+    assert!(sende("/ib-gateway/waehlen", &token, zeit).contains("gatewayprogramm_gesetzt"));
+    assert_eq!(
+        gatewayprogramm::lesen(&daten)
+            .map_err(|e| e.to_string())?
+            .as_deref(),
+        Some(exe.as_str())
+    );
+    assert!(get(&d, "/ib-gateway/starten", zeit).contains("404"));
+    assert!(
+        sende("/ib-gateway/starten", &token, donnerstag(12, 16)?).contains("/aufgaben#gateway")
+    );
+    assert!(sende("/ib-gateway/starten", "t=falsch", zeit).contains("403"));
+    assert!(
+        sende(
+            "/ib-gateway/starten",
+            &format!("{token}&argument=login"),
+            zeit
+        )
+        .contains("400")
+    );
+    assert!(sende("/ib-gateway/starten", &token, zeit).contains("gateway_gestartet"));
+    ibkr_abruf::vermerken(&wurzel, "DUR123", Some((zeit, depot_kern::Cent(17))))
+        .map_err(|e| e.to_string())?;
+    assert!(sende("/ib-gateway/starten", &token, zeit).contains("/aufgaben#gateway"));
+    ibkr_abruf::vermerken(&wurzel, "DUR123", None).map_err(|e| e.to_string())?;
+    assert!(sende("/ib-gateway/starten", &token, zeit).contains("/aufgaben#gateway"));
+    assert_eq!(
+        u.gatewaystarts.lock().map_err(|_| "Testsperre")?.as_slice(),
+        [exe]
+    );
+    Ok(())
+}

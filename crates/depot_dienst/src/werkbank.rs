@@ -1774,6 +1774,7 @@ impl Dienst {
             self.protokolliere(nr, &t, uhr());
         });
         let code = kind.wait().ok().and_then(|s| s.code());
+        let gateway_meldung = crate::ib_gateway_start::prozessabschluss(self, nr, code, uhr);
         let ausgang = AbrufAusgang::aus_exitcode(code);
         let erfolg = ausgang == AbrufAusgang::Ok;
         let mut z = self.sperre();
@@ -1790,6 +1791,9 @@ impl Dienst {
         };
         if a.art != Art::Gemini {
             z.berater_warten.clear();
+        }
+        if gateway_meldung.is_err() {
+            a.protokoll.push("Der Gateway-Status oder die zugehörige Handy-Nachricht konnte nicht gespeichert werden.".into());
         }
         a.ende = uhr();
         a.erfolg = Some(erfolg);
@@ -2272,7 +2276,7 @@ mod beraterstatus_tests {
         dienst.einreihen(Art::Papier, Anlass::Hand)?;
         let (nr, kind) = dienst.schritt(zeit).ok_or("Kein Auftrag gestartet")?;
         let prufe = |erwartet| {
-            let kopf = crate::betriebsleiste(&dienst, zeit.frankfurt_tag());
+            let kopf = crate::betriebsleiste(&dienst, zeit);
             assert!(kopf.contains(&format!("data-denkt=\"{erwartet}\"")));
         };
         prufe("niemand");
@@ -2378,7 +2382,7 @@ mod neuro_vorrang_tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(d.neuro_wartet(), Some(BeraterId::Maus));
-        assert!(crate::betriebsleiste(&d, jetzt.frankfurt_tag()).contains("data-denkt=\"maus\""));
+        assert!(crate::betriebsleiste(&d, jetzt).contains("data-denkt=\"maus\""));
         let live_waehrend_der_frage = crate::live_inhalt(&d, jetzt);
         let (nr, papier) = d
             .schritt(jetzt)
