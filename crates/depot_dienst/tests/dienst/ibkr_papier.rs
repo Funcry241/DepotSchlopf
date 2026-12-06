@@ -157,18 +157,16 @@ fn depot_zeigt_letzten_ibkr_abruf_getrennt_von_der_simulation() -> Result<(), St
 #[test]
 fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Result<(), String> {
     use depot_journal::Journal;
-    use depot_kern::ibkr_papier::{ABGLEICH_OK, KONTO_DATEI};
+    use depot_kern::ibkr_papier::{
+        ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_OK, KONTO_DATEI,
+    };
     use depot_kern::{Cent, Topf, TopfId};
 
     let wurzel = ordner()?;
     let d = dienst(wurzel.clone(), true);
     let t = donnerstag(9, 0)?;
-    let zeitpunkt = |tag, h, m| {
-        some(
-            Datum::neu(2026, 11, tag).and_then(|d| Zeitpunkt::frankfurt(d, h, m, 0)),
-            "Zeitpunkt",
-        )
-    };
+    let tag = |tag| some(Datum::neu(2026, 11, tag), "Journaltag");
+    let zeitpunkt = |tt, h, m| some(Zeitpunkt::frankfurt(tag(tt)?, h, m, 0), "Zeitpunkt");
     let post = |ziel: &str, felder: &str| {
         let a = formular_post(ziel, &format!("t={TOKEN}&{felder}"));
         text(&behandle(&d, &Attrappe::default(), &a, t))
@@ -190,12 +188,14 @@ fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Res
     let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
     let topf = Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?;
     j.setze_topf(&topf).map_err(|e| format!("{e:?}"))?;
-    let vortag = some(zeitpunkt(4, 9, 0)?.frankfurt_tag(), "Erster Handelstag")?;
-    for _ in 0..2 {
-        j.beobachte(vortag, ABGLEICH_OK)
-            .map_err(|e| format!("{e:?}"))?;
-    }
     drop(j);
+    let beobachte = |tt, text: &str| {
+        Journal::oeffnen(&pfad)
+            .and_then(|mut j| j.beobachte(tt, text))
+            .map_err(|e| format!("{e:?}"))
+    };
+    beobachte(tag(4)?, ABGLEICH_OK)?;
+    beobachte(tag(4)?, ABGLEICH_OK)?;
     assert!(teil().contains("1 von 5 Handelstagen belegt."));
     assert!(teil().contains("Jetzt abgleichen"));
     assert!(!teil().contains(konto));
@@ -204,6 +204,9 @@ fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Res
 
     assert!(post("/ibkr-abgleich", "aktiv=ja&uhrzeit=25%3A00").contains("ibkrabgleich=uhrzeit"));
     assert!(post("/ibkr-abgleich", schalter).contains("ibkrabgleich=gespeichert"));
+    let hinweis = "Der geplante Abgleich liegt vor oder bei Xetra-Schluss.";
+    assert!(teil().contains(hinweis));
+    assert!(get(&d, "/einrichtung", t).contains(hinweis));
     assert!(d.schritt(t).is_none()); // Hauptzeitplan aus.
     let vorbereiten = |d: &Dienst| {
         let mut z = d.sperre();
@@ -227,16 +230,97 @@ fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Res
     let neu = dienst(wurzel, true);
     vorbereiten(&neu);
     assert!(neu.schritt(donnerstag(9, 2)?).is_none());
-    let freitag = zeitpunkt(6, 8, 30)?;
-    let freitag_tag = some(freitag.frankfurt_tag(), "Manuell belegter Freitag")?;
-    let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
-    j.beobachte(freitag_tag, ABGLEICH_OK)
-        .map_err(|e| format!("{e:?}"))?;
-    drop(j);
+    beobachte(tag(6)?, ABGLEICH_OK)?;
     assert!(neu.schritt(zeitpunkt(6, 9, 0)?).is_none());
     assert!(teil().contains("2 von 5 Handelstagen belegt."));
     assert!(neu.schritt(zeitpunkt(7, 9, 0)?).is_none());
     assert!(post("/ibkr-abgleich", "uhrzeit=09%3A00").contains("ibkrabgleich=gespeichert"));
+    assert!(!teil().contains(hinweis));
     assert!(neu.schritt(zeitpunkt(9, 9, 0)?).is_none());
+    assert!(
+        post("/ibkr-abgleich", "aktiv=ja&uhrzeit=18%3A00").contains("ibkrabgleich=gespeichert")
+    );
+    assert!(!teil().contains(hinweis));
+    beobachte(tag(9)?, ABGLEICH_OK)?;
+    assert!(neu.schritt(zeitpunkt(9, 17, 59)?).is_none());
+    let (nr, kind) = some(
+        neu.schritt(zeitpunkt(9, 18, 0)?),
+        "Abendabruf trotz Vormittagsabgleich",
+    )?;
+    neu.verfolge(nr, kind, || {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 9)?, 18, 0, 0)
+    });
+    let text = format!(
+        "{ABGLEICH_HALT}{ABGLEICH_FELDTRENNER}{ABGLEICH_AUSFUEHRUNGEN}2026-11-10T16:45:00Z 1 id1"
+    );
+    beobachte(tag(10)?, &text)?;
+    assert!(neu.schritt(zeitpunkt(10, 18, 0)?).is_some());
+    Ok(())
+}
+
+#[test]
+fn ibkr_nachweise_zeigen_halt_und_ausfuehrungsluecken_auch_nach_erfolg() -> Result<(), String> {
+    use depot_journal::Journal;
+    use depot_kern::ibkr_papier::{
+        ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_HALT, ABGLEICH_HALTGRUND, ABGLEICH_KONTOSTRUKTUR,
+        ABGLEICH_OK, KONTO_DATEI,
+    };
+    use depot_kern::{Cent, Topf, TopfId};
+
+    let wurzel = ordner()?;
+    let konto = "DUR123456";
+    let daten = wurzel.join("daten/ibkr-papier").join(konto);
+    fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
+    fs::write(wurzel.join("daten").join(KONTO_DATEI), konto).map_err(|e| e.to_string())?;
+    let pfad = daten.join("journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let topf = Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?;
+    j.setze_topf(&topf).map_err(|e| format!("{e:?}"))?;
+    let tag = |tag| some(Datum::neu(2026, 11, tag), "Journaltag");
+    j.beobachte(tag(4)?, ABGLEICH_OK)
+        .map_err(|e| format!("{e:?}"))?;
+    j.beobachte(
+        tag(5)?,
+        &format!(
+            "{ABGLEICH_HALT}. Interne Meldung {konto} | {ABGLEICH_HALTGRUND}gateway | {ABGLEICH_AUSFUEHRUNGEN}fehlt daten"
+        ),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    j.beobachte(
+        tag(6)?,
+        &format!(
+            "{ABGLEICH_OK} | {ABGLEICH_KONTOSTRUKTUR}Einzelkonto | {ABGLEICH_AUSFUEHRUNGEN}2026-11-06T17:00:00Z 0"
+        ),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    drop(j);
+
+    let d = dienst(wurzel, true);
+    let montag = |h| some(Zeitpunkt::frankfurt(tag(9)?, h, 0, 0), "Montag");
+    let vorher = get(&d, "/teil/ibkr-abgleich", montag(10)?);
+    assert!(vorher.contains("2 von 5 Handelstagen belegt."));
+    assert!(vorher.contains("Letzter erfolgreicher Journalabgleich am 06.11.2026."));
+    assert!(vorher.contains("Letzter Halt am 05.11.2026 · Gateway-Abruf fehlgeschlagen."));
+    assert!(
+        vorher.contains("Letzter belegter Ausführungsabruf für diesen API-Client am 06.11.2026")
+    );
+    assert!(
+        vorher
+            .contains("Stand 18:00:00 Uhr (Frankfurter Zeit) · 0 sichtbare Ausführungsmeldungen.")
+    );
+    assert!(vorher.contains("Abdeckung des gesamten IBKR-Kontos · nicht belegt."));
+    assert!(vorher.contains("2 Xetra-Handelstage (04.11.2026, 05.11.2026)"));
+    assert!(vorher.contains(
+        "Letzter offener Ausführungsnachweis am 05.11.2026 · Broker-Daten fehlen oder sind ungültig."
+    ));
+    assert!(vorher.contains("Kontostruktur laut IBKR · Einzelkonto"));
+    assert!(vorher.contains("Cash- oder Margin-Konto · nicht belegt."));
+    assert!(vorher.contains("Drei Monate tatsächlicher IBKR-Papierhandel"));
+    assert!(!vorher.contains("Interne Meldung"));
+    assert!(!vorher.contains(konto));
+
+    let nachher = get(&d, "/teil/ibkr-abgleich", montag(18)?);
+    assert!(nachher.contains("3 Xetra-Handelstage (04.11.2026, 05.11.2026, 09.11.2026)"));
     Ok(())
 }

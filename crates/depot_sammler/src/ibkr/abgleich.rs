@@ -1,18 +1,22 @@
 //! Gleicht das lokale Journal für ein IBKR-Papierkonto mit einem vollständigen Abruf ab.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use depot_journal::konto::{Kontoauszug, abweichungen};
 use depot_journal::{Journal, Stand};
-use depot_kern::ibkr_papier::{ABGLEICH_HALT, ABGLEICH_OK};
+use depot_kern::ibkr_papier::{
+    ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND,
+    ABGLEICH_KONTOSTRUKTUR, ABGLEICH_OK,
+};
 use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_kern::{Isin, Topf, TopfId};
 use depot_regelwerk::Richtung;
 
-use super::{Auszug, hole, kontonummer, saldo_text};
+use super::{Auszug, ausfuehrungen, auszug, kontonummer, saldo_text, verbinde};
 
 fn ordner(wurzel: &Path, konto: &str) -> PathBuf {
     wurzel.join("daten").join("ibkr-papier").join(konto)
@@ -147,36 +151,45 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
         let ordner = ordner(wurzel, &konto);
         let pfad = ordner.join("journal.txt");
         let mut journal = Journal::oeffnen(&pfad).map_err(|_| "Journal nicht verfügbar.")?;
-        let tag = crate::jetzt()
-            .and_then(depot_kern::Zeitpunkt::frankfurt_tag)
-            .ok_or("Datum nicht verfügbar.")?;
+        let beginn = crate::jetzt().ok_or("Uhrzeit nicht verfügbar.")?;
+        let tag = beginn.frankfurt_tag().ok_or("Datum nicht verfügbar.")?;
+        let nach_schluss = ausfuehrungen::nach_schluss(tag, beginn);
         let mut saldenbericht = None;
-        let vergleich = (|| {
+        let mut kontostruktur = None;
+        let mut ausfuehrungen = None;
+        let mut fehlercode = "gateway";
+        let vergleich: Result<(), String> = (|| {
+            let client = verbinde(false)?;
+            let (auszug, struktur) = auszug(&client, &konto, false, true)?;
+            kontostruktur = Some(struktur);
+            saldenbericht = Some(format!(
+                "Abgerechnetes Bargeld: {}. Verfügbare Mittel: {}.",
+                saldo_text(auszug.salden.abgerechnet),
+                saldo_text(auszug.salden.verfuegbar),
+            ));
+            if nach_schluss {
+                ausfuehrungen = Some(ausfuehrungen::lesen(&client, &konto, tag));
+            }
+            fehlercode = "zuordnung";
             let text = match std::fs::read_to_string(ordner.join("kontrakte.txt")) {
                 Ok(t) => t,
                 Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
                 Err(_) => return Err("Kontraktzuordnung unlesbar.".into()),
             };
             let karte = kontrakte(&text)?;
-            let auszug = hole(&konto)?;
-            saldenbericht = Some(format!(
-                "Abgerechnetes Bargeld: {}. Verfügbare Mittel: {}.",
-                saldo_text(auszug.salden.abgerechnet),
-                saldo_text(auszug.salden.verfuegbar),
-            ));
+            fehlercode = "abgleich";
             vergleiche(journal.stand(), &auszug, &karte)
         })();
-        let mut beleg = if vergleich.is_ok() {
-            ABGLEICH_OK
-        } else {
-            ABGLEICH_HALT
-        }
-        .to_owned();
-        if let Some(bericht) = saldenbericht {
+        if let Some(bericht) = &saldenbericht {
             println!("[IBKR-Papier] {bericht}");
-            beleg.push_str(". ");
-            beleg.push_str(&bericht);
         }
+        let beleg = belegtext(
+            vergleich.is_err().then_some(fehlercode),
+            saldenbericht.as_deref(),
+            kontostruktur,
+            nach_schluss,
+            ausfuehrungen.as_ref(),
+        );
         if journal.beobachte(tag, &beleg).is_err() {
             return Err(vergleich.err().map_or_else(
                 || "Der Abgleich konnte nicht im Journal belegt werden.".into(),
@@ -185,8 +198,56 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
         }
         vergleich?;
         println!("[IBKR-Papier] Abgleich ohne Abweichung, im Journal belegt.");
+        if let Some(Err(e)) = ausfuehrungen {
+            return Err(e.text().into());
+        }
         Ok(())
     })())
+}
+
+fn belegtext(
+    halt: Option<&str>,
+    saldenbericht: Option<&str>,
+    kontostruktur: Option<&str>,
+    nach_schluss: bool,
+    ausfuehrungen: Option<&Result<ausfuehrungen::Nachweis, ausfuehrungen::Fehler>>,
+) -> String {
+    let mut text = if halt.is_some() {
+        ABGLEICH_HALT
+    } else {
+        ABGLEICH_OK
+    }
+    .to_owned();
+    if let Some(salden) = saldenbericht {
+        let _ = write!(text, ". {salden}");
+    }
+    if let Some(struktur) = kontostruktur {
+        let _ = write!(
+            text,
+            "{ABGLEICH_FELDTRENNER}{ABGLEICH_KONTOSTRUKTUR}{struktur}"
+        );
+    }
+    if let Some(grund) = halt {
+        let _ = write!(text, "{ABGLEICH_FELDTRENNER}{ABGLEICH_HALTGRUND}{grund}");
+    }
+    if nach_schluss {
+        let _ = write!(text, "{ABGLEICH_FELDTRENNER}{ABGLEICH_AUSFUEHRUNGEN}");
+        match ausfuehrungen {
+            Some(Ok(beleg)) => {
+                let _ = write!(text, "{} {}", beleg.zeit, beleg.ids.len());
+                for id in &beleg.ids {
+                    let _ = write!(text, " {id}");
+                }
+            }
+            Some(Err(grund)) => {
+                let _ = write!(text, "fehlt {}", grund.code());
+            }
+            None => {
+                let _ = write!(text, "fehlt {}", halt.unwrap_or("abgleich"));
+            }
+        }
+    }
+    text
 }
 
 #[cfg(test)]
@@ -194,6 +255,43 @@ mod tests {
     use super::*;
     use crate::ibkr::{OffeneOrder, Salden};
     use depot_kern::Cent;
+
+    #[test]
+    fn belegt_null_ausfuehrungen_und_fehler_getrennt_vom_kontoabgleich() -> Result<(), &'static str>
+    {
+        let zeit = depot_kern::Zeitpunkt::lies("2026-11-20T17:00:00Z").ok_or("Zeit fehlt")?;
+        let auszug = Ok(ausfuehrungen::Nachweis {
+            zeit,
+            ids: BTreeSet::new(),
+        });
+        assert_eq!(
+            belegtext(None, None, Some("Einzelkonto"), true, Some(&auszug)),
+            format!(
+                "{ABGLEICH_OK} | IBKR-Papier-Kontostruktur: Einzelkonto | IBKR-Papier-Ausführungen: {zeit} 0"
+            )
+        );
+        assert_eq!(
+            belegtext(Some("abgleich"), None, None, true, Some(&auszug)),
+            format!(
+                "{ABGLEICH_HALT} | IBKR-Papier-Halt: abgleich | IBKR-Papier-Ausführungen: {zeit} 0"
+            )
+        );
+        assert_eq!(
+            belegtext(
+                None,
+                None,
+                None,
+                true,
+                Some(&Err(ausfuehrungen::Fehler::Gateway))
+            ),
+            format!("{ABGLEICH_OK} | IBKR-Papier-Ausführungen: fehlt gateway")
+        );
+        assert_eq!(
+            belegtext(Some("gateway"), None, None, false, None),
+            format!("{ABGLEICH_HALT} | IBKR-Papier-Halt: gateway")
+        );
+        Ok(())
+    }
 
     #[test]
     fn nur_gesamtbargeld_positionen_und_orders_muessen_uebereinstimmen() -> Result<(), String> {

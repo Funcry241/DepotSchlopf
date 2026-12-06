@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+use depot_kern::Zeitpunkt;
 use depot_kern::ibkr_papier::{KONTO_DATEI, kontonummer_gueltig};
 use depot_lage::html::maskiere;
 
@@ -171,7 +172,12 @@ pub(crate) fn status(d: &Dienst) -> String {
     s
 }
 
-pub(crate) fn einrichtung(d: &Dienst, abfrage: &str, konto_gespeichert: bool) -> String {
+pub(crate) fn einrichtung(
+    d: &Dienst,
+    abfrage: &str,
+    konto_gespeichert: bool,
+    jetzt: Zeitpunkt,
+) -> String {
     let felder = formular(abfrage.as_bytes());
     let kennung = felder.as_ref().and_then(|f| feld(f, "ibkr"));
     let meldung = match kennung {
@@ -212,7 +218,7 @@ pub(crate) fn einrichtung(d: &Dienst, abfrage: &str, konto_gespeichert: bool) ->
         format!("{hilfe}{meldung}{formular}{status}")
     };
     let abgleich = if konto_gespeichert {
-        crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default())
+        crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default(), jetzt)
     } else {
         String::new()
     };

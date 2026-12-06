@@ -463,6 +463,132 @@ fn teilfuellung_wartet_auf_provision_und_bucht_doppelte_belege_nur_einmal() -> R
     Ok(())
 }
 
+fn pruefe_buchung(
+    pilot: &Papierpilot,
+    test: &Testfall,
+    zustand: Z,
+    gebucht: u64,
+    gebuehr: Cent,
+) -> Result<(), String> {
+    let stand = pilot.stand();
+    let lage = stand.auftrag(1).ok_or("Pilotauftrag fehlt")?;
+    let topf = stand
+        .toepfe()
+        .get(&TopfId::A)
+        .ok_or("Langfristtopf fehlt")?;
+    let auftrag = test.genehmigung.auftrag();
+    let bezahlt = KURS
+        .mal_stueck(gebucht)
+        .and_then(|kosten| kosten.checked_add(gebuehr))
+        .ok_or("Gebuchter Betrag")?;
+    let bargeld = START.checked_sub(bezahlt).ok_or("Bargeld")?;
+    let rest = if zustand.offen() {
+        auftrag.stueck.checked_sub(gebucht).ok_or("Restmenge")?
+    } else {
+        0
+    };
+    let grenzen = Grenzen::standard();
+    let frei = if rest == 0 {
+        bargeld
+    } else {
+        let restvolumen = auftrag.limit.mal_stueck(rest).ok_or("Restvolumen")?;
+        let restgebuehr = grenzen.gebuehren().fuer(restvolumen).ok_or("Restgebühr")?;
+        bargeld
+            .checked_sub(restvolumen)
+            .and_then(|wert| wert.checked_sub(restgebuehr))
+            .ok_or("Verfügbares Bargeld")?
+    };
+    assert_eq!(lage.zustand, zustand);
+    assert_eq!(lage.gefuellt(), gebucht);
+    assert_eq!(lage.offen_stueck(), rest);
+    assert_eq!(lage.ausfuehrungen.len(), usize::from(gebucht > 0));
+    assert_eq!(topf.stueck(&auftrag.isin), gebucht);
+    assert_eq!(topf.bargeld(), bargeld);
+    assert_eq!(
+        depot_journal::verfuegbar(&grenzen, stand, TopfId::A),
+        Some(frei)
+    );
+    Ok(())
+}
+
+fn pruefe_wiederholten_endabgleich(
+    test: &Testfall,
+    fake: &mut Fake,
+    zustand: Z,
+) -> Result<(), String> {
+    let journal = vorbedingung(fs::read(&test.pfad))?;
+    let vermerk = test.pfad.with_extension("vermerk");
+    let bestaetigung = vorbedingung(fs::read(&vermerk))?;
+    let mut pilot = test.oeffnen()?;
+    let stand = pilot.stand().clone();
+    assert_eq!(vorbedingung(pilot.abgleichen(fake))?, zustand);
+    assert_eq!(pilot.stand(), &stand);
+    assert_eq!(vorbedingung(fs::read(&test.pfad))?, journal);
+    assert_eq!(vorbedingung(fs::read(&vermerk))?, bestaetigung);
+    assert_eq!(fake.gesucht.last(), Some(&fake.suche_erwartet(Some(ID))));
+    assert_eq!(fake.sendungen, 1);
+    Ok(())
+}
+
+#[test]
+fn storno_nach_teilfuellung_gibt_nur_den_rest_frei() -> Result<(), String> {
+    let t = Testfall::neu()?;
+    let mut fake = t.broker();
+    let gebuehr = Cent(100);
+    let teil = t.ausfuehrung("F1.01", 2, 1, Some(gebuehr))?;
+    fake.schicken = Ok(t.antwort(KontoStatus::Offen, vec![teil.clone()])?);
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.starten(&mut fake, &t.genehmigung, t.zeit))?,
+        Z::Teilgefuellt
+    );
+    pruefe_buchung(&pilot, &t, Z::Teilgefuellt, 2, gebuehr)?;
+
+    fake.abgleichen = Ok(Some(t.antwort(KontoStatus::Storniert, vec![teil])?));
+    assert_eq!(vorbedingung(pilot.abgleichen(&mut fake))?, Z::Storniert);
+    pruefe_buchung(&pilot, &t, Z::Storniert, 2, gebuehr)?;
+    drop(pilot);
+    pruefe_wiederholten_endabgleich(&t, &mut fake, Z::Storniert)
+}
+
+#[test]
+fn verfall_ohne_fuellung_gibt_die_ganze_reservierung_frei() -> Result<(), String> {
+    let t = Testfall::neu()?;
+    let mut fake = t.broker();
+    fake.schicken = Ok(t.antwort(KontoStatus::Offen, Vec::new())?);
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.starten(&mut fake, &t.genehmigung, t.zeit))?,
+        Z::Angenommen
+    );
+    pruefe_buchung(&pilot, &t, Z::Angenommen, 0, Cent::NULL)?;
+
+    fake.abgleichen = Ok(Some(t.antwort(KontoStatus::Verfallen, Vec::new())?));
+    assert_eq!(vorbedingung(pilot.abgleichen(&mut fake))?, Z::Verfallen);
+    pruefe_buchung(&pilot, &t, Z::Verfallen, 0, Cent::NULL)?;
+    drop(pilot);
+    pruefe_wiederholten_endabgleich(&t, &mut fake, Z::Verfallen)
+}
+
+#[test]
+fn direkte_ablehnung_nach_versand_gibt_reservierung_ohne_buchung_frei() -> Result<(), String> {
+    let t = Testfall::neu()?;
+    let mut fake = t.broker();
+    let ablehnung = t.antwort(KontoStatus::Abgelehnt, Vec::new())?;
+    fake.schicken = Ok(ablehnung.clone());
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.starten(&mut fake, &t.genehmigung, t.zeit))?,
+        Z::Abgelehnt
+    );
+    assert!(fake.absicht_dauerhaft);
+    pruefe_buchung(&pilot, &t, Z::Abgelehnt, 0, Cent::NULL)?;
+    drop(pilot);
+
+    fake.abgleichen = Ok(Some(ablehnung));
+    pruefe_wiederholten_endabgleich(&t, &mut fake, Z::Abgelehnt)
+}
+
 #[test]
 fn spaete_korrektur_haelt_ohne_zweite_buchung() -> Result<(), String> {
     let t = Testfall::neu()?;
