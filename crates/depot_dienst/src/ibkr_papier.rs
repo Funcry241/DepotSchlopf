@@ -238,10 +238,7 @@ pub(crate) fn einrichtung(
     } else {
         format!("{hilfe}{meldung}{formular}{status}")
     };
-    let abgleich = if konto_gespeichert {
-        crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default(), jetzt)
-    } else {
-        String::new()
-    };
+    let abgleich =
+        crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default(), jetzt);
     format!("<section id=\"ibkr-papier\"><h2>IBKR-Papierkonto</h2>{inhalt}{abgleich}</section>")
 }

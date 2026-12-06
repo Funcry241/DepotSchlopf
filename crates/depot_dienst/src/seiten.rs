@@ -1470,6 +1470,83 @@ fn gesamtstatus_teil(token: &str, z: &Zustand, einrichtung: bool) -> String {
     s
 }
 
+type Betriebsaktion = (&'static str, &'static str);
+
+fn heute_im_betrieb(
+    z: &Zustand,
+    heute: Option<Datum>,
+    betrieb: Option<&depot_lage::Betrieb>,
+    kurssperre: bool,
+) -> (&'static str, String, Option<Betriebsaktion>) {
+    use depot_lage::Betrieb;
+    if kurssperre {
+        return (
+            "halt",
+            "Papiertag gesperrt. Die Kurssperre ist aktiv.".into(),
+            Some(("/einrichtung#kurssperre", "Kurssperre prüfen")),
+        );
+    }
+    if z.automatik_fehler().is_some() {
+        return (
+            "halt",
+            naechster_text(z, heute),
+            Some(("/einrichtung#zeitplan", "Zeitplan prüfen")),
+        );
+    }
+    if let Some(betrieb @ Betrieb::EingriffNoetig(_)) = betrieb {
+        let ziel = einrichtungsziel(z)
+            .map(|(anker, text)| match anker {
+                "#journal" => ("/einrichtung#journal", text),
+                "#kostenschutz" => ("/einrichtung#kostenschutz", text),
+                "#kurssperre" => ("/einrichtung#kurssperre", text),
+                _ => ("/einrichtung#schluessel", text),
+            })
+            .unwrap_or(("/einrichtung", "Einrichtung prüfen"));
+        let grund = betrieb.gruende().first();
+        return (
+            "halt",
+            grund.cloned().unwrap_or_else(|| "Eingriff nötig.".into()),
+            Some(ziel),
+        );
+    }
+    if z.verlauf
+        .iter()
+        .find(|a| a.art == Art::IbkrAbgleich && a.nr >= z.ibkr_pruefung_ab_nr)
+        .is_some_and(|a| a.erfolg == Some(false))
+    {
+        return (
+            "offen",
+            "Der letzte IBKR-Papierabgleich ist fehlgeschlagen.".into(),
+            Some(("/einrichtung#ibkr-abgleich", "Papierabgleich prüfen")),
+        );
+    }
+    if !z.zeitplan.an {
+        return (
+            "offen",
+            "Der Zeitplan ist aus.".into(),
+            Some(("/einrichtung#zeitplan", "Zeitplan ansehen")),
+        );
+    }
+    match betrieb {
+        Some(Betrieb::Bereit) if !z.lage_veraltet && heute.is_some() => {
+            ("gut", "Du musst gerade nichts tun.".into(), None)
+        }
+        Some(b) => (
+            "offen",
+            b.gruende()
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "DepotSchlopf prüft den Betriebsstand.".into()),
+            None,
+        ),
+        None => (
+            "offen",
+            "DepotSchlopf prüft den Betriebsstand.".into(),
+            None,
+        ),
+    }
+}
+
 /// Gemeinsame, unabhängig von Formularen aufgefrischte Betriebsleiste.
 pub fn betriebsleiste(start: &str, z: &Zustand, heute: Option<Datum>) -> String {
     betriebsleiste_mit_kurssperre(start, z, heute, None, None, false)
@@ -1485,7 +1562,14 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
 ) -> String {
     let mut s = marke(start);
     let betrieb = z.gesamtstatus();
-    let ampel = crate::schmuck::ampel(betrieb.as_ref(), kurssperre.is_some());
+    let (klasse, meldung, aktion) =
+        heute_im_betrieb(z, heute, betrieb.as_ref(), kurssperre.is_some());
+    let ruht = z.laufend.is_none() && !z.neustart && update_sperre.is_none();
+    let ampel = if ruht {
+        klasse
+    } else {
+        crate::schmuck::ampel(betrieb.as_ref(), kurssperre.is_some())
+    };
     let _ = write!(
         s,
         "<span hidden data-otter=\"{}\" data-ampel=\"{ampel}\"></span>",
@@ -1513,7 +1597,18 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
         s.push_str(&naechster_abschnitt(z, heute, true));
     } else {
         s.push_str("<div class=\"betrieb\"><strong>Im Moment läuft kein Auftrag.</strong>");
-        s.push_str(&naechster_abschnitt(z, heute, true));
+        let _ = write!(
+            s,
+            "<p class=\"{klasse}\" data-heute><b>Heute</b> · {}",
+            maskiere(&meldung)
+        );
+        if let Some((ziel, text)) = aktion {
+            let _ = write!(s, " <a href=\"{ziel}\">{text}</a>");
+        }
+        s.push_str("</p>");
+        if klasse != "halt" && (z.automatik_status() == "an" || !z.warteschlange.is_empty()) {
+            s.push_str(&naechster_abschnitt(z, heute, false));
+        }
         if let Some(a) = z
             .verlauf
             .iter()

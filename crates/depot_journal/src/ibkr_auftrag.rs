@@ -117,9 +117,55 @@ pub struct Pilotauftragskennung<'a> {
     pub kontrakt: u64,
 }
 
+/// Was das Journal zu einer einzelnen C2-Probe enthält. Der Journalbeleg allein
+/// weist die Herkunft aus einem echten Gateway noch nicht nach.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Praxisprobe {
+    #[default]
+    Offen,
+    Journalbeleg,
+    StornoAusgefuehrt,
+}
+
 impl Stand {
     fn letzter_ibkr_pilot(&self) -> Option<&Pilotstand> {
         self.ibkr_piloten.last_key_value().map(|(_, pilot)| pilot)
+    }
+
+    /// Lokale Journalbelege für Storno- und Füllprobe des angegebenen Papierkontos.
+    pub fn ibkr_praxisproben(&self, konto: &str) -> (Praxisprobe, Praxisprobe) {
+        use Praxisprobe::{Journalbeleg, Offen, StornoAusgefuehrt};
+
+        let storno = match self.ibkr_piloten.get(&1) {
+            Some(pilot) if pilot.versand.konto == konto && storno_belegt(self, pilot) => {
+                Journalbeleg
+            }
+            Some(pilot)
+                if pilot.versand.konto == konto
+                    && pilot.halt == Some(Haltgrund::StornoprobeAusgefuehrt) =>
+            {
+                StornoAusgefuehrt
+            }
+            _ => Offen,
+        };
+        let fuellung = self.ibkr_piloten.get(&2).is_some_and(|pilot| {
+            pilot.versand.konto == konto
+                && pilot.versand.probe == Probe::Fuellung
+                && pilot.broker.is_some()
+                && pilot.abgleich.is_some()
+                && pilot.halt.is_none()
+                && self.auftrag(2).is_some_and(|lage| {
+                    lage.zustand == AuftragsZustand::Gefuellt && !lage.ausfuehrungen.is_empty()
+                })
+        });
+        (
+            storno,
+            if storno == Journalbeleg && fuellung {
+                Journalbeleg
+            } else {
+                Offen
+            },
+        )
     }
 
     fn ibkr_id_belegt(&self, nr: u64, id: u64) -> bool {
@@ -550,9 +596,12 @@ pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result
 }
 
 fn stornoprobe_belegt(stand: &Stand) -> bool {
-    let Some(pilot) = stand.letzter_ibkr_pilot() else {
-        return false;
-    };
+    stand
+        .letzter_ibkr_pilot()
+        .is_some_and(|pilot| storno_belegt(stand, pilot))
+}
+
+fn storno_belegt(stand: &Stand, pilot: &Pilotstand) -> bool {
     pilot.versand.probe == Probe::Storno
         && pilot.broker.is_some()
         && pilot.halt.is_none()

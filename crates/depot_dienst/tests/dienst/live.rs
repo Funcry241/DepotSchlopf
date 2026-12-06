@@ -670,3 +670,50 @@ fn neuroschlopf_seite_ist_ueber_menue_und_live_erreichbar_und_nur_lesend() -> Re
     }
     Ok(())
 }
+
+#[test]
+fn heute_erklaert_den_ausgeschalteten_zeitplan_in_live_einrichtung_und_kopf() -> Result<(), String>
+{
+    let wurzel = ordner()?;
+    let d = dienst(wurzel.clone(), false);
+    let zeit = donnerstag(12, 0)?;
+    for pfad in ["/", "/einrichtung", "/teil/kopf"] {
+        let html = get(&d, pfad, zeit);
+        assert!(
+            html.contains("data-heute><b>Heute</b> · Der Zeitplan ist aus."),
+            "{pfad}"
+        );
+        assert!(
+            html.contains("<a href=\"/einrichtung#zeitplan\">Zeitplan ansehen</a>"),
+            "{pfad}"
+        );
+    }
+    let einrichtung = get(&d, "/einrichtung", zeit);
+    assert!(einrichtung.contains("0 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt."));
+    assert!(einrichtung.contains("<dt>Stornoprobe</dt><dd>Ausstehend</dd>"));
+    assert!(einrichtung.contains("<dt>Füllprobe</dt><dd>Ausstehend</dd>"));
+    assert!(einrichtung.contains("<dt>Technische Abnahme</dt><dd>Ausstehend</dd>"));
+    assert!(einrichtung.contains("<dt>Deine Echtgeldfreigabe</dt><dd>Ausstehend</dd>"));
+    fs::write(
+        wurzel.join("daten/kurse.halt"),
+        "Sicherheitsabbruch: Kursdaten unbekannt\n",
+    )
+    .map_err(|e| e.to_string())?;
+    for pfad in ["/", "/einrichtung", "/teil/kopf"] {
+        let html = get(&d, pfad, zeit);
+        assert!(
+            html.contains("class=\"halt\" data-heute><b>Heute</b> · Papiertag gesperrt."),
+            "{pfad}"
+        );
+        assert!(
+            html.contains("<a href=\"/einrichtung#kurssperre\">Kurssperre prüfen</a>"),
+            "{pfad}"
+        );
+        assert!(
+            !html.contains("data-heute><b>Heute</b> · Der Zeitplan ist aus."),
+            "{pfad}"
+        );
+    }
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
+    Ok(())
+}

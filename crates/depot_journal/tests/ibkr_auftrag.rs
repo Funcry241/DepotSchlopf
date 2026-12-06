@@ -395,6 +395,7 @@ fn c2_storno_nachweisen(
 
 #[test]
 fn c2_bewahrt_storno_und_fuellung_als_getrennte_proben_im_selben_journal() -> Result<(), String> {
+    use depot_journal::ibkr_auftrag::Praxisprobe::{Journalbeleg, Offen};
     let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
     let erste = t.probegenehmigung(t.zeit, 2_800, 0, Some(10))?;
@@ -407,6 +408,10 @@ fn c2_bewahrt_storno_und_fuellung_als_getrennte_proben_im_selben_journal() -> Re
 
     let erste_referenz = c2_storno_nachweisen(&t, &mut fake, &erste, &zweite, zeit)?;
     let journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    assert_eq!(
+        journal.stand().ibkr_praxisproben(KONTO),
+        (Journalbeleg, Offen)
+    );
     let storno_belege = journal.eintraege().to_vec();
     drop(journal);
 
@@ -464,6 +469,11 @@ fn c2_bewahrt_storno_und_fuellung_als_getrennte_proben_im_selben_journal() -> Re
     drop(pilot);
 
     let journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    assert_eq!(
+        journal.stand().ibkr_praxisproben(KONTO),
+        (Journalbeleg, Journalbeleg)
+    );
+    assert_eq!(journal.stand().ibkr_praxisproben("DU54321"), (Offen, Offen));
     assert!(journal.eintraege().starts_with(&storno_belege));
     assert!(journal.eintraege().iter().any(|(art, text)| {
         *art == Art::IbkrPilot && text.starts_with(&format!("kennung;2;{zweite_id};"))
@@ -560,6 +570,11 @@ fn c2_stornoprobe_bucht_reale_teilfuellung_und_sperrt_die_fuellprobe() -> Result
     assert!(pilot.starte_fuellprobe(&mut fake, &zweite, t.zeit).is_err());
     assert!(pilot.stand().auftrag(2).is_none());
     assert_eq!(fake.sendungen, 1);
+    use depot_journal::ibkr_auftrag::Praxisprobe::{Offen, StornoAusgefuehrt};
+    assert_eq!(
+        pilot.stand().ibkr_praxisproben(KONTO),
+        (StornoAusgefuehrt, Offen)
+    );
     Ok(())
 }
 
