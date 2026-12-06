@@ -4,11 +4,15 @@ use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_kern::{Cent, Isin, TopfId, Zeitpunkt};
 use depot_regelwerk::Richtung;
 
-use super::{Brokerorder, Haltgrund, ausgangskonto, kaufvolumen_passt, waehrend_xetra};
+use super::{
+    Brokerorder, Haltgrund, Probe, ausgangskonto, kaufvolumen_passt, stornoprobe_belegt,
+    waehrend_xetra, zweites_volumen_passt,
+};
 use crate::{AuftragsZustand as Z, Ausfuehrung, KontoStatus, Meldung, Stand};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Versand {
+    pub(super) probe: Probe,
     pub nr: u64,
     pub konto: String,
     pub kontrakt: u64,
@@ -50,6 +54,15 @@ pub(super) struct Abgleich {
 }
 
 impl Abgleich {
+    pub(super) fn storno_ohne_fuellung(&self) -> bool {
+        self.status == KontoStatus::Storniert && self.ausfuehrungen.is_empty()
+    }
+
+    pub(super) fn probenhalt(&self, probe: Probe) -> Option<Haltgrund> {
+        (probe == Probe::Storno && !self.ausfuehrungen.is_empty())
+            .then_some(Haltgrund::StornoprobeAusgefuehrt)
+    }
+
     pub(super) fn neu(nr: u64, isin: &Isin, order: Brokerorder) -> Result<Self, Haltgrund> {
         let auszug = order.auszug;
         let offen = order.zustand == KontoStatus::Offen;
@@ -224,8 +237,13 @@ impl Eintrag {
     pub(super) fn text(&self) -> String {
         match self {
             Self::Versand(v) => format!(
-                "versuch;{};{};{};{};{}",
-                v.nr, v.konto, v.kontrakt, v.referenz, v.zeit
+                "{};{};{};{};{};{}",
+                v.probe.text(),
+                v.nr,
+                v.konto,
+                v.kontrakt,
+                v.referenz,
+                v.zeit
             ),
             Self::Kennung {
                 nr,
@@ -263,7 +281,15 @@ impl Eintrag {
     fn lies(text: &str) -> Option<Self> {
         let teile: Vec<_> = text.split(';').collect();
         match teile.as_slice() {
-            ["versuch", nr, konto, kontrakt, referenz, zeit] => Some(Self::Versand(Versand {
+            [
+                art @ ("versuch" | "stornoversuch" | "fuellversuch"),
+                nr,
+                konto,
+                kontrakt,
+                referenz,
+                zeit,
+            ] => Some(Self::Versand(Versand {
+                probe: Probe::lies(art)?,
                 nr: nr.parse().ok()?,
                 konto: (*konto).into(),
                 kontrakt: kontrakt.parse().ok()?,
@@ -359,6 +385,7 @@ impl Haltgrund {
             Self::GebuehrAusstehend => "gebuehr-ausstehend",
             Self::Korrektur => "korrektur",
             Self::Widerspruch => "widerspruch",
+            Self::StornoprobeAusgefuehrt => "stornoprobe-ausgefuehrt",
         }
     }
 
@@ -370,9 +397,26 @@ impl Haltgrund {
             Self::GebuehrAusstehend,
             Self::Korrektur,
             Self::Widerspruch,
+            Self::StornoprobeAusgefuehrt,
         ]
         .into_iter()
         .find(|grund| grund.text() == text)
+    }
+}
+
+impl Probe {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Kauf => "versuch",
+            Self::Storno => "stornoversuch",
+            Self::Fuellung => "fuellversuch",
+        }
+    }
+
+    fn lies(text: &str) -> Option<Self> {
+        [Self::Kauf, Self::Storno, Self::Fuellung]
+            .into_iter()
+            .find(|probe| probe.text() == text)
     }
 }
 
@@ -398,50 +442,70 @@ fn lies_status(text: &str) -> Option<KontoStatus> {
     .find(|status| status_text(*status) == text)
 }
 
+fn belege_versand(stand: &mut Stand, versand: Versand) -> Result<(), String> {
+    let nr = versand.nr;
+    let lage = stand.auftrag(nr).ok_or("Pilotauftrag fehlt")?;
+    stand.ibkr_papier_ueberschuss(&versand.konto)?;
+    let bereit = match versand.probe {
+        Probe::Kauf | Probe::Storno => stand.ibkr_piloten.is_empty(),
+        Probe::Fuellung => {
+            stornoprobe_belegt(stand)
+                && zweites_volumen_passt(stand, lage.beleg.limit, lage.beleg.stueck)
+        }
+    };
+    if !bereit
+        || !ausgangskonto(stand)
+        || u64::try_from(stand.auftraege().len()).ok() != Some(nr)
+        || nr != versand.probe.nr()
+        || stand.ibkr_piloten.values().any(|pilot| {
+            pilot.versand.konto != versand.konto
+                || pilot.versand.referenz == versand.referenz
+                || versand.zeit < pilot.versand.zeit
+        })
+        || lage.zustand != Z::Reserviert
+        || lage.beleg.topf != TopfId::A
+        || lage.beleg.richtung != Richtung::Kauf
+        || lage.beleg.anlass.zwingend()
+        || lage.beleg.stopp_bp.is_some()
+        || !lage.beleg.nach.is_empty()
+        || versand.kontrakt == 0
+        || !versand.referenz.strip_prefix("c1-").is_some_and(|hash| {
+            hash.len() == 24
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+        || waehrend_xetra(versand.zeit).is_none()
+        || kaufvolumen_passt(&lage.beleg.isin, lage.beleg.limit, lage.beleg.stueck).is_none()
+    {
+        return Err("IBKR-Versuch passt nicht zur belegten Langfrist-Papierprobe".into());
+    }
+    stand.melde(nr, &Meldung::Gesendet, None)?;
+    stand.ibkr_piloten.insert(
+        nr,
+        Pilotstand {
+            versand,
+            broker: None,
+            abgleich: None,
+            halt: None,
+        },
+    );
+    Ok(())
+}
+
 pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
     let eintrag = Eintrag::lies(text)
         .filter(|e| e.text() == text)
         .ok_or("IBKR-Pilotbeleg unlesbar oder nicht kanonisch")?;
     let nr = eintrag.nr();
-    let lage = stand.auftrag(nr).ok_or("Pilotauftrag fehlt")?;
     if let Eintrag::Versand(versand) = eintrag {
-        stand.ibkr_papier_ueberschuss(&versand.konto)?;
-        if stand.ibkr_pilot.is_some()
-            || !ausgangskonto(stand)
-            || stand.auftraege().len() != 1
-            || nr != 1
-            || lage.zustand != Z::Reserviert
-            || lage.beleg.topf != TopfId::A
-            || lage.beleg.richtung != Richtung::Kauf
-            || lage.beleg.anlass.zwingend()
-            || lage.beleg.stopp_bp.is_some()
-            || !lage.beleg.nach.is_empty()
-            || versand.kontrakt == 0
-            || !versand.referenz.strip_prefix("c1-").is_some_and(|hash| {
-                hash.len() == 24
-                    && hash
-                        .bytes()
-                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            })
-            || waehrend_xetra(versand.zeit).is_none()
-            || kaufvolumen_passt(&lage.beleg.isin, lage.beleg.limit, lage.beleg.stueck).is_none()
-        {
-            return Err("IBKR-Versuch passt nicht zum ersten Langfrist-Papier-Kauf".into());
-        }
-        stand.melde(nr, &Meldung::Gesendet, None)?;
-        stand.ibkr_pilot = Some(Pilotstand {
-            versand,
-            broker: None,
-            abgleich: None,
-            halt: None,
-        });
-        return Ok(());
+        return belege_versand(stand, versand);
     }
-
+    let lage = stand.auftrag(nr).ok_or("Pilotauftrag fehlt")?;
     let mut pilot = stand
-        .ibkr_pilot
-        .clone()
+        .letzter_ibkr_pilot()
         .filter(|p| p.versand.nr == nr)
+        .cloned()
         .ok_or("IBKR-Versuch fehlt")?;
     if pilot.halt.is_some_and(Haltgrund::endgueltig) {
         return Err("IBKR-Pilot bleibt endgültig angehalten".into());
@@ -455,6 +519,7 @@ pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
         } => {
             if broker_id == 0
                 || pilot.broker.is_some()
+                || stand.ibkr_id_belegt(nr, broker_id)
                 || angelegt.is_some_and(|zeit| !pilot.versand.zeit_passt(zeit))
             {
                 return Err(
@@ -473,7 +538,8 @@ pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
             pilot.halt = Some(grund);
         }
         Eintrag::Abgleich(abgleich) => {
-            if pilot.abgleich.as_ref() == Some(&abgleich) && pilot.halt.is_none() {
+            let probenhalt = abgleich.probenhalt(pilot.versand.probe);
+            if pilot.abgleich.as_ref() == Some(&abgleich) && pilot.halt == probenhalt {
                 return Err("IBKR-Abgleich bereits belegt".into());
             }
             // Mehrere Ausführungen und der Kontostand müssen als Einheit stimmen.
@@ -481,9 +547,9 @@ pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
             abgleich.anwenden(&mut probe, &pilot)?;
             *stand = probe;
             pilot.abgleich = Some(abgleich);
-            pilot.halt = None;
+            pilot.halt = probenhalt;
         }
     }
-    stand.ibkr_pilot = Some(pilot);
+    stand.ibkr_piloten.insert(nr, pilot);
     Ok(())
 }
