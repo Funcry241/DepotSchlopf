@@ -78,13 +78,13 @@ fn meldungen_spiegeln_keine_eingabe() -> Result<(), String> {
     let umw = Attrappe::default();
     let a = anfrage(
         "GET",
-        "/?m=%3Cscript%3Ealert(1)%3C/script%3E<b>",
+        "/?m=%3Cscript%3Ealert(1)%3C/script%3E%3Cbx-spiegel%3E",
         &[("Host", HOST)],
         "",
     );
     let r = text(&behandle(&d, &umw, &a, donnerstag(12, 0)?));
     assert!(!r.contains("alert(1)"));
-    assert!(!r.contains("<b>"));
+    assert!(!r.contains("bx-spiegel"));
     let a = anfrage("GET", "/einrichtung?m=zeitplan", &[("Host", HOST)], "");
     let r = text(&behandle(&d, &umw, &a, donnerstag(12, 0)?));
     assert!(r.contains("Einstellungen gespeichert."));

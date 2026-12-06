@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use depot_journal::Journal;
+use depot_journal::{Journal, ibkr_auftrag::Praxisprobe};
 use depot_kern::ibkr_papier::{
     ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND,
     ABGLEICH_KONTOSTRUKTUR, ABGLEICH_OK, MAX_AUSFUEHRUNGEN, ausfuehrungs_id_gueltig,
@@ -75,6 +75,7 @@ struct Nachweis {
     letzter_ausfuehrungsfehler: Option<(Datum, String)>,
     journalbargeld: Option<Cent>,
     ueberschuss: Cent,
+    praxisproben: (Praxisprobe, Praxisprobe),
 }
 
 impl Nachweis {
@@ -258,6 +259,7 @@ fn nachweis(ordner: &Path, konto: &str) -> Result<Nachweis, depot_journal::Journ
                 .get(&depot_kern::TopfId::A)
                 .map(depot_kern::Topf::bargeld),
             ueberschuss,
+            praxisproben: stand.ibkr_praxisproben(konto),
             ..Nachweis::default()
         };
         for (tag, text) in stand.beobachtungen() {
@@ -453,16 +455,55 @@ fn nachweise_anzeigen(s: &mut String, n: &Nachweis, jetzt: Zeitpunkt) {
     );
 }
 
+fn weg_zum_echtgeld(s: &mut String, n: Option<&Nachweis>, reihe: Option<&Praxisreihe>) {
+    s.push_str("<section id=\"echtgeld-nachweise\"><h4>Weg zum Echtgeld</h4><dl>");
+    match reihe {
+        Some(reihe) => {
+            let _ = write!(
+                s,
+                "<dt>IBKR-Papierabgleiche in Folge</dt><dd>{} von {PRAXISTAGE} aufeinanderfolgenden Xetra-Handelstagen belegt.</dd>",
+                reihe.anzahl,
+            );
+        }
+        None => s.push_str("<dt>IBKR-Papierabgleiche in Folge</dt><dd>Aktuell nicht prüfbar</dd>"),
+    }
+    let status = |belegt| match belegt {
+        Some(Praxisprobe::Journalbeleg) => "Journalbeleg vorhanden · Gateway-Praxis unbestätigt",
+        Some(Praxisprobe::Offen) => "Ausstehend",
+        Some(Praxisprobe::StornoAusgefuehrt) => {
+            "<strong class=\"halt\">Halt · Stornoprobe wurde ausgeführt</strong>"
+        }
+        None => "Aktuell nicht prüfbar",
+    };
+    let _ = write!(
+        s,
+        "<dt>Stornoprobe</dt><dd>{}</dd><dt>Füllprobe</dt><dd>{}</dd>\
+         <dt>Technische Abnahme</dt><dd>Ausstehend</dd>\
+         <dt>Deine Echtgeldfreigabe</dt><dd>Ausstehend</dd></dl></section>",
+        status(n.map(|n| n.praxisproben.0)),
+        status(n.map(|n| n.praxisproben.1)),
+    );
+}
+
 pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let mut s = marke(&d.start);
     let Some((konto, ordner)) = kontopfad(d) else {
+        weg_zum_echtgeld(
+            &mut s,
+            Some(&Nachweis::default()),
+            Some(&Praxisreihe::default()),
+        );
         s.push_str("<p>Speichere zuerst die Papierkontonummer.</p>");
         return s;
     };
     let Ok(n) = nachweis(&ordner, &konto) else {
+        weg_zum_echtgeld(&mut s, None, None);
         s.push_str("<p class=\"offen\">Das IBKR-Papierjournal ist gerade nicht lesbar. Ist ein Abgleich aktiv, warte auf seinen Abschluss.</p>");
         return s;
     };
+    let reihe = jetzt.frankfurt_tag().map(|heute| n.praxisreihe(heute));
+    weg_zum_echtgeld(&mut s, Some(&n), reihe.as_ref());
+    let reihe = reihe.unwrap_or_default();
     let z = d.sperre();
     if !n.eingerichtet() {
         s.push_str("<p>Richte das separate IBKR-Papierjournal einmal ein.</p>");
@@ -480,15 +521,7 @@ pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
         "<p>Fester Papierüberschuss außerhalb des Handelsbudgets · {}.</p>",
         n.ueberschuss
     );
-    let reihe = jetzt
-        .frankfurt_tag()
-        .map_or_else(Praxisreihe::default, |heute| n.praxisreihe(heute));
-    let _ = write!(
-        s,
-        "<p><b>{} von {PRAXISTAGE} aufeinanderfolgenden Xetra-Handelstagen belegt.</b> \
-         Ein Halt oder ein fehlender Abgleich an einem vergangenen Handelstag setzt den Zähler zurück.</p>",
-        reihe.anzahl
-    );
+    s.push_str("<p>Ein Halt oder ein fehlender Abgleich an einem vergangenen Handelstag setzt den Zähler zurück.</p>");
     if let Some(tag) = reihe.beginn {
         let _ = write!(
             s,
@@ -539,7 +572,13 @@ pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
 
 pub(crate) fn einrichtung(d: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt) -> String {
     let Some((_, ordner)) = kontopfad(d) else {
-        return String::new();
+        let mut s = String::new();
+        weg_zum_echtgeld(
+            &mut s,
+            Some(&Nachweis::default()),
+            Some(&Praxisreihe::default()),
+        );
+        return s;
     };
     let plan = zeitplan(&ordner);
     let werte = plan.as_ref().copied().unwrap_or_default();
@@ -608,6 +647,34 @@ mod tests {
 
     fn tag(text: &str) -> Result<Datum, String> {
         Datum::lies(text).ok_or_else(|| format!("Testdatum unlesbar: {text}"))
+    }
+
+    #[test]
+    fn journalbelege_ersetzen_weder_gateway_praxis_noch_die_abnahme() {
+        let n = Nachweis {
+            praxisproben: (Praxisprobe::Journalbeleg, Praxisprobe::Journalbeleg),
+            ..Nachweis::default()
+        };
+        let reihe = Praxisreihe {
+            anzahl: PRAXISTAGE,
+            ..Praxisreihe::default()
+        };
+        let mut html = String::new();
+        weg_zum_echtgeld(&mut html, Some(&n), Some(&reihe));
+        assert!(html.contains("5 von 5"));
+        assert_eq!(html.matches("Gateway-Praxis unbestätigt").count(), 2);
+        assert!(html.contains("<dt>Technische Abnahme</dt><dd>Ausstehend</dd>"));
+        assert!(html.contains("<dt>Deine Echtgeldfreigabe</dt><dd>Ausstehend</dd>"));
+        assert!(!html.contains("class=\"gut\""));
+
+        html.clear();
+        let n = Nachweis {
+            praxisproben: (Praxisprobe::StornoAusgefuehrt, Praxisprobe::Offen),
+            ..Nachweis::default()
+        };
+        weg_zum_echtgeld(&mut html, Some(&n), Some(&reihe));
+        assert!(html.contains("class=\"halt\">Halt · Stornoprobe wurde ausgeführt"));
+        assert!(html.contains("<dt>Füllprobe</dt><dd>Ausstehend</dd>"));
     }
 
     #[test]
