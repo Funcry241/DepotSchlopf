@@ -17,6 +17,8 @@ use depot_kern::{Boerse, Datum, Grenzen, Zeitpunkt};
 
 /// Hoechstgroesse einer Antwort. Die taegliche Kursreihe eines Werts hat rund 6 KB.
 pub const MAX_ANTWORT: u64 = 1024 * 1024;
+/// Größte bisher gemessene SEC-Antwort (JPMorgan) liegt über 4 MiB.
+pub(crate) const MAX_SEC_ANTWORT: u64 = 8 * 1024 * 1024;
 /// Zeitgrenze eines Abrufs vom Verbindungsaufbau bis zum letzten Byte.
 pub const ZEITGRENZE: Duration = Duration::from_secs(30);
 /// Wartezeit vor dem zweiten, dritten und vierten Versuch. Mehr Versuche gibt es nicht.
@@ -105,6 +107,12 @@ pub(crate) fn hole(
 #[derive(Debug)]
 pub struct Https(ureq::Agent);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SecNetzFehler {
+    Status(u16),
+    Abruf,
+}
+
 impl Https {
     pub fn neu() -> Https {
         Self::mit_zeitgrenze(ZEITGRENZE)
@@ -176,6 +184,32 @@ impl Https {
             .limit(MAX_ANTWORT)
             .read_to_vec()
             .map_err(|e| einordnen(&e))
+    }
+
+    pub(crate) fn hole_sec(&self, cik: &str, kontakt: &str) -> Result<Vec<u8>, SecNetzFehler> {
+        let adresse = format!("https://data.sec.gov/submissions/CIK{cik}.json");
+        let wert = format!("DepotSchlopf/{} {kontakt}", env!("CARGO_PKG_VERSION"));
+        let mut user_agent = ureq::http::HeaderValue::from_bytes(wert.as_bytes())
+            .map_err(|_| SecNetzFehler::Abruf)?;
+        user_agent.set_sensitive(true);
+        let mut antwort = self
+            .0
+            .get(&adresse)
+            .header("User-Agent", user_agent)
+            .call()
+            .map_err(|fehler| match fehler {
+                ureq::Error::StatusCode(status) => SecNetzFehler::Status(status),
+                _ => SecNetzFehler::Abruf,
+            })?;
+        if antwort.status() != 200 {
+            return Err(SecNetzFehler::Status(antwort.status().as_u16()));
+        }
+        antwort
+            .body_mut()
+            .with_config()
+            .limit(MAX_SEC_ANTWORT)
+            .read_to_vec()
+            .map_err(|_| SecNetzFehler::Abruf)
     }
 }
 

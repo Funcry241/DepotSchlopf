@@ -35,6 +35,7 @@ pub mod rss;
 mod rss_quellen;
 pub mod sammeln;
 pub mod schluessel;
+pub mod sec;
 pub mod termine;
 
 pub use liste::{QUELLE, QUELLE_US, Wert, beobachtungsliste};

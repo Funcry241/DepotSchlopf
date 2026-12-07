@@ -2329,6 +2329,7 @@ pub struct Einrichtung {
     /// oder ist unlesbar; `None`: keine Datei (Voreinstellung).
     pub zeitplan_gespeichert: Option<bool>,
     pub ki_einstellungen: String,
+    pub sec_kontakt: String,
     /// Abgelehnte Eingaben, die wieder im Formular stehen.
     pub entwurf: Entwurf,
     pub autostart: autostart::Stand,
@@ -3228,6 +3229,7 @@ pub(crate) fn einrichtung_mit_update(
         "<div data-teil=\"/teil/quellen\">{}</div>",
         quellen_teil(token, start, z, e.alpha_kontingent)
     );
+    s.push_str(&e.sec_kontakt);
     zeitplan_teil(token, z, e, &mut s);
     s.push_str(&e.ki_einstellungen);
     update_teil(token, start, z, e, &mut s, update);

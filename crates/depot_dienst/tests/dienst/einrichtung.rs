@@ -133,6 +133,71 @@ fn schluesselregeln() {
 }
 
 #[test]
+fn sec_kontakt_lokal_eintragen_und_ausschalten() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let pfad = wurzel.join("daten/sec_kontakt.txt");
+    let d = dienst(wurzel, true);
+    let t = donnerstag(12, 0)?;
+    let umw = Attrappe::default();
+    let poste = |rumpf: &str| {
+        let anfrage = formular_post("/sec-kontakt", rumpf);
+        text(&behandle(&d, &umw, &anfrage, t))
+    };
+    let kontakt = "Probe Vorname probe-sec@example.invalid";
+    let eingabe = "Probe+Vorname+probe-sec%40example.invalid";
+    let seite = get(&d, "/einrichtung", t);
+    let (_, details) = some(
+        seite.split_once("<details id=\"sec-kontakt\">"),
+        "SEC-Details",
+    )?;
+    let (details, _) = some(details.split_once("</details>"), "Ende der SEC-Details")?;
+    assert!(details.contains("<summary>SEC: Kontakt eintragen</summary>"));
+    assert!(details.contains("type=\"password\" name=\"kontakt\""));
+    assert!(!details.contains("class=\"halt\""));
+
+    let falsch = poste(&format!("t=veraltet&kontakt={eingabe}"));
+    assert!(falsch.starts_with("HTTP/1.1 403 "));
+    assert!(!pfad.exists());
+    let gespeichert = poste(&format!("t={TOKEN}&kontakt={eingabe}"));
+    assert!(gespeichert.contains("Location: /einrichtung?m=sec_kontakt#sec-kontakt"));
+    assert!(!gespeichert.contains(kontakt));
+    assert_eq!(
+        fs::read_to_string(&pfad).map_err(|e| e.to_string())?,
+        kontakt
+    );
+
+    let seite = get(&d, "/einrichtung?m=sec_kontakt", t);
+    assert!(
+        seite.contains(
+            "<details id=\"sec-kontakt\" open><summary>SEC: Kontakt hinterlegt</summary>"
+        )
+    );
+    assert!(!seite.contains(kontakt));
+    assert!(!seite.contains("probe-sec@example.invalid"));
+    for ungueltig in [
+        format!("{eingabe}%0D%0A"),
+        format!("{eingabe}%09"),
+        "a".repeat(201),
+        String::new(),
+    ] {
+        let antwort = poste(&format!("t={TOKEN}&kontakt={ungueltig}"));
+        assert!(antwort.starts_with("HTTP/1.1 400 "));
+        assert_eq!(
+            fs::read_to_string(&pfad).map_err(|e| e.to_string())?,
+            kontakt
+        );
+    }
+
+    let ausgeschaltet = poste(&format!("t={TOKEN}&aktion=aus"));
+    assert!(ausgeschaltet.contains("Location: /einrichtung?m=sec_kontakt#sec-kontakt"));
+    assert_eq!(fs::read_to_string(&pfad).map_err(|e| e.to_string())?, "");
+    let seite = get(&d, "/einrichtung", t);
+    assert!(seite.contains("<summary>SEC: Kontakt eintragen</summary>"));
+    assert!(!seite.contains("probe-sec@example.invalid"));
+    Ok(())
+}
+
+#[test]
 fn zeitplan_text_streng() -> Result<(), String> {
     let p = Zeitplan::default();
     assert_eq!(Zeitplan::lies(&p.als_text()), Ok(p));

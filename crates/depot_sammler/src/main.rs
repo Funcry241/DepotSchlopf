@@ -542,6 +542,19 @@ fn termine(wurzel: &Path, journal_pfad: &Path) -> ExitCode {
     }
     let kalender_ok = quartalszahlen(wurzel, &mut journal, &mut netz);
     let fed_ok = fed(wurzel, &mut journal, &mut netz, &zugang);
+    let sec = depot_sammler::sec::sammle_sec(&mut journal, &daten, &zugang, &mut jetzt);
+    if let Some(hinweis) = sec.hinweis {
+        println!("[Sammler] SEC: {hinweis}.");
+    }
+    if sec.gelesen > 0 {
+        println!(
+            "[Sammler] SEC: {} neue Meldungen, {} Antworten geprüft.",
+            sec.neu, sec.gelesen
+        );
+    }
+    for fehler in sec.fehler {
+        eprintln!("[Sammler] SEC: {fehler}.");
+    }
     if ezb_ok && kalender_ok && fed_ok {
         ExitCode::SUCCESS
     } else {
