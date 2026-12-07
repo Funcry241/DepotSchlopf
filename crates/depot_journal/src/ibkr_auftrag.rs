@@ -15,7 +15,8 @@ use depot_regelwerk::{GenehmigterAuftrag, Richtung};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Art, AuftragsZustand, Journal, JournalFehler, KontoStatus, Kontoauszug, Meldung, Stand,
+    Art, AuftragsBeleg, AuftragsZustand, Journal, JournalFehler, KontoStatus, Kontoauszug, Meldung,
+    Stand,
 };
 
 use crate::bereich::{Bereich, BereichFehler, Papier};
@@ -532,6 +533,80 @@ impl Papierpilot {
         self.verarbeite(antwort)
     }
 
+    /// Übernimmt die vollständige Sicht auf einen bereits belegten Papier-Versandversuch.
+    /// Der Aufrufer hat Order, Ausführungen und Gebühren frisch am selben Gateway gelesen.
+    pub fn bestaetige_wiederanlauf(
+        &mut self,
+        bereich: &Bereich<Papier>,
+        order: Brokerorder,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        let _sperre =
+            crate::bereichshalt::sperren(&self.daten).map_err(Pilotfehler::Bereichshalt)?;
+        let aktuell = Bereich::<Papier>::laden(&self.daten).map_err(Pilotfehler::Bereich)?;
+        if &aktuell != bereich || aktuell.konto() != self.konto {
+            return Err(Pilotfehler::Bereich(BereichFehler::FremdesKonto));
+        }
+        let stand = self.stand();
+        let pilot = self.pilot()?;
+        let nr = pilot.versand.nr;
+        if nr != stand.letzte_kennung() || pilot.versand.konto != self.konto {
+            return Err(Pilotfehler::Vorpruefung(
+                "Der aktuelle Versandversuch fehlt.",
+            ));
+        }
+        if let Some(grund) = pilot.halt.filter(|grund| grund.endgueltig()) {
+            return Err(Pilotfehler::Halt(grund));
+        }
+        let soll = &stand
+            .auftrag(nr)
+            .ok_or(Pilotfehler::Halt(Haltgrund::Widerspruch))?
+            .beleg;
+        if !antwort_passt(stand, pilot, soll, &order) {
+            return Err(Pilotfehler::Halt(Haltgrund::Widerspruch));
+        }
+        if !matches!(order.zustand, KontoStatus::Offen | KontoStatus::Gefuellt) {
+            return Err(Pilotfehler::Vorpruefung(
+                "Der Wiederanlauf benötigt eine offene oder vollständig ausgeführte Order.",
+            ));
+        }
+        let kennung = pilot.broker.is_none().then(|| {
+            Eintrag::Kennung {
+                nr,
+                broker_id: order.broker_id,
+                angelegt: order.angelegt,
+            }
+            .text()
+        });
+        let abgleich = Abgleich::neu(nr, &soll.isin, order).map_err(Pilotfehler::Halt)?;
+        if pilot
+            .abgleich
+            .as_ref()
+            .is_some_and(|alt| abgleich.korrigiert(alt))
+        {
+            return Err(Pilotfehler::Halt(Haltgrund::Korrektur));
+        }
+        let probenhalt = abgleich.probenhalt(pilot.versand.probe);
+        let abgleich = (pilot.abgleich.as_ref() != Some(&abgleich) || pilot.halt != probenhalt)
+            .then(|| Eintrag::Abgleich(abgleich).text());
+        let eintraege = [kennung.as_deref(), abgleich.as_deref()];
+
+        // Auch die Kennung erst nach vollständig geprüfter Buchung bestätigen.
+        let mut pruefstand = stand.clone();
+        for eintrag in eintraege.into_iter().flatten() {
+            pruefstand
+                .anwenden(Art::IbkrPilot, eintrag)
+                .map_err(|_| Pilotfehler::Halt(Haltgrund::Widerspruch))?;
+        }
+        let zustand = pruefstand
+            .auftrag(nr)
+            .ok_or(Pilotfehler::Halt(Haltgrund::Widerspruch))?
+            .zustand;
+        for eintrag in eintraege.into_iter().flatten() {
+            self.journal.schreibe_ibkr_pilot(eintrag)?;
+        }
+        probenhalt.map_or(Ok(zustand), |grund| Err(Pilotfehler::Halt(grund)))
+    }
+
     fn beende_vor_versand(&mut self) -> Result<AuftragsZustand, Pilotfehler> {
         use AuftragsZustand::{Reserviert, Verworfen};
         let stand = self.stand();
@@ -617,28 +692,9 @@ impl Papierpilot {
             .stand()
             .auftrag(nr)
             .ok_or(Pilotfehler::Halt(Haltgrund::Widerspruch))?;
-        let ibkr = &pilot.versand;
-        let probe = ibkr.probe;
+        let probe = pilot.versand.probe;
         let soll = &lage.beleg;
-        if order.konto != ibkr.konto
-            || order.kontrakt != ibkr.kontrakt
-            || order.referenz != ibkr.referenz
-            || order.stueck != soll.stueck
-            || order.limit != soll.limit
-            || order.richtung != soll.richtung
-            || order.orderart != "LMT"
-            || order.gueltigkeit != "DAY"
-            || order.waehrung != LANGFRIST.waehrung
-            || order.broker_id == 0
-            || self.stand().ibkr_id_belegt(nr, order.broker_id)
-            || order.angelegt.is_some_and(|zeit| !ibkr.zeit_passt(zeit))
-            || pilot.broker.is_some_and(|(id, zeit)| {
-                id != order.broker_id
-                    || zeit
-                        .zip(order.angelegt)
-                        .is_some_and(|(alt, neu)| alt != neu)
-            })
-        {
+        if !antwort_passt(self.stand(), pilot, soll, &order) {
             return self.halte(Haltgrund::Widerspruch);
         }
         let isin = soll.isin.clone();
@@ -676,6 +732,30 @@ impl Papierpilot {
             .map(|lage| lage.zustand)
             .ok_or(Pilotfehler::Halt(Haltgrund::Widerspruch))
     }
+}
+
+fn antwort_passt(
+    stand: &Stand,
+    pilot: &Pilotstand,
+    soll: &AuftragsBeleg,
+    order: &Brokerorder,
+) -> bool {
+    let versand = &pilot.versand;
+    order.konto == versand.konto
+        && order.kontrakt == versand.kontrakt
+        && order.referenz == versand.referenz
+        && order.stueck == soll.stueck
+        && order.limit == soll.limit
+        && order.richtung == soll.richtung
+        && order.orderart == "LMT"
+        && order.gueltigkeit == "DAY"
+        && order.waehrung == LANGFRIST.waehrung
+        && order.broker_id != 0
+        && !stand.ibkr_id_belegt(versand.nr, order.broker_id)
+        && order.angelegt.is_none_or(|zeit| versand.zeit_passt(zeit))
+        && pilot.broker.is_none_or(|(id, zeit)| {
+            id == order.broker_id && zeit.zip(order.angelegt).is_none_or(|(alt, neu)| alt == neu)
+        })
 }
 
 pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result<(), String> {

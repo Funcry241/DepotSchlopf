@@ -3,6 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use depot_journal::bereich::{Bereich, BereichFehler, Papier};
 use depot_journal::ibkr_auftrag::{
     Ausfuehrungsnachweis, Brokerausfall, Brokerorder, EuroTageslimit, Haltgrund, Kontrakt,
     Papierbroker, Papierpilot, Papiersender, Pilotabfrage, Pilotfehler, Suche, Vorpruefung,
@@ -202,6 +203,17 @@ impl Testfall {
 
     fn oeffnen(&self) -> Result<Papierpilot, String> {
         vorbedingung(Papierpilot::oeffnen(&self.wurzel, KONTO))
+    }
+
+    fn papierbereich(&self) -> Result<Bereich<Papier>, String> {
+        vorbedingung(Bereich::<Papier>::laden(&self.wurzel.join("daten")))
+    }
+
+    fn journaldateien(&self) -> Result<(Vec<u8>, Vec<u8>), String> {
+        Ok((
+            vorbedingung(fs::read(&self.pfad))?,
+            vorbedingung(fs::read(self.pfad.with_extension("vermerk")))?,
+        ))
     }
 
     fn broker(&self) -> Fake {
@@ -1754,6 +1766,161 @@ fn wiederanlauf_vor_und_nach_versandbeleg_und_wiederlesen() -> Result<(), String
         Journal::oeffnen(&t.pfad),
         Err(depot_journal::JournalFehler::Halt(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn bestaetigter_wiederanlauf_schreibt_nur_mit_vollstaendigem_beleg() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let bereich = t.papierbereich()?;
+    let mut fake = t.broker();
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starten(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
+    ));
+    let stand = pilot.stand().clone();
+    let vorher = t.journaldateien()?;
+    let rest = t
+        .genehmigung
+        .auftrag()
+        .stueck
+        .checked_sub(1)
+        .ok_or("Restmenge")?;
+    let erste = t.ausfuehrung("F1.01", 1, 1, Some(Cent(100)))?;
+    let zweite = t.ausfuehrung("F2.01", rest, 2, Some(Cent(100)))?;
+    let beleg = Fake::fuelle_referenz(
+        t.antwort(KontoStatus::Gefuellt, vec![erste, zweite])?,
+        &fake.referenz,
+    );
+    let mut fehlt = beleg.clone();
+    fehlt
+        .ausfuehrungen
+        .last_mut()
+        .ok_or("Zweite Ausführung")?
+        .gebuehr = None;
+    let mut fremd = beleg.clone();
+    fremd.konto = "DU54321".into();
+    let mut saldo = beleg.clone();
+    saldo.auszug.bargeld = saldo.auszug.bargeld.checked_add(Cent(1)).ok_or("Saldo")?;
+    let mut korrektur = beleg.clone();
+    korrektur.korrektur = true;
+    for (order, grund) in [
+        (fehlt, Haltgrund::GebuehrAusstehend),
+        (fremd, Haltgrund::Widerspruch),
+        (saldo, Haltgrund::Widerspruch),
+        (korrektur, Haltgrund::Korrektur),
+    ] {
+        assert!(matches!(
+            pilot.bestaetige_wiederanlauf(&bereich, order),
+            Err(Pilotfehler::Halt(erhalten)) if erhalten == grund
+        ));
+        assert_eq!(t.journaldateien()?, vorher);
+        assert_eq!(pilot.stand(), &stand);
+    }
+    vorbedingung(Bereich::<Papier>::einrichten(bereich.daten(), "DU54321"))?;
+    assert!(matches!(
+        pilot.bestaetige_wiederanlauf(&bereich, beleg),
+        Err(Pilotfehler::Bereich(BereichFehler::FremdesKonto))
+    ));
+    assert_eq!(t.journaldateien()?, vorher);
+    assert_eq!(pilot.stand(), &stand);
+    assert_eq!(fake.sendungen, 1);
+    Ok(())
+}
+
+#[test]
+fn bestaetigter_wiederanlauf_bucht_zwei_ausfuehrungen_ueber_neustart_nur_einmal()
+-> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let bereich = t.papierbereich()?;
+    let mut fake = t.broker();
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starten(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
+    ));
+    let stueck = t.genehmigung.auftrag().stueck;
+    let rest = stueck.checked_sub(1).ok_or("Restmenge")?;
+    let erste = t.ausfuehrung("F1.01", 1, 1, Some(Cent(100)))?;
+    let mut teil = Fake::fuelle_referenz(
+        t.antwort(KontoStatus::Offen, vec![erste.clone()])?,
+        &fake.referenz,
+    );
+    teil.angelegt = Some(t.zeit);
+    assert_eq!(
+        vorbedingung(pilot.bestaetige_wiederanlauf(&bereich, teil))?,
+        Z::Teilgefuellt
+    );
+    pruefe_buchung(&pilot, &t, Z::Teilgefuellt, 1, Cent(100))?;
+    drop(pilot);
+
+    let zweite = t.ausfuehrung("F2.01", rest, 2, Some(Cent(100)))?;
+    let voll = Fake::fuelle_referenz(
+        t.antwort(KontoStatus::Gefuellt, vec![zweite, erste])?,
+        &fake.referenz,
+    );
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.bestaetige_wiederanlauf(&bereich, voll.clone()))?,
+        Z::Gefuellt
+    );
+    let lage = pilot.stand().auftrag(1).ok_or("Auftrag")?;
+    assert_eq!(lage.gefuellt(), stueck);
+    assert_eq!(lage.ausfuehrungen.len(), 2);
+    let stand = pilot.stand().clone();
+    drop(pilot);
+
+    let vorher = t.journaldateien()?;
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.bestaetige_wiederanlauf(&bereich, voll))?,
+        Z::Gefuellt
+    );
+    assert_eq!(pilot.stand(), &stand);
+    assert_eq!(t.journaldateien()?, vorher);
+    assert_eq!(fake.sendungen, 1);
+    Ok(())
+}
+
+#[test]
+fn unbelegtes_storno_im_wiederanlauf_gibt_die_fuellprobe_nicht_frei() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let bereich = t.papierbereich()?;
+    let mut fake = t.broker();
+    let mut pilot = t.oeffnen()?;
+    let stornoprobe = t.probegenehmigung(t.zeit, 2_800, 0, Some(10))?;
+    assert!(matches!(
+        pilot.starte_stornoprobe(&mut fake, &stornoprobe, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
+    ));
+    let vorher = t.journaldateien()?;
+    let ungeklaert = Fake::fuelle_referenz(
+        Testfall::antwort_fuer(&stornoprobe, ID, KontoStatus::Storniert, Vec::new())?,
+        &fake.referenz,
+    );
+    let mut fremd = ungeklaert.clone();
+    fremd.referenz = "c1-000000000000000000000099".into();
+    assert!(matches!(
+        pilot.bestaetige_wiederanlauf(&bereich, fremd),
+        Err(Pilotfehler::Halt(Haltgrund::Widerspruch))
+    ));
+    assert!(matches!(
+        pilot.bestaetige_wiederanlauf(&bereich, ungeklaert),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
+    assert_eq!(
+        pilot.stand().auftrag(1).ok_or("Auftrag")?.zustand,
+        Z::Unbekannt
+    );
+    let fuellprobe = t.probegenehmigung(t.zeit, 2_800, 1, Some(10))?;
+    assert!(matches!(
+        pilot.starte_fuellprobe(&mut fake, &fuellprobe, t.zeit),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
+    assert!(pilot.stand().auftrag(2).is_none());
+    assert_eq!(t.journaldateien()?, vorher);
+    assert_eq!(fake.sendungen, 1);
     Ok(())
 }
 

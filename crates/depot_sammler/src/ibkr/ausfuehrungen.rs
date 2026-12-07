@@ -154,17 +154,24 @@ impl Fenster {
 }
 
 fn ausfuehrungszeit(text: &str) -> Option<Zeitpunkt> {
+    ausfuehrungszeit_mit_versatz(text, None)
+}
+
+pub(super) fn ausfuehrungszeit_mit_versatz(
+    text: &str,
+    gateway_versatz: Option<i64>,
+) -> Option<Zeitpunkt> {
     if let Some(zeit) = Zeitpunkt::lies(text) {
         return Some(zeit);
     }
     let (tag, uhr, zone) = if text.as_bytes().get(8) == Some(&b'-') {
-        (text.get(..8)?, text.get(9..)?, "UTC")
+        (text.get(..8)?, text.get(9..)?, Some("UTC"))
     } else {
         let (tag, rest) = text.split_once(' ')?;
         let rest = rest.trim_start_matches(' ');
         let (uhr, zone) = rest
             .split_once(' ')
-            .map_or((rest, "Europe/Berlin"), |(uhr, name)| (uhr, name.trim()));
+            .map_or((rest, None), |(uhr, name)| (uhr, Some(name.trim())));
         (tag, uhr, zone)
     };
     if tag.len() != 8 || !tag.bytes().all(|b| b.is_ascii_digit()) {
@@ -180,9 +187,13 @@ fn ausfuehrungszeit(text: &str) -> Option<Zeitpunkt> {
     let tag = ortszeit.datum()?;
     let (h, m, s) = ortszeit.uhrzeit()?;
     match zone {
-        "UTC" | "GMT" | "Etc/UTC" | "Etc/GMT" => Some(ortszeit),
-        "Europe/Berlin" => Zeitpunkt::frankfurt(tag, h, m, s),
-        "US/Eastern" | "America/New_York" => Zeitpunkt::new_york(tag, h, m, s),
+        Some("UTC" | "GMT" | "Etc/UTC" | "Etc/GMT") => Some(ortszeit),
+        Some("Europe/Berlin") => Zeitpunkt::frankfurt(tag, h, m, s),
+        Some("US/Eastern" | "America/New_York") => Zeitpunkt::new_york(tag, h, m, s),
+        None => match gateway_versatz {
+            Some(versatz) => Zeitpunkt::aus_sekunden(ortszeit.sekunden().checked_sub(versatz)?),
+            None => Zeitpunkt::frankfurt(tag, h, m, s),
+        },
         _ => None,
     }
 }

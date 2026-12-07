@@ -1,23 +1,47 @@
-//! Lesender Gateway-Status für den aktuellen, im Papierjournal belegten Probeversuch.
+//! Lesender Gateway-Status und Journalabgleich für den belegten Papier-Probeversuch.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Instant;
 
-use depot_journal::Journal;
 use depot_journal::bereich::{Bereich, Papier};
-use depot_journal::ibkr_auftrag::Pilotabfrage;
-use depot_kern::Zeitpunkt;
-use ibapi::orders::{Action, OrderStatusKind, Orders, TimeInForce};
+use depot_journal::ibkr_auftrag::{Brokerorder, Haltgrund, Papierpilot, Pilotabfrage, Pilotfehler};
+use depot_journal::{AuftragsZustand, Journal, KontoStatus, Kontoauszug, Stand};
+use depot_kern::{Isin, Zeitpunkt};
+use depot_regelwerk::Richtung;
+use ibapi::Client;
+use ibapi::client::blocking::Subscription;
+use ibapi::orders::{
+    Action, ExecutionFilter, Executions, OrderStatusKind, OrderUpdate, Orders, TimeInForce,
+};
+use ibapi::subscriptions::SubscriptionItem;
 
 use super::ausfuehrungen::{Fehler, gateway_uhr, verbindung_unterbrochen};
+use super::{Auszug, OffeneOrder, pilotbelege};
 
 const ZEITFENSTER: &str = "Der Versuch liegt außerhalb des belegbaren Gateway-Handelstags.";
 const WIDERSPRUCH: &str = "Gateway und Journal melden widersprüchliche Daten zur Papierprobe.";
+const SITZUNG: &str = "Die Gateway-Sitzung blieb beim Abruf nicht durchgehend bestätigt.";
+const GEAENDERT: &str = "Die aktuelle Papierprobe hat sich während des Abrufs geändert.";
+const ORDER_GEAENDERT: &str = "Die Order hat sich während des Abrufs geändert. Erneut abgleichen.";
 
-fn suche(pfad: &Path, konto: &str) -> Result<Pilotabfrage, &'static str> {
-    Journal::pruefe_lesend(pfad, |stand| stand.pilotabfrage(konto))
-        .map_err(|_| "Das Papierjournal ist nicht lesbar.")??
-        .ok_or("Im aktuellen Papierjournal ist keine versendete Probe belegt.")
+fn probe(stand: &Stand, konto: &str) -> Result<(Pilotabfrage, Isin), &'static str> {
+    let abfrage = stand
+        .pilotabfrage(konto)?
+        .ok_or("Im aktuellen Papierjournal ist keine versendete Probe belegt.")?;
+    let isin = stand
+        .auftrag(abfrage.nr)
+        .ok_or("Pilotauftrag fehlt.")?
+        .beleg
+        .isin
+        .clone();
+    Ok((abfrage, isin))
+}
+
+fn suche(pfad: &Path, konto: &str) -> Result<(Pilotabfrage, Isin), &'static str> {
+    Journal::pruefe_lesend(pfad, |stand| probe(stand, konto))
+        .map_err(|_| "Das Papierjournal ist nicht lesbar.")?
 }
 
 fn zeit_pruefen(
@@ -45,12 +69,19 @@ fn zeit_pruefen(
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct Statusbeleg {
+    broker_id: i64,
+    client_id: i32,
+    zustand: OrderStatusKind,
+}
+
 fn status(
     abfrage: &Pilotabfrage,
     konto: &str,
     offen: &[Orders],
     erledigt: &[Orders],
-) -> Result<OrderStatusKind, &'static str> {
+) -> Result<Statusbeleg, &'static str> {
     let mut treffer = None;
     for (sicht, abgeschlossen) in [(offen, false), (erledigt, true)] {
         for zeile in sicht {
@@ -83,30 +114,57 @@ fn status(
             let status = &zeile.order_state.status;
             if matches!(status, OrderStatusKind::Unknown(_))
                 || status.is_terminal() != abgeschlossen
-                || treffer.replace((order.perm_id, status)).is_some()
+                || treffer
+                    .replace((order.perm_id, order.client_id, status))
+                    .is_some()
             {
                 return Err(WIDERSPRUCH);
             }
         }
     }
-    let (id, status) =
+    let (id, client_id, status) =
         treffer.ok_or("Kein eindeutiger Gateway-Status zur Papierprobe erhalten.")?;
     if offen.iter().chain(erledigt).any(
         |zeile| matches!(zeile, Orders::OrderStatus(s) if s.perm_id == id && s.status != *status),
     ) {
         return Err(WIDERSPRUCH);
     }
-    Ok(status.clone())
+    Ok(Statusbeleg {
+        broker_id: id,
+        client_id,
+        zustand: status.clone(),
+    })
+}
+
+fn status_lesen(
+    client: &Client,
+    abfrage: &Pilotabfrage,
+    konto: &str,
+) -> Result<Statusbeleg, &'static str> {
+    let offen = client
+        .all_open_orders()
+        .and_then(|sub| sub.collect_to_end_within(super::FRIST))
+        .map_err(|_| "Offene Orders wurden nicht vollständig gelesen.")?;
+    let erledigt = client
+        .completed_orders(true)
+        .and_then(|sub| sub.collect_to_end_within(super::FRIST))
+        .map_err(|_| "Abgeschlossene Orders wurden nicht vollständig gelesen.")?;
+    status(abfrage, konto, &offen, &erledigt)
+}
+
+fn abrufzeit(abfrage: &Pilotabfrage) -> Result<Zeitpunkt, &'static str> {
+    let jetzt = crate::jetzt().ok_or(ZEITFENSTER)?;
+    if jetzt.frankfurt_tag() != abfrage.versuch.frankfurt_tag() || jetzt < abfrage.versuch {
+        return Err(ZEITFENSTER);
+    }
+    Ok(jetzt)
 }
 
 fn gateway_status(
     papier: &Bereich<Papier>,
     abfrage: &Pilotabfrage,
 ) -> Result<OrderStatusKind, &'static str> {
-    let jetzt = crate::jetzt().ok_or(ZEITFENSTER)?;
-    if jetzt.frankfurt_tag() != abfrage.versuch.frankfurt_tag() || jetzt < abfrage.versuch {
-        return Err(ZEITFENSTER);
-    }
+    let jetzt = abrufzeit(abfrage)?;
     let client = super::verbinde(papier, false)?;
     let hinweise = client
         .notice_stream()
@@ -116,14 +174,7 @@ fn gateway_status(
     let versatz = i64::from(verbunden.offset().whole_seconds());
     let beginn = gateway_uhr(&client).map_err(Fehler::text)?;
     zeit_pruefen(abfrage.versuch, beginn, jetzt, versatz)?;
-    let offen = client
-        .all_open_orders()
-        .and_then(|sub| sub.collect_to_end_within(super::FRIST))
-        .map_err(|_| "Offene Orders wurden nicht vollständig gelesen.")?;
-    let erledigt = client
-        .completed_orders(true)
-        .and_then(|sub| sub.collect_to_end_within(super::FRIST))
-        .map_err(|_| "Abgeschlossene Orders wurden nicht vollständig gelesen.")?;
+    let status = status_lesen(&client, abfrage, papier.konto())?;
     super::konten_pruefen(&client, papier, false)?;
     let ende = gateway_uhr(&client).map_err(Fehler::text)?;
     zeit_pruefen(
@@ -136,21 +187,21 @@ fn gateway_status(
         || !client.is_connected()
         || std::iter::from_fn(|| hinweise.try_next()).any(|n| verbindung_unterbrochen(n.code))
     {
-        return Err("Die Gateway-Sitzung blieb beim Abruf nicht durchgehend bestätigt.");
+        return Err(SITZUNG);
     }
-    status(abfrage, papier.konto(), &offen, &erledigt)
+    Ok(status.zustand)
 }
 
 pub(crate) fn lesen(wurzel: &Path) -> ExitCode {
     let ergebnis = (|| {
         let papier = super::papierbereich(wurzel)?;
         let pfad = super::abgleich::ordner(wurzel, papier.konto()).join("journal.txt");
-        let abfrage = suche(&pfad, papier.konto())?;
-        let status = gateway_status(&papier, &abfrage)?;
-        if super::papierbereich(wurzel)? != papier || suche(&pfad, papier.konto())? != abfrage {
-            return Err("Die aktuelle Papierprobe hat sich während des Abrufs geändert.");
+        let beleg = suche(&pfad, papier.konto())?;
+        let status = gateway_status(&papier, &beleg.0)?;
+        if super::papierbereich(wurzel)? != papier || suche(&pfad, papier.konto())? != beleg {
+            return Err(GEAENDERT);
         }
-        Ok((abfrage.nr, status))
+        Ok((beleg.0.nr, status))
     })();
     match ergebnis {
         Ok((nr, status)) => {
@@ -162,6 +213,231 @@ pub(crate) fn lesen(wurzel: &Path) -> ExitCode {
         }
         Err(grund) => {
             eprintln!("[IBKR-Papier] Probe-Stand: {grund}");
+            super::fehlerausgang(grund)
+        }
+    }
+}
+
+fn abgleichszustand(status: &OrderStatusKind) -> Result<KontoStatus, &'static str> {
+    match status {
+        OrderStatusKind::Submitted | OrderStatusKind::PreSubmitted => Ok(KontoStatus::Offen),
+        OrderStatusKind::Filled => Ok(KontoStatus::Gefuellt),
+        OrderStatusKind::Cancelled | OrderStatusKind::ApiCancelled => {
+            Err("Storno der Papierprobe ist noch nicht belegt.")
+        }
+        _ => Err("Der Orderstatus ist für den Wiederanlauf noch nicht eindeutig."),
+    }
+}
+
+fn kontobeleg(
+    auszug: Auszug,
+    abfrage: &Pilotabfrage,
+    isin: &Isin,
+    broker_id: i64,
+    zustand: KontoStatus,
+) -> Result<Kontoauszug, &'static str> {
+    if auszug
+        .positionen
+        .keys()
+        .any(|id| u64::try_from(*id).ok() != Some(abfrage.kontrakt))
+    {
+        return Err(WIDERSPRUCH);
+    }
+    let offene = match (zustand, auszug.orders.as_slice()) {
+        (
+            KontoStatus::Offen,
+            [
+                OffeneOrder {
+                    dauerhafte_id,
+                    referenz,
+                    kontrakt,
+                    richtung: "Kauf",
+                    stueck,
+                },
+            ],
+        ) if *dauerhafte_id == broker_id
+            && referenz == &abfrage.referenz
+            && u64::try_from(*kontrakt).ok() == Some(abfrage.kontrakt)
+            && *stueck == abfrage.stueck =>
+        {
+            BTreeSet::from([abfrage.nr])
+        }
+        (KontoStatus::Gefuellt, []) => BTreeSet::new(),
+        _ => return Err(WIDERSPRUCH),
+    };
+    Ok(Kontoauszug {
+        bargeld: auszug.salden.gesamt,
+        bestand: auszug
+            .positionen
+            .into_values()
+            .map(|menge| (isin.clone(), menge))
+            .collect(),
+        offene,
+        ..Kontoauszug::default()
+    })
+}
+
+fn exakt_papierkonto(client: &Client, papier: &Bereich<Papier>) -> Result<(), &'static str> {
+    // Ein fremder Gateway-Abruf darf beim Wiederanlauf keine Änderungen im Echtgeldbereich auslösen.
+    if matches!(super::konten_lesen(client, false)?.as_slice(), [konto] if konto == papier.konto())
+    {
+        Ok(())
+    } else {
+        Err(super::KONTO_NICHT_PASSEND)
+    }
+}
+
+fn ergaenze_laufende_meldungen(
+    updates: &Subscription<OrderUpdate>,
+    antwort: &mut Vec<Executions>,
+    status: &Statusbeleg,
+) -> Result<(), &'static str> {
+    // Nach dem Endsignal kann der Stream weitere Gebühren oder Ausführungen
+    // liefern. Auch sie müssen zum Auftrag und zum gelesenen Kontostand passen.
+    let beginn = Instant::now();
+    while let Some(meldung) = updates.try_next() {
+        if beginn.elapsed() >= super::FRIST {
+            return Err(SITZUNG);
+        }
+        match meldung.map_err(|_| SITZUNG)? {
+            SubscriptionItem::Data(OrderUpdate::CommissionReport(gebuehr)) => {
+                antwort.push(Executions::CommissionReport(gebuehr));
+            }
+            SubscriptionItem::Data(OrderUpdate::ExecutionData(ausfuehrung)) => {
+                antwort.push(Executions::ExecutionData(ausfuehrung));
+            }
+            SubscriptionItem::Data(OrderUpdate::OrderStatus(meldung))
+                if meldung.perm_id == status.broker_id && meldung.status != status.zustand =>
+            {
+                return Err(ORDER_GEAENDERT);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn gateway_beleg(
+    papier: &Bereich<Papier>,
+    abfrage: &Pilotabfrage,
+    isin: &Isin,
+) -> Result<Brokerorder, &'static str> {
+    let jetzt = abrufzeit(abfrage)?;
+    let (client, hinweise) = Client::builder()
+        .address(format!("127.0.0.1:{}", papier.port()))
+        .client_id(super::CLIENT_ID)
+        .max_reconnect_attempts(0)
+        .connect_with_notice_stream()
+        .map_err(|e| {
+            if super::port_verweigert(&e) {
+                super::PORT_VERWEIGERT
+            } else {
+                super::GATEWAY_NICHT_BEREIT
+            }
+        })?;
+    exakt_papierkonto(&client, papier)?;
+    let verbunden = client.connection_time().ok_or(ZEITFENSTER)?;
+    let versatz = i64::from(verbunden.offset().whole_seconds());
+    let beginn = gateway_uhr(&client).map_err(Fehler::text)?;
+    zeit_pruefen(abfrage.versuch, beginn, jetzt, versatz)?;
+    let konto = papier.konto();
+    let vorher = status_lesen(&client, abfrage, konto)?;
+    let zustand = abgleichszustand(&vorher.zustand)?;
+    if zustand == KontoStatus::Offen && vorher.client_id != super::CLIENT_ID {
+        return Err("Für die offene Order fehlt der zugehörige API-Client.");
+    }
+    let updates = client.order_update_stream().map_err(|_| SITZUNG)?;
+    let mut antwort = client
+        .executions(ExecutionFilter {
+            account_code: konto.to_owned(),
+            ..ExecutionFilter::default()
+        })
+        .and_then(|sub| sub.collect_to_end_within(super::FRIST))
+        .map_err(|_| "Ausführungen wurden nicht vollständig gelesen.")?;
+    let (auszug, _) = super::auszug_nach_kontopruefung(&client, papier, false, false)?;
+    let nachher = status_lesen(&client, abfrage, konto)?;
+    exakt_papierkonto(&client, papier)?;
+    let ende = gateway_uhr(&client).map_err(Fehler::text)?;
+    zeit_pruefen(abfrage.versuch, ende, abrufzeit(abfrage)?, versatz)?;
+    ergaenze_laufende_meldungen(&updates, &mut antwort, &nachher)?;
+    if ende < beginn
+        || !client.is_connected()
+        || std::iter::from_fn(|| hinweise.try_next()).any(|n| verbindung_unterbrochen(n.code))
+    {
+        return Err(SITZUNG);
+    }
+    if vorher != nachher {
+        return Err(ORDER_GEAENDERT);
+    }
+    let auszug = kontobeleg(auszug, abfrage, isin, vorher.broker_id, zustand)?;
+    let ausfuehrungen =
+        pilotbelege::ausfuehrungen(antwort, abfrage, konto, vorher.broker_id, ende, versatz)?;
+    Ok(Brokerorder {
+        konto: konto.to_owned(),
+        kontrakt: abfrage.kontrakt,
+        referenz: abfrage.referenz.clone(),
+        broker_id: u64::try_from(vorher.broker_id).map_err(|_| WIDERSPRUCH)?,
+        angelegt: None,
+        richtung: Richtung::Kauf,
+        stueck: abfrage.stueck,
+        limit: abfrage.limit,
+        orderart: "LMT".into(),
+        gueltigkeit: "DAY".into(),
+        waehrung: "EUR".into(),
+        zustand,
+        korrektur: false,
+        ausfuehrungen,
+        auszug,
+    })
+}
+
+fn pilotfehler(fehler: &Pilotfehler) -> &'static str {
+    match fehler {
+        Pilotfehler::Vorpruefung(grund) => grund,
+        Pilotfehler::Bereich(_) => GEAENDERT,
+        Pilotfehler::Halt(Haltgrund::GebuehrAusstehend) => "Gebühr ausstehend",
+        Pilotfehler::Halt(Haltgrund::Korrektur) => "Eine Ausführung wurde korrigiert.",
+        Pilotfehler::Halt(Haltgrund::StornoprobeAusgefuehrt) => {
+            "Die Stornoprobe wurde ausgeführt. Die Füllprobe bleibt gesperrt."
+        }
+        Pilotfehler::Halt(_) => WIDERSPRUCH,
+        Pilotfehler::Journal(_) | Pilotfehler::Bereichshalt(_) => {
+            "Der Abgleich konnte im Papierjournal nicht gespeichert werden."
+        }
+    }
+}
+
+pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
+    let ergebnis = (|| {
+        let papier = super::papierbereich(wurzel)?;
+        let konto = papier.konto();
+        let pfad = super::abgleich::ordner(wurzel, konto).join("journal.txt");
+        let beleg = suche(&pfad, konto)?;
+        let order = gateway_beleg(&papier, &beleg.0, &beleg.1)?;
+        if super::papierbereich(wurzel)? != papier || suche(&pfad, konto)? != beleg {
+            return Err(GEAENDERT);
+        }
+        let mut pilot = Papierpilot::oeffnen(wurzel, konto).map_err(|e| pilotfehler(&e))?;
+        if probe(pilot.stand(), konto)? != beleg {
+            return Err(GEAENDERT);
+        }
+        let zustand = pilot
+            .bestaetige_wiederanlauf(&papier, order)
+            .map_err(|e| pilotfehler(&e))?;
+        Ok(zustand)
+    })();
+    match ergebnis {
+        Ok(zustand) => {
+            let text = match zustand {
+                AuftragsZustand::Gefuellt => "vollständig ausgeführt",
+                AuftragsZustand::Teilgefuellt => "teilweise ausgeführt und noch offen",
+                _ => "angenommen und noch offen",
+            };
+            println!("[IBKR-Papier] Probe abgeglichen · {text}.");
+            ExitCode::SUCCESS
+        }
+        Err(grund) => {
+            eprintln!("[IBKR-Papier] Probe-Abgleich: {grund}");
             super::fehlerausgang(grund)
         }
     }
@@ -219,13 +495,13 @@ mod tests {
         let meldung = |status| Orders::OrderData(order(KONTO, REFERENZ, status));
         let offen = [meldung(OrderStatusKind::PendingCancel)];
         assert_eq!(
-            status(&abfrage, KONTO, &offen, &[])?,
+            status(&abfrage, KONTO, &offen, &[])?.zustand,
             OrderStatusKind::PendingCancel
         );
         abfrage.broker_id = None;
         let abgeschlossen = [meldung(OrderStatusKind::Cancelled)];
         assert_eq!(
-            status(&abfrage, KONTO, &[], &abgeschlossen)?,
+            status(&abfrage, KONTO, &[], &abgeschlossen)?.zustand,
             OrderStatusKind::Cancelled
         );
         assert!(status(&abfrage, KONTO, &offen, &abgeschlossen).is_err());
@@ -281,6 +557,58 @@ mod tests {
         assert!(zeit_pruefen(versuch, versuch, frueh, 3_600).is_err());
         let andere_zone = Zeitpunkt::lies("2026-12-07T04:30:00Z").ok_or("Abruftag fehlt.")?;
         assert!(zeit_pruefen(andere_zone, versuch, versuch, -18_000).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn unbelegter_storno_bleibt_eine_diagnose() {
+        assert_eq!(
+            abgleichszustand(&OrderStatusKind::Cancelled),
+            Err("Storno der Papierprobe ist noch nicht belegt.")
+        );
+        assert!(abgleichszustand(&OrderStatusKind::ApiCancelled).is_err());
+        assert!(abgleichszustand(&OrderStatusKind::Inactive).is_err());
+        assert!(abgleichszustand(&OrderStatusKind::PendingCancel).is_err());
+        assert_eq!(
+            abgleichszustand(&OrderStatusKind::Submitted),
+            Ok(KontoStatus::Offen)
+        );
+        assert_eq!(
+            abgleichszustand(&OrderStatusKind::Filled),
+            Ok(KontoStatus::Gefuellt)
+        );
+    }
+
+    #[test]
+    fn kontobeleg_darf_nur_bestand_und_order_der_probe_enthalten() -> Result<(), &'static str> {
+        let abfrage = abfrage()?;
+        let isin = Isin::neu("DE0007164600").map_err(|_| "ISIN ungültig.")?;
+        let auszug = |kontrakt, zweite_order| Auszug {
+            salden: super::super::Salden {
+                gesamt: Cent(75_000),
+                abgerechnet: None,
+                verfuegbar: None,
+            },
+            positionen: [(kontrakt, 1)].into(),
+            orders: (0..zweite_order)
+                .map(|_| OffeneOrder {
+                    dauerhafte_id: 12_345,
+                    referenz: REFERENZ.into(),
+                    kontrakt: 5_678,
+                    richtung: "Kauf",
+                    stueck: 2,
+                })
+                .collect(),
+        };
+        let beleg = |auszug, zustand| kontobeleg(auszug, &abfrage, &isin, 12_345, zustand);
+        let offen = beleg(auszug(5_678, 1), KontoStatus::Offen)?;
+        assert_eq!(offen.bargeld, Cent(75_000));
+        assert_eq!(offen.bestand.get(&isin), Some(&1));
+        assert_eq!(offen.offene, [abfrage.nr].into());
+        assert!(beleg(auszug(1, 1), KontoStatus::Offen).is_err());
+        assert!(beleg(auszug(5_678, 2), KontoStatus::Offen).is_err());
+        assert!(beleg(auszug(5_678, 0), KontoStatus::Offen).is_err());
+        assert!(beleg(auszug(5_678, 1), KontoStatus::Gefuellt).is_err());
         Ok(())
     }
 }
