@@ -115,9 +115,15 @@ pub(crate) fn speichern(d: &Dienst, wert: &str) -> Vec<u8> {
     let mut z = d.sperre();
     if z.neustart
         || z.auftrag_stand(Art::Update).is_some()
-        || [Art::IbkrPapier, Art::IbkrJournal, Art::IbkrAbgleich]
-            .into_iter()
-            .any(|art| z.auftrag_stand(art).is_some())
+        || [
+            Art::IbkrPapier,
+            Art::IbkrJournal,
+            Art::IbkrAbgleich,
+            Art::IbkrNeustartVorschau,
+            Art::IbkrNeustart,
+        ]
+        .into_iter()
+        .any(|art| z.auftrag_stand(art).is_some())
     {
         return zurueck("belegt");
     }

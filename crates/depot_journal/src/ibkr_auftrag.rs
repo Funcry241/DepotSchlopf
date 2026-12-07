@@ -301,6 +301,7 @@ pub struct Papierpilot {
     konto: String,
     daten: PathBuf,
     journal: Journal,
+    _kontosperre: std::fs::File,
 }
 
 impl Papierpilot {
@@ -309,6 +310,8 @@ impl Papierpilot {
             return Err(Pilotfehler::Vorpruefung("Keine gültige Papierkontokennung"));
         }
         let daten = wurzel.join("daten");
+        let kontosperre = crate::ibkr_neustart::sperren_konto(&daten, konto)
+            .map_err(Pilotfehler::Bereichshalt)?;
         let pfad = daten.join("ibkr-papier").join(konto).join("journal.txt");
         let journal = Journal::oeffnen(&pfad)?;
         journal
@@ -329,6 +332,7 @@ impl Papierpilot {
             konto: konto.into(),
             daten,
             journal,
+            _kontosperre: kontosperre,
         })
     }
 

@@ -1,6 +1,68 @@
 use super::*;
 
 #[test]
+fn neustart_formular_bindet_den_geprueften_papierbestand() -> Result<(), String> {
+    use depot_journal::{
+        Journal,
+        bereich::{Bereich, Papier},
+        ibkr_neustart,
+    };
+    use depot_kern::ibkr_papier::{
+        ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND, KONTO_DATEI,
+    };
+    use depot_kern::{Cent, Topf, TopfId};
+
+    let wurzel = ordner()?;
+    let d = dienst(wurzel.clone(), true);
+    let zeit = donnerstag(12, 0)?;
+    let daten = wurzel.join("daten");
+    let konto = "DUR123456";
+    fs::write(daten.join(KONTO_DATEI), konto).map_err(|e| e.to_string())?;
+    let ordner = daten.join("ibkr-papier").join(konto);
+    fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let pfad = ordner.join("journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let topf = Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?;
+    journal.setze_topf(&topf).map_err(|e| format!("{e:?}"))?;
+    let tag = some(zeit.frankfurt_tag(), "Handelstag")?;
+    journal
+        .beobachte(
+            tag,
+            &format!("{ABGLEICH_HALT}{ABGLEICH_FELDTRENNER}{ABGLEICH_HALTGRUND}abgleich"),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+    drop(journal);
+
+    let pruefungen = || get(&d, "/teil/papierpruefungen", zeit);
+    let post = |ziel: &str, felder: &str| {
+        let a = formular_post(ziel, &format!("t={TOKEN}&{felder}"));
+        text(&behandle(&d, &Attrappe::default(), &a, zeit))
+    };
+    assert!(pruefungen().contains("Bestand prüfen"));
+    assert!(!pruefungen().contains("Papierjournal neu einrichten"));
+    let ziel = "/ibkr-papierjournal-neustart";
+    assert!(post(ziel, "abdruck=falsch").starts_with("HTTP/1.1 409"));
+    assert!(post("/ausfuehren", "art=ibkr_neustart").starts_with("HTTP/1.1 400"));
+    assert!(wartend(&d).is_empty());
+
+    let papier = Bereich::<Papier>::laden(&daten).map_err(|e| format!("{e:?}"))?;
+    ibkr_neustart::vorschau(&papier, Cent(198_759))?;
+    let a = some(ibkr_neustart::angebot(&daten, konto), "Angebot")?;
+    let seite = pruefungen();
+    assert!(seite.contains("Papierjournal neu einrichten"));
+    assert!(seite.contains(&a.abdruck));
+    assert!(!seite.contains(konto));
+    let felder = format!("abdruck={}", a.abdruck);
+    assert!(post("/echt/ibkr-papierjournal-neustart", &felder).starts_with("HTTP/1.1 404"));
+    assert!(post(ziel, &felder).contains("Location: /einrichtung#papierabgleich-hilfe"));
+    assert_eq!(wartend(&d), [(Art::IbkrNeustart, Anlass::Hand)]);
+    assert!(post(ziel, &felder).contains("ibkrabgleich=belegt"));
+    assert_eq!(wartend(&d).len(), 1);
+    Ok(())
+}
+
+#[test]
 fn papierpruefungen_buendeln_aktionen_und_zeigen_hilfe_bei_journalhalt() -> Result<(), String> {
     use depot_journal::Journal;
     use depot_kern::ibkr_papier::{ABGLEICH_HALT, ABGLEICH_OK, KONTO_DATEI};
