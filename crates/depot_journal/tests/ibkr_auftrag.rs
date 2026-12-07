@@ -958,6 +958,58 @@ fn c2_stornoprobe_bucht_reale_teilfuellung_und_sperrt_die_fuellprobe() -> Result
 }
 
 #[test]
+fn c2_ausfuehrung_waehrend_eigenem_storno_wird_einmal_gebucht() -> Result<(), String> {
+    use depot_journal::ibkr_auftrag::Praxisprobe::{Offen, StornoAusgefuehrt};
+    for (status, zustand, voll) in [
+        (KontoStatus::Gefuellt, Z::Gefuellt, true),
+        (KontoStatus::Offen, Z::Teilgefuellt, false),
+        (KontoStatus::Storniert, Z::Storniert, false),
+    ] {
+        let t = Testfall::mit_papierkonto()?;
+        let gebucht = if voll {
+            t.genehmigung.auftrag().stueck
+        } else {
+            1
+        };
+        let gebuehr = Cent(100);
+        let ausfuehrung = t.ausfuehrung("STORNO-RENNEN.01", gebucht, 1, Some(gebuehr))?;
+        let rueckmeldung = t.antwort(status, vec![ausfuehrung])?;
+        let mut fake = t.broker();
+        fake.stelle_storno_bereit(&t.genehmigung, Ok(Some(rueckmeldung.clone())))?;
+        let mut pilot = t.oeffnen()?;
+        let ergebnis = pilot.starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit);
+        pruefe_buchung(&pilot, &t, zustand, gebucht, gebuehr)?;
+        assert!(matches!(
+            ergebnis,
+            Err(Pilotfehler::Halt(Haltgrund::StornoprobeAusgefuehrt))
+        ));
+        drop(pilot);
+        fake.pruefe_dauerhaftes_storno()?;
+        let vorher = t.journaldateien()?;
+        assert!(!String::from_utf8_lossy(&vorher.0).contains("storno-bestaetigt"));
+
+        let mut pilot = t.oeffnen()?;
+        fake.abgleichen = Ok(Some(rueckmeldung));
+        assert!(matches!(
+            pilot.abgleichen(&mut fake),
+            Err(Pilotfehler::Halt(Haltgrund::StornoprobeAusgefuehrt))
+        ));
+        pruefe_buchung(&pilot, &t, zustand, gebucht, gebuehr)?;
+        assert_eq!(
+            pilot.stand().ibkr_praxisproben(KONTO),
+            (StornoAusgefuehrt, Offen)
+        );
+        let zweite = t.probegenehmigung(t.zeit, 2_800, 1, None)?;
+        assert!(pilot.starte_fuellprobe(&mut fake, &zweite, t.zeit).is_err());
+        assert!(pilot.stand().auftrag(2).is_none());
+        assert_eq!((fake.sendungen, fake.stornos), (1, 1));
+        drop(pilot);
+        assert_eq!(t.journaldateien()?, vorher);
+    }
+    Ok(())
+}
+
+#[test]
 fn papiereroeffnung_bindet_konto_und_budget_einmalig() -> Result<(), String> {
     let t = Testfall::uninitialisiert()?;
     let gesamt = Cent(1_000_000);

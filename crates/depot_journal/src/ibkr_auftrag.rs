@@ -594,10 +594,7 @@ impl Papierpilot {
             Ok(None) => return self.halte(Haltgrund::Unvollstaendig),
             Err(fehler) => return self.halte(brokerausfall(fehler)),
         };
-        if identitaet != kennung
-            || !kennung.passt(&antwort, client)
-            || antwort.zustand != KontoStatus::Storniert
-        {
+        if identitaet != kennung || !kennung.passt(&antwort, client) {
             return self.halte(Haltgrund::Widerspruch);
         }
         let (port, konten) = match sitzung.identitaet() {
@@ -610,7 +607,12 @@ impl Papierpilot {
         {
             return self.halte(Haltgrund::Widerspruch);
         }
+        // Eine Ausführung kann dem eigenen Storno zuvorkommen. Der Abgleich bucht sie
+        // vollständig und meldet den Probenhalt, bevor eine Stornobestätigung möglich ist.
         let zustand = self.verarbeite(Ok(Some(antwort)))?;
+        if zustand != AuftragsZustand::Storniert {
+            return self.halte(Haltgrund::Unvollstaendig);
+        }
         self.belege(&Eintrag::StornoBestaetigt { nr, kennung })?;
         Ok(zustand)
     }
