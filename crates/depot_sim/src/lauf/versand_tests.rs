@@ -307,9 +307,58 @@ fn pruefe_freiwillige_auftraege_an_der_grenze(
 
 #[test]
 fn papiertag_verwirft_waehrend_der_reservierung_abgelaufenen_auftrag() -> Result<(), LaufFehler> {
-    let ort = Ort::neu()?;
-    let mut j = ort.journal()?;
     let datum = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Handelstag"))?;
+    let frisch = vormittag(datum, 50, 0)?;
+    let abgelaufen = vormittag(datum, 50, 1)?;
+
+    let kontrollort = Ort::neu()?;
+    let (kontrolljournal, kontrollkonto) =
+        reservierungsprobe(&kontrollort, datum, &|| Some(frisch))?;
+    assert_eq!(kontrollkonto.sendungen(), 1);
+    let eintraege = kontrolljournal.eintraege();
+    let auftrag = eintraege
+        .iter()
+        .position(|(art, _)| *art == Art::Auftrag)
+        .ok_or_else(|| halt("Reservierung im Kontrolllauf fehlt"))?;
+    let bis_reservierung = eintraege
+        .get(..=auftrag)
+        .ok_or_else(|| halt("Reservierungsabschnitt im Kontrolllauf fehlt"))?
+        .iter()
+        .map(|(art, inhalt)| (*art, inhalt.as_str()))
+        .collect::<Vec<_>>();
+    let ende = u64::try_from(depot_journal::inhalt_fuer(&bis_reservierung).len())
+        .map_err(|e| halt(e.to_string()))?;
+    drop(kontrolljournal);
+
+    let ort = Ort::neu()?;
+    let pfad = ort.pfad();
+    let uhr = || {
+        // Der Vermerk wird nach jeder Buchung bestätigt und ist separat lesbar,
+        // während das Journal selbst für Schreib- und Fremdlesezugriffe gesperrt ist.
+        let (laenge, _) = Journal::hintergrund_abdruck(&pfad).ok()?;
+        Some(if laenge >= ende { abgelaufen } else { frisch })
+    };
+    let (j, konto) = reservierungsprobe(&ort, datum, &uhr)?;
+    assert_eq!(konto.sendungen(), 0);
+    let mut auftraege = j.stand().auftraege().iter();
+    let auftrag = auftraege.next().ok_or_else(|| halt("Reservierung fehlt"))?;
+    assert_eq!(auftrag.zustand, AuftragsZustand::Verworfen);
+    assert_eq!(auftrag.versand, None);
+    assert!(auftraege.next().is_none());
+    assert_eq!(
+        depot_journal::verfuegbar(&Grenzen::standard(), j.stand(), TopfId::A),
+        Some(Cent(500_000))
+    );
+    assert_eq!(j.stand().abschluss().map(|a| a.datum), Some(datum));
+    Ok(())
+}
+
+fn reservierungsprobe(
+    ort: &Ort,
+    datum: Datum,
+    uhr: &dyn Fn() -> Option<Zeitpunkt>,
+) -> Result<(Journal, Papierkonto), LaufFehler> {
+    let mut j = ort.journal()?;
     let (sap, alv, universum) = werte()?;
     belege_morgenkurse(&mut j, datum, [&sap, &alv], vormittag(datum, 30, 0)?)?;
     let start = start()?;
@@ -324,29 +373,8 @@ fn papiertag_verwirft_waehrend_der_reservierung_abgelaufenen_auftrag() -> Result
         mindesteinsatz_bp: 0,
         anlass_pruefen: false,
     };
-    let frisch = vormittag(datum, 50, 0)?;
-    let abgelaufen = vormittag(datum, 50, 1)?;
-    let auftrag = Art::Auftrag.name();
-    let uhr = || {
-        let text = std::fs::read_to_string(ort.pfad()).ok()?;
-        let reserviert = text
-            .lines()
-            .any(|zeile| zeile.split(';').nth(2) == Some(auftrag));
-        Some(if reserviert { abgelaufen } else { frisch })
-    };
-    crate::papiertag::papiertag_mit_uhr(&mut j, datum, &universum, &start, &mut b, Some(&uhr))?;
-    assert_eq!(konto.sendungen(), 0);
-    let mut auftraege = j.stand().auftraege().iter();
-    let auftrag = auftraege.next().ok_or_else(|| halt("Reservierung fehlt"))?;
-    assert_eq!(auftrag.zustand, AuftragsZustand::Verworfen);
-    assert_eq!(auftrag.versand, None);
-    assert!(auftraege.next().is_none());
-    assert_eq!(
-        depot_journal::verfuegbar(&Grenzen::standard(), j.stand(), TopfId::A),
-        Some(Cent(500_000))
-    );
-    assert_eq!(j.stand().abschluss().map(|a| a.datum), Some(datum));
-    Ok(())
+    crate::papiertag::papiertag_mit_uhr(&mut j, datum, &universum, &start, &mut b, Some(uhr))?;
+    Ok((j, konto))
 }
 
 #[test]
@@ -415,6 +443,7 @@ fn papiertag_schutzstopp_entspricht_hauptzweig_bei_abgelaufenem_kurs() -> Result
     assert_eq!(stopp.versand, Some(abgelaufen));
     assert_eq!(stopp.beleg.limit, Cent(9_118));
     // Rohjournal desselben Ablaufs auf main vor der Änderung (fe18637).
+    drop(j);
     let roh = std::fs::read(ort.pfad()).map_err(|e| halt(e.to_string()))?;
     assert_eq!(
         format!("{:x}", Sha256::digest(roh)),
