@@ -136,11 +136,7 @@ fn status(
     })
 }
 
-fn status_lesen(
-    client: &Client,
-    abfrage: &Pilotabfrage,
-    konto: &str,
-) -> Result<Statusbeleg, &'static str> {
+fn orderlisten(client: &Client) -> Result<(Vec<Orders>, Vec<Orders>), &'static str> {
     let offen = client
         .all_open_orders()
         .and_then(|sub| sub.collect_to_end_within(super::FRIST))
@@ -149,6 +145,15 @@ fn status_lesen(
         .completed_orders(true)
         .and_then(|sub| sub.collect_to_end_within(super::FRIST))
         .map_err(|_| "Abgeschlossene Orders wurden nicht vollständig gelesen.")?;
+    Ok((offen, erledigt))
+}
+
+fn status_lesen(
+    client: &Client,
+    abfrage: &Pilotabfrage,
+    konto: &str,
+) -> Result<Statusbeleg, &'static str> {
+    let (offen, erledigt) = orderlisten(client)?;
     status(abfrage, konto, &offen, &erledigt)
 }
 
@@ -174,7 +179,7 @@ fn gateway_status(
     let versatz = i64::from(verbunden.offset().whole_seconds());
     let beginn = gateway_uhr(&client).map_err(Fehler::text)?;
     zeit_pruefen(abfrage.versuch, beginn, jetzt, versatz)?;
-    let status = status_lesen(&client, abfrage, papier.konto())?;
+    let (offen, erledigt) = orderlisten(&client)?;
     super::konten_pruefen(&client, papier, false)?;
     let ende = gateway_uhr(&client).map_err(Fehler::text)?;
     zeit_pruefen(
@@ -189,7 +194,7 @@ fn gateway_status(
     {
         return Err(SITZUNG);
     }
-    Ok(status.zustand)
+    Ok(status(abfrage, papier.konto(), &offen, &erledigt)?.zustand)
 }
 
 pub(crate) fn lesen(wurzel: &Path) -> ExitCode {
