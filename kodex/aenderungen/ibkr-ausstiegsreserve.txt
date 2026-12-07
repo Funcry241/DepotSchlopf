@@ -1,5 +1,5 @@
 klasse: Funktion
-zweck: Ausstiegsreserve mit dem IBKR-Langfrist- oder Modellkauf belegen und den vollständigen Modellausstieg nach geprüftem Kontenabgleich freigeben
+zweck: Ausstiegsreserve mit dem IBKR-Langfrist- oder Modellkauf belegen und den vollständigen Modellausstieg nach geprüftem Kontenabgleich freigeben. Journale mit neuen Reservebelegen benötigen diesen oder einen neueren Programmstand. Ältere Rückfallstände können sie nicht öffnen.
 pfade:
 crates/depot_dienst/src/analyse/journal.rs
 crates/depot_journal/src/datei.rs

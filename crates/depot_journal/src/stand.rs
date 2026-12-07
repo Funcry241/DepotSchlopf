@@ -1780,16 +1780,9 @@ impl Stand {
             .filter(|l| l.beleg.topf == topf.id() && l.zustand.offen())
             .filter(|l| !self.tausch_unmoeglich(l))
             .collect();
-        let nach = offene
-            .iter()
-            .filter(|l| l.beleg.richtung == Richtung::Kauf)
-            .flat_map(|l| l.beleg.nach.iter().copied());
-        let erloes = self
-            .tauscherloes(nach, &Grenzen::standard().gebuehren())
-            .ok_or("Deckung: Überlauf")?;
         let mut kauf = Cent::NULL;
         let mut verkauf: BTreeMap<&Isin, u64> = BTreeMap::new();
-        for l in offene {
+        for l in &offene {
             let offen = l.offen_stueck();
             match l.beleg.richtung {
                 Richtung::Kauf => {
@@ -1806,31 +1799,41 @@ impl Stand {
                 }
             }
         }
-        // Gefüllte, noch nicht abgerechnete Erlöse decken Käufe (#311 H1a), Tauschkäufe dazu
-        // die offenen Verkäufe, an denen sie hängen (#311 H1b).
-        // Zwingende Verkäufe dürfen die Ausstiegsreserve schon für Gebühren brauchen.
-        // Sie bleibt trotzdem bis zum bestätigten Abgleich im Journal gebunden.
-        let zwangsausgang = ersatz.is_some_and(|lage| {
-            lage.beleg.richtung == Richtung::Verkauf && lage.beleg.anlass.zwingend()
-        });
-        let gebunden = if zwangsausgang {
-            Cent::NULL
-        } else {
-            let neu = neue_reserve.map_or(Cent::NULL, AusstiegsreserveBeleg::betrag);
-            self.gebundene_ausstiegsreserven(topf.id(), ersatz)
-                .and_then(|betrag| betrag.checked_add(neu))
-                .ok_or("Deckung: Überlauf")?
-        };
-        let frei = topf
-            .bargeld()
-            .checked_add(erloes)
-            .and_then(|bargeld| bargeld.checked_sub(gebunden))
-            .ok_or("Deckung: Überlauf")?;
-        if kauf > frei {
-            return Err(format!(
-                "Deckung: offene Käufe {} Cent über dem Bargeld {} Cent",
-                kauf.0, frei.0
-            ));
+        // Ohne Kaufverpflichtung brauchen belegte Bargeldbewegungen keine Kaufdeckung.
+        if kauf > Cent::NULL {
+            // Gefüllte, noch nicht abgerechnete Erlöse decken Käufe (#311 H1a), Tauschkäufe dazu
+            // die offenen Verkäufe, an denen sie hängen (#311 H1b).
+            let nach = offene
+                .iter()
+                .filter(|l| l.beleg.richtung == Richtung::Kauf)
+                .flat_map(|l| l.beleg.nach.iter().copied());
+            let erloes = self
+                .tauscherloes(nach, &Grenzen::standard().gebuehren())
+                .ok_or("Deckung: Überlauf")?;
+            // Zwingende Verkäufe dürfen die Ausstiegsreserve schon für Gebühren brauchen.
+            // Sie bleibt trotzdem bis zum bestätigten Abgleich im Journal gebunden.
+            let zwangsausgang = ersatz.is_some_and(|lage| {
+                lage.beleg.richtung == Richtung::Verkauf && lage.beleg.anlass.zwingend()
+            });
+            let gebunden = if zwangsausgang {
+                Cent::NULL
+            } else {
+                let neu = neue_reserve.map_or(Cent::NULL, AusstiegsreserveBeleg::betrag);
+                self.gebundene_ausstiegsreserven(topf.id(), ersatz)
+                    .and_then(|betrag| betrag.checked_add(neu))
+                    .ok_or("Deckung: Überlauf")?
+            };
+            let frei = topf
+                .bargeld()
+                .checked_add(erloes)
+                .and_then(|bargeld| bargeld.checked_sub(gebunden))
+                .ok_or("Deckung: Überlauf")?;
+            if kauf > frei {
+                return Err(format!(
+                    "Deckung: offene Käufe {} Cent über dem Bargeld {} Cent",
+                    kauf.0, frei.0
+                ));
+            }
         }
         for (isin, stueck) in verkauf {
             if stueck > topf.stueck(isin) {

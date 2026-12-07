@@ -575,6 +575,70 @@ fn p3_teilfuellung_haelt_bargeld_nach_neustart_gebunden() -> Result<(), String> 
 }
 
 #[test]
+fn p3_topfumbuchung_bei_gebundener_reserve_ist_ohne_offenen_kauf_buchbar() -> Result<(), String> {
+    let g = Grenzen::standard();
+    let kauf = kauf()?;
+    let a = kauf.auftrag();
+    let (bedarf, reserve) = p3_modellbedarf(&g, &kauf)?;
+    let (pfad, mut j) = p3_bargeld_journal(bedarf)?;
+    vorbedingung(
+        j.setze_topf(&vorbedingung(Topf::neu(TopfId::B, Cent::NULL), "Topf B")?),
+        "Topf B belegen",
+    )?;
+    vorbedingung(
+        j.reserviere_papiermodell_auftrag(&g, TopfId::A, &kauf),
+        "Kauf",
+    )?;
+
+    let lage = vorbedingung(
+        Topf::neu(TopfId::A, reserve),
+        "Topf mit verringertem Bargeld",
+    )?;
+    let bytes = j.bestaetigt();
+    assert!(
+        matches!(j.setze_topf(&lage), Err(JournalFehler::Abgelehnt(m)) if m.contains("Deckung"))
+    );
+    assert_eq!(j.bestaetigt(), bytes);
+
+    for meldung in [
+        Meldung::Gesendet,
+        Meldung::Angenommen,
+        Meldung::Ausfuehrung(aus(a.stueck, a.limit.0, reserve.0)),
+    ] {
+        vorbedingung(j.melde(1, &meldung), "Kauf buchen")?;
+    }
+    let tag = Datum::neu(2026, 11, 2).ok_or("Tag")?;
+    vorbedingung(j.beginne_abrechnung(tag), "Abrechnung beginnen")?;
+    vorbedingung(j.buche_topfgeld(tag, Cent(-1)), "Topfgeld umbuchen")?;
+    let bargeld = reserve
+        .checked_sub(Cent(1))
+        .ok_or("Bargeld nach Umbuchung")?;
+    assert_eq!(
+        j.stand().toepfe().get(&TopfId::B).map(Topf::bargeld),
+        Some(Cent(1))
+    );
+    drop(j);
+
+    let mut j = oeffnen(&pfad)?;
+    assert_eq!(
+        j.stand().toepfe().get(&TopfId::A).map(Topf::bargeld),
+        Some(bargeld)
+    );
+    assert_eq!(j.stand().ausstiegsreserve(1), Some(reserve));
+    assert_eq!(
+        depot_journal::verfuegbar(&g, j.stand(), TopfId::A),
+        Some(Cent(-1))
+    );
+    let zweiter = kauf_mit_stopp(1, Cent(10_000), None)?;
+    assert!(
+        matches!(j.reserviere_papiermodell_auftrag(&g, TopfId::A, &zweiter),
+        Err(JournalFehler::Abgelehnt(m)) if m.contains("keine Deckung"))
+    );
+    assert!(j.stand().auftrag(2).is_none());
+    Ok(())
+}
+
+#[test]
 fn p3_wiederlesen_prueft_auch_neue_ausstiegsreserven_gegen_bargeld() -> Result<(), String> {
     let g = Grenzen::standard();
     let erster = kauf()?;
