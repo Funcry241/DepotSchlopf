@@ -43,6 +43,7 @@ run.cmd sicherungsprobe <Ordner>  Sicherung in einer temporären Kopie prüfen\n
 run.cmd update prüfen   neue Stände auf main suchen und das Angebot speichern\n  \
 run.cmd update           neuen Stand im Prüfordner mit dem Gate prüfen, nur dann vorwärts einspielen\n  \
 run.cmd ibkr echt prüfen   eingerichtetes Echtgeld-Gateway lesend identifizieren\n  \
+run.cmd ibkr papier kursprobe [ISIN]  verzögerten Papier-Gateway-Kurs lesend prüfen\n  \
 run.cmd hilfe            diese Hilfe\nOptionen: --basis <ref> (Standard origin/main)";
 
 /// Offene Reste frueherer Laeufe: Eine liegengebliebene Sperrdatei bedeutet einen Absturz
@@ -123,6 +124,25 @@ fn programm(wurzel: &Path, paket: &str, args: &[String]) -> ExitCode {
     c.current_dir(wurzel)
         .args(["run", "--quiet", "-p", paket, "--"])
         .args(args);
+    if paket == "depot_sammler"
+        && args
+            .iter()
+            .take(3)
+            .map(String::as_str)
+            .eq(["ibkr", "papier", "kursprobe"])
+    {
+        let Ok(zeit) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+            println!("[IBKR-Kursprobe] rohbeleg");
+            return ExitCode::FAILURE;
+        };
+        let tap = std::env::temp_dir().join(format!(
+            "depotschlopf-kursprobe-{}-{}",
+            std::process::id(),
+            zeit.as_nanos()
+        ));
+        c.env("IBAPI_RAW_CAPTURE_DIR", tap)
+            .env_remove("IBAPI_RECORDING_DIR");
+    }
     match c.status() {
         Ok(s) if s.success() => ExitCode::SUCCESS,
         Ok(s) if paket == "depot_sammler" && s.code() == Some(3) => ExitCode::from(3),

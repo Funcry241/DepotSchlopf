@@ -19,7 +19,7 @@ pub struct Kontrakt<'a> {
 pub enum Meldung<'a> {
     /// Für diese Anfrage tatsächlich zurückgemeldeter Marktdatentyp.
     Marktdatenart(MarketDataType),
-    /// Der Dezimaltext des Preises aus der Originalnachricht, ohne Rundung.
+    /// Der Preiswert aus der Originalnachricht als Dezimaltext, ohne Rundung auf Cent.
     Preis {
         tick: TickType,
         euro: &'a str,
@@ -84,6 +84,7 @@ pub fn auswerten(
     angefragt: &Kontrakt<'_>,
     bestaetigt: &Kontrakt<'_>,
     aufnahme: &Aufnahme<'_>,
+    grenzen: &Grenzen,
 ) -> Result<KursBeleg, Unbrauchbar> {
     if angefragt != bestaetigt
         || bestaetigt.id <= 0
@@ -163,7 +164,7 @@ pub fn auswerten(
         .abruf
         .sekunden_seit(zeit)
         .ok_or(Unbrauchbar::Handelszeit)?;
-    if alter > Grenzen::standard().kurs_hoechstalter_s() {
+    if alter > grenzen.kurs_hoechstalter_s() {
         return Err(Unbrauchbar::ZuAlt);
     }
     let tag = zeit.datum().ok_or(Unbrauchbar::Handelszeit)?;

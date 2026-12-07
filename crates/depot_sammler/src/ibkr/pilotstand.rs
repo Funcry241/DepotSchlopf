@@ -282,7 +282,10 @@ fn kontobeleg(
     })
 }
 
-fn exakt_papierkonto(client: &Client, papier: &Bereich<Papier>) -> Result<(), &'static str> {
+pub(super) fn exakt_papierkonto(
+    client: &Client,
+    papier: &Bereich<Papier>,
+) -> Result<(), &'static str> {
     // Ein fremder Gateway-Abruf darf beim Wiederanlauf keine Änderungen im Echtgeldbereich auslösen.
     if matches!(super::konten_lesen(client, false)?.as_slice(), [konto] if konto == papier.konto())
     {
