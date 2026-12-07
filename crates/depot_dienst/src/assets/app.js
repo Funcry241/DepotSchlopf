@@ -396,6 +396,8 @@
         var geldAnimation = geldstand === geldKennung && !herzVerbindung;
         geldstand = herzVerbindung ? null : geldKennung;
         if ((!depot || t) && t !== zuletzt) {
+          var geldbewegung = url === "/teil/papierpruefungen" && ziel.querySelector("form#geldbewegung");
+          if (geldbewegung && (geldbewegung.contains(document.activeElement) || istGeaendert(geldbewegung))) { return; }
           var werte = new Map();
           if (geldAnimation) {
             geldwerte(ziel).forEach(function (e) {

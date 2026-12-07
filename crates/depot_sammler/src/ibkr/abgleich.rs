@@ -6,14 +6,14 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use depot_journal::konto::{Kontoauszug, abweichungen};
-use depot_journal::{Journal, Stand};
+use depot_journal::konto::{Abweichung, Kontoauszug, abweichungen};
+use depot_journal::{IbkrPapierGeldbewegung, Journal, Stand};
 use depot_kern::ibkr_papier::{
     ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND,
     ABGLEICH_KONTOSTRUKTUR, ABGLEICH_OK,
 };
 use depot_kern::messlatte::ibkr::LANGFRIST;
-use depot_kern::{Cent, Isin, Topf, TopfId};
+use depot_kern::{Cent, Datum, Isin, Topf, TopfId};
 use depot_regelwerk::Richtung;
 
 mod abendbericht;
@@ -139,14 +139,36 @@ fn kontrakte(text: &str) -> Result<BTreeMap<i32, Isin>, &'static str> {
     Ok(karte)
 }
 
+#[derive(Debug)]
+struct Vergleichsfehler {
+    meldung: String,
+    nur_bargeld: bool,
+}
+
+impl From<&'static str> for Vergleichsfehler {
+    fn from(meldung: &'static str) -> Self {
+        Self {
+            meldung: meldung.into(),
+            nur_bargeld: false,
+        }
+    }
+}
+
+impl From<Vergleichsfehler> for String {
+    fn from(fehler: Vergleichsfehler) -> Self {
+        fehler.meldung
+    }
+}
+
 fn vergleiche(
     stand: &Stand,
     konto: &str,
     a: &Auszug,
     karte: &BTreeMap<i32, Isin>,
-) -> Result<(), String> {
+    neuer_ueberschuss: Option<Cent>,
+) -> Result<(), Vergleichsfehler> {
     bereich(stand)?;
-    let ueberschuss = stand.ibkr_papier_ueberschuss(konto)?;
+    let ueberschuss = neuer_ueberschuss.unwrap_or(stand.ibkr_papier_ueberschuss(konto)?);
     let pilot = stand.pilotauftragskennung(konto)?;
     let isin_von = |id| {
         karte
@@ -197,34 +219,94 @@ fn vergleiche(
             .salden
             .gesamt
             .checked_sub(ueberschuss)
-            .ok_or("Bargeld nach Abzug des festen Papierüberschusses nicht darstellbar.")?,
+            .ok_or("Bargeld nach Abzug des Papierüberschusses nicht darstellbar.")?,
         bestand,
         offene,
         ..Kontoauszug::default()
     };
     let fehler = abweichungen(stand, &konto);
     if !fehler.is_empty() {
-        return Err(format!("Abweichung vom IBKR-Papierjournal: {fehler:?}"));
+        return Err(Vergleichsfehler {
+            meldung: format!("Abweichung vom IBKR-Papierjournal: {fehler:?}"),
+            // Bei einer Auszahlung kann der alte Überschuss das aktuelle Bargeld übersteigen.
+            nur_bargeld: a.salden.gesamt >= Cent::NULL
+                && matches!(
+                    fehler.as_slice(),
+                    [Abweichung::Bargeld { .. }]
+                        | [Abweichung::SaldoNegativ(_), Abweichung::Bargeld { .. }]
+                ),
+        });
     }
 
     Ok(())
 }
 
-pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
+pub(crate) fn geldbewegung(
+    wurzel: &Path,
+    konto: &str,
+    tag: &str,
+    betrag: &str,
+    referenz: &str,
+) -> ExitCode {
+    let bewegung = (|| {
+        let tag = Datum::lies(tag).ok_or("Das Datum der Geldbewegung ist ungültig.")?;
+        let cent = betrag
+            .parse::<i64>()
+            .map(Cent)
+            .map_err(|_| "Der EUR-Betrag der Geldbewegung ist ungültig.")?;
+        IbkrPapierGeldbewegung::neu(tag, cent, referenz)
+    })();
+    match bewegung {
+        Ok(bewegung) => abgleichen(wurzel, Some((konto, &bewegung))),
+        Err(grund) => ausgang(Err(grund.into())),
+    }
+}
+
+struct Geldbewegungsvorschau<'a> {
+    bewegung: &'a IbkrPapierGeldbewegung,
+    neuer_ueberschuss: Option<Cent>,
+}
+
+fn geldbewegung_vorbereiten<'a>(
+    stand: &Stand,
+    konto: &str,
+    heute: Datum,
+    eingabe: Option<(&str, &'a IbkrPapierGeldbewegung)>,
+) -> Result<Option<Geldbewegungsvorschau<'a>>, &'static str> {
+    let Some((erwartet, bewegung)) = eingabe else {
+        return Ok(None);
+    };
+    if erwartet != konto {
+        return Err("Das Papierkonto hat sich geändert. Bitte öffne die Geldbewegung erneut.");
+    }
+    if bewegung.tag() > heute {
+        return Err("Das Datum der Geldbewegung liegt in der Zukunft.");
+    }
+    Ok(Some(Geldbewegungsvorschau {
+        bewegung,
+        neuer_ueberschuss: stand.ibkr_papier_geldbewegung_vorschau(konto, bewegung)?,
+    }))
+}
+
+pub(crate) fn abgleichen(
+    wurzel: &Path,
+    geldbewegung: Option<(&str, &IbkrPapierGeldbewegung)>,
+) -> ExitCode {
     ausgang((|| {
         let papier = papierbereich(wurzel)?;
-        let _sperre = depot_journal::ibkr_neustart::sperren(&papier)?;
         let konto = papier.konto();
+        let _sperre = depot_journal::ibkr_neustart::sperren(&papier)?;
         let ordner = ordner(wurzel, konto);
         let pfad = ordner.join("journal.txt");
         let mut buch = Journal::oeffnen(&pfad).map_err(|_| "Journal nicht verfügbar.")?;
         let beginn = crate::jetzt().ok_or("Uhrzeit nicht verfügbar.")?;
         let tag = beginn.frankfurt_tag().ok_or("Datum nicht verfügbar.")?;
+        let bewegung = geldbewegung_vorbereiten(buch.stand(), konto, tag, geldbewegung)?;
+        let vorschau = bewegung.as_ref().and_then(|b| b.neuer_ueberschuss);
         let mut abgleich =
             depot_journal::papierabgleich::Papierabgleich::beginne(&papier, &mut buch, tag)?;
-        let journal = abgleich.journal();
-        bereich(journal.stand())?;
-        let ueberschuss = journal.stand().ibkr_papier_ueberschuss(konto)?;
+        bereich(abgleich.journal().stand())?;
+        let mut ueberschuss = abgleich.journal().stand().ibkr_papier_ueberschuss(konto)?;
         let nach_schluss = ausfuehrungen::nach_schluss(tag, beginn);
         let mut saldenbericht = None;
         let mut kontostruktur = None;
@@ -249,14 +331,30 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
             };
             let karte = kontrakte(&text)?;
             fehlercode = "abgleich";
-            vergleiche(journal.stand(), konto, &auszug, &karte)
+            vergleiche(abgleich.journal().stand(), konto, &auszug, &karte, vorschau).map_err(
+                |fehler| {
+                    if fehler.nur_bargeld {
+                        fehlercode = "bargeld";
+                    }
+                    fehler.meldung
+                },
+            )?;
+            if bewegung.is_some()
+                && let Some(Err(grund)) = ausfuehrungen
+            {
+                return Err(grund.text().into());
+            }
+            if let Some((bewegung, nachher)) = bewegung.as_ref().zip(vorschau) {
+                fehlercode = "geldbewegung";
+                abgleich.bestaetige_geldbewegung(bewegung.bewegung)?;
+                ueberschuss = nachher;
+            }
+            Ok(())
         })();
         if let Some(bericht) = &saldenbericht {
             println!("[IBKR-Papier] {bericht}");
         }
-        println!(
-            "[IBKR-Papier] Fester Papierüberschuss außerhalb des Handelsbudgets: {ueberschuss}."
-        );
+        println!("[IBKR-Papier] Papierüberschuss außerhalb des Handelsbudgets: {ueberschuss}.");
         let mut beleg = belegtext(
             vergleich.is_err().then_some(fehlercode),
             saldenbericht.as_deref(),
@@ -267,13 +365,16 @@ pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
         if nach_schluss {
             abendbericht::ergaenze_beleg(&mut beleg, vergleich.is_err(), ausfuehrungen.as_ref());
         }
-        if journal.beobachte(tag, &beleg).is_err() {
+    if abgleich.journal().beobachte(tag, &beleg).is_err() {
             return Err(vergleich.err().map_or_else(
                 || "Der Abgleich konnte nicht im Journal belegt werden.".into(),
                 |e| format!("{e} Der Halt konnte nicht im Journal belegt werden."),
             ));
         }
-        let berichte = abendbericht::belegte_tage(journal.stand().beobachtungen());
+    if bewegung.is_some() && vergleich.is_err() {
+        println!("[IBKR-Papier] Abgleichhalt im Journal belegt.");
+    }
+    let berichte = abendbericht::belegte_tage(abgleich.journal().stand().beobachtungen());
         let abschluss = (|| {
             vergleich?;
             if let Some(Err(e)) = ausfuehrungen {
@@ -407,15 +508,15 @@ mod tests {
                 orders: Vec::new(),
             };
             let karte = kontrakte("123 DE0007164600")?;
-            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte).is_ok());
+            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte, None).is_ok());
             a.salden.gesamt = Cent::NULL;
-            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte).is_err());
+            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte, None).is_err());
             a.salden.gesamt = start;
             a.salden.abgerechnet = None;
             a.salden.verfuegbar = Some(Cent::NULL);
-            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte).is_ok());
+            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte, None).is_ok());
             a.positionen.insert(123, 1);
-            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte).is_err());
+            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte, None).is_err());
             a.positionen.clear();
             a.orders.push(OffeneOrder {
                 dauerhafte_id: 4,
@@ -424,7 +525,7 @@ mod tests {
                 richtung: "Kauf",
                 stueck: 1,
             });
-            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte).is_err());
+            assert!(vergleiche(journal.stand(), "DU12345", &a, &karte, None).is_err());
             Ok(())
         })();
         let _ = std::fs::remove_dir_all(ordner);
@@ -481,13 +582,90 @@ mod tests {
             assert_eq!(bereich(stand)?.bargeld(), LANGFRIST.startkapital);
             assert_eq!(stand.ibkr_papier_ueberschuss(konto)?, Cent(250_000));
             let karte = BTreeMap::new();
-            vergleiche(stand, konto, &abruf, &karte)?;
-            assert!(vergleiche(stand, "DU54321", &abruf, &karte).is_err());
-            assert!(vergleiche(stand, "U12345", &abruf, &karte).is_err());
+            vergleiche(stand, konto, &abruf, &karte, None)?;
+            assert!(vergleiche(stand, "DU54321", &abruf, &karte, None).is_err());
+            assert!(vergleiche(stand, "U12345", &abruf, &karte, None).is_err());
             for geaendert in [Cent(349_999), Cent(350_001)] {
                 abruf.salden.gesamt = geaendert;
-                assert!(vergleiche(stand, konto, &abruf, &karte).is_err());
+                assert!(vergleiche(stand, konto, &abruf, &karte, None).is_err());
             }
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(ordner);
+        ergebnis
+    }
+
+    #[test]
+    fn geldbewegung_erklaert_nur_einzige_centgenaue_bargeldabweichung() -> Result<(), String> {
+        let konto = "DU12345";
+        let ordner =
+            std::env::temp_dir().join(format!("depot-ibkr-geldbewegung-{}", std::process::id()));
+        std::fs::create_dir(&ordner).map_err(|e| e.to_string())?;
+        let ergebnis = (|| {
+            let pfad = ordner.join("journal.txt");
+            let fehler = |e| format!("{e:?}");
+            Journal::einrichten(&pfad).map_err(fehler)?;
+            let mut journal = Journal::oeffnen(&pfad).map_err(fehler)?;
+            journal
+                .eroeffne_ibkr_papier(konto, Cent(350_000))
+                .map_err(fehler)?;
+            let stand = journal.stand();
+            let tag = Datum::lies("2026-12-07").ok_or("Datum fehlt.")?;
+            let vortag = tag.plus_tage(-1).ok_or("Vortag fehlt.")?;
+            let karte = kontrakte("123 DE0007164600")?;
+            let mut auszug = Auszug {
+                salden: Salden {
+                    gesamt: Cent(350_000),
+                    abgerechnet: None,
+                    verfuegbar: None,
+                },
+                positionen: BTreeMap::new(),
+                orders: Vec::new(),
+            };
+            for (betrag, kontostand, falscher_stand) in [
+                (Cent(10_000), Cent(360_000), Cent(360_001)),
+                (Cent(-150_000), Cent(200_000), Cent(199_999)),
+            ] {
+                let bewegung = IbkrPapierGeldbewegung::neu(tag, betrag, "IBKR-123")?;
+                assert!(
+                    geldbewegung_vorbereiten(stand, konto, vortag, Some((konto, &bewegung)))
+                        .is_err()
+                );
+                assert!(
+                    geldbewegung_vorbereiten(stand, konto, tag, Some(("DU54321", &bewegung)))
+                        .is_err()
+                );
+                let vorschau =
+                    geldbewegung_vorbereiten(stand, konto, tag, Some((konto, &bewegung)))?
+                        .and_then(|b| b.neuer_ueberschuss);
+                auszug.salden.gesamt = falscher_stand;
+                assert!(vergleiche(stand, konto, &auszug, &karte, vorschau).is_err());
+                auszug.salden.gesamt = kontostand;
+                assert!(
+                    vergleiche(stand, konto, &auszug, &karte, None).is_err_and(|e| e.nur_bargeld)
+                );
+                vergleiche(stand, konto, &auszug, &karte, vorschau)?;
+                auszug.positionen.insert(123, 1);
+                assert!(
+                    vergleiche(stand, konto, &auszug, &karte, vorschau)
+                        .is_err_and(|e| !e.nur_bargeld)
+                );
+                auszug.positionen.clear();
+                auszug.orders.push(OffeneOrder {
+                    dauerhafte_id: 4,
+                    referenz: "7".into(),
+                    kontrakt: 123,
+                    richtung: "Kauf",
+                    stueck: 1,
+                });
+                assert!(
+                    vergleiche(stand, konto, &auszug, &karte, vorschau)
+                        .is_err_and(|e| !e.nur_bargeld)
+                );
+                auszug.orders.clear();
+            }
+            assert_eq!(stand.ibkr_papier_ueberschuss(konto)?, Cent(250_000));
+            assert_eq!(bereich(stand)?.bargeld(), LANGFRIST.startkapital);
             Ok(())
         })();
         let _ = std::fs::remove_dir_all(ordner);

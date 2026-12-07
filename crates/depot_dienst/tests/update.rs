@@ -1383,7 +1383,7 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false}={}) {
+function browser({parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const attributes=new Set();
   const banner={hidden:true,textContent:'',setAttribute:n=>attributes.add(n),removeAttribute:n=>attributes.delete(n),hasAttribute:n=>attributes.has(n)}, reconnect={hidden:true}, reconnectLink={href:'/einrichtung'};
@@ -1402,10 +1402,11 @@ function browser({parts=0,response=()=>reply(health()),href='http://127.0.0.1:47
         });
     },
     getAttribute:()=>urls[i],
+    querySelector(s){return s==='form#geldbewegung' && urls[i]==='/teil/papierpruefungen'?geldbewegung:null;},
     querySelectorAll(s){return s==='[data-wert][data-schluessel]'?this.werte:[];}
   }));
   const plane=(f,delay)=>{const id=++nr;timers.set(id,{f,at:now+delay});return id;};
-  const document={addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner,querySelector:s=>{
+  const document={activeElement:null,addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner,querySelector:s=>{
     if(s==='[data-blindentscheidung]')return blind?{}:null;
     if(s.includes('[data-figuren]')){
       const f=elements[urls.indexOf('/teil/kopf')]?.innerHTML.match(/<span data-figuren ([^>]+)>/);
@@ -1425,7 +1426,7 @@ function browser({parts=0,response=()=>reply(health()),href='http://127.0.0.1:47
     setTimeout:plane,clearTimeout:id=>timers.delete(id),
     fetch:(url,options)=>{requests.push({url,options});return response(url,options)}
   });
-  return {banner,herz,figuren,dachs,maus,otter,reconnect,reconnectLink,elements,requests,navigations,events,docEvents,get timers(){return timers},
+  return {banner,herz,figuren,dachs,maus,otter,reconnect,reconnectLink,elements,requests,navigations,events,document,docEvents,get timers(){return timers},
     async advance(ms){const end=now+ms;for(let i=0;i<200;i++){const due=[...timers.entries()].filter(([,t])=>t.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!due)break;timers.delete(due[0]);now=due[1].at;due[1].f();await new Promise(r=>setImmediate(r));}now=end;}
   };
 }
@@ -1439,6 +1440,24 @@ function formular(input={type:'time',value:'17:45',defaultValue:'17:45'}) {
     classList:{toggle:(c,an)=>an?classes.add(c):classes.delete(c)}};
 }
 function ereignis(target,submitter){return {target,submitter,preventDefault(){this.verhindert=true;}};}
+test('Papierprüfungen überschreiben beim Bearbeiten keine Geldbewegung',async()=>{
+  const f=formular({type:'text',value:'',defaultValue:''});
+  f.contains=e=>e===f.input;
+  const b=browser({parts:1,urls:['/teil/papierpruefungen'],forms:[f],geldbewegung:f,
+    response:u=>reply(u==='/teil/papierpruefungen'?'neuer Papierstand':health())});
+  b.document.activeElement=f.input;
+  await b.advance(2000);
+  assert.equal(b.elements[0].innerHTML,'alt');
+  f.input.value='125,00';
+  b.docEvents.input({target:Object.assign(f.input,{closest:()=>f})});
+  b.document.activeElement=null;
+  await b.advance(2000);
+  assert.equal(b.elements[0].innerHTML,'alt');
+  f.input.value='';
+  b.docEvents.input({target:f.input});
+  await b.advance(2000);
+  assert.equal(b.elements[0].innerHTML,'neuer Papierstand');
+});
 test('Ändern und Zurücksetzen zeigen genau den Speicherbedarf; Verlassen warnt',()=>{
   const f=formular(),b=browser({forms:[f]});
   assert.ok(!f.classes.has('ungespeichert'));

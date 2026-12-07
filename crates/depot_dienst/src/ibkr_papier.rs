@@ -121,6 +121,7 @@ pub(crate) fn speichern(d: &Dienst, wert: &str) -> Vec<u8> {
             Art::IbkrAbgleich,
             Art::IbkrNeustartVorschau,
             Art::IbkrNeustart,
+            Art::IbkrGeldbewegung,
         ]
         .into_iter()
         .any(|art| z.auftrag_stand(art).is_some())
@@ -246,7 +247,7 @@ pub(crate) fn einrichtung(
          Aktiviere <b>Schreibgeschützte API</b> und <b>Nur Verbindungen vom lokalen Host zulassen</b>. Lass das Gateway geöffnet und warte auf <b>verbunden</b>.</li>\
          <li>Wähle im Gateway <b>Konfigurieren → Einstellungen → Sperren und schließen → Automatischer Neustart</b>. \
          Stelle <b>03:00 Uhr Ortszeit</b> ein. Im 12-Stunden-Format wählst du <b>03:00 AM</b>. Klicke auf <b>Übernehmen</b>.</li>\
-         <li>Für die Ersteinrichtung braucht das Papierkonto mindestens <b>1.000 €</b> verfügbares EUR-Bargeld. Positionen und offene Orders müssen leer sein. DepotSchlopf hält darüber hinausgehendes Bargeld einmalig als festen Papierüberschuss fest.</li></ol>";
+         <li>Für die Ersteinrichtung braucht das Papierkonto mindestens <b>1.000 €</b> verfügbares EUR-Bargeld. Positionen und offene Orders müssen leer sein. Bei der Eröffnung erfasst DepotSchlopf das restliche Bargeld als Papierüberschuss außerhalb des Handelsbudgets.</li></ol>";
     let formular = format!(
         "<form method=\"post\" action=\"/ibkr-papier\" data-aenderungen>\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\

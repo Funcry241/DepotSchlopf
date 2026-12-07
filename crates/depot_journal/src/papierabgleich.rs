@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::bereich::{Bereich, Papier};
 use crate::datei::{datei_da, kein_link_im_pfad, schreibe_atomar};
-use crate::{Art, Journal};
+use crate::{Art, IbkrPapierGeldbewegung, Journal};
 use depot_kern::ibkr_papier::ABGLEICH_OK;
 use sha2::{Digest, Sha256};
 
@@ -160,6 +160,24 @@ impl<'a> Papierabgleich<'a> {
         self.journal
     }
 
+    /// Übernimmt die Geldbewegung aus dem vollständigen Vergleich mit dem frischen IBKR-Auszug.
+    /// Der Aufrufer hat Positionen, offene Orders und den korrigierten EUR-Saldo geprüft.
+    pub fn bestaetige_geldbewegung(
+        &mut self,
+        bewegung: &IbkrPapierGeldbewegung,
+    ) -> Result<(), String> {
+        if self.journal.eintraege().len() != self.vorher {
+            return Err(FEHLT.into());
+        }
+        let _sperre = crate::bereichshalt::sperren(self.papier.daten())?;
+        if Bereich::<Papier>::laden(self.papier.daten()).as_ref() != Ok(self.papier) {
+            return Err("Für die Geldbewegung ist ein anderes Papierkonto eingerichtet.".into());
+        }
+        self.journal
+            .bestaetige_ibkr_papier_geldbewegung(self.papier.konto(), bewegung)
+            .map_err(|e| format!("Geldbewegung konnte nicht dauerhaft belegt werden: {e:?}"))
+    }
+
     /// Erst nach erfolgreichem vollständigem Vergleich und dessen dauerhafter Journalbeobachtung.
     pub fn abschliessen(self) -> Result<(), String> {
         let Some(generation_alt) = self.generation else {
@@ -172,14 +190,17 @@ impl<'a> Papierabgleich<'a> {
         {
             return Err(FEHLT.into());
         }
-        let [(Art::Beobachtung, _)] = self
+        let eintraege = self
             .journal
             .eintraege()
             .get(self.vorher..)
-            .unwrap_or_default()
-        else {
+            .unwrap_or_default();
+        if !matches!(
+            eintraege,
+            [(Art::Beobachtung, _)] | [(Art::IbkrPapierGeldbewegung, _), (Art::Beobachtung, _)]
+        ) {
             return Err(FEHLT.into());
-        };
+        }
         let (tag, text) = self.journal.stand().beobachtungen().last().ok_or(FEHLT)?;
         if text != ABGLEICH_OK
             && !text
@@ -257,4 +278,161 @@ pub(crate) fn frisch(papier: &Bereich<Papier>, journal: &mut Journal) -> bool {
         return false;
     }
     journal.hat_abschnitt(ende, hash)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use depot_kern::ibkr_papier::{ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND};
+    use depot_kern::{Cent, Datum, Topf, TopfId};
+
+    const KONTO: &str = "DU760523";
+    const ANDERES_KONTO: &str = "DU760524";
+    const BUDGET: Cent = Cent(100_000);
+
+    fn fehler(e: impl std::fmt::Debug) -> String {
+        format!("{e:?}")
+    }
+
+    fn mit_konto(
+        fall: &str,
+        pruefe: impl FnOnce(&Bereich<Papier>, &Path, Datum) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let daten =
+            std::env::temp_dir().join(format!("ibkr-geldbewegung-{fall}-{}", std::process::id()));
+        fs::create_dir(&daten).map_err(fehler)?;
+        let ergebnis = (|| {
+            Bereich::<Papier>::einrichten(&daten, KONTO).map_err(fehler)?;
+            let papier = Bereich::<Papier>::laden(&daten).map_err(fehler)?;
+            let ort = ordner(&papier);
+            fs::create_dir_all(&ort).map_err(fehler)?;
+            let pfad = ort.join("journal.txt");
+            Journal::einrichten(&pfad).map_err(fehler)?;
+            let tag = Datum::neu(2026, 12, 7).ok_or("Tag")?;
+            dienststart(&daten, &"1".repeat(64))?;
+            pruefe(&papier, &pfad, tag)
+        })();
+        fs::remove_dir_all(&daten).map_err(fehler)?;
+        ergebnis
+    }
+
+    fn schliesse_ab(mut abgleich: Papierabgleich<'_>, tag: Datum) -> Result<(), String> {
+        abgleich
+            .journal()
+            .beobachte(tag, ABGLEICH_OK)
+            .map_err(fehler)?;
+        abgleich.abschliessen()
+    }
+
+    #[test]
+    fn geldbewegung_bleibt_nach_abbruch_einmalig_und_budgetneutral() -> Result<(), String> {
+        mit_konto("neu", |papier, pfad, tag| {
+            let mut j = Journal::oeffnen(pfad).map_err(fehler)?;
+            let start = Cent(198_759);
+            j.eroeffne_ibkr_papier(KONTO, start).map_err(fehler)?;
+            schliesse_ab(Papierabgleich::beginne(papier, &mut j, tag)?, tag)?;
+            assert!(frisch(papier, &mut j));
+            let ein = IbkrPapierGeldbewegung::neu(tag, Cent(25_100), " aB - 42 ")?;
+            assert_eq!(ein.referenz(), "AB-42");
+            assert_eq!(
+                j.stand().ibkr_papier_geldbewegung_vorschau(KONTO, &ein),
+                Ok(Some(Cent(123_859)))
+            );
+            assert!(
+                j.anhaengen(Art::IbkrPapierGeldbewegung, &ein.text(KONTO))
+                    .is_err()
+            );
+            {
+                let mut abgleich = Papierabgleich::beginne(papier, &mut j, tag)?;
+                abgleich.bestaetige_geldbewegung(&ein)?;
+                assert!(!frisch(papier, abgleich.journal()));
+                let zweite = IbkrPapierGeldbewegung::neu(tag, Cent(1), "andere-referenz")?;
+                assert!(abgleich.bestaetige_geldbewegung(&zweite).is_err());
+            }
+            drop(j);
+
+            let mut j = Journal::oeffnen(pfad).map_err(fehler)?;
+            assert!(!frisch(papier, &mut j));
+            let wiederholt = IbkrPapierGeldbewegung::neu(tag, ein.betrag(), "ab-42")?;
+            assert_eq!(
+                j.stand()
+                    .ibkr_papier_geldbewegung_vorschau(KONTO, &wiederholt),
+                Ok(None)
+            );
+            let anders = IbkrPapierGeldbewegung::neu(tag, Cent(1), "ab-42")?;
+            assert!(
+                j.stand()
+                    .ibkr_papier_geldbewegung_vorschau(KONTO, &anders)
+                    .is_err()
+            );
+            let mut abgleich = Papierabgleich::beginne(papier, &mut j, tag)?;
+            assert!(abgleich.bestaetige_geldbewegung(&wiederholt).is_err());
+            schliesse_ab(abgleich, tag)?;
+            assert!(frisch(papier, &mut j));
+
+            let zu_viel = IbkrPapierGeldbewegung::neu(tag, Cent(-123_860), "AB-43")?;
+            assert!(
+                j.stand()
+                    .ibkr_papier_geldbewegung_vorschau(KONTO, &zu_viel)
+                    .is_err()
+            );
+            let aus = IbkrPapierGeldbewegung::neu(tag, Cent(-123_859), "AB-43")?;
+            let mut abgleich = Papierabgleich::beginne(papier, &mut j, tag)?;
+            abgleich.bestaetige_geldbewegung(&aus)?;
+            schliesse_ab(abgleich, tag)?;
+            assert!(frisch(papier, &mut j));
+            assert_eq!(j.stand().ibkr_papier_ueberschuss(KONTO), Ok(Cent::NULL));
+            assert_eq!(j.stand().ibkr_papier_geldbewegungen().count(), 2);
+            assert_eq!(j.stand().startgeld_je_topf(TopfId::A), Some(BUDGET));
+            assert_eq!(
+                j.stand().toepfe().get(&TopfId::A).map(Topf::bargeld),
+                Some(BUDGET)
+            );
+            assert_eq!(
+                j.eintraege().first(),
+                Some(&(Art::IbkrPapierStart, format!("{KONTO};{}", start.0)))
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn geldbewegung_bindet_altjournal_und_lehnt_kontowechsel_ab() -> Result<(), String> {
+        mit_konto("alt", |papier, pfad, tag| {
+            let halt = format!("{ABGLEICH_HALT}{ABGLEICH_FELDTRENNER}{ABGLEICH_HALTGRUND}bargeld");
+            let mut j = Journal::oeffnen(pfad).map_err(fehler)?;
+            let topf = Topf::neu(TopfId::A, BUDGET).map_err(fehler)?;
+            j.setze_topf(&topf).map_err(fehler)?;
+            j.beobachte(tag, &halt).map_err(fehler)?;
+            drop(j);
+            assert!(crate::ibkr_neustart::moeglich(papier.daten(), KONTO));
+
+            let mut j = Journal::oeffnen(pfad).map_err(fehler)?;
+            assert_eq!(j.stand().ibkr_papier_ueberschuss(KONTO), Ok(Cent::NULL));
+            let ein = IbkrPapierGeldbewegung::neu(tag, Cent(500), "ein-1")?;
+            let mut abgleich = Papierabgleich::beginne(papier, &mut j, tag)?;
+            Bereich::<Papier>::einrichten(papier.daten(), ANDERES_KONTO).map_err(fehler)?;
+            assert!(abgleich.bestaetige_geldbewegung(&ein).is_err());
+            assert_eq!(
+                abgleich
+                    .journal()
+                    .stand()
+                    .ibkr_papier_geldbewegungen()
+                    .count(),
+                0
+            );
+            Bereich::<Papier>::einrichten(papier.daten(), KONTO).map_err(fehler)?;
+            abgleich.bestaetige_geldbewegung(&ein)?;
+            schliesse_ab(abgleich, tag)?;
+            j.beobachte(tag, &halt).map_err(fehler)?;
+            drop(j);
+
+            let j = Journal::oeffnen(pfad).map_err(fehler)?;
+            assert_eq!(j.stand().ibkr_papier_ueberschuss(KONTO), Ok(Cent(500)));
+            assert!(j.stand().ibkr_papier_ueberschuss(ANDERES_KONTO).is_err());
+            drop(j);
+            assert!(!crate::ibkr_neustart::moeglich(papier.daten(), KONTO));
+            Ok(())
+        })
+    }
 }

@@ -1721,7 +1721,7 @@ fn heute_im_betrieb(
     }
     if z.verlauf
         .iter()
-        .find(|a| a.art == Art::IbkrAbgleich && a.nr >= z.ibkr_pruefung_ab_nr)
+        .find(|a| crate::ibkr_abgleich::abgleichlauf(a) && a.nr >= z.ibkr_pruefung_ab_nr)
         .is_some_and(|a| a.erfolg == Some(false))
     {
         return (

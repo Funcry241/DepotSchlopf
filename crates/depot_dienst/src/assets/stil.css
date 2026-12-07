@@ -168,11 +168,20 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
   border-radius: 8px;
   margin-block: 12px;
   padding: 8px 12px;
+  scroll-margin-top: 180px;
 }
-.papierabgleich-hilfe summary {
+.papierabgleich-hilfe > summary {
   color: var(--halt);
   font-weight: 700;
   cursor: pointer;
   min-height: 44px;
   align-content: center;
+}
+.alternative-geldbewegung { margin-block-start: 10px; }
+.alternative-geldbewegung > summary {
+  color: var(--nav-akzent);
+  cursor: pointer;
+  min-height: 44px;
+  align-content: center;
+  text-decoration: underline;
 }
