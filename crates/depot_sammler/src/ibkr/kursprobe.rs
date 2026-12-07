@@ -472,7 +472,7 @@ mod tests {
         }
         id.insert(0, 0x08);
         let typ = protobuf(strom, M::MarketDataType, &[&id[..], &[0x10, 3]].concat())?;
-        let text = b"Fiktiver Hinweis fuer DU54321";
+        let text = "Fiktiver Hinweis für DU54321".as_bytes();
         let textlaenge = u8::try_from(text.len()).map_err(io::Error::other)?;
         // Requestgebundener Error-Code 10167 mit Freitext, ein nichtterminaler Notice.
         let hinweis = protobuf(
