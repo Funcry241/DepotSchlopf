@@ -1,4 +1,6 @@
 use depot_journal::bereich::{Bereich, BereichFehler, Echt, Papier};
+use depot_journal::ibkr_kontobestaetigung::{Kontomerkmale, lesen, speichern};
+use depot_kern::Datum;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,6 +22,46 @@ impl Drop for Ordner {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn papierkontobestaetigung_wird_beim_kontowechsel_entwertet() -> Ergebnis {
+    let ordner = Ordner::neu("kontobestaetigung")?;
+    let datum = Datum::neu(2026, 12, 7).ok_or("Datum")?;
+    let merkmale = Kontomerkmale {
+        cash: true,
+        eur: true,
+        tiered: true,
+        aktien_etf_rechte: true,
+    };
+    Bereich::<Papier>::einrichten(&ordner.0, "DU1234")?;
+    let papier = Bereich::<Papier>::laden(&ordner.0)?;
+    assert_eq!(lesen(&papier)?, None);
+    assert!(
+        speichern(
+            &papier,
+            datum,
+            Kontomerkmale {
+                tiered: false,
+                ..merkmale
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(lesen(&papier)?, None);
+    speichern(&papier, datum, merkmale)?;
+    assert_eq!(lesen(&papier)?, Some(datum));
+    Bereich::<Papier>::einrichten(&ordner.0, "DU1234")?;
+    assert_eq!(lesen(&papier)?, Some(datum));
+
+    Bereich::<Papier>::einrichten(&ordner.0, "DU5678")?;
+    let anderes = Bereich::<Papier>::laden(&ordner.0)?;
+    assert_eq!(lesen(&anderes)?, None);
+    assert_eq!(lesen(&papier)?, None);
+    assert!(speichern(&papier, datum, merkmale).is_err());
+    Bereich::<Papier>::einrichten(&ordner.0, "DU1234")?;
+    assert_eq!(lesen(&papier)?, None);
+    Ok(())
 }
 
 fn aktiv(daten: &Path) -> std::io::Result<()> {

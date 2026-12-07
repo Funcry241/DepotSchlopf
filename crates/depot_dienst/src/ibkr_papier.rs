@@ -3,6 +3,8 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+use depot_journal::bereich::{Bereich, Papier};
+use depot_journal::ibkr_kontobestaetigung::{self, Kontomerkmale};
 use depot_kern::Zeitpunkt;
 use depot_kern::ibkr_papier::{KONTO_DATEI, kontonummer_gueltig};
 use depot_lage::html::maskiere;
@@ -102,6 +104,92 @@ pub(crate) fn depot(d: &Dienst) -> String {
 
 fn zurueck(meldung: &str) -> Vec<u8> {
     umleitung(&format!("/einrichtung?ibkr={meldung}#ibkr-papier"))
+}
+
+fn kontobestaetigung_abdruck(d: &Dienst, konto: &str) -> String {
+    depot_kern::abdruck::sha256_hex(
+        format!("ibkr-kontobestaetigung;{};{konto}", d.token).as_bytes(),
+    )
+}
+
+fn kontobestaetigung(d: &Dienst) -> String {
+    let Ok(papier) = Bereich::<Papier>::laden(&d.wurzel.join("daten")) else {
+        return String::new();
+    };
+    let konto = crate::seiten::maskierte_kontonummer(papier.konto());
+    let (klasse, meldung) = match ibkr_kontobestaetigung::lesen(&papier) {
+        Ok(Some(tag)) => (
+            "gut",
+            format!(
+                "Kontoangaben für Papierkonto {konto} am {} bestätigt.",
+                depot_lage::datum_text(tag)
+            ),
+        ),
+        Ok(None) => (
+            "offen",
+            format!("Bestätigung für Papierkonto {konto} ausstehend."),
+        ),
+        Err(_) => (
+            "offen",
+            format!("Bestätigung für Papierkonto {konto} unlesbar."),
+        ),
+    };
+    format!(
+        "<section id=\"ibkr-kontobestaetigung\"><h4>IBKR-Kontoangaben für Papierproben</h4>\
+         <p class=\"{klasse}\" role=\"status\">{meldung}</p>\
+         <details><summary>Kontoangaben bestätigen</summary>\
+         <p>Prüfe diese Angaben für dein Papierkonto im IBKR Client Portal.</p>\
+         <form method=\"post\" action=\"/ibkr-papier/kontobestaetigung\" data-aenderungen>\
+         <input type=\"hidden\" name=\"t\" value=\"{}\">\
+         <input type=\"hidden\" name=\"kontoabdruck\" value=\"{}\">\
+         <label><input type=\"checkbox\" name=\"cash\" value=\"ja\" required> Cash-Konto</label>\
+         <label><input type=\"checkbox\" name=\"eur\" value=\"ja\" required> Basiswährung EUR</label>\
+         <label><input type=\"checkbox\" name=\"tiered\" value=\"ja\" required> Tiered</label>\
+         <label><input type=\"checkbox\" name=\"aktien_etf_rechte\" value=\"ja\" required> Aktien und ETFs erlaubt</label>\
+         <button type=\"submit\">Bestätigung speichern</button></form></details></section>",
+        maskiere(&d.token),
+        kontobestaetigung_abdruck(d, papier.konto()),
+    )
+}
+
+pub(crate) fn kontobestaetigung_speichern(
+    d: &Dienst,
+    felder: &[(String, String)],
+    jetzt: Zeitpunkt,
+) -> Vec<u8> {
+    let bestaetigt = |name| feld(felder, name) == Some("ja");
+    let merkmale = Kontomerkmale {
+        cash: bestaetigt("cash"),
+        eur: bestaetigt("eur"),
+        tiered: bestaetigt("tiered"),
+        aktien_etf_rechte: bestaetigt("aktien_etf_rechte"),
+    };
+    if !(merkmale.cash && merkmale.eur && merkmale.tiered && merkmale.aktien_etf_rechte) {
+        return crate::seiten::fehler(400, "Bestätige die vier geprüften IBKR-Kontoangaben.");
+    }
+    let z = d.sperre();
+    if z.neustart || z.auftrag_stand(Art::Update).is_some() || d.update_offen() {
+        return crate::seiten::fehler(409, "Warte, bis das Update beendet ist.");
+    }
+    let Ok(papier) = Bereich::<Papier>::laden(&d.wurzel.join("daten")) else {
+        return crate::seiten::fehler(409, "Speichere zuerst deine Papierkontonummer.");
+    };
+    if feld(felder, "kontoabdruck") != Some(kontobestaetigung_abdruck(d, papier.konto()).as_str()) {
+        return crate::seiten::fehler(
+            409,
+            "Das Papierkonto hat sich geändert. Öffne die Einrichtung erneut.",
+        );
+    }
+    let Some(tag) = jetzt.frankfurt_tag() else {
+        return crate::seiten::fehler(409, "Das Bestätigungsdatum ist gerade nicht verfügbar.");
+    };
+    if ibkr_kontobestaetigung::speichern(&papier, tag, merkmale).is_err() {
+        return crate::seiten::fehler(
+            409,
+            "Die Bestätigung konnte nicht gespeichert werden. Öffne die Einrichtung erneut.",
+        );
+    }
+    umleitung("/einrichtung#ibkr-kontobestaetigung")
 }
 
 pub(crate) fn speichern(d: &Dienst, wert: &str) -> Vec<u8> {
@@ -269,12 +357,13 @@ pub(crate) fn einrichtung(
     };
     let abgleich = crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default());
     let gateway = crate::ib_gateway_start::einrichtung(d);
+    let kontobestaetigung = kontobestaetigung(d);
     let anmeldung = "<p class=\"leise\">Lass das IBKR Gateway im Paper-Trading geöffnet. \
                        Empfohlener Neustart: <b>03:00 Uhr Ortszeit</b>. Nach dem IBKR-Wochenreset \
                        meldest du dich von Hand an.</p>";
     format!(
         "<section id=\"ibkr-papier\"><h2>Papierprüfungen</h2>\
          <div data-teil=\"/teil/papierpruefungen\">{pruefungen}</div>\
-         <h3>IBKR-Papierkonto</h3>{inhalt}{anmeldung}{gateway}{abgleich}</section>"
+         <h3>IBKR-Papierkonto</h3>{inhalt}{anmeldung}{gateway}{abgleich}{kontobestaetigung}</section>"
     )
 }

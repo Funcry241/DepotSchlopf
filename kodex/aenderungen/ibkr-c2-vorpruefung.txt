@@ -1,0 +1,18 @@
+klasse: Funktion
+zweck: Papierkontoangaben bestätigen und den Gateway-Status eines belegten IBKR-Papierprobeauftrags lesend zuordnen
+pfade:
+crates/depot_dienst/src/ibkr_papier.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/ibkr_papier.rs
+crates/depot_journal/src/bereich.rs
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/src/ibkr_kontobestaetigung.rs
+crates/depot_journal/src/lib.rs
+crates/depot_journal/tests/bereich.rs
+crates/depot_journal/tests/ibkr_auftrag.rs
+crates/depot_sammler/src/ibkr.rs
+crates/depot_sammler/src/ibkr/abgleich.rs
+crates/depot_sammler/src/ibkr/ausfuehrungen.rs
+crates/depot_sammler/src/ibkr/pilotstand.rs
+crates/depot_sammler/src/main.rs

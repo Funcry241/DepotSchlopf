@@ -612,16 +612,18 @@ pub struct Profilkopf {
     konto: Option<String>,
 }
 
+pub(crate) fn maskierte_kontonummer(konto: &str) -> String {
+    let letzte_fuenf = konto.as_bytes().iter().rev().take(5);
+    let endung = (letzte_fuenf.filter(|b| b.is_ascii_digit()).count() == 5)
+        .then(|| konto.get(konto.len().saturating_sub(4)..))
+        .flatten();
+    format!("••••{}", endung.unwrap_or_default())
+}
+
 impl Profilkopf {
     /// `konto` stammt aus dem angezeigten Bereich.
     pub fn neu(profil: Betriebsprofil, konto: Option<&str>) -> Self {
-        let konto = konto.map(|konto| {
-            let letzte_fuenf = konto.as_bytes().iter().rev().take(5);
-            let endung = (letzte_fuenf.filter(|b| b.is_ascii_digit()).count() == 5)
-                .then(|| konto.get(konto.len().saturating_sub(4)..))
-                .flatten();
-            format!("••••{}", endung.unwrap_or_default())
-        });
+        let konto = konto.map(maskierte_kontonummer);
         Self { profil, konto }
     }
 

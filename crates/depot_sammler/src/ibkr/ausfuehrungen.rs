@@ -187,12 +187,12 @@ fn ausfuehrungszeit(text: &str) -> Option<Zeitpunkt> {
     }
 }
 
-fn gateway_uhr(client: &Client) -> Result<Zeitpunkt, Fehler> {
+pub(super) fn gateway_uhr(client: &Client) -> Result<Zeitpunkt, Fehler> {
     let zeit = client.server_time().map_err(|_| Fehler::Gateway)?;
     Zeitpunkt::aus_sekunden(zeit.unix_timestamp()).ok_or(Fehler::Zeitfenster)
 }
 
-fn verbindung_unterbrochen(code: i32) -> bool {
+pub(super) fn verbindung_unterbrochen(code: i32) -> bool {
     matches!(
         code,
         1100..=1102 | 1300 | ibapi::TRANSPORT_RECONNECT_CODE | ibapi::NOTICE_STREAM_LAG_CODE

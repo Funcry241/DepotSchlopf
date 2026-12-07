@@ -1,6 +1,61 @@
 use super::*;
 
 #[test]
+fn portalbestaetigung_braucht_alle_merkmale_und_das_angezeigte_papierkonto() -> Result<(), String> {
+    let d = dienst(ordner()?, true);
+    let zeit = donnerstag(12, 0)?;
+    let tag = some(zeit.frankfurt_tag(), "Bestätigungsdatum")?;
+    let ziel = "/ibkr-papier/kontobestaetigung";
+    let post = |ziel: &str, daten: &str| {
+        let anfrage = formular_post(ziel, daten);
+        behandle(&d, &Attrappe::default(), &anfrage, zeit)
+    };
+    assert!(!get(&d, "/einrichtung", zeit).contains("Kontoangaben bestätigen"));
+    let konto = "DUR1234567";
+    let kontoformular = |konto| format!("t={TOKEN}&konto={konto}");
+    assert!(text(&post("/ibkr-papier", &kontoformular(konto))).contains("ibkr=gespeichert"));
+    let seite = get(&d, "/einrichtung", zeit);
+    assert!(!seite.contains(konto));
+    assert!(seite.contains("Bestätigung für Papierkonto ••••4567 ausstehend."));
+    for beschriftung in [
+        "Cash-Konto",
+        "Basiswährung EUR",
+        "Tiered",
+        "Aktien und ETFs erlaubt",
+    ] {
+        assert!(seite.contains(beschriftung));
+    }
+    let abdruck = some(
+        seite
+            .split_once("name=\"kontoabdruck\" value=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(wert, _)| wert),
+        "Kontobindung",
+    )?;
+    let teil = format!("t={TOKEN}&kontoabdruck={abdruck}&cash=ja&eur=ja&tiered=ja");
+    let alle = format!("{teil}&aktien_etf_rechte=ja");
+    assert_eq!(status(&post(ziel, &teil))?, 400);
+    assert_eq!(status(&post(ziel, &alle.replace(TOKEN, "falsch")))?, 403);
+    assert_eq!(status(&post(&format!("/echt{ziel}"), &alle))?, 404);
+    assert!(
+        get(&d, "/einrichtung", zeit).contains("Bestätigung für Papierkonto ••••4567 ausstehend.")
+    );
+    assert!(text(&post(ziel, &alle)).contains("Location: /einrichtung#ibkr-kontobestaetigung"));
+    let datum = depot_lage::datum_text(tag);
+    assert!(get(&d, "/einrichtung", zeit).contains(&format!(
+        "Kontoangaben für Papierkonto ••••4567 am {datum} bestätigt."
+    )));
+    assert!(wartend(&d).is_empty());
+
+    assert!(text(&post("/ibkr-papier", &kontoformular("DU7654321"))).contains("ibkr=gespeichert"));
+    assert_eq!(status(&post(ziel, &alle))?, 409);
+    assert!(
+        get(&d, "/einrichtung", zeit).contains("Bestätigung für Papierkonto ••••4321 ausstehend.")
+    );
+    Ok(())
+}
+
+#[test]
 fn neustart_formular_bindet_den_geprueften_papierbestand() -> Result<(), String> {
     use depot_journal::{
         Journal,
