@@ -281,12 +281,13 @@ fn live_zeitstrahl_zeigt_boersenzeiten_und_bedingten_papiertag() -> Result<(), S
         z.zeitplan.papier_danach = true;
         z.zeitplan.nachrichten_an = true;
     }
-    let html = get(&d, "/teil/live", t);
-    let termine = some(html.find("<b>07:20 Uhr</b> · Termine"), "Terminabruf")?;
-    let xetra = some(html.find("<b>07:30 Uhr</b> · Kurse Xetra"), "Xetra-Abruf")?;
-    let nyse = some(html.find("<b>07:30 Uhr</b> · Kurse US-Börsen"), "US-Abruf")?;
+    let html = zeitstrahl_auf_live(&d, t)?;
+    let termine = some(html.find("<b>07:20 Uhr</b> Termine"), "Terminabruf")?;
+    let xetra = some(html.find("<b>07:30 Uhr</b> Xetra-Kurse"), "Xetra-Abruf")?;
+    let nyse = some(html.find("<b>07:30 Uhr</b> US-Kurse"), "US-Abruf")?;
     assert!(termine < xetra && xetra < nyse);
-    assert!(html.contains("Kurse Xetra abrufen · ohne KI"));
+    assert!(html.contains("<h3>Als Nächstes</h3>"));
+    assert!(html.contains("<summary>Planungsdetails</summary>"));
     assert!(html.contains("Dachs (Claude Sonnet 5.5 · Denktiefe Mittel)"));
     assert!(html.contains("Maus (GPT-6.1 Terra · Denktiefe Mittel)"));
     assert!(
@@ -303,16 +304,196 @@ fn live_zeitstrahl_zeigt_boersenzeiten_und_bedingten_papiertag() -> Result<(), S
         z.erledigt.kurse = Some(tag);
         z.erledigt.kurse_nyse = Some(tag);
     }
-    let html = get(&d, "/teil/live", donnerstag(8, 0)?);
-    assert!(html.contains("entfällt: kein erfolgreicher Kursabruf"));
+    let html = zeitstrahl_auf_live(&d, donnerstag(8, 0)?)?;
+    assert!(html.contains("Kein Ergebnis protokolliert"));
     d.sperre().erledigt.termine = Some(tag);
-    let html = get(&d, "/teil/live", donnerstag(8, 0)?);
-    assert!(html.contains("Nächster Börsentag · Fr 06.11.2026"));
+    let html = zeitstrahl_auf_live(&d, donnerstag(8, 0)?)?;
+    assert!(html.contains("Termine · Fr 06.11.2026"));
+    assert!(html.contains(">geplant</span>"));
     d.sperre().zeitplan.kurse = (7, 30);
     let einrichtung = get(&d, "/einrichtung", t);
     assert!(einrichtung.contains("Im Morgenlauf gilt der letzte abgeschlossene Handelstag"));
     assert!(!einrichtung.contains("Beim Abendplan wird jede andere Börse"));
 
+    Ok(())
+}
+
+fn zeitstrahl_auf_live(d: &Dienst, zeit: Zeitpunkt) -> Result<String, String> {
+    let antwort = get(d, "/teil/live", zeit);
+    let (_, zeitstrahl) = some(
+        antwort.split_once("<section id=\"zeitstrahl\">"),
+        "Zeitstrahl",
+    )?;
+    let (inhalt, _) = some(zeitstrahl.split_once("</section>"), "Zeitstrahlinhalt")?;
+    Ok(inhalt.to_owned())
+}
+
+#[test]
+fn live_zeitstrahl_behaelt_vier_automatische_morgenlaeufe_nach_neustart_und_abschalten()
+-> Result<(), String> {
+    use depot_dienst::werkbank::VERLAUF;
+
+    type Testuhr = fn() -> Option<Zeitpunkt>;
+
+    let wurzel = eingeschaltet(ordner()?)?;
+    let d = dienst(wurzel.clone(), true);
+    d.sperre().boersen = vec![Boerse::Xetra, Boerse::Nyse];
+    let laeufe: [(Art, u8, Testuhr); 4] = [
+        (Art::Termine, 21, || donnerstag(7, 22).ok()),
+        (Art::KurseVon(Boerse::Xetra), 32, || donnerstag(7, 34).ok()),
+        (Art::KurseVon(Boerse::Nyse), 35, || donnerstag(7, 36).ok()),
+        (Art::Papier, 38, || donnerstag(7, 41).ok()),
+    ];
+    for (art, minute, ende) in laeufe {
+        let (nr, kind) = some(d.schritt(donnerstag(7, minute)?), "Automatischer Lauf")?;
+        assert_eq!(
+            d.sperre().laufend.as_ref().map(|a| (a.art, a.anlass)),
+            Some((art, Anlass::Zeitplan))
+        );
+        d.verfolge(nr, kind, ende);
+    }
+    d.einreihen(Art::Termine, Anlass::Hand)?;
+    let (nr, kind) = some(d.schritt(donnerstag(8, 0)?), "Manueller Terminabruf")?;
+    d.verfolge(nr, kind, || donnerstag(8, 1).ok());
+
+    let pruefen = |d: &Dienst, plan_an| -> Result<(), String> {
+        let html = zeitstrahl_auf_live(d, donnerstag(9, 0)?)?;
+        assert!(html.contains("Heute · Do 05.11.2026"));
+        assert!(!html.contains("Ergebnis unbekannt"));
+        assert!(!html.contains("Kein Ergebnis protokolliert"));
+        let (_, nach_heute) = some(html.split_once("Heute ·"), "heutige Läufe")?;
+        let (heute, _) = some(nach_heute.split_once("</ol>"), "heutige Liste")?;
+        let zeilen: Vec<_> = heute.split("<li>").skip(1).collect();
+        assert_eq!(zeilen.len(), 4, "{heute}");
+        for (zeile, (uhrzeit, art)) in zeilen.into_iter().zip([
+            ("07:22", "Termine"),
+            ("07:34", "Xetra-Kurse"),
+            ("07:36", "US-Kurse"),
+            ("07:41", "Papiertag"),
+        ]) {
+            assert!(
+                zeile.contains(&format!("<b>{uhrzeit} Uhr</b> {art}")),
+                "{zeile}"
+            );
+            assert!(zeile.contains(">erfolgreich</span>"), "{zeile}");
+        }
+        assert_eq!(html.contains("Als Nächstes"), plan_an, "{html}");
+        Ok(())
+    };
+    pruefen(&d, true)?;
+    d.setze_zeitplan(Zeitplan::default())
+        .map_err(|e| format!("Zeitplan ausschalten: {e:?}"))?;
+    for _ in 0..=VERLAUF {
+        d.einreihen(Art::Nachrichten, Anlass::Hintergrund)?;
+        let (nr, kind) = some(d.schritt(donnerstag(8, 5)?), "Hintergrundlauf")?;
+        d.verfolge(nr, kind, || donnerstag(8, 6).ok());
+    }
+    assert_eq!(d.sperre().verlauf.len(), VERLAUF);
+    assert!(
+        d.sperre()
+            .verlauf
+            .iter()
+            .all(|a| a.anlass == Anlass::Hintergrund)
+    );
+    pruefen(&d, false)?;
+    drop(d);
+    let neu = dienst(wurzel, true);
+    assert!(!neu.sperre().zeitplan.an);
+    assert_eq!(neu.sperre().verlauf.len(), VERLAUF);
+    assert!(
+        neu.sperre()
+            .verlauf
+            .iter()
+            .all(|a| a.anlass == Anlass::Hintergrund)
+    );
+    pruefen(&neu, false)
+}
+
+#[test]
+fn live_zeitstrahl_unterscheidet_geplant_wartend_laufend_und_fehlenden_abschluss()
+-> Result<(), String> {
+    let wurzel = eingeschaltet(ordner()?)?;
+    let d = dienst(wurzel.clone(), true);
+    d.sperre().boersen = vec![Boerse::Xetra];
+    let plan = zeitstrahl_auf_live(&d, donnerstag(7, 19)?)?;
+    assert!(plan.contains("Als Nächstes"));
+    assert!(plan.contains("<b>07:20 Uhr</b> Termine · <span class=\"leise\">geplant"));
+    let start = donnerstag(7, 21)?;
+    d.einreihen(Art::Termine, Anlass::Zeitplan)?;
+    let wartet = zeitstrahl_auf_live(&d, start)?;
+    assert!(wartet.contains("Termine · <span class=\"offen\">wartet"));
+    let (nr, kind) = some(d.schritt(start), "Terminabruf")?;
+    let laeuft = zeitstrahl_auf_live(&d, start)?;
+    assert!(laeuft.contains("seit <b>07:21 Uhr</b> Termine · <span class=\"offen\">läuft"));
+
+    // Ein Zeitplanvermerk allein belegt kein Ergebnis. Daneben bleibt der echte Start sichtbar.
+    let tag = some(start.frankfurt_tag(), "Frankfurter Tag")?;
+    let erledigt = Erledigt {
+        termine: Some(tag),
+        kurse: Some(tag),
+        ..Erledigt::default()
+    };
+    fs::write(
+        wurzel.join("daten/dienst_erledigt.txt"),
+        erledigt.als_text(),
+    )
+    .map_err(|e| e.to_string())?;
+    let wieder = dienst(wurzel, true);
+    wieder.sperre().boersen = vec![Boerse::Xetra];
+    let vergangen = zeitstrahl_auf_live(&wieder, donnerstag(8, 0)?)?;
+    assert!(vergangen.contains("<b>07:21 Uhr</b> Termine · <span class=\"halt\">unterbrochen"));
+    assert!(vergangen.contains("Xetra-Kurse · <span class=\"leise\">Kein Ergebnis protokolliert"));
+    assert!(!vergangen.contains("Ergebnis unbekannt"));
+    d.verfolge(nr, kind, || donnerstag(7, 22).ok());
+    Ok(())
+}
+
+#[test]
+fn live_zeitstrahl_zeigt_konfigurierten_papierabgleich_und_seinen_tatsaechlichen_abschluss()
+-> Result<(), String> {
+    use depot_journal::Journal;
+    use depot_kern::{Cent, ibkr_papier::KONTO_DATEI};
+
+    let wurzel = eingeschaltet(ordner()?)?;
+    let daten = wurzel.join("daten");
+    let konto = "DU1234567";
+    let papierpfad = daten.join("ibkr-papier").join(konto);
+    fs::create_dir_all(&papierpfad).map_err(|e| e.to_string())?;
+    fs::write(daten.join(KONTO_DATEI), konto).map_err(|e| e.to_string())?;
+    fs::write(papierpfad.join("abgleich-zeitplan.txt"), "an;18:05\n").map_err(|e| e.to_string())?;
+    let journal = papierpfad.join("journal.txt");
+    Journal::einrichten(&journal).map_err(|e| format!("{e:?}"))?;
+    Journal::oeffnen(&journal)
+        .and_then(|mut j| j.eroeffne_ibkr_papier(konto, Cent(100_000)))
+        .map_err(|e| format!("{e:?}"))?;
+    let d = dienst(wurzel, true);
+    let vor = donnerstag(17, 55)?;
+    let tag = some(vor.frankfurt_tag(), "Frankfurter Tag")?;
+    {
+        let mut z = d.sperre();
+        z.boersen = vec![Boerse::Xetra];
+        z.zeitplan.papier_danach = false;
+        z.erledigt.termine = Some(tag);
+        z.erledigt.kurse = Some(tag);
+    }
+    let plan = zeitstrahl_auf_live(&d, vor)?;
+    assert!(plan.contains("<b>18:05 Uhr</b> Papierabgleich · <span class=\"leise\">geplant"));
+    let kopf = get(&d, "/teil/kopf", donnerstag(18, 8)?);
+    assert!(kopf.contains("den nächsten Papierabgleich mit IBKR am 05.11.2026 um 18:05 Uhr"));
+    let startvermerk = papierpfad.join("abgleich-zeitplan-start.txt");
+    assert!(!startvermerk.try_exists().map_err(|e| e.to_string())?);
+    let (nr, kind) = some(d.schritt(donnerstag(18, 9)?), "IBKR-Papierabgleich")?;
+    assert!(startvermerk.try_exists().map_err(|e| e.to_string())?);
+    assert_eq!(
+        d.sperre().laufend.as_ref().map(|a| (a.art, a.anlass)),
+        Some((Art::IbkrAbgleich, Anlass::Zeitplan))
+    );
+    d.verfolge(nr, kind, || donnerstag(18, 11).ok());
+    d.setze_zeitplan(Zeitplan::default())
+        .map_err(|e| format!("Zeitplan ausschalten: {e:?}"))?;
+    let fertig = zeitstrahl_auf_live(&d, donnerstag(18, 12)?)?;
+    assert!(fertig.contains("<b>18:11 Uhr</b> Papierabgleich · <span class=\"gut\">erfolgreich"));
+    assert!(!fertig.contains("Als Nächstes"));
     Ok(())
 }
 

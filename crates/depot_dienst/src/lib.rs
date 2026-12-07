@@ -329,6 +329,8 @@ fn live_inhalt(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let tag = heute(jetzt);
     let ki = zeitstrahl_ki::Aufrufe::lesen(&d.gespraechscache, &d.wurzel.join("daten"), tag);
     let ausblick = ki_ausblick::Ausblick::lesen(d, tag, ki.gemini_aktiv);
+    let abgleich = tag.and_then(|tag| ibkr_abgleich::naechster_termin(d, tag));
+    let protokolle = protokoll::vorhandene(&d.wurzel);
     let z = d.sperre();
     let sperre = update_sperre(d, &z);
     let mut html = seiten::live_mit_ki(
@@ -336,9 +338,13 @@ fn live_inhalt(d: &Dienst, jetzt: Zeitpunkt) -> String {
         &d.start,
         &z,
         jetzt,
-        &ki,
-        sperre.as_ref(),
-        Some(&ausblick),
+        &seiten::LiveAngaben {
+            ki: &ki,
+            update_sperre: sperre.as_ref(),
+            ausblick: Some(&ausblick),
+            abgleich,
+            protokolle: &protokolle,
+        },
     );
     if sicherung::ziel(&d.wurzel).is_empty() {
         html.push_str("<p class=\"leise\">Sicherung: aus</p>");
@@ -420,7 +426,13 @@ fn betriebsleiste(d: &Dienst, jetzt: Zeitpunkt) -> String {
         kurssperre.as_deref(),
         sperre.as_ref(),
         update_freigabe_offen,
-        &betriebskopf::Kopf::aus(anmeldung, wiederanlauf, nachrichten.ok(), abgleich),
+        &betriebskopf::Kopf::aus(
+            anmeldung,
+            wiederanlauf,
+            nachrichten.ok(),
+            abgleich,
+            jetzt.in_frankfurt().map(|(_, h, m, ..)| (h, m)),
+        ),
     )
 }
 

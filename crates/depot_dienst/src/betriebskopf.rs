@@ -35,6 +35,7 @@ pub(super) struct Kopf {
     pub(super) gateway_getrennt: bool,
     pub(super) wiederanlauf: Wiederanlauf,
     naechster_abgleich: Option<(Datum, (u8, u8))>,
+    uhr: Option<(u8, u8)>,
     pub(super) postausgang: Option<&'static str>,
 }
 
@@ -44,10 +45,12 @@ impl Kopf {
         wiederanlauf: Wiederanlauf,
         stau: Option<bool>,
         naechster_abgleich: Option<(Datum, (u8, u8))>,
+        uhr: Option<(u8, u8)>,
     ) -> Self {
         Self {
             wiederanlauf,
             naechster_abgleich,
+            uhr,
             gateway_getrennt: matches!(anmeldung, Anmeldung::Noetig),
             postausgang: match stau {
                 Some(true) => Some("Handy-Nachrichten stauen sich."),
@@ -56,6 +59,62 @@ impl Kopf {
             },
         }
     }
+}
+
+fn papierpause(z: &Zustand) -> Option<&'static str> {
+    let lage = z.lage.as_ref().filter(|_| !z.lage_veraltet)?;
+    match &lage.bild.betrieb {
+        depot_lage::Betrieb::EingriffNoetig(_) => {
+            Some("Der Papierbetrieb wartet auf deinen Eingriff.")
+        }
+        depot_lage::Betrieb::Pausiert(_) => Some("Der Papierbetrieb pausiert."),
+        _ => None,
+    }
+}
+
+/// Der erste noch anstehende Termin je Art, nach Frankfurter Sollzeit sortiert.
+pub(crate) fn naechste_laeufe(
+    z: &Zustand,
+    tag: Datum,
+    uhr: Option<(u8, u8)>,
+    abgleich: Option<(Datum, (u8, u8))>,
+) -> Vec<(Art, Datum, (u8, u8))> {
+    if !z.zeitplan.an
+        || z.neustart
+        || z.automatik_fehler().is_some()
+        || z.verlauf_vermerkfehler.is_some()
+        || papierpause(z).is_some()
+    {
+        return Vec::new();
+    }
+    let morgen_abgelaufen = uhr
+        .is_some_and(|uhr| crate::zeitplan::morgen_abgelaufen(&z.zeitplan, tag, uhr, &z.boersen));
+    let mut erledigt = z.erledigt;
+    for wartend in &z.warteschlange {
+        if wartend.anlass == crate::werkbank::Anlass::Zeitplan {
+            erledigt.setze(wartend.art, tag);
+        }
+    }
+    let mut laeufe = Vec::new();
+    // Bei gleicher Sollzeit hat der Papierabgleich Vorrang in der Anzeige.
+    if let Some((datum, zeit)) = abgleich {
+        laeufe.push((Art::IbkrAbgleich, datum, zeit));
+    }
+    for datum in std::iter::successors(Some(tag), |d| crate::zeitplan::tag_danach(*d)).take(8) {
+        for (zeit, art, erledigt) in
+            crate::zeitplan::geplante_abrufe(z.zeitplan, &erledigt, datum, &z.boersen)
+        {
+            if erledigt
+                || (datum == tag && morgen_abgelaufen && matches!(art, Art::KurseVon(_)))
+                || laeufe.iter().any(|(vorhanden, _, _)| *vorhanden == art)
+            {
+                continue;
+            }
+            laeufe.push((art, datum, zeit));
+        }
+    }
+    laeufe.sort_by_key(|(_, datum, zeit)| (*datum, *zeit));
+    laeufe
 }
 
 fn lauf(art: Art) -> &'static str {
@@ -136,16 +195,8 @@ pub(super) fn taetigkeit(
     if !z.warteschlange.is_empty() {
         return "Der nächste Auftrag wartet.".into();
     }
-    if !z.lage_veraltet
-        && let Some(lage) = &z.lage
-    {
-        match &lage.bild.betrieb {
-            depot_lage::Betrieb::EingriffNoetig(_) => {
-                return "Der Papierbetrieb wartet auf deinen Eingriff.".into();
-            }
-            depot_lage::Betrieb::Pausiert(_) => return "Der Papierbetrieb pausiert.".into(),
-            _ => {}
-        }
+    if let Some(hinweis) = papierpause(z) {
+        return hinweis.into();
     }
     if !z.zeitplan.an {
         return "Der Zeitplan ist aus.".into();
@@ -156,12 +207,9 @@ pub(super) fn taetigkeit(
     let Some(tag) = tag else {
         return "DepotSchlopf wartet auf eine eindeutige Ortszeit für den Zeitplan.".into();
     };
-    let mut plan = crate::zeitplan::naechster_fuer(&z.zeitplan, &z.erledigt, tag, &z.boersen);
-    if let Some((datum, uhr)) = kopf.naechster_abgleich
-        && plan.is_none_or(|(_, d, u)| (datum, uhr) <= (d, u))
-    {
-        plan = Some((Art::IbkrAbgleich, datum, uhr));
-    }
+    let plan = naechste_laeufe(z, tag, kopf.uhr, kopf.naechster_abgleich)
+        .into_iter()
+        .next();
     match plan {
         Some((art, datum, uhr)) => {
             let naechster = match art {

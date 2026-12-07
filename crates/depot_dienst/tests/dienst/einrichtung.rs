@@ -949,7 +949,8 @@ fn fehlender_abschlussvermerk_zeigt_hinweis_und_haelt_zeitplan_nicht_an() -> Res
 
     let seite = get(&d, "/teil/live", t);
     assert!(seite.contains("nicht im Verlauf vermerkt"));
-    assert!(seite.contains("Geplante Startzeiten in Frankfurter Ortszeit"));
+    assert!(seite.contains("<section id=\"zeitstrahl\"><h2>Zeitstrahl</h2>"));
+    assert!(!seite.contains("<h3>Als Nächstes</h3>"));
     assert!(!seite.contains("Zeitplan angehalten"));
     assert!(get(&d, "/einrichtung", t).contains("<b>an</b>"));
 

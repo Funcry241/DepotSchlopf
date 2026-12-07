@@ -904,7 +904,7 @@ fn ausschalten_entfernt_wartenden_abruf_und_wiedereinschalten_holt_ihn_einmal_na
         "{live}"
     );
     assert!(
-        live.contains("<li><b>Papiertag</b> <span class=\"offen\">wartet</span>"),
+        live.contains("<li>Papiertag · <span class=\"offen\">wartet</span>"),
         "{live}"
     );
     assert!(

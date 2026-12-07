@@ -129,6 +129,27 @@ fn gewoehnlich(pfad: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Laufkennungen mit noch verfügbarer Protokolldatei, ohne den Inhalt zu lesen.
+pub(crate) fn vorhandene(wurzel: &Path) -> BTreeSet<String> {
+    let ordner = ordner(wurzel);
+    if !fs::symlink_metadata(&ordner).is_ok_and(|m| m.is_dir()) {
+        return BTreeSet::new();
+    }
+    fs::read_dir(ordner)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|eintrag| {
+            if !eintrag.file_type().is_ok_and(|t| t.is_file()) {
+                return None;
+            }
+            let name = eintrag.file_name();
+            let kennung = name.to_str()?.strip_suffix(".log")?;
+            gueltige_kennung(kennung).then(|| kennung.to_owned())
+        })
+        .collect()
+}
+
 /// Liest höchstens die zugesagte Dateigröße. Ein fehlendes altes Log wird erklärt.
 pub fn lesen(wurzel: &Path, kennung: &str) -> Result<String, String> {
     let pfad = dateipfad(wurzel, kennung)?;

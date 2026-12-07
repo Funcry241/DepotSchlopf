@@ -20,6 +20,7 @@ use depot_lage::{Betrieb, BudgetStatus, Lagebild, SchluesselStand, TagStand, ort
 
 use crate::aktualisierung::Ergebnis;
 use crate::hinweis::Gedaechtnis;
+use crate::verlauf::ZeitstrahlVerlauf;
 use crate::zeitplan::{AbrufAusgang, Erledigt, Zeitplan, faellig_mit_bestand};
 
 /// Was ein Auftrag tut.
@@ -315,6 +316,7 @@ pub struct Zustand {
     pub(crate) neuro_fragenstand: Option<crate::neuroauftraege::Fragenvorschau>,
     pub warteschlange: VecDeque<WartenderAuftrag>,
     pub verlauf: VecDeque<Auftrag>,
+    pub(crate) zeitstrahl_verlauf: ZeitstrahlVerlauf,
     pub zeitplan: Zeitplan,
     /// Warum der Zeitplan nicht gilt (unlesbare Datei); dann ist er aus.
     pub zeitplan_fehler: Option<String>,
@@ -806,10 +808,12 @@ fn lade_protokoll(wurzel: &Path, a: &mut Auftrag, schutz: &crate::protokoll::Sch
 fn lade_verlauf(
     wurzel: &Path,
     protokoll_schutz: &crate::protokoll::Schutz,
-) -> (VecDeque<Auftrag>, Option<String>) {
-    let (mut verlauf, verlauf_hinweis): (VecDeque<Auftrag>, _) = match crate::verlauf::laden(wurzel) {
-        Ok(g) => (
+) -> (VecDeque<Auftrag>, ZeitstrahlVerlauf, Option<String>) {
+    let (mut verlauf, zeitstrahl_verlauf, verlauf_hinweis): (VecDeque<Auftrag>, _, _) =
+        match crate::verlauf::laden_mit_zeitstrahl(wurzel) {
+        Ok((g, zeitstrahl)) => (
             g.auftraege.into_iter().collect(),
+            zeitstrahl,
             (g.unlesbar > 0).then(|| {
                 format!(
                     "{} Zeilen in daten/dienst_verlauf.txt unlesbar. Der ursprüngliche Verlauf wurde vor der Bereinigung gesichert.",
@@ -819,13 +823,14 @@ fn lade_verlauf(
         ),
         Err(e) => (
             VecDeque::new(),
+            ZeitstrahlVerlauf::default(),
             Some(format!("Verlauf früherer Starts: {e}")),
         ),
     };
     for a in &mut verlauf {
         lade_protokoll(wurzel, a, protokoll_schutz);
     }
-    (verlauf, verlauf_hinweis)
+    (verlauf, zeitstrahl_verlauf, verlauf_hinweis)
 }
 
 impl Dienst {
@@ -869,7 +874,8 @@ impl Dienst {
         };
         let start: String = crate::neues_token().chars().take(16).collect();
         let protokoll_schutz = crate::protokoll::Schutz::laden();
-        let (verlauf, verlauf_hinweis) = lade_verlauf(&wurzel, &protokoll_schutz);
+        let (verlauf, zeitstrahl_verlauf, verlauf_hinweis) =
+            lade_verlauf(&wurzel, &protokoll_schutz);
         let letzte_nr = verlauf.iter().map(|a| a.nr).max().unwrap_or_default();
         let naechste_nr = letzte_nr.saturating_add(1);
         let (update_ergebnisse, mut update_meldung) = match crate::aktualisierung::laden(&wurzel) {
@@ -907,6 +913,7 @@ impl Dienst {
                 neuro_fragenstand: None,
                 warteschlange: VecDeque::new(),
                 verlauf,
+                zeitstrahl_verlauf,
                 zeitplan,
                 zeitplan_fehler,
                 erledigt,
@@ -2099,6 +2106,7 @@ fn ende_vermerken(wurzel: &Path, z: &mut Zustand, a: &Auftrag) {
 }
 
 fn ablegen(z: &mut Zustand, a: Auftrag) {
+    z.zeitstrahl_verlauf.merke(&a);
     z.verlauf.push_front(a);
     z.verlauf.truncate(VERLAUF);
 }
