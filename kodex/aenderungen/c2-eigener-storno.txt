@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Einen eigenen C2-Stornoversuch vor dem Transport synchronisieren und eine Füllprobe nur nach passender Bestätigung aus derselben Papier-Sendesitzung zulassen
+pfade:
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/src/ibkr_auftrag/beleg.rs
+crates/depot_journal/tests/ibkr_auftrag.rs

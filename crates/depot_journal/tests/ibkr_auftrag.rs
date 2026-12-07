@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use depot_journal::bereich::{Bereich, BereichFehler, Papier};
 use depot_journal::ibkr_auftrag::{
-    Ausfuehrungsnachweis, Brokerausfall, Brokerorder, EuroTageslimit, Haltgrund, Kontrakt,
-    Papierbroker, Papierpilot, Papiersender, Pilotabfrage, Pilotfehler, Suche, Vorpruefung,
+    Ausfuehrungsnachweis, Brokerausfall, Brokerorder, EigenerStornoversuch, EuroTageslimit,
+    Haltgrund, Kontrakt, Papierbroker, Papierpilot, Papiersender, Pilotabfrage, Pilotfehler,
+    StornoAntwort, StornoKennung, Suche, Vorpruefung,
 };
 use depot_journal::{Art, AuftragsZustand as Z, Journal, KontoStatus, Kontoauszug, Meldung};
 use depot_kern::{
@@ -21,6 +22,8 @@ const ID: u64 = 4711;
 const KONTRAKT: u64 = 73;
 const START: Cent = Cent(100_000);
 const KURS: Cent = Cent(5_000);
+const API_ORDER: i32 = 88;
+const API_CLIENT: i32 = 356;
 
 #[derive(Debug)]
 struct Testfall {
@@ -253,6 +256,11 @@ impl Testfall {
             sendungen: 0,
             versandvermerk: None,
             schicken: Err(Brokerausfall::KeineAntwort),
+            storno_client: Some(API_CLIENT),
+            storno_antwort: None,
+            storno_abweichung: None,
+            stornos: 0,
+            stornovermerk: None,
             abgleichen: Ok(None),
             gesucht: Vec::new(),
             referenz: String::new(),
@@ -357,6 +365,11 @@ struct Fake {
     sendungen: u32,
     versandvermerk: Option<(String, Vec<u8>)>,
     schicken: Result<Brokerorder, Brokerausfall>,
+    storno_client: Option<i32>,
+    storno_antwort: Option<Result<Option<Brokerorder>, Brokerausfall>>,
+    storno_abweichung: Option<fn(&mut StornoKennung)>,
+    stornos: u32,
+    stornovermerk: Option<(String, Vec<u8>)>,
     abgleichen: Result<Option<Brokerorder>, Brokerausfall>,
     gesucht: Vec<(String, String, u64, Option<u64>)>,
     referenz: String,
@@ -377,13 +390,26 @@ impl Fake {
     fn pruefe_dauerhaften_versand(&self) -> Result<(), String> {
         let (referenz, tatsaechlich) =
             self.versandvermerk.as_ref().ok_or("Versandvermerk fehlt")?;
+        self.pruefe_vermerk(tatsaechlich, |text| {
+            text.split(';').any(|feld| feld == referenz)
+        })
+    }
+
+    fn pruefe_dauerhaftes_storno(&self) -> Result<(), String> {
+        let (storno, tatsaechlich) = self.stornovermerk.as_ref().ok_or("Stornovermerk fehlt")?;
+        self.pruefe_vermerk(tatsaechlich, |text| text == storno)
+    }
+
+    fn pruefe_vermerk(
+        &self,
+        tatsaechlich: &[u8],
+        passt: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
         let j = vorbedingung(Journal::oeffnen(&self.pfad))?;
         let eintraege = j.eintraege();
         let index = eintraege
             .iter()
-            .position(|(art, text)| {
-                *art == Art::IbkrPilot && text.split(';').any(|feld| feld == referenz)
-            })
+            .position(|(art, text)| *art == Art::IbkrPilot && passt(text))
             .ok_or("Der Versandversuch fehlt im Journal")?;
         let bis_versand = eintraege
             .iter()
@@ -393,6 +419,21 @@ impl Fake {
         let inhalt = depot_journal::inhalt_fuer(&bis_versand);
         let erwartet = depot_journal::vermerk_fuer(&inhalt, 0).ok_or("Versandpräfix ungültig")?;
         assert_eq!(tatsaechlich, erwartet.as_bytes());
+        Ok(())
+    }
+
+    fn stelle_storno_bereit(
+        &mut self,
+        genehmigung: &GenehmigterAuftrag,
+        antwort: Result<Option<Brokerorder>, Brokerausfall>,
+    ) -> Result<(), String> {
+        self.schicken = Ok(Testfall::antwort_fuer(
+            genehmigung,
+            ID,
+            KontoStatus::Offen,
+            Vec::new(),
+        )?);
+        self.storno_antwort = Some(antwort);
         Ok(())
     }
 }
@@ -449,6 +490,54 @@ impl Papiersender for Fake {
             .clone()
             .map(|order| Self::fuelle_referenz(order, &self.referenz))
     }
+
+    fn storno_client(&self) -> Option<i32> {
+        self.storno_client
+    }
+
+    fn storno_kennung(
+        &mut self,
+        order: &Brokerorder,
+    ) -> Result<Option<StornoKennung>, Brokerausfall> {
+        Ok(self.storno_antwort.as_ref().map(|_| StornoKennung {
+            konto: order.konto.clone(),
+            referenz: order.referenz.clone(),
+            broker_id: order.broker_id,
+            api_order_id: API_ORDER,
+            client_id: API_CLIENT,
+        }))
+    }
+
+    fn storniere(
+        &mut self,
+        versuch: &EigenerStornoversuch<'_>,
+    ) -> Result<Option<StornoAntwort>, Brokerausfall> {
+        let mut kennung = versuch.kennung().clone();
+        self.stornos = self.stornos.saturating_add(1);
+        let text = format!(
+            "storno-gesendet;1;{};{};{};{};{}",
+            kennung.konto,
+            kennung.referenz,
+            kennung.broker_id,
+            kennung.api_order_id,
+            kennung.client_id
+        );
+        self.stornovermerk = fs::read(self.pfad.with_extension("vermerk"))
+            .ok()
+            .map(|vermerk| (text, vermerk));
+        if let Some(aendere) = self.storno_abweichung {
+            aendere(&mut kennung);
+        }
+        self.storno_antwort
+            .take()
+            .ok_or(Brokerausfall::KeineAntwort)?
+            .map(|order| {
+                order.map(|order| StornoAntwort {
+                    kennung,
+                    order: Self::fuelle_referenz(order, &self.referenz),
+                })
+            })
+    }
 }
 
 fn c2_storno_nachweisen(
@@ -461,35 +550,26 @@ fn c2_storno_nachweisen(
     let mut pilot = t.oeffnen()?;
     assert!(pilot.starte_fuellprobe(fake, zweite, zeit).is_err());
     assert_eq!(fake.sendungen, 0);
-    fake.schicken = Ok(Testfall::antwort_fuer(
+    fake.stelle_storno_bereit(
         erste,
-        ID,
-        KontoStatus::Offen,
-        Vec::new(),
-    )?);
+        Ok(Some(Testfall::antwort_fuer(
+            erste,
+            ID,
+            KontoStatus::Storniert,
+            Vec::new(),
+        )?)),
+    )?;
     assert_eq!(
         vorbedingung(pilot.starte_stornoprobe(fake, erste, t.zeit))?,
-        Z::Angenommen
+        Z::Storniert
     );
     let erste_referenz = fake.referenz.clone();
     drop(pilot);
     fake.pruefe_dauerhaften_versand()?;
-
-    let mut pilot = t.oeffnen()?;
-    assert!(pilot.starte_fuellprobe(fake, zweite, zeit).is_err());
-    assert!(pilot.stand().auftrag(2).is_none());
-    fake.abgleichen = Ok(Some(Testfall::antwort_fuer(
-        erste,
-        ID,
-        KontoStatus::Storniert,
-        Vec::new(),
-    )?));
-    assert_eq!(vorbedingung(pilot.abgleichen(fake))?, Z::Storniert);
-    assert_eq!(
-        fake.gesucht.last(),
-        Some(&(KONTO.into(), erste_referenz.clone(), 1, Some(ID)))
-    );
+    fake.pruefe_dauerhaftes_storno()?;
+    assert!(fake.gesucht.is_empty());
     assert_eq!(fake.sendungen, 1);
+    assert_eq!(fake.stornos, 1);
     Ok(erste_referenz)
 }
 
@@ -590,7 +670,10 @@ fn c2_bewahrt_storno_und_fuellung_als_getrennte_proben_im_selben_journal() -> Re
 fn c2_wiederanlauf_verwirft_zweite_reservierung_ohne_versandbeleg() -> Result<(), String> {
     let t = Testfall::mit_papierkonto()?;
     let mut fake = t.broker();
-    fake.schicken = Ok(t.antwort(KontoStatus::Storniert, Vec::new())?);
+    fake.stelle_storno_bereit(
+        &t.genehmigung,
+        Ok(Some(t.antwort(KontoStatus::Storniert, Vec::new())?)),
+    )?;
     let mut pilot = t.oeffnen()?;
     assert_eq!(
         vorbedingung(pilot.starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit))?,
@@ -620,6 +703,196 @@ fn c2_wiederanlauf_verwirft_zweite_reservierung_ohne_versandbeleg() -> Result<()
     assert_eq!(vorbedingung(pilot.abgleichen(&mut fake))?, Z::Verworfen);
     assert!(fake.gesucht.is_empty());
     assert_eq!(fake.sendungen, 1);
+    Ok(())
+}
+
+#[test]
+fn c2_altes_storno_bleibt_lesbar_aber_oeffnet_keine_fuellprobe() -> Result<(), String> {
+    use depot_journal::ibkr_auftrag::Praxisprobe::Offen;
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    fake.schicken = Ok(t.antwort(KontoStatus::Offen, Vec::new())?);
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit))?,
+        Z::Angenommen
+    );
+    drop(pilot);
+    let mut pilot = t.oeffnen()?;
+    fake.abgleichen = Ok(Some(t.antwort(KontoStatus::Storniert, Vec::new())?));
+    assert_eq!(vorbedingung(pilot.abgleichen(&mut fake))?, Z::Storniert);
+    drop(pilot);
+    let vorher = t.journaldateien()?;
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(pilot.stand().ibkr_praxisproben(KONTO), (Offen, Offen));
+    assert_eq!(
+        pilot.stand().auftrag(1).ok_or("Stornoprobe fehlt")?.zustand,
+        Z::Storniert
+    );
+    let zweite = t.probegenehmigung(t.zeit, 2_800, 1, None)?;
+    assert!(matches!(
+        pilot.starte_fuellprobe(&mut fake, &zweite, t.zeit),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
+    assert!(pilot.stand().auftrag(2).is_none());
+    drop(pilot);
+    assert_eq!(t.journaldateien()?, vorher);
+    assert_eq!((fake.sendungen, fake.stornos), (1, 0));
+    Ok(())
+}
+
+#[test]
+fn c2_altjournal_mit_zweiter_probe_bleibt_lesbar() -> Result<(), String> {
+    use depot_journal::ibkr_auftrag::Praxisprobe::Offen;
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    let zweite = t.probegenehmigung(t.zeit, 2_800, 1, None)?;
+    c2_storno_nachweisen(&t, &mut fake, &t.genehmigung, &zweite, t.zeit)?;
+    fake.schicken = Ok(Testfall::antwort_fuer(
+        &zweite,
+        4_712,
+        KontoStatus::Offen,
+        Vec::new(),
+    )?);
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.starte_fuellprobe(&mut fake, &zweite, t.zeit))?,
+        Z::Angenommen
+    );
+    drop(pilot);
+
+    let journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    let altbelege = journal
+        .eintraege()
+        .iter()
+        .filter(|(art, text)| *art != Art::IbkrPilot || !text.starts_with("storno-"))
+        .map(|(art, text)| (*art, text.as_str()))
+        .collect::<Vec<_>>();
+    let inhalt = depot_journal::inhalt_fuer(&altbelege);
+    let vermerk = depot_journal::vermerk_fuer(&inhalt, 0).ok_or("Altes Journalpräfix")?;
+    drop(journal);
+    vorbedingung(fs::write(&t.pfad, inhalt))?;
+    vorbedingung(fs::write(t.pfad.with_extension("vermerk"), vermerk))?;
+
+    let pilot = t.oeffnen()?;
+    assert_eq!(
+        pilot.stand().auftrag(1).ok_or("Stornoprobe fehlt")?.zustand,
+        Z::Storniert
+    );
+    assert_eq!(
+        pilot
+            .stand()
+            .auftrag(2)
+            .ok_or("Alte Füllprobe fehlt")?
+            .zustand,
+        Z::Angenommen
+    );
+    assert_eq!(pilot.stand().ibkr_praxisproben(KONTO), (Offen, Offen));
+    Ok(())
+}
+
+#[test]
+fn c2_verbindungsverlust_und_blosser_status_bleiben_unbestaetigt() -> Result<(), String> {
+    use depot_journal::ibkr_auftrag::Praxisprobe::Offen;
+    for (antwort, halt) in [
+        (Err(Brokerausfall::KeineAntwort), Haltgrund::KeineAntwort),
+        (Ok(None), Haltgrund::Unvollstaendig),
+    ] {
+        let t = Testfall::mit_papierkonto()?;
+        let mut fake = t.broker();
+        fake.stelle_storno_bereit(&t.genehmigung, antwort)?;
+        let mut pilot = t.oeffnen()?;
+        assert!(
+            matches!(pilot.starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit), Err(Pilotfehler::Halt(grund)) if grund == halt)
+        );
+        drop(pilot);
+        fake.pruefe_dauerhaftes_storno()?;
+        let mut pilot = t.oeffnen()?;
+        fake.abgleichen = Ok(Some(t.antwort(KontoStatus::Storniert, Vec::new())?));
+        assert_eq!(vorbedingung(pilot.abgleichen(&mut fake))?, Z::Storniert);
+        assert_eq!(pilot.stand().ibkr_praxisproben(KONTO), (Offen, Offen));
+        let zweite = t.probegenehmigung(t.zeit, 2_800, 1, None)?;
+        assert!(pilot.starte_fuellprobe(&mut fake, &zweite, t.zeit).is_err());
+        assert!(
+            pilot
+                .starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit)
+                .is_err()
+        );
+        assert!(pilot.stand().auftrag(2).is_none());
+        assert_eq!((fake.sendungen, fake.stornos), (1, 1));
+    }
+    Ok(())
+}
+
+#[test]
+fn c2_stornoantwort_braucht_alle_fuenf_orderkennungen() -> Result<(), String> {
+    use depot_journal::ibkr_auftrag::Praxisprobe::Offen;
+    let aenderungen: [fn(&mut StornoKennung); 5] = [
+        |k| k.konto = "DU54321".into(),
+        |k| k.referenz = "c1-000000000000000000000099".into(),
+        |k| k.broker_id = 4_712,
+        |k| k.api_order_id = 89,
+        |k| k.client_id = 357,
+    ];
+    for aendere in aenderungen {
+        let t = Testfall::mit_papierkonto()?;
+        let mut fake = t.broker();
+        fake.stelle_storno_bereit(
+            &t.genehmigung,
+            Ok(Some(t.antwort(KontoStatus::Storniert, Vec::new())?)),
+        )?;
+        fake.storno_abweichung = Some(aendere);
+        let mut pilot = t.oeffnen()?;
+        assert!(matches!(
+            pilot.starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit),
+            Err(Pilotfehler::Halt(Haltgrund::Widerspruch))
+        ));
+        assert_eq!(pilot.stand().ibkr_praxisproben(KONTO), (Offen, Offen));
+        assert_eq!(
+            pilot
+                .stand()
+                .auftrag(1)
+                .ok_or("Offene Probe fehlt")?
+                .zustand,
+            Z::Angenommen
+        );
+        assert_eq!((fake.sendungen, fake.stornos), (1, 1));
+    }
+    Ok(())
+}
+
+#[test]
+fn c2_kontowechsel_nach_storno_sperrt_die_bestaetigung() -> Result<(), String> {
+    use depot_journal::ibkr_auftrag::Praxisprobe::Offen;
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    fake.stelle_storno_bereit(
+        &t.genehmigung,
+        Ok(Some(t.antwort(KontoStatus::Storniert, Vec::new())?)),
+    )?;
+    fake.wechsel = Some((5, Sitzungswechsel::Konto("DU54321".into())));
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::Widerspruch))
+    ));
+    assert_eq!(pilot.stand().ibkr_praxisproben(KONTO), (Offen, Offen));
+    assert_eq!((fake.sendungen, fake.stornos), (1, 1));
+    Ok(())
+}
+
+#[test]
+fn c2_fehlende_stornofaehigkeit_verhindert_schon_die_erste_sendung() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    fake.storno_client = None;
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
+    assert!(pilot.stand().auftrag(1).is_none());
+    assert_eq!((fake.sendungen, fake.stornos), (0, 0));
     Ok(())
 }
 

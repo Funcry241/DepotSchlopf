@@ -5,8 +5,8 @@ use depot_kern::{Cent, Isin, TopfId, Zeitpunkt};
 use depot_regelwerk::Richtung;
 
 use super::{
-    Brokerorder, Haltgrund, Probe, ausgangskonto, kaufvolumen_passt, stornoprobe_belegt,
-    waehrend_xetra, zweites_volumen_passt,
+    Brokerorder, Haltgrund, Probe, StornoKennung, ausgangskonto, kaufvolumen_passt,
+    stornoprobe_zustand_belegt, stornozustand_belegt, waehrend_xetra, zweites_volumen_passt,
 };
 use crate::{AuftragsZustand as Z, Ausfuehrung, KontoStatus, Meldung, Stand};
 
@@ -32,6 +32,8 @@ pub(crate) struct Pilotstand {
     pub(super) broker: Option<(u64, Option<Zeitpunkt>)>,
     pub(super) abgleich: Option<Abgleich>,
     pub(super) halt: Option<Haltgrund>,
+    pub(super) storno_versuch: Option<StornoKennung>,
+    pub(super) storno_bestaetigt: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -230,6 +232,14 @@ pub(super) enum Eintrag {
         nr: u64,
         grund: Haltgrund,
     },
+    StornoGesendet {
+        nr: u64,
+        kennung: StornoKennung,
+    },
+    StornoBestaetigt {
+        nr: u64,
+        kennung: StornoKennung,
+    },
     Abgleich(Abgleich),
 }
 
@@ -254,6 +264,21 @@ impl Eintrag {
                 format!("kennung;{nr};{broker_id};{zeit}")
             }
             Self::Halt { nr, grund } => format!("halt;{nr};{}", grund.text()),
+            Self::StornoGesendet { nr, kennung } | Self::StornoBestaetigt { nr, kennung } => {
+                let art = if matches!(self, Self::StornoGesendet { .. }) {
+                    "storno-gesendet"
+                } else {
+                    "storno-bestaetigt"
+                };
+                format!(
+                    "{art};{nr};{};{};{};{};{}",
+                    kennung.konto,
+                    kennung.referenz,
+                    kennung.broker_id,
+                    kennung.api_order_id,
+                    kennung.client_id,
+                )
+            }
             Self::Abgleich(a) => {
                 let ausfuehrungen = a
                     .ausfuehrungen
@@ -309,6 +334,29 @@ impl Eintrag {
                 nr: nr.parse().ok()?,
                 grund: Haltgrund::lies(grund)?,
             }),
+            [
+                art @ ("storno-gesendet" | "storno-bestaetigt"),
+                nr,
+                konto,
+                referenz,
+                broker_id,
+                api_order_id,
+                client_id,
+            ] => {
+                let nr = nr.parse().ok()?;
+                let kennung = StornoKennung {
+                    konto: (*konto).into(),
+                    referenz: (*referenz).into(),
+                    broker_id: broker_id.parse().ok()?,
+                    api_order_id: api_order_id.parse().ok()?,
+                    client_id: client_id.parse().ok()?,
+                };
+                Some(if *art == "storno-gesendet" {
+                    Self::StornoGesendet { nr, kennung }
+                } else {
+                    Self::StornoBestaetigt { nr, kennung }
+                })
+            }
             ["abgleich", nr, id, status, bargeld, bestand, ausfuehrungen] => {
                 let aus = ausfuehrungen
                     .split('|')
@@ -331,7 +379,10 @@ impl Eintrag {
     fn nr(&self) -> u64 {
         match self {
             Self::Versand(v) => v.nr,
-            Self::Kennung { nr, .. } | Self::Halt { nr, .. } => *nr,
+            Self::Kennung { nr, .. }
+            | Self::Halt { nr, .. }
+            | Self::StornoGesendet { nr, .. }
+            | Self::StornoBestaetigt { nr, .. } => *nr,
             Self::Abgleich(a) => a.nr,
         }
     }
@@ -449,7 +500,7 @@ fn belege_versand(stand: &mut Stand, versand: Versand) -> Result<(), String> {
     let bereit = match versand.probe {
         Probe::Kauf | Probe::Storno => stand.ibkr_piloten.is_empty(),
         Probe::Fuellung => {
-            stornoprobe_belegt(stand)
+            stornoprobe_zustand_belegt(stand)
                 && zweites_volumen_passt(stand, lage.beleg.limit, lage.beleg.stueck)
         }
     };
@@ -488,6 +539,8 @@ fn belege_versand(stand: &mut Stand, versand: Versand) -> Result<(), String> {
             broker: None,
             abgleich: None,
             halt: None,
+            storno_versuch: None,
+            storno_bestaetigt: false,
         },
     );
     Ok(())
@@ -536,6 +589,28 @@ pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
                 stand.melde(nr, &Meldung::Unbekannt, None)?;
             }
             pilot.halt = Some(grund);
+        }
+        Eintrag::StornoGesendet { kennung, .. } => {
+            if pilot.versand.probe != Probe::Storno
+                || lage.zustand != Z::Angenommen
+                || pilot.halt.is_some()
+                || pilot.storno_versuch.is_some()
+                || !pilot.broker.is_some_and(|(id, _)| {
+                    kennung.passt_zu(&pilot.versand.konto, &pilot.versand.referenz, id)
+                })
+            {
+                return Err("Eigener Stornoversuch passt nicht zur offenen Papierorder".into());
+            }
+            pilot.storno_versuch = Some(kennung);
+        }
+        Eintrag::StornoBestaetigt { kennung, .. } => {
+            if pilot.storno_bestaetigt
+                || pilot.storno_versuch.as_ref() != Some(&kennung)
+                || !stornozustand_belegt(stand, &pilot)
+            {
+                return Err("Eigener Storno oder Abgleich ohne Füllung fehlt".into());
+            }
+            pilot.storno_bestaetigt = true;
         }
         Eintrag::Abgleich(abgleich) => {
             let probenhalt = abgleich.probenhalt(pilot.versand.probe);
