@@ -630,7 +630,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "51841a3eaa9736bf5745d67640b6b3e8f2b0c364e85f7435bbdab3ca9e09530f"
+        "88d51067591ac8f5599b590aeff9641e92e6720ef5f391639c02fa6533c33399"
     );
     Ok(())
 }
@@ -921,7 +921,7 @@ fn heute_erklaert_den_ausgeschalteten_zeitplan_in_live_einrichtung_und_kopf() ->
         );
     }
     let einrichtung = get(&d, "/einrichtung", zeit);
-    assert!(einrichtung.contains("0 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt."));
+    assert!(einrichtung.contains("Praxistage: 0 von 5"));
     assert!(einrichtung.contains("<dt>Stornoprobe</dt><dd>Ausstehend</dd>"));
     assert!(einrichtung.contains("<dt>Füllprobe</dt><dd>Ausstehend</dd>"));
     assert!(einrichtung.contains("<dt>Technische Abnahme</dt><dd>Ausstehend</dd>"));

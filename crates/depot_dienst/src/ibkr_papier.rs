@@ -248,15 +248,10 @@ pub(crate) fn status(d: &Dienst) -> String {
         );
         return s;
     }
-    s.push_str("<p class=\"gut\">✓ Papierkontonummer lokal gespeichert</p>");
-    s.push_str(&crate::seiten::auftrag_knopf(
-        &d.token,
-        &z,
-        Art::IbkrPapier,
-        "Papierabruf testen",
-        true,
-    ));
+    let knopf =
+        crate::seiten::auftrag_knopf(&d.token, &z, Art::IbkrPapier, "Papierabruf testen", true);
     if z.auftrag_stand(Art::IbkrPapier).is_some() {
+        s.push_str(&knopf);
         return s;
     }
     if let Some(a) = z.verlauf.iter().find(|a| {
@@ -269,7 +264,8 @@ pub(crate) fn status(d: &Dienst) -> String {
         };
         let _ = write!(
             s,
-            "<p class=\"{klasse}\" role=\"status\">{}</p>",
+            "<div class=\"aktionszeile papier-abgleich-zeile\">\
+             <span class=\"{klasse}\" role=\"status\">{}</span>{knopf}</div>",
             maskiere(a.hinweis.as_deref().unwrap_or(text))
         );
         let diagnose = a
@@ -287,7 +283,11 @@ pub(crate) fn status(d: &Dienst) -> String {
             );
         }
     } else {
-        s.push_str("<p class=\"leise\">Noch kein Kontoabruf belegt.</p>");
+        let _ = write!(
+            s,
+            "<div class=\"aktionszeile papier-abgleich-zeile\">\
+             <p class=\"gut\">✓ Papierkontonummer lokal gespeichert</p>{knopf}</div>"
+        );
     }
     s
 }
@@ -297,15 +297,16 @@ pub(crate) fn pruefungen(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let abruf = status(d);
     let (abgleich, hilfe, nachweise) = crate::ibkr_abgleich::pruefungsstand(d, jetzt);
     format!(
-        "<div class=\"papierpruefungen-tabelle\"><table aria-label=\"Papierprüfungen\">\
-         <thead><tr><th scope=\"col\">Prüfung</th><th scope=\"col\">Was sie prüft</th>\
-         <th scope=\"col\">Aktion und Ergebnis</th></tr></thead><tbody>\
-         <tr id=\"papierdiagnose\"><th scope=\"row\">Interne Simulation</th>\
-         <td>Spielt Kauf, Haltefrist und Verkauf durch. Kein KI-Budget nötig.</td><td>{simulation}</td></tr>\
-         <tr id=\"ibkr-abruf\"><th scope=\"row\">IBKR-Kontoabruf</th>\
-         <td>Liest das Papierkonto und prüft den Bestand für die Ersteinrichtung.</td><td>{abruf}</td></tr>\
-         <tr id=\"ibkr-abgleich\"><th scope=\"row\">IBKR-Journalabgleich</th>\
-         <td>Vergleicht Bargeld, Positionen und offene Orders mit dem Journal.</td><td>{abgleich}</td></tr>\
+        "<div class=\"papierpruefungen-tabelle\"><table aria-label=\"Papierprüfungen\" role=\"table\">\
+         <thead role=\"rowgroup\"><tr role=\"row\"><th scope=\"col\" role=\"columnheader\">Prüfung</th>\
+         <th scope=\"col\" role=\"columnheader\">Was sie prüft</th>\
+         <th scope=\"col\" role=\"columnheader\">Aktion und Ergebnis</th></tr></thead><tbody role=\"rowgroup\">\
+         <tr id=\"papierdiagnose\" role=\"row\"><th scope=\"row\" role=\"rowheader\">Interne Simulation</th>\
+         <td role=\"cell\">Spielt Kauf, Haltefrist und Verkauf durch. Kein KI-Budget nötig.</td><td role=\"cell\">{simulation}</td></tr>\
+         <tr id=\"ibkr-abruf\" role=\"row\"><th scope=\"row\" role=\"rowheader\">IBKR-Kontoabruf</th>\
+         <td role=\"cell\">Liest das Papierkonto und prüft den Bestand für die Ersteinrichtung.</td><td role=\"cell\">{abruf}</td></tr>\
+         <tr id=\"ibkr-abgleich\" role=\"row\"><th scope=\"row\" role=\"rowheader\">IBKR-Journalabgleich</th>\
+         <td role=\"cell\">Vergleicht Bargeld, Positionen und offene Orders mit dem Journal.</td><td role=\"cell\">{abgleich}</td></tr>\
          </tbody></table></div>{hilfe}{nachweise}"
     )
 }
@@ -355,7 +356,8 @@ pub(crate) fn einrichtung(
     } else {
         format!("{hilfe}{meldung}{formular}")
     };
-    let abgleich = crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default());
+    let abgleich =
+        crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default(), jetzt);
     let gateway = crate::ib_gateway_start::einrichtung(d);
     let kontobestaetigung = kontobestaetigung(d);
     let anmeldung = "<p class=\"leise\">Lass das IBKR Gateway im Paper-Trading geöffnet. \
@@ -364,6 +366,6 @@ pub(crate) fn einrichtung(
     format!(
         "<section id=\"ibkr-papier\"><h2>Papierprüfungen</h2>\
          <div data-teil=\"/teil/papierpruefungen\">{pruefungen}</div>\
-         <h3>IBKR-Papierkonto</h3>{inhalt}{anmeldung}{gateway}{abgleich}{kontobestaetigung}</section>"
+         <h3 id=\"ibkr-papierkonto\">IBKR-Papierkonto</h3>{inhalt}{anmeldung}{gateway}{abgleich}{kontobestaetigung}</section>"
     )
 }

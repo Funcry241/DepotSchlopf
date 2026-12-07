@@ -1390,10 +1390,14 @@ function browser({parts=0,response=()=>reply(health()),href='http://127.0.0.1:47
   const element=()=>({attribute:{},wechsel:[],textContent:'',getAttribute(n){return this.attribute[n]??null;},setAttribute(n,v){this.attribute[n]=v;this.wechsel.push([n,v]);}});
   const herz=element(),figuren=element(),dachs=element(),maus=element(),otter=element();
   const elements=Array.from({length:parts},(_,i)=>({
-    html:'alt',werte:[],
+    html:'alt',werte:[],fokuspunkte:new Map(),
     get innerHTML(){return this.html;},
     set innerHTML(html){
       this.html=html;
+      if(this.contains(document.activeElement))document.activeElement=document.body;
+      this.fokuspunkte=new Map(Array.from(html.matchAll(/<(?:button|summary|a)\b([^>]*\bid="([^"]+)"[^>]*)>/g),
+        ([,attribute,id])=>[id,{id,matches:()=>/\bdisabled\b/.test(attribute),getClientRects:()=>/\bhidden\b/.test(attribute)?[]:[{}],
+          focus(optionen){this.focusOptionen=optionen;document.activeElement=this;}}]));
       this.werte.forEach(e=>{e.isConnected=false;});
       this.werte=Array.from(html.matchAll(/<span data-schluessel="([^"]+)" data-wert="(-?[0-9]+)">([^<]+)<\/span>/g),
         ([,schluessel,wert,textContent])=>{
@@ -1402,11 +1406,15 @@ function browser({parts=0,response=()=>reply(health()),href='http://127.0.0.1:47
         });
     },
     getAttribute:()=>urls[i],
+    contains(e){return [...this.fokuspunkte.values()].includes(e);},
     querySelector(s){return s==='form#geldbewegung' && urls[i]==='/teil/papierpruefungen'?geldbewegung:null;},
     querySelectorAll(s){return s==='[data-wert][data-schluessel]'?this.werte:[];}
   }));
   const plane=(f,delay)=>{const id=++nr;timers.set(id,{f,at:now+delay});return id;};
-  const document={activeElement:null,addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner,querySelector:s=>{
+  const document={activeElement:null,body:{},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
+    const fokuselement=elements.map(e=>e.fokuspunkte.get(id)).find(Boolean);
+    return fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
+  },querySelector:s=>{
     if(s==='[data-blindentscheidung]')return blind?{}:null;
     if(s.includes('[data-figuren]')){
       const f=elements[urls.indexOf('/teil/kopf')]?.innerHTML.match(/<span data-figuren ([^>]+)>/);
@@ -1457,6 +1465,40 @@ test('Papierprüfungen überschreiben beim Bearbeiten keine Geldbewegung',async(
   b.docEvents.input({target:f.input});
   await b.advance(2000);
   assert.equal(b.elements[0].innerHTML,'neuer Papierstand');
+});
+test('Papierprüfungen behalten den Fokus auf einem weiterhin verfügbaren Ziel',async()=>{
+  const id='ibkr-abgleich-details-knopf';
+  const b=browser({parts:1,urls:['/teil/papierpruefungen'],
+    response:u=>reply(u==='/teil/papierpruefungen'?'<summary id="'+id+'">Stand neu</summary>':health())});
+  b.elements[0].innerHTML='<summary id="'+id+'">Stand alt</summary>';
+  const vorher=b.document.getElementById(id);
+  b.document.activeElement=vorher;
+  await b.advance(2000);
+  const nachher=b.document.getElementById(id);
+  assert.notEqual(nachher,vorher);
+  assert.equal(b.document.activeElement,nachher);
+  assert.equal(nachher.focusOptionen.preventScroll,true);
+});
+test('Papierprüfungen versetzen den Fokus nicht auf ein fehlendes oder blockiertes Ziel',async()=>{
+  const id='papierabgleich-hilfe-knopf';
+  for(const html of ['Stand neu','<button id="'+id+'" disabled>Warten</button>','<a id="'+id+'" hidden>Verdeckt</a>']){
+    const b=browser({parts:1,urls:['/teil/papierpruefungen'],
+      response:u=>reply(u==='/teil/papierpruefungen'?html:health())});
+    b.elements[0].innerHTML='<button id="'+id+'">Stand alt</button>';
+    b.document.activeElement=b.document.getElementById(id);
+    await b.advance(2000);
+    assert.equal(b.document.activeElement,b.document.body);
+  }
+});
+test('Papierprüfungen lassen den Fokus außerhalb ihres Abschnitts',async()=>{
+  const id='ibkr-abgleich-details-knopf';
+  const b=browser({parts:1,urls:['/teil/papierpruefungen'],
+    response:u=>reply(u==='/teil/papierpruefungen'?'<summary id="'+id+'">Stand neu</summary>':health())});
+  const ausserhalb={id};
+  b.document.activeElement=ausserhalb;
+  await b.advance(2000);
+  assert.equal(b.document.activeElement,ausserhalb);
+  assert.equal(b.document.getElementById(id).focusOptionen,undefined);
 });
 test('Ändern und Zurücksetzen zeigen genau den Speicherbedarf; Verlassen warnt',()=>{
   const f=formular(),b=browser({forms:[f]});
