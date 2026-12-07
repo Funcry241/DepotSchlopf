@@ -163,6 +163,42 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 .papierpruefungen-tabelle th { vertical-align: top; }
 .papierpruefungen-tabelle tr[id] { scroll-margin-top: 180px; }
 .papierpruefungen-tabelle td p { margin-block: 6px; }
+.papier-abgleich-zeile.aktionszeile,
+.papier-abgleich-zeile.aktionszeile > p { margin-block: 0; }
+.papier-abgleich-zeile > * { min-inline-size: 0; }
+#ibkr-papierkonto,
+#papierabgleich-hilfe-inhalt { scroll-margin-top: 180px; }
+@media (max-width: 600px) {
+  .papierpruefungen-tabelle { position: relative; overflow-x: visible; }
+  .papierpruefungen-tabelle table,
+  .papierpruefungen-tabelle tbody { display: block; }
+  .papierpruefungen-tabelle thead {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+    inline-size: 1px;
+    block-size: 1px;
+    white-space: nowrap;
+  }
+  .papierpruefungen-tabelle tbody > tr {
+    display: grid;
+    gap: 4px;
+    padding-block: 8px;
+    border-block-end: 1px solid var(--linie);
+  }
+  .papierpruefungen-tabelle tbody > tr > :is(th, td) {
+    min-inline-size: 0;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  .papierpruefungen-tabelle :is(button, a.aktion) {
+    box-sizing: border-box;
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 .papierabgleich-hilfe {
   border: 2px solid var(--halt);
   border-radius: 8px;

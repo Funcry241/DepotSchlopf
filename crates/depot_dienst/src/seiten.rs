@@ -70,11 +70,16 @@ pub(crate) fn auftrag_knopf(
     } else {
         ""
     };
+    let id = match art {
+        Art::IbkrAbgleich => " id=\"papierabgleich-starten\"",
+        Art::IbkrNeustartVorschau => " id=\"papierabgleich-bestand-pruefen\"",
+        _ => "",
+    };
     format!(
         "<form class=\"knopf\" method=\"post\" action=\"/ausfuehren\">\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
          <input type=\"hidden\" name=\"art\" value=\"{}\">\
-         {ziel}<button class=\"{klasse}\" type=\"submit\">{}</button></form>",
+         {ziel}<button class=\"{klasse}\" type=\"submit\"{id}>{}</button></form>",
         maskiere(token),
         art.kurz(),
         maskiere(text)
@@ -2955,7 +2960,7 @@ pub fn einrichtung(
 
 pub(crate) fn papierdiagnose_teil(token: &str, z: &Zustand) -> String {
     let art = Art::Papierdiagnose;
-    let mut html = auftrag_knopf(token, z, art, "Simulation testen", false);
+    let knopf = auftrag_knopf(token, z, art, "Simulation testen", false);
     if let Some(lauf) = z
         .laufend
         .iter()
@@ -2963,15 +2968,19 @@ pub(crate) fn papierdiagnose_teil(token: &str, z: &Zustand) -> String {
         .find(|a| a.art == art)
     {
         let (klasse, text) = ergebnis(lauf, z);
-        let _ = write!(
-            html,
-            "<p role=\"status\"><span class=\"{klasse}\">{text}</span></p>"
+        return format!(
+            "<div class=\"aktionszeile papier-abgleich-zeile\">\
+             <span class=\"{klasse}\" role=\"status\">{text}</span>{knopf}</div>{}",
+            protokoll(lauf, false)
         );
-        html.push_str(&protokoll(lauf, false));
-    } else if z.auftrag_stand(art).is_none() {
-        html.push_str("<p class=\"leise\">Noch keine Simulation belegt.</p>");
     }
-    html
+    if z.auftrag_stand(art).is_some() {
+        return knopf;
+    }
+    format!(
+        "<div class=\"aktionszeile papier-abgleich-zeile\">\
+         <span class=\"leise\">Noch keine Simulation belegt.</span>{knopf}</div>"
+    )
 }
 
 pub(crate) fn einrichtung_mit_update(

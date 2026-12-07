@@ -886,7 +886,7 @@ fn post(
         "/export" => analyse::exportieren(d, u, jetzt, &f),
         "/gemini" => gemini::speichern(d, &f),
         "/ki-einstellungen" => ki_einstellungen::speichern(d, &f),
-        "/ibkr-abgleich" => ibkr_abgleich::speichern(d, &f),
+        "/ibkr-abgleich" => ibkr_abgleich::speichern(d, &f, jetzt),
         "/ibkr-papierjournal-neustart" => ibkr_abgleich::neustart_bestaetigen(d, &f),
         "/ibkr-papier-geldbewegung" => ibkr_abgleich::geldbewegung_bestaetigen(d, &f, jetzt),
         "/ib-gateway/starten" => ib_gateway_start::starten(d, u, jetzt),

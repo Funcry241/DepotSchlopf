@@ -376,6 +376,7 @@
   var teile = Array.from(document.querySelectorAll("[data-teil]")).map(function (ziel) {
     var url = ziel.getAttribute("data-teil");
     var depot = url.startsWith("/teil/depot?");
+    var papierpruefungen = url === "/teil/papierpruefungen";
     var zuletzt = null;
     var geldstand = null;
     return async function hole() {
@@ -396,8 +397,10 @@
         var geldAnimation = geldstand === geldKennung && !herzVerbindung;
         geldstand = herzVerbindung ? null : geldKennung;
         if ((!depot || t) && t !== zuletzt) {
-          var geldbewegung = url === "/teil/papierpruefungen" && ziel.querySelector("form#geldbewegung");
-          if (geldbewegung && (geldbewegung.contains(document.activeElement) || istGeaendert(geldbewegung))) { return; }
+          var fokus = document.activeElement;
+          var geldbewegung = papierpruefungen && ziel.querySelector("form#geldbewegung");
+          if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return; }
+          var fokusId = papierpruefungen && fokus && fokus.id && ziel.contains(fokus) ? fokus.id : "";
           var werte = new Map();
           if (geldAnimation) {
             geldwerte(ziel).forEach(function (e) {
@@ -435,6 +438,12 @@
             if (d.open || (vorher && vorher.geoeffnet)) { d.dataset.konsoleGeoeffnet = "ja"; }
             konsolePosition(d, vorher && vorher.position);
           });
+          if (fokusId && document.activeElement === document.body) {
+            var ersatz = document.getElementById(fokusId);
+            if (ersatz && ziel.contains(ersatz) && !ersatz.matches(":disabled, [aria-disabled='true']") && ersatz.getClientRects().length) {
+              ersatz.focus({preventScroll:true});
+            }
+          }
         }
       } catch (_) { fehler = true; geldstand = null; }
       finally { if (g === generation) { planeAbruf(hole, fehler ? 5000 : 2000); } }

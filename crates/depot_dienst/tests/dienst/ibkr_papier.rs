@@ -1,5 +1,7 @@
 use super::*;
 
+const ABGLEICH_DETAILS: &str = "<details id=\"ibkr-abgleich-details\"><summary id=\"ibkr-abgleich-details-knopf\">Details zum Papierabgleich</summary>";
+
 #[test]
 fn portalbestaetigung_braucht_alle_merkmale_und_das_angezeigte_papierkonto() -> Result<(), String> {
     let d = dienst(ordner()?, true);
@@ -244,17 +246,26 @@ fn papierpruefungen_buendeln_aktionen_und_zeigen_hilfe_bei_journalhalt() -> Resu
     beobachte(&format!("{ABGLEICH_HALT} | IBKR-Papier-Halt: abgleich"))?;
     let pruefungen = || get(&d, "/teil/papierpruefungen", zeit);
     let halt = pruefungen();
-    assert!(halt.contains("Halt · Abweichung vom Papierjournal"));
-    assert!(halt.contains("</table></div><details id=\"papierabgleich-hilfe\""));
-    assert!(halt.contains("So behebst du den Halt"));
-    assert!(halt.contains("Kontoaktivität seit dem letzten erfolgreichen Abgleich"));
+    let (tabelle, darunter) = some(halt.split_once("</table>"), "Tabelle")?;
+    let (_, abgleich) = some(tabelle.split_once("id=\"ibkr-abgleich\""), "Abgleichzeile")?;
+    assert!(abgleich.contains("Halt · Abweichung vom Papierjournal"));
+    assert!(abgleich.contains("href=\"#papierabgleich-hilfe-inhalt\""));
+    assert_eq!(abgleich.matches("Halt beheben").count(), 1);
+    assert_eq!(abgleich.matches("href=").count(), 1);
+    assert!(!abgleich.contains("Jetzt abgleichen"));
+    assert!(darunter.contains("id=\"papierabgleich-hilfe-inhalt\""));
+    assert!(darunter.contains("Jetzt abgleichen"));
     assert!(!halt.contains(konto));
 
     beobachte(ABGLEICH_OK)?;
     let erfolgreich = pruefungen();
-    assert!(erfolgreich.contains("Abgleich erfolgreich"));
-    assert!(!erfolgreich.contains("So behebst du den Halt"));
-    assert!(erfolgreich.contains("0 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt."));
+    let (kurz, details) = some(erfolgreich.split_once(ABGLEICH_DETAILS), "Details")?;
+    assert!(kurz.contains("Abgleich erfolgreich"));
+    assert!(kurz.contains("Praxistage: 0 von 5"));
+    assert!(!kurz.contains("Abweichung vom Papierjournal"));
+    assert!(!kurz.contains("Halt beheben"));
+    assert!(!kurz.contains("id=\"papierabgleich-hilfe-inhalt\""));
+    assert!(details.contains("Abweichung vom Papierjournal"));
     Ok(())
 }
 
@@ -263,11 +274,9 @@ fn erste_praxisstufe_zeigt_den_kontohinweis_bis_zum_speichern() -> Result<(), St
     let wurzel = ordner()?;
     let d = dienst(wurzel.clone(), true);
     let zeit = donnerstag(12, 0)?;
-    let link = "<a href=\"/einrichtung#ibkr-papier\">Erst Papierkonto speichern</a>";
-    let stufe = format!("0 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt. {link}.</dd>");
+    let link = "href=\"/einrichtung#ibkr-papierkonto\">Erst Papierkonto speichern</a>";
     for pfad in ["/einrichtung", "/teil/ibkr-abgleich"] {
         let html = get(&d, pfad, zeit);
-        assert!(html.contains(&stufe), "{pfad}");
         assert_eq!(html.matches(link).count(), 1);
     }
 
@@ -276,7 +285,7 @@ fn erste_praxisstufe_zeigt_den_kontohinweis_bis_zum_speichern() -> Result<(), St
     for pfad in ["/einrichtung", "/teil/ibkr-abgleich"] {
         let html = get(&d, pfad, zeit);
         assert!(!html.contains(link), "{pfad}");
-        assert!(html.contains("0 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt.</dd>"));
+        assert!(html.contains("Praxistage: 0 von 5"));
     }
 
     let ordner = wurzel.join("daten/ibkr-papier/DU1234567");
@@ -284,6 +293,8 @@ fn erste_praxisstufe_zeigt_den_kontohinweis_bis_zum_speichern() -> Result<(), St
     fs::write(ordner.join("journal.txt"), "ungültiges Journal\n").map_err(|e| e.to_string())?;
     let html = get(&d, "/teil/ibkr-abgleich", zeit);
     assert!(html.contains("Das IBKR-Papierjournal ist gerade nicht lesbar."));
+    assert!(html.contains("Praxistage derzeit nicht prüfbar"));
+    assert!(!html.contains("Praxistage: 0 von 5"));
     assert!(html.contains("<dt>Füllprobe</dt><dd>Aktuell nicht prüfbar</dd>"));
     assert!(!html.contains(link));
     Ok(())
@@ -471,11 +482,13 @@ fn papierdepot_zeigt_das_handelsbudget_und_der_abgleich_den_ueberschuss() -> Res
     )));
     assert!(!depot.contains(&Cent(350_000).to_string()));
     let abgleich = get(&d, "/teil/ibkr-abgleich", zeit);
-    assert!(abgleich.contains(&format!(
+    let (kurz, details) = some(abgleich.split_once(ABGLEICH_DETAILS), "Details")?;
+    assert!(!kurz.contains("Papierüberschuss außerhalb des Handelsbudgets"));
+    assert!(details.contains(&format!(
         "Papierüberschuss außerhalb des Handelsbudgets · {}",
         Cent(250_000)
     )));
-    assert!(abgleich.contains("0 von 5 aufeinanderfolgenden"));
+    assert!(kurz.contains("Praxistage: 0 von 5"));
     assert!(!abgleich.contains(konto));
     Ok(())
 }
@@ -523,7 +536,7 @@ fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Res
     };
     beobachte(tag(4)?, ABGLEICH_OK)?;
     beobachte(tag(4)?, ABGLEICH_OK)?;
-    assert!(teil().contains("1 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt."));
+    assert!(teil().contains("Praxistage: 1 von 5"));
     assert!(teil().contains("Jetzt abgleichen"));
     assert!(!teil().contains(konto));
     let vorher = get(&d, "/einrichtung", t);
@@ -531,9 +544,6 @@ fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Res
 
     assert!(post("/ibkr-abgleich", "aktiv=ja&uhrzeit=25%3A00").contains("ibkrabgleich=uhrzeit"));
     assert!(post("/ibkr-abgleich", schalter).contains("ibkrabgleich=gespeichert"));
-    let hinweis = "Der geplante Abgleich liegt vor oder bei Xetra-Schluss.";
-    assert!(teil().contains(hinweis));
-    assert!(get(&d, "/einrichtung", t).contains(hinweis));
     assert!(d.schritt(t).is_none()); // Hauptzeitplan aus.
     let vorbereiten = |d: &Dienst| {
         let mut z = d.sperre();
@@ -560,15 +570,13 @@ fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Res
     beobachte(tag(6)?, ABGLEICH_OK)?;
     assert!(neu.schritt(zeitpunkt(6, 9, 0)?).is_none());
     let freitag = get(&neu, "/teil/ibkr-abgleich", zeitpunkt(6, 9, 0)?);
-    assert!(freitag.contains("1 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt."));
+    assert!(freitag.contains("Praxistage: 1 von 5"));
     assert!(neu.schritt(zeitpunkt(7, 9, 0)?).is_none());
     assert!(post("/ibkr-abgleich", "uhrzeit=09%3A00").contains("ibkrabgleich=gespeichert"));
-    assert!(!teil().contains(hinweis));
     assert!(neu.schritt(zeitpunkt(9, 9, 0)?).is_none());
     assert!(
         post("/ibkr-abgleich", "aktiv=ja&uhrzeit=18%3A00").contains("ibkrabgleich=gespeichert")
     );
-    assert!(!teil().contains(hinweis));
     beobachte(tag(9)?, ABGLEICH_OK)?;
     assert!(neu.schritt(zeitpunkt(9, 17, 59)?).is_none());
     let (nr, kind) = some(
@@ -583,6 +591,90 @@ fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Res
     );
     beobachte(tag(10)?, &text)?;
     assert!(neu.schritt(zeitpunkt(10, 18, 0)?).is_some());
+    Ok(())
+}
+
+#[test]
+fn abgleichszeitplan_schnellaktion_bindet_stand_und_konto() -> Result<(), String> {
+    use depot_journal::Journal;
+    use depot_kern::{Cent, ibkr_papier::KONTO_DATEI};
+
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let zeit = donnerstag(9, 0)?;
+    let d = dienst(wurzel, true);
+    let vorbereiten = |konto| -> Result<PathBuf, String> {
+        let ordner = daten.join("ibkr-papier").join(konto);
+        fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+        let pfad = ordner.join("journal.txt");
+        Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        Journal::oeffnen(&pfad)
+            .and_then(|mut j| j.eroeffne_ibkr_papier(konto, Cent(100_000)))
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(ordner.join("abgleich-zeitplan.txt"))
+    };
+    let altes_konto = "DUR123456";
+    let plan = vorbereiten(altes_konto)?;
+    let lesen = |pfad: &Path| fs::read_to_string(pfad).map_err(|e| e.to_string());
+    let einstellen = |pfad: &Path, plan| fs::write(pfad, plan).map_err(|e| e.to_string());
+    fs::write(daten.join(KONTO_DATEI), altes_konto).map_err(|e| e.to_string())?;
+    einstellen(&plan, "an;09:00\n")?;
+
+    let seite = || get(&d, "/einrichtung", zeit);
+    let knopf = "Abgleich auf 18:00 Uhr stellen";
+    let aus = seite();
+    let (_, zeitplan) = some(aus.split_once("IBKR-Abgleichszeitplan"), "IBKR-Zeitplan")?;
+    assert!(zeitplan.contains("Zeitplan einschalten"));
+    assert!(!aus.contains(knopf));
+    assert!(!aus.contains("Der geplante Abgleich liegt vor oder bei Xetra-Schluss."));
+    d.sperre().zeitplan.an = true;
+    let an = seite();
+    assert_eq!(an.matches(knopf).count(), 1);
+    assert!(!get(&d, "/teil/ibkr-abgleich", zeit).contains(knopf));
+    let (davor, _) = some(an.split_once(knopf), "Schnellaktion")?;
+    let (_, formular) = some(davor.rsplit_once("<form"), "Formular der Schnellaktion")?;
+    assert!(formular.contains("action=\"/ibkr-abgleich\""));
+    assert!(formular.contains("name=\"vorher\" value=\"09:00\""));
+    let abdruck = some(
+        formular
+            .split_once("name=\"kontoabdruck\" value=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(wert, _)| wert),
+        "Stand des Papierkontos",
+    )?;
+    let felder = format!("vorher=09%3A00&kontoabdruck={abdruck}");
+    let post = |ziel, token| {
+        let anfrage = formular_post(ziel, &format!("t={token}&{felder}"));
+        behandle(&d, &Attrappe::default(), &anfrage, zeit)
+    };
+    let ziel = "/ibkr-abgleich";
+    assert_eq!(status(&post(ziel, "falsch"))?, 403);
+    assert_eq!(lesen(&plan)?, "an;09:00\n");
+    assert_eq!(status(&post(ziel, TOKEN))?, 303);
+    assert_eq!(lesen(&plan)?, "an;18:00\n");
+    assert!(!seite().contains(knopf));
+
+    einstellen(&plan, "an;10:00\n")?;
+    let _ = post(ziel, TOKEN);
+    assert_eq!(lesen(&plan)?, "an;10:00\n");
+    einstellen(&plan, "aus;09:00\n")?;
+    let _ = post(ziel, TOKEN);
+    assert_eq!(lesen(&plan)?, "aus;09:00\n");
+    einstellen(&plan, "an;09:00\n")?;
+    d.sperre().zeitplan.an = false;
+    let _ = post(ziel, TOKEN);
+    assert_eq!(lesen(&plan)?, "an;09:00\n");
+    d.sperre().zeitplan.an = true;
+
+    let anderes_konto = "DU7654321";
+    let anderer_plan = vorbereiten(anderes_konto)?;
+    einstellen(&anderer_plan, "an;09:00\n")?;
+    let wechsel = formular_post("/ibkr-papier", &format!("t={TOKEN}&konto={anderes_konto}"));
+    assert!(text(&behandle(&d, &Attrappe::default(), &wechsel, zeit)).contains("ibkr=gespeichert"));
+    let _ = post(ziel, TOKEN);
+    assert_eq!(lesen(&anderer_plan)?, "an;09:00\n");
+    assert_eq!(lesen(&plan)?, "an;09:00\n");
+    assert!(wartend(&d).is_empty());
     Ok(())
 }
 
@@ -627,24 +719,32 @@ fn ibkr_nachweise_zeigen_halt_und_ausfuehrungsluecken_auch_nach_erfolg() -> Resu
     let d = dienst(wurzel, true);
     let montag = |h| some(Zeitpunkt::frankfurt(tag(9)?, h, 0, 0), "Montag");
     let vorher = get(&d, "/teil/ibkr-abgleich", montag(10)?);
-    assert!(vorher.contains("1 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt."));
-    assert!(vorher.contains("Letzter erfolgreicher Journalabgleich am 06.11.2026."));
-    assert!(vorher.contains("Letzter Halt am 05.11.2026 · Gateway-Abruf fehlgeschlagen."));
+    let (kurz, details) = some(vorher.split_once(ABGLEICH_DETAILS), "Details")?;
+    assert!(kurz.contains("Praxistage: 1 von 5"));
+    assert!(kurz.contains("Abgleich erfolgreich"));
+    assert!(!kurz.contains("Letzter Halt"));
+    assert!(!kurz.contains("Fehlender Ausführungsabruf"));
+    assert!(!kurz.contains("Kontostruktur laut IBKR"));
+    assert!(!details.contains("class=\"offen\""));
+    assert!(!details.contains("class=\"halt\""));
+    assert!(!details.contains("Papierüberschuss außerhalb des Handelsbudgets"));
+    assert!(details.contains("Letzter erfolgreicher Journalabgleich am 06.11.2026."));
+    assert!(details.contains("Letzter Halt am 05.11.2026 · Gateway-Abruf fehlgeschlagen."));
     assert!(
-        vorher.contains("Letzter belegter Ausführungsabruf für diesen API-Client am 06.11.2026")
+        details.contains("Letzter belegter Ausführungsabruf für diesen API-Client am 06.11.2026")
     );
     assert!(
-        vorher
+        details
             .contains("Stand 18:00:00 Uhr (Frankfurter Zeit) · 0 sichtbare Ausführungsmeldungen.")
     );
-    assert!(vorher.contains("Abdeckung des gesamten IBKR-Kontos · nicht belegt."));
-    assert!(vorher.contains("2 Xetra-Handelstage (04.11.2026, 05.11.2026)"));
-    assert!(vorher.contains(
+    assert!(details.contains("Abdeckung des gesamten IBKR-Kontos · nicht belegt."));
+    assert!(details.contains("2 Xetra-Handelstage (04.11.2026, 05.11.2026)"));
+    assert!(details.contains(
         "Letzter offener Ausführungsnachweis am 05.11.2026 · Broker-Daten fehlen oder sind ungültig."
     ));
-    assert!(vorher.contains("Kontostruktur laut IBKR · Einzelkonto"));
-    assert!(vorher.contains("Cash- oder Margin-Konto · nicht belegt."));
-    assert!(vorher.contains("Drei Monate tatsächlicher IBKR-Papierhandel"));
+    assert!(details.contains("Kontostruktur laut IBKR · Einzelkonto"));
+    assert!(!vorher.contains("Cash- oder Margin-Konto · nicht belegt."));
+    assert!(!vorher.contains("Drei Monate tatsächlicher IBKR-Papierhandel"));
     assert!(!vorher.contains("Interne Meldung"));
     assert!(!vorher.contains(konto));
 
@@ -681,7 +781,7 @@ fn ibkr_praxistage_bilden_eine_folge_auch_nach_neustart() -> Result<(), String> 
     let pruefe = |d: &Dienst, tag, anzahl| -> Result<(), String> {
         let jetzt = some(Zeitpunkt::frankfurt(datum(tag)?, 18, 30, 0), "Prüfzeit")?;
         let html = get(d, "/teil/ibkr-abgleich", jetzt);
-        let text = format!("{anzahl} von 5 aufeinanderfolgenden Xetra-Handelstagen belegt.");
+        let text = format!("Praxistage: {anzahl} von 5");
         assert!(html.contains(&text), "{tag}: {text} fehlt in {html}");
         Ok(())
     };
