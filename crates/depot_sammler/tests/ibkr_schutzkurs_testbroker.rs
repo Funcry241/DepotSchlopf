@@ -11,7 +11,7 @@ use ibapi::{contracts::tick_types::TickType, market_data::MarketDataType};
 use sha2::{Digest, Sha256};
 
 // Nur der Test übersetzt sein Textformat. Die Bibliothek bekommt typisierte Nachrichten
-// und die vollständige, unveränderte Aufnahme.
+// und die unveränderten Marktdaten-Zeilen der Aufnahme.
 fn lies_aufnahme(roh: &str) -> Result<Vec<Nachricht<'_>>, Unbrauchbar> {
     roh.lines()
         .map(|zeile| {
@@ -47,6 +47,12 @@ fn abruf(zeit: &str) -> Result<Zeitpunkt, Unbrauchbar> {
     Zeitpunkt::lies(zeit).ok_or(Unbrauchbar::Handelszeit)
 }
 
+fn kursrohdaten(roh: &str) -> String {
+    roh.split_inclusive('\n')
+        .filter(|zeile| !matches!(zeile.split('|').nth(1), Some("hinweis" | "fehler")))
+        .collect()
+}
+
 fn replay(
     angefragt: &Kontrakt<'_>,
     bestaetigt: &Kontrakt<'_>,
@@ -61,7 +67,7 @@ fn replay(
             abruf: abruf(zeit)?,
             herkunft: Herkunft::Simulation,
             nachrichten: &lies_aufnahme(roh)?,
-            roh: roh.as_bytes(),
+            roh: kursrohdaten(roh).as_bytes(),
         },
         &depot_kern::Grenzen::standard(),
     )
@@ -86,7 +92,8 @@ fn last_und_handelszeit_des_gleichen_snapshots_nach_hinweis() -> Result<(), Unbr
     assert_eq!(beleg.kurs().preis().cent_text(), "13012.5");
     assert_eq!(beleg.kurs().zeitpunkt(), abruf("2026-11-16T08:30:00Z")?);
     assert_eq!(beleg.abruf(), abruf(AN_DER_GRENZE)?);
-    assert_eq!(beleg.roh(), format!("{:x}", Sha256::digest(GUELTIG)));
+    let erwartet_roh = GUELTIG.replace("37|hinweis|10167\n", "");
+    assert_eq!(beleg.roh(), format!("{:x}", Sha256::digest(erwartet_roh)));
     Ok(())
 }
 
@@ -211,7 +218,7 @@ fn zusaetzliche_regulaere_ticks_bleiben_im_rohbeleg() -> Result<(), Unbrauchbar>
     assert_eq!(danach.abruf(), vorher.abruf());
     assert_eq!(
         danach.roh(),
-        format!("{:x}", Sha256::digest(roh.as_bytes()))
+        format!("{:x}", Sha256::digest(kursrohdaten(&roh)))
     );
     assert_ne!(danach.roh(), vorher.roh());
     Ok(())

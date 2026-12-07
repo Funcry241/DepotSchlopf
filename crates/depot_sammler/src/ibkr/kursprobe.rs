@@ -276,6 +276,15 @@ struct AbgeschlosseneAufnahme {
     meldungen: Vec<(IncomingMessages, Inhalt)>,
 }
 
+impl AbgeschlosseneAufnahme {
+    fn kursrahmen(&self) -> impl Iterator<Item = IncomingMessages> + '_ {
+        self.meldungen
+            .iter()
+            .map(|(art, _)| *art)
+            .filter(|art| *art != IncomingMessages::Error)
+    }
+}
+
 fn snapshot(client: &Client, kontrakt: &Contract) -> Result<AbgeschlosseneAufnahme, Befund> {
     client
         .switch_market_data_type(MarketDataType::Delayed)
@@ -331,8 +340,9 @@ fn aufnahme(wurzel: &Path, isin: Option<&str>) -> Result<(), Befund> {
     }
     client.disconnect();
 
-    let erwartet: Vec<_> = daten.meldungen.iter().map(|(art, _)| *art).collect();
-    let roh = rohdaten::lese(&tap.0, daten.anfrage, &erwartet).map_err(|_| Befund::Rohbeleg)?;
+    let erwartet: Vec<_> = daten.kursrahmen().collect();
+    let roh = rohdaten::lese(&tap.0, daten.anfrage, &erwartet, papier.konto())
+        .map_err(|_| Befund::Rohbeleg)?;
     depot_sammler::sammeln::lege_ab(
         &wurzel.join("daten/roh"),
         "ibkr-kursprobe",
@@ -412,7 +422,7 @@ mod tests {
         Ok([&laenge.to_be_bytes()[..], &body].concat())
     }
 
-    fn testbroker(strom: &mut TcpStream) -> io::Result<Vec<u8>> {
+    fn testbroker(strom: &mut TcpStream) -> io::Result<(Vec<u8>, Vec<u8>)> {
         use IncomingMessages as M;
         strom.set_read_timeout(Some(Duration::from_secs(3)))?;
         strom.set_write_timeout(Some(Duration::from_secs(3)))?;
@@ -429,7 +439,7 @@ mod tests {
             )
         );
         protobuf(strom, M::NextValidId, &[0x08, 41])?;
-        let mut tap = protobuf(strom, M::ManagedAccounts, b"\x0a\x07DU12345")?;
+        let konto = protobuf(strom, M::ManagedAccounts, b"\x0a\x07DU12345")?;
 
         let typ = paket_lesen(strom)?;
         let kopf = (OutgoingMessages::RequestMarketDataType as i32)
@@ -461,29 +471,35 @@ mod tests {
             rest = danach;
         }
         id.insert(0, 0x08);
-        tap.extend(protobuf(
+        let typ = protobuf(strom, M::MarketDataType, &[&id[..], &[0x10, 3]].concat())?;
+        let text = b"Fiktiver Hinweis fuer DU54321";
+        let textlaenge = u8::try_from(text.len()).map_err(io::Error::other)?;
+        // Requestgebundener Error-Code 10167 mit Freitext, ein nichtterminaler Notice.
+        let hinweis = protobuf(
             strom,
-            M::MarketDataType,
-            &[&id[..], &[0x10, 3]].concat(),
-        )?);
+            M::Error,
+            &[&id[..], &[0x18, 0xb7, 0x4f, 0x22, textlaenge], text].concat(),
+        )?;
         let preis = 127.5_f64.to_le_bytes();
-        tap.extend(protobuf(
+        let preis = protobuf(
             strom,
             M::TickPrice,
             &[&id[..], &[0x10, 68, 0x19], &preis].concat(),
-        )?);
+        )?;
         let zeit = crate::jetzt()
             .and_then(|zeit| zeit.sekunden().checked_sub(60))
             .ok_or_else(|| io::Error::other("Synthetische Testzeit fehlt"))?
             .to_string();
         let laenge = u8::try_from(zeit.len()).map_err(io::Error::other)?;
-        tap.extend(protobuf(
+        let zeit = protobuf(
             strom,
             M::TickString,
             &[&id[..], &[0x10, 88, 0x1a, laenge], zeit.as_bytes()].concat(),
-        )?);
-        tap.extend(protobuf(strom, M::TickSnapshotEnd, &id)?);
-        Ok(tap)
+        )?;
+        let ende = protobuf(strom, M::TickSnapshotEnd, &id)?;
+        let tap = [&konto[..], &typ, &hinweis, &preis, &zeit, &ende].concat();
+        let kursroh = [typ, preis, zeit, ende].concat();
+        Ok((tap, kursroh))
     }
 
     #[test]
@@ -524,18 +540,20 @@ mod tests {
         let daten =
             snapshot(&client, &vertrag).map_err(|fehler| io::Error::other(fehler.code()))?;
         client.disconnect();
-        let tap = fake
+        let (tap, erwartet_roh) = fake
             .join()
             .map_err(|_| io::Error::other("Testbroker abgebrochen"))??;
         assert!(matches!(daten.meldungen.as_slice(), [
             (IncomingMessages::MarketDataType, Inhalt::Typ(MarketDataType::Delayed)),
+            (IncomingMessages::Error, Inhalt::Hinweis(10167)),
             (IncomingMessages::TickPrice, Inhalt::Preis(TickType::DelayedLast, preis)),
             (IncomingMessages::TickString, Inhalt::Text(TickType::DelayedLastTimestamp, zeit)),
             (IncomingMessages::TickSnapshotEnd, Inhalt::Ende),
         ] if preis == "127.5" && zeit.parse::<i64>().is_ok_and(|handel| handel < daten.abruf.sekunden())));
-        let erwartet: Vec<_> = daten.meldungen.iter().map(|(art, _)| *art).collect();
+        let erwartet: Vec<_> = daten.kursrahmen().collect();
         let roh = rohdaten::auswahl(&tap, daten.anfrage, &erwartet).map_err(io::Error::other)?;
-        assert!(!roh.windows(7).any(|fenster| fenster == b"DU12345"));
+        assert!(tap.windows(7).any(|fenster| fenster == b"DU54321"));
+        assert_eq!(roh, erwartet_roh);
         let sap = Isin::neu("DE0007164600").map_err(|_| io::Error::other("Test-ISIN"))?;
         let kontrakt = Kontrakt {
             id: 123,
@@ -563,7 +581,7 @@ mod tests {
             &Grenzen::standard(),
         )
         .map_err(|befund| io::Error::other(Befund::from(befund).code()))?;
-        assert_eq!(beleg.roh(), depot_kern::abdruck::sha256_hex(&roh));
+        assert_eq!(beleg.roh(), depot_kern::abdruck::sha256_hex(&erwartet_roh));
         Ok(())
     }
 

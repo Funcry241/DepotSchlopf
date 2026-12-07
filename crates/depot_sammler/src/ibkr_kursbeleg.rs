@@ -40,14 +40,16 @@ pub struct Nachricht<'a> {
     pub inhalt: Meldung<'a>,
 }
 
-/// Dekodierte Nachrichten und unveränderte Rohantwort derselben Anfrage.
+/// Dekodierte Nachrichten und unveränderte Marktdaten-Frames derselben Anfrage.
 #[derive(Debug)]
 pub struct Aufnahme<'a> {
     pub anfrage: i32,
     pub abruf: Zeitpunkt,
     /// Aufzeichnungen und synthetische Proben behalten ihre eigene Herkunft.
     pub herkunft: Herkunft,
+    /// Einschließlich der für die Auswertung relevanten Broker-Hinweis- und Fehlercodes.
     pub nachrichten: &'a [Nachricht<'a>],
+    /// Ohne Broker-Hinweis- und Fehlerframes, die freien Text enthalten können.
     pub roh: &'a [u8],
 }
 
@@ -76,10 +78,11 @@ fn eindeutiger_wert<T: Eq>(ziel: &mut Option<T>, wert: T) -> Result<(), Unbrauch
 
 /// Wertet einen abgeschlossenen Snapshot lesend aus. Preis und Handelszeit müssen aus
 /// derselben Anfrage stammen. Weitere reguläre Ticks verändern den Kurs nicht und bleiben
-/// in der Rohantwort, deren vollständiger Inhalt in den Beleg eingeht.
+/// unverändert in den Rohdaten. Der gesamte übergebene Marktdatenanteil geht in den Beleg ein.
 ///
-/// Der Aufrufer liefert als `roh` der Aufnahme dieselben unveränderten Antwortbytes, aus denen
-/// er die Nachrichten dekodiert hat. Die Auswertung schreibt weder ins Journal noch zum Broker.
+/// Der Aufrufer lässt Broker-Hinweis- und Fehlerframes aus `roh` weg. Deren dekodierte Codes
+/// werden in `nachrichten` weiterhin ausgewertet. Die Auswertung schreibt weder ins Journal
+/// noch zum Broker.
 pub fn auswerten(
     angefragt: &Kontrakt<'_>,
     bestaetigt: &Kontrakt<'_>,

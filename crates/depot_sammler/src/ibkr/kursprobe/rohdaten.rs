@@ -1,5 +1,5 @@
 //! Der ibapi-Byte-Tap enthält die ganze Verbindung. Für den Kursbeleg übernehmen
-//! wir daraus ausschließlich die unveränderten Frames der Snapshot-Anfrage.
+//! wir daraus ausschließlich die unveränderten Marktdaten-Frames der Snapshot-Anfrage.
 
 use std::fs::{self, File};
 use std::io::Read as _;
@@ -49,7 +49,6 @@ fn anfragekennung(mut felder: &[u8]) -> Result<Option<i32>, &'static str> {
             _ => return Err(ROH_FEHLT),
         }
     }
-    // Ein globaler Fehler kann -1 enthalten und gehört nie zu dieser Anfrage.
     Ok(anfrage.and_then(|id| i32::try_from(id).ok()))
 }
 
@@ -62,8 +61,7 @@ fn snapshotart(rahmen: &[u8]) -> Option<(IncomingMessages, &[u8])> {
     let art = IncomingMessages::from(wire_id.checked_sub(PROTO_OFFSET)?);
     matches!(
         art,
-        IncomingMessages::Error
-            | IncomingMessages::MarketDataType
+        IncomingMessages::MarketDataType
             | IncomingMessages::TickPrice
             | IncomingMessages::TickSize
             | IncomingMessages::TickString
@@ -112,6 +110,7 @@ pub(super) fn lese(
     ordner: &Path,
     anfrage: i32,
     erwartet: &[IncomingMessages],
+    konto: &str,
 ) -> Result<Vec<u8>, &'static str> {
     let mut tap = None;
     for eintrag in fs::read_dir(ordner).map_err(|_| ROH_FEHLT)? {
@@ -137,7 +136,20 @@ pub(super) fn lese(
     if u64::try_from(bytes.len()).map_err(|_| ROH_FEHLT)? > MAX_BYTES {
         return Err(ROH_FEHLT);
     }
-    auswahl(&bytes, anfrage, erwartet)
+    let roh = auswahl(&bytes, anfrage, erwartet)?;
+    pruefe_kontonummer(&roh, konto)?;
+    Ok(roh)
+}
+
+fn pruefe_kontonummer(roh: &[u8], konto: &str) -> Result<(), &'static str> {
+    if konto.is_empty()
+        || roh
+            .windows(konto.len())
+            .any(|stelle| stelle == konto.as_bytes())
+    {
+        return Err(ROH_FEHLT);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -167,6 +179,12 @@ mod tests {
         assert_eq!(roh, [&typ[..], &preis, &ende].concat());
         assert!(!roh.windows(7).any(|fenster| fenster == b"DU12345"));
         Ok(())
+    }
+
+    #[test]
+    fn kontonummer_im_kandidaten_bleibt_ein_rohbelegfehler() {
+        assert_eq!(pruefe_kontonummer(b"xDU12345x", "DU12345"), Err(ROH_FEHLT));
+        assert_eq!(pruefe_kontonummer(b"x12345x", "DU12345"), Ok(()));
     }
 
     #[test]
