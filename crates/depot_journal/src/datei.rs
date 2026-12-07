@@ -930,9 +930,11 @@ impl Journal {
             Art::Auftrag => Err(JournalFehler::Abgelehnt(
                 "Aufträge entstehen nur über reserviere_auftrag".into(),
             )),
-            Art::Zustand | Art::Stopp | Art::IbkrPilot => Err(JournalFehler::Abgelehnt(
-                "Auftragszustände entstehen nur über melde und gleiche_ab".into(),
-            )),
+            Art::Zustand | Art::Stopp | Art::IbkrPilot | Art::Ausstiegsabgleich => {
+                Err(JournalFehler::Abgelehnt(
+                    "Auftragszustände entstehen nur über melde und gleiche_ab".into(),
+                ))
+            }
             Art::IbkrPapierStart => Err(JournalFehler::Abgelehnt(
                 "IBKR-Papiereröffnung nur über eroeffne_ibkr_papier".into(),
             )),
@@ -1252,9 +1254,20 @@ impl Journal {
         &mut self,
         topf: TopfId,
         auftrag: &GenehmigterAuftrag,
-        ausstiegsreserve: Option<Cent>,
+        ausstiegsreserve: Option<crate::stand::AusstiegsreserveBeleg>,
     ) -> Result<(), JournalFehler> {
         self.schreibe_eintrag(Art::Auftrag, &beleg_text(topf, auftrag, ausstiegsreserve))
+    }
+
+    pub(crate) fn schreibe_ausstiegsabgleich(
+        &mut self,
+        verkauf: u64,
+        kaeufer: &[u64],
+    ) -> Result<(), JournalFehler> {
+        self.schreibe_eintrag(
+            Art::Ausstiegsabgleich,
+            &crate::stand::ausstiegsabgleich_text(verkauf, kaeufer),
+        )
     }
 
     /// Stellt ein abgeschlossenes Journal im Format 1 auf Format 2 um (K16-02). Seine Auftraege

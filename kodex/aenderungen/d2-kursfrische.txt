@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Kursalter je freiwilligem Papierauftrag vor Reservierung und erneut vor Versand prüfen
+pfade:
+crates/depot_sim/src/lauf.rs
+crates/depot_sim/src/lauf/versand_tests.rs
+crates/depot_sim/src/papiertag.rs
+crates/depot_sim/src/schattenkandidaten.rs

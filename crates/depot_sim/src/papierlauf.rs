@@ -10,7 +10,7 @@ use depot_kern::{Cent, Datum, Rundung, Topf, TopfId, Universum, Zeitpunkt};
 
 use crate::lauf::Beteiligte;
 use crate::papierdatei::Papierdatei;
-use crate::papiertag::{Ausgang, papiertag_mit_uhr, tageskurse};
+use crate::papiertag::{Ausgang, papiertag_mit_modellreserve, tageskurse};
 use crate::szenario::Berater;
 
 /// Papiergeld je Topf beim ersten Papiertag: 5.000 Euro fuer Dachs (Topf A) und Maus (Topf B).
@@ -194,14 +194,8 @@ pub fn papier_starten(
             beteiligte.maus,
         );
     }
-    let ausgang = papiertag_mit_uhr(
-        &mut j,
-        heute,
-        universum,
-        &start,
-        &mut beteiligte,
-        Some(&uhr),
-    );
+    let ausgang =
+        papiertag_mit_modellreserve(&mut j, heute, universum, &start, &mut beteiligte, &uhr);
     if let Some(f) = konto.fehler() {
         return Err(format!(
             "Papierkonto nicht geschrieben: {f}. Papierkonto und Journal weichen ab; der nächste Lauf hält an"

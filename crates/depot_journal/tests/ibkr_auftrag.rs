@@ -1881,7 +1881,12 @@ fn pruefe_buchung(
         0
     };
     let grenzen = Grenzen::standard();
-    let frei = if rest == 0 {
+    let ausstiegsreserve = if zustand.offen() || gebucht > 0 {
+        LANGFRIST.ordergebuehr_max
+    } else {
+        Cent::NULL
+    };
+    let kaufdeckung = if rest == 0 {
         bargeld
     } else {
         let restvolumen = auftrag.limit.mal_stueck(rest).ok_or("Restvolumen")?;
@@ -1891,12 +1896,16 @@ fn pruefe_buchung(
             .and_then(|wert| wert.checked_sub(restgebuehr))
             .ok_or("Verfügbares Bargeld")?
     };
+    let frei = kaufdeckung
+        .checked_sub(ausstiegsreserve)
+        .ok_or("Bargeld nach Ausstiegsreserve")?;
     assert_eq!(lage.zustand, zustand);
     assert_eq!(lage.gefuellt(), gebucht);
     assert_eq!(lage.offen_stueck(), rest);
     assert_eq!(lage.ausfuehrungen.len(), usize::from(gebucht > 0));
     assert_eq!(topf.stueck(&auftrag.isin), gebucht);
     assert_eq!(topf.bargeld(), bargeld);
+    assert_eq!(stand.ausstiegsreserve(1), Some(ausstiegsreserve));
     assert_eq!(
         depot_journal::verfuegbar(&grenzen, stand, TopfId::A),
         Some(frei)

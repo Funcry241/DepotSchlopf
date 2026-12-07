@@ -45,6 +45,9 @@ use crate::schattenkandidaten::{self, Phase};
 use crate::szenario::{Berater, KEINE_VERWERTBARE_ANTWORT, Lage, Szenario, Tag};
 use crate::teilveto::Urteilsfolge;
 
+#[cfg(test)]
+mod versand_tests;
+
 /// Wer im Journal begruendet, ausser Dachs und Maus.
 const DATEN: &str = "Daten";
 const WAECHTER: &str = "Waechter";
@@ -306,6 +309,7 @@ pub fn lauf(
         let fehler = pruefe_kurse(&grenzen, &s.universum, tag.datum, &tag.kurse, vortag);
         if fertig.is_none_or(|(index, _)| i > index) {
             let z = Zyklus {
+                ausstiegsreserve: Modellreserve::Aus,
                 anlass_pruefen: false,
                 grenzen: &grenzen,
                 universum: &s.universum,
@@ -314,6 +318,7 @@ pub fn lauf(
                 nr,
                 abdruck,
                 uhr: None,
+                pruefe_versandfrische: false,
                 vollstaendige_kurse: false,
                 gesperrt: &BTreeSet::new(),
                 bewertung: &tag.kurse,
@@ -428,8 +433,15 @@ pub(crate) struct Beteiligte<'a, 'b, 'c> {
     pub(crate) anlass_pruefen: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Modellreserve {
+    Aus,
+    Belegen,
+}
+
 /// Was fuer einen Tag fest ist.
 pub(crate) struct Zyklus<'a> {
+    pub(crate) ausstiegsreserve: Modellreserve,
     pub(crate) anlass_pruefen: bool,
     pub(crate) grenzen: &'a Grenzen,
     /// Was gehandelt werden darf (Positivliste).
@@ -441,8 +453,10 @@ pub(crate) struct Zyklus<'a> {
     pub(crate) nr: u32,
     /// Abdruck der Vorgeschichte bis einschliesslich dieses Tages.
     pub(crate) abdruck: &'a str,
-    /// Reale Versandzeit im Papiertag. Die historische Beispielszenario-Simulation hat keine Uhr.
+    /// Versandzeit im Papiertag, bei historischer Wiedergabe fest vorgegeben.
     pub(crate) uhr: Option<&'a dyn Fn() -> Option<Zeitpunkt>>,
+    /// Nur ein Papiertag mit laufender Uhr kann während der Auftragsbearbeitung altern.
+    pub(crate) pruefe_versandfrische: bool,
     pub(crate) vollstaendige_kurse: bool,
     pub(crate) gesperrt: &'a BTreeSet<Isin>,
     pub(crate) bewertung: &'a Kurse,
@@ -2428,6 +2442,68 @@ fn fuehre_aus(
     fuehre_aus_mit_kern(j, z, id, auftraege, vorschlag, konto, None)
 }
 
+fn versandzeit(z: &Zyklus<'_>) -> Result<Option<Zeitpunkt>, LaufFehler> {
+    z.uhr
+        .map(|uhr| {
+            uhr()
+                .filter(|zeit| *zeit >= z.tag.kurse.stand())
+                .ok_or_else(|| halt("Keine verlässliche Versandzeit"))
+        })
+        .transpose()
+}
+
+fn kurs_zum_versand_frisch(z: &Zyklus<'_>, isin: &Isin, morgens: bool, zeit: Zeitpunkt) -> bool {
+    let kurs = &z.tag.kurse;
+    let bezug = if morgens {
+        kurs.abruf(isin)
+    } else {
+        kurs.eintrag(isin).map(depot_kern::Kurs::zeitpunkt)
+    };
+    bezug
+        .and_then(|bezug| zeit.sekunden_seit(bezug))
+        .is_some_and(|alter| alter <= z.grenzen.kurs_hoechstalter_s())
+}
+
+fn belege_abgelaufenen_auftrag(
+    j: &mut Journal,
+    tag: &Tag,
+    topf: &str,
+    nr: u64,
+    isin: &Isin,
+) -> Result<(), LaufFehler> {
+    begruende(
+        j,
+        tag,
+        AUFTRAGSSTELLE,
+        &format!("{topf}: Auftrag {nr} ({isin}): Kurs abgelaufen, kein Versand."),
+    )
+}
+
+fn sende_auftrag(
+    j: &mut Journal,
+    a: &GenehmigterAuftrag,
+    konto: &mut dyn Broker,
+    versand: Option<Zeitpunkt>,
+) -> Result<Sendeantwort, LaufFehler> {
+    let meldung = match versand {
+        Some(zeit) => {
+            let frist = papierorder_schluss(&a.auftrag().isin, zeit)
+                .ok_or_else(|| halt("Keine Börsenfrist für den Auftrag"))?;
+            Meldung::GesendetAm(zeit, frist)
+        }
+        None => Meldung::Gesendet,
+    };
+    j.melde(a.auftrag().kennung.nr(), &meldung)
+        .map_err(journal)?;
+    let antwort = match versand {
+        Some(zeit) => konto.sende_am(a, zeit),
+        None => konto.sende(a),
+    };
+    // Ist das Konto nicht gesichert, bestaetigt das Journal nichts mehr davon (K23-01).
+    pruefe_stoerung(&*konto)?;
+    Ok(antwort)
+}
+
 fn fuehre_aus_mit_kern(
     j: &mut Journal,
     z: &Zyklus<'_>,
@@ -2448,20 +2524,31 @@ fn fuehre_aus_mit_kern(
         .wissensstichtag(tag.datum)
         .is_some_and(depot_kern::liste::morgenlauf);
     for a in auftraege {
-        if morgens
-            && !depot_kern::liste::boerse_von(&a.auftrag().isin)
-                .is_some_and(|b| b.handelstag(tag.datum))
+        let isin = &a.auftrag().isin;
+        if morgens && !depot_kern::liste::boerse_von(isin).is_some_and(|b| b.handelstag(tag.datum))
         {
             begruende(
                 j,
                 tag,
                 AUFTRAGSSTELLE,
-                &format!("{t}: {} heute börsenfrei, kein Versand.", a.auftrag().isin),
+                &format!("{t}: {isin} heute börsenfrei, kein Versand."),
             )?;
             continue;
         }
         let nr = a.auftrag().kennung.nr();
-        match j.reserviere_auftrag(z.grenzen, id, a) {
+        let pruefe_frische = z.pruefe_versandfrische && !a.beleg().anlass.zwingend();
+        if pruefe_frische
+            && !versandzeit(z)?.is_some_and(|zeit| kurs_zum_versand_frisch(z, isin, morgens, zeit))
+        {
+            belege_abgelaufenen_auftrag(j, tag, t, nr, isin)?;
+            continue;
+        }
+        let reservierung = if z.ausstiegsreserve == Modellreserve::Belegen {
+            j.reserviere_papiermodell_auftrag(z.grenzen, id, a)
+        } else {
+            j.reserviere_auftrag(z.grenzen, id, a)
+        };
+        match reservierung {
             Ok(()) => {}
             Err(JournalFehler::Abgelehnt(grund)) => {
                 begruende(
@@ -2474,34 +2561,22 @@ fn fuehre_aus_mit_kern(
             }
             Err(e) => return Err(journal(e)),
         }
-        if kern == Some(&a.auftrag().isin) {
+        if kern == Some(isin) {
             begruende(j, tag, crate::kernanlage::KERNANLAGE, &nr.to_string())?;
         }
         belege_kauf(j, z, a.auftrag(), vorschlag)?;
-        let versand = z
-            .uhr
-            .map(|uhr| {
-                uhr()
-                    .filter(|zeit| *zeit >= tag.kurse.stand())
-                    .ok_or_else(|| halt("Keine verlässliche Versandzeit"))
-            })
-            .transpose()?;
-        let meldung = match versand {
-            Some(zeit) => {
-                let frist = papierorder_schluss(&a.auftrag().isin, zeit)
-                    .ok_or_else(|| halt("Keine Börsenfrist für den Auftrag"))?;
-                Meldung::GesendetAm(zeit, frist)
-            }
-            None => Meldung::Gesendet,
-        };
-        j.melde(nr, &meldung).map_err(journal)?;
-        let antwort = match versand {
-            Some(zeit) => konto.sende_am(a, zeit),
-            None => konto.sende(a),
-        };
-        // Ist das Konto nicht gesichert, bestaetigt das Journal nichts mehr davon (K23-01).
-        pruefe_stoerung(&*konto)?;
-        match antwort {
+        let versand = versandzeit(z);
+        // Die dauerhaften Belege können Zeit gekostet haben. Eine noch ungesendete
+        // Reservierung lässt sich sicher aufheben.
+        if pruefe_frische
+            && !matches!(versand, Ok(Some(zeit)) if kurs_zum_versand_frisch(z, isin, morgens, zeit))
+        {
+            j.melde(nr, &Meldung::Verworfen).map_err(journal)?;
+            let _ = versand?;
+            belege_abgelaufenen_auftrag(j, tag, t, nr, isin)?;
+            continue;
+        }
+        match sende_auftrag(j, a, konto, versand?)? {
             Sendeantwort::Angenommen => j.melde(nr, &Meldung::Angenommen).map_err(journal)?,
             Sendeantwort::Abgelehnt(grund) => {
                 j.melde(nr, &Meldung::Abgelehnt).map_err(journal)?;
@@ -2671,6 +2746,7 @@ mod tests {
         let uhr = || Some(zeit);
         let grenzen = Grenzen::standard();
         let z = Zyklus {
+            ausstiegsreserve: Modellreserve::Aus,
             anlass_pruefen: true,
             grenzen: &grenzen,
             universum: &Universum::neu(vec![]),
@@ -2679,6 +2755,7 @@ mod tests {
             nr: 2,
             abdruck: "Probe",
             uhr: Some(&uhr),
+            pruefe_versandfrische: false,
             vollstaendige_kurse: true,
             gesperrt: &BTreeSet::new(),
             bewertung: &tag.kurse,
@@ -2873,6 +2950,7 @@ mod tests {
             ereignisse: Vec::new(),
         };
         let z = Zyklus {
+            ausstiegsreserve: Modellreserve::Aus,
             anlass_pruefen: false,
             grenzen: &Grenzen::standard(),
             universum: &Universum::default(),
@@ -2881,6 +2959,7 @@ mod tests {
             nr: 1,
             abdruck: "Probe",
             uhr: None,
+            pruefe_versandfrische: false,
             vollstaendige_kurse: true,
             gesperrt: &BTreeSet::new(),
             bewertung: &tag.kurse,
@@ -2988,6 +3067,7 @@ mod tests {
         let mut konto =
             crate::Papierkonto::eroeffne(&s.start).ok_or_else(|| halt("Papierkonto"))?;
         let z = Zyklus {
+            ausstiegsreserve: Modellreserve::Aus,
             anlass_pruefen: false,
             grenzen: &Grenzen::standard(),
             universum: &s.universum,
@@ -2996,6 +3076,7 @@ mod tests {
             nr: 1,
             abdruck: &"a".repeat(64),
             uhr: None,
+            pruefe_versandfrische: false,
             vollstaendige_kurse: true,
             gesperrt: &BTreeSet::new(),
             bewertung: &tag.kurse,
@@ -3039,6 +3120,7 @@ mod tests {
         let uhr = || jetzt.get();
         let grenzen = Grenzen::standard();
         let zyklus = Zyklus {
+            ausstiegsreserve: Modellreserve::Aus,
             anlass_pruefen: false,
             grenzen: &grenzen,
             universum: &szenario.universum,
@@ -3047,6 +3129,7 @@ mod tests {
             nr: 1,
             abdruck: "Probe",
             uhr: Some(&uhr),
+            pruefe_versandfrische: false,
             vollstaendige_kurse: true,
             gesperrt: &BTreeSet::new(),
             bewertung: &tag.kurse,
@@ -3343,6 +3426,7 @@ mod wiederholung_tests {
         let zeit = p.tag.kurse.stand();
         let uhr = move || Some(zeit);
         let z = Zyklus {
+            ausstiegsreserve: Modellreserve::Aus,
             anlass_pruefen,
             grenzen: &p.grenzen,
             universum: &p.universum,
@@ -3351,6 +3435,7 @@ mod wiederholung_tests {
             nr: 2,
             abdruck: "Probe",
             uhr: Some(&uhr),
+            pruefe_versandfrische: false,
             vollstaendige_kurse: true,
             gesperrt: &BTreeSet::new(),
             bewertung: &p.tag.kurse,

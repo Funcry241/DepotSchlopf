@@ -24,7 +24,7 @@ use depot_regelwerk::{GenehmigterAuftrag, Richtung};
 
 use crate::auftrag::{AuftragsZustand, Ausfuehrung, Meldung};
 use crate::datei::{Journal, JournalFehler};
-use crate::stand::Stand;
+use crate::stand::{AusstiegsreserveBeleg, Stand};
 
 /// Wie das Konto einen Auftrag fuehrt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,18 +120,23 @@ pub enum Abweichung {
 }
 
 /// Bargeld eines Topfes, das noch fuer einen Kauf frei ist: Bargeld minus aller offenen Kaeufe
-/// am Limit samt Gebuehr. Gefuellte, noch nicht abgerechnete Erloese zaehlen schon (#311 H1a);
+/// am Limit samt Gebuehr und die aktiven Ausstiegsreserven. Gefuellte, noch nicht abgerechnete
+/// Erloese zaehlen schon (#311 H1a);
 /// was damit gekauft wird, sperrt `Stand::vor_valuta` gegen freiwillige Verkaeufe.
 ///
 /// Offene Tauschkäufe (#311 H1b) rechnen zusätzlich den schlechtesten Erlös der offenen
-/// Verkäufe ein, an denen sie hängen; ein Tauschkauf, dessen Verkauf ungefüllt endete, bindet
-/// nichts mehr.
+/// Verkäufe ein, an denen sie hängen; bei einem Tauschkauf, dessen Verkauf ungefüllt endete,
+/// bleibt keine Kauforderreserve gebunden.
 pub fn verfuegbar(grenzen: &Grenzen, stand: &Stand, topf: TopfId) -> Option<Cent> {
     verfuegbar_mit(grenzen, stand, topf, &[])
 }
 
 fn verfuegbar_mit(grenzen: &Grenzen, stand: &Stand, topf: TopfId, nach: &[u64]) -> Option<Cent> {
-    let mut frei = stand.toepfe().get(&topf)?.bargeld();
+    let mut frei = stand
+        .toepfe()
+        .get(&topf)?
+        .bargeld()
+        .checked_sub(stand.gebundene_ausstiegsreserven(topf, None)?)?;
     let mut verkaeufe = nach.to_vec();
     for l in stand.offene_auftraege() {
         if l.beleg.topf == topf && l.beleg.richtung == Richtung::Kauf && !stand.tausch_unmoeglich(l)
@@ -154,11 +159,12 @@ fn kaufbedarf(grenzen: &Grenzen, limit: Cent, stueck: u64) -> Option<Cent> {
 
 /// Prueft die Deckung eines neuen Auftrags (R37). Die Stueck eines Verkaufs prueft das Journal
 /// beim Anwenden fuer jeden Eintrag, auch beim Oeffnen.
-pub(crate) fn pruefe_deckung(
+fn pruefe_deckung(
     grenzen: &Grenzen,
     stand: &Stand,
     topf: TopfId,
     auftrag: &GenehmigterAuftrag,
+    ausstiegsreserve: Option<AusstiegsreserveBeleg>,
 ) -> Result<(), String> {
     if auftrag.beleg().grenzen_abdruck != grenzen.fingerabdruck() {
         return Err("Auftrag unter anderen Grenzen genehmigt".into());
@@ -167,7 +173,10 @@ pub(crate) fn pruefe_deckung(
     if a.richtung == Richtung::Kauf {
         let frei = verfuegbar_mit(grenzen, stand, topf, auftrag.nach())
             .ok_or("Deckung nicht berechenbar")?;
-        let bedarf = kaufbedarf(grenzen, a.limit, a.stueck).ok_or("Deckung: Überlauf")?;
+        let betrag = ausstiegsreserve.map_or(Cent::NULL, AusstiegsreserveBeleg::betrag);
+        let bedarf = kaufbedarf(grenzen, a.limit, a.stueck)
+            .and_then(|kauf| kauf.checked_add(betrag))
+            .ok_or("Deckung: Überlauf")?;
         if bedarf > frei {
             return Err(format!(
                 "keine Deckung: Kauf braucht {} Cent mit Gebühr, frei sind {} Cent",
@@ -288,8 +297,37 @@ impl Journal {
             &Grenzen::standard(),
             TopfId::A,
             auftrag,
-            Some(LANGFRIST.ordergebuehr_max),
+            Some(AusstiegsreserveBeleg::IbkrLangfrist(
+                LANGFRIST.ordergebuehr_max,
+            )),
         )
+    }
+
+    /// Reservierung für den laufenden internen Papierhandel. Eine Kauforder enthält
+    /// die Modellgebühr für den späteren Ausstieg auf Basis des genehmigten Volumens.
+    ///
+    /// # Errors
+    /// Wie `reserviere_auftrag`, außerdem bei nicht berechenbarer Modellgebühr.
+    pub fn reserviere_papiermodell_auftrag(
+        &mut self,
+        grenzen: &Grenzen,
+        topf: TopfId,
+        auftrag: &GenehmigterAuftrag,
+    ) -> Result<(), JournalFehler> {
+        let a = auftrag.auftrag();
+        let ausstiegsreserve = if a.richtung == Richtung::Kauf {
+            let betrag = a
+                .limit
+                .mal_stueck(a.stueck)
+                .and_then(|volumen| grenzen.gebuehren().fuer(volumen))
+                .ok_or_else(|| {
+                    JournalFehler::Abgelehnt("Modellgebühr des Ausstiegs nicht berechenbar".into())
+                })?;
+            Some(AusstiegsreserveBeleg::Papiermodell(betrag))
+        } else {
+            None
+        };
+        self.reserviere_mit_ausstiegsbetrag(grenzen, topf, auftrag, ausstiegsreserve)
     }
 
     fn reserviere_mit_ausstiegsbetrag(
@@ -297,14 +335,15 @@ impl Journal {
         grenzen: &Grenzen,
         topf: TopfId,
         auftrag: &GenehmigterAuftrag,
-        ausstiegsreserve: Option<Cent>,
+        ausstiegsreserve: Option<AusstiegsreserveBeleg>,
     ) -> Result<(), JournalFehler> {
         if self.stand().format() != crate::stand::FORMAT {
             return Err(JournalFehler::Abgelehnt(
                 "Journal im Format 1: vor dem ersten neuen Auftrag stelle_um".into(),
             ));
         }
-        pruefe_deckung(grenzen, self.stand(), topf, auftrag).map_err(JournalFehler::Abgelehnt)?;
+        pruefe_deckung(grenzen, self.stand(), topf, auftrag, ausstiegsreserve)
+            .map_err(JournalFehler::Abgelehnt)?;
         self.schreibe_auftrag(topf, auftrag, ausstiegsreserve)
     }
 
@@ -346,7 +385,47 @@ impl Journal {
             }
         }
         aus.extend(abweichungen(self.stand(), &konto.auszug()));
+        if aus.is_empty() {
+            self.gleiche_ausstiegsreserven_ab(konto, &mut aus)?;
+        }
         Ok(aus)
+    }
+
+    fn gleiche_ausstiegsreserven_ab(
+        &mut self,
+        konto: &dyn Konto,
+        abweichungen: &mut Vec<Abweichung>,
+    ) -> Result<(), JournalFehler> {
+        let verkaeufe = self.stand().abgleichsreife_ausstiege();
+        for &nr in verkaeufe.keys() {
+            let belegt =
+                self.stand()
+                    .auftrag(nr)
+                    .zip(konto.order(nr))
+                    .is_some_and(|(lage, order)| {
+                        matches!(
+                            (lage.zustand, order.status),
+                            (AuftragsZustand::Gefuellt, KontoStatus::Gefuellt)
+                                | (AuftragsZustand::Storniert, KontoStatus::Storniert)
+                                | (AuftragsZustand::Verfallen, KontoStatus::Verfallen)
+                        ) && lage.ausfuehrungen == order.ausfuehrungen
+                            && lage.versand.zip(lage.frist) == order.versand
+                    });
+            if !belegt {
+                abweichungen.push(Abweichung::Unbuchbar {
+                    nr,
+                    grund:
+                        "Abschließender Verkauf für die Ausstiegsreserve nicht vollständig belegt"
+                            .into(),
+                });
+            }
+        }
+        if abweichungen.is_empty() {
+            for (nr, kaeufer) in verkaeufe {
+                self.schreibe_ausstiegsabgleich(nr, &kaeufer)?;
+            }
+        }
+        Ok(())
     }
 
     fn gleiche_auftrag_ab(

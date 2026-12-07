@@ -489,7 +489,7 @@ mod tests {
     use depot_kern::{Boerse, Kurs, Kurse, liste};
 
     use super::*;
-    use crate::Tag;
+    use crate::{Tag, lauf::Modellreserve};
 
     #[test]
     fn veto_loescht_den_kaufkandidaten_und_seine_daten_nicht() -> Result<(), String> {
@@ -526,8 +526,8 @@ mod tests {
         let uhr = || Some(bereit);
         let grenzen = Grenzen::standard();
         let universum = liste::als_universum(&liste::beobachtungsliste()?);
-        let gesperrt = BTreeSet::new();
         let zyklus = Zyklus {
+            ausstiegsreserve: Modellreserve::Aus,
             anlass_pruefen: false,
             grenzen: &grenzen,
             universum: &universum,
@@ -536,8 +536,9 @@ mod tests {
             nr: 1,
             abdruck: "Test",
             uhr: Some(&uhr),
+            pruefe_versandfrische: false,
             vollstaendige_kurse: false,
-            gesperrt: &gesperrt,
+            gesperrt: &BTreeSet::new(),
             bewertung: &tag.kurse,
         };
         let ordner =

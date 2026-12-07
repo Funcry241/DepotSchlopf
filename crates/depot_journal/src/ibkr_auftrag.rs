@@ -902,6 +902,7 @@ pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result
     }
     let gesperrt = match art {
         Art::Stopp
+        | Art::Ausstiegsabgleich
         | Art::Topf
         | Art::TopfUmbuchung
         | Art::Kapitalmassnahme
