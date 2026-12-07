@@ -157,3 +157,22 @@ html[data-betriebsprofil=papiergeld] {
 }
 
 section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--halt);border-inline-start-width:.5rem}section.not-halt h2{color:var(--halt)}section.not-halt button{border-color:var(--halt)}
+
+.papierpruefungen-tabelle { overflow-x: auto; }
+.papierpruefungen-tabelle td,
+.papierpruefungen-tabelle th { vertical-align: top; }
+.papierpruefungen-tabelle tr[id] { scroll-margin-top: 180px; }
+.papierpruefungen-tabelle td p { margin-block: 6px; }
+.papierabgleich-hilfe {
+  border: 2px solid var(--halt);
+  border-radius: 8px;
+  margin-block: 12px;
+  padding: 8px 12px;
+}
+.papierabgleich-hilfe summary {
+  color: var(--halt);
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 44px;
+  align-content: center;
+}

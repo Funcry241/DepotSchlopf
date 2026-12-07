@@ -1,6 +1,66 @@
 use super::*;
 
 #[test]
+fn papierpruefungen_buendeln_aktionen_und_zeigen_hilfe_bei_journalhalt() -> Result<(), String> {
+    use depot_journal::Journal;
+    use depot_kern::ibkr_papier::{ABGLEICH_HALT, ABGLEICH_OK, KONTO_DATEI};
+    use depot_kern::{Cent, Topf, TopfId};
+
+    let wurzel = ordner()?;
+    let d = dienst(wurzel.clone(), true);
+    let zeit = donnerstag(12, 0)?;
+    let konto = "DUR123456";
+    let daten = wurzel.join("daten");
+    fs::write(daten.join(KONTO_DATEI), konto).map_err(|e| e.to_string())?;
+    let ordner = daten.join("ibkr-papier").join(konto);
+    fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let pfad = ordner.join("journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let topf = Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?;
+    journal.setze_topf(&topf).map_err(|e| format!("{e:?}"))?;
+    drop(journal);
+
+    let seite = get(&d, "/einrichtung", zeit);
+    let (tabelle, _) = some(
+        seite
+            .split("aria-label=\"Papierprüfungen\"")
+            .nth(1)
+            .and_then(|teil| teil.split_once("</table>")),
+        "Tabelle",
+    )?;
+    for knopf in [
+        "Simulation testen",
+        "Papierabruf testen",
+        "Jetzt abgleichen",
+    ] {
+        assert_eq!(tabelle.matches(knopf).count(), 1);
+    }
+    assert!(!seite.contains("So behebst du den Halt"));
+    let tag = some(zeit.frankfurt_tag(), "Handelstag")?;
+    let beobachte = |titel: &str| {
+        Journal::oeffnen(&pfad)
+            .and_then(|mut j| j.beobachte(tag, titel))
+            .map_err(|e| format!("{e:?}"))
+    };
+    beobachte(&format!("{ABGLEICH_HALT} | IBKR-Papier-Halt: abgleich"))?;
+    let pruefungen = || get(&d, "/teil/papierpruefungen", zeit);
+    let halt = pruefungen();
+    assert!(halt.contains("Halt · Abweichung vom Papierjournal"));
+    assert!(halt.contains("</table></div><details id=\"papierabgleich-hilfe\""));
+    assert!(halt.contains("So behebst du den Halt"));
+    assert!(halt.contains("Kontoaktivität seit dem letzten erfolgreichen Abgleich"));
+    assert!(!halt.contains(konto));
+
+    beobachte(ABGLEICH_OK)?;
+    let erfolgreich = pruefungen();
+    assert!(erfolgreich.contains("Abgleich erfolgreich"));
+    assert!(!erfolgreich.contains("So behebst du den Halt"));
+    assert!(erfolgreich.contains("0 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt."));
+    Ok(())
+}
+
+#[test]
 fn erste_praxisstufe_zeigt_den_kontohinweis_bis_zum_speichern() -> Result<(), String> {
     let wurzel = ordner()?;
     let d = dienst(wurzel.clone(), true);
@@ -85,8 +145,8 @@ fn ibkr_papierkonto_in_der_oberflaeche_speichern_und_lesen() -> Result<(), Strin
     let (status, details) = some(ibkr.split_once("<details>"), "eingeklappte Bearbeitung")?;
     assert!(status.contains("class=\"gut\">✓ Papierkontonummer lokal gespeichert"));
     assert!(status.contains("Papierabruf testen"));
-    assert!(status.contains("03:00 Uhr Ortszeit"));
-    assert!(status.contains("am Wochenende meldest du dich wieder von Hand an"));
+    assert!(seite.contains("03:00 Uhr Ortszeit"));
+    assert!(seite.contains("Nach dem IBKR-Wochenreset"));
     assert!(!status.contains("name=\"konto\""));
     assert!(details.starts_with("<summary>Papierkontonummer ändern</summary>"));
     assert!(details.contains("<details><summary>Hilfe zur Einrichtung</summary>"));

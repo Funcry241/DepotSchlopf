@@ -626,6 +626,9 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
         "/teil/ibkr-depot" => antwort(200, HTML, ibkr_papier::depot(d).as_bytes()),
         "/teil/ibkr-einstiegslink" => antwort(200, HTML, ibkr_papier::einstiegslink(d).as_bytes()),
         "/teil/ibkr-papier" => antwort(200, HTML, ibkr_papier::status(d).as_bytes()),
+        "/teil/papierpruefungen" => {
+            antwort(200, HTML, ibkr_papier::pruefungen(d, jetzt).as_bytes())
+        }
         "/teil/papierdiagnose" => antwort(
             200,
             HTML,

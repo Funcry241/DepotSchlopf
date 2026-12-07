@@ -2953,7 +2953,7 @@ pub fn einrichtung(
 
 pub(crate) fn papierdiagnose_teil(token: &str, z: &Zustand) -> String {
     let art = Art::Papierdiagnose;
-    let mut html = auftrag_knopf(token, z, art, art.name(), false);
+    let mut html = auftrag_knopf(token, z, art, "Simulation testen", false);
     if let Some(lauf) = z
         .laufend
         .iter()
@@ -2963,9 +2963,11 @@ pub(crate) fn papierdiagnose_teil(token: &str, z: &Zustand) -> String {
         let (klasse, text) = ergebnis(lauf, z);
         let _ = write!(
             html,
-            "<p role=\"status\">Prüfung · <span class=\"{klasse}\">{text}</span></p>"
+            "<p role=\"status\"><span class=\"{klasse}\">{text}</span></p>"
         );
-        html.push_str(&protokoll(lauf, true));
+        html.push_str(&protokoll(lauf, false));
+    } else if z.auftrag_stand(art).is_none() {
+        html.push_str("<p class=\"leise\">Noch keine Simulation belegt.</p>");
     }
     html
 }
@@ -3035,13 +3037,6 @@ pub(crate) fn einrichtung_mit_update(
     if e.papier_freigabe.is_none() {
         s.push_str("<p id=\"papierfreigabe\" class=\"leise\">Derzeit wird keine Papierfreigabe angeboten. Den Betriebszustand siehst du oben.</p>");
     }
-    let _ = write!(
-        s,
-        "<div id=\"papierdiagnose\"><h3>Papierhandel</h3>\
-         <p>Prüft Kauf, Haltefrist, Verkauf und Kontoabgleich mit festen Kursen in einem Testkonto. Kein KI-Budget nötig.</p>\
-         <div data-teil=\"/teil/papierdiagnose\">{}</div></div>",
-        papierdiagnose_teil(token, z)
-    );
     let _ = write!(
         s,
         "<div id=\"papierdialog-test\"><h3>Windows-Dialog prüfen</h3>\
