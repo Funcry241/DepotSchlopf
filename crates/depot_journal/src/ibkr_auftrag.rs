@@ -291,12 +291,78 @@ pub enum Brokerausfall {
     Unvollstaendig,
 }
 
+/// Identität einer aktiven Order in ihrer ursprünglichen Papier-Sendesitzung.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StornoKennung {
+    pub konto: String,
+    pub referenz: String,
+    pub broker_id: u64,
+    pub api_order_id: i32,
+    pub client_id: i32,
+}
+
+impl StornoKennung {
+    fn passt(&self, order: &Brokerorder, client: i32) -> bool {
+        self.client_id == client && self.passt_zu(&order.konto, &order.referenz, order.broker_id)
+    }
+
+    fn passt_zu(&self, konto: &str, referenz: &str, broker_id: u64) -> bool {
+        self.konto == konto
+            && self.referenz == referenz
+            && self.broker_id == broker_id
+            && broker_id > 0
+            && self.api_order_id > 0
+            && self.client_id > 0
+    }
+}
+
+/// Der eigene Stornoversuch wurde bereits im Journal synchronisiert.
+#[derive(Debug)]
+pub struct EigenerStornoversuch<'a> {
+    kennung: &'a StornoKennung,
+}
+
+impl EigenerStornoversuch<'_> {
+    pub fn kennung(&self) -> &StornoKennung {
+        self.kennung
+    }
+}
+
+/// Die Antwort auf den eigenen Stornoversuch, einschließlich vollständiger Ordersicht.
+#[derive(Debug)]
+pub struct StornoAntwort {
+    pub kennung: StornoKennung,
+    pub order: Brokerorder,
+}
+
 /// Eine bestehende Transportsitzung. Ein Verbindungsverlust beendet den Versuch.
 /// Wiederverbinden oder intern erneut senden ist mit dieser Berechtigung unzulässig.
 pub trait Papiersender {
     /// Liest den tatsächlichen Peer-Port und alle vom Gateway gemeldeten Konten frisch.
     fn identitaet(&mut self) -> Result<(u16, Vec<String>), Brokerausfall>;
     fn sende(&mut self, order: &EuroTageslimit<'_>) -> Result<Brokerorder, Brokerausfall>;
+
+    /// Aktiver API-Client mit Unterstützung für den eigenen Einzelstorno in dieser Sitzung.
+    fn storno_client(&self) -> Option<i32> {
+        None
+    }
+
+    /// Eindeutige API-Kennung der gerade über diese Sitzung gesendeten offenen Order.
+    fn storno_kennung(
+        &mut self,
+        _order: &Brokerorder,
+    ) -> Result<Option<StornoKennung>, Brokerausfall> {
+        Ok(None)
+    }
+
+    /// Ein Einzelstorno, ohne Wiederholung oder erneute Verbindung. Ein bloßer Orderstatus
+    /// oder Hinweiscode belegt die Antwort auf diesen Versuch nicht.
+    fn storniere(
+        &mut self,
+        _versuch: &EigenerStornoversuch<'_>,
+    ) -> Result<Option<StornoAntwort>, Brokerausfall> {
+        Err(Brokerausfall::Unvollstaendig)
+    }
 }
 
 /// Nur ein geprüfter Auftrag kann übertragen werden. Fehlt ein vollständiger Beleg, bleibt der
@@ -444,6 +510,16 @@ impl Papierpilot {
         let sitzung = broker
             .versandverbindung()
             .map_err(|_| Pilotfehler::Vorpruefung("Aktuelle Gateway-Sitzung nicht belegt"))?;
+        let storno_client =
+            if probe == Probe::Storno {
+                Some(sitzung.storno_client().filter(|id| *id > 0).ok_or(
+                    Pilotfehler::Vorpruefung(
+                        "Eigener Storno in dieser Sendesitzung nicht verfügbar",
+                    ),
+                )?)
+            } else {
+                None
+            };
         self.pruefe_versand(&bereich, sitzung)?;
         let nr = auftrag.kennung.nr();
         let referenz = self.neue_referenz(nr, jetzt)?;
@@ -473,8 +549,72 @@ impl Papierpilot {
             referenz: &referenz,
             genehmigung,
         });
+        if let Some(client) = storno_client {
+            let zustand = self.storno_in_sitzung(&bereich, sitzung, meldung, client);
+            drop(generation);
+            return zustand;
+        }
         drop(generation);
         self.verarbeite(meldung.map(Some))
+    }
+
+    fn storno_in_sitzung(
+        &mut self,
+        bereich: &Bereich<Papier>,
+        sitzung: &mut dyn Papiersender,
+        meldung: Result<Brokerorder, Brokerausfall>,
+        client: i32,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        let zustand = self.verarbeite(meldung.clone().map(Some))?;
+        if zustand != AuftragsZustand::Angenommen {
+            return Ok(zustand);
+        }
+        let order = meldung.map_err(|fehler| Pilotfehler::Halt(brokerausfall(fehler)))?;
+        let Some(kennung) = (match sitzung.storno_kennung(&order) {
+            Ok(kennung) => kennung,
+            Err(fehler) => return self.halte(brokerausfall(fehler)),
+        }) else {
+            return Ok(zustand);
+        };
+        if !kennung.passt(&order, client) {
+            return self.halte(Haltgrund::Widerspruch);
+        }
+        self.pruefe_versand(bereich, sitzung)?;
+        if sitzung.storno_client() != Some(client) {
+            return self.halte(Haltgrund::Widerspruch);
+        }
+        let nr = self.pilot()?.versand.nr;
+        self.belege(&Eintrag::StornoGesendet {
+            nr,
+            kennung: kennung.clone(),
+        })?;
+        let versuch = EigenerStornoversuch { kennung: &kennung };
+        let (identitaet, antwort) = match sitzung.storniere(&versuch) {
+            Ok(Some(StornoAntwort { kennung, order })) => (kennung, order),
+            Ok(None) => return self.halte(Haltgrund::Unvollstaendig),
+            Err(fehler) => return self.halte(brokerausfall(fehler)),
+        };
+        if identitaet != kennung || !kennung.passt(&antwort, client) {
+            return self.halte(Haltgrund::Widerspruch);
+        }
+        let (port, konten) = match sitzung.identitaet() {
+            Ok(daten) => daten,
+            Err(fehler) => return self.halte(brokerausfall(fehler)),
+        };
+        if port != bereich.port()
+            || !matches!(konten.as_slice(), [konto] if konto == bereich.konto())
+            || sitzung.storno_client() != Some(client)
+        {
+            return self.halte(Haltgrund::Widerspruch);
+        }
+        // Eine Ausführung kann dem eigenen Storno zuvorkommen. Der Abgleich bucht sie
+        // vollständig und meldet den Probenhalt, bevor eine Stornobestätigung möglich ist.
+        let zustand = self.verarbeite(Ok(Some(antwort)))?;
+        if zustand != AuftragsZustand::Storniert {
+            return self.halte(Haltgrund::Unvollstaendig);
+        }
+        self.belege(&Eintrag::StornoBestaetigt { nr, kennung })?;
+        Ok(zustand)
     }
 
     fn pruefe_halt(&self) -> Result<(), Pilotfehler> {
@@ -617,7 +757,7 @@ impl Papierpilot {
         let nr = lage.beleg.nr;
         let probe_bereit = match nr {
             1 => stand.ibkr_piloten.is_empty(),
-            2 => stornoprobe_belegt(stand),
+            2 => stornoprobe_zustand_belegt(stand),
             _ => false,
         };
         if !ausgangskonto(stand)
@@ -683,8 +823,7 @@ impl Papierpilot {
         let order = match antwort {
             Ok(Some(order)) => order,
             Ok(None) => return self.halte(Haltgrund::KeinEindeutigerAuftrag),
-            Err(Brokerausfall::KeineAntwort) => return self.halte(Haltgrund::KeineAntwort),
-            Err(Brokerausfall::Unvollstaendig) => return self.halte(Haltgrund::Unvollstaendig),
+            Err(fehler) => return self.halte(brokerausfall(fehler)),
         };
         let pilot = self.pilot()?;
         let nr = pilot.versand.nr;
@@ -773,13 +912,13 @@ pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result
         | Art::PapierFreigabe => true,
         Art::Auftrag => !match stand.letzte_kennung() {
             0 => stand.ibkr_piloten.is_empty() && inhalt.starts_with("1;"),
-            1 => stornoprobe_belegt(stand) && inhalt.starts_with("2;"),
+            1 => stornoprobe_zustand_belegt(stand) && inhalt.starts_with("2;"),
             _ => false,
         },
         // Nach einem Abbruch vor dem Versandbeleg darf der Wiederanlauf die Reservierung lösen.
         Art::Zustand => !match stand.letzte_kennung() {
             1 => stand.ibkr_piloten.is_empty() && inhalt == "1;verworfen",
-            2 => stornoprobe_belegt(stand) && inhalt == "2;verworfen",
+            2 => stornoprobe_zustand_belegt(stand) && inhalt == "2;verworfen",
             _ => false,
         },
         _ => false,
@@ -790,13 +929,25 @@ pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result
     Ok(())
 }
 
-fn stornoprobe_belegt(stand: &Stand) -> bool {
+fn brokerausfall(fehler: Brokerausfall) -> Haltgrund {
+    match fehler {
+        Brokerausfall::KeineAntwort => Haltgrund::KeineAntwort,
+        Brokerausfall::Unvollstaendig => Haltgrund::Unvollstaendig,
+    }
+}
+
+fn stornoprobe_zustand_belegt(stand: &Stand) -> bool {
     stand
         .letzter_ibkr_pilot()
-        .is_some_and(|pilot| storno_belegt(stand, pilot))
+        .is_some_and(|pilot| stornozustand_belegt(stand, pilot))
 }
 
 fn storno_belegt(stand: &Stand, pilot: &Pilotstand) -> bool {
+    pilot.storno_bestaetigt && stornozustand_belegt(stand, pilot)
+}
+
+/// Für das Lesen früherer Journalzeilen bleibt der alte Stornozustand zulässig.
+fn stornozustand_belegt(stand: &Stand, pilot: &Pilotstand) -> bool {
     pilot.versand.probe == Probe::Storno
         && pilot.broker.is_some()
         && pilot.halt.is_none()
@@ -828,10 +979,9 @@ fn pruefe_start(
         Probe::Kauf | Probe::Storno => stand.auftraege().is_empty() && stand.letzte_kennung() == 0,
         Probe::Fuellung => {
             stand.letzte_kennung() == 1
-                && stornoprobe_belegt(stand)
                 && stand
                     .letzter_ibkr_pilot()
-                    .is_some_and(|p| jetzt >= p.versand.zeit)
+                    .is_some_and(|p| storno_belegt(stand, p) && jetzt >= p.versand.zeit)
                 && zweites_volumen_passt(stand, auftrag.limit, auftrag.stueck)
         }
     };
