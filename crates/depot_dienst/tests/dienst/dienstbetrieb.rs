@@ -203,7 +203,10 @@ fn sperre_des_kostenschutzes_gefuehrt_aufheben() -> Result<(), String> {
     let frei = s
         .find("id=\"kostenschutz\"")
         .ok_or("Rücksprung nach Aufheben fehlt")?;
-    assert!(frei > werkzeuge && s.contains("Keine Sperre"), "{s}");
+    assert!(
+        frei > werkzeuge && !s.contains("<h2>Sperre des Kostenschutzes</h2>"),
+        "{s}"
+    );
     assert_eq!(
         s.matches("id=\"ki-verbindung\"").count(),
         1,
@@ -569,6 +572,15 @@ fn einrichten_bleibt_auf_der_config_seite_und_zeigt_den_arbeitsstand() -> Result
             "Rücksprung fehlt oder ist doppelt: {anker}"
         );
     }
+    assert!(html.contains("<details id=\"ki-verbindung\">"));
+    for hinweis in [
+        "Kurssperre ·",
+        "Derzeit wird keine Papierfreigabe angeboten.",
+        "<h2>Sperre des Kostenschutzes</h2>",
+        "Diese Prüfungen brauchst du nur bei der ersten Einrichtung oder wenn etwas nicht funktioniert.",
+    ] {
+        assert!(!html.contains(hinweis), "{hinweis}");
+    }
     let post = formular_post(
         "/ausfuehren",
         &format!("t={TOKEN}&art=einrichten&ziel=einrichtung"),
@@ -584,7 +596,8 @@ fn einrichten_bleibt_auf_der_config_seite_und_zeigt_den_arbeitsstand() -> Result
         html.contains("disabled>Journal einrichten · wartet"),
         "{html}"
     );
-    assert!(html.contains("Bitte warte auf den Abschluss."), "{html}");
+    assert!(!html.contains("Bitte warte auf den Abschluss."), "{html}");
+    assert!(!html.contains("journal-status"), "{html}");
     let antwort = text(&behandle(&d, &Attrappe::default(), &post, t));
     assert!(
         antwort.contains("/einrichtung?m=auftrag_belegt#journal"),

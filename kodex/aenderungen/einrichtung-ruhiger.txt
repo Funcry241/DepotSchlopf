@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Journalzustand am festen Platz anzeigen und leere Schutzmeldungen in der Einrichtung entfernen
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_dienst/tests/dienst/einrichtung.rs
