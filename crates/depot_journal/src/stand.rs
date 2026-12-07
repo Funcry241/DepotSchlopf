@@ -20,6 +20,7 @@ use crate::kursbeleg::{KURSGRUNDLAGE, KursBeleg, kursbeleg_text, lies_kursbeleg}
 use crate::nachrichtbeleg::{NachrichtBeleg, lies_nachrichtbeleg, nachrichtbeleg_text};
 use crate::terminbeleg::{TerminBeleg, lies_terminbeleg, terminbeleg_text};
 
+use crate::IbkrPapierGeldbewegung;
 use crate::weltprognose::PrognoseBeleg;
 
 // Historischer Wortlaut fuer Journale aus #48 und frueher.
@@ -99,6 +100,8 @@ pub enum Art {
     IbkrPilot,
     /// `konto;gesamt-cent`: Broker-Startbestand und Anlage des festen Langfristtopfs.
     IbkrPapierStart,
+    /// `konto;datum;cent;referenz`: externe EUR-Geldbewegung außerhalb des Handelsbudgets.
+    IbkrPapierGeldbewegung,
     /// Ausführung eines Kaufs mit gleichzeitig belegtem Schutz-Stopp.
     Stopp,
     /// Bestätigter, wertneutraler Split einer Papierposition.
@@ -151,6 +154,7 @@ impl Art {
             Art::Zustand => "zustand",
             Art::IbkrPilot => "ibkr-pilot",
             Art::IbkrPapierStart => "ibkr-papier-start",
+            Art::IbkrPapierGeldbewegung => "ibkr-papier-geldbewegung",
             Art::Stopp => "stopp",
             Art::Kapitalmassnahme => "kapitalmassnahme",
             Art::Ki => "ki",
@@ -186,6 +190,7 @@ impl Art {
             Art::Zustand,
             Art::IbkrPilot,
             Art::IbkrPapierStart,
+            Art::IbkrPapierGeldbewegung,
             Art::Stopp,
             Art::Kapitalmassnahme,
             Art::Ki,
@@ -259,6 +264,13 @@ struct Wissensstand {
     nachrichten: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct IbkrPapierUeberschuss {
+    konto: String,
+    aktuell: Cent,
+    bewegungen: BTreeMap<String, IbkrPapierGeldbewegung>,
+}
+
 /// Der Stand, wie er aus dem Journal folgt.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stand {
@@ -273,6 +285,7 @@ pub struct Stand {
     auftraege: Vec<AuftragsLage>,
     pub(crate) ibkr_piloten: BTreeMap<u64, crate::ibkr_auftrag::Pilotstand>,
     ibkr_papier_start: Option<(String, Cent)>,
+    ibkr_papier_geldbewegungen: Option<IbkrPapierUeberschuss>,
     ausfuehrungsfolge: Vec<(usize, usize)>,
     kapitalmassnahmen: Vec<GebuchteKapitalmassnahme>,
     beobachtungen: Vec<(Datum, String)>,
@@ -343,17 +356,64 @@ impl Stand {
         self.startgeld.get(&topf).copied().flatten()
     }
 
-    /// Der bei der Erstanlage festgehaltene, nicht handelbare Überschuss des Papierkontos.
-    /// Für bestehende Journale ohne Eröffnungsbeleg bleibt der Überschuss null.
+    /// Der aktuelle Überschuss des Papierkontos außerhalb des Handelsbudgets.
+    /// Ohne Eröffnungsbeleg und Geldbewegungen ist er null.
     pub fn ibkr_papier_ueberschuss(&self, konto: &str) -> Result<Cent, &'static str> {
         if !kontonummer_gueltig(konto) {
             return Err("Keine gültige Papierkontokennung");
+        }
+        if let Some(buch) = &self.ibkr_papier_geldbewegungen {
+            return if buch.konto == konto {
+                Ok(buch.aktuell)
+            } else {
+                Err("Journal an ein anderes Papierkonto gebunden")
+            };
         }
         match &self.ibkr_papier_start {
             Some((gebunden, ueberschuss)) if gebunden == konto => Ok(*ueberschuss),
             Some(_) => Err("Journal an ein anderes Papierkonto gebunden"),
             None => Ok(Cent::NULL),
         }
+    }
+
+    /// Erwarteter Überschuss, mit dem der vollständige Abgleich durchgeführt werden kann.
+    /// `None` bedeutet, dass derselbe Beleg schon mit demselben Betrag und Datum gebucht wurde.
+    pub fn ibkr_papier_geldbewegung_vorschau(
+        &self,
+        konto: &str,
+        bewegung: &IbkrPapierGeldbewegung,
+    ) -> Result<Option<Cent>, &'static str> {
+        if self.format != FORMAT || self.toepfe.len() != 1 || !self.toepfe.contains_key(&TopfId::A)
+        {
+            return Err("Das IBKR-Papierjournal braucht genau einen Langfristbereich.");
+        }
+        let aktuell = self.ibkr_papier_ueberschuss(konto)?;
+        self.pilotauftragskennung(konto)?;
+        if let Some(alt) = self
+            .ibkr_papier_geldbewegungen
+            .as_ref()
+            .and_then(|buch| buch.bewegungen.get(bewegung.referenz()))
+        {
+            return if alt == bewegung {
+                Ok(None)
+            } else {
+                Err("Diese IBKR-Belegreferenz ist mit anderen Angaben bereits gebucht.")
+            };
+        }
+        let danach = aktuell
+            .checked_add(bewegung.betrag())
+            .ok_or("Der neue Papierüberschuss ist nicht darstellbar.")?;
+        if danach < Cent::NULL {
+            return Err("Die Auszahlung übersteigt den Betrag außerhalb des Handelsbudgets.");
+        }
+        Ok(Some(danach))
+    }
+
+    /// Externe, bereits im Papierjournal gebuchte Geldbewegungen.
+    pub fn ibkr_papier_geldbewegungen(&self) -> impl Iterator<Item = &IbkrPapierGeldbewegung> {
+        self.ibkr_papier_geldbewegungen
+            .iter()
+            .flat_map(|buch| buch.bewegungen.values())
     }
 
     pub(crate) fn hat_ibkr_papier_start(&self) -> bool {
@@ -930,6 +990,7 @@ impl Stand {
             Art::Zustand | Art::Stopp => self.belege_meldung(art, inhalt)?,
             Art::IbkrPilot => crate::ibkr_auftrag::anwenden(self, inhalt)?,
             Art::IbkrPapierStart => self.belege_ibkr_papier_start(inhalt)?,
+            Art::IbkrPapierGeldbewegung => return self.belege_ibkr_papier_geldbewegung(inhalt),
             Art::KiGrenzen => self.ki.abdruck(inhalt)?,
             Art::Ki => {
                 let wiederholung = inhalt.rsplit_once(";wiederholung;").map(|(_, nr)| nr);
@@ -1007,6 +1068,26 @@ impl Stand {
         let topf = Topf::neu(TopfId::A, start).map_err(|_| "Langfristtopf unzulässig")?;
         self.belege_topf(topf)?;
         self.ibkr_papier_start = Some((konto.to_owned(), ueberschuss));
+        Ok(())
+    }
+
+    fn belege_ibkr_papier_geldbewegung(&mut self, inhalt: &str) -> Result<(), String> {
+        let (konto, bewegung) =
+            IbkrPapierGeldbewegung::lies(inhalt).ok_or("IBKR-Papier-Geldbewegung unlesbar")?;
+        kanonisch(&bewegung.text(konto), inhalt)?;
+        let aktuell = self
+            .ibkr_papier_geldbewegung_vorschau(konto, &bewegung)?
+            .ok_or("Diese IBKR-Belegreferenz ist bereits gebucht.")?;
+        let buch = self
+            .ibkr_papier_geldbewegungen
+            .get_or_insert_with(|| IbkrPapierUeberschuss {
+                konto: konto.to_owned(),
+                aktuell,
+                bewegungen: BTreeMap::new(),
+            });
+        buch.aktuell = aktuell;
+        buch.bewegungen
+            .insert(bewegung.referenz().to_owned(), bewegung);
         Ok(())
     }
 

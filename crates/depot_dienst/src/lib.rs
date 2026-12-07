@@ -887,9 +887,8 @@ fn post(
         "/gemini" => gemini::speichern(d, &f),
         "/ki-einstellungen" => ki_einstellungen::speichern(d, &f),
         "/ibkr-abgleich" => ibkr_abgleich::speichern(d, &f),
-        "/ibkr-papierjournal-neustart" => {
-            ibkr_abgleich::neustart_bestaetigen(d, feld(&f, "abdruck").unwrap_or_default())
-        }
+        "/ibkr-papierjournal-neustart" => ibkr_abgleich::neustart_bestaetigen(d, &f),
+        "/ibkr-papier-geldbewegung" => ibkr_abgleich::geldbewegung_bestaetigen(d, &f, jetzt),
         "/ib-gateway/starten" => ib_gateway_start::starten(d, u, jetzt),
         "/ibkr-papier" => ibkr_papier::speichern(d, feld(&f, "konto").unwrap_or_default()),
         "/neuroschlopf" => neuroschlopf::speichern(d, &f),
@@ -1134,6 +1133,9 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
             }
         }
         Art::IbkrNeustart => return seiten::fehler(400, "Bestätige zuerst den Startbestand."),
+        Art::IbkrGeldbewegung => {
+            return seiten::fehler(400, "Trage zuerst den IBKR-Beleg der Geldbewegung ein.");
+        }
         Art::IbkrJournal | Art::IbkrAbgleich => return ibkr_abgleich::starten(d, art, jetzt),
         Art::Einrichten if feld(f, "ziel") == Some("einrichtung") => {
             if d.von_hand(art, jetzt).is_ok() {

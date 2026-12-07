@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use depot_journal::Journal;
 use depot_journal::ibkr_auftrag::{Haltgrund, Praxisprobe};
+use depot_journal::{IbkrPapierGeldbewegung, Journal};
 use depot_kern::ibkr_papier::{
     ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND,
     ABGLEICH_KONTOSTRUKTUR, ABGLEICH_OK, MAX_AUSFUEHRUNGEN, ausfuehrungs_id_gueltig,
@@ -25,7 +25,10 @@ const PRAXISTAGE: usize = 5;
 const LUECKENDATEN: usize = 5;
 const ABWEICHUNG: &str = "Abweichung vom Papierjournal";
 const ABWEICHUNG_LAUF: &str = "Abweichung vom IBKR-Papierjournal";
+const BARGELD_ABWEICHUNG: &str = "Bargeld weicht vom Papierjournal ab";
+const GELDBEWEGUNG_ABGLEICH: &str = "Geldbewegung konnte nicht im Journal gesichert werden";
 const HALT_IM_PROTOKOLL: &str = "[IBKR-Papier] Halt: ";
+const HALT_BELEGT: &str = "[IBKR-Papier] Abgleichhalt im Journal belegt.";
 
 fn kontopfad(d: &Dienst) -> Option<(String, PathBuf)> {
     let konto = crate::ibkr_papier::konto(d)?;
@@ -119,6 +122,8 @@ fn sicherer_grund(code: &str) -> Option<String> {
         "daten" => "Broker-Daten fehlen oder sind ungültig",
         "zuordnung" => "Kontraktzuordnung fehlt oder ist ungültig",
         "abgleich" => ABWEICHUNG,
+        "bargeld" => BARGELD_ABWEICHUNG,
+        "geldbewegung" => GELDBEWEGUNG_ABGLEICH,
         _ => return None,
     };
     Some(text.to_owned())
@@ -554,17 +559,134 @@ pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
     format!("{aktion}{hilfe}{nachweise}")
 }
 
-fn abgleichhilfe(abweichung: bool, aktion: &str) -> String {
+fn abgleichhilfe(abweichung: bool, aktion: &str, geoeffnet: bool) -> String {
     let schritt = if abweichung {
         "Bargeld oder Bestand weicht vom Journal ab. Prüfe bei unklarer Ursache die Kontoaktivität seit dem letzten erfolgreichen Abgleich im IBKR Client Portal."
     } else {
         "Prüfe den Grund im Abgleichprotokoll. Bei einem Verbindungsfehler melde dich \
          im IB Gateway im Paper-Trading an. Starte dann den <a href=\"#ibkr-abgleich\">Abgleich</a> erneut."
     };
+    let offen = if geoeffnet { " open" } else { "" };
     format!(
-        "<details id=\"papierabgleich-hilfe\" class=\"papierabgleich-hilfe\">\
+        "<details id=\"papierabgleich-hilfe\" class=\"papierabgleich-hilfe\"{offen}>\
          <summary>So behebst du den Halt</summary><p>{schritt}</p>{aktion}</details>"
     )
+}
+
+pub(crate) fn kontoabdruck(d: &Dienst, konto: &str) -> String {
+    depot_kern::abdruck::sha256_hex(format!("{};{konto}", d.token).as_bytes())
+}
+
+fn geldbewegung_formular(d: &Dienst, z: &crate::werkbank::Zustand, konto: &str) -> String {
+    if z.auftrag_stand(Art::IbkrGeldbewegung).is_some()
+        || z.neustart
+        || z.auftrag_stand(Art::Update).is_some()
+    {
+        return auftrag_knopf(
+            &d.token,
+            z,
+            Art::IbkrGeldbewegung,
+            "Geldbewegung prüfen",
+            false,
+        );
+    }
+    format!(
+        "<form id=\"geldbewegung\" method=\"post\" action=\"/ibkr-papier-geldbewegung\" data-aenderungen>\
+         <input type=\"hidden\" name=\"t\" value=\"{}\">\
+         <input type=\"hidden\" name=\"kontoabdruck\" value=\"{}\">\
+         <div class=\"formularfelder\">\
+         <label>Datum <input name=\"datum\" type=\"date\" required></label>\
+         <label>Art <select name=\"richtung\" required><option value=\"\">Wählen</option>\
+         <option value=\"ein\">Einzahlung</option><option value=\"aus\">Auszahlung</option></select></label>\
+         <label>Betrag in EUR <input name=\"betrag\" inputmode=\"decimal\" placeholder=\"125,00\" required></label>\
+         <label>IBKR-Belegreferenz <input name=\"referenz\" autocomplete=\"off\" maxlength=\"128\" required></label>\
+         </div><button type=\"submit\">Prüfen und übernehmen</button></form>",
+        depot_lage::html::maskiere(&d.token),
+        kontoabdruck(d, konto),
+    )
+}
+
+fn euro_betrag(text: &str) -> Option<Cent> {
+    let text = text.trim();
+    let (euro, bruch) = if let Some((gruppen, bruch)) = text.split_once(',') {
+        let mut gruppen = gruppen.split('.');
+        let erste = gruppen.next()?;
+        let mut euro = erste.to_owned();
+        if erste.is_empty() || (gruppen.clone().next().is_some() && erste.len() > 3) {
+            return None;
+        }
+        for gruppe in gruppen {
+            if gruppe.len() != 3 {
+                return None;
+            }
+            euro.push_str(gruppe);
+        }
+        (euro, Some(bruch))
+    } else if let Some((euro, bruch)) = text.split_once('.') {
+        (euro.to_owned(), Some(bruch))
+    } else {
+        (text.to_owned(), None)
+    };
+    if euro.is_empty() || !euro.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let cent = match bruch {
+        None => 0,
+        Some(bruch) if bruch.len() <= 2 && bruch.bytes().all(|b| b.is_ascii_digit()) => {
+            let cent = bruch.parse::<i64>().ok()?;
+            if bruch.len() == 1 {
+                cent.checked_mul(10)?
+            } else {
+                cent
+            }
+        }
+        Some(_) => return None,
+    };
+    Cent::euro(euro.parse().ok()?)?
+        .checked_add(Cent(cent))
+        .filter(|betrag| *betrag > Cent::NULL)
+}
+
+pub(crate) fn geldbewegung_bestaetigen(
+    d: &Dienst,
+    felder: &[(String, String)],
+    jetzt: Zeitpunkt,
+) -> Vec<u8> {
+    let fehler = crate::seiten::fehler;
+    let Some(tag) = feld(felder, "datum")
+        .and_then(Datum::lies)
+        .filter(|tag| jetzt.frankfurt_tag().is_some_and(|heute| *tag <= heute))
+    else {
+        return fehler(400, "Trage das Datum vom IBKR-Beleg ein.");
+    };
+    let Some(betrag) = feld(felder, "betrag").and_then(euro_betrag) else {
+        return fehler(
+            400,
+            "Trage den positiven EUR-Betrag mit höchstens zwei Nachkommastellen ein.",
+        );
+    };
+    let betrag = match feld(felder, "richtung") {
+        Some("ein") => betrag,
+        Some("aus") => {
+            let Some(betrag) = Cent::NULL.checked_sub(betrag) else {
+                return fehler(400, "Der EUR-Betrag ist zu groß.");
+            };
+            betrag
+        }
+        _ => return fehler(400, "Wähle Einzahlung oder Auszahlung."),
+    };
+    let Ok(bewegung) =
+        IbkrPapierGeldbewegung::neu(tag, betrag, feld(felder, "referenz").unwrap_or_default())
+    else {
+        return fehler(400, "Prüfe die IBKR-Belegreferenz.");
+    };
+    if d.update_offen() {
+        return fehler(409, "Warte, bis das Update beendet ist.");
+    }
+    match d.ibkr_geldbewegung(feld(felder, "kontoabdruck").unwrap_or_default(), &bewegung) {
+        Ok(()) => umleitung("/einrichtung#papierabgleich-hilfe"),
+        Err(grund) => fehler(409, grund),
+    }
 }
 
 fn neustart_aktion(d: &Dienst, z: &crate::werkbank::Zustand, konto: &str) -> String {
@@ -634,7 +756,8 @@ fn neustart_aktion(d: &Dienst, z: &crate::werkbank::Zustand, konto: &str) -> Str
     )
 }
 
-pub(crate) fn neustart_bestaetigen(d: &Dienst, abdruck: &str) -> Vec<u8> {
+pub(crate) fn neustart_bestaetigen(d: &Dienst, felder: &[(String, String)]) -> Vec<u8> {
+    let abdruck = feld(felder, "abdruck").unwrap_or_default();
     let daten = d.wurzel.join("daten");
     let angebot = crate::ibkr_papier::konto(d)
         .and_then(|konto| depot_journal::ibkr_neustart::angebot(&daten, &konto));
@@ -647,25 +770,95 @@ pub(crate) fn neustart_bestaetigen(d: &Dienst, abdruck: &str) -> Vec<u8> {
     umleitung("/einrichtung#papierabgleich-hilfe")
 }
 
+fn hilfe_anzeigen(
+    d: &Dienst,
+    z: &crate::werkbank::Zustand,
+    konto: &str,
+    journalgrund: Option<&str>,
+    grund: &str,
+    geldbewegung_laeuft: bool,
+    geldbewegung_fehlgeschlagen: bool,
+) -> String {
+    let bargeld = journalgrund == Some(BARGELD_ABWEICHUNG)
+        || (grund.starts_with("Abweichung vom IBKR-Papierjournal: [Bargeld {")
+            && !grund.contains("},"));
+    let abweichung =
+        bargeld || journalgrund == Some(ABWEICHUNG) || grund.starts_with(ABWEICHUNG_LAUF);
+    let mut hilfe = if abweichung && !geldbewegung_laeuft {
+        neustart_aktion(d, z, konto)
+    } else {
+        String::new()
+    };
+    if bargeld
+        || journalgrund == Some(GELDBEWEGUNG_ABGLEICH)
+        || geldbewegung_laeuft
+        || !hilfe.is_empty()
+    {
+        let formular = geldbewegung_formular(d, z, konto);
+        if hilfe.is_empty() {
+            hilfe = formular;
+        } else {
+            let _ = write!(
+                hilfe,
+                "<details id=\"geldbewegung-alternative\" class=\"alternative-geldbewegung\">\
+                 <summary>Stattdessen Geldbewegung eintragen</summary>\
+                 <p>Wenn du die Storno- und Füllprobe brauchst, richte zuerst das Papierjournal neu ein.</p>\
+                 {formular}</details>"
+            );
+        }
+    }
+    abgleichhilfe(
+        abweichung,
+        &hilfe,
+        geldbewegung_laeuft || geldbewegung_fehlgeschlagen,
+    )
+}
+
+fn geldbewegungsfehler(a: &crate::werkbank::Auftrag) -> &'static str {
+    let grund = a
+        .protokoll
+        .iter()
+        .rev()
+        .find_map(|zeile| zeile.strip_prefix(HALT_IM_PROTOKOLL));
+    match grund {
+        Some("Die Auszahlung übersteigt den Betrag außerhalb des Handelsbudgets.") => {
+            "Die Auszahlung übersteigt den Papierüberschuss. Über das Handelsbudget entscheidest du gesondert."
+        }
+        Some("Diese IBKR-Belegreferenz ist mit anderen Angaben bereits gebucht.") => {
+            "Diese Belegreferenz ist mit anderen Angaben bereits gebucht. Vergleiche Datum und Betrag mit deinem IBKR-Beleg."
+        }
+        Some("Der Abgleich konnte nicht im Journal belegt werden.") => {
+            "Der Abgleichbeleg fehlt. Wiederhole die Prüfung mit denselben Angaben."
+        }
+        _ => "Die Prüfung der Geldbewegung wurde nicht abgeschlossen.",
+    }
+}
+
+pub(crate) fn abgleichlauf(a: &crate::werkbank::Auftrag) -> bool {
+    a.art == Art::IbkrAbgleich
+        || (a.art == Art::IbkrGeldbewegung
+            && (a.erfolg == Some(true) || a.protokoll.iter().any(|zeile| zeile == HALT_BELEGT)))
+}
+
 fn abgleichergebnis(d: &Dienst, n: &Nachweis, konto: &str) -> (String, String) {
     use depot_lage::html::maskiere;
     let z = d.sperre();
+    let letzter_eingriff = z.verlauf.iter().find(|a| {
+        matches!(
+            a.art,
+            Art::IbkrAbgleich | Art::IbkrNeustart | Art::IbkrGeldbewegung
+        ) && a.nr >= z.ibkr_pruefung_ab_nr
+    });
     let lauf = z
         .verlauf
         .iter()
-        .find(|a| a.art == Art::IbkrAbgleich && a.nr >= z.ibkr_pruefung_ab_nr);
+        .find(|a| abgleichlauf(a) && a.nr >= z.ibkr_pruefung_ab_nr);
     let fehler = lauf.filter(|a| {
         a.erfolg == Some(false)
             && n.letzter
                 .is_none_or(|(tag, ok)| !ok || a.start.frankfurt_tag().is_some_and(|d| d > tag))
     });
-    if z.verlauf
-        .iter()
-        .find(|a| {
-            matches!(a.art, Art::IbkrAbgleich | Art::IbkrNeustart) && a.nr >= z.ibkr_pruefung_ab_nr
-        })
-        .is_some_and(|a| a.art == Art::IbkrNeustart && a.erfolg == Some(true))
-    {
+    if letzter_eingriff.is_some_and(|a| a.art == Art::IbkrNeustart && a.erfolg == Some(true)) {
         let knopf = auftrag_knopf(&d.token, &z, Art::IbkrAbgleich, "Jetzt abgleichen", false);
         return (
             format!("<p role=\"status\">Papierjournal neu eingerichtet.</p>{knopf}"),
@@ -673,8 +866,19 @@ fn abgleichergebnis(d: &Dienst, n: &Nachweis, konto: &str) -> (String, String) {
         );
     }
     let journalhalt = n.letzter.is_some_and(|(_, ok)| !ok);
+    let geldbewegung_laeuft = z.auftrag_stand(Art::IbkrGeldbewegung).is_some();
     let mut aktion = auftrag_knopf(&d.token, &z, Art::IbkrAbgleich, "Jetzt abgleichen", false);
-    if journalhalt || fehler.is_some() {
+    let geldbewegung = letzter_eingriff.filter(|a| a.art == Art::IbkrGeldbewegung);
+    let geldfehler = geldbewegung.filter(|a| a.erfolg == Some(false));
+    if let Some(a) = geldfehler {
+        let _ = write!(
+            aktion,
+            "<p class=\"offen\" role=\"status\">{} <a href=\"/protokoll?lauf={}\">Ergebnis ansehen</a></p>",
+            geldbewegungsfehler(a),
+            maskiere(&a.kennung)
+        );
+    }
+    if journalhalt || fehler.is_some() || geldbewegung_laeuft {
         let journalgrund = n.letzter_halt.as_ref().and_then(|(_, g)| g.as_deref());
         let grund = fehler
             .and_then(|a| {
@@ -685,11 +889,13 @@ fn abgleichergebnis(d: &Dienst, n: &Nachweis, konto: &str) -> (String, String) {
             })
             .or(journalgrund)
             .unwrap_or("Grund nicht protokolliert");
-        let _ = write!(
-            aktion,
-            "<p class=\"halt\" role=\"status\">Halt · {}</p>",
-            maskiere(grund)
-        );
+        if journalhalt || fehler.is_some() {
+            let _ = write!(
+                aktion,
+                "<p class=\"halt\" role=\"status\">Halt · {}</p>",
+                maskiere(grund)
+            );
+        }
         if let Some(a) = fehler {
             let _ = write!(
                 aktion,
@@ -697,15 +903,20 @@ fn abgleichergebnis(d: &Dienst, n: &Nachweis, konto: &str) -> (String, String) {
                 maskiere(&a.kennung)
             );
         }
-        let abweichung = journalgrund == Some(ABWEICHUNG) || grund.starts_with(ABWEICHUNG_LAUF);
-        let hilfe = if abweichung {
-            neustart_aktion(d, &z, konto)
-        } else {
-            String::new()
-        };
-        return (aktion, abgleichhilfe(abweichung, &hilfe));
+        let hilfe = hilfe_anzeigen(
+            d,
+            &z,
+            konto,
+            journalgrund,
+            grund,
+            geldbewegung_laeuft,
+            geldfehler.is_some(),
+        );
+        return (aktion, hilfe);
     }
-    let (klasse, meldung) = if n.letzter.is_some_and(|(_, ok)| ok) {
+    let (klasse, meldung) = if geldbewegung.is_some_and(|a| a.erfolg == Some(true)) {
+        ("gut", "Geldbewegung übernommen. Abgleich erfolgreich.")
+    } else if n.letzter.is_some_and(|(_, ok)| ok) {
         ("gut", "Abgleich erfolgreich")
     } else {
         ("leise", "Noch kein Abgleich belegt")
@@ -766,7 +977,7 @@ fn nachweisdetails(
 ) {
     let _ = write!(
         s,
-        "<p>Fester Papierüberschuss außerhalb des Handelsbudgets · {}.</p>",
+        "<p>Papierüberschuss außerhalb des Handelsbudgets · {}.</p>",
         n.ueberschuss
     );
     s.push_str("<p>Ein Halt oder ein fehlender Abgleich an einem vergangenen Handelstag setzt den Zähler zurück.</p>");

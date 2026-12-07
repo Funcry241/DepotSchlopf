@@ -73,6 +73,7 @@ fn lauf(art: Art) -> &'static str {
         Art::IbkrAbgleich => "DepotSchlopf gleicht das Papierkonto mit IBKR ab.",
         Art::IbkrNeustartVorschau => "DepotSchlopf prüft den Startbestand bei IBKR.",
         Art::IbkrNeustart => "DepotSchlopf richtet das Papierjournal neu ein.",
+        Art::IbkrGeldbewegung => "DepotSchlopf prüft die Geldbewegung auf dem Papierkonto.",
         Art::Gemini => "Gemini sortiert die eingegangenen Nachrichten.",
         Art::NeuroFrage => "NeuroSchlopf fragt die Berater nach passenden Belegen.",
         Art::NeuroAbrechnung => "DepotSchlopf verbucht die Kosten der Belegsuche.",

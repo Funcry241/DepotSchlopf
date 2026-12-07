@@ -59,6 +59,7 @@ pub mod gespraeche;
 pub mod ibkr_abruf;
 pub mod ibkr_auftrag;
 pub mod ibkr_neustart;
+mod ibkr_papier_geldbewegung;
 pub mod kasse;
 mod ki_abrechnung;
 mod ki_aufruf;
@@ -88,6 +89,7 @@ pub use auftrag::{AuftragsLage, AuftragsZustand, Ausfuehrung, Meldung};
 pub use datei::{
     GelesenerJournalstand, Journal, JournalFehler, Lesecache, inhalt_fuer, vermerk_fuer,
 };
+pub use ibkr_papier_geldbewegung::IbkrPapierGeldbewegung;
 pub use kasse::{AufrufErlaubnis, KiKostenfenster, KiStand};
 pub use konto::{
     Abrechnungen, Abweichung, Konto, KontoOrder, KontoStatus, Kontoauszug, papier_valuta,

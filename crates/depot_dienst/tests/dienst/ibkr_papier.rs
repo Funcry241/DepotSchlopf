@@ -41,6 +41,7 @@ fn neustart_formular_bindet_den_geprueften_papierbestand() -> Result<(), String>
     };
     assert!(pruefungen().contains("Bestand prüfen"));
     assert!(!pruefungen().contains("Papierjournal neu einrichten"));
+    assert!(pruefungen().contains("Stattdessen Geldbewegung eintragen"));
     let ziel = "/ibkr-papierjournal-neustart";
     assert!(post(ziel, "abdruck=falsch").starts_with("HTTP/1.1 409"));
     assert!(post("/ausfuehren", "art=ibkr_neustart").starts_with("HTTP/1.1 400"));
@@ -59,6 +60,86 @@ fn neustart_formular_bindet_den_geprueften_papierbestand() -> Result<(), String>
     assert_eq!(wartend(&d), [(Art::IbkrNeustart, Anlass::Hand)]);
     assert!(post(ziel, &felder).contains("ibkrabgleich=belegt"));
     assert_eq!(wartend(&d).len(), 1);
+    Ok(())
+}
+
+#[test]
+fn geldbewegung_ist_an_papierkonto_und_formular_gebunden() -> Result<(), String> {
+    use depot_journal::Journal;
+    use depot_kern::ibkr_papier::{ABGLEICH_HALT, KONTO_DATEI};
+    use depot_kern::{Cent, Topf, TopfId, abdruck::sha256_hex};
+
+    let wurzel = ordner()?;
+    let d = dienst(wurzel.clone(), true);
+    let zeit = donnerstag(12, 0)?;
+    let konto = "DUR123456";
+    let daten = wurzel.join("daten");
+    fs::write(daten.join(KONTO_DATEI), konto).map_err(|e| e.to_string())?;
+    let ordner = daten.join("ibkr-papier").join(konto);
+    fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let pfad = ordner.join("journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let topf = Topf::neu(TopfId::A, Cent(80_000)).map_err(|e| format!("{e:?}"))?;
+    journal.setze_topf(&topf).map_err(|e| format!("{e:?}"))?;
+    let tag = some(zeit.frankfurt_tag(), "Handelstag")?;
+    journal
+        .beobachte(tag, &format!("{ABGLEICH_HALT} | IBKR-Papier-Halt: bargeld"))
+        .map_err(|e| format!("{e:?}"))?;
+    drop(journal);
+    let pruefungen = get(&d, "/teil/papierpruefungen", zeit);
+    assert!(pruefungen.contains("Prüfen und übernehmen"));
+    assert!(!pruefungen.contains("Stattdessen Geldbewegung eintragen"));
+    assert!(!pruefungen.contains(konto));
+
+    let ziel = "/ibkr-papier-geldbewegung";
+    let abdruck = sha256_hex(format!("{TOKEN};{konto}").as_bytes());
+    let bewegung = format!("datum={tag}&richtung=aus&betrag=12%2C50&referenz=beleg%201");
+    let post = |ziel: &str, rumpf: &str| {
+        let a = formular_post(ziel, rumpf);
+        behandle(&d, &Attrappe::default(), &a, zeit)
+    };
+    let felder = format!("t={TOKEN}&kontoabdruck={abdruck}&{bewegung}");
+    assert_eq!(status(&post(ziel, &bewegung))?, 403);
+    assert_eq!(
+        status(&post("/echt/ibkr-papier-geldbewegung", &felder))?,
+        404
+    );
+    assert_eq!(
+        status(&post(
+            "/ausfuehren",
+            &format!("t={TOKEN}&art=ibkr_geldbewegung")
+        ))?,
+        400
+    );
+    assert_eq!(
+        status(&post(
+            ziel,
+            &format!("t={TOKEN}&kontoabdruck=falsch&{bewegung}")
+        ))?,
+        409
+    );
+    assert_eq!(
+        status(&post(
+            ziel,
+            &felder.replace("betrag=12%2C50", "betrag=-12%2C50")
+        ))?,
+        400
+    );
+    assert!(wartend(&d).is_empty());
+
+    let antwort = text(&post(ziel, &felder));
+    assert!(antwort.contains("Location: /einrichtung#papierabgleich-hilfe"));
+    assert!(!antwort.contains("beleg"));
+    assert_eq!(wartend(&d), [(Art::IbkrGeldbewegung, Anlass::Hand)]);
+    assert_eq!(status(&post(ziel, &felder))?, 409);
+    assert!(
+        text(&post("/ibkr-papier", &format!("t={TOKEN}&konto=DUR345678"))).contains("ibkr=belegt")
+    );
+    assert_eq!(
+        fs::read_to_string(daten.join(KONTO_DATEI)).map_err(|e| e.to_string())?,
+        konto
+    );
     Ok(())
 }
 
@@ -336,7 +417,7 @@ fn papierdepot_zeigt_das_handelsbudget_und_der_abgleich_den_ueberschuss() -> Res
     assert!(!depot.contains(&Cent(350_000).to_string()));
     let abgleich = get(&d, "/teil/ibkr-abgleich", zeit);
     assert!(abgleich.contains(&format!(
-        "Fester Papierüberschuss außerhalb des Handelsbudgets · {}",
+        "Papierüberschuss außerhalb des Handelsbudgets · {}",
         Cent(250_000)
     )));
     assert!(abgleich.contains("0 von 5 aufeinanderfolgenden"));

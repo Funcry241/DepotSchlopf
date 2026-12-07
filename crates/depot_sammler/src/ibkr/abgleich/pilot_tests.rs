@@ -286,8 +286,8 @@ fn abgleich_erkennt_pilotauftrag_aus_dem_wieder_geoeffneten_journal() -> Result<
     let auftrag = genehmigung.auftrag();
     let echte_order = || order(broker.referenz.clone(), auftrag.stueck);
     let passender_auszug = auszug(vec![echte_order()]);
-    vergleiche(stand, KONTO, &passender_auszug, &karte)?;
-    assert!(vergleiche(stand, ANDERES_KONTO, &passender_auszug, &karte).is_err());
+    vergleiche(stand, KONTO, &passender_auszug, &karte, None)?;
+    assert!(vergleiche(stand, ANDERES_KONTO, &passender_auszug, &karte, None).is_err());
 
     let mut fremde_referenz = broker.referenz.clone();
     let letztes_zeichen = fremde_referenz.pop().ok_or("Referenz fehlt")?;
@@ -316,7 +316,7 @@ fn abgleich_erkennt_pilotauftrag_aus_dem_wieder_geoeffneten_journal() -> Result<
         ),
     ] {
         assert!(
-            vergleiche(stand, KONTO, &auszug(vec![abweichung]), &karte).is_err(),
+            vergleiche(stand, KONTO, &auszug(vec![abweichung]), &karte, None).is_err(),
             "Abgleich akzeptiert: {grund}"
         );
     }
@@ -326,8 +326,17 @@ fn abgleich_erkennt_pilotauftrag_aus_dem_wieder_geoeffneten_journal() -> Result<
         ..echte_order()
     };
     let andere_karte = BTreeMap::from([(KONTRAKT + 1, isin)]);
-    assert!(vergleiche(stand, KONTO, &auszug(vec![anderer_kontrakt]), &andere_karte).is_err());
-    assert!(vergleiche(stand, KONTO, &auszug(Vec::new()), &karte).is_err());
+    assert!(
+        vergleiche(
+            stand,
+            KONTO,
+            &auszug(vec![anderer_kontrakt]),
+            &andere_karte,
+            None
+        )
+        .is_err()
+    );
+    assert!(vergleiche(stand, KONTO, &auszug(Vec::new()), &karte, None).is_err());
     Ok(())
 }
 
@@ -354,8 +363,8 @@ fn unbekannter_versand_bleibt_auch_mit_passender_referenz_offen() -> Result<(), 
     );
     let karte = BTreeMap::from([(KONTRAKT, isin)]);
     let offene_order = order(broker.referenz, genehmigung.auftrag().stueck);
-    assert!(vergleiche(stand, KONTO, &auszug(vec![offene_order]), &karte).is_err());
-    assert!(vergleiche(stand, KONTO, &auszug(Vec::new()), &karte).is_err());
+    assert!(vergleiche(stand, KONTO, &auszug(vec![offene_order]), &karte, None).is_err());
+    assert!(vergleiche(stand, KONTO, &auszug(Vec::new()), &karte, None).is_err());
     Ok(())
 }
 
@@ -376,5 +385,6 @@ fn bisherige_numerische_referenz_bleibt_fuer_andere_auftraege_gueltig() -> Resul
     let stand = test.oeffnen()?;
     let karte = BTreeMap::from([(KONTRAKT, isin)]);
     let auszug = auszug(vec![order(nummer.to_string(), auftrag.stueck)]);
-    vergleiche(stand.stand(), KONTO, &auszug, &karte)
+    vergleiche(stand.stand(), KONTO, &auszug, &karte, None)?;
+    Ok(())
 }

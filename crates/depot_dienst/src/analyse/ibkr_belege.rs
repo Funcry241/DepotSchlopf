@@ -74,11 +74,14 @@ pub(super) fn papier(daten: &Path, zeitraum: Zeitraum, luecken: &mut String) -> 
         .join("journal.txt");
     let belege =
         Journal::pruefe_lesend_mit_eintraegen(&pfad, JOURNAL_MAX, |stand, eintraege, _| {
-            // Ältere Journale ohne Eröffnungsbeleg sind lesbar, belegen aber kein bestimmtes Konto.
-            if !matches!(eintraege.first(), Some((Art::IbkrPapierStart, _)))
+            // Bei einem Altjournal kann die erste geprüfte Geldbewegung das Konto binden.
+            if !(matches!(eintraege.first(), Some((Art::IbkrPapierStart, _)))
+                || eintraege
+                    .iter()
+                    .any(|(art, _)| *art == Art::IbkrPapierGeldbewegung))
                 || stand.ibkr_papier_ueberschuss(bereich.konto()).is_err()
             {
-                return Err("Der Eröffnungsbeleg für das konfigurierte Papierkonto fehlt.");
+                return Err("Der Eröffnungsbeleg oder Kontonachweis für das Papierkonto fehlt.");
             }
             let mut csv = KOPF.to_owned();
             let mut abrechnungstag = None;
@@ -119,6 +122,7 @@ pub(super) fn papier(daten: &Path, zeitraum: Zeitraum, luecken: &mut String) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use depot_journal::{IbkrPapierGeldbewegung, papierabgleich::Papierabgleich};
     use depot_kern::{Cent, Datum, ibkr_papier::KONTO_DATEI};
     use std::fs;
 
@@ -141,6 +145,9 @@ mod tests {
         let mut buch = Journal::oeffnen(&journal).map_err(jfehler)?;
         buch.eroeffne_ibkr_papier(konto, Cent(100_000))
             .map_err(jfehler)?;
+        let bereich = Bereich::<Papier>::laden(&daten).map_err(|e| e.to_string())?;
+        let bewegung = IbkrPapierGeldbewegung::neu(tag, Cent(500), "geheime Referenz")?;
+        Papierabgleich::beginne(&bereich, &mut buch, tag)?.bestaetige_geldbewegung(&bewegung)?;
         buch.beobachte(tag, "Vertraulicher Brokertext")
             .map_err(jfehler)?;
         buch.beobachte(tag.plus_tage(1).ok_or("Folgetag")?, "Später")
@@ -150,8 +157,12 @@ mod tests {
         let csv = papier(&daten, zeitraum, &mut luecken);
         assert_eq!(
             csv,
-            format!("{KOPF}Papier;IBKR;;2;ibkr-papier-start\nPapier;IBKR;{tag};3;beobachtung\n")
+            format!(
+                "{KOPF}Papier;IBKR;;2;ibkr-papier-start\nPapier;IBKR;{tag};3;ibkr-papier-geldbewegung\nPapier;IBKR;{tag};4;beobachtung\n"
+            )
         );
+        assert!(!csv.contains("GEHEIMEREFERENZ"));
+        assert!(!csv.contains(konto));
         assert!(luecken.is_empty());
 
         let echt = Bereich::<Echt>::einrichten(&daten, "U98765").map_err(|e| e.to_string())?;

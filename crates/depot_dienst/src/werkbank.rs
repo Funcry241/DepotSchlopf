@@ -42,6 +42,7 @@ pub enum Art {
     IbkrAbgleich,
     IbkrNeustartVorschau,
     IbkrNeustart,
+    IbkrGeldbewegung,
     /// Interner Auftrag für die optionale Nachrichtensortierung.
     Gemini,
     NeuroFrage,
@@ -60,7 +61,7 @@ pub enum Art {
     Update,
 }
 
-const ALLE_ARTEN: [Art; 20] = [
+const ALLE_ARTEN: [Art; 21] = [
     Art::Einrichten,
     Art::Kurse,
     Art::Kursdiagnose,
@@ -73,6 +74,7 @@ const ALLE_ARTEN: [Art; 20] = [
     Art::IbkrAbgleich,
     Art::IbkrNeustartVorschau,
     Art::IbkrNeustart,
+    Art::IbkrGeldbewegung,
     Art::Vorbereiten,
     Art::Wochenrueckschau,
     Art::Simulation,
@@ -99,6 +101,7 @@ impl Art {
             Art::IbkrAbgleich => "IBKR-Papierjournal abgleichen",
             Art::IbkrNeustartVorschau => "IBKR-Startbestand prüfen",
             Art::IbkrNeustart => "IBKR-Papierjournal neu einrichten",
+            Art::IbkrGeldbewegung => "IBKR-Papiergeldbewegung prüfen",
             Art::Gemini => "Gemini-Zuarbeit",
             Art::NeuroFrage => "NeuroSchlopf fragt",
             Art::NeuroAbrechnung => "NeuroSchlopf-Aufruf abrechnen",
@@ -130,6 +133,7 @@ impl Art {
             Art::IbkrAbgleich => "ibkr_abgleich",
             Art::IbkrNeustartVorschau => "ibkr_neustart_vorschau",
             Art::IbkrNeustart => "ibkr_neustart",
+            Art::IbkrGeldbewegung => "ibkr_geldbewegung",
             Art::Gemini => "gemini-vorlauf",
             Art::NeuroFrage => "neurofrage",
             Art::NeuroAbrechnung => "neurofrage-abrechnen",
@@ -165,6 +169,7 @@ impl Art {
             Art::IbkrAbgleich => &["ibkr", "abgleichen"],
             Art::IbkrNeustartVorschau => &["ibkr", "neustart-vorschau"],
             Art::IbkrNeustart => &["ibkr", "journal-neustart"],
+            Art::IbkrGeldbewegung => &["ibkr", "geldbewegung"],
             Art::Gemini => &["gemini-vorlauf"],
             Art::NeuroFrage => &["neurofrage"],
             Art::NeuroAbrechnung => &["neurofrage-abrechnen"],
@@ -286,7 +291,7 @@ pub const LAGE_SEKUNDEN: i64 = 5;
 pub struct WartenderAuftrag {
     pub art: Art,
     pub anlass: Anlass,
-    zusatzargument: Option<String>,
+    zusatzargumente: Option<Vec<String>>,
     gemini_vorrang: bool,
 }
 
@@ -647,6 +652,7 @@ pub fn cargo_starter() -> Starter {
             | Art::IbkrAbgleich
             | Art::IbkrNeustartVorschau
             | Art::IbkrNeustart
+            | Art::IbkrGeldbewegung
             | Art::EstrIndex => ("depot_sammler", art.argumente()),
             Art::Papierdiagnose => ("depot_berater", art.argumente()),
             _ => ("depot_lauf", art.argumente()),
@@ -1135,7 +1141,30 @@ impl Dienst {
             &mut self.sperre(),
             Art::IbkrNeustart,
             Anlass::Hand,
-            Some(abdruck.to_owned()),
+            Some(vec![abdruck.to_owned()]),
+        )
+    }
+
+    pub(crate) fn ibkr_geldbewegung(
+        &self,
+        kontoabdruck: &str,
+        bewegung: &depot_journal::IbkrPapierGeldbewegung,
+    ) -> Result<(), &'static str> {
+        let mut z = self.sperre();
+        let konto = crate::ibkr_papier::konto(self).ok_or("Das Papierkonto fehlt.")?;
+        if crate::ibkr_abgleich::kontoabdruck(self, &konto) != kontoabdruck {
+            return Err("Das Papierkonto hat sich geändert. Öffne die Einrichtung erneut.");
+        }
+        einreihen(
+            &mut z,
+            Art::IbkrGeldbewegung,
+            Anlass::Hand,
+            Some(vec![
+                konto,
+                bewegung.tag().to_string(),
+                bewegung.betrag().0.to_string(),
+                bewegung.referenz().to_owned(),
+            ]),
         )
     }
 
@@ -1311,8 +1340,13 @@ impl Dienst {
         if self.update_freigabe(&z) != crate::update_angebot::Freigabe::Erteilt {
             return Err("update_freigabe_fehlt");
         }
-        einreihen(&mut z, Art::Update, Anlass::Hand, Some(sha.to_owned()))
-            .map_err(|_| "update_belegt")
+        einreihen(
+            &mut z,
+            Art::Update,
+            Anlass::Hand,
+            Some(vec![sha.to_owned()]),
+        )
+        .map_err(|_| "update_belegt")
     }
 
     /// Speichert und aktiviert einen neuen Zeitplan. Einschalten (aus wird an) geht nur, wenn
@@ -1384,7 +1418,7 @@ impl Dienst {
             let WartenderAuftrag {
                 art,
                 anlass,
-                zusatzargument,
+                zusatzargumente,
                 gemini_vorrang,
             } = wartend;
             if anlass == Anlass::Zeitplan && !zeitplan_auftrag_erlaubt(&z, art, jetzt) {
@@ -1440,7 +1474,7 @@ impl Dienst {
             }
             match self.starte_auftrag(
                 art,
-                zusatzargument.as_deref(),
+                zusatzargumente.as_deref().unwrap_or_default(),
                 &auftrag.kennung,
                 gemini_vorrang,
                 anlass,
@@ -1592,12 +1626,15 @@ impl Dienst {
     fn starte_auftrag(
         &self,
         art: Art,
-        zusatzargument: Option<&str>,
+        zusatzargumente: &[String],
         kennung: &str,
         gemini_vorrang: bool,
         anlass: Anlass,
     ) -> std::io::Result<Laufprozess> {
-        if art == Art::Update && zusatzargument.is_none_or(|sha| !crate::rueckfall::ist_commit(sha))
+        if art == Art::Update
+            && zusatzargumente
+                .first()
+                .is_none_or(|sha| !crate::rueckfall::ist_commit(sha))
         {
             return Err(std::io::Error::other(
                 "Kein bestätigter Commit. Bitte suche erneut nach einem Update.",
@@ -1614,7 +1651,7 @@ impl Dienst {
             ]);
         }
         let kind = befehl
-            .args(zusatzargument)
+            .args(zusatzargumente)
             .args(
                 (matches!(art, Art::Sicherung | Art::Papier) && anlass == Anlass::Zeitplan)
                     .then_some("--auto"),
@@ -2008,16 +2045,19 @@ fn einreihen(
     z: &mut Zustand,
     art: Art,
     anlass: Anlass,
-    zusatzargument: Option<String>,
+    zusatzargumente: Option<Vec<String>>,
 ) -> Result<(), &'static str> {
     if art == Art::PapierAusgelassen {
         return Err("Verlaufseintrag ist kein Auftrag");
     }
-    if art == Art::Update && zusatzargument.is_none() {
+    if art == Art::Update && zusatzargumente.is_none() {
         return Err("Kein bestätigter Commit. Bitte suche erneut nach einem Update.");
     }
-    if art == Art::IbkrNeustart && zusatzargument.is_none() {
+    if art == Art::IbkrNeustart && zusatzargumente.is_none() {
         return Err("Bestätige zuerst den Startbestand.");
+    }
+    if art == Art::IbkrGeldbewegung && zusatzargumente.is_none() {
+        return Err("Trage zuerst den IBKR-Beleg der Geldbewegung ein.");
     }
     if art == Art::Simulation && z.simulation_belegt() {
         return Err("simulation_belegt");
@@ -2041,7 +2081,7 @@ fn einreihen(
     z.warteschlange.push_back(WartenderAuftrag {
         art,
         anlass,
-        zusatzargument,
+        zusatzargumente,
         gemini_vorrang: false,
     });
     Ok(())

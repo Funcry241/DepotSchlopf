@@ -170,9 +170,12 @@ fn halt(stand: &Stand, eintraege: &[(Art, String)]) -> Result<(Datum, String), S
         .find(|(_, text)| text.starts_with(ABGLEICH_HALT) || text.starts_with(ABGLEICH_OK))
         .filter(|(_, text)| {
             text.starts_with(ABGLEICH_HALT)
-                && text
-                    .split(ABGLEICH_FELDTRENNER)
-                    .any(|feld| feld.strip_prefix(ABGLEICH_HALTGRUND) == Some("abgleich"))
+                && text.split(ABGLEICH_FELDTRENNER).any(|feld| {
+                    matches!(
+                        feld.strip_prefix(ABGLEICH_HALTGRUND),
+                        Some("abgleich" | "bargeld")
+                    )
+                })
         })
         .cloned()
         .ok_or_else(|| "Eine Abweichung im alten Papierjournal ist nicht belegt.".into())

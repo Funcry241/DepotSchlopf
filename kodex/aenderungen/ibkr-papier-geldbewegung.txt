@@ -1,0 +1,26 @@
+klasse: Funktion
+zweck: Belegte externe Ein- und Auszahlungen nach vollständigem IBKR-Papierabgleich kontogebunden erfassen
+pfade:
+crates/depot_dienst/src/analyse/ibkr_belege.rs
+crates/depot_dienst/src/analyse/journal.rs
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/betriebskopf.rs
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/src/ibkr_papier.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/programmstand.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/dienst/ibkr_papier.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/ibkr_neustart.rs
+crates/depot_journal/src/ibkr_papier_geldbewegung.rs
+crates/depot_journal/src/lib.rs
+crates/depot_journal/src/papierabgleich.rs
+crates/depot_journal/src/stand.rs
+crates/depot_sammler/src/ibkr/abgleich.rs
+crates/depot_sammler/src/ibkr/abgleich/pilot_tests.rs
+crates/depot_sammler/src/main.rs

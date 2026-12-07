@@ -627,10 +627,10 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let antwort = get(&d, "/app.js", donnerstag(12, 0)?);
     let (_, js) = some(antwort.split_once("\r\n\r\n"), "HTTP-Antwort")?;
-    // SHA-256 der geprüften Fassung mit Depot-Netzgrafik und Lernkurve.
+    // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "67ffe3f88837ee90f8deda4458342667b55e18d84e19d690dbbbdcd80979bc71"
+        "51841a3eaa9736bf5745d67640b6b3e8f2b0c364e85f7435bbdab3ca9e09530f"
     );
     Ok(())
 }

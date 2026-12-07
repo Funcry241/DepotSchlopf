@@ -44,7 +44,7 @@ pub(super) fn datum(
         | Art::Abrechnungstag
         | Art::PapierHalt
         | Art::Wissensstichtag => tag(0),
-        Art::Ki => tag(1),
+        Art::Ki | Art::IbkrPapierGeldbewegung => tag(1),
         Art::Kapitalmassnahme => tag(5),
         Art::KiAbrechnung | Art::KiAufruf => stand
             .ki()
@@ -96,6 +96,9 @@ pub(super) fn auszug(zeitraum: Zeitraum, stand: &Stand, eintraege: &[(Art, Strin
     let mut undatiert = 0_usize;
     let mut abrechnungstag = None;
     for (index, (art, text)) in eintraege.iter().enumerate() {
+        if *art == Art::IbkrPapierGeldbewegung {
+            continue;
+        }
         let tag = datum(*art, text, &mut abrechnungstag, stand);
         let Some(tag) = tag else {
             undatiert = undatiert.saturating_add(1);

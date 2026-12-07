@@ -936,6 +936,9 @@ impl Journal {
             Art::IbkrPapierStart => Err(JournalFehler::Abgelehnt(
                 "IBKR-Papiereröffnung nur über eroeffne_ibkr_papier".into(),
             )),
+            Art::IbkrPapierGeldbewegung => Err(JournalFehler::Abgelehnt(
+                "IBKR-Papier-Geldbewegung nur über den vollständigen Papierabgleich".into(),
+            )),
             Art::Kapitalmassnahme => Err(JournalFehler::Abgelehnt(
                 "Kapitalmaßnahmen nur über buche_kapitalmassnahmen".into(),
             )),
@@ -1008,6 +1011,14 @@ impl Journal {
     /// Der Aufrufer prüft vorab, dass das Papierkonto ohne Positionen und Orders ist.
     pub fn eroeffne_ibkr_papier(&mut self, konto: &str, gesamt: Cent) -> Result<(), JournalFehler> {
         self.schreibe_eintrag(Art::IbkrPapierStart, &format!("{konto};{}", gesamt.0))
+    }
+
+    pub(crate) fn bestaetige_ibkr_papier_geldbewegung(
+        &mut self,
+        konto: &str,
+        bewegung: &crate::IbkrPapierGeldbewegung,
+    ) -> Result<(), JournalFehler> {
+        self.schreibe_eintrag(Art::IbkrPapierGeldbewegung, &bewegung.text(konto))
     }
 
     /// Vermerkt den Plan, schreibt und synchronisiert die Zeile, rueckt den Stand vor.

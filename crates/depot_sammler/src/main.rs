@@ -731,7 +731,10 @@ fn main() -> ExitCode {
         ["ibkr", "neustart-vorschau"] => ibkr::abgleich::neustart(&wurzel, None),
         ["ibkr", "journal-neustart", abdruck] => ibkr::abgleich::neustart(&wurzel, Some(abdruck)),
         ["ibkr", "journal-einrichten"] => ibkr::abgleich::einrichten(&wurzel),
-        ["ibkr", "abgleichen"] => ibkr::abgleich::abgleichen(&wurzel),
+        ["ibkr", "abgleichen"] => ibkr::abgleich::abgleichen(&wurzel, None),
+        ["ibkr", "geldbewegung", konto, tag, cent, referenz] => {
+            ibkr::abgleich::geldbewegung(&wurzel, konto, tag, cent, referenz)
+        }
         _ => {
             eprintln!(
                 "Aufruf: run.cmd kurse [xetra|nyse|diagnose] | run.cmd kurse einrichten | run.cmd nachrichten | run.cmd termine | run.cmd ibkr [papier|journal-einrichten|abgleichen] | run.cmd ibkr papier prüfen | run.cmd ibkr echt prüfen"

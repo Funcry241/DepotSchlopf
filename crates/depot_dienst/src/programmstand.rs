@@ -240,6 +240,7 @@ pub fn starter(stand: &Stand) -> Starter {
             | Art::IbkrAbgleich
             | Art::IbkrNeustartVorschau
             | Art::IbkrNeustart
+            | Art::IbkrGeldbewegung
             | Art::Einrichten => (&sammler, art.argumente()),
             Art::Papier
             | Art::Papierdiagnose
