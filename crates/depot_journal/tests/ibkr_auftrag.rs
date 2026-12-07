@@ -1780,6 +1780,7 @@ fn bestaetigter_wiederanlauf_schreibt_nur_mit_vollstaendigem_beleg() -> Result<(
         Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
     ));
     let stand = pilot.stand().clone();
+    drop(pilot);
     let vorher = t.journaldateien()?;
     let rest = t
         .genehmigung
@@ -1811,20 +1812,24 @@ fn bestaetigter_wiederanlauf_schreibt_nur_mit_vollstaendigem_beleg() -> Result<(
         (saldo, Haltgrund::Widerspruch),
         (korrektur, Haltgrund::Korrektur),
     ] {
+        let mut pilot = t.oeffnen()?;
         assert!(matches!(
             pilot.bestaetige_wiederanlauf(&bereich, order),
             Err(Pilotfehler::Halt(erhalten)) if erhalten == grund
         ));
-        assert_eq!(t.journaldateien()?, vorher);
         assert_eq!(pilot.stand(), &stand);
+        drop(pilot);
+        assert_eq!(t.journaldateien()?, vorher);
     }
+    let mut pilot = t.oeffnen()?;
     vorbedingung(Bereich::<Papier>::einrichten(bereich.daten(), "DU54321"))?;
     assert!(matches!(
         pilot.bestaetige_wiederanlauf(&bereich, beleg),
         Err(Pilotfehler::Bereich(BereichFehler::FremdesKonto))
     ));
-    assert_eq!(t.journaldateien()?, vorher);
     assert_eq!(pilot.stand(), &stand);
+    drop(pilot);
+    assert_eq!(t.journaldateien()?, vorher);
     assert_eq!(fake.sendungen, 1);
     Ok(())
 }
@@ -1878,6 +1883,7 @@ fn bestaetigter_wiederanlauf_bucht_zwei_ausfuehrungen_ueber_neustart_nur_einmal(
         Z::Gefuellt
     );
     assert_eq!(pilot.stand(), &stand);
+    drop(pilot);
     assert_eq!(t.journaldateien()?, vorher);
     assert_eq!(fake.sendungen, 1);
     Ok(())
@@ -1894,7 +1900,9 @@ fn unbelegtes_storno_im_wiederanlauf_gibt_die_fuellprobe_nicht_frei() -> Result<
         pilot.starte_stornoprobe(&mut fake, &stornoprobe, t.zeit),
         Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
     ));
+    drop(pilot);
     let vorher = t.journaldateien()?;
+    let mut pilot = t.oeffnen()?;
     let ungeklaert = Fake::fuelle_referenz(
         Testfall::antwort_fuer(&stornoprobe, ID, KontoStatus::Storniert, Vec::new())?,
         &fake.referenz,
@@ -1919,6 +1927,7 @@ fn unbelegtes_storno_im_wiederanlauf_gibt_die_fuellprobe_nicht_frei() -> Result<
         Err(Pilotfehler::Vorpruefung(_))
     ));
     assert!(pilot.stand().auftrag(2).is_none());
+    drop(pilot);
     assert_eq!(t.journaldateien()?, vorher);
     assert_eq!(fake.sendungen, 1);
     Ok(())
