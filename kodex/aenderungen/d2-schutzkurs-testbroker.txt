@@ -1,0 +1,4 @@
+klasse: TestOnly
+zweck: Den D2-Schutzkurs am Testbroker mit synthetischen verzögerten Tick-Folgen, genauem Kurszeitpunkt und getrenntem Rohbeleg prüfen
+pfade:
+crates/depot_sammler/tests/ibkr_schutzkurs_testbroker.rs
