@@ -40,6 +40,8 @@ pub enum Art {
     IbkrPapier,
     IbkrJournal,
     IbkrAbgleich,
+    IbkrNeustartVorschau,
+    IbkrNeustart,
     /// Interner Auftrag für die optionale Nachrichtensortierung.
     Gemini,
     NeuroFrage,
@@ -58,7 +60,7 @@ pub enum Art {
     Update,
 }
 
-const ALLE_ARTEN: [Art; 18] = [
+const ALLE_ARTEN: [Art; 20] = [
     Art::Einrichten,
     Art::Kurse,
     Art::Kursdiagnose,
@@ -69,6 +71,8 @@ const ALLE_ARTEN: [Art; 18] = [
     Art::IbkrPapier,
     Art::IbkrJournal,
     Art::IbkrAbgleich,
+    Art::IbkrNeustartVorschau,
+    Art::IbkrNeustart,
     Art::Vorbereiten,
     Art::Wochenrueckschau,
     Art::Simulation,
@@ -93,6 +97,8 @@ impl Art {
             Art::IbkrPapier => "IBKR-Papierabruf testen",
             Art::IbkrJournal => "IBKR-Papierjournal einrichten",
             Art::IbkrAbgleich => "IBKR-Papierjournal abgleichen",
+            Art::IbkrNeustartVorschau => "IBKR-Startbestand prüfen",
+            Art::IbkrNeustart => "IBKR-Papierjournal neu einrichten",
             Art::Gemini => "Gemini-Zuarbeit",
             Art::NeuroFrage => "NeuroSchlopf fragt",
             Art::NeuroAbrechnung => "NeuroSchlopf-Aufruf abrechnen",
@@ -122,6 +128,8 @@ impl Art {
             Art::IbkrPapier => "ibkr_papier",
             Art::IbkrJournal => "ibkr_journal",
             Art::IbkrAbgleich => "ibkr_abgleich",
+            Art::IbkrNeustartVorschau => "ibkr_neustart_vorschau",
+            Art::IbkrNeustart => "ibkr_neustart",
             Art::Gemini => "gemini-vorlauf",
             Art::NeuroFrage => "neurofrage",
             Art::NeuroAbrechnung => "neurofrage-abrechnen",
@@ -155,6 +163,8 @@ impl Art {
             Art::IbkrPapier => &["ibkr", "papier", "pruefen"],
             Art::IbkrJournal => &["ibkr", "journal-einrichten"],
             Art::IbkrAbgleich => &["ibkr", "abgleichen"],
+            Art::IbkrNeustartVorschau => &["ibkr", "neustart-vorschau"],
+            Art::IbkrNeustart => &["ibkr", "journal-neustart"],
             Art::Gemini => &["gemini-vorlauf"],
             Art::NeuroFrage => &["neurofrage"],
             Art::NeuroAbrechnung => &["neurofrage-abrechnen"],
@@ -276,7 +286,7 @@ pub const LAGE_SEKUNDEN: i64 = 5;
 pub struct WartenderAuftrag {
     pub art: Art,
     pub anlass: Anlass,
-    update_commit: Option<String>,
+    zusatzargument: Option<String>,
     gemini_vorrang: bool,
 }
 
@@ -635,6 +645,8 @@ pub fn cargo_starter() -> Starter {
             | Art::IbkrPapier
             | Art::IbkrJournal
             | Art::IbkrAbgleich
+            | Art::IbkrNeustartVorschau
+            | Art::IbkrNeustart
             | Art::EstrIndex => ("depot_sammler", art.argumente()),
             Art::Papierdiagnose => ("depot_berater", art.argumente()),
             _ => ("depot_lauf", art.argumente()),
@@ -1118,6 +1130,15 @@ impl Dienst {
         von_hand_einreihen(&mut z, art, jetzt)
     }
 
+    pub(crate) fn ibkr_neustart(&self, abdruck: &str) -> Result<(), &'static str> {
+        einreihen(
+            &mut self.sperre(),
+            Art::IbkrNeustart,
+            Anlass::Hand,
+            Some(abdruck.to_owned()),
+        )
+    }
+
     pub(crate) fn simulationsangebot(&self, jetzt: Zeitpunkt) -> Result<depot_kern::Cent, String> {
         let daten = self.wurzel.join("daten");
         let datum = jetzt.frankfurt_tag().ok_or("Kein Frankfurter Datum")?;
@@ -1363,7 +1384,7 @@ impl Dienst {
             let WartenderAuftrag {
                 art,
                 anlass,
-                update_commit,
+                zusatzargument,
                 gemini_vorrang,
             } = wartend;
             if anlass == Anlass::Zeitplan && !zeitplan_auftrag_erlaubt(&z, art, jetzt) {
@@ -1419,7 +1440,7 @@ impl Dienst {
             }
             match self.starte_auftrag(
                 art,
-                update_commit.as_deref(),
+                zusatzargument.as_deref(),
                 &auftrag.kennung,
                 gemini_vorrang,
                 anlass,
@@ -1571,12 +1592,12 @@ impl Dienst {
     fn starte_auftrag(
         &self,
         art: Art,
-        update_commit: Option<&str>,
+        zusatzargument: Option<&str>,
         kennung: &str,
         gemini_vorrang: bool,
         anlass: Anlass,
     ) -> std::io::Result<Laufprozess> {
-        if art == Art::Update && update_commit.is_none_or(|sha| !crate::rueckfall::ist_commit(sha))
+        if art == Art::Update && zusatzargument.is_none_or(|sha| !crate::rueckfall::ist_commit(sha))
         {
             return Err(std::io::Error::other(
                 "Kein bestätigter Commit. Bitte suche erneut nach einem Update.",
@@ -1593,7 +1614,7 @@ impl Dienst {
             ]);
         }
         let kind = befehl
-            .args(update_commit)
+            .args(zusatzargument)
             .args(
                 (matches!(art, Art::Sicherung | Art::Papier) && anlass == Anlass::Zeitplan)
                     .then_some("--auto"),
@@ -1987,13 +2008,16 @@ fn einreihen(
     z: &mut Zustand,
     art: Art,
     anlass: Anlass,
-    update_commit: Option<String>,
+    zusatzargument: Option<String>,
 ) -> Result<(), &'static str> {
     if art == Art::PapierAusgelassen {
         return Err("Verlaufseintrag ist kein Auftrag");
     }
-    if art == Art::Update && update_commit.is_none() {
+    if art == Art::Update && zusatzargument.is_none() {
         return Err("Kein bestätigter Commit. Bitte suche erneut nach einem Update.");
+    }
+    if art == Art::IbkrNeustart && zusatzargument.is_none() {
+        return Err("Bestätige zuerst den Startbestand.");
     }
     if art == Art::Simulation && z.simulation_belegt() {
         return Err("simulation_belegt");
@@ -2017,7 +2041,7 @@ fn einreihen(
     z.warteschlange.push_back(WartenderAuftrag {
         art,
         anlass,
-        update_commit,
+        zusatzargument,
         gemini_vorrang: false,
     });
     Ok(())

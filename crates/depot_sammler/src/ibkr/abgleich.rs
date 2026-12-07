@@ -39,6 +39,7 @@ fn ausgang(ergebnis: Result<(), String>) -> ExitCode {
 pub(crate) fn einrichten(wurzel: &Path) -> ExitCode {
     ausgang((|| {
         let papier = papierbereich(wurzel)?;
+        let _sperre = depot_journal::ibkr_neustart::sperren(&papier)?;
         let konto = papier.konto();
         let ordner = ordner(wurzel, konto);
         std::fs::create_dir_all(&ordner).map_err(|_| "Journalordner nicht verfügbar.")?;
@@ -58,6 +59,28 @@ pub(crate) fn einrichten(wurzel: &Path) -> ExitCode {
             "[IBKR-Papier] Separates Journal eingerichtet. Handelsbudget: {}.",
             LANGFRIST.startkapital
         );
+        Ok(())
+    })())
+}
+
+pub(crate) fn neustart(wurzel: &Path, bestaetigt: Option<&str>) -> ExitCode {
+    use depot_journal::ibkr_neustart;
+    ausgang((|| {
+        let papier = papierbereich(wurzel)?;
+        let _sperre = ibkr_neustart::sperren(&papier)?;
+        let auszug = hole(&papier)?;
+        let gesamt = startbestand(&auszug)?;
+        if let Some(abdruck) = bestaetigt {
+            ibkr_neustart::neu_einrichten(&papier, gesamt, abdruck, |journal| {
+                eroeffne(journal, papier.konto(), &auszug).map_err(str::to_owned)
+            })?;
+            println!(
+                "[IBKR-Papier] Altjournal archiviert. Jetzt ist ein neuer Papierabgleich nötig."
+            );
+        } else {
+            ibkr_neustart::vorschau(&papier, gesamt)?;
+            println!("[IBKR-Papier] Bestand bestätigt. Die Vorschau ist bereit.");
+        }
         Ok(())
     })())
 }
@@ -190,6 +213,7 @@ fn vergleiche(
 pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
     ausgang((|| {
         let papier = papierbereich(wurzel)?;
+        let _sperre = depot_journal::ibkr_neustart::sperren(&papier)?;
         let konto = papier.konto();
         let ordner = ordner(wurzel, konto);
         let pfad = ordner.join("journal.txt");

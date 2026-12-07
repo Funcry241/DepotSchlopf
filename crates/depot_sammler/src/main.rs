@@ -728,6 +728,8 @@ fn main() -> ExitCode {
         ["ibkr", "echt", "prüfen" | "pruefen"] => ibkr::identitaet::ausfuehren(&wurzel),
         ["ibkr", "papier"] => ibkr::zeige_papier(&wurzel),
         ["ibkr", "papier", "prüfen" | "pruefen"] => ibkr::pruefe_papier(&wurzel),
+        ["ibkr", "neustart-vorschau"] => ibkr::abgleich::neustart(&wurzel, None),
+        ["ibkr", "journal-neustart", abdruck] => ibkr::abgleich::neustart(&wurzel, Some(abdruck)),
         ["ibkr", "journal-einrichten"] => ibkr::abgleich::einrichten(&wurzel),
         ["ibkr", "abgleichen"] => ibkr::abgleich::abgleichen(&wurzel),
         _ => {

@@ -238,6 +238,8 @@ pub fn starter(stand: &Stand) -> Starter {
             | Art::IbkrPapier
             | Art::IbkrJournal
             | Art::IbkrAbgleich
+            | Art::IbkrNeustartVorschau
+            | Art::IbkrNeustart
             | Art::Einrichten => (&sammler, art.argumente()),
             Art::Papier
             | Art::Papierdiagnose

@@ -554,22 +554,87 @@ pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
     format!("{aktion}{hilfe}{nachweise}")
 }
 
-fn abgleichhilfe(abweichung: bool) -> String {
+fn abgleichhilfe(abweichung: bool, aktion: &str) -> String {
     let schritt = if abweichung {
-        "Bargeld oder Bestand weicht vom Journal ab. Prüfe im IBKR Client Portal die \
-         Kontoaktivität seit dem letzten erfolgreichen Abgleich auf Gutschriften, Zinsen oder einen Reset. \
-         Lass das Journal unverändert."
+        "Bargeld oder Bestand weicht vom Journal ab. Prüfe bei unklarer Ursache die Kontoaktivität seit dem letzten erfolgreichen Abgleich im IBKR Client Portal."
     } else {
         "Prüfe den Grund im Abgleichprotokoll. Bei einem Verbindungsfehler melde dich \
          im IB Gateway im Paper-Trading an. Starte dann den <a href=\"#ibkr-abgleich\">Abgleich</a> erneut."
     };
     format!(
         "<details id=\"papierabgleich-hilfe\" class=\"papierabgleich-hilfe\">\
-         <summary>So behebst du den Halt</summary><p>{schritt}</p></details>"
+         <summary>So behebst du den Halt</summary><p>{schritt}</p>{aktion}</details>"
     )
 }
 
-fn abgleichergebnis(d: &Dienst, n: &Nachweis) -> (String, String) {
+fn neustart_aktion(d: &Dienst, z: &crate::werkbank::Zustand, konto: &str) -> String {
+    use depot_journal::ibkr_neustart;
+    use depot_kern::messlatte::ibkr::LANGFRIST;
+    use depot_lage::html::maskiere;
+    let daten = d.wurzel.join("daten");
+    if !ibkr_neustart::moeglich(&daten, konto) {
+        return String::new();
+    }
+    if let Some(art) = [Art::IbkrNeustart, Art::IbkrNeustartVorschau]
+        .into_iter()
+        .find(|&art| z.auftrag_stand(art).is_some())
+    {
+        return auftrag_knopf(&d.token, z, art, art.name(), false);
+    }
+    if let Some(letzter) = z.verlauf.iter().find(|a| {
+        matches!(a.art, Art::IbkrNeustart | Art::IbkrNeustartVorschau)
+            && a.nr >= z.ibkr_pruefung_ab_nr
+    }) && letzter.erfolg == Some(false)
+    {
+        return format!(
+            "<p class=\"offen\">Bestand oder Journal konnte nicht bestätigt werden. <a href=\"/protokoll?lauf={}\">Ergebnis ansehen</a></p>{}",
+            maskiere(&letzter.kennung),
+            auftrag_knopf(
+                &d.token,
+                z,
+                Art::IbkrNeustartVorschau,
+                "Bestand erneut prüfen",
+                false
+            )
+        );
+    }
+    let Some(a) = ibkr_neustart::angebot(&daten, konto) else {
+        return auftrag_knopf(
+            &d.token,
+            z,
+            Art::IbkrNeustartVorschau,
+            "Bestand prüfen",
+            false,
+        );
+    };
+    format!(
+        "<p>Geprüfter IBKR-Bestand: {}. Handelsbudget: {}.</p>\
+         <p>DepotSchlopf archiviert das alte Papierjournal. Danach ist ein neuer Abgleich nötig.</p>\
+         <form method=\"post\" action=\"/ibkr-papierjournal-neustart\">\
+         <input type=\"hidden\" name=\"t\" value=\"{}\">\
+         <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
+         <button type=\"submit\">Papierjournal neu einrichten</button></form>",
+        a.gesamt,
+        LANGFRIST.startkapital,
+        maskiere(&d.token),
+        maskiere(&a.abdruck)
+    )
+}
+
+pub(crate) fn neustart_bestaetigen(d: &Dienst, abdruck: &str) -> Vec<u8> {
+    let daten = d.wurzel.join("daten");
+    let angebot = crate::ibkr_papier::konto(d)
+        .and_then(|konto| depot_journal::ibkr_neustart::angebot(&daten, &konto));
+    if angebot.is_none_or(|a| a.abdruck != abdruck) {
+        return crate::seiten::fehler(409, "Prüfe den Papierbestand erneut.");
+    }
+    if d.update_offen() || d.ibkr_neustart(abdruck).is_err() {
+        return zurueck("belegt");
+    }
+    umleitung("/einrichtung#papierabgleich-hilfe")
+}
+
+fn abgleichergebnis(d: &Dienst, n: &Nachweis, konto: &str) -> (String, String) {
     use depot_lage::html::maskiere;
     let z = d.sperre();
     let lauf = z
@@ -581,6 +646,19 @@ fn abgleichergebnis(d: &Dienst, n: &Nachweis) -> (String, String) {
             && n.letzter
                 .is_none_or(|(tag, ok)| !ok || a.start.frankfurt_tag().is_some_and(|d| d > tag))
     });
+    if z.verlauf
+        .iter()
+        .find(|a| {
+            matches!(a.art, Art::IbkrAbgleich | Art::IbkrNeustart) && a.nr >= z.ibkr_pruefung_ab_nr
+        })
+        .is_some_and(|a| a.art == Art::IbkrNeustart && a.erfolg == Some(true))
+    {
+        let knopf = auftrag_knopf(&d.token, &z, Art::IbkrAbgleich, "Jetzt abgleichen", false);
+        return (
+            format!("<p role=\"status\">Papierjournal neu eingerichtet.</p>{knopf}"),
+            String::new(),
+        );
+    }
     let journalhalt = n.letzter.is_some_and(|(_, ok)| !ok);
     let mut aktion = auftrag_knopf(&d.token, &z, Art::IbkrAbgleich, "Jetzt abgleichen", false);
     if journalhalt || fehler.is_some() {
@@ -607,7 +685,12 @@ fn abgleichergebnis(d: &Dienst, n: &Nachweis) -> (String, String) {
             );
         }
         let abweichung = journalgrund == Some(ABWEICHUNG) || grund.starts_with(ABWEICHUNG_LAUF);
-        return (aktion, abgleichhilfe(abweichung));
+        let hilfe = if abweichung {
+            neustart_aktion(d, &z, konto)
+        } else {
+            String::new()
+        };
+        return (aktion, abgleichhilfe(abweichung, &hilfe));
     }
     let (klasse, meldung) = if n.letzter.is_some_and(|(_, ok)| ok) {
         ("gut", "Abgleich erfolgreich")
@@ -652,7 +735,7 @@ pub(crate) fn pruefungsstand(d: &Dienst, jetzt: Zeitpunkt) -> (String, String, S
         return (aktion, String::new(), s);
     }
     nachweisdetails(d, &n, &ordner, jetzt, &reihe.unwrap_or_default(), &mut s);
-    let (aktion, hilfe) = abgleichergebnis(d, &n);
+    let (aktion, hilfe) = abgleichergebnis(d, &n, &konto);
     (aktion, hilfe, s)
 }
 
