@@ -23,6 +23,9 @@ const VORGABE: (u8, u8) = (18, 0);
 const JOURNAL: &str = "journal.txt";
 const PRAXISTAGE: usize = 5;
 const LUECKENDATEN: usize = 5;
+const ABWEICHUNG: &str = "Abweichung vom Papierjournal";
+const ABWEICHUNG_LAUF: &str = "Abweichung vom IBKR-Papierjournal";
+const HALT_IM_PROTOKOLL: &str = "[IBKR-Papier] Halt: ";
 
 fn kontopfad(d: &Dienst) -> Option<(String, PathBuf)> {
     let konto = crate::ibkr_papier::konto(d)?;
@@ -115,7 +118,7 @@ fn sicherer_grund(code: &str) -> Option<String> {
         "zeitfenster" => "Abrufzeit oder Gateway-Tagesgrenze ungeklärt",
         "daten" => "Broker-Daten fehlen oder sind ungültig",
         "zuordnung" => "Kontraktzuordnung fehlt oder ist ungültig",
-        "abgleich" => "Abweichung vom Papierjournal",
+        "abgleich" => ABWEICHUNG,
         _ => return None,
     };
     Some(text.to_owned())
@@ -553,16 +556,16 @@ pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
 
 fn abgleichhilfe(abweichung: bool) -> String {
     let schritt = if abweichung {
-        "Vergleiche Bargeld, Positionen und offene Orders mit dem Abgleichprotokoll. \
-         Prüfe bei einem fehlenden Eröffnungsbeleg zuerst den <a href=\"#ibkr-abruf\">Papierabruf</a>. \
-         Bewahre das bisherige Journal auf, bevor du den Eröffnungsbestand neu belegst."
+        "Bargeld oder Bestand weicht vom Journal ab. Prüfe im IBKR Client Portal die \
+         Kontoaktivität seit dem letzten erfolgreichen Abgleich auf Gutschriften, Zinsen oder einen Reset. \
+         Lass das Journal unverändert."
     } else {
         "Prüfe den Grund im Abgleichprotokoll. Bei einem Verbindungsfehler melde dich \
-         im IB Gateway auf Port 4002 an. Starte dann den <a href=\"#ibkr-abgleich\">Abgleich</a> erneut."
+         im IB Gateway im Paper-Trading an. Starte dann den <a href=\"#ibkr-abgleich\">Abgleich</a> erneut."
     };
     format!(
         "<details id=\"papierabgleich-hilfe\" class=\"papierabgleich-hilfe\">\
-         <summary>Wiederherstellung öffnen</summary><p>{schritt}</p></details>"
+         <summary>So behebst du den Halt</summary><p>{schritt}</p></details>"
     )
 }
 
@@ -587,7 +590,7 @@ fn abgleichergebnis(d: &Dienst, n: &Nachweis) -> (String, String) {
                 a.protokoll
                     .iter()
                     .rev()
-                    .find_map(|zeile| zeile.strip_prefix("[IBKR-Papier] Halt: "))
+                    .find_map(|zeile| zeile.strip_prefix(HALT_IM_PROTOKOLL))
             })
             .or(journalgrund)
             .unwrap_or("Grund nicht protokolliert");
@@ -603,8 +606,7 @@ fn abgleichergebnis(d: &Dienst, n: &Nachweis) -> (String, String) {
                 maskiere(&a.kennung)
             );
         }
-        let abweichung = journalgrund == Some("Abweichung vom Papierjournal")
-            || grund.starts_with("Abweichung vom IBKR-Papierjournal");
+        let abweichung = journalgrund == Some(ABWEICHUNG) || grund.starts_with(ABWEICHUNG_LAUF);
         return (aktion, abgleichhilfe(abweichung));
     }
     let (klasse, meldung) = if n.letzter.is_some_and(|(_, ok)| ok) {

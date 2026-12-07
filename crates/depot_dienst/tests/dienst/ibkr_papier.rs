@@ -36,7 +36,7 @@ fn papierpruefungen_buendeln_aktionen_und_zeigen_hilfe_bei_journalhalt() -> Resu
     ] {
         assert_eq!(tabelle.matches(knopf).count(), 1);
     }
-    assert!(!seite.contains("Wiederherstellung öffnen"));
+    assert!(!seite.contains("So behebst du den Halt"));
     let tag = some(zeit.frankfurt_tag(), "Handelstag")?;
     let beobachte = |titel: &str| {
         Journal::oeffnen(&pfad)
@@ -48,13 +48,14 @@ fn papierpruefungen_buendeln_aktionen_und_zeigen_hilfe_bei_journalhalt() -> Resu
     let halt = pruefungen();
     assert!(halt.contains("Halt · Abweichung vom Papierjournal"));
     assert!(halt.contains("</table></div><details id=\"papierabgleich-hilfe\""));
-    assert!(halt.contains("Wiederherstellung öffnen"));
+    assert!(halt.contains("So behebst du den Halt"));
+    assert!(halt.contains("Kontoaktivität seit dem letzten erfolgreichen Abgleich"));
     assert!(!halt.contains(konto));
 
     beobachte(ABGLEICH_OK)?;
     let erfolgreich = pruefungen();
     assert!(erfolgreich.contains("Abgleich erfolgreich"));
-    assert!(!erfolgreich.contains("Wiederherstellung öffnen"));
+    assert!(!erfolgreich.contains("So behebst du den Halt"));
     assert!(erfolgreich.contains("0 von 5 aufeinanderfolgenden Xetra-Handelstagen belegt."));
     Ok(())
 }
