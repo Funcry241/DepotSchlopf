@@ -682,7 +682,7 @@ Alle Zahlen dieser Architektur stehen hier und später nur in `kodex/festschreib
 | KI | Jahr | 54 € für Dachs und Maus zusammen (1,8 % des Startkapitals), einschließlich Wiederholungen und Fehlversuchen |
 | KI | Warnung | bei 80 % des Monatsbudgets |
 | KI | Guthaben beim Anbieter | höchstens 25 € je Anbieter, ohne automatisches Aufladen |
-| Stufen | Papierbetrieb | Langfrist mindestens 3 Monate, Kurzfrist mindestens 6 und höchstens 18 Monate |
+| Stufen | Papierbetrieb | Langfrist ohne Mindestdauer, Kurzfrist mindestens 6 und höchstens 18 Monate |
 | Stufen | Aufstockung | frühestens nach 12 Monaten Echtbetrieb |
 
 **Startwerte der Vertrauensgrenzen:**
@@ -713,7 +713,7 @@ Alle Zahlen dieser Architektur stehen hier und später nur in `kodex/festschreib
 | Freigabe | Vergleich mit Bargeld | Ergebnis nach allen Kosten (Gebühren, Spread, echte KI-Kosten des Bereichs) und nach der Steuer auf Gewinne besser als derselbe Betrag zum €STR im selben Zeitraum, täglich verzinst und gleich versteuert; der Welt-ETF wird daneben berichtet |
 | Freigabe | Rückgang Kurzfrist | höchster Rückgang vom Höchststand unter 15 %, also strenger als Notbremse (20 %) und Bereichsende (20 %) |
 | Freigabe | Disziplin Kurzfrist | höchstens ein ausgelöster Monats-Stopp; keine Regelverletzung; gesonderte Freigabe durch Wolfgang |
-| Freigabe | Echtgeld Langfrist | mindestens 3 Monate auf Papier; keine Regelverletzung; Kosten höchstens 20 % über der Rechnung; jeder Abgleich stimmig |
+| Freigabe | Echtgeld Langfrist | Keine Mindestdauer auf Papier ([Wolfgangs Entscheidung vom 06.12.2026 um 13:47 UTC](https://github.com/Funcry241/DepotSchlopf/issues/356#issuecomment-7455601919)). Erforderlich sind die volle technische Abnahme (D), fünf aufeinanderfolgende Xetra-Praxistage ohne Halt (B) und die belegte Storno- und Füllprobe am IBKR-Papierkonto (C2). Es darf keine Regelverletzung geben, die Kosten dürfen höchstens 20 % über der Rechnung liegen und die Abgleiche müssen stimmen. |
 | Freigabe | Kurzfrist vor Freigabe | Geld bleibt uninvestiert als Bargeld |
 | Kosten | Handelsbudget Kurzfrist | Gebühren höchstens 0,6 % des Bereichswerts im Monat (6 € bei 1.000 €); ein Einstieg belastet Kauf- und Verkaufsgebühr (4 €); Höchstgebühr je Order 2,00 € bis 2.500 € Volumen, vor dem Start an der Gebührentabelle des tatsächlichen Kontos bestätigen |
 | Kosten | Handelsbudget Langfrist | Gebühren höchstens 1,2 % des Bereichswerts im Jahr (12 € bei 1.000 €), Erstkauf ausgenommen |
@@ -734,8 +734,8 @@ Jede Stufe endet mit grünem Kodex und einem Assistenten-Export (R18).
 4. **Sammelstelle, Ereignisregister und Lagebild** ohne KI, mit aufgezeichneten und erfundenen Ereignissen aller Quellenarten, darunter verschobene Termine, geänderte Vorhersagen, Termine unterschiedlicher Verlässlichkeit und eine Ereignisflut über der Höchstzahl.
 5. **Berater Dachs und Maus** mit allen Kostensperren.
 6. **Broker-Adapter IBKR** am Papierkonto, Berichte, Nachrichten aufs Handy. Auftragsverfahren, Schutz bei Teilausführung, Stopp-Gruppen und unbekannter Sendestatus werden am Papierkonto nachgewiesen, nicht angenommen (R34, R35).
-7. **Technische Abnahme, dann Papierbetrieb:** Vor dem Papierbetrieb mit echten Schnittstellen steht die technische Abnahme: Jeder Befund in `docs/BEFUNDE.md` steht auf „technisch geschlossen“ und ist von einer unabhängigen Prüfung erneut bestätigt, der Kodex ist grün, und die Abnahme liegt als Datei vor, gebunden an Commit und Festschreibung (R30). Fachliche Entscheidungen ersetzen diese Abnahme nicht. Danach läuft der Papierbetrieb für Langfrist mindestens 3 und für Kurzfrist mindestens 6 Monate, mit echten KI-Kosten. Die Prüfkriterien stehen vorher fest (Kapitel 18).
-8. **Echtgeld für Sicher und Langfrist**, wenn die Prüfkriterien für Langfrist aus Kapitel 18 erfüllt sind und Wolfgang freigibt. Drei Monate beweisen nichts über die Rendite, nur dass die Technik stimmt (R16).
+7. **Technische Abnahme und Papierbetrieb:** Für die volle technische Abnahme (D) ist jeder Befund in `docs/BEFUNDE.md` technisch geschlossen und unabhängig bestätigt. Der Kodex ist grün, Wolfgang bestätigt die Abnahme, und die Abnahmedatei bindet Commit, Hash des gebauten Programms und Festschreibung (R30). Der Langfrist-Papierbetrieb am IBKR-Konto läuft bis zur Echtgeldfreigabe. Für Kurzfrist beginnt nach der technischen Abnahme der mindestens sechsmonatige Papierbetrieb. Die tatsächlichen KI-Kosten zählen nach Kapitel 18.
+8. **Echtgeld für Sicher und Langfrist**, sobald D, B und C2 belegt sind und die übrigen Langfrist-Kriterien aus Kapitel 18 vorliegen. Wolfgang gibt den Start einmalig per Windows Hello frei. Die Freigabe bindet den geprüften Build, das Zielkonto und den freigegebenen Betrag. Bis zu dieser Freigabe bleibt der Echtgeld-Orderversand gesperrt.
 9. **Echtgeld für Kurzfrist** erst, wenn alle Prüfkriterien für Kurzfrist aus Kapitel 18 erfüllt sind und Wolfgang gesondert freigibt. Bis dahin bleibt sein Geld uninvestiert als Bargeld.
 10. **Später, optional:** Backtest mit der Simulation, lokale Statusseite, KI-Websuche mit Domain-Liste, Echtzeit-Kurse.
 

@@ -1,0 +1,4 @@
+klasse: DokuOnly
+zweck: Wolfgangs Langfrist-Freigabekriterien vom 06.12.2026 in der Architektur dokumentieren
+pfade:
+docs/ARCHITEKTUR.md
