@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Geplante Abrufe trotz Papierpause anzeigen und fehlende Abschlusszeiten benennen
+pfade:
+crates/depot_dienst/src/betriebskopf.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/live.rs
