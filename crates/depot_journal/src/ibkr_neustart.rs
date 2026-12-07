@@ -66,13 +66,49 @@ fn vorhanden(pfad: &Path) -> Result<bool, String> {
     pfad.try_exists().map_err(fehler)
 }
 
+pub const WECHSEL_BELEGT: &str = "Papierjournal gerade belegt. Bitte erneut bestätigen.";
+
+fn umbenennung_blockiert(fehler: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(
+        fehler.kind(),
+        ErrorKind::PermissionDenied | ErrorKind::WouldBlock
+    ) || (cfg!(windows) && matches!(fehler.raw_os_error(), Some(32 | 33)))
+}
+
+fn mit_wiederholung(
+    mut versuch: impl FnMut() -> std::io::Result<()>,
+    mut pause: impl FnMut(),
+) -> Result<(), String> {
+    for _ in 0..5 {
+        match versuch() {
+            Err(e) if umbenennung_blockiert(&e) => pause(),
+            ergebnis => return ergebnis.map_err(fehler),
+        }
+    }
+    versuch().map_err(|e| {
+        if umbenennung_blockiert(&e) {
+            WECHSEL_BELEGT.to_owned()
+        } else {
+            fehler(e)
+        }
+    })
+}
+
+fn umbenennen(quelle: &Path, ziel: &Path) -> Result<(), String> {
+    mit_wiederholung(
+        || fs::rename(quelle, ziel),
+        || std::thread::sleep(std::time::Duration::from_millis(100)),
+    )
+}
+
 fn schliesse_wechsel_ab(p: &Pfade) -> Result<(), String> {
     if !vorhanden(&p.wechsel)? {
         return Ok(());
     }
     if !vorhanden(&p.aktiv)? {
         gepruefter_pfad(&p.archiv)?;
-        fs::rename(&p.archiv, &p.aktiv).map_err(fehler)?;
+        umbenennen(&p.archiv, &p.aktiv)?;
         verzeichnis_sync(&p.aktiv)?;
     }
     Journal::pruefe_lesend(&p.aktiv.join(JOURNAL), |_| ()).map_err(fehler)?;
@@ -206,12 +242,11 @@ fn vorbereiten(
 ) -> Result<(), String> {
     gepruefter_pfad(&p.neu)?;
     if vorhanden(&p.neu)? {
-        fs::rename(
+        umbenennen(
             &p.neu,
-            p.neu
+            &p.neu
                 .with_extension(format!("fehlversuch-{}", std::process::id())),
-        )
-        .map_err(fehler)?;
+        )?;
     }
     fs::create_dir(&p.neu).map_err(fehler)?;
     for name in EINSTELLUNGEN {
@@ -245,11 +280,11 @@ pub fn neu_einrichten(
     let _generation = crate::papierabgleich::generation_sperren(papier.daten())?;
     crate::papierabgleich::nach_halt_entwerten(papier.daten(), bestaetigt)?;
     schreibe_atomar(&p.wechsel, b"Papierjournalwechsel vorbereitet.\n")?;
-    fs::rename(&p.aktiv, &p.archiv).map_err(fehler)?;
+    umbenennen(&p.aktiv, &p.archiv)?;
     verzeichnis_sync(&p.archiv)?;
-    if let Err(e) = fs::rename(&p.neu, &p.aktiv) {
+    if let Err(grund) = umbenennen(&p.neu, &p.aktiv) {
         schliesse_wechsel_ab(&p)?;
-        return Err(format!("Neues Journal nicht übernommen: {e}"));
+        return Err(grund);
     }
     verzeichnis_sync(&p.aktiv)?;
     schliesse_wechsel_ab(&p)
@@ -329,6 +364,32 @@ mod tests {
             assert!(!crate::papierabgleich::frisch(&papier, &mut j));
             Ok(())
         })
+    }
+
+    #[test]
+    fn umbenennung_wiederholt_nur_kurzfristige_zugriffsfehler() {
+        use std::{cell::Cell, io::ErrorKind};
+
+        let pausen = Cell::new(0_u8);
+        let pause = || pausen.set(pausen.get().saturating_add(1));
+        let belegt = || Err(std::io::Error::from(ErrorKind::PermissionDenied));
+        assert_eq!(
+            mit_wiederholung(|| if pausen.get() < 2 { belegt() } else { Ok(()) }, pause),
+            Ok(())
+        );
+        assert_eq!(pausen.get(), 2);
+
+        pausen.set(0);
+        assert_eq!(
+            mit_wiederholung(belegt, pause),
+            Err(WECHSEL_BELEGT.to_owned())
+        );
+        assert_eq!(pausen.get(), 5);
+        pausen.set(0);
+        assert!(
+            mit_wiederholung(|| Err(std::io::Error::from(ErrorKind::NotFound)), pause).is_err()
+        );
+        assert_eq!(pausen.get(), 0);
     }
 
     #[test]

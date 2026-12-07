@@ -581,22 +581,35 @@ fn neustart_aktion(d: &Dienst, z: &crate::werkbank::Zustand, konto: &str) -> Str
     {
         return auftrag_knopf(&d.token, z, art, art.name(), false);
     }
+    let mut rueckmeldung = String::new();
     if let Some(letzter) = z.verlauf.iter().find(|a| {
         matches!(a.art, Art::IbkrNeustart | Art::IbkrNeustartVorschau)
             && a.nr >= z.ibkr_pruefung_ab_nr
     }) && letzter.erfolg == Some(false)
     {
-        return format!(
-            "<p class=\"offen\">Bestand oder Journal konnte nicht bestätigt werden. <a href=\"/protokoll?lauf={}\">Ergebnis ansehen</a></p>{}",
-            maskiere(&letzter.kennung),
-            auftrag_knopf(
-                &d.token,
-                z,
-                Art::IbkrNeustartVorschau,
-                "Bestand erneut prüfen",
-                false
-            )
-        );
+        if letzter.art == Art::IbkrNeustart
+            && letzter
+                .protokoll
+                .iter()
+                .any(|zeile| zeile.ends_with(ibkr_neustart::WECHSEL_BELEGT))
+        {
+            rueckmeldung = format!(
+                "<p class=\"offen\" role=\"status\">{}</p>",
+                ibkr_neustart::WECHSEL_BELEGT
+            );
+        } else {
+            return format!(
+                "<p class=\"offen\">Bestand oder Journal konnte nicht bestätigt werden. <a href=\"/protokoll?lauf={}\">Ergebnis ansehen</a></p>{}",
+                maskiere(&letzter.kennung),
+                auftrag_knopf(
+                    &d.token,
+                    z,
+                    Art::IbkrNeustartVorschau,
+                    "Bestand erneut prüfen",
+                    false
+                )
+            );
+        }
     }
     let Some(a) = ibkr_neustart::angebot(&daten, konto) else {
         return auftrag_knopf(
@@ -608,7 +621,7 @@ fn neustart_aktion(d: &Dienst, z: &crate::werkbank::Zustand, konto: &str) -> Str
         );
     };
     format!(
-        "<p>Geprüfter IBKR-Bestand: {}. Handelsbudget: {}.</p>\
+        "{rueckmeldung}<p>Geprüfter IBKR-Bestand: {}. Handelsbudget: {}.</p>\
          <p>DepotSchlopf archiviert das alte Papierjournal. Danach ist ein neuer Abgleich nötig.</p>\
          <form method=\"post\" action=\"/ibkr-papierjournal-neustart\">\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
