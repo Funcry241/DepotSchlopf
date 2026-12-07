@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Geplante Läufe auf Live im Zeitstrahl zeigen und bei ungültiger Abrufzeit oder Journal-Lesefehler direkt zur passenden Einstellung führen
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/betriebskopf.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_dienst/tests/dienst/einrichtung.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs

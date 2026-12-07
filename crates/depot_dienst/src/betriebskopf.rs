@@ -33,6 +33,7 @@ impl Wiederanlauf {
 #[derive(Default)]
 pub(super) struct Kopf {
     pub(super) gateway_getrennt: bool,
+    pub(super) zeitstrahl_sichtbar: bool,
     pub(super) wiederanlauf: Wiederanlauf,
     naechster_abgleich: Option<(Datum, (u8, u8))>,
     uhr: Option<(u8, u8)>,
@@ -46,8 +47,10 @@ impl Kopf {
         stau: Option<bool>,
         naechster_abgleich: Option<(Datum, (u8, u8))>,
         uhr: Option<(u8, u8)>,
+        zeitstrahl_sichtbar: bool,
     ) -> Self {
         Self {
+            zeitstrahl_sichtbar,
             wiederanlauf,
             naechster_abgleich,
             uhr,
@@ -208,6 +211,9 @@ pub(super) fn taetigkeit(
             .unwrap_or("DepotSchlopf wartet auf eine eindeutige Ortszeit für den Zeitplan.")
             .into();
     };
+    if kopf.zeitstrahl_sichtbar {
+        return hinweis.unwrap_or_default().into();
+    }
     let plan = naechste_laeufe(z, tag, kopf.uhr, kopf.naechster_abgleich)
         .into_iter()
         .next();

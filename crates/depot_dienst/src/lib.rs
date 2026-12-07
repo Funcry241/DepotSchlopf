@@ -409,6 +409,14 @@ fn update_entscheidung_offen(
 }
 
 fn betriebsleiste(d: &Dienst, jetzt: Zeitpunkt) -> String {
+    betriebsleiste_mit_zeitstrahl(d, jetzt, false)
+}
+
+fn betriebsleiste_mit_zeitstrahl(
+    d: &Dienst,
+    jetzt: Zeitpunkt,
+    zeitstrahl_sichtbar: bool,
+) -> String {
     let tag = heute(jetzt);
     let daten = d.wurzel.join("daten");
     let anmeldung = ib_gateway_start::anmeldung(d, jetzt);
@@ -432,6 +440,7 @@ fn betriebsleiste(d: &Dienst, jetzt: Zeitpunkt) -> String {
             nachrichten.ok(),
             abgleich,
             jetzt.in_frankfurt().map(|(_, h, m, ..)| (h, m)),
+            zeitstrahl_sichtbar,
         ),
     )
 }
@@ -456,13 +465,15 @@ fn live_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
     } else {
         &a.abfrage
     };
-    let s = seiten::rahmen(
-        "/",
-        None,
+    let s = seiten::live_rahmen(
         seiten::meldung(abfrage),
         &inhalt,
         d.version.as_deref(),
-        (profilkopf(d), &betriebsleiste(d, jetzt), &update_leiste(d)),
+        (
+            profilkopf(d),
+            &betriebsleiste_mit_zeitstrahl(d, jetzt, true),
+            &update_leiste(d),
+        ),
         seiten::meldungs_aktion(abfrage),
     );
     antwort(200, HTML, s.as_bytes())
@@ -671,7 +682,11 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
             )
             .as_bytes(),
         ),
-        "/teil/kopf" => antwort(200, HTML, betriebsleiste(d, jetzt).as_bytes()),
+        "/teil/kopf" => antwort(
+            200,
+            HTML,
+            betriebsleiste_mit_zeitstrahl(d, jetzt, a.abfrage == "ansicht=live").as_bytes(),
+        ),
         "/teil/update-hinweis" => antwort(200, HTML, update_leiste(d).as_bytes()),
         "/teil/update" => {
             let z = d.sperre();

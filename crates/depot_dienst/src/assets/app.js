@@ -430,7 +430,7 @@
               }
             });
           }
-          if (url === "/teil/kopf") { merkeAmpel(); }
+          if (url.split("?")[0] === "/teil/kopf") { merkeAmpel(); }
           zuletzt = t;
           ziel.querySelectorAll("details[id]").forEach(function (d) {
             var vorher = protokolle.get(d.id);
