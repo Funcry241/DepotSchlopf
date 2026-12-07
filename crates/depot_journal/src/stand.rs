@@ -92,6 +92,7 @@ pub enum Art {
     Vorbereitung,
     /// `nr;topf;isin;richtung;stueck;limit;anlass`: ein genehmigter Auftrag, bevor er den
     /// Rechner verlaesst (R12, R24). Damit ist er reserviert (R37).
+    /// Für den IBKR-Langfrist-Kauf enthält derselbe Eintrag die Ausstiegsreserve.
     Auftrag,
     /// `nr;meldung`: der naechste Zustand eines Auftrags (R37, Kap. 10). Eine Ausfuehrung
     /// steht als `nr;ausfuehrung;stueck;kurs;gebuehr` und bucht sie im Topf.
@@ -283,6 +284,7 @@ pub struct Stand {
     /// freiwilliger Verkauf gesperrt ist (#311 H1a).
     valuta_sperren: BTreeMap<(TopfId, Isin), Datum>,
     auftraege: Vec<AuftragsLage>,
+    ibkr_ausstiegsgebuehren: BTreeMap<u64, Cent>,
     pub(crate) ibkr_piloten: BTreeMap<u64, crate::ibkr_auftrag::Pilotstand>,
     ibkr_papier_start: Option<(String, Cent)>,
     ibkr_papier_geldbewegungen: Option<IbkrPapierUeberschuss>,
@@ -461,6 +463,19 @@ impl Stand {
     /// Alle Auftraege mit ihrem Zustand, in der Reihenfolge ihrer Kennungen.
     pub fn auftraege(&self) -> &[AuftragsLage] {
         &self.auftraege
+    }
+
+    /// Belegter Betrag der Ausstiegsreserve dieses IBKR-Langfrist-Kaufs.
+    /// Bei einem beendeten Kauf ohne Füllung ist der Betrag frei. `None`
+    /// steht für einen Auftrag ohne Reservebeleg, auch in älteren Journalen.
+    pub fn ausstiegsreserve(&self, kauf: u64) -> Option<Cent> {
+        let betrag = *self.ibkr_ausstiegsgebuehren.get(&kauf)?;
+        let lage = self.auftrag(kauf)?;
+        Some(if lage.zustand.offen() || lage.gefuellt() > 0 {
+            betrag
+        } else {
+            Cent::NULL
+        })
     }
 
     /// Ausführungen in der Reihenfolge ihrer Buchung im Journal.
@@ -1178,14 +1193,23 @@ impl Stand {
     }
 
     fn belege_auftrag(&mut self, inhalt: &str) -> Result<(), String> {
-        let b = lies_auftrag(inhalt).ok_or("Auftrag unlesbar")?;
-        kanonisch(&auftrag_text(&b), inhalt)?;
+        let (b, ausstiegsreserve) = lies_auftrag(inhalt).ok_or("Auftrag unlesbar")?;
+        kanonisch(&auftrag_text(&b, ausstiegsreserve), inhalt)?;
         let nr = b.nr;
         if nr <= self.letzte_kennung {
             return Err(format!(
                 "Auftragskennung {nr} nicht größer als die letzte ({})",
                 self.letzte_kennung
             ));
+        }
+        if ausstiegsreserve.is_some()
+            && (self.format != FORMAT
+                || !self.hat_ibkr_papier_start()
+                || b.topf != TopfId::A
+                || b.richtung != Richtung::Kauf
+                || b.anlass != Anlass::Umschichtung)
+        {
+            return Err("Ausstiegsreserve nur beim IBKR-Langfrist-Papierkauf".into());
         }
         if self.format == FORMAT_ALT {
             // Format 1: Das Ergebnis steht im naechsten Topf; der Auftrag bindet nichts.
@@ -1209,6 +1233,9 @@ impl Stand {
         }
         let neu = AuftragsLage::reserviert(b);
         self.pruefe_deckung(topf, Some(&neu))?;
+        if let Some(betrag) = ausstiegsreserve {
+            self.ibkr_ausstiegsgebuehren.insert(nr, betrag);
+        }
         self.letzte_kennung = nr;
         self.auftraege.push(neu);
         Ok(())
@@ -1987,22 +2014,31 @@ fn anlass_name(a: Anlass) -> &'static str {
     }
 }
 
-pub(crate) fn beleg_text(topf: TopfId, g: &GenehmigterAuftrag) -> String {
+const AUSSTIEGSRESERVE: &str = ";ibkr-langfrist-ausstieg=";
+
+pub(crate) fn beleg_text(
+    topf: TopfId,
+    g: &GenehmigterAuftrag,
+    ausstiegsreserve: Option<Cent>,
+) -> String {
     let a = g.auftrag();
-    auftrag_text(&AuftragsBeleg {
-        nr: a.kennung.nr(),
-        topf,
-        isin: a.isin.clone(),
-        richtung: a.richtung,
-        stueck: a.stueck,
-        limit: a.limit,
-        anlass: g.beleg().anlass,
-        stopp_bp: g.stopp_bp(),
-        nach: g.nach().to_vec(),
-    })
+    auftrag_text(
+        &AuftragsBeleg {
+            nr: a.kennung.nr(),
+            topf,
+            isin: a.isin.clone(),
+            richtung: a.richtung,
+            stueck: a.stueck,
+            limit: a.limit,
+            anlass: g.beleg().anlass,
+            stopp_bp: g.stopp_bp(),
+            nach: g.nach().to_vec(),
+        },
+        ausstiegsreserve,
+    )
 }
 
-pub(crate) fn auftrag_text(b: &AuftragsBeleg) -> String {
+fn auftrag_text(b: &AuftragsBeleg, ausstiegsreserve: Option<Cent>) -> String {
     let text = format!(
         "{};{};{};{};{};{};{}",
         b.nr,
@@ -2018,11 +2054,15 @@ pub(crate) fn auftrag_text(b: &AuftragsBeleg) -> String {
     } else {
         text
     };
-    if b.nach.is_empty() {
+    let text = if b.nach.is_empty() {
         text
     } else {
         let nach: Vec<String> = b.nach.iter().map(u64::to_string).collect();
         format!("{text};nach={}", nach.join("+"))
+    };
+    match ausstiegsreserve {
+        Some(betrag) => format!("{text}{AUSSTIEGSRESERVE}{}", betrag.0),
+        None => text,
     }
 }
 
@@ -2036,7 +2076,14 @@ fn lies_nach(t: &str) -> Option<Vec<u64>> {
     (!nach.is_empty() && nach.windows(2).all(|w| w.first() < w.get(1))).then_some(nach)
 }
 
-fn lies_auftrag(inhalt: &str) -> Option<AuftragsBeleg> {
+fn lies_auftrag(inhalt: &str) -> Option<(AuftragsBeleg, Option<Cent>)> {
+    let (inhalt, ausstiegsreserve) = match inhalt.rsplit_once(AUSSTIEGSRESERVE) {
+        Some((auftrag, betrag)) => {
+            let betrag = Cent(betrag.parse().ok()?);
+            (auftrag, Some((betrag > Cent::NULL).then_some(betrag)?))
+        }
+        None => (inhalt, None),
+    };
     let teile: Vec<&str> = inhalt.split(';').collect();
     let [nr, topf, isin, richtung, stueck, limit, anlass, rest @ ..] = teile.as_slice() else {
         return None;
@@ -2078,17 +2125,20 @@ fn lies_auftrag(inhalt: &str) -> Option<AuftragsBeleg> {
     {
         return None;
     }
-    Some(AuftragsBeleg {
-        nr: nr.parse().ok()?,
-        topf: lies_topf_name(topf)?,
-        isin: Isin::neu(isin).ok()?,
-        richtung,
-        stueck,
-        limit,
-        anlass,
-        stopp_bp,
-        nach,
-    })
+    Some((
+        AuftragsBeleg {
+            nr: nr.parse().ok()?,
+            topf: lies_topf_name(topf)?,
+            isin: Isin::neu(isin).ok()?,
+            richtung,
+            stueck,
+            limit,
+            anlass,
+            stopp_bp,
+            nach,
+        },
+        ausstiegsreserve,
+    ))
 }
 
 #[cfg(test)]

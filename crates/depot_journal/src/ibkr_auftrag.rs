@@ -523,8 +523,7 @@ impl Papierpilot {
         self.pruefe_versand(&bereich, sitzung)?;
         let nr = auftrag.kennung.nr();
         let referenz = self.neue_referenz(nr, jetzt)?;
-        self.journal
-            .reserviere_auftrag(&Grenzen::standard(), TopfId::A, genehmigung)?;
+        self.journal.reserviere_ibkr_langfrist_kauf(genehmigung)?;
         // Bis zum Versandvermerk ist eine Ablehnung eindeutig und auch nach Absturz verwerfbar.
         if let Err(fehler) = self.pruefe_versand(&bereich, sitzung) {
             self.journal.melde(nr, &Meldung::Verworfen)?;

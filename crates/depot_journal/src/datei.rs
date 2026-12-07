@@ -1252,8 +1252,9 @@ impl Journal {
         &mut self,
         topf: TopfId,
         auftrag: &GenehmigterAuftrag,
+        ausstiegsreserve: Option<Cent>,
     ) -> Result<(), JournalFehler> {
-        self.schreibe_eintrag(Art::Auftrag, &beleg_text(topf, auftrag))
+        self.schreibe_eintrag(Art::Auftrag, &beleg_text(topf, auftrag, ausstiegsreserve))
     }
 
     /// Stellt ein abgeschlossenes Journal im Format 1 auf Format 2 um (K16-02). Seine Auftraege

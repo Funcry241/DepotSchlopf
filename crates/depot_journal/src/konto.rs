@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use depot_kern::{
     Boerse, Cent, Datum, Grenzen, Isin, TopfId, Zeitpunkt, liste::papierorder_schluss,
+    messlatte::ibkr::LANGFRIST,
 };
 use depot_regelwerk::{GenehmigterAuftrag, Richtung};
 
@@ -275,13 +276,36 @@ impl Journal {
         topf: TopfId,
         auftrag: &GenehmigterAuftrag,
     ) -> Result<(), JournalFehler> {
+        self.reserviere_mit_ausstiegsbetrag(grenzen, topf, auftrag, None)
+    }
+
+    /// Für den IBKR-Piloten nach dessen vollständiger Profil- und Kontoprüfung.
+    pub(crate) fn reserviere_ibkr_langfrist_kauf(
+        &mut self,
+        auftrag: &GenehmigterAuftrag,
+    ) -> Result<(), JournalFehler> {
+        self.reserviere_mit_ausstiegsbetrag(
+            &Grenzen::standard(),
+            TopfId::A,
+            auftrag,
+            Some(LANGFRIST.ordergebuehr_max),
+        )
+    }
+
+    fn reserviere_mit_ausstiegsbetrag(
+        &mut self,
+        grenzen: &Grenzen,
+        topf: TopfId,
+        auftrag: &GenehmigterAuftrag,
+        ausstiegsreserve: Option<Cent>,
+    ) -> Result<(), JournalFehler> {
         if self.stand().format() != crate::stand::FORMAT {
             return Err(JournalFehler::Abgelehnt(
                 "Journal im Format 1: vor dem ersten neuen Auftrag stelle_um".into(),
             ));
         }
         pruefe_deckung(grenzen, self.stand(), topf, auftrag).map_err(JournalFehler::Abgelehnt)?;
-        self.schreibe_auftrag(topf, auftrag)
+        self.schreibe_auftrag(topf, auftrag, ausstiegsreserve)
     }
 
     /// Belegt den naechsten Zustand eines Auftrags.
