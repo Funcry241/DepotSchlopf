@@ -480,6 +480,31 @@ fn live_zeitstrahl_zeigt_konfigurierten_papierabgleich_und_seinen_tatsaechlichen
     assert!(plan.contains("<b>18:05 Uhr</b> Papierabgleich · <span class=\"leise\">geplant"));
     let kopf = get(&d, "/teil/kopf", donnerstag(18, 8)?);
     assert!(kopf.contains("den nächsten Papierabgleich mit IBKR am 05.11.2026 um 18:05 Uhr"));
+
+    let mut bild = leeres_lagebild()(&d.wurzel, vor);
+    bild.betrieb = depot_lage::Betrieb::Pausiert(vec!["Anbieterlimit.".into()]);
+    {
+        let mut z = d.sperre();
+        z.lage = Some(depot_dienst::werkbank::Lage {
+            stand: vor,
+            depot_version: 1,
+            bild,
+        });
+        z.lage_veraltet = false;
+    }
+    let plan = zeitstrahl_auf_live(&d, vor)?;
+    let (_, naechste) = some(
+        plan.split_once("<h3>Als Nächstes</h3>"),
+        "Vorschau bei Pause",
+    )?;
+    let (liste, _) = some(naechste.split_once("</ol>"), "Geplante Läufe bei Pause")?;
+    assert!(liste.contains("<b>18:05 Uhr</b> Papierabgleich · <span class=\"leise\">geplant"));
+    assert!(liste.contains("Termine · Fr 06.11.2026"));
+    assert!(liste.contains("Xetra-Kurse · Fr 06.11.2026"));
+    let kopf = get(&d, "/teil/kopf", vor);
+    assert!(kopf.contains("Papierbetrieb pausiert"));
+    assert!(kopf.contains("den nächsten Papierabgleich mit IBKR am 05.11.2026 um 18:05 Uhr"));
+
     let startvermerk = papierpfad.join("abgleich-zeitplan-start.txt");
     assert!(!startvermerk.try_exists().map_err(|e| e.to_string())?);
     let (nr, kind) = some(d.schritt(donnerstag(18, 9)?), "IBKR-Papierabgleich")?;
@@ -494,6 +519,48 @@ fn live_zeitstrahl_zeigt_konfigurierten_papierabgleich_und_seinen_tatsaechlichen
     let fertig = zeitstrahl_auf_live(&d, donnerstag(18, 12)?)?;
     assert!(fertig.contains("<b>18:11 Uhr</b> Papierabgleich · <span class=\"gut\">erfolgreich"));
     assert!(!fertig.contains("Als Nächstes"));
+    Ok(())
+}
+
+#[test]
+fn live_zeitstrahl_zeigt_erfolgreichen_kursabruf_ohne_belegte_abschlusszeit() -> Result<(), String>
+{
+    use depot_dienst::zeitplan::{Abruf, AbrufAusgang};
+
+    let wurzel = eingeschaltet(ordner()?)?;
+    let anker = donnerstag(7, 32)?;
+    let tag = some(anker.frankfurt_tag(), "Frankfurter Tag des Kursabrufs")?;
+    let erledigt = Erledigt {
+        kurse: Some(tag),
+        xetra_abruf: Some(Abruf {
+            anker,
+            versuche: 2,
+            ausgang: AbrufAusgang::Ok,
+        }),
+        ..Erledigt::default()
+    };
+    fs::write(
+        wurzel.join("daten/dienst_erledigt.txt"),
+        erledigt.als_text(),
+    )
+    .map_err(|e| e.to_string())?;
+    let d = dienst(wurzel, true);
+    d.sperre().boersen = vec![Boerse::Xetra];
+
+    let zeitstrahl = zeitstrahl_auf_live(&d, donnerstag(9, 0)?)?;
+    let (_, heute) = some(zeitstrahl.split_once("Heute ·"), "Heutige Läufe")?;
+    let (liste, _) = some(heute.split_once("</ol>"), "Heutige Ergebnisliste")?;
+    let zeile = some(
+        liste
+            .split("<li>")
+            .find(|zeile| zeile.contains("Xetra-Kurse")),
+        "Xetra-Kursabruf",
+    )?;
+    assert!(
+        zeile.contains("erfolgreich · Abschlusszeit unbekannt"),
+        "{zeile}"
+    );
+    assert!(!zeile.contains(" Uhr"), "{zeile}");
     Ok(())
 }
 

@@ -1041,8 +1041,10 @@ fn zeitstrahl_vermerke(
     {
         use crate::zeitplan::AbrufAusgang;
         let status = match abruf.ausgang {
-            AbrufAusgang::Ok => Some(("gut", "erfolgreich")),
-            AbrufAusgang::Fehler | AbrufAusgang::Voruebergehend => Some(("halt", "fehlgeschlagen")),
+            AbrufAusgang::Ok => Some(("gut", "erfolgreich · Abschlusszeit unbekannt")),
+            AbrufAusgang::Fehler | AbrufAusgang::Voruebergehend => {
+                Some(("halt", "fehlgeschlagen · Abschlusszeit unbekannt"))
+            }
             AbrufAusgang::Abgebrochen => Some(("halt", "unterbrochen")),
             AbrufAusgang::Laeuft => None,
         };

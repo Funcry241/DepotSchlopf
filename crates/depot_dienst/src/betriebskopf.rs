@@ -83,7 +83,6 @@ pub(crate) fn naechste_laeufe(
         || z.neustart
         || z.automatik_fehler().is_some()
         || z.verlauf_vermerkfehler.is_some()
-        || papierpause(z).is_some()
     {
         return Vec::new();
     }
@@ -195,17 +194,19 @@ pub(super) fn taetigkeit(
     if !z.warteschlange.is_empty() {
         return "Der nächste Auftrag wartet.".into();
     }
-    if let Some(hinweis) = papierpause(z) {
-        return hinweis.into();
-    }
+    let hinweis = papierpause(z);
     if !z.zeitplan.an {
-        return "Der Zeitplan ist aus.".into();
+        return hinweis.unwrap_or("Der Zeitplan ist aus.").into();
     }
     if z.verlauf_vermerkfehler.is_some() {
-        return "Der Zeitplan wartet auf das letzte Ergebnis.".into();
+        return hinweis
+            .unwrap_or("Der Zeitplan wartet auf das letzte Ergebnis.")
+            .into();
     }
     let Some(tag) = tag else {
-        return "DepotSchlopf wartet auf eine eindeutige Ortszeit für den Zeitplan.".into();
+        return hinweis
+            .unwrap_or("DepotSchlopf wartet auf eine eindeutige Ortszeit für den Zeitplan.")
+            .into();
     };
     let plan = naechste_laeufe(z, tag, kopf.uhr, kopf.naechster_abgleich)
         .into_iter()
@@ -218,12 +219,13 @@ pub(super) fn taetigkeit(
                 Art::IbkrAbgleich => "den nächsten Papierabgleich mit IBKR",
                 _ => "den nächsten Abruf der Börsentermine",
             };
+            let voran = hinweis.map_or_else(String::new, |satz| format!("{satz} "));
             format!(
-                "DepotSchlopf wartet auf {naechster} am {} um {} Uhr.",
+                "{voran}DepotSchlopf wartet auf {naechster} am {} um {} Uhr.",
                 depot_lage::datum_text(datum),
                 crate::zeitplan::uhrzeit_text(uhr)
             )
         }
-        None => "Kein Börsenlauf geplant.".into(),
+        None => hinweis.unwrap_or("Kein Börsenlauf geplant.").into(),
     }
 }
