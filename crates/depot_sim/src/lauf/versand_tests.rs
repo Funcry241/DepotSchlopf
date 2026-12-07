@@ -187,18 +187,71 @@ fn kaeufer(heute: Datum, wer: BeraterId, isin: &Isin) -> Drehbuch {
 
 #[test]
 fn papiertag_prueft_jeden_freiwilligen_auftrag_an_der_abrufgrenze() -> Result<(), LaufFehler> {
+    let datum = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Handelstag"))?;
+    let boerse = depot_kern::Boerse::Xetra;
+    let bezugstag = boerse.bezugstag(datum).ok_or_else(|| halt("Bezugstag"))?;
+    let vortag = boerse
+        .bezugstag(bezugstag)
+        .ok_or_else(|| halt("Vergleichstag"))?;
+    pruefe_freiwillige_auftraege_an_der_grenze(
+        datum,
+        [vortag, bezugstag],
+        vormittag(datum, 30, 0)?,
+        None,
+        vormittag(datum, 50, 0)?,
+    )
+}
+
+#[test]
+fn papiertag_abends_misst_die_versandfrist_ab_boersenschluss() -> Result<(), LaufFehler> {
+    let datum = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Handelstag"))?;
+    let vortag = depot_kern::Boerse::Xetra
+        .bezugstag(datum)
+        .ok_or_else(|| halt("Vergleichstag"))?;
+    let abruf = Zeitpunkt::frankfurt(datum, 17, 45, 0).ok_or_else(|| halt("Abendabruf"))?;
+    let erneuter_abruf =
+        Zeitpunkt::frankfurt(datum, 17, 54, 0).ok_or_else(|| halt("Erneuter Abendabruf"))?;
+    let grenze = Zeitpunkt::frankfurt(datum, 17, 55, 0).ok_or_else(|| halt("Frischegrenze"))?;
+    for zweiter_abruf in [None, Some(erneuter_abruf)] {
+        pruefe_freiwillige_auftraege_an_der_grenze(
+            datum,
+            [vortag, datum],
+            abruf,
+            zweiter_abruf,
+            grenze,
+        )?;
+    }
+    Ok(())
+}
+
+fn pruefe_freiwillige_auftraege_an_der_grenze(
+    datum: Datum,
+    kurstage: [Datum; 2],
+    abruf: Zeitpunkt,
+    zweiter_abruf: Option<Zeitpunkt>,
+    grenze: Zeitpunkt,
+) -> Result<(), LaufFehler> {
     let ort = Ort::neu()?;
     let mut j = ort.journal()?;
-    let datum = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Handelstag"))?;
     let (sap, alv, universum) = werte()?;
-    let abruf = vormittag(datum, 30, 0)?;
-    let uhr = Cell::new(vormittag(datum, 50, 0)?);
-    belege_morgenkurse(&mut j, datum, [&sap, &alv], abruf)?;
+    let abgelaufen = Zeitpunkt::aus_sekunden(grenze.sekunden().saturating_add(1))
+        .ok_or_else(|| halt("Ablaufzeit"))?;
+    let uhr = Cell::new(grenze);
+    for tag in kurstage {
+        for isin in [&sap, &alv] {
+            belege_schlusskurs(&mut j, tag, abruf, isin, 10_000)?;
+        }
+    }
+    if let Some(zeit) = zweiter_abruf {
+        for isin in [&sap, &alv] {
+            belege_schlusskurs(&mut j, datum, zeit, isin, 10_000)?;
+        }
+    }
     let start = start()?;
     let mut konto = Uhrkonto {
         innen: Papierkonto::eroeffne(&start).ok_or_else(|| halt("Papierkonto"))?,
         uhr: &uhr,
-        nach_versand: Some(vormittag(datum, 50, 1)?),
+        nach_versand: Some(abgelaufen),
         nach_abrechnung: None,
         versuche: Vec::new(),
     };
@@ -219,9 +272,20 @@ fn papiertag_prueft_jeden_freiwilligen_auftrag_an_der_abrufgrenze() -> Result<()
         &mut b,
         Some(&|| Some(uhr.get())),
     )?;
+    let kursgrundlage = j
+        .stand()
+        .kursgrundlage(datum)
+        .ok_or_else(|| halt("Kursgrundlage fehlt"))?;
+    assert_eq!(kursgrundlage.len(), 2);
+    assert!(
+        kursgrundlage
+            .iter()
+            .all(|beleg| beleg.abruf() == zweiter_abruf.unwrap_or(abruf))
+    );
     assert_eq!(
         konto.versuche,
-        [(Anlass::Umschichtung, vormittag(datum, 50, 0)?)]
+        [(Anlass::Umschichtung, grenze)],
+        "Zweiter Abruf: {zweiter_abruf:?}"
     );
     assert_eq!(konto.innen.sendungen(), 1);
     assert_eq!(
