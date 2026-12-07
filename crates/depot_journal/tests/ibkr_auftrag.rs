@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use depot_journal::ibkr_auftrag::{
     Ausfuehrungsnachweis, Brokerausfall, Brokerorder, EuroTageslimit, Haltgrund, Kontrakt,
-    Papierbroker, Papierpilot, Papiersender, Pilotfehler, Suche, Vorpruefung,
+    Papierbroker, Papierpilot, Papiersender, Pilotabfrage, Pilotfehler, Suche, Vorpruefung,
 };
 use depot_journal::{Art, AuftragsZustand as Z, Journal, KontoStatus, Kontoauszug, Meldung};
 use depot_kern::{
@@ -592,6 +592,7 @@ fn c2_wiederanlauf_verwirft_zweite_reservierung_ohne_versandbeleg() -> Result<()
     drop(journal);
 
     let mut pilot = t.oeffnen()?;
+    assert_eq!(pilot.stand().pilotabfrage(KONTO), Ok(None));
     assert_eq!(vorbedingung(pilot.abgleichen(&mut fake))?, Z::Verworfen);
     assert_eq!(
         pilot.stand().auftrag(1).ok_or("Stornoprobe")?.zustand,
@@ -1329,6 +1330,7 @@ fn verbindungsverlust_klaert_offen_gefuellt_und_unbekannt_ohne_neuversand() -> R
         let mut fake = t.broker();
         {
             let mut p = t.oeffnen()?;
+            assert_eq!(p.stand().pilotabfrage(KONTO), Ok(None));
             assert!(matches!(
                 p.starten(&mut fake, &t.genehmigung, t.zeit),
                 Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
@@ -1338,6 +1340,18 @@ fn verbindungsverlust_klaert_offen_gefuellt_und_unbekannt_ohne_neuversand() -> R
         fake.pruefe_dauerhaften_versand()?;
         let mut p = t.oeffnen()?;
         assert_eq!(p.stand().auftrag(1).ok_or("Auftrag")?.zustand, Z::Unbekannt);
+        assert!(p.stand().pilotabfrage("DU54321").is_err());
+        assert!(p.stand().pilotabfrage("U12345").is_err());
+        let abfrage = Pilotabfrage {
+            nr: 1,
+            referenz: fake.referenz.clone(),
+            versuch: t.zeit,
+            broker_id: None,
+            kontrakt: KONTRAKT,
+            stueck: t.genehmigung.auftrag().stueck,
+            limit: t.genehmigung.auftrag().limit,
+        };
+        assert_eq!(p.stand().pilotabfrage(KONTO), Ok(Some(abfrage.clone())));
         let ergebnis = match ziel {
             Some(KontoStatus::Offen) => (
                 Some(t.antwort(KontoStatus::Offen, Vec::new())?),
@@ -1357,6 +1371,13 @@ fn verbindungsverlust_klaert_offen_gefuellt_und_unbekannt_ohne_neuversand() -> R
         let abgleich = p.abgleichen(&mut fake);
         if let Some(z) = ergebnis.1 {
             assert_eq!(vorbedingung(abgleich)?, z);
+            assert_eq!(
+                p.stand().pilotabfrage(KONTO),
+                Ok(Some(Pilotabfrage {
+                    broker_id: Some(ID),
+                    ..abfrage
+                }))
+            );
             drop(p);
             pruefe_wiederholten_abgleich(&t, &mut fake, z)?;
         } else {

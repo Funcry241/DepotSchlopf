@@ -58,6 +58,7 @@ pub mod gatewayprogramm;
 pub mod gespraeche;
 pub mod ibkr_abruf;
 pub mod ibkr_auftrag;
+pub mod ibkr_kontobestaetigung;
 pub mod ibkr_neustart;
 mod ibkr_papier_geldbewegung;
 pub mod kasse;

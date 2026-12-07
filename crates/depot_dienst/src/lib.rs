@@ -891,6 +891,7 @@ fn post(
         "/ibkr-papier-geldbewegung" => ibkr_abgleich::geldbewegung_bestaetigen(d, &f, jetzt),
         "/ib-gateway/starten" => ib_gateway_start::starten(d, u, jetzt),
         "/ibkr-papier" => ibkr_papier::speichern(d, feld(&f, "konto").unwrap_or_default()),
+        "/ibkr-papier/kontobestaetigung" => ibkr_papier::kontobestaetigung_speichern(d, &f, jetzt),
         "/neuroschlopf" => neuroschlopf::speichern(d, &f),
         "/neuroschlopf/belegpruefung" => belegpruefung::speichern(d, &f, jetzt),
         "/schluessel" => {

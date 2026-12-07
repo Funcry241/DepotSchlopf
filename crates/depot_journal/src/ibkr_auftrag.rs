@@ -118,6 +118,18 @@ pub struct Pilotauftragskennung<'a> {
     pub kontrakt: u64,
 }
 
+/// Daten des dauerhaften Versandversuchs für eine lesende Brokernachfrage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pilotabfrage {
+    pub nr: u64,
+    pub referenz: String,
+    pub versuch: Zeitpunkt,
+    pub broker_id: Option<u64>,
+    pub kontrakt: u64,
+    pub stueck: u64,
+    pub limit: Cent,
+}
+
 /// Was das Journal zu einer einzelnen C2-Probe enthält. Der Journalbeleg allein
 /// weist die Herkunft aus einem echten Gateway noch nicht nach.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -202,6 +214,39 @@ impl Stand {
             referenz: &pilot.versand.referenz,
             broker_id,
             kontrakt: pilot.versand.kontrakt,
+        }))
+    }
+
+    /// Liest den aktuellen belegten Versuch, auch wenn seine Brokerantwort noch fehlt.
+    /// Bei einer bloßen Reservierung gibt es keinen Versandversuch zum Nachfragen.
+    pub fn pilotabfrage(&self, konto: &str) -> Result<Option<Pilotabfrage>, &'static str> {
+        self.ibkr_papier_ueberschuss(konto)?;
+        let Some(pilot) = self.letzter_ibkr_pilot() else {
+            return Ok(None);
+        };
+        let versand = &pilot.versand;
+        if versand.konto != konto {
+            return Err("Pilotjournal gehört zu einem anderen Papierkonto.");
+        }
+        if versand.nr != self.letzte_kennung() {
+            return Ok(None);
+        }
+        let beleg = &self.auftrag(versand.nr).ok_or("Pilotauftrag fehlt.")?.beleg;
+        if versand.kontrakt == 0
+            || beleg.richtung != Richtung::Kauf
+            || beleg.stueck == 0
+            || beleg.limit <= Cent::NULL
+        {
+            return Err("Pilotauftrag hat keinen gültigen Kaufbeleg.");
+        }
+        Ok(Some(Pilotabfrage {
+            nr: versand.nr,
+            referenz: versand.referenz.clone(),
+            versuch: versand.zeit,
+            broker_id: pilot.broker.map(|(id, _)| id),
+            kontrakt: versand.kontrakt,
+            stueck: beleg.stueck,
+            limit: beleg.limit,
         }))
     }
 }

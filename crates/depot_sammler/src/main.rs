@@ -728,6 +728,7 @@ fn main() -> ExitCode {
         ["ibkr", "echt", "prüfen" | "pruefen"] => ibkr::identitaet::ausfuehren(&wurzel),
         ["ibkr", "papier"] => ibkr::zeige_papier(&wurzel),
         ["ibkr", "papier", "prüfen" | "pruefen"] => ibkr::pruefe_papier(&wurzel),
+        ["ibkr", "papier", "probe-stand"] => ibkr::pilotstand::lesen(&wurzel),
         ["ibkr", "neustart-vorschau"] => ibkr::abgleich::neustart(&wurzel, None),
         ["ibkr", "journal-neustart", abdruck] => ibkr::abgleich::neustart(&wurzel, Some(abdruck)),
         ["ibkr", "journal-einrichten"] => ibkr::abgleich::einrichten(&wurzel),
@@ -737,7 +738,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "Aufruf: run.cmd kurse [xetra|nyse|diagnose] | run.cmd kurse einrichten | run.cmd nachrichten | run.cmd termine | run.cmd ibkr [papier|journal-einrichten|abgleichen] | run.cmd ibkr papier prüfen | run.cmd ibkr echt prüfen"
+                "Aufruf: run.cmd kurse [xetra|nyse|diagnose] | run.cmd kurse einrichten | run.cmd nachrichten | run.cmd termine | run.cmd ibkr [papier|journal-einrichten|abgleichen] | run.cmd ibkr papier [prüfen|probe-stand] | run.cmd ibkr echt prüfen"
             );
             ExitCode::from(2)
         }

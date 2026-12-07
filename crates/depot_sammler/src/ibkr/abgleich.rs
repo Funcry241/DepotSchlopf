@@ -22,7 +22,7 @@ use super::{
     Auszug, abruf_mit_beleg, ausfuehrungen, fehlerausgang, hole, papierbereich, saldo_text,
 };
 
-fn ordner(wurzel: &Path, konto: &str) -> PathBuf {
+pub(super) fn ordner(wurzel: &Path, konto: &str) -> PathBuf {
     wurzel.join("daten").join("ibkr-papier").join(konto)
 }
 

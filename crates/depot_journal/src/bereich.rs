@@ -157,6 +157,8 @@ impl Bereich<Papier> {
         if alt.is_none_or(|alt| alt.trim() != konto) {
             crate::bereichshalt::vor_kontowechsel(daten, false)
                 .map_err(|_| BereichFehler::Kontobeleg)?;
+            crate::ibkr_kontobestaetigung::vor_kontowechsel(daten)
+                .map_err(|_| BereichFehler::Kontobeleg)?;
             schreibe_atomar(&ziel, format!("{konto}\n").as_bytes())
                 .map_err(|_| BereichFehler::Kontobeleg)?;
         }
