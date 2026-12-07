@@ -916,14 +916,22 @@ fn ausschalten_entfernt_wartenden_abruf_und_wiedereinschalten_holt_ihn_einmal_na
         live.contains("Als Nächstes: Papiertag (Zeitplan)"),
         "{live}"
     );
+    let (_, taetigkeit) = some(live.split_once("id=\"taetigkeit\""), "Tätigkeit")?;
+    let (taetigkeit, _) = some(taetigkeit.split_once("</section>"), "Ende der Tätigkeit")?;
+    assert_eq!(
+        taetigkeit.matches("Wartet: Papiertag (Zeitplan)").count(),
+        1
+    );
+    assert!(!taetigkeit.contains("Als Nächstes: Papiertag"));
     assert!(
         live.contains("<li>Papiertag · <span class=\"offen\">wartet</span>"),
         "{live}"
     );
     assert!(
-        live.contains("Danach laut Zeitplan: Termine abrufen am Fr"),
+        live.contains("Termine · Fr 06.11.2026 · <span class=\"leise\">geplant</span>"),
         "{live}"
     );
+    assert!(!live.contains("Danach laut Zeitplan"), "{live}");
     drop(d);
 
     let neu = nur_xetra(wurzel);
@@ -1306,7 +1314,12 @@ fn z6_gespeicherter_plan_2210_angehalten() -> Result<(), String> {
         ..Erledigt::default()
     };
     assert_eq!(faellig_fuer(&alt, &erledigt, tag, (22, 10), &beide), None);
-    assert!(get(&d, "/teil/live", jetzt).contains("Kursabruf 22:10 liegt außerhalb 07:00–08:30"));
+    let live = get(&d, "/teil/live", jetzt);
+    let (_, taetigkeit) = some(live.split_once("id=\"taetigkeit\""), "Tätigkeit")?;
+    let (taetigkeit, _) = some(taetigkeit.split_once("</section>"), "Ende der Tätigkeit")?;
+    assert!(taetigkeit.contains("Kursabruf 22:10 liegt außerhalb 07:00–08:30"));
+    assert!(taetigkeit.contains("href=\"/einrichtung#zeitplan\">Zeitplan prüfen</a>"));
+    assert!(!taetigkeit.contains("Nächster geplanter Lauf"));
     Ok(())
 }
 

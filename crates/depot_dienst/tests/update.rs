@@ -197,7 +197,7 @@ fn betriebsleiste_zeigt_auftrag_wartehinweis_und_abschluss_auf_beiden_seiten() -
     let (nr, kind) = some(d.schritt(t), "Auftrag gestartet")?;
     some(d.sperre().laufend.as_mut(), "laufender Auftrag")?.hinweis =
         Some("Verbindung weg. Nächster Versuch <17:45>.".into());
-    for pfad in ["/", "/einrichtung", "/teil/kopf"] {
+    for pfad in ["/", "/einrichtung", "/teil/kopf", "/teil/kopf?ansicht=live"] {
         let html = get(&d, pfad)?;
         assert!(
             html.contains("Jetzt: Schlagzeilen abrufen"),
@@ -208,9 +208,12 @@ fn betriebsleiste_zeigt_auftrag_wartehinweis_und_abschluss_auf_beiden_seiten() -
         assert!(!html.contains("<17:45>"));
         assert!(html.contains("Danach wartet 1 Auftrag."));
         assert!(html.contains("href=\"/#taetigkeit\""));
-        if pfad != "/teil/kopf" {
-            assert!(html.contains("id=\"betriebsleiste\" data-teil=\"/teil/kopf\""));
-        }
+        let fragment = match pfad {
+            "/" => "/teil/kopf?ansicht=live",
+            "/einrichtung" => "/teil/kopf",
+            _ => continue,
+        };
+        assert!(html.contains(&format!("id=\"betriebsleiste\" data-teil=\"{fragment}\"")));
     }
     assert!(get(&d, "/teil/live")?.contains("id=\"taetigkeit\" class=\"aktiver-bereich\""));
     d.verfolge(nr, kind, || mittag().ok());
@@ -1417,12 +1420,12 @@ function browser({parts=0,response=()=>reply(health()),href='http://127.0.0.1:47
   },querySelector:s=>{
     if(s==='[data-blindentscheidung]')return blind?{}:null;
     if(s.includes('[data-figuren]')){
-      const f=elements[urls.indexOf('/teil/kopf')]?.innerHTML.match(/<span data-figuren ([^>]+)>/);
+      const f=elements[urls.findIndex(u=>u.split('?')[0]==='/teil/kopf')]?.innerHTML.match(/<span data-figuren ([^>]+)>/);
       const attribute=Object.fromEntries(Array.from(f?.[1].matchAll(/(data-[a-z-]+)="([^"]*)"/g)??[],m=>[m[1],m[2]]));
       return f?{getAttribute:n=>attribute[n]??null}:null;
     }
     if(s.includes('[data-ampel]')){
-      const w=elements[urls.indexOf('/teil/kopf')]?.innerHTML.match(/data-ampel="([^"]+)"/);
+      const w=elements[urls.findIndex(u=>u.split('?')[0]==='/teil/kopf')]?.innerHTML.match(/data-ampel="([^"]+)"/);
       return w?{getAttribute:()=>w[1]}:null;
     }
     return known?{getAttribute:()=>known}:null;
@@ -1694,9 +1697,10 @@ test('Verbindungsabbruch während einer Updatesuche zeigt keine Update-Wartezeit
 });
 test('Statusherz folgt der Betriebsleiste und zeigt einen Verbindungsabbruch',async()=>{
   let offline=false;
-  const b=browser({parts:1,urls:['/teil/kopf'],href:'http://127.0.0.1:47410/',response:url=>{
+  const liveKopf='/teil/kopf?ansicht=live';
+  const b=browser({parts:1,urls:[liveKopf],href:'http://127.0.0.1:47410/',response:url=>{
     if(offline)return Promise.reject(Error('offline'));
-    return reply(health()+(url==='/teil/kopf'?'<span data-ampel="gut"></span>':''));
+    return reply(health()+(url===liveKopf?'<span data-ampel="gut"></span>':''));
   }});
   await b.advance(2000);
   assert.equal(b.herz.attribute['data-zustand'],'gut');

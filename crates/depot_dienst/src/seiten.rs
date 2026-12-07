@@ -693,6 +693,44 @@ pub fn rahmen(
     kopf: (Profilkopf, &str, &str),
     hilfe: (&str, &str),
 ) -> String {
+    rahmen_mit_kopf(
+        (hier, "/teil/kopf"),
+        teil,
+        meldung,
+        inhalt,
+        commit,
+        kopf,
+        hilfe,
+    )
+}
+
+pub(super) fn live_rahmen(
+    meldung: Option<(&str, &str)>,
+    inhalt: &str,
+    commit: Option<&str>,
+    kopf: (Profilkopf, &str, &str),
+    hilfe: (&str, &str),
+) -> String {
+    rahmen_mit_kopf(
+        ("/", "/teil/kopf?ansicht=live"),
+        None,
+        meldung,
+        inhalt,
+        commit,
+        kopf,
+        hilfe,
+    )
+}
+
+fn rahmen_mit_kopf(
+    (hier, kopf_url): (&str, &str),
+    teil: Option<&str>,
+    meldung: Option<(&str, &str)>,
+    inhalt: &str,
+    commit: Option<&str>,
+    kopf: (Profilkopf, &str, &str),
+    hilfe: (&str, &str),
+) -> String {
     let (profil, betrieb, update) = kopf;
     let (profilname, _) = profil.profil.beschriftung();
     let profilwahl = profil.html();
@@ -774,7 +812,7 @@ pub fn rahmen(
     }
     let _ = write!(
         s,
-        "<div id=\"betriebsleiste\" data-teil=\"/teil/kopf\" role=\"status\" aria-live=\"polite\">{betrieb}</div>"
+        "<div id=\"betriebsleiste\" data-teil=\"{kopf_url}\" role=\"status\" aria-live=\"polite\">{betrieb}</div>"
     );
     if hier == "/" {
         s.push_str(otter::BILD);
@@ -821,24 +859,31 @@ fn wochentag_text(d: Datum) -> &'static str {
 /// Wie es nach einem gescheiterten Lauf weitergeht, aus dem tatsaechlichen Zeitplan: von selbst
 /// nur, wenn er an ist und kein Fehler ihn anhaelt. Der Lauf selbst kennt den Zeitplan nicht.
 fn weiter_text(z: &Zustand, heute: Option<Datum>) -> String {
-    let naechster = naechster_text(z, heute);
-    if z.erledigt_fehler.is_some() || z.zeitplan_fehler.is_some() {
-        return naechster;
+    if z.automatik_fehler().is_some() {
+        return naechster_text(z, heute);
     }
-    let naechster = naechster.trim_end_matches('.');
+    if z.verlauf_vermerkfehler.is_some() {
+        return "Der Zeitplan wartet auf das letzte Ergebnis.".into();
+    }
     if z.zeitplan.an && heute.is_some() {
-        let naechster = z
-            .warteschlange
-            .iter()
-            .find(|a| a.anlass == Anlass::Zeitplan)
-            .map_or(naechster, |a| a.art.name());
-        format!("Nach Zeitplan geht es von selbst weiter: {naechster}.")
+        "Nach Zeitplan geht es von selbst weiter.".into()
     } else {
+        let naechster = naechster_text(z, heute);
         format!(
-            "DepotSchlopf startet nichts von selbst: {naechster}. Kurse und Papiertag startest \
-             du von Hand über die Knöpfe im Lagebild."
+            "DepotSchlopf startet nichts von selbst: {}. Kurse und Papiertag startest \
+             du von Hand über die Knöpfe im Lagebild.",
+            naechster.trim_end_matches('.')
         )
     }
+}
+
+fn morgenplan_hinweis(plan: &Zeitplan) -> Option<String> {
+    (!crate::zeitplan::morgenplan(plan)).then(|| {
+        format!(
+            "Kursabruf {} liegt außerhalb 07:00–08:30. Kursabruf und Papiertag sind angehalten, bis eine Zeit im Fenster gespeichert ist.",
+            uhrzeit_text(plan.kurse)
+        )
+    })
 }
 
 /// Der naechste Lauf des Zeitplans als Satz.
@@ -885,13 +930,9 @@ pub fn naechster_text(z: &Zustand, heute: Option<Datum>) -> String {
         }
         None => "Kein Lauf in den nächsten Tagen geplant.".into(),
     };
-    let boersenlauf = if crate::zeitplan::morgenplan(&z.zeitplan) {
-        boersenlauf
-    } else {
-        format!(
-            "Kursabruf {} liegt außerhalb 07:00–08:30. Kursabruf und Papiertag sind angehalten, bis eine Zeit im Fenster gespeichert ist. {boersenlauf}",
-            uhrzeit_text(z.zeitplan.kurse)
-        )
+    let boersenlauf = match morgenplan_hinweis(&z.zeitplan) {
+        Some(hinweis) => format!("{hinweis} {boersenlauf}"),
+        None => boersenlauf,
     };
     if z.zeitplan.nachrichten_an {
         format!("{boersenlauf} · Schlagzeilen täglich {ZEITFENSTER}, frühestens alle 90 Minuten.")
@@ -1234,16 +1275,23 @@ fn automatik_halt_klasse(z: &Zustand) -> &'static str {
     }
 }
 
-fn naechster_abschnitt(z: &Zustand, heute: Option<Datum>, aus_zeigen: bool) -> String {
+fn naechster_abschnitt(
+    z: &Zustand,
+    heute: Option<Datum>,
+    aus_zeigen: bool,
+    zeitstrahl_sichtbar: bool,
+) -> String {
     let planung = match z.automatik_status() {
         "aus" if aus_zeigen => {
             "<p>Zeitplan aus. <a href=\"/einrichtung#zeitplan\">Zeitplan ansehen</a></p>".into()
         }
         "aus" => String::new(),
+        "an" if zeitstrahl_sichtbar && heute.is_some() => String::new(),
         _ => {
             let klasse = automatik_halt_klasse(z);
             let planung = maskiere(&naechster_text(z, heute));
-            let titel = if z.automatik_status() != "an" {
+            let titel = if z.automatik_status() != "an" || (zeitstrahl_sichtbar && heute.is_none())
+            {
                 ""
             } else if z.warteschlange.is_empty() {
                 "Nächster geplanter Lauf: "
@@ -1442,7 +1490,7 @@ fn verlaufstabelle<'a>(
     s.push_str("</table></div>");
 }
 
-/// Was der Dienst tut: laufender Auftrag, Warteschlange, naechster Lauf, Verlauf.
+/// Die bereits eingereihten Auftraege und etwaige Hinweise zur Automatik.
 fn wartende_auftraege(s: &mut String, z: &Zustand, heute: Option<Datum>) {
     if !z.warteschlange.is_empty() {
         let liste: Vec<String> = z
@@ -1452,7 +1500,10 @@ fn wartende_auftraege(s: &mut String, z: &Zustand, heute: Option<Datum>) {
             .collect();
         let _ = write!(s, "<p>Wartet: {}</p>", maskiere(&liste.join(", ")));
     }
-    s.push_str(&naechster_abschnitt(z, heute, false));
+    if z.automatik_fehler().is_some() || (z.zeitplan.an && heute.is_none()) {
+        let klasse = automatik_halt_klasse(z);
+        let _ = write!(s, "<p{klasse}>{}</p>", maskiere(&naechster_text(z, heute)));
+    }
 }
 
 fn taetigkeit(
@@ -1522,6 +1573,15 @@ fn taetigkeit(
         s.push_str("<p class=\"leise\">Gemini-Zuarbeit läuft im Hintergrund.</p>");
     }
     wartende_auftraege(&mut s, z, heute);
+    if z.automatik_status() == "an"
+        && let Some(hinweis) = morgenplan_hinweis(&z.zeitplan)
+    {
+        let _ = write!(
+            s,
+            "<p class=\"offen\">{} <a href=\"/einrichtung#zeitplan\">Zeitplan prüfen</a></p>",
+            maskiere(&hinweis)
+        );
+    }
     letzter_fehler_hinweis(&mut s, z);
     verlaufstabelle(
         &mut s,
@@ -1958,12 +2018,19 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
     s.push_str("<details id=\"betriebsdetails\"><summary>Einzelheiten zum Betrieb</summary>");
     if ruht && !eingriff && z.zeitplan.an && !kopf.gateway_getrennt && kurssperre.is_none() {
         let satz = crate::betriebskopf::taetigkeit(z, heute, false, None, kopf);
-        if satz != meldung {
+        if !satz.is_empty() && satz != meldung {
             let _ = write!(s, "<p>{}</p>", maskiere(&satz));
         }
     }
 
-    auftragsdetails(&mut s, z, heute, update_sperre.is_some(), klasse == "halt");
+    auftragsdetails(
+        &mut s,
+        z,
+        heute,
+        update_sperre.is_some(),
+        klasse == "halt",
+        kopf.zeitstrahl_sichtbar,
+    );
     if update_sperre.is_none() {
         s.push_str(&update_hinweis(z, None, None));
     }
@@ -1980,6 +2047,7 @@ fn auftragsdetails(
     heute: Option<Datum>,
     update_gesperrt: bool,
     halt: bool,
+    zeitstrahl_sichtbar: bool,
 ) {
     if let Some(a) = z.aktive_auftraege().next() {
         let _ = write!(
@@ -1999,11 +2067,11 @@ fn auftragsdetails(
         s.push_str("<div class=\"betrieb aktiv\"><strong>Update: Neustart wird vorbereitet.</strong><p>Die Oberfläche verbindet sich von selbst neu.</p>");
     } else if update_gesperrt {
         s.push_str("<div class=\"betrieb\"><strong>Aufträge warten auf den Abschluss des Updates.</strong>");
-        s.push_str(&naechster_abschnitt(z, heute, true));
+        s.push_str(&naechster_abschnitt(z, heute, true, zeitstrahl_sichtbar));
     } else {
         s.push_str("<div class=\"betrieb\"><strong>Im Moment läuft kein Auftrag.</strong>");
         if !halt && (z.automatik_status() == "an" || !z.warteschlange.is_empty()) {
-            s.push_str(&naechster_abschnitt(z, heute, false));
+            s.push_str(&naechster_abschnitt(z, heute, false, zeitstrahl_sichtbar));
         }
         if let Some(a) = z
             .verlauf
@@ -2978,13 +3046,14 @@ pub(crate) fn journal_teil(token: &str, start: &str, z: &Zustand) -> String {
                     "<div class=\"aktionszeile\"><span class=\"offen\">{}</span>{knopf}</div>",
                     maskiere(&p.text)
                 );
+            } else if p.ampel == Ampel::Halt {
+                let _ = write!(
+                    s,
+                    "<p class=\"halt\">{}</p><p>Suche im Sicherungsordner nach einer Kopie aus der Zeit vor dem Fehler. <a href=\"#sicherung\">Sicherungsziel ansehen</a></p>",
+                    maskiere(&p.text)
+                );
             } else {
-                let klasse = if p.ampel == Ampel::Halt {
-                    "halt"
-                } else {
-                    "leise"
-                };
-                let _ = write!(s, "<p class=\"{klasse}\">{}</p>", maskiere(&p.text));
+                let _ = write!(s, "<p class=\"leise\">{}</p>", maskiere(&p.text));
             }
             s.push_str("</section>");
         }

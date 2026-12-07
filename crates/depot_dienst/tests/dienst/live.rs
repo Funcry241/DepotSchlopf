@@ -504,6 +504,17 @@ fn live_zeitstrahl_zeigt_konfigurierten_papierabgleich_und_seinen_tatsaechlichen
     let kopf = get(&d, "/teil/kopf", vor);
     assert!(kopf.contains("Papierbetrieb pausiert"));
     assert!(kopf.contains("den nächsten Papierabgleich mit IBKR am 05.11.2026 um 18:05 Uhr"));
+    let live_kopf = get(&d, "/teil/kopf?ansicht=live", vor);
+    assert!(live_kopf.contains("Papierbetrieb pausiert"));
+    assert!(!live_kopf.contains("den nächsten Papierabgleich mit IBKR"));
+    assert!(!live_kopf.contains("Nächster geplanter Lauf"));
+    for pfad in ["/", "/papier/"] {
+        let live = get(&d, pfad, vor);
+        assert!(live.contains("id=\"betriebsleiste\" data-teil=\"/teil/kopf?ansicht=live\""));
+        assert!(!live.contains("den nächsten Papierabgleich mit IBKR"));
+        assert!(!live.contains("Nächster geplanter Lauf"));
+        assert!(live.contains("<b>18:05 Uhr</b> Papierabgleich · <span class=\"leise\">geplant"));
+    }
 
     let startvermerk = papierpfad.join("abgleich-zeitplan-start.txt");
     assert!(!startvermerk.try_exists().map_err(|e| e.to_string())?);
@@ -854,7 +865,16 @@ fn angehaltene_automatik_zeigt_wartenden_handauftrag_und_rot_im_zeitstrahl() -> 
     }
     d.einreihen(Art::Termine, Anlass::Hand)?;
     let html = get(&d, "/teil/live", t);
-    assert!(html.contains("Als Nächstes: Termine abrufen (von Hand)"));
+    let (_, taetigkeit) = some(html.split_once("id=\"taetigkeit\""), "Tätigkeit")?;
+    let (taetigkeit, _) = some(taetigkeit.split_once("</section>"), "Ende der Tätigkeit")?;
+    assert_eq!(
+        taetigkeit
+            .matches("Wartet: Termine abrufen (von Hand)")
+            .count(),
+        1
+    );
+    assert!(!taetigkeit.contains("Als Nächstes: Termine abrufen"));
+    assert!(taetigkeit.contains("<p class=\"halt\">Zeitplan angehalten: Laufstand unlesbar"));
     assert!(html.contains(r#"<h2>Zeitstrahl</h2><p class="halt">Zeitplan angehalten"#));
     Ok(())
 }
@@ -919,6 +939,8 @@ fn gespeichertes_protokoll_entfernt_nur_die_trefferzeile() -> Result<(), String>
     fs::write(wurzel.join("daten/protokolle/123-1.log"), text).map_err(|e| e.to_string())?;
     let d = dienst(wurzel.clone(), true);
     let t = donnerstag(12, 0)?;
+    let seite = get(&d, "/protokoll?lauf=123-1", t);
+    assert!(seite.contains("id=\"betriebsleiste\" data-teil=\"/teil/kopf\""));
     for adresse in ["/protokoll?lauf=123-1", "/protokoll.txt?lauf=123-1"] {
         let antwort = get(&d, adresse, t);
         assert!(antwort.starts_with("HTTP/1.1 200"));

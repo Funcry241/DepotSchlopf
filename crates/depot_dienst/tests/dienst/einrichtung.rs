@@ -499,6 +499,7 @@ fn einrichtung_zeigt_journalbelege_eingeklappt_und_einen_defekt_offen() -> Resul
     assert!(d.schritt(t).is_none());
     let anker = "<div id=\"journal\" data-teil=\"/teil/journal\">";
     let belegzahlen = "Eingerichtet und geprüft, 0 Kursbelege, 0 Termine.";
+    let sicherung_ansehen = "<a href=\"#sicherung\">Sicherungsziel ansehen</a>";
     for an in [false, true] {
         d.sperre().zeitplan.an = an;
         let seite = get(&d, "/einrichtung", t);
@@ -521,6 +522,7 @@ fn einrichtung_zeigt_journalbelege_eingeklappt_und_einen_defekt_offen() -> Resul
     assert!(d.schritt(donnerstag(7, 11)?).is_none());
     let belegt = get(&d, "/teil/journal", t);
     assert!(belegt.contains("Ein Lauf hat das Journal gerade offen"));
+    assert!(!belegt.contains(sicherung_ansehen));
     assert!(!belegt.contains("journal-status") && !belegt.contains("value=\"einrichten\""));
     drop(belegtes_journal);
 
@@ -528,18 +530,22 @@ fn einrichtung_zeigt_journalbelege_eingeklappt_und_einen_defekt_offen() -> Resul
     assert!(d.schritt(donnerstag(7, 12)?).is_none());
     let teil = get(&d, "/teil/journal", t);
     assert!(teil.contains("data-start=") && teil.contains("Nicht lesbar"));
+    assert!(teil.contains(sicherung_ansehen));
     assert!(!teil.contains("journal-status"));
     assert!(!teil.contains("value=\"einrichten\""));
     let seite = get(&d, "/einrichtung", t);
     let (_, bereich) = some(seite.split_once(anker), "Direktziel auch beim Lesefehler")?;
     let oben = some(bereich.split_once("id=\"selten\""), "Seltene Einstellungen")?.0;
     assert!(oben.contains("Nicht lesbar"));
+    assert!(oben.contains(sicherung_ansehen));
+    assert!(seite.contains("id=\"sicherung\""));
 
     fs::write(&journal, bestaetigter_inhalt).map_err(|e| e.to_string())?;
     assert!(d.schritt(donnerstag(7, 13)?).is_none());
     let wieder = get(&d, "/teil/journal", t);
     assert!(wieder.contains("<details id=\"journal-status\">"));
     assert!(wieder.contains(belegzahlen) && !wieder.contains("Nicht lesbar"));
+    assert!(!wieder.contains(sicherung_ansehen));
     Ok(())
 }
 
