@@ -365,16 +365,16 @@ pub(crate) fn abgleichen(
         if nach_schluss {
             abendbericht::ergaenze_beleg(&mut beleg, vergleich.is_err(), ausfuehrungen.as_ref());
         }
-    if abgleich.journal().beobachte(tag, &beleg).is_err() {
+        if abgleich.journal().beobachte(tag, &beleg).is_err() {
             return Err(vergleich.err().map_or_else(
                 || "Der Abgleich konnte nicht im Journal belegt werden.".into(),
                 |e| format!("{e} Der Halt konnte nicht im Journal belegt werden."),
             ));
         }
-    if bewegung.is_some() && vergleich.is_err() {
-        println!("[IBKR-Papier] Abgleichhalt im Journal belegt.");
-    }
-    let berichte = abendbericht::belegte_tage(abgleich.journal().stand().beobachtungen());
+        if bewegung.is_some() && vergleich.is_err() {
+            println!("[IBKR-Papier] Abgleichhalt im Journal belegt.");
+        }
+        let berichte = abendbericht::belegte_tage(abgleich.journal().stand().beobachtungen());
         let abschluss = (|| {
             vergleich?;
             if let Some(Err(e)) = ausfuehrungen {
