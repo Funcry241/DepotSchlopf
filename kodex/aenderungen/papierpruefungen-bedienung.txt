@@ -1,0 +1,10 @@
+klasse: Funktion
+zweck: Drei Papierprüfungen samt Ergebnis bündeln und bei einem fehlgeschlagenen IBKR-Abgleich zur passenden Wiederherstellung führen
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/src/ibkr_papier.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/einrichtung.rs
+crates/depot_dienst/tests/dienst/ibkr_papier.rs

@@ -547,31 +547,125 @@ fn weg_zum_echtgeld(s: &mut String, stand: Papierstand<'_>) {
 }
 
 pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
+    let (aktion, hilfe, nachweise) = pruefungsstand(d, jetzt);
+    format!("{aktion}{hilfe}{nachweise}")
+}
+
+fn abgleichhilfe(abweichung: bool) -> String {
+    let schritt = if abweichung {
+        "Vergleiche Bargeld, Positionen und offene Orders mit dem Abgleichprotokoll. \
+         Prüfe bei einem fehlenden Eröffnungsbeleg zuerst den <a href=\"#ibkr-abruf\">Papierabruf</a>. \
+         Bewahre das bisherige Journal auf, bevor du den Eröffnungsbestand neu belegst."
+    } else {
+        "Prüfe den Grund im Abgleichprotokoll. Bei einem Verbindungsfehler melde dich \
+         im IB Gateway auf Port 4002 an. Starte dann den <a href=\"#ibkr-abgleich\">Abgleich</a> erneut."
+    };
+    format!(
+        "<details id=\"papierabgleich-hilfe\" class=\"papierabgleich-hilfe\">\
+         <summary>Wiederherstellung öffnen</summary><p>{schritt}</p></details>"
+    )
+}
+
+fn abgleichergebnis(d: &Dienst, n: &Nachweis) -> (String, String) {
+    use depot_lage::html::maskiere;
+    let z = d.sperre();
+    let lauf = z
+        .verlauf
+        .iter()
+        .find(|a| a.art == Art::IbkrAbgleich && a.nr >= z.ibkr_pruefung_ab_nr);
+    let fehler = lauf.filter(|a| {
+        a.erfolg == Some(false)
+            && n.letzter
+                .is_none_or(|(tag, ok)| !ok || a.start.frankfurt_tag().is_some_and(|d| d > tag))
+    });
+    let journalhalt = n.letzter.is_some_and(|(_, ok)| !ok);
+    let mut aktion = auftrag_knopf(&d.token, &z, Art::IbkrAbgleich, "Jetzt abgleichen", false);
+    if journalhalt || fehler.is_some() {
+        let journalgrund = n.letzter_halt.as_ref().and_then(|(_, g)| g.as_deref());
+        let grund = fehler
+            .and_then(|a| {
+                a.protokoll
+                    .iter()
+                    .rev()
+                    .find_map(|zeile| zeile.strip_prefix("[IBKR-Papier] Halt: "))
+            })
+            .or(journalgrund)
+            .unwrap_or("Grund nicht protokolliert");
+        let _ = write!(
+            aktion,
+            "<p class=\"halt\" role=\"status\">Halt · {}</p>",
+            maskiere(grund)
+        );
+        if let Some(a) = fehler {
+            let _ = write!(
+                aktion,
+                "<a href=\"/protokoll?lauf={}\">Abgleichprotokoll öffnen</a>",
+                maskiere(&a.kennung)
+            );
+        }
+        let abweichung = journalgrund == Some("Abweichung vom Papierjournal")
+            || grund.starts_with("Abweichung vom IBKR-Papierjournal");
+        return (aktion, abgleichhilfe(abweichung));
+    }
+    let (klasse, meldung) = if n.letzter.is_some_and(|(_, ok)| ok) {
+        ("gut", "Abgleich erfolgreich")
+    } else {
+        ("leise", "Noch kein Abgleich belegt")
+    };
+    let _ = write!(
+        aktion,
+        "<p class=\"{klasse}\" role=\"status\">{meldung}</p>"
+    );
+    (aktion, String::new())
+}
+
+pub(crate) fn pruefungsstand(d: &Dienst, jetzt: Zeitpunkt) -> (String, String, String) {
     let mut s = marke(&d.start);
     let Some((konto, ordner)) = kontopfad(d) else {
         weg_zum_echtgeld(&mut s, Papierstand::KontoFehlt);
-        return s;
+        return (
+            abgleich_blockiert("Speichere zuerst die Papierkontonummer."),
+            String::new(),
+            s,
+        );
     };
     let Ok(n) = nachweis(&ordner, &konto) else {
         weg_zum_echtgeld(&mut s, Papierstand::JournalUnlesbar);
-        s.push_str("<p class=\"offen\">Das IBKR-Papierjournal ist gerade nicht lesbar. Ist ein Abgleich aktiv, warte auf seinen Abschluss.</p>");
-        return s;
+        return (
+            abgleich_blockiert("Das IBKR-Papierjournal ist gerade nicht lesbar."),
+            String::new(),
+            s,
+        );
     };
     let reihe = jetzt.frankfurt_tag().map(|heute| n.praxisreihe(heute));
     weg_zum_echtgeld(&mut s, Papierstand::Gelesen(&n, reihe.as_ref()));
-    let reihe = reihe.unwrap_or_default();
-    let z = d.sperre();
     if !n.eingerichtet() {
-        s.push_str("<p>Richte das separate IBKR-Papierjournal einmal ein.</p>");
-        s.push_str(&auftrag_knopf(
+        let aktion = auftrag_knopf(
             &d.token,
-            &z,
+            &d.sperre(),
             Art::IbkrJournal,
             Art::IbkrJournal.name(),
             false,
-        ));
-        return s;
+        );
+        return (aktion, String::new(), s);
     }
+    nachweisdetails(d, &n, &ordner, jetzt, &reihe.unwrap_or_default(), &mut s);
+    let (aktion, hilfe) = abgleichergebnis(d, &n);
+    (aktion, hilfe, s)
+}
+
+fn abgleich_blockiert(grund: &str) -> String {
+    format!("<button type=\"button\" disabled>Jetzt abgleichen</button><p>{grund}</p>")
+}
+
+fn nachweisdetails(
+    d: &Dienst,
+    n: &Nachweis,
+    ordner: &Path,
+    jetzt: Zeitpunkt,
+    reihe: &Praxisreihe,
+    s: &mut String,
+) {
     let _ = write!(
         s,
         "<p>Fester Papierüberschuss außerhalb des Handelsbudgets · {}.</p>",
@@ -592,21 +686,11 @@ pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
             depot_lage::datum_text(tag)
         );
     }
-    if let Some(a) = z
-        .verlauf
-        .iter()
-        .find(|a| a.art == Art::IbkrAbgleich && a.nr >= z.ibkr_pruefung_ab_nr)
-        && a.erfolg != Some(true)
-        && n.letzter
-            .is_none_or(|(tag, ok)| !ok || a.start.frankfurt_tag().is_some_and(|d| d > tag))
-    {
-        s.push_str("<p class=\"offen\">Der jüngste Abgleich im Dienst war nicht erfolgreich. Details stehen unter <a href=\"/\">Live</a>.</p>");
-    }
-    nachweise_anzeigen(&mut s, &n, jetzt);
-    if let Ok(plan) = zeitplan(&ordner)
+    nachweise_anzeigen(s, n, jetzt);
+    if let Ok(plan) = zeitplan(ordner)
         && plan.aktiv
     {
-        if !z.zeitplan.an {
+        if !d.sperre().zeitplan.an {
             s.push_str("<p>Der automatische Abgleich wartet auf den eingeschalteten DepotSchlopf-Zeitplan.</p>");
         }
         if plan_vor_ausfuehrungsfenster(plan, jetzt) {
@@ -616,21 +700,11 @@ pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
             );
         }
     }
-    s.push_str(&auftrag_knopf(
-        &d.token,
-        &z,
-        Art::IbkrAbgleich,
-        "Jetzt abgleichen",
-        false,
-    ));
-    s
 }
 
-pub(crate) fn einrichtung(d: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt) -> String {
+pub(crate) fn einrichtung(d: &Dienst, felder: &[(String, String)]) -> String {
     let Some((_, ordner)) = kontopfad(d) else {
-        let mut s = String::new();
-        weg_zum_echtgeld(&mut s, Papierstand::KontoFehlt);
-        return s;
+        return String::new();
     };
     let plan = zeitplan(&ordner);
     let werte = plan.as_ref().copied().unwrap_or_default();
@@ -655,14 +729,12 @@ pub(crate) fn einrichtung(d: &Dienst, felder: &[(String, String)], jetzt: Zeitpu
         format!("<p role=\"status\">{meldung}</p>")
     };
     format!(
-        "<div id=\"ibkr-abgleich\"><h3>IBKR-Papierjournal abgleichen</h3>{meldung}\
-         <div data-teil=\"/teil/ibkr-abgleich\">{}</div>\
+        "<div><h3>IBKR-Abgleichszeitplan</h3>{meldung}\
          <form method=\"post\" action=\"/ibkr-abgleich\" data-aenderungen><input type=\"hidden\" name=\"t\" value=\"{}\">\
          <label><input type=\"checkbox\" name=\"aktiv\" value=\"ja\"{haken}> Automatisch an Xetra-Handelstagen abgleichen</label>\
          <label>Uhrzeit (Frankfurter Zeit) <input type=\"time\" name=\"uhrzeit\" value=\"{uhrzeit}\" required></label>\
          <p class=\"leise\">Für den automatischen Abgleich müssen der DepotSchlopf-Zeitplan eingeschaltet und das Gateway verbunden sein.</p>\
          <button type=\"submit\" data-speichern-hervorheben>Abgleichszeitplan speichern</button></form></div>",
-        status(d, jetzt),
         depot_lage::html::maskiere(&d.token),
     )
 }

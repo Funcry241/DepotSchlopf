@@ -913,7 +913,7 @@ fn papierdiagnose_zeigt_ergebnis_in_der_einrichtung() -> Result<(), String> {
         let d = dienst(wurzel.clone(), erfolg);
         let seite = get(&d, "/einrichtung", jetzt);
         assert!(seite.contains("id=\"papierdiagnose\""));
-        assert!(seite.contains("Papierhandel prüfen"));
+        assert!(seite.contains("Simulation testen"));
         assert!(seite.contains("Kein KI-Budget nötig"));
 
         let anfrage = formular_post("/ausfuehren", &format!("t={TOKEN}&art=papierdiagnose"));

@@ -147,12 +147,21 @@ pub(crate) fn status(d: &Dienst) -> String {
     let mut s = crate::seiten::marke(&d.start);
     let z = d.sperre();
     if !gespeichert(d) {
-        s.push_str("<p>Speichere zuerst die Nummer des Papierkontos.</p>");
+        s.push_str(
+            "<button type=\"button\" disabled>Papierabruf testen</button>\
+                    <p>Speichere zuerst die Nummer des Papierkontos.</p>",
+        );
         return s;
     }
     s.push_str("<p class=\"gut\">✓ Papierkontonummer lokal gespeichert</p>");
-    if let Some(stand) = z.auftrag_stand(Art::IbkrPapier) {
-        let _ = write!(s, "<p role=\"status\">Papierabruf {stand}</p>");
+    s.push_str(&crate::seiten::auftrag_knopf(
+        &d.token,
+        &z,
+        Art::IbkrPapier,
+        "Papierabruf testen",
+        true,
+    ));
+    if z.auftrag_stand(Art::IbkrPapier).is_some() {
         return s;
     }
     if let Some(a) = z.verlauf.iter().find(|a| {
@@ -182,20 +191,28 @@ pub(crate) fn status(d: &Dienst) -> String {
                 maskiere(&diagnose)
             );
         }
+    } else {
+        s.push_str("<p class=\"leise\">Noch kein Kontoabruf belegt.</p>");
     }
-    s.push_str(
-        "<p class=\"leise\">Lass das IBKR Gateway im Paper-Trading geöffnet. Empfohlen ist ein \
-         automatischer Neustart um <b>03:00 Uhr Ortszeit</b>. Nach dem wöchentlichen IBKR-Reset \
-         am Wochenende meldest du dich wieder von Hand an.</p>",
-    );
-    s.push_str(&crate::seiten::auftrag_knopf(
-        &d.token,
-        &z,
-        Art::IbkrPapier,
-        "Papierabruf testen",
-        true,
-    ));
     s
+}
+
+pub(crate) fn pruefungen(d: &Dienst, jetzt: Zeitpunkt) -> String {
+    let simulation = crate::seiten::papierdiagnose_teil(&d.token, &d.sperre());
+    let abruf = status(d);
+    let (abgleich, hilfe, nachweise) = crate::ibkr_abgleich::pruefungsstand(d, jetzt);
+    format!(
+        "<div class=\"papierpruefungen-tabelle\"><table aria-label=\"Papierprüfungen\">\
+         <thead><tr><th scope=\"col\">Prüfung</th><th scope=\"col\">Was sie prüft</th>\
+         <th scope=\"col\">Aktion und Ergebnis</th></tr></thead><tbody>\
+         <tr id=\"papierdiagnose\"><th scope=\"row\">Interne Simulation</th>\
+         <td>Spielt Kauf, Haltefrist und Verkauf durch. Kein KI-Budget nötig.</td><td>{simulation}</td></tr>\
+         <tr id=\"ibkr-abruf\"><th scope=\"row\">IBKR-Kontoabruf</th>\
+         <td>Liest das Papierkonto und prüft den Bestand für die Ersteinrichtung.</td><td>{abruf}</td></tr>\
+         <tr id=\"ibkr-abgleich\"><th scope=\"row\">IBKR-Journalabgleich</th>\
+         <td>Vergleicht Bargeld, Positionen und offene Orders mit dem Journal.</td><td>{abgleich}</td></tr>\
+         </tbody></table></div>{hilfe}{nachweise}"
+    )
 }
 
 pub(crate) fn einrichtung(
@@ -233,20 +250,24 @@ pub(crate) fn einrichtung(
          <p class=\"leise\">Die Nummer bleibt lokal. Benutzername und Passwort gibst du im Gateway ein.</p>",
         maskiere(&d.token),
     );
-    let status = format!("<div data-teil=\"/teil/ibkr-papier\">{}</div>", status(d));
+    let pruefungen = pruefungen(d, jetzt);
     let inhalt = if konto_gespeichert {
         let offen = if meldung.is_empty() { "" } else { " open" };
         format!(
-            "{status}<details{offen}><summary>Papierkontonummer ändern</summary>{meldung}{formular}</details>\
+            "<details{offen}><summary>Papierkontonummer ändern</summary>{meldung}{formular}</details>\
              <details><summary>Hilfe zur Einrichtung</summary>{hilfe}</details>"
         )
     } else {
-        format!("{hilfe}{meldung}{formular}{status}")
+        format!("{hilfe}{meldung}{formular}")
     };
-    let abgleich =
-        crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default(), jetzt);
+    let abgleich = crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default());
     let gateway = crate::ib_gateway_start::einrichtung(d);
+    let anmeldung = "<p class=\"leise\">Lass das IBKR Gateway im Paper-Trading geöffnet. \
+                       Empfohlener Neustart: <b>03:00 Uhr Ortszeit</b>. Nach dem IBKR-Wochenreset \
+                       meldest du dich von Hand an.</p>";
     format!(
-        "<section id=\"ibkr-papier\"><h2>IBKR-Papierkonto</h2>{inhalt}{gateway}{abgleich}</section>"
+        "<section id=\"ibkr-papier\"><h2>Papierprüfungen</h2>\
+         <div data-teil=\"/teil/papierpruefungen\">{pruefungen}</div>\
+         <h3>IBKR-Papierkonto</h3>{inhalt}{anmeldung}{gateway}{abgleich}</section>"
     )
 }
