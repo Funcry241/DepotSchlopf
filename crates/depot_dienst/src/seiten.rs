@@ -2,9 +2,9 @@
 //! Depot und Gespraech) und **Einrichtung** (die eine Config-Seite). Jeder Text ist maskiert;
 //! das einzige Skript ist `/app.js` (Auffrischen und Verbindungsanzeige).
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use depot_kern::modelle::KiEinstellungen;
 use depot_kern::{Datum, Zeitpunkt};
 use depot_lage::html::{STIL, maskiere};
 use depot_lage::{Abhilfe, Ampel, Grenzwert, SchluesselStand, datum_text, ortszeit, zeit_text};
@@ -900,69 +900,71 @@ pub fn naechster_text(z: &Zustand, heute: Option<Datum>) -> String {
     }
 }
 
-fn zeitstrahl(
-    z: &Zustand,
-    heute: Option<Datum>,
-    ki: &Aufrufe,
-    einstellungen: Option<KiEinstellungen>,
-) -> String {
+type Uhrzeit = (u8, u8);
+
+struct Zeitstrahlzeile<'a> {
+    art: Art,
+    uhr: Option<Uhrzeit>,
+    status: (&'static str, &'static str),
+    lauf: Option<&'a Auftrag>,
+}
+
+fn zeitstrahl_name(art: Art) -> &'static str {
+    match art {
+        Art::Termine => "Termine",
+        Art::KurseVon(depot_kern::Boerse::Xetra) => "Xetra-Kurse",
+        Art::KurseVon(depot_kern::Boerse::Nyse) => "US-Kurse",
+        Art::Papier | Art::PapierAusgelassen => "Papiertag",
+        Art::IbkrAbgleich => "Papierabgleich",
+        _ => art.name(),
+    }
+}
+
+fn zeitstrahl(z: &Zustand, jetzt: Zeitpunkt, live: &LiveAngaben<'_>) -> String {
     let mut s = String::from("<section id=\"zeitstrahl\"><h2>Zeitstrahl</h2>");
     if z.automatik_status() == "angehalten" {
         let klasse = automatik_halt_klasse(z);
-        let _ = write!(s, "<p{klasse}>{}</p>", maskiere(&naechster_text(z, heute)));
-    } else if z.zeitplan.an
-        && let Some(heute) = heute
-    {
-        s.push_str("<p class=\"leise\">Geplante Startzeiten in Frankfurter Ortszeit.</p>");
-        zeitstrahl_tag(&mut s, z, heute, true, ki, einstellungen);
-        if let Some((_, tag, _)) = naechster_fuer(&z.zeitplan, &z.erledigt, heute, &z.boersen)
-            && tag != heute
-        {
-            zeitstrahl_tag(&mut s, z, tag, false, ki, einstellungen);
-        }
-        if z.zeitplan.nachrichten_an {
-            s.push_str("<p><b>Schlagzeilen</b> · Abruf ohne KI");
-            if ki.gemini_aktiv {
-                s.push_str(", danach optional kostenlose Gemini-Zuarbeit");
-            }
-            let _ = write!(
-                s,
-                " · täglich {ZEITFENSTER}, frühestens alle 90 Minuten, wenn der Dienst frei ist.</p>"
-            );
-            if z.zeitplan.vorbereitung.aktiv()
-                && !crate::zeitplan::handelstag(heute)
-                && !ki_auftraege(z, heute).any(|a| a.art == Art::Vorbereiten)
-            {
-                s.push_str("<p><b>Vorbereitung</b> · nach einem erfolgreichen Schlagzeilenabruf.");
-                zeitstrahl_ki::geplant(&mut s, heute, einstellungen);
-                s.push_str("</p>");
-            }
-        }
-    } else if z.zeitplan.an {
-        s.push_str("<p>Die aktuelle Frankfurter Ortszeit ist nicht verfügbar.</p>");
+        let _ = write!(s, "<p{klasse}>{}</p>", maskiere(&naechster_text(z, None)));
     }
-    if let Some(tag) = heute {
-        let mut weitere = String::new();
-        weitere_ki_auftraege(&mut weitere, z, tag, ki);
-        if !weitere.is_empty() {
-            let _ = write!(
-                s,
-                "<details id=\"weitere-ki-auftraege\"><summary>Weitere KI-Aufträge und Ergebnisse</summary><ol class=\"zeitstrahl\">{weitere}</ol></details>",
-            );
+    let Some((tag, h, m, ..)) = ortszeit(jetzt) else {
+        if z.automatik_status() == "an" {
+            s.push_str("<p>Die aktuelle Frankfurter Ortszeit ist nicht verfügbar.</p>");
         }
+        s.push_str("</section>");
+        return s;
+    };
+    let uhr = (h, m);
+    zeitstrahl_heute(&mut s, z, tag, uhr, live.protokolle);
+    let naechste = crate::betriebskopf::naechste_laeufe(z, tag, Some(uhr), live.abgleich);
+    zeitstrahl_naechste(&mut s, tag, uhr, &naechste);
+    if z.automatik_status() == "an" {
+        zeitstrahl_planung(&mut s, z, tag, live, &naechste);
+    }
+    let mut weitere = String::new();
+    weitere_ki_auftraege(&mut weitere, z, tag, live.ki);
+    if !weitere.is_empty() {
+        let _ = write!(
+            s,
+            "<details id=\"weitere-ki-auftraege\"><summary>Weitere KI-Aufträge und Ergebnisse</summary><ol class=\"zeitstrahl\">{weitere}</ol></details>",
+        );
     }
     s.push_str("</section>");
     s
 }
 
 fn ki_auftraege(z: &Zustand, tag: Datum) -> impl Iterator<Item = &Auftrag> {
-    let am_tag = move |zeit: Zeitpunkt| zeit.in_frankfurt().is_some_and(|(d, ..)| d == tag);
+    let am_tag = move |zeit: Zeitpunkt| zeit.frankfurt_tag() == Some(tag);
+    let archiv = z
+        .zeitstrahl_verlauf
+        .finde(tag, Art::Papier)
+        .filter(|lauf| !z.verlauf.iter().any(|a| a.kennung == lauf.kennung));
     z.aktive_auftraege()
         .chain(
             z.verlauf
                 .iter()
                 .filter(move |a| am_tag(a.start) || a.ende.is_some_and(am_tag)),
         )
+        .chain(archiv)
         .filter(|a| matches!(a.art, Art::Papier | Art::Vorbereiten | Art::Gemini))
 }
 
@@ -974,16 +976,7 @@ fn hand_kennung<'a>(ki: &'a Aufrufe, a: &Auftrag) -> Option<&'a str> {
 }
 
 fn weitere_ki_auftraege(s: &mut String, z: &Zustand, tag: Datum, ki: &Aufrufe) {
-    let geplantes_papier_sichtbar = z.automatik_status() == "an"
-        && z.zeitplan.papier_danach
-        && !geplante_abrufe(z.zeitplan, &z.erledigt, tag, &z.boersen).is_empty();
-    let schon_gezeigt = geplantes_papier_sichtbar
-        .then(|| zeitstrahl_auftrag(z, tag, Art::Papier))
-        .flatten();
     for a in ki_auftraege(z, tag) {
-        if schon_gezeigt.is_some_and(|b| b.kennung == a.kennung) {
-            continue;
-        }
         let _ = write!(s, "<li><b>{}</b> · {}", a.art.name(), zeit_text(a.start));
         if a.art != Art::Gemini || !ki.hat_eintrag(&a.kennung) {
             let (klasse, stand) = ergebnis(a, z);
@@ -1000,118 +993,235 @@ fn weitere_ki_auftraege(s: &mut String, z: &Zustand, tag: Datum, ki: &Aufrufe) {
     ki.konsolenlaeufe(s, tag, &zugeordnet);
 }
 
-fn zeitstrahl_tag(
+fn zeitstrahl_auftrag(z: &Zustand, tag: Datum, art: Art) -> Option<&Auftrag> {
+    let passt = |a: &&Auftrag| {
+        a.art == art && a.anlass == Anlass::Zeitplan && a.start.frankfurt_tag() == Some(tag)
+    };
+    z.laufend.iter().find(passt).or_else(|| {
+        z.zeitstrahl_verlauf
+            .finde(tag, art)
+            .or_else(|| z.verlauf.iter().find(passt))
+    })
+}
+
+fn zeitstrahl_beleg(z: &Zustand, tag: Datum, art: Art) -> Option<Zeitstrahlzeile<'_>> {
+    let mut lauf = zeitstrahl_auftrag(z, tag, art);
+    if art == Art::Papier
+        && let Some(ausgelassen) = zeitstrahl_auftrag(z, tag, Art::PapierAusgelassen)
+        && lauf.is_none_or(|a| a.ende.is_some() && a.start < ausgelassen.start)
+    {
+        lauf = Some(ausgelassen);
+    }
+    let lauf = lauf?;
+    let status = if lauf.art == Art::PapierAusgelassen {
+        ("halt", "ausgelassen: vor Börsenschluss nicht gestartet")
+    } else {
+        ergebnis(lauf, z)
+    };
+    Some(Zeitstrahlzeile {
+        art,
+        uhr: ortszeit(lauf.ende.unwrap_or(lauf.start)).map(|(_, h, m, ..)| (h, m)),
+        status,
+        lauf: Some(lauf),
+    })
+}
+
+fn zeitstrahl_vermerke(
+    z: &Zustand,
+    tag: Datum,
+    uhr: Uhrzeit,
+    art: Art,
+    geplant: &[(Uhrzeit, Art, bool)],
+) -> Option<Zeitstrahlzeile<'static>> {
+    let plan = geplant.iter().find(|(_, a, _)| *a == art);
+    if let Art::KurseVon(boerse) = art
+        && z.erledigt.kurse_von(boerse) == Some(tag)
+        && let Some(abruf) = z.erledigt.abruf(boerse)
+        && abruf.anker.frankfurt_tag() == Some(tag)
+    {
+        use crate::zeitplan::AbrufAusgang;
+        let status = match abruf.ausgang {
+            AbrufAusgang::Ok => Some(("gut", "erfolgreich")),
+            AbrufAusgang::Fehler | AbrufAusgang::Voruebergehend => Some(("halt", "fehlgeschlagen")),
+            AbrufAusgang::Abgebrochen => Some(("halt", "unterbrochen")),
+            AbrufAusgang::Laeuft => None,
+        };
+        if let Some(status) = status {
+            return Some(Zeitstrahlzeile {
+                art,
+                uhr: None,
+                status,
+                lauf: None,
+            });
+        }
+    }
+    let status = if z
+        .warteschlange
+        .iter()
+        .any(|a| a.art == art && a.anlass == Anlass::Zeitplan)
+    {
+        ("offen", "wartet")
+    } else if plan.is_some_and(|(soll, _, start)| *start && *soll <= uhr)
+        || (art == Art::Papier && z.erledigt.papier == Some(tag) && z.zeitplan.kurse <= uhr)
+    {
+        ("leise", "Kein Ergebnis protokolliert")
+    } else if z.automatik_status() == "an"
+        && matches!(art, Art::KurseVon(_))
+        && plan.is_some()
+        && crate::zeitplan::morgen_abgelaufen(&z.zeitplan, tag, uhr, &z.boersen)
+    {
+        ("leise", "nicht gestartet")
+    } else {
+        return None;
+    };
+    Some(Zeitstrahlzeile {
+        art,
+        uhr: plan.map(|(soll, ..)| *soll),
+        status,
+        lauf: None,
+    })
+}
+
+fn zeitstrahl_heute(
     s: &mut String,
     z: &Zustand,
     tag: Datum,
-    heute: bool,
-    ki: &Aufrufe,
-    einstellungen: Option<KiEinstellungen>,
+    uhr: Uhrzeit,
+    protokolle: &BTreeSet<String>,
 ) {
-    let abrufe = geplante_abrufe(z.zeitplan, &z.erledigt, tag, &z.boersen);
-    let titel = if heute {
-        "Heute"
-    } else {
-        "Nächster Börsentag"
-    };
+    let geplant = geplante_abrufe(z.zeitplan, &z.erledigt, tag, &z.boersen);
+    let arten = [
+        Art::Termine,
+        Art::KurseVon(depot_kern::Boerse::Xetra),
+        Art::KurseVon(depot_kern::Boerse::Nyse),
+        Art::Papier,
+        Art::IbkrAbgleich,
+    ];
+    let mut zeilen: Vec<_> = arten
+        .into_iter()
+        .filter_map(|art| {
+            zeitstrahl_beleg(z, tag, art)
+                .or_else(|| zeitstrahl_vermerke(z, tag, uhr, art, &geplant))
+        })
+        .collect();
+    if zeilen.is_empty() {
+        return;
+    }
+    zeilen.sort_by_key(|zeile| (zeile.uhr.is_none(), zeile.uhr));
     let _ = write!(
         s,
-        "<h3>{titel} · {} {}</h3>",
+        "<h3>Heute · {} {}</h3><ol class=\"zeitstrahl\">",
         wochentag_text(tag),
         datum_text(tag)
     );
-    if abrufe.is_empty() {
-        s.push_str("<p>Für diesen Tag ist kein Börsenlauf vorgesehen.</p>");
-        return;
-    }
-    s.push_str("<ol class=\"zeitstrahl\">");
-    for (uhr, art, vorgemerkt) in &abrufe {
-        let ersatz = if *vorgemerkt {
-            "vorgemerkt, Ergebnis unbekannt"
-        } else {
-            "geplant"
-        };
-        let (klasse, stand) = zeitstrahl_stand(z, tag, heute, *art).unwrap_or(("leise", ersatz));
+    for zeile in zeilen {
+        s.push_str("<li>");
+        if let Some(uhr) = zeile.uhr {
+            let seit = if zeile.status.1 == "läuft" {
+                "seit "
+            } else {
+                ""
+            };
+            let _ = write!(s, "{seit}<b>{} Uhr</b> ", uhrzeit_text(uhr));
+        }
+        let (klasse, status) = zeile.status;
         let _ = write!(
             s,
-            "<li><b>{} Uhr</b> · {} · ohne KI <span class=\"{klasse}\">{stand}</span></li>",
-            uhrzeit_text(*uhr),
-            maskiere(art.name())
+            "{} · <span class=\"{klasse}\">{status}</span>",
+            zeitstrahl_name(zeile.art)
         );
-    }
-    if z.zeitplan.papier_danach {
-        let ersatz = if z.erledigt.papier == Some(tag) {
-            ("leise", "gestartet, Ergebnis unbekannt")
-        } else if !z.boersen.iter().any(|b| z.erledigt.erfolgreich(*b, tag))
-            && abrufe
-                .iter()
-                .filter(|(_, art, _)| matches!(art, Art::KurseVon(_)))
-                .all(|(_, art, vorgemerkt)| *vorgemerkt && z.auftrag_stand(*art).is_none())
+        if klasse == "halt"
+            && let Some(a) = zeile.lauf.filter(|a| protokolle.contains(&a.kennung))
         {
-            ("halt", "entfällt: kein erfolgreicher Kursabruf")
-        } else {
-            (
-                "leise",
-                "nach dem letzten Kursabruf, wenn Kurse für alle gehaltenen Werte vorliegen",
-            )
-        };
-        let (klasse, stand) = zeitstrahl_stand(z, tag, heute, Art::Papier).unwrap_or(ersatz);
-        let _ = write!(
-            s,
-            "<li><b>Papiertag</b> <span class=\"{klasse}\">{stand}</span>"
-        );
-        let lauf = zeitstrahl_auftrag(z, tag, Art::Papier);
-        if lauf.is_some() || z.erledigt.papier == Some(tag) {
-            ki.gelaufen(
+            let _ = write!(
                 s,
-                lauf.map(|a| a.kennung.as_str()),
-                lauf.and_then(|a| hand_kennung(ki, a)),
+                " <a href=\"/protokoll?lauf={}\">Protokoll</a>",
+                maskiere(&a.kennung)
             );
-        } else if klasse != "halt" {
-            zeitstrahl_ki::geplant(s, tag, einstellungen);
         }
         s.push_str("</li>");
     }
     s.push_str("</ol>");
 }
 
-fn zeitstrahl_auftrag(z: &Zustand, tag: Datum, art: Art) -> Option<&Auftrag> {
-    z.laufend.iter().chain(z.verlauf.iter()).find(|a| {
-        a.art == art
-            && a.anlass == Anlass::Zeitplan
-            && a.start.in_frankfurt().is_some_and(|(d, ..)| d == tag)
-    })
+fn zeitstrahl_naechste(
+    s: &mut String,
+    heute: Datum,
+    jetzt: Uhrzeit,
+    naechste: &[(Art, Datum, Uhrzeit)],
+) {
+    if naechste.is_empty() {
+        return;
+    }
+    s.push_str("<h3>Als Nächstes</h3><ol class=\"zeitstrahl\">");
+    for (art, tag, uhr) in naechste {
+        let _ = write!(
+            s,
+            "<li><b>{} Uhr</b> {}",
+            uhrzeit_text(*uhr),
+            zeitstrahl_name(*art)
+        );
+        if *tag != heute {
+            let _ = write!(s, " · {} {}", wochentag_text(*tag), datum_text(*tag));
+        }
+        let status = if *tag == heute && *uhr <= jetzt {
+            "fällig"
+        } else {
+            "geplant"
+        };
+        let _ = write!(s, " · <span class=\"leise\">{status}</span></li>");
+    }
+    s.push_str("</ol>");
 }
 
-fn zeitstrahl_stand(
+fn zeitstrahl_planung(
+    s: &mut String,
     z: &Zustand,
-    tag: Datum,
-    heute: bool,
-    art: Art,
-) -> Option<(&'static str, &'static str)> {
-    if art == Art::Papier
-        && z.verlauf.iter().any(|a| {
-            a.art == Art::PapierAusgelassen && ortszeit(a.start).is_some_and(|(d, ..)| d == tag)
-        })
-    {
-        return Some(("halt", "ausgelassen: vor Börsenschluss nicht gestartet"));
-    }
-    let passt = |a: &Auftrag| {
-        a.art == art
-            && a.anlass == Anlass::Zeitplan
-            && ortszeit(a.start).is_some_and(|(d, ..)| d == tag)
-    };
-    if z.laufend.iter().any(passt) {
-        Some(("offen", "läuft"))
-    } else if heute
-        && z.warteschlange
+    heute: Datum,
+    live: &LiveAngaben<'_>,
+    naechste: &[(Art, Datum, Uhrzeit)],
+) {
+    let papiertag = if z.zeitplan.papier_danach {
+        naechste
             .iter()
-            .any(|a| a.art == art && a.anlass == Anlass::Zeitplan)
-    {
-        Some(("offen", "wartet"))
+            .find_map(|(a, tag, _)| matches!(a, Art::KurseVon(_)).then_some(*tag))
     } else {
-        z.verlauf.iter().find(|a| passt(a)).map(|a| ergebnis(a, z))
+        None
+    };
+    if papiertag.is_none() && !z.zeitplan.nachrichten_an {
+        return;
     }
+    s.push_str("<details id=\"zeitstrahl-planung\"><summary>Planungsdetails</summary>");
+    s.push_str("<p class=\"leise\">Alle Zeiten gelten in Frankfurt.</p>");
+    if let Some(tag) = papiertag {
+        let _ = write!(
+            s,
+            "<p><b>Papiertag</b> · {} {} nach dem letzten Kursabruf, wenn Kurse für alle gehaltenen Werte vorliegen.",
+            wochentag_text(tag),
+            datum_text(tag)
+        );
+        zeitstrahl_ki::geplant(s, tag, live.ausblick.and_then(|a| a.einstellungen));
+        s.push_str("</p>");
+    }
+    if z.zeitplan.nachrichten_an {
+        s.push_str("<p><b>Schlagzeilen</b> · Abruf ohne KI");
+        if live.ki.gemini_aktiv {
+            s.push_str(", danach optional kostenlose Gemini-Zuarbeit");
+        }
+        let _ = write!(
+            s,
+            " · täglich {ZEITFENSTER}, frühestens alle 90 Minuten, wenn der Dienst frei ist.</p>"
+        );
+        if z.zeitplan.vorbereitung.aktiv()
+            && !crate::zeitplan::handelstag(heute)
+            && !ki_auftraege(z, heute).any(|a| a.art == Art::Vorbereiten)
+        {
+            s.push_str("<p><b>Vorbereitung</b> · nach einem erfolgreichen Schlagzeilenabruf.");
+            zeitstrahl_ki::geplant(s, heute, live.ausblick.and_then(|a| a.einstellungen));
+            s.push_str("</p>");
+        }
+    }
+    s.push_str("</details>");
 }
 
 fn automatik_halt_klasse(z: &Zustand) -> &'static str {
@@ -1945,7 +2055,19 @@ pub(crate) fn update_leiste(
 
 /// Der Inhalt der Live-Seite (auch `/teil/live`).
 pub fn live(token: &str, start: &str, z: &Zustand, jetzt: Zeitpunkt) -> String {
-    live_mit_ki(token, start, z, jetzt, &Aufrufe::default(), None, None)
+    live_mit_ki(
+        token,
+        start,
+        z,
+        jetzt,
+        &LiveAngaben {
+            ki: &Aufrufe::default(),
+            update_sperre: None,
+            ausblick: None,
+            abgleich: None,
+            protokolle: &BTreeSet::new(),
+        },
+    )
 }
 
 fn vorbereitung_auf_live(token: &str, z: &Zustand, jetzt: Zeitpunkt) -> String {
@@ -1970,27 +2092,28 @@ fn vorbereitung_auf_live(token: &str, z: &Zustand, jetzt: Zeitpunkt) -> String {
     s
 }
 
+pub(crate) struct LiveAngaben<'a> {
+    pub(crate) ki: &'a Aufrufe,
+    pub(crate) update_sperre: Option<&'a UpdateSperre>,
+    pub(crate) ausblick: Option<&'a crate::ki_ausblick::Ausblick>,
+    pub(crate) abgleich: Option<(Datum, Uhrzeit)>,
+    pub(crate) protokolle: &'a BTreeSet<String>,
+}
+
 pub(crate) fn live_mit_ki(
     token: &str,
     start: &str,
     z: &Zustand,
     jetzt: Zeitpunkt,
-    ki: &Aufrufe,
-    update_sperre: Option<&UpdateSperre>,
-    ausblick: Option<&crate::ki_ausblick::Ausblick>,
+    live: &LiveAngaben<'_>,
 ) -> String {
     let heute = ortszeit(jetzt).map(|(d, ..)| d);
     let mut s = marke(start);
-    if let Some(ausblick) = ausblick {
-        s.push_str(&ausblick.html(z, jetzt, update_sperre.is_some()));
+    if let Some(ausblick) = live.ausblick {
+        s.push_str(&ausblick.html(z, jetzt, live.update_sperre.is_some()));
     }
-    s.push_str(&zeitstrahl(
-        z,
-        heute,
-        ki,
-        ausblick.and_then(|a| a.einstellungen),
-    ));
-    s.push_str(&taetigkeit(z, heute, ki, update_sperre));
+    s.push_str(&zeitstrahl(z, jetzt, live));
+    s.push_str(&taetigkeit(z, heute, live.ki, live.update_sperre));
     s.push_str(&gesamtstatus_teil(token, z, false));
     if z.laufend.is_none()
         && !z.lage_veraltet
@@ -2001,7 +2124,7 @@ pub(crate) fn live_mit_ki(
     {
         diagnose.html(&mut s);
     }
-    s.push_str(&update_hinweis(z, update_sperre, Some(jetzt)));
+    s.push_str(&update_hinweis(z, live.update_sperre, Some(jetzt)));
     s.push_str("<section id=\"ki-simulation\"><h2>KI-Simulation</h2>");
     s.push_str(&auftrag_knopf(
         token,

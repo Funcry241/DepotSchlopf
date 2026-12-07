@@ -14,7 +14,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
-use depot_kern::Zeitpunkt;
+use depot_kern::{Datum, Zeitpunkt};
 
 use crate::werkbank::{Anlass, Art, Auftrag, Frueher, VERLAUF, schreibe_bytes, schreibe_ganz};
 
@@ -141,6 +141,64 @@ pub struct Geladen {
     pub unlesbar: usize,
 }
 
+/// Für den Zeitstrahl bleibt je geplanter Auftragsart nur der jüngste Lauf
+/// des jüngsten belegten Frankfurter Tages im Speicher.
+#[derive(Debug, Default)]
+pub(crate) struct ZeitstrahlVerlauf {
+    tag: Option<Datum>,
+    auftraege: Vec<Auftrag>,
+}
+
+impl ZeitstrahlVerlauf {
+    pub(crate) fn finde(&self, tag: Datum, art: Art) -> Option<&Auftrag> {
+        (self.tag == Some(tag)).then_some(())?;
+        self.auftraege.iter().find(|a| a.art == art)
+    }
+
+    pub(crate) fn merke(&mut self, a: &Auftrag) {
+        if a.anlass != Anlass::Zeitplan
+            || !matches!(
+                a.art,
+                Art::Termine
+                    | Art::KurseVon(_)
+                    | Art::Papier
+                    | Art::PapierAusgelassen
+                    | Art::IbkrAbgleich
+            )
+        {
+            return;
+        }
+        let Some(tag) = a.start.frankfurt_tag() else {
+            return;
+        };
+        if self.tag.is_some_and(|letzter| tag < letzter) {
+            return;
+        }
+        if self.tag != Some(tag) {
+            self.tag = Some(tag);
+            self.auftraege.clear();
+        }
+        let beleg = Auftrag {
+            nr: a.nr,
+            kennung: a.kennung.clone(),
+            art: a.art,
+            anlass: a.anlass,
+            start: a.start,
+            ende: a.ende,
+            erfolg: a.erfolg,
+            protokoll: Vec::new(),
+            hinweis: None,
+            frueher: a.frueher,
+            update_pause: None,
+        };
+        match self.auftraege.iter_mut().find(|alt| alt.art == a.art) {
+            Some(alt) if (a.start, a.nr) > (alt.start, alt.nr) => *alt = beleg,
+            Some(_) => {}
+            None => self.auftraege.push(beleg),
+        }
+    }
+}
+
 /// Liest den Verlauf. Ein Start ohne Ende wird als unterbrochen gezeigt.
 pub fn lies(text: &str) -> Geladen {
     lies_bis(text.as_bytes(), VERLAUF)
@@ -233,13 +291,21 @@ fn lies_bis(text: &[u8], max: usize) -> Geladen {
 /// Lädt den Live-Verlauf und verdichtet die Datei für mehrwöchige Exporte.
 /// Die letzten 20 Aufträge bleiben auch nach längerer Betriebspause verfügbar.
 pub fn laden(wurzel: &Path) -> Result<Geladen, String> {
+    laden_mit_zeitstrahl(wurzel).map(|(verlauf, _)| verlauf)
+}
+
+pub(crate) fn laden_mit_zeitstrahl(wurzel: &Path) -> Result<(Geladen, ZeitstrahlVerlauf), String> {
     let p = pfad(wurzel);
     let text = match fs::read(&p) {
         Ok(text) => text,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Geladen::default()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Default::default()),
         Err(e) => return Err(format!("{}: {e}", p.display())),
     };
     let mut g = lies_bis(&text, usize::MAX);
+    let mut zeitstrahl = ZeitstrahlVerlauf::default();
+    for a in &g.auftraege {
+        zeitstrahl.merke(a);
+    }
     if g.unlesbar != 0 {
         let hash = depot_kern::abdruck::sha256_hex(&text);
         let sicherung = p.with_file_name(format!("dienst_verlauf-{hash}.quarantaene"));
@@ -271,7 +337,7 @@ pub fn laden(wurzel: &Path) -> Result<Geladen, String> {
         eprintln!("[Dienst] Verlauf nicht gekürzt: {e}");
     }
     g.auftraege.truncate(VERLAUF);
-    Ok(g)
+    Ok((g, zeitstrahl))
 }
 
 /// Haengt eine Zeile an und schreibt sie auf den Datentraeger.

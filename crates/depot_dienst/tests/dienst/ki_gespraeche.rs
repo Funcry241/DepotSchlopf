@@ -224,6 +224,14 @@ fn gespraech_zeigt_journalbeleg_und_liefert_nur_gepruefte_rohtexte() -> Result<(
     Ok(())
 }
 
+fn zeitstrahl_ki_ergebnisse(html: &str) -> Result<&str, String> {
+    let (_, details) = some(
+        html.split_once("<details id=\"weitere-ki-auftraege\">"),
+        "Aufklappbare KI-Ergebnisse",
+    )?;
+    some(details.split_once("</details>"), "Ende der KI-Ergebnisse").map(|(inhalt, _)| inhalt)
+}
+
 #[test]
 fn zeitstrahl_ordnet_modelle_und_gespraeche_dem_genauen_lauf_zu() -> Result<(), String> {
     use depot_dienst::werkbank::{Auftrag, Frueher};
@@ -253,7 +261,8 @@ fn zeitstrahl_ordnet_modelle_und_gespraeche_dem_genauen_lauf_zu() -> Result<(), 
         });
     }
     let html = get(&d, "/teil/live", zeit);
-    assert!(html.contains("Modell nicht protokolliert") && !html.contains("Dachs ("));
+    let auftraege = zeitstrahl_ki_ergebnisse(&html)?;
+    assert!(auftraege.contains("Modell nicht protokolliert") && !auftraege.contains("Dachs ("));
 
     for (lauf, wer, rolle, modell, ergebnis, frage) in [
         (

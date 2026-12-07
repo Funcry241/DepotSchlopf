@@ -1,0 +1,13 @@
+klasse: Funktion
+zweck: Heutige belegte Läufe nach Abschlusszeit zeigen und die nächste tatsächliche Planung getrennt darstellen
+pfade:
+crates/depot_dienst/src/betriebskopf.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/protokoll.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/verlauf.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_dienst/tests/dienst/einrichtung.rs
+crates/depot_dienst/tests/dienst/ki_gespraeche.rs
+crates/depot_dienst/tests/dienst/live.rs
