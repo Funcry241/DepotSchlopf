@@ -4,6 +4,7 @@ pub(super) mod abgleich;
 mod ausfuehrungen;
 mod diagnose;
 pub(super) mod identitaet;
+mod pilotbelege;
 pub(super) mod pilotstand;
 
 use std::collections::{BTreeMap, BTreeSet};

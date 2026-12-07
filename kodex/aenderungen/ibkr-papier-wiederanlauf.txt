@@ -1,0 +1,10 @@
+klasse: Funktion
+zweck: Einen belegten IBKR-Papier-Versandversuch anhand vollständiger Ausführungen, Gebühren und Kontodaten ohne erneuten Versand abgleichen
+pfade:
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/tests/ibkr_auftrag.rs
+crates/depot_sammler/src/ibkr.rs
+crates/depot_sammler/src/ibkr/ausfuehrungen.rs
+crates/depot_sammler/src/ibkr/pilotbelege.rs
+crates/depot_sammler/src/ibkr/pilotstand.rs
+crates/depot_sammler/src/main.rs
