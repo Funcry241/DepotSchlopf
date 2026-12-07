@@ -536,6 +536,7 @@ mod tests {
             nr: 1,
             abdruck: "Test",
             uhr: Some(&uhr),
+            pruefe_versandfrische: false,
             vollstaendige_kurse: false,
             gesperrt: &gesperrt,
             bewertung: &tag.kurse,

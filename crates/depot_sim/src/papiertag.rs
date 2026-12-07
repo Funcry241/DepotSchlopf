@@ -974,6 +974,7 @@ pub(crate) fn papiertag_mit_uhr(
         nr,
         abdruck: &ab,
         uhr: Some(&belegte_zeit),
+        pruefe_versandfrische: uhr.is_some(),
         vollstaendige_kurse: wahl.ausgelassen.is_empty() && gesperrt.is_empty(),
         gesperrt: &gesperrt,
         bewertung: &bewertung,

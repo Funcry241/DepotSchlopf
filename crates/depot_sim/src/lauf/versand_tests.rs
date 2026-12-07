@@ -1,0 +1,360 @@
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use depot_journal::{Art, Konto, KontoOrder, Kontoauszug, KursBeleg};
+use depot_kern::{Datum, Instrument, InstrumentArt, Kurs, Preis};
+use depot_regelwerk::Anlass;
+use sha2::{Digest, Sha256};
+
+use super::*;
+use crate::{Antwort, Drehbuch, Papierkonto, Stumm, Urteil};
+
+static ZAEHLER: AtomicU32 = AtomicU32::new(0);
+
+struct Ort(PathBuf);
+
+impl Ort {
+    fn neu() -> Result<Self, LaufFehler> {
+        let nr = ZAEHLER.fetch_add(1, Ordering::SeqCst);
+        let ordner =
+            std::env::temp_dir().join(format!("depot-versanduhr-{}-{nr}", std::process::id()));
+        std::fs::create_dir(&ordner).map_err(|e| halt(e.to_string()))?;
+        Journal::einrichten(&ordner.join("journal.txt")).map_err(journal)?;
+        Ok(Self(ordner))
+    }
+
+    fn journal(&self) -> Result<Journal, LaufFehler> {
+        Journal::oeffnen(&self.pfad()).map_err(journal)
+    }
+
+    fn pfad(&self) -> PathBuf {
+        self.0.join("journal.txt")
+    }
+}
+
+impl Drop for Ort {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Uhrkonto<'a> {
+    innen: Papierkonto,
+    uhr: &'a Cell<Zeitpunkt>,
+    nach_versand: Option<Zeitpunkt>,
+    nach_abrechnung: Option<Zeitpunkt>,
+    versuche: Vec<(Anlass, Zeitpunkt)>,
+}
+
+impl Konto for Uhrkonto<'_> {
+    fn auszug(&self) -> Kontoauszug {
+        self.innen.auszug()
+    }
+
+    fn order(&self, nr: u64) -> Option<KontoOrder> {
+        self.innen.order(nr)
+    }
+}
+
+impl Broker for Uhrkonto<'_> {
+    fn sende(&mut self, auftrag: &GenehmigterAuftrag) -> Sendeantwort {
+        self.innen.sende(auftrag)
+    }
+
+    fn sende_am(&mut self, auftrag: &GenehmigterAuftrag, zeit: Zeitpunkt) -> Sendeantwort {
+        self.versuche.push((auftrag.beleg().anlass, zeit));
+        if let Some(zeit) = self.nach_versand {
+            self.uhr.set(zeit);
+        }
+        self.innen.sende_am(auftrag, zeit)
+    }
+
+    fn markt(&mut self, kurse: &Kurse) {
+        self.innen.markt(kurse);
+    }
+
+    fn markt_fuer(&mut self, kurse: &Kurse, nummern: &BTreeSet<u64>) {
+        self.innen.markt_fuer(kurse, nummern);
+    }
+
+    fn verfalle(&mut self, nummern: &BTreeSet<u64>) {
+        self.innen.verfalle(nummern);
+    }
+
+    fn rechne_ab(&mut self, tag: Datum) {
+        self.innen.rechne_ab(tag);
+        if let Some(zeit) = self.nach_abrechnung {
+            self.uhr.set(zeit);
+        }
+    }
+}
+
+fn werte() -> Result<(Isin, Isin, Universum), LaufFehler> {
+    let sap = Isin::neu("DE0007164600").map_err(|e| halt(format!("SAP: {e:?}")))?;
+    let alv = Isin::neu("DE0008404005").map_err(|e| halt(format!("Allianz: {e:?}")))?;
+    let werte = [("SAP", &sap), ("Allianz", &alv)]
+        .into_iter()
+        .map(|(name, isin)| Instrument {
+            isin: isin.clone(),
+            name: name.into(),
+            art: InstrumentArt::Aktie,
+        })
+        .collect();
+    Ok((sap, alv, Universum::neu(werte)))
+}
+
+fn vormittag(heute: Datum, minute: u8, sekunde: u8) -> Result<Zeitpunkt, LaufFehler> {
+    Zeitpunkt::frankfurt(heute, 7, minute, sekunde).ok_or_else(|| halt("Morgenuhr"))
+}
+
+fn start() -> Result<[Topf; 2], LaufFehler> {
+    Ok([
+        Topf::neu(TopfId::A, Cent(500_000)).map_err(|e| halt(format!("Start A: {e:?}")))?,
+        Topf::neu(TopfId::B, Cent(500_000)).map_err(|e| halt(format!("Start B: {e:?}")))?,
+    ])
+}
+
+fn belege_schlusskurs(
+    j: &mut Journal,
+    datum: Datum,
+    abruf: Zeitpunkt,
+    isin: &Isin,
+    cent: i64,
+) -> Result<(), LaufFehler> {
+    let schluss = depot_kern::Boerse::Xetra
+        .schluss(datum)
+        .ok_or_else(|| halt("Börsenschluss"))?;
+    let preis = Preis::aus_cent(Cent(cent)).ok_or_else(|| halt("Preis"))?;
+    let kurs = Kurs::exakt(preis, "EUR", datum, schluss, Herkunft::Quelle)
+        .map_err(|e| halt(format!("Kurs: {e:?}")))?;
+    let beleg = KursBeleg::neu("alphavantage", abruf, b"Probe", isin.clone(), kurs)
+        .map_err(|e| halt(format!("Kursbeleg: {e:?}")))?;
+    j.belege_kurs(&beleg).map_err(journal)
+}
+
+fn belege_morgenkurse(
+    j: &mut Journal,
+    heute: Datum,
+    werte: [&Isin; 2],
+    abruf: Zeitpunkt,
+) -> Result<(), LaufFehler> {
+    let boerse = depot_kern::Boerse::Xetra;
+    let bezugstag = boerse.bezugstag(heute).ok_or_else(|| halt("Bezugstag"))?;
+    let vortag = boerse
+        .bezugstag(bezugstag)
+        .ok_or_else(|| halt("Vergleichstag"))?;
+    for datum in [vortag, bezugstag] {
+        for isin in werte {
+            belege_schlusskurs(j, datum, abruf, isin, 10_000)?;
+        }
+    }
+    Ok(())
+}
+
+fn kaeufer(heute: Datum, wer: BeraterId, isin: &Isin) -> Drehbuch {
+    let mut drehbuch = Drehbuch::default();
+    drehbuch.antworten.insert(
+        heute,
+        Antwort {
+            halten: BTreeMap::new(),
+            prognose: None,
+            verwertbar: true,
+            einschaetzung: "Kauf geprüft".into(),
+            vorschlag: Some(Vorschlag {
+                erwartung_bp: BTreeMap::new(),
+                limit_bp: BTreeMap::new(),
+                stopp_bp: BTreeMap::new(),
+                berater: wer,
+                zielgewichte_bp: [(isin.clone(), 2_000)].into_iter().collect(),
+                begruendung: [(isin.clone(), "Beobachtet".into())].into_iter().collect(),
+                belege: BTreeMap::new(),
+                park: None,
+            }),
+        },
+    );
+    drehbuch.urteile.insert(
+        heute,
+        Urteil {
+            verwertbar: true,
+            zustimmung: true,
+            begruendung: "Einverstanden".into(),
+            abgelehnt: None,
+        },
+    );
+    drehbuch
+}
+
+#[test]
+fn papiertag_prueft_jeden_freiwilligen_auftrag_an_der_abrufgrenze() -> Result<(), LaufFehler> {
+    let ort = Ort::neu()?;
+    let mut j = ort.journal()?;
+    let datum = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Handelstag"))?;
+    let (sap, alv, universum) = werte()?;
+    let abruf = vormittag(datum, 30, 0)?;
+    let uhr = Cell::new(vormittag(datum, 50, 0)?);
+    belege_morgenkurse(&mut j, datum, [&sap, &alv], abruf)?;
+    let start = start()?;
+    let mut konto = Uhrkonto {
+        innen: Papierkonto::eroeffne(&start).ok_or_else(|| halt("Papierkonto"))?,
+        uhr: &uhr,
+        nach_versand: Some(vormittag(datum, 50, 1)?),
+        nach_abrechnung: None,
+        versuche: Vec::new(),
+    };
+    let mut dachs = kaeufer(datum, BeraterId::Dachs, &sap);
+    let mut maus = kaeufer(datum, BeraterId::Maus, &alv);
+    let mut b = Beteiligte {
+        dachs: &mut dachs,
+        maus: &mut maus,
+        konto: &mut konto,
+        mindesteinsatz_bp: 0,
+        anlass_pruefen: false,
+    };
+    crate::papiertag::papiertag_mit_uhr(
+        &mut j,
+        datum,
+        &universum,
+        &start,
+        &mut b,
+        Some(&|| Some(uhr.get())),
+    )?;
+    assert_eq!(
+        konto.versuche,
+        [(Anlass::Umschichtung, vormittag(datum, 50, 0)?)]
+    );
+    assert_eq!(konto.innen.sendungen(), 1);
+    assert_eq!(
+        j.eintraege()
+            .iter()
+            .filter(|(art, _)| *art == Art::Auftrag)
+            .count(),
+        1
+    );
+    assert!(
+        j.stand()
+            .begruendungen()
+            .iter()
+            .any(|(_, wer, grund)| wer == AUFTRAGSSTELLE && grund.contains("Kurs abgelaufen"))
+    );
+    assert_eq!(j.stand().abschluss().map(|a| a.datum), Some(datum));
+    Ok(())
+}
+
+#[test]
+fn papiertag_verwirft_waehrend_der_reservierung_abgelaufenen_auftrag() -> Result<(), LaufFehler> {
+    let ort = Ort::neu()?;
+    let mut j = ort.journal()?;
+    let datum = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Handelstag"))?;
+    let (sap, alv, universum) = werte()?;
+    belege_morgenkurse(&mut j, datum, [&sap, &alv], vormittag(datum, 30, 0)?)?;
+    let start = start()?;
+    let mut konto = Papierkonto::eroeffne(&start).ok_or_else(|| halt("Papierkonto"))?;
+    let mut dachs = kaeufer(datum, BeraterId::Dachs, &sap);
+    let mut maus = kaeufer(datum, BeraterId::Maus, &alv);
+    maus.antworten.clear();
+    let mut b = Beteiligte {
+        dachs: &mut dachs,
+        maus: &mut maus,
+        konto: &mut konto,
+        mindesteinsatz_bp: 0,
+        anlass_pruefen: false,
+    };
+    let frisch = vormittag(datum, 50, 0)?;
+    let abgelaufen = vormittag(datum, 50, 1)?;
+    let auftrag = Art::Auftrag.name();
+    let uhr = || {
+        let text = std::fs::read_to_string(ort.pfad()).ok()?;
+        let reserviert = text
+            .lines()
+            .any(|zeile| zeile.split(';').nth(2) == Some(auftrag));
+        Some(if reserviert { abgelaufen } else { frisch })
+    };
+    crate::papiertag::papiertag_mit_uhr(&mut j, datum, &universum, &start, &mut b, Some(&uhr))?;
+    assert_eq!(konto.sendungen(), 0);
+    let mut auftraege = j.stand().auftraege().iter();
+    let auftrag = auftraege.next().ok_or_else(|| halt("Reservierung fehlt"))?;
+    assert_eq!(auftrag.zustand, AuftragsZustand::Verworfen);
+    assert_eq!(auftrag.versand, None);
+    assert!(auftraege.next().is_none());
+    assert_eq!(
+        depot_journal::verfuegbar(&Grenzen::standard(), j.stand(), TopfId::A),
+        Some(Cent(500_000))
+    );
+    assert_eq!(j.stand().abschluss().map(|a| a.datum), Some(datum));
+    Ok(())
+}
+
+#[test]
+fn papiertag_schutzstopp_entspricht_hauptzweig_bei_abgelaufenem_kurs() -> Result<(), LaufFehler> {
+    let ort = Ort::neu()?;
+    let mut j = ort.journal()?;
+    let (sap, alv, universum) = werte()?;
+    let montag = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Montag"))?;
+    let dienstag = Datum::neu(2026, 11, 17).ok_or_else(|| halt("Dienstag"))?;
+    let mittwoch = Datum::neu(2026, 11, 18).ok_or_else(|| halt("Mittwoch"))?;
+    let start = start()?;
+    let mut innen = Papierkonto::eroeffne(&start).ok_or_else(|| halt("Papierkonto"))?;
+    let mut dachs = kaeufer(montag, BeraterId::Dachs, &sap);
+    dachs
+        .antworten
+        .get_mut(&montag)
+        .and_then(|a| a.vorschlag.as_mut())
+        .ok_or_else(|| halt("Kaufvorschlag"))?
+        .stopp_bp
+        .insert(sap.clone(), 500);
+    let mut maus = kaeufer(montag, BeraterId::Maus, &alv);
+    maus.antworten.clear();
+    belege_morgenkurse(&mut j, montag, [&sap, &alv], vormittag(montag, 30, 0)?)?;
+    crate::papiertag(
+        &mut j, montag, &universum, &start, &mut dachs, &mut maus, &mut innen,
+    )?;
+    belege_morgenkurse(&mut j, dienstag, [&sap, &alv], vormittag(dienstag, 30, 0)?)?;
+    crate::papiertag(
+        &mut j, dienstag, &universum, &start, &mut Stumm, &mut Stumm, &mut innen,
+    )?;
+    assert_eq!(j.stand().stoppkurs(TopfId::A, &sap), Some(Cent(9_505)));
+
+    let abruf = vormittag(mittwoch, 30, 0)?;
+    belege_schlusskurs(&mut j, dienstag, abruf, &sap, 9_400)?;
+    belege_schlusskurs(&mut j, dienstag, abruf, &alv, 10_000)?;
+    let uhr = Cell::new(vormittag(mittwoch, 50, 0)?);
+    let abgelaufen = vormittag(mittwoch, 50, 1)?;
+    let mut konto = Uhrkonto {
+        innen,
+        uhr: &uhr,
+        nach_versand: None,
+        nach_abrechnung: Some(abgelaufen),
+        versuche: Vec::new(),
+    };
+    let mut b = Beteiligte {
+        dachs: &mut Stumm,
+        maus: &mut Stumm,
+        konto: &mut konto,
+        mindesteinsatz_bp: 0,
+        anlass_pruefen: false,
+    };
+    crate::papiertag::papiertag_mit_uhr(
+        &mut j,
+        mittwoch,
+        &universum,
+        &start,
+        &mut b,
+        Some(&|| Some(uhr.get())),
+    )?;
+    assert_eq!(konto.versuche, [(Anlass::Stopp, abgelaufen)]);
+    let stopp = j
+        .stand()
+        .offene_auftraege()
+        .find(|a| a.beleg.anlass == Anlass::Stopp)
+        .ok_or_else(|| halt("Schutz-Stopp fehlt"))?;
+    assert_eq!(stopp.versand, Some(abgelaufen));
+    assert_eq!(stopp.beleg.limit, Cent(9_118));
+    // Rohjournal desselben Ablaufs auf main vor der Änderung (fe18637).
+    let roh = std::fs::read(ort.pfad()).map_err(|e| halt(e.to_string()))?;
+    assert_eq!(
+        format!("{:x}", Sha256::digest(roh)),
+        "2ad1f0595809bfcad6326998e08563ce445798cb1dc420b913b5d999dfc7a96d"
+    );
+    Ok(())
+}
