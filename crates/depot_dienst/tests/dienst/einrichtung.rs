@@ -177,6 +177,8 @@ fn sec_kontakt_lokal_eintragen_und_ausschalten() -> Result<(), String> {
     for ungueltig in [
         format!("{eingabe}%0D%0A"),
         format!("{eingabe}%09"),
+        "Nur+Name".into(),
+        "probe-sec%40example.invalid".into(),
         "a".repeat(201),
         String::new(),
     ] {

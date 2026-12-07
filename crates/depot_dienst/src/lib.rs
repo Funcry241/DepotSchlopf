@@ -924,41 +924,7 @@ fn post(
         "/ibkr-papier/kontobestaetigung" => ibkr_papier::kontobestaetigung_speichern(d, &f, jetzt),
         "/neuroschlopf" => neuroschlopf::speichern(d, &f),
         "/neuroschlopf/belegpruefung" => belegpruefung::speichern(d, &f, jetzt),
-        "/schluessel" => {
-            let (Some(wer), Some(wert)) =
-                (feld(&f, "wer").and_then(Wer::aus_kurz), feld(&f, "wert"))
-            else {
-                return seiten::fehler(
-                    400,
-                    "Schlüssel unbekannt. Wähle den Anbieter erneut in der Einrichtung.",
-                );
-            };
-            let ziel = if wer == Wer::Gemini {
-                "&wer=gemini#zusatz"
-            } else {
-                "#schluessel"
-            };
-            if wer.pruefe(wert).is_err() {
-                return http::umleitung(&format!("/einrichtung?m=schluessel_ungueltig{ziel}"));
-            }
-            if u.schluessel_ablegen(wer, wert).is_err() {
-                return http::umleitung(&format!("/einrichtung?m=schluessel_fehler{ziel}"));
-            }
-            d.protokoll_schluessel_merken(wert.trim());
-            if wer == Wer::Gemini && u.schluessel(wer) != Hinterlegt::Ja {
-                return http::umleitung(&format!("/einrichtung?m=schluessel_fehler{ziel}"));
-            }
-            // Der neue Schlüssel ist hinterlegt, bis ein Aufruf ihn bestätigt.
-            let neu = anbieter::Eintrag::neu(jetzt, wer.protokoll(), anbieter::Ergebnis::Neu, None);
-            let datei = d.wurzel.join("daten").join(anbieter::DATEI);
-            let meldung = if anbieter::anhaengen(&datei, &neu).is_ok() {
-                "schluessel"
-            } else {
-                "schluessel_protokoll"
-            };
-            d.sperre().lage_veraltet = true;
-            http::umleitung(&format!("/einrichtung?m={meldung}{ziel}"))
-        }
+        "/schluessel" => schluessel_speichern(d, u, &f, jetzt),
         "/zeitplan" => zeitplan_aendern(d, &f),
         "/mindesteinsatz" => {
             let Some(bp) = feld(&f, "bp")
@@ -996,6 +962,45 @@ fn post(
         }
         _ => seiten::fehler(404, "Nicht gefunden"),
     }
+}
+
+fn schluessel_speichern(
+    d: &Dienst,
+    u: &dyn Umwelt,
+    f: &[(String, String)],
+    jetzt: Zeitpunkt,
+) -> Vec<u8> {
+    let (Some(wer), Some(wert)) = (feld(f, "wer").and_then(Wer::aus_kurz), feld(f, "wert")) else {
+        return seiten::fehler(
+            400,
+            "Schlüssel unbekannt. Wähle den Anbieter erneut in der Einrichtung.",
+        );
+    };
+    let ziel = if wer == Wer::Gemini {
+        "&wer=gemini#zusatz"
+    } else {
+        "#schluessel"
+    };
+    if wer.pruefe(wert).is_err() {
+        return http::umleitung(&format!("/einrichtung?m=schluessel_ungueltig{ziel}"));
+    }
+    if u.schluessel_ablegen(wer, wert).is_err() {
+        return http::umleitung(&format!("/einrichtung?m=schluessel_fehler{ziel}"));
+    }
+    d.protokoll_schluessel_merken(wert.trim());
+    if wer == Wer::Gemini && u.schluessel(wer) != Hinterlegt::Ja {
+        return http::umleitung(&format!("/einrichtung?m=schluessel_fehler{ziel}"));
+    }
+    // Der neue Schlüssel ist hinterlegt, bis ein Aufruf ihn bestätigt.
+    let neu = anbieter::Eintrag::neu(jetzt, wer.protokoll(), anbieter::Ergebnis::Neu, None);
+    let datei = d.wurzel.join("daten").join(anbieter::DATEI);
+    let meldung = if anbieter::anhaengen(&datei, &neu).is_ok() {
+        "schluessel"
+    } else {
+        "schluessel_protokoll"
+    };
+    d.sperre().lage_veraltet = true;
+    http::umleitung(&format!("/einrichtung?m={meldung}{ziel}"))
 }
 
 fn auftrag_bestaetigen(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {

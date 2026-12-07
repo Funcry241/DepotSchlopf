@@ -49,7 +49,7 @@ pub(crate) fn speichern(d: &Dienst, formular: &[(String, String)]) -> Vec<u8> {
             if !sec_kontakt_gueltig(kontakt) {
                 return crate::seiten::fehler(
                     400,
-                    "Gib den SEC-Kontakt in einer Zeile mit höchstens 200 Zeichen ein.",
+                    "Gib Name und E-Mail für SEC in einer Zeile mit höchstens 200 Zeichen ein.",
                 );
             }
             kontakt

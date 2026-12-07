@@ -173,7 +173,12 @@ fn ohne_freigegebenen_kontakt_keine_abrufvermerke() -> Result<(), String> {
     let p = Probe::neu()?;
     let mut journal = p.journal()?;
     let datei = p.ordner.join(DATEI_SEC_KONTAKT);
-    for inhalt in [None, Some("\r\n"), Some("Name a@b.test\r\nTest: Wert")] {
+    for inhalt in [
+        None,
+        Some("\r\n"),
+        Some("Nur Name"),
+        Some("Name a@b.test\r\nTest: Wert"),
+    ] {
         if let Some(inhalt) = inhalt {
             fs::write(&datei, inhalt).map_err(|e| e.to_string())?;
         }
