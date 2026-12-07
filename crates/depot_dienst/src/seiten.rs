@@ -2350,22 +2350,19 @@ pub const KI_VERBINDUNG: &str = "<details id=\"ki-verbindung\"><summary>Wenn die
      hat, und hebst die Sperre hier auf.</li></ul></details>";
 
 fn kostenschutz_teil(token: &str, e: &Einrichtung, s: &mut String) {
-    s.push_str("<section id=\"kostenschutz\"><h2>Sperre des Kostenschutzes</h2>");
+    let kopf = "<section id=\"kostenschutz\"><h2>Sperre des Kostenschutzes</h2>";
     let inhalt = match &e.ki_halt {
         Ok(None) => {
-            s.push_str(
-                "<p><span class=\"gut\">frei</span>: Keine Sperre. Jeder KI-Aufruf durchläuft \
-                 trotzdem die Kostenprüfung.</p>",
-            );
+            s.push_str("<div id=\"kostenschutz\">");
             s.push_str(KI_VERBINDUNG);
-            s.push_str("</section>");
+            s.push_str("</div>");
             return;
         }
         Ok(Some(t)) => t,
         Err(f) => {
             let _ = write!(
                 s,
-                "<p class=\"halt\">{}. Die KI wird nicht gefragt, bis die Datei lesbar ist.</p></section>",
+                "{kopf}<p class=\"halt\">{}. Die KI wird nicht gefragt, bis die Datei lesbar ist.</p></section>",
                 maskiere(f)
             );
             return;
@@ -2373,7 +2370,7 @@ fn kostenschutz_teil(token: &str, e: &Einrichtung, s: &mut String) {
     };
     let _ = write!(
         s,
-        "<p class=\"halt\">Dachs und Maus pausieren bei Papiertag und Vorbereitung: Ein KI-Aufruf kostete mehr als reserviert oder seine Kosten sind offen. \
+        "{kopf}<p class=\"halt\">Dachs und Maus pausieren bei Papiertag und Vorbereitung: Ein KI-Aufruf kostete mehr als reserviert oder seine Kosten sind offen. \
          Kostenlose Gemini-Zuarbeit kann weiterlaufen.</p>\
          <details><summary>Kostenbeleg und Reservierung ansehen</summary><pre>{}</pre>\
          <p>Die Reservierung bleibt gebucht. Bei neuen Kostenabweichungen sperrt DepotSchlopf die KI erneut.</p>\
@@ -2956,27 +2953,43 @@ fn papierfreigabe_teil(token: &str, e: &Einrichtung, s: &mut String) {
 /// Das Journal bleibt in seinem eigenen Abschnitt automatisch aktuell.
 pub(crate) fn journal_teil(token: &str, start: &str, z: &Zustand) -> String {
     let mut s = marke(start);
-    s.push_str(
-        "<section id=\"journal\"><h2>Journal</h2><p>Hier hält DepotSchlopf seine Läufe und Papierdaten dauerhaft fest.</p>",
-    );
+    if z.auftrag_stand(Art::Einrichten).is_some() {
+        let knopf = auftrag_knopf(token, z, Art::Einrichten, "Journal einrichten", false);
+        let _ = write!(s, "<section><h2>Journal</h2>{knopf}</section>");
+        return s;
+    }
     match journal_punkt(z) {
+        Some(p) if p.ampel == Ampel::Gut => {
+            let _ = write!(
+                s,
+                "<details id=\"journal-status\"><summary>Journal eingerichtet</summary><p>{}</p></details>",
+                maskiere(&p.text)
+            );
+        }
+        Some(p) if p.abhilfe == Some(Abhilfe::Warten) => {
+            let _ = write!(s, "<p class=\"leise\">{}</p>", maskiere(&p.text));
+        }
         Some(p) => {
-            if let Some(stand) = z.auftrag_stand(Art::Einrichten) {
-                let _ = write!(
-                    s,
-                    "<p>Journal einrichten {stand}. Bitte warte auf den Abschluss.</p>"
-                );
-            } else {
-                let _ = write!(s, "<p>{}</p>", maskiere(&p.text));
-            }
+            s.push_str("<section><h2>Journal</h2>");
             if p.abhilfe == Some(Abhilfe::JournalEinrichten) {
                 let knopf = auftrag_knopf(token, z, Art::Einrichten, "Journal einrichten", false);
-                s.push_str(&knopf);
+                let _ = write!(
+                    s,
+                    "<div class=\"aktionszeile\"><span class=\"offen\">{}</span>{knopf}</div>",
+                    maskiere(&p.text)
+                );
+            } else {
+                let klasse = if p.ampel == Ampel::Halt {
+                    "halt"
+                } else {
+                    "leise"
+                };
+                let _ = write!(s, "<p class=\"{klasse}\">{}</p>", maskiere(&p.text));
             }
+            s.push_str("</section>");
         }
-        None => s.push_str("<p class=\"leise\">Wird geprüft. Bitte warte einen Moment.</p>"),
+        None => s.push_str("<p class=\"leise\">Journal wird geprüft.</p>"),
     }
-    s.push_str("</section>");
     s
 }
 
@@ -3062,16 +3075,6 @@ pub(crate) fn erste_schritte(start: &str, z: &Zustand, autostart: &autostart::St
     s
 }
 
-/// Der Inhalt der Einrichtung.
-fn journal_und_zugaenge(token: &str, start: &str, z: &Zustand, e: &Einrichtung, s: &mut String) {
-    let _ = write!(
-        s,
-        "<div data-teil=\"/teil/journal\">{}</div>",
-        journal_teil(token, start, z)
-    );
-    schluessel_teil(token, e, s);
-}
-
 pub fn einrichtung(
     token: &str,
     start: &str,
@@ -3133,8 +3136,13 @@ pub(crate) fn einrichtung_mit_update(
         "<div data-teil=\"/teil/erste-schritte\">{}</div>",
         erste_schritte(start, z, &e.autostart)
     );
+    let _ = write!(
+        s,
+        "<div id=\"journal\" data-teil=\"/teil/journal\">{}</div>",
+        journal_teil(token, start, z)
+    );
     if !z.zeitplan.an {
-        journal_und_zugaenge(token, start, z, e, &mut s);
+        schluessel_teil(token, e, &mut s);
     }
     if !matches!(&e.ki_halt, Ok(None)) {
         kostenschutz_teil(token, e, &mut s);
@@ -3156,10 +3164,10 @@ pub(crate) fn einrichtung_mit_update(
     update_teil(token, start, z, e, &mut s, update);
     s.push_str("<section id=\"selten\" class=\"einstellungsgruppe\" aria-labelledby=\"selten-titel\"><h2 id=\"selten-titel\">Seltene Einstellungen</h2><p>Für die erste Einrichtung oder wenn sich etwas ändert: Zugangsdaten, Datenspeicherung, Windows-Start und technische Prüfungen.</p>");
     if z.zeitplan.an {
-        journal_und_zugaenge(token, start, z, e, &mut s);
+        schluessel_teil(token, e, &mut s);
     }
     autostart_teil(token, e, &mut s);
-    s.push_str("<section id=\"werkzeuge\"><h2>Werkzeuge</h2><p>Diese Prüfungen brauchst du nur bei der ersten Einrichtung oder wenn etwas nicht funktioniert.</p>");
+    s.push_str("<section id=\"werkzeuge\"><h2>Werkzeuge</h2>");
     if matches!(&e.ki_halt, Ok(None)) {
         // Freie Schutzfunktionen bleiben unten erreichbar, auch nach einer erfolgreichen
         // Aufhebung. Bei einer aktiven Sperre steht derselbe Abschnitt bereits oben.
@@ -3168,10 +3176,10 @@ pub(crate) fn einrichtung_mit_update(
         s.push_str(KI_VERBINDUNG);
     }
     if matches!(&e.kurse_halt, Ok(None)) {
-        s.push_str("<p id=\"kurssperre\">Kurssperre · <span class=\"gut\">frei</span></p>");
+        s.push_str("<div id=\"kurssperre\"></div>");
     }
     if e.papier_freigabe.is_none() {
-        s.push_str("<p id=\"papierfreigabe\" class=\"leise\">Derzeit wird keine Papierfreigabe angeboten. Den Betriebszustand siehst du oben.</p>");
+        s.push_str("<div id=\"papierfreigabe\"></div>");
     }
     let _ = write!(
         s,

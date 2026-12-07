@@ -485,6 +485,65 @@ fn neuer_schluessel_ist_wieder_nur_hinterlegt() -> Result<(), String> {
 }
 
 #[test]
+fn einrichtung_zeigt_journalbelege_eingeklappt_und_einen_defekt_offen() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let journal = wurzel.join("daten/journal.txt");
+    let t = donnerstag(7, 10)?;
+    let d = Dienst::neu(
+        wurzel,
+        TOKEN.into(),
+        echo_starter(true),
+        depot_dienst::lagerechner(Arc::new(Attrappe::default())),
+    );
+    depot_journal::Journal::einrichten(&journal).map_err(|e| format!("{e:?}"))?;
+    assert!(d.schritt(t).is_none());
+    let anker = "<div id=\"journal\" data-teil=\"/teil/journal\">";
+    let belegzahlen = "Eingerichtet und geprüft, 0 Kursbelege, 0 Termine.";
+    for an in [false, true] {
+        d.sperre().zeitplan.an = an;
+        let seite = get(&d, "/einrichtung", t);
+        assert_eq!(seite.matches("id=\"journal\"").count(), 1);
+        let (vorher, bereich) = some(seite.split_once(anker), "Direktziel für das Journal")?;
+        assert!(!vorher.contains("id=\"selten\""));
+        let (_, details) = some(
+            bereich.split_once("<details id=\"journal-status\">"),
+            "Eingeklappter Journalstatus",
+        )?;
+        let (inhalt, _) = some(details.split_once("</details>"), "Journaldetails")?;
+        assert!(inhalt.contains("<summary>Journal eingerichtet</summary>"));
+        assert!(inhalt.contains(belegzahlen));
+        assert_eq!(seite.matches(belegzahlen).count(), 1);
+    }
+
+    let bestaetigter_inhalt = fs::read(&journal).map_err(|e| e.to_string())?;
+    let belegtes_journal =
+        depot_journal::Journal::oeffnen(&journal).map_err(|e| format!("{e:?}"))?;
+    assert!(d.schritt(donnerstag(7, 11)?).is_none());
+    let belegt = get(&d, "/teil/journal", t);
+    assert!(belegt.contains("Ein Lauf hat das Journal gerade offen"));
+    assert!(!belegt.contains("journal-status") && !belegt.contains("value=\"einrichten\""));
+    drop(belegtes_journal);
+
+    fs::write(&journal, "beschädigt\n").map_err(|e| e.to_string())?;
+    assert!(d.schritt(donnerstag(7, 12)?).is_none());
+    let teil = get(&d, "/teil/journal", t);
+    assert!(teil.contains("data-start=") && teil.contains("Nicht lesbar"));
+    assert!(!teil.contains("journal-status"));
+    assert!(!teil.contains("value=\"einrichten\""));
+    let seite = get(&d, "/einrichtung", t);
+    let (_, bereich) = some(seite.split_once(anker), "Direktziel auch beim Lesefehler")?;
+    let oben = some(bereich.split_once("id=\"selten\""), "Seltene Einstellungen")?.0;
+    assert!(oben.contains("Nicht lesbar"));
+
+    fs::write(&journal, bestaetigter_inhalt).map_err(|e| e.to_string())?;
+    assert!(d.schritt(donnerstag(7, 13)?).is_none());
+    let wieder = get(&d, "/teil/journal", t);
+    assert!(wieder.contains("<details id=\"journal-status\">"));
+    assert!(wieder.contains(belegzahlen) && !wieder.contains("Nicht lesbar"));
+    Ok(())
+}
+
+#[test]
 fn erste_schritte_zeigen_nur_offene_einrichtungspunkte() -> Result<(), String> {
     let wurzel = ordner()?;
     let umw = Arc::new(Attrappe::default());
