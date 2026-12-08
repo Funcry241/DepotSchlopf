@@ -37,7 +37,8 @@ use depot_regelwerk::{waehle_morgenwerte, waehle_tageswerte};
 use sha2::{Digest, Sha256};
 
 use crate::lauf::{
-    Beteiligte, LaufFehler, Zyklus, depotwert, ein_tag, halt, journal, pruefe_stoerung, rechnung,
+    Beteiligte, LaufFehler, Modellreserve, Zyklus, depotwert, ein_tag, halt, journal,
+    pruefe_stoerung, rechnung,
 };
 use crate::papier::Broker;
 use crate::szenario::{Berater, Tag};
@@ -882,6 +883,45 @@ pub(crate) fn papiertag_mit_uhr(
     beteiligte: &mut Beteiligte<'_, '_, '_>,
     uhr: Option<&dyn Fn() -> Option<Zeitpunkt>>,
 ) -> Result<Ausgang, LaufFehler> {
+    fuehre_papiertag_aus(
+        j,
+        heute,
+        universum,
+        start,
+        beteiligte,
+        uhr,
+        Modellreserve::Aus,
+    )
+}
+
+pub(crate) fn papiertag_mit_modellreserve(
+    j: &mut Journal,
+    heute: Datum,
+    universum: &Universum,
+    start: &[Topf],
+    beteiligte: &mut Beteiligte<'_, '_, '_>,
+    uhr: &dyn Fn() -> Option<Zeitpunkt>,
+) -> Result<Ausgang, LaufFehler> {
+    fuehre_papiertag_aus(
+        j,
+        heute,
+        universum,
+        start,
+        beteiligte,
+        Some(uhr),
+        Modellreserve::Belegen,
+    )
+}
+
+fn fuehre_papiertag_aus(
+    j: &mut Journal,
+    heute: Datum,
+    universum: &Universum,
+    start: &[Topf],
+    beteiligte: &mut Beteiligte<'_, '_, '_>,
+    uhr: Option<&dyn Fn() -> Option<Zeitpunkt>>,
+    ausstiegsreserve: Modellreserve,
+) -> Result<Ausgang, LaufFehler> {
     let (mut k, wissen_bis) = belegte_lage(j.stand(), universum, heute, uhr)?;
     crate::splitumbuchung::wiederanlauf(j, beteiligte.konto, wissen_bis).map_err(halt)?;
     crate::splitumbuchung::tiingo_umbuchen(j, beteiligte.konto, &k.heute, wissen_bis)
@@ -966,6 +1006,7 @@ pub(crate) fn papiertag_mit_uhr(
         None => Some(tag.kurse.stand()),
     };
     let z = Zyklus {
+        ausstiegsreserve,
         anlass_pruefen: beteiligte.anlass_pruefen,
         grenzen: &grenzen,
         universum: &wahl.universum,

@@ -455,6 +455,447 @@ fn kauf_wird_nur_mit_gebuehr_reserviert() -> Result<(), String> {
     }
 }
 
+fn p3_bargeld_journal(start: Cent) -> Result<(PathBuf, Journal), String> {
+    let pfad = neuer_pfad()?;
+    vorbedingung(Journal::einrichten(&pfad), "Einrichtung")?;
+    let mut journal = oeffnen(&pfad)?;
+    let topf = vorbedingung(Topf::neu(TopfId::A, start), "Topf")?;
+    vorbedingung(journal.setze_topf(&topf), "Bargeld")?;
+    Ok((pfad, journal))
+}
+
+fn p3_modellbedarf(grenzen: &Grenzen, kauf: &GenehmigterAuftrag) -> Result<(Cent, Cent), String> {
+    let a = kauf.auftrag();
+    let volumen = a.limit.mal_stueck(a.stueck).ok_or("Kaufvolumen")?;
+    let gebuehr = grenzen.gebuehren().fuer(volumen).ok_or("Gebühr")?;
+    let bedarf = volumen
+        .checked_add(gebuehr)
+        .and_then(|b| b.checked_add(gebuehr))
+        .ok_or("Gesamtbedarf")?;
+    Ok((bedarf, gebuehr))
+}
+
+#[test]
+fn p3_offene_ausstiegsreserve_sperrt_zweiten_kauf_bis_zum_ungefuellten_storno() -> Result<(), String>
+{
+    let g = Grenzen::standard();
+    let erster = kauf()?;
+    let zweiter = kauf_mit_stopp(1, Cent(10_000), None)?;
+    let (bedarf, _) = p3_modellbedarf(&g, &erster)?;
+    let knapp = bedarf.checked_sub(Cent(1)).ok_or("Knapp am Bedarf")?;
+    let (_, mut allein) = p3_bargeld_journal(knapp)?;
+    let stand = allein.bestaetigt();
+    assert!(
+        matches!(allein.reserviere_papiermodell_auftrag(&g, TopfId::A, &erster),
+        Err(JournalFehler::Abgelehnt(m)) if m.contains("keine Deckung"))
+    );
+    assert_eq!(allein.bestaetigt(), stand);
+
+    let start = bedarf.checked_add(knapp).ok_or("Start")?;
+    let (_, mut j) = p3_bargeld_journal(start)?;
+    vorbedingung(
+        j.reserviere_papiermodell_auftrag(&g, TopfId::A, &erster),
+        "Erster Kauf",
+    )?;
+    assert_eq!(
+        depot_journal::verfuegbar(&g, j.stand(), TopfId::A),
+        Some(knapp)
+    );
+    assert!(
+        matches!(j.reserviere_papiermodell_auftrag(&g, TopfId::A, &zweiter),
+        Err(JournalFehler::Abgelehnt(m)) if m.contains("keine Deckung"))
+    );
+    assert!(j.stand().auftrag(2).is_none());
+
+    for meldung in [Meldung::Gesendet, Meldung::Angenommen, Meldung::Storniert] {
+        vorbedingung(j.melde(1, &meldung), "Ungefüllter Storno")?;
+    }
+    assert_eq!(j.stand().ausstiegsreserve(1), Some(Cent::NULL));
+    assert_eq!(
+        depot_journal::verfuegbar(&g, j.stand(), TopfId::A),
+        Some(start)
+    );
+    vorbedingung(
+        j.reserviere_papiermodell_auftrag(&g, TopfId::A, &zweiter),
+        "Zweiter Kauf",
+    )?;
+    assert_eq!(
+        depot_journal::verfuegbar(&g, j.stand(), TopfId::A),
+        Some(knapp)
+    );
+    assert_eq!(
+        j.stand().toepfe().get(&TopfId::A).map(Topf::bargeld),
+        Some(start)
+    );
+    Ok(())
+}
+
+#[test]
+fn p3_teilfuellung_haelt_bargeld_nach_neustart_gebunden() -> Result<(), String> {
+    let g = Grenzen::standard();
+    let erster = kauf()?;
+    let zweiter = kauf_mit_stopp(1, Cent(10_000), None)?;
+    let (bedarf, reserve) = p3_modellbedarf(&g, &erster)?;
+    let knapp = bedarf.checked_sub(Cent(1)).ok_or("Knapp am Bedarf")?;
+    let kurs = erster.auftrag().limit;
+    let teilgebuehr = g.gebuehren().fuer(kurs).ok_or("Teilgebühr")?;
+    let start = knapp
+        .checked_add(reserve)
+        .and_then(|b| b.checked_add(kurs))
+        .and_then(|b| b.checked_add(teilgebuehr))
+        .ok_or("Start")?;
+    let (pfad, mut j) = p3_bargeld_journal(start)?;
+    vorbedingung(
+        j.reserviere_papiermodell_auftrag(&g, TopfId::A, &erster),
+        "Erster Kauf",
+    )?;
+    for meldung in [
+        Meldung::Gesendet,
+        Meldung::Angenommen,
+        Meldung::Ausfuehrung(aus(1, kurs.0, teilgebuehr.0)),
+        Meldung::Storniert,
+    ] {
+        vorbedingung(j.melde(1, &meldung), "Teilfüllung und Reststorno")?;
+    }
+    drop(j);
+
+    let mut j = oeffnen(&pfad)?;
+    assert_eq!(j.stand().ausstiegsreserve(1), Some(reserve));
+    assert_eq!(
+        depot_journal::verfuegbar(&g, j.stand(), TopfId::A),
+        Some(knapp)
+    );
+    let stand = j.bestaetigt();
+    assert!(
+        matches!(j.reserviere_papiermodell_auftrag(&g, TopfId::A, &zweiter),
+        Err(JournalFehler::Abgelehnt(m)) if m.contains("keine Deckung"))
+    );
+    assert_eq!(j.bestaetigt(), stand);
+    Ok(())
+}
+
+#[test]
+fn p3_topfumbuchung_bei_gebundener_reserve_ist_ohne_offenen_kauf_buchbar() -> Result<(), String> {
+    let g = Grenzen::standard();
+    let kauf = kauf()?;
+    let a = kauf.auftrag();
+    let (bedarf, reserve) = p3_modellbedarf(&g, &kauf)?;
+    let (pfad, mut j) = p3_bargeld_journal(bedarf)?;
+    vorbedingung(
+        j.setze_topf(&vorbedingung(Topf::neu(TopfId::B, Cent::NULL), "Topf B")?),
+        "Topf B belegen",
+    )?;
+    vorbedingung(
+        j.reserviere_papiermodell_auftrag(&g, TopfId::A, &kauf),
+        "Kauf",
+    )?;
+
+    let lage = vorbedingung(
+        Topf::neu(TopfId::A, reserve),
+        "Topf mit verringertem Bargeld",
+    )?;
+    let bytes = j.bestaetigt();
+    assert!(
+        matches!(j.setze_topf(&lage), Err(JournalFehler::Abgelehnt(m)) if m.contains("Deckung"))
+    );
+    assert_eq!(j.bestaetigt(), bytes);
+
+    for meldung in [
+        Meldung::Gesendet,
+        Meldung::Angenommen,
+        Meldung::Ausfuehrung(aus(a.stueck, a.limit.0, reserve.0)),
+    ] {
+        vorbedingung(j.melde(1, &meldung), "Kauf buchen")?;
+    }
+    let tag = Datum::neu(2026, 11, 2).ok_or("Tag")?;
+    vorbedingung(j.beginne_abrechnung(tag), "Abrechnung beginnen")?;
+    vorbedingung(j.buche_topfgeld(tag, Cent(-1)), "Topfgeld umbuchen")?;
+    let bargeld = reserve
+        .checked_sub(Cent(1))
+        .ok_or("Bargeld nach Umbuchung")?;
+    assert_eq!(
+        j.stand().toepfe().get(&TopfId::B).map(Topf::bargeld),
+        Some(Cent(1))
+    );
+    drop(j);
+
+    let mut j = oeffnen(&pfad)?;
+    assert_eq!(
+        j.stand().toepfe().get(&TopfId::A).map(Topf::bargeld),
+        Some(bargeld)
+    );
+    assert_eq!(j.stand().ausstiegsreserve(1), Some(reserve));
+    assert_eq!(
+        depot_journal::verfuegbar(&g, j.stand(), TopfId::A),
+        Some(Cent(-1))
+    );
+    let zweiter = kauf_mit_stopp(1, Cent(10_000), None)?;
+    assert!(
+        matches!(j.reserviere_papiermodell_auftrag(&g, TopfId::A, &zweiter),
+        Err(JournalFehler::Abgelehnt(m)) if m.contains("keine Deckung"))
+    );
+    assert!(j.stand().auftrag(2).is_none());
+    Ok(())
+}
+
+#[test]
+fn p3_wiederlesen_prueft_auch_neue_ausstiegsreserven_gegen_bargeld() -> Result<(), String> {
+    let g = Grenzen::standard();
+    let erster = kauf()?;
+    let a = erster.auftrag();
+    let volumen = a.limit.mal_stueck(a.stueck).ok_or("Kaufvolumen")?;
+    let (_, reserve) = p3_modellbedarf(&g, &erster)?;
+    let je_kauf = volumen
+        .checked_add(reserve)
+        .ok_or("Volumen mit Ausstiegsreserve")?;
+    let knapp = je_kauf
+        .mal_stueck(2)
+        .and_then(|b| b.checked_sub(Cent(1)))
+        .ok_or("Start")?;
+    let (pfad, j) = p3_bargeld_journal(knapp)?;
+    let topf = format!("A;{};", knapp.0);
+    let beleg = |nr: u64| {
+        format!(
+            "{nr};A;{};Kauf;{};{};Umschichtung;papiermodell-ausstieg={}",
+            a.isin, a.stueck, a.limit.0, reserve.0
+        )
+    };
+    let roh = inhalt_fuer(&[
+        (Art::Topf, &topf),
+        (Art::Auftrag, &beleg(1)),
+        (Art::Auftrag, &beleg(2)),
+    ]);
+    let vermerk = vermerk_fuer(&roh, 0).ok_or("Vermerk")?;
+    drop(j);
+    vorbedingung(fs::write(&pfad, roh), "Journal")?;
+    vorbedingung(
+        fs::write(pfad.with_extension("vermerk"), vermerk),
+        "Vermerk",
+    )?;
+    assert!(
+        matches!(Journal::oeffnen(&pfad), Err(JournalFehler::Halt(m)) if m.contains("Deckung"))
+    );
+    Ok(())
+}
+
+#[test]
+fn p3_zwingender_verkauf_bleibt_mit_gebundener_reserve_buchbar() -> Result<(), String> {
+    let g = Grenzen::standard();
+    let erster = kauf()?;
+    let a = erster.auftrag();
+    let (bedarf, reserve) = p3_modellbedarf(&g, &erster)?;
+    let (_, mut j) = p3_bargeld_journal(bedarf)?;
+    vorbedingung(
+        j.reserviere_papiermodell_auftrag(&g, TopfId::A, &erster),
+        "Erster Kauf",
+    )?;
+    assert_eq!(
+        depot_journal::verfuegbar(&g, j.stand(), TopfId::A),
+        Some(Cent::NULL)
+    );
+    for meldung in [
+        Meldung::Gesendet,
+        Meldung::Angenommen,
+        Meldung::Ausfuehrung(aus(a.stueck, a.limit.0, reserve.0)),
+    ] {
+        vorbedingung(j.melde(1, &meldung), "Kauf buchen")?;
+    }
+    assert_eq!(
+        depot_journal::verfuegbar(&g, j.stand(), TopfId::A),
+        Some(Cent::NULL)
+    );
+    let zwangsverkauf = verkauf(2, a.stueck)?;
+    let verkauf = zwangsverkauf.auftrag();
+    let volumen = verkauf
+        .limit
+        .mal_stueck(verkauf.stueck)
+        .ok_or("Verkaufsvolumen")?;
+    let mehrkosten = volumen.checked_add(Cent(1)).ok_or("Mehrkosten")?;
+    vorbedingung(
+        j.reserviere_papiermodell_auftrag(&g, TopfId::A, &zwangsverkauf),
+        "Zwingender Verkauf",
+    )?;
+    for meldung in [
+        Meldung::Gesendet,
+        Meldung::Angenommen,
+        Meldung::Ausfuehrung(aus(verkauf.stueck, verkauf.limit.0, mehrkosten.0)),
+    ] {
+        vorbedingung(j.melde(2, &meldung), "Zwingenden Verkauf buchen")?;
+    }
+    assert_eq!(
+        depot_journal::verfuegbar(&g, j.stand(), TopfId::A),
+        Some(Cent(-1))
+    );
+    assert_eq!(j.stand().ausstiegsreserve(1), Some(reserve));
+    let bargeld = reserve.checked_sub(Cent(1)).ok_or("Bargeld nach Verkauf")?;
+    let konto = Skript {
+        auszug: Kontoauszug {
+            bargeld,
+            ..Kontoauszug::default()
+        },
+        orders: BTreeMap::from([(
+            2,
+            KontoOrder {
+                status: KontoStatus::Gefuellt,
+                ausfuehrungen: vec![aus(verkauf.stueck, verkauf.limit.0, mehrkosten.0)],
+                versand: None,
+            },
+        )]),
+    };
+    assert!(vorbedingung(j.gleiche_ab(&konto), "Zwingenden Verkauf abgleichen")?.is_empty());
+    assert_eq!(j.stand().ausstiegsreserve(1), Some(Cent::NULL));
+    assert_eq!(
+        depot_journal::verfuegbar(&g, j.stand(), TopfId::A),
+        Some(bargeld)
+    );
+    Ok(())
+}
+
+#[test]
+fn p3_papiermodell_gibt_mehrere_reserven_erst_nach_vollstaendigem_ausstieg_frei()
+-> Result<(), String> {
+    let p = neuer_pfad()?;
+    vorbedingung(Journal::einrichten(&p), "Einrichtung")?;
+    let mut j = oeffnen(&p)?;
+    let start = Cent(1_000_000);
+    vorbedingung(
+        j.setze_topf(&vorbedingung(Topf::neu(TopfId::A, start), "Topf")?),
+        "Topf",
+    )?;
+    let grenzen = Grenzen::standard();
+    let (bestand, reserven) = p3_modellkaeufe(&mut j, &grenzen)?;
+    drop(j);
+
+    let mut j = oeffnen(&p)?;
+    for (&nr, &reserve) in &reserven {
+        assert_eq!(j.stand().ausstiegsreserve(nr), Some(reserve));
+    }
+    let mut konto = Skript::default();
+    let rest = bestand.checked_sub(1).ok_or("Restbestand")?;
+    let mut endbargeld = Cent::NULL;
+    for (nr, menge, restbestand) in [(4, 1, rest), (5, rest, 0)] {
+        let verkauf = verkauf(nr, menge)?;
+        let a = verkauf.auftrag();
+        let volumen = a.limit.mal_stueck(menge).ok_or("Verkaufsvolumen")?;
+        let gebuehr = grenzen.gebuehren().fuer(volumen).ok_or("Verkaufsgebühr")?;
+        let topf = j.stand().toepfe().get(&TopfId::A).ok_or("Topf")?;
+        endbargeld = topf
+            .bargeld()
+            .checked_add(volumen)
+            .and_then(|b| b.checked_sub(gebuehr))
+            .ok_or("Endsaldo")?;
+        vorbedingung(
+            j.reserviere_papiermodell_auftrag(&grenzen, TopfId::A, &verkauf),
+            "Verkaufsreserve",
+        )?;
+        assert_eq!(j.stand().ausstiegsreserve(nr), None);
+        vorbedingung(j.melde(nr, &Meldung::Gesendet), "Verkaufsversand")?;
+        konto.auszug.bargeld = if restbestand == 0 {
+            Cent::NULL
+        } else {
+            endbargeld
+        };
+        konto.auszug.bestand = (restbestand > 0)
+            .then(|| (a.isin.clone(), restbestand))
+            .into_iter()
+            .collect();
+        konto.orders.insert(
+            nr,
+            KontoOrder {
+                status: KontoStatus::Gefuellt,
+                ausfuehrungen: vec![aus(menge, a.limit.0, gebuehr.0)],
+                versand: None,
+            },
+        );
+        let abweichungen = vorbedingung(j.gleiche_ab(&konto), "Verkaufsabgleich")?;
+        assert_eq!(abweichungen.is_empty(), restbestand > 0);
+        assert_eq!(
+            j.stand().auftrag(nr).map(|l| l.zustand),
+            Some(AuftragsZustand::Gefuellt)
+        );
+        for (&nr, &reserve) in &reserven {
+            assert_eq!(j.stand().ausstiegsreserve(nr), Some(reserve));
+        }
+        assert!(j.anhaengen(Art::Ausstiegsabgleich, "5;1+2").is_err());
+    }
+    drop(j);
+
+    let mut j = oeffnen(&p)?;
+    konto.auszug.bargeld = endbargeld;
+    let verkaufsbeleg = konto.orders.remove(&5).ok_or("Verkaufsbeleg")?;
+    assert!(!vorbedingung(j.gleiche_ab(&konto), "Abgleich ohne Verkaufsbeleg")?.is_empty());
+    for (&nr, &reserve) in &reserven {
+        assert_eq!(j.stand().ausstiegsreserve(nr), Some(reserve));
+    }
+    konto.orders.insert(5, verkaufsbeleg);
+    assert!(vorbedingung(j.gleiche_ab(&konto), "Erfolgreicher Verkaufsabgleich")?.is_empty());
+    assert_eq!(
+        j.eintraege()
+            .last()
+            .map(|(art, text)| (*art, text.as_str())),
+        Some((Art::Ausstiegsabgleich, "5;1+2"))
+    );
+    for &nr in reserven.keys() {
+        assert_eq!(j.stand().ausstiegsreserve(nr), Some(Cent::NULL));
+    }
+    assert_eq!(
+        j.stand().toepfe().get(&TopfId::A).map(Topf::bargeld),
+        Some(endbargeld)
+    );
+    assert_eq!(
+        depot_journal::verfuegbar(&grenzen, j.stand(), TopfId::A),
+        Some(endbargeld)
+    );
+    drop(j);
+    let bytes = lesen(&p)?;
+    let mut j = oeffnen(&p)?;
+    for &nr in reserven.keys() {
+        assert_eq!(j.stand().ausstiegsreserve(nr), Some(Cent::NULL));
+    }
+    assert!(vorbedingung(j.gleiche_ab(&konto), "Wiederholter Verkaufsabgleich")?.is_empty());
+    drop(j);
+    assert_eq!(lesen(&p)?, bytes);
+    Ok(())
+}
+
+fn p3_modellkaeufe(
+    j: &mut Journal,
+    grenzen: &Grenzen,
+) -> Result<(u64, BTreeMap<u64, Cent>), String> {
+    let mut bestand = 0_u64;
+    let mut reserven = BTreeMap::new();
+    for (vorige_nr, teil) in [(0, Some(1_u64)), (1, None), (2, Some(0))] {
+        let kauf = kauf_mit_stopp(vorige_nr, Cent(10_000), None)?;
+        let a = kauf.auftrag();
+        let nr = a.kennung.nr();
+        let voll = a.limit.mal_stueck(a.stueck).ok_or("Kaufvolumen")?;
+        let reserve = grenzen.gebuehren().fuer(voll).ok_or("Ausstiegsgebühr")?;
+        vorbedingung(
+            j.reserviere_papiermodell_auftrag(grenzen, TopfId::A, &kauf),
+            "Kaufreserve",
+        )?;
+        assert_eq!(j.stand().ausstiegsreserve(nr), Some(reserve));
+        vorbedingung(j.melde(nr, &Meldung::Gesendet), "Kaufversand")?;
+        vorbedingung(j.melde(nr, &Meldung::Angenommen), "Kaufannahme")?;
+        let stueck = teil.unwrap_or(a.stueck);
+        if stueck > 0 {
+            let volumen = a.limit.mal_stueck(stueck).ok_or("Ausführung")?;
+            let gebuehr = grenzen.gebuehren().fuer(volumen).ok_or("Kaufgebühr")?;
+            vorbedingung(
+                j.melde(nr, &Meldung::Ausfuehrung(aus(stueck, a.limit.0, gebuehr.0))),
+                "Kauffüllung",
+            )?;
+            bestand = bestand.checked_add(stueck).ok_or("Bestand")?;
+            assert_eq!(j.stand().ausstiegsreserve(nr), Some(reserve));
+        }
+        if teil.is_some() {
+            vorbedingung(j.melde(nr, &Meldung::Storniert), "Kaufstorno")?;
+        }
+        reserven.insert(nr, if stueck == 0 { Cent::NULL } else { reserve });
+    }
+    Ok((bestand, reserven))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Absturz direkt nach dem Senden (Maus, Vorgabe fuer Schritt 1)
 // ---------------------------------------------------------------------------------------------

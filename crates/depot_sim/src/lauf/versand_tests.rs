@@ -378,6 +378,109 @@ fn reservierungsprobe(
 }
 
 #[test]
+fn regulaerer_papiertag_fuehrt_modellreserve_bis_zum_verkaufsabgleich() -> Result<(), LaufFehler> {
+    let ort = Ort::neu()?;
+    let mut j = ort.journal()?;
+    let (sap, alv, universum) = werte()?;
+    let datum = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Handelstag"))?;
+    let abruf = vormittag(datum, 30, 0)?;
+    let versandzeit = vormittag(datum, 50, 0)?;
+    belege_morgenkurse(&mut j, datum, [&sap, &alv], abruf)?;
+    let start = start()?;
+    let mut konto = Papierkonto::eroeffne(&start).ok_or_else(|| halt("Papierkonto"))?;
+    let mut dachs = kaeufer(datum, BeraterId::Dachs, &sap);
+    dachs
+        .antworten
+        .get_mut(&datum)
+        .and_then(|a| a.vorschlag.as_mut())
+        .ok_or_else(|| halt("Kaufvorschlag"))?
+        .stopp_bp
+        .insert(sap.clone(), 500);
+    let mut maus = kaeufer(datum, BeraterId::Maus, &alv);
+    maus.antworten.clear();
+    let mut b = Beteiligte {
+        dachs: &mut dachs,
+        maus: &mut maus,
+        konto: &mut konto,
+        mindesteinsatz_bp: 0,
+        anlass_pruefen: false,
+    };
+    let modelltag = |j: &mut Journal, tag, b: &mut Beteiligte<'_, '_, '_>| {
+        let jetzt = vormittag(tag, 50, 0)?;
+        crate::papiertag::papiertag_mit_modellreserve(j, tag, &universum, &start, b, &|| {
+            Some(jetzt)
+        })
+    };
+    modelltag(&mut j, datum, &mut b)?;
+    let [kauf] = j.stand().auftraege() else {
+        return Err(halt("Genau ein Kauf"));
+    };
+    let nr = kauf.beleg.nr;
+    let volumen = kauf
+        .beleg
+        .limit
+        .mal_stueck(kauf.beleg.stueck)
+        .ok_or_else(|| halt("Kaufvolumen"))?;
+    let betrag = Grenzen::standard()
+        .gebuehren()
+        .fuer(volumen)
+        .ok_or_else(|| halt("Modellreserve"))?;
+    assert_eq!(j.stand().ausstiegsreserve(nr), Some(betrag));
+    drop(j);
+    let mut j = ort.journal()?;
+    assert_eq!(j.stand().ausstiegsreserve(nr), Some(betrag));
+
+    let mut dachs = Stumm;
+    let mut maus = Stumm;
+    b.dachs = &mut dachs;
+    b.maus = &mut maus;
+    let dienstag = datum.plus_tage(1).ok_or_else(|| halt("Dienstag"))?;
+    let mittwoch = datum.plus_tage(2).ok_or_else(|| halt("Mittwoch"))?;
+    let donnerstag = datum.plus_tage(3).ok_or_else(|| halt("Donnerstag"))?;
+    belege_morgenkurse(&mut j, dienstag, [&sap, &alv], vormittag(dienstag, 30, 0)?)?;
+    modelltag(&mut j, dienstag, &mut b)?;
+    assert_eq!(j.stand().stoppkurs(TopfId::A, &sap), Some(Cent(9_505)));
+    assert_eq!(j.stand().ausstiegsreserve(nr), Some(betrag));
+
+    let abruf = vormittag(mittwoch, 30, 0)?;
+    belege_schlusskurs(&mut j, dienstag, abruf, &sap, 9_400)?;
+    belege_schlusskurs(&mut j, dienstag, abruf, &alv, 10_000)?;
+    modelltag(&mut j, mittwoch, &mut b)?;
+    let verkauf = j
+        .stand()
+        .offene_auftraege()
+        .find(|a| a.beleg.anlass == Anlass::Stopp)
+        .ok_or_else(|| halt("Schutz-Stopp fehlt"))?
+        .beleg
+        .nr;
+    assert_eq!(j.stand().ausstiegsreserve(nr), Some(betrag));
+
+    let abruf = vormittag(donnerstag, 30, 0)?;
+    belege_schlusskurs(&mut j, mittwoch, abruf, &sap, 9_400)?;
+    belege_schlusskurs(&mut j, mittwoch, abruf, &alv, 10_000)?;
+    modelltag(&mut j, donnerstag, &mut b)?;
+    assert_eq!(konto.sendungen(), 2);
+    assert_eq!(j.stand().ausstiegsreserve(nr), Some(Cent::NULL));
+    let abgleich = format!("{verkauf};{nr}");
+    assert!(
+        j.eintraege()
+            .iter()
+            .any(|(art, text)| *art == Art::Ausstiegsabgleich && text == &abgleich)
+    );
+    drop(j);
+    assert_eq!(
+        ort.journal()?.stand().ausstiegsreserve(nr),
+        Some(Cent::NULL)
+    );
+
+    let kontrolle = Ort::neu()?;
+    let (journal, _) = reservierungsprobe(&kontrolle, datum, &|| Some(versandzeit))?;
+    assert!(journal.stand().auftrag(nr).is_some());
+    assert_eq!(journal.stand().ausstiegsreserve(nr), None);
+    Ok(())
+}
+
+#[test]
 fn papiertag_schutzstopp_entspricht_hauptzweig_bei_abgelaufenem_kurs() -> Result<(), LaufFehler> {
     let ort = Ort::neu()?;
     let mut j = ort.journal()?;

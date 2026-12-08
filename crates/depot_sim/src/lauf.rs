@@ -309,6 +309,7 @@ pub fn lauf(
         let fehler = pruefe_kurse(&grenzen, &s.universum, tag.datum, &tag.kurse, vortag);
         if fertig.is_none_or(|(index, _)| i > index) {
             let z = Zyklus {
+                ausstiegsreserve: Modellreserve::Aus,
                 anlass_pruefen: false,
                 grenzen: &grenzen,
                 universum: &s.universum,
@@ -432,8 +433,15 @@ pub(crate) struct Beteiligte<'a, 'b, 'c> {
     pub(crate) anlass_pruefen: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Modellreserve {
+    Aus,
+    Belegen,
+}
+
 /// Was fuer einen Tag fest ist.
 pub(crate) struct Zyklus<'a> {
+    pub(crate) ausstiegsreserve: Modellreserve,
     pub(crate) anlass_pruefen: bool,
     pub(crate) grenzen: &'a Grenzen,
     /// Was gehandelt werden darf (Positivliste).
@@ -2535,7 +2543,12 @@ fn fuehre_aus_mit_kern(
             belege_abgelaufenen_auftrag(j, tag, t, nr, isin)?;
             continue;
         }
-        match j.reserviere_auftrag(z.grenzen, id, a) {
+        let reservierung = if z.ausstiegsreserve == Modellreserve::Belegen {
+            j.reserviere_papiermodell_auftrag(z.grenzen, id, a)
+        } else {
+            j.reserviere_auftrag(z.grenzen, id, a)
+        };
+        match reservierung {
             Ok(()) => {}
             Err(JournalFehler::Abgelehnt(grund)) => {
                 begruende(
@@ -2733,6 +2746,7 @@ mod tests {
         let uhr = || Some(zeit);
         let grenzen = Grenzen::standard();
         let z = Zyklus {
+            ausstiegsreserve: Modellreserve::Aus,
             anlass_pruefen: true,
             grenzen: &grenzen,
             universum: &Universum::neu(vec![]),
@@ -2936,6 +2950,7 @@ mod tests {
             ereignisse: Vec::new(),
         };
         let z = Zyklus {
+            ausstiegsreserve: Modellreserve::Aus,
             anlass_pruefen: false,
             grenzen: &Grenzen::standard(),
             universum: &Universum::default(),
@@ -3052,6 +3067,7 @@ mod tests {
         let mut konto =
             crate::Papierkonto::eroeffne(&s.start).ok_or_else(|| halt("Papierkonto"))?;
         let z = Zyklus {
+            ausstiegsreserve: Modellreserve::Aus,
             anlass_pruefen: false,
             grenzen: &Grenzen::standard(),
             universum: &s.universum,
@@ -3104,6 +3120,7 @@ mod tests {
         let uhr = || jetzt.get();
         let grenzen = Grenzen::standard();
         let zyklus = Zyklus {
+            ausstiegsreserve: Modellreserve::Aus,
             anlass_pruefen: false,
             grenzen: &grenzen,
             universum: &szenario.universum,
@@ -3409,6 +3426,7 @@ mod wiederholung_tests {
         let zeit = p.tag.kurse.stand();
         let uhr = move || Some(zeit);
         let z = Zyklus {
+            ausstiegsreserve: Modellreserve::Aus,
             anlass_pruefen,
             grenzen: &p.grenzen,
             universum: &p.universum,

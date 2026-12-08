@@ -69,6 +69,13 @@ pub(super) fn datum(
             frankfurt(Zeitpunkt::aus_sekunden(sekunden)?)
         }
         Art::Auftrag | Art::Zustand | Art::Stopp => orderdatum(art, text, bezug),
+        Art::Ausstiegsabgleich => stand
+            .auftrag(feld(0)?.parse().ok()?)?
+            .ausfuehrungen
+            .last()
+            .and_then(|a| a.kurszeit)
+            .and_then(frankfurt)
+            .or(bezug),
         Art::Topf => bezug,
         Art::Format | Art::KiGrenzen | Art::IbkrPilot | Art::IbkrPapierStart => None,
     }

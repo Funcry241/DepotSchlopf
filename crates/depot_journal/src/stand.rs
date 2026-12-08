@@ -23,6 +23,10 @@ use crate::terminbeleg::{TerminBeleg, lies_terminbeleg, terminbeleg_text};
 use crate::IbkrPapierGeldbewegung;
 use crate::weltprognose::PrognoseBeleg;
 
+mod ausstiegsreserve;
+use ausstiegsreserve::Ausstiegsreserve;
+pub(crate) use ausstiegsreserve::{AusstiegsreserveBeleg, ausstiegsabgleich_text};
+
 // Historischer Wortlaut fuer Journale aus #48 und frueher.
 const ALTE_NOTBREMSE: &str = "Notbremse aktiv: nur offene Verkaeufe weiter abgleichen";
 
@@ -92,10 +96,13 @@ pub enum Art {
     Vorbereitung,
     /// `nr;topf;isin;richtung;stueck;limit;anlass`: ein genehmigter Auftrag, bevor er den
     /// Rechner verlaesst (R12, R24). Damit ist er reserviert (R37).
+    /// Für Käufe mit Kostenbeleg enthält derselbe Eintrag die Ausstiegsreserve.
     Auftrag,
     /// `nr;meldung`: der naechste Zustand eines Auftrags (R37, Kap. 10). Eine Ausfuehrung
     /// steht als `nr;ausfuehrung;stueck;kurs;gebuehr` und bucht sie im Topf.
     Zustand,
+    /// `verkauf;kauf+kauf`: vollständiger und abgeglichener Ausstieg im Papiermodell.
+    Ausstiegsabgleich,
     /// Versand und vollständiger Abgleich des einmaligen IBKR-Papier-Kaufs.
     IbkrPilot,
     /// `konto;gesamt-cent`: Broker-Startbestand und Anlage des festen Langfristtopfs.
@@ -152,6 +159,7 @@ impl Art {
             Art::Vorbereitung => "vorbereitung",
             Art::Auftrag => "auftrag",
             Art::Zustand => "zustand",
+            Art::Ausstiegsabgleich => "ausstiegsabgleich",
             Art::IbkrPilot => "ibkr-pilot",
             Art::IbkrPapierStart => "ibkr-papier-start",
             Art::IbkrPapierGeldbewegung => "ibkr-papier-geldbewegung",
@@ -188,6 +196,7 @@ impl Art {
             Art::Vorbereitung,
             Art::Auftrag,
             Art::Zustand,
+            Art::Ausstiegsabgleich,
             Art::IbkrPilot,
             Art::IbkrPapierStart,
             Art::IbkrPapierGeldbewegung,
@@ -283,6 +292,7 @@ pub struct Stand {
     /// freiwilliger Verkauf gesperrt ist (#311 H1a).
     valuta_sperren: BTreeMap<(TopfId, Isin), Datum>,
     auftraege: Vec<AuftragsLage>,
+    ausstiegsreserven: BTreeMap<u64, Ausstiegsreserve>,
     pub(crate) ibkr_piloten: BTreeMap<u64, crate::ibkr_auftrag::Pilotstand>,
     ibkr_papier_start: Option<(String, Cent)>,
     ibkr_papier_geldbewegungen: Option<IbkrPapierUeberschuss>,
@@ -988,6 +998,7 @@ impl Stand {
             Art::TopfUmbuchung => self.buche_topfgeld(inhalt)?,
             Art::Auftrag => self.belege_auftrag(inhalt)?,
             Art::Zustand | Art::Stopp => self.belege_meldung(art, inhalt)?,
+            Art::Ausstiegsabgleich => return self.belege_ausstiegsabgleich(inhalt),
             Art::IbkrPilot => crate::ibkr_auftrag::anwenden(self, inhalt)?,
             Art::IbkrPapierStart => self.belege_ibkr_papier_start(inhalt)?,
             Art::IbkrPapierGeldbewegung => return self.belege_ibkr_papier_geldbewegung(inhalt),
@@ -1035,7 +1046,7 @@ impl Stand {
     }
 
     fn belege_topf(&mut self, topf: Topf) -> Result<(), String> {
-        self.pruefe_deckung(&topf, None)?;
+        self.pruefe_deckung(&topf, None, None)?;
         self.startgeld
             .entry(topf.id())
             .or_insert_with(|| topf.positionen().is_empty().then(|| topf.bargeld()));
@@ -1143,7 +1154,7 @@ impl Stand {
             for (isin, stueck) in alt.positionen() {
                 neu.setze_bestand(isin.clone(), *stueck);
             }
-            self.pruefe_deckung(&neu, None)?;
+            self.pruefe_deckung(&neu, None, None)?;
             Ok(neu)
         };
         let a = anwenden(TopfId::A, nach_a)?;
@@ -1178,14 +1189,17 @@ impl Stand {
     }
 
     fn belege_auftrag(&mut self, inhalt: &str) -> Result<(), String> {
-        let b = lies_auftrag(inhalt).ok_or("Auftrag unlesbar")?;
-        kanonisch(&auftrag_text(&b), inhalt)?;
+        let (b, ausstiegsreserve) = lies_auftrag(inhalt).ok_or("Auftrag unlesbar")?;
+        kanonisch(&auftrag_text(&b, ausstiegsreserve), inhalt)?;
         let nr = b.nr;
         if nr <= self.letzte_kennung {
             return Err(format!(
                 "Auftragskennung {nr} nicht größer als die letzte ({})",
                 self.letzte_kennung
             ));
+        }
+        if let Some(beleg) = ausstiegsreserve {
+            self.pruefe_ausstiegsreservierung(&b, beleg)?;
         }
         if self.format == FORMAT_ALT {
             // Format 1: Das Ergebnis steht im naechsten Topf; der Auftrag bindet nichts.
@@ -1208,7 +1222,11 @@ impl Stand {
             }
         }
         let neu = AuftragsLage::reserviert(b);
-        self.pruefe_deckung(topf, Some(&neu))?;
+        self.pruefe_deckung(topf, Some(&neu), ausstiegsreserve)?;
+        if let Some(beleg) = ausstiegsreserve {
+            self.ausstiegsreserven
+                .insert(nr, Ausstiegsreserve::neu(beleg));
+        }
         self.letzte_kennung = nr;
         self.auftraege.push(neu);
         Ok(())
@@ -1617,7 +1635,7 @@ impl Stand {
             Meldung::Ausfuehrung(a) => (buche(topf, &neu.beleg, a)?, self.neuer_erloes(&neu, a)?),
             _ => (topf.clone(), None),
         };
-        self.pruefe_deckung(&topf, Some(&neu))?;
+        self.pruefe_deckung(&topf, Some(&neu), None)?;
         if let Some((valuta, netto)) = erloes {
             let gesamt = self
                 .abrechnungen
@@ -1643,6 +1661,7 @@ impl Stand {
             } else if beleg.richtung == Richtung::Kauf || topf.stueck(&beleg.isin) == 0 {
                 self.stopps.remove(&(beleg.topf, beleg.isin.clone()));
             }
+            self.fuehre_modell_ausstiegsreserven_fort(&neu, &topf);
         }
         self.toepfe.insert(topf.id(), topf);
         if let Some(platz) = self.auftraege.get_mut(index) {
@@ -1743,11 +1762,15 @@ impl Stand {
         Ok((netto > Cent::NULL).then_some((valuta, netto)))
     }
 
-    /// Die Deckung eines Topfes (R37, Kap. 9): Das Bargeld traegt alle offenen Kaeufe am Limit,
-    /// der Bestand jedes Werts alle offenen Verkaeufe. `ersatz` steht fuer den Auftrag mit
-    /// seiner Kennung oder kommt neu hinzu. Was ein Kauf darueber hinaus an Gebuehr braucht,
-    /// prueft der Kontowaechter vor der Reservierung (`Journal::reserviere_auftrag`).
-    fn pruefe_deckung(&self, topf: &Topf, ersatz: Option<&AuftragsLage>) -> Result<(), String> {
+    /// Deckung beim Schreiben und Wiederlesen. Das Bargeld trägt offene Käufe am
+    /// Limit und ihre Ausstiegsreserven, der Bestand die offenen Verkäufe. Die
+    /// Kaufgebühr prüft der Kontowächter zusätzlich vor der Reservierung.
+    fn pruefe_deckung(
+        &self,
+        topf: &Topf,
+        ersatz: Option<&AuftragsLage>,
+        neue_reserve: Option<AusstiegsreserveBeleg>,
+    ) -> Result<(), String> {
         let ersetzt = ersatz.map(|e| e.beleg.nr);
         let offene: Vec<&AuftragsLage> = self
             .auftraege
@@ -1757,16 +1780,9 @@ impl Stand {
             .filter(|l| l.beleg.topf == topf.id() && l.zustand.offen())
             .filter(|l| !self.tausch_unmoeglich(l))
             .collect();
-        let nach = offene
-            .iter()
-            .filter(|l| l.beleg.richtung == Richtung::Kauf)
-            .flat_map(|l| l.beleg.nach.iter().copied());
-        let erloes = self
-            .tauscherloes(nach, &Grenzen::standard().gebuehren())
-            .ok_or("Deckung: Überlauf")?;
         let mut kauf = Cent::NULL;
         let mut verkauf: BTreeMap<&Isin, u64> = BTreeMap::new();
-        for l in offene {
+        for l in &offene {
             let offen = l.offen_stueck();
             match l.beleg.richtung {
                 Richtung::Kauf => {
@@ -1783,17 +1799,41 @@ impl Stand {
                 }
             }
         }
-        // Gefüllte, noch nicht abgerechnete Erlöse decken Käufe (#311 H1a), Tauschkäufe dazu
-        // die offenen Verkäufe, an denen sie hängen (#311 H1b).
-        let frei = topf
-            .bargeld()
-            .checked_add(erloes)
-            .ok_or("Deckung: Überlauf")?;
-        if kauf > frei {
-            return Err(format!(
-                "Deckung: offene Käufe {} Cent über dem Bargeld {} Cent",
-                kauf.0, frei.0
-            ));
+        // Ohne Kaufverpflichtung brauchen belegte Bargeldbewegungen keine Kaufdeckung.
+        if kauf > Cent::NULL {
+            // Gefüllte, noch nicht abgerechnete Erlöse decken Käufe (#311 H1a), Tauschkäufe dazu
+            // die offenen Verkäufe, an denen sie hängen (#311 H1b).
+            let nach = offene
+                .iter()
+                .filter(|l| l.beleg.richtung == Richtung::Kauf)
+                .flat_map(|l| l.beleg.nach.iter().copied());
+            let erloes = self
+                .tauscherloes(nach, &Grenzen::standard().gebuehren())
+                .ok_or("Deckung: Überlauf")?;
+            // Zwingende Verkäufe dürfen die Ausstiegsreserve schon für Gebühren brauchen.
+            // Sie bleibt trotzdem bis zum bestätigten Abgleich im Journal gebunden.
+            let zwangsausgang = ersatz.is_some_and(|lage| {
+                lage.beleg.richtung == Richtung::Verkauf && lage.beleg.anlass.zwingend()
+            });
+            let gebunden = if zwangsausgang {
+                Cent::NULL
+            } else {
+                let neu = neue_reserve.map_or(Cent::NULL, AusstiegsreserveBeleg::betrag);
+                self.gebundene_ausstiegsreserven(topf.id(), ersatz)
+                    .and_then(|betrag| betrag.checked_add(neu))
+                    .ok_or("Deckung: Überlauf")?
+            };
+            let frei = topf
+                .bargeld()
+                .checked_add(erloes)
+                .and_then(|bargeld| bargeld.checked_sub(gebunden))
+                .ok_or("Deckung: Überlauf")?;
+            if kauf > frei {
+                return Err(format!(
+                    "Deckung: offene Käufe {} Cent über dem Bargeld {} Cent",
+                    kauf.0, frei.0
+                ));
+            }
         }
         for (isin, stueck) in verkauf {
             if stueck > topf.stueck(isin) {
@@ -1987,22 +2027,29 @@ fn anlass_name(a: Anlass) -> &'static str {
     }
 }
 
-pub(crate) fn beleg_text(topf: TopfId, g: &GenehmigterAuftrag) -> String {
+pub(crate) fn beleg_text(
+    topf: TopfId,
+    g: &GenehmigterAuftrag,
+    ausstiegsreserve: Option<AusstiegsreserveBeleg>,
+) -> String {
     let a = g.auftrag();
-    auftrag_text(&AuftragsBeleg {
-        nr: a.kennung.nr(),
-        topf,
-        isin: a.isin.clone(),
-        richtung: a.richtung,
-        stueck: a.stueck,
-        limit: a.limit,
-        anlass: g.beleg().anlass,
-        stopp_bp: g.stopp_bp(),
-        nach: g.nach().to_vec(),
-    })
+    auftrag_text(
+        &AuftragsBeleg {
+            nr: a.kennung.nr(),
+            topf,
+            isin: a.isin.clone(),
+            richtung: a.richtung,
+            stueck: a.stueck,
+            limit: a.limit,
+            anlass: g.beleg().anlass,
+            stopp_bp: g.stopp_bp(),
+            nach: g.nach().to_vec(),
+        },
+        ausstiegsreserve,
+    )
 }
 
-pub(crate) fn auftrag_text(b: &AuftragsBeleg) -> String {
+fn auftrag_text(b: &AuftragsBeleg, ausstiegsreserve: Option<AusstiegsreserveBeleg>) -> String {
     let text = format!(
         "{};{};{};{};{};{};{}",
         b.nr,
@@ -2018,11 +2065,15 @@ pub(crate) fn auftrag_text(b: &AuftragsBeleg) -> String {
     } else {
         text
     };
-    if b.nach.is_empty() {
+    let text = if b.nach.is_empty() {
         text
     } else {
         let nach: Vec<String> = b.nach.iter().map(u64::to_string).collect();
         format!("{text};nach={}", nach.join("+"))
+    };
+    match ausstiegsreserve {
+        Some(beleg) => format!("{text};{}", beleg.feld()),
+        None => text,
     }
 }
 
@@ -2036,7 +2087,8 @@ fn lies_nach(t: &str) -> Option<Vec<u64>> {
     (!nach.is_empty() && nach.windows(2).all(|w| w.first() < w.get(1))).then_some(nach)
 }
 
-fn lies_auftrag(inhalt: &str) -> Option<AuftragsBeleg> {
+fn lies_auftrag(inhalt: &str) -> Option<(AuftragsBeleg, Option<AusstiegsreserveBeleg>)> {
+    let (inhalt, ausstiegsreserve) = AusstiegsreserveBeleg::letztes_feld(inhalt)?;
     let teile: Vec<&str> = inhalt.split(';').collect();
     let [nr, topf, isin, richtung, stueck, limit, anlass, rest @ ..] = teile.as_slice() else {
         return None;
@@ -2078,17 +2130,20 @@ fn lies_auftrag(inhalt: &str) -> Option<AuftragsBeleg> {
     {
         return None;
     }
-    Some(AuftragsBeleg {
-        nr: nr.parse().ok()?,
-        topf: lies_topf_name(topf)?,
-        isin: Isin::neu(isin).ok()?,
-        richtung,
-        stueck,
-        limit,
-        anlass,
-        stopp_bp,
-        nach,
-    })
+    Some((
+        AuftragsBeleg {
+            nr: nr.parse().ok()?,
+            topf: lies_topf_name(topf)?,
+            isin: Isin::neu(isin).ok()?,
+            richtung,
+            stueck,
+            limit,
+            anlass,
+            stopp_bp,
+            nach,
+        },
+        ausstiegsreserve,
+    ))
 }
 
 #[cfg(test)]

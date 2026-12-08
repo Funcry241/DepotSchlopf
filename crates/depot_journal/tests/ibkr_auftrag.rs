@@ -9,12 +9,17 @@ use depot_journal::ibkr_auftrag::{
     Haltgrund, Kontrakt, Papierbroker, Papierpilot, Papiersender, Pilotabfrage, Pilotfehler,
     StornoAntwort, StornoKennung, Suche, Vorpruefung,
 };
-use depot_journal::{Art, AuftragsZustand as Z, Journal, KontoStatus, Kontoauszug, Meldung};
+use depot_journal::{
+    Art, AuftragsZustand as Z, Journal, JournalFehler, KontoStatus, Kontoauszug, Meldung,
+};
+use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_kern::{
     BeraterId, Cent, Datum, Grenzen, Herkunft, Instrument, InstrumentArt, Isin, Kurs, Kurse, Topf,
     TopfId, Universum, Vorschlag, Zeitpunkt,
 };
-use depot_regelwerk::{Eingabe, GenehmigterAuftrag, Kennungsvergabe, entscheide};
+use depot_regelwerk::{
+    Eingabe, GenehmigterAuftrag, Kennungsvergabe, entscheide, notbremse_auftraege,
+};
 
 static NR: AtomicU32 = AtomicU32::new(0);
 const KONTO: &str = "DU12345";
@@ -563,6 +568,7 @@ fn c2_storno_nachweisen(
         vorbedingung(pilot.starte_stornoprobe(fake, erste, t.zeit))?,
         Z::Storniert
     );
+    assert_eq!(pilot.stand().ausstiegsreserve(1), Some(Cent::NULL));
     let erste_referenz = fake.referenz.clone();
     drop(pilot);
     fake.pruefe_dauerhaften_versand()?;
@@ -646,6 +652,10 @@ fn c2_bewahrt_storno_und_fuellung_als_getrennte_proben_im_selben_journal() -> Re
         pilot.stand().auftrag(2).ok_or("Füllprobe")?.gefuellt(),
         zweite.auftrag().stueck
     );
+    assert_eq!(
+        pilot.stand().ausstiegsreserve(2),
+        Some(LANGFRIST.ordergebuehr_max)
+    );
     let dritte = t.probegenehmigung(zeit, 2_800, 2, Some(10))?;
     assert!(pilot.starte_fuellprobe(&mut fake, &dritte, zeit).is_err());
     assert!(pilot.starte_stornoprobe(&mut fake, &dritte, zeit).is_err());
@@ -684,6 +694,7 @@ fn c2_wiederanlauf_verwirft_zweite_reservierung_ohne_versandbeleg() -> Result<()
     let zweite = t.probegenehmigung(t.zeit, 2_800, 1, None)?;
     let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
     vorbedingung(journal.reserviere_auftrag(&Grenzen::standard(), TopfId::A, &zweite))?;
+    assert_eq!(journal.stand().ausstiegsreserve(2), None);
     drop(journal);
 
     let mut pilot = t.oeffnen()?;
@@ -697,6 +708,7 @@ fn c2_wiederanlauf_verwirft_zweite_reservierung_ohne_versandbeleg() -> Result<()
         pilot.stand().auftrag(2).ok_or("Füllprobe")?.zustand,
         Z::Verworfen
     );
+    assert_eq!(pilot.stand().ausstiegsreserve(2), None);
     assert!(pilot.starte_fuellprobe(&mut fake, &zweite, t.zeit).is_err());
     drop(pilot);
     let mut pilot = t.oeffnen()?;
@@ -716,6 +728,10 @@ fn c2_altes_storno_bleibt_lesbar_aber_oeffnet_keine_fuellprobe() -> Result<(), S
     assert_eq!(
         vorbedingung(pilot.starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit))?,
         Z::Angenommen
+    );
+    assert_eq!(
+        pilot.stand().ausstiegsreserve(1),
+        Some(LANGFRIST.ordergebuehr_max)
     );
     drop(pilot);
     let mut pilot = t.oeffnen()?;
@@ -738,6 +754,61 @@ fn c2_altes_storno_bleibt_lesbar_aber_oeffnet_keine_fuellprobe() -> Result<(), S
     drop(pilot);
     assert_eq!(t.journaldateien()?, vorher);
     assert_eq!((fake.sendungen, fake.stornos), (1, 0));
+    Ok(())
+}
+
+#[test]
+fn p3_teilfuellung_haelt_ausstiegsreserve_im_pilotkonto_nach_neustart() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    let gebuehr = Cent(100);
+    let teil = t.ausfuehrung("P3.01", 1, 1, Some(gebuehr))?;
+    fake.stelle_storno_bereit(
+        &t.genehmigung,
+        Ok(Some(t.antwort(KontoStatus::Storniert, vec![teil])?)),
+    )?;
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::StornoprobeAusgefuehrt))
+    ));
+    pruefe_buchung(&pilot, &t, Z::Storniert, 1, gebuehr)?;
+    assert_eq!(
+        pilot.stand().ausstiegsreserve(1),
+        Some(LANGFRIST.ordergebuehr_max)
+    );
+    drop(pilot);
+
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    let suffix = format!(";ibkr-langfrist-ausstieg={}", LANGFRIST.ordergebuehr_max.0);
+    assert!(journal.eintraege().iter().any(|(art, text)| {
+        *art == Art::Auftrag && text.starts_with("1;") && text.ends_with(&suffix)
+    }));
+    assert_eq!(
+        journal.stand().ausstiegsreserve(1),
+        Some(LANGFRIST.ordergebuehr_max)
+    );
+    let isin = &t.genehmigung.auftrag().isin;
+    let datum = t.zeit.frankfurt_tag().ok_or("Datum")?;
+    let kurs = vorbedingung(Kurs::neu(KURS, "EUR", datum, t.zeit, Herkunft::Simulation))?;
+    let kurse = vorbedingung(Kurse::neu(t.zeit, vec![(isin.clone(), kurs)]))?;
+    let topf = journal.stand().toepfe().get(&TopfId::A).ok_or("Topf")?;
+    let grenzen = Grenzen::standard();
+    let verkaeufe = notbremse_auftraege(&grenzen, topf, &kurse, &mut Kennungsvergabe::nach(1))
+        .ok_or("Verkäufe")?;
+    let [verkauf] = verkaeufe.as_slice() else {
+        return Err("Genau ein Verkauf".into());
+    };
+    let bestaetigt = journal.bestaetigt();
+    assert!(matches!(
+        journal.reserviere_auftrag(&grenzen, TopfId::A, verkauf),
+        Err(JournalFehler::Abgelehnt(grund)) if grund.contains("Handelsstand nur über Pilotbelege")
+    ));
+    assert_eq!(journal.bestaetigt(), bestaetigt);
+    assert_eq!(
+        journal.stand().ausstiegsreserve(1),
+        Some(LANGFRIST.ordergebuehr_max)
+    );
     Ok(())
 }
 
@@ -1810,7 +1881,12 @@ fn pruefe_buchung(
         0
     };
     let grenzen = Grenzen::standard();
-    let frei = if rest == 0 {
+    let ausstiegsreserve = if zustand.offen() || gebucht > 0 {
+        LANGFRIST.ordergebuehr_max
+    } else {
+        Cent::NULL
+    };
+    let kaufdeckung = if rest == 0 {
         bargeld
     } else {
         let restvolumen = auftrag.limit.mal_stueck(rest).ok_or("Restvolumen")?;
@@ -1820,12 +1896,16 @@ fn pruefe_buchung(
             .and_then(|wert| wert.checked_sub(restgebuehr))
             .ok_or("Verfügbares Bargeld")?
     };
+    let frei = kaufdeckung
+        .checked_sub(ausstiegsreserve)
+        .ok_or("Bargeld nach Ausstiegsreserve")?;
     assert_eq!(lage.zustand, zustand);
     assert_eq!(lage.gefuellt(), gebucht);
     assert_eq!(lage.offen_stueck(), rest);
     assert_eq!(lage.ausfuehrungen.len(), usize::from(gebucht > 0));
     assert_eq!(topf.stueck(&auftrag.isin), gebucht);
     assert_eq!(topf.bargeld(), bargeld);
+    assert_eq!(stand.ausstiegsreserve(1), Some(ausstiegsreserve));
     assert_eq!(
         depot_journal::verfuegbar(&grenzen, stand, TopfId::A),
         Some(frei)
