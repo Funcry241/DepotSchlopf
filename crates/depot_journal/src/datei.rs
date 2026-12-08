@@ -30,6 +30,7 @@ use sha2::{Digest, Sha256};
 
 use crate::auftrag::{Meldung, meldung_text};
 use crate::kasse::{AufrufErlaubnis, grenzabdruck_fuer_auswahl, grenzabdruck_fuer_zweck};
+use crate::ki_einstellungen::KiKontobereich;
 use crate::kursbeleg::{KURSGRUNDLAGE, KursBeleg, kursbeleg_text};
 use crate::nachrichtbeleg::{NachrichtBeleg, nachrichtbeleg_text};
 use crate::neurofrage::{NeuroAufrufErlaubnis, NeuroAuftragId, NeuroErgebnis, NeuroSperre};
@@ -1546,6 +1547,27 @@ impl Journal {
         zweck: crate::KiZweck,
         einstellung: Option<BeraterEinstellung>,
     ) -> Result<(), Sperre> {
+        self.pruefe_ki_im_bereich(
+            KiKontobereich::Papier,
+            berater,
+            datum,
+            zyklus,
+            zweck,
+            einstellung,
+        )
+    }
+
+    /// Prüft Profilfreigabe und das gemeinsame Monats- und Jahresbudget.
+    pub fn pruefe_ki_im_bereich(
+        &self,
+        bereich: KiKontobereich,
+        berater: BeraterId,
+        datum: Datum,
+        zyklus: u32,
+        zweck: crate::KiZweck,
+        einstellung: Option<BeraterEinstellung>,
+    ) -> Result<(), Sperre> {
+        bereich.pruefe_freigabe()?;
         let wahl = einstellung.unwrap_or_else(|| BeraterEinstellung::standard(berater));
         self.stand
             .ki()
@@ -1564,6 +1586,39 @@ impl Journal {
     }
 
     pub fn reserviere_mit_einstellung(
+        &mut self,
+        berater: BeraterId,
+        datum: Datum,
+        zyklus: u32,
+        zweck: crate::KiZweck,
+        einstellung: Option<BeraterEinstellung>,
+    ) -> Result<AufrufErlaubnis, Sperre> {
+        self.reserviere_ki_im_bereich(
+            KiKontobereich::Papier,
+            berater,
+            datum,
+            zyklus,
+            zweck,
+            einstellung,
+        )
+    }
+
+    /// Reserviert nach Prüfung der Profilfreigabe im einzigen gemeinsamen Kassenbuch.
+    /// Das geöffnete Journal hält die exklusive Sperre bis nach der dauerhaften Buchung.
+    pub fn reserviere_ki_im_bereich(
+        &mut self,
+        bereich: KiKontobereich,
+        berater: BeraterId,
+        datum: Datum,
+        zyklus: u32,
+        zweck: crate::KiZweck,
+        einstellung: Option<BeraterEinstellung>,
+    ) -> Result<AufrufErlaubnis, Sperre> {
+        bereich.pruefe_freigabe()?;
+        self.reserviere_aus_gemeinsamem_budget(berater, datum, zyklus, zweck, einstellung)
+    }
+
+    fn reserviere_aus_gemeinsamem_budget(
         &mut self,
         berater: BeraterId,
         datum: Datum,
@@ -1664,6 +1719,9 @@ impl Journal {
         self.reserviere_fuer(berater, datum, zyklus, crate::KiZweck::Erstmeinung)
     }
 }
+
+#[cfg(test)]
+mod ki_bereichsprobe;
 
 /// Nur für Fehlergegenproben: über den eigenen, weiterhin gesperrten Zugriff lesen.
 #[cfg(test)]

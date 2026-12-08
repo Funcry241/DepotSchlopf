@@ -326,8 +326,10 @@ fn neurozeile(s: &mut String, e: KiEinstellungen, neuro: &NeuroKosten) {
 pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String {
     let daten = d.wurzel.join("daten");
     let gespeichert = ki_einstellungen::lesen(&daten);
-    let mut s = String::from(
-        "<section id=\"ki-einstellungen\"><h2>KI-Einstellungen</h2>\
+    let budget = ki_einstellungen::KiBudgetAufteilung::default().papier();
+    let mut s = format!(
+        "<section id=\"ki-einstellungen\"><h2>KI-Profil Papiergeld</h2>\
+         <p>Monatsbudget für Papiergeld: {budget} je Berater. Das Monatslimit gilt für beide Kontobereiche zusammen.</p>\
          <p>Die Schätzung geht von voller Nutzung aus. \
          Ein Monat zählt 30 Kalendertage, ein Jahr 365. Bei beiden Empfängern rechnet NeuroSchlopf mit abwechselnden Aufrufen.</p>",
     );
@@ -353,7 +355,7 @@ pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String 
     let token = maskiere(&d.token);
     let _ = write!(
         s,
-        "<form method=\"post\" action=\"/ki-einstellungen\" data-aenderungen data-ki-einstellungen>\
+        "<form method=\"post\" action=\"/papier/ki-einstellungen\" data-aenderungen data-ki-einstellungen>\
          <input type=\"hidden\" name=\"t\" value=\"{token}\">\
          <p data-kostenstand role=\"status\">Kostenschätzung für gespeicherte Einstellungen.</p>\
          <table><thead><tr><th scope=\"col\">KI</th><th scope=\"col\">Modell, Denktiefe oder Empfänger</th>\
@@ -385,6 +387,31 @@ pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String 
          <button type=\"submit\" data-speichern-hervorheben>KI-Einstellungen speichern</button>\
          <p data-speicherstand role=\"status\"></p></form></section>",
     );
+    s
+}
+
+pub(crate) fn echt_einrichtung() -> String {
+    let e = ki_einstellungen::echt_profil();
+    let aufteilung = ki_einstellungen::KiBudgetAufteilung::default();
+    let budget = aufteilung.echt();
+    let rest = aufteilung.freier_rest();
+    let mut s = format!(
+        "<section id=\"ki-einstellungen\"><h2>KI-Profil Echtgeld</h2>\
+         <p>Monatsbudget für Echtgeld: {budget} je Berater. Freier Rest im gemeinsamen Monatslimit: {rest} je Berater.</p>\
+         <p>Für Änderungen ist deine persönliche Freigabe mit Windows Hello erforderlich.</p>\
+         <table><thead><tr><th scope=\"col\">KI</th><th scope=\"col\">Modell und Denktiefe</th>\
+         <th scope=\"col\">Aufrufe pro Tag</th></tr></thead><tbody>",
+    );
+    for (name, profil) in [("Dachs", e.dachs), ("Maus", e.maus)] {
+        let _ = write!(
+            s,
+            "<tr><th scope=\"row\">{name}</th><td>{} · {}</td><td>{}</td></tr>",
+            profil.auswahl.modell().name(),
+            profil.auswahl.denktiefe().name(),
+            profil.max_aufrufe,
+        );
+    }
+    s.push_str("</tbody></table></section>");
     s
 }
 

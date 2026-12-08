@@ -3337,7 +3337,8 @@ pub(crate) fn gemeinsame_einrichtung(
          <a href=\"/echt/einrichtung\">Echtgeld einrichten</a></p>\
          <p><a id=\"journal\" href=\"/papier/einrichtung#journal\">Journal</a> · \
          <a id=\"zeitplan\" href=\"/papier/einrichtung#zeitplan\">Zeitplan</a> · \
-         <a id=\"ki-einstellungen\" href=\"/papier/einrichtung#ki-einstellungen\">KI-Einstellungen</a> · \
+         <a id=\"ki-einstellungen\" href=\"/papier/einrichtung#ki-einstellungen\">KI-Profil Papiergeld</a> · \
+         <a href=\"/echt/einrichtung#ki-einstellungen\">KI-Profil Echtgeld</a> · \
          <a id=\"papierfreigabe\" href=\"/papier/einrichtung#papierfreigabe\">Papierfreigabe</a></p></section>",
     );
     if !matches!(&e.ki_halt, Ok(None)) {

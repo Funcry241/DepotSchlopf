@@ -1302,3 +1302,75 @@ fn ki_einstellungen_bleiben_nach_neustart_und_pruefen_modell_und_tageslimit() ->
     assert_eq!(e.neuro_berater(), &[BeraterId::Maus, BeraterId::Dachs]);
     Ok(())
 }
+
+#[test]
+fn ki_profile_halten_echtgeld_ohne_freigabe_bei_null() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let papierpfad = depot_journal::ki_einstellungen::pfad(&daten);
+    let alt = "ki-einstellungen=1\ndachs=claude-opus-5-5:high;3\nmaus=gpt-6.2-sol:medium;10\ngemini=2\nneuroschlopf=6\n";
+    fs::write(&papierpfad, alt).map_err(|e| e.to_string())?;
+    let d = dienst(wurzel, true);
+    let t = donnerstag(17, 50)?;
+    let post = |pfad, f: &str| behandle(&d, &Attrappe::default(), &formular_post(pfad, f), t);
+
+    let echt = get(&d, "/echt/einrichtung", t);
+    assert!(echt.contains("KI-Profil Echtgeld"));
+    assert!(!daten.join("echt").exists());
+    assert_eq!(
+        status(&post(
+            "/echt/einrichtung",
+            &format!("t={TOKEN}&konto=U12346789")
+        ))?,
+        303
+    );
+    let echt = get(&d, "/echt/einrichtung", t);
+    let (_, profil) = some(echt.split_once("id=\"ki-einstellungen\""), "Echtgeldprofil")?;
+    assert!(profil.contains("Monatsbudget für Echtgeld: 0,00 € je Berater"));
+    assert!(profil.contains("Freier Rest im gemeinsamen Monatslimit: 0,00 € je Berater"));
+    assert_eq!(profil.matches("<td>0</td>").count(), 2);
+    assert!(profil.contains("Windows Hello"));
+    assert!(!profil.contains("<form"));
+    assert!(!profil.contains("Claude Opus 5.5"));
+    assert_eq!(status(&post("/echt/ki-einstellungen", "t=falsch"))?, 403);
+    let aenderung = "dachs-modell=claude-sonnet-5-5%3Amedium&dachs-aufrufe=2&maus-modell=gpt-6.2-sol%3Amedium&maus-aufrufe=4&gemini-aufrufe=2&neuro-aufrufe=6";
+    assert_eq!(
+        status(&post(
+            "/echt/ki-einstellungen",
+            &format!("t={TOKEN}&{aenderung}")
+        ))?,
+        409
+    );
+    assert_eq!(
+        fs::read_to_string(&papierpfad).map_err(|e| e.to_string())?,
+        alt
+    );
+    assert!(!daten.join("echt/ki-einstellungen.txt").exists());
+    let papier = get(&d, "/papier/einrichtung", t);
+    assert!(papier.contains("Monatsbudget für Papiergeld: 20,00 € je Berater"));
+    assert!(papier.contains("action=\"/papier/ki-einstellungen\""));
+    assert!(papier.contains("value=\"claude-opus-5-5:high\" selected"));
+    assert_eq!(
+        status(&post(
+            "/papier/ki-einstellungen",
+            &format!("t={TOKEN}&{aenderung}")
+        ))?,
+        303
+    );
+    assert_eq!(
+        depot_journal::ki_einstellungen::lesen(&daten)?
+            .dachs
+            .max_aufrufe,
+        2
+    );
+    for pfad in ["/aufgaben", "/teil/ibkr-abgleich"] {
+        let seite = get(&d, pfad, t);
+        assert!(seite.contains("Echtgeld-KI-Budget festlegen"), "{pfad}");
+        assert!(
+            seite.contains("href=\"/echt/einrichtung#ki-einstellungen\""),
+            "{pfad}"
+        );
+    }
+    assert!(d.sperre().warteschlange.is_empty());
+    Ok(())
+}

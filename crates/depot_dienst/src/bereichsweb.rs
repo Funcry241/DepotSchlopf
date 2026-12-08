@@ -160,6 +160,11 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
             if !matches!(a.pfad.as_str(), "/echt" | "/echt/" | EINRICHTUNG) {
                 return fehler(404, "Diese Seite gibt es im Echtgeldbereich nicht.");
             }
+            let ki_profil = if a.pfad == EINRICHTUNG {
+                crate::ki_einstellungen::echt_einrichtung()
+            } else {
+                String::new()
+            };
             match Bereich::<Echt>::laden(&daten) {
                 Ok(Some(bereich)) => {
                     let halt = haltbedienung(d, bereich.daten(), Betriebsprofil::Echtgeld, jetzt);
@@ -172,7 +177,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                             "<p>Handel noch nicht freigegeben.</p>\
                              <details><summary>Prüfen, welches Konto angemeldet ist</summary><code>run.cmd ibkr echt prüfen</code></details>\
                              <form method=\"post\" action=\"/echt/export\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
-                             <button>Herunterladen (ZIP mit Kontobelegen)</button></form>{halt}"
+                             <button>Herunterladen (ZIP mit Kontobelegen)</button></form>{halt}{ki_profil}"
                         ),
                     )
                 }
@@ -186,7 +191,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                             "<p>Die Zuordnung erteilt keine Handelsfreigabe.</p>\
                          <form method=\"post\" action=\"{EINRICHTUNG}\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
                          <label>Echtkontonummer <input name=\"konto\" required autocomplete=\"off\"></label> \
-                         <button>Zuordnen</button></form>"
+                         <button>Zuordnen</button></form>{ki_profil}"
                         ),
                     )
                 }
@@ -212,7 +217,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                         Err(grund) => fehler(409, &grund.to_string()),
                     };
                 }
-                "/echt/halt-aufheben" => {
+                "/echt/halt-aufheben" | "/echt/ki-einstellungen" => {
                     return fehler(
                         409,
                         "Für Echtgeld ist eine persönliche Freigabe mit Windows Hello erforderlich.",
