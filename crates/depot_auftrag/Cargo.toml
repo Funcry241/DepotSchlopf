@@ -1,0 +1,24 @@
+[package]
+name = "depot_auftrag"
+description = "DepotSchlopf-Auftragsstelle für manuelle IBKR-Papierproben"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+depot_kern.workspace = true
+depot_journal.workspace = true
+depot_regelwerk.workspace = true
+depot_sammler = { path = "../depot_sammler" }
+ibapi = { version = "=5.3.0", default-features = false, features = ["sync"] }
+
+[lints]
+workspace = true

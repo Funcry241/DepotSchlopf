@@ -91,6 +91,27 @@ fn mit_toepfen() -> Result<PathBuf, String> {
     Ok(p)
 }
 
+#[test]
+fn genehmigte_ibkr_papierprobe_kann_keinen_regulaeren_auftrag_reservieren() -> Result<(), String> {
+    let pfad = mit_toepfen()?;
+    let mut journal = oeffnen(&pfad)?;
+    let genehmigung =
+        depot_regelwerk::papierprobe::genehmige_papierprobe(&wert()?, 5, Cent(5_000), 0)
+            .ok_or("Papierprobe")?;
+    let grund = "Genehmigung gilt nur für die IBKR-Papierprobe";
+    let grenzen = Grenzen::standard();
+    assert!(matches!(
+        journal.reserviere_auftrag(&grenzen, TopfId::B, &genehmigung),
+        Err(JournalFehler::Abgelehnt(ref meldung)) if meldung == grund
+    ));
+    assert!(matches!(
+        journal.reserviere_papiermodell_auftrag(&grenzen, TopfId::B, &genehmigung),
+        Err(JournalFehler::Abgelehnt(ref meldung)) if meldung == grund
+    ));
+    assert!(journal.stand().auftrag(1).is_none());
+    Ok(())
+}
+
 fn aus(stueck: u64, kurs: i64, gebuehr: i64) -> Ausfuehrung {
     Ausfuehrung {
         stueck,

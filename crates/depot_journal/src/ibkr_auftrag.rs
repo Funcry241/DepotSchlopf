@@ -1,4 +1,4 @@
-//! Manuelle, offline prüfbare IBKR-Papierproben. Die Schnittstelle hat keinen Gateway-Adapter.
+//! Manuelle IBKR-Papierproben mit prüfbarer Transportschnittstelle.
 //! Das Papierjournal belegt jeden Versuch mit dauerhafter Order-ID und Ausführungen.
 
 mod beleg;
@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use depot_kern::ibkr_papier::kontonummer_gueltig;
 use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_kern::{Boerse, Cent, Grenzen, Isin, TopfId, Zeitpunkt};
+use depot_regelwerk::papierprobe::kaufvolumen_passt;
 use depot_regelwerk::{GenehmigterAuftrag, Richtung};
 use sha2::{Digest, Sha256};
 
@@ -77,6 +78,8 @@ pub struct EuroTageslimit<'a> {
     bereich: &'a Bereich<Papier>,
     kontrakt: u64,
     referenz: &'a str,
+    versuch: Zeitpunkt,
+    kurszeit: Zeitpunkt,
     genehmigung: &'a GenehmigterAuftrag,
 }
 
@@ -92,6 +95,16 @@ impl EuroTageslimit<'_> {
     /// Für den Broker vorgesehene orderRef. Die Genehmigung trägt die lokale Journalnummer.
     pub fn referenz(&self) -> &str {
         self.referenz
+    }
+
+    /// Zeit des vor dem Versand dauerhaft bestätigten Journalversuchs.
+    pub fn versuch(&self) -> Zeitpunkt {
+        self.versuch
+    }
+
+    /// Prüft den Handelszeitraum und das Kursalter unmittelbar vor dem Brokeraufruf.
+    pub fn versandzeit_passt(&self, jetzt: Zeitpunkt) -> bool {
+        jetzt >= self.versuch && kurszeit_passt(self.kurszeit, jetzt)
     }
 
     pub fn genehmigung(&self) -> &GenehmigterAuftrag {
@@ -458,7 +471,7 @@ impl Papierpilot {
         genehmigung: &GenehmigterAuftrag,
         jetzt: Zeitpunkt,
     ) -> Result<AuftragsZustand, Pilotfehler> {
-        self.starte_probe(Probe::Kauf, broker, genehmigung, jetzt)
+        self.starte_probe(Probe::Kauf, broker, genehmigung, || Some(jetzt))
     }
 
     /// Beginnt die erste manuelle C2-Papierprobe, bei der ein bestätigtes Storno erwartet wird.
@@ -468,7 +481,17 @@ impl Papierpilot {
         genehmigung: &GenehmigterAuftrag,
         jetzt: Zeitpunkt,
     ) -> Result<AuftragsZustand, Pilotfehler> {
-        self.starte_probe(Probe::Storno, broker, genehmigung, jetzt)
+        self.starte_stornoprobe_mit_uhr(broker, genehmigung, || Some(jetzt))
+    }
+
+    /// Beginnt die Stornoprobe und liest die Uhr erneut nach der Gateway-Vorprüfung.
+    pub fn starte_stornoprobe_mit_uhr(
+        &mut self,
+        broker: &mut impl Papierbroker,
+        genehmigung: &GenehmigterAuftrag,
+        uhr: impl FnMut() -> Option<Zeitpunkt>,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        self.starte_probe(Probe::Storno, broker, genehmigung, uhr)
     }
 
     /// Beginnt die zweite manuelle C2-Papierprobe nach dem belegten Storno ohne Füllung.
@@ -478,7 +501,17 @@ impl Papierpilot {
         genehmigung: &GenehmigterAuftrag,
         jetzt: Zeitpunkt,
     ) -> Result<AuftragsZustand, Pilotfehler> {
-        self.starte_probe(Probe::Fuellung, broker, genehmigung, jetzt)
+        self.starte_fuellprobe_mit_uhr(broker, genehmigung, || Some(jetzt))
+    }
+
+    /// Beginnt die Füllprobe und liest die Uhr erneut nach der Gateway-Vorprüfung.
+    pub fn starte_fuellprobe_mit_uhr(
+        &mut self,
+        broker: &mut impl Papierbroker,
+        genehmigung: &GenehmigterAuftrag,
+        uhr: impl FnMut() -> Option<Zeitpunkt>,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        self.starte_probe(Probe::Fuellung, broker, genehmigung, uhr)
     }
 
     fn starte_probe(
@@ -486,9 +519,10 @@ impl Papierpilot {
         probe: Probe,
         broker: &mut impl Papierbroker,
         genehmigung: &GenehmigterAuftrag,
-        jetzt: Zeitpunkt,
+        mut uhr: impl FnMut() -> Option<Zeitpunkt>,
     ) -> Result<AuftragsZustand, Pilotfehler> {
-        pruefe_start(self.stand(), probe, genehmigung, jetzt)?;
+        let beginn = uhr().ok_or(Pilotfehler::Vorpruefung("Uhrzeit nicht verfügbar"))?;
+        pruefe_start(self.stand(), probe, genehmigung, beginn)?;
         // Bestehende Journale ohne Eröffnung bleiben für den Abgleich lesbar.
         if !self.stand().hat_ibkr_papier_start() {
             return Err(Pilotfehler::Vorpruefung(
@@ -504,6 +538,11 @@ impl Papierpilot {
         let nachweis = broker
             .vorpruefung(&self.konto, &auftrag.isin)
             .map_err(|_| Pilotfehler::Vorpruefung("Broker-Vorprüfung fehlt"))?;
+        let jetzt = uhr()
+            .filter(|zeit| *zeit >= beginn)
+            .ok_or(Pilotfehler::Vorpruefung(
+                "Uhrzeit seit Beginn der Probe nicht eindeutig",
+            ))?;
         pruefe_nachweis(self.stand(), &self.konto, genehmigung, &nachweis, jetzt).ok_or(
             Pilotfehler::Vorpruefung("Konto, Rechte, Kontrakt, Kurs oder Deckung nicht belegt"),
         )?;
@@ -542,10 +581,16 @@ impl Papierpilot {
         let generation = crate::papierabgleich::fuer_versand_sperren(&self.daten)
             .map_err(|_| Pilotfehler::Vorpruefung(crate::papierabgleich::FEHLT))?;
         self.pruefe_versand(&bereich, sitzung)?;
+        if !uhr().is_some_and(|zeit| zeit >= jetzt && kurszeit_passt(nachweis.kontrakt.abruf, zeit))
+        {
+            return self.halte(Haltgrund::Unvollstaendig);
+        }
         let meldung = sitzung.sende(&EuroTageslimit {
             bereich: &bereich,
             kontrakt: nachweis.kontrakt.id,
             referenz: &referenz,
+            versuch: jetzt,
+            kurszeit: nachweis.kontrakt.abruf,
             genehmigung,
         });
         if let Some(client) = storno_client {
@@ -640,7 +685,7 @@ impl Papierpilot {
         if !crate::papierabgleich::frisch(bereich, &mut self.journal) {
             return Err(Pilotfehler::Vorpruefung(crate::papierabgleich::FEHLT));
         }
-        let baum = crate::programmbeleg::laufender_sammlerbaum(&self.daten)
+        let baum = crate::programmbeleg::laufender_auftragsbaum(&self.daten)
             .map_err(|_| Pilotfehler::Bereich(BereichFehler::Programmstand))?;
         bereich
             .pruefe_versand(port, konto, &baum)
@@ -670,6 +715,22 @@ impl Papierpilot {
             broker_id: pilot.broker.map(|(id, _)| id),
         });
         self.verarbeite(antwort)
+    }
+
+    /// Verwirft eine Pilotreservierung ohne dauerhaft belegten Versandversuch.
+    /// Sobald es einen Versandvermerk gibt, ist ausschließlich ein lesender
+    /// Brokerabgleich des Versuchs zulässig.
+    pub fn verwerfe_unversendete_reservierung(&mut self) -> Result<AuftragsZustand, Pilotfehler> {
+        let stand = self.stand();
+        if stand
+            .letzter_ibkr_pilot()
+            .is_some_and(|pilot| pilot.versand.nr == stand.letzte_kennung())
+        {
+            return Err(Pilotfehler::Vorpruefung(
+                "Der Versandversuch ist bereits belegt. Nur lesend abgleichen.",
+            ));
+        }
+        self.beende_vor_versand()
     }
 
     /// Übernimmt die vollständige Sicht auf einen bereits belegten Papier-Versandversuch.
@@ -992,6 +1053,7 @@ fn pruefe_start(
     }
     if auftrag.kennung.nr() != probe.nr()
         || auftrag.richtung != Richtung::Kauf
+        || (probe == Probe::Kauf && genehmigung.ist_papierprobe())
         || genehmigung.beleg().anlass.zwingend()
         || genehmigung.stopp_bp().is_some()
         || !genehmigung.nach().is_empty()
@@ -1016,32 +1078,18 @@ fn ausgangskonto(stand: &Stand) -> bool {
             .is_some_and(|t| t.bargeld() == LANGFRIST.startkapital && t.positionen().is_empty())
 }
 
-fn kaufvolumen_passt(isin: &Isin, limit: Cent, stueck: u64) -> Option<Cent> {
-    let anteil = if isin.als_str() == LANGFRIST.etf_isin {
-        LANGFRIST.etf_anteil_max_bp
-    } else {
-        LANGFRIST
-            .aktien_isins
-            .contains(&isin.als_str())
-            .then_some(LANGFRIST.aktienanteil_max_bp)?
-    };
-    let volumen = limit.mal_stueck(stueck)?;
-    let plus_puffer = volumen
-        .anteil_bp_auf(depot_kern::BP_GANZ.checked_add(i64::from(LANGFRIST.kaufpuffer_bp))?)?;
-    let hoechstwert = LANGFRIST.startkapital.anteil_bp_ab(i64::from(anteil))?;
-    let gebuehrengrenze = volumen.anteil_bp_ab(i64::from(LANGFRIST.gebuehrenquote_max_bp))?;
-    (limit > Cent::NULL
-        && volumen >= LANGFRIST.mindestorder
-        && plus_puffer <= hoechstwert
-        && LANGFRIST.ordergebuehr_max <= gebuehrengrenze)
-        .then_some(plus_puffer)
-}
-
 fn waehrend_xetra(zeit: Zeitpunkt) -> Option<()> {
     let tag = zeit.frankfurt_tag()?;
     let beginn = Zeitpunkt::frankfurt(tag, 9, 0, 0)?;
     (Boerse::Xetra.handelstag(tag) && zeit >= beginn && zeit < Boerse::Xetra.schluss(tag)?)
         .then_some(())
+}
+
+fn kurszeit_passt(abruf: Zeitpunkt, jetzt: Zeitpunkt) -> bool {
+    waehrend_xetra(jetzt).is_some()
+        && jetzt
+            .sekunden_seit(abruf)
+            .is_some_and(|alter| (0..=Grenzen::standard().kurs_hoechstalter_s()).contains(&alter))
 }
 
 fn pruefe_nachweis(
@@ -1053,14 +1101,12 @@ fn pruefe_nachweis(
 ) -> Option<()> {
     let k = &n.kontrakt;
     let a = genehmigung.auftrag();
-    waehrend_xetra(jetzt)?;
     let ueberschuss = stand.ibkr_papier_ueberschuss(konto).ok()?;
     let journalbargeld = stand.toepfe().get(&TopfId::A)?.bargeld();
     let erwartetes_gesamtbargeld = journalbargeld.checked_add(ueberschuss)?;
     let abgerechnet = n.abgerechnet?.checked_sub(ueberschuss)?;
     let verfuegbar = journalbargeld.min(n.verfuegbar?.checked_sub(ueberschuss)?);
     let auszug = &n.auszug;
-    let alter = jetzt.sekunden_seit(k.abruf)?;
     let abstand = Grenzen::standard().limit_abstand_bp();
     let max_limit = k
         .letzter_kurs
@@ -1102,7 +1148,7 @@ fn pruefe_nachweis(
         && k.waehrung == LANGFRIST.waehrung
         && k.routing == LANGFRIST.routing
         && k.fortlaufender_handel
-        && (0..=Grenzen::standard().kurs_hoechstalter_s()).contains(&alter)
+        && kurszeit_passt(k.abruf, jetzt)
         && k.letzter_kurs > Cent::NULL
         && k.vortagesschluss > Cent::NULL
         && sprung <= sprunggrenze

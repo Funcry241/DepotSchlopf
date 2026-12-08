@@ -1598,18 +1598,23 @@ fn der_offene_pilot_liest_kontobeleg_halt_und_programmstand_fuer_jeden_versuch_n
     let mut pilot = t.oeffnen()?;
     let mut broker = t.broker();
     let standpfad = "programm/0123456789abcdef/stand.txt";
-    let stand = vorbedingung(fs::read_to_string(daten.join(standpfad)))?;
-    // Nur der Sammler weicht ab. Ein gleiches anderes Programm belegt den Versand nicht.
-    let falscher_stand = stand
-        .lines()
-        .map(|z| {
-            if z.starts_with("depot_sammler=") {
-                format!("depot_sammler={}\n", "0".repeat(64))
-            } else {
-                format!("{z}\n")
-            }
-        })
-        .collect::<String>();
+    let stand = depot_journal::programmbeleg::lies(
+        &vorbedingung(fs::read_to_string(daten.join(standpfad)))?,
+        daten.join("programm/0123456789abcdef"),
+    )?;
+    // Nur die Auftragsstelle weicht ab. Ein gleiches anderes Programm belegt den Versand nicht.
+    let mut falsch = stand.clone();
+    let (_, hash) = falsch
+        .abdruecke
+        .iter_mut()
+        .find(|(programm, _)| programm == "depot_auftrag")
+        .ok_or("Auftragsstelle fehlt")?;
+    *hash = "0".repeat(64);
+    let falscher_stand = falsch.als_text();
+    let mut alt = stand;
+    alt.abdruecke
+        .retain(|(programm, _)| programm != "depot_auftrag");
+    let alter_stand = alt.als_text();
     for (pfad, neu, erwartet) in [
         (
             "ibkr-papierkonto.txt",
@@ -1630,6 +1635,11 @@ fn der_offene_pilot_liest_kontobeleg_halt_und_programmstand_fuer_jeden_versuch_n
         (
             standpfad,
             Some(falscher_stand.as_str()),
+            BereichFehler::Programmstand,
+        ),
+        (
+            standpfad,
+            Some(alter_stand.as_str()),
             BereichFehler::Programmstand,
         ),
         (standpfad, None, BereichFehler::Programmstand),
@@ -1661,6 +1671,54 @@ fn der_offene_pilot_liest_kontobeleg_halt_und_programmstand_fuer_jeden_versuch_n
         Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
     ));
     assert_eq!(broker.sendungen, 1);
+    Ok(())
+}
+
+#[test]
+fn uhr_nach_vorpruefung_bestimmt_den_dauerhaften_versuchszeitpunkt() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let abruf =
+        Zeitpunkt::aus_sekunden(t.zeit.sekunden().saturating_add(10)).ok_or("Kursabrufzeit")?;
+    let mut zeiten = [t.zeit, abruf, abruf].into_iter();
+    let mut broker = t.broker();
+    broker.vorpruefung.kontrakt.abruf = abruf;
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_stornoprobe_mit_uhr(&mut broker, &t.genehmigung, || zeiten.next()),
+        Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
+    ));
+    assert_eq!(broker.sendungen, 1);
+    let versuch = pilot
+        .stand()
+        .pilotabfrage(KONTO)?
+        .ok_or("Versandversuch fehlt")?;
+    assert_eq!(versuch.versuch, abruf);
+    Ok(())
+}
+
+#[test]
+fn handelsschluss_vor_transport_sperrt_trotz_dauerhaftem_versuchsvermerk() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let tag = t.zeit.frankfurt_tag().ok_or("Frankfurter Handelstag")?;
+    let schluss = depot_kern::Boerse::Xetra
+        .schluss(tag)
+        .ok_or("Handelsschluss")?;
+    let davor = Zeitpunkt::aus_sekunden(schluss.sekunden().saturating_sub(1))
+        .ok_or("Zeitpunkt vor Handelsschluss")?;
+    let mut zeiten = [davor, davor, schluss].into_iter();
+    let mut broker = t.broker();
+    broker.vorpruefung.kontrakt.abruf = davor;
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_stornoprobe_mit_uhr(&mut broker, &t.genehmigung, || zeiten.next()),
+        Err(Pilotfehler::Halt(Haltgrund::Unvollstaendig))
+    ));
+    assert_eq!(broker.sendungen, 0);
+    assert!(pilot.stand().pilotabfrage(KONTO)?.is_some());
+    assert!(matches!(
+        pilot.verwerfe_unversendete_reservierung(),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
     Ok(())
 }
 

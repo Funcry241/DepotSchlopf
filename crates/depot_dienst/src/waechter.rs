@@ -145,6 +145,8 @@ pub fn baubefehl(wurzel: &Path) -> std::process::Command {
             "depot_sammler",
             "-p",
             "depot_berater",
+            "-p",
+            "depot_auftrag",
             "--bins",
             "--message-format=json-render-diagnostics",
         ]);

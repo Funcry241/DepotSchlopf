@@ -23,7 +23,7 @@ use depot_kern::abdruck::sha256_hex;
 
 use crate::werkbank::{Art, Starter, cargo_starter, lies_falls_da, schreibe_ganz};
 
-use depot_journal::programmbeleg::ist_baum;
+use depot_journal::programmbeleg::{AUFTRAGSPROGRAMM, ist_baum};
 pub use depot_journal::programmbeleg::{PROGRAMME, Stand, datei, lies};
 
 /// Eine Zeile in `daten/geprueft.txt` (wie in `depot_lauf`): `geprueft-v1;<baum>`.
@@ -163,7 +163,7 @@ pub fn sichere(wurzel: &Path, baum: &str, von: &Path) -> Result<Stand, String> {
     let name: String = baum.chars().take(16).collect();
     let ziel = ordner(wurzel).join(&name);
     let stand = match aktuell(wurzel) {
-        Ok(Some(s)) if s.baum == baum => s,
+        Ok(Some(s)) if s.baum == baum && s.abdruck(AUFTRAGSPROGRAMM).is_some() => s,
         _ => kopiere(baum, von, &ziel)?,
     };
     let alt = lies_falls_da(&aktuell_pfad(wurzel)).ok().flatten();

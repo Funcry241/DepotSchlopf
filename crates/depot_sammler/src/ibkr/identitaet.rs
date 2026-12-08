@@ -69,7 +69,7 @@ fn pruefen(
     .map_err(str::to_owned)
 }
 
-pub(crate) fn ausfuehren(wurzel: &Path) -> ExitCode {
+pub fn ausfuehren(wurzel: &Path) -> ExitCode {
     let ergebnis = pruefen(
         &wurzel.join("daten"),
         |port| {

@@ -1,0 +1,6 @@
+klasse: TestOnly
+zweck: Einen Transportabbruch nach eigenem Storno mit synchronisiertem Papierjournal und gesperrtem erneutem Versand nach Wiederanlauf prüfen
+pfade:
+crates/depot_sammler/tests/ibkr_storno_transport.rs
+crates/depot_sammler/tests/ibkr_storno_journal/mod.rs
+crates/depot_sammler/tests/ibkr_storno_journal/vorbereitung.rs

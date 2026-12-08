@@ -1293,13 +1293,23 @@ fn windows_laufender_waechter_stub() {
 }
 
 /// Ein echtes laufendes Windows-EXE belegt target/debug, während der Produktionsbefehl
-/// dieselben vier Programmziele in einem kleinen, paketfreien Testprojekt neu baut.
+/// dieselben fünf Programmziele in einem kleinen Testprojekt ohne Abhängigkeiten neu baut.
 #[cfg(windows)]
 #[test]
 fn windows_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String> {
     let w = ordner()?;
-    fs::write(w.join("Cargo.toml"), "[workspace]\nmembers = [\"depot_dienst\",\"depot_sammler\",\"depot_berater\"]\nresolver = \"2\"\n").map_err(|e| e.to_string())?;
-    for name in ["depot_dienst", "depot_sammler", "depot_berater"] {
+    let pakete = [
+        "depot_dienst",
+        "depot_sammler",
+        "depot_berater",
+        "depot_auftrag",
+    ];
+    fs::write(
+        w.join("Cargo.toml"),
+        format!("[workspace]\nmembers = {pakete:?}\nresolver = \"2\"\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    for name in pakete {
         let p = w.join(name);
         fs::create_dir_all(p.join("src")).map_err(|e| e.to_string())?;
         fs::write(
@@ -1343,6 +1353,7 @@ fn windows_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String> {
         "depot_waechter",
         "depot_sammler",
         "depot_berater",
+        "depot_auftrag",
     ] {
         assert!(
             waechter::bau_ordner(&w)

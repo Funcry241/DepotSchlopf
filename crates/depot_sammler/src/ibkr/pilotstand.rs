@@ -11,7 +11,7 @@ use depot_journal::{AuftragsZustand, Journal, KontoStatus, Kontoauszug, Stand};
 use depot_kern::{Isin, Zeitpunkt};
 use depot_regelwerk::Richtung;
 use ibapi::Client;
-use ibapi::client::blocking::Subscription;
+use ibapi::client::blocking::{NoticeStream, Subscription};
 use ibapi::orders::{
     Action, ExecutionFilter, Executions, OrderStatusKind, OrderUpdate, Orders, TimeInForce,
 };
@@ -73,6 +73,7 @@ fn zeit_pruefen(
 struct Statusbeleg {
     broker_id: i64,
     client_id: i32,
+    api_order_id: i32,
     zustand: OrderStatusKind,
 }
 
@@ -115,14 +116,14 @@ fn status(
             if matches!(status, OrderStatusKind::Unknown(_))
                 || status.is_terminal() != abgeschlossen
                 || treffer
-                    .replace((order.perm_id, order.client_id, status))
+                    .replace((order.perm_id, order.client_id, zeile.order_id, status))
                     .is_some()
             {
                 return Err(WIDERSPRUCH);
             }
         }
     }
-    let (id, client_id, status) =
+    let (id, client_id, api_order_id, status) =
         treffer.ok_or("Kein eindeutiger Gateway-Status zur Papierprobe erhalten.")?;
     if offen.iter().chain(erledigt).any(
         |zeile| matches!(zeile, Orders::OrderStatus(s) if s.perm_id == id && s.status != *status),
@@ -132,6 +133,7 @@ fn status(
     Ok(Statusbeleg {
         broker_id: id,
         client_id,
+        api_order_id,
         zustand: status.clone(),
     })
 }
@@ -197,7 +199,7 @@ fn gateway_status(
     Ok(status(abfrage, papier.konto(), &offen, &erledigt)?.zustand)
 }
 
-pub(crate) fn lesen(wurzel: &Path) -> ExitCode {
+pub fn lesen(wurzel: &Path) -> ExitCode {
     let ergebnis = (|| {
         let papier = super::papierbereich(wurzel)?;
         let pfad = super::abgleich::ordner(wurzel, papier.konto()).join("journal.txt");
@@ -223,10 +225,16 @@ pub(crate) fn lesen(wurzel: &Path) -> ExitCode {
     }
 }
 
-fn abgleichszustand(status: &OrderStatusKind) -> Result<KontoStatus, &'static str> {
+fn abgleichszustand(
+    status: &OrderStatusKind,
+    eigener_storno: bool,
+) -> Result<KontoStatus, &'static str> {
     match status {
         OrderStatusKind::Submitted | OrderStatusKind::PreSubmitted => Ok(KontoStatus::Offen),
         OrderStatusKind::Filled => Ok(KontoStatus::Gefuellt),
+        OrderStatusKind::Cancelled | OrderStatusKind::ApiCancelled if eigener_storno => {
+            Ok(KontoStatus::Storniert)
+        }
         OrderStatusKind::Cancelled | OrderStatusKind::ApiCancelled => {
             Err("Storno der Papierprobe ist noch nicht belegt.")
         }
@@ -267,7 +275,7 @@ fn kontobeleg(
         {
             BTreeSet::from([abfrage.nr])
         }
-        (KontoStatus::Gefuellt, []) => BTreeSet::new(),
+        (KontoStatus::Gefuellt | KontoStatus::Storniert, []) => BTreeSet::new(),
         _ => return Err(WIDERSPRUCH),
     };
     Ok(Kontoauszug {
@@ -282,10 +290,7 @@ fn kontobeleg(
     })
 }
 
-pub(super) fn exakt_papierkonto(
-    client: &Client,
-    papier: &Bereich<Papier>,
-) -> Result<(), &'static str> {
+pub fn exakt_papierkonto(client: &Client, papier: &Bereich<Papier>) -> Result<(), &'static str> {
     // Ein fremder Gateway-Abruf darf beim Wiederanlauf keine Änderungen im Echtgeldbereich auslösen.
     if matches!(super::konten_lesen(client, false)?.as_slice(), [konto] if konto == papier.konto())
     {
@@ -330,7 +335,7 @@ fn gateway_beleg(
     abfrage: &Pilotabfrage,
     isin: &Isin,
 ) -> Result<Brokerorder, &'static str> {
-    let jetzt = abrufzeit(abfrage)?;
+    abrufzeit(abfrage)?;
     let (client, hinweise) = Client::builder()
         .address(format!("127.0.0.1:{}", papier.port()))
         .client_id(super::CLIENT_ID)
@@ -343,15 +348,44 @@ fn gateway_beleg(
                 super::GATEWAY_NICHT_BEREIT
             }
         })?;
-    exakt_papierkonto(&client, papier)?;
+    lies_auftrag(&client, &hinweise, papier, abfrage, isin, None, false)
+}
+
+/// Vollständige lesende Ordersicht aus der laufenden, nicht neu verbundenen Sitzung.
+/// Die Stornokennung darf nur ein eigener, bereits in dieser Sitzung belegter Storno freigeben.
+/// Ein späterer Abruf darf einen Storno weiterhin nicht als eigene Bestätigung deuten.
+pub fn lies_auftrag(
+    client: &Client,
+    hinweise: &NoticeStream,
+    papier: &Bereich<Papier>,
+    abfrage: &Pilotabfrage,
+    isin: &Isin,
+    api_order_id: Option<i32>,
+    eigener_storno: bool,
+) -> Result<Brokerorder, &'static str> {
+    let jetzt = abrufzeit(abfrage)?;
+    if api_order_id.is_some_and(|id| id <= 0)
+        || (eigener_storno && (api_order_id.is_none() || abfrage.broker_id.is_none()))
+    {
+        return Err(WIDERSPRUCH);
+    }
+    exakt_papierkonto(client, papier)?;
     let verbunden = client.connection_time().ok_or(ZEITFENSTER)?;
     let versatz = i64::from(verbunden.offset().whole_seconds());
-    let beginn = gateway_uhr(&client).map_err(Fehler::text)?;
+    let beginn = gateway_uhr(client).map_err(Fehler::text)?;
     zeit_pruefen(abfrage.versuch, beginn, jetzt, versatz)?;
     let konto = papier.konto();
-    let vorher = status_lesen(&client, abfrage, konto)?;
-    let zustand = abgleichszustand(&vorher.zustand)?;
-    if zustand == KontoStatus::Offen && vorher.client_id != super::CLIENT_ID {
+    let vorher = status_lesen(client, abfrage, konto)?;
+    let zustand = abgleichszustand(&vorher.zustand, eigener_storno)?;
+    // Abgeschlossene Orderdaten enthalten keine API-Order-ID. Die echte
+    // Sendesitzung belegt sie unabhängig über ihr auf die Order gebundenes Abo.
+    if (zustand == KontoStatus::Offen
+        && (vorher.client_id != client.client_id()
+            || api_order_id.is_some_and(|id| id != vorher.api_order_id)))
+        || (api_order_id.is_some()
+            && vorher.client_id > 0
+            && vorher.client_id != client.client_id())
+    {
         return Err("Für die offene Order fehlt der zugehörige API-Client.");
     }
     let updates = client.order_update_stream().map_err(|_| SITZUNG)?;
@@ -362,10 +396,10 @@ fn gateway_beleg(
         })
         .and_then(|sub| sub.collect_to_end_within(super::FRIST))
         .map_err(|_| "Ausführungen wurden nicht vollständig gelesen.")?;
-    let (auszug, _) = super::auszug_nach_kontopruefung(&client, papier, false, false)?;
-    let nachher = status_lesen(&client, abfrage, konto)?;
-    exakt_papierkonto(&client, papier)?;
-    let ende = gateway_uhr(&client).map_err(Fehler::text)?;
+    let (auszug, _) = super::auszug_nach_kontopruefung(client, papier, false, false)?;
+    let nachher = status_lesen(client, abfrage, konto)?;
+    exakt_papierkonto(client, papier)?;
+    let ende = gateway_uhr(client).map_err(Fehler::text)?;
     zeit_pruefen(abfrage.versuch, ende, abrufzeit(abfrage)?, versatz)?;
     ergaenze_laufende_meldungen(&updates, &mut antwort, &nachher)?;
     if ende < beginn
@@ -415,7 +449,7 @@ fn pilotfehler(fehler: &Pilotfehler) -> &'static str {
     }
 }
 
-pub(crate) fn abgleichen(wurzel: &Path) -> ExitCode {
+pub fn abgleichen(wurzel: &Path) -> ExitCode {
     let ergebnis = (|| {
         let papier = super::papierbereich(wurzel)?;
         let konto = papier.konto();
@@ -571,19 +605,23 @@ mod tests {
     #[test]
     fn unbelegter_storno_bleibt_eine_diagnose() {
         assert_eq!(
-            abgleichszustand(&OrderStatusKind::Cancelled),
+            abgleichszustand(&OrderStatusKind::Cancelled, false),
             Err("Storno der Papierprobe ist noch nicht belegt.")
         );
-        assert!(abgleichszustand(&OrderStatusKind::ApiCancelled).is_err());
-        assert!(abgleichszustand(&OrderStatusKind::Inactive).is_err());
-        assert!(abgleichszustand(&OrderStatusKind::PendingCancel).is_err());
+        assert!(abgleichszustand(&OrderStatusKind::ApiCancelled, false).is_err());
+        assert!(abgleichszustand(&OrderStatusKind::Inactive, false).is_err());
+        assert!(abgleichszustand(&OrderStatusKind::PendingCancel, true).is_err());
         assert_eq!(
-            abgleichszustand(&OrderStatusKind::Submitted),
+            abgleichszustand(&OrderStatusKind::Submitted, false),
             Ok(KontoStatus::Offen)
         );
         assert_eq!(
-            abgleichszustand(&OrderStatusKind::Filled),
+            abgleichszustand(&OrderStatusKind::Filled, false),
             Ok(KontoStatus::Gefuellt)
+        );
+        assert_eq!(
+            abgleichszustand(&OrderStatusKind::Cancelled, true),
+            Ok(KontoStatus::Storniert)
         );
     }
 

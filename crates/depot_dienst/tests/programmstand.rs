@@ -185,6 +185,39 @@ fn auftraege_starten_die_programme_des_stands() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn auftragsstelle_ist_nur_im_neuen_geprueften_stand_startbar() -> Result<(), String> {
+    use depot_journal::programmbeleg::{AUFTRAGSPROGRAMM, aktives_auftragsprogramm};
+
+    let (wurzel, bau) = projekt()?;
+    let baum = sauberer_baum(&wurzel)?;
+    als_geprueft(&wurzel, &baum)?;
+    let s = sichere(&wurzel, &baum, &bau)?;
+    let daten = wurzel.join("daten");
+    let programm = s.programm(AUFTRAGSPROGRAMM);
+    assert_eq!(aktives_auftragsprogramm(&daten)?, programm);
+
+    fs::write(&programm, "fremd").map_err(|e| e.to_string())?;
+    assert!(aktives_auftragsprogramm(&daten).is_err());
+    fs::copy(bau.join(datei(AUFTRAGSPROGRAMM)), &programm).map_err(|e| e.to_string())?;
+
+    let mut alt = s;
+    alt.abdruecke.retain(|(name, _)| name != AUFTRAGSPROGRAMM);
+    fs::write(alt.ordner.join("stand.txt"), alt.als_text()).map_err(|e| e.to_string())?;
+    assert_eq!(programmstand::aktuell(&wurzel)?, Some(alt));
+    assert!(aktives_auftragsprogramm(&daten).is_err());
+
+    sichere(&wurzel, &baum, &bau)?;
+    assert_eq!(aktives_auftragsprogramm(&daten)?, programm);
+    let update = rueckfall::offen_pfad(&wurzel);
+    fs::write(&update, "offen").map_err(|e| e.to_string())?;
+    assert!(aktives_auftragsprogramm(&daten).is_err());
+    fs::remove_file(update).map_err(|e| e.to_string())?;
+    fs::remove_file(geprueft_pfad(&wurzel)).map_err(|e| e.to_string())?;
+    assert!(aktives_auftragsprogramm(&daten).is_err());
+    Ok(())
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_starter_startet_keinen_beschaedigten_waechter() -> Result<(), String> {
