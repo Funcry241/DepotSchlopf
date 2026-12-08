@@ -79,14 +79,14 @@ pub fn lies(r: &mut impl Read) -> Result<Anfrage, LeseFehler> {
 /// Neben dem Lesefehler steht `None`, falls keine gültige Anfragezeile gelesen wurde.
 pub fn lies_mit_profil(
     r: &mut impl Read,
-) -> Result<Anfrage, (LeseFehler, Option<crate::seiten::Betriebsprofil>)> {
+) -> Result<Anfrage, (LeseFehler, Option<crate::seiten::Seitenbereich>)> {
     let mut puffer = Vec::with_capacity(2048);
     lies_gepuffert(r, &mut puffer).map_err(|fehler| {
         let profil = finde(&puffer, b"\r\n")
             .and_then(|ende| std::str::from_utf8(puffer.get(..ende)?).ok())
             .and_then(anfrageziel)
             .map(|(_, ziel)| {
-                crate::seiten::Betriebsprofil::aus_pfad(ziel.split('?').next().unwrap_or(ziel))
+                crate::seiten::Seitenbereich::aus_pfad(ziel.split('?').next().unwrap_or(ziel))
             });
         (fehler, profil)
     })

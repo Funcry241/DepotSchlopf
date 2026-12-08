@@ -29,7 +29,7 @@ fn app_beleg(pfad: &Path) -> Result<bool, JournalFehler> {
 
 pub(super) fn app_bestaetigen(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
     let Some(tag) = jetzt.frankfurt_tag() else {
-        return seiten::fehler(409, "Das Datum für deine Bestätigung ist unklar.");
+        return seiten::gemeinsamer_fehler(409, "Das Datum für deine Bestätigung ist unklar.");
     };
     let pfad = d.wurzel.join("daten/aufgaben-journal.txt");
     // Auch zwei gleichzeitige erste Klicks dürfen nur einen Beleg anlegen.
@@ -46,7 +46,9 @@ pub(super) fn app_bestaetigen(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
     };
     match speichern() {
         Ok(()) => crate::http::umleitung("/aufgaben#ntfy-app"),
-        Err(_) => seiten::fehler(409, "Bestätigung fehlgeschlagen. Versuche es erneut."),
+        Err(_) => {
+            seiten::gemeinsamer_fehler(409, "Bestätigung fehlgeschlagen. Versuche es erneut.")
+        }
     }
 }
 

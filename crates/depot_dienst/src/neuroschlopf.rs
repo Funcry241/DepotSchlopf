@@ -39,12 +39,14 @@ pub(crate) fn speichern(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
     let wert = match feld(f, "an") {
         Some("ja") => "an\n",
         Some("nein") => "aus\n",
-        _ => return crate::seiten::fehler(400, "NeuroSchlopf erwartet an oder aus."),
+        _ => return crate::seiten::gemeinsamer_fehler(400, "NeuroSchlopf erwartet an oder aus."),
     };
     let _z = d.sperre();
     match schreibe_ganz(&d.wurzel.join("daten/neuroschlopf.txt"), wert) {
         Ok(()) => umleitung("/einrichtung#neuroschlopf"),
-        Err(_) => crate::seiten::fehler(500, "NeuroSchlopf-Einstellung nicht gespeichert."),
+        Err(_) => {
+            crate::seiten::gemeinsamer_fehler(500, "NeuroSchlopf-Einstellung nicht gespeichert.")
+        }
     }
 }
 
