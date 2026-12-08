@@ -169,6 +169,14 @@ fn pruefe_deckung(
     if auftrag.beleg().grenzen_abdruck != grenzen.fingerabdruck() {
         return Err("Auftrag unter anderen Grenzen genehmigt".into());
     }
+    if auftrag.ist_papierprobe()
+        && !matches!(
+            ausstiegsreserve,
+            Some(AusstiegsreserveBeleg::IbkrLangfrist(_))
+        )
+    {
+        return Err("Genehmigung gilt nur für die IBKR-Papierprobe".into());
+    }
     let a = auftrag.auftrag();
     if a.richtung == Richtung::Kauf {
         let frei = verfuegbar_mit(grenzen, stand, topf, auftrag.nach())

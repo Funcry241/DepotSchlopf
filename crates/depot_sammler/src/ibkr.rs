@@ -1,18 +1,19 @@
 //! Lesender Einzelabruf beim lokalen IB Gateway für das ausdrücklich angegebene Papierkonto.
 
-pub(super) mod abgleich;
+pub mod abgleich;
 mod ausfuehrungen;
 mod diagnose;
-pub(super) mod identitaet;
-pub(super) mod kursprobe;
+pub mod identitaet;
+pub mod kursprobe;
 mod pilotbelege;
-pub(super) mod pilotstand;
+pub mod pilotstand;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use depot_journal::Kontoauszug;
 use depot_journal::bereich::{Bereich, BereichFehler, Papier};
 use depot_kern::Cent;
 use ibapi::Client;
@@ -433,6 +434,29 @@ fn auszug_nach_kontopruefung(
             orders: orders?,
         },
         struktur,
+    ))
+}
+
+/// Frischer EUR-Kontoauszug vor der ersten Sendung oder nach erfolgreichem Storno.
+pub fn leerstand(
+    client: &Client,
+    papier: &Bereich<Papier>,
+) -> Result<(Kontoauszug, Option<Cent>, Option<Cent>), &'static str> {
+    pilotstand::exakt_papierkonto(client, papier)?;
+    let (auszug, _) = auszug_nach_kontopruefung(client, papier, false, false)?;
+    pilotstand::exakt_papierkonto(client, papier)?;
+    if !client.is_connected() || !auszug.positionen.is_empty() || !auszug.orders.is_empty() {
+        return Err(
+            "Für die Papierprobe fehlt ein verbundener Kontostand ohne Bestand und Orders.",
+        );
+    }
+    Ok((
+        Kontoauszug {
+            bargeld: auszug.salden.gesamt,
+            ..Kontoauszug::default()
+        },
+        auszug.salden.abgerechnet,
+        auszug.salden.verfuegbar,
     ))
 }
 

@@ -8,11 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+use crate::ibkr_kursbeleg::{Aufnahme, Kontrakt, Meldung, Nachricht, Unbrauchbar, auswerten};
 use depot_journal::bereich::{Bereich, Papier};
 use depot_kern::{Boerse, Grenzen, Herkunft, Isin, Zeitpunkt, liste::boerse_von};
-use depot_sammler::ibkr_kursbeleg::{
-    Aufnahme, Kontrakt, Meldung, Nachricht, Unbrauchbar, auswerten,
-};
 use ibapi::contracts::{
     Contract, ContractDetails, SecurityIdType, SecurityType, tick_types::TickType,
 };
@@ -135,7 +133,7 @@ impl Drop for Aufnahmeordner {
     }
 }
 
-pub(crate) fn lesen(wurzel: &Path, isin: Option<&str>) -> ExitCode {
+pub fn lesen(wurzel: &Path, isin: Option<&str>) -> ExitCode {
     let befund = aufnahme(wurzel, isin).err().unwrap_or(Befund::Ok);
     println!("[IBKR-Kursprobe] {}", befund.code());
     if befund == Befund::Ok {
@@ -159,11 +157,19 @@ fn konfiguration(
     isin: Option<&str>,
 ) -> Result<(Bereich<Papier>, i32, Isin), Befund> {
     let papier = super::papierbereich(wurzel).map_err(|_| Befund::Konfiguration)?;
-    let pfad = super::abgleich::ordner(wurzel, papier.konto()).join("kontrakte.txt");
-    let text = fs::read_to_string(pfad).map_err(|_| Befund::Konfiguration)?;
-    let kontrakte = super::abgleich::kontrakte(&text).map_err(|_| Befund::Konfiguration)?;
+    let kontrakte = konfigurierte_kontrakte(&papier)?;
     let (id, isin) = waehle(kontrakte, isin)?;
     Ok((papier, id, isin))
+}
+
+fn konfigurierte_kontrakte(papier: &Bereich<Papier>) -> Result<BTreeMap<i32, Isin>, Befund> {
+    let pfad = papier
+        .daten()
+        .join("ibkr-papier")
+        .join(papier.konto())
+        .join("kontrakte.txt");
+    let text = fs::read_to_string(pfad).map_err(|_| Befund::Konfiguration)?;
+    super::abgleich::kontrakte(&text).map_err(|_| Befund::Konfiguration)
 }
 
 fn identischer_kontrakt(antwort: &ContractDetails, id: i32, isin: &Isin) -> bool {
@@ -185,7 +191,7 @@ fn identischer_kontrakt(antwort: &ContractDetails, id: i32, isin: &Isin) -> bool
         && kennungen.all(|kennung| kennung == isin.als_str())
 }
 
-fn kontrakt_lesen(client: &Client, id: i32, isin: &Isin) -> Result<Contract, Befund> {
+fn kontraktdetails_lesen(client: &Client, id: i32, isin: &Isin) -> Result<ContractDetails, Befund> {
     let suche = Contract {
         contract_id: id,
         security_type: SecurityType::Stock,
@@ -199,13 +205,34 @@ fn kontrakt_lesen(client: &Client, id: i32, isin: &Isin) -> Result<Contract, Bef
         .subscribe()
         .and_then(|abo| abo.collect_to_end_within(super::FRIST))
         .map_err(|_| Befund::Kontrakt)?;
-    let [antwort] = antworten.as_slice() else {
-        return Err(Befund::Kontrakt);
-    };
-    if !identischer_kontrakt(antwort, id, isin) {
+    let mut antworten = antworten.into_iter();
+    let antwort = antworten.next().ok_or(Befund::Kontrakt)?;
+    if antworten.next().is_some() || !identischer_kontrakt(&antwort, id, isin) {
         return Err(Befund::Kontrakt);
     }
-    Ok(antwort.contract.clone())
+    Ok(antwort)
+}
+
+fn kontrakt_lesen(client: &Client, id: i32, isin: &Isin) -> Result<Contract, Befund> {
+    kontraktdetails_lesen(client, id, isin).map(|antwort| antwort.contract)
+}
+
+/// Liest die Handelsmerkmale des eindeutig für diese Xetra-ISIN eingerichteten Kontrakts.
+pub fn pruefe_kontrakt(
+    client: &Client,
+    papier: &Bereich<Papier>,
+    isin: &Isin,
+) -> Result<ContractDetails, &'static str> {
+    let kontrakte = konfigurierte_kontrakte(papier)
+        .map_err(|_| "Kontraktzuordnung fehlt oder ist ungültig.")?;
+    let mut treffer = kontrakte
+        .into_iter()
+        .filter_map(|(id, wert)| (&wert == isin).then_some(id));
+    let id = treffer.next().ok_or("Kontraktzuordnung fehlt.")?;
+    if treffer.next().is_some() || boerse_von(isin) != Some(Boerse::Xetra) {
+        return Err("Kontraktzuordnung ist ungültig.");
+    }
+    kontraktdetails_lesen(client, id, isin).map_err(|_| "Gateway-Kontrakt nicht eindeutig belegt.")
 }
 
 #[derive(Debug)]
@@ -220,7 +247,10 @@ enum Inhalt {
 
 fn kurs_tick(tick: &TickType) -> TickType {
     match tick {
+        TickType::DelayedBid => TickType::DelayedBid,
+        TickType::DelayedAsk => TickType::DelayedAsk,
         TickType::DelayedLast => TickType::DelayedLast,
+        TickType::DelayedClose => TickType::DelayedClose,
         TickType::DelayedLastTimestamp => TickType::DelayedLastTimestamp,
         _ => TickType::Unknown,
     }
@@ -343,7 +373,7 @@ fn aufnahme(wurzel: &Path, isin: Option<&str>) -> Result<(), Befund> {
     let erwartet: Vec<_> = daten.kursrahmen().collect();
     let roh = rohdaten::lese(&tap.0, daten.anfrage, &erwartet, papier.konto())
         .map_err(|_| Befund::Rohbeleg)?;
-    depot_sammler::sammeln::lege_ab(
+    crate::sammeln::lege_ab(
         &wurzel.join("daten/roh"),
         "ibkr-kursprobe",
         daten.abruf,
@@ -480,12 +510,14 @@ mod tests {
             M::Error,
             &[&id[..], &[0x18, 0xb7, 0x4f, 0x22, textlaenge], text].concat(),
         )?;
-        let preis = 127.5_f64.to_le_bytes();
-        let preis = protobuf(
-            strom,
-            M::TickPrice,
-            &[&id[..], &[0x10, 68, 0x19], &preis].concat(),
-        )?;
+        let mut preise = Vec::new();
+        for (tick, preis) in [(66, 127.4_f64), (67, 127.6), (68, 127.5), (75, 126.0)] {
+            preise.extend(protobuf(
+                strom,
+                M::TickPrice,
+                &[&id[..], &[0x10, tick, 0x19], &preis.to_le_bytes()].concat(),
+            )?);
+        }
         let zeit = crate::jetzt()
             .and_then(|zeit| zeit.sekunden().checked_sub(60))
             .ok_or_else(|| io::Error::other("Synthetische Testzeit fehlt"))?
@@ -497,8 +529,8 @@ mod tests {
             &[&id[..], &[0x10, 88, 0x1a, laenge], zeit.as_bytes()].concat(),
         )?;
         let ende = protobuf(strom, M::TickSnapshotEnd, &id)?;
-        let tap = [&konto[..], &typ, &hinweis, &preis, &zeit, &ende].concat();
-        let kursroh = [typ, preis, zeit, ende].concat();
+        let tap = [&konto[..], &typ, &hinweis, &preise, &zeit, &ende].concat();
+        let kursroh = [typ, preise, zeit, ende].concat();
         Ok((tap, kursroh))
     }
 
@@ -546,10 +578,10 @@ mod tests {
         assert!(matches!(daten.meldungen.as_slice(), [
             (IncomingMessages::MarketDataType, Inhalt::Typ(MarketDataType::Delayed)),
             (IncomingMessages::Error, Inhalt::Hinweis(10167)),
-            (IncomingMessages::TickPrice, Inhalt::Preis(TickType::DelayedLast, preis)),
+            ..,
             (IncomingMessages::TickString, Inhalt::Text(TickType::DelayedLastTimestamp, zeit)),
             (IncomingMessages::TickSnapshotEnd, Inhalt::Ende),
-        ] if preis == "127.5" && zeit.parse::<i64>().is_ok_and(|handel| handel < daten.abruf.sekunden())));
+        ] if zeit.parse::<i64>().is_ok_and(|handel| handel < daten.abruf.sekunden())));
         let erwartet: Vec<_> = daten.kursrahmen().collect();
         let roh = rohdaten::auswahl(&tap, daten.anfrage, &erwartet).map_err(io::Error::other)?;
         assert!(tap.windows(7).any(|fenster| fenster == b"DU54321"));
@@ -568,6 +600,22 @@ mod tests {
                 inhalt: inhalt.meldung(),
             })
             .collect();
+        let preise: Vec<_> = nachrichten
+            .iter()
+            .filter_map(|nachricht| match &nachricht.inhalt {
+                Meldung::Preis { tick, euro } => Some((tick, *euro)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            preise,
+            [
+                (&TickType::DelayedBid, "127.4"),
+                (&TickType::DelayedAsk, "127.6"),
+                (&TickType::DelayedLast, "127.5"),
+                (&TickType::DelayedClose, "126"),
+            ]
+        );
         let beleg = auswerten(
             &kontrakt,
             &kontrakt,

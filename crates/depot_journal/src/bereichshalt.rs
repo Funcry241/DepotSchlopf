@@ -28,6 +28,18 @@ pub fn setzen(bereichsdaten: &Path) -> Result<(), String> {
     speicher::markierung(bereichsdaten, BEREICH)
 }
 
+/// Setzt unter der bereits gehaltenen Haltverwaltungssperre einen Bereichshalt.
+/// Ein schon gültiger Halt behält seine Generation.
+pub(crate) fn setze_unter_sperre(bereichsdaten: &Path) -> Result<(), String> {
+    if let Some(inhalt) = speicher::lesen(&bereichsdaten.join(BEREICH))?
+        && inhalt != speicher::BEGONNEN
+    {
+        speicher::generation(BEREICH, &inhalt)?;
+        return Ok(());
+    }
+    speicher::neu(bereichsdaten, BEREICH).map(|_| ())
+}
+
 /// Sperrt neue Aufträge für Papier und Echt mit einem gemeinsamen Verzeichniseintrag.
 pub fn nothalt(daten: &Path) -> Result<(), String> {
     speicher::markierung(daten, BEIDE)

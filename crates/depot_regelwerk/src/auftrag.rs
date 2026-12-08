@@ -113,6 +113,7 @@ pub struct GenehmigterAuftrag {
     auftrag: Auftrag,
     beleg: RegelBeleg,
     _siegel: siegel::Siegel,
+    papierprobe: bool,
     stopp_bp: Option<i64>,
     nach: Vec<u64>,
 }
@@ -123,9 +124,21 @@ impl GenehmigterAuftrag {
             auftrag,
             beleg,
             _siegel: siegel::Siegel::neu(),
+            papierprobe: false,
             stopp_bp: None,
             nach: Vec::new(),
         }
+    }
+
+    pub(crate) fn neu_papierprobe(auftrag: Auftrag, beleg: RegelBeleg) -> Self {
+        let mut genehmigung = Self::neu(auftrag, beleg);
+        genehmigung.papierprobe = true;
+        genehmigung
+    }
+
+    /// Für den manuell angestoßenen IBKR-Papierpiloten bestimmt.
+    pub fn ist_papierprobe(&self) -> bool {
+        self.papierprobe
     }
 
     pub(crate) fn setze_nach(&mut self, nach: Vec<u64>) {

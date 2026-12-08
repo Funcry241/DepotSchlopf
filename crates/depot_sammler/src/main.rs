@@ -18,12 +18,10 @@
     clippy::cast_sign_loss
 )]
 
-mod ibkr;
-
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use depot_journal::{
     Journal, anbieter,
@@ -34,7 +32,7 @@ use depot_sammler::kontingent::KontingentNetz;
 use depot_sammler::termine::sammle_termine_geschuetzt;
 use depot_sammler::{
     Anbieter, Ergebnis, Https, Schluessel, Zugang, beobachtungsliste, einordnen,
-    ergebnisse::sammle_ergebnisse, ezb::ADRESSE_EZB, netz, sammle, sammle_nachrichten,
+    ergebnisse::sammle_ergebnisse, ezb::ADRESSE_EZB, ibkr, jetzt, netz, sammle, sammle_nachrichten,
     zugang_laden,
 };
 
@@ -49,11 +47,6 @@ fn wurzel() -> Option<PathBuf> {
         .ancestors()
         .find(|d| d.join("kodex").join("festschreibung.txt").is_file())
         .map(Path::to_path_buf)
-}
-
-fn jetzt() -> Option<Zeitpunkt> {
-    let s = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    Zeitpunkt::aus_sekunden(i64::try_from(s).ok()?)
 }
 
 /// Exakt, ohne Rundung: `49,925 EUR`.
