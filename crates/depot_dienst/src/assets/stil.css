@@ -3,6 +3,7 @@
 :root {
   --papier-grund:#fcf0f1;
   --papier-linie:#a5515e;
+  --echt-linie:#2f6174;
 }
 html[data-betriebsprofil=papiergeld] {
   --grund:var(--papier-grund);
@@ -12,6 +13,7 @@ html[data-betriebsprofil=papiergeld] {
   :root {
     --papier-grund:#251b1d;
     --papier-linie:#ca8692;
+    --echt-linie:#8eb8c9;
   }
 }
 .gemeinsam-kopf {
@@ -33,6 +35,9 @@ html[data-betriebsprofil=papiergeld] {
 .papierzeile {
   background:var(--papier-grund);
   border-inline-start:3px solid var(--papier-linie);
+}
+.bereichszeile:where(:has(> a[href="/echt/"])) {
+  border-inline-start:3px solid var(--echt-linie);
 }
 .bereichswarnung {
   border-inline-start:3px solid var(--halt);
@@ -61,6 +66,13 @@ html[data-betriebsprofil=papiergeld] {
   border-color:currentColor;
   background:var(--flaeche);
   font-weight:700;
+}
+html[data-betriebsprofil=echtgeld] main > header {
+  border-inline-start:3px solid var(--echt-linie);
+  padding-inline-start:10px;
+}
+html[data-betriebsprofil=echtgeld] .profilwahl > [aria-current=true] {
+  border-color:var(--echt-linie);
 }
 .profilkonto {
   font-variant-numeric:tabular-nums;

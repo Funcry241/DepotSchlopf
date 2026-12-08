@@ -40,11 +40,8 @@ fn bediene(d: &Arc<Dienst>, u: &Arc<dyn Umwelt>, mut strom: TcpStream) {
     let antwort = match http::lies_mit_profil(&mut strom) {
         Ok(anfrage) => match jetzt() {
             Some(t) => behandle_am_desktop(d, u, &anfrage, t),
-            None => depot_dienst::seiten::fehler_im_profil(
-                depot_dienst::seiten::Betriebsprofil::aus_pfad(&anfrage.pfad),
-                500,
-                "Uhr liefert keinen Zeitpunkt",
-            ),
+            None => depot_dienst::seiten::Seitenbereich::aus_pfad(&anfrage.pfad)
+                .fehler(500, "Uhr liefert keinen Zeitpunkt"),
         },
         Err((http::LeseFehler::Abgebrochen, _)) => return,
         Err((fehler, profil)) => {
@@ -55,7 +52,7 @@ fn bediene(d: &Arc<Dienst>, u: &Arc<dyn Umwelt>, mut strom: TcpStream) {
             };
             profil.map_or_else(
                 || http::antwort(status, "text/plain; charset=utf-8", grund.as_bytes()),
-                |profil| depot_dienst::seiten::fehler_im_profil(profil, status, grund),
+                |bereich| bereich.fehler(status, grund),
             )
         }
     };

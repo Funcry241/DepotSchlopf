@@ -578,7 +578,7 @@ pub fn meldungs_aktion(abfrage: &str) -> (&'static str, &'static str) {
 }
 
 /// Die durch den Anfragepfad ausgewählte Ansicht.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Betriebsprofil {
     Papiergeld,
     Echtgeld,
@@ -612,6 +612,68 @@ impl Betriebsprofil {
         match self {
             Self::Papiergeld => "/papier/",
             Self::Echtgeld => "/echt/",
+        }
+    }
+}
+
+/// Der Rahmen einer Seite oder Fehlerantwort, unabhängig von der Auftragsroute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seitenbereich {
+    Gemeinsam,
+    Geld(Betriebsprofil),
+}
+
+impl Seitenbereich {
+    pub fn aus_pfad(pfad: &str) -> Self {
+        let profil = Betriebsprofil::aus_pfad(pfad);
+        if matches!(profil, Betriebsprofil::Echtgeld) {
+            return Self::Geld(profil);
+        }
+        let papierpfad = crate::http::papierpfad(pfad);
+        if matches!(
+            papierpfad,
+            "/aufgaben"
+                | "/aufgaben/ntfy-app"
+                | "/neuroschlopf"
+                | "/autostart"
+                | "/gemini"
+                | "/schluessel"
+                | "/sicherung-ziel"
+        ) || papierpfad.starts_with("/neuroschlopf/")
+        {
+            return Self::Gemeinsam;
+        }
+        if papierpfad != pfad
+            || matches!(
+                pfad,
+                "/ausfuehren"
+                    | "/bestaetigen"
+                    | "/export"
+                    | "/gespraeche/rohtext"
+                    | "/halt"
+                    | "/halt-aufheben"
+                    | "/ki-einstellungen"
+                    | "/mindesteinsatz"
+                    | "/papierdialog-test"
+                    | "/papierfreigabe"
+                    | "/protokoll"
+                    | "/protokoll.txt"
+                    | "/splitverdacht"
+                    | "/zeitplan"
+            )
+            || pfad.starts_with("/ibkr-")
+            || pfad.starts_with("/ib-gateway/")
+        {
+            Self::Geld(profil)
+        } else {
+            Self::Gemeinsam
+        }
+    }
+
+    pub fn fehler(self, status: u16, text: &str) -> Vec<u8> {
+        match self {
+            Self::Gemeinsam => gemeinsamer_fehler(status, text),
+            Self::Geld(profil) => fehler_im_profil(profil, status, text),
         }
     }
 }
@@ -1445,7 +1507,17 @@ pub fn fehler(status: u16, text: &str) -> Vec<u8> {
     fehlerseite(
         status,
         text,
+        "<a href=\"/papier/\">Zurück zu Live</a> · <a href=\"/papier/einrichtung\">Papiergeld einrichten</a>",
+        Some(Profilkopf::neu(Betriebsprofil::Papiergeld, None)),
+    )
+}
+
+pub(crate) fn gemeinsamer_fehler(status: u16, text: &str) -> Vec<u8> {
+    fehlerseite(
+        status,
+        text,
         "<a href=\"/\">Zurück zu Live</a> · <a href=\"/einrichtung\">Zugangsdaten prüfen</a>",
+        None,
     )
 }
 
@@ -1454,10 +1526,11 @@ pub(super) fn haltfehler(status: u16, text: &str) -> Vec<u8> {
         status,
         text,
         "<a href=\"/papier/#bereichshalt\">Prüfe den Halt</a>",
+        Some(Profilkopf::neu(Betriebsprofil::Papiergeld, None)),
     )
 }
 
-fn fehlerseite(status: u16, text: &str, aktion: &str) -> Vec<u8> {
+fn fehlerseite(status: u16, text: &str, aktion: &str, profil: Option<Profilkopf>) -> Vec<u8> {
     let inhalt = format!(
         "<section><h2>Aktion nicht ausgeführt</h2><p>{}</p><p>{aktion}</p></section>",
         maskiere(text)
@@ -1465,13 +1538,13 @@ fn fehlerseite(status: u16, text: &str, aktion: &str) -> Vec<u8> {
     crate::http::antwort(
         status,
         "text/html; charset=utf-8",
-        rahmen(
+        rahmen_mit_kopf(
             "",
             None,
             None,
             &inhalt,
             None,
-            (Profilkopf::neu(Betriebsprofil::Papiergeld, None), "", ""),
+            (profil.map(|kopf| (kopf, "")), ""),
             ("", ""),
         )
         .as_bytes(),

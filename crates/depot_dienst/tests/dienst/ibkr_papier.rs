@@ -547,6 +547,8 @@ fn depot_zeigt_letzten_ibkr_abruf_getrennt_von_der_simulation() -> Result<(), St
     assert!(einstieg(&d).contains(testlink));
     vermerke(None)?;
     assert!(abschnitt(&d).contains("Der jüngste Papierabruf ist fehlgeschlagen."));
+    let pruefungen = |d| get(d, "/teil/papierpruefungen", t);
+    assert!(pruefungen(&d).contains("Der jüngste Papierabruf ist fehlgeschlagen."));
     assert!(!abschnitt(&d).contains("<strong"));
 
     vermerke(Some((t, Cent(100_000))))?;
@@ -554,6 +556,11 @@ fn depot_zeigt_letzten_ibkr_abruf_getrennt_von_der_simulation() -> Result<(), St
     let einrichtung = get(&d, "/papier/einrichtung", t);
     assert!(!einrichtung.contains(testlink));
     assert!(einrichtung.contains(">Papierabruf testen</button>"));
+    let letzter_erfolg = format!(
+        "Letzter erfolgreicher Papierabruf {}",
+        depot_lage::zeit_text(t)
+    );
+    assert!(einrichtung.contains(&letzter_erfolg));
     let seite = get(&d, "/papier/depot", t);
     let (ibkr, intern) = some(
         seite.split_once("<h2>Internes Papierdepot</h2>"),
@@ -576,14 +583,18 @@ fn depot_zeigt_letzten_ibkr_abruf_getrennt_von_der_simulation() -> Result<(), St
     let html = abschnitt(&neu);
     assert!(html.contains("Der jüngste Papierabruf ist fehlgeschlagen."));
     assert!(html.contains(&Cent(100_000).to_string()));
+    assert!(pruefungen(&neu).contains("Der jüngste Papierabruf ist fehlgeschlagen."));
 
     vermerke(Some((t, Cent(105_000))))?;
     assert!(abschnitt(&neu).contains(&Cent(105_000).to_string()));
     assert!(!abschnitt(&neu).contains("fehlgeschlagen"));
+    assert!(pruefungen(&neu).contains(&letzter_erfolg));
+    assert!(!pruefungen(&neu).contains("Der jüngste Papierabruf ist fehlgeschlagen."));
     fs::write(&datei, "DU7654321").map_err(|e| e.to_string())?;
     assert!(einstieg(&neu).contains(testlink));
     assert!(abschnitt(&neu).contains("Noch kein Papierabruf"));
     assert!(!abschnitt(&neu).contains(&Cent(105_000).to_string()));
+    assert!(!pruefungen(&neu).contains(&letzter_erfolg));
     Ok(())
 }
 

@@ -78,6 +78,7 @@ use depot_lage::{
 
 use crate::http::{Anfrage, antwort, feld, formular, gleich, herkunft_erlaubt, host_erlaubt};
 use crate::schluessel::Wer;
+use crate::seiten::Seitenbereich;
 use crate::werkbank::{Art, Dienst, Lagerechner};
 use crate::zeitplan::{Zeitplan, lies_uhrzeit};
 
@@ -766,7 +767,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
                 antwort(200, "text/javascript; charset=utf-8", skript.as_bytes())
             }
         }
-        _ => seiten::fehler(404, "Nicht gefunden"),
+        _ => Seitenbereich::aus_pfad(&a.pfad).fehler(404, "Nicht gefunden"),
     }
 }
 
@@ -937,7 +938,7 @@ fn post(
 ) -> Vec<u8> {
     let f = match geprueftes_formular(d, a) {
         Ok(f) => f,
-        Err((status, grund)) => return seiten::fehler(status, grund),
+        Err((status, grund)) => return Seitenbereich::aus_pfad(&a.pfad).fehler(status, grund),
     };
     if pfad == "/halt-aufheben" && a.pfad != "/papier/halt-aufheben" {
         return seiten::fehler(404, "Öffne den Papierbereich, um einen Halt aufzuheben.");
@@ -968,7 +969,7 @@ fn post(
             let (Some(wer), Some(wert)) =
                 (feld(&f, "wer").and_then(Wer::aus_kurz), feld(&f, "wert"))
             else {
-                return seiten::fehler(
+                return seiten::gemeinsamer_fehler(
                     400,
                     "Schlüssel unbekannt. Wähle den Anbieter erneut in der Einrichtung.",
                 );
@@ -1022,7 +1023,7 @@ fn post(
             let an = match feld(&f, "an") {
                 Some("an") => true,
                 Some("aus") => false,
-                _ => return seiten::fehler(400, "Abgelehnt: an oder aus erwartet"),
+                _ => return seiten::gemeinsamer_fehler(400, "Abgelehnt: an oder aus erwartet"),
             };
             if !an && feld(&f, "geprueft") != Some("ja") {
                 return http::umleitung("/einrichtung?m=autostart_bestaetigen#autostart");
@@ -1034,7 +1035,7 @@ fn post(
                 Err(_) => http::umleitung("/einrichtung?m=autostart_fehler#autostart"),
             }
         }
-        _ => seiten::fehler(404, "Nicht gefunden"),
+        _ => Seitenbereich::aus_pfad(&a.pfad).fehler(404, "Nicht gefunden"),
     }
 }
 
@@ -1129,7 +1130,7 @@ fn sicherung_einstellen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) ->
     let (ziel, ort) = match aktion {
         "speichern" | "starten" => {
             let Some(ziel) = feld(f, "ziel") else {
-                return seiten::fehler(400, "Sicherungsziel fehlt");
+                return seiten::gemeinsamer_fehler(400, "Sicherungsziel fehlt");
             };
             let ort = match (aktion, ziel.trim().is_empty()) {
                 ("starten", _) => "/einrichtung#sicherung",
@@ -1138,11 +1139,11 @@ fn sicherung_einstellen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) ->
             };
             (ziel.to_owned(), ort)
         }
-        _ => return seiten::fehler(400, "Unbekannte Sicherungsaktion"),
+        _ => return seiten::gemeinsamer_fehler(400, "Unbekannte Sicherungsaktion"),
     };
     match d.sicherung_einstellen(&ziel, aktion == "starten", jetzt, None) {
         Ok(()) => http::umleitung(ort),
-        Err((code, fehler)) => seiten::fehler(code, &fehler),
+        Err((code, fehler)) => seiten::gemeinsamer_fehler(code, &fehler),
     }
 }
 
@@ -1337,11 +1338,14 @@ fn behandle_anfrage(
     jetzt: Zeitpunkt,
     hintergrund: Option<desktopdialog::Umgebung<'_>>,
 ) -> Vec<u8> {
-    let profil = seiten::Betriebsprofil::aus_pfad(&a.pfad);
+    let seitenbereich = Seitenbereich::aus_pfad(&a.pfad);
     if !host_erlaubt(a.kopf("host")) {
-        return seiten::fehler_im_profil(profil, 403, "Abgelehnt: fremder Host");
+        return seitenbereich.fehler(403, "Abgelehnt: fremder Host");
     }
-    if matches!(profil, seiten::Betriebsprofil::Echtgeld) {
+    if matches!(
+        seiten::Betriebsprofil::aus_pfad(&a.pfad),
+        seiten::Betriebsprofil::Echtgeld
+    ) {
         if let Some(antwort) = hello::behandle(d, a) {
             return antwort;
         }
@@ -1352,7 +1356,7 @@ fn behandle_anfrage(
         "GET" => gemeinsam::get(d, a).unwrap_or_else(|| get(d, u, a, jetzt, pfad)),
         "POST" if pfad == http::ESTR_IMPORT => analyse::massstab::importieren(d, a),
         "POST" => post(d, u, a, jetzt, hintergrund, pfad),
-        _ => seiten::fehler(405, "Nur GET und POST"),
+        _ => seitenbereich.fehler(405, "Nur GET und POST"),
     }
 }
 
