@@ -1364,14 +1364,17 @@ fn ki_profile_halten_echtgeld_ohne_freigabe_bei_null() -> Result<(), String> {
             .max_aufrufe,
         2
     );
-    for pfad in ["/aufgaben", "/teil/ibkr-abgleich"] {
-        let seite = get(&d, pfad, t);
+    let aufgaben = get(&d, "/aufgaben", t);
+    let abgleich = get(&d, "/teil/ibkr-abgleich", t);
+    for (pfad, seite) in [("/aufgaben", &aufgaben), ("/teil/ibkr-abgleich", &abgleich)] {
         assert!(seite.contains("Echtgeld-KI-Budget festlegen"), "{pfad}");
         assert!(
             seite.contains("href=\"/echt/einrichtung#ki-einstellungen\""),
             "{pfad}"
         );
     }
+    assert!(aufgaben.contains("Windows Hello oder einem registrierten FIDO2-Sicherheitsschlüssel"));
+    assert!(!abgleich.contains("0 € je Berater"));
     assert!(d.sperre().warteschlange.is_empty());
     Ok(())
 }

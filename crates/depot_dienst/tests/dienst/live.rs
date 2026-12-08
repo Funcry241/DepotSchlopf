@@ -140,10 +140,13 @@ fn gemeinsame_seiten_waehlen_kein_konto_und_trennen_die_kontobereiche() -> Resul
 #[test]
 fn gemeinsame_live_zeilen_warnen_bei_veralteten_daten_und_echthalt() -> Result<(), String> {
     let wurzel = ordner()?;
+    let papierkonto = "DU98761234";
+    let echtkonto = "U12346789";
+    fs::write(wurzel.join("daten/ibkr-papierkonto.txt"), papierkonto).map_err(|e| e.to_string())?;
     let d = dienst(wurzel.clone(), false);
     let zeit = donnerstag(12, 0)?;
     let attrappe = Attrappe::default();
-    let anlegen = formular_post("/echt/einrichtung", &format!("t={TOKEN}&konto=U12346789"));
+    let anlegen = formular_post("/echt/einrichtung", &format!("t={TOKEN}&konto={echtkonto}"));
     assert_eq!(status(&behandle(&d, &attrappe, &anlegen, zeit))?, 303);
     let echt_halt = formular_post("/echt/halt", &format!("t={TOKEN}"));
     assert_eq!(status(&behandle(&d, &attrappe, &echt_halt, zeit))?, 303);
@@ -154,14 +157,73 @@ fn gemeinsame_live_zeilen_warnen_bei_veralteten_daten_und_echthalt() -> Result<(
     ));
     assert!(live.contains("bereichswarnung\"><a href=\"/echt/\">Echtgeld</a> · Der Handel in diesem Bereich ist angehalten."));
     assert!(live.contains("class=\"bereichszeile papierzeile\""));
+    let gemeinsame_sperre = "Not-Halt für Papier und Echtgeld ist gesetzt.";
+    let einstiege = [
+        ("/", "Gemeinsam", false, false),
+        ("/papier/", "Papiergeld", true, false),
+        ("/echt/", "Echtgeld", false, true),
+    ];
+    for (pfad, _, _, _) in einstiege {
+        assert!(!get(&d, pfad, zeit).contains(gemeinsame_sperre), "{pfad}");
+    }
     let nothalt = formular_post("/not-halt", &format!("t={TOKEN}"));
     assert_eq!(status(&behandle(&d, &attrappe, &nothalt, zeit))?, 303);
     let live = get(&d, "/teil/gemeinsam", zeit);
-    assert_eq!(
-        live.matches("Not-Halt für Papier und Echtgeld ist gesetzt.")
-            .count(),
-        2
-    );
+    assert_eq!(live.matches(gemeinsame_sperre).count(), 2);
+    for (pfad, bereich, papier, echt) in einstiege {
+        let html = get(&d, pfad, zeit);
+        assert!(
+            html.contains(bereich) && html.contains(gemeinsame_sperre),
+            "{pfad}"
+        );
+        assert!(
+            !html.contains(papierkonto) && !html.contains(echtkonto),
+            "{pfad}"
+        );
+        assert_eq!(html.contains("••••1234"), papier, "{pfad}");
+        assert_eq!(html.contains("U…6789"), echt, "{pfad}");
+    }
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}
+
+#[test]
+fn fehlerseiten_zeigen_denselben_bereich_wie_der_einstieg() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let d = dienst(wurzel.clone(), false);
+    let zeit = donnerstag(12, 0)?;
+    let attrappe = Attrappe::default();
+    for (einstieg, formular, rahmen) in [
+        (
+            "/aufgaben",
+            "/aufgaben/ntfy-app",
+            "<p class=\"gemeinsam-kopf\">Gemeinsam</p>",
+        ),
+        (
+            "/papier/einrichtung",
+            "/ibkr-papier",
+            "<html lang=\"de\" data-betriebsprofil=\"papiergeld\">",
+        ),
+        (
+            "/echt/einrichtung",
+            "/echt/einrichtung",
+            "<html lang=\"de\" data-betriebsprofil=\"echtgeld\">",
+        ),
+    ] {
+        let normal = get(&d, einstieg, zeit);
+        assert!(normal.starts_with("HTTP/1.1 200 ") && normal.contains(rahmen));
+        let fremd = anfrage("GET", einstieg, &[("Host", "fremd.invalid")], "");
+        let formular = formular_post(formular, "t=falsch");
+        for anfrage in [&fremd, &formular] {
+            let antwort = behandle(&d, &attrappe, anfrage, zeit);
+            assert_eq!(status(&antwort)?, 403);
+            let html = text(&antwort);
+            assert!(html.contains(rahmen), "{}", anfrage.pfad);
+            if einstieg == "/aufgaben" {
+                assert!(!html.contains("data-betriebsprofil=\"papiergeld\""));
+                assert!(!html.contains("data-betriebsprofil=\"echtgeld\""));
+            }
+        }
+    }
     fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
 }
 

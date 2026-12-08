@@ -661,9 +661,8 @@ fn weg_zum_echtgeld(s: &mut String, stand: Papierstand<'_>, jetzt: Zeitpunkt) {
     }
     s.push_str(
         "<dt>Technische Abnahme</dt><dd>Ausstehend</dd>\
-         <dt>Deine Echtgeldfreigabe</dt><dd>Ausstehend</dd>\
-         <dt><a href=\"/echt/einrichtung#ki-einstellungen\">Echtgeld-KI-Budget festlegen</a></dt>\
-         <dd>0 € je Berater. Freigabe per Windows Hello ausstehend.</dd></dl>",
+         <dt>Deine Echtgeldfreigabe</dt><dd>Ausstehend</dd></dl>\
+         <p><a href=\"/echt/einrichtung#ki-einstellungen\">Echtgeld-KI-Budget festlegen</a></p>",
     );
     if let Papierstand::Gelesen(n, reihe) = stand
         && n.eingerichtet()

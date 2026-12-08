@@ -20,7 +20,7 @@ pub(crate) fn speichern(d: &Dienst, formular: &[(String, String)]) -> Vec<u8> {
         (Some("ja"), Some("ja")) => "gratisprojekt=ja\n",
         (Some("nein"), _) => "gratisprojekt=nein\n",
         _ => {
-            return seiten::fehler(
+            return seiten::gemeinsamer_fehler(
                 400,
                 "Bestätige für Gemini ein Gratis-Projekt ohne Abrechnung.",
             );
@@ -31,7 +31,7 @@ pub(crate) fn speichern(d: &Dienst, formular: &[(String, String)]) -> Vec<u8> {
             d.sperre().lage_veraltet = true;
             umleitung("/einrichtung#zusatz")
         }
-        Err(_) => seiten::fehler(500, "Gemini-Einstellung nicht gespeichert."),
+        Err(_) => seiten::gemeinsamer_fehler(500, "Gemini-Einstellung nicht gespeichert."),
     }
 }
 

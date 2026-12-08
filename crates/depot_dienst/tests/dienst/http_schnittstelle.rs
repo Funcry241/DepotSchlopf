@@ -42,14 +42,26 @@ fn http_lehnt_unklare_anfragen_ab() {
 
 #[test]
 fn fehler_im_rumpf_behaelt_das_profil_der_anfragezeile() {
-    for (pfad, echt) in [
-        ("/echt/halt?x=1", true),
-        ("/papier/halt", false),
-        ("/echtgeld", false),
+    use seiten::{Betriebsprofil, Seitenbereich};
+
+    for (pfad, erwartet) in [
+        (
+            "/echt/halt?x=1",
+            Seitenbereich::Geld(Betriebsprofil::Echtgeld),
+        ),
+        (
+            "/papier/halt",
+            Seitenbereich::Geld(Betriebsprofil::Papiergeld),
+        ),
+        ("/einrichtung", Seitenbereich::Gemeinsam),
+        ("/echtgeld", Seitenbereich::Gemeinsam),
     ] {
         let roh = format!("POST {pfad} HTTP/1.1\r\nContent-Length: 99999\r\n\r\n");
-        assert!(matches!(http::lies_mit_profil(&mut roh.as_bytes()),
-            Err((LeseFehler::ZuGross, Some(profil))) if matches!(profil, seiten::Betriebsprofil::Echtgeld) == echt));
+        assert_eq!(
+            http::lies_mit_profil(&mut roh.as_bytes()),
+            Err((LeseFehler::ZuGross, Some(erwartet))),
+            "{pfad}"
+        );
     }
 }
 
