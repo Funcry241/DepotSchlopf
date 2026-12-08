@@ -1,0 +1,26 @@
+klasse: Funktion
+zweck: KI-Budgets je Kontobereich gemeinsam prüfen und mit Windows Hello bestätigen
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/bereichsweb.rs
+crates/depot_dienst/src/hello.rs
+crates/depot_dienst/src/hello/budget.rs
+crates/depot_dienst/src/hello/budget/beleg.rs
+crates/depot_dienst/src/hello/budget/tests.rs
+crates/depot_dienst/src/hello/webauthn.rs
+crates/depot_dienst/src/hello/webauthn/tests.rs
+crates/depot_dienst/src/ki_einstellungen.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/dienst/einrichtung.rs
+crates/depot_dienst/tests/dienst/ki_budget.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/dienst/main.rs
+crates/depot_dienst/tests/update.rs
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/datei/ki_bereichsprobe.rs
+crates/depot_journal/src/kasse.rs
+crates/depot_journal/src/ki_einstellungen.rs
+crates/depot_journal/src/stand.rs
+crates/depot_journal/src/vorbereitung.rs
+crates/depot_sim/src/vorschau.rs
+docs/e3-windows-hello.md

@@ -38,7 +38,9 @@ Der Dienst liest den maßgeblichen Zustand unter der Aktionssperre erneut und ü
 
 Vor der ersten wirksamen Änderung wird die Budgetaufteilung für Papiergeld und Echtgeld als ein Paket gespeichert. Pro KI sind beide Anteile nichtnegativ und ergeben zusammen höchstens 20 € im Monat. Die Seite zeigt den noch zuteilbaren Betrag. Eine Erhöhung des Echtgeldanteils oberhalb dieses Rests benötigt im selben Vorgang eine passende Verringerung des Papiergeldanteils.
 
-Das Kassenbuch prüft und reserviert unter derselben Sperre den Anteil des jeweiligen Bereichs und die gemeinsamen Monats- und Jahresgrenzen. Neue Buchungen nennen den Bereich. Altbuchungen werden Papiergeld zugerechnet und zählen weiter gegen das gemeinsame Budget. Offene Reservierungen zählen in voller Höhe. Eine neue Aufteilung muss bestehende Buchungen und Reservierungen des Monats decken.
+Das Kassenbuch prüft und reserviert unter derselben Sperre den Anteil des jeweiligen Bereichs und die gemeinsamen Monats- und Jahresgrenzen. Buchungen nach der ersten bestätigten Aufteilung nennen den Bereich. Frühere Buchungen zählen zum Papierbudget und zum gemeinsamen Budget. Offene Reservierungen zählen in voller Höhe. Eine neue Aufteilung muss bestehende Buchungen und Reservierungen des Monats decken.
+
+Unter **Einrichtung → KI-Profil Echtgeld → KI-Budgets aufteilen** richtet Otter den Schlüssel für die Budgetfreigabe ein. Danach erfasst er die beiden Anteile je Berater. Vor der Bestätigung zeigt DepotSchlopf die vier Beträge noch einmal an. Der Dienst übernimmt die Aufteilung und den zugehörigen Freigabebeleg in einem Schreibvorgang unter der Sperre des gemeinsamen Kassenbuchs. Die Freigabe gilt für diese Aufteilung.
 
 ## Abnahme vor wirksamen Freigaben
 

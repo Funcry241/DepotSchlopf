@@ -40,17 +40,19 @@ pub fn pruefe_budget(
     let zyklus = papiertag::tagnummer(datum).ok_or("Ungültiger Kostentag")?;
     kasse
         .pruefe_simulationslauf(datum, zyklus, AUFRUFE_JE_BERATER, auswahl)
-        .map_err(|(wer, grund)| {
-            let grund = match grund {
-                Sperre::TagVoll | Sperre::ZyklusVoll => "Aufrufgrenze für heute erreicht".into(),
-                Sperre::MonatVoll => "Monatliche Aufrufgrenze erreicht".into(),
-                Sperre::MonatsbudgetErschoepft => "Monatsbudget ausgeschöpft".into(),
-                Sperre::JahresbudgetErschoepft => "Jahresbudget ausgeschöpft".into(),
-                Sperre::ErstmeinungReserviert => "Budget für reguläre Beratungen reserviert".into(),
-                sonst => format!("{sonst:?}"),
-            };
-            format!("Budget für den ganzen Lauf bei {wer:?} nicht verfügbar. {grund}.")
-        })
+        .map_err(budgetfehler)
+}
+
+fn budgetfehler((wer, grund): (BeraterId, Sperre)) -> String {
+    let grund = match grund {
+        Sperre::TagVoll | Sperre::ZyklusVoll => "Aufrufgrenze für heute erreicht".into(),
+        Sperre::MonatVoll => "Monatliche Aufrufgrenze erreicht".into(),
+        Sperre::MonatsbudgetErschoepft => "Monatsbudget ausgeschöpft".into(),
+        Sperre::JahresbudgetErschoepft => "Jahresbudget ausgeschöpft".into(),
+        Sperre::ErstmeinungReserviert => "Budget für reguläre Beratungen reserviert".into(),
+        sonst => format!("{sonst:?}"),
+    };
+    format!("Budget für den ganzen Lauf bei {wer:?} nicht verfügbar. {grund}.")
 }
 
 struct Budget {
@@ -80,12 +82,10 @@ impl Budget {
             modell(BeraterId::Dachs, dachs)?,
             modell(BeraterId::Maus, maus)?,
         ];
-        pruefe_budget(j.stand().ki(), datum, modelle)
-            .map_err(|grund| format!("Simulation nicht gestartet. {grund}"))?;
-        Ok(Self {
-            datum,
-            zyklus: papiertag::tagnummer(datum).ok_or("Ungültiger Kostentag")?,
-        })
+        let zyklus = papiertag::tagnummer(datum).ok_or("Ungültiger Kostentag")?;
+        j.pruefe_ki_simulationslauf(datum, zyklus, AUFRUFE_JE_BERATER, modelle)
+            .map_err(|fehler| format!("Simulation nicht gestartet. {}", budgetfehler(fehler)))?;
+        Ok(Self { datum, zyklus })
     }
 
     fn frage<T>(

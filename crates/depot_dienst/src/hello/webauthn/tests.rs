@@ -3,9 +3,9 @@ use super::*;
 use ring::{rand::SystemRandom, signature::KeyPair as _};
 
 const CHALLENGE: [u8; 32] = [7; 32];
-const KENNUNG: &[u8] = b"e3-test-kennung";
+pub(in crate::hello) const KENNUNG: &[u8] = b"e3-test-kennung";
 
-fn clientdaten_fuer(art: &str, origin: &str, challenge: &[u8; 32]) -> String {
+pub(in crate::hello) fn clientdaten_fuer(art: &str, origin: &str, challenge: &[u8; 32]) -> String {
     let challenge = base64url(challenge).unwrap_or_default();
     format!(
         r#"{{"type":"{art}","origin":"{origin}","challenge":"{challenge}","crossOrigin":false}}"#
@@ -16,7 +16,7 @@ fn clientdaten(art: &str, origin: &str) -> String {
     clientdaten_fuer(art, origin, &CHALLENGE)
 }
 
-fn schluessel() -> Result<signature::EcdsaKeyPair, ring::error::Unspecified> {
+pub(in crate::hello) fn schluessel() -> Result<signature::EcdsaKeyPair, ring::error::Unspecified> {
     let zufall = SystemRandom::new();
     let algorithmus = &signature::ECDSA_P256_SHA256_ASN1_SIGNING;
     let pkcs8 = signature::EcdsaKeyPair::generate_pkcs8(algorithmus, &zufall)?;
@@ -27,14 +27,14 @@ fn schluessel() -> Result<signature::EcdsaKeyPair, ring::error::Unspecified> {
     )?)
 }
 
-fn authentifikatordaten(rp: &[u8], flags: u8, zaehler: u32) -> Vec<u8> {
+pub(in crate::hello) fn authentifikatordaten(rp: &[u8], flags: u8, zaehler: u32) -> Vec<u8> {
     let mut daten = digest::digest(&digest::SHA256, rp).as_ref().to_vec();
     daten.push(flags);
     daten.extend_from_slice(&zaehler.to_be_bytes());
     daten
 }
 
-fn attestierung(
+pub(in crate::hello) fn attestierung(
     schluessel: &signature::EcdsaKeyPair,
     rp: &[u8],
     flags: u8,
@@ -59,7 +59,7 @@ fn attestierung(
     Ok(objekt)
 }
 
-fn signiere(
+pub(in crate::hello) fn signiere(
     schluessel: &signature::EcdsaKeyPair,
     clientdaten: &[u8],
     authdaten: &[u8],

@@ -155,6 +155,7 @@
   // Doppelklicks: Ein abgesendetes Formular sperrt seinen Knopf. Der Dienst lehnt doppelte
   // Aufträge ohnehin ab; so sieht man sofort, dass der Klick angekommen ist.
   document.addEventListener("submit", function (e) {
+    if (e.target.dataset.kiBudget !== undefined) { return; }
     if (andererStart) { e.preventDefault(); return; }
     if (e.target.dataset.estrImport !== undefined) {
       e.preventDefault();
@@ -598,17 +599,10 @@ function zeichneLernkurve(svg, epochen) {
   svgElement(svg, "text", {x:425, y:196, fill:"currentColor", "font-size":13}, "Epoche");
 }
 
-(function windowsHelloProbe() {
-  const bereich = document.getElementById("hello-probe");
-  if (!bereich) { return; }
-  const knopf = document.getElementById("hello-knopf");
-  const aktion = document.getElementById("hello-aktion");
-  const status = document.getElementById("hello-status");
-  let anfrage = null;
-
+const windowsHello = (function () {
   function hexZuBytes(wert, maxBytes) {
     if (typeof wert !== "string" || wert.length % 2 !== 0 || wert.length > maxBytes * 2 || !/^[0-9a-f]+$/.test(wert)) {
-      throw new Error("Ungültige Testanfrage");
+      throw new Error("Ungültige Windows-Hello-Anfrage");
     }
     return Uint8Array.from(wert.match(/../g), paar => Number.parseInt(paar, 16));
   }
@@ -617,17 +611,86 @@ function zeichneLernkurve(svg, epochen) {
     return Array.from(new Uint8Array(wert), byte => byte.toString(16).padStart(2, "0")).join("");
   }
 
-  async function senden(pfad, felder) {
-    const antwort = await fetch("/echt/windows-hello/" + pfad, {
+  function verfuegbar() {
+    return window.isSecureContext && window.location.origin === "http://localhost:47410" &&
+      window.PublicKeyCredential && navigator.credentials;
+  }
+
+  async function senden(pfad, token, felder) {
+    const antwort = await fetch(pfad, {
       method: "POST",
       mode: "same-origin",
       credentials: "omit",
       redirect: "error",
-      body: new URLSearchParams({ t: bereich.dataset.token, ...felder })
+      body: new URLSearchParams({ t: token, ...felder })
     });
-    if (!antwort.ok) { throw new Error("Windows-Hello-Probe abgelehnt"); }
+    if (!antwort.ok) {
+      const hinweis = (antwort.headers.get("content-type") || "").startsWith("text/plain")
+        ? (await antwort.text()).trim().slice(0, 320) : "";
+      throw new Error(hinweis || "Die Windows-Hello-Anfrage wurde abgelehnt.");
+    }
     return antwort;
   }
+
+  function vorbereiteNachweis(daten, name, anzeige) {
+    const challenge = hexZuBytes(daten.challenge, 32);
+    if (challenge.length !== 32) { throw new Error("Ungültige Challenge"); }
+    if (daten.art === "registrieren") {
+      return { registrieren: true, optionen: {
+        challenge,
+        rp: { id: "localhost", name: anzeige },
+        user: { id: challenge, name, displayName: anzeige },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        authenticatorSelection: {
+          authenticatorAttachment: "platform",
+          residentKey: "discouraged",
+          userVerification: "required"
+        },
+        attestation: "none"
+      } };
+    }
+    if (daten.art === "bestaetigen") {
+      return { registrieren: false, optionen: {
+        challenge,
+        rpId: "localhost",
+        userVerification: "required",
+        allowCredentials: [{ type: "public-key", id: hexZuBytes(daten.kennung, 1024), transports: ["internal"] }]
+      } };
+    }
+    throw new Error("Ungültige Windows-Hello-Aktion");
+  }
+
+  async function nachweis({ registrieren, optionen }) {
+    const credential = registrieren
+      ? await navigator.credentials.create({ publicKey: optionen })
+      : await navigator.credentials.get({ publicKey: optionen });
+    if (!credential || credential.type !== "public-key" || credential.authenticatorAttachment === "cross-platform") {
+      throw new Error("Windows-Hello-Antwort fehlt.");
+    }
+    const antwort = credential.response;
+    const felder = {
+      clientdaten: bytesZuHex(antwort.clientDataJSON),
+      kennung: bytesZuHex(credential.rawId)
+    };
+    if (registrieren) {
+      felder.attestierung = bytesZuHex(antwort.attestationObject);
+    } else {
+      felder.authentifikatordaten = bytesZuHex(antwort.authenticatorData);
+      felder.signatur = bytesZuHex(antwort.signature);
+    }
+    return felder;
+  }
+
+  return { verfuegbar, senden, vorbereiteNachweis, nachweis };
+})();
+
+(function windowsHelloProbe() {
+  const bereich = document.getElementById("hello-probe");
+  if (!bereich?.dataset?.token) { return; }
+  const knopf = document.getElementById("hello-knopf");
+  const aktion = document.getElementById("hello-aktion");
+  const status = document.getElementById("hello-status");
+  let anfrage = null;
 
   async function vorbereiten(meldung = "", klasse = "") {
     anfrage = null;
@@ -635,35 +698,11 @@ function zeichneLernkurve(svg, epochen) {
     status.className = klasse;
     status.textContent = meldung || "Windows Hello wird vorbereitet …";
     try {
-      const antwort = await senden("anfrage", {});
+      const antwort = await windowsHello.senden("/echt/windows-hello/anfrage", bereich.dataset.token, {});
       const daten = await antwort.json();
-      const challenge = hexZuBytes(daten.challenge, 32);
-      if (challenge.length !== 32) { throw new Error("Ungültige Challenge"); }
-      if (daten.art === "registrieren") {
-        aktion.textContent = "Testschlüssel für DepotSchlopf einrichten";
-        anfrage = { registrieren: true, optionen: {
-          challenge,
-          rp: { id: "localhost", name: "DepotSchlopf Hello-Probe" },
-          user: { id: challenge, name: "hello-probe", displayName: "DepotSchlopf Hello-Probe" },
-          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-          authenticatorSelection: {
-            authenticatorAttachment: "platform",
-            residentKey: "discouraged",
-            userVerification: "required"
-          },
-          attestation: "none"
-        } };
-      } else if (daten.art === "bestaetigen") {
-        aktion.textContent = "Testfreigabe für DepotSchlopf bestätigen";
-        anfrage = { registrieren: false, optionen: {
-          challenge,
-          rpId: "localhost",
-          userVerification: "required",
-          allowCredentials: [{ type: "public-key", id: hexZuBytes(daten.kennung, 1024), transports: ["internal"] }]
-        } };
-      } else {
-        throw new Error("Ungültige Testaktion");
-      }
+      anfrage = windowsHello.vorbereiteNachweis(daten, "hello-probe", "DepotSchlopf Hello-Probe");
+      aktion.textContent = anfrage.registrieren
+        ? "Testschlüssel für DepotSchlopf einrichten" : "Testfreigabe für DepotSchlopf bestätigen";
       status.textContent = meldung;
       knopf.textContent = "Mit Windows Hello bestätigen";
     } catch (_) {
@@ -678,31 +717,15 @@ function zeichneLernkurve(svg, epochen) {
   async function bestaetigen() {
     if (knopf.disabled) { return; }
     if (!anfrage) { await vorbereiten(); return; }
-    const { registrieren, optionen } = anfrage;
+    const vorhaben = anfrage;
     anfrage = null;
     knopf.disabled = true;
     status.className = "";
     status.textContent = "Windows Hello wird geöffnet …";
     try {
-      const credential = registrieren
-        ? await navigator.credentials.create({ publicKey: optionen })
-        : await navigator.credentials.get({ publicKey: optionen });
-      if (!credential || credential.type !== "public-key" || credential.authenticatorAttachment === "cross-platform") {
-        throw new Error("Windows-Hello-Antwort fehlt");
-      }
-      const antwort = credential.response;
-      const felder = {
-        clientdaten: bytesZuHex(antwort.clientDataJSON),
-        kennung: bytesZuHex(credential.rawId)
-      };
-      if (registrieren) {
-        felder.attestierung = bytesZuHex(antwort.attestationObject);
-      } else {
-        felder.authentifikatordaten = bytesZuHex(antwort.authenticatorData);
-        felder.signatur = bytesZuHex(antwort.signature);
-      }
-      await senden("antwort", felder);
-      await vorbereiten(registrieren ? "Testschlüssel eingerichtet." : "Testfreigabe bestätigt.", "gut");
+      const felder = await windowsHello.nachweis(vorhaben);
+      await windowsHello.senden("/echt/windows-hello/antwort", bereich.dataset.token, felder);
+      await vorbereiten(vorhaben.registrieren ? "Testschlüssel eingerichtet." : "Testfreigabe bestätigt.", "gut");
     } catch (fehler) {
       const meldung = fehler && fehler.name === "NotAllowedError"
         ? "Windows Hello wurde abgebrochen oder ist gerade nicht verfügbar."
@@ -711,7 +734,7 @@ function zeichneLernkurve(svg, epochen) {
     }
   }
 
-  if (!window.isSecureContext || window.location.origin !== "http://localhost:47410" || !window.PublicKeyCredential || !navigator.credentials) {
+  if (!windowsHello.verfuegbar()) {
     status.className = "offen";
     status.textContent = "Öffne die Probe auf diesem Windows-Rechner mit einem Browser, der Windows Hello unterstützt.";
     return;
@@ -719,4 +742,144 @@ function zeichneLernkurve(svg, epochen) {
 
   knopf.addEventListener("click", bestaetigen);
   void vorbereiten();
+})();
+
+(function kiBudgets() {
+  const bereich = document.getElementById("ki-budget");
+  if (!bereich?.dataset?.token) { return; }
+  const formular = bereich.querySelector("form[data-ki-budget]");
+  const vorbereiten = document.getElementById("ki-budget-vorbereiten");
+  const bestaetigen = document.getElementById("ki-budget-bestaetigen");
+  const vorschlag = document.getElementById("ki-budget-vorschlag");
+  const status = document.getElementById("ki-budget-status");
+  const eingaben = Array.from(formular.querySelectorAll("input"));
+  const berater = Array.from(formular.querySelectorAll("[data-budget-berater]"));
+  const deckel = Number(bereich.dataset.deckel);
+  const schluessel = bereich.dataset.schluessel === "true";
+  const format = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+  let anfrage = null;
+  let inArbeit = false;
+
+  function melden(text, klasse = "") {
+    status.className = klasse;
+    status.textContent = text;
+  }
+
+  function cent(eingabe) {
+    const wert = eingabe.value.trim();
+    if (!/^[0-9]{1,2}(?:[,.][0-9]{1,2})?$/.test(wert)) { return null; }
+    const [euro, nachkomma = ""] = wert.split(/[,.]/);
+    return Number(euro) * 100 + Number(nachkomma.padEnd(2, "0"));
+  }
+
+  function restePruefen() {
+    let gueltig = true;
+    for (const zeile of berater) {
+      const [papier, echt] = Array.from(zeile.querySelectorAll("input"), cent);
+      const rest = zeile.querySelector("[data-budget-rest]");
+      if (papier === null || echt === null || papier + echt > deckel) {
+        gueltig = false;
+        rest.textContent = papier === null || echt === null ? "–" : "Monatslimit überschritten";
+      } else {
+        rest.textContent = format.format((deckel - papier - echt) / 100);
+      }
+    }
+    vorbereiten.disabled = inArbeit || !gueltig;
+    return gueltig;
+  }
+
+  function eingabeabdruck() {
+    return JSON.stringify(eingaben.map(eingabe => eingabe.value));
+  }
+
+  function vorschlagLoeschen() {
+    anfrage = null;
+    bestaetigen.disabled = true;
+    bestaetigen.hidden = true;
+    vorschlag.hidden = true;
+    vorschlag.textContent = "";
+  }
+
+  function arbeite(aktiv) {
+    inArbeit = aktiv;
+    eingaben.forEach(eingabe => { eingabe.disabled = aktiv; });
+    if (schluessel) { restePruefen(); }
+    else { vorbereiten.disabled = aktiv; }
+  }
+
+  if (!windowsHello.verfuegbar()) {
+    melden("Öffne die Budgetaufteilung auf diesem Windows-Rechner mit einem Browser, der Windows Hello unterstützt.", "offen");
+    return;
+  }
+
+  formular.addEventListener("input", function () {
+    if (anfrage) {
+      vorschlagLoeschen();
+      melden("Prüfe die geänderte Aufteilung erneut.");
+    } else {
+      melden("");
+    }
+    restePruefen();
+  });
+
+  formular.addEventListener("submit", async function (ereignis) {
+    ereignis.preventDefault();
+    if (inArbeit || vorbereiten.disabled || (schluessel && !restePruefen())) { return; }
+    vorschlagLoeschen();
+    const abdruck = eingabeabdruck();
+    const felder = Object.fromEntries(eingaben.map(eingabe => [eingabe.name, String(cent(eingabe))]));
+    arbeite(true);
+    melden(schluessel ? "Aufteilung wird geprüft …" : "Schlüsselregistrierung wird vorbereitet …");
+    try {
+      const antwort = await windowsHello.senden("/echt/ki-budget/anfrage", bereich.dataset.token, felder);
+      const daten = await antwort.json();
+      if (daten.art !== (schluessel ? "bestaetigen" : "registrieren") ||
+          typeof daten.meldung !== "string" || !daten.meldung.trim() || eingabeabdruck() !== abdruck) {
+        throw new Error("Prüfe die Aufteilung erneut.");
+      }
+      anfrage = { ...windowsHello.vorbereiteNachweis(daten, "ki-budget", "DepotSchlopf KI-Budget"), abdruck };
+      vorschlag.textContent = daten.meldung;
+      vorschlag.hidden = false;
+      bestaetigen.hidden = false;
+      bestaetigen.disabled = false;
+      melden("");
+    } catch (fehler) {
+      melden(fehler.message || "Die Anfrage konnte nicht geprüft werden.", "offen");
+    } finally {
+      arbeite(false);
+    }
+  });
+
+  bestaetigen.addEventListener("click", async function () {
+    if (inArbeit || bestaetigen.disabled || !anfrage) { return; }
+    const vorhaben = anfrage;
+    anfrage = null;
+    bestaetigen.disabled = true;
+    if (eingabeabdruck() !== vorhaben.abdruck) {
+      vorschlagLoeschen();
+      melden("Prüfe die geänderte Aufteilung erneut.", "offen");
+      return;
+    }
+    arbeite(true);
+    melden("Windows Hello wird geöffnet …");
+    try {
+      const felder = await windowsHello.nachweis(vorhaben);
+      if (eingabeabdruck() !== vorhaben.abdruck) { throw new Error("Prüfe die geänderte Aufteilung erneut."); }
+      await windowsHello.senden("/echt/ki-budget/antwort", bereich.dataset.token, felder);
+      if (vorhaben.registrieren) {
+        window.location.reload();
+        return;
+      }
+      melden("Budgetaufteilung gespeichert.", "gut");
+    } catch (fehler) {
+      melden(fehler.name === "NotAllowedError"
+        ? "Windows Hello wurde abgebrochen oder ist gerade nicht verfügbar."
+        : fehler.message || "Die Bestätigung konnte nicht geprüft werden.", "offen");
+    } finally {
+      vorschlagLoeschen();
+      arbeite(false);
+    }
+  });
+
+  arbeite(false);
 })();

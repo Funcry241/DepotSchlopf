@@ -164,7 +164,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                 format!(
                     "<p>{}</p>{}",
                     crate::hello::testlink(),
-                    crate::ki_einstellungen::echt_einrichtung(),
+                    crate::ki_einstellungen::echt_einrichtung(d),
                 )
             } else {
                 String::new()

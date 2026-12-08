@@ -1,5 +1,6 @@
 //! Der lokale WebAuthn-Prüfstand hält seinen Zustand nur für diesen Dienststart.
 
+mod budget;
 mod oberflaeche;
 mod webauthn;
 
@@ -10,6 +11,8 @@ use ring::rand::{SecureRandom, SystemRandom};
 use crate::http::{self, Anfrage};
 use crate::werkbank::Dienst;
 use webauthn::Zugang;
+
+pub(crate) use budget::BudgetFreigabe;
 
 pub(super) const ORIGIN: &str = "http://localhost:47410";
 pub(super) const RP_ID: &str = "localhost";
@@ -78,7 +81,7 @@ pub(crate) fn testlink() -> &'static str {
 
 pub(super) fn behandle(d: &Dienst, a: &Anfrage) -> Option<Vec<u8>> {
     if !matches!(a.pfad.as_str(), SEITE | ANFRAGE | ANTWORT) {
-        return None;
+        return budget::behandle(d, a);
     }
     if a.methode == "GET" && a.pfad == SEITE && a.kopf("host") == Some(IP_HOST) {
         return Some(http::umleitung("http://localhost:47410/echt/windows-hello"));
@@ -139,8 +142,15 @@ fn hex_text(bytes: &[u8]) -> String {
 fn hex_feld(f: &[(String, String)], name: &str, max_bytes: usize) -> Option<Vec<u8>> {
     let mut werte = f.iter().filter(|(feld, _)| feld == name);
     let (_, text) = werte.next()?;
+    if werte.next().is_some() {
+        return None;
+    }
+    lies_hex(text, max_bytes)
+}
+
+fn lies_hex(text: &str, max_bytes: usize) -> Option<Vec<u8>> {
     let (paare, rest) = text.as_bytes().as_chunks::<2>();
-    if werte.next().is_some() || !rest.is_empty() || paare.is_empty() || paare.len() > max_bytes {
+    if !rest.is_empty() || paare.is_empty() || paare.len() > max_bytes {
         return None;
     }
     paare

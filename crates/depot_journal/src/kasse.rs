@@ -19,6 +19,7 @@ use depot_ki::{
     Buchung, Datum, KiDeckel, KiGrenzen, Sperre, grenzabdruck, pruefe, pruefe_simulation,
 };
 
+use crate::ki_einstellungen::{KiBudgetPaket, KiKontobereich};
 use crate::neurofrage::{NeuroAuftragId, NeuroErgebnis, NeuroRunde, NeuroSperre, NeuroVersuch};
 use crate::stand::{datum_text, lies_abschluss, lies_datum};
 
@@ -275,12 +276,32 @@ pub(crate) fn buchung_fuer(b: &Buchung, zweck: KiZweck, auswahl: Option<Modellwa
     }
 }
 
+pub(crate) fn bereichsbeleg(inhalt: String, bereich: Option<KiKontobereich>) -> String {
+    let bereich = match bereich {
+        Some(KiKontobereich::Papier) => "papier",
+        Some(KiKontobereich::Echt) => "echt",
+        None => return inhalt,
+    };
+    format!("{inhalt};bereich={bereich}")
+}
+
+/// Ältere Buchungen haben keinen Bereich im Beleg und zählen zum Papierbudget.
+pub(crate) fn lies_bereichsbeleg(inhalt: &str) -> Option<(&str, KiKontobereich)> {
+    match inhalt.rsplit_once(";bereich=") {
+        Some((text, "papier")) => Some((text, KiKontobereich::Papier)),
+        Some((text, "echt")) => Some((text, KiKontobereich::Echt)),
+        Some(_) => None,
+        None => Some((inhalt, KiKontobereich::Papier)),
+    }
+}
+
 /// Das Kassenbuch, wie es aus dem Journal folgt.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KiStand {
     /// Der zuletzt eingetragene Grenzabdruck.
     abdruck: Option<String>,
     buchungen: Vec<Buchung>,
+    bereiche: Vec<KiKontobereich>,
     obergrenzen: Vec<Cent>,
     abgerechnet: std::collections::BTreeSet<usize>,
     aufrufe: std::collections::BTreeMap<usize, crate::KiAufruf>,
@@ -301,6 +322,48 @@ pub struct KiKostenfenster {
 impl KiStand {
     pub fn buchungen(&self) -> &[Buchung] {
         &self.buchungen
+    }
+
+    pub fn buchungsbereich(&self, nr: usize) -> Option<KiKontobereich> {
+        self.bereiche.get(nr).copied()
+    }
+
+    /// Istkosten abgerechneter Buchungen und Höchstkosten noch offener Reservierungen.
+    pub fn bereich_monatskosten(
+        &self,
+        berater: BeraterId,
+        datum: Datum,
+        bereich: KiKontobereich,
+    ) -> Result<Cent, Sperre> {
+        self.buchungen
+            .iter()
+            .zip(&self.bereiche)
+            .filter(|(b, zuordnung)| {
+                **zuordnung == bereich
+                    && b.berater == berater
+                    && b.datum.jahr() == datum.jahr()
+                    && b.datum.monat() == datum.monat()
+            })
+            .map(|(b, _)| b.reserviert)
+            .try_fold(Cent::NULL, Cent::checked_add)
+            .ok_or(Sperre::Rechenfehler)
+    }
+
+    pub(crate) fn pruefe_bereichsbudget(
+        &self,
+        bereich: KiKontobereich,
+        buchung: &Buchung,
+        paket: KiBudgetPaket,
+    ) -> Result<(), Sperre> {
+        let kosten = self
+            .bereich_monatskosten(buchung.berater, buchung.datum, bereich)?
+            .checked_add(buchung.reserviert)
+            .ok_or(Sperre::Rechenfehler)?;
+        if kosten > paket.fuer_bereich(buchung.berater, bereich) {
+            Err(Sperre::MonatsbudgetErschoepft)
+        } else {
+            Ok(())
+        }
     }
 
     /// Belegter Zweck und Abrechnungsstatus zu einer Buchungsnummer.
@@ -410,6 +473,7 @@ impl KiStand {
 
     pub(crate) fn pruefe_tageslimit(
         &self,
+        bereich: KiKontobereich,
         berater: BeraterId,
         datum: Datum,
         zweck: KiZweck,
@@ -427,8 +491,12 @@ impl KiStand {
             .buchungen
             .iter()
             .zip(&self.zwecke)
-            .filter(|(b, zweck)| {
-                b.berater == berater && b.datum == datum && **zweck != KiZweck::Simulation
+            .zip(&self.bereiche)
+            .filter(|((b, zweck), zuordnung)| {
+                **zuordnung == bereich
+                    && b.berater == berater
+                    && b.datum == datum
+                    && **zweck != KiZweck::Simulation
             })
             .count();
         if heute >= einstellung.max_aufrufe {
@@ -486,18 +554,26 @@ impl KiStand {
         Ok((buchung, deckel, zweck, wahl))
     }
 
-    fn buche_wiederholung(&mut self, text: &str, ursprung: &str) -> Result<KiZweck, String> {
+    fn buche_wiederholung(
+        &mut self,
+        text: &str,
+        ursprung: &str,
+        bereich: KiKontobereich,
+    ) -> Result<KiZweck, String> {
         let erste = ursprung
             .parse::<usize>()
             .map_err(|_| "Erste Buchung unlesbar")?;
         let (b, _, zweck, wahl) = self
             .wiederholung_fuer(erste)
             .map_err(|s| format!("{s:?}"))?;
-        if buchung_text_mit_modell(&b, Some(wahl)) != text || erste.to_string() != ursprung {
+        if buchung_text_mit_modell(&b, Some(wahl)) != text
+            || erste.to_string() != ursprung
+            || self.buchungsbereich(erste) != Some(bereich)
+        {
             return Err("Wiederholungsbuchung passt nicht zum ersten Aufruf".into());
         }
         self.wiederholungen.insert(erste, self.buchungen.len());
-        self.speichere_buchung(b, zweck, Some(wahl));
+        self.speichere_buchung(b, zweck, Some(wahl), bereich);
         Ok(zweck)
     }
 
@@ -510,8 +586,15 @@ impl KiStand {
         zweck: KiZweck,
         einstellung: BeraterEinstellung,
     ) -> Result<Cent, Sperre> {
-        self.naechste_mit_einstellung(berater, datum, zyklus, zweck, einstellung)
-            .map(|(buchung, _)| buchung.reserviert)
+        self.naechste_mit_einstellung(
+            KiKontobereich::Papier,
+            berater,
+            datum,
+            zyklus,
+            zweck,
+            einstellung,
+        )
+        .map(|(buchung, _)| buchung.reserviert)
     }
 
     /// Prüft alle Aufrufe einer Simulation gegen denselben Kassenstand.
@@ -523,14 +606,34 @@ impl KiStand {
         aufrufe_je_berater: u32,
         auswahl: [Modellwahl; 2],
     ) -> Result<(), (BeraterId, Sperre)> {
+        self.pruefe_simulationslauf_mit_budget(
+            datum,
+            zyklus,
+            aufrufe_je_berater,
+            auswahl,
+            KiBudgetPaket::default(),
+        )
+    }
+
+    pub(crate) fn pruefe_simulationslauf_mit_budget(
+        &self,
+        datum: Datum,
+        zyklus: u32,
+        aufrufe_je_berater: u32,
+        auswahl: [Modellwahl; 2],
+        paket: KiBudgetPaket,
+    ) -> Result<(), (BeraterId, Sperre)> {
         let mut vorschau = self.clone();
+        let bereich = KiKontobereich::Papier;
         for wahl in auswahl {
             for _ in 0..aufrufe_je_berater {
                 let zweck = KiZweck::Simulation;
                 let (buchung, _) = naechste_fuer(&vorschau, datum, zyklus, zweck, wahl)
                     .map_err(|grund| (wahl.modell().berater(), grund))?;
-                vorschau.buchungen.push(buchung);
-                vorschau.zwecke.push(zweck);
+                vorschau
+                    .pruefe_bereichsbudget(bereich, &buchung, paket)
+                    .map_err(|grund| (wahl.modell().berater(), grund))?;
+                vorschau.speichere_buchung(buchung, zweck, Some(wahl), bereich);
             }
         }
         Ok(())
@@ -538,13 +641,14 @@ impl KiStand {
 
     pub(crate) fn naechste_mit_einstellung(
         &self,
+        bereich: KiKontobereich,
         berater: BeraterId,
         datum: Datum,
         zyklus: u32,
         zweck: KiZweck,
         einstellung: BeraterEinstellung,
     ) -> Result<(Buchung, KiDeckel), Sperre> {
-        self.pruefe_tageslimit(berater, datum, zweck, einstellung)?;
+        self.pruefe_tageslimit(bereich, berater, datum, zweck, einstellung)?;
         let (buchung, deckel) = naechste_fuer(self, datum, zyklus, zweck, einstellung.auswahl)?;
         if zweck == KiZweck::Vorbereitung {
             self.pruefe_vorbereitungsrahmen(
@@ -638,11 +742,18 @@ impl KiStand {
     }
 
     /// Prueft eine Buchung nach den Regeln ihres Abschnitts und zaehlt sie.
-    pub(crate) fn buche(&mut self, inhalt: &str) -> Result<KiZweck, String> {
+    pub(crate) fn buche(
+        &mut self,
+        inhalt: &str,
+        bereich: KiKontobereich,
+    ) -> Result<KiZweck, String> {
         if let Some((text, ursprung)) = inhalt.rsplit_once(";wiederholung;") {
-            return self.buche_wiederholung(text, ursprung);
+            return self.buche_wiederholung(text, ursprung, bereich);
         }
         if let Some((buchung, zusatz)) = inhalt.rsplit_once(";neurofrage;") {
+            if bereich != KiKontobereich::Papier {
+                return Err("NeuroSchlopf-Auftrag ist kein Echtgeld-Aufruf".into());
+            }
             let (fall, rest) = zusatz.split_once(';').ok_or("NeuroSchlopf-Fall fehlt")?;
             let (runde, abdruck) = rest.split_once(';').ok_or("NeuroSchlopf-Runde fehlt")?;
             let runde = NeuroRunde::lies(runde).ok_or("NeuroSchlopf-Runde unbekannt")?;
@@ -656,7 +767,7 @@ impl KiStand {
                 .map_err(|e| format!("NeuroSchlopf-Auftrag: {e:?}"))?;
             let mut neu = self.clone();
             neu.abdruck(abdruck)?;
-            neu.buche_fuer(buchung, KiZweck::Neurofrage)?;
+            neu.buche_fuer(buchung, KiZweck::Neurofrage, bereich)?;
             neu.neurofragen.push(NeuroVersuch {
                 id,
                 wer: b.berater,
@@ -675,7 +786,7 @@ impl KiStand {
             if let Some((buchung, abdruck)) = inhalt.rsplit_once(marke) {
                 let mut neu = self.clone();
                 neu.abdruck(abdruck)?;
-                neu.buche_fuer(buchung, zweck)?;
+                neu.buche_fuer(buchung, zweck, bereich)?;
                 *self = neu;
                 return Ok(zweck);
             }
@@ -691,11 +802,16 @@ impl KiStand {
         if buchung_fuer(&b, zweck, auswahl) != inhalt {
             return Err("Buchung nicht in kanonischer Form".into());
         }
-        self.buche_fuer(text, zweck)?;
+        self.buche_fuer(text, zweck, bereich)?;
         Ok(zweck)
     }
 
-    pub(crate) fn buche_fuer(&mut self, inhalt: &str, zweck: KiZweck) -> Result<(), String> {
+    pub(crate) fn buche_fuer(
+        &mut self,
+        inhalt: &str,
+        zweck: KiZweck,
+        bereich: KiKontobereich,
+    ) -> Result<(), String> {
         let (b, auswahl) = lies_buchung_mit_modell(inhalt).ok_or("Buchung unlesbar")?;
         let Some(abschnitt) = &self.abdruck else {
             return Err("Buchung ohne Grenzabdruck".into());
@@ -715,14 +831,21 @@ impl KiStand {
             }
         }
         // Frueherer Abdruck: zaehlt, wird aber nicht nach heutigen Grenzen beurteilt.
-        self.speichere_buchung(b, zweck, auswahl);
+        self.speichere_buchung(b, zweck, auswahl, bereich);
         Ok(())
     }
 
-    fn speichere_buchung(&mut self, b: Buchung, zweck: KiZweck, auswahl: Option<Modellwahl>) {
+    fn speichere_buchung(
+        &mut self,
+        b: Buchung,
+        zweck: KiZweck,
+        auswahl: Option<Modellwahl>,
+        bereich: KiKontobereich,
+    ) {
         self.obergrenzen.push(b.reserviert);
         self.zwecke.push(zweck);
         self.modellwahlen.push(auswahl);
+        self.bereiche.push(bereich);
         self.buchungen.push(b);
     }
 }

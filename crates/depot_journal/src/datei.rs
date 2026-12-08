@@ -29,8 +29,12 @@ use depot_regelwerk::{GenehmigterAuftrag, Kennungsvergabe};
 use sha2::{Digest, Sha256};
 
 use crate::auftrag::{Meldung, meldung_text};
-use crate::kasse::{AufrufErlaubnis, grenzabdruck_fuer_auswahl, grenzabdruck_fuer_zweck};
-use crate::ki_einstellungen::KiKontobereich;
+use crate::kasse::{
+    AufrufErlaubnis, bereichsbeleg, grenzabdruck_fuer_auswahl, grenzabdruck_fuer_zweck,
+};
+use crate::ki_einstellungen::{
+    KiBudgetAenderung, KiBudgetStand, KiKontobereich, budget_laden, budget_schreiben,
+};
 use crate::kursbeleg::{KURSGRUNDLAGE, KursBeleg, kursbeleg_text};
 use crate::nachrichtbeleg::{NachrichtBeleg, nachrichtbeleg_text};
 use crate::neurofrage::{NeuroAufrufErlaubnis, NeuroAuftragId, NeuroErgebnis, NeuroSperre};
@@ -337,6 +341,7 @@ fn sichere(ziel: &Path, rest: &[u8]) -> Result<(), JournalFehler> {
 
 #[derive(Debug)]
 pub struct Journal {
+    pfad: PathBuf,
     vermerk: PathBuf,
     /// Die geoeffnete und vom Betriebssystem gesperrte Datei.
     datei: File,
@@ -828,6 +833,7 @@ impl Journal {
             schreibe_atomar(&vermerk, neu.text().as_bytes()).map_err(halt)?;
         }
         Ok(Journal {
+            pfad: pfad.to_owned(),
             vermerk,
             datei,
             laenge: neu.laenge,
@@ -848,7 +854,7 @@ impl Journal {
     }
 
     pub(crate) fn liegt_an(&self, pfad: &Path) -> bool {
-        self.vermerk == vermerk_pfad(pfad)
+        self.pfad == pfad
     }
 
     /// Der bestaetigte Stand: Laenge in Byte und Kette der letzten Zeile. Er gehoert in den
@@ -1390,18 +1396,25 @@ impl Journal {
             u32::try_from(start.sekunden().div_euclid(86_400)).map_err(|_| Sperre::Rechenfehler)?;
         let wahl = einstellung.unwrap_or_else(|| BeraterEinstellung::standard(berater));
         let auswahl = einstellung.map(|p| p.auswahl);
+        let bereich = KiKontobereich::Papier;
         let (buchung, deckel) = self.stand.ki().naechste_mit_einstellung(
+            bereich,
             berater,
             datum,
             zyklus,
             crate::KiZweck::Vorbereitung,
             wahl,
         )?;
+        let budget = self.ki_budget(bereich)?;
+        self.stand
+            .ki()
+            .pruefe_bereichsbudget(bereich, &buchung, budget.paket)?;
         let e = crate::vorbereitung::Eintrag::Budget {
             start,
             abdruck: grenzabdruck_fuer_auswahl(auswahl),
             buchung: buchung.clone(),
             auswahl,
+            bereich_belegt: budget.beleg.is_some(),
         };
         self.schreibe_eintrag(Art::Vorbereitung, &e.text())
             .map_err(|e| Sperre::Kassenbuch(format!("{e:?}")))?;
@@ -1448,14 +1461,20 @@ impl Journal {
         self.pruefe_neurobudget(wer, datum, einstellung, neuro_max)?;
         let auswahl = einstellung.auswahl;
         let zweck = crate::KiZweck::Neurofrage;
+        let bereich = KiKontobereich::Papier;
         let (buchung, deckel) =
-            ki.naechste_mit_einstellung(wer, datum, zyklus, zweck, einstellung)?;
+            ki.naechste_mit_einstellung(bereich, wer, datum, zyklus, zweck, einstellung)?;
+        let budget = self.ki_budget(bereich)?;
+        ki.pruefe_bereichsbudget(bereich, &buchung, budget.paket)?;
         let text = crate::kasse::buchung_fuer(&buchung, zweck, Some(auswahl));
         let abdruck = grenzabdruck_fuer_auswahl(Some(auswahl));
         let nr = ki.buchungen().len();
         self.schreibe_eintrag(
             Art::Ki,
-            &format!("{text};{};{};{abdruck}", id.fall(), id.runde().text()),
+            &bereichsbeleg(
+                format!("{text};{};{};{abdruck}", id.fall(), id.runde().text()),
+                budget.beleg.is_some().then_some(bereich),
+            ),
         )
         .map_err(|e| Sperre::Kassenbuch(format!("Journal: {e:?}")))?;
         Ok(NeuroAufrufErlaubnis {
@@ -1529,6 +1548,79 @@ impl Journal {
         self.schreibe_eintrag(Art::NeuroErgebnis, &ergebnis.text())
     }
 
+    fn ki_budget(&self, bereich: KiKontobereich) -> Result<KiBudgetStand, Sperre> {
+        let daten = self.pfad.parent().ok_or(Sperre::Rechenfehler)?;
+        let stand = budget_laden(daten)?;
+        if stand.beleg.is_none() {
+            bereich.pruefe_freigabe()?;
+        } else if !self.liegt_an(&daten.join("journal.txt")) {
+            return Err(Sperre::Kassenbuch(
+                "Für die Budgetaufteilung muss das gemeinsame Kassenbuch geöffnet sein.".into(),
+            ));
+        }
+        Ok(stand)
+    }
+
+    /// Validiert die Aufteilung unter der Journalsperre und speichert sie zusammen mit ihrem Beleg.
+    pub fn setze_ki_budget(
+        &mut self,
+        daten: &Path,
+        aenderung: KiBudgetAenderung<'_>,
+        stand_passt: impl FnOnce() -> bool,
+    ) -> Result<(), Sperre> {
+        if !self.liegt_an(&daten.join("journal.txt")) || self.gesperrt.is_some() {
+            return Err(Sperre::Kassenbuch(
+                "Für die Budgetaufteilung muss das gemeinsame Kassenbuch geöffnet sein.".into(),
+            ));
+        }
+        let _halt = crate::bereichshalt::sperren(daten).map_err(Sperre::Kassenbuch)?;
+        let stand = budget_laden(daten)?;
+        if stand.abdruck != aenderung.erwartet || !stand_passt() {
+            return Err(Sperre::Kassenbuch(
+                "Der Budgetstand hat sich geändert. Bestätige die aktuelle Aufteilung erneut."
+                    .into(),
+            ));
+        }
+        let ki = self.stand.ki();
+        if ki.buchungen().iter().any(|b| b.datum > aenderung.tag) {
+            return Err(Sperre::UhrRueckwaerts);
+        }
+        for wer in [BeraterId::Dachs, BeraterId::Maus] {
+            for bereich in [KiKontobereich::Papier, KiKontobereich::Echt] {
+                if ki.bereich_monatskosten(wer, aenderung.tag, bereich)?
+                    > aenderung.paket.fuer_bereich(wer, bereich)
+                {
+                    return Err(Sperre::Kassenbuch(
+                        "Die Aufteilung muss die Ausgaben und Reservierungen dieses Monats decken."
+                            .into(),
+                    ));
+                }
+            }
+        }
+        budget_schreiben(daten, aenderung.konto, aenderung.paket, aenderung.beleg)
+    }
+
+    /// Prüft den gesamten manuellen Simulationslauf mit der aktuellen Papiergeldaufteilung.
+    pub fn pruefe_ki_simulationslauf(
+        &self,
+        datum: Datum,
+        zyklus: u32,
+        aufrufe_je_berater: u32,
+        auswahl: [Modellwahl; 2],
+    ) -> Result<(), (BeraterId, Sperre)> {
+        let paket = self
+            .ki_budget(KiKontobereich::Papier)
+            .map_err(|grund| (BeraterId::Dachs, grund))?
+            .paket;
+        self.stand.ki().pruefe_simulationslauf_mit_budget(
+            datum,
+            zyklus,
+            aufrufe_je_berater,
+            auswahl,
+            paket,
+        )
+    }
+
     pub fn pruefe_ki(
         &self,
         berater: BeraterId,
@@ -1557,7 +1649,7 @@ impl Journal {
         )
     }
 
-    /// Prüft Profilfreigabe und das gemeinsame Monats- und Jahresbudget.
+    /// Prüft den Bereichsanteil und das gemeinsame Monats- und Jahresbudget.
     pub fn pruefe_ki_im_bereich(
         &self,
         bereich: KiKontobereich,
@@ -1567,12 +1659,12 @@ impl Journal {
         zweck: crate::KiZweck,
         einstellung: Option<BeraterEinstellung>,
     ) -> Result<(), Sperre> {
-        bereich.pruefe_freigabe()?;
+        let paket = self.ki_budget(bereich)?.paket;
         let wahl = einstellung.unwrap_or_else(|| BeraterEinstellung::standard(berater));
-        self.stand
-            .ki()
-            .pruefe_reservierung(berater, datum, zyklus, zweck, wahl)
-            .map(|_| ())
+        let ki = self.stand.ki();
+        let (buchung, _) =
+            ki.naechste_mit_einstellung(bereich, berater, datum, zyklus, zweck, wahl)?;
+        ki.pruefe_bereichsbudget(bereich, &buchung, paket)
     }
 
     pub fn reserviere_fuer(
@@ -1614,29 +1706,24 @@ impl Journal {
         zweck: crate::KiZweck,
         einstellung: Option<BeraterEinstellung>,
     ) -> Result<AufrufErlaubnis, Sperre> {
-        bereich.pruefe_freigabe()?;
-        self.reserviere_aus_gemeinsamem_budget(berater, datum, zyklus, zweck, einstellung)
-    }
-
-    fn reserviere_aus_gemeinsamem_budget(
-        &mut self,
-        berater: BeraterId,
-        datum: Datum,
-        zyklus: u32,
-        zweck: crate::KiZweck,
-        einstellung: Option<BeraterEinstellung>,
-    ) -> Result<AufrufErlaubnis, Sperre> {
+        let budget = self.ki_budget(bereich)?;
         let wahl = einstellung.unwrap_or_else(|| BeraterEinstellung::standard(berater));
-        let (buchung, deckel) = self
-            .stand
-            .ki()
-            .naechste_mit_einstellung(berater, datum, zyklus, zweck, wahl)?;
+        let ki = self.stand.ki();
+        let (buchung, deckel) =
+            ki.naechste_mit_einstellung(bereich, berater, datum, zyklus, zweck, wahl)?;
+        ki.pruefe_bereichsbudget(bereich, &buchung, budget.paket)?;
         if zweck == crate::KiZweck::Neurofrage {
             return Err(Sperre::Kassenbuch(
                 "NeuroSchlopf braucht einen belegten Auftrag".into(),
             ));
         }
-        self.schreibe_ki(buchung, deckel, zweck, einstellung.map(|p| p.auswahl))
+        self.schreibe_ki(
+            buchung,
+            deckel,
+            zweck,
+            einstellung.map(|p| p.auswahl),
+            budget.beleg.is_some().then_some(bereich),
+        )
     }
 
     /// Reserviert bezogen auf einen abgerechneten Aufruf am Ausgabelimit genau einen Folgeversuch.
@@ -1672,11 +1759,20 @@ impl Journal {
                 "Modellwahl für Wiederholung geändert".into(),
             ));
         }
-        ki.pruefe_tageslimit(buchung.berater, buchung.datum, zweck, einstellung)?;
+        let bereich = ki.buchungsbereich(erste).ok_or(Sperre::Rechenfehler)?;
+        ki.pruefe_tageslimit(bereich, buchung.berater, buchung.datum, zweck, einstellung)?;
+        let budget = self.ki_budget(bereich)?;
+        ki.pruefe_bereichsbudget(bereich, &buchung, budget.paket)?;
         let nr = ki.buchungen().len();
         let text = crate::kasse::buchung_text_mit_modell(&buchung, Some(wahl));
-        self.schreibe_eintrag(Art::Ki, &format!("{text};wiederholung;{erste}"))
-            .map_err(|e| Sperre::Kassenbuch(format!("Journal: {e:?}")))?;
+        self.schreibe_eintrag(
+            Art::Ki,
+            &bereichsbeleg(
+                format!("{text};wiederholung;{erste}"),
+                budget.beleg.is_some().then_some(bereich),
+            ),
+        )
+        .map_err(|e| Sperre::Kassenbuch(format!("Journal: {e:?}")))?;
         Ok(AufrufErlaubnis::neu(buchung, deckel, wahl, nr, zweck))
     }
 
@@ -1686,19 +1782,30 @@ impl Journal {
         deckel: depot_ki::KiDeckel,
         zweck: crate::KiZweck,
         auswahl: Option<Modellwahl>,
+        belegbereich: Option<KiKontobereich>,
     ) -> Result<AufrufErlaubnis, Sperre> {
         let sperre = |e: JournalFehler| Sperre::Kassenbuch(format!("Journal: {e:?}"));
         let text = crate::kasse::buchung_fuer(&buchung, zweck, auswahl);
         let abdruck = grenzabdruck_fuer_zweck(auswahl, zweck);
         if zweck.ohne_handelsbeginn() {
-            self.schreibe_eintrag(Art::Ki, &format!("{text};{abdruck}"))
-                .map_err(sperre)?;
+            self.schreibe_eintrag(
+                Art::Ki,
+                &bereichsbeleg(format!("{text};{abdruck}"), belegbereich),
+            )
+            .map_err(sperre)?;
         } else {
             if !self.stand.ki().abdruck_aktuell(&abdruck) {
-                self.schreibe_eintrag(Art::KiGrenzen, &abdruck)
-                    .map_err(sperre)?;
+                self.schreibe_eintrag(
+                    Art::KiGrenzen,
+                    &bereichsbeleg(
+                        abdruck,
+                        belegbereich.filter(|bereich| *bereich == KiKontobereich::Echt),
+                    ),
+                )
+                .map_err(sperre)?;
             }
-            self.schreibe_eintrag(Art::Ki, &text).map_err(sperre)?;
+            self.schreibe_eintrag(Art::Ki, &bereichsbeleg(text, belegbereich))
+                .map_err(sperre)?;
         }
         let wahl = auswahl.unwrap_or_else(|| Modellwahl::standard(buchung.berater));
         Ok(AufrufErlaubnis::neu(

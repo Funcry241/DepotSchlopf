@@ -554,6 +554,7 @@ mod einrichtung;
 mod hello;
 mod http_schnittstelle;
 mod ibkr_papier;
+mod ki_budget;
 mod ki_gespraeche;
 mod live;
 mod papier_wiederanlauf;
