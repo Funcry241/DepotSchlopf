@@ -93,6 +93,16 @@ Gegenproben, jeweils neu übersetzt: ohne die neue Regel scheitern alle drei Fä
 
 Grenze: Ein Crate, das ein anderes Programm startet (`std::process`), könnte darüber ins Netz. Außerhalb der reinen Crates ist `std::process` erlaubt, weil `depot_lauf` Git und Cargo startet. Diese Grenze sichert weiter die Durchsicht jeder Änderung.
 
+### Auftragsstelle für die beiden Papierproben (C2)
+
+Der Kodex lässt genau die direkte, unveränderte Abhängigkeit von `depot_auftrag` zu `depot_sammler` zu. Die Auftragsstelle darf dessen Uhr, den IBKR-Leerstand, die Kontraktprüfung sowie den Papierkonto- und Orderabruf verwenden. Die Manifestprüfung löst umbenannte und im Workspace geerbte Abhängigkeiten auf. Andere Crates erhalten dadurch keinen Zugriff auf den Sammler oder die Auftragsstelle.
+
+Der Quellscan erlaubt den IBKR-Client-Aufbau nur einmal in `depot_auftrag/src/versand.rs` mit der festgeschriebenen synchronen IBKR-Bibliothek. Direkte Socket-Zugriffe und weitere Netzbibliotheken bleiben gesperrt. Die Auftragsstelle bindet im Produktcode die Adresse `127.0.0.1:4002` und das eingerichtete Papierkonto an dieselbe Sitzung. Die Prüfung dieses Bindungscodes ist Teil der Produktabnahme.
+
+Der Quellscan zählt in `depot_lauf/src/auftragsstelle.rs` genau einen Programmstart mit dynamischem Pfad. Der Produktcode erlaubt dort allein die Papierproben-CLI und ermittelt den ausführbaren Pfad mit `aktives_auftragsprogramm` aus dem aktiven Stand anhand des geprüften Abdrucks. Der Quellscan wertet den Laufzeitpfad und den Abdruck nicht aus.
+
+Die Gegenproben decken fremde Crates mit Sammler-Abhängigkeit, abweichende Netzpfade der Auftragsstelle und einen zweiten Programmstart ab. Die gesonderten Grenzfreigaben binden zuerst den Kodex-Diff und anschließend den Produkt-Diff an ihre jeweilige Festschreibung.
+
 ## Netzzugang für die Berater (Papierhandel)
 
 Wolfgang hat am 05.11.2026 freigegeben, dass Dachs (Claude) und Maus (GPT) über das Netz gefragt werden, mit Websuche („Ja, mit Websuche“). Das übernimmt das neue Crate `depot_berater`; es steht als zweites auf der Liste `NETZ_ERLAUBT`. Die allgemeine Regel bleibt: Kein Crate außerhalb der Liste hängt von einem Netz-Crate oder einem Crate der Liste ab. `depot_berater` darf also von `depot_sim` abhängen, nie umgekehrt; Journal, Regelwerk und Simulation bleiben ohne Netz. Das Crate selbst folgt mit einer eigenen Änderung (Festschreibung, Grenzfreigabe).
