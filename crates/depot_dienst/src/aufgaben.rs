@@ -73,8 +73,8 @@ fn echtgeld_aufgaben() -> [Aufgabe; 3] {
             titel: "Windows Hello für Freigaben",
             bereich: "Echtgeld",
             stand: StandDerAufgabe::Spaeter,
-            anleitung: "Kommt später.",
-            aktion: String::new(),
+            anleitung: "Prüfe die persönliche Bestätigung im Browser.",
+            aktion: crate::hello::testlink().into(),
         },
         Aufgabe {
             anker: "echtkonto",

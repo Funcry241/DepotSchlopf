@@ -1,0 +1,20 @@
+klasse: FestschreibungAenderung
+zweck: Lokale Windows-Hello-Testfreigabe mit einem kurzlebigen ES256-Testschlüssel prüfen
+pfade:
+Cargo.lock
+crates/depot_dienst/Cargo.toml
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/aufgaben.rs
+crates/depot_dienst/src/bereichsweb.rs
+crates/depot_dienst/src/hello.rs
+crates/depot_dienst/src/hello/oberflaeche.rs
+crates/depot_dienst/src/hello/webauthn.rs
+crates/depot_dienst/src/hello/webauthn/tests.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/dienst/hello.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/dienst/main.rs
+docs/e3-windows-hello.md
+kodex/festschreibung.txt
+kodex/freigaben/e3-windows-hello-probe.txt

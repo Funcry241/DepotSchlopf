@@ -32,6 +32,7 @@ mod desktopdialog;
 mod gemeinsam;
 mod gemini;
 mod gespraeche;
+mod hello;
 pub mod hinweis;
 pub mod http;
 mod ib_gateway_start;
@@ -1341,6 +1342,9 @@ fn behandle_anfrage(
         return seiten::fehler_im_profil(profil, 403, "Abgelehnt: fremder Host");
     }
     if matches!(profil, seiten::Betriebsprofil::Echtgeld) {
+        if let Some(antwort) = hello::behandle(d, a) {
+            return antwort;
+        }
         return bereichsweb::echt(d, a, jetzt);
     }
     let pfad = http::papierpfad(&a.pfad);

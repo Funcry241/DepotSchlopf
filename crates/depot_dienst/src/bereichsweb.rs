@@ -161,7 +161,11 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                 return fehler(404, "Diese Seite gibt es im Echtgeldbereich nicht.");
             }
             let ki_profil = if a.pfad == EINRICHTUNG {
-                crate::ki_einstellungen::echt_einrichtung()
+                format!(
+                    "<p>{}</p>{}",
+                    crate::hello::testlink(),
+                    crate::ki_einstellungen::echt_einrichtung(),
+                )
             } else {
                 String::new()
             };
