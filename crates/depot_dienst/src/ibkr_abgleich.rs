@@ -588,6 +588,21 @@ fn zeige_praxisprobe(s: &mut String, probe: Option<Praxisprobe>) {
         Some(Praxisprobe::StornoAusgefuehrt) => {
             s.push_str("<strong class=\"halt\">Halt · Stornoprobe wurde ausgeführt</strong>");
         }
+        Some(Praxisprobe::FuellungNichtGefuellt) => {
+            s.push_str("Nicht gefüllt. Storno belegt. Prüfe den Probenbeleg.");
+        }
+        Some(Praxisprobe::FuellungStornoLesendBelegt) => {
+            s.push_str(
+                "<strong class=\"halt\">Halt · Füllprobe angehalten</strong> · Storno ohne \
+                 Sitzungsbestätigung, später lesend als storniert belegt.",
+            );
+        }
+        Some(Praxisprobe::FuellungVollstaendigLesendBelegt) => {
+            s.push_str(
+                "<strong class=\"halt\">Halt · Füllprobe angehalten</strong> · Vollfüllung und \
+                 Gebühren im lesenden Wiederanlauf belegt.",
+            );
+        }
         Some(Praxisprobe::FuellungAngehalten(grund)) => {
             let ursache = match grund {
                 Haltgrund::KeineAntwort => "Der Broker hat nicht geantwortet.",
@@ -599,6 +614,8 @@ fn zeige_praxisprobe(s: &mut String, probe: Option<Praxisprobe>) {
                 Haltgrund::Korrektur => "Die Ausführungsdaten wurden korrigiert.",
                 Haltgrund::Widerspruch => "Die Auftragsdaten widersprechen sich.",
                 Haltgrund::StornoprobeAusgefuehrt => "Die Stornoprobe wurde ausgeführt.",
+                Haltgrund::FuellprobeTeilfuellung => "Eine Teilfüllung wurde gemeldet.",
+                Haltgrund::FuellprobeStornoUnbestaetigt => "Die Stornobestätigung fehlt.",
             };
             let _ = write!(
                 s,
@@ -612,7 +629,12 @@ fn zeige_praxisprobe(s: &mut String, probe: Option<Praxisprobe>) {
 fn probe_angehalten(probe: Option<Praxisprobe>) -> bool {
     matches!(
         probe,
-        Some(Praxisprobe::StornoAusgefuehrt | Praxisprobe::FuellungAngehalten(_))
+        Some(
+            Praxisprobe::StornoAusgefuehrt
+                | Praxisprobe::FuellungAngehalten(_)
+                | Praxisprobe::FuellungStornoLesendBelegt
+                | Praxisprobe::FuellungVollstaendigLesendBelegt
+        )
     )
 }
 
@@ -643,6 +665,16 @@ fn weg_zum_echtgeld(s: &mut String, stand: Papierstand<'_>, jetzt: Zeitpunkt) {
             Some(Praxisprobe::FuellungAngehalten(Haltgrund::GebuehrAusstehend)) => {
                 "Warte auf die Gebührenmeldung."
             }
+            Some(Praxisprobe::FuellungAngehalten(Haltgrund::FuellprobeTeilfuellung)) => {
+                "Starte den lesenden Wiederanlauf."
+            }
+            Some(Praxisprobe::FuellungAngehalten(Haltgrund::FuellprobeStornoUnbestaetigt)) => {
+                "Die Restorder ist möglicherweise offen. Prüfe sie im IBKR Client Portal."
+            }
+            Some(
+                Praxisprobe::FuellungStornoLesendBelegt
+                | Praxisprobe::FuellungVollstaendigLesendBelegt,
+            ) => "Prüfe den Probenbeleg.",
             _ => "Prüfe den Status der Probe im IB Gateway für Papiergeld.",
         };
         let _ = write!(s, " {handgriff}</p>");
@@ -1475,30 +1507,62 @@ mod tests {
         weg_zum_echtgeld(&mut html, Papierstand::Gelesen(&n, Some(&reihe)), jetzt);
         assert!(html.contains("class=\"halt\">Halt · Stornoprobe wurde ausgeführt"));
         assert!(html.contains("<dt>Füllprobe</dt><dd>Ausstehend</dd>"));
+
+        html.clear();
+        let n = Nachweis {
+            praxisproben: (
+                Praxisprobe::Journalbeleg,
+                Praxisprobe::FuellungNichtGefuellt,
+            ),
+            ..Nachweis::default()
+        };
+        weg_zum_echtgeld(&mut html, Papierstand::Gelesen(&n, Some(&reihe)), jetzt);
+        assert!(html.contains(
+            "<dt>Füllprobe</dt><dd>Nicht gefüllt. Storno belegt. Prüfe den Probenbeleg.</dd>"
+        ));
+        assert!(!html.contains("class=\"halt\""));
         Ok(())
     }
 
     #[test]
     fn fuellprobenhalt_zeigt_den_journalgrund_beim_richtigen_schritt() -> Result<(), String> {
-        let n = Nachweis {
-            praxisproben: (
-                Praxisprobe::Journalbeleg,
+        let jetzt = zeit("2026-12-10T17:00:00Z")?;
+        for (probe, meldung) in [
+            (
                 Praxisprobe::FuellungAngehalten(Haltgrund::KeineAntwort),
+                "Der Broker hat nicht geantwortet. Prüfe den Status der Probe im IB Gateway für Papiergeld.",
             ),
-            ..Nachweis::default()
-        };
-        let mut html = String::new();
-        weg_zum_echtgeld(
-            &mut html,
-            Papierstand::Gelesen(&n, None),
-            zeit("2026-12-10T17:00:00Z")?,
-        );
-        let (kurz, details) = html.split_once("<details ").ok_or("Details fehlen")?;
-        assert!(kurz.contains("<strong class=\"halt\">Halt · Füllprobe angehalten</strong> · Der Broker hat nicht geantwortet. Prüfe den Status der Probe im IB Gateway für Papiergeld."));
-        assert!(!details.contains("Füllprobe angehalten"));
-        assert!(details.contains(
-            "<dt>Stornoprobe</dt><dd>Journalbeleg vorhanden · Gateway-Praxis unbestätigt</dd>"
-        ));
+            (
+                Praxisprobe::FuellungAngehalten(Haltgrund::FuellprobeTeilfuellung),
+                "Eine Teilfüllung wurde gemeldet. Starte den lesenden Wiederanlauf.",
+            ),
+            (
+                Praxisprobe::FuellungAngehalten(Haltgrund::FuellprobeStornoUnbestaetigt),
+                "Die Stornobestätigung fehlt. Die Restorder ist möglicherweise offen. Prüfe sie im IBKR Client Portal.",
+            ),
+            (
+                Praxisprobe::FuellungStornoLesendBelegt,
+                "Storno ohne Sitzungsbestätigung, später lesend als storniert belegt. Prüfe den Probenbeleg.",
+            ),
+            (
+                Praxisprobe::FuellungVollstaendigLesendBelegt,
+                "Vollfüllung und Gebühren im lesenden Wiederanlauf belegt. Prüfe den Probenbeleg.",
+            ),
+        ] {
+            let n = Nachweis {
+                praxisproben: (Praxisprobe::Journalbeleg, probe),
+                ..Nachweis::default()
+            };
+            let mut html = String::new();
+            weg_zum_echtgeld(&mut html, Papierstand::Gelesen(&n, None), jetzt);
+            let (kurz, details) = html.split_once("<details ").ok_or("Details fehlen")?;
+            assert!(kurz.contains("<strong class=\"halt\">Halt · Füllprobe angehalten</strong>"));
+            assert!(kurz.contains(meldung));
+            assert!(!details.contains("Füllprobe angehalten"));
+            assert!(details.contains(
+                "<dt>Stornoprobe</dt><dd>Journalbeleg vorhanden · Gateway-Praxis unbestätigt</dd>"
+            ));
+        }
         Ok(())
     }
 

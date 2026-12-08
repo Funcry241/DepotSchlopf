@@ -378,6 +378,9 @@ impl Konto for Papierkonto {
 
 impl Papierkonto {
     fn nehme_an(&mut self, g: &GenehmigterAuftrag, versand: Option<Zeitpunkt>) -> Sendeantwort {
+        if g.ist_papierprobe() {
+            return Sendeantwort::Abgelehnt("Genehmigung gilt nur für die IBKR-Papierprobe".into());
+        }
         self.sendungen = self.sendungen.saturating_add(1);
         let a = g.auftrag();
         let nr = a.kennung.nr();
@@ -708,6 +711,23 @@ mod tests {
     use super::*;
     use depot_kern::{Boerse, Herkunft, Kurs};
     use std::collections::BTreeSet;
+
+    #[test]
+    fn ibkr_probe_erreicht_das_papiermodell_nicht() -> Result<(), String> {
+        let isin = Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;
+        let genehmigung =
+            depot_regelwerk::papierprobe::genehmige_papierprobe(&isin, 5, Cent(5_000), 0)
+                .ok_or("Papierprobe")?;
+        let topf = Topf::neu(depot_kern::TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?;
+        let mut konto = Papierkonto::eroeffne(&[topf]).ok_or("Konto")?;
+        assert!(matches!(
+            konto.sende(&genehmigung),
+            Sendeantwort::Abgelehnt(_)
+        ));
+        assert_eq!(konto.sendungen(), 0);
+        assert!(konto.order(1).is_none());
+        Ok(())
+    }
 
     fn zwei_orders() -> Result<(Papierkonto, Isin, Zeitpunkt, Zeitpunkt), String> {
         let isin = Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;

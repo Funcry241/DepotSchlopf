@@ -7,8 +7,8 @@
 //! der EZB (`termine`) und kostenlose RSS-Schlagzeilen (`nachrichten`). Er sendet keine
 //! Auftraege und fragt keine KI.
 //!
-//! Netzzugang hat nur dieses Crate (Kodex, `NETZ_ERLAUBT`), und kein anderes Crate haengt von
-//! ihm ab. Der Schluessel der Quelle liegt in der Windows-Anmeldeinformationsverwaltung; er steht
+//! Die Auftragsstelle verwendet den lesenden IBKR-Abruf auch in ihrer Sendesitzung.
+//! Der Schluessel der Quelle liegt in der Windows-Anmeldeinformationsverwaltung; er steht
 //! nie im Journal, in einer Datei des Rahmens, in einer Meldung oder im Export.
 
 #![forbid(
@@ -27,6 +27,7 @@ pub mod diagnose;
 pub mod ergebnisse;
 pub mod ezb;
 pub mod fed;
+pub mod ibkr;
 pub mod ibkr_kursbeleg;
 pub use depot_kern::liste;
 pub mod kontingent;
@@ -44,3 +45,11 @@ pub use netz::{Ausfall, Https, Netz, NetzFehler, Takt, Verlauf};
 pub use sammeln::{ADRESSE_DEVISEN, Bericht, Ergebnis, SammelFehler, einordnen, sammle};
 pub use schluessel::{Anbieter, Schluessel, Zugang, zugang_laden};
 pub use termine::{TerminBericht, sammle_termine};
+
+pub fn jetzt() -> Option<depot_kern::Zeitpunkt> {
+    let sekunden = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    depot_kern::Zeitpunkt::aus_sekunden(i64::try_from(sekunden).ok()?)
+}

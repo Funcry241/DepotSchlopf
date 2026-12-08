@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use depot_journal::bereich::{Bereich, BereichFehler, Papier};
 use depot_journal::ibkr_auftrag::{
     Ausfuehrungsnachweis, Brokerausfall, Brokerorder, EigenerStornoversuch, EuroTageslimit,
-    Haltgrund, Kontrakt, Papierbroker, Papierpilot, Papiersender, Pilotabfrage, Pilotfehler,
-    StornoAntwort, StornoKennung, Suche, Vorpruefung,
+    Fuellversuch, Haltgrund, Kontrakt, Papierbroker, Papierpilot, Papiersender, Pilotabfrage,
+    Pilotfehler, Praxisprobe, StornoAntwort, StornoKennung, Suche, Vorpruefung,
 };
 use depot_journal::{
     Art, AuftragsZustand as Z, Journal, JournalFehler, KontoStatus, Kontoauszug, Meldung,
@@ -24,6 +24,7 @@ use depot_regelwerk::{
 static NR: AtomicU32 = AtomicU32::new(0);
 const KONTO: &str = "DU12345";
 const ID: u64 = 4711;
+const FUELL_ID: u64 = 4712;
 const KONTRAKT: u64 = 73;
 const START: Cent = Cent(100_000);
 const KURS: Cent = Cent(5_000);
@@ -261,6 +262,7 @@ impl Testfall {
             sendungen: 0,
             versandvermerk: None,
             schicken: Err(Brokerausfall::KeineAntwort),
+            fuelloeffnung: None,
             storno_client: Some(API_CLIENT),
             storno_antwort: None,
             storno_abweichung: None,
@@ -370,6 +372,7 @@ struct Fake {
     sendungen: u32,
     versandvermerk: Option<(String, Vec<u8>)>,
     schicken: Result<Brokerorder, Brokerausfall>,
+    fuelloeffnung: Option<(u64, bool)>,
     storno_client: Option<i32>,
     storno_antwort: Option<Result<Option<Brokerorder>, Brokerausfall>>,
     storno_abweichung: Option<fn(&mut StornoKennung)>,
@@ -496,6 +499,26 @@ impl Papiersender for Fake {
             .map(|order| Self::fuelle_referenz(order, &self.referenz))
     }
 
+    fn sende_fuellprobe(
+        &mut self,
+        order: &EuroTageslimit<'_>,
+    ) -> Result<Fuellversuch, Brokerausfall> {
+        let beleg = self.sende(order);
+        let Some((broker_id, teilgefuellt)) = self.fuelloeffnung else {
+            return beleg.map(Box::new).map(Fuellversuch::Abgleich);
+        };
+        Ok(Fuellversuch::Offen {
+            kennung: StornoKennung {
+                konto: order.konto().into(),
+                referenz: order.referenz().into(),
+                broker_id,
+                api_order_id: API_ORDER + 1,
+                client_id: API_CLIENT,
+            },
+            teilgefuellt,
+        })
+    }
+
     fn storno_client(&self) -> Option<i32> {
         self.storno_client
     }
@@ -519,8 +542,13 @@ impl Papiersender for Fake {
     ) -> Result<Option<StornoAntwort>, Brokerausfall> {
         let mut kennung = versuch.kennung().clone();
         self.stornos = self.stornos.saturating_add(1);
+        let (art, nr) = match self.fuelloeffnung {
+            Some((_, false)) => ("storno-gesendet-offen", 2),
+            Some((_, true)) => ("storno-gesendet-teilgefuellt", 2),
+            None => ("storno-gesendet", 1),
+        };
         let text = format!(
-            "storno-gesendet;1;{};{};{};{};{}",
+            "{art};{nr};{};{};{};{};{}",
             kennung.konto,
             kennung.referenz,
             kennung.broker_id,
@@ -577,6 +605,276 @@ fn c2_storno_nachweisen(
     assert_eq!(fake.sendungen, 1);
     assert_eq!(fake.stornos, 1);
     Ok(erste_referenz)
+}
+
+fn offene_fuellprobe(
+    t: &Testfall,
+    fake: &mut Fake,
+) -> Result<(GenehmigterAuftrag, Zeitpunkt), String> {
+    let zeit = Zeitpunkt::aus_sekunden(t.zeit.sekunden().checked_add(120).ok_or("Zeitüberlauf")?)
+        .ok_or("Zweite Probezeit")?;
+    let erste = t.probegenehmigung(t.zeit, 2_800, 0, Some(10))?;
+    let zweite = t.probegenehmigung(zeit, 2_800, 1, Some(10))?;
+    c2_storno_nachweisen(t, fake, &erste, &zweite, zeit)?;
+    fake.vorpruefung.kontrakt.abruf = zeit;
+    Ok((zweite, zeit))
+}
+
+#[test]
+fn c2_fuellprobe_belegt_eigenen_storno_ohne_fuellung_und_ohne_halt() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    let (zweite, zeit) = offene_fuellprobe(&t, &mut fake)?;
+    fake.fuelloeffnung = Some((FUELL_ID, false));
+    fake.storno_antwort = Some(Ok(Some(Testfall::antwort_fuer(
+        &zweite,
+        FUELL_ID,
+        KontoStatus::Storniert,
+        Vec::new(),
+    )?)));
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.starte_fuellprobe(&mut fake, &zweite, zeit))?,
+        Z::Storniert,
+    );
+    assert_eq!(pilot.stand().ausstiegsreserve(2), Some(Cent::NULL));
+    assert_eq!(
+        pilot.stand().ibkr_praxisproben(KONTO),
+        (
+            Praxisprobe::Journalbeleg,
+            Praxisprobe::FuellungNichtGefuellt
+        )
+    );
+    let daten = t.wurzel.join("daten");
+    depot_journal::bereichshalt::pruefe(&daten, &daten)?;
+    assert_eq!(fake.sendungen, 2);
+    assert_eq!(fake.stornos, 2);
+    assert!(fake.gesucht.is_empty());
+    drop(pilot);
+    fake.pruefe_dauerhaften_versand()?;
+    fake.pruefe_dauerhaftes_storno()?;
+    let journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    assert!(journal.eintraege().iter().any(|(art, text)| {
+        *art == Art::IbkrPilot && text.starts_with("fuellstorno-antwort;2;")
+    }));
+    Ok(())
+}
+
+#[test]
+fn c2_vollfuellung_kommt_dem_fuellstorno_zuvor() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    let (zweite, zeit) = offene_fuellprobe(&t, &mut fake)?;
+    fake.fuelloeffnung = Some((FUELL_ID, false));
+    let voll = t.ausfuehrung("F2.01", zweite.auftrag().stueck, 121, Some(Cent(50)))?;
+    fake.storno_antwort = Some(Ok(Some(Testfall::antwort_fuer(
+        &zweite,
+        FUELL_ID,
+        KontoStatus::Gefuellt,
+        vec![voll],
+    )?)));
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.starte_fuellprobe(&mut fake, &zweite, zeit))?,
+        Z::Gefuellt
+    );
+    assert_eq!(fake.stornos, 2);
+    drop(pilot);
+    fake.pruefe_dauerhaftes_storno()?;
+    let journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    assert_eq!(
+        journal.stand().ibkr_praxisproben(KONTO).1,
+        Praxisprobe::Journalbeleg
+    );
+    let daten = t.wurzel.join("daten");
+    depot_journal::bereichshalt::pruefe(&daten, &daten)
+}
+
+#[test]
+fn c2_teilfuellung_storniert_den_rest_vor_dem_halt_und_bucht_gebuehren() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    let (zweite, zeit) = offene_fuellprobe(&t, &mut fake)?;
+    fake.fuelloeffnung = Some((FUELL_ID, true));
+    let teil = t.ausfuehrung("F2.01", 1, 121, Some(Cent(50)))?;
+    fake.storno_antwort = Some(Ok(Some(Testfall::antwort_fuer(
+        &zweite,
+        FUELL_ID,
+        KontoStatus::Storniert,
+        vec![teil],
+    )?)));
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_fuellprobe(&mut fake, &zweite, zeit),
+        Err(Pilotfehler::Halt(Haltgrund::FuellprobeTeilfuellung))
+    ));
+    let lage = pilot.stand().auftrag(2).ok_or("Füllprobe fehlt")?;
+    assert_eq!(lage.zustand, Z::Storniert);
+    assert_eq!(lage.gefuellt(), 1);
+    assert_eq!(
+        lage.ausfuehrungen
+            .first()
+            .ok_or("Ausführung fehlt")?
+            .gebuehr,
+        Cent(50)
+    );
+    assert_eq!(
+        pilot.stand().ibkr_praxisproben(KONTO).1,
+        Praxisprobe::FuellungAngehalten(Haltgrund::FuellprobeTeilfuellung)
+    );
+    assert_eq!(fake.stornos, 2);
+    assert!(fake.gesucht.is_empty());
+    let daten = t.wurzel.join("daten");
+    assert!(depot_journal::bereichshalt::pruefe(&daten, &daten).is_err());
+    drop(pilot);
+    fake.pruefe_dauerhaftes_storno()?;
+    Ok(())
+}
+
+#[test]
+fn c2_unbestaetigter_reststorno_bleibt_bis_zur_freigabe_im_halt() -> Result<(), String> {
+    use depot_journal::bereichshalt;
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    let (zweite, zeit) = offene_fuellprobe(&t, &mut fake)?;
+    fake.fuelloeffnung = Some((FUELL_ID, true));
+    fake.storno_antwort = Some(Err(Brokerausfall::KeineAntwort));
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_fuellprobe(&mut fake, &zweite, zeit),
+        Err(Pilotfehler::Halt(Haltgrund::FuellprobeStornoUnbestaetigt))
+    ));
+    assert_eq!(fake.stornos, 2);
+    let daten = t.wurzel.join("daten");
+    assert!(bereichshalt::pruefe(&daten, &daten).is_err());
+    assert_eq!(
+        pilot.stand().ibkr_praxisproben(KONTO).1,
+        Praxisprobe::FuellungAngehalten(Haltgrund::FuellprobeStornoUnbestaetigt)
+    );
+    assert!(
+        pilot
+            .stand()
+            .auftrag(2)
+            .ok_or("Füllprobe fehlt")?
+            .ausfuehrungen
+            .is_empty()
+    );
+    drop(pilot);
+    fake.pruefe_dauerhaftes_storno()?;
+
+    simuliere_abbruch_beim_fuellstorno(&t)?;
+
+    let teil = t.ausfuehrung("F2.01", 1, 121, Some(Cent(50)))?;
+    let mut order = Testfall::antwort_fuer(&zweite, FUELL_ID, KontoStatus::Storniert, vec![teil])?;
+    order.referenz.clone_from(&fake.referenz);
+    let bereich = t.papierbereich()?;
+    let mut pilot = t.oeffnen()?;
+    assert!(bereichshalt::pruefe(&daten, &daten).is_err());
+    assert_eq!(
+        pilot
+            .stand()
+            .pilot_fuellstornokennung(KONTO)
+            .ok_or("Orderkennung fehlt")?
+            .api_order_id,
+        API_ORDER + 1
+    );
+    let mut ohne_gebuehr = order.clone();
+    ohne_gebuehr
+        .ausfuehrungen
+        .first_mut()
+        .ok_or("Ausführung fehlt")?
+        .gebuehr = None;
+    assert!(matches!(
+        pilot.bestaetige_wiederanlauf(&bereich, ohne_gebuehr),
+        Err(Pilotfehler::Halt(Haltgrund::GebuehrAusstehend))
+    ));
+    assert!(
+        pilot
+            .stand()
+            .auftrag(2)
+            .ok_or("Füllprobe fehlt")?
+            .ausfuehrungen
+            .is_empty()
+    );
+    assert!(bereichshalt::pruefe(&daten, &daten).is_err());
+    assert_eq!(
+        vorbedingung(pilot.bestaetige_wiederanlauf(&bereich, order.clone()))?,
+        Z::Storniert
+    );
+    assert_eq!(
+        pilot.stand().ibkr_praxisproben(KONTO).1,
+        Praxisprobe::FuellungStornoLesendBelegt
+    );
+    let auftrag = pilot.stand().auftrag(2).ok_or("Füllprobe fehlt")?;
+    assert_eq!(auftrag.ausfuehrungen.len(), 1);
+    drop(pilot);
+    let vorher = t.journaldateien()?;
+    let angebot = bereichshalt::papier_angebot(&daten, zeit)?.ok_or("Geführter Halt fehlt")?;
+    bereichshalt::papier_aufheben(&daten, angebot.abdruck(), zeit)?;
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.bestaetige_wiederanlauf(&bereich, order))?,
+        Z::Storniert
+    );
+    bereichshalt::pruefe(&daten, &daten)?;
+    assert_eq!(
+        pilot.stand().ibkr_praxisproben(KONTO).1,
+        Praxisprobe::FuellungStornoLesendBelegt
+    );
+    assert_eq!(fake.sendungen, 2);
+    assert_eq!(fake.stornos, 2);
+    drop(pilot);
+    assert_eq!(t.journaldateien()?, vorher);
+    let journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    assert!(!journal.eintraege().iter().any(|(art, text)| {
+        *art == Art::IbkrPilot && text.starts_with("fuellstorno-antwort;2;")
+    }));
+    Ok(())
+}
+
+fn simuliere_abbruch_beim_fuellstorno(t: &Testfall) -> Result<(), String> {
+    let journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    let eintraege = journal.eintraege().to_vec();
+    drop(journal);
+    let versuch = eintraege
+        .iter()
+        .position(|(art, text)| {
+            *art == Art::IbkrPilot && text.starts_with("storno-gesendet-teilgefuellt;2;")
+        })
+        .ok_or("Stornoversuch fehlt")?;
+    let bis_storno = eintraege
+        .iter()
+        .take(versuch.saturating_add(1))
+        .map(|(art, text)| (*art, text.as_str()))
+        .collect::<Vec<_>>();
+    setze_fixture(&t.pfad, &bis_storno)?;
+    vorbedingung(fs::remove_file(t.wurzel.join("daten/bereich.halt")))
+}
+
+#[test]
+fn c2_fuellprobe_ohne_eindeutige_identitaet_haelt_ohne_storno() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    let (zweite, zeit) = offene_fuellprobe(&t, &mut fake)?;
+    fake.fuelloeffnung = Some((ID, false)); // Die Broker-ID gehört bereits Auftrag 1.
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_fuellprobe(&mut fake, &zweite, zeit),
+        Err(Pilotfehler::Halt(Haltgrund::FuellprobeStornoUnbestaetigt))
+    ));
+    assert_eq!(fake.stornos, 1);
+    assert!(pilot.stand().pilot_fuellstornokennung(KONTO).is_none());
+    assert_eq!(
+        pilot.stand().auftrag(2).ok_or("Füllprobe fehlt")?.zustand,
+        Z::Unbekannt
+    );
+    assert_eq!(
+        pilot.stand().ibkr_praxisproben(KONTO).1,
+        Praxisprobe::FuellungAngehalten(Haltgrund::FuellprobeStornoUnbestaetigt)
+    );
+    let daten = t.wurzel.join("daten");
+    assert!(depot_journal::bereichshalt::pruefe(&daten, &daten).is_err());
+    Ok(())
 }
 
 #[test]
@@ -1598,18 +1896,23 @@ fn der_offene_pilot_liest_kontobeleg_halt_und_programmstand_fuer_jeden_versuch_n
     let mut pilot = t.oeffnen()?;
     let mut broker = t.broker();
     let standpfad = "programm/0123456789abcdef/stand.txt";
-    let stand = vorbedingung(fs::read_to_string(daten.join(standpfad)))?;
-    // Nur der Sammler weicht ab. Ein gleiches anderes Programm belegt den Versand nicht.
-    let falscher_stand = stand
-        .lines()
-        .map(|z| {
-            if z.starts_with("depot_sammler=") {
-                format!("depot_sammler={}\n", "0".repeat(64))
-            } else {
-                format!("{z}\n")
-            }
-        })
-        .collect::<String>();
+    let stand = depot_journal::programmbeleg::lies(
+        &vorbedingung(fs::read_to_string(daten.join(standpfad)))?,
+        daten.join("programm/0123456789abcdef"),
+    )?;
+    // Nur die Auftragsstelle weicht ab. Ein gleiches anderes Programm belegt den Versand nicht.
+    let mut falsch = stand.clone();
+    let (_, hash) = falsch
+        .abdruecke
+        .iter_mut()
+        .find(|(programm, _)| programm == "depot_auftrag")
+        .ok_or("Auftragsstelle fehlt")?;
+    *hash = "0".repeat(64);
+    let falscher_stand = falsch.als_text();
+    let mut alt = stand;
+    alt.abdruecke
+        .retain(|(programm, _)| programm != "depot_auftrag");
+    let alter_stand = alt.als_text();
     for (pfad, neu, erwartet) in [
         (
             "ibkr-papierkonto.txt",
@@ -1630,6 +1933,11 @@ fn der_offene_pilot_liest_kontobeleg_halt_und_programmstand_fuer_jeden_versuch_n
         (
             standpfad,
             Some(falscher_stand.as_str()),
+            BereichFehler::Programmstand,
+        ),
+        (
+            standpfad,
+            Some(alter_stand.as_str()),
             BereichFehler::Programmstand,
         ),
         (standpfad, None, BereichFehler::Programmstand),
@@ -1661,6 +1969,54 @@ fn der_offene_pilot_liest_kontobeleg_halt_und_programmstand_fuer_jeden_versuch_n
         Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
     ));
     assert_eq!(broker.sendungen, 1);
+    Ok(())
+}
+
+#[test]
+fn uhr_nach_vorpruefung_bestimmt_den_dauerhaften_versuchszeitpunkt() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let abruf =
+        Zeitpunkt::aus_sekunden(t.zeit.sekunden().saturating_add(10)).ok_or("Kursabrufzeit")?;
+    let mut zeiten = [t.zeit, abruf, abruf].into_iter();
+    let mut broker = t.broker();
+    broker.vorpruefung.kontrakt.abruf = abruf;
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_stornoprobe_mit_uhr(&mut broker, &t.genehmigung, || zeiten.next()),
+        Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
+    ));
+    assert_eq!(broker.sendungen, 1);
+    let versuch = pilot
+        .stand()
+        .pilotabfrage(KONTO)?
+        .ok_or("Versandversuch fehlt")?;
+    assert_eq!(versuch.versuch, abruf);
+    Ok(())
+}
+
+#[test]
+fn handelsschluss_vor_transport_sperrt_trotz_dauerhaftem_versuchsvermerk() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let tag = t.zeit.frankfurt_tag().ok_or("Frankfurter Handelstag")?;
+    let schluss = depot_kern::Boerse::Xetra
+        .schluss(tag)
+        .ok_or("Handelsschluss")?;
+    let davor = Zeitpunkt::aus_sekunden(schluss.sekunden().saturating_sub(1))
+        .ok_or("Zeitpunkt vor Handelsschluss")?;
+    let mut zeiten = [davor, davor, schluss].into_iter();
+    let mut broker = t.broker();
+    broker.vorpruefung.kontrakt.abruf = davor;
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_stornoprobe_mit_uhr(&mut broker, &t.genehmigung, || zeiten.next()),
+        Err(Pilotfehler::Halt(Haltgrund::Unvollstaendig))
+    ));
+    assert_eq!(broker.sendungen, 0);
+    assert!(pilot.stand().pilotabfrage(KONTO)?.is_some());
+    assert!(matches!(
+        pilot.verwerfe_unversendete_reservierung(),
+        Err(Pilotfehler::Vorpruefung(_))
+    ));
     Ok(())
 }
 

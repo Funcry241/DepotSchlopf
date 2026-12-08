@@ -40,7 +40,7 @@ fn ausgang(ergebnis: Result<(), String>) -> ExitCode {
     }
 }
 
-pub(crate) fn einrichten(wurzel: &Path) -> ExitCode {
+pub fn einrichten(wurzel: &Path) -> ExitCode {
     ausgang((|| {
         let papier = papierbereich(wurzel)?;
         let _sperre = depot_journal::ibkr_neustart::sperren(&papier)?;
@@ -67,7 +67,7 @@ pub(crate) fn einrichten(wurzel: &Path) -> ExitCode {
     })())
 }
 
-pub(crate) fn neustart(wurzel: &Path, bestaetigt: Option<&str>) -> ExitCode {
+pub fn neustart(wurzel: &Path, bestaetigt: Option<&str>) -> ExitCode {
     use depot_journal::ibkr_neustart;
     ausgang((|| {
         let papier = papierbereich(wurzel)?;
@@ -245,7 +245,7 @@ fn vergleiche(
     Ok(())
 }
 
-pub(crate) fn geldbewegung(
+pub fn geldbewegung(
     wurzel: &Path,
     konto: &str,
     tag: &str,
@@ -292,14 +292,14 @@ fn geldbewegung_vorbereiten<'a>(
     }))
 }
 
-pub(crate) fn abgleichen(
+pub fn abgleichen(
     wurzel: &Path,
     geldbewegung: Option<(&str, &IbkrPapierGeldbewegung)>,
 ) -> ExitCode {
     ausgang(abgleich(wurzel, Anlass::Regulaer(geldbewegung)))
 }
 
-pub(crate) fn abgleichen_dienststart(wurzel: &Path, abdruck: &str) -> ExitCode {
+pub fn abgleichen_dienststart(wurzel: &Path, abdruck: &str) -> ExitCode {
     let Err(grund) = abgleich(wurzel, Anlass::Dienststart(abdruck)) else {
         return ExitCode::SUCCESS;
     };
