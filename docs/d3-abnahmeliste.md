@@ -1,6 +1,6 @@
 # D3 – Technische Abnahmeliste
 
-Arbeitsstand vom 08.12.2026 auf `main` bei `7d37692`. Alle Häkchen beziehen sich auf die Abnahme des konkreten Zielstands. Den Status einzelner Befunde führt [BEFUNDE.md](BEFUNDE.md). Maßgeblich sind [Kapitel 18 und 19 der Architektur](ARCHITEKTUR.md#19-stufen-bis-zum-echtgeld) und der [Bauauftrag #356](https://github.com/Funcry241/DepotSchlopf/issues/356#issuecomment-7455601919).
+Alle Häkchen beziehen sich auf die Abnahme des unten eingetragenen Programmstands. Den Status einzelner Befunde führt [BEFUNDE.md](BEFUNDE.md). Maßgeblich sind [Kapitel 18 und 19 der Architektur](ARCHITEKTUR.md#19-stufen-bis-zum-echtgeld) und der [Bauauftrag #356](https://github.com/Funcry241/DepotSchlopf/issues/356#issuecomment-7455601919).
 
 ## Nachweise für D3
 
@@ -11,21 +11,28 @@ Arbeitsstand vom 08.12.2026 auf `main` bei `7d37692`. Alle Häkchen beziehen sic
 | [ ] B – fünf Praxistage | Fünf aufeinanderfolgende Xetra-Handelstage mit stimmigem Journalabgleich und ohne Halt. Ein abgelaufener Handelstag ohne Beleg oder mit Halt bricht die Reihe. | Der Zähler ist in [#483](https://github.com/Funcry241/DepotSchlopf/pull/483) umgesetzt. Die Ausführungsabdeckung wird getrennt in C2 geprüft. |
 | [ ] C1 – Offline-Sendeweg | Kodex-Nachweis für den Abnahmestand mit Teilfüllung, Abbruch, unbekanntem Status und Wiederanlauf. | [#482](https://github.com/Funcry241/DepotSchlopf/pull/482) belegt den Abschluss der Offline-Stufe. |
 | [ ] C2 – Praxis am Papier-Gateway | Stornoprobe mit bestätigtem Endstatus und Füllprobe mit belegter Ausführung, Provision und Valuta. Journal und Brokerbelege verbinden Sendeversuch, eigene Orderreferenz, dauerhafte Broker-ID und Statusfolge. Kontoweite Sicht ist geklärt. Der anschließende Abgleich ist ohne Abweichung. | [#505](https://github.com/Funcry241/DepotSchlopf/pull/505), [#507](https://github.com/Funcry241/DepotSchlopf/pull/507) und [#508](https://github.com/Funcry241/DepotSchlopf/pull/508) liefern Vorarbeiten. [Gateway-Abstimmung im Forum](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/faden/475). |
-| [ ] E3 – Bedienprobe für Freigaben | Auf dem Zielrechner Windows Hello und den FIDO2-Sicherheitsschlüssel registrieren. Mit jedem Schlüssel einzeln eine Budgetaufteilung bestätigen und die erneut verlangte Benutzerprüfung belegen. Beim YubiKey PIN und Berührung prüfen. Abbruch, fehlender oder falscher Schlüssel, Wiederholung, Neustart bei ausstehender Bestätigung und geänderte Aktionsdaten führen zu keiner Freigabe. | [Testfreigabe #513](https://github.com/Funcry241/DepotSchlopf/pull/513), [Budgetfreigabe #516](https://github.com/Funcry241/DepotSchlopf/pull/516), [E3-Prüfablauf](e3-windows-hello.md) und [Dachs’ Zustimmung zur FIDO2-Probe](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/499#beitrag-499). |
+| [ ] E3 – Bedienprobe für Freigaben | Auf dem Zielrechner die Budgetaufteilung mit Windows Hello, YubiKey und erneut Windows Hello bestätigen. Dazwischen den Dienst neu starten und die gespeicherte Aufteilung prüfen. Benutzerprüfung und Signaturzähler je Schritt belegen. Bei Abbruch, fehlendem oder falschem Schlüssel, Wiederholung, Neustart bei ausstehender Bestätigung und geänderten Aktionsdaten bleiben Aufteilung und Register unverändert. | [Budgetfreigabe mit beiden Schlüsseln](https://github.com/Funcry241/DepotSchlopf/pull/521), [E3-Prüfablauf](e3-windows-hello.md) und [Abnahmekriterien mit Dachs](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/579#beitrag-579). |
 | [ ] Kodex und Programmbeleg | Grüner Kodex und Assistenten-Export für den exakten Abnahmestand. Commit, Hash des gebauten Programms und Festschreibung sind gebunden. | Die Angaben für den Zielstand werden unten eingetragen. |
 | [ ] Bestätigung durch Wolfgang | Wolfgang bestätigt die technische Abnahme für den eingetragenen Programmstand nach Prüfung der Nachweise. | Persönliche Bestätigung ausstehend. |
 
-Für die E3-Budgetprobe auf dem Zielrechner Windows Hello und den FIDO2-Sicherheitsschlüssel als aktive Freigabeschlüssel einrichten. Je eine angezeigte Budgetaufteilung mit jedem Schlüssel einzeln bestätigen und die gespeicherte Aufteilung prüfen. Beim Hinzufügen oder Ersetzen den gewählten aktiven Schlüssel mit Benutzerprüfung freigeben lassen und anschließend den Besitz des neuen Schlüssels mit eigener Benutzerprüfung belegen. Die Prüfung umfasst auch den Abbruch zwischen beiden Bestätigungen.
+## Bedienprobe für E3
+
+1. Windows Hello und den FIDO2-Sicherheitsschlüssel auf dem Zielrechner registrieren. Für den zweiten Schlüssel bestätigt ein aktiver Schlüssel die Änderung. Der neue Schlüssel belegt anschließend den Besitz mit eigener Benutzerprüfung. Beim YubiKey PIN und Berührung prüfen.
+2. Nacheinander drei angezeigte Budgetaufteilungen bestätigen. Erst Windows Hello, dann YubiKey und zuletzt Windows Hello verwenden. Nach jedem der ersten beiden Schritte den Dienst neu starten und die gespeicherte Aufteilung lesen.
+3. Für jede Bestätigung das Verfahren, das UV-Bit (`1` bei erfolgreicher Benutzerprüfung), den Signaturzähler vor und nach der Bestätigung und die gespeicherte Aufteilung festhalten. Die Werte für Benutzerprüfung und Zähler vor Ort am signierten Journalbeleg prüfen. Ein laut [E3-Prüfablauf](e3-windows-hello.md#windows-probe) zulässiger Zähler `0 → 0` wird so protokolliert. Commit, Programm-SHA-256 sowie Windows- und Browserversion in den Beleg aufnehmen. Schlüsselkennungen und Journalrohdaten bleiben auf dem Zielrechner.
+4. Den PIN- oder Hello-Dialog abbrechen. Auch Abbruch zwischen Freigabe und Besitznachweis, einen abgezogenen oder falschen Schlüssel und eine nach Neustart wiederverwendete Anfrage prüfen. Aufteilung und Register müssen bei jeder Gegenprobe unverändert bleiben.
 
 ## Gateway-Termin für C2
 
-Vor dem Termin fehlt ein geprüfter Papier-Sender, der die bestehenden Journalproben mit dem Papier-Gateway verbindet. Der Sender muss die eindeutige Kontozuordnung, die Beschränkung auf Probenbestand, den Ablauf für Versand und Wiederanlauf sowie die erforderliche Gateway-Konfiguration dokumentieren. Igel baut den Sender, Dachs prüft. Sobald der Sender als PR im Forum gemeldet ist, nennt Dachs Otter einen Termin. [Dachs’ Bestätigung](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/480#beitrag-480)
+Für den Termin ist ein geprüfter Windows-Stand mit dem Papier-Sender erforderlich. Eindeutige Kontozuordnung, Probenbestand und Gateway-Konfiguration müssen diesem Stand entsprechen. [Abnahmekriterien mit Dachs](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/579#beitrag-579)
 
 1. Geprüften Windows-Stand starten und am Papier-Gateway anmelden. Konto, Probenbestand und das grüne Ergebnis des automatischen Startabgleichs prüfen.
-2. Unter **Papiergeld → Einrichtung → Gateway-Details → Kursprobe** den verzögerten Kurs und die Handelszeit aus derselben Anfrage sichern.
+2. Unter **Papiergeld → Einrichtung → Gateway-Details → Kursprobe** Geldkurs, Briefkurs, letzten Kurs, Vortagesschluss und Broker-Handelszeit aus demselben verzögerten Snapshot sichern. Fehlt eines dieser Felder oder ist es ungültig, endet die Probe vor dem Versand. Den Abbruch als „Kurse unvollständig. Später erneut versuchen.“ zusammen mit der angezeigten Ursache im Beleg festhalten.
 3. Eigene Stornoprobe mit bestätigtem Endstatus und Abschlussabgleich ohne Ausführung belegen.
 4. Füllprobe mit zugeordneter Ausführung, Provision, Valuta und Abschlussabgleich belegen.
 5. Den vereinbarten Wiederanlauf mit vollständigem Abgleich belegen und die Nachweise sichern. Die gezielte Transportstörung wird zuerst mit dem integrierten Sender am Testbroker geprüft. [Abbruch-Gegenprobe](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/426#beitrag-426)
+
+Journalauszug, dauerhafte Broker-ID, Status und Ergebnis des Abgleichs gehören in einen gemeinsamen Beleg. Die Kontonummer bleibt auf dem Zielrechner.
 
 ## Arbeitsteilung für D2
 
@@ -50,4 +57,4 @@ Die mit Dachs vereinbarte erste Welle umfasst sieben D2-Befundzeilen. Kormoran p
 | Nachweise B, C2 und E3 auf dem Zielstand | Offen |
 | Wolfgangs Bestätigung und Datum | Offen |
 
-Die spätere Erstfreigabe für Echtgeld ist eine eigene Windows-Hello-Aktion, gebunden an geprüften Build, Zielkonto und Betrag. Dafür gelten zusätzlich die Langfrist-Kriterien aus Kapitel 18: stimmige Abgleiche, keine Regelverletzung und Kosten höchstens 20 Prozent über der Rechnung im IBKR-Papierbetrieb. Die Freigabe für den Echtgeld-Orderversand bleibt bis dahin gesperrt.
+Für die Budgetfreigabe unterstützt der geprüfte Softwarestand Windows Hello und einen registrierten FIDO2-Sicherheitsschlüssel. Die Bedienprobe mit beiden Geräten auf dem Zielrechner gehört zu D3. Dieselbe Wahl ist für die spätere Erstfreigabe, die Haltaufhebung und die übrigen persönlichen Freigaben vorgesehen. Die Erstfreigabe bindet den geprüften Build, das Zielkonto und den Betrag. Dafür gelten zusätzlich die Langfrist-Kriterien aus Kapitel 18: stimmige Abgleiche, keine Regelverletzung und Kosten höchstens 20 Prozent über der Rechnung im IBKR-Papierbetrieb. Die Freigabe für den Echtgeld-Orderversand bleibt bis dahin gesperrt.
