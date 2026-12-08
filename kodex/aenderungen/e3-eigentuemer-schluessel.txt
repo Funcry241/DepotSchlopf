@@ -1,0 +1,16 @@
+klasse: Funktion
+zweck: FIDO2 für die erste Budgetfreigabe erweitern und den Wechsel zweier Eigentümerschlüssel absichern
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/hello.rs
+crates/depot_dienst/src/hello/budget.rs
+crates/depot_dienst/src/hello/budget/beleg.rs
+crates/depot_dienst/src/hello/budget/tests.rs
+crates/depot_dienst/src/hello/schluesselregister.rs
+crates/depot_dienst/src/hello/schluesselregister/tests.rs
+crates/depot_dienst/src/hello/webauthn.rs
+crates/depot_dienst/src/ki_einstellungen.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs
+docs/e3-windows-hello.md
+kodex/aenderungen/e3-eigentuemer-schluessel.txt

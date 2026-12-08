@@ -42,7 +42,15 @@ Vor der ersten wirksamen Änderung wird die Budgetaufteilung für Papiergeld und
 
 Das Kassenbuch prüft und reserviert unter derselben Sperre den Anteil des jeweiligen Bereichs und die gemeinsamen Monats- und Jahresgrenzen. Buchungen nach der ersten bestätigten Aufteilung nennen den Bereich. Frühere Buchungen zählen zum Papierbudget und zum gemeinsamen Budget. Offene Reservierungen zählen in voller Höhe. Eine neue Aufteilung muss bestehende Buchungen und Reservierungen des Monats decken.
 
-Unter **Einrichtung → KI-Profil Echtgeld → KI-Budgets aufteilen** richtet Otter den Schlüssel für die Budgetfreigabe ein. Danach erfasst er die beiden Anteile je Berater. Vor der Bestätigung zeigt DepotSchlopf die vier Beträge noch einmal an. Der Dienst übernimmt die Aufteilung und den zugehörigen Freigabebeleg in einem Schreibvorgang unter der Sperre des gemeinsamen Kassenbuchs. Die Freigabe gilt für diese Aufteilung.
+Unter **Einrichtung → KI-Profil Echtgeld → KI-Budgets aufteilen** wählt Otter bei der Ersteinrichtung Windows Hello oder einen FIDO2-Sicherheitsschlüssel. Danach erfasst er die beiden Anteile je Berater. Vor der Bestätigung zeigt DepotSchlopf die vier Beträge noch einmal an. Der Dienst übernimmt die Aufteilung und den zugehörigen Freigabebeleg in einem Schreibvorgang unter der Sperre des gemeinsamen Kassenbuchs. Die Freigabe gilt für diese Aufteilung. Bestehende Windows-Hello-Schlüssel und Budgetbelege behalten ihr Format.
+
+## Ausbau der Eigentümerfreigaben
+
+Der vollständige Ausbau verwendet dasselbe Schlüsselregister für persönliche Freigaben in DepotSchlopf. Bis zu zwei aktive Schlüssel sind vorgesehen. Einen neuen Schlüssel bestätigt Otter mit einem aktiven Schlüssel am konkreten neuen öffentlichen Schlüssel und Registerstand. Alte öffentliche Schlüssel bleiben für frühere Belege prüfbar.
+
+Beim Budget umfasst der neue Beleg die bisherigen Signaturzähler aller aktiven Schlüssel. Die Signatur liefert den neuen Zähler des bestätigenden Schlüssels. Beleg und Budgetwirkung werden gemeinsam gespeichert. Die Wiederherstellung bei Verlust beider Schlüssel braucht eine eigene Grenzentscheidung. [Baufolge](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/505#beitrag-505) · [Zählerbindung](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/507#beitrag-507)
+
+Nach dem Budget folgen die bestehenden persönlichen Freigaben für Papiergeld und die übrigen persönlichen Freigaben nach R15. Die technische Abnahme und Grenzfreigabe nach R30 erhalten einen eigenen Offline-Nachweis für den exakten Prüfgegenstand.
 
 ## Abnahme vor wirksamen Freigaben
 

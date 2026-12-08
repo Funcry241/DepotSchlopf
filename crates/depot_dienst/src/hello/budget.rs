@@ -53,7 +53,7 @@ impl Fehler {
             ),
             Self::Signatur => (
                 409,
-                "Die Bestätigung mit Windows Hello konnte nicht geprüft werden.",
+                "Der Nachweis für die Budgetfreigabe konnte nicht geprüft werden.",
             ),
             Self::NichtVerfuegbar => (503, "Die Budgetfreigabe ist derzeit nicht verfügbar."),
             Self::Journal => (
@@ -62,7 +62,7 @@ impl Fehler {
             ),
             Self::Speichern => (
                 503,
-                "Der Windows-Hello-Schlüssel konnte nicht gespeichert werden.",
+                "Der Freigabeschlüssel konnte nicht gespeichert werden.",
             ),
             Self::Budget => (
                 409,
@@ -80,14 +80,48 @@ pub(crate) struct BudgetFreigabe {
 
 #[derive(Clone, Copy)]
 enum Aktion {
-    Registrieren,
+    Registrieren(Verfahren),
     Aufteilen(KiBudgetPaket),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verfahren {
+    WindowsHello,
+    Sicherheitsschluessel,
+}
+
+impl Verfahren {
+    fn lies(text: &str) -> Option<Self> {
+        match text {
+            "windows-hello" => Some(Self::WindowsHello),
+            "sicherheitsschluessel" => Some(Self::Sicherheitsschluessel),
+            _ => None,
+        }
+    }
+
+    fn kennung(self) -> &'static str {
+        match self {
+            Self::WindowsHello => "windows-hello",
+            Self::Sicherheitsschluessel => "sicherheitsschluessel",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::WindowsHello => "Windows-Hello-Schlüssel",
+            Self::Sicherheitsschluessel => "FIDO2-Sicherheitsschlüssel",
+        }
+    }
 }
 
 impl Aktion {
     fn aufgabe(self, k: &Kontext) -> String {
         match self {
-            Self::Registrieren => format!("aktion=ki-budget-schluessel\n{}", k.grundlage),
+            Self::Registrieren(verfahren) => format!(
+                "aktion=ki-budget-schluessel\nverfahren={}\n{}",
+                verfahren.kennung(),
+                k.grundlage
+            ),
             Self::Aufteilen(paket) => format!(
                 "aktion=ki-budget\n{}neu={}\n",
                 k.grundlage,
@@ -100,9 +134,10 @@ impl Aktion {
         let konto = crate::seiten::maskierte_kontonummer(k.bereich.konto());
         let stand = k.commit.get(..10).unwrap_or(&k.commit);
         match self {
-            Self::Registrieren => {
-                format!("Windows-Hello-Schlüssel für Konto {konto} einrichten · Stand {stand}")
-            }
+            Self::Registrieren(verfahren) => format!(
+                "{} für Konto {konto} einrichten · Stand {stand}",
+                verfahren.name()
+            ),
             Self::Aufteilen(p) => format!(
                 "KI-Budget für Konto {konto} · Dachs Papier {} / Echt {} · Maus Papier {} / Echt {} · Stand {stand}",
                 p.dachs.papier(),
@@ -137,12 +172,27 @@ fn aufteilung(f: &[(String, String)]) -> Option<KiBudgetPaket> {
 
 impl BudgetFreigabe {
     fn anfrage(&mut self, k: &Kontext, f: &[(String, String)]) -> Result<String, Fehler> {
-        let (aktion, art, kennung) = match &k.zugang {
-            None if f.len() == 1 => (Aktion::Registrieren, "registrieren", String::new()),
+        let (aktion, verfahren, art, kennung) = match &k.zugang {
+            None if f.len() == 1 || f.len() == 2 => {
+                let verfahren = if f.len() == 1 {
+                    Verfahren::WindowsHello
+                } else {
+                    http::feld(f, "verfahren")
+                        .and_then(Verfahren::lies)
+                        .ok_or(Fehler::Anfrage)?
+                };
+                (
+                    Aktion::Registrieren(verfahren),
+                    verfahren,
+                    "registrieren",
+                    String::new(),
+                )
+            }
             Some(zugang) if f.len() == 5 => (
                 Aktion::Aufteilen(aufteilung(f).ok_or(Fehler::Anfrage)?),
+                zugang.verfahren,
                 "bestaetigen",
-                format!(r#", "kennung":"{}""#, hex_text(&zugang.id)),
+                format!(r#", "kennung":"{}""#, hex_text(&zugang.nachweis.id)),
             ),
             _ => return Err(Fehler::Anfrage),
         };
@@ -159,7 +209,8 @@ impl BudgetFreigabe {
             zufall,
         });
         Ok(format!(
-            r#"{{"art":"{art}","challenge":"{challenge}","meldung":{meldung}{kennung}}}"#
+            r#"{{"art":"{art}","verfahren":"{}","challenge":"{challenge}","meldung":{meldung}{kennung}}}"#,
+            verfahren.kennung()
         ))
     }
 
@@ -176,25 +227,31 @@ impl BudgetFreigabe {
         }
         let challenge = beleg::challenge(offen.aufgabe.as_bytes(), &offen.zufall);
         let clientdaten = hex_feld(f, "clientdaten", 1_024).ok_or(Fehler::Signatur)?;
-        let id = hex_feld(f, "kennung", 1_023).ok_or(Fehler::Signatur)?;
+        let id = hex_feld(f, "kennung", webauthn::MAX_KENNUNG).ok_or(Fehler::Signatur)?;
         match (offen.aktion, &k.zugang) {
-            (Aktion::Registrieren, None) if f.len() == 4 => {
-                let a = hex_feld(f, "attestierung", 2_048).ok_or(Fehler::Signatur)?;
-                let zugang = webauthn::registriere(&challenge, &clientdaten, &a, &id)
+            (Aktion::Registrieren(verfahren), None) if f.len() == 4 => {
+                let a = hex_feld(f, "attestierung", webauthn::MAX_ATTESTIERUNG)
                     .ok_or(Fehler::Signatur)?;
+                let nachweis = webauthn::registriere_probe(&challenge, &clientdaten, &a, &id)
+                    .ok_or(Fehler::Signatur)?;
+                let zugang = beleg::Betriebsschluessel {
+                    verfahren,
+                    nachweis,
+                };
                 beleg::schreibe_ersten_zugang(&k.bereich, &zugang, &offen.zufall)?;
-                Ok(("Windows-Hello-Schlüssel eingerichtet.", false))
+                Ok(("Freigabeschlüssel eingerichtet.", false))
             }
             (Aktion::Aufteilen(paket), Some(zugang)) if f.len() == 5 => {
                 let authdaten = hex_feld(f, "authentifikatordaten", 256).ok_or(Fehler::Signatur)?;
-                let signatur = hex_feld(f, "signatur", 80).ok_or(Fehler::Signatur)?;
+                let signatur =
+                    hex_feld(f, "signatur", webauthn::MAX_RSA_BYTES).ok_or(Fehler::Signatur)?;
                 let beleg = Browserbeleg {
                     clientdaten: &clientdaten,
                     authentifikatordaten: &authdaten,
                     signatur: &signatur,
                 };
                 beleg
-                    .bestaetige(&challenge, &id, zugang)
+                    .bestaetige(&challenge, &id, &zugang.nachweis)
                     .ok_or(Fehler::Signatur)?;
                 speichere_budget(d, programm, &offen, &k, paket, &beleg)?;
                 Ok(("KI-Budget gespeichert.", true))

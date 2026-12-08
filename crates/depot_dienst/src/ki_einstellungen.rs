@@ -505,15 +505,27 @@ fn budget_formular(token: &str, paket: KiBudgetPaket, schluessel_eingerichtet: b
     let beschriftung = if schluessel_eingerichtet {
         "Aufteilung prüfen"
     } else {
-        "Windows-Hello-Schlüssel einrichten"
+        "Schlüssel einrichten"
     };
+    s.push_str("</tbody></table>");
+    if !schluessel_eingerichtet {
+        s.push_str(
+            r#"<div class="formularfelder"><label>Verfahren
+               <select id="ki-budget-verfahren" name="verfahren" disabled>
+                 <option value="windows-hello">Windows Hello</option>
+                 <option value="sicherheitsschluessel">FIDO2-Sicherheitsschlüssel</option>
+               </select>
+             </label></div>
+             <p id="ki-budget-pin" hidden>Falls gefragt: PIN für den Sicherheitsschlüssel festlegen.</p>"#,
+        );
+    }
     let _ = write!(
         s,
-        "</tbody></table><button id=\"ki-budget-vorbereiten\" type=\"submit\" disabled>{beschriftung}</button></form>\
+        "<button id=\"ki-budget-vorbereiten\" type=\"submit\" disabled>{beschriftung}</button></form>\
          <p id=\"ki-budget-vorschlag\" aria-live=\"polite\" hidden></p>\
-         <button id=\"ki-budget-bestaetigen\" class=\"primaer\" type=\"button\" hidden disabled>Mit Windows Hello bestätigen</button>\
+         <button id=\"ki-budget-bestaetigen\" class=\"primaer\" type=\"button\" hidden disabled>Bestätigen</button>\
          <p id=\"ki-budget-status\" role=\"status\" aria-live=\"polite\"></p>\
-         <noscript><p>Für die Bestätigung mit Windows Hello ist JavaScript erforderlich.</p></noscript></section>\
+         <noscript><p>Für die Budgetfreigabe ist JavaScript erforderlich.</p></noscript></section>\
          <script src=\"/app.js\" defer></script>",
     );
     s

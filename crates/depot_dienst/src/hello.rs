@@ -2,6 +2,8 @@
 
 mod budget;
 mod oberflaeche;
+#[cfg(test)]
+mod schluesselregister;
 mod webauthn;
 
 use std::fmt::Write as _;

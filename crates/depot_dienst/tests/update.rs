@@ -1421,6 +1421,7 @@ function browser({parts=0,response=()=>reply(health()),href='http://127.0.0.1:47
   }));
   const plane=(f,delay)=>{const id=++nr;timers.set(id,{f,at:now+delay});return id;};
   const document={activeElement:null,body:{},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
+    if(id==='ki-budget-verfahren'||id==='ki-budget-pin')return budget?.ids[id]??null;
     const fokuselement=elements.map(e=>e.fokuspunkte.get(id)).find(Boolean);
     return budget?.ids[id]??fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
   },querySelector:s=>{
@@ -1606,17 +1607,22 @@ test('Fehlgeschlagenes KI-Speichern behält den Entwurf und erlaubt die Wiederho
   await new Promise(r=>setImmediate(r));
   assert.deepEqual(b.navigations,['http://127.0.0.1:47410/einrichtung?m=ki_einstellungen_gespeichert#ki-einstellungen']);
 });
-function budgetFormular(schluessel){
+function budgetFormular(schluessel,verfahren='windows-hello'){
   const element=()=>({events:{},hidden:true,disabled:true,textContent:'',addEventListener(n,f){this.events[n]=f;}});
   const ids={'ki-budget-vorbereiten':element(),'ki-budget-bestaetigen':element(),
     'ki-budget-vorschlag':element(),'ki-budget-status':element()};
+  if(!schluessel){
+    ids['ki-budget-verfahren']={...element(),value:verfahren};
+    ids['ki-budget-pin']=element();
+  }
   const eingaben=schluessel?Object.entries({'dachs-papier':'13,00','dachs-echt':'5,50','maus-papier':'20,00','maus-echt':'0,00'})
     .map(([name,value])=>({name,value})):[];
   const zeilen=['dachs','maus'].map(wer=>({rest:{},querySelector(){return this.rest;},
     querySelectorAll:()=>eingaben.filter(e=>e.name.startsWith(wer))}));
   const f={...element(),dataset:{kiBudget:''},querySelectorAll:s=>s==='input'?eingaben:zeilen};
   ids['ki-budget']={dataset:{token:'lokaler-token',deckel:'2000',schluessel:String(schluessel)},querySelector:()=>f};
-  const nachweis=registrieren=>({type:'public-key',authenticatorAttachment:'platform',rawId:Uint8Array.of(17),
+  const nachweis=registrieren=>({type:'public-key',
+    authenticatorAttachment:verfahren==='windows-hello'?'platform':'cross-platform',rawId:Uint8Array.of(17),
     response:{clientDataJSON:Uint8Array.of(16),...(registrieren?{attestationObject:Uint8Array.of(18)}:
       {authenticatorData:Uint8Array.of(19),signature:Uint8Array.of(20)})}});
   const aufrufe=[];
@@ -1624,11 +1630,11 @@ function budgetFormular(schluessel){
     create:async({publicKey})=>{aufrufe.push(publicKey);return nachweis(true);},
     get:async({publicKey})=>{aufrufe.push(publicKey);return nachweis(false);}
   };
-  return {ids,f,eingaben,aufrufe,credentials};
+  return {ids,f,eingaben,aufrufe,credentials,verfahren};
 }
 function budgetBrowser(budget, registrieren){
   return browser({budget,href:'http://localhost:47410/echt/ki-budget',response:url=>url.endsWith('/anfrage')
-    ? Promise.resolve({ok:true,json:async()=>({art:registrieren?'registrieren':'bestaetigen',challenge:'22'.repeat(32),
+    ? Promise.resolve({ok:true,json:async()=>({art:registrieren?'registrieren':'bestaetigen',verfahren:budget.verfahren,challenge:'22'.repeat(32),
       kennung:'11',meldung:'Dachs Papiergeld 13,00 €, Echtgeld 5,50 €'})}):reply('Gespeichert.')});
 }
 test('KI-Budget verlangt den sichtbaren Vorschlag und verwirft ihn beim Bearbeiten',async()=>{
@@ -1658,17 +1664,19 @@ test('KI-Budget verlangt den sichtbaren Vorschlag und verwirft ihn beim Bearbeit
   assert.match(ids['ki-budget-status'].textContent,/gespeichert/);
 });
 test('KI-Budget richtet den Betriebsschlüssel erst nach ausdrücklicher Bestätigung ein',async()=>{
-  const budget=budgetFormular(false),b=budgetBrowser(budget,true);
-  const {f,ids,aufrufe}=budget;
-  assert.equal(b.requests.length,0);
-  await f.events.submit(ereignis(f));
-  assert.deepEqual(Object.fromEntries(b.requests[0].options.body),{t:'lokaler-token'});
-  assert.equal(aufrufe.length,0);
-  await ids['ki-budget-bestaetigen'].events.click();
-  assert.equal(aufrufe[0].authenticatorSelection.authenticatorAttachment,'platform');
-  assert.equal(aufrufe[0].authenticatorSelection.userVerification,'required');
-  assert.equal(b.requests.at(-1).options.body.get('attestierung'),'12');
-  assert.deepEqual(b.navigations,['http://localhost:47410/echt/ki-budget']);
+  for(const [verfahren,attachment] of [['windows-hello','platform'],['sicherheitsschluessel','cross-platform']]){
+    const budget=budgetFormular(false,verfahren),b=budgetBrowser(budget,true);
+    const {f,ids,aufrufe}=budget;
+    assert.equal(b.requests.length,0);
+    await f.events.submit(ereignis(f));
+    assert.deepEqual(Object.fromEntries(b.requests[0].options.body),{t:'lokaler-token',verfahren});
+    assert.equal(aufrufe.length,0);
+    await ids['ki-budget-bestaetigen'].events.click();
+    assert.equal(aufrufe[0].authenticatorSelection.authenticatorAttachment,attachment);
+    assert.equal(aufrufe[0].authenticatorSelection.userVerification,'required');
+    assert.equal(b.requests.at(-1).options.body.get('attestierung'),'12');
+    assert.deepEqual(b.navigations,['http://localhost:47410/echt/ki-budget']);
+  }
 });
 test('Gespeicherter Fehlerentwurf und ungültige Felder bleiben als unerledigt sichtbar',()=>{
   const f=formular();f.dataset.entwurf='ja';const b=browser({forms:[f]});

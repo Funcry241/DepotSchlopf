@@ -32,9 +32,16 @@ fn feld(name: &str, wert: &str) -> (String, String) {
     (name.into(), wert.into())
 }
 
-fn anfrage(d: &Dienst, felder: &[(String, String)], art: &str) -> Result<[u8; 32], String> {
+fn anfrage(
+    d: &Dienst,
+    felder: &[(String, String)],
+    art: &str,
+    verfahren: Verfahren,
+) -> Result<[u8; 32], String> {
     let antwort = budget_post(d, ANFRAGE, felder, testprogramm).map_err(|e| format!("{e:?}"))?;
-    assert!(String::from_utf8_lossy(&antwort).contains(&format!(r#""art":"{art}""#)));
+    let antwort = String::from_utf8_lossy(&antwort);
+    assert!(antwort.contains(&format!(r#""art":"{art}""#)));
+    assert!(antwort.contains(&format!(r#""verfahren":"{}""#, verfahren.kennung())));
     let budget = d.hello_budget.lock().map_err(|_| "Budget gesperrt")?;
     let offen = budget.offen.as_ref().ok_or("Challenge fehlt")?;
     Ok(beleg::challenge(offen.aufgabe.as_bytes(), &offen.zufall))
@@ -61,6 +68,15 @@ fn bestaetigung(
 #[test]
 fn betriebsschluessel_bestaetigt_nur_die_einmalige_aktuelle_budgetaufteilung() -> Result<(), String>
 {
+    pruefe_budgetaufteilung(Verfahren::WindowsHello)
+}
+
+#[test]
+fn sicherheitsschluessel_bestaetigt_die_aktuelle_budgetaufteilung() -> Result<(), String> {
+    pruefe_budgetaufteilung(Verfahren::Sicherheitsschluessel)
+}
+
+fn pruefe_budgetaufteilung(verfahren: Verfahren) -> Result<(), String> {
     let wurzel = Testordner(
         std::env::temp_dir().join(format!("depot-hello-ki-budget-{}", crate::neues_token())),
     );
@@ -77,7 +93,16 @@ fn betriebsschluessel_bestaetigt_nur_die_einmalige_aktuelle_budgetaufteilung() -
     let lese_stand = || ki_einstellungen::budget_laden(&daten).map_err(|e| format!("{e:?}"));
     let token = feld("t", "test-token");
     let schluessel = schluessel().map_err(|_| "Testschlüssel fehlt")?;
-    let challenge = anfrage(&dienst, std::slice::from_ref(&token), "registrieren")?;
+    let falsches_verfahren = [token.clone(), feld("verfahren", "anderes")];
+    assert!(matches!(
+        budget_post(&dienst, ANFRAGE, &falsches_verfahren, testprogramm),
+        Err(Fehler::Anfrage)
+    ));
+    let mut felder = vec![token.clone()];
+    if verfahren == Verfahren::Sicherheitsschluessel {
+        felder.push(feld("verfahren", verfahren.kennung()));
+    }
+    let challenge = anfrage(&dienst, &felder, "registrieren", verfahren)?;
     let client = clientdaten_fuer("webauthn.create", ORIGIN, &challenge);
     let attest = attestierung(&schluessel, RP_ID.as_bytes(), 0x45, 0)?;
     let registrierung = [
@@ -87,6 +112,15 @@ fn betriebsschluessel_bestaetigt_nur_die_einmalige_aktuelle_budgetaufteilung() -
         feld("attestierung", &hex_text(&attest)),
     ];
     budget_post(&dienst, ANTWORT, &registrierung, testprogramm).map_err(|e| format!("{e:?}"))?;
+    let schluesseldatei = bereich.daten().join("ki-budget-hello.txt");
+    let gespeichert = fs::read_to_string(&schluesseldatei).map_err(|e| e.to_string())?;
+    match verfahren {
+        Verfahren::WindowsHello => assert!(gespeichert.starts_with("ki-budget-hello-v1\n")),
+        Verfahren::Sicherheitsschluessel => {
+            assert!(gespeichert.starts_with("ki-budget-hello-v2\n"));
+            assert!(gespeichert.contains(&format!("\n{}\nes256\n", verfahren.kennung())));
+        }
+    }
     assert!(lese_stand()?.beleg.is_none());
     assert!(matches!(
         budget_post(&dienst, ANFRAGE, std::slice::from_ref(&token), testprogramm),
@@ -100,7 +134,7 @@ fn betriebsschluessel_bestaetigt_nur_die_einmalige_aktuelle_budgetaufteilung() -
         feld("maus-papier", "1500"),
         feld("maus-echt", "500"),
     ];
-    let challenge = anfrage(&dienst, &paket, "bestaetigen")?;
+    let challenge = anfrage(&dienst, &paket, "bestaetigen", verfahren)?;
     let antwort = bestaetigung(&schluessel, &challenge, 1)?;
     budget_post(&dienst, ANTWORT, &antwort, testprogramm).map_err(|e| format!("{e:?}"))?;
     let gebucht = lese_stand()?;
@@ -114,13 +148,13 @@ fn betriebsschluessel_bestaetigt_nur_die_einmalige_aktuelle_budgetaufteilung() -
         Err(Fehler::NeuAnfragen)
     ));
 
-    let challenge = anfrage(&dienst, &paket, "bestaetigen")?;
+    let challenge = anfrage(&dienst, &paket, "bestaetigen", verfahren)?;
     let gleicher_zaehler = bestaetigung(&schluessel, &challenge, 1)?;
     assert!(matches!(
         budget_post(&dienst, ANTWORT, &gleicher_zaehler, testprogramm),
         Err(Fehler::Signatur)
     ));
-    let challenge = anfrage(&dienst, &paket, "bestaetigen")?;
+    let challenge = anfrage(&dienst, &paket, "bestaetigen", verfahren)?;
     let antwort = bestaetigung(&schluessel, &challenge, 2)?;
     bereichshalt::setzen(&daten)?;
     assert!(matches!(
@@ -137,7 +171,7 @@ fn betriebsschluessel_bestaetigt_nur_die_einmalige_aktuelle_budgetaufteilung() -
     assert!(matches!(budget_seite(&dienst), Err(Fehler::Stand)));
     fs::write(budget_datei, original).map_err(|e| e.to_string())?;
 
-    fs::remove_file(bereich.daten().join("ki-budget-hello.txt")).map_err(|e| e.to_string())?;
+    fs::remove_file(schluesseldatei).map_err(|e| e.to_string())?;
     assert!(matches!(
         budget_post(&dienst, ANFRAGE, &[token], testprogramm),
         Err(Fehler::Stand)

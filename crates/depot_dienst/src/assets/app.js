@@ -799,6 +799,8 @@ const windowsHello = (function () {
   const bestaetigen = document.getElementById("ki-budget-bestaetigen");
   const vorschlag = document.getElementById("ki-budget-vorschlag");
   const status = document.getElementById("ki-budget-status");
+  const verfahren = document.getElementById("ki-budget-verfahren");
+  const pin = document.getElementById("ki-budget-pin");
   const eingaben = Array.from(formular.querySelectorAll("input"));
   const berater = Array.from(formular.querySelectorAll("[data-budget-berater]"));
   const deckel = Number(bereich.dataset.deckel);
@@ -836,7 +838,7 @@ const windowsHello = (function () {
   }
 
   function eingabeabdruck() {
-    return JSON.stringify(eingaben.map(eingabe => eingabe.value));
+    return JSON.stringify([verfahren?.value, ...eingaben.map(eingabe => eingabe.value)]);
   }
 
   function vorschlagLoeschen() {
@@ -850,16 +852,18 @@ const windowsHello = (function () {
   function arbeite(aktiv) {
     inArbeit = aktiv;
     eingaben.forEach(eingabe => { eingabe.disabled = aktiv; });
+    if (verfahren) { verfahren.disabled = aktiv; }
     if (schluessel) { restePruefen(); }
     else { vorbereiten.disabled = aktiv; }
   }
 
   if (!windowsHello.verfuegbar()) {
-    melden("Öffne die Budgetaufteilung auf diesem Windows-Rechner mit einem Browser, der Windows Hello unterstützt.", "offen");
+    melden("Öffne die Budgetaufteilung mit einem Browser, der WebAuthn unterstützt.", "offen");
     return;
   }
 
   formular.addEventListener("input", function () {
+    if (pin) { pin.hidden = verfahren.value !== "sicherheitsschluessel"; }
     if (anfrage) {
       vorschlagLoeschen();
       melden("Prüfe die geänderte Aufteilung erneut.");
@@ -875,18 +879,24 @@ const windowsHello = (function () {
     vorschlagLoeschen();
     const abdruck = eingabeabdruck();
     const felder = Object.fromEntries(eingaben.map(eingabe => [eingabe.name, String(cent(eingabe))]));
+    if (verfahren) { felder.verfahren = verfahren.value; }
     arbeite(true);
     melden(schluessel ? "Aufteilung wird geprüft …" : "Schlüsselregistrierung wird vorbereitet …");
     try {
       const antwort = await windowsHello.senden("/echt/ki-budget/anfrage", bereich.dataset.token, felder);
       const daten = await antwort.json();
       if (daten.art !== (schluessel ? "bestaetigen" : "registrieren") ||
+          !["windows-hello", "sicherheitsschluessel"].includes(daten.verfahren) ||
+          (verfahren && daten.verfahren !== verfahren.value) ||
           typeof daten.meldung !== "string" || !daten.meldung.trim() || eingabeabdruck() !== abdruck) {
         throw new Error("Prüfe die Aufteilung erneut.");
       }
-      anfrage = { ...windowsHello.vorbereiteNachweis(daten, "ki-budget", "DepotSchlopf KI-Budget"), abdruck };
+      const extern = daten.verfahren === "sicherheitsschluessel";
+      const optionen = { rs256: true, authenticatorAttachment: extern ? "cross-platform" : "platform" };
+      anfrage = { ...windowsHello.vorbereiteNachweis(daten, "ki-budget", "DepotSchlopf KI-Budget", optionen), abdruck };
       vorschlag.textContent = daten.meldung;
       vorschlag.hidden = false;
+      bestaetigen.textContent = extern ? "Mit Sicherheitsschlüssel bestätigen" : "Mit Windows Hello bestätigen";
       bestaetigen.hidden = false;
       bestaetigen.disabled = false;
       melden("");
@@ -908,7 +918,7 @@ const windowsHello = (function () {
       return;
     }
     arbeite(true);
-    melden("Windows Hello wird geöffnet …");
+    melden("Der Sicherheitsdialog wird geöffnet …");
     try {
       const felder = await windowsHello.nachweis(vorhaben);
       if (eingabeabdruck() !== vorhaben.abdruck) { throw new Error("Prüfe die geänderte Aufteilung erneut."); }
@@ -920,7 +930,7 @@ const windowsHello = (function () {
       melden("Budgetaufteilung gespeichert.", "gut");
     } catch (fehler) {
       melden(fehler.name === "NotAllowedError"
-        ? "Windows Hello wurde abgebrochen oder ist gerade nicht verfügbar."
+        ? "Die Bestätigung wurde abgebrochen oder der Schlüssel ist gerade nicht verfügbar."
         : fehler.message || "Die Bestätigung konnte nicht geprüft werden.", "offen");
     } finally {
       vorschlagLoeschen();
