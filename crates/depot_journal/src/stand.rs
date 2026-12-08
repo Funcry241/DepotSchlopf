@@ -14,7 +14,8 @@ use depot_regelwerk::{Anlass, GenehmigterAuftrag, Richtung};
 use crate::auftrag::{AuftragsLage, Meldung, lies_meldung, meldung_text};
 
 use crate::kapitalmassnahme::{Bewertungsschritt, GebuchteKapitalmassnahme, Kapitalmassnahme};
-use crate::kasse::KiStand;
+use crate::kasse::{KiStand, lies_bereichsbeleg};
+use crate::ki_einstellungen::KiKontobereich;
 use crate::konto::{Abrechnungen, papier_valuta};
 use crate::kursbeleg::{KURSGRUNDLAGE, KursBeleg, kursbeleg_text, lies_kursbeleg};
 use crate::nachrichtbeleg::{NachrichtBeleg, lies_nachrichtbeleg, nachrichtbeleg_text};
@@ -1002,14 +1003,24 @@ impl Stand {
             Art::IbkrPilot => crate::ibkr_auftrag::anwenden(self, inhalt)?,
             Art::IbkrPapierStart => self.belege_ibkr_papier_start(inhalt)?,
             Art::IbkrPapierGeldbewegung => return self.belege_ibkr_papier_geldbewegung(inhalt),
-            Art::KiGrenzen => self.ki.abdruck(inhalt)?,
+            Art::KiGrenzen => {
+                let (inhalt, bereich) =
+                    lies_bereichsbeleg(inhalt).ok_or("KI-Kontobereich unlesbar")?;
+                self.ki.abdruck(inhalt)?;
+                if bereich == KiKontobereich::Echt {
+                    return Ok(());
+                }
+            }
             Art::Ki => {
+                let (inhalt, bereich) =
+                    lies_bereichsbeleg(inhalt).ok_or("KI-Kontobereich unlesbar")?;
                 let wiederholung = inhalt.rsplit_once(";wiederholung;").map(|(_, nr)| nr);
                 if let Some(nr) = wiederholung {
                     self.pruefe_ki_folgekontext(nr)?;
                 }
-                let zweck = self.ki.buche(inhalt)?;
-                if zweck.ohne_handelsbeginn()
+                let zweck = self.ki.buche(inhalt, bereich)?;
+                if bereich == KiKontobereich::Echt
+                    || zweck.ohne_handelsbeginn()
                     || (wiederholung.is_some() && zweck == crate::KiZweck::Vorbereitung)
                 {
                     return Ok(());

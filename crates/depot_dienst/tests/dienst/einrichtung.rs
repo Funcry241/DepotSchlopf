@@ -1326,8 +1326,8 @@ fn ki_profile_halten_echtgeld_ohne_freigabe_bei_null() -> Result<(), String> {
     );
     let echt = get(&d, "/echt/einrichtung", t);
     let (_, profil) = some(echt.split_once("id=\"ki-einstellungen\""), "Echtgeldprofil")?;
-    assert!(profil.contains("Monatsbudget für Echtgeld: 0,00 € je Berater"));
-    assert!(profil.contains("Freier Rest im gemeinsamen Monatslimit: 0,00 € je Berater"));
+    assert!(profil.contains("Monatsbudget in diesem Bereich · Dachs 0,00 € · Maus 0,00 €"));
+    assert!(profil.contains("href=\"/echt/ki-budget\""));
     assert_eq!(profil.matches("<td>0</td>").count(), 2);
     assert!(profil.contains("Windows Hello"));
     assert!(!profil.contains("<form"));
@@ -1347,7 +1347,8 @@ fn ki_profile_halten_echtgeld_ohne_freigabe_bei_null() -> Result<(), String> {
     );
     assert!(!daten.join("echt/ki-einstellungen.txt").exists());
     let papier = get(&d, "/papier/einrichtung", t);
-    assert!(papier.contains("Monatsbudget für Papiergeld: 20,00 € je Berater"));
+    assert!(papier.contains("Monatsbudget in diesem Bereich · Dachs 20,00 € · Maus 20,00 €"));
+    assert!(papier.contains("href=\"/echt/ki-budget\""));
     assert!(papier.contains("action=\"/papier/ki-einstellungen\""));
     assert!(papier.contains("value=\"claude-opus-5-5:high\" selected"));
     assert_eq!(

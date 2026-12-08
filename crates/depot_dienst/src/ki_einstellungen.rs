@@ -1,3 +1,5 @@
+use depot_journal::bereich::{Bereich, Echt};
+use depot_journal::ki_einstellungen::{KiBudgetAufteilung, KiBudgetPaket, KiBudgetStand};
 use depot_journal::{Journal, KiStand, KiZweck, ki_einstellungen};
 use depot_kern::gemini::TAGESGRENZE;
 use depot_kern::json::zitiere;
@@ -14,6 +16,11 @@ use crate::werkbank::{Dienst, schreibe_ganz};
 use crate::{gemini, seiten};
 
 const KEINE_SCHAETZUNG: &str = "Noch keine belastbare Schätzung";
+const BUDGET_SEITE: &str = "/echt/ki-budget";
+const BUDGET_BERATER: [(BeraterId, &str, &str); 2] = [
+    (BeraterId::Dachs, "Dachs", "dachs"),
+    (BeraterId::Maus, "Maus", "maus"),
+];
 const TAGE: [u64; 3] = [1, 30, 365];
 const BERATUNG: &[KiZweck] = &[
     KiZweck::Erstmeinung,
@@ -326,11 +333,10 @@ fn neurozeile(s: &mut String, e: KiEinstellungen, neuro: &NeuroKosten) {
 pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String {
     let daten = d.wurzel.join("daten");
     let gespeichert = ki_einstellungen::lesen(&daten);
-    let budget = ki_einstellungen::KiBudgetAufteilung::default().papier();
-    let mut s = format!(
-        "<section id=\"ki-einstellungen\"><h2>KI-Profil Papiergeld</h2>\
-         <p>Monatsbudget für Papiergeld: {budget} je Berater. Das Monatslimit gilt für beide Kontobereiche zusammen.</p>\
-         <p>Die Schätzung geht von voller Nutzung aus. \
+    let mut s = String::from("<section id=\"ki-einstellungen\"><h2>KI-Profil Papiergeld</h2>");
+    budget_uebersicht(d, &mut s, KiBudgetAufteilung::papier);
+    s.push_str(
+        "<p>Die Schätzung geht von voller Nutzung aus. \
          Ein Monat zählt 30 Kalendertage, ein Jahr 365. Bei beiden Empfängern rechnet NeuroSchlopf mit abwechselnden Aufrufen.</p>",
     );
     if let Err(grund) = &gespeichert {
@@ -390,15 +396,12 @@ pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String 
     s
 }
 
-pub(crate) fn echt_einrichtung() -> String {
+pub(crate) fn echt_einrichtung(d: &Dienst) -> String {
     let e = ki_einstellungen::echt_profil();
-    let aufteilung = ki_einstellungen::KiBudgetAufteilung::default();
-    let budget = aufteilung.echt();
-    let rest = aufteilung.freier_rest();
-    let mut s = format!(
-        "<section id=\"ki-einstellungen\"><h2>KI-Profil Echtgeld</h2>\
-         <p>Monatsbudget für Echtgeld: {budget} je Berater. Freier Rest im gemeinsamen Monatslimit: {rest} je Berater.</p>\
-         <p>Für Änderungen ist deine persönliche Freigabe mit Windows Hello erforderlich.</p>\
+    let mut s = String::from("<section id=\"ki-einstellungen\"><h2>KI-Profil Echtgeld</h2>");
+    budget_uebersicht(d, &mut s, KiBudgetAufteilung::echt);
+    s.push_str(
+        "<p>Für Änderungen am Monatsbudget ist deine persönliche Freigabe mit Windows Hello erforderlich.</p>\
          <table><thead><tr><th scope=\"col\">KI</th><th scope=\"col\">Modell und Denktiefe</th>\
          <th scope=\"col\">Aufrufe pro Tag</th></tr></thead><tbody>",
     );
@@ -412,6 +415,107 @@ pub(crate) fn echt_einrichtung() -> String {
         );
     }
     s.push_str("</tbody></table></section>");
+    s
+}
+
+fn budget_uebersicht(d: &Dienst, s: &mut String, anteil: fn(KiBudgetAufteilung) -> Cent) {
+    let daten = d.wurzel.join("daten");
+    let Ok(KiBudgetStand { paket, .. }) = ki_einstellungen::budget_laden(&daten) else {
+        s.push_str("<p class=\"halt\">Die gespeicherte Budgetaufteilung ist nicht verfügbar.</p>");
+        return;
+    };
+    let dachs = anteil(paket.fuer(BeraterId::Dachs));
+    let maus = anteil(paket.fuer(BeraterId::Maus));
+    let _ = write!(
+        s,
+        "<p>Monatsbudget in diesem Bereich · Dachs {dachs} · Maus {maus}</p>"
+    );
+    if matches!(Bereich::<Echt>::laden(&daten), Ok(Some(_))) {
+        let _ = write!(
+            s,
+            "<p><a href=\"{BUDGET_SEITE}\">KI-Budgets aufteilen</a></p>"
+        );
+    }
+}
+
+pub(crate) fn budget_seite(d: &Dienst, schluessel_eingerichtet: bool) -> String {
+    let daten = d.wurzel.join("daten");
+    let Ok(Some(konto)) = Bereich::<Echt>::laden(&daten) else {
+        return seiten::echt_unterseite(
+            None,
+            BUDGET_SEITE,
+            "KI-Budgets aufteilen",
+            "<p>Richte zuerst das Echtgeldkonto ein.</p><p><a href=\"/echt/einrichtung\">Zur Einrichtung</a></p>",
+        );
+    };
+    let inhalt = match ki_einstellungen::budget_laden(&daten) {
+        Ok(KiBudgetStand { paket, .. }) => {
+            budget_formular(&d.token, paket, schluessel_eingerichtet)
+        }
+        Err(_) => {
+            "<p class=\"halt\">Die gespeicherte Budgetaufteilung ist nicht verfügbar.</p>".into()
+        }
+    };
+    seiten::echt_unterseite(
+        Some(konto.konto()),
+        BUDGET_SEITE,
+        "KI-Budgets aufteilen",
+        &inhalt,
+    )
+}
+
+fn budget_formular(token: &str, paket: KiBudgetPaket, schluessel_eingerichtet: bool) -> String {
+    let token = maskiere(token);
+    let deckel = KiBudgetAufteilung::default().papier();
+    let mut s = format!(
+        "<section id=\"ki-budget\" data-token=\"{token}\" data-deckel=\"{}\" data-schluessel=\"{schluessel_eingerichtet}\">\
+         <p>Monatslimit je Berater für beide Bereiche zusammen · {deckel}</p>\
+         <form method=\"post\" action=\"{BUDGET_SEITE}/anfrage\" data-ki-budget>\
+         <table><thead><tr><th scope=\"col\">KI</th><th scope=\"col\">Papiergeld</th>\
+         <th scope=\"col\">Echtgeld</th><th scope=\"col\">Freier Rest</th></tr></thead><tbody>",
+        deckel.0,
+    );
+    for (wer, name, kurz) in BUDGET_BERATER {
+        let werte = paket.fuer(wer);
+        let _ = write!(
+            s,
+            "<tr data-budget-berater=\"{kurz}\"><th scope=\"row\">{name}</th>"
+        );
+        for (bereich, label, betrag) in [
+            ("papier", "Papiergeld", werte.papier()),
+            ("echt", "Echtgeld", werte.echt()),
+        ] {
+            s.push_str("<td>");
+            if schluessel_eingerichtet {
+                let _ = write!(
+                    s,
+                    "<span class=\"formularfelder\"><input name=\"{kurz}-{bereich}\" \
+                     aria-label=\"{label} für {name} in Euro\" inputmode=\"decimal\" size=\"5\" \
+                     maxlength=\"5\" value=\"{},{:02}\" required> €</span>",
+                    betrag.0.div_euclid(100),
+                    betrag.0.rem_euclid(100),
+                );
+            } else {
+                let _ = write!(s, "{betrag}");
+            }
+            s.push_str("</td>");
+        }
+        let _ = write!(s, "<td data-budget-rest>{}</td></tr>", werte.freier_rest());
+    }
+    let beschriftung = if schluessel_eingerichtet {
+        "Aufteilung prüfen"
+    } else {
+        "Windows-Hello-Schlüssel einrichten"
+    };
+    let _ = write!(
+        s,
+        "</tbody></table><button id=\"ki-budget-vorbereiten\" type=\"submit\" disabled>{beschriftung}</button></form>\
+         <p id=\"ki-budget-vorschlag\" aria-live=\"polite\" hidden></p>\
+         <button id=\"ki-budget-bestaetigen\" class=\"primaer\" type=\"button\" hidden disabled>Mit Windows Hello bestätigen</button>\
+         <p id=\"ki-budget-status\" role=\"status\" aria-live=\"polite\"></p>\
+         <noscript><p>Für die Bestätigung mit Windows Hello ist JavaScript erforderlich.</p></noscript></section>\
+         <script src=\"/app.js\" defer></script>",
+    );
     s
 }
 

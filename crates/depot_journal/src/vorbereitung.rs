@@ -5,7 +5,10 @@ use depot_kern::modelle::Modellwahl;
 use depot_kern::{BeraterId, Datum, Isin, Zeitpunkt};
 use depot_ki::Buchung;
 
-use crate::kasse::{KiStand, buchung_text_mit_modell, lies_buchung_mit_modell};
+use crate::kasse::{
+    KiStand, bereichsbeleg, buchung_text_mit_modell, lies_bereichsbeleg, lies_buchung_mit_modell,
+};
+use crate::ki_einstellungen::KiKontobereich;
 use crate::{Prognoserichtung, Weltprognose};
 
 /// Feste Speichergrenze der eingefrorenen Auswahl.
@@ -49,6 +52,7 @@ pub(crate) enum Eintrag {
         abdruck: String,
         buchung: Buchung,
         auswahl: Option<Modellwahl>,
+        bereich_belegt: bool,
     },
     Antwort {
         start: Zeitpunkt,
@@ -124,12 +128,19 @@ impl Eintrag {
                 abdruck,
                 buchung,
                 auswahl,
-            } => format!(
-                "{{\"art\":\"budget\",\"start\":{},\"abdruck\":{},\"buchung\":{}}}",
-                start.sekunden(),
-                zitiere(abdruck),
-                zitiere(&buchung_text_mit_modell(buchung, *auswahl))
-            ),
+                bereich_belegt,
+            } => {
+                let text = bereichsbeleg(
+                    buchung_text_mit_modell(buchung, *auswahl),
+                    bereich_belegt.then_some(KiKontobereich::Papier),
+                );
+                format!(
+                    "{{\"art\":\"budget\",\"start\":{},\"abdruck\":{},\"buchung\":{}}}",
+                    start.sekunden(),
+                    zitiere(abdruck),
+                    zitiere(&text)
+                )
+            }
             Self::Antwort { start, antwort: a } => format!(
                 "{{\"art\":\"antwort\",\"start\":{},\"zeit\":{},\"berater\":{},\"gefragt\":{},\"verwertbar\":{},\"text\":{},\"prognose\":{}}}",
                 start.sekunden(),
@@ -160,12 +171,18 @@ impl Eintrag {
                     .collect::<Option<_>>()?,
             },
             "budget" => {
-                let (buchung, auswahl) = lies_buchung_mit_modell(j.feld("buchung")?.text()?)?;
+                let beleg = j.feld("buchung")?.text()?;
+                let (buchungstext, bereich) = lies_bereichsbeleg(beleg)?;
+                if bereich != KiKontobereich::Papier {
+                    return None;
+                }
+                let (buchung, auswahl) = lies_buchung_mit_modell(buchungstext)?;
                 Self::Budget {
                     start: zeit("start")?,
                     abdruck: j.feld("abdruck")?.text()?.into(),
                     buchung,
                     auswahl,
+                    bereich_belegt: beleg != buchungstext,
                 }
             }
             "antwort" => {
@@ -234,6 +251,7 @@ pub(crate) fn anwenden(
             abdruck,
             buchung,
             auswahl,
+            ..
         } => {
             let p = alle
                 .last_mut()
@@ -254,6 +272,7 @@ pub(crate) fn anwenden(
             neu.buche_fuer(
                 &buchung_text_mit_modell(&buchung, auswahl),
                 crate::KiZweck::Vorbereitung,
+                KiKontobereich::Papier,
             )?;
             *ki = neu;
             p.reserviert.push(buchung.berater);
