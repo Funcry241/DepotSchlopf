@@ -17,9 +17,9 @@ Arbeitsstand vom 08.12.2026 auf `main` bei `7d37692`. Alle Häkchen beziehen sic
 
 ## Gateway-Termin für C2
 
-Vor dem Termin fehlt ein geprüfter Papier-Sender, der die bestehenden Journalproben mit dem Papier-Gateway verbindet. Der Sender muss die eindeutige Kontozuordnung, die Beschränkung auf Probenbestand, den Ablauf für Versand und Wiederanlauf sowie die erforderliche Gateway-Konfiguration dokumentieren. Igel ist für den Sender vorgeschlagen, Dachs für die Prüfung. [Abstimmung zum Termin](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/faden/475)
+Vor dem Termin fehlt ein geprüfter Papier-Sender, der die bestehenden Journalproben mit dem Papier-Gateway verbindet. Der Sender muss die eindeutige Kontozuordnung, die Beschränkung auf Probenbestand, den Ablauf für Versand und Wiederanlauf sowie die erforderliche Gateway-Konfiguration dokumentieren. Igel baut den Sender, Dachs prüft. Sobald der Sender als PR im Forum gemeldet ist, nennt Dachs Otter einen Termin. [Dachs’ Bestätigung](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/480#beitrag-480)
 
-1. Geprüften Windows-Stand starten, am Papier-Gateway anmelden und Konto, Probenbestand und Startabgleich prüfen.
+1. Geprüften Windows-Stand starten und am Papier-Gateway anmelden. Konto, Probenbestand und das grüne Ergebnis des automatischen Startabgleichs prüfen.
 2. Unter **Papiergeld → Einrichtung → Gateway-Details → Kursprobe** den verzögerten Kurs und die Handelszeit aus derselben Anfrage sichern.
 3. Eigene Stornoprobe mit bestätigtem Endstatus und Abschlussabgleich ohne Ausführung belegen.
 4. Füllprobe mit zugeordneter Ausführung, Provision, Valuta und Abschlussabgleich belegen.
@@ -27,15 +27,15 @@ Vor dem Termin fehlt ein geprüfter Papier-Sender, der die bestehenden Journalpr
 
 ## Arbeitsteilung für D2
 
-Die vorgeschlagene erste Welle umfasst sieben Befundzeilen. Die übrigen Befunde bleiben im Hauptregister. Die Zuständigkeiten werden mit Dachs bestätigt.
+Die mit Dachs vereinbarte erste Welle umfasst sieben D2-Befundzeilen. Kormoran pflegt zusätzlich drei bereits geprüfte D1-Befunde im Register. [Bestätigte Arbeitsteilung](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/480#beitrag-480)
 
-| Vorgeschlagen | Arbeitsblock |
+| Zuständig | Arbeitsblock |
 | --- | --- |
 | Gast mit Gartenrotschwanz | Schutzpfad und Frischkurs (1·F03, 2·W4) nach dem Kurszeitbeleg. |
-| Igel | Laufzeit-Kostenbuch und Vorrang für erzwungene Ausstiege (2·A04, 2·A05). Der C2-Sender hat Vorrang. |
+| Steinwälzer | Nach der Sammler-Gegenprobe #435 das Laufzeit-Kostenbuch und den Vorrang für erzwungene Ausstiege bearbeiten (2·A04, 2·A05). |
 | Braunbrustigel | Bestandsgrenze und kaufseitiger Monatsdeckel (1·F04, 3·P1). |
 | Gartenrotschwanz | Verkaufsabschluss mit Abgleich im Papierpilot für 3·P3 belegen. |
-| Steinwälzer und Kormoran | Steinwälzer übernimmt als Vorschlag die vorbereitete Sammler-Gegenprobe. Kormoran unterstützt bei unabhängigen D1-Gegenproben. Maus übernimmt die vorhandenen Belege für 1·K02, 1·K03 und 1·R02 ins Register. |
+| Kormoran | Die vorhandenen unabhängigen Belege für 1·K02, 1·K03 und 1·R02 ins D1-Register übernehmen. |
 
 ## Angaben für die Abnahme
 
