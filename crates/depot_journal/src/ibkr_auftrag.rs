@@ -1,4 +1,4 @@
-//! Manuelle, offline prüfbare IBKR-Papierproben. Die Schnittstelle hat keinen Gateway-Adapter.
+//! Manuelle IBKR-Papierproben mit prüfbarer Transportschnittstelle.
 //! Das Papierjournal belegt jeden Versuch mit dauerhafter Order-ID und Ausführungen.
 
 mod beleg;
@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use depot_kern::ibkr_papier::kontonummer_gueltig;
 use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_kern::{Boerse, Cent, Grenzen, Isin, TopfId, Zeitpunkt};
+use depot_regelwerk::papierprobe::kaufvolumen_passt;
 use depot_regelwerk::{GenehmigterAuftrag, Richtung};
 use sha2::{Digest, Sha256};
 
@@ -77,6 +78,8 @@ pub struct EuroTageslimit<'a> {
     bereich: &'a Bereich<Papier>,
     kontrakt: u64,
     referenz: &'a str,
+    versuch: Zeitpunkt,
+    kurszeit: Zeitpunkt,
     genehmigung: &'a GenehmigterAuftrag,
 }
 
@@ -92,6 +95,16 @@ impl EuroTageslimit<'_> {
     /// Für den Broker vorgesehene orderRef. Die Genehmigung trägt die lokale Journalnummer.
     pub fn referenz(&self) -> &str {
         self.referenz
+    }
+
+    /// Zeit des vor dem Versand dauerhaft bestätigten Journalversuchs.
+    pub fn versuch(&self) -> Zeitpunkt {
+        self.versuch
+    }
+
+    /// Prüft den Handelszeitraum und das Kursalter unmittelbar vor dem Brokeraufruf.
+    pub fn versandzeit_passt(&self, jetzt: Zeitpunkt) -> bool {
+        jetzt >= self.versuch && kurszeit_passt(self.kurszeit, jetzt)
     }
 
     pub fn genehmigung(&self) -> &GenehmigterAuftrag {
@@ -139,6 +152,9 @@ pub enum Praxisprobe {
     Offen,
     Journalbeleg,
     StornoAusgefuehrt,
+    FuellungNichtGefuellt,
+    FuellungStornoLesendBelegt,
+    FuellungVollstaendigLesendBelegt,
     FuellungAngehalten(Haltgrund),
 }
 
@@ -149,7 +165,10 @@ impl Stand {
 
     /// Lokale Journalbelege für Storno- und Füllprobe des angegebenen Papierkontos.
     pub fn ibkr_praxisproben(&self, konto: &str) -> (Praxisprobe, Praxisprobe) {
-        use Praxisprobe::{FuellungAngehalten, Journalbeleg, Offen, StornoAusgefuehrt};
+        use Praxisprobe::{
+            FuellungAngehalten, FuellungNichtGefuellt, FuellungStornoLesendBelegt,
+            FuellungVollstaendigLesendBelegt, Journalbeleg, Offen, StornoAusgefuehrt,
+        };
 
         let storno = match self.ibkr_piloten.get(&1) {
             Some(pilot) if pilot.versand.konto == konto && storno_belegt(self, pilot) => {
@@ -170,8 +189,16 @@ impl Stand {
         else {
             return (storno, Offen);
         };
-        let fuellung = if let Some(grund) = pilot.halt {
-            FuellungAngehalten(grund)
+        let fuellung = if let Some(grund) = pilot.halt.or_else(|| pilot.fuellstorno_halt()) {
+            match (grund, pilot.abgleich.as_ref().map(Abgleich::status)) {
+                (Haltgrund::FuellprobeStornoUnbestaetigt, Some(KontoStatus::Storniert)) => {
+                    FuellungStornoLesendBelegt
+                }
+                (Haltgrund::FuellprobeStornoUnbestaetigt, Some(KontoStatus::Gefuellt)) => {
+                    FuellungVollstaendigLesendBelegt
+                }
+                _ => FuellungAngehalten(grund),
+            }
         } else if storno == Journalbeleg
             && pilot.broker.is_some()
             && pilot.abgleich.is_some()
@@ -180,6 +207,16 @@ impl Stand {
             })
         {
             Journalbeleg
+        } else if pilot.storno_bestaetigt
+            && pilot
+                .abgleich
+                .as_ref()
+                .is_some_and(Abgleich::storno_ohne_fuellung)
+            && self
+                .auftrag(2)
+                .is_some_and(|lage| lage.zustand == AuftragsZustand::Storniert)
+        {
+            FuellungNichtGefuellt
         } else {
             Offen
         };
@@ -207,7 +244,20 @@ impl Stand {
         let Some((broker_id, _)) = pilot.broker else {
             return Err("Dauerhafte Broker-ID des Pilotauftrags ist nicht belegt.");
         };
-        if pilot.halt.is_some() || pilot.abgleich.is_none() {
+        let Some(abgleich) = pilot.abgleich.as_ref() else {
+            return Err("Pilotauftrag muss vor dem Kontoabgleich geklärt werden.");
+        };
+        let halt_geklaert = match pilot.halt {
+            None => pilot.fuellstorno_halt().is_none(),
+            Some(grund) => {
+                grund.fuellprobe_dauerhaft()
+                    && matches!(
+                        abgleich.status(),
+                        KontoStatus::Storniert | KontoStatus::Gefuellt
+                    )
+            }
+        };
+        if !halt_geklaert {
             return Err("Pilotauftrag muss vor dem Kontoabgleich geklärt werden.");
         }
         Ok(Some(Pilotauftragskennung {
@@ -250,6 +300,16 @@ impl Stand {
             limit: beleg.limit,
         }))
     }
+
+    /// Sitzungskennung eines im Journal belegten eigenen Stornos der Füllprobe.
+    pub fn pilot_fuellstornokennung(&self, konto: &str) -> Option<&StornoKennung> {
+        let pilot = self.letzter_ibkr_pilot()?;
+        (pilot.versand.nr == self.letzte_kennung()
+            && pilot.versand.probe == Probe::Fuellung
+            && pilot.versand.konto == konto)
+            .then_some(pilot.storno_versuch.as_ref())
+            .flatten()
+    }
 }
 
 /// Eine eindeutige Ausführung. Fehlende Provision bleibt offen.
@@ -289,6 +349,10 @@ pub struct Brokerorder {
 pub enum Brokerausfall {
     KeineAntwort,
     Unvollstaendig,
+    VortagesschlussFehlt,
+    GeldOderBriefkursFehlt,
+    BriefkursAusserhalbLimit,
+    FuellprobeUngeklaert,
 }
 
 /// Identität einer aktiven Order in ihrer ursprünglichen Papier-Sendesitzung.
@@ -335,12 +399,30 @@ pub struct StornoAntwort {
     pub order: Brokerorder,
 }
 
+/// Die Füllprobe liefert entweder den vollständigen Abgleich oder das gebundene
+/// Echo einer noch offenen Order. Letzteres erlaubt den Storno in derselben Sitzung.
+#[derive(Debug)]
+pub enum Fuellversuch {
+    Abgleich(Box<Brokerorder>),
+    Offen {
+        kennung: StornoKennung,
+        teilgefuellt: bool,
+    },
+}
+
 /// Eine bestehende Transportsitzung. Ein Verbindungsverlust beendet den Versuch.
 /// Wiederverbinden oder intern erneut senden ist mit dieser Berechtigung unzulässig.
 pub trait Papiersender {
     /// Liest den tatsächlichen Peer-Port und alle vom Gateway gemeldeten Konten frisch.
     fn identitaet(&mut self) -> Result<(u16, Vec<String>), Brokerausfall>;
     fn sende(&mut self, order: &EuroTageslimit<'_>) -> Result<Brokerorder, Brokerausfall>;
+
+    fn sende_fuellprobe(
+        &mut self,
+        order: &EuroTageslimit<'_>,
+    ) -> Result<Fuellversuch, Brokerausfall> {
+        self.sende(order).map(Box::new).map(Fuellversuch::Abgleich)
+    }
 
     /// Aktiver API-Client mit Unterstützung für den eigenen Einzelstorno in dieser Sitzung.
     fn storno_client(&self) -> Option<i32> {
@@ -384,11 +466,20 @@ pub enum Haltgrund {
     Korrektur,
     Widerspruch,
     StornoprobeAusgefuehrt,
+    FuellprobeTeilfuellung,
+    FuellprobeStornoUnbestaetigt,
 }
 
 impl Haltgrund {
     fn endgueltig(self) -> bool {
         matches!(self, Self::Korrektur | Self::Widerspruch)
+    }
+
+    fn fuellprobe_dauerhaft(self) -> bool {
+        matches!(
+            self,
+            Self::FuellprobeTeilfuellung | Self::FuellprobeStornoUnbestaetigt
+        )
     }
 }
 
@@ -440,12 +531,28 @@ impl Papierpilot {
                 "Journal an ein anderes Papierkonto gebunden",
             ));
         }
-        Ok(Self {
+        let mut pilot = Self {
             konto: konto.into(),
             daten,
             journal,
             _kontosperre: kontosperre,
-        })
+        };
+        // Ein Prozessabbruch nach dem Stornoversuch muss bereits vor einem
+        // neuen Gateway-Abruf als Halt gelten, auch wenn das Gateway offline ist.
+        if pilot
+            .stand()
+            .letzter_ibkr_pilot()
+            .is_some_and(Pilotstand::fuellstorno_halt_offen)
+        {
+            let _sperre =
+                crate::bereichshalt::sperren(&pilot.daten).map_err(Pilotfehler::Bereichshalt)?;
+            let aktuell = Bereich::<Papier>::laden(&pilot.daten).map_err(Pilotfehler::Bereich)?;
+            if aktuell.konto() != konto {
+                return Err(Pilotfehler::Bereich(BereichFehler::FremdesKonto));
+            }
+            pilot.sichere_fuellstorno_halt_unter_sperre()?;
+        }
+        Ok(pilot)
     }
 
     pub fn stand(&self) -> &Stand {
@@ -458,7 +565,7 @@ impl Papierpilot {
         genehmigung: &GenehmigterAuftrag,
         jetzt: Zeitpunkt,
     ) -> Result<AuftragsZustand, Pilotfehler> {
-        self.starte_probe(Probe::Kauf, broker, genehmigung, jetzt)
+        self.starte_probe(Probe::Kauf, broker, genehmigung, || Some(jetzt))
     }
 
     /// Beginnt die erste manuelle C2-Papierprobe, bei der ein bestätigtes Storno erwartet wird.
@@ -468,7 +575,17 @@ impl Papierpilot {
         genehmigung: &GenehmigterAuftrag,
         jetzt: Zeitpunkt,
     ) -> Result<AuftragsZustand, Pilotfehler> {
-        self.starte_probe(Probe::Storno, broker, genehmigung, jetzt)
+        self.starte_stornoprobe_mit_uhr(broker, genehmigung, || Some(jetzt))
+    }
+
+    /// Beginnt die Stornoprobe und liest die Uhr erneut nach der Gateway-Vorprüfung.
+    pub fn starte_stornoprobe_mit_uhr(
+        &mut self,
+        broker: &mut impl Papierbroker,
+        genehmigung: &GenehmigterAuftrag,
+        uhr: impl FnMut() -> Option<Zeitpunkt>,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        self.starte_probe(Probe::Storno, broker, genehmigung, uhr)
     }
 
     /// Beginnt die zweite manuelle C2-Papierprobe nach dem belegten Storno ohne Füllung.
@@ -478,7 +595,17 @@ impl Papierpilot {
         genehmigung: &GenehmigterAuftrag,
         jetzt: Zeitpunkt,
     ) -> Result<AuftragsZustand, Pilotfehler> {
-        self.starte_probe(Probe::Fuellung, broker, genehmigung, jetzt)
+        self.starte_fuellprobe_mit_uhr(broker, genehmigung, || Some(jetzt))
+    }
+
+    /// Beginnt die Füllprobe und liest die Uhr erneut nach der Gateway-Vorprüfung.
+    pub fn starte_fuellprobe_mit_uhr(
+        &mut self,
+        broker: &mut impl Papierbroker,
+        genehmigung: &GenehmigterAuftrag,
+        uhr: impl FnMut() -> Option<Zeitpunkt>,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        self.starte_probe(Probe::Fuellung, broker, genehmigung, uhr)
     }
 
     fn starte_probe(
@@ -486,9 +613,10 @@ impl Papierpilot {
         probe: Probe,
         broker: &mut impl Papierbroker,
         genehmigung: &GenehmigterAuftrag,
-        jetzt: Zeitpunkt,
+        mut uhr: impl FnMut() -> Option<Zeitpunkt>,
     ) -> Result<AuftragsZustand, Pilotfehler> {
-        pruefe_start(self.stand(), probe, genehmigung, jetzt)?;
+        let beginn = uhr().ok_or(Pilotfehler::Vorpruefung("Uhrzeit nicht verfügbar"))?;
+        pruefe_start(self.stand(), probe, genehmigung, beginn)?;
         // Bestehende Journale ohne Eröffnung bleiben für den Abgleich lesbar.
         if !self.stand().hat_ibkr_papier_start() {
             return Err(Pilotfehler::Vorpruefung(
@@ -503,23 +631,24 @@ impl Papierpilot {
         let auftrag = genehmigung.auftrag();
         let nachweis = broker
             .vorpruefung(&self.konto, &auftrag.isin)
-            .map_err(|_| Pilotfehler::Vorpruefung("Broker-Vorprüfung fehlt"))?;
+            .map_err(vorpruefungsfehler)?;
+        let jetzt = uhr()
+            .filter(|zeit| *zeit >= beginn)
+            .ok_or(Pilotfehler::Vorpruefung(
+                "Uhrzeit seit Beginn der Probe nicht eindeutig",
+            ))?;
         pruefe_nachweis(self.stand(), &self.konto, genehmigung, &nachweis, jetzt).ok_or(
             Pilotfehler::Vorpruefung("Konto, Rechte, Kontrakt, Kurs oder Deckung nicht belegt"),
         )?;
         let sitzung = broker
             .versandverbindung()
             .map_err(|_| Pilotfehler::Vorpruefung("Aktuelle Gateway-Sitzung nicht belegt"))?;
-        let storno_client =
-            if probe == Probe::Storno {
-                Some(sitzung.storno_client().filter(|id| *id > 0).ok_or(
-                    Pilotfehler::Vorpruefung(
-                        "Eigener Storno in dieser Sendesitzung nicht verfügbar",
-                    ),
-                )?)
-            } else {
-                None
-            };
+        let storno_client = sitzung.storno_client().filter(|id| *id > 0);
+        if probe == Probe::Storno && storno_client.is_none() {
+            return Err(Pilotfehler::Vorpruefung(
+                "Eigener Storno in dieser Sendesitzung nicht verfügbar",
+            ));
+        }
         self.pruefe_versand(&bereich, sitzung)?;
         let nr = auftrag.kennung.nr();
         let referenz = self.neue_referenz(nr, jetzt)?;
@@ -542,19 +671,59 @@ impl Papierpilot {
         let generation = crate::papierabgleich::fuer_versand_sperren(&self.daten)
             .map_err(|_| Pilotfehler::Vorpruefung(crate::papierabgleich::FEHLT))?;
         self.pruefe_versand(&bereich, sitzung)?;
-        let meldung = sitzung.sende(&EuroTageslimit {
+        if !uhr().is_some_and(|zeit| zeit >= jetzt && kurszeit_passt(nachweis.kontrakt.abruf, zeit))
+        {
+            return self.halte(Haltgrund::Unvollstaendig);
+        }
+        let siegel = EuroTageslimit {
             bereich: &bereich,
             kontrakt: nachweis.kontrakt.id,
             referenz: &referenz,
+            versuch: jetzt,
+            kurszeit: nachweis.kontrakt.abruf,
             genehmigung,
-        });
-        if let Some(client) = storno_client {
-            let zustand = self.storno_in_sitzung(&bereich, sitzung, meldung, client);
-            drop(generation);
-            return zustand;
-        }
+        };
+        let zustand = match (probe, storno_client) {
+            (Probe::Storno, Some(client)) => {
+                let meldung = sitzung.sende(&siegel);
+                self.storno_in_sitzung(&bereich, sitzung, meldung, client)
+            }
+            (Probe::Fuellung, storno_client) => {
+                self.fuellprobe_senden(sitzung, &siegel, storno_client)
+            }
+            _ => {
+                let meldung = sitzung.sende(&siegel);
+                drop(generation);
+                return self.verarbeite(meldung.map(Some));
+            }
+        };
         drop(generation);
-        self.verarbeite(meldung.map(Some))
+        zustand
+    }
+
+    fn fuellprobe_senden(
+        &mut self,
+        sitzung: &mut dyn Papiersender,
+        siegel: &EuroTageslimit<'_>,
+        storno_client: Option<i32>,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        match sitzung.sende_fuellprobe(siegel) {
+            Ok(Fuellversuch::Offen {
+                kennung,
+                teilgefuellt,
+            }) => self.fuellstorno_in_sitzung(
+                siegel.bereich,
+                sitzung,
+                storno_client,
+                kennung,
+                teilgefuellt,
+            ),
+            Ok(Fuellversuch::Abgleich(order)) => self.verarbeite(Ok(Some(*order))),
+            Err(Brokerausfall::FuellprobeUngeklaert) => {
+                self.fuellprobe_halt(Haltgrund::FuellprobeStornoUnbestaetigt)
+            }
+            Err(fehler) => self.verarbeite(Err(fehler)),
+        }
     }
 
     fn storno_in_sitzung(
@@ -586,26 +755,12 @@ impl Papierpilot {
         self.belege(&Eintrag::StornoGesendet {
             nr,
             kennung: kennung.clone(),
+            teilgefuellt: None,
         })?;
-        let versuch = EigenerStornoversuch { kennung: &kennung };
-        let (identitaet, antwort) = match sitzung.storniere(&versuch) {
-            Ok(Some(StornoAntwort { kennung, order })) => (kennung, order),
-            Ok(None) => return self.halte(Haltgrund::Unvollstaendig),
-            Err(fehler) => return self.halte(brokerausfall(fehler)),
+        let antwort = match storno_antwort(bereich, sitzung, client, &kennung) {
+            Ok(antwort) => antwort,
+            Err(grund) => return self.halte(grund),
         };
-        if identitaet != kennung || !kennung.passt(&antwort, client) {
-            return self.halte(Haltgrund::Widerspruch);
-        }
-        let (port, konten) = match sitzung.identitaet() {
-            Ok(daten) => daten,
-            Err(fehler) => return self.halte(brokerausfall(fehler)),
-        };
-        if port != bereich.port()
-            || !matches!(konten.as_slice(), [konto] if konto == bereich.konto())
-            || sitzung.storno_client() != Some(client)
-        {
-            return self.halte(Haltgrund::Widerspruch);
-        }
         // Eine Ausführung kann dem eigenen Storno zuvorkommen. Der Abgleich bucht sie
         // vollständig und meldet den Probenhalt, bevor eine Stornobestätigung möglich ist.
         let zustand = self.verarbeite(Ok(Some(antwort)))?;
@@ -614,6 +769,116 @@ impl Papierpilot {
         }
         self.belege(&Eintrag::StornoBestaetigt { nr, kennung })?;
         Ok(zustand)
+    }
+
+    fn fuellstorno_in_sitzung(
+        &mut self,
+        bereich: &Bereich<Papier>,
+        sitzung: &mut dyn Papiersender,
+        client: Option<i32>,
+        kennung: StornoKennung,
+        teilgefuellt: bool,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        let offen = Haltgrund::FuellprobeStornoUnbestaetigt;
+        let pilot = self.pilot()?;
+        let nr = pilot.versand.nr;
+        let Some(client) = client.filter(|client| *client == kennung.client_id) else {
+            return self.fuellprobe_halt(offen);
+        };
+        if !kennung.passt_zu(
+            &pilot.versand.konto,
+            &pilot.versand.referenz,
+            kennung.broker_id,
+        ) || self.stand().ibkr_id_belegt(nr, kennung.broker_id)
+            || self.pruefe_versand(bereich, sitzung).is_err()
+            || sitzung.storno_client() != Some(client)
+        {
+            return self.fuellprobe_halt(offen);
+        }
+        self.fuellstorno_belegen(&Eintrag::Kennung {
+            nr,
+            broker_id: kennung.broker_id,
+            angelegt: None,
+        })?;
+        self.fuellstorno_belegen(&Eintrag::StornoGesendet {
+            nr,
+            kennung: kennung.clone(),
+            teilgefuellt: Some(teilgefuellt),
+        })?;
+        let antwort = match storno_antwort(bereich, sitzung, client, &kennung) {
+            Ok(antwort)
+                if matches!(
+                    antwort.zustand,
+                    KontoStatus::Storniert | KontoStatus::Gefuellt
+                ) && (!teilgefuellt || !antwort.ausfuehrungen.is_empty()) =>
+            {
+                antwort
+            }
+            _ => return self.fuellprobe_halt(offen),
+        };
+        if teilgefuellt
+            || antwort.zustand == KontoStatus::Storniert && !antwort.ausfuehrungen.is_empty()
+        {
+            self.setze_fuellprobe_bereichshalt()?;
+        }
+        let zustand = match self.verarbeite(Ok(Some(antwort))) {
+            Ok(zustand) => zustand,
+            Err(Pilotfehler::Halt(grund)) if !grund.endgueltig() => {
+                return self.fuellprobe_halt(offen);
+            }
+            Err(fehler) => {
+                self.setze_fuellprobe_bereichshalt()?;
+                return Err(fehler);
+            }
+        };
+        self.fuellstorno_belegen(&Eintrag::FuellstornoAntwort { nr, kennung })?;
+        if let Some(grund) = self.pilot()?.fuellstorno_halt() {
+            return self.fuellprobe_halt(grund);
+        }
+        Ok(zustand)
+    }
+
+    fn fuellstorno_belegen(&mut self, eintrag: &Eintrag) -> Result<(), Pilotfehler> {
+        if let Err(fehler) = self.belege(eintrag) {
+            self.setze_fuellprobe_bereichshalt()?;
+            return Err(fehler.into());
+        }
+        Ok(())
+    }
+
+    fn setze_fuellprobe_bereichshalt(&self) -> Result<(), Pilotfehler> {
+        let _sperre =
+            crate::bereichshalt::sperren(&self.daten).map_err(Pilotfehler::Bereichshalt)?;
+        crate::bereichshalt::setze_unter_sperre(&self.daten).map_err(Pilotfehler::Bereichshalt)
+    }
+
+    fn fuellprobe_halt(&mut self, grund: Haltgrund) -> Result<AuftragsZustand, Pilotfehler> {
+        let _sperre =
+            crate::bereichshalt::sperren(&self.daten).map_err(Pilotfehler::Bereichshalt)?;
+        self.setze_fuellprobe_halt_unter_sperre(grund)?;
+        Err(Pilotfehler::Halt(grund))
+    }
+
+    fn setze_fuellprobe_halt_unter_sperre(&mut self, grund: Haltgrund) -> Result<(), Pilotfehler> {
+        crate::bereichshalt::setze_unter_sperre(&self.daten).map_err(Pilotfehler::Bereichshalt)?;
+        let pilot = self.pilot()?;
+        if !pilot.halt.is_some_and(Haltgrund::fuellprobe_dauerhaft) {
+            self.belege(&Eintrag::Halt {
+                nr: pilot.versand.nr,
+                grund,
+            })?;
+        }
+        Ok(())
+    }
+
+    fn sichere_fuellstorno_halt_unter_sperre(&mut self) -> Result<(), Pilotfehler> {
+        let pilot = self.pilot()?;
+        if pilot.fuellstorno_halt_offen()
+            && let Some(grund) = pilot.fuellstorno_halt()
+        {
+            self.setze_fuellprobe_halt_unter_sperre(grund)?;
+        }
+        Ok(())
     }
 
     fn pruefe_halt(&self) -> Result<(), Pilotfehler> {
@@ -640,7 +905,7 @@ impl Papierpilot {
         if !crate::papierabgleich::frisch(bereich, &mut self.journal) {
             return Err(Pilotfehler::Vorpruefung(crate::papierabgleich::FEHLT));
         }
-        let baum = crate::programmbeleg::laufender_sammlerbaum(&self.daten)
+        let baum = crate::programmbeleg::laufender_auftragsbaum(&self.daten)
             .map_err(|_| Pilotfehler::Bereich(BereichFehler::Programmstand))?;
         bereich
             .pruefe_versand(port, konto, &baum)
@@ -662,6 +927,12 @@ impl Papierpilot {
         if let Some(grund) = pilot.halt.filter(|grund| grund.endgueltig()) {
             return Err(Pilotfehler::Halt(grund));
         }
+        if pilot.fuellstorno_halt_offen() {
+            let _sperre =
+                crate::bereichshalt::sperren(&self.daten).map_err(Pilotfehler::Bereichshalt)?;
+            self.sichere_fuellstorno_halt_unter_sperre()?;
+        }
+        let pilot = self.pilot()?;
         let antwort = broker.suche(&Suche {
             konto: &self.konto,
             nr: pilot.versand.nr,
@@ -670,6 +941,22 @@ impl Papierpilot {
             broker_id: pilot.broker.map(|(id, _)| id),
         });
         self.verarbeite(antwort)
+    }
+
+    /// Verwirft eine Pilotreservierung ohne dauerhaft belegten Versandversuch.
+    /// Sobald es einen Versandvermerk gibt, ist ausschließlich ein lesender
+    /// Brokerabgleich des Versuchs zulässig.
+    pub fn verwerfe_unversendete_reservierung(&mut self) -> Result<AuftragsZustand, Pilotfehler> {
+        let stand = self.stand();
+        if stand
+            .letzter_ibkr_pilot()
+            .is_some_and(|pilot| pilot.versand.nr == stand.letzte_kennung())
+        {
+            return Err(Pilotfehler::Vorpruefung(
+                "Der Versandversuch ist bereits belegt. Nur lesend abgleichen.",
+            ));
+        }
+        self.beende_vor_versand()
     }
 
     /// Übernimmt die vollständige Sicht auf einen bereits belegten Papier-Versandversuch.
@@ -685,10 +972,9 @@ impl Papierpilot {
         if &aktuell != bereich || aktuell.konto() != self.konto {
             return Err(Pilotfehler::Bereich(BereichFehler::FremdesKonto));
         }
-        let stand = self.stand();
         let pilot = self.pilot()?;
         let nr = pilot.versand.nr;
-        if nr != stand.letzte_kennung() || pilot.versand.konto != self.konto {
+        if nr != self.stand().letzte_kennung() || pilot.versand.konto != self.konto {
             return Err(Pilotfehler::Vorpruefung(
                 "Der aktuelle Versandversuch fehlt.",
             ));
@@ -696,6 +982,9 @@ impl Papierpilot {
         if let Some(grund) = pilot.halt.filter(|grund| grund.endgueltig()) {
             return Err(Pilotfehler::Halt(grund));
         }
+        self.sichere_fuellstorno_halt_unter_sperre()?;
+        let stand = self.stand();
+        let pilot = self.pilot()?;
         let soll = &stand
             .auftrag(nr)
             .ok_or(Pilotfehler::Halt(Haltgrund::Widerspruch))?
@@ -703,7 +992,12 @@ impl Papierpilot {
         if !antwort_passt(stand, pilot, soll, &order) {
             return Err(Pilotfehler::Halt(Haltgrund::Widerspruch));
         }
-        if !matches!(order.zustand, KontoStatus::Offen | KontoStatus::Gefuellt) {
+        let belegbar = match order.zustand {
+            KontoStatus::Offen | KontoStatus::Gefuellt => true,
+            KontoStatus::Storniert => pilot.fuellstorno_teilweise.is_some(),
+            _ => false,
+        };
+        if !belegbar {
             return Err(Pilotfehler::Vorpruefung(
                 "Der Wiederanlauf benötigt eine offene oder vollständig ausgeführte Order.",
             ));
@@ -724,7 +1018,7 @@ impl Papierpilot {
         {
             return Err(Pilotfehler::Halt(Haltgrund::Korrektur));
         }
-        let probenhalt = abgleich.probenhalt(pilot.versand.probe);
+        let probenhalt = pilot.halt_nach_abgleich(&abgleich);
         let abgleich = (pilot.abgleich.as_ref() != Some(&abgleich) || pilot.halt != probenhalt)
             .then(|| Eintrag::Abgleich(abgleich).text());
         let eintraege = [kennung.as_deref(), abgleich.as_deref()];
@@ -743,7 +1037,7 @@ impl Papierpilot {
         for eintrag in eintraege.into_iter().flatten() {
             self.journal.schreibe_ibkr_pilot(eintrag)?;
         }
-        probenhalt.map_or(Ok(zustand), |grund| Err(Pilotfehler::Halt(grund)))
+        abgleichergebnis(zustand, probenhalt)
     }
 
     fn beende_vor_versand(&mut self) -> Result<AuftragsZustand, Pilotfehler> {
@@ -806,6 +1100,10 @@ impl Papierpilot {
 
     fn halte(&mut self, grund: Haltgrund) -> Result<AuftragsZustand, Pilotfehler> {
         let pilot = self.pilot()?;
+        let grund = pilot
+            .halt
+            .filter(|alt| alt.fuellprobe_dauerhaft() && !grund.endgueltig())
+            .unwrap_or(grund);
         if pilot.halt != Some(grund) {
             self.belege(&Eintrag::Halt {
                 nr: pilot.versand.nr,
@@ -830,7 +1128,6 @@ impl Papierpilot {
             .stand()
             .auftrag(nr)
             .ok_or(Pilotfehler::Halt(Haltgrund::Widerspruch))?;
-        let probe = pilot.versand.probe;
         let soll = &lage.beleg;
         if !antwort_passt(self.stand(), pilot, soll, &order) {
             return self.halte(Haltgrund::Widerspruch);
@@ -855,20 +1152,65 @@ impl Papierpilot {
         {
             return self.halte(Haltgrund::Korrektur);
         }
-        if pilot.abgleich.as_ref() != Some(&abgleich) || pilot.halt != abgleich.probenhalt(probe) {
+        if pilot.abgleich.as_ref() != Some(&abgleich)
+            || pilot.halt != pilot.halt_nach_abgleich(&abgleich)
+        {
             match self.belege(&Eintrag::Abgleich(abgleich)) {
                 Ok(()) => {}
                 Err(JournalFehler::Abgelehnt(_)) => return self.halte(Haltgrund::Widerspruch),
                 Err(andere) => return Err(andere.into()),
             }
         }
-        if let Some(grund) = self.pilot()?.halt {
-            return Err(Pilotfehler::Halt(grund));
-        }
-        self.stand()
+        let zustand = self
+            .stand()
             .auftrag(nr)
             .map(|lage| lage.zustand)
-            .ok_or(Pilotfehler::Halt(Haltgrund::Widerspruch))
+            .ok_or(Pilotfehler::Halt(Haltgrund::Widerspruch))?;
+        abgleichergebnis(zustand, self.pilot()?.halt)
+    }
+}
+
+fn storno_antwort(
+    bereich: &Bereich<Papier>,
+    sitzung: &mut dyn Papiersender,
+    client: i32,
+    kennung: &StornoKennung,
+) -> Result<Brokerorder, Haltgrund> {
+    let StornoAntwort {
+        kennung: identitaet,
+        order,
+    } = sitzung
+        .storniere(&EigenerStornoversuch { kennung })
+        .map_err(brokerausfall)?
+        .ok_or(Haltgrund::Unvollstaendig)?;
+    if identitaet != *kennung || !kennung.passt(&order, client) {
+        return Err(Haltgrund::Widerspruch);
+    }
+    let (port, konten) = sitzung.identitaet().map_err(brokerausfall)?;
+    if port != bereich.port()
+        || !matches!(konten.as_slice(), [konto] if konto == bereich.konto())
+        || sitzung.storno_client() != Some(client)
+    {
+        return Err(Haltgrund::Widerspruch);
+    }
+    Ok(order)
+}
+
+fn abgleichergebnis(
+    zustand: AuftragsZustand,
+    halt: Option<Haltgrund>,
+) -> Result<AuftragsZustand, Pilotfehler> {
+    match halt {
+        Some(grund)
+            if !(grund.fuellprobe_dauerhaft()
+                && matches!(
+                    zustand,
+                    AuftragsZustand::Storniert | AuftragsZustand::Gefuellt
+                )) =>
+        {
+            Err(Pilotfehler::Halt(grund))
+        }
+        _ => Ok(zustand),
     }
 }
 
@@ -932,8 +1274,23 @@ pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result
 fn brokerausfall(fehler: Brokerausfall) -> Haltgrund {
     match fehler {
         Brokerausfall::KeineAntwort => Haltgrund::KeineAntwort,
-        Brokerausfall::Unvollstaendig => Haltgrund::Unvollstaendig,
+        Brokerausfall::Unvollstaendig
+        | Brokerausfall::VortagesschlussFehlt
+        | Brokerausfall::GeldOderBriefkursFehlt
+        | Brokerausfall::BriefkursAusserhalbLimit => Haltgrund::Unvollstaendig,
+        Brokerausfall::FuellprobeUngeklaert => Haltgrund::FuellprobeStornoUnbestaetigt,
     }
+}
+
+fn vorpruefungsfehler(fehler: Brokerausfall) -> Pilotfehler {
+    Pilotfehler::Vorpruefung(match fehler {
+        Brokerausfall::VortagesschlussFehlt => "Vortagesschluss fehlt im verzögerten Kurs.",
+        Brokerausfall::GeldOderBriefkursFehlt => "Geld- oder Briefkurs fehlt im verzögerten Kurs.",
+        Brokerausfall::BriefkursAusserhalbLimit => {
+            "Briefkurs außerhalb des erlaubten Limitbereichs. Später erneut versuchen."
+        }
+        _ => "Broker-Vorprüfung fehlt",
+    })
 }
 
 fn stornoprobe_zustand_belegt(stand: &Stand) -> bool {
@@ -992,6 +1349,7 @@ fn pruefe_start(
     }
     if auftrag.kennung.nr() != probe.nr()
         || auftrag.richtung != Richtung::Kauf
+        || (probe == Probe::Kauf && genehmigung.ist_papierprobe())
         || genehmigung.beleg().anlass.zwingend()
         || genehmigung.stopp_bp().is_some()
         || !genehmigung.nach().is_empty()
@@ -1016,32 +1374,18 @@ fn ausgangskonto(stand: &Stand) -> bool {
             .is_some_and(|t| t.bargeld() == LANGFRIST.startkapital && t.positionen().is_empty())
 }
 
-fn kaufvolumen_passt(isin: &Isin, limit: Cent, stueck: u64) -> Option<Cent> {
-    let anteil = if isin.als_str() == LANGFRIST.etf_isin {
-        LANGFRIST.etf_anteil_max_bp
-    } else {
-        LANGFRIST
-            .aktien_isins
-            .contains(&isin.als_str())
-            .then_some(LANGFRIST.aktienanteil_max_bp)?
-    };
-    let volumen = limit.mal_stueck(stueck)?;
-    let plus_puffer = volumen
-        .anteil_bp_auf(depot_kern::BP_GANZ.checked_add(i64::from(LANGFRIST.kaufpuffer_bp))?)?;
-    let hoechstwert = LANGFRIST.startkapital.anteil_bp_ab(i64::from(anteil))?;
-    let gebuehrengrenze = volumen.anteil_bp_ab(i64::from(LANGFRIST.gebuehrenquote_max_bp))?;
-    (limit > Cent::NULL
-        && volumen >= LANGFRIST.mindestorder
-        && plus_puffer <= hoechstwert
-        && LANGFRIST.ordergebuehr_max <= gebuehrengrenze)
-        .then_some(plus_puffer)
-}
-
 fn waehrend_xetra(zeit: Zeitpunkt) -> Option<()> {
     let tag = zeit.frankfurt_tag()?;
     let beginn = Zeitpunkt::frankfurt(tag, 9, 0, 0)?;
     (Boerse::Xetra.handelstag(tag) && zeit >= beginn && zeit < Boerse::Xetra.schluss(tag)?)
         .then_some(())
+}
+
+fn kurszeit_passt(abruf: Zeitpunkt, jetzt: Zeitpunkt) -> bool {
+    waehrend_xetra(jetzt).is_some()
+        && jetzt
+            .sekunden_seit(abruf)
+            .is_some_and(|alter| (0..=Grenzen::standard().kurs_hoechstalter_s()).contains(&alter))
 }
 
 fn pruefe_nachweis(
@@ -1053,21 +1397,13 @@ fn pruefe_nachweis(
 ) -> Option<()> {
     let k = &n.kontrakt;
     let a = genehmigung.auftrag();
-    waehrend_xetra(jetzt)?;
     let ueberschuss = stand.ibkr_papier_ueberschuss(konto).ok()?;
     let journalbargeld = stand.toepfe().get(&TopfId::A)?.bargeld();
     let erwartetes_gesamtbargeld = journalbargeld.checked_add(ueberschuss)?;
     let abgerechnet = n.abgerechnet?.checked_sub(ueberschuss)?;
     let verfuegbar = journalbargeld.min(n.verfuegbar?.checked_sub(ueberschuss)?);
     let auszug = &n.auszug;
-    let alter = jetzt.sekunden_seit(k.abruf)?;
-    let abstand = Grenzen::standard().limit_abstand_bp();
-    let max_limit = k
-        .letzter_kurs
-        .anteil_bp_ab(depot_kern::BP_GANZ.checked_add(abstand)?)?;
-    let min_limit = k
-        .letzter_kurs
-        .anteil_bp_auf(depot_kern::BP_GANZ.checked_sub(abstand)?)?;
+    let limitkorridor = papierprobe_limitkorridor(k.letzter_kurs)?;
     let plus_puffer = kaufvolumen_passt(&a.isin, a.limit, a.stueck)?;
     let bedarf = plus_puffer
         .checked_add(LANGFRIST.ordergebuehr_max)?
@@ -1102,15 +1438,23 @@ fn pruefe_nachweis(
         && k.waehrung == LANGFRIST.waehrung
         && k.routing == LANGFRIST.routing
         && k.fortlaufender_handel
-        && (0..=Grenzen::standard().kurs_hoechstalter_s()).contains(&alter)
+        && kurszeit_passt(k.abruf, jetzt)
         && k.letzter_kurs > Cent::NULL
         && k.vortagesschluss > Cent::NULL
         && sprung <= sprunggrenze
         && k.geld > Cent::NULL
         && k.geld <= k.brief
         && spread <= spreadgrenze
-        && (min_limit..=max_limit).contains(&a.limit))
+        && limitkorridor.contains(&a.limit))
     .then_some(())
+}
+
+/// Zulässiger Cent-Korridor um den belegten letzten Kurs einer Papierprobe.
+pub fn papierprobe_limitkorridor(letzter_kurs: Cent) -> Option<std::ops::RangeInclusive<Cent>> {
+    let abstand = Grenzen::standard().limit_abstand_bp();
+    let min = letzter_kurs.anteil_bp_auf(depot_kern::BP_GANZ.checked_sub(abstand)?)?;
+    let max = letzter_kurs.anteil_bp_ab(depot_kern::BP_GANZ.checked_add(abstand)?)?;
+    Some(min..=max)
 }
 
 #[cfg(test)]

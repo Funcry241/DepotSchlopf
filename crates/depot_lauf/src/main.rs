@@ -19,6 +19,7 @@
 )]
 
 mod abbild;
+mod auftragsstelle;
 mod dateiersatz;
 mod export;
 mod sicherung;
@@ -44,6 +45,7 @@ run.cmd update prüfen   neue Stände auf main suchen und das Angebot speichern\
 run.cmd update           neuen Stand im Prüfordner mit dem Gate prüfen, nur dann vorwärts einspielen\n  \
 run.cmd ibkr echt prüfen   eingerichtetes Echtgeld-Gateway lesend identifizieren\n  \
 run.cmd ibkr papier kursprobe [ISIN]  verzögerten Papier-Gateway-Kurs lesend prüfen\n  \
+run.cmd ibkr papier probe     Einstieg zu den manuellen C2-Papierproben\n  \
 run.cmd hilfe            diese Hilfe\nOptionen: --basis <ref> (Standard origin/main)";
 
 /// Offene Reste frueherer Laeufe: Eine liegengebliebene Sperrdatei bedeutet einen Absturz
@@ -154,6 +156,36 @@ fn programm(wurzel: &Path, paket: &str, args: &[String]) -> ExitCode {
     }
 }
 
+fn direktbefehl(
+    wurzel: &Path,
+    befehl: &str,
+    args: &[String],
+    optionen: &[String],
+) -> Option<ExitCode> {
+    let ausgang = match befehl {
+        "ibkr"
+            if args
+                .iter()
+                .take(3)
+                .map(String::as_str)
+                .eq(["ibkr", "papier", "probe"]) =>
+        {
+            auftragsstelle::starten(wurzel, args.iter().skip(3))
+        }
+        "kurse" | "nachrichten" | "termine" | "ibkr" => sammler(wurzel, args),
+        "papier" | "vorbereiten" | "simulation" | "gemini-vorlauf" | "wochenrueckschau" => {
+            programm(wurzel, "depot_berater", args)
+        }
+        "ruecktest" => programm(wurzel, "depot_sim", optionen),
+        "lage" => programm(wurzel, "depot_lage", optionen),
+        "sichern" => sicherung::lauf(wurzel, optionen),
+        "sicherungsprobe" => sicherung::probe(wurzel, optionen),
+        "update" => update::lauf(wurzel, optionen),
+        _ => return None,
+    };
+    Some(ausgang)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let befehl = args
@@ -169,36 +201,8 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
-    // Der Sammler laeuft fuer sich: kein Gate, kein Export. Netz hat nur er (Kodex).
-    if matches!(
-        befehl.as_str(),
-        "kurse" | "nachrichten" | "termine" | "ibkr"
-    ) {
-        return sammler(&wurzel, &args);
-    }
-    // Der Papiertag laeuft fuer sich: kein Netz, nur Papiergeld.
-    if matches!(
-        befehl.as_str(),
-        "papier" | "vorbereiten" | "simulation" | "gemini-vorlauf" | "wochenrueckschau"
-    ) {
-        return programm(&wurzel, "depot_berater", &args);
-    }
-    if befehl == "ruecktest" {
-        return programm(&wurzel, "depot_sim", &optionen);
-    }
-    // Das Lagebild liest nur und schreibt nur daten/lage.html: kein Netz, keine Schluessel.
-    if befehl == "lage" {
-        return programm(&wurzel, "depot_lage", &optionen);
-    }
-    // Das Update prueft den neuen Stand in einer eigenen Kopie und rueckt nur vorwaerts vor.
-    if befehl == "sichern" {
-        return sicherung::lauf(&wurzel, &optionen);
-    }
-    if befehl == "sicherungsprobe" {
-        return sicherung::probe(&wurzel, &optionen);
-    }
-    if befehl == "update" {
-        return update::lauf(&wurzel, &optionen);
+    if let Some(ausgang) = direktbefehl(&wurzel, &befehl, &args, &optionen) {
+        return ausgang;
     }
 
     let mut kodex_args: Vec<String> = match befehl.as_str() {

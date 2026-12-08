@@ -20,6 +20,7 @@
 pub mod auftrag;
 pub mod daten;
 pub mod entscheidung;
+pub mod papierprobe;
 pub mod waechter;
 
 pub use auftrag::{

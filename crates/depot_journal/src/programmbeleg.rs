@@ -6,15 +6,21 @@ use std::path::{Path, PathBuf};
 
 use crate::datei::{datei_da, kein_link_im_pfad};
 
-/// Die Programme eines Stands.
-pub const PROGRAMME: [&str; 4] = [
+/// Das einzige Programm mit Sendeberechtigung für die Papierprobe.
+pub const AUFTRAGSPROGRAMM: &str = "depot_auftrag";
+
+/// Die Programme eines neu gesicherten Stands.
+pub const PROGRAMME: [&str; 5] = [
     "depot_waechter",
     "depot_dienst",
     "depot_sammler",
     "depot_berater",
+    AUFTRAGSPROGRAMM,
 ];
 
-const KOPF: &str = "programm-v1";
+const KOPF_ALT: &str = "programm-v1";
+const KOPF: &str = "programm-v2";
+
 /// Der Dateiname eines Programms auf diesem System (`.exe` unter Windows).
 pub fn datei(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
@@ -42,8 +48,19 @@ impl Stand {
         self.baum.get(..10).unwrap_or(&self.baum)
     }
 
+    pub fn abdruck(&self, name: &str) -> Option<&str> {
+        self.abdruecke
+            .iter()
+            .find_map(|(programm, abdruck)| (programm == name).then_some(abdruck.as_str()))
+    }
+
     pub fn als_text(&self) -> String {
-        let mut t = format!("{KOPF}\nbaum={}\n", self.baum);
+        let kopf = if self.abdruck(AUFTRAGSPROGRAMM).is_some() {
+            KOPF
+        } else {
+            KOPF_ALT
+        };
+        let mut t = format!("{kopf}\nbaum={}\n", self.baum);
         for (n, a) in &self.abdruecke {
             let _ = writeln!(t, "{n}={a}");
         }
@@ -51,15 +68,18 @@ impl Stand {
     }
 }
 
-/// Liest `stand.txt` streng: Kopf, Baum, je Programm genau ein Abdruck in fester Reihenfolge.
+/// Liest `stand.txt` streng. Alte Stände haben keine Auftragsstelle und bleiben für
+/// Wiederanlauf und Datenleser gültig.
 ///
 /// # Errors
 /// Jede andere Form.
 pub fn lies(text: &str, ordner: PathBuf) -> Result<Stand, String> {
     let mut z = text.lines();
-    if z.next() != Some(KOPF) {
-        return Err("stand.txt: Kopf fehlt".into());
-    }
+    let anzahl = match z.next() {
+        Some(KOPF) => PROGRAMME.len(),
+        Some(KOPF_ALT) => PROGRAMME.len().saturating_sub(1),
+        _ => return Err("stand.txt: Kopf fehlt".into()),
+    };
     let baum = z
         .next()
         .and_then(|l| l.strip_prefix("baum="))
@@ -67,7 +87,7 @@ pub fn lies(text: &str, ordner: PathBuf) -> Result<Stand, String> {
         .ok_or("stand.txt: Baum fehlt")?
         .to_string();
     let mut abdruecke = Vec::new();
-    for name in PROGRAMME {
+    for &name in PROGRAMME.iter().take(anzahl) {
         let a = z
             .next()
             .and_then(|l| l.strip_prefix(name))
@@ -113,6 +133,42 @@ pub(crate) fn aktiver_stand(daten: &Path) -> Result<Stand, &'static str> {
     Ok(stand)
 }
 
+fn gepruefter_versandstand(daten: &Path) -> Result<Stand, &'static str> {
+    let update = daten.join("update_offen.txt");
+    if datei_da(&update).map_err(|_| "Der Zustand des Updates ist nicht belegbar.")? {
+        return Err("Ein Update läuft zur Probe.");
+    }
+    let stand = aktiver_stand(daten)?;
+    if !lese_beleg(&daten.join("geprueft.txt"))?
+        .lines()
+        .any(|zeile| zeile.strip_prefix("geprueft-v1;") == Some(stand.baum.as_str()))
+    {
+        return Err("Der aktive Stand ist nicht geprüft.");
+    }
+    Ok(stand)
+}
+
+/// Ermittelt den geprüften Programmweg für eine manuelle Papierprobe.
+/// Die Auftragsstelle prüft beim Senden zusätzlich ihre laufende Programmdatei.
+pub fn aktives_auftragsprogramm(daten: &Path) -> Result<PathBuf, &'static str> {
+    let stand = gepruefter_versandstand(daten)?;
+    let pfad = stand.programm(AUFTRAGSPROGRAMM);
+    let soll = stand
+        .abdruck(AUFTRAGSPROGRAMM)
+        .ok_or("Im aktiven Stand fehlt die Auftragsstelle.")?;
+    if !kein_link_im_pfad(&pfad)
+        .and_then(|()| datei_da(&pfad))
+        .map_err(|_| "Unsicherer Pfad zur Auftragsstelle.")?
+    {
+        return Err("Das Programm der Auftragsstelle fehlt.");
+    }
+    let bytes = fs::read(&pfad).map_err(|_| "Auftragsstelle nicht lesbar.")?;
+    if depot_kern::abdruck::sha256_hex(&bytes) != soll {
+        return Err("Die Auftragsstelle entspricht nicht dem gesicherten Stand.");
+    }
+    Ok(pfad)
+}
+
 fn eigener_abdruck() -> Result<String, &'static str> {
     // Unter Linux verweist /proc/self/exe auch nach einem Austausch auf die gestartete Datei.
     #[cfg(target_os = "linux")]
@@ -123,8 +179,8 @@ fn eigener_abdruck() -> Result<String, &'static str> {
     Ok(depot_kern::abdruck::sha256_hex(&bytes))
 }
 
-/// Welcher gesicherte Baum enthält genau den laufenden schreibenden Sammler?
-pub(crate) fn laufender_sammlerbaum(daten: &Path) -> Result<String, &'static str> {
+/// Welcher gesicherte Baum enthält genau die laufende Auftragsstelle?
+pub(crate) fn laufender_auftragsbaum(daten: &Path) -> Result<String, &'static str> {
     // Der Prozess bleibt derselbe. Standzeiger und Manifest werden bei jeder Prüfung neu gelesen.
     static EIGENER_ABDRUCK: std::sync::OnceLock<Result<String, &'static str>> =
         std::sync::OnceLock::new();
@@ -132,13 +188,9 @@ pub(crate) fn laufender_sammlerbaum(daten: &Path) -> Result<String, &'static str
         .get_or_init(eigener_abdruck)
         .as_ref()
         .map_err(|e| *e)?;
-    let stand = aktiver_stand(daten)?;
-    if !stand
-        .abdruecke
-        .iter()
-        .any(|(name, soll)| name == "depot_sammler" && soll == ist)
-    {
-        return Err("Laufendes Programm entspricht nicht dem gesicherten Sammler");
+    let stand = gepruefter_versandstand(daten)?;
+    if stand.abdruck(AUFTRAGSPROGRAMM) != Some(ist.as_str()) {
+        return Err("Laufendes Programm entspricht nicht der gesicherten Auftragsstelle");
     }
     Ok(stand.baum)
 }

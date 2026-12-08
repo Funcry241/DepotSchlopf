@@ -9,6 +9,7 @@ members = [
     "crates/depot_kodex",
     "crates/depot_lauf",
     "crates/depot_sammler",
+    "crates/depot_auftrag",
     "crates/depot_berater",
     "crates/depot_lage",
     "crates/depot_dienst",
