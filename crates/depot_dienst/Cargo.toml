@@ -18,7 +18,7 @@ depot_export = { workspace = true }
 depot_journal = { workspace = true }
 depot_kern.workspace = true
 depot_lage.workspace = true
-ring = { version = "=0.17.14", default-features = false }
+ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring-core.workspace = true

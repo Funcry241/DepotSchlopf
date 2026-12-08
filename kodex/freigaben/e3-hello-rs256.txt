@@ -1,0 +1,4 @@
+typ: Grenzfreigabe
+diff: 11dfa57a80e8e861aa4abc4b7721d9d6837194e567ff106908925794bed38449
+festschreibung: ef1603bc9a9ffcead663740a17ab5c9447c0d4d280c833aa53418dae4fb50205
+erteilt: offen

@@ -64,7 +64,7 @@ fn parse_zugang(eingabe: &[u8], konto: &str) -> Option<Zugang> {
     if zeilen.next()? != SCHLUESSEL_KOPF || zeilen.next()? != konto {
         return None;
     }
-    let zugang = Zugang {
+    let zugang: Zugang = Zugang {
         zaehler: zeilen.next()?.parse().ok()?,
         id: lies_hex(zeilen.next()?, 1_023)?,
         schluessel: lies_hex(zeilen.next()?, 65)?.try_into().ok()?,
