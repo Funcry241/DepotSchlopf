@@ -10,7 +10,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::http::{self, Anfrage};
 use crate::werkbank::Dienst;
-use webauthn::Zugang;
+use webauthn::{Schluessel, Zugang};
 
 pub(crate) use budget::BudgetFreigabe;
 
@@ -25,7 +25,7 @@ const ANTWORT: &str = "/echt/windows-hello/antwort";
 #[derive(Default)]
 pub(crate) struct Probe {
     challenge: Option<[u8; 32]>,
-    zugang: Option<Zugang>,
+    zugang: Option<Zugang<Schluessel>>,
 }
 
 impl Probe {
@@ -49,8 +49,8 @@ impl Probe {
         let kennung = hex_feld(f, "kennung", 1023)?;
         match self.zugang.as_mut() {
             None if f.len() == 4 => {
-                let attestierung = hex_feld(f, "attestierung", 2048)?;
-                self.zugang = Some(webauthn::registriere(
+                let attestierung = hex_feld(f, "attestierung", webauthn::MAX_ATTESTIERUNG)?;
+                self.zugang = Some(webauthn::registriere_probe(
                     &challenge,
                     &clientdaten,
                     &attestierung,
@@ -59,7 +59,7 @@ impl Probe {
             }
             Some(zugang) if f.len() == 5 => {
                 let authentifikatordaten = hex_feld(f, "authentifikatordaten", 256)?;
-                let signatur = hex_feld(f, "signatur", 80)?;
+                let signatur = hex_feld(f, "signatur", webauthn::MAX_RSA_BYTES)?;
                 zugang.zaehler = webauthn::bestaetige(
                     &challenge,
                     &clientdaten,

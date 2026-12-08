@@ -1,7 +1,7 @@
 # DepotSchlopf – Festschreibung. Ändern nur mit Grenzfreigabe des Eigentümers in
 # kodex/freigabe.txt (R30). Neu erzeugen: run.cmd festschreibung
 abhaengigkeiten.depot_berater: dependencies.depot_journal={"workspace"=true};dependencies.depot_kern={"workspace"=true};dependencies.depot_ki={"workspace"=true};dependencies.depot_sim={"workspace"=true};dependencies.ureq={"workspace"=true};target.cfg(windows).dependencies.keyring-core={"workspace"=true};target.cfg(windows).dependencies.windows-native-keyring-store={"workspace"=true}
-abhaengigkeiten.depot_dienst: dependencies.depot_export={"workspace"=true};dependencies.depot_journal={"workspace"=true};dependencies.depot_kern={"workspace"=true};dependencies.depot_lage={"workspace"=true};dependencies.ring={"default-features"=false,"version"="=0.17.14"};target.cfg(windows).dependencies.keyring-core={"workspace"=true};target.cfg(windows).dependencies.windows-native-keyring-store={"workspace"=true}
+abhaengigkeiten.depot_dienst: dependencies.depot_export={"workspace"=true};dependencies.depot_journal={"workspace"=true};dependencies.depot_kern={"workspace"=true};dependencies.depot_lage={"workspace"=true};dependencies.ring={"default-features"=false,"features"=["alloc"],"version"="=0.17.14"};target.cfg(windows).dependencies.keyring-core={"workspace"=true};target.cfg(windows).dependencies.windows-native-keyring-store={"workspace"=true}
 abhaengigkeiten.depot_export: dependencies.miniz_oxide={"workspace"=true}
 abhaengigkeiten.depot_journal: dependencies.depot_kern={"workspace"=true};dependencies.depot_ki={"workspace"=true};dependencies.depot_regelwerk={"workspace"=true};dependencies.sha2={"workspace"=true}
 abhaengigkeiten.depot_kern: dependencies.sha2={"workspace"=true}

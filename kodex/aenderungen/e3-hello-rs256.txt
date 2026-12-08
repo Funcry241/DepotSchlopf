@@ -1,0 +1,14 @@
+klasse: FestschreibungAenderung
+zweck: Windows-Hello-Probe mit ES256 und RS256 ausführen und Fehler je Schritt anzeigen
+pfade:
+crates/depot_dienst/Cargo.toml
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/hello.rs
+crates/depot_dienst/src/hello/budget/beleg.rs
+crates/depot_dienst/src/hello/webauthn.rs
+crates/depot_dienst/src/hello/webauthn/tests.rs
+crates/depot_dienst/tests/dienst/live.rs
+docs/e3-windows-hello.md
+kodex/aenderungen/e3-hello-rs256.txt
+kodex/festschreibung.txt
+kodex/freigaben/e3-hello-rs256.txt

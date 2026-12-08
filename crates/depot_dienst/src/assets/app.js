@@ -632,15 +632,17 @@ const windowsHello = (function () {
     return antwort;
   }
 
-  function vorbereiteNachweis(daten, name, anzeige) {
+  function vorbereiteNachweis(daten, name, anzeige, { rs256 = false } = {}) {
     const challenge = hexZuBytes(daten.challenge, 32);
     if (challenge.length !== 32) { throw new Error("Ungültige Challenge"); }
     if (daten.art === "registrieren") {
+      const algorithmen = [{ type: "public-key", alg: -7 }];
+      if (rs256) { algorithmen.push({ type: "public-key", alg: -257 }); }
       return { registrieren: true, optionen: {
         challenge,
         rp: { id: "localhost", name: anzeige },
         user: { id: challenge, name, displayName: anzeige },
-        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        pubKeyCredParams: algorithmen,
         authenticatorSelection: {
           authenticatorAttachment: "platform",
           residentKey: "discouraged",
@@ -700,7 +702,7 @@ const windowsHello = (function () {
     try {
       const antwort = await windowsHello.senden("/echt/windows-hello/anfrage", bereich.dataset.token, {});
       const daten = await antwort.json();
-      anfrage = windowsHello.vorbereiteNachweis(daten, "hello-probe", "DepotSchlopf Hello-Probe");
+      anfrage = windowsHello.vorbereiteNachweis(daten, "hello-probe", "DepotSchlopf Hello-Probe", { rs256: true });
       aktion.textContent = anfrage.registrieren
         ? "Testschlüssel für DepotSchlopf einrichten" : "Testfreigabe für DepotSchlopf bestätigen";
       status.textContent = meldung;
@@ -727,9 +729,13 @@ const windowsHello = (function () {
       await windowsHello.senden("/echt/windows-hello/antwort", bereich.dataset.token, felder);
       await vorbereiten(vorhaben.registrieren ? "Testschlüssel eingerichtet." : "Testfreigabe bestätigt.", "gut");
     } catch (fehler) {
-      const meldung = fehler && fehler.name === "NotAllowedError"
-        ? "Windows Hello wurde abgebrochen oder ist gerade nicht verfügbar."
-        : "Die Bestätigung konnte nicht geprüft werden.";
+      const schritt = vorhaben.registrieren ? "Die Registrierung" : "Die Bestätigung";
+      let meldung = `${schritt} konnte nicht geprüft werden.`;
+      if (fehler?.name === "NotAllowedError") {
+        meldung = `${schritt} wurde abgebrochen oder Windows Hello ist gerade nicht verfügbar.`;
+      } else if (vorhaben.registrieren && fehler?.name === "NotSupportedError") {
+        meldung = "Windows Hello bietet kein passendes Verfahren.";
+      }
       await vorbereiten(meldung, "offen");
     }
   }
