@@ -551,6 +551,7 @@ mod bereichshalt;
 mod depot;
 mod dienstbetrieb;
 mod einrichtung;
+mod hello;
 mod http_schnittstelle;
 mod ibkr_papier;
 mod ki_gespraeche;

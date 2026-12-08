@@ -169,6 +169,7 @@ dependencies = [
  "depot_kern",
  "depot_lage",
  "keyring-core",
+ "ring",
  "windows-native-keyring-store",
 ]
 

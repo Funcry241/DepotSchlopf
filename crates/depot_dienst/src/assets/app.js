@@ -597,3 +597,126 @@ function zeichneLernkurve(svg, epochen) {
   }
   svgElement(svg, "text", {x:425, y:196, fill:"currentColor", "font-size":13}, "Epoche");
 }
+
+(function windowsHelloProbe() {
+  const bereich = document.getElementById("hello-probe");
+  if (!bereich) { return; }
+  const knopf = document.getElementById("hello-knopf");
+  const aktion = document.getElementById("hello-aktion");
+  const status = document.getElementById("hello-status");
+  let anfrage = null;
+
+  function hexZuBytes(wert, maxBytes) {
+    if (typeof wert !== "string" || wert.length % 2 !== 0 || wert.length > maxBytes * 2 || !/^[0-9a-f]+$/.test(wert)) {
+      throw new Error("Ungültige Testanfrage");
+    }
+    return Uint8Array.from(wert.match(/../g), paar => Number.parseInt(paar, 16));
+  }
+
+  function bytesZuHex(wert) {
+    return Array.from(new Uint8Array(wert), byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  async function senden(pfad, felder) {
+    const antwort = await fetch("/echt/windows-hello/" + pfad, {
+      method: "POST",
+      mode: "same-origin",
+      credentials: "omit",
+      redirect: "error",
+      body: new URLSearchParams({ t: bereich.dataset.token, ...felder })
+    });
+    if (!antwort.ok) { throw new Error("Windows-Hello-Probe abgelehnt"); }
+    return antwort;
+  }
+
+  async function vorbereiten(meldung = "", klasse = "") {
+    anfrage = null;
+    knopf.disabled = true;
+    status.className = klasse;
+    status.textContent = meldung || "Windows Hello wird vorbereitet …";
+    try {
+      const antwort = await senden("anfrage", {});
+      const daten = await antwort.json();
+      const challenge = hexZuBytes(daten.challenge, 32);
+      if (challenge.length !== 32) { throw new Error("Ungültige Challenge"); }
+      if (daten.art === "registrieren") {
+        aktion.textContent = "Testschlüssel für DepotSchlopf einrichten";
+        anfrage = { registrieren: true, optionen: {
+          challenge,
+          rp: { id: "localhost", name: "DepotSchlopf Hello-Probe" },
+          user: { id: challenge, name: "hello-probe", displayName: "DepotSchlopf Hello-Probe" },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          authenticatorSelection: {
+            authenticatorAttachment: "platform",
+            residentKey: "discouraged",
+            userVerification: "required"
+          },
+          attestation: "none"
+        } };
+      } else if (daten.art === "bestaetigen") {
+        aktion.textContent = "Testfreigabe für DepotSchlopf bestätigen";
+        anfrage = { registrieren: false, optionen: {
+          challenge,
+          rpId: "localhost",
+          userVerification: "required",
+          allowCredentials: [{ type: "public-key", id: hexZuBytes(daten.kennung, 1024), transports: ["internal"] }]
+        } };
+      } else {
+        throw new Error("Ungültige Testaktion");
+      }
+      status.textContent = meldung;
+      knopf.textContent = "Mit Windows Hello bestätigen";
+    } catch (_) {
+      status.className = "offen";
+      status.textContent = [meldung, "Testanfrage konnte nicht geladen werden."].filter(Boolean).join(" ");
+      knopf.textContent = "Testanfrage neu laden";
+    } finally {
+      knopf.disabled = false;
+    }
+  }
+
+  async function bestaetigen() {
+    if (knopf.disabled) { return; }
+    if (!anfrage) { await vorbereiten(); return; }
+    const { registrieren, optionen } = anfrage;
+    anfrage = null;
+    knopf.disabled = true;
+    status.className = "";
+    status.textContent = "Windows Hello wird geöffnet …";
+    try {
+      const credential = registrieren
+        ? await navigator.credentials.create({ publicKey: optionen })
+        : await navigator.credentials.get({ publicKey: optionen });
+      if (!credential || credential.type !== "public-key" || credential.authenticatorAttachment === "cross-platform") {
+        throw new Error("Windows-Hello-Antwort fehlt");
+      }
+      const antwort = credential.response;
+      const felder = {
+        clientdaten: bytesZuHex(antwort.clientDataJSON),
+        kennung: bytesZuHex(credential.rawId)
+      };
+      if (registrieren) {
+        felder.attestierung = bytesZuHex(antwort.attestationObject);
+      } else {
+        felder.authentifikatordaten = bytesZuHex(antwort.authenticatorData);
+        felder.signatur = bytesZuHex(antwort.signature);
+      }
+      await senden("antwort", felder);
+      await vorbereiten(registrieren ? "Testschlüssel eingerichtet." : "Testfreigabe bestätigt.", "gut");
+    } catch (fehler) {
+      const meldung = fehler && fehler.name === "NotAllowedError"
+        ? "Windows Hello wurde abgebrochen oder ist gerade nicht verfügbar."
+        : "Die Bestätigung konnte nicht geprüft werden.";
+      await vorbereiten(meldung, "offen");
+    }
+  }
+
+  if (!window.isSecureContext || window.location.origin !== "http://localhost:47410" || !window.PublicKeyCredential || !navigator.credentials) {
+    status.className = "offen";
+    status.textContent = "Öffne die Probe auf diesem Windows-Rechner mit einem Browser, der Windows Hello unterstützt.";
+    return;
+  }
+
+  knopf.addEventListener("click", bestaetigen);
+  void vorbereiten();
+})();
