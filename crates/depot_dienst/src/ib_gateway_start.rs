@@ -143,7 +143,7 @@ pub(crate) fn starten(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> Vec<u8> {
         return http::umleitung("/aufgaben#gateway");
     }
     let Some(pfad) = pfad(d) else {
-        return http::umleitung("/einrichtung#ibkr-papier");
+        return http::umleitung("/papier/einrichtung#ibkr-papier");
     };
     match u.gatewayprogramm_starten(&pfad) {
         Ok(()) => http::umleitung("/aufgaben?m=gateway_gestartet#gateway"),

@@ -120,7 +120,7 @@ pub(crate) fn auftrag_bestaetigen(
                 "<p>Dachs und Maus arbeiten unabhängig. Dabei entstehen keine Orders.</p>\
                      <details><summary>Wann ist die Vorbereitung möglich?</summary><p>{VORBEREITUNG_HAEUFIGKEIT} Möglich {ZEITFENSTER}.</p></details>"
             ),
-            "/",
+            "/papier/",
             "Ja, vorbereiten",
             "Nein, Vorbereitung auslassen",
             "Ich gebe echtes KI-Budget für die Vorbereitung frei.".to_owned(),
@@ -130,7 +130,7 @@ pub(crate) fn auftrag_bestaetigen(
             Ok(kosten) => kosten,
             Err(grund) => {
                 return format!(
-                    "<section><h2>KI-Simulation</h2><p role=\"status\">{}</p><a href=\"/#ki-simulation\">Zurück zu Live</a></section>",
+                    "<section><h2>KI-Simulation</h2><p role=\"status\">{}</p><a href=\"/papier/#ki-simulation\">Zurück zu Live</a></section>",
                     maskiere(grund)
                 );
             }
@@ -143,7 +143,7 @@ pub(crate) fn auftrag_bestaetigen(
         (
             "KI-Simulation",
             "<p>Dachs und Maus beraten anhand der letzten belegten Kurse. Dabei entstehen keine Orders.</p>".to_owned(),
-            "/#ki-simulation",
+            "/papier/#ki-simulation",
             "Ja, simulieren",
             "Nein, Budget behalten",
             format!("Ich erlaube eine KI-Reservierung bis {kosten} für diesen Lauf."),
@@ -161,7 +161,7 @@ pub(crate) fn auftrag_bestaetigen(
         (
             "Papiertag",
             "<p>DepotSchlopf handelt mit Papiergeld.</p>".to_owned(),
-            "/",
+            "/papier/",
             "Ja, Papiertag starten",
             "Nein, Handstart auslassen",
             "Ich gebe für verfügbare KI-Beratung echtes KI-Budget frei.".to_owned(),
@@ -531,7 +531,7 @@ pub fn meldungs_aktion(abfrage: &str) -> (&'static str, &'static str) {
         .unwrap_or_default();
     match code {
         "zeitplan" | "zeitplan_an" | "zeitplan_gespeichert_an" | "zeitplan_aus" => {
-            ("/einrichtung#zeitplan", "Zeitplan ansehen")
+            ("/papier/einrichtung#zeitplan", "Zeitplan ansehen")
         }
         "zeitplan_ungueltig"
         | "zeitplan_kursfenster"
@@ -539,9 +539,12 @@ pub fn meldungs_aktion(abfrage: &str) -> (&'static str, &'static str) {
         | "zeitplan_fehler"
         | "vorbereitung_quellen" => ("#zeitplan", "Zeitplan und Eingaben ansehen"),
         "zeitplan_lage" | "zeitplan_einrichtung" => ("#zeitplan", "Einrichtung prüfen"),
-        "zeitplan_neu_laden" => ("/einrichtung#zeitplan", "Einrichtung neu laden"),
-        "simulation_belegt" => ("/#taetigkeit", "Laufende und wartende Aufträge ansehen"),
-        "simulation_bestaetigen" => ("/#ki-simulation", "Zur KI-Simulation"),
+        "zeitplan_neu_laden" => ("/papier/einrichtung#zeitplan", "Einrichtung neu laden"),
+        "simulation_belegt" => (
+            "/papier/#taetigkeit",
+            "Laufende und wartende Aufträge ansehen",
+        ),
+        "simulation_bestaetigen" => ("/papier/#ki-simulation", "Zur KI-Simulation"),
         "updatesuche_eingereiht" => ("#update", "Updatesuche ansehen"),
         "schluessel" | "schluessel_protokoll" | "schluessel_ungueltig" | "schluessel_fehler" => {
             ("/einrichtung#schluessel", "Zugangsdaten prüfen")
@@ -558,15 +561,18 @@ pub fn meldungs_aktion(abfrage: &str) -> (&'static str, &'static str) {
             "Vorbereitung ansehen und bestätigen",
         ),
         "auftrag" | "auftrag_belegt" | "update" | "update_belegt" => {
-            ("/#taetigkeit", "Auftrag und Ergebnis ansehen")
+            ("/papier/#taetigkeit", "Auftrag und Ergebnis ansehen")
         }
         c if c.starts_with("kostenschutz_") => ("/einrichtung#kostenschutz", "Kostenschutz prüfen"),
         c if c.starts_with("kurssperre_") => ("/einrichtung#kurssperre", "Kurssperre prüfen"),
-        c if c.starts_with("papierfreigabe_") => {
-            ("/einrichtung#papierfreigabe", "Papierfreigabe prüfen")
-        }
+        c if c.starts_with("papierfreigabe_") => (
+            "/papier/einrichtung#papierfreigabe",
+            "Papierfreigabe prüfen",
+        ),
         c if c.starts_with("autostart_") => ("/einrichtung#autostart", "Autostart prüfen"),
-        c if c.starts_with("dialogtest_") => ("/einrichtung#papierdialog-test", "Zum Dialogtest"),
+        c if c.starts_with("dialogtest_") => {
+            ("/papier/einrichtung#papierdialog-test", "Zum Dialogtest")
+        }
         _ => ("", ""),
     }
 }
@@ -617,33 +623,48 @@ pub struct Profilkopf {
     konto: Option<String>,
 }
 
-pub(crate) fn maskierte_kontonummer(konto: &str) -> String {
+fn kontoendung(konto: &str) -> &str {
     let letzte_fuenf = konto.as_bytes().iter().rev().take(5);
-    let endung = (letzte_fuenf.filter(|b| b.is_ascii_digit()).count() == 5)
+    (letzte_fuenf.filter(|b| b.is_ascii_digit()).count() == 5)
         .then(|| konto.get(konto.len().saturating_sub(4)..))
-        .flatten();
-    format!("••••{}", endung.unwrap_or_default())
+        .flatten()
+        .unwrap_or_default()
+}
+
+pub(crate) fn maskierte_kontonummer(konto: &str) -> String {
+    format!("••••{}", kontoendung(konto))
 }
 
 impl Profilkopf {
     /// `konto` stammt aus dem angezeigten Bereich.
     pub fn neu(profil: Betriebsprofil, konto: Option<&str>) -> Self {
-        let konto = konto.map(maskierte_kontonummer);
+        let konto = konto.map(|konto| match profil {
+            Betriebsprofil::Papiergeld => maskierte_kontonummer(konto),
+            Betriebsprofil::Echtgeld => format!("U…{}", kontoendung(konto)),
+        });
         Self { profil, konto }
     }
 
-    fn html(&self) -> String {
+    fn html(&self, hier: &str) -> String {
         let (_, aktiv) = self.profil.beschriftung();
         let anderes = self.profil.anderes();
         let (_, inaktiv) = anderes.beschriftung();
+        let (depot, gespraeche) = bereichslinks(Some(anderes));
+        let ziel = match hauptabschnitt(hier) {
+            "/depot" => depot,
+            "/gespraeche" => gespraeche,
+            _ => anderes.startseite(),
+        };
         let aktiv = format!("<strong aria-current=\"true\">{aktiv}</strong>");
-        let inaktiv = format!("<a href=\"{}\">{inaktiv}</a>", anderes.startseite());
+        let inaktiv = format!("<a href=\"{ziel}\">{inaktiv}</a>");
         let (papier, echt) = match self.profil {
             Betriebsprofil::Papiergeld => (aktiv, inaktiv),
             Betriebsprofil::Echtgeld => (inaktiv, aktiv),
         };
         let aufgaben = match self.profil {
-            Betriebsprofil::Echtgeld => "<a href=\"/papier/aufgaben#echtkonto\">Deine Aufgaben</a>",
+            Betriebsprofil::Echtgeld => {
+                "<a href=\"/aufgaben#echtkonto\">Aufgaben zum Echtkonto</a>"
+            }
             Betriebsprofil::Papiergeld => "",
         };
         let konto = match self.profil {
@@ -669,17 +690,81 @@ impl Profilkopf {
     }
 }
 
+fn bereichslinks(profil: Option<Betriebsprofil>) -> (&'static str, &'static str) {
+    match profil {
+        Some(Betriebsprofil::Papiergeld) => ("/papier/depot", "/papier/gespraeche"),
+        Some(Betriebsprofil::Echtgeld) => ("/echt/depot", "/echt/gespraeche"),
+        None => ("/depot", "/gespraeche"),
+    }
+}
+
+fn hauptabschnitt(hier: &str) -> &str {
+    match hier {
+        "/papier/" | "/echt" | "/echt/" => "/",
+        "/papier/depot" | "/echt/depot" => "/depot",
+        "/papier/gespraeche" | "/echt/gespraeche" => "/gespraeche",
+        "/papier/einrichtung" | "/echt/einrichtung" => "/einrichtung",
+        pfad if pfad.starts_with("/neuroschlopf/") => "/neuroschlopf",
+        pfad => pfad,
+    }
+}
+
+fn hauptlinks(hier: &str, profil: Option<Betriebsprofil>) -> String {
+    let (depot, gespraeche) = bereichslinks(profil);
+    let hier = hauptabschnitt(hier);
+    let link = |abschnitt, pfad, text| {
+        let aktuell = if abschnitt == hier {
+            " aria-current=\"page\""
+        } else {
+            ""
+        };
+        format!("<a href=\"{pfad}\"{aktuell}>{text}</a>")
+    };
+    format!(
+        "{}{}{}{}{}{}",
+        link("/", "/", "Live"),
+        link("/aufgaben", "/aufgaben", "Deine Aufgaben"),
+        link("/depot", depot, "Depot"),
+        link("/gespraeche", gespraeche, "KI-Gespräche"),
+        link("/neuroschlopf", "/neuroschlopf", "NeuroSchlopf"),
+        link("/einrichtung", "/einrichtung", "Einrichtung")
+    )
+}
+
 pub(crate) fn echtseite(konto: Option<&str>, titel: &str, inhalt: &str) -> String {
+    echt_unterseite(konto, "/echt/", titel, inhalt)
+}
+
+pub(crate) fn echt_unterseite(
+    konto: Option<&str>,
+    hier: &str,
+    titel: &str,
+    inhalt: &str,
+) -> String {
     let profil = Betriebsprofil::Echtgeld;
     let (profilname, _) = profil.beschriftung();
-    let kopf = Profilkopf::neu(profil, konto).html();
+    let kopf = Profilkopf::neu(profil, konto).html(hier);
+    let links = hauptlinks(hier, Some(profil));
     let titel = maskiere(titel);
     format!(
         "<!doctype html><html lang=\"de\" data-betriebsprofil=\"{profilname}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <title>{titel} · DepotSchlopf</title><style>{STIL}{STIL_DIENST}</style></head>\
-         <body><main><header>{kopf}</header><h1>{titel}</h1>{inhalt}</main></body></html>"
+         <body><main><header>{kopf}<nav aria-label=\"Hauptnavigation\">\
+         <div class=\"nav-seiten\">{links}</div></nav></header>\
+         <h1>{titel}</h1>{inhalt}</main></body></html>"
     )
+}
+
+pub(crate) fn gemeinsamer_rahmen(
+    hier: &str,
+    meldung: Option<(&str, &str)>,
+    inhalt: &str,
+    commit: Option<&str>,
+    update: &str,
+    hilfe: (&str, &str),
+) -> String {
+    rahmen_mit_kopf(hier, None, meldung, inhalt, commit, (None, update), hilfe)
 }
 
 /// Der Seitenrahmen. `teil` ist der Pfad, mit dem `/app.js` den ganzen Inhalt regelmaessig neu
@@ -693,13 +778,17 @@ pub fn rahmen(
     kopf: (Profilkopf, &str, &str),
     hilfe: (&str, &str),
 ) -> String {
+    let (profil, betrieb, update) = kopf;
+    let gemeinsam =
+        matches!(hier, "/aufgaben" | "/neuroschlopf") || hier.starts_with("/neuroschlopf/");
+    let bereich = (!gemeinsam).then_some((profil, betrieb));
     rahmen_mit_kopf(
-        (hier, "/teil/kopf"),
+        hier,
         teil,
         meldung,
         inhalt,
         commit,
-        kopf,
+        (bereich, update),
         hilfe,
     )
 }
@@ -711,39 +800,20 @@ pub(super) fn live_rahmen(
     kopf: (Profilkopf, &str, &str),
     hilfe: (&str, &str),
 ) -> String {
+    let (profil, betrieb, update) = kopf;
     rahmen_mit_kopf(
-        ("/", "/teil/kopf?ansicht=live"),
+        "/papier/",
         None,
         meldung,
         inhalt,
         commit,
-        kopf,
+        (Some((profil, betrieb)), update),
         hilfe,
     )
 }
 
-fn rahmen_mit_kopf(
-    (hier, kopf_url): (&str, &str),
-    teil: Option<&str>,
-    meldung: Option<(&str, &str)>,
-    inhalt: &str,
-    commit: Option<&str>,
-    kopf: (Profilkopf, &str, &str),
-    hilfe: (&str, &str),
-) -> String {
-    let (profil, betrieb, update) = kopf;
-    let (profilname, _) = profil.profil.beschriftung();
-    let profilwahl = profil.html();
-    let mut s = String::with_capacity(inhalt.len().saturating_add(4096));
-    let nav = |pfad: &str, text: &str| {
-        let aktuell = if pfad == hier {
-            " aria-current=\"page\""
-        } else {
-            ""
-        };
-        format!("<a href=\"{pfad}\"{aktuell}>{text}</a>")
-    };
-    let version = commit.map_or_else(
+fn versionsanzeige(commit: Option<&str>) -> String {
+    commit.map_or_else(
         || {
             format!(
                 "<span class=\"version leise\">Version {} · Commit unbekannt</span>",
@@ -757,14 +827,48 @@ fn rahmen_mit_kopf(
                 maskiere(crate::rueckfall::kurz(sha))
             )
         },
+    )
+}
+
+fn rahmen_mit_kopf(
+    hier: &str,
+    teil: Option<&str>,
+    meldung: Option<(&str, &str)>,
+    inhalt: &str,
+    commit: Option<&str>,
+    (bereich, update): (Option<(Profilkopf, &str)>, &str),
+    hilfe: (&str, &str),
+) -> String {
+    let profil = bereich.as_ref().map(|(kopf, _)| kopf.profil);
+    let (profildaten, profilwahl) = bereich.as_ref().map_or_else(
+        || {
+            (
+                String::new(),
+                "<p class=\"gemeinsam-kopf\">Gemeinsam</p>".into(),
+            )
+        },
+        |(kopf, _)| {
+            let (name, _) = kopf.profil.beschriftung();
+            (format!(" data-betriebsprofil=\"{name}\""), kopf.html(hier))
+        },
     );
-    let otter_stil = if hier == "/" { otter::STIL } else { "" };
-    let herz = crate::schmuck::HERZ;
-    let herz_stil = crate::schmuck::STIL;
-    let figuren = crate::schmuck::figuren();
+    let links = hauptlinks(hier, profil);
+    let mut s = String::with_capacity(inhalt.len().saturating_add(4096));
+    let version = versionsanzeige(commit);
+    let papier_live = hier == "/papier/";
+    let otter_stil = if papier_live { otter::STIL } else { "" };
+    let (herz, herz_stil, figuren) = if bereich.is_some() {
+        (
+            crate::schmuck::HERZ,
+            crate::schmuck::STIL,
+            crate::schmuck::figuren(),
+        )
+    } else {
+        ("", "", String::new())
+    };
     let _ = write!(
         s,
-        "<!doctype html><html lang=\"de\" data-betriebsprofil=\"{profilname}\"><head><meta charset=\"utf-8\">\
+        "<!doctype html><html lang=\"de\"{profildaten}><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <title>DepotSchlopf</title><style>{STIL}{STIL_DIENST}{otter_stil}{herz_stil}</style></head><body>\
          <div id=\"getrennt\" class=\"banner\" hidden>Verbindung zum Dienst getrennt, etwa \
@@ -774,15 +878,9 @@ fn rahmen_mit_kopf(
          <div id=\"update-hinweis\" data-teil=\"/teil/update-hinweis\" role=\"status\" aria-live=\"polite\">{update}</div>{profilwahl}\
          <nav aria-label=\"Hauptnavigation\">\
          <div class=\"nav-kopf\"><h1>{herz}DepotSchlopf</h1><div class=\"nav-status\">{figuren}{version}</div></div>\
-         <div class=\"nav-seiten\">{}{}{}{}{}{}</div></nav>\
+         <div class=\"nav-seiten\">{links}</div></nav>\
          <p class=\"leise\">Lass das schwarze DepotSchlopf-Fenster offen, damit DepotSchlopf läuft. \
-         Du kannst es minimieren.</p>",
-        nav("/", "Live"),
-        nav("/aufgaben", "Deine Aufgaben"),
-        nav("/depot", "Depot"),
-        nav("/gespraeche", "KI-Gespräche"),
-        nav("/neuroschlopf", "NeuroSchlopf"),
-        nav("/einrichtung", "Einrichtung")
+         Du kannst es minimieren.</p>"
     );
     if let Some((klasse, text)) = meldung {
         let _ = write!(
@@ -807,16 +905,21 @@ fn rahmen_mit_kopf(
     let teil = teil
         .map(|t| format!(" data-teil=\"{}\"", maskiere(t)))
         .unwrap_or_default();
-    if hier == "/" {
-        s.push_str("<div class=\"live-kopf\">");
-    }
-    let _ = write!(
-        s,
-        "<div id=\"betriebsleiste\" data-teil=\"{kopf_url}\" role=\"status\" aria-live=\"polite\">{betrieb}</div>"
-    );
-    if hier == "/" {
-        s.push_str(otter::BILD);
-        s.push_str("</div>");
+    if let Some((_, betrieb)) = bereich {
+        let kopf_url = if papier_live {
+            s.push_str("<div class=\"live-kopf\">");
+            "/teil/kopf?ansicht=live"
+        } else {
+            "/teil/kopf"
+        };
+        let _ = write!(
+            s,
+            "<div id=\"betriebsleiste\" data-teil=\"{kopf_url}\" role=\"status\" aria-live=\"polite\">{betrieb}</div>"
+        );
+        if papier_live {
+            s.push_str(otter::BILD);
+            s.push_str("</div>");
+        }
     }
     let _ = writeln!(
         s,
@@ -1283,7 +1386,8 @@ fn naechster_abschnitt(
 ) -> String {
     let planung = match z.automatik_status() {
         "aus" if aus_zeigen => {
-            "<p>Zeitplan aus. <a href=\"/einrichtung#zeitplan\">Zeitplan ansehen</a></p>".into()
+            "<p>Zeitplan aus. <a href=\"/papier/einrichtung#zeitplan\">Zeitplan ansehen</a></p>"
+                .into()
         }
         "aus" => String::new(),
         "an" if zeitstrahl_sichtbar && heute.is_some() => String::new(),
@@ -1578,7 +1682,7 @@ fn taetigkeit(
     {
         let _ = write!(
             s,
-            "<p class=\"offen\">{} <a href=\"/einrichtung#zeitplan\">Zeitplan prüfen</a></p>",
+            "<p class=\"offen\">{} <a href=\"/papier/einrichtung#zeitplan\">Zeitplan prüfen</a></p>",
             maskiere(&hinweis)
         );
     }
@@ -1795,7 +1899,7 @@ fn gesamtstatus_teil(token: &str, z: &Zustand, einrichtung: bool) -> String {
     }
     if einrichtung && !z.zeitplan.an {
         if let Some((ziel, text)) = einrichtungsziel(z) {
-            if ziel == "#journal" {
+            if ziel == "/papier/einrichtung#journal" {
                 s.push_str(&auftrag_knopf(token, z, Art::Einrichten, text, true));
             } else {
                 let _ = write!(s, "<a class=\"aktion primaer\" href=\"{ziel}\">{text}</a>");
@@ -1871,19 +1975,11 @@ fn heute_im_betrieb(
         return (
             "halt",
             naechster_text(z, heute),
-            Some(("/einrichtung#zeitplan", "Zeitplan prüfen")),
+            Some(("/papier/einrichtung#zeitplan", "Zeitplan prüfen")),
         );
     }
     if let Some(betrieb @ Betrieb::EingriffNoetig(_)) = betrieb {
-        let ziel =
-            einrichtungsziel(z).map_or(("/einrichtung", "Einrichtung prüfen"), |(anker, text)| {
-                match anker {
-                    "#journal" => ("/einrichtung#journal", text),
-                    "#kostenschutz" => ("/einrichtung#kostenschutz", text),
-                    "#kurssperre" => ("/einrichtung#kurssperre", text),
-                    _ => ("/einrichtung#schluessel", text),
-                }
-            });
+        let ziel = einrichtungsziel(z).unwrap_or(("/einrichtung", "Einrichtung prüfen"));
         let grund = betrieb.gruende().first();
         return (
             "halt",
@@ -1906,14 +2002,14 @@ fn heute_im_betrieb(
         return (
             "offen",
             "Der letzte IBKR-Papierabgleich ist fehlgeschlagen.".into(),
-            Some(("/einrichtung#ibkr-abgleich", "Papierabgleich prüfen")),
+            Some(("/papier/einrichtung#ibkr-abgleich", "Papierabgleich prüfen")),
         );
     }
     if !z.zeitplan.an {
         return (
             "offen",
             "Der Zeitplan ist aus.".into(),
-            Some(("/einrichtung#zeitplan", "Zeitplan ansehen")),
+            Some(("/papier/einrichtung#zeitplan", "Zeitplan ansehen")),
         );
     }
     match betrieb {
@@ -2053,7 +2149,7 @@ fn auftragsdetails(
         let _ = write!(
             s,
             "<div class=\"betrieb aktiv\"><strong><progress aria-label=\"Auftrag läuft\"></progress>Jetzt: {}</strong> \
-             <a href=\"/#taetigkeit\">Fortschritt ansehen</a><p>Seit {} · {}</p>",
+             <a href=\"/papier/#taetigkeit\">Fortschritt ansehen</a><p>Seit {} · {}</p>",
             maskiere(a.art.name()),
             maskiere(&zeit_text(a.start)),
             anlass_text(a.anlass)
@@ -2081,7 +2177,7 @@ fn auftragsdetails(
             let (_, ergebnis) = ergebnis(a, z);
             let _ = write!(
                 s,
-                "<p>Zuletzt: {} · {} · <a href=\"/#taetigkeit\">Ergebnis ansehen</a></p>",
+                "<p>Zuletzt: {} · {} · <a href=\"/papier/#taetigkeit\">Ergebnis ansehen</a></p>",
                 maskiere(a.art.name()),
                 ergebnis
             );
@@ -2149,7 +2245,8 @@ fn vorbereitung_auf_live(token: &str, z: &Zustand, jetzt: Zeitpunkt) -> String {
         }
         _ => "Automatische Vorbereitung an börsenfreien Tagen ist ausgeschaltet.",
     };
-    let mut s = format!("<p>{stand} <a href=\"/einrichtung#zeitplan\">Zeitplan ansehen</a></p>");
+    let mut s =
+        format!("<p>{stand} <a href=\"/papier/einrichtung#zeitplan\">Zeitplan ansehen</a></p>");
     if let Some(grund) = z
         .vorbereitung_pruefen(jetzt)
         .err()
@@ -2629,7 +2726,7 @@ fn zeitplan_voraussetzungen(zustand: &Zustand) -> (String, &'static str) {
     }
     if !gesperrt.is_empty() {
         voraussetzung.push_str(
-            "<form method=\"get\" action=\"/einrichtung#zeitplan\">\
+            "<form method=\"get\" action=\"/papier/einrichtung#zeitplan\">\
              <button type=\"submit\">Stand neu laden</button></form>",
         );
     }
@@ -2639,14 +2736,18 @@ fn zeitplan_voraussetzungen(zustand: &Zustand) -> (String, &'static str) {
 fn einrichtungsziel(z: &Zustand) -> Option<(&'static str, &'static str)> {
     let l = z.lage.as_ref()?;
     l.bild.punkte.iter().find_map(|p| match p.abhilfe {
-        Some(Abhilfe::JournalEinrichten) => Some(("#journal", "Journal einrichten")),
-        Some(Abhilfe::KostenschutzPruefen) => Some(("#kostenschutz", "Kostenschutz prüfen")),
-        Some(Abhilfe::KurssperrePruefen) => Some(("#kurssperre", "Kurssperre prüfen")),
+        Some(Abhilfe::JournalEinrichten) => {
+            Some(("/papier/einrichtung#journal", "Journal einrichten"))
+        }
+        Some(Abhilfe::KostenschutzPruefen) => {
+            Some(("/einrichtung#kostenschutz", "Kostenschutz prüfen"))
+        }
+        Some(Abhilfe::KurssperrePruefen) => Some(("/einrichtung#kurssperre", "Kurssperre prüfen")),
         Some(
             Abhilfe::SchluesselKursquelle
             | Abhilfe::SchluesselKursquelleUs
             | Abhilfe::SchluesselBerater(_),
-        ) => Some(("#schluessel", "Zugangsdaten prüfen")),
+        ) => Some(("/einrichtung#schluessel", "Zugangsdaten prüfen")),
         _ => None,
     })
 }
@@ -2865,7 +2966,7 @@ pub(crate) fn update_aktionen(
     if let Some(status) = z.auftrag_stand(Art::Update) {
         let _ = write!(
             s,
-            "<p>Update {status} Unter <a href=\"/\">Live</a> siehst du den Fortschritt.</p>"
+            "<p>Update {status} · <a href=\"/papier/#taetigkeit\">Fortschritt ansehen</a></p>"
         );
     } else if let Some(angebot) = z.update_angebot().filter(|a| a.passt(update.version)) {
         zeige_update_angebot(&mut s, token, z, angebot, update.freigabe);
@@ -3049,7 +3150,7 @@ pub(crate) fn journal_teil(token: &str, start: &str, z: &Zustand) -> String {
             } else if p.ampel == Ampel::Halt {
                 let _ = write!(
                     s,
-                    "<p class=\"halt\">{}</p><p>Suche im Sicherungsordner nach einer Kopie aus der Zeit vor dem Fehler. <a href=\"#sicherung\">Sicherungsziel ansehen</a></p>",
+                    "<p class=\"halt\">{}</p><p>Suche im Sicherungsordner nach einer Kopie aus der Zeit vor dem Fehler. <a href=\"/einrichtung#sicherung\">Sicherungsziel ansehen</a></p>",
                     maskiere(&p.text)
                 );
             } else {
@@ -3083,13 +3184,13 @@ fn erste_abrufe(z: &Zustand, liste: &mut String) {
             daten.is_some_and(|d| d.kurse.contains(&boerse)) || erfolgreich(Art::KurseVon(boerse))
         });
     if !kurse && !erfolgreich(Art::Kurse) {
-        liste.push_str("<li><a href=\"#quellen\">Schlusskurse abrufen</a> nach dem jeweiligen Börsenschluss.</li>");
+        liste.push_str("<li><a href=\"/einrichtung#quellen\">Schlusskurse abrufen</a> nach dem jeweiligen Börsenschluss.</li>");
     }
     if !daten.is_some_and(|d| d.termine) && !erfolgreich(Art::Termine) {
-        liste.push_str("<li><a href=\"#quellen\">Termine abrufen</a>.</li>");
+        liste.push_str("<li><a href=\"/einrichtung#quellen\">Termine abrufen</a>.</li>");
     }
     if !daten.is_some_and(|d| d.nachrichten) && !erfolgreich(Art::Nachrichten) {
-        liste.push_str("<li><a href=\"#quellen\">Schlagzeilen abrufen</a>.</li>");
+        liste.push_str("<li><a href=\"/einrichtung#quellen\">Schlagzeilen abrufen</a>.</li>");
     }
 }
 
@@ -3118,7 +3219,7 @@ pub(crate) fn erste_schritte(start: &str, z: &Zustand, autostart: &autostart::St
             let name = maskiere(wer.anzeigename());
             let _ = write!(
                 liste,
-                "<li><a href=\"#schluessel\">{name} · {aktion}</a>.</li>"
+                "<li><a href=\"/einrichtung#schluessel\">{name} · {aktion}</a>.</li>"
             );
         }
     }
@@ -3129,9 +3230,9 @@ pub(crate) fn erste_schritte(start: &str, z: &Zustand, autostart: &autostart::St
         liste.push_str("<li><a href=\"#zeitplan\">Zeitplan einschalten</a>, wenn nach dem manuellen Test automatische Läufe gewünscht sind.</li>");
     }
     match autostart {
-        autostart::Stand::Aus => liste.push_str("<li><a href=\"#autostart\">Autostart einschalten</a>, wenn DepotSchlopf mit Windows starten soll.</li>"),
+        autostart::Stand::Aus => liste.push_str("<li><a href=\"/einrichtung#autostart\">Autostart einschalten</a>, wenn DepotSchlopf mit Windows starten soll.</li>"),
         autostart::Stand::Veraltet { .. } | autostart::Stand::Fremd => {
-            liste.push_str("<li><a href=\"#autostart\">Autostart prüfen</a>.</li>");
+            liste.push_str("<li><a href=\"/einrichtung#autostart\">Autostart prüfen</a>.</li>");
         }
         autostart::Stand::An | autostart::Stand::NichtVerfuegbar => {}
     }
@@ -3142,17 +3243,6 @@ pub(crate) fn erste_schritte(start: &str, z: &Zustand, autostart: &autostart::St
         );
     }
     s
-}
-
-pub fn einrichtung(
-    token: &str,
-    start: &str,
-    z: &Zustand,
-    heute: Option<Datum>,
-    e: &Einrichtung,
-    zusatz: &str,
-) -> String {
-    einrichtung_mit_update(token, start, z, heute, e, zusatz, UpdateAnzeige::default())
 }
 
 pub(crate) fn papierdiagnose_teil(token: &str, z: &Zustand) -> String {
@@ -3180,21 +3270,17 @@ pub(crate) fn papierdiagnose_teil(token: &str, z: &Zustand) -> String {
     )
 }
 
-pub(crate) fn einrichtung_mit_update(
+pub fn einrichtung(
     token: &str,
     start: &str,
     z: &Zustand,
     heute: Option<Datum>,
     e: &Einrichtung,
     zusatz: &str,
-    update: UpdateAnzeige<'_>,
 ) -> String {
-    let mut s = String::new();
-    if !z.zeitplan.an {
-        s.push_str(
-            "<section><h2>Einrichtung – Schritt für Schritt</h2><p>Hier legst du fest, wie DepotSchlopf für dich arbeitet. Du kannst die Einrichtung jederzeit später fortsetzen. Änderungen gelten nach dem Speichern; an jedem Formular steht, was als Nächstes geschieht.</p><p><a href=\"#zeitplan\">Automatische Läufe einrichten</a> · <a href=\"#schluessel\">Zugangsdaten prüfen</a></p></section>",
-        );
-    }
+    let mut s = String::from(
+        "<section><h2>Papiergeld einrichten</h2><p><a href=\"/einrichtung\">Gemeinsame Einrichtung</a></p></section>",
+    );
     let _ = write!(
         s,
         "<div id=\"stand\" data-teil=\"/teil/status\">{}</div>",
@@ -3210,43 +3296,15 @@ pub(crate) fn einrichtung_mit_update(
         "<div id=\"journal\" data-teil=\"/teil/journal\">{}</div>",
         journal_teil(token, start, z)
     );
-    if !z.zeitplan.an {
-        schluessel_teil(token, e, &mut s);
-    }
-    if !matches!(&e.ki_halt, Ok(None)) {
-        kostenschutz_teil(token, e, &mut s);
-    }
-    kurssperre_teil(token, z, e, &mut s);
     papierfreigabe_teil(token, e, &mut s);
     let _ = write!(
         s,
         "<div data-teil=\"/teil/ibkr-einstiegslink\">{}</div>",
         e.ibkr_einstiegslink
     );
-    let _ = write!(
-        s,
-        "<div data-teil=\"/teil/quellen\">{}</div>",
-        quellen_teil(token, start, z, e.alpha_kontingent)
-    );
     zeitplan_teil(token, z, e, &mut s);
     s.push_str(&e.ki_einstellungen);
-    update_teil(token, start, z, e, &mut s, update);
-    s.push_str("<section id=\"selten\" class=\"einstellungsgruppe\" aria-labelledby=\"selten-titel\"><h2 id=\"selten-titel\">Seltene Einstellungen</h2><p>Für die erste Einrichtung oder wenn sich etwas ändert: Zugangsdaten, Datenspeicherung, Windows-Start und technische Prüfungen.</p>");
-    if z.zeitplan.an {
-        schluessel_teil(token, e, &mut s);
-    }
-    autostart_teil(token, e, &mut s);
     s.push_str("<section id=\"werkzeuge\"><h2>Werkzeuge</h2>");
-    if matches!(&e.ki_halt, Ok(None)) {
-        // Freie Schutzfunktionen bleiben unten erreichbar, auch nach einer erfolgreichen
-        // Aufhebung. Bei einer aktiven Sperre steht derselbe Abschnitt bereits oben.
-        kostenschutz_teil(token, e, &mut s);
-    } else if e.ki_halt.is_err() {
-        s.push_str(KI_VERBINDUNG);
-    }
-    if matches!(&e.kurse_halt, Ok(None)) {
-        s.push_str("<div id=\"kurssperre\"></div>");
-    }
     if e.papier_freigabe.is_none() {
         s.push_str("<div id=\"papierfreigabe\"></div>");
     }
@@ -3256,10 +3314,53 @@ pub(crate) fn einrichtung_mit_update(
          <p>Ja und Nein testen die Rückmeldung. Der Test erteilt keine Freigabe und speichert nichts.</p>\
          <form method=\"post\" action=\"/papierdialog-test\">\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
-         <button type=\"submit\">Freigabedialog testen</button></form></div></section>",
+         <button type=\"submit\">Freigabedialog testen</button></form></div>",
         maskiere(token)
     );
     depot_lage::html::grenzen(&mut s, &e.grenzen);
+    s.push_str("</section>");
+    s.push_str(zusatz);
+    s
+}
+
+pub(crate) fn gemeinsame_einrichtung(
+    token: &str,
+    start: &str,
+    z: &Zustand,
+    e: &Einrichtung,
+    zusatz: &str,
+    update: UpdateAnzeige<'_>,
+) -> String {
+    let mut s = String::from(
+        "<section><h2>Gemeinsame Einrichtung</h2>\
+         <p><a id=\"ibkr-papier\" href=\"/papier/einrichtung\">Papiergeld einrichten</a> · \
+         <a href=\"/echt/einrichtung\">Echtgeld einrichten</a></p>\
+         <p><a id=\"journal\" href=\"/papier/einrichtung#journal\">Journal</a> · \
+         <a id=\"zeitplan\" href=\"/papier/einrichtung#zeitplan\">Zeitplan</a> · \
+         <a id=\"ki-einstellungen\" href=\"/papier/einrichtung#ki-einstellungen\">KI-Einstellungen</a> · \
+         <a id=\"papierfreigabe\" href=\"/papier/einrichtung#papierfreigabe\">Papierfreigabe</a></p></section>",
+    );
+    if !matches!(&e.ki_halt, Ok(None)) {
+        kostenschutz_teil(token, e, &mut s);
+    }
+    kurssperre_teil(token, z, e, &mut s);
+    let _ = write!(
+        s,
+        "<div data-teil=\"/teil/quellen\">{}</div>",
+        quellen_teil(token, start, z, e.alpha_kontingent)
+    );
+    schluessel_teil(token, e, &mut s);
+    update_teil(token, start, z, e, &mut s, update);
+    s.push_str("<section id=\"selten\" class=\"einstellungsgruppe\" aria-labelledby=\"selten-titel\"><h2 id=\"selten-titel\">Windows-Start und Werkzeuge</h2>");
+    autostart_teil(token, e, &mut s);
+    if matches!(&e.ki_halt, Ok(None)) {
+        kostenschutz_teil(token, e, &mut s);
+    } else if e.ki_halt.is_err() {
+        s.push_str(KI_VERBINDUNG);
+    }
+    if matches!(&e.kurse_halt, Ok(None)) {
+        s.push_str("<div id=\"kurssperre\"></div>");
+    }
     s.push_str("</section>");
     s.push_str(zusatz);
     let _ = write!(
@@ -3291,21 +3392,21 @@ mod speicherleiste_tests {
                 None,
                 "Ja, Papiertag starten",
                 "Nein, Handstart auslassen",
-                "/",
+                "/papier/",
             ),
             (
                 Art::Vorbereiten,
                 None,
                 "Ja, vorbereiten",
                 "Nein, Vorbereitung auslassen",
-                "/",
+                "/papier/",
             ),
             (
                 Art::Simulation,
                 None,
                 "Ja, simulieren",
                 "Nein, Budget behalten",
-                "/#ki-simulation",
+                "/papier/#ki-simulation",
             ),
             (
                 Art::Update,
@@ -3341,20 +3442,20 @@ mod speicherleiste_tests {
 
     #[test]
     fn profilwechsel_verlinkt_nur_zum_anderen_bereich() {
-        for (profil, name, andere_seite, pfad, kontosichtbar) in [
+        for (profil, name, andere_seite, pfad, konto) in [
             (
                 Betriebsprofil::Papiergeld,
                 "Papiergeld",
                 "Echtgeld",
-                "/echt/",
-                true,
+                "/echt/depot",
+                "IBKR-Papierkonto · ••••5678",
             ),
             (
                 Betriebsprofil::Echtgeld,
                 "Echtgeld",
                 "Papiergeld",
-                "/papier/",
-                false,
+                "/papier/depot",
+                "IBKR-Echtkonto · U…5678",
             ),
         ] {
             let kopf = Profilkopf::neu(profil, Some("DU12345678"));
@@ -3362,14 +3463,17 @@ mod speicherleiste_tests {
             assert!(seite.contains(&format!("data-betriebsprofil=\"{}\"", name.to_lowercase())));
             assert!(seite.contains(&format!("<strong aria-current=\"true\">{name}</strong>")));
             assert!(seite.contains(&format!("<a href=\"{pfad}\">{andere_seite}</a>")));
-            assert_eq!(seite.contains("IBKR-Papierkonto · ••••5678"), kontosichtbar);
+            assert!(seite.contains(konto));
             assert!(!seite.contains("DU12345678"));
         }
+        let kurz = Profilkopf::neu(Betriebsprofil::Echtgeld, Some("U1234")).html("/echt/");
+        assert!(kurz.contains("IBKR-Echtkonto · U…</span>"));
+        assert!(!kurz.contains("U1234"));
     }
 
     #[test]
     fn kopfzeile_bleibt_unabhaengig_vom_aktiven_menuepunkt() -> Result<(), &'static str> {
-        let kopfzeile = |pfad| -> Result<String, &'static str> {
+        let kopfzeile = |pfad, mit_betrieb| -> Result<String, &'static str> {
             let profil = Profilkopf::neu(Betriebsprofil::Papiergeld, None);
             let seite = super::rahmen(pfad, None, None, "", None, (profil, "", ""), ("", ""));
             let (_, nav) = seite
@@ -3381,16 +3485,23 @@ mod speicherleiste_tests {
             let (kopf, _) = nav
                 .split_once("<div class=\"nav-seiten\">")
                 .ok_or("Navigationslinks fehlen")?;
-            assert!(kopf.contains("id=\"herz\""));
-            assert!(kopf.contains("<div class=\"nav-status\"><span id=\"kopffiguren\""));
+            assert_eq!(kopf.contains("id=\"herz\""), mit_betrieb);
+            assert_eq!(kopf.contains("id=\"kopffiguren\""), mit_betrieb);
             assert!(kopf.contains("<span class=\"version leise\">"));
             assert!(!nav.contains("id=\"betriebsleiste\""));
-            assert_eq!(seite.matches("id=\"herz\"").count(), 1);
+            assert_eq!(
+                seite.matches("id=\"herz\"").count(),
+                usize::from(mit_betrieb)
+            );
             Ok(kopf.to_owned())
         };
-        let live = kopfzeile("/")?;
-        for pfad in ["/depot", "/gespraeche", "/neuroschlopf", "/einrichtung"] {
-            assert_eq!(kopfzeile(pfad)?, live, "{pfad}");
+        let papier = kopfzeile("/papier/", true)?;
+        for pfad in ["/depot", "/gespraeche", "/einrichtung"] {
+            assert_eq!(kopfzeile(pfad, true)?, papier, "{pfad}");
+        }
+        let gemeinsam = kopfzeile("/aufgaben", false)?;
+        for pfad in ["/neuroschlopf", "/neuroschlopf/lernlauf"] {
+            assert_eq!(kopfzeile(pfad, false)?, gemeinsam, "{pfad}");
         }
         Ok(())
     }

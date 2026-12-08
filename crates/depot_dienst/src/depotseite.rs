@@ -264,7 +264,7 @@ fn entwicklung(
         };
         let _ = write!(
             text,
-            "<a href=\"/depot?zeitraum={}\"{aktiv}>{label}</a>",
+            "<a href=\"/papier/depot?zeitraum={}\"{aktiv}>{label}</a>",
             auswahl.als_abfrage()
         );
     }
@@ -412,7 +412,8 @@ fn reifeampel(
                 1 => "1 roter Punkt".to_owned(),
                 anzahl => format!("{anzahl} rote Punkte"),
             };
-            let wert = format!("{punkte} · <a href=\"/#analyse-zeitraum\">Zum Analyse-Export</a>");
+            let wert =
+                format!("{punkte} · <a href=\"/papier/#analyse-zeitraum\">Zum Analyse-Export</a>");
             reifezeile(text, &titel, &wert, Some(bericht.rote_punkte == 0));
         }
         Err(grund) => reifezeile(text, "Prüfbericht ohne Rot", grund, None),

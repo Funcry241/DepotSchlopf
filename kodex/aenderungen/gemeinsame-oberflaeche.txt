@@ -1,0 +1,29 @@
+klasse: Funktion
+zweck: Gemeinsame Oberfläche und kontogebundene Navigation für Papiergeld und Echtgeld
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/aufgaben.rs
+crates/depot_dienst/src/bereichsweb.rs
+crates/depot_dienst/src/depotseite.rs
+crates/depot_dienst/src/desktopdialog.rs
+crates/depot_dienst/src/gemeinsam.rs
+crates/depot_dienst/src/gespraeche.rs
+crates/depot_dienst/src/ib_gateway_start.rs
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/src/ibkr_papier.rs
+crates/depot_dienst/src/ki_einstellungen.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/neuroauftraege.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/splitverdacht.rs
+crates/depot_dienst/src/zeitstrahl_ki.rs
+crates/depot_dienst/tests/dienst/aufgaben.rs
+crates/depot_dienst/tests/dienst/depot.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_dienst/tests/dienst/einrichtung.rs
+crates/depot_dienst/tests/dienst/http_schnittstelle.rs
+crates/depot_dienst/tests/dienst/ibkr_papier.rs
+crates/depot_dienst/tests/dienst/ki_gespraeche.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/dienst/update_leiste.rs
+crates/depot_dienst/tests/update.rs

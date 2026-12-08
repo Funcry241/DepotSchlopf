@@ -60,6 +60,7 @@ enum StandDerAufgabe {
 struct Aufgabe {
     anker: &'static str,
     titel: &'static str,
+    bereich: &'static str,
     stand: StandDerAufgabe,
     anleitung: &'static str,
     aktion: String,
@@ -80,8 +81,8 @@ fn karten(aufgaben: &[Aufgabe]) -> String {
             };
             let _ = write!(
                 html,
-                "<details class=\"aufgabe\" id=\"{}\"{offen}><summary><strong>{}</strong> · {zustand}</summary><p>{}</p>{}</details>",
-                a.anker, a.titel, a.anleitung, a.aktion,
+                "<details class=\"aufgabe\" id=\"{}\"{offen}><summary><strong>{}</strong> · {} · {zustand}</summary><p>{}</p>{}</details>",
+                a.anker, a.titel, a.bereich, a.anleitung, a.aktion,
             );
         }
     }
@@ -101,12 +102,13 @@ pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
         Anmeldung::Offen => (
             Spaeter,
             "Verbindung noch nicht geprüft.",
-            "<a href=\"/einrichtung#ibkr-papier\">Papierabruf prüfen</a>".into(),
+            "<a href=\"/papier/einrichtung#ibkr-papier\">Papierabruf prüfen</a>".into(),
         ),
     };
     let gateway = Aufgabe {
         anker: "gateway",
         titel: "IB Gateway anmelden",
+        bereich: "Papiergeld",
         stand,
         anleitung,
         aktion,
@@ -130,6 +132,7 @@ pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
     let app = Aufgabe {
         anker: "ntfy-app",
         titel: "ntfy-App installieren",
+        bereich: "Gemeinsam",
         stand,
         anleitung,
         aktion,
@@ -137,6 +140,7 @@ pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
     let hello = Aufgabe {
         anker: "windows-hello",
         titel: "Windows Hello für Freigaben",
+        bereich: "Echtgeld",
         stand: Spaeter,
         anleitung: "Kommt später.",
         aktion: String::new(),
@@ -144,6 +148,7 @@ pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
     let konto = Aufgabe {
         anker: "echtkonto",
         titel: "Echtkonto mit 1.000 €",
+        bereich: "Echtgeld",
         stand: Spaeter,
         anleitung: "Noch nichts zu tun.",
         aktion: "<a href=\"/echt/\">Echtgeldbereich ansehen</a>".into(),
@@ -156,6 +161,7 @@ pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
             aufgaben.push(Aufgabe {
                 anker: "update-entscheidung",
                 titel: "Neue Version prüfen",
+                bereich: "Gemeinsam",
                 stand: Noetig,
                 anleitung: "Neue Version bereit.",
                 aktion: "<a href=\"/einrichtung#update\">Änderungen ansehen</a>".into(),
@@ -165,23 +171,19 @@ pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
             aufgaben.push(Aufgabe {
                 anker: "papier-entscheidung",
                 titel: "Papierfreigabe prüfen",
+                bereich: "Papiergeld",
                 stand: Noetig,
                 anleitung: "Papier-Halt wartet auf deine Entscheidung.",
-                aktion: "<a href=\"/einrichtung#papierfreigabe\">Freigabe öffnen</a>".into(),
+                aktion: "<a href=\"/papier/einrichtung#papierfreigabe\">Freigabe öffnen</a>".into(),
             });
         }
     }
-    let html = seiten::rahmen(
+    let html = seiten::gemeinsamer_rahmen(
         "/aufgaben",
-        None,
         seiten::meldung(abfrage),
         &karten(&aufgaben),
         d.version.as_deref(),
-        (
-            crate::profilkopf(d),
-            &crate::betriebsleiste(d, jetzt),
-            &crate::update_leiste(d),
-        ),
+        &crate::update_leiste(d),
         ("", ""),
     );
     crate::http::antwort(200, crate::HTML, html.as_bytes())
@@ -195,6 +197,7 @@ mod tests {
         let erledigt = [Aufgabe {
             anker: "probe",
             titel: "Bestätigte Aufgabe",
+            bereich: "Gemeinsam",
             stand: StandDerAufgabe::Erledigt,
             anleitung: "Erledigt.",
             aktion: String::new(),

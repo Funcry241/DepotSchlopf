@@ -688,7 +688,7 @@ pub(crate) fn anzeige(d: &Dienst, daten: &Path) -> String {
         let _ = write!(
             html,
             "<p>Gewählte Empfänger: {} · {} externe Aufrufe pro Tag · \
-            <a href=\"/einrichtung#ki-einstellungen\">KI-Einstellungen</a></p>",
+            <a href=\"/papier/einrichtung#ki-einstellungen\">KI-Einstellungen</a></p>",
             e.neuro_empfaenger.name(),
             e.neuroschlopf
         );

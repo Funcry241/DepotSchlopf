@@ -7,7 +7,7 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     let ort = ordner()?;
     let jetzt = donnerstag(11, 0)?;
     let dienst = dienst(ort.clone(), false);
-    let hier = get(&dienst, "/papier/aufgaben", jetzt);
+    let hier = get(&dienst, "/aufgaben", jetzt);
     let live = get(&dienst, "/papier/", jetzt);
     let einrichtung = get(&dienst, "/papier/einrichtung", jetzt);
     for id in ["gateway", "ntfy-app", "windows-hello", "echtkonto"] {
@@ -31,10 +31,10 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
             assert!(saetze.insert(satz), "Doppelter Satz: {satz}");
         }
     }
-    assert!(
-        hier.contains("id=\"echtkonto\"><summary><strong>Echtkonto mit 1.000 €</strong> · Später")
-    );
-    assert!(get(&dienst, "/echt/", jetzt).contains("href=\"/papier/aufgaben#echtkonto\""));
+    assert!(hier.contains(
+        "id=\"echtkonto\"><summary><strong>Echtkonto mit 1.000 €</strong> · Echtgeld · Später"
+    ));
+    assert!(get(&dienst, "/echt/", jetzt).contains("href=\"/aufgaben#echtkonto\""));
     assert!(hier.contains("href=\"/echt/\">Echtgeldbereich ansehen"));
     assert!(live.contains("href=\"/aufgaben\">Deine Aufgaben"));
     let pfad = ort.join("daten/aufgaben-journal.txt");
@@ -55,9 +55,9 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     assert_eq!(fs::read(&pfad).map_err(|e| e.to_string())?, vorher);
     let neu = super::dienst(ort.clone(), false);
     let hier = get(&neu, "/aufgaben", jetzt);
-    assert!(
-        hier.contains("id=\"ntfy-app\"><summary><strong>ntfy-App installieren</strong> · Erledigt")
-    );
+    assert!(hier.contains(
+        "id=\"ntfy-app\"><summary><strong>ntfy-App installieren</strong> · Gemeinsam · Erledigt"
+    ));
     assert!(!hier.contains("App ist installiert</button>"));
     assert!(!ort.join("daten/journal.txt").exists());
     Ok(())
@@ -74,7 +74,7 @@ fn verbindung_und_poststau_erzeugen_nur_die_belegten_meldungen() -> Result<(), S
     ibkr_abruf::port_verweigert(&ort, konto, jetzt).map_err(|e| e.to_string())?;
     ibkr_abruf::gateway_geschlossen(&ort, konto, jetzt).map_err(|e| e.to_string())?;
     let aufgaben = get(&dienst, "/aufgaben", jetzt);
-    assert!(aufgaben.contains("IB Gateway anmelden</strong> · Nötig"));
+    assert!(aufgaben.contains("IB Gateway anmelden</strong> · Papiergeld · Nötig"));
     assert!(aufgaben.contains("Gateway-Programm wählen"));
     let kopf = get(&dienst, "/teil/kopf", jetzt);
     let sichtbar = kopf
@@ -86,19 +86,24 @@ fn verbindung_und_poststau_erzeugen_nur_die_belegten_meldungen() -> Result<(), S
     ibkr_abruf::vermerken(&ort, konto, Some((jetzt, depot_kern::Cent::NULL)))
         .map_err(|e| e.to_string())?;
     let aufgaben = get(&dienst, "/aufgaben", jetzt);
-    assert!(
-        aufgaben
-            .contains("id=\"gateway\"><summary><strong>IB Gateway anmelden</strong> · Erledigt")
-    );
+    assert!(aufgaben.contains(
+        "id=\"gateway\"><summary><strong>IB Gateway anmelden</strong> · Papiergeld · Erledigt"
+    ));
     assert!(!aufgaben.contains("Gateway-Programm wählen"));
     let spaeter = donnerstag(11, 16)?;
-    assert!(get(&dienst, "/aufgaben", spaeter).contains("IB Gateway anmelden</strong> · Später"));
+    assert!(
+        get(&dienst, "/aufgaben", spaeter)
+            .contains("IB Gateway anmelden</strong> · Papiergeld · Später")
+    );
     let ausgang = daten.join("postausgang");
     fs::create_dir_all(&ausgang).map_err(|e| e.to_string())?;
     fs::write(ausgang.join("ueberlauf.json"), b"{}").map_err(|e| e.to_string())?;
     assert!(postausgang::staut_sich(&daten).map_err(|e| e.to_string())?);
     assert!(get(&dienst, "/teil/kopf", spaeter).contains("Handy-Nachrichten stauen sich."));
-    assert!(!get(&dienst, "/aufgaben", spaeter).contains("IB Gateway anmelden</strong> · Nötig"));
+    assert!(
+        !get(&dienst, "/aufgaben", spaeter)
+            .contains("IB Gateway anmelden</strong> · Papiergeld · Nötig")
+    );
     Ok(())
 }
 

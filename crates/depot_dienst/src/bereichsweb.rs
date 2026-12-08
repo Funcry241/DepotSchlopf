@@ -98,12 +98,13 @@ pub(super) fn papierhalt(d: &Dienst, jetzt: depot_kern::Zeitpunkt) -> String {
 
 pub(super) fn papier_anhalten(d: &Dienst, pfad: &str) -> Vec<u8> {
     let daten = d.wurzel.join("daten");
-    let ergebnis = if pfad == "/not-halt" {
+    let ergebnis = if http::papierpfad(pfad) == "/not-halt" {
         bereichshalt::nothalt(&daten)
     } else {
         bereichshalt::setzen(&daten)
     };
     match ergebnis {
+        Ok(()) if pfad == "/not-halt" => http::umleitung("/#not-halt"),
         Ok(()) => http::umleitung("/papier/#bereichshalt"),
         Err(grund) => seiten::fehler(409, &grund),
     }
@@ -113,20 +114,49 @@ fn fehler(status: u16, grund: &str) -> Vec<u8> {
     seiten::fehler_im_profil(Betriebsprofil::Echtgeld, status, grund)
 }
 
-fn seite(konto: Option<&str>, titel: &str, inhalt: &str) -> Vec<u8> {
+fn seite(konto: Option<&str>, pfad: &str, titel: &str, inhalt: &str) -> Vec<u8> {
     http::antwort(
         200,
         super::HTML,
-        seiten::echtseite(konto, titel, inhalt).as_bytes(),
+        seiten::echt_unterseite(konto, pfad, titel, inhalt).as_bytes(),
     )
 }
 
 const EINRICHTUNG: &str = "/echt/einrichtung";
 
+fn echt_leseansicht(daten: &Path, pfad: &str) -> Option<Vec<u8>> {
+    let (titel, hinweis) = match pfad {
+        "/echt/depot" => ("Depot", "Das Echtgeld-Depot ist noch nicht verfügbar."),
+        "/echt/gespraeche" => (
+            "KI-Gespräche",
+            "Für Echtgeld sind noch keine KI-Gespräche verfügbar.",
+        ),
+        _ => return None,
+    };
+    let bereich = match Bereich::<Echt>::laden(daten) {
+        Ok(bereich) => bereich,
+        Err(grund) => return Some(fehler(409, &grund.to_string())),
+    };
+    let inhalt = if bereich.is_some() {
+        format!("<p>{hinweis}</p>")
+    } else {
+        format!(r#"<p>{hinweis}</p><p><a href="{EINRICHTUNG}">Echtgeld einrichten</a></p>"#)
+    };
+    Some(seite(
+        bereich.as_ref().map(Bereich::konto),
+        pfad,
+        titel,
+        &inhalt,
+    ))
+}
+
 pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec<u8> {
     let daten = d.wurzel.join("daten");
     match a.methode.as_str() {
         "GET" => {
+            if let Some(ansicht) = echt_leseansicht(&daten, &a.pfad) {
+                return ansicht;
+            }
             if !matches!(a.pfad.as_str(), "/echt" | "/echt/" | EINRICHTUNG) {
                 return fehler(404, "Diese Seite gibt es im Echtgeldbereich nicht.");
             }
@@ -136,6 +166,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                     let token = maskiere(&d.token);
                     seite(
                         Some(bereich.konto()),
+                        &a.pfad,
                         "Echtkonto zugeordnet",
                         &format!(
                             "<p>Handel noch nicht freigegeben.</p>\
@@ -149,6 +180,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                     let token = maskiere(&d.token);
                     seite(
                         None,
+                        &a.pfad,
                         "Echtkonto einrichten",
                         &format!(
                             "<p>Die Zuordnung erteilt keine Handelsfreigabe.</p>\
@@ -160,6 +192,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                 }
                 Ok(None) => seite(
                     None,
+                    &a.pfad,
                     "Echtgeld nicht eingerichtet",
                     "<p><a href=\"/echt/einrichtung\">Einrichten</a></p>",
                 ),

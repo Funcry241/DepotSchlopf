@@ -341,7 +341,7 @@ pub(crate) fn zum_zeitplan_faellig(d: &Dienst, jetzt: Zeitpunkt) -> bool {
 
 fn zurueck(meldung: &str) -> Vec<u8> {
     umleitung(&format!(
-        "/einrichtung?ibkrabgleich={meldung}#ibkr-abgleich"
+        "/papier/einrichtung?ibkrabgleich={meldung}#ibkr-abgleich"
     ))
 }
 
@@ -350,7 +350,7 @@ pub(crate) fn speichern(d: &Dienst, felder: &[(String, String)], jetzt: Zeitpunk
     let rueckmeldung = |meldung| {
         if vorher.is_some() {
             umleitung(&format!(
-                "/einrichtung?ibkrabgleich={meldung}#ibkr-abgleichszeitplan"
+                "/papier/einrichtung?ibkrabgleich={meldung}#ibkr-abgleichszeitplan"
             ))
         } else {
             zurueck(meldung)
@@ -734,7 +734,7 @@ pub(crate) fn geldbewegung_bestaetigen(
         return fehler(409, "Warte, bis das Update beendet ist.");
     }
     match d.ibkr_geldbewegung(feld(felder, "kontoabdruck").unwrap_or_default(), &bewegung) {
-        Ok(()) => umleitung("/einrichtung#papierabgleich-hilfe"),
+        Ok(()) => umleitung("/papier/einrichtung#papierabgleich-hilfe"),
         Err(grund) => fehler(409, grund),
     }
 }
@@ -817,7 +817,7 @@ pub(crate) fn neustart_bestaetigen(d: &Dienst, felder: &[(String, String)]) -> V
     if d.update_offen() || d.ibkr_neustart(abdruck).is_err() {
         return zurueck("belegt");
     }
-    umleitung("/einrichtung#papierabgleich-hilfe")
+    umleitung("/papier/einrichtung#papierabgleich-hilfe")
 }
 
 fn haltaktionen(
@@ -921,6 +921,37 @@ fn halt_kurzstatus(z: &crate::werkbank::Zustand, haltgrund: Option<&str>, fehler
     kurzstatus(klasse, &meldung, &link)
 }
 
+fn abgleichfehler<'a>(
+    z: &'a crate::werkbank::Zustand,
+    n: &Nachweis,
+) -> Option<&'a crate::werkbank::Auftrag> {
+    z.verlauf
+        .iter()
+        .find(|a| abgleichlauf(a) && a.nr >= z.ibkr_pruefung_ab_nr)
+        .filter(|a| {
+            a.erfolg == Some(false)
+                && n.letzter.is_none_or(|(tag, ok)| {
+                    !ok || a.start.frankfurt_tag().is_some_and(|datum| datum > tag)
+                })
+        })
+}
+
+pub(super) fn warnung(d: &Dienst) -> Option<&'static str> {
+    let (konto, ordner) = kontopfad(d)?;
+    let n = match nachweis(&ordner, &konto) {
+        Ok(n) => n,
+        Err(depot_journal::JournalFehler::Belegt) => return None,
+        Err(_) => return Some("Papierjournal nicht lesbar"),
+    };
+    if n.letzter.is_some_and(|(_, ok)| !ok) {
+        Some("Papier-Abgleich: Halt")
+    } else if abgleichfehler(&d.sperre(), &n).is_some() {
+        Some("Papier-Abgleich fehlgeschlagen")
+    } else {
+        None
+    }
+}
+
 fn abgleichergebnis(d: &Dienst, n: &Nachweis, konto: &str) -> (String, String) {
     use depot_lage::html::maskiere;
     let z = d.sperre();
@@ -930,15 +961,7 @@ fn abgleichergebnis(d: &Dienst, n: &Nachweis, konto: &str) -> (String, String) {
             Art::IbkrAbgleich | Art::IbkrNeustart | Art::IbkrGeldbewegung
         ) && a.nr >= z.ibkr_pruefung_ab_nr
     });
-    let lauf = z
-        .verlauf
-        .iter()
-        .find(|a| abgleichlauf(a) && a.nr >= z.ibkr_pruefung_ab_nr);
-    let fehler = lauf.filter(|a| {
-        a.erfolg == Some(false)
-            && n.letzter
-                .is_none_or(|(tag, ok)| !ok || a.start.frankfurt_tag().is_some_and(|d| d > tag))
-    });
+    let fehler = abgleichfehler(&z, n);
     let knopf = auftrag_knopf(&d.token, &z, Art::IbkrAbgleich, "Jetzt abgleichen", false);
     if letzter_eingriff.is_some_and(|a| a.art == Art::IbkrNeustart && a.erfolg == Some(true)) {
         return (
@@ -1020,7 +1043,7 @@ pub(crate) fn pruefungsstand(d: &Dienst, jetzt: Zeitpunkt) -> (String, String, S
             kurzstatus(
                 "leise",
                 "Papierkonto fehlt.",
-                "<a href=\"/einrichtung#ibkr-papierkonto\">Erst Papierkonto speichern</a>",
+                "<a href=\"/papier/einrichtung#ibkr-papierkonto\">Erst Papierkonto speichern</a>",
             ),
             String::new(),
             s,
@@ -1088,7 +1111,7 @@ fn zeitplanhinweis(d: &Dienst, konto: &str, plan: Plan, jetzt: Zeitpunkt) -> Str
         return kurzstatus(
             "offen",
             "Der DepotSchlopf-Zeitplan ist aus.",
-            "<a href=\"/einrichtung#zeitplan\">Zeitplan einschalten</a>",
+            "<a href=\"/papier/einrichtung#zeitplan\">Zeitplan einschalten</a>",
         );
     }
     if !plan_vor_ausfuehrungsfenster(plan, jetzt) {

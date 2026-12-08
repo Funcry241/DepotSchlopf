@@ -98,12 +98,12 @@ pub(crate) fn depot(d: &Dienst) -> String {
             s.push_str("<p class=\"offen\">Der gespeicherte Papierabrufstand ist unlesbar.</p>");
         }
     }
-    s.push_str("<p><a href=\"/einrichtung#ibkr-papier\">Zum Papierabruf in den Einstellungen</a></p></section>");
+    s.push_str("<p><a href=\"/papier/einrichtung#ibkr-papier\">Zum Papierabruf in den Einstellungen</a></p></section>");
     s
 }
 
 fn zurueck(meldung: &str) -> Vec<u8> {
-    umleitung(&format!("/einrichtung?ibkr={meldung}#ibkr-papier"))
+    umleitung(&format!("/papier/einrichtung?ibkr={meldung}#ibkr-papier"))
 }
 
 fn kontobestaetigung_abdruck(d: &Dienst, konto: &str) -> String {
@@ -189,7 +189,7 @@ pub(crate) fn kontobestaetigung_speichern(
             "Die Bestätigung konnte nicht gespeichert werden. Öffne die Einrichtung erneut.",
         );
     }
-    umleitung("/einrichtung#ibkr-kontobestaetigung")
+    umleitung("/papier/einrichtung#ibkr-kontobestaetigung")
 }
 
 pub(crate) fn speichern(d: &Dienst, wert: &str) -> Vec<u8> {
@@ -236,7 +236,7 @@ pub(crate) fn testen(d: &Dienst) -> Vec<u8> {
     if d.update_offen() || d.einreihen(Art::IbkrPapier, Anlass::Hand).is_err() {
         return zurueck("belegt");
     }
-    umleitung("/einrichtung#ibkr-papier")
+    umleitung("/papier/einrichtung#ibkr-papier")
 }
 
 pub(crate) fn kursprobe_starten(d: &Dienst) -> Vec<u8> {
@@ -248,7 +248,9 @@ pub(crate) fn kursprobe_starten(d: &Dienst) -> Vec<u8> {
     } else {
         "kursprobe"
     };
-    umleitung(&format!("/einrichtung?ibkr={m}#ibkr-gateway-details"))
+    umleitung(&format!(
+        "/papier/einrichtung?ibkr={m}#ibkr-gateway-details"
+    ))
 }
 
 pub(crate) fn kursprobe_status(d: &Dienst) -> String {

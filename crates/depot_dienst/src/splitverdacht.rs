@@ -78,7 +78,7 @@ fn entwarnen(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt) -> 
     match splitverdacht::entwarne(&mut journal, kennung, jetzt) {
         Ok(true) => {
             zustand.lage_veraltet = true;
-            http::umleitung("/einrichtung?m=splitverdacht_entwarnt")
+            http::umleitung("/papier/einrichtung?m=splitverdacht_entwarnt")
         }
         Ok(false) => seiten::fehler(
             409,
@@ -105,7 +105,7 @@ fn umbuchen(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt) -> V
         depot_lage::xetra_split_bestaetigen(&dienst.wurzel.join("daten"), kennung, jetzt);
     zustand.lage_veraltet = true;
     match ergebnis {
-        Ok(()) => http::umleitung("/einrichtung?m=split_gebucht"),
+        Ok(()) => http::umleitung("/papier/einrichtung?m=split_gebucht"),
         Err(grund) => seiten::fehler(409, &grund),
     }
 }

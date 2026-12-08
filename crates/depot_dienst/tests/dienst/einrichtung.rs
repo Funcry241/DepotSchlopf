@@ -356,7 +356,7 @@ fn k29_01_lesefehler_halten_den_zeitplan_an() -> Result<(), String> {
     let seite = text(&behandle(
         &d1,
         &umw,
-        &anfrage("GET", "/einrichtung", &[("Host", HOST)], ""),
+        &anfrage("GET", "/papier/einrichtung", &[("Host", HOST)], ""),
         donnerstag(18, 0)?,
     ));
     assert!(seite.contains("nicht lesbar"), "Grund sichtbar");
@@ -381,7 +381,7 @@ fn k29_01_lesefehler_halten_den_zeitplan_an() -> Result<(), String> {
     assert!(
         text(&behandle(&d2, &umw, &an, donnerstag(18, 0)?)).contains("m=zeitplan_einrichtung#")
     );
-    let seite = get(&d2, "/einrichtung", donnerstag(18, 0)?);
+    let seite = get(&d2, "/papier/einrichtung", donnerstag(18, 0)?);
     assert!(seite.contains("<b>angehalten</b>"));
     assert!(seite.contains("disabled>Speichern und Zeitplan einschalten"));
     assert!(!d2.sperre().zeitplan.an);
@@ -434,7 +434,7 @@ fn zeitplan_ueber_die_seite_speichern_und_aktivieren() -> Result<(), String> {
     let seite = text(&behandle(
         &d,
         &umw,
-        &anfrage("GET", "/einrichtung", &[("Host", HOST)], ""),
+        &anfrage("GET", "/papier/einrichtung", &[("Host", HOST)], ""),
         t,
     ));
     assert!(seite.contains("Einstellungen gespeichert."));
@@ -499,10 +499,10 @@ fn einrichtung_zeigt_journalbelege_eingeklappt_und_einen_defekt_offen() -> Resul
     assert!(d.schritt(t).is_none());
     let anker = "<div id=\"journal\" data-teil=\"/teil/journal\">";
     let belegzahlen = "Eingerichtet und geprüft, 0 Kursbelege, 0 Termine.";
-    let sicherung_ansehen = "<a href=\"#sicherung\">Sicherungsziel ansehen</a>";
+    let sicherung_ansehen = "<a href=\"/einrichtung#sicherung\">Sicherungsziel ansehen</a>";
     for an in [false, true] {
         d.sperre().zeitplan.an = an;
-        let seite = get(&d, "/einrichtung", t);
+        let seite = get(&d, "/papier/einrichtung", t);
         assert_eq!(seite.matches("id=\"journal\"").count(), 1);
         let (vorher, bereich) = some(seite.split_once(anker), "Direktziel für das Journal")?;
         assert!(!vorher.contains("id=\"selten\""));
@@ -533,12 +533,12 @@ fn einrichtung_zeigt_journalbelege_eingeklappt_und_einen_defekt_offen() -> Resul
     assert!(teil.contains(sicherung_ansehen));
     assert!(!teil.contains("journal-status"));
     assert!(!teil.contains("value=\"einrichten\""));
-    let seite = get(&d, "/einrichtung", t);
+    let seite = get(&d, "/papier/einrichtung", t);
     let (_, bereich) = some(seite.split_once(anker), "Direktziel auch beim Lesefehler")?;
-    let oben = some(bereich.split_once("id=\"selten\""), "Seltene Einstellungen")?.0;
+    let oben = some(bereich.split_once("id=\"zeitplan\""), "Zeitplan")?.0;
     assert!(oben.contains("Nicht lesbar"));
     assert!(oben.contains(sicherung_ansehen));
-    assert!(seite.contains("id=\"sicherung\""));
+    assert!(get(&d, "/einrichtung", t).contains("id=\"sicherung\""));
 
     fs::write(&journal, bestaetigter_inhalt).map_err(|e| e.to_string())?;
     assert!(d.schritt(donnerstag(7, 13)?).is_none());
@@ -736,7 +736,7 @@ fn papierfreigabe_ueber_einrichtung_schreibt_bestaetigten_stand() -> Result<(), 
     ));
     let t = donnerstag(12, 0)?;
     assert!(d.schritt(t).is_none());
-    let formulartext = get(&d, "/einrichtung", t);
+    let formulartext = get(&d, "/papier/einrichtung", t);
     assert!(formulartext.contains("33,33 %"));
     assert!(formulartext.contains("Bei Nein bleibt die Verlustsperre bestehen."));
     assert!(get(&d, "/teil/kopf", t).contains("Papierfreigabe wartet auf deine Entscheidung."));
@@ -807,7 +807,7 @@ fn zeitplan_einschalten_erst_nach_vollstaendiger_einrichtung() -> Result<(), Str
     );
     assert!(seite.contains("Einschalten geht erst"), "{seite}");
     // Ohne Entwurf zeigt die Seite den aktiven Plan.
-    let seite = get(&d, "/einrichtung", t);
+    let seite = get(&d, "/papier/einrichtung", t);
     assert!(seite.contains("value=\"07:20\""), "{seite}");
     // Uhrzeiten aendern ohne Einschalten geht immer.
     let aus = formular_post(
@@ -823,13 +823,14 @@ fn zeitplan_einschalten_erst_nach_vollstaendiger_einrichtung() -> Result<(), Str
         lagebild_mit_schluesseln(true),
     ));
     assert!(fertig.schritt(t).is_none());
-    assert!(get(&fertig, "/einrichtung", t).contains("Einrichtung – Schritt für Schritt"));
+    let hinweis = "href=\"#zeitplan\">Zeitplan einschalten</a>";
+    assert!(get(&fertig, "/papier/einrichtung", t).contains(hinweis));
     assert!(text(&behandle(&fertig, &umw, &an, t)).contains("m=zeitplan_an#"));
     assert!(fertig.sperre().zeitplan.an);
-    let seite = get(&fertig, "/einrichtung", t);
-    assert!(!seite.contains("Einrichtung – Schritt für Schritt"));
-    let selten = some(seite.split_once("id=\"selten\""), "Seltene Einstellungen")?.1;
-    assert!(selten.contains("id=\"schluessel\""));
+    let papier = get(&fertig, "/papier/einrichtung", t);
+    assert!(!papier.contains(hinweis));
+    assert!(!papier.contains("id=\"schluessel\""));
+    assert!(get(&fertig, "/einrichtung", t).contains("id=\"schluessel\""));
     assert!(text(&behandle(&fertig, &umw, &aus, t)).contains("m=zeitplan#"));
     assert!(fertig.sperre().zeitplan.an, "Speichern schaltet nicht aus");
     let altes_formular = formular_post("/zeitplan", &format!("t={TOKEN}&an=ja"));
@@ -859,7 +860,7 @@ fn zeitplanformular_bewahrt_entwurf_bei_aenderung_im_anderen_tab() -> Result<(),
             .map(|(stand, _)| stand.to_owned())
             .ok_or("Zeitplanstand fehlt")
     };
-    let seite = get(&d, "/einrichtung", t);
+    let seite = get(&d, "/papier/einrichtung", t);
     let alter_stand = formularstand(&seite)?;
     let nur_speichern = some(seite.find("value=\"speichern\""), "Nur speichern")?;
     let einschalten = some(seite.find("value=\"speichern_an\""), "Einschalten")?;
@@ -960,7 +961,7 @@ fn einschalten_verlangt_jeden_schluessel() -> Result<(), String> {
     let r = text(&behandle(&d, &Attrappe::default(), &an, t));
     assert!(r.contains("m=zeitplan_einrichtung"), "{r}");
     assert!(!d.sperre().zeitplan.an);
-    let seite = get(&d, "/einrichtung", t);
+    let seite = get(&d, "/papier/einrichtung", t);
     assert!(
         seite.contains("<li>Maus (GPT): Schlüssel fehlt</li>"),
         "{seite}"
@@ -976,14 +977,14 @@ fn papierdiagnose_zeigt_ergebnis_in_der_einrichtung() -> Result<(), String> {
         let wurzel = ordner()?;
         fs::remove_dir(wurzel.join("daten")).map_err(|e| e.to_string())?;
         let d = dienst(wurzel.clone(), erfolg);
-        let seite = get(&d, "/einrichtung", jetzt);
+        let seite = get(&d, "/papier/einrichtung", jetzt);
         assert!(seite.contains("id=\"papierdiagnose\""));
         assert!(seite.contains("Simulation testen"));
         assert!(seite.contains("Kein KI-Budget nötig"));
 
         let anfrage = formular_post("/ausfuehren", &format!("t={TOKEN}&art=papierdiagnose"));
         let antwort = text(&behandle(&d, &Attrappe::default(), &anfrage, jetzt));
-        assert!(antwort.contains("Location: /einrichtung#papierdiagnose"));
+        assert!(antwort.contains("Location: /papier/einrichtung#papierdiagnose"));
         assert_eq!(wartend(&d), [(Art::Papierdiagnose, Anlass::Hand)]);
         assert!(get(&d, "/teil/papierdiagnose", jetzt).contains("wartet"));
 
@@ -1017,7 +1018,7 @@ fn fehlender_abschlussvermerk_zeigt_hinweis_und_haelt_zeitplan_nicht_an() -> Res
     assert!(seite.contains("<section id=\"zeitstrahl\"><h2>Zeitstrahl</h2>"));
     assert!(!seite.contains("<h3>Als Nächstes</h3>"));
     assert!(!seite.contains("Zeitplan angehalten"));
-    assert!(get(&d, "/einrichtung", t).contains("<b>an</b>"));
+    assert!(get(&d, "/papier/einrichtung", t).contains("<b>an</b>"));
 
     fs::remove_dir(&datei).map_err(|e| e.to_string())?;
     fs::rename(&sicherung, &datei).map_err(|e| e.to_string())?;
@@ -1155,16 +1156,20 @@ fn zeitplan_ohne_hinweisfeld_heisst_an() -> Result<(), String> {
 fn einrichtung_zeigt_grenzen_und_gemini_filter_vor_dem_ersten_aufruf() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let zeit = donnerstag(17, 39)?;
-    let seite = get(&d, "/einrichtung", zeit);
-    let journal = some(seite.find("id=\"journal\""), "Journal")?;
-    let zugaenge = some(seite.find("id=\"schluessel\""), "Zugangsdaten")?;
-    let selten = some(seite.find("id=\"selten\""), "Seltene Einstellungen")?;
-    let zusatz = some(seite.find("id=\"zusatz\""), "Zusatz-KIs")?;
-    let dienst = some(seite.find("<h2>Dienst</h2>"), "Dienst")?;
-    assert!(journal < zugaenge && zugaenge < selten && selten < zusatz && zusatz < dienst);
+    let gemeinsam = get(&d, "/einrichtung", zeit);
+    let papier = get(&d, "/papier/einrichtung", zeit);
+    let zugaenge = some(gemeinsam.find("id=\"schluessel\""), "Zugangsdaten")?;
+    let selten = some(gemeinsam.find("id=\"selten\""), "Gemeinsame Werkzeuge")?;
+    let zusatz = some(gemeinsam.find("id=\"zusatz\""), "Zusatz-KIs")?;
+    let dienst = some(gemeinsam.find("<h2>Dienst</h2>"), "Dienst")?;
+    assert!(zugaenge < selten && selten < zusatz && zusatz < dienst);
     for text in [
         "Kursquelle Alpha Vantage (Xetra)",
         "Kursquelle Tiingo (US-Börsen)",
+    ] {
+        assert!(gemeinsam.contains(text), "{text}");
+    }
+    for text in [
         "Papier-Sperre bei Gesamtverlust</td><td class=\"z\">30 %",
         "Kurshöchstalter",
         "Maximaler Kurssprung",
@@ -1172,15 +1177,15 @@ fn einrichtung_zeigt_grenzen_und_gemini_filter_vor_dem_ersten_aufruf() -> Result
         "Papiergebühr je Order",
         "Gemini-Aufrufe je Tag",
     ] {
-        assert!(seite.contains(text), "{text}");
+        assert!(papier.contains(text), "{text}");
     }
-    assert!(!get(&d, "/gespraeche", zeit).contains("<option value=\"gemini\""));
+    assert!(!get(&d, "/papier/gespraeche", zeit).contains("<option value=\"gemini\""));
     fs::write(
         depot_lage::gespraeche::gemini_pfad(&d.wurzel.join("daten")),
         "gratisprojekt=ja\n",
     )
     .map_err(|e| e.to_string())?;
-    assert!(get(&d, "/gespraeche", zeit).contains("<option value=\"gemini\">Gemini"));
+    assert!(get(&d, "/papier/gespraeche", zeit).contains("<option value=\"gemini\">Gemini"));
     Ok(())
 }
 
@@ -1240,7 +1245,7 @@ fn ki_einstellungen_bleiben_nach_neustart_und_pruefen_modell_und_tageslimit() ->
     };
     let alte_werte = "dachs-modell=claude-sonnet-5-5%3Amedium&dachs-aufrufe=3&maus-modell=gpt-6.2-sol%3Amedium&maus-aufrufe=10&gemini-aufrufe=2&neuro-aufrufe=8";
     let werte = format!("{alte_werte}&neuro-empfaenger=beide");
-    let vorher = get(&d, "/einrichtung", t);
+    let vorher = get(&d, "/papier/einrichtung", t);
     let (_, neuro) = some(
         vorher.split_once(">NeuroSchlopf</th>"),
         "NeuroSchlopf-Zeile",
@@ -1275,7 +1280,7 @@ fn ki_einstellungen_bleiben_nach_neustart_und_pruefen_modell_und_tageslimit() ->
     assert!(post(alte_werte, TOKEN).starts_with("HTTP/1.1 303 "));
     drop(d);
     let neu = dienst(wurzel, true);
-    let seite = get(&neu, "/einrichtung", t);
+    let seite = get(&neu, "/papier/einrichtung", t);
     assert!(seite.contains("value=\"gpt-6.2-sol:medium\" selected"));
     assert!(seite.contains("Aufrufe heute 0 von 2"));
     assert!(seite.contains("Noch keine belastbare Schätzung"));

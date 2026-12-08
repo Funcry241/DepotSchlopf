@@ -12,11 +12,11 @@ fn portalbestaetigung_braucht_alle_merkmale_und_das_angezeigte_papierkonto() -> 
         let anfrage = formular_post(ziel, daten);
         behandle(&d, &Attrappe::default(), &anfrage, zeit)
     };
-    assert!(!get(&d, "/einrichtung", zeit).contains("Kontoangaben bestätigen"));
+    assert!(!get(&d, "/papier/einrichtung", zeit).contains("Kontoangaben bestätigen"));
     let konto = "DUR1234567";
     let kontoformular = |konto| format!("t={TOKEN}&konto={konto}");
     assert!(text(&post("/ibkr-papier", &kontoformular(konto))).contains("ibkr=gespeichert"));
-    let seite = get(&d, "/einrichtung", zeit);
+    let seite = get(&d, "/papier/einrichtung", zeit);
     assert!(!seite.contains(konto));
     assert!(seite.contains("Bestätigung für Papierkonto ••••4567 ausstehend."));
     for beschriftung in [
@@ -40,11 +40,14 @@ fn portalbestaetigung_braucht_alle_merkmale_und_das_angezeigte_papierkonto() -> 
     assert_eq!(status(&post(ziel, &alle.replace(TOKEN, "falsch")))?, 403);
     assert_eq!(status(&post(&format!("/echt{ziel}"), &alle))?, 404);
     assert!(
-        get(&d, "/einrichtung", zeit).contains("Bestätigung für Papierkonto ••••4567 ausstehend.")
+        get(&d, "/papier/einrichtung", zeit)
+            .contains("Bestätigung für Papierkonto ••••4567 ausstehend.")
     );
-    assert!(text(&post(ziel, &alle)).contains("Location: /einrichtung#ibkr-kontobestaetigung"));
+    assert!(
+        text(&post(ziel, &alle)).contains("Location: /papier/einrichtung#ibkr-kontobestaetigung")
+    );
     let datum = depot_lage::datum_text(tag);
-    assert!(get(&d, "/einrichtung", zeit).contains(&format!(
+    assert!(get(&d, "/papier/einrichtung", zeit).contains(&format!(
         "Kontoangaben für Papierkonto ••••4567 am {datum} bestätigt."
     )));
     assert!(wartend(&d).is_empty());
@@ -52,7 +55,8 @@ fn portalbestaetigung_braucht_alle_merkmale_und_das_angezeigte_papierkonto() -> 
     assert!(text(&post("/ibkr-papier", &kontoformular("DU7654321"))).contains("ibkr=gespeichert"));
     assert_eq!(status(&post(ziel, &alle))?, 409);
     assert!(
-        get(&d, "/einrichtung", zeit).contains("Bestätigung für Papierkonto ••••4321 ausstehend.")
+        get(&d, "/papier/einrichtung", zeit)
+            .contains("Bestätigung für Papierkonto ••••4321 ausstehend.")
     );
     Ok(())
 }
@@ -113,7 +117,7 @@ fn neustart_formular_bindet_den_geprueften_papierbestand() -> Result<(), String>
     assert!(!seite.contains(konto));
     let felder = format!("abdruck={}", a.abdruck);
     assert!(post("/echt/ibkr-papierjournal-neustart", &felder).starts_with("HTTP/1.1 404"));
-    assert!(post(ziel, &felder).contains("Location: /einrichtung#papierabgleich-hilfe"));
+    assert!(post(ziel, &felder).contains("Location: /papier/einrichtung#papierabgleich-hilfe"));
     assert_eq!(wartend(&d), [(Art::IbkrNeustart, Anlass::Hand)]);
     assert!(post(ziel, &felder).contains("ibkrabgleich=belegt"));
     assert_eq!(wartend(&d).len(), 1);
@@ -186,7 +190,7 @@ fn geldbewegung_ist_an_papierkonto_und_formular_gebunden() -> Result<(), String>
     assert!(wartend(&d).is_empty());
 
     let antwort = text(&post(ziel, &felder));
-    assert!(antwort.contains("Location: /einrichtung#papierabgleich-hilfe"));
+    assert!(antwort.contains("Location: /papier/einrichtung#papierabgleich-hilfe"));
     assert!(!antwort.contains("beleg"));
     assert_eq!(wartend(&d), [(Art::IbkrGeldbewegung, Anlass::Hand)]);
     assert_eq!(status(&post(ziel, &felder))?, 409);
@@ -221,7 +225,7 @@ fn papierpruefungen_buendeln_aktionen_und_zeigen_hilfe_bei_journalhalt() -> Resu
     journal.setze_topf(&topf).map_err(|e| format!("{e:?}"))?;
     drop(journal);
 
-    let seite = get(&d, "/einrichtung", zeit);
+    let seite = get(&d, "/papier/einrichtung", zeit);
     let (tabelle, _) = some(
         seite
             .split("aria-label=\"Papierprüfungen\"")
@@ -274,15 +278,15 @@ fn erste_praxisstufe_zeigt_den_kontohinweis_bis_zum_speichern() -> Result<(), St
     let wurzel = ordner()?;
     let d = dienst(wurzel.clone(), true);
     let zeit = donnerstag(12, 0)?;
-    let link = "href=\"/einrichtung#ibkr-papierkonto\">Erst Papierkonto speichern</a>";
-    for pfad in ["/einrichtung", "/teil/ibkr-abgleich"] {
+    let link = "href=\"/papier/einrichtung#ibkr-papierkonto\">Erst Papierkonto speichern</a>";
+    for pfad in ["/papier/einrichtung", "/teil/ibkr-abgleich"] {
         let html = get(&d, pfad, zeit);
         assert_eq!(html.matches(link).count(), 1);
     }
 
     let post = formular_post("/ibkr-papier", &format!("t={TOKEN}&konto=DU1234567"));
     assert!(text(&behandle(&d, &Attrappe::default(), &post, zeit)).contains("ibkr=gespeichert"));
-    for pfad in ["/einrichtung", "/teil/ibkr-abgleich"] {
+    for pfad in ["/papier/einrichtung", "/teil/ibkr-abgleich"] {
         let html = get(&d, pfad, zeit);
         assert!(!html.contains(link), "{pfad}");
         assert!(html.contains("Praxistage: 0 von 5"));
@@ -334,7 +338,7 @@ fn ibkr_papierkonto_in_der_oberflaeche_speichern_und_lesen() -> Result<(), Strin
             jetzt,
         ))
     };
-    let seite = get(&d, "/einrichtung", jetzt);
+    let seite = get(&d, "/papier/einrichtung", jetzt);
     assert!(seite.contains("href=\"#ibkr-papier\">IBKR-Papierkonto einrichten</a>"));
     assert!(!seite.contains("href=\"#ibkr-papier\">IBKR-Papierabruf testen</a>"));
     assert!(seite.contains("Schreibgeschützte API") && seite.contains("4002"));
@@ -347,7 +351,7 @@ fn ibkr_papierkonto_in_der_oberflaeche_speichern_und_lesen() -> Result<(), Strin
         fs::read_to_string(&datei).map_err(|e| e.to_string())?,
         "DUR1234567\n"
     );
-    let seite = get(&d, "/einrichtung", jetzt);
+    let seite = get(&d, "/papier/einrichtung", jetzt);
     assert!(seite.contains("href=\"#ibkr-papier\">IBKR-Papierabruf testen</a>"));
     assert!(!seite.contains("href=\"#ibkr-papier\">IBKR-Papierkonto einrichten"));
     let (_, ibkr) = some(seite.split_once("id=\"ibkr-papier\""), "IBKR-Abschnitt")?;
@@ -364,10 +368,10 @@ fn ibkr_papierkonto_in_der_oberflaeche_speichern_und_lesen() -> Result<(), Strin
     ));
     assert!(details.contains("03:00 AM"));
     assert!(!seite.contains("DUR1234567"));
-    let formatfehler = get(&d, "/einrichtung?ibkr=format", jetzt);
+    let formatfehler = get(&d, "/papier/einrichtung?ibkr=format", jetzt);
     assert!(formatfehler.contains("<details open><summary>Papierkontonummer ändern</summary>"));
     assert_eq!(Art::IbkrPapier.argumente(), ["ibkr", "papier", "pruefen"]);
-    assert!(post("/ausfuehren", "art=ibkr_papier").contains("/einrichtung#ibkr-papier"));
+    assert!(post("/ausfuehren", "art=ibkr_papier").contains("/papier/einrichtung#ibkr-papier"));
     assert_eq!(wartend(&d), vec![(Art::IbkrPapier, Anlass::Hand)]);
     assert!(post("/ibkr-papier", "konto=DU7654321").contains("ibkr=belegt"));
     let (nr, kind) = some(d.schritt(jetzt), "Papierabruf gestartet")?;
@@ -436,14 +440,14 @@ fn kursprobe_ist_in_gateway_details_geschuetzt_und_zeigt_nur_den_status() -> Res
     let probe = format!("t={TOKEN}&art=ibkr_kursprobe");
     let details = "<details id=\"ibkr-gateway-details\"><summary>Gateway-Details</summary>";
     let knopf = ">Kursprobe</button>";
-    assert!(!get(&d, "/einrichtung", jetzt).contains(knopf));
+    assert!(!get(&d, "/papier/einrichtung", jetzt).contains(knopf));
     assert!(!get(&d, "/teil/ibkr-kursprobe", jetzt).contains(knopf));
     assert!(text(&post("/ausfuehren", &probe)).contains("ibkr=format"));
     assert!(wartend(&d).is_empty());
 
     let speichern = format!("t={TOKEN}&konto=DUR1234567");
     assert!(text(&post("/ibkr-papier", &speichern)).contains("ibkr=gespeichert"));
-    let seite = get(&d, "/einrichtung", jetzt);
+    let seite = get(&d, "/papier/einrichtung", jetzt);
     let (davor, inhalt) = some(seite.split_once(details), "eingeklappte Gateway-Details")?;
     let (innen, danach) = some(inhalt.split_once("</details>"), "Gateway-Details-Ende")?;
     assert!(!davor.contains(knopf));
@@ -474,7 +478,7 @@ fn kursprobe_ist_in_gateway_details_geschuetzt_und_zeigt_nur_den_status() -> Res
     ] {
         assert!(text(&post("/ausfuehren", &probe)).contains("ibkr=kursprobe#ibkr-gateway-details"));
         assert!(
-            get(&d, "/einrichtung?ibkr=kursprobe", jetzt)
+            get(&d, "/papier/einrichtung?ibkr=kursprobe", jetzt)
                 .contains("id=\"ibkr-gateway-details\" open")
         );
         assert!(text(&post("/ausfuehren", &probe)).contains("ibkr=kursprobe_belegt"));
@@ -521,7 +525,7 @@ fn depot_zeigt_letzten_ibkr_abruf_getrennt_von_der_simulation() -> Result<(), St
     let datei = wurzel.join("daten/ibkr-papierkonto.txt");
     let abschnitt = |d| get(d, "/teil/ibkr-depot", t);
     assert!(abschnitt(&d).contains("Noch kein Papierabruf"));
-    assert!(abschnitt(&d).contains("/einrichtung#ibkr-papier"));
+    assert!(abschnitt(&d).contains("/papier/einrichtung#ibkr-papier"));
 
     let konto = "DUR1234567";
     fs::write(&datei, konto).map_err(|e| e.to_string())?;
@@ -535,10 +539,10 @@ fn depot_zeigt_letzten_ibkr_abruf_getrennt_von_der_simulation() -> Result<(), St
 
     vermerke(Some((t, Cent(100_000))))?;
     assert!(!einstieg(&d).contains(testlink));
-    let einrichtung = get(&d, "/einrichtung", t);
+    let einrichtung = get(&d, "/papier/einrichtung", t);
     assert!(!einrichtung.contains(testlink));
     assert!(einrichtung.contains(">Papierabruf testen</button>"));
-    let seite = get(&d, "/depot", t);
+    let seite = get(&d, "/papier/depot", t);
     let (ibkr, intern) = some(
         seite.split_once("<h2>Internes Papierdepot</h2>"),
         "interne Simulation",
@@ -656,7 +660,7 @@ fn ibkr_journalabgleich_laesst_sich_einrichten_und_je_handelstag_planen() -> Res
     assert!(teil().contains("Praxistage: 1 von 5"));
     assert!(teil().contains("Jetzt abgleichen"));
     assert!(!teil().contains(konto));
-    let vorher = get(&d, "/einrichtung", t);
+    let vorher = get(&d, "/papier/einrichtung", t);
     assert!(!vorher.contains("name=\"aktiv\" value=\"ja\" checked"));
 
     assert!(post("/ibkr-abgleich", "aktiv=ja&uhrzeit=25%3A00").contains("ibkrabgleich=uhrzeit"));
@@ -737,7 +741,7 @@ fn abgleichszeitplan_schnellaktion_bindet_stand_und_konto() -> Result<(), String
     fs::write(daten.join(KONTO_DATEI), altes_konto).map_err(|e| e.to_string())?;
     einstellen(&plan, "an;09:00\n")?;
 
-    let seite = || get(&d, "/einrichtung", zeit);
+    let seite = || get(&d, "/papier/einrichtung", zeit);
     let knopf = "Abgleich auf 18:00 Uhr stellen";
     let aus = seite();
     let (_, zeitplan) = some(aus.split_once("IBKR-Abgleichszeitplan"), "IBKR-Zeitplan")?;
@@ -974,7 +978,7 @@ fn gateway_start_nur_vom_desktop_mit_token_und_frischem_anmeldebedarf() -> Resul
     let sende =
         |pfad, rumpf: &str, zeit| text(&behandle(&d, &u, &formular_post(pfad, rumpf), zeit));
     let token = format!("t={TOKEN}");
-    assert!(get(&d, "/einrichtung", zeit).contains("Gateway-Programm wählen"));
+    assert!(get(&d, "/papier/einrichtung", zeit).contains("Gateway-Programm wählen"));
     assert!(get(&d, "/ib-gateway/waehlen", zeit).contains("404"));
     assert!(sende("/ib-gateway/waehlen", "t=fremd", zeit).contains("403"));
     assert!(
@@ -993,7 +997,7 @@ fn gateway_start_nur_vom_desktop_mit_token_und_frischem_anmeldebedarf() -> Resul
     assert!(sende("/ibkr-papier", &format!("{token}&konto=DUR123"), zeit).contains("gespeichert"));
     ibkr_abruf::port_verweigert(&wurzel, "DUR123", zeit).map_err(|e| e.to_string())?;
     ibkr_abruf::gateway_geschlossen(&wurzel, "DUR123", zeit).map_err(|e| e.to_string())?;
-    assert!(sende("/ib-gateway/starten", &token, zeit).contains("/einrichtung#ibkr-papier"));
+    assert!(sende("/ib-gateway/starten", &token, zeit).contains("/papier/einrichtung#ibkr-papier"));
     assert!(sende("/ib-gateway/waehlen", &token, zeit).contains("gatewayprogramm_gesetzt"));
     assert_eq!(
         gatewayprogramm::lesen(&daten)

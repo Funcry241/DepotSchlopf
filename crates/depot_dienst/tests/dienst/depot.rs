@@ -29,7 +29,9 @@ fn papierfreigabe_verlangt_bestaetigung_und_journalabdruck() -> Result<(), Strin
     };
     assert!(post("").contains("papierfreigabe_unbestaetigt"));
     assert!(post("geprueft=ja&abdruck=ungültig").starts_with("HTTP/1.1 400"));
-    assert!(!get(&d, "/einrichtung", t).contains("Papierhandel nach Verlustsperre freigeben"));
+    assert!(
+        !get(&d, "/papier/einrichtung", t).contains("Papierhandel nach Verlustsperre freigeben")
+    );
     Ok(())
 }
 
@@ -222,11 +224,11 @@ fn sicherungsdialog_und_anzahl_am_ziel() -> Result<(), String> {
 #[test]
 fn depot_seite_da() -> Result<(), String> {
     let d = dienst(ordner()?, true);
-    let html = get(&d, "/depot", donnerstag(12, 0)?);
+    let html = get(&d, "/papier/depot", donnerstag(12, 0)?);
     assert!(html.contains("200 OK"), "{html}");
     assert!(
-        html.contains("aria-current=\"page\" href=\"/depot\"")
-            || html.contains("href=\"/depot\" aria-current=\"page\"")
+        html.contains("aria-current=\"page\" href=\"/papier/depot\"")
+            || html.contains("href=\"/papier/depot\" aria-current=\"page\"")
     );
     Ok(())
 }
@@ -234,7 +236,7 @@ fn depot_seite_da() -> Result<(), String> {
 #[test]
 fn depot_ohne_journal() -> Result<(), String> {
     let d = dienst(ordner()?, true);
-    let html = get(&d, "/depot", donnerstag(12, 0)?);
+    let html = get(&d, "/papier/depot", donnerstag(12, 0)?);
     assert!(html.contains("Noch kein Depot: Es entsteht mit dem ersten Papiertag."));
     Ok(())
 }
@@ -243,7 +245,7 @@ fn depot_ohne_journal() -> Result<(), String> {
 fn depot_aktualisiert_nur_einen_geaenderten_stand() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let zeit = donnerstag(12, 0)?;
-    let html = get(&d, "/depot?zeitraum=1m", zeit);
+    let html = get(&d, "/papier/depot?zeitraum=1m", zeit);
     assert!(html.contains("data-teil=\"/teil/depot?zeitraum=1m\""));
     assert!(!html.contains("data-depot-stand"));
 
@@ -271,7 +273,7 @@ fn depot_journal_kaputt() -> Result<(), String> {
     let wurzel = ordner()?;
     fs::write(wurzel.join("daten/journal.txt"), "kaputt\n").map_err(|e| e.to_string())?;
     let d = dienst(wurzel, true);
-    let html = get(&d, "/depot", donnerstag(12, 0)?);
+    let html = get(&d, "/papier/depot", donnerstag(12, 0)?);
     assert!(html.contains("class=\"halt\">Halt:"), "{html}");
     assert!(!html.contains("Gesamtwert"));
     Ok(())
@@ -280,7 +282,7 @@ fn depot_journal_kaputt() -> Result<(), String> {
 #[test]
 fn depot_sortierung() -> Result<(), String> {
     let d = depot_mit_positionen()?;
-    let html = get(&d, "/depot", donnerstag(18, 0)?);
+    let html = get(&d, "/papier/depot", donnerstag(18, 0)?);
     let tabelle = some(
         html.split_once("Wo bin ich investiert?"),
         "Positionstabelle",
@@ -298,7 +300,7 @@ fn depot_sortierung() -> Result<(), String> {
 #[test]
 fn depot_anteil() -> Result<(), String> {
     let d = depot_mit_positionen()?;
-    let html = get(&d, "/depot", donnerstag(18, 0)?);
+    let html = get(&d, "/papier/depot", donnerstag(18, 0)?);
     assert!(html.contains("33,33 %"), "{html}");
     Ok(())
 }
@@ -306,7 +308,7 @@ fn depot_anteil() -> Result<(), String> {
 #[test]
 fn depot_einstand_nicht_belegt() -> Result<(), String> {
     let d = depot_mit_positionen()?;
-    let html = get(&d, "/depot", donnerstag(18, 0)?);
+    let html = get(&d, "/papier/depot", donnerstag(18, 0)?);
     assert!(html.contains("<td>nicht belegt</td><td>–</td>"));
     Ok(())
 }
@@ -314,7 +316,7 @@ fn depot_einstand_nicht_belegt() -> Result<(), String> {
 #[test]
 fn depot_tagesergebnis_ohne_vortag() -> Result<(), String> {
     let d = depot_mit_positionen()?;
-    assert!(get(&d, "/depot", donnerstag(18, 0)?).contains("noch kein Vortag"));
+    assert!(get(&d, "/papier/depot", donnerstag(18, 0)?).contains("noch kein Vortag"));
     Ok(())
 }
 
@@ -327,9 +329,9 @@ fn depot_kurse_veraltet() -> Result<(), String> {
         "Nach Börsenschluss",
     )?;
     let kursdatum = "<p class=\"leise\">Bewertet mit Schlusskursen vom 05.11.2026";
-    let frisch = get(&d, "/depot", vor_schluss);
+    let frisch = get(&d, "/papier/depot", vor_schluss);
     assert!(frisch.contains(&format!("{kursdatum}</p>")));
-    let veraltet = get(&d, "/depot", nach_schluss);
+    let veraltet = get(&d, "/papier/depot", nach_schluss);
     assert!(veraltet.contains(&format!(
         "{kursdatum} <strong class=\"offen\">(veraltet)</strong></p>"
     )));
@@ -360,7 +362,7 @@ fn handelsbilanz_zeigt_offenen_verlust_ohne_verkauf() -> Result<(), String> {
     fs::write(wurzel.join("daten/journal.vermerk"), vermerk).map_err(|e| e.to_string())?;
     let d = dienst(wurzel, true);
     let zeit = some(Zeitpunkt::lies("2026-11-06T18:00:00Z"), "Zeit")?;
-    let html = get(&d, "/depot?zeitraum=alles", zeit);
+    let html = get(&d, "/papier/depot?zeitraum=alles", zeit);
     let (_, bilanz) = html
         .split_once("id=\"handelsbilanz\"")
         .ok_or("Handelsbilanz")?;
@@ -374,7 +376,7 @@ fn handelsbilanz_zeigt_offenen_verlust_ohne_verkauf() -> Result<(), String> {
         "{ampel}"
     );
     let berichtszeit = some(Zeitpunkt::lies("2026-11-07T18:00:00Z"), "Berichtszeit")?;
-    let berichtsseite = get(&d, "/depot", berichtszeit);
+    let berichtsseite = get(&d, "/papier/depot", berichtszeit);
     let (_, ampel) = some(
         berichtsseite.split_once("id=\"papier-reife\""),
         "Papier-Ampel am Berichtstag",
@@ -383,7 +385,10 @@ fn handelsbilanz_zeigt_offenen_verlust_ohne_verkauf() -> Result<(), String> {
         ampel.contains("Prüfbericht ohne Rot (06.11.–07.11.) · 4 rote Punkte"),
         "{ampel}"
     );
-    assert!(ampel.contains("href=\"/#analyse-zeitraum\""), "{ampel}");
+    assert!(
+        ampel.contains("href=\"/papier/#analyse-zeitraum\""),
+        "{ampel}"
+    );
     Ok(())
 }
 
@@ -403,7 +408,7 @@ fn papier_ampel_zaehlt_kernanlage_nicht_als_offene_position() -> Result<(), Stri
     fs::write(wurzel.join("daten/journal.txt"), journal).map_err(|e| e.to_string())?;
     fs::write(wurzel.join("daten/journal.vermerk"), vermerk).map_err(|e| e.to_string())?;
     let d = dienst(wurzel, true);
-    let html = get(&d, "/depot", donnerstag(18, 0)?);
+    let html = get(&d, "/papier/depot", donnerstag(18, 0)?);
     let (_, ampel) = some(html.split_once("id=\"papier-reife\""), "Papier-Ampel")?;
     assert!(
         ampel.contains("0 offene Positionen · Kernanlage zählt nicht"),
@@ -415,7 +420,7 @@ fn papier_ampel_zaehlt_kernanlage_nicht_als_offene_position() -> Result<(), Stri
 #[test]
 fn depot_offene_orders_haben_tabellenkopf() -> Result<(), String> {
     let d = depot_mit_order()?;
-    let html = get(&d, "/depot", donnerstag(18, 0)?);
+    let html = get(&d, "/papier/depot", donnerstag(18, 0)?);
     let (_, orders) = some(html.split_once("<h2>Offene Orders</h2>"), "Offene Orders")?;
     let (orders, _) = some(orders.split_once("</section>"), "Ende der offenen Orders")?;
     let (_, tabelle) = some(orders.split_once("<table><thead><tr>"), "Tabellenkopf")?;
@@ -439,7 +444,7 @@ fn depot_offene_orders_haben_tabellenkopf() -> Result<(), String> {
 #[test]
 fn depot_ohne_technik() -> Result<(), String> {
     let d = depot_mit_order()?;
-    let html = get(&d, "/depot", donnerstag(18, 0)?);
+    let html = get(&d, "/papier/depot", donnerstag(18, 0)?);
     assert!(html.contains("liegt beim Papiermakler"), "{html}");
     let (_, handelsbilanz) = html
         .split_once("id=\"handelsbilanz\"")
