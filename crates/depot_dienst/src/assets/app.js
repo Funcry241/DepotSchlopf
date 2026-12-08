@@ -632,19 +632,19 @@ const windowsHello = (function () {
     return antwort;
   }
 
-  function vorbereiteNachweis(daten, name, anzeige, { rs256 = false } = {}) {
+  function vorbereiteNachweis(daten, name, anzeige, { rs256 = false, authenticatorAttachment = "platform" } = {}) {
     const challenge = hexZuBytes(daten.challenge, 32);
     if (challenge.length !== 32) { throw new Error("Ungültige Challenge"); }
     if (daten.art === "registrieren") {
       const algorithmen = [{ type: "public-key", alg: -7 }];
       if (rs256) { algorithmen.push({ type: "public-key", alg: -257 }); }
-      return { registrieren: true, optionen: {
+      return { registrieren: true, authenticatorAttachment, optionen: {
         challenge,
         rp: { id: "localhost", name: anzeige },
         user: { id: challenge, name, displayName: anzeige },
         pubKeyCredParams: algorithmen,
         authenticatorSelection: {
-          authenticatorAttachment: "platform",
+          authenticatorAttachment,
           residentKey: "discouraged",
           userVerification: "required"
         },
@@ -652,22 +652,25 @@ const windowsHello = (function () {
       } };
     }
     if (daten.art === "bestaetigen") {
-      return { registrieren: false, optionen: {
+      const schluessel = { type: "public-key", id: hexZuBytes(daten.kennung, 1024) };
+      if (authenticatorAttachment === "platform") { schluessel.transports = ["internal"]; }
+      return { registrieren: false, authenticatorAttachment, optionen: {
         challenge,
         rpId: "localhost",
         userVerification: "required",
-        allowCredentials: [{ type: "public-key", id: hexZuBytes(daten.kennung, 1024), transports: ["internal"] }]
+        allowCredentials: [schluessel]
       } };
     }
     throw new Error("Ungültige Windows-Hello-Aktion");
   }
 
-  async function nachweis({ registrieren, optionen }) {
+  async function nachweis({ registrieren, authenticatorAttachment, optionen }) {
     const credential = registrieren
       ? await navigator.credentials.create({ publicKey: optionen })
       : await navigator.credentials.get({ publicKey: optionen });
-    if (!credential || credential.type !== "public-key" || credential.authenticatorAttachment === "cross-platform") {
-      throw new Error("Windows-Hello-Antwort fehlt.");
+    if (!credential || credential.type !== "public-key" ||
+        (credential.authenticatorAttachment && credential.authenticatorAttachment !== authenticatorAttachment)) {
+      throw new Error("Antwort des gewählten Verfahrens fehlt.");
     }
     const antwort = credential.response;
     const felder = {
@@ -692,27 +695,62 @@ const windowsHello = (function () {
   const knopf = document.getElementById("hello-knopf");
   const aktion = document.getElementById("hello-aktion");
   const status = document.getElementById("hello-status");
+  const verfahren = document.getElementById("hello-verfahren");
+  const pin = document.getElementById("hello-pin");
+  const proben = {
+    "windows-hello": {
+      pfad: "/echt/windows-hello",
+      name: "hello-probe",
+      anzeige: "DepotSchlopf Hello-Probe",
+      authenticatorAttachment: "platform",
+      knopf: "Mit Windows Hello bestätigen",
+      keinVerfahren: "Windows Hello bietet kein passendes Verfahren."
+    },
+    sicherheitsschluessel: {
+      pfad: "/echt/sicherheitsschluessel",
+      name: "sicherheitsschluessel-probe",
+      anzeige: "DepotSchlopf Sicherheitsschlüssel-Probe",
+      authenticatorAttachment: "cross-platform",
+      knopf: "Mit Sicherheitsschlüssel bestätigen",
+      keinVerfahren: "Der Sicherheitsschlüssel bietet kein passendes Verfahren."
+    }
+  };
   let anfrage = null;
 
+  function sperren(aktiv) {
+    knopf.disabled = aktiv;
+    verfahren.disabled = aktiv;
+  }
+
   async function vorbereiten(meldung = "", klasse = "") {
+    const probe = proben[verfahren.value];
     anfrage = null;
-    knopf.disabled = true;
+    sperren(true);
+    pin.hidden = true;
+    aktion.textContent = "Testfreigabe für DepotSchlopf";
     status.className = klasse;
-    status.textContent = meldung || "Windows Hello wird vorbereitet …";
+    status.textContent = meldung || "Testanfrage wird vorbereitet …";
     try {
-      const antwort = await windowsHello.senden("/echt/windows-hello/anfrage", bereich.dataset.token, {});
+      const antwort = await windowsHello.senden(`${probe.pfad}/anfrage`, bereich.dataset.token, {});
       const daten = await antwort.json();
-      anfrage = windowsHello.vorbereiteNachweis(daten, "hello-probe", "DepotSchlopf Hello-Probe", { rs256: true });
+      anfrage = {
+        ...windowsHello.vorbereiteNachweis(daten, probe.name, probe.anzeige, {
+          rs256: true,
+          authenticatorAttachment: probe.authenticatorAttachment
+        }),
+        probe
+      };
       aktion.textContent = anfrage.registrieren
         ? "Testschlüssel für DepotSchlopf einrichten" : "Testfreigabe für DepotSchlopf bestätigen";
+      pin.hidden = !anfrage.registrieren || probe.authenticatorAttachment !== "cross-platform";
       status.textContent = meldung;
-      knopf.textContent = "Mit Windows Hello bestätigen";
+      knopf.textContent = probe.knopf;
     } catch (_) {
       status.className = "offen";
       status.textContent = [meldung, "Testanfrage konnte nicht geladen werden."].filter(Boolean).join(" ");
       knopf.textContent = "Testanfrage neu laden";
     } finally {
-      knopf.disabled = false;
+      sperren(false);
     }
   }
 
@@ -721,20 +759,20 @@ const windowsHello = (function () {
     if (!anfrage) { await vorbereiten(); return; }
     const vorhaben = anfrage;
     anfrage = null;
-    knopf.disabled = true;
+    sperren(true);
     status.className = "";
-    status.textContent = "Windows Hello wird geöffnet …";
+    status.textContent = "Der Sicherheitsdialog wird geöffnet …";
     try {
       const felder = await windowsHello.nachweis(vorhaben);
-      await windowsHello.senden("/echt/windows-hello/antwort", bereich.dataset.token, felder);
+      await windowsHello.senden(`${vorhaben.probe.pfad}/antwort`, bereich.dataset.token, felder);
       await vorbereiten(vorhaben.registrieren ? "Testschlüssel eingerichtet." : "Testfreigabe bestätigt.", "gut");
     } catch (fehler) {
       const schritt = vorhaben.registrieren ? "Die Registrierung" : "Die Bestätigung";
       let meldung = `${schritt} konnte nicht geprüft werden.`;
       if (fehler?.name === "NotAllowedError") {
-        meldung = `${schritt} wurde abgebrochen oder Windows Hello ist gerade nicht verfügbar.`;
+        meldung = `${schritt} wurde abgebrochen oder das gewählte Verfahren ist gerade nicht verfügbar.`;
       } else if (vorhaben.registrieren && fehler?.name === "NotSupportedError") {
-        meldung = "Windows Hello bietet kein passendes Verfahren.";
+        meldung = vorhaben.probe.keinVerfahren;
       }
       await vorbereiten(meldung, "offen");
     }
@@ -742,11 +780,14 @@ const windowsHello = (function () {
 
   if (!windowsHello.verfuegbar()) {
     status.className = "offen";
-    status.textContent = "Öffne die Probe auf diesem Windows-Rechner mit einem Browser, der Windows Hello unterstützt.";
+    status.textContent = "Öffne die Probe auf diesem Rechner mit einem Browser, der WebAuthn unterstützt.";
     return;
   }
 
   knopf.addEventListener("click", bestaetigen);
+  verfahren.addEventListener("change", () => {
+    if (!verfahren.disabled) { void vorbereiten(); }
+  });
   void vorbereiten();
 })();
 

@@ -5,6 +5,7 @@ mod oberflaeche;
 mod webauthn;
 
 use std::fmt::Write as _;
+use std::sync::Mutex;
 
 use ring::rand::{SecureRandom, SystemRandom};
 
@@ -21,6 +22,8 @@ const IP_HOST: &str = "127.0.0.1:47410";
 const SEITE: &str = "/echt/windows-hello";
 const ANFRAGE: &str = "/echt/windows-hello/anfrage";
 const ANTWORT: &str = "/echt/windows-hello/antwort";
+const SCHLUESSEL_ANFRAGE: &str = "/echt/sicherheitsschluessel/anfrage";
+const SCHLUESSEL_ANTWORT: &str = "/echt/sicherheitsschluessel/antwort";
 
 #[derive(Default)]
 pub(crate) struct Probe {
@@ -76,33 +79,32 @@ impl Probe {
 }
 
 pub(crate) fn testlink() -> &'static str {
-    "<a href=\"/echt/windows-hello\">Windows Hello testen</a>"
+    "<a href=\"/echt/windows-hello\">Windows Hello und Sicherheitsschlüssel testen</a>"
 }
 
 pub(super) fn behandle(d: &Dienst, a: &Anfrage) -> Option<Vec<u8>> {
-    if !matches!(a.pfad.as_str(), SEITE | ANFRAGE | ANTWORT) {
-        return budget::behandle(d, a);
-    }
+    let formular = match a.pfad.as_str() {
+        SEITE => None,
+        ANFRAGE => Some((&d.hello_probe, true)),
+        ANTWORT => Some((&d.hello_probe, false)),
+        SCHLUESSEL_ANFRAGE => Some((&d.fido2_probe, true)),
+        SCHLUESSEL_ANTWORT => Some((&d.fido2_probe, false)),
+        _ => return budget::behandle(d, a),
+    };
     if a.methode == "GET" && a.pfad == SEITE && a.kopf("host") == Some(IP_HOST) {
         return Some(http::umleitung("http://localhost:47410/echt/windows-hello"));
     }
     if a.kopf("host") != Some(HOST) {
-        return Some(http::text(
-            403,
-            "Öffne die Windows-Hello-Probe über localhost.",
-        ));
+        return Some(http::text(403, "Öffne die Probe über localhost."));
     }
-    Some(match (a.methode.as_str(), a.pfad.as_str()) {
-        ("GET", SEITE) => http::antwort(200, super::HTML, oberflaeche::seite(&d.token).as_bytes()),
-        ("POST", ANFRAGE | ANTWORT) => post(d, a),
-        _ => http::text(
-            405,
-            "Diese Methode ist für die Windows-Hello-Probe nicht vorgesehen.",
-        ),
+    Some(match (a.methode.as_str(), formular) {
+        ("GET", None) => http::antwort(200, super::HTML, oberflaeche::seite(&d.token).as_bytes()),
+        ("POST", Some((probe, anfrage))) => post(d, a, probe, anfrage),
+        _ => http::text(405, "Diese Methode ist für die Probe nicht vorgesehen."),
     })
 }
 
-fn post(d: &Dienst, a: &Anfrage) -> Vec<u8> {
+fn post(d: &Dienst, a: &Anfrage, probe: &Mutex<Probe>, anfrage: bool) -> Vec<u8> {
     if a.kopf("origin") != Some(ORIGIN) {
         return http::text(
             403,
@@ -113,10 +115,10 @@ fn post(d: &Dienst, a: &Anfrage) -> Vec<u8> {
         Ok(f) => f,
         Err((status, grund)) => return http::text(status, grund),
     };
-    let Ok(mut probe) = d.hello_probe.lock() else {
-        return http::text(503, "Die Windows-Hello-Probe ist nicht verfügbar.");
+    let Ok(mut probe) = probe.lock() else {
+        return http::text(503, "Die Probe ist nicht verfügbar.");
     };
-    if a.pfad == ANFRAGE {
+    if anfrage {
         if f.len() != 1 {
             return http::text(400, "Die Testanfrage ist ungültig.");
         }
@@ -126,7 +128,7 @@ fn post(d: &Dienst, a: &Anfrage) -> Vec<u8> {
         );
     }
     match probe.antwort(&f) {
-        Some(()) => http::text(200, "Windows-Hello-Probe angenommen."),
+        Some(()) => http::text(200, "Testnachweis angenommen."),
         None => http::text(409, "Der Testnachweis passt nicht zur aktuellen Anfrage."),
     }
 }
