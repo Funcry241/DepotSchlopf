@@ -217,11 +217,13 @@ fn getrennte_anteile_zaehlen_offene_und_abgerechnete_buchungen() -> Result<(), S
     let reservierung = journal
         .reserviere(BERATER, heute, 1)
         .map_err(|e| format!("{e:?}"))?;
+    drop(journal);
     assert!(
         !fs::read_to_string(&pfad)
             .map_err(|e| e.to_string())?
             .contains(";bereich=")
     );
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
     let kosten = reservierung.buchung().reserviert;
     let paket = |p| -> Result<KiBudgetPaket, String> {
         Ok(KiBudgetPaket {
