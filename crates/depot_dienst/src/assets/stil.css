@@ -36,6 +36,9 @@ html[data-betriebsprofil=papiergeld] {
   background:var(--papier-grund);
   border-inline-start:3px solid var(--papier-linie);
 }
+.bereichszeile:where(:has(> a[href="/echt/"])) {
+  border-inline-start:3px solid var(--echt-linie);
+}
 .bereichswarnung {
   border-inline-start:3px solid var(--halt);
   color:var(--halt);
@@ -63,6 +66,10 @@ html[data-betriebsprofil=papiergeld] {
   border-color:currentColor;
   background:var(--flaeche);
   font-weight:700;
+}
+html[data-betriebsprofil=echtgeld] main > header {
+  border-inline-start:3px solid var(--echt-linie);
+  padding-inline-start:10px;
 }
 html[data-betriebsprofil=echtgeld] .profilwahl > [aria-current=true] {
   border-color:var(--echt-linie);
