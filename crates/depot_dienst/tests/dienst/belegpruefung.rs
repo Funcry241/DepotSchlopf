@@ -400,6 +400,8 @@ fn neuroschlopf_kennzeichnet_papierdaten_und_liest_keine_echtdaten() -> Result<(
     fs::create_dir(&daten).map_err(|e| e.to_string())?;
     let echt = daten.join("echt");
     fs::rename(&zwischenablage, &echt).map_err(|e| e.to_string())?;
+    depot_journal::bereich::Bereich::<depot_journal::bereich::Echt>::einrichten(&daten, "U7736445")
+        .map_err(|e| format!("{e:?}"))?;
     let journal = echt.join("journal.txt");
     let vorher = fs::read(&journal).map_err(|e| e.to_string())?;
 
