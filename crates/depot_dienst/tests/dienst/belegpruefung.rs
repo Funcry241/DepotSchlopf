@@ -384,6 +384,43 @@ fn sende(d: &Dienst, zeit: Zeitpunkt, felder: &str) -> Result<u16, String> {
 }
 
 #[test]
+fn neuroschlopf_kennzeichnet_papierdaten_und_liest_keine_echtdaten() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let zeit = beispiel(&wurzel)?;
+    let daten = wurzel.join("daten");
+    let d = dienst(wurzel.clone(), true);
+    let papierpruefung = get(&d, PFAD, zeit);
+    assert!(papierpruefung.contains("Datenbasis: Papiergeld"));
+    assert!(papierpruefung.contains("Das SAP-Cloudgeschäft wächst."));
+    let _ = paar_id(&papierpruefung)?;
+    drop(d);
+
+    let zwischenablage = wurzel.join("bereich");
+    fs::rename(&daten, &zwischenablage).map_err(|e| e.to_string())?;
+    fs::create_dir(&daten).map_err(|e| e.to_string())?;
+    let echt = daten.join("echt");
+    fs::rename(&zwischenablage, &echt).map_err(|e| e.to_string())?;
+    let journal = echt.join("journal.txt");
+    let vorher = fs::read(&journal).map_err(|e| e.to_string())?;
+
+    let d = dienst(wurzel, true);
+    let neuro = get(&d, "/neuroschlopf", zeit);
+    assert!(neuro.starts_with("HTTP/1.1 200 OK"));
+    assert!(neuro.contains("Datenbasis: Papiergeld"));
+    assert!(neuro.contains("Noch kein abgeschlossener Vergleich."));
+    let blindpruefung = get(&d, PFAD, zeit);
+    assert!(blindpruefung.starts_with("HTTP/1.1 200 OK"));
+    assert!(blindpruefung.contains("Datenbasis: Papiergeld"));
+    assert!(!blindpruefung.contains("Das SAP-Cloudgeschäft wächst."));
+    assert!(!blindpruefung.contains("data-blindentscheidung"));
+    assert!(!daten.join("journal.txt").exists());
+    assert!(!daten.join("neuroschlopf-fragen").exists());
+    assert_eq!(fs::read(journal).map_err(|e| e.to_string())?, vorher);
+    assert!(wartend(&d).is_empty());
+    Ok(())
+}
+
+#[test]
 fn unabhaengiges_urteil_bleibt_nach_neustart_einmalig_erhalten() -> Result<(), String> {
     let wurzel = ordner()?;
     let zeit = beispiel(&wurzel)?;
