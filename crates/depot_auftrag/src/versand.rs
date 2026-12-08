@@ -17,8 +17,7 @@ use ibapi::orders::{
 };
 use ibapi::subscriptions::SubscriptionItem;
 
-#[cfg(test)]
-mod loopback;
+use super::Probe;
 
 const PAPIER_PORT: u16 = 4002;
 const CLIENT_ID: i32 = 357;
@@ -31,6 +30,12 @@ pub(crate) struct WireOrder {
     pub(crate) ausgefuehrt: u64,
 }
 
+struct StornierbareOrder {
+    kennung: StornoKennung,
+    stueck: u64,
+    ausgefuehrt: u64,
+}
+
 pub(crate) struct Versand {
     papier: Bereich<Papier>,
     client: Client,
@@ -38,7 +43,7 @@ pub(crate) struct Versand {
     lesehinweise: NoticeStream,
     verloren: Cell<bool>,
     platziert: bool,
-    stornierbar: Option<(StornoKennung, u64)>,
+    stornierbar: Option<StornierbareOrder>,
 }
 
 impl Versand {
@@ -128,6 +133,7 @@ impl Versand {
         &mut self,
         siegel: &EuroTageslimit<'_>,
         kontrakt: &Contract,
+        probe: Probe,
     ) -> Result<WireOrder, Brokerausfall> {
         if self.platziert || siegel.konto() != self.papier.konto() {
             return Err(Brokerausfall::Unvollstaendig);
@@ -157,14 +163,28 @@ impl Versand {
         // Der Versuch ist im Papierjournal bereits synchronisiert. Die Sitzung
         // darf ab jetzt auch bei einem mehrdeutigen Schreibfehler nicht erneut senden.
         self.platziert = true;
+        let beginn = Instant::now();
         let abo = self
             .client
             .place_order(api_id, kontrakt, &order)
             .map_err(|_| Brokerausfall::KeineAntwort)?;
-        let bestaetigung =
-            self.platzierung_lesen(&abo, api_id, kontrakt, &order, auftrag.stueck)?;
+        let bestaetigung = self.platzierung_lesen(
+            &abo,
+            api_id,
+            kontrakt,
+            &order,
+            &Beobachtung {
+                probe,
+                beginn,
+                stueck: auftrag.stueck,
+            },
+        )?;
         if offen(&bestaetigung.zustand) {
-            self.stornierbar = Some((bestaetigung.kennung.clone(), auftrag.stueck));
+            self.stornierbar = Some(StornierbareOrder {
+                kennung: bestaetigung.kennung.clone(),
+                stueck: auftrag.stueck,
+                ausgefuehrt: bestaetigung.ausgefuehrt,
+            });
         }
         Ok(bestaetigung)
     }
@@ -175,39 +195,27 @@ impl Versand {
         api_id: i32,
         kontrakt: &Contract,
         erwartet: &Order,
-        stueck: u64,
+        beobachtung: &Beobachtung,
     ) -> Result<WireOrder, Brokerausfall> {
-        let beginn = Instant::now();
-        let mut kennung = None;
-        let mut status = None;
+        let mut stand = Platzierungsstand::default();
         loop {
             self.gesund()?;
-            match abo.next_timeout(rest(beginn)?) {
+            let Ok(wartezeit) = rest(beobachtung.beginn) else {
+                break;
+            };
+            match abo.next_timeout(wartezeit) {
                 Some(Ok(SubscriptionItem::Data(PlaceOrder::OpenOrder(antwort)))) => {
                     if let Some(neu) =
                         bestaetige_echo(&antwort, api_id, self.client_id(), kontrakt, erwartet)?
                     {
-                        if kennung.as_ref().is_some_and(|alt| *alt != neu) {
+                        if stand.kennung.as_ref().is_some_and(|alt| *alt != neu) {
                             return Err(Brokerausfall::Unvollstaendig);
                         }
-                        kennung = Some(neu);
+                        stand.kennung = Some(neu);
                     }
                 }
                 Some(Ok(SubscriptionItem::Data(PlaceOrder::OrderStatus(antwort)))) => {
-                    if matches!(
-                        antwort.status,
-                        OrderStatusKind::Cancelled
-                            | OrderStatusKind::ApiCancelled
-                            | OrderStatusKind::Inactive
-                            | OrderStatusKind::Unknown(_)
-                    ) {
-                        return Err(Brokerausfall::Unvollstaendig);
-                    }
-                    if antwort.perm_id > 0
-                        && (offen(&antwort.status) || antwort.status == OrderStatusKind::Filled)
-                    {
-                        status = Some(antwort);
-                    }
+                    stand.merke_status(antwort)?;
                 }
                 Some(Ok(SubscriptionItem::Data(_))) => {}
                 Some(Ok(SubscriptionItem::Notice(n)))
@@ -217,33 +225,41 @@ impl Versand {
                     return Err(Brokerausfall::KeineAntwort);
                 }
                 Some(Ok(SubscriptionItem::Notice(_))) => return Err(Brokerausfall::Unvollstaendig),
+                None if rest(beobachtung.beginn).is_err() => break,
                 Some(Err(_)) | None => return Err(Brokerausfall::KeineAntwort),
             }
-            if let (Some(kennung), Some(status)) = (&kennung, &status) {
-                let ergebnis = bindet_status(kennung, status, stueck)?;
+            if let Some(ergebnis) = stand.ausgang(beobachtung.probe, beobachtung.stueck, false)? {
                 self.gesund()?;
                 return Ok(ergebnis);
             }
         }
+        self.gesund()?;
+        stand
+            .ausgang(beobachtung.probe, beobachtung.stueck, true)?
+            .ok_or(Brokerausfall::KeineAntwort)
     }
 
     pub(crate) fn storniere(
         &mut self,
         versuch: &EigenerStornoversuch<'_>,
     ) -> Result<WireOrder, Brokerausfall> {
-        let (kennung, stueck) = self
+        let offen = self
             .stornierbar
             .take()
             .ok_or(Brokerausfall::Unvollstaendig)?;
-        if &kennung != versuch.kennung() || kennung.client_id != self.client_id() {
+        if &offen.kennung != versuch.kennung() || offen.kennung.client_id != self.client_id() {
             return Err(Brokerausfall::Unvollstaendig);
         }
         self.pruefe_konto()?;
         let abo = self
             .client
-            .cancel_order(kennung.api_order_id, "")
+            .cancel_order(offen.kennung.api_order_id, "")
             .map_err(|_| Brokerausfall::KeineAntwort)?;
-        self.storno_lesen(&abo, &kennung, stueck)
+        let beleg = self.storno_lesen(&abo, &offen.kennung, offen.stueck)?;
+        if beleg.ausgefuehrt < offen.ausgefuehrt {
+            return Err(Brokerausfall::Unvollstaendig);
+        }
+        Ok(beleg)
     }
 
     fn storno_lesen(
@@ -280,6 +296,64 @@ impl Versand {
                 return Ok(ergebnis);
             }
         }
+    }
+}
+
+struct Beobachtung {
+    probe: Probe,
+    beginn: Instant,
+    stueck: u64,
+}
+
+#[derive(Default)]
+struct Platzierungsstand {
+    kennung: Option<StornoKennung>,
+    status: Option<OrderStatus>,
+}
+
+impl Platzierungsstand {
+    fn merke_status(&mut self, antwort: OrderStatus) -> Result<(), Brokerausfall> {
+        if matches!(
+            antwort.status,
+            OrderStatusKind::Cancelled
+                | OrderStatusKind::ApiCancelled
+                | OrderStatusKind::Inactive
+                | OrderStatusKind::Unknown(_)
+        ) {
+            return Err(Brokerausfall::Unvollstaendig);
+        }
+        if antwort.perm_id > 0
+            && (offen(&antwort.status) || antwort.status == OrderStatusKind::Filled)
+        {
+            if self.status.as_ref().is_some_and(|vorher| {
+                vorher.order_id != antwort.order_id
+                    || vorher.client_id != antwort.client_id
+                    || vorher.perm_id != antwort.perm_id
+                    || !matches!(
+                        antwort.filled.partial_cmp(&vorher.filled),
+                        Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater)
+                    )
+                    || (vorher.status == OrderStatusKind::Filled
+                        && antwort.status != OrderStatusKind::Filled)
+            }) {
+                return Err(Brokerausfall::Unvollstaendig);
+            }
+            self.status = Some(antwort);
+        }
+        Ok(())
+    }
+
+    fn ausgang(
+        &self,
+        probe: Probe,
+        stueck: u64,
+        frist_abgelaufen: bool,
+    ) -> Result<Option<WireOrder>, Brokerausfall> {
+        let (Some(kennung), Some(status)) = (&self.kennung, &self.status) else {
+            return Ok(None);
+        };
+        let beleg = bindet_status(kennung, status, stueck)?;
+        Ok((probe == Probe::Storno || beleg.ausgefuehrt > 0 || frist_abgelaufen).then_some(beleg))
     }
 }
 
@@ -573,6 +647,59 @@ mod tests {
         assert_eq!(ergebnis.kennung, kennung);
         assert_eq!(ergebnis.zustand, OrderStatusKind::Filled);
         assert_eq!(ergebnis.ausgefuehrt, 5);
+        Ok(())
+    }
+
+    #[test]
+    fn fuellfenster_unterscheidet_vollfuellung_storno_und_fehlenden_beleg()
+    -> Result<(), Brokerausfall> {
+        let offen = OrderStatus {
+            status: OrderStatusKind::Submitted,
+            remaining: 5.0,
+            ..storniert()
+        };
+        let mut stand = Platzierungsstand::default();
+        stand.merke_status(offen.clone())?;
+        assert!(stand.ausgang(Probe::Fuellung, 5, true)?.is_none());
+        stand.kennung = Some(kennung());
+        assert!(stand.ausgang(Probe::Fuellung, 5, false)?.is_none());
+        let belegt_offen = stand
+            .ausgang(Probe::Fuellung, 5, true)?
+            .ok_or(Brokerausfall::Unvollstaendig)?;
+        assert_eq!(belegt_offen.ausgefuehrt, 0);
+        assert_eq!(belegt_offen.kennung, kennung());
+
+        stand.merke_status(OrderStatus {
+            status: OrderStatusKind::Filled,
+            filled: 5.0,
+            remaining: 0.0,
+            ..offen
+        })?;
+        let gefuellt = stand
+            .ausgang(Probe::Fuellung, 5, false)?
+            .ok_or(Brokerausfall::Unvollstaendig)?;
+        assert_eq!(gefuellt.zustand, OrderStatusKind::Filled);
+        assert_eq!(gefuellt.ausgefuehrt, 5);
+        Ok(())
+    }
+
+    #[test]
+    fn teilfuellung_wartet_nicht_bis_zum_fristende_auf_den_reststorno() -> Result<(), Brokerausfall>
+    {
+        let stand = Platzierungsstand {
+            kennung: Some(kennung()),
+            status: Some(OrderStatus {
+                status: OrderStatusKind::Submitted,
+                filled: 2.0,
+                remaining: 3.0,
+                ..storniert()
+            }),
+        };
+        let teilweise = stand
+            .ausgang(Probe::Fuellung, 5, false)?
+            .ok_or(Brokerausfall::Unvollstaendig)?;
+        assert_eq!(teilweise.zustand, OrderStatusKind::Submitted);
+        assert_eq!(teilweise.ausgefuehrt, 2);
         Ok(())
     }
 }

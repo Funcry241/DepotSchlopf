@@ -1,0 +1,7 @@
+klasse: KodexAenderung
+zweck: Den benannten IBKR-Papierpfad der Auftragsstelle und ihren einen Start aus geprüftem Stand im Quellscan abgrenzen
+pfade:
+crates/depot_kodex/src/quellscan.rs
+docs/befunde/kodex.md
+kodex/festschreibung.txt
+kodex/freigaben/c2-papiergrenze-kodex.txt

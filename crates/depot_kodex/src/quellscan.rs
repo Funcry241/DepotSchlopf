@@ -11,6 +11,9 @@
 //! - Netzzugang nur in den Crates aus `NETZ_ERLAUBT`. Kein anderes Crate haengt von einem
 //!   Netz-Crate oder von einem Crate aus `NETZ_ERLAUBT` ab; Netzzugang bleibt so in einem Blatt
 //!   des Abhaengigkeitsbaums und erreicht nie Regelwerk, Journal oder Gate.
+//!   Die Auftragsstelle hat nur den benannten IBKR-Papiertransport und die fest benannten
+//!   Sammlerfunktionen. Der Quellscan prüft Pfade und Aufrufstellen; Port und Sitzungsidentität
+//!   prüft die Auftragsstelle im Betrieb.
 //! - Nur lokal lauschen duerfen die Crates aus `NETZ_LOKAL`: `TcpListener::bind` nur woertlich
 //!   auf `Ipv4Addr::LOCALHOST`, dazu angenommene Verbindungen; kein Verbindungsaufbau, kein UDP,
 //!   keine Namensauflösung, kein Netz-Crate. Auch von ihnen haengt kein anderes Crate ab.
@@ -35,6 +38,7 @@ use std::path::Path;
 use crate::lexer::{self, Token};
 use crate::manifest::{self, HARTE_LINTS};
 use crate::rust;
+use crate::toml::Wert;
 
 /// Reine Crates: keine Dateien, kein Netz, keine Uhr, keine Umgebung.
 const REIN: [&str; 2] = ["depot_kern", "depot_regelwerk"];
@@ -69,8 +73,11 @@ const LOKAL_VERBOTEN: [&str; 9] = [
     "UnixListener",
     "UnixDatagram",
 ];
-const NETZ_CRATES: [&str; 5] = ["reqwest", "ureq", "hyper", "tokio", "socket2"];
+const NETZ_CRATES: [&str; 6] = ["reqwest", "ureq", "hyper", "tokio", "socket2", "ibapi"];
 const NETZ_TYPEN: [&str; 3] = ["TcpStream", "UdpSocket", "TcpListener"];
+const AUFTRAGS_CRATE: &str = "depot_auftrag";
+const PAPIER_VERSAND: &str = "depot_auftrag/src/versand.rs";
+const PAPIER_START: &str = "depot_lauf/src/auftragsstelle.rs";
 /// Gruppen, die einen harten Lint enthalten.
 const GRUPPEN: [&str; 3] = ["clippy::restriction", "clippy::pedantic", "warnings"];
 const HERAB: [&str; 3] = ["allow", "expect", "warn"];
@@ -374,6 +381,7 @@ const START_MODULE: &[&str] = &[
     "depot_lauf/src/abbild.rs",
     "depot_lauf/src/export.rs",
     "depot_lauf/src/main.rs",
+    PAPIER_START,
     "depot_lauf/src/update/update_dialog.rs",
     "depot_dienst/src/lib.rs",
     "depot_dienst/src/werkbank.rs",
@@ -385,7 +393,7 @@ const START_MODULE: &[&str] = &[
     "depot_dienst/src/bin/depot_waechter.rs",
 ];
 
-const DYNAMISCHE_STARTS: [(&str, usize, &str); 6] = [
+const DYNAMISCHE_STARTS: [(&str, usize, &str); 7] = [
     (
         "depot_kodex/src/testlauf.rs",
         1,
@@ -395,6 +403,11 @@ const DYNAMISCHE_STARTS: [(&str, usize, &str); 6] = [
         "depot_lauf/src/update/update_dialog.rs",
         1,
         "PowerShell unter SystemRoot",
+    ),
+    (
+        PAPIER_START,
+        1,
+        "geprüfte Auftragsstelle für die Papierprobe",
     ),
     (
         "depot_dienst/src/papierdialog.rs",
@@ -469,6 +482,7 @@ fn pruefe_starts(anzeige: &str, t: &[Token]) -> Vec<String> {
         .collect();
     let mut fund = importe.iter().any(|i| prozess(&i.pfad))
         || rust::pfade(&t, &importe).iter().any(|p| prozess(p));
+    let mut starts = 0usize;
     let mut dynamisch = 0usize;
     for (i, tok) in t.iter().enumerate() {
         let Token::Wort(name) = tok else { continue };
@@ -479,6 +493,7 @@ fn pruefe_starts(anzeige: &str, t: &[Token]) -> Vec<String> {
             continue;
         };
         fund = true;
+        starts = starts.saturating_add(1);
         let literal = t.get(arg) == Some(&Token::Textliteral)
             && t.get(arg.saturating_add(1))
                 .is_some_and(|x| x.ist(")") || x.ist(","));
@@ -491,6 +506,11 @@ fn pruefe_starts(anzeige: &str, t: &[Token]) -> Vec<String> {
             "{anzeige}: Programmstart außerhalb der erlaubten Module"
         )];
     }
+    if pfad == PAPIER_START && starts != 1 {
+        return vec![format!(
+            "{anzeige}: {starts} Programmstarts, erlaubt ist genau der Start der Auftragsstelle"
+        )];
+    }
     let erlaubt = DYNAMISCHE_STARTS
         .iter()
         .find(|(name, _, _)| *name == pfad)
@@ -501,6 +521,48 @@ fn pruefe_starts(anzeige: &str, t: &[Token]) -> Vec<String> {
         )];
     }
     Vec::new()
+}
+
+/// C2 erlaubt aus dem Sammler nur die benannten Blätter, auch nach Auflösen von Rust-Aliasen.
+fn papier_sammler_pfad(pfad: &[String]) -> bool {
+    let teile: Vec<_> = pfad.iter().map(String::as_str).collect();
+    matches!(
+        teile.as_slice(),
+        ["depot_sammler", "jetzt"]
+            | ["depot_sammler", "ibkr", "leerstand"]
+            | ["depot_sammler", "ibkr", "kursprobe", "pruefe_kontrakt"]
+            | [
+                "depot_sammler",
+                "ibkr",
+                "pilotstand",
+                "exakt_papierkonto" | "lies_auftrag" | "lies_auftrag_im_wiederanlauf"
+            ]
+    )
+}
+
+/// Der Scanner zählt den Client-Aufbau, während der Produktcode Adresse und Konto bindet.
+fn papier_ibapi_pfad(pfad: &[String], versand: bool) -> bool {
+    let teile: Vec<_> = pfad.iter().map(String::as_str).collect();
+    match teile.as_slice() {
+        ["ibapi", "Client", "builder"] => versand,
+        [
+            "ibapi",
+            "Client" | "NOTICE_STREAM_LAG_CODE" | "TRANSPORT_RECONNECT_CODE",
+        ]
+        | ["ibapi", "client", "blocking"]
+        | [
+            "ibapi",
+            "client",
+            "blocking",
+            "NoticeStream" | "Subscription",
+        ]
+        | [
+            "ibapi",
+            "contracts" | "market_data" | "orders" | "subscriptions",
+            ..,
+        ] => true,
+        _ => false,
+    }
 }
 
 /// Prueft eine Quelldatei. `produktiv` heisst: liegt unter `src/`.
@@ -556,13 +618,31 @@ pub fn pruefe_datei(krate: &str, produktiv: bool, anzeige: &str, text: &str) -> 
         }
     };
     fehler.extend(pruefe_starts(anzeige, &t));
+    fehler.extend(pruefe_pfade(krate, anzeige, &t, &importe));
+    fehler
+}
+
+fn pruefe_pfade(krate: &str, anzeige: &str, t: &[Token], importe: &[rust::Import]) -> Vec<String> {
+    let mut fehler = Vec::new();
     let mut pfade: Vec<Vec<String>> = importe.iter().map(|i| i.pfad.clone()).collect();
-    pfade.extend(rust::pfade(&t, &importe));
+    pfade.extend(rust::pfade(t, importe));
     let rein = REIN.contains(&krate);
+    let auftragsstelle = krate == AUFTRAGS_CRATE;
+    let versand = anzeige.strip_prefix("crates/").unwrap_or(anzeige) == PAPIER_VERSAND;
     if rein {
-        fehler.extend(rein_importe(krate, anzeige, &importe));
+        fehler.extend(rein_importe(krate, anzeige, importe));
+    }
+    if auftragsstelle
+        && importe.iter().any(|i| {
+            i.glob
+                && (rust::beginnt_mit(&i.pfad, &["ibapi"])
+                    || rust::beginnt_mit(&i.pfad, &["depot_sammler"]))
+        })
+    {
+        fehler.push(format!("{anzeige}: Glob-Import öffnet den IBKR-Papierpfad"));
     }
     let mut gemeldet = BTreeSet::new();
+    let mut papier_clients = 0usize;
     for p in &pfade {
         if rein {
             for u in UNREIN {
@@ -577,8 +657,18 @@ pub fn pruefe_datei(krate: &str, produktiv: bool, anzeige: &str, text: &str) -> 
         }
         if !NETZ_ERLAUBT.contains(&krate) {
             let lokal = NETZ_LOKAL.contains(&krate);
+            let ibapi = rust::beginnt_mit(p, &["ibapi"]);
+            if auftragsstelle && ibapi && papier_ibapi_pfad(p, versand) {
+                if rust::beginnt_mit(p, &["ibapi", "Client", "builder"]) {
+                    papier_clients = papier_clients.saturating_add(1);
+                }
+                continue;
+            }
+            let sammler = auftragsstelle && rust::beginnt_mit(p, &["depot_sammler"]);
             let netz = (!lokal && rust::enthaelt(p, &["std", "net"]))
-                || p.first().is_some_and(|s| NETZ_CRATES.contains(&s.as_str()));
+                || p.first().is_some_and(|s| NETZ_CRATES.contains(&s.as_str()))
+                || (auftragsstelle && rust::enthaelt(p, &["std", "os", "unix", "net"]))
+                || (sammler && !papier_sammler_pfad(p));
             if netz && gemeldet.insert(format!("netz {}", p.join("::"))) {
                 fehler.push(format!(
                     "{anzeige}: Netzzugang {} ohne Erlaubnis",
@@ -587,10 +677,15 @@ pub fn pruefe_datei(krate: &str, produktiv: bool, anzeige: &str, text: &str) -> 
             }
         }
     }
+    if papier_clients > 1 {
+        fehler.push(format!(
+            "{anzeige}: {papier_clients} IBKR-Client-Aufbauten, erlaubt ist höchstens einer"
+        ));
+    }
     if NETZ_LOKAL.contains(&krate) {
-        fehler.extend(pruefe_lokal(anzeige, &t));
+        fehler.extend(pruefe_lokal(anzeige, t));
     } else if !NETZ_ERLAUBT.contains(&krate) {
-        for tok in &t {
+        for tok in t {
             if let Token::Wort(w) = tok
                 && NETZ_TYPEN.contains(&w.as_str())
                 && gemeldet.insert(format!("typ {w}"))
@@ -623,7 +718,88 @@ fn pruefe_dienst_assets(dir: &Path, fehler: &mut Vec<String>) {
     }
 }
 
-fn pruefe_crate(wurzel: &Path, krate: &str, fehler: &mut Vec<String>) {
+fn papier_netz_abhaengigkeit(name: &str, eintrag: &Wert) -> bool {
+    let Some(tabelle) = eintrag.tabelle() else {
+        return false;
+    };
+    match name {
+        "depot_sammler" => {
+            tabelle.len() == 1
+                && eintrag.feld("path").and_then(Wert::text) == Some("../depot_sammler")
+        }
+        "ibapi" => {
+            tabelle.len() == 3
+                && eintrag.feld("version").and_then(Wert::text) == Some("=5.3.0")
+                && eintrag.feld("default-features") == Some(&Wert::Wahr(false))
+                && matches!(
+                    eintrag.feld("features"),
+                    Some(Wert::Liste(liste)) if matches!(liste.as_slice(), [synch] if synch.text() == Some("sync"))
+                )
+        }
+        _ => false,
+    }
+}
+
+fn pruefe_netz_abhaengigkeiten(
+    krate: &str,
+    manifest: &Wert,
+    workspace_deps: Option<&Wert>,
+) -> Vec<String> {
+    const ABSCHNITTE: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+    let mut fehler = Vec::new();
+    let mut abschnitt = |abschnitt: Option<&Wert>, direkt: bool| {
+        for (alias, eintrag) in abschnitt.and_then(Wert::tabelle).into_iter().flatten() {
+            let aufgeloest = if eintrag.feld("workspace") == Some(&Wert::Wahr(true)) {
+                workspace_deps
+                    .and_then(|deps| deps.feld(alias))
+                    .unwrap_or(eintrag)
+            } else {
+                eintrag
+            };
+            let name = aufgeloest
+                .feld("package")
+                .and_then(Wert::text)
+                .unwrap_or(alias);
+            if krate == AUFTRAGS_CRATE
+                && direkt
+                && alias == name
+                && papier_netz_abhaengigkeit(name, eintrag)
+            {
+                continue;
+            }
+            let gesperrt = [alias.as_str(), name].iter().any(|name| {
+                matches!(*name, "depot_sammler" | AUFTRAGS_CRATE)
+                    || (!NETZ_ERLAUBT.contains(&krate)
+                        && (NETZ_CRATES.contains(name)
+                            || NETZ_ERLAUBT.contains(name)
+                            || NETZ_LOKAL.contains(name)))
+            });
+            if gesperrt {
+                fehler.push(format!(
+                    "crates/{krate}: hängt von {name} ab: Netzzugang ohne Erlaubnis"
+                ));
+            }
+        }
+    };
+    for name in ABSCHNITTE {
+        abschnitt(manifest.feld(name), name == "dependencies");
+    }
+    if let Some(ziele) = manifest.feld("target").and_then(Wert::tabelle) {
+        for ziel in ziele.values() {
+            for name in ABSCHNITTE {
+                abschnitt(ziel.feld(name), false);
+            }
+        }
+    }
+    fehler
+}
+
+fn pruefe_crate(
+    wurzel: &Path,
+    krate: &str,
+    workspace_deps: Option<&Wert>,
+    fehler: &mut Vec<String>,
+) {
     let dir = manifest::crate_ordner(wurzel, krate);
     let m = match manifest::lies(&dir.join("Cargo.toml")) {
         Ok(m) => m,
@@ -645,18 +821,7 @@ fn pruefe_crate(wurzel: &Path, krate: &str, fehler: &mut Vec<String>) {
             ));
         }
     }
-    if !NETZ_ERLAUBT.contains(&krate) {
-        for name in manifest::abhaengigkeits_namen(&m) {
-            if NETZ_CRATES.contains(&name.as_str())
-                || NETZ_ERLAUBT.contains(&name.as_str())
-                || NETZ_LOKAL.contains(&name.as_str())
-            {
-                fehler.push(format!(
-                    "crates/{krate}: hängt von {name} ab: Netzzugang ohne Erlaubnis"
-                ));
-            }
-        }
-    }
+    fehler.extend(pruefe_netz_abhaengigkeiten(krate, &m, workspace_deps));
     if REIN.contains(&krate) {
         for name in manifest::abhaengigkeits_namen(&m) {
             if !REIN.contains(&name.as_str()) && !RUHIG.contains(&name.as_str()) {
@@ -709,10 +874,19 @@ fn pruefe_crate(wurzel: &Path, krate: &str, fehler: &mut Vec<String>) {
 
 pub fn pruefe(wurzel: &Path) -> Vec<String> {
     let mut fehler = Vec::new();
-    match manifest::lies(&wurzel.join("Cargo.toml")) {
-        Ok(m) => fehler.extend(manifest::pruefe_workspace(&m)),
-        Err(e) => fehler.push(e),
-    }
+    let workspace = match manifest::lies(&wurzel.join("Cargo.toml")) {
+        Ok(m) => {
+            fehler.extend(manifest::pruefe_workspace(&m));
+            Some(m)
+        }
+        Err(e) => {
+            fehler.push(e);
+            None
+        }
+    };
+    let workspace_deps = workspace
+        .as_ref()
+        .and_then(|m| m.pfad(&["workspace", "dependencies"]));
     let crates_dir = wurzel.join("crates");
     for p in eintraege(&crates_dir, &mut fehler) {
         let name = p
@@ -724,7 +898,7 @@ pub fn pruefe(wurzel: &Path) -> Vec<String> {
             Ok(m) if m.file_type().is_symlink() => {
                 fehler.push(format!("crates/{name}: Link ist verboten (R24)"));
             }
-            Ok(m) if m.is_dir() => pruefe_crate(wurzel, &name, &mut fehler),
+            Ok(m) if m.is_dir() => pruefe_crate(wurzel, &name, workspace_deps, &mut fehler),
             Ok(_) => fehler.push(format!("crates/{name}: kein Crate-Ordner")),
         }
     }
@@ -985,5 +1159,97 @@ mod start_tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn auftragsstelle_hat_genau_einen_eigenen_start() {
+        let start = "Command::new(gepruefter_pfad);";
+        assert!(pruefe_starts(super::PAPIER_START, start).is_empty());
+        assert!(!pruefe_starts("depot_lauf/src/main.rs", start).is_empty());
+        assert!(!pruefe_starts(super::PAPIER_START, &format!("{start}{start}")).is_empty());
+        assert!(
+            !pruefe_starts(
+                super::PAPIER_START,
+                &format!("{start}Command::new(\"anderes-programm\");")
+            )
+            .is_empty()
+        );
+    }
+}
+
+#[cfg(test)]
+mod papier_netz_tests {
+    use super::*;
+    use crate::toml;
+
+    #[test]
+    fn sammler_abhaengigkeit_nur_fuer_die_auftragsstelle_und_ohne_alias() -> Result<(), String> {
+        let sammler =
+            toml::lies("[dependencies]\ndepot_sammler = { path = \"../depot_sammler\" }")?;
+        assert!(pruefe_netz_abhaengigkeiten(AUFTRAGS_CRATE, &sammler, None).is_empty());
+        for anderes_crate in ["depot_lauf", "depot_berater"] {
+            assert!(!pruefe_netz_abhaengigkeiten(anderes_crate, &sammler, None).is_empty());
+        }
+        let umbenannt = toml::lies(
+            "[dependencies]\nabruf = { package = \"depot_sammler\", path = \"../depot_sammler\" }",
+        )?;
+        assert!(!pruefe_netz_abhaengigkeiten(AUFTRAGS_CRATE, &umbenannt, None).is_empty());
+        let geerbt =
+            toml::lies("[target.'cfg(windows)'.dependencies]\nabruf = { workspace = true }")?;
+        let workspace =
+            toml::lies("abruf = { package = \"depot_sammler\", path = \"../depot_sammler\" }")?;
+        assert!(!pruefe_netz_abhaengigkeiten(AUFTRAGS_CRATE, &geerbt, Some(&workspace)).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn fremde_netz_abhaengigkeiten_sind_weiterhin_gesperrt() -> Result<(), String> {
+        let passend = toml::lies(
+            "[dependencies]\nibapi = { version = \"=5.3.0\", default-features = false, features = [\"sync\"] }",
+        )?;
+        assert!(pruefe_netz_abhaengigkeiten(AUFTRAGS_CRATE, &passend, None).is_empty());
+        for manifest in [
+            "[dependencies]\nibapi = \"5.3.0\"",
+            "[dependencies]\nabruf = { package = \"ibapi\", version = \"=5.3.0\", default-features = false, features = [\"sync\"] }",
+            "[dependencies]\nureq = { workspace = true }",
+            "[dependencies]\nabruf = { package = \"reqwest\", version = \"0.12\" }",
+        ] {
+            let manifest = toml::lies(manifest)?;
+            assert!(!pruefe_netz_abhaengigkeiten(AUFTRAGS_CRATE, &manifest, None).is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn direkte_und_alternative_netzwege_in_der_auftragsstelle_sind_gesperrt() {
+        let leseweg = "depot_auftrag/src/abruf.rs";
+        assert!(
+            pruefe_datei(
+                AUFTRAGS_CRATE,
+                true,
+                leseweg,
+                "use depot_sammler::ibkr::pilotstand::lies_auftrag;"
+            )
+            .is_empty()
+        );
+        for code in [
+            "use std::net::TcpStream as Draht;",
+            "use std::os::unix::net::UnixStream as Draht;",
+            "use depot_sammler::netz as Quelle;",
+            "use depot_sammler::ibkr::pilotstand::*;",
+            "use ibapi::Client as Broker; fn f() { Broker::builder(); }",
+            "use ibapi::client::blocking::Client;",
+        ] {
+            assert!(
+                !pruefe_datei(AUFTRAGS_CRATE, true, leseweg, code).is_empty(),
+                "{code}"
+            );
+        }
+        let client = "use ibapi::Client; fn f() { Client::builder(); }";
+        assert!(pruefe_datei(AUFTRAGS_CRATE, true, PAPIER_VERSAND, client).is_empty());
+        let doppelt = "use ibapi::Client; fn f() { Client::builder(); Client::builder(); }";
+        assert!(!pruefe_datei(AUFTRAGS_CRATE, true, PAPIER_VERSAND, doppelt).is_empty());
+        let direkt = "use ibapi::Client; fn f() { Client::connect(Adresse, Kennung); }";
+        assert!(!pruefe_datei(AUFTRAGS_CRATE, true, PAPIER_VERSAND, direkt).is_empty());
     }
 }

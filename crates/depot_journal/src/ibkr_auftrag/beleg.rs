@@ -34,6 +34,52 @@ pub(crate) struct Pilotstand {
     pub(super) halt: Option<Haltgrund>,
     pub(super) storno_versuch: Option<StornoKennung>,
     pub(super) storno_bestaetigt: bool,
+    pub(super) fuellstorno_teilweise: Option<bool>,
+}
+
+impl Pilotstand {
+    /// Erkennt auch einen Abbruch zwischen dem dauerhaft belegten Storno und dem Haltbeleg.
+    pub(super) fn fuellstorno_halt(&self) -> Option<Haltgrund> {
+        let teilgefuellt = self.fuellstorno_teilweise?;
+        if !self.storno_bestaetigt {
+            return Some(Haltgrund::FuellprobeStornoUnbestaetigt);
+        }
+        (teilgefuellt
+            || self
+                .abgleich
+                .as_ref()
+                .is_some_and(|a| a.status == KontoStatus::Storniert && !a.ausfuehrungen.is_empty()))
+        .then_some(Haltgrund::FuellprobeTeilfuellung)
+    }
+
+    pub(super) fn fuellstorno_halt_offen(&self) -> bool {
+        self.fuellstorno_halt().is_some()
+            && !self
+                .halt
+                .is_some_and(|grund| grund.fuellprobe_dauerhaft() || grund.endgueltig())
+    }
+
+    pub(super) fn halt_nach_abgleich(&self, abgleich: &Abgleich) -> Option<Haltgrund> {
+        self.halt
+            .filter(|grund| grund.fuellprobe_dauerhaft())
+            .or_else(|| abgleich.probenhalt(self.versand.probe))
+    }
+
+    fn bestaetige_fuellstorno(&mut self, kennung: &StornoKennung) -> Result<(), String> {
+        if self.storno_bestaetigt
+            || self.halt.is_some()
+            || self.storno_versuch.as_ref() != Some(kennung)
+            || !self.fuellstorno_teilweise.is_some_and(|teilgefuellt| {
+                self.abgleich
+                    .as_ref()
+                    .is_some_and(|a| a.terminale_fuellstorno_antwort(teilgefuellt))
+            })
+        {
+            return Err("Eigener Füllstorno oder vollständiger terminaler Abgleich fehlt".into());
+        }
+        self.storno_bestaetigt = true;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +104,18 @@ pub(super) struct Abgleich {
 impl Abgleich {
     pub(super) fn storno_ohne_fuellung(&self) -> bool {
         self.status == KontoStatus::Storniert && self.ausfuehrungen.is_empty()
+    }
+
+    pub(super) fn status(&self) -> KontoStatus {
+        self.status
+    }
+
+    fn terminale_fuellstorno_antwort(&self, teilgefuellt: bool) -> bool {
+        match self.status {
+            KontoStatus::Gefuellt => true,
+            KontoStatus::Storniert => !teilgefuellt || !self.ausfuehrungen.is_empty(),
+            _ => false,
+        }
     }
 
     pub(super) fn probenhalt(&self, probe: Probe) -> Option<Haltgrund> {
@@ -235,8 +293,13 @@ pub(super) enum Eintrag {
     StornoGesendet {
         nr: u64,
         kennung: StornoKennung,
+        teilgefuellt: Option<bool>,
     },
     StornoBestaetigt {
+        nr: u64,
+        kennung: StornoKennung,
+    },
+    FuellstornoAntwort {
         nr: u64,
         kennung: StornoKennung,
     },
@@ -264,11 +327,23 @@ impl Eintrag {
                 format!("kennung;{nr};{broker_id};{zeit}")
             }
             Self::Halt { nr, grund } => format!("halt;{nr};{}", grund.text()),
-            Self::StornoGesendet { nr, kennung } | Self::StornoBestaetigt { nr, kennung } => {
-                let art = if matches!(self, Self::StornoGesendet { .. }) {
-                    "storno-gesendet"
-                } else {
-                    "storno-bestaetigt"
+            Self::StornoGesendet { nr, kennung, .. }
+            | Self::StornoBestaetigt { nr, kennung }
+            | Self::FuellstornoAntwort { nr, kennung } => {
+                let art = match self {
+                    Self::StornoGesendet {
+                        teilgefuellt: None, ..
+                    } => "storno-gesendet",
+                    Self::StornoGesendet {
+                        teilgefuellt: Some(false),
+                        ..
+                    } => "storno-gesendet-offen",
+                    Self::StornoGesendet {
+                        teilgefuellt: Some(true),
+                        ..
+                    } => "storno-gesendet-teilgefuellt",
+                    Self::StornoBestaetigt { .. } => "storno-bestaetigt",
+                    _ => "fuellstorno-antwort",
                 };
                 format!(
                     "{art};{nr};{};{};{};{};{}",
@@ -335,7 +410,11 @@ impl Eintrag {
                 grund: Haltgrund::lies(grund)?,
             }),
             [
-                art @ ("storno-gesendet" | "storno-bestaetigt"),
+                art @ ("storno-gesendet"
+                | "storno-gesendet-offen"
+                | "storno-gesendet-teilgefuellt"
+                | "storno-bestaetigt"
+                | "fuellstorno-antwort"),
                 nr,
                 konto,
                 referenz,
@@ -351,10 +430,21 @@ impl Eintrag {
                     api_order_id: api_order_id.parse().ok()?,
                     client_id: client_id.parse().ok()?,
                 };
-                Some(if *art == "storno-gesendet" {
-                    Self::StornoGesendet { nr, kennung }
-                } else {
-                    Self::StornoBestaetigt { nr, kennung }
+                Some(match *art {
+                    "storno-gesendet" => Self::StornoGesendet {
+                        nr,
+                        kennung,
+                        teilgefuellt: None,
+                    },
+                    "storno-gesendet-offen" | "storno-gesendet-teilgefuellt" => {
+                        Self::StornoGesendet {
+                            nr,
+                            kennung,
+                            teilgefuellt: Some(*art == "storno-gesendet-teilgefuellt"),
+                        }
+                    }
+                    "storno-bestaetigt" => Self::StornoBestaetigt { nr, kennung },
+                    _ => Self::FuellstornoAntwort { nr, kennung },
                 })
             }
             ["abgleich", nr, id, status, bargeld, bestand, ausfuehrungen] => {
@@ -382,7 +472,8 @@ impl Eintrag {
             Self::Kennung { nr, .. }
             | Self::Halt { nr, .. }
             | Self::StornoGesendet { nr, .. }
-            | Self::StornoBestaetigt { nr, .. } => *nr,
+            | Self::StornoBestaetigt { nr, .. }
+            | Self::FuellstornoAntwort { nr, .. } => *nr,
             Self::Abgleich(a) => a.nr,
         }
     }
@@ -437,6 +528,8 @@ impl Haltgrund {
             Self::Korrektur => "korrektur",
             Self::Widerspruch => "widerspruch",
             Self::StornoprobeAusgefuehrt => "stornoprobe-ausgefuehrt",
+            Self::FuellprobeTeilfuellung => "fuellprobe-teilfuellung",
+            Self::FuellprobeStornoUnbestaetigt => "fuellprobe-storno-unbestaetigt",
         }
     }
 
@@ -449,6 +542,8 @@ impl Haltgrund {
             Self::Korrektur,
             Self::Widerspruch,
             Self::StornoprobeAusgefuehrt,
+            Self::FuellprobeTeilfuellung,
+            Self::FuellprobeStornoUnbestaetigt,
         ]
         .into_iter()
         .find(|grund| grund.text() == text)
@@ -541,6 +636,7 @@ fn belege_versand(stand: &mut Stand, versand: Versand) -> Result<(), String> {
             halt: None,
             storno_versuch: None,
             storno_bestaetigt: false,
+            fuellstorno_teilweise: None,
         },
     );
     Ok(())
@@ -582,17 +678,27 @@ pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
             pilot.broker = Some((broker_id, angelegt));
         }
         Eintrag::Halt { grund, .. } => {
-            if pilot.halt == Some(grund) {
-                return Err("IBKR-Halt bereits belegt".into());
+            if pilot.halt == Some(grund)
+                || grund.fuellprobe_dauerhaft() && pilot.versand.probe != Probe::Fuellung
+                || pilot.halt.is_some_and(Haltgrund::fuellprobe_dauerhaft) && !grund.endgueltig()
+            {
+                return Err("IBKR-Halt bereits belegt oder für diese Probe unzulässig".into());
             }
             if lage.zustand == Z::Gesendet {
                 stand.melde(nr, &Meldung::Unbekannt, None)?;
             }
             pilot.halt = Some(grund);
         }
-        Eintrag::StornoGesendet { kennung, .. } => {
-            if pilot.versand.probe != Probe::Storno
-                || lage.zustand != Z::Angenommen
+        Eintrag::StornoGesendet {
+            kennung,
+            teilgefuellt,
+            ..
+        } => {
+            let bereit = match teilgefuellt {
+                None => pilot.versand.probe == Probe::Storno && lage.zustand == Z::Angenommen,
+                Some(_) => pilot.versand.probe == Probe::Fuellung && lage.zustand == Z::Gesendet,
+            };
+            if !bereit
                 || pilot.halt.is_some()
                 || pilot.storno_versuch.is_some()
                 || !pilot.broker.is_some_and(|(id, _)| {
@@ -602,6 +708,7 @@ pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
                 return Err("Eigener Stornoversuch passt nicht zur offenen Papierorder".into());
             }
             pilot.storno_versuch = Some(kennung);
+            pilot.fuellstorno_teilweise = teilgefuellt;
         }
         Eintrag::StornoBestaetigt { kennung, .. } => {
             if pilot.storno_bestaetigt
@@ -612,8 +719,11 @@ pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
             }
             pilot.storno_bestaetigt = true;
         }
+        Eintrag::FuellstornoAntwort { kennung, .. } => {
+            pilot.bestaetige_fuellstorno(&kennung)?;
+        }
         Eintrag::Abgleich(abgleich) => {
-            let probenhalt = abgleich.probenhalt(pilot.versand.probe);
+            let probenhalt = pilot.halt_nach_abgleich(&abgleich);
             if pilot.abgleich.as_ref() == Some(&abgleich) && pilot.halt == probenhalt {
                 return Err("IBKR-Abgleich bereits belegt".into());
             }

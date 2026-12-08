@@ -7,10 +7,12 @@ use depot_journal::ibkr_auftrag::{Brokerausfall, Kontrakt, Vorpruefung};
 use depot_journal::ibkr_kontobestaetigung;
 use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_kern::{Boerse, Cent, Datum, Grenzen, Isin, Preis, Zeitpunkt};
-use depot_sammler::ibkr::{kursprobe, leerstand, pilotstand};
+use depot_sammler::ibkr::kursprobe::pruefe_kontrakt;
+use depot_sammler::ibkr::leerstand;
+use depot_sammler::ibkr::pilotstand::exakt_papierkonto;
 use ibapi::Client;
 use ibapi::contracts::{Contract, ContractDetails, tick_types::TickType};
-use ibapi::market_data::{IgnoreSize, MarketDataType, realtime::TickTypes};
+use ibapi::market_data::{MarketDataType, realtime::TickTypes};
 use ibapi::subscriptions::SubscriptionItem;
 
 const FRIST: Duration = Duration::from_secs(15);
@@ -88,40 +90,51 @@ fn merke_eindeutig<T: Copy + Eq>(
 #[derive(Default)]
 struct Schnappschuss {
     typ: Option<MarketDataType>,
+    geld: Option<Cent>,
+    brief: Option<Cent>,
     letzter: Option<Cent>,
     schluss: Option<Cent>,
     handelszeit: Option<Zeitpunkt>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct Kurse {
+    geld: Cent,
+    brief: Cent,
+    letzter: Cent,
+    schluss: Cent,
+    handelszeit: Zeitpunkt,
+}
+
 impl Schnappschuss {
     fn preis(&mut self, tick: &TickType, preis: f64) -> Result<(), Brokerausfall> {
         match tick {
-            TickType::Last => merke_eindeutig(&mut self.letzter, kurs_in_cent(preis)?),
-            TickType::Close => merke_eindeutig(&mut self.schluss, kurs_in_cent(preis)?),
-            TickType::DelayedLast | TickType::DelayedClose => Err(DATEN),
+            TickType::DelayedBid => merke_eindeutig(&mut self.geld, kurs_in_cent(preis)?),
+            TickType::DelayedAsk => merke_eindeutig(&mut self.brief, kurs_in_cent(preis)?),
+            TickType::DelayedLast => merke_eindeutig(&mut self.letzter, kurs_in_cent(preis)?),
+            TickType::DelayedClose => merke_eindeutig(&mut self.schluss, kurs_in_cent(preis)?),
+            TickType::Bid | TickType::Ask | TickType::Last | TickType::Close => Err(DATEN),
             _ => Ok(()),
         }
     }
 
     fn melde(&mut self, tick: TickTypes) -> Result<(), Brokerausfall> {
         match tick {
-            TickTypes::MarketDataType(MarketDataType::Realtime) => {
-                merke_eindeutig(&mut self.typ, MarketDataType::Realtime)
+            TickTypes::MarketDataType(MarketDataType::Delayed) => {
+                merke_eindeutig(&mut self.typ, MarketDataType::Delayed)
             }
             TickTypes::MarketDataType(_) => Err(DATEN),
             TickTypes::Price(preis) => self.preis(&preis.tick_type, preis.price),
             TickTypes::PriceSize(preis) => self.preis(&preis.price_tick_type, preis.price),
-            TickTypes::String(text) if text.tick_type == TickType::LastTimestamp => {
+            TickTypes::String(text) if text.tick_type == TickType::DelayedLastTimestamp => {
                 let sekunden = text.value.parse().map_err(|_| DATEN)?;
                 let zeit = Zeitpunkt::aus_sekunden(sekunden).ok_or(DATEN)?;
                 merke_eindeutig(&mut self.handelszeit, zeit)
             }
-            TickTypes::String(text) if text.tick_type == TickType::DelayedLastTimestamp => {
-                Err(DATEN)
-            }
+            TickTypes::String(text) if text.tick_type == TickType::LastTimestamp => Err(DATEN),
             TickTypes::Generic(tick)
-                if tick.tick_type == TickType::DelayedHalted
-                    || (tick.tick_type == TickType::Halted
+                if tick.tick_type == TickType::Halted
+                    || (tick.tick_type == TickType::DelayedHalted
                         && tick.value.partial_cmp(&0.0) != Some(std::cmp::Ordering::Equal)) =>
             {
                 Err(DATEN)
@@ -130,26 +143,31 @@ impl Schnappschuss {
         }
     }
 
-    fn vollstaendig(&self) -> Result<(Cent, Cent, Zeitpunkt), Brokerausfall> {
-        if self.typ != Some(MarketDataType::Realtime) {
+    fn vollstaendig(&self) -> Result<Kurse, Brokerausfall> {
+        if self.typ != Some(MarketDataType::Delayed) {
             return Err(DATEN);
         }
-        Ok((
-            self.letzter.ok_or(DATEN)?,
-            self.schluss.ok_or(DATEN)?,
-            self.handelszeit.ok_or(DATEN)?,
-        ))
+        let schluss = self.schluss.ok_or(Brokerausfall::VortagesschlussFehlt)?;
+        let geld = self.geld.ok_or(Brokerausfall::GeldOderBriefkursFehlt)?;
+        let brief = self.brief.ok_or(Brokerausfall::GeldOderBriefkursFehlt)?;
+        if geld > brief {
+            return Err(DATEN);
+        }
+        Ok(Kurse {
+            geld,
+            brief,
+            letzter: self.letzter.ok_or(DATEN)?,
+            schluss,
+            handelszeit: self.handelszeit.ok_or(DATEN)?,
+        })
     }
 }
 
-fn echtzeit_kurse(
-    client: &Client,
-    kontrakt: &Contract,
-) -> Result<(Cent, Cent, Zeitpunkt), Brokerausfall> {
+fn verzoegerte_kurse(client: &Client, kontrakt: &Contract) -> Result<Kurse, Brokerausfall> {
     client
-        .switch_market_data_type(MarketDataType::Realtime)
+        .switch_market_data_type(MarketDataType::Delayed)
         .map_err(|_| GATEWAY)?;
-    // Ein regulärer Snapshot nutzt die bereits verfügbare Marktdatenberechtigung.
+    // Ein regulärer Snapshot wie bei der lesenden Kursprobe. Alle Kurse stammen aus dieser Anfrage.
     let abo = client
         .market_data(kontrakt)
         .snapshot()
@@ -167,39 +185,11 @@ fn echtzeit_kurse(
                 return erfasst.vollstaendig();
             }
             Some(Ok(SubscriptionItem::Data(tick))) => erfasst.melde(tick)?,
+            Some(Ok(SubscriptionItem::Notice(hinweis))) if hinweis.code == 10_167 => {}
             Some(Ok(SubscriptionItem::Notice(_))) => return Err(DATEN),
             Some(Err(_)) | None => return Err(GATEWAY),
         }
     }
-}
-
-fn geld_brief(
-    client: &Client,
-    kontrakt: &Contract,
-) -> Result<(Cent, Cent, Zeitpunkt), Brokerausfall> {
-    // Tick-by-Tick liefert eine gemeinsame Zeit für Geld- und Briefkurs.
-    let abo = client
-        .tick_by_tick(kontrakt, 0)
-        .bid_ask(IgnoreSize::No)
-        .map_err(|_| GATEWAY)?;
-    let tick = match abo.next_timeout(FRIST) {
-        Some(Ok(SubscriptionItem::Data(tick))) => tick,
-        Some(Ok(SubscriptionItem::Notice(_))) => return Err(DATEN),
-        Some(Err(_)) | None => return Err(GATEWAY),
-    };
-    if !tick.bid_size.is_finite()
-        || !tick.ask_size.is_finite()
-        || tick.bid_size <= 0.0
-        || tick.ask_size <= 0.0
-    {
-        return Err(DATEN);
-    }
-    let zeit = Zeitpunkt::aus_sekunden(tick.time.unix_timestamp()).ok_or(DATEN)?;
-    Ok((
-        kurs_in_cent(tick.bid_price)?,
-        kurs_in_cent(tick.ask_price)?,
-        zeit,
-    ))
 }
 
 fn frisch(zeit: Zeitpunkt, gateway: Zeitpunkt) -> bool {
@@ -218,9 +208,9 @@ pub(crate) fn vorpruefen(
     let tag = jetzt.frankfurt_tag().ok_or(DATEN)?;
     let profil = ibkr_kontobestaetigung::lesen(papier).map_err(|_| DATEN)?;
     profil.filter(|beleg| *beleg <= tag).ok_or(DATEN)?;
-    pilotstand::exakt_papierkonto(client, papier).map_err(|_| DATEN)?;
+    exakt_papierkonto(client, papier).map_err(|_| DATEN)?;
     let gateway_beginn = gateway_uhr(client)?;
-    let details = kursprobe::pruefe_kontrakt(client, papier, isin).map_err(|_| DATEN)?;
+    let details = pruefe_kontrakt(client, papier, isin).map_err(|_| DATEN)?;
     let kon = &details.contract;
     if !matches!(kon.primary_exchange.0.as_str(), "IBIS" | "IBIS2")
         || !details.valid_exchanges.iter().any(|wert| wert == "SMART")
@@ -232,26 +222,21 @@ pub(crate) fn vorpruefen(
     in_broker_sitzung(&details, gateway_beginn).ok_or(DATEN)?;
     let mut kontrakt = kon.clone();
     kontrakt.exchange = "SMART".into();
-    let (letzter_kurs, vortagesschluss, handelszeit) = echtzeit_kurse(client, &kontrakt)?;
-    let (geld, brief, quotenzeit) = geld_brief(client, &kontrakt)?;
+    let kurse = verzoegerte_kurse(client, &kontrakt)?;
     let (auszug, abgerechnet, verfuegbar) = leerstand(client, papier).map_err(|_| DATEN)?;
     let gateway_ende = gateway_uhr(client)?;
     if !client.is_connected()
         || gateway_beginn > gateway_ende
         || gateway_beginn.frankfurt_tag() != Some(tag)
         || gateway_ende.frankfurt_tag() != Some(tag)
-        || !frisch(handelszeit, gateway_ende)
-        || !frisch(quotenzeit, gateway_ende)
-        || quotenzeit < gateway_beginn
-        || geld > brief
+        || !frisch(kurse.handelszeit, gateway_ende)
         || abgerechnet.is_none()
         || verfuegbar.is_none()
     {
         return Err(DATEN);
     }
     in_broker_sitzung(&details, gateway_ende).ok_or(DATEN)?;
-    in_broker_sitzung(&details, handelszeit).ok_or(DATEN)?;
-    in_broker_sitzung(&details, quotenzeit).ok_or(DATEN)?;
+    in_broker_sitzung(&details, kurse.handelszeit).ok_or(DATEN)?;
     Ok((
         Vorpruefung {
             konto: papier.konto().into(),
@@ -270,12 +255,12 @@ pub(crate) fn vorpruefen(
                 waehrung: kontrakt.currency.0.clone(),
                 routing: LANGFRIST.routing.into(),
                 fortlaufender_handel: true,
-                letzter_kurs,
-                vortagesschluss,
-                geld,
-                brief,
-                // Das schwächste Glied bleibt für die Altersgrenze maßgeblich.
-                abruf: handelszeit.min(quotenzeit),
+                letzter_kurs: kurse.letzter,
+                vortagesschluss: kurse.schluss,
+                geld: kurse.geld,
+                brief: kurse.brief,
+                // Tick 88 nennt die Handelszeit des letzten Kurses, keine eigene Zeit je Quote.
+                abruf: kurse.handelszeit,
             },
         },
         kontrakt,
@@ -288,40 +273,51 @@ mod tests {
     use ibapi::market_data::realtime::{TickPrice, TickString};
 
     #[test]
-    fn snapshot_erfordert_echtzeit_und_eindeutigen_letzten_kurs() -> Result<(), Brokerausfall> {
+    fn snapshot_verlangt_verzoegerte_kurse_und_eine_eindeutige_handelszeit()
+    -> Result<(), Brokerausfall> {
         let mut stand = Schnappschuss::default();
-        let letzter = |preis| {
+        let tick = |tick_type, preis| {
             TickTypes::Price(TickPrice {
-                tick_type: TickType::Last,
+                tick_type,
                 price: preis,
                 ..TickPrice::default()
             })
         };
-        stand.melde(letzter(50.0))?;
-        stand.melde(letzter(50.0))?;
-        stand.melde(TickTypes::Price(TickPrice {
-            tick_type: TickType::Close,
-            price: 49.0,
-            ..TickPrice::default()
-        }))?;
-        let sekunden = "1796721000";
+        stand.melde(tick(TickType::DelayedLast, 50.0))?;
+        stand.melde(tick(TickType::DelayedLast, 50.0))?;
+        stand.melde(tick(TickType::DelayedBid, 49.99))?;
         assert_eq!(stand.vollstaendig(), Err(DATEN));
         stand.melde(TickTypes::String(TickString {
-            tick_type: TickType::LastTimestamp,
-            value: sekunden.into(),
+            tick_type: TickType::DelayedLastTimestamp,
+            value: "1796721000".into(),
         }))?;
-        assert_eq!(stand.vollstaendig(), Err(DATEN));
-        stand.melde(TickTypes::MarketDataType(MarketDataType::Realtime))?;
+        stand.melde(TickTypes::MarketDataType(MarketDataType::Delayed))?;
+        assert_eq!(
+            stand.vollstaendig(),
+            Err(Brokerausfall::VortagesschlussFehlt)
+        );
+        stand.melde(tick(TickType::DelayedClose, 49.0))?;
+        assert_eq!(
+            stand.vollstaendig(),
+            Err(Brokerausfall::GeldOderBriefkursFehlt)
+        );
+        stand.melde(tick(TickType::DelayedAsk, 50.01))?;
         let erwartet = Zeitpunkt::aus_sekunden(1_796_721_000).ok_or(DATEN)?;
         assert_eq!(
             stand.vollstaendig(),
-            Ok((Cent(5_000), Cent(4_900), erwartet))
+            Ok(Kurse {
+                geld: Cent(4_999),
+                brief: Cent(5_001),
+                letzter: Cent(5_000),
+                schluss: Cent(4_900),
+                handelszeit: erwartet,
+            })
         );
-        assert_eq!(stand.melde(letzter(50.1)), Err(DATEN));
-        assert_eq!(
-            stand.melde(TickTypes::MarketDataType(MarketDataType::Delayed)),
-            Err(DATEN)
-        );
+        assert_eq!(stand.melde(tick(TickType::DelayedLast, 50.1)), Err(DATEN));
+        assert_eq!(stand.melde(tick(TickType::Bid, 49.99)), Err(DATEN));
+        for typ in [MarketDataType::Realtime, MarketDataType::DelayedFrozen] {
+            assert_eq!(stand.melde(TickTypes::MarketDataType(typ)), Err(DATEN));
+        }
         Ok(())
     }
 

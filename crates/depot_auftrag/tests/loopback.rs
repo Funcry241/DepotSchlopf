@@ -1,4 +1,5 @@
-//! Papiersitzung mit lokalem synthetischem Broker und gepinntem IBKR-Transport.
+//! Pinnt den IBKR-Transport mit einem lokalen synthetischen Testbroker.
+//! Die ephemere Adresse geht ausschließlich an den Testclient.
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -7,15 +8,18 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use depot_kern::ibkr_papier::KONTO_DATEI;
-use ibapi::{IncomingMessages, OutgoingMessages};
-
-use super::{Brokerausfall, CLIENT_ID, Client, OrderStatusKind, StornoKennung, Versand};
 use depot_journal::bereich::{Bereich, Papier};
+use depot_journal::bereichshalt;
+use depot_kern::ibkr_papier::KONTO_DATEI;
+use ibapi::orders::{CancelOrder, OrderStatusKind};
+use ibapi::subscriptions::SubscriptionItem;
+use ibapi::{Client, IncomingMessages, OutgoingMessages};
 
 const FRIST: Duration = Duration::from_secs(5);
 const KONTO: &str = "DU12345";
+const CLIENT_ID: i32 = 357;
 const ORDER: u8 = 42;
+const DAUERHAFTE_ORDER_ID: i64 = 4_711;
 const PROTO_KENNER: i32 = 200;
 
 struct Testdaten(PathBuf);
@@ -32,16 +36,9 @@ impl Testdaten {
         Ok(Self(pfad))
     }
 
-    fn sitzung(&self, adresse: SocketAddr) -> io::Result<Versand> {
+    fn papierkonto(&self) -> io::Result<Bereich<Papier>> {
         std::fs::write(self.0.join(KONTO_DATEI), KONTO)?;
-        let papier = Bereich::<Papier>::laden(&self.0).map_err(io::Error::other)?;
-        let client = Client::builder()
-            .address(adresse.to_string())
-            .client_id(CLIENT_ID)
-            .max_reconnect_attempts(0)
-            .connect()
-            .map_err(io::Error::other)?;
-        Versand::aus_client(papier, client).map_err(fehler)
+        Bereich::<Papier>::laden(&self.0).map_err(io::Error::other)
     }
 }
 
@@ -51,8 +48,13 @@ impl Drop for Testdaten {
     }
 }
 
-fn fehler(fehler: Brokerausfall) -> io::Error {
-    io::Error::other(format!("{fehler:?}"))
+fn testclient(adresse: SocketAddr) -> io::Result<Client> {
+    Client::builder()
+        .address(adresse.to_string())
+        .client_id(CLIENT_ID)
+        .max_reconnect_attempts(0)
+        .connect()
+        .map_err(io::Error::other)
 }
 
 fn rahmen(strom: &mut TcpStream, inhalt: &[u8]) -> io::Result<()> {
@@ -123,17 +125,19 @@ fn keine_weitere_nachricht(strom: &mut TcpStream) -> io::Result<()> {
 #[test]
 fn echtkonto_nach_handschlag_verriegelt_den_papierport_vor_dem_schreibaufruf() -> io::Result<()> {
     let daten = Testdaten::neu()?;
+    let papier = daten.papierkonto()?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let adresse = listener.local_addr()?;
     let broker =
         thread::spawn(move || keine_weitere_nachricht(&mut handschlag(&listener, "U12345")?));
 
-    let sitzung = daten.sitzung(adresse)?;
-    assert_eq!(sitzung.pruefe_konto(), Err(Brokerausfall::Unvollstaendig));
-    let nothalt =
-        depot_journal::bereichshalt::ist_kontoverwechslung(&daten.0).map_err(io::Error::other)?;
-    assert!(nothalt);
-    drop(sitzung);
+    let client = testclient(adresse)?;
+    let konten = client.managed_accounts().map_err(io::Error::other)?;
+    assert_eq!(konten, ["U12345"]);
+    assert!(bereichshalt::pruefe_gatewaykonten(papier.daten(), papier.port(), &konten).is_err());
+    assert!(bereichshalt::ist_kontoverwechslung(papier.daten()).map_err(io::Error::other)?);
+    assert!(bereichshalt::pruefe(papier.daten(), papier.daten()).is_err());
+    drop(client);
     broker
         .join()
         .map_err(|_| io::Error::other("Testbroker fehlgeschlagen"))?
@@ -142,6 +146,7 @@ fn echtkonto_nach_handschlag_verriegelt_den_papierport_vor_dem_schreibaufruf() -
 #[test]
 fn liest_bestaetigten_einzelstorno_aus_realem_loopback_transport() -> io::Result<()> {
     let daten = Testdaten::neu()?;
+    let papier = daten.papierkonto()?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let adresse = listener.local_addr()?;
     let broker = thread::spawn(move || {
@@ -166,27 +171,37 @@ fn liest_bestaetigten_einzelstorno_aus_realem_loopback_transport() -> io::Result
         keine_weitere_nachricht(&mut strom)
     });
 
-    let sitzung = daten.sitzung(adresse)?;
-    sitzung.pruefe_konto().map_err(fehler)?;
-    let api_order_id = sitzung.client.next_order_id();
+    let client = testclient(adresse)?;
+    let konten = client.managed_accounts().map_err(io::Error::other)?;
+    bereichshalt::pruefe_gatewaykonten(papier.daten(), papier.port(), &konten)
+        .map_err(io::Error::other)?;
+    bereichshalt::pruefe(papier.daten(), papier.daten()).map_err(io::Error::other)?;
+    assert_eq!(konten, [papier.konto()]);
+    assert_eq!(client.client_id(), CLIENT_ID);
+    let api_order_id = client.next_order_id();
     assert_eq!(api_order_id, i32::from(ORDER));
-    let kennung = StornoKennung {
-        konto: KONTO.into(),
-        referenz: "c1-0123456789abcdef01234567".into(),
-        broker_id: 4_711,
-        api_order_id,
-        client_id: CLIENT_ID,
-    };
-    let abo = sitzung
-        .client
+    let abo = client
         .cancel_order(api_order_id, "")
         .map_err(io::Error::other)?;
-    let beleg = sitzung.storno_lesen(&abo, &kennung, 5).map_err(fehler)?;
-    assert_eq!(beleg.kennung, kennung);
-    assert_eq!(beleg.zustand, OrderStatusKind::Cancelled);
-    assert_eq!(beleg.ausgefuehrt, 0);
+    let Some(Ok(SubscriptionItem::Notice(hinweis))) = abo.next_timeout(FRIST) else {
+        return Err(io::Error::other("IBKR-Stornohinweis fehlt"));
+    };
+    assert!(hinweis.is_cancellation());
+    assert_eq!(hinweis.code, 202);
+    assert_eq!(hinweis.request_id, Some(api_order_id));
+    let Some(Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(status)))) =
+        abo.next_timeout(FRIST)
+    else {
+        return Err(io::Error::other("IBKR-Endstatus fehlt"));
+    };
+    assert_eq!(status.order_id, api_order_id);
+    assert_eq!(status.perm_id, DAUERHAFTE_ORDER_ID);
+    assert_eq!(status.client_id, CLIENT_ID);
+    assert_eq!(status.status, OrderStatusKind::Cancelled);
+    assert_eq!(status.filled.to_string(), "0");
+    assert_eq!(status.remaining.to_string(), "5");
     drop(abo);
-    drop(sitzung);
+    drop(client);
     broker
         .join()
         .map_err(|_| io::Error::other("Testbroker fehlgeschlagen"))?

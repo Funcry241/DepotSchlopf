@@ -6,15 +6,21 @@ Die C2-Proben laufen über die Auftragsstelle im aktiven, geprüften DepotSchlop
 
 - IB Gateway im Papiermodus anmelden. API-Socketzugriff auf Port 4002 und Einzelaufträge für das Papierkonto zulassen. Die Auftragsstelle verwendet Client-ID 357.
 - In DepotSchlopf das passende Papierkonto und dessen vier Kontomerkmale bestätigen. Derselbe Programmstand braucht einen erfolgreichen, frischen Papierabgleich für den laufenden Dienststart.
-- Die Probe findet im fortlaufenden Xetra-Handel statt. Das Gateway muss für den aufgelösten EUR-Kontrakt aktuelle Kurse samt Handelszeiten liefern. Kostenpflichtige regulatorische Snapshots sind abgeschaltet.
+- Die Probe findet im fortlaufenden Xetra-Handel statt. Der verzögerte Snapshot muss für den aufgelösten EUR-Kontrakt Geldkurs, Briefkurs, letzten Handel, Vortagesschluss und Zeitstempel dieses Handels liefern. Der letzte Handel darf höchstens 1.200 Sekunden zurückliegen. Fehlt der Vortagesschluss, stoppt die Vorprüfung. Die lesende Kursprobe liefert den Rohbeleg vor dem ersten Versand.
 - ISIN, Stückzahl und Limit in Cent vor dem Start prüfen. Die Grenze des festgeschriebenen Langfristprofils gilt für beide Käufe.
 
 ## Probe und Wiederanlauf
 
 | Aktion | Aufruf | Auswertung |
 |---|---|---|
-| Einzelstorno | `run.cmd ibkr papier probe storno <ISIN> <Stück> <Limit-Cent> --papier-bestaetigt` | Das Limit liegt unter dem aktuellen Geldkurs. Vor dem Storno wird der eigene Versuch mit Konto, Orderreferenz, permanenter ID, API-Order-ID und Client-ID gesichert. Eine Stornobestätigung zählt aus derselben Sitzung mit passender kompletter Ordersicht. |
-| Füllprobe | `run.cmd ibkr papier probe fuellung <ISIN> <Stück> <Limit-Cent> --papier-bestaetigt` | Die Füllprobe setzt ein bestätigtes Storno ohne Ausführung voraus. Ihr Limit erreicht den aktuellen Briefkurs. Ausführungen werden erst mit den zugeordneten Euro-Gebühren gebucht. |
-| Wiederanlauf | `run.cmd ibkr papier probe wiederanlauf` | Der bestehende Versuch wird lesend abgeglichen. Der spätere Status `Cancelled` allein bestätigt den früheren eigenen Storno nicht. Ein bereits belegter Versandversuch wird nie wiederholt. |
+| Einzelstorno | `run.cmd ibkr papier probe storno <ISIN> <Stück> <Limit-Cent> --papier-bestaetigt` | Das Limit liegt unter dem verzögerten Geldkurs. Vor dem Storno wird der eigene Versuch mit Konto, Orderreferenz, permanenter ID, API-Order-ID und Client-ID gesichert. Die Stornobestätigung braucht dieselbe Sitzung und eine vollständige Ordersicht. |
+| Füllprobe | `run.cmd ibkr papier probe fuellung <ISIN> <Stück> <Limit-Cent> --papier-bestaetigt` | Voraussetzung ist ein bestätigtes Storno ohne Ausführung. Das Limit erreicht den verzögerten Briefkurs und liegt innerhalb des festgeschriebenen Korridors um den letzten Kurs. Ab dem Sendeaufruf hat die Probe 15 Sekunden bis zur Stornoentscheidung. |
+| Wiederanlauf | `run.cmd ibkr papier probe wiederanlauf` | Der bestehende Versuch wird ausschließlich lesend abgeglichen. Ein später belegtes Storno klärt den Auftrag im Wiederanlauf. Die Aufhebung des Halts erfolgt über den geführten Weg. |
+
+Eine Vollfüllung beendet das Füllfenster. Steht der Auftrag bei Fristende eindeutig fest, storniert dieselbe Sitzung ihn einmalig. Für die Stornobestätigung gelten weitere 15 Sekunden. Ein belegter Storno ohne Ausführung ergibt „Nicht gefüllt“.
+
+Liegt der verzögerte Briefkurs außerhalb des festgeschriebenen Korridors um den letzten Kurs, stoppt die Füllprobe in der Vorprüfung.
+
+Bei Teilfüllung storniert dieselbe Sitzung die eindeutig zugeordnete Restmenge einmalig. Danach folgt Halt. Fehlt die Bestätigung, prüfe die möglicherweise offene Restorder im IBKR Client Portal. Fehlt schon die eindeutige Auftragsidentität, folgen Halt und lesender Abgleich. Ausführungen werden mit den zugeordneten Euro-Gebühren gebucht.
 
 Anschließend den kontoweiten Abschlussabgleich und die Brokerbelege sichern. Die brokerseitige Valuta und die kontoweite Sicht sind Teil des C2-Praxisnachweises. Eine geschätzte Valuta zählt dafür nicht.

@@ -6,14 +6,18 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use depot_journal::bereich::{Bereich, Papier};
-use depot_journal::ibkr_auftrag::{Brokerorder, Haltgrund, Papierpilot, Pilotabfrage, Pilotfehler};
+use depot_journal::ibkr_auftrag::{
+    Ausfuehrungsnachweis, Brokerorder, Haltgrund, Papierpilot, Pilotabfrage, Pilotfehler,
+    Praxisprobe, StornoKennung,
+};
 use depot_journal::{AuftragsZustand, Journal, KontoStatus, Kontoauszug, Stand};
 use depot_kern::{Isin, Zeitpunkt};
 use depot_regelwerk::Richtung;
 use ibapi::Client;
 use ibapi::client::blocking::{NoticeStream, Subscription};
 use ibapi::orders::{
-    Action, ExecutionFilter, Executions, OrderStatusKind, OrderUpdate, Orders, TimeInForce,
+    Action, ExecutionFilter, Executions, OrderStatus, OrderStatusKind, OrderUpdate, Orders,
+    TimeInForce,
 };
 use ibapi::subscriptions::SubscriptionItem;
 
@@ -26,22 +30,35 @@ const SITZUNG: &str = "Die Gateway-Sitzung blieb beim Abruf nicht durchgehend be
 const GEAENDERT: &str = "Die aktuelle Papierprobe hat sich während des Abrufs geändert.";
 const ORDER_GEAENDERT: &str = "Die Order hat sich während des Abrufs geändert. Erneut abgleichen.";
 
-fn probe(stand: &Stand, konto: &str) -> Result<(Pilotabfrage, Isin), &'static str> {
-    let abfrage = stand
-        .pilotabfrage(konto)?
-        .ok_or("Im aktuellen Papierjournal ist keine versendete Probe belegt.")?;
-    let isin = stand
-        .auftrag(abfrage.nr)
-        .ok_or("Pilotauftrag fehlt.")?
-        .beleg
-        .isin
-        .clone();
-    Ok((abfrage, isin))
+#[derive(PartialEq, Eq)]
+struct Abgleichsauftrag {
+    abfrage: Pilotabfrage,
+    isin: Isin,
+    fuellstorno: Option<StornoKennung>,
 }
 
-fn suche(pfad: &Path, konto: &str) -> Result<(Pilotabfrage, Isin), &'static str> {
-    Journal::pruefe_lesend(pfad, |stand| probe(stand, konto))
-        .map_err(|_| "Das Papierjournal ist nicht lesbar.")?
+impl Abgleichsauftrag {
+    fn aus_stand(stand: &Stand, konto: &str) -> Result<Self, &'static str> {
+        let abfrage = stand
+            .pilotabfrage(konto)?
+            .ok_or("Im aktuellen Papierjournal ist keine versendete Probe belegt.")?;
+        let isin = stand
+            .auftrag(abfrage.nr)
+            .ok_or("Pilotauftrag fehlt.")?
+            .beleg
+            .isin
+            .clone();
+        Ok(Self {
+            abfrage,
+            isin,
+            fuellstorno: stand.pilot_fuellstornokennung(konto).cloned(),
+        })
+    }
+
+    fn lesen(pfad: &Path, konto: &str) -> Result<Self, &'static str> {
+        Journal::pruefe_lesend(pfad, |stand| Self::aus_stand(stand, konto))
+            .map_err(|_| "Das Papierjournal ist nicht lesbar.")?
+    }
 }
 
 fn zeit_pruefen(
@@ -82,6 +99,7 @@ fn status(
     konto: &str,
     offen: &[Orders],
     erledigt: &[Orders],
+    fuellstorno: Option<&StornoKennung>,
 ) -> Result<Statusbeleg, &'static str> {
     let mut treffer = None;
     for (sicht, abgeschlossen) in [(offen, false), (erledigt, true)] {
@@ -92,7 +110,14 @@ fn status(
             let order = &zeile.order;
             let id = u64::try_from(order.perm_id).ok().filter(|id| *id != 0);
             let referenz_passt = order.order_ref == abfrage.referenz;
-            if !referenz_passt && abfrage.broker_id.is_none_or(|soll| id != Some(soll)) {
+            if !referenz_passt
+                && abfrage.broker_id.is_none_or(|soll| id != Some(soll))
+                && fuellstorno.is_none_or(|kennung| {
+                    order.client_id != kennung.client_id
+                        || (zeile.order_id != kennung.api_order_id
+                            && order.order_id != kennung.api_order_id)
+                })
+            {
                 continue;
             }
             if !referenz_passt
@@ -109,6 +134,11 @@ fn status(
                     .limit_price
                     .and_then(|limit| super::eurocent(&limit.to_string()))
                     != Some(abfrage.limit)
+                || fuellstorno.is_some_and(|kennung| {
+                    !api_id_passt(zeile.order_id, kennung)
+                        || !api_id_passt(order.order_id, kennung)
+                        || (order.client_id != 0 && order.client_id != kennung.client_id)
+                })
             {
                 return Err(WIDERSPRUCH);
             }
@@ -125,9 +155,9 @@ fn status(
     }
     let (id, client_id, api_order_id, status) =
         treffer.ok_or("Kein eindeutiger Gateway-Status zur Papierprobe erhalten.")?;
-    if offen.iter().chain(erledigt).any(
-        |zeile| matches!(zeile, Orders::OrderStatus(s) if s.perm_id == id && s.status != *status),
-    ) {
+    if offen.iter().chain(erledigt).any(|zeile| {
+        matches!(zeile, Orders::OrderStatus(s) if statuswiderspruch(s, id, status, fuellstorno))
+    }) {
         return Err(WIDERSPRUCH);
     }
     Ok(Statusbeleg {
@@ -135,6 +165,32 @@ fn status(
         client_id,
         api_order_id,
         zustand: status.clone(),
+    })
+}
+
+fn api_id_passt(order_id: i32, kennung: &StornoKennung) -> bool {
+    // Bei CompletedOrder setzt ibapi die äußere ID auf -1. Im eingebetteten
+    // Order-Objekt ergibt ein ausgelassenes Feld den Wert 0.
+    matches!(order_id, -1 | 0) || order_id == kennung.api_order_id
+}
+
+fn statuswiderspruch(
+    status: &OrderStatus,
+    perm_id: i64,
+    erwartet: &OrderStatusKind,
+    fuellstorno: Option<&StornoKennung>,
+) -> bool {
+    if status.perm_id == perm_id {
+        return status.status != *erwartet
+            || fuellstorno.is_some_and(|kennung| {
+                !api_id_passt(status.order_id, kennung)
+                    || (status.client_id != 0 && status.client_id != kennung.client_id)
+            });
+    }
+    fuellstorno.is_some_and(|kennung| {
+        status.order_id == kennung.api_order_id
+            && status.client_id == kennung.client_id
+            && (status.perm_id != 0 || status.status != *erwartet)
     })
 }
 
@@ -154,9 +210,10 @@ fn status_lesen(
     client: &Client,
     abfrage: &Pilotabfrage,
     konto: &str,
+    fuellstorno: Option<&StornoKennung>,
 ) -> Result<Statusbeleg, &'static str> {
     let (offen, erledigt) = orderlisten(client)?;
-    status(abfrage, konto, &offen, &erledigt)
+    status(abfrage, konto, &offen, &erledigt, fuellstorno)
 }
 
 fn abrufzeit(abfrage: &Pilotabfrage) -> Result<Zeitpunkt, &'static str> {
@@ -196,19 +253,21 @@ fn gateway_status(
     {
         return Err(SITZUNG);
     }
-    Ok(status(abfrage, papier.konto(), &offen, &erledigt)?.zustand)
+    Ok(status(abfrage, papier.konto(), &offen, &erledigt, None)?.zustand)
 }
 
 pub fn lesen(wurzel: &Path) -> ExitCode {
     let ergebnis = (|| {
         let papier = super::papierbereich(wurzel)?;
         let pfad = super::abgleich::ordner(wurzel, papier.konto()).join("journal.txt");
-        let beleg = suche(&pfad, papier.konto())?;
-        let status = gateway_status(&papier, &beleg.0)?;
-        if super::papierbereich(wurzel)? != papier || suche(&pfad, papier.konto())? != beleg {
+        let beleg = Abgleichsauftrag::lesen(&pfad, papier.konto())?;
+        let status = gateway_status(&papier, &beleg.abfrage)?;
+        if super::papierbereich(wurzel)? != papier
+            || Abgleichsauftrag::lesen(&pfad, papier.konto())? != beleg
+        {
             return Err(GEAENDERT);
         }
-        Ok((beleg.0.nr, status))
+        Ok((beleg.abfrage.nr, status))
     })();
     match ergebnis {
         Ok((nr, status)) => {
@@ -239,6 +298,14 @@ fn abgleichszustand(
             Err("Storno der Papierprobe ist noch nicht belegt.")
         }
         _ => Err("Der Orderstatus ist für den Wiederanlauf noch nicht eindeutig."),
+    }
+}
+
+fn fuellstorno_abschluss(status: &OrderStatusKind) -> Result<KontoStatus, &'static str> {
+    match status {
+        OrderStatusKind::Cancelled => Ok(KontoStatus::Storniert),
+        OrderStatusKind::Filled => Ok(KontoStatus::Gefuellt),
+        _ => Err("Das Gateway belegt keinen terminalen Abschluss der Füllprobe."),
     }
 }
 
@@ -304,6 +371,7 @@ fn ergaenze_laufende_meldungen(
     updates: &Subscription<OrderUpdate>,
     antwort: &mut Vec<Executions>,
     status: &Statusbeleg,
+    fuellstorno: Option<&StornoKennung>,
 ) -> Result<(), &'static str> {
     // Nach dem Endsignal kann der Stream weitere Gebühren oder Ausführungen
     // liefern. Auch sie müssen zum Auftrag und zum gelesenen Kontostand passen.
@@ -320,7 +388,7 @@ fn ergaenze_laufende_meldungen(
                 antwort.push(Executions::ExecutionData(ausfuehrung));
             }
             SubscriptionItem::Data(OrderUpdate::OrderStatus(meldung))
-                if meldung.perm_id == status.broker_id && meldung.status != status.zustand =>
+                if statuswiderspruch(&meldung, status.broker_id, &status.zustand, fuellstorno) =>
             {
                 return Err(ORDER_GEAENDERT);
             }
@@ -330,10 +398,83 @@ fn ergaenze_laufende_meldungen(
     Ok(())
 }
 
+fn pruefe_fuellstorno(
+    abfrage: &Pilotabfrage,
+    konto: &str,
+    kennung: &StornoKennung,
+) -> Result<(), &'static str> {
+    if abfrage.nr != 2
+        || abfrage.broker_id != Some(kennung.broker_id)
+        || abfrage.referenz != kennung.referenz
+        || konto != kennung.konto
+        || kennung.broker_id == 0
+        || kennung.api_order_id <= 0
+        || kennung.client_id <= 0
+    {
+        return Err(WIDERSPRUCH);
+    }
+    Ok(())
+}
+
+fn pruefe_fuellstorno_ausfuehrungen(
+    antwort: &[Executions],
+    kennung: &StornoKennung,
+) -> Result<(), &'static str> {
+    for zeile in antwort {
+        let Executions::ExecutionData(daten) = zeile else {
+            continue;
+        };
+        let ausfuehrung = &daten.execution;
+        let referenz_passt = ausfuehrung.order_reference == kennung.referenz;
+        let perm_id_passt = u64::try_from(ausfuehrung.perm_id) == Ok(kennung.broker_id);
+        let api_id_passt = ausfuehrung.order_id == kennung.api_order_id;
+        let client_passt = ausfuehrung.client_id == kennung.client_id;
+        if (referenz_passt || perm_id_passt || api_id_passt && client_passt)
+            && !(referenz_passt
+                && perm_id_passt
+                && api_id_passt
+                && client_passt
+                && ausfuehrung.account_number == kennung.konto)
+        {
+            return Err(WIDERSPRUCH);
+        }
+    }
+    Ok(())
+}
+
+fn pruefe_fuellstorno_bestand(
+    ausfuehrungen: &[Ausfuehrungsnachweis],
+    zustand: KontoStatus,
+    sollmenge: u64,
+    bestand: u64,
+) -> Result<(), &'static str> {
+    let ausgefuehrt = ausfuehrungen
+        .iter()
+        .try_fold(0_u64, |summe, beleg| summe.checked_add(beleg.stueck))
+        .ok_or(WIDERSPRUCH)?;
+    if (zustand == KontoStatus::Gefuellt && ausgefuehrt != sollmenge)
+        || (zustand == KontoStatus::Storniert && ausgefuehrt >= sollmenge)
+        || bestand != ausgefuehrt
+    {
+        return Err(WIDERSPRUCH);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum Lesebeleg<'a> {
+    Sitzung {
+        api_order_id: Option<i32>,
+        eigener_storno: bool,
+    },
+    Wiederanlauf(&'a StornoKennung),
+}
+
 fn gateway_beleg(
     papier: &Bereich<Papier>,
     abfrage: &Pilotabfrage,
     isin: &Isin,
+    fuellstorno: Option<&StornoKennung>,
 ) -> Result<Brokerorder, &'static str> {
     abrufzeit(abfrage)?;
     let (client, hinweise) = Client::builder()
@@ -348,7 +489,7 @@ fn gateway_beleg(
                 super::GATEWAY_NICHT_BEREIT
             }
         })?;
-    lies_auftrag(&client, &hinweise, papier, abfrage, isin, None, false)
+    lies_auftrag_im_wiederanlauf(&client, &hinweise, papier, abfrage, isin, fuellstorno)
 }
 
 /// Vollständige lesende Ordersicht aus der laufenden, nicht neu verbundenen Sitzung.
@@ -363,31 +504,99 @@ pub fn lies_auftrag(
     api_order_id: Option<i32>,
     eigener_storno: bool,
 ) -> Result<Brokerorder, &'static str> {
-    let jetzt = abrufzeit(abfrage)?;
-    if api_order_id.is_some_and(|id| id <= 0)
-        || (eigener_storno && (api_order_id.is_none() || abfrage.broker_id.is_none()))
-    {
-        return Err(WIDERSPRUCH);
+    lies_auftragsbeleg(
+        client,
+        hinweise,
+        papier,
+        abfrage,
+        isin,
+        Lesebeleg::Sitzung {
+            api_order_id,
+            eigener_storno,
+        },
+    )
+}
+
+/// Liest die vollständige Ordersicht des belegten Papier-Versandversuchs.
+/// Für einen im Journal belegten Füllstornoversuch verlangt der Wiederanlauf
+/// die passende terminale Order und prüft jede Ausführung gegen die fünf Kennungen.
+/// Der Abruf liefert ausschließlich Brokerbelege für den späteren Journalabgleich.
+pub fn lies_auftrag_im_wiederanlauf(
+    client: &Client,
+    hinweise: &NoticeStream,
+    papier: &Bereich<Papier>,
+    abfrage: &Pilotabfrage,
+    isin: &Isin,
+    fuellstorno: Option<&StornoKennung>,
+) -> Result<Brokerorder, &'static str> {
+    if let Some(kennung) = fuellstorno {
+        lies_auftragsbeleg(
+            client,
+            hinweise,
+            papier,
+            abfrage,
+            isin,
+            Lesebeleg::Wiederanlauf(kennung),
+        )
+    } else {
+        lies_auftrag(client, hinweise, papier, abfrage, isin, None, false)
     }
+}
+
+fn lies_auftragsbeleg(
+    client: &Client,
+    hinweise: &NoticeStream,
+    papier: &Bereich<Papier>,
+    abfrage: &Pilotabfrage,
+    isin: &Isin,
+    beleg: Lesebeleg<'_>,
+) -> Result<Brokerorder, &'static str> {
+    let jetzt = abrufzeit(abfrage)?;
+    let konto = papier.konto();
+    let fuellstorno = match beleg {
+        Lesebeleg::Sitzung {
+            api_order_id,
+            eigener_storno,
+        } => {
+            if api_order_id.is_some_and(|id| id <= 0)
+                || (eigener_storno && (api_order_id.is_none() || abfrage.broker_id.is_none()))
+            {
+                return Err(WIDERSPRUCH);
+            }
+            None
+        }
+        Lesebeleg::Wiederanlauf(kennung) => {
+            pruefe_fuellstorno(abfrage, konto, kennung)?;
+            Some(kennung)
+        }
+    };
     exakt_papierkonto(client, papier)?;
     let verbunden = client.connection_time().ok_or(ZEITFENSTER)?;
     let versatz = i64::from(verbunden.offset().whole_seconds());
     let beginn = gateway_uhr(client).map_err(Fehler::text)?;
     zeit_pruefen(abfrage.versuch, beginn, jetzt, versatz)?;
-    let konto = papier.konto();
-    let vorher = status_lesen(client, abfrage, konto)?;
-    let zustand = abgleichszustand(&vorher.zustand, eigener_storno)?;
-    // Abgeschlossene Orderdaten enthalten keine API-Order-ID. Die echte
-    // Sendesitzung belegt sie unabhängig über ihr auf die Order gebundenes Abo.
-    if (zustand == KontoStatus::Offen
-        && (vorher.client_id != client.client_id()
-            || api_order_id.is_some_and(|id| id != vorher.api_order_id)))
-        || (api_order_id.is_some()
-            && vorher.client_id > 0
-            && vorher.client_id != client.client_id())
-    {
-        return Err("Für die offene Order fehlt der zugehörige API-Client.");
-    }
+    let vorher = status_lesen(client, abfrage, konto, fuellstorno)?;
+    let zustand = match beleg {
+        Lesebeleg::Sitzung {
+            api_order_id,
+            eigener_storno,
+        } => {
+            let zustand = abgleichszustand(&vorher.zustand, eigener_storno)?;
+            // Abgeschlossene Orderdaten enthalten keine verlässliche API-Order-ID.
+            // Die Sendesitzung belegt sie über ihr auf die Order gebundenes Abo.
+            if (zustand == KontoStatus::Offen
+                && (vorher.client_id != client.client_id()
+                    || api_order_id.is_some_and(|id| id != vorher.api_order_id)))
+                || (api_order_id.is_some()
+                    && vorher.client_id > 0
+                    && vorher.client_id != client.client_id())
+            {
+                return Err("Für die offene Order fehlt der zugehörige API-Client.");
+            }
+            zustand
+        }
+        Lesebeleg::Wiederanlauf(_) => fuellstorno_abschluss(&vorher.zustand)?,
+    };
     let updates = client.order_update_stream().map_err(|_| SITZUNG)?;
     let mut antwort = client
         .executions(ExecutionFilter {
@@ -397,11 +606,11 @@ pub fn lies_auftrag(
         .and_then(|sub| sub.collect_to_end_within(super::FRIST))
         .map_err(|_| "Ausführungen wurden nicht vollständig gelesen.")?;
     let (auszug, _) = super::auszug_nach_kontopruefung(client, papier, false, false)?;
-    let nachher = status_lesen(client, abfrage, konto)?;
+    let nachher = status_lesen(client, abfrage, konto, fuellstorno)?;
     exakt_papierkonto(client, papier)?;
     let ende = gateway_uhr(client).map_err(Fehler::text)?;
     zeit_pruefen(abfrage.versuch, ende, abrufzeit(abfrage)?, versatz)?;
-    ergaenze_laufende_meldungen(&updates, &mut antwort, &nachher)?;
+    ergaenze_laufende_meldungen(&updates, &mut antwort, &nachher, fuellstorno)?;
     if ende < beginn
         || !client.is_connected()
         || std::iter::from_fn(|| hinweise.try_next()).any(|n| verbindung_unterbrochen(n.code))
@@ -412,8 +621,19 @@ pub fn lies_auftrag(
         return Err(ORDER_GEAENDERT);
     }
     let auszug = kontobeleg(auszug, abfrage, isin, vorher.broker_id, zustand)?;
+    if let Some(kennung) = fuellstorno {
+        pruefe_fuellstorno_ausfuehrungen(&antwort, kennung)?;
+    }
     let ausfuehrungen =
         pilotbelege::ausfuehrungen(antwort, abfrage, konto, vorher.broker_id, ende, versatz)?;
+    if fuellstorno.is_some() {
+        pruefe_fuellstorno_bestand(
+            &ausfuehrungen,
+            zustand,
+            abfrage.stueck,
+            auszug.bestand.get(isin).copied().unwrap_or_default(),
+        )?;
+    }
     Ok(Brokerorder {
         konto: konto.to_owned(),
         kontrakt: abfrage.kontrakt,
@@ -442,6 +662,12 @@ fn pilotfehler(fehler: &Pilotfehler) -> &'static str {
         Pilotfehler::Halt(Haltgrund::StornoprobeAusgefuehrt) => {
             "Die Stornoprobe wurde ausgeführt. Die Füllprobe bleibt gesperrt."
         }
+        Pilotfehler::Halt(Haltgrund::FuellprobeTeilfuellung) => {
+            "Die Füllprobe wurde teilweise ausgeführt. Der Halt ist zur Klärung aktiv."
+        }
+        Pilotfehler::Halt(Haltgrund::FuellprobeStornoUnbestaetigt) => {
+            "Der Storno der Füllprobe wurde nicht bestätigt. Prüfe die möglicherweise offene Order im Client Portal."
+        }
         Pilotfehler::Halt(_) => WIDERSPRUCH,
         Pilotfehler::Journal(_) | Pilotfehler::Bereichshalt(_) => {
             "Der Abgleich konnte im Papierjournal nicht gespeichert werden."
@@ -454,25 +680,39 @@ pub fn abgleichen(wurzel: &Path) -> ExitCode {
         let papier = super::papierbereich(wurzel)?;
         let konto = papier.konto();
         let pfad = super::abgleich::ordner(wurzel, konto).join("journal.txt");
-        let beleg = suche(&pfad, konto)?;
-        let order = gateway_beleg(&papier, &beleg.0, &beleg.1)?;
-        if super::papierbereich(wurzel)? != papier || suche(&pfad, konto)? != beleg {
+        let beleg = Abgleichsauftrag::lesen(&pfad, konto)?;
+        let order = gateway_beleg(
+            &papier,
+            &beleg.abfrage,
+            &beleg.isin,
+            beleg.fuellstorno.as_ref(),
+        )?;
+        if super::papierbereich(wurzel)? != papier
+            || Abgleichsauftrag::lesen(&pfad, konto)? != beleg
+        {
             return Err(GEAENDERT);
         }
         let mut pilot = Papierpilot::oeffnen(wurzel, konto).map_err(|e| pilotfehler(&e))?;
-        if probe(pilot.stand(), konto)? != beleg {
+        if Abgleichsauftrag::aus_stand(pilot.stand(), konto)? != beleg {
             return Err(GEAENDERT);
         }
         let zustand = pilot
             .bestaetige_wiederanlauf(&papier, order)
             .map_err(|e| pilotfehler(&e))?;
-        Ok(zustand)
+        Ok((zustand, pilot.stand().ibkr_praxisproben(konto).1))
     })();
     match ergebnis {
-        Ok(zustand) => {
-            let text = match zustand {
-                AuftragsZustand::Gefuellt => "vollständig ausgeführt",
-                AuftragsZustand::Teilgefuellt => "teilweise ausgeführt und noch offen",
+        Ok((zustand, praxis)) => {
+            let text = match (zustand, praxis) {
+                (_, Praxisprobe::FuellungStornoLesendBelegt) => {
+                    "Storno ohne Sitzungsbestätigung, später lesend als storniert belegt. Der Halt ist aktiv"
+                }
+                (_, Praxisprobe::FuellungVollstaendigLesendBelegt) => {
+                    "Vollfüllung später lesend belegt. Der Halt ist aktiv"
+                }
+                (AuftragsZustand::Gefuellt, _) => "vollständig ausgeführt",
+                (AuftragsZustand::Teilgefuellt, _) => "teilweise ausgeführt und noch offen",
+                (AuftragsZustand::Storniert, _) => "Restorder lesend als storniert belegt",
                 _ => "angenommen und noch offen",
             };
             println!("[IBKR-Papier] Probe abgeglichen · {text}.");
@@ -490,7 +730,7 @@ mod tests {
     use super::*;
     use depot_kern::Cent;
     use ibapi::contracts::{Contract, Currency};
-    use ibapi::orders::{Order, OrderData, OrderState, OrderStatus};
+    use ibapi::orders::{Execution, ExecutionData, Order, OrderData, OrderState};
 
     const KONTO: &str = "DU12345";
     const REFERENZ: &str = "c1-c5f9fe0c6b8c5a5a483b3bde";
@@ -537,18 +777,18 @@ mod tests {
         let meldung = |status| Orders::OrderData(order(KONTO, REFERENZ, status));
         let offen = [meldung(OrderStatusKind::PendingCancel)];
         assert_eq!(
-            status(&abfrage, KONTO, &offen, &[])?.zustand,
+            status(&abfrage, KONTO, &offen, &[], None)?.zustand,
             OrderStatusKind::PendingCancel
         );
         abfrage.broker_id = None;
         let abgeschlossen = [meldung(OrderStatusKind::Cancelled)];
         assert_eq!(
-            status(&abfrage, KONTO, &[], &abgeschlossen)?.zustand,
+            status(&abfrage, KONTO, &[], &abgeschlossen, None)?.zustand,
             OrderStatusKind::Cancelled
         );
-        assert!(status(&abfrage, KONTO, &offen, &abgeschlossen).is_err());
-        assert!(status(&abfrage, KONTO, &[], &[]).is_err());
-        assert!(status(&abfrage, KONTO, &abgeschlossen, &[]).is_err());
+        assert!(status(&abfrage, KONTO, &offen, &abgeschlossen, None).is_err());
+        assert!(status(&abfrage, KONTO, &[], &[], None).is_err());
+        assert!(status(&abfrage, KONTO, &abgeschlossen, &[], None).is_err());
         Ok(())
     }
 
@@ -564,7 +804,7 @@ mod tests {
         let mut anderes_limit = passend();
         anderes_limit.order.limit_price = Some(125.01);
         let abgelehnt = |eintrag| {
-            assert!(status(&abfrage, KONTO, &[Orders::OrderData(eintrag)], &[]).is_err());
+            assert!(status(&abfrage, KONTO, &[Orders::OrderData(eintrag)], &[], None).is_err());
         };
         abgelehnt(order("DU54321", REFERENZ, OrderStatusKind::Submitted));
         abgelehnt(order(KONTO, "c1-fremd", OrderStatusKind::Submitted));
@@ -584,8 +824,138 @@ mod tests {
                 ..OrderStatus::default()
             }),
         ];
-        assert!(status(&abfrage, KONTO, &widerspruch, &[]).is_err());
+        assert!(status(&abfrage, KONTO, &widerspruch, &[], None).is_err());
         Ok(())
+    }
+
+    fn fuellstorno() -> StornoKennung {
+        StornoKennung {
+            konto: KONTO.into(),
+            referenz: REFERENZ.into(),
+            broker_id: 12_345,
+            api_order_id: 17,
+            client_id: 357,
+        }
+    }
+
+    #[test]
+    fn spaeter_fuellstorno_braucht_persistierte_und_terminal_passende_orderidentitaet()
+    -> Result<(), &'static str> {
+        let kennung = fuellstorno();
+        let mut abfrage = abfrage()?;
+        assert_eq!(
+            pruefe_fuellstorno(&abfrage, KONTO, &kennung),
+            Err(WIDERSPRUCH)
+        );
+        abfrage.nr = 2;
+        pruefe_fuellstorno(&abfrage, KONTO, &kennung)?;
+        let pruefe = |order| {
+            status(
+                &abfrage,
+                KONTO,
+                &[],
+                &[Orders::OrderData(order)],
+                Some(&kennung),
+            )
+        };
+        let mut erledigt = order(KONTO, REFERENZ, OrderStatusKind::Cancelled);
+        // Die äußere API-ID fehlt bei CompletedOrder; eine gelieferte innere ID
+        // und ein gelieferter Client müssen zur Journal-Kennung passen.
+        erledigt.order_id = -1;
+        assert_eq!(
+            fuellstorno_abschluss(&pruefe(erledigt.clone())?.zustand),
+            Ok(KontoStatus::Storniert)
+        );
+        erledigt.order.client_id = kennung.client_id;
+        erledigt.order.order_id = kennung.api_order_id;
+        assert!(pruefe(erledigt.clone()).is_ok());
+        erledigt.order.order_id += 1;
+        assert_eq!(pruefe(erledigt.clone()), Err(WIDERSPRUCH));
+        erledigt.order.order_id = kennung.api_order_id;
+        erledigt.order.client_id += 1;
+        assert_eq!(pruefe(erledigt), Err(WIDERSPRUCH));
+        assert!(fuellstorno_abschluss(&OrderStatusKind::ApiCancelled).is_err());
+        assert!(fuellstorno_abschluss(&OrderStatusKind::Submitted).is_err());
+        assert_eq!(
+            fuellstorno_abschluss(&OrderStatusKind::Filled),
+            Ok(KontoStatus::Gefuellt)
+        );
+        assert_eq!(
+            pruefe_fuellstorno_bestand(&[], KontoStatus::Storniert, 2, 0),
+            Ok(())
+        );
+        assert_eq!(
+            pruefe_fuellstorno_bestand(&[], KontoStatus::Storniert, 2, 1),
+            Err(WIDERSPRUCH)
+        );
+        assert_eq!(
+            pruefe_fuellstorno_bestand(&[], KontoStatus::Gefuellt, 2, 0),
+            Err(WIDERSPRUCH)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn spaeter_fuellstorno_prueft_alle_fuenf_orderkennungen_jeder_ausfuehrung() {
+        let kennung = fuellstorno();
+        let ausfuehrung = Execution {
+            account_number: KONTO.into(),
+            order_reference: REFERENZ.into(),
+            perm_id: 12_345,
+            order_id: kennung.api_order_id,
+            client_id: kennung.client_id,
+            ..Execution::default()
+        };
+        let pruefe = |execution| {
+            pruefe_fuellstorno_ausfuehrungen(
+                &[Executions::ExecutionData(ExecutionData {
+                    execution,
+                    ..ExecutionData::default()
+                })],
+                &kennung,
+            )
+        };
+        assert!(pruefe(ausfuehrung.clone()).is_ok());
+        for falsch in [
+            Execution {
+                account_number: "DU54321".into(),
+                ..ausfuehrung.clone()
+            },
+            Execution {
+                order_reference: "fremd".into(),
+                ..ausfuehrung.clone()
+            },
+            Execution {
+                perm_id: 12_346,
+                ..ausfuehrung.clone()
+            },
+            Execution {
+                order_id: 0,
+                ..ausfuehrung.clone()
+            },
+            Execution {
+                client_id: 0,
+                ..ausfuehrung.clone()
+            },
+        ] {
+            assert_eq!(pruefe(falsch), Err(WIDERSPRUCH));
+        }
+        let gleiche_api_id_fremde_order = Execution {
+            order_reference: "fremd".into(),
+            perm_id: 12_346,
+            ..ausfuehrung
+        };
+        assert_eq!(
+            pruefe(gleiche_api_id_fremde_order.clone()),
+            Err(WIDERSPRUCH)
+        );
+        assert!(
+            pruefe(Execution {
+                client_id: 11,
+                ..gleiche_api_id_fremde_order
+            })
+            .is_ok()
+        );
     }
 
     #[test]

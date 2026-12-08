@@ -21,7 +21,10 @@ use depot_journal::ibkr_auftrag::Pilotfehler;
 use depot_kern::{Cent, Isin};
 use depot_regelwerk::papierprobe::genehmige_papierprobe;
 
-const AUFRUF: &str = "run.cmd ibkr papier probe storno|fuellung <ISIN> <Stück> <Limit-Cent> --papier-bestaetigt\nrun.cmd ibkr papier probe wiederanlauf";
+const AUFRUF: &str = r#"Aufruf:
+  run.cmd ibkr papier probe storno <ISIN> <Stück> <Limit-Cent> "--papier-bestaetigt"
+  run.cmd ibkr papier probe "fuellung" <ISIN> <Stück> <Limit-Cent> "--papier-bestaetigt"
+  run.cmd ibkr papier probe wiederanlauf"#;
 
 fn ausfuehren(wurzel: &Path, args: &[&str]) -> Result<AuftragsZustand, &'static str> {
     let ergebnis = match args {
@@ -63,7 +66,45 @@ fn meldung(fehler: &Pilotfehler) -> &'static str {
         Pilotfehler::Halt(Haltgrund::StornoprobeAusgefuehrt) => {
             "Die Stornoprobe wurde ausgeführt. Papierjournal prüfen."
         }
+        Pilotfehler::Halt(Haltgrund::FuellprobeTeilfuellung) => {
+            "Teilfüllung belegt. Papierprobe angehalten. Rufe den lesenden Wiederanlauf auf."
+        }
+        Pilotfehler::Halt(Haltgrund::FuellprobeStornoUnbestaetigt) => {
+            "Die Restorder könnte noch offen sein. Prüfe sie im IBKR Client Portal."
+        }
         Pilotfehler::Halt(_) => "Papierprobe ungeklärt. Wiederanlauf aufrufen.",
+    }
+}
+
+fn schritt(zustand: AuftragsZustand, args: &[&str]) -> &'static str {
+    let wiederanlauf = args == ["ibkr", "papier", "probe", "wiederanlauf"];
+    match zustand {
+        AuftragsZustand::Storniert if wiederanlauf => {
+            "Storno im lesenden Wiederanlauf belegt. Prüfe den Haltstatus."
+        }
+        AuftragsZustand::Gefuellt if wiederanlauf => {
+            "Füllung im lesenden Wiederanlauf belegt. Prüfe den Haltstatus."
+        }
+        AuftragsZustand::Storniert
+            if matches!(args, ["ibkr", "papier", "probe", "fuellung", ..]) =>
+        {
+            "Nicht gefüllt. Storno belegt. Prüfe den Probenbeleg."
+        }
+        AuftragsZustand::Storniert => "Storno im Papierjournal belegt. Prüfe den Probenbeleg.",
+        AuftragsZustand::Gefuellt => "Füllung im Papierjournal belegt. Prüfe die Ausführung.",
+        AuftragsZustand::Teilgefuellt => "Teilfüllung belegt. Rufe den lesenden Wiederanlauf auf.",
+        AuftragsZustand::Gesendet | AuftragsZustand::Unbekannt | AuftragsZustand::Angenommen => {
+            "Die Probe ist noch nicht abgeschlossen. Rufe den lesenden Wiederanlauf auf."
+        }
+        AuftragsZustand::Reserviert => {
+            "Die Probe ist reserviert. Rufe den lesenden Wiederanlauf auf."
+        }
+        AuftragsZustand::Verworfen => {
+            "Ungesendete Reservierung freigegeben. Prüfe den Probenstand."
+        }
+        AuftragsZustand::Abgelehnt => "Der Broker hat die Probe abgelehnt. Prüfe den Probenbeleg.",
+        AuftragsZustand::Verfallen => "Die Probe ist verfallen. Prüfe den Probenbeleg.",
+        AuftragsZustand::Alt => "Der frühere Auftrag ist abgeschlossen. Prüfe den Probenbeleg.",
     }
 }
 
@@ -75,7 +116,7 @@ fn main() -> ExitCode {
         .and_then(|wurzel| ausfuehren(&wurzel, &args));
     match ergebnis {
         Ok(zustand) => {
-            println!("[IBKR-Papier] Journalstatus der Probe: {zustand:?}");
+            println!("[IBKR-Papier] {}", schritt(zustand, &args));
             ExitCode::SUCCESS
         }
         Err(grund) => {

@@ -20,11 +20,12 @@ use std::path::Path;
 
 use depot_journal::bereich::{Bereich, Papier};
 use depot_journal::ibkr_auftrag::{
-    Brokerausfall, Brokerorder, EigenerStornoversuch, EuroTageslimit, Papierbroker, Papierpilot,
-    Papiersender, Pilotabfrage, Pilotfehler, StornoAntwort, StornoKennung, Suche, Vorpruefung,
+    Brokerausfall, Brokerorder, EigenerStornoversuch, EuroTageslimit, Fuellversuch, Kontrakt,
+    Papierbroker, Papierpilot, Papiersender, Pilotabfrage, Pilotfehler, StornoAntwort,
+    StornoKennung, Suche, Vorpruefung, papierprobe_limitkorridor,
 };
 use depot_journal::{AuftragsZustand, KontoStatus};
-use depot_kern::Isin;
+use depot_kern::{Cent, Isin};
 use depot_regelwerk::GenehmigterAuftrag;
 use ibapi::contracts::Contract;
 use ibapi::orders::OrderStatusKind;
@@ -46,12 +47,19 @@ impl Probe {
         }
     }
 
-    fn passendes_limit(self, genehmigung: &GenehmigterAuftrag, nachweis: &Vorpruefung) -> bool {
-        let limit = genehmigung.auftrag().limit;
-        match self {
-            Self::Storno => limit < nachweis.kontrakt.geld,
-            Self::Fuellung => limit >= nachweis.kontrakt.brief,
-        }
+    fn pruefe_limit(self, limit: Cent, kontrakt: &Kontrakt) -> Result<(), Brokerausfall> {
+        let passt = match self {
+            Self::Storno => limit < kontrakt.geld,
+            Self::Fuellung => {
+                let korridor = papierprobe_limitkorridor(kontrakt.letzter_kurs)
+                    .ok_or(Brokerausfall::Unvollstaendig)?;
+                if !korridor.contains(&kontrakt.brief) {
+                    return Err(Brokerausfall::BriefkursAusserhalbLimit);
+                }
+                limit >= kontrakt.brief
+            }
+        };
+        passt.then_some(()).ok_or(Brokerausfall::Unvollstaendig)
     }
 }
 
@@ -72,9 +80,8 @@ impl Papierbroker for Broker<'_> {
         let jetzt = depot_sammler::jetzt().ok_or(Brokerausfall::Unvollstaendig)?;
         let (nachweis, kontrakt) =
             vorpruefung::vorpruefen(self.sitzung.client(), self.bereich, isin, jetzt)?;
-        if !self.probe.passendes_limit(self.genehmigung, &nachweis) {
-            return Err(Brokerausfall::Unvollstaendig);
-        }
+        self.probe
+            .pruefe_limit(self.genehmigung.auftrag().limit, &nachweis.kontrakt)?;
         self.kontrakt = Some(kontrakt);
         Ok(nachweis)
     }
@@ -100,17 +107,8 @@ impl Papiersender for Broker<'_> {
             .kontrakt
             .as_ref()
             .ok_or(Brokerausfall::Unvollstaendig)?;
-        let wire = self.sitzung.platziere(auftrag, kontrakt)?;
-        let soll = auftrag.genehmigung().auftrag();
-        let abfrage = Pilotabfrage {
-            nr: soll.kennung.nr(),
-            referenz: auftrag.referenz().into(),
-            versuch: auftrag.versuch(),
-            broker_id: Some(wire.kennung.broker_id),
-            kontrakt: auftrag.kontrakt(),
-            stueck: soll.stueck,
-            limit: soll.limit,
-        };
+        let wire = self.sitzung.platziere(auftrag, kontrakt, self.probe)?;
+        let abfrage = abfrage_fuer_wire(auftrag, &wire);
         let order = self.abgleichen(&abfrage, &wire, false)?;
         if order.zustand == KontoStatus::Offen {
             self.offen = Some((abfrage, wire.kennung));
@@ -118,8 +116,42 @@ impl Papiersender for Broker<'_> {
         Ok(order)
     }
 
+    fn sende_fuellprobe(
+        &mut self,
+        auftrag: &EuroTageslimit<'_>,
+    ) -> Result<Fuellversuch, Brokerausfall> {
+        if self.probe != Probe::Fuellung {
+            return Err(Brokerausfall::Unvollstaendig);
+        }
+        let kontrakt = self
+            .kontrakt
+            .as_ref()
+            .ok_or(Brokerausfall::Unvollstaendig)?;
+        let wire = self
+            .sitzung
+            .platziere(auftrag, kontrakt, self.probe)
+            .map_err(|_| Brokerausfall::FuellprobeUngeklaert)?;
+        let abfrage = abfrage_fuer_wire(auftrag, &wire);
+        if matches!(
+            wire.zustand,
+            OrderStatusKind::Submitted | OrderStatusKind::PreSubmitted
+        ) {
+            // Für den eigenen Reststorno genügt das gebundene Sendeecho. Ausführungen
+            // und Gebühren werden erst im anschließenden lesenden Abgleich gebucht.
+            self.offen = Some((abfrage, wire.kennung.clone()));
+            return Ok(Fuellversuch::Offen {
+                kennung: wire.kennung,
+                teilgefuellt: wire.ausgefuehrt > 0,
+            });
+        }
+        self.abgleichen(&abfrage, &wire, false)
+            .map(Box::new)
+            .map(Fuellversuch::Abgleich)
+            .map_err(|_| Brokerausfall::FuellprobeUngeklaert)
+    }
+
     fn storno_client(&self) -> Option<i32> {
-        (self.probe == Probe::Storno).then(|| self.sitzung.client_id())
+        Some(self.sitzung.client_id())
     }
 
     fn storno_kennung(
@@ -150,6 +182,19 @@ impl Papiersender for Broker<'_> {
             kennung: wire.kennung,
             order,
         }))
+    }
+}
+
+fn abfrage_fuer_wire(auftrag: &EuroTageslimit<'_>, wire: &WireOrder) -> Pilotabfrage {
+    let soll = auftrag.genehmigung().auftrag();
+    Pilotabfrage {
+        nr: soll.kennung.nr(),
+        referenz: auftrag.referenz().into(),
+        versuch: auftrag.versuch(),
+        broker_id: Some(wire.kennung.broker_id),
+        kontrakt: auftrag.kontrakt(),
+        stueck: soll.stueck,
+        limit: soll.limit,
     }
 }
 
@@ -209,7 +254,13 @@ fn bestaetigt_wire(order: &Brokerorder, wire: &WireOrder) -> bool {
 fn fehlender_broker(fehler: Brokerausfall) -> Pilotfehler {
     Pilotfehler::Halt(match fehler {
         Brokerausfall::KeineAntwort => depot_journal::ibkr_auftrag::Haltgrund::KeineAntwort,
-        Brokerausfall::Unvollstaendig => depot_journal::ibkr_auftrag::Haltgrund::Unvollstaendig,
+        Brokerausfall::Unvollstaendig
+        | Brokerausfall::BriefkursAusserhalbLimit
+        | Brokerausfall::VortagesschlussFehlt
+        | Brokerausfall::GeldOderBriefkursFehlt
+        | Brokerausfall::FuellprobeUngeklaert => {
+            depot_journal::ibkr_auftrag::Haltgrund::Unvollstaendig
+        }
     })
 }
 
@@ -265,16 +316,53 @@ pub fn wiederanlauf(wurzel: &Path) -> Result<AuftragsZustand, Pilotfehler> {
         .beleg
         .isin;
     let sitzung = Versand::verbinde(&bereich).map_err(fehlender_broker)?;
-    let order = abruf::order(
+    let order = abruf::wiederanlauf(
         sitzung.client(),
         sitzung.hinweise(),
         &bereich,
         &abfrage,
         isin,
-        None,
-        false,
+        pilot.stand().pilot_fuellstornokennung(bereich.konto()),
     )
     .map_err(fehlender_broker)?;
     sitzung.gesund().map_err(fehlender_broker)?;
     pilot.bestaetige_wiederanlauf(&bereich, order)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use depot_kern::Zeitpunkt;
+
+    #[test]
+    fn fuelllimit_erreicht_den_brief_innerhalb_des_korridors_um_den_letzten_kurs()
+    -> Result<(), Brokerausfall> {
+        let daten = Brokerausfall::Unvollstaendig;
+        let mut kontrakt = Kontrakt {
+            id: 1,
+            isin: Isin::neu("DE0007164600").map_err(|_| daten)?,
+            waehrung: "EUR".into(),
+            routing: "SMART".into(),
+            fortlaufender_handel: true,
+            letzter_kurs: Cent(10_000),
+            vortagesschluss: Cent(10_000),
+            geld: Cent(10_099),
+            brief: Cent(10_100),
+            abruf: Zeitpunkt::aus_sekunden(1_796_721_000).ok_or(daten)?,
+        };
+        assert_eq!(
+            Probe::Fuellung.pruefe_limit(Cent(10_100), &kontrakt),
+            Ok(())
+        );
+        assert_eq!(
+            Probe::Fuellung.pruefe_limit(Cent(10_099), &kontrakt),
+            Err(daten)
+        );
+        kontrakt.brief = Cent(10_101);
+        assert_eq!(
+            Probe::Fuellung.pruefe_limit(Cent(10_101), &kontrakt),
+            Err(Brokerausfall::BriefkursAusserhalbLimit)
+        );
+        Ok(())
+    }
 }

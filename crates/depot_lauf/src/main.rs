@@ -19,6 +19,7 @@
 )]
 
 mod abbild;
+mod auftragsstelle;
 mod dateiersatz;
 mod export;
 mod sicherung;
@@ -119,22 +120,6 @@ fn sammler(wurzel: &Path, args: &[String]) -> ExitCode {
     programm(wurzel, "depot_sammler", args)
 }
 
-fn auftragsstelle(wurzel: &Path, args: &[String]) -> ExitCode {
-    let Ok(exe) = depot_journal::programmbeleg::aktives_auftragsprogramm(&wurzel.join("daten"))
-    else {
-        eprintln!("[IBKR-Papier] Der aktive, geprüfte Stand enthält keine belegte Auftragsstelle.");
-        return ExitCode::FAILURE;
-    };
-    match std::process::Command::new(exe)
-        .current_dir(wurzel)
-        .args(args)
-        .status()
-    {
-        Ok(status) if status.success() => ExitCode::SUCCESS,
-        Ok(_) | Err(_) => ExitCode::FAILURE,
-    }
-}
-
 /// Startet ein Programm des Arbeitsbereichs im Projektordner und gibt seinen Ausgang weiter.
 fn programm(wurzel: &Path, paket: &str, args: &[String]) -> ExitCode {
     let mut c = std::process::Command::new("cargo");
@@ -185,7 +170,7 @@ fn direktbefehl(
                 .map(String::as_str)
                 .eq(["ibkr", "papier", "probe"]) =>
         {
-            auftragsstelle(wurzel, args)
+            auftragsstelle::starten(wurzel, args.iter().skip(3))
         }
         "kurse" | "nachrichten" | "termine" | "ibkr" => sammler(wurzel, args),
         "papier" | "vorbereiten" | "simulation" | "gemini-vorlauf" | "wochenrueckschau" => {

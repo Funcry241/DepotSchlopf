@@ -1,4 +1,4 @@
-//! Prüft die Browsernachweise für die lokale WebAuthn-Probe mit ES256.
+//! Prüft die Browsernachweise für Windows Hello.
 //! Grundlage: https://www.w3.org/TR/2026/REC-webauthn-3-20260825/#sctn-rp-operations
 
 use depot_kern::json::{self, Json};
@@ -8,17 +8,54 @@ use super::ORIGIN;
 
 const RP_ID: &[u8] = super::RP_ID.as_bytes();
 const MAX_CLIENTDATEN: usize = 2_048;
-const MAX_ATTESTIERUNG: usize = 4_096;
+pub(super) const MAX_ATTESTIERUNG: usize = 4_096;
+pub(super) const MAX_RSA_BYTES: usize = 1_024;
+const MIN_RSA_BYTES: usize = 256;
 const MAX_KENNUNG: usize = 1_023;
 const UP: u8 = 0x01;
 const UV: u8 = 0x04;
 const AT: u8 = 0x40;
 
 #[derive(Debug)]
-pub(super) struct Zugang {
+pub(super) struct Zugang<S = [u8; 65]> {
     pub id: Vec<u8>,
-    pub schluessel: [u8; 65],
+    pub schluessel: S,
     pub zaehler: u32,
+}
+
+#[derive(Debug)]
+pub(super) enum Schluessel {
+    Es256([u8; 65]),
+    Rs256 { modulus: Vec<u8>, exponent: Vec<u8> },
+}
+
+pub(super) trait Signaturschluessel {
+    fn pruefe_signatur(&self, nachricht: &[u8], signatur: &[u8]) -> Option<()>;
+}
+
+impl Signaturschluessel for [u8; 65] {
+    fn pruefe_signatur(&self, nachricht: &[u8], signatur: &[u8]) -> Option<()> {
+        if signatur.is_empty() || signatur.len() > 72 {
+            return None;
+        }
+        signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_ASN1, self)
+            .verify(nachricht, signatur)
+            .ok()
+    }
+}
+
+impl Signaturschluessel for Schluessel {
+    fn pruefe_signatur(&self, nachricht: &[u8], signatur: &[u8]) -> Option<()> {
+        match self {
+            Self::Es256(punkt) => punkt.pruefe_signatur(nachricht, signatur),
+            Self::Rs256 { modulus, exponent } => signature::RsaPublicKeyComponents {
+                n: modulus.as_slice(),
+                e: exponent.as_slice(),
+            }
+            .verify(&signature::RSA_PKCS1_2048_8192_SHA256, nachricht, signatur)
+            .ok(),
+        }
+    }
 }
 
 fn base64url(bytes: &[u8; 32]) -> Option<String> {
@@ -155,10 +192,7 @@ fn authentifikatorkopf(lesen: &mut Lesen<'_>, flags: u8) -> Option<u32> {
     Some(u32::from_be_bytes(lesen.stelle()?))
 }
 
-fn cose_schluessel(lesen: &mut Lesen<'_>) -> Option<[u8; 65]> {
-    if lesen.erwarteter_typ(5)? != 5 {
-        return None;
-    }
+fn cose_es256(lesen: &mut Lesen<'_>) -> Option<[u8; 65]> {
     let (mut typ, mut algorithmus, mut kurve) = (false, false, false);
     let (mut x, mut y) = (None, None);
     for _ in 0..5 {
@@ -183,12 +217,71 @@ fn cose_schluessel(lesen: &mut Lesen<'_>) -> Option<[u8; 65]> {
     Some(schluessel)
 }
 
+fn cose_rs256(lesen: &mut Lesen<'_>) -> Option<Schluessel> {
+    let (mut typ, mut algorithmus) = (false, false);
+    let (mut modulus, mut exponent) = (None, None);
+    for _ in 0..4 {
+        match lesen.ganz()? {
+            1 if !typ && lesen.ganz()? == 3 => typ = true, // RSA
+            3 if !algorithmus && lesen.ganz()? == -257 => algorithmus = true, // RS256
+            -1 if modulus.is_none() => modulus = Some(lesen.bytes()?),
+            -2 if exponent.is_none() => exponent = Some(lesen.bytes()?),
+            _ => return None,
+        }
+    }
+    let (modulus, exponent) = (modulus?, exponent?);
+    let erstes = *modulus.first()?;
+    if exponent.len() > 5 || exponent.first() == Some(&0) {
+        return None;
+    }
+    let exponent_wert = exponent
+        .iter()
+        .fold(0_u64, |wert, &byte| (wert << 8) | u64::from(byte));
+    if !typ
+        || !algorithmus
+        || !lesen.0.is_empty()
+        || !(MIN_RSA_BYTES..=MAX_RSA_BYTES).contains(&modulus.len())
+        || erstes == 0
+        || (modulus.len() == MIN_RSA_BYTES && erstes < 0x80)
+        || modulus.last()? & 1 == 0
+        || !(3..(1 << 33)).contains(&exponent_wert)
+        || exponent_wert & 1 == 0
+    {
+        return None;
+    }
+    Some(Schluessel::Rs256 {
+        modulus: modulus.to_vec(),
+        exponent: exponent.to_vec(),
+    })
+}
+
 pub(super) fn registriere(
     challenge: &[u8; 32],
     clientdaten: &[u8],
     attestierung: &[u8],
     id: &[u8],
 ) -> Option<Zugang> {
+    let Zugang {
+        id,
+        schluessel: Schluessel::Es256(schluessel),
+        zaehler,
+    } = registriere_probe(challenge, clientdaten, attestierung, id)?
+    else {
+        return None;
+    };
+    Some(Zugang {
+        id,
+        schluessel,
+        zaehler,
+    })
+}
+
+pub(super) fn registriere_probe(
+    challenge: &[u8; 32],
+    clientdaten: &[u8],
+    attestierung: &[u8],
+    id: &[u8],
+) -> Option<Zugang<Schluessel>> {
     pruefe_clientdaten(clientdaten, "webauthn.create", challenge)?;
     let mut lesen = Lesen(attestierte_daten(attestierung)?);
     let zaehler = authentifikatorkopf(&mut lesen, UP | UV | AT)?;
@@ -197,22 +290,27 @@ pub(super) fn registriere(
     if laenge == 0 || laenge > MAX_KENNUNG || lesen.nimm(laenge)? != id {
         return None;
     }
+    let schluessel = match lesen.erwarteter_typ(5)? {
+        5 => Schluessel::Es256(cose_es256(&mut lesen)?),
+        4 => cose_rs256(&mut lesen)?,
+        _ => return None,
+    };
     Some(Zugang {
         id: id.to_vec(),
-        schluessel: cose_schluessel(&mut lesen)?,
+        schluessel,
         zaehler,
     })
 }
 
-pub(super) fn bestaetige(
+pub(super) fn bestaetige<S: Signaturschluessel>(
     challenge: &[u8; 32],
     clientdaten: &[u8],
     authentifikatordaten: &[u8],
     signatur: &[u8],
     id: &[u8],
-    zugang: &Zugang,
+    zugang: &Zugang<S>,
 ) -> Option<u32> {
-    if id != zugang.id || signatur.is_empty() || signatur.len() > 72 {
+    if id != zugang.id {
         return None;
     }
     pruefe_clientdaten(clientdaten, "webauthn.get", challenge)?;
@@ -225,9 +323,7 @@ pub(super) fn bestaetige(
     let hash = digest::digest(&digest::SHA256, clientdaten);
     let mut nachricht = authentifikatordaten.to_vec();
     nachricht.extend_from_slice(hash.as_ref());
-    let schluessel =
-        signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_ASN1, &zugang.schluessel);
-    schluessel.verify(&nachricht, signatur).ok()?;
+    zugang.schluessel.pruefe_signatur(&nachricht, signatur)?;
     Some(zaehler)
 }
 
