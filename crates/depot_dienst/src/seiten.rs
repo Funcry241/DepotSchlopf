@@ -1938,31 +1938,11 @@ fn heute_im_betrieb(
     kurssperre: bool,
     kopf: &crate::betriebskopf::Kopf,
 ) -> (&'static str, String, Option<Betriebsaktion>) {
-    use crate::betriebskopf::Wiederanlauf;
     use depot_lage::Betrieb;
-    match &kopf.wiederanlauf {
-        Wiederanlauf::Halt(grund) => {
-            return (
-                "halt",
-                grund.clone(),
-                Some(("/papier/#bereichshalt", "Prüfe den Halt")),
-            );
-        }
-        Wiederanlauf::AbgleichNoetig { konto_gespeichert } => {
-            let aktion = if *konto_gespeichert {
-                (
-                    "/papier/einrichtung#ibkr-abgleich",
-                    "Gleiche das Papierkonto ab",
-                )
-            } else {
-                (
-                    "/papier/einrichtung#ibkr-papier",
-                    "Richte das Papierkonto ein",
-                )
-            };
-            return ("offen", "Papierabgleich nötig.".into(), Some(aktion));
-        }
-        Wiederanlauf::KeinEingriff => {}
+    if kopf.papierabgleich.eingriff()
+        && let Some((klasse, meldung, aktion)) = kopf.papierabgleich.meldung()
+    {
+        return (klasse, meldung, Some(aktion));
     }
     if kurssperre {
         return (
@@ -1994,16 +1974,8 @@ fn heute_im_betrieb(
             Some(("/aufgaben#gateway", "Gateway-Anmeldung prüfen")),
         );
     }
-    if z.verlauf
-        .iter()
-        .find(|a| crate::ibkr_abgleich::abgleichlauf(a) && a.nr >= z.ibkr_pruefung_ab_nr)
-        .is_some_and(|a| a.erfolg == Some(false))
-    {
-        return (
-            "offen",
-            "Der letzte IBKR-Papierabgleich ist fehlgeschlagen.".into(),
-            Some(("/papier/einrichtung#ibkr-abgleich", "Papierabgleich prüfen")),
-        );
+    if let Some((klasse, meldung, aktion)) = kopf.papierabgleich.meldung() {
+        return (klasse, meldung, Some(aktion));
     }
     if !z.zeitplan.an {
         return (
@@ -2072,13 +2044,13 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
     update_freigabe_offen: bool,
     kopf: &crate::betriebskopf::Kopf,
 ) -> String {
-    use crate::betriebskopf::Wiederanlauf;
+    use crate::ibkr_abgleich::Anzeigenstand;
     let mut s = marke(start);
     let betrieb = z.gesamtstatus();
     let (klasse, meldung, aktion) =
         heute_im_betrieb(z, heute, betrieb.as_ref(), kurssperre.is_some(), kopf);
     let ruht = z.aktive_auftraege().next().is_none() && !z.neustart && update_sperre.is_none();
-    let eingriff = !matches!(kopf.wiederanlauf, Wiederanlauf::KeinEingriff);
+    let eingriff = kopf.papierabgleich.eingriff();
     let heute_sichtbar = ruht || eingriff;
     let ampel = if heute_sichtbar {
         klasse
@@ -2092,7 +2064,7 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
     );
     s.push_str(&crate::schmuck::aussagen(z, heute, update_freigabe_offen));
     if heute_sichtbar {
-        let beschriftung = if matches!(kopf.wiederanlauf, Wiederanlauf::Halt(_)) {
+        let beschriftung = if matches!(kopf.papierabgleich, Anzeigenstand::Bereichshalt(_)) {
             "<strong>Halt</strong>"
         } else {
             "<b>Heute</b>"
@@ -2112,7 +2084,15 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
         let _ = write!(s, "<p class=\"offen\">{hinweis}</p>");
     }
     s.push_str("<details id=\"betriebsdetails\"><summary>Einzelheiten zum Betrieb</summary>");
-    if ruht && !eingriff && z.zeitplan.an && !kopf.gateway_getrennt && kurssperre.is_none() {
+    let abgleichsicht = matches!(
+        kopf.papierabgleich,
+        Anzeigenstand::Noetig | Anzeigenstand::Erfolgreich(_)
+    );
+    if ruht
+        && (abgleichsicht || !eingriff && z.zeitplan.an)
+        && !kopf.gateway_getrennt
+        && kurssperre.is_none()
+    {
         let satz = crate::betriebskopf::taetigkeit(z, heute, false, None, kopf);
         if !satz.is_empty() && satz != meldung {
             let _ = write!(s, "<p>{}</p>", maskiere(&satz));

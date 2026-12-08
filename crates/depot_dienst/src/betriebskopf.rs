@@ -1,40 +1,16 @@
 //! Eine kurze, aus laufender Arbeit, Sperren und Zeitplänen abgeleitete Betriebsanzeige.
 
 use crate::ib_gateway_start::Anmeldung;
+use crate::ibkr_abgleich::Anzeigenstand;
 use crate::seiten::UpdateSperre;
-use crate::werkbank::{Art, Dienst, Zustand};
+use crate::werkbank::{Art, Zustand};
 use depot_kern::{Boerse, Datum};
-
-#[derive(Default)]
-pub(super) enum Wiederanlauf {
-    #[default]
-    KeinEingriff,
-    Halt(String),
-    AbgleichNoetig {
-        konto_gespeichert: bool,
-    },
-}
-
-impl Wiederanlauf {
-    pub(super) fn lesen(d: &Dienst) -> Self {
-        let daten = d.wurzel.join("daten");
-        if let Err(grund) = depot_journal::bereichshalt::pruefe(&daten, &daten) {
-            Self::Halt(grund)
-        } else if depot_journal::papierabgleich::nach_halt_noetig(&daten) {
-            Self::AbgleichNoetig {
-                konto_gespeichert: crate::ibkr_papier::gespeichert(d),
-            }
-        } else {
-            Self::KeinEingriff
-        }
-    }
-}
 
 #[derive(Default)]
 pub(super) struct Kopf {
     pub(super) gateway_getrennt: bool,
     pub(super) zeitstrahl_sichtbar: bool,
-    pub(super) wiederanlauf: Wiederanlauf,
+    pub(super) papierabgleich: Anzeigenstand,
     naechster_abgleich: Option<(Datum, (u8, u8))>,
     uhr: Option<(u8, u8)>,
     pub(super) postausgang: Option<&'static str>,
@@ -43,7 +19,7 @@ pub(super) struct Kopf {
 impl Kopf {
     pub(super) fn aus(
         anmeldung: Anmeldung,
-        wiederanlauf: Wiederanlauf,
+        papierabgleich: Anzeigenstand,
         stau: Option<bool>,
         naechster_abgleich: Option<(Datum, (u8, u8))>,
         uhr: Option<(u8, u8)>,
@@ -51,7 +27,7 @@ impl Kopf {
     ) -> Self {
         Self {
             zeitstrahl_sichtbar,
-            wiederanlauf,
+            papierabgleich,
             naechster_abgleich,
             uhr,
             gateway_getrennt: matches!(anmeldung, Anmeldung::Noetig),
