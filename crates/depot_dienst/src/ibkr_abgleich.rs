@@ -3,9 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use depot_journal::bereich::{Bereich, Papier};
 use depot_journal::ibkr_auftrag::{Haltgrund, Praxisprobe};
-use depot_journal::{IbkrPapierGeldbewegung, Journal};
+use depot_journal::{IbkrPapierGeldbewegung, Journal, JournalFehler, Stand};
 use depot_kern::ibkr_papier::{
     ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND,
     ABGLEICH_KONTOSTRUKTUR, ABGLEICH_OK, MAX_AUSFUEHRUNGEN, ausfuehrungs_id_gueltig,
@@ -14,7 +16,7 @@ use depot_kern::{Boerse, Cent, Datum, Zeitpunkt};
 
 use crate::http::{feld, umleitung};
 use crate::seiten::{auftrag_knopf, marke};
-use crate::werkbank::{Art, Dienst, lies_falls_da, schreibe_ganz};
+use crate::werkbank::{Art, Dienst, Frueher, Zustand, lies_falls_da, schreibe_ganz};
 use crate::zeitplan::{lies_uhrzeit, uhrzeit_text};
 
 const ZEITPLAN: &str = "abgleich-zeitplan.txt";
@@ -258,24 +260,50 @@ fn nachweis(ordner: &Path, konto: &str) -> Result<Nachweis, depot_journal::Journ
     if !Journal::eingerichtet(&pfad)? {
         return Ok(Nachweis::default());
     }
-    Journal::pruefe_lesend(&pfad, |stand| {
-        let ueberschuss = stand
-            .ibkr_papier_ueberschuss(konto)
-            .map_err(|grund| depot_journal::JournalFehler::Abgelehnt(grund.into()))?;
-        let mut n = Nachweis {
-            journalbargeld: stand
-                .toepfe()
-                .get(&depot_kern::TopfId::A)
-                .map(depot_kern::Topf::bargeld),
-            ueberschuss,
-            praxisproben: stand.ibkr_praxisproben(konto),
-            ..Nachweis::default()
-        };
-        for (tag, text) in stand.beobachtungen() {
-            n.beobachte(*tag, text);
-        }
-        Ok(n)
-    })?
+    Journal::pruefe_lesend(&pfad, |stand| nachweis_aus_stand(stand, konto))?
+}
+
+fn nachweis_aus_stand(stand: &Stand, konto: &str) -> Result<Nachweis, JournalFehler> {
+    let ueberschuss = stand
+        .ibkr_papier_ueberschuss(konto)
+        .map_err(|grund| JournalFehler::Abgelehnt(grund.into()))?;
+    let mut n = Nachweis {
+        journalbargeld: stand
+            .toepfe()
+            .get(&depot_kern::TopfId::A)
+            .map(depot_kern::Topf::bargeld),
+        ueberschuss,
+        praxisproben: stand.ibkr_praxisproben(konto),
+        ..Nachweis::default()
+    };
+    for (tag, text) in stand.beobachtungen() {
+        n.beobachte(*tag, text);
+    }
+    Ok(n)
+}
+
+type Abschluss = (Datum, Option<SystemTime>);
+
+fn anzeigenachweis(
+    d: &Dienst,
+    konto: &str,
+    ordner: &Path,
+) -> Result<(Nachweis, Option<Abschluss>), JournalFehler> {
+    let pfad = ordner.join(JOURNAL);
+    if !Journal::eingerichtet(&pfad)? {
+        return Ok((Nachweis::default(), None));
+    }
+    let mut cache = d
+        .papierabgleich_lesecache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (stand, _) = cache.lesen(&pfad, u64::MAX)?;
+    let n = nachweis_aus_stand(stand, konto)?;
+    let abschluss = Bereich::<Papier>::laden(&d.wurzel.join("daten"))
+        .ok()
+        .filter(|papier| papier.konto() == konto)
+        .and_then(|papier| depot_journal::papierabgleich::aktueller_abschluss(&papier, stand));
+    Ok((n, abschluss))
 }
 
 pub(crate) fn journalbargeld(
@@ -924,8 +952,9 @@ fn halt_kurzstatus(z: &crate::werkbank::Zustand, haltgrund: Option<&str>, fehler
 }
 
 fn abgleichfehler<'a>(
-    z: &'a crate::werkbank::Zustand,
+    z: &'a Zustand,
     n: &Nachweis,
+    abschluss: Option<Abschluss>,
 ) -> Option<&'a crate::werkbank::Auftrag> {
     z.verlauf
         .iter()
@@ -933,28 +962,164 @@ fn abgleichfehler<'a>(
         .filter(|a| {
             a.erfolg == Some(false)
                 && n.letzter.is_none_or(|(tag, ok)| {
-                    !ok || a.start.frankfurt_tag().is_some_and(|datum| datum > tag)
+                    !ok || a.start.frankfurt_tag().is_some_and(|datum| datum >= tag)
+                })
+                && !abschluss.is_some_and(|(_, zeit)| {
+                    a.frueher != Frueher::Nein
+                        || zeit
+                            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                            .is_some_and(|t| {
+                                u64::try_from(a.ende.unwrap_or(a.start).sekunden())
+                                    .is_ok_and(|ende| t.as_secs() > ende)
+                            })
                 })
         })
 }
 
-pub(super) fn warnung(d: &Dienst) -> Option<&'static str> {
-    let (konto, ordner) = kontopfad(d)?;
-    let n = match nachweis(&ordner, &konto) {
-        Ok(n) => n,
-        Err(depot_journal::JournalFehler::Belegt) => return None,
-        Err(_) => return Some("Papierjournal nicht lesbar"),
-    };
-    if n.letzter.is_some_and(|(_, ok)| !ok) {
-        Some("Papier-Abgleich: Halt")
-    } else if abgleichfehler(&d.sperre(), &n).is_some() {
-        Some("Papier-Abgleich fehlgeschlagen")
-    } else {
-        None
+#[derive(Default)]
+pub(crate) enum Anzeigenstand {
+    #[default]
+    KeinAbgleich,
+    KontoFehltNachHalt,
+    JournalBelegt,
+    JournalUnlesbar,
+    Bereichshalt(String),
+    Journalhalt,
+    Fehlgeschlagen,
+    Laeuft,
+    Noetig,
+    Erfolgreich(Datum),
+}
+
+type Zustandsmeldung = (&'static str, String, (&'static str, &'static str));
+
+impl Anzeigenstand {
+    pub(crate) fn eingriff(&self) -> bool {
+        matches!(
+            self,
+            Self::KontoFehltNachHalt
+                | Self::JournalUnlesbar
+                | Self::Bereichshalt(_)
+                | Self::Journalhalt
+                | Self::Fehlgeschlagen
+                | Self::Noetig
+        )
+    }
+
+    pub(crate) fn meldung(&self) -> Option<Zustandsmeldung> {
+        let abgleich = "/papier/einrichtung#ibkr-abgleich";
+        let (klasse, meldung, ziel, aktion) = match self {
+            Self::KeinAbgleich => return None,
+            Self::KontoFehltNachHalt => (
+                "offen",
+                "Papierabgleich nötig.".into(),
+                "/papier/einrichtung#ibkr-papier",
+                "Papierkonto einrichten",
+            ),
+            Self::JournalBelegt => (
+                "leise",
+                "Papierjournal ist in Arbeit.".into(),
+                abgleich,
+                "Abgleich ansehen",
+            ),
+            Self::JournalUnlesbar => (
+                "offen",
+                "Papierjournal nicht lesbar.".into(),
+                abgleich,
+                "Abgleich prüfen",
+            ),
+            Self::Bereichshalt(grund) => (
+                "halt",
+                grund.clone(),
+                "/papier/#bereichshalt",
+                "Prüfe den Halt",
+            ),
+            Self::Journalhalt => (
+                "halt",
+                "Papier-Abgleich: Halt".into(),
+                abgleich,
+                "Halt beheben",
+            ),
+            Self::Fehlgeschlagen => (
+                "offen",
+                "Papierabgleich fehlgeschlagen.".into(),
+                abgleich,
+                "Abgleich prüfen",
+            ),
+            Self::Laeuft => (
+                "leise",
+                "Papierabgleich läuft.".into(),
+                abgleich,
+                "Abgleich ansehen",
+            ),
+            Self::Noetig => (
+                "offen",
+                "Papierabgleich nötig.".into(),
+                abgleich,
+                "Jetzt abgleichen",
+            ),
+            Self::Erfolgreich(tag) => (
+                "gut",
+                format!("Abgleich erfolgreich · {}", depot_lage::datum_text(*tag)),
+                abgleich,
+                "Abgleich ansehen",
+            ),
+        };
+        Some((klasse, meldung, (ziel, aktion)))
     }
 }
 
-fn abgleichergebnis(d: &Dienst, n: &Nachweis, konto: &str) -> (String, String) {
+fn stand_aus_nachweis(
+    z: &Zustand,
+    n: &Nachweis,
+    abschluss: Option<Abschluss>,
+    fehler: Option<&crate::werkbank::Auftrag>,
+) -> Anzeigenstand {
+    if !n.eingerichtet() {
+        Anzeigenstand::KeinAbgleich
+    } else if n.letzter.is_some_and(|(_, ok)| !ok) {
+        Anzeigenstand::Journalhalt
+    } else if z.auftrag_stand(Art::IbkrAbgleich).is_some()
+        || z.auftrag_stand(Art::IbkrGeldbewegung).is_some()
+    {
+        Anzeigenstand::Laeuft
+    } else if fehler.is_some() {
+        Anzeigenstand::Fehlgeschlagen
+    } else if let Some((tag, _)) = abschluss {
+        Anzeigenstand::Erfolgreich(tag)
+    } else {
+        Anzeigenstand::Noetig
+    }
+}
+
+pub(super) fn anzeigestand(d: &Dienst) -> Anzeigenstand {
+    let daten = d.wurzel.join("daten");
+    if let Err(grund) = depot_journal::bereichshalt::pruefe(&daten, &daten) {
+        return Anzeigenstand::Bereichshalt(grund);
+    }
+    let Some((konto, ordner)) = kontopfad(d) else {
+        return if depot_journal::papierabgleich::nach_halt_noetig(&daten) {
+            Anzeigenstand::KontoFehltNachHalt
+        } else {
+            Anzeigenstand::KeinAbgleich
+        };
+    };
+    match anzeigenachweis(d, &konto, &ordner) {
+        Ok((n, abschluss)) => {
+            let z = d.sperre();
+            stand_aus_nachweis(&z, &n, abschluss, abgleichfehler(&z, &n, abschluss))
+        }
+        Err(JournalFehler::Belegt) => Anzeigenstand::JournalBelegt,
+        Err(_) => Anzeigenstand::JournalUnlesbar,
+    }
+}
+
+fn abgleichergebnis(
+    d: &Dienst,
+    n: &Nachweis,
+    konto: &str,
+    abschluss: Option<Abschluss>,
+) -> (String, String) {
     use depot_lage::html::maskiere;
     let z = d.sperre();
     let letzter_eingriff = z.verlauf.iter().find(|a| {
@@ -963,11 +1128,18 @@ fn abgleichergebnis(d: &Dienst, n: &Nachweis, konto: &str) -> (String, String) {
             Art::IbkrAbgleich | Art::IbkrNeustart | Art::IbkrGeldbewegung
         ) && a.nr >= z.ibkr_pruefung_ab_nr
     });
-    let fehler = abgleichfehler(&z, n);
+    let fehler = abgleichfehler(&z, n, abschluss);
+    let anzeigenstand = stand_aus_nachweis(&z, n, abschluss, fehler);
     let knopf = auftrag_knopf(&d.token, &z, Art::IbkrAbgleich, "Jetzt abgleichen", false);
-    if letzter_eingriff.is_some_and(|a| a.art == Art::IbkrNeustart && a.erfolg == Some(true)) {
+    if abschluss.is_none()
+        && letzter_eingriff.is_some_and(|a| a.art == Art::IbkrNeustart && a.erfolg == Some(true))
+    {
         return (
-            kurzstatus("gut", "Papierjournal neu eingerichtet.", &knopf),
+            kurzstatus(
+                "leise",
+                "Papierjournal neu eingerichtet. Papierabgleich nötig.",
+                &knopf,
+            ),
             String::new(),
         );
     }
@@ -1017,19 +1189,15 @@ fn abgleichergebnis(d: &Dienst, n: &Nachweis, konto: &str) -> (String, String) {
             ),
         );
     }
-    let (klasse, meldung) = if geldbewegung.is_some_and(|a| a.erfolg == Some(true)) {
-        (
-            "gut",
-            "Geldbewegung übernommen. Abgleich erfolgreich.".into(),
-        )
-    } else if let Some((tag, true)) = n.letzter {
-        (
-            "gut",
-            format!("Abgleich erfolgreich · {}", depot_lage::datum_text(tag)),
-        )
-    } else {
-        ("leise", "Noch kein Abgleich belegt".into())
-    };
+    let (klasse, mut meldung, _) =
+        anzeigenstand
+            .meldung()
+            .unwrap_or(("leise", "Papierabgleich nötig.".into(), ("", "")));
+    if matches!(anzeigenstand, Anzeigenstand::Erfolgreich(_))
+        && geldbewegung.is_some_and(|a| a.erfolg == Some(true))
+    {
+        meldung.insert_str(0, "Geldbewegung übernommen. ");
+    }
     let mut aktion = kurzstatus(klasse, &meldung, &knopf);
     if let Some(a) = geldfehler {
         aktion.push_str(&geldfehler_hinweis(a));
@@ -1051,17 +1219,17 @@ pub(crate) fn pruefungsstand(d: &Dienst, jetzt: Zeitpunkt) -> (String, String, S
             s,
         );
     };
-    let Ok(n) = nachweis(&ordner, &konto) else {
-        weg_zum_echtgeld(&mut s, Papierstand::JournalUnlesbar, jetzt);
-        return (
-            kurzstatus(
-                "leise",
-                "Das IBKR-Papierjournal ist gerade nicht lesbar.",
-                "",
-            ),
-            String::new(),
-            s,
-        );
+    let (n, abschluss) = match anzeigenachweis(d, &konto, &ordner) {
+        Ok(anzeige) => anzeige,
+        Err(fehler) => {
+            weg_zum_echtgeld(&mut s, Papierstand::JournalUnlesbar, jetzt);
+            let meldung = if matches!(fehler, JournalFehler::Belegt) {
+                "Papierjournal ist in Arbeit."
+            } else {
+                "Das IBKR-Papierjournal ist gerade nicht lesbar."
+            };
+            return (kurzstatus("leise", meldung, ""), String::new(), s);
+        }
     };
     let reihe = jetzt.frankfurt_tag().map(|heute| n.praxisreihe(heute));
     weg_zum_echtgeld(&mut s, Papierstand::Gelesen(&n, reihe.as_ref()), jetzt);
@@ -1075,7 +1243,19 @@ pub(crate) fn pruefungsstand(d: &Dienst, jetzt: Zeitpunkt) -> (String, String, S
         );
         return (aktion, String::new(), s);
     }
-    let (aktion, hilfe) = abgleichergebnis(d, &n, &konto);
+    let daten = d.wurzel.join("daten");
+    if let Err(grund) = depot_journal::bereichshalt::pruefe(&daten, &daten) {
+        return (
+            kurzstatus(
+                "halt",
+                &grund,
+                "<a href=\"/papier/#bereichshalt\">Prüfe den Halt</a>",
+            ),
+            String::new(),
+            s,
+        );
+    }
+    let (aktion, hilfe) = abgleichergebnis(d, &n, &konto, abschluss);
     (aktion, hilfe, s)
 }
 

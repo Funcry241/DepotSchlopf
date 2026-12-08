@@ -3,10 +3,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::bereich::{Bereich, Papier};
 use crate::datei::{datei_da, kein_link_im_pfad, schreibe_atomar};
-use crate::{Art, IbkrPapierGeldbewegung, Journal};
+use crate::{Art, IbkrPapierGeldbewegung, Journal, Stand};
+use depot_kern::Datum;
 use depot_kern::ibkr_papier::ABGLEICH_OK;
 use sha2::{Digest, Sha256};
 
@@ -252,6 +254,29 @@ pub fn nach_halt_noetig(daten: &Path) -> bool {
         return true;
     };
     ende >= laenge || !fs::metadata(journal).is_ok_and(|m| m.is_file() && m.len() == laenge)
+}
+
+/// Abschlussdatum aus einem bestätigten, lesend geprüften Journalstand des Papierkontos.
+/// Der Versand prüft weiterhin selbst unter der exklusiven Journalsperre.
+pub fn aktueller_abschluss(
+    papier: &Bereich<Papier>,
+    stand: &Stand,
+) -> Option<(Datum, Option<SystemTime>)> {
+    let lauf = generation(papier.daten()).ok()??;
+    let pfad = ordner(papier).join(BELEG);
+    let text = lesen(&pfad).ok()??;
+    let zeile = text.strip_suffix('\n')?;
+    belegstand(zeile, &lauf)?;
+    let (tag, letzter_beleg) = stand
+        .beobachtungen()
+        .iter()
+        .rev()
+        .find(|(_, text)| text.starts_with("papierabgleich-v1;"))?;
+    let geschrieben = fs::metadata(&pfad).and_then(|m| m.modified()).ok();
+    (*letzter_beleg == zeile
+        && Bereich::<Papier>::laden(papier.daten()).as_ref() == Ok(papier)
+        && generation(papier.daten()).ok().flatten().as_deref() == Some(&lauf))
+    .then_some((*tag, geschrieben))
 }
 
 pub(crate) fn frisch(papier: &Bereich<Papier>, journal: &mut Journal) -> bool {

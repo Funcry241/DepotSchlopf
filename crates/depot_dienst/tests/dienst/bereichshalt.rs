@@ -61,7 +61,7 @@ fn kopf_fuehrt_nach_dem_letzten_halt_bis_zum_neuen_papierabgleich() -> Result<()
         .and_then(|mut j| j.eroeffne_ibkr_papier(konto, depot_kern::Cent(100_000)))
         .map_err(|e| format!("{e:?}"))?;
     let ziel = get(&d, "/papier/einrichtung", zeit);
-    assert_eq!(ziel.matches(hinweis).count(), 1);
+    assert!(ziel.contains(hinweis));
     assert!(ziel.contains("id=\"ibkr-abgleich\"") && ziel.contains("Jetzt abgleichen"));
     assert!(kopf().contains("href=\"/papier/einrichtung#ibkr-abgleich\""));
     {
@@ -73,6 +73,82 @@ fn kopf_fuehrt_nach_dem_letzten_halt_bis_zum_neuen_papierabgleich() -> Result<()
         lauf.abschliessen()?;
     }
     assert!(!kopf().contains(hinweis));
+    Ok(())
+}
+
+#[test]
+fn papierabgleich_zeigt_neustart_fehlversuch_und_kontowechsel_auf_allen_seiten()
+-> Result<(), String> {
+    use depot_journal::Journal;
+    use depot_journal::bereich::{Bereich, Papier};
+    use depot_journal::papierabgleich::{Papierabgleich, dienststart};
+    use depot_kern::ibkr_papier::{ABGLEICH_HALT, ABGLEICH_OK};
+
+    let d = dienst(ordner()?, false);
+    let daten = d.wurzel.join("daten");
+    let zeit = donnerstag(18, 0)?;
+    let tag = zeit.frankfurt_tag().ok_or("Tag")?;
+    let einrichten = |konto| -> Result<_, String> {
+        Bereich::<Papier>::einrichten(&daten, konto).map_err(|e| e.to_string())?;
+        let ordner = daten.join("ibkr-papier").join(konto);
+        fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+        let pfad = ordner.join("journal.txt");
+        Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        Journal::oeffnen(&pfad)
+            .and_then(|mut j| j.eroeffne_ibkr_papier(konto, depot_kern::Cent(100_000)))
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(pfad)
+    };
+    let pfad = einrichten("DU12345")?;
+    let papier = Bereich::<Papier>::laden(&daten).map_err(|e| e.to_string())?;
+    let abgleich = |text, abschliessen| -> Result<(), String> {
+        let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        let mut lauf = Papierabgleich::beginne(&papier, &mut j, tag)?;
+        if let Some(text) = text {
+            lauf.journal()
+                .beobachte(tag, text)
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        if abschliessen {
+            lauf.abschliessen()?;
+        }
+        Ok(())
+    };
+    let zeige =
+        || ["/", "/papier/teil/kopf", "/teil/ibkr-abgleich"].map(|pfad| get(&d, pfad, zeit));
+    let pruefe = |erwartet: &str, erfolg: bool| {
+        for seite in zeige() {
+            assert!(seite.contains(erwartet), "{erwartet}");
+            assert_eq!(seite.contains("Abgleich erfolgreich"), erfolg);
+        }
+    };
+
+    dienststart(&daten, &"1".repeat(64))?;
+    abgleich(Some(ABGLEICH_OK), true)?;
+    pruefe("Abgleich erfolgreich", true);
+
+    dienststart(&daten, &"2".repeat(64))?;
+    pruefe("Papierabgleich nötig.", false);
+    assert!(get(&d, "/teil/ibkr-abgleich", zeit).contains("Letzter erfolgreicher Journalabgleich"));
+
+    abgleich(Some(ABGLEICH_OK), true)?;
+    pruefe("Abgleich erfolgreich", true);
+    abgleich(None, false)?;
+    pruefe("Papierabgleich nötig.", false);
+    abgleich(Some(ABGLEICH_HALT), false)?;
+    let [gemeinsam, heute, details] = zeige();
+    assert!(gemeinsam.contains("Papier-Abgleich: Halt"));
+    assert!(heute.contains("Papier-Abgleich: Halt"));
+    assert!(details.contains("Halt beheben"));
+    assert!(!details.contains("Abgleich erfolgreich"));
+
+    abgleich(Some(ABGLEICH_OK), true)?;
+    pruefe("Abgleich erfolgreich", true);
+    einrichten("DU54321")?;
+    pruefe("Papierabgleich nötig.", false);
+    assert!(
+        !get(&d, "/teil/ibkr-abgleich", zeit).contains("Letzter erfolgreicher Journalabgleich")
+    );
     Ok(())
 }
 

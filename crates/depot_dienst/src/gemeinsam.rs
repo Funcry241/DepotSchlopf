@@ -5,6 +5,7 @@ use depot_journal::bereichshalt;
 use depot_lage::html::maskiere;
 
 use crate::http::{Anfrage, antwort};
+use crate::ibkr_abgleich::Anzeigenstand;
 use crate::werkbank::Dienst;
 use crate::{HTML, ibkr_abgleich, ibkr_papier, seiten, update_leiste};
 
@@ -36,31 +37,31 @@ fn status(d: &Dienst) -> String {
                 .is_some_and(|lage| lage.bild.papierfreigabe_offen);
         (stand, warnung, freigabe)
     };
-    let haltgrund = bereichshalt::pruefe(&daten, &daten).err();
-    let halttext = haltgrund.map_or_else(String::new, |grund| format!(" · {}", maskiere(&grund)));
-    let (papierstand, papierpfad, papierwarnung) = if !halttext.is_empty() {
-        (
-            "Papier-Halt prüfen",
-            "/papier/#bereichshalt",
-            " bereichswarnung",
-        )
-    } else if let Some(warnung) = ibkr_abgleich::warnung(d) {
-        (
-            warnung,
-            "/papier/einrichtung#ibkr-abgleich",
-            " bereichswarnung",
-        )
-    } else if papierfreigabe {
-        (
-            "Papierfreigabe prüfen",
-            "/papier/einrichtung#papierfreigabe",
-            " bereichswarnung",
-        )
-    } else if ibkr_papier::konto(d).is_some() {
-        ("Papierkonto zugeordnet", "/papier/", "")
-    } else {
-        ("Papierkonto nicht eingerichtet", "/papier/", "")
-    };
+    let abgleich = ibkr_abgleich::anzeigestand(d);
+    let (papierstand, papierpfad, papierwarnung) =
+        if let Anzeigenstand::Bereichshalt(grund) = &abgleich {
+            (
+                format!("Papier-Halt prüfen · {}", maskiere(grund)),
+                "/papier/#bereichshalt",
+                " bereichswarnung",
+            )
+        } else if abgleich.eingriff()
+            && let Some((_, meldung, (pfad, _))) = abgleich.meldung()
+        {
+            (maskiere(&meldung), pfad, " bereichswarnung")
+        } else if papierfreigabe {
+            (
+                "Papierfreigabe prüfen".into(),
+                "/papier/einrichtung#papierfreigabe",
+                " bereichswarnung",
+            )
+        } else if let Some((_, meldung, (pfad, _))) = abgleich.meldung() {
+            (maskiere(&meldung), pfad, "")
+        } else if ibkr_papier::konto(d).is_some() {
+            ("Papierkonto zugeordnet".into(), "/papier/", "")
+        } else {
+            ("Papierkonto nicht eingerichtet".into(), "/papier/", "")
+        };
     let (echtstand, echtwarnung) =
         if let Err(grund) = bereichshalt::pruefe(&daten, &daten.join("echt")) {
             (maskiere(&grund), " bereichswarnung")
@@ -74,7 +75,7 @@ fn status(d: &Dienst) -> String {
     format!(
         "<ul class=\"bereichsliste\">\
          <li class=\"bereichszeile{datenwarnung}\"><a href=\"/einrichtung#quellen\">Datenbasis</a> · {datenstand}</li>\
-         <li class=\"bereichszeile papierzeile{papierwarnung}\"><a href=\"{papierpfad}\">Papiergeld</a> · {papierstand}{halttext}</li>\
+         <li class=\"bereichszeile papierzeile{papierwarnung}\"><a href=\"{papierpfad}\">Papiergeld</a> · {papierstand}</li>\
          <li class=\"bereichszeile{echtwarnung}\"><a href=\"/echt/\">Echtgeld</a> · {echtstand}</li></ul>"
     )
 }

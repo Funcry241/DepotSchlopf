@@ -1,0 +1,12 @@
+klasse: Funktion
+zweck: Papierabgleich im aktuellen Dienststart einheitlich anzeigen
+pfade:
+crates/depot_dienst/src/betriebskopf.rs
+crates/depot_dienst/src/gemeinsam.rs
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/dienst/bereichshalt.rs
+crates/depot_dienst/tests/dienst/ibkr_papier.rs
+crates/depot_journal/src/papierabgleich.rs

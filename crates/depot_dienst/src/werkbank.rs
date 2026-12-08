@@ -570,6 +570,7 @@ pub struct Dienst {
     pub version: Option<String>,
     pub zustand: Mutex<Zustand>,
     pub(crate) depot_lesecache: Mutex<depot_journal::Lesecache>,
+    pub(crate) papierabgleich_lesecache: Mutex<depot_journal::Lesecache>,
     pub(crate) gespraechscache: crate::zeitstrahl_ki::Cache,
     pub(crate) papierdialog: Mutex<()>,
     pub(crate) desktopdialog: Mutex<Option<crate::desktopdialog::Stand>>,
@@ -853,6 +854,32 @@ fn lade_verlauf(
     (verlauf, zeitstrahl_verlauf, verlauf_hinweis)
 }
 
+fn lade_erledigt(wurzel: &Path) -> (Erledigt, Option<String>) {
+    let pfad = erledigt_pfad(wurzel);
+    let (mut erledigt, mut fehler) = match lies_falls_da(&pfad) {
+        Ok(Some(t)) => match Erledigt::lies(&t) {
+            Ok(e) => (e, None),
+            Err(e) => (Erledigt::default(), Some(e)),
+        },
+        Ok(None) => (Erledigt::default(), None),
+        Err(e) => (Erledigt::default(), Some(e)),
+    };
+    let mut unterbrochen = false;
+    for boerse in Boerse::ALLE {
+        if erledigt
+            .abruf(boerse)
+            .is_some_and(|a| a.ausgang == AbrufAusgang::Laeuft)
+        {
+            erledigt.abruf_ende(boerse, AbrufAusgang::Abgebrochen);
+            unterbrochen = true;
+        }
+    }
+    if unterbrochen && let Err(e) = schreibe_ganz(&pfad, &erledigt.als_text()) {
+        fehler = Some(e);
+    }
+    (erledigt, fehler)
+}
+
 impl Dienst {
     /// Laedt Zeitplan und Erledigt aus `daten/`. Ein unlesbarer Zeitplan schaltet den Zeitplan
     /// aus und wird gemeldet; nichts startet dann von selbst.
@@ -866,28 +893,7 @@ impl Dienst {
         // jede fremde Form halten den Zeitplan an (K29-01): Eine ausgeschaltete Automatik darf
         // nicht wieder angehen, ein erledigter Abruf nicht noch einmal starten.
         let (zeitplan, zeitplan_fehler) = lade_zeitplan(&wurzel);
-        let (mut erledigt, mut erledigt_fehler) = match lies_falls_da(&erledigt_pfad(&wurzel)) {
-            Ok(Some(t)) => match Erledigt::lies(&t) {
-                Ok(e) => (e, None),
-                Err(e) => (Erledigt::default(), Some(e)),
-            },
-            Ok(None) => (Erledigt::default(), None),
-            Err(e) => (Erledigt::default(), Some(e)),
-        };
-        let mut unterbrochen = false;
-        for b in Boerse::ALLE {
-            if erledigt
-                .abruf(b)
-                .is_some_and(|a| a.ausgang == AbrufAusgang::Laeuft)
-            {
-                erledigt.abruf_ende(b, AbrufAusgang::Abgebrochen);
-                unterbrochen = true;
-            }
-        }
-        if unterbrochen && let Err(e) = schreibe_ganz(&erledigt_pfad(&wurzel), &erledigt.als_text())
-        {
-            erledigt_fehler = Some(e);
-        }
+        let (erledigt, erledigt_fehler) = lade_erledigt(&wurzel);
         let zeitplan = Zeitplan {
             an: zeitplan.an && zeitplan_fehler.is_none() && erledigt_fehler.is_none(),
             ..zeitplan
@@ -954,6 +960,7 @@ impl Dienst {
                 protokolle: BTreeMap::new(),
             }),
             depot_lesecache: Mutex::default(),
+            papierabgleich_lesecache: Mutex::default(),
             gespraechscache: crate::zeitstrahl_ki::Cache::default(),
             papierdialog: Mutex::new(()),
             desktopdialog: Mutex::new(None),

@@ -207,6 +207,8 @@ fn geldbewegung_ist_an_papierkonto_und_formular_gebunden() -> Result<(), String>
 #[test]
 fn papierpruefungen_buendeln_aktionen_und_zeigen_hilfe_bei_journalhalt() -> Result<(), String> {
     use depot_journal::Journal;
+    use depot_journal::bereich::{Bereich, Papier};
+    use depot_journal::papierabgleich::{Papierabgleich, dienststart};
     use depot_kern::ibkr_papier::{ABGLEICH_HALT, ABGLEICH_OK, KONTO_DATEI};
     use depot_kern::{Cent, Topf, TopfId};
 
@@ -261,7 +263,17 @@ fn papierpruefungen_buendeln_aktionen_und_zeigen_hilfe_bei_journalhalt() -> Resu
     assert!(darunter.contains("Jetzt abgleichen"));
     assert!(!halt.contains(konto));
 
-    beobachte(ABGLEICH_OK)?;
+    dienststart(&daten, &"1".repeat(64))?;
+    let papier = Bereich::<Papier>::laden(&daten).map_err(|e| e.to_string())?;
+    {
+        let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        let mut abgleich = Papierabgleich::beginne(&papier, &mut journal, tag)?;
+        abgleich
+            .journal()
+            .beobachte(tag, ABGLEICH_OK)
+            .map_err(|e| format!("{e:?}"))?;
+        abgleich.abschliessen()?;
+    }
     let erfolgreich = pruefungen();
     let (kurz, details) = some(erfolgreich.split_once(ABGLEICH_DETAILS), "Details")?;
     assert!(kurz.contains("Abgleich erfolgreich"));
@@ -842,7 +854,8 @@ fn ibkr_nachweise_zeigen_halt_und_ausfuehrungsluecken_auch_nach_erfolg() -> Resu
     let vorher = get(&d, "/teil/ibkr-abgleich", montag(10)?);
     let (kurz, details) = some(vorher.split_once(ABGLEICH_DETAILS), "Details")?;
     assert!(kurz.contains("Praxistage: 1 von 5"));
-    assert!(kurz.contains("Abgleich erfolgreich"));
+    assert!(kurz.contains("Papierabgleich nötig."));
+    assert!(!kurz.contains("Abgleich erfolgreich"));
     assert!(!kurz.contains("Letzter Halt"));
     assert!(!kurz.contains("Fehlender Ausführungsabruf"));
     assert!(!kurz.contains("Kontostruktur laut IBKR"));
