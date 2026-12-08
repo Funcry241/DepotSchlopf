@@ -29,7 +29,7 @@ fn app_beleg(pfad: &Path) -> Result<bool, JournalFehler> {
 
 pub(super) fn app_bestaetigen(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
     let Some(tag) = jetzt.frankfurt_tag() else {
-        return seiten::fehler(409, "Das Datum für deine Bestätigung ist unklar.");
+        return seiten::gemeinsamer_fehler(409, "Das Datum für deine Bestätigung ist unklar.");
     };
     let pfad = d.wurzel.join("daten/aufgaben-journal.txt");
     // Auch zwei gleichzeitige erste Klicks dürfen nur einen Beleg anlegen.
@@ -46,7 +46,9 @@ pub(super) fn app_bestaetigen(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
     };
     match speichern() {
         Ok(()) => crate::http::umleitung("/aufgaben#ntfy-app"),
-        Err(_) => seiten::fehler(409, "Bestätigung fehlgeschlagen. Versuche es erneut."),
+        Err(_) => {
+            seiten::gemeinsamer_fehler(409, "Bestätigung fehlgeschlagen. Versuche es erneut.")
+        }
     }
 }
 
@@ -70,10 +72,10 @@ fn echtgeld_aufgaben() -> [Aufgabe; 3] {
     [
         Aufgabe {
             anker: "windows-hello",
-            titel: "Windows Hello für Freigaben",
+            titel: "Persönliche Bestätigung testen",
             bereich: "Echtgeld",
             stand: StandDerAufgabe::Spaeter,
-            anleitung: "Prüfe die persönliche Bestätigung im Browser.",
+            anleitung: "Teste Windows Hello oder einen FIDO2-Sicherheitsschlüssel im Browser.",
             aktion: crate::hello::testlink().into(),
         },
         Aufgabe {
@@ -89,7 +91,7 @@ fn echtgeld_aufgaben() -> [Aufgabe; 3] {
             titel: "Echtgeld-KI-Budget festlegen",
             bereich: "Echtgeld",
             stand: StandDerAufgabe::Spaeter,
-            anleitung: "Bei 0 € sind Echtgeld-KI-Aufrufe pausiert. Das Budget lässt sich nach der persönlichen Freigabe mit Windows Hello festlegen.",
+            anleitung: "Bestätige Änderungen am Monatsbudget mit Windows Hello oder einem registrierten FIDO2-Sicherheitsschlüssel.",
             aktion: "<a href=\"/echt/einrichtung#ki-einstellungen\">KI-Profil ansehen</a>".into(),
         },
     ]

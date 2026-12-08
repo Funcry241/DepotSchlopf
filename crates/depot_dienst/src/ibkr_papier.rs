@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use depot_journal::bereich::{Bereich, Papier};
+use depot_journal::ibkr_abruf;
 use depot_journal::ibkr_kontobestaetigung::{self, Kontomerkmale};
 use depot_kern::Zeitpunkt;
 use depot_kern::ibkr_papier::{KONTO_DATEI, kontonummer_gueltig};
@@ -11,6 +12,16 @@ use depot_lage::html::maskiere;
 
 use crate::http::{feld, formular, umleitung};
 use crate::werkbank::{Anlass, Art, Dienst, Frueher, lies_falls_da};
+
+const ABRUF_FEHLGESCHLAGEN: &str = "Der jüngste Papierabruf ist fehlgeschlagen.";
+const ABRUFSTAND_UNLESBAR: &str = "Der gespeicherte Papierabrufstand ist unlesbar.";
+
+fn letzter_erfolg(zeit: Zeitpunkt) -> String {
+    format!(
+        "Letzter erfolgreicher Papierabruf {}",
+        depot_lage::zeit_text(zeit)
+    )
+}
 
 fn datei(d: &Dienst) -> PathBuf {
     d.wurzel.join("daten").join(KONTO_DATEI)
@@ -33,7 +44,7 @@ pub(crate) fn einstiegslink(d: &Dienst) -> String {
     let text = match konto(d) {
         None => "IBKR-Papierkonto einrichten",
         Some(konto) => {
-            let erfolgreich = depot_journal::ibkr_abruf::lesen(&d.wurzel, &konto)
+            let erfolgreich = ibkr_abruf::lesen(&d.wurzel, &konto)
                 .ok()
                 .flatten()
                 .is_some_and(|stand| stand.erfolg.is_some() && !stand.fehlgeschlagen);
@@ -48,14 +59,12 @@ pub(crate) fn einstiegslink(d: &Dienst) -> String {
 }
 
 pub(crate) fn depot(d: &Dienst) -> String {
-    use depot_lage::zeit_text;
-
     let mut s = crate::seiten::marke(&d.start);
     s.push_str("<section id=\"ibkr-depot\"><h2>IBKR-Papierkonto</h2>");
     let konto = konto(d);
     let stand = konto
         .as_deref()
-        .map(|konto| depot_journal::ibkr_abruf::lesen(&d.wurzel, konto))
+        .map(|konto| ibkr_abruf::lesen(&d.wurzel, konto))
         .transpose()
         .map(Option::flatten);
     let budget = konto
@@ -81,21 +90,17 @@ pub(crate) fn depot(d: &Dienst) -> String {
                         "<p class=\"offen\">Das IBKR-Papierjournal ist gerade nicht lesbar.</p>",
                     ),
                 }
-                let _ = write!(
-                    s,
-                    "<p class=\"leise\">Letzter erfolgreicher Papierabruf {}</p>",
-                    zeit_text(zeit)
-                );
+                let _ = write!(s, "<p class=\"leise\">{}</p>", letzter_erfolg(zeit));
             } else {
                 s.push_str("<p>Noch kein erfolgreicher Papierabruf.</p>");
             }
             if stand.fehlgeschlagen {
-                s.push_str("<p class=\"offen\">Der jüngste Papierabruf ist fehlgeschlagen.</p>");
+                let _ = write!(s, "<p class=\"offen\">{ABRUF_FEHLGESCHLAGEN}</p>");
             }
         }
         Ok(None) => s.push_str("<p>Noch kein Papierabruf.</p>"),
         Err(_) => {
-            s.push_str("<p class=\"offen\">Der gespeicherte Papierabrufstand ist unlesbar.</p>");
+            let _ = write!(s, "<p class=\"offen\">{ABRUFSTAND_UNLESBAR}</p>");
         }
     }
     s.push_str("<p><a href=\"/papier/einrichtung#ibkr-papier\">Zum Papierabruf in den Einstellungen</a></p></section>");
@@ -349,54 +354,61 @@ fn kursprobe_details(d: &Dienst, kennung: Option<&str>) -> String {
 
 pub(crate) fn status(d: &Dienst) -> String {
     let mut s = crate::seiten::marke(&d.start);
-    let z = d.sperre();
-    if !gespeichert(d) {
+    let Some(konto) = konto(d) else {
         s.push_str(
             "<button type=\"button\" disabled>Papierabruf testen</button>\
                     <p>Speichere zuerst die Nummer des Papierkontos.</p>",
         );
         return s;
-    }
+    };
+    let abrufstand = ibkr_abruf::lesen(&d.wurzel, &konto);
+    let z = d.sperre();
     let knopf =
         crate::seiten::auftrag_knopf(&d.token, &z, Art::IbkrPapier, "Papierabruf testen", true);
     if z.auftrag_stand(Art::IbkrPapier).is_some() {
         s.push_str(&knopf);
         return s;
     }
+    let (klasse, meldung) = match abrufstand {
+        Ok(Some(stand)) if stand.fehlgeschlagen => ("offen", ABRUF_FEHLGESCHLAGEN.into()),
+        Ok(Some(stand)) => match stand.erfolg {
+            Some((zeit, _)) => ("gut", letzter_erfolg(zeit)),
+            None => ("leise", "Noch kein erfolgreicher Papierabruf.".into()),
+        },
+        Ok(None) => ("gut", "✓ Papierkontonummer lokal gespeichert".into()),
+        Err(_) => ("offen", ABRUFSTAND_UNLESBAR.into()),
+    };
+    let _ = write!(
+        s,
+        "<div class=\"aktionszeile papier-abgleich-zeile\">\
+         <p role=\"status\" class=\"{klasse}\">{meldung}</p>{knopf}</div>"
+    );
     if let Some(a) = z.verlauf.iter().find(|a| {
         a.art == Art::IbkrPapier && a.frueher == Frueher::Nein && a.nr >= z.ibkr_pruefung_ab_nr
     }) {
-        let (klasse, text) = if a.erfolg == Some(true) {
-            ("gut", "Papierkonto lesbar.")
-        } else {
-            ("offen", "Papierkonto konnte noch nicht gelesen werden.")
-        };
-        let _ = write!(
-            s,
-            "<div class=\"aktionszeile papier-abgleich-zeile\">\
-             <span class=\"{klasse}\" role=\"status\">{}</span>{knopf}</div>",
-            maskiere(a.hinweis.as_deref().unwrap_or(text))
-        );
+        let hinweis = a
+            .hinweis
+            .as_deref()
+            .map_or_else(String::new, |text| format!("<p>{}</p>", maskiere(text)));
         let diagnose = a
             .protokoll
             .iter()
             .filter_map(|zeile| zeile.strip_prefix("[IBKR-Diagnose] "))
             .collect::<Vec<_>>()
             .join("\n");
-        if !diagnose.is_empty() {
+        if !hinweis.is_empty() || !diagnose.is_empty() {
+            let protokoll = if diagnose.is_empty() {
+                String::new()
+            } else {
+                format!("<pre class=\"konsole\">{}</pre>", maskiere(&diagnose))
+            };
             let _ = write!(
                 s,
                 "<details id=\"ibkr-gateway-diagnose\"><summary>Gateway-Diagnose</summary>\
-                 <pre class=\"konsole\">{}</pre></details>",
-                maskiere(&diagnose)
+                 <p class=\"leise\">Letzter manuell gestarteter Papierabruf dieses Dienststarts.</p>\
+                 {hinweis}{protokoll}</details>"
             );
         }
-    } else {
-        let _ = write!(
-            s,
-            "<div class=\"aktionszeile papier-abgleich-zeile\">\
-             <p class=\"gut\">✓ Papierkontonummer lokal gespeichert</p>{knopf}</div>"
-        );
     }
     s
 }

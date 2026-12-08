@@ -106,7 +106,7 @@ pub(super) fn papier_anhalten(d: &Dienst, pfad: &str) -> Vec<u8> {
     match ergebnis {
         Ok(()) if pfad == "/not-halt" => http::umleitung("/#not-halt"),
         Ok(()) => http::umleitung("/papier/#bereichshalt"),
-        Err(grund) => seiten::fehler(409, &grund),
+        Err(grund) => seiten::Seitenbereich::aus_pfad(pfad).fehler(409, &grund),
     }
 }
 

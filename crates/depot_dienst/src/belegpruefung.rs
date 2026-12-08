@@ -8,6 +8,7 @@ use depot_lage::{datum_text, html::maskiere, zeit_text};
 use crate::belegurteile::{self, Speicherfehler};
 use crate::http::{antwort, feld, umleitung};
 use crate::prueftag::{self, Prueftag};
+use crate::seiten::gemeinsamer_fehler;
 use crate::werkbank::Dienst;
 
 const PFAD: &str = "/neuroschlopf/belegpruefung";
@@ -148,19 +149,19 @@ fn vergleichsfaelle<'a>(
 
 pub(super) fn get(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
     let Some(f) = crate::http::formular(abfrage.as_bytes()) else {
-        return crate::seiten::fehler(400, "Der gewählte Prüftag ist ungültig.");
+        return gemeinsamer_fehler(400, "Der gewählte Prüftag ist ungültig.");
     };
     let wahl = match feld(&f, "tag") {
         Some(wert) => match Datum::lies(wert) {
             Some(datum) => Some(datum),
-            None => return crate::seiten::fehler(400, "Der gewählte Prüftag ist ungültig."),
+            None => return gemeinsamer_fehler(400, "Der gewählte Prüftag ist ungültig."),
         },
         None => None,
     };
     let vergleich = match feld(&f, "vergleich") {
         Some("ja") => true,
         None => false,
-        Some(_) => return crate::seiten::fehler(400, "Die Auswahl der Blindprüfung ist ungültig."),
+        Some(_) => return gemeinsamer_fehler(400, "Die Auswahl der Blindprüfung ist ungültig."),
     };
     seite(
         d,
