@@ -1,0 +1,4 @@
+klasse: TestOnly
+zweck: Den Abbruch nach einem einzelnen Storno beim lokalen Transport-Testbroker mit dem festgeschriebenen IBKR-Client prüfen
+pfade:
+crates/depot_sammler/tests/ibkr_storno_transport.rs
