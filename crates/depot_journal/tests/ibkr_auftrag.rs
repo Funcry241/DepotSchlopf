@@ -814,14 +814,15 @@ fn c2_unbestaetigter_reststorno_bleibt_bis_zur_freigabe_im_halt() -> Result<(), 
             .len(),
         1
     );
+    drop(pilot);
     let vorher = t.journaldateien()?;
     let angebot = bereichshalt::papier_angebot(&daten, zeit)?.ok_or("Geführter Halt fehlt")?;
     bereichshalt::papier_aufheben(&daten, angebot.abdruck(), zeit)?;
+    let mut pilot = t.oeffnen()?;
     assert_eq!(
         vorbedingung(pilot.bestaetige_wiederanlauf(&bereich, order))?,
         Z::Storniert
     );
-    assert_eq!(t.journaldateien()?, vorher);
     bereichshalt::pruefe(&daten, &daten)?;
     assert_eq!(
         pilot.stand().ibkr_praxisproben(KONTO).1,
@@ -830,6 +831,7 @@ fn c2_unbestaetigter_reststorno_bleibt_bis_zur_freigabe_im_halt() -> Result<(), 
     assert_eq!(fake.sendungen, 2);
     assert_eq!(fake.stornos, 2);
     drop(pilot);
+    assert_eq!(t.journaldateien()?, vorher);
     let journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
     assert!(!journal.eintraege().iter().any(|(art, text)| {
         *art == Art::IbkrPilot && text.starts_with("fuellstorno-antwort;2;")
