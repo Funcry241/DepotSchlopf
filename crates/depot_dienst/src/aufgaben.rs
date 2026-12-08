@@ -66,6 +66,35 @@ struct Aufgabe {
     aktion: String,
 }
 
+fn echtgeld_aufgaben() -> [Aufgabe; 3] {
+    [
+        Aufgabe {
+            anker: "windows-hello",
+            titel: "Windows Hello für Freigaben",
+            bereich: "Echtgeld",
+            stand: StandDerAufgabe::Spaeter,
+            anleitung: "Kommt später.",
+            aktion: String::new(),
+        },
+        Aufgabe {
+            anker: "echtkonto",
+            titel: "Echtkonto mit 1.000 €",
+            bereich: "Echtgeld",
+            stand: StandDerAufgabe::Spaeter,
+            anleitung: "Noch nichts zu tun.",
+            aktion: "<a href=\"/echt/\">Echtgeldbereich ansehen</a>".into(),
+        },
+        Aufgabe {
+            anker: "echtgeld-ki-budget",
+            titel: "Echtgeld-KI-Budget festlegen",
+            bereich: "Echtgeld",
+            stand: StandDerAufgabe::Spaeter,
+            anleitung: "Bei 0 € sind Echtgeld-KI-Aufrufe pausiert. Das Budget lässt sich nach der persönlichen Freigabe mit Windows Hello festlegen.",
+            aktion: "<a href=\"/echt/einrichtung#ki-einstellungen\">KI-Profil ansehen</a>".into(),
+        },
+    ]
+}
+
 fn karten(aufgaben: &[Aufgabe]) -> String {
     use StandDerAufgabe::{Erledigt, Noetig, Spaeter};
     let mut html = String::from("<section><h2>Deine Aufgaben</h2>");
@@ -137,23 +166,8 @@ pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
         anleitung,
         aktion,
     };
-    let hello = Aufgabe {
-        anker: "windows-hello",
-        titel: "Windows Hello für Freigaben",
-        bereich: "Echtgeld",
-        stand: Spaeter,
-        anleitung: "Kommt später.",
-        aktion: String::new(),
-    };
-    let konto = Aufgabe {
-        anker: "echtkonto",
-        titel: "Echtkonto mit 1.000 €",
-        bereich: "Echtgeld",
-        stand: Spaeter,
-        anleitung: "Noch nichts zu tun.",
-        aktion: "<a href=\"/echt/\">Echtgeldbereich ansehen</a>".into(),
-    };
-    let mut aufgaben = vec![gateway, app, hello, konto];
+    let mut aufgaben = vec![gateway, app];
+    aufgaben.extend(echtgeld_aufgaben());
     {
         let z = d.sperre();
         let sperre = crate::update_sperre(d, &z);
