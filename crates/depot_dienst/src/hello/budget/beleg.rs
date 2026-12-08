@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use depot_journal::bereich::{Bereich, Echt};
 use depot_journal::ki_einstellungen::{self, KiBudgetPaket, KiBudgetStand};
+#[cfg(test)]
 use depot_kern::Zeitpunkt;
 use depot_kern::abdruck::sha256_hex;
 use ring::digest::{self, SHA256};
@@ -16,9 +17,10 @@ use crate::werkbank::Dienst;
 
 use super::super::{
     hex_text, lies_hex,
+    schluesselregister::Schluesselregister,
     webauthn::{self, Schluessel, Zugang},
 };
-use super::{Fehler, Verfahren};
+use super::{Fehler, Verfahren, registerbeleg};
 
 const SCHLUESSEL_DATEI: &str = "ki-budget-hello.txt";
 const SCHLUESSEL_KOPF_V1: &str = "ki-budget-hello-v1";
@@ -131,16 +133,48 @@ fn lade_zugang(bereich: &Bereich<Echt>) -> Result<Option<Betriebsschluessel>, Fe
 pub(super) fn lade_freigabestand(
     daten: &Path,
     bereich: &Bereich<Echt>,
-) -> Result<(KiBudgetStand, Option<Betriebsschluessel>), Fehler> {
+) -> Result<(KiBudgetStand, Option<Schluesselregister>), Fehler> {
     let budget = ki_einstellungen::budget_laden(daten).map_err(|_| Fehler::Stand)?;
-    let mut zugang = lade_zugang(bereich)?;
+    let register = lade_register(&budget, bereich)?;
+    Ok((budget, register))
+}
+
+fn lade_register(
+    budget: &KiBudgetStand,
+    bereich: &Bereich<Echt>,
+) -> Result<Option<Schluesselregister>, Fehler> {
+    if let Some(register) = &budget.register {
+        return registerbeleg::lesen(
+            bereich.konto(),
+            budget.paket,
+            register,
+            budget.beleg.as_deref().ok_or(Fehler::Stand)?,
+        )
+        .map(Some)
+        .ok_or(Fehler::Stand);
+    }
+    let Some(mut zugang) = lade_zugang(bereich)? else {
+        return if budget.beleg.is_none() {
+            Ok(None)
+        } else {
+            Err(Fehler::Stand)
+        };
+    };
+    let registrierungszaehler = zugang.nachweis.zaehler;
     if let Some(beleg) = &budget.beleg {
-        let schluessel = &mut zugang.as_mut().ok_or(Fehler::Stand)?.nachweis;
+        let schluessel = &mut zugang.nachweis;
         let zaehler =
             alter_zaehler(beleg, bereich.konto(), schluessel, budget.paket).ok_or(Fehler::Stand)?;
         schluessel.zaehler = zaehler;
     }
-    Ok((budget, zugang))
+    Schluesselregister::ersteinrichtung(
+        bereich.konto(),
+        zugang.verfahren.als_registerverfahren(),
+        zugang.nachweis,
+        registrierungszaehler,
+    )
+    .map(Some)
+    .ok_or(Fehler::Stand)
 }
 
 pub(super) fn schreibe_ersten_zugang(
@@ -231,7 +265,7 @@ pub(super) type ProgrammPruefer = fn(&Dienst) -> Result<Programm, Fehler>;
 pub(super) struct Kontext {
     pub bereich: Bereich<Echt>,
     pub budget: KiBudgetStand,
-    pub zugang: Option<Betriebsschluessel>,
+    pub register: Option<Schluesselregister>,
     pub commit: String,
     pub grundlage: String,
 }
@@ -239,9 +273,29 @@ pub(super) struct Kontext {
 impl Kontext {
     pub fn lesen(d: &Dienst, programm: ProgrammPruefer) -> Result<Self, Fehler> {
         let bereich = lade_bereich(d)?;
+        let (budget, register) = lade_freigabestand(&d.wurzel.join("daten"), &bereich)?;
+        Self::mit_register(d, programm, bereich, budget, register)
+    }
+
+    pub fn unter_journalsperre(
+        d: &Dienst,
+        programm: ProgrammPruefer,
+        budget: &KiBudgetStand,
+    ) -> Result<Self, Fehler> {
+        let bereich = lade_bereich(d)?;
+        let register = lade_register(budget, &bereich)?;
+        Self::mit_register(d, programm, bereich, budget.clone(), register)
+    }
+
+    fn mit_register(
+        d: &Dienst,
+        programm: ProgrammPruefer,
+        bereich: Bereich<Echt>,
+        budget: KiBudgetStand,
+        register: Option<Schluesselregister>,
+    ) -> Result<Self, Fehler> {
         let programm = programm(d)?;
         let daten = d.wurzel.join("daten");
-        let (budget, zugang) = lade_freigabestand(&daten, &bereich)?;
         let profil_papier = ki_einstellungen::lesen(&daten).map_err(|_| Fehler::Stand)?;
         let profile = sha256_hex(
             format!(
@@ -251,15 +305,16 @@ impl Kontext {
             )
             .as_bytes(),
         );
-        let schluessel = zugang.as_ref().map_or_else(String::new, |zugang| {
-            sha256_hex(schluessel_text(bereich.konto(), zugang).as_bytes())
-        });
-        let kennung = zugang
+        let registerabdruck = register
             .as_ref()
-            .map(|z| sha256_hex(&z.nachweis.id))
+            .map(Schluesselregister::abdruck)
+            .unwrap_or_default();
+        let zaehler = register
+            .as_ref()
+            .map(registerbeleg::zaehlerliste)
             .unwrap_or_default();
         let grundlage = format!(
-            "konto={}\nkennung={kennung}\ncommit={}\nprogramm={}\nfestschreibung={}\nbudget={}\nbisher={}\nprofile={profile}\nhalt={}\nschluessel={schluessel}\n",
+            "konto={}\ncommit={}\nprogramm={}\nfestschreibung={}\nbudget={}\nbisher={}\nprofile={profile}\nhalt={}\nregister={registerabdruck}\nzaehler={zaehler}\n",
             bereich.konto(),
             programm.commit,
             programm.beleg,
@@ -271,7 +326,7 @@ impl Kontext {
         Ok(Self {
             bereich,
             budget,
-            zugang,
+            register,
             commit: programm.commit,
             grundlage,
         })
@@ -321,6 +376,7 @@ impl Browserbeleg<'_> {
         )
     }
 
+    #[cfg(test)]
     pub fn als_beleg(
         &self,
         zeit: Zeitpunkt,

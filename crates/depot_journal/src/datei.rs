@@ -33,7 +33,8 @@ use crate::kasse::{
     AufrufErlaubnis, bereichsbeleg, grenzabdruck_fuer_auswahl, grenzabdruck_fuer_zweck,
 };
 use crate::ki_einstellungen::{
-    KiBudgetAenderung, KiBudgetStand, KiKontobereich, budget_laden, budget_schreiben,
+    KiBudgetAenderung, KiBudgetStand, KiKontobereich, budget_konto_pruefen, budget_laden_mit_stand,
+    budget_register_text, budget_schreiben, pruefe_budgetdeckung,
 };
 use crate::kursbeleg::{KURSGRUNDLAGE, KursBeleg, kursbeleg_text};
 use crate::nachrichtbeleg::{NachrichtBeleg, nachrichtbeleg_text};
@@ -931,6 +932,9 @@ impl Journal {
                     "KI-Einträge entstehen nur über reserviere".into(),
                 ))
             }
+            Art::KiBudget => Err(JournalFehler::Abgelehnt(
+                "Budgetbelege entstehen nur über die bestätigte Budgetfreigabe".into(),
+            )),
             Art::TopfUmbuchung => Err(JournalFehler::Abgelehnt(
                 "Topfumbuchung nur als atomare Bargeldbuchung".into(),
             )),
@@ -1550,7 +1554,7 @@ impl Journal {
 
     fn ki_budget(&self, bereich: KiKontobereich) -> Result<KiBudgetStand, Sperre> {
         let daten = self.pfad.parent().ok_or(Sperre::Rechenfehler)?;
-        let stand = budget_laden(daten)?;
+        let stand = budget_laden_mit_stand(daten, &self.stand)?;
         if stand.beleg.is_none() {
             bereich.pruefe_freigabe()?;
         } else if !self.liegt_an(&daten.join("journal.txt")) {
@@ -1568,36 +1572,54 @@ impl Journal {
         aenderung: KiBudgetAenderung<'_>,
         stand_passt: impl FnOnce() -> bool,
     ) -> Result<(), Sperre> {
+        let _halt = self.sperre_ki_budget(daten)?;
+        self.pruefe_ki_budget_aenderung(daten, aenderung, |stand| {
+            stand.register.is_none() && stand_passt()
+        })?;
+        budget_schreiben(daten, aenderung.konto, aenderung.paket, aenderung.beleg)
+    }
+
+    /// Übernimmt Register, Budgetwirkung und ihren Beleg in derselben Journalbuchung.
+    /// Die Standprüfung erhält die bereits unter den Schreibsperren gelesene Freigabe.
+    pub fn setze_ki_budget_mit_register(
+        &mut self,
+        daten: &Path,
+        aenderung: KiBudgetAenderung<'_>,
+        register: &str,
+        stand_passt: impl FnOnce(&KiBudgetStand) -> bool,
+    ) -> Result<(), Sperre> {
+        let _halt = self.sperre_ki_budget(daten)?;
+        self.pruefe_ki_budget_aenderung(daten, aenderung, stand_passt)?;
+        let text = budget_register_text(aenderung, register)?;
+        self.schreibe_eintrag(Art::KiBudget, &text).map_err(|_| {
+            Sperre::Kassenbuch("Die KI-Budgetaufteilung konnte nicht gespeichert werden.".into())
+        })
+    }
+
+    fn sperre_ki_budget(&self, daten: &Path) -> Result<File, Sperre> {
         if !self.liegt_an(&daten.join("journal.txt")) || self.gesperrt.is_some() {
             return Err(Sperre::Kassenbuch(
                 "Für die Budgetaufteilung muss das gemeinsame Kassenbuch geöffnet sein.".into(),
             ));
         }
-        let _halt = crate::bereichshalt::sperren(daten).map_err(Sperre::Kassenbuch)?;
-        let stand = budget_laden(daten)?;
-        if stand.abdruck != aenderung.erwartet || !stand_passt() {
+        crate::bereichshalt::sperren(daten).map_err(Sperre::Kassenbuch)
+    }
+
+    fn pruefe_ki_budget_aenderung(
+        &self,
+        daten: &Path,
+        aenderung: KiBudgetAenderung<'_>,
+        stand_passt: impl FnOnce(&KiBudgetStand) -> bool,
+    ) -> Result<(), Sperre> {
+        budget_konto_pruefen(daten, aenderung.konto)?;
+        let stand = budget_laden_mit_stand(daten, &self.stand)?;
+        if stand.abdruck != aenderung.erwartet || !stand_passt(&stand) {
             return Err(Sperre::Kassenbuch(
                 "Der Budgetstand hat sich geändert. Bestätige die aktuelle Aufteilung erneut."
                     .into(),
             ));
         }
-        let ki = self.stand.ki();
-        if ki.buchungen().iter().any(|b| b.datum > aenderung.tag) {
-            return Err(Sperre::UhrRueckwaerts);
-        }
-        for wer in [BeraterId::Dachs, BeraterId::Maus] {
-            for bereich in [KiKontobereich::Papier, KiKontobereich::Echt] {
-                if ki.bereich_monatskosten(wer, aenderung.tag, bereich)?
-                    > aenderung.paket.fuer_bereich(wer, bereich)
-                {
-                    return Err(Sperre::Kassenbuch(
-                        "Die Aufteilung muss die Ausgaben und Reservierungen dieses Monats decken."
-                            .into(),
-                    ));
-                }
-            }
-        }
-        budget_schreiben(daten, aenderung.konto, aenderung.paket, aenderung.beleg)
+        pruefe_budgetdeckung(&self.stand, aenderung.tag, aenderung.paket)
     }
 
     /// Prüft den gesamten manuellen Simulationslauf mit der aktuellen Papiergeldaufteilung.

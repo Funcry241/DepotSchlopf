@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 
+use depot_journal::ki_einstellungen::KI_BUDGET_REGISTER_KOPF as KOPF;
 use depot_kern::abdruck::sha256_hex;
 use ring::digest::{self, SHA256};
 
@@ -11,7 +12,6 @@ use super::{
     webauthn::{self, MAX_KENNUNG, MAX_RSA_BYTES, Schluessel, Zugang},
 };
 
-const KOPF: &str = "e3-schluessel-v2";
 pub(in crate::hello) const MAX_DATEI: usize = 1024 * 1024;
 const MAX_AKTIV: usize = 2;
 
@@ -263,6 +263,7 @@ impl Schluesselregister {
     }
 
     /// Auch widerrufene Schlüssel bleiben zur Prüfung früherer Belege lesbar.
+    #[cfg(test)]
     pub(in crate::hello) fn historisch(&self, id: &[u8]) -> Option<(&Zugang<Schluessel>, u32)> {
         let e = self.eintraege.iter().find(|e| e.zugang.id == id)?;
         Some((&e.zugang, e.registrierungszaehler))

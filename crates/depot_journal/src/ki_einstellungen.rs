@@ -1,7 +1,8 @@
 //! Lokale Einstellungen für neue KI-Aufrufe. Ein vorhandener unlesbarer Stand sperrt neue Aufrufe.
 
-use crate::bereich::{Bereich, Echt};
-use crate::datei::{datei_da, kein_link_im_pfad, schreibe_atomar};
+use crate::bereich::{Bereich, Echt, echtkonto_gueltig};
+use crate::datei::{datei_da, hex, kein_link_im_pfad, schreibe_atomar};
+use crate::{Journal, JournalFehler, Stand};
 use depot_kern::abdruck::sha256_hex;
 use depot_kern::gemini::TAGESGRENZE;
 use depot_kern::modelle::{
@@ -19,6 +20,8 @@ pub const MAX_NEURO_AUFRUFE: usize = 30;
 const BUDGET_DATEI: &str = "ki-budget-freigabe.txt";
 const BELEG_MAX: usize = 8192;
 const BUDGET_MAX: u64 = 8448;
+const REGISTER_MAX: usize = 64 * 1024;
+const REGISTER_BELEG_MAX: usize = 2 * (REGISTER_MAX + 32 * 1024);
 
 /// Kontobereich einer KI-Anfrage. Gemeinsame Seiten wählen keinen Bereich voraus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +35,7 @@ impl KiKontobereich {
         match self {
             Self::Papier => Ok(()),
             Self::Echt => Err(Sperre::Kassenbuch(
-                "Echtgeld-KI braucht die Freigabe mit Windows Hello.".into(),
+                "Echtgeld-KI braucht eine bestätigte Budgetaufteilung.".into(),
             )),
         }
     }
@@ -104,11 +107,17 @@ impl KiBudgetPaket {
 }
 
 /// Der bestätigte Stand und sein Abdruck für Änderungen am selben Stand.
+#[derive(Clone, PartialEq, Eq)]
 pub struct KiBudgetStand {
     pub paket: KiBudgetPaket,
     pub abdruck: String,
     pub beleg: Option<String>,
+    /// Lesbarer Registerstand der gemeinsamen Journalbuchung.
+    pub register: Option<String>,
 }
+
+/// Kopfzeile des kanonischen Registers, das im gemeinsamen Journal gespeichert wird.
+pub const KI_BUDGET_REGISTER_KOPF: &str = "e3-schluessel-v2";
 
 impl fmt::Debug for KiBudgetStand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -145,7 +154,7 @@ fn budget_unlesbar() -> Sperre {
     Sperre::Kassenbuch("Die KI-Budgetaufteilung ist nicht lesbar oder ungültig.".into())
 }
 
-fn budget_konto_pruefen(daten: &Path, konto: &str) -> Result<(), Sperre> {
+pub(crate) fn budget_konto_pruefen(daten: &Path, konto: &str) -> Result<(), Sperre> {
     if Bereich::<Echt>::laden(daten)
         .ok()
         .flatten()
@@ -163,9 +172,11 @@ fn gueltiger_beleg(beleg: &str) -> bool {
     !beleg.is_empty()
         && beleg.len() <= BELEG_MAX
         && beleg.len().is_multiple_of(2)
-        && beleg
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && kleinhex(beleg)
+}
+
+fn kleinhex(text: &str) -> bool {
+    text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn budget_text(konto: &str, paket: KiBudgetPaket, beleg: &str) -> String {
@@ -198,9 +209,35 @@ fn budget_inhalt(text: &str) -> Option<(&str, KiBudgetPaket, &str)> {
         .then_some((konto, paket, beleg))
 }
 
-/// Liest die freigegebene Aufteilung. Ohne Datei liegt das gesamte Budget bei Papiergeld.
-/// Ein vorhandener ungültiger Stand darf keine neue Ausgabe erlauben.
+/// Liest die freigegebene Aufteilung aus dem bestätigten gemeinsamen Journalstand.
+/// Bis zur ersten Registerbuchung bleibt die alte Freigabedatei lesbar.
 pub fn budget_laden(daten: &Path) -> Result<KiBudgetStand, Sperre> {
+    let pfad = daten.join("journal.txt");
+    if Journal::eingerichtet(&pfad).map_err(|fehler| budget_journalfehler(&fehler))? {
+        return Journal::pruefe_lesend(&pfad, |stand| budget_laden_mit_stand(daten, stand))
+            .map_err(|fehler| budget_journalfehler(&fehler))?;
+    }
+    altes_budget_laden(daten)
+}
+
+fn budget_journalfehler(fehler: &JournalFehler) -> Sperre {
+    match fehler {
+        JournalFehler::Belegt => {
+            Sperre::Kassenbuch("Das gemeinsame KI-Kassenbuch ist gerade belegt.".into())
+        }
+        _ => budget_unlesbar(),
+    }
+}
+
+pub(crate) fn budget_laden_mit_stand(daten: &Path, stand: &Stand) -> Result<KiBudgetStand, Sperre> {
+    if let Some(budget) = &stand.ki_budget {
+        budget_konto_pruefen(daten, &budget.konto)?;
+        return Ok(budget.stand.clone());
+    }
+    altes_budget_laden(daten)
+}
+
+fn altes_budget_laden(daten: &Path) -> Result<KiBudgetStand, Sperre> {
     let pfad = budget_pfad(daten);
     kein_link_im_pfad(&pfad).map_err(|_| budget_unlesbar())?;
     if !datei_da(&pfad).map_err(|_| budget_unlesbar())? {
@@ -208,6 +245,7 @@ pub fn budget_laden(daten: &Path) -> Result<KiBudgetStand, Sperre> {
             paket: KiBudgetPaket::default(),
             abdruck: sha256_hex(b"ki-budget-freigabe=leer\n"),
             beleg: None,
+            register: None,
         });
     }
     let mut text = String::new();
@@ -220,7 +258,166 @@ pub fn budget_laden(daten: &Path) -> Result<KiBudgetStand, Sperre> {
         paket,
         abdruck: sha256_hex(text.as_bytes()),
         beleg: Some(beleg.into()),
+        register: None,
     })
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct KiJournalBudget {
+    konto: String,
+    tag: Datum,
+    stand: KiBudgetStand,
+}
+
+impl fmt::Debug for KiJournalBudget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KiJournalBudget")
+            .field("tag", &self.tag)
+            .field("stand", &self.stand)
+            .finish_non_exhaustive()
+    }
+}
+
+fn registerkopf_passt(register: &str, konto: &str) -> bool {
+    if register.len() > REGISTER_MAX
+        || !register.ends_with('\n')
+        || !register.bytes().all(|b| b == b'\n' || b.is_ascii_graphic())
+    {
+        return false;
+    }
+    let mut zeilen = register.lines();
+    zeilen.next() == Some(KI_BUDGET_REGISTER_KOPF)
+        && zeilen.next().and_then(|zeile| zeile.strip_prefix("konto=")) == Some(konto)
+        && zeilen
+            .next()
+            .and_then(|zeile| zeile.strip_prefix("generation="))
+            .is_some_and(|text| {
+                text.parse::<u64>()
+                    .is_ok_and(|nr| nr > 0 && nr.to_string() == text)
+            })
+        && zeilen.next().is_some_and(|zeile| !zeile.is_empty())
+        && zeilen.all(|zeile| !zeile.is_empty())
+}
+
+fn register_aus_hex(text: &str) -> Option<String> {
+    let (paare, rest) = text.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() || paare.len() > REGISTER_MAX || !kleinhex(text) {
+        return None;
+    }
+    let bytes = paare
+        .iter()
+        .map(|paar| u8::from_str_radix(std::str::from_utf8(paar).ok()?, 16).ok())
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf8(bytes).ok()
+}
+
+pub(crate) fn budget_register_text(
+    a: KiBudgetAenderung<'_>,
+    register: &str,
+) -> Result<String, Sperre> {
+    if !echtkonto_gueltig(a.konto)
+        || a.erwartet.len() != 64
+        || !kleinhex(a.erwartet)
+        || a.beleg.is_empty()
+        || a.beleg.len() > REGISTER_BELEG_MAX
+        || !a.beleg.len().is_multiple_of(2)
+        || !kleinhex(a.beleg)
+        || !registerkopf_passt(register, a.konto)
+    {
+        return Err(budget_unlesbar());
+    }
+    Ok(format!(
+        "v2;{};{};{};{};{};{};{};{};{}",
+        a.erwartet,
+        a.konto,
+        a.tag,
+        a.paket.dachs.papier().0,
+        a.paket.dachs.echt().0,
+        a.paket.maus.papier().0,
+        a.paket.maus.echt().0,
+        hex(register.as_bytes()),
+        a.beleg,
+    ))
+}
+
+fn lies_register_budget(text: &str) -> Option<(&str, KiJournalBudget)> {
+    let mut felder = text.split(';');
+    if felder.next()? != "v2" {
+        return None;
+    }
+    let erwartet = felder.next()?;
+    let konto = felder.next()?;
+    let tag = Datum::lies(felder.next()?)?;
+    let mut aufteilung = || {
+        KiBudgetAufteilung::neu(
+            Cent(felder.next()?.parse().ok()?),
+            Cent(felder.next()?.parse().ok()?),
+        )
+    };
+    let paket = KiBudgetPaket {
+        dachs: aufteilung()?,
+        maus: aufteilung()?,
+    };
+    let register = register_aus_hex(felder.next()?)?;
+    let beleg = felder.next()?;
+    let aenderung = KiBudgetAenderung {
+        konto,
+        tag,
+        erwartet,
+        paket,
+        beleg,
+    };
+    if felder.next().is_some() || budget_register_text(aenderung, &register).ok()? != text {
+        return None;
+    }
+    Some((
+        erwartet,
+        KiJournalBudget {
+            konto: konto.into(),
+            tag,
+            stand: KiBudgetStand {
+                paket,
+                abdruck: sha256_hex(text.as_bytes()),
+                beleg: Some(beleg.into()),
+                register: Some(register),
+            },
+        },
+    ))
+}
+
+pub(crate) fn belege_register_budget(stand: &mut Stand, text: &str) -> Result<(), String> {
+    let (erwartet, neu) =
+        lies_register_budget(text).ok_or("Ungültiger KI-Budgetbeleg mit Register")?;
+    if stand.ki_budget.as_ref().is_some_and(|alt| {
+        alt.stand.abdruck != erwartet || alt.konto != neu.konto || alt.tag > neu.tag
+    }) {
+        return Err("KI-Budgetbeleg passt nicht zum bisherigen Journalstand".into());
+    }
+    pruefe_budgetdeckung(stand, neu.tag, neu.stand.paket).map_err(|grund| format!("{grund:?}"))?;
+    stand.ki_budget = Some(neu);
+    Ok(())
+}
+
+pub(crate) fn pruefe_budgetdeckung(
+    stand: &Stand,
+    tag: Datum,
+    paket: KiBudgetPaket,
+) -> Result<(), Sperre> {
+    let ki = stand.ki();
+    if ki.buchungen().iter().any(|b| b.datum > tag) {
+        return Err(Sperre::UhrRueckwaerts);
+    }
+    for wer in [BeraterId::Dachs, BeraterId::Maus] {
+        for bereich in [KiKontobereich::Papier, KiKontobereich::Echt] {
+            if ki.bereich_monatskosten(wer, tag, bereich)? > paket.fuer_bereich(wer, bereich) {
+                return Err(Sperre::Kassenbuch(
+                    "Die Aufteilung muss die Ausgaben und Reservierungen dieses Monats decken."
+                        .into(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Der Aufrufer hält die Sperren des gemeinsamen Journals und der Kontoeinrichtung.

@@ -22,7 +22,7 @@ Die Windows-WebAuthn-API unterstützt ECC ab Windows 11 Version 22H2. RS256 dien
 
 ## Gebundene Freigabe für den Betrieb
 
-Der Dienst bildet eine versionierte, eindeutig serialisierte Challenge aus Aktion, Konto, geprüftem Programmbeleg, Festschreibung, Aktionsparametern und Zufallswert. Die Oberfläche nennt in einer Zeile Aktion, maskiertes Konto, Werte und Programmstand. Darunter steht der Knopf „Mit Windows Hello bestätigen“. Der Dienst bindet die vollständige interne Kennung. Otter kann sich bei der Entscheidung Zeit lassen. Die Anfrage wird beim Verbrauch, bei geändertem Freigabestand oder beim Dienstneustart ungültig. Der Dienst kann anschließend eine neue Anfrage für den aktuellen Stand anbieten.
+Der Dienst bildet eine versionierte, eindeutig serialisierte Challenge aus Aktion, Konto, geprüftem Programmbeleg, Festschreibung, Aktionsparametern und Zufallswert. Die Oberfläche nennt in einer Zeile Aktion, maskiertes Konto, Werte und Programmstand. Der Bestätigungsknopf nennt das gewählte Verfahren. Der Dienst bindet die vollständige interne Kennung. Otter kann sich bei der Entscheidung Zeit lassen. Die Anfrage wird beim Verbrauch, bei geändertem Freigabestand oder beim Dienstneustart ungültig. Der Dienst kann anschließend eine neue Anfrage für den aktuellen Stand anbieten.
 
 Die erstmalige Registrierung für den Betrieb erfolgt lokal über die Echtgeld-Einrichtung. Einen Ersatz- oder Zusatzschlüssel bestätigt Otter mit dem vorhandenen Schlüssel. Der lokale Rücksetzfall bei verlorenem Schlüssel hält Echtgeld bis zur persönlichen Neuregistrierung gesperrt.
 
@@ -34,7 +34,7 @@ Die erstmalige Registrierung für den Betrieb erfolgt lokal über die Echtgeld-E
 | Geld verschieben | Quell- und Zielbereich, Betrag in Cent sowie aktueller Abgleich- und Reservierungsstand |
 | KI-Profil ändern | Bisherige und beantragte Profile beider Kontobereiche mit Modell, Häufigkeit und Budget je KI |
 
-Der Dienst liest den maßgeblichen Zustand unter der Aktionssperre erneut und übernimmt die einmalige Freigabe zusammen mit der Wirkung dauerhaft. Bei geändertem Zustand, falscher Zuordnung, ungültiger Signatur oder Wiederholung bleibt die Aktion gesperrt. Der geprüfte Baum und die Programmabdrücke kommen aus dem vorhandenen Programmbeleg. Der Eigentümer-Abnahmenachweis ist ein zusätzlicher Beleg. Die Belege mit Zeitpunkt und Signatur bleiben unter `daten/echt/`. Analyseexporte verwenden ausschließlich geschwärzte Zusammenfassungen.
+Der Dienst liest den maßgeblichen Zustand unter der Aktionssperre erneut und übernimmt die einmalige Freigabe zusammen mit der Wirkung dauerhaft. Bei geändertem Zustand, falscher Zuordnung, ungültiger Signatur oder Wiederholung bleibt die Aktion gesperrt. Der geprüfte Baum und die Programmabdrücke kommen aus dem vorhandenen Programmbeleg. Der Eigentümer-Abnahmenachweis ist ein zusätzlicher Beleg. Analyseexporte verwenden ausschließlich geschwärzte Zusammenfassungen.
 
 ## KI-Budget bei E3
 
@@ -42,13 +42,13 @@ Vor der ersten wirksamen Änderung wird die Budgetaufteilung für Papiergeld und
 
 Das Kassenbuch prüft und reserviert unter derselben Sperre den Anteil des jeweiligen Bereichs und die gemeinsamen Monats- und Jahresgrenzen. Buchungen nach der ersten bestätigten Aufteilung nennen den Bereich. Frühere Buchungen zählen zum Papierbudget und zum gemeinsamen Budget. Offene Reservierungen zählen in voller Höhe. Eine neue Aufteilung muss bestehende Buchungen und Reservierungen des Monats decken.
 
-Unter **Einrichtung → KI-Profil Echtgeld → KI-Budgets aufteilen** wählt Otter bei der Ersteinrichtung Windows Hello oder einen FIDO2-Sicherheitsschlüssel. Danach erfasst er die beiden Anteile je Berater. Vor der Bestätigung zeigt DepotSchlopf die vier Beträge noch einmal an. Der Dienst übernimmt die Aufteilung und den zugehörigen Freigabebeleg in einem Schreibvorgang unter der Sperre des gemeinsamen Kassenbuchs. Die Freigabe gilt für diese Aufteilung. Bestehende Windows-Hello-Schlüssel und Budgetbelege behalten ihr Format.
+Unter **Einrichtung → KI-Profil Echtgeld → KI-Budgets aufteilen** richtet Otter Windows Hello oder einen FIDO2-Sicherheitsschlüssel als ersten Freigabeschlüssel ein. Den zweiten Schlüssel bestätigt er mit einem aktiven Schlüssel und einem eigenen Besitznachweis des neuen Schlüssels. Danach kann er jede Änderung mit einem der beiden aktiven Schlüssel bestätigen. Vor der Bestätigung zeigt DepotSchlopf die vier Beträge noch einmal an. Das angezeigte Verfahren hilft bei der Browserauswahl. Der Server prüft Benutzerprüfung, Kennung, Signatur und Zähler.
 
 ## Ausbau der Eigentümerfreigaben
 
-Der vollständige Ausbau verwendet dasselbe Schlüsselregister für persönliche Freigaben in DepotSchlopf. Bis zu zwei aktive Schlüssel sind vorgesehen. Einen neuen Schlüssel bestätigt Otter mit einem aktiven Schlüssel am konkreten neuen öffentlichen Schlüssel und Registerstand. Alte öffentliche Schlüssel bleiben für frühere Belege prüfbar.
+Register, signierter Budgetbeleg und Budgetwirkung stehen gemeinsam in einem bestätigten Eintrag des Kassenbuchs. Die Challenge bindet den vorherigen Eintrag und die geprüften Zähler aller aktiven Schlüssel. Die Signatur liefert den neuen Zähler des bestätigenden Schlüssels. Ein Ersatz kann mit dem bisherigen Schlüssel selbst bestätigt werden. Alte öffentliche Schlüssel bleiben zur Prüfung früherer Belege erhalten.
 
-Beim Budget umfasst der neue Beleg die bisherigen Signaturzähler aller aktiven Schlüssel. Die Signatur liefert den neuen Zähler des bestätigenden Schlüssels. Beleg und Budgetwirkung werden gemeinsam gespeichert. Die Wiederherstellung bei Verlust beider Schlüssel braucht eine eigene Grenzentscheidung. [Baufolge](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/505#beitrag-505) · [Zählerbindung](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/507#beitrag-507)
+Bereits bestätigte Einzelschlüssel und Altbelege sind lesbar. Nach dem ersten Registereintrag ist der Ablauf im Kassenbuch maßgeblich. Eine Rücksicherung des gesamten Kassenbuchs samt zugehörigem Standvermerk braucht einen eigenen jüngeren Vergleichsbeleg. Die lokale Wiederherstellung bei Verlust beider Schlüssel ist getrennt beschrieben. [Baufolge](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/505#beitrag-505) · [Zählerbindung](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/507#beitrag-507)
 
 Nach dem Budget folgen die bestehenden persönlichen Freigaben für Papiergeld und die übrigen persönlichen Freigaben nach R15. Die technische Abnahme und Grenzfreigabe nach R30 erhalten einen eigenen Offline-Nachweis für den exakten Prüfgegenstand.
 

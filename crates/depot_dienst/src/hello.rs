@@ -2,7 +2,6 @@
 
 mod budget;
 mod oberflaeche;
-#[cfg(test)]
 mod schluesselregister;
 mod webauthn;
 
