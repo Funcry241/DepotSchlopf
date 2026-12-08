@@ -1,7 +1,7 @@
 //! `depot_dienst` – der Dienst mit lokaler Weboberflaeche.
 //!
 //! Er lauscht nur auf 127.0.0.1 (Kodex `NETZ_LOKAL`, Wolfgang 05.11.2026 „Ja, nur 127.0.0.1“),
-//! zeigt live, was DepotSchlopf tut, und buendelt die ganze Einrichtung auf einer Seite. Er
+//! zeigt live, was DepotSchlopf tut, und trennt gemeinsame und kontobezogene Einstellungen. Er
 //! startet Arbeiten als eigene Laeufe. Einzige Ausnahme ist die vor Ort bestaetigte Papierfreigabe.
 //!
 //! Schutz gegen fremde Webseiten: siehe `http`. Jede Anfrage braucht den eigenen Host; jede
@@ -29,6 +29,7 @@ mod bereichsweb;
 mod betriebskopf;
 mod depotseite;
 mod desktopdialog;
+mod gemeinsam;
 mod gemini;
 mod gespraeche;
 pub mod hinweis;
@@ -486,6 +487,7 @@ fn einrichtungsseite(
     jetzt: Zeitpunkt,
     tag: Option<depot_kern::Datum>,
 ) -> Vec<u8> {
+    let papier = a.pfad.starts_with("/papier/");
     // Erst ausserhalb der Sperre nachsehen, was gespeichert ist.
     let datei = werkbank::lies_falls_da(&d.wurzel.join("daten").join("zeitplan.txt"));
     let (protokoll, _) = anbieterprotokoll(&d.wurzel.join("daten"));
@@ -501,15 +503,27 @@ fn einrichtungsseite(
             .collect(),
         ki_halt: werkbank::lies_falls_da(&kostenschutz::pfad(&d.wurzel)),
         kurse_halt: werkbank::lies_falls_da(&kostenschutz::kurse_pfad(&d.wurzel)),
-        papier_freigabe: depot_lage::papier_freigabe_angebot(&d.wurzel),
+        papier_freigabe: if papier {
+            depot_lage::papier_freigabe_angebot(&d.wurzel)
+        } else {
+            None
+        },
         alpha_kontingent: depot_lage::abrufkontingent::stand(&d.wurzel.join("daten"), jetzt).ok(),
         zeitplan_gespeichert: None,
-        ki_einstellungen: ki_einstellungen::einrichtung(d, tag),
+        ki_einstellungen: if papier {
+            ki_einstellungen::einrichtung(d, tag)
+        } else {
+            String::new()
+        },
         entwurf: formular(a.abfrage.as_bytes())
             .map(|f| seiten::Entwurf::aus_formular(&f))
             .unwrap_or_default(),
         autostart: u.autostart(&d.wurzel),
-        ibkr_einstiegslink: ibkr_papier::einstiegslink(d),
+        ibkr_einstiegslink: if papier {
+            ibkr_papier::einstiegslink(d)
+        } else {
+            String::new()
+        },
         wurzel: d.wurzel.display().to_string(),
         grenzen: grenzwerte(),
         abgelehnt: werkbank::lies_falls_da(&rueckfall::abgelehnt_pfad(&d.wurzel)).map(|t| {
@@ -526,21 +540,26 @@ fn einrichtungsseite(
     } else {
         schluessel_stand(gemini_schluessel, &protokoll, Wer::Gemini.protokoll())
     };
-    let mut zusatz = gemini::einrichtung(d, gemini_stand, tag, &a.abfrage);
-    zusatz.push_str(&sicherung::formular(
-        &d.token,
-        &sicherung::ziel(&d.wurzel),
-        &sicherungsinfo(d, jetzt),
-    ));
-    zusatz.push_str(&mindesteinsatz_formular(d));
-    zusatz.push_str(&splitverdacht::formular(d));
-    zusatz.push_str(&analyse::massstab::einrichtung(d));
-    zusatz.push_str(&ibkr_papier::einrichtung(
-        d,
-        &a.abfrage,
-        ibkr_papier::gespeichert(d),
-        jetzt,
-    ));
+    let zusatz = if papier {
+        let mut html = mindesteinsatz_formular(d);
+        html.push_str(&splitverdacht::formular(d));
+        html.push_str(&ibkr_papier::einrichtung(
+            d,
+            &a.abfrage,
+            ibkr_papier::gespeichert(d),
+            jetzt,
+        ));
+        html
+    } else {
+        let mut html = gemini::einrichtung(d, gemini_stand, tag, &a.abfrage);
+        html.push_str(&sicherung::formular(
+            &d.token,
+            &sicherung::ziel(&d.wurzel),
+            &sicherungsinfo(d, jetzt),
+        ));
+        html.push_str(&analyse::massstab::einrichtung(d));
+        html
+    };
     let zustand = d.sperre();
     let gespeichert = seiten::Einrichtung {
         zeitplan_gespeichert: match datei {
@@ -550,33 +569,55 @@ fn einrichtungsseite(
         },
         ..gespeichert
     };
-    let sperre = update_sperre(d, &zustand);
-    let update = seiten::UpdateAnzeige {
-        sperre: sperre.as_ref(),
-        version: d.version.as_deref(),
-        jetzt: Some(jetzt),
-        freigabe: d.update_freigabe(&zustand),
+    let inhalt = if papier {
+        seiten::einrichtung(&d.token, &d.start, &zustand, tag, &gespeichert, &zusatz)
+    } else {
+        let sperre = update_sperre(d, &zustand);
+        let update = seiten::UpdateAnzeige {
+            sperre: sperre.as_ref(),
+            version: d.version.as_deref(),
+            jetzt: Some(jetzt),
+            freigabe: d.update_freigabe(&zustand),
+        };
+        seiten::gemeinsame_einrichtung(&d.token, &d.start, &zustand, &gespeichert, &zusatz, update)
     };
-    let inhalt = seiten::einrichtung_mit_update(
-        &d.token,
-        &d.start,
-        &zustand,
-        tag,
-        &gespeichert,
-        &zusatz,
-        update,
-    );
     drop(zustand);
-    let seite = seiten::rahmen(
-        "/einrichtung",
-        None,
-        gemini::seiten_meldung(&a.abfrage),
-        &inhalt,
-        d.version.as_deref(),
-        (profilkopf(d), &betriebsleiste(d, jetzt), &update_leiste(d)),
-        seiten::meldungs_aktion(&a.abfrage),
-    );
-    antwort(200, HTML, seite.as_bytes())
+    antwort(
+        200,
+        HTML,
+        einrichtungsrahmen(d, a, jetzt, papier, &inhalt).as_bytes(),
+    )
+}
+
+fn einrichtungsrahmen(
+    d: &Dienst,
+    a: &Anfrage,
+    jetzt: Zeitpunkt,
+    papier: bool,
+    inhalt: &str,
+) -> String {
+    let meldung = gemini::seiten_meldung(&a.abfrage);
+    let hilfe = seiten::meldungs_aktion(&a.abfrage);
+    if papier {
+        seiten::rahmen(
+            "/papier/einrichtung",
+            None,
+            meldung,
+            inhalt,
+            d.version.as_deref(),
+            (profilkopf(d), &betriebsleiste(d, jetzt), &update_leiste(d)),
+            hilfe,
+        )
+    } else {
+        seiten::gemeinsamer_rahmen(
+            "/einrichtung",
+            meldung,
+            inhalt,
+            d.version.as_deref(),
+            &update_leiste(d),
+            hilfe,
+        )
+    }
 }
 
 fn depot_version(d: &Dienst) -> Option<u64> {
@@ -907,7 +948,7 @@ fn post(
         return antwort;
     }
     match pfad {
-        "/halt" | "/not-halt" => bereichsweb::papier_anhalten(d, pfad),
+        "/halt" | "/not-halt" => bereichsweb::papier_anhalten(d, &a.pfad),
         "/aufgaben/ntfy-app" => aufgaben::app_bestaetigen(d, jetzt),
         "/ausfuehren" => auftrag_einreihen(d, &f, jetzt),
         "/update-freigabe" => update_freigabe_starten(d, &f),
@@ -970,7 +1011,7 @@ fn post(
                 &d.wurzel.join("daten/mindesteinsatz.txt"),
                 &format!("{bp}\n"),
             ) {
-                Ok(()) => http::umleitung("/einrichtung#mindesteinsatz"),
+                Ok(()) => http::umleitung("/papier/einrichtung#mindesteinsatz"),
                 Err(_) => seiten::fehler(409, "Mindesteinsatz konnte nicht gespeichert werden."),
             }
         }
@@ -999,21 +1040,21 @@ fn post(
 fn auftrag_bestaetigen(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
     let f = formular(a.abfrage.as_bytes()).unwrap_or_default();
     let (art, sha, ziel) = match feld(&f, "art").and_then(Art::aus_kurz) {
-        Some(Art::Papier) => (Art::Papier, None, "/"),
+        Some(Art::Papier) => (Art::Papier, None, "/papier/"),
         Some(Art::Simulation) => {
             if d.sperre().simulation_belegt() {
-                return http::umleitung("/?m=simulation_belegt#ki-simulation");
+                return http::umleitung("/papier/?m=simulation_belegt#ki-simulation");
             }
-            (Art::Simulation, None, "/")
+            (Art::Simulation, None, "/papier/")
         }
         Some(Art::Vorbereiten) => {
             if d.update_offen() {
-                return http::umleitung("/?m=vorbereitung_update#vorbereitung");
+                return http::umleitung("/papier/?m=vorbereitung_update#vorbereitung");
             }
             if let Err(m) = d.sperre().vorbereitung_pruefen(jetzt) {
-                return http::umleitung(&format!("/?m={m}#vorbereitung"));
+                return http::umleitung(&format!("/papier/?m={m}#vorbereitung"));
             }
-            (Art::Vorbereiten, None, "/")
+            (Art::Vorbereiten, None, "/papier/")
         }
         Some(Art::Update) => {
             let z = d.sperre();
@@ -1045,15 +1086,27 @@ fn auftrag_bestaetigen(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
             }),
         )
     );
-    let seite = seiten::rahmen(
-        ziel,
-        None,
-        None,
-        &inhalt,
-        d.version.as_deref(),
-        (profilkopf(d), &betriebsleiste(d, jetzt), &update_leiste(d)),
-        seiten::meldungs_aktion(&a.abfrage),
-    );
+    let hilfe = seiten::meldungs_aktion(&a.abfrage);
+    let seite = if art == Art::Update {
+        seiten::gemeinsamer_rahmen(
+            ziel,
+            None,
+            &inhalt,
+            d.version.as_deref(),
+            &update_leiste(d),
+            hilfe,
+        )
+    } else {
+        seiten::rahmen(
+            ziel,
+            None,
+            None,
+            &inhalt,
+            d.version.as_deref(),
+            (profilkopf(d), &betriebsleiste(d, jetzt), &update_leiste(d)),
+            hilfe,
+        )
+    };
     antwort(200, HTML, seite.as_bytes())
 }
 
@@ -1098,21 +1151,21 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
     };
     let bestaetigt = feld(f, "geprueft") == Some("ja");
     let ort = match art {
-        Art::Vorbereiten if d.update_offen() => "/?m=vorbereitung_update",
-        Art::Vorbereiten if !bestaetigt => "/?m=vorbereitung_bestaetigen",
+        Art::Vorbereiten if d.update_offen() => "/papier/?m=vorbereitung_update",
+        Art::Vorbereiten if !bestaetigt => "/papier/?m=vorbereitung_bestaetigen",
         Art::Vorbereiten => {
             let m = match d.von_hand(art, jetzt) {
-                Ok(()) => return http::umleitung("/#taetigkeit"),
+                Ok(()) => return http::umleitung("/papier/#taetigkeit"),
                 Err(m) if m.starts_with("vorbereitung_") => m,
                 Err(_) => "auftrag_belegt",
             };
-            return http::umleitung(&format!("/?m={m}#vorbereitung"));
+            return http::umleitung(&format!("/papier/?m={m}#vorbereitung"));
         }
         Art::Simulation => {
             let m = if bestaetigt {
                 let betrag = feld(f, "simulationskosten").and_then(|s| s.parse().ok());
                 match d.simulation_von_hand(jetzt, betrag) {
-                    Ok(()) => return http::umleitung("/#taetigkeit"),
+                    Ok(()) => return http::umleitung("/papier/#taetigkeit"),
                     Err(grund) if grund == "simulation_belegt" => "simulation_belegt",
                     Err(grund) if grund == "gerade erst erledigt" => "auftrag_belegt",
                     Err(grund) => return seiten::fehler(409, &grund),
@@ -1120,17 +1173,17 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
             } else {
                 "simulation_bestaetigen"
             };
-            return http::umleitung(&format!("/?m={m}#ki-simulation"));
+            return http::umleitung(&format!("/papier/?m={m}#ki-simulation"));
         }
-        Art::Papier if !bestaetigt => "/?m=papier_bestaetigen",
+        Art::Papier if !bestaetigt => "/papier/?m=papier_bestaetigen",
         Art::Papierdiagnose => {
             if let Err(e) = std::fs::create_dir_all(d.wurzel.join("daten")) {
                 return seiten::fehler(500, &format!("Dienstprotokoll nicht möglich: {e}"));
             }
             if d.von_hand(art, jetzt).is_ok() {
-                "/einrichtung#papierdiagnose"
+                "/papier/einrichtung#papierdiagnose"
             } else {
-                "/einrichtung?m=auftrag_belegt#papierdiagnose"
+                "/papier/einrichtung?m=auftrag_belegt#papierdiagnose"
             }
         }
         Art::Update if !bestaetigt => "/einrichtung?m=update_bestaetigen#update",
@@ -1158,9 +1211,9 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
         Art::IbkrKursprobe => return seiten::fehler(400, "Die Kursprobe erwartet keine Eingaben."),
         Art::IbkrNeustartVorschau => {
             if d.update_offen() || d.von_hand(art, jetzt).is_err() {
-                "/einrichtung?ibkrabgleich=belegt#papierabgleich-hilfe"
+                "/papier/einrichtung?ibkrabgleich=belegt#papierabgleich-hilfe"
             } else {
-                "/einrichtung#papierabgleich-hilfe"
+                "/papier/einrichtung#papierabgleich-hilfe"
             }
         }
         Art::IbkrNeustart => return seiten::fehler(400, "Bestätige zuerst den Startbestand."),
@@ -1170,16 +1223,16 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
         Art::IbkrJournal | Art::IbkrAbgleich => return ibkr_abgleich::starten(d, art, jetzt),
         Art::Einrichten if feld(f, "ziel") == Some("einrichtung") => {
             if d.von_hand(art, jetzt).is_ok() {
-                "/einrichtung?m=auftrag#journal"
+                "/papier/einrichtung?m=auftrag#journal"
             } else {
-                "/einrichtung?m=auftrag_belegt#journal"
+                "/papier/einrichtung?m=auftrag_belegt#journal"
             }
         }
         _ => {
             if d.von_hand(art, jetzt).is_ok() {
-                "/#taetigkeit"
+                "/papier/#taetigkeit"
             } else {
-                "/?m=auftrag_belegt"
+                "/papier/?m=auftrag_belegt"
             }
         }
     };
@@ -1202,17 +1255,17 @@ fn zeitplan_aendern(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
             let entwurf = seiten::Entwurf::aus_formular(f).als_abfrage();
             let Some(plan) = zeitplan_aus_formular(f) else {
                 return http::umleitung(&format!(
-                    "/einrichtung?m=zeitplan_ungueltig{entwurf}#zeitplan"
+                    "/papier/einrichtung?m=zeitplan_ungueltig{entwurf}#zeitplan"
                 ));
             };
             if !zeitplan::morgenplan(&plan) {
                 return http::umleitung(&format!(
-                    "/einrichtung?m=zeitplan_kursfenster{entwurf}#zeitplan"
+                    "/papier/einrichtung?m=zeitplan_kursfenster{entwurf}#zeitplan"
                 ));
             }
             if plan.vorbereitung.aktiv() && !plan.nachrichten_an {
                 return http::umleitung(&format!(
-                    "/einrichtung?m=vorbereitung_quellen{entwurf}#zeitplan"
+                    "/papier/einrichtung?m=vorbereitung_quellen{entwurf}#zeitplan"
                 ));
             }
             (
@@ -1241,17 +1294,17 @@ fn zeitplan_aendern(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
                 d.aendere_zeitplan(|alt| Ok(Zeitplan { an, ..alt })),
             )
         }
-        _ => return http::umleitung("/einrichtung?m=zeitplan_neu_laden#zeitplan"),
+        _ => return http::umleitung("/papier/einrichtung?m=zeitplan_neu_laden#zeitplan"),
     };
     let fehler = match ergebnis {
-        Ok(()) => return http::umleitung(&format!("/einrichtung?m={meldung}#zeitplan")),
+        Ok(()) => return http::umleitung(&format!("/papier/einrichtung?m={meldung}#zeitplan")),
         Err(werkbank::ZeitplanAbgelehnt::StandGeaendert) => "zeitplan_stand_geaendert",
         Err(werkbank::ZeitplanAbgelehnt::Einrichtung(_)) => "zeitplan_einrichtung",
         Err(werkbank::ZeitplanAbgelehnt::UpdateOffen) => "vorbereitung_update",
         Err(werkbank::ZeitplanAbgelehnt::LageFehlt) => "zeitplan_lage",
         Err(werkbank::ZeitplanAbgelehnt::Datei(_)) => "zeitplan_fehler",
     };
-    http::umleitung(&format!("/einrichtung?m={fehler}{entwurf}#zeitplan"))
+    http::umleitung(&format!("/papier/einrichtung?m={fehler}{entwurf}#zeitplan"))
 }
 
 /// Welche Sperrdatei ein Formular aufhebt.
@@ -1292,7 +1345,7 @@ fn behandle_anfrage(
     }
     let pfad = http::papierpfad(&a.pfad);
     match a.methode.as_str() {
-        "GET" => get(d, u, a, jetzt, pfad),
+        "GET" => gemeinsam::get(d, a).unwrap_or_else(|| get(d, u, a, jetzt, pfad)),
         "POST" if pfad == http::ESTR_IMPORT => analyse::massstab::importieren(d, a),
         "POST" => post(d, u, a, jetzt, hintergrund, pfad),
         _ => seiten::fehler(405, "Nur GET und POST"),

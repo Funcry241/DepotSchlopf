@@ -247,7 +247,7 @@ impl Aufrufe {
                 {
                     let _ = write!(
                         s,
-                        "<a href=\"/gespraeche?tag={}&amp;wer={wer}&amp;lauf={}\">Belege übermittelt am {}</a> · Wissensstand {stand}",
+                        "<a href=\"/papier/gespraeche?tag={}&amp;wer={wer}&amp;lauf={}\">Belege übermittelt am {}</a> · Wissensstand {stand}",
                         e.tag,
                         abfragewert(&e.lauf),
                         e.zeit,
@@ -317,7 +317,7 @@ impl Aufrufe {
             };
             let _ = write!(
                 s,
-                " <span{klasse}><a href=\"/gespraeche?tag={}&amp;wer={}&amp;lauf={}\">{} ({})</a> · {}{optional}</span>",
+                " <span{klasse}><a href=\"/papier/gespraeche?tag={}&amp;wer={}&amp;lauf={}\">{} ({})</a> · {}{optional}</span>",
                 m.tag,
                 abfragewert(&m.wer),
                 abfragewert(lauf),
@@ -369,7 +369,7 @@ pub(crate) fn geplant(s: &mut String, tag: Datum, einstellungen: Option<KiEinste
         };
         let _ = write!(
             s,
-            " <span><a href=\"/gespraeche?tag={tag}&amp;wer={wer}\">{} ({modell})</a>{hinweis}</span>",
+            " <span><a href=\"/papier/gespraeche?tag={tag}&amp;wer={wer}\">{} ({modell})</a>{hinweis}</span>",
             name(wer)
         );
     }

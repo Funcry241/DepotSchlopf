@@ -31,11 +31,11 @@ fn roter_fehlerhinweis_verschwindet_nur_nach_erfolg_derselben_art() -> Result<()
     d.sperre()
         .verlauf
         .push_front(verlaufslauf(2, Art::Nachrichten, neu, true));
-    assert!(get(&d, "/", neu).contains("Letzter fehlgeschlagener Lauf"));
+    assert!(get(&d, "/papier/", neu).contains("Letzter fehlgeschlagener Lauf"));
     d.sperre()
         .verlauf
         .push_front(verlaufslauf(3, Art::Termine, neu, true));
-    let live = get(&d, "/", neu);
+    let live = get(&d, "/papier/", neu);
     assert!(!live.contains("Letzter fehlgeschlagener Lauf"));
     assert!(live.contains(&fehler.kennung) && live.contains("FEHLER: Beispiel"));
     Ok(())
@@ -50,7 +50,7 @@ fn bestaetigtes_update_erledigt_aelteren_updatefehler() -> Result<(), String> {
     d.sperre()
         .verlauf
         .push_front(verlaufslauf(1, Art::Update, alt, false));
-    assert!(get(&d, "/", neu).contains("Letzter fehlgeschlagener Lauf"));
+    assert!(get(&d, "/papier/", neu).contains("Letzter fehlgeschlagener Lauf"));
     d.sperre().update_ergebnisse.push(Ergebnis {
         vorher: "a".repeat(40),
         neu: "b".repeat(40),
@@ -59,12 +59,12 @@ fn bestaetigtes_update_erledigt_aelteren_updatefehler() -> Result<(), String> {
         zeit: neu,
         grund: "Neuer Dienst geprüft.".into(),
     });
-    assert!(!get(&d, "/", neu).contains("Letzter fehlgeschlagener Lauf"));
+    assert!(!get(&d, "/papier/", neu).contains("Letzter fehlgeschlagener Lauf"));
     let spaeter = donnerstag(12, 2)?;
     d.sperre()
         .verlauf
         .push_front(verlaufslauf(2, Art::Update, spaeter, false));
-    assert!(get(&d, "/", spaeter).contains("Letzter fehlgeschlagener Lauf"));
+    assert!(get(&d, "/papier/", spaeter).contains("Letzter fehlgeschlagener Lauf"));
     Ok(())
 }
 
@@ -377,7 +377,7 @@ fn lange_diagnose_bleibt_nach_neustart_kopierbar() -> Result<(), String> {
             .front()
             .is_some_and(|a| a.protokoll.iter().any(|l| l.contains("Diagnosezeile 599")))
     );
-    let live = get(&neu, "/", t);
+    let live = get(&neu, "/papier/", t);
     assert!(live.contains("Letzter fehlgeschlagener Lauf"));
     let html = get(&neu, &format!("/protokoll?lauf={kennung}"), t);
     assert!(html.contains("data-protokoll-kopieren>Protokoll kopieren"));
@@ -451,7 +451,7 @@ fn vorbereitungsautomatik_folgt_erfolgreichen_nachrichten_und_bleibt_nach_neusta
         fs::write(wurzel.join("daten/zeitplan.txt"), z.zeitplan.als_text())
             .map_err(|e| e.to_string())?;
     }
-    let einrichtung = get(&d, "/einrichtung", t);
+    let einrichtung = get(&d, "/papier/einrichtung", t);
     assert!(einrichtung.contains("Diese Vorbereitung nutzt KI-Budget."));
     assert!(!einrichtung.contains("keine zusätzlichen KI-Aufrufe"));
     let spaeter = Zeitpunkt::frankfurt(t.datum().ok_or("Datum")?, 13, 30, 0).ok_or("Zeit")?;

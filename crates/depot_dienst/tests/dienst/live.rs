@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn profilkopf_zeigt_das_starteigene_papierprofil_auf_jeder_seite() -> Result<(), String> {
+fn profilkopf_zeigt_das_starteigene_papierprofil_auf_papierseiten() -> Result<(), String> {
     let wurzel = ordner()?;
     let konto = "DU98761234";
     fs::write(wurzel.join("daten/ibkr-papierkonto.txt"), konto).map_err(|e| e.to_string())?;
@@ -9,7 +9,6 @@ fn profilkopf_zeigt_das_starteigene_papierprofil_auf_jeder_seite() -> Result<(),
     let zeit = donnerstag(12, 0)?;
 
     for pfad in [
-        "/",
         "/papier/",
         "/papier/depot?profil=echtgeld",
         "/papier/einrichtung",
@@ -30,8 +29,13 @@ fn profilkopf_zeigt_das_starteigene_papierprofil_auf_jeder_seite() -> Result<(),
             profilkopf.contains("<strong aria-current=\"true\">Papiergeld</strong>"),
             "{pfad}"
         );
+        let wechsel = if pfad.starts_with("/papier/depot") {
+            "/echt/depot"
+        } else {
+            "/echt/"
+        };
         assert!(
-            profilkopf.contains("<a href=\"/echt/\">Echtgeld</a>"),
+            profilkopf.contains(&format!("<a href=\"{wechsel}\">Echtgeld</a>")),
             "{pfad}"
         );
         assert!(profilkopf.contains("IBKR-Papierkonto · ••••1234"), "{pfad}");
@@ -44,6 +48,93 @@ fn profilkopf_zeigt_das_starteigene_papierprofil_auf_jeder_seite() -> Result<(),
 
     fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[test]
+fn gemeinsame_seiten_waehlen_kein_konto_und_trennen_die_kontobereiche() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let papierkonto = "DU98761234";
+    let echtkonto = "U12346789";
+    fs::write(wurzel.join("daten/ibkr-papierkonto.txt"), papierkonto).map_err(|e| e.to_string())?;
+    let d = dienst(wurzel.clone(), false);
+    let zeit = donnerstag(12, 0)?;
+    let anlegen = formular_post("/echt/einrichtung", &format!("t={TOKEN}&konto={echtkonto}"));
+    assert_eq!(
+        status(&behandle(&d, &Attrappe::default(), &anlegen, zeit))?,
+        303
+    );
+    let vorher = dateien(&wurzel)?;
+
+    let live = get(&d, "/?profil=echtgeld", zeit);
+    assert!(live.starts_with("HTTP/1.1 200 "));
+    assert!(live.contains("Gemeinsam"));
+    assert!(!live.contains("data-betriebsprofil=\"papiergeld\""));
+    assert!(!live.contains("data-betriebsprofil=\"echtgeld\""));
+    for (pfad, bereich) in [
+        ("/einrichtung#quellen", "Datenbasis"),
+        ("/papier/", "Papiergeld"),
+        ("/echt/", "Echtgeld"),
+    ] {
+        assert!(
+            live.contains(&format!("href=\"{pfad}\">{bereich}</a>")),
+            "{bereich}"
+        );
+    }
+    assert_eq!(live.matches("action=\"/not-halt\"").count(), 1);
+    assert!(live.contains("Not-Halt: Papiergeld und Echtgeld anhalten"));
+    assert!(!live.contains("action=\"/papier/halt\""));
+    assert!(!live.contains("data-teil=\"/teil/live\""));
+    assert!(!live.contains(papierkonto) && !live.contains(echtkonto));
+    let falscher_token = formular_post("/not-halt", "t=falsch");
+    assert_eq!(
+        status(&behandle(&d, &Attrappe::default(), &falscher_token, zeit))?,
+        403
+    );
+
+    for pfad in ["/depot", "/gespraeche"] {
+        let auswahl = get(&d, pfad, zeit);
+        assert!(auswahl.contains("Gemeinsam"), "{pfad}");
+        assert!(!auswahl.contains("autofocus"), "{pfad}");
+        let papier_link = format!("href=\"/papier{pfad}\"");
+        let echt_link = format!("href=\"/echt{pfad}\"");
+        assert!(
+            some(auswahl.find(&papier_link), &papier_link)?
+                < some(auswahl.find(&echt_link), &echt_link)?,
+            "{pfad}"
+        );
+        let papier = get(&d, &format!("/papier{pfad}"), zeit);
+        assert!(
+            papier.contains("data-betriebsprofil=\"papiergeld\""),
+            "{pfad}"
+        );
+        assert!(!papier.contains(echtkonto) && !papier.contains("U…6789"));
+        let echt = get(&d, &format!("/echt{pfad}"), zeit);
+        assert!(echt.starts_with("HTTP/1.1 200 "), "{pfad}");
+        assert!(echt.contains("data-betriebsprofil=\"echtgeld\""), "{pfad}");
+        assert!(echt.contains("U…6789"), "{pfad}");
+        assert!(!echt.contains(echtkonto) && !echt.contains("••••1234"));
+        assert!(!echt.contains("<form"), "{pfad}");
+        assert!(
+            papier.contains(&format!("{echt_link}>Echtgeld</a>")),
+            "{pfad}"
+        );
+        assert!(
+            echt.contains(&format!("{papier_link}>Papiergeld</a>")),
+            "{pfad}"
+        );
+    }
+    for pfad in ["/aufgaben", "/neuroschlopf", "/einrichtung"] {
+        let gemeinsam = get(&d, pfad, zeit);
+        assert!(
+            gemeinsam.contains("class=\"gemeinsam-kopf\">Gemeinsam</p>"),
+            "{pfad}"
+        );
+        assert!(!gemeinsam.contains("class=\"profilkopf\""), "{pfad}");
+    }
+    assert!(get(&d, "/papier/", zeit).contains("data-teil=\"/teil/live\""));
+    assert_eq!(vorher, dateien(&wurzel)?);
+    assert!(d.sperre().warteschlange.is_empty());
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
 }
 
 #[test]
@@ -162,7 +253,7 @@ fn lokale_echt_einrichtung_ist_getrennt_vom_papierkonto_und_handelt_nicht() -> R
     assert_eq!(status(&antwort)?, 303);
     assert!(text(&antwort).contains("Location: /echt/\r\n"));
     let html = get(&d, "/echt/", zeit);
-    assert!(html.contains("IBKR-Echtkonto · ••••6789"));
+    assert!(html.contains("U…6789"));
     assert_eq!(html.matches("<h1>Echtkonto zugeordnet</h1>").count(), 1);
     assert_eq!(html.matches("Handel noch nicht freigegeben.").count(), 1);
     assert!(html.contains("<details><summary>Prüfen, welches Konto angemeldet ist</summary>"));
@@ -173,7 +264,7 @@ fn lokale_echt_einrichtung_ist_getrennt_vom_papierkonto_und_handelt_nicht() -> R
     assert!(text(&beleg).contains("application/zip"));
     assert!(!html.contains(konto));
     assert!(!html.contains("••••3210"));
-    assert!(get(&d, "/?profil=echt", zeit).contains("IBKR-Papierkonto · ••••3210"));
+    assert!(get(&d, "/papier/?profil=echt", zeit).contains("IBKR-Papierkonto · ••••3210"));
     for pfad in ["/echt/ibkr-papier", "/echt/ausfuehren"] {
         let antwort = anlegen(pfad, &format!("t={TOKEN}&art=papier&konto=DU99999"));
         assert_eq!(status(&antwort)?, 404);
@@ -219,7 +310,7 @@ fn haltformulare_sperren_nur_ihren_bereich_und_nothalt_beide() -> Result<(), Str
     assert!(get(&d, "/echt/", zeit).contains("<strong>Halt</strong>"));
     assert_eq!(status(&formular("/not-halt", &tokenfeld))?, 303);
     assert!(pruefe(&daten).is_err() && pruefe(&echt).is_err());
-    assert!(get(&d, "/", zeit).contains("<strong>Halt</strong>"));
+    assert!(get(&d, "/papier/", zeit).contains("<strong>Halt</strong>"));
     let gemeldet = ["U12345".to_owned()];
     assert!(depot_journal::bereichshalt::pruefe_gatewaykonten(&daten, 4002, &gemeldet).is_err());
     for pfad in ["/papier/", "/echt/"] {
@@ -271,7 +362,12 @@ fn live_zeitstrahl_zeigt_boersenzeiten_und_bedingten_papiertag() -> Result<(), S
     let tag = some(t.datum(), "Tag des Zeitplans")?;
     let html = get(&d, "/teil/live", t);
     assert!(!html.contains("<h2>Zeitstrahl</h2><p>Zeitplan aus"));
-    assert_eq!(get(&d, "/", t).matches("Der Zeitplan ist aus.").count(), 1);
+    assert_eq!(
+        get(&d, "/papier/", t)
+            .matches("Der Zeitplan ist aus.")
+            .count(),
+        1
+    );
     {
         let mut z = d.sperre();
         z.boersen = vec![Boerse::Xetra, Boerse::Nyse];
@@ -311,7 +407,7 @@ fn live_zeitstrahl_zeigt_boersenzeiten_und_bedingten_papiertag() -> Result<(), S
     assert!(html.contains("Termine · Fr 06.11.2026"));
     assert!(html.contains(">geplant</span>"));
     d.sperre().zeitplan.kurse = (7, 30);
-    let einrichtung = get(&d, "/einrichtung", t);
+    let einrichtung = get(&d, "/papier/einrichtung", t);
     assert!(einrichtung.contains("Im Morgenlauf gilt der letzte abgeschlossene Handelstag"));
     assert!(!einrichtung.contains("Beim Abendplan wird jede andere Börse"));
 
@@ -508,13 +604,11 @@ fn live_zeitstrahl_zeigt_konfigurierten_papierabgleich_und_seinen_tatsaechlichen
     assert!(live_kopf.contains("Papierbetrieb pausiert"));
     assert!(!live_kopf.contains("den nächsten Papierabgleich mit IBKR"));
     assert!(!live_kopf.contains("Nächster geplanter Lauf"));
-    for pfad in ["/", "/papier/"] {
-        let live = get(&d, pfad, vor);
-        assert!(live.contains("id=\"betriebsleiste\" data-teil=\"/teil/kopf?ansicht=live\""));
-        assert!(!live.contains("den nächsten Papierabgleich mit IBKR"));
-        assert!(!live.contains("Nächster geplanter Lauf"));
-        assert!(live.contains("<b>18:05 Uhr</b> Papierabgleich · <span class=\"leise\">geplant"));
-    }
+    let live = get(&d, "/papier/", vor);
+    assert!(live.contains("id=\"betriebsleiste\" data-teil=\"/teil/kopf?ansicht=live\""));
+    assert!(!live.contains("den nächsten Papierabgleich mit IBKR"));
+    assert!(!live.contains("Nächster geplanter Lauf"));
+    assert!(live.contains("<b>18:05 Uhr</b> Papierabgleich · <span class=\"leise\">geplant"));
 
     let startvermerk = papierpfad.join("abgleich-zeitplan-start.txt");
     assert!(!startvermerk.try_exists().map_err(|e| e.to_string())?);
@@ -631,7 +725,7 @@ fn live_ki_ausblick_zeigt_neue_einstellungen_und_bewahrt_den_alten_aufruf() -> R
     );
     assert!(text(&behandle(&d, &Attrappe::default(), &post, zeit)).starts_with("HTTP/1.1 303 "));
     let vorher = dateien(&wurzel)?;
-    for pfad in ["/", "/teil/live"] {
+    for pfad in ["/papier/", "/teil/live"] {
         let html = get(&d, pfad, zeit);
         let abschnitt = some(
             html.split_once("<section id=\"ki-ausblick\">")
@@ -882,7 +976,7 @@ fn angehaltene_automatik_zeigt_wartenden_handauftrag_und_rot_im_zeitstrahl() -> 
 #[test]
 fn konsole_stil_hell_dunkel() -> Result<(), String> {
     let d = dienst(ordner()?, true);
-    let html = get(&d, "/", donnerstag(12, 0)?);
+    let html = get(&d, "/papier/", donnerstag(12, 0)?);
     assert!(html.contains(":root{--konsole:#f0f0ec}"));
     assert!(html.contains("@media (prefers-color-scheme:dark){:root{--konsole:#10100f}}"));
     assert!(html.contains(".konsole{border:1px solid var(--linie)"));
@@ -1110,7 +1204,7 @@ fn neuroschlopf_seite_ist_ueber_menue_und_live_erreichbar_und_nur_lesend() -> Re
     let wurzel = ordner()?;
     let d = dienst(wurzel.clone(), true);
     let t = donnerstag(12, 0)?;
-    for pfad in ["/", "/teil/live"] {
+    for pfad in ["/papier/", "/teil/live"] {
         let html = get(&d, pfad, t);
         assert!(html.contains("<section id=\"schlopfmodell\">"), "{pfad}");
         assert!(
@@ -1179,18 +1273,18 @@ fn heute_erklaert_den_ausgeschalteten_zeitplan_in_live_einrichtung_und_kopf() ->
     let wurzel = ordner()?;
     let d = dienst(wurzel.clone(), false);
     let zeit = donnerstag(12, 0)?;
-    for pfad in ["/", "/einrichtung", "/teil/kopf"] {
+    for pfad in ["/papier/", "/papier/einrichtung", "/teil/kopf"] {
         let html = get(&d, pfad, zeit);
         assert!(
             html.contains("data-heute><b>Heute</b> · Der Zeitplan ist aus."),
             "{pfad}"
         );
         assert!(
-            html.contains("<a href=\"/einrichtung#zeitplan\">Zeitplan ansehen</a>"),
+            html.contains("<a href=\"/papier/einrichtung#zeitplan\">Zeitplan ansehen</a>"),
             "{pfad}"
         );
     }
-    let einrichtung = get(&d, "/einrichtung", zeit);
+    let einrichtung = get(&d, "/papier/einrichtung", zeit);
     assert!(einrichtung.contains("Praxistage: 0 von 5"));
     assert!(einrichtung.contains("<dt>Stornoprobe</dt><dd>Ausstehend</dd>"));
     assert!(einrichtung.contains("<dt>Füllprobe</dt><dd>Ausstehend</dd>"));
@@ -1201,7 +1295,7 @@ fn heute_erklaert_den_ausgeschalteten_zeitplan_in_live_einrichtung_und_kopf() ->
         "Sicherheitsabbruch: Kursdaten unbekannt\n",
     )
     .map_err(|e| e.to_string())?;
-    for pfad in ["/", "/einrichtung", "/teil/kopf"] {
+    for pfad in ["/papier/", "/papier/einrichtung", "/teil/kopf"] {
         let html = get(&d, pfad, zeit);
         assert!(
             html.contains("class=\"halt\" data-heute><b>Heute</b> · Papiertag gesperrt."),

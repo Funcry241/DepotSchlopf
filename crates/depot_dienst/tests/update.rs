@@ -188,7 +188,7 @@ fn bestaetige_update(d: &Dienst) -> Result<String, String> {
 }
 
 #[test]
-fn betriebsleiste_zeigt_auftrag_wartehinweis_und_abschluss_auf_beiden_seiten() -> Result<(), String>
+fn betriebsleiste_zeigt_auftrag_wartehinweis_und_abschluss_auf_papierseiten() -> Result<(), String>
 {
     let d = dienst(ordner()?);
     let t = mittag()?;
@@ -197,7 +197,12 @@ fn betriebsleiste_zeigt_auftrag_wartehinweis_und_abschluss_auf_beiden_seiten() -
     let (nr, kind) = some(d.schritt(t), "Auftrag gestartet")?;
     some(d.sperre().laufend.as_mut(), "laufender Auftrag")?.hinweis =
         Some("Verbindung weg. Nächster Versuch <17:45>.".into());
-    for pfad in ["/", "/einrichtung", "/teil/kopf", "/teil/kopf?ansicht=live"] {
+    for pfad in [
+        "/papier/",
+        "/papier/einrichtung",
+        "/teil/kopf",
+        "/teil/kopf?ansicht=live",
+    ] {
         let html = get(&d, pfad)?;
         assert!(
             html.contains("Jetzt: Schlagzeilen abrufen"),
@@ -207,10 +212,10 @@ fn betriebsleiste_zeigt_auftrag_wartehinweis_und_abschluss_auf_beiden_seiten() -
         assert!(html.contains("Verbindung weg. Nächster Versuch &lt;17:45&gt;."));
         assert!(!html.contains("<17:45>"));
         assert!(html.contains("Danach wartet 1 Auftrag."));
-        assert!(html.contains("href=\"/#taetigkeit\""));
+        assert!(html.contains("href=\"/papier/#taetigkeit\""));
         let fragment = match pfad {
-            "/" => "/teil/kopf?ansicht=live",
-            "/einrichtung" => "/teil/kopf",
+            "/papier/" => "/teil/kopf?ansicht=live",
+            "/papier/einrichtung" => "/teil/kopf",
             _ => continue,
         };
         assert!(html.contains(&format!("id=\"betriebsleiste\" data-teil=\"{fragment}\"")));
@@ -997,7 +1002,7 @@ fn update_neustart_und_probe_zeigen_neutrales_warten() -> Result<(), String> {
     d.einreihen(Art::UpdatePruefen, Anlass::Hand)?;
     assert!(d.schritt(mittag()?).is_none());
     assert!(get(&d, "/teil/update")?.contains("Laufender Programmstand: aaaaaaaaaa"));
-    for pfad in ["/", "/teil/live", "/einrichtung", "/teil/update"] {
+    for pfad in ["/papier/", "/teil/live", "/einrichtung", "/teil/update"] {
         assert!(
             get(&d, pfad)?.contains("Neustart noch nicht bestätigt"),
             "{pfad}"
@@ -1056,7 +1061,7 @@ fn update_sperre_zeigt_faelligen_morgenlauf_und_holt_ihn_einmal_nach() -> Result
     assert!(d.schritt(faellig).is_none());
     assert!(d.sperre().warteschlange.is_empty());
     assert!(!get_um(&d, "/teil/live", vorher).contains("Morgenlauf fällig"));
-    for pfad in ["/", "/teil/live", "/einrichtung", "/teil/update"] {
+    for pfad in ["/papier/", "/teil/live", "/einrichtung", "/teil/update"] {
         assert!(
             get_um(&d, pfad, faellig).contains("Morgenlauf fällig seit 07:30"),
             "{pfad}"
@@ -1172,10 +1177,9 @@ fn update_abschluss_bleibt_nach_bestaetigung_und_rueckfall_sichtbar() -> Result<
                     .contains("Neuer Dienst und Papierdaten erfolgreich geprüft.")
             );
             for pfad in [
-                "/",
-                "/depot",
-                "/gespraeche",
-                "/neuroschlopf",
+                "/papier/",
+                "/papier/depot",
+                "/papier/gespraeche",
                 "/teil/live",
                 "/teil/kopf",
             ] {
@@ -1198,7 +1202,9 @@ fn update_abschluss_bleibt_nach_bestaetigung_und_rueckfall_sichtbar() -> Result<
                 live.contains("zurückgesetzt")
                     && update.contains("Erfundener Startfehler &lt;i&gt;")
             );
-            assert!(get(&fertig, "/gespraeche")?.contains("Erfundener Startfehler &lt;i&gt;"));
+            assert!(
+                get(&fertig, "/papier/gespraeche")?.contains("Erfundener Startfehler &lt;i&gt;")
+            );
             assert!(get(&fertig, "/teil/kopf")?.contains("Erfundener Startfehler &lt;i&gt;"));
             assert!(update.contains(&format!("/protokoll?lauf={kennung}")));
             assert_eq!(g(&w, &["rev-parse", "HEAD"])?, vorher);

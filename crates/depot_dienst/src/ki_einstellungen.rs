@@ -105,7 +105,7 @@ pub(crate) fn speichern(d: &Dienst, formular: &[(String, String)]) -> Vec<u8> {
         return seiten::fehler(500, "KI-Einstellungen konnten nicht gespeichert werden.");
     }
     zustand.lage_veraltet = true;
-    umleitung("/einrichtung?m=ki_einstellungen_gespeichert#ki-einstellungen")
+    umleitung("/papier/einrichtung?m=ki_einstellungen_gespeichert#ki-einstellungen")
 }
 
 fn schaetzung(

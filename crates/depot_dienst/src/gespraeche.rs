@@ -143,7 +143,7 @@ fn rohlink(s: &mut String, daten: &Path, nr: usize, art: &str, titel: &str, sha:
     if rohdatei_vorhanden(&rohdatei(daten, sha)) {
         let _ = write!(
             s,
-            " · <a href=\"/gespraeche/rohtext?nr={nr}&amp;art={art}\">{titel}</a>"
+            " · <a href=\"/papier/gespraeche/rohtext?nr={nr}&amp;art={art}\">{titel}</a>"
         );
     } else {
         let _ = write!(s, " · {titel}: Rohtext fehlt");
@@ -539,7 +539,7 @@ fn filter(
     }
     let _ = write!(
         s,
-        "<form method=\"get\" action=\"/gespraeche\"><div class=\"formularfelder\"><label>Tag <input type=\"date\" name=\"tag\" value=\"{}\"></label>\
+        "<form method=\"get\" action=\"/papier/gespraeche\"><div class=\"formularfelder\"><label>Tag <input type=\"date\" name=\"tag\" value=\"{}\"></label>\
          <label>KI <select name=\"wer\"><option value=\"\">Alle KIs</option>",
         datum.map_or_else(String::new, |d| d.to_string())
     );
@@ -562,7 +562,7 @@ fn filter(
     }
     s.push_str(
         "<div class=\"aktionszeile\"><button type=\"submit\">Filtern</button> \
-                <a href=\"/gespraeche\">Filter zurücksetzen</a></div></form>",
+                <a href=\"/papier/gespraeche\">Filter zurücksetzen</a></div></form>",
     );
 }
 

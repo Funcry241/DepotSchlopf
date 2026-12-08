@@ -90,7 +90,7 @@ fn gespraeche_zeigt_alle_ki_rollen_filtert_und_maskiert() -> Result<(), String> 
         .and_then(|mut f| f.write_all(b"{kaputt}\n"))
         .map_err(|e| e.to_string())?;
 
-    let alles = get(&d, "/gespraeche", zeit);
+    let alles = get(&d, "/papier/gespraeche", zeit);
     assert!(alles.contains("KI-Gespräche") && alles.contains("Zusatz-KI"));
     assert!(alles.contains("<strong>DepotSchlopf fragt Dachs</strong>"));
     assert!(alles.contains("<div class=\"ki-antwort\"><p><strong>Dachs antwortet</strong>"));
@@ -113,7 +113,11 @@ fn gespraeche_zeigt_alle_ki_rollen_filtert_und_maskiert() -> Result<(), String> 
     ] {
         assert!(!alles.contains(technik), "{technik}");
     }
-    let gefiltert = get(&d, &format!("/gespraeche?tag={tag}&wer=gemini"), zeit);
+    let gefiltert = get(
+        &d,
+        &format!("/papier/gespraeche?tag={tag}&wer=gemini"),
+        zeit,
+    );
     assert!(gefiltert.contains("Gemini fasst die Meldung zusammen."));
     assert!(!gefiltert.contains("Antwort von Dachs"));
     Ok(())
@@ -189,7 +193,7 @@ fn gespraech_zeigt_journalbeleg_und_liefert_nur_gepruefte_rohtexte() -> Result<(
     let frage_pfad = roh.join(format!("{frage_sha}.txt"));
     fs::write(&frage_pfad, frage).map_err(|e| e.to_string())?;
 
-    let html = get(&d, "/gespraeche", zeit);
+    let html = get(&d, "/papier/gespraeche", zeit);
     nur_in_technik(
         &html,
         &[&vorlage, &frage_sha, &antwort_sha, "Journalmodell"],
@@ -202,20 +206,20 @@ fn gespraech_zeigt_journalbeleg_und_liefert_nur_gepruefte_rohtexte() -> Result<(
         "<code title=\"{vorlage}\">{}</code>",
         vorlage.get(..8).unwrap_or_default()
     )));
-    assert!(html.contains(&format!("/gespraeche/rohtext?nr={nr}&amp;art=frage")));
+    let rohtext_url = "/papier/gespraeche/rohtext";
+    assert!(html.contains(&format!("{rohtext_url}?nr={nr}&amp;art=frage")));
     assert!(html.contains(&format!(
         "Antwort: Rohtext fehlt <code>{antwort_sha}</code>"
     )));
     assert!(html.contains("Kosten noch offen"));
     assert!(!html.contains(frage));
 
-    let lese = |art| get(&d, &format!("/gespraeche/rohtext?nr={nr}&art={art}"), zeit);
+    let lese = |art| get(&d, &format!("{rohtext_url}?nr={nr}&art={art}"), zeit);
     pruefe_rohtext(&lese("frage"), frage);
     assert!(lese("antwort").starts_with("HTTP/1.1 404"));
     assert!(lese("../journal.txt").starts_with("HTTP/1.1 404"));
-    assert!(
-        get(&d, "/gespraeche/rohtext?nr=nicht-belegt&art=frage", zeit).starts_with("HTTP/1.1 404")
-    );
+    let unbelegt = format!("{rohtext_url}?nr=nicht-belegt&art=frage");
+    assert!(get(&d, &unbelegt, zeit).starts_with("HTTP/1.1 404"));
 
     fs::write(roh.join(format!("{antwort_sha}.txt")), antwort).map_err(|e| e.to_string())?;
     pruefe_rohtext(&lese("antwort"), antwort);
@@ -326,11 +330,11 @@ fn zeitstrahl_ordnet_modelle_und_gespraeche_dem_genauen_lauf_zu() -> Result<(), 
     assert!(html.contains("Gemini (Gemini-alt)</a> · Antwort erhalten · optional"));
     assert!(!html.contains("falsches Modell") && !html.contains("Modell nicht protokolliert"));
     assert!(html.contains(&format!(
-        "/gespraeche?tag={tag}&amp;wer=dachs&amp;lauf={kennung}"
+        "/papier/gespraeche?tag={tag}&amp;wer=dachs&amp;lauf={kennung}"
     )));
     let gespraech = get(
         &d,
-        &format!("/gespraeche?tag={tag}&wer=dachs&lauf={kennung}"),
+        &format!("/papier/gespraeche?tag={tag}&wer=dachs&lauf={kennung}"),
         zeit,
     );
     assert!(gespraech.contains("Frage für diesen Lauf"));
@@ -539,10 +543,10 @@ fn neurofaden_verbindet_belegte_antworten_und_bewahrt_alte_modellwahl() -> Resul
     drop(journal);
     aendere_ki_einstellungen(&daten)?;
 
-    let html = get(&d, "/gespraeche", rueckzeit);
+    let html = get(&d, "/papier/gespraeche", rueckzeit);
     let direkt = get(
         &d,
-        &format!("/gespraeche?tag={folgetag}&wer=dachs&lauf=hand-2-1"),
+        &format!("/papier/gespraeche?tag={folgetag}&wer=dachs&lauf=hand-2-1"),
         rueckzeit,
     );
     pruefe_neurofaden(&html, &direkt, nachfrage)
@@ -814,7 +818,7 @@ fn papiertag_startet_trotz_laufendem_gemini() -> Result<(), String> {
 fn otter_auf_live_bleibt_ausserhalb_der_aktualisierten_teile() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let zeit = donnerstag(12, 0)?;
-    let html = get(&d, "/", zeit);
+    let html = get(&d, "/papier/", zeit);
     assert_eq!(html.matches("class=\"otter\"").count(), 1);
     assert!(html.contains("prefers-reduced-motion:no-preference"));
     assert!(html.contains("</div>\n<div class=\"otter\" aria-hidden=\"true\">"));

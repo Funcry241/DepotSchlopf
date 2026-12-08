@@ -31,7 +31,7 @@ fn xetra_entwarnung_bezieht_sich_nur_auf_den_geprueften_verdacht() -> Result<(),
     drop(j);
     let d = dienst(wurzel, true);
     let u = Attrappe::default();
-    let html = get(&d, "/einrichtung", t);
+    let html = get(&d, "/papier/einrichtung", t);
     assert_eq!(
         html.matches("Ohne Bestätigung bleibt der Wert für Aufträge gesperrt.")
             .count(),
@@ -92,7 +92,12 @@ fn meldungen_spiegeln_keine_eingabe() -> Result<(), String> {
     let r = text(&behandle(&d, &umw, &a, donnerstag(12, 0)?));
     assert!(!r.contains("alert(1)"));
     assert!(!r.contains("bx-spiegel"));
-    let a = anfrage("GET", "/einrichtung?m=zeitplan", &[("Host", HOST)], "");
+    let a = anfrage(
+        "GET",
+        "/papier/einrichtung?m=zeitplan",
+        &[("Host", HOST)],
+        "",
+    );
     let r = text(&behandle(&d, &umw, &a, donnerstag(12, 0)?));
     assert!(r.contains("Einstellungen gespeichert."));
     Ok(())
@@ -199,7 +204,7 @@ fn sperre_des_kostenschutzes_gefuehrt_aufheben() -> Result<(), String> {
     let r = text(&behandle(&d, &umw, &aufheben(&abdruck, true), t));
     assert!(r.contains("m=kostenschutz_frei"), "{r}");
     let s = text(&behandle(&d, &umw, &seite, t));
-    let werkzeuge = s.find("id=\"werkzeuge\"").ok_or("Werkzeuge fehlen")?;
+    let werkzeuge = s.find("id=\"selten\"").ok_or("Werkzeuge fehlen")?;
     let frei = s
         .find("id=\"kostenschutz\"")
         .ok_or("Rücksprung nach Aufheben fehlt")?;
@@ -417,7 +422,7 @@ fn testdialog_ist_ohne_sperre_verfuegbar_und_schreibt_nichts() -> Result<(), Str
     let daten = wurzel.join("daten");
     let d = dienst(wurzel, true);
     let t = donnerstag(12, 0)?;
-    assert!(get(&d, "/einrichtung", t).contains("Freigabedialog testen"));
+    assert!(get(&d, "/papier/einrichtung", t).contains("Freigabedialog testen"));
     for (name, inhalt) in [
         ("journal.txt", "Originaljournal"),
         ("journal.vermerk", "Originalvermerk"),
@@ -530,7 +535,7 @@ fn ungueltige_eingabe_laesst_die_gueltigen_stehen() -> Result<(), String> {
     // Fremde Werte in der Abfrage erscheinen nicht.
     let seite = get(
         &d,
-        "/einrichtung?entwurf=ja&kurse=%3Cb%3E&termine=99%3A99",
+        "/papier/einrichtung?entwurf=ja&kurse=%3Cb%3E&termine=99%3A99",
         t,
     );
     assert!(
@@ -545,26 +550,26 @@ fn einrichten_bleibt_auf_der_config_seite_und_zeigt_den_arbeitsstand() -> Result
     let d = dienst(ordner()?, true);
     let t = donnerstag(12, 0)?;
     assert!(d.schritt(t).is_none());
-    let html = get(&d, "/einrichtung", t);
-    let pos = |anker| {
+    let gemeinsam = get(&d, "/einrichtung", t);
+    let papier = get(&d, "/papier/einrichtung", t);
+    let pos = |html: &str, anker| {
         html.find(anker)
             .ok_or_else(|| format!("Abschnitt fehlt: {anker}"))
     };
-    assert!(pos("id=\"journal\"")? < pos("id=\"schluessel\"")?);
-    assert!(pos("id=\"erste-schritte\"")? < pos("id=\"quellen\"")?);
-    assert!(html.contains("href=\"#journal\">Journal einrichten"));
-    assert!(pos("id=\"quellen\"")? < pos("id=\"zeitplan\"")?);
-    assert!(pos("id=\"zeitplan\"")? < pos("id=\"update\"")?);
-    assert!(pos("id=\"update\"")? < pos("id=\"selten\"")?);
-    assert!(pos("id=\"schluessel\"")? < pos("id=\"quellen\"")?);
-    assert!(pos("id=\"schluessel\"")? < pos("id=\"autostart\"")?);
-    assert!(pos("id=\"autostart\"")? < pos("id=\"werkzeuge\"")?);
-    assert!(html.contains("name=\"ziel\" value=\"einrichtung\""));
-    for anker in [
-        "kostenschutz",
-        "kurssperre",
-        "papierfreigabe",
-        "ki-verbindung",
+    assert!(gemeinsam.contains("href=\"/papier/einrichtung#journal\">Journal</a>"));
+    assert!(pos(&papier, "id=\"erste-schritte\"")? < pos(&papier, "id=\"journal\"")?);
+    assert!(pos(&papier, "id=\"journal\"")? < pos(&papier, "id=\"zeitplan\"")?);
+    assert!(pos(&papier, "id=\"zeitplan\"")? < pos(&papier, "id=\"werkzeuge\"")?);
+    assert!(pos(&gemeinsam, "id=\"quellen\"")? < pos(&gemeinsam, "id=\"update\"")?);
+    assert!(pos(&gemeinsam, "id=\"update\"")? < pos(&gemeinsam, "id=\"selten\"")?);
+    assert!(pos(&gemeinsam, "id=\"schluessel\"")? < pos(&gemeinsam, "id=\"autostart\"")?);
+    assert!(papier.contains("name=\"ziel\" value=\"einrichtung\""));
+    assert!(!gemeinsam.contains("name=\"ziel\" value=\"einrichtung\""));
+    for (html, anker) in [
+        (&gemeinsam, "kostenschutz"),
+        (&gemeinsam, "kurssperre"),
+        (&papier, "papierfreigabe"),
+        (&gemeinsam, "ki-verbindung"),
     ] {
         assert_eq!(
             html.matches(&format!("id=\"{anker}\"")).count(),
@@ -572,14 +577,17 @@ fn einrichten_bleibt_auf_der_config_seite_und_zeigt_den_arbeitsstand() -> Result
             "Rücksprung fehlt oder ist doppelt: {anker}"
         );
     }
-    assert!(html.contains("<details id=\"ki-verbindung\">"));
+    assert!(gemeinsam.contains("<details id=\"ki-verbindung\">"));
     for hinweis in [
         "Kurssperre ·",
         "Derzeit wird keine Papierfreigabe angeboten.",
         "<h2>Sperre des Kostenschutzes</h2>",
         "Diese Prüfungen brauchst du nur bei der ersten Einrichtung oder wenn etwas nicht funktioniert.",
     ] {
-        assert!(!html.contains(hinweis), "{hinweis}");
+        assert!(
+            !gemeinsam.contains(hinweis) && !papier.contains(hinweis),
+            "{hinweis}"
+        );
     }
     let post = formular_post(
         "/ausfuehren",
@@ -587,7 +595,7 @@ fn einrichten_bleibt_auf_der_config_seite_und_zeigt_den_arbeitsstand() -> Result
     );
     let antwort = text(&behandle(&d, &Attrappe::default(), &post, t));
     assert!(
-        antwort.contains("/einrichtung?m=auftrag#journal"),
+        antwort.contains("/papier/einrichtung?m=auftrag#journal"),
         "{antwort}"
     );
     assert_eq!(wartend(&d), vec![(Art::Einrichten, Anlass::Hand)]);
@@ -600,7 +608,7 @@ fn einrichten_bleibt_auf_der_config_seite_und_zeigt_den_arbeitsstand() -> Result
     assert!(!html.contains("journal-status"), "{html}");
     let antwort = text(&behandle(&d, &Attrappe::default(), &post, t));
     assert!(
-        antwort.contains("/einrichtung?m=auftrag_belegt#journal"),
+        antwort.contains("/papier/einrichtung?m=auftrag_belegt#journal"),
         "{antwort}"
     );
     assert_eq!(wartend(&d).len(), 1);
@@ -619,7 +627,7 @@ fn journal_knopf_zeigt_arbeitsstand() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let t = donnerstag(12, 0)?;
     assert!(d.schritt(t).is_none());
-    assert!(get(&d, "/", t).contains(">Journal einrichten</button>"));
+    assert!(get(&d, "/papier/", t).contains(">Journal einrichten</button>"));
     assert_eq!(
         get(&d, "/teil/live", t)
             .matches("Journal: Noch nicht eingerichtet.")
@@ -644,7 +652,7 @@ fn doppelklick_startet_nichts_doppelt() -> Result<(), String> {
     let bestaetigung = get(&d, "/bestaetigen?art=papier", t);
     assert!(
         bestaetigung.contains("echtes KI-Budget")
-            && bestaetigung.contains("href=\"/\">Nein, Handstart auslassen</a>")
+            && bestaetigung.contains("href=\"/papier/\">Nein, Handstart auslassen</a>")
     );
     assert!(
         wartend(&d).is_empty(),
@@ -654,7 +662,7 @@ fn doppelklick_startet_nichts_doppelt() -> Result<(), String> {
     assert!(text(&behandle(&d, &umw, &ohne, t)).contains("m=papier_bestaetigen"));
     assert!(wartend(&d).is_empty());
     let klick = formular_post("/ausfuehren", &format!("t={TOKEN}&art=papier&geprueft=ja"));
-    assert!(text(&behandle(&d, &umw, &klick, t)).contains("Location: /#taetigkeit\r\n"));
+    assert!(text(&behandle(&d, &umw, &klick, t)).contains("Location: /papier/#taetigkeit\r\n"));
     let r = text(&behandle(&d, &umw, &klick, t));
     assert!(r.contains("m=auftrag_belegt"), "{r}");
     assert_eq!(wartend(&d), vec![(Art::Papier, Anlass::Hand)]);
@@ -662,7 +670,7 @@ fn doppelklick_startet_nichts_doppelt() -> Result<(), String> {
     let (nr, kind) = some(d.schritt(t), "Start")?;
     d.verfolge(nr, kind, || donnerstag(12, 0).ok());
     assert!(!get(&d, "/teil/live", t).contains("Wartet: Papiertag"));
-    let altes_ziel = get(&d, "/?m=auftrag", t);
+    let altes_ziel = get(&d, "/papier/?m=auftrag", t);
     assert!(!altes_ziel.contains("Auftrag eingereiht. Er steht unter Tätigkeit."));
     assert!(altes_ziel.contains("Im Moment läuft kein Auftrag."));
     // Erneut gesendet gleich nach dem Ende: nicht noch einmal.
@@ -674,7 +682,9 @@ fn doppelklick_startet_nichts_doppelt() -> Result<(), String> {
         Zeitpunkt::aus_sekunden(t.sekunden().saturating_add(60)),
         "spaeter",
     )?;
-    assert!(text(&behandle(&d, &umw, &klick, spaeter)).contains("Location: /#taetigkeit\r\n"));
+    assert!(
+        text(&behandle(&d, &umw, &klick, spaeter)).contains("Location: /papier/#taetigkeit\r\n")
+    );
     assert_eq!(wartend(&d), vec![(Art::Papier, Anlass::Hand)]);
     // Das Skript sperrt abgesendete Knoepfe.
     let js = get(&d, "/app.js", t);
@@ -767,7 +777,7 @@ fn ohne_schreibbaren_verlauf_startet_nichts() -> Result<(), String> {
     assert!(seite.contains("Verlauf nicht schreibbar"), "{seite}");
     assert!(seite.contains("Zeitplan angehalten"));
     assert!(!seite.contains("Nächster geplanter Lauf"));
-    assert!(get(&d, "/einrichtung", t).contains("<b>angehalten</b>"));
+    assert!(get(&d, "/papier/einrichtung", t).contains("<b>angehalten</b>"));
     // Wieder schreibbar: Der naechste Auftrag startet.
     fs::remove_dir(&datei).map_err(|e| format!("Vorbedingung: {e}"))?;
     d.einreihen(Art::Kurse, Anlass::Hand)
@@ -911,7 +921,7 @@ fn ausschalten_entfernt_wartenden_abruf_und_wiedereinschalten_holt_ihn_einmal_na
     let (nr, kind) = some(d.schritt(t), "nachgeholter Kursabruf")?;
     assert_eq!(d.sperre().erledigt.kurse, Some(tag));
     d.verfolge(nr, kind, || donnerstag(7, 31).ok());
-    let live = get(&d, "/", t);
+    let live = get(&d, "/papier/", t);
     assert!(
         live.contains("Als Nächstes: Papiertag (Zeitplan)"),
         "{live}"
@@ -961,7 +971,7 @@ fn fehlendes_diagnoselog_wird_erklaert_ohne_lauf_zu_verhindern() -> Result<(), S
         d.sperre().verlauf.front().and_then(|a| a.erfolg),
         Some(true)
     );
-    assert!(get(&d, "/", t).contains("Diagnoseprotokoll nicht gespeichert"));
+    assert!(get(&d, "/papier/", t).contains("Diagnoseprotokoll nicht gespeichert"));
     let kennung = format!("{}-{nr}", t.sekunden());
     assert!(get(&d, &format!("/protokoll?lauf={kennung}"), t).starts_with("HTTP/1.1 404"));
     fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
@@ -1017,7 +1027,7 @@ fn dienst_maskiert_vor_speicherung_und_meldet_das_zweite_netz() -> Result<(), St
     assert!(!log.contains("token=unbekannt"));
     assert!(!log.contains("EIMSCHLUESSEL"));
     assert!(log.contains("Anfang bleibt") && log.contains("Ende bleibt"));
-    assert!(get(&d, "/", t).contains("Ein Lauf hat Zugangsdaten ausgegeben"));
+    assert!(get(&d, "/papier/", t).contains("Ein Lauf hat Zugangsdaten ausgegeben"));
     let download = get(&d, &format!("/protokoll.txt?lauf={kennung}"), t);
     assert!(download.contains("prices?token=***&x=1"));
     assert!(download.contains("Ende bleibt"));
@@ -1035,7 +1045,7 @@ fn vorbereiten_braucht_bestaetigung_und_automatik_braucht_schlagzeilen() -> Resu
     assert!(
         seite.contains("echtes KI-Budget")
             && seite.contains("geprueft")
-            && seite.contains("href=\"/\">Nein, Vorbereitung auslassen</a>")
+            && seite.contains("href=\"/papier/\">Nein, Vorbereitung auslassen</a>")
     );
     let post = formular_post("/ausfuehren", &format!("t={TOKEN}&art=vorbereiten"));
     assert!(
@@ -1055,7 +1065,8 @@ fn vorbereiten_braucht_bestaetigung_und_automatik_braucht_schlagzeilen() -> Resu
         &format!("t={TOKEN}&art=vorbereiten&geprueft=ja"),
     );
     assert!(
-        text(&behandle(&d, &Attrappe::default(), &post, t)).contains("Location: /#taetigkeit\r\n")
+        text(&behandle(&d, &Attrappe::default(), &post, t))
+            .contains("Location: /papier/#taetigkeit\r\n")
     );
     assert_eq!(wartend(&d), vec![(Art::Vorbereiten, Anlass::Hand)]);
     Ok(())
@@ -1137,7 +1148,7 @@ fn rss_checkbox_bleibt_bei_fehlern_erhalten_und_wird_dauerhaft_gespeichert() -> 
     let seite = text(&behandle(
         &d,
         &u,
-        &anfrage("GET", "/einrichtung", &[("Host", HOST)], ""),
+        &anfrage("GET", "/papier/einrichtung", &[("Host", HOST)], ""),
         t,
     ));
     assert!(seite.contains("name=\"nachrichten_an\""));
@@ -1318,7 +1329,7 @@ fn z6_gespeicherter_plan_2210_angehalten() -> Result<(), String> {
     let (_, taetigkeit) = some(live.split_once("id=\"taetigkeit\""), "Tätigkeit")?;
     let (taetigkeit, _) = some(taetigkeit.split_once("</section>"), "Ende der Tätigkeit")?;
     assert!(taetigkeit.contains("Kursabruf 22:10 liegt außerhalb 07:00–08:30"));
-    assert!(taetigkeit.contains("href=\"/einrichtung#zeitplan\">Zeitplan prüfen</a>"));
+    assert!(taetigkeit.contains("href=\"/papier/einrichtung#zeitplan\">Zeitplan prüfen</a>"));
     assert!(!taetigkeit.contains("Nächster geplanter Lauf"));
     Ok(())
 }
@@ -1453,7 +1464,7 @@ fn automatisch_aufgehobene_kurssperre_erzeugt_einen_hinweis() -> Result<(), Stri
 #[test]
 fn formular_ohne_rohdaten() -> Result<(), String> {
     let d = dienst(ordner()?, true);
-    let html = get(&d, "/", donnerstag(12, 0)?);
+    let html = get(&d, "/papier/", donnerstag(12, 0)?);
     assert!(html.contains("action=\"/export\""));
     assert!(!html.contains("name=\"rohdaten\""));
     assert!(!html.contains("name=\"ki_texte\""));
@@ -1501,7 +1512,7 @@ fn pruefbericht_steht_zuerst_und_standard_ist_diese_woche() -> Result<(), String
         .map_err(|e| format!("{e:?}"))?;
     let d = dienst(wurzel, true);
     let zeit = donnerstag(12, 0)?;
-    let html = get(&d, "/", zeit);
+    let html = get(&d, "/papier/", zeit);
     assert!(html.contains("Diese Woche exportieren"));
     let eigenes_formular = html
         .split("</form>")
@@ -1544,7 +1555,7 @@ fn heute_exportieren_liefert_zip_ohne_schreibzugriff() -> Result<(), String> {
     let live = behandle(
         &d,
         &umwelt,
-        &anfrage("GET", "/", &[("Host", HOST)], ""),
+        &anfrage("GET", "/papier/", &[("Host", HOST)], ""),
         jetzt,
     );
     let live = text(&live);
@@ -1613,9 +1624,15 @@ fn ohne_ziel_kein_lauf() -> Result<(), String> {
 #[test]
 fn menue_ueberall() -> Result<(), String> {
     let d = dienst(ordner()?, true);
-    for pfad in ["/", "/gespraeche", "/einrichtung"] {
+    for (pfad, depot) in [
+        ("/", "/depot"),
+        ("/gespraeche", "/depot"),
+        ("/einrichtung", "/depot"),
+        ("/papier/gespraeche", "/papier/depot"),
+        ("/papier/einrichtung", "/papier/depot"),
+    ] {
         assert!(
-            get(&d, pfad, donnerstag(12, 0)?).contains("href=\"/depot\""),
+            get(&d, pfad, donnerstag(12, 0)?).contains(&format!("href=\"{depot}\"")),
             "{pfad}"
         );
     }
@@ -1636,8 +1653,8 @@ fn zeitraum_links() -> Result<(), String> {
         ),
         "Uhrzeit",
     )?;
-    let html = get(&d, "/depot?zeitraum=3m", jetzt);
-    assert!(html.contains("/depot?zeitraum=3m\" aria-current=\"true\">3 Monate</a>"));
+    let html = get(&d, "/papier/depot?zeitraum=3m", jetzt);
+    assert!(html.contains("/papier/depot?zeitraum=3m\" aria-current=\"true\">3 Monate</a>"));
     assert!(html.contains("<th scope=\"row\">13.10.2026</th>"));
     assert!(!html.contains("<th scope=\"row\">13.07.2026</th>"));
     Ok(())
@@ -1656,7 +1673,7 @@ fn zeitraum_leer() -> Result<(), String> {
         ),
         "Uhrzeit",
     )?;
-    let html = get(&d, "/depot?zeitraum=1m", jetzt);
+    let html = get(&d, "/papier/depot?zeitraum=1m", jetzt);
     assert!(html.contains("Im gewählten Zeitraum gibt es noch keinen abgeschlossenen Papiertag."));
     assert!(!html.contains("id=\"depot-diagramm-titel\""));
     Ok(())
@@ -1732,7 +1749,7 @@ fn startgeld_gleich_fuer_kennzahl_und_diagramm() -> Result<(), String> {
     j.schliesse_ab(tag, Cent(1_000_000), &"a".repeat(64))
         .map_err(|e| format!("{e:?}"))?;
     drop(j);
-    let html = get(&dienst(wurzel, true), "/depot", jetzt);
+    let html = get(&dienst(wurzel, true), "/papier/depot", jetzt);
     assert!(html.contains(
         "Seit Start <span data-schluessel=\"depot-start\" data-wert=\"-150\">-1,50 €</span>"
     ));
@@ -1754,7 +1771,7 @@ fn simulation_verlangt_kostenbestaetigung_und_reiht_doppelklick_nur_einmal_ein()
     let t = Datum::neu(2026, 11, 15)
         .and_then(|tag| Zeitpunkt::frankfurt(tag, 12, 0, 0))
         .ok_or("Sonntag")?;
-    let live = get(&d, "/", t);
+    let live = get(&d, "/papier/", t);
     assert!(live.contains("/bestaetigen?art=simulation"));
     assert!(live.contains("aktion simulation-start"));
     assert!(live.contains("Verbraucht echtes KI-Budget"));
@@ -1782,7 +1799,7 @@ fn simulation_verlangt_kostenbestaetigung_und_reiht_doppelklick_nur_einmal_ein()
         ),
     );
     d.von_hand(Art::Termine, t)?;
-    let live = get(&d, "/", t);
+    let live = get(&d, "/papier/", t);
     assert!(live.contains("KI-Simulation starten · Dienst belegt"));
     assert!(!live.contains("/bestaetigen?art=simulation"));
     assert!(get(&d, "/bestaetigen?art=simulation", t).contains("m=simulation_belegt"));
@@ -1790,7 +1807,8 @@ fn simulation_verlangt_kostenbestaetigung_und_reiht_doppelklick_nur_einmal_ein()
     assert_eq!(wartend(&d), vec![(Art::Termine, Anlass::Hand)]);
     let d = dienst(wurzel, true);
     assert!(
-        text(&behandle(&d, &Attrappe::default(), &mit, t)).contains("Location: /#taetigkeit\r\n")
+        text(&behandle(&d, &Attrappe::default(), &mit, t))
+            .contains("Location: /papier/#taetigkeit\r\n")
     );
     assert!(text(&behandle(&d, &Attrappe::default(), &mit, t)).contains("m=simulation_belegt"));
     assert_eq!(wartend(&d), vec![(Art::Simulation, Anlass::Hand)]);

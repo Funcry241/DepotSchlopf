@@ -21,6 +21,13 @@ enum Antwort {
     Fehler(u16, String),
 }
 
+fn einrichtungsseite(anker: &str) -> &'static str {
+    match anker {
+        "ibkr-papier" | "papierdialog-test" | "papierfreigabe" => "/papier/einrichtung",
+        _ => "/einrichtung",
+    }
+}
+
 impl Antwort {
     fn meldung(code: &str) -> Self {
         Self::Meldung(code.into())
@@ -34,7 +41,9 @@ impl Antwort {
             Self::Meldung(code) if anker == "bereichshalt" => {
                 http::umleitung(&format!("/papier/?m={code}#bereichshalt"))
             }
-            Self::Meldung(code) => http::umleitung(&format!("/einrichtung?m={code}#{anker}")),
+            Self::Meldung(code) => {
+                http::umleitung(&format!("{}?m={code}#{anker}", einrichtungsseite(anker)))
+            }
             Self::Fehler(code, text) if anker == "bereichshalt" => seiten::haltfehler(*code, text),
             Self::Fehler(code, text) => seiten::fehler(*code, text),
         }
@@ -263,7 +272,8 @@ pub(crate) fn inhalt(d: &Dienst, id: &str) -> String {
     } else {
         let _ = write!(
             html,
-            "<a href=\"/einrichtung#{}\">Zurück zur Einrichtung</a>",
+            "<a href=\"{}#{}\">Zurück zur Einrichtung</a>",
+            einrichtungsseite(aktiv.anker),
             aktiv.anker
         );
     }
