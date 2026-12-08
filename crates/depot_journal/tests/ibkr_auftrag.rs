@@ -805,15 +805,8 @@ fn c2_unbestaetigter_reststorno_bleibt_bis_zur_freigabe_im_halt() -> Result<(), 
         pilot.stand().ibkr_praxisproben(KONTO).1,
         Praxisprobe::FuellungStornoLesendBelegt
     );
-    assert_eq!(
-        pilot
-            .stand()
-            .auftrag(2)
-            .ok_or("Füllprobe fehlt")?
-            .ausfuehrungen
-            .len(),
-        1
-    );
+    let auftrag = pilot.stand().auftrag(2).ok_or("Füllprobe fehlt")?;
+    assert_eq!(auftrag.ausfuehrungen.len(), 1);
     drop(pilot);
     let vorher = t.journaldateien()?;
     let angebot = bereichshalt::papier_angebot(&daten, zeit)?.ok_or("Geführter Halt fehlt")?;
