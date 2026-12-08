@@ -1,0 +1,4 @@
+klasse: DokuOnly
+zweck: Offene Nachweise und Bindung des Zielstands für die technische Abnahme dokumentieren
+pfade:
+docs/d3-abnahmeliste.md
