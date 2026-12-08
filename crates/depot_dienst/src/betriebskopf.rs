@@ -130,6 +130,7 @@ fn lauf(art: Art) -> &'static str {
         Art::Nachrichten => "DepotSchlopf liest die neuesten Schlagzeilen.",
         Art::EstrIndex => "DepotSchlopf holt den Vergleichszins für Bargeld.",
         Art::IbkrPapier => "DepotSchlopf prüft die Verbindung zum Papierkonto.",
+        Art::IbkrKursprobe => "DepotSchlopf prüft den verzögerten Kursabruf am Papier-Gateway.",
         Art::IbkrJournal => "DepotSchlopf richtet das Journal für das IBKR-Papierkonto ein.",
         Art::IbkrAbgleich => "DepotSchlopf gleicht das Papierkonto mit IBKR ab.",
         Art::IbkrNeustartVorschau => "DepotSchlopf prüft den Startbestand bei IBKR.",

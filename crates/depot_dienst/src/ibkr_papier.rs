@@ -205,6 +205,7 @@ pub(crate) fn speichern(d: &Dienst, wert: &str) -> Vec<u8> {
         || z.auftrag_stand(Art::Update).is_some()
         || [
             Art::IbkrPapier,
+            Art::IbkrKursprobe,
             Art::IbkrJournal,
             Art::IbkrAbgleich,
             Art::IbkrNeustartVorschau,
@@ -236,6 +237,112 @@ pub(crate) fn testen(d: &Dienst) -> Vec<u8> {
         return zurueck("belegt");
     }
     umleitung("/einrichtung#ibkr-papier")
+}
+
+pub(crate) fn kursprobe_starten(d: &Dienst) -> Vec<u8> {
+    if !gespeichert(d) {
+        return zurueck("format");
+    }
+    let m = if d.update_offen() || d.einreihen(Art::IbkrKursprobe, Anlass::Hand).is_err() {
+        "kursprobe_belegt"
+    } else {
+        "kursprobe"
+    };
+    umleitung(&format!("/einrichtung?ibkr={m}#ibkr-gateway-details"))
+}
+
+pub(crate) fn kursprobe_status(d: &Dienst) -> String {
+    let mut s = crate::seiten::marke(&d.start);
+    let z = d.sperre();
+    if !gespeichert(d) {
+        return s;
+    }
+    let art = Art::IbkrKursprobe;
+    s.push_str(&crate::seiten::auftrag_knopf(
+        &d.token,
+        &z,
+        art,
+        "Kursprobe",
+        false,
+    ));
+    if z.auftrag_stand(art).is_none()
+        && let Some(auftrag) = z
+            .verlauf
+            .iter()
+            .find(|a| a.art == art && a.frueher == Frueher::Nein && a.nr >= z.ibkr_pruefung_ab_nr)
+    {
+        let (klasse, meldung) = if auftrag.erfolg == Some(true) {
+            ("gut", "Kursbeleg erstellt.")
+        } else {
+            (
+                "offen",
+                auftrag
+                    .hinweis
+                    .as_deref()
+                    .unwrap_or("Kein verwendbarer Kursbeleg."),
+            )
+        };
+        let _ = write!(
+            s,
+            "<p class=\"{klasse}\" role=\"status\">{}</p>",
+            maskiere(meldung)
+        );
+    }
+    s
+}
+
+pub(crate) fn kursprobe_antwort(
+    ausgabe: impl std::io::BufRead,
+) -> Option<Result<(), &'static str>> {
+    let mut gelesen = false;
+    let mut antwort = None;
+    crate::protokoll::zeilen(ausgabe, |zeile| {
+        antwort = if gelesen {
+            None
+        } else {
+            kursprobe_zeile(&zeile)
+        };
+        gelesen = true;
+    });
+    antwort
+}
+
+fn kursprobe_zeile(zeile: &str) -> Option<Result<(), &'static str>> {
+    let grund = match zeile.strip_prefix("[IBKR-Kursprobe] ")? {
+        "ok" => return Some(Ok(())),
+        "konfiguration" => "Papierkonto oder Xetra-Wert ist nicht eingerichtet.",
+        "gateway" => "Das Papier-Gateway ist nicht erreichbar oder das Papierkonto fehlt dort.",
+        "kontrakt" => "Der Xetra-Kontrakt in EUR konnte nicht bestätigt werden.",
+        "snapshot-frist" => "Die Frist für den Snapshot ist abgelaufen.",
+        "berechtigung" => "IBKR hat den Marktdatenabruf nicht erlaubt.",
+        "verbindung" => "Die Gateway-Verbindung ist während der Kursprobe abgebrochen.",
+        "rohbeleg" => "Der Rohbeleg konnte nicht gesichert werden.",
+        "marktdatentyp" => "IBKR hat keine verzögerten Marktdaten bestätigt.",
+        "preis" => "Der letzte verzögerte Preis fehlt oder ist ungültig.",
+        "handelszeit" => "Die Handelszeit fehlt oder ist ungültig.",
+        "zu-alt" => "Der verzögerte Kurs ist älter als 20 Minuten.",
+        "antwort" => "Der Snapshot ist unvollständig oder widersprüchlich.",
+        _ => return None,
+    };
+    Some(Err(grund))
+}
+
+fn kursprobe_details(d: &Dienst, kennung: Option<&str>) -> String {
+    let offen = if matches!(kennung, Some("kursprobe" | "kursprobe_belegt")) {
+        " open"
+    } else {
+        ""
+    };
+    let meldung = if kennung == Some("kursprobe_belegt") {
+        "<p class=\"offen\" role=\"status\">Die Kursprobe konnte gerade nicht gestartet werden.</p>"
+    } else {
+        ""
+    };
+    format!(
+        "<details id=\"ibkr-gateway-details\"{offen}><summary>Gateway-Details</summary>{meldung}\
+         <div data-teil=\"/teil/ibkr-kursprobe\">{}</div></details>",
+        kursprobe_status(d)
+    )
 }
 
 pub(crate) fn status(d: &Dienst) -> String {
@@ -359,6 +466,11 @@ pub(crate) fn einrichtung(
     let abgleich =
         crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default(), jetzt);
     let gateway = crate::ib_gateway_start::einrichtung(d);
+    let gateway_details = if konto_gespeichert {
+        kursprobe_details(d, kennung)
+    } else {
+        String::new()
+    };
     let kontobestaetigung = kontobestaetigung(d);
     let anmeldung = "<p class=\"leise\">Lass das IBKR Gateway im Paper-Trading geöffnet. \
                        Empfohlener Neustart: <b>03:00 Uhr Ortszeit</b>. Nach dem IBKR-Wochenreset \
@@ -366,6 +478,6 @@ pub(crate) fn einrichtung(
     format!(
         "<section id=\"ibkr-papier\"><h2>Papierprüfungen</h2>\
          <div data-teil=\"/teil/papierpruefungen\">{pruefungen}</div>\
-         <h3 id=\"ibkr-papierkonto\">IBKR-Papierkonto</h3>{inhalt}{anmeldung}{gateway}{abgleich}{kontobestaetigung}</section>"
+         <h3 id=\"ibkr-papierkonto\">IBKR-Papierkonto</h3>{inhalt}{anmeldung}{gateway}{gateway_details}{abgleich}{kontobestaetigung}</section>"
     )
 }

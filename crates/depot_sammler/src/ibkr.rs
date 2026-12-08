@@ -4,6 +4,7 @@ pub(super) mod abgleich;
 mod ausfuehrungen;
 mod diagnose;
 pub(super) mod identitaet;
+pub(super) mod kursprobe;
 mod pilotbelege;
 pub(super) mod pilotstand;
 

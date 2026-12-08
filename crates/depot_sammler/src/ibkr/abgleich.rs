@@ -113,7 +113,7 @@ fn bereich(stand: &Stand) -> Result<&Topf, &'static str> {
         .ok_or("Das IBKR-Papierjournal braucht genau einen Langfristbereich.")
 }
 
-fn kontrakte(text: &str) -> Result<BTreeMap<i32, Isin>, &'static str> {
+pub(super) fn kontrakte(text: &str) -> Result<BTreeMap<i32, Isin>, &'static str> {
     let mut werte = BTreeSet::new();
     let mut karte = BTreeMap::new();
     for zeile in text.lines().filter(|z| !z.trim().is_empty()) {
