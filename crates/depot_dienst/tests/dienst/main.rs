@@ -556,4 +556,5 @@ mod http_schnittstelle;
 mod ibkr_papier;
 mod ki_gespraeche;
 mod live;
+mod papier_wiederanlauf;
 mod update_leiste;

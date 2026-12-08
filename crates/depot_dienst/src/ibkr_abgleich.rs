@@ -16,7 +16,7 @@ use depot_kern::{Boerse, Cent, Datum, Zeitpunkt};
 
 use crate::http::{feld, umleitung};
 use crate::seiten::{auftrag_knopf, marke};
-use crate::werkbank::{Art, Dienst, Frueher, Zustand, lies_falls_da, schreibe_ganz};
+use crate::werkbank::{Anlass, Art, Dienst, Frueher, Zustand, lies_falls_da, schreibe_ganz};
 use crate::zeitplan::{lies_uhrzeit, uhrzeit_text};
 
 const ZEITPLAN: &str = "abgleich-zeitplan.txt";
@@ -31,6 +31,7 @@ const BARGELD_ABWEICHUNG: &str = "Bargeld weicht vom Papierjournal ab";
 const GELDBEWEGUNG_ABGLEICH: &str = "Geldbewegung konnte nicht im Journal gesichert werden";
 const HALT_IM_PROTOKOLL: &str = "[IBKR-Papier] Halt: ";
 const HALT_BELEGT: &str = "[IBKR-Papier] Abgleichhalt im Journal belegt.";
+pub(crate) const GATEWAY_ANMELDUNG: &str = "Gateway-Anmeldung nötig";
 
 fn kontopfad(d: &Dienst) -> Option<(String, PathBuf)> {
     let konto = crate::ibkr_papier::konto(d)?;
@@ -85,6 +86,7 @@ struct Nachweis {
     journalbargeld: Option<Cent>,
     ueberschuss: Cent,
     praxisproben: (Praxisprobe, Praxisprobe),
+    wiederanlauf_abdruck: Option<String>,
 }
 
 impl Nachweis {
@@ -298,11 +300,17 @@ fn anzeigenachweis(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (stand, _) = cache.lesen(&pfad, u64::MAX)?;
-    let n = nachweis_aus_stand(stand, konto)?;
-    let abschluss = Bereich::<Papier>::laden(&d.wurzel.join("daten"))
+    let mut n = nachweis_aus_stand(stand, konto)?;
+    let papier = Bereich::<Papier>::laden(&d.wurzel.join("daten"))
         .ok()
-        .filter(|papier| papier.konto() == konto)
-        .and_then(|papier| depot_journal::papierabgleich::aktueller_abschluss(&papier, stand));
+        .filter(|papier| papier.konto() == konto);
+    n.wiederanlauf_abdruck = papier
+        .as_ref()
+        .filter(|_| zeitplan(ordner).is_ok_and(|plan| plan.aktiv))
+        .and_then(|papier| depot_journal::papierabgleich::wiederanlauf_abdruck(papier).ok());
+    let abschluss = papier
+        .as_ref()
+        .and_then(|papier| depot_journal::papierabgleich::aktueller_abschluss(papier, stand));
     Ok((n, abschluss))
 }
 
@@ -311,6 +319,37 @@ pub(crate) fn journalbargeld(
     konto: &str,
 ) -> Result<Option<Cent>, depot_journal::JournalFehler> {
     nachweis(&wurzel.join("daten/ibkr-papier").join(konto), konto).map(|n| n.journalbargeld)
+}
+
+/// Liest die Grundlage eines nötigen Wiederanlaufs, ohne die Werkbank zu sperren.
+/// Der letzte erfolgreiche Papierabruf dient nur als Signal für einen erneuten Versuch.
+pub(crate) fn dienststart_noetig(d: &Dienst) -> Option<(String, Option<Zeitpunkt>)> {
+    let daten = d.wurzel.join("daten");
+    depot_journal::bereichshalt::pruefe(&daten, &daten).ok()?;
+    let papier = Bereich::<Papier>::laden(&daten).ok()?;
+    let konto = papier.konto();
+    let ordner = daten.join("ibkr-papier").join(konto);
+    if !zeitplan(&ordner).ok()?.aktiv {
+        return None;
+    }
+    let abdruck = depot_journal::papierabgleich::wiederanlauf_abdruck(&papier).ok()?;
+    let mut cache = d
+        .papierabgleich_lesecache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (stand, _) = cache.lesen(&ordner.join(JOURNAL), u64::MAX).ok()?;
+    if !stand.toepfe().contains_key(&depot_kern::TopfId::A)
+        || stand.ibkr_papier_ueberschuss(konto).is_err()
+        || depot_journal::papierabgleich::aktueller_abschluss(&papier, stand).is_some()
+    {
+        return None;
+    }
+    let abruf = depot_journal::ibkr_abruf::lesen(&d.wurzel, konto)
+        .ok()
+        .flatten()
+        .filter(|abruf| !abruf.fehlgeschlagen)
+        .and_then(|abruf| abruf.erfolg.map(|(zeit, _)| zeit));
+    Some((abdruck, abruf))
 }
 
 /// Der im eigenen Abgleichszeitplan vorgesehene Termin; Lesen merkt keinen Start vor.
@@ -961,6 +1000,8 @@ fn abgleichfehler<'a>(
         .find(|a| abgleichlauf(a) && a.nr >= z.ibkr_pruefung_ab_nr)
         .filter(|a| {
             a.erfolg == Some(false)
+                && !(a.anlass == Anlass::Dienststart
+                    && a.hinweis.as_deref() == Some(GATEWAY_ANMELDUNG))
                 && n.letzter.is_none_or(|(tag, ok)| {
                     !ok || a.start.frankfurt_tag().is_some_and(|datum| datum >= tag)
                 })
@@ -985,6 +1026,7 @@ pub(crate) enum Anzeigenstand {
     JournalUnlesbar,
     Bereichshalt(String),
     Journalhalt,
+    GatewayAnmeldung,
     Fehlgeschlagen,
     Laeuft,
     Noetig,
@@ -1001,6 +1043,7 @@ impl Anzeigenstand {
                 | Self::JournalUnlesbar
                 | Self::Bereichshalt(_)
                 | Self::Journalhalt
+                | Self::GatewayAnmeldung
                 | Self::Fehlgeschlagen
                 | Self::Noetig
         )
@@ -1039,6 +1082,12 @@ impl Anzeigenstand {
                 "Papier-Abgleich: Halt".into(),
                 abgleich,
                 "Halt beheben",
+            ),
+            Self::GatewayAnmeldung => (
+                "offen",
+                GATEWAY_ANMELDUNG.into(),
+                "/papier/einrichtung#ibkr-papier",
+                "Papierabruf testen",
             ),
             Self::Fehlgeschlagen => (
                 "offen",
@@ -1083,6 +1132,12 @@ fn stand_aus_nachweis(
         || z.auftrag_stand(Art::IbkrGeldbewegung).is_some()
     {
         Anzeigenstand::Laeuft
+    } else if abschluss.is_none()
+        && n.wiederanlauf_abdruck
+            .as_deref()
+            .is_some_and(|abdruck| z.abgleich_wartet_aufs_gateway(abdruck))
+    {
+        Anzeigenstand::GatewayAnmeldung
     } else if fehler.is_some() {
         Anzeigenstand::Fehlgeschlagen
     } else if let Some((tag, _)) = abschluss {
@@ -1130,6 +1185,12 @@ fn abgleichergebnis(
     });
     let fehler = abgleichfehler(&z, n, abschluss);
     let anzeigenstand = stand_aus_nachweis(&z, n, abschluss, fehler);
+    if matches!(anzeigenstand, Anzeigenstand::GatewayAnmeldung)
+        && let Some((klasse, meldung, (ziel, text))) = anzeigenstand.meldung()
+    {
+        let link = format!("<a class=\"aktion\" href=\"{ziel}\">{text}</a>");
+        return (kurzstatus(klasse, &meldung, &link), String::new());
+    }
     let knopf = auftrag_knopf(&d.token, &z, Art::IbkrAbgleich, "Jetzt abgleichen", false);
     if abschluss.is_none()
         && letzter_eingriff.is_some_and(|a| a.art == Art::IbkrNeustart && a.erfolg == Some(true))

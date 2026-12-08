@@ -10,6 +10,9 @@ use depot_kern::{Cent, Zeitpunkt};
 /// Prozessausgang des Papierabrufs nach belegter Verbindungsverweigerung.
 pub const EXIT_PORT_VERWEIGERT: u8 = 21;
 
+/// Automatischer Papierabgleich ohne Gateway-Verbindung vor dem Journalbeginn.
+pub const EXIT_WIEDERANLAUF_GATEWAY: u8 = 22;
+
 const FORMAT: &str = "ibkr-abruf-v1";
 
 /// Der Prozess- und Portbeleg beziehen sich auf denselben abgeschlossenen Abruf.

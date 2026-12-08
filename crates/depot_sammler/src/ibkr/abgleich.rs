@@ -6,20 +6,24 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use depot_journal::bereich::{Bereich, Papier};
+use depot_journal::ibkr_abruf;
 use depot_journal::konto::{Abweichung, Kontoauszug, abweichungen};
+use depot_journal::papierabgleich::{Papierabgleich, wiederanlauf_abdruck};
 use depot_journal::{IbkrPapierGeldbewegung, Journal, Stand};
 use depot_kern::ibkr_papier::{
     ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND,
     ABGLEICH_KONTOSTRUKTUR, ABGLEICH_OK,
 };
 use depot_kern::messlatte::ibkr::LANGFRIST;
-use depot_kern::{Cent, Datum, Isin, Topf, TopfId};
+use depot_kern::{Cent, Datum, Isin, Topf, TopfId, Zeitpunkt};
 use depot_regelwerk::Richtung;
 
 mod abendbericht;
 
 use super::{
-    Auszug, abruf_mit_beleg, ausfuehrungen, fehlerausgang, hole, papierbereich, saldo_text,
+    Auszug, abruf_mit_beleg, ausfuehrungen, fehlerausgang, gateway_anmeldung_noetig, hole,
+    papierbereich, saldo_text,
 };
 
 pub(super) fn ordner(wurzel: &Path, konto: &str) -> PathBuf {
@@ -292,106 +296,242 @@ pub(crate) fn abgleichen(
     wurzel: &Path,
     geldbewegung: Option<(&str, &IbkrPapierGeldbewegung)>,
 ) -> ExitCode {
-    ausgang((|| {
-        let papier = papierbereich(wurzel)?;
-        let konto = papier.konto();
-        let _sperre = depot_journal::ibkr_neustart::sperren(&papier)?;
-        let ordner = ordner(wurzel, konto);
-        let pfad = ordner.join("journal.txt");
-        let mut buch = Journal::oeffnen(&pfad).map_err(|_| "Journal nicht verfügbar.")?;
-        let beginn = crate::jetzt().ok_or("Uhrzeit nicht verfügbar.")?;
-        let tag = beginn.frankfurt_tag().ok_or("Datum nicht verfügbar.")?;
-        let bewegung = geldbewegung_vorbereiten(buch.stand(), konto, tag, geldbewegung)?;
-        let vorschau = bewegung.as_ref().and_then(|b| b.neuer_ueberschuss);
-        let mut abgleich =
-            depot_journal::papierabgleich::Papierabgleich::beginne(&papier, &mut buch, tag)?;
-        bereich(abgleich.journal().stand())?;
-        let mut ueberschuss = abgleich.journal().stand().ibkr_papier_ueberschuss(konto)?;
-        let nach_schluss = ausfuehrungen::nach_schluss(tag, beginn);
-        let mut saldenbericht = None;
-        let mut kontostruktur = None;
-        let mut ausfuehrungen = None;
-        let mut fehlercode = "gateway";
-        let vergleich: Result<(), String> = (|| {
-            let (client, auszug, struktur) = abruf_mit_beleg(wurzel, &papier, false, true)?;
-            kontostruktur = Some(struktur);
-            saldenbericht = Some(format!(
-                "Abgerechnetes Bargeld: {}. Verfügbare Mittel: {}.",
-                saldo_text(auszug.salden.abgerechnet),
-                saldo_text(auszug.salden.verfuegbar),
-            ));
-            if nach_schluss {
-                ausfuehrungen = Some(ausfuehrungen::lesen(&client, &papier, tag));
-            }
-            fehlercode = "zuordnung";
-            let text = match std::fs::read_to_string(ordner.join("kontrakte.txt")) {
-                Ok(t) => t,
-                Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
-                Err(_) => return Err("Kontraktzuordnung unlesbar.".into()),
-            };
-            let karte = kontrakte(&text)?;
-            fehlercode = "abgleich";
-            vergleiche(abgleich.journal().stand(), konto, &auszug, &karte, vorschau).map_err(
-                |fehler| {
-                    if fehler.nur_bargeld {
-                        fehlercode = "bargeld";
-                    }
-                    fehler.meldung
-                },
-            )?;
-            if bewegung.is_some()
-                && let Some(Err(grund)) = ausfuehrungen
-            {
-                return Err(grund.text().into());
-            }
-            if let Some((bewegung, nachher)) = bewegung.as_ref().zip(vorschau) {
-                fehlercode = "geldbewegung";
-                abgleich.bestaetige_geldbewegung(bewegung.bewegung)?;
-                ueberschuss = nachher;
-            }
-            Ok(())
-        })();
-        if let Some(bericht) = &saldenbericht {
-            println!("[IBKR-Papier] {bericht}");
+    ausgang(abgleich(wurzel, Anlass::Regulaer(geldbewegung)))
+}
+
+pub(crate) fn abgleichen_dienststart(wurzel: &Path, abdruck: &str) -> ExitCode {
+    let Err(grund) = abgleich(wurzel, Anlass::Dienststart(abdruck)) else {
+        return ExitCode::SUCCESS;
+    };
+    let code = fehlerausgang(&grund);
+    if gateway_anmeldung_noetig(&grund) {
+        eprintln!("[IBKR-Papier] Gateway-Anmeldung nötig.");
+        if code == ExitCode::FAILURE {
+            return ExitCode::from(ibkr_abruf::EXIT_WIEDERANLAUF_GATEWAY);
         }
-        println!("[IBKR-Papier] Papierüberschuss außerhalb des Handelsbudgets: {ueberschuss}.");
-        let mut beleg = belegtext(
-            vergleich.is_err().then_some(fehlercode),
-            saldenbericht.as_deref(),
-            kontostruktur,
-            nach_schluss,
-            ausfuehrungen.as_ref(),
+    } else {
+        eprintln!("[IBKR-Papier] Papierabgleich nach Neustart fehlgeschlagen: {grund}");
+    }
+    code
+}
+
+#[derive(Clone, Copy)]
+enum Anlass<'a> {
+    Regulaer(Option<(&'a str, &'a IbkrPapierGeldbewegung)>),
+    Dienststart(&'a str),
+}
+
+type Ausfuehrungsnachweis = Result<ausfuehrungen::Nachweis, ausfuehrungen::Fehler>;
+
+fn abgleich(wurzel: &Path, anlass: Anlass<'_>) -> Result<(), String> {
+    abgleich_mit_abruf(
+        wurzel,
+        anlass,
+        crate::jetzt,
+        |papier, wiederanlauf| abruf_mit_beleg(wurzel, papier, false, true, wiederanlauf),
+        ausfuehrungen::lesen,
+    )
+}
+
+fn pruefe_wiederanlauf(papier: &Bereich<Papier>, abdruck: &str) -> Result<(), String> {
+    depot_journal::bereichshalt::pruefe(papier.daten(), papier.daten())?;
+    if Bereich::<Papier>::laden(papier.daten()).as_ref() != Ok(papier)
+        || wiederanlauf_abdruck(papier)? != abdruck
+    {
+        return Err("Papierkonto oder Dienstgeneration hat sich geändert.".into());
+    }
+    Ok(())
+}
+
+fn vergleiche_mit_kontrakten(
+    ordner: &Path,
+    stand: &Stand,
+    konto: &str,
+    auszug: &Auszug,
+    vorschau: Option<Cent>,
+    fehlercode: &mut &'static str,
+) -> Result<(), String> {
+    *fehlercode = "zuordnung";
+    let text = match std::fs::read_to_string(ordner.join("kontrakte.txt")) {
+        Ok(t) => t,
+        Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+        Err(_) => return Err("Kontraktzuordnung unlesbar.".into()),
+    };
+    let karte = kontrakte(&text)?;
+    *fehlercode = "abgleich";
+    vergleiche(stand, konto, auszug, &karte, vorschau).map_err(|fehler| {
+        if fehler.nur_bargeld {
+            *fehlercode = "bargeld";
+        }
+        fehler.meldung
+    })
+}
+
+fn beobachte_regulaer(
+    journal: &mut Journal,
+    tag: Datum,
+    beleg: &str,
+    vergleich: &Result<(), String>,
+    geldbewegung: bool,
+) -> Result<(), String> {
+    journal.beobachte(tag, beleg).map_err(|_| {
+        vergleich.as_ref().err().map_or_else(
+            || "Der Abgleich konnte nicht im Journal belegt werden.".into(),
+            |e| format!("{e} Der Halt konnte nicht im Journal belegt werden."),
+        )
+    })?;
+    if geldbewegung && vergleich.is_err() {
+        println!("[IBKR-Papier] Abgleichhalt im Journal belegt.");
+    }
+    Ok(())
+}
+
+fn abendabschluss(
+    wurzel: &Path,
+    buch: Journal,
+    abschluss: Result<(), String>,
+) -> Result<(), String> {
+    let berichte = abendbericht::belegte_tage(buch.stand().beobachtungen());
+    drop(buch);
+    if abendbericht::uebergebe(&wurzel.join("daten"), berichte).is_err() {
+        eprintln!(
+            "[IBKR-Papier] Handy-Postausgang nicht verfügbar. Der nächste Abgleich versucht die Übergabe erneut."
         );
+    }
+    abschluss?;
+    println!("[IBKR-Papier] Abgleich ohne Abweichung, im Journal belegt.");
+    Ok(())
+}
+
+fn abgleich_mit_abruf<Sitzung>(
+    wurzel: &Path,
+    anlass: Anlass<'_>,
+    jetzt: impl FnOnce() -> Option<Zeitpunkt>,
+    abruf: impl Fn(&Bereich<Papier>, bool) -> Result<(Sitzung, Auszug, &'static str), &'static str>,
+    ausfuehrungen_lesen: impl FnOnce(&Sitzung, &Bereich<Papier>, Datum) -> Ausfuehrungsnachweis,
+) -> Result<(), String> {
+    let papier = papierbereich(wurzel)?;
+    let konto = papier.konto();
+    let (geldbewegung, wiederanlauf) = match anlass {
+        Anlass::Regulaer(bewegung) => (bewegung, None),
+        Anlass::Dienststart(abdruck) => (None, Some(abdruck)),
+    };
+    if let Some(erwartet) = wiederanlauf {
+        pruefe_wiederanlauf(&papier, erwartet)?;
+    }
+    let _sperre = depot_journal::ibkr_neustart::sperren(&papier)?;
+    // Der Startversuch braucht einen vollständigen Abruf, bevor das Journal geöffnet
+    // (gegebenenfalls repariert) oder der neue Abgleichbeginn vermerkt wird.
+    let vorab = wiederanlauf
+        .map(|erwartet| {
+            let auszug = abruf(&papier, true)?;
+            pruefe_wiederanlauf(&papier, erwartet)?;
+            Ok::<_, String>(auszug)
+        })
+        .transpose()?;
+    let ordner = ordner(wurzel, konto);
+    let pfad = ordner.join("journal.txt");
+    let mut buch = Journal::oeffnen(&pfad).map_err(|_| "Journal nicht verfügbar.")?;
+    let beginn = jetzt().ok_or("Uhrzeit nicht verfügbar.")?;
+    let tag = beginn.frankfurt_tag().ok_or("Datum nicht verfügbar.")?;
+    let bewegung = geldbewegung_vorbereiten(buch.stand(), konto, tag, geldbewegung)?;
+    let vorschau = bewegung.as_ref().and_then(|b| b.neuer_ueberschuss);
+    let mut abgleich = match wiederanlauf {
+        Some(abdruck) => Papierabgleich::beginne_wiederanlauf(&papier, &mut buch, tag, abdruck)?,
+        None => Papierabgleich::beginne(&papier, &mut buch, tag)?,
+    };
+    bereich(abgleich.journal().stand())?;
+    let mut ueberschuss = abgleich.journal().stand().ibkr_papier_ueberschuss(konto)?;
+    let nach_schluss = ausfuehrungen::nach_schluss(tag, beginn);
+    let mut saldenbericht = None;
+    let mut kontostruktur = None;
+    let mut ausfuehrungen = None;
+    let mut fehlercode = "gateway";
+    let vergleich: Result<(), String> = (|| {
+        let (client, auszug, struktur) = match vorab {
+            Some(abruf) => abruf,
+            None => abruf(&papier, false)?,
+        };
+        kontostruktur = Some(struktur);
+        saldenbericht = Some(format!(
+            "Abgerechnetes Bargeld: {}. Verfügbare Mittel: {}.",
+            saldo_text(auszug.salden.abgerechnet),
+            saldo_text(auszug.salden.verfuegbar),
+        ));
         if nach_schluss {
-            abendbericht::ergaenze_beleg(&mut beleg, vergleich.is_err(), ausfuehrungen.as_ref());
+            ausfuehrungen = Some(ausfuehrungen_lesen(&client, &papier, tag));
         }
-        if abgleich.journal().beobachte(tag, &beleg).is_err() {
-            return Err(vergleich.err().map_or_else(
-                || "Der Abgleich konnte nicht im Journal belegt werden.".into(),
-                |e| format!("{e} Der Halt konnte nicht im Journal belegt werden."),
-            ));
+        vergleiche_mit_kontrakten(
+            &ordner,
+            abgleich.journal().stand(),
+            konto,
+            &auszug,
+            vorschau,
+            &mut fehlercode,
+        )?;
+        if bewegung.is_some()
+            && let Some(Err(grund)) = ausfuehrungen
+        {
+            return Err(grund.text().into());
         }
-        if bewegung.is_some() && vergleich.is_err() {
-            println!("[IBKR-Papier] Abgleichhalt im Journal belegt.");
+        if let Some((bewegung, nachher)) = bewegung.as_ref().zip(vorschau) {
+            fehlercode = "geldbewegung";
+            abgleich.bestaetige_geldbewegung(bewegung.bewegung)?;
+            ueberschuss = nachher;
         }
-        let berichte = abendbericht::belegte_tage(abgleich.journal().stand().beobachtungen());
-        let abschluss = (|| {
-            vergleich?;
-            if let Some(Err(e)) = ausfuehrungen {
-                return Err(e.text().into());
-            }
-            abgleich.abschliessen()
-        })();
-        drop(buch);
-        if abendbericht::uebergebe(&wurzel.join("daten"), berichte).is_err() {
-            eprintln!(
-                "[IBKR-Papier] Handy-Postausgang nicht verfügbar. Der nächste Abgleich versucht die Übergabe erneut."
-            );
-        }
-        abschluss?;
-        println!("[IBKR-Papier] Abgleich ohne Abweichung, im Journal belegt.");
         Ok(())
-    })())
+    })();
+    if let Some(bericht) = &saldenbericht {
+        println!("[IBKR-Papier] {bericht}");
+    }
+    println!("[IBKR-Papier] Papierüberschuss außerhalb des Handelsbudgets: {ueberschuss}.");
+    let beleg = abgleichbeleg(
+        vergleich.is_err().then_some(fehlercode),
+        saldenbericht.as_deref(),
+        kontostruktur,
+        nach_schluss,
+        ausfuehrungen.as_ref(),
+    );
+    let ausfuehrungsergebnis = ausfuehrungen.map_or(Ok(()), |ergebnis| {
+        ergebnis.map(|_| ()).map_err(|e| e.text().to_owned())
+    });
+    let abschluss = if wiederanlauf.is_some() {
+        let ergebnis = vergleich.and(ausfuehrungsergebnis);
+        abgleich.beende_wiederanlauf(tag, &beleg, ergebnis.is_ok())?;
+        ergebnis
+    } else {
+        beobachte_regulaer(
+            abgleich.journal(),
+            tag,
+            &beleg,
+            &vergleich,
+            bewegung.is_some(),
+        )?;
+        vergleich
+            .and(ausfuehrungsergebnis)
+            .and_then(|()| abgleich.abschliessen())
+    };
+    abendabschluss(wurzel, buch, abschluss)
+}
+
+fn abgleichbeleg(
+    halt: Option<&str>,
+    saldenbericht: Option<&str>,
+    kontostruktur: Option<&str>,
+    nach_schluss: bool,
+    ausfuehrungen: Option<&Ausfuehrungsnachweis>,
+) -> String {
+    let mut beleg = belegtext(
+        halt,
+        saldenbericht,
+        kontostruktur,
+        nach_schluss,
+        ausfuehrungen,
+    );
+    if nach_schluss {
+        abendbericht::ergaenze_beleg(&mut beleg, halt.is_some(), ausfuehrungen);
+    }
+    beleg
 }
 
 fn belegtext(
@@ -399,7 +539,7 @@ fn belegtext(
     saldenbericht: Option<&str>,
     kontostruktur: Option<&str>,
     nach_schluss: bool,
-    ausfuehrungen: Option<&Result<ausfuehrungen::Nachweis, ausfuehrungen::Fehler>>,
+    ausfuehrungen: Option<&Ausfuehrungsnachweis>,
 ) -> String {
     let mut text = if halt.is_some() {
         ABGLEICH_HALT
@@ -441,6 +581,9 @@ fn belegtext(
 
 #[cfg(test)]
 mod pilot_tests;
+
+#[cfg(test)]
+mod wiederanlauf_tests;
 
 #[cfg(test)]
 mod tests {
