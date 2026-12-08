@@ -190,6 +190,7 @@ fn seite(
     let mut s = format!(
         "<section class=\"blindpruefung-kopf\"><div class=\"blindpruefung-zeile\">\
         <h2>{titel}</h2><a href=\"/neuroschlopf\">Zurück zu NeuroSchlopf</a></div>\
+        <p>Datenbasis: Papiergeld</p>\
         <p>Beurteile jeden Beleg anhand der damaligen These. DepotSchlopf speichert deine Urteile lokal.</p>",
     );
     if gespeichert {

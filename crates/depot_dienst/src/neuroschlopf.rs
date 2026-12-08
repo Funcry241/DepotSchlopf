@@ -410,7 +410,8 @@ pub(crate) fn seite(
     let daten = d.wurzel.join("daten");
     let ein = einstellung(&daten);
     let mut html = String::from(
-        "<section id=\"neuroschlopf-vergleich\"><h2>NeuroSchlopf · Belegvergleich</h2>",
+        "<section id=\"neuroschlopf-vergleich\"><h2>NeuroSchlopf · Belegvergleich</h2>\
+        <p>Datenbasis: Papiergeld</p>",
     );
     modellansicht::html(&mut html, &daten, tag);
     let _ = write!(
