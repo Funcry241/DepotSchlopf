@@ -138,6 +138,34 @@ fn gemeinsame_seiten_waehlen_kein_konto_und_trennen_die_kontobereiche() -> Resul
 }
 
 #[test]
+fn gemeinsame_live_zeilen_warnen_bei_veralteten_daten_und_echthalt() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let d = dienst(wurzel.clone(), false);
+    let zeit = donnerstag(12, 0)?;
+    let attrappe = Attrappe::default();
+    let anlegen = formular_post("/echt/einrichtung", &format!("t={TOKEN}&konto=U12346789"));
+    assert_eq!(status(&behandle(&d, &attrappe, &anlegen, zeit))?, 303);
+    let echt_halt = formular_post("/echt/halt", &format!("t={TOKEN}"));
+    assert_eq!(status(&behandle(&d, &attrappe, &echt_halt, zeit))?, 303);
+    d.sperre().lage_veraltet = true;
+    let live = get(&d, "/teil/gemeinsam", zeit);
+    assert!(live.contains(
+        "bereichswarnung\"><a href=\"/einrichtung#quellen\">Datenbasis</a> · Datenstand veraltet"
+    ));
+    assert!(live.contains("bereichswarnung\"><a href=\"/echt/\">Echtgeld</a> · Der Handel in diesem Bereich ist angehalten."));
+    assert!(live.contains("class=\"bereichszeile papierzeile\""));
+    let nothalt = formular_post("/not-halt", &format!("t={TOKEN}"));
+    assert_eq!(status(&behandle(&d, &attrappe, &nothalt, zeit))?, 303);
+    let live = get(&d, "/teil/gemeinsam", zeit);
+    assert_eq!(
+        live.matches("Not-Halt für Papier und Echtgeld ist gesetzt.")
+            .count(),
+        2
+    );
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}
+
+#[test]
 fn profilwechsel_aendert_nur_die_ansicht() -> Result<(), String> {
     let wurzel = ordner()?;
     let daten = wurzel.join("daten");

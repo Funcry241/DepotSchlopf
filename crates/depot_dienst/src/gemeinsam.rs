@@ -20,21 +20,21 @@ pub(super) fn get(d: &Dienst, a: &Anfrage) -> Option<Vec<u8>> {
 
 fn status(d: &Dienst) -> String {
     let daten = d.wurzel.join("daten");
-    let (datenstand, papierfreigabe) = {
+    let (datenstand, datenwarnung, papierfreigabe) = {
         let zustand = d.sperre();
-        let stand = if zustand.lage_veraltet {
-            "Datenstand veraltet"
+        let (stand, warnung) = if zustand.lage_veraltet {
+            ("Datenstand veraltet", " bereichswarnung")
         } else if zustand.lage.is_some() {
-            "Datenstand verfügbar"
+            ("Datenstand verfügbar", "")
         } else {
-            "Datenstand fehlt"
+            ("Datenstand fehlt", "")
         };
         let freigabe = !zustand.lage_veraltet
             && zustand
                 .lage
                 .as_ref()
                 .is_some_and(|lage| lage.bild.papierfreigabe_offen);
-        (stand, freigabe)
+        (stand, warnung, freigabe)
     };
     let haltgrund = bereichshalt::pruefe(&daten, &daten).err();
     let halttext = haltgrund.map_or_else(String::new, |grund| format!(" · {}", maskiere(&grund)));
@@ -61,16 +61,21 @@ fn status(d: &Dienst) -> String {
     } else {
         ("Papierkonto nicht eingerichtet", "/papier/", "")
     };
-    let echtstand = match Bereich::<Echt>::laden(&daten) {
-        Ok(Some(_)) => "Handel noch nicht freigegeben",
-        Ok(None) => "Echtgeld nicht eingerichtet",
-        Err(_) => "Echtkonto nicht lesbar",
-    };
+    let (echtstand, echtwarnung) =
+        if let Err(grund) = bereichshalt::pruefe(&daten, &daten.join("echt")) {
+            (maskiere(&grund), " bereichswarnung")
+        } else {
+            match Bereich::<Echt>::laden(&daten) {
+                Ok(Some(_)) => ("Handel noch nicht freigegeben".into(), ""),
+                Ok(None) => ("Echtgeld nicht eingerichtet".into(), ""),
+                Err(_) => ("Echtkonto nicht lesbar".into(), " bereichswarnung"),
+            }
+        };
     format!(
         "<ul class=\"bereichsliste\">\
-         <li class=\"bereichszeile\"><a href=\"/einrichtung#quellen\">Datenbasis</a> · {datenstand}</li>\
+         <li class=\"bereichszeile{datenwarnung}\"><a href=\"/einrichtung#quellen\">Datenbasis</a> · {datenstand}</li>\
          <li class=\"bereichszeile papierzeile{papierwarnung}\"><a href=\"{papierpfad}\">Papiergeld</a> · {papierstand}{halttext}</li>\
-         <li class=\"bereichszeile\"><a href=\"/echt/\">Echtgeld</a> · {echtstand}</li></ul>"
+         <li class=\"bereichszeile{echtwarnung}\"><a href=\"/echt/\">Echtgeld</a> · {echtstand}</li></ul>"
     )
 }
 
