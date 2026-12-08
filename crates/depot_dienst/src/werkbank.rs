@@ -39,6 +39,7 @@ pub enum Art {
     /// Interner, nur lesender Abruf aus dem Analyse-Export.
     EstrIndex,
     IbkrPapier,
+    IbkrKursprobe,
     IbkrJournal,
     IbkrAbgleich,
     IbkrNeustartVorschau,
@@ -62,7 +63,7 @@ pub enum Art {
     Update,
 }
 
-const ALLE_ARTEN: [Art; 21] = [
+const ALLE_ARTEN: [Art; 22] = [
     Art::Einrichten,
     Art::Kurse,
     Art::Kursdiagnose,
@@ -71,6 +72,7 @@ const ALLE_ARTEN: [Art; 21] = [
     Art::Termine,
     Art::Nachrichten,
     Art::IbkrPapier,
+    Art::IbkrKursprobe,
     Art::IbkrJournal,
     Art::IbkrAbgleich,
     Art::IbkrNeustartVorschau,
@@ -98,6 +100,7 @@ impl Art {
             Art::Nachrichten => "Schlagzeilen abrufen",
             Art::EstrIndex => "€STR-Index abrufen",
             Art::IbkrPapier => "IBKR-Papierabruf testen",
+            Art::IbkrKursprobe => "IBKR-Kursprobe",
             Art::IbkrJournal => "IBKR-Papierjournal einrichten",
             Art::IbkrAbgleich => "IBKR-Papierjournal abgleichen",
             Art::IbkrNeustartVorschau => "IBKR-Startbestand prüfen",
@@ -130,6 +133,7 @@ impl Art {
             Art::Nachrichten => "nachrichten",
             Art::EstrIndex => "estr-index",
             Art::IbkrPapier => "ibkr_papier",
+            Art::IbkrKursprobe => "ibkr_kursprobe",
             Art::IbkrJournal => "ibkr_journal",
             Art::IbkrAbgleich => "ibkr_abgleich",
             Art::IbkrNeustartVorschau => "ibkr_neustart_vorschau",
@@ -166,6 +170,7 @@ impl Art {
             Art::Nachrichten => &["nachrichten"],
             Art::EstrIndex => &["estr-index"],
             Art::IbkrPapier => &["ibkr", "papier", "pruefen"],
+            Art::IbkrKursprobe => &["ibkr", "papier", "kursprobe"],
             Art::IbkrJournal => &["ibkr", "journal-einrichten"],
             Art::IbkrAbgleich => &["ibkr", "abgleichen"],
             Art::IbkrNeustartVorschau => &["ibkr", "neustart-vorschau"],
@@ -635,6 +640,19 @@ impl Laufprozess {
     }
 }
 
+fn kursprobe_umgebung(befehl: &mut Command) -> std::io::Result<()> {
+    let temp = std::path::absolute(std::env::temp_dir())?;
+    let ordner = temp.join(format!(
+        "depotschlopf-kursprobe-{}-{}",
+        std::process::id(),
+        crate::neues_token()
+    ));
+    befehl
+        .env("IBAPI_RAW_CAPTURE_DIR", ordner)
+        .env_remove("IBAPI_RECORDING_DIR");
+    Ok(())
+}
+
 /// Der Standardstarter: `cargo run --quiet -p depot_lauf -- <argumente>` im Projektordner.
 pub fn cargo_starter() -> Starter {
     Box::new(|art: Art, wurzel: &Path| {
@@ -650,6 +668,7 @@ pub fn cargo_starter() -> Starter {
         let (paket, argumente) = match art {
             Art::KurseVon(_)
             | Art::IbkrPapier
+            | Art::IbkrKursprobe
             | Art::IbkrJournal
             | Art::IbkrAbgleich
             | Art::IbkrNeustartVorschau
@@ -1649,6 +1668,9 @@ impl Dienst {
         }
         let (ausgabe, schreiber) = pipe()?;
         let mut befehl = (self.starter)(art, &self.wurzel);
+        if art == Art::IbkrKursprobe {
+            kursprobe_umgebung(&mut befehl)?;
+        }
         if anlass == Anlass::Hintergrund {
             befehl.envs([
                 ("GIT_TERMINAL_PROMPT", "0"),
@@ -1832,16 +1854,32 @@ impl Dienst {
         let _ = einreihen(z, art, Anlass::Zeitplan, None);
     }
 
+    fn auftragsausgabe(
+        &self,
+        nr: u64,
+        ausgabe: PipeReader,
+        uhr: fn() -> Option<Zeitpunkt>,
+    ) -> Option<Result<(), &'static str>> {
+        let kursprobe = self
+            .sperre()
+            .laufend
+            .as_ref()
+            .is_some_and(|a| a.nr == nr && a.art == Art::IbkrKursprobe);
+        let leser = BufReader::new(ausgabe);
+        if kursprobe {
+            return crate::ibkr_papier::kursprobe_antwort(leser);
+        }
+        crate::protokoll::zeilen(leser, |t| self.protokolliere(nr, &t, uhr()));
+        None
+    }
+
     /// Liest Ausgabe und Ende eines gestarteten Auftrags ins Protokoll. Blockiert bis zum Ende.
     pub fn verfolge(self: &Arc<Self>, nr: u64, lauf: Laufprozess, uhr: fn() -> Option<Zeitpunkt>) {
         let Laufprozess { mut kind, ausgabe } = lauf;
-        crate::protokoll::zeilen(BufReader::new(ausgabe), |t| {
-            self.protokolliere(nr, &t, uhr());
-        });
+        let kursprobe_antwort = self.auftragsausgabe(nr, ausgabe, uhr);
         let code = kind.wait().ok().and_then(|s| s.code());
         let gateway_meldung = crate::ib_gateway_start::prozessabschluss(self, nr, code, uhr);
         let ausgang = AbrufAusgang::aus_exitcode(code);
-        let erfolg = ausgang == AbrufAusgang::Ok;
         let mut z = self.sperre();
         let platz = if z.gemini_laufend.as_ref().is_some_and(|a| a.nr == nr) {
             &mut z.gemini_laufend
@@ -1859,6 +1897,11 @@ impl Dienst {
         }
         if gateway_meldung.is_err() {
             a.protokoll.push("Der Gateway-Status oder die zugehörige Handy-Nachricht konnte nicht gespeichert werden.".into());
+        }
+        let mut erfolg = ausgang == AbrufAusgang::Ok;
+        if a.art == Art::IbkrKursprobe {
+            erfolg &= kursprobe_antwort == Some(Ok(()));
+            a.hinweis = kursprobe_antwort.and_then(Result::err).map(str::to_owned);
         }
         a.ende = uhr();
         a.erfolg = Some(erfolg);
@@ -2314,6 +2357,43 @@ fn zeitplan_auftrag_erlaubt(z: &Zustand, art: Art, jetzt: Zeitpunkt) -> bool {
         Art::Gemini | Art::Sicherung | Art::IbkrAbgleich => true,
         Art::Vorbereiten => vorbereitung_faellig(z, jetzt),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod kursprobe_tests {
+    use super::*;
+
+    #[test]
+    fn kursprobe_gibt_nur_dem_kind_einen_frischen_temp_aufnahmepfad() -> std::io::Result<()> {
+        let erfasse = || -> std::io::Result<PathBuf> {
+            let mut befehl = Command::new("depot_sammler");
+            befehl
+                .env("IBAPI_RAW_CAPTURE_DIR", "fremd")
+                .env("IBAPI_RECORDING_DIR", "fremd");
+            kursprobe_umgebung(&mut befehl)?;
+            let mut env = befehl.get_envs();
+            assert!(env.any(|(name, wert)| name == "IBAPI_RECORDING_DIR" && wert.is_none()));
+            let pfad = befehl
+                .get_envs()
+                .find_map(|(name, wert)| {
+                    (name == "IBAPI_RAW_CAPTURE_DIR").then_some(wert).flatten()
+                })
+                .ok_or(std::io::ErrorKind::NotFound)?;
+            Ok(PathBuf::from(pfad))
+        };
+        let erster = erfasse()?;
+        let temp = std::path::absolute(std::env::temp_dir())?;
+        assert_eq!(erster.parent(), Some(temp.as_path()));
+        assert!(
+            erster
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .is_some_and(|name| { name.starts_with("depotschlopf-kursprobe-") })
+        );
+        assert!(!erster.exists());
+        assert_ne!(erster, erfasse()?);
+        Ok(())
     }
 }
 

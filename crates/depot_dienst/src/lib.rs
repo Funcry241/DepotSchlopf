@@ -649,6 +649,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
         "/teil/ibkr-depot" => antwort(200, HTML, ibkr_papier::depot(d).as_bytes()),
         "/teil/ibkr-einstiegslink" => antwort(200, HTML, ibkr_papier::einstiegslink(d).as_bytes()),
         "/teil/ibkr-papier" => antwort(200, HTML, ibkr_papier::status(d).as_bytes()),
+        "/teil/ibkr-kursprobe" => antwort(200, HTML, ibkr_papier::kursprobe_status(d).as_bytes()),
         "/teil/papierpruefungen" => {
             antwort(200, HTML, ibkr_papier::pruefungen(d, jetzt).as_bytes())
         }
@@ -1153,6 +1154,8 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
             }
         }
         Art::IbkrPapier => return ibkr_papier::testen(d),
+        Art::IbkrKursprobe if f.len() == 2 => return ibkr_papier::kursprobe_starten(d),
+        Art::IbkrKursprobe => return seiten::fehler(400, "Die Kursprobe erwartet keine Eingaben."),
         Art::IbkrNeustartVorschau => {
             if d.update_offen() || d.von_hand(art, jetzt).is_err() {
                 "/einrichtung?ibkrabgleich=belegt#papierabgleich-hilfe"

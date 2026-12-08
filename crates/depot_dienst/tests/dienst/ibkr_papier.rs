@@ -385,6 +385,123 @@ fn ibkr_papierkonto_in_der_oberflaeche_speichern_und_lesen() -> Result<(), Strin
     Ok(())
 }
 
+fn kursprobe_starter() -> Starter {
+    let versuche = AtomicU32::new(0);
+    Box::new(move |art, _| {
+        assert_eq!(art, Art::IbkrKursprobe);
+        let (ausgabe, mehrzeilig, code) = match versuche.fetch_add(1, Ordering::SeqCst) {
+            0 => ("[IBKR-Kursprobe] handelszeit", false, "1"),
+            1 => ("[IBKR-Kursprobe] preis", true, "1"),
+            2 => ("[IBKR-Kursprobe] DUR1234567", false, "1"),
+            3 => ("[IBKR-Kursprobe] ok", true, "0"),
+            _ => ("[IBKR-Kursprobe] ok", false, "0"),
+        };
+        #[cfg(windows)]
+        let (programm, option, skript) = {
+            let zusatz = if mehrzeilig { "echo DUR1234567&" } else { "" };
+            (
+                "cmd",
+                "/C",
+                format!("echo {ausgabe}&{zusatz}exit /b {code}"),
+            )
+        };
+        #[cfg(not(windows))]
+        let (programm, option, skript) = {
+            let zusatz = if mehrzeilig { "echo DUR1234567; " } else { "" };
+            ("sh", "-c", format!("echo '{ausgabe}'; {zusatz}exit {code}"))
+        };
+        let mut c = Command::new(programm);
+        c.args([option, &skript]);
+        c
+    })
+}
+
+#[test]
+fn kursprobe_ist_in_gateway_details_geschuetzt_und_zeigt_nur_den_status() -> Result<(), String> {
+    let d = Arc::new(Dienst::neu(
+        ordner()?,
+        TOKEN.into(),
+        kursprobe_starter(),
+        leeres_lagebild(),
+    ));
+    let jetzt = donnerstag(12, 0)?;
+    let post = |ziel, felder: &str| {
+        behandle(
+            &d,
+            &Attrappe::default(),
+            &formular_post(ziel, felder),
+            jetzt,
+        )
+    };
+    let probe = format!("t={TOKEN}&art=ibkr_kursprobe");
+    let details = "<details id=\"ibkr-gateway-details\"><summary>Gateway-Details</summary>";
+    let knopf = ">Kursprobe</button>";
+    assert!(!get(&d, "/einrichtung", jetzt).contains(knopf));
+    assert!(!get(&d, "/teil/ibkr-kursprobe", jetzt).contains(knopf));
+    assert!(text(&post("/ausfuehren", &probe)).contains("ibkr=format"));
+    assert!(wartend(&d).is_empty());
+
+    let speichern = format!("t={TOKEN}&konto=DUR1234567");
+    assert!(text(&post("/ibkr-papier", &speichern)).contains("ibkr=gespeichert"));
+    let seite = get(&d, "/einrichtung", jetzt);
+    let (davor, inhalt) = some(seite.split_once(details), "eingeklappte Gateway-Details")?;
+    let (innen, danach) = some(inhalt.split_once("</details>"), "Gateway-Details-Ende")?;
+    assert!(!davor.contains(knopf));
+    assert!(innen.contains(knopf));
+    assert!(!danach.contains(knopf));
+    assert!(!seite.contains("DUR1234567"));
+    assert_eq!(
+        status(&post("/ausfuehren", "t=falsch&art=ibkr_kursprobe"))?,
+        403
+    );
+    assert_eq!(status(&post("/echt/ausfuehren", &probe))?, 404);
+    assert_eq!(
+        status(&post("/ausfuehren", &format!("{probe}&isin=FREMD")))?,
+        400
+    );
+    assert!(wartend(&d).is_empty());
+
+    d.sperre().neustart = true;
+    assert!(text(&post("/ausfuehren", &probe)).contains("ibkr=kursprobe_belegt"));
+    assert!(wartend(&d).is_empty());
+    d.sperre().neustart = false;
+    for meldung in [
+        "Die Handelszeit fehlt oder ist ungültig.",
+        "Kein verwendbarer Kursbeleg.",
+        "Kein verwendbarer Kursbeleg.",
+        "Kein verwendbarer Kursbeleg.",
+        "Kursbeleg erstellt.",
+    ] {
+        assert!(text(&post("/ausfuehren", &probe)).contains("ibkr=kursprobe#ibkr-gateway-details"));
+        assert!(
+            get(&d, "/einrichtung?ibkr=kursprobe", jetzt)
+                .contains("id=\"ibkr-gateway-details\" open")
+        );
+        assert!(text(&post("/ausfuehren", &probe)).contains("ibkr=kursprobe_belegt"));
+        assert_eq!(wartend(&d), [(Art::IbkrKursprobe, Anlass::Hand)]);
+        assert!(text(&post("/ibkr-papier", &speichern)).contains("ibkr=belegt"));
+        assert!(get(&d, "/teil/ibkr-kursprobe", jetzt).contains("Kursprobe · wartet"));
+        let (nr, kind) = some(d.schritt(jetzt), "Kursprobe gestartet")?;
+        assert!(get(&d, "/teil/ibkr-kursprobe", jetzt).contains("Kursprobe · läuft"));
+        d.verfolge(nr, kind, || donnerstag(12, 0).ok());
+        let ansicht = get(&d, "/teil/ibkr-kursprobe", jetzt);
+        assert!(ansicht.contains(meldung));
+        assert!(!ansicht.contains("DUR1234567"));
+    }
+    assert!(
+        d.sperre()
+            .verlauf
+            .iter()
+            .filter(|a| a.art == Art::IbkrKursprobe)
+            .all(|a| {
+                a.protokoll
+                    .iter()
+                    .all(|zeile| !zeile.contains("DUR1234567"))
+            })
+    );
+    Ok(())
+}
+
 #[test]
 fn depot_zeigt_letzten_ibkr_abruf_getrennt_von_der_simulation() -> Result<(), String> {
     use depot_journal::{Journal, ibkr_abruf::vermerken};

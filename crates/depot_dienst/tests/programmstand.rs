@@ -172,6 +172,11 @@ fn auftraege_starten_die_programme_des_stands() -> Result<(), String> {
     assert_eq!(args(Art::Kurse), vec!["kurse"]);
     assert_eq!(args(Art::Termine), vec!["termine"]);
     assert_eq!(
+        programm(Art::IbkrKursprobe),
+        s.programm("depot_sammler").into_os_string()
+    );
+    assert_eq!(args(Art::IbkrKursprobe), ["ibkr", "papier", "kursprobe"]);
+    assert_eq!(
         programm(Art::Papier),
         s.programm("depot_berater").into_os_string()
     );

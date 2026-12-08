@@ -249,7 +249,7 @@ fn hinweis(roh: &[u8]) -> Option<(bool, String)> {
 ///
 /// # Errors
 /// Ordner oder Datei lassen sich nicht anlegen, oder die Datei gibt es schon.
-pub(crate) fn lege_ab(
+pub fn lege_ab(
     ablage: &Path,
     quelle: &str,
     abruf: Zeitpunkt,
