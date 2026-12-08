@@ -401,7 +401,7 @@ pub(crate) fn echt_einrichtung(d: &Dienst) -> String {
     let mut s = String::from("<section id=\"ki-einstellungen\"><h2>KI-Profil Echtgeld</h2>");
     budget_uebersicht(d, &mut s, KiBudgetAufteilung::echt);
     s.push_str(
-        "<p>Für Änderungen am Monatsbudget ist deine persönliche Freigabe mit Windows Hello erforderlich.</p>\
+        "<p>Bestätige Änderungen am Monatsbudget mit Windows Hello oder einem registrierten FIDO2-Sicherheitsschlüssel.</p>\
          <table><thead><tr><th scope=\"col\">KI</th><th scope=\"col\">Modell und Denktiefe</th>\
          <th scope=\"col\">Aufrufe pro Tag</th></tr></thead><tbody>",
     );
@@ -438,7 +438,16 @@ fn budget_uebersicht(d: &Dienst, s: &mut String, anteil: fn(KiBudgetAufteilung) 
     }
 }
 
-pub(crate) fn budget_seite(d: &Dienst, schluessel_eingerichtet: bool) -> String {
+pub(crate) struct BudgetSchluesselZeile {
+    pub kennung: String,
+    pub verfahren: &'static str,
+}
+
+pub(crate) fn budget_seite(
+    d: &Dienst,
+    paket: KiBudgetPaket,
+    schluessel: &[BudgetSchluesselZeile],
+) -> String {
     let daten = d.wurzel.join("daten");
     let Ok(Some(konto)) = Bereich::<Echt>::laden(&daten) else {
         return seiten::echt_unterseite(
@@ -448,14 +457,7 @@ pub(crate) fn budget_seite(d: &Dienst, schluessel_eingerichtet: bool) -> String 
             "<p>Richte zuerst das Echtgeldkonto ein.</p><p><a href=\"/echt/einrichtung\">Zur Einrichtung</a></p>",
         );
     };
-    let inhalt = match ki_einstellungen::budget_laden(&daten) {
-        Ok(KiBudgetStand { paket, .. }) => {
-            budget_formular(&d.token, paket, schluessel_eingerichtet)
-        }
-        Err(_) => {
-            "<p class=\"halt\">Die gespeicherte Budgetaufteilung ist nicht verfügbar.</p>".into()
-        }
-    };
+    let inhalt = budget_formular(&d.token, paket, schluessel);
     seiten::echt_unterseite(
         Some(konto.konto()),
         BUDGET_SEITE,
@@ -464,8 +466,13 @@ pub(crate) fn budget_seite(d: &Dienst, schluessel_eingerichtet: bool) -> String 
     )
 }
 
-fn budget_formular(token: &str, paket: KiBudgetPaket, schluessel_eingerichtet: bool) -> String {
+fn budget_formular(
+    token: &str,
+    paket: KiBudgetPaket,
+    schluessel: &[BudgetSchluesselZeile],
+) -> String {
     let token = maskiere(token);
+    let schluessel_eingerichtet = !schluessel.is_empty();
     let deckel = KiBudgetAufteilung::default().papier();
     let mut s = format!(
         "<section id=\"ki-budget\" data-token=\"{token}\" data-deckel=\"{}\" data-schluessel=\"{schluessel_eingerichtet}\">\
@@ -505,23 +512,150 @@ fn budget_formular(token: &str, paket: KiBudgetPaket, schluessel_eingerichtet: b
     let beschriftung = if schluessel_eingerichtet {
         "Aufteilung prüfen"
     } else {
-        "Windows-Hello-Schlüssel einrichten"
+        "Schlüssel einrichten"
     };
+    s.push_str("</tbody></table>");
+    if schluessel_eingerichtet {
+        freigabeschluessel(&mut s, "ki-budget-freigabe", schluessel);
+    } else {
+        budget_verfahren(&mut s, "ki-budget-verfahren", "ki-budget-pin");
+    }
     let _ = write!(
         s,
-        "</tbody></table><button id=\"ki-budget-vorbereiten\" type=\"submit\" disabled>{beschriftung}</button></form>\
+        "<button id=\"ki-budget-vorbereiten\" type=\"submit\" disabled>{beschriftung}</button></form>\
          <p id=\"ki-budget-vorschlag\" aria-live=\"polite\" hidden></p>\
-         <button id=\"ki-budget-bestaetigen\" class=\"primaer\" type=\"button\" hidden disabled>Mit Windows Hello bestätigen</button>\
-         <p id=\"ki-budget-status\" role=\"status\" aria-live=\"polite\"></p>\
-         <noscript><p>Für die Bestätigung mit Windows Hello ist JavaScript erforderlich.</p></noscript></section>\
+         <button id=\"ki-budget-bestaetigen\" class=\"primaer\" type=\"button\" hidden disabled>Bestätigen</button>\
+         <p id=\"ki-budget-status\" role=\"status\" aria-live=\"polite\"></p>",
+    );
+    if schluessel_eingerichtet {
+        budget_schluesselverwaltung(&mut s, schluessel);
+    }
+    s.push_str(
+        "<noscript><p>Für die Budgetfreigabe ist JavaScript erforderlich.</p></noscript></section>\
          <script src=\"/app.js\" defer></script>",
     );
     s
 }
 
+fn budget_verfahren(s: &mut String, auswahl: &str, pin: &str) {
+    let _ = write!(
+        s,
+        r#"<div class="formularfelder"><label>Verfahren (Browserauswahl)
+           <select id="{auswahl}" name="verfahren" disabled>
+             <option value="windows-hello">Windows Hello</option>
+             <option value="sicherheitsschluessel">FIDO2-Sicherheitsschlüssel</option>
+           </select>
+         </label></div>
+         <p id="{pin}" hidden>Falls gefragt: PIN für den Sicherheitsschlüssel festlegen.</p>"#,
+    );
+}
+
+fn freigabeschluessel(s: &mut String, id: &str, schluessel: &[BudgetSchluesselZeile]) {
+    let _ = write!(
+        s,
+        "<div class=\"formularfelder\"><label>Freigabeschlüssel \
+         <select id=\"{id}\" name=\"freigabe\" required disabled>\
+         <option value=\"\" selected disabled>Schlüssel wählen</option>"
+    );
+    schluesseloptionen(s, schluessel, "");
+    s.push_str("</select></label></div>");
+}
+
+fn schluesseloptionen(s: &mut String, schluessel: &[BudgetSchluesselZeile], aktion: &str) {
+    for (nr, eintrag) in (1..).zip(schluessel) {
+        let verfahren = match eintrag.verfahren {
+            "windows-hello" => "Windows Hello",
+            "sicherheitsschluessel" => "FIDO2-Sicherheitsschlüssel",
+            _ => continue,
+        };
+        let kennung = maskiere(&eintrag.kennung);
+        let auswahl = maskiere(eintrag.verfahren);
+        let _ = write!(
+            s,
+            "<option value=\"{kennung}\" data-verfahren=\"{auswahl}\">{aktion}Schlüssel {nr} · {verfahren}</option>"
+        );
+    }
+}
+
+fn budget_schluesselverwaltung(s: &mut String, schluessel: &[BudgetSchluesselZeile]) {
+    let _ = write!(
+        s,
+        "<section aria-labelledby=\"ki-budget-schluessel-titel\">\
+         <h2 id=\"ki-budget-schluessel-titel\">Freigabeschlüssel verwalten</h2>\
+         <form id=\"ki-budget-schluesselformular\" method=\"post\" action=\"{BUDGET_SEITE}/schluessel/anfrage\">\
+         <div class=\"formularfelder\"><label>Aktion \
+         <select id=\"ki-budget-schluessel-bisher\" name=\"bisher\"{} disabled>",
+        if schluessel.len() == 1 {
+            ""
+        } else {
+            " required"
+        }
+    );
+    if schluessel.len() == 1 {
+        s.push_str("<option value=\"\">Zweiten Schlüssel hinzufügen</option>");
+    } else {
+        s.push_str("<option value=\"\" disabled selected>Schlüssel zum Ersetzen wählen</option>");
+    }
+    schluesseloptionen(s, schluessel, "Ersetzen: ");
+    s.push_str("</select></label></div>");
+    budget_verfahren(
+        s,
+        "ki-budget-schluessel-verfahren",
+        "ki-budget-schluessel-pin",
+    );
+    freigabeschluessel(s, "ki-budget-schluessel-freigabe", schluessel);
+    s.push_str(
+        r#"<button id="ki-budget-schluessel-vorbereiten" type="submit" disabled>Schlüsseländerung prüfen</button></form>
+         <p id="ki-budget-schluessel-vorschlag" aria-live="polite" hidden></p>
+         <div class="formularfelder">
+           <button id="ki-budget-schluessel-bestaetigen" class="primaer" type="button" disabled hidden>Bestätigen</button>
+           <button id="ki-budget-schluessel-abbrechen" type="button" disabled hidden>Abbrechen</button>
+         </div><p id="ki-budget-schluessel-status" role="status" aria-live="polite"></p></section>"#,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn budget_und_verwaltung_zeigen_die_aktiven_schluessel_zur_auswahl() {
+        let schluessel = [
+            BudgetSchluesselZeile {
+                kennung: "11".into(),
+                verfahren: "windows-hello",
+            },
+            BudgetSchluesselZeile {
+                kennung: "22".into(),
+                verfahren: "sicherheitsschluessel",
+            },
+        ];
+        let erstregistrierung = budget_formular("token", KiBudgetPaket::default(), &[]);
+        assert!(erstregistrierung.contains("Schlüssel einrichten"));
+        assert!(!erstregistrierung.contains("name=\"freigabe\""));
+        let [erster, _] = &schluessel;
+        let einer = budget_formular(
+            "token",
+            KiBudgetPaket::default(),
+            std::slice::from_ref(erster),
+        );
+        assert!(einer.contains("Zweiten Schlüssel hinzufügen"));
+        let beide = budget_formular("token", KiBudgetPaket::default(), &schluessel);
+        assert!(beide.contains("id=\"ki-budget-freigabe\" name=\"freigabe\" required disabled"));
+        assert!(
+            beide.contains(
+                "id=\"ki-budget-schluessel-freigabe\" name=\"freigabe\" required disabled"
+            )
+        );
+        assert!(
+            beide.contains("id=\"ki-budget-schluessel-bisher\" name=\"bisher\" required disabled")
+        );
+        assert!(beide.contains("value=\"11\" data-verfahren=\"windows-hello\""));
+        assert!(beide.contains("value=\"22\" data-verfahren=\"sicherheitsschluessel\""));
+        assert!(beide.contains("Ersetzen: Schlüssel 2 · FIDO2-Sicherheitsschlüssel"));
+        assert!(beide.contains("Verfahren (Browserauswahl)"));
+        assert!(!beide.contains("Zweiten Schlüssel hinzufügen"));
+    }
 
     #[test]
     fn vorschau_verwendet_dieselben_belegten_kosten_und_rundet_je_zeitraum() {

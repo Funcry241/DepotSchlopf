@@ -34,7 +34,7 @@ fn identitaetsproben(daten: &Path) -> String {
 
 fn wiederanlauf(d: &Dienst, profil: Betriebsprofil, jetzt: depot_kern::Zeitpunkt) -> String {
     if matches!(profil, Betriebsprofil::Echtgeld) {
-        return "<p>Für Echtgeld fehlt noch die persönliche Freigabe mit Windows Hello.</p><p><a href=\"/papier/#bereichshalt\">Öffne den Papierbereich</a></p>".into();
+        return "<p>Die Aufhebung des Echtgeldhalts braucht einen eigenen persönlichen Freigabebeleg.</p>".into();
     }
     let daten = d.wurzel.join("daten");
     let angebot = match bereichshalt::papier_angebot(&daten, jetzt) {
@@ -224,7 +224,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                 "/echt/halt-aufheben" | "/echt/ki-einstellungen" => {
                     return fehler(
                         409,
-                        "Für Echtgeld ist eine persönliche Freigabe mit Windows Hello erforderlich.",
+                        "Diese Echtgeldaktion braucht einen eigenen persönlichen Freigabebeleg.",
                     );
                 }
                 "/echt/not-halt" => bereichshalt::nothalt(&daten),

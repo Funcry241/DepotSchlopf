@@ -632,19 +632,19 @@ const windowsHello = (function () {
     return antwort;
   }
 
-  function vorbereiteNachweis(daten, name, anzeige, { rs256 = false } = {}) {
+  function vorbereiteNachweis(daten, name, anzeige, { rs256 = false, authenticatorAttachment = "platform" } = {}) {
     const challenge = hexZuBytes(daten.challenge, 32);
     if (challenge.length !== 32) { throw new Error("Ungültige Challenge"); }
     if (daten.art === "registrieren") {
       const algorithmen = [{ type: "public-key", alg: -7 }];
       if (rs256) { algorithmen.push({ type: "public-key", alg: -257 }); }
-      return { registrieren: true, optionen: {
+      return { registrieren: true, authenticatorAttachment, optionen: {
         challenge,
         rp: { id: "localhost", name: anzeige },
         user: { id: challenge, name, displayName: anzeige },
         pubKeyCredParams: algorithmen,
         authenticatorSelection: {
-          authenticatorAttachment: "platform",
+          authenticatorAttachment,
           residentKey: "discouraged",
           userVerification: "required"
         },
@@ -652,22 +652,25 @@ const windowsHello = (function () {
       } };
     }
     if (daten.art === "bestaetigen") {
-      return { registrieren: false, optionen: {
+      const schluessel = { type: "public-key", id: hexZuBytes(daten.kennung, 1024) };
+      if (authenticatorAttachment === "platform") { schluessel.transports = ["internal"]; }
+      return { registrieren: false, authenticatorAttachment, optionen: {
         challenge,
         rpId: "localhost",
         userVerification: "required",
-        allowCredentials: [{ type: "public-key", id: hexZuBytes(daten.kennung, 1024), transports: ["internal"] }]
+        allowCredentials: [schluessel]
       } };
     }
     throw new Error("Ungültige Windows-Hello-Aktion");
   }
 
-  async function nachweis({ registrieren, optionen }) {
+  async function nachweis({ registrieren, authenticatorAttachment, optionen }) {
     const credential = registrieren
       ? await navigator.credentials.create({ publicKey: optionen })
       : await navigator.credentials.get({ publicKey: optionen });
-    if (!credential || credential.type !== "public-key" || credential.authenticatorAttachment === "cross-platform") {
-      throw new Error("Windows-Hello-Antwort fehlt.");
+    if (!credential || credential.type !== "public-key" ||
+        (credential.authenticatorAttachment && credential.authenticatorAttachment !== authenticatorAttachment)) {
+      throw new Error("Antwort des gewählten Verfahrens fehlt.");
     }
     const antwort = credential.response;
     const felder = {
@@ -692,27 +695,62 @@ const windowsHello = (function () {
   const knopf = document.getElementById("hello-knopf");
   const aktion = document.getElementById("hello-aktion");
   const status = document.getElementById("hello-status");
+  const verfahren = document.getElementById("hello-verfahren");
+  const pin = document.getElementById("hello-pin");
+  const proben = {
+    "windows-hello": {
+      pfad: "/echt/windows-hello",
+      name: "hello-probe",
+      anzeige: "DepotSchlopf Hello-Probe",
+      authenticatorAttachment: "platform",
+      knopf: "Mit Windows Hello bestätigen",
+      keinVerfahren: "Windows Hello bietet kein passendes Verfahren."
+    },
+    sicherheitsschluessel: {
+      pfad: "/echt/sicherheitsschluessel",
+      name: "sicherheitsschluessel-probe",
+      anzeige: "DepotSchlopf Sicherheitsschlüssel-Probe",
+      authenticatorAttachment: "cross-platform",
+      knopf: "Mit Sicherheitsschlüssel bestätigen",
+      keinVerfahren: "Der Sicherheitsschlüssel bietet kein passendes Verfahren."
+    }
+  };
   let anfrage = null;
 
+  function sperren(aktiv) {
+    knopf.disabled = aktiv;
+    verfahren.disabled = aktiv;
+  }
+
   async function vorbereiten(meldung = "", klasse = "") {
+    const probe = proben[verfahren.value];
     anfrage = null;
-    knopf.disabled = true;
+    sperren(true);
+    pin.hidden = true;
+    aktion.textContent = "Testfreigabe für DepotSchlopf";
     status.className = klasse;
-    status.textContent = meldung || "Windows Hello wird vorbereitet …";
+    status.textContent = meldung || "Testanfrage wird vorbereitet …";
     try {
-      const antwort = await windowsHello.senden("/echt/windows-hello/anfrage", bereich.dataset.token, {});
+      const antwort = await windowsHello.senden(`${probe.pfad}/anfrage`, bereich.dataset.token, {});
       const daten = await antwort.json();
-      anfrage = windowsHello.vorbereiteNachweis(daten, "hello-probe", "DepotSchlopf Hello-Probe", { rs256: true });
+      anfrage = {
+        ...windowsHello.vorbereiteNachweis(daten, probe.name, probe.anzeige, {
+          rs256: true,
+          authenticatorAttachment: probe.authenticatorAttachment
+        }),
+        probe
+      };
       aktion.textContent = anfrage.registrieren
         ? "Testschlüssel für DepotSchlopf einrichten" : "Testfreigabe für DepotSchlopf bestätigen";
+      pin.hidden = !anfrage.registrieren || probe.authenticatorAttachment !== "cross-platform";
       status.textContent = meldung;
-      knopf.textContent = "Mit Windows Hello bestätigen";
+      knopf.textContent = probe.knopf;
     } catch (_) {
       status.className = "offen";
       status.textContent = [meldung, "Testanfrage konnte nicht geladen werden."].filter(Boolean).join(" ");
       knopf.textContent = "Testanfrage neu laden";
     } finally {
-      knopf.disabled = false;
+      sperren(false);
     }
   }
 
@@ -721,20 +759,20 @@ const windowsHello = (function () {
     if (!anfrage) { await vorbereiten(); return; }
     const vorhaben = anfrage;
     anfrage = null;
-    knopf.disabled = true;
+    sperren(true);
     status.className = "";
-    status.textContent = "Windows Hello wird geöffnet …";
+    status.textContent = "Der Sicherheitsdialog wird geöffnet …";
     try {
       const felder = await windowsHello.nachweis(vorhaben);
-      await windowsHello.senden("/echt/windows-hello/antwort", bereich.dataset.token, felder);
+      await windowsHello.senden(`${vorhaben.probe.pfad}/antwort`, bereich.dataset.token, felder);
       await vorbereiten(vorhaben.registrieren ? "Testschlüssel eingerichtet." : "Testfreigabe bestätigt.", "gut");
     } catch (fehler) {
       const schritt = vorhaben.registrieren ? "Die Registrierung" : "Die Bestätigung";
       let meldung = `${schritt} konnte nicht geprüft werden.`;
       if (fehler?.name === "NotAllowedError") {
-        meldung = `${schritt} wurde abgebrochen oder Windows Hello ist gerade nicht verfügbar.`;
+        meldung = `${schritt} wurde abgebrochen oder das gewählte Verfahren ist gerade nicht verfügbar.`;
       } else if (vorhaben.registrieren && fehler?.name === "NotSupportedError") {
-        meldung = "Windows Hello bietet kein passendes Verfahren.";
+        meldung = vorhaben.probe.keinVerfahren;
       }
       await vorbereiten(meldung, "offen");
     }
@@ -742,13 +780,32 @@ const windowsHello = (function () {
 
   if (!windowsHello.verfuegbar()) {
     status.className = "offen";
-    status.textContent = "Öffne die Probe auf diesem Windows-Rechner mit einem Browser, der Windows Hello unterstützt.";
+    status.textContent = "Öffne die Probe auf diesem Rechner mit einem Browser, der WebAuthn unterstützt.";
     return;
   }
 
   knopf.addEventListener("click", bestaetigen);
+  verfahren.addEventListener("change", () => {
+    if (!verfahren.disabled) { void vorbereiten(); }
+  });
   void vorbereiten();
 })();
+
+function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
+  if (!["windows-hello", "sicherheitsschluessel"].includes(verfahren) ||
+      daten?.art !== art || daten.verfahren !== verfahren ||
+      (kennung && daten.kennung !== kennung)) {
+    throw new Error("Die Sicherheitsanfrage passt nicht zur Auswahl.");
+  }
+  const authenticatorAttachment = verfahren === "sicherheitsschluessel" ? "cross-platform" : "platform";
+  return {
+    ...windowsHello.vorbereiteNachweis(daten, "ki-budget", "DepotSchlopf KI-Budget", {
+      rs256: true,
+      authenticatorAttachment
+    }),
+    kennung
+  };
+}
 
 (function kiBudgets() {
   const bereich = document.getElementById("ki-budget");
@@ -758,6 +815,9 @@ const windowsHello = (function () {
   const bestaetigen = document.getElementById("ki-budget-bestaetigen");
   const vorschlag = document.getElementById("ki-budget-vorschlag");
   const status = document.getElementById("ki-budget-status");
+  const verfahren = document.getElementById("ki-budget-verfahren");
+  const pin = document.getElementById("ki-budget-pin");
+  const freigabe = document.getElementById("ki-budget-freigabe");
   const eingaben = Array.from(formular.querySelectorAll("input"));
   const berater = Array.from(formular.querySelectorAll("[data-budget-berater]"));
   const deckel = Number(bereich.dataset.deckel);
@@ -779,7 +839,7 @@ const windowsHello = (function () {
   }
 
   function restePruefen() {
-    let gueltig = true;
+    let gueltig = Boolean(freigabe?.value);
     for (const zeile of berater) {
       const [papier, echt] = Array.from(zeile.querySelectorAll("input"), cent);
       const rest = zeile.querySelector("[data-budget-rest]");
@@ -795,7 +855,7 @@ const windowsHello = (function () {
   }
 
   function eingabeabdruck() {
-    return JSON.stringify(eingaben.map(eingabe => eingabe.value));
+    return JSON.stringify([verfahren?.value, freigabe?.value, ...eingaben.map(eingabe => eingabe.value)]);
   }
 
   function vorschlagLoeschen() {
@@ -809,23 +869,26 @@ const windowsHello = (function () {
   function arbeite(aktiv) {
     inArbeit = aktiv;
     eingaben.forEach(eingabe => { eingabe.disabled = aktiv; });
+    if (verfahren) { verfahren.disabled = aktiv; }
+    if (freigabe) { freigabe.disabled = aktiv; }
     if (schluessel) { restePruefen(); }
     else { vorbereiten.disabled = aktiv; }
   }
 
   if (!windowsHello.verfuegbar()) {
-    melden("Öffne die Budgetaufteilung auf diesem Windows-Rechner mit einem Browser, der Windows Hello unterstützt.", "offen");
+    melden("Öffne die Budgetaufteilung mit einem Browser, der WebAuthn unterstützt.", "offen");
     return;
   }
 
   formular.addEventListener("input", function () {
+    if (pin) { pin.hidden = verfahren.value !== "sicherheitsschluessel"; }
     if (anfrage) {
       vorschlagLoeschen();
       melden("Prüfe die geänderte Aufteilung erneut.");
     } else {
       melden("");
     }
-    restePruefen();
+    if (schluessel) { restePruefen(); }
   });
 
   formular.addEventListener("submit", async function (ereignis) {
@@ -834,18 +897,25 @@ const windowsHello = (function () {
     vorschlagLoeschen();
     const abdruck = eingabeabdruck();
     const felder = Object.fromEntries(eingaben.map(eingabe => [eingabe.name, String(cent(eingabe))]));
+    if (verfahren) { felder.verfahren = verfahren.value; }
+    if (freigabe) { felder.freigabe = freigabe.value; }
+    const auswahl = verfahren?.value ?? freigabe?.selectedOptions[0]?.dataset.verfahren;
     arbeite(true);
     melden(schluessel ? "Aufteilung wird geprüft …" : "Schlüsselregistrierung wird vorbereitet …");
     try {
       const antwort = await windowsHello.senden("/echt/ki-budget/anfrage", bereich.dataset.token, felder);
       const daten = await antwort.json();
-      if (daten.art !== (schluessel ? "bestaetigen" : "registrieren") ||
-          typeof daten.meldung !== "string" || !daten.meldung.trim() || eingabeabdruck() !== abdruck) {
+      if (typeof daten.meldung !== "string" || !daten.meldung.trim() || eingabeabdruck() !== abdruck) {
         throw new Error("Prüfe die Aufteilung erneut.");
       }
-      anfrage = { ...windowsHello.vorbereiteNachweis(daten, "ki-budget", "DepotSchlopf KI-Budget"), abdruck };
+      const extern = daten.verfahren === "sicherheitsschluessel";
+      anfrage = {
+        ...kiBudgetNachweis(daten, schluessel ? "bestaetigen" : "registrieren", auswahl, felder.freigabe),
+        abdruck
+      };
       vorschlag.textContent = daten.meldung;
       vorschlag.hidden = false;
+      bestaetigen.textContent = extern ? "Mit Sicherheitsschlüssel bestätigen" : "Mit Windows Hello bestätigen";
       bestaetigen.hidden = false;
       bestaetigen.disabled = false;
       melden("");
@@ -867,10 +937,13 @@ const windowsHello = (function () {
       return;
     }
     arbeite(true);
-    melden("Windows Hello wird geöffnet …");
+    melden("Der Sicherheitsdialog wird geöffnet …");
     try {
       const felder = await windowsHello.nachweis(vorhaben);
       if (eingabeabdruck() !== vorhaben.abdruck) { throw new Error("Prüfe die geänderte Aufteilung erneut."); }
+      if (vorhaben.kennung && felder.kennung !== vorhaben.kennung) {
+        throw new Error("Die Bestätigung stammt von einem anderen Schlüssel.");
+      }
       await windowsHello.senden("/echt/ki-budget/antwort", bereich.dataset.token, felder);
       if (vorhaben.registrieren) {
         window.location.reload();
@@ -879,7 +952,7 @@ const windowsHello = (function () {
       melden("Budgetaufteilung gespeichert.", "gut");
     } catch (fehler) {
       melden(fehler.name === "NotAllowedError"
-        ? "Windows Hello wurde abgebrochen oder ist gerade nicht verfügbar."
+        ? "Die Bestätigung wurde abgebrochen oder der Schlüssel ist gerade nicht verfügbar."
         : fehler.message || "Die Bestätigung konnte nicht geprüft werden.", "offen");
     } finally {
       vorschlagLoeschen();
@@ -888,4 +961,165 @@ const windowsHello = (function () {
   });
 
   arbeite(false);
+})();
+
+(function kiBudgetSchluessel() {
+  const bereich = document.getElementById("ki-budget");
+  if (!bereich?.dataset?.token) { return; }
+  const formular = document.getElementById("ki-budget-schluesselformular");
+  if (!formular) { return; }
+  const verfahren = document.getElementById("ki-budget-schluessel-verfahren");
+  const pin = document.getElementById("ki-budget-schluessel-pin");
+  const freigabe = document.getElementById("ki-budget-schluessel-freigabe");
+  const bisher = document.getElementById("ki-budget-schluessel-bisher");
+  const vorbereiten = document.getElementById("ki-budget-schluessel-vorbereiten");
+  const bestaetigen = document.getElementById("ki-budget-schluessel-bestaetigen");
+  const abbrechen = document.getElementById("ki-budget-schluessel-abbrechen");
+  const vorschlag = document.getElementById("ki-budget-schluessel-vorschlag");
+  const status = document.getElementById("ki-budget-schluessel-status");
+  const pfad = "/echt/ki-budget/schluessel";
+  const token = bereich.dataset.token;
+  const schritte = {
+    registrierung: "Neuen Schlüssel registrieren",
+    freigabe: "Mit aktivem Schlüssel freigeben",
+    besitz: "Besitz des neuen Schlüssels bestätigen"
+  };
+  let schritt = null;
+  let inArbeit = false;
+
+  function melden(text, klasse = "") {
+    status.className = klasse;
+    status.textContent = text;
+  }
+
+  function auswahl() {
+    return { verfahren: verfahren.value, freigabe: freigabe.value, bisher: bisher.value };
+  }
+
+  function aktualisieren() {
+    const bereit = Boolean(freigabe.value && (!bisher.required || bisher.value));
+    for (const feld of [verfahren, freigabe, bisher]) { feld.disabled = inArbeit; }
+    pin.hidden = verfahren.value !== "sicherheitsschluessel";
+    vorbereiten.disabled = inArbeit || !bereit;
+    bestaetigen.hidden = abbrechen.hidden = !schritt;
+    bestaetigen.disabled = abbrechen.disabled = inArbeit || !schritt;
+    vorschlag.hidden = !schritt;
+    vorschlag.textContent = schritt?.meldung ?? "";
+    bestaetigen.textContent = schritt ? schritte[schritt.art] : "Bestätigen";
+  }
+
+  function verwerfe(text, klasse = "") {
+    schritt = null;
+    melden(text, klasse);
+  }
+
+  function pruefeAuswahl(abdruck) {
+    if (JSON.stringify(auswahl()) !== abdruck) {
+      throw new Error("Prüfe die geänderte Schlüsselauswahl erneut.");
+    }
+  }
+
+  if (!windowsHello.verfuegbar()) {
+    melden("Öffne die Schlüsselverwaltung mit einem Browser, der WebAuthn unterstützt.", "offen");
+    return;
+  }
+
+  formular.addEventListener("input", () => {
+    if (!inArbeit) {
+      verwerfe(schritt ? "Prüfe die geänderte Schlüsselauswahl erneut." : "");
+      aktualisieren();
+    }
+  });
+  abbrechen.addEventListener("click", () => {
+    if (!inArbeit) {
+      verwerfe("Schlüsseländerung abgebrochen.");
+      aktualisieren();
+    }
+  });
+
+  formular.addEventListener("submit", async (ereignis) => {
+    ereignis.preventDefault();
+    if (inArbeit || vorbereiten.disabled) { return; }
+    const felder = auswahl();
+    const abdruck = JSON.stringify(felder);
+    const freigabeverfahren = freigabe.selectedOptions[0]?.dataset.verfahren;
+    schritt = null;
+    inArbeit = true;
+    aktualisieren();
+    melden("Schlüsseländerung wird geprüft …");
+    try {
+      const antwort = await windowsHello.senden(pfad + "/anfrage", token, felder);
+      const daten = await antwort.json();
+      pruefeAuswahl(abdruck);
+      if (typeof daten.meldung !== "string" || !daten.meldung.trim()) {
+        throw new Error("Die Beschreibung der Schlüsseländerung fehlt.");
+      }
+      schritt = {
+        art: "registrierung", abdruck, felder, freigabeverfahren, meldung: daten.meldung,
+        nachweis: kiBudgetNachweis(daten, "registrieren", felder.verfahren)
+      };
+      melden("");
+    } catch (fehler) {
+      verwerfe(fehler.message || "Die Schlüsseländerung konnte nicht geprüft werden.", "offen");
+    } finally {
+      inArbeit = false;
+      aktualisieren();
+    }
+  });
+
+  bestaetigen.addEventListener("click", async () => {
+    if (inArbeit || bestaetigen.disabled || !schritt) { return; }
+    const vorhaben = schritt;
+    inArbeit = true;
+    aktualisieren();
+    melden("Der Sicherheitsdialog wird geöffnet …");
+    try {
+      pruefeAuswahl(vorhaben.abdruck);
+      const felder = await windowsHello.nachweis(vorhaben.nachweis);
+      pruefeAuswahl(vorhaben.abdruck);
+      if (vorhaben.nachweis.kennung && felder.kennung !== vorhaben.nachweis.kennung) {
+        throw new Error("Die Bestätigung stammt von einem anderen Schlüssel.");
+      }
+      switch (vorhaben.art) {
+        case "registrierung": {
+          const antwort = await windowsHello.senden(pfad + "/registrierung", token, felder);
+          const daten = await antwort.json();
+          pruefeAuswahl(vorhaben.abdruck);
+          if (typeof daten.meldung !== "string" || !daten.meldung.trim()) {
+            throw new Error("Die Beschreibung der Schlüsseländerung fehlt.");
+          }
+          schritt = {
+            ...vorhaben, art: "freigabe", meldung: daten.meldung,
+            nachweis: kiBudgetNachweis(daten.freigabe, "bestaetigen", vorhaben.freigabeverfahren, vorhaben.felder.freigabe),
+            besitz: kiBudgetNachweis(daten.besitz, "bestaetigen", vorhaben.felder.verfahren, felder.kennung)
+          };
+          break;
+        }
+        case "freigabe":
+          schritt = { ...vorhaben, art: "besitz", nachweis: vorhaben.besitz, bestaetigteFreigabe: felder };
+          break;
+        case "besitz": {
+          const nachweise = Object.fromEntries([
+            ...Object.entries(vorhaben.bestaetigteFreigabe).map(([name, wert]) => ["freigabe-" + name, wert]),
+            ...Object.entries(felder).map(([name, wert]) => ["besitz-" + name, wert])
+          ]);
+          const antwort = await windowsHello.senden(pfad + "/antwort", token, nachweise);
+          schritt = null;
+          melden((await antwort.text()).trim() || "Schlüsseländerung gespeichert.", "gut");
+          window.location.reload();
+          return;
+        }
+      }
+      melden("");
+    } catch (fehler) {
+      verwerfe(fehler.name === "NotAllowedError"
+        ? "Die Bestätigung wurde abgebrochen oder der Schlüssel ist gerade nicht verfügbar."
+        : fehler.message || "Die Schlüsseländerung konnte nicht abgeschlossen werden.", "offen");
+    } finally {
+      inArbeit = false;
+      aktualisieren();
+    }
+  });
+
+  aktualisieren();
 })();

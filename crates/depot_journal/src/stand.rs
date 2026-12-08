@@ -122,6 +122,8 @@ pub enum Art {
     NeuroErgebnis,
     /// Der Abdruck der KI-Grenzen, unter denen die folgenden Buchungen entstehen.
     KiGrenzen,
+    /// Zusammen bestätigter Budgetbeleg und Eigentümerregister des gemeinsamen Kassenbuchs.
+    KiBudget,
     /// `datum;wer;text`: warum etwas geschieht oder nicht geschieht. `wer` ist ein Berater
     /// oder eine Stelle des Rahmens; die Kaufentscheidung begruenden die Berater selbst.
     Begruendung,
@@ -171,6 +173,7 @@ impl Art {
             Art::KiAufruf => "ki-aufruf",
             Art::NeuroErgebnis => "neuro-ergebnis",
             Art::KiGrenzen => "ki-grenzen",
+            Art::KiBudget => "ki-budget",
             Art::Begruendung => "begruendung",
             Art::Lehre => "lehre",
             Art::Abschluss => "abschluss",
@@ -208,6 +211,7 @@ impl Art {
             Art::KiAufruf,
             Art::NeuroErgebnis,
             Art::KiGrenzen,
+            Art::KiBudget,
             Art::Begruendung,
             Art::Lehre,
             Art::Abschluss,
@@ -309,6 +313,7 @@ pub struct Stand {
     vorbereitungen: Vec<crate::Vorbereitung>,
     letzte_kennung: u64,
     ki: KiStand,
+    pub(crate) ki_budget: Option<crate::ki_einstellungen::KiJournalBudget>,
     begruendungen: Vec<(Datum, String, String)>,
     lehren: Vec<(Datum, String, String)>,
     abschluss: Option<Abschluss>,
@@ -1003,6 +1008,7 @@ impl Stand {
             Art::IbkrPilot => crate::ibkr_auftrag::anwenden(self, inhalt)?,
             Art::IbkrPapierStart => self.belege_ibkr_papier_start(inhalt)?,
             Art::IbkrPapierGeldbewegung => return self.belege_ibkr_papier_geldbewegung(inhalt),
+            Art::KiBudget => return crate::ki_einstellungen::belege_register_budget(self, inhalt),
             Art::KiGrenzen => {
                 let (inhalt, bereich) =
                     lies_bereichsbeleg(inhalt).ok_or("KI-Kontobereich unlesbar")?;

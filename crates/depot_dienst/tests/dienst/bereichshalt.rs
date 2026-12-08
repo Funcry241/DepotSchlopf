@@ -254,7 +254,11 @@ fn vorfall_mit_zwei_gatewaykonten_wird_nur_fuer_papier_aufgehoben() -> Result<()
     halt::pruefe(&daten, &daten)?;
     assert!(halt::pruefe(&daten, &daten.join("echt")).is_err());
     let echt_seite = get(&d, "/echt/", zeit);
-    assert!(echt_seite.contains("Windows Hello"));
+    assert!(
+        echt_seite.contains(
+            "Aufhebung des Echtgeldhalts braucht einen eigenen persönlichen Freigabebeleg"
+        )
+    );
     assert!(!echt_seite.contains("action=\"/echt/halt-aufheben\""));
     assert!(!html.contains(papier) && !html.contains(echt));
     Ok(())
