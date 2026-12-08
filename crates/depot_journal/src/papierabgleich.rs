@@ -121,6 +121,14 @@ fn ordner(p: &Bereich<Papier>) -> PathBuf {
     p.daten().join("ibkr-papier").join(p.konto())
 }
 
+/// Bindet den automatischen Abgleich an das Papierkonto und die beim Einreihen gültige Generation.
+pub fn wiederanlauf_abdruck(papier: &Bereich<Papier>) -> Result<String, String> {
+    let lauf = generation(papier.daten())?.ok_or(FEHLT)?;
+    Ok(depot_kern::abdruck::sha256_hex(
+        format!("papierabgleich-dienststart;{};{lauf}", papier.konto()).as_bytes(),
+    ))
+}
+
 /// Der exklusiv gesperrte Journalzugriff bleibt über Abruf, Vergleich und Beleg hinweg erhalten.
 #[derive(Debug)]
 pub struct Papierabgleich<'a> {
@@ -136,12 +144,43 @@ impl<'a> Papierabgleich<'a> {
         journal: &'a mut Journal,
         tag: depot_kern::Datum,
     ) -> Result<Self, String> {
+        Self::beginne_geprueft(papier, journal, tag, None)
+    }
+
+    /// Beginnt den Wiederanlauf erst nach dem lesenden Brokerzugriff und erneuter Standprüfung.
+    pub fn beginne_wiederanlauf(
+        papier: &'a Bereich<Papier>,
+        journal: &'a mut Journal,
+        tag: depot_kern::Datum,
+        erwarteter_abdruck: &str,
+    ) -> Result<Self, String> {
+        Self::beginne_geprueft(papier, journal, tag, Some(erwarteter_abdruck))
+    }
+
+    fn beginne_geprueft(
+        papier: &'a Bereich<Papier>,
+        journal: &'a mut Journal,
+        tag: depot_kern::Datum,
+        erwarteter_abdruck: Option<&str>,
+    ) -> Result<Self, String> {
         let ort = ordner(papier);
         if !journal.liegt_an(&ort.join("journal.txt")) {
             return Err("Abgleich gehört zu einem anderen Journal.".into());
         }
         let sperre = sperrdatei(papier.daten(), true)?;
         sperre.lock_shared().map_err(|e| e.to_string())?;
+        let _halt = if let Some(abdruck) = erwarteter_abdruck {
+            let halt = crate::bereichshalt::sperren(papier.daten())?;
+            crate::bereichshalt::pruefe(papier.daten(), papier.daten())?;
+            if wiederanlauf_abdruck(papier)? != abdruck
+                || Bereich::<Papier>::laden(papier.daten()).as_ref() != Ok(papier)
+            {
+                return Err(FEHLT.into());
+            }
+            Some(halt)
+        } else {
+            None
+        };
         // Auch bei Abbruch, Gatewayfehler oder unvollständiger Sicht ist der alte Erfolg entwertet.
         schreiben(&ort.join(BELEG), "begonnen\n")?;
         let generation = generation(papier.daten())?;
@@ -180,18 +219,49 @@ impl<'a> Papierabgleich<'a> {
             .map_err(|e| format!("Geldbewegung konnte nicht dauerhaft belegt werden: {e:?}"))
     }
 
+    /// Belegt das Ergebnis des automatischen Abgleichs für genau den noch gültigen Wiederanlauf.
+    pub fn beende_wiederanlauf(
+        mut self,
+        tag: depot_kern::Datum,
+        text: &str,
+        abschliessen: bool,
+    ) -> Result<(), String> {
+        let lauf = self.generation.take().ok_or(FEHLT)?;
+        let daten = self.papier.daten();
+        let _generation = fuer_versand_sperren(daten)?;
+        let _halt = crate::bereichshalt::sperren(daten)?;
+        crate::bereichshalt::pruefe(daten, daten)?;
+        self.pruefe_aktuellen_stand(&lauf)?;
+        self.journal.beobachte(tag, text).map_err(|e| {
+            format!("Abgleichergebnis konnte nicht im Journal belegt werden: {e:?}")
+        })?;
+        if abschliessen {
+            self.abschluss_belegen(&lauf)?;
+        }
+        Ok(())
+    }
+
     /// Erst nach erfolgreichem vollständigem Vergleich und dessen dauerhafter Journalbeobachtung.
-    pub fn abschliessen(self) -> Result<(), String> {
-        let Some(generation_alt) = self.generation else {
+    pub fn abschliessen(mut self) -> Result<(), String> {
+        let Some(generation_alt) = self.generation.take() else {
             // Der reine CLI-Abgleich funktioniert auch vor dem allerersten Dienststart.
             return Ok(());
         };
         let _sperre = fuer_versand_sperren(self.papier.daten())?;
-        if generation(self.papier.daten())?.as_deref() != Some(&generation_alt)
+        self.pruefe_aktuellen_stand(&generation_alt)?;
+        self.abschluss_belegen(&generation_alt)
+    }
+
+    fn pruefe_aktuellen_stand(&self, lauf: &str) -> Result<(), String> {
+        if generation(self.papier.daten())?.as_deref() != Some(lauf)
             || Bereich::<Papier>::laden(self.papier.daten()).as_ref() != Ok(self.papier)
         {
             return Err(FEHLT.into());
         }
+        Ok(())
+    }
+
+    fn abschluss_belegen(&mut self, lauf: &str) -> Result<(), String> {
         let eintraege = self
             .journal
             .eintraege()
@@ -212,7 +282,7 @@ impl<'a> Papierabgleich<'a> {
             return Err(FEHLT.into());
         }
         let (ende, hash) = self.journal.bestaetigt();
-        let beleg = format!("papierabgleich-v1;{generation_alt};{ende};{hash}");
+        let beleg = format!("papierabgleich-v1;{lauf};{ende};{hash}");
         self.journal
             .beobachte(*tag, &beleg)
             .map_err(|e| format!("Abgleichbeleg: {e:?}"))?;

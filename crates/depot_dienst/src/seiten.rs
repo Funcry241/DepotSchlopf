@@ -942,6 +942,7 @@ fn anlass_text(a: Anlass) -> &'static str {
     match a {
         Anlass::Hand => "von Hand",
         Anlass::Zeitplan => "Zeitplan",
+        Anlass::Dienststart => "Dienststart",
         Anlass::Hintergrund => "Hintergrund",
     }
 }

@@ -1,0 +1,16 @@
+klasse: Funktion
+zweck: Papierkonto nach Dienststart automatisch und lesend erneut abgleichen
+pfade:
+crates/depot_dienst/src/analyse/ablauf.rs
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/verlauf.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/dienst/main.rs
+crates/depot_dienst/tests/dienst/papier_wiederanlauf.rs
+crates/depot_journal/src/ibkr_abruf.rs
+crates/depot_journal/src/papierabgleich.rs
+crates/depot_sammler/src/ibkr.rs
+crates/depot_sammler/src/ibkr/abgleich.rs
+crates/depot_sammler/src/ibkr/abgleich/wiederanlauf_tests.rs
+crates/depot_sammler/src/main.rs

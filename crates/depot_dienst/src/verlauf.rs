@@ -29,6 +29,7 @@ fn anlass_kurz(a: Anlass) -> &'static str {
         Anlass::Hand => "hand",
         Anlass::Zeitplan => "zeitplan",
         Anlass::Hintergrund => "hintergrund",
+        Anlass::Dienststart => "dienststart",
     }
 }
 
@@ -37,6 +38,7 @@ fn anlass_aus(k: &str) -> Option<Anlass> {
         "hand" => Some(Anlass::Hand),
         "zeitplan" => Some(Anlass::Zeitplan),
         "hintergrund" => Some(Anlass::Hintergrund),
+        "dienststart" => Some(Anlass::Dienststart),
         _ => None,
     }
 }

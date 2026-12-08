@@ -736,6 +736,9 @@ fn main() -> ExitCode {
         ["ibkr", "journal-neustart", abdruck] => ibkr::abgleich::neustart(&wurzel, Some(abdruck)),
         ["ibkr", "journal-einrichten"] => ibkr::abgleich::einrichten(&wurzel),
         ["ibkr", "abgleichen"] => ibkr::abgleich::abgleichen(&wurzel, None),
+        ["ibkr", "abgleichen", "dienststart", abdruck] => {
+            ibkr::abgleich::abgleichen_dienststart(&wurzel, abdruck)
+        }
         ["ibkr", "geldbewegung", konto, tag, cent, referenz] => {
             ibkr::abgleich::geldbewegung(&wurzel, konto, tag, cent, referenz)
         }

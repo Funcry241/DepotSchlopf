@@ -198,6 +198,7 @@ pub enum Anlass {
     Hand,
     Zeitplan,
     Hintergrund,
+    Dienststart,
 }
 
 /// Ob ein Auftrag aus einem frueheren Start des Dienstes stammt (`daten/dienst_verlauf.txt`).
@@ -312,6 +313,7 @@ enum NeuroAbschnitt {
 pub struct Zustand {
     pub naechste_nr: u64,
     pub(crate) ibkr_pruefung_ab_nr: u64,
+    abgleich_wiederanlauf: Option<AbgleichWiederanlauf>,
     pub laufend: Option<Auftrag>,
     gemini_laufend: Option<Auftrag>,
     /// Berater, deren Transportaufruf im laufenden Prozess noch auf eine Antwort wartet.
@@ -354,6 +356,13 @@ pub struct Zustand {
     protokolle: BTreeMap<u64, Laufprotokoll>,
 }
 
+#[derive(Debug)]
+struct AbgleichWiederanlauf {
+    abdruck: String,
+    abruf_vorher: Option<Zeitpunkt>,
+    gateway_fehlt: bool,
+}
+
 #[derive(Debug, Default)]
 struct Laufprotokoll {
     datei: Option<crate::protokoll::Datei>,
@@ -380,6 +389,30 @@ pub enum ZeitplanAbgelehnt {
 pub const DOPPELT_SEKUNDEN: i64 = 30;
 
 impl Zustand {
+    pub(crate) fn abgleich_wartet_aufs_gateway(&self, abdruck: &str) -> bool {
+        self.zeitplan.an
+            && self
+                .abgleich_wiederanlauf
+                .as_ref()
+                .is_some_and(|lauf| lauf.abdruck == abdruck && lauf.gateway_fehlt)
+    }
+
+    fn abgleich_wiederanlauf_beendet(&mut self, auftrag: &mut Auftrag, code: Option<i32>) {
+        use depot_journal::ibkr_abruf::{EXIT_PORT_VERWEIGERT, EXIT_WIEDERANLAUF_GATEWAY};
+
+        if auftrag.anlass == Anlass::Dienststart
+            && let Some(lauf) = &mut self.abgleich_wiederanlauf
+        {
+            lauf.gateway_fehlt = code.is_some_and(|code| {
+                code == i32::from(EXIT_PORT_VERWEIGERT)
+                    || code == i32::from(EXIT_WIEDERANLAUF_GATEWAY)
+            });
+            if lauf.gateway_fehlt {
+                auftrag.hinweis = Some(crate::ibkr_abgleich::GATEWAY_ANMELDUNG.into());
+            }
+        }
+    }
+
     pub(crate) fn automatik_fehler(&self) -> Option<&str> {
         self.verlauf_fehler
             .as_deref()
@@ -931,6 +964,7 @@ impl Dienst {
             zustand: Mutex::new(Zustand {
                 naechste_nr,
                 ibkr_pruefung_ab_nr: naechste_nr,
+                abgleich_wiederanlauf: None,
                 laufend: None,
                 gemini_laufend: None,
                 berater_warten: BTreeSet::new(),
@@ -1409,7 +1443,8 @@ impl Dienst {
         schreibe_ganz(&zeitplan_pfad(&self.wurzel), &plan.als_text())
             .map_err(ZeitplanAbgelehnt::Datei)?;
         if !plan.an {
-            z.warteschlange.retain(|a| a.anlass != Anlass::Zeitplan);
+            z.warteschlange
+                .retain(|a| !matches!(a.anlass, Anlass::Zeitplan | Anlass::Dienststart));
         }
         z.zeitplan = plan;
         z.zeitplan_fehler = None;
@@ -1745,14 +1780,40 @@ impl Dienst {
     }
 
     fn ibkr_zeitplan_pruefen(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
-        if z.zeitplan.an
-            && z.automatik_fehler().is_none()
-            && z.verlauf_vermerkfehler.is_none()
-            && z.laufend.is_none()
-            && z.warteschlange.is_empty()
-            && !z.neustart
-            && crate::ibkr_abgleich::zum_zeitplan_faellig(self, jetzt)
+        if !z.zeitplan.an
+            || z.automatik_fehler().is_some()
+            || z.verlauf_vermerkfehler.is_some()
+            || z.laufend.is_some()
+            || !z.warteschlange.is_empty()
+            || z.neustart
         {
+            return;
+        }
+        let abend = crate::ibkr_abgleich::zum_zeitplan_faellig(self, jetzt);
+        if let Some((abdruck, abruf)) = crate::ibkr_abgleich::dienststart_noetig(self) {
+            let vorher = z
+                .abgleich_wiederanlauf
+                .as_ref()
+                .filter(|lauf| lauf.abdruck == abdruck);
+            let angemeldet = vorher.is_some_and(|lauf| {
+                lauf.gateway_fehlt && abruf.is_some() && abruf > lauf.abruf_vorher
+            });
+            if (vorher.is_none() || angemeldet || abend)
+                && einreihen(
+                    z,
+                    Art::IbkrAbgleich,
+                    Anlass::Dienststart,
+                    Some(vec!["dienststart".into(), abdruck.clone()]),
+                )
+                .is_ok()
+            {
+                z.abgleich_wiederanlauf = Some(AbgleichWiederanlauf {
+                    abdruck,
+                    abruf_vorher: abruf,
+                    gateway_fehlt: false,
+                });
+            }
+        } else if abend {
             let _ = einreihen(z, Art::IbkrAbgleich, Anlass::Zeitplan, None);
         }
     }
@@ -1904,6 +1965,7 @@ impl Dienst {
         if a.art != Art::Gemini {
             z.berater_warten.clear();
         }
+        z.abgleich_wiederanlauf_beendet(&mut a, code);
         if gateway_meldung.is_err() {
             a.protokoll.push("Der Gateway-Status oder die zugehörige Handy-Nachricht konnte nicht gespeichert werden.".into());
         }

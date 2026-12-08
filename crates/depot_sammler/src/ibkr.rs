@@ -492,6 +492,7 @@ fn abruf_mit_beleg(
     bereich: &Bereich<Papier>,
     diagnose: bool,
     struktur_lesen: bool,
+    wiederanlauf: bool,
 ) -> Result<(Client, Auszug, &'static str), &'static str> {
     let sitzung = identitaet::papier(
         bereich,
@@ -504,8 +505,11 @@ fn abruf_mit_beleg(
         crate::jetzt,
     );
     let ergebnis = sitzung.and_then(|client| {
-        let (auszug, struktur) =
-            auszug_nach_kontopruefung(&client, bereich, diagnose, struktur_lesen)?;
+        let abruf = auszug_nach_kontopruefung(&client, bereich, diagnose, struktur_lesen);
+        if wiederanlauf && !client.is_connected() {
+            return Err(GATEWAY_NICHT_BEREIT);
+        }
+        let (auszug, struktur) = abruf?;
         Ok((client, auszug, struktur))
     });
     let stand = ergebnis
@@ -521,6 +525,13 @@ fn abruf_mit_beleg(
     ergebnis
 }
 
+fn gateway_anmeldung_noetig(grund: &str) -> bool {
+    matches!(
+        grund,
+        GATEWAY_NICHT_BEREIT | PORT_VERWEIGERT | KONTOLISTE_TIMEOUT | KONTOLISTE_VERBINDUNG
+    )
+}
+
 fn fehlerausgang(grund: &str) -> ExitCode {
     if grund == PORT_VERWEIGERT {
         ExitCode::from(depot_journal::ibkr_abruf::EXIT_PORT_VERWEIGERT)
@@ -532,7 +543,7 @@ fn fehlerausgang(grund: &str) -> ExitCode {
 /// Meldet das Ergebnis des lesenden Tests an die Oberfläche, ohne Kontostand oder Kontonummer auszugeben.
 pub fn pruefe_papier(wurzel: &Path) -> ExitCode {
     let ergebnis = papierbereich(wurzel).and_then(|bereich| {
-        abruf_mit_beleg(wurzel, &bereich, true, false).map(|(_, auszug, _)| auszug)
+        abruf_mit_beleg(wurzel, &bereich, true, false, false).map(|(_, auszug, _)| auszug)
     });
     let text = match &ergebnis {
         Ok(a) => {
