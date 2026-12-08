@@ -1,6 +1,9 @@
 use super::{Journal, JournalFehler, KiKontobereich, fs};
 use crate::bereich::{Bereich, Echt};
-use crate::ki_einstellungen::{KiBudgetAenderung, KiBudgetAufteilung, KiBudgetPaket, budget_laden};
+use crate::ki_einstellungen::{
+    KI_BUDGET_REGISTER_KOPF, KiBudgetAenderung, KiBudgetAufteilung, KiBudgetPaket, budget_laden,
+    budget_laden_mit_stand,
+};
 use crate::{Art, KiZweck, inhalt_fuer, vermerk_fuer};
 use depot_kern::modelle::BeraterEinstellung;
 use depot_kern::{BeraterId, Cent, Datum};
@@ -12,9 +15,15 @@ const BERATER: BeraterId = BeraterId::Dachs;
 const KONTO: &str = "U345678";
 
 fn journalpfad(fall: &str) -> Result<PathBuf, String> {
-    let ordner =
-        std::env::temp_dir().join(format!("depot-ki-bereich-{}-{fall}", std::process::id()));
-    fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let zeit = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?;
+    let ordner = std::env::temp_dir().join(format!(
+        "depot-ki-bereich-{}-{}-{fall}",
+        std::process::id(),
+        zeit.as_nanos()
+    ));
+    fs::create_dir(&ordner).map_err(|e| e.to_string())?;
     Ok(ordner.join("journal.txt"))
 }
 
@@ -24,7 +33,7 @@ fn speichere(
     tag: Datum,
     paket: KiBudgetPaket,
 ) -> Result<(), Sperre> {
-    let vorher = budget_laden(daten)?;
+    let vorher = budget_laden_mit_stand(daten, journal.stand())?;
     journal.setze_ki_budget(
         daten,
         KiBudgetAenderung {
@@ -38,8 +47,183 @@ fn speichere(
     )
 }
 
+fn register_text(generation: u64) -> String {
+    format!(
+        "{KI_BUDGET_REGISTER_KOPF}\nkonto={KONTO}\ngeneration={generation}\naktiv;plattform;0;0;aa;es256;04{}\n",
+        "01".repeat(64)
+    )
+}
+
+fn journalbudget_fixture(fall: &str) -> Result<(PathBuf, Datum), String> {
+    let pfad = journalpfad(fall)?;
+    let daten = pfad.parent().ok_or("Journalordner")?;
+    Bereich::<Echt>::einrichten(daten, KONTO).map_err(|e| format!("{e:?}"))?;
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let tag = Datum::neu(2026, 11, 30).ok_or("Datum")?;
+    Ok((pfad, tag))
+}
+
 #[test]
-fn echtprofil_gibt_ohne_hello_keine_aufruferlaubnis() -> Result<(), String> {
+fn registerbudget_wird_einmal_gebucht_und_verdraengt_die_altdatei() -> Result<(), String> {
+    let (pfad, tag) = journalbudget_fixture("register-budget")?;
+    let daten = pfad.parent().ok_or("Journalordner")?;
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let alt = KiBudgetPaket::default();
+    speichere(&mut journal, daten, tag, alt).map_err(|e| format!("{e:?}"))?;
+    drop(journal);
+    let vorher = budget_laden(daten).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(vorher.paket, alt);
+    assert!(vorher.register.is_none());
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let anzahl = journal.eintraege().len();
+    let register = register_text(1);
+    let neu = KiBudgetPaket {
+        dachs: KiBudgetAufteilung::neu(Cent::NULL, Cent(900)).ok_or("Aufteilung")?,
+        ..alt
+    };
+    journal
+        .setze_ki_budget_mit_register(
+            daten,
+            KiBudgetAenderung {
+                konto: KONTO,
+                tag,
+                erwartet: &vorher.abdruck,
+                paket: neu,
+                beleg: "1234",
+            },
+            &register,
+            |stand| {
+                assert!(budget_laden(daten).is_err());
+                stand == &vorher
+            },
+        )
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        journal
+            .eintraege()
+            .get(anzahl..)
+            .map(|zeilen| zeilen.iter().map(|(art, _)| *art).collect::<Vec<_>>()),
+        Some(vec![Art::KiBudget])
+    );
+    assert!(
+        journal
+            .reserviere_ki_im_bereich(
+                KiKontobereich::Papier,
+                BERATER,
+                tag,
+                1,
+                KiZweck::Erstmeinung,
+                None
+            )
+            .is_err()
+    );
+    drop(journal);
+    let nachher = budget_laden(daten).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(nachher.paket, neu);
+    assert_eq!(nachher.register.as_deref(), Some(register.as_str()));
+    assert_eq!(nachher.beleg.as_deref(), Some("1234"));
+    // Diese Datei darf auch beschädigt sein, sobald das Journal die Wirkung trägt.
+    fs::write(
+        daten.join("echt/ki-budget-freigabe.txt"),
+        "ungültige alte Datei",
+    )
+    .map_err(|e| e.to_string())?;
+    assert_eq!(budget_laden(daten).map_err(|e| format!("{e:?}"))?, nachher);
+    fs::remove_dir_all(daten).map_err(|e| e.to_string())
+}
+
+#[test]
+fn registerbudget_lehnt_alte_erwartung_altapi_und_rohen_append_ab() -> Result<(), String> {
+    let (pfad, tag) = journalbudget_fixture("register-cas")?;
+    let daten = pfad.parent().ok_or("Journalordner")?;
+    let vorher = budget_laden(daten).map_err(|e| format!("{e:?}"))?;
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let aenderung = KiBudgetAenderung {
+        konto: KONTO,
+        tag,
+        erwartet: &vorher.abdruck,
+        paket: vorher.paket,
+        beleg: "1234",
+    };
+    let register = register_text(1);
+    journal
+        .setze_ki_budget_mit_register(daten, aenderung, &register, |_| true)
+        .map_err(|e| format!("{e:?}"))?;
+    let aktuell = budget_laden_mit_stand(daten, journal.stand()).map_err(|e| format!("{e:?}"))?;
+    assert_ne!(aktuell.abdruck, vorher.abdruck);
+    let spaeter = KiBudgetAenderung {
+        erwartet: &aktuell.abdruck,
+        ..aenderung
+    };
+    let stand = journal.bestaetigt();
+    assert!(journal.setze_ki_budget(daten, spaeter, || true).is_err());
+    assert!(
+        journal
+            .setze_ki_budget_mit_register(daten, aenderung, &register, |_| true)
+            .is_err()
+    );
+    let text = crate::ki_einstellungen::budget_register_text(spaeter, &register)
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(journal.anhaengen(Art::KiBudget, &text).is_err());
+    assert_eq!(journal.bestaetigt(), stand);
+    drop(journal);
+    fs::remove_dir_all(daten).map_err(|e| e.to_string())
+}
+
+#[test]
+fn registerbudget_replay_verlangt_den_unmittelbaren_vorgaenger() -> Result<(), String> {
+    let (pfad, tag) = journalbudget_fixture("register-replay")?;
+    let daten = pfad.parent().ok_or("Journalordner")?;
+    let vor = budget_laden(daten).map_err(|e| format!("{e:?}"))?;
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let erste = KiBudgetAenderung {
+        konto: KONTO,
+        tag,
+        erwartet: &vor.abdruck,
+        paket: vor.paket,
+        beleg: "1234",
+    };
+    journal
+        .setze_ki_budget_mit_register(daten, erste, &register_text(1), |_| true)
+        .map_err(|e| format!("{e:?}"))?;
+    let aktuell = budget_laden_mit_stand(daten, journal.stand()).map_err(|e| format!("{e:?}"))?;
+    let zweite = KiBudgetAenderung {
+        erwartet: &aktuell.abdruck,
+        beleg: "5678",
+        ..erste
+    };
+    journal
+        .setze_ki_budget_mit_register(daten, zweite, &register_text(2), |stand| stand == &aktuell)
+        .map_err(|e| format!("{e:?}"))?;
+    let eintraege = journal.eintraege().to_vec();
+    drop(journal);
+    let vorgespielt = budget_laden(daten).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(vorgespielt.register, Some(register_text(2)));
+    let alte_fassung = crate::ki_einstellungen::budget_register_text(erste, &register_text(2))
+        .map_err(|e| format!("{e:?}"))?;
+    let gefaelscht = eintraege
+        .iter()
+        .take(eintraege.len().saturating_sub(1))
+        .map(|(art, text)| (*art, text.as_str()))
+        .chain([(Art::KiBudget, alte_fassung.as_str())])
+        .collect::<Vec<_>>();
+    let inhalt = inhalt_fuer(&gefaelscht);
+    fs::write(&pfad, &inhalt).map_err(|e| e.to_string())?;
+    fs::write(
+        pfad.with_extension("vermerk"),
+        vermerk_fuer(&inhalt, 0).ok_or("Vermerk")?,
+    )
+    .map_err(|e| e.to_string())?;
+    assert!(budget_laden(daten).is_err());
+    assert!(matches!(
+        Journal::oeffnen(&pfad),
+        Err(JournalFehler::Halt(_))
+    ));
+    fs::remove_dir_all(daten).map_err(|e| e.to_string())
+}
+
+#[test]
+fn echtprofil_gibt_ohne_bestaetigtes_budget_keine_aufruferlaubnis() -> Result<(), String> {
     let pfad = journalpfad("echt-aus")?;
     Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
     let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
@@ -49,7 +233,9 @@ fn echtprofil_gibt_ohne_hello_keine_aufruferlaubnis() -> Result<(), String> {
     let zweck = KiZweck::Erstmeinung;
     let sperre =
         journal.pruefe_ki_im_bereich(KiKontobereich::Echt, BERATER, datum, 1, zweck, einstellung);
-    assert!(matches!(sperre, Err(Sperre::Kassenbuch(ref text)) if text.contains("Windows Hello")));
+    assert!(
+        matches!(sperre, Err(Sperre::Kassenbuch(ref text)) if text.contains("bestätigte Budgetaufteilung"))
+    );
     assert_eq!(
         journal
             .reserviere_ki_im_bereich(KiKontobereich::Echt, BERATER, datum, 1, zweck, einstellung)

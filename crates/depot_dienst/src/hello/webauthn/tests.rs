@@ -63,15 +63,25 @@ pub(in crate::hello) fn attestierung(
     flags: u8,
     zaehler: u32,
 ) -> Result<Vec<u8>, &'static str> {
+    attestierung_mit_kennung(schluessel, rp, flags, zaehler, KENNUNG)
+}
+
+pub(in crate::hello) fn attestierung_mit_kennung(
+    schluessel: &signature::EcdsaKeyPair,
+    rp: &[u8],
+    flags: u8,
+    zaehler: u32,
+    kennung: &[u8],
+) -> Result<Vec<u8>, &'static str> {
     let mut daten = authentifikatordaten(rp, flags, zaehler);
     let punkt = schluessel.public_key().as_ref();
     daten.extend_from_slice(&[0; 16]);
     daten.extend_from_slice(
-        &u16::try_from(KENNUNG.len())
+        &u16::try_from(kennung.len())
             .map_err(|_| "Kennung")?
             .to_be_bytes(),
     );
-    daten.extend_from_slice(KENNUNG);
+    daten.extend_from_slice(kennung);
     daten.extend_from_slice(b"\xa5\x01\x02\x03\x26\x20\x01\x21\x58\x20");
     daten.extend_from_slice(punkt.get(1..33).ok_or("X")?);
     daten.extend_from_slice(b"\x22\x58\x20");

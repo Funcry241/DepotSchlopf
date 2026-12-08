@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use depot_journal::bereich::{Bereich, Echt};
 use depot_journal::ki_einstellungen::{self, KiBudgetPaket, KiBudgetStand};
+#[cfg(test)]
 use depot_kern::Zeitpunkt;
 use depot_kern::abdruck::sha256_hex;
 use ring::digest::{self, SHA256};
@@ -16,14 +17,22 @@ use crate::werkbank::Dienst;
 
 use super::super::{
     hex_text, lies_hex,
-    webauthn::{self, Zugang},
+    schluesselregister::Schluesselregister,
+    webauthn::{self, Schluessel, Zugang},
 };
-use super::Fehler;
+use super::{Fehler, Verfahren, registerbeleg};
 
 const SCHLUESSEL_DATEI: &str = "ki-budget-hello.txt";
-const SCHLUESSEL_KOPF: &str = "ki-budget-hello-v1";
+const SCHLUESSEL_KOPF_V1: &str = "ki-budget-hello-v1";
+const SCHLUESSEL_KOPF_V2: &str = "ki-budget-hello-v2";
 const BELEG_KOPF: &[u8] = b"ki-budget-freigabe-v1\0";
 const MAX_BELEG: usize = 4_096;
+const MAX_SCHLUESSEL_DATEI: usize = 2 * (webauthn::MAX_KENNUNG + webauthn::MAX_RSA_BYTES) + 256;
+
+pub(super) struct Betriebsschluessel {
+    pub verfahren: Verfahren,
+    pub nachweis: Zugang<Schluessel>,
+}
 
 pub(super) fn lade_bereich(d: &Dienst) -> Result<Bereich<Echt>, Fehler> {
     Bereich::<Echt>::laden(&d.wurzel.join("daten"))
@@ -49,33 +58,74 @@ fn datei(pfad: &Path, max: usize) -> Result<Option<Vec<u8>>, Fehler> {
     Ok(Some(inhalt))
 }
 
-fn schluessel_text(konto: &str, zugang: &Zugang) -> String {
+fn schluessel_text(konto: &str, zugang: &Betriebsschluessel) -> String {
+    let zaehler = zugang.nachweis.zaehler;
+    let id = hex_text(&zugang.nachweis.id);
+    if let (Verfahren::WindowsHello, Schluessel::Es256(punkt)) =
+        (zugang.verfahren, &zugang.nachweis.schluessel)
+    {
+        // Bestehende Windows-Hello-Schlüssel behalten ihr kanonisches Format.
+        return format!(
+            "{SCHLUESSEL_KOPF_V1}\n{konto}\n{zaehler}\n{id}\n{}\n",
+            hex_text(punkt)
+        );
+    }
+    let material = match &zugang.nachweis.schluessel {
+        Schluessel::Es256(punkt) => format!("es256\n{}\n", hex_text(punkt)),
+        Schluessel::Rs256 { modulus, exponent } => {
+            format!("rs256\n{}\n{}\n", hex_text(modulus), hex_text(exponent))
+        }
+    };
     format!(
-        "{SCHLUESSEL_KOPF}\n{konto}\n{}\n{}\n{}\n",
-        zugang.zaehler,
-        hex_text(&zugang.id),
-        hex_text(&zugang.schluessel)
+        "{SCHLUESSEL_KOPF_V2}\n{konto}\n{zaehler}\n{id}\n{}\n{material}",
+        zugang.verfahren.kennung()
     )
 }
 
-fn parse_zugang(eingabe: &[u8], konto: &str) -> Option<Zugang> {
-    let text = std::str::from_utf8(eingabe).ok()?;
-    let mut zeilen = text.lines();
-    if zeilen.next()? != SCHLUESSEL_KOPF || zeilen.next()? != konto {
-        return None;
-    }
-    let zugang: Zugang = Zugang {
-        zaehler: zeilen.next()?.parse().ok()?,
-        id: lies_hex(zeilen.next()?, 1_023)?,
-        schluessel: lies_hex(zeilen.next()?, 65)?.try_into().ok()?,
-    };
-    (zugang.schluessel.first() == Some(&4) && schluessel_text(konto, &zugang) == text)
-        .then_some(zugang)
+fn parse_es256(text: &str) -> Option<Schluessel> {
+    let punkt: [u8; 65] = lies_hex(text, 65)?.try_into().ok()?;
+    (punkt.first() == Some(&4)).then_some(Schluessel::Es256(punkt))
 }
 
-fn lade_zugang(bereich: &Bereich<Echt>) -> Result<Option<Zugang>, Fehler> {
+fn parse_zugang(eingabe: &[u8], konto: &str) -> Option<Betriebsschluessel> {
+    let text = std::str::from_utf8(eingabe).ok()?;
+    let mut zeilen = text.lines();
+    let kopf = zeilen.next()?;
+    if zeilen.next()? != konto {
+        return None;
+    }
+    let zaehler = zeilen.next()?.parse().ok()?;
+    let id = lies_hex(zeilen.next()?, webauthn::MAX_KENNUNG)?;
+    let (verfahren, schluessel) = match kopf {
+        SCHLUESSEL_KOPF_V1 => (Verfahren::WindowsHello, parse_es256(zeilen.next()?)?),
+        SCHLUESSEL_KOPF_V2 => {
+            let verfahren = Verfahren::lies(zeilen.next()?)?;
+            let schluessel = match zeilen.next()? {
+                "es256" => parse_es256(zeilen.next()?)?,
+                "rs256" => Schluessel::rs256(
+                    &lies_hex(zeilen.next()?, webauthn::MAX_RSA_BYTES)?,
+                    &lies_hex(zeilen.next()?, 5)?,
+                )?,
+                _ => return None,
+            };
+            (verfahren, schluessel)
+        }
+        _ => return None,
+    };
+    let zugang = Betriebsschluessel {
+        verfahren,
+        nachweis: Zugang {
+            id,
+            schluessel,
+            zaehler,
+        },
+    };
+    (schluessel_text(konto, &zugang) == text).then_some(zugang)
+}
+
+fn lade_zugang(bereich: &Bereich<Echt>) -> Result<Option<Betriebsschluessel>, Fehler> {
     let pfad = bereich.daten().join(SCHLUESSEL_DATEI);
-    datei(&pfad, 4_096)?
+    datei(&pfad, MAX_SCHLUESSEL_DATEI)?
         .map(|datei| parse_zugang(&datei, bereich.konto()).ok_or(Fehler::Stand))
         .transpose()
 }
@@ -83,21 +133,53 @@ fn lade_zugang(bereich: &Bereich<Echt>) -> Result<Option<Zugang>, Fehler> {
 pub(super) fn lade_freigabestand(
     daten: &Path,
     bereich: &Bereich<Echt>,
-) -> Result<(KiBudgetStand, Option<Zugang>), Fehler> {
+) -> Result<(KiBudgetStand, Option<Schluesselregister>), Fehler> {
     let budget = ki_einstellungen::budget_laden(daten).map_err(|_| Fehler::Stand)?;
-    let mut zugang = lade_zugang(bereich)?;
+    let register = lade_register(&budget, bereich)?;
+    Ok((budget, register))
+}
+
+fn lade_register(
+    budget: &KiBudgetStand,
+    bereich: &Bereich<Echt>,
+) -> Result<Option<Schluesselregister>, Fehler> {
+    if let Some(register) = &budget.register {
+        return registerbeleg::lesen(
+            bereich.konto(),
+            budget.paket,
+            register,
+            budget.beleg.as_deref().ok_or(Fehler::Stand)?,
+        )
+        .map(Some)
+        .ok_or(Fehler::Stand);
+    }
+    let Some(mut zugang) = lade_zugang(bereich)? else {
+        return if budget.beleg.is_none() {
+            Ok(None)
+        } else {
+            Err(Fehler::Stand)
+        };
+    };
+    let registrierungszaehler = zugang.nachweis.zaehler;
     if let Some(beleg) = &budget.beleg {
-        let schluessel = zugang.as_mut().ok_or(Fehler::Stand)?;
+        let schluessel = &mut zugang.nachweis;
         let zaehler =
             alter_zaehler(beleg, bereich.konto(), schluessel, budget.paket).ok_or(Fehler::Stand)?;
         schluessel.zaehler = zaehler;
     }
-    Ok((budget, zugang))
+    Schluesselregister::ersteinrichtung(
+        bereich.konto(),
+        zugang.verfahren.als_registerverfahren(),
+        zugang.nachweis,
+        registrierungszaehler,
+    )
+    .map(Some)
+    .ok_or(Fehler::Stand)
 }
 
 pub(super) fn schreibe_ersten_zugang(
     bereich: &Bereich<Echt>,
-    zugang: &Zugang,
+    zugang: &Betriebsschluessel,
     zufall: &[u8; 32],
 ) -> Result<(), Fehler> {
     let ziel = bereich.daten().join(SCHLUESSEL_DATEI);
@@ -183,7 +265,7 @@ pub(super) type ProgrammPruefer = fn(&Dienst) -> Result<Programm, Fehler>;
 pub(super) struct Kontext {
     pub bereich: Bereich<Echt>,
     pub budget: KiBudgetStand,
-    pub zugang: Option<Zugang>,
+    pub register: Option<Schluesselregister>,
     pub commit: String,
     pub grundlage: String,
 }
@@ -191,9 +273,29 @@ pub(super) struct Kontext {
 impl Kontext {
     pub fn lesen(d: &Dienst, programm: ProgrammPruefer) -> Result<Self, Fehler> {
         let bereich = lade_bereich(d)?;
+        let (budget, register) = lade_freigabestand(&d.wurzel.join("daten"), &bereich)?;
+        Self::mit_register(d, programm, bereich, budget, register)
+    }
+
+    pub fn unter_journalsperre(
+        d: &Dienst,
+        programm: ProgrammPruefer,
+        budget: &KiBudgetStand,
+    ) -> Result<Self, Fehler> {
+        let bereich = lade_bereich(d)?;
+        let register = lade_register(budget, &bereich)?;
+        Self::mit_register(d, programm, bereich, budget.clone(), register)
+    }
+
+    fn mit_register(
+        d: &Dienst,
+        programm: ProgrammPruefer,
+        bereich: Bereich<Echt>,
+        budget: KiBudgetStand,
+        register: Option<Schluesselregister>,
+    ) -> Result<Self, Fehler> {
         let programm = programm(d)?;
         let daten = d.wurzel.join("daten");
-        let (budget, zugang) = lade_freigabestand(&daten, &bereich)?;
         let profil_papier = ki_einstellungen::lesen(&daten).map_err(|_| Fehler::Stand)?;
         let profile = sha256_hex(
             format!(
@@ -203,15 +305,16 @@ impl Kontext {
             )
             .as_bytes(),
         );
-        let schluessel = zugang.as_ref().map_or_else(String::new, |zugang| {
-            sha256_hex(schluessel_text(bereich.konto(), zugang).as_bytes())
-        });
-        let kennung = zugang
+        let registerabdruck = register
             .as_ref()
-            .map(|z| sha256_hex(&z.id))
+            .map(Schluesselregister::abdruck)
+            .unwrap_or_default();
+        let zaehler = register
+            .as_ref()
+            .map(registerbeleg::zaehlerliste)
             .unwrap_or_default();
         let grundlage = format!(
-            "konto={}\nkennung={kennung}\ncommit={}\nprogramm={}\nfestschreibung={}\nbudget={}\nbisher={}\nprofile={profile}\nhalt={}\nschluessel={schluessel}\n",
+            "konto={}\ncommit={}\nprogramm={}\nfestschreibung={}\nbudget={}\nbisher={}\nprofile={profile}\nhalt={}\nregister={registerabdruck}\nzaehler={zaehler}\n",
             bereich.konto(),
             programm.commit,
             programm.beleg,
@@ -223,7 +326,7 @@ impl Kontext {
         Ok(Self {
             bereich,
             budget,
-            zugang,
+            register,
             commit: programm.commit,
             grundlage,
         })
@@ -257,7 +360,12 @@ pub(super) struct Browserbeleg<'a> {
 }
 
 impl Browserbeleg<'_> {
-    pub fn bestaetige(&self, challenge: &[u8; 32], id: &[u8], zugang: &Zugang) -> Option<u32> {
+    pub fn bestaetige(
+        &self,
+        challenge: &[u8; 32],
+        id: &[u8],
+        zugang: &Zugang<Schluessel>,
+    ) -> Option<u32> {
         webauthn::bestaetige(
             challenge,
             self.clientdaten,
@@ -268,6 +376,7 @@ impl Browserbeleg<'_> {
         )
     }
 
+    #[cfg(test)]
     pub fn als_beleg(
         &self,
         zeit: Zeitpunkt,
@@ -299,7 +408,12 @@ fn belegteil(text: &[u8]) -> Option<(&[u8], &[u8])> {
     rest.split_at_checked(usize::from(u16::from_be_bytes(*laenge)))
 }
 
-fn alter_zaehler(text: &str, konto: &str, zugang: &Zugang, paket: KiBudgetPaket) -> Option<u32> {
+fn alter_zaehler(
+    text: &str,
+    konto: &str,
+    zugang: &Zugang<Schluessel>,
+    paket: KiBudgetPaket,
+) -> Option<u32> {
     let bytes = lies_hex(text, MAX_BELEG)?;
     let beleg = bytes.strip_prefix(BELEG_KOPF)?.get(8..)?;
     let (zufall, rest) = beleg.split_first_chunk::<32>()?;
@@ -324,4 +438,37 @@ fn alter_zaehler(text: &str, konto: &str, zugang: &Zugang, paket: KiBudgetPaket)
         signatur,
     }
     .bestaetige(&challenge(aufgabe, zufall), &zugang.id, zugang)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rsa_zugang_passt_mit_maximaler_kennung_in_das_dateiformat() -> Result<(), &'static str> {
+        let modulus = vec![0xff; webauthn::MAX_RSA_BYTES];
+        let exponent = [1, 0, 1];
+        let zugang = Betriebsschluessel {
+            verfahren: Verfahren::WindowsHello,
+            nachweis: Zugang {
+                id: vec![0x5a; webauthn::MAX_KENNUNG],
+                schluessel: Schluessel::rs256(&modulus, &exponent).ok_or("RSA-Testmaterial")?,
+                zaehler: 27,
+            },
+        };
+        let konto = "U1234567";
+        let text = schluessel_text(konto, &zugang);
+        assert!(text.starts_with("ki-budget-hello-v2\n"));
+        assert!(text.contains("\nwindows-hello\nrs256\n"));
+        assert!(text.len() <= MAX_SCHLUESSEL_DATEI);
+
+        let gelesen = parse_zugang(text.as_bytes(), konto).ok_or("RSA-Datei")?;
+        assert_eq!(gelesen.nachweis.zaehler, 27);
+        assert_eq!(gelesen.nachweis.id, zugang.nachweis.id);
+        assert_eq!(gelesen.nachweis.schluessel, zugang.nachweis.schluessel);
+        assert_eq!(gelesen.verfahren, Verfahren::WindowsHello);
+        assert!(parse_zugang(text.as_bytes(), "U7654321").is_none());
+        assert!(parse_zugang(text.replace("010001", "000101").as_bytes(), konto).is_none());
+        Ok(())
+    }
 }

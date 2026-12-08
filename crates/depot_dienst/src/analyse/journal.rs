@@ -77,7 +77,9 @@ pub(super) fn datum(
             .and_then(frankfurt)
             .or(bezug),
         Art::Topf => bezug,
-        Art::Format | Art::KiGrenzen | Art::IbkrPilot | Art::IbkrPapierStart => None,
+        Art::Format | Art::KiGrenzen | Art::KiBudget | Art::IbkrPilot | Art::IbkrPapierStart => {
+            None
+        }
     }
 }
 

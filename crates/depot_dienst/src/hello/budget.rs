@@ -1,6 +1,8 @@
 //! Persönlich bestätigte Aufteilung des KI-Budgets für Papiergeld und Echtgeld.
 
 mod beleg;
+mod registerbeleg;
+mod wechsel;
 
 use depot_journal::Journal;
 use depot_journal::ki_einstellungen::{KiBudgetAenderung, KiBudgetAufteilung, KiBudgetPaket};
@@ -10,7 +12,8 @@ use ring::rand::{SecureRandom, SystemRandom};
 use crate::http::{self, Anfrage};
 use crate::werkbank::Dienst;
 
-use self::beleg::{Browserbeleg, Kontext, ProgrammPruefer};
+use self::beleg::{Kontext, ProgrammPruefer};
+use super::schluesselregister::{Nachweis, Schluesselregister, Verfahren as Registerverfahren};
 use super::{HOST, IP_HOST, ORIGIN, hex_feld, hex_text, webauthn};
 
 const SEITE: &str = "/echt/ki-budget";
@@ -53,7 +56,7 @@ impl Fehler {
             ),
             Self::Signatur => (
                 409,
-                "Die Bestätigung mit Windows Hello konnte nicht geprüft werden.",
+                "Der Nachweis für die Budgetfreigabe konnte nicht geprüft werden.",
             ),
             Self::NichtVerfuegbar => (503, "Die Budgetfreigabe ist derzeit nicht verfügbar."),
             Self::Journal => (
@@ -62,7 +65,7 @@ impl Fehler {
             ),
             Self::Speichern => (
                 503,
-                "Der Windows-Hello-Schlüssel konnte nicht gespeichert werden.",
+                "Der Freigabeschlüssel konnte nicht gespeichert werden.",
             ),
             Self::Budget => (
                 409,
@@ -76,21 +79,71 @@ impl Fehler {
 #[derive(Default)]
 pub(crate) struct BudgetFreigabe {
     offen: Option<Offen>,
+    wechsel: Option<wechsel::Offen>,
 }
 
 #[derive(Clone, Copy)]
 enum Aktion {
-    Registrieren,
+    Registrieren(Verfahren),
     Aufteilen(KiBudgetPaket),
 }
 
-impl Aktion {
-    fn aufgabe(self, k: &Kontext) -> String {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verfahren {
+    WindowsHello,
+    Sicherheitsschluessel,
+}
+
+impl Verfahren {
+    fn lies(text: &str) -> Option<Self> {
+        match text {
+            "windows-hello" => Some(Self::WindowsHello),
+            "sicherheitsschluessel" => Some(Self::Sicherheitsschluessel),
+            _ => None,
+        }
+    }
+
+    fn kennung(self) -> &'static str {
         match self {
-            Self::Registrieren => format!("aktion=ki-budget-schluessel\n{}", k.grundlage),
+            Self::WindowsHello => "windows-hello",
+            Self::Sicherheitsschluessel => "sicherheitsschluessel",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::WindowsHello => "Windows-Hello-Schlüssel",
+            Self::Sicherheitsschluessel => "FIDO2-Sicherheitsschlüssel",
+        }
+    }
+
+    fn als_registerverfahren(self) -> Registerverfahren {
+        match self {
+            Self::WindowsHello => Registerverfahren::Plattform,
+            Self::Sicherheitsschluessel => Registerverfahren::Sicherheitsschluessel,
+        }
+    }
+
+    fn vom_register(verfahren: Registerverfahren) -> Self {
+        match verfahren {
+            Registerverfahren::Plattform => Self::WindowsHello,
+            Registerverfahren::Sicherheitsschluessel => Self::Sicherheitsschluessel,
+        }
+    }
+}
+
+impl Aktion {
+    fn aufgabe(self, k: &Kontext, freigabe: Option<&[u8]>) -> String {
+        match self {
+            Self::Registrieren(verfahren) => format!(
+                "aktion=ki-budget-schluessel\nverfahren={}\n{}",
+                verfahren.kennung(),
+                k.grundlage
+            ),
             Self::Aufteilen(paket) => format!(
-                "aktion=ki-budget\n{}neu={}\n",
+                "aktion=ki-budget-v2\n{}freigabe={}\nneu={}\n",
                 k.grundlage,
+                freigabe.map(hex_text).unwrap_or_default(),
                 beleg::betragsfolge(paket)
             ),
         }
@@ -100,9 +153,10 @@ impl Aktion {
         let konto = crate::seiten::maskierte_kontonummer(k.bereich.konto());
         let stand = k.commit.get(..10).unwrap_or(&k.commit);
         match self {
-            Self::Registrieren => {
-                format!("Windows-Hello-Schlüssel für Konto {konto} einrichten · Stand {stand}")
-            }
+            Self::Registrieren(verfahren) => format!(
+                "{} für Konto {konto} einrichten · Stand {stand}",
+                verfahren.name()
+            ),
             Self::Aufteilen(p) => format!(
                 "KI-Budget für Konto {konto} · Dachs Papier {} / Echt {} · Maus Papier {} / Echt {} · Stand {stand}",
                 p.dachs.papier(),
@@ -118,6 +172,7 @@ struct Offen {
     aktion: Aktion,
     aufgabe: String,
     zufall: [u8; 32],
+    freigabe: Option<Vec<u8>>,
 }
 
 fn aufteilung(f: &[(String, String)]) -> Option<KiBudgetPaket> {
@@ -137,29 +192,52 @@ fn aufteilung(f: &[(String, String)]) -> Option<KiBudgetPaket> {
 
 impl BudgetFreigabe {
     fn anfrage(&mut self, k: &Kontext, f: &[(String, String)]) -> Result<String, Fehler> {
-        let (aktion, art, kennung) = match &k.zugang {
-            None if f.len() == 1 => (Aktion::Registrieren, "registrieren", String::new()),
-            Some(zugang) if f.len() == 5 => (
-                Aktion::Aufteilen(aufteilung(f).ok_or(Fehler::Anfrage)?),
-                "bestaetigen",
-                format!(r#", "kennung":"{}""#, hex_text(&zugang.id)),
-            ),
+        let (aktion, verfahren, art, freigabe) = match &k.register {
+            None if f.len() == 1 || f.len() == 2 => {
+                let verfahren = if f.len() == 1 {
+                    Verfahren::WindowsHello
+                } else {
+                    http::feld(f, "verfahren")
+                        .and_then(Verfahren::lies)
+                        .ok_or(Fehler::Anfrage)?
+                };
+                (
+                    Aktion::Registrieren(verfahren),
+                    verfahren,
+                    "registrieren",
+                    None,
+                )
+            }
+            Some(register) if matches!(f.len(), 5 | 6) => {
+                let (verfahren, id) = waehle_freigabe(register, f)?;
+                (
+                    Aktion::Aufteilen(aufteilung(f).ok_or(Fehler::Anfrage)?),
+                    verfahren,
+                    "bestaetigen",
+                    Some(id),
+                )
+            }
             _ => return Err(Fehler::Anfrage),
         };
-        let aufgabe = aktion.aufgabe(k);
+        let aufgabe = aktion.aufgabe(k, freigabe.as_deref());
         let mut zufall = [0; 32];
         SystemRandom::new()
             .fill(&mut zufall)
             .map_err(|_| Fehler::NichtVerfuegbar)?;
         let challenge = hex_text(&beleg::challenge(aufgabe.as_bytes(), &zufall));
         let meldung = zitiere(&aktion.vorschau(k));
+        let kennung = freigabe.as_ref().map_or_else(String::new, |id| {
+            format!(r#", "kennung":"{}""#, hex_text(id))
+        });
         self.offen = Some(Offen {
             aktion,
             aufgabe,
             zufall,
+            freigabe,
         });
         Ok(format!(
-            r#"{{"art":"{art}","challenge":"{challenge}","meldung":{meldung}{kennung}}}"#
+            r#"{{"art":"{art}","verfahren":"{}","challenge":"{challenge}","meldung":{meldung}{kennung}}}"#,
+            verfahren.kennung()
         ))
     }
 
@@ -171,32 +249,50 @@ impl BudgetFreigabe {
     ) -> Result<(&'static str, bool), Fehler> {
         let offen = self.offen.take().ok_or(Fehler::NeuAnfragen)?;
         let k = Kontext::lesen(d, programm)?;
-        if offen.aufgabe != offen.aktion.aufgabe(&k) {
+        if offen.aufgabe != offen.aktion.aufgabe(&k, offen.freigabe.as_deref()) {
             return Err(Fehler::NeuAnfragen);
         }
         let challenge = beleg::challenge(offen.aufgabe.as_bytes(), &offen.zufall);
         let clientdaten = hex_feld(f, "clientdaten", 1_024).ok_or(Fehler::Signatur)?;
-        let id = hex_feld(f, "kennung", 1_023).ok_or(Fehler::Signatur)?;
-        match (offen.aktion, &k.zugang) {
-            (Aktion::Registrieren, None) if f.len() == 4 => {
-                let a = hex_feld(f, "attestierung", 2_048).ok_or(Fehler::Signatur)?;
-                let zugang = webauthn::registriere(&challenge, &clientdaten, &a, &id)
+        let id = hex_feld(f, "kennung", webauthn::MAX_KENNUNG).ok_or(Fehler::Signatur)?;
+        match (offen.aktion, &k.register) {
+            (Aktion::Registrieren(verfahren), None) if f.len() == 4 => {
+                let a = hex_feld(f, "attestierung", webauthn::MAX_ATTESTIERUNG)
                     .ok_or(Fehler::Signatur)?;
+                let nachweis = webauthn::registriere_probe(&challenge, &clientdaten, &a, &id)
+                    .ok_or(Fehler::Signatur)?;
+                let zugang = beleg::Betriebsschluessel {
+                    verfahren,
+                    nachweis,
+                };
                 beleg::schreibe_ersten_zugang(&k.bereich, &zugang, &offen.zufall)?;
-                Ok(("Windows-Hello-Schlüssel eingerichtet.", false))
+                Ok(("Freigabeschlüssel eingerichtet.", false))
             }
-            (Aktion::Aufteilen(paket), Some(zugang)) if f.len() == 5 => {
+            (Aktion::Aufteilen(paket), Some(register)) if f.len() == 5 => {
+                if offen.freigabe.as_deref() != Some(id.as_slice()) {
+                    return Err(Fehler::Signatur);
+                }
                 let authdaten = hex_feld(f, "authentifikatordaten", 256).ok_or(Fehler::Signatur)?;
-                let signatur = hex_feld(f, "signatur", 80).ok_or(Fehler::Signatur)?;
-                let beleg = Browserbeleg {
+                let signatur =
+                    hex_feld(f, "signatur", webauthn::MAX_RSA_BYTES).ok_or(Fehler::Signatur)?;
+                let nachweis = Nachweis {
+                    id: &id,
                     clientdaten: &clientdaten,
                     authentifikatordaten: &authdaten,
                     signatur: &signatur,
                 };
-                beleg
-                    .bestaetige(&challenge, &id, zugang)
-                    .ok_or(Fehler::Signatur)?;
-                speichere_budget(d, programm, &offen, &k, paket, &beleg)?;
+                let (register, beleg) = registerbeleg::budget(
+                    register,
+                    k.bereich.konto(),
+                    paket,
+                    &offen.aufgabe,
+                    &offen.zufall,
+                    &nachweis,
+                )
+                .ok_or(Fehler::Signatur)?;
+                speichere_budget(d, programm, &k, paket, &register, &beleg, |jetzt| {
+                    offen.aktion.aufgabe(jetzt, offen.freigabe.as_deref()) == offen.aufgabe
+                })?;
                 Ok(("KI-Budget gespeichert.", true))
             }
             _ => Err(Fehler::Anfrage),
@@ -204,36 +300,58 @@ impl BudgetFreigabe {
     }
 }
 
+fn waehle_freigabe(
+    register: &Schluesselregister,
+    felder: &[(String, String)],
+) -> Result<(Verfahren, Vec<u8>), Fehler> {
+    let mut aktiv = register.aktive();
+    let (verfahren, zugang) = if felder.len() == 6 {
+        let id = hex_feld(felder, "freigabe", webauthn::MAX_KENNUNG).ok_or(Fehler::Anfrage)?;
+        aktiv.find(|(_, schluessel)| schluessel.id == id)
+    } else {
+        let erster = aktiv.next();
+        if aktiv.next().is_some() {
+            return Err(Fehler::Anfrage);
+        }
+        erster
+    }
+    .ok_or(Fehler::Anfrage)?;
+    Ok((Verfahren::vom_register(verfahren), zugang.id.clone()))
+}
+
 fn speichere_budget(
     d: &Dienst,
     programm: ProgrammPruefer,
-    offen: &Offen,
     k: &Kontext,
     paket: KiBudgetPaket,
-    browserbeleg: &Browserbeleg<'_>,
+    register: &Schluesselregister,
+    beleg: &str,
+    entspricht_aufgabe: impl FnOnce(&Kontext) -> bool,
 ) -> Result<(), Fehler> {
     let zeit = crate::jetzt().ok_or(Fehler::NichtVerfuegbar)?;
     let tag = zeit.datum().ok_or(Fehler::NichtVerfuegbar)?;
     let daten = d.wurzel.join("daten");
     let mut journal = Journal::oeffnen(&daten.join("journal.txt")).map_err(|_| Fehler::Journal)?;
-    let beleg = browserbeleg.als_beleg(zeit, offen.aufgabe.as_bytes(), &offen.zufall)?;
     let aenderung = KiBudgetAenderung {
         konto: k.bereich.konto(),
         tag,
         erwartet: &k.budget.abdruck,
         paket,
-        beleg: &beleg,
+        beleg,
     };
     journal
-        .setze_ki_budget(&daten, aenderung, || {
-            Kontext::lesen(d, programm)
-                .is_ok_and(|jetzt| offen.aktion.aufgabe(&jetzt) == offen.aufgabe)
+        .setze_ki_budget_mit_register(&daten, aenderung, &register.als_text(), |budget| {
+            Kontext::unter_journalsperre(d, programm, budget)
+                .is_ok_and(|jetzt| entspricht_aufgabe(&jetzt))
         })
         .map_err(|_| Fehler::Budget)
 }
 
 pub(super) fn behandle(d: &Dienst, a: &Anfrage) -> Option<Vec<u8>> {
-    if !matches!(a.pfad.as_str(), SEITE | ANFRAGE | ANTWORT) {
+    if !matches!(
+        a.pfad.as_str(),
+        SEITE | ANFRAGE | ANTWORT | wechsel::ANFRAGE | wechsel::REGISTRIERUNG | wechsel::ANTWORT
+    ) {
         return None;
     }
     if a.methode == "GET" && a.pfad == SEITE && a.kopf("host") == Some(IP_HOST) {
@@ -244,7 +362,10 @@ pub(super) fn behandle(d: &Dienst, a: &Anfrage) -> Option<Vec<u8>> {
     }
     Some(match (a.methode.as_str(), a.pfad.as_str()) {
         ("GET", SEITE) => budget_seite(d).unwrap_or_else(|e| e.antwort()),
-        ("POST", ANFRAGE | ANTWORT) => post(d, a),
+        (
+            "POST",
+            ANFRAGE | ANTWORT | wechsel::ANFRAGE | wechsel::REGISTRIERUNG | wechsel::ANTWORT,
+        ) => post(d, a),
         _ => http::text(
             405,
             "Diese Methode ist für die Budgetfreigabe nicht vorgesehen.",
@@ -254,8 +375,18 @@ pub(super) fn behandle(d: &Dienst, a: &Anfrage) -> Option<Vec<u8>> {
 
 fn budget_seite(d: &Dienst) -> Result<Vec<u8>, Fehler> {
     let bereich = beleg::lade_bereich(d)?;
-    let (_, zugang) = beleg::lade_freigabestand(&d.wurzel.join("daten"), &bereich)?;
-    let html = crate::ki_einstellungen::budget_seite(d, zugang.is_some());
+    let (budget, register) = beleg::lade_freigabestand(&d.wurzel.join("daten"), &bereich)?;
+    let schluessel: Vec<_> = register
+        .iter()
+        .flat_map(Schluesselregister::aktive)
+        .map(
+            |(verfahren, zugang)| crate::ki_einstellungen::BudgetSchluesselZeile {
+                kennung: hex_text(&zugang.id),
+                verfahren: Verfahren::vom_register(verfahren).kennung(),
+            },
+        )
+        .collect();
+    let html = crate::ki_einstellungen::budget_seite(d, budget.paket, &schluessel);
     Ok(http::antwort(200, crate::HTML, html.as_bytes()))
 }
 
@@ -283,13 +414,22 @@ fn budget_post(
     let mut zustand = d.sperre();
     if zustand.neustart || zustand.auftrag_stand(crate::Art::Update).is_some() || d.update_offen() {
         budget.offen = None;
+        budget.wechsel = None;
         return Err(Fehler::Programm);
     }
     if pfad == ANFRAGE {
         budget.offen = None;
+        budget.wechsel = None;
         let k = Kontext::lesen(d, programm)?;
         let antwort = budget.anfrage(&k, f)?;
         Ok(http::antwort(200, "application/json", antwort.as_bytes()))
+    } else if pfad != ANTWORT {
+        budget.offen = None;
+        let (antwort, geschrieben) = wechsel::post(&mut budget.wechsel, d, pfad, f, programm)?;
+        if geschrieben {
+            zustand.lage_veraltet = true;
+        }
+        Ok(antwort)
     } else {
         let (meldung, geschrieben) = budget.antwort(d, f, programm)?;
         if geschrieben {

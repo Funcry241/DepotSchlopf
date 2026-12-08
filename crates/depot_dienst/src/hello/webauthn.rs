@@ -11,22 +11,47 @@ const MAX_CLIENTDATEN: usize = 2_048;
 pub(super) const MAX_ATTESTIERUNG: usize = 4_096;
 pub(super) const MAX_RSA_BYTES: usize = 1_024;
 const MIN_RSA_BYTES: usize = 256;
-const MAX_KENNUNG: usize = 1_023;
+pub(super) const MAX_KENNUNG: usize = 1_023;
 const UP: u8 = 0x01;
 const UV: u8 = 0x04;
 const AT: u8 = 0x40;
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Zugang<S = [u8; 65]> {
     pub id: Vec<u8>,
     pub schluessel: S,
     pub zaehler: u32,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Schluessel {
     Es256([u8; 65]),
     Rs256 { modulus: Vec<u8>, exponent: Vec<u8> },
+}
+
+impl Schluessel {
+    pub(super) fn rs256(modulus: &[u8], exponent: &[u8]) -> Option<Self> {
+        let erstes = *modulus.first()?;
+        if exponent.len() > 5 || exponent.first() == Some(&0) {
+            return None;
+        }
+        let exponent_wert = exponent
+            .iter()
+            .fold(0_u64, |wert, &byte| (wert << 8) | u64::from(byte));
+        if !(MIN_RSA_BYTES..=MAX_RSA_BYTES).contains(&modulus.len())
+            || erstes == 0
+            || (modulus.len() == MIN_RSA_BYTES && erstes < 0x80)
+            || modulus.last()? & 1 == 0
+            || !(3..(1 << 33)).contains(&exponent_wert)
+            || exponent_wert & 1 == 0
+        {
+            return None;
+        }
+        Some(Self::Rs256 {
+            modulus: modulus.to_vec(),
+            exponent: exponent.to_vec(),
+        })
+    }
 }
 
 pub(super) trait Signaturschluessel {
@@ -229,32 +254,13 @@ fn cose_rs256(lesen: &mut Lesen<'_>) -> Option<Schluessel> {
             _ => return None,
         }
     }
-    let (modulus, exponent) = (modulus?, exponent?);
-    let erstes = *modulus.first()?;
-    if exponent.len() > 5 || exponent.first() == Some(&0) {
+    if !typ || !algorithmus || !lesen.0.is_empty() {
         return None;
     }
-    let exponent_wert = exponent
-        .iter()
-        .fold(0_u64, |wert, &byte| (wert << 8) | u64::from(byte));
-    if !typ
-        || !algorithmus
-        || !lesen.0.is_empty()
-        || !(MIN_RSA_BYTES..=MAX_RSA_BYTES).contains(&modulus.len())
-        || erstes == 0
-        || (modulus.len() == MIN_RSA_BYTES && erstes < 0x80)
-        || modulus.last()? & 1 == 0
-        || !(3..(1 << 33)).contains(&exponent_wert)
-        || exponent_wert & 1 == 0
-    {
-        return None;
-    }
-    Some(Schluessel::Rs256 {
-        modulus: modulus.to_vec(),
-        exponent: exponent.to_vec(),
-    })
+    Schluessel::rs256(modulus?, exponent?)
 }
 
+#[cfg(test)]
 pub(super) fn registriere(
     challenge: &[u8; 32],
     clientdaten: &[u8],
