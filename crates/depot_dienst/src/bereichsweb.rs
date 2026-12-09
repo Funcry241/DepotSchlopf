@@ -178,7 +178,8 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                         &a.pfad,
                         "Echtkonto zugeordnet",
                         &format!(
-                            "<p>Handel noch nicht freigegeben.</p>\
+                            "<p>Handel noch nicht freigegeben. \
+                             <a href=\"/papier/einrichtung#echtgeld-nachweise\">Offene Nachweise ansehen</a></p>\
                              <details><summary>Prüfen, welches Konto angemeldet ist</summary><code>run.cmd ibkr echt prüfen</code></details>\
                              <form method=\"post\" action=\"/echt/export\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
                              <button>Herunterladen (ZIP mit Kontobelegen)</button></form>{halt}{ki_profil}"

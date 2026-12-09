@@ -346,6 +346,11 @@ fn lokale_echt_einrichtung_ist_getrennt_vom_papierkonto_und_handelt_nicht() -> R
     assert!(html.contains("U…6789"));
     assert_eq!(html.matches("<h1>Echtkonto zugeordnet</h1>").count(), 1);
     assert_eq!(html.matches("Handel noch nicht freigegeben.").count(), 1);
+    assert!(html.contains(
+        "<a href=\"/papier/einrichtung#echtgeld-nachweise\">Offene Nachweise ansehen</a>"
+    ));
+    let nachweise = get(&d, "/papier/einrichtung", zeit);
+    assert!(nachweise.contains("id=\"echtgeld-nachweise\"><h4>Weg zum Echtgeld</h4>"));
     assert!(html.contains("<details><summary>Prüfen, welches Konto angemeldet ist</summary>"));
     assert!(html.contains("action=\"/echt/export\""));
     assert_eq!(status(&anlegen("/echt/export", "t=falsch"))?, 403);

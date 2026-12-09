@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Aus der Echtgeldansicht zur bestehenden Liste offener Nachweise führen
+pfade:
+crates/depot_dienst/src/bereichsweb.rs
+crates/depot_dienst/tests/dienst/live.rs
