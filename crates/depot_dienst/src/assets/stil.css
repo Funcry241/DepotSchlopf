@@ -329,27 +329,39 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
   gap: 5px;
 }
 .statuslampe {
-  --lampen-kern: #8d999f;
-  --lampen-mittel: #526069;
-  --lampen-tief: #2b363d;
-  --lampen-leuchten: #93afbd22;
+  --lampen-spiegel: #b6c8d14d;
+  --lampen-kern: #29353d;
+  --lampen-mittel: #19232a;
+  --lampen-tief: #10191e;
+  --lampen-leuchten: transparent;
+  --kachelflaeche: linear-gradient(170deg, #202c34df, #182128f5);
   min-inline-size: 0;
   border: 1px solid #0e171d;
   border-radius: 6px;
-  background: linear-gradient(170deg, #202c34df, #182128f5);
+  background: var(--kachelflaeche);
   box-shadow: inset 0 1px #a0b7c42b, 0 1px #b4c8d454;
+}
+.statuspanel :is(.statuslampe--gut, .statuslampe--halt) {
+  --lampen-spiegel: #f5faf2ba;
+  background: radial-gradient(ellipse 104px 64px at 18px 29px, var(--kachellicht), transparent 86%),
+    var(--kachelflaeche);
+  box-shadow: inset 0 0 0 1px var(--kachelrand), inset 0 1px #a0b7c42b, 0 1px #b4c8d454;
 }
 .statuslampe--gut {
   --lampen-kern: #a4d5a5;
   --lampen-mittel: #467f63;
   --lampen-tief: #183c31;
   --lampen-leuchten: #8ed3a267;
+  --kachellicht: #8ed3a232;
+  --kachelrand: #8ed3a22a;
 }
 .statuslampe--halt {
   --lampen-kern: #f4ac9a;
   --lampen-mittel: #b15d4c;
   --lampen-tief: #642b27;
   --lampen-leuchten: #f18d745d;
+  --kachellicht: #f18d7430;
+  --kachelrand: #f18d742a;
 }
 .statuspanel :is(.statuslampe, .statusklappe) > summary {
   min-block-size: 44px;
@@ -390,10 +402,26 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
   grid-row: 1 / span 2;
   inline-size: 18px;
   block-size: 18px;
-  border: 3px solid #10191e;
+  border: 2px solid transparent;
   border-radius: 50%;
-  background: radial-gradient(ellipse at 34% 26%, #f5faf2ba 0%, var(--lampen-kern) 18%, var(--lampen-mittel) 56%, var(--lampen-tief) 86%);
-  box-shadow: 0 0 0 1px #8395a0, 0 0 7px var(--lampen-leuchten), inset 0 -1px 2px #0b151750;
+  background:
+    radial-gradient(ellipse at 34% 26%, var(--lampen-spiegel) 0%, var(--lampen-glaspuls, var(--lampen-kern)) 18%, var(--lampen-mittel) 56%, var(--lampen-tief) 86%) padding-box,
+    conic-gradient(from 305deg, #e0e9ee, #889ba7 22%, #4f626e 44%, #283944 64%, #647985 86%, #e0e9ee) border-box;
+  box-shadow:
+    0 0 0 1px #10191e,
+    0 1px 2px #071017b3,
+    0 0 7px var(--lampen-leuchten),
+    inset 0 0 0 1px #0e171c,
+    inset 0 -1px 2px #0b151750;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .statuspanel #statuslampe-abgleich.statuslampe--gut .statuslampe-licht {
+    animation: statuslampe-glasreflex 17s linear infinite;
+  }
+}
+@keyframes statuslampe-glasreflex {
+  0%, 91%, 94%, 100% { --lampen-glaspuls: var(--lampen-kern); }
+  92%, 93% { --lampen-glaspuls: #96c59b; }
 }
 .statuslampe-name {
   color: var(--panel-leise);
