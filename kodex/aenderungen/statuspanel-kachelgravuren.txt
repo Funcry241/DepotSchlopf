@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Die LED-Kacheln mit gebürstetem Metall und zwei dezenten, dekorativen Gravuren versehen.
+pfade:
+crates/depot_dienst/src/assets/stil.css
