@@ -1,0 +1,5 @@
+klasse: DokuOnly
+zweck: Persönliche YubiKey-Abnahme und separate Windows-Hello-Abnahme im Fahrplan festhalten
+pfade:
+docs/ARCHITEKTUR.md
+docs/d3-abnahmeliste.md
