@@ -221,19 +221,17 @@ fn papier_broker(d: &Dienst, jetzt: Zeitpunkt) -> Lampe {
 fn papier_abgleich(stand: &Anzeigenstand, jetzt: Zeitpunkt) -> Lampe {
     use Anzeigenstand as A;
     let (licht, wert) = match stand {
-        A::KontoFehltNachHalt | A::Noetig => (Licht::Halt, "Abgleich fehlt"),
+        A::KontoFehltNachHalt | A::Noetig => (Licht::Halt, "Fehlt"),
         A::Journalhalt => (Licht::Halt, "Abweichung erkannt"),
-        A::Fehlgeschlagen => (Licht::Halt, "Abgleich gescheitert"),
+        A::Fehlgeschlagen => (Licht::Halt, "Gescheitert"),
         A::JournalUnlesbar => (Licht::Halt, "Journal unlesbar"),
         A::GatewayAnmeldung => (Licht::Halt, "Gateway fehlt"),
-        A::Bereichshalt(_) => (Licht::Neutral, "Abgleich pausiert"),
+        A::Bereichshalt(_) => (Licht::Neutral, "Pausiert"),
         A::JournalBelegt => (Licht::Neutral, "Journal in Arbeit"),
-        A::Laeuft => (Licht::Neutral, "Abgleich läuft"),
+        A::Laeuft => (Licht::Neutral, "Läuft"),
         A::KeinAbgleich => (Licht::Neutral, "Noch ungeprüft"),
-        A::Erfolgreich(tag) if Some(*tag) == jetzt.frankfurt_tag() => {
-            (Licht::Gut, "Abgleich stimmt")
-        }
-        A::Erfolgreich(_) => (Licht::Neutral, "Letzter Abgleich"),
+        A::Erfolgreich(tag) if Some(*tag) == jetzt.frankfurt_tag() => (Licht::Gut, "Stimmt"),
+        A::Erfolgreich(_) => (Licht::Neutral, "Zuletzt belegt"),
     };
     let (_, grund, (ziel, beschriftung)) = stand.meldung().unwrap_or_else(|| {
         (
@@ -250,10 +248,10 @@ fn halt(status: &Result<(), String>, ist_gemeinsam: bool, ziel: &'static str) ->
         Ok(()) => Lampe::neu(
             HALT,
             Licht::Gut,
-            "Kein Halt",
+            "Inaktiv",
             "Kein Halt in diesem Bereich belegt.",
         ),
-        Err(grund) => Lampe::neu(HALT, Licht::Halt, "Halt aktiv", grund.clone()),
+        Err(grund) => Lampe::neu(HALT, Licht::Halt, "Aktiv", grund.clone()),
     }
     .link(ziel, "Handelsstatus ansehen");
     if ist_gemeinsam {
@@ -310,7 +308,7 @@ fn papier_kaeufe(
         if let Some((gebuehren, orders)) = budget {
             let _ = write!(grund, " {}", budgettext(gebuehren, orders));
         }
-        return Lampe::neu(KAEUFE, Licht::Halt, "Käufe gesperrt", grund).link(ziel, titel);
+        return Lampe::neu(KAEUFE, Licht::Halt, "Gesperrt", grund).link(ziel, titel);
     }
     let Some((gebuehren, orders)) = budget else {
         return Lampe::neu(
@@ -322,7 +320,7 @@ fn papier_kaeufe(
         .link(PAPIER_DEPOT, "Gebührenbudget ansehen");
     };
     let (licht, wert) = if gebuehren <= 0 || orders == 0 {
-        (Licht::Halt, "Käufe gesperrt")
+        (Licht::Halt, "Gesperrt")
     } else {
         (Licht::Neutral, "Budget verfügbar")
     };
@@ -436,14 +434,14 @@ fn echt(s: &mut String, daten: &Path) {
             Lampe::neu(
                 KAEUFE,
                 Licht::Halt,
-                "Käufe gesperrt",
+                "Gesperrt",
                 "Handel noch nicht freigegeben.",
             )
             .link("/echt/", "Jahresrahmen ansehen"),
             Lampe::neu(
                 FREIGABE,
                 Licht::Halt,
-                "Freigabe fehlt",
+                "Fehlt",
                 "Handel noch nicht freigegeben.",
             )
             .link(NACHWEISE, "Offene Nachweise ansehen"),
@@ -468,10 +466,10 @@ fn gemeinsame_lampen(s: &mut String, d: &Dienst, daten: &Path) {
         Ok(()) => Lampe::neu(
             NOTHALT,
             Licht::Gut,
-            "Kein Not-Halt",
+            "Inaktiv",
             "Kein gemeinsamer Not-Halt gesetzt.",
         ),
-        Err(grund) => Lampe::neu(NOTHALT, Licht::Halt, "Not-Halt aktiv", grund),
+        Err(grund) => Lampe::neu(NOTHALT, Licht::Halt, "Aktiv", grund),
     }
     .link("/#not-halt", "Not-Halt ansehen")
     .gemeinsam();
