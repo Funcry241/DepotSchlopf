@@ -270,7 +270,7 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 
 .statuspanel {
   --panel-schrift: #f0f3f5;
-  --panel-leise: #bbc8d0;
+  --panel-leise: #cdd9e1;
   --panel-fokus: #9ddeff;
   position: relative;
   min-inline-size: 0;
@@ -334,18 +334,59 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
   --lampen-mittel: #19232a;
   --lampen-tief: #10191e;
   --lampen-leuchten: transparent;
-  --kachelflaeche: linear-gradient(170deg, #202c34df, #182128f5);
+  --kachellicht: transparent;
+  --kachelrand: transparent;
+  --kratzer-a: 66% 13%;
+  --kratzer-b: 89% 78%;
+  --kratzer-c: 40% 94%;
+  --kratzer-d: 13% 11%;
   min-inline-size: 0;
-  border: 1px solid #0e171d;
-  border-radius: 6px;
-  background: var(--kachelflaeche);
-  box-shadow: inset 0 1px #a0b7c42b, 0 1px #b4c8d454;
+  border: 1px solid;
+  border-color: #687985 #202c35 #101820 #53646e;
+  border-radius: 7px;
+  background:
+    radial-gradient(ellipse 104px 64px at 18px 29px, var(--kachellicht), transparent 86%),
+    linear-gradient(168deg, transparent 40%, #0c151c8c 46% 53%, #afc1cb27 57%, transparent 64%) var(--kratzer-a) / 46px 8px no-repeat,
+    linear-gradient(192deg, transparent 38%, #b4c4ce24 46% 51%, #1018208c 56%, transparent 62%) var(--kratzer-b) / 31px 7px no-repeat,
+    linear-gradient(174deg, transparent 42%, #111a2282 47% 54%, #bbcad125 56%, transparent 62%) var(--kratzer-c) / 37px 9px no-repeat,
+    linear-gradient(153deg, transparent 42%, #101a2086 48% 55%, #c3d1d924 58%, transparent 66%) var(--kratzer-d) / 16px 8px no-repeat,
+    radial-gradient(ellipse 52px 25px at 100% 100%, #090f1766, transparent 88%),
+    radial-gradient(ellipse 100% 90% at 16% 0, #b0bec80d, transparent 78%),
+    repeating-linear-gradient(0deg, #a9b9c50d 0 .45px, transparent .45px 2.2px, #0b151e2f 2.65px 3.2px, transparent 3.4px 5.3px),
+    linear-gradient(172deg, #293640, #232e37 47%, #19232d);
+  box-shadow:
+    inset 0 0 0 1px var(--kachelrand),
+    inset 1px 1px #c5d3dc26,
+    inset -1px -1px #060e15a6,
+    0 1px #b4c8d441,
+    0 2px 3px #08101759;
+}
+.statuspanel-gruppe:nth-child(2) .statuslampe {
+  --kratzer-a: 90% 27%;
+  --kratzer-b: 50% 91%;
+  --kratzer-c: 24% 10%;
+  --kratzer-d: 92% 84%;
+}
+.statuspanel-gruppe:nth-child(3) .statuslampe {
+  --kratzer-a: 54% 92%;
+  --kratzer-b: 77% 12%;
+  --kratzer-c: 18% 74%;
+  --kratzer-d: 91% 61%;
+}
+.statuspanel-gruppe:nth-child(4) .statuslampe {
+  --kratzer-a: 25% 7%;
+  --kratzer-b: 93% 48%;
+  --kratzer-c: 64% 94%;
+  --kratzer-d: 49% 18%;
+}
+.statuspanel-gruppe:nth-child(5) .statuslampe {
+  --kratzer-a: 72% 89%;
+  --kratzer-b: 79% 17%;
+  --kratzer-c: 33% 79%;
+  --kratzer-d: 23% 13%;
 }
 .statuspanel :is(.statuslampe--gut, .statuslampe--halt) {
   --lampen-spiegel: #f5faf2ba;
-  background: radial-gradient(ellipse 104px 64px at 18px 29px, var(--kachellicht), transparent 86%),
-    var(--kachelflaeche);
-  box-shadow: inset 0 0 0 1px var(--kachelrand), inset 0 1px #a0b7c42b, 0 1px #b4c8d454;
 }
 .statuslampe--gut {
   --lampen-kern: #a4d5a5;
@@ -397,6 +438,41 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
   min-block-size: 64px;
   padding: 7px 16px 7px 8px;
   line-height: 1.24;
+}
+.statuspanel :is(#statuslampe-freigabe, #statuslampe-papier) > summary::before {
+  content: "";
+  position: absolute;
+  inset-inline-end: 4px;
+  inset-block-end: 4px;
+  inline-size: 12px;
+  block-size: 12px;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.statuspanel #statuslampe-freigabe > summary::before {
+  border: 1px solid #91a2ae70;
+  border-block-start-color: #0e161c;
+  border-inline-start-color: #0e161c;
+  border-radius: 50%;
+  transform: rotate(-17deg);
+  background:
+    radial-gradient(circle 1px at 30% 29%, #0c151c 64%, #92a4ae66 82%, transparent),
+    radial-gradient(circle 1px at 70% 31%, #0c151c 64%, #92a4ae66 82%, transparent),
+    radial-gradient(circle 1.1px at 48% 56%, #0c151c 64%, #92a4ae66 82%, transparent),
+    radial-gradient(circle .95px at 66% 77%, #0c151c 64%, #92a4ae66 82%, transparent),
+    #1520296b;
+  box-shadow: inset 0 1px #0e161c9c, 0 1px #cbd9df25;
+}
+.statuspanel #statuslampe-papier > summary::before {
+  transform: rotate(-20deg);
+  background:
+    radial-gradient(ellipse 1.22px 1.55px at 15% 47%, #11191f 70%, #a9bcc852 91%, transparent),
+    radial-gradient(ellipse 1.3px 1.68px at 30% 29%, #11191f 70%, #a9bcc852 91%, transparent),
+    radial-gradient(ellipse 1.3px 1.72px at 50% 23%, #11191f 70%, #a9bcc852 91%, transparent),
+    radial-gradient(ellipse 1.3px 1.68px at 70% 29%, #11191f 70%, #a9bcc852 91%, transparent),
+    radial-gradient(ellipse 1.22px 1.55px at 85% 47%, #11191f 70%, #a9bcc852 91%, transparent),
+    radial-gradient(ellipse 3.55px 2.35px at 50% 71%, #10181e 74%, #a9bcc859 93%, transparent);
+  filter: drop-shadow(0 1px #dce5eb2b);
 }
 .statuslampe-licht {
   grid-row: 1 / span 2;
@@ -518,6 +594,12 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
     padding: 4px 13px 4px 6px;
   }
   .statuspanel .statuslampe > summary::after { inset-inline-end: 6px; }
+  .statuspanel :is(#statuslampe-freigabe, #statuslampe-papier) > summary::before {
+    inset-inline-end: 3px;
+    inset-block-end: 3px;
+    inline-size: 10px;
+    block-size: 10px;
+  }
   .statuslampe-licht {
     inline-size: 13px;
     block-size: 13px;
