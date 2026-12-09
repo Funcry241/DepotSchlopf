@@ -1,0 +1,16 @@
+klasse: Funktion
+zweck: Das jährliche Handelsbudget vor freiwilligen Aufträgen aus dem bestehenden Langfristprofil prüfen. Der IBKR-Pilot verwendet den Festbetrag, das interne Papiermodell je Topf den Profilsatz auf das ursprüngliche Startkapital in ganzen Cent. Gebühren je Ausführung buchen und zwingende Ausstiege bei ausgeschöpftem Budget zulassen. Journale mit neuen Budgetbelegen benötigen diesen oder einen neueren Programmstand.
+pfade:
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/src/ibkr_auftrag/beleg.rs
+crates/depot_journal/src/konto.rs
+crates/depot_journal/src/stand.rs
+crates/depot_journal/src/stand/ausstiegsreserve.rs
+crates/depot_journal/src/stand/handelsbudget.rs
+crates/depot_journal/tests/ibkr_auftrag.rs
+crates/depot_journal/tests/konto.rs
+crates/depot_sim/src/lauf.rs
+crates/depot_sim/src/lauf/versand_tests.rs
+crates/depot_sim/src/papiertag.rs
+crates/depot_sim/src/papierlauf.rs

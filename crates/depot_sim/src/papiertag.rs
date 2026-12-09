@@ -37,8 +37,8 @@ use depot_regelwerk::{waehle_morgenwerte, waehle_tageswerte};
 use sha2::{Digest, Sha256};
 
 use crate::lauf::{
-    Beteiligte, LaufFehler, Modellreserve, Zyklus, depotwert, ein_tag, halt, journal,
-    pruefe_stoerung, rechnung,
+    Beteiligte, LaufFehler, Modellreserve, Zyklus, depotwert, ein_tag, gleiche_papierkonto_ab,
+    halt, journal, rechnung,
 };
 use crate::papier::Broker;
 use crate::szenario::{Berater, Tag};
@@ -932,8 +932,8 @@ fn fuehre_papiertag_aus(
     if !neu {
         // Wiederanlauf: zuerst der Abgleich, auch wenn der Tag schon abgeschlossen ist
         // (K23-02). Er belegt, was aus offenen Auftraegen geworden ist, und sendet nichts.
-        pruefe_stoerung(&*beteiligte.konto)?;
-        let abweichungen = j.gleiche_ab(&*beteiligte.konto).map_err(journal)?;
+        let abweichungen =
+            gleiche_papierkonto_ab(j, k.handelstag, &*beteiligte.konto, ausstiegsreserve)?;
         if !abweichungen.is_empty() {
             return Err(halt(format!(
                 "Kontowächter: {abweichungen:?}. Halt bis zur Prüfung; niemand wird gefragt, \

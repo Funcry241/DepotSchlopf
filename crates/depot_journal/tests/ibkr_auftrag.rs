@@ -1107,6 +1107,42 @@ fn p3_teilfuellung_haelt_ausstiegsreserve_im_pilotkonto_nach_neustart() -> Resul
         journal.stand().ausstiegsreserve(1),
         Some(LANGFRIST.ordergebuehr_max)
     );
+
+    let altbelege: Vec<_> = journal
+        .eintraege()
+        .iter()
+        .map(|(art, text)| {
+            let text = if *art == Art::Auftrag {
+                let auftrag = text.split(';').take(7).collect::<Vec<_>>().join(";");
+                format!("{auftrag}{suffix}")
+            } else {
+                text.clone()
+            };
+            (*art, text)
+        })
+        .collect();
+    let altbelege: Vec<_> = altbelege
+        .iter()
+        .map(|(art, text)| (*art, text.as_str()))
+        .collect();
+    let inhalt = depot_journal::inhalt_fuer(&altbelege);
+    let vermerk = depot_journal::vermerk_fuer(&inhalt, 0).ok_or("Altes Journalpräfix")?;
+    drop(journal);
+    vorbedingung(fs::write(&t.pfad, inhalt))?;
+    vorbedingung(fs::write(t.pfad.with_extension("vermerk"), vermerk))?;
+
+    let pilot = t.oeffnen()?;
+    pruefe_buchung(&pilot, &t, Z::Storniert, 1, gebuehr)?;
+    let jahresbudget = i128::from(LANGFRIST.handelsbudget_jahr_ohne_erstkauf.0);
+    let folgejahr = Datum::neu(2027, 1, 1).ok_or("Folgejahr")?;
+    assert_eq!(
+        pilot.stand().handelsbudget_rest(TopfId::A, datum),
+        jahresbudget - i128::from(LANGFRIST.ordergebuehr_max.0)
+    );
+    assert_eq!(
+        pilot.stand().handelsbudget_rest(TopfId::A, folgejahr),
+        jahresbudget
+    );
     Ok(())
 }
 
@@ -2159,10 +2195,18 @@ fn verbindungsverlust_klaert_offen_gefuellt_und_unbekannt_ohne_neuversand() -> R
 #[test]
 fn teilfuellung_wartet_auf_provision_und_bucht_doppelte_belege_nur_einmal() -> Result<(), String> {
     let t = Testfall::mit_papierkonto()?;
+    let tag = t.zeit.frankfurt_tag().ok_or("Tag")?;
+    let folgejahr = Datum::neu(2027, 1, 1).ok_or("Folgejahr")?;
+    let jahresbudget = i128::from(LANGFRIST.handelsbudget_jahr_ohne_erstkauf.0);
+    let budget_mit_reserve = jahresbudget - i128::from(LANGFRIST.ordergebuehr_max.0);
     let mut fake = t.broker();
     let offen = t.ausfuehrung("F1.01", 2, 28_800, None)?;
     fake.schicken = Ok(t.antwort(KontoStatus::Offen, vec![offen.clone()])?);
     let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        pilot.stand().handelsbudget_rest(TopfId::A, tag),
+        jahresbudget
+    );
     assert!(matches!(
         pilot.starten(&mut fake, &t.genehmigung, t.zeit),
         Err(Pilotfehler::Halt(Haltgrund::GebuehrAusstehend))
@@ -2174,6 +2218,10 @@ fn teilfuellung_wartet_auf_provision_und_bucht_doppelte_belege_nur_einmal() -> R
             .ok_or("Auftrag")?
             .ausfuehrungen
             .is_empty()
+    );
+    assert_eq!(
+        pilot.stand().handelsbudget_rest(TopfId::A, tag),
+        budget_mit_reserve
     );
     drop(pilot);
 
@@ -2207,9 +2255,22 @@ fn teilfuellung_wartet_auf_provision_und_bucht_doppelte_belege_nur_einmal() -> R
     let lage = pilot.stand().auftrag(1).ok_or("Auftrag")?;
     assert_eq!(lage.gefuellt(), t.genehmigung.auftrag().stueck);
     assert_eq!(lage.ausfuehrungen.len(), 2);
+    assert!(
+        lage.ausfuehrungen
+            .iter()
+            .all(|aus| aus.gebuehr == Cent(100))
+    );
     assert!(pilot.stand().abrechnungen().is_empty());
-    assert_eq!(fake.sendungen, 1);
-    Ok(())
+    assert_eq!(
+        pilot.stand().handelsbudget_rest(TopfId::A, tag),
+        budget_mit_reserve
+    );
+    assert_eq!(
+        pilot.stand().handelsbudget_rest(TopfId::A, folgejahr),
+        jahresbudget
+    );
+    drop(pilot);
+    pruefe_wiederholten_abgleich(&t, &mut fake, Z::Gefuellt)
 }
 
 fn pruefe_buchung(

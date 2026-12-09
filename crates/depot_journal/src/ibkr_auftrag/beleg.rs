@@ -232,7 +232,7 @@ impl Abgleich {
             }
             // Die tatsächliche Ausführungszeit steht in dieser Zeile. Die simulierte
             // Schlusskurszeit und eine modellierte Valuta wären hier falsche Belege.
-            stand.melde(
+            stand.melde_mit_gebuehrentag(
                 nr,
                 &Meldung::Ausfuehrung(Ausfuehrung {
                     stueck: beleg.stueck,
@@ -241,6 +241,7 @@ impl Abgleich {
                     kurszeit: None,
                 }),
                 None,
+                beleg.zeit.frankfurt_tag(),
             )?;
         }
         zustand = stand.auftrag(nr).ok_or("Pilotauftrag fehlt")?.zustand;
@@ -627,6 +628,7 @@ fn belege_versand(stand: &mut Stand, versand: Versand) -> Result<(), String> {
         return Err("IBKR-Versuch passt nicht zur belegten Langfrist-Papierprobe".into());
     }
     stand.melde(nr, &Meldung::Gesendet, None)?;
+    stand.setze_versandjahr(nr, versand.zeit.frankfurt_tag());
     stand.ibkr_piloten.insert(
         nr,
         Pilotstand {

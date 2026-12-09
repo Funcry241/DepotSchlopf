@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use depot_journal::Journal;
 use depot_kern::{Cent, Datum, Rundung, Topf, TopfId, Universum, Zeitpunkt};
 
-use crate::lauf::Beteiligte;
+use crate::lauf::{Beteiligte, HANDELSBUDGET};
 use crate::papierdatei::Papierdatei;
 use crate::papiertag::{Ausgang, papiertag_mit_modellreserve, tageskurse};
 use crate::szenario::Berater;
@@ -194,6 +194,7 @@ pub fn papier_starten(
             beteiligte.maus,
         );
     }
+    let begruendungen_vorher = j.stand().begruendungen().len();
     let ausgang =
         papiertag_mit_modellreserve(&mut j, heute, universum, &start, &mut beteiligte, &uhr);
     if let Some(f) = konto.fehler() {
@@ -201,7 +202,16 @@ pub fn papier_starten(
             "Papierkonto nicht geschrieben: {f}. Papierkonto und Journal weichen ab; der nächste Lauf hält an"
         ));
     }
-    let ausgang = ausgang.map_err(|e| format!("{e:?}"))?;
+    let ausgang = ausgang.map_err(|e| {
+        let mut meldung = format!("{e:?}");
+        for (_, wer, text) in j.stand().begruendungen().iter().skip(begruendungen_vorher) {
+            if wer == HANDELSBUDGET {
+                meldung.push('\n');
+                meldung.push_str(text);
+            }
+        }
+        meldung
+    })?;
     let datum = match &ausgang {
         Ausgang::SchonAbgeschlossen(d) => {
             zeilen.push(format!(

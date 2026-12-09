@@ -26,12 +26,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use depot_journal::{
-    AuftragsZustand, Journal, JournalFehler, Meldung, PapierHalt, PrognoseBeleg, Weltprognose,
+    Abweichung, AuftragsZustand, Journal, JournalFehler, Meldung, PapierHalt, PrognoseBeleg,
+    Weltprognose,
 };
 use depot_kern::liste::papierorder_schluss;
 use depot_kern::{
-    BeraterId, Cent, Grenzen, Herkunft, Isin, Kurse, Rundung, Topf, TopfId, Universum, Vorschlag,
-    Zeitpunkt,
+    BeraterId, Cent, Datum, Grenzen, Herkunft, Isin, Kurse, Rundung, Topf, TopfId, Universum,
+    Vorschlag, Zeitpunkt,
 };
 use depot_ki::Sperre;
 use depot_regelwerk::{
@@ -52,6 +53,7 @@ mod versand_tests;
 const DATEN: &str = "Daten";
 const WAECHTER: &str = "Waechter";
 const KOSTENSCHUTZ: &str = "Kostenschutz";
+pub(crate) const HANDELSBUDGET: &str = "Handelsbudget";
 pub(crate) const REGELWERK: &str = "Regelwerk";
 const SIMULATION: &str = "Simulation";
 const KONTOWAECHTER: &str = "Kontowaechter";
@@ -344,15 +346,93 @@ pub(crate) fn pruefe_stoerung(konto: &dyn Broker) -> Result<(), LaufFehler> {
     }
 }
 
+pub(crate) fn gleiche_papierkonto_ab(
+    j: &mut Journal,
+    tag: Datum,
+    konto: &dyn Broker,
+    modellreserve: Modellreserve,
+) -> Result<Vec<Abweichung>, LaufFehler> {
+    pruefe_stoerung(konto)?;
+    let abrechnungstag = j.stand().abrechnungstag().unwrap_or(tag);
+    let offene_auftraege: Vec<_> = if modellreserve == Modellreserve::Belegen {
+        j.stand()
+            .offene_auftraege()
+            .map(|lage| {
+                let topf = lage.beleg.topf;
+                // Das Journal akzeptiert die Ausführung nur zur belegten Schlussfrist.
+                let ausfuehrungstag = lage
+                    .frist
+                    .and_then(Zeitpunkt::frankfurt_tag)
+                    .unwrap_or(abrechnungstag);
+                let nr = lage.beleg.nr;
+                (
+                    nr,
+                    lage.ausfuehrungen.len(),
+                    topf,
+                    j.stand().handelsbudget_rest(topf, ausfuehrungstag),
+                    j.stand().ausstiegsmehrkosten(nr),
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let abweichungen = j.gleiche_ab(konto).map_err(journal)?;
+    let mut gemeldet = BTreeSet::new();
+    for (nr, fuellungen, topf, vorher, mehrkosten_vorher) in offene_auftraege {
+        let Some(ausfuehrung) = j
+            .stand()
+            .auftrag(nr)
+            .and_then(|lage| lage.ausfuehrungen.get(fuellungen))
+        else {
+            continue;
+        };
+        let ausfuehrungstag = ausfuehrung
+            .kurszeit
+            .and_then(Zeitpunkt::frankfurt_tag)
+            .unwrap_or(abrechnungstag);
+        let rest = j.stand().handelsbudget_rest(topf, ausfuehrungstag);
+        let jahr = ausfuehrungstag.jahr();
+        let mehrkosten = j
+            .stand()
+            .ausstiegsmehrkosten(nr)
+            .saturating_sub(mehrkosten_vorher);
+        if mehrkosten > 0 {
+            j.begruende(
+                tag,
+                HANDELSBUDGET,
+                &format!(
+                    "{}: Verkauf {nr} belastet das Gebührenbudget {jahr} mit {mehrkosten} Cent über der Ausstiegsreserve.",
+                    topf_name(topf)
+                ),
+            )
+            .map_err(journal)?;
+        }
+        if rest < 0
+            && rest < vorher
+            && j.stand().handelsbudget_grenze(topf).is_some()
+            && gemeldet.insert((topf, jahr))
+        {
+            let ueberschreitung = rest.unsigned_abs();
+            j.begruende(
+                tag,
+                HANDELSBUDGET,
+                &format!(
+                    "{}: Gebührenbudget {jahr} um {ueberschreitung} Cent überschritten. Freiwillige Aufträge sind für {jahr} gesperrt.",
+                    topf_name(topf)
+                ),
+            )
+            .map_err(journal)?;
+        }
+    }
+    Ok(abweichungen)
+}
+
 /// Der Kontowaechter: Abgleich mit dem Konto. Jede Abweichung steht im Journal und haelt den
 /// Lauf an; nichts wird verkauft oder ausgeglichen.
-pub(crate) fn kontowaechter(
-    j: &mut Journal,
-    tag: &Tag,
-    konto: &dyn Broker,
-) -> Result<(), LaufFehler> {
-    pruefe_stoerung(konto)?;
-    let abweichungen = j.gleiche_ab(konto).map_err(journal)?;
+fn kontowaechter(j: &mut Journal, z: &Zyklus<'_>, konto: &dyn Broker) -> Result<(), LaufFehler> {
+    let tag = z.tag;
+    let abweichungen = gleiche_papierkonto_ab(j, tag.datum, konto, z.ausstiegsreserve)?;
     if abweichungen.is_empty() {
         return Ok(());
     }
@@ -491,7 +571,7 @@ pub(crate) fn ein_tag(
     let tag = z.tag;
     belege_frageliste(jr, tag)?;
     jr.beginne_abrechnung(tag.datum).map_err(journal)?;
-    kontowaechter(jr, tag, &*beteiligte.konto)?;
+    kontowaechter(jr, z, &*beteiligte.konto)?;
     beteiligte.konto.rechne_ab(tag.datum);
     pruefe_stoerung(&*beteiligte.konto)?;
     if z.uhr.is_some()
@@ -649,7 +729,7 @@ fn halte_mit_schutzstopps(
     befund: WaechterBefund,
 ) -> Result<Cent, LaufFehler> {
     if z.uhr.is_some() {
-        stoppe_kaeufe(j, z.tag, konto)?;
+        stoppe_kaeufe(j, z, konto)?;
         fuehre_schutzstopps_aus(j, z, konto)?;
     }
     begruende(
@@ -715,7 +795,11 @@ fn beide_topfzyklen(
     Ok(())
 }
 
-fn stoppe_kaeufe(j: &mut Journal, tag: &Tag, konto: &mut dyn Broker) -> Result<(), LaufFehler> {
+fn stoppe_kaeufe(
+    j: &mut Journal,
+    z: &Zyklus<'_>,
+    konto: &mut dyn Broker,
+) -> Result<(), LaufFehler> {
     if j.stand()
         .offene_auftraege()
         .any(|l| l.beleg.richtung == Richtung::Kauf)
@@ -723,7 +807,7 @@ fn stoppe_kaeufe(j: &mut Journal, tag: &Tag, konto: &mut dyn Broker) -> Result<(
         if !konto.stoppe_kaeufe() {
             return Err(halt("Offene Käufe konnten nicht sicher storniert werden"));
         }
-        kontowaechter(j, tag, &*konto)?;
+        kontowaechter(j, z, &*konto)?;
         if j.stand()
             .offene_auftraege()
             .any(|l| l.beleg.richtung == Richtung::Kauf)
@@ -786,7 +870,7 @@ fn papier_notbremse(
     konto: &mut dyn Broker,
     kurse_ok: bool,
 ) -> Result<Cent, LaufFehler> {
-    stoppe_kaeufe(j, z.tag, konto)?;
+    stoppe_kaeufe(j, z, konto)?;
     if !j.stand().notbremse_aktiv() {
         j.belege_papier_halt(z.tag.datum, PapierHalt::Notbremse)
             .map_err(journal)?;
@@ -935,7 +1019,7 @@ fn markt_offener_orders(
         if !verfallen.is_empty() {
             konto.verfalle(&verfallen);
         }
-        kontowaechter(j, z.tag, &*konto)?;
+        kontowaechter(j, z, &*konto)?;
         let erledigt: Vec<_> = nummern
             .into_iter()
             .filter(|nr| j.stand().auftrag(*nr).is_some_and(|a| !a.zustand.offen()))
@@ -2604,7 +2688,7 @@ fn fuehre_aus_mit_kern(
     if z.uhr.is_none() {
         konto.markt(&tag.kurse);
     }
-    kontowaechter(j, tag, &*konto)?;
+    kontowaechter(j, z, &*konto)?;
     protokolliere_ausfuehrungen(j, tag, &gesendet, None)
 }
 
