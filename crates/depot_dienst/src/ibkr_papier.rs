@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use depot_journal::bereich::{Bereich, Papier};
 use depot_journal::ibkr_abruf;
 use depot_journal::ibkr_kontobestaetigung::{self, Kontomerkmale};
+use depot_journal::papierkauf::{Jahresrest, Kaufstatus, Sperrart};
 use depot_kern::ibkr_papier::{KONTO_DATEI, kontonummer_gueltig};
 use depot_kern::{Cent, Zeitpunkt};
 use depot_lage::html::maskiere;
@@ -58,7 +59,7 @@ pub(crate) fn einstiegslink(d: &Dienst) -> String {
     s
 }
 
-fn jahresbudget(s: &mut String, gebuehren: i128, orders: u8) {
+pub(super) fn jahresrest_text(Jahresrest { gebuehren, orders }: Jahresrest) -> String {
     let betrag = i64::try_from(gebuehren.unsigned_abs()).ok().map(Cent);
     let text = match (gebuehren < 0, betrag) {
         (false, Some(betrag)) => format!("Rest {betrag}"),
@@ -66,15 +67,33 @@ fn jahresbudget(s: &mut String, gebuehren: i128, orders: u8) {
         (true, None) => "überschritten".into(),
         (false, None) => "Rest nicht darstellbar".into(),
     };
-    let klasse = if gebuehren <= 0 || orders == 0 {
+    let order_label = if orders == 1 { "Order" } else { "Orders" };
+    format!("{text} · {orders} {order_label} bis 31.12.")
+}
+
+pub(super) fn kaufsperre_ziel(art: Sperrart) -> (&'static str, &'static str) {
+    match art {
+        Sperrart::Bereichshalt => ("/papier/#bereichshalt", "Halt prüfen"),
+        Sperrart::Journalhalt => ("/papier/einrichtung#ibkr-abgleich", "Abgleich prüfen"),
+        Sperrart::Kurssperre => ("/einrichtung#kurssperre", "Kurssperre prüfen"),
+        Sperrart::KiHalt => ("/einrichtung#kostenschutz", "Kostenschutz prüfen"),
+        Sperrart::Gebuehrenbudget | Sperrart::Orderzahl => (
+            "/papier/depot#ibkr-papier-jahresbudget",
+            "Gebührenbudget ansehen",
+        ),
+    }
+}
+
+fn jahresbudget(s: &mut String, rest: Jahresrest) {
+    let klasse = if rest.ausgeschoepft() {
         " class=\"offen\""
     } else {
         ""
     };
-    let order_label = if orders == 1 { "Order" } else { "Orders" };
     let _ = write!(
         s,
-        "<p id=\"ibkr-papier-jahresbudget\"{klasse}><strong>Gebührenbudget</strong> · {text} · {orders} {order_label} bis 31.12.</p>"
+        "<p id=\"ibkr-papier-jahresbudget\"{klasse}><strong>Gebührenbudget</strong> · {}</p>",
+        jahresrest_text(rest)
     );
 }
 
@@ -124,10 +143,19 @@ pub(crate) fn depot(d: &Dienst, jetzt: Zeitpunkt) -> String {
             let _ = write!(s, "<p class=\"offen\">{ABRUFSTAND_UNLESBAR}</p>");
         }
     }
-    if let Ok(Some(depotstand)) = depotstand
-        && let Some((gebuehren, orders)) = depotstand.jahresrest
-    {
-        jahresbudget(&mut s, gebuehren, orders);
+    let depotstand = depotstand.ok().flatten().unwrap_or_else(|| {
+        crate::ibkr_abgleich::PapierdepotStand::ohne_journal(&d.wurzel.join("daten"), jetzt)
+    });
+    if let Kaufstatus::Gesperrt(sperre) = depotstand.kauf.status {
+        let (ziel, titel) = kaufsperre_ziel(sperre.art);
+        let _ = write!(
+            s,
+            "<p id=\"ibkr-papier-kaufstatus\" class=\"halt\"><strong>Käufe gesperrt</strong> · {} <a href=\"{ziel}\">{titel}</a></p>",
+            maskiere(&sperre.grund)
+        );
+    }
+    if let Some(rest) = depotstand.kauf.jahresrest {
+        jahresbudget(&mut s, rest);
     }
     s.push_str("<p><a href=\"/papier/einrichtung#ibkr-papier\">Zum Papierabruf in den Einstellungen</a></p></section>");
     s

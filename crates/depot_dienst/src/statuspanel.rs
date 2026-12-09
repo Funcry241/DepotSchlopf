@@ -5,7 +5,8 @@ use std::path::Path;
 
 use depot_journal::bereichshalt::{self, Haltangebot};
 use depot_journal::ibkr_auftrag::Praxisprobe;
-use depot_kern::{Cent, Zeitpunkt};
+use depot_journal::papierkauf::{Kaufstand, Kaufstatus, Sperrart};
+use depot_kern::Zeitpunkt;
 use depot_lage::html::maskiere;
 
 use crate::gemeinsam::{self, Befund, Bereichsstand};
@@ -222,7 +223,7 @@ fn papier_abgleich(stand: &Anzeigenstand, jetzt: Zeitpunkt) -> Lampe {
     use Anzeigenstand as A;
     let (licht, wert) = match stand {
         A::KontoFehltNachHalt | A::Noetig => (Licht::Halt, "Fehlt"),
-        A::Journalhalt => (Licht::Halt, "Abweichung erkannt"),
+        A::Journalhalt => (Licht::Halt, "Abgleich angehalten"),
         A::Fehlgeschlagen => (Licht::Halt, "Gescheitert"),
         A::JournalUnlesbar => (Licht::Halt, "Journal unlesbar"),
         A::GatewayAnmeldung => (Licht::Halt, "Gateway fehlt"),
@@ -261,71 +262,35 @@ fn halt(status: &Result<(), String>, ist_gemeinsam: bool, ziel: &'static str) ->
     }
 }
 
-fn budgettext(gebuehren: i128, orders: u8) -> String {
-    let betrag = i64::try_from(gebuehren.unsigned_abs()).ok().map(Cent);
-    let text = match (gebuehren < 0, betrag) {
-        (false, Some(betrag)) => format!("Rest {betrag}"),
-        (true, Some(betrag)) => format!("um {betrag} überschritten"),
-        (true, None) => "überschritten".into(),
-        (false, None) => "Rest nicht darstellbar".into(),
-    };
-    let einheit = if orders == 1 { "Order" } else { "Orders" };
-    format!(
-        "Gebührenbudget · {text} · {orders} {einheit} bis 31.12. Das Budget sperrt keine Schutzverkäufe."
-    )
-}
-
-fn papier_kaeufe(
-    daten: &Path,
-    haltstatus: &Result<(), String>,
-    haltziel: &'static str,
-    budget: Option<(i128, u8)>,
-) -> Lampe {
-    let sperre = if let Err(grund) = haltstatus {
-        Some((grund.clone(), haltziel, "Halt prüfen"))
-    } else {
-        match depot_lage::kurssperre::lies(daten) {
-            Ok(Some(s)) => Some((
-                format!("Kurssperre aktiv. {}", s.grund),
-                "/einrichtung#kurssperre",
-                "Kurssperre prüfen",
-            )),
-            Err(_) => Some((
-                "Kurssperre: Datei unlesbar".into(),
-                "/einrichtung#kurssperre",
-                "Kurssperre prüfen",
-            )),
-            Ok(None) => depot_lage::ki_halt(daten).map(|_| {
-                (
-                    "Der Kostenschutz hat die KI angehalten.".into(),
-                    "/einrichtung#kostenschutz",
-                    "Kostenschutz prüfen",
-                )
-            }),
+fn papier_kaeufe(stand: &Kaufstand) -> Lampe {
+    let jahresrest = stand.jahresrest.map(|rest| {
+        let text = crate::ibkr_papier::jahresrest_text(rest);
+        format!("Gebührenbudget · {text} Das Budget sperrt keine Schutzverkäufe.")
+    });
+    match &stand.status {
+        Kaufstatus::Gesperrt(sperre) => {
+            let (ziel, titel) = crate::ibkr_papier::kaufsperre_ziel(sperre.art);
+            let mut grund = sperre.grund.clone();
+            if let Some(rest) = jahresrest {
+                let _ = write!(grund, " {rest}");
+            }
+            Lampe::neu(KAEUFE, Licht::Halt, "Gesperrt", grund).link(ziel, titel)
         }
-    };
-    if let Some((mut grund, ziel, titel)) = sperre {
-        if let Some((gebuehren, orders)) = budget {
-            let _ = write!(grund, " {}", budgettext(gebuehren, orders));
-        }
-        return Lampe::neu(KAEUFE, Licht::Halt, "Gesperrt", grund).link(ziel, titel);
-    }
-    let Some((gebuehren, orders)) = budget else {
-        return Lampe::neu(
+        Kaufstatus::KeineAllgemeineSperre => Lampe::neu(
+            KAEUFE,
+            Licht::Neutral,
+            "Budget verfügbar",
+            jahresrest.unwrap_or_default(),
+        )
+        .link(PAPIER_DEPOT, "Gebührenbudget ansehen"),
+        Kaufstatus::Ungeprueft => Lampe::neu(
             KAEUFE,
             Licht::Neutral,
             "Budget ungeprüft",
             "Für das Papierkonto fehlt ein belegter Jahresrest.",
         )
-        .link(PAPIER_DEPOT, "Gebührenbudget ansehen");
-    };
-    let (licht, wert) = if gebuehren <= 0 || orders == 0 {
-        (Licht::Halt, "Gesperrt")
-    } else {
-        (Licht::Neutral, "Budget verfügbar")
-    };
-    Lampe::neu(KAEUFE, licht, wert, budgettext(gebuehren, orders))
-        .link(PAPIER_DEPOT, "Gebührenbudget ansehen")
+        .link(PAPIER_DEPOT, "Gebührenbudget ansehen"),
+    }
 }
 
 fn papier_freigabe(proben: Option<(Praxisprobe, Praxisprobe)>) -> Lampe {
@@ -365,13 +330,13 @@ fn papier(s: &mut String, d: &Dienst, jetzt: Zeitpunkt, daten: &Path) {
     };
     let depot = crate::ibkr_papier::konto(d)
         .and_then(|konto| ibkr_abgleich::papierdepot_stand(d, &konto, jetzt).ok())
-        .unwrap_or_default();
+        .unwrap_or_else(|| ibkr_abgleich::PapierdepotStand::ohne_journal(daten, jetzt));
     let stand = ibkr_abgleich::anzeigestand(d);
-    let (haltstatus, haltziel) = if haltstatus.is_ok()
-        && matches!(stand, Anzeigenstand::Journalhalt)
-        && let Some((_, meldung, (ziel, _))) = stand.meldung()
+    let (haltstatus, haltziel) = if let Kaufstatus::Gesperrt(sperre) = &depot.kauf.status
+        && matches!(sperre.art, Sperrart::Bereichshalt | Sperrart::Journalhalt)
     {
-        (Err(meldung), ziel)
+        let (ziel, _) = crate::ibkr_papier::kaufsperre_ziel(sperre.art);
+        (Err(sperre.grund.clone()), ziel)
     } else {
         (haltstatus, PAPIER_HALT)
     };
@@ -381,7 +346,7 @@ fn papier(s: &mut String, d: &Dienst, jetzt: Zeitpunkt, daten: &Path) {
             papier_broker(d, jetzt),
             papier_abgleich(&stand, jetzt),
             halt(&haltstatus, gemeinsam, haltziel),
-            papier_kaeufe(daten, &haltstatus, haltziel, depot.jahresrest),
+            papier_kaeufe(&depot.kauf),
             papier_freigabe(depot.praxisproben),
         ],
         angebot.as_ref(),

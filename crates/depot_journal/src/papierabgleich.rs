@@ -9,7 +9,7 @@ use crate::bereich::{Bereich, Papier};
 use crate::datei::{datei_da, kein_link_im_pfad, schreibe_atomar};
 use crate::{Art, IbkrPapierGeldbewegung, Journal, Stand};
 use depot_kern::Datum;
-use depot_kern::ibkr_papier::ABGLEICH_OK;
+use depot_kern::ibkr_papier::{ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_OK};
 use sha2::{Digest, Sha256};
 
 const GENERATION: &str = "dienstgeneration.txt";
@@ -17,6 +17,18 @@ const NACH_HALT: &str = "dienst-nach-halt-v1;";
 const WIEDERANLAUF: &str = "abgleich-nach-halt.txt";
 const BELEG: &str = "abgleich-dienststart.txt";
 pub const FEHLT: &str = "Vollständiger Papierabgleich nötig.";
+
+/// Ergebnis eines Abgleichs im bestätigten Papierjournal. Andere Beobachtungen
+/// sind weder ein erfolgreicher Abgleich noch ein Journalhalt.
+pub fn ergebnis(text: &str) -> Option<bool> {
+    let anfang = text.split(ABGLEICH_FELDTRENNER).next()?;
+    let titel = anfang.split_once(". ").map_or(anfang, |(titel, _)| titel);
+    match titel {
+        ABGLEICH_OK => Some(true),
+        ABGLEICH_HALT => Some(false),
+        _ => None,
+    }
+}
 
 fn hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))

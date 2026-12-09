@@ -15,6 +15,7 @@
 //! Automatismus aus, weder durch Verkauf noch durch Nachschuss.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use depot_kern::{
     Boerse, Cent, Datum, Grenzen, Isin, TopfId, Zeitpunkt, liste::papierorder_schluss,
@@ -299,27 +300,19 @@ impl Journal {
     /// Für den IBKR-Piloten nach dessen vollständiger Profil- und Kontoprüfung.
     pub(crate) fn reserviere_ibkr_langfrist_kauf(
         &mut self,
+        daten: &Path,
         auftrag: &GenehmigterAuftrag,
         jetzt: Zeitpunkt,
     ) -> Result<(), JournalFehler> {
         let tag = jetzt.frankfurt_tag().ok_or_else(|| {
             JournalFehler::Abgelehnt("Handelsbudget: Versandtag nicht belegt".into())
         })?;
-        self.stand()
-            .pruefe_langfrist_orderzahl(auftrag.auftrag().richtung, auftrag.beleg().anlass, tag)
+        let reserve = AusstiegsreserveBeleg::IbkrLangfrist(LANGFRIST.ordergebuehr_max);
+        let kosten = HandelskostenBeleg::neu(Some(tag), LANGFRIST.ordergebuehr_max);
+        crate::papierkauf::vor_reservierung(daten, self.stand(), tag, auftrag, kosten, reserve)
             .map_err(JournalFehler::Abgelehnt)?;
-        self.reserviere_mit_ausstiegsbetrag(
-            &Grenzen::standard(),
-            TopfId::A,
-            auftrag,
-            Some(AusstiegsreserveBeleg::IbkrLangfrist(
-                LANGFRIST.ordergebuehr_max,
-            )),
-            Some(HandelskostenBeleg::neu(
-                Some(tag),
-                LANGFRIST.ordergebuehr_max,
-            )),
-        )
+        self.pruefe_reservierung(&Grenzen::standard(), TopfId::A, auftrag, Some(reserve))?;
+        self.schreibe_auftrag(TopfId::A, auftrag, Some(reserve), Some(kosten))
     }
 
     /// Reservierung für den laufenden internen Papierhandel. Eine Kauforder enthält
@@ -363,19 +356,29 @@ impl Journal {
         ausstiegsreserve: Option<AusstiegsreserveBeleg>,
         kosten: Option<HandelskostenBeleg>,
     ) -> Result<(), JournalFehler> {
-        if self.stand().format() != crate::stand::FORMAT {
-            return Err(JournalFehler::Abgelehnt(
-                "Journal im Format 1: vor dem ersten neuen Auftrag stelle_um".into(),
-            ));
-        }
-        pruefe_deckung(grenzen, self.stand(), topf, auftrag, ausstiegsreserve)
-            .map_err(JournalFehler::Abgelehnt)?;
+        self.pruefe_reservierung(grenzen, topf, auftrag, ausstiegsreserve)?;
         if let Some(kosten) = kosten {
             self.stand()
                 .pruefe_handelsbudget(topf, auftrag, kosten, ausstiegsreserve)
                 .map_err(JournalFehler::Abgelehnt)?;
         }
         self.schreibe_auftrag(topf, auftrag, ausstiegsreserve, kosten)
+    }
+
+    fn pruefe_reservierung(
+        &self,
+        grenzen: &Grenzen,
+        topf: TopfId,
+        auftrag: &GenehmigterAuftrag,
+        ausstiegsreserve: Option<AusstiegsreserveBeleg>,
+    ) -> Result<(), JournalFehler> {
+        if self.stand().format() != crate::stand::FORMAT {
+            return Err(JournalFehler::Abgelehnt(
+                "Journal im Format 1: vor dem ersten neuen Auftrag stelle_um".into(),
+            ));
+        }
+        pruefe_deckung(grenzen, self.stand(), topf, auftrag, ausstiegsreserve)
+            .map_err(JournalFehler::Abgelehnt)
     }
 
     /// Belegt den naechsten Zustand eines Auftrags.

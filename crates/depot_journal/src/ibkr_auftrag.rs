@@ -623,7 +623,7 @@ impl Papierpilot {
                 "Der Eröffnungsbeleg für dieses Papierkonto fehlt im Journal",
             ));
         }
-        self.pruefe_halt()?;
+        self.pruefe_kaufumgebung()?;
         let bereich = Bereich::<Papier>::laden(&self.daten).map_err(Pilotfehler::Bereich)?;
         if bereich.konto() != self.konto {
             return Err(Pilotfehler::Bereich(BereichFehler::FremdesKonto));
@@ -653,7 +653,7 @@ impl Papierpilot {
         let nr = auftrag.kennung.nr();
         let referenz = self.neue_referenz(nr, jetzt)?;
         self.journal
-            .reserviere_ibkr_langfrist_kauf(genehmigung, jetzt)?;
+            .reserviere_ibkr_langfrist_kauf(&self.daten, genehmigung, jetzt)?;
         // Bis zum Versandvermerk ist eine Ablehnung eindeutig und auch nach Absturz verwerfbar.
         if let Err(fehler) = self.pruefe_versand(&bereich, sitzung) {
             self.journal.melde(nr, &Meldung::Verworfen)?;
@@ -676,6 +676,7 @@ impl Papierpilot {
         {
             return self.halte(Haltgrund::Unvollstaendig);
         }
+        self.pruefe_kaufumgebung()?;
         let siegel = EuroTageslimit {
             bereich: &bereich,
             kontrakt: nachweis.kontrakt.id,
@@ -880,6 +881,17 @@ impl Papierpilot {
             self.setze_fuellprobe_halt_unter_sperre(grund)?;
         }
         Ok(())
+    }
+
+    fn pruefe_kaufumgebung(&self) -> Result<(), Pilotfehler> {
+        use crate::papierkauf::Sperrart;
+        crate::papierkauf::umgebung(&self.daten, Some(self.stand())).map_err(|sperre| {
+            if sperre.art == Sperrart::Bereichshalt {
+                Pilotfehler::Bereichshalt(sperre.grund)
+            } else {
+                Pilotfehler::Journal(JournalFehler::Abgelehnt(sperre.grund))
+            }
+        })
     }
 
     fn pruefe_halt(&self) -> Result<(), Pilotfehler> {
