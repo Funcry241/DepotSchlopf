@@ -38,6 +38,10 @@ pub(crate) struct Pilotstand {
 }
 
 impl Pilotstand {
+    pub(crate) fn versandjahr(&self) -> Option<u16> {
+        Some(self.versand.zeit.frankfurt_tag()?.jahr())
+    }
+
     /// Erkennt auch einen Abbruch zwischen dem dauerhaft belegten Storno und dem Haltbeleg.
     pub(super) fn fuellstorno_halt(&self) -> Option<Haltgrund> {
         let teilgefuellt = self.fuellstorno_teilweise?;

@@ -211,6 +211,10 @@ impl Stand {
         );
     }
 
+    pub(super) fn reservierungsjahr(&self, nr: u64) -> Option<u16> {
+        self.handelsbudget.auftraege.get(&nr)?.jahr
+    }
+
     pub(crate) fn setze_versandjahr(&mut self, nr: u64, tag: Option<Datum>) {
         if let Some(kosten) = self.handelsbudget.auftraege.get_mut(&nr)
             && kosten.jahr.is_none()

@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use depot_journal::bereich::{Bereich, Papier};
 use depot_journal::ibkr_abruf;
 use depot_journal::ibkr_kontobestaetigung::{self, Kontomerkmale};
-use depot_kern::Zeitpunkt;
 use depot_kern::ibkr_papier::{KONTO_DATEI, kontonummer_gueltig};
+use depot_kern::{Cent, Zeitpunkt};
 use depot_lage::html::maskiere;
 
 use crate::http::{feld, formular, umleitung};
@@ -58,7 +58,27 @@ pub(crate) fn einstiegslink(d: &Dienst) -> String {
     s
 }
 
-pub(crate) fn depot(d: &Dienst) -> String {
+fn jahresbudget(s: &mut String, gebuehren: i128, orders: u8) {
+    let betrag = i64::try_from(gebuehren.unsigned_abs()).ok().map(Cent);
+    let text = match (gebuehren < 0, betrag) {
+        (false, Some(betrag)) => format!("Rest {betrag}"),
+        (true, Some(betrag)) => format!("um {betrag} überschritten"),
+        (true, None) => "überschritten".into(),
+        (false, None) => "Rest nicht darstellbar".into(),
+    };
+    let klasse = if gebuehren <= 0 || orders == 0 {
+        " class=\"offen\""
+    } else {
+        ""
+    };
+    let order_label = if orders == 1 { "Order" } else { "Orders" };
+    let _ = write!(
+        s,
+        "<p id=\"ibkr-papier-jahresbudget\"{klasse}><strong>Gebührenbudget</strong> · {text} · {orders} {order_label} bis 31.12.</p>"
+    );
+}
+
+pub(crate) fn depot(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let mut s = crate::seiten::marke(&d.start);
     s.push_str("<section id=\"ibkr-depot\"><h2>IBKR-Papierkonto</h2>");
     let konto = konto(d);
@@ -67,17 +87,18 @@ pub(crate) fn depot(d: &Dienst) -> String {
         .map(|konto| ibkr_abruf::lesen(&d.wurzel, konto))
         .transpose()
         .map(Option::flatten);
-    let budget = konto
+    let depotstand = konto
         .as_deref()
-        .map(|konto| crate::ibkr_abgleich::journalbargeld(&d.wurzel, konto))
-        .transpose()
-        .map(Option::flatten);
+        .map(|konto| crate::ibkr_abgleich::papierdepot_stand(d, konto, jetzt))
+        .transpose();
     match stand {
         Ok(Some(stand)) => {
             if let Some((zeit, betrag)) = stand.erfolg {
-                match budget {
-                    Ok(budget) => {
-                        let (bezeichnung, wert) = budget
+                match &depotstand {
+                    Ok(depotstand) => {
+                        let (bezeichnung, wert) = depotstand
+                            .as_ref()
+                            .and_then(|stand| stand.bargeld)
                             .map_or(("Broker-Bargeld", betrag), |wert| {
                                 ("Bargeld im Handelsbudget", wert)
                             });
@@ -102,6 +123,11 @@ pub(crate) fn depot(d: &Dienst) -> String {
         Err(_) => {
             let _ = write!(s, "<p class=\"offen\">{ABRUFSTAND_UNLESBAR}</p>");
         }
+    }
+    if let Ok(Some(depotstand)) = depotstand
+        && let Some((gebuehren, orders)) = depotstand.jahresrest
+    {
+        jahresbudget(&mut s, gebuehren, orders);
     }
     s.push_str("<p><a href=\"/papier/einrichtung#ibkr-papier\">Zum Papierabruf in den Einstellungen</a></p></section>");
     s
