@@ -319,7 +319,7 @@ impl PapierdepotStand {
     pub(super) fn ohne_journal(daten: &Path, jetzt: Zeitpunkt) -> Self {
         Self {
             bargeld: None,
-            kauf: depot_journal::papierkauf::status(daten, None, jetzt),
+            kauf: depot_journal::papierkauf::status(daten, None, jetzt, None),
             praxisproben: None,
         }
     }
@@ -335,6 +335,9 @@ pub(crate) fn papierdepot_stand(
     if !Journal::eingerichtet(&pfad)? {
         return Ok(PapierdepotStand::ohne_journal(&daten, jetzt));
     }
+    let rahmen = jetzt
+        .frankfurt_tag()
+        .and_then(|tag| depot_journal::jahresrahmen::papierrahmen_laden(&daten, konto, tag).ok());
     let mut cache = d
         .papierabgleich_lesecache
         .lock()
@@ -348,7 +351,7 @@ pub(crate) fn papierdepot_stand(
             .toepfe()
             .get(&TopfId::A)
             .map(depot_kern::Topf::bargeld),
-        kauf: depot_journal::papierkauf::status(&daten, Some(stand), jetzt),
+        kauf: depot_journal::papierkauf::status(&daten, Some(stand), jetzt, rahmen),
         praxisproben: Some(stand.ibkr_praxisproben(konto)),
     })
 }

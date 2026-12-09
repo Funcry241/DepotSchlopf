@@ -139,10 +139,18 @@ pub(super) fn lade_freigabestand(
     Ok((budget, register))
 }
 
-fn lade_register(
+pub(super) fn lade_register(
     budget: &KiBudgetStand,
     bereich: &Bereich<Echt>,
 ) -> Result<Option<Schluesselregister>, Fehler> {
+    if let Some(beleg) = &budget.jahresregister {
+        if beleg.register_konto != bereich.konto() {
+            return Err(Fehler::Stand);
+        }
+        return registerbeleg::jahresrahmen_lesen(beleg)
+            .map(Some)
+            .ok_or(Fehler::Stand);
+    }
     if let Some(register) = &budget.register {
         return registerbeleg::lesen(
             bereich.konto(),
@@ -314,7 +322,7 @@ impl Kontext {
             .map(registerbeleg::zaehlerliste)
             .unwrap_or_default();
         let grundlage = format!(
-            "konto={}\ncommit={}\nprogramm={}\nfestschreibung={}\nbudget={}\nbisher={}\nprofile={profile}\nhalt={}\nregister={registerabdruck}\nzaehler={zaehler}\n",
+            "konto={}\ncommit={}\nprogramm={}\nfestschreibung={}\nbudget={}\nbisher={}\nprofile={profile}\nhalt={}\nregister={registerabdruck}\nregisterbuchung={}\nzaehler={zaehler}\n",
             bereich.konto(),
             programm.commit,
             programm.beleg,
@@ -322,6 +330,7 @@ impl Kontext {
             budget.abdruck,
             betragsfolge(budget.paket),
             haltabdruck(&daten)?,
+            budget.register_abdruck(),
         );
         Ok(Self {
             bereich,

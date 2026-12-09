@@ -15,6 +15,7 @@ use crate::werkbank::Dienst;
 use webauthn::{Schluessel, Zugang};
 
 pub(crate) use budget::BudgetFreigabe;
+pub(crate) use budget::jahresrahmen::{behandle as behandle_jahresrahmen, echt_uebersicht};
 
 pub(super) const ORIGIN: &str = "http://localhost:47410";
 pub(super) const RP_ID: &str = "localhost";

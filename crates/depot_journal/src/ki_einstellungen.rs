@@ -2,6 +2,7 @@
 
 use crate::bereich::{Bereich, Echt, echtkonto_gueltig};
 use crate::datei::{datei_da, hex, kein_link_im_pfad, schreibe_atomar};
+use crate::jahresrahmen::{JahresrahmenBeleg, KEIN_BELEG};
 use crate::{Journal, JournalFehler, Stand};
 use depot_kern::abdruck::sha256_hex;
 use depot_kern::gemini::TAGESGRENZE;
@@ -21,10 +22,10 @@ const BUDGET_DATEI: &str = "ki-budget-freigabe.txt";
 const BELEG_MAX: usize = 8192;
 const BUDGET_MAX: u64 = 8448;
 const REGISTER_MAX: usize = 64 * 1024;
-const REGISTER_BELEG_MAX: usize = 2 * (REGISTER_MAX + 32 * 1024);
+pub(crate) const REGISTER_BELEG_MAX: usize = 2 * (REGISTER_MAX + 32 * 1024);
 
 /// Kontobereich einer KI-Anfrage. Gemeinsame Seiten wählen keinen Bereich voraus.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum KiKontobereich {
     Papier,
     Echt,
@@ -114,10 +115,26 @@ pub struct KiBudgetStand {
     pub beleg: Option<String>,
     /// Lesbarer Registerstand der gemeinsamen Journalbuchung.
     pub register: Option<String>,
+    /// Eine neuere Freigabe des Jahresrahmens kann das gemeinsame Register fortschreiben.
+    pub jahresregister: Option<JahresrahmenBeleg>,
 }
 
 /// Kopfzeile des kanonischen Registers, das im gemeinsamen Journal gespeichert wird.
 pub const KI_BUDGET_REGISTER_KOPF: &str = "e3-schluessel-v2";
+
+impl KiBudgetStand {
+    /// Abdruck der jüngsten Registerbuchung im gemeinsamen Journal.
+    pub fn register_abdruck(&self) -> &str {
+        self.jahresregister.as_ref().map_or_else(
+            || {
+                self.register
+                    .as_ref()
+                    .map_or(KEIN_BELEG, |_| self.abdruck.as_str())
+            },
+            |beleg| beleg.abdruck.as_str(),
+        )
+    }
+}
 
 impl fmt::Debug for KiBudgetStand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -175,8 +192,12 @@ fn gueltiger_beleg(beleg: &str) -> bool {
         && kleinhex(beleg)
 }
 
-fn kleinhex(text: &str) -> bool {
+pub(crate) fn kleinhex(text: &str) -> bool {
     text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub(crate) fn kleiner_hash(text: &str) -> bool {
+    text.len() == 64 && kleinhex(text)
 }
 
 fn budget_text(konto: &str, paket: KiBudgetPaket, beleg: &str) -> String {
@@ -230,14 +251,19 @@ fn budget_journalfehler(fehler: &JournalFehler) -> Sperre {
 }
 
 pub(crate) fn budget_laden_mit_stand(daten: &Path, stand: &Stand) -> Result<KiBudgetStand, Sperre> {
-    if let Some(budget) = &stand.ki_budget {
+    let mut budget = if let Some(budget) = &stand.ki_budget {
         budget_konto_pruefen(daten, &budget.konto)?;
-        return Ok(budget.stand.clone());
+        budget.stand.clone()
+    } else {
+        altes_budget_laden(daten)?
+    };
+    if let Some(register) = stand.jahresrahmen.letzter_registerbeleg() {
+        budget.jahresregister = Some(register.clone());
     }
-    altes_budget_laden(daten)
+    Ok(budget)
 }
 
-fn altes_budget_laden(daten: &Path) -> Result<KiBudgetStand, Sperre> {
+pub(crate) fn altes_budget_laden(daten: &Path) -> Result<KiBudgetStand, Sperre> {
     let pfad = budget_pfad(daten);
     kein_link_im_pfad(&pfad).map_err(|_| budget_unlesbar())?;
     if !datei_da(&pfad).map_err(|_| budget_unlesbar())? {
@@ -246,6 +272,7 @@ fn altes_budget_laden(daten: &Path) -> Result<KiBudgetStand, Sperre> {
             abdruck: sha256_hex(b"ki-budget-freigabe=leer\n"),
             beleg: None,
             register: None,
+            jahresregister: None,
         });
     }
     let mut text = String::new();
@@ -259,6 +286,7 @@ fn altes_budget_laden(daten: &Path) -> Result<KiBudgetStand, Sperre> {
         abdruck: sha256_hex(text.as_bytes()),
         beleg: Some(beleg.into()),
         register: None,
+        jahresregister: None,
     })
 }
 
@@ -278,7 +306,7 @@ impl fmt::Debug for KiJournalBudget {
     }
 }
 
-fn registerkopf_passt(register: &str, konto: &str) -> bool {
+pub(crate) fn registerkopf_passt(register: &str, konto: &str) -> bool {
     if register.len() > REGISTER_MAX
         || !register.ends_with('\n')
         || !register.bytes().all(|b| b == b'\n' || b.is_ascii_graphic())
@@ -299,7 +327,7 @@ fn registerkopf_passt(register: &str, konto: &str) -> bool {
         && zeilen.all(|zeile| !zeile.is_empty())
 }
 
-fn register_aus_hex(text: &str) -> Option<String> {
+pub(crate) fn register_aus_hex(text: &str) -> Option<String> {
     let (paare, rest) = text.as_bytes().as_chunks::<2>();
     if !rest.is_empty() || paare.len() > REGISTER_MAX || !kleinhex(text) {
         return None;
@@ -380,9 +408,20 @@ fn lies_register_budget(text: &str) -> Option<(&str, KiJournalBudget)> {
                 abdruck: sha256_hex(text.as_bytes()),
                 beleg: Some(beleg.into()),
                 register: Some(register),
+                jahresregister: None,
             },
         },
     ))
+}
+
+impl KiJournalBudget {
+    pub(crate) fn register_konto(&self) -> &str {
+        &self.konto
+    }
+
+    pub(crate) fn register_abdruck(&self) -> &str {
+        self.stand.register_abdruck()
+    }
 }
 
 pub(crate) fn belege_register_budget(stand: &mut Stand, text: &str) -> Result<(), String> {
@@ -390,11 +429,16 @@ pub(crate) fn belege_register_budget(stand: &mut Stand, text: &str) -> Result<()
         lies_register_budget(text).ok_or("Ungültiger KI-Budgetbeleg mit Register")?;
     if stand.ki_budget.as_ref().is_some_and(|alt| {
         alt.stand.abdruck != erwartet || alt.konto != neu.konto || alt.tag > neu.tag
-    }) {
+    }) || stand
+        .jahresrahmen
+        .letzter_registerbeleg()
+        .is_some_and(|alt| alt.register_konto != neu.konto)
+    {
         return Err("KI-Budgetbeleg passt nicht zum bisherigen Journalstand".into());
     }
     pruefe_budgetdeckung(stand, neu.tag, neu.stand.paket).map_err(|grund| format!("{grund:?}"))?;
     stand.ki_budget = Some(neu);
+    stand.jahresrahmen.register_aus_ki_budget();
     Ok(())
 }
 

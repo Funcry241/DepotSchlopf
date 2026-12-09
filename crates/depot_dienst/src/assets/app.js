@@ -155,7 +155,7 @@
   // Doppelklicks: Ein abgesendetes Formular sperrt seinen Knopf. Der Dienst lehnt doppelte
   // Aufträge ohnehin ab; so sieht man sofort, dass der Klick angekommen ist.
   document.addEventListener("submit", function (e) {
-    if (e.target.dataset.kiBudget !== undefined) { return; }
+    if (e.target.dataset.kiBudget !== undefined || e.target.dataset.jahresrahmenForm !== undefined) { return; }
     if (andererStart) { e.preventDefault(); return; }
     if (e.target.dataset.estrImport !== undefined) {
       e.preventDefault();
@@ -812,6 +812,156 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
     kennung
   };
 }
+
+(function jahresrahmen() {
+  const bereich = document.querySelector("section[data-jahresrahmen]");
+  if (bereich?.dataset?.jahresrahmen === undefined) { return; }
+  const formular = bereich.querySelector("form[data-jahresrahmen-form]");
+  const aktuell = bereich.querySelector("[data-jahresrahmen-aktuell]");
+  const vorschau = bereich.querySelector("[data-jahresrahmen-vorschau]");
+  const status = bereich.querySelector("[data-jahresrahmen-status]");
+  const bestaetigen = bereich.querySelector("[data-jahresrahmen-bestaetigen]");
+  const vorbereiten = formular?.querySelector("button[type=submit]");
+  const pfad = formular?.getAttribute("action");
+  if (!vorschau || !status || !bestaetigen || !vorbereiten ||
+      !["/papier/jahresrahmen/anfrage", "/echt/jahresrahmen/anfrage"].includes(pfad)) { return; }
+  const { t, orders, gebuehren, gesamt, freigabe } = formular.elements;
+  const eingaben = [orders, gebuehren, gesamt, freigabe];
+  if (!t || eingaben.some(feld => !feld)) { return; }
+
+  const antwortPfad = pfad.replace(/\/anfrage$/, "/antwort");
+  const verfuegbar = Boolean(windowsHello.verfuegbar());
+  let anfrage = null;
+  let inArbeit = false;
+  let aenderungen = 0;
+
+  function melden(text, klasse = "") {
+    status.className = klasse;
+    status.textContent = text;
+  }
+
+  function ohneFuehrendeNullen(wert) {
+    return wert.replace(/^0+(?=[0-9])/, "");
+  }
+
+  function cent(eingabe) {
+    const teile = /^([0-9]+)(?:[,.]([0-9]{1,2}))?$/.exec(eingabe.trim());
+    if (!teile) { return null; }
+    return ohneFuehrendeNullen(teile[1] + (teile[2] ?? "").padEnd(2, "0"));
+  }
+
+  function eingabeabdruck() {
+    return JSON.stringify([
+      aenderungen, formular.getAttribute("action"), t.value,
+      document.querySelector("[data-start]")?.getAttribute("data-start"),
+      ...eingaben.map(feld => feld.value)
+    ]);
+  }
+
+  function pruefeEingabestand(abdruck) {
+    if (!bereich.isConnected || eingabeabdruck() !== abdruck) {
+      throw new Error("Prüfe den Jahresrahmen erneut. Die Eingaben oder der Dienststand haben sich geändert.");
+    }
+  }
+
+  function aktualisieren() {
+    vorbereiten.disabled = inArbeit || !verfuegbar || !freigabe.value;
+    bestaetigen.disabled = inArbeit || !anfrage;
+    bestaetigen.hidden = vorschau.hidden = !anfrage;
+    vorschau.textContent = anfrage?.meldung ?? "";
+  }
+
+  function arbeite(aktiv) {
+    inArbeit = aktiv;
+    eingaben.forEach(feld => { feld.disabled = aktiv; });
+    aktualisieren();
+  }
+
+  function geaendert() {
+    aenderungen += 1;
+    if (anfrage) {
+      anfrage = null;
+      melden("Prüfe den geänderten Jahresrahmen erneut.", "offen");
+    }
+    aktualisieren();
+  }
+
+  formular.addEventListener("input", geaendert);
+  formular.addEventListener("change", geaendert);
+  formular.addEventListener("submit", async function (ereignis) {
+    ereignis.preventDefault();
+    if (vorbereiten.disabled || inArbeit) { return; }
+    anfrage = null;
+    aktualisieren();
+    const orderzahl = orders.value.trim();
+    const gebuehrenCent = cent(gebuehren.value);
+    const gesamtCent = cent(gesamt.value);
+    if (!/^[0-9]+$/.test(orderzahl) || gebuehrenCent === null || gesamtCent === null) {
+      melden("Gib die Orderzahl als ganze Zahl und die Beträge mit höchstens zwei Nachkommastellen ein.", "offen");
+      return;
+    }
+    const token = t.value;
+    const felder = {
+      orders: ohneFuehrendeNullen(orderzahl), gebuehren: gebuehrenCent, gesamt: gesamtCent,
+      freigabe: freigabe.value
+    };
+    const abdruck = eingabeabdruck();
+    arbeite(true);
+    melden("Jahresrahmen wird geprüft …");
+    try {
+      const antwort = await windowsHello.senden(pfad, token, felder);
+      const daten = await antwort.json();
+      pruefeEingabestand(abdruck);
+      if (typeof daten?.meldung !== "string" || !daten.meldung.trim()) {
+        throw new Error("Die Vorschau des Jahresrahmens fehlt.");
+      }
+      anfrage = {
+        abdruck, token, meldung: daten.meldung,
+        nachweis: kiBudgetNachweis(daten, "bestaetigen", "sicherheitsschluessel", felder.freigabe)
+      };
+      melden("");
+    } catch (fehler) {
+      melden(fehler?.message || "Der Jahresrahmen konnte nicht geprüft werden.", "offen");
+    } finally {
+      arbeite(false);
+    }
+  });
+
+  bestaetigen.addEventListener("click", async function () {
+    if (inArbeit || bestaetigen.disabled || !anfrage) { return; }
+    const vorhaben = anfrage;
+    arbeite(true);
+    try {
+      pruefeEingabestand(vorhaben.abdruck);
+      melden("Der Sicherheitsdialog wird geöffnet …");
+      const felder = await windowsHello.nachweis(vorhaben.nachweis);
+      pruefeEingabestand(vorhaben.abdruck);
+      if (felder.kennung !== vorhaben.nachweis.kennung) {
+        throw new Error("Die Bestätigung stammt von einem anderen Schlüssel.");
+      }
+      const antwort = await windowsHello.senden(antwortPfad, vorhaben.token, felder);
+      const daten = (antwort.headers.get("content-type") || "").startsWith("application/json")
+        ? await antwort.json() : { meldung: await antwort.text() };
+      if (aktuell && typeof daten?.aktueller_rahmen === "string" && daten.aktueller_rahmen.trim()) {
+        aktuell.textContent = daten.aktueller_rahmen;
+      }
+      const meldung = daten?.meldung;
+      melden(typeof meldung === "string" && meldung.trim() ? meldung.trim() : "Jahresrahmen gespeichert.", "gut");
+    } catch (fehler) {
+      melden(fehler?.name === "NotAllowedError"
+        ? "Die Bestätigung wurde abgebrochen oder der Schlüssel ist gerade nicht verfügbar."
+        : fehler?.message || "Der Jahresrahmen konnte nicht gespeichert werden.", "offen");
+    } finally {
+      anfrage = null;
+      arbeite(false);
+    }
+  });
+
+  if (!verfuegbar) {
+    melden("Öffne den Jahresrahmen auf diesem Rechner mit einem Browser, der WebAuthn unterstützt.", "offen");
+  }
+  aktualisieren();
+})();
 
 (function kiBudgets() {
   const bereich = document.getElementById("ki-budget");

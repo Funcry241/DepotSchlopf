@@ -4,7 +4,6 @@ use std::path::Path;
 
 use depot_journal::bereich::{Bereich, Echt};
 use depot_journal::bereichshalt;
-use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_lage::html::maskiere;
 
 use crate::http::{self, Anfrage};
@@ -89,12 +88,19 @@ fn haltbedienung(
 }
 
 pub(super) fn papierhalt(d: &Dienst, jetzt: depot_kern::Zeitpunkt) -> String {
-    haltbedienung(
+    let mut html = haltbedienung(
         d,
         &d.wurzel.join("daten"),
         Betriebsprofil::Papiergeld,
         jetzt,
-    )
+    );
+    if crate::ibkr_papier::gespeichert(d) {
+        html.insert_str(
+            0,
+            "<p><a class=\"aktion\" href=\"/papier/jahresrahmen\">Jahresrahmen erhöhen</a></p>",
+        );
+    }
+    html
 }
 
 pub(super) fn papier_anhalten(d: &Dienst, pfad: &str) -> Vec<u8> {
@@ -124,15 +130,6 @@ fn seite(d: &Dienst, konto: Option<&str>, pfad: &str, titel: &str, inhalt: &str)
 }
 
 const EINRICHTUNG: &str = "/echt/einrichtung";
-
-fn vorgesehener_jahresrahmen() -> String {
-    format!(
-        "<p><strong>Geplanter Jahresrahmen</strong> · bis zu {} Orders nach dem Erstkauf · {} Gebührenbudget · {} Gesamtkostendeckel</p>",
-        LANGFRIST.orders_je_jahr_max_ohne_erstkauf,
-        LANGFRIST.handelsbudget_jahr_ohne_erstkauf,
-        LANGFRIST.ki_und_gebuehrenbudget_jahr,
-    )
-}
 
 fn echt_leseansicht(d: &Dienst, daten: &Path, pfad: &str) -> Option<Vec<u8>> {
     let (titel, hinweis) = match pfad {
@@ -195,7 +192,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                              {}<details><summary>Prüfen, welches Konto angemeldet ist</summary><code>run.cmd ibkr echt prüfen</code></details>\
                              <form method=\"post\" action=\"/echt/export\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
                              <button>Herunterladen (ZIP mit Kontobelegen)</button></form>{halt}{ki_profil}",
-                            vorgesehener_jahresrahmen(),
+                            crate::hello::echt_uebersicht(d, bereich.konto(), jetzt),
                         ),
                     )
                 }

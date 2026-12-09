@@ -1,0 +1,26 @@
+klasse: Funktion
+zweck: Eine persönlich bestätigte, kontogebundene Erhöhung des Jahresrahmens mit dem vorhandenen FIDO2-Register im gemeinsamen Journal buchen und den belegten Rahmen für Anzeige und IBKR-Papierreservierung verwenden.
+pfade:
+crates/depot_dienst/src/analyse/journal.rs
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/bereichsweb.rs
+crates/depot_dienst/src/hello.rs
+crates/depot_dienst/src/hello/budget.rs
+crates/depot_dienst/src/hello/budget/beleg.rs
+crates/depot_dienst/src/hello/budget/jahresrahmen.rs
+crates/depot_dienst/src/hello/budget/registerbeleg.rs
+crates/depot_dienst/src/hello/budget/tests.rs
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/src/jahresrahmen.rs
+crates/depot_journal/src/ki_einstellungen.rs
+crates/depot_journal/src/konto.rs
+crates/depot_journal/src/lib.rs
+crates/depot_journal/src/papierkauf.rs
+crates/depot_journal/src/stand.rs
+crates/depot_journal/src/stand/handelsbudget.rs
+crates/depot_journal/src/stand/jahresorders.rs
+crates/depot_journal/tests/ibkr_auftrag.rs

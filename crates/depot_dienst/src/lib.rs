@@ -1344,6 +1344,9 @@ fn behandle_anfrage(
     if !host_erlaubt(a.kopf("host")) {
         return seitenbereich.fehler(403, "Abgelehnt: fremder Host");
     }
+    if let Some(antwort) = hello::behandle_jahresrahmen(d, a, jetzt) {
+        return antwort;
+    }
     if matches!(
         seiten::Betriebsprofil::aus_pfad(&a.pfad),
         seiten::Betriebsprofil::Echtgeld

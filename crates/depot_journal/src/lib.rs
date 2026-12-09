@@ -61,6 +61,7 @@ pub mod ibkr_auftrag;
 pub mod ibkr_kontobestaetigung;
 pub mod ibkr_neustart;
 mod ibkr_papier_geldbewegung;
+pub mod jahresrahmen;
 pub mod kasse;
 mod ki_abrechnung;
 mod ki_aufruf;

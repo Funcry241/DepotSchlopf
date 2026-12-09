@@ -6,6 +6,7 @@ use depot_kern::{Datum, TopfId, Zeitpunkt};
 use depot_regelwerk::{Anlass, GenehmigterAuftrag, Richtung};
 
 use crate::Stand;
+use crate::jahresrahmen::Jahresrahmen;
 use crate::stand::{AusstiegsreserveBeleg, HandelskostenBeleg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +45,7 @@ pub enum Kaufstatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Jahresrest {
     pub gebuehren: i128,
-    pub orders: u8,
+    pub orders: u64,
 }
 
 impl Jahresrest {
@@ -124,10 +125,10 @@ pub(crate) fn umgebung(daten: &Path, stand: Option<&Stand>) -> Result<(), Kaufsp
     }
 }
 
-fn jahresrest(stand: &Stand, tag: Datum) -> Option<Jahresrest> {
+fn jahresrest(stand: &Stand, tag: Datum, rahmen: Jahresrahmen) -> Option<Jahresrest> {
     Some(Jahresrest {
-        gebuehren: stand.handelsbudget_rest(TopfId::A, tag),
-        orders: stand.langfrist_orders_rest(tag)?,
+        gebuehren: stand.handelsbudget_rest_mit_rahmen(TopfId::A, tag, rahmen),
+        orders: stand.langfrist_orders_rest_mit_rahmen(tag, rahmen)?,
     })
 }
 
@@ -135,13 +136,14 @@ fn beurteile(
     daten: &Path,
     stand: Option<&Stand>,
     tag: Option<Datum>,
+    rahmen: Option<Jahresrahmen>,
     genauer_gebuehrenbedarf: impl FnOnce() -> Result<(), String>,
 ) -> Kaufstand {
-    let beleg = stand.zip(tag);
-    let rest = beleg.and_then(|(stand, tag)| jahresrest(stand, tag));
+    let beleg = stand.zip(tag).zip(rahmen);
+    let rest = beleg.and_then(|((stand, tag), rahmen)| jahresrest(stand, tag, rahmen));
     let status = if let Err(sperre) = umgebung(daten, stand) {
         Kaufstatus::Gesperrt(sperre)
-    } else if let Some((rest, (stand, tag))) = rest.zip(beleg) {
+    } else if let Some((rest, ((stand, tag), rahmen))) = rest.zip(beleg) {
         let sperre = if rest.gebuehren <= 0 {
             Some(Kaufsperre::neu(
                 Sperrart::Gebuehrenbudget,
@@ -151,7 +153,7 @@ fn beurteile(
             Some(Kaufsperre::neu(Sperrart::Gebuehrenbudget, grund))
         } else if rest.orders == 0
             && let Err(grund) =
-                stand.pruefe_langfrist_orderzahl(Richtung::Kauf, Anlass::Umschichtung, tag)
+                stand.pruefe_langfrist_orderzahl(Richtung::Kauf, Anlass::Umschichtung, tag, rahmen)
         {
             Some(Kaufsperre::neu(Sperrart::Orderzahl, grund))
         } else {
@@ -169,8 +171,13 @@ fn beurteile(
 
 /// Lesende Auskunft über allgemein belegte Sperren. Ein positiver Rest ist kein
 /// Freigabebeleg für einen konkreten Auftrag.
-pub fn status(daten: &Path, stand: Option<&Stand>, jetzt: Zeitpunkt) -> Kaufstand {
-    beurteile(daten, stand, jetzt.frankfurt_tag(), || Ok(()))
+pub fn status(
+    daten: &Path,
+    stand: Option<&Stand>,
+    jetzt: Zeitpunkt,
+    rahmen: Option<Jahresrahmen>,
+) -> Kaufstand {
+    beurteile(daten, stand, jetzt.frankfurt_tag(), rahmen, || Ok(()))
 }
 
 pub(crate) fn vor_reservierung(
@@ -180,9 +187,10 @@ pub(crate) fn vor_reservierung(
     auftrag: &GenehmigterAuftrag,
     kosten: HandelskostenBeleg,
     reserve: AusstiegsreserveBeleg,
+    rahmen: Jahresrahmen,
 ) -> Result<(), String> {
-    match beurteile(daten, Some(stand), Some(tag), || {
-        stand.pruefe_handelsbudget(TopfId::A, auftrag, kosten, Some(reserve))
+    match beurteile(daten, Some(stand), Some(tag), Some(rahmen), || {
+        stand.pruefe_handelsbudget(TopfId::A, auftrag, kosten, Some(reserve), Some(rahmen))
     })
     .status
     {
