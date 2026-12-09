@@ -83,7 +83,7 @@ fn statuspanel_zeigt_geschlossene_klappe_nur_fuer_das_aktuelle_papierangebot() -
     halt::setzen(&daten)?;
     let papier = papierstatus();
     let (attribute, inhalt) = some(statusklappe(&papier), "Papier-Schutzklappe")?;
-    assert!(papier.contains("Halt aktiv"));
+    assert!(papier.contains("<span class=\"statuslampe-wert\">Aktiv</span>"));
     assert!(
         !attribute
             .split_ascii_whitespace()
@@ -107,7 +107,9 @@ fn statuspanel_zeigt_geschlossene_klappe_nur_fuer_das_aktuelle_papierangebot() -
     let echt = get(&d, "/teil/statuspanel?profil=echt", zeit);
     assert!(statusklappe(&echt).is_none());
     assert!(!echt.contains("/papier/#bereichshalt"));
-    assert!(!echt.contains("Halt aktiv"));
+    assert!(echt.contains("<span class=\"statuslampe-wert\">Inaktiv</span>"));
+    assert!(echt.contains("<span class=\"statuslampe-wert\">Gesperrt</span>"));
+    assert!(echt.contains("<span class=\"statuslampe-wert\">Fehlt</span>"));
     let gemeinsam = get(&d, "/teil/statuspanel?profil=gemeinsam", zeit);
     assert!(statusklappe(&gemeinsam).is_none());
 
@@ -262,8 +264,8 @@ fn papierabgleich_zeigt_neustart_fehlversuch_und_kontowechsel_auf_allen_seiten()
     assert!(details.contains("Halt beheben"));
     assert!(!details.contains("Abgleich erfolgreich"));
     let panel = get(&d, "/teil/statuspanel?profil=papier", zeit);
-    assert!(panel.contains("Halt aktiv"));
-    assert!(panel.contains("Käufe gesperrt"));
+    assert!(panel.contains("<span class=\"statuslampe-wert\">Aktiv</span>"));
+    assert!(panel.contains("<span class=\"statuslampe-wert\">Gesperrt</span>"));
     assert!(statusklappe(&panel).is_none());
 
     abgleich(Some(ABGLEICH_OK), true)?;

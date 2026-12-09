@@ -275,20 +275,43 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
   position: relative;
   min-inline-size: 0;
   margin-block: 4px 8px;
-  padding: 14px 12px 12px;
-  border: 1px solid #6d7d87;
-  border-block-end-color: #192229;
-  border-radius: 8px;
+  padding: 13px 12px;
+  border: 5px solid transparent;
+  border-radius: 12px;
   color: var(--panel-schrift);
   background:
-    linear-gradient(172deg, transparent 46%, #131b226e 47% 49%, #cbd9df40 50%, transparent 52%) 8% 0 / 8rem 15px no-repeat,
-    linear-gradient(194deg, transparent 46%, #cbd9df3d 47% 49%, #11181d80 50%, transparent 53%) 82% 0 / 5rem 13px no-repeat,
-    linear-gradient(168deg, transparent 46%, #11192077 47% 49%, #d7e5ea46 50%, transparent 52%) 57% 100% / 7rem 12px no-repeat,
-    linear-gradient(186deg, transparent 46%, #d7e5ea40 47% 49%, #11192068 50%, transparent 52%) 96% 100% / 4rem 11px no-repeat,
-    repeating-linear-gradient(0deg, #cce2f00b 0 .45px, transparent .45px 2.4px),
-    repeating-linear-gradient(0deg, transparent 0 1.65px, #0d141c30 2.2px 2.85px, transparent 3.2px 5.3px),
-    linear-gradient(174deg, #5d6c77 0%, #35434e 37%, #293641 64%, #455461 100%);
-  box-shadow: inset 0 1px #e4eff55c, inset 0 -2px 3px #0e161c9e, 0 3px 8px #08101735;
+    linear-gradient(172deg, transparent 46%, #131b225e 47% 49%, #cbd9df37 50%, transparent 52%) 8% 0 / 8rem 15px no-repeat padding-box,
+    linear-gradient(194deg, transparent 46%, #cbd9df36 47% 49%, #11181d66 50%, transparent 53%) 82% 0 / 5rem 13px no-repeat padding-box,
+    linear-gradient(168deg, transparent 46%, #11192060 47% 49%, #d7e5ea3d 50%, transparent 52%) 57% 100% / 7rem 12px no-repeat padding-box,
+    linear-gradient(186deg, transparent 46%, #d7e5ea38 47% 49%, #11192059 50%, transparent 52%) 96% 100% / 4rem 11px no-repeat padding-box,
+    repeating-linear-gradient(0deg, #cce2f008 0 .45px, transparent .45px 2.4px) padding-box,
+    repeating-linear-gradient(0deg, transparent 0 1.65px, #0d141c24 2.2px 2.85px, transparent 3.2px 5.3px) padding-box,
+    linear-gradient(174deg, #5d6c77 0%, #35434e 37%, #293641 64%, #455461 100%) padding-box,
+    radial-gradient(ellipse at 34% 24%, #edf1ed81, #c0cbcb38 37%, transparent 72%) left top / 32px 20px no-repeat border-box,
+    radial-gradient(ellipse at 80% 75%, #c7d2cf65, #a9b5b737 43%, transparent 68%) right bottom / 27px 19px no-repeat border-box,
+    linear-gradient(142deg, #9caab2, #687984 32%, #44545f 70%, #303b44) border-box;
+  box-shadow:
+    inset 0 0 0 1px #111920b5,
+    inset 0 2px 5px #10181d90,
+    0 0 0 1px #1a232b,
+    0 3px 8px #08101745;
+}
+.statuspanel::before {
+  --schraubenkopf: radial-gradient(circle, #89969e 0 37%, #a9b8bf 42%, #4f606c 55%, #19242d 63%, #2f3e49 69%, transparent 73%);
+  content: "";
+  position: absolute;
+  inset: 3px;
+  pointer-events: none;
+  background:
+    linear-gradient(38deg, transparent 43%, #212a30 45% 57%, transparent 59%) 1.5px 1.5px / 5px 5px,
+    linear-gradient(114deg, transparent 43%, #212a30 45% 57%, transparent 59%) right 1.5px top 1.5px / 5px 5px,
+    linear-gradient(82deg, transparent 43%, #212a30 45% 57%, transparent 59%) left 1.5px bottom 1.5px / 5px 5px,
+    linear-gradient(152deg, transparent 43%, #212a30 45% 57%, transparent 59%) right 1.5px bottom 1.5px / 5px 5px,
+    var(--schraubenkopf) left top / 8px 8px,
+    var(--schraubenkopf) right top / 8px 8px,
+    var(--schraubenkopf) left bottom / 8px 8px,
+    var(--schraubenkopf) right bottom / 8px 8px;
+  background-repeat: no-repeat;
 }
 .statuspanel-lampen {
   display: grid;
@@ -452,6 +475,25 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
     box-shadow: inset 0 0 0 1px #b0d6ed91;
   }
 }
-@media (max-width: 480px) {
+@media (max-width: 600px) {
+  .statuspanel { padding: 8px; }
+  .statuspanel::before { content: none; }
+  .statuspanel-lampen {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .statuspanel .statuslampe > summary {
+    box-sizing: border-box;
+    grid-template-columns: 14px minmax(0, 1fr);
+    column-gap: 6px;
+    min-block-size: 44px;
+    padding: 4px 13px 4px 6px;
+  }
+  .statuspanel .statuslampe > summary::after { inset-inline-end: 6px; }
+  .statuslampe-licht {
+    inline-size: 13px;
+    block-size: 13px;
+    border-width: 2px;
+  }
   .statuspanel-gruppe:has(> .statusklappe[open]) { grid-column: 1 / -1; }
 }
