@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Metallfassungen, dunkles Glas bei ausgeschalteten Lampen und dezente Hinterleuchtung der aktiven Kacheln zeigen. Der grüne Abgleich erhält bei erlaubter Bewegung einen seltenen Glasreflex.
+pfade:
+crates/depot_dienst/src/assets/stil.css
