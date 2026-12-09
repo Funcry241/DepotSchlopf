@@ -27,6 +27,9 @@ use crate::weltprognose::PrognoseBeleg;
 mod ausstiegsreserve;
 use ausstiegsreserve::Ausstiegsreserve;
 pub(crate) use ausstiegsreserve::{AusstiegsreserveBeleg, ausstiegsabgleich_text};
+mod handelsbudget;
+use handelsbudget::Handelsbudget;
+pub(crate) use handelsbudget::HandelskostenBeleg;
 
 // Historischer Wortlaut fuer Journale aus #48 und frueher.
 const ALTE_NOTBREMSE: &str = "Notbremse aktiv: nur offene Verkaeufe weiter abgleichen";
@@ -298,6 +301,7 @@ pub struct Stand {
     valuta_sperren: BTreeMap<(TopfId, Isin), Datum>,
     auftraege: Vec<AuftragsLage>,
     ausstiegsreserven: BTreeMap<u64, Ausstiegsreserve>,
+    handelsbudget: Handelsbudget,
     pub(crate) ibkr_piloten: BTreeMap<u64, crate::ibkr_auftrag::Pilotstand>,
     ibkr_papier_start: Option<(String, Cent)>,
     ibkr_papier_geldbewegungen: Option<IbkrPapierUeberschuss>,
@@ -1206,8 +1210,8 @@ impl Stand {
     }
 
     fn belege_auftrag(&mut self, inhalt: &str) -> Result<(), String> {
-        let (b, ausstiegsreserve) = lies_auftrag(inhalt).ok_or("Auftrag unlesbar")?;
-        kanonisch(&auftrag_text(&b, ausstiegsreserve), inhalt)?;
+        let (b, ausstiegsreserve, kosten) = lies_auftrag(inhalt).ok_or("Auftrag unlesbar")?;
+        kanonisch(&auftrag_text(&b, ausstiegsreserve, kosten), inhalt)?;
         let nr = b.nr;
         if nr <= self.letzte_kennung {
             return Err(format!(
@@ -1219,6 +1223,9 @@ impl Stand {
             self.pruefe_ausstiegsreservierung(&b, beleg)?;
         }
         if self.format == FORMAT_ALT {
+            if kosten.is_some() {
+                return Err("Handelsbudgetbeleg im Format 1".into());
+            }
             // Format 1: Das Ergebnis steht im naechsten Topf; der Auftrag bindet nichts.
             self.letzte_kennung = nr;
             self.auftraege.push(AuftragsLage::alt(b));
@@ -1240,6 +1247,7 @@ impl Stand {
         }
         let neu = AuftragsLage::reserviert(b);
         self.pruefe_deckung(topf, Some(&neu), ausstiegsreserve)?;
+        self.merke_kostenauftrag(&neu.beleg, kosten, ausstiegsreserve);
         if let Some(beleg) = ausstiegsreserve {
             self.ausstiegsreserven
                 .insert(nr, Ausstiegsreserve::neu(beleg));
@@ -1539,6 +1547,9 @@ impl Stand {
         self.prueft_wiederanlauf = self.notbremse_aktiv()
             && self.gehalten().is_empty()
             && self.offene_auftraege().next().is_none();
+        if self.abrechnungstag.is_none() {
+            self.ordne_undatierte_handelskosten_zu(tag);
+        }
         self.abrechnungstag = Some(tag);
         Ok(())
     }
@@ -1623,6 +1634,23 @@ impl Stand {
         m: &Meldung,
         stopp: Option<Cent>,
     ) -> Result<(), String> {
+        let gebuehrentag = match m {
+            Meldung::Ausfuehrung(a) => a
+                .kurszeit
+                .and_then(Zeitpunkt::frankfurt_tag)
+                .or(self.abrechnungstag),
+            _ => None,
+        };
+        self.melde_mit_gebuehrentag(nr, m, stopp, gebuehrentag)
+    }
+
+    pub(crate) fn melde_mit_gebuehrentag(
+        &mut self,
+        nr: u64,
+        m: &Meldung,
+        stopp: Option<Cent>,
+        gebuehrentag: Option<Datum>,
+    ) -> Result<(), String> {
         let index = self
             .auftraege
             .iter()
@@ -1669,7 +1697,7 @@ impl Stand {
                 .or_insert(valuta);
             *platz = (*platz).max(valuta);
         }
-        if matches!(m, Meldung::Ausfuehrung(_)) {
+        if let Meldung::Ausfuehrung(a) = m {
             self.ausfuehrungsfolge
                 .push((index, alt.ausfuehrungen.len()));
             let beleg = &neu.beleg;
@@ -1678,7 +1706,11 @@ impl Stand {
             } else if beleg.richtung == Richtung::Kauf || topf.stueck(&beleg.isin) == 0 {
                 self.stopps.remove(&(beleg.topf, beleg.isin.clone()));
             }
+            self.buche_handelsgebuehr(beleg, a.gebuehr, gebuehrentag);
             self.fuehre_modell_ausstiegsreserven_fort(&neu, &topf);
+        }
+        if let Meldung::GesendetAm(zeit, _) = m {
+            self.setze_versandjahr(nr, zeit.frankfurt_tag());
         }
         self.toepfe.insert(topf.id(), topf);
         if let Some(platz) = self.auftraege.get_mut(index) {
@@ -2048,6 +2080,7 @@ pub(crate) fn beleg_text(
     topf: TopfId,
     g: &GenehmigterAuftrag,
     ausstiegsreserve: Option<AusstiegsreserveBeleg>,
+    kosten: Option<HandelskostenBeleg>,
 ) -> String {
     let a = g.auftrag();
     auftrag_text(
@@ -2063,10 +2096,15 @@ pub(crate) fn beleg_text(
             nach: g.nach().to_vec(),
         },
         ausstiegsreserve,
+        kosten,
     )
 }
 
-fn auftrag_text(b: &AuftragsBeleg, ausstiegsreserve: Option<AusstiegsreserveBeleg>) -> String {
+fn auftrag_text(
+    b: &AuftragsBeleg,
+    ausstiegsreserve: Option<AusstiegsreserveBeleg>,
+    kosten: Option<HandelskostenBeleg>,
+) -> String {
     let text = format!(
         "{};{};{};{};{};{};{}",
         b.nr,
@@ -2088,6 +2126,11 @@ fn auftrag_text(b: &AuftragsBeleg, ausstiegsreserve: Option<AusstiegsreserveBele
         let nach: Vec<String> = b.nach.iter().map(u64::to_string).collect();
         format!("{text};nach={}", nach.join("+"))
     };
+    let text = if let Some(kosten) = kosten {
+        format!("{text};{}", kosten.feld())
+    } else {
+        text
+    };
     match ausstiegsreserve {
         Some(beleg) => format!("{text};{}", beleg.feld()),
         None => text,
@@ -2104,8 +2147,15 @@ fn lies_nach(t: &str) -> Option<Vec<u64>> {
     (!nach.is_empty() && nach.windows(2).all(|w| w.first() < w.get(1))).then_some(nach)
 }
 
-fn lies_auftrag(inhalt: &str) -> Option<(AuftragsBeleg, Option<AusstiegsreserveBeleg>)> {
+fn lies_auftrag(
+    inhalt: &str,
+) -> Option<(
+    AuftragsBeleg,
+    Option<AusstiegsreserveBeleg>,
+    Option<HandelskostenBeleg>,
+)> {
     let (inhalt, ausstiegsreserve) = AusstiegsreserveBeleg::letztes_feld(inhalt)?;
+    let (inhalt, kosten) = HandelskostenBeleg::letztes_feld(inhalt)?;
     let teile: Vec<&str> = inhalt.split(';').collect();
     let [nr, topf, isin, richtung, stueck, limit, anlass, rest @ ..] = teile.as_slice() else {
         return None;
@@ -2160,6 +2210,7 @@ fn lies_auftrag(inhalt: &str) -> Option<(AuftragsBeleg, Option<AusstiegsreserveB
             nach,
         },
         ausstiegsreserve,
+        kosten,
     ))
 }
 

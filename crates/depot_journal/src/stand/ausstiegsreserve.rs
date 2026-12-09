@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use depot_kern::{Cent, Topf, TopfId};
+use depot_kern::{Cent, Isin, Topf, TopfId};
 use depot_regelwerk::{Anlass, Richtung};
 
 use crate::{AuftragsBeleg, AuftragsLage, AuftragsZustand};
@@ -49,6 +49,7 @@ impl AusstiegsreserveBeleg {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Ausstiegsreserve {
     beleg: AusstiegsreserveBeleg,
+    verbraucht: i128,
     verkauf: Option<u64>,
     freigegeben: bool,
 }
@@ -57,6 +58,7 @@ impl Ausstiegsreserve {
     pub(super) fn neu(beleg: AusstiegsreserveBeleg) -> Self {
         Self {
             beleg,
+            verbraucht: 0,
             verkauf: None,
             freigegeben: false,
         }
@@ -64,6 +66,17 @@ impl Ausstiegsreserve {
 
     fn ist_offenes_modell(&self) -> bool {
         !self.freigegeben && matches!(self.beleg, AusstiegsreserveBeleg::Papiermodell(_))
+    }
+
+    pub(super) fn betrag(&self) -> Cent {
+        self.beleg.betrag()
+    }
+
+    fn freie_gebuehr(&self, kauf: &AuftragsLage) -> i128 {
+        if self.freigegeben || self.verkauf.is_some() || kauf.gefuellt() == 0 {
+            return 0;
+        }
+        i128::from(self.betrag().0).saturating_sub(self.verbraucht)
     }
 
     fn aktiver_betrag(&self, lage: &AuftragsLage) -> Cent {
@@ -81,6 +94,41 @@ pub(crate) fn ausstiegsabgleich_text(verkauf: u64, kaeufer: &[u64]) -> String {
 }
 
 impl Stand {
+    pub(super) fn freie_ausstiegsgebuehren(&self, topf: TopfId, isin: &Isin) -> i128 {
+        self.auftraege
+            .iter()
+            .filter(|lage| lage.beleg.topf == topf && &lage.beleg.isin == isin)
+            .filter_map(|lage| {
+                self.ausstiegsreserven
+                    .get(&lage.beleg.nr)
+                    .map(|reserve| reserve.freie_gebuehr(lage))
+            })
+            .fold(0, i128::saturating_add)
+    }
+
+    pub(super) fn belaste_ausstiegsgebuehren(
+        &mut self,
+        topf: TopfId,
+        isin: &Isin,
+        gebuehr: Cent,
+    ) -> i128 {
+        let mut offen = i128::from(gebuehr.0);
+        for lage in &self.auftraege {
+            if offen == 0 {
+                break;
+            }
+            if lage.beleg.topf == topf
+                && &lage.beleg.isin == isin
+                && let Some(reserve) = self.ausstiegsreserven.get_mut(&lage.beleg.nr)
+            {
+                let betrag = offen.min(reserve.freie_gebuehr(lage));
+                reserve.verbraucht = reserve.verbraucht.saturating_add(betrag);
+                offen = offen.saturating_sub(betrag);
+            }
+        }
+        offen
+    }
+
     /// Aktive Ausstiegsreserve eines Kaufs. `None` bedeutet, dass es zu ihm
     /// keinen Reservebeleg gibt. Eine freigegebene Reserve hat den Wert null.
     pub fn ausstiegsreserve(&self, kauf: u64) -> Option<Cent> {

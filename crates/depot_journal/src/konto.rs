@@ -24,7 +24,7 @@ use depot_regelwerk::{GenehmigterAuftrag, Richtung};
 
 use crate::auftrag::{AuftragsZustand, Ausfuehrung, Meldung};
 use crate::datei::{Journal, JournalFehler};
-use crate::stand::{AusstiegsreserveBeleg, Stand};
+use crate::stand::{AusstiegsreserveBeleg, HandelskostenBeleg, Stand};
 
 /// Wie das Konto einen Auftrag fuehrt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,19 +293,27 @@ impl Journal {
         topf: TopfId,
         auftrag: &GenehmigterAuftrag,
     ) -> Result<(), JournalFehler> {
-        self.reserviere_mit_ausstiegsbetrag(grenzen, topf, auftrag, None)
+        self.reserviere_mit_ausstiegsbetrag(grenzen, topf, auftrag, None, None)
     }
 
     /// Für den IBKR-Piloten nach dessen vollständiger Profil- und Kontoprüfung.
     pub(crate) fn reserviere_ibkr_langfrist_kauf(
         &mut self,
         auftrag: &GenehmigterAuftrag,
+        jetzt: Zeitpunkt,
     ) -> Result<(), JournalFehler> {
+        let tag = jetzt.frankfurt_tag().ok_or_else(|| {
+            JournalFehler::Abgelehnt("Handelsbudget: Versandtag nicht belegt".into())
+        })?;
         self.reserviere_mit_ausstiegsbetrag(
             &Grenzen::standard(),
             TopfId::A,
             auftrag,
             Some(AusstiegsreserveBeleg::IbkrLangfrist(
+                LANGFRIST.ordergebuehr_max,
+            )),
+            Some(HandelskostenBeleg::neu(
+                Some(tag),
                 LANGFRIST.ordergebuehr_max,
             )),
         )
@@ -323,19 +331,25 @@ impl Journal {
         auftrag: &GenehmigterAuftrag,
     ) -> Result<(), JournalFehler> {
         let a = auftrag.auftrag();
-        let ausstiegsreserve = if a.richtung == Richtung::Kauf {
-            let betrag = a
-                .limit
-                .mal_stueck(a.stueck)
-                .and_then(|volumen| grenzen.gebuehren().fuer(volumen))
-                .ok_or_else(|| {
-                    JournalFehler::Abgelehnt("Modellgebühr des Ausstiegs nicht berechenbar".into())
-                })?;
-            Some(AusstiegsreserveBeleg::Papiermodell(betrag))
-        } else {
-            None
+        let gebuehr = a
+            .limit
+            .mal_stueck(a.stueck)
+            .and_then(|volumen| grenzen.gebuehren().fuer(volumen));
+        let gebuehr = match gebuehr {
+            Some(gebuehr) => gebuehr,
+            None if a.richtung == Richtung::Verkauf && auftrag.beleg().anlass.zwingend() => {
+                Cent::NULL
+            }
+            None => {
+                return Err(JournalFehler::Abgelehnt(
+                    "Handelsbudget: Modellgebühr nicht berechenbar".into(),
+                ));
+            }
         };
-        self.reserviere_mit_ausstiegsbetrag(grenzen, topf, auftrag, ausstiegsreserve)
+        let reserve = (a.richtung == Richtung::Kauf && gebuehr > Cent::NULL)
+            .then_some(AusstiegsreserveBeleg::Papiermodell(gebuehr));
+        let kosten = HandelskostenBeleg::neu(self.stand().abrechnungstag(), gebuehr);
+        self.reserviere_mit_ausstiegsbetrag(grenzen, topf, auftrag, reserve, Some(kosten))
     }
 
     fn reserviere_mit_ausstiegsbetrag(
@@ -344,6 +358,7 @@ impl Journal {
         topf: TopfId,
         auftrag: &GenehmigterAuftrag,
         ausstiegsreserve: Option<AusstiegsreserveBeleg>,
+        kosten: Option<HandelskostenBeleg>,
     ) -> Result<(), JournalFehler> {
         if self.stand().format() != crate::stand::FORMAT {
             return Err(JournalFehler::Abgelehnt(
@@ -352,7 +367,12 @@ impl Journal {
         }
         pruefe_deckung(grenzen, self.stand(), topf, auftrag, ausstiegsreserve)
             .map_err(JournalFehler::Abgelehnt)?;
-        self.schreibe_auftrag(topf, auftrag, ausstiegsreserve)
+        if let Some(kosten) = kosten {
+            self.stand()
+                .pruefe_handelsbudget(topf, auftrag, kosten, ausstiegsreserve)
+                .map_err(JournalFehler::Abgelehnt)?;
+        }
+        self.schreibe_auftrag(topf, auftrag, ausstiegsreserve, kosten)
     }
 
     /// Belegt den naechsten Zustand eines Auftrags.

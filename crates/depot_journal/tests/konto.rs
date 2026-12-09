@@ -389,6 +389,15 @@ fn kauf_mit_stopp(
     preis: Cent,
     stopp: Option<i64>,
 ) -> Result<GenehmigterAuftrag, String> {
+    kauf_mit_topf(nach, preis, stopp, Cent(1_000_000))
+}
+
+fn kauf_mit_topf(
+    nach: u64,
+    preis: Cent,
+    stopp: Option<i64>,
+    start: Cent,
+) -> Result<GenehmigterAuftrag, String> {
     let w = wert()?;
     let universum = Universum::neu(vec![Instrument {
         isin: w.clone(),
@@ -402,7 +411,7 @@ fn kauf_mit_stopp(
         "Kurs",
     )?;
     let kurse = vorbedingung(Kurse::neu(zeit, vec![(w.clone(), kurs)]), "Kurse")?;
-    let topf = vorbedingung(Topf::neu(TopfId::A, Cent(1_000_000)), "Topf")?;
+    let topf = vorbedingung(Topf::neu(TopfId::A, start), "Topf")?;
     let vorschlag = Vorschlag {
         erwartung_bp: std::collections::BTreeMap::new(),
         limit_bp: std::collections::BTreeMap::new(),
@@ -677,8 +686,8 @@ fn p3_wiederlesen_prueft_auch_neue_ausstiegsreserven_gegen_bargeld() -> Result<(
     let topf = format!("A;{};", knapp.0);
     let beleg = |nr: u64| {
         format!(
-            "{nr};A;{};Kauf;{};{};Umschichtung;papiermodell-ausstieg={}",
-            a.isin, a.stueck, a.limit.0, reserve.0
+            "{nr};A;{};Kauf;{};{};Umschichtung;handelsbudget=-:{};papiermodell-ausstieg={}",
+            a.isin, a.stueck, a.limit.0, reserve.0, reserve.0
         )
     };
     let roh = inhalt_fuer(&[
@@ -915,6 +924,284 @@ fn p3_modellkaeufe(
         reserven.insert(nr, if stueck == 0 { Cent::NULL } else { reserve });
     }
     Ok((bestand, reserven))
+}
+
+fn budget_auftrag_buchen(
+    journal: &mut Journal,
+    grenzen: &Grenzen,
+    genehmigt: &GenehmigterAuftrag,
+    gebuehr: Cent,
+) -> Result<Ausfuehrung, String> {
+    let a = genehmigt.auftrag();
+    let nr = a.kennung.nr();
+    let fuellung = aus(a.stueck, a.limit.0, gebuehr.0);
+    vorbedingung(
+        journal.reserviere_papiermodell_auftrag(grenzen, TopfId::A, genehmigt),
+        "Auftrag reservieren",
+    )?;
+    for meldung in [
+        Meldung::Gesendet,
+        Meldung::Angenommen,
+        Meldung::Ausfuehrung(fuellung),
+    ] {
+        vorbedingung(journal.melde(nr, &meldung), "Auftrag buchen")?;
+    }
+    Ok(fuellung)
+}
+
+fn budget_kauf_gesperrt(journal: &mut Journal, grenzen: &Grenzen, nach: u64) -> Result<(), String> {
+    let start = journal
+        .stand()
+        .startgeld_je_topf(TopfId::A)
+        .ok_or("Startgeld")?;
+    let genehmigt = kauf_mit_topf(nach, Cent(10_000), None, start)?;
+    let (bedarf, _) = p3_modellbedarf(grenzen, &genehmigt)?;
+    assert!(depot_journal::verfuegbar(grenzen, journal.stand(), TopfId::A) >= Some(bedarf));
+    assert!(matches!(
+        journal.reserviere_papiermodell_auftrag(grenzen, TopfId::A, &genehmigt),
+        Err(JournalFehler::Abgelehnt(grund)) if grund.contains("Handelsbudget")
+    ));
+    assert!(
+        journal
+            .stand()
+            .auftrag(genehmigt.auftrag().kennung.nr())
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn befund_2_a05_zwingender_ausstieg_bleibt_bei_budget_null_buchbar() -> Result<(), String> {
+    let grenzen = Grenzen::standard();
+    let tag = Datum::neu(2026, 12, 30).ok_or("Handelstag")?;
+    let start = Cent(100_000);
+    let kauf = kauf_mit_topf(1, Cent(10_000), None, start)?;
+    let (_, reserve) = p3_modellbedarf(&grenzen, &kauf)?;
+    let kaufbudget = reserve.mal_stueck(2).ok_or("Kaufbudget")?;
+    let vorher = Cent(1_400).checked_sub(kaufbudget).ok_or("Startbudget")?;
+
+    for mehrkosten in [0, 1] {
+        let (pfad, mut journal) = p3_bargeld_journal(start)?;
+        let mut bestand = vorbedingung(Topf::neu(TopfId::A, start), "Topf")?;
+        bestand.setze_bestand(wert()?, 10);
+        vorbedingung(journal.setze_topf(&bestand), "Startbestand")?;
+        vorbedingung(journal.beginne_abrechnung(tag), "Handelstag beginnen")?;
+
+        // Der Altbestand hat keine zuvor bezahlte Ausstiegsreserve.
+        budget_auftrag_buchen(&mut journal, &grenzen, &verkauf(1, 10)?, vorher)?;
+        assert_eq!(
+            journal.stand().handelsbudget_rest(TopfId::A, tag),
+            i128::from(kaufbudget.0)
+        );
+        budget_auftrag_buchen(&mut journal, &grenzen, &kauf, reserve)?;
+        assert_eq!(journal.stand().handelsbudget_rest(TopfId::A, tag), 0);
+        budget_kauf_gesperrt(&mut journal, &grenzen, 2)?;
+
+        let ausstieg = verkauf(3, kauf.auftrag().stueck)?;
+        let gebuehr = reserve
+            .checked_add(Cent(mehrkosten))
+            .ok_or("Verkaufsgebühr")?;
+        budget_auftrag_buchen(&mut journal, &grenzen, &ausstieg, gebuehr)?;
+        assert_eq!(zustand(&journal, 3), Some(AuftragsZustand::Gefuellt));
+        assert_eq!(
+            journal.stand().handelsbudget_rest(TopfId::A, tag),
+            -i128::from(mehrkosten)
+        );
+        drop(journal);
+
+        let mut journal = oeffnen(&pfad)?;
+        assert_eq!(
+            journal.stand().handelsbudget_rest(TopfId::A, tag),
+            -i128::from(mehrkosten)
+        );
+        budget_kauf_gesperrt(&mut journal, &grenzen, 3)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn befund_2_a05_geteilter_ausstieg_bucht_nur_mehrkosten_im_verkaufsjahr() -> Result<(), String> {
+    let grenzen = Grenzen::standard();
+    let kaufjahr = Datum::neu(2026, 12, 30).ok_or("Kauftag")?;
+    let verkaufsjahr = Datum::neu(2027, 1, 4).ok_or("Verkaufstag")?;
+    let limit = 14_000;
+    let (pfad, mut journal) = p3_bargeld_journal(Cent(1_000_000))?;
+    vorbedingung(journal.beginne_abrechnung(kaufjahr), "Kauftag beginnen")?;
+
+    let erster = kauf()?;
+    let zweiter = kauf_mit_stopp(1, Cent(10_000), None)?;
+    let (_, reserve) = p3_modellbedarf(&grenzen, &erster)?;
+    let bestand = erster.auftrag().stueck + zweiter.auftrag().stueck;
+    for genehmigt in [&erster, &zweiter] {
+        budget_auftrag_buchen(&mut journal, &grenzen, genehmigt, reserve)?;
+    }
+    let alter_rest = limit - 4 * i128::from(reserve.0);
+    assert_eq!(
+        journal.stand().handelsbudget_rest(TopfId::A, kaufjahr),
+        alter_rest
+    );
+    vorbedingung(
+        journal.schliesse_ab(kaufjahr, Cent(1_000_000), &"0".repeat(64)),
+        "Kauftag abschließen",
+    )?;
+    drop(journal);
+
+    let mut journal = oeffnen(&pfad)?;
+    vorbedingung(
+        journal.beginne_abrechnung(verkaufsjahr),
+        "Verkaufstag beginnen",
+    )?;
+    assert_eq!(
+        journal.stand().handelsbudget_rest(TopfId::A, verkaufsjahr),
+        limit
+    );
+    let erster_teil = reserve
+        .mal_stueck(2)
+        .and_then(|b| b.checked_sub(Cent(1)))
+        .ok_or("Erste Ausstiegsgebühr")?;
+    budget_auftrag_buchen(&mut journal, &grenzen, &verkauf(3, 1)?, erster_teil)?;
+    assert_eq!(
+        journal.stand().handelsbudget_rest(TopfId::A, verkaufsjahr),
+        limit
+    );
+    drop(journal);
+
+    let mut journal = oeffnen(&pfad)?;
+    let letzte_fuellung =
+        budget_auftrag_buchen(&mut journal, &grenzen, &verkauf(4, bestand - 1)?, Cent(2))?;
+    assert_eq!(
+        journal.stand().handelsbudget_rest(TopfId::A, verkaufsjahr),
+        limit - 1
+    );
+    let bargeld = journal
+        .stand()
+        .toepfe()
+        .get(&TopfId::A)
+        .ok_or("Topf")?
+        .bargeld();
+    let konto = Skript {
+        auszug: Kontoauszug {
+            bargeld,
+            abrechnungen: Some(journal.stand().abrechnungen().clone()),
+            ..Kontoauszug::default()
+        },
+        orders: BTreeMap::from([(
+            4,
+            KontoOrder {
+                status: KontoStatus::Gefuellt,
+                ausfuehrungen: vec![letzte_fuellung],
+                versand: None,
+            },
+        )]),
+    };
+    assert!(vorbedingung(journal.gleiche_ab(&konto), "Ausstiegsabgleich")?.is_empty());
+    assert_eq!(journal.stand().ausstiegsreserve(1), Some(Cent::NULL));
+    assert_eq!(journal.stand().ausstiegsreserve(2), Some(Cent::NULL));
+    drop(journal);
+
+    let bytes = lesen(&pfad)?;
+    let mut journal = oeffnen(&pfad)?;
+    assert!(vorbedingung(journal.gleiche_ab(&konto), "Wiederholter Ausstiegsabgleich")?.is_empty());
+    assert_eq!(
+        journal.stand().handelsbudget_rest(TopfId::A, kaufjahr),
+        alter_rest
+    );
+    assert_eq!(
+        journal.stand().handelsbudget_rest(TopfId::A, verkaufsjahr),
+        limit - 1
+    );
+    drop(journal);
+    assert_eq!(lesen(&pfad)?, bytes);
+    Ok(())
+}
+
+#[test]
+fn befund_2_a05_undatierte_altauftraege_belasten_das_aktuelle_budget() -> Result<(), String> {
+    let grenzen = Grenzen::standard();
+    let start = Cent(100_000);
+    let (pfad, journal) = p3_bargeld_journal(start)?;
+    drop(journal);
+    let genehmigt = kauf_mit_topf(0, Cent(10_000), None, start)?;
+    let a = genehmigt.auftrag();
+    assert!(
+        a.stueck > 1,
+        "Die vier Altaufträge sollen nur teilweise gefüllt sein"
+    );
+    let (_, gebuehr) = p3_modellbedarf(&grenzen, &genehmigt)?;
+    let mut alt = vec![(Art::Topf, format!("A;{};", start.0))];
+    for nr in 1..=4 {
+        alt.extend([
+            (
+                Art::Auftrag,
+                format!(
+                    "{nr};A;{};Kauf;{};{};Umschichtung;papiermodell-ausstieg={}",
+                    a.isin, a.stueck, a.limit.0, gebuehr.0
+                ),
+            ),
+            (Art::Zustand, format!("{nr};gesendet")),
+            (Art::Zustand, format!("{nr};angenommen")),
+            (
+                Art::Zustand,
+                format!("{nr};ausfuehrung;1;{};{}", a.limit.0, gebuehr.0),
+            ),
+            (Art::Zustand, format!("{nr};storniert")),
+        ]);
+    }
+    let eintraege: Vec<_> = alt
+        .iter()
+        .map(|(art, text)| (*art, text.as_str()))
+        .collect();
+    let roh = inhalt_fuer(&eintraege);
+    let vermerk = vermerk_fuer(&roh, 0).ok_or("Vermerk")?;
+    vorbedingung(fs::write(&pfad, roh), "Altjournal")?;
+    vorbedingung(
+        fs::write(pfad.with_extension("vermerk"), vermerk),
+        "Vermerk",
+    )?;
+
+    let mut journal = oeffnen(&pfad)?;
+    let tag = Datum::neu(2027, 1, 4).ok_or("Handelstag")?;
+    vorbedingung(journal.beginne_abrechnung(tag), "Handelstag beginnen")?;
+    let limit = 1_400;
+    let rest = limit - 8 * i128::from(gebuehr.0);
+    assert_eq!(journal.stand().handelsbudget_rest(TopfId::A, tag), rest);
+    budget_kauf_gesperrt(&mut journal, &grenzen, 4)?;
+    drop(journal);
+
+    let journal = oeffnen(&pfad)?;
+    let folgejahr = Datum::neu(2028, 1, 3).ok_or("Handelstag im Folgejahr")?;
+    assert_eq!(journal.stand().handelsbudget_rest(TopfId::A, tag), rest);
+    assert_eq!(
+        journal.stand().handelsbudget_rest(TopfId::A, folgejahr),
+        limit
+    );
+    Ok(())
+}
+
+#[test]
+fn befund_2_a05_budget_rundet_startgeld_je_topf_centgenau_ab() -> Result<(), String> {
+    let tag = Datum::neu(2027, 1, 4).ok_or("Handelstag")?;
+    for (start_a, start_b, budget_a, budget_b) in [
+        (100_000, 500_000, 1_400, 7_000),
+        (100_071, 500_072, 1_400, 7_001),
+    ] {
+        let (pfad, mut journal) = p3_bargeld_journal(Cent(start_a))?;
+        let topf_b = vorbedingung(Topf::neu(TopfId::B, Cent(start_b)), "Topf B")?;
+        vorbedingung(journal.setze_topf(&topf_b), "Startgeld Topf B")?;
+        assert_eq!(journal.stand().handelsbudget_rest(TopfId::A, tag), budget_a);
+        assert_eq!(journal.stand().handelsbudget_rest(TopfId::B, tag), budget_b);
+        vorbedingung(journal.beginne_abrechnung(tag), "Handelstag beginnen")?;
+        vorbedingung(
+            journal.buche_topfgeld(tag, Cent(50_000)),
+            "Umbuchung nach Topf A",
+        )?;
+        drop(journal);
+
+        let journal = oeffnen(&pfad)?;
+        assert_eq!(journal.stand().handelsbudget_rest(TopfId::A, tag), budget_a);
+        assert_eq!(journal.stand().handelsbudget_rest(TopfId::B, tag), budget_b);
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------

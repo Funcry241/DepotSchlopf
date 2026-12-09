@@ -481,6 +481,61 @@ fn regulaerer_papiertag_fuehrt_modellreserve_bis_zum_verkaufsabgleich() -> Resul
 }
 
 #[test]
+fn notbremsverkauf_meldet_gebuehrenueberschreitung_einmal() -> Result<(), LaufFehler> {
+    let ort = Ort::neu()?;
+    let mut j = ort.journal()?;
+    let (sap, _, _) = werte()?;
+    let tag = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Handelstag"))?;
+    let zeit = vormittag(tag, 30, 0)?;
+    let kurs = Kurs::neu(Cent(10_000), "EUR", tag, zeit, Herkunft::Simulation)
+        .map_err(|e| halt(format!("Kurs: {e:?}")))?;
+    let kurse =
+        Kurse::neu(zeit, vec![(sap.clone(), kurs)]).map_err(|e| halt(format!("Kurse: {e:?}")))?;
+    let mut topf =
+        Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| halt(format!("Start A: {e:?}")))?;
+    j.setze_topf(&topf).map_err(journal)?;
+    topf.setze_bestand(sap, 300);
+    let mut konto =
+        Papierkonto::eroeffne(std::slice::from_ref(&topf)).ok_or_else(|| halt("Papierkonto"))?;
+    j.setze_topf(&topf).map_err(journal)?;
+    j.beginne_abrechnung(tag).map_err(journal)?;
+    konto.rechne_ab(tag);
+    let grenzen = Grenzen::standard();
+    let auftraege = notbremse_auftraege(&grenzen, &topf, &kurse, &mut j.kennungsvergabe())
+        .ok_or_else(|| halt("Notbremsverkauf"))?;
+    let [auftrag] = auftraege.as_slice() else {
+        return Err(halt("Genau ein Notbremsverkauf"));
+    };
+    j.reserviere_papiermodell_auftrag(&grenzen, TopfId::A, auftrag)
+        .map_err(journal)?;
+    j.melde(auftrag.auftrag().kennung.nr(), &Meldung::Gesendet)
+        .map_err(journal)?;
+    assert_eq!(konto.sende(auftrag), Sendeantwort::Angenommen);
+    konto.markt(&kurse);
+
+    for _ in 0..2 {
+        assert!(gleiche_papierkonto_ab(&mut j, tag, &konto, Modellreserve::Belegen)?.is_empty());
+    }
+    let meldungen: Vec<_> = j
+        .stand()
+        .begruendungen()
+        .iter()
+        .filter(|(_, wer, _)| wer == HANDELSBUDGET)
+        .collect();
+    assert_eq!(meldungen.len(), 2);
+    assert!(meldungen.iter().all(|(datum, _, _)| *datum == tag));
+    assert!(
+        meldungen
+            .iter()
+            .any(|(_, _, meldung)| meldung.contains("1525 Cent über der Ausstiegsreserve"))
+    );
+    assert!(meldungen.iter().any(|(_, _, meldung)| {
+        meldung == "Topf A: Gebührenbudget 2026 um 125 Cent überschritten. Freiwillige Aufträge sind für 2026 gesperrt."
+    }));
+    Ok(())
+}
+
+#[test]
 fn papiertag_schutzstopp_entspricht_hauptzweig_bei_abgelaufenem_kurs() -> Result<(), LaufFehler> {
     let ort = Ort::neu()?;
     let mut j = ort.journal()?;

@@ -1266,8 +1266,12 @@ impl Journal {
         topf: TopfId,
         auftrag: &GenehmigterAuftrag,
         ausstiegsreserve: Option<crate::stand::AusstiegsreserveBeleg>,
+        kosten: Option<crate::stand::HandelskostenBeleg>,
     ) -> Result<(), JournalFehler> {
-        self.schreibe_eintrag(Art::Auftrag, &beleg_text(topf, auftrag, ausstiegsreserve))
+        self.schreibe_eintrag(
+            Art::Auftrag,
+            &beleg_text(topf, auftrag, ausstiegsreserve, kosten),
+        )
     }
 
     pub(crate) fn schreibe_ausstiegsabgleich(
