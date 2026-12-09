@@ -267,3 +267,191 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
   align-content: center;
   text-decoration: underline;
 }
+
+.statuspanel {
+  --panel-schrift: #f0f3f5;
+  --panel-leise: #bbc8d0;
+  --panel-fokus: #9ddeff;
+  position: relative;
+  min-inline-size: 0;
+  margin-block: 4px 8px;
+  padding: 14px 12px 12px;
+  border: 1px solid #6d7d87;
+  border-block-end-color: #192229;
+  border-radius: 8px;
+  color: var(--panel-schrift);
+  background:
+    linear-gradient(172deg, transparent 46%, #131b226e 47% 49%, #cbd9df40 50%, transparent 52%) 8% 0 / 8rem 15px no-repeat,
+    linear-gradient(194deg, transparent 46%, #cbd9df3d 47% 49%, #11181d80 50%, transparent 53%) 82% 0 / 5rem 13px no-repeat,
+    linear-gradient(168deg, transparent 46%, #11192077 47% 49%, #d7e5ea46 50%, transparent 52%) 57% 100% / 7rem 12px no-repeat,
+    linear-gradient(186deg, transparent 46%, #d7e5ea40 47% 49%, #11192068 50%, transparent 52%) 96% 100% / 4rem 11px no-repeat,
+    repeating-linear-gradient(0deg, #cce2f00b 0 .45px, transparent .45px 2.4px),
+    repeating-linear-gradient(0deg, transparent 0 1.65px, #0d141c30 2.2px 2.85px, transparent 3.2px 5.3px),
+    linear-gradient(174deg, #5d6c77 0%, #35434e 37%, #293641 64%, #455461 100%);
+  box-shadow: inset 0 1px #e4eff55c, inset 0 -2px 3px #0e161c9e, 0 3px 8px #08101735;
+}
+.statuspanel-lampen {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.6rem), 1fr));
+  align-items: start;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.statuspanel-gruppe {
+  display: grid;
+  min-inline-size: 0;
+  align-content: start;
+  gap: 5px;
+}
+.statuslampe {
+  --lampen-kern: #8d999f;
+  --lampen-mittel: #526069;
+  --lampen-tief: #2b363d;
+  --lampen-leuchten: #93afbd22;
+  min-inline-size: 0;
+  border: 1px solid #0e171d;
+  border-radius: 6px;
+  background: linear-gradient(170deg, #202c34df, #182128f5);
+  box-shadow: inset 0 1px #a0b7c42b, 0 1px #b4c8d454;
+}
+.statuslampe--gut {
+  --lampen-kern: #a4d5a5;
+  --lampen-mittel: #467f63;
+  --lampen-tief: #183c31;
+  --lampen-leuchten: #8ed3a267;
+}
+.statuslampe--halt {
+  --lampen-kern: #f4ac9a;
+  --lampen-mittel: #b15d4c;
+  --lampen-tief: #642b27;
+  --lampen-leuchten: #f18d745d;
+}
+.statuspanel :is(.statuslampe, .statusklappe) > summary {
+  min-block-size: 44px;
+  list-style: none;
+  cursor: pointer;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.statuspanel :is(.statuslampe, .statusklappe) > summary::-webkit-details-marker {
+  display: none;
+}
+.statuspanel :is(.statuslampe, .statusklappe) > summary::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 9px;
+  inline-size: 5px;
+  block-size: 5px;
+  border-inline-end: 1px solid currentColor;
+  border-block-end: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+.statuspanel :is(.statuslampe, .statusklappe)[open] > summary::after {
+  transform: rotate(225deg);
+}
+.statuspanel .statuslampe > summary {
+  position: relative;
+  display: grid;
+  grid-template-columns: 19px minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  column-gap: 8px;
+  min-block-size: 64px;
+  padding: 7px 16px 7px 8px;
+  line-height: 1.24;
+}
+.statuslampe-licht {
+  grid-row: 1 / span 2;
+  inline-size: 18px;
+  block-size: 18px;
+  border: 3px solid #10191e;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 34% 26%, #f5faf2ba 0%, var(--lampen-kern) 18%, var(--lampen-mittel) 56%, var(--lampen-tief) 86%);
+  box-shadow: 0 0 0 1px #8395a0, 0 0 7px var(--lampen-leuchten), inset 0 -1px 2px #0b151750;
+}
+.statuslampe-name {
+  color: var(--panel-leise);
+  font-size: .79rem;
+  font-weight: 650;
+}
+.statuslampe-wert {
+  font-size: .855rem;
+  font-weight: 700;
+}
+.statuslampe-marke {
+  grid-column: 2;
+  color: var(--panel-leise);
+  font-size: .72rem;
+}
+.statuslampe-details {
+  padding: 7px 9px 8px;
+  border-block-start: 1px solid #72818b72;
+  color: var(--panel-schrift);
+  overflow-wrap: anywhere;
+}
+.statuslampe-details :is(p, ul) { margin-block: 0 4px; }
+.statuslampe-details ul { padding-inline-start: 1.15em; }
+.statuspanel .statuslampe-details a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  padding: 4px 3px;
+  border: 0;
+  color: var(--panel-fokus);
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+.statuspanel :is(.statuslampe-details, .statusklappe) a:hover {
+  background: #344852;
+}
+.statusklappe {
+  border: 1px solid #121b21;
+  border-radius: 5px;
+  background: #19232b;
+  color: var(--panel-schrift);
+}
+.statusklappe > summary {
+  position: relative;
+  display: grid;
+  align-content: center;
+  padding: 7px 17px 7px 9px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 5px, #131c258c 6px 7px, #b0bfce27 7px 8px),
+    linear-gradient(#3a525f, #2d414e);
+  box-shadow: inset 0 3px #101b21, inset 0 -1px #a0b5bf50;
+  color: #f1e0bb;
+  font-size: .78rem;
+  font-weight: 700;
+}
+.statusklappe-inhalt {
+  padding: 6px 7px 7px;
+  font-size: .82rem;
+}
+.statusklappe-inhalt p { margin: 0 0 6px; }
+.statuspanel .statusklappe a {
+  display: flex;
+  align-items: center;
+  min-block-size: 44px;
+  padding: 5px 8px;
+  border: 1px solid #8a9da7;
+  border-radius: 4px;
+  color: var(--panel-schrift);
+  font-size: .82rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.statuspanel :is(summary, .statusklappe a, .statuslampe-details a):focus-visible {
+  outline: 2px solid var(--panel-fokus);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .statuspanel :is(.statuslampe, .statusklappe) > summary:hover {
+    box-shadow: inset 0 0 0 1px #b0d6ed91;
+  }
+}
+@media (max-width: 480px) {
+  .statuspanel-gruppe:has(> .statusklappe[open]) { grid-column: 1 / -1; }
+}

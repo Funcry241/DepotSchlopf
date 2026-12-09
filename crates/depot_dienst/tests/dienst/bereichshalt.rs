@@ -8,6 +8,126 @@ fn stand_im_formular(html: &str) -> Option<&str> {
     wert.split_once('"').map(|(wert, _)| wert)
 }
 
+fn statusklappe(html: &str) -> Option<(&str, &str)> {
+    let (attribute, inhalt) = html
+        .split("<details ")
+        .skip(1)
+        .filter_map(|detail| detail.split_once('>'))
+        .find(|(attribute, _)| attribute.contains("class=\"statusklappe"))?;
+    Some((attribute, inhalt.split_once("</details>")?.0))
+}
+
+#[test]
+fn statuspanel_steht_vor_dem_menue_und_laesst_den_bereich_getrennt() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let zeit = donnerstag(18, 0)?;
+    for (seite, profil) in [
+        ("/", "gemeinsam"),
+        ("/papier/", "papier"),
+        ("/echt/", "echt"),
+    ] {
+        let teilpfad = format!("/teil/statuspanel?profil={profil}");
+        let html = get(&d, seite, zeit);
+        let (_, nach_panel) = html
+            .split_once("<section id=\"statuspanel\"")
+            .ok_or_else(|| format!("Statusanzeige fehlt auf {seite}"))?;
+        let (panel, danach) = some(nach_panel.split_once("</section>"), "Statusbereich")?;
+        assert!(panel.contains("class=\"statuspanel\""));
+        assert!(panel.contains(&format!("data-teil=\"{teilpfad}\"")));
+        assert!(panel.contains("aria-label=\"Statusanzeige\""));
+        assert!(danach.contains("class=\"nav-seiten\""));
+
+        let teil = get(&d, &teilpfad, zeit);
+        assert!(teil.starts_with("HTTP/1.1 200"), "{teilpfad}");
+        let gemeinsam = profil == "gemeinsam";
+        for id in [
+            "statuslampe-papier",
+            "statuslampe-echt",
+            "statuslampe-nothalt",
+        ] {
+            assert_eq!(
+                teil.contains(&format!("id=\"{id}\"")),
+                gemeinsam,
+                "{profil}"
+            );
+        }
+        for id in [
+            "statuslampe-broker",
+            "statuslampe-abgleich",
+            "statuslampe-halt",
+            "statuslampe-kaeufe",
+            "statuslampe-freigabe",
+        ] {
+            assert_eq!(
+                teil.contains(&format!("id=\"{id}\"")),
+                !gemeinsam,
+                "{profil}"
+            );
+        }
+        assert!(statusklappe(&teil).is_none());
+        assert!(!teil.contains("<form"));
+    }
+    assert!(get(&d, "/teil/statuspanel?profil=fremd", zeit).starts_with("HTTP/1.1 404"));
+    Ok(())
+}
+
+#[test]
+fn statuspanel_zeigt_geschlossene_klappe_nur_fuer_das_aktuelle_papierangebot() -> Result<(), String>
+{
+    let d = dienst(ordner()?, false);
+    let daten = d.wurzel.join("daten");
+    let zeit = donnerstag(18, 0)?;
+    let papierstatus = || get(&d, "/teil/statuspanel?profil=papier", zeit);
+    assert!(statusklappe(&papierstatus()).is_none());
+
+    halt::setzen(&daten)?;
+    let papier = papierstatus();
+    let (attribute, inhalt) = some(statusklappe(&papier), "Papier-Schutzklappe")?;
+    assert!(papier.contains("Halt aktiv"));
+    assert!(
+        !attribute
+            .split_ascii_whitespace()
+            .any(|wert| wert == "open")
+    );
+    assert!(inhalt.contains("href=\"/papier/#bereichshalt\""));
+    assert!(!inhalt.contains("<form") && !inhalt.contains("<button"));
+    let kennung = |attribute: &str| {
+        attribute
+            .split_once("id=\"")
+            .and_then(|(_, danach)| danach.split_once('"'))
+            .map(|(id, _)| id.to_owned())
+    };
+    let erste_kennung = some(kennung(attribute), "Klappenkennung")?;
+    let gleich = papierstatus();
+    assert_eq!(
+        statusklappe(&gleich).and_then(|(a, _)| kennung(a)),
+        Some(erste_kennung.clone())
+    );
+
+    let echt = get(&d, "/teil/statuspanel?profil=echt", zeit);
+    assert!(statusklappe(&echt).is_none());
+    assert!(!echt.contains("/papier/#bereichshalt"));
+    assert!(!echt.contains("Halt aktiv"));
+    let gemeinsam = get(&d, "/teil/statuspanel?profil=gemeinsam", zeit);
+    assert!(statusklappe(&gemeinsam).is_none());
+
+    halt::setzen(&daten)?;
+    let neuer_halt = papierstatus();
+    let (attribute, _) = some(statusklappe(&neuer_halt), "Neue Papier-Schutzklappe")?;
+    assert_ne!(
+        some(kennung(attribute), "Neue Klappenkennung")?,
+        erste_kennung
+    );
+    assert!(
+        !attribute
+            .split_ascii_whitespace()
+            .any(|wert| wert == "open")
+    );
+    assert!(halt::pruefe(&daten, &daten).is_err());
+    assert!(wartend(&d).is_empty());
+    Ok(())
+}
+
 #[test]
 fn kopf_fuehrt_nach_dem_letzten_halt_bis_zum_neuen_papierabgleich() -> Result<(), String> {
     use depot_journal::Journal;
@@ -141,6 +261,10 @@ fn papierabgleich_zeigt_neustart_fehlversuch_und_kontowechsel_auf_allen_seiten()
     assert!(heute.contains("Papier-Abgleich: Halt"));
     assert!(details.contains("Halt beheben"));
     assert!(!details.contains("Abgleich erfolgreich"));
+    let panel = get(&d, "/teil/statuspanel?profil=papier", zeit);
+    assert!(panel.contains("Halt aktiv"));
+    assert!(panel.contains("Käufe gesperrt"));
+    assert!(statusklappe(&panel).is_none());
 
     abgleich(Some(ABGLEICH_OK), true)?;
     pruefe("Abgleich erfolgreich", true);
@@ -237,9 +361,13 @@ fn vorfall_mit_zwei_gatewaykonten_wird_nur_fuer_papier_aufgehoben() -> Result<()
     }
     assert!(stand_im_formular(&start).is_none());
     assert_eq!(start.matches("Not-Halt: Kontoverwechslung").count(), 1);
+    let statuspanel = || get(&d, "/teil/statuspanel?profil=papier", zeit);
+    assert!(statusklappe(&statuspanel()).is_none());
     pruefen(4002, papier)?;
     assert!(stand_im_formular(&get(&d, "/papier/", zeit)).is_none());
+    assert!(statusklappe(&statuspanel()).is_none());
     pruefen(4001, echt)?;
+    assert!(statusklappe(&statuspanel()).is_some());
     let html = get(&d, "/papier/", zeit);
     let abdruck = stand_im_formular(&html).ok_or("Freigabeangebot")?;
     let ja = Attrappe {
@@ -252,6 +380,7 @@ fn vorfall_mit_zwei_gatewaykonten_wird_nur_fuer_papier_aufgehoben() -> Result<()
     );
     assert_eq!(status(&behandle(&d, &ja, &aufheben, zeit))?, 303);
     halt::pruefe(&daten, &daten)?;
+    assert!(statusklappe(&statuspanel()).is_none());
     assert!(halt::pruefe(&daten, &daten.join("echt")).is_err());
     let echt_seite = get(&d, "/echt/", zeit);
     assert!(

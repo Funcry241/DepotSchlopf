@@ -19,64 +19,112 @@ pub(super) fn get(d: &Dienst, a: &Anfrage) -> Option<Vec<u8>> {
     }
 }
 
-fn status(d: &Dienst) -> String {
+pub(super) enum Befund {
+    Offen,
+    Gut,
+    Eingriff,
+    Gesperrt,
+}
+
+pub(super) struct Bereichsstand {
+    pub(super) text: String,
+    pub(super) ziel: &'static str,
+    pub(super) befund: Befund,
+}
+
+impl Bereichsstand {
+    fn neu(text: impl Into<String>, ziel: &'static str, befund: Befund) -> Self {
+        Self {
+            text: text.into(),
+            ziel,
+            befund,
+        }
+    }
+
+    fn warnung(&self) -> &'static str {
+        if matches!(self.befund, Befund::Eingriff) {
+            " bereichswarnung"
+        } else {
+            ""
+        }
+    }
+}
+
+pub(super) fn bereichsstaende(d: &Dienst) -> (Bereichsstand, Bereichsstand) {
+    use Befund::{Eingriff, Gesperrt, Gut, Offen};
     let daten = d.wurzel.join("daten");
-    let (datenstand, datenwarnung, papierfreigabe) = {
+    let papierfreigabe = {
         let zustand = d.sperre();
-        let (stand, warnung) = if zustand.lage_veraltet {
+        !zustand.lage_veraltet
+            && zustand
+                .lage
+                .as_ref()
+                .is_some_and(|lage| lage.bild.papierfreigabe_offen)
+    };
+    let abgleich = ibkr_abgleich::anzeigestand(d);
+    let papier = if let Anzeigenstand::Bereichshalt(grund) = &abgleich {
+        Bereichsstand::neu(
+            format!("Papier-Halt prüfen · {grund}"),
+            "/papier/#bereichshalt",
+            Eingriff,
+        )
+    } else if abgleich.eingriff()
+        && let Some((_, meldung, (pfad, _))) = abgleich.meldung()
+    {
+        Bereichsstand::neu(meldung, pfad, Eingriff)
+    } else if papierfreigabe {
+        Bereichsstand::neu(
+            "Papierfreigabe prüfen",
+            "/papier/einrichtung#papierfreigabe",
+            Eingriff,
+        )
+    } else if let Some((_, meldung, (pfad, _))) = abgleich.meldung() {
+        let befund = if matches!(abgleich, Anzeigenstand::Erfolgreich(_)) {
+            Gut
+        } else {
+            Offen
+        };
+        Bereichsstand::neu(meldung, pfad, befund)
+    } else if ibkr_papier::konto(d).is_some() {
+        Bereichsstand::neu("Papierkonto zugeordnet", "/papier/", Offen)
+    } else {
+        Bereichsstand::neu("Papierkonto nicht eingerichtet", "/papier/", Offen)
+    };
+    let echt = if let Err(grund) = bereichshalt::pruefe(&daten, &daten.join("echt")) {
+        Bereichsstand::neu(grund, "/echt/", Eingriff)
+    } else {
+        match Bereich::<Echt>::laden(&daten) {
+            Ok(Some(_)) => Bereichsstand::neu("Handel noch nicht freigegeben", "/echt/", Gesperrt),
+            Ok(None) => Bereichsstand::neu("Echtgeld nicht eingerichtet", "/echt/", Offen),
+            Err(_) => Bereichsstand::neu("Echtkonto nicht lesbar", "/echt/", Eingriff),
+        }
+    };
+    (papier, echt)
+}
+
+fn status(d: &Dienst) -> String {
+    let (datenstand, datenwarnung) = {
+        let zustand = d.sperre();
+        if zustand.lage_veraltet {
             ("Datenstand veraltet", " bereichswarnung")
         } else if zustand.lage.is_some() {
             ("Datenstand verfügbar", "")
         } else {
             ("Datenstand fehlt", "")
-        };
-        let freigabe = !zustand.lage_veraltet
-            && zustand
-                .lage
-                .as_ref()
-                .is_some_and(|lage| lage.bild.papierfreigabe_offen);
-        (stand, warnung, freigabe)
+        }
     };
-    let abgleich = ibkr_abgleich::anzeigestand(d);
-    let (papierstand, papierpfad, papierwarnung) =
-        if let Anzeigenstand::Bereichshalt(grund) = &abgleich {
-            (
-                format!("Papier-Halt prüfen · {}", maskiere(grund)),
-                "/papier/#bereichshalt",
-                " bereichswarnung",
-            )
-        } else if abgleich.eingriff()
-            && let Some((_, meldung, (pfad, _))) = abgleich.meldung()
-        {
-            (maskiere(&meldung), pfad, " bereichswarnung")
-        } else if papierfreigabe {
-            (
-                "Papierfreigabe prüfen".into(),
-                "/papier/einrichtung#papierfreigabe",
-                " bereichswarnung",
-            )
-        } else if let Some((_, meldung, (pfad, _))) = abgleich.meldung() {
-            (maskiere(&meldung), pfad, "")
-        } else if ibkr_papier::konto(d).is_some() {
-            ("Papierkonto zugeordnet".into(), "/papier/", "")
-        } else {
-            ("Papierkonto nicht eingerichtet".into(), "/papier/", "")
-        };
-    let (echtstand, echtwarnung) =
-        if let Err(grund) = bereichshalt::pruefe(&daten, &daten.join("echt")) {
-            (maskiere(&grund), " bereichswarnung")
-        } else {
-            match Bereich::<Echt>::laden(&daten) {
-                Ok(Some(_)) => ("Handel noch nicht freigegeben".into(), ""),
-                Ok(None) => ("Echtgeld nicht eingerichtet".into(), ""),
-                Err(_) => ("Echtkonto nicht lesbar".into(), " bereichswarnung"),
-            }
-        };
+    let (papier, echt) = bereichsstaende(d);
     format!(
         "<ul class=\"bereichsliste\">\
          <li class=\"bereichszeile{datenwarnung}\"><a href=\"/einrichtung#quellen\">Datenbasis</a> · {datenstand}</li>\
-         <li class=\"bereichszeile papierzeile{papierwarnung}\"><a href=\"{papierpfad}\">Papiergeld</a> · {papierstand}</li>\
-         <li class=\"bereichszeile{echtwarnung}\"><a href=\"/echt/\">Echtgeld</a> · {echtstand}</li></ul>"
+         <li class=\"bereichszeile papierzeile{}\"><a href=\"{}\">Papiergeld</a> · {}</li>\
+         <li class=\"bereichszeile{}\"><a href=\"{}\">Echtgeld</a> · {}</li></ul>",
+        papier.warnung(),
+        papier.ziel,
+        maskiere(&papier.text),
+        echt.warnung(),
+        echt.ziel,
+        maskiere(&echt.text),
     )
 }
 
