@@ -1,0 +1,5 @@
+klasse: DokuOnly
+zweck: Schlüsselwahl und Nachweise für die technische D3-Abnahme festhalten
+pfade:
+docs/ARCHITEKTUR.md
+docs/d3-abnahmeliste.md
