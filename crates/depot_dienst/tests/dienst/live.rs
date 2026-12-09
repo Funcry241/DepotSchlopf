@@ -1093,6 +1093,57 @@ fn konsole_stil_hell_dunkel() -> Result<(), String> {
 }
 
 #[test]
+fn ruhegarten_liefert_das_gepruefte_webp_und_aendert_keine_daten() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let d = dienst(wurzel.clone(), false);
+    let vorher = dateien(&wurzel)?;
+    let zeit = donnerstag(12, 0)?;
+    let umwelt = Attrappe::default();
+    let pfad = "/ruhegarten.webp";
+
+    let abruf = anfrage("GET", pfad, &[("Host", HOST)], "");
+    let antwort = behandle(&d, &umwelt, &abruf, zeit);
+    assert_eq!(status(&antwort)?, 200);
+    let trennung = some(
+        antwort.windows(4).position(|w| w == b"\r\n\r\n"),
+        "HTTP-Kopf des Ruhegartenbildes",
+    )?;
+    let (kopf, webp) = some(
+        antwort.split_at_checked(trennung.saturating_add(4)),
+        "HTTP-Rumpf des Ruhegartenbildes",
+    )?;
+    let kopf = std::str::from_utf8(kopf).map_err(|e| e.to_string())?;
+    for zeile in [
+        "Content-Type: image/webp",
+        "Cache-Control: no-store",
+        "Content-Security-Policy: default-src 'none'; script-src 'self'; \
+         style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; \
+         frame-ancestors 'none'; base-uri 'none'",
+    ] {
+        assert!(
+            kopf.lines().any(|tatsaechlich| tatsaechlich == zeile),
+            "{zeile}"
+        );
+    }
+    assert!(webp.starts_with(b"RIFF"));
+    assert_eq!(webp.get(8..12), Some(b"WEBP".as_slice()));
+    assert_eq!(webp.len(), 542_784);
+    assert_eq!(
+        depot_kern::abdruck::sha256_hex(webp),
+        "46815b647882ebb74d6ffe2fd4de41aebbc197c74bd7013c6106a2a5b4497212"
+    );
+
+    let post = formular_post(pfad, &format!("t={TOKEN}"));
+    let antwort = behandle(&d, &umwelt, &post, zeit);
+    assert!(matches!(status(&antwort)?, 404 | 405));
+    assert!(!text(&antwort).contains("Content-Type: image/webp"));
+    assert!(wartend(&d).is_empty());
+    assert_eq!(dateien(&wurzel)?, vorher);
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[test]
 fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let antwort = get(&d, "/app.js", donnerstag(12, 0)?);
@@ -1100,7 +1151,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "527e72bd4b77dc006032911b82904ba7c062bca4eba576145e0f9d6ae550cd4d"
+        "2851be91ee977bc547714c08221f54983adee78ae82e84cf1c6d227b9bc18307"
     );
     Ok(())
 }

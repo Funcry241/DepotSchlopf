@@ -1279,3 +1279,828 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
 
   aktualisieren();
 })();
+
+// Dekoration für unberührte Leseansichten. Der Atlas wird erst im Leerlauf geladen.
+(function ruhegarten() {
+  if (typeof window.createImageBitmap !== "function" || typeof window.Element?.prototype.animate !== "function") {
+    return;
+  }
+  const leseansichten = [
+    "/", "/papier", "/papier/", "/echt", "/echt/", "/depot", "/papier/depot",
+    "/echt/depot", "/gespraeche", "/papier/gespraeche", "/echt/gespraeche",
+    "/neuroschlopf", "/papier/neuroschlopf"
+  ];
+  if (!leseansichten.includes(window.location.pathname) || !document.getElementById("statuspanel")) {
+    return;
+  }
+  const ruhezeit = 60_000;
+  const bewegung = matchMedia("(prefers-reduced-motion: reduce)");
+  const warnungen = ".banner:not([hidden]), .bereichswarnung, .meldung.halt, "
+    + "#neuverbinden:not([hidden]), #herz[data-zustand='halt'], [role='alert']:not([hidden])";
+  const haltlampen = "#statuslampe-halt.statuslampe--halt, #statuslampe-nothalt.statuslampe--halt";
+  let letzteEingabe = performance.now();
+  let wecker = null;
+  let versuch = null;
+
+  function erlaubt() {
+    const fokus = document.activeElement;
+    return !document.hidden && !bewegung.matches
+      && (fokus === document.body || fokus?.matches("a[href]"))
+      && !["#not-halt", "#bereichshalt"].includes(location.hash)
+      && !document.querySelector("dialog[open], [aria-modal='true']:not([hidden]), [aria-busy='true']")
+      && !document.querySelector(warnungen + ", " + haltlampen);
+  }
+
+  function lampenstand() {
+    return Array.from(document.querySelectorAll("#statuspanel .statuslampe"), lampe =>
+      [lampe.id, lampe.className, lampe.querySelector(".statuslampe-wert")?.textContent,
+        lampe.querySelector("summary")?.title].join("\u0000")
+    ).join("\u0001");
+  }
+
+  function plane() {
+    if (wecker === null && !versuch && !document.hidden && !bewegung.matches) {
+      wecker = setTimeout(starte, Math.max(0, letzteEingabe + ruhezeit - performance.now()));
+    }
+  }
+
+  function abbauen() {
+    if (!versuch) { return; }
+    const { abruf, beobachter, szene } = versuch;
+    versuch = null;
+    beobachter.disconnect();
+    abruf.abort();
+    szene.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
+    szene.remove();
+    szene.querySelectorAll("canvas").forEach(flaeche => { flaeche.width = flaeche.height = 0; });
+  }
+
+  function aufwecken() {
+    letzteEingabe = performance.now();
+    abbauen();
+    plane();
+  }
+
+  function pausieren() {
+    clearTimeout(wecker);
+    wecker = null;
+    abbauen();
+  }
+
+  async function starte() {
+    wecker = null;
+    if (performance.now() - letzteEingabe < ruhezeit) { plane(); return; }
+    if (!erlaubt()) { return; }
+
+    const abruf = new AbortController();
+    const status = lampenstand();
+    const szene = document.createElement("div");
+    szene.className = "ruhegarten";
+    szene.setAttribute("data-ruhegarten", "");
+    szene.setAttribute("aria-hidden", "true");
+    const beobachter = new MutationObserver(aenderungen => {
+      if (aenderungen.every(aenderung => szene.contains(aenderung.target))) { return; }
+      if (!erlaubt() || lampenstand() !== status) { aufwecken(); }
+    });
+    versuch = { abruf, beobachter, szene };
+    beobachter.observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributeFilter: ["aria-busy", "aria-modal", "class", "data-zustand", "hidden", "open", "title"]
+    });
+
+    let atlas;
+    try {
+      const antwort = await fetch("/ruhegarten.webp", {
+        credentials: "omit", mode: "same-origin", redirect: "error", signal: abruf.signal
+      });
+      if (!antwort.ok) { return; }
+      const bild = await antwort.blob();
+      if (abruf.signal.aborted || bild.type !== "image/webp" || bild.size !== 542_784) { return; }
+      atlas = await createImageBitmap(bild);
+      if (abruf.signal.aborted || !erlaubt() || lampenstand() !== status
+          || atlas.width !== 2984 || atlas.height !== 861) { return; }
+      gestalte(szene, atlas, wurfel(), abruf.signal);
+      document.body.append(szene);
+      szene.querySelector(".ruhegarten-decke").getAnimations()[0]?.addEventListener("finish", () => {
+        verdichteLaub(szene, true);
+      }, { once: true, signal: abruf.signal });
+    } catch (_) {
+      // Der Dienst bleibt bei einem fehlenden oder unlesbaren Atlas bedienbar.
+    } finally {
+      if (atlas) { atlas.close(); }
+      if (!szene.isConnected && versuch?.abruf === abruf) { abbauen(); }
+    }
+  }
+
+  function wurfel() {
+    let stand = crypto.getRandomValues(new Uint32Array(1))[0];
+    return () => {
+      stand = (stand + 0x6d2b79f5) | 0;
+      let zahl = Math.imul(stand ^ (stand >>> 15), stand | 1);
+      zahl = (zahl + Math.imul(zahl ^ (zahl >>> 7), zahl | 61)) ^ zahl;
+      return ((zahl ^ (zahl >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function ausschnitt(atlas, [x, y, breite, hoehe], farbe) {
+    const flaeche = document.createElement("canvas");
+    flaeche.width = breite;
+    flaeche.height = hoehe;
+    const pinsel = flaeche.getContext("2d");
+    if (farbe) { pinsel.filter = farbe; }
+    pinsel.drawImage(atlas, x, y, breite, hoehe, 0, 0, breite, hoehe);
+    return flaeche;
+  }
+
+  function zeichneLaub(pinsel, knoten) {
+    const stil = getComputedStyle(knoten);
+    const opacity = Number(stil.opacity);
+    if (!opacity) { return; }
+    const breite = parseFloat(stil.width);
+    const hoehe = parseFloat(stil.height);
+    const [ursprungX, ursprungY] = stil.transformOrigin.split(" ").map(parseFloat);
+    pinsel.save();
+    pinsel.globalAlpha *= opacity;
+    pinsel.translate(knoten.offsetLeft, knoten.offsetTop);
+    if (stil.transform !== "none") {
+      const m = new DOMMatrixReadOnly(stil.transform);
+      pinsel.translate(ursprungX, ursprungY);
+      pinsel.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+      pinsel.translate(-ursprungX, -ursprungY);
+    }
+    if (knoten instanceof HTMLCanvasElement) {
+      if (stil.objectFit === "cover") {
+        const faktor = Math.max(breite / knoten.width, hoehe / knoten.height);
+        const [x, y] = stil.objectPosition.split(" ").map(wert => parseFloat(wert) / 100);
+        const w = knoten.width * faktor;
+        const h = knoten.height * faktor;
+        pinsel.drawImage(knoten, (breite - w) * x, (hoehe - h) * y, w, h);
+      } else {
+        pinsel.drawImage(knoten, 0, 0, breite, hoehe);
+      }
+    } else {
+      Array.from(knoten.children).forEach(kind => zeichneLaub(pinsel, kind));
+    }
+    pinsel.restore();
+  }
+
+  function verdichteLaub(szene, mitDecke) {
+    if (!szene.isConnected) { return; }
+    const pflanzen = [];
+    const selektor = ".ruhegarten-trieb, .ruhegarten-ranke, .ruhegarten-flach"
+      + (mitDecke ? ", .ruhegarten-decke" : "");
+    for (const knoten of szene.children) {
+      if (!knoten.matches(selektor)) { continue; }
+      if (knoten.getAnimations({ subtree: true }).some(a => a.playState !== "finished")) { break; }
+      pflanzen.push(knoten);
+    }
+    if (pflanzen.length < 2) { return; }
+
+    // Fertige Flächen einmal zusammensetzen. Beim nächsten bewegten Tier
+    // muss der Compositor die überlappenden Blätter nicht erneut mischen.
+    const flaeche = document.createElement("canvas");
+    flaeche.className = "ruhegarten-flach";
+    const massstab = Math.min(devicePixelRatio, 1.5, Math.sqrt(2_100_000 / (innerWidth * innerHeight)));
+    flaeche.width = Math.max(1, Math.round(innerWidth * massstab));
+    flaeche.height = Math.max(1, Math.round(innerHeight * massstab));
+    const pinsel = flaeche.getContext("2d");
+    if (!pinsel) { return; }
+    pinsel.scale(flaeche.width / innerWidth, flaeche.height / innerHeight);
+    pflanzen.forEach(knoten => zeichneLaub(pinsel, knoten));
+    szene.insertBefore(flaeche, pflanzen[0]);
+    pflanzen.forEach(knoten => {
+      knoten.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
+      const bilder = knoten instanceof HTMLCanvasElement ? [knoten] : knoten.querySelectorAll("canvas");
+      bilder.forEach(bild => { bild.width = bild.height = 0; });
+      knoten.remove();
+    });
+  }
+
+  const sprites = {
+    laubdecke: [4, 4, 840, 560],
+    efeu3: [848, 4, 318, 428],
+    efeu1: [1170, 4, 352, 413],
+    efeu2: [1526, 4, 352, 410],
+    weinlaub: [1882, 4, 280, 272],
+    orange: [2166, 4, 170, 191],
+    zitrone: [2340, 4, 170, 185],
+    gurke: [2514, 4, 170, 179],
+    mandarine: [2688, 4, 170, 171],
+    himbeere: [4, 568, 170, 150],
+    paprika: [178, 568, 170, 149],
+    trieb: [352, 568, 134, 146],
+    capybara_stand: [490, 568, 248, 135],
+    capybara: [4, 722, 2976, 135],
+    falter2: [2862, 4, 81, 82],
+    falter: [742, 568, 82, 77],
+    libelle: [828, 568, 104, 76],
+    libelle2: [936, 568, 104, 76],
+    hummel: [1044, 568, 64, 51],
+    ente: [1112, 568, 50, 48],
+    schnecke: [1166, 568, 76, 40],
+    kaefer: [1246, 568, 54, 38],
+  };
+
+  function rahmenpunkt(zufall) {
+    const panel = document.getElementById("statuspanel").getBoundingClientRect();
+    const sichtbar = panel.bottom >= 0 && panel.bottom < innerHeight - 24;
+    return sichtbar ? {
+      x: panel.left + panel.width * (0.23 + zufall() * 0.53),
+      y: panel.bottom - 3
+    } : {
+      x: innerWidth * (0.2 + zufall() * 0.62),
+      y: 0
+    };
+  }
+
+  function reifendeFrucht(atlas, sorte, zeit, zufall) {
+    const ast = document.createElement("div");
+    ast.className = "ruhegarten-frucht";
+    ast.style.left = (27 + zufall() * 29) + "%";
+    ast.style.top = (36 + zufall() * 27) + "%";
+    ast.style.setProperty("--garten-beginn", zeit + "s");
+    ast.style.setProperty("--garten-neigung", "0deg");
+    const farbwechsel = {
+      gurke: "saturate(.6) brightness(1.13)",
+      zitrone: "hue-rotate(27deg)",
+      orange: "hue-rotate(66deg) saturate(.8)",
+      mandarine: "hue-rotate(61deg) saturate(.8)",
+      paprika: "hue-rotate(95deg) saturate(.7)",
+      himbeere: "hue-rotate(113deg) saturate(.68)"
+    };
+    const unreif = ausschnitt(atlas, sprites[sorte], farbwechsel[sorte]);
+    const reif = ausschnitt(atlas, sprites[sorte]);
+    reif.className = "ruhegarten-reif";
+    ast.append(unreif, reif);
+    return ast;
+  }
+
+  function pflanzen(szene, atlas, zufall) {
+    const decke = ausschnitt(atlas, sprites.laubdecke);
+    decke.className = "ruhegarten-decke";
+    decke.style.objectPosition = (32 + zufall() * 36) + "% 40%";
+    decke.style.setProperty("--garten-spiegel", zufall() < 0.5 ? "-1" : "1");
+    szene.append(decke);
+
+    const punkt = rahmenpunkt(zufall);
+    const trieb = ausschnitt(atlas, sprites.trieb);
+    trieb.className = "ruhegarten-trieb";
+    trieb.style.left = punkt.x + "px";
+    trieb.style.top = punkt.y + "px";
+    trieb.style.setProperty("--garten-neigung", (-11 + zufall() * 22) + "deg");
+    szene.append(trieb);
+
+    const efeu = ["efeu1", "efeu2", "efeu3", "weinlaub"];
+    const fruechte = ["mandarine", "zitrone", "gurke", "orange", "paprika", "himbeere"];
+    const spitzen = [];
+    // Ankerpunkt und Breite in Prozent, danach Auftritt, Wachstum und Neigung.
+    const ranken = [
+      [-7, -9, 36, 90, 150, -13], [32, -19, 34, 128, 180, 9], [69, -11, 37, 151, 196, -7],
+      [-13, 30, 39, 197, 194, 31], [78, 20, 42, 226, 190, -41], [11, 19, 35, 249, 265, -21],
+      [56, 22, 38, 282, 225, 15], [-10, 65, 40, 350, 190, 26], [72, 61, 43, 376, 191, -30],
+      [7, 52, 37, 425, 218, -8], [46, 60, 35, 455, 211, 16], [25, 27, 38, 493, 224, 8]
+    ];
+    ranken.forEach(([links, oben, breite, beginn, dauer, neigung], index) => {
+      const ranke = document.createElement("div");
+      ranke.className = "ruhegarten-ranke";
+      if (index < 5) { ranke.classList.add("ruhegarten-wind"); }
+      const x = links + zufall() * 12 - 6;
+      const y = oben + zufall() * 11 - 5;
+      const w = breite + zufall() * 8 - 3;
+      const start = beginn + zufall() * 20;
+      const winkel = neigung + zufall() * 12 - 6;
+      ranke.style.left = x + "%";
+      ranke.style.top = y + "%";
+      ranke.style.width = w + "%";
+      ranke.style.setProperty("--garten-beginn", start + "s");
+      ranke.style.setProperty("--garten-dauer", dauer + "s");
+      ranke.style.setProperty("--garten-neigung", winkel + "deg");
+      ranke.style.setProperty("--garten-wind", (8 + zufall() * 6) + "s");
+      const art = efeu[Math.floor(zufall() * efeu.length)];
+      const spiegel = zufall() < 0.5;
+      const blatt = ausschnitt(atlas, sprites[art]);
+      if (spiegel) { blatt.style.transform = "scaleX(-1)"; }
+      ranke.append(blatt);
+      if (index >= 2 && index < 8) {
+        const sorte = fruechte.splice(Math.floor(zufall() * fruechte.length), 1)[0];
+        ranke.append(reifendeFrucht(atlas, sorte, beginn + 113 + zufall() * 30, zufall));
+      }
+      szene.append(ranke);
+      if (index >= 2 && index <= 8) {
+        spitzen.push(...blattspitzen(art, x, y, w, winkel, spiegel, start + dauer + 28));
+      }
+    });
+    return spitzen;
+  }
+
+  function kleintier(szene, atlas, art, breite, links, oben) {
+    const tier = document.createElement("div");
+    tier.className = "ruhegarten-kleintier";
+    tier.dataset.art = art;
+    Object.assign(tier.style, { width: breite + "px", left: links, top: oben });
+    tier.append(ausschnitt(atlas, sprites[art]));
+    szene.append(tier);
+    return tier;
+  }
+
+  function kleintiere(szene, atlas, zufall) {
+    const lampen = document.querySelectorAll("#statuspanel .statuslampe-licht");
+    const linse = lampen[Math.floor(zufall() * lampen.length)]?.getBoundingClientRect();
+    if (linse && linse.top >= 0 && linse.bottom < innerHeight) {
+      const kaefer = kleintier(szene, atlas, "kaefer", 13, (linse.left - 19) + "px", (linse.top - 9) + "px");
+      kaefer.animate([
+        { opacity: 0, transform: "translate(-18px,-8px) rotate(15deg)" },
+        { opacity: 1, transform: "translate(0,-6px) rotate(19deg)", offset: 0.19 },
+        { opacity: 1, transform: "translate(16px,-9px) rotate(2deg)", offset: 0.46 },
+        { opacity: 1, transform: "translate(31px,3px) rotate(54deg)", offset: 0.74 },
+        { opacity: 0, transform: "translate(24px,24px) rotate(109deg)" }
+      ], { delay: 114_000, duration: 18_000, fill: "both", easing: "ease-in-out" });
+    }
+
+    const schnecke = kleintier(szene, atlas, "schnecke", 32, (8 + zufall() * 24) + "%", "93%");
+    schnecke.animate([
+      { opacity: 0, transform: "translateX(-1vw)" },
+      { opacity: 1, transform: "translateX(5vw)", offset: 0.26 },
+      { opacity: 1, transform: "translateX(15vw)", offset: 0.78 },
+      { opacity: 0, transform: "translateX(20vw)" }
+    ], { delay: 416_000 + zufall() * 72_000, duration: 57_000, fill: "both" });
+
+    const los = zufall();
+    const flieger = los < 0.12 ? "libelle" : los < 0.63 ? "falter" : "hummel";
+    const tier = kleintier(szene, atlas, flieger, flieger === "libelle" ? 51 : 31, "-7vw", "67%");
+    const flug = tier.animate([
+      { transform: "translate(0,0) rotate(-8deg)" },
+      { transform: "translate(28vw,-13vh) rotate(-16deg)", offset: 0.29, easing: "ease-out" },
+      { transform: "translate(46vw,-30vh) rotate(4deg)", offset: 0.48 },
+      { transform: "translate(46vw,-30vh) rotate(4deg)", offset: 0.59, easing: "ease-in" },
+      { transform: "translate(73vw,-19vh) rotate(13deg)", offset: 0.78 },
+      { transform: "translate(119vw,-36vh) rotate(-9deg)" }
+    ], {
+      delay: 520_000 + zufall() * 136_000, duration: flieger === "libelle" ? 11_000 : 18_000,
+      fill: "both", easing: "ease-in-out"
+    });
+    const zweitePose = sprites[flieger + "2"];
+    if (zweitePose) {
+      const wechsel = ausschnitt(atlas, zweitePose);
+      wechsel.className = "ruhegarten-fluegelschlag";
+      tier.append(wechsel);
+      const { delay, duration } = flug.effect.getTiming();
+      const takt = flieger === "libelle" ? 76 : 182;
+      wechsel.animate([{ opacity: 0 }, { opacity: 1 }], {
+        delay, duration: takt, iterations: Math.floor(duration / takt),
+        easing: "steps(1,start)", direction: "alternate"
+      });
+    }
+  }
+
+  function capybaraQuerung(tier, gang, stand, ente, weg, takt, halt) {
+    var gesamt = takt.duration;
+    var laufanteil = (weg.laufzeit + (halt ? halt.dauer : 0)) / gesamt;
+    var bewegung = [{ transform: weg.von, offset: 0 }];
+    if (halt) {
+      bewegung.push(
+        { transform: halt.position, offset: halt.von },
+        { transform: halt.position, offset: halt.bis }
+      );
+    }
+    bewegung.push({ transform: weg.zum, offset: laufanteil }, { transform: weg.zum, offset: 1 });
+    var animationen = [tier.animate(bewegung, takt)];
+
+    var neutral = "translate3d(0,0,0)";
+    var streifenende = "translate3d(-100%,0,0)";
+    var wanderschritt = weg.laufzeit / weg.schritte;
+    var gangbilder = [];
+    var entenschritte = [];
+    var tief = "translate3d(-50%,-92%,0) rotate(-4deg)";
+    var hochEnte = "translate3d(-50%,-100%,0) rotate(3deg)";
+    for (var schritt = 0; schritt < weg.schritte; schritt++) {
+      if (halt && schritt === halt.schritt) {
+        gangbilder.push({ transform: neutral, offset: halt.von }, { transform: neutral, offset: halt.bis });
+      }
+      var versatz = halt && schritt >= halt.schritt ? halt.dauer : 0;
+      var von = (schritt * wanderschritt + versatz) / gesamt;
+      var bis = ((schritt + 1) * wanderschritt + versatz) / gesamt;
+      gangbilder.push(
+        { transform: neutral, offset: von, easing: "steps(" + weg.rahmenzahl + ", end)" },
+        { transform: streifenende, offset: bis }
+      );
+      if (ente) {
+        entenschritte.push(
+          { transform: tief, offset: von, easing: "ease-in-out" },
+          { transform: hochEnte, offset: (von + bis) / 2, easing: "ease-in-out" }
+        );
+      }
+    }
+    // Während der Pause hinter der Bildkante wechseln keine Gangbilder.
+    gangbilder.push({ transform: streifenende, offset: 1 });
+    animationen.push(gang.animate(gangbilder, takt));
+    if (stand && halt) {
+      var blende = 125 / gesamt;
+      var standbilder = [
+        { opacity: 0, offset: 0 }, { opacity: 0, offset: halt.von },
+        { opacity: 1, offset: halt.von + blende },
+        { opacity: 1, offset: halt.bis - blende }, { opacity: 0, offset: halt.bis },
+        { opacity: 0, offset: 1 }
+      ];
+      animationen.push(stand.animate(standbilder, takt));
+      var weiterschauen = standbilder.map(function (bild) {
+        return { opacity: 1 - bild.opacity, offset: bild.offset };
+      });
+      animationen.push(gang.animate(weiterschauen, takt));
+    }
+    if (ente) {
+      entenschritte.push(
+        { transform: tief, opacity: 1, offset: laufanteil },
+        { transform: tief, opacity: 0, offset: 1 }
+      );
+      animationen.push(ente.animate(entenschritte, { duration: gesamt, fill: "forwards" }));
+    }
+    return animationen;
+  }
+
+  function ersteCapybaraQuerung(tier, gang, stand, ente, weg, wiederholung, halt, startzeit) {
+    var animationsdauer = wiederholung.duration + (halt ? halt.dauer : 0);
+    var erste = capybaraQuerung(tier, gang, stand, null, weg, {
+      duration: animationsdauer, delay: startzeit, fill: "both"
+    }, halt);
+    erste[0].addEventListener("finish", function () {
+      if (!tier.isConnected) { return; }
+      erste.forEach(function (animation) { animation.cancel(); });
+      if (stand) { stand.remove(); }
+      if (ente) { ente.hidden = false; }
+      capybaraQuerung(tier, gang, null, ente, weg, wiederholung, null);
+    }, { once: true });
+  }
+
+  function capybaras(schicht, atlas, sprites, zufall) {
+    var ansicht = schicht.clientWidth || innerWidth;
+    var rahmenzahl = 12;
+    var bildreihe = sprites.capybara;
+    var bildbreite = bildreihe[2] / rahmenzahl;
+    var anzahl = ansicht >= 960 && zufall() < 0.42 ? 2 : 1;
+    var erstesErscheinen = 137000 + 71000 * zufall();
+    var erstesEnde;
+    var mitEnte = sprites.ente && zufall() < 0.2;
+
+    for (var i = 0; i < anzahl; i++) {
+      var tierbreite = Math.min(180, Math.max(86, ansicht * (0.117 + 0.034 * zufall())));
+      var tierhoehe = tierbreite * bildreihe[3] / bildbreite;
+      var richtung = zufall() < 0.5 ? 1 : -1;
+      var links = -tierbreite - 16;
+      var rechts = ansicht + 16;
+      var start = richtung === 1 ? links : rechts;
+      var ziel = richtung === 1 ? rechts : links;
+      // Ein Gangzyklus verschiebt den Körper um die Schrittlänge der
+      // Bildserie. So bleiben die aufgesetzten Pfoten möglichst ruhig.
+      var schritte = Math.max(1, Math.round((rechts - links) / (tierbreite * 0.22)));
+      var laufzeit = Math.min(60000, Math.max(25000, schritte * (760 + 210 * zufall())));
+      var gesamtdauer = laufzeit + 40000 + zufall() * 80000;
+      var startzeit = i === 0 ? erstesErscheinen : erstesEnde + 8000 + zufall() * 17000;
+      var weg = {
+        von: "translate3d(" + start + "px,0,0)", zum: "translate3d(" + ziel + "px,0,0)",
+        schritte: schritte, laufzeit: laufzeit, rahmenzahl: rahmenzahl
+      };
+
+      var tier = document.createElement("div");
+      tier.className = "ruhegarten-capybara";
+      Object.assign(tier.style, {
+        position: "absolute", left: "0", bottom: (2 + i * 7) + "px",
+        width: tierbreite + "px", height: tierhoehe + "px", pointerEvents: "none",
+        transform: weg.von
+      });
+      var figur = document.createElement("div");
+      Object.assign(figur.style, {
+        position: "absolute", inset: "0", transform: "scaleX(" + richtung + ")"
+      });
+      var schatten = document.createElement("div");
+      Object.assign(schatten.style, {
+        position: "absolute", inset: "auto 8% 0 7%", height: "12%",
+        background: "radial-gradient(ellipse, #10170dbc, #18211360 41%, transparent 72%)"
+      });
+      var clip = document.createElement("div");
+      Object.assign(clip.style, { position: "absolute", inset: "0", overflow: "hidden" });
+      var gang = ausschnitt(atlas, bildreihe);
+      gang.className = "ruhegarten-capybara-fell";
+      Object.assign(gang.style, {
+        position: "absolute", left: "0", top: "0", height: "100%",
+        width: (100 * rahmenzahl) + "%", maxWidth: "none"
+      });
+      clip.append(gang);
+      figur.append(schatten, clip);
+      var stand = null;
+      var halt = null;
+      if (i === 0 && sprites.capybara_stand) {
+        stand = ausschnitt(atlas, sprites.capybara_stand);
+        stand.className = "ruhegarten-capybara-stand";
+        Object.assign(stand.style, { position: "absolute", inset: "0", width: "100%", height: "100%", opacity: "0" });
+        figur.append(stand);
+        var dauer = 1800 + 700 * zufall();
+        var stoppschritt = Math.round(schritte * (0.42 + 0.13 * zufall()));
+        var zeitpunkt = laufzeit / schritte * stoppschritt;
+        var animationsdauer = gesamtdauer + dauer;
+        var standort = start + (ziel - start) * stoppschritt / schritte;
+        halt = {
+          dauer: dauer, schritt: stoppschritt, position: "translate3d(" + standort + "px,0,0)",
+          von: zeitpunkt / animationsdauer, bis: (zeitpunkt + dauer) / animationsdauer
+        };
+      }
+      var ente = null;
+      if (i === 0 && mitEnte) {
+        ente = ausschnitt(atlas, sprites.ente);
+        ente.className = "ruhegarten-capybara-ente";
+        ente.hidden = true;
+        Object.assign(ente.style, {
+          position: "absolute", width: "13%", height: "auto", left: "80.5%", top: "17%",
+          transformOrigin: "50% 91%"
+        });
+        figur.append(ente);
+      }
+      tier.append(figur);
+      schicht.append(tier);
+      var takt = { duration: gesamtdauer, delay: 0, iterations: Infinity, fill: "backwards" };
+      if (i === 0) { erstesEnde = startzeit + laufzeit + (halt ? halt.dauer : 0); }
+      if (stand || ente) {
+        ersteCapybaraQuerung(tier, gang, stand, ente, weg, takt, halt, startzeit);
+      } else {
+        takt.delay = startzeit;
+        capybaraQuerung(tier, gang, null, null, weg, takt, null);
+      }
+    }
+  }
+
+  function blattspitzen(art, x, y, breite, winkel, spiegel, fertig) {
+    // Am Foto vermessene Blattspitzen und daneben liegende Blattfarben.
+    const tipps = {
+      efeu1: [[.267, .966, "122 158 38"], [.668, .879, "146 168 27"]],
+      efeu2: [[.406, .983, "136 165 88"], [.151, .915, "126 157 21"]],
+      efeu3: [[.425, .988, "84 124 4"], [.786, .871, "161 185 56"]],
+      weinlaub: [[.836, .846, "98 122 1"], [.539, .827, "85 113 0"]]
+    };
+    const w = innerWidth * breite / 100;
+    const h = w * sprites[art][3] / sprites[art][2];
+    const rad = winkel * Math.PI / 180;
+    return tipps[art].map(([u, v, farbe]) => {
+      const quer = ((spiegel ? 1 - u : u) - .5) * w;
+      const tief = v * h;
+      return {
+        x: innerWidth * x / 100 + w / 2 + quer * Math.cos(rad) - tief * Math.sin(rad),
+        y: innerHeight * y / 100 + quer * Math.sin(rad) + tief * Math.cos(rad),
+        farbe, fertig
+      };
+    }).filter(spitze => spitze.x > 8 && spitze.x < innerWidth - 8
+      && spitze.y > 50 && spitze.y < innerHeight - 38);
+  }
+
+  function regenfenster(szene, zufall, spitze) {
+    const fenster = document.createElement("div");
+    fenster.className = "ruhegarten-regenfenster";
+    const breite = Math.min(110, innerWidth * .40);
+    const hoehe = Math.min(146, innerHeight * .30);
+    const x = spitze?.x ?? innerWidth * (.32 + zufall() * .28);
+    const y = spitze ? spitze.y + 18 : innerHeight * (.32 + zufall() * .24);
+    Object.assign(fenster.style, {
+      width: breite + "px", height: hoehe + "px",
+      left: Math.round(x - breite / 2) + "px",
+      top: Math.round(y - hoehe / 2) + "px"
+    });
+    szene.append(fenster);
+    return { fenster, breite, hoehe };
+  }
+
+  function regenlage({ fenster, breite, hoehe }, wind, nah, zufall) {
+    // Gleicher Seitenwind, verschiedene Endgeschwindigkeiten in m/s.
+    const fall = nah ? 6.7 : 4.3;
+    const projektion = nah ? 139 : 94;
+    const neigung = wind / fall;
+    const rand = Math.ceil(hoehe * Math.abs(neigung) + 10);
+    const periode = Math.max(78, Math.ceil(hoehe * .74));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil((breite + rand * 2) / 2);
+    canvas.height = Math.ceil((hoehe + periode) / 2);
+    const pinsel = canvas.getContext("2d");
+    const halbePeriode = periode / 2;
+    const tempo = fall * projektion;
+    const striche = nah ? 21 : 18;
+    for (let i = 0; i < striche; i++) {
+      const x = zufall() * canvas.width;
+      const y = zufall() * halbePeriode;
+      // Die Streifenlänge entspricht dem Weg während kurzer Belichtung.
+      const spur = tempo * (.011 + zufall() * .016) / 2;
+      const alpha = (nah ? .42 : .24) + zufall() * (nah ? .55 : .48);
+      const farbe = "rgb(235 248 255 / " + alpha + ")";
+      pinsel.lineWidth = (nah ? .69 : .39) + zufall() * .3;
+      for (let versatz = y - halbePeriode; versatz < canvas.height; versatz += halbePeriode) {
+        const schein = pinsel.createLinearGradient(0, versatz, 0, versatz + spur);
+        schein.addColorStop(0, "transparent");
+        schein.addColorStop(.37, "rgb(228 246 252 / " + alpha * .38 + ")");
+        schein.addColorStop(.82, farbe);
+        schein.addColorStop(1, "transparent");
+        pinsel.strokeStyle = schein;
+        pinsel.beginPath();
+        pinsel.moveTo(x, versatz);
+        pinsel.lineTo(x, versatz + spur);
+        pinsel.stroke();
+      }
+    }
+
+    const lage = document.createElement("div");
+    lage.className = "ruhegarten-regenlage";
+    lage.style.transform = "skewX(" + Math.atan(neigung) + "rad)";
+    Object.assign(canvas.style, {
+      width: (canvas.width * 2) + "px", height: (canvas.height * 2) + "px",
+      left: -rand + "px", top: -periode + "px"
+    });
+    lage.append(canvas);
+    fenster.append(lage);
+    const umlauf = periode / tempo * 1000;
+    const bilder = Math.max(2, Math.round(umlauf * 30 / 1000));
+    canvas.animate(
+      [{ transform: "translateY(0)" }, { transform: "translateY(" + periode + "px)" }],
+      { duration: umlauf, easing: "steps(" + bilder + ",end)", iterations: Infinity }
+    );
+    return lage;
+  }
+
+  function regenblende(lage, deckkraft, fertig) {
+    const vorher = Number(getComputedStyle(lage).opacity);
+    lage.getAnimations().forEach(animation => animation.cancel());
+    lage.style.opacity = deckkraft;
+    const blende = lage.animate([{ opacity: vorher }, { opacity: deckkraft }], {
+      duration: 9_000, easing: "ease-in-out"
+    });
+    if (fertig) { blende.addEventListener("finish", fertig, { once: true }); }
+  }
+
+  function blattwasser(szene, spitze, regenrate, zufall) {
+    // Tropfengewicht beim Ablösen nach effektiver Kontaktlinie und
+    // Oberflächenspannung. Zufluss = Regenhöhe pro Zeit mal Blattfläche.
+    const g = 9.81;
+    const wasserdichte = 998;
+    const spannung = .0728;
+    const haftung = .0008 + zufall() * .0006;
+    const volumen = 2 * Math.PI * haftung * spannung / (wasserdichte * g);
+    const durchmesser = 2 * Math.cbrt(3 * volumen / (4 * Math.PI));
+    const sammeln = 1000 * volumen / (regenrate / 3_600_000 * (.003 + zufall() * .004));
+    const projektion = Math.min(1550, 900 + innerWidth * .45);
+    const fallweg = Math.min(innerHeight - spitze.y - 8, 43 + zufall() * 49);
+    // Die Fallbahn bleibt parabelförmig und wird in leichter Zeitlupe abgespielt.
+    const fallDauer = Math.sqrt(2 * fallweg / (g * projektion)) * 2600;
+    const warten = 1500 + zufall() * 5600;
+    const dauer = sammeln + fallDauer + warten;
+    const amBlatt = sammeln / dauer;
+    const unten = (sammeln + fallDauer) / dauer;
+
+    const tropfen = document.createElement("span");
+    tropfen.className = "ruhegarten-tropfen";
+    tropfen.setAttribute("data-ruhegarten-tropfen", "");
+    Object.assign(tropfen.style, {
+      left: spitze.x + "px", top: spitze.y + "px",
+      width: durchmesser * projektion + "px",
+      height: durchmesser * projektion * 1.18 + "px"
+    });
+    tropfen.style.setProperty("--garten-brechung", "rgb(" + spitze.farbe + " / .86)");
+    szene.append(tropfen);
+    tropfen.animate([
+      { opacity: 0, transform: "translateX(-50%) scale(.12)", offset: 0, easing: "ease-out" },
+      { opacity: .76, transform: "translateX(-50%) scale(.62)", offset: amBlatt * .3, easing: "ease-out" },
+      { opacity: 1, transform: "translateX(-50%) scale(1,1.08)", offset: amBlatt,
+        easing: "cubic-bezier(.333,0,.667,.333)" },
+      { opacity: 0, transform: "translate(-50%," + fallweg + "px) scale(.92)", offset: unten },
+      { opacity: 0, transform: "translate(-50%," + fallweg + "px) scale(.92)", offset: 1 }
+    ], { duration: dauer, delay: zufall() * 4300, fill: "backwards", iterations: Infinity });
+    return tropfen;
+  }
+
+  function tierpause(streifen, pausiert) {
+    if (pausiert) {
+      const blende = streifen.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2200, fill: "forwards" });
+      blende.addEventListener("finish", () => {
+        if (!streifen.isConnected) { return; }
+        blende.cancel();
+        streifen.getAnimations({ subtree: true }).forEach(animation => animation.pause());
+        streifen.hidden = true;
+      }, { once: true });
+    } else {
+      streifen.hidden = false;
+      streifen.getAnimations({ subtree: true }).forEach(animation => animation.play());
+      streifen.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 2400 });
+    }
+  }
+
+  function planeRegen(szene, laufstreifen, spitzen, zufall, signal) {
+    // Die gerenderte Laubdeckung wurde an fünf Seeds pro Ansicht gemessen.
+    // Die schmale und hohe Ansicht wird später dicht als eine breite.
+    const breit = Math.min(1, Math.max(0, innerWidth / innerHeight - .5));
+    const niesel = Math.round(706 - 170 * breit) * 1000;
+    const dichter = Math.round(753 - 55 * breit) * 1000;
+    const schauer = 843_000 + Math.round(zufall() * 16_000);
+    const feucht = zufall() >= .27;
+    const kräftig = zufall() < .72;
+    const wind = (.53 + zufall() * .94) * (zufall() < .5 ? -1 : 1);
+    const ende = schauer + (kräftig ? 52_000 + zufall() * 32_000 : 110_000 + zufall() * 145_000);
+    let tropfen;
+    let lichtstelle;
+    let fenster;
+    let fern;
+    let nah;
+    const timer = [];
+    const spaeter = (zeit, arbeit) => timer.push(setTimeout(() => {
+      if (szene.isConnected && !signal.aborted) { arbeit(); }
+    }, zeit));
+    signal.addEventListener("abort", () => timer.forEach(id => clearTimeout(id)), { once: true });
+
+    function phase(deckung, regen) {
+      szene.dataset.ruhegartenDeckung = String(deckung);
+      szene.dataset.ruhegartenRegen = String(regen);
+    }
+    function tropfstelle(zeit, rate) {
+      const frei = spitzen.filter(spitze => spitze.fertig * 1000 <= zeit
+        && (!lichtstelle || Math.hypot(lichtstelle.x - spitze.x, lichtstelle.y - spitze.y) < 48));
+      if (!frei.length) { return; }
+      if (tropfen) {
+        tropfen.getAnimations().forEach(animation => animation.cancel());
+        tropfen.remove();
+      }
+      const spitze = frei[Math.floor(zufall() * frei.length)];
+      tropfen = blattwasser(szene, spitze, rate, zufall);
+    }
+
+    phase(0, 0);
+    spaeter(niesel, () => {
+      phase(50, feucht ? 1 : 0);
+      if (!feucht) { return; }
+      verdichteLaub(szene, false);
+      const spitzenImLicht = spitzen.filter(spitze => spitze.fertig * 1000 <= niesel
+        && spitze.x > 65 && spitze.x < innerWidth - 65 && spitze.y < innerHeight - 98);
+      lichtstelle = spitzenImLicht[Math.floor(zufall() * spitzenImLicht.length)];
+      fenster = regenfenster(szene, zufall, lichtstelle);
+      fern = regenlage(fenster, wind, false, zufall);
+      regenblende(fern, .42);
+      tropfstelle(niesel, 2.4);
+    });
+    spaeter(dichter, () => {
+      phase(70, feucht ? 2 : 0);
+      if (!feucht) { return; }
+      verdichteLaub(szene, false);
+      nah = regenlage(fenster, wind, true, zufall);
+      regenblende(nah, .56);
+      tropfstelle(dichter, 5.5);
+    });
+    spaeter(schauer - 4400, () => {
+      if (feucht) { tierpause(laufstreifen, true); }
+    });
+    spaeter(schauer, () => {
+      phase(98, feucht ? (kräftig ? 3 : 2) : 0);
+      if (!feucht || !kräftig) { return; }
+      regenblende(fern, .65);
+      regenblende(nah, .87);
+      tropfstelle(schauer, 9.2);
+    });
+    spaeter(ende, () => {
+      phase(98, 0);
+      if (!feucht) { return; }
+      regenblende(fern, 0);
+      regenblende(nah, 0, () => {
+        fenster.fenster.getAnimations({ subtree: true }).forEach(a => a.cancel());
+        fenster.fenster.querySelectorAll("canvas").forEach(canvas => { canvas.width = canvas.height = 0; });
+        fenster.fenster.remove();
+        if (laufstreifen.isConnected) { tierpause(laufstreifen, false); }
+      });
+      if (tropfen) {
+        spaeter(62_000, () => {
+          tropfen.getAnimations().forEach(a => a.cancel());
+          tropfen.remove();
+        });
+      }
+    });
+  }
+
+  function gestalte(szene, atlas, zufall, signal) {
+    const spitzen = pflanzen(szene, atlas, zufall);
+    const laufstreifen = document.createElement("div");
+    laufstreifen.className = "ruhegarten-laufstreifen";
+    capybaras(laufstreifen, atlas, sprites, zufall);
+    szene.append(laufstreifen);
+    kleintiere(szene, atlas, zufall);
+    planeRegen(szene, laufstreifen, spitzen, zufall, signal);
+  }
+
+  for (const ereignis of ["pointermove", "pointerdown", "touchstart", "keydown", "click", "wheel",
+    "scroll", "resize", "focusin", "focusout", "hashchange", "popstate"]) {
+    addEventListener(ereignis, aufwecken, { capture: true, passive: true });
+  }
+  document.addEventListener("close", aufwecken, true);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { pausieren(); }
+    else { aufwecken(); }
+  });
+  bewegung.addEventListener("change", () => {
+    if (bewegung.matches) { pausieren(); }
+    else { aufwecken(); }
+  });
+  addEventListener("pagehide", pausieren);
+  addEventListener("pageshow", aufwecken);
+  plane();
+})();

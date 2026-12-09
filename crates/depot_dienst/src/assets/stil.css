@@ -476,13 +476,14 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
   filter: drop-shadow(0 1px #dce5eb2b);
 }
 .statuslampe-licht {
+  position: relative;
   grid-row: 1 / span 2;
   inline-size: 18px;
   block-size: 18px;
   border: 2px solid transparent;
   border-radius: 50%;
   background:
-    radial-gradient(ellipse at 34% 26%, var(--lampen-spiegel) 0%, var(--lampen-glaspuls, var(--lampen-kern)) 18%, var(--lampen-mittel) 56%, var(--lampen-tief) 86%) padding-box,
+    radial-gradient(ellipse at 34% 26%, var(--lampen-spiegel) 0%, var(--lampen-kern) 18%, var(--lampen-mittel) 56%, var(--lampen-tief) 86%) padding-box,
     conic-gradient(from 305deg, #e0e9ee, #889ba7 22%, #4f626e 44%, #283944 64%, #647985 86%, #e0e9ee) border-box;
   box-shadow:
     0 0 0 1px #10191e,
@@ -492,13 +493,19 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
     inset 0 -1px 2px #0b151750;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .statuspanel #statuslampe-abgleich.statuslampe--gut .statuslampe-licht {
-    animation: statuslampe-glasreflex 17s linear infinite;
+  .statuspanel #statuslampe-abgleich.statuslampe--gut .statuslampe-licht::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    pointer-events: none;
+    background: radial-gradient(ellipse at 34% 26%, transparent, #457653 20%, transparent 62%);
+    animation: statuslampe-glasreflex 17s steps(1, end) infinite;
   }
 }
 @keyframes statuslampe-glasreflex {
-  0%, 91%, 94%, 100% { --lampen-glaspuls: var(--lampen-kern); }
-  92%, 93% { --lampen-glaspuls: #96c59b; }
+  0%, 94%, 100% { opacity: 0; }
+  92% { opacity: .31; }
 }
 .statuslampe-name {
   color: var(--panel-leise);
@@ -607,4 +614,151 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
     border-width: 2px;
   }
   .statuspanel-gruppe:has(> .statusklappe[open]) { grid-column: 1 / -1; }
+}
+
+.ruhegarten {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+  z-index: 2;
+}
+
+body:has(> .ruhegarten) .statuslampe-licht {
+  z-index: 3;
+}
+
+.ruhegarten canvas {
+  display: block;
+}
+
+.ruhegarten canvas[hidden] { display: none; }
+
+.ruhegarten-decke {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transform: scaleX(var(--garten-spiegel));
+  animation: ruhegarten-decke 238s 602s ease-in-out forwards;
+}
+
+.ruhegarten-flach {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.ruhegarten-trieb {
+  position: absolute;
+  width: clamp(24px, 5vw, 58px);
+  height: auto;
+  transform-origin: 50% 0;
+  animation: ruhegarten-trieb 107s cubic-bezier(.27,.02,.35,1) both;
+}
+
+.ruhegarten-ranke {
+  position: absolute;
+  transform-origin: 50% 0;
+  animation:
+    ruhegarten-wuchs var(--garten-dauer) var(--garten-beginn) cubic-bezier(.22,.04,.42,1) both;
+}
+
+.ruhegarten-ranke > canvas,
+.ruhegarten-frucht > canvas,
+.ruhegarten-kleintier > canvas {
+  width: 100%;
+  height: auto;
+}
+
+.ruhegarten-wind {
+  animation-name: ruhegarten-wuchs, ruhegarten-wind;
+  animation-duration: var(--garten-dauer), var(--garten-wind);
+  animation-delay: var(--garten-beginn), calc(var(--garten-beginn) + var(--garten-dauer));
+  animation-timing-function: cubic-bezier(.22,.04,.42,1), ease-in-out;
+  animation-iteration-count: 1, 2;
+  animation-direction: normal, alternate;
+  animation-fill-mode: both, none;
+}
+
+.ruhegarten-frucht {
+  position: absolute;
+  width: 30%;
+  transform-origin: 38% 8%;
+  animation: ruhegarten-wuchs 78s var(--garten-beginn) ease-out both;
+}
+
+.ruhegarten-frucht .ruhegarten-reif,
+.ruhegarten-kleintier .ruhegarten-fluegelschlag {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+.ruhegarten-frucht .ruhegarten-reif {
+  animation: ruhegarten-reift 62s calc(var(--garten-beginn) + 13s) ease-in-out forwards;
+}
+
+.ruhegarten-kleintier { position: absolute; }
+
+.ruhegarten-laufstreifen {
+  position: absolute;
+  inset: auto 0 0;
+  height: 118px;
+  contain: paint;
+}
+
+@keyframes ruhegarten-trieb {
+  0% { opacity: 0; transform: rotate(-17deg) scale(.12,.03); }
+  8% { opacity: .8; }
+  100% { opacity: 1; transform: rotate(var(--garten-neigung)) scale(1); }
+}
+
+@keyframes ruhegarten-wuchs {
+  0% { opacity: 0; transform: rotate(var(--garten-neigung,0deg)) scale(.38,.025); }
+  16% { opacity: .88; }
+  100% { opacity: 1; transform: rotate(var(--garten-neigung,0deg)) scale(1); }
+}
+
+@keyframes ruhegarten-wind {
+  from { transform: rotate(var(--garten-neigung)); }
+  to { transform: rotate(calc(var(--garten-neigung) + 2.4deg)); }
+}
+
+@keyframes ruhegarten-reift { to { opacity: 1; } }
+
+@keyframes ruhegarten-decke { to { opacity: .97; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ruhegarten { display: none; }
+}
+
+.ruhegarten-regenfenster {
+  position: absolute;
+  overflow: hidden;
+  contain: paint;
+  mask-image: radial-gradient(ellipse at 50% 49%, #000 32%, #000d 54%, transparent 75%);
+}
+
+.ruhegarten-regenlage {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+.ruhegarten-regenlage canvas { position: absolute; }
+
+.ruhegarten-tropfen {
+  position: absolute;
+  opacity: 0;
+  transform-origin: 50% 0;
+  border-radius: 47% 47% 52% 52%;
+  background:
+    radial-gradient(ellipse at 28% 22%, #f6fff5 0 7%, #e8fbeb85 17%, transparent 30%),
+    radial-gradient(ellipse at 56% 65%, var(--garten-brechung) 4%, #334e3cbe 56%, #16292584 78%, transparent 94%);
+  box-shadow: inset 0 -1px #b0dad28c;
 }

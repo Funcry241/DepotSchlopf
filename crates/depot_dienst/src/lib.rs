@@ -54,6 +54,7 @@ pub mod programmstand;
 pub mod protokoll;
 mod prueftag;
 pub mod rueckfall;
+mod ruhegarten;
 pub mod schluessel;
 mod schmuck;
 pub mod seiten;
@@ -755,6 +756,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
         "/bestaetigen" => auftrag_bestaetigen(d, a, jetzt),
         "/protokoll" | "/protokoll.txt" => protokoll_lesen(d, a, jetzt, pfad == "/protokoll.txt"),
         "/einrichtung" => einrichtungsseite(d, u, a, jetzt, tag),
+        "/ruhegarten.webp" => ruhegarten::atlas_antwort(),
         "/app.js" => {
             // Rust-Quelltext normalisierte im früheren Literal CRLF bereits beim Einlesen.
             // Der ausgelieferte Text bleibt auch aus einem Windows-Checkout bytegleich.
