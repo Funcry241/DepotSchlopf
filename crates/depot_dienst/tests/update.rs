@@ -1863,11 +1863,14 @@ test('neuer Dienst in Probe wird erst nach Bestätigung geladen',async()=>{
   assert.ok(b.elements.every(e=>e.innerHTML==='alt'));
   assert.equal(b.banner.hasAttribute('data-update-wartet'),true);
   assert.match(b.banner.textContent,/nichts tun/);
+  assert.equal(b.herz.attribute['data-zustand'],'offen');
+  assert.equal(b.herz.attribute['aria-label'],'Dienststatus wird geprüft');
   await b.advance(174000);
   assert.equal(b.banner.hasAttribute('data-update-wartet'),true);
   await b.advance(2000);
   assert.equal(b.banner.hasAttribute('data-update-wartet'),false);
   assert.match(b.banner.textContent,/starte DepotSchlopf.cmd erneut/);
+  assert.equal(b.herz.attribute['aria-label'],'Neustart noch nicht bestätigt');
   assert.deepEqual(b.navigations,[]);
   bereit=true;await b.advance(4000);assert.deepEqual(b.navigations,['/einrichtung#update']);
 });
@@ -1901,21 +1904,24 @@ test('Verbindungsabbruch während einer Updatesuche zeigt keine Update-Wartezeit
   assert.equal(b.banner.hasAttribute('data-update-wartet'),false);
   assert.match(b.banner.textContent,/Verbindung zu DepotSchlopf unterbrochen/);
 });
-test('Statusherz folgt der Betriebsleiste und zeigt einen Verbindungsabbruch',async()=>{
-  let offline=false;
+test('Statusherz zeigt in allen Bereichen nur den Dienstzustand',async()=>{
   const liveKopf='/teil/kopf?ansicht=live';
-  const b=browser({parts:1,urls:[liveKopf],href:'http://127.0.0.1:47410/',response:url=>{
-    if(offline)return Promise.reject(Error('offline'));
-    return reply(health()+(url===liveKopf?'<span data-ampel="gut"></span>':''));
-  }});
-  await b.advance(2000);
-  assert.equal(b.herz.attribute['data-zustand'],'gut');
-  assert.equal(b.herz.attribute['aria-label'],'Alles läuft');
-  offline=true;await b.advance(2000);
-  assert.equal(b.herz.attribute['data-zustand'],'halt');
-  assert.equal(b.herz.attribute['aria-label'],'Eingriff nötig');
-  offline=false;await b.advance(5000);
-  assert.equal(b.herz.attribute['data-zustand'],'gut');
+  for(const pfad of ['/','/papier/','/echt/']){
+    let offline=false;
+    const b=browser({parts:pfad==='/papier/'?1:0,urls:[liveKopf],
+      href:'http://127.0.0.1:47410'+pfad,response:url=>{
+        if(offline)return Promise.reject(Error('offline'));
+        return reply(url===liveKopf?'<span data-ampel="halt"></span>':health());
+      }});
+    await b.advance(2000);
+    assert.equal(b.herz.attribute['data-zustand'],'gut',pfad);
+    assert.equal(b.herz.attribute['aria-label'],'Dienst erreichbar',pfad);
+    offline=true;await b.advance(2000);
+    assert.equal(b.herz.attribute['data-zustand'],'halt',pfad);
+    assert.equal(b.herz.attribute['aria-label'],'Verbindung unterbrochen',pfad);
+    offline=false;await b.advance(5000);
+    assert.equal(b.herz.attribute['data-zustand'],'gut',pfad);
+  }
 });
 test('Kopffiguren wechseln unabhängig und nur bei einer Statusänderung',async()=>{
   let denkt='dachs', freigabe='dran', durchlauf=0;

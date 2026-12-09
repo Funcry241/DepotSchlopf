@@ -793,28 +793,24 @@ fn hauptlinks(hier: &str, profil: Option<Betriebsprofil>) -> String {
     )
 }
 
-pub(crate) fn echtseite(konto: Option<&str>, titel: &str, inhalt: &str) -> String {
-    echt_unterseite(konto, "/echt/", titel, inhalt)
-}
-
 pub(crate) fn echt_unterseite(
     konto: Option<&str>,
     hier: &str,
     titel: &str,
     inhalt: &str,
+    commit: Option<&str>,
 ) -> String {
-    let profil = Betriebsprofil::Echtgeld;
-    let (profilname, _) = profil.beschriftung();
-    let kopf = Profilkopf::neu(profil, konto).html(hier);
-    let links = hauptlinks(hier, Some(profil));
-    let titel = maskiere(titel);
-    format!(
-        "<!doctype html><html lang=\"de\" data-betriebsprofil=\"{profilname}\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>{titel} · DepotSchlopf</title><style>{STIL}{STIL_DIENST}</style></head>\
-         <body><main><header>{kopf}<nav aria-label=\"Hauptnavigation\">\
-         <div class=\"nav-seiten\">{links}</div></nav></header>\
-         <h1>{titel}</h1>{inhalt}</main></body></html>"
+    rahmen_mit_kopf(
+        hier,
+        None,
+        None,
+        (Some(titel), inhalt),
+        commit,
+        (
+            Some((Profilkopf::neu(Betriebsprofil::Echtgeld, konto), "")),
+            "",
+        ),
+        ("", ""),
     )
 }
 
@@ -826,7 +822,15 @@ pub(crate) fn gemeinsamer_rahmen(
     update: &str,
     hilfe: (&str, &str),
 ) -> String {
-    rahmen_mit_kopf(hier, None, meldung, inhalt, commit, (None, update), hilfe)
+    rahmen_mit_kopf(
+        hier,
+        None,
+        meldung,
+        (None, inhalt),
+        commit,
+        (None, update),
+        hilfe,
+    )
 }
 
 /// Der Seitenrahmen. `teil` ist der Pfad, mit dem `/app.js` den ganzen Inhalt regelmaessig neu
@@ -848,7 +852,7 @@ pub fn rahmen(
         hier,
         teil,
         meldung,
-        inhalt,
+        (None, inhalt),
         commit,
         (bereich, update),
         hilfe,
@@ -867,7 +871,7 @@ pub(super) fn live_rahmen(
         "/papier/",
         None,
         meldung,
-        inhalt,
+        (None, inhalt),
         commit,
         (Some((profil, betrieb)), update),
         hilfe,
@@ -896,7 +900,7 @@ fn rahmen_mit_kopf(
     hier: &str,
     teil: Option<&str>,
     meldung: Option<(&str, &str)>,
-    inhalt: &str,
+    (seitentitel, inhalt): (Option<&str>, &str),
     commit: Option<&str>,
     (bereich, update): (Option<(Profilkopf, &str)>, &str),
     hilfe: (&str, &str),
@@ -919,28 +923,31 @@ fn rahmen_mit_kopf(
     let version = versionsanzeige(commit);
     let papier_live = hier == "/papier/";
     let otter_stil = if papier_live { otter::STIL } else { "" };
-    let (herz, herz_stil, figuren) = if bereich.is_some() {
-        (
-            crate::schmuck::HERZ,
-            crate::schmuck::STIL,
-            crate::schmuck::figuren(),
-        )
-    } else {
-        ("", "", String::new())
-    };
+    let titel = seitentitel.map(maskiere);
+    let dokumenttitel = titel.as_ref().map_or_else(
+        || "DepotSchlopf".into(),
+        |titel| format!("{titel} · DepotSchlopf"),
+    );
+    let marken_tag = if titel.is_some() { "div" } else { "h1" };
+    let (herz, herz_stil, figuren) = (
+        crate::schmuck::HERZ,
+        crate::schmuck::STIL,
+        crate::schmuck::figuren(),
+    );
     let _ = write!(
         s,
         "<!doctype html><html lang=\"de\"{profildaten}><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>DepotSchlopf</title><style>{STIL}{STIL_DIENST}{otter_stil}{herz_stil}</style></head><body>\
+         <title>{dokumenttitel}</title><style>{STIL}{STIL_DIENST}{otter_stil}{herz_stil}</style></head><body>\
          <div id=\"getrennt\" class=\"banner\" hidden>Verbindung zum Dienst getrennt, etwa \
          beim Neustart nach einem Update. Die Seite verbindet sich von selbst neu. Wenn du das schwarze \
          Fenster geschlossen hast, starte DepotSchlopf.cmd erneut.</div>\
          <p id=\"neuverbinden\" hidden><a id=\"neuverbinden-link\" class=\"aktion\" href=\"/einrichtung\">Einrichtung neu laden</a> · Prüfe deine Eingaben vorher. Beim Verlassen fragt dein Browser wegen ungespeicherter Änderungen nach.</p><main>\
-         <div id=\"update-hinweis\" data-teil=\"/teil/update-hinweis\" role=\"status\" aria-live=\"polite\">{update}</div>{profilwahl}\
+         <div id=\"update-hinweis\" data-teil=\"/teil/update-hinweis\" role=\"status\" aria-live=\"polite\">{update}</div>\
+         <header class=\"seitenkopf\">{profilwahl}\
          <nav aria-label=\"Hauptnavigation\">\
-         <div class=\"nav-kopf\"><h1>{herz}DepotSchlopf</h1><div class=\"nav-status\">{figuren}{version}</div></div>\
-         <div class=\"nav-seiten\">{links}</div></nav>\
+         <div class=\"nav-kopf\"><{marken_tag} class=\"nav-marke\">{herz}<a class=\"nav-logo\" href=\"/\" aria-label=\"DepotSchlopf – Startseite\">DepotSchlopf</a></{marken_tag}><div class=\"nav-status\">{figuren}{version}</div></div>\
+         <div class=\"nav-seiten\">{links}</div></nav></header>\
          <p class=\"leise\">Lass das schwarze DepotSchlopf-Fenster offen, damit DepotSchlopf läuft. \
          Du kannst es minimieren.</p>"
     );
@@ -967,7 +974,7 @@ fn rahmen_mit_kopf(
     let teil = teil
         .map(|t| format!(" data-teil=\"{}\"", maskiere(t)))
         .unwrap_or_default();
-    if let Some((_, betrieb)) = bereich {
+    if let Some((_, betrieb)) = bereich.filter(|(_, betrieb)| !betrieb.is_empty()) {
         let kopf_url = if papier_live {
             s.push_str("<div class=\"live-kopf\">");
             "/teil/kopf?ansicht=live"
@@ -983,10 +990,13 @@ fn rahmen_mit_kopf(
             s.push_str("</div>");
         }
     }
+    if let Some(titel) = titel {
+        let _ = write!(s, "<h1>{titel}</h1>");
+    }
     let _ = writeln!(
         s,
         "<div id=\"teil\"{teil}>{inhalt}</div></main>\
-         <script src=\"/app.js\"></script></body></html>"
+        <script src=\"/app.js\"></script></body></html>"
     );
     s
 }
@@ -1496,7 +1506,8 @@ pub fn fehler_im_profil(profil: Betriebsprofil, status: u16, text: &str) -> Vec<
             crate::http::antwort(
                 status,
                 super::HTML,
-                echtseite(None, "Aktion nicht ausgeführt", &inhalt).as_bytes(),
+                echt_unterseite(None, "/echt/", "Aktion nicht ausgeführt", &inhalt, None)
+                    .as_bytes(),
             )
         }
     }
@@ -1542,7 +1553,7 @@ fn fehlerseite(status: u16, text: &str, aktion: &str, profil: Option<Profilkopf>
             "",
             None,
             None,
-            &inhalt,
+            (None, &inhalt),
             None,
             (profil.map(|kopf| (kopf, "")), ""),
             ("", ""),
@@ -2126,14 +2137,9 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
     let ruht = z.aktive_auftraege().next().is_none() && !z.neustart && update_sperre.is_none();
     let eingriff = kopf.papierabgleich.eingriff();
     let heute_sichtbar = ruht || eingriff;
-    let ampel = if heute_sichtbar {
-        klasse
-    } else {
-        crate::schmuck::ampel(betrieb.as_ref(), kurssperre.is_some())
-    };
     let _ = write!(
         s,
-        "<span hidden data-otter=\"{}\" data-ampel=\"{ampel}\"></span>",
+        "<span hidden data-otter=\"{}\"></span>",
         otter::pose(z, kurssperre.is_some())
     );
     s.push_str(&crate::schmuck::aussagen(z, heute, update_freigabe_offen));
@@ -3528,7 +3534,7 @@ mod speicherleiste_tests {
 
     #[test]
     fn kopfzeile_bleibt_unabhaengig_vom_aktiven_menuepunkt() -> Result<(), &'static str> {
-        let kopfzeile = |pfad, mit_betrieb| -> Result<String, &'static str> {
+        let kopfzeile = |pfad| -> Result<String, &'static str> {
             let profil = Profilkopf::neu(Betriebsprofil::Papiergeld, None);
             let seite = super::rahmen(pfad, None, None, "", None, (profil, "", ""), ("", ""));
             let (_, nav) = seite
@@ -3540,23 +3546,24 @@ mod speicherleiste_tests {
             let (kopf, _) = nav
                 .split_once("<div class=\"nav-seiten\">")
                 .ok_or("Navigationslinks fehlen")?;
-            assert_eq!(kopf.contains("id=\"herz\""), mit_betrieb);
-            assert_eq!(kopf.contains("id=\"kopffiguren\""), mit_betrieb);
+            assert!(kopf.contains("id=\"herz\""));
+            assert!(kopf.contains("id=\"kopffiguren\""));
+            assert!(kopf.contains("class=\"nav-logo\" href=\"/\""));
             assert!(kopf.contains("<span class=\"version leise\">"));
             assert!(!nav.contains("id=\"betriebsleiste\""));
-            assert_eq!(
-                seite.matches("id=\"herz\"").count(),
-                usize::from(mit_betrieb)
-            );
+            assert_eq!(seite.matches("id=\"herz\"").count(), 1);
             Ok(kopf.to_owned())
         };
-        let papier = kopfzeile("/papier/", true)?;
-        for pfad in ["/depot", "/gespraeche", "/einrichtung"] {
-            assert_eq!(kopfzeile(pfad, true)?, papier, "{pfad}");
-        }
-        let gemeinsam = kopfzeile("/aufgaben", false)?;
-        for pfad in ["/neuroschlopf", "/neuroschlopf/lernlauf"] {
-            assert_eq!(kopfzeile(pfad, false)?, gemeinsam, "{pfad}");
+        let kopf = kopfzeile("/papier/")?;
+        for pfad in [
+            "/depot",
+            "/gespraeche",
+            "/einrichtung",
+            "/aufgaben",
+            "/neuroschlopf",
+            "/neuroschlopf/lernlauf",
+        ] {
+            assert_eq!(kopfzeile(pfad)?, kopf, "{pfad}");
         }
         Ok(())
     }
