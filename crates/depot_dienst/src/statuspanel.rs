@@ -4,14 +4,13 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use depot_journal::bereichshalt::{self, Haltangebot};
-use depot_journal::ibkr_auftrag::Praxisprobe;
 use depot_journal::papierkauf::{Kaufstand, Kaufstatus, Sperrart};
 use depot_kern::Zeitpunkt;
 use depot_lage::html::maskiere;
 
 use crate::gemeinsam::{self, Befund, Bereichsstand};
 use crate::ib_gateway_start::{self, Anmeldung};
-use crate::ibkr_abgleich::{self, Anzeigenstand};
+use crate::ibkr_abgleich::{self, Anzeigenstand, NACHWEISE, Probenstand};
 use crate::seiten::{self, Betriebsprofil};
 use crate::werkbank::Dienst;
 
@@ -19,7 +18,8 @@ const PAPIER_HALT: &str = "/papier/#bereichshalt";
 const ECHT_HALT: &str = "/echt/#bereichshalt";
 const PAPIER_DEPOT: &str = "/papier/depot#ibkr-depot";
 const PAPIER_ABGLEICH: &str = "/papier/einrichtung#ibkr-abgleich";
-const NACHWEISE: &str = "/papier/einrichtung#echtgeld-nachweise";
+#[cfg(test)]
+mod praxisproben_tests;
 
 #[derive(Clone, Copy)]
 struct Platz {
@@ -293,31 +293,14 @@ fn papier_kaeufe(stand: &Kaufstand) -> Lampe {
     }
 }
 
-fn papier_freigabe(proben: Option<(Praxisprobe, Praxisprobe)>) -> Lampe {
-    let (licht, wert, grund) = match proben {
-        Some((Praxisprobe::Journalbeleg, Praxisprobe::Journalbeleg)) => (
-            Licht::Gut,
-            "Proben belegt",
-            "Storno- und Füllprobe sind im Papierjournal belegt.",
-        ),
-        Some((storno, fuellung))
-            if [storno, fuellung]
-                .into_iter()
-                .any(|probe| ibkr_abgleich::probe_angehalten(Some(probe))) =>
-        {
-            (
-                Licht::Halt,
-                "Proben offen",
-                "Der Papierjournalbeleg zeigt eine angehaltene Probe.",
-            )
-        }
-        _ => (
-            Licht::Neutral,
-            "Proben offen",
-            "Die Papierproben sind noch nicht vollständig belegt.",
-        ),
+fn papier_freigabe(proben: Probenstand) -> Lampe {
+    let a = proben.anzeige();
+    let (licht, link) = if a.angehalten() {
+        (Licht::Halt, "Handgriff ansehen")
+    } else {
+        (Licht::Neutral, "Papiernachweise ansehen")
     };
-    Lampe::neu(FREIGABE, licht, wert, grund).link(NACHWEISE, "Papiernachweise ansehen")
+    Lampe::neu(FREIGABE, licht, a.wert, a.grund).link(a.ziel, link)
 }
 
 fn papier(s: &mut String, d: &Dienst, jetzt: Zeitpunkt, daten: &Path) {
@@ -331,7 +314,7 @@ fn papier(s: &mut String, d: &Dienst, jetzt: Zeitpunkt, daten: &Path) {
     let depot = crate::ibkr_papier::konto(d)
         .and_then(|konto| ibkr_abgleich::papierdepot_stand(d, &konto, jetzt).ok())
         .unwrap_or_else(|| ibkr_abgleich::PapierdepotStand::ohne_journal(daten, jetzt));
-    let stand = ibkr_abgleich::anzeigestand(d);
+    let (stand, proben) = ibkr_abgleich::panelstand(d);
     let (haltstatus, haltziel) = if let Kaufstatus::Gesperrt(sperre) = &depot.kauf.status
         && matches!(sperre.art, Sperrart::Bereichshalt | Sperrart::Journalhalt)
     {
@@ -347,7 +330,7 @@ fn papier(s: &mut String, d: &Dienst, jetzt: Zeitpunkt, daten: &Path) {
             papier_abgleich(&stand, jetzt),
             halt(&haltstatus, gemeinsam, haltziel),
             papier_kaeufe(&depot.kauf),
-            papier_freigabe(depot.praxisproben),
+            papier_freigabe(proben),
         ],
         angebot.as_ref(),
     );

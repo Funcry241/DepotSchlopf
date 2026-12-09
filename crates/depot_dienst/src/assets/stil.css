@@ -213,6 +213,7 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 .papier-abgleich-zeile.aktionszeile > p { margin-block: 0; }
 .papier-abgleich-zeile > * { min-inline-size: 0; }
 #ibkr-papierkonto,
+#echtgeld-nachweise > p[id],
 #papierabgleich-hilfe-inhalt { scroll-margin-top: 180px; }
 @media (max-width: 600px) {
   .papierpruefungen-tabelle { position: relative; overflow-x: visible; }

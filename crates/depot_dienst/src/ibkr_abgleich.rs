@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use depot_journal::bereich::{Bereich, Papier};
-use depot_journal::ibkr_auftrag::{Haltgrund, Praxisprobe};
+use depot_journal::ibkr_auftrag::Praxisprobe;
 use depot_journal::{IbkrPapierGeldbewegung, Journal, JournalFehler, Stand};
 use depot_kern::ibkr_papier::{
     ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALTGRUND, ABGLEICH_KONTOSTRUKTUR,
@@ -19,6 +19,11 @@ use crate::seiten::{auftrag_knopf, marke};
 use crate::werkbank::{Anlass, Art, Dienst, Frueher, Zustand, lies_falls_da, schreibe_ganz};
 use crate::zeitplan::{lies_uhrzeit, uhrzeit_text};
 
+mod praxisproben;
+pub(super) use praxisproben::{NACHWEISE, Probenstand};
+
+const JOURNAL_BELEGT: &str = "Papierjournal ist in Arbeit.";
+const JOURNAL_UNLESBAR: &str = "Papierjournal nicht lesbar.";
 const ZEITPLAN: &str = "abgleich-zeitplan.txt";
 const LETZTER_START: &str = "abgleich-zeitplan-start.txt";
 const VORGABE: (u8, u8) = (18, 0);
@@ -85,11 +90,18 @@ struct Nachweis {
     letzter_ausfuehrungsfehler: Option<(Datum, String)>,
     journalbargeld: Option<Cent>,
     ueberschuss: Cent,
-    praxisproben: (Praxisprobe, Praxisprobe),
+    praxisproben: Option<(Praxisprobe, Praxisprobe)>,
     wiederanlauf_abdruck: Option<String>,
 }
 
 impl Nachweis {
+    fn probenstand(&self) -> Probenstand {
+        match self.praxisproben {
+            Some((storno, fuellung)) => Probenstand::Gelesen(storno, fuellung),
+            None => Probenstand::NichtPruefbar("Papierjournal fehlt."),
+        }
+    }
+
     fn eingerichtet(&self) -> bool {
         self.journalbargeld.is_some()
     }
@@ -269,7 +281,7 @@ fn nachweis_aus_stand(stand: &Stand, konto: &str) -> Result<Nachweis, JournalFeh
             .get(&depot_kern::TopfId::A)
             .map(depot_kern::Topf::bargeld),
         ueberschuss,
-        praxisproben: stand.ibkr_praxisproben(konto),
+        praxisproben: Some(stand.ibkr_praxisproben(konto)),
         ..Nachweis::default()
     };
     for (tag, text) in stand.beobachtungen() {
@@ -312,7 +324,6 @@ fn anzeigenachweis(
 pub(crate) struct PapierdepotStand {
     pub(crate) bargeld: Option<Cent>,
     pub(super) kauf: depot_journal::papierkauf::Kaufstand,
-    pub(super) praxisproben: Option<(Praxisprobe, Praxisprobe)>,
 }
 
 impl PapierdepotStand {
@@ -320,7 +331,6 @@ impl PapierdepotStand {
         Self {
             bargeld: None,
             kauf: depot_journal::papierkauf::status(daten, None, jetzt, None),
-            praxisproben: None,
         }
     }
 }
@@ -352,7 +362,6 @@ pub(crate) fn papierdepot_stand(
             .get(&TopfId::A)
             .map(depot_kern::Topf::bargeld),
         kauf: depot_journal::papierkauf::status(&daten, Some(stand), jetzt, rahmen),
-        praxisproben: Some(stand.ibkr_praxisproben(konto)),
     })
 }
 
@@ -607,139 +616,42 @@ fn nachweise_anzeigen(s: &mut String, n: &Nachweis, jetzt: Zeitpunkt) {
     );
 }
 
-#[derive(Clone, Copy)]
-enum Papierstand<'a> {
-    KontoFehlt,
-    JournalUnlesbar(Option<&'a str>),
-    Gelesen(&'a Nachweis, Option<&'a Praxisreihe>),
-}
-
-fn zeige_praxisprobe(s: &mut String, probe: Option<Praxisprobe>) {
-    match probe {
-        Some(Praxisprobe::Journalbeleg) => {
-            s.push_str("Journalbeleg vorhanden · Gateway-Praxis unbestätigt");
-        }
-        Some(Praxisprobe::Offen) => s.push_str("Ausstehend"),
-        Some(Praxisprobe::StornoAusgefuehrt) => {
-            s.push_str("<strong class=\"halt\">Halt · Stornoprobe wurde ausgeführt</strong>");
-        }
-        Some(Praxisprobe::FuellungNichtGefuellt) => {
-            s.push_str("Nicht gefüllt. Storno belegt. Prüfe den Probenbeleg.");
-        }
-        Some(Praxisprobe::FuellungStornoLesendBelegt) => {
-            s.push_str(
-                "<strong class=\"halt\">Halt · Füllprobe angehalten</strong> · Storno ohne \
-                 Sitzungsbestätigung, später lesend als storniert belegt.",
-            );
-        }
-        Some(Praxisprobe::FuellungVollstaendigLesendBelegt) => {
-            s.push_str(
-                "<strong class=\"halt\">Halt · Füllprobe angehalten</strong> · Vollfüllung und \
-                 Gebühren im lesenden Wiederanlauf belegt.",
-            );
-        }
-        Some(Praxisprobe::FuellungAngehalten(grund)) => {
-            let ursache = match grund {
-                Haltgrund::KeineAntwort => "Der Broker hat nicht geantwortet.",
-                Haltgrund::Unvollstaendig => "Die Brokerantwort ist unvollständig.",
-                Haltgrund::KeinEindeutigerAuftrag => {
-                    "Der Auftrag lässt sich beim Broker nicht eindeutig zuordnen."
-                }
-                Haltgrund::GebuehrAusstehend => "Die Gebühr der Ausführung steht aus.",
-                Haltgrund::Korrektur => "Die Ausführungsdaten wurden korrigiert.",
-                Haltgrund::Widerspruch => "Die Auftragsdaten widersprechen sich.",
-                Haltgrund::StornoprobeAusgefuehrt => "Die Stornoprobe wurde ausgeführt.",
-                Haltgrund::FuellprobeTeilfuellung => "Eine Teilfüllung wurde gemeldet.",
-                Haltgrund::FuellprobeStornoUnbestaetigt => "Die Stornobestätigung fehlt.",
-            };
-            let _ = write!(
-                s,
-                "<strong class=\"halt\">Halt · Füllprobe angehalten</strong> · {ursache}"
-            );
-        }
-        None => s.push_str("Aktuell nicht prüfbar"),
-    }
-}
-
-pub(super) fn probe_angehalten(probe: Option<Praxisprobe>) -> bool {
-    matches!(
-        probe,
-        Some(
-            Praxisprobe::StornoAusgefuehrt
-                | Praxisprobe::FuellungAngehalten(_)
-                | Praxisprobe::FuellungStornoLesendBelegt
-                | Praxisprobe::FuellungVollstaendigLesendBelegt
-        )
-    )
-}
-
-fn weg_zum_echtgeld(s: &mut String, stand: Papierstand<'_>, jetzt: Zeitpunkt) {
+fn weg_zum_echtgeld(
+    s: &mut String,
+    proben: Probenstand,
+    reihe: Option<&Praxisreihe>,
+    verlauf: Option<(&Nachweis, Zeitpunkt)>,
+) {
     s.push_str("<section id=\"echtgeld-nachweise\"><h4>Weg zum Echtgeld</h4>");
-    let (anzahl, proben) = match stand {
-        Papierstand::KontoFehlt => (Some(0), Some((Praxisprobe::Offen, Praxisprobe::Offen))),
-        Papierstand::JournalUnlesbar(_) => (None, None),
-        Papierstand::Gelesen(n, reihe) => (reihe.map(|r| r.anzahl), Some(n.praxisproben)),
-    };
-    if let Some(anzahl) = anzahl {
-        let _ = write!(s, "<p>Praxistage: {anzahl} von {PRAXISTAGE}</p>");
+    if let Some(reihe) = reihe {
+        let _ = write!(s, "<p>Praxistage: {} von {PRAXISTAGE}</p>", reihe.anzahl);
     } else {
         s.push_str("<p>Praxistage derzeit nicht prüfbar.</p>");
     }
-    let schritte = [
-        ("Stornoprobe", proben.map(|p| p.0)),
-        ("Füllprobe", proben.map(|p| p.1)),
-    ];
-    for (_, probe) in schritte
-        .into_iter()
-        .filter(|(_, probe)| probe_angehalten(*probe))
-    {
-        s.push_str("<p role=\"status\">");
-        zeige_praxisprobe(s, probe);
-        let handgriff = match probe {
-            Some(Praxisprobe::StornoAusgefuehrt) => "Prüfe die Ausführung im Papierkonto.",
-            Some(Praxisprobe::FuellungAngehalten(Haltgrund::GebuehrAusstehend)) => {
-                "Warte auf die Gebührenmeldung."
-            }
-            Some(Praxisprobe::FuellungAngehalten(Haltgrund::FuellprobeTeilfuellung)) => {
-                "Starte den lesenden Wiederanlauf."
-            }
-            Some(Praxisprobe::FuellungAngehalten(Haltgrund::FuellprobeStornoUnbestaetigt)) => {
-                "Die Restorder ist möglicherweise offen. Prüfe sie im IBKR Client Portal."
-            }
-            Some(
-                Praxisprobe::FuellungStornoLesendBelegt
-                | Praxisprobe::FuellungVollstaendigLesendBelegt,
-            ) => "Prüfe den Probenbeleg.",
-            _ => "Prüfe den Status der Probe im IB Gateway für Papiergeld.",
-        };
-        let _ = write!(s, " {handgriff}</p>");
-    }
+    proben.kurz(s);
     s.push_str(
         "<details id=\"ibkr-abgleich-details\"><summary id=\"ibkr-abgleich-details-knopf\">Details zum Papierabgleich</summary>\
          <h4>Offene Schritte</h4><dl>",
     );
-    for (name, probe) in schritte
-        .into_iter()
-        .filter(|(_, probe)| !probe_angehalten(*probe))
-    {
-        let _ = write!(s, "<dt>{name}</dt><dd>");
-        zeige_praxisprobe(s, probe);
-        s.push_str("</dd>");
-    }
+    proben.schritte(s);
     s.push_str(
         "<dt>Technische Abnahme</dt><dd>Ausstehend</dd>\
          <dt>Deine Echtgeldfreigabe</dt><dd>Ausstehend</dd></dl>\
          <p><a href=\"/echt/einrichtung#ki-einstellungen\">Echtgeld-KI-Budget festlegen</a></p>",
     );
-    if let Papierstand::JournalUnlesbar(Some(hinweis)) = stand {
-        let _ = write!(s, "<p>{}</p>", depot_lage::html::maskiere(hinweis));
-    }
-    if let Papierstand::Gelesen(n, reihe) = stand
+    if let Some((n, jetzt)) = verlauf
         && n.eingerichtet()
     {
         nachweisdetails(n, jetzt, &reihe.copied().unwrap_or_default(), s);
     }
     s.push_str("</details></section>");
+}
+
+#[cfg(test)]
+pub(super) fn proben_details_fuer_test(proben: Probenstand) -> String {
+    let mut html = String::new();
+    weg_zum_echtgeld(&mut html, proben, None, None);
+    html
 }
 
 pub(crate) fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
@@ -1117,15 +1029,10 @@ impl Anzeigenstand {
                 "/papier/einrichtung#ibkr-papier",
                 "Papierkonto einrichten",
             ),
-            Self::JournalBelegt => (
-                "leise",
-                "Papierjournal ist in Arbeit.".into(),
-                abgleich,
-                "Abgleich ansehen",
-            ),
+            Self::JournalBelegt => ("leise", JOURNAL_BELEGT.into(), abgleich, "Abgleich ansehen"),
             Self::JournalUnlesbar => (
                 "offen",
-                "Papierjournal nicht lesbar.".into(),
+                JOURNAL_UNLESBAR.into(),
                 abgleich,
                 "Abgleich prüfen",
             ),
@@ -1242,6 +1149,15 @@ impl Abgleichbefund {
         }
     }
 
+    fn probenstand(&self) -> Probenstand {
+        match (&self.konto, &self.journal) {
+            (None, _) => Probenstand::NichtPruefbar("Papierkonto fehlt."),
+            (_, Err(JournalFehler::Belegt)) => Probenstand::NichtPruefbar(JOURNAL_BELEGT),
+            (_, Err(_)) => Probenstand::NichtPruefbar(JOURNAL_UNLESBAR),
+            (_, Ok((n, _))) => n.probenstand(),
+        }
+    }
+
     fn anzeigen<'a>(
         &self,
         z: &'a Zustand,
@@ -1269,6 +1185,11 @@ impl Abgleichbefund {
 pub(super) fn anzeigestand(d: &Dienst) -> Anzeigenstand {
     let befund = Abgleichbefund::lesen(d);
     befund.anzeigen(&d.sperre()).0
+}
+
+pub(super) fn panelstand(d: &Dienst) -> (Anzeigenstand, Probenstand) {
+    let befund = Abgleichbefund::lesen(d);
+    (befund.anzeigen(&d.sperre()).0, befund.probenstand())
 }
 
 fn abgleichergebnis(
@@ -1371,17 +1292,13 @@ pub(crate) fn pruefungsstand(d: &Dienst, jetzt: Zeitpunkt) -> (String, String, S
     let reihe = journal
         .ok()
         .and_then(|(n, _)| jetzt.frankfurt_tag().map(|heute| n.praxisreihe(heute)));
-    let journalhinweis = befund.halt.as_ref().and_then(|_| {
-        let (_, meldung, _) = journalfehler(journal.err()?).meldung()?;
-        Some(meldung)
-    });
-    let nachweis = match (konto, journal) {
-        (None, _) => Papierstand::KontoFehlt,
-        (_, Err(_)) => Papierstand::JournalUnlesbar(journalhinweis.as_deref()),
-        (_, Ok((n, _))) => Papierstand::Gelesen(n, reihe.as_ref()),
-    };
     let mut s = marke(&d.start);
-    weg_zum_echtgeld(&mut s, nachweis, jetzt);
+    weg_zum_echtgeld(
+        &mut s,
+        befund.probenstand(),
+        reihe.as_ref(),
+        journal.ok().map(|(n, _)| (n, jetzt)),
+    );
 
     let z = d.sperre();
     let (stand, fehler) = befund.anzeigen(&z);
@@ -1548,7 +1465,7 @@ mod tests {
     fn journalbelege_ersetzen_weder_gateway_praxis_noch_die_abnahme() -> Result<(), String> {
         let jetzt = zeit("2026-12-10T17:00:00Z")?;
         let n = Nachweis {
-            praxisproben: (Praxisprobe::Journalbeleg, Praxisprobe::Journalbeleg),
+            praxisproben: Some((Praxisprobe::Journalbeleg, Praxisprobe::Journalbeleg)),
             ..Nachweis::default()
         };
         let reihe = Praxisreihe {
@@ -1556,7 +1473,7 @@ mod tests {
             ..Praxisreihe::default()
         };
         let mut html = String::new();
-        weg_zum_echtgeld(&mut html, Papierstand::Gelesen(&n, Some(&reihe)), jetzt);
+        weg_zum_echtgeld(&mut html, n.probenstand(), Some(&reihe), Some((&n, jetzt)));
         assert!(html.contains("5 von 5"));
         assert_eq!(html.matches("Gateway-Praxis unbestätigt").count(), 2);
         assert!(html.contains("<dt>Technische Abnahme</dt><dd>Ausstehend</dd>"));
@@ -1565,22 +1482,22 @@ mod tests {
 
         html.clear();
         let n = Nachweis {
-            praxisproben: (Praxisprobe::StornoAusgefuehrt, Praxisprobe::Offen),
+            praxisproben: Some((Praxisprobe::StornoAusgefuehrt, Praxisprobe::Offen)),
             ..Nachweis::default()
         };
-        weg_zum_echtgeld(&mut html, Papierstand::Gelesen(&n, Some(&reihe)), jetzt);
+        weg_zum_echtgeld(&mut html, n.probenstand(), Some(&reihe), Some((&n, jetzt)));
         assert!(html.contains("class=\"halt\">Halt · Stornoprobe wurde ausgeführt"));
         assert!(html.contains("<dt>Füllprobe</dt><dd>Ausstehend</dd>"));
 
         html.clear();
         let n = Nachweis {
-            praxisproben: (
+            praxisproben: Some((
                 Praxisprobe::Journalbeleg,
                 Praxisprobe::FuellungNichtGefuellt,
-            ),
+            )),
             ..Nachweis::default()
         };
-        weg_zum_echtgeld(&mut html, Papierstand::Gelesen(&n, Some(&reihe)), jetzt);
+        weg_zum_echtgeld(&mut html, n.probenstand(), Some(&reihe), Some((&n, jetzt)));
         assert!(html.contains(
             "<dt>Füllprobe</dt><dd>Nicht gefüllt. Storno belegt. Prüfe den Probenbeleg.</dd>"
         ));
@@ -1590,6 +1507,7 @@ mod tests {
 
     #[test]
     fn fuellprobenhalt_zeigt_den_journalgrund_beim_richtigen_schritt() -> Result<(), String> {
+        use depot_journal::ibkr_auftrag::Haltgrund;
         let jetzt = zeit("2026-12-10T17:00:00Z")?;
         for (probe, meldung) in [
             (
@@ -1614,11 +1532,11 @@ mod tests {
             ),
         ] {
             let n = Nachweis {
-                praxisproben: (Praxisprobe::Journalbeleg, probe),
+                praxisproben: Some((Praxisprobe::Journalbeleg, probe)),
                 ..Nachweis::default()
             };
             let mut html = String::new();
-            weg_zum_echtgeld(&mut html, Papierstand::Gelesen(&n, None), jetzt);
+            weg_zum_echtgeld(&mut html, n.probenstand(), None, Some((&n, jetzt)));
             let (kurz, details) = html.split_once("<details ").ok_or("Details fehlen")?;
             assert!(kurz.contains("<strong class=\"halt\">Halt · Füllprobe angehalten</strong>"));
             assert!(kurz.contains(meldung));

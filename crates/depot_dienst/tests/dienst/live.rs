@@ -1394,8 +1394,8 @@ fn heute_erklaert_den_ausgeschalteten_zeitplan_in_live_einrichtung_und_kopf() ->
     }
     let einrichtung = get(&d, "/papier/einrichtung", zeit);
     assert!(einrichtung.contains("Praxistage: 0 von 5"));
-    assert!(einrichtung.contains("<dt>Stornoprobe</dt><dd>Ausstehend</dd>"));
-    assert!(einrichtung.contains("<dt>Füllprobe</dt><dd>Ausstehend</dd>"));
+    assert!(einrichtung.contains("<dt>Stornoprobe</dt><dd>Aktuell nicht prüfbar</dd>"));
+    assert!(einrichtung.contains("<dt>Füllprobe</dt><dd>Aktuell nicht prüfbar</dd>"));
     assert!(einrichtung.contains("<dt>Technische Abnahme</dt><dd>Ausstehend</dd>"));
     assert!(einrichtung.contains("<dt>Deine Echtgeldfreigabe</dt><dd>Ausstehend</dd>"));
     fs::write(
