@@ -1358,7 +1358,8 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
     szene.className = "ruhegarten";
     szene.setAttribute("data-ruhegarten", "");
     szene.setAttribute("aria-hidden", "true");
-    const beobachter = new MutationObserver(() => {
+    const beobachter = new MutationObserver(aenderungen => {
+      if (aenderungen.every(aenderung => szene.contains(aenderung.target))) { return; }
       if (!erlaubt() || lampenstand() !== status) { aufwecken(); }
     });
     versuch = { abruf, beobachter, szene };
@@ -1627,7 +1628,7 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
     ], { delay: 416_000 + zufall() * 72_000, duration: 57_000, fill: "both" });
 
     const los = zufall();
-    const flieger = los < 0.24 ? "libelle" : los < 0.63 ? "falter" : "hummel";
+    const flieger = los < 0.12 ? "libelle" : los < 0.63 ? "falter" : "hummel";
     const tier = kleintier(szene, atlas, flieger, flieger === "libelle" ? 51 : 31, "-7vw", "67%");
     const flug = tier.animate([
       { transform: "translate(0,0) rotate(-8deg)" },
