@@ -49,6 +49,80 @@ fn papierabgleich_zeigt_bereichshalt_vor_unverfuegbarem_journal() -> Result<(), 
 }
 
 #[test]
+fn papierfreigabe_zeigt_lesestand_in_kachel_und_nachweisen() -> Result<(), String> {
+    use depot_journal::Journal;
+    use depot_journal::bereich::{Bereich, Papier};
+    use depot_kern::ibkr_papier::KONTO_DATEI;
+
+    let d = dienst(ordner()?, false);
+    let zeit = donnerstag(18, 0)?;
+    let konto = "DU12345";
+    let daten = d.wurzel.join("daten");
+    let ordner = daten.join("ibkr-papier").join(konto);
+    let pfad = ordner.join("journal.txt");
+    let vermerk = pfad.with_extension("vermerk");
+    let bestand =
+        || [daten.join(KONTO_DATEI), pfad.clone(), vermerk.clone()].map(|p| fs::read(p).ok());
+
+    let pruefe = |wert: &str, grund: &str, einzelwert: &str| -> Result<(), String> {
+        let vorher = bestand();
+        let panel = get(&d, "/teil/statuspanel?profil=papier", zeit);
+        let lampe = panel
+            .split_once("id=\"statuslampe-freigabe\"")
+            .and_then(|(_, rest)| rest.split_once("</details>"))
+            .map(|(lampe, _)| lampe)
+            .ok_or("Freigabe-Kachel fehlt")?;
+        assert!(lampe.contains("statuslampe--neutral"), "{grund}");
+        assert!(
+            lampe.contains(&format!("class=\"statuslampe-wert\">{wert}</span>")),
+            "{grund}"
+        );
+        assert!(lampe.contains(grund), "{grund}");
+        assert!(lampe.contains("href=\"/papier/einrichtung#echtgeld-nachweise\""));
+        let seite = get(&d, "/papier/einrichtung", zeit);
+        let ziel = seite
+            .split_once("<section id=\"echtgeld-nachweise\">")
+            .and_then(|(_, rest)| rest.split_once("</section>"))
+            .map(|(ziel, _)| ziel)
+            .ok_or("Ziel der Kachel fehlt")?;
+        let (sichtbar, details) = ziel.split_once("<details ").ok_or("Probendetails fehlen")?;
+        assert!(sichtbar.contains(&format!("{wert} · {grund}")), "{grund}");
+        for probe in ["Stornoprobe", "Füllprobe"] {
+            assert!(
+                details.contains(&format!("<dt>{probe}</dt><dd>{einzelwert}</dd>")),
+                "{grund}"
+            );
+        }
+        assert_eq!(bestand(), vorher);
+        assert!(wartend(&d).is_empty());
+        Ok(())
+    };
+    let nicht_pruefbar = |grund| pruefe("Nicht prüfbar", grund, "Aktuell nicht prüfbar");
+    let ausstehend = || {
+        pruefe(
+            "Ausstehend",
+            "Storno- und Füllprobe stehen aus.",
+            "Ausstehend",
+        )
+    };
+
+    nicht_pruefbar("Papierkonto fehlt.")?;
+    Bereich::<Papier>::einrichten(&daten, konto).map_err(|e| e.to_string())?;
+    nicht_pruefbar("Papierjournal fehlt.")?;
+    fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    ausstehend()?;
+
+    let schreiber = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    nicht_pruefbar("Papierjournal ist in Arbeit.")?;
+    drop(schreiber);
+    ausstehend()?;
+
+    fs::remove_file(&vermerk).map_err(|e| e.to_string())?;
+    nicht_pruefbar("Papierjournal nicht lesbar.")
+}
+
+#[test]
 fn portalbestaetigung_braucht_alle_merkmale_und_das_angezeigte_papierkonto() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let zeit = donnerstag(12, 0)?;

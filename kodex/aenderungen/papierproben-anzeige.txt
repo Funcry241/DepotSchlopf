@@ -1,0 +1,10 @@
+klasse: Funktion
+zweck: Die Papier-Freigabekachel und die Einrichtung aus demselben Probenbefund speisen und bei einem Halt zur betroffenen Handlungszeile führen.
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/src/ibkr_abgleich/praxisproben.rs
+crates/depot_dienst/src/statuspanel.rs
+crates/depot_dienst/src/statuspanel/praxisproben_tests.rs
+crates/depot_dienst/tests/dienst/ibkr_papier.rs
+crates/depot_dienst/tests/dienst/live.rs
