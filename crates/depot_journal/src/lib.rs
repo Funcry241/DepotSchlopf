@@ -73,6 +73,7 @@ pub mod kurssperre;
 pub mod nachrichtbeleg;
 pub mod neurofrage;
 pub mod papierabgleich;
+pub mod papierkauf;
 pub mod postausgang;
 pub mod programmbeleg;
 pub mod rss_abruf;

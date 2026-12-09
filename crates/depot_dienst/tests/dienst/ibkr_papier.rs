@@ -3,6 +3,52 @@ use super::*;
 const ABGLEICH_DETAILS: &str = "<details id=\"ibkr-abgleich-details\"><summary id=\"ibkr-abgleich-details-knopf\">Details zum Papierabgleich</summary>";
 
 #[test]
+fn papierabgleich_zeigt_bereichshalt_vor_unverfuegbarem_journal() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Papier};
+    use depot_journal::{Journal, bereichshalt};
+
+    let d = dienst(ordner()?, false);
+    let zeit = donnerstag(18, 0)?;
+    let daten = d.wurzel.join("daten");
+    let konto = "DU12345";
+    Bereich::<Papier>::einrichten(&daten, konto).map_err(|e| e.to_string())?;
+    let ordner = daten.join("ibkr-papier").join(konto);
+    fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let pfad = ordner.join("journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let pruefungen = || get(&d, "/teil/papierpruefungen", zeit);
+    assert!(pruefungen().contains("Papierjournal ist in Arbeit."));
+
+    bereichshalt::setzen(&daten)?;
+    let halt = "Der Handel in diesem Bereich ist angehalten.";
+    for ziel in ["/", "/papier/teil/kopf"] {
+        assert!(get(&d, ziel, zeit).contains(halt), "{ziel}");
+    }
+    let panel = get(&d, "/teil/statuspanel?profil=papier", zeit);
+    assert!(panel.contains(halt));
+    assert!(panel.contains("<span class=\"statuslampe-wert\">Pausiert</span>"));
+    assert!(!panel.contains("Journal in Arbeit"));
+    let pruefe = |journalhinweis: &str| -> Result<(), String> {
+        let html = pruefungen();
+        let (tabelle, details) = some(html.split_once("</table>"), "Prüftabelle")?;
+        assert!(tabelle.contains(halt));
+        assert!(tabelle.contains("href=\"/papier/#bereichshalt\">Prüfe den Halt</a>"));
+        assert!(!tabelle.contains(journalhinweis));
+        assert!(!tabelle.contains("Jetzt abgleichen"));
+        assert!(details.contains(journalhinweis));
+        Ok(())
+    };
+    pruefe("Papierjournal ist in Arbeit.")?;
+
+    drop(journal);
+    fs::remove_file(pfad.with_extension("vermerk")).map_err(|e| e.to_string())?;
+    pruefe("Papierjournal nicht lesbar.")?;
+    assert!(wartend(&d).is_empty());
+    Ok(())
+}
+
+#[test]
 fn portalbestaetigung_braucht_alle_merkmale_und_das_angezeigte_papierkonto() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let zeit = donnerstag(12, 0)?;
@@ -308,7 +354,7 @@ fn erste_praxisstufe_zeigt_den_kontohinweis_bis_zum_speichern() -> Result<(), St
     fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
     fs::write(ordner.join("journal.txt"), "ungültiges Journal\n").map_err(|e| e.to_string())?;
     let html = get(&d, "/teil/ibkr-abgleich", zeit);
-    assert!(html.contains("Das IBKR-Papierjournal ist gerade nicht lesbar."));
+    assert!(html.contains("Papierjournal nicht lesbar."));
     assert!(html.contains("Praxistage derzeit nicht prüfbar"));
     assert!(!html.contains("Praxistage: 0 von 5"));
     assert!(html.contains("<dt>Füllprobe</dt><dd>Aktuell nicht prüfbar</dd>"));
@@ -632,6 +678,9 @@ fn papierdepot_zeigt_das_handelsbudget_und_der_abgleich_den_ueberschuss() -> Res
     );
     assert!(depot.contains(&jahresrest));
     assert!(get(&d, "/papier/depot", zeit).contains(&jahresrest));
+    let panel = get(&d, "/teil/statuspanel?profil=papier", zeit);
+    assert!(panel.contains(&jahresrest));
+    assert!(panel.contains("Budget verfügbar"));
     let abgleich = get(&d, "/teil/ibkr-abgleich", zeit);
     let (kurz, details) = some(abgleich.split_once(ABGLEICH_DETAILS), "Details")?;
     assert!(!kurz.contains("Papierüberschuss außerhalb des Handelsbudgets"));
@@ -641,6 +690,46 @@ fn papierdepot_zeigt_das_handelsbudget_und_der_abgleich_den_ueberschuss() -> Res
     )));
     assert!(kurz.contains("Praxistage: 0 von 5"));
     assert!(!abgleich.contains(konto));
+    Ok(())
+}
+
+#[test]
+fn papierkaufstatus_zeigt_den_selben_ersten_sperrgrund_in_lampe_und_depot() -> Result<(), String> {
+    use depot_journal::{bereichshalt, kurssperre::KURSSPERRE};
+
+    let d = dienst(ordner()?, true);
+    let daten = d.wurzel.join("daten");
+    let zeit = donnerstag(18, 0)?;
+    let pruefe = |grund: &str, ziel: &str| -> Result<(), String> {
+        let panel = get(&d, "/teil/statuspanel?profil=papier", zeit);
+        let (_, lampe) = some(panel.split_once("id=\"statuslampe-kaeufe\""), "Käufe-Lampe")?;
+        let (lampe, _) = some(lampe.split_once("</details>"), "Ende der Käufe-Lampe")?;
+        let depot = get(&d, "/teil/ibkr-depot", zeit);
+        assert!(lampe.contains("statuslampe--halt"));
+        assert!(lampe.contains(grund));
+        assert!(depot.contains(grund));
+        assert!(lampe.contains(ziel));
+        assert!(depot.contains(ziel));
+        Ok(())
+    };
+
+    fs::write(daten.join("ki.halt"), "Kostenprüfung offen").map_err(|e| e.to_string())?;
+    fs::write(daten.join(KURSSPERRE), "Kursbeleg fehlt").map_err(|e| e.to_string())?;
+    bereichshalt::setzen(&daten)?;
+    pruefe(
+        "Der Handel in diesem Bereich ist angehalten.",
+        "/papier/#bereichshalt",
+    )?;
+    fs::remove_file(daten.join("bereich.halt")).map_err(|e| e.to_string())?;
+    pruefe(
+        "Kurssperre aktiv. Kursbeleg fehlt",
+        "/einrichtung#kurssperre",
+    )?;
+    fs::remove_file(daten.join(KURSSPERRE)).map_err(|e| e.to_string())?;
+    pruefe(
+        "Der Kostenschutz hat die KI angehalten.",
+        "/einrichtung#kostenschutz",
+    )?;
     Ok(())
 }
 

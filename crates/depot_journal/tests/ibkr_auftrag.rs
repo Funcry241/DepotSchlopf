@@ -1815,6 +1815,53 @@ fn wiederanlauf_nach_halt_bei_schreibfehler_bleibt_gesperrt() -> Result<(), Stri
 }
 
 #[test]
+fn gemeinsamer_kaufstatus_sperrt_vor_der_ibkr_reservierung() -> Result<(), String> {
+    use depot_journal::papierkauf::{self, Kaufstatus, Sperrart};
+    use depot_journal::{bereichshalt, kurssperre::KURSSPERRE};
+    use depot_kern::ibkr_papier::ABGLEICH_HALT;
+
+    let t = Testfall::mit_papierkonto()?;
+    let daten = t.wurzel.join("daten");
+    let datum = t.zeit.frankfurt_tag().ok_or("Tag")?;
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    vorbedingung(journal.beobachte(datum, ABGLEICH_HALT))?;
+    drop(journal);
+    vorbedingung(fs::write(daten.join("ki.halt"), "Kostensperre"))?;
+    vorbedingung(fs::write(daten.join(KURSSPERRE), "Unplausibler Kurs"))?;
+    bereichshalt::setzen(&daten)?;
+
+    let pruefe = |art| -> Result<(), String> {
+        let mut pilot = t.oeffnen()?;
+        let Kaufstatus::Gesperrt(sperre) =
+            papierkauf::status(&daten, Some(pilot.stand()), t.zeit).status
+        else {
+            return Err("Die Kaufentscheidung blendet die vorhandene Sperre aus.".into());
+        };
+        assert_eq!(sperre.art, art);
+        let mut broker = t.broker();
+        let ergebnis = pilot.starten(&mut broker, &t.genehmigung, t.zeit);
+        assert!(matches!(
+            ergebnis,
+            Err(Pilotfehler::Bereichshalt(grund)
+                | Pilotfehler::Journal(JournalFehler::Abgelehnt(grund))) if grund == sperre.grund
+        ));
+        assert_eq!(broker.sendungen, 0);
+        assert!(pilot.stand().auftrag(1).is_none());
+        Ok(())
+    };
+    pruefe(Sperrart::Bereichshalt)?;
+    vorbedingung(fs::remove_file(daten.join("bereich.halt")))?;
+    pruefe(Sperrart::Journalhalt)?;
+    let mut journal = vorbedingung(Journal::oeffnen(&t.pfad))?;
+    frischer_abgleich(&daten, &mut journal)?;
+    drop(journal);
+    pruefe(Sperrart::Kurssperre)?;
+    vorbedingung(fs::remove_file(daten.join(KURSSPERRE)))?;
+    pruefe(Sperrart::KiHalt)?;
+    Ok(())
+}
+
+#[test]
 fn sendesitzung_prueft_port_und_einziges_gatewaykonto_vor_der_reservierung() -> Result<(), String> {
     use depot_journal::bereich::BereichFehler;
     for (port, konten, verriegelt) in [
