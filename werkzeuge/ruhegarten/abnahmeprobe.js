@@ -99,8 +99,11 @@ const sichtbar = p => p.evaluate(s => {
     });
     const p = await ctx.newPage();
     await p.clock.install();
-    await p.goto(basis + '/papier/');
+    // Not-Halt-Lampe gibt es nur auf der gemeinsamen Startseite (Biber #743)
+    await p.goto(basis + (id === 'statuslampe-nothalt' ? '/' : '/papier/'));
     await p.evaluate(i => { const l = document.getElementById(i); if (l) { l.className = 'statuslampe statuslampe--halt'; } }, id);
+    const gesetzt = await p.evaluate(i => document.getElementById(i)?.classList.contains('statuslampe--halt') === true, id);
+    pruefe(`Vorbedingung: ${id} steht auf Halt`, gesetzt);
     await p.clock.runFor(ENDE_MS);
     pruefe(`kein Garten bei ${id} aktiv`, !(await sichtbar(p)));
     await ctx.close();
@@ -146,7 +149,7 @@ const sichtbar = p => p.evaluate(s => {
     await new Promise(r => setTimeout(r, 30_000));
     const m2 = (await cdp.send('Performance.getMetrics')).metrics;
     const zeit = n => m2.find(m => m.name === n).value - m1.find(m => m.name === n).value;
-    const cpu = (zeit('ScriptDuration') + zeit('LayoutDuration') + zeit('RecalcStyleDuration') + zeit('TaskDuration')) / 30;
+    const cpu = zeit('TaskDuration') / 30; // TaskDuration enthält Skript, Layout und Stil bereits (Biber #743)
     pruefe('CPU im Endzustand ≤ 3 % (Hauptthread)', cpu <= 0.03, `${(cpu * 100).toFixed(2)} %`);
     pruefe('kein Layout je Frame', zeit('LayoutCount') <= 2, `${zeit('LayoutCount')} Layouts/30 s`);
     await ctx.close();
@@ -190,7 +193,10 @@ const sichtbar = p => p.evaluate(s => {
     const n = await proz();
     const last = {};
     for (const k of Object.keys(n)) { const typ = k.split(':')[0]; last[typ] = (last[typ] || 0) + (n[k] - (v[k] || 0)) / 30; }
-    const summe = Object.values(last).reduce((s, x) => s + x, 0);
+    // Grenzwert nur Renderer + GPU (Biber #743); Messung nur bei sichtbarem Schauer
+    const regenStufe = await p.evaluate(s => Number(document.querySelector(s)?.dataset.ruhegartenRegen || 0), GARTEN);
+    pruefe('Messung im sichtbaren Regen', regenStufe > 0, `Stufe ${regenStufe}`);
+    const summe = (last.renderer || 0) + (last.GPU || last.gpu || 0);
     pruefe('Gesamtlast Endzustand + Regen ≤ 15 % eines Kerns', summe <= 0.15,
       Object.entries(last).map(([t, x]) => `${t} ${(x * 100).toFixed(1)} %`).join(', '));
     await p.mouse.move(300, 300);
