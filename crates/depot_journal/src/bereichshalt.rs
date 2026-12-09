@@ -77,14 +77,20 @@ pub(crate) fn vor_kontowechsel(daten: &Path, echt_wird_eingerichtet: bool) -> Re
     Ok(())
 }
 
-/// Liest beide Sperren frisch. Bereits begonnene Aufträge bleiben Gegenstand des Abgleichs.
-pub fn pruefe(daten: &Path, bereichsdaten: &Path) -> Result<(), String> {
+/// Liest die gemeinsamen Sperren für Papier und Echtgeld.
+pub fn pruefe_gemeinsam(daten: &Path) -> Result<(), String> {
     if ist_gesetzt(&daten.join(VERWECHSLUNG))? {
         return Err(GRUND.into());
     }
     if ist_gesetzt(&daten.join(BEIDE))? {
         return Err("Not-Halt für Papier und Echtgeld ist gesetzt.".into());
     }
+    Ok(())
+}
+
+/// Liest beide Sperren frisch. Bereits begonnene Aufträge bleiben Gegenstand des Abgleichs.
+pub fn pruefe(daten: &Path, bereichsdaten: &Path) -> Result<(), String> {
+    pruefe_gemeinsam(daten)?;
     if bereichsdaten == daten.join("echt") && ist_gesetzt(&bereichsdaten.join(aufheben::E3_HALT))? {
         return Err("Echtgeld bleibt gesperrt.".into());
     }

@@ -318,6 +318,7 @@ fn anzeigenachweis(
 pub(crate) struct PapierdepotStand {
     pub(crate) bargeld: Option<Cent>,
     pub(crate) jahresrest: Option<(i128, u8)>,
+    pub(super) praxisproben: Option<(Praxisprobe, Praxisprobe)>,
 }
 
 pub(crate) fn papierdepot_stand(
@@ -347,6 +348,7 @@ pub(crate) fn papierdepot_stand(
             .get(&TopfId::A)
             .map(depot_kern::Topf::bargeld),
         jahresrest,
+        praxisproben: Some(stand.ibkr_praxisproben(konto)),
     })
 }
 
@@ -655,7 +657,7 @@ fn zeige_praxisprobe(s: &mut String, probe: Option<Praxisprobe>) {
     }
 }
 
-fn probe_angehalten(probe: Option<Praxisprobe>) -> bool {
+pub(super) fn probe_angehalten(probe: Option<Praxisprobe>) -> bool {
     matches!(
         probe,
         Some(

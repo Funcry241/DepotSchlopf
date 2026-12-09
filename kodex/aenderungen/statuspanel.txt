@@ -1,0 +1,13 @@
+klasse: Funktion
+zweck: Belegte Betriebszustände als LED-Leiste im gemeinsamen Seitenkopf zeigen und den vorhandenen Papier-Wiederanlauf nur bei einem gültigen Angebot hinter einer Schutzklappe verlinken.
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/gemeinsam.rs
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/statuspanel.rs
+crates/depot_dienst/tests/dienst/bereichshalt.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_journal/src/bereichshalt.rs

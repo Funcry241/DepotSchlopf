@@ -1,0 +1,499 @@
+//! Kompakte Betriebsanzeigen und ein geschützter Einstieg in den Papier-Wiederanlauf.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use depot_journal::bereichshalt::{self, Haltangebot};
+use depot_journal::ibkr_auftrag::Praxisprobe;
+use depot_kern::{Cent, Zeitpunkt};
+use depot_lage::html::maskiere;
+
+use crate::gemeinsam::{self, Befund, Bereichsstand};
+use crate::ib_gateway_start::{self, Anmeldung};
+use crate::ibkr_abgleich::{self, Anzeigenstand};
+use crate::seiten::{self, Betriebsprofil};
+use crate::werkbank::Dienst;
+
+const PAPIER_HALT: &str = "/papier/#bereichshalt";
+const ECHT_HALT: &str = "/echt/#bereichshalt";
+const PAPIER_DEPOT: &str = "/papier/depot#ibkr-depot";
+const PAPIER_ABGLEICH: &str = "/papier/einrichtung#ibkr-abgleich";
+const NACHWEISE: &str = "/papier/einrichtung#echtgeld-nachweise";
+
+#[derive(Clone, Copy)]
+struct Platz {
+    id: &'static str,
+    name: &'static str,
+}
+
+const BROKER: Platz = Platz {
+    id: "broker",
+    name: "Broker",
+};
+const ABGLEICH: Platz = Platz {
+    id: "abgleich",
+    name: "Abgleich",
+};
+const HALT: Platz = Platz {
+    id: "halt",
+    name: "Halt",
+};
+const KAEUFE: Platz = Platz {
+    id: "kaeufe",
+    name: "Käufe",
+};
+const FREIGABE: Platz = Platz {
+    id: "freigabe",
+    name: "Freigabe",
+};
+const PAPIER: Platz = Platz {
+    id: "papier",
+    name: "Papiergeld",
+};
+const ECHT: Platz = Platz {
+    id: "echt",
+    name: "Echtgeld",
+};
+const NOTHALT: Platz = Platz {
+    id: "nothalt",
+    name: "Not-Halt",
+};
+
+#[derive(Clone, Copy)]
+enum Licht {
+    Gut,
+    Halt,
+    Neutral,
+}
+
+impl Licht {
+    fn klasse(self) -> &'static str {
+        match self {
+            Self::Gut => "gut",
+            Self::Halt => "halt",
+            Self::Neutral => "neutral",
+        }
+    }
+}
+
+struct Lampe {
+    platz: Platz,
+    licht: Licht,
+    wert: &'static str,
+    grund: String,
+    ziel: Option<(&'static str, &'static str)>,
+    gemeinsam: bool,
+}
+
+impl Lampe {
+    fn neu(platz: Platz, licht: Licht, wert: &'static str, grund: impl Into<String>) -> Self {
+        Self {
+            platz,
+            licht,
+            wert,
+            grund: grund.into(),
+            ziel: None,
+            gemeinsam: false,
+        }
+    }
+
+    fn link(mut self, ziel: &'static str, titel: &'static str) -> Self {
+        self.ziel = Some((ziel, titel));
+        self
+    }
+
+    fn gemeinsam(mut self) -> Self {
+        self.gemeinsam = true;
+        self
+    }
+
+    fn schreibe(&self, s: &mut String) {
+        let Platz { id, name } = self.platz;
+        let klasse = self.licht.klasse();
+        let grund = maskiere(&self.grund);
+        let wert = self.wert;
+        let _ = write!(
+            s,
+            "<details id=\"statuslampe-{id}\" class=\"statuslampe statuslampe--{klasse}\">\
+             <summary id=\"statuslampe-{id}-schalter\" title=\"{grund}\">\
+             <span class=\"statuslampe-licht\" aria-hidden=\"true\"></span>\
+             <span class=\"statuslampe-name\">{name}</span>\
+             <span class=\"statuslampe-wert\">{wert}</span>"
+        );
+        if self.gemeinsam {
+            s.push_str("<span class=\"statuslampe-marke\">gemeinsam</span>");
+        }
+        let _ = write!(
+            s,
+            "</summary><div class=\"statuslampe-details\"><p>{grund}</p>"
+        );
+        if let Some((ziel, beschriftung)) = self.ziel {
+            let _ = write!(
+                s,
+                "<a id=\"statuslampe-{id}-ziel\" href=\"{ziel}\">{beschriftung}</a>"
+            );
+        }
+        s.push_str("</div></details>");
+    }
+}
+
+fn klappe(s: &mut String, angebot: &Haltangebot) {
+    // Ein anderer Halt erhält eine neue ID. Der Abruf übernimmt den offenen Zustand nur
+    // für dieselbe ID. Der fürs POST verwendete Angebotsabdruck bleibt auf dem Zielpfad.
+    let id = depot_kern::abdruck::sha256_hex(
+        format!("statusklappe-v1;{}", angebot.abdruck()).as_bytes(),
+    );
+    let grund = maskiere(angebot.grund());
+    let _ = write!(
+        s,
+        "<details class=\"statusklappe\" id=\"statusklappe-{id}\">\
+         <summary id=\"statusklappe-{id}-schalter\">Schutzklappe · Papier-Halt</summary>\
+         <div class=\"statusklappe-inhalt\"><p>{grund}. Du bestätigst den Wiederanlauf für Papier am Windows-Rechner.</p>\
+         <a id=\"statusklappe-{id}-ziel\" class=\"aktion\" href=\"{PAPIER_HALT}\">Weiter zum Halt-Aufheben</a></div></details>"
+    );
+}
+
+fn lampen(s: &mut String, lampe: impl IntoIterator<Item = Lampe>, angebot: Option<&Haltangebot>) {
+    s.push_str("<div class=\"statuspanel-lampen\">");
+    for l in lampe {
+        let ist_halt = l.platz.id == HALT.id;
+        s.push_str("<div class=\"statuspanel-gruppe\">");
+        l.schreibe(s);
+        if ist_halt && let Some(angebot) = angebot {
+            klappe(s, angebot);
+        }
+        s.push_str("</div>");
+    }
+    s.push_str("</div>");
+}
+
+pub(crate) fn rahmen(profil: Option<Betriebsprofil>) -> String {
+    let wert = match profil {
+        Some(Betriebsprofil::Papiergeld) => "papier",
+        Some(Betriebsprofil::Echtgeld) => "echt",
+        None => "gemeinsam",
+    };
+    let mut s = format!(
+        "<section id=\"statuspanel\" class=\"statuspanel\" data-teil=\"/teil/statuspanel?profil={wert}\" aria-label=\"Statusanzeige\">"
+    );
+    let plazierung: &[_] = if profil.is_some() {
+        &[BROKER, ABGLEICH, HALT, KAEUFE, FREIGABE]
+    } else {
+        &[PAPIER, ECHT, NOTHALT]
+    };
+    lampen(
+        &mut s,
+        plazierung.iter().map(|&platz| {
+            Lampe::neu(
+                platz,
+                Licht::Neutral,
+                "Wird geprüft",
+                "DepotSchlopf liest den Status.",
+            )
+        }),
+        None,
+    );
+    s.push_str("</section>");
+    s
+}
+
+fn papier_broker(d: &Dienst, jetzt: Zeitpunkt) -> Lampe {
+    let (licht, wert, grund) = match ib_gateway_start::anmeldung(d, jetzt) {
+        Anmeldung::Erledigt => (
+            Licht::Gut,
+            "IBKR verbunden",
+            "Ein aktueller Papierabruf belegt die Verbindung.",
+        ),
+        Anmeldung::Noetig => (
+            Licht::Halt,
+            "Anmeldung nötig",
+            "Papier-Gateway nicht verbunden. Starte es und bestätige die Anmeldung in der IBKR-App.",
+        ),
+        Anmeldung::Offen => (
+            Licht::Neutral,
+            "Noch ungeprüft",
+            "Verbindung noch nicht geprüft.",
+        ),
+    };
+    Lampe::neu(BROKER, licht, wert, grund).link("/aufgaben#gateway", "Gateway ansehen")
+}
+
+fn papier_abgleich(stand: &Anzeigenstand, jetzt: Zeitpunkt) -> Lampe {
+    use Anzeigenstand as A;
+    let (licht, wert) = match stand {
+        A::KontoFehltNachHalt | A::Noetig => (Licht::Halt, "Abgleich fehlt"),
+        A::Journalhalt => (Licht::Halt, "Abweichung erkannt"),
+        A::Fehlgeschlagen => (Licht::Halt, "Abgleich gescheitert"),
+        A::JournalUnlesbar => (Licht::Halt, "Journal unlesbar"),
+        A::GatewayAnmeldung => (Licht::Halt, "Gateway fehlt"),
+        A::Bereichshalt(_) => (Licht::Neutral, "Abgleich pausiert"),
+        A::JournalBelegt => (Licht::Neutral, "Journal in Arbeit"),
+        A::Laeuft => (Licht::Neutral, "Abgleich läuft"),
+        A::KeinAbgleich => (Licht::Neutral, "Noch ungeprüft"),
+        A::Erfolgreich(tag) if Some(*tag) == jetzt.frankfurt_tag() => {
+            (Licht::Gut, "Abgleich stimmt")
+        }
+        A::Erfolgreich(_) => (Licht::Neutral, "Letzter Abgleich"),
+    };
+    let (_, grund, (ziel, beschriftung)) = stand.meldung().unwrap_or_else(|| {
+        (
+            "leise",
+            "Papierabgleich noch nicht belegt.".into(),
+            (PAPIER_ABGLEICH, "Abgleich ansehen"),
+        )
+    });
+    Lampe::neu(ABGLEICH, licht, wert, grund).link(ziel, beschriftung)
+}
+
+fn halt(status: &Result<(), String>, ist_gemeinsam: bool, ziel: &'static str) -> Lampe {
+    let lampe = match status {
+        Ok(()) => Lampe::neu(
+            HALT,
+            Licht::Gut,
+            "Kein Halt",
+            "Kein Halt in diesem Bereich belegt.",
+        ),
+        Err(grund) => Lampe::neu(HALT, Licht::Halt, "Halt aktiv", grund.clone()),
+    }
+    .link(ziel, "Handelsstatus ansehen");
+    if ist_gemeinsam {
+        lampe.gemeinsam()
+    } else {
+        lampe
+    }
+}
+
+fn budgettext(gebuehren: i128, orders: u8) -> String {
+    let betrag = i64::try_from(gebuehren.unsigned_abs()).ok().map(Cent);
+    let text = match (gebuehren < 0, betrag) {
+        (false, Some(betrag)) => format!("Rest {betrag}"),
+        (true, Some(betrag)) => format!("um {betrag} überschritten"),
+        (true, None) => "überschritten".into(),
+        (false, None) => "Rest nicht darstellbar".into(),
+    };
+    let einheit = if orders == 1 { "Order" } else { "Orders" };
+    format!(
+        "Gebührenbudget · {text} · {orders} {einheit} bis 31.12. Das Budget sperrt keine Schutzverkäufe."
+    )
+}
+
+fn papier_kaeufe(
+    daten: &Path,
+    haltstatus: &Result<(), String>,
+    haltziel: &'static str,
+    budget: Option<(i128, u8)>,
+) -> Lampe {
+    let sperre = if let Err(grund) = haltstatus {
+        Some((grund.clone(), haltziel, "Halt prüfen"))
+    } else {
+        match depot_lage::kurssperre::lies(daten) {
+            Ok(Some(s)) => Some((
+                format!("Kurssperre aktiv. {}", s.grund),
+                "/einrichtung#kurssperre",
+                "Kurssperre prüfen",
+            )),
+            Err(_) => Some((
+                "Kurssperre: Datei unlesbar".into(),
+                "/einrichtung#kurssperre",
+                "Kurssperre prüfen",
+            )),
+            Ok(None) => depot_lage::ki_halt(daten).map(|_| {
+                (
+                    "Der Kostenschutz hat die KI angehalten.".into(),
+                    "/einrichtung#kostenschutz",
+                    "Kostenschutz prüfen",
+                )
+            }),
+        }
+    };
+    if let Some((mut grund, ziel, titel)) = sperre {
+        if let Some((gebuehren, orders)) = budget {
+            let _ = write!(grund, " {}", budgettext(gebuehren, orders));
+        }
+        return Lampe::neu(KAEUFE, Licht::Halt, "Käufe gesperrt", grund).link(ziel, titel);
+    }
+    let Some((gebuehren, orders)) = budget else {
+        return Lampe::neu(
+            KAEUFE,
+            Licht::Neutral,
+            "Budget ungeprüft",
+            "Für das Papierkonto fehlt ein belegter Jahresrest.",
+        )
+        .link(PAPIER_DEPOT, "Gebührenbudget ansehen");
+    };
+    let (licht, wert) = if gebuehren <= 0 || orders == 0 {
+        (Licht::Halt, "Käufe gesperrt")
+    } else {
+        (Licht::Neutral, "Budget verfügbar")
+    };
+    Lampe::neu(KAEUFE, licht, wert, budgettext(gebuehren, orders))
+        .link(PAPIER_DEPOT, "Gebührenbudget ansehen")
+}
+
+fn papier_freigabe(proben: Option<(Praxisprobe, Praxisprobe)>) -> Lampe {
+    let (licht, wert, grund) = match proben {
+        Some((Praxisprobe::Journalbeleg, Praxisprobe::Journalbeleg)) => (
+            Licht::Gut,
+            "Proben belegt",
+            "Storno- und Füllprobe sind im Papierjournal belegt.",
+        ),
+        Some((storno, fuellung))
+            if [storno, fuellung]
+                .into_iter()
+                .any(|probe| ibkr_abgleich::probe_angehalten(Some(probe))) =>
+        {
+            (
+                Licht::Halt,
+                "Proben offen",
+                "Der Papierjournalbeleg zeigt eine angehaltene Probe.",
+            )
+        }
+        _ => (
+            Licht::Neutral,
+            "Proben offen",
+            "Die Papierproben sind noch nicht vollständig belegt.",
+        ),
+    };
+    Lampe::neu(FREIGABE, licht, wert, grund).link(NACHWEISE, "Papiernachweise ansehen")
+}
+
+fn papier(s: &mut String, d: &Dienst, jetzt: Zeitpunkt, daten: &Path) {
+    let haltstatus = bereichshalt::pruefe(daten, daten);
+    let gemeinsam = bereichshalt::pruefe_gemeinsam(daten).is_err();
+    let angebot = if haltstatus.is_err() {
+        bereichshalt::papier_angebot(daten, jetzt).ok().flatten()
+    } else {
+        None
+    };
+    let depot = crate::ibkr_papier::konto(d)
+        .and_then(|konto| ibkr_abgleich::papierdepot_stand(d, &konto, jetzt).ok())
+        .unwrap_or_default();
+    let stand = ibkr_abgleich::anzeigestand(d);
+    let (haltstatus, haltziel) = if haltstatus.is_ok()
+        && matches!(stand, Anzeigenstand::Journalhalt)
+        && let Some((_, meldung, (ziel, _))) = stand.meldung()
+    {
+        (Err(meldung), ziel)
+    } else {
+        (haltstatus, PAPIER_HALT)
+    };
+    lampen(
+        s,
+        [
+            papier_broker(d, jetzt),
+            papier_abgleich(&stand, jetzt),
+            halt(&haltstatus, gemeinsam, haltziel),
+            papier_kaeufe(daten, &haltstatus, haltziel, depot.jahresrest),
+            papier_freigabe(depot.praxisproben),
+        ],
+        angebot.as_ref(),
+    );
+}
+
+fn echt(s: &mut String, daten: &Path) {
+    use depot_journal::bereich::{Bereich, Echt};
+    let haltstatus = bereichshalt::pruefe(daten, &daten.join("echt"));
+    let gemeinsam = bereichshalt::pruefe_gemeinsam(daten).is_err();
+    let broker = match Bereich::<Echt>::laden(daten) {
+        Ok(Some(_)) => Lampe::neu(
+            BROKER,
+            Licht::Neutral,
+            "Nicht geprüft",
+            "Echtkonto zugeordnet. Ein aktueller Verbindungsbeleg fehlt.",
+        ),
+        Ok(None) => Lampe::neu(
+            BROKER,
+            Licht::Neutral,
+            "Echtkonto fehlt",
+            "Echtgeld nicht eingerichtet.",
+        ),
+        Err(_) => Lampe::neu(
+            BROKER,
+            Licht::Halt,
+            "Echtkonto unlesbar",
+            "Echtkonto nicht lesbar.",
+        ),
+    }
+    .link("/echt/einrichtung", "Echtkonto ansehen");
+    let mut haltlampe = halt(&haltstatus, gemeinsam, ECHT_HALT);
+    if haltstatus.is_err() {
+        haltlampe
+            .grund
+            .push_str(" Aufheben erst nach persönlicher Freigabe.");
+    }
+    lampen(
+        s,
+        [
+            broker,
+            Lampe::neu(
+                ABGLEICH,
+                Licht::Neutral,
+                "Nicht geprüft",
+                "Ein Echtgeldabgleich ist noch nicht belegt.",
+            )
+            .link("/echt/depot", "Echtdepot ansehen"),
+            haltlampe,
+            Lampe::neu(
+                KAEUFE,
+                Licht::Halt,
+                "Käufe gesperrt",
+                "Handel noch nicht freigegeben.",
+            )
+            .link("/echt/", "Jahresrahmen ansehen"),
+            Lampe::neu(
+                FREIGABE,
+                Licht::Halt,
+                "Freigabe fehlt",
+                "Handel noch nicht freigegeben.",
+            )
+            .link(NACHWEISE, "Offene Nachweise ansehen"),
+        ],
+        None,
+    );
+}
+
+fn sammellampe(platz: Platz, stand: Bereichsstand) -> Lampe {
+    let (licht, wert) = match stand.befund {
+        Befund::Gut => (Licht::Gut, "Abgleich belegt"),
+        Befund::Eingriff => (Licht::Halt, "Prüfung nötig"),
+        Befund::Gesperrt => (Licht::Halt, "Freigabe fehlt"),
+        Befund::Offen => (Licht::Neutral, "Stand offen"),
+    };
+    Lampe::neu(platz, licht, wert, stand.text).link(stand.ziel, "Bereich ansehen")
+}
+
+fn gemeinsame_lampen(s: &mut String, d: &Dienst, daten: &Path) {
+    let (papier, echt) = gemeinsam::bereichsstaende(d);
+    let nothalt = match bereichshalt::pruefe_gemeinsam(daten) {
+        Ok(()) => Lampe::neu(
+            NOTHALT,
+            Licht::Gut,
+            "Kein Not-Halt",
+            "Kein gemeinsamer Not-Halt gesetzt.",
+        ),
+        Err(grund) => Lampe::neu(NOTHALT, Licht::Halt, "Not-Halt aktiv", grund),
+    }
+    .link("/#not-halt", "Not-Halt ansehen")
+    .gemeinsam();
+    lampen(
+        s,
+        [
+            sammellampe(PAPIER, papier),
+            sammellampe(ECHT, echt),
+            nothalt,
+        ],
+        None,
+    );
+}
+
+pub(super) fn antwort(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt) -> Vec<u8> {
+    let daten = d.wurzel.join("daten");
+    let mut s = seiten::marke(&d.start);
+    match abfrage {
+        "profil=papier" => papier(&mut s, d, jetzt, &daten),
+        "profil=echt" => echt(&mut s, &daten),
+        "profil=gemeinsam" => gemeinsame_lampen(&mut s, d, &daten),
+        _ => return seiten::Seitenbereich::Gemeinsam.fehler(404, "Statusbereich unbekannt"),
+    }
+    crate::http::antwort(200, crate::HTML, s.as_bytes())
+}

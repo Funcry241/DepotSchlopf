@@ -375,6 +375,7 @@
     var url = ziel.getAttribute("data-teil");
     var depot = url.startsWith("/teil/depot?");
     var papierpruefungen = url === "/teil/papierpruefungen";
+    var statuspanel = url.split("?")[0] === "/teil/statuspanel";
     var zuletzt = null;
     var geldstand = null;
     return async function hole() {
@@ -398,7 +399,11 @@
           var fokus = document.activeElement;
           var geldbewegung = papierpruefungen && ziel.querySelector("form#geldbewegung");
           if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return; }
-          var fokusId = papierpruefungen && fokus && fokus.id && ziel.contains(fokus) ? fokus.id : "";
+          var fokusImTeil = (papierpruefungen || statuspanel) && fokus && ziel.contains(fokus);
+          var fokusId = fokusImTeil ? fokus.id : "";
+          var klappengruppe = statuspanel && fokusImTeil && fokus.closest(".statusklappe")
+            ? fokus.closest(".statuspanel-gruppe") : null;
+          var haltlampe = klappengruppe && klappengruppe.querySelector(".statuslampe[id]");
           var werte = new Map();
           if (geldAnimation) {
             geldwerte(ziel).forEach(function (e) {
@@ -436,8 +441,12 @@
             if (d.open || (vorher && vorher.geoeffnet)) { d.dataset.konsoleGeoeffnet = "ja"; }
             konsolePosition(d, vorher && vorher.position);
           });
-          if (fokusId && document.activeElement === document.body) {
-            var ersatz = document.getElementById(fokusId);
+          if ((fokusId || haltlampe) && document.activeElement === document.body) {
+            var ersatz = fokusId ? document.getElementById(fokusId) : null;
+            if (haltlampe && (!ersatz || !ersatz.getClientRects().length)) {
+              var neueLampe = document.getElementById(haltlampe.id);
+              ersatz = neueLampe && neueLampe.querySelector("summary");
+            }
             if (ersatz && ziel.contains(ersatz) && !ersatz.matches(":disabled, [aria-disabled='true']") && ersatz.getClientRects().length) {
               ersatz.focus({preventScroll:true});
             }

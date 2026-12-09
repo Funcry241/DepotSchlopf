@@ -59,6 +59,7 @@ mod schmuck;
 pub mod seiten;
 mod sicherung;
 mod splitverdacht;
+mod statuspanel;
 mod update_angebot;
 pub mod verlauf;
 pub mod waechter;
@@ -731,6 +732,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
             HTML,
             betriebsleiste_mit_zeitstrahl(d, jetzt, a.abfrage == "ansicht=live").as_bytes(),
         ),
+        "/teil/statuspanel" => statuspanel::antwort(d, &a.abfrage, jetzt),
         "/teil/update-hinweis" => antwort(200, HTML, update_leiste(d).as_bytes()),
         "/teil/update" => {
             let z = d.sperre();

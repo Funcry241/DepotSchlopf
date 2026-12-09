@@ -919,6 +919,7 @@ fn rahmen_mit_kopf(
         },
     );
     let links = hauptlinks(hier, profil);
+    let statuspanel = crate::statuspanel::rahmen(profil);
     let mut s = String::with_capacity(inhalt.len().saturating_add(4096));
     let version = versionsanzeige(commit);
     let papier_live = hier == "/papier/";
@@ -947,7 +948,7 @@ fn rahmen_mit_kopf(
          <header class=\"seitenkopf\">{profilwahl}\
          <nav aria-label=\"Hauptnavigation\">\
          <div class=\"nav-kopf\"><{marken_tag} class=\"nav-marke\">{herz}<a class=\"nav-logo\" href=\"/\" aria-label=\"DepotSchlopf – Startseite\">DepotSchlopf</a></{marken_tag}><div class=\"nav-status\">{figuren}{version}</div></div>\
-         <div class=\"nav-seiten\">{links}</div></nav></header>\
+         {statuspanel}<div class=\"nav-seiten\">{links}</div></nav></header>\
          <p class=\"leise\">Lass das schwarze DepotSchlopf-Fenster offen, damit DepotSchlopf läuft. \
          Du kannst es minimieren.</p>"
     );
@@ -3543,9 +3544,10 @@ mod speicherleiste_tests {
             let (nav, _) = nav
                 .split_once("</nav>")
                 .ok_or("Hauptnavigation ist offen")?;
-            let (kopf, _) = nav
-                .split_once("<div class=\"nav-seiten\">")
-                .ok_or("Navigationslinks fehlen")?;
+            let (kopf, panel) = nav
+                .split_once("<section id=\"statuspanel\"")
+                .ok_or("Statuspanel fehlt")?;
+            assert!(panel.contains("</section><div class=\"nav-seiten\">"));
             assert!(kopf.contains("id=\"herz\""));
             assert!(kopf.contains("id=\"kopffiguren\""));
             assert!(kopf.contains("class=\"nav-logo\" href=\"/\""));
