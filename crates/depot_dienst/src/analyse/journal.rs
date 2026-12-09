@@ -77,9 +77,12 @@ pub(super) fn datum(
             .and_then(frankfurt)
             .or(bezug),
         Art::Topf => bezug,
-        Art::Format | Art::KiGrenzen | Art::KiBudget | Art::IbkrPilot | Art::IbkrPapierStart => {
-            None
-        }
+        Art::Format
+        | Art::KiGrenzen
+        | Art::KiBudget
+        | Art::Jahresrahmen
+        | Art::IbkrPilot
+        | Art::IbkrPapierStart => None,
     }
 }
 
@@ -105,7 +108,7 @@ pub(super) fn auszug(zeitraum: Zeitraum, stand: &Stand, eintraege: &[(Art, Strin
     let mut undatiert = 0_usize;
     let mut abrechnungstag = None;
     for (index, (art, text)) in eintraege.iter().enumerate() {
-        if *art == Art::IbkrPapierGeldbewegung {
+        if matches!(art, Art::IbkrPapierGeldbewegung | Art::Jahresrahmen) {
             continue;
         }
         let tag = datum(*art, text, &mut abrechnungstag, stand);

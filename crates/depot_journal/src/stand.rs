@@ -128,6 +128,8 @@ pub enum Art {
     KiGrenzen,
     /// Zusammen bestätigter Budgetbeleg und Eigentümerregister des gemeinsamen Kassenbuchs.
     KiBudget,
+    /// Bestätigte Erhöhung eines Jahresrahmens und zugehöriger Registerübergang.
+    Jahresrahmen,
     /// `datum;wer;text`: warum etwas geschieht oder nicht geschieht. `wer` ist ein Berater
     /// oder eine Stelle des Rahmens; die Kaufentscheidung begruenden die Berater selbst.
     Begruendung,
@@ -178,6 +180,7 @@ impl Art {
             Art::NeuroErgebnis => "neuro-ergebnis",
             Art::KiGrenzen => "ki-grenzen",
             Art::KiBudget => "ki-budget",
+            Art::Jahresrahmen => "jahresrahmen",
             Art::Begruendung => "begruendung",
             Art::Lehre => "lehre",
             Art::Abschluss => "abschluss",
@@ -216,6 +219,7 @@ impl Art {
             Art::NeuroErgebnis,
             Art::KiGrenzen,
             Art::KiBudget,
+            Art::Jahresrahmen,
             Art::Begruendung,
             Art::Lehre,
             Art::Abschluss,
@@ -319,6 +323,7 @@ pub struct Stand {
     letzte_kennung: u64,
     ki: KiStand,
     pub(crate) ki_budget: Option<crate::ki_einstellungen::KiJournalBudget>,
+    pub(crate) jahresrahmen: crate::jahresrahmen::JahresrahmenJournal,
     begruendungen: Vec<(Datum, String, String)>,
     lehren: Vec<(Datum, String, String)>,
     abschluss: Option<Abschluss>,
@@ -439,6 +444,15 @@ impl Stand {
 
     pub(crate) fn hat_ibkr_papier_start(&self) -> bool {
         self.ibkr_papier_start.is_some()
+    }
+
+    /// Für dieses IBKR-Papierkonto bei der Eröffnung belegtes Langfrist-Startkapital.
+    pub fn ibkr_papier_startkapital(&self, konto: &str) -> Option<Cent> {
+        let (gebunden, _) = self.ibkr_papier_start.as_ref()?;
+        if gebunden != konto {
+            return None;
+        }
+        self.startgeld_je_topf(TopfId::A)
     }
 
     /// Schutz-Stopp aus der letzten belegten Kaufausführung dieser Position.
@@ -1014,6 +1028,7 @@ impl Stand {
             Art::IbkrPapierStart => self.belege_ibkr_papier_start(inhalt)?,
             Art::IbkrPapierGeldbewegung => return self.belege_ibkr_papier_geldbewegung(inhalt),
             Art::KiBudget => return crate::ki_einstellungen::belege_register_budget(self, inhalt),
+            Art::Jahresrahmen => return crate::jahresrahmen::anwenden(self, inhalt),
             Art::KiGrenzen => {
                 let (inhalt, bereich) =
                     lies_bereichsbeleg(inhalt).ok_or("KI-Kontobereich unlesbar")?;

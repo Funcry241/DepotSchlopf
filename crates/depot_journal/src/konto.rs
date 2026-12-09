@@ -25,6 +25,7 @@ use depot_regelwerk::{GenehmigterAuftrag, Richtung};
 
 use crate::auftrag::{AuftragsZustand, Ausfuehrung, Meldung};
 use crate::datei::{Journal, JournalFehler};
+use crate::jahresrahmen::Jahresrahmen;
 use crate::stand::{AusstiegsreserveBeleg, HandelskostenBeleg, Stand};
 
 /// Wie das Konto einen Auftrag fuehrt.
@@ -302,15 +303,21 @@ impl Journal {
         &mut self,
         daten: &Path,
         auftrag: &GenehmigterAuftrag,
-        jetzt: Zeitpunkt,
+        tag: Datum,
+        rahmen: Jahresrahmen,
     ) -> Result<(), JournalFehler> {
-        let tag = jetzt.frankfurt_tag().ok_or_else(|| {
-            JournalFehler::Abgelehnt("Handelsbudget: Versandtag nicht belegt".into())
-        })?;
         let reserve = AusstiegsreserveBeleg::IbkrLangfrist(LANGFRIST.ordergebuehr_max);
         let kosten = HandelskostenBeleg::neu(Some(tag), LANGFRIST.ordergebuehr_max);
-        crate::papierkauf::vor_reservierung(daten, self.stand(), tag, auftrag, kosten, reserve)
-            .map_err(JournalFehler::Abgelehnt)?;
+        crate::papierkauf::vor_reservierung(
+            daten,
+            self.stand(),
+            tag,
+            auftrag,
+            kosten,
+            reserve,
+            rahmen,
+        )
+        .map_err(JournalFehler::Abgelehnt)?;
         self.pruefe_reservierung(&Grenzen::standard(), TopfId::A, auftrag, Some(reserve))?;
         self.schreibe_auftrag(TopfId::A, auftrag, Some(reserve), Some(kosten))
     }
@@ -359,7 +366,7 @@ impl Journal {
         self.pruefe_reservierung(grenzen, topf, auftrag, ausstiegsreserve)?;
         if let Some(kosten) = kosten {
             self.stand()
-                .pruefe_handelsbudget(topf, auftrag, kosten, ausstiegsreserve)
+                .pruefe_handelsbudget(topf, auftrag, kosten, ausstiegsreserve, None)
                 .map_err(JournalFehler::Abgelehnt)?;
         }
         self.schreibe_auftrag(topf, auftrag, ausstiegsreserve, kosten)

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use depot_kern::{BP_GANZ, Cent, Datum, Isin, TopfId, messlatte::ibkr::LANGFRIST};
 use depot_regelwerk::{GenehmigterAuftrag, Richtung};
 
-use crate::{AuftragsBeleg, AuftragsLage};
+use crate::{AuftragsBeleg, AuftragsLage, jahresrahmen::Jahresrahmen};
 
 use super::{AusstiegsreserveBeleg, Stand};
 
@@ -79,7 +79,18 @@ impl Stand {
     /// Saldo des Langfrist-Gebührenbudgets in Cent, einschließlich Reservierungen.
     /// Bei fehlendem Startkapital wird vorsorglich mit null Cent gerechnet.
     pub fn handelsbudget_rest(&self, topf: TopfId, tag: Datum) -> i128 {
-        self.berechne_handelsbudget(topf, Some(tag.jahr())).0
+        self.berechne_handelsbudget(topf, Some(tag.jahr()), None).0
+    }
+
+    /// Saldo unter dem für das IBKR-Konto und Kalenderjahr geprüften Gebührenrahmen.
+    pub fn handelsbudget_rest_mit_rahmen(
+        &self,
+        topf: TopfId,
+        tag: Datum,
+        rahmen: Jahresrahmen,
+    ) -> i128 {
+        self.berechne_handelsbudget(topf, Some(tag.jahr()), Some(rahmen))
+            .0
     }
 
     /// Gebuchte Gebühren eines Verkaufs oberhalb seiner Ausstiegsreserve in Cent.
@@ -97,15 +108,16 @@ impl Stand {
         auftrag: &GenehmigterAuftrag,
         kosten: HandelskostenBeleg,
         reserve: Option<AusstiegsreserveBeleg>,
+        rahmen: Option<Jahresrahmen>,
     ) -> Result<(), String> {
         let a = auftrag.auftrag();
         if a.richtung == Richtung::Verkauf && auftrag.beleg().anlass.zwingend() {
             return Ok(());
         }
-        if self.handelsbudget_grenze(topf).is_none() {
+        if self.handelsbudget_grenze_mit_rahmen(topf, rahmen).is_none() {
             return Err("Handelsbudget: Startkapital des Topfs nicht belegt. Schutzverkäufe bleiben möglich.".into());
         }
-        let (rest, ausstiege) = self.berechne_handelsbudget(topf, kosten.jahr);
+        let (rest, ausstiege) = self.berechne_handelsbudget(topf, kosten.jahr, rahmen);
         let gebuehr = i128::from(kosten.maximum.0);
         let bedarf = match a.richtung {
             Richtung::Kauf => match reserve {
@@ -132,6 +144,7 @@ impl Stand {
         &self,
         topf: TopfId,
         jahr: Option<u16>,
+        rahmen: Option<Jahresrahmen>,
     ) -> (i128, BTreeMap<&Isin, i128>) {
         let mut ausstiege = BTreeMap::new();
         let gebucht = self
@@ -142,7 +155,7 @@ impl Stand {
             .map(|(_, gebuehr)| *gebuehr)
             .fold(0, i128::saturating_add);
         let mut rest = self
-            .handelsbudget_grenze(topf)
+            .handelsbudget_grenze_mit_rahmen(topf, rahmen)
             .unwrap_or(0)
             .saturating_sub(gebucht);
         for lage in self.auftraege.iter().filter(|lage| lage.beleg.topf == topf) {
@@ -177,8 +190,18 @@ impl Stand {
 
     /// Jahresgrenze in Cent, sofern das Startkapital belegt ist.
     pub fn handelsbudget_grenze(&self, topf: TopfId) -> Option<i128> {
+        self.handelsbudget_grenze_mit_rahmen(topf, None)
+    }
+
+    fn handelsbudget_grenze_mit_rahmen(
+        &self,
+        topf: TopfId,
+        rahmen: Option<Jahresrahmen>,
+    ) -> Option<i128> {
         if topf == TopfId::A && self.hat_ibkr_papier_start() {
-            return Some(i128::from(LANGFRIST.handelsbudget_jahr_ohne_erstkauf.0));
+            return Some(i128::from(
+                rahmen.unwrap_or_else(Jahresrahmen::profil).gebuehren.0,
+            ));
         }
         let start = i128::from(self.startgeld_je_topf(topf)?.0);
         start
@@ -278,5 +301,44 @@ impl Handelsbudget {
     fn buche(&mut self, topf: TopfId, jahr: Option<u16>, betrag: i128) {
         let summe = self.gebucht.entry((topf, jahr)).or_default();
         *summe = summe.saturating_add(betrag);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Art, FORMAT};
+
+    #[test]
+    fn papierkauf_und_anzeige_verwenden_den_erhoehten_gebuehrenrahmen() -> Result<(), String> {
+        let mut stand = Stand::im_format(FORMAT);
+        stand.anwenden(Art::IbkrPapierStart, "DU12345;100000")?;
+        let tag = Datum::lies("2026-12-30").ok_or("Handelstag")?;
+        let topf = TopfId::A;
+        stand.handelsbudget.buche(topf, Some(tag.jahr()), 3_900);
+
+        let aktie = Isin::neu("DE0007164600").map_err(|e| format!("ISIN: {e:?}"))?;
+        let auftrag =
+            depot_regelwerk::papierprobe::genehmige_papierprobe(&aktie, 5, Cent(5_000), 0)
+                .ok_or("Kaufprobe")?;
+        let kosten = HandelskostenBeleg::neu(Some(tag), LANGFRIST.ordergebuehr_max);
+        let abgang = Some(AusstiegsreserveBeleg::IbkrLangfrist(
+            LANGFRIST.ordergebuehr_max,
+        ));
+        let profil = Jahresrahmen::profil();
+        assert_eq!(stand.handelsbudget_rest_mit_rahmen(topf, tag, profil), 100);
+        assert!(
+            stand
+                .pruefe_handelsbudget(topf, &auftrag, kosten, abgang, Some(profil))
+                .is_err()
+        );
+
+        let erhoeht = Jahresrahmen {
+            gebuehren: Cent(4_500),
+            ..profil
+        };
+        assert_eq!(stand.handelsbudget_rest_mit_rahmen(topf, tag, erhoeht), 600);
+        stand.pruefe_handelsbudget(topf, &auftrag, kosten, abgang, Some(erhoeht))?;
+        Ok(())
     }
 }

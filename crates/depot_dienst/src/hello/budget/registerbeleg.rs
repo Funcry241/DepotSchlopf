@@ -4,7 +4,9 @@
 
 use std::collections::BTreeSet;
 
-use depot_journal::ki_einstellungen::KiBudgetPaket;
+use depot_journal::jahresrahmen::{Jahresrahmen, JahresrahmenBeleg, JahresrahmenBezug};
+use depot_journal::ki_einstellungen::{KiBudgetPaket, KiKontobereich};
+use depot_kern::{Cent, abdruck::sha256_hex};
 use ring::digest::{self, SHA256};
 
 use super::beleg;
@@ -27,6 +29,7 @@ const MAX_AUTHENTIFIKATORDATEN: usize = 256;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Art {
     Budget,
+    Jahresrahmen,
     Hinzufuegen,
     Ersetzen,
     Widerrufen,
@@ -36,6 +39,7 @@ impl Art {
     fn aktion(self) -> &'static str {
         match self {
             Self::Budget => "aktion=ki-budget-v2",
+            Self::Jahresrahmen => "aktion=jahresrahmen-v1",
             Self::Hinzufuegen | Self::Ersetzen | Self::Widerrufen => {
                 "aktion=ki-budget-schluesselwechsel-v2"
             }
@@ -45,6 +49,7 @@ impl Art {
     fn code(self) -> u8 {
         match self {
             Self::Budget => b'B',
+            Self::Jahresrahmen => b'J',
             Self::Hinzufuegen => b'H',
             Self::Ersetzen => b'E',
             Self::Widerrufen => b'W',
@@ -54,6 +59,7 @@ impl Art {
     fn lesen(code: u8) -> Option<Self> {
         match code {
             b'B' => Some(Self::Budget),
+            b'J' => Some(Self::Jahresrahmen),
             b'H' => Some(Self::Hinzufuegen),
             b'E' => Some(Self::Ersetzen),
             b'W' => Some(Self::Widerrufen),
@@ -165,17 +171,35 @@ fn beginne(
     art: Art,
     freigabe: &Nachweis<'_>,
 ) -> Option<(Schluesselregister, Vec<u8>)> {
+    auftrag.pruefe(vorher, art)?;
+    beginne_beleg(
+        vorher,
+        auftrag.konto,
+        auftrag.aufgabe,
+        auftrag.zufall,
+        art,
+        freigabe,
+    )
+}
+
+fn beginne_beleg(
+    vorher: &Schluesselregister,
+    konto: &str,
+    aufgabe: &str,
+    zufall: &[u8; 32],
+    art: Art,
+    freigabe: &Nachweis<'_>,
+) -> Option<(Schluesselregister, Vec<u8>)> {
     let vorher_text = vorher.als_text();
     if vorher_text.len() > MAX_REGISTER {
         return None;
     }
-    auftrag.pruefe(vorher, art)?;
-    let kanonisch = Schluesselregister::lesen(&vorher_text, auftrag.konto)?;
+    let kanonisch = Schluesselregister::lesen(&vorher_text, konto)?;
     let mut beleg = KOPF.to_vec();
     beleg.push(art.code());
-    beleg.extend_from_slice(auftrag.zufall);
+    beleg.extend_from_slice(zufall);
     feld_schreiben(&mut beleg, vorher_text.as_bytes(), MAX_REGISTER)?;
-    feld_schreiben(&mut beleg, auftrag.aufgabe.as_bytes(), MAX_AUFGABE)?;
+    feld_schreiben(&mut beleg, aufgabe.as_bytes(), MAX_AUFGABE)?;
     nachweis_schreiben(&mut beleg, freigabe)?;
     Some((kanonisch, beleg))
 }
@@ -202,6 +226,134 @@ pub(super) fn budget(
     let (mut register, beleg) = beginne(vorher, &auftrag, Art::Budget, nachweis)?;
     register.bestaetige(&beleg::challenge(aufgabe.as_bytes(), zufall), nachweis)?;
     fertig(register, &beleg)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Jahresauftrag<'a> {
+    pub bezug: JahresrahmenBezug<'a>,
+    pub alt: Jahresrahmen,
+    pub neu: Jahresrahmen,
+    pub kapital: Cent,
+    pub erwartet: &'a str,
+    pub register_erwartet: &'a str,
+    pub register_konto: &'a str,
+}
+
+pub(super) fn jahresaufgabe(
+    auftrag: Jahresauftrag<'_>,
+    register: &Schluesselregister,
+    kontext: &str,
+    kennung: &[u8],
+) -> String {
+    let bereich = match auftrag.bezug.bereich {
+        KiKontobereich::Papier => "papier",
+        KiKontobereich::Echt => "echt",
+    };
+    let werte = |r: Jahresrahmen| format!("{};{};{}", r.orders, r.gebuehren.0, r.gesamtkosten.0);
+    let kontobindung = sha256_hex(auftrag.bezug.konto.as_bytes());
+    let kontoende = auftrag
+        .bezug
+        .konto
+        .get(auftrag.bezug.konto.len().saturating_sub(4)..)
+        .unwrap_or_default();
+    format!(
+        "{}\nkontext={kontext}\nkonto={}\nbereich={bereich}\nkontomaske=...{kontoende}\nkontobindung={kontobindung}\njahr={}\nvorher={}\nregister_vorher={}\nalt={}\nneu={}\nkapital={}\nregister={}\nzaehler={}\nfreigabe={}\n",
+        Art::Jahresrahmen.aktion(),
+        auftrag.register_konto,
+        auftrag.bezug.jahr,
+        auftrag.erwartet,
+        auftrag.register_erwartet,
+        werte(auftrag.alt),
+        werte(auftrag.neu),
+        auftrag.kapital.0,
+        register.abdruck(),
+        zaehlerliste(register),
+        hex_text(kennung),
+    )
+}
+
+pub(super) fn jahreschallenge(aufgabe: &str, zufall: &[u8; 32]) -> [u8; 32] {
+    let mut d = digest::Context::new(&SHA256);
+    d.update(b"depotschlopf-hello-jahresrahmen-v1\0");
+    d.update(zufall);
+    d.update(aufgabe.as_bytes());
+    let mut hash = [0; 32];
+    hash.copy_from_slice(d.finish().as_ref());
+    hash
+}
+
+fn jahresbestaetigung(
+    register: &mut Schluesselregister,
+    aufgabe: &str,
+    zufall: &[u8; 32],
+    nachweis: &Nachweis<'_>,
+) -> Option<()> {
+    register
+        .aktive()
+        .any(|(verfahren, zugang)| {
+            verfahren == Verfahren::Sicherheitsschluessel && zugang.id == nachweis.id
+        })
+        .then_some(())?;
+    register.bestaetige(&jahreschallenge(aufgabe, zufall), nachweis)?;
+    Some(())
+}
+
+pub(super) fn jahresrahmen(
+    vorher: &Schluesselregister,
+    konto: &str,
+    aufgabe: &str,
+    zufall: &[u8; 32],
+    nachweis: &Nachweis<'_>,
+) -> Option<(Schluesselregister, String)> {
+    let (mut register, beleg) =
+        beginne_beleg(vorher, konto, aufgabe, zufall, Art::Jahresrahmen, nachweis)?;
+    jahresbestaetigung(&mut register, aufgabe, zufall, nachweis)?;
+    fertig(register, &beleg)
+}
+
+pub(super) fn jahresrahmen_lesen(beleg: &JahresrahmenBeleg) -> Option<Schluesselregister> {
+    let bytes = lies_hex(&beleg.beleg, MAX_BELEG)?;
+    let (&art, rest) = bytes.strip_prefix(KOPF)?.split_first()?;
+    if Art::lesen(art)? != Art::Jahresrahmen || beleg.register.len() > MAX_REGISTER {
+        return None;
+    }
+    let (zufall, felder) = rest.split_first_chunk::<32>()?;
+    let mut felder = Felder(felder);
+    let mut register =
+        Schluesselregister::lesen(felder.text(MAX_REGISTER)?, &beleg.register_konto)?;
+    let aufgabe = felder.text(MAX_AUFGABE)?;
+    let kontext = aufgabe.lines().nth(1)?.strip_prefix("kontext=")?;
+    if kontext.len() != 64
+        || !kontext
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
+        return None;
+    }
+    let nachweis = felder.nachweis()?;
+    let erwartet = jahresaufgabe(
+        Jahresauftrag {
+            bezug: JahresrahmenBezug {
+                bereich: beleg.bereich,
+                konto: &beleg.konto,
+                jahr: beleg.jahr,
+            },
+            alt: beleg.alt,
+            neu: beleg.neu,
+            kapital: beleg.kapital,
+            erwartet: &beleg.erwartet,
+            register_erwartet: &beleg.register_erwartet,
+            register_konto: &beleg.register_konto,
+        },
+        &register,
+        kontext,
+        nachweis.id,
+    );
+    if aufgabe != erwartet || !felder.0.is_empty() {
+        return None;
+    }
+    jahresbestaetigung(&mut register, aufgabe, zufall, &nachweis)?;
+    (register.als_text() == beleg.register).then_some(register)
 }
 
 pub(super) fn wechsel_zufall(aufgabe: &str, zufall: &[u8; 32]) -> [u8; 32] {
@@ -302,6 +454,9 @@ pub(super) fn lesen(
     let bytes = lies_hex(beleg_hex, MAX_BELEG)?;
     let (&art, rest) = bytes.strip_prefix(KOPF)?.split_first()?;
     let art = Art::lesen(art)?;
+    if art == Art::Jahresrahmen {
+        return None;
+    }
     let (zufall, felder) = rest.split_first_chunk::<32>()?;
     let mut felder = Felder(felder);
     let mut register = Schluesselregister::lesen(felder.text(MAX_REGISTER)?, konto)?;

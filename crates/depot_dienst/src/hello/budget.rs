@@ -1,12 +1,13 @@
 //! Persönlich bestätigte Aufteilung des KI-Budgets für Papiergeld und Echtgeld.
 
 mod beleg;
+pub(crate) mod jahresrahmen;
 mod registerbeleg;
 mod wechsel;
 
 use depot_journal::Journal;
 use depot_journal::ki_einstellungen::{KiBudgetAenderung, KiBudgetAufteilung, KiBudgetPaket};
-use depot_kern::{Cent, json::zitiere};
+use depot_kern::{Cent, Zeitpunkt, json::zitiere};
 use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::http::{self, Anfrage};
@@ -32,6 +33,9 @@ enum Fehler {
     Journal,
     Speichern,
     Budget,
+    Papierjournal,
+    SicherheitsschluesselFehlt,
+    Jahresrahmen,
 }
 
 impl Fehler {
@@ -71,6 +75,18 @@ impl Fehler {
                 409,
                 "Die Aufteilung konnte nicht gebucht werden. Prüfe die gebuchten und reservierten Beträge.",
             ),
+            Self::Papierjournal => (
+                409,
+                "Für das IBKR-Papierkonto fehlt ein lesbarer Eröffnungsbeleg mit Startkapital.",
+            ),
+            Self::SicherheitsschluesselFehlt => (
+                409,
+                "Wähle einen aktiven FIDO2-Sicherheitsschlüssel für den Jahresrahmen.",
+            ),
+            Self::Jahresrahmen => (
+                409,
+                "Der Jahresrahmen konnte nicht erhöht werden. Prüfe den aktuellen Stand erneut.",
+            ),
         };
         http::text(status, text)
     }
@@ -80,6 +96,7 @@ impl Fehler {
 pub(crate) struct BudgetFreigabe {
     offen: Option<Offen>,
     wechsel: Option<wechsel::Offen>,
+    jahresrahmen: Option<jahresrahmen::Offen>,
 }
 
 #[derive(Clone, Copy)]
@@ -410,13 +427,52 @@ fn budget_post(
     f: &[(String, String)],
     programm: ProgrammPruefer,
 ) -> Result<Vec<u8>, Fehler> {
+    budget_post_mit_zeitquelle(d, pfad, f, programm, &crate::jetzt)
+}
+
+#[cfg(test)]
+fn budget_post_mit_uhr(
+    d: &Dienst,
+    pfad: &str,
+    f: &[(String, String)],
+    programm: ProgrammPruefer,
+    jetzt: Zeitpunkt,
+) -> Result<Vec<u8>, Fehler> {
+    budget_post_mit_zeitquelle(d, pfad, f, programm, &|| Some(jetzt))
+}
+
+fn budget_post_mit_zeitquelle(
+    d: &Dienst,
+    pfad: &str,
+    f: &[(String, String)],
+    programm: ProgrammPruefer,
+    uhr: &dyn Fn() -> Option<Zeitpunkt>,
+) -> Result<Vec<u8>, Fehler> {
     let mut budget = d.hello_budget.lock().map_err(|_| Fehler::NichtVerfuegbar)?;
     let mut zustand = d.sperre();
     if zustand.neustart || zustand.auftrag_stand(crate::Art::Update).is_some() || d.update_offen() {
         budget.offen = None;
         budget.wechsel = None;
+        budget.jahresrahmen = None;
         return Err(Fehler::Programm);
     }
+    if let Some((bereich, schritt)) = jahresrahmen::route(pfad) {
+        budget.offen = None;
+        budget.wechsel = None;
+        let (antwort, geschrieben) = jahresrahmen::post(
+            &mut budget.jahresrahmen,
+            d,
+            (bereich, schritt),
+            f,
+            uhr,
+            programm,
+        )?;
+        if geschrieben {
+            zustand.lage_veraltet = true;
+        }
+        return Ok(antwort);
+    }
+    budget.jahresrahmen = None;
     if pfad == ANFRAGE {
         budget.offen = None;
         budget.wechsel = None;

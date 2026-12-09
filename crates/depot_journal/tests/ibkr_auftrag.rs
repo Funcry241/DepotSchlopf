@@ -1832,8 +1832,13 @@ fn gemeinsamer_kaufstatus_sperrt_vor_der_ibkr_reservierung() -> Result<(), Strin
 
     let pruefe = |art| -> Result<(), String> {
         let mut pilot = t.oeffnen()?;
-        let Kaufstatus::Gesperrt(sperre) =
-            papierkauf::status(&daten, Some(pilot.stand()), t.zeit).status
+        let Kaufstatus::Gesperrt(sperre) = papierkauf::status(
+            &daten,
+            Some(pilot.stand()),
+            t.zeit,
+            Some(depot_journal::jahresrahmen::Jahresrahmen::profil()),
+        )
+        .status
         else {
             return Err("Die Kaufentscheidung blendet die vorhandene Sperre aus.".into());
         };

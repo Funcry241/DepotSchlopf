@@ -21,6 +21,7 @@ use crate::{
 };
 
 use crate::bereich::{Bereich, BereichFehler, Papier};
+use crate::jahresrahmen::papierrahmen_laden;
 pub(crate) use beleg::Pilotstand;
 
 static VERSUCH_NR: AtomicU64 = AtomicU64::new(0);
@@ -652,8 +653,12 @@ impl Papierpilot {
         self.pruefe_versand(&bereich, sitzung)?;
         let nr = auftrag.kennung.nr();
         let referenz = self.neue_referenz(nr, jetzt)?;
+        let tag = jetzt
+            .frankfurt_tag()
+            .ok_or(Pilotfehler::Vorpruefung("Versandtag nicht belegt"))?;
+        let rahmen = papierrahmen_laden(&self.daten, &self.konto, tag)?;
         self.journal
-            .reserviere_ibkr_langfrist_kauf(&self.daten, genehmigung, jetzt)?;
+            .reserviere_ibkr_langfrist_kauf(&self.daten, genehmigung, tag, rahmen)?;
         // Bis zum Versandvermerk ist eine Ablehnung eindeutig und auch nach Absturz verwerfbar.
         if let Err(fehler) = self.pruefe_versand(&bereich, sitzung) {
             self.journal.melde(nr, &Meldung::Verworfen)?;
@@ -672,8 +677,11 @@ impl Papierpilot {
         let generation = crate::papierabgleich::fuer_versand_sperren(&self.daten)
             .map_err(|_| Pilotfehler::Vorpruefung(crate::papierabgleich::FEHLT))?;
         self.pruefe_versand(&bereich, sitzung)?;
-        if !uhr().is_some_and(|zeit| zeit >= jetzt && kurszeit_passt(nachweis.kontrakt.abruf, zeit))
-        {
+        if !uhr().is_some_and(|zeit| {
+            zeit >= jetzt
+                && zeit.frankfurt_tag() == Some(tag)
+                && kurszeit_passt(nachweis.kontrakt.abruf, zeit)
+        }) {
             return self.halte(Haltgrund::Unvollstaendig);
         }
         self.pruefe_kaufumgebung()?;
@@ -1264,7 +1272,8 @@ pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result
         | Art::Abrechnungstag
         | Art::Abschluss
         | Art::NotbremseFreigabe
-        | Art::PapierFreigabe => true,
+        | Art::PapierFreigabe
+        | Art::Jahresrahmen => true,
         Art::Auftrag => !match stand.letzte_kennung() {
             0 => stand.ibkr_piloten.is_empty() && inhalt.starts_with("1;"),
             1 => stornoprobe_zustand_belegt(stand) && inhalt.starts_with("2;"),

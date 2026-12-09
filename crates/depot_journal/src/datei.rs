@@ -29,6 +29,7 @@ use depot_regelwerk::{GenehmigterAuftrag, Kennungsvergabe};
 use sha2::{Digest, Sha256};
 
 use crate::auftrag::{Meldung, meldung_text};
+use crate::jahresrahmen::{JahresrahmenAenderung, KEIN_BELEG};
 use crate::kasse::{
     AufrufErlaubnis, bereichsbeleg, grenzabdruck_fuer_auswahl, grenzabdruck_fuer_zweck,
 };
@@ -935,6 +936,9 @@ impl Journal {
             Art::KiBudget => Err(JournalFehler::Abgelehnt(
                 "Budgetbelege entstehen nur über die bestätigte Budgetfreigabe".into(),
             )),
+            Art::Jahresrahmen => Err(JournalFehler::Abgelehnt(
+                "Jahresrahmenbelege entstehen nur über die persönliche Bestätigung".into(),
+            )),
             Art::TopfUmbuchung => Err(JournalFehler::Abgelehnt(
                 "Topfumbuchung nur als atomare Bargeldbuchung".into(),
             )),
@@ -1578,7 +1582,7 @@ impl Journal {
     ) -> Result<(), Sperre> {
         let _halt = self.sperre_ki_budget(daten)?;
         self.pruefe_ki_budget_aenderung(daten, aenderung, |stand| {
-            stand.register.is_none() && stand_passt()
+            stand.register.is_none() && stand.jahresregister.is_none() && stand_passt()
         })?;
         budget_schreiben(daten, aenderung.konto, aenderung.paket, aenderung.beleg)
     }
@@ -1598,6 +1602,50 @@ impl Journal {
         self.schreibe_eintrag(Art::KiBudget, &text).map_err(|_| {
             Sperre::Kassenbuch("Die KI-Budgetaufteilung konnte nicht gespeichert werden.".into())
         })
+    }
+
+    /// Bestätigt genau eine bereichsgebundene Erhöhung, mit Schlüsselzähler und Beleg.
+    pub fn setze_jahresrahmen(
+        &mut self,
+        daten: &Path,
+        aenderung: JahresrahmenAenderung<'_>,
+        stand_passt: impl FnOnce(&KiBudgetStand) -> bool,
+    ) -> Result<(), JournalFehler> {
+        if !self.liegt_an(&daten.join("journal.txt")) || self.gesperrt.is_some() {
+            return Err(JournalFehler::Abgelehnt(
+                "Der Jahresrahmen gehört ins gemeinsame Journal.".into(),
+            ));
+        }
+        let _halt = crate::bereichshalt::sperren(daten).map_err(JournalFehler::Halt)?;
+        if !aenderung.bezug.ist_eingerichtet(daten)
+            || budget_konto_pruefen(daten, aenderung.register_konto).is_err()
+        {
+            return Err(JournalFehler::Abgelehnt(
+                "Das Konto passt nicht mehr zur Bestätigung des Jahresrahmens.".into(),
+            ));
+        }
+        let tag = aenderung
+            .zeit
+            .frankfurt_tag()
+            .ok_or_else(|| JournalFehler::Abgelehnt("Zeitpunkt des Jahresrahmens fehlt.".into()))?;
+        let bezug = aenderung.bezug;
+        let rahmen = self.stand.jahresrahmen(bezug.bereich, bezug.konto, tag);
+        let bisher = self
+            .stand
+            .jahresrahmen_beleg(bezug)
+            .map_or(KEIN_BELEG, |beleg| beleg.abdruck.as_str());
+        let budget = budget_laden_mit_stand(daten, &self.stand)
+            .map_err(|e| JournalFehler::Halt(format!("Freigabestand: {e:?}")))?;
+        if rahmen != aenderung.alt
+            || bisher != aenderung.erwartet
+            || budget.register_abdruck() != aenderung.register_erwartet
+            || !stand_passt(&budget)
+        {
+            return Err(JournalFehler::Abgelehnt(
+                "Der Jahresrahmen hat sich geändert. Bestätige den aktuellen Stand erneut.".into(),
+            ));
+        }
+        self.schreibe_eintrag(Art::Jahresrahmen, &aenderung.text()?)
     }
 
     fn sperre_ki_budget(&self, daten: &Path) -> Result<File, Sperre> {

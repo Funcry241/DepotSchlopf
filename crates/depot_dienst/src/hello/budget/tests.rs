@@ -4,9 +4,12 @@ use std::{
     sync::Arc,
 };
 
-use depot_journal::bereich::{Bereich, Echt};
+use depot_journal::bereich::{Bereich, Echt, Papier};
+use depot_journal::jahresrahmen::{Jahresrahmen, JahresrahmenBezug};
+use depot_journal::ki_einstellungen::KiKontobereich;
 use depot_journal::{bereichshalt, ki_einstellungen};
 use depot_kern::{
+    Zeitpunkt,
     abdruck::sha256_hex,
     json::{self, Json},
 };
@@ -82,8 +85,18 @@ fn assertion_felder(
     challenge: &[u8; 32],
     zaehler: u32,
 ) -> Result<Vec<(String, String)>, String> {
+    assertion_felder_mit_flags(schluessel, kennung, challenge, zaehler, 0x05)
+}
+
+fn assertion_felder_mit_flags(
+    schluessel: &EcdsaKeyPair,
+    kennung: &[u8],
+    challenge: &[u8; 32],
+    zaehler: u32,
+    flags: u8,
+) -> Result<Vec<(String, String)>, String> {
     let client = clientdaten_fuer("webauthn.get", ORIGIN, challenge);
-    let authentifikator = authentifikatordaten(RP_ID.as_bytes(), 0x05, zaehler);
+    let authentifikator = authentifikatordaten(RP_ID.as_bytes(), flags, zaehler);
     let signatur = signiere(schluessel, client.as_bytes(), &authentifikator)
         .map_err(|_| "Testsignatur fehlt")?;
     Ok(vec![
@@ -403,6 +416,284 @@ fn registerzaehler(d: &Dienst) -> Result<Vec<(Vec<u8>, u32)>, String> {
         .aktive()
         .map(|(_, z)| (z.id.clone(), z.zaehler))
         .collect())
+}
+
+const PAPIER_JAHRESANFRAGE: &str = "/papier/jahresrahmen/anfrage";
+const PAPIER_JAHRESANTWORT: &str = "/papier/jahresrahmen/antwort";
+const ECHT_JAHRESANTWORT: &str = "/echt/jahresrahmen/antwort";
+const PAPIER_KONTO: &str = "DU1234567";
+
+fn jahresrahmen_testumgebung() -> Result<(Testordner, Bereich<Echt>, Dienst, Testschluessel), String>
+{
+    let (wurzel, echt, dienst) = testumgebung()?;
+    Bereich::<Papier>::einrichten(&wurzel.0.join("daten"), PAPIER_KONTO)
+        .map_err(|e| e.to_string())?;
+    let schluessel = Testschluessel::neu(b"jahresrahmen-fido", Verfahren::Sicherheitsschluessel)?;
+    schluessel.registriere_ersten(&dienst)?;
+    Ok((wurzel, echt, dienst, schluessel))
+}
+
+fn belege_papierkapital(d: &Dienst) -> Result<(), String> {
+    let ordner = d.wurzel.join("daten/ibkr-papier").join(PAPIER_KONTO);
+    fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let pfad = ordner.join("journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    Journal::oeffnen(&pfad)
+        .and_then(|mut j| j.eroeffne_ibkr_papier(PAPIER_KONTO, Cent(100_000)))
+        .map_err(|e| format!("{e:?}"))
+}
+
+fn jahresfelder(schluessel: &Testschluessel, orders: &str) -> [(String, String); 5] {
+    [
+        feld("t", "test-token"),
+        feld("freigabe", &hex_text(schluessel.kennung)),
+        feld("orders", orders),
+        feld("gebuehren", "5500"),
+        feld("gesamt", "8000"),
+    ]
+}
+
+fn jahrespost(
+    dienst: &Dienst,
+    pfad: &str,
+    felder: &[(String, String)],
+    zeit: Zeitpunkt,
+) -> Result<Vec<u8>, Fehler> {
+    budget_post_mit_uhr(dienst, pfad, felder, testprogramm, zeit)
+}
+
+fn jahresvorschau(
+    dienst: &Dienst,
+    schluessel: &Testschluessel,
+    zeit: Zeitpunkt,
+    orders: &str,
+) -> Result<[u8; 32], String> {
+    let antwort = json_antwort(
+        jahrespost(
+            dienst,
+            PAPIER_JAHRESANFRAGE,
+            &jahresfelder(schluessel, orders),
+            zeit,
+        )
+        .map_err(|e| format!("{e:?}"))?,
+    )?;
+    assert_eq!(
+        antwort.feld("art").and_then(Json::text),
+        Some("bestaetigen")
+    );
+    assert_eq!(
+        antwort.feld("verfahren").and_then(Json::text),
+        Some(schluessel.verfahren.kennung())
+    );
+    let kennung = hex_text(schluessel.kennung);
+    assert_eq!(
+        antwort.feld("kennung").and_then(Json::text),
+        Some(kennung.as_str())
+    );
+    let meldung = antwort
+        .feld("meldung")
+        .and_then(Json::text)
+        .ok_or("Vorschau fehlt")?;
+    assert!(meldung.contains(orders));
+    assert!(meldung.contains('%'));
+    assert!(meldung.contains("Planwert"));
+    assert!(meldung.contains("4567"));
+    assert!(!meldung.contains(PAPIER_KONTO));
+    challenge_aus(&antwort)
+}
+
+#[test]
+fn jahresrahmen_teilt_den_zaehler_mit_dem_ki_budget_und_ueberlebt_neustart() -> Result<(), String> {
+    let (wurzel, _echt, dienst, schluessel) = jahresrahmen_testumgebung()?;
+    belege_papierkapital(&dienst)?;
+    let zeit = Zeitpunkt::lies("2026-12-31T22:59:00Z").ok_or("Testzeit")?;
+    let tag = zeit.frankfurt_tag().ok_or("Frankfurter Handelstag")?;
+    let neu = Jahresrahmen {
+        orders: 300,
+        gebuehren: Cent(5_500),
+        gesamtkosten: Cent(8_000),
+    };
+    let pfad = wurzel.0.join("daten/journal.txt");
+    let ki_felder = budgetfelder(&schluessel, "1200", "800");
+    let ki_antwort = budgetantwort(&dienst, &schluessel, &ki_felder, 2)?;
+    budget_post(&dienst, ANTWORT, &ki_antwort, testprogramm).map_err(|e| format!("{e:?}"))?;
+
+    let jahr_antwort = |zaehler| {
+        bestaetigung(
+            &schluessel.privat,
+            schluessel.kennung,
+            &jahresvorschau(&dienst, &schluessel, zeit, "300")?,
+            zaehler,
+        )
+    };
+    let wiederholt = jahr_antwort(2)?;
+    assert!(jahrespost(&dienst, PAPIER_JAHRESANTWORT, &wiederholt, zeit).is_err());
+
+    let antwort = jahr_antwort(3)?;
+    let sperre = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let vorher = sperre.bestaetigt();
+    assert!(jahrespost(&dienst, PAPIER_JAHRESANTWORT, &antwort, zeit).is_err());
+    drop(sperre);
+    assert_eq!(
+        registerzaehler(&dienst)?,
+        vec![(schluessel.kennung.to_vec(), 2)]
+    );
+    assert_eq!(
+        Journal::oeffnen(&pfad)
+            .map_err(|e| format!("{e:?}"))?
+            .bestaetigt(),
+        vorher
+    );
+
+    let antwort = jahr_antwort(3)?;
+    let quittung = json_antwort(
+        jahrespost(&dienst, PAPIER_JAHRESANTWORT, &antwort, zeit).map_err(|e| format!("{e:?}"))?,
+    )?;
+    let aktuell = quittung
+        .feld("aktueller_rahmen")
+        .and_then(Json::text)
+        .ok_or("Aktueller Rahmen fehlt")?;
+    assert!(aktuell.contains("300 Orders") && aktuell.contains("Planwert"));
+    drop(dienst);
+
+    let dienst = lade_dienst(&wurzel.0);
+    assert!(jahrespost(&dienst, PAPIER_JAHRESANTWORT, &antwort, zeit).is_err());
+    assert_eq!(
+        registerzaehler(&dienst)?,
+        vec![(schluessel.kennung.to_vec(), 3)]
+    );
+    let wiederholt = budgetantwort(&dienst, &schluessel, &ki_felder, 3)?;
+    assert!(matches!(
+        budget_post(&dienst, ANTWORT, &wiederholt, testprogramm),
+        Err(Fehler::Signatur)
+    ));
+    let ki_antwort = budgetantwort(&dienst, &schluessel, &ki_felder, 4)?;
+    budget_post(&dienst, ANTWORT, &ki_antwort, testprogramm).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        registerzaehler(&dienst)?,
+        vec![(schluessel.kennung.to_vec(), 4)]
+    );
+
+    let journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let stand = journal.stand();
+    let bezug = JahresrahmenBezug {
+        bereich: KiKontobereich::Papier,
+        konto: PAPIER_KONTO,
+        jahr: tag.jahr(),
+    };
+    let beleg = stand
+        .jahresrahmen_beleg(bezug)
+        .ok_or("Signierter Jahresrahmen fehlt")?;
+    assert_eq!(beleg.alt, Jahresrahmen::profil());
+    assert_eq!(beleg.neu, neu);
+    assert_eq!(
+        stand.jahresrahmen(KiKontobereich::Papier, "DU7654567", tag),
+        Jahresrahmen::profil()
+    );
+    let neujahr = Zeitpunkt::lies("2026-12-31T23:00:00Z")
+        .and_then(Zeitpunkt::frankfurt_tag)
+        .ok_or("Neujahr")?;
+    assert_eq!(
+        stand.jahresrahmen(KiKontobereich::Papier, PAPIER_KONTO, neujahr),
+        Jahresrahmen::profil()
+    );
+    drop(journal);
+    let depotstand = crate::ibkr_abgleich::papierdepot_stand(&dienst, PAPIER_KONTO, zeit)
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        depotstand.kauf.jahresrest,
+        Some(depot_journal::papierkauf::Jahresrest {
+            gebuehren: 5_500,
+            orders: 300,
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn echt_erhoehung_beeinflusst_den_papierrest_nicht() -> Result<(), String> {
+    let (_wurzel, echt, dienst, schluessel) = jahresrahmen_testumgebung()?;
+    belege_papierkapital(&dienst)?;
+    let zeit = Zeitpunkt::lies("2026-12-31T22:59:00Z").ok_or("Testzeit")?;
+    let depotstand = crate::ibkr_abgleich::papierdepot_stand(&dienst, PAPIER_KONTO, zeit)
+        .map_err(|e| format!("{e:?}"))?;
+    let echt_vorschau = json_antwort(
+        jahrespost(
+            &dienst,
+            "/echt/jahresrahmen/anfrage",
+            &jahresfelder(&schluessel, "400"),
+            zeit,
+        )
+        .map_err(|e| format!("{e:?}"))?,
+    )?;
+    let echt_antwort = bestaetigung(
+        &schluessel.privat,
+        schluessel.kennung,
+        &challenge_aus(&echt_vorschau)?,
+        1,
+    )?;
+    jahrespost(&dienst, ECHT_JAHRESANTWORT, &echt_antwort, zeit).map_err(|e| format!("{e:?}"))?;
+    let echt_anzeige = crate::hello::echt_uebersicht(&dienst, echt.konto(), zeit);
+    assert!(echt_anzeige.contains("400 Orders"));
+    let papierbudget = crate::ibkr_abgleich::papierdepot_stand(&dienst, PAPIER_KONTO, zeit)
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(papierbudget.kauf.jahresrest, depotstand.kauf.jahresrest);
+    Ok(())
+}
+
+#[test]
+fn jahresrahmen_braucht_kapital_uv_und_die_unveraenderte_vorschau() -> Result<(), String> {
+    let (wurzel, _, dienst, schluessel) = jahresrahmen_testumgebung()?;
+    let zeit = Zeitpunkt::lies("2026-12-31T22:59:00Z").ok_or("Testzeit")?;
+    let neujahr = Zeitpunkt::lies("2026-12-31T23:00:00Z").ok_or("Neujahr")?;
+    assert!(
+        jahrespost(
+            &dienst,
+            PAPIER_JAHRESANFRAGE,
+            &jahresfelder(&schluessel, "300"),
+            zeit
+        )
+        .is_err()
+    );
+    belege_papierkapital(&dienst)?;
+
+    let challenge = jahresvorschau(&dienst, &schluessel, zeit, "300")?;
+    let mut ohne_uv = vec![feld("t", "test-token")];
+    ohne_uv.extend(assertion_felder_mit_flags(
+        &schluessel.privat,
+        schluessel.kennung,
+        &challenge,
+        1,
+        0x01,
+    )?);
+    assert!(jahrespost(&dienst, PAPIER_JAHRESANTWORT, &ohne_uv, zeit).is_err());
+
+    let antwort = || {
+        bestaetigung(
+            &schluessel.privat,
+            schluessel.kennung,
+            &jahresvorschau(&dienst, &schluessel, zeit, "300")?,
+            1,
+        )
+    };
+    assert!(jahrespost(&dienst, ECHT_JAHRESANTWORT, &antwort()?, zeit).is_err());
+    assert!(jahrespost(&dienst, PAPIER_JAHRESANTWORT, &antwort()?, neujahr).is_err());
+    let alte_antwort = antwort()?;
+    jahresvorschau(&dienst, &schluessel, zeit, "301")?;
+    assert!(jahrespost(&dienst, PAPIER_JAHRESANTWORT, &alte_antwort, zeit).is_err());
+    assert_eq!(
+        registerzaehler(&dienst)?,
+        vec![(schluessel.kennung.to_vec(), 0)]
+    );
+    let journal =
+        Journal::oeffnen(&wurzel.0.join("daten/journal.txt")).map_err(|e| format!("{e:?}"))?;
+    let bezug = JahresrahmenBezug {
+        bereich: KiKontobereich::Papier,
+        konto: PAPIER_KONTO,
+        jahr: 2026,
+    };
+    assert!(journal.stand().jahresrahmen_beleg(bezug).is_none());
+    Ok(())
 }
 
 #[test]

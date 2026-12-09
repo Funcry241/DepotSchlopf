@@ -1,6 +1,7 @@
-use depot_kern::{Datum, TopfId, Zeitpunkt, messlatte::ibkr::LANGFRIST};
+use depot_kern::{Datum, TopfId, Zeitpunkt};
 use depot_regelwerk::{Anlass, Richtung};
 
+use crate::jahresrahmen::Jahresrahmen;
 use crate::{AuftragsZustand, Stand};
 
 fn schutzverkauf(richtung: Richtung, anlass: Anlass) -> bool {
@@ -8,8 +9,17 @@ fn schutzverkauf(richtung: Richtung, anlass: Anlass) -> bool {
 }
 
 impl Stand {
-    /// Freie Plätze des belegten IBKR-Langfristprofils im Frankfurter Kalenderjahr.
+    /// Freie Plätze zum Profilwert, ohne eine persönlich bestätigte Erhöhung.
     pub fn langfrist_orders_rest(&self, tag: Datum) -> Option<u8> {
+        u8::try_from(self.langfrist_orders_rest_mit_rahmen(tag, Jahresrahmen::profil())?).ok()
+    }
+
+    /// Freie Plätze unter dem für Konto und Frankfurter Kalenderjahr geprüften Rahmen.
+    pub fn langfrist_orders_rest_mit_rahmen(
+        &self,
+        tag: Datum,
+        rahmen: Jahresrahmen,
+    ) -> Option<u64> {
         if !self.hat_ibkr_papier_start() {
             return None;
         }
@@ -40,9 +50,9 @@ impl Stand {
             })
             .count();
         Some(
-            LANGFRIST
-                .orders_je_jahr_max_ohne_erstkauf
-                .saturating_sub(u8::try_from(belegt).unwrap_or(u8::MAX)),
+            rahmen
+                .orders
+                .saturating_sub(u64::try_from(belegt).unwrap_or(u64::MAX)),
         )
     }
 
@@ -51,11 +61,12 @@ impl Stand {
         richtung: Richtung,
         anlass: Anlass,
         tag: Datum,
+        rahmen: Jahresrahmen,
     ) -> Result<(), String> {
         if schutzverkauf(richtung, anlass) {
             return Ok(());
         }
-        match self.langfrist_orders_rest(tag) {
+        match self.langfrist_orders_rest_mit_rahmen(tag, rahmen) {
             Some(0) => Err(format!(
                 "Orderlimit für {} erreicht. Schutzverkäufe bleiben möglich.",
                 tag.jahr()
@@ -70,7 +81,7 @@ impl Stand {
 mod tests {
     use super::*;
     use crate::{Art, Ausfuehrung, FORMAT, Meldung};
-    use depot_kern::{Cent, Isin};
+    use depot_kern::{Cent, Isin, messlatte::ibkr::LANGFRIST};
 
     fn profil() -> Result<Stand, String> {
         let mut stand = Stand::im_format(FORMAT);
@@ -84,6 +95,7 @@ mod tests {
         let tag = Datum::lies("2026-12-30").ok_or("Datum")?;
         let folgejahr = Datum::lies("2027-01-01").ok_or("Folgejahr")?;
         let limit = LANGFRIST.orders_je_jahr_max_ohne_erstkauf;
+        let rahmen = Jahresrahmen::profil();
         assert_eq!(limit, 24);
 
         // Der Papierpilot erlaubt nur seine zwei einzelnen Proben. Hier werden die
@@ -95,7 +107,7 @@ mod tests {
         assert_eq!(stand.langfrist_orders_rest(tag), Some(24));
 
         for nr in 2..=25 {
-            stand.pruefe_langfrist_orderzahl(Richtung::Kauf, Anlass::Umschichtung, tag)?;
+            stand.pruefe_langfrist_orderzahl(Richtung::Kauf, Anlass::Umschichtung, tag, rahmen)?;
             stand.belege_auftrag(&format!(
                 "{nr};A;DE0007164600;Kauf;1;10000;Umschichtung;handelsbudget=2026:218"
             ))?;
@@ -108,16 +120,26 @@ mod tests {
         assert_eq!(stand.handelsbudget_rest(TopfId::A, tag), 4_000);
         assert!(
             stand
-                .pruefe_langfrist_orderzahl(Richtung::Kauf, Anlass::Umschichtung, tag)
+                .pruefe_langfrist_orderzahl(Richtung::Kauf, Anlass::Umschichtung, tag, rahmen)
                 .is_err()
         );
         assert!(
             stand
-                .pruefe_langfrist_orderzahl(Richtung::Verkauf, Anlass::Umschichtung, tag)
+                .pruefe_langfrist_orderzahl(Richtung::Verkauf, Anlass::Umschichtung, tag, rahmen)
                 .is_err()
         );
 
-        stand.pruefe_langfrist_orderzahl(Richtung::Verkauf, Anlass::Notbremse, tag)?;
+        stand.pruefe_langfrist_orderzahl(Richtung::Verkauf, Anlass::Notbremse, tag, rahmen)?;
+
+        let erhoeht = Jahresrahmen {
+            orders: 300,
+            ..rahmen
+        };
+        assert_eq!(
+            stand.langfrist_orders_rest_mit_rahmen(tag, erhoeht),
+            Some(276)
+        );
+        stand.pruefe_langfrist_orderzahl(Richtung::Kauf, Anlass::Umschichtung, tag, erhoeht)?;
         let topf = stand.toepfe.get_mut(&TopfId::A).ok_or("Langfristtopf")?;
         topf.setze_bestand(Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?, 1);
         stand
