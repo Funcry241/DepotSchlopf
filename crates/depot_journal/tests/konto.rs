@@ -978,7 +978,7 @@ fn befund_2_a05_zwingender_ausstieg_bleibt_bei_budget_null_buchbar() -> Result<(
     let kauf = kauf_mit_topf(1, Cent(10_000), None, start)?;
     let (_, reserve) = p3_modellbedarf(&grenzen, &kauf)?;
     let kaufbudget = reserve.mal_stueck(2).ok_or("Kaufbudget")?;
-    let vorher = Cent(1_400).checked_sub(kaufbudget).ok_or("Startbudget")?;
+    let vorher = Cent(4_000).checked_sub(kaufbudget).ok_or("Startbudget")?;
 
     for mehrkosten in [0, 1] {
         let (pfad, mut journal) = p3_bargeld_journal(start)?;
@@ -1024,7 +1024,7 @@ fn befund_2_a05_geteilter_ausstieg_bucht_nur_mehrkosten_im_verkaufsjahr() -> Res
     let grenzen = Grenzen::standard();
     let kaufjahr = Datum::neu(2026, 12, 30).ok_or("Kauftag")?;
     let verkaufsjahr = Datum::neu(2027, 1, 4).ok_or("Verkaufstag")?;
-    let limit = 14_000;
+    let limit = 40_000;
     let (pfad, mut journal) = p3_bargeld_journal(Cent(1_000_000))?;
     vorbedingung(journal.beginne_abrechnung(kaufjahr), "Kauftag beginnen")?;
 
@@ -1127,7 +1127,8 @@ fn befund_2_a05_undatierte_altauftraege_belasten_das_aktuelle_budget() -> Result
         a.stueck > 1,
         "Die vier Altaufträge sollen nur teilweise gefüllt sein"
     );
-    let (_, gebuehr) = p3_modellbedarf(&grenzen, &genehmigt)?;
+    let (_, reserve) = p3_modellbedarf(&grenzen, &genehmigt)?;
+    let provision = Cent(800);
     let mut alt = vec![(Art::Topf, format!("A;{};", start.0))];
     for nr in 1..=4 {
         alt.extend([
@@ -1135,14 +1136,14 @@ fn befund_2_a05_undatierte_altauftraege_belasten_das_aktuelle_budget() -> Result
                 Art::Auftrag,
                 format!(
                     "{nr};A;{};Kauf;{};{};Umschichtung;papiermodell-ausstieg={}",
-                    a.isin, a.stueck, a.limit.0, gebuehr.0
+                    a.isin, a.stueck, a.limit.0, reserve.0
                 ),
             ),
             (Art::Zustand, format!("{nr};gesendet")),
             (Art::Zustand, format!("{nr};angenommen")),
             (
                 Art::Zustand,
-                format!("{nr};ausfuehrung;1;{};{}", a.limit.0, gebuehr.0),
+                format!("{nr};ausfuehrung;1;{};{}", a.limit.0, provision.0),
             ),
             (Art::Zustand, format!("{nr};storniert")),
         ]);
@@ -1162,8 +1163,8 @@ fn befund_2_a05_undatierte_altauftraege_belasten_das_aktuelle_budget() -> Result
     let mut journal = oeffnen(&pfad)?;
     let tag = Datum::neu(2027, 1, 4).ok_or("Handelstag")?;
     vorbedingung(journal.beginne_abrechnung(tag), "Handelstag beginnen")?;
-    let limit = 1_400;
-    let rest = limit - 8 * i128::from(gebuehr.0);
+    let limit = 4_000;
+    let rest = limit - 4 * (i128::from(provision.0) + i128::from(reserve.0));
     assert_eq!(journal.stand().handelsbudget_rest(TopfId::A, tag), rest);
     budget_kauf_gesperrt(&mut journal, &grenzen, 4)?;
     drop(journal);
@@ -1182,8 +1183,8 @@ fn befund_2_a05_undatierte_altauftraege_belasten_das_aktuelle_budget() -> Result
 fn befund_2_a05_budget_rundet_startgeld_je_topf_centgenau_ab() -> Result<(), String> {
     let tag = Datum::neu(2027, 1, 4).ok_or("Handelstag")?;
     for (start_a, start_b, budget_a, budget_b) in [
-        (100_000, 500_000, 1_400, 7_000),
-        (100_071, 500_072, 1_400, 7_001),
+        (100_000, 500_000, 4_000, 20_000),
+        (100_071, 500_072, 4_002, 20_002),
     ] {
         let (pfad, mut journal) = p3_bargeld_journal(Cent(start_a))?;
         let topf_b = vorbedingung(Topf::neu(TopfId::B, Cent(start_b)), "Topf B")?;

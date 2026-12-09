@@ -705,6 +705,10 @@ Alle Zahlen dieser Architektur stehen hier und später nur in `kodex/festschreib
 
 **Geltungsbereich der Freigabe:** Für den ersten Langfrist-Bereich am IBKR-Papierkonto gilt das freigegebene [1.000-€-Paket](https://github.com/Funcry241/DepotSchlopf/issues/357). Es gilt auch für den späteren Echtgeldbetrieb nach technischer und gesonderter Echtgeldfreigabe. Das interne Papierdepot mit zwei Töpfen liefert weiterhin die Praxisbelege für die Reife-Ampel V8. Die Echtgeldfreigabe richtet sich nach diesem Kapitel und Kapitel 19. Der Analyse-Export berichtet das Wilson-Vertrauensintervall zur Trefferquote der KIs als Messwert (E1 in #356).
 
+Das IBKR-Langfristprofil erlaubt nach dem Erstkauf je Frankfurter Kalenderjahr bis zu 24 freiwillige Orders und 40 € Handelsgebühren. Für Handelsgebühren, KI und Erstkauf zusammen beträgt die Jahresobergrenze 65 €. Der Papiervergleich prüft die Handelsgebühren mit 4 % des belegten Startgelds je Topf. Der Jahreszähler für 24 Orders gehört zum IBKR-Langfristprofil.
+
+Ein freiwilliger Auftrag belegt mit der Reservierung einen Platz. Ein sicher ungesendeter und verworfener Auftrag gibt ihn frei. Nach dem Versand zählt der Auftrag einmal im Frankfurter Kalenderjahr seines Versandbelegs. Ein Storno, Teilfüllungen und ein Neustart fügen keinen Platz hinzu. Zwingende Ausstiege passieren die Orderzahl- und Gebührensperre. Tatsächliche Gebühren über der Ausstiegsreserve werden wie in Kapitel 5 gebucht.
+
 **Startwerte für Freigaben, Kosten und Maßstäbe** (stehen vor Beginn des Papierbetriebs fest und ändern sich danach nicht mehr):
 
 | Bereich | Wert | Startwert |
@@ -716,9 +720,9 @@ Alle Zahlen dieser Architektur stehen hier und später nur in `kodex/festschreib
 | Freigabe | Echtgeld Langfrist | Keine Mindestdauer auf Papier ([Wolfgangs Entscheidung vom 06.12.2026 um 13:47 UTC](https://github.com/Funcry241/DepotSchlopf/issues/356#issuecomment-7455601919)). Erforderlich sind die volle technische Abnahme (D), fünf aufeinanderfolgende Xetra-Praxistage ohne Halt (B) und die belegte Storno- und Füllprobe am IBKR-Papierkonto (C2). Es darf keine Regelverletzung geben, die Kosten dürfen höchstens 20 % über der Rechnung liegen und die Abgleiche müssen stimmen. |
 | Freigabe | Kurzfrist vor Freigabe | Geld bleibt uninvestiert als Bargeld |
 | Kosten | Handelsbudget Kurzfrist | Gebühren höchstens 0,6 % des Bereichswerts im Monat (6 € bei 1.000 €); ein Einstieg belastet Kauf- und Verkaufsgebühr (4 €); Höchstgebühr je Order 2,00 € bis 2.500 € Volumen, vor dem Start an der Gebührentabelle des tatsächlichen Kontos bestätigen |
-| Kosten | Handelsbudget Langfrist | Gebühren höchstens 1,2 % des Bereichswerts im Jahr (12 € bei 1.000 €), Erstkauf ausgenommen |
+| Kosten | Handelsbudget Langfrist | Im freigegebenen 1.000-€-IBKR-Profil gelten 40 € je Kalenderjahr nach dem Erstkauf. Der allgemeine Startwert beträgt 1,2 % des Bereichswerts im Jahr. |
 | Kosten | Handelsbudget Sicher | Gebühren höchstens 0,5 % des Bereichswerts im Jahr |
-| Kosten | Budget für KI und Gebühren | 5 % des Startkapitals im Jahr (im Beispiel 150 €); Spread und Fondskosten kommen hinzu, werden gemessen und berichtet, aber nicht vorab gedeckelt |
+| Kosten | Budget für KI und Gebühren | Im 1.000-€-IBKR-Profil gelten 65 € je Kalenderjahr einschließlich Erstkauf. Der allgemeine Startwert beträgt 5 % des Startkapitals im Jahr. Spread und Fondskosten werden gemessen und berichtet. |
 | Nachrichten | Quellenliste | feste Liste von RSS-Adressen, Änderung nur per Festschreibung |
 | Maßstab | Sicher | Euro-Geldmarktzins (€STR) |
 | Maßstab | Langfrist | breiter Welt-ETF (z. B. MSCI World oder FTSE All-World) |
@@ -736,6 +740,8 @@ Jede Stufe endet mit grünem Kodex und einem Assistenten-Export (R18).
 6. **Broker-Adapter IBKR** am Papierkonto, Berichte, Nachrichten aufs Handy. Auftragsverfahren, Schutz bei Teilausführung, Stopp-Gruppen und unbekannter Sendestatus werden am Papierkonto nachgewiesen, nicht angenommen (R34, R35).
 7. **Technische Abnahme und Papierbetrieb:** Für die volle technische Abnahme (D) ist jeder Befund in `docs/BEFUNDE.md` technisch geschlossen und unabhängig bestätigt. Der Kodex ist grün, Wolfgang bestätigt die Abnahme, und die Abnahmedatei bindet Commit, Hash des gebauten Programms und Festschreibung (R30). Der Langfrist-Papierbetrieb am IBKR-Konto läuft bis zur Echtgeldfreigabe. Für Kurzfrist beginnt nach der technischen Abnahme der mindestens sechsmonatige Papierbetrieb. Die tatsächlichen KI-Kosten zählen nach Kapitel 18.
 8. **Echtgeld für Sicher und Langfrist**, sobald D, B und C2 belegt sind und die übrigen Langfrist-Kriterien aus Kapitel 18 vorliegen. Wolfgang gibt den Start einmalig persönlich mit einem registrierten FIDO2-Sicherheitsschlüssel frei. Für diese und die weiteren persönlichen Handelsfreigaben steht Windows Hello nach seiner [separaten Abnahme](d3-abnahmeliste.md#bedienprobe-für-e3) zur Wahl. Bis dahin ist seine Registrierung als aktiver Echtgeldschlüssel gesperrt und die Echtgeldseite nennt den Grund. Die Freigabe bindet den geprüften Build, das Zielkonto und den freigegebenen Betrag. Bis zu dieser Freigabe bleibt der Echtgeld-Orderversand gesperrt.
+
+   Die Oberfläche zeigt den verfügbaren Jahresrahmen aus dem zugeordneten Journal. Vor der Echtgeldfreigabe zeigt sie die vorgesehenen Grenzen. Zum Jahreswechsel beginnt ein neuer Zählzeitraum.
 9. **Echtgeld für Kurzfrist** erst, wenn alle Prüfkriterien für Kurzfrist aus Kapitel 18 erfüllt sind und Wolfgang gesondert freigibt. Bis dahin bleibt sein Geld uninvestiert als Bargeld.
 10. **Später, optional:** Backtest mit der Simulation, lokale Statusseite, KI-Websuche mit Domain-Liste, Echtzeit-Kurse.
 

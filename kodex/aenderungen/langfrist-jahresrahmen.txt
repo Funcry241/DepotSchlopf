@@ -1,0 +1,21 @@
+klasse: FestschreibungAenderung
+zweck: Jahresrahmen des IBKR-Langfristprofils mit getrenntem Order- und Gebührenbudget führen. Den vorgesehenen Rahmen für Echtgeld und den belegten Rest für das IBKR-Papierkonto zeigen.
+pfade:
+crates/depot_dienst/src/bereichsweb.rs
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/src/ibkr_papier.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/tests/dienst/ibkr_papier.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_journal/src/ibkr_auftrag/beleg.rs
+crates/depot_journal/src/konto.rs
+crates/depot_journal/src/stand.rs
+crates/depot_journal/src/stand/handelsbudget.rs
+crates/depot_journal/src/stand/jahresorders.rs
+crates/depot_journal/tests/ibkr_auftrag.rs
+crates/depot_journal/tests/konto.rs
+crates/depot_kern/src/messlatte.rs
+crates/depot_sim/src/lauf/versand_tests.rs
+docs/ARCHITEKTUR.md
+kodex/freigaben/langfrist-jahresrahmen.txt
+kodex/festschreibung.txt

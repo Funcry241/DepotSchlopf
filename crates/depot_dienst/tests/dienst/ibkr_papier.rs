@@ -552,6 +552,7 @@ fn depot_zeigt_letzten_ibkr_abruf_getrennt_von_der_simulation() -> Result<(), St
     assert!(!abschnitt(&d).contains("<strong"));
 
     vermerke(Some((t, Cent(100_000))))?;
+    assert!(!abschnitt(&d).contains("ibkr-papier-jahresbudget"));
     assert!(!einstieg(&d).contains(testlink));
     let einrichtung = get(&d, "/papier/einrichtung", t);
     assert!(!einrichtung.contains(testlink));
@@ -601,7 +602,7 @@ fn depot_zeigt_letzten_ibkr_abruf_getrennt_von_der_simulation() -> Result<(), St
 #[test]
 fn papierdepot_zeigt_das_handelsbudget_und_der_abgleich_den_ueberschuss() -> Result<(), String> {
     use depot_journal::{Journal, ibkr_abruf::vermerken};
-    use depot_kern::Cent;
+    use depot_kern::{Cent, messlatte::ibkr::LANGFRIST};
 
     let wurzel = ordner()?;
     let konto = "DU1234567";
@@ -625,6 +626,12 @@ fn papierdepot_zeigt_das_handelsbudget_und_der_abgleich_den_ueberschuss() -> Res
         Cent(100_000)
     )));
     assert!(!depot.contains(&Cent(350_000).to_string()));
+    let jahresrest = format!(
+        "Rest {} · {} Orders bis 31.12.",
+        LANGFRIST.handelsbudget_jahr_ohne_erstkauf, LANGFRIST.orders_je_jahr_max_ohne_erstkauf,
+    );
+    assert!(depot.contains(&jahresrest));
+    assert!(get(&d, "/papier/depot", zeit).contains(&jahresrest));
     let abgleich = get(&d, "/teil/ibkr-abgleich", zeit);
     let (kurz, details) = some(abgleich.split_once(ABGLEICH_DETAILS), "Details")?;
     assert!(!kurz.contains("Papierüberschuss außerhalb des Handelsbudgets"));

@@ -30,6 +30,7 @@ pub(crate) use ausstiegsreserve::{AusstiegsreserveBeleg, ausstiegsabgleich_text}
 mod handelsbudget;
 use handelsbudget::Handelsbudget;
 pub(crate) use handelsbudget::HandelskostenBeleg;
+mod jahresorders;
 
 // Historischer Wortlaut fuer Journale aus #48 und frueher.
 const ALTE_NOTBREMSE: &str = "Notbremse aktiv: nur offene Verkaeufe weiter abgleichen";

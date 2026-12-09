@@ -52,6 +52,8 @@ fn profilkopf_zeigt_das_starteigene_papierprofil_auf_papierseiten() -> Result<()
 
 #[test]
 fn gemeinsame_seiten_waehlen_kein_konto_und_trennen_die_kontobereiche() -> Result<(), String> {
+    use depot_kern::messlatte::ibkr::LANGFRIST;
+
     let wurzel = ordner()?;
     let papierkonto = "DU98761234";
     let echtkonto = "U12346789";
@@ -85,6 +87,17 @@ fn gemeinsame_seiten_waehlen_kein_konto_und_trennen_die_kontobereiche() -> Resul
     assert!(!live.contains("action=\"/papier/halt\""));
     assert!(!live.contains("data-teil=\"/teil/live\""));
     assert!(!live.contains(papierkonto) && !live.contains(echtkonto));
+    let jahresrahmen = format!(
+        "bis zu {} Orders nach dem Erstkauf · {} Gebührenbudget · {} Gesamtkostendeckel",
+        LANGFRIST.orders_je_jahr_max_ohne_erstkauf,
+        LANGFRIST.handelsbudget_jahr_ohne_erstkauf,
+        LANGFRIST.ki_und_gebuehrenbudget_jahr,
+    );
+    let echt = get(&d, "/echt/", zeit);
+    assert!(echt.contains("Handel noch nicht freigegeben."));
+    assert!(echt.contains("Geplanter Jahresrahmen") && echt.contains(&jahresrahmen));
+    assert!(!echt.contains("ibkr-papier-jahresbudget"));
+    assert!(!get(&d, "/papier/depot", zeit).contains("Geplanter Jahresrahmen"));
     let falscher_token = formular_post("/not-halt", "t=falsch");
     assert_eq!(
         status(&behandle(&d, &Attrappe::default(), &falscher_token, zeit))?,

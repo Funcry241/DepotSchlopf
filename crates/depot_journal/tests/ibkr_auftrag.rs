@@ -2199,10 +2199,12 @@ fn teilfuellung_wartet_auf_provision_und_bucht_doppelte_belege_nur_einmal() -> R
     let folgejahr = Datum::neu(2027, 1, 1).ok_or("Folgejahr")?;
     let jahresbudget = i128::from(LANGFRIST.handelsbudget_jahr_ohne_erstkauf.0);
     let budget_mit_reserve = jahresbudget - i128::from(LANGFRIST.ordergebuehr_max.0);
+    let orderlimit = LANGFRIST.orders_je_jahr_max_ohne_erstkauf;
     let mut fake = t.broker();
     let offen = t.ausfuehrung("F1.01", 2, 28_800, None)?;
     fake.schicken = Ok(t.antwort(KontoStatus::Offen, vec![offen.clone()])?);
     let mut pilot = t.oeffnen()?;
+    assert_eq!(pilot.stand().langfrist_orders_rest(tag), Some(orderlimit));
     assert_eq!(
         pilot.stand().handelsbudget_rest(TopfId::A, tag),
         jahresbudget
@@ -2223,9 +2225,17 @@ fn teilfuellung_wartet_auf_provision_und_bucht_doppelte_belege_nur_einmal() -> R
         pilot.stand().handelsbudget_rest(TopfId::A, tag),
         budget_mit_reserve
     );
+    assert_eq!(
+        pilot.stand().langfrist_orders_rest(tag),
+        Some(orderlimit - 1)
+    );
     drop(pilot);
 
     let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        pilot.stand().langfrist_orders_rest(tag),
+        Some(orderlimit - 1)
+    );
     let erste = Ausfuehrungsnachweis {
         gebuehr: Some(Cent(100)),
         ..offen
@@ -2246,6 +2256,7 @@ fn teilfuellung_wartet_auf_provision_und_bucht_doppelte_belege_nur_einmal() -> R
         .checked_sub(2)
         .ok_or("Restmenge")?;
     assert_eq!(lage.offen_stueck(), rest);
+    assert_eq!(pilot.stand().langfrist_orders_rest(tag), Some(orderlimit));
     drop(pilot);
 
     let zweite = t.ausfuehrung("F2.01", rest, 28_700, Some(Cent(100)))?;
@@ -2269,8 +2280,12 @@ fn teilfuellung_wartet_auf_provision_und_bucht_doppelte_belege_nur_einmal() -> R
         pilot.stand().handelsbudget_rest(TopfId::A, folgejahr),
         jahresbudget
     );
+    assert_eq!(pilot.stand().langfrist_orders_rest(tag), Some(orderlimit));
     drop(pilot);
-    pruefe_wiederholten_abgleich(&t, &mut fake, Z::Gefuellt)
+    pruefe_wiederholten_abgleich(&t, &mut fake, Z::Gefuellt)?;
+    let pilot = t.oeffnen()?;
+    assert_eq!(pilot.stand().langfrist_orders_rest(tag), Some(orderlimit));
+    Ok(())
 }
 
 fn pruefe_buchung(

@@ -655,7 +655,7 @@ fn depot_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt, teil: bool) -> Vec<u8>
     let url = format!("/teil/depot?zeitraum={}", zeitraum.als_abfrage());
     let inhalt = format!(
         "<div data-teil=\"/teil/ibkr-depot\">{}</div><div data-teil=\"{url}\">{inhalt}</div>",
-        ibkr_papier::depot(d),
+        ibkr_papier::depot(d, jetzt),
     );
     let html = seiten::rahmen(
         "/depot",
@@ -689,7 +689,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
         "/teil/verbindung" | "/teil/status" => verbindungsstatus(d, tag),
         "/teil/sicherung" => antwort(200, HTML, sicherungsinfo(d, jetzt).as_bytes()),
         "/teil/ibkr-abgleich" => antwort(200, HTML, ibkr_abgleich::status(d, jetzt).as_bytes()),
-        "/teil/ibkr-depot" => antwort(200, HTML, ibkr_papier::depot(d).as_bytes()),
+        "/teil/ibkr-depot" => antwort(200, HTML, ibkr_papier::depot(d, jetzt).as_bytes()),
         "/teil/ibkr-einstiegslink" => antwort(200, HTML, ibkr_papier::einstiegslink(d).as_bytes()),
         "/teil/ibkr-papier" => antwort(200, HTML, ibkr_papier::status(d).as_bytes()),
         "/teil/ibkr-kursprobe" => antwort(200, HTML, ibkr_papier::kursprobe_status(d).as_bytes()),

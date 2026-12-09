@@ -4,6 +4,7 @@ use std::path::Path;
 
 use depot_journal::bereich::{Bereich, Echt};
 use depot_journal::bereichshalt;
+use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_lage::html::maskiere;
 
 use crate::http::{self, Anfrage};
@@ -124,6 +125,15 @@ fn seite(d: &Dienst, konto: Option<&str>, pfad: &str, titel: &str, inhalt: &str)
 
 const EINRICHTUNG: &str = "/echt/einrichtung";
 
+fn vorgesehener_jahresrahmen() -> String {
+    format!(
+        "<p><strong>Geplanter Jahresrahmen</strong> · bis zu {} Orders nach dem Erstkauf · {} Gebührenbudget · {} Gesamtkostendeckel</p>",
+        LANGFRIST.orders_je_jahr_max_ohne_erstkauf,
+        LANGFRIST.handelsbudget_jahr_ohne_erstkauf,
+        LANGFRIST.ki_und_gebuehrenbudget_jahr,
+    )
+}
+
 fn echt_leseansicht(d: &Dienst, daten: &Path, pfad: &str) -> Option<Vec<u8>> {
     let (titel, hinweis) = match pfad {
         "/echt/depot" => ("Depot", "Das Echtgeld-Depot ist noch nicht verfügbar."),
@@ -182,9 +192,10 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                         &format!(
                             "<p>Handel noch nicht freigegeben. \
                              <a href=\"/papier/einrichtung#echtgeld-nachweise\">Offene Nachweise ansehen</a></p>\
-                             <details><summary>Prüfen, welches Konto angemeldet ist</summary><code>run.cmd ibkr echt prüfen</code></details>\
+                             {}<details><summary>Prüfen, welches Konto angemeldet ist</summary><code>run.cmd ibkr echt prüfen</code></details>\
                              <form method=\"post\" action=\"/echt/export\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
-                             <button>Herunterladen (ZIP mit Kontobelegen)</button></form>{halt}{ki_profil}"
+                             <button>Herunterladen (ZIP mit Kontobelegen)</button></form>{halt}{ki_profil}",
+                            vorgesehener_jahresrahmen(),
                         ),
                     )
                 }

@@ -305,6 +305,9 @@ impl Journal {
         let tag = jetzt.frankfurt_tag().ok_or_else(|| {
             JournalFehler::Abgelehnt("Handelsbudget: Versandtag nicht belegt".into())
         })?;
+        self.stand()
+            .pruefe_langfrist_orderzahl(auftrag.auftrag().richtung, auftrag.beleg().anlass, tag)
+            .map_err(JournalFehler::Abgelehnt)?;
         self.reserviere_mit_ausstiegsbetrag(
             &Grenzen::standard(),
             TopfId::A,

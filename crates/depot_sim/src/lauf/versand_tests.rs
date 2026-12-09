@@ -494,7 +494,7 @@ fn notbremsverkauf_meldet_gebuehrenueberschreitung_einmal() -> Result<(), LaufFe
     let mut topf =
         Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| halt(format!("Start A: {e:?}")))?;
     j.setze_topf(&topf).map_err(journal)?;
-    topf.setze_bestand(sap, 300);
+    topf.setze_bestand(sap, 820);
     let mut konto =
         Papierkonto::eroeffne(std::slice::from_ref(&topf)).ok_or_else(|| halt("Papierkonto"))?;
     j.setze_topf(&topf).map_err(journal)?;
@@ -527,10 +527,10 @@ fn notbremsverkauf_meldet_gebuehrenueberschreitung_einmal() -> Result<(), LaufFe
     assert!(
         meldungen
             .iter()
-            .any(|(_, _, meldung)| meldung.contains("1525 Cent über der Ausstiegsreserve"))
+            .any(|(_, _, meldung)| meldung.contains("4123 Cent über der Ausstiegsreserve"))
     );
     assert!(meldungen.iter().any(|(_, _, meldung)| {
-        meldung == "Topf A: Gebührenbudget 2026 um 125 Cent überschritten. Freiwillige Aufträge sind für 2026 gesperrt."
+        meldung == "Topf A: Gebührenbudget 2026 um 123 Cent überschritten. Freiwillige Aufträge sind für 2026 gesperrt."
     }));
     Ok(())
 }

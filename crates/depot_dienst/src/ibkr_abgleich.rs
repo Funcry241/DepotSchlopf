@@ -12,7 +12,7 @@ use depot_kern::ibkr_papier::{
     ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND,
     ABGLEICH_KONTOSTRUKTUR, ABGLEICH_OK, MAX_AUSFUEHRUNGEN, ausfuehrungs_id_gueltig,
 };
-use depot_kern::{Boerse, Cent, Datum, Zeitpunkt};
+use depot_kern::{Boerse, Cent, Datum, TopfId, Zeitpunkt};
 
 use crate::http::{feld, umleitung};
 use crate::seiten::{auftrag_knopf, marke};
@@ -314,11 +314,40 @@ fn anzeigenachweis(
     Ok((n, abschluss))
 }
 
-pub(crate) fn journalbargeld(
-    wurzel: &Path,
+#[derive(Debug, Default)]
+pub(crate) struct PapierdepotStand {
+    pub(crate) bargeld: Option<Cent>,
+    pub(crate) jahresrest: Option<(i128, u8)>,
+}
+
+pub(crate) fn papierdepot_stand(
+    d: &Dienst,
     konto: &str,
-) -> Result<Option<Cent>, depot_journal::JournalFehler> {
-    nachweis(&wurzel.join("daten/ibkr-papier").join(konto), konto).map(|n| n.journalbargeld)
+    jetzt: Zeitpunkt,
+) -> Result<PapierdepotStand, JournalFehler> {
+    let pfad = d.wurzel.join("daten/ibkr-papier").join(konto).join(JOURNAL);
+    if !Journal::eingerichtet(&pfad)? {
+        return Ok(PapierdepotStand::default());
+    }
+    let mut cache = d
+        .papierabgleich_lesecache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (stand, _) = cache.lesen(&pfad, u64::MAX)?;
+    stand
+        .ibkr_papier_ueberschuss(konto)
+        .map_err(|grund| JournalFehler::Abgelehnt(grund.into()))?;
+    let jahresrest = jetzt.frankfurt_tag().and_then(|tag| {
+        let orders = stand.langfrist_orders_rest(tag)?;
+        Some((stand.handelsbudget_rest(TopfId::A, tag), orders))
+    });
+    Ok(PapierdepotStand {
+        bargeld: stand
+            .toepfe()
+            .get(&TopfId::A)
+            .map(depot_kern::Topf::bargeld),
+        jahresrest,
+    })
 }
 
 /// Liest die Grundlage eines nötigen Wiederanlaufs, ohne die Werkbank zu sperren.
