@@ -1,6 +1,6 @@
 use depot_lage::html::maskiere;
 
-pub(crate) fn seite(token: &str) -> String {
+pub(crate) fn seite(token: &str, commit: Option<&str>) -> String {
     let token = maskiere(token);
     let inhalt = format!(
         r#"<section id="hello-probe" data-token="{token}">
@@ -17,8 +17,13 @@ pub(crate) fn seite(token: &str) -> String {
              <button id="hello-knopf" class="primaer" type="button" disabled>Mit Windows Hello bestätigen</button>
              <p id="hello-status" role="status">Testanfrage wird vorbereitet …</p>
              <noscript><p>Für die Freigabeprobe ist JavaScript erforderlich.</p></noscript>
-           </section>
-           <script src="/app.js" defer></script>"#
+           </section>"#
     );
-    crate::seiten::echt_unterseite(None, "/echt/windows-hello", "Freigabe testen", &inhalt)
+    crate::seiten::echt_unterseite(
+        None,
+        "/echt/windows-hello",
+        "Freigabe testen",
+        &inhalt,
+        commit,
+    )
 }

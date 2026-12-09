@@ -1,16 +1,8 @@
 //! Betriebsanzeige in der Navigation.
 
 use depot_kern::BeraterId;
-use depot_lage::Betrieb;
 
-pub(crate) fn ampel(betrieb: Option<&Betrieb>, kurssperre: bool) -> &'static str {
-    if kurssperre {
-        return "halt";
-    }
-    betrieb.map_or("offen", Betrieb::klasse)
-}
-
-pub(crate) const HERZ: &str = r#"<span id="herz" data-zustand="offen" role="img" aria-label="Wartet" title="Wartet"><svg viewBox="0 0 32 32" focusable="false" aria-hidden="true">
+pub(crate) const HERZ: &str = r#"<span id="herz" data-zustand="offen" role="img" aria-label="Dienststatus wird geprüft" title="Dienststatus wird geprüft"><svg viewBox="0 0 32 32" focusable="false" aria-hidden="true">
 <circle class="herz-ring" cx="16" cy="16" r="14"/>
 <path d="M16 25 7.6 17C2 11.1 10 5.1 16 11.7 22 5.1 30 11.1 24.4 17Z"/>
 <path class="herz-pause" d="M14 14v5m4-5v5"/>
@@ -32,7 +24,7 @@ pub(crate) const STIL: &str = "
 @media(prefers-color-scheme:dark){.dachs-fell{fill:#aca395}.maus-fell{fill:#c2accb}.otter-fell{fill:#bd8b63}.figur-hell{fill:var(--text)}}
 .kopfblase{position:absolute;z-index:3;top:100%;inset-inline-end:0;width:max-content;max-width:min(20rem,80vw);display:none;
   background:var(--flaeche);padding:6px 10px;border:1px solid var(--linie);border-radius:6px;overflow-wrap:anywhere}
-.kopffigur:hover .kopfblase,.kopffigur:focus .kopfblase{display:block}
+.kopffigur:hover .kopfblase:not(:empty),.kopffigur:focus .kopfblase:not(:empty){display:block}
 .kopffigur:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:3px}
 .helfer-stern,.otter-pfote{display:none}
 .kopffiguren[data-denkt=helfer] .helfer-stern{display:inline;fill:var(--offen)}
@@ -85,25 +77,6 @@ pub(crate) const STIL: &str = "
 }
 ";
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn status_und_kurssperre_bestimmen_die_ampel() {
-        for (zustand, erwartet) in [
-            (None, "offen"),
-            (Some(Betrieb::Bereit), "gut"),
-            (Some(Betrieb::OhneKi(Vec::new())), "offen"),
-            (Some(Betrieb::Pausiert(Vec::new())), "offen"),
-            (Some(Betrieb::EingriffNoetig(Vec::new())), "halt"),
-        ] {
-            assert_eq!(ampel(zustand.as_ref(), false), erwartet);
-            assert_eq!(ampel(zustand.as_ref(), true), "halt");
-        }
-    }
-}
-
 pub(crate) const DACHS_FIGUR: &str = r#"<svg viewBox="0 0 36 36" aria-hidden="true" focusable="false">
 <path class="dachs-fell" d="M4 16 5 8 12 10Q18 5 24 10L31 8 32 16Q34 27 18 32 2 27 4 16"/>
 <path class="figur-hell" d="M16 10 9 15 12 27 18 31 24 27 27 15 20 10 18 18Z"/>
@@ -122,15 +95,15 @@ pub(crate) const MAUS_FIGUR: &str = r#"<svg viewBox="0 0 36 36" aria-hidden="tru
 pub(crate) fn figuren() -> String {
     format!(
         r#"<span id="kopffiguren" class="kopffiguren" data-denkt="niemand" data-otter="ruht">
-<span class="kopffigur dachs" tabindex="0" aria-describedby="kopf-dachs">{DACHS_FIGUR}<span>Dachs</span><span class="kopfblase" id="kopf-dachs">Heute noch nichts gesagt.</span></span>
-<span class="kopffigur maus" tabindex="0" aria-describedby="kopf-maus">{MAUS_FIGUR}<span>Maus</span><span class="kopfblase" id="kopf-maus">Heute noch nichts gesagt.</span></span>
+<span class="kopffigur dachs" tabindex="0" aria-describedby="kopf-dachs">{DACHS_FIGUR}<span>Dachs</span><span class="kopfblase" id="kopf-dachs"></span></span>
+<span class="kopffigur maus" tabindex="0" aria-describedby="kopf-maus">{MAUS_FIGUR}<span>Maus</span><span class="kopfblase" id="kopf-maus"></span></span>
 <span class="kopffigur kopf-otter" tabindex="0" aria-describedby="kopf-otter"><svg viewBox="0 0 36 36" aria-hidden="true" focusable="false">
 <circle class="otter-fell" cx="7" cy="11" r="4.5"/><circle class="otter-fell" cx="27" cy="11" r="4.5"/>
 <ellipse class="otter-fell" cx="17" cy="20" rx="13" ry="14"/>
 <ellipse class="figur-hell" cx="17" cy="26" rx="10" ry="6"/>
 <circle cx="11" cy="18" r="1.6" class="figur-auge"/><circle cx="23" cy="18" r="1.6" class="figur-auge"/><ellipse cx="17" cy="24" rx="3" ry="2"/>
 <path class="otter-pfote otter-fell" d="M24 31q0-4 4-8l1-10q1-3 4-2l1 11q0 9-10 9"/>
-</svg><span>Otter</span><span class="kopfblase" id="kopf-otter">Keine Entscheidung offen.</span></span></span>"#
+</svg><span>Otter</span><span class="kopfblase" id="kopf-otter"></span></span></span>"#
     )
 }
 

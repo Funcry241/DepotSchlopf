@@ -1640,6 +1640,70 @@ fn menue_ueberall() -> Result<(), String> {
 }
 
 #[test]
+fn gemeinsamer_kopf_fuehrt_in_allen_bereichen_zur_startseite() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    fs::write(daten.join("ibkr-papierkonto.txt"), "DU98761234\n").map_err(|e| e.to_string())?;
+    Bereich::<Echt>::einrichten(&daten, "U12345678").map_err(|e| e.to_string())?;
+    let d = dienst(wurzel.clone(), true);
+    let zeit = donnerstag(12, 0)?;
+    let u = Attrappe::default();
+    let kopf = "<header class=\"seitenkopf\">";
+    let logo = "<a class=\"nav-logo\" href=\"/\" aria-label=\"DepotSchlopf – Startseite\">DepotSchlopf</a>";
+
+    for (pfad, erwartet) in [
+        ("/", 200),
+        ("/depot", 200),
+        ("/gespraeche", 200),
+        ("/aufgaben", 200),
+        ("/einrichtung", 200),
+        ("/neuroschlopf", 200),
+        ("/neuroschlopf/lernlauf", 200),
+        ("/neuroschlopf/belegpruefung", 200),
+        ("/papier/", 200),
+        ("/papier/depot", 200),
+        ("/papier/gespraeche", 200),
+        ("/papier/einrichtung", 200),
+        ("/echt/", 200),
+        ("/echt/depot", 200),
+        ("/echt/gespraeche", 200),
+        ("/echt/einrichtung", 200),
+        ("/echt/ki-budget", 200),
+        ("/echt/windows-hello", 200),
+        ("/unbekannt", 404),
+        ("/papier/unbekannt", 404),
+        ("/echt/unbekannt", 404),
+    ] {
+        let anfrage = anfrage("GET", pfad, &[("Host", "localhost:47410")], "");
+        let antwort = behandle(&d, &u, &anfrage, zeit);
+        assert_eq!(status(&antwort)?, erwartet, "{pfad}");
+        let html = text(&antwort);
+        assert_eq!(html.matches(kopf).count(), 1, "{pfad}");
+        let nach_kopf = some(html.split_once(kopf), pfad)?.1;
+        let kopf_html = some(nach_kopf.split_once("</header>"), pfad)?.0;
+        for element in [
+            logo,
+            "id=\"herz\"",
+            "id=\"kopffiguren\"",
+            "id=\"kopf-dachs\"",
+            "id=\"kopf-maus\"",
+            "id=\"kopf-otter\"",
+        ] {
+            assert!(kopf_html.contains(element), "{pfad}: {element}");
+            assert_eq!(html.matches(element).count(), 1, "{pfad}: {element}");
+        }
+        assert_eq!(html.matches("src=\"/app.js\"").count(), 1, "{pfad}");
+        if pfad == "/" || pfad.starts_with("/echt/") {
+            assert!(!html.contains("data-teil=\"/teil/kopf"), "{pfad}");
+            assert!(!html.contains("••••1234"), "{pfad}");
+        }
+    }
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}
+
+#[test]
 fn zeitraum_links() -> Result<(), String> {
     let alt = some(depot_kern::Datum::neu(2026, 7, 13), "Alter Abschluss")?;
     let neu = some(depot_kern::Datum::neu(2026, 10, 13), "Neuer Abschluss")?;

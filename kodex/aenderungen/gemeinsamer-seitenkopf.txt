@@ -1,0 +1,14 @@
+klasse: Funktion
+zweck: DepotSchlopf-Kopf und Dienststatus auf allen Seiten aus derselben Quelle anzeigen
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/bereichsweb.rs
+crates/depot_dienst/src/hello.rs
+crates/depot_dienst/src/hello/oberflaeche.rs
+crates/depot_dienst/src/ki_einstellungen.rs
+crates/depot_dienst/src/schmuck.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs

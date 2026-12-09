@@ -253,8 +253,8 @@ fn profilwechsel_aendert_nur_die_ansicht() -> Result<(), String> {
     assert!(!echt.contains("••••1234"));
     assert!(!echt.contains("profilkonto\""));
     assert!(!echt.contains("<form"));
-    assert!(!echt.contains("<script"));
-    assert!(!echt.contains("data-teil="));
+    assert_eq!(echt.matches("<script src=\"/app.js\"></script>").count(), 1);
+    assert!(!echt.contains("data-teil=\"/teil/kopf"));
     assert!(!echt.to_ascii_lowercase().contains("set-cookie:"));
 
     let zurueck = get(&d, "/papier/", zeit);
@@ -1087,7 +1087,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "53cd74fe26be0bbf27f00a62a4fe0c93b873c7009adf6ecd83b72a5e608f90b4"
+        "a74341e346446303150b4678003acabb42793f1fa308cec39ca36eb1606d1447"
     );
     Ok(())
 }

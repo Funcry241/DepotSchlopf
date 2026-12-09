@@ -99,7 +99,11 @@ pub(super) fn behandle(d: &Dienst, a: &Anfrage) -> Option<Vec<u8>> {
         return Some(http::text(403, "Öffne die Probe über localhost."));
     }
     Some(match (a.methode.as_str(), formular) {
-        ("GET", None) => http::antwort(200, super::HTML, oberflaeche::seite(&d.token).as_bytes()),
+        ("GET", None) => http::antwort(
+            200,
+            super::HTML,
+            oberflaeche::seite(&d.token, d.version.as_deref()).as_bytes(),
+        ),
         ("POST", Some((probe, anfrage))) => post(d, a, probe, anfrage),
         _ => http::text(405, "Diese Methode ist für die Probe nicht vorgesehen."),
     })

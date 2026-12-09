@@ -114,17 +114,17 @@ fn fehler(status: u16, grund: &str) -> Vec<u8> {
     seiten::fehler_im_profil(Betriebsprofil::Echtgeld, status, grund)
 }
 
-fn seite(konto: Option<&str>, pfad: &str, titel: &str, inhalt: &str) -> Vec<u8> {
+fn seite(d: &Dienst, konto: Option<&str>, pfad: &str, titel: &str, inhalt: &str) -> Vec<u8> {
     http::antwort(
         200,
         super::HTML,
-        seiten::echt_unterseite(konto, pfad, titel, inhalt).as_bytes(),
+        seiten::echt_unterseite(konto, pfad, titel, inhalt, d.version.as_deref()).as_bytes(),
     )
 }
 
 const EINRICHTUNG: &str = "/echt/einrichtung";
 
-fn echt_leseansicht(daten: &Path, pfad: &str) -> Option<Vec<u8>> {
+fn echt_leseansicht(d: &Dienst, daten: &Path, pfad: &str) -> Option<Vec<u8>> {
     let (titel, hinweis) = match pfad {
         "/echt/depot" => ("Depot", "Das Echtgeld-Depot ist noch nicht verfügbar."),
         "/echt/gespraeche" => (
@@ -143,6 +143,7 @@ fn echt_leseansicht(daten: &Path, pfad: &str) -> Option<Vec<u8>> {
         format!(r#"<p>{hinweis}</p><p><a href="{EINRICHTUNG}">Echtgeld einrichten</a></p>"#)
     };
     Some(seite(
+        d,
         bereich.as_ref().map(Bereich::konto),
         pfad,
         titel,
@@ -154,7 +155,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
     let daten = d.wurzel.join("daten");
     match a.methode.as_str() {
         "GET" => {
-            if let Some(ansicht) = echt_leseansicht(&daten, &a.pfad) {
+            if let Some(ansicht) = echt_leseansicht(d, &daten, &a.pfad) {
                 return ansicht;
             }
             if !matches!(a.pfad.as_str(), "/echt" | "/echt/" | EINRICHTUNG) {
@@ -174,6 +175,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                     let halt = haltbedienung(d, bereich.daten(), Betriebsprofil::Echtgeld, jetzt);
                     let token = maskiere(&d.token);
                     seite(
+                        d,
                         Some(bereich.konto()),
                         &a.pfad,
                         "Echtkonto zugeordnet",
@@ -189,6 +191,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                 Ok(None) if a.pfad == EINRICHTUNG => {
                     let token = maskiere(&d.token);
                     seite(
+                        d,
                         None,
                         &a.pfad,
                         "Echtkonto einrichten",
@@ -201,6 +204,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                     )
                 }
                 Ok(None) => seite(
+                    d,
                     None,
                     &a.pfad,
                     "Echtgeld nicht eingerichtet",

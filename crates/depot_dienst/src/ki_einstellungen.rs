@@ -455,6 +455,7 @@ pub(crate) fn budget_seite(
             BUDGET_SEITE,
             "KI-Budgets aufteilen",
             "<p>Richte zuerst das Echtgeldkonto ein.</p><p><a href=\"/echt/einrichtung\">Zur Einrichtung</a></p>",
+            d.version.as_deref(),
         );
     };
     let inhalt = budget_formular(&d.token, paket, schluessel);
@@ -463,6 +464,7 @@ pub(crate) fn budget_seite(
         BUDGET_SEITE,
         "KI-Budgets aufteilen",
         &inhalt,
+        d.version.as_deref(),
     )
 }
 
@@ -531,8 +533,7 @@ fn budget_formular(
         budget_schluesselverwaltung(&mut s, schluessel);
     }
     s.push_str(
-        "<noscript><p>Für die Budgetfreigabe ist JavaScript erforderlich.</p></noscript></section>\
-         <script src=\"/app.js\" defer></script>",
+        "<noscript><p>Für die Budgetfreigabe ist JavaScript erforderlich.</p></noscript></section>",
     );
     s
 }

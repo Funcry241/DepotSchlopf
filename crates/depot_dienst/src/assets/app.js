@@ -184,12 +184,15 @@
   // Eine Verbindungsprüfung gilt für jede Seite, auch Bestätigung und Protokoll.
   var banner = document.getElementById("getrennt");
   var herz = document.getElementById("herz");
-  var ampel = "offen";
+  var dienstBereit = false;
   var herzVerbindung = null;
   function zeigeHerz() {
     if (!herz) { return; }
-    var zustand = herzVerbindung || ampel;
-    var text = zustand === "gut" ? "Alles läuft" : zustand === "halt" ? "Eingriff nötig" : "Wartet";
+    var zustand = herzVerbindung || (dienstBereit ? "gut" : "offen");
+    var text = zustand === "gut" ? "Dienst erreichbar" : "Dienststatus wird geprüft";
+    if (zustand === "halt") {
+      text = updateWartetSeit === null ? "Verbindung unterbrochen" : "Neustart noch nicht bestätigt";
+    }
     herz.setAttribute("data-zustand", zustand);
     herz.setAttribute("aria-label", text);
     herz.setAttribute("title", text);
@@ -216,14 +219,7 @@
       if (titel) { blase.setAttribute("title", titel); }
     });
   }
-  function merkeAmpel() {
-    var marke = document.querySelector('#betriebsleiste [data-ampel]');
-    var zustand = marke && marke.getAttribute("data-ampel");
-    ampel = zustand === "gut" || zustand === "halt" ? zustand : "offen";
-    zeigeHerz();
-    kopfaussagen();
-  }
-  merkeAmpel();
+  kopfaussagen();
   var marke = document.querySelector("[data-start]");
   var start = marke ? marke.getAttribute("data-start") : null;
   var neuladen = false;
@@ -300,6 +296,7 @@
       }
       if (herzVerbindung) { geldVerbindung += 1; }
       herzVerbindung = null;
+      dienstBereit = true;
       zeigeHerz();
       var updateBestaetigt = updateWartetSeit !== null;
       updateWartetSeit = null;
@@ -431,7 +428,7 @@
               }
             });
           }
-          if (url.split("?")[0] === "/teil/kopf") { merkeAmpel(); }
+          if (url.split("?")[0] === "/teil/kopf") { kopfaussagen(); }
           zuletzt = t;
           ziel.querySelectorAll("details[id]").forEach(function (d) {
             var vorher = protokolle.get(d.id);
