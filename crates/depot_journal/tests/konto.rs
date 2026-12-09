@@ -1102,7 +1102,6 @@ fn befund_2_a05_geteilter_ausstieg_bucht_nur_mehrkosten_im_verkaufsjahr() -> Res
     let bytes = lesen(&pfad)?;
     let mut journal = oeffnen(&pfad)?;
     assert!(vorbedingung(journal.gleiche_ab(&konto), "Wiederholter Ausstiegsabgleich")?.is_empty());
-    assert_eq!(lesen(&pfad)?, bytes);
     assert_eq!(
         journal.stand().handelsbudget_rest(TopfId::A, kaufjahr),
         alter_rest
@@ -1111,6 +1110,8 @@ fn befund_2_a05_geteilter_ausstieg_bucht_nur_mehrkosten_im_verkaufsjahr() -> Res
         journal.stand().handelsbudget_rest(TopfId::A, verkaufsjahr),
         limit - 1
     );
+    drop(journal);
+    assert_eq!(lesen(&pfad)?, bytes);
     Ok(())
 }
 
