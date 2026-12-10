@@ -567,7 +567,11 @@ fn fehlerausgang(grund: &str) -> ExitCode {
 /// Meldet das Ergebnis des lesenden Tests an die Oberfläche, ohne Kontostand oder Kontonummer auszugeben.
 pub fn pruefe_papier(wurzel: &Path) -> ExitCode {
     let ergebnis = papierbereich(wurzel).and_then(|bereich| {
-        abruf_mit_beleg(wurzel, &bereich, true, false, false).map(|(_, auszug, _)| auszug)
+        let (client, auszug, _) = abruf_mit_beleg(wurzel, &bereich, true, false, false)?;
+        if auszug.salden.abgerechnet.is_none() {
+            diagnose::abrechnung(&client, bereich.konto());
+        }
+        Ok(auszug)
     });
     let text = match &ergebnis {
         Ok(a) => {
