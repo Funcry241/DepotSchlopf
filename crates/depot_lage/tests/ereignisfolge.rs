@@ -1,0 +1,696 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use depot_journal::{Journal, KursBeleg, NachrichtBeleg, TerminBeleg};
+use depot_kern::{Betroffen, Datum, Herkunft, Isin, Kurs, Preis, Termin, Verlaesslichkeit};
+use depot_kern::{Zeitbezug, Zeitpunkt, liste, termin};
+use depot_lage::ereignisfolge::{
+    Abnormal, Bericht, BetaQuelle, DimsonStatus, Ereignisart, Ergebnis, Folge, Folgezeile, tabelle,
+};
+
+const NVDA: &str = "US67066G1040";
+const SAP: &str = "DE0007164600";
+const EUNL: &str = "IE00B4L5Y983";
+const TAGESSCHAU: &str = "tagesschau";
+
+type Test<T = ()> = Result<T, String>;
+
+struct Ort(PathBuf);
+
+impl Ort {
+    fn neu() -> Test<Self> {
+        static NUMMER: AtomicUsize = AtomicUsize::new(0);
+        let nr = NUMMER.fetch_add(1, Ordering::Relaxed);
+        let ordner = std::env::temp_dir().join(format!(
+            "depot-lage-ereignisfolge-{}-{nr}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&ordner).map_err(|e| e.to_string())?;
+        let ort = Self(ordner);
+        Journal::einrichten(&ort.0.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
+        Ok(ort)
+    }
+
+    fn journal(&self) -> Test<Journal> {
+        Journal::oeffnen(&self.0.join("journal.txt")).map_err(|e| format!("{e:?}"))
+    }
+}
+
+impl Drop for Ort {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn datum(text: &str) -> Test<Datum> {
+    Datum::lies(text).ok_or_else(|| format!("Testdatum {text}"))
+}
+
+fn zeit(text: &str) -> Test<Zeitpunkt> {
+    Zeitpunkt::lies(text).ok_or_else(|| format!("Testzeitpunkt {text}"))
+}
+
+fn isin(text: &str) -> Test<Isin> {
+    Isin::neu(text).map_err(|e| format!("{e:?}"))
+}
+
+fn schluss(kennung: &str, tag: Datum) -> Test<Zeitpunkt> {
+    liste::boerse_von(&isin(kennung)?)
+        .filter(|boerse| boerse.handelstag(tag))
+        .and_then(|boerse| boerse.schluss(tag))
+        .ok_or_else(|| format!("Börsenschluss {kennung} am {tag}"))
+}
+
+fn sekunde_danach(vorher: Zeitpunkt) -> Test<Zeitpunkt> {
+    vorher
+        .sekunden()
+        .checked_add(1)
+        .and_then(Zeitpunkt::aus_sekunden)
+        .ok_or_else(|| "Abrufzeit".into())
+}
+
+fn kursbeleg(
+    journal: &mut Journal,
+    kennung: &str,
+    tag: Datum,
+    preis: &str,
+    kurszeit: Zeitpunkt,
+    abruf: Zeitpunkt,
+    herkunft: Herkunft,
+) -> Test {
+    let preis = Preis::lies_euro(preis).ok_or("Testpreis")?;
+    let kurs = Kurs::exakt(preis, "EUR", tag, kurszeit, herkunft).map_err(|e| format!("{e:?}"))?;
+    let isin = isin(kennung)?;
+    let quelle = if liste::boerse_von(&isin) == Some(depot_kern::Boerse::Nyse) {
+        liste::QUELLE_US
+    } else {
+        liste::QUELLE
+    };
+    let beleg = KursBeleg::neu(quelle, abruf, b"Testkursantwort", isin, kurs)?;
+    journal.belege_kurs(&beleg).map_err(|e| format!("{e:?}"))
+}
+
+fn kurs(journal: &mut Journal, kennung: &str, tag: &str, preis: &str) -> Test {
+    let tag = datum(tag)?;
+    let kurszeit = schluss(kennung, tag)?;
+    kursbeleg(
+        journal,
+        kennung,
+        tag,
+        preis,
+        kurszeit,
+        sekunde_danach(kurszeit)?,
+        Herkunft::Quelle,
+    )
+}
+
+fn meldung(
+    journal: &mut Journal,
+    quelle: &str,
+    veroeffentlicht: &str,
+    abruf: &str,
+    text: &str,
+) -> Test {
+    let beleg = NachrichtBeleg::neu(
+        quelle,
+        zeit(abruf)?,
+        text.as_bytes(),
+        zeit(veroeffentlicht)?,
+        text,
+    )?;
+    assert!(
+        journal
+            .belege_nachricht(&beleg)
+            .map_err(|e| format!("{e:?}"))?,
+        "{text}"
+    );
+    Ok(())
+}
+
+fn terminbeleg(
+    journal: &mut Journal,
+    quelle: &str,
+    kennung: &str,
+    titel: &str,
+    ereignis: Zeitbezug,
+    wert: &str,
+    abruf: &str,
+) -> Test {
+    let termin = Termin::neu(
+        kennung,
+        titel,
+        ereignis,
+        vec![Betroffen::Wert(isin(wert)?)],
+        Verlaesslichkeit::Angekuendigt,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let beleg = TerminBeleg::neu(
+        quelle,
+        Herkunft::Quelle,
+        zeit(abruf)?,
+        titel.as_bytes(),
+        termin,
+    )?;
+    journal
+        .belege_termin(&beleg)
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
+}
+
+fn bericht(journal: &Journal, jetzt: &str) -> Test<Bericht> {
+    Ok(tabelle(
+        journal.stand(),
+        &liste::beobachtungsliste()?,
+        zeit(jetzt)?,
+    ))
+}
+
+fn folge(zeile: &Folgezeile, handelstage: u8) -> Test<&Folge> {
+    zeile
+        .folgen
+        .iter()
+        .find(|f| f.handelstage == handelstage)
+        .ok_or_else(|| format!("Horizont {handelstage}"))
+}
+
+fn eine_zeile(bericht: &Bericht) -> Test<&Folgezeile> {
+    assert_eq!(bericht.zeilen.len(), 1);
+    bericht.zeilen.first().ok_or_else(|| "Ergebniszeile".into())
+}
+
+fn ueberschuss(folge: &Folge) -> Test<i64> {
+    match &folge.ergebnis {
+        Ergebnis::Aufgeloest(messung) => Ok(messung.ueberschuss_bp),
+        _ => Err(format!(
+            "Horizont {} ist nicht aufgelöst",
+            folge.handelstage
+        )),
+    }
+}
+
+#[test]
+fn nach_xetra_schluss_hat_nvidia_eigene_sitzungen_und_euro_renditen() -> Test {
+    let ort = Ort::neu()?;
+    let mut journal = ort.journal()?;
+    kurs(&mut journal, NVDA, "2026-11-24", "80")?;
+    kurs(&mut journal, EUNL, "2026-11-25", "100")?;
+    meldung(
+        &mut journal,
+        "finanznachrichten-adhoc",
+        "2026-11-25T18:00:00Z",
+        "2026-11-25T18:00:00Z",
+        "NVIDIA: Meldung aus dem Unternehmen",
+    )?;
+    let datum_vor_schluss = datum("2026-11-25")?;
+    let intraday = zeit("2026-11-25T19:00:00Z")?;
+    kursbeleg(
+        &mut journal,
+        NVDA,
+        datum_vor_schluss,
+        "999",
+        intraday,
+        sekunde_danach(intraday)?,
+        Herkunft::Quelle,
+    )?;
+    kurs(&mut journal, NVDA, "2026-11-25", "100")?;
+    kurs(&mut journal, EUNL, "2026-11-26", "120")?;
+    kurs(&mut journal, EUNL, "2026-11-27", "126")?;
+    kurs(&mut journal, NVDA, "2026-11-27", "110")?;
+    kurs(&mut journal, EUNL, "2026-12-03", "121.20")?;
+    kurs(&mut journal, NVDA, "2026-12-03", "95")?;
+    kurs(&mut journal, NVDA, "2026-12-24", "130")?;
+
+    let stichtag = "2026-12-24T20:00:00Z";
+    let frueh = bericht(&journal, stichtag)?;
+    let z = eine_zeile(&frueh)?;
+    assert_eq!(z.art, Ereignisart::AdHoc);
+    let tage: Vec<_> = z.folgen.iter().map(|f| f.handelstage).collect();
+    assert_eq!(tage, (0..=20).collect::<Vec<_>>());
+    let sofort = folge(z, 0)?;
+    assert_eq!(
+        (sofort.wert.von, sofort.wert.bis),
+        (datum("2026-11-24")?, datum("2026-11-25")?)
+    );
+    assert_eq!(
+        (sofort.eunl.von, sofort.eunl.bis),
+        (datum("2026-11-25")?, datum("2026-11-26")?)
+    );
+    assert_eq!(ueberschuss(sofort)?, 500);
+    assert_eq!(folge(z, 1)?.wert.bis, datum("2026-11-27")?);
+    assert_eq!(ueberschuss(folge(z, 1)?)?, 500);
+    assert_eq!(folge(z, 5)?.wert.bis, datum("2026-12-03")?);
+    assert_eq!(ueberschuss(folge(z, 5)?)?, -600);
+    let spaet = folge(z, 20)?;
+    assert_eq!(spaet.wert.bis, datum("2026-12-24")?);
+    assert_eq!(spaet.eunl.bis, datum("2026-12-28")?);
+    assert!(matches!(spaet.ergebnis, Ergebnis::Ausstehend));
+
+    kurs(&mut journal, EUNL, "2026-12-28", "132")?;
+    let jetzt = "2026-12-29T20:00:00Z";
+    let bis_heute = bericht(&journal, jetzt)?;
+    let z = eine_zeile(&bis_heute)?;
+    assert_eq!(ueberschuss(folge(z, 20)?)?, 2_000);
+    assert!(z.vorfenster.paare < 40);
+    assert_eq!(z.vorfenster.beta_millionstel, None);
+    assert_eq!(z.vorfenster.sigma_millionstel, None);
+    assert_eq!(z.vorfenster.beta_quelle, BetaQuelle::Einfach);
+    assert_eq!(
+        z.vorfenster.dimson_status,
+        Some(DimsonStatus::ZuWenigTripel)
+    );
+    assert!(z.folgen.iter().all(|f| f.abnormal.is_none()));
+    let quellen = bis_heute.quellen();
+    let quelle = quellen.first().ok_or("Quellengruppe zur Ad-hoc-Meldung")?;
+    assert_eq!(quelle.vorfenster_zu_kurz, 1);
+
+    let alter_schluss = schluss(NVDA, datum_vor_schluss)?;
+    kursbeleg(
+        &mut journal,
+        NVDA,
+        datum_vor_schluss,
+        "101",
+        alter_schluss,
+        zeit("2026-12-29T19:00:00Z")?,
+        Herkunft::Quelle,
+    )?;
+    let mit_korrektur = bericht(&journal, jetzt)?;
+    assert_eq!(bis_heute, mit_korrektur);
+    assert_eq!(frueh, bericht(&journal, stichtag)?);
+    Ok(())
+}
+
+#[test]
+fn exakt_geschlossene_sitzung_startet_spaeter_und_kursluecke_bleibt_sichtbar() -> Test {
+    let ort = Ort::neu()?;
+    let mut journal = ort.journal()?;
+    meldung(
+        &mut journal,
+        TAGESSCHAU,
+        "2026-11-25T15:00:00Z",
+        "2026-11-26T16:35:00Z",
+        "SAP legt neuen Bericht vor",
+    )?;
+    kurs(&mut journal, SAP, "2026-11-27", "100")?;
+    kurs(&mut journal, EUNL, "2026-11-27", "100")?;
+    let montag = datum("2026-11-30")?;
+    let intraday = zeit("2026-11-30T15:00:00Z")?;
+    kursbeleg(
+        &mut journal,
+        SAP,
+        montag,
+        "120",
+        intraday,
+        sekunde_danach(intraday)?,
+        Herkunft::Quelle,
+    )?;
+    let schluss_montag = schluss(SAP, montag)?;
+    kursbeleg(
+        &mut journal,
+        SAP,
+        montag,
+        "125",
+        schluss_montag,
+        sekunde_danach(schluss_montag)?,
+        Herkunft::Broker,
+    )?;
+    kurs(&mut journal, EUNL, "2026-11-30", "100")?;
+    kurs(&mut journal, SAP, "2026-12-01", "130")?;
+
+    let offen = bericht(&journal, "2026-11-30T16:34:59Z")?;
+    let z = eine_zeile(&offen)?;
+    assert_eq!(folge(z, 1)?.wert.von, datum("2026-11-27")?);
+    assert!(matches!(folge(z, 1)?.ergebnis, Ergebnis::Ausstehend));
+
+    let luecke = bericht(&journal, "2026-12-01T20:00:00Z")?;
+    let fehlend = folge(eine_zeile(&luecke)?, 1)?;
+    assert_eq!(fehlend.wert.bis, montag);
+    assert!(matches!(&fehlend.ergebnis, Ergebnis::KursFehlt(stellen) if stellen.len() == 1));
+
+    kursbeleg(
+        &mut journal,
+        SAP,
+        montag,
+        "105",
+        schluss_montag,
+        zeit("2026-12-02T09:00:00Z")?,
+        Herkunft::Quelle,
+    )?;
+    let gefuellt = bericht(&journal, "2026-12-02T10:00:00Z")?;
+    assert_eq!(ueberschuss(folge(eine_zeile(&gefuellt)?, 1)?)?, 500);
+    Ok(())
+}
+
+#[test]
+fn terminzeit_waehlt_die_sitzung_und_unschaerfe_geht_nicht_in_den_median() -> Test {
+    let ort = Ort::neu()?;
+    let mut journal = ort.journal()?;
+    let mittwoch = datum("2026-11-25")?;
+    terminbeleg(
+        &mut journal,
+        termin::QUELLE_ERGEBNISSE,
+        "nvidia-ergebnisse",
+        &format!("NVIDIA Quartalsbericht{}", termin::NACH_BOERSENSCHLUSS),
+        Zeitbezug::Tag(mittwoch),
+        NVDA,
+        "2026-11-24T15:00:00Z",
+    )?;
+    terminbeleg(
+        &mut journal,
+        "termine-ohne-uhr",
+        "sap-termin",
+        &format!("SAP Investorentag{}", termin::NACH_BOERSENSCHLUSS),
+        Zeitbezug::Tag(mittwoch),
+        SAP,
+        "2026-11-24T16:00:00Z",
+    )?;
+    kurs(&mut journal, SAP, "2026-11-25", "100")?;
+    kurs(&mut journal, EUNL, "2026-11-25", "100")?;
+    terminbeleg(
+        &mut journal,
+        termin::QUELLE_ERGEBNISSE,
+        "nvidia-ergebnisse",
+        &format!(
+            "NVIDIA Quartalsbericht verschoben{}",
+            termin::NACH_BOERSENSCHLUSS
+        ),
+        Zeitbezug::Tag(datum("2026-12-03")?),
+        NVDA,
+        "2026-11-26T15:00:00Z",
+    )?;
+    kurs(&mut journal, SAP, "2026-12-02", "110")?;
+    kurs(&mut journal, EUNL, "2026-12-02", "102")?;
+
+    let b = bericht(&journal, "2026-12-04T22:00:00Z")?;
+    assert_eq!(b.zeilen.len(), 2);
+    let nvidia = b
+        .zeilen
+        .iter()
+        .find(|z| z.isin.als_str() == NVDA)
+        .ok_or("NVIDIA-Termin")?;
+    assert_eq!(nvidia.art, Ereignisart::Termin);
+    assert_eq!(nvidia.anker, sekunde_danach(schluss(NVDA, mittwoch)?)?);
+    assert!(nvidia.termin_nachgeaendert);
+    assert!(!nvidia.zeit_unscharf);
+    assert_eq!(folge(nvidia, 0)?.wert.von, mittwoch);
+    let nvidia_folge = folge(nvidia, 5)?;
+    assert_eq!(nvidia_folge.wert.von, datum("2026-11-27")?);
+    assert_eq!(nvidia_folge.eunl.von, datum("2026-11-26")?);
+
+    let sap = b
+        .zeilen
+        .iter()
+        .find(|z| z.isin.als_str() == SAP)
+        .ok_or("SAP-Termin")?;
+    assert!(sap.zeit_unscharf);
+    assert_eq!(ueberschuss(folge(sap, 5)?)?, 800);
+    let gruppe = b
+        .quellen()
+        .into_iter()
+        .find(|q| q.quelle == "termine-ohne-uhr")
+        .ok_or("Quellengruppe SAP")?;
+    assert_eq!(gruppe.faellig, 0);
+    assert_eq!(gruppe.median_bp, None);
+    Ok(())
+}
+
+#[test]
+fn dokumentkennung_belegt_wiederholung_aber_gleiche_titel_belegen_keine() -> Test {
+    let ort = Ort::neu()?;
+    let mut journal = ort.journal()?;
+    let eins = "2026-11-25T10:00:00Z";
+    let zwei = "2026-11-25T10:01:00Z";
+    let drei = "2026-11-26T10:00:00Z";
+    let vier = "2026-11-26T10:01:00Z";
+    let fuenf = "2026-11-27T10:00:00Z";
+    let sechs = "2026-11-27T10:01:00Z";
+    meldung(
+        &mut journal,
+        TAGESSCHAU,
+        eins,
+        eins,
+        "SAP meldet Quartalszahlen | https://example.org/sap/bericht",
+    )?;
+    meldung(
+        &mut journal,
+        "bbc-world",
+        zwei,
+        zwei,
+        "SAP legt Quartalsbericht vor | https://example.org/sap/bericht",
+    )?;
+    meldung(
+        &mut journal,
+        TAGESSCHAU,
+        drei,
+        drei,
+        "SAP im Überblick | https://example.org/sap/erstes-dokument",
+    )?;
+    meldung(
+        &mut journal,
+        "bbc-world",
+        vier,
+        vier,
+        "SAP im Überblick | https://example.org/sap/zweites-dokument",
+    )?;
+    meldung(
+        &mut journal,
+        TAGESSCHAU,
+        vier,
+        vier,
+        "Vorhersage für kommenden Winter",
+    )?;
+    meldung(
+        &mut journal,
+        TAGESSCHAU,
+        fuenf,
+        fuenf,
+        "SAP ohne Dokumentkennung",
+    )?;
+    meldung(
+        &mut journal,
+        "bbc-world",
+        sechs,
+        sechs,
+        "SAP ohne Dokumentkennung",
+    )?;
+
+    let b = bericht(&journal, "2026-11-27T11:00:00Z")?;
+    assert_eq!(b.ohne_wert, 1);
+    assert_eq!(b.zeilen.len(), 6);
+    for (abruf, erstmeldung, nicht_trennbar) in [
+        (eins, true, false),
+        (zwei, false, false),
+        (drei, true, true),
+        (vier, true, true),
+        (fuenf, true, true),
+        (sechs, true, true),
+    ] {
+        let abruf = zeit(abruf)?;
+        let z = b
+            .zeilen
+            .iter()
+            .find(|z| z.abruf == abruf)
+            .ok_or("Meldungszeile")?;
+        assert_eq!(z.isin.als_str(), SAP);
+        assert_eq!(z.zuordnung.erstmeldung, erstmeldung, "{abruf}");
+        assert_eq!(z.zuordnung.nicht_trennbar, nicht_trennbar, "{abruf}");
+    }
+    Ok(())
+}
+
+#[test]
+fn dividendenstichtag_sperrt_nur_betroffene_fenster() -> Test {
+    let ort = Ort::neu()?;
+    let mut journal = ort.journal()?;
+    let abruf = "2026-11-23T12:00:00Z";
+    meldung(
+        &mut journal,
+        TAGESSCHAU,
+        abruf,
+        abruf,
+        "NVIDIA veröffentlicht neue Pläne",
+    )?;
+    kurs(&mut journal, EUNL, "2026-11-23", "100")?;
+    kurs(&mut journal, NVDA, "2026-11-23", "100")?;
+    kurs(&mut journal, EUNL, "2026-11-24", "101")?;
+    kurs(&mut journal, NVDA, "2026-11-24", "103")?;
+    kurs(&mut journal, NVDA, "2026-11-25", "90")?;
+    meldung(
+        &mut journal,
+        depot_kern::tiingo::QUELLE_KAPITAL,
+        "2026-11-25T21:00:00Z",
+        "2026-11-25T21:00:01Z",
+        "Tiingo: NVIDIA (US67066G1040) · Dividende 10 USD, ex 2026-11-25",
+    )?;
+    kurs(&mut journal, EUNL, "2026-11-30", "105")?;
+    kurs(&mut journal, NVDA, "2026-12-01", "105")?;
+
+    let b = bericht(&journal, "2026-12-01T22:00:00Z")?;
+    let z = eine_zeile(&b)?;
+    assert_eq!(ueberschuss(folge(z, 1)?)?, 200);
+    assert!(matches!(folge(z, 5)?.ergebnis, Ergebnis::Kapitalmassnahme));
+    assert!(matches!(folge(z, 20)?.ergebnis, Ergebnis::Ausstehend));
+    Ok(())
+}
+
+#[test]
+fn normierung_kennt_nur_vor_dem_anker_belegte_renditepaare_mit_abstand() -> Test {
+    let ort = Ort::neu()?;
+    let mut journal = ort.journal()?;
+    let ankertag = datum("2026-11-24")?;
+    let mut tage: Vec<_> = (-90..=-1)
+        .rev()
+        .filter_map(|abstand| ankertag.plus_tage(abstand))
+        .filter(|&tag| depot_kern::Boerse::Xetra.handelstag(tag))
+        .take(44)
+        .collect();
+    assert_eq!(tage.len(), 44);
+    let puffertag = *tage.first().ok_or("Puffertag")?;
+    tage.reverse();
+    let kursluecke = *tage.get(10).ok_or("historische Kurslücke")?;
+    for (nr, tag) in tage.into_iter().enumerate() {
+        let preis = if nr.is_multiple_of(2) { "100" } else { "101" };
+        if tag != kursluecke {
+            let sap = if tag == puffertag { "1000" } else { preis };
+            kurs(&mut journal, SAP, &tag.to_string(), sap)?;
+        }
+        kurs(&mut journal, EUNL, &tag.to_string(), preis)?;
+    }
+    let abruf = "2026-11-24T10:00:00Z";
+    meldung(
+        &mut journal,
+        TAGESSCHAU,
+        abruf,
+        abruf,
+        "SAP kündigt Termine an",
+    )?;
+    let vor_nachlieferung = bericht(&journal, "2026-11-24T10:30:00Z")?;
+    let vor = eine_zeile(&vor_nachlieferung)?.vorfenster;
+    // Nach dem Puffertag bleiben 43 Schlüsse. Die Kurslücke entfernt zwei Paare.
+    assert_eq!(vor.paare, 40);
+    assert_eq!(vor.beta_millionstel, Some(1_000_000));
+    assert_eq!(vor.sigma_millionstel, Some(0));
+
+    kursbeleg(
+        &mut journal,
+        SAP,
+        kursluecke,
+        "999",
+        schluss(SAP, kursluecke)?,
+        zeit("2026-11-24T11:00:00Z")?,
+        Herkunft::Quelle,
+    )?;
+    kurs(&mut journal, SAP, "2026-11-24", "100")?;
+    kurs(&mut journal, EUNL, "2026-11-24", "100")?;
+    kurs(&mut journal, SAP, "2026-11-25", "105")?;
+    kurs(&mut journal, EUNL, "2026-11-25", "105")?;
+
+    let nach_nachlieferung = bericht(&journal, "2026-11-25T18:00:00Z")?;
+    let zeile = eine_zeile(&nach_nachlieferung)?;
+    assert_eq!(zeile.vorfenster, vor);
+    let folgetag = folge(zeile, 1)?;
+    assert_eq!(ueberschuss(folgetag)?, 0);
+    assert_eq!(
+        folgetag.abnormal,
+        Some(Abnormal {
+            ar_millionstel: 0,
+            z_millionstel: None
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn neue_meldung_ab_tag_drei_ueberlagert_die_folge_wiederholung_nicht() -> Test {
+    let ort = Ort::neu()?;
+    let mut journal = ort.journal()?;
+    let erste_quelle = "finanznachrichten-adhoc";
+    let start = "2026-11-16T10:00:00Z";
+    meldung(
+        &mut journal,
+        erste_quelle,
+        start,
+        start,
+        "SAP legt Zahlen vor | https://example.org/sap/zahlen",
+    )?;
+    kurs(&mut journal, SAP, "2026-11-16", "100")?;
+    kurs(&mut journal, EUNL, "2026-11-16", "100")?;
+    let wiederholung = "2026-11-17T10:00:00Z";
+    meldung(
+        &mut journal,
+        "bbc-world",
+        wiederholung,
+        wiederholung,
+        "SAP-Zahlen im Überblick | https://example.org/sap/zahlen",
+    )?;
+    let neuer_beleg = "2026-11-19T10:00:00Z";
+    meldung(
+        &mut journal,
+        TAGESSCHAU,
+        neuer_beleg,
+        neuer_beleg,
+        "SAP beruft neuen Vorstand | https://example.org/sap/vorstand",
+    )?;
+    kurs(&mut journal, SAP, "2026-11-23", "109")?;
+    kurs(&mut journal, EUNL, "2026-11-23", "102")?;
+
+    let b = bericht(&journal, "2026-11-23T18:00:00Z")?;
+    let erste = b
+        .zeilen
+        .iter()
+        .find(|z| z.quelle == erste_quelle)
+        .ok_or("Erstmeldung")?;
+    assert!(erste.zuordnung.erstmeldung);
+    assert!(!erste.zuordnung.nicht_trennbar);
+    assert_eq!(erste.zuordnung.ueberlagert_ab, Some(3));
+    assert_eq!(ueberschuss(folge(erste, 5)?)?, 700);
+
+    let wiederholung = b
+        .zeilen
+        .iter()
+        .find(|z| z.quelle == "bbc-world")
+        .ok_or("Wiederholung")?;
+    assert!(!wiederholung.zuordnung.erstmeldung);
+    let gruppe = b
+        .quellen()
+        .into_iter()
+        .find(|g| g.quelle == erste_quelle)
+        .ok_or("Quellengruppe")?;
+    assert_eq!(gruppe.aufgeloest, 1);
+    assert_eq!(gruppe.faellig, 1);
+    assert_eq!(gruppe.zurechenbar, 0);
+    assert_eq!(gruppe.median_bp, None);
+    Ok(())
+}
+
+#[test]
+fn siemens_energy_ist_kein_bezug_auf_die_siemens_ag() -> Test {
+    let ort = Ort::neu()?;
+    let mut journal = ort.journal()?;
+    let energy = "2026-11-24T10:00:00Z";
+    meldung(
+        &mut journal,
+        TAGESSCHAU,
+        energy,
+        energy,
+        "Siemens Energy baut in Berlin",
+    )?;
+    let ag = "2026-11-24T10:01:00Z";
+    meldung(
+        &mut journal,
+        TAGESSCHAU,
+        ag,
+        ag,
+        "Siemens AG legt neue Zahlen vor",
+    )?;
+
+    let b = bericht(&journal, "2026-11-24T12:00:00Z")?;
+    assert_eq!(b.ohne_wert, 1);
+    assert_eq!(
+        b.namensanschluss_unklar,
+        [(TAGESSCHAU.to_owned(), zeit(energy)?)]
+    );
+    let z = eine_zeile(&b)?;
+    assert_eq!(z.abruf, zeit(ag)?);
+    assert_eq!(z.isin.als_str(), "DE0007236101");
+    Ok(())
+}

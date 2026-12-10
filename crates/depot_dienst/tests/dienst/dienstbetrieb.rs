@@ -1488,9 +1488,11 @@ fn export_enthaelt_nie_rohdaten() -> Result<(), String> {
     let archiv = text(&antwort);
     assert!(archiv.contains("neuro2026_eingaben.jsonl"));
     assert!(archiv.contains("neuro2026_belegpaare.jsonl"));
+    assert!(archiv.contains("neuroschlopf_ereignisfolge.jsonl"));
     let archiv = archiv
         .replace("neuro2026_eingaben.jsonl", "")
-        .replace("neuro2026_belegpaare.jsonl", "");
+        .replace("neuro2026_belegpaare.jsonl", "")
+        .replace("neuroschlopf_ereignisfolge.jsonl", "");
     assert!(archiv.contains("MANIFEST.txt") && archiv.contains("03_journal.md"));
     for muster in [
         "rohdaten/",

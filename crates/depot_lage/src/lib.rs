@@ -40,6 +40,7 @@ pub use depot_sim::schlopfmodell::{
 };
 pub mod depotverlauf;
 pub mod diagramm;
+pub mod ereignisfolge;
 pub mod handelsergebnis;
 pub mod handelsvergleich;
 pub mod html;

@@ -1,0 +1,13 @@
+klasse: Funktion
+zweck: Belegte Kursreaktionen im Papierjournal gegen EUNL messen und in NeuroSchlopf und im Analyse-Export zeigen
+pfade:
+crates/depot_dienst/src/analyse.rs
+crates/depot_dienst/src/analyse/ereignisfolge.rs
+crates/depot_dienst/src/neuroschlopf.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_lage/src/ereignisfolge.rs
+crates/depot_lage/src/ereignisfolge/bezug.rs
+crates/depot_lage/src/ereignisfolge/normierung.rs
+crates/depot_lage/src/lib.rs
+crates/depot_lage/tests/ereignisfolge.rs
+docs/MATHEMATIK.md
