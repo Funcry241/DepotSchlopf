@@ -334,6 +334,33 @@ mod tests {
     use depot_kern::Zeitpunkt;
 
     #[test]
+    fn papierlimits_passen_zu_den_kursen_der_eunl_kursprobe() -> Result<(), Brokerausfall> {
+        let daten = Brokerausfall::Unvollstaendig;
+        let kontrakt = Kontrakt {
+            id: 1,
+            isin: Isin::neu("IE00B4L5Y983").map_err(|_| daten)?,
+            waehrung: "EUR".into(),
+            routing: "SMART".into(),
+            fortlaufender_handel: true,
+            letzter_kurs: Preis::aus_fein(128_955_000),
+            vortagesschluss: Preis::aus_fein(128_325_000),
+            geld: Preis::aus_fein(128_940_000),
+            brief: Preis::aus_fein(128_950_000),
+            abruf: Zeitpunkt::aus_sekunden(1_796_913_632).ok_or(daten)?,
+        };
+        assert_eq!(Probe::Storno.pruefe_limit(Cent(12_893), &kontrakt), Ok(()));
+        assert_eq!(
+            Probe::Storno.pruefe_limit(Cent(12_894), &kontrakt),
+            Err(daten)
+        );
+        assert_eq!(
+            Probe::Fuellung.pruefe_limit(Cent(12_895), &kontrakt),
+            Ok(())
+        );
+        Ok(())
+    }
+
+    #[test]
     fn papierlimits_vergleichen_ganze_cent_mit_halbcentkursen() -> Result<(), Brokerausfall> {
         let daten = Brokerausfall::Unvollstaendig;
         let mut kontrakt = Kontrakt {

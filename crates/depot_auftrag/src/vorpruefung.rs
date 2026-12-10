@@ -106,6 +106,13 @@ struct Kurse {
 }
 
 impl Schnappschuss {
+    fn verarbeite(&mut self, tick: TickTypes) -> Result<Option<Kurse>, Brokerausfall> {
+        match tick {
+            TickTypes::SnapshotEnd => self.vollstaendig().map(Some),
+            tick => self.melde(tick).map(|()| None),
+        }
+    }
+
     fn preis(&mut self, tick: &TickType, preis: f64) -> Result<(), Brokerausfall> {
         match tick {
             TickType::DelayedBid => merke_eindeutig(&mut self.geld, exakter_kurs(preis)?),
@@ -180,10 +187,11 @@ fn verzoegerte_kurse(client: &Client, kontrakt: &Contract) -> Result<Kurse, Brok
             return Err(GATEWAY);
         }
         match abo.next_timeout(rest) {
-            Some(Ok(SubscriptionItem::Data(TickTypes::SnapshotEnd))) => {
-                return erfasst.vollstaendig();
+            Some(Ok(SubscriptionItem::Data(tick))) => {
+                if let Some(kurse) = erfasst.verarbeite(tick)? {
+                    return Ok(kurse);
+                }
             }
-            Some(Ok(SubscriptionItem::Data(tick))) => erfasst.melde(tick)?,
             Some(Ok(SubscriptionItem::Notice(hinweis))) if hinweis.code == 10_167 => {}
             Some(Ok(SubscriptionItem::Notice(_))) => return Err(DATEN),
             Some(Err(_)) | None => return Err(GATEWAY),
@@ -323,6 +331,49 @@ mod tests {
         for typ in [MarketDataType::Realtime, MarketDataType::DelayedFrozen] {
             assert_eq!(stand.melde(TickTypes::MarketDataType(typ)), Err(DATEN));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_erhaelt_alle_preise_aus_der_eunl_kursprobe() -> Result<(), Brokerausfall> {
+        let mut stand = Schnappschuss::default();
+        assert_eq!(
+            stand.verarbeite(TickTypes::MarketDataType(MarketDataType::Delayed)),
+            Ok(None)
+        );
+        for (tick_type, price) in [
+            (TickType::DelayedBid, 128.94),
+            (TickType::DelayedAsk, 128.95),
+            (TickType::DelayedLast, 128.955),
+            (TickType::DelayedClose, 128.325),
+        ] {
+            assert_eq!(
+                stand.verarbeite(TickTypes::Price(TickPrice {
+                    tick_type,
+                    price,
+                    ..TickPrice::default()
+                })),
+                Ok(None)
+            );
+        }
+        assert_eq!(stand.vollstaendig(), Err(DATEN));
+        assert_eq!(
+            stand.verarbeite(TickTypes::String(TickString {
+                tick_type: TickType::DelayedLastTimestamp,
+                value: "1796913632".into(),
+            })),
+            Ok(None)
+        );
+        assert_eq!(
+            stand.verarbeite(TickTypes::SnapshotEnd),
+            Ok(Some(Kurse {
+                geld: Preis::aus_fein(128_940_000),
+                brief: Preis::aus_fein(128_950_000),
+                letzter: Preis::aus_fein(128_955_000),
+                schluss: Preis::aus_fein(128_325_000),
+                handelszeit: Zeitpunkt::aus_sekunden(1_796_913_632).ok_or(DATEN)?,
+            }))
+        );
         Ok(())
     }
 
