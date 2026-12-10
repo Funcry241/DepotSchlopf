@@ -1,6 +1,6 @@
 # Mathematik in DepotSchlopf
 
-**Stand: 10. November 2026, Quellstand 3300645.** Diese Seite beschreibt, wo DepotSchlopf Mathematik einsetzt, welche Rolle sie dort hat und wo ihre Grenzen liegen. Sie ändert keine Formel, Grenze oder Festschreibung. Maßgeblich bleiben Code, Tests und `kodex/festschreibung.txt`.
+**Stand: 10. Dezember 2026.** Diese Seite beschreibt, wo DepotSchlopf Mathematik einsetzt, welche Rolle sie dort hat und wo ihre Grenzen liegen. Sie ändert keine Formel, Grenze oder Festschreibung. Maßgeblich bleiben Code, Tests und `kodex/festschreibung.txt`.
 
 DepotSchlopf benutzt Mathematik nicht, um Kurse vorherzusagen. Sie sichert, dass Geld, Budget, Aufträge und Journal unter allen Abläufen das tun, was die Regeln sagen, und sie misst ehrlich, ob die Beobachtungen der Berater etwas taugen.
 
@@ -45,6 +45,26 @@ Für eine vorzeichenbehaftete Differenz in Basispunkten berechnet `delta.in_bp_v
 
 [Geldfunktionen](../crates/depot_kern/src/geld.rs) · [Schattendepot](../crates/depot_sim/src/schatten.rs) · [Topfgewichtung](../crates/depot_sim/src/topfgewichtung.rs) · [Gebührenhürde](../crates/depot_sim/src/kostenhuerde.rs) · [Renditevergleich](befunde/vergleich.md)
 
+## Kursreaktionen im Lernkreis
+
+Die Ereignisfolge misst anhand belegter EUR-Schlusskurse. Für den Wert und EUNL beginnt das Vorwärtsfenster jeweils mit dem ersten eigenen Börsenschluss nach dem gemeinsamen Wissensanker. Jeder Punkt bis +20 zählt die Handelstage der jeweiligen Börse. Die Sofortreaktion reicht je Börse vom letzten Schluss vor dem Wissensanker bis zum ersten Schluss danach. Die Rohdifferenz ist $r- r_\mathrm{EUNL}$, wobei $r = (P_\mathrm{Ende}-P_\mathrm{Start})/P_\mathrm{Start}$ die einfache Rendite bezeichnet.
+
+Das Vorfenster betrachtet bis zu 60 Renditepaare aus aufeinanderfolgenden gemeinsamen Börsensitzungen. Die letzte gemeinsame Sitzung vor dem Wissensanker bleibt als Puffer frei. Beide Schlüsse und die Abrufe der verwendeten Kursbelege liegen strikt vor dem Wissensanker. Ein Paar entfällt, wenn ein Schlusskurs fehlt oder eine zum Anker belegte Kapitalmaßnahme die betreffende Rendite verzerrt. Die Fenstergrenze bleibt auch bei Lücken fest.
+
+Bei mindestens 40 Paaren ist das einfache $\beta$ die zentrierte OLS-Steigung der Rendite des Werts auf die EUNL-Rendite. Für NYSE-Werte schätzt DepotSchlopf zusätzlich die Steigungen $b_0$ und $b_1$ einer Regression auf die taggleiche und die folgende EUNL-Rendite. Das Dimson-Beta $b_0+b_1$ berücksichtigt, dass EUNL früher schließt. Es gilt ab 40 vollständigen Tripeln mit eindeutig lösbarer Regression. Auch die folgende EUNL-Rendite muss vollständig im Vorfenster liegen. Bei fehlender Schätzung gilt das einfache $\beta$, und der Export nennt den Grund.
+
+Für die täglichen Residuen $e_i=x_i-\beta y_i$ aus taggleichen Renditen gilt die Stichprobenstreuung
+
+$$
+\sigma=\sqrt{\frac{n\sum_i e_i^2-(\sum_i e_i)^2}{n(n-1)}}.
+$$
+
+Mit dem gewählten $\beta$ berechnet das Tagesraster den abnormalen Überschuss $AR=r-\beta r_\mathrm{EUNL}$ und $z_k=AR/(\sigma\sqrt{\max(1,k)})$. +0 und +1 enthalten jeweils eine Schluss-zu-Schluss-Strecke. Die Wurzelskalierung macht die Größenordnung bei verschiedenen Horizonten vergleichbarer. Die Zahl ist eine beschreibende Messgröße, da zeitlich überlappende Kurse und unterschiedlich lange Börsensitzungen Abhängigkeiten verursachen können.
+
+Die Renditen, $AR$ und $\sigma$ stehen intern in Millionsteln einer einfachen Rendite, also in Hundertsteln eines Basispunkts. $\beta$ und $z$ sind dimensionslos und haben ebenfalls sechs Nachkommastellen. Bei vorzeichenbehafteten Quotienten wird Richtung null abgeschnitten. Für $AR$ erfolgt das Abschneiden nach der Subtraktion. Die ganzzahligen Wurzeln für $\sigma$ und den Horizontfaktor runden ab. Die Rechnung verwendet geprüfte `i128`-Zwischenwerte. Unter 40 Paaren, bei fehlender EUNL-Varianz oder bei rechnerischem Überlauf bleiben die betroffenen normierten Werte offen. Bei $\sigma=0$ bleibt $z$ offen. Die rohe Differenz bleibt bei belegten Kursen verfügbar. Der Export markiert, ab welcher Sitzung ein weiteres Ereignis zum selben Wert das Fenster überlagert. Die Quellenübersicht lässt überlagerte +5-Fenster aus dem Median heraus.
+
+[Ereignisfolge](../crates/depot_lage/src/ereignisfolge.rs) · [Festkommarechnung](../crates/depot_lage/src/ereignisfolge/normierung.rs)
+
 ## Zentrale Invarianten
 
 Diese Sätze müssen für **jeden** Ablauf gelten, nicht nur für die ausgedachten Testfälle. Sie werden mit Verfahren 16 geprüft (#111, #112); jede Prüfung ist mit einer Gegenprobe belegt, die bei verletztem Satz rot wird.
@@ -63,7 +83,6 @@ Diese Sätze müssen für **jeden** Ablauf gelten, nicht nur für die ausgedacht
 | Ausfall der Zusatz-KIs | Sicherungsschalter (zu / offen / halboffen) mit verdoppelter Wartezeit; Satz: Ergebnis mit ausgefallener Zusatz-KI = Ergebnis ohne sie | Schützt |
 | Wirkungskarte (R41) | Gerichteter Graph Größe → Wert mit Vorzeichen; Relevanz = Erreichbarkeit, Ordnung = Pfadlänge; Kreisfreiheit geprüft | Entscheidet über Relevanz |
 | Brier-Wert der Prognosen | Sobald eine Prognose eine Zuversicht nennt | Misst |
-| Reaktion auf Ereignisse (R40) | Rendite des Werts minus Rendite des Vergleichsindex im Beobachtungsfenster | Misst |
 | Entdoppeln von Schlagzeilen | Wort-Schindeln und Jaccard-Ähnlichkeit, deterministisch | Misst |
 
 ## Bewusst nicht

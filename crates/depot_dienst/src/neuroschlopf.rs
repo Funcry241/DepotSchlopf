@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use depot_journal::{Art, Journal, JournalFehler, Stand};
 use depot_kern::json::{Json, lies, zitiere};
 use depot_kern::{BeraterId, Betroffen, Datum, Isin, Verlaesslichkeit, Zeitbezug, Zeitpunkt};
+use depot_lage::ereignisfolge::{Quellenstand, tabelle_mit_schritt};
 use depot_lage::html::maskiere;
 use depot_lage::{OffeneThese, Thesenpruefung, datum_text, zeit_text};
 
@@ -239,6 +240,14 @@ struct Fertig {
     bereit: VecDeque<Eingabe>,
     offene_thesen: Vec<OffeneThese>,
     pruefungen: Vec<Thesenpruefung>,
+    marktreaktionen: Marktreaktionen,
+}
+
+#[derive(Debug, Default)]
+struct Marktreaktionen {
+    ohne_wert: usize,
+    nicht_datierbar: usize,
+    quellen: Vec<Quellenstand>,
 }
 
 /// Wie ein Beleg im verglichenen Abschnitt gegenüber dem vorigen Stand einzuordnen ist.
@@ -467,6 +476,13 @@ pub(crate) fn seite(
             (gespeichert.as_ref(), None, None)
         }
     };
+    marktreaktionen_html(
+        &mut html,
+        anzeige
+            .fertig
+            .as_ref()
+            .map(|f| (&f.marktreaktionen, f.geprueft)),
+    );
     if let Some(b) = bild {
         bereit_html(&mut html, b);
     }
@@ -498,6 +514,91 @@ pub(crate) fn seite(
         ("", ""),
     );
     antwort(200, crate::HTML, seite.as_bytes())
+}
+
+fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen, Zeitpunkt)>) {
+    html.push_str(
+        "<section aria-labelledby=\"marktreaktionen-titel\"><h3 id=\"marktreaktionen-titel\">\
+         Marktreaktionen nach Ereignissen</h3>\
+         <p>Hier siehst du, wie viele Ereignisse sich nach fünf Handelstagen anhand von \
+         Schlusskursen prüfen lassen. Wert und EUNL starten jeweils am nächsten Schluss ihrer Börse.</p>",
+    );
+    if let Some((stand, geprueft)) = auswertung {
+        let _ = write!(
+            html,
+            "<p>Geprüft am {} · Ereignisse ohne Wertbezug {} · Ohne belegbaren Informationszeitpunkt {}</p>",
+            zeit_text(geprueft),
+            stand.ohne_wert,
+            stand.nicht_datierbar,
+        );
+        if stand.quellen.is_empty() {
+            html.push_str("<p>Im Papierjournal fehlen bisher Ereignisse mit Wertbezug.</p>");
+        } else {
+            let quote = |zaehler: usize, nenner: usize| {
+                zaehler.saturating_mul(100).checked_div(nenner).map_or_else(
+                    || "–".into(),
+                    |prozent| format!("{zaehler}/{nenner} · {prozent} %"),
+                )
+            };
+            let dezimal =
+                |hundertstel: u64| format!("{},{:02}", hundertstel / 100, hundertstel % 100);
+            html.push_str(
+                "<p>Die Kursabdeckung zählt vollständige Kurspaare unter den fälligen, messbaren Fällen. \
+                 Ziel sind 90 %. Die Zuordnungsquote bezieht sich auf alle fälligen Fälle. \
+                 Für den Median des absoluten Abstands zu EUNL zählen einzeln auswertbare Fälle mit belegten Kursen.</p>\
+                 <p>Der Betrag |z| misst, wie stark die Reaktion vom üblichen Gleichlauf mit EUNL abweicht. \
+                 Die Einheit ist die typische Schwankung dieser Abweichung. Beides wird aus den Kursen vor dem \
+                 Ereignis geschätzt.</p>\
+                 <div class=\"breit\"><table><thead><tr><th scope=\"col\">Quelle</th>\
+                 <th scope=\"col\">Ereignisart</th><th scope=\"col\">Kursabdeckung</th>\
+                 <th scope=\"col\">Zuordnungsquote</th><th scope=\"col\">Einzeln auswertbar</th>\
+                 <th scope=\"col\">Median ETF-Abstand in Prozentpunkten</th>\
+                 <th scope=\"col\">≥ 2 Prozentpunkte</th><th scope=\"col\">Median |z|</th>\
+                 <th scope=\"col\">Ausgeschlossene Fälle</th></tr></thead><tbody>",
+            );
+            for q in &stand.quellen {
+                let median = q.median_bp.map_or_else(|| "–".into(), dezimal);
+                let median_z = q
+                    .median_z_millionstel
+                    .map_or_else(|| "–".into(), |z| dezimal(z.saturating_add(5_000) / 10_000));
+                let _ = write!(
+                    html,
+                    "<tr><th scope=\"row\">{}</th><td>{}</td><td>{}</td><td>{}</td>\
+                     <td>{}</td><td>{median}</td><td>{}</td><td>{median_z}<br>\
+                     Vorfenster zu kurz {} · Streuung null {} · Normierung offen {}</td>\
+                     <td>Kapitalmaßnahme {} · Splitverdacht {} · {} ohne eindeutige Zuordnung<br>\
+                     Zeit unscharf {} · Wiederholung {} · \
+                     mehrere Ereignisse vor demselben Bezugsschluss {} · später überlagert {}</td></tr>",
+                    maskiere(&q.quelle),
+                    q.art,
+                    quote(q.aufgeloest, q.faellig),
+                    quote(q.zurechenbar, q.gesamt_faellig),
+                    q.einzeln_auswertbar,
+                    quote(q.ueber_200_bp, q.einzeln_auswertbar),
+                    q.vorfenster_zu_kurz,
+                    q.streuung_null,
+                    q.normierung_offen,
+                    q.kapitalmassnahme,
+                    q.splitverdacht,
+                    q.nicht_zurechenbar,
+                    q.zeit_unscharf,
+                    q.wiederholt,
+                    q.kollision,
+                    q.ueberlagert,
+                );
+            }
+            html.push_str("</tbody></table></div>");
+        }
+    } else {
+        html.push_str(
+            "<p>Die Zahlen erscheinen nach dem ersten lokalen Vergleich des Papierjournals.</p>",
+        );
+    }
+    html.push_str(
+        "<p>Der <a href=\"/papier/#analyse-zeitraum\">Analyse-Export</a> enthält jeden Messpunkt \
+         von +0 bis +20 Handelstagen. +0 bezeichnet den ersten Börsenschluss nach dem belegten \
+         Bekanntwerden, jeweils an der Börse des Werts und des ETF.</p></section>",
+    );
 }
 
 fn offene_thesen_html(html: &mut String, fertig: Option<&Fertig>, heute: Option<Datum>) {
@@ -915,6 +1016,7 @@ impl Vergleichsergebnis {
             || Ok(Vec::new()),
             |tag| depot_lage::offene_thesen(stand, tag, &belegzeilen, schritt),
         )?;
+        let bericht = tabelle_mit_schritt(stand, &werte, jetzt, schritt)?;
         Ok(Fertig {
             geprueft: jetzt,
             bild: self.bild,
@@ -922,6 +1024,11 @@ impl Vergleichsergebnis {
             bereit: self.bereit,
             offene_thesen,
             pruefungen: depot_lage::schlopfmodell_thesenpruefungen(stand),
+            marktreaktionen: Marktreaktionen {
+                ohne_wert: bericht.ohne_wert,
+                nicht_datierbar: bericht.nicht_datierbar,
+                quellen: bericht.quellen(),
+            },
         })
     }
 }
@@ -1233,6 +1340,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use depot_journal::NachrichtBeleg;
+    use depot_lage::ereignisfolge::Ereignisart;
 
     struct Testdaten(PathBuf);
 
@@ -1300,6 +1408,54 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn marktreaktionen_zeigt_getrennte_quoten_und_ausgeschlossene_faelle() -> Result<(), String> {
+        let stand = Marktreaktionen {
+            ohne_wert: 2,
+            nicht_datierbar: 1,
+            quellen: vec![Quellenstand {
+                quelle: "<Quelle>".into(),
+                art: Ereignisart::Meldung,
+                gesamt_faellig: 10,
+                zurechenbar: 5,
+                faellig: 8,
+                aufgeloest: 6,
+                median_bp: Some(203),
+                ueber_200_bp: 1,
+                einzeln_auswertbar: 4,
+                nicht_zurechenbar: 5,
+                kapitalmassnahme: 1,
+                splitverdacht: 0,
+                zeit_unscharf: 2,
+                wiederholt: 1,
+                kollision: 2,
+                ueberlagert: 1,
+                median_z_millionstel: Some(1_234_567),
+                vorfenster_zu_kurz: 1,
+                streuung_null: 1,
+                normierung_offen: 1,
+            }],
+        };
+        let zeit = Zeitpunkt::lies("2026-11-12T16:00:00Z").ok_or("Testzeit fehlt")?;
+        let mut html = String::new();
+        marktreaktionen_html(&mut html, Some((&stand, zeit)));
+        for zeichen in [
+            "Ereignisse ohne Wertbezug 2 · Ohne belegbaren Informationszeitpunkt 1",
+            "&lt;Quelle&gt;",
+            "6/8 · 75 %",
+            "5/10 · 50 %",
+            "<td>4</td><td>2,03</td><td>1/4 · 25 %</td><td>1,23",
+            "Vorfenster zu kurz 1 · Streuung null 1 · Normierung offen 1",
+            "Kapitalmaßnahme 1 · Splitverdacht 0 · 5 ohne eindeutige Zuordnung",
+            "Zeit unscharf 2 · Wiederholung 1 · mehrere Ereignisse vor demselben Bezugsschluss 2 · später überlagert 1",
+            "Ziel sind 90 %",
+            "von +0 bis +20 Handelstagen",
+        ] {
+            assert!(html.contains(zeichen), "{zeichen}");
+        }
+        Ok(())
     }
 
     #[test]
@@ -1443,6 +1599,7 @@ mod tests {
                 belege: BTreeMap::from([(2, "Die Aufträge stützen den erwarteten Umsatz.".into())]),
             }],
             pruefungen: Vec::new(),
+            marktreaktionen: Marktreaktionen::default(),
         };
         let mut html = String::new();
         offene_thesen_html(&mut html, Some(&f), Some(tag));

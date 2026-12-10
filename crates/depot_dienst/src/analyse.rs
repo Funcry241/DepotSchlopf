@@ -17,6 +17,7 @@ use crate::{Dienst, Umwelt, gespraeche, http, protokoll::Schutz, schluessel, sei
 
 mod ablauf;
 mod entscheidungsgrundlage;
+mod ereignisfolge;
 mod fehler;
 mod historie;
 mod ibkr_belege;
@@ -760,6 +761,7 @@ fn programmstand(version: Option<&str>) -> String {
 struct Journalpaket {
     neuroeingaben: String,
     neuropaare: String,
+    ereignisfolge: String,
     pruefbericht: String,
     massstab: Option<massstab::Vergleich>,
     betrieb: String,
@@ -941,6 +943,7 @@ fn journalpaket(
                     zeitraum.bis,
                 )
                 .jsonl(usize::try_from(TEXT_MAX).unwrap_or(0)),
+                ereignisfolge: ereignisfolge::jsonl(stand, eintraege, original, zeitraum, jetzt),
                 pruefbericht,
                 massstab: massstab::vergleich(stand, &historie.depotwerte),
                 betrieb: betrieb.ablauf.bericht(Some(stand))
@@ -967,6 +970,7 @@ fn journalpaket(
             Ok(Journalpaket {
                 neuroeingaben: "{\"status\":\"Journalstand nicht bestätigt\"}\n".into(),
                 neuropaare: "{\"status\":\"Journalstand nicht bestätigt\"}\n".into(),
+                ereignisfolge: "{\"status\":\"Journalstand nicht bestätigt\"}\n".into(),
                 pruefbericht: pruefbericht::bericht(
                     None,
                     zeitraum,
@@ -1048,6 +1052,7 @@ pub(crate) fn exportieren(
     let Ok(Journalpaket {
         neuroeingaben,
         neuropaare,
+        ereignisfolge,
         mut pruefbericht,
         massstab,
         betrieb: betriebsbericht,
@@ -1078,15 +1083,7 @@ pub(crate) fn exportieren(
         massstab::geldmarkt(d, &daten, von, bis)
     }));
     let ibkr_belege = ibkr_belege::papier(&daten, zeitraum, &mut luecken);
-    let datum = zeitraum.titel();
-    let liesmich = format!(
-        "# DepotSchlopf · Analyse-Export {datum}\n\n## Aktueller Depotstand\n{kurz}\n\
-         ## Datenbasis\nBereich Papiergeld. Das interne Papierdepot und das IBKR-Papierkonto haben getrennte Journale. Zeiten ohne Zeitzonenangabe stehen in Frankfurter Ortszeit. \
-         Der IBKR-Belegindex nennt die Eröffnung und datierbare Einträge im Zeitraum. Depotstand und Konfiguration beziehen sich auf den Exportzeitpunkt.\n\
-         Rohdaten, Laufprotokolle und vollständige Prompts sind nie enthalten.\n\
-         Alpha-Vantage- und Tiingo-Schlüssel ohne festes Präfix erkennt der Export am hinterlegten Wert.\n\
-         ## Lücken\n{luecken}"
-    );
+    let liesmich = liesmich_text(zeitraum, &kurz, &luecken);
     let dateien = [
         (
             "01_ueberblick.md",
@@ -1108,6 +1105,7 @@ pub(crate) fn exportieren(
         ("ibkr_papierbelege.csv", ibkr_belege),
         ("neuro2026_eingaben.jsonl", neuroeingaben),
         ("neuro2026_belegpaare.jsonl", neuropaare),
+        ("neuroschlopf_ereignisfolge.jsonl", ereignisfolge),
     ];
     zip_antwort(
         &schutz::Exportschutz::neu(&schutz, sec_kontakt.as_deref()),
@@ -1116,6 +1114,29 @@ pub(crate) fn exportieren(
         &liesmich,
         std::iter::once(("PRUEFBERICHT.md", pruefbericht.as_str()))
             .chain(dateien.iter().map(|(name, text)| (*name, text.as_str()))),
+    )
+}
+
+fn liesmich_text(zeitraum: Zeitraum, kurz: &str, luecken: &str) -> String {
+    let datum = zeitraum.titel();
+    format!(
+        "# DepotSchlopf · Analyse-Export {datum}\n\n## Aktueller Depotstand\n{kurz}\n\
+         ## Datenbasis\nBereich Papiergeld. Das interne Papierdepot und das IBKR-Papierkonto haben getrennte Journale. Zeiten ohne Zeitzonenangabe stehen in Frankfurter Ortszeit. \
+         Der IBKR-Belegindex nennt die Eröffnung und datierbare Einträge im Zeitraum. Depotstand und Konfiguration beziehen sich auf den Exportzeitpunkt.\n\
+         Rohdaten, Laufprotokolle und vollständige Prompts sind nie enthalten.\n\
+         Alpha-Vantage- und Tiingo-Schlüssel ohne festes Präfix erkennt der Export am hinterlegten Wert.\n\
+         ## Marktreaktionen nach Ereignissen\n\
+         `neuroschlopf_ereignisfolge.jsonl` führt Fälle mit einem Informationsanker im gewählten Zeitraum auf. \
+         Schlusskurse können über dessen Ende hinaus bis zum Exportzeitpunkt einfließen. +0 misst vom vorherigen zum ersten Schluss nach dem Anker. \
+         +1 bis +20 messen ab diesem ersten Schluss. Wert und EUNL folgen ihren jeweiligen Börsenkalendern. \
+         Die Ereignisfolge weist den ersten durch ein weiteres Ereignis zum selben Wert überlagerten Messpunkt aus. Alle Messpunkte bleiben sichtbar. \
+         Die Renditen aus Euro-Kursen und ihr Abstand stehen in Basispunkten. \
+         Die modellbereinigte Rendite und die Streuung stehen in Rendite-Millionsteln. Ein Basispunkt entspricht 100 Rendite-Millionsteln. \
+         Die Streuung wird aus täglichen Renditen vor dem Ereignis mit dem ausgewählten Beta geschätzt. \
+         Beta und z stehen in dimensionslosen Millionsteln. Für z wird diese tägliche Streuung mit der Wurzel der Zahl der Handelstage skaliert. \
+         Bei +0 gilt ein Handelstag. Bei Xetra kann die Dividendeninformation fehlen. \
+         Der Dateikopf zählt Meldungen mit unklarem Namensanschluss je Quelle.\n\
+         ## Lücken\n{luecken}"
     )
 }
 
