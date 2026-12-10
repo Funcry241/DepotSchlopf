@@ -144,6 +144,39 @@ fn wiederanlauf_abends_belegt_abgleich_und_ausfuehrungen_aus_derselben_sitzung()
 }
 
 #[test]
+fn wiederanlauf_meldet_zeitgrund_und_behaelt_journalcode_bei() -> Result<(), String> {
+    let test = Papierjournal::neu()?;
+    let abdruck = wiederanlauf_abdruck(&test.papier)?;
+    let ergebnis = abgleich_mit_abruf(
+        &test.wurzel,
+        Anlass::Dienststart(&abdruck),
+        || Zeitpunkt::lies("2026-12-08T17:30:00Z"),
+        |_, _| Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto")),
+        |(), _, _| {
+            Err(ausfuehrungen::Fehler::Zeitfenster(
+                ausfuehrungen::Zeitgrund::Versatz {
+                    gemeldet: 0,
+                    erwartet: 3_600,
+                },
+            ))
+        },
+    );
+    assert_eq!(
+        ergebnis.as_ref().map_err(String::as_str),
+        Err(concat!(
+            "Der Ausführungsabruf liegt nicht im belegbaren Gateway-Handelstag. ",
+            "Zeitdiagnose: versatz gemeldet=0 erwartet=3600: UTC-Versatz in Sekunden."
+        ))
+    );
+    let (journal, beleg) = test.journal_und_beleg()?;
+    let journal = String::from_utf8(journal).map_err(fehler)?;
+    assert!(journal.contains(&format!("{ABGLEICH_AUSFUEHRUNGEN}fehlt zeitfenster")));
+    assert!(!journal.contains("gemeldet=0 erwartet=3600"));
+    assert_eq!(beleg, b"begonnen\n");
+    Ok(())
+}
+
+#[test]
 fn wiederanlauf_verwirft_abruf_nach_generationwechsel() -> Result<(), String> {
     let test = Papierjournal::neu()?;
     let abdruck = wiederanlauf_abdruck(&test.papier)?;

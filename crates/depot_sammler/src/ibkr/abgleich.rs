@@ -492,9 +492,8 @@ fn abgleich_mit_abruf<Sitzung>(
         nach_schluss,
         ausfuehrungen.as_ref(),
     );
-    let ausfuehrungsergebnis = ausfuehrungen.map_or(Ok(()), |ergebnis| {
-        ergebnis.map(|_| ()).map_err(|e| e.text().to_owned())
-    });
+    let ausfuehrungsergebnis =
+        ausfuehrungen::abgleich_ergebnis(ausfuehrungen.as_ref(), wiederanlauf.is_some());
     let abschluss = if wiederanlauf.is_some() {
         let ergebnis = vergleich.and(ausfuehrungsergebnis);
         abgleich.beende_wiederanlauf(tag, &beleg, ergebnis.is_ok())?;

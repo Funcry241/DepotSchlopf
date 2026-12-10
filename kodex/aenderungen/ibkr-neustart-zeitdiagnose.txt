@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Zeitprüfungen im IBKR-Ausführungsabruf für den Papierabgleich im lokalen Laufprotokoll unterscheiden
+pfade:
+crates/depot_sammler/src/ibkr/abgleich.rs
+crates/depot_sammler/src/ibkr/abgleich/wiederanlauf_tests.rs
+crates/depot_sammler/src/ibkr/ausfuehrungen.rs
