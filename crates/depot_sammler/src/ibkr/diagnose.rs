@@ -98,7 +98,13 @@ fn eur_wert<'a>(
             && tags.contains(&a.tag.as_str())
     });
     let wert = treffend.next()?;
-    treffend.next().is_none().then_some(wert.value.as_str())
+    if waehrungszeile || tags == [AccountSummaryTags::SETTLED_CASH] {
+        return treffend.next().is_none().then_some(wert.value.as_str());
+    }
+    let normalisiert = dezimal_normalisiert(&wert.value)?;
+    treffend
+        .all(|zeile| dezimal_normalisiert(&zeile.value) == Some(normalisiert))
+        .then_some(wert.value.as_str())
 }
 
 fn dezimal_normalisiert(wert: &str) -> Option<(bool, &str, &str)> {
@@ -574,5 +580,25 @@ mod tests {
             Some("1.234")
         );
         assert_eq!(eur_wert(&[a.clone(), a], "DUR1234", &tags, true), None);
+    }
+
+    #[test]
+    fn kontosummen_vergleich_verwendet_nur_gleiche_wiederholungen() {
+        let konto = "DU1234";
+        let tag = AccountSummaryTags::TOTAL_CASH_VALUE;
+        let zeile = |value: &str| AccountSummary {
+            account: konto.into(),
+            currency: "EUR".into(),
+            tag: tag.into(),
+            value: value.into(),
+        };
+        assert_eq!(
+            eur_wert(&[zeile("1000.00"), zeile("1000.0")], konto, &[tag], false),
+            Some("1000.00"),
+        );
+        assert_eq!(
+            eur_wert(&[zeile("1000.00"), zeile("1000.01")], konto, &[tag], false),
+            None,
+        );
     }
 }

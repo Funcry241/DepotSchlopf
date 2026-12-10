@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Identische Wiederholungen von Gesamtbargeld, verfügbaren Mitteln und Kontostruktur im Papierabruf eindeutig auswerten
+pfade:
+crates/depot_sammler/src/ibkr.rs
+crates/depot_sammler/src/ibkr/diagnose.rs
