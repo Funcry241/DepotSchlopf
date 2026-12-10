@@ -84,7 +84,7 @@ impl Zeitgrund {
                 );
             }
             Self::GatewayUhrRueckwaerts => {
-                "gateway-uhr-rueckwaerts: Gateway-Uhr liegt bei Abrufende vor Abrufbeginn"
+                "gateway-uhr-vor-beginn: Gateway-Uhr liegt bei Abrufende vor Abrufbeginn"
             }
         };
         text.into()
@@ -471,7 +471,7 @@ mod tests {
             (Zeitgrund::UhrUnlesbar(Uhr::Gateway), "uhr-unlesbar"),
             (Zeitgrund::AndererTag(Uhr::Rechner), "anderer-handelstag"),
             (Zeitgrund::VorSchluss(Uhr::Gateway), "vor-schluss"),
-            (Zeitgrund::GatewayUhrRueckwaerts, "gateway-uhr-rueckwaerts"),
+            (Zeitgrund::GatewayUhrRueckwaerts, "gateway-uhr-vor-beginn"),
         ];
         for (grund, code) in faelle {
             let fehler = Fehler::Zeitfenster(grund);
