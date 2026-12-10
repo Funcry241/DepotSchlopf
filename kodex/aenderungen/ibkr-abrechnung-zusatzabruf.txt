@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Fehlendes abgerechnetes Bargeld beim manuell ausgelösten Papierabruf mit Konto-Updates lesend diagnostizieren
+pfade:
+crates/depot_sammler/src/ibkr.rs
+crates/depot_sammler/src/ibkr/diagnose.rs
