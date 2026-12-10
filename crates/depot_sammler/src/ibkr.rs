@@ -451,14 +451,7 @@ pub fn leerstand(
             let datiert = diagnose::abgerechnetes_eur_bargeld(client, konto, tag)?;
             if let Some(betrag) = datiert {
                 let (danach, _) = summen_lesen(client, konto, false, false)?;
-                if danach.gesamt != salden.gesamt
-                    || danach.verfuegbar != salden.verfuegbar
-                    || danach.abgerechnet.is_some_and(|wert| wert != betrag)
-                {
-                    return Err(
-                        "Kontosummen haben sich während des EUR-Abrechnungstests geändert.",
-                    );
-                }
+                pruefe_datierten_saldo(&salden, &danach, betrag)?;
             }
             datiert
         }
@@ -480,6 +473,23 @@ pub fn leerstand(
         abgerechnet,
         salden.verfuegbar,
     ))
+}
+
+fn pruefe_datierten_saldo(
+    vorher: &Salden,
+    danach: &Salden,
+    betrag: Cent,
+) -> Result<(), &'static str> {
+    if danach.gesamt != vorher.gesamt
+        || danach.verfuegbar != vorher.verfuegbar
+        || danach.abgerechnet.is_some_and(|wert| wert != betrag)
+    {
+        return Err("Kontosummen haben sich während des EUR-Abrechnungstests geändert.");
+    }
+    if betrag > danach.gesamt {
+        return Err("Der datierte EUR-Abrechnungssaldo übersteigt das Gesamtbargeld.");
+    }
+    Ok(())
 }
 
 fn papierbereich(wurzel: &Path) -> Result<Bereich<Papier>, &'static str> {
@@ -726,6 +736,27 @@ mod tests {
         assert_eq!(eurocent("1e3"), None);
         assert_eq!(stueck(12.0), Ok(12));
         assert!(stueck(1.25).is_err());
+    }
+
+    #[test]
+    fn datierter_saldo_darf_gesamtbargeld_erreichen_aber_nicht_uebersteigen() {
+        let salden = Salden {
+            gesamt: Cent(10_000),
+            abgerechnet: None,
+            verfuegbar: Some(Cent(10_000)),
+        };
+        assert_eq!(
+            pruefe_datierten_saldo(&salden, &salden, Cent(9_999)),
+            Ok(())
+        );
+        assert_eq!(
+            pruefe_datierten_saldo(&salden, &salden, Cent(10_000)),
+            Ok(())
+        );
+        assert_eq!(
+            pruefe_datierten_saldo(&salden, &salden, Cent(10_001)),
+            Err("Der datierte EUR-Abrechnungssaldo übersteigt das Gesamtbargeld."),
+        );
     }
 
     #[test]
