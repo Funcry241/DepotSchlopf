@@ -230,7 +230,7 @@ pub(crate) fn vorpruefen(
     let mut kontrakt = kon.clone();
     kontrakt.exchange = "SMART".into();
     let kurse = verzoegerte_kurse(client, &kontrakt)?;
-    let (auszug, abgerechnet, verfuegbar) = leerstand(client, papier).map_err(|_| DATEN)?;
+    let (auszug, abgerechnet, verfuegbar) = leerstand(client, papier, tag).map_err(|_| DATEN)?;
     let gateway_ende = gateway_uhr(client)?;
     if !client.is_connected()
         || gateway_beginn > gateway_ende
