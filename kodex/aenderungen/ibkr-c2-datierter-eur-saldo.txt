@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Einen belegten centgenauen EUR-Abrechnungssaldo desselben Handelstags aus dem Papier-Gateway für die C2-Vorprüfung lesen
+pfade:
+crates/depot_auftrag/src/vorpruefung.rs
+crates/depot_sammler/src/ibkr.rs
+crates/depot_sammler/src/ibkr/diagnose.rs
