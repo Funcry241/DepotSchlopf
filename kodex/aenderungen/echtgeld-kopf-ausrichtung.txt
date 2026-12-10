@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Den gemeinsamen Echtgeld-Kopf bündig am Seiteninhalt ausrichten.
+pfade:
+crates/depot_dienst/src/assets/stil.css
