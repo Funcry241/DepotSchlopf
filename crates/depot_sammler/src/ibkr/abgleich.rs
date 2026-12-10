@@ -330,6 +330,7 @@ fn abgleich(wurzel: &Path, anlass: Anlass<'_>) -> Result<(), String> {
         crate::jetzt,
         |papier, wiederanlauf| abruf_mit_beleg(wurzel, papier, false, true, wiederanlauf),
         ausfuehrungen::lesen,
+        |zeile| eprintln!("{zeile}"),
     )
 }
 
@@ -409,6 +410,7 @@ fn abgleich_mit_abruf<Sitzung>(
     jetzt: impl FnOnce() -> Option<Zeitpunkt>,
     abruf: impl Fn(&Bereich<Papier>, bool) -> Result<(Sitzung, Auszug, &'static str), &'static str>,
     ausfuehrungen_lesen: impl FnOnce(&Sitzung, &Bereich<Papier>, Datum) -> Ausfuehrungsnachweis,
+    zusatzdiagnose: impl FnOnce(&str),
 ) -> Result<(), String> {
     let papier = papierbereich(wurzel)?;
     let konto = papier.konto();
@@ -492,11 +494,10 @@ fn abgleich_mit_abruf<Sitzung>(
         nach_schluss,
         ausfuehrungen.as_ref(),
     );
-    let ausfuehrungsergebnis = ausfuehrungen.map_or(Ok(()), |ergebnis| {
-        ergebnis.map(|_| ()).map_err(|e| e.text().to_owned())
-    });
+    let ausfuehrungsergebnis =
+        ausfuehrungen::abgleich_ergebnis(ausfuehrungen.as_ref(), wiederanlauf.is_some());
     let abschluss = if wiederanlauf.is_some() {
-        let ergebnis = vergleich.and(ausfuehrungsergebnis);
+        let ergebnis = wiederanlauf_ergebnis(vergleich, ausfuehrungsergebnis, zusatzdiagnose);
         abgleich.beende_wiederanlauf(tag, &beleg, ergebnis.is_ok())?;
         ergebnis
     } else {
@@ -512,6 +513,20 @@ fn abgleich_mit_abruf<Sitzung>(
             .and_then(|()| abgleich.abschliessen())
     };
     abendabschluss(wurzel, buch, abschluss)
+}
+
+fn wiederanlauf_ergebnis(
+    vergleich: Result<(), String>,
+    ausfuehrungsergebnis: Result<(), String>,
+    zusatzdiagnose: impl FnOnce(&str),
+) -> Result<(), String> {
+    // Der Fehlerausgang meldet den führenden Fehler. Der zweite braucht eine eigene Zeile.
+    if vergleich.is_err()
+        && let Err(grund) = &ausfuehrungsergebnis
+    {
+        zusatzdiagnose(&format!("[IBKR-Papier] Ausführungsabruf: {grund}"));
+    }
+    vergleich.and(ausfuehrungsergebnis)
 }
 
 fn abgleichbeleg(

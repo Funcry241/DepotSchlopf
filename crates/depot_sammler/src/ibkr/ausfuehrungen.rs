@@ -12,15 +12,90 @@ use ibapi::orders::{Execution, ExecutionFilter, ExecutionSide, Executions};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fehler {
     Gateway,
-    Zeitfenster,
+    Zeitfenster(Zeitgrund),
     Daten,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Uhr {
+    Gateway,
+    Rechner,
+}
+
+impl Uhr {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Gateway => "Gateway",
+            Self::Rechner => "Rechner",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Zeitgrund {
+    KeinHandelstag,
+    Zeitgrenze,
+    HandshakeZoneOderFormat,
+    HandshakeUhr,
+    Versatz { gemeldet: i64, erwartet: i64 },
+    HandshakeTag,
+    UhrVorHandshake,
+    UhrUnlesbar(Uhr),
+    AndererTag(Uhr),
+    VorSchluss(Uhr),
+    GatewayUhrRueckwaerts,
+}
+
+impl Zeitgrund {
+    fn einzeiler(self) -> String {
+        let text = match self {
+            Self::KeinHandelstag => {
+                "kein-handelstag: Für dieses Datum ist kein Xetra-Handel belegt"
+            }
+            Self::Zeitgrenze => "zeitgrenze-unlesbar: Das Zeitfenster lässt sich nicht darstellen",
+            Self::HandshakeZoneOderFormat => {
+                "handshake-zone-oder-format: Zeitzone fehlt, ist unbekannt oder das Handshakeformat ist ungültig"
+            }
+            Self::HandshakeUhr => {
+                "handshake-uhr-unlesbar: Anmeldezeit bei erkannter Zeitzone nicht lesbar"
+            }
+            Self::Versatz { gemeldet, erwartet } => {
+                return format!(
+                    "versatz gemeldet={gemeldet} erwartet={erwartet}: UTC-Versatz in Sekunden"
+                );
+            }
+            Self::HandshakeTag => {
+                "handshake-tag: Anmeldezeit liegt an einem anderen Frankfurter Tag"
+            }
+            Self::UhrVorHandshake => "uhr-vor-handshake: Gateway-Uhr liegt vor der Anmeldezeit",
+            Self::UhrUnlesbar(uhr) => {
+                return format!("uhr-unlesbar: Uhrzeit von {} nicht darstellbar", uhr.name());
+            }
+            Self::AndererTag(uhr) => {
+                return format!(
+                    "anderer-handelstag: Uhrzeit von {} liegt außerhalb des erwarteten Tages",
+                    uhr.name()
+                );
+            }
+            Self::VorSchluss(uhr) => {
+                return format!(
+                    "vor-schluss: Uhrzeit von {} liegt bis einschließlich Xetra-Schluss",
+                    uhr.name()
+                );
+            }
+            Self::GatewayUhrRueckwaerts => {
+                "gateway-uhr-vor-beginn: Gateway-Uhr liegt bei Abrufende vor Abrufbeginn"
+            }
+        };
+        text.into()
+    }
 }
 
 impl Fehler {
     pub(super) fn code(self) -> &'static str {
         match self {
             Self::Gateway => "gateway",
-            Self::Zeitfenster => "zeitfenster",
+            Self::Zeitfenster(_) => "zeitfenster",
             Self::Daten => "daten",
         }
     }
@@ -28,12 +103,20 @@ impl Fehler {
     pub(super) fn text(self) -> &'static str {
         match self {
             Self::Gateway => "Gateway-Ausführungsabruf fehlgeschlagen oder unvollständig.",
-            Self::Zeitfenster => {
+            Self::Zeitfenster(_) => {
                 "Der Ausführungsabruf liegt nicht im belegbaren Gateway-Handelstag."
             }
             Self::Daten => {
                 "Ausführungen sind nicht eindeutig dem Papierkonto und dem Abruffenster zugeordnet."
             }
+        }
+    }
+
+    fn abgleich_text(self, dienststart: bool) -> String {
+        if dienststart && let Self::Zeitfenster(grund) = self {
+            format!("{} Zeitdiagnose: {}.", self.text(), grund.einzeiler())
+        } else {
+            self.text().into()
         }
     }
 }
@@ -43,6 +126,16 @@ pub(super) struct Nachweis {
     pub(super) ids: BTreeSet<String>,
     /// Eindeutige Brokeraufträge mit einer Ausführung an diesem Tag, nicht die Zahl der Teilfüllungen.
     pub(super) geschaefte: Option<(usize, usize)>,
+}
+
+pub(super) fn abgleich_ergebnis(
+    nachweis: Option<&Result<Nachweis, Fehler>>,
+    dienststart: bool,
+) -> Result<(), String> {
+    match nachweis {
+        Some(Err(grund)) => Err(grund.abgleich_text(dienststart)),
+        _ => Ok(()),
+    }
 }
 
 struct Fenster {
@@ -63,17 +156,22 @@ pub(super) fn nach_schluss(tag: Datum, zeit: Zeitpunkt) -> bool {
 impl Fenster {
     fn neu(tag: Datum, gateway_versatz: i64) -> Result<Self, Fehler> {
         if !Boerse::Xetra.handelstag(tag) {
-            return Err(Fehler::Zeitfenster);
+            return Err(Fehler::Zeitfenster(Zeitgrund::KeinHandelstag));
         }
-        let beginn = Zeitpunkt::frankfurt(tag, 0, 0, 0).ok_or(Fehler::Zeitfenster)?;
-        let utc = Zeitpunkt::neu(tag, 0, 0, 0).ok_or(Fehler::Zeitfenster)?;
-        if utc.sekunden_seit(beginn) != Some(gateway_versatz) {
-            return Err(Fehler::Zeitfenster);
+        let zeitgrenze = Fehler::Zeitfenster(Zeitgrund::Zeitgrenze);
+        let beginn = Zeitpunkt::frankfurt(tag, 0, 0, 0).ok_or(zeitgrenze)?;
+        let utc = Zeitpunkt::neu(tag, 0, 0, 0).ok_or(zeitgrenze)?;
+        let erwartet = utc.sekunden_seit(beginn).ok_or(zeitgrenze)?;
+        if erwartet != gateway_versatz {
+            return Err(Fehler::Zeitfenster(Zeitgrund::Versatz {
+                gemeldet: gateway_versatz,
+                erwartet,
+            }));
         }
         Ok(Self {
             tag,
             beginn,
-            schluss: Boerse::Xetra.schluss(tag).ok_or(Fehler::Zeitfenster)?,
+            schluss: Boerse::Xetra.schluss(tag).ok_or(zeitgrenze)?,
             gateway_versatz,
         })
     }
@@ -82,19 +180,38 @@ impl Fenster {
         Zeitpunkt::aus_sekunden(zeit.sekunden().checked_add(self.gateway_versatz)?)?.datum()
     }
 
-    fn zeit_pruefen(&self, uhr: Zeitpunkt) -> Result<(), Fehler> {
-        if uhr <= self.schluss
-            || uhr.frankfurt_tag() != Some(self.tag)
-            || self.gateway_tag(uhr) != Some(self.tag)
-        {
-            return Err(Fehler::Zeitfenster);
+    fn zeit_pruefen(&self, zeit: Zeitpunkt, uhr: Uhr) -> Result<(), Fehler> {
+        if zeit.frankfurt_tag() != Some(self.tag) || self.gateway_tag(zeit) != Some(self.tag) {
+            return Err(Fehler::Zeitfenster(Zeitgrund::AndererTag(uhr)));
+        }
+        if zeit <= self.schluss {
+            return Err(Fehler::Zeitfenster(Zeitgrund::VorSchluss(uhr)));
+        }
+        Ok(())
+    }
+
+    fn beginn_pruefen(&self, handshake: Zeitpunkt, begann: Zeitpunkt) -> Result<(), Fehler> {
+        if handshake.frankfurt_tag() != Some(self.tag) {
+            return Err(Fehler::Zeitfenster(Zeitgrund::HandshakeTag));
+        }
+        if begann < handshake {
+            return Err(Fehler::Zeitfenster(Zeitgrund::UhrVorHandshake));
+        }
+        self.zeit_pruefen(begann, Uhr::Gateway)
+    }
+
+    fn ende_pruefen(&self, begann: Zeitpunkt, ende: Zeitpunkt) -> Result<(), Fehler> {
+        self.zeit_pruefen(ende, Uhr::Gateway)?;
+        if ende < begann {
+            return Err(Fehler::Zeitfenster(Zeitgrund::GatewayUhrRueckwaerts));
         }
         Ok(())
     }
 
     fn filter(&self, konto: &str) -> Result<ExecutionFilter, Fehler> {
-        let tag = self.beginn.datum().ok_or(Fehler::Zeitfenster)?;
-        let (h, m, s) = self.beginn.uhrzeit().ok_or(Fehler::Zeitfenster)?;
+        let zeitgrenze = Fehler::Zeitfenster(Zeitgrund::Zeitgrenze);
+        let tag = self.beginn.datum().ok_or(zeitgrenze)?;
+        let (h, m, s) = self.beginn.uhrzeit().ok_or(zeitgrenze)?;
         Ok(ExecutionFilter {
             account_code: konto.to_owned(),
             time: format!(
@@ -200,7 +317,8 @@ pub(super) fn ausfuehrungszeit_mit_versatz(
 
 pub(super) fn gateway_uhr(client: &Client) -> Result<Zeitpunkt, Fehler> {
     let zeit = client.server_time().map_err(|_| Fehler::Gateway)?;
-    Zeitpunkt::aus_sekunden(zeit.unix_timestamp()).ok_or(Fehler::Zeitfenster)
+    Zeitpunkt::aus_sekunden(zeit.unix_timestamp())
+        .ok_or(Fehler::Zeitfenster(Zeitgrund::UhrUnlesbar(Uhr::Gateway)))
 }
 
 pub(super) fn verbindung_unterbrochen(code: i32) -> bool {
@@ -208,6 +326,23 @@ pub(super) fn verbindung_unterbrochen(code: i32) -> bool {
         code,
         1100..=1102 | 1300 | ibapi::TRANSPORT_RECONNECT_CODE | ibapi::NOTICE_STREAM_LAG_CODE
     )
+}
+
+fn handshake_zeit(
+    daten: Option<(i64, i64)>,
+    zone_erkannt: bool,
+) -> Result<(Zeitpunkt, i64), Fehler> {
+    let Some((sekunden, versatz)) = daten else {
+        let grund = if zone_erkannt {
+            Zeitgrund::HandshakeUhr
+        } else {
+            Zeitgrund::HandshakeZoneOderFormat
+        };
+        return Err(Fehler::Zeitfenster(grund));
+    };
+    let zeit =
+        Zeitpunkt::aus_sekunden(sekunden).ok_or(Fehler::Zeitfenster(Zeitgrund::HandshakeUhr))?;
+    Ok((zeit, versatz))
 }
 
 pub(super) fn lesen(
@@ -220,33 +355,32 @@ pub(super) fn lesen(
     // Aus dem Gateway-Handshake übernehmen wir den aktuellen UTC-Versatz.
     // Nur ein mit Frankfurt übereinstimmendes Tagesfenster deckt auch den
     // Anfang des Frankfurter Tages ab. Zeitangaben ohne Zone gelten nur dort.
-    let verbunden = client.connection_time().ok_or(Fehler::Zeitfenster)?;
-    let handshake =
-        Zeitpunkt::aus_sekunden(verbunden.unix_timestamp()).ok_or(Fehler::Zeitfenster)?;
-    let fenster = Fenster::neu(tag, i64::from(verbunden.offset().whole_seconds()))?;
+    let daten = client.connection_time().map(|zeit| {
+        (
+            zeit.unix_timestamp(),
+            i64::from(zeit.offset().whole_seconds()),
+        )
+    });
+    let (handshake, versatz) = handshake_zeit(daten, client.time_zone().is_some())?;
+    let fenster = Fenster::neu(tag, versatz)?;
     let begann = gateway_uhr(client)?;
-    if handshake.frankfurt_tag() != Some(tag) || begann < handshake {
-        return Err(Fehler::Zeitfenster);
-    }
-    fenster.zeit_pruefen(begann)?;
-    fenster.zeit_pruefen(crate::jetzt().ok_or(Fehler::Zeitfenster)?)?;
+    fenster.beginn_pruefen(handshake, begann)?;
+    let rechner_uhr =
+        || crate::jetzt().ok_or(Fehler::Zeitfenster(Zeitgrund::UhrUnlesbar(Uhr::Rechner)));
+    fenster.zeit_pruefen(rechner_uhr()?, Uhr::Rechner)?;
     let meldungen = client
         .executions(fenster.filter(konto)?)
         .and_then(|sub| sub.collect_to_end_within(super::FRIST))
         .map_err(|_| Fehler::Gateway)?;
     let ende = gateway_uhr(client)?;
-    fenster.zeit_pruefen(ende)?;
-    if ende < begann {
-        return Err(Fehler::Zeitfenster);
-    }
+    fenster.ende_pruefen(begann, ende)?;
     super::konten_pruefen(client, bereich, false).map_err(|_| Fehler::Gateway)?;
     if !client.is_connected()
         || std::iter::from_fn(|| hinweise.try_next()).any(|n| verbindung_unterbrochen(n.code))
     {
         return Err(Fehler::Gateway);
     }
-    let zeit = crate::jetzt().ok_or(Fehler::Zeitfenster)?;
-    fenster.zeit_pruefen(zeit)?;
+    fenster.zeit_pruefen(rechner_uhr()?, Uhr::Rechner)?;
     let daten = meldungen.into_iter().filter_map(|meldung| match meldung {
         Executions::ExecutionData(daten) => Some(daten.execution),
         Executions::CommissionReport(_) => None,
@@ -258,27 +392,119 @@ pub(super) fn lesen(
 mod tests {
     use super::*;
 
+    const TEST_ZEITFEHLER: Fehler = Fehler::Zeitfenster(Zeitgrund::Zeitgrenze);
+
     #[test]
     fn prueft_xetra_schluss_und_beide_tagesgrenzen() -> Result<(), Fehler> {
-        let tag = Datum::neu(2026, 12, 30).ok_or(Fehler::Zeitfenster)?;
-        let schluss = Zeitpunkt::frankfurt(tag, 14, 5, 0).ok_or(Fehler::Zeitfenster)?;
-        let danach = Zeitpunkt::frankfurt(tag, 14, 5, 1).ok_or(Fehler::Zeitfenster)?;
-        let morgen = tag.plus_tage(1).ok_or(Fehler::Zeitfenster)?;
-        let mitternacht = Zeitpunkt::frankfurt(morgen, 0, 0, 0).ok_or(Fehler::Zeitfenster)?;
+        let tag = Datum::neu(2026, 12, 30).ok_or(TEST_ZEITFEHLER)?;
+        let schluss = Zeitpunkt::frankfurt(tag, 14, 5, 0).ok_or(TEST_ZEITFEHLER)?;
+        let danach = Zeitpunkt::frankfurt(tag, 14, 5, 1).ok_or(TEST_ZEITFEHLER)?;
+        let morgen = tag.plus_tage(1).ok_or(TEST_ZEITFEHLER)?;
+        let mitternacht = Zeitpunkt::frankfurt(morgen, 0, 0, 0).ok_or(TEST_ZEITFEHLER)?;
         let fenster = Fenster::neu(tag, 3_600)?;
         assert!(!nach_schluss(tag, schluss));
         assert!(nach_schluss(tag, danach));
-        assert_eq!(fenster.zeit_pruefen(schluss), Err(Fehler::Zeitfenster));
-        assert_eq!(fenster.zeit_pruefen(danach), Ok(()));
-        assert_eq!(fenster.zeit_pruefen(mitternacht), Err(Fehler::Zeitfenster));
+        for uhr in [Uhr::Gateway, Uhr::Rechner] {
+            assert_eq!(
+                fenster.zeit_pruefen(schluss, uhr),
+                Err(Fehler::Zeitfenster(Zeitgrund::VorSchluss(uhr)))
+            );
+            assert_eq!(fenster.zeit_pruefen(danach, uhr), Ok(()));
+            assert_eq!(
+                fenster.zeit_pruefen(mitternacht, uhr),
+                Err(Fehler::Zeitfenster(Zeitgrund::AndererTag(uhr)))
+            );
+        }
         assert_eq!(fenster.filter("DU1234")?.time, "20261229-23:00:00");
         assert!(matches!(
             Fenster::neu(tag, -18_000),
-            Err(Fehler::Zeitfenster)
+            Err(Fehler::Zeitfenster(Zeitgrund::Versatz {
+                gemeldet: -18_000,
+                erwartet: 3_600
+            }))
+        ));
+        assert!(matches!(
+            Fenster::neu(Datum::neu(2026, 12, 12).ok_or(TEST_ZEITFEHLER)?, 3_600),
+            Err(Fehler::Zeitfenster(Zeitgrund::KeinHandelstag))
         ));
         assert!(verbindung_unterbrochen(1100));
         assert!(verbindung_unterbrochen(ibapi::TRANSPORT_RECONNECT_CODE));
         assert!(!verbindung_unterbrochen(2104));
+        Ok(())
+    }
+
+    #[test]
+    fn unterscheidet_fehlende_handshake_zone_und_unlesbare_anmeldezeit() {
+        assert_eq!(
+            handshake_zeit(None, false),
+            Err(Fehler::Zeitfenster(Zeitgrund::HandshakeZoneOderFormat))
+        );
+        assert_eq!(
+            handshake_zeit(None, true),
+            Err(Fehler::Zeitfenster(Zeitgrund::HandshakeUhr))
+        );
+        assert_eq!(
+            handshake_zeit(Some((i64::MAX, 3_600)), true),
+            Err(Fehler::Zeitfenster(Zeitgrund::HandshakeUhr))
+        );
+    }
+
+    #[test]
+    fn zeitdiagnose_erscheint_einzeilig_nur_im_dienststart_abgleich() {
+        let faelle = [
+            (Zeitgrund::KeinHandelstag, "kein-handelstag"),
+            (Zeitgrund::Zeitgrenze, "zeitgrenze-unlesbar"),
+            (
+                Zeitgrund::HandshakeZoneOderFormat,
+                "handshake-zone-oder-format",
+            ),
+            (Zeitgrund::HandshakeUhr, "handshake-uhr-unlesbar"),
+            (
+                Zeitgrund::Versatz {
+                    gemeldet: 0,
+                    erwartet: 3_600,
+                },
+                "versatz gemeldet=0 erwartet=3600",
+            ),
+            (Zeitgrund::HandshakeTag, "handshake-tag"),
+            (Zeitgrund::UhrVorHandshake, "uhr-vor-handshake"),
+            (Zeitgrund::UhrUnlesbar(Uhr::Gateway), "uhr-unlesbar"),
+            (Zeitgrund::AndererTag(Uhr::Rechner), "anderer-handelstag"),
+            (Zeitgrund::VorSchluss(Uhr::Gateway), "vor-schluss"),
+            (Zeitgrund::GatewayUhrRueckwaerts, "gateway-uhr-vor-beginn"),
+        ];
+        for (grund, code) in faelle {
+            let fehler = Fehler::Zeitfenster(grund);
+            let text = fehler.abgleich_text(true);
+            assert!(text.contains(&format!("Zeitdiagnose: {code}: ")), "{text}");
+            assert_eq!(text.lines().count(), 1);
+            assert_eq!(fehler.abgleich_text(false), fehler.text());
+            assert_eq!(fehler.code(), "zeitfenster");
+        }
+    }
+
+    #[test]
+    fn unterscheidet_falschen_handshake_tag_und_rueckwaerts_laufende_gateway_uhr()
+    -> Result<(), Fehler> {
+        let beginn = Zeitpunkt::lies("2026-12-10T18:04:09Z").ok_or(TEST_ZEITFEHLER)?;
+        let spaeter = Zeitpunkt::lies("2026-12-10T18:04:10Z").ok_or(TEST_ZEITFEHLER)?;
+        let gestern = Zeitpunkt::lies("2026-12-09T18:04:08Z").ok_or(TEST_ZEITFEHLER)?;
+        let tag = beginn.frankfurt_tag().ok_or(TEST_ZEITFEHLER)?;
+        let fenster = Fenster::neu(tag, 3_600)?;
+        assert_eq!(
+            fenster.beginn_pruefen(gestern, beginn),
+            Err(Fehler::Zeitfenster(Zeitgrund::HandshakeTag))
+        );
+        assert_eq!(
+            fenster.beginn_pruefen(spaeter, beginn),
+            Err(Fehler::Zeitfenster(Zeitgrund::UhrVorHandshake))
+        );
+        assert_eq!(fenster.beginn_pruefen(beginn, spaeter), Ok(()));
+        assert_eq!(fenster.ende_pruefen(beginn, spaeter), Ok(()));
+        assert_eq!(
+            fenster.ende_pruefen(spaeter, beginn),
+            Err(Fehler::Zeitfenster(Zeitgrund::GatewayUhrRueckwaerts))
+        );
         Ok(())
     }
 
@@ -303,8 +529,8 @@ mod tests {
 
     #[test]
     fn zaehlt_kauf_und_verkauf_nach_auftrag_und_verwirft_unklare_zahlen() -> Result<(), Fehler> {
-        let tag = Datum::neu(2026, 12, 7).ok_or(Fehler::Zeitfenster)?;
-        let ende = Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or(Fehler::Zeitfenster)?;
+        let tag = Datum::neu(2026, 12, 7).ok_or(TEST_ZEITFEHLER)?;
+        let ende = Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or(TEST_ZEITFEHLER)?;
         let fenster = Fenster::neu(tag, 3_600)?;
         let fill = |id: &str, perm_id, side| Execution {
             execution_id: id.into(),
@@ -338,8 +564,8 @@ mod tests {
 
     #[test]
     fn nur_eindeutige_kennungen_des_richtigen_kontos_im_fenster() -> Result<(), Fehler> {
-        let tag = Datum::neu(2026, 11, 20).ok_or(Fehler::Zeitfenster)?;
-        let ende = Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or(Fehler::Zeitfenster)?;
+        let tag = Datum::neu(2026, 11, 20).ok_or(TEST_ZEITFEHLER)?;
+        let ende = Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or(TEST_ZEITFEHLER)?;
         let fenster = Fenster::neu(tag, 3_600)?;
         let execution = |id: &str, konto: &str, zeit: &str| Execution {
             execution_id: id.into(),
