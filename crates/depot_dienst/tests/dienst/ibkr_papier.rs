@@ -358,6 +358,7 @@ fn papierpruefungen_buendeln_aktionen_und_zeigen_hilfe_bei_journalhalt() -> Resu
     for knopf in [
         "Simulation testen",
         "Papierabruf testen",
+        ">Kursprobe</button>",
         "Jetzt abgleichen",
     ] {
         assert_eq!(tabelle.matches(knopf).count(), 1);
@@ -530,6 +531,8 @@ fn kursprobe_starter() -> Starter {
             1 => ("[IBKR-Kursprobe] preis", true, "1"),
             2 => ("[IBKR-Kursprobe] DUR1234567", false, "1"),
             3 => ("[IBKR-Kursprobe] ok", true, "0"),
+            4 => ("[IBKR-Kursprobe] kontraktdatei-fehlt", false, "1"),
+            5 => ("[IBKR-Kursprobe] gateway-konto", false, "1"),
             _ => ("[IBKR-Kursprobe] ok", false, "0"),
         };
         #[cfg(windows)]
@@ -553,7 +556,7 @@ fn kursprobe_starter() -> Starter {
 }
 
 #[test]
-fn kursprobe_ist_in_gateway_details_geschuetzt_und_zeigt_nur_den_status() -> Result<(), String> {
+fn kursprobe_ist_in_papierpruefungen_geschuetzt_und_zeigt_diagnosen() -> Result<(), String> {
     let d = Arc::new(Dienst::neu(
         ordner()?,
         TOKEN.into(),
@@ -570,21 +573,26 @@ fn kursprobe_ist_in_gateway_details_geschuetzt_und_zeigt_nur_den_status() -> Res
         )
     };
     let probe = format!("t={TOKEN}&art=ibkr_kursprobe");
-    let details = "<details id=\"ibkr-gateway-details\"><summary>Gateway-Details</summary>";
-    let knopf = ">Kursprobe</button>";
-    assert!(!get(&d, "/papier/einrichtung", jetzt).contains(knopf));
-    assert!(!get(&d, "/teil/ibkr-kursprobe", jetzt).contains(knopf));
+    let pruefungen = || get(&d, "/teil/papierpruefungen", jetzt);
+    let knopf = "id=\"ibkr-kursprobe-starten\"";
+    let ohne_konto = pruefungen();
+    assert!(ohne_konto.contains("<button type=\"button\" disabled>Kursprobe</button>"));
+    assert!(!ohne_konto.contains(knopf));
     assert!(text(&post("/ausfuehren", &probe)).contains("ibkr=format"));
     assert!(wartend(&d).is_empty());
 
     let speichern = format!("t={TOKEN}&konto=DUR1234567");
     assert!(text(&post("/ibkr-papier", &speichern)).contains("ibkr=gespeichert"));
     let seite = get(&d, "/papier/einrichtung", jetzt);
-    let (davor, inhalt) = some(seite.split_once(details), "eingeklappte Gateway-Details")?;
-    let (innen, danach) = some(inhalt.split_once("</details>"), "Gateway-Details-Ende")?;
-    assert!(!davor.contains(knopf));
-    assert!(innen.contains(knopf));
-    assert!(!danach.contains(knopf));
+    let (_, ab_zeile) = some(
+        seite.split_once("<tr id=\"ibkr-kursprobe\""),
+        "Kursprobe-Zeile",
+    )?;
+    let (zeile, _) = some(ab_zeile.split_once("</tr>"), "Kursprobe-Zeilenende")?;
+    assert!(zeile.contains(knopf));
+    assert!(zeile.contains("einen eingerichteten Xetra-Wert"));
+    assert!(zeile.contains("Bei diesem Dienststart noch nicht geprüft."));
+    assert_eq!(seite.matches(knopf).count(), 1);
     assert!(!seite.contains("DUR1234567"));
     assert_eq!(
         status(&post("/ausfuehren", "t=falsch&art=ibkr_kursprobe"))?,
@@ -599,6 +607,10 @@ fn kursprobe_ist_in_gateway_details_geschuetzt_und_zeigt_nur_den_status() -> Res
 
     d.sperre().neustart = true;
     assert!(text(&post("/ausfuehren", &probe)).contains("ibkr=kursprobe_belegt"));
+    assert!(
+        get(&d, "/papier/einrichtung?ibkr=kursprobe_belegt", jetzt)
+            .contains("Die Kursprobe konnte gerade nicht gestartet werden.")
+    );
     assert!(wartend(&d).is_empty());
     d.sperre().neustart = false;
     for meldung in [
@@ -606,21 +618,19 @@ fn kursprobe_ist_in_gateway_details_geschuetzt_und_zeigt_nur_den_status() -> Res
         "Kein verwendbarer Kursbeleg.",
         "Kein verwendbarer Kursbeleg.",
         "Kein verwendbarer Kursbeleg.",
+        "daten/ibkr-papier/&lt;Papierkonto&gt;/kontrakte.txt fehlt",
+        "Das Gateway meldet eine unpassende Kontoliste.",
         "Kursbeleg erstellt.",
     ] {
-        assert!(text(&post("/ausfuehren", &probe)).contains("ibkr=kursprobe#ibkr-gateway-details"));
-        assert!(
-            get(&d, "/papier/einrichtung?ibkr=kursprobe", jetzt)
-                .contains("id=\"ibkr-gateway-details\" open")
-        );
+        assert!(text(&post("/ausfuehren", &probe)).contains("ibkr=kursprobe#ibkr-kursprobe"));
         assert!(text(&post("/ausfuehren", &probe)).contains("ibkr=kursprobe_belegt"));
         assert_eq!(wartend(&d), [(Art::IbkrKursprobe, Anlass::Hand)]);
         assert!(text(&post("/ibkr-papier", &speichern)).contains("ibkr=belegt"));
-        assert!(get(&d, "/teil/ibkr-kursprobe", jetzt).contains("Kursprobe · wartet"));
+        assert!(pruefungen().contains("Kursprobe · wartet"));
         let (nr, kind) = some(d.schritt(jetzt), "Kursprobe gestartet")?;
-        assert!(get(&d, "/teil/ibkr-kursprobe", jetzt).contains("Kursprobe · läuft"));
+        assert!(pruefungen().contains("Kursprobe · läuft"));
         d.verfolge(nr, kind, || donnerstag(12, 0).ok());
-        let ansicht = get(&d, "/teil/ibkr-kursprobe", jetzt);
+        let ansicht = pruefungen();
         assert!(ansicht.contains(meldung));
         assert!(!ansicht.contains("DUR1234567"));
     }

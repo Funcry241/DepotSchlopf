@@ -307,15 +307,17 @@ pub(crate) fn kursprobe_starten(d: &Dienst) -> Vec<u8> {
     } else {
         "kursprobe"
     };
-    umleitung(&format!(
-        "/papier/einrichtung?ibkr={m}#ibkr-gateway-details"
-    ))
+    umleitung(&format!("/papier/einrichtung?ibkr={m}#ibkr-kursprobe"))
 }
 
 pub(crate) fn kursprobe_status(d: &Dienst) -> String {
     let mut s = crate::seiten::marke(&d.start);
     let z = d.sperre();
     if !gespeichert(d) {
+        s.push_str(
+            "<button type=\"button\" disabled>Kursprobe</button>\
+             <p>Speichere zuerst die Nummer des Papierkontos.</p>",
+        );
         return s;
     }
     let art = Art::IbkrKursprobe;
@@ -326,22 +328,21 @@ pub(crate) fn kursprobe_status(d: &Dienst) -> String {
         "Kursprobe",
         false,
     ));
-    if z.auftrag_stand(art).is_none()
-        && let Some(auftrag) = z
+    if z.auftrag_stand(art).is_none() {
+        let letzter = z
             .verlauf
             .iter()
-            .find(|a| a.art == art && a.frueher == Frueher::Nein && a.nr >= z.ibkr_pruefung_ab_nr)
-    {
-        let (klasse, meldung) = if auftrag.erfolg == Some(true) {
-            ("gut", "Kursbeleg erstellt.")
-        } else {
-            (
+            .find(|a| a.art == art && a.frueher == Frueher::Nein && a.nr >= z.ibkr_pruefung_ab_nr);
+        let (klasse, meldung) = match letzter {
+            Some(auftrag) if auftrag.erfolg == Some(true) => ("gut", "Kursbeleg erstellt."),
+            Some(auftrag) => (
                 "offen",
                 auftrag
                     .hinweis
                     .as_deref()
-                    .unwrap_or("Kein verwendbarer Kursbeleg."),
-            )
+                    .unwrap_or("Kein verwendbarer Kursbeleg. Starte die Probe erneut."),
+            ),
+            None => ("leise", "Bei diesem Dienststart noch nicht geprüft."),
         };
         let _ = write!(
             s,
@@ -371,39 +372,65 @@ pub(crate) fn kursprobe_antwort(
 fn kursprobe_zeile(zeile: &str) -> Option<Result<(), &'static str>> {
     let grund = match zeile.strip_prefix("[IBKR-Kursprobe] ")? {
         "ok" => return Some(Ok(())),
-        "konfiguration" => "Papierkonto oder Xetra-Wert ist nicht eingerichtet.",
-        "gateway" => "Das Papier-Gateway ist nicht erreichbar oder das Papierkonto fehlt dort.",
-        "kontrakt" => "Der Xetra-Kontrakt in EUR konnte nicht bestätigt werden.",
-        "snapshot-frist" => "Die Frist für den Snapshot ist abgelaufen.",
-        "berechtigung" => "IBKR hat den Marktdatenabruf nicht erlaubt.",
-        "verbindung" => "Die Gateway-Verbindung ist während der Kursprobe abgebrochen.",
-        "rohbeleg" => "Der Rohbeleg konnte nicht gesichert werden.",
-        "marktdatentyp" => "IBKR hat keine verzögerten Marktdaten bestätigt.",
-        "preis" => "Der letzte verzögerte Preis fehlt oder ist ungültig.",
-        "handelszeit" => "Die Handelszeit fehlt oder ist ungültig.",
-        "zu-alt" => "Der verzögerte Kurs ist älter als 20 Minuten.",
+        "konfiguration" => {
+            "Die Papierkonfiguration konnte nicht gelesen werden. Prüfe das gespeicherte Papierkonto und seinen Datenordner."
+        }
+        "papierkonto-ungueltig" => {
+            "Das gespeicherte Papierkonto ist ungültig. Speichere die Papierkontonummer erneut."
+        }
+        "kontraktdatei-fehlt" => {
+            "Die Datei daten/ibkr-papier/<Papierkonto>/kontrakte.txt fehlt. Prüfe den Ordner des aktiven Papierkontos."
+        }
+        "kontraktdatei-unlesbar" => {
+            "kontrakte.txt lässt sich nicht lesen. Prüfe die Leserechte und speichere die Datei als UTF-8."
+        }
+        "kontraktdatei-ungueltig" => {
+            "kontrakte.txt ist ungültig. Verwende je Wert eine Zeile mit positiver Kontrakt-ID und gültiger ISIN aus dem Langfristprofil, getrennt durch ein Leerzeichen. Jede ID und jede ISIN darf einmal vorkommen."
+        }
+        "xetra-zuordnung-fehlt" => "In kontrakte.txt ist kein Xetra-Wert zugeordnet.",
+        "xetra-auswahl-nicht-zugeordnet" => {
+            "Die gewählte ISIN ist in kontrakte.txt keinem Xetra-Kontrakt zugeordnet."
+        }
+        "gateway" => {
+            "Die Verbindung zum Papier-Gateway ist fehlgeschlagen. Prüfe die Anmeldung im Papiermodus und den API-Port 4002."
+        }
+        "gateway-kontoliste" => {
+            "Das Gateway ist verbunden. Die Liste der angemeldeten Konten konnte nicht gelesen werden. Prüfe die Anmeldung im Papiermodus."
+        }
+        "gateway-konto" => {
+            "Das Gateway meldet eine unpassende Kontoliste. Gleiche die Anmeldung im Papier-Gateway mit dem gespeicherten Papierkonto ab."
+        }
+        "kontrakt" => {
+            "IBKR konnte den Xetra-Kontrakt in EUR nicht eindeutig bestätigen. Prüfe Kontrakt-ID und ISIN in kontrakte.txt."
+        }
+        "snapshot-frist" => {
+            "Der Snapshot wurde nicht rechtzeitig abgeschlossen. Prüfe die Gateway-Verbindung und wiederhole die Probe während des Xetra-Handels."
+        }
+        "berechtigung" => {
+            "IBKR hat den Marktdatenabruf abgelehnt. Prüfe die Marktdatenberechtigung des Papierzugangs."
+        }
+        "verbindung" => {
+            "Die Gateway-Verbindung ist während der Kursprobe abgebrochen. Warte, bis das Gateway wieder verbunden ist."
+        }
+        "rohbeleg" => {
+            "Der Rohbeleg konnte nicht gesichert werden. Prüfe den Schreibzugriff auf den Projekt- und den temporären Ordner."
+        }
+        "marktdatentyp" => {
+            "IBKR hat keine verzögerten Marktdaten bestätigt. Prüfe die Marktdatenberechtigung des Papierzugangs."
+        }
+        "preis" => {
+            "Der letzte verzögerte Preis fehlt oder ist ungültig. Wiederhole die Probe während des fortlaufenden Xetra-Handels."
+        }
+        "handelszeit" => {
+            "Die Handelszeit fehlt oder ist ungültig. Wiederhole die Probe während des fortlaufenden Xetra-Handels."
+        }
+        "zu-alt" => {
+            "Der verzögerte Kurs ist älter als 20 Minuten. Wiederhole die Probe während des fortlaufenden Xetra-Handels."
+        }
         "antwort" => "Der Snapshot ist unvollständig oder widersprüchlich.",
         _ => return None,
     };
     Some(Err(grund))
-}
-
-fn kursprobe_details(d: &Dienst, kennung: Option<&str>) -> String {
-    let offen = if matches!(kennung, Some("kursprobe" | "kursprobe_belegt")) {
-        " open"
-    } else {
-        ""
-    };
-    let meldung = if kennung == Some("kursprobe_belegt") {
-        "<p class=\"offen\" role=\"status\">Die Kursprobe konnte gerade nicht gestartet werden.</p>"
-    } else {
-        ""
-    };
-    format!(
-        "<details id=\"ibkr-gateway-details\"{offen}><summary>Gateway-Details</summary>{meldung}\
-         <div data-teil=\"/teil/ibkr-kursprobe\">{}</div></details>",
-        kursprobe_status(d)
-    )
 }
 
 pub(crate) fn status(d: &Dienst) -> String {
@@ -470,6 +497,7 @@ pub(crate) fn status(d: &Dienst) -> String {
 pub(crate) fn pruefungen(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let simulation = crate::seiten::papierdiagnose_teil(&d.token, &d.sperre());
     let abruf = status(d);
+    let kursprobe = kursprobe_status(d);
     let (abgleich, hilfe, nachweise) = crate::ibkr_abgleich::pruefungsstand(d, jetzt);
     format!(
         "<div class=\"papierpruefungen-tabelle\"><table aria-label=\"Papierprüfungen\" role=\"table\">\
@@ -480,6 +508,9 @@ pub(crate) fn pruefungen(d: &Dienst, jetzt: Zeitpunkt) -> String {
          <td role=\"cell\">Spielt Kauf, Haltefrist und Verkauf durch. Kein KI-Budget nötig.</td><td role=\"cell\">{simulation}</td></tr>\
          <tr id=\"ibkr-abruf\" role=\"row\"><th scope=\"row\" role=\"rowheader\">IBKR-Kontoabruf</th>\
          <td role=\"cell\">Liest das Papierkonto und prüft den Bestand für die Ersteinrichtung.</td><td role=\"cell\">{abruf}</td></tr>\
+         <tr id=\"ibkr-kursprobe\" role=\"row\"><th id=\"ibkr-gateway-details\" scope=\"row\" role=\"rowheader\">IBKR-Kursprobe</th>\
+         <td role=\"cell\">Prüft am Papier-Gateway, ob für einen eingerichteten Xetra-Wert ein aktueller verzögerter Kurs mit Handelszeit ankommt.</td>\
+         <td role=\"cell\">{kursprobe}</td></tr>\
          <tr id=\"ibkr-abgleich\" role=\"row\"><th scope=\"row\" role=\"rowheader\">IBKR-Journalabgleich</th>\
          <td role=\"cell\">Vergleicht Bargeld, Positionen und offene Orders mit dem Journal.</td><td role=\"cell\">{abgleich}</td></tr>\
          </tbody></table></div>{hilfe}{nachweise}"
@@ -534,10 +565,10 @@ pub(crate) fn einrichtung(
     let abgleich =
         crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default(), jetzt);
     let gateway = crate::ib_gateway_start::einrichtung(d);
-    let gateway_details = if konto_gespeichert {
-        kursprobe_details(d, kennung)
+    let kursprobe_meldung = if kennung == Some("kursprobe_belegt") {
+        "<p class=\"offen\" role=\"status\">Die Kursprobe konnte gerade nicht gestartet werden. Warte, bis der laufende Auftrag oder das Update beendet ist.</p>"
     } else {
-        String::new()
+        ""
     };
     let kontobestaetigung = kontobestaetigung(d);
     let anmeldung = "<p class=\"leise\">Lass das IBKR Gateway im Paper-Trading geöffnet. \
@@ -545,7 +576,8 @@ pub(crate) fn einrichtung(
                        meldest du dich von Hand an.</p>";
     format!(
         "<section id=\"ibkr-papier\"><h2>Papierprüfungen</h2>\
+         {kursprobe_meldung}\
          <div data-teil=\"/teil/papierpruefungen\">{pruefungen}</div>\
-         <h3 id=\"ibkr-papierkonto\">IBKR-Papierkonto</h3>{inhalt}{anmeldung}{gateway}{gateway_details}{abgleich}{kontobestaetigung}</section>"
+         <h3 id=\"ibkr-papierkonto\">IBKR-Papierkonto</h3>{inhalt}{anmeldung}{gateway}{abgleich}{kontobestaetigung}</section>"
     )
 }
