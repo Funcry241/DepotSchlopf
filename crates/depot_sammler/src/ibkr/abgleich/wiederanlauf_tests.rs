@@ -97,6 +97,7 @@ fn wiederanlauf_ohne_gateway_laesst_journal_und_beleg_unberuehrt() -> Result<(),
             Err(GATEWAY_NICHT_BEREIT)
         },
         |(), _, _| Err(ausfuehrungen::Fehler::Gateway),
+        |_| (),
     );
     assert_eq!(
         ergebnis.as_ref().map_err(String::as_str),
@@ -135,11 +136,95 @@ fn wiederanlauf_abends_belegt_abgleich_und_ausfuehrungen_aus_derselben_sitzung()
                 geschaefte: Some((0, 0)),
             })
         },
+        |_| (),
     )?;
     let nachher = test.journal_und_beleg()?;
     assert_ne!(nachher.1, vorher.1);
     let journal = String::from_utf8(nachher.0).map_err(fehler)?;
     assert!(journal.contains(ABGLEICH_AUSFUEHRUNGEN));
+    Ok(())
+}
+
+#[test]
+fn wiederanlauf_meldet_zeitgrund_und_behaelt_journalcode_bei() -> Result<(), String> {
+    let test = Papierjournal::neu()?;
+    let abdruck = wiederanlauf_abdruck(&test.papier)?;
+    let mut protokoll = Vec::new();
+    let ergebnis = abgleich_mit_abruf(
+        &test.wurzel,
+        Anlass::Dienststart(&abdruck),
+        || Zeitpunkt::lies("2026-12-08T17:30:00Z"),
+        |_, _| Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto")),
+        |(), _, _| {
+            Err(ausfuehrungen::Fehler::Zeitfenster(
+                ausfuehrungen::Zeitgrund::Versatz {
+                    gemeldet: 0,
+                    erwartet: 3_600,
+                },
+            ))
+        },
+        |zeile| protokoll.push(zeile.to_owned()),
+    );
+    assert_eq!(
+        ergebnis.as_ref().map_err(String::as_str),
+        Err(concat!(
+            "Der Ausführungsabruf liegt nicht im belegbaren Gateway-Handelstag. ",
+            "Zeitdiagnose: versatz gemeldet=0 erwartet=3600: UTC-Versatz in Sekunden."
+        ))
+    );
+    assert!(protokoll.is_empty());
+    let (journal, beleg) = test.journal_und_beleg()?;
+    let journal = String::from_utf8(journal).map_err(fehler)?;
+    assert!(journal.contains(&format!("{ABGLEICH_AUSFUEHRUNGEN}fehlt zeitfenster")));
+    assert!(!journal.contains("gemeldet=0 erwartet=3600"));
+    assert_eq!(beleg, b"begonnen\n");
+    Ok(())
+}
+
+#[test]
+fn wiederanlauf_protokolliert_zeitgrund_bei_gleichzeitigem_kontofehler() -> Result<(), String> {
+    let test = Papierjournal::neu()?;
+    let abdruck = wiederanlauf_abdruck(&test.papier)?;
+    let abweichender_auszug = auszug(Cent::NULL);
+    let kontofehler = Journal::pruefe_lesend(&test.pfad, |stand| {
+        vergleiche(stand, KONTO, &abweichender_auszug, &BTreeMap::new(), None).map_err(String::from)
+    })
+    .map_err(fehler)?
+    .err()
+    .ok_or("Kontovergleich muss mit einer Abweichung enden.")?;
+    let mut protokoll = Vec::new();
+    let ergebnis = abgleich_mit_abruf(
+        &test.wurzel,
+        Anlass::Dienststart(&abdruck),
+        || Zeitpunkt::lies("2026-12-08T17:30:00Z"),
+        |_, _| Ok(((), auszug(Cent::NULL), "Einzelkonto")),
+        |(), _, _| {
+            Err(ausfuehrungen::Fehler::Zeitfenster(
+                ausfuehrungen::Zeitgrund::Versatz {
+                    gemeldet: 0,
+                    erwartet: 3_600,
+                },
+            ))
+        },
+        |zeile| protokoll.push(zeile.to_owned()),
+    );
+    assert_eq!(ergebnis, Err(kontofehler));
+    assert_eq!(
+        protokoll,
+        [concat!(
+            "[IBKR-Papier] Ausführungsabruf: ",
+            "Der Ausführungsabruf liegt nicht im belegbaren Gateway-Handelstag. ",
+            "Zeitdiagnose: versatz gemeldet=0 erwartet=3600: UTC-Versatz in Sekunden."
+        )]
+    );
+    let (journal, beleg) = test.journal_und_beleg()?;
+    let journal = String::from_utf8(journal).map_err(fehler)?;
+    assert!(journal.lines().any(|zeile| {
+        zeile.contains(ABGLEICH_HALT)
+            && zeile.contains(&format!("{ABGLEICH_AUSFUEHRUNGEN}fehlt zeitfenster"))
+    }));
+    assert!(!journal.contains("gemeldet=0 erwartet=3600"));
+    assert_eq!(beleg, b"begonnen\n");
     Ok(())
 }
 
@@ -157,6 +242,7 @@ fn wiederanlauf_verwirft_abruf_nach_generationwechsel() -> Result<(), String> {
             Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto"))
         },
         |(), _, _| Err(ausfuehrungen::Fehler::Gateway),
+        |_| (),
     );
     assert!(ergebnis.is_err());
     assert_eq!(test.journal_und_beleg()?, vorher);
@@ -193,6 +279,7 @@ fn wiederanlauf_vermerkt_keinen_erfolg_bei_generationwechsel_waehrend_ausfuehrun
                 geschaefte: Some((0, 0)),
             })
         },
+        |_| (),
     );
     assert!(geaendert.get());
     assert!(ergebnis.is_err());
@@ -216,6 +303,7 @@ fn wiederanlauf_verwirft_abruf_nach_kontowechsel() -> Result<(), String> {
             Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto"))
         },
         |(), _, _| Err(ausfuehrungen::Fehler::Gateway),
+        |_| (),
     );
     assert!(ergebnis.is_err());
     assert_eq!(test.journal_und_beleg()?, vorher);
@@ -232,6 +320,7 @@ fn wiederanlauf_bucht_echte_abweichung_als_abgleichhalt() -> Result<(), String> 
         || Zeitpunkt::lies("2026-12-08T09:00:00Z"),
         |_, _| Ok(((), auszug(Cent::NULL), "Einzelkonto")),
         |(), _, _| Err(ausfuehrungen::Fehler::Gateway),
+        |_| (),
     );
     assert!(ergebnis.is_err());
     let halt = Journal::pruefe_lesend(&test.pfad, |stand| {
@@ -259,6 +348,7 @@ fn wiederanlauf_haelt_bei_verwechslung_der_kontoart_an() -> Result<(), String> {
             Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto"))
         },
         |(), _, _| Err(ausfuehrungen::Fehler::Gateway),
+        |_| (),
     );
     assert!(matches!(ergebnis, Err(ref grund) if grund.starts_with("Not-Halt:")));
     assert!(depot_journal::bereichshalt::ist_kontoverwechslung(
