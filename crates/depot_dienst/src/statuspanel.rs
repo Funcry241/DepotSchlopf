@@ -117,7 +117,7 @@ impl Lampe {
             s,
             "<details id=\"statuslampe-{id}\" class=\"statuslampe statuslampe--{klasse}\">\
              <summary id=\"statuslampe-{id}-schalter\" title=\"{grund}\">\
-             <span class=\"statuslampe-licht\" aria-hidden=\"true\"></span>\
+             <span class=\"statuslampe-lichter\" aria-hidden=\"true\"><span class=\"statuslampe-licht statuslampe-licht--gut\"></span><span class=\"statuslampe-licht statuslampe-licht--halt\"></span></span>\
              <span class=\"statuslampe-name\">{name}</span>\
              <span class=\"statuslampe-wert\">{wert}</span>"
         );
@@ -442,4 +442,33 @@ pub(super) fn antwort(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt) -> Vec<u8> {
         _ => return seiten::Seitenbereich::Gemeinsam.fehler(404, "Statusbereich unbekannt"),
     }
     crate::http::antwort(200, crate::HTML, s.as_bytes())
+}
+
+#[cfg(test)]
+mod led_tests {
+    use super::{BROKER, Lampe, Licht};
+
+    /// Jede Kachel trägt genau eine grüne und eine rote LED; welche leuchtet,
+    /// folgt allein aus dem Licht der Kachel (Gut = grün, Halt = rot, Neutral = keine).
+    #[test]
+    fn je_farbe_eine_led_und_licht_bleibt_einzige_quelle() {
+        for (licht, klasse) in [
+            (Licht::Gut, "gut"),
+            (Licht::Halt, "halt"),
+            (Licht::Neutral, "neutral"),
+        ] {
+            let mut kachel = String::new();
+            Lampe::neu(BROKER, licht, "Wert", "Grund").schreibe(&mut kachel);
+            assert!(kachel.contains(&format!("statuslampe--{klasse}\"")));
+            assert_eq!(kachel.matches("statuslampe-licht--gut").count(), 1);
+            assert_eq!(kachel.matches("statuslampe-licht--halt").count(), 1);
+            assert_eq!(kachel.matches("class=\"statuslampe-licht ").count(), 2);
+        }
+        let stil = include_str!("assets/stil.css");
+        assert!(stil.contains(".statuslampe--gut .statuslampe-licht--gut {"));
+        assert!(stil.contains(".statuslampe--halt .statuslampe-licht--halt {"));
+        assert!(!stil.contains(".statuslampe--gut .statuslampe-licht--halt"));
+        assert!(!stil.contains(".statuslampe--halt .statuslampe-licht--gut"));
+        assert!(!stil.contains(".statuslampe--neutral .statuslampe-licht"));
+    }
 }

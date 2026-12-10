@@ -382,22 +382,11 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
   --kratzer-c: 33% 79%;
   --kratzer-d: 23% 13%;
 }
-.statuspanel :is(.statuslampe--gut, .statuslampe--halt) {
-  --lampen-spiegel: #f5faf2ba;
-}
 .statuslampe--gut {
-  --lampen-kern: #a4d5a5;
-  --lampen-mittel: #467f63;
-  --lampen-tief: #183c31;
-  --lampen-leuchten: #8ed3a267;
   --kachellicht: #8ed3a232;
   --kachelrand: #8ed3a22a;
 }
 .statuslampe--halt {
-  --lampen-kern: #f4ac9a;
-  --lampen-mittel: #b15d4c;
-  --lampen-tief: #642b27;
-  --lampen-leuchten: #f18d745d;
   --kachellicht: #f18d7430;
   --kachelrand: #f18d742a;
 }
@@ -471,9 +460,39 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
     radial-gradient(ellipse 3.55px 2.35px at 50% 71%, #10181e 74%, #a9bcc859 93%, transparent);
   filter: drop-shadow(0 1px #dce5eb2b);
 }
+.statuslampe-lichter {
+  display: grid;
+  grid-row: 1 / span 2;
+  gap: 4px;
+  justify-items: center;
+}
+/* Je Farbe eine feste LED. Aus = dunkel getöntes Glas, an nur über das Licht der Kachel. */
+.statuslampe-licht--gut {
+  --lampen-kern: #31503f;
+  --lampen-mittel: #1d3529;
+  --lampen-tief: #0f1f18;
+}
+.statuslampe-licht--halt {
+  --lampen-kern: #573230;
+  --lampen-mittel: #3a1d1d;
+  --lampen-tief: #221011;
+}
+.statuslampe--gut .statuslampe-licht--gut {
+  --lampen-spiegel: #f5faf2ba;
+  --lampen-kern: #a4d5a5;
+  --lampen-mittel: #467f63;
+  --lampen-tief: #183c31;
+  --lampen-leuchten: #8ed3a267;
+}
+.statuslampe--halt .statuslampe-licht--halt {
+  --lampen-spiegel: #f5faf2ba;
+  --lampen-kern: #f4ac9a;
+  --lampen-mittel: #b15d4c;
+  --lampen-tief: #642b27;
+  --lampen-leuchten: #f18d745d;
+}
 .statuslampe-licht {
   position: relative;
-  grid-row: 1 / span 2;
   inline-size: 18px;
   block-size: 18px;
   border: 2px solid transparent;
@@ -489,7 +508,7 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
     inset 0 -1px 2px #0b151750;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .statuspanel #statuslampe-abgleich.statuslampe--gut .statuslampe-licht::after {
+  .statuspanel #statuslampe-abgleich.statuslampe--gut .statuslampe-licht--gut::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -609,6 +628,7 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
     block-size: 13px;
     border-width: 2px;
   }
+  .statuslampe-lichter { gap: 3px; }
   .statuspanel-gruppe:has(> .statusklappe[open]) { grid-column: 1 / -1; }
 }
 
@@ -757,4 +777,104 @@ body:has(> .ruhegarten) .statuslampe-licht {
     radial-gradient(ellipse at 28% 22%, #f6fff5 0 7%, #e8fbeb85 17%, transparent 30%),
     radial-gradient(ellipse at 56% 65%, var(--garten-brechung) 4%, #334e3cbe 56%, #16292584 78%, transparent 94%);
   box-shadow: inset 0 -1px #b0dad28c;
+}
+
+/* Kopf: zwei eingefasste Zeilen. Zeile 1 neutral, Zeile 2 in der Bereichsfarbe. */
+.kopfrahmen {
+  margin: 4px 0 10px;
+  border: 1px solid var(--linie);
+  border-radius: 10px;
+  background: var(--flaeche);
+  box-shadow: inset 0 1px #ffffff1f, 0 1px 2px #0000001f;
+  overflow: hidden;
+}
+.kopfrahmen > .nav-kopf { padding: 2px 10px; }
+.kopfrahmen > .profilkopf {
+  margin: 0;
+  padding: 6px 10px;
+  border-block-start: 1px solid var(--linie);
+  background: var(--grund);
+}
+html[data-betriebsprofil=papiergeld] .kopfrahmen > .profilkopf {
+  background: var(--papier-grund);
+  box-shadow: inset 4px 0 var(--papier-linie);
+}
+html[data-betriebsprofil=echtgeld] .kopfrahmen > .profilkopf {
+  box-shadow: inset 4px 0 var(--echt-linie);
+}
+@media (max-width: 600px) {
+  .kopfrahmen > .profilkopf > :not(.profilwahl, .haltklappe) {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .kopfrahmen .profilwahl > * { padding-inline: 8px; }
+  .profilkopf .haltklappe { padding-inline: 12px; }
+}
+
+/* „Handel anhalten“ als rote, gewölbte Schalterklappe mit Chrom-Scharnier. Ein Klick wie bisher. */
+.profilkopf .haltklappe {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-block-size: 44px;
+  padding: 11px 16px 7px;
+  margin-block-start: 3px;
+  border: 1px solid #5e1410;
+  border-radius: 6px 6px 11px 11px;
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+  text-shadow: 0 -1px #00000066;
+  background:
+    radial-gradient(ellipse 80% 62% at 50% 16%, #ffffff47, transparent 72%),
+    linear-gradient(180deg, #dc463c, #ad2019 58%, #7c1410);
+  box-shadow: inset 0 1px #ffffff59, inset 0 -2px 3px #00000059, 0 2px 3px #0000004d;
+  transform-origin: 50% 0;
+}
+.profilkopf .haltklappe::before {
+  content: "";
+  position: absolute;
+  inset-block-start: -3px;
+  inset-inline: 10px;
+  block-size: 5px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #f4f7f9, #9aa7b0 55%, #5f6c75);
+  box-shadow: 0 1px 1px #00000066;
+}
+.profilkopf .haltklappe:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .profilkopf .haltklappe { transition: transform 120ms ease-out; }
+  .profilkopf .haltklappe:is(:hover, :focus-visible) {
+    transform: perspective(240px) rotateX(-12deg);
+  }
+}
+
+/* Hauptmenü als flache Metallleiste wie die Kacheln, ohne Bilder, Blur oder Animation. */
+.nav-seiten {
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #1b252d;
+  border-block-start-color: #8b9ba6;
+  border-block-end-color: #0b1217;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #34424d, #27323b 55%, #1e2830);
+  box-shadow: inset 0 1px #c5d3dc26, 0 1px 2px #0810174d;
+}
+.nav-seiten a {
+  color: #e3ebf0;
+  border-block-end: 0;
+  border-radius: 6px;
+}
+.nav-seiten a:hover { background: #ffffff14; }
+.nav-seiten a[aria-current=page] {
+  background: #151d24;
+  box-shadow: inset 0 2px 3px #000000a6, inset 0 -1px #ffffff1a;
+}
+.nav-seiten a:focus-visible {
+  outline: 2px solid #b0d6ed;
+  outline-offset: 1px;
 }

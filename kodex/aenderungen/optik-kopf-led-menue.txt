@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Je Kachel eine grüne und eine rote LED, „Handel anhalten“ als rote Schalterklappe, Hauptmenü als Metallleiste und Kopf in zwei eingefassten Zeilen
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/statuspanel.rs
