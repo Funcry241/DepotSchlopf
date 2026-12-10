@@ -159,8 +159,13 @@ fn salden(zeilen: &[AccountSummary], konto: &str) -> Result<Salden, &'static str
                 return Err("Kontosummen sind nicht in Euro gemeldet.");
             }
             let cent = eurocent(&a.value).ok_or("Kontosumme nicht centgenau lesbar.")?;
-            if summen.insert(a.tag.as_str(), cent).is_some() {
-                return Err("Gateway meldet eine Kontosumme mehrfach.");
+            if let Some(vorher) = summen.insert(a.tag.as_str(), cent) {
+                if vorher != cent {
+                    return Err("Gateway meldet widersprüchliche Werte für dieselbe Kontosumme.");
+                }
+                if a.tag == AccountSummaryTags::SETTLED_CASH {
+                    return Err("Gateway meldet das abgerechnete Bargeld mehrfach.");
+                }
             }
         }
     }
@@ -307,7 +312,11 @@ fn kontostruktur(zeilen: &[AccountSummary], konto: &str) -> Result<&'static str,
     let Some(struktur) = treffer.next() else {
         return Ok("unbekannt");
     };
-    if struktur.account != konto || treffer.next().is_some() {
+    if struktur.account != konto
+        || treffer.any(|a| {
+            a.account != konto || a.currency != struktur.currency || a.value != struktur.value
+        })
+    {
         return Err("Kontostruktur des Papierkontos nicht eindeutig zugeordnet.");
     }
     Ok(kontostruktur_text(&struktur.value))
@@ -719,13 +728,23 @@ mod tests {
             );
         }
         assert!(kontostruktur(&[zeile("All", "INDIVIDUAL")], "DU1234").is_err());
-        assert!(
+        assert_eq!(
             kontostruktur(
                 &[zeile("DU1234", "JOINT"), zeile("DU1234", "JOINT")],
                 "DU1234"
-            )
-            .is_err()
+            ),
+            Ok("Gemeinschaftskonto"),
         );
+        for zweite in [
+            zeile("DU1234", "INDIVIDUAL"),
+            zeile("DU5678", "JOINT"),
+            AccountSummary {
+                currency: "EUR".into(),
+                ..zeile("DU1234", "JOINT")
+            },
+        ] {
+            assert!(kontostruktur(&[zeile("DU1234", "JOINT"), zweite], "DU1234").is_err());
+        }
     }
 
     #[test]
@@ -763,6 +782,65 @@ mod tests {
     fn unvollstaendiger_auszug_wird_verworfen() {
         let mut daten = [Ok(SubscriptionItem::Data(17_u8))].into_iter();
         assert!(lese_bis(|_| daten.next(), |_| Ok(false), false).is_err());
+    }
+
+    #[test]
+    fn gleiche_eur_kontosummen_zaehlen_einmal_und_konflikte_sperren() {
+        let konto = "DU1234";
+        let zeile = |tag: &str, value: &str| AccountSummary {
+            account: konto.into(),
+            currency: "EUR".into(),
+            tag: tag.into(),
+            value: value.into(),
+        };
+        let gesamt = AccountSummaryTags::TOTAL_CASH_VALUE;
+        let verfuegbar = AccountSummaryTags::AVAILABLE_FUNDS;
+        let abgerechnet = AccountSummaryTags::SETTLED_CASH;
+        let saldo_eur = AccountSummary {
+            account: "All".into(),
+            ..zeile("CashBalance", "1000.00")
+        };
+        let saldo_basis = AccountSummary {
+            currency: "BASE".into(),
+            ..saldo_eur.clone()
+        };
+        let basis = vec![
+            zeile(gesamt, "1000.00"),
+            zeile(gesamt, "1000.0000"),
+            zeile(verfuegbar, "950.00"),
+            zeile(verfuegbar, "950.00"),
+            saldo_eur.clone(),
+            saldo_basis,
+        ];
+        assert_eq!(
+            salden(&basis, konto),
+            Ok(Salden {
+                gesamt: Cent(100_000),
+                abgerechnet: None,
+                verfuegbar: Some(Cent(95_000))
+            }),
+        );
+        for aenderung in [
+            zeile(gesamt, "1000.01"),
+            zeile(verfuegbar, "949.99"),
+            zeile(gesamt, "1000.001"),
+            AccountSummary {
+                account: "DU5678".into(),
+                ..zeile(gesamt, "1000.00")
+            },
+            AccountSummary {
+                currency: "USD".into(),
+                ..zeile(verfuegbar, "950.00")
+            },
+            saldo_eur,
+        ] {
+            let mut zeilen = basis.clone();
+            zeilen.push(aenderung);
+            assert!(salden(&zeilen, konto).is_err());
+        }
+        let mut zeilen = basis;
+        zeilen.extend([zeile(abgerechnet, "1000.00"), zeile(abgerechnet, "1000.00")]);
+        assert!(salden(&zeilen, konto).is_err());
     }
 
     #[test]
