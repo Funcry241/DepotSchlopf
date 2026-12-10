@@ -8,7 +8,7 @@ use depot_journal::ibkr_auftrag::{
     StornoKennung, Suche, Vorpruefung,
 };
 use depot_journal::{Art, AuftragsZustand, Journal, KontoStatus, Kontoauszug};
-use depot_kern::{Cent, Isin, Zeitpunkt};
+use depot_kern::{Cent, Isin, Preis, Zeitpunkt};
 use ibapi::Client;
 
 use super::{CLIENT, KONTO, ORDER, pruefe_stornoabbruch, storno_mit_abbruch, verbinde_testbroker};
@@ -17,7 +17,7 @@ use vorbereitung::Vorbereitung;
 mod vorbereitung;
 
 const START: Cent = Cent(100_000);
-const KURS: Cent = Cent(5_000);
+const KURS: Preis = Preis::aus_fein(50_000_000);
 const GELD: Cent = Cent(5_006);
 const BRIEF: Cent = Cent(5_008);
 const KONTRAKT: u64 = 73;
@@ -60,8 +60,8 @@ impl Papierbroker for Testsender {
                 fortlaufender_handel: true,
                 letzter_kurs: KURS,
                 vortagesschluss: KURS,
-                geld: GELD,
-                brief: BRIEF,
+                geld: Preis::aus_cent(GELD).ok_or(Brokerausfall::Unvollstaendig)?,
+                brief: Preis::aus_cent(BRIEF).ok_or(Brokerausfall::Unvollstaendig)?,
                 abruf: self.abruf,
             },
         })
