@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Exakte Brokerkurse in C2 prüfen und aus ihnen den zulässigen Cent-Korridor für Orderlimits ableiten.
+pfade:
+crates/depot_auftrag/src/lib.rs
+crates/depot_auftrag/src/vorpruefung.rs
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/tests/ibkr_auftrag.rs
+crates/depot_sammler/src/ibkr/abgleich/pilot_tests.rs
+crates/depot_sammler/tests/ibkr_storno_journal/mod.rs

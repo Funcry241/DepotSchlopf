@@ -22,10 +22,10 @@ use depot_journal::bereich::{Bereich, Papier};
 use depot_journal::ibkr_auftrag::{
     Brokerausfall, Brokerorder, EigenerStornoversuch, EuroTageslimit, Fuellversuch, Kontrakt,
     Papierbroker, Papierpilot, Papiersender, Pilotabfrage, Pilotfehler, StornoAntwort,
-    StornoKennung, Suche, Vorpruefung, papierprobe_limitkorridor,
+    StornoKennung, Suche, Vorpruefung,
 };
 use depot_journal::{AuftragsZustand, KontoStatus};
-use depot_kern::{Cent, Isin};
+use depot_kern::{Cent, Isin, Preis};
 use depot_regelwerk::GenehmigterAuftrag;
 use ibapi::contracts::Contract;
 use ibapi::orders::OrderStatusKind;
@@ -48,12 +48,11 @@ impl Probe {
     }
 
     fn pruefe_limit(self, limit: Cent, kontrakt: &Kontrakt) -> Result<(), Brokerausfall> {
+        let limit = Preis::aus_cent(limit).ok_or(Brokerausfall::Unvollstaendig)?;
         let passt = match self {
             Self::Storno => limit < kontrakt.geld,
             Self::Fuellung => {
-                let korridor = papierprobe_limitkorridor(kontrakt.letzter_kurs)
-                    .ok_or(Brokerausfall::Unvollstaendig)?;
-                if !korridor.contains(&kontrakt.brief) {
+                if !kontrakt.brief_im_limitkorridor() {
                     return Err(Brokerausfall::BriefkursAusserhalbLimit);
                 }
                 limit >= kontrakt.brief
@@ -335,8 +334,7 @@ mod tests {
     use depot_kern::Zeitpunkt;
 
     #[test]
-    fn fuelllimit_erreicht_den_brief_innerhalb_des_korridors_um_den_letzten_kurs()
-    -> Result<(), Brokerausfall> {
+    fn papierlimits_vergleichen_ganze_cent_mit_halbcentkursen() -> Result<(), Brokerausfall> {
         let daten = Brokerausfall::Unvollstaendig;
         let mut kontrakt = Kontrakt {
             id: 1,
@@ -344,23 +342,35 @@ mod tests {
             waehrung: "EUR".into(),
             routing: "SMART".into(),
             fortlaufender_handel: true,
-            letzter_kurs: Cent(10_000),
-            vortagesschluss: Cent(10_000),
-            geld: Cent(10_099),
-            brief: Cent(10_100),
+            letzter_kurs: Preis::aus_fein(49_925_000),
+            vortagesschluss: Preis::aus_fein(49_905_000),
+            geld: Preis::aus_fein(49_915_000),
+            brief: Preis::aus_fein(49_925_000),
             abruf: Zeitpunkt::aus_sekunden(1_796_721_000).ok_or(daten)?,
         };
+        assert_eq!(Probe::Storno.pruefe_limit(Cent(4_991), &kontrakt), Ok(()));
         assert_eq!(
-            Probe::Fuellung.pruefe_limit(Cent(10_100), &kontrakt),
-            Ok(())
-        );
-        assert_eq!(
-            Probe::Fuellung.pruefe_limit(Cent(10_099), &kontrakt),
+            Probe::Storno.pruefe_limit(Cent(4_992), &kontrakt),
             Err(daten)
         );
-        kontrakt.brief = Cent(10_101);
+        assert_eq!(Probe::Fuellung.pruefe_limit(Cent(4_993), &kontrakt), Ok(()));
         assert_eq!(
-            Probe::Fuellung.pruefe_limit(Cent(10_101), &kontrakt),
+            Probe::Fuellung.pruefe_limit(Cent(4_992), &kontrakt),
+            Err(daten)
+        );
+
+        kontrakt.geld = Preis::aus_fein(49_420_000);
+        kontrakt.brief = Preis::aus_fein(49_425_000);
+        assert_eq!(
+            Probe::Fuellung.pruefe_limit(Cent(4_943), &kontrakt),
+            Err(Brokerausfall::BriefkursAusserhalbLimit)
+        );
+        kontrakt.brief = Preis::aus_fein(49_427_000);
+        assert_eq!(Probe::Fuellung.pruefe_limit(Cent(4_943), &kontrakt), Ok(()));
+
+        kontrakt.brief = Preis::aus_fein(50_423_000);
+        assert_eq!(
+            Probe::Fuellung.pruefe_limit(Cent(5_042), &kontrakt),
             Err(Brokerausfall::BriefkursAusserhalbLimit)
         );
         Ok(())
