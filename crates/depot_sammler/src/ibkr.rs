@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use depot_journal::Kontoauszug;
 use depot_journal::bereich::{Bereich, BereichFehler, Papier};
-use depot_kern::Cent;
+use depot_kern::{Cent, Datum};
 use ibapi::Client;
 use ibapi::accounts::types::AccountGroup;
 use ibapi::accounts::{AccountSummary, AccountSummaryResult, AccountSummaryTags, PositionUpdate};
@@ -441,22 +441,44 @@ fn auszug_nach_kontopruefung(
 pub fn leerstand(
     client: &Client,
     papier: &Bereich<Papier>,
+    tag: Datum,
 ) -> Result<(Kontoauszug, Option<Cent>, Option<Cent>), &'static str> {
     pilotstand::exakt_papierkonto(client, papier)?;
-    let (auszug, _) = auszug_nach_kontopruefung(client, papier, false, false)?;
+    let konto = papier.konto();
+    let (salden, _) = summen_lesen(client, konto, false, false)?;
+    let abgerechnet = match salden.abgerechnet {
+        None if salden.verfuegbar.is_some() => {
+            let datiert = diagnose::abgerechnetes_eur_bargeld(client, konto, tag)?;
+            if let Some(betrag) = datiert {
+                let (danach, _) = summen_lesen(client, konto, false, false)?;
+                if danach.gesamt != salden.gesamt
+                    || danach.verfuegbar != salden.verfuegbar
+                    || danach.abgerechnet.is_some_and(|wert| wert != betrag)
+                {
+                    return Err(
+                        "Kontosummen haben sich während des EUR-Abrechnungstests geändert.",
+                    );
+                }
+            }
+            datiert
+        }
+        wert => wert,
+    };
+    let positionen = positionen_lesen(client, konto, false)?;
+    let orders = orders_lesen(client, konto, false)?;
     pilotstand::exakt_papierkonto(client, papier)?;
-    if !client.is_connected() || !auszug.positionen.is_empty() || !auszug.orders.is_empty() {
+    if !client.is_connected() || !positionen.is_empty() || !orders.is_empty() {
         return Err(
             "Für die Papierprobe fehlt ein verbundener Kontostand ohne Bestand und Orders.",
         );
     }
     Ok((
         Kontoauszug {
-            bargeld: auszug.salden.gesamt,
+            bargeld: salden.gesamt,
             ..Kontoauszug::default()
         },
-        auszug.salden.abgerechnet,
-        auszug.salden.verfuegbar,
+        abgerechnet,
+        salden.verfuegbar,
     ))
 }
 
