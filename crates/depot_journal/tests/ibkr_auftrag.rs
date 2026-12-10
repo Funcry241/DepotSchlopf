@@ -14,8 +14,8 @@ use depot_journal::{
 };
 use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_kern::{
-    BeraterId, Cent, Datum, Grenzen, Herkunft, Instrument, InstrumentArt, Isin, Kurs, Kurse, Topf,
-    TopfId, Universum, Vorschlag, Zeitpunkt,
+    BeraterId, Cent, Datum, Grenzen, Herkunft, Instrument, InstrumentArt, Isin, Kurs, Kurse, Preis,
+    Topf, TopfId, Universum, Vorschlag, Zeitpunkt,
 };
 use depot_regelwerk::{
     Eingabe, GenehmigterAuftrag, Kennungsvergabe, entscheide, notbremse_auftraege,
@@ -28,6 +28,7 @@ const FUELL_ID: u64 = 4712;
 const KONTRAKT: u64 = 73;
 const START: Cent = Cent(100_000);
 const KURS: Cent = Cent(5_000);
+const BROKERKURS: Preis = Preis::aus_fein(50_000_000);
 const API_ORDER: i32 = 88;
 const API_CLIENT: i32 = 356;
 
@@ -250,10 +251,10 @@ impl Testfall {
                     waehrung: "EUR".into(),
                     routing: "SmartRouting".into(),
                     fortlaufender_handel: true,
-                    letzter_kurs: KURS,
-                    vortagesschluss: KURS,
-                    geld: Cent(4_999),
-                    brief: Cent(5_001),
+                    letzter_kurs: BROKERKURS,
+                    vortagesschluss: BROKERKURS,
+                    geld: Preis::aus_fein(49_990_000),
+                    brief: Preis::aus_fein(50_010_000),
                     abruf: self.zeit,
                 },
             },
@@ -618,6 +619,20 @@ fn offene_fuellprobe(
     c2_storno_nachweisen(t, fake, &erste, &zweite, zeit)?;
     fake.vorpruefung.kontrakt.abruf = zeit;
     Ok((zweite, zeit))
+}
+
+#[test]
+fn c2_stornoprobe_akzeptiert_brokerkurse_mit_halben_cents() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    let kontrakt = &mut fake.vorpruefung.kontrakt;
+    kontrakt.letzter_kurs = Preis::lies_euro("50.005").ok_or("Letzter Kurs")?;
+    kontrakt.vortagesschluss = Preis::lies_euro("49.995").ok_or("Vortagesschluss")?;
+    let erste = t.probegenehmigung(t.zeit, 2_800, 0, Some(10))?;
+    let zweite = t.probegenehmigung(t.zeit, 2_800, 1, Some(10))?;
+
+    c2_storno_nachweisen(&t, &mut fake, &erste, &zweite, t.zeit)?;
+    Ok(())
 }
 
 #[test]
@@ -2127,9 +2142,9 @@ fn vorpruefung_sperrt_ungeeignete_papierkonto_und_kontrakt_belege() -> Result<()
         |n| n.kontrakt.id = 0,
         |n| n.kontrakt.fortlaufender_handel = false,
         |n| n.kontrakt.waehrung = "USD".into(),
-        |n| n.kontrakt.brief = Cent(6_000),
-        |n| n.kontrakt.vortagesschluss = Cent(3_000),
-        |n| n.kontrakt.letzter_kurs = Cent(6_000),
+        |n| n.kontrakt.brief = Preis::aus_fein(60_000_000),
+        |n| n.kontrakt.vortagesschluss = Preis::aus_fein(30_000_000),
+        |n| n.kontrakt.letzter_kurs = Preis::aus_fein(60_000_000),
     ];
     for veraendere in faelle {
         let mut broker = t.broker();

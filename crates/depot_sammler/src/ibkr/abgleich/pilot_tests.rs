@@ -7,8 +7,8 @@ use depot_journal::ibkr_auftrag::{
 };
 use depot_journal::{AuftragsZustand, KontoStatus, Meldung};
 use depot_kern::{
-    BeraterId, Cent, Datum, Grenzen, Herkunft, Instrument, InstrumentArt, Kurs, Kurse, Universum,
-    Vorschlag, Zeitpunkt,
+    BeraterId, Cent, Datum, Grenzen, Herkunft, Instrument, InstrumentArt, Kurs, Kurse, Preis,
+    Universum, Vorschlag, Zeitpunkt,
 };
 use depot_regelwerk::{Eingabe, GenehmigterAuftrag, Kennungsvergabe, entscheide};
 
@@ -162,6 +162,7 @@ struct Probebroker {
 
 impl Papierbroker for Probebroker {
     fn vorpruefung(&mut self, konto: &str, isin: &Isin) -> Result<Vorpruefung, Brokerausfall> {
+        let kurs = Preis::aus_cent(KURS).ok_or(Brokerausfall::Unvollstaendig)?;
         Ok(Vorpruefung {
             konto: konto.into(),
             papier: true,
@@ -181,10 +182,10 @@ impl Papierbroker for Probebroker {
                 waehrung: LANGFRIST.waehrung.into(),
                 routing: LANGFRIST.routing.into(),
                 fortlaufender_handel: true,
-                letzter_kurs: KURS,
-                vortagesschluss: KURS,
-                geld: Cent(4_999),
-                brief: Cent(5_001),
+                letzter_kurs: kurs,
+                vortagesschluss: kurs,
+                geld: Preis::aus_fein(49_990_000),
+                brief: Preis::aus_fein(50_010_000),
                 abruf: self.zeit,
             },
         })

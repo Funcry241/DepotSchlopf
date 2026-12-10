@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use depot_kern::ibkr_papier::kontonummer_gueltig;
 use depot_kern::messlatte::ibkr::LANGFRIST;
-use depot_kern::{Boerse, Cent, Grenzen, Isin, TopfId, Zeitpunkt};
+use depot_kern::{Boerse, Cent, Grenzen, Isin, Preis, Rundung, TopfId, Zeitpunkt};
 use depot_regelwerk::papierprobe::kaufvolumen_passt;
 use depot_regelwerk::{GenehmigterAuftrag, Richtung};
 use sha2::{Digest, Sha256};
@@ -66,11 +66,28 @@ pub struct Kontrakt {
     pub waehrung: String,
     pub routing: String,
     pub fortlaufender_handel: bool,
-    pub letzter_kurs: Cent,
-    pub vortagesschluss: Cent,
-    pub geld: Cent,
-    pub brief: Cent,
+    pub letzter_kurs: Preis,
+    pub vortagesschluss: Preis,
+    pub geld: Preis,
+    pub brief: Preis,
     pub abruf: Zeitpunkt,
+}
+
+impl Kontrakt {
+    /// Der Briefkurs liegt in der exakten Spanne und ist mit einem erlaubten Cent-Limit erreichbar.
+    pub fn brief_im_limitkorridor(&self) -> bool {
+        let Some(maximum) = papierprobe_limitkorridor(self.letzter_kurs)
+            .and_then(|korridor| Preis::aus_cent(*korridor.end()))
+        else {
+            return false;
+        };
+        self.brief <= maximum
+            && kursabstand_passt(
+                self.brief,
+                self.letzter_kurs,
+                Grenzen::standard().limit_abstand_bp(),
+            ) == Some(true)
+    }
 }
 
 /// Ein Euro-Tageslimit, das ausschließlich aus der versiegelten Genehmigung entsteht.
@@ -1430,19 +1447,12 @@ fn pruefe_nachweis(
     let bedarf = plus_puffer
         .checked_add(LANGFRIST.ordergebuehr_max)?
         .checked_add(LANGFRIST.gebuehrenpuffer)?;
-    let spread = k.brief.checked_sub(k.geld)?.0.checked_mul(20_000)?;
-    // Kap. 18: maximal 50 Basispunkte der Mitte aus Geld- und Briefkurs.
-    let spreadgrenze = k.brief.checked_add(k.geld)?.0.checked_mul(50)?;
-    let sprung = k
-        .letzter_kurs
-        .checked_sub(k.vortagesschluss)?
-        .abs()?
-        .0
-        .checked_mul(depot_kern::BP_GANZ)?;
-    let sprunggrenze = k
-        .vortagesschluss
-        .0
-        .checked_mul(Grenzen::standard().max_kurssprung_bp())?;
+    let sprung_passt = kursabstand_passt(
+        k.letzter_kurs,
+        k.vortagesschluss,
+        Grenzen::standard().max_kurssprung_bp(),
+    )?;
+    let spread_passt = kursspanne_passt(k.geld, k.brief)?;
     (n.konto == konto
         && n.papier
         && n.kontoart == LANGFRIST.kontoart
@@ -1461,27 +1471,78 @@ fn pruefe_nachweis(
         && k.routing == LANGFRIST.routing
         && k.fortlaufender_handel
         && kurszeit_passt(k.abruf, jetzt)
-        && k.letzter_kurs > Cent::NULL
-        && k.vortagesschluss > Cent::NULL
-        && sprung <= sprunggrenze
-        && k.geld > Cent::NULL
-        && k.geld <= k.brief
-        && spread <= spreadgrenze
+        && sprung_passt
+        && spread_passt
         && limitkorridor.contains(&a.limit))
     .then_some(())
 }
 
+fn kursspanne_passt(geld: Preis, brief: Preis) -> Option<bool> {
+    let geld = i128::from(geld.fein());
+    let brief = i128::from(brief.fein());
+    // Kap. 18: maximal 50 Basispunkte der Mitte aus Geld- und Briefkurs.
+    let spread = brief.checked_sub(geld)?.checked_mul(20_000)?;
+    let grenze = brief.checked_add(geld)?.checked_mul(50)?;
+    Some(geld > 0 && geld <= brief && spread <= grenze)
+}
+
+fn kursabstand_passt(kurs: Preis, bezug: Preis, max_bp: i64) -> Option<bool> {
+    let kurs = i128::from(kurs.fein());
+    let bezug = i128::from(bezug.fein());
+    let abstand = kurs.checked_sub(bezug)?.checked_abs()?;
+    let abstand_skaliert = abstand.checked_mul(i128::from(depot_kern::BP_GANZ))?;
+    let grenze = bezug.checked_mul(i128::from(max_bp))?;
+    Some(kurs > 0 && bezug > 0 && abstand_skaliert <= grenze)
+}
+
 /// Zulässiger Cent-Korridor um den belegten letzten Kurs einer Papierprobe.
-pub fn papierprobe_limitkorridor(letzter_kurs: Cent) -> Option<std::ops::RangeInclusive<Cent>> {
+pub fn papierprobe_limitkorridor(letzter_kurs: Preis) -> Option<std::ops::RangeInclusive<Cent>> {
     let abstand = Grenzen::standard().limit_abstand_bp();
-    let min = letzter_kurs.anteil_bp_auf(depot_kern::BP_GANZ.checked_sub(abstand)?)?;
-    let max = letzter_kurs.anteil_bp_ab(depot_kern::BP_GANZ.checked_add(abstand)?)?;
-    Some(min..=max)
+    let min = letzter_kurs.mal_bp(depot_kern::BP_GANZ.checked_sub(abstand)?, Rundung::Auf)?;
+    let max = letzter_kurs.mal_bp(depot_kern::BP_GANZ.checked_add(abstand)?, Rundung::Ab)?;
+    (letzter_kurs > Preis::NULL && min <= max).then_some(min..=max)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn papierprobe_rundet_nur_den_zulaessigen_cent_korridor_nach_innen() {
+        assert_eq!(
+            papierprobe_limitkorridor(Preis::aus_fein(49_925_000)),
+            Some(Cent(4_943)..=Cent(5_042))
+        );
+        assert_eq!(papierprobe_limitkorridor(Preis::NULL), None);
+        assert_eq!(papierprobe_limitkorridor(Preis::aus_fein(1)), None);
+    }
+
+    #[test]
+    fn kursgrenzen_erkennen_abstand_unterhalb_eines_cents() {
+        let geld = Preis::aus_fein(99_750_000);
+        assert_eq!(
+            kursspanne_passt(geld, Preis::aus_fein(100_250_000)),
+            Some(true)
+        );
+        assert_eq!(
+            kursspanne_passt(geld, Preis::aus_fein(100_250_001)),
+            Some(false)
+        );
+
+        let bezug = Preis::aus_fein(100_000_000);
+        let max_bp = Grenzen::standard().max_kurssprung_bp();
+        for (kurs, passt) in [
+            (115_000_000, true),
+            (115_000_001, false),
+            (85_000_000, true),
+            (84_999_999, false),
+        ] {
+            assert_eq!(
+                kursabstand_passt(Preis::aus_fein(kurs), bezug, max_bp),
+                Some(passt)
+            );
+        }
+    }
 
     #[test]
     fn aktiengrenze_rechnet_den_kaufpuffer_mit() -> Result<(), String> {
