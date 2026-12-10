@@ -188,15 +188,28 @@ pub(super) fn summen(zeilen: &[AccountSummary], konto: &str) {
 pub(super) fn abrechnung(client: &Client, konto: &str) {
     let antwort = abrechnung_abrufen(client, konto);
     let meldung = match &antwort {
-        Ok(meldung) => meldung.as_str(),
+        Ok(befund) => befund.nach_datum.as_str(),
         Err(grund) => grund,
     };
     zeile(&format!(
         "Zusatzabruf {ABRECHNUNG_NACH_DATUM} (EUR): {meldung}"
     ));
+    if let Ok(befund) = antwort {
+        zeile(&format!(
+            "Zusatzabruf SettledCash (Zeilen): EUR {} | BASE {}",
+            passt_zum_start(befund.eur_zeile),
+            passt_zum_start(befund.basis_zeile),
+        ));
+    }
 }
 
-fn abrechnung_abrufen(client: &Client, konto: &str) -> Result<String, &'static str> {
+struct Abrechnungsbefund {
+    nach_datum: String,
+    eur_zeile: bool,
+    basis_zeile: bool,
+}
+
+fn abrechnung_abrufen(client: &Client, konto: &str) -> Result<Abrechnungsbefund, &'static str> {
     let anfragefehler = |e| {
         fehler(true, &e);
         "Anfrage fehlgeschlagen"
@@ -227,9 +240,11 @@ fn abrechnung_abrufen(client: &Client, konto: &str) -> Result<String, &'static s
 fn abrechnung_lesen(
     konto: &str,
     mut naechster: impl FnMut(Duration) -> Option<Result<SubscriptionItem<AccountUpdate>, ibapi::Error>>,
-) -> Result<String, &'static str> {
-    let mut eur = None;
-    let mut basis = false;
+) -> Result<Abrechnungsbefund, &'static str> {
+    let mut datiert_eur = None;
+    let mut datiert_basis = false;
+    let mut eur_zeile = false;
+    let mut basis_zeile = false;
     super::lese_bis(
         |rest| {
             if rest.is_zero() {
@@ -247,31 +262,46 @@ fn abrechnung_lesen(
             if a.key.eq_ignore_ascii_case("AccountReady") && a.value.eq_ignore_ascii_case("false") {
                 return Err("Gateway meldet Konto noch nicht bereit");
             }
-            if a.key.strip_prefix("$LEDGER-").unwrap_or(&a.key) == ABRECHNUNG_NACH_DATUM {
-                if a.account.as_deref() != Some(konto) {
-                    return Err("Kontozuordnung der Antwort fehlt oder weicht ab");
-                }
-                match a.currency.as_str() {
-                    "EUR" => {
-                        if eur.replace(a.value).is_some() {
-                            return Err("EUR-Zeile mehrfach geliefert");
-                        }
+            let tag = a.key.strip_prefix("$LEDGER-").unwrap_or(&a.key);
+            if !matches!(
+                tag,
+                ABRECHNUNG_NACH_DATUM | AccountSummaryTags::SETTLED_CASH
+            ) {
+                return Ok(false);
+            }
+            if a.account.as_deref() != Some(konto) {
+                return Err("Kontozuordnung der Antwort fehlt oder weicht ab");
+            }
+            match (tag, a.currency.as_str()) {
+                (ABRECHNUNG_NACH_DATUM, "EUR") => {
+                    if datiert_eur.replace(a.value).is_some() {
+                        return Err("EUR-Zeile mehrfach geliefert");
                     }
-                    "BASE" => basis = true,
-                    _ => {}
                 }
+                (ABRECHNUNG_NACH_DATUM, "BASE") => datiert_basis = true,
+                (AccountSummaryTags::SETTLED_CASH, "EUR") => eur_zeile = true,
+                (AccountSummaryTags::SETTLED_CASH, "BASE") => basis_zeile = true,
+                _ => {}
             }
             Ok(false)
         },
         true,
     )?;
 
-    let Some(wert) = eur else {
-        return Ok(if basis {
+    Ok(Abrechnungsbefund {
+        nach_datum: abrechnung_nach_datum(datiert_eur.as_deref(), datiert_basis),
+        eur_zeile,
+        basis_zeile,
+    })
+}
+
+fn abrechnung_nach_datum(wert: Option<&str>, basis: bool) -> String {
+    let Some(wert) = wert else {
+        return if basis {
             "fehlt (BASE vorhanden)".into()
         } else {
             "nicht geliefert".into()
-        });
+        };
     };
     if !wert.split(';').all(|eintrag| {
         eintrag.split_once(':').is_some_and(|(datum, betrag)| {
@@ -280,12 +310,9 @@ fn abrechnung_lesen(
                 && dezimal_normalisiert(betrag).is_some()
         })
     }) {
-        return Ok("geliefert, aber das Format ist unbekannt".into());
+        return "geliefert, aber das Format ist unbekannt".into();
     }
-    Ok(format!(
-        "geliefert, Datumseinträge: {}",
-        wert.split(';').count()
-    ))
+    format!("geliefert, Datumseinträge: {}", wert.split(';').count())
 }
 
 pub(super) fn passt_zum_start(passt: bool) -> &'static str {
@@ -308,7 +335,7 @@ mod tests {
 
     fn abrechnungsbefund(
         updates: impl IntoIterator<Item = AccountUpdate>,
-    ) -> Result<String, &'static str> {
+    ) -> Result<Abrechnungsbefund, &'static str> {
         let mut updates = updates.into_iter();
         abrechnung_lesen("DUR1234", |_| {
             updates.next().map(|u| Ok(SubscriptionItem::Data(u)))
@@ -325,11 +352,11 @@ mod tests {
             "20261210:999.90;20261211:999.1234",
         );
         assert_eq!(
-            abrechnungsbefund([basis(), euro, AccountUpdate::End]),
+            abrechnungsbefund([basis(), euro, AccountUpdate::End]).map(|b| b.nach_datum),
             Ok("geliefert, Datumseinträge: 2".into()),
         );
         assert_eq!(
-            abrechnungsbefund([basis(), AccountUpdate::End]),
+            abrechnungsbefund([basis(), AccountUpdate::End]).map(|b| b.nach_datum),
             Ok("fehlt (BASE vorhanden)".into()),
         );
         let mit_praefix = kontowert(
@@ -339,18 +366,48 @@ mod tests {
             "20261210:999.90",
         );
         assert_eq!(
-            abrechnungsbefund([mit_praefix, AccountUpdate::End]),
+            abrechnungsbefund([mit_praefix, AccountUpdate::End]).map(|b| b.nach_datum),
             Ok("geliefert, Datumseinträge: 1".into()),
         );
         assert_eq!(
-            abrechnungsbefund([AccountUpdate::End]),
+            abrechnungsbefund([AccountUpdate::End]).map(|b| b.nach_datum),
             Ok("nicht geliefert".into()),
         );
         let unlesbar = kontowert(ABRECHNUNG_NACH_DATUM, "EUR", "DUR1234", "20261210:");
         assert_eq!(
-            abrechnungsbefund([unlesbar, AccountUpdate::End]),
+            abrechnungsbefund([unlesbar, AccountUpdate::End]).map(|b| b.nach_datum),
             Ok("geliefert, aber das Format ist unbekannt".into()),
         );
+    }
+
+    #[test]
+    fn zusatzabruf_meldet_undatierte_zeilen_getrennt_nach_waehrung() -> Result<(), &'static str> {
+        let basis = || {
+            kontowert(
+                AccountSummaryTags::SETTLED_CASH,
+                "BASE",
+                "DUR1234",
+                "999.90",
+            )
+        };
+        let eur = kontowert("$LEDGER-SettledCash", "EUR", "DUR1234", "1234.56");
+        let datiert = kontowert(ABRECHNUNG_NACH_DATUM, "EUR", "DUR1234", "20261210:999.90");
+        let befund = abrechnungsbefund([basis(), eur, datiert, AccountUpdate::End])?;
+        assert_eq!(befund.nach_datum, "geliefert, Datumseinträge: 1");
+        assert!(befund.eur_zeile && befund.basis_zeile);
+
+        let befund = abrechnungsbefund([basis(), AccountUpdate::End])?;
+        assert_eq!(befund.nach_datum, "nicht geliefert");
+        assert!(!befund.eur_zeile && befund.basis_zeile);
+        assert!(abrechnungsbefund([basis()]).is_err());
+        let fremd = kontowert(
+            AccountSummaryTags::SETTLED_CASH,
+            "EUR",
+            "DUR5678",
+            "1234.56",
+        );
+        assert!(abrechnungsbefund([fremd, AccountUpdate::End]).is_err());
+        Ok(())
     }
 
     #[test]
