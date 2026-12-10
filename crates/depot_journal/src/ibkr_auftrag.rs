@@ -370,6 +370,7 @@ pub enum Brokerausfall {
     VortagesschlussFehlt,
     GeldOderBriefkursFehlt,
     BriefkursAusserhalbLimit,
+    KeinStornolimitUnterGeldkurs,
     FuellprobeUngeklaert,
 }
 
@@ -1316,7 +1317,8 @@ fn brokerausfall(fehler: Brokerausfall) -> Haltgrund {
         Brokerausfall::Unvollstaendig
         | Brokerausfall::VortagesschlussFehlt
         | Brokerausfall::GeldOderBriefkursFehlt
-        | Brokerausfall::BriefkursAusserhalbLimit => Haltgrund::Unvollstaendig,
+        | Brokerausfall::BriefkursAusserhalbLimit
+        | Brokerausfall::KeinStornolimitUnterGeldkurs => Haltgrund::Unvollstaendig,
         Brokerausfall::FuellprobeUngeklaert => Haltgrund::FuellprobeStornoUnbestaetigt,
     }
 }
@@ -1327,6 +1329,9 @@ fn vorpruefungsfehler(fehler: Brokerausfall) -> Pilotfehler {
         Brokerausfall::GeldOderBriefkursFehlt => "Geld- oder Briefkurs fehlt im verzögerten Kurs.",
         Brokerausfall::BriefkursAusserhalbLimit => {
             "Briefkurs außerhalb des erlaubten Limitbereichs. Später erneut versuchen."
+        }
+        Brokerausfall::KeinStornolimitUnterGeldkurs => {
+            "Kein zulässiges Storno-Limit unter dem Geldkurs. Später erneut versuchen."
         }
         _ => "Broker-Vorprüfung fehlt",
     })
@@ -1515,6 +1520,18 @@ mod tests {
         );
         assert_eq!(papierprobe_limitkorridor(Preis::NULL), None);
         assert_eq!(papierprobe_limitkorridor(Preis::aus_fein(1)), None);
+    }
+
+    #[test]
+    fn fehlendes_stornolimit_wird_in_der_vorpruefung_erklaert() {
+        let fehler = Brokerausfall::KeinStornolimitUnterGeldkurs;
+        assert!(matches!(
+            vorpruefungsfehler(fehler),
+            Pilotfehler::Vorpruefung(
+                "Kein zulässiges Storno-Limit unter dem Geldkurs. Später erneut versuchen."
+            )
+        ));
+        assert_eq!(brokerausfall(fehler), Haltgrund::Unvollstaendig);
     }
 
     #[test]

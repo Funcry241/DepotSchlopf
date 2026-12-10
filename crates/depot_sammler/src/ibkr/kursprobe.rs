@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use crate::ibkr_kursbeleg::{Aufnahme, Kontrakt, Meldung, Nachricht, Unbrauchbar, auswerten};
 use depot_journal::bereich::{Bereich, BereichFehler, Papier};
+use depot_kern::ibkr_papier::kursprobe_hinweis;
 use depot_kern::{Boerse, Grenzen, Herkunft, Isin, Zeitpunkt, liste::boerse_von};
 use ibapi::contracts::{
     Contract, ContractDetails, SecurityIdType, SecurityType, tick_types::TickType,
@@ -150,9 +151,13 @@ impl Drop for Aufnahmeordner {
     }
 }
 
-pub fn lesen(wurzel: &Path, isin: Option<&str>) -> ExitCode {
+pub fn lesen(wurzel: &Path, isin: Option<&str>, klartext: bool) -> ExitCode {
     let befund = aufnahme(wurzel, isin).err().unwrap_or(Befund::Ok);
-    println!("[IBKR-Kursprobe] {}", befund.code());
+    let code = befund.code();
+    println!("[IBKR-Kursprobe] {code}");
+    if klartext && let Some(hinweis) = kursprobe_hinweis(code) {
+        eprintln!("{hinweis}");
+    }
     if befund == Befund::Ok {
         ExitCode::SUCCESS
     } else {

@@ -142,7 +142,8 @@ fn programm(wurzel: &Path, paket: &str, args: &[String]) -> ExitCode {
             std::process::id(),
             zeit.as_nanos()
         ));
-        c.env("IBAPI_RAW_CAPTURE_DIR", tap)
+        c.arg("--klartext")
+            .env("IBAPI_RAW_CAPTURE_DIR", tap)
             .env_remove("IBAPI_RECORDING_DIR");
     }
     match c.status() {

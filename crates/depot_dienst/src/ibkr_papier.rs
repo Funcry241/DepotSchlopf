@@ -7,7 +7,7 @@ use depot_journal::bereich::{Bereich, Papier};
 use depot_journal::ibkr_abruf;
 use depot_journal::ibkr_kontobestaetigung::{self, Kontomerkmale};
 use depot_journal::papierkauf::{Jahresrest, Kaufstatus, Sperrart};
-use depot_kern::ibkr_papier::{KONTO_DATEI, kontonummer_gueltig};
+use depot_kern::ibkr_papier::{KONTO_DATEI, kontonummer_gueltig, kursprobe_hinweis};
 use depot_kern::{Cent, Zeitpunkt};
 use depot_lage::html::maskiere;
 
@@ -370,67 +370,11 @@ pub(crate) fn kursprobe_antwort(
 }
 
 fn kursprobe_zeile(zeile: &str) -> Option<Result<(), &'static str>> {
-    let grund = match zeile.strip_prefix("[IBKR-Kursprobe] ")? {
-        "ok" => return Some(Ok(())),
-        "konfiguration" => {
-            "Die Papierkonfiguration konnte nicht gelesen werden. Prüfe das gespeicherte Papierkonto und seinen Datenordner."
-        }
-        "papierkonto-ungueltig" => {
-            "Das gespeicherte Papierkonto ist ungültig. Speichere die Papierkontonummer erneut."
-        }
-        "kontraktdatei-fehlt" => {
-            "Die Datei daten/ibkr-papier/<Papierkonto>/kontrakte.txt fehlt. Prüfe den Ordner des aktiven Papierkontos."
-        }
-        "kontraktdatei-unlesbar" => {
-            "kontrakte.txt lässt sich nicht lesen. Prüfe die Leserechte und speichere die Datei als UTF-8."
-        }
-        "kontraktdatei-ungueltig" => {
-            "kontrakte.txt ist ungültig. Verwende je Wert eine Zeile mit positiver Kontrakt-ID und gültiger ISIN aus dem Langfristprofil, getrennt durch ein Leerzeichen. Jede ID und jede ISIN darf einmal vorkommen."
-        }
-        "xetra-zuordnung-fehlt" => "In kontrakte.txt ist kein Xetra-Wert zugeordnet.",
-        "xetra-auswahl-nicht-zugeordnet" => {
-            "Die gewählte ISIN ist in kontrakte.txt keinem Xetra-Kontrakt zugeordnet."
-        }
-        "gateway" => {
-            "Die Verbindung zum Papier-Gateway ist fehlgeschlagen. Prüfe die Anmeldung im Papiermodus und den API-Port 4002."
-        }
-        "gateway-kontoliste" => {
-            "Das Gateway ist verbunden. Die Liste der angemeldeten Konten konnte nicht gelesen werden. Prüfe die Anmeldung im Papiermodus."
-        }
-        "gateway-konto" => {
-            "Das Gateway meldet eine unpassende Kontoliste. Gleiche die Anmeldung im Papier-Gateway mit dem gespeicherten Papierkonto ab."
-        }
-        "kontrakt" => {
-            "IBKR konnte den Xetra-Kontrakt in EUR nicht eindeutig bestätigen. Prüfe Kontrakt-ID und ISIN in kontrakte.txt."
-        }
-        "snapshot-frist" => {
-            "Der Snapshot wurde nicht rechtzeitig abgeschlossen. Prüfe die Gateway-Verbindung und wiederhole die Probe während des Xetra-Handels."
-        }
-        "berechtigung" => {
-            "IBKR hat den Marktdatenabruf abgelehnt. Prüfe die Marktdatenberechtigung des Papierzugangs."
-        }
-        "verbindung" => {
-            "Die Gateway-Verbindung ist während der Kursprobe abgebrochen. Warte, bis das Gateway wieder verbunden ist."
-        }
-        "rohbeleg" => {
-            "Der Rohbeleg konnte nicht gesichert werden. Prüfe den Schreibzugriff auf den Projekt- und den temporären Ordner."
-        }
-        "marktdatentyp" => {
-            "IBKR hat keine verzögerten Marktdaten bestätigt. Prüfe die Marktdatenberechtigung des Papierzugangs."
-        }
-        "preis" => {
-            "Der letzte verzögerte Preis fehlt oder ist ungültig. Wiederhole die Probe während des fortlaufenden Xetra-Handels."
-        }
-        "handelszeit" => {
-            "Die Handelszeit fehlt oder ist ungültig. Wiederhole die Probe während des fortlaufenden Xetra-Handels."
-        }
-        "zu-alt" => {
-            "Der verzögerte Kurs ist älter als 20 Minuten. Wiederhole die Probe während des fortlaufenden Xetra-Handels."
-        }
-        "antwort" => "Der Snapshot ist unvollständig oder widersprüchlich.",
-        _ => return None,
-    };
-    Some(Err(grund))
+    let code = zeile.strip_prefix("[IBKR-Kursprobe] ")?;
+    if code == "ok" {
+        return Some(Ok(()));
+    }
+    kursprobe_hinweis(code).map(Err)
 }
 
 pub(crate) fn status(d: &Dienst) -> String {
