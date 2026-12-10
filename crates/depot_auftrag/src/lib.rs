@@ -22,7 +22,7 @@ use depot_journal::bereich::{Bereich, Papier};
 use depot_journal::ibkr_auftrag::{
     Brokerausfall, Brokerorder, EigenerStornoversuch, EuroTageslimit, Fuellversuch, Kontrakt,
     Papierbroker, Papierpilot, Papiersender, Pilotabfrage, Pilotfehler, StornoAntwort,
-    StornoKennung, Suche, Vorpruefung,
+    StornoKennung, Suche, Vorpruefung, papierprobe_limitkorridor,
 };
 use depot_journal::{AuftragsZustand, KontoStatus};
 use depot_kern::{Cent, Isin, Preis};
@@ -50,7 +50,14 @@ impl Probe {
     fn pruefe_limit(self, limit: Cent, kontrakt: &Kontrakt) -> Result<(), Brokerausfall> {
         let limit = Preis::aus_cent(limit).ok_or(Brokerausfall::Unvollstaendig)?;
         let passt = match self {
-            Self::Storno => limit < kontrakt.geld,
+            Self::Storno => {
+                let minimum = papierprobe_limitkorridor(kontrakt.letzter_kurs)
+                    .and_then(|korridor| Preis::aus_cent(*korridor.start()));
+                if minimum.is_some_and(|minimum| kontrakt.geld <= minimum) {
+                    return Err(Brokerausfall::KeinStornolimitUnterGeldkurs);
+                }
+                limit < kontrakt.geld
+            }
             Self::Fuellung => {
                 if !kontrakt.brief_im_limitkorridor() {
                     return Err(Brokerausfall::BriefkursAusserhalbLimit);
@@ -255,6 +262,7 @@ fn fehlender_broker(fehler: Brokerausfall) -> Pilotfehler {
         Brokerausfall::KeineAntwort => depot_journal::ibkr_auftrag::Haltgrund::KeineAntwort,
         Brokerausfall::Unvollstaendig
         | Brokerausfall::BriefkursAusserhalbLimit
+        | Brokerausfall::KeinStornolimitUnterGeldkurs
         | Brokerausfall::VortagesschlussFehlt
         | Brokerausfall::GeldOderBriefkursFehlt
         | Brokerausfall::FuellprobeUngeklaert => {
@@ -399,6 +407,27 @@ mod tests {
         assert_eq!(
             Probe::Fuellung.pruefe_limit(Cent(5_042), &kontrakt),
             Err(Brokerausfall::BriefkursAusserhalbLimit)
+        );
+
+        // Das kleinste zulässige Cent-Limit liegt bei 49,43 Euro.
+        kontrakt.brief = Preis::aus_fein(49_435_000);
+        let kein_limit = Err(Brokerausfall::KeinStornolimitUnterGeldkurs);
+        kontrakt.geld = Preis::aus_fein(49_430_000);
+        assert_eq!(
+            Probe::Storno.pruefe_limit(Cent(4_942), &kontrakt),
+            kein_limit
+        );
+        for (geld, erwartet) in [
+            (49_429_999, kein_limit),
+            (49_430_000, kein_limit),
+            (49_430_001, Ok(())),
+        ] {
+            kontrakt.geld = Preis::aus_fein(geld);
+            assert_eq!(Probe::Storno.pruefe_limit(Cent(4_943), &kontrakt), erwartet);
+        }
+        assert_eq!(
+            Probe::Storno.pruefe_limit(Cent(4_944), &kontrakt),
+            Err(daten)
         );
         Ok(())
     }

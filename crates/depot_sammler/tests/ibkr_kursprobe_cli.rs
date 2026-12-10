@@ -23,18 +23,29 @@ impl Testwurzel {
         Ok(wurzel)
     }
 
-    fn pruefe_befund(&self, isin: Option<&str>, befund: &str) -> io::Result<()> {
-        let ergebnis = Command::new(env!("CARGO_BIN_EXE_depot_sammler"))
-            .args(["ibkr", "papier", "kursprobe"])
-            .args(isin)
-            .current_dir(&self.0)
-            .output()?;
-        assert_eq!(ergebnis.status.code(), Some(1));
-        assert_eq!(
-            ergebnis.stdout,
-            format!("[IBKR-Kursprobe] {befund}\n").as_bytes()
-        );
-        assert!(ergebnis.stderr.is_empty());
+    fn pruefe_befund(&self, isin: Option<&str>, befund: &str, hinweis: &str) -> io::Result<()> {
+        for klartext in [false, true] {
+            let ergebnis = Command::new(env!("CARGO_BIN_EXE_depot_sammler"))
+                .args(["ibkr", "papier", "kursprobe"])
+                .args(isin)
+                .args(klartext.then_some("--klartext"))
+                .current_dir(&self.0)
+                .output()?;
+            assert_eq!(ergebnis.status.code(), Some(1));
+            assert_eq!(
+                ergebnis.stdout,
+                format!("[IBKR-Kursprobe] {befund}\n").as_bytes()
+            );
+            let text = String::from_utf8_lossy(&ergebnis.stderr);
+            if klartext {
+                assert!(text.contains(hinweis));
+                assert_eq!(text.lines().count(), 1);
+                assert!(!text.contains("DU12345"));
+                assert!(!text.contains("U54321"));
+            } else {
+                assert!(text.is_empty());
+            }
+        }
         Ok(())
     }
 }
@@ -49,7 +60,7 @@ impl Drop for Testwurzel {
 fn kursprobe_ohne_papierkonto_meldet_einen_festen_befund() -> io::Result<()> {
     let wurzel = Testwurzel::neu()?;
 
-    wurzel.pruefe_befund(None, "konfiguration")?;
+    wurzel.pruefe_befund(None, "konfiguration", "Die Papierkonfiguration")?;
     assert!(!wurzel.0.join("daten").exists());
     Ok(())
 }
@@ -64,22 +75,46 @@ fn kursprobe_unterscheidet_lokale_konto_und_kontraktfehler() -> io::Result<()> {
     fs::create_dir_all(&konto)?;
 
     fs::write(&vorgabe, b"U54321\n")?;
-    wurzel.pruefe_befund(None, "papierkonto-ungueltig")?;
+    wurzel.pruefe_befund(
+        None,
+        "papierkonto-ungueltig",
+        "Das gespeicherte Papierkonto ist ungültig.",
+    )?;
 
     fs::write(&vorgabe, b"DU12345\n")?;
-    wurzel.pruefe_befund(None, "kontraktdatei-fehlt")?;
+    wurzel.pruefe_befund(
+        None,
+        "kontraktdatei-fehlt",
+        "daten/ibkr-papier/<Papierkonto>/kontrakte.txt fehlt.",
+    )?;
 
     fs::write(&kontrakte, [0xff])?;
-    wurzel.pruefe_befund(None, "kontraktdatei-unlesbar")?;
+    wurzel.pruefe_befund(
+        None,
+        "kontraktdatei-unlesbar",
+        "kontrakte.txt ist nicht lesbar.",
+    )?;
 
     fs::write(&kontrakte, b"123 DE0007164600\n124 DE0007164600\n")?;
-    wurzel.pruefe_befund(None, "kontraktdatei-ungueltig")?;
+    wurzel.pruefe_befund(
+        None,
+        "kontraktdatei-ungueltig",
+        "kontrakte.txt ist ungültig. Je Zeile: positive Kontrakt-ID und ISIN",
+    )?;
 
     fs::write(&kontrakte, b"\n")?;
-    wurzel.pruefe_befund(None, "xetra-zuordnung-fehlt")?;
+    wurzel.pruefe_befund(
+        None,
+        "xetra-zuordnung-fehlt",
+        "In kontrakte.txt fehlt eine Zuordnung für einen Xetra-Wert.",
+    )?;
 
     fs::write(&kontrakte, b"123 DE0007164600\n")?;
-    wurzel.pruefe_befund(Some("DE0008404005"), "xetra-auswahl-nicht-zugeordnet")?;
+    wurzel.pruefe_befund(
+        Some("DE0008404005"),
+        "xetra-auswahl-nicht-zugeordnet",
+        "Die gewählte ISIN ist in kontrakte.txt keinem Xetra-Kontrakt zugeordnet.",
+    )?;
     assert!(!daten.join("roh").exists());
     Ok(())
 }

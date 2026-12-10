@@ -721,8 +721,14 @@ fn main() -> ExitCode {
         ["ibkr", "echt", "prüfen" | "pruefen"] => ibkr::identitaet::ausfuehren(&wurzel),
         ["ibkr", "papier"] => ibkr::zeige_papier(&wurzel),
         ["ibkr", "papier", "prüfen" | "pruefen"] => ibkr::pruefe_papier(&wurzel),
-        ["ibkr", "papier", "kursprobe"] => ibkr::kursprobe::lesen(&wurzel, None),
-        ["ibkr", "papier", "kursprobe", isin] => ibkr::kursprobe::lesen(&wurzel, Some(isin)),
+        ["ibkr", "papier", "kursprobe"] => ibkr::kursprobe::lesen(&wurzel, None, false),
+        ["ibkr", "papier", "kursprobe", "--klartext"] => {
+            ibkr::kursprobe::lesen(&wurzel, None, true)
+        }
+        ["ibkr", "papier", "kursprobe", isin] => ibkr::kursprobe::lesen(&wurzel, Some(isin), false),
+        ["ibkr", "papier", "kursprobe", isin, "--klartext"] => {
+            ibkr::kursprobe::lesen(&wurzel, Some(isin), true)
+        }
         ["ibkr", "papier", "probe-stand"] => ibkr::pilotstand::lesen(&wurzel),
         ["ibkr", "papier", "probe-abgleichen"] => ibkr::pilotstand::abgleichen(&wurzel),
         ["ibkr", "neustart-vorschau"] => ibkr::abgleich::neustart(&wurzel, None),
