@@ -740,9 +740,11 @@ impl Profilkopf {
             }),
         };
         let halt = match self.profil {
-            Betriebsprofil::Papiergeld => "<a href=\"/papier/#bereichshalt\">Handel anhalten</a>",
+            Betriebsprofil::Papiergeld => {
+                "<a class=\"haltklappe\" href=\"/papier/#bereichshalt\">Handel anhalten</a>"
+            }
             Betriebsprofil::Echtgeld if self.konto.is_some() => {
-                "<a href=\"/echt/#bereichshalt\">Handel anhalten</a>"
+                "<a class=\"haltklappe\" href=\"/echt/#bereichshalt\">Handel anhalten</a>"
             }
             Betriebsprofil::Echtgeld => "",
         };
@@ -946,9 +948,9 @@ fn rahmen_mit_kopf(
          Fenster geschlossen hast, starte DepotSchlopf.cmd erneut.</div>\
          <p id=\"neuverbinden\" hidden><a id=\"neuverbinden-link\" class=\"aktion\" href=\"/einrichtung\">Einrichtung neu laden</a> · Prüfe deine Eingaben vorher. Beim Verlassen fragt dein Browser wegen ungespeicherter Änderungen nach.</p><main>\
          <div id=\"update-hinweis\" data-teil=\"/teil/update-hinweis\" role=\"status\" aria-live=\"polite\">{update}</div>\
-         <header class=\"seitenkopf\">{profilwahl}\
-         <nav aria-label=\"Hauptnavigation\">\
+         <header class=\"seitenkopf\"><div class=\"kopfrahmen\">\
          <div class=\"nav-kopf\"><{marken_tag} class=\"nav-marke\">{herz}<a class=\"nav-logo\" href=\"/\" aria-label=\"DepotSchlopf – Startseite\">DepotSchlopf</a></{marken_tag}><div class=\"nav-status\">{figuren}{version}</div></div>\
+         {profilwahl}</div><nav aria-label=\"Hauptnavigation\">\
          {statuspanel}<div class=\"nav-seiten\">{links}</div></nav></header>\
          <p class=\"leise\">Lass das schwarze DepotSchlopf-Fenster offen, damit DepotSchlopf läuft. \
          Du kannst es minimieren.</p>"
@@ -3539,16 +3541,37 @@ mod speicherleiste_tests {
         let kopfzeile = |pfad| -> Result<String, &'static str> {
             let profil = Profilkopf::neu(Betriebsprofil::Papiergeld, None);
             let seite = super::rahmen(pfad, None, None, "", None, (profil, "", ""), ("", ""));
-            let (_, nav) = seite
-                .split_once("<nav aria-label=\"Hauptnavigation\">")
-                .ok_or("Hauptnavigation fehlt")?;
+            let (_, rahmen) = seite
+                .split_once("<header class=\"seitenkopf\"><div class=\"kopfrahmen\">")
+                .ok_or("Kopfrahmen fehlt")?;
+            let (kopf, rest) = rahmen
+                .split_once("</div></div>")
+                .ok_or("Zeile 1 ist offen")?;
+            let (zeile2, nav) = rest
+                .split_once("</div><nav aria-label=\"Hauptnavigation\">")
+                .ok_or("Hauptnavigation folgt nicht auf den Kopfrahmen")?;
+            assert!(
+                zeile2.starts_with("<div class=\"profilkopf\">")
+                    || zeile2 == "<p class=\"gemeinsam-kopf\">Gemeinsam</p>",
+                "{zeile2}"
+            );
             let (nav, _) = nav
                 .split_once("</nav>")
                 .ok_or("Hauptnavigation ist offen")?;
-            let (kopf, panel) = nav
-                .split_once("<section id=\"statuspanel\"")
-                .ok_or("Statuspanel fehlt")?;
-            assert!(panel.contains("</section><div class=\"nav-seiten\">"));
+            assert!(nav.starts_with("<section id=\"statuspanel\""));
+            assert!(nav.contains("</section><div class=\"nav-seiten\">"));
+            let bereich = usize::from(zeile2.starts_with("<div class=\"profilkopf\">"));
+            for (teil, anzahl) in [
+                ("class=\"kopfrahmen\"", 1),
+                ("class=\"nav-logo\"", 1),
+                ("id=\"kopffiguren\"", 1),
+                ("<span class=\"version leise\">", 1),
+                ("class=\"profilkopf\"", bereich),
+                ("class=\"profilkonto\"", bereich),
+                ("class=\"haltklappe\"", bereich),
+            ] {
+                assert_eq!(seite.matches(teil).count(), anzahl, "{teil}");
+            }
             assert!(kopf.contains("id=\"herz\""));
             assert!(kopf.contains("id=\"kopffiguren\""));
             assert!(kopf.contains("class=\"nav-logo\" href=\"/\""));
