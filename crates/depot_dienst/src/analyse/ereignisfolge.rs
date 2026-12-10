@@ -295,7 +295,10 @@ mod tests {
                 .and_then(|i| u64::try_from(i.saturating_add(2)).ok())
                 .ok_or("Journalzeile fehlt")?;
             let tag = innerhalb.frankfurt_tag().ok_or("Exporttag fehlt")?;
+            // Windows sperrt die Journaldatei, solange das Journal offen ist.
+            drop(j);
             let original = fs::read_to_string(&pfad).map_err(|e| e.to_string())?;
+            let j = Journal::oeffnen(&pfad).map_err(fehler)?;
             let aus = jsonl(
                 j.stand(),
                 j.eintraege(),
