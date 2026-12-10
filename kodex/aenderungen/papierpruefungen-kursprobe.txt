@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Die IBKR-Kursprobe in den Papierprüfungen zeigen und Fehler gezielt erklären.
+pfade:
+crates/depot_dienst/src/ibkr_papier.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/ibkr_papier.rs
+crates/depot_sammler/src/ibkr/kursprobe.rs
+crates/depot_sammler/tests/ibkr_kursprobe_cli.rs
+docs/d3-abnahmeliste.md

@@ -72,6 +72,7 @@ pub(crate) fn auftrag_knopf(
     };
     let id = match art {
         Art::IbkrAbgleich => " id=\"papierabgleich-starten\"",
+        Art::IbkrKursprobe => " id=\"ibkr-kursprobe-starten\"",
         Art::IbkrNeustartVorschau => " id=\"papierabgleich-bestand-pruefen\"",
         _ => "",
     };

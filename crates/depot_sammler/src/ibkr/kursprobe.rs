@@ -4,12 +4,13 @@ mod rohdaten;
 
 use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
 use crate::ibkr_kursbeleg::{Aufnahme, Kontrakt, Meldung, Nachricht, Unbrauchbar, auswerten};
-use depot_journal::bereich::{Bereich, Papier};
+use depot_journal::bereich::{Bereich, BereichFehler, Papier};
 use depot_kern::{Boerse, Grenzen, Herkunft, Isin, Zeitpunkt, liste::boerse_von};
 use ibapi::contracts::{
     Contract, ContractDetails, SecurityIdType, SecurityType, tick_types::TickType,
@@ -25,7 +26,15 @@ const TEMP_VORSILBE: &str = "depotschlopf-kursprobe-";
 enum Befund {
     Ok,
     Konfiguration,
+    PapierkontoUngueltig,
+    KontraktdateiFehlt,
+    KontraktdateiUnlesbar,
+    KontraktdateiUngueltig,
+    XetraZuordnungFehlt,
+    XetraAuswahlNichtZugeordnet,
     Gateway,
+    GatewayKontoliste,
+    GatewayKonto,
     Kontrakt,
     SnapshotFrist,
     Berechtigung,
@@ -43,7 +52,15 @@ impl Befund {
         match self {
             Self::Ok => "ok",
             Self::Konfiguration => "konfiguration",
+            Self::PapierkontoUngueltig => "papierkonto-ungueltig",
+            Self::KontraktdateiFehlt => "kontraktdatei-fehlt",
+            Self::KontraktdateiUnlesbar => "kontraktdatei-unlesbar",
+            Self::KontraktdateiUngueltig => "kontraktdatei-ungueltig",
+            Self::XetraZuordnungFehlt => "xetra-zuordnung-fehlt",
+            Self::XetraAuswahlNichtZugeordnet => "xetra-auswahl-nicht-zugeordnet",
             Self::Gateway => "gateway",
+            Self::GatewayKontoliste => "gateway-kontoliste",
+            Self::GatewayKonto => "gateway-konto",
             Self::Kontrakt => "kontrakt",
             Self::SnapshotFrist => "snapshot-frist",
             Self::Berechtigung => "berechtigung",
@@ -149,14 +166,22 @@ fn waehle(kontrakte: BTreeMap<i32, Isin>, isin: Option<&str>) -> Result<(i32, Is
         .filter(|(_, wert)| boerse_von(wert) == Some(Boerse::Xetra))
         .filter(|(_, wert)| isin.is_none_or(|wahl| wahl == wert.als_str()))
         .min_by(|(_, links), (_, rechts)| links.cmp(rechts))
-        .ok_or(Befund::Kontrakt)
+        .ok_or(if isin.is_some() {
+            Befund::XetraAuswahlNichtZugeordnet
+        } else {
+            Befund::XetraZuordnungFehlt
+        })
 }
 
 fn konfiguration(
     wurzel: &Path,
     isin: Option<&str>,
 ) -> Result<(Bereich<Papier>, i32, Isin), Befund> {
-    let papier = super::papierbereich(wurzel).map_err(|_| Befund::Konfiguration)?;
+    let papier =
+        Bereich::<Papier>::laden(&wurzel.join("daten")).map_err(|fehler| match fehler {
+            BereichFehler::Kontonummer => Befund::PapierkontoUngueltig,
+            _ => Befund::Konfiguration,
+        })?;
     let kontrakte = konfigurierte_kontrakte(&papier)?;
     let (id, isin) = waehle(kontrakte, isin)?;
     Ok((papier, id, isin))
@@ -168,8 +193,11 @@ fn konfigurierte_kontrakte(papier: &Bereich<Papier>) -> Result<BTreeMap<i32, Isi
         .join("ibkr-papier")
         .join(papier.konto())
         .join("kontrakte.txt");
-    let text = fs::read_to_string(pfad).map_err(|_| Befund::Konfiguration)?;
-    super::abgleich::kontrakte(&text).map_err(|_| Befund::Konfiguration)
+    let text = fs::read_to_string(pfad).map_err(|fehler| match fehler.kind() {
+        ErrorKind::NotFound => Befund::KontraktdateiFehlt,
+        _ => Befund::KontraktdateiUnlesbar,
+    })?;
+    super::abgleich::kontrakte(&text).map_err(|_| Befund::KontraktdateiUngueltig)
 }
 
 fn identischer_kontrakt(antwort: &ContractDetails, id: i32, isin: &Isin) -> bool {
@@ -349,6 +377,15 @@ fn snapshot(client: &Client, kontrakt: &Contract) -> Result<AbgeschlosseneAufnah
     }
 }
 
+fn gatewaykonto_pruefen(client: &Client, papier: &Bereich<Papier>) -> Result<(), Befund> {
+    super::pilotstand::exakt_papierkonto(client, papier).map_err(|grund| match grund {
+        super::KONTOLISTE_VERBINDUNG => Befund::Verbindung,
+        _ if !client.is_connected() => Befund::Verbindung,
+        super::KONTO_NICHT_PASSEND => Befund::GatewayKonto,
+        _ => Befund::GatewayKontoliste,
+    })
+}
+
 fn aufnahme(wurzel: &Path, isin: Option<&str>) -> Result<(), Befund> {
     let (papier, id, isin) = konfiguration(wurzel, isin)?;
     let tap = Aufnahmeordner::neu()?;
@@ -358,10 +395,10 @@ fn aufnahme(wurzel: &Path, isin: Option<&str>) -> Result<(), Befund> {
         .max_reconnect_attempts(0)
         .connect_with_notice_stream()
         .map_err(|_| Befund::Gateway)?;
-    super::pilotstand::exakt_papierkonto(&client, &papier).map_err(|_| Befund::Gateway)?;
+    gatewaykonto_pruefen(&client, &papier)?;
     let kontrakt = kontrakt_lesen(&client, id, &isin)?;
     let daten = snapshot(&client, &kontrakt)?;
-    super::pilotstand::exakt_papierkonto(&client, &papier).map_err(|_| Befund::Gateway)?;
+    gatewaykonto_pruefen(&client, &papier)?;
     if !client.is_connected()
         || std::iter::from_fn(|| hinweise.try_next())
             .any(|hinweis| super::ausfuehrungen::verbindung_unterbrochen(hinweis.code))
@@ -545,7 +582,11 @@ mod tests {
         );
         assert!(matches!(
             waehle(karte, Some("US0378331005")),
-            Err(Befund::Kontrakt)
+            Err(Befund::XetraAuswahlNichtZugeordnet)
+        ));
+        assert!(matches!(
+            waehle(BTreeMap::new(), None),
+            Err(Befund::XetraZuordnungFehlt)
         ));
         Ok(())
     }
