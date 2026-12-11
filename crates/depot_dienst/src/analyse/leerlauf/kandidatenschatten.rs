@@ -1,5 +1,6 @@
 mod kaufthesen;
 mod kosten;
+mod positionen;
 mod rollen;
 
 use std::collections::BTreeSet;
@@ -142,6 +143,7 @@ pub(super) fn bericht(
     rollen::bericht(text, stand, &zeilen, zeitraum);
     kosten::bericht(text, stand, zeitraum);
     kaufthesen::bericht(text, stand, zeitraum, jetzt);
+    positionen::bericht(text, stand, zeitraum, jetzt);
     if zeilen.is_empty() {
         text.push_str("Im Zeitraum liegen noch keine strukturiert erfassten Kaufkandidaten vor.\n");
     } else {

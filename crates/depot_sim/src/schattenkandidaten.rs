@@ -27,6 +27,7 @@ const PHASE: &str = "Schattenphase";
 const SIGNAL: &str = "Schattensignal";
 const KAUFTHESE: &str = "Schattenkaufthese";
 const KAUFTHESEN_GEFRAGT: &str = "Schattenkaufthesen gefragt";
+const KAUFQUELLE: &str = "Schattenkaufquelle";
 
 /// Ein Kandidat pro Topf, Beratung und Wert in der Erstmeinung.
 pub type Kandidatenkennung = (Datum, usize, TopfId, Isin);
@@ -266,6 +267,25 @@ pub fn kaufthesen(stand: &Stand) -> BTreeMap<Kandidatenkennung, Kaufthese> {
     thesen
 }
 
+pub(crate) fn kaufquellen(stand: &Stand) -> BTreeMap<Kandidatenkennung, String> {
+    let mut quellen = BTreeMap::new();
+    for (tag, _, text) in stand
+        .begruendungen()
+        .iter()
+        .filter(|(_, wer, _)| wer == KAUFQUELLE)
+    {
+        if let Some((kennung, quelle)) = lies_kaufkennung(*tag, text)
+            && quelle
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !quelle.is_empty()
+        {
+            quellen.entry(kennung).or_insert_with(|| quelle.to_owned());
+        }
+    }
+    quellen
+}
+
 pub fn kaufthesen_gefragt(stand: &Stand) -> BTreeSet<(Datum, usize, TopfId)> {
     stand
         .begruendungen()
@@ -287,6 +307,12 @@ pub fn kaufthesen_gefragt(stand: &Stand) -> BTreeSet<(Datum, usize, TopfId)> {
 }
 
 fn lies_kaufthese(tag: Datum, text: &str) -> Option<(Kandidatenkennung, Kaufthese)> {
+    let (kennung, json) = lies_kaufkennung(tag, text)?;
+    let these = Kaufthese::lies(&depot_kern::json::lies(json).ok()?)?;
+    Some((kennung, these))
+}
+
+fn lies_kaufkennung(tag: Datum, text: &str) -> Option<(Kandidatenkennung, &str)> {
     let mut felder = text.splitn(5, ' ');
     if felder.next()? != "v1" {
         return None;
@@ -294,8 +320,37 @@ fn lies_kaufthese(tag: Datum, text: &str) -> Option<(Kandidatenkennung, Kaufthes
     let lauf = felder.next()?.parse().ok()?;
     let topf = lies_topf(felder.next()?)?;
     let isin = Isin::neu(felder.next()?).ok()?;
-    let these = Kaufthese::lies(&depot_kern::json::lies(felder.next()?).ok()?)?;
-    Some(((tag, lauf, topf, isin), these))
+    Some(((tag, lauf, topf, isin), felder.next()?))
+}
+
+fn kaufquelle(
+    stand: &Stand,
+    z: &Zyklus<'_>,
+    vorschlag: &Vorschlag,
+    k: &Kandidat,
+) -> Option<String> {
+    let [nummer] = vorschlag.belege.get(&k.isin)?.as_slice() else {
+        return None;
+    };
+    let index = nummer.checked_sub(1)?;
+    let frage = z.tag.ereignisse.get(index)?;
+    crate::belegrang::journalnummer(stand, z.tag.datum, index, frage)?;
+    let zeit = k.bereit_ab?;
+    let mut quellen = stand
+        .nachrichten()
+        .iter()
+        .rev()
+        .filter(|n| n.abruf() <= zeit)
+        .filter(|n| {
+            crate::papiertag::nachricht_ohne_markierung(n.zeit(), n.quelle(), n.text())
+                .is_some_and(|wortlaut| frage.starts_with(&wortlaut))
+        })
+        .filter(|n| crate::papiertag::nachricht_text(n).as_ref() == Some(frage))
+        .map(depot_journal::NachrichtBeleg::quelle);
+    let quelle = quellen.next()?;
+    quellen
+        .all(|weitere| weitere == quelle)
+        .then(|| quelle.to_owned())
 }
 
 pub(crate) fn belege_erstmeinung(
@@ -328,16 +383,19 @@ pub(crate) fn belege_erstmeinung(
         .filter(|k| k.lauf == Some(lauf) && k.topf == topf && k.phase == Phase::Erstmeinung)
         .filter_map(|k| {
             let these = thesen.get(&k.isin)?;
-            Some(format!(
-                "v1 {lauf} {} {} {}",
-                topf_text(topf),
-                k.isin,
-                these.als_json()
+            let kopf = format!("v1 {lauf} {} {}", topf_text(topf), k.isin);
+            let quelle = vorschlag.and_then(|v| kaufquelle(j.stand(), z, v, &k));
+            Some((
+                format!("{kopf} {}", these.als_json()),
+                quelle.map(|q| format!("{kopf} {q}")),
             ))
         })
         .collect();
-    for beleg in belege {
+    for (beleg, quelle) in belege {
         j.begruende(datum, KAUFTHESE, &beleg).map_err(journal)?;
+        if let Some(quelle) = quelle {
+            j.begruende(datum, KAUFQUELLE, &quelle).map_err(journal)?;
+        }
     }
     j.begruende(
         datum,
@@ -472,7 +530,7 @@ fn laufbeleg(j: &mut Journal, tag: Datum, lauf: usize, art: &str) -> Result<(), 
         .map_err(journal)
 }
 
-fn laufkennung(stand: &Stand, datum: Datum) -> Option<usize> {
+pub(crate) fn laufkennung(stand: &Stand, datum: Datum) -> Option<usize> {
     let (_, _, text) = stand
         .begruendungen()
         .iter()
@@ -662,10 +720,11 @@ mod tests {
             .map_err(|e| format!("{e:?}"))?;
         let kurse =
             Kurse::neu(stand, vec![(telekom.clone(), kurs)]).map_err(|e| format!("{e:?}"))?;
+        let melde = testmeldung(stand)?;
         let tag = Tag {
             datum: tag,
             kurse,
-            ereignisse: Vec::new(),
+            ereignisse: vec![crate::papiertag::nachricht_text(&melde).ok_or("Meldung")?],
         };
         let topf = Topf::neu(TopfId::B, Cent(500_000)).map_err(|e| format!("{e:?}"))?;
         let vorschlag = Vorschlag {
@@ -682,7 +741,7 @@ mod tests {
                 telekom.clone(),
                 "[Kursbewegung][Ausstieg +150bp 5 HANDELSTAGE] These".into(),
             )]),
-            belege: BTreeMap::new(),
+            belege: BTreeMap::from([(telekom.clone(), vec![1])]),
         };
         let uhr = || Some(bereit);
         let grenzen = Grenzen::standard();
@@ -711,6 +770,7 @@ mod tests {
             Journal::einrichten(&pfad).map_err(fehler)?;
             let mut j = Journal::oeffnen(&pfad).map_err(fehler)?;
             j.setze_topf(&topf).map_err(fehler)?;
+            belege_testmeldung(&mut j, &tag, &melde)?;
             let lauf = beginne(&mut j, &zyklus).map_err(|e| format!("{e:?}"))?;
             belege_erstmeinung(
                 &mut j,
@@ -803,6 +863,29 @@ mod tests {
         )])
     }
 
+    fn testmeldung(zeit: Zeitpunkt) -> Result<depot_journal::NachrichtBeleg, String> {
+        depot_journal::NachrichtBeleg::neu(
+            "test-quelle",
+            zeit,
+            b"quelle",
+            zeit,
+            "Telekom hebt Ausblick",
+        )
+    }
+
+    fn belege_testmeldung(
+        j: &mut Journal,
+        tag: &Tag,
+        melde: &depot_journal::NachrichtBeleg,
+    ) -> Result<(), String> {
+        j.belege_nachricht(melde).map_err(|e| format!("{e:?}"))?;
+        for ereignis in &tag.ereignisse {
+            j.beobachte(tag.datum, ereignis)
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        Ok(())
+    }
+
     fn pruefe_thesenbeleg(
         stand: &Stand,
         erster: &Kandidat,
@@ -815,6 +898,12 @@ mod tests {
         let belegt =
             kaufthesen(stand).remove(&(erster.tag, lauf, erster.topf, erster.isin.clone()));
         assert_eq!(belegt, erwartet);
+        assert_eq!(
+            kaufquellen(stand)
+                .get(&(erster.tag, lauf, erster.topf, erster.isin.clone()))
+                .map(String::as_str),
+            Some("test-quelle")
+        );
         let zeilen = kaufthesen_auswertung(stand, erster.tag, erster.tag, bereit);
         let z = zeilen
             .iter()

@@ -1,0 +1,12 @@
+klasse: Funktion
+zweck: Halten und Verkaufen im Papierjournal vergleichen und aus zurechenbaren Kaufideen Quellengewichte für die Schattenauswertung bilden
+pfade:
+crates/depot_berater/src/frage.rs
+crates/depot_dienst/src/analyse/leerlauf/kandidatenschatten.rs
+crates/depot_dienst/src/analyse/leerlauf/kandidatenschatten/kaufthesen.rs
+crates/depot_dienst/src/analyse/leerlauf/kandidatenschatten/positionen.rs
+crates/depot_sim/src/kandidatenschatten.rs
+crates/depot_sim/src/kandidatenschatten/positionen.rs
+crates/depot_sim/src/kandidatenschatten/quellen.rs
+crates/depot_sim/src/lauf.rs
+crates/depot_sim/src/schattenkandidaten.rs

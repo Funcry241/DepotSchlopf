@@ -1201,6 +1201,7 @@ fn frage(
                 antwort.vorschlag.as_ref(),
                 frager.kaufthesen(),
             )?;
+            crate::kandidatenschatten::positionen::belege(j, z, lage, &antwort)?;
         }
         crate::ausgelassen::belege_ausgelassene(j, z, lage, &mut antwort.vorschlag, name(wer))?;
         if let Some(v) = &antwort.vorschlag {
