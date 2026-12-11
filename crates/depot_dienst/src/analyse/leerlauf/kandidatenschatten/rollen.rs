@@ -371,6 +371,7 @@ mod tests {
             stopp_bp: Some(300),
             plan: None,
             bereit_ab: Zeitpunkt::frankfurt(tag, 7, 36, 0),
+            kaufkalkulation: None,
         };
         let stand = StandImSchatten::Abgeschlossen {
             einstieg: Fuellung {

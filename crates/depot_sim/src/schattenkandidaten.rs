@@ -1,6 +1,11 @@
 //! Kaufkandidaten zum Beratungszeitpunkt, auch wenn die Beratung sie später verwirft.
 
-use std::{collections::BTreeMap, fmt, ops::Range, str::FromStr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    ops::Range,
+    str::FromStr,
+};
 
 use depot_journal::{Journal, Stand};
 use depot_kern::liste::boerse_von;
@@ -12,11 +17,19 @@ use depot_kern::{
 use crate::lauf::{LaufFehler, Zyklus, journal};
 use crate::positionskauf::{Ausstiegsplan, Kursziel};
 
+mod kaufthese;
+pub use kaufthese::Kaufthese;
+
 /// Eigener, versionierter Beleg für die simulierte Nachrechnung. Er ist keine Order.
 pub const BELEG: &str = "Schattenkandidat";
 const BERATUNG: &str = "Schattenberatung";
 const PHASE: &str = "Schattenphase";
 const SIGNAL: &str = "Schattensignal";
+const KAUFTHESE: &str = "Schattenkaufthese";
+const KAUFTHESEN_GEFRAGT: &str = "Schattenkaufthesen gefragt";
+
+/// Ein Kandidat pro Topf, Beratung und Wert in der Erstmeinung.
+pub type Kandidatenkennung = (Datum, usize, TopfId, Isin);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Beratungslauf {
@@ -78,6 +91,15 @@ pub struct Kandidat {
     pub stopp_bp: Option<i64>,
     pub plan: Option<Ausstiegsplan>,
     pub bereit_ab: Option<Zeitpunkt>,
+    pub kaufkalkulation: Option<Kaufkalkulation>,
+}
+
+/// Vor der Entscheidung belegte Annahmen. Unbrauchbare Werte bleiben offen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kaufkalkulation {
+    pub erwartung_brutto_bp: Option<i64>,
+    /// Gebühren und Modellspread für Kauf und Verkauf bei gleichem Volumen.
+    pub modellkosten_bp: Option<i64>,
 }
 
 fn feld<T: fmt::Display>(wert: Option<T>) -> String {
@@ -130,9 +152,11 @@ fn lies_topf(text: &str) -> Option<TopfId> {
 
 impl Kandidat {
     fn text(&self) -> String {
-        let version = self
-            .lauf
-            .map_or_else(|| "v1".into(), |lauf| format!("v2 {lauf}"));
+        let version = match (self.lauf, self.kaufkalkulation) {
+            (None, _) => "v1".into(),
+            (Some(lauf), None) => format!("v2 {lauf}"),
+            (Some(lauf), Some(_)) => format!("v3 {lauf}"),
+        };
         let topf = topf_text(self.topf);
         let ziel = self.plan.map_or_else(
             || "-".into(),
@@ -141,7 +165,7 @@ impl Kandidat {
                 Kursziel::GewinnBp(bp) => format!("+{bp}"),
             },
         );
-        format!(
+        let basis = format!(
             "{version} {topf} {} {} {} {} {} {} {ziel} {} {}",
             self.phase,
             self.isin,
@@ -151,14 +175,23 @@ impl Kandidat {
             feld(self.stopp_bp),
             feld(self.plan.map(|p| p.handelstage)),
             feld(self.bereit_ab.map(Zeitpunkt::sekunden))
-        )
+        );
+        match (self.lauf, self.kaufkalkulation) {
+            (Some(_), Some(kalkulation)) => format!(
+                "{basis} {} {}",
+                feld(kalkulation.erwartung_brutto_bp),
+                feld(kalkulation.modellkosten_bp)
+            ),
+            _ => basis,
+        }
     }
 
     fn lies(tag: Datum, text: &str) -> Option<Self> {
         let mut felder = text.split_ascii_whitespace();
-        let lauf = match felder.next()? {
+        let version = felder.next()?;
+        let lauf = match version {
             "v1" => None,
-            "v2" => Some(felder.next()?.parse().ok()?),
+            "v2" | "v3" => Some(felder.next()?.parse().ok()?),
             _ => return None,
         };
         let topf = lies_topf(felder.next()?)?;
@@ -172,6 +205,21 @@ impl Kandidat {
         let bereit_ab = match lies_feld(felder.next()?).ok()? {
             Some(sekunden) => Some(Zeitpunkt::aus_sekunden(sekunden)?),
             None => None,
+        };
+        let kaufkalkulation = if version == "v3" {
+            let erwartung_brutto_bp = lies_feld(felder.next()?).ok()?;
+            let modellkosten_bp = lies_feld(felder.next()?).ok()?;
+            if erwartung_brutto_bp.is_some_and(|bp| !(0..=10_000).contains(&bp))
+                || modellkosten_bp.is_some_and(|bp| bp < 0)
+            {
+                return None;
+            }
+            Some(Kaufkalkulation {
+                erwartung_brutto_bp,
+                modellkosten_bp,
+            })
+        } else {
+            None
         };
         (ziel_bp > 0
             && limit.is_none_or(|c| c > Cent::NULL)
@@ -189,6 +237,7 @@ impl Kandidat {
             stopp_bp,
             plan,
             bereit_ab,
+            kaufkalkulation,
         })
     }
 }
@@ -203,6 +252,100 @@ pub fn kandidaten(stand: &Stand) -> Vec<Kandidat> {
         .collect()
 }
 
+pub fn kaufthesen(stand: &Stand) -> BTreeMap<Kandidatenkennung, Kaufthese> {
+    let mut thesen = BTreeMap::new();
+    for (tag, _, text) in stand
+        .begruendungen()
+        .iter()
+        .filter(|(_, wer, _)| wer == KAUFTHESE)
+    {
+        if let Some((kennung, these)) = lies_kaufthese(*tag, text) {
+            thesen.entry(kennung).or_insert(these);
+        }
+    }
+    thesen
+}
+
+pub fn kaufthesen_gefragt(stand: &Stand) -> BTreeSet<(Datum, usize, TopfId)> {
+    stand
+        .begruendungen()
+        .iter()
+        .filter(|(_, wer, _)| wer == KAUFTHESEN_GEFRAGT)
+        .filter_map(|(tag, _, text)| {
+            let mut felder = text.split(' ');
+            let ("v1", lauf, topf, None) = (
+                felder.next()?,
+                felder.next()?,
+                felder.next()?,
+                felder.next(),
+            ) else {
+                return None;
+            };
+            Some((*tag, lauf.parse().ok()?, lies_topf(topf)?))
+        })
+        .collect()
+}
+
+fn lies_kaufthese(tag: Datum, text: &str) -> Option<(Kandidatenkennung, Kaufthese)> {
+    let mut felder = text.splitn(5, ' ');
+    if felder.next()? != "v1" {
+        return None;
+    }
+    let lauf = felder.next()?.parse().ok()?;
+    let topf = lies_topf(felder.next()?)?;
+    let isin = Isin::neu(felder.next()?).ok()?;
+    let these = Kaufthese::lies(&depot_kern::json::lies(felder.next()?).ok()?)?;
+    Some(((tag, lauf, topf, isin), these))
+}
+
+pub(crate) fn belege_erstmeinung(
+    j: &mut Journal,
+    z: &Zyklus<'_>,
+    topf: &Topf,
+    vorschlag: Option<&Vorschlag>,
+    thesen: Option<BTreeMap<Isin, Kaufthese>>,
+) -> Result<(), LaufFehler> {
+    belege(j, z, Phase::Erstmeinung, topf, vorschlag)?;
+    if z.uhr.is_none() {
+        return Ok(());
+    }
+    let datum = z.tag.datum;
+    let topf = topf.id();
+    let (Some(lauf), Some(thesen)) = (laufkennung(j.stand(), datum), thesen) else {
+        return Ok(());
+    };
+    let mut zuletzt = j.stand().begruendungen().iter().rev();
+    let phase = format!("v1 {lauf} {} {}", topf_text(topf), Phase::Erstmeinung);
+    if zuletzt
+        .next()
+        .is_none_or(|(tag, wer, text)| *tag != datum || wer != PHASE || text != &phase)
+    {
+        return Ok(());
+    }
+    let belege: Vec<_> = zuletzt
+        .take_while(|(tag, wer, _)| *tag == datum && wer == BELEG)
+        .filter_map(|(_, _, text)| Kandidat::lies(datum, text))
+        .filter(|k| k.lauf == Some(lauf) && k.topf == topf && k.phase == Phase::Erstmeinung)
+        .filter_map(|k| {
+            let these = thesen.get(&k.isin)?;
+            Some(format!(
+                "v1 {lauf} {} {} {}",
+                topf_text(topf),
+                k.isin,
+                these.als_json()
+            ))
+        })
+        .collect();
+    for beleg in belege {
+        j.begruende(datum, KAUFTHESE, &beleg).map_err(journal)?;
+    }
+    j.begruende(
+        datum,
+        KAUFTHESEN_GEFRAGT,
+        &format!("v1 {lauf} {}", topf_text(topf)),
+    )
+    .map_err(journal)
+}
 fn lies_lauf(text: &str) -> Option<(&str, usize, usize)> {
     let mut felder = text.split_ascii_whitespace();
     let ("v1", art, lauf, buchung, None) = (
@@ -462,6 +605,20 @@ fn belege_kaeufe(
             .begruendung
             .get(isin)
             .and_then(|text| Ausstiegsplan::lies(text));
+        let kaufkalkulation =
+            lauf.and(vorschlag.erwartung_bp.get(isin))
+                .map(|erwartung| Kaufkalkulation {
+                    erwartung_brutto_bp: erwartung.filter(|bp| (0..=10_000).contains(bp)),
+                    modellkosten_bp: (|| {
+                        let volumen = limit?.mal_stueck(stueck?)?;
+                        let boerse = boerse_von(isin)?;
+                        crate::kostenhuerde::gesamt_bp(
+                            volumen,
+                            grenzen.gebuehren().fuer(volumen)?,
+                            Some(boerse),
+                        )
+                    })(),
+                });
         let kandidat = Kandidat {
             tag: z.tag.datum,
             lauf,
@@ -474,6 +631,7 @@ fn belege_kaeufe(
             stopp_bp,
             plan,
             bereit_ab,
+            kaufkalkulation,
         };
         j.begruende(z.tag.datum, BELEG, &kandidat.text())
             .map_err(journal)?;
@@ -513,7 +671,10 @@ mod tests {
         let vorschlag = Vorschlag {
             berater: topf.id().berater(),
             zielgewichte_bp: BTreeMap::from([(telekom.clone(), 3500), (ohne_kurs.clone(), 3000)]),
-            erwartung_bp: BTreeMap::new(),
+            erwartung_bp: BTreeMap::from([
+                (telekom.clone(), Some(420)),
+                (ohne_kurs.clone(), Some(10_001)),
+            ]),
             limit_bp: BTreeMap::new(),
             park: None,
             stopp_bp: BTreeMap::from([(telekom.clone(), 300)]),
@@ -551,8 +712,14 @@ mod tests {
             let mut j = Journal::oeffnen(&pfad).map_err(fehler)?;
             j.setze_topf(&topf).map_err(fehler)?;
             let lauf = beginne(&mut j, &zyklus).map_err(|e| format!("{e:?}"))?;
-            belege(&mut j, &zyklus, Phase::Erstmeinung, &topf, Some(&vorschlag))
-                .map_err(|e| format!("{e:?}"))?;
+            belege_erstmeinung(
+                &mut j,
+                &zyklus,
+                &topf,
+                Some(&vorschlag),
+                Some(test_these(&telekom)),
+            )
+            .map_err(|e| format!("{e:?}"))?;
             belege(&mut j, &zyklus, Phase::Zweitmeinung, &topf, None)
                 .map_err(|e| format!("{e:?}"))?;
             belege(&mut j, &zyklus, Phase::Gemeinsam, &topf, None).map_err(|e| format!("{e:?}"))?;
@@ -561,21 +728,7 @@ mod tests {
             assert_ne!(lauf, wiederholung);
             drop(j);
             let j = Journal::oeffnen(&pfad).map_err(fehler)?;
-            let belege = kandidaten(j.stand());
-            assert_eq!(belege.len(), 2);
-            let erster = belege.iter().find(|k| k.isin == telekom).ok_or("Telekom")?;
-            assert_eq!(erster.phase, Phase::Erstmeinung);
-            assert_eq!(erster.lauf, lauf);
-            assert_eq!(erster.limit, Some(Cent(2_660)));
-            assert_eq!(erster.stueck, Some(65));
-            assert_eq!(erster.stopp_bp, Some(300));
-            assert_eq!(erster.plan, None);
-            assert_eq!(erster.bereit_ab, Some(bereit));
-            let ohne = belege
-                .iter()
-                .find(|k| k.isin == ohne_kurs)
-                .ok_or("Kandidat ohne Kurs")?;
-            assert_eq!((ohne.stueck, ohne.limit), (None, None));
+            pruefe_kaufkalkulation(j.stand(), &telekom, &ohne_kurs, lauf, bereit)?;
             let phasen = phasenbelege(j.stand());
             assert_eq!(phasen.len(), 3);
             assert!(
@@ -595,12 +748,91 @@ mod tests {
         ergebnis
     }
 
+    fn pruefe_kaufkalkulation(
+        stand: &Stand,
+        telekom: &Isin,
+        ohne_kurs: &Isin,
+        lauf: Option<usize>,
+        bereit: Zeitpunkt,
+    ) -> Result<(), String> {
+        let belege = kandidaten(stand);
+        assert_eq!(belege.len(), 2);
+        let erster = belege
+            .iter()
+            .find(|k| &k.isin == telekom)
+            .ok_or("Telekom")?;
+        assert_eq!(erster.phase, Phase::Erstmeinung);
+        assert_eq!(erster.lauf, lauf);
+        assert_eq!(erster.limit, Some(Cent(2_660)));
+        assert_eq!(erster.stueck, Some(65));
+        assert_eq!(erster.stopp_bp, Some(300));
+        assert_eq!(erster.plan, None);
+        assert_eq!(erster.bereit_ab, Some(bereit));
+        pruefe_thesenbeleg(stand, erster, bereit)?;
+        let ohne = belege
+            .iter()
+            .find(|k| &k.isin == ohne_kurs)
+            .ok_or("Kandidat ohne Kurs")?;
+        assert_eq!((ohne.stueck, ohne.limit), (None, None));
+        assert_eq!(
+            erster.kaufkalkulation,
+            Some(Kaufkalkulation {
+                erwartung_brutto_bp: Some(420),
+                modellkosten_bp: Some(28),
+            })
+        );
+        assert_eq!(
+            ohne.kaufkalkulation,
+            Some(Kaufkalkulation {
+                erwartung_brutto_bp: None,
+                modellkosten_bp: None,
+            })
+        );
+        Ok(())
+    }
+
+    fn test_these(isin: &Isin) -> BTreeMap<Isin, Kaufthese> {
+        BTreeMap::from([(
+            isin.clone(),
+            Kaufthese {
+                netto_eunl_5_bp: Some(-20),
+                netto_eunl_60_bp: None,
+                ausloeser: "Bericht; bestätigt".into(),
+                widerlegung: "Ausblick sinkt".into(),
+            },
+        )])
+    }
+
+    fn pruefe_thesenbeleg(
+        stand: &Stand,
+        erster: &Kandidat,
+        bereit: Zeitpunkt,
+    ) -> Result<(), String> {
+        use crate::kandidatenschatten::{Auswahl, Thesenstand, kaufthesen_auswertung};
+        let lauf = erster.lauf.ok_or("Beratung fehlt")?;
+        assert!(kaufthesen_gefragt(stand).contains(&(erster.tag, lauf, erster.topf)));
+        let erwartet = test_these(&erster.isin).remove(&erster.isin);
+        let belegt =
+            kaufthesen(stand).remove(&(erster.tag, lauf, erster.topf, erster.isin.clone()));
+        assert_eq!(belegt, erwartet);
+        let zeilen = kaufthesen_auswertung(stand, erster.tag, erster.tag, bereit);
+        let z = zeilen
+            .iter()
+            .find(|z| z.kandidat.isin == erster.isin)
+            .ok_or("Kaufthese fehlt im Bericht")?;
+        assert_eq!(z.auswahl, Auswahl::NichtUebernommen);
+        assert!(matches!(z.kurz, Thesenstand::Offen(_)));
+        assert_eq!(z.lang, Thesenstand::PrognoseFehlt);
+        Ok(())
+    }
+
     #[test]
     fn format_erhaelt_rundennummer_und_lesbaren_ausstieg() -> Result<(), String> {
         let tag = Datum::neu(2026, 11, 24).ok_or("Tag")?;
         let text = "v1 A Runde-2 DE0005557508 3000 0 2660 - +150 5 -";
         let kandidat = Kandidat::lies(tag, text).ok_or("Rundenbeleg")?;
         assert_eq!(kandidat.text(), text);
+        assert_eq!(kandidat.kaufkalkulation, None);
         assert_eq!(
             kandidat.plan,
             Some(Ausstiegsplan {
@@ -609,6 +841,15 @@ mod tests {
             })
         );
         assert!(Kandidat::lies(tag, &text.replace("v1", "v2")).is_none());
+        let v2 = text.replace("v1", "v2 10");
+        let alt = Kandidat::lies(tag, &v2).ok_or("Beratung im alten Format")?;
+        assert_eq!(alt.text(), v2);
+        assert_eq!(alt.kaufkalkulation, None);
+        let v3 = text.replace("v1", "v3 10");
+        assert!(Kandidat::lies(tag, &v3).is_none());
+        assert!(Kandidat::lies(tag, &format!("{v3} 10001 12")).is_none());
+        assert!(Kandidat::lies(tag, &format!("{v3} 100 -1")).is_none());
+        assert!(Kandidat::lies(tag, &format!("{v3} 100 12 1")).is_none());
         Ok(())
     }
 }

@@ -7,7 +7,10 @@ use depot_kern::liste::{VERGLEICH_ISIN, boerse_von, papierorder_schluss};
 use depot_kern::{Boerse, Cent, Datum, Grenzen, Herkunft, Isin, Preis, Rundung, Zeitpunkt};
 
 use crate::positionskauf::Kursziel;
-use crate::schattenkandidaten::{Kandidat, kandidaten, modell_stueck, signale};
+use crate::schattenkandidaten::{
+    Kandidat, Kaufthese, Phase, beratungslaeufe, kandidaten, kaufthesen, kaufthesen_gefragt,
+    modell_stueck, phasenbelege, signale,
+};
 
 const MODELLTAGE: u16 = 5;
 type Schlusskurse<'a> = BTreeMap<(&'a Isin, Datum), (Zeitpunkt, Preis)>;
@@ -62,6 +65,35 @@ pub enum StandImSchatten {
 pub struct Zeile {
     pub kandidat: Kandidat,
     pub stand: StandImSchatten,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Auswahl {
+    GemeinsamerKaufkandidat,
+    NichtUebernommen,
+    Unbelegt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Thesenstand {
+    PrognoseFehlt,
+    Offen(Datum),
+    NichtBewertbar,
+    LimitVerfehlt,
+    Bewertet {
+        bis: Datum,
+        netto_gegen_nichtkauf_bp: i64,
+        netto_gegen_eunl_bp: i64,
+    },
+}
+
+#[derive(Debug)]
+pub struct KaufthesenZeile {
+    pub kandidat: Kandidat,
+    pub auswahl: Auswahl,
+    pub these: Option<Kaufthese>,
+    pub kurz: Thesenstand,
+    pub lang: Thesenstand,
 }
 
 fn schlusskurse(stand: &Stand, bis: Datum, jetzt: Zeitpunkt) -> Schlusskurse<'_> {
@@ -148,6 +180,65 @@ impl Markt<'_> {
             .range((Excluded(von), Included(bis)))
             .next()
             .copied()
+    }
+
+    fn these_auswerten(
+        &self,
+        kandidat: &Kandidat,
+        handelstage: u8,
+        prognose_bp: Option<i64>,
+    ) -> Option<Thesenstand> {
+        use Thesenstand::{Bewertet, LimitVerfehlt, Offen, PrognoseFehlt};
+        if prognose_bp.is_none() {
+            return Some(PrognoseFehlt);
+        }
+        let isin = &kandidat.isin;
+        if boerse_von(isin) != Some(Boerse::Xetra) {
+            return None;
+        }
+        let einstieg = papierorder_schluss(isin, kandidat.bereit_ab?)?;
+        let von = einstieg.frankfurt_tag()?;
+        let bis = depot_journal::aufloesung::zieltag(isin, von, handelstage)?;
+        let stueck = kandidat.stueck.filter(|stueck| *stueck > 0)?;
+        let limit = kandidat.limit?;
+        if einstieg > self.jetzt {
+            return Some(Offen(bis));
+        }
+        if self.kapitalwechsel(isin, kandidat.tag, von).is_some() {
+            return None;
+        }
+        let kauf = self
+            .g
+            .papierkurs(Boerse::Xetra, self.kurs(isin, von)?, Rundung::Auf)?;
+        if kauf > limit {
+            return Some(LimitVerfehlt);
+        }
+        if Boerse::Xetra.schluss(bis)? > self.jetzt {
+            return Some(Offen(bis));
+        }
+        let eunl = Isin::neu(depot_kern::messlatte::ibkr::LANGFRIST.etf_isin).ok()?;
+        if self.kapitalwechsel(isin, von, bis).is_some()
+            || self.kapitalwechsel(&eunl, von, bis).is_some()
+        {
+            return None;
+        }
+        let verkauf = self
+            .g
+            .papierkurs(Boerse::Xetra, self.kurs(isin, bis)?, Rundung::Ab)?;
+        let basis = kaufpreis(&self.g, kauf, stueck)?;
+        let netto = erloes(&self.g, verkauf, stueck)?
+            .checked_sub(basis)?
+            .in_bp_von(basis)?;
+        let ref_von = self.kurs(&eunl, von)?;
+        let referenz = self
+            .kurs(&eunl, bis)?
+            .checked_sub(ref_von)?
+            .in_bp_von(ref_von)?;
+        Some(Bewertet {
+            bis,
+            netto_gegen_nichtkauf_bp: netto,
+            netto_gegen_eunl_bp: netto.checked_sub(referenz)?,
+        })
     }
 
     fn korbnetto(&self, boerse: Boerse, von: Datum, bis: Datum, start: Cent) -> Option<Cent> {
@@ -325,19 +416,7 @@ pub fn auswertung(stand: &Stand, von: Datum, bis: Datum, jetzt: Zeitpunkt) -> Ve
     let kandidaten = kandidaten(stand)
         .into_iter()
         .filter(|k| (von..=bis).contains(&k.tag));
-    let kursende = jetzt.frankfurt_tag().unwrap_or(bis);
-    let markt = Markt {
-        g: Grenzen::standard(),
-        kurse: schlusskurse(stand, kursende, jetzt),
-        kapitaltage: kapitaltage(stand, jetzt),
-        korb: VERGLEICH_ISIN
-            .iter()
-            .filter_map(|i| Isin::neu(i).ok())
-            .collect(),
-        signale: signale(stand),
-        bis: kursende,
-        jetzt,
-    };
+    let markt = markt(stand, bis, jetzt);
     kandidaten
         .map(|kandidat| Zeile {
             stand: markt
@@ -348,12 +427,182 @@ pub fn auswertung(stand: &Stand, von: Datum, bis: Datum, jetzt: Zeitpunkt) -> Ve
         .collect()
 }
 
+fn markt(stand: &Stand, bis: Datum, jetzt: Zeitpunkt) -> Markt<'_> {
+    let kursende = jetzt.frankfurt_tag().unwrap_or(bis);
+    Markt {
+        g: Grenzen::standard(),
+        kurse: schlusskurse(stand, kursende, jetzt),
+        kapitaltage: kapitaltage(stand, jetzt),
+        korb: VERGLEICH_ISIN
+            .iter()
+            .filter_map(|i| Isin::neu(i).ok())
+            .collect(),
+        signale: signale(stand),
+        bis: kursende,
+        jetzt,
+    }
+}
+
+/// Bewertet nur abgeschlossene Beratungen. Eine simulierte Füllung ist keine Brokerorder.
+pub fn kaufthesen_auswertung(
+    stand: &Stand,
+    von: Datum,
+    bis: Datum,
+    jetzt: Zeitpunkt,
+) -> Vec<KaufthesenZeile> {
+    let mut thesen = kaufthesen(stand);
+    let gefragt = kaufthesen_gefragt(stand);
+    let laeufe: BTreeSet<_> = beratungslaeufe(stand)
+        .into_iter()
+        .map(|l| (l.tag, l.lauf))
+        .filter(|l| (von..=bis).contains(&l.0))
+        .collect();
+    let gemeinsam: BTreeSet<_> = phasenbelege(stand)
+        .into_iter()
+        .filter(|p| p.phase == Phase::Gemeinsam)
+        .map(|p| (p.tag, p.lauf, p.topf))
+        .collect();
+    let alle = kandidaten(stand);
+    let ausgewaehlt: BTreeSet<_> = alle
+        .iter()
+        .filter(|k| k.phase == Phase::Gemeinsam)
+        .filter_map(|k| Some((k.tag, k.lauf?, k.topf, k.isin.clone())))
+        .collect();
+    let markt = markt(stand, bis, jetzt);
+    alle.into_iter()
+        .filter_map(|kandidat| {
+            let lauf = kandidat.lauf?;
+            let tag = kandidat.tag;
+            let topf = kandidat.topf;
+            if kandidat.phase != Phase::Erstmeinung
+                || !laeufe.contains(&(tag, lauf))
+                || !gefragt.contains(&(tag, lauf, topf))
+                || boerse_von(&kandidat.isin) != Some(Boerse::Xetra)
+                || kandidat.bereit_ab.is_some_and(|zeit| zeit > jetzt)
+            {
+                return None;
+            }
+            let kennung = (tag, lauf, topf, kandidat.isin.clone());
+            let auswahl = if ausgewaehlt.contains(&kennung) {
+                Auswahl::GemeinsamerKaufkandidat
+            } else if gemeinsam.contains(&(tag, lauf, topf)) {
+                Auswahl::NichtUebernommen
+            } else {
+                Auswahl::Unbelegt
+            };
+            let these = thesen.remove(&kennung);
+            let auswerten = |handelstage, prognose| {
+                markt
+                    .these_auswerten(&kandidat, handelstage, prognose)
+                    .unwrap_or(Thesenstand::NichtBewertbar)
+            };
+            let kurz = auswerten(5, these.as_ref().and_then(|t| t.netto_eunl_5_bp));
+            let lang = auswerten(60, these.as_ref().and_then(|t| t.netto_eunl_60_bp));
+            Some(KaufthesenZeile {
+                kandidat,
+                auswahl,
+                these,
+                kurz,
+                lang,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::positionskauf::Ausstiegsplan;
     use crate::schattenkandidaten::Phase;
     use depot_kern::TopfId;
+
+    #[test]
+    fn kaufthese_verwendet_gleiche_stichtage_und_netto_gegen_bargeld() -> Result<(), String> {
+        let isin = Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;
+        let eunl = Isin::neu(depot_kern::messlatte::ibkr::LANGFRIST.etf_isin)
+            .map_err(|e| format!("{e:?}"))?;
+        let tag = Datum::neu(2026, 11, 24).ok_or("Tag")?;
+        let bis = Datum::neu(2026, 12, 1).ok_or("Frist")?;
+        let lang_bis = depot_journal::aufloesung::zieltag(&isin, tag, 60).ok_or("60 Tage")?;
+        let zeit = |d, stunde| Zeitpunkt::frankfurt(d, stunde, 0, 0).ok_or("Zeit");
+        let jetzt = zeit(bis, 23)?;
+        let mut kurse = BTreeMap::new();
+        for (isin, datum, cent) in [
+            (&isin, tag, 10_000),
+            (&isin, bis, 11_000),
+            (&eunl, tag, 10_000),
+            (&eunl, bis, 10_100),
+        ] {
+            kurse.insert(
+                (isin, datum),
+                (jetzt, Preis::aus_cent(Cent(cent)).ok_or("Preis")?),
+            );
+        }
+        let mut markt = Markt {
+            g: Grenzen::standard(),
+            kurse,
+            kapitaltage: BTreeMap::new(),
+            korb: Vec::new(),
+            signale: BTreeMap::new(),
+            bis,
+            jetzt,
+        };
+        let kandidat = Kandidat {
+            tag,
+            lauf: Some(1),
+            topf: TopfId::A,
+            phase: Phase::Erstmeinung,
+            isin: isin.clone(),
+            ziel_bp: 3500,
+            stueck: Some(10),
+            limit: Some(Cent(10_100)),
+            stopp_bp: None,
+            plan: None,
+            bereit_ab: Some(zeit(tag, 7)?),
+            kaufkalkulation: None,
+        };
+        assert_eq!(
+            markt.these_auswerten(&kandidat, 5, Some(875)),
+            Some(Thesenstand::Bewertet {
+                bis,
+                netto_gegen_nichtkauf_bp: 957,
+                netto_gegen_eunl_bp: 857,
+            })
+        );
+        assert_eq!(
+            markt.these_auswerten(&kandidat, 60, Some(1)),
+            Some(Thesenstand::Offen(lang_bis))
+        );
+        markt.jetzt = zeit(lang_bis, 23)?;
+        assert_eq!(markt.these_auswerten(&kandidat, 60, Some(1)), None);
+        for (isin, cent) in [(&isin, 11_000), (&eunl, 10_100)] {
+            markt.kurse.insert(
+                (isin, lang_bis),
+                (markt.jetzt, Preis::aus_cent(Cent(cent)).ok_or("Preis")?),
+            );
+        }
+        assert_eq!(
+            markt.these_auswerten(&kandidat, 60, Some(1)),
+            Some(Thesenstand::Bewertet {
+                bis: lang_bis,
+                netto_gegen_nichtkauf_bp: 957,
+                netto_gegen_eunl_bp: 857,
+            })
+        );
+        assert_eq!(
+            markt.these_auswerten(&kandidat, 5, None),
+            Some(Thesenstand::PrognoseFehlt)
+        );
+        let niedriger = Kandidat {
+            limit: Some(Cent(10_004)),
+            ..kandidat
+        };
+        assert_eq!(
+            markt.these_auswerten(&niedriger, 5, Some(1)),
+            Some(Thesenstand::LimitVerfehlt)
+        );
+        Ok(())
+    }
 
     #[test]
     fn spaeter_stopp_und_ziel_folgen_dem_ersten_ausfuehrbaren_schluss() -> Result<(), String> {
@@ -399,6 +648,7 @@ mod tests {
                 handelstage: 5,
             }),
             bereit_ab: Some(zeit(tag, 7)?),
+            kaufkalkulation: None,
         };
         let Some(StandImSchatten::Abgeschlossen {
             einstieg,

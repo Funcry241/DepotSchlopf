@@ -1194,12 +1194,12 @@ fn frage(
             belege_erstmeinungsziele(j, tag, wer, v)?;
         }
         if verwertbar {
-            schattenkandidaten::belege(
+            schattenkandidaten::belege_erstmeinung(
                 j,
                 z,
-                Phase::Erstmeinung,
                 lage.topf,
                 antwort.vorschlag.as_ref(),
+                frager.kaufthesen(),
             )?;
         }
         crate::ausgelassen::belege_ausgelassene(j, z, lage, &mut antwort.vorschlag, name(wer))?;

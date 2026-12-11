@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use depot_kern::{Cent, Datum, Preis, TopfId, Zeitpunkt};
+use depot_kern::{Cent, Datum, Preis, Rundung, TopfId, Zeitpunkt};
 use depot_lage::depotverlauf::{Tagespunkt, Zeitraum, depotverlauf, im_zeitraum};
 use depot_lage::html::{geldwechsel, maskiere, prozent};
 use depot_lage::{DepotLage, Tagesergebnis, Zugang, datum_text, zeit_text};
@@ -43,7 +43,7 @@ fn anteil(wert: Option<Cent>, gesamt: Option<Cent>) -> String {
     )
 }
 
-fn kennzahlen(d: &DepotLage, jetzt: Zeitpunkt, startgeld: Option<Cent>, text: &mut String) {
+fn kennzahlen(d: &DepotLage, jetzt: Zeitpunkt, text: &mut String) {
     let tag = match d.tagesergebnis {
         Tagesergebnis::OhneKurstag => "Kursdatum fehlt".into(),
         Tagesergebnis::OhneVortag => "noch kein Vortag".into(),
@@ -55,16 +55,6 @@ fn kennzahlen(d: &DepotLage, jetzt: Zeitpunkt, startgeld: Option<Cent>, text: &m
             bp.map_or_else(|| "–".into(), prozent)
         ),
     };
-    let seit_start = d.gesamt.zip(startgeld).map_or_else(
-        || "–".into(),
-        |(wert, start)| {
-            format!(
-                "{} ({})",
-                geldwechsel("depot-start", wert.checked_sub(start)),
-                depot_lage::vergleich::rendite_bp(start, wert).map_or_else(|| "–".into(), prozent)
-            )
-        },
-    );
     let kurstag = d.kurse_vom.map_or_else(
         || "Schlusskurse nicht belegt".into(),
         |datum| {
@@ -86,7 +76,7 @@ fn kennzahlen(d: &DepotLage, jetzt: Zeitpunkt, startgeld: Option<Cent>, text: &m
     let _ = write!(
         text,
         "<section><h2>Auf einen Blick</h2><p>Gesamtwert <strong class=\"gross\">{}</strong></p>\
-        <p>Tagesergebnis {tag} · Seit Start {seit_start}</p><p class=\"leise\">{kurstag}</p></section>",
+        <p>Tagesergebnis {tag}</p><p class=\"leise\">{kurstag}</p></section>",
         geldwechsel("depot-gesamt", d.gesamt)
     );
 }
@@ -120,73 +110,206 @@ fn cash(d: &DepotLage, text: &mut String) -> Option<Cent> {
     bar
 }
 
+fn positionsergebnis(p: &depot_lage::Position) -> Option<(Preis, Preis)> {
+    let einstand = Preis::aus_cent(p.einstand?)?;
+    let wert = p.kurs?.mal_stueck_exakt(p.stueck)?;
+    Some((wert.checked_sub(einstand)?, einstand))
+}
+
 fn positionen(
     d: &DepotLage,
     bar: Option<Cent>,
+    startgeld: Option<Cent>,
     stand: Option<&depot_journal::Stand>,
     text: &mut String,
 ) {
     let mut zeilen: Vec<_> = d
         .toepfe
         .iter()
-        .flat_map(|t| t.positionen.iter().map(|p| (t.topf, p)))
+        .flat_map(|t| {
+            t.positionen
+                .iter()
+                .map(|p| (t.topf, p, positionsergebnis(p)))
+        })
         .collect();
-    zeilen.sort_by_key(|(_, p)| std::cmp::Reverse(p.wert));
+    zeilen.sort_by_key(|(_, p, _)| std::cmp::Reverse(p.wert));
+    let seit_start = d.gesamt.zip(startgeld).map_or_else(
+        || "–".into(),
+        |(wert, start)| {
+            format!(
+                "{} ({})",
+                geldwechsel("depot-start", wert.checked_sub(start)),
+                depot_lage::vergleich::rendite_bp(start, wert).map_or_else(|| "–".into(), prozent)
+            )
+        },
+    );
+    let summiere = |feld: fn(&depot_lage::Position) -> Option<Cent>| {
+        zeilen
+            .iter()
+            .try_fold(Cent::NULL, |summe, (_, p, _)| summe.checked_add(feld(p)?))
+    };
+    let wertpapiere = summiere(|p| p.wert);
+    let gesamteinstand = summiere(|p| p.einstand);
+    let bewertet = zeilen.iter().filter(|(_, _, gv)| gv.is_some()).count();
+    let ohne_kurs = zeilen.iter().filter(|(_, p, _)| p.kurs.is_none()).count();
+    let unvollstaendig = zeilen.len().saturating_sub(bewertet);
+    let offen = (bewertet > 0 || zeilen.is_empty())
+        .then(|| {
+            zeilen.iter().filter_map(|(_, _, gv)| *gv).try_fold(
+                (Preis::NULL, Preis::NULL),
+                |(gewinne, verluste), (gv, _)| {
+                    Some(if gv < Preis::NULL {
+                        (gewinne, verluste.checked_add(gv)?)
+                    } else {
+                        (gewinne.checked_add(gv)?, verluste)
+                    })
+                },
+            )
+        })
+        .flatten();
+    let auf_cent = |preis: Preis| preis.mal_stueck(1, Rundung::Ab);
+    let offene_summe = offen
+        .and_then(|(gewinne, verluste)| gewinne.checked_add(verluste))
+        .and_then(auf_cent);
+
+    let _ = write!(
+        text,
+        "<section><h2>Wo bin ich investiert?</h2><p>Seit Start {seit_start}</p>\
+        <p>Offene Gewinne {} · Offene Verluste {} · Offen gesamt {}{}</p>",
+        geldwechsel("depot-offene-gewinne", offen.and_then(|(g, _)| auf_cent(g))),
+        geldwechsel(
+            "depot-offene-verluste",
+            offen.and_then(|(_, v)| auf_cent(v))
+        ),
+        geldwechsel("depot-offen-gesamt", offene_summe),
+        if unvollstaendig > 0 && bewertet > 0 {
+            " · Teilbewertung"
+        } else {
+            ""
+        }
+    );
     text.push_str(
-        "<section><h2>Wo bin ich investiert?</h2><div class=\"breit\"><table><thead><tr>\
+        "<div class=\"breit\"><table><thead><tr>\
         <th>Wertpapier</th><th>Topf</th><th>Stück</th><th>Kurs</th><th>Wert</th><th>Anteil</th>\
         <th>Einstand</th><th>Gewinn/Verlust</th></tr></thead><tbody>",
     );
-    for (id, p) in zeilen {
-        let kurs = p
-            .kurs
-            .map_or_else(|| "–".into(), |kurs| format!("{} €", kurs.euro_text()));
-        let einstand = p
-            .einstand
-            .map_or_else(|| "nicht belegt".into(), |einstand| geld(Some(einstand)));
-        let gv = p.gv.map_or_else(
+    for (id, p, ergebnis) in zeilen {
+        positionszeile(id, p, ergebnis, d.gesamt, stand, text);
+    }
+    positionsfuss(
+        d.gesamt,
+        bar,
+        wertpapiere,
+        gesamteinstand,
+        offene_summe,
+        (ohne_kurs, unvollstaendig),
+        text,
+    );
+}
+
+fn positionszeile(
+    id: TopfId,
+    p: &depot_lage::Position,
+    ergebnis: Option<(Preis, Preis)>,
+    gesamt: Option<Cent>,
+    stand: Option<&depot_journal::Stand>,
+    text: &mut String,
+) {
+    let kurs = p
+        .kurs
+        .map_or_else(|| "–".into(), |kurs| format!("{} €", kurs.euro_text()));
+    let einstand = p
+        .einstand
+        .map_or_else(|| "nicht belegt".into(), |einstand| geld(Some(einstand)));
+    let gv = ergebnis
+        .and_then(|(gv, einstand)| Some((gv.mal_stueck(1, Rundung::Ab)?, gv.in_bp_von(einstand))))
+        .map_or_else(
             || "–".into(),
-            |wert| {
-                p.gv_bp.map_or_else(
+            |(wert, bp)| {
+                bp.map_or_else(
                     || geld(Some(wert)),
                     |bp| format!("{} ({})", geld(Some(wert)), prozent(bp)),
                 )
             },
         );
-        let kennung = depot_kern::Isin::neu(&p.isin).ok();
-        let kern = stand
-            .and_then(|stand| {
-                stand
-                    .toepfe()
-                    .get(&id)
-                    .zip(kennung.as_ref())
-                    .map(|(topf, isin)| depot_lage::kernanlage::ist_kernposition(stand, topf, isin))
-            })
-            .filter(|kern| *kern)
-            .map_or("", |_| " · Kernanlage");
-        let _ = write!(
-            text,
-            "<tr><td title=\"{}\">{}</td><td>{}</td><td>{}</td><td>{kurs}</td>\
-            <td>{}</td><td>{}</td><td>{einstand}</td><td>{gv}</td></tr>",
-            maskiere(&p.isin),
-            format_args!(
-                "{}{kern}{}",
-                maskiere(&p.name),
-                depot_lage::html::stopp_text(p)
-            ),
-            topf(id),
-            p.stueck,
-            geld(p.wert),
-            anteil(p.wert, d.gesamt)
-        );
-    }
+    let kennung = depot_kern::Isin::neu(&p.isin).ok();
+    let kern = stand
+        .and_then(|stand| {
+            stand
+                .toepfe()
+                .get(&id)
+                .zip(kennung.as_ref())
+                .map(|(topf, isin)| depot_lage::kernanlage::ist_kernposition(stand, topf, isin))
+        })
+        .filter(|kern| *kern)
+        .map_or("", |_| " · Kernanlage");
     let _ = write!(
         text,
-        "<tr><th scope=\"row\" colspan=\"4\">Bargeld</th><td>{}</td><td>{}</td><td colspan=\"2\"></td></tr>\
-        </tbody></table></div></section>",
-        geld(bar),
-        anteil(bar, d.gesamt)
+        "<tr><td title=\"{}\">{}</td><td>{}</td><td>{}</td><td>{kurs}</td>\
+        <td>{}</td><td>{}</td><td>{einstand}</td><td>{gv}</td></tr>",
+        maskiere(&p.isin),
+        format_args!(
+            "{}{kern}{}",
+            maskiere(&p.name),
+            depot_lage::html::stopp_text(p)
+        ),
+        topf(id),
+        p.stueck,
+        geld(p.wert),
+        anteil(p.wert, gesamt)
     );
+}
+
+fn positionsfuss(
+    gesamt: Option<Cent>,
+    bar: Option<Cent>,
+    wertpapiere: Option<Cent>,
+    gesamteinstand: Option<Cent>,
+    offene_summe: Option<Cent>,
+    (ohne_kurs, unvollstaendig): (usize, usize),
+    text: &mut String,
+) {
+    let _ = write!(
+        text,
+        "</tbody><tfoot>\
+        <tr><th scope=\"row\" colspan=\"4\">Wertpapiere gesamt</th><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\
+        <tr><th scope=\"row\" colspan=\"4\">Bargeld</th><td>{}</td><td>{}</td><td colspan=\"2\"></td></tr>",
+        geld(wertpapiere),
+        anteil(wertpapiere, gesamt),
+        geld(gesamteinstand),
+        geld(offene_summe),
+        geld(bar),
+        anteil(bar, gesamt)
+    );
+    if let Some(gesamt) = gesamt {
+        let _ = write!(
+            text,
+            "<tr><th scope=\"row\" colspan=\"4\">Depot gesamt</th><td>{}</td><td colspan=\"3\"></td></tr>",
+            geld(Some(gesamt))
+        );
+    }
+    if unvollstaendig > 0 {
+        text.push_str("<tr><td colspan=\"8\">Offene Ergebnisse nur für bewertbare Positionen");
+        if ohne_kurs > 0 {
+            let _ = write!(text, " · kein Kurs für {ohne_kurs}");
+            text.push_str(if ohne_kurs == 1 {
+                " Position"
+            } else {
+                " Positionen"
+            });
+        }
+        let ohne_ergebnis = unvollstaendig.saturating_sub(ohne_kurs);
+        if ohne_ergebnis > 0 {
+            let _ = write!(text, " · kein Ergebnis für {ohne_ergebnis} weitere");
+            text.push_str(if ohne_ergebnis == 1 {
+                " Position"
+            } else {
+                " Positionen"
+            });
+        }
+        text.push_str("</td></tr>");
+    }
+    text.push_str("</tfoot></table></div></section>");
 }
 
 fn orders(stand: &depot_journal::Stand, werte: &[depot_kern::liste::Wert], text: &mut String) {
@@ -462,10 +585,10 @@ pub fn inhalt(d: &crate::Dienst, jetzt: Zeitpunkt, zeitraum: Zeitraum) -> (Strin
         };
         let lage = depot_lage::depotstand(stand, &werte);
         let startgeld = depot_lage::startgeld(stand);
-        kennzahlen(&lage, jetzt, startgeld, &mut text);
+        kennzahlen(&lage, jetzt, &mut text);
         depot_lage::html::splitbewertung(&lage, &mut text);
         let bar = cash(&lage, &mut text);
-        positionen(&lage, bar, Some(stand), &mut text);
+        positionen(&lage, bar, startgeld, Some(stand), &mut text);
         orders(stand, &werte, &mut text);
         depot_lage::html::ausfuehrungsbilanz(&lage, &mut text);
         let verlauf = depotverlauf(stand, &werte);
@@ -482,7 +605,7 @@ pub fn inhalt(d: &crate::Dienst, jetzt: Zeitpunkt, zeitraum: Zeitraum) -> (Strin
             &mut text,
         );
         reifeampel(d, stand, &werte, jetzt, &mut text);
-        text.push_str("<p class=\"leise\">Nur Papiergeld. Werte zum abgerundeten Cent, Einstand aufgerundet.</p>");
+        text.push_str("<p class=\"leise\">Nur Papiergeld. Depotwerte zum abgerundeten Cent, Einstand aufgerundet. Offene Ergebnisse werden vor dem Abrunden summiert.</p>");
         true
     });
     (text, lesbar)
@@ -531,11 +654,99 @@ mod tests {
     #[test]
     fn depot_maskiert() {
         let mut html = String::new();
-        positionen(&lage(), None, None, &mut html);
+        positionen(&lage(), None, None, None, &mut html);
         assert!(html.contains("&lt;b&gt;X&amp;Y&lt;/b&gt;"));
         assert!(!html.contains("<b>X&Y</b>"));
         assert_eq!(html.matches("DE0007164600").count(), 1);
         assert!(html.contains("title=\"DE0007164600\""));
+    }
+
+    fn bewertete_position(mut position: Position, kurs: &str, einstand: i64) -> Position {
+        position.kurs = Preis::lies_euro(kurs);
+        position.wert = position
+            .kurs
+            .and_then(|kurs| kurs.mal_stueck(1, Rundung::Ab));
+        position.einstand = Some(Cent(einstand));
+        position
+    }
+
+    #[test]
+    fn positionssummen_zeigen_gewinn_verlust_und_runden_erst_nach_dem_addieren()
+    -> Result<(), String> {
+        let mut depot = lage();
+        let topf = depot.toepfe.first_mut().ok_or("Testtopf fehlt")?;
+        let muster = topf.positionen.first().ok_or("Testposition fehlt")?.clone();
+        topf.positionen = vec![
+            bewertete_position(muster.clone(), "10.005", 1_000),
+            bewertete_position(muster.clone(), "10.005", 1_000),
+            bewertete_position(muster.clone(), "10.005", 1_000),
+            bewertete_position(muster.clone(), "9.99", 1_000),
+            bewertete_position(muster, "10.00", 1_000),
+        ];
+        depot.gesamt = Some(Cent(504_999));
+        let mut html = String::new();
+        kennzahlen(
+            &depot,
+            Zeitpunkt::lies("2026-12-11T12:00:00Z").ok_or("Testzeit fehlt")?,
+            &mut html,
+        );
+        positionen(
+            &depot,
+            Some(Cent(500_000)),
+            Some(Cent(500_000)),
+            None,
+            &mut html,
+        );
+        assert!(html.contains("data-schluessel=\"depot-offene-gewinne\" data-wert=\"1\""));
+        assert!(html.contains("data-schluessel=\"depot-offene-verluste\" data-wert=\"-1\""));
+        assert!(html.contains("data-schluessel=\"depot-offen-gesamt\" data-wert=\"0\""));
+        assert!(html.contains("data-schluessel=\"depot-start\" data-wert=\"4999\""));
+        assert_eq!(html.matches("Seit Start").count(), 1);
+        assert!(html.contains("<tfoot>") && html.contains("Wertpapiere gesamt"));
+        assert!(html.contains("Depot gesamt</th><td>5.049,99 €</td>"));
+        Ok(())
+    }
+
+    #[test]
+    fn positionssummen_melden_fehlende_kurse_und_unterscheiden_ein_leeres_depot()
+    -> Result<(), String> {
+        let mut depot = lage();
+        let mut html = String::new();
+        positionen(&depot, Some(Cent(500_000)), None, None, &mut html);
+        assert!(html.contains("kein Kurs für 1 Position"));
+        assert!(html.contains("Offen gesamt –"));
+        assert!(!html.contains("Depot gesamt</th>"));
+
+        let topf = depot.toepfe.first_mut().ok_or("Testtopf fehlt")?;
+        let muster = topf.positionen.first().ok_or("Testposition fehlt")?.clone();
+        topf.positionen
+            .push(bewertete_position(muster, "10.01", 1_000));
+        html.clear();
+        positionen(&depot, Some(Cent(500_000)), None, None, &mut html);
+        assert!(html.contains("kein Kurs für 1 Position"));
+        assert!(html.contains("data-schluessel=\"depot-offen-gesamt\" data-wert=\"1\""));
+        assert!(html.contains("Teilbewertung"));
+        assert!(!html.contains("Depot gesamt</th>"));
+
+        depot
+            .toepfe
+            .first_mut()
+            .ok_or("Testtopf fehlt")?
+            .positionen
+            .clear();
+        depot.gesamt = Some(Cent(500_000));
+        html.clear();
+        positionen(
+            &depot,
+            Some(Cent(500_000)),
+            Some(Cent(500_000)),
+            None,
+            &mut html,
+        );
+        assert!(html.contains("data-schluessel=\"depot-offen-gesamt\" data-wert=\"0\""));
+        assert!(html.contains("Depot gesamt</th><td>5.000,00 €</td>"));
+        assert!(!html.contains("nur für bewertbare Positionen"));
+        Ok(())
     }
 
     #[test]
