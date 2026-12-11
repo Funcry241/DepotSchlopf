@@ -66,7 +66,7 @@ pub(crate) fn auftrag_knopf(
     }
     let klasse = if primaer { "primaer" } else { "" };
     let ziel = if art == Art::Einrichten {
-        "<input type=\"hidden\" name=\"ziel\" value=\"einrichtung\">"
+        "<input type=\"hidden\" name=\"ziel\" value=\"aufgaben\">"
     } else {
         ""
     };
@@ -131,7 +131,7 @@ pub(crate) fn auftrag_bestaetigen(
             Ok(kosten) => kosten,
             Err(grund) => {
                 return format!(
-                    "<section><h2>KI-Simulation</h2><p role=\"status\">{}</p><a href=\"/papier/#ki-simulation\">Zurück zu Live</a></section>",
+                    "<section><h2>KI-Simulation</h2><p role=\"status\">{}</p><a href=\"/einrichtung#ki-simulation\">Zurück zu Live</a></section>",
                     maskiere(grund)
                 );
             }
@@ -144,7 +144,7 @@ pub(crate) fn auftrag_bestaetigen(
         (
             "KI-Simulation",
             "<p>Dachs und Maus beraten anhand der letzten belegten Kurse. Dabei entstehen keine Orders.</p>".to_owned(),
-            "/papier/#ki-simulation",
+            "/einrichtung#ki-simulation",
             "Ja, simulieren",
             "Nein, Budget behalten",
             format!("Ich erlaube eine KI-Reservierung bis {kosten} für diesen Lauf."),
@@ -294,6 +294,15 @@ fn sperr_meldung(code: &str) -> Option<(&'static str, &'static str)> {
 
 fn einstellungs_meldung(code: &str) -> Option<(&'static str, &'static str)> {
     Some(match code {
+        "papierkonto_gespeichert" => ("gut", "Papierkontonummer gespeichert."),
+        "papierkonto_format" => (
+            "offen",
+            "Gib die Papierkontonummer aus dem IBKR Client Portal ein.",
+        ),
+        "papierkonto_fehler" => (
+            "offen",
+            "Papierkontonummer nicht gespeichert. Warte gegebenenfalls auf den laufenden Auftrag und versuche es erneut.",
+        ),
         "zeitplan" => (
             "gut",
             "Einstellungen gespeichert. Ob der Zeitplan an oder aus ist, bleibt unverändert.",
@@ -545,7 +554,7 @@ pub fn meldungs_aktion(abfrage: &str) -> (&'static str, &'static str) {
             "/papier/#taetigkeit",
             "Laufende und wartende Aufträge ansehen",
         ),
-        "simulation_bestaetigen" => ("/papier/#ki-simulation", "Zur KI-Simulation"),
+        "simulation_bestaetigen" => ("/einrichtung#ki-simulation", "Zur KI-Simulation"),
         "updatesuche_eingereiht" => ("#update", "Updatesuche ansehen"),
         "schluessel" | "schluessel_protokoll" | "schluessel_ungueltig" | "schluessel_fehler" => {
             ("/einrichtung#schluessel", "Zugangsdaten prüfen")
@@ -788,7 +797,11 @@ fn hauptlinks(hier: &str, profil: Option<Betriebsprofil>) -> String {
     format!(
         "{}{}{}{}{}{}",
         link("/", "/", "Live"),
-        link("/aufgaben", "/aufgaben", "Deine Aufgaben"),
+        link(
+            "/aufgaben",
+            "/aufgaben",
+            "Deine Aufgaben<span data-teil=\"/teil/aufgabenzahl\"></span>"
+        ),
         link("/depot", depot, "Depot"),
         link("/gespraeche", gespraeche, "KI-Gespräche"),
         link("/neuroschlopf", "/neuroschlopf", "NeuroSchlopf"),
@@ -1949,7 +1962,7 @@ fn letzte_update_pause(z: &Zustand) -> Option<crate::werkbank::UpdatePause> {
     z.letzter_update_lauf()?.update_pause
 }
 
-fn gesamtstatus_teil(token: &str, z: &Zustand, einrichtung: bool) -> String {
+fn gesamtstatus_teil(z: &Zustand, einrichtung: bool) -> String {
     let Some(b) = z.gesamtstatus() else {
         return if einrichtung {
             "<p>Die Einrichtung wird geprüft.</p>".into()
@@ -1986,28 +1999,10 @@ fn gesamtstatus_teil(token: &str, z: &Zustand, einrichtung: bool) -> String {
     if !gruende.is_empty() {
         let _ = write!(s, "<ul>{gruende}</ul>");
     }
-    if einrichtung && !z.zeitplan.an {
-        if let Some((ziel, text)) = einrichtungsziel(z) {
-            if ziel == "/papier/einrichtung#journal" {
-                s.push_str(&auftrag_knopf(token, z, Art::Einrichten, text, true));
-            } else {
-                let _ = write!(s, "<a class=\"aktion primaer\" href=\"{ziel}\">{text}</a>");
-            }
-        } else if z.einschalten_erlaubt().is_ok() {
-            s.push_str(
-                "<a class=\"aktion primaer\" href=\"#zeitplan\">Zum Einschalten des Zeitplans</a>",
-            );
-        }
-    } else if let Some(l) = &z.lage {
-        if let Some(k) = l
-            .bild
-            .punkte
-            .iter()
-            .filter(|p| p.ampel != depot_lage::Ampel::Gut)
-            .find_map(|p| p.abhilfe.and_then(|a| abhilfe_knopf(token, z, a, true)))
-        {
-            s.push_str(&k);
-        }
+    if !gruende.is_empty() || (!z.zeitplan.an && z.einschalten_erlaubt().is_ok()) {
+        s.push_str("<p><a href=\"/aufgaben\">Deine Aufgaben</a></p>");
+    }
+    if let Some(l) = &z.lage {
         let _ = write!(
             s,
             "<div class=\"leise\">Stand {}</div>",
@@ -2345,7 +2340,7 @@ pub(crate) fn live_mit_ki(
     }
     s.push_str(&zeitstrahl(z, jetzt, live));
     s.push_str(&taetigkeit(z, heute, live.ki, live.update_sperre));
-    s.push_str(&gesamtstatus_teil(token, z, false));
+    s.push_str(&gesamtstatus_teil(z, false));
     if z.laufend.is_none()
         && !z.lage_veraltet
         && let Some(diagnose) = z
@@ -2356,7 +2351,28 @@ pub(crate) fn live_mit_ki(
         diagnose.html(&mut s);
     }
     s.push_str(&update_hinweis(z, live.update_sperre, Some(jetzt)));
-    s.push_str("<section id=\"ki-simulation\"><h2>KI-Simulation</h2>");
+    if z.laufend.is_some() && z.lage.is_some() {
+        s.push_str("<p class=\"leise\">Das Lagebild zeigt den Stand vor dem laufenden Auftrag und wird danach aktualisiert.</p>");
+    }
+    match &z.lage {
+        Some(l) => s.push_str(&depot_lage::html::inhalt_mit(
+            &l.bild,
+            &|a| {
+                if a == Abhilfe::Vorbereiten {
+                    return Some(vorbereitung_auf_live(token, z, jetzt));
+                }
+                None
+            },
+            false,
+        )),
+        None => s.push_str("<section><p class=\"leise\">Lagebild wird berechnet …</p></section>"),
+    }
+    s
+}
+
+fn simulationswerkzeug(token: &str, z: &Zustand) -> String {
+    let mut s = String::new();
+    s.push_str("<details id=\"ki-simulation\"><summary>KI-Simulation</summary>");
     s.push_str(&auftrag_knopf(
         token,
         z,
@@ -2373,29 +2389,13 @@ pub(crate) fn live_mit_ki(
     {
         s.push_str(&protokoll(lauf, true));
     }
-    s.push_str("</section>");
-    if z.laufend.is_some() && z.lage.is_some() {
-        s.push_str("<p class=\"leise\">Das Lagebild zeigt den Stand vor dem laufenden Auftrag und wird danach aktualisiert.</p>");
-    }
-    match &z.lage {
-        Some(l) => s.push_str(&depot_lage::html::inhalt_mit(
-            &l.bild,
-            &|a| {
-                if a == Abhilfe::Vorbereiten {
-                    return Some(vorbereitung_auf_live(token, z, jetzt));
-                }
-                abhilfe_knopf(token, z, a, false)
-            },
-            false,
-        )),
-        None => s.push_str("<section><p class=\"leise\">Lagebild wird berechnet …</p></section>"),
-    }
+    s.push_str("</details>");
     s
 }
 
 /// Kurzer Stand fuer die Einrichtung (auch `/teil/status`).
-pub fn status(token: &str, start: &str, z: &Zustand, _heute: Option<Datum>) -> String {
-    format!("{}{}", marke(start), gesamtstatus_teil(token, z, true))
+pub fn status(_token: &str, start: &str, z: &Zustand, _heute: Option<Datum>) -> String {
+    format!("{}{}", marke(start), gesamtstatus_teil(z, true))
 }
 
 fn regel(w: Wer) -> &'static str {
@@ -2543,6 +2543,23 @@ pub(crate) fn schluessel_zeile(
     let klasse = stand.klasse();
     let text = maskiere(&stand.text());
     let name = maskiere(wer.name());
+    let _ = write!(
+        s,
+        "<tr><td>{name}<br><span class=\"leise\">{}</span></td>\
+         <td data-titel=\"Stand\"><span class=\"{klasse}\">{text}</span>{zusatz}</td><td data-titel=\"Neu hinterlegen\">",
+        maskiere(wer.adresse())
+    );
+    schluessel_formular(s, token, wer, false);
+    s.push_str("</td></tr>");
+}
+
+pub(crate) fn schluessel_formular(s: &mut String, token: &str, wer: Wer, aufgaben: bool) {
+    let rueckweg = if aufgaben {
+        "<input type=\"hidden\" name=\"ziel\" value=\"aufgaben\">"
+    } else {
+        ""
+    };
+    let name = maskiere(wer.name());
     let knopf = if wer == Wer::Gemini {
         "Gemini-Schlüssel speichern"
     } else {
@@ -2550,15 +2567,12 @@ pub(crate) fn schluessel_zeile(
     };
     let _ = write!(
         s,
-        "<tr><td>{name}<br><span class=\"leise\">{}</span></td>\
-         <td data-titel=\"Stand\"><span class=\"{klasse}\">{text}</span>{zusatz}</td><td data-titel=\"Neu hinterlegen\">\
-         <form method=\"post\" action=\"/schluessel\" data-aenderungen>\
+        "<form method=\"post\" action=\"/schluessel\" data-aenderungen>\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
-         <input type=\"hidden\" name=\"wer\" value=\"{}\">\
+         <input type=\"hidden\" name=\"wer\" value=\"{}\">{rueckweg}\
          <input aria-label=\"Schlüssel für {name}\" type=\"password\" name=\"wert\" autocomplete=\"new-password\" required>\
          <div class=\"speicher-aktionen\"><p data-speicherstand role=\"status\">Noch keinen neuen Schlüssel eingegeben.</p><button data-speichern-hervorheben type=\"submit\">{knopf}</button></div>\
-         <div class=\"leise\">{}</div></form></td></tr>",
-        maskiere(wer.adresse()),
+         <div class=\"leise\">{}</div></form>",
         maskiere(token),
         wer.kurz(),
         regel(wer)
@@ -2874,8 +2888,7 @@ fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String
     let _ = write!(
         s,
         "<section id=\"zeitplan\"><h2>Zeitplan</h2>\
-         <p><b>{betrieb}</b> · Empfohlen, wenn DepotSchlopf nach einem erfolgreichen manuellen \
-         Test selbstständig laufen soll.</p>{gespeichert}{voraussetzung}\
+         <p>Automatik · <b>{betrieb}</b></p>{gespeichert}{voraussetzung}\
          {schalter}\
          <h3>Uhrzeiten und automatische Läufe</h3>\
          <p>Änderungen gelten ab dem Speichern. Kurs- und Terminläufe richten sich nach den Handelstagen der Börsenliste und nach Frankfurter Zeit. Zusätzliche Schlagzeilen lassen sich unten einschalten: täglich {ZEITFENSTER}, frühestens alle 90 Minuten. An börsenfreien Tagen kann ein erfolgreicher Abruf die unten aktivierte Vorbereitung auslösen. Diese Vorbereitung nutzt KI-Budget. \
@@ -3060,7 +3073,7 @@ pub(crate) fn update_aktionen(
     s
 }
 
-fn zeige_update_angebot(
+pub(crate) fn zeige_update_angebot(
     s: &mut String,
     token: &str,
     z: &Zustand,
@@ -3159,36 +3172,38 @@ fn update_teil(
     s.push_str("</details></section>");
 }
 
-fn papierfreigabe_teil(token: &str, e: &Einrichtung, s: &mut String) {
-    let Some(angebot) = &e.papier_freigabe else {
-        return;
-    };
-    let _ = write!(
-        s,
-        "<section id=\"papierfreigabe\"><h2>Papierhandel nach Verlustsperre freigeben</h2>\
-         <dl><dt>Ausgangswert nach dem Kontenabgleich</dt><dd><strong>{}</strong></dd>\
+fn papierfreigabe_teil(e: &Einrichtung, s: &mut String) {
+    if e.papier_freigabe.is_some() {
+        s.push_str("<p id=\"papierfreigabe\">Papierfreigabe ausstehend · <a href=\"/aufgaben#papierfreigabe\">Deine Aufgaben</a></p>");
+    }
+}
+
+pub(crate) fn papierfreigabe_formular(
+    token: &str,
+    angebot: &depot_lage::PapierFreigabeAngebot,
+) -> String {
+    format!(
+        "<dl><dt>Ausgangswert nach dem Kontenabgleich</dt><dd><strong>{}</strong></dd>\
          <dt>Gesamtverlust seit dem historischen Höchststand</dt><dd><strong>{}</strong></dd></dl>\
          <p>Der historische Höchststand bleibt erhalten.</p>\
          <form method=\"post\" action=\"/papierfreigabe\">\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
          <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
-         <label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required> \
-         Ich bestätige den neuen Ausgangswert.</label>\
+         <label><input type=\"checkbox\" name=\"geprueft\" value=\"ja\" required> Ich bestätige den neuen Ausgangswert.</label>\
          <p>Mit Ja im Windows-Dialog erlaubst du wieder Papierhandel. Bei Nein bleibt die Verlustsperre bestehen.</p>\
-         <button type=\"submit\">Freigabedialog öffnen</button></form></section>",
+         <button type=\"submit\">Freigabedialog öffnen</button></form>",
         maskiere(&angebot.neuer_start_text()),
         maskiere(&angebot.gesamtverlust_text()),
         maskiere(token),
         maskiere(&angebot.abdruck)
-    );
+    )
 }
 
 /// Das Journal bleibt in seinem eigenen Abschnitt automatisch aktuell.
-pub(crate) fn journal_teil(token: &str, start: &str, z: &Zustand) -> String {
+pub(crate) fn journal_teil(_token: &str, start: &str, z: &Zustand) -> String {
     let mut s = marke(start);
     if z.auftrag_stand(Art::Einrichten).is_some() {
-        let knopf = auftrag_knopf(token, z, Art::Einrichten, "Journal einrichten", false);
-        let _ = write!(s, "<section><h2>Journal</h2>{knopf}</section>");
+        s.push_str("<section><h2>Journal</h2><p>Journal wird eingerichtet.</p></section>");
         return s;
     }
     match journal_punkt(z) {
@@ -3205,10 +3220,9 @@ pub(crate) fn journal_teil(token: &str, start: &str, z: &Zustand) -> String {
         Some(p) => {
             s.push_str("<section><h2>Journal</h2>");
             if p.abhilfe == Some(Abhilfe::JournalEinrichten) {
-                let knopf = auftrag_knopf(token, z, Art::Einrichten, "Journal einrichten", false);
                 let _ = write!(
                     s,
-                    "<div class=\"aktionszeile\"><span class=\"offen\">{}</span>{knopf}</div>",
+                    "<div class=\"aktionszeile\"><span class=\"offen\">{}</span><a href=\"/aufgaben#journal\">Deine Aufgaben</a></div>",
                     maskiere(&p.text)
                 );
             } else if p.ampel == Ampel::Halt {
@@ -3236,75 +3250,13 @@ fn journal_punkt(z: &Zustand) -> Option<&depot_lage::Punkt> {
         .find(|p| p.name == "Journal")
 }
 
-fn erste_abrufe(z: &Zustand, liste: &mut String) {
-    let daten = z.lage.as_ref().map(|l| &l.bild.datenbelege);
-    let erfolgreich = |art| {
-        z.verlauf
-            .iter()
-            .any(|a| a.art == art && a.erfolg == Some(true) && a.frueher != Frueher::Unterbrochen)
-    };
-    let kurse = !z.boersen.is_empty()
-        && z.boersen.iter().all(|&boerse| {
-            daten.is_some_and(|d| d.kurse.contains(&boerse)) || erfolgreich(Art::KurseVon(boerse))
-        });
-    if !kurse && !erfolgreich(Art::Kurse) {
-        liste.push_str("<li><a href=\"/einrichtung#quellen\">Schlusskurse abrufen</a> nach dem jeweiligen Börsenschluss.</li>");
-    }
-    if !daten.is_some_and(|d| d.termine) && !erfolgreich(Art::Termine) {
-        liste.push_str("<li><a href=\"/einrichtung#quellen\">Termine abrufen</a>.</li>");
-    }
-    if !daten.is_some_and(|d| d.nachrichten) && !erfolgreich(Art::Nachrichten) {
-        liste.push_str("<li><a href=\"/einrichtung#quellen\">Schlagzeilen abrufen</a>.</li>");
-    }
-}
-
-pub(crate) fn erste_schritte(start: &str, z: &Zustand, autostart: &autostart::Stand) -> String {
+pub(crate) fn erste_schritte(start: &str, z: &Zustand, _autostart: &autostart::Stand) -> String {
     let mut s = marke(start);
-    let mut liste = String::new();
-    if let Some(journal) = journal_punkt(z) {
-        match journal.abhilfe {
-            Some(Abhilfe::JournalEinrichten) => {
-                liste.push_str("<li><a href=\"#journal\">Journal einrichten</a>.</li>");
-            }
-            _ if journal.ampel == Ampel::Halt => {
-                liste.push_str("<li><a href=\"#journal\">Journal prüfen</a>.</li>");
-            }
-            _ => {}
-        }
-    }
-    if let Some(lage) = &z.lage {
-        for (wer, stand) in &lage.bild.schluessel {
-            let aktion = match stand {
-                SchluesselStand::Fehlt => "Schlüssel hinterlegen",
-                SchluesselStand::Abgelehnt(_) => "Schlüssel erneuern",
-                SchluesselStand::Unbekannt => "Schlüssel prüfen",
-                SchluesselStand::Hinterlegt | SchluesselStand::Geprueft(_) => continue,
-            };
-            let name = maskiere(wer.anzeigename());
-            let _ = write!(
-                liste,
-                "<li><a href=\"/einrichtung#schluessel\">{name} · {aktion}</a>.</li>"
-            );
-        }
-    }
-    erste_abrufe(z, &mut liste);
-    if z.automatik_fehler().is_some() {
-        liste.push_str("<li><a href=\"#zeitplan\">Zeitplan prüfen</a>.</li>");
-    } else if !z.zeitplan.an {
-        liste.push_str("<li><a href=\"#zeitplan\">Zeitplan einschalten</a>, wenn nach dem manuellen Test automatische Läufe gewünscht sind.</li>");
-    }
-    match autostart {
-        autostart::Stand::Aus => liste.push_str("<li><a href=\"/einrichtung#autostart\">Autostart einschalten</a>, wenn DepotSchlopf mit Windows starten soll.</li>"),
-        autostart::Stand::Veraltet { .. } | autostart::Stand::Fremd => {
-            liste.push_str("<li><a href=\"/einrichtung#autostart\">Autostart prüfen</a>.</li>");
-        }
-        autostart::Stand::An | autostart::Stand::NichtVerfuegbar => {}
-    }
-    if !liste.is_empty() {
-        let _ = write!(
-            s,
-            "<section id=\"erste-schritte\"><h2>Erste Schritte</h2><ol>{liste}</ol></section>"
-        );
+    let offen = !z.zeitplan.an
+        || z.automatik_fehler().is_some()
+        || journal_punkt(z).is_some_and(|p| p.ampel == Ampel::Halt);
+    if offen {
+        s.push_str("<section id=\"erste-schritte\"><h2>Einrichtungsstand</h2><p><a href=\"/aufgaben\">Deine Aufgaben</a></p></section>");
     }
     s
 }
@@ -3360,7 +3312,7 @@ pub fn einrichtung(
         "<div id=\"journal\" data-teil=\"/teil/journal\">{}</div>",
         journal_teil(token, start, z)
     );
-    papierfreigabe_teil(token, e, &mut s);
+    papierfreigabe_teil(e, &mut s);
     let _ = write!(
         s,
         "<div data-teil=\"/teil/ibkr-einstiegslink\">{}</div>",
@@ -3374,11 +3326,11 @@ pub fn einrichtung(
     }
     let _ = write!(
         s,
-        "<div id=\"papierdialog-test\"><h3>Windows-Dialog prüfen</h3>\
+        "<details id=\"papierdialog-test\"><summary>Technische Details · Windows-Dialog prüfen</summary>\
          <p>Ja und Nein testen die Rückmeldung. Der Test erteilt keine Freigabe und speichert nichts.</p>\
          <form method=\"post\" action=\"/papierdialog-test\">\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
-         <button type=\"submit\">Freigabedialog testen</button></form></div>",
+         <button type=\"submit\">Freigabedialog testen</button></form></details>",
         maskiere(token)
     );
     depot_lage::html::grenzen(&mut s, &e.grenzen);
@@ -3405,6 +3357,7 @@ pub(crate) fn gemeinsame_einrichtung(
          <a href=\"/echt/einrichtung#ki-einstellungen\">KI-Profil Echtgeld</a> · \
          <a id=\"papierfreigabe\" href=\"/papier/einrichtung#papierfreigabe\">Papierfreigabe</a></p></section>",
     );
+    update_teil(token, start, z, e, &mut s, update);
     if !matches!(&e.ki_halt, Ok(None)) {
         kostenschutz_teil(token, e, &mut s);
     }
@@ -3415,7 +3368,6 @@ pub(crate) fn gemeinsame_einrichtung(
         quellen_teil(token, start, z, e.alpha_kontingent)
     );
     schluessel_teil(token, e, &mut s);
-    update_teil(token, start, z, e, &mut s, update);
     s.push_str("<section id=\"selten\" class=\"einstellungsgruppe\" aria-labelledby=\"selten-titel\"><h2 id=\"selten-titel\">Windows-Start und Werkzeuge</h2>");
     autostart_teil(token, e, &mut s);
     if matches!(&e.ki_halt, Ok(None)) {
@@ -3427,6 +3379,7 @@ pub(crate) fn gemeinsame_einrichtung(
         s.push_str("<div id=\"kurssperre\"></div>");
     }
     s.push_str("</section>");
+    s.push_str(&simulationswerkzeug(token, z));
     s.push_str(zusatz);
     let _ = write!(
         s,
@@ -3471,7 +3424,7 @@ mod speicherleiste_tests {
                 None,
                 "Ja, simulieren",
                 "Nein, Budget behalten",
-                "/papier/#ki-simulation",
+                "/einrichtung#ki-simulation",
             ),
             (
                 Art::Update,

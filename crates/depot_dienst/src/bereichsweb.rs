@@ -88,19 +88,12 @@ fn haltbedienung(
 }
 
 pub(super) fn papierhalt(d: &Dienst, jetzt: depot_kern::Zeitpunkt) -> String {
-    let mut html = haltbedienung(
+    haltbedienung(
         d,
         &d.wurzel.join("daten"),
         Betriebsprofil::Papiergeld,
         jetzt,
-    );
-    if crate::ibkr_papier::gespeichert(d) {
-        html.insert_str(
-            0,
-            "<p><a class=\"aktion\" href=\"/papier/jahresrahmen\">Jahresrahmen erhöhen</a></p>",
-        );
-    }
-    html
+    )
 }
 
 pub(super) fn papier_anhalten(d: &Dienst, pfad: &str) -> Vec<u8> {
@@ -126,6 +119,15 @@ fn seite(d: &Dienst, konto: Option<&str>, pfad: &str, titel: &str, inhalt: &str)
         200,
         super::HTML,
         seiten::echt_unterseite(konto, pfad, titel, inhalt, d.version.as_deref()).as_bytes(),
+    )
+}
+
+pub(crate) fn echtkontoformular(token: &str) -> String {
+    let token = maskiere(token);
+    format!(
+        "<form method=\"post\" action=\"{EINRICHTUNG}\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
+        <label>Echtkontonummer <input name=\"konto\" required autocomplete=\"off\"></label> \
+        <button>Echtkonto zuordnen</button></form>"
     )
 }
 
@@ -170,7 +172,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
             }
             let ki_profil = if a.pfad == EINRICHTUNG {
                 format!(
-                    "<p>{}</p>{}",
+                    "<details><summary>Technische Details</summary><p>{}</p></details>{}",
                     crate::hello::testlink(),
                     crate::ki_einstellungen::echt_einrichtung(d),
                 )
@@ -196,27 +198,21 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                         ),
                     )
                 }
-                Ok(None) if a.pfad == EINRICHTUNG => {
-                    let token = maskiere(&d.token);
-                    seite(
-                        d,
-                        None,
-                        &a.pfad,
-                        "Echtkonto einrichten",
-                        &format!(
-                            "<p>Die Zuordnung erteilt keine Handelsfreigabe.</p>\
-                         <form method=\"post\" action=\"{EINRICHTUNG}\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
-                         <label>Echtkontonummer <input name=\"konto\" required autocomplete=\"off\"></label> \
-                         <button>Zuordnen</button></form>{ki_profil}"
-                        ),
-                    )
-                }
+                Ok(None) if a.pfad == EINRICHTUNG => seite(
+                    d,
+                    None,
+                    &a.pfad,
+                    "Echtkonto nicht zugeordnet",
+                    &format!(
+                        "<p><a href=\"/aufgaben#echtkonto\">Deine Aufgaben</a></p>{ki_profil}"
+                    ),
+                ),
                 Ok(None) => seite(
                     d,
                     None,
                     &a.pfad,
                     "Echtgeld nicht eingerichtet",
-                    "<p><a href=\"/echt/einrichtung\">Einrichten</a></p>",
+                    "<p><a href=\"/aufgaben#echtkonto\">Deine Aufgaben</a></p>",
                 ),
                 Err(grund) => fehler(409, &grund.to_string()),
             }
@@ -230,7 +226,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                 EINRICHTUNG => {
                     let konto = http::feld(&f, "konto").unwrap_or_default();
                     return match Bereich::<Echt>::einrichten(&daten, konto) {
-                        Ok(_) => http::umleitung("/echt/"),
+                        Ok(_) => http::umleitung("/aufgaben#echtgeld-ki-budget"),
                         Err(grund) => fehler(409, &grund.to_string()),
                     };
                 }

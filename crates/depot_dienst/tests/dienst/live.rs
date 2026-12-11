@@ -332,7 +332,7 @@ fn lokale_echt_einrichtung_ist_getrennt_vom_papierkonto_und_handelt_nicht() -> R
     let konto = "U12346789";
     let formular = format!("t={TOKEN}&konto={konto}");
 
-    assert!(get(&d, "/echt/einrichtung", zeit).contains("<button>Zuordnen</button>"));
+    assert!(get(&d, "/aufgaben", zeit).contains("<button>Echtkonto zuordnen</button>"));
     assert!(!daten.join("echt").exists());
     for pfad in [
         "/einrichtung",
@@ -354,7 +354,7 @@ fn lokale_echt_einrichtung_ist_getrennt_vom_papierkonto_und_handelt_nicht() -> R
     assert!(!daten.join("echt/umgebung.txt").exists());
     let antwort = anlegen("/echt/einrichtung", &formular);
     assert_eq!(status(&antwort)?, 303);
-    assert!(text(&antwort).contains("Location: /echt/\r\n"));
+    assert!(text(&antwort).contains("Location: /aufgaben#echtgeld-ki-budget\r\n"));
     let html = get(&d, "/echt/", zeit);
     assert!(html.contains("U…6789"));
     assert_eq!(html.matches("<h1>Echtkonto zugeordnet</h1>").count(), 1);
@@ -1151,7 +1151,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "2851be91ee977bc547714c08221f54983adee78ae82e84cf1c6d227b9bc18307"
+        "9dc5b50b033b72146908729204947e6d21b3e0625467f6e29abf9dd09b1bc87c"
     );
     Ok(())
 }

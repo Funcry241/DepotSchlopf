@@ -637,7 +637,7 @@ fn weg_zum_echtgeld(
     s.push_str(
         "<dt>Technische Abnahme</dt><dd>Ausstehend</dd>\
          <dt>Deine Echtgeldfreigabe</dt><dd>Ausstehend</dd></dl>\
-         <p><a href=\"/echt/einrichtung#ki-einstellungen\">Echtgeld-KI-Budget festlegen</a></p>",
+         <p><a href=\"/aufgaben#echtgeld-ki-budget\">Echtgeld-KI-Budget</a></p>",
     );
     if let Some((n, jetzt)) = verlauf
         && n.eingerichtet()
@@ -878,9 +878,7 @@ fn haltaktionen(
     grund: &str,
     geldbewegung_laeuft: bool,
 ) -> (bool, String) {
-    let bargeld = journalgrund == Some(BARGELD_ABWEICHUNG)
-        || (grund.starts_with("Abweichung vom IBKR-Papierjournal: [Bargeld {")
-            && !grund.contains("},"));
+    let bargeld = bargeldabweichung(journalgrund, grund);
     let abweichung =
         bargeld || journalgrund == Some(ABWEICHUNG) || grund.starts_with(ABWEICHUNG_LAUF);
     let mut hilfe = if abweichung && !geldbewegung_laeuft {
@@ -907,6 +905,43 @@ fn haltaktionen(
         }
     }
     (abweichung, hilfe)
+}
+
+fn bargeldabweichung(journalgrund: Option<&str>, grund: &str) -> bool {
+    journalgrund == Some(BARGELD_ABWEICHUNG)
+        || (grund.starts_with("Abweichung vom IBKR-Papierjournal: [Bargeld {")
+            && !grund.contains("},"))
+}
+
+pub(crate) fn geldbewegung_aufgabe(d: &Dienst) -> Option<String> {
+    let befund = Abgleichbefund::lesen(d);
+    let konto = befund.konto.as_deref()?;
+    let journalgrund = befund
+        .journal
+        .as_ref()
+        .ok()?
+        .0
+        .letzter_halt
+        .as_ref()
+        .and_then(|(_, grund)| grund.as_deref());
+    let z = d.sperre();
+    let (stand, fehler) = befund.anzeigen(&z);
+    if !matches!(
+        stand,
+        Anzeigenstand::Journalhalt | Anzeigenstand::Fehlgeschlagen
+    ) || z.auftrag_stand(Art::IbkrGeldbewegung).is_some()
+    {
+        return None;
+    }
+    let grund = fehler
+        .and_then(|a| {
+            a.protokoll
+                .iter()
+                .rev()
+                .find_map(|zeile| zeile.strip_prefix(HALT_IM_PROTOKOLL))
+        })
+        .unwrap_or_default();
+    bargeldabweichung(journalgrund, grund).then(|| geldbewegung_formular(d, &z, konto))
 }
 
 fn geldbewegungsfehler(a: &crate::werkbank::Auftrag) -> &'static str {

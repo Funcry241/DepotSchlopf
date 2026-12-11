@@ -115,6 +115,7 @@ fn lauf(art: Art) -> &'static str {
         Art::Gemini => "Gemini sortiert die eingegangenen Nachrichten.",
         Art::NeuroFrage => "NeuroSchlopf fragt die Berater nach passenden Belegen.",
         Art::NeuroAbrechnung => "DepotSchlopf verbucht die Kosten der Belegsuche.",
+        Art::LokaleKi => "Die lokale KI untersucht Papierbelege.",
         Art::Vorbereiten => "DepotSchlopf bereitet den nächsten Handelstag vor.",
         Art::Wochenrueckschau => "DepotSchlopf schaut mit den Beratern auf die Woche zurück.",
         Art::Simulation => "DepotSchlopf probiert eine Entscheidung mit den Beratern durch.",

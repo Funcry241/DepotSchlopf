@@ -571,36 +571,15 @@ fn erste_schritte_zeigen_nur_offene_einrichtungspunkte() -> Result<(), String> {
     );
     depot_lage::anbieter::anhaengen(&protokoll, &abgelehnt)?;
     assert!(d.schritt(t).is_none());
-    let schritte = || get(&d, "/teil/erste-schritte", t);
-    let offen = schritte();
-    assert!(offen.contains("Journal einrichten"));
-    assert!(offen.contains("Maus (GPT) · Schlüssel erneuern"));
-    assert!(!offen.contains("Dachs (Claude)"));
-    assert!(offen.contains("Zeitplan einschalten"));
-    assert!(offen.contains("Autostart einschalten"));
-
+    let schritte = get(&d, "/teil/erste-schritte", t);
+    assert!(schritte.contains("Deine Aufgaben"));
+    assert!(!schritte.contains("Schlüssel erneuern"));
+    assert!(!schritte.contains("Schlusskurse abrufen"));
     depot_journal::Journal::einrichten(&daten.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
     let akzeptiert =
         depot_lage::anbieter::Eintrag::neu(t, wer, depot_lage::anbieter::Ergebnis::Ok, Some(200));
     depot_lage::anbieter::anhaengen(&protokoll, &akzeptiert)?;
     assert!(d.schritt(donnerstag(12, 1)?).is_none());
-    assert!(!schritte().contains("Journal einrichten"));
-    assert!(!schritte().contains("Maus (GPT)"));
-
-    let laufen = |art| {
-        d.einreihen(art, Anlass::Hand)?;
-        let (nr, kind) = some(d.schritt(t), art.name())?;
-        d.verfolge(nr, kind, || donnerstag(12, 1).ok());
-        Ok::<_, String>(())
-    };
-    laufen(Art::KurseVon(Boerse::Xetra))?;
-    assert!(schritte().contains("Schlusskurse abrufen"));
-    laufen(Art::KurseVon(Boerse::Nyse))?;
-    assert!(!schritte().contains("Schlusskurse abrufen"));
-    laufen(Art::Termine)?;
-    assert!(!schritte().contains("Termine abrufen"));
-    assert!(schritte().contains("Schlagzeilen abrufen"));
-    laufen(Art::Nachrichten)?;
     d.sperre().zeitplan.an = true;
     umw.autostart_setzen(&wurzel, true)?;
     let aktualisiert = behandle(
@@ -631,7 +610,7 @@ fn erste_schritte_zeigen_nur_offene_einrichtungspunkte() -> Result<(), String> {
     d.sperre().verlauf.clear();
     d.sperre().zeitplan.an = false;
     assert!(d.schritt(donnerstag(12, 2)?).is_none());
-    assert!(!schritte().contains("Schlagzeilen abrufen"));
+    assert!(!schritte.contains("Schlagzeilen abrufen"));
     Ok(())
 }
 
@@ -736,7 +715,7 @@ fn papierfreigabe_ueber_einrichtung_schreibt_bestaetigten_stand() -> Result<(), 
     ));
     let t = donnerstag(12, 0)?;
     assert!(d.schritt(t).is_none());
-    let formulartext = get(&d, "/papier/einrichtung", t);
+    let formulartext = get(&d, "/aufgaben", t);
     assert!(formulartext.contains("33,33 %"));
     assert!(formulartext.contains("Bei Nein bleibt die Verlustsperre bestehen."));
     assert!(get(&d, "/teil/kopf", t).contains("Papierfreigabe wartet auf deine Entscheidung."));
@@ -823,12 +802,10 @@ fn zeitplan_einschalten_erst_nach_vollstaendiger_einrichtung() -> Result<(), Str
         lagebild_mit_schluesseln(true),
     ));
     assert!(fertig.schritt(t).is_none());
-    let hinweis = "href=\"#zeitplan\">Zeitplan einschalten</a>";
-    assert!(get(&fertig, "/papier/einrichtung", t).contains(hinweis));
+    assert!(!get(&fertig, "/aufgaben", t).contains("id=\"zeitplan\" open"));
     assert!(text(&behandle(&fertig, &umw, &an, t)).contains("m=zeitplan_an#"));
     assert!(fertig.sperre().zeitplan.an);
     let papier = get(&fertig, "/papier/einrichtung", t);
-    assert!(!papier.contains(hinweis));
     assert!(!papier.contains("id=\"schluessel\""));
     assert!(get(&fertig, "/einrichtung", t).contains("id=\"schluessel\""));
     assert!(text(&behandle(&fertig, &umw, &aus, t)).contains("m=zeitplan#"));
@@ -1366,14 +1343,9 @@ fn ki_profile_halten_echtgeld_ohne_freigabe_bei_null() -> Result<(), String> {
     );
     let aufgaben = get(&d, "/aufgaben", t);
     let abgleich = get(&d, "/teil/ibkr-abgleich", t);
-    for (pfad, seite) in [("/aufgaben", &aufgaben), ("/teil/ibkr-abgleich", &abgleich)] {
-        assert!(seite.contains("Echtgeld-KI-Budget festlegen"), "{pfad}");
-        assert!(
-            seite.contains("href=\"/echt/einrichtung#ki-einstellungen\""),
-            "{pfad}"
-        );
-    }
-    assert!(aufgaben.contains("Windows Hello oder einem registrierten FIDO2-Sicherheitsschlüssel"));
+    assert!(aufgaben.contains("Freigabeschlüssel einrichten"));
+    assert!(!aufgaben.contains("Erstes Echtgeld-KI-Budget bestätigen"));
+    assert!(abgleich.contains("href=\"/aufgaben#echtgeld-ki-budget\""));
     assert!(!abgleich.contains("0 € je Berater"));
     assert!(d.sperre().warteschlange.is_empty());
     Ok(())

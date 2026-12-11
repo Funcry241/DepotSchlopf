@@ -1,0 +1,237 @@
+use super::*;
+#[cfg(not(windows))]
+use depot_journal::{Journal, NachrichtBeleg};
+
+const AKTION: &str = "/neuroschlopf/lokal";
+#[cfg(not(windows))]
+const AUFGABEN_AKTION: &str = "/aufgaben/lokale-ki";
+const TEIL: &str = "/teil/neuroschlopf-lokal";
+
+#[test]
+fn lokale_ki_startet_beim_lesen_und_mit_fremdem_token_nichts() -> Result<(), String> {
+    let aufrufe = Arc::new(AtomicU32::new(0));
+    let beobachter = Arc::clone(&aufrufe);
+    let starter: Starter = Box::new(move |_, _| {
+        beobachter.fetch_add(1, Ordering::SeqCst);
+        Command::new("unbenutzt")
+    });
+    let d = Dienst::neu(ordner()?, TOKEN.into(), starter, leeres_lagebild());
+    let zeit = donnerstag(10, 0)?;
+    assert!(!get(&d, "/neuroschlopf", zeit).contains("Lokale KI einschalten"));
+    let aufgaben = get(&d, "/aufgaben", zeit);
+    assert!(aufgaben.contains(if cfg!(windows) {
+        "Lokale KI ausschalten"
+    } else {
+        "Lokale KI einschalten"
+    }));
+    assert!(!aufgaben.contains("Lokales KI-Modell einrichten"));
+    assert!(get(&d, TEIL, zeit).contains("Noch keine lokale Analyse verfügbar."));
+    let falsch = formular_post(AKTION, "t=fremd&aktion=analyse");
+    assert!(text(&behandle(&d, &Attrappe::default(), &falsch, zeit)).starts_with("HTTP/1.1 403"));
+    assert_eq!(aufrufe.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn warten(wurzel: &Path) -> Result<String, String> {
+    let pfad = wurzel.join("daten/lokale-ki/letzter-ausgang.txt");
+    let start = std::time::Instant::now();
+    loop {
+        if let Ok(s) = std::fs::read_to_string(&pfad) {
+            return Ok(s);
+        }
+        if start.elapsed() >= std::time::Duration::from_secs(8) {
+            return Err("Kein interner Laufabschluss".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[cfg(not(windows))]
+fn post(d: &Dienst, zeit: Zeitpunkt, f: &str) {
+    let pfad = if f == "aktion=starten" {
+        AKTION
+    } else {
+        AUFGABEN_AKTION
+    };
+    let a = formular_post(pfad, &format!("t={TOKEN}&{f}"));
+    assert!(text(&behandle(d, &Attrappe::default(), &a, zeit)).starts_with("HTTP/1.1 303"));
+}
+
+#[cfg(not(windows))]
+fn angenommener_lauf(
+    modus: &'static str,
+    titel: &[&str],
+) -> Result<(Dienst, Zeitpunkt, PathBuf), String> {
+    let wurzel = ordner()?;
+    let zeit = donnerstag(10, 0)?;
+    let pfad = wurzel.join("daten/journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    for (index, titel) in titel.iter().enumerate() {
+        let meldung = format!("{titel} | https://example.org/titel{index}");
+        j.belege_nachricht(&NachrichtBeleg::neu(
+            "tagesschau",
+            zeit,
+            meldung.as_bytes(),
+            zeit,
+            &meldung,
+        )?)
+        .map_err(|e| format!("{e:?}"))?;
+    }
+    drop(j);
+    let ort = wurzel.clone();
+    let starter: Starter = Box::new(move |art, _| {
+        let mut c = Command::new("sh");
+        if art == Art::LokaleKi {
+            c.env("PROBE_ORT", &ort).env("PROBE_MODUS", modus).args(["-c", r#"
+                antwort() {
+                    printf '%s' '{"antwort":"{\"analyse\":[],\"meldungen\":[{\"nr\":1,\"art\":\"unternehmen\",\"isin\":\"DE0005557508\",\"richtung\":\"positiv\"}]}"}'
+                }
+                case "$1" in
+                    laufzeit) printf '%s' '{"laufzeit":"v1.2.3","rueckfall":"v1.2.2"}' ;;
+                    versionsprobe)
+                        if [ "$PROBE_MODUS:$2" = "rueckfall:v1.2.3" ]; then
+                            printf '%s' '{"fehler":"installation"}'
+                        elif [ -f "$PROBE_ORT/server-bereit" ]; then
+                            printf '%s' '{}'
+                        else
+                            printf '%s' '{"fehler":"offline"}'
+                        fi ;;
+                    aktivieren) printf '%s' "$2" > "$PROBE_ORT/version-aktiv"; printf '%s' '{}' ;;
+                    modellpflege) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
+                    server)
+                        [ "$DEPOTSCHLOPF_OLLAMA_PORT" = 11435 ] || exit 2
+                        : > "$PROBE_ORT/server-gestartet"
+                        : > "$PROBE_ORT/server-bereit"
+                        cat >/dev/null
+                        rm "$PROBE_ORT/server-bereit" ;;
+                    gpu) if [ "$PROBE_MODUS" = gpu ]; then printf '%s' '{"frei_mib":1024}'; else printf '%s' '{"frei_mib":19000}'; fi ;;
+                    analyse|weiter|sparsam)
+                        cat >/dev/null
+                        case "$PROBE_MODUS:$1" in
+                            ram:analyse|ramkaputt:analyse|ramkaputt:sparsam) printf '%s' '{"fehler":"speicher"}' ;;
+                            kontext:analyse)
+                                if [ -f "$PROBE_ORT/klein" ]; then antwort; else
+                                    : > "$PROBE_ORT/klein"; printf '%s' '{"fehler":"kontext"}'
+                                fi ;;
+                            abbruch:analyse)
+                                if [ -f "$PROBE_ORT/klein" ]; then
+                                    : > "$PROBE_ORT/laufend"; exec sleep 45
+                                else
+                                    : > "$PROBE_ORT/klein"; printf '%s' '{"fehler":"kontext"}'
+                                fi ;;
+                            einzel:analyse) printf '%s' '{"fehler":"kontext"}' ;;
+                            timeout:analyse) printf '%s' '{"fehler":"frist"}' ;;
+                            *) antwort ;;
+                        esac ;;
+                    status) printf '%s' '{"entladen":true}' ;;
+                    *) exit 2 ;;
+                esac
+            "#, "lokale-ki"]);
+        }
+        c
+    });
+    let d = Dienst::neu(wurzel.clone(), TOKEN.into(), starter, leeres_lagebild());
+    post(&d, zeit, "aktion=an");
+    assert!(!get(&d, "/aufgaben", zeit).contains("Lokales KI-Modell einrichten"));
+    assert!(!get(&d, TEIL, zeit).contains("Modell speichern"));
+    post(&d, zeit, "aktion=starten");
+    Ok((d, zeit, wurzel))
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lokale_ki_analysiert_eine_meldung_bewahrt_beleg_und_entlaedt() -> Result<(), String> {
+    let (d, zeit, wurzel) = angenommener_lauf("normal", &["Telekom hebt Ausblick"])?;
+    assert!(warten(&wurzel)?.contains("1 Belege ausgewertet"));
+    let html = get(&d, TEIL, zeit);
+    assert!(html.contains("DE0005557508"));
+    assert!(html.contains("Telekom hebt Ausblick"));
+    assert!(html.contains("qwen3:8b-q4_K_M"));
+    assert!(!html.contains("ollama pull"));
+    assert!(!wurzel.join("daten/lokale-ki/aktives-modell.txt").exists());
+    assert!(wurzel.join("server-gestartet").exists());
+    assert!(!wurzel.join("server-bereit").exists());
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lokale_ki_wechselt_bei_speicherfehler_den_kontext() -> Result<(), String> {
+    let (_, _, wurzel) = angenommener_lauf("ram", &["Meldung"])?;
+    assert!(warten(&wurzel)?.contains("1 Belege ausgewertet"));
+    let p = std::fs::read_to_string(wurzel.join("daten/lokale-ki/steuerung.json"))
+        .map_err(|e| e.to_string())?;
+    assert!(p.contains("\"sparsam\":true"));
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lokale_ki_haelt_bei_wiederholtem_speicherfehler_alle_belege_offen() -> Result<(), String> {
+    let (d, zeit, wurzel) = angenommener_lauf("ramkaputt", &["Meldung"])?;
+    assert!(warten(&wurzel)?.contains("Arbeitsspeicher oder VRAM reicht"));
+    assert!(get(&d, TEIL, zeit).contains("Noch keine lokale Analyse verfügbar."));
+    assert!(!wurzel.join("daten/lokale-ki/aktives-modell.txt").exists());
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lokale_ki_teilt_bei_kontextgrenze_und_markiert_einzelgrenzen() -> Result<(), String> {
+    let (_, _, wurzel) = angenommener_lauf("kontext", &["Erste Meldung", "Zweite Meldung"])?;
+    assert!(warten(&wurzel)?.contains("2 Belege ausgewertet"));
+    let (d, zeit, wurzel) = angenommener_lauf("einzel", &["Meldung"])?;
+    assert!(warten(&wurzel)?.contains("0 Belege ausgewertet, 1 übersprungen"));
+    assert!(get(&d, TEIL, zeit).contains("Noch keine lokale Analyse verfügbar."));
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lokale_ki_aus_beendet_lauf_und_bewahrt_fertiges_paket() -> Result<(), String> {
+    let (d, zeit, wurzel) = angenommener_lauf("abbruch", &["Erste Meldung", "Zweite Meldung"])?;
+    let start = std::time::Instant::now();
+    while !wurzel.join("laufend").exists() {
+        if start.elapsed() >= std::time::Duration::from_secs(8) {
+            return Err(get(&d, TEIL, zeit));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    post(&d, zeit, "aktion=aus");
+    assert!(warten(&wurzel)?.contains("1 Belege ausgewertet"));
+    assert!(!wurzel.join("server-bereit").exists());
+    let neu = Dienst::neu(
+        wurzel,
+        TOKEN.into(),
+        Box::new(|_, _| Command::new("unbenutzt")),
+        leeres_lagebild(),
+    );
+    assert!(get(&neu, "/aufgaben", zeit).contains("Lokale KI ist ausgeschaltet."));
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lokale_ki_verschiebt_bei_belegter_gpu() -> Result<(), String> {
+    let (d, zeit, wurzel) = angenommener_lauf("gpu", &["Meldung"])?;
+    assert!(warten(&wurzel)?.contains("GPU belegt"));
+    assert!(get(&d, TEIL, zeit).contains("Noch keine lokale Analyse verfügbar."));
+    assert!(!wurzel.join("server-gestartet").exists());
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lokale_ki_nutzt_rueckfall_und_haelt_timeout_offen() -> Result<(), String> {
+    let (_, _, wurzel) = angenommener_lauf("rueckfall", &["Meldung"])?;
+    assert!(warten(&wurzel)?.contains("1 Belege ausgewertet"));
+    let version =
+        std::fs::read_to_string(wurzel.join("version-aktiv")).map_err(|e| e.to_string())?;
+    assert_eq!(version, "v1.2.2");
+    let (d, zeit, wurzel) = angenommener_lauf("timeout", &["Meldung"])?;
+    assert!(warten(&wurzel)?.contains("Zeitgrenze erreicht"));
+    assert!(get(&d, TEIL, zeit).contains("Noch keine lokale Analyse verfügbar."));
+    Ok(())
+}

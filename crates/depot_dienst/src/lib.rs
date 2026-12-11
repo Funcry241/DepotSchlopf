@@ -41,6 +41,7 @@ mod ibkr_papier;
 mod ki_ausblick;
 mod ki_einstellungen;
 pub mod kostenschutz;
+mod lokale_ki;
 mod neuro2026;
 mod neuroauftraege;
 mod neurodaten;
@@ -296,6 +297,8 @@ const HTML: &str = "text/html; charset=utf-8";
 pub fn starte_neuroschlopf(d: &std::sync::Arc<Dienst>) {
     let externes = std::sync::Arc::clone(d);
     std::thread::spawn(move || neuroauftraege::arbeite(&externes));
+    let lokal = std::sync::Arc::clone(d);
+    std::thread::spawn(move || lokale_ki::arbeite(&lokal));
     neuroschlopf::arbeite(d);
 }
 
@@ -675,7 +678,6 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
     let tag = heute(jetzt);
     match pfad {
         "/" => live_seite(d, a, jetzt),
-        "/aufgaben" => aufgaben::seite(d, jetzt, &a.abfrage),
         "/depot" | "/teil/depot" => depot_seite(d, a, jetzt, pfad == "/teil/depot"),
         "/gespraeche" => gespraechsseite(d, a, jetzt),
         "/neuroschlopf/belegpruefung" => belegpruefung::get(d, jetzt, &a.abfrage),
@@ -704,6 +706,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
             seiten::papierdiagnose_teil(&d.token, &d.sperre()).as_bytes(),
         ),
         "/teil/live" => antwort(200, HTML, live_inhalt(d, jetzt).as_bytes()),
+        "/teil/neuroschlopf-lokal" => antwort(200, HTML, lokale_ki::inhalt(d, jetzt).as_bytes()),
         "/teil/neuroschlopf-aktivitaet" => {
             antwort(200, HTML, neuroschlopf::aktivitaetsfragment(d).as_bytes())
         }
@@ -965,45 +968,15 @@ fn post(
         "/ibkr-papierjournal-neustart" => ibkr_abgleich::neustart_bestaetigen(d, &f),
         "/ibkr-papier-geldbewegung" => ibkr_abgleich::geldbewegung_bestaetigen(d, &f, jetzt),
         "/ib-gateway/starten" => ib_gateway_start::starten(d, u, jetzt),
-        "/ibkr-papier" => ibkr_papier::speichern(d, feld(&f, "konto").unwrap_or_default()),
+        "/ibkr-papier" => ibkr_papier::speichern(
+            d,
+            feld(&f, "konto").unwrap_or_default(),
+            feld(&f, "ziel") == Some("aufgaben"),
+        ),
         "/ibkr-papier/kontobestaetigung" => ibkr_papier::kontobestaetigung_speichern(d, &f, jetzt),
         "/neuroschlopf" => neuroschlopf::speichern(d, &f),
         "/neuroschlopf/belegpruefung" => belegpruefung::speichern(d, &f, jetzt),
-        "/schluessel" => {
-            let (Some(wer), Some(wert)) =
-                (feld(&f, "wer").and_then(Wer::aus_kurz), feld(&f, "wert"))
-            else {
-                return seiten::gemeinsamer_fehler(
-                    400,
-                    "Schlüssel unbekannt. Wähle den Anbieter erneut in der Einrichtung.",
-                );
-            };
-            let ziel = if wer == Wer::Gemini {
-                "&wer=gemini#zusatz"
-            } else {
-                "#schluessel"
-            };
-            if wer.pruefe(wert).is_err() {
-                return http::umleitung(&format!("/einrichtung?m=schluessel_ungueltig{ziel}"));
-            }
-            if u.schluessel_ablegen(wer, wert).is_err() {
-                return http::umleitung(&format!("/einrichtung?m=schluessel_fehler{ziel}"));
-            }
-            d.protokoll_schluessel_merken(wert.trim());
-            if wer == Wer::Gemini && u.schluessel(wer) != Hinterlegt::Ja {
-                return http::umleitung(&format!("/einrichtung?m=schluessel_fehler{ziel}"));
-            }
-            // Der neue Schlüssel ist hinterlegt, bis ein Aufruf ihn bestätigt.
-            let neu = anbieter::Eintrag::neu(jetzt, wer.protokoll(), anbieter::Ergebnis::Neu, None);
-            let datei = d.wurzel.join("daten").join(anbieter::DATEI);
-            let meldung = if anbieter::anhaengen(&datei, &neu).is_ok() {
-                "schluessel"
-            } else {
-                "schluessel_protokoll"
-            };
-            d.sperre().lage_veraltet = true;
-            http::umleitung(&format!("/einrichtung?m={meldung}{ziel}"))
-        }
+        "/schluessel" => schluessel_speichern(d, u, &f, jetzt),
         "/zeitplan" => zeitplan_aendern(d, &f),
         "/mindesteinsatz" => {
             let Some(bp) = feld(&f, "bp")
@@ -1179,7 +1152,7 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
             } else {
                 "simulation_bestaetigen"
             };
-            return http::umleitung(&format!("/papier/?m={m}#ki-simulation"));
+            return http::umleitung(&format!("/einrichtung?m={m}#ki-simulation"));
         }
         Art::Papier if !bestaetigt => "/papier/?m=papier_bestaetigen",
         Art::Papierdiagnose => {
@@ -1227,6 +1200,13 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
             return seiten::fehler(400, "Trage zuerst den IBKR-Beleg der Geldbewegung ein.");
         }
         Art::IbkrJournal | Art::IbkrAbgleich => return ibkr_abgleich::starten(d, art, jetzt),
+        Art::Einrichten if feld(f, "ziel") == Some("aufgaben") => {
+            if d.von_hand(art, jetzt).is_ok() {
+                "/aufgaben?m=auftrag"
+            } else {
+                "/aufgaben?m=auftrag_belegt"
+            }
+        }
         Art::Einrichten if feld(f, "ziel") == Some("einrichtung") => {
             if d.von_hand(art, jetzt).is_ok() {
                 "/papier/einrichtung?m=auftrag#journal"
@@ -1243,6 +1223,47 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
         }
     };
     http::umleitung(ort)
+}
+
+fn schluessel_speichern(
+    d: &Dienst,
+    u: &dyn Umwelt,
+    f: &[(String, String)],
+    jetzt: Zeitpunkt,
+) -> Vec<u8> {
+    let (Some(wer), Some(wert)) = (feld(f, "wer").and_then(Wer::aus_kurz), feld(f, "wert")) else {
+        return seiten::gemeinsamer_fehler(
+            400,
+            "Schlüssel unbekannt. Wähle den Anbieter erneut in der Einrichtung.",
+        );
+    };
+    let (seite, ziel) = if feld(f, "ziel") == Some("aufgaben") {
+        ("/aufgaben", "")
+    } else if wer == Wer::Gemini {
+        ("/einrichtung", "&wer=gemini#zusatz")
+    } else {
+        ("/einrichtung", "#schluessel")
+    };
+    if wer.pruefe(wert).is_err() {
+        return http::umleitung(&format!("{seite}?m=schluessel_ungueltig{ziel}"));
+    }
+    if u.schluessel_ablegen(wer, wert).is_err() {
+        return http::umleitung(&format!("{seite}?m=schluessel_fehler{ziel}"));
+    }
+    d.protokoll_schluessel_merken(wert.trim());
+    if wer == Wer::Gemini && u.schluessel(wer) != Hinterlegt::Ja {
+        return http::umleitung(&format!("{seite}?m=schluessel_fehler{ziel}"));
+    }
+    // Der neue Schlüssel ist hinterlegt, bis ein Aufruf ihn bestätigt.
+    let neu = anbieter::Eintrag::neu(jetzt, wer.protokoll(), anbieter::Ergebnis::Neu, None);
+    let datei = d.wurzel.join("daten").join(anbieter::DATEI);
+    let meldung = if anbieter::anhaengen(&datei, &neu).is_ok() {
+        "schluessel"
+    } else {
+        "schluessel_protokoll"
+    };
+    d.sperre().lage_veraltet = true;
+    http::umleitung(&format!("{seite}?m={meldung}{ziel}"))
 }
 
 fn update_freigabe_starten(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
@@ -1303,7 +1324,12 @@ fn zeitplan_aendern(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
         _ => return http::umleitung("/papier/einrichtung?m=zeitplan_neu_laden#zeitplan"),
     };
     let fehler = match ergebnis {
-        Ok(()) => return http::umleitung(&format!("/papier/einrichtung?m={meldung}#zeitplan")),
+        Ok(()) => {
+            if feld(f, "ziel") == Some("aufgaben") {
+                return http::umleitung(&format!("/aufgaben?m={meldung}"));
+            }
+            return http::umleitung(&format!("/papier/einrichtung?m={meldung}#zeitplan"));
+        }
         Err(werkbank::ZeitplanAbgelehnt::StandGeaendert) => "zeitplan_stand_geaendert",
         Err(werkbank::ZeitplanAbgelehnt::Einrichtung(_)) => "zeitplan_einrichtung",
         Err(werkbank::ZeitplanAbgelehnt::UpdateOffen) => "vorbereitung_update",
@@ -1360,8 +1386,13 @@ fn behandle_anfrage(
     }
     let pfad = http::papierpfad(&a.pfad);
     match a.methode.as_str() {
-        "GET" => gemeinsam::get(d, a).unwrap_or_else(|| get(d, u, a, jetzt, pfad)),
+        "GET" => gemeinsam::get(d, a)
+            .or_else(|| aufgaben::get(d, u, jetzt, pfad, &a.abfrage))
+            .unwrap_or_else(|| get(d, u, a, jetzt, pfad)),
         "POST" if pfad == http::ESTR_IMPORT => analyse::massstab::importieren(d, a),
+        "POST" if matches!(pfad, "/neuroschlopf/lokal" | "/aufgaben/lokale-ki") => {
+            lokale_ki::route(d, a, jetzt, pfad == "/aufgaben/lokale-ki")
+        }
         "POST" => post(d, u, a, jetzt, hintergrund, pfad),
         _ => seitenbereich.fehler(405, "Nur GET und POST"),
     }

@@ -16,6 +16,14 @@ pub(crate) struct Stand {
     antwort: Option<Antwort>,
 }
 
+pub(crate) fn offen(d: &Dienst, anker: &str) -> bool {
+    d.desktopdialog
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|s| s.anker == anker && s.antwort.is_none())
+}
+
 enum Antwort {
     Meldung(String),
     Fehler(u16, String),
@@ -23,7 +31,8 @@ enum Antwort {
 
 fn einrichtungsseite(anker: &str) -> &'static str {
     match anker {
-        "ibkr-papier" | "papierdialog-test" | "papierfreigabe" => "/papier/einrichtung",
+        "papierfreigabe" => "/aufgaben",
+        "ibkr-papier" | "papierdialog-test" => "/papier/einrichtung",
         _ => "/einrichtung",
     }
 }
@@ -269,6 +278,8 @@ pub(crate) fn inhalt(d: &Dienst, id: &str) -> String {
     );
     if aktiv.anker == "bereichshalt" {
         html.push_str("<a href=\"/papier/#bereichshalt\">Öffne den Papierbereich</a>");
+    } else if aktiv.anker == "papierfreigabe" {
+        html.push_str("<a href=\"/aufgaben#papierfreigabe\">Zurück zu deinen Aufgaben</a>");
     } else {
         let _ = write!(
             html,
