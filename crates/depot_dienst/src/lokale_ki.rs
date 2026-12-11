@@ -7,7 +7,6 @@ mod speicher;
 
 use std::fmt::Write as _;
 use std::path::Path;
-use std::process::Command;
 use std::sync::{
     Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
@@ -18,7 +17,7 @@ use depot_kern::{Boerse, Datum, Zeitpunkt, json::Json};
 use depot_lage::{Zugang, html::maskiere};
 
 use crate::http::{feld, umleitung};
-use crate::werkbank::Dienst;
+use crate::werkbank::{Dienst, LokaleKiStart};
 use belege::Beleg;
 use ollama::befehl;
 use speicher::Steuerung;
@@ -51,13 +50,17 @@ struct Vorschau {
 }
 
 type Zustand = Arc<Mutex<Anzeige>>;
-type Start = Box<dyn Fn() -> Command + Send>;
 
 fn fehlertext(code: &str) -> &'static str {
     match code {
         "frist" => "Zeitgrenze erreicht. Das offene Paket bleibt für den nächsten Lauf vorgemerkt.",
         "ollama" | "offline" => "Ollama antwortet auf diesem Rechner nicht.",
         "installation" => "Ollama ist nicht gestartet oder fehlt am Windows-Installationspfad.",
+        "port" => "Port 11435 ist durch einen anderen Prozess belegt.",
+        "platz" => "Für die lokale KI fehlt freier Speicherplatz auf dem Laufwerk.",
+        "abbau" => "Die lokale KI konnte nicht innerhalb der Frist beendet werden.",
+        "laden" => "Die lokale KI konnte nicht vollständig heruntergeladen werden.",
+        "integritaet" => "Die Prüfsumme der lokalen KI stimmt nicht.",
         "speicher" => "Arbeitsspeicher oder VRAM reicht für dieses Modell gerade nicht aus.",
         "kontext" => "Kontext- oder Antwortgrenze des Modells erreicht.",
         "abbruch" => "Lokale Analyse abgebrochen. Gespeicherte Teilpakete bleiben erhalten.",
@@ -86,12 +89,12 @@ fn vorschau(daten: &Path, jetzt: Zeitpunkt) -> Result<Vorschau, &'static str> {
     Ok(Vorschau { offen })
 }
 
-fn ist_entladen(start: &dyn Fn() -> Command, modell: &str) -> Result<bool, &'static str> {
+fn ist_entladen(start: &LokaleKiStart, modell: &str) -> Result<bool, &'static str> {
     let j = befehl(start, "status", Some(modell), None)?;
     j.feld("entladen").and_then(Json::wahr).ok_or("format")
 }
 
-fn aufraeumen(start: &dyn Fn() -> Command, daten: &Path) -> bool {
+fn aufraeumen(start: &LokaleKiStart, daten: &Path) -> bool {
     let Ok(modell) = speicher::modell_offen(daten) else {
         return false;
     };
@@ -108,7 +111,7 @@ fn aufraeumen(start: &dyn Fn() -> Command, daten: &Path) -> bool {
     }
 }
 
-fn bestaetige_entladung(start: &dyn Fn() -> Command, daten: &Path, modell: &str) -> bool {
+fn bestaetige_entladung(start: &LokaleKiStart, daten: &Path, modell: &str) -> bool {
     let ist_entladen = || {
         befehl(start, "status", Some(modell), None)
             .ok()
@@ -326,37 +329,45 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
     )
 }
 
-#[cfg(all(test, unix))]
-#[test]
-fn verpasster_abend_wird_auch_nach_dienstneustart_nur_einmal_nachgeholt() -> Result<(), String> {
-    use depot_journal::{Journal, NachrichtBeleg};
-    use std::fs;
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    use super::*;
+    #[cfg(unix)]
+    use std::process::Command;
 
-    let tag = Datum::neu(2026, 12, 11).ok_or("Tag")?;
-    let morgen = tag.plus_tage(1).ok_or("Morgen")?;
-    let zeit = Zeitpunkt::frankfurt(morgen, 9, 0, 0).ok_or("Uhrzeit")?;
-    assert_eq!(abendtermin(zeit), Some(tag));
-    let wurzel = std::env::temp_dir().join(crate::neues_token());
-    let daten = wurzel.join("daten");
-    fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
-    let pfad = daten.join("journal.txt");
-    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
-    let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
-    for (name, quelltext) in [("Meldung 1", b"quelle1"), ("Meldung 2", b"quelle2")] {
-        j.belege_nachricht(&NachrichtBeleg::neu(
-            "tagesschau",
-            zeit,
-            quelltext,
-            zeit,
-            name,
-        )?)
-        .map_err(|e| format!("{e:?}"))?;
-    }
-    drop(j);
-    let anlegen = || {
-        let start: crate::werkbank::Starter = Box::new(|_, _| {
-            let mut c = Command::new("sh");
-            c.args([
+    #[cfg(unix)]
+    #[test]
+    fn verpasster_abend_wird_auch_nach_dienstneustart_nur_einmal_nachgeholt() -> Result<(), String>
+    {
+        use depot_journal::{Journal, NachrichtBeleg};
+        use std::fs;
+
+        let tag = Datum::neu(2026, 12, 11).ok_or("Tag")?;
+        let morgen = tag.plus_tage(1).ok_or("Morgen")?;
+        let zeit = Zeitpunkt::frankfurt(morgen, 9, 0, 0).ok_or("Uhrzeit")?;
+        assert_eq!(abendtermin(zeit), Some(tag));
+        let wurzel = std::env::temp_dir().join(crate::neues_token());
+        let daten = wurzel.join("daten");
+        fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
+        let pfad = daten.join("journal.txt");
+        Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        for (name, quelltext) in [("Meldung 1", b"quelle1"), ("Meldung 2", b"quelle2")] {
+            j.belege_nachricht(&NachrichtBeleg::neu(
+                "tagesschau",
+                zeit,
+                quelltext,
+                zeit,
+                name,
+            )?)
+            .map_err(|e| format!("{e:?}"))?;
+        }
+        drop(j);
+        let anlegen = || {
+            let start: crate::werkbank::Starter = Box::new(|_, _| {
+                let mut c = Command::new("sh");
+                c.args([
                 "-c",
                 r#"
                 case "$1" in
@@ -373,53 +384,55 @@ fn verpasster_abend_wird_auch_nach_dienstneustart_nur_einmal_nachgeholt() -> Res
             "#,
                 "probe",
             ]);
-            c
-        });
-        Dienst::neu(
-            wurzel.clone(),
-            "lokal".into(),
-            start,
-            crate::lagerechner(Arc::new(crate::System)),
-        )
-    };
-    Steuerung {
-        an: true,
-        ..Steuerung::default()
-    }
-    .speichern(&daten)?;
-    let d = anlegen();
-    automatisch(&d, zeit, tag);
-    let gestartet = Instant::now();
-    loop {
-        if speicher::ausgang(&daten).is_some_and(|s| s.contains("Arbeitsspeicher oder VRAM reicht"))
-        {
-            break;
+                c
+            });
+            Dienst::neu(
+                wurzel.clone(),
+                "lokal".into(),
+                start,
+                crate::lagerechner(Arc::new(crate::System)),
+            )
+        };
+        Steuerung {
+            an: true,
+            ..Steuerung::default()
         }
-        if gestartet.elapsed() >= Duration::from_secs(8) {
-            return Err(inhalt(&d, zeit));
+        .speichern(&daten)?;
+        let d = anlegen();
+        automatisch(&d, zeit, tag);
+        let gestartet = Instant::now();
+        loop {
+            if speicher::ausgang(&daten)
+                .is_some_and(|s| s.contains("Arbeitsspeicher oder VRAM reicht"))
+            {
+                break;
+            }
+            if gestartet.elapsed() >= Duration::from_secs(8) {
+                return Err(inhalt(&d, zeit));
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
-        std::thread::sleep(Duration::from_millis(20));
+        assert!(
+            d.lokale_ki
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .vorschau
+                .as_ref()
+                .is_some_and(|v| v.offen.len() == 2)
+        );
+        let plan = Steuerung::laden(&daten).ok_or("Steuerung fehlt")?;
+        assert_eq!(plan.abend, Some(tag));
+        let spaeter = Zeitpunkt::frankfurt(morgen, 12, 0, 0).ok_or("Später")?;
+        let neu = anlegen();
+        automatisch(&neu, spaeter, tag);
+        assert_eq!(
+            neu.lokale_ki
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .betrieb,
+            Betrieb::Ruhe
+        );
+        fs::remove_dir_all(&wurzel).map_err(|e| e.to_string())?;
+        Ok(())
     }
-    assert!(
-        d.lokale_ki
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .vorschau
-            .as_ref()
-            .is_some_and(|v| v.offen.len() == 2)
-    );
-    let plan = Steuerung::laden(&daten).ok_or("Steuerung fehlt")?;
-    assert_eq!(plan.abend, Some(tag));
-    let spaeter = Zeitpunkt::frankfurt(morgen, 12, 0, 0).ok_or("Später")?;
-    let neu = anlegen();
-    automatisch(&neu, spaeter, tag);
-    assert_eq!(
-        neu.lokale_ki
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .betrieb,
-        Betrieb::Ruhe
-    );
-    fs::remove_dir_all(&wurzel).map_err(|e| e.to_string())?;
-    Ok(())
 }

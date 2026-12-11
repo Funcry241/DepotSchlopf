@@ -216,8 +216,7 @@ fn main() -> ExitCode {
     if let Some((befehl, rest)) = args.split_first()
         && befehl == "lokale-ki"
     {
-        lokal::lauf(&wurzel.join("daten"), rest);
-        return ExitCode::SUCCESS;
+        return lokal::lauf(&wurzel.join("daten"), rest);
     }
     if let [befehl, pfad] = args.as_slice()
         && matches!(befehl.as_str(), "neurofrage" | "neurofrage-abrechnen")

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use depot_kern::{Datum, Zeitpunkt, json::Json};
 
 use super::{
-    Betrieb, JE_PAKET, PAKETE, PAUSE, Start, Steuerung, Vorschau, Zustand, aufraeumen,
+    Betrieb, JE_PAKET, LokaleKiStart, PAKETE, PAUSE, Steuerung, Vorschau, Zustand, aufraeumen,
     belege::{self, Beleg, Ergebnis},
     fehlertext, ollama, speicher,
 };
@@ -18,7 +18,7 @@ const SPARSAM_PAKET: usize = 3;
 
 pub(super) struct Auftrag {
     pub a: Zustand,
-    pub start: Start,
+    pub start: LokaleKiStart,
     pub daten: PathBuf,
     pub vorlage: Vorschau,
     pub steuerung: Steuerung,
@@ -66,11 +66,13 @@ impl Auftrag {
         let gpu = ollama::befehl(start, "gpu", None, None)?;
         let platz = gpu.feld("frei_mib").and_then(Json::anzahl).ok_or("gpu")?;
         let klasse = modellklasse(platz).ok_or("gpu")?;
-        let (server, alias, quelle) = ollama::Server::vorbereiten(start, klasse, &self.abbruch)?;
-        if !aufraeumen(start, &self.daten) {
+        let (server, aktiver_start, alias, quelle) =
+            ollama::Server::vorbereiten(start, klasse, &self.abbruch)?;
+        if !aufraeumen(&aktiver_start, &self.daten) {
             return Err("entladung");
         }
         speicher::modell_notieren(&self.daten, &alias).map_err(|_| "ablage")?;
+        self.start = aktiver_start;
         self.alias = alias;
         self.quelle = quelle;
         Ok(server)
@@ -182,12 +184,6 @@ impl Auftrag {
 
     pub fn laufen(mut self) {
         let seit = Instant::now();
-        let basis = self.start;
-        self.start = Box::new(move || {
-            let mut c = basis();
-            c.env("DEPOTSCHLOPF_OLLAMA_PORT", "11435");
-            c
-        });
         let mut v = Verlauf {
             bearbeitet: 0,
             erfolgreich: 0,
@@ -198,8 +194,11 @@ impl Auftrag {
             Ok(server) => {
                 self.analysieren(Instant::now(), &mut v);
                 let entladen = aufraeumen(&self.start, &self.daten);
-                drop(server);
-                (entladen, false)
+                let beendet = server.stoppen();
+                if beendet.is_err() {
+                    v.grund = "abbau";
+                }
+                (entladen || beendet.is_ok(), false)
             }
             Err(e) => {
                 v.grund = e;

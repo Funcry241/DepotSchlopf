@@ -32,3 +32,4 @@ crates/depot_dienst/tests/dienst/live.rs
 crates/depot_dienst/tests/dienst/lokale_ki.rs
 crates/depot_dienst/tests/dienst/main.rs
 crates/depot_dienst/tests/update.rs
+crates/depot_kern/src/abdruck.rs

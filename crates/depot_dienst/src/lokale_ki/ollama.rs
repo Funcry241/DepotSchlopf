@@ -1,12 +1,14 @@
 use std::io::{Read as _, Write as _};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use depot_kern::json::{self, Json};
 
+use crate::werkbank::LokaleKiStart;
+
 pub(super) fn befehl(
-    start: &dyn Fn() -> Command,
+    start: &LokaleKiStart,
     modus: &str,
     modell: Option<&str>,
     eingabe: Option<&str>,
@@ -15,7 +17,7 @@ pub(super) fn befehl(
 }
 
 pub(super) fn aufrufen(
-    start: &dyn Fn() -> Command,
+    start: &LokaleKiStart,
     modus: &str,
     modell: Option<&str>,
     eingabe: Option<&str>,
@@ -24,17 +26,9 @@ pub(super) fn aufrufen(
     if abbruch.is_some_and(|a| a.load(Ordering::Acquire)) {
         return Err("abbruch");
     }
-    let mut c = start();
-    c.arg(modus)
-        .args(modell)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    c.stdin(if eingabe.is_some() {
-        Stdio::piped()
-    } else {
-        Stdio::null()
-    });
-    let mut kind = c.spawn().map_err(|_| "programm")?;
+    let mut kind = start
+        .starten(modus, modell, eingabe.is_some())
+        .map_err(|_| "programm")?;
     if let Some(text) = eingabe
         && kind
             .stdin
@@ -45,23 +39,16 @@ pub(super) fn aufrufen(
         let _ = kind.wait();
         return Err("programm");
     }
-    let aus = if let Some(flag) = abbruch {
-        warten(
-            &mut kind,
-            flag,
-            match modus {
-                "laufzeit" => Duration::from_secs(32 * 60),
-                "modellpflege" => Duration::from_secs(63 * 60),
-                _ => Duration::from_secs(92),
-            },
-        )?
-    } else {
-        let aus = kind.wait_with_output().map_err(|_| "programm")?;
-        if !aus.status.success() {
-            return Err("programm");
-        }
-        aus.stdout
-    };
+    let aus = warten(
+        &mut kind,
+        abbruch,
+        match modus {
+            "laufzeit" => Duration::from_secs(32 * 60),
+            "modellpflege" => Duration::from_secs(63 * 60),
+            "status" | "entladen" | "versionsprobe" => Duration::from_secs(5),
+            _ => Duration::from_secs(92),
+        },
+    )?;
     if aus.len() > 160_000 {
         return Err("programm");
     }
@@ -76,6 +63,7 @@ pub(super) fn aufrufen(
         Some("installation") => Err("installation"),
         Some("plattform") => Err("plattform"),
         Some("platz") => Err("platz"),
+        Some("port") => Err("port"),
         Some("laden") => Err("laden"),
         Some("integritaet") => Err("integritaet"),
         Some(_) => Err("format"),
@@ -85,7 +73,7 @@ pub(super) fn aufrufen(
 
 fn warten(
     kind: &mut Child,
-    abbruch: &AtomicBool,
+    abbruch: Option<&AtomicBool>,
     frist: Duration,
 ) -> Result<Vec<u8>, &'static str> {
     let stdout = kind.stdout.take().ok_or("programm")?;
@@ -95,7 +83,7 @@ fn warten(
     });
     let start = Instant::now();
     let erfolg = loop {
-        let abbrechen = abbruch.load(Ordering::Acquire);
+        let abbrechen = abbruch.is_some_and(|flag| flag.load(Ordering::Acquire));
         if abbrechen || start.elapsed() >= frist {
             let _ = kind.kill();
             let _ = kind.wait();
@@ -127,27 +115,78 @@ pub(super) struct Server(Option<Child>);
 impl Server {
     fn starten(
         &mut self,
-        start: &dyn Fn() -> Command,
+        start: &LokaleKiStart,
         tag: &str,
         flag: &AtomicBool,
-    ) -> Result<(), &'static str> {
+    ) -> Result<LokaleKiStart, &'static str> {
         if flag.load(Ordering::Acquire) {
             return Err("abbruch");
         }
         #[cfg(windows)]
-        let port = std::net::TcpListener::bind(("127.0.0.1", 11435)).map_err(|_| "port")?;
+        let port = std::net::TcpListener::bind((::std::net::Ipv4Addr::LOCALHOST, 11435))
+            .map_err(|_| "port")?;
         #[cfg(windows)]
         drop(port);
         self.0 = Some(
-            start()
-                .args(["server", tag])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
+            start
+                .starten("server", Some(tag), true)
                 .map_err(|_| "installation")?,
         );
         let frist = Instant::now();
+        let mut aktiv = start.clone();
+        aktiv.version = Some(tag.to_owned());
+        #[cfg(windows)]
+        {
+            use std::io::{BufRead as _, BufReader};
+            let ausgabe = self
+                .0
+                .as_mut()
+                .and_then(|kind| kind.stdout.take())
+                .ok_or("installation")?;
+            let (senden, empfangen) = std::sync::mpsc::sync_channel(1);
+            std::thread::spawn(move || {
+                let mut zeile = String::new();
+                if BufReader::new(ausgabe.take(64))
+                    .read_line(&mut zeile)
+                    .is_ok()
+                {
+                    let zeile = zeile.trim();
+                    let ergebnis = match zeile.parse::<u32>() {
+                        Ok(pid) if pid > 0 => Ok(pid),
+                        _ => {
+                            let j = json::lies(zeile).ok();
+                            Err(
+                                match j
+                                    .as_ref()
+                                    .and_then(|j| j.feld("fehler"))
+                                    .and_then(Json::text)
+                                {
+                                    Some("integritaet") => "integritaet",
+                                    Some("offline") => "offline",
+                                    _ => "installation",
+                                },
+                            )
+                        }
+                    };
+                    let _ = senden.send(ergebnis);
+                }
+            });
+            loop {
+                if flag.load(Ordering::Acquire) {
+                    return Err("abbruch");
+                }
+                match empfangen.recv_timeout(Duration::from_millis(100)) {
+                    Ok(Ok(pid)) => {
+                        aktiv.pid = Some(pid);
+                        break;
+                    }
+                    Ok(Err(fehler)) => return Err(fehler),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                        if frist.elapsed() < Duration::from_secs(5) => {}
+                    _ => return Err("installation"),
+                }
+            }
+        }
         while frist.elapsed() < Duration::from_secs(25) && !flag.load(Ordering::Acquire) {
             if self
                 .0
@@ -156,8 +195,8 @@ impl Server {
             {
                 return Err("installation");
             }
-            match aufrufen(start, "versionsprobe", Some(tag), None, Some(flag)) {
-                Ok(_) => return Ok(()),
+            match aufrufen(&aktiv, "versionsprobe", Some(tag), None, Some(flag)) {
+                Ok(_) => return Ok(aktiv),
                 Err("offline") => std::thread::sleep(Duration::from_millis(250)),
                 Err(e) => return Err(e),
             }
@@ -166,10 +205,10 @@ impl Server {
     }
 
     pub fn vorbereiten(
-        start: &dyn Fn() -> Command,
+        start: &LokaleKiStart,
         klasse: &str,
         flag: &AtomicBool,
-    ) -> Result<(Self, String, String), &'static str> {
+    ) -> Result<(Self, LokaleKiStart, String, String), &'static str> {
         let versionen = aufrufen(start, "laufzeit", None, None, Some(flag))?;
         let zuerst = versionen
             .feld("laufzeit")
@@ -190,31 +229,54 @@ impl Server {
     }
 
     fn probiere(
-        start: &dyn Fn() -> Command,
+        start: &LokaleKiStart,
         tag: &str,
         klasse: &str,
         flag: &AtomicBool,
-    ) -> Result<(Self, String, String), &'static str> {
+    ) -> Result<(Self, LokaleKiStart, String, String), &'static str> {
         let mut server = Self::default();
-        server.starten(start, tag, flag)?;
-        let version = || {
-            let mut c = start();
-            c.env("DEPOTSCHLOPF_OLLAMA_VERSION", tag);
-            c
-        };
-        let modell = aufrufen(&version, "modellpflege", Some(klasse), None, Some(flag))?;
+        let aktiv = server.starten(start, tag, flag)?;
+        let modell = aufrufen(&aktiv, "modellpflege", Some(klasse), None, Some(flag))?;
         let alias = modell.feld("modell").and_then(Json::text).ok_or("modell")?;
         let quelle = modell.feld("quelle").and_then(Json::text).ok_or("modell")?;
         aufrufen(start, "aktivieren", Some(tag), None, Some(flag))?;
-        Ok((server, alias.to_owned(), quelle.to_owned()))
+        Ok((server, aktiv, alias.to_owned(), quelle.to_owned()))
+    }
+    pub fn stoppen(mut self) -> Result<(), &'static str> {
+        self.stoppe_kind()
+    }
+
+    fn stoppe_kind(&mut self) -> Result<(), &'static str> {
+        let Some(mut kind) = self.0.take() else {
+            return Ok(());
+        };
+        drop(kind.stdin.take());
+        let start = Instant::now();
+        loop {
+            match kind.try_wait() {
+                Ok(Some(status)) => {
+                    return if status.success() {
+                        Ok(())
+                    } else {
+                        Err("abbau")
+                    };
+                }
+                Ok(None) if start.elapsed() < Duration::from_secs(10) => {
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+                _ => {
+                    let _ = kind.kill();
+                    // Nach Schließen der Pipe räumt der Aufseher sein eigenes Kind auf.
+                    let _ = kind.try_wait();
+                    return Err("abbau");
+                }
+            }
+        }
     }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if let Some(kind) = &mut self.0 {
-            drop(kind.stdin.take());
-            let _ = kind.wait();
-        }
+        let _ = self.stoppe_kind();
     }
 }

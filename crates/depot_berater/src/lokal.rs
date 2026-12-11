@@ -19,6 +19,8 @@ fn port() -> Result<u16, &'static str> {
 }
 
 fn url(pfad: &str) -> Result<String, &'static str> {
+    #[cfg(windows)]
+    prozess::eigener_listener()?;
     Ok(format!("http://127.0.0.1:{}{pfad}", port()?))
 }
 
@@ -48,6 +50,12 @@ fn fehler(e: &ureq::Error) -> &'static str {
 
 fn serverfehler(status: u16, meldung: &str) -> &'static str {
     let m = meldung.to_ascii_lowercase();
+    if ["no space left", "not enough space on the disk", "disk full"]
+        .iter()
+        .any(|text| m.contains(text))
+    {
+        return "platz";
+    }
     if [
         "out of memory",
         "system memory",
@@ -245,7 +253,19 @@ fn versionsprobe(erwartet: &str) -> Result<String, &'static str> {
     Ok("{}".into())
 }
 
-pub(super) fn lauf(daten: &Path, args: &[String]) {
+pub(super) fn lauf(daten: &Path, args: &[String]) -> std::process::ExitCode {
+    if let [modus, tag] = args
+        && modus == "server"
+    {
+        use std::io::Write as _;
+        return match prozess::server(daten, tag) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(code) => {
+                let _ = writeln!(std::io::stdout().lock(), "{{\"fehler\":\"{code}\"}}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     let ergebnis = match args {
         [modus] if modus == "laufzeit" => verwaltung::runtime(daten),
         [modus, klasse] if modus == "modellpflege" => verwaltung::modell(daten, klasse),
@@ -253,7 +273,6 @@ pub(super) fn lauf(daten: &Path, args: &[String]) {
         [modus, tag] if modus == "versionsprobe" && verwaltung::version(tag).is_some() => {
             versionsprobe(tag)
         }
-        [modus, tag] if modus == "server" => prozess::server(daten, tag).map(|()| "{}".to_owned()),
         [modus] if modus == "gpu" => Ok(prozess::gpu()),
         [modus] if modus == "modelle" => modelle(),
         [modus, modell] if modellname(modell) && modus == "status" => status(modell),
@@ -269,6 +288,7 @@ pub(super) fn lauf(daten: &Path, args: &[String]) {
         Ok(text) => println!("{text}"),
         Err(code) => println!("{{\"fehler\":\"{code}\"}}"),
     }
+    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(test)]

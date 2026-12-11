@@ -1,79 +1,22 @@
 use std::fs;
 use std::io::{self, Read as _};
-#[cfg(windows)]
-use std::os::windows::process::CommandExt as _;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Duration;
 
-use super::{lesen, ordner, programm, speichern, version};
+use super::{datei_hash, lesen, ordner, programm, speichern, version};
 
 const ASSET: &str = "ollama-windows-amd64.zip";
 const ASSET_MAX: u64 = 4 * 1024 * 1024 * 1024;
-const PLATZ: u64 = 30 * 1024 * 1024 * 1024;
-const STARTVERSION: &str = "v0.40.21";
-const STARTHASH: &str = "fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130";
+pub(super) const STARTVERSION: &str = "v0.40.21";
+pub(super) const STARTHASH: &str =
+    "fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130";
 
-fn fensterlos(c: &mut Command) {
-    #[cfg(windows)]
-    c.creation_flags(0x0800_0000);
-    #[cfg(not(windows))]
-    let _ = c;
-}
-
-fn powershell(script: &str) -> Result<Command, &'static str> {
-    let win = std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or("installation")?;
-    let mut c = Command::new(win.join("System32/WindowsPowerShell/v1.0/powershell.exe"));
-    fensterlos(&mut c);
-    c.args([
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        script,
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-    Ok(c)
-}
-
-fn warten(c: &mut Command, frist: Duration) -> Result<(), &'static str> {
-    match warte_code(c, frist)? {
-        0 => Ok(()),
-        _ => Err("installation"),
+fn schreibfehler(fehler: io::ErrorKind) -> &'static str {
+    if fehler == io::ErrorKind::StorageFull {
+        "platz"
+    } else {
+        "installation"
     }
-}
-
-fn warte_code(c: &mut Command, frist: Duration) -> Result<i32, &'static str> {
-    let mut kind = c.spawn().map_err(|_| "installation")?;
-    let start = Instant::now();
-    loop {
-        match kind.try_wait() {
-            Ok(Some(s)) => return s.code().ok_or("installation"),
-            Ok(None) if start.elapsed() < frist => std::thread::sleep(Duration::from_millis(100)),
-            _ => {
-                let _ = kind.kill();
-                let _ = kind.wait();
-                return Err("installation");
-            }
-        }
-    }
-}
-
-pub(super) fn platz_pruefen(daten: &Path, bedarf: u64) -> Result<(), &'static str> {
-    let pfad = ordner(daten);
-    ordner_sicher(&pfad)?;
-    let mut c = powershell(
-        "$ErrorActionPreference='Stop'; $p=Get-Item -LiteralPath $env:DEPOT_OLLAMA_ORT; \
-         if ($null -eq $p.PSDrive.Free -or [uint64]$p.PSDrive.Free -lt [uint64]$env:DEPOT_OLLAMA_PLATZ) {exit 1}",
-    )?;
-    c.env("DEPOT_OLLAMA_ORT", pfad)
-        .env("DEPOT_OLLAMA_PLATZ", bedarf.to_string());
-    warten(&mut c, Duration::from_secs(8)).map_err(|_| "platz")
 }
 
 fn herunterladen(pfad: &Path) -> Result<(), &'static str> {
@@ -149,12 +92,19 @@ fn speichere_download(
         .append(teil)
         .truncate(!teil)
         .open(pfad)
-        .map_err(|_| "platz")?;
-    let geschrieben = io::copy(&mut reader, &mut f).map_err(|_| "laden")?;
-    if geschrieben != laenge {
-        return Err("laden");
+        .map_err(|e| schreibfehler(e.kind()))?;
+    let ergebnis = (|| {
+        let geschrieben = io::copy(&mut reader, &mut f).map_err(|e| schreibfehler(e.kind()))?;
+        if geschrieben != laenge {
+            return Err("laden");
+        }
+        f.sync_all().map_err(|e| schreibfehler(e.kind()))
+    })();
+    drop(f);
+    if ergebnis == Err("platz") {
+        let _ = fs::remove_file(pfad);
     }
-    f.sync_all().map_err(|_| "platz")
+    ergebnis
 }
 
 fn download_ende(bereich: &str, offset: u64, laenge: u64) -> Option<u64> {
@@ -168,34 +118,11 @@ fn download_ende(bereich: &str, offset: u64, laenge: u64) -> Option<u64> {
 }
 
 fn archiv_pruefen(zip: &Path) -> Result<(), &'static str> {
-    let mut c = powershell(
-        "$ErrorActionPreference='Stop'; if ((Get-FileHash -LiteralPath $env:DEPOT_OLLAMA_ZIP -Algorithm SHA256).Hash -ne $env:DEPOT_OLLAMA_HASH) {exit 2}",
-    )?;
-    c.env("DEPOT_OLLAMA_ZIP", zip)
-        .env("DEPOT_OLLAMA_HASH", STARTHASH);
-    match warte_code(&mut c, Duration::from_secs(120))? {
-        0 => Ok(()),
-        2 => Err("integritaet"),
-        _ => Err("installation"),
+    if datei_hash(zip)? == STARTHASH {
+        Ok(())
+    } else {
+        Err("integritaet")
     }
-}
-
-fn entpacken(zip: &Path, ziel: &Path) -> Result<(), &'static str> {
-    let win = std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or("installation")?;
-    ordner_sicher(ziel)?;
-    let mut c = Command::new(win.join("System32/tar.exe"));
-    fensterlos(&mut c);
-    c.arg("-xf")
-        .arg(zip)
-        .arg("-C")
-        .arg(ziel)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    warten(&mut c, Duration::from_secs(180))
 }
 
 fn ordner_sicher(pfad: &Path) -> Result<(), &'static str> {
@@ -234,7 +161,6 @@ pub(super) fn bereitstellen(
     if lesen(daten, "archiv-abgelehnt").as_deref() == Some(STARTHASH) {
         return Err("integritaet");
     }
-    platz_pruefen(daten, PLATZ)?;
     let root = ordner(daten);
     let stage = root.join("staging");
     staging_leeren(&stage)?;
@@ -250,16 +176,24 @@ pub(super) fn bereitstellen(
             }
             return Err(fehler);
         }
-        entpacken(&zip, &entpackt)?;
-        if !fs::symlink_metadata(entpackt.join("ollama.exe")).is_ok_and(|m| m.is_file()) {
+        ordner_sicher(&entpackt)?;
+        #[cfg(windows)]
+        super::super::prozess::entpacken(&zip, &entpackt)?;
+        let exe = entpackt.join("ollama.exe");
+        if !fs::symlink_metadata(&exe).is_ok_and(|m| m.is_file()) {
             return Err("installation");
         }
-        fs::write(entpackt.join("fertig"), STARTHASH).map_err(|_| "platz")?;
+        let exe_hash = datei_hash(&exe)?;
+        fs::write(entpackt.join("fertig"), format!("{STARTHASH};{exe_hash}"))
+            .map_err(|e| schreibfehler(e.kind()))?;
         fs::rename(&entpackt, root.join(STARTVERSION)).map_err(|_| "installation")?;
         let _ = fs::remove_file(&zip);
         Ok(Some(STARTVERSION.into()))
     })();
     let _ = staging_leeren(&stage);
+    if ergebnis.as_ref().is_err_and(|e| *e == "platz") {
+        let _ = fs::remove_file(&zip);
+    }
     ergebnis
 }
 
@@ -295,6 +229,26 @@ mod tests {
         ] {
             assert!(!asset_host(fremd));
         }
+    }
+
+    #[test]
+    fn vollen_datentraeger_eindeutig_melden() {
+        assert_eq!(schreibfehler(io::ErrorKind::StorageFull), "platz");
+        assert_eq!(
+            schreibfehler(io::ErrorKind::PermissionDenied),
+            "installation"
+        );
+    }
+
+    #[test]
+    fn falscher_archiv_hash_wird_abgelehnt() -> Result<(), String> {
+        let pfad =
+            std::env::temp_dir().join(format!("depot-ollama-hash-{}.zip", std::process::id()));
+        fs::write(&pfad, b"fremdes Archiv").map_err(|e| e.to_string())?;
+        let ergebnis = archiv_pruefen(&pfad);
+        fs::remove_file(pfad).map_err(|e| e.to_string())?;
+        assert_eq!(ergebnis, Err("integritaet"));
+        Ok(())
     }
 
     #[test]

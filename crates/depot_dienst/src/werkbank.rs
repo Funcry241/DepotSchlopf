@@ -641,11 +641,48 @@ impl Hinweise {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct LokaleKiStart {
+    start: std::sync::Arc<Starter>,
+    wurzel: std::path::PathBuf,
+    pub(crate) pid: Option<u32>,
+    pub(crate) version: Option<String>,
+}
+
+impl LokaleKiStart {
+    pub(crate) fn starten(
+        &self,
+        modus: &str,
+        argument: Option<&str>,
+        pipe: bool,
+    ) -> std::io::Result<Child> {
+        let mut c = (self.start)(Art::LokaleKi, &self.wurzel);
+        c.env("DEPOTSCHLOPF_OLLAMA_PORT", "11435")
+            .env_remove("DEPOTSCHLOPF_OLLAMA_PID")
+            .env_remove("DEPOTSCHLOPF_OLLAMA_VERSION");
+        if let Some(pid) = self.pid {
+            c.env("DEPOTSCHLOPF_OLLAMA_PID", pid.to_string());
+        }
+        if let Some(version) = &self.version {
+            c.env("DEPOTSCHLOPF_OLLAMA_VERSION", version);
+        }
+        c.arg(modus)
+            .args(argument)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .stdin(if pipe { Stdio::piped() } else { Stdio::null() })
+            .spawn()
+    }
+}
+
 impl Dienst {
-    pub(crate) fn lokale_ki_starter(&self) -> Box<dyn Fn() -> Command + Send> {
-        let start = std::sync::Arc::clone(&self.starter);
-        let wurzel = self.wurzel.clone();
-        Box::new(move || start(Art::LokaleKi, &wurzel))
+    pub(crate) fn lokale_ki_starter(&self) -> LokaleKiStart {
+        LokaleKiStart {
+            start: std::sync::Arc::clone(&self.starter),
+            wurzel: self.wurzel.clone(),
+            pid: None,
+            version: None,
+        }
     }
 
     pub(crate) fn estr_index_abrufen(&self) -> Result<String, String> {

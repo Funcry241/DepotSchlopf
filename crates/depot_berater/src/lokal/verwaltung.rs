@@ -9,15 +9,13 @@ mod windows;
 
 const AKTUELL: &str = "laufzeit";
 const VORHER: &str = "vorige-laufzeit";
-const GROSS: (&str, &str, u64) = (
+const GROSS: (&str, &str) = (
     "qwen3.6:27b-q4_K_M",
     "3a40c32f1450b8380412898385b0e00df5d6d2d801dd192ca1acb7e735cd050e",
-    22 * 1024 * 1024 * 1024,
 );
-const KLEIN: (&str, &str, u64) = (
+const KLEIN: (&str, &str) = (
     "qwen3:8b-q4_K_M",
     "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41",
-    7 * 1024 * 1024 * 1024,
 );
 const ALIAS_A: &str = "depotschlopf-analyse:a";
 const ALIAS_B: &str = "depotschlopf-analyse:b";
@@ -105,6 +103,46 @@ pub(super) fn programm(daten: &Path, tag: &str) -> Option<PathBuf> {
         .then_some(exe)
 }
 
+#[cfg(any(windows, test))]
+fn datei_hash(pfad: &Path) -> Result<String, &'static str> {
+    use std::io::Read as _;
+
+    let mut datei = fs::File::open(pfad).map_err(|_| "installation")?;
+    let mut sha = depot_kern::abdruck::Sha256Abdruck::default();
+    let mut puffer = [0; 8192];
+    loop {
+        let n = datei.read(&mut puffer).map_err(|_| "installation")?;
+        if n == 0 {
+            return Ok(sha.abschliessen());
+        }
+        sha.abschnitt(puffer.get(..n).ok_or("installation")?);
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn geprueftes_programm(daten: &Path, tag: &str) -> Result<PathBuf, &'static str> {
+    let exe = programm(daten, tag).ok_or("installation")?;
+    let marker = exe.with_file_name("fertig");
+    if !fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file() && m.len() == 129) {
+        return Err("integritaet");
+    }
+    let beleg = fs::read_to_string(marker).map_err(|_| "integritaet")?;
+    let (archiv, erwartet) = beleg.split_once(';').ok_or("integritaet")?;
+    if (tag == windows::STARTVERSION && archiv != windows::STARTHASH)
+        || archiv.len() != 64
+        || !archiv.bytes().all(|b| b.is_ascii_hexdigit())
+        || datei_hash(&exe)? != erwartet
+    {
+        return Err("integritaet");
+    }
+    let root = ordner(daten).canonicalize().map_err(|_| "installation")?;
+    let ziel = exe.canonicalize().map_err(|_| "installation")?;
+    if ziel.parent().and_then(Path::parent) != Some(root.as_path()) {
+        return Err("installation");
+    }
+    Ok(ziel)
+}
+
 fn bekannte_laufzeit(daten: &Path, name: &str) -> Option<String> {
     let tag = lesen(daten, name)?;
     programm(daten, &tag)?;
@@ -173,7 +211,7 @@ fn lokaler_digest(name: &str) -> Result<Option<String>, &'static str> {
 }
 
 pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str> {
-    let (quelle, digest, platz) = match klasse {
+    let (quelle, digest) = match klasse {
         "gross" => GROSS,
         "klein" => KLEIN,
         _ => return Err("modell"),
@@ -202,7 +240,7 @@ pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str>
         klasse,
         quelle,
     };
-    match modell_bereitstellen(daten, &kandidat, platz) {
+    match modell_bereitstellen(daten, &kandidat) {
         Ok(()) => Ok(antwort(kandidat.alias, quelle)),
         Err(fehler) => {
             if let Some(modell) = alt
@@ -225,20 +263,12 @@ fn antwort(alias: &str, quelle: &str) -> String {
     )
 }
 
-fn modell_bereitstellen(
-    daten: &Path,
-    kandidat: &Modellstand<'_>,
-    platz: u64,
-) -> Result<(), &'static str> {
+fn modell_bereitstellen(daten: &Path, kandidat: &Modellstand<'_>) -> Result<(), &'static str> {
     let (quelle, ziel, digest) = (kandidat.quelle, kandidat.alias, kandidat.digest);
     if lokaler_digest(quelle)?.as_deref() != Some(digest) {
         if lesen(daten, "modell-abgelehnt").as_deref() == Some(digest) {
             return Err("integritaet");
         }
-        #[cfg(windows)]
-        windows::platz_pruefen(daten, platz)?;
-        #[cfg(not(windows))]
-        let _ = platz;
         let payload = format!(
             r#"{{"model":{},"stream":false,"insecure":false}}"#,
             zitiere(quelle)
