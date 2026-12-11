@@ -146,9 +146,9 @@ pub(super) fn bericht(
         text.push_str("Im Zeitraum liegen noch keine strukturiert erfassten Kaufkandidaten vor.\n");
     } else {
         text.push_str(concat!(
-            "\nBruttoerwartung und Modellkosten werden zum Beratungszeitpunkt erfasst. Die Modellkosten enthalten Gebühren und Spread für beide Seiten bei gleichem Volumen, ohne KI-Kosten. Fehlende Werte bleiben offen.\n\n",
+            "\nErwartete Bruttorendite und Modellkosten werden zum Beratungszeitpunkt erfasst. Die Modellkosten enthalten Gebühren und Spread für beide Seiten bei gleichem Volumen, ohne KI-Kosten. Fehlende Werte bleiben offen.\n\n",
             "Die Papierspalte zeigt Käufe, die am Beratungstag für denselben Topf und Wert versandt wurden, sowie ihren bis zum Export bekannten Ausführungsstand. Diese Zuordnung gilt für den Tag. Der Vergleich mit der Signalregel beginnt bei einer gefüllten KI-Kaufidee mit vollständigem Haltefenster. Der 20-Tage-Rangführer derselben Börse steigt zum gleichen Schluss mit Modellspread und demselben Kapitalrahmen ein. Sein Einstieg hat kein Kauflimit. Beide Positionen werden zur selben festen Frist bewertet.\n\n",
-            "| Tag | Lauf | Topf | Stufe | ISIN | Zielgewicht | Stück | Kauflimit | Frist | Bruttoerwartung | Modellkosten | Papier am Beratungstag (Topf/ISIN) | Modellstatus oder Einstieg | Netto Stopp und Frist | Netto auch mit Ziel | Netto Korb | Netto zur Signalregel |\n",
+            "| Tag | Lauf | Topf | Stufe | ISIN | Zielgewicht | Stück | Kauflimit | Frist | Erwartung brutto | Modellkosten | Papier am Beratungstag (Topf/ISIN) | Modellstatus oder Einstieg | Netto Stopp und Frist | Netto auch mit Ziel | Netto Korb | Netto zur Signalregel |\n",
             "|---|---:|---|---|---|---:|---:|---:|---|---:|---:|---|---|---:|---:|---:|---|\n"
         ));
         for z in &zeilen {
