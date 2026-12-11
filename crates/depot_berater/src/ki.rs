@@ -85,6 +85,9 @@ pub struct KiBerater<N: Netz> {
     schlopfmodell: Option<depot_sim::schlopfmodell::Beratung>,
     thesenpruefung: Option<String>,
     kursprognosen: Vec<depot_journal::weltprognose::Fuenftagesprognose>,
+    kaufthesen: Option<
+        std::collections::BTreeMap<depot_kern::Isin, depot_sim::schattenkandidaten::Kaufthese>,
+    >,
     belegverwerfungen: Vec<(Verwerfungsgrund, usize)>,
 }
 
@@ -149,6 +152,7 @@ impl<N: Netz> KiBerater<N> {
             schlopfmodell: None,
             thesenpruefung: None,
             kursprognosen: Vec::new(),
+            kaufthesen: None,
             belegverwerfungen: Vec::new(),
         }
     }
@@ -421,6 +425,22 @@ impl<N: Netz> KiBerater<N> {
                 .weiterer_schluessel
                 .as_ref()
                 .is_some_and(|s| s.bereinige(text) != text)
+    }
+
+    fn lies_kaufthesen(
+        &self,
+        text: &str,
+    ) -> Option<
+        std::collections::BTreeMap<depot_kern::Isin, depot_sim::schattenkandidaten::Kaufthese>,
+    > {
+        if self.vorbereitung.is_some() || self.geheim_im_gespraech(text) {
+            return None;
+        }
+        let mut thesen = frage::lies_kaufthesen(text);
+        thesen.retain(|_, t| {
+            !self.geheim_im_gespraech(&t.ausloeser) && !self.geheim_im_gespraech(&t.widerlegung)
+        });
+        Some(thesen)
     }
 
     fn notiere_gespraech(&self, mut e: Gespraech, geheim: bool) {
@@ -1327,6 +1347,14 @@ impl<N: Netz> Berater for KiBerater<N> {
         std::mem::take(&mut self.kursprognosen)
     }
 
+    fn kaufthesen(
+        &mut self,
+    ) -> Option<
+        std::collections::BTreeMap<depot_kern::Isin, depot_sim::schattenkandidaten::Kaufthese>,
+    > {
+        std::mem::take(&mut self.kaufthesen)
+    }
+
     fn thesenpruefung(&mut self) -> Option<String> {
         self.thesenpruefung.take()
     }
@@ -1382,6 +1410,7 @@ impl<N: Netz> Berater for KiBerater<N> {
         self.mindesteinsatz_grund = None;
         self.thesenpruefung = None;
         self.belegverwerfungen.clear();
+        self.kaufthesen = None;
         let e = self.fragen(
             &erlaubnis,
             &system,
@@ -1411,6 +1440,11 @@ impl<N: Netz> Berater for KiBerater<N> {
             .map_or_else(Vec::new, |t| {
                 frage::lies_kursprognosen(t, lage, &self.universum)
             });
+        let kaufthesen = e
+            .text
+            .as_ref()
+            .ok()
+            .and_then(|text| self.lies_kaufthesen(text));
         let mut prognose_verworfen = None;
         match e
             .text
@@ -1432,6 +1466,7 @@ impl<N: Netz> Berater for KiBerater<N> {
                 }
             }) {
             Ok(mut a) => {
+                self.kaufthesen = kaufthesen;
                 self.thesenpruefung = thesenpruefung;
                 self.mindesteinsatz_grund = mindesteinsatz_grund.map(|grund| (lage.datum, grund));
                 self.pruefe_belege(&mut a, lage, &f, prognose_verworfen);

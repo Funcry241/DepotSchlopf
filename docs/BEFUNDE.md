@@ -117,7 +117,7 @@ cargo test --locked --offline -p depot_journal --test ki befund_1_k0
 | 2·A02 | Schutz ab der ersten Sekunde bei Teilausführung unbelegt | R35; Kap. 10 Schutzfrist | 10 Stück beauftragt, 3 gefüllt, Verbindung weg: Zustand „Schutz ungewiss“, Halt und Nachricht; nach Wiederverbindung Abgleich, dann bestätigter Stopp über 3 Stück oder Zwangsverkauf (siehe 3·P2) | Stufe 6 am Papierkonto | berücksichtigt | offen |
 | 2·A03 | Stopps blockieren reguläre Ausstiege | Kap. 9 Gruppe aus Stopp und Verkauf | Stopp löst während des Verkaufs aus: höchstens der Bestand wird verkauft | Stufe 6 | berücksichtigt | offen |
 | 2·A04 | zwingende Ausstiege durch freiwillige Regeln blockierbar | R36; Kap. 8 Matrix | Restbestand unter Mindestorder und über Gebührenquote wird zwingend verkauft; Halt sperrt ihn nicht | Stufe 2 | berücksichtigt | offen, Test grün, Teilnachweis fehlt (Kostenbuch) |
-| 2·A05 | Kostendeckel gegen Zwangsaufträge und tatsächliche Kosten | Kap. 5 Budget, Reservierung, Ausstiegsreserve, Laufzeit-Kostenbuch | ausgeschöpftes Budget blockiert keinen zwingenden Ausstieg; Überschreitung stoppt freiwillige Aufträge | Stufe 3 | berücksichtigt | offen |
+| 2·A05 | Kostendeckel gegen Zwangsaufträge und tatsächliche Kosten | Kap. 5 Budget, Reservierung, Ausstiegsreserve, Laufzeit-Kostenbuch | ausgeschöpftes Budget blockiert keinen zwingenden Ausstieg; Überschreitung stoppt freiwillige Aufträge | Stufe 3 | berücksichtigt | [geschlossen](#nachweis-2a05) |
 | 2·A06 | zwölf Papiertrades passen nicht zum Kostenrahmen | Kap. 18: Beobachtung, Evidenz, Ergebnis getrennt; höchstens 18 Monate, sonst „nicht nachgewiesen“ | Auswertung mit 11 Trades nach 18 Monaten ergibt „nicht nachgewiesen“ | Stufe 7 | berücksichtigt | offen |
 | 2·A07 | „Sicher ohne Risiko“ und 1-%-Grenze keine Garantie | Kap. 1, 5, 18: Ziel statt Garantie, Melde- und Zukaufsregel | Unterschreiten der Schwelle sperrt nur Zukäufe und meldet | Stufe 2 | berücksichtigt | offen |
 | 2·A08 | gegenseitige Anker ohne atomares Protokoll | R38; Kap. 9 Commitprotokoll, Wiederherstellung, Anker außerhalb | Absturz an jedem Schritt: wiederherstellbar; Kürzung: Halt | Stufe 2 | berücksichtigt | offen, Test grün |
@@ -198,3 +198,16 @@ Maus hat beide Teiländerungen inhaltlich abgenommen. Die Kriterien 8·K01 und 8
 | 8·W5 | Alle Ereignisse wirken, auch Wetter, Stürme und Klima; jede Quelle gleich behandelt | R39, Kap. 6 Ereignisregister mit fünf Arten (Termine, Vorhersagen, Unternehmensentscheidungen, spontane Ereignisse, langsame Entwicklungen), gemeinsames Format mit Zeitbezug, Verlässlichkeit und Kosten der Quelle; Vorhersagen als Termine; Auswahl nach Relevanz für das Universum | Ereignis ohne Weg in das Universum eines Bereichs bekommt keine Punkte und erscheint nicht im Lagebild; 25 relevante Ereignisse: 20 im Lagebild, 5 nur gezählt; Vorhersage mit Zeitfenster im Horizont löst den Höchstanteil vor Terminen aus; Kauf mit Wahrscheinlichkeit einer Vorhersage als einzigem Beleg wird verworfen; abgeschaltete Quellenart liefert nichts | Stufe 4 und 5 | berücksichtigt | offen |
 | 8·W6 | Was Firmen tun und wie sie entscheiden, beeinflusst die Kurse | Kap. 6 Unternehmensentscheidungen als gleichrangige Quellenart (Investitionen, Übernahmen, Personalwechsel, Ad-hoc-Mitteilungen, Insidergeschäfte); Pflichtveröffentlichung des Unternehmens gilt als „bestätigt“; Wirkungskette erste Ordnung Unternehmen, zweite Ordnung Zulieferer und Branche | Insiderkauf ohne bestätigte Beobachtung trägt keinen Kauf; Meldung nur aus einer Nachrichtenquelle steht als „angekündigt“ | Stufe 4 und 5 | berücksichtigt | offen |
 | 8·W7 | Das Gesamtverständnis entscheidet, was gut oder schlecht zu investieren ist, kurz- wie langfristig | R42, Kap. 6 ein gemeinsames Weltbild aus Register, Journal, Wirkungskarte und Zusammenhängen; Lageeinschätzung der Monatsprüfung nur mit Kennungen und nur als Hinweis | Lageeinschätzung mit einer Aussage ohne Kennung wird verworfen; beide Bereiche erhalten dieselbe Lageeinschätzung; ein Kauf, der nur die Lageeinschätzung als Beleg nennt, wird verworfen | Stufe 4 und 5 | berücksichtigt | offen |
+
+## Nachweis 2·A05
+
+Die Gegenprobe mit ausreichendem Bargeld und erschöpftem Handelsbudget nimmt die freiwillige Kaufreservierung auf `7ee0ac0` an. Auf `e5b25d8` lehnt das Journal sie wegen des Handelsbudgets ab. Die Prüfung lief mit Rust 1.98.0 in zwei getrennten Checkouts. [Gegenprobe im Forum](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/858#beitrag-858)
+
+Die bestehenden Gegenproben auf `e5b25d8` sind mit `cargo test --locked -p depot_journal --test konto befund_2_a05` grün:
+
+- `befund_2_a05_zwingender_ausstieg_bleibt_bei_budget_null_buchbar`
+- `befund_2_a05_geteilter_ausstieg_bucht_nur_mehrkosten_im_verkaufsjahr`
+- `befund_2_a05_undatierte_altauftraege_belasten_das_aktuelle_budget`
+- `befund_2_a05_budget_rundet_startgeld_je_topf_centgenau_ab`
+
+[Dachs hat 2·A05 unabhängig bestätigt.](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/870#beitrag-870) Der Kostenbuch-Teilnachweis für 2·A04 und die Abgrenzung des Erstkaufs im Echtbetrieb stehen separat aus.

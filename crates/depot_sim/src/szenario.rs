@@ -103,6 +103,10 @@ pub trait Berater {
         Vec::new()
     }
 
+    fn kaufthesen(&mut self) -> Option<BTreeMap<Isin, crate::schattenkandidaten::Kaufthese>> {
+        None
+    }
+
     fn belegverwerfungen(&mut self) -> Vec<(crate::belegrang::Verwerfungsgrund, usize)> {
         Vec::new()
     }

@@ -511,6 +511,7 @@ Gehaltene Werte, die du nicht nennst, bleiben unverändert. Zum Verkaufen nenne 
 gewicht_bp 0. gewicht_bp in Basispunkten (10000 = 100 %), Summe höchstens 10000. Optional limit_bp von 10 bis 300 je Wert, sonst 100. Gib bei einem Kauf stopp_bp als Abstand unter dem Füllpreis an. Der Rest ist \
 Bargeld. Für Käufe und Zukäufe enthält \"begruendung\" den Kurstreiber, den Zeithorizont, \
 die Positionsgröße und das Ausstiegskriterium. Beginne jede Kaufbegründung mit genau einer Anlassmarke und einem Leerzeichen: [Zahlen], [Notenbank], [Meldung], [Kursbewegung] oder [Sonstiges]. Verwende [Zahlen-Überraschung] statt [Zahlen], wenn für denselben Wert „Zahlen-Überraschung (Kaufanlass)“ belegt ist und du deshalb kaufen willst. Prüfe die Richtung und ob der Impuls nach Kosten noch trägt. Setze direkt danach den Plan im Format [Ausstieg +GEWINNbp HANDELSTAGE], zum Beispiel [Ausstieg +800bp 10]. Gib bei einem Kauf den erwarteten Kursgewinn zusätzlich als erwartung_bp im Ziel an (400 entspricht +4 %). Nenne bei jedem ausdrücklich genannten Ziel in \"belege\" die Nummern der Ereignisse oben, auf die sich deine Einschätzung stützt, zum Beispiel [2, 5]. Das gilt auch beim Halten und beim Abbau. Ohne passendes Ereignis lass das Feld weg. Begründe, warum er die Gebührenhürde für die geplante Kaufgröße übersteigt. Willst du Bargeld behalten oder sonst nichts ändern, setze \"ziele\": null. Nur wenn du den gesamten Bestand ausdrücklich verkaufen willst, setze \"ziele\": [] und nenne den Grund in \"verkaufsgrund\".\n\
+Ergänze bei Kaufideen für Xetra im jeweiligen Ziel eine separate \"kaufthese\": {{\"netto_eunl_5_bp\": 100, \"netto_eunl_60_bp\": 300, \"ausloeser\": \"beobachtbarer Anlass\", \"widerlegung\": \"beobachtbares Gegenzeichen\"}}. Gemeint ist die erwartete Rendite des Kaufs ab dem frühesten erreichbaren Börsenschluss nach Modellspread und Kauf- und Verkaufskosten, abzüglich der EUNL-Kursrendite über dieselben 5 bzw. 60 Handelstage. Schätze einen Verkauf zum Ende des jeweiligen Fensters. Beide Zahlen dürfen negativ sein. Nutze null bei fehlender Grundlage für einen Horizont und lass die Kaufthese weg, wenn beide Horizonte offen sind. Die Felder dienen der Auswertung.\n\
 Optional kannst du Bargeld parken, auch mit \"ziele\": null: \"parkwert\": {{\"isin\": \"ETF der Liste\", \"reserve_bp\": 1000, \"naechster_kauf_tage\": 5, \"begruendung\": \"...\"}}. Bargeld über der Reserve (Anteil am Topfwert) geht dann in diesen ETF, höchstens 40 % des Topfs; er zählt nicht gegen die Zahl der Werte. Das Regelwerk parkt nur, wenn naechster_kauf_tage mindestens 5 ist (frühester erwarteter anderer Kauf in Handelstagen), und erst ab 1.000 € Zukauf, weil sich die Gebühren sonst nicht lohnen. Hältst du einen Parkwert, nenne ihn bei jedem Vorschlag wieder als parkwert: Dann verkleinert das Regelwerk ihn zuerst, wenn andere Ziele das Bargeld brauchen. Ohne parkwert bleibt er wie jeder nicht genannte Wert unverändert.\n\
 Wenn du eine Position mit abgelaufener Frist weiter hältst, nenne die ISIN mit aktueller Begründung im Feld \"halten\": [{{\"isin\":\"…\",\"begruendung\":\"…\"}}]. Bei Verkauf setze ihr gewicht_bp auf 0. Für fällige Positionen ohne Haltebegründung wird ein Verkauf geprüft. Gib immer das Feld \"unter_mindesteinsatz\" an: den Grund, wenn dein Vorschlag den in der Frage genannten Mindesteinsatz unterschreitet, sonst null. Es gibt keine Nachfrage.\n\
 Gib unabhängig von deinen Handelszielen das Feld \"kursprognosen\": [{{\"isin\": \"...\", \"richtung\": \"steigt\"}}] an. \n\
@@ -560,6 +561,34 @@ pub(crate) fn lies_kursprognosen(
                 richtung,
                 ausgangskurs: kurs.preis(),
             })
+        })
+        .collect()
+}
+
+pub(crate) fn lies_kaufthesen(
+    text: &str,
+) -> BTreeMap<Isin, depot_sim::schattenkandidaten::Kaufthese> {
+    let Ok(objekt) = erstes_objekt(text) else {
+        return BTreeMap::new();
+    };
+    if objekt.doppelte_felder() {
+        return BTreeMap::new();
+    }
+    objekt
+        .feld("ziele")
+        .and_then(Json::liste)
+        .into_iter()
+        .flatten()
+        .filter_map(|ziel| {
+            if ziel.doppelte_felder() {
+                return None;
+            }
+            let isin = Isin::neu(ziel.feld("isin")?.text()?.trim()).ok()?;
+            if depot_kern::liste::boerse_von(&isin) != Some(depot_kern::Boerse::Xetra) {
+                return None;
+            }
+            let these = depot_sim::schattenkandidaten::Kaufthese::lies(ziel.feld("kaufthese")?)?;
+            Some((isin, these))
         })
         .collect()
 }
@@ -1300,6 +1329,21 @@ mod prognosebilanz_tests {
             zweitmeinung.get(..tag(&zweitmeinung)?)
         );
         assert_eq!(erst.get(..tag(&erst)?), abstimmung.get(..tag(&abstimmung)?));
+        Ok(())
+    }
+
+    #[test]
+    fn kaufthese_parst_negative_und_offene_prognosen_je_horizont() -> Result<(), String> {
+        let text = r#"{"ziele":[{"isin":"DE0007164600","kaufthese":{"netto_eunl_5_bp":-80,"netto_eunl_60_bp":null,"ausloeser":"Ausblick","widerlegung":"Prognose gesenkt"}}]}"#;
+        let isin = Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;
+        let thesen = lies_kaufthesen(text);
+        let these = thesen.get(&isin).ok_or("Kaufthese fehlt")?;
+        assert_eq!(
+            (these.netto_eunl_5_bp, these.netto_eunl_60_bp),
+            (Some(-80), None)
+        );
+        assert!(lies_kaufthesen(&text.replace("-80", "1.5")).is_empty());
+        assert!(lies_kaufthesen(&text.replace("-80", "-80,\"netto_eunl_5_bp\":80")).is_empty());
         Ok(())
     }
 
