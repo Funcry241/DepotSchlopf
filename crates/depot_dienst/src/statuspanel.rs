@@ -419,8 +419,8 @@ fn gemeinsame_lampen(s: &mut String, d: &Dienst, daten: &Path) {
         ),
         Err(grund) => Lampe::neu(NOTHALT, Licht::Halt, "Aktiv", grund),
     }
-    .link("/#not-halt", "Not-Halt ansehen")
-    .gemeinsam();
+    // Auf der gemeinsamen Seite ist alles gemeinsam; die Marke stünde doppelt zum Kopf.
+    .link("/#not-halt", "Not-Halt ansehen");
     lampen(
         s,
         [
