@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 
 use depot_journal::Stand;
 use depot_kern::Zeitpunkt;
+use depot_lage::kandidatenschatten::quellen::{Quellengewicht, gewichte};
 use depot_lage::kandidatenschatten::{Auswahl, Thesenstand, kaufthesen_auswertung};
 
 use super::{Zeitraum, prozent};
@@ -48,13 +49,13 @@ pub(super) fn bericht(text: &mut String, stand: &Stand, zeitraum: Zeitraum, jetz
         "| Tag | Lauf | Topf | ISIN | Auswahl | Erwartung 5 Tage gegen EUNL | Modell 5 Tage | Erwartung 60 Tage gegen EUNL | Modell 60 Tage |\n",
         "|---|---:|---|---|---|---:|---|---:|---|\n"
     ));
-    for z in zeilen {
+    for z in &zeilen {
         let auswahl = match z.auswahl {
             Auswahl::GemeinsamerKaufkandidat => "im gemeinsamen Stand",
             Auswahl::NichtUebernommen => "nicht übernommen",
             Auswahl::Unbelegt => "gemeinsamer Stand unbelegt",
         };
-        let k = z.kandidat;
+        let k = &z.kandidat;
         let lauf = k.lauf.map_or_else(|| "–".into(), |lauf| lauf.to_string());
         let _ = writeln!(
             text,
@@ -66,6 +67,31 @@ pub(super) fn bericht(text: &mut String, stand: &Stand, zeitraum: Zeitraum, jetz
             ergebnis(z.kurz),
             prozent(z.these.as_ref().and_then(|t| t.netto_eunl_60_bp)),
             ergebnis(z.lang)
+        );
+    }
+    quellen(text, &gewichte(stand, &zeilen));
+}
+
+fn quellen(text: &mut String, zeilen: &[Quellengewicht]) {
+    if zeilen.is_empty() {
+        return;
+    }
+    text.push_str(concat!(
+        "\n#### Lernende Quellengewichte im Schatten\n\n",
+        "Gezählt werden auswertbare Kaufideen mit genau einer belegten Nachrichtenquelle. Pro Wert zählen nur zeitlich getrennte Fünf-Tage-Fenster. ",
+        "Ein Treffer ist eine übernommene Idee mit positivem Modellnetto gegen den Nichtkauf oder eine ausgelassene Idee mit negativem Modellnetto. ",
+        "Ab 30 Fällen erscheint ein zur neutralen Marke von 50 Prozent hin gewichteter Vorschlag. Für die Verwendung in der Belegauswahl fehlt der Vergleich an späteren, zurückgehaltenen Daten.\n\n",
+        "| Quelle | Fälle | Treffer | Vorschlagsgewicht |\n|---|---:|---:|---:|\n"
+    ));
+    for z in zeilen {
+        let gewicht = z.gewicht_bp.and_then(|bp| i64::try_from(bp).ok());
+        let _ = writeln!(
+            text,
+            "| {} | {} | {} | {} |",
+            z.quelle,
+            z.faelle,
+            z.treffer,
+            prozent(gewicht)
         );
     }
 }
