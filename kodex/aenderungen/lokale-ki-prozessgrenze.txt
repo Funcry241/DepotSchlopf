@@ -1,0 +1,6 @@
+klasse: KodexAenderung
+zweck: Genau einen Startpunkt für das geprüfte lokale Ollama und seine benannten Windows-Werkzeuge zulassen
+pfade:
+crates/depot_kodex/src/quellscan.rs
+kodex/festschreibung.txt
+kodex/freigaben/lokale-ki-prozessgrenze.txt

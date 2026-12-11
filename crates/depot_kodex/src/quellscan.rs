@@ -373,7 +373,10 @@ fn bind_lokal(t: &[Token], i: usize) -> bool {
         && schliessende(t, innen).and_then(|j| j.checked_add(1)) == Some(zu)
 }
 
+const OLLAMA_START: &str = "depot_berater/src/lokal/prozess.rs";
+
 const START_MODULE: &[&str] = &[
+    OLLAMA_START,
     "depot_kodex/src/git.rs",
     "depot_kodex/src/main.rs",
     "depot_kodex/src/testlauf.rs",
@@ -393,7 +396,12 @@ const START_MODULE: &[&str] = &[
     "depot_dienst/src/bin/depot_waechter.rs",
 ];
 
-const DYNAMISCHE_STARTS: [(&str, usize, &str); 7] = [
+const DYNAMISCHE_STARTS: [(&str, usize, &str); 8] = [
+    (
+        OLLAMA_START,
+        1,
+        "geprüftes Ollama oder fest benanntes Windows-Werkzeug",
+    ),
     (
         "depot_kodex/src/testlauf.rs",
         1,
