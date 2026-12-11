@@ -117,7 +117,7 @@ fn lies_paket(pfad: &Path) -> io::Result<Json> {
     json::lies(&text).map_err(io::Error::other)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn ausgang(daten: &Path) -> Option<String> {
     datei(&ordner(daten).join("letzter-ausgang.txt"), 1800).ok()?
 }

@@ -3,6 +3,7 @@ use super::*;
 use depot_journal::{Journal, NachrichtBeleg};
 
 const AKTION: &str = "/neuroschlopf/lokal";
+#[cfg(not(windows))]
 const AUFGABEN_AKTION: &str = "/aufgaben/lokale-ki";
 const TEIL: &str = "/teil/neuroschlopf-lokal";
 
