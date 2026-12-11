@@ -789,6 +789,11 @@ body:has(> .ruhegarten) .statuslampe-licht {
   overflow: hidden;
 }
 .kopfrahmen > .nav-kopf { padding: 2px 10px; }
+.kopfrahmen > .gemeinsam-kopf {
+  margin: 0;
+  padding: 8px 10px;
+  border-block-start: 1px solid var(--linie);
+}
 .kopfrahmen > .profilkopf {
   margin: 0;
   padding: 6px 10px;

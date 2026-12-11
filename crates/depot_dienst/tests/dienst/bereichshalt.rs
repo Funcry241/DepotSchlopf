@@ -112,6 +112,8 @@ fn statuspanel_zeigt_geschlossene_klappe_nur_fuer_das_aktuelle_papierangebot() -
     assert!(echt.contains("<span class=\"statuslampe-wert\">Fehlt</span>"));
     let gemeinsam = get(&d, "/teil/statuspanel?profil=gemeinsam", zeit);
     assert!(statusklappe(&gemeinsam).is_none());
+    // „Gemeinsam“ steht schon im Kopf der gemeinsamen Seite, die Kachel wiederholt es nicht.
+    assert!(!gemeinsam.contains("statuslampe-marke"));
 
     halt::setzen(&daten)?;
     let neuer_halt = papierstatus();
