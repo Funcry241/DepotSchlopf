@@ -557,7 +557,7 @@ fn einrichten_bleibt_auf_der_config_seite_und_zeigt_den_arbeitsstand() -> Result
             .ok_or_else(|| format!("Abschnitt fehlt: {anker}"))
     };
     assert!(gemeinsam.contains("href=\"/papier/einrichtung#journal\">Journal</a>"));
-    assert!(pos(&papier, "id=\"erste-schritte\"")? < pos(&papier, "id=\"journal\"")?);
+    assert!(pos(&papier, "id=\"betrieb\"")? < pos(&papier, "id=\"journal\"")?);
     assert!(pos(&papier, "id=\"journal\"")? < pos(&papier, "id=\"zeitplan\"")?);
     assert!(pos(&papier, "id=\"zeitplan\"")? < pos(&papier, "id=\"werkzeuge\"")?);
     assert!(pos(&gemeinsam, "id=\"update\"")? < pos(&gemeinsam, "id=\"quellen\"")?);

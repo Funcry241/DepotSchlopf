@@ -1535,7 +1535,7 @@ pub fn fehler(status: u16, text: &str) -> Vec<u8> {
     fehlerseite(
         status,
         text,
-        "<a href=\"/papier/\">Zurück zu Live</a> · <a href=\"/papier/einrichtung\">Papiergeld einrichten</a>",
+        "<a href=\"/papier/\">Zurück zu Live</a> · <a href=\"/papier/einrichtung\">Papiergeld-Einstellungen</a>",
         Some(Profilkopf::neu(Betriebsprofil::Papiergeld, None)),
     )
 }
@@ -1963,9 +1963,12 @@ fn letzte_update_pause(z: &Zustand) -> Option<crate::werkbank::UpdatePause> {
 }
 
 fn gesamtstatus_teil(z: &Zustand, einrichtung: bool) -> String {
+    const EINSTELLUNGEN: &str = "<h2>Papiergeld-Einstellungen</h2>\
+         <p><a href=\"/einrichtung\">Gemeinsame Einstellungen</a></p>";
+    let kopf = if einrichtung { EINSTELLUNGEN } else { "" };
     let Some(b) = z.gesamtstatus() else {
         return if einrichtung {
-            "<p>Die Einrichtung wird geprüft.</p>".into()
+            format!("<section id=\"betrieb\">{kopf}<p>Status wird geprüft.</p></section>")
         } else {
             String::new()
         };
@@ -1981,11 +1984,14 @@ fn gesamtstatus_teil(z: &Zustand, einrichtung: bool) -> String {
     });
     let (klasse, titel) = match (&journal, b.gruende()) {
         (Some((grund, _)), [einziger]) if grund == einziger => ("offen", "Journal in Arbeit"),
+        _ if einrichtung && matches!(b, depot_lage::Betrieb::Bereit) => {
+            (b.klasse(), "Papierbetrieb bereit")
+        }
         _ => (b.klasse(), b.titel()),
     };
     let automatik = z.automatik_status();
     let mut s = format!(
-        "<section id=\"betrieb\"><div class=\"kopf {klasse}\">{}</div><p>Automatik: Zeitplan {automatik}</p>",
+        "<section id=\"betrieb\">{kopf}<div class=\"kopf {klasse}\">{}</div><p>Automatik: Zeitplan {automatik}</p>",
         maskiere(titel)
     );
     let mut gruende = String::new();
@@ -3250,17 +3256,6 @@ fn journal_punkt(z: &Zustand) -> Option<&depot_lage::Punkt> {
         .find(|p| p.name == "Journal")
 }
 
-pub(crate) fn erste_schritte(start: &str, z: &Zustand, _autostart: &autostart::Stand) -> String {
-    let mut s = marke(start);
-    let offen = !z.zeitplan.an
-        || z.automatik_fehler().is_some()
-        || journal_punkt(z).is_some_and(|p| p.ampel == Ampel::Halt);
-    if offen {
-        s.push_str("<section id=\"erste-schritte\"><h2>Einrichtungsstand</h2><p><a href=\"/aufgaben\">Deine Aufgaben</a></p></section>");
-    }
-    s
-}
-
 pub(crate) fn papierdiagnose_teil(token: &str, z: &Zustand) -> String {
     let art = Art::Papierdiagnose;
     let knopf = auftrag_knopf(token, z, art, "Simulation testen", false);
@@ -3294,18 +3289,9 @@ pub fn einrichtung(
     e: &Einrichtung,
     zusatz: &str,
 ) -> String {
-    let mut s = String::from(
-        "<section><h2>Papiergeld einrichten</h2><p><a href=\"/einrichtung\">Gemeinsame Einrichtung</a></p></section>",
-    );
-    let _ = write!(
-        s,
+    let mut s = format!(
         "<div id=\"stand\" data-teil=\"/teil/status\">{}</div>",
         status(token, start, z, heute)
-    );
-    let _ = write!(
-        s,
-        "<div data-teil=\"/teil/erste-schritte\">{}</div>",
-        erste_schritte(start, z, &e.autostart)
     );
     let _ = write!(
         s,
@@ -3349,7 +3335,7 @@ pub(crate) fn gemeinsame_einrichtung(
 ) -> String {
     let mut s = String::from(
         "<section><h2>Gemeinsame Einrichtung</h2>\
-         <p><a id=\"ibkr-papier\" href=\"/papier/einrichtung\">Papiergeld einrichten</a> · \
+         <p><a id=\"ibkr-papier\" href=\"/papier/einrichtung\">Papiergeld-Einstellungen</a> · \
          <a href=\"/echt/einrichtung\">Echtgeld einrichten</a></p>\
          <p><a id=\"journal\" href=\"/papier/einrichtung#journal\">Journal</a> · \
          <a id=\"zeitplan\" href=\"/papier/einrichtung#zeitplan\">Zeitplan</a> · \

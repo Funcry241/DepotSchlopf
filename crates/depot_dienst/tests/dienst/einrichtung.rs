@@ -550,7 +550,7 @@ fn einrichtung_zeigt_journalbelege_eingeklappt_und_einen_defekt_offen() -> Resul
 }
 
 #[test]
-fn erste_schritte_zeigen_nur_offene_einrichtungspunkte() -> Result<(), String> {
+fn einrichtungsstand_verweist_bei_offenen_punkten_auf_aufgaben() -> Result<(), String> {
     let wurzel = ordner()?;
     let umw = Arc::new(Attrappe::default());
     let d = Arc::new(Dienst::neu(
@@ -571,7 +571,7 @@ fn erste_schritte_zeigen_nur_offene_einrichtungspunkte() -> Result<(), String> {
     );
     depot_lage::anbieter::anhaengen(&protokoll, &abgelehnt)?;
     assert!(d.schritt(t).is_none());
-    let schritte = get(&d, "/teil/erste-schritte", t);
+    let schritte = get(&d, "/teil/status", t);
     assert!(schritte.contains("Deine Aufgaben"));
     assert!(!schritte.contains("Schlüssel erneuern"));
     assert!(!schritte.contains("Schlusskurse abrufen"));
@@ -581,14 +581,7 @@ fn erste_schritte_zeigen_nur_offene_einrichtungspunkte() -> Result<(), String> {
     depot_lage::anbieter::anhaengen(&protokoll, &akzeptiert)?;
     assert!(d.schritt(donnerstag(12, 1)?).is_none());
     d.sperre().zeitplan.an = true;
-    umw.autostart_setzen(&wurzel, true)?;
-    let aktualisiert = behandle(
-        &d,
-        &*umw,
-        &anfrage("GET", "/teil/erste-schritte", &[("Host", HOST)], ""),
-        t,
-    );
-    assert!(!text(&aktualisiert).contains("Erste Schritte"));
+    assert!(!get(&d, "/teil/erste-schritte", t).contains("<section"));
     let seite = text(&behandle(
         &d,
         &*umw,
@@ -656,6 +649,12 @@ fn gesamtstatus_ergaenzt_den_zeitplan() -> Result<(), String> {
     assert!(live(&d).contains(">Pausiert<"), "{}", live(&d));
     d.sperre().zeitplan.an = true;
     assert!(live(&d).contains("Vollständig bereit"), "{}", live(&d));
+    let papier = get(&d, "/papier/einrichtung", t);
+    assert!(papier.contains("<h2>Papiergeld-Einstellungen</h2>"));
+    assert!(papier.contains("Papierbetrieb bereit"));
+    assert!(!papier.contains("Erste Schritte"));
+    assert!(!papier.contains("Autostart prüfen"));
+    assert!(!papier.contains("id=\"erste-schritte\""));
     d.sperre().zeitplan.an = false;
     let s = live(&d);
     assert!(

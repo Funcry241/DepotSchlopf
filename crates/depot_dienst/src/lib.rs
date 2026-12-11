@@ -710,11 +710,8 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
         "/teil/neuroschlopf-aktivitaet" => {
             antwort(200, HTML, neuroschlopf::aktivitaetsfragment(d).as_bytes())
         }
-        "/teil/erste-schritte" => {
-            let autostart = u.autostart(&d.wurzel);
-            let html = seiten::erste_schritte(&d.start, &d.sperre(), &autostart);
-            antwort(200, HTML, html.as_bytes())
-        }
+        // Bereits offene Seiten räumen den früheren Abschnitt beim nächsten Abruf aus.
+        "/teil/erste-schritte" => antwort(200, HTML, seiten::marke(&d.start).as_bytes()),
         "/teil/journal" => antwort(
             200,
             HTML,
