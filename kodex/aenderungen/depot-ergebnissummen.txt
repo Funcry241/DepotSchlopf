@@ -1,4 +1,0 @@
-klasse: Funktion
-zweck: Seit Start und offene Positionssummen direkt an der Papierdepottabelle anzeigen
-pfade:
-crates/depot_dienst/src/depotseite.rs

@@ -1,5 +1,0 @@
-klasse: DokuOnly
-zweck: Erbrachte Nachweise in der Abnahmeliste übernehmen und Geldbefund 2·A05 mit Dachs-Prüfung abschließen
-pfade:
-docs/BEFUNDE.md
-docs/d3-abnahmeliste.md
