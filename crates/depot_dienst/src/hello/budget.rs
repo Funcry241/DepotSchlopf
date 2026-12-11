@@ -497,3 +497,12 @@ fn budget_post_mit_zeitquelle(
 
 #[cfg(test)]
 mod tests;
+pub(crate) fn budgetstatus(d: &Dienst) -> Option<(bool, bool)> {
+    let konto = beleg::lade_bereich(d).ok()?;
+    let stand = depot_journal::ki_einstellungen::budget_laden(&d.wurzel.join("daten")).ok()?;
+    let register = beleg::lade_register(&stand, &konto).ok()?;
+    Some((
+        register.is_some_and(|r| r.aktive().next().is_some()),
+        stand.beleg.is_some(),
+    ))
+}

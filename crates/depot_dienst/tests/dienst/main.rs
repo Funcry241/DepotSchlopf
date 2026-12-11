@@ -557,5 +557,6 @@ mod ibkr_papier;
 mod ki_budget;
 mod ki_gespraeche;
 mod live;
+mod lokale_ki;
 mod papier_wiederanlauf;
 mod update_leiste;

@@ -251,13 +251,25 @@ pub(crate) fn kontobestaetigung_speichern(
     umleitung("/papier/einrichtung#ibkr-kontobestaetigung")
 }
 
-pub(crate) fn speichern(d: &Dienst, wert: &str) -> Vec<u8> {
+pub(crate) fn speichern(d: &Dienst, wert: &str, aufgaben: bool) -> Vec<u8> {
+    let antwort = |meldung| {
+        if aufgaben {
+            let (m, anker) = match meldung {
+                "gespeichert" => ("papierkonto_gespeichert", ""),
+                "format" => ("papierkonto_format", "#papierkonto"),
+                _ => ("papierkonto_fehler", "#papierkonto"),
+            };
+            umleitung(&format!("/aufgaben?m={m}{anker}"))
+        } else {
+            zurueck(meldung)
+        }
+    };
     let konto = wert.trim();
     if !kontonummer_gueltig(konto) {
-        return zurueck("format");
+        return antwort("format");
     }
     if d.update_offen() {
-        return zurueck("belegt");
+        return antwort("belegt");
     }
     let mut z = d.sperre();
     if z.neustart
@@ -274,7 +286,7 @@ pub(crate) fn speichern(d: &Dienst, wert: &str) -> Vec<u8> {
         .into_iter()
         .any(|art| z.auftrag_stand(art).is_some())
     {
-        return zurueck("belegt");
+        return antwort("belegt");
     }
     if depot_journal::bereich::Bereich::<depot_journal::bereich::Papier>::einrichten(
         &d.wurzel.join("daten"),
@@ -282,10 +294,10 @@ pub(crate) fn speichern(d: &Dienst, wert: &str) -> Vec<u8> {
     )
     .is_err()
     {
-        return zurueck("schreibfehler");
+        return antwort("schreibfehler");
     }
     z.ibkr_pruefung_ab_nr = z.naechste_nr;
-    zurueck("gespeichert")
+    antwort("gespeichert")
 }
 
 pub(crate) fn testen(d: &Dienst) -> Vec<u8> {
@@ -444,7 +456,7 @@ pub(crate) fn pruefungen(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let kursprobe = kursprobe_status(d);
     let (abgleich, hilfe, nachweise) = crate::ibkr_abgleich::pruefungsstand(d, jetzt);
     format!(
-        "<div class=\"papierpruefungen-tabelle\"><table aria-label=\"Papierprüfungen\" role=\"table\">\
+        "<details id=\"papierpruefung-werkzeuge\"><summary>Technische Details · Papierprüfungen</summary><div class=\"papierpruefungen-tabelle\"><table aria-label=\"Papierprüfungen\" role=\"table\">\
          <thead role=\"rowgroup\"><tr role=\"row\"><th scope=\"col\" role=\"columnheader\">Prüfung</th>\
          <th scope=\"col\" role=\"columnheader\">Was sie prüft</th>\
          <th scope=\"col\" role=\"columnheader\">Aktion und Ergebnis</th></tr></thead><tbody role=\"rowgroup\">\
@@ -457,7 +469,24 @@ pub(crate) fn pruefungen(d: &Dienst, jetzt: Zeitpunkt) -> String {
          <td role=\"cell\">{kursprobe}</td></tr>\
          <tr id=\"ibkr-abgleich\" role=\"row\"><th scope=\"row\" role=\"rowheader\">IBKR-Journalabgleich</th>\
          <td role=\"cell\">Vergleicht Bargeld, Positionen und offene Orders mit dem Journal.</td><td role=\"cell\">{abgleich}</td></tr>\
-         </tbody></table></div>{hilfe}{nachweise}"
+         </tbody></table></div></details>{hilfe}{nachweise}"
+    )
+}
+
+pub(crate) fn kontoformular(token: &str, aufgaben: bool) -> String {
+    let ziel = if aufgaben {
+        "<input type=\"hidden\" name=\"ziel\" value=\"aufgaben\">"
+    } else {
+        ""
+    };
+    format!(
+        "<form method=\"post\" action=\"/ibkr-papier\" data-aenderungen>\
+         <input type=\"hidden\" name=\"t\" value=\"{}\">{ziel}\
+         <div class=\"formularfelder\"><label>Papierkontonummer \
+         <input name=\"konto\" required autocomplete=\"off\" spellcheck=\"false\" maxlength=\"23\" pattern=\"DUR?[0-9]{{1,20}}\"></label>\
+         <button type=\"submit\" data-speichern-hervorheben>Papierkontonummer speichern</button></div></form>\
+         <p class=\"leise\">Die Nummer bleibt lokal. Benutzername und Passwort gibst du im Gateway ein.</p>",
+        maskiere(token),
     )
 }
 
@@ -487,15 +516,7 @@ pub(crate) fn einrichtung(
          <li>Wähle im Gateway <b>Konfigurieren → Einstellungen → Sperren und schließen → Automatischer Neustart</b>. \
          Stelle <b>03:00 Uhr Ortszeit</b> ein. Im 12-Stunden-Format wählst du <b>03:00 AM</b>. Klicke auf <b>Übernehmen</b>.</li>\
          <li>Für die Ersteinrichtung braucht das Papierkonto mindestens <b>1.000 €</b> verfügbares EUR-Bargeld. Positionen und offene Orders müssen leer sein. Bei der Eröffnung erfasst DepotSchlopf das restliche Bargeld als Papierüberschuss außerhalb des Handelsbudgets.</li></ol>";
-    let formular = format!(
-        "<form method=\"post\" action=\"/ibkr-papier\" data-aenderungen>\
-         <input type=\"hidden\" name=\"t\" value=\"{}\">\
-         <div class=\"formularfelder\"><label>Papierkontonummer \
-         <input name=\"konto\" required autocomplete=\"off\" spellcheck=\"false\" maxlength=\"23\" pattern=\"DUR?[0-9]{{1,20}}\"></label>\
-         <button type=\"submit\" data-speichern-hervorheben>Papierkontonummer speichern</button></div></form>\
-         <p class=\"leise\">Die Nummer bleibt lokal. Benutzername und Passwort gibst du im Gateway ein.</p>",
-        maskiere(&d.token),
-    );
+    let formular = kontoformular(&d.token, false);
     let pruefungen = pruefungen(d, jetzt);
     let inhalt = if konto_gespeichert {
         let offen = if meldung.is_empty() { "" } else { " open" };
@@ -504,7 +525,7 @@ pub(crate) fn einrichtung(
              <details><summary>Hilfe zur Einrichtung</summary>{hilfe}</details>"
         )
     } else {
-        format!("{hilfe}{meldung}{formular}")
+        format!("{hilfe}{meldung}<p><a href=\"/aufgaben#papierkonto\">Deine Aufgaben</a></p>")
     };
     let abgleich =
         crate::ibkr_abgleich::einrichtung(d, felder.as_deref().unwrap_or_default(), jetzt);

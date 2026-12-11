@@ -560,10 +560,11 @@ fn einrichten_bleibt_auf_der_config_seite_und_zeigt_den_arbeitsstand() -> Result
     assert!(pos(&papier, "id=\"erste-schritte\"")? < pos(&papier, "id=\"journal\"")?);
     assert!(pos(&papier, "id=\"journal\"")? < pos(&papier, "id=\"zeitplan\"")?);
     assert!(pos(&papier, "id=\"zeitplan\"")? < pos(&papier, "id=\"werkzeuge\"")?);
-    assert!(pos(&gemeinsam, "id=\"quellen\"")? < pos(&gemeinsam, "id=\"update\"")?);
+    assert!(pos(&gemeinsam, "id=\"update\"")? < pos(&gemeinsam, "id=\"quellen\"")?);
     assert!(pos(&gemeinsam, "id=\"update\"")? < pos(&gemeinsam, "id=\"selten\"")?);
     assert!(pos(&gemeinsam, "id=\"schluessel\"")? < pos(&gemeinsam, "id=\"autostart\"")?);
-    assert!(papier.contains("name=\"ziel\" value=\"einrichtung\""));
+    assert!(!papier.contains(">Journal einrichten</button>"));
+    assert!(get(&d, "/aufgaben", t).contains(">Journal einrichten</button>"));
     assert!(!gemeinsam.contains("name=\"ziel\" value=\"einrichtung\""));
     for (html, anker) in [
         (&gemeinsam, "kostenschutz"),
@@ -600,10 +601,7 @@ fn einrichten_bleibt_auf_der_config_seite_und_zeigt_den_arbeitsstand() -> Result
     );
     assert_eq!(wartend(&d), vec![(Art::Einrichten, Anlass::Hand)]);
     let html = get(&d, "/teil/journal", t);
-    assert!(
-        html.contains("disabled>Journal einrichten · wartet"),
-        "{html}"
-    );
+    assert!(html.contains("Journal wird eingerichtet."), "{html}");
     assert!(!html.contains("Bitte warte auf den Abschluss."), "{html}");
     assert!(!html.contains("journal-status"), "{html}");
     let antwort = text(&behandle(&d, &Attrappe::default(), &post, t));
@@ -627,7 +625,8 @@ fn journal_knopf_zeigt_arbeitsstand() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let t = donnerstag(12, 0)?;
     assert!(d.schritt(t).is_none());
-    assert!(get(&d, "/papier/", t).contains(">Journal einrichten</button>"));
+    assert!(!get(&d, "/papier/", t).contains(">Journal einrichten</button>"));
+    assert!(get(&d, "/aufgaben", t).contains(">Journal einrichten</button>"));
     assert_eq!(
         get(&d, "/teil/live", t)
             .matches("Journal: Noch nicht eingerichtet.")
@@ -635,10 +634,10 @@ fn journal_knopf_zeigt_arbeitsstand() -> Result<(), String> {
         1
     );
     d.einreihen(Art::Einrichten, Anlass::Hand)?;
-    assert!(get(&d, "/teil/live", t).contains("disabled>Journal einrichten · wartet"));
+    assert!(!get(&d, "/aufgaben", t).contains(">Journal einrichten</button>"));
     let (nr, kind) = some(d.schritt(t), "Start")?;
     let live = get(&d, "/teil/live", t);
-    assert!(live.contains("disabled>Journal einrichten · läuft"));
+    assert!(live.contains("Journal einrichten läuft") || live.contains("Papierjournal einrichten"));
     assert!(live.contains("Der Lauf wird vorbereitet"));
     d.verfolge(nr, kind, || donnerstag(12, 0).ok());
     Ok(())
@@ -1838,9 +1837,11 @@ fn simulation_verlangt_kostenbestaetigung_und_reiht_doppelklick_nur_einmal_ein()
         .and_then(|tag| Zeitpunkt::frankfurt(tag, 12, 0, 0))
         .ok_or("Sonntag")?;
     let live = get(&d, "/papier/", t);
-    assert!(live.contains("/bestaetigen?art=simulation"));
-    assert!(live.contains("aktion simulation-start"));
-    assert!(live.contains("Verbraucht echtes KI-Budget"));
+    assert!(!live.contains("/bestaetigen?art=simulation"));
+    let werkzeuge = get(&d, "/einrichtung", t);
+    assert!(werkzeuge.contains("/bestaetigen?art=simulation"));
+    assert!(werkzeuge.contains("aktion simulation-start"));
+    assert!(werkzeuge.contains("Verbraucht echtes KI-Budget"));
     let seite = get(&d, "/bestaetigen?art=simulation", t);
     let kosten = depot_lage::simulationskosten().ok_or("Simulationskosten")?;
     assert!(seite.contains(&format!("KI-Reservierung bis {kosten}")));
@@ -1866,7 +1867,7 @@ fn simulation_verlangt_kostenbestaetigung_und_reiht_doppelklick_nur_einmal_ein()
     );
     d.von_hand(Art::Termine, t)?;
     let live = get(&d, "/papier/", t);
-    assert!(live.contains("KI-Simulation starten · Dienst belegt"));
+    assert!(get(&d, "/einrichtung", t).contains("KI-Simulation starten · Dienst belegt"));
     assert!(!live.contains("/bestaetigen?art=simulation"));
     assert!(get(&d, "/bestaetigen?art=simulation", t).contains("m=simulation_belegt"));
     assert!(text(&behandle(&d, &Attrappe::default(), &mit, t)).contains("m=simulation_belegt"));

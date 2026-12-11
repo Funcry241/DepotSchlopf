@@ -376,6 +376,8 @@
     var depot = url.startsWith("/teil/depot?");
     var papierpruefungen = url === "/teil/papierpruefungen";
     var statuspanel = url.split("?")[0] === "/teil/statuspanel";
+    var aufgabenzahl = url === "/teil/aufgabenzahl";
+    var aufgaben = url === "/teil/aufgaben";
     var zuletzt = null;
     var geldstand = null;
     return async function hole() {
@@ -397,6 +399,8 @@
         geldstand = herzVerbindung ? null : geldKennung;
         if ((!depot || t) && t !== zuletzt) {
           var fokus = document.activeElement;
+          if (aufgaben && ((fokus && ziel.contains(fokus) && fokus.matches("input, select, textarea, button"))
+              || Array.from(ziel.querySelectorAll("form[data-aenderungen]")).some(istGeaendert))) { return; }
           var geldbewegung = papierpruefungen && ziel.querySelector("form#geldbewegung");
           if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return; }
           var fokusImTeil = (papierpruefungen || statuspanel) && fokus && ziel.contains(fokus);
@@ -453,7 +457,7 @@
           }
         }
       } catch (_) { fehler = true; geldstand = null; }
-      finally { if (g === generation) { planeAbruf(hole, fehler ? 5000 : 2000); } }
+      finally { if (g === generation) { planeAbruf(hole, aufgabenzahl ? 10000 : (fehler || aufgaben ? 5000 : 2000)); } }
     };
   });
   function starte() {

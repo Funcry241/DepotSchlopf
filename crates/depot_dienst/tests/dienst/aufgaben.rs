@@ -10,33 +10,27 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     let hier = get(&dienst, "/aufgaben", jetzt);
     let live = get(&dienst, "/papier/", jetzt);
     let einrichtung = get(&dienst, "/papier/einrichtung", jetzt);
-    for id in ["gateway", "ntfy-app", "windows-hello", "echtkonto"] {
+    for id in ["ntfy-app", "papierkonto", "echtkonto", "journal"] {
         let suche = format!("class=\"aufgabe\" id=\"{id}\"");
         assert_eq!(hier.matches(&suche).count(), 1, "{id}");
         assert!(!live.contains(&suche), "{id}");
         assert!(!einrichtung.contains(&suche), "{id}");
     }
-    let mut saetze = std::collections::BTreeSet::new();
-    for karte in hier.split("class=\"aufgabe\"").skip(1) {
-        let (_, text) = karte.split_once("<p>").ok_or("Beschreibung fehlt")?;
-        let (text, _) = text
-            .split_once("</p>")
-            .ok_or("Beschreibung unvollständig")?;
-        let teile: Vec<_> = text
-            .split_terminator(['.', '!', '?'])
-            .map(str::trim)
-            .collect();
-        assert!((1..=2).contains(&teile.len()), "{text}");
-        for satz in teile {
-            assert!(saetze.insert(satz), "Doppelter Satz: {satz}");
-        }
+    for ziel in [
+        "/aufgaben/ntfy-app",
+        "/echt/einrichtung",
+        "/ibkr-papier",
+        "/ausfuehren",
+    ] {
+        assert_eq!(hier.matches(&format!("action=\"{ziel}\"")).count(), 1);
     }
-    assert!(hier.contains(
-        "id=\"echtkonto\"><summary><strong>Echtkonto mit 1.000 €</strong> · Echtgeld · Später"
-    ));
+    assert!(hier.contains("Echtkonto zuordnen</strong> · Echtgeld · Nötig"));
+    assert!(!hier.contains("Persönliche Bestätigung testen"));
+    assert!(!hier.contains("IB Gateway anmelden"));
     assert!(get(&dienst, "/echt/", jetzt).contains("href=\"/aufgaben#echtkonto\""));
-    assert!(hier.contains("href=\"/echt/\">Echtgeldbereich ansehen"));
     assert!(live.contains("href=\"/aufgaben\">Deine Aufgaben"));
+    let zahl = get(&dienst, "/teil/aufgabenzahl", jetzt);
+    assert_eq!(zahl.split("\r\n\r\n").last(), Some(" · 4"));
     let pfad = ort.join("daten/aufgaben-journal.txt");
     assert!(!pfad.exists());
     let bestaetigen = |token| {
@@ -91,10 +85,7 @@ fn verbindung_und_poststau_erzeugen_nur_die_belegten_meldungen() -> Result<(), S
     ));
     assert!(!aufgaben.contains("Gateway-Programm wählen"));
     let spaeter = donnerstag(11, 16)?;
-    assert!(
-        get(&dienst, "/aufgaben", spaeter)
-            .contains("IB Gateway anmelden</strong> · Papiergeld · Später")
-    );
+    assert!(!get(&dienst, "/aufgaben", spaeter).contains("IB Gateway anmelden</strong>"));
     let ausgang = daten.join("postausgang");
     fs::create_dir_all(&ausgang).map_err(|e| e.to_string())?;
     fs::write(ausgang.join("ueberlauf.json"), b"{}").map_err(|e| e.to_string())?;

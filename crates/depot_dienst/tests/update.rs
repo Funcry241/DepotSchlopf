@@ -1471,6 +1471,28 @@ function formular(input={type:'time',value:'17:45',defaultValue:'17:45'}) {
     classList:{toggle:(c,an)=>an?classes.add(c):classes.delete(c)}};
 }
 function ereignis(target,submitter){return {target,submitter,preventDefault(){this.verhindert=true;}};}
+test('Aufgaben übernehmen keinen Serverstand über eine bearbeitete Eingabe',async()=>{
+  const f=formular({type:'text',value:'',defaultValue:''});
+  const b=browser({parts:1,urls:['/teil/aufgaben'],forms:[f],
+    response:u=>reply(u==='/teil/aufgaben'?'neue Aufgaben':health())});
+  const teil=b.elements[0];
+  const query=teil.querySelectorAll.bind(teil);
+  teil.querySelectorAll=s=>s==='form[data-aenderungen]'?[f]:query(s);
+  teil.contains=e=>e===f.input;
+  f.input.matches=s=>s.includes('input');
+  b.document.activeElement=f.input;
+  await b.advance(2000);
+  assert.equal(teil.innerHTML,'alt');
+  b.document.activeElement=null;
+  f.input.value='U12345';
+  f.input.closest=()=>f;
+  b.docEvents.input({target:f.input});
+  await b.advance(5000);
+  assert.equal(teil.innerHTML,'alt');
+  f.input.value='';
+  await b.advance(5000);
+  assert.equal(teil.innerHTML,'neue Aufgaben');
+});
 test('Papierprüfungen überschreiben beim Bearbeiten keine Geldbewegung',async()=>{
   const f=formular({type:'text',value:'',defaultValue:''});
   f.contains=e=>e===f.input;

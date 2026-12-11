@@ -55,149 +55,367 @@ pub(super) fn app_bestaetigen(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StandDerAufgabe {
     Noetig,
-    Spaeter,
     Erledigt,
+    Jederzeit,
 }
 
 struct Aufgabe {
     anker: &'static str,
-    titel: &'static str,
+    titel: String,
     bereich: &'static str,
     stand: StandDerAufgabe,
     anleitung: &'static str,
     aktion: String,
 }
 
-fn echtgeld_aufgaben() -> [Aufgabe; 3] {
-    [
-        Aufgabe {
-            anker: "windows-hello",
-            titel: "Persönliche Bestätigung testen",
-            bereich: "Echtgeld",
-            stand: StandDerAufgabe::Spaeter,
-            anleitung: "Teste Windows Hello oder einen FIDO2-Sicherheitsschlüssel im Browser.",
-            aktion: crate::hello::testlink().into(),
-        },
-        Aufgabe {
-            anker: "echtkonto",
-            titel: "Echtkonto mit 1.000 €",
-            bereich: "Echtgeld",
-            stand: StandDerAufgabe::Spaeter,
-            anleitung: "Noch nichts zu tun.",
-            aktion: "<a href=\"/echt/\">Echtgeldbereich ansehen</a>".into(),
-        },
-        Aufgabe {
-            anker: "echtgeld-ki-budget",
-            titel: "Echtgeld-KI-Budget festlegen",
-            bereich: "Echtgeld",
-            stand: StandDerAufgabe::Spaeter,
-            anleitung: "Bestätige Änderungen am Monatsbudget mit Windows Hello oder einem registrierten FIDO2-Sicherheitsschlüssel.",
-            aktion: "<a href=\"/echt/einrichtung#ki-einstellungen\">KI-Profil ansehen</a>".into(),
-        },
-    ]
+impl Aufgabe {
+    fn neu(
+        anker: &'static str,
+        titel: impl Into<String>,
+        bereich: &'static str,
+        anleitung: &'static str,
+        aktion: String,
+    ) -> Self {
+        Self {
+            anker,
+            titel: titel.into(),
+            bereich,
+            stand: StandDerAufgabe::Noetig,
+            anleitung,
+            aktion,
+        }
+    }
+
+    fn als(mut self, stand: StandDerAufgabe) -> Self {
+        self.stand = stand;
+        self
+    }
+
+    fn zeigen(&self, html: &mut String) {
+        use StandDerAufgabe::{Erledigt, Jederzeit, Noetig};
+        let (zustand, offen) = match self.stand {
+            Noetig => (" · Nötig", " open"),
+            Erledigt => (" · Erledigt", ""),
+            Jederzeit => ("", ""),
+        };
+        let _ = write!(
+            html,
+            "<details class=\"aufgabe\" id=\"{}\"{offen}><summary><strong>{}</strong> · {}{zustand}</summary>",
+            self.anker,
+            maskiere(&self.titel),
+            self.bereich,
+        );
+        if !self.anleitung.is_empty() {
+            let _ = write!(html, "<p>{}</p>", self.anleitung);
+        }
+        html.push_str(&self.aktion);
+        html.push_str("</details>");
+    }
+}
+
+fn anzahl(aufgaben: &[Aufgabe]) -> usize {
+    aufgaben
+        .iter()
+        .filter(|a| a.stand == StandDerAufgabe::Noetig)
+        .count()
 }
 
 fn karten(aufgaben: &[Aufgabe]) -> String {
-    use StandDerAufgabe::{Erledigt, Noetig, Spaeter};
+    use StandDerAufgabe::{Erledigt, Jederzeit, Noetig};
     let mut html = String::from("<section><h2>Deine Aufgaben</h2>");
-    if aufgaben.iter().all(|a| a.stand != Noetig) {
+    if anzahl(aufgaben) == 0 {
         html.push_str("<p>Du musst gerade nichts tun.</p>");
     }
-    for stand in [Noetig, Spaeter, Erledigt] {
+    for stand in [Noetig, Erledigt] {
         for a in aufgaben.iter().filter(|a| a.stand == stand) {
-            let (zustand, offen) = match a.stand {
-                Noetig => ("Nötig", " open"),
-                Spaeter => ("Später", ""),
-                Erledigt => ("Erledigt", ""),
-            };
-            let _ = write!(
-                html,
-                "<details class=\"aufgabe\" id=\"{}\"{offen}><summary><strong>{}</strong> · {} · {zustand}</summary><p>{}</p>{}</details>",
-                a.anker, a.titel, a.bereich, a.anleitung, a.aktion,
-            );
+            a.zeigen(&mut html);
         }
+    }
+    if aufgaben.iter().any(|a| a.stand == Jederzeit) {
+        html.push_str("<details id=\"aufgaben-jederzeit\"><summary>Jederzeit</summary>");
+        for a in aufgaben.iter().filter(|a| a.stand == Jederzeit) {
+            a.zeigen(&mut html);
+        }
+        html.push_str("</details>");
     }
     html.push_str("</section>");
     html
 }
 
-pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
-    use StandDerAufgabe::{Erledigt, Noetig, Spaeter};
-    let (stand, anleitung, aktion) = match ib_gateway_start::anmeldung(d, jetzt) {
-        Anmeldung::Noetig => (
-            Noetig,
-            "Papier-Gateway nicht verbunden. Starte es und bestätige die Anmeldung in der IBKR-App.",
-            ib_gateway_start::aktionen(d, &d.token),
-        ),
-        Anmeldung::Erledigt => (Erledigt, "Verbunden.", String::new()),
-        Anmeldung::Offen => (
-            Spaeter,
-            "Verbindung noch nicht geprüft.",
-            "<a href=\"/papier/einrichtung#ibkr-papier\">Papierabruf prüfen</a>".into(),
-        ),
-    };
-    let gateway = Aufgabe {
-        anker: "gateway",
-        titel: "IB Gateway anmelden",
-        bereich: "Papiergeld",
-        stand,
-        anleitung,
-        aktion,
-    };
-    let (stand, anleitung, aktion) = match app_beleg(&d.wurzel.join("daten/aufgaben-journal.txt")) {
-        Ok(false) => (
-            Noetig,
+fn app(d: &Dienst) -> Option<Aufgabe> {
+    let ort = d.wurzel.join("daten/aufgaben-journal.txt");
+    let installiert = app_beleg(&ort).ok()?;
+    let (info, aktion, stand) = if installiert {
+        ("Installiert.", String::new(), StandDerAufgabe::Erledigt)
+    } else {
+        (
             "Installiere die ntfy-App und erlaube Mitteilungen.",
             format!(
                 "<form method=\"post\" action=\"/aufgaben/ntfy-app\"><input type=\"hidden\" name=\"t\" value=\"{}\"><button>App ist installiert</button></form>",
                 maskiere(&d.token)
             ),
-        ),
-        Ok(true) => (Erledigt, "Installiert.", String::new()),
-        Err(_) => (
-            Spaeter,
-            "Gerade nicht lesbar. Lade die Seite neu.",
-            String::new(),
-        ),
+            StandDerAufgabe::Noetig,
+        )
     };
-    let app = Aufgabe {
-        anker: "ntfy-app",
-        titel: "ntfy-App installieren",
-        bereich: "Gemeinsam",
-        stand,
-        anleitung,
-        aktion,
-    };
-    let mut aufgaben = vec![gateway, app];
-    aufgaben.extend(echtgeld_aufgaben());
+    Some(
+        Aufgabe::neu(
+            "ntfy-app",
+            "ntfy-App installieren",
+            "Gemeinsam",
+            info,
+            aktion,
+        )
+        .als(stand),
+    )
+}
+
+fn papier(d: &Dienst, jetzt: Zeitpunkt, aufgaben: &mut Vec<Aufgabe>) {
+    match ib_gateway_start::anmeldung(d, jetzt) {
+        Anmeldung::Noetig => aufgaben.push(Aufgabe::neu(
+            "gateway",
+            "IB Gateway anmelden",
+            "Papiergeld",
+            "Starte das Papier-Gateway und bestätige die Anmeldung in der IBKR-App.",
+            ib_gateway_start::aktionen(d, &d.token),
+        )),
+        Anmeldung::Erledigt => aufgaben.push(
+            Aufgabe::neu(
+                "gateway",
+                "IB Gateway anmelden",
+                "Papiergeld",
+                "Verbunden.",
+                String::new(),
+            )
+            .als(StandDerAufgabe::Erledigt),
+        ),
+        Anmeldung::Offen => {}
+    }
+    if !crate::ibkr_papier::gespeichert(d) {
+        aufgaben.push(Aufgabe::neu(
+            "papierkonto",
+            "Papierkontonummer speichern",
+            "Papiergeld",
+            "Die Nummer findest du im IBKR Client Portal unter Paper Trading Account.",
+            crate::ibkr_papier::kontoformular(&d.token, true),
+        ));
+    }
+    if let Some(formular) = crate::ibkr_abgleich::geldbewegung_aufgabe(d) {
+        aufgaben.push(Aufgabe::neu("papier-geldbewegung", "Geldbewegung eintragen", "Papiergeld",
+            "Der Abgleich hat eine Bargeldabweichung belegt. Trage Betrag und Datum der Bewegung ein.", formular));
+    }
+    if let Some(angebot) = depot_lage::papier_freigabe_angebot(&d.wurzel)
+        && !crate::desktopdialog::offen(d, "papierfreigabe")
     {
-        let z = d.sperre();
-        let sperre = crate::update_sperre(d, &z);
-        if crate::update_entscheidung_offen(d, &z, sperre.as_ref()) {
-            aufgaben.push(Aufgabe {
-                anker: "update-entscheidung",
-                titel: "Neue Version prüfen",
-                bereich: "Gemeinsam",
-                stand: Noetig,
-                anleitung: "Neue Version bereit.",
-                aktion: "<a href=\"/einrichtung#update\">Änderungen ansehen</a>".into(),
-            });
+        aufgaben.push(Aufgabe::neu(
+            "papierfreigabe",
+            "Papierfreigabe entscheiden",
+            "Papiergeld",
+            "",
+            seiten::papierfreigabe_formular(&d.token, &angebot),
+        ));
+    }
+    if crate::ibkr_papier::gespeichert(d) {
+        let stand = rahmen_stand(papierrahmen_faellig(d, jetzt));
+        aufgaben.push(
+            Aufgabe::neu(
+                "papier-jahresrahmen",
+                "Papier-Jahresrahmen ansehen",
+                "Papiergeld",
+                "",
+                "<a href=\"/papier/jahresrahmen\">Jahresrahmen öffnen</a>".into(),
+            )
+            .als(stand),
+        );
+    }
+}
+
+fn rahmen_stand(faellig: bool) -> StandDerAufgabe {
+    if faellig {
+        StandDerAufgabe::Noetig
+    } else {
+        StandDerAufgabe::Jederzeit
+    }
+}
+
+fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt) -> bool {
+    use depot_journal::jahresrahmen::papierrahmen_laden;
+    let daten = d.wurzel.join("daten");
+    let Some((konto, tag)) = crate::ibkr_papier::konto(d).zip(jetzt.frankfurt_tag()) else {
+        return false;
+    };
+    let Ok(rahmen) = papierrahmen_laden(&daten, &konto, tag) else {
+        return false;
+    };
+    let pfad = daten.join("ibkr-papier").join(konto).join("journal.txt");
+    Journal::pruefe_lesend(&pfad, |s| {
+        let Some(rest) = s.langfrist_orders_rest_mit_rahmen(tag, rahmen) else {
+            return false;
+        };
+        let gebuehren = s.handelsbudget_rest_mit_rahmen(depot_kern::TopfId::A, tag, rahmen);
+        rest.saturating_mul(5) <= rahmen.orders
+            || gebuehren.saturating_mul(5) <= i128::from(rahmen.gebuehren.0)
+    })
+    .unwrap_or(false)
+}
+
+fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>) {
+    use depot_journal::bereich::{Bereich, Echt};
+    match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
+        Ok(None) => aufgaben.push(Aufgabe::neu(
+            "echtkonto",
+            "Echtkonto zuordnen",
+            "Echtgeld",
+            "Trage die Kontonummer aus dem IBKR Client Portal ein.",
+            crate::bereichsweb::echtkontoformular(&d.token),
+        )),
+        Ok(Some(_)) => {
+            if let Some((schluessel, beleg)) = crate::hello::budgetstatus(d) {
+                let (titel, info, stand) = if !schluessel {
+                    (
+                        "Freigabeschlüssel einrichten",
+                        "Registriere deinen persönlichen Sicherheitsschlüssel.",
+                        StandDerAufgabe::Noetig,
+                    )
+                } else if !beleg {
+                    (
+                        "Erstes Echtgeld-KI-Budget bestätigen",
+                        "Lege die Aufteilung fest und bestätige sie mit deinem Sicherheitsschlüssel.",
+                        StandDerAufgabe::Noetig,
+                    )
+                } else {
+                    ("KI-Budget ändern", "", StandDerAufgabe::Jederzeit)
+                };
+                aufgaben.push(Aufgabe::neu("echtgeld-ki-budget", titel, "Echtgeld", info,
+                    "<a href=\"/echt/ki-budget#ki-budget\">KI-Budget und Freigabeschlüssel öffnen</a>".into()).als(stand));
+            }
+            aufgaben.push(
+                Aufgabe::neu(
+                    "echt-jahresrahmen",
+                    "Echtgeld-Jahresrahmen ansehen",
+                    "Echtgeld",
+                    "",
+                    "<a href=\"/echt/jahresrahmen\">Jahresrahmen öffnen</a>".into(),
+                )
+                .als(StandDerAufgabe::Jederzeit),
+            );
         }
-        if z.lage.as_ref().is_some_and(|l| l.bild.papierfreigabe_offen) && !z.lage_veraltet {
-            aufgaben.push(Aufgabe {
-                anker: "papier-entscheidung",
-                titel: "Papierfreigabe prüfen",
-                bereich: "Papiergeld",
-                stand: Noetig,
-                anleitung: "Papier-Halt wartet auf deine Entscheidung.",
-                aktion: "<a href=\"/papier/einrichtung#papierfreigabe\">Freigabe öffnen</a>".into(),
-            });
+        Err(_) => {}
+    }
+}
+
+fn einrichtung(d: &Dienst, u: &dyn crate::Umwelt, aufgaben: &mut Vec<Aufgabe>) {
+    use crate::werkbank::Art;
+    use depot_lage::SchluesselStand;
+    let daten = d.wurzel.join("daten");
+    let journal_fehlt = matches!(Journal::eingerichtet(&daten.join("journal.txt")), Ok(false));
+    let (protokoll, _) = crate::anbieterprotokoll(&daten);
+    for wer in crate::schluessel::ALLE {
+        let stand = crate::schluessel_stand(u.schluessel(wer), &protokoll, wer.protokoll());
+        if matches!(
+            stand,
+            SchluesselStand::Fehlt | SchluesselStand::Abgelehnt(_)
+        ) {
+            let mut formular = String::new();
+            seiten::schluessel_formular(&mut formular, &d.token, wer, true);
+            aufgaben.push(Aufgabe::neu(
+                wer.kurz(),
+                format!("{} · Schlüssel hinterlegen", wer.name()),
+                "Gemeinsam",
+                "",
+                formular,
+            ));
         }
     }
+    let z = d.sperre();
+    if journal_fehlt && z.auftrag_stand(Art::Einrichten).is_none() {
+        aufgaben.push(Aufgabe::neu(
+            "journal",
+            "Papierjournal einrichten",
+            "Papiergeld",
+            "Lege das Journal für den Papierhandel an.",
+            seiten::auftrag_knopf(&d.token, &z, Art::Einrichten, "Journal einrichten", false),
+        ));
+    }
+    if !journal_fehlt
+        && crate::ibkr_papier::gespeichert(d)
+        && !z.zeitplan.an
+        && z.einschalten_erlaubt().is_ok()
+    {
+        aufgaben.push(Aufgabe::neu("zeitplan", "Zeitplan einschalten", "Papiergeld",
+            "DepotSchlopf verwendet die gespeicherten Uhrzeiten.",
+            format!("<form method=\"post\" action=\"/zeitplan\"><input type=\"hidden\" name=\"t\" value=\"{}\"><input type=\"hidden\" name=\"ziel\" value=\"aufgaben\">\
+                <button name=\"aktion\" value=\"an\">Zeitplan einschalten</button></form>", maskiere(&d.token))));
+    }
+    let sperre = crate::update_sperre(d, &z);
+    let freigabe = d.update_freigabe(&z);
+    if sperre.is_none()
+        && z.auftrag_stand(Art::Update).is_none()
+        && !z.update_wartet_auf_ruhe()
+        && freigabe != crate::update_angebot::Freigabe::Wartet
+        && let Some(angebot) = z.update_angebot().filter(|a| a.passt(d.version.as_deref()))
+    {
+        let mut formular = String::new();
+        seiten::zeige_update_angebot(&mut formular, &d.token, &z, angebot, freigabe);
+        aufgaben.push(Aufgabe::neu(
+            "update-entscheidung",
+            "Neue Version prüfen",
+            "Gemeinsam",
+            "",
+            formular,
+        ));
+    }
+}
+
+fn sammeln(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Vec<Aufgabe> {
+    let mut aufgaben = Vec::new();
+    aufgaben.push(
+        Aufgabe::neu(
+            "lokale-ki-schalter",
+            "Lokale KI",
+            "Papiergeld",
+            "",
+            crate::lokale_ki::aufgabenschalter(d),
+        )
+        .als(StandDerAufgabe::Jederzeit),
+    );
+    papier(d, jetzt, &mut aufgaben);
+    echt(d, &mut aufgaben);
+    einrichtung(d, u, &mut aufgaben);
+    aufgaben.extend(app(d));
+    aufgaben
+}
+
+pub(super) fn get(
+    d: &Dienst,
+    u: &dyn crate::Umwelt,
+    jetzt: Zeitpunkt,
+    pfad: &str,
+    abfrage: &str,
+) -> Option<Vec<u8>> {
+    let inhalt = match pfad {
+        "/aufgaben" => return Some(seite(d, u, jetzt, abfrage)),
+        "/teil/aufgaben" => teil(d, u, jetzt),
+        "/teil/aufgabenzahl" => zaehler(d, u, jetzt),
+        _ => return None,
+    };
+    Some(crate::http::antwort(200, crate::HTML, inhalt.as_bytes()))
+}
+
+fn zaehler(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
+    match anzahl(&sammeln(d, u, jetzt)) {
+        0 => String::new(),
+        n => format!(" · {n}"),
+    }
+}
+
+fn seite(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
     let html = seiten::gemeinsamer_rahmen(
         "/aufgaben",
         seiten::meldung(abfrage),
-        &karten(&aufgaben),
+        &format!(
+            "<div data-teil=\"/teil/aufgaben\">{}</div>",
+            teil(d, u, jetzt)
+        ),
         d.version.as_deref(),
         &crate::update_leiste(d),
         ("", ""),
@@ -205,20 +423,24 @@ pub(super) fn seite(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
     crate::http::antwort(200, crate::HTML, html.as_bytes())
 }
 
+fn teil(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
+    karten(&sammeln(d, u, jetzt))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn abgeschlossene_liste_bleibt_zugeklappt() {
-        let erledigt = [Aufgabe {
-            anker: "probe",
-            titel: "Bestätigte Aufgabe",
-            bereich: "Gemeinsam",
-            stand: StandDerAufgabe::Erledigt,
-            anleitung: "Erledigt.",
-            aktion: String::new(),
-        }];
-        let html = karten(&erledigt);
+    fn nur_faellige_aufgaben_zaehlen() {
+        let aufgaben = [Aufgabe::neu(
+            "probe",
+            "Bestätigte Aufgabe",
+            "Gemeinsam",
+            "Erledigt.",
+            String::new(),
+        )
+        .als(StandDerAufgabe::Erledigt)];
+        let html = karten(&aufgaben);
         assert!(html.contains("Du musst gerade nichts tun."));
         assert!(html.contains("id=\"probe\"><summary>"));
     }

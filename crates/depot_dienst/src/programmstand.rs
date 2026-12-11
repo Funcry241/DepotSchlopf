@@ -250,7 +250,8 @@ pub fn starter(stand: &Stand) -> Starter {
             | Art::Simulation
             | Art::Gemini
             | Art::NeuroFrage
-            | Art::NeuroAbrechnung => (&berater, art.argumente()),
+            | Art::NeuroAbrechnung
+            | Art::LokaleKi => (&berater, art.argumente()),
             Art::UpdatePruefen | Art::Update | Art::PapierAusgelassen | Art::Sicherung => {
                 return cargo(art, wurzel);
             }

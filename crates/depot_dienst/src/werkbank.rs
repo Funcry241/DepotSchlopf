@@ -49,6 +49,7 @@ pub enum Art {
     Gemini,
     NeuroFrage,
     NeuroAbrechnung,
+    LokaleKi,
     Vorbereiten,
     Wochenrueckschau,
     Simulation,
@@ -109,6 +110,7 @@ impl Art {
             Art::Gemini => "Gemini-Zuarbeit",
             Art::NeuroFrage => "NeuroSchlopf fragt",
             Art::NeuroAbrechnung => "NeuroSchlopf-Aufruf abrechnen",
+            Art::LokaleKi => "Lokale KI analysiert Papierbelege",
             Art::Vorbereiten => "Nächsten Handelstag vorbereiten",
             Art::Wochenrueckschau => "KI-Wochenrückschau",
             Art::Simulation => "KI-Simulation starten",
@@ -142,6 +144,7 @@ impl Art {
             Art::Gemini => "gemini-vorlauf",
             Art::NeuroFrage => "neurofrage",
             Art::NeuroAbrechnung => "neurofrage-abrechnen",
+            Art::LokaleKi => "lokale-ki",
             Art::Vorbereiten => "vorbereiten",
             Art::Wochenrueckschau => "wochenrueckschau",
             Art::Simulation => "simulation",
@@ -179,6 +182,7 @@ impl Art {
             Art::Gemini => &["gemini-vorlauf"],
             Art::NeuroFrage => &["neurofrage"],
             Art::NeuroAbrechnung => &["neurofrage-abrechnen"],
+            Art::LokaleKi => &["lokale-ki"],
             Art::Vorbereiten => &["vorbereiten"],
             Art::Wochenrueckschau => &["wochenrueckschau"],
             Art::Simulation => &["simulation"],
@@ -612,8 +616,9 @@ pub struct Dienst {
     pub(crate) hello_budget: Mutex<crate::hello::BudgetFreigabe>,
     update_dialog: Mutex<Option<(String, Child)>>,
     pub(crate) neuro: Mutex<crate::neuroschlopf::Anzeige>,
+    pub(crate) lokale_ki: std::sync::Arc<Mutex<crate::lokale_ki::Anzeige>>,
     protokoll_schutz: Mutex<crate::protokoll::Schutz>,
-    starter: Starter,
+    starter: std::sync::Arc<Starter>,
     automatische_updatesuche: bool,
     lagerechner: Lagerechner,
     hinweise: Hinweise,
@@ -637,6 +642,12 @@ impl Hinweise {
 }
 
 impl Dienst {
+    pub(crate) fn lokale_ki_starter(&self) -> Box<dyn Fn() -> Command + Send> {
+        let start = std::sync::Arc::clone(&self.starter);
+        let wurzel = self.wurzel.clone();
+        Box::new(move || start(Art::LokaleKi, &wurzel))
+    }
+
     pub(crate) fn estr_index_abrufen(&self) -> Result<String, String> {
         let antwort = (self.starter)(Art::EstrIndex, &self.wurzel)
             .stdin(Stdio::null())
@@ -693,7 +704,7 @@ fn kursprobe_umgebung(befehl: &mut Command) -> std::io::Result<()> {
 /// Der Standardstarter: `cargo run --quiet -p depot_lauf -- <argumente>` im Projektordner.
 pub fn cargo_starter() -> Starter {
     Box::new(|art: Art, wurzel: &Path| {
-        if matches!(art, Art::NeuroFrage | Art::NeuroAbrechnung) {
+        if matches!(art, Art::NeuroFrage | Art::NeuroAbrechnung | Art::LokaleKi) {
             let ordner = std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(Path::to_path_buf))
@@ -1005,8 +1016,9 @@ impl Dienst {
             hello_budget: Mutex::default(),
             update_dialog: Mutex::new(None),
             neuro: Mutex::default(),
+            lokale_ki: std::sync::Arc::default(),
             protokoll_schutz: Mutex::new(protokoll_schutz),
-            starter,
+            starter: std::sync::Arc::new(starter),
             automatische_updatesuche: false,
             lagerechner,
         }

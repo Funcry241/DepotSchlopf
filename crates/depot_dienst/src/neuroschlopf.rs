@@ -424,6 +424,7 @@ pub(crate) fn seite(
         "<section id=\"neuroschlopf-vergleich\"><h2>NeuroSchlopf · Belegvergleich</h2>\
         <p>Datenbasis: Papiergeld</p>",
     );
+    html.push_str(&crate::lokale_ki::abschnitt(d, jetzt));
     modellansicht::html(&mut html, &daten, tag);
     let _ = write!(
         html,

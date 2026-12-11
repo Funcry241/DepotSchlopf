@@ -27,6 +27,7 @@ use depot_kern::modelle::KiEinstellungen;
 use depot_kern::{BeraterId, Datum, Zeitpunkt};
 use depot_sim::papierlauf::papier_starten;
 
+mod lokal;
 mod neuro_lauf;
 
 fn wurzel() -> Option<PathBuf> {
@@ -212,6 +213,12 @@ fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     };
+    if let Some((befehl, rest)) = args.split_first()
+        && befehl == "lokale-ki"
+    {
+        lokal::lauf(&wurzel.join("daten"), rest);
+        return ExitCode::SUCCESS;
+    }
     if let [befehl, pfad] = args.as_slice()
         && matches!(befehl.as_str(), "neurofrage" | "neurofrage-abrechnen")
     {
