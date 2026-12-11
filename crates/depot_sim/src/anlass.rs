@@ -43,7 +43,7 @@ fn ereignis(
     let relevant = |isin: &Isin| lage.topf.stueck(isin) != 0 || handelbar.contains(isin);
     let seit = letzte.and_then(|tag| stand.wissensstichtag(tag));
     let werte = depot_kern::liste::beobachtungsliste().unwrap_or_default();
-    if let Some(wert) = crate::papiertag::nachrichtenbelege_am(stand, lage.datum, wissen)
+    if let Some(wert) = crate::papiertag::nachrichtenbelege_ohne_sec_am(stand, lage.datum, wissen)
         .into_iter()
         .filter(|n| n.zeit() <= wissen && seit.is_none_or(|zeit| n.abruf() > zeit))
         .flat_map(|n| crate::nachrichtenbezug::bezug(n.text(), &werte).werte)
@@ -151,6 +151,66 @@ pub(crate) fn anlass(stand: &Stand, universum: &Universum, lage: &Lage<'_>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sec_allein_ist_kein_anlass_rss_bleibt_einer() -> Result<(), String> {
+        use depot_journal::{Journal, NachrichtBeleg};
+        use depot_kern::{Cent, Kurse, Topf, TopfId};
+
+        let ordner = std::env::temp_dir().join(format!("depot-sec-anlass-{}", std::process::id()));
+        std::fs::create_dir(&ordner).map_err(|e| e.to_string())?;
+        let ergebnis = (|| {
+            let pfad = ordner.join("journal.txt");
+            let mut journal = Journal::einrichten(&pfad)
+                .and_then(|()| Journal::oeffnen(&pfad))
+                .map_err(|e| format!("{e:?}"))?;
+            let zeit = Zeitpunkt::lies("2026-11-05T16:00:00Z").ok_or("Zeit")?;
+            let datum = zeit.datum().ok_or("Datum")?;
+            let topf = Topf::neu(TopfId::A, Cent(500_000)).map_err(|e| format!("{e:?}"))?;
+            let kurse = Kurse::neu(zeit, Vec::new()).map_err(|e| format!("{e:?}"))?;
+            let lage = Lage {
+                datum,
+                topf: &topf,
+                anlass: None,
+                kaufbar: Cent(500_000),
+                kurse: &kurse,
+                verlauf: &[],
+                kaufbilanz: crate::ausfuehrung::Kennzahlen::default(),
+                ereignisse: &[],
+                relative_staerke: &[],
+                relativ_kurz: false,
+                positionskaeufe: &[],
+            };
+            let werte = depot_kern::liste::beobachtungsliste()?;
+            let universum = depot_kern::liste::als_universum(&werte);
+            let sec = NachrichtBeleg::neu(
+                depot_kern::quelle::QUELLE_SEC,
+                zeit,
+                b"Test",
+                zeit,
+                "JPMorgan Chase (US46625H1005): Pflichtmeldung 8-K",
+            )?;
+            journal
+                .belege_nachricht(&sec)
+                .map_err(|e| format!("{e:?}"))?;
+            assert_eq!(
+                ereignis(journal.stand(), &universum, &lage, zeit, None),
+                None
+            );
+            let rss =
+                NachrichtBeleg::neu("rss", zeit, b"Test", zeit, "JPMorgan Chase meldet Zahlen")?;
+            journal
+                .belege_nachricht(&rss)
+                .map_err(|e| format!("{e:?}"))?;
+            assert_eq!(
+                ereignis(journal.stand(), &universum, &lage, zeit, None).as_deref(),
+                Some("neue Meldung zu JPMorgan Chase")
+            );
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&ordner);
+        ergebnis
+    }
 
     #[test]
     fn bargeld_anlass_braucht_zwei_aufeinanderfolgende_handelstage_je_topf() -> Result<(), String> {

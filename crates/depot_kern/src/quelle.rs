@@ -69,6 +69,48 @@ pub fn lies_preis(text: &str) -> Option<Preis> {
 /// Journalquelle für einen aus Xetra-Kursen abgeleiteten Splitverdacht.
 pub const QUELLE_XETRA_SPLITVERDACHT: &str = "xetra-splitverdacht";
 
+/// Journalquelle für primäre Unternehmensmeldungen aus SEC EDGAR.
+pub const QUELLE_SEC: &str = "sec-edgar";
+
+/// Lokale Kontaktangabe für den SEC-User-Agent.
+pub const DATEI_SEC_KONTAKT: &str = "sec_kontakt.txt";
+
+pub fn sec_kontakt_gueltig(text: &str) -> bool {
+    if text.trim() != text
+        || text.chars().take(201).count() > 200
+        || text
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return false;
+    }
+    let teile = text.split_whitespace();
+    let name = teile
+        .clone()
+        .any(|teil| !teil.contains('@') && teil.chars().any(char::is_alphabetic));
+    let adresse = teile
+        .filter_map(|teil| teil.trim_matches(['<', '>']).split_once('@'))
+        .any(|(lokal, domain)| {
+            !lokal.is_empty()
+                && !domain.contains('@')
+                && domain.contains('.')
+                && domain.split('.').all(|label| {
+                    !label.is_empty() && label.chars().all(|c| c.is_alphanumeric() || c == '-')
+                })
+        });
+    name && adresse
+}
+
+/// Eine im Texteditor abgeschlossene Zeile oder der unveränderte Formularwert.
+pub fn sec_kontakt_zeile(text: &str) -> Option<&str> {
+    let text = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text)
+        .trim_matches(' ');
+    sec_kontakt_gueltig(text).then_some(text)
+}
+
 /// Technische Quellmeldungen bleiben außerhalb der KI-Handelsfragen.
 pub fn kapitalmeldung(quelle: &str) -> bool {
     matches!(

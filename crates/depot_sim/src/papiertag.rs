@@ -382,6 +382,25 @@ pub fn nachrichtenbelege_am(
     handelstag: Datum,
     wissen_bis: Zeitpunkt,
 ) -> Vec<&NachrichtBeleg> {
+    nachrichtenbelege(stand, handelstag, wissen_bis, true)
+}
+
+/// Nachrichten für die Anlasserkennung und Gemini. SEC-Meldungen sind reine Zusatzbelege
+/// der Hauptfrage und zählen hier auch bei der Vorauswahl und bei den Deckeln nicht mit.
+pub fn nachrichtenbelege_ohne_sec_am(
+    stand: &Stand,
+    handelstag: Datum,
+    wissen_bis: Zeitpunkt,
+) -> Vec<&NachrichtBeleg> {
+    nachrichtenbelege(stand, handelstag, wissen_bis, false)
+}
+
+fn nachrichtenbelege(
+    stand: &Stand,
+    handelstag: Datum,
+    wissen_bis: Zeitpunkt,
+    mit_sec: bool,
+) -> Vec<&NachrichtBeleg> {
     let Some(beginn) = tagesbeginn(handelstag) else {
         return Vec::new();
     };
@@ -399,6 +418,7 @@ pub fn nachrichtenbelege_am(
         .iter()
         .filter(|n| {
             n.abruf() <= wissen_bis
+                && (mit_sec || n.quelle() != depot_kern::quelle::QUELLE_SEC)
                 && !depot_kern::quelle::kapitalmeldung(n.quelle())
                 && n.quelle() != depot_journal::splitverdacht::ENTWARNUNG
         })

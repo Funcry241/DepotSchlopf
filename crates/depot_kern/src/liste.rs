@@ -102,6 +102,20 @@ const WERTE: [Eintrag<'static>; 23] = [
     ("US02079K3059", Boerse::Nyse, "GOOGL", "Alphabet A"),
 ];
 
+/// US-Kürzel und zehnstellige EDGAR-Kennung laut SEC-Tickerliste.
+pub const SEC_CIK: [(&str, &str); 10] = [
+    ("AAPL", "0000320193"),
+    ("AMZN", "0001018724"),
+    ("GOOGL", "0001652044"),
+    ("JNJ", "0000200406"),
+    ("JPM", "0000019617"),
+    ("KO", "0000021344"),
+    ("MSFT", "0000789019"),
+    ("NVDA", "0001045810"),
+    ("V", "0001403161"),
+    ("XOM", "0002115436"),
+];
+
 /// Ein beobachteter Wert.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wert {
