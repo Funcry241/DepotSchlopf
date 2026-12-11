@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Papiergeld-Einstellungen, Betriebsstatus und offene Aufgaben widerspruchsfrei anzeigen
+pfade:
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_dienst/tests/dienst/einrichtung.rs
