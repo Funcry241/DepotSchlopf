@@ -358,7 +358,7 @@ impl Platzierungsstand {
     }
 }
 
-fn handelskontrakt(kontrakt: &Contract) -> bool {
+pub(super) fn handelskontrakt(kontrakt: &Contract) -> bool {
     kontrakt.contract_id > 0
         && kontrakt.security_type == SecurityType::Stock
         && kontrakt.currency.0 == "EUR"
@@ -406,11 +406,27 @@ fn bestaetige_echo(
     kontrakt: &Contract,
     erwartet: &Order,
 ) -> Result<Option<StornoKennung>, Brokerausfall> {
+    if antwort.order_id != api_order_id || antwort.order.client_id != client_id {
+        return Err(Brokerausfall::Unvollstaendig);
+    }
+    let perm_id = pruefe_orderdaten(antwort, kontrakt, erwartet)?;
+    Ok(perm_id.map(|broker_id| StornoKennung {
+        konto: antwort.order.account.clone(),
+        referenz: antwort.order.order_ref.clone(),
+        broker_id,
+        api_order_id,
+        client_id,
+    }))
+}
+
+// Nach einem Neustart können sitzungsbezogene IDs abweichen.
+pub(super) fn pruefe_orderdaten(
+    antwort: &OrderData,
+    kontrakt: &Contract,
+    erwartet: &Order,
+) -> Result<Option<u64>, Brokerausfall> {
     let order = &antwort.order;
-    let perm_id = u64::try_from(order.perm_id).ok().filter(|id| *id > 0);
-    if antwort.order_id != api_order_id
-        || order.client_id != client_id
-        || order.account != erwartet.account
+    if order.account != erwartet.account
         || order.order_ref != erwartet.order_ref
         || antwort.contract.contract_id != kontrakt.contract_id
         || antwort.contract.security_type != kontrakt.security_type
@@ -429,13 +445,7 @@ fn bestaetige_echo(
     {
         return Err(Brokerausfall::Unvollstaendig);
     }
-    Ok(perm_id.map(|broker_id| StornoKennung {
-        konto: order.account.clone(),
-        referenz: order.order_ref.clone(),
-        broker_id,
-        api_order_id,
-        client_id,
-    }))
+    Ok(u64::try_from(order.perm_id).ok().filter(|id| *id > 0))
 }
 
 fn bindet_status(

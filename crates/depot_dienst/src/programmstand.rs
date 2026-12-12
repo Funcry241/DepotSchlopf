@@ -260,3 +260,42 @@ pub fn starter(stand: &Stand) -> Starter {
         programmbefehl(programm, wurzel, args)
     })
 }
+
+/// Prüfgegenstand für die unabhängige technische Abnahme. Dieser Datensatz
+/// bestätigt weder die Abnahme noch die persönliche Handelsfreigabe.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Abnahmeziel {
+    pub commit: String,
+    pub build: String,
+    pub festschreibung: String,
+}
+
+/// Bindet die vollständige Programmliste einschließlich Auftragsstelle.
+/// Der Stand wird vor jeder Verwendung neu ermittelt.
+///
+/// # Errors
+/// Ein fehlender oder veränderter Programmbeleg sperrt die Vorbereitung.
+pub fn abnahmeziel(wurzel: &Path) -> Result<Abnahmeziel, String> {
+    let stand = startklar(wurzel)?;
+    let programm = depot_journal::programmbeleg::aktives_auftragsprogramm(&wurzel.join("daten"))?;
+    if programm != stand.programm(AUFTRAGSPROGRAMM) || stand.abdruck(AUFTRAGSPROGRAMM).is_none() {
+        return Err("Aktive Auftragsstelle weicht vom Programmstand ab.".into());
+    }
+    let commit = commit_fuer_baum(wurzel, &stand.baum).ok_or("Aktiver Commit fehlt.")?;
+    let text = fs::read_to_string(wurzel.join("kodex/festschreibung.txt"))
+        .map_err(|_| "Festschreibung fehlt.")?;
+    if text.trim().is_empty() {
+        return Err("Festschreibung ist leer.".into());
+    }
+    let ziel = Abnahmeziel {
+        commit,
+        build: sha256_hex(stand.als_text().as_bytes()),
+        festschreibung: sha256_hex(text.replace("\r\n", "\n").as_bytes()),
+    };
+    if startklar(wurzel)? != stand
+        || commit_fuer_baum(wurzel, &stand.baum).as_ref() != Some(&ziel.commit)
+    {
+        return Err("Stand während der Prüfung gewechselt.".into());
+    }
+    Ok(ziel)
+}
