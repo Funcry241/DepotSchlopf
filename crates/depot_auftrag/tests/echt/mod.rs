@@ -1,5 +1,7 @@
 use super::{FRIST, Testdaten, handschlag, lese, nachricht, rahmen, testclient, verwaltete};
-use depot_auftrag::echtversand::{self, Brokerstand, Echtbroker, Fehler, Vorbereitung};
+use depot_auftrag::echtversand::{
+    self, Brokerstand, Echtbroker, Fehler, Sendeantwort, Vorbereitung,
+};
 use depot_journal::bereich::{Bereich, Echt};
 use depot_journal::freigaben::erstfreigabe::{self, Nachweis, Stand};
 use depot_journal::ibkr_auftrag::Brokerausfall;
@@ -113,6 +115,7 @@ struct Testbroker {
     kontrakt: Contract,
     client: Option<Client>,
     stand: Kontoauszug,
+    zweiter: Option<Kontoauszug>,
     zeit: Zeitpunkt,
     preis: Preis,
     aufrufe: usize,
@@ -139,7 +142,7 @@ impl Echtbroker for Testbroker {
         &mut self,
         daten: &Path,
         bereich: &Bereich<Echt>,
-    ) -> Result<(), Brokerausfall> {
+    ) -> Result<depot_journal::konto::Brokerdeckung<'_>, Brokerausfall> {
         if self.client.is_some() {
             let aus = std::process::Command::new(
                 std::env::current_exe().map_err(|_| Brokerausfall::KeineAntwort)?,
@@ -154,16 +157,31 @@ impl Echtbroker for Testbroker {
                 "{aus:?}"
             );
         }
-        let client = self.client.as_ref().ok_or(Brokerausfall::KeineAntwort)?;
-        depot_sammler::ibkr::identitaet::pruefe_cash_in_sitzung(client, daten, bereich)
-            .map_err(|_| Brokerausfall::Unvollstaendig)
+        if self.zweiter.is_none() {
+            let client = self.client.as_ref().ok_or(Brokerausfall::KeineAntwort)?;
+            depot_sammler::ibkr::identitaet::pruefe_cash_in_sitzung(client, daten, bereich)
+                .map_err(|_| Brokerausfall::Unvollstaendig)?;
+        }
+        let auszug = self.zweiter.as_ref().unwrap_or(&self.stand);
+        Ok(depot_journal::konto::Brokerdeckung {
+            auszug,
+            abgerechnet: Some(auszug.bargeld),
+            nicht_verwendbar: Cent::NULL,
+        })
     }
 
     fn sende_limitorder(
         &mut self,
         kontrakt: &Contract,
         order: &Order,
-    ) -> Result<(), Brokerausfall> {
+    ) -> Result<Sendeantwort, Brokerausfall> {
+        if self.zweiter.is_some() {
+            return Ok(Sendeantwort::EndgueltigAbgelehnt {
+                konto: order.account.clone(),
+                referenz: order.order_ref.clone(),
+                code: 201,
+            });
+        }
         self.gesendet = Some(order.clone());
         self.aufrufe = self.aufrufe.saturating_add(1);
         let client = self.client.as_ref().ok_or(Brokerausfall::KeineAntwort)?;
@@ -260,13 +278,7 @@ fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() ->
     bereich
         .belege_gatewaykontoart(zeit, Some("CASH"))
         .map_err(io::Error::other)?;
-    let stand = Stand {
-        commit: "0123456789abcdef0123456789abcdef01234567",
-        build: &"1".repeat(64),
-        abnahme: &"2".repeat(64),
-        festschreibung: &"3".repeat(64),
-        betrag: Cent(100_000),
-    };
+    let stand = teststand();
     let vor = Vorbereitung {
         daten: &daten.0,
         stand,
@@ -322,7 +334,16 @@ fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() ->
         &mut broker,
     )?;
 
-    let zweiter_auftrag = verkauf(&isin, zeit, &topf, sprung.auftrag().kennung.nr())?;
+    let letzte = pruefe_zweite_deckung(
+        vor,
+        &bereich,
+        &isin,
+        &topf,
+        zeit,
+        &mut broker,
+        sprung.auftrag().kennung.nr(),
+    )?;
+    let zweiter_auftrag = verkauf(&isin, zeit, &topf, letzte)?;
     pruefe_abbruch(
         Vorbereitung {
             auftrag: &zweiter_auftrag,
@@ -332,6 +353,50 @@ fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() ->
         zeit,
         &mut broker,
     )
+}
+
+fn pruefe_zweite_deckung(
+    vor: Vorbereitung<'_>,
+    bereich: &Bereich<Echt>,
+    isin: &Isin,
+    topf: &Topf,
+    zeit: Zeitpunkt,
+    broker: &mut Testbroker,
+    letzte: u64,
+) -> io::Result<u64> {
+    let jetzt = || Some(zeit);
+    let weniger = verkauf(isin, zeit, topf, letzte)?;
+    broker.zweiter = Some(Kontoauszug::default());
+    assert!(matches!(
+        echtversand::versuche(
+            Vorbereitung {
+                auftrag: &weniger,
+                ..vor
+            },
+            broker,
+            jetzt
+        ),
+        Err(Fehler::NichtGesendet(Brokerausfall::Unvollstaendig))
+    ));
+    let reject = verkauf(isin, zeit, topf, weniger.auftrag().kennung.nr())?;
+    broker.zweiter = Some(broker.stand.clone());
+    assert!(matches!(
+        echtversand::versuche(
+            Vorbereitung {
+                auftrag: &reject,
+                ..vor
+            },
+            broker,
+            jetzt
+        ),
+        Err(Fehler::Abgelehnt(201))
+    ));
+    broker.zweiter = None;
+    assert!(
+        !depot_journal::bereichshalt::ist_bereichshalt(vor.daten, bereich.daten())
+            .map_err(io::Error::other)?
+    );
+    Ok(reject.auftrag().kennung.nr())
 }
 
 fn pruefe_nicht_gesendet(
@@ -619,9 +684,82 @@ fn testbroker(zeit: Zeitpunkt, isin: Isin, limit: Cent) -> io::Result<Testbroker
         aufrufe: 0,
         gesendet: None,
         preis: Preis::aus_cent(limit).ok_or_else(|| io::Error::other("Testkurs"))?,
+        zweiter: None,
         stand: Kontoauszug {
             bestand: BTreeMap::from([(isin, 4)]),
             ..Kontoauszug::default()
         },
     })
+}
+
+#[test]
+fn zweiter_abruf_mit_fuenfzig_euro_weniger_stoppt_kauf() -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let bereich = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(io::Error::other)?;
+    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| io::Error::other("Zeit"))?;
+    let frist = Zeitpunkt::lies("2026-11-02T10:00:15Z").ok_or_else(|| io::Error::other("Frist"))?;
+    let isin = Isin::neu("DE0007164600").map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let topf =
+        Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let auftrag = kauf(&isin, zeit, &topf)?;
+    let pfad = bereich.daten().join("journal.txt");
+    Journal::einrichten(&pfad)
+        .and_then(|()| Journal::oeffnen(&pfad)?.setze_topf(&topf))
+        .map_err(|e| io::Error::other(format!("{e:?}")))?;
+    bereich
+        .belege_gatewaykontoart(zeit, Some("CASH"))
+        .map_err(io::Error::other)?;
+    let stand = teststand();
+    testfreigabe(&daten.0, &bereich, stand, zeit)?;
+    let vor = Vorbereitung {
+        daten: &daten.0,
+        stand,
+        auftrag: &auftrag,
+        frist,
+    };
+    let order = auftrag.auftrag();
+    let mut broker = testbroker(zeit, isin, order.limit)?;
+    let profil = depot_kern::messlatte::ibkr::LANGFRIST;
+    let geld = order
+        .limit
+        .mal_stueck(order.stueck)
+        .and_then(|v| v.checked_add(profil.ordergebuehr_max))
+        .and_then(|v| v.checked_add(profil.gebuehrenpuffer))
+        .ok_or_else(|| io::Error::other("Bedarf"))?;
+    broker.stand = Kontoauszug {
+        bargeld: geld,
+        ..Kontoauszug::default()
+    };
+    broker.zweiter = Some(Kontoauszug {
+        bargeld: geld
+            .checked_sub(Cent(5000))
+            .ok_or_else(|| io::Error::other("Abzug"))?,
+        ..Kontoauszug::default()
+    });
+    let ergebnis = echtversand::versuche(vor, &mut broker, || Some(zeit));
+    assert!(
+        matches!(
+            ergebnis,
+            Err(Fehler::NichtGesendet(Brokerausfall::Unvollstaendig))
+        ),
+        "{ergebnis:?}"
+    );
+    assert_eq!(broker.aufrufe, 0);
+    assert!(
+        !depot_journal::bereichshalt::ist_bereichshalt(vor.daten, bereich.daten())
+            .map_err(io::Error::other)?
+    );
+    let journal = Journal::oeffnen(&pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    assert!(journal.stand().offene_auftraege().next().is_none());
+    Ok(())
+}
+
+fn teststand() -> Stand<'static> {
+    Stand {
+        commit: "0123456789abcdef0123456789abcdef01234567",
+        build: "1111111111111111111111111111111111111111111111111111111111111111",
+        abnahme: "2222222222222222222222222222222222222222222222222222222222222222",
+        festschreibung: "3333333333333333333333333333333333333333333333333333333333333333",
+        betrag: Cent(100_000),
+    }
 }

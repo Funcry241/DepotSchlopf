@@ -20,6 +20,7 @@ pub enum Fehler {
     Journal(JournalFehler),
     NichtGesendet(Brokerausfall),
     Unklar(Brokerausfall),
+    Abgelehnt(i32),
 }
 
 impl From<JournalFehler> for Fehler {
@@ -38,6 +39,18 @@ pub struct Brokerstand {
     pub kurszeit: Zeitpunkt,
 }
 
+/// Nur nach abgeschlossener Echo-Abfrage ohne Ausführung und ohne permId.
+/// Transportfehler und unvollständige Antworten bleiben Err.
+#[derive(Debug)]
+pub enum Sendeantwort {
+    Gesendet,
+    EndgueltigAbgelehnt {
+        konto: String,
+        referenz: String,
+        code: i32,
+    },
+}
+
 /// Einmalig geöffnete Sitzung für Vorprüfung, frischen Cash-Abruf und Versand.
 pub trait Echtbroker {
     fn lies_stand(
@@ -49,12 +62,12 @@ pub trait Echtbroker {
         &mut self,
         daten: &Path,
         bereich: &Bereich<Echt>,
-    ) -> Result<(), Brokerausfall>;
+    ) -> Result<Brokerdeckung<'_>, Brokerausfall>;
     fn sende_limitorder(
         &mut self,
         kontrakt: &ibapi::contracts::Contract,
         order: &Order,
-    ) -> Result<(), Brokerausfall>;
+    ) -> Result<Sendeantwort, Brokerausfall>;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -103,6 +116,8 @@ pub fn versuche(
         abgerechnet: konto.abgerechnetes_eur,
         nicht_verwendbar: konto.nicht_verwendbar,
     };
+    // Unter derselben Journalsperre. Eigene neue Reservierung nicht doppelt abziehen.
+    let vorher = journal.stand().clone();
     let versuch = journal.beginne_echtversand(&bereich, vor.auftrag, &deckung, jetzt, vor.frist)?;
     let mut bereite_order_vor = || {
         let order = super::versand::limitorder(
@@ -121,7 +136,10 @@ pub fn versuche(
         {
             return Err(Brokerausfall::Unvollstaendig);
         }
-        broker.pruefe_cash_frisch(vor.daten, &bereich)?;
+        broker
+            .pruefe_cash_frisch(vor.daten, &bereich)?
+            .pruefe(&vorher, auftrag)
+            .ok_or(Brokerausfall::Unvollstaendig)?;
         if !uhr().is_some_and(|zeit| {
             zeit >= sendezeit
                 && zeit < vor.frist
@@ -141,11 +159,21 @@ pub fn versuche(
             return Err(Fehler::NichtGesendet(fehler));
         }
     };
-    if let Err(fehler) = broker.sende_limitorder(&konto.kontrakt, &order) {
-        versuch.unklar(&bereich)?;
-        return Err(Fehler::Unklar(fehler));
-    }
-    Ok(versuch.in_absicht())
+    let fehler = match broker.sende_limitorder(&konto.kontrakt, &order) {
+        Ok(Sendeantwort::Gesendet) => return Ok(versuch.in_absicht()),
+        Ok(Sendeantwort::EndgueltigAbgelehnt {
+            konto,
+            referenz,
+            code,
+        }) if konto == order.account && referenz == order.order_ref && code == 201 => {
+            versuch.nicht_gesendet()?;
+            return Err(Fehler::Abgelehnt(code));
+        }
+        Ok(Sendeantwort::EndgueltigAbgelehnt { .. }) => Brokerausfall::Unvollstaendig,
+        Err(fehler) => fehler,
+    };
+    versuch.unklar(&bereich)?;
+    Err(Fehler::Unklar(fehler))
 }
 
 fn kurs_passt(konto: &Brokerstand, limit: Cent, jetzt: Zeitpunkt) -> bool {

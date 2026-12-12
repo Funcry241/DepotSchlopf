@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Frische Deckung vor Versand prüfen und eindeutige Ablehnung am Testbroker trennen
+pfade:
+crates/depot_auftrag/src/echtversand.rs
+crates/depot_auftrag/tests/echt/mod.rs
