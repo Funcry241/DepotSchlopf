@@ -14,6 +14,7 @@ use depot_kern::{BP_GANZ, Betroffen, Boerse, Datum, Herkunft, Isin, Preis, Zeitb
 use depot_sim::handelsvergleich::ist_quellen_schlusskurs;
 
 mod bezug;
+mod gewicht;
 mod normierung;
 
 pub const HORIZONTE: [u8; 21] = [
@@ -194,12 +195,15 @@ pub struct Bericht {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Quellenstand {
+    pub handelstage: u8,
     pub quelle: String,
     pub art: Ereignisart,
     pub gesamt_faellig: usize,
     pub zurechenbar: usize,
     pub faellig: usize,
     pub aufgeloest: usize,
+    pub gewicht_millionstel: Option<u64>,
+    pub normierte_faelle: usize,
     pub median_bp: Option<u64>,
     pub median_z_millionstel: Option<u64>,
     pub vorfenster_zu_kurz: usize,
@@ -217,14 +221,17 @@ pub struct Quellenstand {
 }
 
 impl Quellenstand {
-    fn neu(zeile: &Folgezeile) -> Self {
+    fn neu(zeile: &Folgezeile, handelstage: u8) -> Self {
         Self {
+            handelstage,
             quelle: zeile.quelle.clone(),
             art: zeile.art,
             gesamt_faellig: 0,
             zurechenbar: 0,
             faellig: 0,
             aufgeloest: 0,
+            gewicht_millionstel: None,
+            normierte_faelle: 0,
             median_bp: None,
             median_z_millionstel: None,
             vorfenster_zu_kurz: 0,
@@ -252,7 +259,10 @@ impl Quellenstand {
             .zuordnung
             .ueberlagert_ab
             .is_some_and(|ab| ab <= folge.handelstage);
-        let zurechenbar = zeile.zuordnung.erstmeldung && !ueberlagert && !zeit_unscharf;
+        let zurechenbar = zeile.zuordnung.erstmeldung
+            && !zeile.zuordnung.nicht_trennbar
+            && !ueberlagert
+            && !zeit_unscharf;
         self.gesamt_faellig = self.gesamt_faellig.saturating_add(1);
         self.zurechenbar = self.zurechenbar.saturating_add(usize::from(zurechenbar));
         self.nicht_zurechenbar = self.gesamt_faellig.saturating_sub(self.zurechenbar);
@@ -307,22 +317,54 @@ impl Quellenstand {
 
 impl Bericht {
     pub fn quellen(&self) -> Vec<Quellenstand> {
-        let mut gruppen = BTreeMap::<_, (Quellenstand, Vec<u64>, Vec<u64>)>::new();
+        self.quellen_am(FUENF, &BTreeMap::new())
+    }
+
+    /// Die Zuordnung wird für jedes Fenster getrennt geprüft.
+    pub fn quellenvergleich(&self, stichtag: Zeitpunkt) -> Vec<Quellenstand> {
+        let kalender = self
+            .zeilen
+            .iter()
+            .filter_map(|z| z.anker.frankfurt_tag())
+            .min()
+            .zip(stichtag.frankfurt_tag())
+            .map_or_else(BTreeMap::new, |(von, bis)| gewicht::kalender(bis, von));
+        [1, FUENF, 20]
+            .into_iter()
+            .flat_map(|tage| self.quellen_am(tage, &kalender))
+            .collect()
+    }
+
+    fn quellen_am(&self, tage: u8, kalender: &BTreeMap<Datum, u128>) -> Vec<Quellenstand> {
+        let mut gruppen =
+            BTreeMap::<_, (Quellenstand, Vec<u64>, Vec<u64>, Option<gewicht::Probe>)>::new();
         for zeile in &self.zeilen {
-            let Some(folge) = zeile.folgen.iter().find(|f| f.handelstage == FUENF) else {
+            let Some(folge) = zeile.folgen.iter().find(|f| f.handelstage == tage) else {
                 continue;
             };
-            let (gruppe, reaktionen, normiert) = gruppen
+            let (gruppe, reaktionen, normiert, probe) = gruppen
                 .entry((zeile.quelle.as_str(), zeile.art))
-                .or_insert_with(|| (Quellenstand::neu(zeile), Vec::new(), Vec::new()));
+                .or_insert_with(|| {
+                    (
+                        Quellenstand::neu(zeile, tage),
+                        Vec::new(),
+                        Vec::new(),
+                        Some(gewicht::Probe::default()),
+                    )
+                });
             if let Some((betrag, z)) = gruppe.zaehle(zeile, folge) {
                 reaktionen.push(betrag);
                 normiert.extend(z);
+                if let Some((x, anteil)) =
+                    z.zip(zeile.anker.frankfurt_tag().and_then(|d| kalender.get(&d)))
+                {
+                    *probe = probe.and_then(|p| p.fall(x, *anteil));
+                }
             }
         }
-        gruppen
+        let mut aus: Vec<_> = gruppen
             .into_values()
-            .map(|(mut stand, mut reaktionen, mut normiert)| {
+            .map(|(mut stand, mut reaktionen, mut normiert, probe)| {
                 reaktionen.sort_unstable();
                 normiert.sort_unstable();
                 stand.einzeln_auswertbar = reaktionen.len();
@@ -332,9 +374,12 @@ impl Bericht {
                     .count();
                 stand.median_bp = median(&reaktionen);
                 stand.median_z_millionstel = median(&normiert);
-                stand
+                stand.normierte_faelle = normiert.len();
+                (stand, probe)
             })
-            .collect()
+            .collect();
+        gewicht::schaetze(&mut aus);
+        aus.into_iter().map(|(stand, _)| stand).collect()
     }
 }
 
@@ -799,15 +844,26 @@ impl<'a> Tabelle<'a> {
     }
 
     fn fertig(mut self) -> Bericht {
-        // Gleichstand beim Abruf löst die Reihenfolge der Nachrichten im Journal auf.
+        // Gleiche Abrufsekunden bleiben in Journalreihenfolge sichtbar.
         self.zeilen.sort_by(|(_, a), (_, b)| {
             (a.abruf, a.beleg, a.art, &a.isin).cmp(&(b.abruf, b.beleg, b.art, &b.isin))
         });
-        let mut erste = BTreeSet::new();
+        let mut erste = BTreeMap::new();
         let mut fenster = BTreeMap::<Isin, BTreeMap<Datum, usize>>::new();
         for (link, zeile) in &mut self.zeilen {
+            // Für die Überlagerung zählt jedes Dokument nur einmal.
             zeile.zuordnung.erstmeldung =
-                link.is_none_or(|url| erste.insert((zeile.isin.clone(), url)));
+                link.is_none_or(|url| match erste.entry((zeile.isin.clone(), url)) {
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        e.insert((zeile.abruf, zeile.quelle.clone(), false));
+                        true
+                    }
+                    std::collections::btree_map::Entry::Occupied(mut e) => {
+                        let (erster, quelle, geteilt) = e.get_mut();
+                        *geteilt |= *erster == zeile.abruf && *quelle != zeile.quelle;
+                        false
+                    }
+                });
             if zeile.zuordnung.erstmeldung
                 && zeile.anker <= self.kurse.jetzt
                 && let Some(schluss) = bezugstag(zeile)
@@ -820,10 +876,11 @@ impl<'a> Tabelle<'a> {
                 *zaehler = zaehler.saturating_add(1);
             }
         }
+        let mut gleichzeitige_quellen = BTreeSet::new();
         let zeilen = self
             .zeilen
             .into_iter()
-            .map(|(_, mut z)| {
+            .map(|(link, mut z)| {
                 if let Some((tage, start)) = fenster.get(&z.isin).zip(bezugstag(&z)) {
                     z.zuordnung.nicht_trennbar = tage.get(&start).is_some_and(|&n| n > 1);
                     z.zuordnung.ueberlagert_ab = if z.zuordnung.nicht_trennbar {
@@ -838,6 +895,15 @@ impl<'a> Tabelle<'a> {
                             },
                         )
                     };
+                }
+                if let Some(url) = link
+                    && erste
+                        .get(&(z.isin.clone(), url))
+                        .is_some_and(|(t, _, geteilt)| *geteilt && *t == z.abruf)
+                {
+                    z.zuordnung.erstmeldung =
+                        gleichzeitige_quellen.insert((z.isin.clone(), url, z.quelle.clone()));
+                    z.zuordnung.nicht_trennbar = true;
                 }
                 z
             })
