@@ -84,6 +84,34 @@ pub fn commit_fuer_baum(wurzel: &Path, baum: &str) -> Option<String> {
         .then(|| commit.to_owned())
 }
 
+/// Einmal beim Start oder Sichern prüfen. Der laufende Commit bleibt auch dann
+/// maßgeblich, wenn sich HEAD inzwischen weiterbewegt hat.
+pub fn neustart_meldung(wurzel: &Path, commit: Option<&str>, gesichert: &str) -> (bool, String) {
+    let Some(commit) = commit.filter(|c| ist_baum(c)) else {
+        return (
+            true,
+            "Der laufende Programmstand ist unbekannt. Bitte prüfe die Installation.".into(),
+        );
+    };
+    match git(
+        wurzel,
+        &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
+    ) {
+        Ok(baum) if baum == gesichert => (false, "Beim Neustart läuft dieselbe Version.".into()),
+        Ok(_) => (
+            true,
+            format!(
+                "Die gesicherte Version weicht von der laufenden Version {} ab. Bitte prüfe die Installation vor dem Neustart.",
+                crate::rueckfall::kurz(commit)
+            ),
+        ),
+        Err(_) => (
+            true,
+            "Die gesicherte Version konnte nicht geprüft werden.".into(),
+        ),
+    }
+}
+
 /// Hat genau dieser Baum das Gate bestanden?
 pub fn geprueft(wurzel: &Path, baum: &str) -> bool {
     lies_falls_da(&geprueft_pfad(wurzel)).is_ok_and(|t| {
@@ -130,10 +158,7 @@ pub fn startklar(wurzel: &Path) -> Result<Stand, String> {
     let s = aktuell(wurzel)?.ok_or("Kein Programmstand gesichert")?;
     let baum = sauberer_baum(wurzel)?;
     if baum != s.baum {
-        return Err(format!(
-            "Der Projektordner steht auf einem anderen Stand als der gesicherte ({})",
-            s.kurz()
-        ));
+        return Err("Der Projektordner steht auf einem anderen Stand als der gesicherte.".into());
     }
     if !geprueft(wurzel, &baum) {
         return Err("Dieser Stand hat das Gate hier noch nicht bestanden".into());

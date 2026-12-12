@@ -372,6 +372,41 @@ fn aktuell_erst_nach_erfolgreicher_suche_ohne_angebot() -> Result<(), String> {
 }
 
 #[test]
+fn vorschau_mit_und_ohne_paketfreigabe() -> Result<(), String> {
+    for abdruck in ["-", UPDATE_LOCK] {
+        let wurzel = ordner()?;
+        let text = if abdruck == "-" { "" } else { "Paket <probe>" };
+        fs::write(wurzel.join("daten/update_angebot.txt"),
+            format!("update-angebot-v1;{UPDATE_ALT};{UPDATE_SHA};{abdruck}\nvorschau-v1;2026-12-12\nKurse <neu>\nZweiter Titel\n\n{text}")
+        ).map_err(|e| e.to_string())?;
+        let d = dienst(wurzel);
+        let html = get(&d, "/teil/update")?;
+        assert!(html.contains(&format!(
+            ">{}</strong> vom 12.12.2026 · 2 Änderungen",
+            rueckfall::kurz(UPDATE_SHA)
+        )));
+        assert!(html.contains("<summary>Was ist neu?</summary><ul><li>Kurse &lt;neu&gt;</li><li>Zweiter Titel</li></ul>"));
+        assert_eq!(html.contains("Paket &lt;probe&gt;"), abdruck != "-");
+        assert_eq!(html.contains("Update installieren"), abdruck == "-");
+        assert_eq!(html.contains("action=\"/update-freigabe\""), abdruck != "-");
+        assert!(!html.contains("vorschau-v1"));
+    }
+    Ok(())
+}
+
+#[test]
+fn altes_paketangebot_behaelt_titel_und_freigabetext() -> Result<(), String> {
+    let wurzel = ordner()?;
+    fs::write(wurzel.join("daten/update_angebot.txt"),
+        format!("update-angebot-v1;{UPDATE_ALT};{UPDATE_SHA};{UPDATE_LOCK}\nStand: alt\n\nÄnderungen:\nAltbestand\n\nNeue oder geänderte Paketversionen (1):\n- foo")
+    ).map_err(|e| e.to_string())?;
+    let html = get(&dienst(wurzel), "/teil/update")?;
+    assert!(html.contains("<li>Altbestand</li>") && html.contains("- foo"));
+    assert!(!html.contains("Update installieren"));
+    Ok(())
+}
+
+#[test]
 fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> Result<(), String> {
     let wurzel = ordner()?;
     let p = wurzel.join("daten/update_angebot.txt");
@@ -387,13 +422,15 @@ fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> 
     .map_err(|e| e.to_string())?;
     let d = dienst(wurzel.clone());
     let html = get(&d, "/teil/update")?;
-    d.sperre().programm_meldung = Some((false, "Quellbaum b5d932808e gesichert.".into()));
+    d.sperre().programm_meldung = Some((false, "Beim Neustart läuft dieselbe Version.".into()));
     let ansicht = get(&d, "/teil/update")?;
     let (sichtbar, details) = some(ansicht.split_once("<details"), "Update-Details")?;
     assert_eq!(sichtbar.matches("class=\"primaer\"").count(), 1);
     assert!(sichtbar.contains("Softwarepakete prüfen und freigeben"));
     assert!(!sichtbar.contains("Nach Update suchen") && !sichtbar.contains("Programmstand"));
-    assert!(details.contains("Quellbaum b5d932808e") && details.contains("Git-Commit"));
+    assert!(
+        details.contains("Beim Neustart läuft dieselbe Version.") && details.contains("Git-Commit")
+    );
     assert!(html.contains("Text kopieren") && html.contains("foo-59 1.2.3"));
     assert!(html.contains("action=\"/update-freigabe\""));
     assert!(!html.contains("<dt>Ja") && !html.contains("<dt>Nein"));
@@ -420,10 +457,9 @@ fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> 
         .map_err(|e| e.to_string())?;
     sperre.try_lock().map_err(|e| e.to_string())?;
     let d = dienst(wurzel.clone());
-    assert!(
-        get(&d, "/teil/update")?
-            .contains("Das Freigabefenster ist auf dem Windows-Desktop geöffnet.")
-    );
+    let wartet = get(&d, "/teil/update")?;
+    assert!(wartet.contains("Entscheide im geöffneten Windows-Dialog."));
+    assert!(!wartet.contains("Windows-Desktop") && !wartet.contains("action=\"/update-freigabe\""));
     d.einreihen(Art::Nachrichten, Anlass::Hand)?;
     assert_eq!(lauf_ab(&d, mittag()?)?, Art::Nachrichten);
     drop(sperre);
