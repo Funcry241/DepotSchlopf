@@ -860,6 +860,7 @@ impl Gelesen {
     ) -> Result<(), SammelFehler> {
         let (heute, vortag) = schluss;
         let quelle = Anbieter::fuer(wert.boerse).dienst();
+        let preise = eroeffnungen(roh, wert.boerse);
         for kurs in historie.iter().chain(
             [vortag.eintrag(&wert.isin), heute.eintrag(&wert.isin)]
                 .into_iter()
@@ -868,6 +869,10 @@ impl Gelesen {
         ) {
             let beleg = KursBeleg::neu(quelle, abruf, roh, wert.isin.clone(), kurs.clone())
                 .map_err(|e| SammelFehler::Journal(JournalFehler::Abgelehnt(e)))?;
+            let beleg = preise
+                .get(&kurs.handelstag())
+                .and_then(|p| beleg.clone().mit_eroeffnung(*p))
+                .unwrap_or(beleg);
             let historisch = vortag
                 .eintrag(&wert.isin)
                 .is_some_and(|v| kurs.handelstag() < v.handelstag());
@@ -1008,4 +1013,47 @@ fn pruefe(
         bericht.ausgelassen.extend(wahl.gesperrt);
     }
     Ok(())
+}
+
+/// Nur auf zuvor geprüften Tagesreihen. Ein fehlendes Open lässt Close unverändert.
+fn eroeffnungen(roh: &[u8], platz: Boerse) -> BTreeMap<Datum, Preis> {
+    let mut zeilen = std::str::from_utf8(roh).unwrap_or_default().lines();
+    let kopf: Vec<_> = zeilen
+        .next()
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .collect();
+    let spalte = |name: &str| kopf.iter().position(|k| k == name);
+    if kopf.iter().filter(|k| *k == "open").count() != 1 {
+        return BTreeMap::new();
+    }
+    zeilen
+        .filter_map(|zeile| {
+            let felder: Vec<_> = zeile.split(',').map(str::trim).collect();
+            let tag = Datum::lies(felder.get(spalte("date").or_else(|| spalte("timestamp"))?)?)?;
+            let preis = |name: &str| {
+                let text = felder.get(spalte(name)?)?;
+                match platz {
+                    Boerse::Xetra => depot_kern::lies_preis(text),
+                    Boerse::Nyse => depot_kern::tiingo::normalisiere(text),
+                }
+            };
+            let open = preis("open")?;
+            if preis("low").is_some_and(|p| p > open) || preis("high").is_some_and(|p| p < open) {
+                return None;
+            }
+            Some((tag, open))
+        })
+        .collect()
+}
+
+#[test]
+fn eroeffnungen_nur_unbereinigt() {
+    for platz in Boerse::ALLE {
+        let daten=b"timestamp,open,high,low,close,adjOpen\n2026-11-02,10,12,9,11,77\n2026-11-03,8,12,9,11,10";
+        let werte = eroeffnungen(daten, platz);
+        assert_eq!(werte.len(), 1);
+        assert_eq!(werte.values().next().copied(), depot_kern::lies_preis("10"));
+    }
 }

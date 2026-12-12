@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Eröffnungskurse in Handelswährung belegen und Einstiegszeit prüfen
+pfade:
+crates/depot_journal/src/kursbeleg.rs
+crates/depot_kern/src/tiingo.rs
+crates/depot_sammler/src/sammeln.rs
