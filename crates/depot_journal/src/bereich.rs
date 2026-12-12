@@ -3,6 +3,7 @@
 //! zusätzlich zum eigenen Ordner einen gültigen Umgebungsbeleg voraus.
 
 mod gatewaybeleg;
+pub use gatewaybeleg::GatewayKontoart;
 
 use std::fmt;
 use std::fs::{self, OpenOptions};

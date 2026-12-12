@@ -42,7 +42,6 @@ impl Papierbroker for Testsender {
         Ok(Vorpruefung {
             konto: konto.into(),
             papier: true,
-            kontoart: "Cash".into(),
             waehrung: "EUR".into(),
             tarif: "Tiered".into(),
             aktien_etf_rechte: true,

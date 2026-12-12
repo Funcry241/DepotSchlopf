@@ -48,7 +48,6 @@ impl Probe {
 pub struct Vorpruefung {
     pub konto: String,
     pub papier: bool,
-    pub kontoart: String,
     pub waehrung: String,
     pub tarif: String,
     pub aktien_etf_rechte: bool,
@@ -319,13 +318,18 @@ impl Stand {
         }))
     }
 
+    /// Sitzungskennung des eigenen Stornoversuchs der aktuellen Papierprobe.
+    pub fn pilot_stornokennung(&self, konto: &str) -> Option<&StornoKennung> {
+        let pilot = self.letzter_ibkr_pilot()?;
+        (pilot.versand.nr == self.letzte_kennung() && pilot.versand.konto == konto)
+            .then_some(pilot.storno_versuch.as_ref())
+            .flatten()
+    }
+
     /// Sitzungskennung eines im Journal belegten eigenen Stornos der Füllprobe.
     pub fn pilot_fuellstornokennung(&self, konto: &str) -> Option<&StornoKennung> {
-        let pilot = self.letzter_ibkr_pilot()?;
-        (pilot.versand.nr == self.letzte_kennung()
-            && pilot.versand.probe == Probe::Fuellung
-            && pilot.versand.konto == konto)
-            .then_some(pilot.storno_versuch.as_ref())
+        (self.letzter_ibkr_pilot()?.versand.probe == Probe::Fuellung)
+            .then(|| self.pilot_stornokennung(konto))
             .flatten()
     }
 }
@@ -1005,6 +1009,26 @@ impl Papierpilot {
         bereich: &Bereich<Papier>,
         order: Brokerorder,
     ) -> Result<AuftragsZustand, Pilotfehler> {
+        self.uebernehme_wiederanlauf(bereich, order, None)
+    }
+
+    /// Übernimmt einen separat geprüften terminalen Brokerbeleg zum eigenen Stornoversuch.
+    /// Der Abruf muss Konto, Orderreferenz, dauerhafte ID und abgeschlossene Ordersicht binden.
+    pub fn bestaetige_storno_wiederanlauf(
+        &mut self,
+        bereich: &Bereich<Papier>,
+        order: Brokerorder,
+        kennung: &StornoKennung,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
+        self.uebernehme_wiederanlauf(bereich, order, Some(kennung))
+    }
+
+    fn uebernehme_wiederanlauf(
+        &mut self,
+        bereich: &Bereich<Papier>,
+        order: Brokerorder,
+        eigener_storno: Option<&StornoKennung>,
+    ) -> Result<AuftragsZustand, Pilotfehler> {
         let _sperre =
             crate::bereichshalt::sperren(&self.daten).map_err(Pilotfehler::Bereichshalt)?;
         let aktuell = Bereich::<Papier>::laden(&self.daten).map_err(Pilotfehler::Bereich)?;
@@ -1031,14 +1055,25 @@ impl Papierpilot {
         if !antwort_passt(stand, pilot, soll, &order) {
             return Err(Pilotfehler::Halt(Haltgrund::Widerspruch));
         }
+        if eigener_storno.is_some_and(|kennung| {
+            pilot.storno_versuch.as_ref() != Some(kennung)
+                || !matches!(
+                    order.zustand,
+                    KontoStatus::Storniert | KontoStatus::Gefuellt
+                )
+        }) {
+            return Err(Pilotfehler::Halt(Haltgrund::Widerspruch));
+        }
         let belegbar = match order.zustand {
             KontoStatus::Offen | KontoStatus::Gefuellt => true,
-            KontoStatus::Storniert => pilot.fuellstorno_teilweise.is_some(),
+            KontoStatus::Storniert => {
+                eigener_storno.is_some() || pilot.fuellstorno_teilweise.is_some()
+            }
             _ => false,
         };
         if !belegbar {
             return Err(Pilotfehler::Vorpruefung(
-                "Der Wiederanlauf benötigt eine offene oder vollständig ausgeführte Order.",
+                "Der Wiederanlauf benötigt eine offene, ausgeführte oder nachweislich selbst stornierte Order.",
             ));
         }
         let kennung = pilot.broker.is_none().then(|| {
@@ -1058,9 +1093,22 @@ impl Papierpilot {
             return Err(Pilotfehler::Halt(Haltgrund::Korrektur));
         }
         let probenhalt = pilot.halt_nach_abgleich(&abgleich);
+        let storno = eigener_storno.and_then(|kennung| {
+            (pilot.versand.probe == Probe::Storno
+                && !pilot.storno_bestaetigt
+                && probenhalt.is_none()
+                && abgleich.storno_ohne_fuellung())
+            .then(|| {
+                Eintrag::StornoBestaetigt {
+                    nr,
+                    kennung: kennung.clone(),
+                }
+                .text()
+            })
+        });
         let abgleich = (pilot.abgleich.as_ref() != Some(&abgleich) || pilot.halt != probenhalt)
             .then(|| Eintrag::Abgleich(abgleich).text());
-        let eintraege = [kennung.as_deref(), abgleich.as_deref()];
+        let eintraege = [kennung.as_deref(), abgleich.as_deref(), storno.as_deref()];
 
         // Auch die Kennung erst nach vollständig geprüfter Buchung bestätigen.
         let mut pruefstand = stand.clone();
@@ -1444,7 +1492,12 @@ fn pruefe_nachweis(
     let ueberschuss = stand.ibkr_papier_ueberschuss(konto).ok()?;
     let journalbargeld = stand.toepfe().get(&TopfId::A)?.bargeld();
     let erwartetes_gesamtbargeld = journalbargeld.checked_add(ueberschuss)?;
-    let abgerechnet = n.abgerechnet?.checked_sub(ueberschuss)?;
+    crate::konto::Brokerdeckung {
+        auszug: &n.auszug,
+        abgerechnet: n.abgerechnet,
+        nicht_verwendbar: ueberschuss,
+    }
+    .pruefe(stand, a)?;
     let verfuegbar = journalbargeld.min(n.verfuegbar?.checked_sub(ueberschuss)?);
     let auszug = &n.auszug;
     let limitkorridor = papierprobe_limitkorridor(k.letzter_kurs)?;
@@ -1460,12 +1513,10 @@ fn pruefe_nachweis(
     let spread_passt = kursspanne_passt(k.geld, k.brief)?;
     (n.konto == konto
         && n.papier
-        && n.kontoart == LANGFRIST.kontoart
         && n.waehrung == LANGFRIST.waehrung
         && n.tarif == LANGFRIST.tarif
         && n.aktien_etf_rechte
         && auszug.bargeld == erwartetes_gesamtbargeld
-        && abgerechnet >= bedarf
         && verfuegbar >= bedarf
         && auszug.bestand.is_empty()
         && auszug.offene.is_empty()

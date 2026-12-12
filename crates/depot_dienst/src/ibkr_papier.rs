@@ -201,7 +201,6 @@ fn kontobestaetigung(d: &Dienst) -> String {
          <form method=\"post\" action=\"/ibkr-papier/kontobestaetigung\" data-aenderungen>\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
          <input type=\"hidden\" name=\"kontoabdruck\" value=\"{}\">\
-         <label><input type=\"checkbox\" name=\"cash\" value=\"ja\" required> Cash-Konto</label>\
          <label><input type=\"checkbox\" name=\"eur\" value=\"ja\" required> Basiswährung EUR</label>\
          <label><input type=\"checkbox\" name=\"tiered\" value=\"ja\" required> Tiered</label>\
          <label><input type=\"checkbox\" name=\"aktien_etf_rechte\" value=\"ja\" required> Aktien und ETFs erlaubt</label>\
@@ -218,13 +217,12 @@ pub(crate) fn kontobestaetigung_speichern(
 ) -> Vec<u8> {
     let bestaetigt = |name| feld(felder, name) == Some("ja");
     let merkmale = Kontomerkmale {
-        cash: bestaetigt("cash"),
         eur: bestaetigt("eur"),
         tiered: bestaetigt("tiered"),
         aktien_etf_rechte: bestaetigt("aktien_etf_rechte"),
     };
-    if !(merkmale.cash && merkmale.eur && merkmale.tiered && merkmale.aktien_etf_rechte) {
-        return crate::seiten::fehler(400, "Bestätige die vier geprüften IBKR-Kontoangaben.");
+    if !(merkmale.eur && merkmale.tiered && merkmale.aktien_etf_rechte) {
+        return crate::seiten::fehler(400, "Bestätige die drei geprüften IBKR-Kontoangaben.");
     }
     let z = d.sperre();
     if z.neustart || z.auftrag_stand(Art::Update).is_some() || d.update_offen() {

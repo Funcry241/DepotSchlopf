@@ -250,6 +250,18 @@ fn abrechnung_abrufen(
     konto: &str,
     diagnose_aktiv: bool,
 ) -> Result<Abrechnungsbefund, &'static str> {
+    mit_kontoabo(client, konto, diagnose_aktiv, |abo| {
+        abrechnung_lesen(konto, diagnose_aktiv, |rest| abo.next_timeout(rest))
+    })
+}
+
+/// Liest ein einzelnes Konto-Abo und verwirft den Befund bei Sitzungsfehlern.
+pub(super) fn mit_kontoabo<T>(
+    client: &Client,
+    konto: &str,
+    diagnose_aktiv: bool,
+    lesen: impl FnOnce(&ibapi::client::blocking::Subscription<AccountUpdate>) -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
     let anfragefehler = |e| {
         fehler(diagnose_aktiv, &e);
         "Anfrage fehlgeschlagen"
@@ -258,7 +270,7 @@ fn abrechnung_abrufen(
     let abo = client
         .account_updates(&AccountId(konto.into()))
         .map_err(anfragefehler)?;
-    let antwort = abrechnung_lesen(konto, diagnose_aktiv, |rest| abo.next_timeout(rest));
+    let antwort = lesen(&abo);
     abo.cancel();
     let hinweis = std::iter::from_fn(|| hinweise.try_next())
         .map(|hinweis| hinweis.code)

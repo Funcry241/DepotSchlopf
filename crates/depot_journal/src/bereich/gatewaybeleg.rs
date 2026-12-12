@@ -7,7 +7,110 @@ use crate::datei::schreibe_atomar;
 const DATEI: &str = "gateway-identitaet.txt";
 const FORMAT: &str = "echt-gateway-identitaet-v1";
 
+const KONTOART_DATEI: &str = "gateway-kontoart.txt";
+const KONTOART_FORMAT: &str = "echt-gateway-kontoart-v1";
+
+/// Letzter abgeschlossener Versuch, die Handelsart des zugeordneten Kontos festzustellen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GatewayKontoart {
+    pub zeit: Zeitpunkt,
+    pub rohwert: Option<String>,
+}
+
+impl GatewayKontoart {
+    pub fn ist_cash(&self) -> bool {
+        self.rohwert
+            .as_ref()
+            .is_some_and(|wert| wert.eq_ignore_ascii_case("CASH"))
+    }
+
+    pub(crate) fn haltgrund(&self) -> Option<String> {
+        if self.ist_cash() {
+            return None;
+        }
+        let Some(wert) = &self.rohwert else {
+            return Some("Echtgeld angehalten. Cash-Kontoart ist nicht belegt.".into());
+        };
+        let norm = wert.to_ascii_uppercase();
+        let grund = if ["MARGIN", "REG T", "PORTFOLIO"]
+            .iter()
+            .any(|art| norm.contains(art))
+        {
+            "Margin-Konto erkannt"
+        } else {
+            "Kontoart unbekannt"
+        };
+        Some(format!("Echtgeld angehalten. {grund} ({wert})."))
+    }
+}
+
+fn gueltiger_rohwert(wert: &str) -> bool {
+    !wert.is_empty()
+        && wert.len() <= 64
+        && wert
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b'_'))
+}
+
 impl Bereich<Echt> {
+    /// Historischer Befund für genau dieses Konto. Versand braucht einen frischen Abruf.
+    pub fn letzte_gatewaykontoart(&self) -> Result<Option<GatewayKontoart>, BereichFehler> {
+        if Self::laden(&self.basis)?.as_ref() != Some(self) {
+            return Err(BereichFehler::Kontobeleg);
+        }
+        let Some(text) = lies(&self.daten.join(KONTOART_DATEI))? else {
+            return Ok(None);
+        };
+        let mut felder = text
+            .strip_suffix('\n')
+            .ok_or(BereichFehler::Kontobeleg)?
+            .split(';');
+        if felder.next() != Some(KONTOART_FORMAT) || felder.next() != Some(self.konto()) {
+            return Err(BereichFehler::Kontobeleg);
+        }
+        let zeit = felder
+            .next()
+            .and_then(Zeitpunkt::lies)
+            .ok_or(BereichFehler::Kontobeleg)?;
+        let rohwert = felder.next().ok_or(BereichFehler::Kontobeleg)?;
+        if felder.next().is_some() || (!rohwert.is_empty() && !gueltiger_rohwert(rohwert)) {
+            return Err(BereichFehler::Kontobeleg);
+        }
+        Ok(Some(GatewayKontoart {
+            zeit,
+            rohwert: (!rohwert.is_empty()).then(|| rohwert.to_owned()),
+        }))
+    }
+
+    /// Speichert ein kontogebundenes Ergebnis. Ein später gestarteter Abruf hat Vorrang.
+    pub fn belege_gatewaykontoart(
+        &self,
+        zeit: Zeitpunkt,
+        rohwert: Option<&str>,
+    ) -> Result<GatewayKontoart, BereichFehler> {
+        let _sperre = einrichtung_sperren(&self.daten)?;
+        let alt = self.letzte_gatewaykontoart()?;
+        let rohwert = rohwert
+            .map(str::trim)
+            .filter(|wert| gueltiger_rohwert(wert));
+        if let Some(alt) = alt
+            && (alt.zeit > zeit || alt.zeit == zeit && !alt.ist_cash())
+        {
+            return Ok(alt);
+        }
+        let beleg = format!(
+            "{KONTOART_FORMAT};{};{zeit};{}\n",
+            self.konto(),
+            rohwert.unwrap_or_default()
+        );
+        schreibe_atomar(&self.daten.join(KONTOART_DATEI), beleg.as_bytes())
+            .map_err(|_| BereichFehler::Kontobeleg)?;
+        Ok(GatewayKontoart {
+            zeit,
+            rohwert: rohwert.map(str::to_owned),
+        })
+    }
+
     /// Historischer Identitätsbeleg für dieses Konto. Er belegt weder Salden noch Handelsrechte.
     pub fn letzte_gatewayidentitaet(&self) -> Result<Option<Zeitpunkt>, BereichFehler> {
         if Self::laden(&self.basis)?.as_ref() != Some(self) {

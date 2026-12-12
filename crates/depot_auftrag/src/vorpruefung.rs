@@ -248,8 +248,6 @@ pub(crate) fn vorpruefen(
         Vorpruefung {
             konto: papier.konto().into(),
             papier: true,
-            // Für das geprüfte Konto aus der lokalen Bedienerbestätigung.
-            kontoart: LANGFRIST.kontoart.into(),
             waehrung: LANGFRIST.waehrung.into(),
             tarif: LANGFRIST.tarif.into(),
             aktien_etf_rechte: true,
