@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Geldbewegungen im Nettovergleich erkennen und beide Seiten zum Schlusskurs starten
+pfade:
+crates/depot_dienst/src/analyse/ki_kosten.rs
+crates/depot_dienst/src/analyse/ki_kosten/netto.rs
+crates/depot_journal/src/kasse.rs

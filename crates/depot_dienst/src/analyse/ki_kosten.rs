@@ -303,6 +303,10 @@ fn verhaeltnis(
         text.push_str("\nKI-Kosten im Verhältnis zum Ertrag: nicht belegbar. Kostenfenster im Journal fehlt.\n");
         return;
     };
+    if kosten.kapitalwechsel {
+        text.push_str("\nNettovorsprung offen. Geldbewegung oder Kapitalneustart zwischen den Abschlüssen. Keine Ertragsquote.\n");
+        return;
+    }
     netto::bericht(
         text,
         stand,
@@ -418,6 +422,26 @@ mod tests {
         Ok((zweite, kosten, kalenderkosten))
     }
 
+    fn pruefe_kapitalwechsel(journal: &Journal, von: Datum, bis: Datum) -> Result<(), String> {
+        let mut eintraege = journal.eintraege().to_vec();
+        let pos = eintraege
+            .iter()
+            .rposition(|(art, _)| *art == Art::Abschluss)
+            .ok_or("Schluss")?;
+        for art in [Art::IbkrPapierGeldbewegung, Art::IbkrPapierStart, Art::Topf] {
+            eintraege.insert(pos, (art, "50000".into()));
+            assert!(
+                journal
+                    .stand()
+                    .ki()
+                    .kosten_zwischen_abschluessen(&eintraege, von, bis)
+                    .is_some_and(|k| k.kapitalwechsel)
+            );
+            eintraege.remove(pos);
+        }
+        Ok(())
+    }
+
     #[test]
     fn kosten_und_token_bleiben_an_ihrer_journalbuchung() -> Result<(), String> {
         let ordner = std::env::temp_dir().join(format!("depot-kosten-{}", crate::neues_token()));
@@ -429,6 +453,7 @@ mod tests {
         let von = Datum::neu(2030, 1, 7).ok_or("Erster Tag")?;
         let bis = von.plus_tage(1).ok_or("Zweiter Tag")?;
         let (zweite, kosten, kalenderkosten) = abschlussfenster_buchen(&mut journal, von, bis)?;
+        pruefe_kapitalwechsel(&journal, von, bis)?;
         let betrag = zweite.buchung().reserviert;
         let danach = bis.plus_tage(1).ok_or("Tag außerhalb")?;
         let ausserhalb = journal
