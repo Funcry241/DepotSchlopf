@@ -39,7 +39,7 @@ Der mit Dachs abgestimmte Praxisnachweis trennt drei Teile:
 - **Testbroker:** Gedeckte Käufe mit abgerechnetem Bargeld, Ausstiegsreserve und Valuta nachweisen. Beim Papierlauf zusätzlich das Journal auf negativen Saldo und Käufe über dem abgerechneten Bargeld prüfen.
 - **Echt-Gateway:** Vor der Erstfreigabe die Kontoart Cash am zugeordneten Echtgeldkonto lesend auf Port 4001 belegen.
 
-Das vorhandene Margin-Papierkonto bleibt wahrheitsgemäß als solches erfasst. Der getrennte Nachweis ist noch umzusetzen. Bis dahin gilt die bestehende Cash-Voraussetzung des Papier-Senders. [Abstimmung zum getrennten Nachweis](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/870#beitrag-870)
+Die Papierproben dürfen am vorhandenen Margin-Papierkonto stattfinden. Die Deckungsprüfung verwendet abgerechnetes EUR-Bargeld und verlangt weiterhin einen frischen kontoweiten Abgleich ohne fremde Orders. Der Praxisnachweis am Gateway bleibt offen. [Abstimmung zum getrennten Nachweis](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/954#beitrag-954)
 
 Für den Termin ist ein geprüfter Windows-Stand mit dem Papier-Sender erforderlich. Eindeutige Kontozuordnung, Probenbestand und Gateway-Konfiguration müssen diesem Stand entsprechen. [Abnahmekriterien mit Dachs](https://potschlopf.alpinesong8.chatgpt.site/projekt-2/beitrag/579#beitrag-579)
 

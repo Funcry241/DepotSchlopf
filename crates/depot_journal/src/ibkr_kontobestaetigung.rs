@@ -1,4 +1,4 @@
-//! Lokale Bestätigung der vier Merkmale für das aktuell eingerichtete Papierkonto.
+//! Lokale Bestätigung der drei Merkmale für das aktuell eingerichtete Papierkonto.
 
 use std::fs;
 use std::path::Path;
@@ -10,19 +10,16 @@ use crate::bereich::{Bereich, Papier};
 use crate::datei::{datei_da, kein_link_im_pfad, schreibe_atomar};
 
 const DATEI: &str = "ibkr-papier-kontobestaetigung.txt";
-const FORMAT: &str = "ibkr-papier-kontobestaetigung-v1";
+const FORMAT: &str = "ibkr-papier-kontobestaetigung-v2";
+const ALT_FORMAT: &str = "ibkr-papier-kontobestaetigung-v1";
 const ENTWERTET: &str = "entwertet\n";
-const MERKMALE: &str = "cash;eur;tiered;aktien-etf";
+const MERKMALE: &str = "eur;tiered;aktien-etf";
+const ALT_MERKMALE: &str = "cash;eur;tiered;aktien-etf";
 const LESEFEHLER: &str = "Die Papierkontobestätigung ist nicht lesbar.";
 
 /// Vom Bediener anhand des Papierkontoprofils bestätigte Angaben.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "Vier voneinander unabhängige Bestätigungen aus demselben Formular"
-)]
 pub struct Kontomerkmale {
-    pub cash: bool,
     pub eur: bool,
     pub tiered: bool,
     pub aktien_etf_rechte: bool,
@@ -49,15 +46,22 @@ pub fn lesen(papier: &Bereich<Papier>) -> Result<Option<Datum>, String> {
     if text == ENTWERTET {
         return Ok(None);
     }
-    let (konto, datum) = text
+    let (merkmale, rest) = text
         .strip_prefix(FORMAT)
-        .and_then(|s| s.strip_prefix(';'))
+        .map(|rest| (MERKMALE, rest))
+        .or_else(|| {
+            text.strip_prefix(ALT_FORMAT)
+                .map(|rest| (ALT_MERKMALE, rest))
+        })
+        .ok_or(LESEFEHLER)?;
+    let (konto, datum) = rest
+        .strip_prefix(';')
         .and_then(|s| s.strip_suffix('\n'))
         .and_then(|s| s.split_once(';'))
         .filter(|(konto, _)| kontonummer_gueltig(konto))
         .and_then(|(konto, s)| {
-            let (tag, merkmale) = s.split_once(';')?;
-            (merkmale == MERKMALE).then_some((konto, Datum::lies(tag)?))
+            let (tag, belegt) = s.split_once(';')?;
+            (belegt == merkmale).then_some((konto, Datum::lies(tag)?))
         })
         .ok_or(LESEFEHLER)?;
     Ok((konto == papier.konto()).then_some(datum))
@@ -69,8 +73,8 @@ pub fn speichern(
     datum: Datum,
     merkmale: Kontomerkmale,
 ) -> Result<(), String> {
-    if !(merkmale.cash && merkmale.eur && merkmale.tiered && merkmale.aktien_etf_rechte) {
-        return Err("Bitte bestätige alle vier Kontoangaben.".into());
+    if !(merkmale.eur && merkmale.tiered && merkmale.aktien_etf_rechte) {
+        return Err("Bitte bestätige alle drei Kontoangaben.".into());
     }
     let _sperre = crate::bereichshalt::sperren(papier.daten())?;
     if !aktuelles_konto(papier) {

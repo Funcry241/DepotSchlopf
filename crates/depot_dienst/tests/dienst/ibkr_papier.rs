@@ -138,13 +138,9 @@ fn portalbestaetigung_braucht_alle_merkmale_und_das_angezeigte_papierkonto() -> 
     assert!(text(&post("/ibkr-papier", &kontoformular(konto))).contains("ibkr=gespeichert"));
     let seite = get(&d, "/papier/einrichtung", zeit);
     assert!(!seite.contains(konto));
+    assert!(!seite.contains("Cash-Konto"));
     assert!(seite.contains("Bestätigung für Papierkonto ••••4567 ausstehend."));
-    for beschriftung in [
-        "Cash-Konto",
-        "Basiswährung EUR",
-        "Tiered",
-        "Aktien und ETFs erlaubt",
-    ] {
+    for beschriftung in ["Basiswährung EUR", "Tiered", "Aktien und ETFs erlaubt"] {
         assert!(seite.contains(beschriftung));
     }
     let abdruck = some(
@@ -154,7 +150,7 @@ fn portalbestaetigung_braucht_alle_merkmale_und_das_angezeigte_papierkonto() -> 
             .map(|(wert, _)| wert),
         "Kontobindung",
     )?;
-    let teil = format!("t={TOKEN}&kontoabdruck={abdruck}&cash=ja&eur=ja&tiered=ja");
+    let teil = format!("t={TOKEN}&kontoabdruck={abdruck}&eur=ja&tiered=ja");
     let alle = format!("{teil}&aktien_etf_rechte=ja");
     assert_eq!(status(&post(ziel, &teil))?, 400);
     assert_eq!(status(&post(ziel, &alle.replace(TOKEN, "falsch")))?, 403);

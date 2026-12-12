@@ -29,7 +29,6 @@ fn papierkontobestaetigung_wird_beim_kontowechsel_entwertet() -> Ergebnis {
     let ordner = Ordner::neu("kontobestaetigung")?;
     let datum = Datum::neu(2026, 12, 7).ok_or("Datum")?;
     let merkmale = Kontomerkmale {
-        cash: true,
         eur: true,
         tiered: true,
         aktien_etf_rechte: true,
@@ -50,6 +49,12 @@ fn papierkontobestaetigung_wird_beim_kontowechsel_entwertet() -> Ergebnis {
     );
     assert_eq!(lesen(&papier)?, None);
     speichern(&papier, datum, merkmale)?;
+    let belegpfad = ordner.0.join("ibkr-papier-kontobestaetigung.txt");
+    assert!(fs::read_to_string(&belegpfad)?.starts_with("ibkr-papier-kontobestaetigung-v2;"));
+    fs::write(
+        &belegpfad,
+        format!("ibkr-papier-kontobestaetigung-v1;DU1234;{datum};cash;eur;tiered;aktien-etf\n"),
+    )?;
     assert_eq!(lesen(&papier)?, Some(datum));
     Bereich::<Papier>::einrichten(&ordner.0, "DU1234")?;
     assert_eq!(lesen(&papier)?, Some(datum));
@@ -61,6 +66,53 @@ fn papierkontobestaetigung_wird_beim_kontowechsel_entwertet() -> Ergebnis {
     assert!(speichern(&papier, datum, merkmale).is_err());
     Bereich::<Papier>::einrichten(&ordner.0, "DU1234")?;
     assert_eq!(lesen(&papier)?, None);
+    Ok(())
+}
+
+#[test]
+fn kontoart_sperrt_nur_echt_und_alte_abfragen_entsperren_nicht() -> Ergebnis {
+    use depot_journal::bereichshalt;
+    use depot_kern::Zeitpunkt;
+    let ordner = Ordner::neu("kontoart")?;
+    let echt = Bereich::<Echt>::einrichten(&ordner.0, "U12345")?;
+    let vorher = Zeitpunkt::lies("2026-12-10T09:00:00Z").ok_or("Zeit")?;
+    let margin = Zeitpunkt::lies("2026-12-10T09:01:00Z").ok_or("Zeit")?;
+    let unbekannt = Zeitpunkt::lies("2026-12-10T09:02:00Z").ok_or("Zeit")?;
+    let cash = Zeitpunkt::lies("2026-12-10T09:03:00Z").ok_or("Zeit")?;
+    assert!(
+        echt.belege_gatewaykontoart(vorher, Some("Cash"))?
+            .ist_cash()
+    );
+    assert!(
+        !echt
+            .belege_gatewaykontoart(margin, Some("Reg T Margin"))?
+            .ist_cash()
+    );
+    assert!(
+        bereichshalt::pruefe(&ordner.0, echt.daten())
+            .is_err_and(|grund| grund.contains("Margin-Konto erkannt"))
+    );
+    assert!(
+        !echt
+            .belege_gatewaykontoart(vorher, Some("Cash"))?
+            .ist_cash()
+    );
+    assert!(
+        !echt
+            .belege_gatewaykontoart(margin, Some("Cash"))?
+            .ist_cash()
+    );
+    assert!(bereichshalt::pruefe(&ordner.0, &ordner.0).is_ok());
+
+    echt.belege_gatewaykontoart(unbekannt, None)?;
+    assert!(
+        bereichshalt::pruefe(&ordner.0, echt.daten())
+            .is_err_and(|grund| grund.contains("nicht belegt"))
+    );
+    assert!(echt.belege_gatewaykontoart(cash, Some("cAsH"))?.ist_cash());
+    assert!(bereichshalt::pruefe(&ordner.0, echt.daten()).is_ok());
+    fs::write(echt.daten().join("umgebung.txt"), "echt\nU54321\n")?;
+    assert!(bereichshalt::pruefe(&ordner.0, echt.daten()).is_err());
     Ok(())
 }
 

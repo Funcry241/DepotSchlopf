@@ -21,7 +21,7 @@ use depot_kern::{
     Boerse, Cent, Datum, Grenzen, Isin, TopfId, Zeitpunkt, liste::papierorder_schluss,
     messlatte::ibkr::LANGFRIST,
 };
-use depot_regelwerk::{GenehmigterAuftrag, Richtung};
+use depot_regelwerk::{Auftrag, GenehmigterAuftrag, Richtung};
 
 use crate::auftrag::{AuftragsZustand, Ausfuehrung, Meldung};
 use crate::datei::{Journal, JournalFehler};
@@ -195,6 +195,75 @@ fn pruefe_deckung(
         }
     }
     Ok(())
+}
+
+/// Deckung gegen einen frisch und vollständig gelesenen EUR-Brokerstand.
+pub(crate) struct Brokerdeckung<'a> {
+    pub auszug: &'a Kontoauszug,
+    pub abgerechnet: Option<Cent>,
+    pub nicht_verwendbar: Cent,
+}
+
+impl Brokerdeckung<'_> {
+    pub fn pruefe(&self, stand: &Stand, auftrag: &Auftrag) -> Option<()> {
+        if auftrag.limit <= Cent::NULL
+            || auftrag.stueck == 0
+            || !self.auszug.fremde_waehrungen.is_empty()
+            || stand
+                .offene_auftraege()
+                .any(|lage| lage.zustand == AuftragsZustand::Unbekannt)
+        {
+            return None;
+        }
+        let offene_journalorders: BTreeSet<_> = stand
+            .offene_auftraege()
+            .filter(|lage| lage.zustand.beim_broker())
+            .map(|lage| lage.beleg.nr)
+            .collect();
+        if self.auszug.offene != offene_journalorders {
+            return None;
+        }
+        match auftrag.richtung {
+            Richtung::Kauf => self.pruefe_kauf(stand, auftrag),
+            Richtung::Verkauf => {
+                let bestand = self.auszug.bestand.get(&auftrag.isin).copied()?;
+                let frei = stand
+                    .offene_auftraege()
+                    .filter(|lage| {
+                        lage.beleg.richtung == Richtung::Verkauf && lage.beleg.isin == auftrag.isin
+                    })
+                    .try_fold(bestand, |frei, lage| frei.checked_sub(lage.offen_stueck()))?;
+                (auftrag.stueck <= frei).then_some(())
+            }
+        }
+    }
+
+    fn pruefe_kauf(&self, stand: &Stand, auftrag: &Auftrag) -> Option<()> {
+        let abgerechnet = self.abgerechnet?;
+        if abgerechnet < Cent::NULL
+            || abgerechnet > self.auszug.bargeld
+            || self.nicht_verwendbar < Cent::NULL
+        {
+            return None;
+        }
+        let frei = abgerechnet.checked_sub(self.nicht_verwendbar)?;
+        let frei = stand.toepfe().keys().try_fold(frei, |frei, &topf| {
+            frei.checked_sub(stand.gebundene_ausstiegsreserven(topf, None)?)
+        })?;
+        let frei = stand
+            .offene_auftraege()
+            .filter(|lage| lage.beleg.richtung == Richtung::Kauf)
+            .try_fold(frei, |frei, lage| {
+                let volumen = lage.beleg.limit.mal_stueck(lage.offen_stueck())?;
+                frei.checked_sub(volumen.checked_add(LANGFRIST.ordergebuehr_max)?)
+            })?;
+        let bedarf = auftrag
+            .limit
+            .mal_stueck(auftrag.stueck)?
+            .checked_add(LANGFRIST.ordergebuehr_max)?
+            .checked_add(LANGFRIST.gebuehrenpuffer)?;
+        (bedarf <= frei).then_some(())
+    }
 }
 
 /// Vergleicht die Summe der Toepfe und die offenen Auftraege mit dem Auszug.
@@ -549,5 +618,53 @@ impl Journal {
             Err(JournalFehler::Abgelehnt(grund)) => Ok(Some(Abweichung::Unbuchbar { nr, grund })),
             Err(e) => Err(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod brokerdeckung_tests {
+    use super::*;
+    use depot_regelwerk::papierprobe::genehmige_papierprobe;
+
+    #[test]
+    fn brokerdeckung_rechnet_nur_abgerechnetes_geld_und_vorhandene_stueck() -> Result<(), String> {
+        let isin = Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;
+        let freigabe = genehmige_papierprobe(&isin, 5, Cent(5_001), 0).ok_or("Probe")?;
+        let stand = Stand::default();
+        let mut auszug = Kontoauszug {
+            bargeld: Cent(40_000),
+            bestand: BTreeMap::from([(isin, 5)]),
+            ..Kontoauszug::default()
+        };
+        let pruefe = |auszug: &Kontoauszug, abgerechnet, nicht_verwendbar, auftrag: &Auftrag| {
+            Brokerdeckung {
+                auszug,
+                abgerechnet,
+                nicht_verwendbar,
+            }
+            .pruefe(&stand, auftrag)
+        };
+        let kauf = freigabe.auftrag();
+        let bedarf = kauf
+            .limit
+            .mal_stueck(kauf.stueck)
+            .and_then(|b| b.checked_add(LANGFRIST.ordergebuehr_max))
+            .and_then(|b| b.checked_add(LANGFRIST.gebuehrenpuffer))
+            .ok_or("Gebührenpuffer")?;
+        assert!(pruefe(&auszug, Some(bedarf), Cent::NULL, kauf).is_some());
+        assert!(pruefe(&auszug, bedarf.checked_sub(Cent(1)), Cent::NULL, kauf).is_none());
+        assert!(pruefe(&auszug, Some(bedarf), Cent(1), kauf).is_none());
+        assert!(pruefe(&auszug, None, Cent::NULL, kauf).is_none());
+        assert!(pruefe(&auszug, Some(Cent(40_001)), Cent::NULL, kauf).is_none());
+
+        let mut verkauf = kauf.clone();
+        verkauf.richtung = Richtung::Verkauf;
+        assert!(pruefe(&auszug, None, Cent::NULL, &verkauf).is_some());
+        verkauf.stueck = 6;
+        assert!(pruefe(&auszug, None, Cent::NULL, &verkauf).is_none());
+        auszug.offene.insert(99);
+        assert!(pruefe(&auszug, Some(bedarf), Cent::NULL, kauf).is_none());
+        assert!(pruefe(&auszug, None, Cent::NULL, &verkauf).is_none());
+        Ok(())
     }
 }

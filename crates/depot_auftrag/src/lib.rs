@@ -323,17 +323,21 @@ pub fn wiederanlauf(wurzel: &Path) -> Result<AuftragsZustand, Pilotfehler> {
         .beleg
         .isin;
     let sitzung = Versand::verbinde(&bereich).map_err(fehlender_broker)?;
+    let storno = pilot.stand().pilot_stornokennung(bereich.konto()).cloned();
     let order = abruf::wiederanlauf(
         sitzung.client(),
         sitzung.hinweise(),
         &bereich,
         &abfrage,
         isin,
-        pilot.stand().pilot_fuellstornokennung(bereich.konto()),
+        storno.as_ref(),
     )
     .map_err(fehlender_broker)?;
     sitzung.gesund().map_err(fehlender_broker)?;
-    pilot.bestaetige_wiederanlauf(&bereich, order)
+    match &storno {
+        Some(kennung) => pilot.bestaetige_storno_wiederanlauf(&bereich, order, kennung),
+        None => pilot.bestaetige_wiederanlauf(&bereich, order),
+    }
 }
 
 #[cfg(test)]

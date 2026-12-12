@@ -91,8 +91,19 @@ pub fn pruefe_gemeinsam(daten: &Path) -> Result<(), String> {
 /// Liest beide Sperren frisch. Bereits begonnene Aufträge bleiben Gegenstand des Abgleichs.
 pub fn pruefe(daten: &Path, bereichsdaten: &Path) -> Result<(), String> {
     pruefe_gemeinsam(daten)?;
-    if bereichsdaten == daten.join("echt") && ist_gesetzt(&bereichsdaten.join(aufheben::E3_HALT))? {
-        return Err("Echtgeld bleibt gesperrt.".into());
+    if bereichsdaten == daten.join("echt") {
+        if ist_gesetzt(&bereichsdaten.join(aufheben::E3_HALT))? {
+            return Err("Echtgeld bleibt gesperrt.".into());
+        }
+        if let Some(bereich) = crate::bereich::Bereich::<crate::bereich::Echt>::laden(daten)
+            .map_err(|_| "Echtkonto nicht lesbar.")?
+            && let Some(beleg) = bereich
+                .letzte_gatewaykontoart()
+                .map_err(|_| "Die Kontoart des Echtgeldkontos ist nicht belegt.")?
+            && let Some(grund) = beleg.haltgrund()
+        {
+            return Err(grund);
+        }
     }
     if ist_gesetzt(&bereichsdaten.join(BEREICH))? {
         return Err("Der Handel in diesem Bereich ist angehalten.".into());

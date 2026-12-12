@@ -34,7 +34,7 @@ const ORDER_GEAENDERT: &str = "Die Order hat sich während des Abrufs geändert.
 struct Abgleichsauftrag {
     abfrage: Pilotabfrage,
     isin: Isin,
-    fuellstorno: Option<StornoKennung>,
+    storno: Option<StornoKennung>,
 }
 
 impl Abgleichsauftrag {
@@ -51,7 +51,7 @@ impl Abgleichsauftrag {
         Ok(Self {
             abfrage,
             isin,
-            fuellstorno: stand.pilot_fuellstornokennung(konto).cloned(),
+            storno: stand.pilot_stornokennung(konto).cloned(),
         })
     }
 
@@ -99,7 +99,7 @@ fn status(
     konto: &str,
     offen: &[Orders],
     erledigt: &[Orders],
-    fuellstorno: Option<&StornoKennung>,
+    storno: Option<&StornoKennung>,
 ) -> Result<Statusbeleg, &'static str> {
     let mut treffer = None;
     for (sicht, abgeschlossen) in [(offen, false), (erledigt, true)] {
@@ -112,7 +112,7 @@ fn status(
             let referenz_passt = order.order_ref == abfrage.referenz;
             if !referenz_passt
                 && abfrage.broker_id.is_none_or(|soll| id != Some(soll))
-                && fuellstorno.is_none_or(|kennung| {
+                && storno.is_none_or(|kennung| {
                     order.client_id != kennung.client_id
                         || (zeile.order_id != kennung.api_order_id
                             && order.order_id != kennung.api_order_id)
@@ -134,7 +134,7 @@ fn status(
                     .limit_price
                     .and_then(|limit| super::eurocent(&limit.to_string()))
                     != Some(abfrage.limit)
-                || fuellstorno.is_some_and(|kennung| {
+                || storno.is_some_and(|kennung| {
                     !api_id_passt(zeile.order_id, kennung)
                         || !api_id_passt(order.order_id, kennung)
                         || (order.client_id != 0 && order.client_id != kennung.client_id)
@@ -155,9 +155,9 @@ fn status(
     }
     let (id, client_id, api_order_id, status) =
         treffer.ok_or("Kein eindeutiger Gateway-Status zur Papierprobe erhalten.")?;
-    if offen.iter().chain(erledigt).any(|zeile| {
-        matches!(zeile, Orders::OrderStatus(s) if statuswiderspruch(s, id, status, fuellstorno))
-    }) {
+    if offen.iter().chain(erledigt).any(
+        |zeile| matches!(zeile, Orders::OrderStatus(s) if statuswiderspruch(s, id, status, storno)),
+    ) {
         return Err(WIDERSPRUCH);
     }
     Ok(Statusbeleg {
@@ -178,16 +178,16 @@ fn statuswiderspruch(
     status: &OrderStatus,
     perm_id: i64,
     erwartet: &OrderStatusKind,
-    fuellstorno: Option<&StornoKennung>,
+    storno: Option<&StornoKennung>,
 ) -> bool {
     if status.perm_id == perm_id {
         return status.status != *erwartet
-            || fuellstorno.is_some_and(|kennung| {
+            || storno.is_some_and(|kennung| {
                 !api_id_passt(status.order_id, kennung)
                     || (status.client_id != 0 && status.client_id != kennung.client_id)
             });
     }
-    fuellstorno.is_some_and(|kennung| {
+    storno.is_some_and(|kennung| {
         status.order_id == kennung.api_order_id
             && status.client_id == kennung.client_id
             && (status.perm_id != 0 || status.status != *erwartet)
@@ -210,10 +210,10 @@ fn status_lesen(
     client: &Client,
     abfrage: &Pilotabfrage,
     konto: &str,
-    fuellstorno: Option<&StornoKennung>,
+    storno: Option<&StornoKennung>,
 ) -> Result<Statusbeleg, &'static str> {
     let (offen, erledigt) = orderlisten(client)?;
-    status(abfrage, konto, &offen, &erledigt, fuellstorno)
+    status(abfrage, konto, &offen, &erledigt, storno)
 }
 
 fn abrufzeit(abfrage: &Pilotabfrage) -> Result<Zeitpunkt, &'static str> {
@@ -301,11 +301,11 @@ fn abgleichszustand(
     }
 }
 
-fn fuellstorno_abschluss(status: &OrderStatusKind) -> Result<KontoStatus, &'static str> {
+fn storno_abschluss(status: &OrderStatusKind) -> Result<KontoStatus, &'static str> {
     match status {
         OrderStatusKind::Cancelled => Ok(KontoStatus::Storniert),
         OrderStatusKind::Filled => Ok(KontoStatus::Gefuellt),
-        _ => Err("Das Gateway belegt keinen terminalen Abschluss der Füllprobe."),
+        _ => Err("Das Gateway belegt keinen terminalen Abschluss der Papierprobe."),
     }
 }
 
@@ -371,7 +371,7 @@ fn ergaenze_laufende_meldungen(
     updates: &Subscription<OrderUpdate>,
     antwort: &mut Vec<Executions>,
     status: &Statusbeleg,
-    fuellstorno: Option<&StornoKennung>,
+    storno: Option<&StornoKennung>,
 ) -> Result<(), &'static str> {
     // Nach dem Endsignal kann der Stream weitere Gebühren oder Ausführungen
     // liefern. Auch sie müssen zum Auftrag und zum gelesenen Kontostand passen.
@@ -388,7 +388,7 @@ fn ergaenze_laufende_meldungen(
                 antwort.push(Executions::ExecutionData(ausfuehrung));
             }
             SubscriptionItem::Data(OrderUpdate::OrderStatus(meldung))
-                if statuswiderspruch(&meldung, status.broker_id, &status.zustand, fuellstorno) =>
+                if statuswiderspruch(&meldung, status.broker_id, &status.zustand, storno) =>
             {
                 return Err(ORDER_GEAENDERT);
             }
@@ -398,12 +398,12 @@ fn ergaenze_laufende_meldungen(
     Ok(())
 }
 
-fn pruefe_fuellstorno(
+fn pruefe_storno(
     abfrage: &Pilotabfrage,
     konto: &str,
     kennung: &StornoKennung,
 ) -> Result<(), &'static str> {
-    if abfrage.nr != 2
+    if !matches!(abfrage.nr, 1 | 2)
         || abfrage.broker_id != Some(kennung.broker_id)
         || abfrage.referenz != kennung.referenz
         || konto != kennung.konto
@@ -416,7 +416,7 @@ fn pruefe_fuellstorno(
     Ok(())
 }
 
-fn pruefe_fuellstorno_ausfuehrungen(
+fn pruefe_storno_ausfuehrungen(
     antwort: &[Executions],
     kennung: &StornoKennung,
 ) -> Result<(), &'static str> {
@@ -442,7 +442,7 @@ fn pruefe_fuellstorno_ausfuehrungen(
     Ok(())
 }
 
-fn pruefe_fuellstorno_bestand(
+fn pruefe_storno_bestand(
     ausfuehrungen: &[Ausfuehrungsnachweis],
     zustand: KontoStatus,
     sollmenge: u64,
@@ -474,7 +474,7 @@ fn gateway_beleg(
     papier: &Bereich<Papier>,
     abfrage: &Pilotabfrage,
     isin: &Isin,
-    fuellstorno: Option<&StornoKennung>,
+    storno: Option<&StornoKennung>,
 ) -> Result<Brokerorder, &'static str> {
     abrufzeit(abfrage)?;
     let (client, hinweise) = Client::builder()
@@ -489,12 +489,12 @@ fn gateway_beleg(
                 super::GATEWAY_NICHT_BEREIT
             }
         })?;
-    lies_auftrag_im_wiederanlauf(&client, &hinweise, papier, abfrage, isin, fuellstorno)
+    lies_auftrag_im_wiederanlauf(&client, &hinweise, papier, abfrage, isin, storno)
 }
 
 /// Vollständige lesende Ordersicht aus der laufenden, nicht neu verbundenen Sitzung.
 /// Die Stornokennung darf nur ein eigener, bereits in dieser Sitzung belegter Storno freigeben.
-/// Ein späterer Abruf darf einen Storno weiterhin nicht als eigene Bestätigung deuten.
+/// Der Wiederanlauf für einen belegten Stornoversuch verwendet den getrennten Lesepfad.
 pub fn lies_auftrag(
     client: &Client,
     hinweise: &NoticeStream,
@@ -518,7 +518,7 @@ pub fn lies_auftrag(
 }
 
 /// Liest die vollständige Ordersicht des belegten Papier-Versandversuchs.
-/// Für einen im Journal belegten Füllstornoversuch verlangt der Wiederanlauf
+/// Für einen im Journal belegten eigenen Stornoversuch verlangt der Wiederanlauf
 /// die passende terminale Order und prüft jede Ausführung gegen die fünf Kennungen.
 /// Der Abruf liefert ausschließlich Brokerbelege für den späteren Journalabgleich.
 pub fn lies_auftrag_im_wiederanlauf(
@@ -527,9 +527,9 @@ pub fn lies_auftrag_im_wiederanlauf(
     papier: &Bereich<Papier>,
     abfrage: &Pilotabfrage,
     isin: &Isin,
-    fuellstorno: Option<&StornoKennung>,
+    storno: Option<&StornoKennung>,
 ) -> Result<Brokerorder, &'static str> {
-    if let Some(kennung) = fuellstorno {
+    if let Some(kennung) = storno {
         lies_auftragsbeleg(
             client,
             hinweise,
@@ -553,7 +553,7 @@ fn lies_auftragsbeleg(
 ) -> Result<Brokerorder, &'static str> {
     let jetzt = abrufzeit(abfrage)?;
     let konto = papier.konto();
-    let fuellstorno = match beleg {
+    let storno = match beleg {
         Lesebeleg::Sitzung {
             api_order_id,
             eigener_storno,
@@ -566,7 +566,7 @@ fn lies_auftragsbeleg(
             None
         }
         Lesebeleg::Wiederanlauf(kennung) => {
-            pruefe_fuellstorno(abfrage, konto, kennung)?;
+            pruefe_storno(abfrage, konto, kennung)?;
             Some(kennung)
         }
     };
@@ -575,7 +575,7 @@ fn lies_auftragsbeleg(
     let versatz = i64::from(verbunden.offset().whole_seconds());
     let beginn = gateway_uhr(client).map_err(Fehler::text)?;
     zeit_pruefen(abfrage.versuch, beginn, jetzt, versatz)?;
-    let vorher = status_lesen(client, abfrage, konto, fuellstorno)?;
+    let vorher = status_lesen(client, abfrage, konto, storno)?;
     let zustand = match beleg {
         Lesebeleg::Sitzung {
             api_order_id,
@@ -595,7 +595,7 @@ fn lies_auftragsbeleg(
             }
             zustand
         }
-        Lesebeleg::Wiederanlauf(_) => fuellstorno_abschluss(&vorher.zustand)?,
+        Lesebeleg::Wiederanlauf(_) => storno_abschluss(&vorher.zustand)?,
     };
     let updates = client.order_update_stream().map_err(|_| SITZUNG)?;
     let mut antwort = client
@@ -606,11 +606,11 @@ fn lies_auftragsbeleg(
         .and_then(|sub| sub.collect_to_end_within(super::FRIST))
         .map_err(|_| "Ausführungen wurden nicht vollständig gelesen.")?;
     let (auszug, _) = super::auszug_nach_kontopruefung(client, papier, false, false)?;
-    let nachher = status_lesen(client, abfrage, konto, fuellstorno)?;
+    let nachher = status_lesen(client, abfrage, konto, storno)?;
     exakt_papierkonto(client, papier)?;
     let ende = gateway_uhr(client).map_err(Fehler::text)?;
     zeit_pruefen(abfrage.versuch, ende, abrufzeit(abfrage)?, versatz)?;
-    ergaenze_laufende_meldungen(&updates, &mut antwort, &nachher, fuellstorno)?;
+    ergaenze_laufende_meldungen(&updates, &mut antwort, &nachher, storno)?;
     if ende < beginn
         || !client.is_connected()
         || std::iter::from_fn(|| hinweise.try_next()).any(|n| verbindung_unterbrochen(n.code))
@@ -621,13 +621,13 @@ fn lies_auftragsbeleg(
         return Err(ORDER_GEAENDERT);
     }
     let auszug = kontobeleg(auszug, abfrage, isin, vorher.broker_id, zustand)?;
-    if let Some(kennung) = fuellstorno {
-        pruefe_fuellstorno_ausfuehrungen(&antwort, kennung)?;
+    if let Some(kennung) = storno {
+        pruefe_storno_ausfuehrungen(&antwort, kennung)?;
     }
     let ausfuehrungen =
         pilotbelege::ausfuehrungen(antwort, abfrage, konto, vorher.broker_id, ende, versatz)?;
-    if fuellstorno.is_some() {
-        pruefe_fuellstorno_bestand(
+    if storno.is_some() {
+        pruefe_storno_bestand(
             &ausfuehrungen,
             zustand,
             abfrage.stueck,
@@ -681,12 +681,7 @@ pub fn abgleichen(wurzel: &Path) -> ExitCode {
         let konto = papier.konto();
         let pfad = super::abgleich::ordner(wurzel, konto).join("journal.txt");
         let beleg = Abgleichsauftrag::lesen(&pfad, konto)?;
-        let order = gateway_beleg(
-            &papier,
-            &beleg.abfrage,
-            &beleg.isin,
-            beleg.fuellstorno.as_ref(),
-        )?;
+        let order = gateway_beleg(&papier, &beleg.abfrage, &beleg.isin, beleg.storno.as_ref())?;
         if super::papierbereich(wurzel)? != papier
             || Abgleichsauftrag::lesen(&pfad, konto)? != beleg
         {
@@ -696,9 +691,11 @@ pub fn abgleichen(wurzel: &Path) -> ExitCode {
         if Abgleichsauftrag::aus_stand(pilot.stand(), konto)? != beleg {
             return Err(GEAENDERT);
         }
-        let zustand = pilot
-            .bestaetige_wiederanlauf(&papier, order)
-            .map_err(|e| pilotfehler(&e))?;
+        let zustand = match &beleg.storno {
+            Some(kennung) => pilot.bestaetige_storno_wiederanlauf(&papier, order, kennung),
+            None => pilot.bestaetige_wiederanlauf(&papier, order),
+        }
+        .map_err(|e| pilotfehler(&e))?;
         Ok((zustand, pilot.stand().ibkr_praxisproben(konto).1))
     })();
     match ergebnis {
@@ -839,16 +836,17 @@ mod tests {
     }
 
     #[test]
-    fn spaeter_fuellstorno_braucht_persistierte_und_terminal_passende_orderidentitaet()
+    fn spaeter_storno_braucht_persistierte_und_terminal_passende_orderidentitaet()
     -> Result<(), &'static str> {
         let kennung = fuellstorno();
         let mut abfrage = abfrage()?;
-        assert_eq!(
-            pruefe_fuellstorno(&abfrage, KONTO, &kennung),
-            Err(WIDERSPRUCH)
-        );
-        abfrage.nr = 2;
-        pruefe_fuellstorno(&abfrage, KONTO, &kennung)?;
+        abfrage.nr = 3;
+        assert_eq!(pruefe_storno(&abfrage, KONTO, &kennung), Err(WIDERSPRUCH));
+        for nr in [1, 2] {
+            abfrage.nr = nr;
+            pruefe_storno(&abfrage, KONTO, &kennung)?;
+        }
+        abfrage.nr = 1;
         let pruefe = |order| {
             status(
                 &abfrage,
@@ -863,7 +861,7 @@ mod tests {
         // und ein gelieferter Client müssen zur Journal-Kennung passen.
         erledigt.order_id = -1;
         assert_eq!(
-            fuellstorno_abschluss(&pruefe(erledigt.clone())?.zustand),
+            storno_abschluss(&pruefe(erledigt.clone())?.zustand),
             Ok(KontoStatus::Storniert)
         );
         erledigt.order.client_id = kennung.client_id;
@@ -874,22 +872,22 @@ mod tests {
         erledigt.order.order_id = kennung.api_order_id;
         erledigt.order.client_id += 1;
         assert_eq!(pruefe(erledigt), Err(WIDERSPRUCH));
-        assert!(fuellstorno_abschluss(&OrderStatusKind::ApiCancelled).is_err());
-        assert!(fuellstorno_abschluss(&OrderStatusKind::Submitted).is_err());
+        assert!(storno_abschluss(&OrderStatusKind::ApiCancelled).is_err());
+        assert!(storno_abschluss(&OrderStatusKind::Submitted).is_err());
         assert_eq!(
-            fuellstorno_abschluss(&OrderStatusKind::Filled),
+            storno_abschluss(&OrderStatusKind::Filled),
             Ok(KontoStatus::Gefuellt)
         );
         assert_eq!(
-            pruefe_fuellstorno_bestand(&[], KontoStatus::Storniert, 2, 0),
+            pruefe_storno_bestand(&[], KontoStatus::Storniert, 2, 0),
             Ok(())
         );
         assert_eq!(
-            pruefe_fuellstorno_bestand(&[], KontoStatus::Storniert, 2, 1),
+            pruefe_storno_bestand(&[], KontoStatus::Storniert, 2, 1),
             Err(WIDERSPRUCH)
         );
         assert_eq!(
-            pruefe_fuellstorno_bestand(&[], KontoStatus::Gefuellt, 2, 0),
+            pruefe_storno_bestand(&[], KontoStatus::Gefuellt, 2, 0),
             Err(WIDERSPRUCH)
         );
         Ok(())
@@ -907,7 +905,7 @@ mod tests {
             ..Execution::default()
         };
         let pruefe = |execution| {
-            pruefe_fuellstorno_ausfuehrungen(
+            pruefe_storno_ausfuehrungen(
                 &[Executions::ExecutionData(ExecutionData {
                     execution,
                     ..ExecutionData::default()

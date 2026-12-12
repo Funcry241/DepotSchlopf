@@ -5,7 +5,7 @@ Die C2-Proben laufen über die Auftragsstelle im aktiven, geprüften DepotSchlop
 ## Voraussetzungen
 
 - IB Gateway im Papiermodus anmelden. API-Socketzugriff auf Port 4002 und Einzelaufträge für das Papierkonto zulassen. Die Auftragsstelle verwendet Client-ID 357.
-- In DepotSchlopf das passende Papierkonto und dessen vier Kontomerkmale bestätigen. Derselbe Programmstand braucht einen erfolgreichen, frischen Papierabgleich für den laufenden Dienststart.
+- In DepotSchlopf das passende Papierkonto und dessen Basiswährung, Tarif und Wertpapierrechte bestätigen. Derselbe Programmstand braucht einen erfolgreichen, frischen Papierabgleich für den laufenden Dienststart.
 - Die Probe findet im fortlaufenden Xetra-Handel statt. Der verzögerte Snapshot muss für den aufgelösten EUR-Kontrakt Geldkurs, Briefkurs, letzten Handel, Vortagesschluss und Zeitstempel dieses Handels liefern. Der letzte Handel darf höchstens 1.200 Sekunden zurückliegen. Fehlt der Vortagesschluss, stoppt die Vorprüfung. Die lesende Kursprobe liefert den Rohbeleg vor dem ersten Versand.
 - ISIN, Stückzahl und Limit in Cent vor dem Start prüfen. Die Grenze des festgeschriebenen Langfristprofils gilt für beide Käufe.
 

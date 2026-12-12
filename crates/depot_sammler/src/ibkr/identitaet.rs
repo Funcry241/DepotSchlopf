@@ -1,10 +1,10 @@
 //! Lesende Gateway-Identitätsproben für den geführten Wiederanlauf.
 
-use std::{path::Path, process::ExitCode};
+use std::{path::Path, process::ExitCode, time::Duration};
 
 use depot_journal::bereich::{Bereich, Echt, Papier};
 use depot_kern::Zeitpunkt;
-use ibapi::Client;
+use ibapi::{Client, accounts::AccountUpdate, subscriptions::SubscriptionItem};
 
 const HALTSTAND: &str = "Der aktuelle Haltstand für die Gateway-Probe ist nicht belegbar.";
 
@@ -69,19 +69,87 @@ fn pruefen(
     .map_err(str::to_owned)
 }
 
-pub fn ausfuehren(wurzel: &Path) -> ExitCode {
-    let ergebnis = pruefen(
-        &wurzel.join("daten"),
+const KONTOART: &str = "TradingType-S";
+const KONTOART_FEHLER: &str = "Kontoart am zugeordneten Echtgeldkonto nicht eindeutig belegt.";
+
+fn lese_kontoart(
+    konto: &str,
+    naechster: impl FnMut(Duration) -> Option<Result<SubscriptionItem<AccountUpdate>, ibapi::Error>>,
+) -> Result<Option<String>, &'static str> {
+    let mut rohwert = None;
+    super::lese_bis(
+        naechster,
+        |update| match update {
+            // ibapi liefert das Endsignal ohne Kontonummer. Die Sitzung muss
+            // daher vor und nach dem ausdrücklich kontogebundenen Abo passen.
+            AccountUpdate::End => Ok(true),
+            AccountUpdate::AccountValue(wert) if wert.key == KONTOART => {
+                if wert.account.as_deref() != Some(konto) || rohwert.replace(wert.value).is_some() {
+                    return Err(KONTOART_FEHLER);
+                }
+                Ok(false)
+            }
+            AccountUpdate::AccountValue(wert)
+                if wert.key.eq_ignore_ascii_case("AccountReady")
+                    && wert.value.eq_ignore_ascii_case("false") =>
+            {
+                Err(KONTOART_FEHLER)
+            }
+            _ => Ok(false),
+        },
+        false,
+    )?;
+    Ok(rohwert)
+}
+
+fn echt_pruefen(wurzel: &Path) -> Result<(), String> {
+    let daten = wurzel.join("daten");
+    let bereich = Bereich::<Echt>::laden(&daten)
+        .map_err(|_| "Echt-Einrichtungsbeleg ungültig.")?
+        .ok_or("Echt ist nicht eingerichtet.")?;
+    let beginn = crate::jetzt().ok_or("Uhrzeit nicht verfügbar.")?;
+    let mut rohwert = None;
+    let identitaet = pruefen(
+        &daten,
         |port| {
-            let client = Client::connect(&format!("127.0.0.1:{port}"), super::CLIENT_ID)
+            let client = Client::builder()
+                .address(format!("127.0.0.1:{port}"))
+                .client_id(super::CLIENT_ID)
+                .max_reconnect_attempts(0)
+                .connect()
                 .map_err(|_| "Lokales Echtgeld-Gateway auf Port 4001 nicht erreichbar.")?;
-            super::konten_lesen(&client, false)
+            let konten = super::konten_lesen(&client, false)?;
+            if matches!(konten.as_slice(), [konto] if konto == bereich.konto()) {
+                let befund =
+                    super::diagnose::mit_kontoabo(&client, bereich.konto(), false, |abo| {
+                        lese_kontoart(bereich.konto(), |rest| abo.next_timeout(rest))
+                    });
+                let danach = super::konten_lesen(&client, false)?;
+                if danach != konten {
+                    return Ok(danach);
+                }
+                rohwert = befund.unwrap_or(None);
+            }
+            Ok(konten)
         },
         crate::jetzt,
     );
-    match ergebnis {
+    let rohwert = identitaet.is_ok().then_some(rohwert).flatten();
+    let beleg = bereich
+        .belege_gatewaykontoart(beginn, rohwert.as_deref())
+        .map_err(|_| "Kontoartbeleg nicht speicherbar.")?;
+    identitaet?;
+    if !beleg.ist_cash() {
+        let roh = beleg.rohwert.as_deref().unwrap_or("nicht belegt");
+        return Err(format!("{KONTOART_FEHLER} Handelsart: {roh}."));
+    }
+    Ok(())
+}
+
+pub fn ausfuehren(wurzel: &Path) -> ExitCode {
+    match echt_pruefen(wurzel) {
         Ok(()) => {
-            println!("[IBKR-Echt] Identität am Gateway auf Port 4001 lesend bestätigt.");
+            println!("[IBKR-Echt] Identität und Cash-Konto auf Port 4001 lesend bestätigt.");
             ExitCode::SUCCESS
         }
         Err(grund) => {
@@ -95,6 +163,41 @@ pub fn ausfuehren(wurzel: &Path) -> ExitCode {
 mod tests {
     use super::*;
     use std::{cell::Cell, fs};
+
+    #[test]
+    fn kontoart_braucht_kontobindung_und_abgeschlossenes_abo() {
+        use ibapi::accounts::AccountValue;
+
+        let zeile = |konto: &str, wert: &str| {
+            AccountUpdate::AccountValue(AccountValue {
+                key: KONTOART.into(),
+                value: wert.into(),
+                account: Some(konto.into()),
+                ..AccountValue::default()
+            })
+        };
+        let lesen = |antwort: Vec<AccountUpdate>| {
+            let mut antwort = antwort.into_iter();
+            lese_kontoart("U12345", |_| {
+                antwort.next().map(|wert| Ok(SubscriptionItem::Data(wert)))
+            })
+        };
+        assert_eq!(
+            lesen(vec![zeile("U12345", "Cash"), AccountUpdate::End]),
+            Ok(Some("Cash".into()))
+        );
+        assert_eq!(lesen(vec![AccountUpdate::End]), Ok(None));
+        assert!(lesen(vec![zeile("U12345", "Cash")]).is_err());
+        assert!(lesen(vec![zeile("U54321", "Cash"), AccountUpdate::End]).is_err());
+        assert!(
+            lesen(vec![
+                zeile("U12345", "Cash"),
+                zeile("U12345", "Margin"),
+                AccountUpdate::End
+            ])
+            .is_err()
+        );
+    }
 
     fn papier_einrichten(
         fall: &str,

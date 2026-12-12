@@ -166,7 +166,6 @@ impl Papierbroker for Probebroker {
         Ok(Vorpruefung {
             konto: konto.into(),
             papier: true,
-            kontoart: LANGFRIST.kontoart.into(),
             waehrung: LANGFRIST.waehrung.into(),
             tarif: LANGFRIST.tarif.into(),
             aktien_etf_rechte: true,

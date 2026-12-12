@@ -235,7 +235,6 @@ impl Testfall {
             vorpruefung: Vorpruefung {
                 konto: KONTO.into(),
                 papier: true,
-                kontoart: "Cash".into(),
                 waehrung: "EUR".into(),
                 tarif: "Tiered".into(),
                 aktien_etf_rechte: true,
@@ -1282,6 +1281,50 @@ fn c2_stornoantwort_braucht_alle_fuenf_orderkennungen() -> Result<(), String> {
 }
 
 #[test]
+fn c2_neustart_belegt_eigenen_storno_ohne_zweitversand() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    fake.stelle_storno_bereit(&t.genehmigung, Err(Brokerausfall::KeineAntwort))?;
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
+    ));
+    drop(pilot);
+
+    let bereich = t.papierbereich()?;
+    let mut pilot = t.oeffnen()?;
+    let kennung = pilot
+        .stand()
+        .pilot_stornokennung(KONTO)
+        .ok_or("Stornokennung")?
+        .clone();
+    assert_eq!(kennung.referenz, fake.referenz);
+    assert!(pilot.stand().pilot_stornokennung("DU54321").is_none());
+    assert!(pilot.stand().pilot_fuellstornokennung(KONTO).is_none());
+    let mut order = t.antwort(KontoStatus::Storniert, Vec::new())?;
+    order.referenz.clone_from(&kennung.referenz);
+    order.broker_id = kennung.broker_id;
+    assert_eq!(
+        vorbedingung(pilot.bestaetige_storno_wiederanlauf(&bereich, order.clone(), &kennung))?,
+        Z::Storniert
+    );
+    drop(pilot);
+    let vorher = t.journaldateien()?;
+    assert!(String::from_utf8_lossy(&vorher.0).contains("storno-bestaetigt"));
+
+    let mut pilot = t.oeffnen()?;
+    assert_eq!(
+        vorbedingung(pilot.bestaetige_storno_wiederanlauf(&bereich, order, &kennung))?,
+        Z::Storniert
+    );
+    drop(pilot);
+    assert_eq!(t.journaldateien()?, vorher);
+    assert_eq!((fake.sendungen, fake.stornos), (1, 1));
+    Ok(())
+}
+
+#[test]
 fn c2_kontowechsel_nach_storno_sperrt_die_bestaetigung() -> Result<(), String> {
     use depot_journal::ibkr_auftrag::Praxisprobe::Offen;
     let t = Testfall::mit_papierkonto()?;
@@ -2130,7 +2173,7 @@ fn vorpruefung_sperrt_ungeeignete_papierkonto_und_kontrakt_belege() -> Result<()
     let faelle: [fn(&mut Vorpruefung); 15] = [
         |n| n.konto = "DU54321".into(),
         |n| n.papier = false,
-        |n| n.kontoart = "Margin".into(),
+        |n| n.abgerechnet = n.auszug.bargeld.checked_add(Cent(1)),
         |n| n.waehrung = "USD".into(),
         |n| n.tarif = "Fixed".into(),
         |n| n.aktien_etf_rechte = false,
