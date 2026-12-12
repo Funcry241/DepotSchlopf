@@ -364,7 +364,17 @@ fn lokale_echt_einrichtung_ist_getrennt_vom_papierkonto_und_handelt_nicht() -> R
     ));
     let nachweise = get(&d, "/papier/einrichtung", zeit);
     assert!(nachweise.contains("id=\"echtgeld-nachweise\"><h4>Weg zum Echtgeld</h4>"));
-    assert!(html.contains("<details><summary>Prüfen, welches Konto angemeldet ist</summary>"));
+    assert!(html.contains(
+        "id=\"echt-gateway\" open><summary>Prüfen, welches Konto angemeldet ist</summary>"
+    ));
+    let hinweis = "Kontoart noch nicht gelesen: Echt-Gateway (Port 4001) anmelden.";
+    for pfad in [
+        "/echt/einrichtung",
+        "/teil/statuspanel?profil=echt",
+        "/aufgaben",
+    ] {
+        assert!(get(&d, pfad, zeit).contains(hinweis), "{pfad}");
+    }
     assert!(html.contains("action=\"/echt/export\""));
     assert_eq!(status(&anlegen("/echt/export", "t=falsch"))?, 403);
     let beleg = anlegen("/echt/export", &format!("t={TOKEN}"));
@@ -413,7 +423,7 @@ fn haltformulare_sperren_nur_ihren_bereich_und_nothalt_beide() -> Result<(), Str
     let echt = daten.join("echt");
     let pruefe = |bereich| depot_journal::bereichshalt::pruefe(&daten, bereich);
     assert!(pruefe(&daten).is_ok());
-    assert!(pruefe(&echt).is_err_and(|grund| grund.contains("Cash-Kontoart ist nicht belegt")));
+    assert!(pruefe(&echt).is_err_and(|grund| grund == depot_journal::bereich::KONTOART_FEHLT));
     assert_eq!(status(&formular("/echt/halt", &tokenfeld))?, 303);
     let bereich = depot_journal::bereich::Bereich::<depot_journal::bereich::Echt>::laden(&daten)
         .map_err(|e| e.to_string())?
@@ -421,6 +431,7 @@ fn haltformulare_sperren_nur_ihren_bereich_und_nothalt_beide() -> Result<(), Str
     bereich
         .belege_gatewaykontoart(zeit, Some("Cash"))
         .map_err(|e| e.to_string())?;
+    assert!(!get(&d, "/aufgaben", zeit).contains("id=\"echt-gateway\""));
     assert!(pruefe(&daten).is_ok() && pruefe(&echt).is_err());
     assert!(get(&d, "/echt/", zeit).contains("<strong>Halt</strong>"));
     assert_eq!(status(&formular("/not-halt", &tokenfeld))?, 303);

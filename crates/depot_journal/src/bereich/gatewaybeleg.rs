@@ -10,6 +10,8 @@ const FORMAT: &str = "echt-gateway-identitaet-v1";
 const KONTOART_DATEI: &str = "gateway-kontoart.txt";
 const KONTOART_FORMAT: &str = "echt-gateway-kontoart-v1";
 
+pub const KONTOART_FEHLT: &str = "Kontoart noch nicht gelesen: Echt-Gateway (Port 4001) anmelden.";
+
 /// Letzter abgeschlossener Versuch, die Handelsart des zugeordneten Kontos festzustellen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GatewayKontoart {
@@ -29,7 +31,7 @@ impl GatewayKontoart {
             return None;
         }
         let Some(wert) = &self.rohwert else {
-            return Some("Echtgeld angehalten. Cash-Kontoart ist nicht belegt.".into());
+            return Some(KONTOART_FEHLT.into());
         };
         let norm = wert.to_ascii_uppercase();
         let grund = if ["MARGIN", "REG T", "PORTFOLIO"]

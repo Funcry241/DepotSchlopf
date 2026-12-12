@@ -337,10 +337,13 @@ fn papier(s: &mut String, d: &Dienst, jetzt: Zeitpunkt, daten: &Path) {
 }
 
 fn echt(s: &mut String, daten: &Path) {
-    use depot_journal::bereich::{Bereich, Echt};
+    use depot_journal::bereich::{Bereich, Echt, KONTOART_FEHLT};
     let haltstatus = bereichshalt::pruefe(daten, &daten.join("echt"));
     let gemeinsam = bereichshalt::pruefe_gemeinsam(daten).is_err();
     let broker = match Bereich::<Echt>::laden(daten) {
+        Ok(Some(bereich)) if bereich.kontoart_ungelesen() == Ok(true) => {
+            Lampe::neu(BROKER, Licht::Halt, "Kontoart fehlt", KONTOART_FEHLT)
+        }
         Ok(Some(_)) => Lampe::neu(
             BROKER,
             Licht::Neutral,

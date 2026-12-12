@@ -397,7 +397,7 @@ mod tests {
         );
         assert!(
             depot_journal::bereichshalt::pruefe(&daten, bereich.daten())
-                .is_err_and(|grund| grund.contains("Cash-Kontoart ist nicht belegt"))
+                .is_err_and(|grund| grund == depot_journal::bereich::KONTOART_FEHLT)
         );
         let grund = antwort(&["DU12345"]).err().ok_or("Not-Halt fehlt")?;
         assert!(grund.contains("Not-Halt: Kontoverwechslung"));

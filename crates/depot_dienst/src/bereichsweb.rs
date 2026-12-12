@@ -85,10 +85,12 @@ fn haltbedienung(
             } else {
                 wiederanlauf(d, profil, jetzt)
             };
-            format!(
-                "<p role=\"status\"><strong>Halt</strong> · {}</p>{aktion}",
-                maskiere(&grund)
-            )
+            let grund = if grund == depot_journal::bereich::KONTOART_FEHLT {
+                String::new()
+            } else {
+                format!(" · {}", maskiere(&grund))
+            };
+            format!("<p role=\"status\"><strong>Halt</strong>{grund}</p>{aktion}")
         }
     };
     format!(
@@ -144,6 +146,21 @@ pub(crate) fn echtkontoformular(token: &str) -> String {
 }
 
 const EINRICHTUNG: &str = "/echt/einrichtung";
+
+fn echt_gateway_uebersicht(bereich: &Bereich<Echt>) -> String {
+    let (offen, kontoart) = if bereich.kontoart_ungelesen() == Ok(true) {
+        (
+            " open",
+            format!("<p>{}</p>", depot_journal::bereich::KONTOART_FEHLT),
+        )
+    } else {
+        ("", String::new())
+    };
+    format!(
+        "<details id=\"echt-gateway\"{offen}><summary>Prüfen, welches Konto angemeldet ist</summary>\
+         {kontoart}<code>run.cmd ibkr echt prüfen</code></details>"
+    )
+}
 
 fn echt_leseansicht(d: &Dienst, daten: &Path, pfad: &str) -> Option<Vec<u8>> {
     let (titel, hinweis) = match pfad {
@@ -203,10 +220,11 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                         &format!(
                             "<p>Handel noch nicht freigegeben. \
                              <a href=\"/papier/einrichtung#echtgeld-nachweise\">Offene Nachweise ansehen</a></p>\
-                             {}<details><summary>Prüfen, welches Konto angemeldet ist</summary><code>run.cmd ibkr echt prüfen</code></details>\
+                             {}{}\
                              <form method=\"post\" action=\"/echt/export\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
                              <button>Herunterladen (ZIP mit Kontobelegen)</button></form>{halt}{ki_profil}",
                             crate::hello::echt_uebersicht(d, bereich.konto(), jetzt),
+                            echt_gateway_uebersicht(&bereich),
                         ),
                     )
                 }

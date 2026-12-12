@@ -108,11 +108,10 @@ pub fn pruefe(daten: &Path, bereichsdaten: &Path) -> Result<(), String> {
         if let Some(bereich) = crate::bereich::Bereich::<crate::bereich::Echt>::laden(daten)
             .map_err(|_| "Echtkonto nicht lesbar.")?
         {
-            let fehlend = "Echtgeld angehalten. Cash-Kontoart ist nicht belegt.";
             let beleg = bereich
                 .letzte_gatewaykontoart()
-                .map_err(|_| fehlend)?
-                .ok_or(fehlend)?;
+                .map_err(|_| "Die Kontoart des Echtgeldkontos ist nicht belegt.")?
+                .ok_or(crate::bereich::KONTOART_FEHLT)?;
             if let Some(grund) = beleg.haltgrund() {
                 return Err(grund);
             }

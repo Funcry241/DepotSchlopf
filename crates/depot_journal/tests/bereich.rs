@@ -81,7 +81,7 @@ fn kontoart_sperrt_nur_echt_und_alte_abfragen_entsperren_nicht() -> Ergebnis {
     let cash = Zeitpunkt::lies("2026-12-10T09:03:00Z").ok_or("Zeit")?;
     assert!(
         bereichshalt::pruefe(&ordner.0, echt.daten())
-            .is_err_and(|grund| grund.contains("Cash-Kontoart ist nicht belegt"))
+            .is_err_and(|grund| grund == depot_journal::bereich::KONTOART_FEHLT)
     );
     assert!(bereichshalt::pruefe(&ordner.0, &ordner.0).is_ok());
     assert!(
@@ -112,7 +112,7 @@ fn kontoart_sperrt_nur_echt_und_alte_abfragen_entsperren_nicht() -> Ergebnis {
     echt.belege_gatewaykontoart(unbekannt, None)?;
     assert!(
         bereichshalt::pruefe(&ordner.0, echt.daten())
-            .is_err_and(|grund| grund.contains("nicht belegt"))
+            .is_err_and(|grund| grund == depot_journal::bereich::KONTOART_FEHLT)
     );
     assert!(echt.belege_gatewaykontoart(cash, Some("cAsH"))?.ist_cash());
     assert!(bereichshalt::pruefe(&ordner.0, echt.daten()).is_ok());

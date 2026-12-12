@@ -3,7 +3,7 @@
 //! zusätzlich zum eigenen Ordner einen gültigen Umgebungsbeleg voraus.
 
 mod gatewaybeleg;
-pub use gatewaybeleg::GatewayKontoart;
+pub use gatewaybeleg::{GatewayKontoart, KONTOART_FEHLT};
 
 use std::fmt;
 use std::fs::{self, OpenOptions};
@@ -215,6 +215,13 @@ fn einrichtung_sperren(ordner: &Path) -> Result<fs::File, BereichFehler> {
 }
 
 impl Bereich<Echt> {
+    /// Ob noch ein eindeutiger Rohwert aus einem abgeschlossenen Abruf fehlt.
+    pub fn kontoart_ungelesen(&self) -> Result<bool, BereichFehler> {
+        Ok(self
+            .letzte_gatewaykontoart()?
+            .is_none_or(|beleg| beleg.rohwert.is_none()))
+    }
+
     /// Liest zwei vollständige Zeilen aus daten/echt/umgebung.txt: `echt` und das U-Konto.
     /// Allein das Vorhandensein eines Verzeichnisses richtet keinen Echtgeldbereich ein.
     pub fn laden(daten: &Path) -> Result<Option<Self>, BereichFehler> {

@@ -2,9 +2,12 @@ klasse: Funktion
 zweck: Echtgeld bei fehlendem Cash-Beleg sperren und gemeinsame Limitorder vorbereiten
 pfade:
 crates/depot_auftrag/src/versand.rs
+crates/depot_dienst/src/aufgaben.rs
 crates/depot_dienst/src/bereichsweb.rs
 crates/depot_dienst/src/statuspanel.rs
 crates/depot_dienst/tests/dienst/live.rs
+crates/depot_journal/src/bereich.rs
+crates/depot_journal/src/bereich/gatewaybeleg.rs
 crates/depot_journal/src/bereichshalt.rs
 crates/depot_journal/tests/bereich.rs
 crates/depot_sammler/src/ibkr/identitaet.rs
