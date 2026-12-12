@@ -30,6 +30,7 @@ impl From<JournalFehler> for Fehler {
 
 #[derive(Debug)]
 pub struct Brokerstand {
+    pub kontrakt: ibapi::contracts::Contract,
     pub auszug: Kontoauszug,
     pub abgerechnetes_eur: Option<Cent>,
     pub nicht_verwendbar: Cent,
@@ -49,7 +50,11 @@ pub trait Echtbroker {
         daten: &Path,
         bereich: &Bereich<Echt>,
     ) -> Result<(), Brokerausfall>;
-    fn sende_limitorder(&mut self, order: &Order) -> Result<(), Brokerausfall>;
+    fn sende_limitorder(
+        &mut self,
+        kontrakt: &ibapi::contracts::Contract,
+        order: &Order,
+    ) -> Result<(), Brokerausfall>;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -84,7 +89,8 @@ pub fn versuche(
         .filter(|zeit| *zeit >= beginn)
         .ok_or(Fehler::Vorpruefung)?;
     let auftrag = vor.auftrag.auftrag();
-    if !kurs_passt(&konto, auftrag.limit, jetzt)
+    if !super::versand::handelskontrakt(&konto.kontrakt)
+        || !kurs_passt(&konto, auftrag.limit, jetzt)
         || journal
             .stand()
             .startgeld_je_topf(TopfId::A)
@@ -135,7 +141,7 @@ pub fn versuche(
             return Err(Fehler::NichtGesendet(fehler));
         }
     };
-    if let Err(fehler) = broker.sende_limitorder(&order) {
+    if let Err(fehler) = broker.sende_limitorder(&konto.kontrakt, &order) {
         versuch.unklar(&bereich)?;
         return Err(Fehler::Unklar(fehler));
     }

@@ -110,6 +110,7 @@ fn testfreigabe(
 }
 
 struct Testbroker {
+    kontrakt: Contract,
     client: Option<Client>,
     stand: Kontoauszug,
     zeit: Zeitpunkt,
@@ -125,6 +126,7 @@ impl Echtbroker for Testbroker {
         _: &GenehmigterAuftrag,
     ) -> Result<Brokerstand, Brokerausfall> {
         Ok(Brokerstand {
+            kontrakt: self.kontrakt.clone(),
             auszug: self.stand.clone(),
             abgerechnetes_eur: Some(self.stand.bargeld),
             nicht_verwendbar: Cent::NULL,
@@ -138,18 +140,36 @@ impl Echtbroker for Testbroker {
         daten: &Path,
         bereich: &Bereich<Echt>,
     ) -> Result<(), Brokerausfall> {
+        if self.client.is_some() {
+            let aus = std::process::Command::new(
+                std::env::current_exe().map_err(|_| Brokerausfall::KeineAntwort)?,
+            )
+            .args(["--exact", "echt::zweiter_prozess", "--nocapture"])
+            .env("DEPOT_TEST_JOURNAL", bereich.daten().join("journal.txt"))
+            .output()
+            .map_err(|_| Brokerausfall::KeineAntwort)?;
+            assert!(
+                aus.status.success()
+                    && String::from_utf8_lossy(&aus.stdout).contains("Journal exklusiv belegt"),
+                "{aus:?}"
+            );
+        }
         let client = self.client.as_ref().ok_or(Brokerausfall::KeineAntwort)?;
         depot_sammler::ibkr::identitaet::pruefe_cash_in_sitzung(client, daten, bereich)
             .map_err(|_| Brokerausfall::Unvollstaendig)
     }
 
-    fn sende_limitorder(&mut self, order: &Order) -> Result<(), Brokerausfall> {
+    fn sende_limitorder(
+        &mut self,
+        kontrakt: &Contract,
+        order: &Order,
+    ) -> Result<(), Brokerausfall> {
         self.gesendet = Some(order.clone());
         self.aufrufe = self.aufrufe.saturating_add(1);
         let client = self.client.as_ref().ok_or(Brokerausfall::KeineAntwort)?;
-        let kontrakt = Contract::stock("TEST").build();
+
         let abo = client
-            .place_order(client.next_order_id(), &kontrakt, order)
+            .place_order(client.next_order_id(), kontrakt, order)
             .map_err(|_| Brokerausfall::KeineAntwort)?;
         // Der Server nimmt genau einen Schreibaufruf entgegen und trennt die Verbindung.
         let _ = abo.next_timeout(FRIST);
@@ -253,18 +273,7 @@ fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() ->
         auftrag: &auftrag,
         frist,
     };
-    let mut broker = Testbroker {
-        client: None,
-        zeit,
-        aufrufe: 0,
-        gesendet: None,
-        preis: Preis::aus_cent(auftrag.auftrag().limit)
-            .ok_or_else(|| io::Error::other("Testkurs"))?,
-        stand: Kontoauszug {
-            bestand: BTreeMap::from([(isin.clone(), 4)]),
-            ..Kontoauszug::default()
-        },
-    };
+    let mut broker = testbroker(zeit, isin.clone(), auftrag.auftrag().limit)?;
     let jetzt = || Some(zeit);
     assert!(matches!(
         echtversand::versuche(vor, &mut broker, jetzt),
@@ -294,9 +303,26 @@ fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() ->
     broker.preis = verkaufskurs;
     assert_eq!(broker.aufrufe, 0);
     broker.stand.bestand.insert(isin.clone(), 5);
+    broker.kontrakt.currency.0 = "USD".into();
+    assert!(matches!(
+        echtversand::versuche(vor, &mut broker, jetzt),
+        Err(Fehler::Vorpruefung)
+    ));
+    broker.kontrakt.currency.0 = "EUR".into();
     pruefe_nicht_gesendet(vor, &bereich, &pfad, zeit, &mut broker)?;
+    let sprung = verkauf(&isin, zeit, &topf, auftrag.auftrag().kennung.nr())?;
+    pruefe_uhrsprung(
+        Vorbereitung {
+            auftrag: &sprung,
+            ..vor
+        },
+        &bereich,
+        &pfad,
+        zeit,
+        &mut broker,
+    )?;
 
-    let zweiter_auftrag = verkauf(&isin, zeit, &topf, auftrag.auftrag().kennung.nr())?;
+    let zweiter_auftrag = verkauf(&isin, zeit, &topf, sprung.auftrag().kennung.nr())?;
     pruefe_abbruch(
         Vorbereitung {
             auftrag: &zweiter_auftrag,
@@ -458,6 +484,19 @@ fn pruefe_abgleich(vor: Vorbereitung<'_>, nr: u64, broker: &Testbroker) -> io::R
     let mut falsch = echo.clone();
     falsch.order.account.push('1');
     assert!(abgleich(None, &[falsch]).is_err());
+    let mut neu = echo.clone();
+    neu.order_id = 908;
+    neu.order.client_id = 116;
+    assert_eq!(abgleich(Some(4711), &[neu]).ok(), Some(4711));
+    let mut falsch = echo.clone();
+    falsch.order.total_quantity = 99.0;
+    assert!(abgleich(None, &[falsch]).is_err());
+    let mut falsch = echo.clone();
+    falsch.order.limit_price = Some(0.01);
+    assert!(abgleich(None, &[falsch]).is_err());
+    let mut falsch = echo.clone();
+    falsch.contract.currency.0 = "USD".into();
+    assert!(abgleich(None, &[falsch]).is_err());
     let mut falsch = echo;
     falsch.order.perm_id = 0;
     assert!(abgleich(None, &[falsch]).is_err());
@@ -507,4 +546,82 @@ fn pruefe_fremdstand(
     );
     assert_eq!(broker.aufrufe, 0);
     Ok(())
+}
+
+#[test]
+fn zweiter_prozess() {
+    let Some(pfad) = std::env::var_os("DEPOT_TEST_JOURNAL") else {
+        return;
+    };
+    assert!(matches!(
+        Journal::oeffnen(Path::new(&pfad)),
+        Err(depot_journal::JournalFehler::Belegt)
+    ));
+    println!("Journal exklusiv belegt");
+}
+
+fn pruefe_uhrsprung(
+    vor: Vorbereitung<'_>,
+    bereich: &Bereich<Echt>,
+    pfad: &Path,
+    zeit: Zeitpunkt,
+    broker: &mut Testbroker,
+) -> io::Result<()> {
+    let rueck = Zeitpunkt::lies("2026-11-02T09:59:59Z").ok_or_else(|| io::Error::other("Zeit"))?;
+    let mut uhr = [zeit, zeit, rueck].into_iter();
+    assert!(matches!(
+        echtversand::versuche(vor, broker, || uhr.next()),
+        Err(Fehler::NichtGesendet(Brokerausfall::Unvollstaendig))
+    ));
+    assert_eq!(broker.aufrufe, 0);
+    assert!(
+        !depot_journal::bereichshalt::ist_bereichshalt(vor.daten, bereich.daten())
+            .map_err(io::Error::other)?
+    );
+    let j = Journal::oeffnen(pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    assert_eq!(
+        j.stand()
+            .auftrag(vor.auftrag.auftrag().kennung.nr())
+            .map(|l| (l.zustand, l.offen_stueck())),
+        Some((AuftragsZustand::Verworfen, 0))
+    );
+    Ok(())
+}
+
+#[test]
+fn frankfurter_tageswechsel_auch_im_sommer_und_winter() -> Result<(), &'static str> {
+    for (utc, tag) in [
+        ("2026-12-31T23:30:00Z", "2027-01-01"),
+        ("2026-03-28T22:30:00Z", "2026-03-28"),
+        ("2026-03-29T22:30:00Z", "2026-03-30"),
+        ("2026-10-24T22:30:00Z", "2026-10-25"),
+        ("2026-10-25T22:30:00Z", "2026-10-25"),
+    ] {
+        assert_eq!(
+            Zeitpunkt::lies(utc)
+                .and_then(Zeitpunkt::frankfurt_tag)
+                .ok_or("Tag")?
+                .to_string(),
+            tag
+        );
+    }
+    Ok(())
+}
+
+fn testbroker(zeit: Zeitpunkt, isin: Isin, limit: Cent) -> io::Result<Testbroker> {
+    let mut kontrakt = Contract::stock("TEST").build();
+    kontrakt.contract_id = 123;
+    kontrakt.currency.0 = "EUR".into();
+    Ok(Testbroker {
+        kontrakt,
+        client: None,
+        zeit,
+        aufrufe: 0,
+        gesendet: None,
+        preis: Preis::aus_cent(limit).ok_or_else(|| io::Error::other("Testkurs"))?,
+        stand: Kontoauszug {
+            bestand: BTreeMap::from([(isin, 4)]),
+            ..Kontoauszug::default()
+        },
+    })
 }
