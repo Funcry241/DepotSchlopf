@@ -14,7 +14,9 @@ use depot_kern::{BP_GANZ, Betroffen, Boerse, Datum, Herkunft, Isin, Preis, Zeitb
 use depot_sim::handelsvergleich::ist_quellen_schlusskurs;
 
 mod bezug;
+mod gegenprobe;
 mod gewicht;
+pub use gegenprobe::{Fehlervergleich, Gegenprobe, pruefe_spaeter};
 mod normierung;
 
 pub const HORIZONTE: [u8; 21] = [
@@ -202,6 +204,7 @@ pub struct Quellenstand {
     pub zurechenbar: usize,
     pub faellig: usize,
     pub aufgeloest: usize,
+    pub artmittel_millionstel: Option<u64>,
     pub gewicht_millionstel: Option<u64>,
     pub normierte_faelle: usize,
     pub median_bp: Option<u64>,
@@ -230,6 +233,7 @@ impl Quellenstand {
             zurechenbar: 0,
             faellig: 0,
             aufgeloest: 0,
+            artmittel_millionstel: None,
             gewicht_millionstel: None,
             normierte_faelle: 0,
             median_bp: None,

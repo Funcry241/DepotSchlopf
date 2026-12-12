@@ -248,6 +248,7 @@ struct Marktreaktionen {
     ohne_wert: usize,
     nicht_datierbar: usize,
     quellen: Vec<Quellenstand>,
+    gegenprobe: Option<depot_lage::ereignisfolge::Gegenprobe>,
 }
 
 /// Wie ein Beleg im verglichenen Abschnitt gegenüber dem vorigen Stand einzuordnen ist.
@@ -517,6 +518,31 @@ pub(crate) fn seite(
     antwort(200, crate::HTML, seite.as_bytes())
 }
 
+fn gegenprobe_html(html: &mut String, probe: Option<&depot_lage::ereignisfolge::Gegenprobe>) {
+    let Some(probe) = probe else {
+        html.push_str("<p>Für die zeitliche Gegenprobe fehlen ältere Beobachtungen.</p>");
+        return;
+    };
+    let _ = write!(
+        html,
+        "<details><summary>Hilft die Quelle bei der Schätzung der Stärke?</summary><p>Trainiert bis {}. Danach vergleichen wir auf denselben Fällen den mittleren absoluten Fehler für |z|. Kleiner ist besser. Die letzte Spalte zeigt den Vergleich ohne Quellenangabe. Kein Nachweis für Handelsgewinne.</p><table><thead><tr><th>Handelstage</th><th>Verglichen / normiert</th><th>Mit Quelle</th><th>Nur Ereignisart</th></tr></thead><tbody>",
+        zeit_text(probe.schnitt)
+    );
+    for f in &probe.fehler {
+        let fehler = |x: u128| format!("{},{:03}", x / 1_000_000, (x % 1_000_000) / 1000);
+        let (q, a) = f.mittel().map_or_else(
+            || ("offen".into(), "offen".into()),
+            |(q, a)| (fehler(q), fehler(a)),
+        );
+        let _ = write!(
+            html,
+            "<tr><th>+{}</th><td>{}/{}</td><td>{q}</td><td>{a}</td></tr>",
+            f.tage, f.paare, f.normiert
+        );
+    }
+    html.push_str("</tbody></table></details>");
+}
+
 fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen, Zeitpunkt)>) {
     html.push_str(
         "<section aria-labelledby=\"marktreaktionen-titel\"><h3 id=\"marktreaktionen-titel\">\
@@ -532,6 +558,7 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
             stand.ohne_wert,
             stand.nicht_datierbar,
         );
+        gegenprobe_html(html, stand.gegenprobe.as_ref());
         if stand.quellen.is_empty() {
             html.push_str("<p>Im Papierjournal fehlen bisher Ereignisse mit Wertbezug.</p>");
         } else {
@@ -1038,6 +1065,9 @@ impl Vergleichsergebnis {
                 ohne_wert: bericht.ohne_wert,
                 nicht_datierbar: bericht.nicht_datierbar,
                 quellen: bericht.quellenvergleich(jetzt),
+                gegenprobe: depot_lage::ereignisfolge::pruefe_spaeter(
+                    stand, &werte, jetzt, &bericht, schritt,
+                )?,
             },
         })
     }
@@ -1425,6 +1455,7 @@ mod tests {
         let stand = Marktreaktionen {
             ohne_wert: 2,
             nicht_datierbar: 1,
+            gegenprobe: None,
             quellen: vec![Quellenstand {
                 handelstage: 5,
                 quelle: "<Quelle>".into(),
@@ -1433,6 +1464,7 @@ mod tests {
                 zurechenbar: 5,
                 faellig: 8,
                 aufgeloest: 6,
+                artmittel_millionstel: None,
                 gewicht_millionstel: Some(1_420_000),
                 normierte_faelle: 3,
                 median_bp: Some(203),

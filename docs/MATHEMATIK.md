@@ -117,3 +117,9 @@ Je Ereignisart bilden die Quellen die Untergruppen. Auf der oberen Stufe bilden 
 - Schätzung = (n_i u Mittel_i + v Ziel) / (n_i u + v)
 
 Bei u = 0 gilt das Ziel. Das Ziel der oberen Stufe ist das Gesamtmittel, das der unteren das geschätzte Mittel der Ereignisart. Ist die obere Stufe mangels Vergleich nicht schätzbar, dient das beobachtete Artmittel als Ziel. Mit weniger als zwei Quellen, N ≤ k oder ohne eigene gewichtete Beobachtung bleibt der Quellenwert offen. Alle Divisionen runden ab. Überläufe ergeben keinen eigenen Schätzwert. Das Verfahren ist deskriptiv und liefert keine Konfidenzintervalle.
+
+### Zeitliche Gegenprobe
+
+Die historische Auswertung verwendet als Trennzeit das Frankfurter Tagesende 60 Kalendertage vor dem Bericht. Sie berechnet die damalige Tabelle mit dem damaligen Abrufstand erneut. Erst später abgerufene und verankerte Ereignisse bilden die Prüfmenge. Je Horizont vergleichen wir auf identischen Fällen den mittleren absoluten Fehler der geschätzten Stärke mit dem Fehler des zeitgewichteten Mittels der Ereignisart. Beide Werte verwenden die gleiche Einheit wie |z|. Die Abdeckung zeigt, für wie viele normierte Prüfereignisse beide Schätzungen verfügbar waren.
+
+Die rollierenden Prüfzeiträume überschneiden sich. Eine bessere Schätzung der Stärke belegt weder eine bessere Sortierung noch einen Nettogewinn. Keine automatische Übernahme in die Belegauswahl.

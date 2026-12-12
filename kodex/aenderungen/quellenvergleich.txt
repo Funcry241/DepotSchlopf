@@ -3,6 +3,7 @@ zweck: Marktreaktionen je Nachrichtenquelle und Ereignisart nach einem, fünf un
 pfade:
 crates/depot_dienst/src/neuroschlopf.rs
 crates/depot_lage/src/ereignisfolge.rs
+crates/depot_lage/src/ereignisfolge/gegenprobe.rs
 crates/depot_lage/src/ereignisfolge/gewicht.rs
 crates/depot_lage/tests/ereignisfolge.rs
 docs/MATHEMATIK.md

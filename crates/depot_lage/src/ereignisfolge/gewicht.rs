@@ -136,6 +136,7 @@ pub(super) fn schaetze(zeilen: &mut [(Quellenstand, Option<Probe>)]) {
             Some(m) => alle.mittel().and_then(|gesamt| m.schaetze(*art, gesamt)),
             None => art.mittel(),
         };
+        q.artmittel_millionstel = art.mittel().and_then(|x| u64::try_from(x).ok());
         q.gewicht_millionstel = ziel
             .and_then(|z| modell.schaetze(probe, z))
             .and_then(|x| u64::try_from(x).ok());
