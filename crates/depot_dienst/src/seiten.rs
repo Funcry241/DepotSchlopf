@@ -2999,7 +2999,7 @@ pub(crate) fn update_aktionen(
     if let Some((true, text)) = &z.programm_meldung {
         let _ = write!(
             s,
-            "<p class=\"offen\">Hinweis zum Neustart: {}</p>",
+            "<p class=\"halt\">Hinweis zum Neustart: {}</p>",
             maskiere(text)
         );
     }
@@ -3053,11 +3053,7 @@ pub(crate) fn update_aktionen(
         maskiere(version)
     );
     if let Some((false, text)) = &z.programm_meldung {
-        let _ = write!(
-            s,
-            "<p id=\"programmstand\">Start nach einem Neustart: {}</p>",
-            maskiere(text)
-        );
+        let _ = write!(s, "<p id=\"programmstand\">{}</p>", maskiere(text));
     }
     s.push_str("<p>Der Dienst prüft die Version aus <code>main</code> in einem eigenen Ordner. Deine Sicherung liegt unter <code>daten/sicherung</code>. Falls der Dienst mit der neuen Version nicht startet, kehrt er zum alten Stand zurück.</p></details>");
     s
@@ -3121,25 +3117,49 @@ pub(crate) fn zeige_update_angebot(
     freigabe: crate::update_angebot::Freigabe,
 ) {
     use crate::update_angebot::Freigabe;
+    let version = crate::rueckfall::kurz(&angebot.neu);
+    let _ = write!(
+        s,
+        "<p class=\"leise\">Neue Version <strong>{}</strong>",
+        maskiere(version)
+    );
+    if let Some(datum) = angebot.datum {
+        let _ = write!(s, " vom {}", datum_text(datum));
+    }
+    let anzahl = angebot.titel.lines().count();
+    match anzahl {
+        0 => {}
+        1 => s.push_str(" · 1 Änderung"),
+        n => {
+            let _ = write!(s, " · {n} Änderungen");
+        }
+    }
+    s.push_str("</p>");
     if let Some(abdruck) = &angebot.abdruck
         && freigabe != Freigabe::Erteilt
     {
         match freigabe {
-            Freigabe::Wartet => s.push_str("<p class=\"kopf offen\">Bitte entscheide im Windows-Dialog.</p><p>Das Freigabefenster ist auf dem Windows-Desktop geöffnet.</p>"),
+            Freigabe::Wartet => {
+                s.push_str("<p class=\"kopf offen\">Entscheide im geöffneten Windows-Dialog.</p>");
+            }
             Freigabe::Offen | Freigabe::Fehler => {
                 if freigabe == Freigabe::Fehler {
                     s.push_str("<p class=\"kopf halt\" role=\"status\">Die Paketfreigabe ist fehlgeschlagen.</p>");
                 } else {
                     s.push_str("<p class=\"kopf offen\">Eine neue Version ist verfügbar.</p>");
                 }
-                let _ = write!(s,
+                let _ = write!(
+                    s,
                     "<p>Prüfe die geänderten Softwarepakete im Windows-Dialog. Die Installation bestätigst du danach separat.</p>\
                      <form method=\"post\" action=\"/update-freigabe\">\
                      <input type=\"hidden\" name=\"t\" value=\"{}\">\
                      <input type=\"hidden\" name=\"sha\" value=\"{}\">\
                      <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
                      <button class=\"primaer\" type=\"submit\">Softwarepakete prüfen und freigeben</button></form>",
-                    maskiere(token), maskiere(&angebot.neu), maskiere(abdruck));
+                    maskiere(token),
+                    maskiere(&angebot.neu),
+                    maskiere(abdruck)
+                );
             }
             Freigabe::Erteilt => {}
         }
@@ -3157,20 +3177,21 @@ pub(crate) fn zeige_update_angebot(
             bestaetigungslink(Art::Update, "Update installieren", Some(&angebot.neu), true)
         );
     }
+    if anzahl > 0 {
+        s.push_str("<details><summary>Was ist neu?</summary><ul>");
+        for titel in angebot.titel.lines() {
+            let _ = write!(s, "<li>{}</li>", maskiere(titel));
+        }
+        s.push_str("</ul></details>");
+    }
     if angebot.abdruck.is_some() {
         let _ = write!(
             s,
             "<details><summary>Geänderte Softwarepakete ansehen</summary>\
             <button type=\"button\" data-protokoll-kopieren>Text kopieren</button>\
             <span role=\"status\"></span><pre class=\"konsole\" tabindex=\"0\">{}</pre></details>",
-            maskiere(&angebot.text)
+            maskiere(&angebot.pakete)
         );
-    } else if !angebot.text.trim().is_empty() {
-        s.push_str("<details><summary>Was ist neu?</summary><ul>");
-        for titel in angebot.text.lines().take(30) {
-            let _ = write!(s, "<li>{}</li>", maskiere(titel));
-        }
-        s.push_str("</ul></details>");
     }
 }
 

@@ -10,7 +10,9 @@ pub(crate) struct Angebot {
     pub alt: String,
     pub neu: String,
     pub abdruck: Option<String>,
-    pub text: String,
+    pub datum: Option<depot_kern::Datum>,
+    pub titel: String,
+    pub pakete: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,11 +43,30 @@ impl Angebot {
             a if a.len() == 64 && ist_commit(a) && !text.trim().is_empty() => Some(a.into()),
             _ => return None,
         };
+        // Ältere Angebote enthalten entweder nur Titel oder den gesamten Dialogtext.
+        let (datum, titel, pakete) = if let Some(rest) = text.strip_prefix("vorschau-v1;") {
+            let (tag, inhalt) = rest.split_once('\n')?;
+            let (titel, pakete) = inhalt.split_once("\n\n")?;
+            if abdruck.is_some() && pakete.trim().is_empty() {
+                return None;
+            }
+            (depot_kern::Datum::lies(tag), titel, pakete)
+        } else if abdruck.is_some() {
+            let titel = text
+                .split_once("\nÄnderungen:\n")
+                .and_then(|(_, t)| t.split_once("\n\nNeue oder geänderte Paketversionen"))
+                .map_or("", |(titel, _)| titel);
+            (None, titel, text)
+        } else {
+            (None, text, "")
+        };
         Some(Self {
             alt: alt.into(),
             neu: neu.into(),
             abdruck,
-            text: text.into(),
+            datum,
+            titel: titel.into(),
+            pakete: pakete.into(),
         })
     }
 

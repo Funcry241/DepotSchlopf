@@ -163,17 +163,11 @@ fn starter_fuer(
 ) {
     match h {
         Herkunft::Stand => match programmstand::startklar(wurzel) {
-            Ok(s) => (
-                programmstand::starter(&s),
-                (
-                    false,
-                    format!(
-                        "Gestartet aus dem geprüften Programmstand (Quellbaum {}) ohne Cargo. Kurse, Termine und Papiertag laufen ohne Cargo; nur das Update braucht es.",
-                        s.kurz()
-                    ),
-                ),
-                programmstand::commit_fuer_baum(wurzel, &s.baum),
-            ),
+            Ok(s) => {
+                let version = programmstand::commit_fuer_baum(wurzel, &s.baum);
+                let meldung = programmstand::neustart_meldung(wurzel, version.as_deref(), &s.baum);
+                (programmstand::starter(&s), meldung, version)
+            }
             Err(e) => (
                 cargo_starter(),
                 (true, format!("Programmstand nicht verwendbar ({e}); Aufträge über Cargo.")),
@@ -217,13 +211,7 @@ fn sichern(d: &Arc<Dienst>, baum: String) {
             ),
             None => (true, "Ort des Programms unbekannt; nicht gesichert.".into()),
             Some(von) => match programmstand::sichere(&d.wurzel, &baum, &von) {
-                Ok(s) => (
-                    false,
-                    format!(
-                        "Quellbaum {} gesichert. Der nächste Start, auch nach einem Windows-Neustart, braucht kein Cargo.",
-                        s.kurz()
-                    ),
-                ),
+                Ok(s) => programmstand::neustart_meldung(&d.wurzel, d.version.as_deref(), &s.baum),
                 Err(e) => (
                     true,
                     format!(

@@ -114,6 +114,7 @@ fn vorbedingungen(wurzel: &Path) -> Result<(), String> {
 struct Kandidat {
     alt: String,
     neu: String,
+    datum: String,
     staende: Vec<String>,
 }
 
@@ -145,15 +146,34 @@ fn hole(wurzel: &Path) -> Result<Option<Kandidat>, String> {
         wurzel,
         &[
             "log",
-            "--oneline",
+            "--topo-order",
+            "--format=%cs%x09%s",
+            "--no-show-signature",
             "--no-decorate",
             &format!("{alt}..{neu}"),
         ],
     )?;
+    // Mit topologischer Reihenfolge ist der erste Eintrag das Ziel, auch bei Uhrversatz.
+    let datum = liste
+        .split_ascii_whitespace()
+        .next()
+        .ok_or("Commit-Datum fehlt")?
+        .to_owned();
     Ok(Some(Kandidat {
+        datum,
         alt,
         neu,
-        staende: liste.lines().map(str::to_string).collect(),
+        staende: liste
+            .lines()
+            .map(|zeile| {
+                zeile
+                    .split_once('\t')
+                    .map(|(_, titel)| titel.trim())
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or("Ohne Titel")
+                    .to_owned()
+            })
+            .collect(),
     }))
 }
 
@@ -281,44 +301,70 @@ fn pruefe_manifest(wurzel: &Path, commit: &str, pfad: &str) -> Result<(), String
 struct LockAenderung {
     abdruck: String,
     pakete: Vec<(String, String)>,
+    bezuege: Vec<String>,
 }
 
 fn lock_aenderung(wurzel: &Path, k: &Kandidat) -> Result<Option<LockAenderung>, String> {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
-    fn pakete(roh: &[u8]) -> Result<BTreeSet<(String, String, String)>, String> {
+    #[derive(Default)]
+    struct Lock {
+        pakete: BTreeSet<(String, String, String)>,
+        bezuege: BTreeSet<(String, String)>,
+    }
+    fn pakete(roh: &[u8]) -> Result<Lock, String> {
         use depot_kodex::toml::{self, Wert};
         let text = std::str::from_utf8(roh).map_err(|e| e.to_string())?;
         let lock = toml::lies(text)?;
         let Some(Wert::Liste(pakete)) = lock.feld("package") else {
             return Err("Cargo.lock: Paketliste fehlt".into());
         };
-        pakete
-            .iter()
-            .map(|paket| {
-                let name = paket
-                    .feld("name")
-                    .and_then(Wert::text)
-                    .ok_or("Paketname fehlt")?;
-                let version = paket
-                    .feld("version")
-                    .and_then(Wert::text)
-                    .ok_or("Paketversion fehlt")?;
-                let quelle = paket
-                    .feld("source")
-                    .and_then(Wert::text)
-                    .unwrap_or_default();
-                let pruefsumme = paket
-                    .feld("checksum")
-                    .and_then(Wert::text)
-                    .unwrap_or_default();
-                Ok((
-                    format!("{name} {version}"),
-                    quelle.to_string(),
-                    pruefsumme.to_string(),
-                ))
+        let mut stand = Lock::default();
+        let mut eindeutig = BTreeMap::new();
+        for paket in pakete {
+            let name = paket
+                .feld("name")
+                .and_then(Wert::text)
+                .ok_or("Paketname fehlt")?;
+            let version = paket
+                .feld("version")
+                .and_then(Wert::text)
+                .ok_or("Paketversion fehlt")?;
+            let quelle = paket
+                .feld("source")
+                .and_then(Wert::text)
+                .unwrap_or_default();
+            let pruefsumme = paket
+                .feld("checksum")
+                .and_then(Wert::text)
+                .unwrap_or_default();
+            let id = format!("{name} {version}");
+            eindeutig
+                .entry(name)
+                .and_modify(|ziel| *ziel = None)
+                .or_insert(Some(id.clone()));
+            if let Some(Wert::Liste(liste)) = paket.feld("dependencies") {
+                for ziel in liste.iter().filter_map(Wert::text) {
+                    stand.bezuege.insert((id.clone(), ziel.to_owned()));
+                }
+            }
+            stand
+                .pakete
+                .insert((id, quelle.to_string(), pruefsumme.to_string()));
+        }
+        // Cargo ergänzt die Version im Bezug erst bei Namensgleichheit.
+        stand.bezuege = stand
+            .bezuege
+            .into_iter()
+            .map(|(von, ziel)| {
+                let ziel = eindeutig
+                    .get(ziel.as_str())
+                    .and_then(Clone::clone)
+                    .unwrap_or(ziel);
+                (von, ziel)
             })
-            .collect()
+            .collect();
+        Ok(stand)
     }
 
     let alt = abbild::git_roh(wurzel, &["show", &format!("{}:Cargo.lock", k.alt)])?;
@@ -330,8 +376,14 @@ fn lock_aenderung(wurzel: &Path, k: &Kandidat) -> Result<Option<LockAenderung>, 
     let neu_pakete = pakete(&neu)?;
     Ok(Some(LockAenderung {
         abdruck: depot_kodex::festschreibung::sha_bytes(&neu),
+        bezuege: neu_pakete
+            .bezuege
+            .difference(&alt_pakete.bezuege)
+            .map(|(von, ziel)| format!("{von} verwendet jetzt {ziel}."))
+            .collect(),
         pakete: neu_pakete
-            .difference(&alt_pakete)
+            .pakete
+            .difference(&alt_pakete.pakete)
             .map(|(name, quelle, _)| (name.clone(), quelle.clone()))
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -343,10 +395,9 @@ impl LockAenderung {
     fn freigabetext(&self, k: &Kandidat) -> String {
         use std::fmt::Write as _;
         let mut text = format!(
-            "DepotSchlopf möchte ein Update einspielen. Beim Bauen können die unten genannten Rust-Pakete heruntergeladen werden und auf meinem Rechner laufen.\n\n             Stand: {}\nSHA-256 von Cargo.lock: {}\n\nÄnderungen:\n{}\n\nNeue oder geänderte Paketversionen ({}):\n",
+            "DepotSchlopf möchte ein Update einspielen. Beim Bauen können die unten genannten Rust-Pakete heruntergeladen werden und auf meinem Rechner laufen.\n\n             Stand: {}\nSHA-256 von Cargo.lock: {}\n\nNeue oder geänderte Paketversionen ({}):\n",
             k.neu,
             self.abdruck,
-            k.staende.join("\n"),
             self.pakete.len(),
         );
         for (name, quelle) in &self.pakete {
@@ -356,6 +407,12 @@ impl LockAenderung {
                 sonst => sonst,
             };
             let _ = writeln!(text, "- {name} ({quelle})");
+        }
+        if self.pakete.is_empty() {
+            text.push_str("Keine neue oder geänderte Paketversion.\n");
+        }
+        for bezug in &self.bezuege {
+            let _ = writeln!(text, "{bezug}");
         }
         text.push_str(
             "\nJa: Ich gebe die Abhängigkeiten für genau diesen Stand frei. Anschließend kann ich das Update einspielen.\n             Nein: Der bisherige Stand läuft weiter. Das Angebot bleibt verfügbar.\n             Es gibt keine Frist.\n",
@@ -383,9 +440,13 @@ fn vermerke_angebot(wurzel: &Path, k: Option<&Kandidat>) -> Result<(), String> {
     };
     let a = lock_aenderung(wurzel, k)?;
     let abdruck = a.as_ref().map_or("-", |a| a.abdruck.as_str());
-    let text = a
-        .as_ref()
-        .map_or_else(|| k.staende.join("\n"), |a| a.freigabetext(k));
+    let pakete = a.as_ref().map_or_else(String::new, |a| a.freigabetext(k));
+    // Die erste Zeile bindet weiterhin die Freigabe. Nur der Anzeigetext erhält eine Vorschau.
+    let text = format!(
+        "vorschau-v1;{}\n{}\n\n{pakete}",
+        k.datum,
+        k.staende.join("\n")
+    );
     schreibe_update_datei(
         &pfad,
         &format!("update-angebot-v1;{};{};{abdruck}\n{text}", k.alt, k.neu),
@@ -478,6 +539,7 @@ fn freigabe_starten(wurzel: &Path, alt: &str, neu: &str, abdruck: &str) -> Resul
     let k = Kandidat {
         alt: alt.into(),
         neu: neu.into(),
+        datum: String::new(),
         staende: Vec::new(),
     };
     let a = lock_aenderung(wurzel, &k)?
@@ -937,6 +999,7 @@ mod tests {
             Kandidat {
                 alt,
                 neu,
+                datum: String::new(),
                 staende: Vec::new(),
             },
         ))
@@ -1006,6 +1069,7 @@ mod tests {
             Kandidat {
                 alt,
                 neu,
+                datum: String::new(),
                 staende: Vec::new(),
             },
         ))
@@ -1085,6 +1149,28 @@ mod tests {
     }
 
     #[test]
+    fn angebot_erkennt_neuen_bezug_auf_vorhandenes_paket() -> Result<(), String> {
+        let (a, mut k) = lock_stand(LOCK_NEU)?;
+        k.alt = k.neu;
+        fs::write(
+            a.andere.join("Cargo.lock"),
+            format!("{LOCK}dependencies = [\"foo\"]\n{LOCK_NEU}"),
+        )
+        .map_err(|e| e.to_string())?;
+        g(&a.andere, &["commit", "-qam", "Bezug"])?;
+        k.neu = g(&a.andere, &["rev-parse", "HEAD"])?;
+        let diff = lock_aenderung(&a.andere, &k)?.ok_or("Änderung fehlt")?;
+        assert!(diff.pakete.is_empty());
+        assert_eq!(diff.bezuege, ["bestand 1.0.0 verwendet jetzt foo 1.2.3."]);
+        assert!(
+            diff.freigabetext(&k)
+                .contains("Keine neue oder geänderte Paketversion")
+        );
+        assert!(pruefe_lock(&a.andere, &k).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn angebot_enthaelt_alle_paketversionen_und_quellen() -> Result<(), String> {
         let mut pakete = String::new();
         for n in 0..60 {
@@ -1127,6 +1213,7 @@ mod tests {
             let k = Kandidat {
                 alt: alt.clone(),
                 neu: g(&a.andere, &["rev-parse", "HEAD"])?,
+                datum: String::new(),
                 staende: Vec::new(),
             };
             let fehler = pruefe_kopie(&a.andere, &k)
@@ -1261,6 +1348,9 @@ mod tests {
             (k.alt.as_str(), k.neu.as_str(), k.staende.len()),
             (alt.as_str(), neu.as_str(), 1)
         );
+        let datum = g(&a.projekt, &["show", "-s", "--format=%cs", &neu])?;
+        assert_eq!(k.datum, datum);
+        assert_eq!(k.staende, ["zwei"]);
         for option in ["pruefen", "prüfen"] {
             assert_eq!(lauf(&a.projekt, &[option.into()]), ExitCode::SUCCESS);
             assert_eq!(g(&a.projekt, &["rev-parse", "HEAD"])?, alt);

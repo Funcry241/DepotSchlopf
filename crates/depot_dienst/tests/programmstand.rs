@@ -94,11 +94,22 @@ fn nur_ein_gepruefter_sauberer_stand_wird_gesichert() -> Result<(), String> {
     let commit = git(&wurzel, &["rev-parse", "HEAD"])?;
     assert_eq!(
         programmstand::commit_fuer_baum(&wurzel, &s.baum),
-        Some(commit)
+        Some(commit.clone())
     );
+    let meldung = |baum: &str| programmstand::neustart_meldung(&wurzel, Some(&commit), baum);
+    assert_eq!(
+        meldung(&s.baum),
+        (false, "Beim Neustart läuft dieselbe Version.".into())
+    );
+    assert!(programmstand::neustart_meldung(&wurzel, None, &s.baum).0);
     fs::write(wurzel.join("a.txt"), "zwei\n").map_err(|e| e.to_string())?;
     git(&wurzel, &["commit", "-q", "-am", "zwei"])?;
     assert!(programmstand::commit_fuer_baum(&wurzel, &s.baum).is_none());
+    assert!(!meldung(&s.baum).0);
+    let anderer = sauberer_baum(&wurzel)?;
+    let (warnung, text) = meldung(&anderer);
+    assert!(warnung && text.contains(rueckfall::kurz(&commit)));
+    assert!(!text.contains(rueckfall::kurz(&anderer)));
 
     Ok(())
 }
