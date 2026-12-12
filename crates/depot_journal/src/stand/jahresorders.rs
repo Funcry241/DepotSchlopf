@@ -2,6 +2,7 @@ use depot_kern::{Datum, TopfId, Zeitpunkt};
 use depot_regelwerk::{Anlass, Richtung};
 
 use crate::jahresrahmen::Jahresrahmen;
+use crate::ki_einstellungen::KiKontobereich;
 use crate::{AuftragsZustand, Stand};
 
 fn schutzverkauf(richtung: Richtung, anlass: Anlass) -> bool {
@@ -20,13 +21,22 @@ impl Stand {
         tag: Datum,
         rahmen: Jahresrahmen,
     ) -> Option<u64> {
-        if !self.hat_ibkr_papier_start() {
-            return None;
-        }
-        let erstkauf = self.ausfuehrungsfolge.iter().find_map(|&(auftrag, _)| {
+        self.hat_ibkr_papier_start().then(|| {
+            rahmen
+                .orders
+                .saturating_sub(self.langfrist_orders_belegt(tag))
+        })
+    }
+
+    fn langfrist_erstkauf(&self) -> Option<u64> {
+        self.ausfuehrungsfolge.iter().find_map(|&(auftrag, _)| {
             let beleg = &self.auftraege.get(auftrag)?.beleg;
             (beleg.topf == TopfId::A && beleg.richtung == Richtung::Kauf).then_some(beleg.nr)
-        });
+        })
+    }
+
+    fn langfrist_orders_belegt(&self, tag: Datum) -> u64 {
+        let erstkauf = self.langfrist_erstkauf();
         let belegt = self
             .auftraege
             .iter()
@@ -49,31 +59,46 @@ impl Stand {
                         .is_none_or(|jahr| jahr == tag.jahr())
             })
             .count();
-        Some(
-            rahmen
-                .orders
-                .saturating_sub(u64::try_from(belegt).unwrap_or(u64::MAX)),
-        )
+        u64::try_from(belegt).unwrap_or(u64::MAX)
     }
 
+    /// Die anrechenbare Zahl nach dem Auftrag. Erstkauf und Schutzverkauf
+    /// belasten den Jahresrahmen nicht.
     pub(crate) fn pruefe_langfrist_orderzahl(
         &self,
+        bereich: KiKontobereich,
         richtung: Richtung,
         anlass: Anlass,
         tag: Datum,
         rahmen: Jahresrahmen,
-    ) -> Result<(), String> {
+    ) -> Result<Option<u64>, String> {
         if schutzverkauf(richtung, anlass) {
-            return Ok(());
+            return Ok(None);
         }
-        match self.langfrist_orders_rest_mit_rahmen(tag, rahmen) {
-            Some(0) => Err(format!(
+        let profil_belegt = match bereich {
+            KiKontobereich::Papier => self.hat_ibkr_papier_start(),
+            KiKontobereich::Echt => self.startgeld_je_topf(TopfId::A).is_some(),
+        };
+        if !profil_belegt {
+            return Err("Jahresorderrahmen: IBKR-Langfristprofil nicht belegt".into());
+        }
+        if bereich == KiKontobereich::Echt
+            && richtung == Richtung::Kauf
+            && self.langfrist_erstkauf().is_none()
+            && !self
+                .offene_auftraege()
+                .any(|lage| lage.beleg.topf == TopfId::A && lage.beleg.richtung == Richtung::Kauf)
+        {
+            return Ok(None);
+        }
+        let belegt = self.langfrist_orders_belegt(tag);
+        if belegt >= rahmen.orders {
+            return Err(format!(
                 "Orderlimit für {} erreicht. Schutzverkäufe bleiben möglich.",
                 tag.jahr()
-            )),
-            Some(_) => Ok(()),
-            None => Err("Jahresorderrahmen: IBKR-Langfristprofil nicht belegt".into()),
+            ));
         }
+        Ok(Some(belegt.saturating_add(1)))
     }
 }
 
@@ -107,7 +132,13 @@ mod tests {
         assert_eq!(stand.langfrist_orders_rest(tag), Some(24));
 
         for nr in 2..=25 {
-            stand.pruefe_langfrist_orderzahl(Richtung::Kauf, Anlass::Umschichtung, tag, rahmen)?;
+            stand.pruefe_langfrist_orderzahl(
+                KiKontobereich::Papier,
+                Richtung::Kauf,
+                Anlass::Umschichtung,
+                tag,
+                rahmen,
+            )?;
             stand.belege_auftrag(&format!(
                 "{nr};A;DE0007164600;Kauf;1;10000;Umschichtung;handelsbudget=2026:218"
             ))?;
@@ -120,16 +151,34 @@ mod tests {
         assert_eq!(stand.handelsbudget_rest(TopfId::A, tag), 4_000);
         assert!(
             stand
-                .pruefe_langfrist_orderzahl(Richtung::Kauf, Anlass::Umschichtung, tag, rahmen)
+                .pruefe_langfrist_orderzahl(
+                    KiKontobereich::Papier,
+                    Richtung::Kauf,
+                    Anlass::Umschichtung,
+                    tag,
+                    rahmen
+                )
                 .is_err()
         );
         assert!(
             stand
-                .pruefe_langfrist_orderzahl(Richtung::Verkauf, Anlass::Umschichtung, tag, rahmen)
+                .pruefe_langfrist_orderzahl(
+                    KiKontobereich::Papier,
+                    Richtung::Verkauf,
+                    Anlass::Umschichtung,
+                    tag,
+                    rahmen
+                )
                 .is_err()
         );
 
-        stand.pruefe_langfrist_orderzahl(Richtung::Verkauf, Anlass::Notbremse, tag, rahmen)?;
+        stand.pruefe_langfrist_orderzahl(
+            KiKontobereich::Papier,
+            Richtung::Verkauf,
+            Anlass::Notbremse,
+            tag,
+            rahmen,
+        )?;
 
         let erhoeht = Jahresrahmen {
             orders: 300,
@@ -139,7 +188,13 @@ mod tests {
             stand.langfrist_orders_rest_mit_rahmen(tag, erhoeht),
             Some(276)
         );
-        stand.pruefe_langfrist_orderzahl(Richtung::Kauf, Anlass::Umschichtung, tag, erhoeht)?;
+        stand.pruefe_langfrist_orderzahl(
+            KiKontobereich::Papier,
+            Richtung::Kauf,
+            Anlass::Umschichtung,
+            tag,
+            erhoeht,
+        )?;
         let topf = stand.toepfe.get_mut(&TopfId::A).ok_or("Langfristtopf")?;
         topf.setze_bestand(Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?, 1);
         stand
@@ -147,6 +202,81 @@ mod tests {
         assert_eq!(stand.langfrist_orders_rest(tag), Some(0));
         assert_eq!(stand.langfrist_orders_rest(folgejahr), Some(24));
         assert_eq!(Stand::default().langfrist_orders_rest(tag), None);
+        Ok(())
+    }
+
+    #[test]
+    fn echt_erster_ausgefuehrter_kauf_und_schutzverkauf_belasten_den_rahmen_nicht()
+    -> Result<(), String> {
+        let mut stand = Stand::im_format(FORMAT);
+        let topf = depot_kern::Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?;
+        stand.belege_topf(topf)?;
+        let tag = Datum::lies("2026-12-30").ok_or("Datum")?;
+        let rahmen = Jahresrahmen {
+            orders: 1,
+            ..Jahresrahmen::profil()
+        };
+        let echt = KiKontobereich::Echt;
+        let kauf = Richtung::Kauf;
+        let anlass = Anlass::Umschichtung;
+
+        assert_eq!(
+            stand.pruefe_langfrist_orderzahl(echt, kauf, anlass, tag, rahmen)?,
+            None
+        );
+        stand.belege_auftrag("1;A;DE0007164600;Kauf;1;10000;Umschichtung")?;
+        stand.melde(1, &Meldung::Gesendet, None)?;
+        stand.melde(1, &Meldung::NichtGesendet, None)?;
+        assert_eq!(
+            stand.pruefe_langfrist_orderzahl(echt, kauf, anlass, tag, rahmen)?,
+            None
+        );
+
+        stand.belege_auftrag("2;A;DE0007164600;Kauf;1;10000;Umschichtung")?;
+        stand.melde(2, &Meldung::Gesendet, None)?;
+        stand.melde(2, &Meldung::Angenommen, None)?;
+        stand.melde(
+            2,
+            &Meldung::Ausfuehrung(Ausfuehrung {
+                stueck: 1,
+                kurs: Cent(10_000),
+                gebuehr: Cent::NULL,
+                kurszeit: None,
+            }),
+            None,
+        )?;
+        assert_eq!(
+            stand.pruefe_langfrist_orderzahl(echt, kauf, anlass, tag, rahmen)?,
+            Some(1)
+        );
+
+        stand.belege_auftrag("3;A;DE0007164600;Kauf;1;10000;Umschichtung")?;
+        stand.melde(3, &Meldung::Gesendet, None)?;
+        stand.melde(3, &Meldung::Angenommen, None)?;
+        stand.melde(3, &Meldung::Storniert, None)?;
+        assert!(
+            stand
+                .pruefe_langfrist_orderzahl(echt, kauf, anlass, tag, rahmen)
+                .is_err()
+        );
+        assert_eq!(
+            stand.pruefe_langfrist_orderzahl(
+                echt,
+                Richtung::Verkauf,
+                Anlass::Notbremse,
+                tag,
+                rahmen
+            )?,
+            None
+        );
+        let erhoeht = Jahresrahmen {
+            orders: 2,
+            ..rahmen
+        };
+        assert_eq!(
+            stand.pruefe_langfrist_orderzahl(echt, kauf, anlass, tag, erhoeht)?,
+            Some(2)
+        );
         Ok(())
     }
 

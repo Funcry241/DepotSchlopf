@@ -464,7 +464,7 @@ impl Journal {
     /// `Abgelehnt`, wenn der Schritt nach der Zustandsmaschine unzulaessig ist oder die
     /// Ausfuehrung Limit, Menge oder Deckung verletzt. Sonst wie `anhaengen`.
     pub fn melde(&mut self, nr: u64, meldung: &Meldung) -> Result<(), JournalFehler> {
-        if self.echtversand_absicht(nr).is_some() {
+        if *meldung == Meldung::NichtGesendet || self.echtversand_absicht(nr).is_some() {
             return Err(JournalFehler::Abgelehnt(
                 "Echtgeldauftrag braucht einen kontogebundenen Brokerabgleich.".into(),
             ));

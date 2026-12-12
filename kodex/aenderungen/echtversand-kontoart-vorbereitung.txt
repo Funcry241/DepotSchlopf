@@ -28,6 +28,7 @@ crates/depot_dienst/src/werkbank.rs
 crates/depot_dienst/tests/dienst/bereichshalt.rs
 crates/depot_dienst/tests/dienst/live.rs
 crates/depot_journal/Cargo.toml
+crates/depot_journal/src/auftrag.rs
 crates/depot_journal/src/bereich.rs
 crates/depot_journal/src/bereich/gatewaybeleg.rs
 crates/depot_journal/src/bereichshalt.rs
@@ -42,9 +43,12 @@ crates/depot_journal/src/freigaben/schluesselregister/tests.rs
 crates/depot_journal/src/freigaben/webauthn.rs
 crates/depot_journal/src/freigaben/webauthn/tests.rs
 crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/src/jahresrahmen.rs
 crates/depot_journal/src/konto.rs
 crates/depot_journal/src/lib.rs
+crates/depot_journal/src/papierkauf.rs
 crates/depot_journal/src/stand.rs
+crates/depot_journal/src/stand/jahresorders.rs
 crates/depot_journal/tests/bereich.rs
 crates/depot_journal/tests/konto.rs
 crates/depot_sammler/src/ibkr/identitaet.rs

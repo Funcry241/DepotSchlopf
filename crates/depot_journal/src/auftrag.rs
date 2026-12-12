@@ -81,6 +81,7 @@ pub enum Meldung {
     Storniert,
     Verfallen,
     Verworfen,
+    NichtGesendet,
 }
 
 impl Meldung {
@@ -94,6 +95,7 @@ impl Meldung {
             Meldung::Storniert => "storniert",
             Meldung::Verfallen => "verfallen",
             Meldung::Verworfen => "verworfen",
+            Meldung::NichtGesendet => "nicht-gesendet",
         }
     }
 }
@@ -158,6 +160,11 @@ impl AuftragsLage {
                 Z::Gesendet
             }
             (Z::Reserviert, Meldung::Verworfen) => Z::Verworfen,
+            (Z::Gesendet, Meldung::NichtGesendet) => {
+                neu.versand = None;
+                neu.frist = None;
+                Z::Verworfen
+            }
             (Z::Gesendet, Meldung::Unbekannt) => Z::Unbekannt,
             (Z::Gesendet | Z::Unbekannt, Meldung::Angenommen) => Z::Angenommen,
             (Z::Gesendet | Z::Unbekannt, Meldung::Abgelehnt) => Z::Abgelehnt,
@@ -250,6 +257,7 @@ pub(crate) fn lies_meldung(inhalt: &str) -> Option<(u64, Meldung)> {
                 Meldung::Storniert,
                 Meldung::Verfallen,
                 Meldung::Verworfen,
+                Meldung::NichtGesendet,
             ]
             .into_iter()
             .find(|m| m.name() == *name)?;

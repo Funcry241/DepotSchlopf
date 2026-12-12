@@ -29,7 +29,7 @@ use depot_regelwerk::{GenehmigterAuftrag, Kennungsvergabe};
 use sha2::{Digest, Sha256};
 
 use crate::auftrag::{Meldung, meldung_text};
-use crate::jahresrahmen::{JahresrahmenAenderung, KEIN_BELEG};
+use crate::jahresrahmen::{JahresrahmenAenderung, KEIN_BELEG, rahmen_laden};
 use crate::kasse::{
     AufrufErlaubnis, bereichsbeleg, grenzabdruck_fuer_auswahl, grenzabdruck_fuer_zweck,
 };
@@ -1288,7 +1288,7 @@ impl Journal {
         deckung: &crate::konto::Brokerdeckung<'_>,
         zeit: depot_kern::Zeitpunkt,
         frist: depot_kern::Zeitpunkt,
-    ) -> Result<crate::echtversand::Versandabsicht, JournalFehler> {
+    ) -> Result<crate::echtversand::BegonnenerVersand<'_>, JournalFehler> {
         let ablehnen = |grund: &str| JournalFehler::Abgelehnt(grund.into());
         if self.pfad != bereich.daten().join("journal.txt") || auftrag.ist_papierprobe() {
             return Err(ablehnen(
@@ -1312,6 +1312,28 @@ impl Journal {
         deckung
             .pruefe(self.stand(), auftragsdaten)
             .ok_or_else(|| ablehnen("Geld- oder Bestandsdeckung beim Broker fehlt."))?;
+        let tag = zeit
+            .frankfurt_tag()
+            .ok_or_else(|| ablehnen("Frankfurter Handelstag fehlt."))?;
+        let rahmen = rahmen_laden(bereich.basis(), KiKontobereich::Echt, bereich.konto(), tag)?;
+        let nach_auftrag = self
+            .stand()
+            .pruefe_langfrist_orderzahl(
+                KiKontobereich::Echt,
+                auftragsdaten.richtung,
+                auftrag.beleg().anlass,
+                tag,
+                rahmen,
+            )
+            .map_err(JournalFehler::Abgelehnt)?;
+        if nach_auftrag.is_some_and(|zahl| {
+            depot_kern::messlatte::ibkr::LANGFRIST
+                .ordergebuehr_max
+                .mal_stueck(zahl)
+                .is_none_or(|gebuehren| gebuehren > rahmen.gebuehren)
+        }) {
+            return Err(ablehnen("Jahresrahmen für Ordergebühren ausgeschöpft."));
+        }
         self.pruefe_reservierung(&depot_kern::Grenzen::standard(), TopfId::A, auftrag, None)?;
         let versuch = crate::echtversand::Versandabsicht::neu(
             bereich.konto(),
@@ -1322,7 +1344,7 @@ impl Journal {
         .ok_or_else(|| ablehnen("Versandzeit oder Auftragskennung ungültig."))?;
         let beleg = beleg_text(TopfId::A, auftrag, None, None);
         self.schreibe_eintrag(Art::EchtVersand, &versuch.text(bereich.konto(), &beleg))?;
-        Ok(versuch)
+        Ok(crate::echtversand::BegonnenerVersand::neu(self, versuch))
     }
 
     /// Historische Referenz für den lesenden Abgleich, auch nach einem Neustart.
@@ -1335,19 +1357,6 @@ impl Journal {
                 crate::echtversand::Versandabsicht::lesen(text).map(|(absicht, _)| absicht)
             })
             .find(|absicht| absicht.nr() == nr)
-    }
-
-    /// Zahl der dauerhaft belegten Versuche im Frankfurter Kalenderjahr.
-    pub fn echte_jahresversuche(&self, jahr: u16) -> usize {
-        self.eintraege
-            .iter()
-            .filter(|(art, text)| {
-                *art == Art::EchtVersand
-                    && crate::echtversand::Versandabsicht::lesen(text)
-                        .and_then(|(absicht, _)| absicht.zeit().frankfurt_tag())
-                        .is_some_and(|tag| tag.jahr() == jahr)
-            })
-            .count()
     }
 
     /// Verriegelt die Auftragsstelle nach einem mehrdeutigen Brokerergebnis. Die

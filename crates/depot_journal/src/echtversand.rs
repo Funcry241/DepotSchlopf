@@ -61,3 +61,38 @@ impl Versandabsicht {
             .then_some((versuch, auftrag))
     }
 }
+
+/// Der laufende Versuch hält das exklusive Journal offen. Eine nach Neustart
+/// gelesene Absicht erlaubt nur Abgleich, keinen Vorversand-Abbruch.
+#[derive(Debug)]
+pub struct BegonnenerVersand<'a> {
+    journal: &'a mut crate::Journal,
+    absicht: Versandabsicht,
+}
+
+impl<'a> BegonnenerVersand<'a> {
+    pub(crate) fn neu(journal: &'a mut crate::Journal, absicht: Versandabsicht) -> Self {
+        Self { journal, absicht }
+    }
+
+    pub fn absicht(&self) -> &Versandabsicht {
+        &self.absicht
+    }
+
+    pub fn nicht_gesendet(self) -> Result<(), crate::JournalFehler> {
+        self.journal
+            .schreibe_meldung(self.absicht.nr(), &crate::Meldung::NichtGesendet)
+    }
+
+    pub fn unklar(
+        self,
+        bereich: &crate::bereich::Bereich<crate::bereich::Echt>,
+    ) -> Result<(), crate::JournalFehler> {
+        self.journal
+            .halte_echtversand_an(bereich, self.absicht.nr())
+    }
+
+    pub fn in_absicht(self) -> Versandabsicht {
+        self.absicht
+    }
+}

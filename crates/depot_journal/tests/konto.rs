@@ -126,6 +126,7 @@ fn echtversand_reserviert_atomar_und_sperrt_nach_neustart_ohne_brokerbeleg() -> 
             zeit,
             frist,
         )
+        .map(depot_journal::echtversand::BegonnenerVersand::in_absicht)
     };
     assert!(beginne(&mut journal, &broker, &verkauf_eins).is_err_and(
         |e| matches!(e, JournalFehler::Abgelehnt(grund) if grund.contains("Bestandsdeckung"))

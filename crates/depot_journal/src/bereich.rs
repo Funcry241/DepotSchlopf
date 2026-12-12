@@ -85,6 +85,10 @@ impl<T> Bereich<T> {
         }
     }
 
+    pub(crate) fn basis(&self) -> &Path {
+        &self.basis
+    }
+
     pub fn daten(&self) -> &Path {
         &self.daten
     }

@@ -6,11 +6,10 @@ use std::path::Path;
 use depot_journal::bereich::{Bereich, Echt};
 use depot_journal::echtversand::Versandabsicht;
 use depot_journal::freigaben::erstfreigabe;
-use depot_journal::ibkr_auftrag::{Brokerausfall, papierprobe_limitkorridor};
-use depot_journal::jahresrahmen::Jahresrahmen;
+use depot_journal::ibkr_auftrag::{Brokerausfall, limitkorridor};
 use depot_journal::konto::Brokerdeckung;
 use depot_journal::{Journal, JournalFehler, Kontoauszug};
-use depot_kern::{Cent, Grenzen, Preis, TopfId, Zeitpunkt, messlatte::ibkr::LANGFRIST};
+use depot_kern::{Cent, Grenzen, Preis, TopfId, Zeitpunkt};
 use depot_regelwerk::GenehmigterAuftrag;
 use ibapi::orders::Order;
 
@@ -19,6 +18,7 @@ pub enum Fehler {
     Freigabe,
     Vorpruefung,
     Journal(JournalFehler),
+    NichtGesendet(Brokerausfall),
     Unklar(Brokerausfall),
 }
 
@@ -85,7 +85,6 @@ pub fn versuche(
         .ok_or(Fehler::Vorpruefung)?;
     let auftrag = vor.auftrag.auftrag();
     if !kurs_passt(&konto, auftrag.limit, jetzt)
-        || !jahresrahmen_passt(&journal, jetzt)
         || journal
             .stand()
             .startgeld_je_topf(TopfId::A)
@@ -98,11 +97,11 @@ pub fn versuche(
         abgerechnet: konto.abgerechnetes_eur,
         nicht_verwendbar: konto.nicht_verwendbar,
     };
-    let absicht = journal.beginne_echtversand(&bereich, vor.auftrag, &deckung, jetzt, vor.frist)?;
-    let mut nach_absicht = || {
+    let versuch = journal.beginne_echtversand(&bereich, vor.auftrag, &deckung, jetzt, vor.frist)?;
+    let mut bereite_order_vor = || {
         let order = super::versand::limitorder(
             bereich.konto(),
-            absicht.referenz(),
+            versuch.absicht().referenz(),
             auftrag.richtung,
             auftrag.limit,
             auftrag.stueck,
@@ -122,29 +121,20 @@ pub fn versuche(
         }) {
             return Err(Brokerausfall::Unvollstaendig);
         }
-        broker.sende_limitorder(&order)
+        Ok(order)
     };
-    if let Err(fehler) = (nach_absicht)() {
-        journal.halte_echtversand_an(&bereich, absicht.nr())?;
+    let order = match bereite_order_vor() {
+        Ok(order) => order,
+        Err(fehler) => {
+            versuch.nicht_gesendet()?;
+            return Err(Fehler::NichtGesendet(fehler));
+        }
+    };
+    if let Err(fehler) = broker.sende_limitorder(&order) {
+        versuch.unklar(&bereich)?;
         return Err(Fehler::Unklar(fehler));
     }
-    Ok(absicht)
-}
-
-fn jahresrahmen_passt(journal: &Journal, jetzt: Zeitpunkt) -> bool {
-    let Some(tag) = jetzt.frankfurt_tag() else {
-        return false;
-    };
-    let rahmen = Jahresrahmen::profil();
-    let belegt = journal.echte_jahresversuche(tag.jahr());
-    let Some(nach_versuch) = u64::try_from(belegt).ok().and_then(|n| n.checked_add(1)) else {
-        return false;
-    };
-    nach_versuch <= rahmen.orders
-        && LANGFRIST
-            .ordergebuehr_max
-            .mal_stueck(nach_versuch)
-            .is_some_and(|gebuehren| gebuehren <= rahmen.gebuehren)
+    Ok(versuch.in_absicht())
 }
 
 fn kurs_passt(konto: &Brokerstand, limit: Cent, jetzt: Zeitpunkt) -> bool {
@@ -152,6 +142,5 @@ fn kurs_passt(konto: &Brokerstand, limit: Cent, jetzt: Zeitpunkt) -> bool {
         && jetzt
             .sekunden_seit(konto.kurszeit)
             .is_some_and(|alter| alter <= Grenzen::standard().kurs_hoechstalter_s())
-        && papierprobe_limitkorridor(konto.letzter_kurs)
-            .is_some_and(|korridor| korridor.contains(&limit))
+        && limitkorridor(konto.letzter_kurs).is_some_and(|korridor| korridor.contains(&limit))
 }

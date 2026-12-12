@@ -164,13 +164,18 @@ fn testkurse(isin: &Isin, zeit: Zeitpunkt) -> io::Result<Kurse> {
     Kurse::neu(zeit, vec![(isin.clone(), kurs)]).map_err(|e| io::Error::other(format!("{e:?}")))
 }
 
-fn verkauf(isin: &Isin, zeit: Zeitpunkt, topf: &Topf) -> io::Result<GenehmigterAuftrag> {
+fn verkauf(
+    isin: &Isin,
+    zeit: Zeitpunkt,
+    topf: &Topf,
+    letzte_nr: u64,
+) -> io::Result<GenehmigterAuftrag> {
     let kurse = testkurse(isin, zeit)?;
     notbremse_auftraege(
         &Grenzen::standard(),
         topf,
         &kurse,
-        &mut Kennungsvergabe::nach(0),
+        &mut Kennungsvergabe::nach(letzte_nr),
     )
     .and_then(|auftraege| auftraege.into_iter().next())
     .ok_or_else(|| io::Error::other("Testverkauf"))
@@ -221,7 +226,7 @@ fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() ->
         Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| io::Error::other(format!("{e:?}")))?;
     let starttopf = topf.clone();
     topf.setze_bestand(isin.clone(), 5);
-    let auftrag = verkauf(&isin, zeit, &topf)?;
+    let auftrag = verkauf(&isin, zeit, &topf, 0)?;
     let pfad = bereich.daten().join("journal.txt");
     Journal::einrichten(&pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;
     Journal::oeffnen(&pfad)
@@ -284,8 +289,46 @@ fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() ->
     ));
     broker.preis = verkaufskurs;
     assert_eq!(broker.aufrufe, 0);
-    broker.stand.bestand.insert(isin, 5);
-    pruefe_abbruch(vor, &pfad, zeit, &mut broker)
+    broker.stand.bestand.insert(isin.clone(), 5);
+    pruefe_nicht_gesendet(vor, &bereich, &pfad, zeit, &mut broker)?;
+
+    let zweiter_auftrag = verkauf(&isin, zeit, &topf, auftrag.auftrag().kennung.nr())?;
+    pruefe_abbruch(
+        Vorbereitung {
+            auftrag: &zweiter_auftrag,
+            ..vor
+        },
+        &pfad,
+        zeit,
+        &mut broker,
+    )
+}
+
+fn pruefe_nicht_gesendet(
+    vor: Vorbereitung<'_>,
+    bereich: &Bereich<Echt>,
+    pfad: &Path,
+    zeit: Zeitpunkt,
+    broker: &mut Testbroker,
+) -> io::Result<()> {
+    assert!(matches!(
+        echtversand::versuche(vor, broker, || Some(zeit)),
+        Err(Fehler::NichtGesendet(Brokerausfall::KeineAntwort))
+    ));
+    assert_eq!(broker.aufrufe, 0);
+    assert!(
+        !depot_journal::bereichshalt::ist_bereichshalt(vor.daten, bereich.daten())
+            .map_err(io::Error::other)?
+    );
+    let journal = Journal::oeffnen(pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    assert_eq!(
+        journal
+            .stand()
+            .auftrag(vor.auftrag.auftrag().kennung.nr())
+            .map(|lage| (lage.zustand, lage.offen_stueck(), lage.versand)),
+        Some((AuftragsZustand::Verworfen, 0, None))
+    );
+    Ok(())
 }
 
 fn pruefe_abbruch(
