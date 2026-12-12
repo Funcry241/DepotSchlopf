@@ -315,6 +315,7 @@ pub struct KiStand {
 /// Abrechnung und neue, am Fensterende noch offene Reservierungen im Journalfenster.
 #[derive(Debug)]
 pub struct KiKostenfenster {
+    pub kapitalwechsel: bool,
     pub abgerechnet: Cent,
     pub offen_reserviert: Cent,
 }
@@ -410,6 +411,12 @@ impl KiStand {
             .into_values()
             .try_fold(Cent::NULL, Cent::checked_add)?;
         Some(KiKostenfenster {
+            kapitalwechsel: rest.get(..stop)?.iter().any(|(art, _)| {
+                matches!(
+                    art,
+                    Art::IbkrPapierGeldbewegung | Art::IbkrPapierStart | Art::Topf
+                )
+            }),
             abgerechnet,
             offen_reserviert,
         })

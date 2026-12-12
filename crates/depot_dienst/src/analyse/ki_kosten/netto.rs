@@ -1,6 +1,6 @@
 //! Vergleich zum Schlusswert. Keine fiktive Veräußerung auf einer der beiden Seiten.
 use super::{Cent, Datum, Stand, geld, prozent};
-use depot_kern::{Boerse, Grenzen, Preis, Rundung, Zeitpunkt, messlatte::ibkr::LANGFRIST};
+use depot_kern::{Boerse, Preis, Rundung, Zeitpunkt, messlatte::ibkr::LANGFRIST};
 use depot_lage::vergleich::rendite_bp;
 use std::fmt::Write as _;
 
@@ -23,13 +23,12 @@ fn kurs(stand: &Stand, tag: Datum) -> Option<Preis> {
 }
 
 fn halten(start: Cent, kauf: Preis, ende: Preis) -> Option<Cent> {
-    let frei = start.checked_sub(LANGFRIST.ordergebuehr_max)?;
-    let preis = Grenzen::standard().papierkurs(Boerse::Xetra, kauf, Rundung::Auf)?;
-    let stueck = Preis::aus_cent(preis)?.stueck_fuer(Preis::aus_cent(frei)?)?;
+    let stueck = kauf.stueck_fuer(Preis::aus_cent(start)?)?;
     if stueck == 0 {
         return None;
     }
-    frei.checked_sub(preis.mal_stueck(stueck)?)?
+    start
+        .checked_sub(kauf.mal_stueck(stueck, Rundung::Ab)?)?
         .checked_add(ende.mal_stueck(stueck, Rundung::Ab)?)
 }
 
@@ -62,6 +61,17 @@ pub(super) fn bericht(
         text.push_str("Nettovorsprung offen. Anfangsabschluss fehlt.\n");
         return;
     };
+    let mut tag = von;
+    while tag < bis {
+        let Some(folge) = tag.plus_tage(1) else {
+            return;
+        };
+        tag = folge;
+        if depot_kern::liste::handelstag(tag) && stand.schlussbeleg(tag).is_none() {
+            text.push_str("Nettovorsprung offen. Die Abschlussreihe ist lückenhaft.\n");
+            return;
+        }
+    }
     if stand
         .tagesschluesse()
         .iter()
@@ -83,7 +93,7 @@ pub(super) fn bericht(
     };
     let _ = writeln!(
         text,
-        "**Nettovorsprung nach gebuchten Kosten gegenüber EUNL · {} ({} des Startwerts)**\n\nGleicher Startwert {}. Papierdepot nach KI-Kosten {}. EUNL mit Restbargeld {}. Beide Seiten zum Schlusskurs vor Steuern, ohne fiktiven Verkauf. Im Papierdepot stecken bereits die gebuchten Handelskosten. EUNL berücksichtigt beim Einstieg den Modellspread und die IBKR-Höchstgebühr. Diese Rechnung setzt unverändertes Anlagekapital voraus.",
+        "**Nettovorsprung nach gebuchten Kosten gegenüber EUNL · {} ({} des Startwerts)**\n\nGleicher Startwert {}. Papierdepot nach KI-Kosten {}. EUNL mit Restbargeld {}. Beide Seiten zum Schlusskurs vor Steuern, ohne fiktiven Verkauf. Im Papierdepot stecken bereits die gebuchten Handelskosten. Beide Bestände starten zum Schlusskurs ohne fiktive Einstiegskosten.",
         geld(Some(euro)),
         prozent(Some(bp)),
         geld(Some(start)),
@@ -96,10 +106,10 @@ pub(super) fn bericht(
 mod tests {
     use super::*;
     #[test]
-    fn gleicher_schlusskurs_zieht_nur_den_einstieg_ab() -> Result<(), String> {
+    fn gleicher_schlusskurs_erhaelt_das_startgeld() -> Result<(), String> {
         let preis = Preis::aus_cent(Cent(12_000)).ok_or("Kurs")?;
-        assert_eq!(halten(Cent(100_000), preis, preis), Some(Cent(99_734)));
-        assert_eq!(halten(Cent(200_000), preis, preis), Some(Cent(199_686)));
+        assert_eq!(halten(Cent(100_000), preis, preis), Some(Cent(100_000)));
+        assert_eq!(halten(Cent(200_000), preis, preis), Some(Cent(200_000)));
         assert_eq!(halten(Cent(10_000), preis, preis), None);
         Ok(())
     }
