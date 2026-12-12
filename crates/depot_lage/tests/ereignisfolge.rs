@@ -259,6 +259,22 @@ fn nach_xetra_schluss_hat_nvidia_eigene_sitzungen_und_euro_renditen() -> Test {
         Some(DimsonStatus::ZuWenigTripel)
     );
     assert!(z.folgen.iter().all(|f| f.abnormal.is_none()));
+    let tag = zeit(jetzt)?;
+    let staende = |b: &Bericht| {
+        b.quellenvergleich(tag)
+            .into_iter()
+            .map(|q| (q.handelstage, q.median_bp))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        staende(&frueh),
+        [(1, Some(500)), (5, Some(600)), (20, None)]
+    );
+    assert_eq!(
+        staende(&bis_heute),
+        [(1, Some(500)), (5, Some(600)), (20, Some(2_000))]
+    );
+    pruefe_beobachtungsgewicht(z, tag)?;
     let quellen = bis_heute.quellen();
     let quelle = quellen.first().ok_or("Quellengruppe zur Ad-hoc-Meldung")?;
     assert_eq!(quelle.vorfenster_zu_kurz, 1);
@@ -410,6 +426,55 @@ fn terminzeit_waehlt_die_sitzung_und_unschaerfe_geht_nicht_in_den_median() -> Te
         .ok_or("Quellengruppe SAP")?;
     assert_eq!(gruppe.faellig, 0);
     assert_eq!(gruppe.median_bp, None);
+    Ok(())
+}
+
+#[test]
+fn gleichzeitiger_erstabruf_gibt_keiner_quelle_allein_den_median() -> Test {
+    let mediane = |erste: &str, zweite: &str, zweiter_abruf: &str| -> Test<[Option<u64>; 2]> {
+        let ort = Ort::neu()?;
+        let mut journal = ort.journal()?;
+        let zeit = "2026-11-25T10:00:00Z";
+        let artikel = |quelle| match quelle {
+            "tagesschau" => "SAP Quartalsbericht DE0007164600 | https://example.org/sap/bericht",
+            _ => "SAP legt Quartalsbericht vor DE0007164600 | https://example.org/sap/bericht",
+        };
+        meldung(&mut journal, erste, zeit, zeit, artikel(erste))?;
+        meldung(&mut journal, zweite, zeit, zweiter_abruf, artikel(zweite))?;
+        for (isin, tag, preis) in [
+            (SAP, "2026-11-25", "100"),
+            (EUNL, "2026-11-25", "100"),
+            (SAP, "2026-12-02", "107"),
+            (EUNL, "2026-12-02", "100"),
+        ] {
+            kurs(&mut journal, isin, tag, preis)?;
+        }
+        let b = bericht(&journal, "2026-12-03T10:00:00Z")?;
+        assert_eq!(b.zeilen.len(), 2);
+        assert!(
+            b.zeilen
+                .iter()
+                .all(|z| z.zuordnung.ueberlagert_ab.is_none())
+        );
+        let quellen = b.quellen();
+        let median = |name| -> Test<Option<u64>> {
+            let stand = quellen
+                .iter()
+                .find(|q| q.quelle == name)
+                .ok_or("Quelle fehlt")?;
+            assert_eq!((stand.aufgeloest, stand.faellig), (1, 1));
+            Ok(stand.median_bp)
+        };
+        Ok([median(TAGESSCHAU)?, median("bbc-world")?])
+    };
+    let gleichzeitig = "2026-11-25T10:00:00Z";
+    let danach = "2026-11-25T10:00:01Z";
+    let erhalten = [
+        mediane(TAGESSCHAU, "bbc-world", gleichzeitig)?,
+        mediane("bbc-world", TAGESSCHAU, gleichzeitig)?,
+        mediane(TAGESSCHAU, "bbc-world", danach)?,
+    ];
+    assert_eq!(erhalten, [[None, None], [None, None], [Some(700), None]]);
     Ok(())
 }
 
@@ -692,5 +757,48 @@ fn siemens_energy_ist_kein_bezug_auf_die_siemens_ag() -> Test {
     let z = eine_zeile(&b)?;
     assert_eq!(z.abruf, zeit(ag)?);
     assert_eq!(z.isin.als_str(), "DE0007236101");
+    Ok(())
+}
+
+fn pruefe_beobachtungsgewicht(original: &Folgezeile, tag: Zeitpunkt) -> Test {
+    let mut b = Bericht::default();
+    for (quelle, z) in [
+        ("a", -100_000),
+        ("b", 500_000),
+        ("a", 200_000),
+        ("b", 600_000),
+        ("a", 8_000_000),
+    ] {
+        let mut zeile = original.clone();
+        zeile.quelle = quelle.into();
+        zeile.zuordnung.nicht_trennbar = z == 8_000_000;
+        let f = zeile
+            .folgen
+            .iter_mut()
+            .find(|f| f.handelstage == 5)
+            .ok_or("Tag 5")?;
+        f.abnormal = Some(Abnormal {
+            ar_millionstel: 0,
+            z_millionstel: Some(z),
+        });
+        b.zeilen.push(zeile);
+    }
+    let gruppen = b.quellenvergleich(tag);
+    assert_eq!(gruppen.len(), 6);
+    for q in &gruppen {
+        if q.handelstage == 5 {
+            assert_eq!(q.normierte_faelle, 2);
+            let gewicht = q.gewicht_millionstel.ok_or("Gewicht")?;
+            if q.quelle == "a" {
+                assert!((150_001..350_000).contains(&gewicht));
+            } else {
+                assert!((350_001..550_000).contains(&gewicht));
+            }
+        } else {
+            assert_eq!(q.gewicht_millionstel, None);
+        }
+    }
+    b.zeilen.reverse();
+    assert_eq!(gruppen, b.quellenvergleich(tag));
     Ok(())
 }

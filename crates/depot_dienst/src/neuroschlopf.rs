@@ -248,6 +248,7 @@ struct Marktreaktionen {
     ohne_wert: usize,
     nicht_datierbar: usize,
     quellen: Vec<Quellenstand>,
+    gegenprobe: Option<depot_lage::ereignisfolge::Gegenprobe>,
 }
 
 /// Wie ein Beleg im verglichenen Abschnitt gegenüber dem vorigen Stand einzuordnen ist.
@@ -517,11 +518,36 @@ pub(crate) fn seite(
     antwort(200, crate::HTML, seite.as_bytes())
 }
 
+fn gegenprobe_html(html: &mut String, probe: Option<&depot_lage::ereignisfolge::Gegenprobe>) {
+    let Some(probe) = probe else {
+        html.push_str("<p>Für die zeitliche Gegenprobe fehlen ältere Beobachtungen.</p>");
+        return;
+    };
+    let _ = write!(
+        html,
+        "<details><summary>Hilft die Quelle bei der Schätzung der Stärke?</summary><p>Trainiert bis {}. Danach vergleichen wir auf denselben Fällen den mittleren absoluten Fehler für |z|. Kleiner ist besser. Die letzte Spalte zeigt den Vergleich ohne Quellenangabe. Kein Nachweis für Handelsgewinne.</p><table><thead><tr><th>Handelstage</th><th>Verglichen / normiert</th><th>Mit Quelle</th><th>Nur Ereignisart</th></tr></thead><tbody>",
+        zeit_text(probe.schnitt)
+    );
+    for f in &probe.fehler {
+        let fehler = |x: u128| format!("{},{:03}", x / 1_000_000, (x % 1_000_000) / 1000);
+        let (q, a) = f.mittel().map_or_else(
+            || ("offen".into(), "offen".into()),
+            |(q, a)| (fehler(q), fehler(a)),
+        );
+        let _ = write!(
+            html,
+            "<tr><th>+{}</th><td>{}/{}</td><td>{q}</td><td>{a}</td></tr>",
+            f.tage, f.paare, f.normiert
+        );
+    }
+    html.push_str("</tbody></table></details>");
+}
+
 fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen, Zeitpunkt)>) {
     html.push_str(
         "<section aria-labelledby=\"marktreaktionen-titel\"><h3 id=\"marktreaktionen-titel\">\
          Marktreaktionen nach Ereignissen</h3>\
-         <p>Hier siehst du, wie viele Ereignisse sich nach fünf Handelstagen anhand von \
+         <p>Hier siehst du, wie viele Ereignisse sich nach 1, 5 und 20 Handelstagen anhand von \
          Schlusskursen prüfen lassen. Wert und EUNL starten jeweils am nächsten Schluss ihrer Börse.</p>",
     );
     if let Some((stand, geprueft)) = auswertung {
@@ -532,6 +558,7 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
             stand.ohne_wert,
             stand.nicht_datierbar,
         );
+        gegenprobe_html(html, stand.gegenprobe.as_ref());
         if stand.quellen.is_empty() {
             html.push_str("<p>Im Papierjournal fehlen bisher Ereignisse mit Wertbezug.</p>");
         } else {
@@ -550,28 +577,36 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
                  <p>Der Betrag |z| misst, wie stark die Reaktion vom üblichen Gleichlauf mit EUNL abweicht. \
                  Die Einheit ist die typische Schwankung dieser Abweichung. Beides wird aus den Kursen vor dem \
                  Ereignis geschätzt.</p>\
+                 <p>Das Beobachtungsgewicht schätzt die typische Stärke |z|. Ältere Fälle verlieren alle 120 Handelstage die Hälfte ihres Gewichts. \
+                 Kleine Stichproben werden zum Mittel der Ereignisart gezogen. Ohne vergleichbare Quellen bleibt das Gewicht offen. \
+                 Vergleiche nur gleiche Zeiträume. Die Stärke sagt nichts über Richtung oder Gewinn aus und ändert die Belegauswahl nicht.</p>\
                  <div class=\"breit\"><table><thead><tr><th scope=\"col\">Quelle</th>\
-                 <th scope=\"col\">Ereignisart</th><th scope=\"col\">Kursabdeckung</th>\
+                 <th scope=\"col\">Ereignisart</th><th scope=\"col\">Handelstage</th><th scope=\"col\">Kursabdeckung</th>\
                  <th scope=\"col\">Zuordnungsquote</th><th scope=\"col\">Einzeln auswertbar</th>\
                  <th scope=\"col\">Median ETF-Abstand in Prozentpunkten</th>\
                  <th scope=\"col\">≥ 2 Prozentpunkte</th><th scope=\"col\">Median |z|</th>\
-                 <th scope=\"col\">Ausgeschlossene Fälle</th></tr></thead><tbody>",
+                 <th scope=\"col\">Beobachtungsgewicht</th><th scope=\"col\">Ausgeschlossene Fälle</th></tr></thead><tbody>",
             );
             for q in &stand.quellen {
+                let gewicht = q.gewicht_millionstel.map_or_else(
+                    || "offen".into(),
+                    |z| dezimal(z.saturating_add(5_000) / 10_000),
+                );
                 let median = q.median_bp.map_or_else(|| "–".into(), dezimal);
                 let median_z = q
                     .median_z_millionstel
                     .map_or_else(|| "–".into(), |z| dezimal(z.saturating_add(5_000) / 10_000));
                 let _ = write!(
                     html,
-                    "<tr><th scope=\"row\">{}</th><td>{}</td><td>{}</td><td>{}</td>\
+                    "<tr><th scope=\"row\">{}</th><td>{}</td><td>+{}</td><td>{}</td><td>{}</td>\
                      <td>{}</td><td>{median}</td><td>{}</td><td>{median_z}<br>\
                      Vorfenster zu kurz {} · Streuung null {} · Normierung offen {}</td>\
-                     <td>Kapitalmaßnahme {} · Splitverdacht {} · {} ohne eindeutige Zuordnung<br>\
+                     <td>{gewicht} · {} normierte Fälle</td><td>Kapitalmaßnahme {} · Splitverdacht {} · {} ohne eindeutige Zuordnung<br>\
                      Zeit unscharf {} · Wiederholung {} · \
                      mehrere Ereignisse vor demselben Bezugsschluss {} · später überlagert {}</td></tr>",
                     maskiere(&q.quelle),
                     q.art,
+                    q.handelstage,
                     quote(q.aufgeloest, q.faellig),
                     quote(q.zurechenbar, q.gesamt_faellig),
                     q.einzeln_auswertbar,
@@ -579,6 +614,7 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
                     q.vorfenster_zu_kurz,
                     q.streuung_null,
                     q.normierung_offen,
+                    q.normierte_faelle,
                     q.kapitalmassnahme,
                     q.splitverdacht,
                     q.nicht_zurechenbar,
@@ -1028,7 +1064,10 @@ impl Vergleichsergebnis {
             marktreaktionen: Marktreaktionen {
                 ohne_wert: bericht.ohne_wert,
                 nicht_datierbar: bericht.nicht_datierbar,
-                quellen: bericht.quellen(),
+                quellen: bericht.quellenvergleich(jetzt),
+                gegenprobe: depot_lage::ereignisfolge::pruefe_spaeter(
+                    stand, &werte, jetzt, &bericht, schritt,
+                )?,
             },
         })
     }
@@ -1416,13 +1455,18 @@ mod tests {
         let stand = Marktreaktionen {
             ohne_wert: 2,
             nicht_datierbar: 1,
+            gegenprobe: None,
             quellen: vec![Quellenstand {
+                handelstage: 5,
                 quelle: "<Quelle>".into(),
                 art: Ereignisart::Meldung,
                 gesamt_faellig: 10,
                 zurechenbar: 5,
                 faellig: 8,
                 aufgeloest: 6,
+                artmittel_millionstel: None,
+                gewicht_millionstel: Some(1_420_000),
+                normierte_faelle: 3,
                 median_bp: Some(203),
                 ueber_200_bp: 1,
                 einzeln_auswertbar: 4,
@@ -1444,6 +1488,7 @@ mod tests {
         marktreaktionen_html(&mut html, Some((&stand, zeit)));
         for zeichen in [
             "Ereignisse ohne Wertbezug 2 · Ohne belegbaren Informationszeitpunkt 1",
+            "1,42 · 3 normierte Fälle",
             "&lt;Quelle&gt;",
             "6/8 · 75 %",
             "5/10 · 50 %",

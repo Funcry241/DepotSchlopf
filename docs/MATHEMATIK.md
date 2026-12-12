@@ -103,3 +103,23 @@ Diese Sätze müssen für **jeden** Ablauf gelten, nicht nur für die ausgedacht
 - G. W. Brier (1950): Verification of forecasts expressed in terms of probability. *Monthly Weather Review* 78.
 - K. Claessen, J. Hughes (2000): QuickCheck. *ICFP* (Grundlage von `proptest`).
 - M. Nygard: *Release It!* (Sicherungsschalter).
+
+## Beobachtungsgewicht der Nachrichtenquellen (#546)
+
+Für jeden Horizont (+1, +5 und +20 Handelstage) getrennt zählt je eindeutig zuordenbarer Meldung der Betrag des normierten abnormalen Überschusses |z|. Die Richtung spielt dabei keine Rolle. Das Gewicht beschreibt die beobachtete Stärke, keine Ursache, Gewinnprognose oder Kaufempfehlung. Eine spätere unabhängige Prüfung steht aus.
+
+Ein Fall mit Alter t seit dem Ereignisanker erhält die Masse 2^(-t/120). Der Kalender zählt die Handelstage von DepotSchlopf nach dem Ankertag bis einschließlich Berichtstag. Die Rechnung verwendet zwölf Nachkommastellen für den Tagesfaktor und schneidet die Masse auf Millionstel ab. Unter einem Millionstel entfällt ein Fall für die Schätzung. Die Rohmediane bleiben ungewichtet.
+
+Je Ereignisart bilden die Quellen die Untergruppen. Auf der oberen Stufe bilden die Ereignisarten die Untergruppen des Horizonts. Für k Untergruppen mit Massen n_i und Summe N werden die gewichteten Abweichungsquadrate innerhalb der Untergruppen W und insgesamt T berechnet. Die Mittelwerte werden auf ganze Millionstel von |z| abgerundet. Der Momentenschätzer verwendet die Massen als Fallzahlen.
+
+- v = W / (N − k)
+- u = max(0, T − W − (k − 1) v) / (N − Σ n_i² / N)
+- Schätzung = (n_i u Mittel_i + v Ziel) / (n_i u + v)
+
+Bei u = 0 gilt das Ziel. Das Ziel der oberen Stufe ist das Gesamtmittel, das der unteren das geschätzte Mittel der Ereignisart. Ist die obere Stufe mangels Vergleich nicht schätzbar, dient das beobachtete Artmittel als Ziel. Mit weniger als zwei Quellen, N ≤ k oder ohne eigene gewichtete Beobachtung bleibt der Quellenwert offen. Alle Divisionen runden ab. Überläufe ergeben keinen eigenen Schätzwert. Das Verfahren ist deskriptiv und liefert keine Konfidenzintervalle.
+
+### Zeitliche Gegenprobe
+
+Die historische Auswertung verwendet als Trennzeit das Frankfurter Tagesende 60 Kalendertage vor dem Bericht. Sie berechnet die damalige Tabelle mit dem damaligen Abrufstand erneut. Erst später abgerufene und verankerte Ereignisse bilden die Prüfmenge. Je Horizont vergleichen wir auf identischen Fällen den mittleren absoluten Fehler der geschätzten Stärke mit dem Fehler des zeitgewichteten Mittels der Ereignisart. Beide Werte verwenden die gleiche Einheit wie |z|. Die Abdeckung zeigt, für wie viele normierte Prüfereignisse beide Schätzungen verfügbar waren.
+
+Die rollierenden Prüfzeiträume überschneiden sich. Eine bessere Schätzung der Stärke belegt weder eine bessere Sortierung noch einen Nettogewinn. Keine automatische Übernahme in die Belegauswahl.
