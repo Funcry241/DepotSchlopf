@@ -246,7 +246,7 @@ fn gefundenes_update_ist_global_sichtbar_und_braucht_weiter_bestaetigung() -> Re
     assert!(d.sperre().warteschlange.is_empty());
     d.einreihen(Art::Nachrichten, Anlass::Hand)?;
     let blockiert = get(&d, "/teil/update")?;
-    assert!(blockiert.contains("disabled>Update einspielen</button>"));
+    assert!(blockiert.contains("disabled>Update installieren</button>"));
     assert!(!blockiert.contains("art=update&amp;sha="));
     let (nr, kind) = some(d.schritt(mittag()?), "Schlagzeilen gestartet")?;
     d.verfolge(nr, kind, || mittag().ok());
@@ -254,7 +254,7 @@ fn gefundenes_update_ist_global_sichtbar_und_braucht_weiter_bestaetigung() -> Re
     let html = get(&d, &ziel)?;
     assert!(html.contains("name=\"geprueft\" value=\"ja\" required"));
     assert!(html.contains(&format!("name=\"sha\" value=\"{UPDATE_SHA}\"")));
-    assert!(html.contains("class=\"primaer\" type=\"submit\">Ja, Update einspielen"));
+    assert!(html.contains("class=\"primaer\" type=\"submit\">Ja, Update installieren"));
     assert!(
         post_auftrag(&d, &format!("update&sha={UPDATE_SHA}"))?.contains("m=update_bestaetigen")
     );
@@ -339,9 +339,35 @@ fn automatische_updatesuche_haelt_ein_angebot_bei_ausfall_sichtbar() -> Result<(
     assert!(!live.contains("Suche nicht abgeschlossen"));
     assert!(get(&d, "/teil/update-hinweis")?.contains("Neue Version verfügbar"));
     let update = get(&d, "/teil/update")?;
-    assert!(update.contains("Update einspielen"));
+    assert!(update.contains("Update installieren"));
+    assert!(!update.contains("DepotSchlopf ist aktuell."));
     assert!(update.contains("class=\"leise\">Suche nicht abgeschlossen"));
     assert!(d.schritt(t).is_none());
+    Ok(())
+}
+
+#[test]
+fn aktuell_erst_nach_erfolgreicher_suche_ohne_angebot() -> Result<(), String> {
+    let starter: Starter = Box::new(|_, wurzel| echo_starter()(Art::Termine, wurzel));
+    let d = Arc::new(Dienst::neu(
+        ordner()?,
+        TOKEN.into(),
+        starter,
+        leeres_lagebild(),
+    ));
+    let aktuell = "DepotSchlopf ist aktuell.";
+    assert!(!get(&d, "/teil/update")?.contains(aktuell));
+    suche_update(&d, mittag()?)?;
+    let html = get(&d, "/teil/update")?;
+    assert!(html.contains(aktuell) && html.contains("Zuletzt geprüft am"));
+    assert!(!html.contains("Update installieren"));
+    d.sperre().programm_meldung = Some((true, "Start <prüfen>".into()));
+    let html = get(&d, "/teil/update")?;
+    assert!(
+        html.split("<details")
+            .next()
+            .is_some_and(|v| v.contains("Start &lt;prüfen&gt;"))
+    );
     Ok(())
 }
 
@@ -361,15 +387,20 @@ fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> 
     .map_err(|e| e.to_string())?;
     let d = dienst(wurzel.clone());
     let html = get(&d, "/teil/update")?;
+    d.sperre().programm_meldung = Some((false, "Quellbaum b5d932808e gesichert.".into()));
+    let ansicht = get(&d, "/teil/update")?;
+    let (sichtbar, details) = some(ansicht.split_once("<details"), "Update-Details")?;
+    assert_eq!(sichtbar.matches("class=\"primaer\"").count(), 1);
+    assert!(sichtbar.contains("Softwarepakete prüfen und freigeben"));
+    assert!(!sichtbar.contains("Nach Update suchen") && !sichtbar.contains("Programmstand"));
+    assert!(details.contains("Quellbaum b5d932808e") && details.contains("Git-Commit"));
     assert!(html.contains("Text kopieren") && html.contains("foo-59 1.2.3"));
     assert!(html.contains("action=\"/update-freigabe\""));
-    assert!(html.contains(
-        "<dt>Ja</dt><dd>Softwarepakete jetzt freigeben, Installation später gesondert bestätigen."
-    ));
-    assert!(html.contains("<dt>Nein</dt><dd>Bisherige Version behalten."));
-    assert!(html.contains(">Windows-Dialog öffnen</button>"));
+    assert!(!html.contains("<dt>Ja") && !html.contains("<dt>Nein"));
+    assert!(html.contains("Die Installation bestätigst du danach separat."));
+    assert!(html.contains(">Softwarepakete prüfen und freigeben</button>"));
     assert!(get(&d, "/teil/kopf")?.contains("Update-Freigabe wartet auf deine Entscheidung."));
-    assert!(!html.contains("Update einspielen"));
+    assert!(!html.contains("Update installieren"));
     assert!(bestaetige_update(&d)?.contains("m=update_freigabe_fehlt"));
     assert!(
         post(
@@ -411,7 +442,7 @@ fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> 
         format!("update-lock-v1;{UPDATE_SHA};{UPDATE_LOCK}\n"),
     )
     .map_err(|e| e.to_string())?;
-    assert!(get(&d, "/teil/update")?.contains("Abhängigkeiten freigegeben."));
+    assert!(get(&d, "/teil/update")?.contains("Die neue Version ist bereit zur Installation."));
     assert!(get(&d, "/teil/kopf")?.contains("Keine Entscheidung offen."));
     assert!(bestaetige_update(&d)?.contains("m=update#update"));
     Ok(())
@@ -499,7 +530,7 @@ fn einrichtung_zeigt_update_und_sperrt_den_knopf_bis_alle_auftraege_fertig_sind(
     let pruefe_knopf = || -> Result<(), String> {
         let html = get(&d, "/teil/update")?;
         assert!(html.contains("Eine neue Version ist verfügbar."));
-        assert!(html.contains("disabled>Update einspielen</button>"));
+        assert!(html.contains("disabled>Update installieren</button>"));
         assert!(html.contains("Möglich, sobald kein anderer Auftrag mehr läuft oder wartet."));
         Ok(())
     };
@@ -511,7 +542,7 @@ fn einrichtung_zeigt_update_und_sperrt_den_knopf_bis_alle_auftraege_fertig_sind(
     pruefe_knopf()?;
     d.verfolge(nr, kind, || mittag().ok());
     let html = get(&d, "/teil/update")?;
-    assert!(html.contains(&format!("sha={UPDATE_SHA}\">Update einspielen</a>")));
+    assert!(html.contains(&format!("sha={UPDATE_SHA}\">Update installieren</a>")));
     assert!(get(&d, &ziel)?.contains("Ich erlaube den anschließenden Neustart."));
     Ok(())
 }
@@ -625,7 +656,7 @@ fn update_bestaetigung_bindet_den_gefundenen_commit() -> Result<(), String> {
     let t = mittag()?;
     suche_update(&d, t)?;
     let ziel = format!("/bestaetigen?art=update&sha={UPDATE_SHA}");
-    assert!(get(&d, "/teil/update")?.contains("Eine neue Version ist verfügbar"));
+    assert!(get(&d, "/teil/update")?.contains("Die neue Version ist bereit zur Installation"));
     assert!(get(&d, &ziel)?.contains("Ich erlaube den anschließenden Neustart."));
     assert!(get(&d, "/bestaetigen?art=update&sha=alt")?.contains("m=update_suche"));
     assert!(post_auftrag(&d, "update&geprueft=ja&sha=alt")?.contains("m=update_suche"));

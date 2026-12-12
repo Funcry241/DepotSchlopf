@@ -168,7 +168,7 @@ fn starter_fuer(
                 (
                     false,
                     format!(
-                        "Gestartet aus dem geprüften Programmstand {} ohne Cargo. Kurse, Termine und Papiertag laufen ohne Cargo; nur das Update braucht es.",
+                        "Gestartet aus dem geprüften Programmstand (Quellbaum {}) ohne Cargo. Kurse, Termine und Papiertag laufen ohne Cargo; nur das Update braucht es.",
                         s.kurz()
                     ),
                 ),
@@ -220,7 +220,7 @@ fn sichern(d: &Arc<Dienst>, baum: String) {
                 Ok(s) => (
                     false,
                     format!(
-                        "Programmstand {} gesichert. Der nächste Start, auch nach einem Windows-Neustart, braucht kein Cargo.",
+                        "Quellbaum {} gesichert. Der nächste Start, auch nach einem Windows-Neustart, braucht kein Cargo.",
                         s.kurz()
                     ),
                 ),
