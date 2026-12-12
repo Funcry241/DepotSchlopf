@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use crate::ki_einstellungen::KiKontobereich;
+
 use depot_kern::{Datum, TopfId, Zeitpunkt};
 use depot_regelwerk::{Anlass, GenehmigterAuftrag, Richtung};
 
@@ -152,8 +154,13 @@ fn beurteile(
         } else if let Err(grund) = genauer_gebuehrenbedarf() {
             Some(Kaufsperre::neu(Sperrart::Gebuehrenbudget, grund))
         } else if rest.orders == 0
-            && let Err(grund) =
-                stand.pruefe_langfrist_orderzahl(Richtung::Kauf, Anlass::Umschichtung, tag, rahmen)
+            && let Err(grund) = stand.pruefe_langfrist_orderzahl(
+                KiKontobereich::Papier,
+                Richtung::Kauf,
+                Anlass::Umschichtung,
+                tag,
+                rahmen,
+            )
         {
             Some(Kaufsperre::neu(Sperrart::Orderzahl, grund))
         } else {

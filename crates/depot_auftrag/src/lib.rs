@@ -13,6 +13,7 @@
 )]
 
 mod abruf;
+pub mod echtversand;
 mod versand;
 mod vorpruefung;
 
@@ -22,7 +23,7 @@ use depot_journal::bereich::{Bereich, Papier};
 use depot_journal::ibkr_auftrag::{
     Brokerausfall, Brokerorder, EigenerStornoversuch, EuroTageslimit, Fuellversuch, Kontrakt,
     Papierbroker, Papierpilot, Papiersender, Pilotabfrage, Pilotfehler, StornoAntwort,
-    StornoKennung, Suche, Vorpruefung, papierprobe_limitkorridor,
+    StornoKennung, Suche, Vorpruefung, limitkorridor,
 };
 use depot_journal::{AuftragsZustand, KontoStatus};
 use depot_kern::{Cent, Isin, Preis};
@@ -51,7 +52,7 @@ impl Probe {
         let limit = Preis::aus_cent(limit).ok_or(Brokerausfall::Unvollstaendig)?;
         let passt = match self {
             Self::Storno => {
-                let minimum = papierprobe_limitkorridor(kontrakt.letzter_kurs)
+                let minimum = limitkorridor(kontrakt.letzter_kurs)
                     .and_then(|korridor| Preis::aus_cent(*korridor.start()));
                 if minimum.is_some_and(|minimum| kontrakt.geld <= minimum) {
                     return Err(Brokerausfall::KeinStornolimitUnterGeldkurs);

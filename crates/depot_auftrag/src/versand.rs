@@ -150,9 +150,10 @@ impl Versand {
         if api_id <= 0 {
             return Err(Brokerausfall::Unvollstaendig);
         }
-        let order = kauflimit(
+        let order = limitorder(
             siegel.konto(),
             siegel.referenz(),
+            auftrag.richtung,
             auftrag.limit,
             auftrag.stueck,
         )?;
@@ -366,9 +367,10 @@ fn handelskontrakt(kontrakt: &Contract) -> bool {
         && kontrakt.delta_neutral_contract.is_none()
 }
 
-fn kauflimit(
+pub(super) fn limitorder(
     konto: &str,
     referenz: &str,
+    richtung: Richtung,
     limit: Cent,
     stueck: u64,
 ) -> Result<Order, Brokerausfall> {
@@ -381,7 +383,10 @@ fn kauflimit(
         .parse::<f64>()
         .map_err(|_| Brokerausfall::Unvollstaendig)?;
     Ok(Order {
-        action: Action::Buy,
+        action: match richtung {
+            Richtung::Kauf => Action::Buy,
+            Richtung::Verkauf => Action::Sell,
+        },
         account: konto.into(),
         order_ref: referenz.into(),
         order_type: "LMT".into(),
@@ -410,7 +415,7 @@ fn bestaetige_echo(
         || antwort.contract.contract_id != kontrakt.contract_id
         || antwort.contract.security_type != kontrakt.security_type
         || antwort.contract.currency != kontrakt.currency
-        || order.action != Action::Buy
+        || order.action != erwartet.action
         || order.order_type != "LMT"
         || order.tif != TimeInForce::Day
         || order.parent_id != 0
@@ -587,6 +592,46 @@ mod tests {
             status: OrderStatusKind::Cancelled,
             ..OrderStatus::default()
         }
+    }
+
+    #[test]
+    fn limitsendeecho_muss_die_genehmigte_richtung_bestaetigen() -> Result<(), Brokerausfall> {
+        let kennung = kennung();
+        let kontrakt = Contract {
+            contract_id: 123,
+            security_type: SecurityType::Stock,
+            ..Contract::default()
+        };
+        for (richtung, aktion, falsch) in [
+            (Richtung::Kauf, Action::Buy, Action::Sell),
+            (Richtung::Verkauf, Action::Sell, Action::Buy),
+        ] {
+            let erwartet = limitorder(&kennung.konto, &kennung.referenz, richtung, Cent(900), 2)?;
+            assert_eq!(erwartet.action, aktion);
+            let mut antwort = OrderData {
+                order_id: kennung.api_order_id,
+                contract: kontrakt.clone(),
+                order: Order {
+                    client_id: kennung.client_id,
+                    perm_id: 4_711,
+                    ..erwartet.clone()
+                },
+                order_state: ibapi::orders::OrderState::default(),
+            };
+            let pruefe = |echo: &OrderData| {
+                bestaetige_echo(
+                    echo,
+                    kennung.api_order_id,
+                    kennung.client_id,
+                    &kontrakt,
+                    &erwartet,
+                )
+            };
+            assert_eq!(pruefe(&antwort)?, Some(kennung.clone()));
+            antwort.order.action = falsch;
+            assert_eq!(pruefe(&antwort), Err(Brokerausfall::Unvollstaendig));
+        }
+        Ok(())
     }
 
     #[test]

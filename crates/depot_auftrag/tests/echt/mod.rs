@@ -1,0 +1,411 @@
+use super::{FRIST, Testdaten, handschlag, lese, nachricht, rahmen, testclient, verwaltete};
+use depot_auftrag::echtversand::{self, Brokerstand, Echtbroker, Fehler, Vorbereitung};
+use depot_journal::bereich::{Bereich, Echt};
+use depot_journal::freigaben::erstfreigabe::{self, Nachweis, Stand};
+use depot_journal::ibkr_auftrag::Brokerausfall;
+use depot_journal::{AuftragsZustand, Journal, Kontoauszug};
+use depot_kern::{
+    BeraterId, Cent, Grenzen, Herkunft, Instrument, InstrumentArt, Isin, Kurs, Kurse, Preis, Topf,
+    TopfId, Universum, Vorschlag, Zeitpunkt,
+};
+use depot_regelwerk::{
+    Eingabe, GenehmigterAuftrag, Kennungsvergabe, entscheide, notbremse_auftraege,
+};
+use ibapi::contracts::Contract;
+use ibapi::orders::Order;
+use ibapi::{Client, IncomingMessages, OutgoingMessages};
+use ring::{
+    digest,
+    rand::SystemRandom,
+    signature::{self, KeyPair as _},
+};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    path::Path,
+    thread,
+};
+
+const KONTO: &str = "U61723";
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for wert in bytes {
+        let _ = write!(text, "{wert:02x}");
+    }
+    text
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut text = String::new();
+    let mut bits = 0_u32;
+    let mut laenge = 0_u32;
+    for &byte in bytes {
+        bits = (bits << 8) | u32::from(byte);
+        laenge = laenge.saturating_add(8);
+        while laenge >= 6 {
+            laenge = laenge.saturating_sub(6);
+            let index = usize::try_from((bits >> laenge) & 63).unwrap_or_default();
+            text.push(char::from(alphabet.get(index).copied().unwrap_or_default()));
+        }
+    }
+    if laenge != 0 {
+        let index =
+            usize::try_from((bits << 6_u32.saturating_sub(laenge)) & 63).unwrap_or_default();
+        text.push(char::from(alphabet.get(index).copied().unwrap_or_default()));
+    }
+    text
+}
+
+fn testfreigabe(
+    daten: &Path,
+    bereich: &Bereich<Echt>,
+    stand: Stand<'_>,
+    zeit: Zeitpunkt,
+) -> io::Result<()> {
+    let rng = SystemRandom::new();
+    let algo = &signature::ECDSA_P256_SHA256_ASN1_SIGNING;
+    let pkcs8 = signature::EcdsaKeyPair::generate_pkcs8(algo, &rng)
+        .map_err(|_| io::Error::other("Testschlüssel"))?;
+    let schluessel = signature::EcdsaKeyPair::from_pkcs8(algo, pkcs8.as_ref(), &rng)
+        .map_err(|_| io::Error::other("Testschlüssel"))?;
+    let kennung = b"test-fido";
+    fs::write(
+        bereich.daten().join("ki-budget-hello.txt"),
+        format!(
+            "ki-budget-hello-v2\n{KONTO}\n0\n{}\nsicherheitsschluessel\nes256\n{}\n",
+            hex(kennung),
+            hex(schluessel.public_key().as_ref()),
+        ),
+    )?;
+    let zufall = [81; 32];
+    let aufgabe = erstfreigabe::challenge(bereich, stand, zeit, &zufall)
+        .ok_or_else(|| io::Error::other("Testaufgabe"))?;
+    let clientdaten = format!(
+        r#"{{"type":"webauthn.get","origin":"http://localhost:47410","challenge":"{}"}}"#,
+        base64url(&aufgabe)
+    );
+    let mut auth = digest::digest(&digest::SHA256, b"localhost")
+        .as_ref()
+        .to_vec();
+    auth.push(0x05);
+    auth.extend_from_slice(&1_u32.to_be_bytes());
+    let mut signiert = auth.clone();
+    signiert.extend_from_slice(digest::digest(&digest::SHA256, clientdaten.as_bytes()).as_ref());
+    let signatur = schluessel
+        .sign(&rng, &signiert)
+        .map_err(|_| io::Error::other("Testsignatur"))?;
+    let nachweis = Nachweis {
+        bestaetigt_am: zeit,
+        zufall: &zufall,
+        kennung,
+        clientdaten: clientdaten.as_bytes(),
+        authentifikatordaten: &auth,
+        signatur: signatur.as_ref(),
+    };
+    erstfreigabe::speichern(daten, stand, zeit, &nachweis).map_err(io::Error::other)
+}
+
+struct Testbroker {
+    client: Option<Client>,
+    stand: Kontoauszug,
+    zeit: Zeitpunkt,
+    preis: Preis,
+    aufrufe: usize,
+}
+
+impl Echtbroker for Testbroker {
+    fn lies_stand(
+        &mut self,
+        _: &Bereich<Echt>,
+        _: &GenehmigterAuftrag,
+    ) -> Result<Brokerstand, Brokerausfall> {
+        Ok(Brokerstand {
+            auszug: self.stand.clone(),
+            abgerechnetes_eur: Some(self.stand.bargeld),
+            nicht_verwendbar: Cent::NULL,
+            letzter_kurs: self.preis,
+            kurszeit: self.zeit,
+        })
+    }
+
+    fn pruefe_cash_frisch(
+        &mut self,
+        daten: &Path,
+        bereich: &Bereich<Echt>,
+    ) -> Result<(), Brokerausfall> {
+        let client = self.client.as_ref().ok_or(Brokerausfall::KeineAntwort)?;
+        depot_sammler::ibkr::identitaet::pruefe_cash_in_sitzung(client, daten, bereich)
+            .map_err(|_| Brokerausfall::Unvollstaendig)
+    }
+
+    fn sende_limitorder(&mut self, order: &Order) -> Result<(), Brokerausfall> {
+        self.aufrufe = self.aufrufe.saturating_add(1);
+        let client = self.client.as_ref().ok_or(Brokerausfall::KeineAntwort)?;
+        let kontrakt = Contract::stock("TEST").build();
+        let abo = client
+            .place_order(client.next_order_id(), &kontrakt, order)
+            .map_err(|_| Brokerausfall::KeineAntwort)?;
+        // Der Server nimmt genau einen Schreibaufruf entgegen und trennt die Verbindung.
+        let _ = abo.next_timeout(FRIST);
+        Err(Brokerausfall::KeineAntwort)
+    }
+}
+
+fn testkurse(isin: &Isin, zeit: Zeitpunkt) -> io::Result<Kurse> {
+    let tag = zeit
+        .frankfurt_tag()
+        .ok_or_else(|| io::Error::other("Handelstag"))?;
+    let kurs = Kurs::neu(Cent(10_000), "EUR", tag, zeit, Herkunft::Simulation)
+        .map_err(|e| io::Error::other(format!("{e:?}")))?;
+    Kurse::neu(zeit, vec![(isin.clone(), kurs)]).map_err(|e| io::Error::other(format!("{e:?}")))
+}
+
+fn verkauf(
+    isin: &Isin,
+    zeit: Zeitpunkt,
+    topf: &Topf,
+    letzte_nr: u64,
+) -> io::Result<GenehmigterAuftrag> {
+    let kurse = testkurse(isin, zeit)?;
+    notbremse_auftraege(
+        &Grenzen::standard(),
+        topf,
+        &kurse,
+        &mut Kennungsvergabe::nach(letzte_nr),
+    )
+    .and_then(|auftraege| auftraege.into_iter().next())
+    .ok_or_else(|| io::Error::other("Testverkauf"))
+}
+
+fn kauf(isin: &Isin, zeit: Zeitpunkt, topf: &Topf) -> io::Result<GenehmigterAuftrag> {
+    let universum = Universum::neu(vec![Instrument {
+        isin: isin.clone(),
+        name: "Testwert".into(),
+        art: InstrumentArt::Aktie,
+    }]);
+    let vorschlag = Vorschlag {
+        berater: BeraterId::Dachs,
+        zielgewichte_bp: BTreeMap::from([(isin.clone(), 2500)]),
+        begruendung: BTreeMap::from([(isin.clone(), "Test".into())]),
+        erwartung_bp: BTreeMap::new(),
+        limit_bp: BTreeMap::new(),
+        stopp_bp: BTreeMap::new(),
+        belege: BTreeMap::new(),
+        park: None,
+    };
+    entscheide(
+        &Eingabe {
+            grenzen: &Grenzen::standard(),
+            universum: &universum,
+            topf,
+            kurse: &testkurse(isin, zeit)?,
+            vorschlag: Some(&vorschlag),
+            halt: false,
+            vor_valuta: &[],
+        },
+        &mut Kennungsvergabe::nach(0),
+    )
+    .kaeufe
+    .into_iter()
+    .next()
+    .ok_or_else(|| io::Error::other("Testkauf"))
+}
+
+#[test]
+fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let bereich = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(io::Error::other)?;
+    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| io::Error::other("Zeit"))?;
+    let frist = Zeitpunkt::lies("2026-11-02T10:00:15Z").ok_or_else(|| io::Error::other("Frist"))?;
+    let isin = Isin::neu("DE0007164600").map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let mut topf =
+        Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let starttopf = topf.clone();
+    topf.setze_bestand(isin.clone(), 5);
+    let auftrag = verkauf(&isin, zeit, &topf, 0)?;
+    let pfad = bereich.daten().join("journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    Journal::oeffnen(&pfad)
+        .and_then(|mut j| {
+            j.setze_topf(&starttopf)?;
+            j.setze_topf(&topf)
+        })
+        .map_err(|e| io::Error::other(format!("{e:?}")))?;
+    bereich
+        .belege_gatewaykontoart(zeit, Some("CASH"))
+        .map_err(io::Error::other)?;
+    let stand = Stand {
+        commit: "0123456789abcdef0123456789abcdef01234567",
+        build: &"1".repeat(64),
+        abnahme: &"2".repeat(64),
+        festschreibung: &"3".repeat(64),
+        betrag: Cent(100_000),
+    };
+    let vor = Vorbereitung {
+        daten: &daten.0,
+        stand,
+        auftrag: &auftrag,
+        frist,
+    };
+    let mut broker = Testbroker {
+        client: None,
+        zeit,
+        aufrufe: 0,
+        preis: Preis::aus_cent(auftrag.auftrag().limit)
+            .ok_or_else(|| io::Error::other("Testkurs"))?,
+        stand: Kontoauszug {
+            bestand: BTreeMap::from([(isin.clone(), 4)]),
+            ..Kontoauszug::default()
+        },
+    };
+    let jetzt = || Some(zeit);
+    assert!(matches!(
+        echtversand::versuche(vor, &mut broker, jetzt),
+        Err(Fehler::Freigabe)
+    ));
+    testfreigabe(&daten.0, &bereich, stand, zeit)?;
+    assert!(matches!(
+        echtversand::versuche(vor, &mut broker, jetzt),
+        Err(Fehler::Journal(_))
+    ));
+    let kauf = kauf(&isin, zeit, &starttopf)?;
+    let verkaufskurs = broker.preis;
+    broker.preis =
+        Preis::aus_cent(kauf.auftrag().limit).ok_or_else(|| io::Error::other("Testkaufkurs"))?;
+    assert!(matches!(
+        echtversand::versuche(
+            Vorbereitung {
+                auftrag: &kauf,
+                ..vor
+            },
+            &mut broker,
+            jetzt
+        ),
+        Err(Fehler::Journal(_))
+    ));
+    broker.preis = verkaufskurs;
+    assert_eq!(broker.aufrufe, 0);
+    broker.stand.bestand.insert(isin.clone(), 5);
+    pruefe_nicht_gesendet(vor, &bereich, &pfad, zeit, &mut broker)?;
+
+    let zweiter_auftrag = verkauf(&isin, zeit, &topf, auftrag.auftrag().kennung.nr())?;
+    pruefe_abbruch(
+        Vorbereitung {
+            auftrag: &zweiter_auftrag,
+            ..vor
+        },
+        &pfad,
+        zeit,
+        &mut broker,
+    )
+}
+
+fn pruefe_nicht_gesendet(
+    vor: Vorbereitung<'_>,
+    bereich: &Bereich<Echt>,
+    pfad: &Path,
+    zeit: Zeitpunkt,
+    broker: &mut Testbroker,
+) -> io::Result<()> {
+    assert!(matches!(
+        echtversand::versuche(vor, broker, || Some(zeit)),
+        Err(Fehler::NichtGesendet(Brokerausfall::KeineAntwort))
+    ));
+    assert_eq!(broker.aufrufe, 0);
+    assert!(
+        !depot_journal::bereichshalt::ist_bereichshalt(vor.daten, bereich.daten())
+            .map_err(io::Error::other)?
+    );
+    let journal = Journal::oeffnen(pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    assert_eq!(
+        journal
+            .stand()
+            .auftrag(vor.auftrag.auftrag().kennung.nr())
+            .map(|lage| (lage.zustand, lage.offen_stueck(), lage.versand)),
+        Some((AuftragsZustand::Verworfen, 0, None))
+    );
+    Ok(())
+}
+
+fn pruefe_abbruch(
+    vor: Vorbereitung<'_>,
+    pfad: &Path,
+    zeit: Zeitpunkt,
+    broker: &mut Testbroker,
+) -> io::Result<()> {
+    let jetzt = || Some(zeit);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let adresse = listener.local_addr()?;
+    let netz = thread::spawn(move || {
+        let mut strom = handschlag(&listener, KONTO)?;
+        melde_cash(&mut strom)?;
+        lese(&mut strom)
+    });
+    let client = testclient(adresse)?;
+    assert_eq!(
+        client.managed_accounts().map_err(io::Error::other)?,
+        [KONTO]
+    );
+    broker.client = Some(client);
+    assert!(matches!(
+        echtversand::versuche(vor, broker, jetzt),
+        Err(Fehler::Unklar(_))
+    ));
+    let nachricht = netz.join().map_err(|_| io::Error::other("Testbroker"))??;
+    let journal = Journal::oeffnen(pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let nr = vor.auftrag.auftrag().kennung.nr();
+    let absicht = journal
+        .echtversand_absicht(nr)
+        .ok_or_else(|| io::Error::other("Versandabsicht"))?;
+    assert!(nachricht.starts_with(&nachricht_kopf()));
+    assert!(
+        nachricht
+            .windows(absicht.referenz().len())
+            .any(|feld| feld == absicht.referenz().as_bytes())
+    );
+    assert!(
+        journal
+            .stand()
+            .auftrag(nr)
+            .is_some_and(|lage| lage.zustand == AuftragsZustand::Unbekannt)
+    );
+    drop(journal);
+    assert!(matches!(
+        echtversand::versuche(vor, broker, jetzt),
+        Err(Fehler::Journal(_))
+    ));
+    assert_eq!(broker.aufrufe, 1);
+    Ok(())
+}
+
+fn melde_cash(strom: &mut TcpStream) -> io::Result<()> {
+    let konto_anfrage = nachricht(OutgoingMessages::RequestManagedAccounts as i32, &[]);
+    let kontoabo = nachricht(OutgoingMessages::RequestAccountData as i32, &[]);
+    assert!(lese(strom)?.starts_with(&konto_anfrage));
+    verwaltete(strom, KONTO)?;
+    assert!(lese(strom)?.starts_with(&kontoabo));
+    // Protobuf-Stringfelder: key, value, account_name und abgeschlossenes Konto-Abo.
+    let mut felder = b"\x0a\x0dTradingType-S\x12\x04CASH\x22\x06".to_vec();
+    felder.extend_from_slice(KONTO.as_bytes());
+    rahmen(
+        strom,
+        &nachricht(IncomingMessages::AccountValue as i32, &felder),
+    )?;
+    let mut ende = b"\x0a\x06".to_vec();
+    ende.extend_from_slice(KONTO.as_bytes());
+    rahmen(
+        strom,
+        &nachricht(IncomingMessages::AccountDownloadEnd as i32, &ende),
+    )?;
+    assert!(lese(strom)?.starts_with(&kontoabo));
+    assert!(lese(strom)?.starts_with(&konto_anfrage));
+    verwaltete(strom, KONTO)
+}
+
+fn nachricht_kopf() -> Vec<u8> {
+    nachricht(OutgoingMessages::PlaceOrder as i32, &[])
+}

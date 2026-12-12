@@ -103,6 +103,8 @@ pub enum Art {
     /// Rechner verlaesst (R12, R24). Damit ist er reserviert (R37).
     /// Für Käufe mit Kostenbeleg enthält derselbe Eintrag die Ausstiegsreserve.
     Auftrag,
+    /// Reservierung und begonnener Echtgeldversand mit stabiler Brokerreferenz.
+    EchtVersand,
     /// `nr;meldung`: der naechste Zustand eines Auftrags (R37, Kap. 10). Eine Ausfuehrung
     /// steht als `nr;ausfuehrung;stueck;kurs;gebuehr` und bucht sie im Topf.
     Zustand,
@@ -167,6 +169,7 @@ impl Art {
             Art::Aufloesung => "prognose-aufloesung",
             Art::Vorbereitung => "vorbereitung",
             Art::Auftrag => "auftrag",
+            Art::EchtVersand => "echt-versand",
             Art::Zustand => "zustand",
             Art::Ausstiegsabgleich => "ausstiegsabgleich",
             Art::IbkrPilot => "ibkr-pilot",
@@ -206,6 +209,7 @@ impl Art {
             Art::Aufloesung,
             Art::Vorbereitung,
             Art::Auftrag,
+            Art::EchtVersand,
             Art::Zustand,
             Art::Ausstiegsabgleich,
             Art::IbkrPilot,
@@ -1021,7 +1025,7 @@ impl Stand {
             Art::Weltprognose => self.belege_weltprognose(inhalt)?,
             Art::Aufloesung => return self.loese_auf(inhalt),
             Art::TopfUmbuchung => self.buche_topfgeld(inhalt)?,
-            Art::Auftrag => self.belege_auftrag(inhalt)?,
+            Art::Auftrag | Art::EchtVersand => self.belege_auftragart(art, inhalt)?,
             Art::Zustand | Art::Stopp => self.belege_meldung(art, inhalt)?,
             Art::Ausstiegsabgleich => return self.belege_ausstiegsabgleich(inhalt),
             Art::IbkrPilot => crate::ibkr_auftrag::anwenden(self, inhalt)?,
@@ -1270,6 +1274,27 @@ impl Stand {
         }
         self.letzte_kennung = nr;
         self.auftraege.push(neu);
+        Ok(())
+    }
+
+    fn belege_auftragart(&mut self, art: Art, inhalt: &str) -> Result<(), String> {
+        if art == Art::Auftrag {
+            return self.belege_auftrag(inhalt);
+        }
+        let (versuch, auftrag) = crate::echtversand::Versandabsicht::lesen(inhalt)
+            .ok_or("Echtgeld-Versandabsicht unlesbar")?;
+        let (beleg, _, _) = lies_auftrag(auftrag).ok_or("Echtgeld-Auftrag unlesbar")?;
+        if self.format != FORMAT || beleg.nr != versuch.nr() || beleg.topf != TopfId::A {
+            return Err("Echtgeld-Versandabsicht passt nicht zum Auftrag".into());
+        }
+        let mut stand = self.clone();
+        stand.belege_auftrag(auftrag)?;
+        stand.melde(
+            beleg.nr,
+            &Meldung::GesendetAm(versuch.zeit(), versuch.frist()),
+            None,
+        )?;
+        *self = stand;
         Ok(())
     }
 

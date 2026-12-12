@@ -198,7 +198,8 @@ fn pruefe_deckung(
 }
 
 /// Deckung gegen einen frisch und vollständig gelesenen EUR-Brokerstand.
-pub(crate) struct Brokerdeckung<'a> {
+#[derive(Debug)]
+pub struct Brokerdeckung<'a> {
     pub auszug: &'a Kontoauszug,
     pub abgerechnet: Option<Cent>,
     pub nicht_verwendbar: Cent,
@@ -441,7 +442,7 @@ impl Journal {
         self.schreibe_auftrag(topf, auftrag, ausstiegsreserve, kosten)
     }
 
-    fn pruefe_reservierung(
+    pub(crate) fn pruefe_reservierung(
         &self,
         grenzen: &Grenzen,
         topf: TopfId,
@@ -463,6 +464,11 @@ impl Journal {
     /// `Abgelehnt`, wenn der Schritt nach der Zustandsmaschine unzulaessig ist oder die
     /// Ausfuehrung Limit, Menge oder Deckung verletzt. Sonst wie `anhaengen`.
     pub fn melde(&mut self, nr: u64, meldung: &Meldung) -> Result<(), JournalFehler> {
+        if *meldung == Meldung::NichtGesendet || self.echtversand_absicht(nr).is_some() {
+            return Err(JournalFehler::Abgelehnt(
+                "Echtgeldauftrag braucht einen kontogebundenen Brokerabgleich.".into(),
+            ));
+        }
         if let Meldung::GesendetAm(zeit, frist) = meldung
             && self
                 .stand()
@@ -481,8 +487,17 @@ impl Journal {
     /// alle Abweichungen. Leer heisst: Journal und Konto stimmen ueberein.
     ///
     /// # Errors
-    /// Nur Fehler des Journals (`Halt`, `Belegt`); jede Unstimmigkeit ist eine `Abweichung`.
+    /// `Abgelehnt` für ein Echtgeldjournal. Bei Papier sind Unstimmigkeiten `Abweichung`.
     pub fn gleiche_ab(&mut self, konto: &dyn Konto) -> Result<Vec<Abweichung>, JournalFehler> {
+        if self
+            .eintraege()
+            .iter()
+            .any(|(art, _)| *art == crate::Art::EchtVersand)
+        {
+            return Err(JournalFehler::Abgelehnt(
+                "Echtgeldjournal braucht einen kontogebundenen Brokerabgleich.".into(),
+            ));
+        }
         let mut aus = Vec::new();
         let offene: Vec<u64> = self
             .stand()

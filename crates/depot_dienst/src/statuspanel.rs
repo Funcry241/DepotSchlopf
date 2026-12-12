@@ -337,32 +337,44 @@ fn papier(s: &mut String, d: &Dienst, jetzt: Zeitpunkt, daten: &Path) {
 }
 
 fn echt(s: &mut String, daten: &Path) {
-    use depot_journal::bereich::{Bereich, Echt};
+    use depot_journal::bereich::{Bereich, Echt, KONTOART_FEHLT, KONTOART_UNLESBAR};
     let haltstatus = bereichshalt::pruefe(daten, &daten.join("echt"));
     let gemeinsam = bereichshalt::pruefe_gemeinsam(daten).is_err();
     let broker = match Bereich::<Echt>::laden(daten) {
-        Ok(Some(_)) => Lampe::neu(
-            BROKER,
-            Licht::Neutral,
-            "Nicht geprüft",
-            "Echtkonto zugeordnet. Ein aktueller Verbindungsbeleg fehlt.",
-        ),
+        Ok(Some(bereich)) => match bereich.letzte_gatewaykontoart() {
+            Ok(Some(beleg)) if beleg.ist_cash() => Lampe::neu(
+                BROKER,
+                Licht::Gut,
+                "Cash bestätigt",
+                format!("Letzte Kontoart-Abfrage: {}.", beleg.zeit),
+            ),
+            Ok(Some(beleg)) if beleg.rohwert.is_some() => Lampe::neu(
+                BROKER,
+                Licht::Halt,
+                "Kein Cash-Beleg",
+                "Die gemeldete Kontoart erlaubt keinen Echtgeldversand.",
+            ),
+            Ok(_) => Lampe::neu(BROKER, Licht::Halt, "Kontoart fehlt", KONTOART_FEHLT),
+            Err(_) => Lampe::neu(BROKER, Licht::Halt, "Kontoart unlesbar", KONTOART_UNLESBAR),
+        }
+        .link("/echt/einrichtung#echt-gateway", "Kontoprüfung öffnen"),
         Ok(None) => Lampe::neu(
             BROKER,
             Licht::Neutral,
             "Echtkonto fehlt",
             "Echtgeld nicht eingerichtet.",
-        ),
+        )
+        .link("/echt/einrichtung", "Echtkonto ansehen"),
         Err(_) => Lampe::neu(
             BROKER,
             Licht::Halt,
             "Echtkonto unlesbar",
             "Echtkonto nicht lesbar.",
-        ),
-    }
-    .link("/echt/einrichtung", "Echtkonto ansehen");
+        )
+        .link("/echt/einrichtung", "Echtkonto ansehen"),
+    };
     let mut haltlampe = halt(&haltstatus, gemeinsam, ECHT_HALT);
-    if haltstatus.is_err() {
+    if gemeinsam || bereichshalt::ist_bereichshalt(daten, &daten.join("echt")) == Ok(true) {
         haltlampe
             .grund
             .push_str(" Aufheben erst nach persönlicher Freigabe.");

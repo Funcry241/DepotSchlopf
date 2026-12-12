@@ -4,13 +4,13 @@
 
 use std::collections::BTreeSet;
 
-use depot_journal::jahresrahmen::{Jahresrahmen, JahresrahmenBeleg, JahresrahmenBezug};
-use depot_journal::ki_einstellungen::{KiBudgetPaket, KiKontobereich};
+use crate::jahresrahmen::{Jahresrahmen, JahresrahmenBeleg, JahresrahmenBezug};
+use crate::ki_einstellungen::{KiBudgetPaket, KiKontobereich};
 use depot_kern::{Cent, abdruck::sha256_hex};
 use ring::digest::{self, SHA256};
 
 use super::beleg;
-use crate::hello::{
+use crate::freigaben::{
     hex_text, lies_hex,
     schluesselregister::{Nachweis, Schluesselregister, Verfahren, Wechsel},
     webauthn::{MAX_KENNUNG, MAX_RSA_BYTES, Schluessel, Zugang},
@@ -69,14 +69,20 @@ impl Art {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Auftrag<'a> {
+pub struct Auftrag<'a> {
     pub konto: &'a str,
     pub paket: KiBudgetPaket,
     pub aufgabe: &'a str,
     pub zufall: &'a [u8; 32],
 }
 
-pub(super) fn zaehlerliste(register: &Schluesselregister) -> String {
+impl std::fmt::Debug for Auftrag<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Auftrag").finish_non_exhaustive()
+    }
+}
+
+pub fn zaehlerliste(register: &Schluesselregister) -> String {
     register
         .aktive()
         .map(|(_, zugang)| format!("{}:{}", hex_text(&zugang.id), zugang.zaehler))
@@ -209,7 +215,7 @@ fn fertig(register: Schluesselregister, beleg: &[u8]) -> Option<(Schluesselregis
         .then(|| (register, hex_text(beleg)))
 }
 
-pub(super) fn budget(
+pub fn budget(
     vorher: &Schluesselregister,
     konto: &str,
     paket: KiBudgetPaket,
@@ -229,7 +235,7 @@ pub(super) fn budget(
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Jahresauftrag<'a> {
+pub struct Jahresauftrag<'a> {
     pub bezug: JahresrahmenBezug<'a>,
     pub alt: Jahresrahmen,
     pub neu: Jahresrahmen,
@@ -239,7 +245,15 @@ pub(super) struct Jahresauftrag<'a> {
     pub register_konto: &'a str,
 }
 
-pub(super) fn jahresaufgabe(
+impl std::fmt::Debug for Jahresauftrag<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Jahresauftrag")
+            .field("bezug", &self.bezug)
+            .finish_non_exhaustive()
+    }
+}
+
+pub fn jahresaufgabe(
     auftrag: Jahresauftrag<'_>,
     register: &Schluesselregister,
     kontext: &str,
@@ -272,7 +286,7 @@ pub(super) fn jahresaufgabe(
     )
 }
 
-pub(super) fn jahreschallenge(aufgabe: &str, zufall: &[u8; 32]) -> [u8; 32] {
+pub fn jahreschallenge(aufgabe: &str, zufall: &[u8; 32]) -> [u8; 32] {
     let mut d = digest::Context::new(&SHA256);
     d.update(b"depotschlopf-hello-jahresrahmen-v1\0");
     d.update(zufall);
@@ -298,7 +312,7 @@ fn jahresbestaetigung(
     Some(())
 }
 
-pub(super) fn jahresrahmen(
+pub fn jahresrahmen(
     vorher: &Schluesselregister,
     konto: &str,
     aufgabe: &str,
@@ -311,7 +325,7 @@ pub(super) fn jahresrahmen(
     fertig(register, &beleg)
 }
 
-pub(super) fn jahresrahmen_lesen(beleg: &JahresrahmenBeleg) -> Option<Schluesselregister> {
+pub fn jahresrahmen_lesen(beleg: &JahresrahmenBeleg) -> Option<Schluesselregister> {
     let bytes = lies_hex(&beleg.beleg, MAX_BELEG)?;
     let (&art, rest) = bytes.strip_prefix(KOPF)?.split_first()?;
     if Art::lesen(art)? != Art::Jahresrahmen || beleg.register.len() > MAX_REGISTER {
@@ -356,7 +370,7 @@ pub(super) fn jahresrahmen_lesen(beleg: &JahresrahmenBeleg) -> Option<Schluessel
     (register.als_text() == beleg.register).then_some(register)
 }
 
-pub(super) fn wechsel_zufall(aufgabe: &str, zufall: &[u8; 32]) -> [u8; 32] {
+pub fn wechsel_zufall(aufgabe: &str, zufall: &[u8; 32]) -> [u8; 32] {
     let mut digest = digest::Context::new(&SHA256);
     digest.update(b"depotschlopf-ki-budget-registerwechsel-v2\0");
     digest.update(zufall);
@@ -375,7 +389,7 @@ fn neuer_schluessel(
         .map(|register| register.als_text())
 }
 
-pub(super) fn wechsel(
+pub fn wechsel(
     vorher: &Schluesselregister,
     auftrag: Auftrag<'_>,
     wechsel: Wechsel<'_>,
@@ -442,7 +456,7 @@ fn wechsel_nachvollziehen(
     register.wechsle(wechsel, &zufall, freigabe, Some(&besitz))
 }
 
-pub(super) fn lesen(
+pub fn lesen(
     konto: &str,
     paket: KiBudgetPaket,
     register_text: &str,
@@ -482,7 +496,7 @@ mod tests {
     use super::*;
     use ring::signature::{EcdsaKeyPair, KeyPair as _, Signature};
 
-    use crate::hello::{
+    use crate::freigaben::{
         ORIGIN, RP_ID,
         webauthn::tests::{authentifikatordaten, clientdaten_fuer, schluessel, signiere},
     };

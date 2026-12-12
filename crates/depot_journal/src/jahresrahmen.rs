@@ -358,13 +358,20 @@ pub fn papierrahmen_laden(
             "Papierkonto des Jahresrahmens ungültig.".into(),
         ));
     }
+    rahmen_laden(daten, KiKontobereich::Papier, konto, tag)
+}
+
+pub(crate) fn rahmen_laden(
+    daten: &Path,
+    bereich: KiKontobereich,
+    konto: &str,
+    tag: Datum,
+) -> Result<Jahresrahmen, JournalFehler> {
     let pfad = daten.join("journal.txt");
     if !Journal::eingerichtet(&pfad)? {
         return Ok(Jahresrahmen::profil());
     }
-    Journal::pruefe_lesend(&pfad, |stand| {
-        stand.jahresrahmen(KiKontobereich::Papier, konto, tag)
-    })
+    Journal::pruefe_lesend(&pfad, |stand| stand.jahresrahmen(bereich, konto, tag))
 }
 
 #[cfg(test)]
@@ -546,6 +553,55 @@ mod tests {
         assert_eq!(nachher.budget.beleg.as_deref(), Some("56"));
         assert_eq!(nachher.budget.register, Some(register(3)));
         assert!(nachher.budget.jahresregister.is_none());
+        pruefe_echt_erhoehung(&daten, aenderung, &nachher.budget, tag, folgejahr)?;
         std::fs::remove_dir_all(&daten).map_err(|e| e.to_string())
+    }
+
+    fn pruefe_echt_erhoehung(
+        daten: &Path,
+        aenderung: JahresrahmenAenderung<'_>,
+        budget: &KiBudgetStand,
+        tag: Datum,
+        folgejahr: Datum,
+    ) -> Result<(), String> {
+        let mut journal =
+            Journal::oeffnen(&daten.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
+        let bezug_echt = JahresrahmenBezug {
+            bereich: KiKontobereich::Echt,
+            konto: ECHT,
+            ..aenderung.bezug
+        };
+        let erhoeht = Jahresrahmen {
+            orders: 25,
+            ..aenderung.alt
+        };
+        let register_echt = register(4);
+        journal
+            .setze_jahresrahmen(
+                daten,
+                JahresrahmenAenderung {
+                    bezug: bezug_echt,
+                    neu: erhoeht,
+                    register_erwartet: budget.register_abdruck(),
+                    register: &register_echt,
+                    beleg: "78",
+                    ..aenderung
+                },
+                |vorher| vorher == budget,
+            )
+            .map_err(|e| format!("{e:?}"))?;
+        drop(journal);
+        for (konto, datum, erwartet) in [
+            (ECHT, tag, erhoeht),
+            (ECHT, folgejahr, aenderung.alt),
+            ("U654321", tag, aenderung.alt),
+        ] {
+            assert_eq!(
+                rahmen_laden(daten, KiKontobereich::Echt, konto, datum)
+                    .map_err(|e| format!("{e:?}"))?,
+                erwartet
+            );
+        }
+        Ok(())
     }
 }

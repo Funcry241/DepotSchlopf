@@ -259,7 +259,7 @@ fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt) -> bool {
 }
 
 fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>) {
-    use depot_journal::bereich::{Bereich, Echt};
+    use depot_journal::bereich::{Bereich, Echt, KONTOART_FEHLT};
     match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
         Ok(None) => aufgaben.push(Aufgabe::neu(
             "echtkonto",
@@ -268,7 +268,16 @@ fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>) {
             "Trage die Kontonummer aus dem IBKR Client Portal ein.",
             crate::bereichsweb::echtkontoformular(&d.token),
         )),
-        Ok(Some(_)) => {
+        Ok(Some(bereich)) => {
+            if bereich.kontoart_ungelesen() == Ok(true) {
+                aufgaben.push(Aufgabe::neu(
+                    "echt-gateway",
+                    "Echt-Gateway anmelden",
+                    "Echtgeld",
+                    KONTOART_FEHLT,
+                    "<a href=\"/echt/einrichtung#echt-gateway\">Kontoprüfung öffnen</a>".into(),
+                ));
+            }
             if let Some((schluessel, beleg)) = crate::hello::budgetstatus(d) {
                 let (titel, info, stand) = if !schluessel {
                     (

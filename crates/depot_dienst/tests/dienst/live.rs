@@ -364,7 +364,17 @@ fn lokale_echt_einrichtung_ist_getrennt_vom_papierkonto_und_handelt_nicht() -> R
     ));
     let nachweise = get(&d, "/papier/einrichtung", zeit);
     assert!(nachweise.contains("id=\"echtgeld-nachweise\"><h4>Weg zum Echtgeld</h4>"));
-    assert!(html.contains("<details><summary>Prüfen, welches Konto angemeldet ist</summary>"));
+    assert!(html.contains(
+        "id=\"echt-gateway\" open><summary>Prüfen, welches Konto angemeldet ist</summary>"
+    ));
+    let hinweis = "Kontoart noch nicht gelesen: Echt-Gateway (Port 4001) anmelden.";
+    for pfad in [
+        "/echt/einrichtung",
+        "/teil/statuspanel?profil=echt",
+        "/aufgaben",
+    ] {
+        assert!(get(&d, pfad, zeit).contains(hinweis), "{pfad}");
+    }
     assert!(html.contains("action=\"/echt/export\""));
     assert_eq!(status(&anlegen("/echt/export", "t=falsch"))?, 403);
     let beleg = anlegen("/echt/export", &format!("t={TOKEN}"));
@@ -385,6 +395,74 @@ fn lokale_echt_einrichtung_ist_getrennt_vom_papierkonto_und_handelt_nicht() -> R
     );
     assert!(d.sperre().warteschlange.is_empty());
     assert!(!daten.join("echt/journal.txt").exists());
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}
+
+#[test]
+fn echt_kontoart_startet_nur_den_lesenden_sammler() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let wurzel = ordner()?;
+    let d = dienst(wurzel.clone(), true);
+    let zeit = donnerstag(12, 0)?;
+    let start = |felder: &str| {
+        behandle(
+            &d,
+            &Attrappe::default(),
+            &formular_post("/ausfuehren", felder),
+            zeit,
+        )
+    };
+    let formular = format!("t={TOKEN}&art=ibkr_echt_kontoart");
+    assert_eq!(status(&start(&formular))?, 409);
+    assert!(d.sperre().warteschlange.is_empty());
+
+    let bereich =
+        Bereich::<Echt>::einrichten(&wurzel.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    let seite = get(&d, "/echt/einrichtung", zeit);
+    assert!(seite.contains("name=\"art\" value=\"ibkr_echt_kontoart\""));
+    assert!(!seite.contains("run.cmd ibkr echt prüfen"));
+    assert!(d.sperre().warteschlange.is_empty());
+    assert_eq!(status(&start("t=falsch&art=ibkr_echt_kontoart"))?, 403);
+    assert_eq!(status(&start(&format!("{formular}&port=4002")))?, 400);
+    let antwort = start(&formular);
+    assert_eq!(status(&antwort)?, 303);
+    assert!(text(&antwort).contains("Location: /echt/einrichtung#echt-gateway\r\n"));
+    assert_eq!(status(&start(&formular))?, 409);
+    assert!(get(&d, "/echt/einrichtung", zeit).contains("Kontoart prüfen · wartet"));
+    let art = Art::IbkrEchtKontoart;
+    assert_eq!(art.argumente(), &["ibkr", "echt", "pruefen"]);
+    let starter = depot_dienst::werkbank::cargo_starter();
+    let befehl = starter(art, &wurzel);
+    assert!(befehl.get_args().eq([
+        "run",
+        "--quiet",
+        "-p",
+        "depot_sammler",
+        "--",
+        "ibkr",
+        "echt",
+        "pruefen"
+    ]));
+    let (nr, prozess) = some(d.schritt(zeit), "Lesender Testauftrag")?;
+    d.verfolge(nr, prozess, || donnerstag(12, 1).ok());
+    assert!(
+        d.sperre()
+            .verlauf
+            .front()
+            .is_some_and(|lauf| lauf.art == art && lauf.erfolg == Some(true))
+    );
+    assert!(!bereich.daten().join("journal.txt").exists());
+
+    bereich
+        .belege_gatewaykontoart(zeit, Some("CASH"))
+        .map_err(|e| e.to_string())?;
+    assert!(get(&d, "/echt/einrichtung", zeit).contains("Cash-Konto bestätigt."));
+    assert!(get(&d, "/teil/statuspanel?profil=echt", zeit).contains("Cash bestätigt"));
+    fs::write(bereich.daten().join("gateway-kontoart.txt"), "defekt\n")
+        .map_err(|e| e.to_string())?;
+    for pfad in ["/echt/einrichtung", "/teil/statuspanel?profil=echt"] {
+        assert!(get(&d, pfad, zeit).contains("Kontoart-Beleg unlesbar. Echtgeld bleibt gesperrt."));
+    }
     fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
 }
 
@@ -412,8 +490,16 @@ fn haltformulare_sperren_nur_ihren_bereich_und_nothalt_beide() -> Result<(), Str
     }
     let echt = daten.join("echt");
     let pruefe = |bereich| depot_journal::bereichshalt::pruefe(&daten, bereich);
-    assert!(pruefe(&daten).is_ok() && pruefe(&echt).is_ok());
+    assert!(pruefe(&daten).is_ok());
+    assert!(pruefe(&echt).is_err_and(|grund| grund == depot_journal::bereich::KONTOART_FEHLT));
     assert_eq!(status(&formular("/echt/halt", &tokenfeld))?, 303);
+    let bereich = depot_journal::bereich::Bereich::<depot_journal::bereich::Echt>::laden(&daten)
+        .map_err(|e| e.to_string())?
+        .ok_or("Echtgeldbereich fehlt")?;
+    bereich
+        .belege_gatewaykontoart(zeit, Some("Cash"))
+        .map_err(|e| e.to_string())?;
+    assert!(!get(&d, "/aufgaben", zeit).contains("id=\"echt-gateway\""));
     assert!(pruefe(&daten).is_ok() && pruefe(&echt).is_err());
     assert!(get(&d, "/echt/", zeit).contains("<strong>Halt</strong>"));
     assert_eq!(status(&formular("/not-halt", &tokenfeld))?, 303);

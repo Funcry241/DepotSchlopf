@@ -39,6 +39,7 @@ pub enum Art {
     /// Interner, nur lesender Abruf aus dem Analyse-Export.
     EstrIndex,
     IbkrPapier,
+    IbkrEchtKontoart,
     IbkrKursprobe,
     IbkrJournal,
     IbkrAbgleich,
@@ -64,7 +65,7 @@ pub enum Art {
     Update,
 }
 
-const ALLE_ARTEN: [Art; 22] = [
+const ALLE_ARTEN: [Art; 23] = [
     Art::Einrichten,
     Art::Kurse,
     Art::Kursdiagnose,
@@ -73,6 +74,7 @@ const ALLE_ARTEN: [Art; 22] = [
     Art::Termine,
     Art::Nachrichten,
     Art::IbkrPapier,
+    Art::IbkrEchtKontoart,
     Art::IbkrKursprobe,
     Art::IbkrJournal,
     Art::IbkrAbgleich,
@@ -101,6 +103,7 @@ impl Art {
             Art::Nachrichten => "Schlagzeilen abrufen",
             Art::EstrIndex => "€STR-Index abrufen",
             Art::IbkrPapier => "IBKR-Papierabruf testen",
+            Art::IbkrEchtKontoart => "Echtgeld-Kontoart prüfen",
             Art::IbkrKursprobe => "IBKR-Kursprobe",
             Art::IbkrJournal => "IBKR-Papierjournal einrichten",
             Art::IbkrAbgleich => "IBKR-Papierjournal abgleichen",
@@ -135,6 +138,7 @@ impl Art {
             Art::Nachrichten => "nachrichten",
             Art::EstrIndex => "estr-index",
             Art::IbkrPapier => "ibkr_papier",
+            Art::IbkrEchtKontoart => "ibkr_echt_kontoart",
             Art::IbkrKursprobe => "ibkr_kursprobe",
             Art::IbkrJournal => "ibkr_journal",
             Art::IbkrAbgleich => "ibkr_abgleich",
@@ -173,6 +177,7 @@ impl Art {
             Art::Nachrichten => &["nachrichten"],
             Art::EstrIndex => &["estr-index"],
             Art::IbkrPapier => &["ibkr", "papier", "pruefen"],
+            Art::IbkrEchtKontoart => &["ibkr", "echt", "pruefen"],
             Art::IbkrKursprobe => &["ibkr", "papier", "kursprobe"],
             Art::IbkrJournal => &["ibkr", "journal-einrichten"],
             Art::IbkrAbgleich => &["ibkr", "abgleichen"],
@@ -753,6 +758,7 @@ pub fn cargo_starter() -> Starter {
         let (paket, argumente) = match art {
             Art::KurseVon(_)
             | Art::IbkrPapier
+            | Art::IbkrEchtKontoart
             | Art::IbkrKursprobe
             | Art::IbkrJournal
             | Art::IbkrAbgleich

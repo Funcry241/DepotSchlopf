@@ -2,7 +2,7 @@
 
 mod beleg;
 pub(crate) mod jahresrahmen;
-mod registerbeleg;
+use depot_journal::freigaben::registerbeleg;
 mod wechsel;
 
 use depot_journal::Journal;
@@ -36,6 +36,15 @@ enum Fehler {
     Papierjournal,
     SicherheitsschluesselFehlt,
     Jahresrahmen,
+}
+
+impl From<depot_journal::freigaben::beleg::Fehler> for Fehler {
+    fn from(fehler: depot_journal::freigaben::beleg::Fehler) -> Self {
+        match fehler {
+            depot_journal::freigaben::beleg::Fehler::Stand => Self::Stand,
+            depot_journal::freigaben::beleg::Fehler::Speichern => Self::Speichern,
+        }
+    }
 }
 
 impl Fehler {
@@ -279,7 +288,7 @@ impl BudgetFreigabe {
                 let nachweis = webauthn::registriere_probe(&challenge, &clientdaten, &a, &id)
                     .ok_or(Fehler::Signatur)?;
                 let zugang = beleg::Betriebsschluessel {
-                    verfahren,
+                    verfahren: verfahren.als_registerverfahren(),
                     nachweis,
                 };
                 beleg::schreibe_ersten_zugang(&k.bereich, &zugang, &offen.zufall)?;

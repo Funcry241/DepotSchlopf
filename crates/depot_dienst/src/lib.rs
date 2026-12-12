@@ -33,6 +33,7 @@ mod gemeinsam;
 mod gemini;
 mod gespraeche;
 mod hello;
+pub use hello::erstfreigabe;
 pub mod hinweis;
 pub mod http;
 mod ib_gateway_start;
@@ -1186,6 +1187,7 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
             }
         }
         Art::IbkrPapier => return ibkr_papier::testen(d),
+        Art::IbkrEchtKontoart => return bereichsweb::echt_kontoart_pruefen(d, f, jetzt),
         Art::IbkrKursprobe if f.len() == 2 => return ibkr_papier::kursprobe_starten(d),
         Art::IbkrKursprobe => return seiten::fehler(400, "Die Kursprobe erwartet keine Eingaben."),
         Art::IbkrNeustartVorschau => {

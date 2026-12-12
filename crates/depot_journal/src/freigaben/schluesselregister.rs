@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 
-use depot_journal::ki_einstellungen::KI_BUDGET_REGISTER_KOPF as KOPF;
+use crate::ki_einstellungen::KI_BUDGET_REGISTER_KOPF as KOPF;
 use depot_kern::abdruck::sha256_hex;
 use ring::digest::{self, SHA256};
 
@@ -12,12 +12,12 @@ use super::{
     webauthn::{self, MAX_KENNUNG, MAX_RSA_BYTES, Schluessel, Zugang},
 };
 
-pub(in crate::hello) const MAX_DATEI: usize = 1024 * 1024;
+pub const MAX_DATEI: usize = 1024 * 1024;
 const MAX_AKTIV: usize = 2;
 
 /// Auswahl für den Browserdialog. Der Server erkennt die Marke des Schlüssels nicht.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::hello) enum Verfahren {
+pub enum Verfahren {
     Plattform,
     Sicherheitsschluessel,
 }
@@ -48,7 +48,7 @@ struct Eintrag {
 }
 
 #[derive(Clone)]
-pub(in crate::hello) struct Schluesselregister {
+pub struct Schluesselregister {
     konto: String,
     generation: u64,
     eintraege: Vec<Eintrag>,
@@ -63,11 +63,17 @@ impl fmt::Debug for Schluesselregister {
     }
 }
 
-pub(in crate::hello) struct Nachweis<'a> {
+pub struct Nachweis<'a> {
     pub id: &'a [u8],
     pub clientdaten: &'a [u8],
     pub authentifikatordaten: &'a [u8],
     pub signatur: &'a [u8],
+}
+
+impl fmt::Debug for Nachweis<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Nachweis").finish_non_exhaustive()
+    }
 }
 
 impl Nachweis<'_> {
@@ -83,8 +89,8 @@ impl Nachweis<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::hello) enum Wechsel<'a> {
+#[derive(Clone, Copy, Debug)]
+pub enum Wechsel<'a> {
     Hinzufuegen(Verfahren, &'a Zugang<Schluessel>),
     Ersetzen {
         bisher: &'a [u8],
@@ -112,7 +118,8 @@ impl<'a> Wechsel<'a> {
     }
 }
 
-pub(in crate::hello) struct WechselChallenges {
+#[derive(Debug)]
+pub struct WechselChallenges {
     pub bestaetigen: [u8; 32],
     pub neuer_schluessel: Option<[u8; 32]>,
 }
@@ -178,7 +185,7 @@ impl Eintrag {
 
 impl Schluesselregister {
     /// Für die getrennt abgesicherte Ersteinrichtung oder den geprüften Import eines Altbelegs.
-    pub(in crate::hello) fn ersteinrichtung(
+    pub fn ersteinrichtung(
         konto: &str,
         verfahren: Verfahren,
         zugang: Zugang<Schluessel>,
@@ -197,7 +204,7 @@ impl Schluesselregister {
             })
     }
 
-    pub(in crate::hello) fn lesen(text: &str, konto: &str) -> Option<Self> {
+    pub fn lesen(text: &str, konto: &str) -> Option<Self> {
         if text.len() > MAX_DATEI || !konto_gueltig(konto) {
             return None;
         }
@@ -229,7 +236,7 @@ impl Schluesselregister {
         (register.als_text() == text).then_some(register)
     }
 
-    pub(in crate::hello) fn als_text(&self) -> String {
+    pub fn als_text(&self) -> String {
         let mut text = format!(
             "{KOPF}\nkonto={}\ngeneration={}\n",
             self.konto, self.generation
@@ -249,33 +256,45 @@ impl Schluesselregister {
         text
     }
 
-    pub(in crate::hello) fn abdruck(&self) -> String {
+    pub fn abdruck(&self) -> String {
         sha256_hex(self.als_text().as_bytes())
     }
 
-    pub(in crate::hello) fn aktive(
-        &self,
-    ) -> impl Iterator<Item = (Verfahren, &Zugang<Schluessel>)> {
+    pub fn aktive(&self) -> impl Iterator<Item = (Verfahren, &Zugang<Schluessel>)> {
         self.eintraege
             .iter()
             .filter(|e| e.aktiv)
             .map(|e| (e.verfahren, &e.zugang))
     }
 
+    /// Für einen dauerhaft gültigen Beleg gilt der Zähler bei der Registrierung
+    /// als Untergrenze. Ein widerrufener Schlüssel kann keine Wirkung behalten.
+    pub fn aktiver_schluessel_fuer_beleg(
+        &self,
+        konto: &str,
+        id: &[u8],
+    ) -> Option<Zugang<Schluessel>> {
+        if self.konto != konto {
+            return None;
+        }
+        let eintrag = self
+            .eintraege
+            .iter()
+            .find(|e| e.aktiv && e.zugang.id == id)?;
+        let mut zugang = eintrag.zugang.clone();
+        zugang.zaehler = eintrag.registrierungszaehler;
+        Some(zugang)
+    }
+
     /// Auch widerrufene Schlüssel bleiben zur Prüfung früherer Belege lesbar.
-    #[cfg(test)]
-    pub(in crate::hello) fn historisch(&self, id: &[u8]) -> Option<(&Zugang<Schluessel>, u32)> {
+    pub fn historisch(&self, id: &[u8]) -> Option<(&Zugang<Schluessel>, u32)> {
         let e = self.eintraege.iter().find(|e| e.zugang.id == id)?;
         Some((&e.zugang, e.registrierungszaehler))
     }
 
     /// Prüft eine an die Aktion gebundene Einmalanfrage. Der Aufrufer verbraucht sie und
     /// speichert den veränderten Registerstand zusammen mit der Wirkung.
-    pub(in crate::hello) fn bestaetige(
-        &mut self,
-        challenge: &[u8; 32],
-        nachweis: &Nachweis<'_>,
-    ) -> Option<()> {
+    pub fn bestaetige(&mut self, challenge: &[u8; 32], nachweis: &Nachweis<'_>) -> Option<()> {
         let e = self
             .eintraege
             .iter_mut()
@@ -285,7 +304,7 @@ impl Schluesselregister {
     }
 
     /// Bindet beide Prüfungen an das Register und den vollständigen Schlüsselwechsel.
-    pub(in crate::hello) fn wechsel_challenges(
+    pub fn wechsel_challenges(
         &self,
         wechsel: Wechsel<'_>,
         freigebender: &[u8],
@@ -349,7 +368,7 @@ impl Schluesselregister {
     }
 
     /// Übernimmt einen Wechsel erst mit dem Nachweis eines aktiven und gegebenenfalls des neuen Schlüssels.
-    pub(in crate::hello) fn wechsle(
+    pub fn wechsle(
         &mut self,
         wechsel: Wechsel<'_>,
         zufall: &[u8; 32],

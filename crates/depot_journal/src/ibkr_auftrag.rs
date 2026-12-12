@@ -75,8 +75,8 @@ pub struct Kontrakt {
 impl Kontrakt {
     /// Der Briefkurs liegt in der exakten Spanne und ist mit einem erlaubten Cent-Limit erreichbar.
     pub fn brief_im_limitkorridor(&self) -> bool {
-        let Some(maximum) = papierprobe_limitkorridor(self.letzter_kurs)
-            .and_then(|korridor| Preis::aus_cent(*korridor.end()))
+        let Some(maximum) =
+            limitkorridor(self.letzter_kurs).and_then(|korridor| Preis::aus_cent(*korridor.end()))
         else {
             return false;
         };
@@ -1330,7 +1330,8 @@ pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result
         return Ok(());
     }
     let gesperrt = match art {
-        Art::Stopp
+        Art::EchtVersand
+        | Art::Stopp
         | Art::Ausstiegsabgleich
         | Art::Topf
         | Art::TopfUmbuchung
@@ -1500,7 +1501,7 @@ fn pruefe_nachweis(
     .pruefe(stand, a)?;
     let verfuegbar = journalbargeld.min(n.verfuegbar?.checked_sub(ueberschuss)?);
     let auszug = &n.auszug;
-    let limitkorridor = papierprobe_limitkorridor(k.letzter_kurs)?;
+    let limitkorridor = limitkorridor(k.letzter_kurs)?;
     let plus_puffer = kaufvolumen_passt(&a.isin, a.limit, a.stueck)?;
     let bedarf = plus_puffer
         .checked_add(LANGFRIST.ordergebuehr_max)?
@@ -1551,8 +1552,8 @@ fn kursabstand_passt(kurs: Preis, bezug: Preis, max_bp: i64) -> Option<bool> {
     Some(kurs > 0 && bezug > 0 && abstand_skaliert <= grenze)
 }
 
-/// Zulässiger Cent-Korridor um den belegten letzten Kurs einer Papierprobe.
-pub fn papierprobe_limitkorridor(letzter_kurs: Preis) -> Option<std::ops::RangeInclusive<Cent>> {
+/// Zulässiger Cent-Korridor um den belegten letzten Kurs.
+pub fn limitkorridor(letzter_kurs: Preis) -> Option<std::ops::RangeInclusive<Cent>> {
     let abstand = Grenzen::standard().limit_abstand_bp();
     let min = letzter_kurs.mal_bp(depot_kern::BP_GANZ.checked_sub(abstand)?, Rundung::Auf)?;
     let max = letzter_kurs.mal_bp(depot_kern::BP_GANZ.checked_add(abstand)?, Rundung::Ab)?;
@@ -1566,11 +1567,11 @@ mod tests {
     #[test]
     fn papierprobe_rundet_nur_den_zulaessigen_cent_korridor_nach_innen() {
         assert_eq!(
-            papierprobe_limitkorridor(Preis::aus_fein(49_925_000)),
+            limitkorridor(Preis::aus_fein(49_925_000)),
             Some(Cent(4_943)..=Cent(5_042))
         );
-        assert_eq!(papierprobe_limitkorridor(Preis::NULL), None);
-        assert_eq!(papierprobe_limitkorridor(Preis::aus_fein(1)), None);
+        assert_eq!(limitkorridor(Preis::NULL), None);
+        assert_eq!(limitkorridor(Preis::aus_fein(1)), None);
     }
 
     #[test]

@@ -236,6 +236,7 @@ pub fn starter(stand: &Stand) -> Starter {
             | Art::Nachrichten
             | Art::EstrIndex
             | Art::IbkrPapier
+            | Art::IbkrEchtKontoart
             | Art::IbkrKursprobe
             | Art::IbkrJournal
             | Art::IbkrAbgleich

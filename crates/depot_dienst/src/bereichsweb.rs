@@ -21,7 +21,7 @@ fn identitaetsproben(daten: &Path) -> String {
     let (titel, echt) = match Bereich::<Echt>::laden(daten) {
         Ok(Some(_)) => (
             "Prüfe beide Konten",
-            "<li>Echtgeld (Port 4001) · <code>run.cmd ibkr echt prüfen</code></li>",
+            "<li>Echtgeld (Port 4001) · <a href=\"/echt/einrichtung#echt-gateway\">Kontoprüfung öffnen</a></li>",
         ),
         Ok(None) => ("Prüfe das Papierkonto", ""),
         Err(_) => {
@@ -68,16 +68,30 @@ fn haltbedienung(
         Betriebsprofil::Echtgeld => ("Echtgeldbereich", "/echt", "Halte Echtgeld an"),
     };
     let token = maskiere(&d.token);
-    let bedienung = match bereichshalt::pruefe(&d.wurzel.join("daten"), bereichsdaten) {
-        Ok(()) => format!(
+    let daten = d.wurzel.join("daten");
+    let haltformular = || {
+        format!(
             "<form method=\"post\" action=\"{pfad}/halt\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button>{stopp}</button></form>"
-        ),
+        )
+    };
+    let bedienung = match bereichshalt::pruefe(&daten, bereichsdaten) {
+        Ok(()) => haltformular(),
         Err(_) if matches!(profil, Betriebsprofil::Papiergeld) => wiederanlauf(d, profil, jetzt),
-        Err(grund) => format!(
-            "<p role=\"status\"><strong>Halt</strong> · {}</p>{}",
-            maskiere(&grund),
-            wiederanlauf(d, profil, jetzt)
-        ),
+        Err(grund) => {
+            let aktion = if bereichshalt::pruefe_gemeinsam(&daten).is_ok()
+                && bereichshalt::ist_bereichshalt(&daten, bereichsdaten) == Ok(false)
+            {
+                haltformular()
+            } else {
+                wiederanlauf(d, profil, jetzt)
+            };
+            let grund = if grund == depot_journal::bereich::KONTOART_FEHLT {
+                String::new()
+            } else {
+                format!(" · {}", maskiere(&grund))
+            };
+            format!("<p role=\"status\"><strong>Halt</strong>{grund}</p>{aktion}")
+        }
     };
     format!(
         "<section id=\"bereichshalt\"><h2>Handel im {name}</h2>{bedienung}</section>\
@@ -132,6 +146,50 @@ pub(crate) fn echtkontoformular(token: &str) -> String {
 }
 
 const EINRICHTUNG: &str = "/echt/einrichtung";
+
+fn echt_gateway_uebersicht(d: &Dienst, bereich: &Bereich<Echt>) -> String {
+    let (offen, kontoart) = if bereich.kontoart_ungelesen() == Ok(true) {
+        (
+            " open",
+            format!("<p>{}</p>", depot_journal::bereich::KONTOART_FEHLT),
+        )
+    } else {
+        ("", String::new())
+    };
+    let z = d.sperre();
+    let art = crate::werkbank::Art::IbkrEchtKontoart;
+    let knopf = seiten::auftrag_knopf(&d.token, &z, art, "Kontoart prüfen", false);
+    let ergebnis = match bereich.letzte_gatewaykontoart() {
+        Ok(Some(beleg)) if beleg.ist_cash() => "<p>Cash-Konto bestätigt.</p>",
+        _ => "",
+    };
+    format!(
+        "<details id=\"echt-gateway\"{offen}><summary>Prüfen, welches Konto angemeldet ist</summary>\
+         {kontoart}{knopf}{ergebnis}</details>"
+    )
+}
+
+pub(super) fn echt_kontoart_pruefen(
+    d: &Dienst,
+    formular: &[(String, String)],
+    jetzt: depot_kern::Zeitpunkt,
+) -> Vec<u8> {
+    if formular.len() != 2 {
+        return fehler(
+            400,
+            "Die Kontoart-Abfrage erwartet keine weiteren Eingaben.",
+        );
+    }
+    match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
+        Ok(Some(_)) => {}
+        Ok(None) => return fehler(409, "Ordne zuerst das Echtgeldkonto zu."),
+        Err(grund) => return fehler(409, &grund.to_string()),
+    }
+    match d.von_hand(crate::werkbank::Art::IbkrEchtKontoart, jetzt) {
+        Ok(()) => http::umleitung("/echt/einrichtung#echt-gateway"),
+        Err(grund) => fehler(409, grund),
+    }
+}
 
 fn echt_leseansicht(d: &Dienst, daten: &Path, pfad: &str) -> Option<Vec<u8>> {
     let (titel, hinweis) = match pfad {
@@ -191,10 +249,11 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                         &format!(
                             "<p>Handel noch nicht freigegeben. \
                              <a href=\"/papier/einrichtung#echtgeld-nachweise\">Offene Nachweise ansehen</a></p>\
-                             {}<details><summary>Prüfen, welches Konto angemeldet ist</summary><code>run.cmd ibkr echt prüfen</code></details>\
+                             {}{}\
                              <form method=\"post\" action=\"/echt/export\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
                              <button>Herunterladen (ZIP mit Kontobelegen)</button></form>{halt}{ki_profil}",
                             crate::hello::echt_uebersicht(d, bereich.konto(), jetzt),
+                            echt_gateway_uebersicht(d, &bereich),
                         ),
                     )
                 }

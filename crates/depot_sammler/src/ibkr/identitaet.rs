@@ -102,6 +102,85 @@ fn lese_kontoart(
     Ok(rohwert)
 }
 
+/// Liest die Handelsart des zugeordneten Kontos in dieser Brokersitzung frisch.
+/// Eine geänderte Kontenliste wird ohne Handelsart zurückgegeben, damit der
+/// Aufrufer eine Kontoverwechslung auch dann verriegeln kann.
+pub fn kontoart_in_sitzung(
+    client: &Client,
+    bereich: &Bereich<Echt>,
+) -> Result<(Vec<String>, Option<String>), &'static str> {
+    let konten = super::konten_lesen(client, false)?;
+    if !matches!(konten.as_slice(), [konto] if konto == bereich.konto()) {
+        return Ok((konten, None));
+    }
+    let befund = super::diagnose::mit_kontoabo(client, bereich.konto(), false, |abo| {
+        lese_kontoart(bereich.konto(), |rest| abo.next_timeout(rest))
+    });
+    let danach = super::konten_lesen(client, false)?;
+    let rohwert = if danach == konten {
+        befund.unwrap_or(None)
+    } else {
+        None
+    };
+    Ok((danach, rohwert))
+}
+
+/// Fordert den Cash-Nachweis auf dem bereits verbundenen Client an und
+/// speichert auch einen fehlgeschlagenen oder nicht passenden Abruf.
+pub fn pruefe_cash_in_sitzung(
+    client: &Client,
+    daten: &Path,
+    bereich: &Bereich<Echt>,
+) -> Result<(), String> {
+    let beginn = crate::jetzt().ok_or("Uhrzeit nicht verfügbar.")?;
+    pruefe_frische_kontoart(daten, bereich, beginn, || {
+        kontoart_in_sitzung(client, bereich)
+    })
+}
+
+fn cash_bestaetigt(
+    rohwert: Option<&str>,
+    beleg: &depot_journal::bereich::GatewayKontoart,
+    beginn: Zeitpunkt,
+) -> bool {
+    rohwert.is_some_and(|wert| wert.trim().eq_ignore_ascii_case("CASH"))
+        && beleg.zeit == beginn
+        && beleg.ist_cash()
+}
+
+fn pruefe_frische_kontoart(
+    daten: &Path,
+    bereich: &Bereich<Echt>,
+    beginn: Zeitpunkt,
+    lesen: impl FnOnce() -> Result<(Vec<String>, Option<String>), &'static str>,
+) -> Result<(), String> {
+    if Bereich::<Echt>::laden(daten)
+        .map_err(|e| e.to_string())?
+        .as_ref()
+        != Some(bereich)
+    {
+        return Err(KONTOART_FEHLER.into());
+    }
+    let befund = lesen().and_then(|(konten, rohwert)| {
+        depot_journal::bereichshalt::pruefe_gatewaykonten(daten, bereich.port(), &konten)
+            .map_err(|_| "Not-Halt: Kontoverwechslung. Sperrstatus beider Bereiche prüfen.")?;
+        if !matches!(konten.as_slice(), [konto] if konto == bereich.konto()) {
+            return Err(KONTOART_FEHLER);
+        }
+        Ok(rohwert)
+    });
+    let beleg = bereich
+        .belege_gatewaykontoart(
+            beginn,
+            befund.as_ref().ok().and_then(|wert| wert.as_deref()),
+        )
+        .map_err(|_| "Kontoartbeleg nicht speicherbar.")?;
+    if !cash_bestaetigt(befund?.as_deref(), &beleg, beginn) {
+        return Err(KONTOART_FEHLER.into());
+    }
+    Ok(())
+}
+
 fn echt_pruefen(wurzel: &Path) -> Result<(), String> {
     let daten = wurzel.join("daten");
     let bereich = Bereich::<Echt>::laden(&daten)
@@ -118,18 +197,8 @@ fn echt_pruefen(wurzel: &Path) -> Result<(), String> {
                 .max_reconnect_attempts(0)
                 .connect()
                 .map_err(|_| "Lokales Echtgeld-Gateway auf Port 4001 nicht erreichbar.")?;
-            let konten = super::konten_lesen(&client, false)?;
-            if matches!(konten.as_slice(), [konto] if konto == bereich.konto()) {
-                let befund =
-                    super::diagnose::mit_kontoabo(&client, bereich.konto(), false, |abo| {
-                        lese_kontoart(bereich.konto(), |rest| abo.next_timeout(rest))
-                    });
-                let danach = super::konten_lesen(&client, false)?;
-                if danach != konten {
-                    return Ok(danach);
-                }
-                rohwert = befund.unwrap_or(None);
-            }
+            let (konten, wert) = kontoart_in_sitzung(&client, &bereich)?;
+            rohwert = wert;
             Ok(konten)
         },
         crate::jetzt,
@@ -139,7 +208,7 @@ fn echt_pruefen(wurzel: &Path) -> Result<(), String> {
         .belege_gatewaykontoart(beginn, rohwert.as_deref())
         .map_err(|_| "Kontoartbeleg nicht speicherbar.")?;
     identitaet?;
-    if !beleg.ist_cash() {
+    if !cash_bestaetigt(rohwert.as_deref(), &beleg, beginn) {
         let roh = beleg.rohwert.as_deref().unwrap_or("nicht belegt");
         return Err(format!("{KONTOART_FEHLER} Handelsart: {roh}."));
     }
@@ -163,6 +232,44 @@ pub fn ausfuehren(wurzel: &Path) -> ExitCode {
 mod tests {
     use super::*;
     use std::{cell::Cell, fs};
+
+    #[test]
+    fn frischer_cash_abruf_entwertet_alten_beleg_bei_fremdem_konto() -> Result<(), String> {
+        let daten =
+            std::env::temp_dir().join(format!("depot-echt-cash-test-{}", std::process::id()));
+        fs::create_dir(&daten).map_err(|e| e.to_string())?;
+        let bereich = Bereich::<Echt>::einrichten(&daten, "U61723").map_err(|e| e.to_string())?;
+        let pruefe = |zeit, konten: Vec<String>, wert| {
+            let beginn = Zeitpunkt::lies(zeit).ok_or("Testzeit fehlt")?;
+            pruefe_frische_kontoart(&daten, &bereich, beginn, || Ok((konten, wert)))
+        };
+        pruefe(
+            "2026-11-02T10:00:00Z",
+            vec!["U61723".into()],
+            Some("CASH".into()),
+        )?;
+        for (zeit, konten, wert) in [
+            (
+                "2026-11-02T10:00:01Z",
+                vec!["U61723".into()],
+                Some("MARGIN".into()),
+            ),
+            (
+                "2026-11-02T10:00:02Z",
+                vec!["U98233".into()],
+                Some("CASH".into()),
+            ),
+        ] {
+            assert!(pruefe(zeit, konten, wert).is_err());
+            let beleg = bereich
+                .letzte_gatewaykontoart()
+                .map_err(|e| e.to_string())?
+                .ok_or("Beleg fehlt")?;
+            assert_eq!(beleg.zeit, Zeitpunkt::lies(zeit).ok_or("Testzeit fehlt")?);
+            assert!(!beleg.ist_cash());
+        }
+        fs::remove_dir_all(daten).map_err(|e| e.to_string())
+    }
 
     #[test]
     fn kontoart_braucht_kontobindung_und_abgeschlossenes_abo() {
@@ -382,7 +489,10 @@ mod tests {
                 .map_err(|e| e.to_string())?,
             Some(tag)
         );
-        assert!(depot_journal::bereichshalt::pruefe(&daten, bereich.daten()).is_ok());
+        assert!(
+            depot_journal::bereichshalt::pruefe(&daten, bereich.daten())
+                .is_err_and(|grund| grund == depot_journal::bereich::KONTOART_FEHLT)
+        );
         let grund = antwort(&["DU12345"]).err().ok_or("Not-Halt fehlt")?;
         assert!(grund.contains("Not-Halt: Kontoverwechslung"));
         for ordner in [daten.as_path(), bereich.daten()] {
