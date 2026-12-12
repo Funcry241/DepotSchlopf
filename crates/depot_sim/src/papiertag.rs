@@ -401,43 +401,7 @@ fn nachrichtenbelege(
     wissen_bis: Zeitpunkt,
     mit_sec: bool,
 ) -> Vec<&NachrichtBeleg> {
-    let Some(beginn) = tagesbeginn(handelstag) else {
-        return Vec::new();
-    };
-    // Seit dem vorigen echten Handelstag: Samstag und Feiertage duerfen nicht am Montag
-    // verschwinden. Veroeffentlichung UND Abruf bleiben am Wissensstichtag begrenzt.
-    let von = (1..=31)
-        .filter_map(|n: i64| n.checked_neg().and_then(|n| handelstag.plus_tage(n)))
-        .find(|d| depot_kern::liste::handelstag(*d))
-        .and_then(tagesbeginn);
-    let bis = beginn.checked_add(SEKUNDEN_JE_TAG);
-    let mut aus: Vec<&NachrichtBeleg> = stand
-        .nachrichten_bis_stichtag(handelstag)
-        .filter(|_| stand.wissensstichtag(handelstag) == Some(wissen_bis))
-        .unwrap_or_else(|| stand.nachrichten())
-        .iter()
-        .filter(|n| {
-            n.abruf() <= wissen_bis
-                && (mit_sec || n.quelle() != depot_kern::quelle::QUELLE_SEC)
-                && !depot_kern::quelle::kapitalmeldung(n.quelle())
-                && n.quelle() != depot_journal::splitverdacht::ENTWARNUNG
-        })
-        .filter(|n| {
-            let s = n.zeit().sekunden();
-            von.is_some_and(|von| s >= von) && bis.is_some_and(|bis| s < bis)
-        })
-        .collect();
-    // Ein korrigierter Titel ersetzt nur ältere, am Stichtag bereits bekannte Fassungen.
-    aus.sort_by_key(|n| std::cmp::Reverse(n.abruf()));
-    let mut urls = BTreeSet::new();
-    aus.retain(|n| {
-        n.text()
-            .rsplit_once(" | ")
-            .map(|(_, url)| url)
-            .filter(|url| url.starts_with("https://") && !url.chars().any(char::is_whitespace))
-            .is_none_or(|url| urls.insert(url))
-    });
-    aus.sort_by(|a, b| b.zeit().cmp(&a.zeit()).then_with(|| a.text().cmp(b.text())));
+    let aus = kandidaten(stand, handelstag, wissen_bis, mit_sec);
     let werte = depot_kern::liste::beobachtungsliste().unwrap_or_default();
     let bestand = stand.gehalten();
     let mut sortiert: Vec<_> = aus
@@ -1045,4 +1009,52 @@ fn fuehre_papiertag_aus(
         datum: tag.datum,
         hoechststand,
     })
+}
+
+pub mod replay;
+
+fn kandidaten(
+    stand: &Stand,
+    handelstag: Datum,
+    wissen_bis: Zeitpunkt,
+    mit_sec: bool,
+) -> Vec<&NachrichtBeleg> {
+    let Some(beginn) = tagesbeginn(handelstag) else {
+        return Vec::new();
+    };
+    // Seit dem vorigen echten Handelstag: Samstag und Feiertage duerfen nicht am Montag
+    // verschwinden. Veroeffentlichung UND Abruf bleiben am Wissensstichtag begrenzt.
+    let von = (1..=31)
+        .filter_map(|n: i64| n.checked_neg().and_then(|n| handelstag.plus_tage(n)))
+        .find(|d| depot_kern::liste::handelstag(*d))
+        .and_then(tagesbeginn);
+    let bis = beginn.checked_add(SEKUNDEN_JE_TAG);
+    let mut aus: Vec<&NachrichtBeleg> = stand
+        .nachrichten_bis_stichtag(handelstag)
+        .filter(|_| stand.wissensstichtag(handelstag) == Some(wissen_bis))
+        .unwrap_or_else(|| stand.nachrichten())
+        .iter()
+        .filter(|n| {
+            n.abruf() <= wissen_bis
+                && (mit_sec || n.quelle() != depot_kern::quelle::QUELLE_SEC)
+                && !depot_kern::quelle::kapitalmeldung(n.quelle())
+                && n.quelle() != depot_journal::splitverdacht::ENTWARNUNG
+        })
+        .filter(|n| {
+            let s = n.zeit().sekunden();
+            von.is_some_and(|von| s >= von) && bis.is_some_and(|bis| s < bis)
+        })
+        .collect();
+    // Ein korrigierter Titel ersetzt nur ältere, am Stichtag bereits bekannte Fassungen.
+    aus.sort_by_key(|n| std::cmp::Reverse(n.abruf()));
+    let mut urls = BTreeSet::new();
+    aus.retain(|n| {
+        n.text()
+            .rsplit_once(" | ")
+            .map(|(_, url)| url)
+            .filter(|url| url.starts_with("https://") && !url.chars().any(char::is_whitespace))
+            .is_none_or(|url| urls.insert(url))
+    });
+    aus.sort_by(|a, b| b.zeit().cmp(&a.zeit()).then_with(|| a.text().cmp(b.text())));
+    aus
 }

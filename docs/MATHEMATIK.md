@@ -110,10 +110,10 @@ Für jeden Horizont (+1, +5 und +20 Handelstage) getrennt zählt je eindeutig zu
 
 Ein Fall mit Alter t seit dem Ereignisanker erhält die Masse 2^(-t/120). Der Kalender zählt die Handelstage von DepotSchlopf nach dem Ankertag bis einschließlich Berichtstag. Die Rechnung verwendet zwölf Nachkommastellen für den Tagesfaktor und schneidet die Masse auf Millionstel ab. Unter einem Millionstel entfällt ein Fall für die Schätzung. Die Rohmediane bleiben ungewichtet.
 
-Je Ereignisart bilden die Quellen die Untergruppen. Auf der oberen Stufe bilden die Ereignisarten die Untergruppen des Horizonts. Für k Untergruppen mit Massen n_i und Summe N werden die gewichteten Abweichungsquadrate innerhalb der Untergruppen W und insgesamt T berechnet. Die Mittelwerte werden auf ganze Millionstel von |z| abgerundet. Der Momentenschätzer verwendet die Massen als Fallzahlen.
+Je Ereignisart bilden die Quellen die Untergruppen. Auf der oberen Stufe bilden die Ereignisarten die Untergruppen des Horizonts. Für jede Untergruppe wird die effektive Fallzahl n_i = (Σ w)² / Σ w² in Millionsteln berechnet. N ist die Summe dieser Fallzahlen über die k Untergruppen. Die Mittelwerte verwenden weiterhin die ursprünglichen Zeitgewichte w und werden auf ganze Millionstel von |z| abgerundet. W summiert die gewichteten mittleren quadratischen Abweichungen je Gruppe multipliziert mit n_i. B ist die Summe der mit n_i gewichteten quadratischen Abstände der Gruppenmittel von ihrem mit n_i gewichteten Mittel. Gemeinsame Skalierung der Gewichte ändert die effektiven Fallzahlen nicht, abgesehen von der Rundung im Kalender.
 
 - v = W / (N − k)
-- u = max(0, T − W − (k − 1) v) / (N − Σ n_i² / N)
+- u = max(0, B − (k − 1) v) / (N − Σ n_i² / N)
 - Schätzung = (n_i u Mittel_i + v Ziel) / (n_i u + v)
 
 Bei u = 0 gilt das Ziel. Das Ziel der oberen Stufe ist das Gesamtmittel, das der unteren das geschätzte Mittel der Ereignisart. Ist die obere Stufe mangels Vergleich nicht schätzbar, dient das beobachtete Artmittel als Ziel. Mit weniger als zwei Quellen, N ≤ k oder ohne eigene gewichtete Beobachtung bleibt der Quellenwert offen. Alle Divisionen runden ab. Überläufe ergeben keinen eigenen Schätzwert. Das Verfahren ist deskriptiv und liefert keine Konfidenzintervalle.

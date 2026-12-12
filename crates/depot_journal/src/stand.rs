@@ -1494,9 +1494,7 @@ impl Stand {
         let bargeld = self
             .papier_freigabe_bargeld()
             .ok_or("Papierfreigabe unzulässig")?;
-        if !Grenzen::standard().papier_freigabe_neue_messung() {
-            return Err("Neue Papier-Verlustmessung ist nicht freigegeben".into());
-        }
+        // Eine damals bestätigte Freigabe bleibt auch nach einem Regelwechsel lesbar.
         let basis = papier_freigabe_text(tag, bargeld);
         let zeit = inhalt
             .strip_prefix(&basis)
@@ -2282,7 +2280,19 @@ mod tests {
                 .is_err()
         );
         assert!(stand.papier_verlustsperre_aktiv());
-        stand.belege_papier_freigabe(&format!("{basis};2026-11-03T23:00:00Z"))?;
+        stand.anwenden(
+            Art::PapierFreigabe,
+            &format!("{basis};2026-11-03T23:00:00Z"),
+        )?;
+        assert_eq!(stand.papier_waechterreferenz(), Some(bargeld));
+        assert!(
+            stand
+                .anwenden(
+                    Art::PapierFreigabe,
+                    &format!("{basis};2026-11-03T23:00:00Z")
+                )
+                .is_err()
+        );
         assert!(!stand.papier_verlustsperre_aktiv());
         Ok(())
     }

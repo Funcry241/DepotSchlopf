@@ -1146,6 +1146,11 @@ impl Journal {
                 "Papierfreigabe: Journalstand hat sich geändert".into(),
             ));
         }
+        if !depot_kern::Grenzen::standard().papier_freigabe_neue_messung() {
+            return Err(JournalFehler::Abgelehnt(
+                "Neue Papier-Verlustmessung ist nicht freigegeben".into(),
+            ));
+        }
         let bargeld = self.stand.papier_freigabe_bargeld().ok_or_else(|| {
             JournalFehler::Abgelehnt("Papierfreigabe: keine freigabefähige Sperre".into())
         })?;

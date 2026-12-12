@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Nachrichten im Schatten nach Dubletten und Relevanz filtern und Recall sowie Tokenverbrauch vergleichen
+pfade:
+crates/depot_sim/src/papiertag.rs
+crates/depot_sim/src/papiertag/replay.rs
