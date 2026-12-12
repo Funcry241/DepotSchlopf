@@ -154,7 +154,7 @@ pub(crate) fn auftrag_bestaetigen(
             "Neue Version",
             "<p>DepotSchlopf sichert deine Papierdaten und prüft das Update vor der Installation.</p>".to_owned(),
             "/einrichtung#update",
-            "Ja, Update einspielen",
+            "Ja, Update installieren",
             "Nein, bisherige Version behalten",
             "Ich erlaube den anschließenden Neustart.".to_owned(),
         )
@@ -2994,90 +2994,123 @@ pub(crate) fn update_aktionen(
     update: UpdateAnzeige<'_>,
 ) -> String {
     let mut s = marke(start);
-    let version = update.version.map_or("unbekannt", crate::rueckfall::kurz);
-    let _ = write!(s, "<p>Laufender Programmstand: {}</p>", maskiere(version));
     let hinweis = update_hinweis(z, update.sperre, update.jetzt);
-    if !hinweis.is_empty() {
-        s.push_str(&hinweis);
-    } else if let Some(pause) = letzte_update_pause(z) {
+    s.push_str(&hinweis);
+    if let Some((true, text)) = &z.programm_meldung {
+        let _ = write!(
+            s,
+            "<p class=\"offen\">Hinweis zum Neustart: {}</p>",
+            maskiere(text)
+        );
+    }
+    if update.sperre.is_none() && !z.neustart {
+        if let Some(status) = z.auftrag_stand(Art::Update) {
+            let _ = write!(
+                s,
+                "<p>Update {status} · <a href=\"/papier/#taetigkeit\">Fortschritt ansehen</a></p>"
+            );
+        } else if z.auftrag_stand(Art::UpdatePruefen).is_some() {
+            suchknopf(&mut s, token, z, true);
+        } else if letzte_update_pause(z).is_some() {
+            suchstand(&mut s, z);
+            suchknopf(&mut s, token, z, true);
+        } else if let Some(angebot) = z.update_angebot().filter(|a| a.passt(update.version)) {
+            zeige_update_angebot(&mut s, token, z, angebot, update.freigabe);
+            s.push_str("<details><summary>Erneut suchen</summary>");
+            suchknopf(&mut s, token, z, false);
+            s.push_str("</details>");
+        } else {
+            if hinweis.is_empty() {
+                suchstand(&mut s, z);
+            }
+            suchknopf(&mut s, token, z, true);
+        }
+    }
+    let bestaetigt = z
+        .update_ergebnisse
+        .last()
+        .filter(|e| e.phase == crate::aktualisierung::Phase::Bestaetigt);
+    let mut verlauf = z.verlauf.iter().filter(|a| update_auftrag(a)).peekable();
+    if verlauf.peek().is_some() || bestaetigt.is_some() {
+        s.push_str("<details id=\"update-verlauf\"><summary>Update-Verlauf</summary>");
+        if let Some(e) = bestaetigt {
+            let _ = write!(
+                s,
+                "<p>Update auf {} bestätigt.</p>",
+                maskiere(crate::rueckfall::kurz(&e.neu))
+            );
+        }
+        if verlauf.peek().is_some() {
+            verlaufstabelle(&mut s, verlauf, z, &Aufrufe::default());
+        }
+        s.push_str("</details>");
+    }
+    s.push_str("<details><summary>Technische Details</summary>");
+    let version = update.version.map_or("unbekannt", crate::rueckfall::kurz);
+    let _ = write!(
+        s,
+        "<p>Laufender Programmstand: {} (Git-Commit)</p>",
+        maskiere(version)
+    );
+    if let Some((false, text)) = &z.programm_meldung {
+        let _ = write!(
+            s,
+            "<p id=\"programmstand\">Start nach einem Neustart: {}</p>",
+            maskiere(text)
+        );
+    }
+    s.push_str("<p>Der Dienst prüft die Version aus <code>main</code> in einem eigenen Ordner. Deine Sicherung liegt unter <code>daten/sicherung</code>. Falls der Dienst mit der neuen Version nicht startet, kehrt er zum alten Stand zurück.</p></details>");
+    s
+}
+
+fn suchknopf(s: &mut String, token: &str, z: &Zustand, primaer: bool) {
+    let _ = write!(
+        s,
+        "<p>{}</p>",
+        auftrag_knopf(token, z, Art::UpdatePruefen, "Nach Update suchen", primaer)
+    );
+}
+
+fn suchstand(s: &mut String, z: &Zustand) {
+    if let Some(pause) = letzte_update_pause(z) {
         let (klasse, titel) = pause.ergebnis();
         let _ = write!(
             s,
             "<p class=\"kopf {klasse}\"><strong>{titel}</strong>. Dein bisheriger Stand läuft weiter.</p>"
         );
-    } else if let Some((false, text)) = &z.update_meldung {
-        let _ = write!(s, "<p class=\"kopf offen\">{}</p>", maskiere(text));
-    } else if z.auftrag_stand(Art::Update).is_none()
-        && let Some(e) = z
-            .update_ergebnisse
-            .last()
-            .filter(|e| e.phase == crate::aktualisierung::Phase::Bestaetigt)
-    {
-        let _ = write!(
-            s,
-            "<p class=\"kopf gut\">Update auf {} bestätigt.</p>",
-            maskiere(crate::rueckfall::kurz(&e.neu))
-        );
-    }
-    if let Some((fehler, text)) = &z.programm_meldung {
-        let _ = write!(
-            s,
-            "<p id=\"programmstand\"><span class=\"{}\">Start nach einem Neustart:</span> {}</p>",
-            if *fehler { "offen" } else { "gut" },
-            maskiere(text)
-        );
-    }
-    let _ = write!(
-        s,
-        "<p>{}</p>",
-        auftrag_knopf(
-            token,
-            z,
-            Art::UpdatePruefen,
-            "Nach Update suchen",
-            z.update_angebot().is_none()
-        )
-    );
-    let mut verlauf = z.verlauf.iter().filter(|a| update_auftrag(a)).peekable();
-    if verlauf.peek().is_some() {
-        s.push_str("<details id=\"update-verlauf\"><summary>Update-Verlauf</summary>");
-        verlaufstabelle(&mut s, verlauf, z, &Aufrufe::default());
-        s.push_str("</details>");
-    }
-    if update.sperre.is_some() {
-        return s;
-    }
-    if let Some(status) = z.auftrag_stand(Art::Update) {
-        let _ = write!(
-            s,
-            "<p>Update {status} · <a href=\"/papier/#taetigkeit\">Fortschritt ansehen</a></p>"
-        );
-    } else if let Some(angebot) = z.update_angebot().filter(|a| a.passt(update.version)) {
-        zeige_update_angebot(&mut s, token, z, angebot, update.freigabe);
-    } else if z.auftrag_stand(Art::UpdatePruefen).is_some() {
-        s.push_str("<p>Hier erscheint das Ergebnis der Suche.</p>");
     } else if let Some(a) = z
         .letzter_update_lauf()
         .filter(|a| a.art == Art::UpdatePruefen)
     {
-        if a.erfolg == Some(true) && a.frueher != Frueher::Unterbrochen {
-            s.push_str("<p>Die Suche hat keine neue Version gefunden.</p>");
+        if a.erfolg == Some(true)
+            && a.frueher != Frueher::Unterbrochen
+            && z.update_angebot().is_none()
+        {
+            s.push_str("<p class=\"kopf gut\">DepotSchlopf ist aktuell.</p>");
+            if let Some(ende) = a.ende {
+                let _ = write!(
+                    s,
+                    "<p class=\"leise\">Zuletzt geprüft am {}</p>",
+                    maskiere(&zeit_text(ende))
+                );
+            }
+        } else if z.update_angebot().is_some() {
+            s.push_str("<p>Bitte suche erneut nach einer passenden Version.</p>");
         } else if a.anlass == Anlass::Hintergrund {
             s.push_str("<p class=\"leise\">Die automatische Suche konnte nicht abgeschlossen werden. DepotSchlopf prüft später erneut.</p>");
         } else {
             s.push_str("<p>Die Suche konnte nicht abgeschlossen werden. Details stehen im Update-Verlauf.</p>");
         }
-    } else if letzte_update_pause(z).is_some() {
-        s.push_str("<p>Klicke auf „Nach Update suchen“, um die aktuelle Version zu prüfen.</p>");
+    } else if let Some((false, text)) = &z.update_meldung {
+        let _ = write!(s, "<p class=\"kopf offen\">{}</p>", maskiere(text));
     } else if z
         .letzter_update_lauf()
         .is_some_and(|a| a.art == Art::Update && a.erfolg == Some(false))
     {
         s.push_str("<p>Details zum fehlgeschlagenen Update stehen im Update-Verlauf.</p>");
     } else {
-        s.push_str("<p>Suche zuerst nach einer neuen Version.</p>");
+        s.push_str("<p>Prüfe, ob eine neue Version verfügbar ist.</p>");
     }
-    s
 }
 
 pub(crate) fn zeige_update_angebot(
@@ -3088,61 +3121,56 @@ pub(crate) fn zeige_update_angebot(
     freigabe: crate::update_angebot::Freigabe,
 ) {
     use crate::update_angebot::Freigabe;
-    s.push_str("<p>Eine neue Version ist verfügbar.</p>");
-    if let Some(abdruck) = &angebot.abdruck {
-        let _ = write!(
-            s,
-            "<details><summary>Geänderte Softwarepakete ansehen</summary>\
-                 <button type=\"button\" data-protokoll-kopieren>Text kopieren</button>\
-                  <span role=\"status\"></span><pre class=\"konsole\" tabindex=\"0\">{}</pre></details>",
-            maskiere(&angebot.text)
-        );
+    if let Some(abdruck) = &angebot.abdruck
+        && freigabe != Freigabe::Erteilt
+    {
         match freigabe {
-            Freigabe::Erteilt => s.push_str("<p class=\"gut\">Abhängigkeiten freigegeben.</p>"),
-            Freigabe::Wartet => {
-                s.push_str("<p>Das Freigabefenster ist auf dem Windows-Desktop geöffnet.</p>");
-            }
+            Freigabe::Wartet => s.push_str("<p class=\"kopf offen\">Bitte entscheide im Windows-Dialog.</p><p>Das Freigabefenster ist auf dem Windows-Desktop geöffnet.</p>"),
             Freigabe::Offen | Freigabe::Fehler => {
-                let fehler = if freigabe == Freigabe::Fehler {
-                    "<p role=\"status\">Die Paketfreigabe ist fehlgeschlagen.</p>"
+                if freigabe == Freigabe::Fehler {
+                    s.push_str("<p class=\"kopf halt\" role=\"status\">Die Paketfreigabe ist fehlgeschlagen.</p>");
                 } else {
-                    ""
-                };
-                let _ = write!(
-                    s,
-                    "{fehler}<dl><dt>Ja</dt><dd>Softwarepakete jetzt freigeben, Installation später gesondert bestätigen.</dd>\
-                         <dt>Nein</dt><dd>Bisherige Version behalten.</dd></dl><form method=\"post\" action=\"/update-freigabe\">\
-                         <input type=\"hidden\" name=\"t\" value=\"{}\">\
-                         <input type=\"hidden\" name=\"sha\" value=\"{}\">\
-                         <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
-                         <button class=\"primaer\" type=\"submit\">Windows-Dialog öffnen</button></form>",
-                    maskiere(token),
-                    maskiere(&angebot.neu),
-                    maskiere(abdruck),
-                );
+                    s.push_str("<p class=\"kopf offen\">Eine neue Version ist verfügbar.</p>");
+                }
+                let _ = write!(s,
+                    "<p>Prüfe die geänderten Softwarepakete im Windows-Dialog. Die Installation bestätigst du danach separat.</p>\
+                     <form method=\"post\" action=\"/update-freigabe\">\
+                     <input type=\"hidden\" name=\"t\" value=\"{}\">\
+                     <input type=\"hidden\" name=\"sha\" value=\"{}\">\
+                     <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
+                     <button class=\"primaer\" type=\"submit\">Softwarepakete prüfen und freigeben</button></form>",
+                    maskiere(token), maskiere(&angebot.neu), maskiere(abdruck));
             }
+            Freigabe::Erteilt => {}
         }
-        if freigabe != Freigabe::Erteilt {
-            return;
-        }
-    } else {
-        s.push_str("<ul>");
-        for titel in angebot.text.lines().take(30) {
-            let _ = write!(s, "<li>{}</li>", maskiere(titel));
-        }
-        s.push_str("</ul>");
-    }
-    if z.update_wartet_auf_ruhe() {
+    } else if z.update_wartet_auf_ruhe() {
+        s.push_str("<p class=\"kopf offen\">Eine neue Version ist verfügbar.</p>");
         s.push_str(
-            "<p><button type=\"button\" disabled>Update einspielen</button>\
+            "<p><button type=\"button\" disabled>Update installieren</button>\
                   Möglich, sobald kein anderer Auftrag mehr läuft oder wartet.</p>",
         );
     } else {
+        s.push_str("<p class=\"kopf gut\">Die neue Version ist bereit zur Installation.</p><p>DepotSchlopf prüft die Version, sichert deine Papierdaten und startet neu. Das dauert einige Minuten.</p>");
         let _ = write!(
             s,
             "<p>{}</p>",
-            bestaetigungslink(Art::Update, "Update einspielen", Some(&angebot.neu), true)
+            bestaetigungslink(Art::Update, "Update installieren", Some(&angebot.neu), true)
         );
+    }
+    if angebot.abdruck.is_some() {
+        let _ = write!(
+            s,
+            "<details><summary>Geänderte Softwarepakete ansehen</summary>\
+            <button type=\"button\" data-protokoll-kopieren>Text kopieren</button>\
+            <span role=\"status\"></span><pre class=\"konsole\" tabindex=\"0\">{}</pre></details>",
+            maskiere(&angebot.text)
+        );
+    } else if !angebot.text.trim().is_empty() {
+        s.push_str("<details><summary>Was ist neu?</summary><ul>");
+        for titel in angebot.text.lines().take(30) {
+            let _ = write!(s, "<li>{}</li>", maskiere(titel));
+        }
+        s.push_str("</ul></details>");
     }
 }
 
@@ -3157,10 +3185,7 @@ fn update_teil(
     let _ = write!(
         s,
         "<section id=\"update\"><h2>Update</h2>\
-         <p>Vor der Installation prüft DepotSchlopf die neue Version und sichert deine Papierdaten. Das dauert einige Minuten.</p><div data-teil=\"/teil/update\">{}</div>\
-         <details><summary>Technische Details</summary><p>Der Dienst prüft die Version aus <code>main</code> \
-         in einem eigenen Ordner. Deine Sicherung liegt unter <code>daten/sicherung</code>. \
-         Falls der Dienst mit der neuen Version nicht startet, kehrt er zum alten Stand zurück.</p>",
+         <div data-teil=\"/teil/update\">{}</div>",
         update_aktionen(token, start, z, update)
     );
     match &e.abgelehnt {
@@ -3168,7 +3193,7 @@ fn update_teil(
         Ok(l) => {
             let _ = write!(
                 s,
-                "<p class=\"leise\">Zurückgesetzt und nicht mehr angeboten: {}</p>",
+                "<details><summary>Zurückgesetzte Versionen</summary><p>Zurückgesetzt und nicht mehr angeboten: {}</p></details>",
                 maskiere(&l.join(", "))
             );
         }
@@ -3176,7 +3201,7 @@ fn update_teil(
             let _ = write!(s, "<p class=\"halt\">{}</p>", maskiere(f));
         }
     }
-    s.push_str("</details></section>");
+    s.push_str("</section>");
 }
 
 fn papierfreigabe_teil(e: &Einrichtung, s: &mut String) {
@@ -3417,7 +3442,7 @@ mod speicherleiste_tests {
             (
                 Art::Update,
                 Some("abcdef"),
-                "Ja, Update einspielen",
+                "Ja, Update installieren",
                 "Nein, bisherige Version behalten",
                 "/einrichtung#update",
             ),
