@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Papierdepot und EUNL zum gleichen Schlusswert nach gebuchten Kosten im Analysebericht vergleichen
+pfade:
+crates/depot_dienst/src/analyse/ki_kosten.rs
+crates/depot_dienst/src/analyse/ki_kosten/netto.rs

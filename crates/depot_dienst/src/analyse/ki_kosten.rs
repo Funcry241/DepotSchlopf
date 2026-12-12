@@ -1,4 +1,5 @@
 //! Kosten aus dem bestätigten Journal. Gesprächsprotokolle ergänzen belegte Token und Fragen.
+mod netto;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -302,6 +303,13 @@ fn verhaeltnis(
         text.push_str("\nKI-Kosten im Verhältnis zum Ertrag: nicht belegbar. Kostenfenster im Journal fehlt.\n");
         return;
     };
+    netto::bericht(
+        text,
+        stand,
+        [(*anfang, *start), (*ende, *schluss)],
+        kosten.abgerechnet,
+        kosten.offen_reserviert,
+    );
     let ertrag = schluss.checked_sub(*start);
     let anteil = ertrag.and_then(|e| anteil_bp(kosten.abgerechnet, e, false));
     let quote = anteil.map_or_else(|| "–".into(), |bp| prozent(Some(bp)));
@@ -456,6 +464,7 @@ mod tests {
             )
         };
         let text = bericht_mit(&werte, &belege);
+        assert!(text.contains("Nettovorsprung offen. Noch reservierte KI-Kosten"));
         assert!(text.contains(&format!(
             "| Dachs | {kosten} | 0,00 € (0) | 0 von 1 | – | – | – | – |"
         )));
@@ -495,6 +504,7 @@ mod tests {
         assert_eq!(anteil_bp(Cent(1), Cent(3), true), Some(3_334));
         belege.erfasse(&[gespr], 0);
         let text = bericht_mit(&werte, &belege);
+        assert!(text.contains("Nettovorsprung offen. Noch reservierte KI-Kosten"));
         assert!(text.contains(&format!(
             "| Maus | 0,00 € | {betrag} (1) | 0 von 1 | – | – | – | – |"
         )));
