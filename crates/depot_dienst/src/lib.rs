@@ -58,6 +58,7 @@ pub mod rueckfall;
 mod ruhegarten;
 pub mod schluessel;
 mod schmuck;
+mod sec_kontakt;
 pub mod seiten;
 mod sicherung;
 mod splitverdacht;
@@ -522,6 +523,7 @@ fn einrichtungsseite(
         } else {
             String::new()
         },
+        sec_kontakt: sec_kontakt::formular(d, &a.abfrage),
         entwurf: formular(a.abfrage.as_bytes())
             .map(|f| seiten::Entwurf::aus_formular(&f))
             .unwrap_or_default(),
@@ -960,6 +962,7 @@ fn post(
         "/update-freigabe" => update_freigabe_starten(d, &f),
         "/export" => analyse::exportieren(d, u, jetzt, &f),
         "/gemini" => gemini::speichern(d, &f),
+        "/sec-kontakt" => sec_kontakt::speichern(d, &f),
         "/ki-einstellungen" => ki_einstellungen::speichern(d, &f),
         "/ibkr-abgleich" => ibkr_abgleich::speichern(d, &f, jetzt),
         "/ibkr-papierjournal-neustart" => ibkr_abgleich::neustart_bestaetigen(d, &f),

@@ -28,6 +28,13 @@ fn kennung(text: &str) -> String {
     sha256_hex(text.as_bytes())
 }
 
+fn sec_nachricht(text: &str) -> bool {
+    text.strip_prefix("Nachricht ")
+        .and_then(|zeile| zeile.split_once(" UTC ("))
+        .and_then(|(_, quelle)| quelle.split_once("): "))
+        .is_some_and(|(quelle, _)| quelle == depot_kern::quelle::QUELLE_SEC)
+}
+
 fn frage(nachrichten: &[&NachrichtBeleg], liste: &Universum, vorbereiten: bool) -> Option<String> {
     let mut gesehen = BTreeSet::new();
     let mut meldungen = Vec::new();
@@ -389,7 +396,7 @@ fn vorlauf_frage(
         &mut || Ok(()),
         |stand, _, _, _, _| {
             frage(
-                &depot_sim::papiertag::nachrichtenbelege_am(stand, ziel, jetzt),
+                &depot_sim::papiertag::nachrichtenbelege_ohne_sec_am(stand, ziel, jetzt),
                 universum,
                 ziel != tag,
             )
@@ -519,7 +526,7 @@ impl Zuarbeit {
         for (nr, e) in ereignisse
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.starts_with("Nachricht "))
+            .filter(|(_, e)| e.starts_with("Nachricht ") && !sec_nachricht(e))
         {
             let Some(m) = self.meldungen.get(&kennung(e)) else {
                 continue;
@@ -543,23 +550,28 @@ impl Zuarbeit {
     }
 
     pub(crate) fn hinweise(&self, ereignisse: &[String], frage: &str) -> Option<String> {
+        let mit_sec = ereignisse.iter().any(|text| sec_nachricht(text));
         let mut passend = Vec::new();
         let mut gesehen = BTreeSet::new();
         for (nr, e) in ereignisse
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.starts_with("Nachricht "))
+            .filter(|(_, e)| e.starts_with("Nachricht ") && !sec_nachricht(e))
         {
+            let nummer = nr.saturating_add(1);
+            let original = crate::frage::ereignis_zeile(nummer, e);
+            let sichtbar = frage.lines().any(|l| l == original);
+            if mit_sec && !sichtbar {
+                continue;
+            }
             let id = kennung(e);
             let m = self.meldungen.get(&id)?;
             gesehen.insert(id);
-            let nummer = nr.saturating_add(1);
-            let original = crate::frage::ereignis_zeile(nummer, e);
-            if frage.lines().any(|l| l == original) {
+            if sichtbar {
                 passend.push((nummer, m));
             }
         }
-        if passend.is_empty() || gesehen.len() != self.meldungen.len() {
+        if passend.is_empty() || (!mit_sec && gesehen.len() != self.meldungen.len()) {
             return None;
         }
         passend.sort_by_key(|(_, m)| std::cmp::Reverse(m.relevanz));
@@ -601,8 +613,22 @@ mod tests {
             std::fs::write(gespraeche::gemini_pfad(&daten), "gratisprojekt=ja\n")
                 .map_err(|e| e.to_string())?;
             vorlauf(&daten, zeit, "journal-fehlt", &liste, false);
-            Journal::einrichten(&daten.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
+            let journal_pfad = daten.join("journal.txt");
+            Journal::einrichten(&journal_pfad).map_err(|e| format!("{e:?}"))?;
             vorlauf(&daten, zeit, "keine-nachrichten", &liste, false);
+            let mut journal = Journal::oeffnen(&journal_pfad).map_err(|e| format!("{e:?}"))?;
+            let sec = NachrichtBeleg::neu(
+                depot_kern::quelle::QUELLE_SEC,
+                zeit,
+                b"Test",
+                zeit,
+                "JPMorgan Chase (US46625H1005): Pflichtmeldung 8-K",
+            )?;
+            journal
+                .belege_nachricht(&sec)
+                .map_err(|e| format!("{e:?}"))?;
+            drop(journal);
+            vorlauf(&daten, zeit, "nur-sec-meldungen", &liste, false);
             let kostensperre = daten.join("ki.halt");
             std::fs::write(&kostensperre, "Kostenprüfung der bezahlten Berater")
                 .map_err(|e| e.to_string())?;
@@ -615,8 +641,7 @@ mod tests {
             );
             assert!(kostensperre.is_file());
             std::fs::remove_file(kostensperre).map_err(|e| e.to_string())?;
-            let journal =
-                Journal::oeffnen(&daten.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
+            let journal = Journal::oeffnen(&journal_pfad).map_err(|e| format!("{e:?}"))?;
             vorlauf(&daten, zeit, "journal-exklusiv-geoeffnet", &liste, false);
             drop(journal);
             std::fs::write(daten.join("update_offen.txt"), "Probe").map_err(|e| e.to_string())?;
@@ -633,6 +658,7 @@ mod tests {
                 e.iter().map(|g| g.fehler.as_deref()).collect::<Vec<_>>(),
                 [
                     Some(gemini::JOURNAL_UNVERFUEGBAR),
+                    Some(gemini::KEINE_NACHRICHTEN),
                     Some(gemini::KEINE_NACHRICHTEN),
                     Some(gemini::KEINE_NACHRICHTEN),
                     Some(exklusiv_geoeffnet),
@@ -736,6 +762,49 @@ mod tests {
         let teilweise = zuarbeit(&[(null, 0)])?;
         assert!(teilweise.hinweise(&ereignisse, &frage).is_none());
         assert!(Zuarbeit::default().hinweise(&ereignisse, &frage).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn gemini_hinweise_bleiben_in_der_gemischten_frage_zugeordnet() -> Result<(), String> {
+        let sec = "Nachricht 10.11.2026 07:00 UTC (sec-edgar): 8-K von JPMorgan";
+        let rss = "Nachricht 10.11.2026 07:01 UTC (rss): SAP zitiert UTC (sec-edgar): Meldung | https://example.test/a";
+        assert!(sec_nachricht(sec));
+        assert!(!sec_nachricht(rss));
+        assert!(!sec_nachricht(
+            &sec.replace("sec-edgar", "sec-edgar-archiv")
+        ));
+        let verdrangt = "Nachricht 10.11.2026 07:02 UTC (rss): Zinsen";
+        let abgeschnitten = "Nachricht 10.11.2026 07:03 UTC (rss): Allianz";
+        let ereignisse = [sec.into(), rss.into(), abgeschnitten.into()];
+        let frage = format!(
+            "{}\n{}",
+            crate::frage::ereignis_zeile(1, sec),
+            crate::frage::ereignis_zeile(2, rss)
+        );
+        let z = zuarbeit(&[(rss, 1), (verdrangt, 2)])?;
+        let hinweise = z
+            .hinweise(&ereignisse, &frage)
+            .ok_or("Zuarbeit zur sichtbaren Meldung fehlt")?;
+        assert!(hinweise.contains("Ereignis 2, Relevanz 1"));
+        assert!(!hinweise.contains("Ereignis 1") && !hinweise.contains("Ereignis 3"));
+        assert_eq!(
+            z.verdichte(&ereignisse, &frage),
+            format!(
+                "{}\n{}",
+                crate::frage::ereignis_zeile(1, sec),
+                crate::frage::ereignis_zeile(2, crate::frage::kurzfassung(rss)),
+            )
+        );
+        assert!(
+            zuarbeit(&[(verdrangt, 2)])?
+                .hinweise(&ereignisse, &frage)
+                .is_none()
+        );
+        assert!(
+            z.hinweise(&[rss.into()], &crate::frage::ereignis_zeile(1, rss))
+                .is_none()
+        );
         Ok(())
     }
 

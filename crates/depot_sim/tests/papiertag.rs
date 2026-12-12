@@ -39,6 +39,41 @@ fn schlagzeilenabdeckung_zaehlt_aktien_nach_abruf_einmal() -> Result<(), String>
     Ok(())
 }
 
+#[test]
+fn sec_zaehlt_nur_in_der_auswahl_fuer_die_hauptfrage() -> Result<(), String> {
+    let ort = Ort::neu()?;
+    let mut journal = ort.oeffnen()?;
+    let datum = tag(5)?;
+    let zeit = some(Zeitpunkt::neu(datum, 15, 0, 0), "Abruf")?;
+    let sec_zeit = some(Zeitpunkt::neu(datum, 16, 0, 0), "SEC-Abruf")?;
+    let link = "https://example.test/jpm";
+    for nr in 0..depot_sim::MAX_NACHRICHTEN_LAGE {
+        let text = if nr == 0 {
+            format!("Schlagzeile {nr:02} | {link}")
+        } else {
+            format!("Schlagzeile {nr:02}")
+        };
+        let beleg = NachrichtBeleg::neu("rss-test", zeit, b"Testdaten", zeit, &text)?;
+        vorbedingung(journal.belege_nachricht(&beleg), "RSS-Beleg")?;
+    }
+    let sec = NachrichtBeleg::neu(
+        depot_kern::quelle::QUELLE_SEC,
+        sec_zeit,
+        b"Testdaten",
+        zeit,
+        &format!("JPMorgan Chase (US46625H1005): Pflichtmeldung 8-K | {link}"),
+    )?;
+    vorbedingung(journal.belege_nachricht(&sec), "SEC-Beleg")?;
+    let vor_sec = papiertag::nachrichtenbelege_am(journal.stand(), datum, zeit);
+    assert!(!vor_sec.contains(&&sec));
+    let hauptfrage = papiertag::nachrichtenbelege_am(journal.stand(), datum, sec_zeit);
+    assert!(hauptfrage.contains(&&sec));
+    assert_eq!(hauptfrage.len(), depot_sim::MAX_NACHRICHTEN_LAGE);
+    let auswahl = papiertag::nachrichtenbelege_ohne_sec_am(journal.stand(), datum, sec_zeit);
+    assert_eq!(auswahl, vor_sec, "SEC darf RSS nicht verdrängen");
+    Ok(())
+}
+
 static ZAEHLER: AtomicU32 = AtomicU32::new(0);
 
 fn vorbedingung<T, E: std::fmt::Debug>(r: Result<T, E>, was: &str) -> Result<T, String> {
