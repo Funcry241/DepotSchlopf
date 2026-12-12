@@ -32,6 +32,8 @@ const MAX_KONTAKT_BYTES: u64 = 802;
 pub struct SecBericht {
     pub neu: usize,
     pub gelesen: usize,
+    pub rohdateien: usize,
+    pub rohbytes: usize,
     pub fehler: Vec<String>,
     pub hinweis: Option<&'static str>,
 }
@@ -313,6 +315,8 @@ fn belegen(
                 continue;
             }
             rohe_antworten.insert(*cik);
+            bericht.rohdateien = bericht.rohdateien.saturating_add(1);
+            bericht.rohbytes = bericht.rohbytes.saturating_add(roh.len());
         }
         match journal.belege_nachricht(&beleg) {
             Ok(true) => bericht.neu = bericht.neu.saturating_add(1),
@@ -368,6 +372,10 @@ fn sammeln(
         .filter(|b| b.quelle() == QUELLE_SEC && b.abruf().frankfurt_tag() == Some(tag))
         .count();
     let frei = MAX_MELDUNGEN.saturating_sub(bereits);
+    if frei == 0 {
+        bericht.hinweis = Some("Tageslimit erreicht");
+        return bericht;
+    }
     let mut bekannte: BTreeSet<_> = journal
         .stand()
         .nachrichten()

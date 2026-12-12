@@ -217,6 +217,8 @@ fn einzelfehler_deckel_pause_und_wiederanlauf() -> Result<(), String> {
     assert_eq!(pausen, vec![PAUSE; 9]);
     assert_eq!(b.gelesen, 9);
     assert_eq!(b.neu, 5);
+    assert_eq!(b.rohdateien, 1);
+    assert_eq!(b.rohbytes, antwort("0000021344", 14, "2.02,9.01").len());
     assert_eq!(b.fehler, ["JPM: Abruf fehlgeschlagen (HTTP 500)"]);
     drop(journal);
     let mut journal = p.journal()?;
@@ -244,7 +246,7 @@ fn einzelfehler_deckel_pause_und_wiederanlauf() -> Result<(), String> {
         },
     );
     assert_eq!(extra, 0);
-    assert_eq!(b.hinweis, Some("Heute bereits abgerufen"));
+    assert_eq!(b.hinweis, Some("Tageslimit erreicht"));
     Ok(())
 }
 

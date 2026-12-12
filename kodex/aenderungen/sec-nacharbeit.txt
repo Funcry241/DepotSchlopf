@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: SEC-Abruf frueh begrenzen, Rohablage zaehlen und Gemini-Vollstaendigkeit belegen
+pfade:
+README.md
+crates/depot_berater/src/zusatz.rs
+crates/depot_sammler/src/main.rs
+crates/depot_sammler/src/sec.rs
+crates/depot_sammler/src/sec/tests.rs
