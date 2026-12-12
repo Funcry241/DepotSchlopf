@@ -21,7 +21,7 @@ fn identitaetsproben(daten: &Path) -> String {
     let (titel, echt) = match Bereich::<Echt>::laden(daten) {
         Ok(Some(_)) => (
             "Prüfe beide Konten",
-            "<li>Echtgeld (Port 4001) · <code>run.cmd ibkr echt prüfen</code></li>",
+            "<li>Echtgeld (Port 4001) · <a href=\"/echt/einrichtung#echt-gateway\">Kontoprüfung öffnen</a></li>",
         ),
         Ok(None) => ("Prüfe das Papierkonto", ""),
         Err(_) => {
@@ -147,7 +147,7 @@ pub(crate) fn echtkontoformular(token: &str) -> String {
 
 const EINRICHTUNG: &str = "/echt/einrichtung";
 
-fn echt_gateway_uebersicht(bereich: &Bereich<Echt>) -> String {
+fn echt_gateway_uebersicht(d: &Dienst, bereich: &Bereich<Echt>) -> String {
     let (offen, kontoart) = if bereich.kontoart_ungelesen() == Ok(true) {
         (
             " open",
@@ -156,10 +156,39 @@ fn echt_gateway_uebersicht(bereich: &Bereich<Echt>) -> String {
     } else {
         ("", String::new())
     };
+    let z = d.sperre();
+    let art = crate::werkbank::Art::IbkrEchtKontoart;
+    let knopf = seiten::auftrag_knopf(&d.token, &z, art, "Kontoart prüfen", false);
+    let ergebnis = match bereich.letzte_gatewaykontoart() {
+        Ok(Some(beleg)) if beleg.ist_cash() => "<p>Cash-Konto bestätigt.</p>",
+        _ => "",
+    };
     format!(
         "<details id=\"echt-gateway\"{offen}><summary>Prüfen, welches Konto angemeldet ist</summary>\
-         {kontoart}<code>run.cmd ibkr echt prüfen</code></details>"
+         {kontoart}{knopf}{ergebnis}</details>"
     )
+}
+
+pub(super) fn echt_kontoart_pruefen(
+    d: &Dienst,
+    formular: &[(String, String)],
+    jetzt: depot_kern::Zeitpunkt,
+) -> Vec<u8> {
+    if formular.len() != 2 {
+        return fehler(
+            400,
+            "Die Kontoart-Abfrage erwartet keine weiteren Eingaben.",
+        );
+    }
+    match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
+        Ok(Some(_)) => {}
+        Ok(None) => return fehler(409, "Ordne zuerst das Echtgeldkonto zu."),
+        Err(grund) => return fehler(409, &grund.to_string()),
+    }
+    match d.von_hand(crate::werkbank::Art::IbkrEchtKontoart, jetzt) {
+        Ok(()) => http::umleitung("/echt/einrichtung#echt-gateway"),
+        Err(grund) => fehler(409, grund),
+    }
 }
 
 fn echt_leseansicht(d: &Dienst, daten: &Path, pfad: &str) -> Option<Vec<u8>> {
@@ -224,7 +253,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                              <form method=\"post\" action=\"/echt/export\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
                              <button>Herunterladen (ZIP mit Kontobelegen)</button></form>{halt}{ki_profil}",
                             crate::hello::echt_uebersicht(d, bereich.konto(), jetzt),
-                            echt_gateway_uebersicht(&bereich),
+                            echt_gateway_uebersicht(d, &bereich),
                         ),
                     )
                 }

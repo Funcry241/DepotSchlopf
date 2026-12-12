@@ -110,7 +110,7 @@ pub fn pruefe(daten: &Path, bereichsdaten: &Path) -> Result<(), String> {
         {
             let beleg = bereich
                 .letzte_gatewaykontoart()
-                .map_err(|_| "Die Kontoart des Echtgeldkontos ist nicht belegt.")?
+                .map_err(|_| crate::bereich::KONTOART_UNLESBAR)?
                 .ok_or(crate::bereich::KONTOART_FEHLT)?;
             if let Some(grund) = beleg.haltgrund() {
                 return Err(grund);

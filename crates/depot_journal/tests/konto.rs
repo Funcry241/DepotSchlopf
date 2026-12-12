@@ -92,6 +92,101 @@ fn mit_toepfen() -> Result<PathBuf, String> {
 }
 
 #[test]
+fn echtversand_reserviert_atomar_und_sperrt_nach_neustart_ohne_brokerbeleg() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    use depot_journal::konto::Brokerdeckung;
+    let basis = neuer_pfad()?;
+    let daten = basis.parent().ok_or("Datenverzeichnis")?;
+    let bereich = vorbedingung(Bereich::<Echt>::einrichten(daten, "U61723"), "Testkonto")?;
+    let pfad = bereich.daten().join("journal.txt");
+    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or("Versandzeit")?;
+    let frist = Zeitpunkt::lies("2026-11-02T10:00:15Z").ok_or("Frist")?;
+    vorbedingung(
+        bereich.belege_gatewaykontoart(zeit, Some("CASH")),
+        "Test-Cash-Beleg",
+    )?;
+    vorbedingung(Journal::einrichten(&pfad), "Journaleinrichtung")?;
+    let mut journal = oeffnen(&pfad)?;
+    vorbedingung(journal.setze_topf(&topf(TopfId::A, 10)?), "Topf")?;
+    let verkauf_eins = verkauf(1, 5)?;
+    let mut broker = Kontoauszug {
+        bestand: BTreeMap::from([(wert()?, 4)]),
+        ..Kontoauszug::default()
+    };
+    let letzter_stand = journal.bestaetigt();
+    let beginne = |j: &mut Journal, auszug: &Kontoauszug, auftrag: &GenehmigterAuftrag| {
+        j.beginne_echtversand(
+            &bereich,
+            auftrag,
+            &Brokerdeckung {
+                auszug,
+                abgerechnet: None,
+                nicht_verwendbar: Cent::NULL,
+            },
+            zeit,
+            frist,
+        )
+    };
+    assert!(beginne(&mut journal, &broker, &verkauf_eins).is_err_and(
+        |e| matches!(e, JournalFehler::Abgelehnt(grund) if grund.contains("Bestandsdeckung"))
+    ));
+    assert_eq!(journal.bestaetigt(), letzter_stand);
+    broker.bestand.insert(wert()?, 5);
+    let absicht = vorbedingung(
+        beginne(&mut journal, &broker, &verkauf_eins),
+        "Versandabsicht",
+    )?;
+    assert_eq!(
+        journal
+            .eintraege()
+            .iter()
+            .filter(|(art, _)| *art == Art::EchtVersand)
+            .count(),
+        1
+    );
+    assert_eq!(
+        journal
+            .stand()
+            .auftrag(1)
+            .map(|lage| (lage.zustand, lage.offen_stueck())),
+        Some((AuftragsZustand::Gesendet, 5))
+    );
+    drop(journal);
+
+    let mut journal = oeffnen(&pfad)?;
+    assert_eq!(journal.echtversand_absicht(1), Some(absicht));
+    let letzter_stand = journal.bestaetigt();
+    let verkauf_zwei = verkauf(2, 1)?;
+    for auftrag in [&verkauf_eins, &verkauf_zwei] {
+        assert!(beginne(&mut journal, &broker, auftrag).is_err_and(
+            |e| matches!(e, JournalFehler::Abgelehnt(grund) if grund.contains("abgleichen"))
+        ));
+    }
+    assert_eq!(journal.bestaetigt(), letzter_stand);
+    assert!(matches!(
+        journal.melde(1, &Meldung::Abgelehnt),
+        Err(JournalFehler::Abgelehnt(_))
+    ));
+    vorbedingung(journal.halte_echtversand_an(&bereich, 1), "Halt")?;
+    vorbedingung(journal.halte_echtversand_an(&bereich, 1), "Halt wiederholt")?;
+    drop(journal);
+    let journal = oeffnen(&pfad)?;
+    assert_eq!(
+        journal
+            .stand()
+            .auftrag(1)
+            .map(|lage| (lage.zustand, lage.offen_stueck())),
+        Some((AuftragsZustand::Unbekannt, 5))
+    );
+    assert!(
+        depot_journal::bereichshalt::ist_bereichshalt(daten, bereich.daten())
+            .is_ok_and(|gesetzt| gesetzt)
+    );
+    drop(journal);
+    vorbedingung(fs::remove_dir_all(daten), "Testverzeichnis löschen")
+}
+
+#[test]
 fn genehmigte_ibkr_papierprobe_kann_keinen_regulaeren_auftrag_reservieren() -> Result<(), String> {
     let pfad = mit_toepfen()?;
     let mut journal = oeffnen(&pfad)?;

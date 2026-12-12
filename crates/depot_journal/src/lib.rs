@@ -54,6 +54,7 @@ pub mod bereich;
 pub mod bereichshalt;
 pub mod datei;
 pub mod dateiersatz;
+pub mod echtversand;
 pub mod gatewayprogramm;
 pub mod gespraeche;
 pub mod ibkr_abruf;

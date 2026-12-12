@@ -942,7 +942,7 @@ impl Journal {
             Art::TopfUmbuchung => Err(JournalFehler::Abgelehnt(
                 "Topfumbuchung nur als atomare Bargeldbuchung".into(),
             )),
-            Art::Auftrag => Err(JournalFehler::Abgelehnt(
+            Art::Auftrag | Art::EchtVersand => Err(JournalFehler::Abgelehnt(
                 "Aufträge entstehen nur über reserviere_auftrag".into(),
             )),
             Art::Zustand | Art::Stopp | Art::IbkrPilot | Art::Ausstiegsabgleich => {
@@ -1276,6 +1276,93 @@ impl Journal {
             Art::Auftrag,
             &beleg_text(topf, auftrag, ausstiegsreserve, kosten),
         )
+    }
+
+    /// Belegt Reservierung und Absicht in genau einem synchronisierten Eintrag.
+    /// Eine begonnene und noch nicht eindeutig beantwortete Order sperrt jeden
+    /// weiteren Versuch. Der Beleg erteilt keine Versandfreigabe.
+    pub fn beginne_echtversand(
+        &mut self,
+        bereich: &crate::bereich::Bereich<crate::bereich::Echt>,
+        auftrag: &GenehmigterAuftrag,
+        deckung: &crate::konto::Brokerdeckung<'_>,
+        zeit: depot_kern::Zeitpunkt,
+        frist: depot_kern::Zeitpunkt,
+    ) -> Result<crate::echtversand::Versandabsicht, JournalFehler> {
+        let ablehnen = |grund: &str| JournalFehler::Abgelehnt(grund.into());
+        if self.pfad != bereich.daten().join("journal.txt") || auftrag.ist_papierprobe() {
+            return Err(ablehnen(
+                "Auftrag oder Journal gehört nicht zum Echtgeldbereich.",
+            ));
+        }
+        bereich
+            .pruefe_kontosperre()
+            .map_err(|fehler| ablehnen(&fehler.to_string()))?;
+        if self.stand().offene_auftraege().any(|lage| {
+            matches!(
+                lage.zustand,
+                crate::AuftragsZustand::Gesendet | crate::AuftragsZustand::Unbekannt
+            )
+        }) {
+            return Err(ablehnen(
+                "Echtgeldversand ungeklärt. Erst mit dem Broker abgleichen.",
+            ));
+        }
+        let auftragsdaten = auftrag.auftrag();
+        deckung
+            .pruefe(self.stand(), auftragsdaten)
+            .ok_or_else(|| ablehnen("Geld- oder Bestandsdeckung beim Broker fehlt."))?;
+        self.pruefe_reservierung(&depot_kern::Grenzen::standard(), TopfId::A, auftrag, None)?;
+        let versuch = crate::echtversand::Versandabsicht::neu(
+            bereich.konto(),
+            auftragsdaten.kennung.nr(),
+            zeit,
+            frist,
+        )
+        .ok_or_else(|| ablehnen("Versandzeit oder Auftragskennung ungültig."))?;
+        let beleg = beleg_text(TopfId::A, auftrag, None, None);
+        self.schreibe_eintrag(Art::EchtVersand, &versuch.text(bereich.konto(), &beleg))?;
+        Ok(versuch)
+    }
+
+    /// Historische Referenz für den lesenden Abgleich, auch nach einem Neustart.
+    pub fn echtversand_absicht(&self, nr: u64) -> Option<crate::echtversand::Versandabsicht> {
+        self.eintraege
+            .iter()
+            .rev()
+            .filter(|(art, _)| *art == Art::EchtVersand)
+            .filter_map(|(_, text)| {
+                crate::echtversand::Versandabsicht::lesen(text).map(|(absicht, _)| absicht)
+            })
+            .find(|absicht| absicht.nr() == nr)
+    }
+
+    /// Verriegelt die Auftragsstelle nach einem mehrdeutigen Brokerergebnis. Die
+    /// bereits belegte Absicht sperrt weitere Versuche auch bei Schreibfehlern.
+    pub fn halte_echtversand_an(
+        &mut self,
+        bereich: &crate::bereich::Bereich<crate::bereich::Echt>,
+        nr: u64,
+    ) -> Result<(), JournalFehler> {
+        use crate::AuftragsZustand::{Gesendet, Unbekannt};
+        if self.pfad != bereich.daten().join("journal.txt")
+            || self.echtversand_absicht(nr).is_none()
+        {
+            return Err(JournalFehler::Abgelehnt(
+                "Echtgeld-Versandabsicht fehlt im Journal.".into(),
+            ));
+        }
+        let zustand = self.stand().auftrag(nr).map(|lage| lage.zustand);
+        if !matches!(zustand, Some(Gesendet | Unbekannt)) {
+            return Err(JournalFehler::Abgelehnt(
+                "Echtgeldauftrag ist nicht im unklaren Versand.".into(),
+            ));
+        }
+        crate::bereichshalt::setzen(bereich.daten()).map_err(JournalFehler::Halt)?;
+        if zustand == Some(Unbekannt) {
+            return Ok(());
+        }
+        self.schreibe_meldung(nr, &Meldung::Unbekannt)
     }
 
     pub(crate) fn schreibe_ausstiegsabgleich(

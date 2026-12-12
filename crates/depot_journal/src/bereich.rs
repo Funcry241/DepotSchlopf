@@ -3,7 +3,7 @@
 //! zusätzlich zum eigenen Ordner einen gültigen Umgebungsbeleg voraus.
 
 mod gatewaybeleg;
-pub use gatewaybeleg::{GatewayKontoart, KONTOART_FEHLT};
+pub use gatewaybeleg::{GatewayKontoart, KONTOART_FEHLT, KONTOART_UNLESBAR};
 
 use std::fmt;
 use std::fs::{self, OpenOptions};
@@ -215,6 +215,13 @@ fn einrichtung_sperren(ordner: &Path) -> Result<fs::File, BereichFehler> {
 }
 
 impl Bereich<Echt> {
+    pub(crate) fn pruefe_kontosperre(&self) -> Result<(), BereichFehler> {
+        if Self::laden(&self.basis)?.as_ref() != Some(self) {
+            return Err(BereichFehler::Kontobeleg);
+        }
+        crate::bereichshalt::pruefe(&self.basis, &self.daten).map_err(|_| BereichFehler::Halt)
+    }
+
     /// Ob noch ein eindeutiger Rohwert aus einem abgeschlossenen Abruf fehlt.
     pub fn kontoart_ungelesen(&self) -> Result<bool, BereichFehler> {
         Ok(self

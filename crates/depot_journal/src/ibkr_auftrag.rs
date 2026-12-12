@@ -1330,7 +1330,8 @@ pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result
         return Ok(());
     }
     let gesperrt = match art {
-        Art::Stopp
+        Art::EchtVersand
+        | Art::Stopp
         | Art::Ausstiegsabgleich
         | Art::Topf
         | Art::TopfUmbuchung

@@ -360,9 +360,9 @@ fn vorfall_mit_zwei_gatewaykonten_wird_nur_fuer_papier_aufgehoben() -> Result<()
         halt::probe_bestaetigen(&daten, vorfall.as_ref(), port, &[konto.into()], zeit)
     };
     let start = get(&d, "/papier/", zeit);
-    for befehl in ["run.cmd ibkr papier prüfen", "run.cmd ibkr echt prüfen"] {
-        assert!(start.contains(befehl));
-    }
+    assert!(start.contains("run.cmd ibkr papier prüfen"));
+    assert!(start.contains("href=\"/echt/einrichtung#echt-gateway\""));
+    assert!(!start.contains("run.cmd ibkr echt prüfen"));
     assert!(stand_im_formular(&start).is_none());
     assert_eq!(start.matches("Not-Halt: Kontoverwechslung").count(), 1);
     let statuspanel = || get(&d, "/teil/statuspanel?profil=papier", zeit);
@@ -409,7 +409,7 @@ fn ohne_echtkonto_reicht_die_frische_papierprobe() -> Result<(), String> {
     let html = get(&d, "/papier/", zeit);
     assert!(html.contains("Prüfe das Papierkonto"));
     assert!(html.contains("run.cmd ibkr papier prüfen"));
-    assert!(!html.contains("run.cmd ibkr echt prüfen") && !html.contains("beiden Gateways"));
+    assert!(!html.contains("/echt/einrichtung#echt-gateway") && !html.contains("beiden Gateways"));
     assert!(stand_im_formular(&html).is_none());
     let vorfall = halt::probe_beginnen(&daten, 4002)?;
     halt::probe_bestaetigen(&daten, vorfall.as_ref(), 4002, &[papier.into()], zeit)?;

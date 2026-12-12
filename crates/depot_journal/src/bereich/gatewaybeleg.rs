@@ -11,6 +11,7 @@ const KONTOART_DATEI: &str = "gateway-kontoart.txt";
 const KONTOART_FORMAT: &str = "echt-gateway-kontoart-v1";
 
 pub const KONTOART_FEHLT: &str = "Kontoart noch nicht gelesen: Echt-Gateway (Port 4001) anmelden.";
+pub const KONTOART_UNLESBAR: &str = "Kontoart-Beleg unlesbar. Echtgeld bleibt gesperrt.";
 
 /// Letzter abgeschlossener Versuch, die Handelsart des zugeordneten Kontos festzustellen.
 #[derive(Clone, Debug, PartialEq, Eq)]
