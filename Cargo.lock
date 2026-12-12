@@ -156,6 +156,7 @@ dependencies = [
  "depot_regelwerk",
  "depot_sammler",
  "ibapi",
+ "ring",
 ]
 
 [[package]]
@@ -198,6 +199,7 @@ dependencies = [
  "depot_kern",
  "depot_ki",
  "depot_regelwerk",
+ "ring",
  "sha2",
 ]
 

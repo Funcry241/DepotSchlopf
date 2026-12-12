@@ -1337,6 +1337,19 @@ impl Journal {
             .find(|absicht| absicht.nr() == nr)
     }
 
+    /// Zahl der dauerhaft belegten Versuche im Frankfurter Kalenderjahr.
+    pub fn echte_jahresversuche(&self, jahr: u16) -> usize {
+        self.eintraege
+            .iter()
+            .filter(|(art, text)| {
+                *art == Art::EchtVersand
+                    && crate::echtversand::Versandabsicht::lesen(text)
+                        .and_then(|(absicht, _)| absicht.zeit().frankfurt_tag())
+                        .is_some_and(|tag| tag.jahr() == jahr)
+            })
+            .count()
+    }
+
     /// Verriegelt die Auftragsstelle nach einem mehrdeutigen Brokerergebnis. Die
     /// bereits belegte Absicht sperrt weitere Versuche auch bei Schreibfehlern.
     pub fn halte_echtversand_an(

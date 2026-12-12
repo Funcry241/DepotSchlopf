@@ -367,7 +367,7 @@ fn handelskontrakt(kontrakt: &Contract) -> bool {
         && kontrakt.delta_neutral_contract.is_none()
 }
 
-fn limitorder(
+pub(super) fn limitorder(
     konto: &str,
     referenz: &str,
     richtung: Richtung,

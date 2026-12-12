@@ -2,10 +2,9 @@
 
 mod budget;
 mod oberflaeche;
-mod schluesselregister;
+use depot_journal::freigaben::{hex_text, lies_hex, schluesselregister};
 mod webauthn;
 
-use std::fmt::Write as _;
 use std::sync::Mutex;
 
 use ring::rand::{SecureRandom, SystemRandom};
@@ -17,9 +16,11 @@ use webauthn::{Schluessel, Zugang};
 pub(crate) use budget::BudgetFreigabe;
 pub(crate) use budget::budgetstatus;
 pub(crate) use budget::jahresrahmen::{behandle as behandle_jahresrahmen, echt_uebersicht};
+pub use depot_journal::freigaben::erstfreigabe;
 
-pub(super) const ORIGIN: &str = "http://localhost:47410";
-pub(super) const RP_ID: &str = "localhost";
+pub(super) use depot_journal::freigaben::ORIGIN;
+#[cfg(test)]
+pub(super) use depot_journal::freigaben::RP_ID;
 const HOST: &str = "localhost:47410";
 const IP_HOST: &str = "127.0.0.1:47410";
 const SEITE: &str = "/echt/windows-hello";
@@ -140,14 +141,6 @@ fn post(d: &Dienst, a: &Anfrage, probe: &Mutex<Probe>, anfrage: bool) -> Vec<u8>
     }
 }
 
-fn hex_text(bytes: &[u8]) -> String {
-    let mut text = String::new();
-    for wert in bytes {
-        let _ = write!(text, "{wert:02x}");
-    }
-    text
-}
-
 fn hex_feld(f: &[(String, String)], name: &str, max_bytes: usize) -> Option<Vec<u8>> {
     let mut werte = f.iter().filter(|(feld, _)| feld == name);
     let (_, text) = werte.next()?;
@@ -155,23 +148,4 @@ fn hex_feld(f: &[(String, String)], name: &str, max_bytes: usize) -> Option<Vec<
         return None;
     }
     lies_hex(text, max_bytes)
-}
-
-fn lies_hex(text: &str, max_bytes: usize) -> Option<Vec<u8>> {
-    let (paare, rest) = text.as_bytes().as_chunks::<2>();
-    if !rest.is_empty() || paare.is_empty() || paare.len() > max_bytes {
-        return None;
-    }
-    paare
-        .iter()
-        .map(|[a, b]| ziffer(*a)?.checked_mul(16)?.checked_add(ziffer(*b)?))
-        .collect()
-}
-
-fn ziffer(wert: u8) -> Option<u8> {
-    match wert {
-        b'0'..=b'9' => wert.checked_sub(b'0'),
-        b'a'..=b'f' => wert.checked_sub(b'a')?.checked_add(10),
-        _ => None,
-    }
 }

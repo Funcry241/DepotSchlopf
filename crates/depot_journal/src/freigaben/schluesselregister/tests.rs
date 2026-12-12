@@ -1,7 +1,7 @@
 use ring::signature::{EcdsaKeyPair, KeyPair as _, Signature};
 
 use super::*;
-use crate::hello::{
+use crate::freigaben::{
     ORIGIN, RP_ID,
     webauthn::tests::{authentifikatordaten, clientdaten_fuer, schluessel, signiere},
 };

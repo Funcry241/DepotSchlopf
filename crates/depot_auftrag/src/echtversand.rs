@@ -1,0 +1,157 @@
+//! Langfrist-Orderpfad mit eingesetzter Brokersitzung. Ein unklarer Versuch bleibt
+//! mit seiner festen Referenz im Journal und wird nur lesend abgeglichen.
+
+use std::path::Path;
+
+use depot_journal::bereich::{Bereich, Echt};
+use depot_journal::echtversand::Versandabsicht;
+use depot_journal::freigaben::erstfreigabe;
+use depot_journal::ibkr_auftrag::{Brokerausfall, papierprobe_limitkorridor};
+use depot_journal::jahresrahmen::Jahresrahmen;
+use depot_journal::konto::Brokerdeckung;
+use depot_journal::{Journal, JournalFehler, Kontoauszug};
+use depot_kern::{Cent, Grenzen, Preis, TopfId, Zeitpunkt, messlatte::ibkr::LANGFRIST};
+use depot_regelwerk::GenehmigterAuftrag;
+use ibapi::orders::Order;
+
+#[derive(Debug)]
+pub enum Fehler {
+    Freigabe,
+    Vorpruefung,
+    Journal(JournalFehler),
+    Unklar(Brokerausfall),
+}
+
+impl From<JournalFehler> for Fehler {
+    fn from(fehler: JournalFehler) -> Self {
+        Self::Journal(fehler)
+    }
+}
+
+#[derive(Debug)]
+pub struct Brokerstand {
+    pub auszug: Kontoauszug,
+    pub abgerechnetes_eur: Option<Cent>,
+    pub nicht_verwendbar: Cent,
+    pub letzter_kurs: Preis,
+    pub kurszeit: Zeitpunkt,
+}
+
+/// Einmalig geöffnete Sitzung für Vorprüfung, frischen Cash-Abruf und Versand.
+pub trait Echtbroker {
+    fn lies_stand(
+        &mut self,
+        bereich: &Bereich<Echt>,
+        auftrag: &GenehmigterAuftrag,
+    ) -> Result<Brokerstand, Brokerausfall>;
+    fn pruefe_cash_frisch(
+        &mut self,
+        daten: &Path,
+        bereich: &Bereich<Echt>,
+    ) -> Result<(), Brokerausfall>;
+    fn sende_limitorder(&mut self, order: &Order) -> Result<(), Brokerausfall>;
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Vorbereitung<'a> {
+    pub daten: &'a Path,
+    pub stand: erstfreigabe::Stand<'a>,
+    pub auftrag: &'a GenehmigterAuftrag,
+    pub frist: Zeitpunkt,
+}
+
+/// Prüft den gespeicherten Beleg vor jedem Versuch und noch einmal nach dem
+/// dauerhaften Journal-Eintrag. Der Aufrufer ermittelt den tatsächlich aktiven
+/// Programm- und Abnahmestand, bevor er die Sitzung verwendet.
+pub fn versuche(
+    vor: Vorbereitung<'_>,
+    broker: &mut impl Echtbroker,
+    mut uhr: impl FnMut() -> Option<Zeitpunkt>,
+) -> Result<Versandabsicht, Fehler> {
+    let beginn = uhr().ok_or(Fehler::Vorpruefung)?;
+    if !erstfreigabe::pruefe_gespeichert(vor.daten, vor.stand, beginn) {
+        return Err(Fehler::Freigabe);
+    }
+    let bereich = Bereich::<Echt>::laden(vor.daten)
+        .ok()
+        .flatten()
+        .ok_or(Fehler::Vorpruefung)?;
+    let mut journal = Journal::oeffnen(&bereich.daten().join("journal.txt"))?;
+    let konto = broker
+        .lies_stand(&bereich, vor.auftrag)
+        .map_err(|_| Fehler::Vorpruefung)?;
+    let jetzt = uhr()
+        .filter(|zeit| *zeit >= beginn)
+        .ok_or(Fehler::Vorpruefung)?;
+    let auftrag = vor.auftrag.auftrag();
+    if !kurs_passt(&konto, auftrag.limit, jetzt)
+        || !jahresrahmen_passt(&journal, jetzt)
+        || journal
+            .stand()
+            .startgeld_je_topf(TopfId::A)
+            .is_none_or(|geld| geld > vor.stand.betrag)
+    {
+        return Err(Fehler::Vorpruefung);
+    }
+    let deckung = Brokerdeckung {
+        auszug: &konto.auszug,
+        abgerechnet: konto.abgerechnetes_eur,
+        nicht_verwendbar: konto.nicht_verwendbar,
+    };
+    let absicht = journal.beginne_echtversand(&bereich, vor.auftrag, &deckung, jetzt, vor.frist)?;
+    let mut nach_absicht = || {
+        let order = super::versand::limitorder(
+            bereich.konto(),
+            absicht.referenz(),
+            auftrag.richtung,
+            auftrag.limit,
+            auftrag.stueck,
+        )?;
+        let sendezeit = uhr()
+            .filter(|zeit| *zeit >= jetzt && *zeit < vor.frist)
+            .ok_or(Brokerausfall::Unvollstaendig)?;
+        if !kurs_passt(&konto, auftrag.limit, sendezeit)
+            || !erstfreigabe::pruefe_gespeichert(vor.daten, vor.stand, sendezeit)
+            || depot_journal::bereichshalt::pruefe(vor.daten, bereich.daten()).is_err()
+        {
+            return Err(Brokerausfall::Unvollstaendig);
+        }
+        broker.pruefe_cash_frisch(vor.daten, &bereich)?;
+        if !uhr().is_some_and(|zeit| {
+            zeit >= sendezeit && zeit < vor.frist && kurs_passt(&konto, auftrag.limit, zeit)
+        }) {
+            return Err(Brokerausfall::Unvollstaendig);
+        }
+        broker.sende_limitorder(&order)
+    };
+    if let Err(fehler) = (nach_absicht)() {
+        journal.halte_echtversand_an(&bereich, absicht.nr())?;
+        return Err(Fehler::Unklar(fehler));
+    }
+    Ok(absicht)
+}
+
+fn jahresrahmen_passt(journal: &Journal, jetzt: Zeitpunkt) -> bool {
+    let Some(tag) = jetzt.frankfurt_tag() else {
+        return false;
+    };
+    let rahmen = Jahresrahmen::profil();
+    let belegt = journal.echte_jahresversuche(tag.jahr());
+    let Some(nach_versuch) = u64::try_from(belegt).ok().and_then(|n| n.checked_add(1)) else {
+        return false;
+    };
+    nach_versuch <= rahmen.orders
+        && LANGFRIST
+            .ordergebuehr_max
+            .mal_stueck(nach_versuch)
+            .is_some_and(|gebuehren| gebuehren <= rahmen.gebuehren)
+}
+
+fn kurs_passt(konto: &Brokerstand, limit: Cent, jetzt: Zeitpunkt) -> bool {
+    konto.kurszeit.frankfurt_tag() == jetzt.frankfurt_tag()
+        && jetzt
+            .sekunden_seit(konto.kurszeit)
+            .is_some_and(|alter| alter <= Grenzen::standard().kurs_hoechstalter_s())
+        && papierprobe_limitkorridor(konto.letzter_kurs)
+            .is_some_and(|korridor| korridor.contains(&limit))
+}

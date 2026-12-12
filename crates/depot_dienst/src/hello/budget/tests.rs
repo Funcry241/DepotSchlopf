@@ -188,13 +188,20 @@ fn alter_budgetbeleg(
     let signatur = signiere(schluessel, client.as_bytes(), &authentifikator)
         .map_err(|_| "Testsignatur fehlt")?;
     let zeit = crate::jetzt().ok_or("Uhrzeit fehlt")?;
-    let belegt = beleg::Browserbeleg {
-        clientdaten: client.as_bytes(),
-        authentifikatordaten: &authentifikator,
-        signatur: signatur.as_ref(),
+    let mut altbeleg = b"ki-budget-freigabe-v1\0".to_vec();
+    altbeleg.extend_from_slice(&zeit.sekunden().to_be_bytes());
+    altbeleg.extend_from_slice(&zufall);
+    for feld in [
+        aufgabe.as_bytes(),
+        client.as_bytes(),
+        &authentifikator,
+        signatur.as_ref(),
+    ] {
+        let laenge = u16::try_from(feld.len()).map_err(|_| "Testbelegfeld zu groß")?;
+        altbeleg.extend_from_slice(&laenge.to_be_bytes());
+        altbeleg.extend_from_slice(feld);
     }
-    .als_beleg(zeit, aufgabe.as_bytes(), &zufall)
-    .map_err(|e| format!("{e:?}"))?;
+    let belegt = hex_text(&altbeleg);
     let mut journal = Journal::oeffnen(&daten.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
     journal
         .setze_ki_budget(

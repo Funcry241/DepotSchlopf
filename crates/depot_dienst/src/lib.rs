@@ -33,6 +33,7 @@ mod gemeinsam;
 mod gemini;
 mod gespraeche;
 mod hello;
+pub use hello::erstfreigabe;
 pub mod hinweis;
 pub mod http;
 mod ib_gateway_start;

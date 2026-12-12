@@ -1,6 +1,14 @@
-use super::super::{Probe, hex_text, lies_hex};
+use super::super::{ORIGIN, Probe, hex_text, lies_hex};
 use super::*;
-use ring::{rand::SystemRandom, signature::KeyPair as _};
+use ring::{
+    digest,
+    rand::SystemRandom,
+    signature::{self, KeyPair as _},
+};
+
+const UP: u8 = 0x01;
+const UV: u8 = 0x04;
+const AT: u8 = 0x40;
 
 const CHALLENGE: [u8; 32] = [7; 32];
 pub(in crate::hello) const KENNUNG: &[u8] = b"e3-test-kennung";
@@ -104,123 +112,6 @@ pub(in crate::hello) fn signiere(
 }
 
 #[test]
-fn challenge_hat_websafe_kodierung_ohne_padding() {
-    let bytes = [
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-        25, 26, 27, 28, 29, 30, 31,
-    ];
-    assert_eq!(
-        base64url(&bytes).as_deref(),
-        Some("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"),
-    );
-}
-
-#[test]
-fn nimmt_nur_passende_registrierung_an() -> Result<(), &'static str> {
-    let schluessel = schluessel().map_err(|_| "Testschlüssel")?;
-    let daten = clientdaten("webauthn.create", ORIGIN);
-    let objekt = attestierung(&schluessel, RP_ID, UP | UV | AT, 0)?;
-    let pruefe =
-        |client: &str, a: &[u8], id: &[u8]| registriere(&CHALLENGE, client.as_bytes(), a, id);
-    let zugang = pruefe(&daten, &objekt, KENNUNG).ok_or("Registrierung")?;
-    assert_eq!(zugang.id.as_slice(), KENNUNG);
-    assert_eq!(
-        zugang.schluessel.as_slice(),
-        schluessel.public_key().as_ref()
-    );
-    assert_eq!(zugang.zaehler, 0);
-
-    for client in [
-        clientdaten("webauthn.get", ORIGIN),
-        clientdaten("webauthn.create", "http://127.0.0.1:47410"),
-        daten.replace("false", "true"),
-        daten.replace('{', "{\"type\":\"webauthn.create\","),
-    ] {
-        assert!(pruefe(&client, &objekt, KENNUNG).is_none());
-    }
-    for flags in [UP | AT, UV | AT, UP | UV | AT | 0x08, UP | UV | AT | 0x10] {
-        let objekt = attestierung(&schluessel, RP_ID, flags, 0)?;
-        assert!(pruefe(&daten, &objekt, KENNUNG).is_none());
-    }
-    assert!(
-        pruefe(
-            &daten,
-            &attestierung(&schluessel, b"anders", UP | UV | AT, 0)?,
-            KENNUNG
-        )
-        .is_none()
-    );
-    assert!(pruefe(&daten, &objekt, b"andere Kennung").is_none());
-    let mut zu_lang = objekt;
-    zu_lang.push(0);
-    assert!(pruefe(&daten, &zu_lang, KENNUNG).is_none());
-    Ok(())
-}
-
-#[test]
-fn akzeptiert_nur_gebundene_signaturen_und_passende_zaehler() -> Result<(), &'static str> {
-    let schluessel = schluessel().map_err(|_| "Testschlüssel")?;
-    let mut zugang = registriere(
-        &CHALLENGE,
-        clientdaten("webauthn.create", ORIGIN).as_bytes(),
-        &attestierung(&schluessel, RP_ID, UP | UV | AT, 0)?,
-        KENNUNG,
-    )
-    .ok_or("Registrierung")?;
-    let client = clientdaten("webauthn.get", ORIGIN);
-    let pruefe = |daten: &[u8], z: &Zugang| -> Result<Option<u32>, &'static str> {
-        let signatur = signiere(&schluessel, client.as_bytes(), daten).map_err(|_| "Signatur")?;
-        Ok(bestaetige(
-            &CHALLENGE,
-            client.as_bytes(),
-            daten,
-            signatur.as_ref(),
-            KENNUNG,
-            z,
-        ))
-    };
-    let daten = authentifikatordaten(RP_ID, UP | UV, 1);
-    assert_eq!(pruefe(&daten, &zugang)?, Some(1));
-    let ohne_zaehler = authentifikatordaten(RP_ID, UP | UV, 0);
-    assert_eq!(pruefe(&ohne_zaehler, &zugang)?, Some(0));
-    zugang.zaehler = 1;
-    assert_eq!(pruefe(&daten, &zugang)?, None);
-    assert_eq!(pruefe(&ohne_zaehler, &zugang)?, None);
-    for flags in [UP, UV, UP | UV | 0x08, UP | UV | AT] {
-        assert_eq!(
-            pruefe(&authentifikatordaten(RP_ID, flags, 2), &zugang)?,
-            None
-        );
-    }
-    assert_eq!(
-        pruefe(&authentifikatordaten(b"anders", UP | UV, 2), &zugang)?,
-        None
-    );
-
-    let hoeher = authentifikatordaten(RP_ID, UP | UV, 2);
-    let signatur = signiere(&schluessel, client.as_bytes(), &hoeher).map_err(|_| "Signatur")?;
-    assert_eq!(pruefe(&hoeher, &zugang)?, Some(2));
-    for (challenge, client, id) in [
-        (&[0; 32], client.clone(), KENNUNG),
-        (&CHALLENGE, format!("{client} "), KENNUNG),
-        (&CHALLENGE, client, b"fremde Kennung".as_slice()),
-    ] {
-        assert!(
-            bestaetige(
-                challenge,
-                client.as_bytes(),
-                &hoeher,
-                signatur.as_ref(),
-                id,
-                &zugang
-            )
-            .is_none()
-        );
-    }
-    Ok(())
-}
-
-#[test]
 fn probe_registriert_und_verbraucht_signierte_anfrage_genau_einmal() -> Result<(), &'static str> {
     let mut probe = Probe::default();
     let schluessel = schluessel().map_err(|_| "Testschlüssel")?;
@@ -285,28 +176,6 @@ fn rsa_attestierung(modulus: &[u8], algorithmus: &[u8]) -> Result<Vec<u8>, &'sta
 }
 
 #[test]
-fn rsa_registrierung_bindet_verfahren_und_verlangt_2048_bit() -> Result<(), &'static str> {
-    let mut modulus = lies_hex(RSA_MODULUS, 256).ok_or("RSA-Modulus")?;
-    let rs256 = b"\x39\x01\x00";
-    let client = clientdaten("webauthn.create", ORIGIN);
-    let pruefe = |objekt: &[u8]| registriere_probe(&CHALLENGE, client.as_bytes(), objekt, KENNUNG);
-    let objekt = rsa_attestierung(&modulus, rs256)?;
-    let zugang = pruefe(&objekt).ok_or("RS256-Registrierung")?;
-    assert!(matches!(
-        zugang.schluessel,
-        Schluessel::Rs256 {
-            modulus: ref gespeichert,
-            ref exponent,
-        } if gespeichert == &modulus && exponent == &[1, 0, 1]
-    ));
-    assert!(registriere(&CHALLENGE, client.as_bytes(), &objekt, KENNUNG).is_none());
-    assert!(pruefe(&rsa_attestierung(&modulus, b"\x26")?).is_none()); // ES256 mit RSA-Schlüssel
-    *modulus.first_mut().ok_or("RSA-Modulus")? &= 0x7f;
-    assert!(pruefe(&rsa_attestierung(&modulus, rs256)?).is_none());
-    Ok(())
-}
-
-#[test]
 fn probe_bestaetigt_rs256_genau_einmal_und_lehnt_es256_dafuer_ab() -> Result<(), &'static str> {
     let mut probe = Probe {
         challenge: Some(CHALLENGE),
@@ -338,7 +207,7 @@ fn probe_bestaetigt_rs256_genau_einmal_und_lehnt_es256_dafuer_ab() -> Result<(),
     };
     let elliptisch = schluessel().map_err(|_| "ES256-Schlüssel")?;
     let es_attestierung = attestierung(&elliptisch, RP_ID, UP | UV | AT, 0)?;
-    let es_zugang = registriere(
+    let es_zugang = registriere_probe(
         &CHALLENGE,
         clientdaten("webauthn.create", ORIGIN).as_bytes(),
         &es_attestierung,
