@@ -79,7 +79,7 @@ pub struct Tageskurse {
 
 /// Rundet nur bei einer absoluten Abweichung von höchstens 0.000000001 Dollar.
 /// Kein Fließkomma: auch die Toleranzprüfung liest Dezimalziffern exakt.
-fn normalisiere(text: &str) -> Option<Preis> {
+pub fn normalisiere(text: &str) -> Option<Preis> {
     if let Some(preis) = crate::lies_preis(text) {
         return Some(preis);
     }

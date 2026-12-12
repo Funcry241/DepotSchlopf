@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Eröffnungen mit Rohpreis und Tagesreferenz belegen und rückblickend in Euro vergleichen
+pfade:
+crates/depot_journal/src/kursbeleg.rs
+crates/depot_kern/src/devisen.rs
+crates/depot_kern/src/tiingo.rs
+crates/depot_sammler/src/sammeln.rs

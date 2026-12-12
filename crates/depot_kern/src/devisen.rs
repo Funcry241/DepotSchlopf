@@ -326,7 +326,15 @@ impl Devisen {
     /// Ein Dollar-Preis dieses Tages in Euro, abgerundet auf sechs Nachkommastellen. `None`,
     /// wenn die EZB fuer den Tag keinen Kurs nennt oder das Ergebnis nicht positiv ist.
     pub fn in_euro(&self, usd: Preis, datum: Datum) -> Option<Preis> {
-        let kurs = i128::from(self.usd_je_eur(datum)?.fein());
+        Self::mit_referenzkurs(usd, self.usd_je_eur(datum)?)
+    }
+
+    /// Dieselbe Rundung beim erneuten Auswerten eines gespeicherten Tageskurses.
+    pub fn mit_referenzkurs(usd: Preis, usd_je_eur: Preis) -> Option<Preis> {
+        if usd.fein() <= 0 || usd_je_eur.fein() <= 0 {
+            return None;
+        }
+        let kurs = i128::from(usd_je_eur.fein());
         let euro = i128::from(usd.fein())
             .checked_mul(skala())?
             .checked_div(kurs)?;
