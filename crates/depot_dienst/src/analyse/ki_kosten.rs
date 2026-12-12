@@ -422,17 +422,7 @@ mod tests {
         Ok((zweite, kosten, kalenderkosten))
     }
 
-    #[test]
-    fn kosten_und_token_bleiben_an_ihrer_journalbuchung() -> Result<(), String> {
-        let ordner = std::env::temp_dir().join(format!("depot-kosten-{}", crate::neues_token()));
-        std::fs::create_dir(&ordner).map_err(|e| e.to_string())?;
-        let pfad = ordner.join("journal.txt");
-        let fehler = |e| format!("{e:?}");
-        Journal::einrichten(&pfad).map_err(fehler)?;
-        let mut journal = Journal::oeffnen(&pfad).map_err(fehler)?;
-        let von = Datum::neu(2030, 1, 7).ok_or("Erster Tag")?;
-        let bis = von.plus_tage(1).ok_or("Zweiter Tag")?;
-        let (zweite, kosten, kalenderkosten) = abschlussfenster_buchen(&mut journal, von, bis)?;
+    fn pruefe_kapitalwechsel(journal: &Journal, von: Datum, bis: Datum) -> Result<(), String> {
         let mut eintraege = journal.eintraege().to_vec();
         let pos = eintraege
             .iter()
@@ -449,6 +439,21 @@ mod tests {
             );
             eintraege.remove(pos);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn kosten_und_token_bleiben_an_ihrer_journalbuchung() -> Result<(), String> {
+        let ordner = std::env::temp_dir().join(format!("depot-kosten-{}", crate::neues_token()));
+        std::fs::create_dir(&ordner).map_err(|e| e.to_string())?;
+        let pfad = ordner.join("journal.txt");
+        let fehler = |e| format!("{e:?}");
+        Journal::einrichten(&pfad).map_err(fehler)?;
+        let mut journal = Journal::oeffnen(&pfad).map_err(fehler)?;
+        let von = Datum::neu(2030, 1, 7).ok_or("Erster Tag")?;
+        let bis = von.plus_tage(1).ok_or("Zweiter Tag")?;
+        let (zweite, kosten, kalenderkosten) = abschlussfenster_buchen(&mut journal, von, bis)?;
+        pruefe_kapitalwechsel(&journal, von, bis)?;
         let betrag = zweite.buchung().reserviert;
         let danach = bis.plus_tage(1).ok_or("Tag außerhalb")?;
         let ausserhalb = journal
