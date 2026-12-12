@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Die heutige Erlaubnis zur neuen Papier-Verlustmessung beim Schreiben prüfen und historisch belegte Freigaben unverändert einlesen
+pfade:
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/stand.rs
