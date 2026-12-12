@@ -68,16 +68,28 @@ fn haltbedienung(
         Betriebsprofil::Echtgeld => ("Echtgeldbereich", "/echt", "Halte Echtgeld an"),
     };
     let token = maskiere(&d.token);
-    let bedienung = match bereichshalt::pruefe(&d.wurzel.join("daten"), bereichsdaten) {
-        Ok(()) => format!(
+    let daten = d.wurzel.join("daten");
+    let haltformular = || {
+        format!(
             "<form method=\"post\" action=\"{pfad}/halt\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button>{stopp}</button></form>"
-        ),
+        )
+    };
+    let bedienung = match bereichshalt::pruefe(&daten, bereichsdaten) {
+        Ok(()) => haltformular(),
         Err(_) if matches!(profil, Betriebsprofil::Papiergeld) => wiederanlauf(d, profil, jetzt),
-        Err(grund) => format!(
-            "<p role=\"status\"><strong>Halt</strong> · {}</p>{}",
-            maskiere(&grund),
-            wiederanlauf(d, profil, jetzt)
-        ),
+        Err(grund) => {
+            let aktion = if bereichshalt::pruefe_gemeinsam(&daten).is_ok()
+                && bereichshalt::ist_bereichshalt(&daten, bereichsdaten) == Ok(false)
+            {
+                haltformular()
+            } else {
+                wiederanlauf(d, profil, jetzt)
+            };
+            format!(
+                "<p role=\"status\"><strong>Halt</strong> · {}</p>{aktion}",
+                maskiere(&grund)
+            )
+        }
     };
     format!(
         "<section id=\"bereichshalt\"><h2>Handel im {name}</h2>{bedienung}</section>\

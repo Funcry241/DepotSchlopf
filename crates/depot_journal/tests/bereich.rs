@@ -80,6 +80,11 @@ fn kontoart_sperrt_nur_echt_und_alte_abfragen_entsperren_nicht() -> Ergebnis {
     let unbekannt = Zeitpunkt::lies("2026-12-10T09:02:00Z").ok_or("Zeit")?;
     let cash = Zeitpunkt::lies("2026-12-10T09:03:00Z").ok_or("Zeit")?;
     assert!(
+        bereichshalt::pruefe(&ordner.0, echt.daten())
+            .is_err_and(|grund| grund.contains("Cash-Kontoart ist nicht belegt"))
+    );
+    assert!(bereichshalt::pruefe(&ordner.0, &ordner.0).is_ok());
+    assert!(
         echt.belege_gatewaykontoart(vorher, Some("Cash"))?
             .ist_cash()
     );
@@ -197,6 +202,12 @@ fn versand_braucht_aktuellen_gleichen_beleg_gateway_und_programmstand() -> Ergeb
         e.pruefe_versand(4002, "DU123", BAUM),
         Err(BereichFehler::Gateway)
     );
+    assert_eq!(
+        e.pruefe_versand(4001, "U123", BAUM),
+        Err(BereichFehler::Halt)
+    );
+    let zeit = depot_kern::Zeitpunkt::lies("2026-12-10T09:00:00Z").ok_or("Zeit")?;
+    e.belege_gatewaykontoart(zeit, Some("Cash"))?;
     assert_eq!(
         e.pruefe_versand(4001, "U123", BAUM),
         Err(BereichFehler::Echtfreigabe)

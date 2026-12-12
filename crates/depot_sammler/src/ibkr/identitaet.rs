@@ -102,6 +102,29 @@ fn lese_kontoart(
     Ok(rohwert)
 }
 
+/// Liest die Handelsart des zugeordneten Kontos in dieser Brokersitzung frisch.
+/// Eine geänderte Kontenliste wird ohne Handelsart zurückgegeben, damit der
+/// Aufrufer eine Kontoverwechslung auch dann verriegeln kann.
+pub fn kontoart_in_sitzung(
+    client: &Client,
+    bereich: &Bereich<Echt>,
+) -> Result<(Vec<String>, Option<String>), &'static str> {
+    let konten = super::konten_lesen(client, false)?;
+    if !matches!(konten.as_slice(), [konto] if konto == bereich.konto()) {
+        return Ok((konten, None));
+    }
+    let befund = super::diagnose::mit_kontoabo(client, bereich.konto(), false, |abo| {
+        lese_kontoart(bereich.konto(), |rest| abo.next_timeout(rest))
+    });
+    let danach = super::konten_lesen(client, false)?;
+    let rohwert = if danach == konten {
+        befund.unwrap_or(None)
+    } else {
+        None
+    };
+    Ok((danach, rohwert))
+}
+
 fn echt_pruefen(wurzel: &Path) -> Result<(), String> {
     let daten = wurzel.join("daten");
     let bereich = Bereich::<Echt>::laden(&daten)
@@ -118,18 +141,8 @@ fn echt_pruefen(wurzel: &Path) -> Result<(), String> {
                 .max_reconnect_attempts(0)
                 .connect()
                 .map_err(|_| "Lokales Echtgeld-Gateway auf Port 4001 nicht erreichbar.")?;
-            let konten = super::konten_lesen(&client, false)?;
-            if matches!(konten.as_slice(), [konto] if konto == bereich.konto()) {
-                let befund =
-                    super::diagnose::mit_kontoabo(&client, bereich.konto(), false, |abo| {
-                        lese_kontoart(bereich.konto(), |rest| abo.next_timeout(rest))
-                    });
-                let danach = super::konten_lesen(&client, false)?;
-                if danach != konten {
-                    return Ok(danach);
-                }
-                rohwert = befund.unwrap_or(None);
-            }
+            let (konten, wert) = kontoart_in_sitzung(&client, &bereich)?;
+            rohwert = wert;
             Ok(konten)
         },
         crate::jetzt,
@@ -382,7 +395,10 @@ mod tests {
                 .map_err(|e| e.to_string())?,
             Some(tag)
         );
-        assert!(depot_journal::bereichshalt::pruefe(&daten, bereich.daten()).is_ok());
+        assert!(
+            depot_journal::bereichshalt::pruefe(&daten, bereich.daten())
+                .is_err_and(|grund| grund.contains("Cash-Kontoart ist nicht belegt"))
+        );
         let grund = antwort(&["DU12345"]).err().ok_or("Not-Halt fehlt")?;
         assert!(grund.contains("Not-Halt: Kontoverwechslung"));
         for ordner in [daten.as_path(), bereich.daten()] {

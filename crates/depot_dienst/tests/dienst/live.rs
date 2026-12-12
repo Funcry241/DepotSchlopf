@@ -412,8 +412,15 @@ fn haltformulare_sperren_nur_ihren_bereich_und_nothalt_beide() -> Result<(), Str
     }
     let echt = daten.join("echt");
     let pruefe = |bereich| depot_journal::bereichshalt::pruefe(&daten, bereich);
-    assert!(pruefe(&daten).is_ok() && pruefe(&echt).is_ok());
+    assert!(pruefe(&daten).is_ok());
+    assert!(pruefe(&echt).is_err_and(|grund| grund.contains("Cash-Kontoart ist nicht belegt")));
     assert_eq!(status(&formular("/echt/halt", &tokenfeld))?, 303);
+    let bereich = depot_journal::bereich::Bereich::<depot_journal::bereich::Echt>::laden(&daten)
+        .map_err(|e| e.to_string())?
+        .ok_or("Echtgeldbereich fehlt")?;
+    bereich
+        .belege_gatewaykontoart(zeit, Some("Cash"))
+        .map_err(|e| e.to_string())?;
     assert!(pruefe(&daten).is_ok() && pruefe(&echt).is_err());
     assert!(get(&d, "/echt/", zeit).contains("<strong>Halt</strong>"));
     assert_eq!(status(&formular("/not-halt", &tokenfeld))?, 303);

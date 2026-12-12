@@ -88,25 +88,35 @@ pub fn pruefe_gemeinsam(daten: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Ob der Bereich ausdrücklich angehalten wurde, unabhängig von fehlenden Nachweisen.
+pub fn ist_bereichshalt(daten: &Path, bereichsdaten: &Path) -> Result<bool, String> {
+    Ok(ist_gesetzt(&bereichsdaten.join(BEREICH))?
+        || (bereichsdaten == daten.join("echt")
+            && ist_gesetzt(&bereichsdaten.join(aufheben::E3_HALT))?))
+}
+
 /// Liest beide Sperren frisch. Bereits begonnene Aufträge bleiben Gegenstand des Abgleichs.
 pub fn pruefe(daten: &Path, bereichsdaten: &Path) -> Result<(), String> {
     pruefe_gemeinsam(daten)?;
+    if ist_gesetzt(&bereichsdaten.join(BEREICH))? {
+        return Err("Der Handel in diesem Bereich ist angehalten.".into());
+    }
     if bereichsdaten == daten.join("echt") {
         if ist_gesetzt(&bereichsdaten.join(aufheben::E3_HALT))? {
             return Err("Echtgeld bleibt gesperrt.".into());
         }
         if let Some(bereich) = crate::bereich::Bereich::<crate::bereich::Echt>::laden(daten)
             .map_err(|_| "Echtkonto nicht lesbar.")?
-            && let Some(beleg) = bereich
-                .letzte_gatewaykontoart()
-                .map_err(|_| "Die Kontoart des Echtgeldkontos ist nicht belegt.")?
-            && let Some(grund) = beleg.haltgrund()
         {
-            return Err(grund);
+            let fehlend = "Echtgeld angehalten. Cash-Kontoart ist nicht belegt.";
+            let beleg = bereich
+                .letzte_gatewaykontoart()
+                .map_err(|_| fehlend)?
+                .ok_or(fehlend)?;
+            if let Some(grund) = beleg.haltgrund() {
+                return Err(grund);
+            }
         }
-    }
-    if ist_gesetzt(&bereichsdaten.join(BEREICH))? {
-        return Err("Der Handel in diesem Bereich ist angehalten.".into());
     }
     Ok(())
 }

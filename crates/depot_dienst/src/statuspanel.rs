@@ -362,7 +362,7 @@ fn echt(s: &mut String, daten: &Path) {
     }
     .link("/echt/einrichtung", "Echtkonto ansehen");
     let mut haltlampe = halt(&haltstatus, gemeinsam, ECHT_HALT);
-    if haltstatus.is_err() {
+    if gemeinsam || bereichshalt::ist_bereichshalt(daten, &daten.join("echt")) == Ok(true) {
         haltlampe
             .grund
             .push_str(" Aufheben erst nach persönlicher Freigabe.");
