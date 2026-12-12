@@ -24,6 +24,7 @@ pub(super) fn kalender(mut bis: Datum, von: Datum) -> BTreeMap<Datum, u128> {
 #[derive(Default, Clone, Copy)]
 pub(super) struct Probe {
     masse: u128,
+    gewicht2: u128,
     summe: u128,
     quadrate: u128,
 }
@@ -33,6 +34,7 @@ impl Probe {
         let x = u128::from(wert);
         self.plus(Self {
             masse: anteil,
+            gewicht2: anteil.checked_mul(anteil)?,
             summe: x.checked_mul(anteil)?,
             quadrate: x.checked_mul(x)?.checked_mul(anteil)?,
         })
@@ -40,10 +42,19 @@ impl Probe {
 
     fn plus(self, andere: Self) -> Option<Self> {
         Some(Self {
+            gewicht2: self.gewicht2.checked_add(andere.gewicht2)?,
             masse: self.masse.checked_add(andere.masse)?,
             summe: self.summe.checked_add(andere.summe)?,
             quadrate: self.quadrate.checked_add(andere.quadrate)?,
         })
+    }
+
+    // Kish-Fallzahl in Millionsteln. Gemeinsame Alterung kürzt sich heraus.
+    fn effektiv(self) -> Option<u128> {
+        self.masse
+            .checked_mul(self.masse)?
+            .checked_mul(EINHEIT)?
+            .checked_div(self.gewicht2)
     }
 
     fn mittel(self) -> Option<u128> {
@@ -65,25 +76,33 @@ struct Modell {
 
 impl Modell {
     // Momentenschätzer bei verschiedenen Stichprobengrößen.
-    fn aus(proben: &[Probe], alle: Probe) -> Option<Self> {
+    fn aus(proben: &[Probe]) -> Option<Self> {
         let k = u128::try_from(proben.len()).ok()?;
         if k < 2 {
             return None;
         }
+        let n = proben
+            .iter()
+            .try_fold(0_u128, |n, p| n.checked_add(p.effektiv()?))?;
+        let summe = proben.iter().try_fold(0_u128, |s, p| {
+            s.checked_add(p.mittel()?.checked_mul(p.effektiv()?)?)
+        })?;
+        let mitte = summe.checked_div(n)?;
         let mut rest = 0_u128;
+        let mut streuung = 0_u128;
         let mut korrektur = 0_u128;
         for p in proben {
-            rest = rest.checked_add(p.streusumme()?)?;
-            korrektur =
-                korrektur.checked_add(p.masse.checked_mul(p.masse)?.checked_div(alle.masse)?)?;
+            let anzahl = p.effektiv()?;
+            let abstand = p.mittel()?.abs_diff(mitte);
+            streuung = streuung.checked_add(abstand.checked_mul(abstand)?.checked_mul(anzahl)?)?;
+            rest = rest.checked_add(p.streusumme()?.checked_mul(anzahl)?.checked_div(p.masse)?)?;
+            korrektur = korrektur.checked_add(anzahl.checked_mul(anzahl)?.checked_div(n)?)?;
         }
-        let innen = rest.checked_div(alle.masse.checked_sub(k.checked_mul(EINHEIT)?)?)?;
+        let innen = rest.checked_div(n.checked_sub(k.checked_mul(EINHEIT)?)?)?;
         let rauschen = innen.checked_mul(k.checked_sub(1)?)?.checked_mul(EINHEIT)?;
-        let zwischen = alle
-            .streusumme()?
-            .saturating_sub(rest)
+        let zwischen = streuung
             .saturating_sub(rauschen)
-            .checked_div(alle.masse.checked_sub(korrektur)?)?;
+            .checked_div(n.checked_sub(korrektur)?)?;
         Some(Self { innen, zwischen })
     }
 
@@ -91,7 +110,7 @@ impl Modell {
         if self.zwischen == 0 {
             return Some(ziel);
         }
-        let eigen = p.masse.checked_mul(self.zwischen)?;
+        let eigen = p.effektiv()?.checked_mul(self.zwischen)?;
         let gruppe = self.innen.checked_mul(EINHEIT)?;
         p.mittel()?
             .checked_mul(eigen)?
@@ -105,26 +124,26 @@ fn gemeinsam(proben: &[Probe]) -> Option<(Probe, Option<Modell>)> {
         .iter()
         .copied()
         .try_fold(Probe::default(), Probe::plus)?;
-    Some((alle, Modell::aus(proben, alle)))
+    Some((alle, Modell::aus(proben)))
 }
 
 pub(super) fn schaetze(zeilen: &mut [(Quellenstand, Option<Probe>)]) {
     let mut arten = BTreeMap::<Ereignisart, Vec<Probe>>::new();
     for (q, p) in zeilen.iter() {
-        let Some(probe) = p else { return };
+        let Some(probe) = p else { continue };
         if probe.masse > 0 {
             arten.entry(q.art).or_default().push(*probe);
         }
     }
     let mut gruppen = BTreeMap::new();
     for (art, proben) in arten {
-        let Some(g) = gemeinsam(&proben) else { return };
+        let Some(g) = gemeinsam(&proben) else {
+            continue;
+        };
         gruppen.insert(art, g);
     }
     let summen: Vec<_> = gruppen.values().map(|g| g.0).collect();
-    let Some((alle, oberstufe)) = gemeinsam(&summen) else {
-        return;
-    };
+    let oben = gemeinsam(&summen);
     for (q, p) in zeilen {
         let Some((art, Some(modell))) = gruppen.get(&q.art) else {
             continue;
@@ -132,9 +151,9 @@ pub(super) fn schaetze(zeilen: &mut [(Quellenstand, Option<Probe>)]) {
         let Some(probe) = p.filter(|p| p.masse > 0) else {
             continue;
         };
-        let ziel = match &oberstufe {
-            Some(m) => alle.mittel().and_then(|gesamt| m.schaetze(*art, gesamt)),
-            None => art.mittel(),
+        let ziel = match &oben {
+            Some((alle, Some(m))) => alle.mittel().and_then(|gesamt| m.schaetze(*art, gesamt)),
+            _ => art.mittel(),
         };
         q.artmittel_millionstel = art.mittel().and_then(|x| u64::try_from(x).ok());
         q.gewicht_millionstel = ziel
@@ -157,10 +176,25 @@ mod tests {
         assert_eq!(ziel, 350);
         assert!(m.schaetze(a, ziel).is_some_and(|x| (151..350).contains(&x)));
         assert!(m.schaetze(b, ziel).is_some_and(|x| (351..550).contains(&x)));
-        assert!(Modell::aus(&[a], a).is_none());
+        assert!(Modell::aus(&[a]).is_none());
         let (_, gleich) = gemeinsam(&[a, a]).ok_or("gleich")?;
         assert_eq!(gleich.ok_or("gleich")?.zwischen, 0);
         assert!(Probe::default().fall(u64::MAX, EINHEIT).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn gemeinsame_halbierung_aendert_schaetzung_nicht() -> Result<(), &'static str> {
+        let wert = |w| {
+            let a = Probe::default().fall(100, w)?.fall(200, w / 2)?;
+            let b = Probe::default().fall(500, w)?.fall(600, w)?;
+            let (alle, modell) = gemeinsam(&[a, b])?;
+            Some((a.effektiv()?, modell?.schaetze(a, alle.mittel()?)?))
+        };
+        let neu = wert(EINHEIT).ok_or("neu")?;
+        assert_eq!(neu.0, 1_800_000);
+        assert_eq!(wert(EINHEIT / 2), Some(neu));
+        assert_eq!(wert(EINHEIT / 100), Some(neu));
         Ok(())
     }
 
