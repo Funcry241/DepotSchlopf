@@ -806,7 +806,8 @@ pub fn sammle(
         gelesen
             .offen
             .extend(kapitalmeldungen.into_iter().map(Sammelbeleg::Kapital));
-        gelesen.belege(wert, abruf, &roh, (&h, &v), &historie)?;
+        let devisen = &vorbereitung.referenz.devisen;
+        gelesen.belege(wert, abruf, &roh, (&h, &v), &historie, devisen)?;
         bericht
             .werte
             .push((wert.clone(), kursergebnis(wert, &h, &v, rohdatei)));
@@ -857,6 +858,7 @@ impl Gelesen {
         roh: &[u8],
         schluss: (&Kurse, &Kurse),
         historie: &[Kurs],
+        devisen: &Devisen,
     ) -> Result<(), SammelFehler> {
         let (heute, vortag) = schluss;
         let quelle = Anbieter::fuer(wert.boerse).dienst();
@@ -871,7 +873,7 @@ impl Gelesen {
                 .map_err(|e| SammelFehler::Journal(JournalFehler::Abgelehnt(e)))?;
             let beleg = preise
                 .get(&kurs.handelstag())
-                .and_then(|p| beleg.clone().mit_eroeffnung(*p))
+                .and_then(|p| beleg.clone().mit_eroeffnung(*p, devisen))
                 .unwrap_or(beleg);
             let historisch = vortag
                 .eintrag(&wert.isin)
