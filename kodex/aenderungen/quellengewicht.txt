@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Gewichte je Nachrichtenquelle mit effektiver Fallzahl schätzen
+pfade:
+crates/depot_lage/src/ereignisfolge/gewicht.rs
+docs/MATHEMATIK.md
