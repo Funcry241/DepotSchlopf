@@ -541,8 +541,8 @@ fn termine(wurzel: &Path, journal_pfad: &Path) -> ExitCode {
     }
     if sec.gelesen > 0 {
         println!(
-            "[Sammler] SEC: {} neue Meldungen, {} Antworten geprüft.",
-            sec.neu, sec.gelesen
+            "[Sammler] SEC: {} neue Meldungen, {} Antworten geprüft. Rohablage: {} Dateien mit {} Byte.",
+            sec.neu, sec.gelesen, sec.rohdateien, sec.rohbytes
         );
     }
     for fehler in sec.fehler {

@@ -490,9 +490,49 @@ pub fn vorlauf(daten: &Path, jetzt: Zeitpunkt, lauf: &str, universum: &Universum
     }
 }
 
+#[derive(Clone, Debug)]
+struct SecVerdraengung {
+    mit_sec: BTreeSet<String>,
+    fehlend_durch_sec: BTreeSet<String>,
+}
+
+impl SecVerdraengung {
+    fn lesen(daten: &Path, tag: Datum, zeit: Zeitpunkt) -> Option<Self> {
+        use depot_sim::papiertag::{
+            nachricht_text, nachrichtenbelege_am, nachrichtenbelege_ohne_sec_am,
+        };
+        Journal::pruefe_lesend(&daten.join("journal.txt"), |stand| {
+            let auswahl = nachrichtenbelege_am(stand, tag, zeit);
+            if !auswahl
+                .iter()
+                .any(|n| n.quelle() == depot_kern::quelle::QUELLE_SEC)
+            {
+                return None;
+            }
+            let kennungen = |nachrichten: Vec<&NachrichtBeleg>| -> BTreeSet<_> {
+                nachrichten
+                    .into_iter()
+                    .filter_map(nachricht_text)
+                    .map(|text| kennung(&text))
+                    .collect()
+            };
+            let mit_sec = kennungen(auswahl);
+            let ohne_sec = kennungen(nachrichtenbelege_ohne_sec_am(stand, tag, zeit));
+            let fehlend_durch_sec = ohne_sec.difference(&mit_sec).cloned().collect();
+            Some(Self {
+                mit_sec,
+                fehlend_durch_sec,
+            })
+        })
+        .ok()
+        .flatten()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Zuarbeit {
     meldungen: BTreeMap<String, Meldung>,
+    sec_verdraengung: Option<SecVerdraengung>,
 }
 
 impl Zuarbeit {
@@ -513,6 +553,7 @@ impl Zuarbeit {
                 let ids = frage_kennungen(e.frage.as_deref()?)?;
                 Some(Self {
                     meldungen: pruefe(e.antwort.as_deref()?, &ids, liste)?,
+                    sec_verdraengung: SecVerdraengung::lesen(daten, tag, e.zeit),
                 })
             })
             .unwrap_or_default()
@@ -550,7 +591,14 @@ impl Zuarbeit {
     }
 
     pub(crate) fn hinweise(&self, ereignisse: &[String], frage: &str) -> Option<String> {
-        let mit_sec = ereignisse.iter().any(|text| sec_nachricht(text));
+        let verdraengung = self.sec_verdraengung.as_ref().filter(|beleg| {
+            let nachrichten: BTreeSet<_> = ereignisse
+                .iter()
+                .filter(|e| e.starts_with("Nachricht "))
+                .map(|text| kennung(text))
+                .collect();
+            nachrichten == beleg.mit_sec
+        });
         let mut passend = Vec::new();
         let mut gesehen = BTreeSet::new();
         for (nr, e) in ereignisse
@@ -561,9 +609,6 @@ impl Zuarbeit {
             let nummer = nr.saturating_add(1);
             let original = crate::frage::ereignis_zeile(nummer, e);
             let sichtbar = frage.lines().any(|l| l == original);
-            if mit_sec && !sichtbar {
-                continue;
-            }
             let id = kennung(e);
             let m = self.meldungen.get(&id)?;
             gesehen.insert(id);
@@ -571,7 +616,12 @@ impl Zuarbeit {
                 passend.push((nummer, m));
             }
         }
-        if passend.is_empty() || (!mit_sec && gesehen.len() != self.meldungen.len()) {
+        if passend.is_empty()
+            || self.meldungen.keys().any(|id| {
+                !gesehen.contains(id)
+                    && !verdraengung.is_some_and(|beleg| beleg.fehlend_durch_sec.contains(id))
+            })
+        {
             return None;
         }
         passend.sort_by_key(|(_, m)| std::cmp::Reverse(m.relevanz));
@@ -688,7 +738,10 @@ mod tests {
             "{{\"meldungen\":[{{\"kennung\":\"{id}\",\"relevanz\":3,\"werte\":[],\"kurz\":\"Kurzfassung\"}}]}}"
         );
         let meldungen = pruefe(&gut, &ids, &liste).ok_or("Gültige Antwort verworfen")?;
-        let z = Zuarbeit { meldungen };
+        let z = Zuarbeit {
+            meldungen,
+            ..Zuarbeit::default()
+        };
         let text = z
             .hinweise(
                 &["Termin ohne Zuarbeit".into(), original.into()],
@@ -722,6 +775,7 @@ mod tests {
         let antwort = format!("{{\"meldungen\":[{}]}}", teile.join(","));
         Ok(Zuarbeit {
             meldungen: pruefe(&antwort, &ids, &liste).ok_or("Antwort verworfen")?,
+            ..Zuarbeit::default()
         })
     }
 
@@ -782,7 +836,12 @@ mod tests {
             crate::frage::ereignis_zeile(1, sec),
             crate::frage::ereignis_zeile(2, rss)
         );
-        let z = zuarbeit(&[(rss, 1), (verdrangt, 2)])?;
+        let mut z = zuarbeit(&[(rss, 1), (verdrangt, 2), (abgeschnitten, 2)])?;
+        assert!(z.hinweise(&ereignisse, &frage).is_none());
+        z.sec_verdraengung = Some(SecVerdraengung {
+            mit_sec: ereignisse.iter().map(|text| kennung(text)).collect(),
+            fehlend_durch_sec: BTreeSet::from([kennung(verdrangt)]),
+        });
         let hinweise = z
             .hinweise(&ereignisse, &frage)
             .ok_or("Zuarbeit zur sichtbaren Meldung fehlt")?;
