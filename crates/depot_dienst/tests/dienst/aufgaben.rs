@@ -198,3 +198,22 @@ fn kopf_nennt_den_tatsaechlich_geplanten_papierabgleich() -> Result<(), String> 
     assert!(!get(&d, "/teil/kopf", zeit).contains("nächsten Papierabgleich mit IBKR"));
     Ok(())
 }
+
+#[test]
+fn erstfreigabe_bleibt_ohne_abnahme_rein_lesend() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = ordner()?;
+    let jetzt = donnerstag(11, 0)?;
+    let dienst = dienst(ort.clone(), false);
+    let pfad = "/aufgaben/erstfreigabe";
+    assert!(!get(&dienst, "/aufgaben", jetzt).contains(pfad));
+    let bereich =
+        Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    assert!(get(&dienst, "/aufgaben", jetzt).contains(pfad));
+    let hier = get(&dienst, pfad, jetzt);
+    assert!(hier.contains("Versand gesperrt"));
+    assert!(hier.contains("Der Broker wurde nicht abgefragt"));
+    assert!(!hier.contains("U61723"));
+    assert!(!bereich.daten().join("journal.txt").exists());
+    Ok(())
+}

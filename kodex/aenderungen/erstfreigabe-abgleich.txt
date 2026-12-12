@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Programmstand für die Erstfreigabe ausweisen und ungeklärte Echtgeldaufträge nach einem Abbruch anhand der gespeicherten Referenz ausschließlich lesend prüfen
+pfade:
+crates/depot_auftrag/src/echtversand.rs
+crates/depot_auftrag/src/versand.rs
+crates/depot_auftrag/tests/echt/mod.rs
+crates/depot_dienst/src/aufgaben.rs
+crates/depot_dienst/src/programmstand.rs
+crates/depot_dienst/tests/dienst/aufgaben.rs
+crates/depot_dienst/tests/programmstand.rs
+crates/depot_journal/src/echtversand.rs

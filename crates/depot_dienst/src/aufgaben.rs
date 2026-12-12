@@ -269,6 +269,10 @@ fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>) {
             crate::bereichsweb::echtkontoformular(&d.token),
         )),
         Ok(Some(bereich)) => {
+            aufgaben.push(Aufgabe::neu("echt-erstfreigabe","Echtgeld-Erstfreigabe prüfen","Echtgeld",
+                "Die technische Abnahme steht aus. Der Orderversand bleibt gesperrt.",
+                r#"<a href="/aufgaben/erstfreigabe">Programmstand und offene Aufträge prüfen</a>"#.into()
+            ).als(StandDerAufgabe::Jederzeit));
             if bereich.kontoart_ungelesen() == Ok(true) {
                 aufgaben.push(Aufgabe::neu(
                     "echt-gateway",
@@ -402,12 +406,61 @@ pub(super) fn get(
     abfrage: &str,
 ) -> Option<Vec<u8>> {
     let inhalt = match pfad {
+        "/aufgaben/erstfreigabe" => return Some(erstfreigabe(d)),
         "/aufgaben" => return Some(seite(d, u, jetzt, abfrage)),
         "/teil/aufgaben" => teil(d, u, jetzt),
         "/teil/aufgabenzahl" => zaehler(d, u, jetzt),
         _ => return None,
     };
     Some(crate::http::antwort(200, crate::HTML, inhalt.as_bytes()))
+}
+
+// Erst auf ausdrücklichen Aufruf das Manifest hashen und das Journal lesen.
+fn erstfreigabe(d: &Dienst) -> Vec<u8> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let Ok(Some(bereich)) = Bereich::<Echt>::laden(&d.wurzel.join("daten")) else {
+        return seiten::gemeinsamer_fehler(409, "Kein bestätigtes Echtkonto vorhanden.");
+    };
+    let mut text = String::from(
+        "<section><h2>Echtgeld-Erstfreigabe</h2><p>Versand gesperrt. Die technische Abnahme steht aus. Erst danach kann die persönliche Bestätigung mit dem YubiKey folgen.</p>",
+    );
+    match depot_journal::echtversand::offene_absichten(&bereich) {
+        Ok(offen) if offen.is_empty() => {
+            text.push_str("<p>Keine ungeklärte Versandabsicht im Journal. Der Broker wurde nicht abgefragt.</p>");
+        }
+        Ok(offen) => {
+            text.push_str("<p>Versand ungeklärt. Keinen Auftrag erneut aufgeben. Gleiche die Referenz mit IBKR ab.</p><ul>");
+            for (a, _) in offen {
+                let _ = write!(
+                    text,
+                    "<li>Auftrag {} · <code>{}</code></li>",
+                    a.nr(),
+                    maskiere(a.referenz())
+                );
+            }
+            text.push_str("</ul>");
+        }
+        Err(_) => text.push_str("<p>Versandstatus nicht lesbar. Keine Order erneut aufgeben.</p>"),
+    }
+    if let Ok(ziel) = crate::programmstand::abnahmeziel(&d.wurzel) {
+        let _ = write!(
+            text,
+            "<details><summary>Prüfgegenstand</summary><dl><dt>Commit</dt><dd>{}</dd><dt>Programmliste (SHA-256)</dt><dd>{}</dd><dt>Festschreibung (SHA-256)</dt><dd>{}</dd></dl></details>",
+            ziel.commit, ziel.build, ziel.festschreibung
+        );
+    } else {
+        text.push_str("<p>Der aktive Programmstand ist noch nicht nachgewiesen.</p>");
+    }
+    text.push_str(r#"<a href="/aufgaben">Zurück zu den Aufgaben</a></section>"#);
+    let html = seiten::gemeinsamer_rahmen(
+        "/aufgaben",
+        None,
+        &text,
+        d.version.as_deref(),
+        &crate::update_leiste(d),
+        ("", ""),
+    );
+    crate::http::antwort(200, crate::HTML, html.as_bytes())
 }
 
 fn zaehler(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {

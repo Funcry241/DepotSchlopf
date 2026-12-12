@@ -117,7 +117,12 @@ pub fn versuche(
         }
         broker.pruefe_cash_frisch(vor.daten, &bereich)?;
         if !uhr().is_some_and(|zeit| {
-            zeit >= sendezeit && zeit < vor.frist && kurs_passt(&konto, auftrag.limit, zeit)
+            zeit >= sendezeit
+                && zeit < vor.frist
+                && kurs_passt(&konto, auftrag.limit, zeit)
+                && erstfreigabe::pruefe_gespeichert(vor.daten, vor.stand, zeit)
+                && depot_journal::bereichshalt::pruefe(vor.daten, bereich.daten()).is_ok()
+                && Bereich::<Echt>::laden(vor.daten).ok().flatten().as_ref() == Some(&bereich)
         }) {
             return Err(Brokerausfall::Unvollstaendig);
         }
@@ -143,4 +148,58 @@ fn kurs_passt(konto: &Brokerstand, limit: Cent, jetzt: Zeitpunkt) -> bool {
             .sekunden_seit(konto.kurszeit)
             .is_some_and(|alter| alter <= Grenzen::standard().kurs_hoechstalter_s())
         && limitkorridor(konto.letzter_kurs).is_some_and(|korridor| korridor.contains(&limit))
+}
+
+/// Vergleicht eine bereits gelesene Brokerliste mit der gespeicherten
+/// Absicht. Gibt nur die dauerhafte Brokerkennung zurück. Kein Senden,
+/// keine Ausführungsbuchung und keine Aufhebung des Halts.
+///
+/// # Errors
+/// Fehlende, mehrdeutige oder widersprüchliche Belege bleiben ungeklärt.
+pub fn gleiche_lesend_ab(
+    bereich: &Bereich<Echt>,
+    nr: u64,
+    isin: &depot_kern::Isin,
+    kontrakt: &ibapi::contracts::Contract,
+    bekannt: Option<u64>,
+    antworten: &[ibapi::orders::OrderData],
+) -> Result<u64, Fehler> {
+    let offen = depot_journal::echtversand::offene_absichten(bereich)?;
+    let (absicht, beleg) = offen
+        .iter()
+        .find(|(a, _)| a.nr() == nr)
+        .ok_or(Fehler::Vorpruefung)?;
+    if &beleg.isin != isin || !super::versand::handelskontrakt(kontrakt) {
+        return Err(Fehler::Vorpruefung);
+    }
+    let erwartet = super::versand::limitorder(
+        bereich.konto(),
+        absicht.referenz(),
+        beleg.richtung,
+        beleg.limit,
+        beleg.stueck,
+    )
+    .map_err(Fehler::Unklar)?;
+    let unklar = || Fehler::Unklar(Brokerausfall::Unvollstaendig);
+    let mut treffer = antworten
+        .iter()
+        .filter(|a| a.order.order_ref == absicht.referenz());
+    let echo = treffer.next().ok_or_else(unklar)?;
+    if treffer.next().is_some()
+        || !echo.order.transmit
+        || !super::versand::handelskontrakt(&echo.contract)
+    {
+        return Err(unklar());
+    }
+    let id = super::versand::pruefe_orderdaten(echo, kontrakt, &erwartet)
+        .map_err(Fehler::Unklar)?
+        .ok_or_else(unklar)?;
+    if bekannt.is_some_and(|p| p != id)
+        || antworten.iter().any(|a| {
+            a.order.perm_id == echo.order.perm_id && a.order.order_ref != absicht.referenz()
+        })
+    {
+        return Err(unklar());
+    }
+    Ok(id)
 }

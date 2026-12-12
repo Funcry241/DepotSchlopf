@@ -96,3 +96,42 @@ impl<'a> BegonnenerVersand<'a> {
         self.absicht
     }
 }
+
+/// Liest ausschließlich das bestätigte Echtjournal. Ein leerer Brokerabruf
+/// darf eine vorhandene Absicht nach einem Neustart nicht aufheben.
+///
+/// # Errors
+/// Unlesbarer Stand, falsches Konto oder uneindeutige Referenzen.
+pub fn offene_absichten(
+    bereich: &crate::bereich::Bereich<crate::bereich::Echt>,
+) -> Result<Vec<(Versandabsicht, crate::AuftragsBeleg)>, crate::JournalFehler> {
+    use crate::{Art, AuftragsZustand, Journal, JournalFehler};
+    let pfad = bereich.daten().join("journal.txt");
+    if !Journal::eingerichtet(&pfad)? {
+        return Ok(Vec::new());
+    }
+    Journal::pruefe_lesend_mit_eintraegen(&pfad, 48 * 1024 * 1024, |stand, eintraege, _| {
+        let fehler = || JournalFehler::Halt("Echtgeld-Versandabsicht nicht eindeutig.".into());
+        let mut offen = Vec::new();
+        for lage in stand.offene_auftraege().filter(|l| {
+            matches!(
+                l.zustand,
+                AuftragsZustand::Gesendet | AuftragsZustand::Unbekannt
+            )
+        }) {
+            let mut treffer = eintraege
+                .iter()
+                .filter(|(art, _)| *art == Art::EchtVersand)
+                .filter_map(|(_, text)| {
+                    Some((text.split(';').next()?, Versandabsicht::lesen(text)?.0))
+                })
+                .filter(|(_, a)| a.nr() == lage.beleg.nr);
+            let (konto, absicht) = treffer.next().ok_or_else(fehler)?;
+            if konto != bereich.konto() || treffer.next().is_some() {
+                return Err(fehler());
+            }
+            offen.push((absicht, lage.beleg.clone()));
+        }
+        Ok(offen)
+    })?
+}

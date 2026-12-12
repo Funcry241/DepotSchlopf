@@ -115,6 +115,7 @@ struct Testbroker {
     zeit: Zeitpunkt,
     preis: Preis,
     aufrufe: usize,
+    gesendet: Option<Order>,
 }
 
 impl Echtbroker for Testbroker {
@@ -143,6 +144,7 @@ impl Echtbroker for Testbroker {
     }
 
     fn sende_limitorder(&mut self, order: &Order) -> Result<(), Brokerausfall> {
+        self.gesendet = Some(order.clone());
         self.aufrufe = self.aufrufe.saturating_add(1);
         let client = self.client.as_ref().ok_or(Brokerausfall::KeineAntwort)?;
         let kontrakt = Contract::stock("TEST").build();
@@ -255,6 +257,7 @@ fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() ->
         client: None,
         zeit,
         aufrufe: 0,
+        gesendet: None,
         preis: Preis::aus_cent(auftrag.auftrag().limit)
             .ok_or_else(|| io::Error::other("Testkurs"))?,
         stand: Kontoauszug {
@@ -268,6 +271,7 @@ fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() ->
         Err(Fehler::Freigabe)
     ));
     testfreigabe(&daten.0, &bereich, stand, zeit)?;
+    pruefe_fremdstand(vor, &mut broker, zeit)?;
     assert!(matches!(
         echtversand::versuche(vor, &mut broker, jetzt),
         Err(Fehler::Journal(_))
@@ -374,6 +378,9 @@ fn pruefe_abbruch(
             .is_some_and(|lage| lage.zustand == AuftragsZustand::Unbekannt)
     );
     drop(journal);
+    let vorher = fs::read(pfad)?;
+    pruefe_abgleich(vor, nr, broker)?;
+    assert_eq!(vorher, fs::read(pfad)?);
     assert!(matches!(
         echtversand::versuche(vor, broker, jetzt),
         Err(Fehler::Journal(_))
@@ -408,4 +415,96 @@ fn melde_cash(strom: &mut TcpStream) -> io::Result<()> {
 
 fn nachricht_kopf() -> Vec<u8> {
     nachricht(OutgoingMessages::PlaceOrder as i32, &[])
+}
+
+fn pruefe_abgleich(vor: Vorbereitung<'_>, nr: u64, broker: &Testbroker) -> io::Result<()> {
+    use ibapi::orders::{OrderData, OrderState};
+    let bereich = Bereich::<Echt>::laden(vor.daten)
+        .map_err(io::Error::other)?
+        .ok_or_else(|| io::Error::other("Testkonto"))?;
+    let mut order = broker
+        .gesendet
+        .clone()
+        .ok_or_else(|| io::Error::other("Order"))?;
+    order.perm_id = 4711;
+    let mut contract = Contract::stock("TEST").build();
+    contract.contract_id = 123;
+    contract.currency.0 = "EUR".into();
+    let echo = OrderData {
+        order_id: 42,
+        contract: contract.clone(),
+        order,
+        order_state: OrderState::default(),
+    };
+    let abgleich = |id, daten: &[OrderData]| {
+        echtversand::gleiche_lesend_ab(
+            &bereich,
+            nr,
+            &vor.auftrag.auftrag().isin,
+            &contract,
+            id,
+            daten,
+        )
+    };
+    let liste = std::slice::from_ref(&echo);
+    assert_eq!(abgleich(None, liste).ok(), Some(4711));
+    assert_eq!(abgleich(Some(4711), liste).ok(), Some(4711));
+    assert!(abgleich(Some(44), liste).is_err());
+    assert!(abgleich(None, &[]).is_err());
+    assert!(abgleich(None, &[echo.clone(), echo.clone()]).is_err());
+    let mut falsch = echo.clone();
+    falsch.order.order_ref.push('x');
+    assert!(abgleich(None, &[echo.clone(), falsch]).is_err());
+    let mut falsch = echo.clone();
+    falsch.order.account.push('1');
+    assert!(abgleich(None, &[falsch]).is_err());
+    let mut falsch = echo;
+    falsch.order.perm_id = 0;
+    assert!(abgleich(None, &[falsch]).is_err());
+    Ok(())
+}
+
+fn pruefe_fremdstand(
+    vor: Vorbereitung<'_>,
+    broker: &mut Testbroker,
+    zeit: Zeitpunkt,
+) -> io::Result<()> {
+    let anders = "a".repeat(64);
+    for stand in [
+        Stand {
+            build: &anders,
+            ..vor.stand
+        },
+        Stand {
+            commit: &anders,
+            ..vor.stand
+        },
+        Stand {
+            abnahme: &anders,
+            ..vor.stand
+        },
+        Stand {
+            festschreibung: &anders,
+            ..vor.stand
+        },
+        Stand {
+            betrag: Cent(99_999),
+            ..vor.stand
+        },
+    ] {
+        assert!(matches!(
+            echtversand::versuche(Vorbereitung { stand, ..vor }, broker, || Some(zeit)),
+            Err(Fehler::Freigabe)
+        ));
+    }
+    let bereich = Bereich::<Echt>::laden(vor.daten)
+        .map_err(io::Error::other)?
+        .ok_or_else(|| io::Error::other("Testkonto"))?;
+    assert!(
+        depot_journal::echtversand::offene_absichten(&bereich)
+            .map_err(|e| io::Error::other(format!("{e:?}")))?
+            .is_empty()
+    );
+    assert_eq!(broker.aufrufe, 0);
+    Ok(())
 }

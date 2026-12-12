@@ -251,3 +251,35 @@ fn windows_starter_startet_keinen_beschaedigten_waechter() -> Result<(), String>
     );
     Ok(())
 }
+
+#[test]
+fn abnahmeziel_ist_an_commit_manifest_und_festschreibung_gebunden() -> Result<(), String> {
+    let (wurzel, bau) = projekt()?;
+    let pruefe = || programmstand::abnahmeziel(&wurzel);
+    assert!(pruefe().is_err());
+    fs::create_dir(wurzel.join("kodex")).map_err(|e| e.to_string())?;
+    fs::write(wurzel.join("kodex/festschreibung.txt"), "Test\n").map_err(|e| e.to_string())?;
+    git(&wurzel, &["add", "kodex/festschreibung.txt"])?;
+    git(&wurzel, &["commit", "-qm", "Teststand"])?;
+    let baum = sauberer_baum(&wurzel)?;
+    als_geprueft(&wurzel, &baum)?;
+    let stand = sichere(&wurzel, &baum, &bau)?;
+    let ziel = pruefe()?;
+    assert_eq!(ziel.commit, git(&wurzel, &["rev-parse", "HEAD"])?);
+    assert_eq!(
+        ziel.build,
+        depot_kern::abdruck::sha256_hex(stand.als_text().as_bytes())
+    );
+    assert_eq!(
+        ziel.festschreibung,
+        depot_kern::abdruck::sha256_hex(b"Test\n")
+    );
+    git(
+        &wurzel,
+        &["commit", "--allow-empty", "-qm", "Gleicher Baum"],
+    )?;
+    assert_ne!(pruefe()?.commit, ziel.commit);
+    fs::write(stand.programm("depot_auftrag"), "anderer Sender").map_err(|e| e.to_string())?;
+    assert!(pruefe().is_err());
+    Ok(())
+}
