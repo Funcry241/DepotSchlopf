@@ -1558,3 +1558,92 @@ fn heute_erklaert_den_ausgeschalteten_zeitplan_in_live_einrichtung_und_kopf() ->
     fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
     Ok(())
 }
+
+#[test]
+fn echtabgleich_braucht_bestaetigtes_konto_und_feste_argumente() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let wurzel = ordner()?;
+    let d = dienst(wurzel.clone(), true);
+    let zeit = donnerstag(12, 0)?;
+    let start = |felder: &str| {
+        behandle(
+            &d,
+            &Attrappe::default(),
+            &formular_post("/ausfuehren", felder),
+            zeit,
+        )
+    };
+    let formular = format!("t={TOKEN}&art=ibkr_echt_abgleich");
+    assert_eq!(status(&start(&formular))?, 409);
+    Bereich::<Echt>::einrichten(&wurzel.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    assert!(get(&d, "/echt/einrichtung", zeit).contains("ibkr_echt_abgleich"));
+    assert_eq!(status(&start(&format!("{formular}&port=4002")))?, 400);
+    assert_eq!(status(&start("t=falsch&art=ibkr_echt_abgleich"))?, 403);
+    assert!(d.sperre().warteschlange.is_empty());
+    assert_eq!(status(&start(&formular))?, 303);
+    assert_eq!(status(&start(&formular))?, 409);
+    let befehl = depot_dienst::werkbank::cargo_starter()(Art::IbkrEchtAbgleich, &wurzel);
+    assert!(befehl.get_args().eq([
+        "run",
+        "--quiet",
+        "-p",
+        "depot_sammler",
+        "--",
+        "ibkr",
+        "echt",
+        "abgleichen"
+    ]));
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}
+
+#[test]
+fn echt_leseautomatik_nur_nach_einschalten_einmal_je_fenster() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let wurzel = eingeschaltet(ordner()?)?;
+    let b =
+        Bereich::<Echt>::einrichten(&wurzel.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    let d = dienst(wurzel.clone(), true);
+    let zeit = donnerstag(6, 0)?;
+    let post = |felder: &str| {
+        behandle(
+            &d,
+            &Attrappe::default(),
+            &formular_post("/echt/leseabgleich", felder),
+            zeit,
+        )
+    };
+    assert_eq!(b.leseautomatik(), Ok(false));
+    assert_eq!(status(&post("t=falsch&modus=an"))?, 403);
+    assert_eq!(
+        status(&post(&format!("t={TOKEN}&modus=an&port=4002")))?,
+        400
+    );
+    assert!(d.schritt(zeit).is_none());
+    assert_eq!(status(&post(&format!("t={TOKEN}&modus=an")))?, 303);
+    assert_eq!(b.leseautomatik(), Ok(true));
+    assert!(d.schritt(zeit).is_none());
+    depot_journal::Journal::einrichten(&b.daten().join("journal.txt"))
+        .map_err(|e| format!("{e:?}"))?;
+    let wieder = dienst(wurzel.clone(), true);
+    let tag = zeit.frankfurt_tag().ok_or("Tag")?;
+    {
+        let mut z = wieder.sperre();
+        z.boersen = vec![Boerse::Xetra];
+        z.erledigt.termine = Some(tag);
+        z.erledigt.kurse = Some(tag);
+        z.zeitplan.papier_danach = false;
+    }
+    for t in [zeit, donnerstag(18, 0)?] {
+        let (nr, prozess) = some(wieder.schritt(t), "Leseauftrag")?;
+        wieder.verfolge(nr, prozess, || donnerstag(18, 1).ok());
+        assert_eq!(
+            wieder.sperre().verlauf.front().map(|a| a.art),
+            Some(Art::IbkrEchtAbgleich)
+        );
+        assert!(wieder.schritt(t).is_none());
+    }
+    assert_eq!(status(&post(&format!("t={TOKEN}&modus=aus")))?, 303);
+    assert_eq!(b.leseautomatik(), Ok(false));
+    assert!(dienst(wurzel.clone(), true).schritt(zeit).is_none());
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}

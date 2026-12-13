@@ -49,6 +49,7 @@ pub mod papierdatei;
 pub mod papierdiagnose;
 pub mod papierlauf;
 pub mod papiertag;
+pub mod papierzwilling;
 mod positionskauf;
 pub mod relative_staerke;
 pub mod rueckschau;
