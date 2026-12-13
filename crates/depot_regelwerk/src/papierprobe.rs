@@ -1,6 +1,6 @@
 //! Genehmigung eines manuell gewählten Limits für die beiden IBKR-Papierproben.
 
-use depot_kern::messlatte::ibkr::LANGFRIST;
+use depot_kern::messlatte::ibkr::PAPIER_LANGFRIST as LANGFRIST;
 use depot_kern::{BP_GANZ, Cent, Grenzen, Isin};
 
 use crate::{Anlass, Auftrag, GenehmigterAuftrag, Kennungsvergabe, RegelBeleg, Richtung};

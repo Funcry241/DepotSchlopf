@@ -117,16 +117,15 @@ fn ausfuehrung(
     })
 }
 
-fn lauf(kauf: bool, spaete_gebuehr: bool) -> io::Result<()> {
-    let daten = Testdaten::neu()?;
-    let bereich = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
-    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| testfehler("Zeit"))?;
-    let frist = Zeitpunkt::lies("2026-11-02T10:00:15Z").ok_or_else(|| testfehler("Frist"))?;
-    let isin = Isin::neu("DE0007164600").map_err(testfehler)?;
+fn testauftrag(
+    kauf: bool,
+    pfad: &std::path::Path,
+    zeit: Zeitpunkt,
+    isin: &Isin,
+) -> io::Result<(Topf, depot_regelwerk::GenehmigterAuftrag)> {
     let mut topf = Topf::neu(TopfId::A, Cent(100_000)).map_err(testfehler)?;
-    let pfad = bereich.daten().join("journal.txt");
-    Journal::einrichten(&pfad).map_err(testfehler)?;
-    let mut j = Journal::oeffnen(&pfad).map_err(testfehler)?;
+    Journal::einrichten(pfad).map_err(testfehler)?;
+    let mut j = Journal::oeffnen(pfad).map_err(testfehler)?;
     j.setze_topf(&topf).map_err(testfehler)?;
     let auftrag = if kauf {
         let kurs = Kurs::neu(
@@ -138,16 +137,27 @@ fn lauf(kauf: bool, spaete_gebuehr: bool) -> io::Result<()> {
         )
         .map_err(testfehler)?;
         kauf_mit_kursen(
-            &isin,
+            isin,
             &topf,
             &Kurse::neu(zeit, vec![(isin.clone(), kurs)]).map_err(testfehler)?,
         )?
     } else {
         topf.setze_bestand(isin.clone(), 3);
         j.setze_topf(&topf).map_err(testfehler)?;
-        verkauf(&isin, zeit, &topf, 0)?
+        verkauf(isin, zeit, &topf, 0)?
     };
     drop(j);
+    Ok((topf, auftrag))
+}
+
+fn lauf(kauf: bool, spaete_gebuehr: bool) -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let bereich = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| testfehler("Zeit"))?;
+    let frist = Zeitpunkt::lies("2026-11-02T10:00:15Z").ok_or_else(|| testfehler("Frist"))?;
+    let isin = Isin::neu("IE00B4L5Y983").map_err(testfehler)?;
+    let pfad = bereich.daten().join("journal.txt");
+    let (topf, auftrag) = testauftrag(kauf, &pfad, zeit, &isin)?;
     bereich
         .belege_gatewaykontoart(zeit, Some("CASH"))
         .map_err(testfehler)?;
@@ -177,6 +187,24 @@ fn lauf(kauf: bool, spaete_gebuehr: bool) -> io::Result<()> {
     );
     assert_eq!(broker.aufrufe, 0);
     testfreigabe(&daten.0, &bereich, vor.stand, zeit)?;
+    if kauf {
+        let aktie = Isin::neu("DE0007164600").map_err(testfehler)?;
+        let fremd = super::kauf(&aktie, zeit, &topf)?;
+        let vorher = fs::read(&pfad)?;
+        assert!(matches!(
+            echtversand::versuche(
+                Vorbereitung {
+                    auftrag: &fremd,
+                    ..vor
+                },
+                &mut broker,
+                jetzt
+            ),
+            Err(Fehler::Vorpruefung)
+        ));
+        assert_eq!(vorher, fs::read(&pfad)?);
+        assert_eq!(broker.aufrufe, 0);
+    }
     let netz = verbindung(&mut broker, order.stueck)?;
     let status = auftragslauf(vor, &mut broker, jetzt, |b, a, l| {
         let mut antwort = lesen(b, a, l)?;

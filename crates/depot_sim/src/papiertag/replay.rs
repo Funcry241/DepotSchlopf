@@ -2,7 +2,7 @@
 use super::{
     Datum, MAX_NACHRICHTEN_LAGE, NachrichtBeleg, Stand, Zeitpunkt, kandidaten, nachrichtenbelege_am,
 };
-use depot_kern::messlatte::ibkr::LANGFRIST;
+use depot_kern::messlatte::ibkr::PAPIER_LANGFRIST as LANGFRIST;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy)]

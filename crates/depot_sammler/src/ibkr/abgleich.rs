@@ -15,7 +15,7 @@ use depot_kern::ibkr_papier::{
     ABGLEICH_AUSFUEHRUNGEN, ABGLEICH_FELDTRENNER, ABGLEICH_HALT, ABGLEICH_HALTGRUND,
     ABGLEICH_KONTOSTRUKTUR, ABGLEICH_OK,
 };
-use depot_kern::messlatte::ibkr::LANGFRIST;
+use depot_kern::messlatte::ibkr::PAPIER_LANGFRIST as LANGFRIST;
 use depot_kern::{Cent, Datum, Isin, Topf, TopfId, Zeitpunkt};
 use depot_regelwerk::Richtung;
 

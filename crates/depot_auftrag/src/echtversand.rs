@@ -86,6 +86,11 @@ pub fn versuche(
     broker: &mut impl Echtbroker,
     mut uhr: impl FnMut() -> Option<Zeitpunkt>,
 ) -> Result<Versandabsicht, Fehler> {
+    if vor.auftrag.ist_papierprobe()
+        || vor.auftrag.auftrag().isin.als_str() != depot_kern::messlatte::ibkr::LANGFRIST.etf_isin
+    {
+        return Err(Fehler::Vorpruefung);
+    }
     let beginn = uhr().ok_or(Fehler::Vorpruefung)?;
     if !erstfreigabe::pruefe_gespeichert(vor.daten, vor.stand, beginn) {
         return Err(Fehler::Freigabe);
@@ -306,8 +311,7 @@ pub fn auftragslauf<B: Echtbroker>(
         .ok_or(Fehler::Vorpruefung)?;
     let order = vor.auftrag.auftrag();
     if order.richtung == depot_regelwerk::Richtung::Kauf
-        && depot_regelwerk::papierprobe::kaufvolumen_passt(&order.isin, order.limit, order.stueck)
-            .is_none()
+        && !depot_regelwerk::echtkauf_passt(&order.isin, order.limit, order.stueck)
     {
         return Err(Fehler::Vorpruefung);
     }
