@@ -279,3 +279,54 @@ pub fn wiederanlauf(
     journal.gleiche_echt_ab(bereich, nr, antwort)?;
     Ok(journal.stand().auftrag(nr).map(|a| a.zustand))
 }
+
+/// Ausgang nach dem einzigen Versandversuch. Ohne vollständigen Brokerbeleg
+/// darf der Dienst nur noch lesend abgleichen, auch nach einem Neustart.
+#[derive(Debug)]
+pub enum Ausgang {
+    Abgeglichen(depot_journal::AuftragsZustand),
+    AbgleichOffen { nr: u64, grund: Fehler },
+}
+
+/// Nimmt nur eine bereits genehmigte Order entgegen. Ein Fehler nach dem
+/// Versand wird vom Ergebnis der Vorprüfung getrennt. Keine Wiederholschleife.
+pub fn auftragslauf<B: Echtbroker>(
+    vor: Vorbereitung<'_>,
+    broker: &mut B,
+    uhr: impl FnMut() -> Option<Zeitpunkt>,
+    lies: impl FnOnce(
+        &B,
+        &Versandabsicht,
+        &depot_journal::AuftragsBeleg,
+    ) -> Result<depot_journal::ibkr_auftrag::Brokerorder, Brokerausfall>,
+) -> Result<Ausgang, Fehler> {
+    let bereich = Bereich::<Echt>::laden(vor.daten)
+        .ok()
+        .flatten()
+        .ok_or(Fehler::Vorpruefung)?;
+    let order = vor.auftrag.auftrag();
+    if order.richtung == depot_regelwerk::Richtung::Kauf
+        && depot_regelwerk::papierprobe::kaufvolumen_passt(&order.isin, order.limit, order.stueck)
+            .is_none()
+    {
+        return Err(Fehler::Vorpruefung);
+    }
+    let nr = order.kennung.nr();
+    let gesendet = match versuche(vor, broker, uhr) {
+        Ok(a) => a,
+        Err(grund @ Fehler::Unklar(_)) => return Ok(Ausgang::AbgleichOffen { nr, grund }),
+        Err(e) => return Err(e),
+    };
+    let befund = wiederanlauf(&bereich, |a, b| {
+        if a != &gesendet {
+            return Err(Brokerausfall::Unvollstaendig);
+        }
+        lies(broker, a, b)
+    });
+    let grund = match befund {
+        Ok(Some(status)) => return Ok(Ausgang::Abgeglichen(status)),
+        Ok(None) => Fehler::Unklar(Brokerausfall::Unvollstaendig),
+        Err(e) => e,
+    };
+    Ok(Ausgang::AbgleichOffen { nr, grund })
+}
