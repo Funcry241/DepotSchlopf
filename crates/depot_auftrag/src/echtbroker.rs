@@ -165,6 +165,7 @@ impl Echtbroker for Sender<'_> {
         &mut self,
         k: &Contract,
         order: &Order,
+        schutz: depot_journal::bereich::Versandschutz,
     ) -> Result<Sendeantwort, Brokerausfall> {
         if self.versucht
             || k.contract_id != self.kontrakt.contract_id
@@ -173,7 +174,12 @@ impl Echtbroker for Sender<'_> {
             return Err(DATEN);
         }
         self.versucht = true;
-        self.sitzung.broker_id = Some(versand::echt_senden(&self.sitzung.client, k, order)?);
+        self.sitzung.broker_id = Some(versand::echt_senden(
+            &self.sitzung.client,
+            k,
+            order,
+            schutz,
+        )?);
         self.sitzung.gesund()?;
         Ok(Sendeantwort::Gesendet)
     }

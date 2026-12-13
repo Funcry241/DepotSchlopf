@@ -109,7 +109,7 @@ pub(crate) fn neuer_schalter(b: &Bereich<Echt>) -> Result<(), String> {
     )
 }
 
-fn schalter(b: &Bereich<Echt>) -> Option<String> {
+pub(crate) fn schalter(b: &Bereich<Echt>) -> Option<String> {
     let bytes = beleg::datei(&b.daten().join("echt-schalter.txt"), 64).ok()??;
     (bytes.len() == 64).then(|| sha256_hex(&bytes))
 }
