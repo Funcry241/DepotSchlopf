@@ -40,6 +40,7 @@ pub enum Art {
     EstrIndex,
     IbkrPapier,
     IbkrEchtKontoart,
+    IbkrEchtAbgleich,
     IbkrKursprobe,
     IbkrJournal,
     IbkrAbgleich,
@@ -65,7 +66,7 @@ pub enum Art {
     Update,
 }
 
-const ALLE_ARTEN: [Art; 23] = [
+const ALLE_ARTEN: [Art; 24] = [
     Art::Einrichten,
     Art::Kurse,
     Art::Kursdiagnose,
@@ -75,6 +76,7 @@ const ALLE_ARTEN: [Art; 23] = [
     Art::Nachrichten,
     Art::IbkrPapier,
     Art::IbkrEchtKontoart,
+    Art::IbkrEchtAbgleich,
     Art::IbkrKursprobe,
     Art::IbkrJournal,
     Art::IbkrAbgleich,
@@ -104,6 +106,7 @@ impl Art {
             Art::EstrIndex => "€STR-Index abrufen",
             Art::IbkrPapier => "IBKR-Papierabruf testen",
             Art::IbkrEchtKontoart => "Echtgeld-Kontoart prüfen",
+            Art::IbkrEchtAbgleich => "Echtgeld abgleichen",
             Art::IbkrKursprobe => "IBKR-Kursprobe",
             Art::IbkrJournal => "IBKR-Papierjournal einrichten",
             Art::IbkrAbgleich => "IBKR-Papierjournal abgleichen",
@@ -139,6 +142,7 @@ impl Art {
             Art::EstrIndex => "estr-index",
             Art::IbkrPapier => "ibkr_papier",
             Art::IbkrEchtKontoart => "ibkr_echt_kontoart",
+            Art::IbkrEchtAbgleich => "ibkr_echt_abgleich",
             Art::IbkrKursprobe => "ibkr_kursprobe",
             Art::IbkrJournal => "ibkr_journal",
             Art::IbkrAbgleich => "ibkr_abgleich",
@@ -178,6 +182,7 @@ impl Art {
             Art::EstrIndex => &["estr-index"],
             Art::IbkrPapier => &["ibkr", "papier", "pruefen"],
             Art::IbkrEchtKontoart => &["ibkr", "echt", "pruefen"],
+            Art::IbkrEchtAbgleich => &["ibkr", "echt", "abgleichen"],
             Art::IbkrKursprobe => &["ibkr", "papier", "kursprobe"],
             Art::IbkrJournal => &["ibkr", "journal-einrichten"],
             Art::IbkrAbgleich => &["ibkr", "abgleichen"],
@@ -323,6 +328,7 @@ pub struct Zustand {
     pub naechste_nr: u64,
     pub(crate) ibkr_pruefung_ab_nr: u64,
     abgleich_wiederanlauf: Option<AbgleichWiederanlauf>,
+    pub(crate) echt_lesefenster: Option<(Datum, bool)>,
     pub laufend: Option<Auftrag>,
     gemini_laufend: Option<Auftrag>,
     /// Berater, deren Transportaufruf im laufenden Prozess noch auf eine Antwort wartet.
@@ -759,6 +765,7 @@ pub fn cargo_starter() -> Starter {
             Art::KurseVon(_)
             | Art::IbkrPapier
             | Art::IbkrEchtKontoart
+            | Art::IbkrEchtAbgleich
             | Art::IbkrKursprobe
             | Art::IbkrJournal
             | Art::IbkrAbgleich
@@ -1021,6 +1028,7 @@ impl Dienst {
                 naechste_nr,
                 ibkr_pruefung_ab_nr: naechste_nr,
                 abgleich_wiederanlauf: None,
+                echt_lesefenster: None,
                 laufend: None,
                 gemini_laufend: None,
                 berater_warten: BTreeSet::new(),
@@ -1550,7 +1558,7 @@ impl Dienst {
                 zusatzargumente,
                 gemini_vorrang,
             } = wartend;
-            if anlass == Anlass::Zeitplan && !zeitplan_auftrag_erlaubt(&z, art, jetzt) {
+            if !self.start_erlaubt(&z, art, anlass, jetzt) {
                 return None;
             }
             if art == Art::UpdatePruefen {
@@ -1877,9 +1885,63 @@ impl Dienst {
         }
     }
 
+    fn echt_leseplan(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
+        if !z.zeitplan.an
+            || z.automatik_fehler().is_some()
+            || z.verlauf_vermerkfehler.is_some()
+            || z.neustart
+            || z.laufend.is_some()
+            || !z.warteschlange.is_empty()
+        {
+            return;
+        }
+        let Some(tag) = jetzt.frankfurt_tag() else {
+            return;
+        };
+        let abend =
+            Boerse::Xetra.handelstag(tag) && Boerse::Xetra.schluss(tag).is_some_and(|s| jetzt > s);
+        if z.echt_lesefenster.is_some() && (!abend || z.echt_lesefenster == Some((tag, true))) {
+            return;
+        }
+        let start = z.echt_lesefenster.is_none();
+        z.echt_lesefenster = Some((tag, abend));
+        if self.echt_lesen_erlaubt() {
+            let anlass = if start {
+                Anlass::Dienststart
+            } else {
+                Anlass::Zeitplan
+            };
+            let _ = einreihen(z, Art::IbkrEchtAbgleich, anlass, None);
+        }
+    }
+
+    fn start_erlaubt(&self, z: &Zustand, art: Art, anlass: Anlass, jetzt: Zeitpunkt) -> bool {
+        if anlass == Anlass::Zeitplan && !zeitplan_auftrag_erlaubt(z, art, jetzt) {
+            return false;
+        }
+        if art == Art::IbkrEchtAbgleich && matches!(anlass, Anlass::Dienststart | Anlass::Zeitplan)
+        {
+            return z.zeitplan.an && z.automatik_fehler().is_none() && self.echt_lesen_erlaubt();
+        }
+        true
+    }
+
+    fn echt_lesen_erlaubt(&self) -> bool {
+        use depot_journal::bereich::{Bereich, Echt};
+        let Ok(Some(b)) = Bereich::<Echt>::laden(&self.wurzel.join("daten")) else {
+            return false;
+        };
+        b.leseautomatik() == Ok(true)
+            && matches!(
+                depot_journal::Journal::eingerichtet(&b.daten().join("journal.txt")),
+                Ok(true)
+            )
+    }
+
     fn zeitplaene_pruefen(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
         self.zeitplan_pruefen(z, jetzt);
         self.ibkr_zeitplan_pruefen(z, jetzt);
+        self.echt_leseplan(z, jetzt);
         self.gemini_wiederholung_einreihen(z, jetzt);
         self.updatesuche_einreihen(z, jetzt);
     }
@@ -2484,7 +2546,7 @@ fn zeitplan_auftrag_erlaubt(z: &Zustand, art: Art, jetzt: Zeitpunkt) -> bool {
         Art::Termine | Art::KurseVon(_) | Art::Papier => ortszeit(jetzt)
             .is_some_and(|(tag, h, m, _, _)| zeitplan_faellig(z, tag, (h, m)) == Some(art)),
         Art::Nachrichten => rss_zeitplan_an(z, jetzt),
-        Art::Gemini | Art::Sicherung | Art::IbkrAbgleich => true,
+        Art::Gemini | Art::Sicherung | Art::IbkrAbgleich | Art::IbkrEchtAbgleich => true,
         Art::Vorbereiten => vorbereitung_faellig(z, jetzt),
         _ => false,
     }

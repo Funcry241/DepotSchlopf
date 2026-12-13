@@ -235,3 +235,92 @@ pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
     stand.echt_abgleiche.insert(nr, beleg);
     Ok(())
 }
+
+impl Stand {
+    /// Vergleicht den vollständigen Bestand mit den bereits belegten Kontrakten.
+    /// Ohne eindeutige Bindung gibt es keinen positiven Abgleich.
+    pub fn echtbestand_passt(
+        &self,
+        konto: &str,
+        geld: Cent,
+        bestand: &std::collections::BTreeMap<i32, u64>,
+    ) -> bool {
+        let Some(topf) = self.toepfe().get(&TopfId::A) else {
+            return false;
+        };
+        if topf.bargeld() != geld || self.offene_auftraege().next().is_some() {
+            return false;
+        }
+        let mut ids = std::collections::BTreeMap::new();
+        let mut werte = std::collections::BTreeMap::new();
+        for (&nr, alt) in &self.echt_abgleiche {
+            let Some(lage) = self.auftrag(nr) else {
+                return false;
+            };
+            let Some(a) = self.echt_absichten.get(&nr) else {
+                return false;
+            };
+            let Ok(id) = i32::try_from(alt.kontrakt) else {
+                return false;
+            };
+            let isin = &lage.beleg.isin;
+            if Versandabsicht::neu(konto, nr, a.zeit(), a.frist(), a.kontrakt()).as_ref() != Some(a)
+                || ids.insert(id, isin).is_some_and(|i| i != isin)
+                || werte.insert(isin, id).is_some_and(|k| k != id)
+            {
+                return false;
+            }
+        }
+        bestand.len() == topf.positionen().len()
+            && bestand
+                .iter()
+                .all(|(id, n)| *n > 0 && ids.get(id).is_some_and(|i| topf.stueck(i) == *n))
+    }
+
+    /// Die Antwort muss alle bereits gebuchten Ausführungen dieses Tages enthalten.
+    pub fn echte_tagesbelege_vollstaendig(
+        &self,
+        tag: depot_kern::Datum,
+        ids: &std::collections::BTreeSet<&str>,
+    ) -> bool {
+        self.echt_abgleiche.values().all(|alt| {
+            alt.daten
+                .ausfuehrungen
+                .iter()
+                .all(|(id, b)| b.zeit.frankfurt_tag() != Some(tag) || ids.contains(id.as_str()))
+        })
+    }
+
+    /// Nur tatsächlich vom Gateway gelieferte Ausführungen vergleichen. Ein fehlender
+    /// historischer Datensatz ist weder eine Stornierung noch eine Korrektur.
+    pub fn echtfuellung_passt(
+        &self,
+        konto: &str,
+        referenz: &str,
+        broker_id: u64,
+        kontrakt: u64,
+        richtung: depot_regelwerk::Richtung,
+        fund: &crate::ibkr_auftrag::Ausfuehrungsnachweis,
+    ) -> bool {
+        self.echt_abgleiche.iter().any(|(&nr, alt)| {
+            let Some(a) = self.echt_absichten.get(&nr) else {
+                return false;
+            };
+            alt.referenz == referenz
+                && alt.daten.broker_id == broker_id
+                && alt.kontrakt == kontrakt
+                && Versandabsicht::neu(konto, nr, a.zeit(), a.frist(), a.kontrakt()).as_ref()
+                    == Some(a)
+                && self
+                    .auftrag(nr)
+                    .is_some_and(|l| l.beleg.richtung == richtung)
+                && alt.daten.ausfuehrungen.get(&fund.id).is_some_and(|b| {
+                    b.platz == fund.platz
+                        && b.zeit == fund.zeit
+                        && b.stueck == fund.stueck
+                        && b.kurs == fund.kurs
+                        && Some(b.gebuehr) == fund.gebuehr
+                })
+        })
+    }
+}

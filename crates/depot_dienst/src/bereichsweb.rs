@@ -159,36 +159,67 @@ fn echt_gateway_uebersicht(d: &Dienst, bereich: &Bereich<Echt>) -> String {
     let z = d.sperre();
     let art = crate::werkbank::Art::IbkrEchtKontoart;
     let knopf = seiten::auftrag_knopf(&d.token, &z, art, "Kontoart prüfen", false);
+    let abgleich = seiten::auftrag_knopf(
+        &d.token,
+        &z,
+        crate::werkbank::Art::IbkrEchtAbgleich,
+        "Echtgeld abgleichen",
+        false,
+    );
+    let plan = match bereich.leseautomatik() {
+        Ok(true) => ("aus", "Automatischen Abgleich ausschalten"),
+        Ok(false) => ("an", "Automatischen Abgleich einschalten"),
+        Err(_) => ("aus", "Unlesbare Einstellung zurücksetzen"),
+    };
+    let token = maskiere(&d.token);
+    let automatik = format!(
+        r#"<p>Bei aktiver Zeitplanung einmal beim Dienststart und nach Xetra-Schluss. Erfordert ein eingerichtetes Echtjournal.</p><form method="post" action="/echt/leseabgleich"><input type="hidden" name="t" value="{token}"><button name="modus" value="{}">{}</button></form>"#,
+        plan.0, plan.1
+    );
     let ergebnis = match bereich.letzte_gatewaykontoart() {
         Ok(Some(beleg)) if beleg.ist_cash() => "<p>Cash-Konto bestätigt.</p>",
         _ => "",
     };
     format!(
         "<details id=\"echt-gateway\"{offen}><summary>Prüfen, welches Konto angemeldet ist</summary>\
-         {kontoart}{knopf}{ergebnis}</details>"
+         {kontoart}{knopf}{ergebnis}<p>Vergleicht Bargeld, Bestände und gemeldete Ausführungen mit dem Journal. Sendet keine Aufträge.</p>{abgleich}{automatik}</details>"
     )
 }
 
-pub(super) fn echt_kontoart_pruefen(
+pub(super) fn echt_pruefen(
     d: &Dienst,
     formular: &[(String, String)],
     jetzt: depot_kern::Zeitpunkt,
+    art: crate::werkbank::Art,
 ) -> Vec<u8> {
     if formular.len() != 2 {
-        return fehler(
-            400,
-            "Die Kontoart-Abfrage erwartet keine weiteren Eingaben.",
-        );
+        return fehler(400, "Die Gateway-Abfrage erwartet keine weiteren Eingaben.");
     }
     match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
         Ok(Some(_)) => {}
         Ok(None) => return fehler(409, "Ordne zuerst das Echtgeldkonto zu."),
         Err(grund) => return fehler(409, &grund.to_string()),
     }
-    match d.von_hand(crate::werkbank::Art::IbkrEchtKontoart, jetzt) {
+    match d.von_hand(art, jetzt) {
         Ok(()) => http::umleitung("/echt/einrichtung#echt-gateway"),
         Err(grund) => fehler(409, grund),
     }
+}
+
+fn leseplan(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
+    let an = match (f.len(), http::feld(f, "modus")) {
+        (2, Some("an")) => true,
+        (2, Some("aus")) => false,
+        _ => return fehler(400, "Unbekannte Einstellung für den Abgleich."),
+    };
+    let Ok(Some(b)) = Bereich::<Echt>::laden(&d.wurzel.join("daten")) else {
+        return fehler(409, "Kein bestätigtes Echtkonto.");
+    };
+    if b.setze_leseautomatik(an).is_err() {
+        return fehler(409, "Einstellung nicht gespeichert.");
+    }
+    d.sperre().echt_lesefenster = None;
+    http::umleitung("/echt/einrichtung#echt-gateway")
 }
 
 fn echt_leseansicht(d: &Dienst, daten: &Path, pfad: &str) -> Option<Vec<u8>> {
@@ -282,6 +313,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                 Err((status, grund)) => return fehler(status, grund),
             };
             let ergebnis = match a.pfad.as_str() {
+                "/echt/leseabgleich" => return leseplan(d, &f),
                 EINRICHTUNG => {
                     let konto = http::feld(&f, "konto").unwrap_or_default();
                     return match Bereich::<Echt>::einrichten(&daten, konto) {

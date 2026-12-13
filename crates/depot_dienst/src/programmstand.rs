@@ -262,6 +262,7 @@ pub fn starter(stand: &Stand) -> Starter {
             | Art::EstrIndex
             | Art::IbkrPapier
             | Art::IbkrEchtKontoart
+            | Art::IbkrEchtAbgleich
             | Art::IbkrKursprobe
             | Art::IbkrJournal
             | Art::IbkrAbgleich

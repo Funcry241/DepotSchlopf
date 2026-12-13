@@ -2041,3 +2041,43 @@ fn brokerkorrektur_nach_abschluss_sperrt_auch_nach_neustart() -> Result<(), Stri
     }
     Ok(())
 }
+
+#[test]
+fn lesender_echtvergleich_bindet_konto_bestand_und_abgeschlossene_fuellung() -> Result<(), String> {
+    let (b, mut order, mut teil) = teilauftrag()?;
+    let pfad = b.daten().join("journal.txt");
+    let mut j = oeffnen(&pfad)?;
+    let bestand = BTreeMap::from([(123, 8)]);
+    let geld = Cent(119_950);
+    assert!(!j.stand().echtbestand_passt(b.konto(), geld, &bestand));
+    order.zustand = KontoStatus::Storniert;
+    order.auszug.offene.clear();
+    vorbedingung(j.gleiche_echt_ab(&b, 1, order.clone()), "Abschluss")?;
+    drop(j);
+    let j = oeffnen(&pfad)?;
+    let s = j.stand();
+    let tag = teil.zeit.frankfurt_tag().ok_or("Tag")?;
+    assert!(!s.echte_tagesbelege_vollstaendig(tag, &std::collections::BTreeSet::new()));
+    assert!(s.echte_tagesbelege_vollstaendig(
+        tag,
+        &std::collections::BTreeSet::from([teil.id.as_str()])
+    ));
+    assert!(s.echte_tagesbelege_vollstaendig(
+        tag.plus_tage(1).ok_or("Folgetag")?,
+        &std::collections::BTreeSet::new()
+    ));
+    assert!(s.echtbestand_passt(b.konto(), geld, &bestand));
+    assert!(!s.echtbestand_passt("U99999", geld, &bestand));
+    assert!(!s.echtbestand_passt(b.konto(), Cent(119_951), &bestand));
+    assert!(!s.echtbestand_passt(b.konto(), geld, &BTreeMap::from([(124, 8)])));
+    assert!(!s.echtbestand_passt(b.konto(), geld, &BTreeMap::from([(123, 8), (124, 1)])));
+    let passt = |t: &depot_journal::ibkr_auftrag::Ausfuehrungsnachweis, r, id| {
+        s.echtfuellung_passt(b.konto(), &order.referenz, id, 123, r, t)
+    };
+    assert!(passt(&teil, Richtung::Verkauf, 4711));
+    assert!(!passt(&teil, Richtung::Kauf, 4711));
+    assert!(!passt(&teil, Richtung::Verkauf, 4712));
+    teil.gebuehr = Some(Cent(51));
+    assert!(!passt(&teil, Richtung::Verkauf, 4711));
+    Ok(())
+}
