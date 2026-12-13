@@ -249,10 +249,7 @@ pub fn gleiche_lesend_ab(
         .iter()
         .filter(|a| a.order.order_ref == absicht.referenz());
     let echo = treffer.next().ok_or_else(unklar)?;
-    if treffer.next().is_some()
-        || !echo.order.transmit
-        || !super::versand::handelskontrakt(&echo.contract)
-    {
+    if treffer.next().is_some() || !super::versand::handelskontrakt(&echo.contract) {
         return Err(unklar());
     }
     let id = super::versand::pruefe_orderdaten(echo, kontrakt, &erwartet)

@@ -100,6 +100,7 @@ pub(super) fn echt_senden(
         || !client.is_connected()
         || !handelskontrakt(kon)
         || !order.transmit
+        || order.what_if
         || order.outside_rth
         || order.order_ref.is_empty()
         || order.order_type != "LMT"
@@ -492,7 +493,9 @@ pub(super) fn pruefe_orderdaten(
     erwartet: &Order,
 ) -> Result<Option<u64>, Brokerausfall> {
     let order = &antwort.order;
-    if order.account != erwartet.account
+    if !order.transmit
+        || order.what_if
+        || order.account != erwartet.account
         || order.order_ref != erwartet.order_ref
         || antwort.contract.contract_id != kontrakt.contract_id
         || antwort.contract.security_type != kontrakt.security_type
@@ -707,6 +710,30 @@ mod tests {
             antwort.order.action = falsch;
             assert_eq!(pruefe(&antwort), Err(Brokerausfall::Unvollstaendig));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn sendeecho_verwirft_simulation_und_zurueckgehaltene_order() -> Result<(), Brokerausfall> {
+        let k = kennung();
+        let soll = limitorder(&k.konto, &k.referenz, Richtung::Kauf, Cent(900), 2)?;
+        let mut echo = OrderData {
+            order_id: k.api_order_id,
+            order: Order {
+                client_id: k.client_id,
+                perm_id: 4_711,
+                ..soll.clone()
+            },
+            ..OrderData::default()
+        };
+        let pruefe =
+            |e: &OrderData| bestaetige_echo(e, k.api_order_id, k.client_id, &e.contract, &soll);
+        assert_eq!(pruefe(&echo)?, Some(k.clone()));
+        echo.order.what_if = true;
+        assert_eq!(pruefe(&echo), Err(Brokerausfall::Unvollstaendig));
+        echo.order.what_if = false;
+        echo.order.transmit = false;
+        assert_eq!(pruefe(&echo), Err(Brokerausfall::Unvollstaendig));
         Ok(())
     }
 
