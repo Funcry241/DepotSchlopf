@@ -2,7 +2,10 @@
 //! Das Papierjournal belegt jeden Versuch mit dauerhafter Order-ID und Ausführungen.
 
 mod beleg;
-pub(crate) use beleg::anwenden;
+pub(crate) use beleg::{
+    anwenden,
+    echt::{Echtbeleg, anwenden as echt_anwenden},
+};
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1330,7 +1333,8 @@ pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result
         return Ok(());
     }
     let gesperrt = match art {
-        Art::EchtVersand
+        Art::EchtAbgleich
+        | Art::EchtVersand
         | Art::Stopp
         | Art::Ausstiegsabgleich
         | Art::Topf

@@ -149,6 +149,26 @@ impl AuftragsLage {
 
     /// Die Lage nach der Meldung, oder warum die Meldung hier unzulaessig ist.
     pub(crate) fn nach(&self, m: &Meldung) -> Result<AuftragsLage, String> {
+        if let Meldung::Ausfuehrung(a) = m
+            && self.frist != a.kurszeit
+        {
+            return Err(format!(
+                "Auftrag {}: Kurszeit weicht von der belegten Frist ab",
+                self.beleg.nr
+            ));
+        }
+        self.folge(m)
+    }
+
+    /// Die Frist begrenzt den Versand, nicht die Ausführungszeit einer Tagesorder.
+    pub(crate) fn nach_brokerbeleg(&self, m: &Meldung) -> Result<AuftragsLage, String> {
+        if !matches!(m, Meldung::Ausfuehrung(a) if a.kurszeit.is_none()) {
+            return Err("Kein Brokerbeleg".into());
+        }
+        self.folge(m)
+    }
+
+    fn folge(&self, m: &Meldung) -> Result<AuftragsLage, String> {
         use AuftragsZustand as Z;
         let nr = self.beleg.nr;
         let mut neu = self.clone();
@@ -192,11 +212,6 @@ impl AuftragsLage {
     fn pruefe(&self, a: &Ausfuehrung) -> Result<(), String> {
         let b = &self.beleg;
         let nr = b.nr;
-        if self.frist != a.kurszeit {
-            return Err(format!(
-                "Auftrag {nr}: Kurszeit weicht von der belegten Frist ab"
-            ));
-        }
         if a.stueck == 0 || a.kurs.0 <= 0 || a.gebuehr.0 < 0 {
             return Err(format!("Auftrag {nr}: Ausführung unplausibel"));
         }

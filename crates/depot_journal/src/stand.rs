@@ -105,6 +105,8 @@ pub enum Art {
     Auftrag,
     /// Reservierung und begonnener Echtgeldversand mit stabiler Brokerreferenz.
     EchtVersand,
+    /// Vollständiger, kontogebundener Ausführungsstand.
+    EchtAbgleich,
     /// `nr;meldung`: der naechste Zustand eines Auftrags (R37, Kap. 10). Eine Ausfuehrung
     /// steht als `nr;ausfuehrung;stueck;kurs;gebuehr` und bucht sie im Topf.
     Zustand,
@@ -169,6 +171,7 @@ impl Art {
             Art::Aufloesung => "prognose-aufloesung",
             Art::Vorbereitung => "vorbereitung",
             Art::Auftrag => "auftrag",
+            Art::EchtAbgleich => "echt-abgleich",
             Art::EchtVersand => "echt-versand",
             Art::Zustand => "zustand",
             Art::Ausstiegsabgleich => "ausstiegsabgleich",
@@ -210,6 +213,7 @@ impl Art {
             Art::Vorbereitung,
             Art::Auftrag,
             Art::EchtVersand,
+            Art::EchtAbgleich,
             Art::Zustand,
             Art::Ausstiegsabgleich,
             Art::IbkrPilot,
@@ -311,6 +315,8 @@ pub struct Stand {
     auftraege: Vec<AuftragsLage>,
     ausstiegsreserven: BTreeMap<u64, Ausstiegsreserve>,
     handelsbudget: Handelsbudget,
+    pub(crate) echt_absichten: BTreeMap<u64, crate::echtversand::Versandabsicht>,
+    pub(crate) echt_abgleiche: BTreeMap<u64, crate::ibkr_auftrag::Echtbeleg>,
     pub(crate) ibkr_piloten: BTreeMap<u64, crate::ibkr_auftrag::Pilotstand>,
     ibkr_papier_start: Option<(String, Cent)>,
     ibkr_papier_geldbewegungen: Option<IbkrPapierUeberschuss>,
@@ -464,7 +470,7 @@ impl Stand {
         self.stopps.get(&(topf, isin.clone())).copied()
     }
 
-    pub(crate) fn stoppmeldung(&self, nr: u64, m: &Meldung) -> Result<Option<String>, String> {
+    pub(crate) fn ausfuehrungsstopp(&self, nr: u64, m: &Meldung) -> Result<Option<Cent>, String> {
         let Meldung::Ausfuehrung(a) = m else {
             return Ok(None);
         };
@@ -480,6 +486,14 @@ impl Stand {
             .anteil_bp_auf(depot_kern::BP_GANZ.checked_sub(bp).ok_or("Stoppabstand")?)
             .filter(|kurs| kurs.0 > 0)
             .ok_or("Stoppkurs nicht berechenbar")?;
+        Ok(Some(kurs))
+    }
+
+    pub(crate) fn stoppmeldung(&self, nr: u64, m: &Meldung) -> Result<Option<String>, String> {
+        let Some(kurs) = self.ausfuehrungsstopp(nr, m)? else {
+            return Ok(None);
+        };
+        let b = &self.auftrag(nr).ok_or("Auftrag fehlt")?.beleg;
         Ok(Some(format!(
             "{};{};{};{}",
             topf_name(b.topf),
@@ -997,18 +1011,9 @@ impl Stand {
             }
             // Belege von aussen beginnen keinen Tag: Der Sammler schreibt sie vor dem Papiertag
             // ins selbe Journal; sie fragen niemanden und reservieren nichts.
-            Art::Kurs => {
-                self.belege_kurs(inhalt)?;
-                return Ok(());
-            }
-            Art::Termin => {
-                self.belege_termin(inhalt)?;
-                return Ok(());
-            }
-            Art::Nachricht => {
-                self.belege_nachricht(inhalt)?;
-                return Ok(());
-            }
+            Art::Kurs => return self.belege_kurs(inhalt),
+            Art::Termin => return self.belege_termin(inhalt),
+            Art::Nachricht => return self.belege_nachricht(inhalt),
             Art::RssAbruf => {
                 let a =
                     crate::rss_abruf::RssAbruf::lies(inhalt).ok_or("RSS-Abrufvermerk unlesbar")?;
@@ -1028,6 +1033,7 @@ impl Stand {
             Art::Auftrag | Art::EchtVersand => self.belege_auftragart(art, inhalt)?,
             Art::Zustand | Art::Stopp => self.belege_meldung(art, inhalt)?,
             Art::Ausstiegsabgleich => return self.belege_ausstiegsabgleich(inhalt),
+            Art::EchtAbgleich => crate::ibkr_auftrag::echt_anwenden(self, inhalt)?,
             Art::IbkrPilot => crate::ibkr_auftrag::anwenden(self, inhalt)?,
             Art::IbkrPapierStart => self.belege_ibkr_papier_start(inhalt)?,
             Art::IbkrPapierGeldbewegung => return self.belege_ibkr_papier_geldbewegung(inhalt),
@@ -1289,6 +1295,7 @@ impl Stand {
         }
         let mut stand = self.clone();
         stand.belege_auftrag(auftrag)?;
+        stand.echt_absichten.insert(beleg.nr, versuch.clone());
         stand.melde(
             beleg.nr,
             &Meldung::GesendetAm(versuch.zeit(), versuch.frist()),
@@ -1312,6 +1319,11 @@ impl Stand {
             (inhalt, None)
         };
         let (nr, m) = lies_meldung(meldung).ok_or("Zustand unlesbar")?;
+        if self.echt_absichten.contains_key(&nr)
+            && !matches!(m, Meldung::NichtGesendet | Meldung::Unbekannt)
+        {
+            return Err("Echtauftrag erfordert Brokerbeleg".into());
+        }
         let soll = self.stoppmeldung(nr, &m)?;
         match (soll, stopp) {
             (Some(text), Some(_)) => kanonisch(&text, inhalt)?,
@@ -1704,7 +1716,12 @@ impl Stand {
         {
             return Err(format!("Tauschkauf {nr} vor seinen Verkäufen ausgeführt"));
         }
-        let neu = alt.nach(m)?;
+        let echt = self.echt_absichten.contains_key(&nr);
+        let neu = if echt && matches!(m, Meldung::Ausfuehrung(_)) {
+            alt.nach_brokerbeleg(m)?
+        } else {
+            alt.nach(m)?
+        };
         let topf = self
             .toepfe
             .get(&neu.beleg.topf)
@@ -1716,6 +1733,8 @@ impl Stand {
             _ => None,
         };
         let (topf, erloes) = match m {
+            // Echtgeld verwendet die abgerechneten Mittel des Brokers, keine Papier-Valuta.
+            Meldung::Ausfuehrung(a) if echt => (buche(topf, &neu.beleg, a)?, None),
             Meldung::Ausfuehrung(a) => (buche(topf, &neu.beleg, a)?, self.neuer_erloes(&neu, a)?),
             _ => (topf.clone(), None),
         };

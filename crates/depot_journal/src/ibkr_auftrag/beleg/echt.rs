@@ -1,0 +1,237 @@
+//! Ein vollständiger Brokerstand je Abgleich. Nur neue Ausführungen buchen.
+use super::{
+    Abgleich, Brokerorder, Cent, Eintrag, LANGFRIST, Meldung, Stand, TopfId, Z, Zeitpunkt,
+    korrektur_ids, zielzustand,
+};
+use crate::{Ausfuehrung, JournalFehler, echtversand::Versandabsicht};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Echtbeleg {
+    referenz: String,
+    kontrakt: u64,
+    angelegt: Zeitpunkt,
+    daten: Abgleich,
+}
+
+impl Echtbeleg {
+    fn pruefe_bindung(stand: &Stand, nr: u64, order: &Brokerorder) -> Result<(), String> {
+        let absicht = stand
+            .echt_absichten
+            .get(&nr)
+            .ok_or("Versandabsicht fehlt")?;
+        let soll = &stand.auftrag(nr).ok_or("Auftrag fehlt")?.beleg;
+        if Versandabsicht::neu(
+            &order.konto,
+            nr,
+            absicht.zeit(),
+            absicht.frist(),
+            absicht.kontrakt(),
+        )
+        .as_ref()
+            != Some(absicht)
+            || order.referenz != absicht.referenz()
+            || absicht.kontrakt() != Some(order.kontrakt)
+            || order.broker_id == 0
+            || stand
+                .echt_abgleiche
+                .get(&nr)
+                .is_some_and(|alt| alt.daten.broker_id != order.broker_id)
+            || order.richtung != soll.richtung
+            || order.stueck != soll.stueck
+            || order.limit != soll.limit
+            || order.waehrung != "EUR"
+            || order.orderart != "LMT"
+            || order.gueltigkeit != "DAY"
+        {
+            return Err("Brokerauftrag weicht von der Versandabsicht ab".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn neu(
+        stand: &Stand,
+        nr: u64,
+        mut order: Brokerorder,
+    ) -> Result<Self, JournalFehler> {
+        use JournalFehler::{Abgelehnt, Halt};
+        Self::pruefe_bindung(stand, nr, &order).map_err(Abgelehnt)?;
+        let korrektur =
+            || Halt("Brokerkorrektur zum Echtauftrag. Ausführungen und Gebühren prüfen.".into());
+        if order.korrektur {
+            return Err(korrektur());
+        }
+        let lage = stand
+            .auftrag(nr)
+            .ok_or_else(|| Abgelehnt("Auftrag fehlt".into()))?;
+        let isin = &lage.beleg.isin;
+        // Nur dieser Wert darf sich durch die Order ändern. Beide sortierten
+        // Bestandslisten müssen für alle übrigen ISIN exakt übereinstimmen.
+        let topf = stand
+            .toepfe()
+            .get(&TopfId::A)
+            .ok_or_else(|| Abgelehnt("Topf A fehlt".into()))?;
+        let passt = order
+            .auszug
+            .bestand
+            .iter()
+            .filter(|(i, _)| *i != isin)
+            .eq(topf.positionen().iter().filter(|(i, _)| *i != isin));
+        order.auszug.bestand.retain(|i, _| i == isin);
+        let anzahl = order.ausfuehrungen.len();
+        let kontrakt = order.kontrakt;
+        let referenz = order.referenz.clone();
+        let angelegt = order
+            .angelegt
+            .ok_or_else(|| Abgelehnt("Anlagezeit fehlt".into()))?;
+        let daten = Abgleich::neu(nr, isin, order).map_err(|e| match e {
+            super::Haltgrund::Korrektur => korrektur(),
+            _ => Abgelehnt(format!("Brokerbeleg unvollständig: {e:?}")),
+        })?;
+        if daten.ausfuehrungen.len() != anzahl {
+            return Err(Abgelehnt("Doppelte Ausführungskennung".into()));
+        }
+        if let Some(alt) = stand.echt_abgleiche.get(&nr)
+            && (daten.korrigiert(&alt.daten)
+                || (!lage.zustand.offen()
+                    && (daten.status != alt.daten.status
+                        || daten.ausfuehrungen != alt.daten.ausfuehrungen)))
+        {
+            return Err(korrektur());
+        }
+        if !passt {
+            return Err(Abgelehnt(
+                "Weitere Positionen weichen vom Journal ab".into(),
+            ));
+        }
+        Ok(Self {
+            referenz,
+            kontrakt,
+            angelegt,
+            daten,
+        })
+    }
+
+    pub(crate) fn text(&self) -> String {
+        format!(
+            "{};{};{};{}",
+            self.referenz,
+            self.kontrakt,
+            self.angelegt,
+            Eintrag::Abgleich(self.daten.clone()).text()
+        )
+    }
+
+    fn lies(text: &str) -> Option<Self> {
+        let mut f = text.splitn(4, ';');
+        let referenz = f.next()?.into();
+        let kontrakt = f.next()?.parse().ok()?;
+        let angelegt = Zeitpunkt::lies(f.next()?)?;
+        let Eintrag::Abgleich(daten) = Eintrag::lies(f.next()?)? else {
+            return None;
+        };
+        Some(Self {
+            referenz,
+            kontrakt,
+            angelegt,
+            daten,
+        })
+    }
+
+    fn pruefe(&self, stand: &Stand) -> Result<Z, String> {
+        let a = &self.daten;
+        let absicht = stand
+            .echt_absichten
+            .get(&a.nr)
+            .ok_or("Keine Echtgeldabsicht")?;
+        let lage = stand.auftrag(a.nr).ok_or("Auftrag fehlt")?;
+        if self.referenz != absicht.referenz()
+            || Some(self.kontrakt) != absicht.kontrakt()
+            || a.broker_id == 0
+            || self.angelegt < absicht.zeit()
+            || self.angelegt.frankfurt_tag() != absicht.zeit().frankfurt_tag()
+            || !lage.zustand.beim_broker()
+            || korrektur_ids(a.ausfuehrungen.keys().map(String::as_str))
+        {
+            return Err("Echtgeldbeleg passt nicht zum offenen Auftrag".into());
+        }
+        for (&nr, alt) in &stand.echt_abgleiche {
+            if nr == a.nr {
+                if self.kontrakt != alt.kontrakt
+                    || self.angelegt != alt.angelegt
+                    || a.broker_id != alt.daten.broker_id
+                    || a.korrigiert(&alt.daten)
+                {
+                    return Err("Brokeridentität oder frühere Ausführung geändert".into());
+                }
+            } else if a.broker_id == alt.daten.broker_id
+                || a.ausfuehrungen
+                    .keys()
+                    .any(|id| alt.daten.ausfuehrungen.contains_key(id))
+            {
+                return Err("Brokerkennung bereits vergeben".into());
+            }
+        }
+        let mut stueck = 0_u64;
+        let mut kosten = Cent::NULL;
+        for b in a.ausfuehrungen.values() {
+            if b.zeit < self.angelegt
+                || b.zeit.frankfurt_tag() != self.angelegt.frankfurt_tag()
+                || b.gebuehr.0 < 0
+            {
+                return Err("Ausführungszeit oder Gebühr ungültig".into());
+            }
+            stueck = stueck.checked_add(b.stueck).ok_or("Mengenüberlauf")?;
+            kosten = kosten.checked_add(b.gebuehr).ok_or("Gebührenüberlauf")?;
+        }
+        if kosten > LANGFRIST.ordergebuehr_max {
+            return Err("Gebühren über dem Auftragsrahmen".into());
+        }
+        zielzustand(a.status, stueck, lage.beleg.stueck)
+    }
+}
+
+pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
+    let beleg = Echtbeleg::lies(text)
+        .filter(|b| b.text() == text)
+        .ok_or("Ungültiger Echtabgleich")?;
+    let ziel = beleg.pruefe(stand)?;
+    let a = &beleg.daten;
+    let nr = a.nr;
+    let lage = stand.auftrag(nr).ok_or("Auftrag fehlt")?;
+    let isin = lage.beleg.isin.clone();
+    if matches!(lage.zustand, Z::Gesendet | Z::Unbekannt) && ziel != Z::Abgelehnt {
+        stand.melde(nr, &Meldung::Angenommen, None)?;
+    }
+    let alt = stand.echt_abgleiche.get(&nr);
+    let mut neu: Vec<_> = a
+        .ausfuehrungen
+        .iter()
+        .filter(|(id, _)| alt.is_none_or(|b| !b.daten.ausfuehrungen.contains_key(*id)))
+        .collect();
+    neu.sort_by_key(|(id, b)| (b.zeit, *id));
+    for (_, b) in neu {
+        let m = Meldung::Ausfuehrung(Ausfuehrung {
+            stueck: b.stueck,
+            kurs: b.kurs,
+            gebuehr: b.gebuehr,
+            kurszeit: None,
+        });
+        let stopp = stand.ausfuehrungsstopp(nr, &m)?;
+        stand.melde_mit_gebuehrentag(nr, &m, stopp, b.zeit.frankfurt_tag())?;
+    }
+    if stand.auftrag(nr).map(|l| l.zustand) != Some(ziel) {
+        let ende = match ziel {
+            Z::Abgelehnt => Meldung::Abgelehnt,
+            Z::Verfallen => Meldung::Verfallen,
+            Z::Storniert => Meldung::Storniert,
+            _ => return Err("Unpassender Auftragszustand".into()),
+        };
+        stand.melde(nr, &ende, None)?;
+    }
+    let topf = stand.toepfe().get(&TopfId::A).ok_or("Topf A fehlt")?;
+    if topf.bargeld() != a.bargeld || topf.stueck(&isin) != a.bestand {
+        return Err("Geld oder Bestand nach Abgleich abweichend".into());
+    }
+    stand.echt_abgleiche.insert(nr, beleg);
+    Ok(())
+}

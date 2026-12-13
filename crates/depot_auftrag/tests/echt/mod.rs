@@ -476,6 +476,41 @@ fn pruefe_abbruch(
         echtversand::versuche(vor, broker, jetzt),
         Err(Fehler::Journal(_))
     ));
+    let bereich = Bereich::<Echt>::laden(vor.daten)
+        .map_err(io::Error::other)?
+        .ok_or_else(|| io::Error::other("Testkonto"))?;
+    assert!(echtversand::wiederanlauf(&bereich, |_, _| Err(Brokerausfall::KeineAntwort)).is_err());
+    assert_eq!(vorher, fs::read(pfad)?);
+    let status = echtversand::wiederanlauf(&bereich, |a, b| {
+        Ok(depot_journal::ibkr_auftrag::Brokerorder {
+            konto: KONTO.into(),
+            kontrakt: 123,
+            referenz: a.referenz().into(),
+            broker_id: 4711,
+            angelegt: Some(zeit),
+            richtung: b.richtung,
+            stueck: b.stueck,
+            limit: b.limit,
+            orderart: "LMT".into(),
+            gueltigkeit: "DAY".into(),
+            waehrung: "EUR".into(),
+            zustand: depot_journal::KontoStatus::Storniert,
+            korrektur: false,
+            ausfuehrungen: vec![],
+            auszug: Kontoauszug {
+                bargeld: Cent(100_000),
+                bestand: BTreeMap::from([(b.isin.clone(), 5)]),
+                ..Kontoauszug::default()
+            },
+        })
+    })
+    .map_err(|e| io::Error::other(format!("{e:?}")))?;
+    assert_eq!(status, Some(AuftragsZustand::Storniert));
+    assert!(depot_journal::bereichshalt::pruefe(vor.daten, bereich.daten()).is_err());
+    assert!(matches!(
+        echtversand::wiederanlauf(&bereich, |_, _| Err(Brokerausfall::KeineAntwort)),
+        Ok(None)
+    ));
     assert_eq!(broker.aufrufe, 1);
     Ok(())
 }

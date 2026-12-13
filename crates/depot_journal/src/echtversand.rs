@@ -9,20 +9,40 @@ pub struct Versandabsicht {
     zeit: Zeitpunkt,
     frist: Zeitpunkt,
     referenz: String,
+    kontrakt: Option<u64>,
 }
 
 impl Versandabsicht {
-    pub(crate) fn neu(konto: &str, nr: u64, zeit: Zeitpunkt, frist: Zeitpunkt) -> Option<Self> {
-        if !crate::bereich::echtkonto_gueltig(konto) || nr == 0 || frist <= zeit {
+    pub(crate) fn neu(
+        konto: &str,
+        nr: u64,
+        zeit: Zeitpunkt,
+        frist: Zeitpunkt,
+        kontrakt: Option<u64>,
+    ) -> Option<Self> {
+        if !crate::bereich::echtkonto_gueltig(konto)
+            || kontrakt == Some(0)
+            || nr == 0
+            || frist <= zeit
+        {
             return None;
         }
-        let abdruck = sha256_hex(format!("echt-versand-v1\n{konto}\n{nr}\n{zeit}\n").as_bytes());
+        let basis = match kontrakt {
+            Some(id) => format!("echt-versand-v2\n{konto}\n{nr}\n{zeit}\n{frist}\n{id}\n"),
+            None => format!("echt-versand-v1\n{konto}\n{nr}\n{zeit}\n"),
+        };
+        let abdruck = sha256_hex(basis.as_bytes());
         Some(Self {
             nr,
+            kontrakt,
             zeit,
             frist,
             referenz: format!("e1-{}", abdruck.get(..24)?),
         })
+    }
+
+    pub fn kontrakt(&self) -> Option<u64> {
+        self.kontrakt
     }
 
     pub fn nr(&self) -> u64 {
@@ -42,8 +62,11 @@ impl Versandabsicht {
     }
 
     pub(crate) fn text(&self, konto: &str, auftrag: &str) -> String {
+        let zusatz = self
+            .kontrakt
+            .map_or_else(String::new, |id| format!("conid={id};"));
         format!(
-            "{konto};{};{};{};{};{auftrag}",
+            "{konto};{};{};{};{};{zusatz}{auftrag}",
             self.nr, self.zeit, self.frist, self.referenz
         )
     }
@@ -56,7 +79,13 @@ impl Versandabsicht {
         let frist = Zeitpunkt::lies(felder.next()?)?;
         let referenz = felder.next()?;
         let auftrag = felder.next()?;
-        let versuch = Self::neu(konto, nr, zeit, frist)?;
+        let (kontrakt, auftrag) = if let Some(rest) = auftrag.strip_prefix("conid=") {
+            let (id, rest) = rest.split_once(';')?;
+            (Some(id.parse().ok()?), rest)
+        } else {
+            (None, auftrag)
+        };
+        let versuch = Self::neu(konto, nr, zeit, frist, kontrakt)?;
         (referenz == versuch.referenz && versuch.text(konto, auftrag) == text)
             .then_some((versuch, auftrag))
     }
@@ -105,32 +134,26 @@ impl<'a> BegonnenerVersand<'a> {
 pub fn offene_absichten(
     bereich: &crate::bereich::Bereich<crate::bereich::Echt>,
 ) -> Result<Vec<(Versandabsicht, crate::AuftragsBeleg)>, crate::JournalFehler> {
-    use crate::{Art, AuftragsZustand, Journal, JournalFehler};
+    use crate::{Journal, JournalFehler};
     let pfad = bereich.daten().join("journal.txt");
     if !Journal::eingerichtet(&pfad)? {
         return Ok(Vec::new());
     }
-    Journal::pruefe_lesend_mit_eintraegen(&pfad, 48 * 1024 * 1024, |stand, eintraege, _| {
-        let fehler = || JournalFehler::Halt("Echtgeld-Versandabsicht nicht eindeutig.".into());
+    Journal::pruefe_lesend_mit_eintraegen(&pfad, 48 * 1024 * 1024, |stand, _, _| {
         let mut offen = Vec::new();
-        for lage in stand.offene_auftraege().filter(|l| {
-            matches!(
-                l.zustand,
-                AuftragsZustand::Gesendet | AuftragsZustand::Unbekannt
-            )
-        }) {
-            let mut treffer = eintraege
-                .iter()
-                .filter(|(art, _)| *art == Art::EchtVersand)
-                .filter_map(|(_, text)| {
-                    Some((text.split(';').next()?, Versandabsicht::lesen(text)?.0))
+        for lage in stand.offene_auftraege().filter(|l| l.zustand.beim_broker()) {
+            let absicht = stand
+                .echt_absichten
+                .get(&lage.beleg.nr)
+                .filter(|a| {
+                    Versandabsicht::neu(bereich.konto(), a.nr(), a.zeit(), a.frist(), a.kontrakt())
+                        .as_ref()
+                        == Some(*a)
                 })
-                .filter(|(_, a)| a.nr() == lage.beleg.nr);
-            let (konto, absicht) = treffer.next().ok_or_else(fehler)?;
-            if konto != bereich.konto() || treffer.next().is_some() {
-                return Err(fehler());
-            }
-            offen.push((absicht, lage.beleg.clone()));
+                .ok_or_else(|| {
+                    JournalFehler::Halt("Echtgeld-Versandabsicht nicht eindeutig.".into())
+                })?;
+            offen.push((absicht.clone(), lage.beleg.clone()));
         }
         Ok(offen)
     })?

@@ -945,11 +945,13 @@ impl Journal {
             Art::Auftrag | Art::EchtVersand => Err(JournalFehler::Abgelehnt(
                 "Aufträge entstehen nur über reserviere_auftrag".into(),
             )),
-            Art::Zustand | Art::Stopp | Art::IbkrPilot | Art::Ausstiegsabgleich => {
-                Err(JournalFehler::Abgelehnt(
-                    "Auftragszustände entstehen nur über melde und gleiche_ab".into(),
-                ))
-            }
+            Art::EchtAbgleich
+            | Art::Zustand
+            | Art::Stopp
+            | Art::IbkrPilot
+            | Art::Ausstiegsabgleich => Err(JournalFehler::Abgelehnt(
+                "Auftragszustände entstehen nur über melde und gleiche_ab".into(),
+            )),
             Art::IbkrPapierStart => Err(JournalFehler::Abgelehnt(
                 "IBKR-Papiereröffnung nur über eroeffne_ibkr_papier".into(),
             )),
@@ -1290,6 +1292,7 @@ impl Journal {
         &mut self,
         bereich: &crate::bereich::Bereich<crate::bereich::Echt>,
         auftrag: &GenehmigterAuftrag,
+        kontrakt: u64,
         deckung: &crate::konto::Brokerdeckung<'_>,
         zeit: depot_kern::Zeitpunkt,
         frist: depot_kern::Zeitpunkt,
@@ -1303,12 +1306,11 @@ impl Journal {
         bereich
             .pruefe_kontosperre()
             .map_err(|fehler| ablehnen(&fehler.to_string()))?;
-        if self.stand().offene_auftraege().any(|lage| {
-            matches!(
-                lage.zustand,
-                crate::AuftragsZustand::Gesendet | crate::AuftragsZustand::Unbekannt
-            )
-        }) {
+        if self
+            .stand()
+            .offene_auftraege()
+            .any(|lage| lage.zustand.beim_broker())
+        {
             return Err(ablehnen(
                 "Echtgeldversand ungeklärt. Erst mit dem Broker abgleichen.",
             ));
@@ -1345,11 +1347,51 @@ impl Journal {
             auftragsdaten.kennung.nr(),
             zeit,
             frist,
+            Some(kontrakt),
         )
         .ok_or_else(|| ablehnen("Versandzeit oder Auftragskennung ungültig."))?;
         let beleg = beleg_text(TopfId::A, auftrag, None, None);
         self.schreibe_eintrag(Art::EchtVersand, &versuch.text(bereich.konto(), &beleg))?;
         Ok(crate::echtversand::BegonnenerVersand::neu(self, versuch))
+    }
+
+    /// Übernimmt nur eine vollständige, zur gespeicherten Absicht passende Brokersicht.
+    ///
+    /// # Errors
+    /// Widersprüche, fehlende Gebühren oder falsche Konten ändern das Journal nicht.
+    /// Bei einer gebundenen Brokerkorrektur bleibt der Echtgeldbereich angehalten.
+    pub fn gleiche_echt_ab(
+        &mut self,
+        bereich: &crate::bereich::Bereich<crate::bereich::Echt>,
+        nr: u64,
+        order: crate::ibkr_auftrag::Brokerorder,
+    ) -> Result<(), JournalFehler> {
+        if self.pfad != bereich.daten().join("journal.txt")
+            || order.konto != bereich.konto()
+            || crate::bereich::Bereich::<crate::bereich::Echt>::laden(bereich.basis())
+                .ok()
+                .flatten()
+                .as_ref()
+                != Some(bereich)
+        {
+            return Err(JournalFehler::Abgelehnt(
+                "Echtkonto passt nicht zum Journal".into(),
+            ));
+        }
+        let beleg = match crate::ibkr_auftrag::Echtbeleg::neu(self.stand(), nr, order) {
+            Err(fehler @ JournalFehler::Halt(_)) => {
+                let _sperre =
+                    crate::bereichshalt::sperren(bereich.daten()).map_err(JournalFehler::Halt)?;
+                crate::bereichshalt::setze_unter_sperre(bereich.daten())
+                    .map_err(JournalFehler::Halt)?;
+                return Err(fehler);
+            }
+            sonst => sonst?,
+        };
+        if self.stand().echt_abgleiche.get(&nr) == Some(&beleg) {
+            return Ok(());
+        }
+        self.schreibe_eintrag(Art::EchtAbgleich, &beleg.text())
     }
 
     /// Historische Referenz für den lesenden Abgleich, auch nach einem Neustart.
