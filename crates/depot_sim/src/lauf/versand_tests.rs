@@ -609,3 +609,206 @@ fn papiertag_schutzstopp_entspricht_hauptzweig_bei_abgelaufenem_kurs() -> Result
     );
     Ok(())
 }
+
+fn lernvorschlaege(
+    tag: Datum,
+    sap: &Isin,
+    alv: &Isin,
+    kaufen: bool,
+    parallel: bool,
+) -> Result<(Drehbuch, Drehbuch), LaufFehler> {
+    let mut dachs = kaeufer(tag, BeraterId::Dachs, sap);
+    let mut maus = kaeufer(tag, BeraterId::Maus, alv);
+    if parallel {
+        // Zweite Gelegenheit derselben Gruppe zur selben Zeit. Eine zweite
+        // Abweichung würde später aus der Gegenprobe herausfallen.
+        let zweites_ziel = maus
+            .antworten
+            .get_mut(&tag)
+            .and_then(|a| a.vorschlag.as_mut())
+            .ok_or_else(|| halt("Zweites Ziel"))?;
+        zweites_ziel
+            .begruendung
+            .insert(alv.clone(), "[Kursbewegung] Parallel".into());
+    } else {
+        maus.antworten.clear();
+    }
+    let v = dachs
+        .antworten
+        .get_mut(&tag)
+        .and_then(|a| a.vorschlag.as_mut())
+        .ok_or_else(|| halt("Vorschlag"))?;
+    if kaufen {
+        v.begruendung.insert(
+            sap.clone(),
+            "[Kursbewegung] [Ausstieg +800bp 1] Lernprobe".into(),
+        );
+        v.stopp_bp.insert(sap.clone(), 500);
+    } else {
+        v.zielgewichte_bp.insert(sap.clone(), 0);
+    }
+    Ok((dachs, maus))
+}
+
+/// 8 Lernfenster und 12 vorab protokollierte Gegenproben. Bei unverändertem
+/// Kurs verliert jeder Kauf seine Kosten. Ein Kurssprung dreht das Ergebnis.
+#[test]
+fn papierlernen_wechselt_erst_nach_beleg_und_faellt_zurueck() -> Result<(), LaufFehler> {
+    use crate::kandidatenschatten::selbstlernen::BELEG;
+    let ort = Ort::neu()?;
+    let (sap, alv, universum) = werte()?;
+    let start = start()?;
+    let mut konto = Papierkonto::eroeffne(&start).ok_or_else(|| halt("Papierkonto"))?;
+    let mut j = ort.journal()?;
+    let mut tag = Datum::neu(2026, 6, 1).ok_or_else(|| halt("Start"))?;
+    for runde in 0..22 {
+        for kaufen in [true, false] {
+            let abruf = vormittag(tag, 30, 0)?;
+            let zeit = vormittag(tag, 45, 0)?;
+            if runde == 21 && kaufen {
+                let von = depot_kern::Boerse::Xetra
+                    .bezugstag(tag)
+                    .ok_or_else(|| halt("Bezug"))?;
+                belege_schlusskurs(&mut j, von, abruf, &sap, 10_400)?;
+                belege_schlusskurs(&mut j, von, abruf, &alv, 10_000)?;
+            } else {
+                belege_morgenkurse(&mut j, tag, [&sap, &alv], abruf)?;
+            }
+            let (mut dachs, mut maus) =
+                lernvorschlaege(tag, &sap, &alv, kaufen, runde == 20 && kaufen)?;
+            let vorher = konto.sendungen();
+            let mut b = Beteiligte {
+                dachs: &mut dachs,
+                maus: &mut maus,
+                konto: &mut konto,
+                mindesteinsatz_bp: 0,
+                anlass_pruefen: false,
+            };
+            crate::papiertag::papiertag_mit_modellreserve(
+                &mut j,
+                tag,
+                &universum,
+                &start,
+                &mut b,
+                &|| Some(zeit),
+            )?;
+            let meldungen: Vec<_> = j
+                .stand()
+                .begruendungen()
+                .iter()
+                .filter(|(d, wer, _)| *d == tag && wer == BELEG)
+                .collect();
+            if kaufen {
+                let [(_, _, beleg)] = meldungen.as_slice() else {
+                    return Err(halt(format!("Runde {runde} am {tag}: {meldungen:?}")));
+                };
+                let soll = match runde {
+                    8..=19 => " Schatten ",
+                    20 => " Auslassen ",
+                    _ => " Kauf ",
+                };
+                assert!(beleg.contains(soll), "Runde {runde}: {beleg}");
+                let order = j
+                    .stand()
+                    .auftraege()
+                    .iter()
+                    .rfind(|a| a.beleg.isin == sap)
+                    .ok_or_else(|| halt("Kauf fehlt"))?;
+                if runde == 20 {
+                    assert_eq!(konto.sendungen(), vorher.saturating_add(1));
+                    assert_eq!(order.zustand, AuftragsZustand::Verworfen);
+                    assert_eq!(order.versand, None);
+                    assert_eq!(j.stand().ausstiegsreserve(order.beleg.nr), Some(Cent::NULL));
+                    let praefix = format!("{} ", order.beleg.nr);
+                    assert!(!j.stand().begruendungen().iter().any(|(d, wer, text)| {
+                        *d == tag
+                            && wer == crate::positionskauf::KAUFTHESE
+                            && text.starts_with(&praefix)
+                    }));
+                    let offen: Vec<_> = j
+                        .stand()
+                        .offene_auftraege()
+                        .map(|a| &a.beleg.isin)
+                        .collect();
+                    assert_eq!(offen, [&alv]);
+                } else {
+                    assert_eq!(konto.sendungen(), vorher.saturating_add(1));
+                }
+            } else {
+                assert!(meldungen.is_empty());
+            }
+            if runde == 21 {
+                return Ok(());
+            }
+            tag =
+                depot_journal::aufloesung::zieltag(&sap, tag, 1).ok_or_else(|| halt("Folgetag"))?;
+        }
+        if runde == 19 || runde == 20 {
+            drop(j);
+            j = ort.journal()?;
+        }
+    }
+    Err(halt("Rückfall fehlt"))
+}
+
+#[test]
+fn papierlernen_braucht_eindeutig_zitierte_quellen() -> Result<(), LaufFehler> {
+    use crate::kandidatenschatten::selbstlernen::BELEG;
+    let (sap, alv, universum) = werte()?;
+    let tag = Datum::neu(2026, 11, 24).ok_or_else(|| halt("Tag"))?;
+    let abruf = vormittag(tag, 30, 0)?;
+    let entscheidung = vormittag(tag, 45, 0)?;
+    for (nummern, erwartet) in [
+        (vec![1, 2], Some("Quelle/test-a")),
+        (vec![3], Some("Quelle/test-b")),
+        (vec![1, 3], None),
+        (vec![1, 4], None),
+    ] {
+        let ort = Ort::neu()?;
+        let mut j = ort.journal()?;
+        belege_morgenkurse(&mut j, tag, [&sap, &alv], abruf)?;
+        for (quelle, text) in [
+            ("test-a", "SAP A"),
+            ("test-a", "SAP B"),
+            ("test-b", "SAP C"),
+        ] {
+            let beleg =
+                depot_journal::NachrichtBeleg::neu(quelle, abruf, text.as_bytes(), abruf, text)
+                    .map_err(halt)?;
+            j.belege_nachricht(&beleg).map_err(journal)?;
+        }
+        let start = start()?;
+        let mut konto = Papierkonto::eroeffne(&start).ok_or_else(|| halt("Papierkonto"))?;
+        let (mut dachs, mut maus) = lernvorschlaege(tag, &sap, &alv, true, false)?;
+        dachs
+            .antworten
+            .get_mut(&tag)
+            .and_then(|a| a.vorschlag.as_mut())
+            .ok_or_else(|| halt("Vorschlag"))?
+            .belege
+            .insert(sap.clone(), nummern);
+        crate::papiertag::papiertag_mit_modellreserve(
+            &mut j,
+            tag,
+            &universum,
+            &start,
+            &mut Beteiligte {
+                dachs: &mut dachs,
+                maus: &mut maus,
+                konto: &mut konto,
+                mindesteinsatz_bp: 0,
+                anlass_pruefen: false,
+            },
+            &|| Some(entscheidung),
+        )?;
+        let gruppe = j
+            .stand()
+            .begruendungen()
+            .iter()
+            .find(|(_, wer, _)| wer == BELEG)
+            .and_then(|(_, _, text)| text.split_ascii_whitespace().nth(2));
+        assert_eq!(gruppe, erwartet);
+        assert_eq!(konto.sendungen(), 1);
+    }
+    Ok(())
+}
