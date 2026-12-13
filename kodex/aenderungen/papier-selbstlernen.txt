@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Freiwillige Aktienkäufe im lokalen Papierdepot je Quelle oder Anlass erst nach fortlaufend belegtem Nettovorteil auslassen
+pfade:
+crates/depot_dienst/src/neuroschlopf.rs
+crates/depot_sim/src/kandidatenschatten.rs
+crates/depot_sim/src/kandidatenschatten/selbstlernen.rs
+crates/depot_sim/src/kandidatenschatten/selbstlernen/nachweis.rs
+crates/depot_sim/src/lauf.rs
+crates/depot_sim/src/lauf/versand_tests.rs
+crates/depot_sim/src/schattenkandidaten.rs
+docs/MATHEMATIK.md
