@@ -1628,3 +1628,33 @@ mod tests {
         Ok(())
     }
 }
+
+/// Genau ein nächster Schritt aus dem gesperrten Journal, unabhängig vom Dienstverlauf.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Papierschritt {
+    Storno,
+    Fuellung,
+    NurLesen,
+}
+
+impl Stand {
+    pub fn papierschritt(&self, konto: &str) -> Option<Papierschritt> {
+        if self.offene_auftraege().next().is_some() {
+            return self
+                .pilotabfrage(konto)
+                .ok()
+                .flatten()
+                .map(|_| Papierschritt::NurLesen);
+        }
+        if !ausgangskonto(self) {
+            return None;
+        }
+        match (self.letzte_kennung(), self.ibkr_praxisproben(konto)) {
+            (0, (Praxisprobe::Offen, Praxisprobe::Offen)) if self.auftraege().is_empty() => {
+                Some(Papierschritt::Storno)
+            }
+            (1, (Praxisprobe::Journalbeleg, Praxisprobe::Offen)) => Some(Papierschritt::Fuellung),
+            _ => None,
+        }
+    }
+}

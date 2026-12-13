@@ -28,6 +28,7 @@ const AUFRUF: &str = r#"Aufruf:
 
 fn ausfuehren(wurzel: &Path, args: &[&str]) -> Result<AuftragsZustand, &'static str> {
     let ergebnis = match args {
+        ["ibkr", "papier", "probe", "automatik"] => depot_auftrag::automatische_probe(wurzel),
         ["ibkr", "papier", "probe", "wiederanlauf"] => depot_auftrag::wiederanlauf(wurzel),
         [
             "ibkr",

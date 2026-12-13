@@ -249,11 +249,13 @@ pub(crate) fn programmbefehl(programm: &Path, wurzel: &Path, args: &[&str]) -> C
 /// Der Starter fuer Auftraege aus einem gesicherten Stand: Kurse, Termine, Papiertag und das
 /// Einrichten des Journals direkt mit den Programmen des Stands; das Update ueber Cargo.
 pub fn starter(stand: &Stand) -> Starter {
+    let auftrag = stand.programm(AUFTRAGSPROGRAMM);
     let sammler = stand.programm("depot_sammler");
     let berater = stand.programm("depot_berater");
     let cargo = cargo_starter();
     Box::new(move |art: Art, wurzel: &Path| {
         let (programm, args): (&Path, &[&str]) = match art {
+            Art::IbkrPapierproben => (&auftrag, art.argumente()),
             Art::Kurse
             | Art::Kursdiagnose
             | Art::KurseVon(_)

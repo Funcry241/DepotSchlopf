@@ -1,4 +1,4 @@
-//! Manuelle Auftragsstelle für die beiden C2-Proben am fest gebundenen Papierkonto.
+//! Auftragsstelle für die beiden C2-Proben am fest gebundenen Papierkonto.
 
 #![forbid(
     unsafe_code,
@@ -13,6 +13,8 @@
 )]
 
 mod abruf;
+mod papierautomatik;
+pub use papierautomatik::automatische_probe;
 pub mod echtversand;
 mod versand;
 mod vorpruefung;
@@ -272,7 +274,7 @@ fn fehlender_broker(fehler: Brokerausfall) -> Pilotfehler {
     })
 }
 
-/// Führt genau die manuell angeforderte, versiegelte Papierprobe aus.
+/// Führt genau die angeforderte, versiegelte Papierprobe aus.
 pub fn starten(
     wurzel: &Path,
     probe: Probe,
@@ -280,7 +282,7 @@ pub fn starten(
 ) -> Result<AuftragsZustand, Pilotfehler> {
     if !genehmigung.ist_papierprobe() {
         return Err(Pilotfehler::Vorpruefung(
-            "Die manuell genehmigte Papierprobe fehlt.",
+            "Die genehmigte Papierprobe fehlt.",
         ));
     }
     let bereich = Bereich::<Papier>::laden(&wurzel.join("daten")).map_err(Pilotfehler::Bereich)?;

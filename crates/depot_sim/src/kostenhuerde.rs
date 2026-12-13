@@ -179,17 +179,16 @@ mod tests {
 
     #[test]
     fn ibkr_startprofil_rechnet_ganze_stuecke_und_beide_gebuehren() -> Result<(), String> {
-        let telekom = Isin::neu("DE0005557508").map_err(|e| format!("{e:?}"))?;
-        let rueck = Isin::neu("DE0008430026").map_err(|e| format!("{e:?}"))?;
-        let telekom_kurs = Preis::lies_euro("26.34").ok_or("Kurs")?;
-        let rueck_kurs = Preis::lies_euro("580.00").ok_or("Kurs")?;
-        let kauf = ibkr_startprofil(&telekom, 3_000, telekom_kurs);
+        let etf = Isin::neu("IE00B4L5Y983").map_err(|e| format!("{e:?}"))?;
+        let niedriger_kurs = Preis::lies_euro("26.34").ok_or("Kurs")?;
+        let hoher_kurs = Preis::lies_euro("580.00").ok_or("Kurs")?;
+        let kauf = ibkr_startprofil(&etf, 3_000, niedriger_kurs);
         assert!(kauf.contains("11 Stück bei 26,34 € Kurs"), "{kauf}");
         assert!(
             kauf.contains("1,67 % (Schlusskurs 26,78 €, Gebühren hin und zurück 4,36 €)"),
             "{kauf}"
         );
-        let kein_stueck = ibkr_startprofil(&rueck, 3_000, rueck_kurs);
+        let kein_stueck = ibkr_startprofil(&etf, 3_000, hoher_kurs);
         assert!(
             kein_stueck.contains("kein ganzes Stück im Zielbudget von 300,00 €"),
             "{kein_stueck}"

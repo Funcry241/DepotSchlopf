@@ -1187,6 +1187,7 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
             }
         }
         Art::IbkrPapier => return ibkr_papier::testen(d),
+        Art::IbkrPapierproben => return seiten::fehler(400, "Nur über den Papierzeitplan."),
         Art::IbkrEchtKontoart | Art::IbkrEchtAbgleich => {
             return bereichsweb::echt_pruefen(d, f, jetzt, art);
         }
