@@ -28,7 +28,20 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     assert!(!hier.contains("Persönliche Bestätigung testen"));
     assert!(!hier.contains("IB Gateway anmelden"));
     assert!(get(&dienst, "/echt/", jetzt).contains("href=\"/aufgaben#echtkonto\""));
-    assert!(live.contains("href=\"/aufgaben\">Deine Aufgaben"));
+    let gemeinsam = get(&dienst, "/einrichtung", jetzt);
+    for seite in [&live, &hier, &gemeinsam, &einrichtung] {
+        let nav = seite
+            .split_once("class=\"nav-seiten\"")
+            .and_then(|(_, rest)| rest.split_once("</nav>"))
+            .ok_or("Hauptnavigation fehlt")?
+            .0;
+        assert!(!nav.contains("/aufgaben"));
+    }
+    assert!(hier.contains("href=\"/einrichtung\" aria-current=\"page\""));
+    assert!(hier.contains("Zurück zur Einrichtung"));
+    assert!(gemeinsam.contains("href=\"/aufgaben\">Deine Aufgaben"));
+    assert_eq!(gemeinsam.matches("/teil/aufgabenzahl").count(), 1);
+    assert!(!live.contains("/teil/aufgabenzahl"));
     let zahl = get(&dienst, "/teil/aufgabenzahl", jetzt);
     assert_eq!(zahl.split("\r\n\r\n").last(), Some(" · 4"));
     let pfad = ort.join("daten/aufgaben-journal.txt");
