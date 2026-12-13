@@ -118,6 +118,7 @@ fn echtversand_reserviert_atomar_und_sperrt_nach_neustart_ohne_brokerbeleg() -> 
         j.beginne_echtversand(
             &bereich,
             auftrag,
+            123,
             &Brokerdeckung {
                 auszug,
                 abgerechnet: None,
@@ -1743,6 +1744,300 @@ fn ungueltige_stoppabstaende_werden_nicht_reserviert() -> Result<(), String> {
     for bp in [150, 2_500] {
         let kauf = kauf_mit_stopp(0, Cent(10_000), Some(bp))?;
         assert_eq!(kauf.stopp_bp(), None);
+    }
+    Ok(())
+}
+
+#[test]
+fn echtabgleich_nach_neustart_ist_atomar_und_wiederholbar() -> Result<(), String> {
+    use depot_journal::ibkr_auftrag::Ausfuehrungsnachweis;
+    use depot_journal::konto::Brokerdeckung;
+    for ende in [
+        KontoStatus::Gefuellt,
+        KontoStatus::Verfallen,
+        KontoStatus::Storniert,
+    ] {
+        let (bereich, mut order, teil) = teilauftrag()?;
+        let pfad = bereich.daten().join("journal.txt");
+        let spaeter = teil.zeit;
+        pruefe_teilauftrag(&bereich, &order, &teil)?;
+        let mut j = oeffnen(&pfad)?;
+        order.auszug.offene.clear();
+        order.zustand = ende;
+        let ziel = match ende {
+            KontoStatus::Gefuellt => {
+                order.ausfuehrungen.push(Ausfuehrungsnachweis {
+                    id: "zwei".into(),
+                    stueck: 3,
+                    ..teil
+                });
+                order.auszug.bestand.insert(wert()?, 5);
+                order.auszug.bargeld = Cent(149_900);
+                AuftragsZustand::Gefuellt
+            }
+            KontoStatus::Verfallen => AuftragsZustand::Verfallen,
+            _ => AuftragsZustand::Storniert,
+        };
+        vorbedingung(j.gleiche_echt_ab(&bereich, 1, order.clone()), "Endzustand")?;
+        drop(j);
+        let mut j = oeffnen(&pfad)?;
+        let vorher = j.bestaetigt();
+        vorbedingung(
+            j.gleiche_echt_ab(&bereich, 1, order.clone()),
+            "Nach Neustart",
+        )?;
+        assert_eq!(vorher, j.bestaetigt());
+        let lage = j.stand().auftrag(1).ok_or("Auftrag")?;
+        assert_eq!((lage.zustand, lage.offen_stueck()), (ziel, 0));
+        assert_eq!(lage.ausfuehrungen.len(), order.ausfuehrungen.len());
+        let deckung = Brokerdeckung {
+            auszug: &order.auszug,
+            abgerechnet: None,
+            nicht_verwendbar: Cent::NULL,
+        };
+        vorbedingung(
+            j.beginne_echtversand(
+                &bereich,
+                &verkauf(2, 1)?,
+                123,
+                &deckung,
+                spaeter,
+                Zeitpunkt::lies("2026-11-02T10:30:15Z").ok_or("Frist")?,
+            ),
+            "Folgeauftrag",
+        )?
+        .nicht_gesendet()
+        .map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
+}
+
+type Teilauftrag = (
+    depot_journal::bereich::Bereich<depot_journal::bereich::Echt>,
+    depot_journal::ibkr_auftrag::Brokerorder,
+    depot_journal::ibkr_auftrag::Ausfuehrungsnachweis,
+);
+fn teilauftrag() -> Result<Teilauftrag, String> {
+    teilauftrag_mit_bestand(None)
+}
+
+fn teilauftrag_mit_bestand(weitere: Option<Isin>) -> Result<Teilauftrag, String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    use depot_journal::ibkr_auftrag::{Ausfuehrungsnachweis, Brokerorder};
+    use depot_journal::konto::Brokerdeckung;
+    let basis = neuer_pfad()?;
+    let bereich = vorbedingung(
+        Bereich::<Echt>::einrichten(basis.parent().ok_or("Basis")?, "U61723"),
+        "Konto",
+    )?;
+    let pfad = bereich.daten().join("journal.txt");
+    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or("Zeit")?;
+    let frist = Zeitpunkt::lies("2026-11-02T10:00:15Z").ok_or("Frist")?;
+    let spaeter = Zeitpunkt::lies("2026-11-02T10:30:00Z").ok_or("Ausführung")?;
+    vorbedingung(bereich.belege_gatewaykontoart(zeit, Some("CASH")), "Cash")?;
+    vorbedingung(Journal::einrichten(&pfad), "Journal")?;
+    let mut j = oeffnen(&pfad)?;
+    let mut t = topf(TopfId::A, 10)?;
+    if let Some(isin) = weitere {
+        t.setze_bestand(isin, 2);
+    }
+    vorbedingung(j.setze_topf(&t), "Topf")?;
+    let mut konto = Kontoauszug {
+        bestand: t.positionen().clone(),
+        bargeld: Cent(100_000),
+        ..Kontoauszug::default()
+    };
+    let deckung = Brokerdeckung {
+        auszug: &konto,
+        abgerechnet: None,
+        nicht_verwendbar: Cent::NULL,
+    };
+    let absicht = vorbedingung(
+        j.beginne_echtversand(&bereich, &verkauf(1, 5)?, 123, &deckung, zeit, frist),
+        "Absicht",
+    )?
+    .in_absicht();
+    drop(j);
+    konto.offene.insert(1);
+    konto.bestand.insert(wert()?, 8);
+    konto.bargeld = Cent(119_950);
+    let teil = Ausfuehrungsnachweis {
+        id: "eins".into(),
+        platz: "XETRA".into(),
+        zeit: spaeter,
+        stueck: 2,
+        kurs: Cent(10_000),
+        gebuehr: Some(Cent(50)),
+    };
+    let order = Brokerorder {
+        konto: bereich.konto().into(),
+        kontrakt: 123,
+        referenz: absicht.referenz().into(),
+        broker_id: 4711,
+        angelegt: Some(zeit),
+        richtung: Richtung::Verkauf,
+        stueck: 5,
+        limit: Cent(LIMIT),
+        orderart: "LMT".into(),
+        gueltigkeit: "DAY".into(),
+        waehrung: "EUR".into(),
+        zustand: KontoStatus::Offen,
+        korrektur: false,
+        ausfuehrungen: vec![teil.clone()],
+        auszug: konto,
+    };
+
+    Ok((bereich, order, teil))
+}
+fn pruefe_teilauftrag(
+    bereich: &depot_journal::bereich::Bereich<depot_journal::bereich::Echt>,
+    order: &depot_journal::ibkr_auftrag::Brokerorder,
+    teil: &depot_journal::ibkr_auftrag::Ausfuehrungsnachweis,
+) -> Result<(), String> {
+    use depot_journal::ibkr_auftrag::Ausfuehrungsnachweis;
+    let pfad = bereich.daten().join("journal.txt");
+    let mut j = oeffnen(&pfad)?;
+    let vorher = j.bestaetigt();
+    let mut falsch = order.clone();
+    falsch.ausfuehrungen = vec![Ausfuehrungsnachweis {
+        gebuehr: None,
+        ..teil.clone()
+    }];
+    assert!(j.gleiche_echt_ab(bereich, 1, falsch).is_err());
+    let mut falscher_kontrakt = order.clone();
+    falscher_kontrakt.kontrakt = 124;
+    assert!(j.gleiche_echt_ab(bereich, 1, falscher_kontrakt).is_err());
+    let mut fremd = order.clone();
+    fremd.konto = "U99999".into();
+    assert!(j.gleiche_echt_ab(bereich, 1, fremd).is_err());
+    let mut geld = order.clone();
+    geld.auszug.bargeld = Cent(120_000);
+    assert!(j.gleiche_echt_ab(bereich, 1, geld).is_err());
+    assert_eq!(vorher, j.bestaetigt());
+    vorbedingung(j.gleiche_echt_ab(bereich, 1, order.clone()), "Teilfüllung")?;
+    drop(j);
+    assert_eq!(
+        vorbedingung(
+            depot_journal::echtversand::offene_absichten(bereich),
+            "Offen"
+        )?
+        .len(),
+        1
+    );
+    let mut j = oeffnen(&pfad)?;
+    let vorher = j.bestaetigt();
+    vorbedingung(j.gleiche_echt_ab(bereich, 1, order.clone()), "Wiederholung")?;
+    let mut falsch = order.clone();
+    falsch.broker_id = 4712;
+    assert!(j.gleiche_echt_ab(bereich, 1, falsch).is_err());
+    let mut doppelt = order.clone();
+    doppelt.ausfuehrungen.push(teil.clone());
+    assert!(j.gleiche_echt_ab(bereich, 1, doppelt).is_err());
+    assert_eq!(vorher, j.bestaetigt());
+    assert_eq!(
+        j.stand()
+            .auftrag(1)
+            .map(depot_journal::AuftragsLage::offen_stueck),
+        Some(3)
+    );
+
+    Ok(())
+}
+
+#[test]
+fn echtabgleich_prueft_auch_unbeteiligte_positionen() -> Result<(), String> {
+    let etf = vorbedingung(Isin::neu("IE00B4L5Y983"), "ETF")?;
+    let (b, mut order, _) = teilauftrag_mit_bestand(Some(etf.clone()))?;
+    let pfad = b.daten().join("journal.txt");
+    let mut j = oeffnen(&pfad)?;
+    let vorher = j.bestaetigt();
+    let mut fehlt = order.clone();
+    fehlt.auszug.bestand.remove(&etf);
+    let mut falsch = order.clone();
+    falsch.auszug.bestand.insert(etf.clone(), 3);
+    let mut extra = order.clone();
+    extra
+        .auszug
+        .bestand
+        .insert(vorbedingung(Isin::neu("DE0007236101"), "Weitere ISIN")?, 1);
+    for abweichung in [fehlt, falsch, extra] {
+        assert!(j.gleiche_echt_ab(&b, 1, abweichung).is_err());
+        assert_eq!(j.bestaetigt(), vorher);
+    }
+    vorbedingung(
+        j.gleiche_echt_ab(&b, 1, order.clone()),
+        "Teilfüllung mit zweiter Position",
+    )?;
+    drop(j);
+    let mut j = oeffnen(&pfad)?;
+    order.zustand = KontoStatus::Verfallen;
+    order.auszug.offene.clear();
+    vorbedingung(j.gleiche_echt_ab(&b, 1, order), "Verfall")?;
+    drop(j);
+    let j = oeffnen(&pfad)?;
+    let t = j.stand().toepfe().get(&TopfId::A).ok_or("Topf A")?;
+    assert_eq!(
+        (t.stueck(&etf), t.stueck(&wert()?), t.bargeld()),
+        (2, 8, Cent(119_950))
+    );
+    Ok(())
+}
+
+#[test]
+fn brokerkorrektur_nach_abschluss_sperrt_auch_nach_neustart() -> Result<(), String> {
+    use depot_journal::{bereichshalt, konto::Brokerdeckung};
+    for markiert in [true, false] {
+        let (b, mut order, mut teil) = teilauftrag()?;
+        let basis = b.daten().parent().ok_or("Basis")?;
+        let pfad = b.daten().join("journal.txt");
+        let mut j = oeffnen(&pfad)?;
+        order.zustand = KontoStatus::Storniert;
+        order.auszug.offene.clear();
+        vorbedingung(j.gleiche_echt_ab(&b, 1, order.clone()), "Ende")?;
+        let vorher = j.bestaetigt();
+        vorbedingung(j.gleiche_echt_ab(&b, 1, order.clone()), "Wiederholung")?;
+        let mut fremd = order.clone();
+        fremd.referenz.push('x');
+        fremd.korrektur = true;
+        assert!(j.gleiche_echt_ab(&b, 1, fremd).is_err());
+        let mut andere_id = order.clone();
+        andere_id.broker_id = 4712;
+        andere_id.korrektur = true;
+        assert!(j.gleiche_echt_ab(&b, 1, andere_id).is_err());
+        bereichshalt::pruefe(basis, b.daten())?;
+        let mut korrektur = order.clone();
+        if markiert {
+            korrektur.korrektur = true;
+        } else {
+            teil.gebuehr = Some(Cent(60));
+            korrektur.ausfuehrungen = vec![teil];
+            korrektur.auszug.bargeld = Cent(119_940);
+        }
+        assert!(matches!(
+            j.gleiche_echt_ab(&b, 1, korrektur),
+            Err(JournalFehler::Halt(_))
+        ));
+        vorbedingung(
+            j.gleiche_echt_ab(&b, 1, order.clone()),
+            "Wiederholung hebt Halt nicht auf",
+        )?;
+        drop(j);
+        let mut j = oeffnen(&pfad)?;
+        assert_eq!(j.bestaetigt(), vorher);
+        assert!(bereichshalt::ist_bereichshalt(basis, b.daten())?);
+        bereichshalt::pruefe_gemeinsam(basis)?;
+        let deckung = Brokerdeckung {
+            auszug: &order.auszug,
+            abgerechnet: None,
+            nicht_verwendbar: Cent::NULL,
+        };
+        let start = Zeitpunkt::lies("2026-11-02T11:00:00Z").ok_or("Zeit")?;
+        let bis = Zeitpunkt::lies("2026-11-02T11:00:15Z").ok_or("Frist")?;
+        assert!(
+            j.beginne_echtversand(&b, &verkauf(2, 1)?, 123, &deckung, start, bis)
+                .is_err()
+        );
+        assert_eq!(j.bestaetigt(), vorher);
     }
     Ok(())
 }

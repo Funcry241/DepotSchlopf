@@ -1,0 +1,14 @@
+klasse: Funktion
+zweck: Offene Echtgeldaufträge mit gebundenen Brokerbelegen nach Neustart atomar abgleichen und ausschließlich lokal testen
+pfade:
+crates/depot_auftrag/src/echtversand.rs
+crates/depot_auftrag/tests/echt/mod.rs
+crates/depot_dienst/src/analyse/journal.rs
+crates/depot_journal/src/auftrag.rs
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/echtversand.rs
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/src/ibkr_auftrag/beleg.rs
+crates/depot_journal/src/ibkr_auftrag/beleg/echt.rs
+crates/depot_journal/src/stand.rs
+crates/depot_journal/tests/konto.rs

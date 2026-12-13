@@ -118,7 +118,14 @@ pub fn versuche(
     };
     // Unter derselben Journalsperre. Eigene neue Reservierung nicht doppelt abziehen.
     let vorher = journal.stand().clone();
-    let versuch = journal.beginne_echtversand(&bereich, vor.auftrag, &deckung, jetzt, vor.frist)?;
+    let versuch = journal.beginne_echtversand(
+        &bereich,
+        vor.auftrag,
+        u64::try_from(konto.kontrakt.contract_id).map_err(|_| Fehler::Vorpruefung)?,
+        &deckung,
+        jetzt,
+        vor.frist,
+    )?;
     let mut bereite_order_vor = || {
         let order = super::versand::limitorder(
             bereich.konto(),
@@ -203,7 +210,11 @@ pub fn gleiche_lesend_ab(
         .iter()
         .find(|(a, _)| a.nr() == nr)
         .ok_or(Fehler::Vorpruefung)?;
-    if &beleg.isin != isin || !super::versand::handelskontrakt(kontrakt) {
+    if absicht.kontrakt().is_none()
+        || absicht.kontrakt() != u64::try_from(kontrakt.contract_id).ok()
+        || &beleg.isin != isin
+        || !super::versand::handelskontrakt(kontrakt)
+    {
         return Err(Fehler::Vorpruefung);
     }
     let erwartet = super::versand::limitorder(
@@ -236,4 +247,35 @@ pub fn gleiche_lesend_ab(
         return Err(unklar());
     }
     Ok(id)
+}
+
+/// Ausschließlich lesende Abfrage nach Neustart oder Versandabbruch.
+/// Ohne eindeutige Antwort bleibt die Reservierung unverändert. Kein zweiter
+/// Versand und keine Aufhebung eines bereits gesetzten Bereichshalts.
+pub fn wiederanlauf(
+    bereich: &Bereich<Echt>,
+    lies: impl FnOnce(
+        &Versandabsicht,
+        &depot_journal::AuftragsBeleg,
+    ) -> Result<depot_journal::ibkr_auftrag::Brokerorder, Brokerausfall>,
+) -> Result<Option<depot_journal::AuftragsZustand>, Fehler> {
+    let offen = depot_journal::echtversand::offene_absichten(bereich)?;
+    let (absicht, beleg) = match offen.as_slice() {
+        [] => return Ok(None),
+        [(a, b)] if a.kontrakt().is_some() => (a, b),
+        _ => return Err(Fehler::Vorpruefung),
+    };
+    let antwort = lies(absicht, beleg).map_err(Fehler::Unklar)?;
+    let mut journal = Journal::oeffnen(&bereich.daten().join("journal.txt"))?;
+    let nr = absicht.nr();
+    if journal.echtversand_absicht(nr).as_ref() != Some(absicht)
+        || journal
+            .stand()
+            .auftrag(nr)
+            .is_none_or(|a| &a.beleg != beleg || !a.zustand.beim_broker())
+    {
+        return Err(Fehler::Vorpruefung);
+    }
+    journal.gleiche_echt_ab(bereich, nr, antwort)?;
+    Ok(journal.stand().auftrag(nr).map(|a| a.zustand))
 }

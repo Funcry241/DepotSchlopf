@@ -78,6 +78,7 @@ pub(super) fn datum(
             .or(bezug),
         Art::Topf => bezug,
         Art::Format
+        | Art::EchtAbgleich
         | Art::EchtVersand
         | Art::KiGrenzen
         | Art::KiBudget
