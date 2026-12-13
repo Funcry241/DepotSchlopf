@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Offline-Einstieg im IBKR-Langfristprofil mit passivem ETF bei gleichen Modellkosten und vollständigen KI-Kosten vergleichen
+pfade:
+crates/depot_sim/src/lib.rs
+crates/depot_sim/src/papierzwilling.rs
