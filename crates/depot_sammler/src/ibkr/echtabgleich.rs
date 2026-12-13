@@ -156,8 +156,16 @@ fn vergleiche(
             "Auftrag ungeklärt. Vollständigen Orderbeleg abwarten. Nicht erneut senden.",
         ));
     }
-    if !ist.orders.is_empty() || !stand.echtbestand_passt(konto, ist.salden.gesamt, &ist.positionen)
-    {
+    let reserve = stand
+        .echte_reserve(konto)
+        .map_err(|_| Befund::Abweichung)?
+        .unwrap_or(Cent::NULL);
+    let geld = ist
+        .salden
+        .gesamt
+        .checked_sub(reserve)
+        .ok_or(Befund::Abweichung)?;
+    if !ist.orders.is_empty() || !stand.echtbestand_passt(konto, geld, &ist.positionen) {
         return Err(Befund::Abweichung);
     }
     let ids = fuellungen.iter().map(|f| f.beleg.id.as_str()).collect();
@@ -182,9 +190,7 @@ fn pruefe(wurzel: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .ok_or("Echtgeld ist nicht eingerichtet.")?;
     let pfad = b.daten().join("journal.txt");
-    if !Journal::eingerichtet(&pfad).map_err(|_| "Echtjournal nicht lesbar.")? {
-        return Err("Echtjournal fehlt. Kein Abgleich möglich.".into());
-    }
+    let neu = !Journal::eingerichtet(&pfad).map_err(|_| "Echtjournal nicht lesbar.")?;
     let (client, hinweise) = Client::builder()
         .address(format!("127.0.0.1:{}", b.port()))
         .client_id(super::CLIENT_ID)
@@ -231,7 +237,46 @@ fn pruefe(wurzel: &Path) -> Result<(), String> {
         return Err(SITZUNG.into());
     }
     let fuellungen = belege(b.konto(), antwort?, versatz, ende)?;
+    if neu {
+        bereichshalt::pruefe(&daten, b.daten())?;
+        initialisiere(&b, &vorher, &fuellungen, tag)?;
+    }
     auswerten(&b, &vorher, &fuellungen, tag)
+}
+
+fn initialisiere(
+    b: &Bereich<Echt>,
+    ist: &Auszug,
+    fuellungen: &[Fuellung],
+    tag: depot_kern::Datum,
+) -> Result<(), String> {
+    use depot_kern::{Topf, TopfId, abdruck::sha256_hex, messlatte::ibkr::LANGFRIST};
+    let geld = LANGFRIST.startkapital;
+    let s = &ist.salden;
+    if !ist.orders.is_empty()
+        || !ist.positionen.is_empty()
+        || !fuellungen.is_empty()
+        || s.gesamt < geld
+        || s.abgerechnet != Some(s.gesamt)
+        || s.verfuegbar != Some(s.gesamt)
+    {
+        return Err("Für den Start sind ein leerer Bestand, keine Aufträge oder Ausführungen und mindestens 1.000 € vollständig abgerechnetes, verfügbares Bargeld nötig.".into());
+    }
+    let rest = s.gesamt.checked_sub(geld).ok_or(DATEN)?;
+    let beleg = format!(
+        "echt-start-v1;{};{}",
+        sha256_hex(b.konto().as_bytes()),
+        rest.0
+    );
+    let topf = Topf::neu(TopfId::A, geld).map_err(|_| DATEN)?;
+    let pfad = b.daten().join("journal.txt");
+    Journal::einrichten(&pfad)
+        .and_then(|()| Journal::oeffnen(&pfad))
+        .and_then(|mut j| {
+            j.setze_topf(&topf)?;
+            j.beobachte(tag, &beleg)
+        })
+        .map_err(|_| "Echtjournal konnte nicht neu eingerichtet werden.".into())
 }
 
 fn auswerten(
@@ -325,6 +370,38 @@ mod tests {
         }
         assert!(belege("U99999", vec![kauf(), gebuehr(0.25)], 0, ende).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn start_bindet_ueberschuss_und_ueberschreibt_nichts() -> Result<(), String> {
+        let basis = std::env::temp_dir().join(format!("depot-echt-start-{}", std::process::id()));
+        std::fs::create_dir(&basis).map_err(|e| e.to_string())?;
+        let b = Bereich::<Echt>::einrichten(&basis, "U61723").map_err(|e| e.to_string())?;
+        let tag = depot_kern::Datum::neu(2026, 12, 7).ok_or("Tag")?;
+        let geld = Cent(123_456);
+        let mut ist = Auszug {
+            salden: super::super::Salden {
+                gesamt: geld,
+                abgerechnet: None,
+                verfuegbar: Some(geld),
+            },
+            positionen: BTreeMap::new(),
+            orders: vec![],
+        };
+        assert!(initialisiere(&b, &ist, &[], tag).is_err());
+        ist.salden.abgerechnet = Some(geld);
+        ist.positionen.insert(123, 1);
+        assert!(initialisiere(&b, &ist, &[], tag).is_err());
+        ist.positionen.clear();
+        initialisiere(&b, &ist, &[], tag)?;
+        assert!(initialisiere(&b, &ist, &[], tag).is_err());
+        auswerten(&b, &ist, &[], tag)?;
+        Journal::pruefe_lesend(&b.daten().join("journal.txt"), |s| {
+            assert_eq!(s.echte_reserve(b.konto()), Ok(Some(Cent(23_456))));
+            assert!(s.echte_reserve("U61724").is_err());
+        })
+        .map_err(|e| format!("{e:?}"))?;
+        std::fs::remove_dir_all(basis).map_err(|e| e.to_string())
     }
 
     #[test]

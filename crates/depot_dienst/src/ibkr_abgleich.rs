@@ -365,6 +365,32 @@ pub(crate) fn papierdepot_stand(
     })
 }
 
+pub(crate) fn papierprobe_faellig(d: &Dienst, jetzt: Zeitpunkt) -> Option<()> {
+    use depot_journal::ibkr_auftrag::Papierschritt;
+    let daten = d.wurzel.join("daten");
+    let papier = Bereich::<Papier>::laden(&daten).ok()?;
+    let ordner = daten.join("ibkr-papier").join(papier.konto());
+    if !zeitplan(&ordner).ok()?.aktiv {
+        return None;
+    }
+    depot_journal::ibkr_kontobestaetigung::lesen(&papier).ok()??;
+    let mut cache = d
+        .papierabgleich_lesecache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (stand, _) = cache.lesen(&ordner.join(JOURNAL), u64::MAX).ok()?;
+    if stand.papierschritt(papier.konto())? == Papierschritt::NurLesen {
+        return Some(());
+    }
+    depot_journal::bereichshalt::pruefe(&daten, &daten).ok()?;
+    depot_journal::papierabgleich::aktueller_abschluss(&papier, stand)?;
+    let (tag, h, m, ..) = jetzt.in_frankfurt()?;
+    (Boerse::Xetra.handelstag(tag)
+        && (h, m) >= (9, 20)
+        && Boerse::Xetra.schluss(tag)?.sekunden_seit(jetzt)? >= 600)
+        .then_some(())
+}
+
 /// Liest die Grundlage eines nötigen Wiederanlaufs, ohne die Werkbank zu sperren.
 /// Der letzte erfolgreiche Papierabruf dient nur als Signal für einen erneuten Versuch.
 pub(crate) fn dienststart_noetig(d: &Dienst) -> Option<(String, Option<Zeitpunkt>)> {

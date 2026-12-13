@@ -1,0 +1,17 @@
+klasse: Funktion
+zweck: Beide gebundenen Papierproben mit Abschlussabgleich planen und leeres Cash-Konto mit separatem Startgeld belegen
+pfade:
+crates/depot_auftrag/src/lib.rs
+crates/depot_auftrag/src/main.rs
+crates/depot_auftrag/src/papierautomatik.rs
+crates/depot_dienst/src/bereichsweb.rs
+crates/depot_dienst/src/betriebskopf.rs
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/programmstand.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/src/ibkr_auftrag/beleg/echt.rs
+crates/depot_sammler/src/ibkr/echtabgleich.rs
+crates/depot_sim/src/kostenhuerde.rs

@@ -173,7 +173,7 @@ fn echt_gateway_uebersicht(d: &Dienst, bereich: &Bereich<Echt>) -> String {
     };
     let token = maskiere(&d.token);
     let automatik = format!(
-        r#"<p>Bei aktiver Zeitplanung einmal beim Dienststart und nach Xetra-Schluss. Erfordert ein eingerichtetes Echtjournal.</p><form method="post" action="/echt/leseabgleich"><input type="hidden" name="t" value="{token}"><button name="modus" value="{}">{}</button></form>"#,
+        r#"<p>Bei aktiver Zeitplanung einmal beim Dienststart und nach Xetra-Schluss. Beim ersten Abgleich richtet der Dienst das Echtjournal für 1.000 € ein, wenn das bestätigte Cash-Konto ausreichend gedeckt und frei von Positionen, Aufträgen und Ausführungen ist.</p><form method="post" action="/echt/leseabgleich"><input type="hidden" name="t" value="{token}"><button name="modus" value="{}">{}</button></form>"#,
         plan.0, plan.1
     );
     let ergebnis = match bereich.letzte_gatewaykontoart() {

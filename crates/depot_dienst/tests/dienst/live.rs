@@ -1621,9 +1621,14 @@ fn echt_leseautomatik_nur_nach_einschalten_einmal_je_fenster() -> Result<(), Str
     assert!(d.schritt(zeit).is_none());
     assert_eq!(status(&post(&format!("t={TOKEN}&modus=an")))?, 303);
     assert_eq!(b.leseautomatik(), Ok(true));
+    let (nr, prozess) = some(d.schritt(zeit), "Erster Abgleich vor Journaleinrichtung")?;
+    d.verfolge(nr, prozess, || donnerstag(6, 1).ok());
+    assert_eq!(
+        d.sperre().verlauf.front().map(|a| a.art),
+        Some(Art::IbkrEchtAbgleich)
+    );
     assert!(d.schritt(zeit).is_none());
-    depot_journal::Journal::einrichten(&b.daten().join("journal.txt"))
-        .map_err(|e| format!("{e:?}"))?;
+    assert!(!b.daten().join("journal.txt").exists());
     let wieder = dienst(wurzel.clone(), true);
     let tag = zeit.frankfurt_tag().ok_or("Tag")?;
     {

@@ -41,6 +41,7 @@ pub enum Art {
     IbkrPapier,
     IbkrEchtKontoart,
     IbkrEchtAbgleich,
+    IbkrPapierproben,
     IbkrKursprobe,
     IbkrJournal,
     IbkrAbgleich,
@@ -66,7 +67,7 @@ pub enum Art {
     Update,
 }
 
-const ALLE_ARTEN: [Art; 24] = [
+const ALLE_ARTEN: [Art; 25] = [
     Art::Einrichten,
     Art::Kurse,
     Art::Kursdiagnose,
@@ -77,6 +78,7 @@ const ALLE_ARTEN: [Art; 24] = [
     Art::IbkrPapier,
     Art::IbkrEchtKontoart,
     Art::IbkrEchtAbgleich,
+    Art::IbkrPapierproben,
     Art::IbkrKursprobe,
     Art::IbkrJournal,
     Art::IbkrAbgleich,
@@ -106,6 +108,7 @@ impl Art {
             Art::EstrIndex => "€STR-Index abrufen",
             Art::IbkrPapier => "IBKR-Papierabruf testen",
             Art::IbkrEchtKontoart => "Echtgeld-Kontoart prüfen",
+            Art::IbkrPapierproben => "IBKR-Papierproben automatisch prüfen",
             Art::IbkrEchtAbgleich => "Echtgeld abgleichen",
             Art::IbkrKursprobe => "IBKR-Kursprobe",
             Art::IbkrJournal => "IBKR-Papierjournal einrichten",
@@ -142,6 +145,7 @@ impl Art {
             Art::EstrIndex => "estr-index",
             Art::IbkrPapier => "ibkr_papier",
             Art::IbkrEchtKontoart => "ibkr_echt_kontoart",
+            Art::IbkrPapierproben => "ibkr_papierproben",
             Art::IbkrEchtAbgleich => "ibkr_echt_abgleich",
             Art::IbkrKursprobe => "ibkr_kursprobe",
             Art::IbkrJournal => "ibkr_journal",
@@ -182,6 +186,7 @@ impl Art {
             Art::EstrIndex => &["estr-index"],
             Art::IbkrPapier => &["ibkr", "papier", "pruefen"],
             Art::IbkrEchtKontoart => &["ibkr", "echt", "pruefen"],
+            Art::IbkrPapierproben => &["ibkr", "papier", "probe", "automatik"],
             Art::IbkrEchtAbgleich => &["ibkr", "echt", "abgleichen"],
             Art::IbkrKursprobe => &["ibkr", "papier", "kursprobe"],
             Art::IbkrJournal => &["ibkr", "journal-einrichten"],
@@ -758,6 +763,12 @@ pub fn cargo_starter() -> Starter {
                 .and_then(|exe| exe.parent().map(Path::to_path_buf))
                 .unwrap_or_else(|| wurzel.join("target/debug"));
             let programm = ordner.join(crate::programmstand::datei("depot_berater"));
+            return crate::programmstand::programmbefehl(&programm, wurzel, art.argumente());
+        }
+        if art == Art::IbkrPapierproben {
+            let programm =
+                depot_journal::programmbeleg::aktives_auftragsprogramm(&wurzel.join("daten"))
+                    .unwrap_or_default();
             return crate::programmstand::programmbefehl(&programm, wurzel, art.argumente());
         }
         let mut c = Command::new("cargo");
@@ -1883,6 +1894,19 @@ impl Dienst {
         } else if abend {
             let _ = einreihen(z, Art::IbkrAbgleich, Anlass::Zeitplan, None);
         }
+        if z.warteschlange.is_empty()
+            && z.verlauf
+                .iter()
+                .find(|a| a.art == Art::IbkrPapierproben)
+                .is_none_or(|a| {
+                    a.ende
+                        .and_then(|e| jetzt.sekunden_seit(e))
+                        .is_some_and(|s| s >= 1200)
+                })
+            && crate::ibkr_abgleich::papierprobe_faellig(self, jetzt).is_some()
+        {
+            let _ = einreihen(z, Art::IbkrPapierproben, Anlass::Zeitplan, None);
+        }
     }
 
     fn echt_leseplan(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
@@ -1919,6 +1943,11 @@ impl Dienst {
         if anlass == Anlass::Zeitplan && !zeitplan_auftrag_erlaubt(z, art, jetzt) {
             return false;
         }
+        if art == Art::IbkrPapierproben {
+            return anlass == Anlass::Zeitplan
+                && z.automatik_fehler().is_none()
+                && crate::ibkr_abgleich::papierprobe_faellig(self, jetzt).is_some();
+        }
         if art == Art::IbkrEchtAbgleich && matches!(anlass, Anlass::Dienststart | Anlass::Zeitplan)
         {
             return z.zeitplan.an && z.automatik_fehler().is_none() && self.echt_lesen_erlaubt();
@@ -1932,10 +1961,6 @@ impl Dienst {
             return false;
         };
         b.leseautomatik() == Ok(true)
-            && matches!(
-                depot_journal::Journal::eingerichtet(&b.daten().join("journal.txt")),
-                Ok(true)
-            )
     }
 
     fn zeitplaene_pruefen(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
@@ -2101,6 +2126,9 @@ impl Dienst {
             a.update_pause = UpdatePause::aus_exitcode(code);
         }
         let ende = a.ende;
+        if a.art == Art::IbkrPapierproben && erfolg && z.zeitplan.an {
+            let _ = einreihen(&mut z, Art::IbkrAbgleich, Anlass::Zeitplan, None);
+        }
         let nachrichten_lauf = (erfolg && a.art == Art::Nachrichten).then_some(a.anlass);
         self.kursausgang_vermerken(&mut z, &a, ausgang);
         if matches!(a.art, Art::KurseVon(_)) && ausgang == AbrufAusgang::Voruebergehend {
@@ -2546,7 +2574,11 @@ fn zeitplan_auftrag_erlaubt(z: &Zustand, art: Art, jetzt: Zeitpunkt) -> bool {
         Art::Termine | Art::KurseVon(_) | Art::Papier => ortszeit(jetzt)
             .is_some_and(|(tag, h, m, _, _)| zeitplan_faellig(z, tag, (h, m)) == Some(art)),
         Art::Nachrichten => rss_zeitplan_an(z, jetzt),
-        Art::Gemini | Art::Sicherung | Art::IbkrAbgleich | Art::IbkrEchtAbgleich => true,
+        Art::Gemini
+        | Art::Sicherung
+        | Art::IbkrAbgleich
+        | Art::IbkrPapierproben
+        | Art::IbkrEchtAbgleich => true,
         Art::Vorbereiten => vorbereitung_faellig(z, jetzt),
         _ => false,
     }

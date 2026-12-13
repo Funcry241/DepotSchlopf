@@ -237,6 +237,29 @@ pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
 }
 
 impl Stand {
+    /// Ein beim Start bezifferter Überschuss gehört nie zum Handelsbudget.
+    pub fn echte_reserve(&self, konto: &str) -> Result<Option<Cent>, &'static str> {
+        let fehler = "Startbeleg des Echtjournals passt nicht zum Konto.";
+        let mut start = self
+            .beobachtungen()
+            .iter()
+            .filter_map(|(_, text)| text.strip_prefix("echt-start-v1;"));
+        let Some(text) = start.next() else {
+            return Ok(None);
+        };
+        let (hash, rest) = text.split_once(';').ok_or(fehler)?;
+        let cent = rest.parse::<i64>().map_err(|_| fehler)?;
+        if start.next().is_some()
+            || hash != depot_kern::abdruck::sha256_hex(konto.as_bytes())
+            || cent < 0
+            || self.startgeld_je_topf(TopfId::A) != Some(LANGFRIST.startkapital)
+            || self.toepfe().len() != 1
+        {
+            return Err(fehler);
+        }
+        Ok(Some(Cent(cent)))
+    }
+
     /// Vergleicht den vollständigen Bestand mit den bereits belegten Kontrakten.
     /// Ohne eindeutige Bindung gibt es keinen positiven Abgleich.
     pub fn echtbestand_passt(
