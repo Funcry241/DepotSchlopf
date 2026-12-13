@@ -15,6 +15,7 @@
 mod abruf;
 mod papierautomatik;
 pub use papierautomatik::automatische_probe;
+pub mod echtbroker;
 pub mod echtversand;
 mod versand;
 mod vorpruefung;

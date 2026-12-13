@@ -53,15 +53,79 @@ impl Versand {
         if &aktuell != papier || papier.port() != PAPIER_PORT {
             return Err(Brokerausfall::Unvollstaendig);
         }
-        let client = Client::builder()
-            .address(format!("127.0.0.1:{PAPIER_PORT}"))
-            .client_id(CLIENT_ID)
-            .max_reconnect_attempts(0)
-            .connect()
-            .map_err(|_| Brokerausfall::KeineAntwort)?;
+        let client = verbindung(Gateway::Papier)?;
         Self::aus_client(aktuell, client)
     }
+}
 
+#[derive(Clone, Copy)]
+enum Gateway {
+    Papier,
+    Echt,
+}
+fn verbindung(gateway: Gateway) -> Result<Client, Brokerausfall> {
+    let port = match gateway {
+        Gateway::Papier => PAPIER_PORT,
+        Gateway::Echt => 4001,
+    };
+    Client::builder()
+        .address(format!("127.0.0.1:{port}"))
+        .client_id(CLIENT_ID)
+        .max_reconnect_attempts(0)
+        .connect()
+        .map_err(|_| Brokerausfall::KeineAntwort)
+}
+
+pub(super) fn echtverbindung(
+    b: &Bereich<depot_journal::bereich::Echt>,
+) -> Result<(Client, NoticeStream), Brokerausfall> {
+    if b.port() != 4001 {
+        return Err(Brokerausfall::Unvollstaendig);
+    }
+    let client = verbindung(Gateway::Echt)?;
+    let hinweise = client
+        .notice_stream()
+        .map_err(|_| Brokerausfall::KeineAntwort)?;
+    Ok((client, hinweise))
+}
+
+pub(super) fn echt_senden(
+    client: &Client,
+    kon: &Contract,
+    order: &Order,
+) -> Result<u64, Brokerausfall> {
+    let id = client.next_order_id();
+    if id <= 0
+        || !client.is_connected()
+        || !handelskontrakt(kon)
+        || !order.transmit
+        || order.outside_rth
+        || order.order_ref.is_empty()
+        || order.order_type != "LMT"
+        || order.tif != TimeInForce::Day
+    {
+        return Err(Brokerausfall::Unvollstaendig);
+    }
+    let beginn = Instant::now();
+    let abo = client
+        .place_order(id, kon, order)
+        .map_err(|_| Brokerausfall::KeineAntwort)?;
+    loop {
+        match abo.next_timeout(rest(beginn)?) {
+            Some(Ok(SubscriptionItem::Data(PlaceOrder::OpenOrder(o)))) => {
+                if let Some(kennung) = bestaetige_echo(&o, id, CLIENT_ID, kon, order)? {
+                    return Ok(kennung.broker_id);
+                }
+            }
+            Some(Ok(SubscriptionItem::Data(_))) => {}
+            Some(Ok(SubscriptionItem::Notice(n)))
+                if !n.is_cancellation() && !verbindungsbruch(n.code) && n.code != 201 => {}
+            _ => return Err(Brokerausfall::KeineAntwort),
+        }
+    }
+}
+
+impl Versand {
     fn aus_client(papier: Bereich<Papier>, client: Client) -> Result<Self, Brokerausfall> {
         let gesundheitshinweise = client
             .notice_stream()
@@ -572,7 +636,7 @@ fn offen(status: &OrderStatusKind) -> bool {
     )
 }
 
-fn verbindungsbruch(code: i32) -> bool {
+pub(super) fn verbindungsbruch(code: i32) -> bool {
     matches!(
         code,
         1100..=1102 | 1300 | ibapi::TRANSPORT_RECONNECT_CODE | ibapi::NOTICE_STREAM_LAG_CODE

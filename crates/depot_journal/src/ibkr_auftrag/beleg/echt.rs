@@ -10,6 +10,7 @@ pub(crate) struct Echtbeleg {
     referenz: String,
     kontrakt: u64,
     angelegt: Zeitpunkt,
+    referenzzeit: bool,
     daten: Abgleich,
 }
 
@@ -80,9 +81,20 @@ impl Echtbeleg {
         let anzahl = order.ausfuehrungen.len();
         let kontrakt = order.kontrakt;
         let referenz = order.referenz.clone();
-        let angelegt = order
-            .angelegt
-            .ok_or_else(|| Abgelehnt("Anlagezeit fehlt".into()))?;
+        // Die API liefert bei einer wieder gelesenen Order keinen Erstellungszeitpunkt.
+        // Nur die am Konto eindeutig zurückgegebene v2-Referenz belegt die lokale
+        // Anlagezeit. Den Ursprung getrennt von einer echten Brokerzeit speichern.
+        let referenzzeit = order.angelegt.is_none();
+        let angelegt = match order.angelegt {
+            Some(zeit) => zeit,
+            None if stand.echte_reserve(&order.konto).ok().flatten().is_some() => stand
+                .echt_absichten
+                .get(&nr)
+                .filter(|a| a.kontrakt() == Some(kontrakt) && a.referenz() == referenz)
+                .ok_or_else(|| Abgelehnt("Anlagebeleg fehlt".into()))?
+                .zeit(),
+            None => return Err(Abgelehnt("Anlagezeit fehlt".into())),
+        };
         let daten = Abgleich::neu(nr, isin, order).map_err(|e| match e {
             super::Haltgrund::Korrektur => korrektur(),
             _ => Abgelehnt(format!("Brokerbeleg unvollständig: {e:?}")),
@@ -107,15 +119,17 @@ impl Echtbeleg {
             referenz,
             kontrakt,
             angelegt,
+            referenzzeit,
             daten,
         })
     }
 
     pub(crate) fn text(&self) -> String {
         format!(
-            "{};{};{};{}",
+            "{};{};{}{};{}",
             self.referenz,
             self.kontrakt,
+            if self.referenzzeit { "ref=" } else { "" },
             self.angelegt,
             Eintrag::Abgleich(self.daten.clone()).text()
         )
@@ -125,7 +139,9 @@ impl Echtbeleg {
         let mut f = text.splitn(4, ';');
         let referenz = f.next()?.into();
         let kontrakt = f.next()?.parse().ok()?;
-        let angelegt = Zeitpunkt::lies(f.next()?)?;
+        let wert = f.next()?;
+        let referenzzeit = wert.starts_with("ref=");
+        let angelegt = Zeitpunkt::lies(wert.strip_prefix("ref=").unwrap_or(wert))?;
         let Eintrag::Abgleich(daten) = Eintrag::lies(f.next()?)? else {
             return None;
         };
@@ -133,6 +149,7 @@ impl Echtbeleg {
             referenz,
             kontrakt,
             angelegt,
+            referenzzeit,
             daten,
         })
     }
@@ -147,6 +164,7 @@ impl Echtbeleg {
         if self.referenz != absicht.referenz()
             || Some(self.kontrakt) != absicht.kontrakt()
             || a.broker_id == 0
+            || (self.referenzzeit && self.angelegt != absicht.zeit())
             || self.angelegt < absicht.zeit()
             || self.angelegt.frankfurt_tag() != absicht.zeit().frankfurt_tag()
             || !lage.zustand.beim_broker()
@@ -157,6 +175,7 @@ impl Echtbeleg {
         for (&nr, alt) in &stand.echt_abgleiche {
             if nr == a.nr {
                 if self.kontrakt != alt.kontrakt
+                    || self.referenzzeit != alt.referenzzeit
                     || self.angelegt != alt.angelegt
                     || a.broker_id != alt.daten.broker_id
                     || a.korrigiert(&alt.daten)

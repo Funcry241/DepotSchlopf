@@ -158,3 +158,26 @@ pub fn offene_absichten(
         Ok(offen)
     })?
 }
+
+impl crate::Stand {
+    /// Auch ein abgebrochener Versuch verbraucht für diesen Tag das Sendefenster.
+    pub fn echtfenster_frei(&self, tag: depot_kern::Datum) -> bool {
+        use depot_kern::messlatte::ibkr::LANGFRIST;
+        let mut erster = None;
+        let mut anzahl = 0_u64;
+        for absicht in self.echt_absichten.values() {
+            let Some(datum) = absicht.zeit().frankfurt_tag() else {
+                return false;
+            };
+            if datum >= tag {
+                return false;
+            }
+            let monat = (datum.jahr(), datum.monat());
+            if monat == *erster.get_or_insert(monat) {
+                anzahl = anzahl.saturating_add(1);
+            }
+        }
+        erster != Some((tag.jahr(), tag.monat()))
+            || anzahl < u64::from(LANGFRIST.orders_im_ersten_monat_max)
+    }
+}

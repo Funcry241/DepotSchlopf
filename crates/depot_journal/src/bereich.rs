@@ -293,3 +293,29 @@ impl Bereich<Echt> {
         Err(BereichFehler::Echtfreigabe)
     }
 }
+
+impl Bereich<Echt> {
+    /// Nur die aktive Auftragsstelle darf mit gültigem Eigentümerbeleg senden.
+    pub fn pruefe_echtlauf(
+        &self,
+        stand: crate::freigaben::erstfreigabe::Stand<'_>,
+        jetzt: depot_kern::Zeitpunkt,
+    ) -> Result<(), BereichFehler> {
+        let baum = crate::programmbeleg::laufender_auftragsbaum(&self.basis)
+            .map_err(|_| BereichFehler::Programmstand)?;
+        self.versandbedingungen(4001, self.konto(), &baum)?;
+        self.pruefe_kontosperre()?;
+        let aktiv = crate::programmbeleg::aktiver_stand(&self.basis)
+            .map_err(|_| BereichFehler::Programmstand)?;
+        if Self::laden(&self.basis)?.as_ref() != Some(self)
+            || !self.leseautomatik()?
+            || aktiv.baum != baum
+            || depot_kern::abdruck::sha256_hex(aktiv.als_text().as_bytes()) != stand.build
+            || stand.betrag != depot_kern::messlatte::ibkr::LANGFRIST.startkapital
+            || !crate::freigaben::erstfreigabe::pruefe_gespeichert(&self.basis, stand, jetzt)
+        {
+            return Err(BereichFehler::Echtfreigabe);
+        }
+        Ok(())
+    }
+}

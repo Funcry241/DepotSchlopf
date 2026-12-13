@@ -1,5 +1,6 @@
 //! Lesender Vergleich auf Einzelabruf oder nach Einschalten der Leseautomatik. Keine Freigabe und keine
 //! Buchung aus Momentaufnahmen. Eine offene Absicht braucht den Orderbeleg.
+mod handel;
 use super::ausfuehrungen::{ausfuehrungszeit_mit_versatz, gateway_uhr, verbindung_unterbrochen};
 use super::{Auszug, FRIST, eurocent, stueck};
 use depot_journal::{
@@ -10,6 +11,7 @@ use depot_journal::{
 };
 use depot_kern::{Cent, Zeitpunkt};
 use depot_regelwerk::Richtung;
+pub use handel::{eunl_kontrakt, handelssaldo, orderstand};
 use ibapi::{
     Client,
     orders::{ExecutionFilter, ExecutionSide, Executions},

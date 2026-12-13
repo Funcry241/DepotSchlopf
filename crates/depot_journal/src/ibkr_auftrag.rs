@@ -76,6 +76,17 @@ pub struct Kontrakt {
 }
 
 impl Kontrakt {
+    pub fn markt_passt(&self, jetzt: Zeitpunkt) -> bool {
+        kurszeit_passt(self.abruf, jetzt)
+            && self.brief_im_limitkorridor()
+            && kursabstand_passt(
+                self.letzter_kurs,
+                self.vortagesschluss,
+                Grenzen::standard().max_kurssprung_bp(),
+            ) == Some(true)
+            && kursspanne_passt(self.geld, self.brief) == Some(true)
+    }
+
     /// Der Briefkurs liegt in der exakten Spanne und ist mit einem erlaubten Cent-Limit erreichbar.
     pub fn brief_im_limitkorridor(&self) -> bool {
         let Some(maximum) =
