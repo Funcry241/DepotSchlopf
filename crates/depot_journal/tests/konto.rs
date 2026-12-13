@@ -2081,3 +2081,38 @@ fn lesender_echtvergleich_bindet_konto_bestand_und_abgeschlossene_fuellung() -> 
     assert!(!passt(&teil, Richtung::Verkauf, 4711));
     Ok(())
 }
+
+#[test]
+fn offene_order_verdeckt_weder_gebuehrenkorrektur_noch_revision() -> Result<(), String> {
+    let (b, mut order, mut teil) = teilauftrag()?;
+    let mut j = oeffnen(&b.daten().join("journal.txt"))?;
+    teil.id = "teil.1.01".into();
+    order.ausfuehrungen = vec![teil.clone()];
+    vorbedingung(j.gleiche_echt_ab(&b, 1, order.clone()), "Teilfüllung")?;
+    let s = j.stand();
+    assert!(s.offene_auftraege().next().is_some());
+    let neu = |id: &str, broker| {
+        s.echtfuellung_ausstehend(
+            b.konto(),
+            &order.referenz,
+            broker,
+            123,
+            Richtung::Verkauf,
+            id,
+        )
+    };
+    assert!(neu("teil.2.01", 4711));
+    assert!(!neu("teil.2.01", 4712));
+    assert!(!neu("teil.1.02", 4711));
+    teil.gebuehr = Some(Cent(51));
+    assert!(!s.echtfuellung_passt(
+        b.konto(),
+        &order.referenz,
+        4711,
+        123,
+        Richtung::Verkauf,
+        &teil
+    ));
+    assert!(!neu(&teil.id, 4711));
+    Ok(())
+}

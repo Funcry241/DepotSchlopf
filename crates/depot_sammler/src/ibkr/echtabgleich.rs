@@ -126,23 +126,37 @@ fn vergleiche(
     if !stand.toepfe().contains_key(&depot_kern::TopfId::A) {
         return Err(Befund::Offen("Der Anfangsbestand im Echtjournal fehlt."));
     }
-    if stand.offene_auftraege().next().is_some() {
-        return Err(Befund::Offen(
-            "Auftrag ungeklärt. Vollständigen Orderbeleg abwarten. Nicht erneut senden.",
-        ));
-    }
-    if !ist.orders.is_empty()
-        || !stand.echtbestand_passt(konto, ist.salden.gesamt, &ist.positionen)
-        || fuellungen.iter().any(|f| {
-            !stand.echtfuellung_passt(
+    let offen = stand.offene_auftraege().next().is_some();
+    for f in fuellungen {
+        if stand.echtfuellung_passt(
+            konto,
+            &f.referenz,
+            f.broker_id,
+            f.kontrakt,
+            f.richtung,
+            &f.beleg,
+        ) {
+            continue;
+        }
+        if !offen
+            || !stand.echtfuellung_ausstehend(
                 konto,
                 &f.referenz,
                 f.broker_id,
                 f.kontrakt,
                 f.richtung,
-                &f.beleg,
+                &f.beleg.id,
             )
-        })
+        {
+            return Err(Befund::Abweichung);
+        }
+    }
+    if offen {
+        return Err(Befund::Offen(
+            "Auftrag ungeklärt. Vollständigen Orderbeleg abwarten. Nicht erneut senden.",
+        ));
+    }
+    if !ist.orders.is_empty() || !stand.echtbestand_passt(konto, ist.salden.gesamt, &ist.positionen)
     {
         return Err(Befund::Abweichung);
     }

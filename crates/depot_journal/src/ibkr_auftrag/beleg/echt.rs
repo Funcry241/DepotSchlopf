@@ -323,4 +323,43 @@ impl Stand {
                 })
         })
     }
+
+    /// Eine neue Teilfüllung darf auf den vollständigen Orderbeleg warten.
+    /// Bereits gebuchte Kennungen und ihre Revisionen sind nie neue Füllungen.
+    pub fn echtfuellung_ausstehend(
+        &self,
+        konto: &str,
+        referenz: &str,
+        broker_id: u64,
+        kontrakt: u64,
+        richtung: depot_regelwerk::Richtung,
+        id: &str,
+    ) -> bool {
+        if broker_id == 0
+            || self.echt_abgleiche.values().any(|alt| {
+                alt.daten
+                    .ausfuehrungen
+                    .keys()
+                    .any(|alt_id| alt_id == id || korrektur_ids([alt_id.as_str(), id]))
+            })
+        {
+            return false;
+        }
+        self.offene_auftraege().any(|lage| {
+            let nr = lage.beleg.nr;
+            let Some(a) = self.echt_absichten.get(&nr) else {
+                return false;
+            };
+            lage.zustand.beim_broker()
+                && lage.beleg.richtung == richtung
+                && a.referenz() == referenz
+                && a.kontrakt() == Some(kontrakt)
+                && Versandabsicht::neu(konto, nr, a.zeit(), a.frist(), a.kontrakt()).as_ref()
+                    == Some(a)
+                && self
+                    .echt_abgleiche
+                    .iter()
+                    .all(|(&andere, alt)| (andere == nr) == (alt.daten.broker_id == broker_id))
+        })
+    }
 }
