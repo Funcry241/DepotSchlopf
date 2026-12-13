@@ -650,6 +650,36 @@ fn lernvorschlaege(
     Ok((dachs, maus))
 }
 
+fn pruefe_offene_lernbilanz(j: &Journal, von: Datum, verzicht: Datum) -> Result<(), LaufFehler> {
+    use crate::kandidatenschatten::selbstlernen::lernbilanz;
+    let bilanz = lernbilanz(j.stand(), von, verzicht).ok_or_else(|| halt("Lernbilanz"))?;
+    assert_eq!(bilanz.gegenprobe.bewertet, 12);
+    assert!(bilanz.gegenprobe.netto() > Some(Cent::NULL));
+    assert_eq!(bilanz.ausgelassen.offen, 1);
+    assert_eq!(bilanz.ausgelassen.netto(), None);
+    Ok(())
+}
+
+fn pruefe_lernbilanz(
+    j: &Journal,
+    von: Datum,
+    verzicht: Datum,
+    tag: Datum,
+) -> Result<(), LaufFehler> {
+    use crate::kandidatenschatten::selbstlernen::lernbilanz;
+    let bilanz = lernbilanz(j.stand(), von, tag).ok_or_else(|| halt("Bilanz nach Neustart"))?;
+    assert_eq!(bilanz.gegenprobe.bewertet, 12);
+    assert_eq!(bilanz.ausgelassen.bewertet, 1);
+    assert_eq!(bilanz.ausgelassen.vermieden, Cent::NULL);
+    assert!(bilanz.ausgelassen.entgangen > Cent::NULL);
+    assert!(bilanz.ausgelassen.netto().is_some_and(|c| c < Cent::NULL));
+    pruefe_offene_lernbilanz(j, von, verzicht)?;
+    let neu = lernbilanz(j.stand(), verzicht, tag).ok_or_else(|| halt("Ausschnitt"))?;
+    assert_eq!(neu.gegenprobe.bewertet, 0);
+    assert_eq!(neu.ausgelassen, bilanz.ausgelassen);
+    Ok(())
+}
+
 /// 8 Lernfenster und 12 vorab protokollierte Gegenproben. Bei unverändertem
 /// Kurs verliert jeder Kauf seine Kosten. Ein Kurssprung dreht das Ergebnis.
 #[test]
@@ -661,6 +691,8 @@ fn papierlernen_wechselt_erst_nach_beleg_und_faellt_zurueck() -> Result<(), Lauf
     let mut konto = Papierkonto::eroeffne(&start).ok_or_else(|| halt("Papierkonto"))?;
     let mut j = ort.journal()?;
     let mut tag = Datum::neu(2026, 6, 1).ok_or_else(|| halt("Start"))?;
+    let von = tag;
+    let mut verzicht = tag;
     for runde in 0..22 {
         for kaufen in [true, false] {
             let abruf = vormittag(tag, 30, 0)?;
@@ -715,6 +747,8 @@ fn papierlernen_wechselt_erst_nach_beleg_und_faellt_zurueck() -> Result<(), Lauf
                     .rfind(|a| a.beleg.isin == sap)
                     .ok_or_else(|| halt("Kauf fehlt"))?;
                 if runde == 20 {
+                    verzicht = tag;
+                    pruefe_offene_lernbilanz(&j, von, tag)?;
                     assert_eq!(konto.sendungen(), vorher.saturating_add(1));
                     assert_eq!(order.zustand, AuftragsZustand::Verworfen);
                     assert_eq!(order.versand, None);
@@ -738,7 +772,7 @@ fn papierlernen_wechselt_erst_nach_beleg_und_faellt_zurueck() -> Result<(), Lauf
                 assert!(meldungen.is_empty());
             }
             if runde == 21 {
-                return Ok(());
+                return pruefe_lernbilanz(&j, von, verzicht, tag);
             }
             tag =
                 depot_journal::aufloesung::zieltag(&sap, tag, 1).ok_or_else(|| halt("Folgetag"))?;

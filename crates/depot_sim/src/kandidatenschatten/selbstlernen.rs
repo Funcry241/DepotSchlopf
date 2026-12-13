@@ -1,7 +1,10 @@
 //! Prospektiver Kaufvergleich im lokalen Papierdepot. Das Votum steht vor dem
 //! Versand im Journal. Frühere Voten werden bei neuem Wissen nie umgeschrieben.
 
+mod bilanz;
 mod nachweis;
+
+pub use bilanz::{Lernbilanz, Vergleichsbilanz, lernbilanz};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -129,6 +132,62 @@ struct Marktstand<'a> {
     bis: Zeitpunkt,
 }
 
+impl<'a> Marktstand<'a> {
+    fn neu(stand: &'a Stand, heute: Datum, grenzen: &'a Grenzen) -> Option<Self> {
+        let bis = stand.wissensstichtag(heute)?;
+        Some(Self {
+            stand,
+            grenzen,
+            kurse: schlusskurse(stand.kurse_bis_stichtag(heute)?, heute, bis),
+            wechsel: kapitaltage(stand, bis),
+            bis,
+        })
+    }
+}
+
+/// Gruppen- und Versionsfilter vor der Auswertung der übrigen Felder.
+fn kopf(text: &str) -> Option<[&str; 7]> {
+    let (kopf, _) = text.split_once(" · ")?;
+    let felder: Vec<_> = kopf.split_whitespace().collect();
+    let ["v1", nr, gruppe, art, sekunden, grenzen, ziel, tage] = felder.as_slice() else {
+        return None;
+    };
+    Some([nr, gruppe, art, sekunden, grenzen, ziel, tage])
+}
+
+struct Beleg<'a> {
+    lage: &'a AuftragsLage,
+    zeit: Zeitpunkt,
+    votum: Votum,
+    plan: Option<Ausstiegsplan>,
+}
+
+fn lies_beleg<'a>(
+    stand: &'a Stand,
+    tag: Datum,
+    felder: [&str; 7],
+    gesehen: &mut BTreeSet<u64>,
+) -> Option<Beleg<'a>> {
+    let [nr, _, art, sekunden, _, ziel, tage] = felder;
+    let nr = nr.parse().ok()?;
+    let zeit = Zeitpunkt::aus_sekunden(sekunden.parse().ok()?)?;
+    let lage = stand.auftrag(nr)?;
+    if !gesehen.insert(nr)
+        || !geeignet(lage)
+        || zeit.frankfurt_tag() != Some(tag)
+        || zeit < stand.wissensstichtag(tag)?
+        || stand.schlussbeleg(tag).is_none()
+    {
+        return None;
+    }
+    Some(Beleg {
+        lage,
+        zeit,
+        votum: Votum::lies(art)?,
+        plan: crate::schattenkandidaten::lies_plan(ziel, tage).ok()?,
+    })
+}
+
 fn reihe(
     stand: &Stand,
     heute: Datum,
@@ -136,7 +195,6 @@ fn reihe(
     abdruck: &str,
     grenzen: &Grenzen,
 ) -> Option<Reihe> {
-    let bis = stand.wissensstichtag(heute)?;
     let vorher = stand.begruendungen_bis_stichtag(heute)?;
     // Nur für die Belegung des Fensters zählt auch die laufende Beratung.
     // Ergebnisse und Marktdaten bleiben auf den Wissensstichtag begrenzt.
@@ -150,38 +208,24 @@ fn reihe(
     {
         return None;
     }
-    let markt = Marktstand {
-        stand,
-        grenzen,
-        kurse: schlusskurse(stand.kurse_bis_stichtag(heute)?, heute, bis),
-        wechsel: kapitaltage(stand, bis),
-        bis,
-    };
+    let markt = Marktstand::neu(stand, heute, grenzen)?;
     let mut reihe = Reihe::default();
     let mut gesehen = BTreeSet::new();
     for (tag, _, text) in vorher.iter().filter(|(_, wer, _)| wer == BELEG) {
-        let (kopf, _) = text.split_once(" · ")?;
-        let felder: Vec<_> = kopf.split_whitespace().collect();
-        let ["v1", nr, g, art, sekunden, grenzen, ziel, tage] = felder.as_slice() else {
-            return None;
-        };
-        if *g != gruppe || *grenzen != abdruck {
+        let felder = kopf(text)?;
+        let [_, g, _, _, grenzen, _, _] = felder;
+        if g != gruppe || grenzen != abdruck {
             continue;
         }
-        let nr = nr.parse().ok()?;
-        let zeit = Zeitpunkt::aus_sekunden(sekunden.parse().ok()?)?;
-        let votum = Votum::lies(art)?;
-        let lage = stand.auftrag(nr)?;
-        if *tag >= heute
-            || !gesehen.insert(nr)
-            || !geeignet(lage)
-            || zeit.frankfurt_tag() != Some(*tag)
-            || zeit < stand.wissensstichtag(*tag)?
-            || stand.schlussbeleg(*tag).is_none()
-        {
+        if *tag >= heute {
             return None;
         }
-        let plan = crate::schattenkandidaten::lies_plan(ziel, tage).ok()?;
+        let Beleg {
+            lage,
+            zeit,
+            votum,
+            plan,
+        } = lies_beleg(stand, *tag, felder, &mut gesehen)?;
         if !reihe.freies_fenster(*tag) {
             continue;
         }
@@ -196,7 +240,7 @@ fn reihe(
     reihe.freies_fenster(heute).then_some(reihe)
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 enum Vergleich {
     KeinEinstieg,
     Offen,

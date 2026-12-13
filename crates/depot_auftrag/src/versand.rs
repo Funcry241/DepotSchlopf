@@ -89,12 +89,18 @@ pub(super) fn echtverbindung(
     Ok((client, hinweise))
 }
 
+pub(super) enum Platzierung {
+    Angenommen(u64),
+    Abgelehnt,
+}
+
 pub(super) fn echt_senden(
     client: &Client,
     kon: &Contract,
     order: &Order,
     schutz: depot_journal::bereich::Versandschutz,
-) -> Result<u64, Brokerausfall> {
+    gegenprobe: impl FnOnce() -> Result<(), Brokerausfall>,
+) -> Result<Platzierung, Brokerausfall> {
     let id = client.next_order_id();
     if id <= 0
         || !client.is_connected()
@@ -109,18 +115,34 @@ pub(super) fn echt_senden(
         return Err(Brokerausfall::Unvollstaendig);
     }
     let beginn = Instant::now();
+    let meldungen = client
+        .order_update_stream()
+        .map_err(|_| Brokerausfall::KeineAntwort)?;
     let abo = client
         .place_order(id, kon, order)
         .map_err(|_| Brokerausfall::KeineAntwort)?;
     drop(schutz);
+    let mut daten = false;
     loop {
         match abo.next_timeout(rest(beginn)?) {
             Some(Ok(SubscriptionItem::Data(PlaceOrder::OpenOrder(o)))) => {
+                daten = true;
                 if let Some(kennung) = bestaetige_echo(&o, id, CLIENT_ID, kon, order)? {
-                    return Ok(kennung.broker_id);
+                    return Ok(Platzierung::Angenommen(kennung.broker_id));
                 }
             }
-            Some(Ok(SubscriptionItem::Data(_))) => {}
+            Some(Ok(SubscriptionItem::Data(_))) => daten = true,
+            Some(Err(_)) if !daten => {
+                super::echtversand::pruefe_ablehnung(
+                    client,
+                    id,
+                    &meldungen,
+                    rest(beginn)?,
+                    gegenprobe,
+                )?;
+                rest(beginn)?;
+                return Ok(Platzierung::Abgelehnt);
+            }
             Some(Ok(SubscriptionItem::Notice(n)))
                 if !n.is_cancellation() && !verbindungsbruch(n.code) && n.code != 201 => {}
             _ => return Err(Brokerausfall::KeineAntwort),

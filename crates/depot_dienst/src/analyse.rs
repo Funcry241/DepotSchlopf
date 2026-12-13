@@ -915,6 +915,7 @@ fn journalpaket(
                 betrieb.fehler.ampel(true),
                 nachher.ampel(),
             ) + &leistung::bericht(stand, zeitraum, &historie.depotwerte)
+                + &depot_lage::lernbilanz::bericht(stand, zeitraum.von, zeitraum.bis)
                 + &kursgrundlage::bericht(stand, zeitraum)
                 + &leerlauf::bericht(stand, &buch, zeitraum, jetzt)
                 + &depot_lage::belegauswahl::bericht(stand, zeitraum.von, zeitraum.bis)
