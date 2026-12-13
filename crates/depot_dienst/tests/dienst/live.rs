@@ -1638,9 +1638,15 @@ fn echt_leseautomatik_nur_nach_einschalten_einmal_je_fenster() -> Result<(), Str
         z.erledigt.kurse = Some(tag);
         z.zeitplan.papier_danach = false;
     }
-    for t in [zeit, donnerstag(9, 20)?, donnerstag(18, 0)?] {
+    let fenster: [fn() -> Option<Zeitpunkt>; 3] = [
+        || donnerstag(6, 0).ok(),
+        || donnerstag(9, 20).ok(),
+        || donnerstag(18, 0).ok(),
+    ];
+    for uhr in fenster {
+        let t = some(uhr(), "Lesezeit")?;
         let (nr, prozess) = some(wieder.schritt(t), "Leseauftrag")?;
-        wieder.verfolge(nr, prozess, || Some(t));
+        wieder.verfolge(nr, prozess, uhr);
         assert_eq!(
             wieder.sperre().verlauf.front().map(|a| a.art),
             Some(Art::IbkrEchtAbgleich)
