@@ -1977,7 +1977,7 @@ fn topf_zyklus(
         antwort.zweitmeinung_ausgefallen,
         kern.as_ref(),
     )?;
-    fuehre_plan_aus(j, z, id, &ent, auftragsziele, konto, kern.as_ref())
+    fuehre_plan_aus(j, z, &antwort, &ent, auftragsziele, konto, kern.as_ref())
 }
 
 fn plane_kernfolge(
@@ -2064,27 +2064,58 @@ fn plane_kernanlage(
     (kernkauf || (kernverkauf && ki_kauf)).then_some((plan, ziele, isin))
 }
 
+#[derive(Clone, Copy, Default)]
+struct Auftragskontext<'a> {
+    vorschlag: Option<&'a Vorschlag>,
+    kern: Option<&'a Isin>,
+    papiervergleich: bool,
+}
+
 fn fuehre_plan_aus(
     j: &mut Journal,
     z: &Zyklus<'_>,
-    id: TopfId,
+    antwort: &TopfAntwort,
     ent: &depot_regelwerk::Entscheidung,
-    vorschlag: Option<&Vorschlag>,
+    auftragsziele: Option<&Vorschlag>,
     konto: &mut dyn Broker,
     kern: Option<&Isin>,
 ) -> Result<(), LaufFehler> {
+    let id = antwort.topf.id();
+    let kontext = Auftragskontext {
+        vorschlag: auftragsziele,
+        kern,
+        papiervergleich: z.uhr.is_some()
+            && konto.lokale_kernanlage()
+            && z.ausstiegsreserve == Modellreserve::Belegen
+            && z.pruefe_versandfrische
+            && antwort.erstmeinung == Erstmeinung::Verwertbar
+            && !antwort.ersatzkauf
+            && !antwort.zweitmeinung_ausgefallen
+            && antwort.wiederholung.is_none()
+            && ent.verkaeufe.is_empty(),
+    };
     let tag = z.tag;
     let t = topf_name(id);
     if ent.verkaeufe.is_empty() {
-        return fuehre_aus_mit_kern(j, z, id, &ent.kaeufe, vorschlag, konto, kern);
+        return fuehre_aus_mit_kern(j, z, id, &ent.kaeufe, konto, kontext);
     }
-    let alle = fuehre_aus_mit_kern(j, z, id, &ent.verkaeufe, None, konto, kern);
+    let alle = fuehre_aus_mit_kern(
+        j,
+        z,
+        id,
+        &ent.verkaeufe,
+        konto,
+        Auftragskontext {
+            kern: kontext.kern,
+            ..Auftragskontext::default()
+        },
+    );
     // Positions- und Anteilsgrenzen können einen ausgeführten Verkauf voraussetzen. Ein
     // Tauschkauf hängt an allen Verkäufen des Plans und füllt nur nach ihnen (#311 H1b).
     let tausch = ent.kaeufe.iter().any(|k| !k.nach().is_empty());
     match alle {
         Ok(()) if verkauft(j, &ent.verkaeufe) || (tausch && unterwegs(j, &ent.verkaeufe)) => {
-            fuehre_aus_mit_kern(j, z, id, &ent.kaeufe, vorschlag, konto, kern)
+            fuehre_aus_mit_kern(j, z, id, &ent.kaeufe, konto, kontext)
         }
         Ok(()) if ent.kaeufe.is_empty() => Ok(()),
         Ok(()) => begruende(
@@ -2524,7 +2555,17 @@ fn fuehre_aus(
     vorschlag: Option<&Vorschlag>,
     konto: &mut dyn Broker,
 ) -> Result<(), LaufFehler> {
-    fuehre_aus_mit_kern(j, z, id, auftraege, vorschlag, konto, None)
+    fuehre_aus_mit_kern(
+        j,
+        z,
+        id,
+        auftraege,
+        konto,
+        Auftragskontext {
+            vorschlag,
+            ..Auftragskontext::default()
+        },
+    )
 }
 
 fn versandzeit(z: &Zyklus<'_>) -> Result<Option<Zeitpunkt>, LaufFehler> {
@@ -2589,15 +2630,48 @@ fn sende_auftrag(
     Ok(antwort)
 }
 
+fn reserviere(
+    j: &mut Journal,
+    z: &Zyklus<'_>,
+    id: TopfId,
+    a: &GenehmigterAuftrag,
+) -> Result<bool, LaufFehler> {
+    let tag = z.tag;
+    let nr = a.auftrag().kennung.nr();
+    let t = topf_name(id);
+    let reservierung = if z.ausstiegsreserve == Modellreserve::Belegen {
+        j.reserviere_papiermodell_auftrag(z.grenzen, id, a)
+    } else {
+        j.reserviere_auftrag(z.grenzen, id, a)
+    };
+    match reservierung {
+        Ok(()) => Ok(true),
+        Err(JournalFehler::Abgelehnt(grund)) => {
+            begruende(
+                j,
+                tag,
+                KONTOWAECHTER,
+                &format!("{t}: Auftrag {nr} nicht reserviert: {grund}"),
+            )?;
+            Ok(false)
+        }
+        Err(fehler) => Err(journal(fehler)),
+    }
+}
+
 fn fuehre_aus_mit_kern(
     j: &mut Journal,
     z: &Zyklus<'_>,
     id: TopfId,
     auftraege: &[GenehmigterAuftrag],
-    vorschlag: Option<&Vorschlag>,
     konto: &mut dyn Broker,
-    kern: Option<&Isin>,
+    kontext: Auftragskontext<'_>,
 ) -> Result<(), LaufFehler> {
+    let Auftragskontext {
+        vorschlag,
+        kern,
+        papiervergleich,
+    } = kontext;
     let tag = z.tag;
     if auftraege.is_empty() {
         return Ok(());
@@ -2622,32 +2696,31 @@ fn fuehre_aus_mit_kern(
         }
         let nr = a.auftrag().kennung.nr();
         let pruefe_frische = z.pruefe_versandfrische && !a.beleg().anlass.zwingend();
+        let vor_reservierung = if pruefe_frische {
+            versandzeit(z)?
+        } else {
+            None
+        };
         if pruefe_frische
-            && !versandzeit(z)?.is_some_and(|zeit| kurs_zum_versand_frisch(z, isin, morgens, zeit))
+            && !vor_reservierung.is_some_and(|zeit| kurs_zum_versand_frisch(z, isin, morgens, zeit))
         {
             belege_abgelaufenen_auftrag(j, tag, t, nr, isin)?;
             continue;
         }
-        let reservierung = if z.ausstiegsreserve == Modellreserve::Belegen {
-            j.reserviere_papiermodell_auftrag(z.grenzen, id, a)
-        } else {
-            j.reserviere_auftrag(z.grenzen, id, a)
-        };
-        match reservierung {
-            Ok(()) => {}
-            Err(JournalFehler::Abgelehnt(grund)) => {
-                begruende(
-                    j,
-                    tag,
-                    KONTOWAECHTER,
-                    &format!("{t}: Auftrag {nr} nicht reserviert: {grund}"),
-                )?;
-                continue;
-            }
-            Err(e) => return Err(journal(e)),
+        if !reserviere(j, z, id, a)? {
+            continue;
         }
         if kern == Some(isin) {
             begruende(j, tag, crate::kernanlage::KERNANLAGE, &nr.to_string())?;
+        }
+        if papiervergleich
+            && kern != Some(isin)
+            && !a.ist_papierprobe()
+            && let (Some(v), Some(zeit)) = (vorschlag, vor_reservierung)
+            && crate::kandidatenschatten::selbstlernen::auslassen(j, z, nr, v, zeit)?
+        {
+            j.melde(nr, &Meldung::Verworfen).map_err(journal)?;
+            continue;
         }
         belege_kauf(j, z, a.auftrag(), vorschlag)?;
         let versand = versandzeit(z);
