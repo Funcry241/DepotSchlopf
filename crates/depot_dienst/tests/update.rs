@@ -1503,6 +1503,7 @@ function browser({parts=0,response=()=>reply(health()),href='http://127.0.0.1:47
     const fokuselement=elements.map(e=>e.fokuspunkte.get(id)).find(Boolean);
     return budget?.ids[id]??fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
   },querySelector:s=>{
+    if(s==='form[data-erstfreigabe]')return budget?.erstfreigabe??null;
     if(s==='[data-blindentscheidung]')return blind?{}:null;
     if(s.includes('[data-figuren]')){
       const f=elements[urls.findIndex(u=>u.split('?')[0]==='/teil/kopf')]?.innerHTML.match(/<span data-figuren ([^>]+)>/);
@@ -1737,6 +1738,47 @@ function budgetFormular(schluessel,verfahren='windows-hello',kennung='11'){
     get:async({publicKey})=>{aufrufe.push(publicKey);return nachweis(false,publicKey);}
   };
   return {ids,f,eingaben,aufrufe,credentials,verfahren,kennung};
+}
+for(const fall of ['bestätigt','anderer Ursprung','abgebrochen','Windows Hello','falsche Kennung','falsche Anfrage']){
+  test('Echtgeld-Erstfreigabe · '+fall,async()=>{
+    const knopf=budgetElement(),status=budgetElement(),f={...budgetElement(),isConnected:true,
+      elements:{t:{value:'lokaler-token'},freigabe:{value:'22'},bindung:{value:'stand'}},
+      querySelector:s=>s==='button[type=submit]'?knopf:s==='[role=status]'?status:null};
+    const budget={ids:{},erstfreigabe:f,credentials:{get:async({publicKey})=>{
+      assert.equal(publicKey.userVerification,'required');
+      assert.equal(publicKey.rpId,'localhost');
+      assert.deepEqual([...publicKey.allowCredentials[0].id],[34]);
+      if(fall==='abgebrochen')throw {name:'NotAllowedError'};
+      return {type:'public-key',authenticatorAttachment:fall==='Windows Hello'?'platform':'cross-platform',
+        rawId:Uint8Array.of(fall==='falsche Kennung'?17:34),
+        response:{clientDataJSON:[1],authenticatorData:[2],signature:[3]}};
+    }}};
+    const href=fall==='anderer Ursprung'?'http://127.0.0.1:47410/aufgaben/erstfreigabe':'http://localhost:47410/aufgaben/erstfreigabe';
+    const b=browser({budget,href,response:url=>url.endsWith('/anfrage')
+      ?Promise.resolve({ok:true,json:async()=>({art:'bestaetigen',verfahren:'sicherheitsschluessel',
+          challenge:'01'.repeat(32),kennung:fall==='falsche Anfrage'?'11':'22'})}):reply('Gespeichert.')});
+    assert.equal(b.requests.length,0);
+    if(fall==='anderer Ursprung'){
+      assert.ok(knopf.disabled);
+      assert.equal(f.events.submit,undefined);
+      return;
+    }
+    assert.ok(!knopf.disabled);
+    await Promise.all([f.events.submit(ereignis(f)),f.events.submit(ereignis(f))]);
+    assert.equal(b.requests[0].url,'/echt/erstfreigabe/anfrage');
+    assert.deepEqual(Object.fromEntries(b.requests[0].options.body),{t:'lokaler-token',freigabe:'22',bindung:'stand'});
+    if(fall==='bestätigt'){
+      assert.equal(b.requests.length,2);
+      assert.equal(b.requests[1].url,'/echt/erstfreigabe/antwort');
+      assert.deepEqual(Object.fromEntries(b.requests[1].options.body),
+        {t:'lokaler-token',kennung:'22',clientdaten:'01',authentifikatordaten:'02',signatur:'03'});
+      assert.deepEqual(b.navigations,[href]);
+    }else{
+      assert.equal(b.requests.length,1);
+      assert.equal(b.navigations.length,0);
+      assert.ok(!knopf.disabled && status.textContent);
+    }
+  });
 }
 function budgetBrowser(budget, registrieren){
   return browser({budget,href:'http://localhost:47410/echt/ki-budget',response:url=>url.endsWith('/anfrage')

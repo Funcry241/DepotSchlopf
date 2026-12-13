@@ -1237,7 +1237,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "9dc5b50b033b72146908729204947e6d21b3e0625467f6e29abf9dd09b1bc87c"
+        "2277168c36a83c8addb99a5ed65e4f1961bc5f1f60414788471887272bf9747f"
     );
     Ok(())
 }
@@ -1638,9 +1638,9 @@ fn echt_leseautomatik_nur_nach_einschalten_einmal_je_fenster() -> Result<(), Str
         z.erledigt.kurse = Some(tag);
         z.zeitplan.papier_danach = false;
     }
-    for t in [zeit, donnerstag(18, 0)?] {
+    for t in [zeit, donnerstag(9, 20)?, donnerstag(18, 0)?] {
         let (nr, prozess) = some(wieder.schritt(t), "Leseauftrag")?;
-        wieder.verfolge(nr, prozess, || donnerstag(18, 1).ok());
+        wieder.verfolge(nr, prozess, || Some(t));
         assert_eq!(
             wieder.sperre().verlauf.front().map(|a| a.art),
             Some(Art::IbkrEchtAbgleich)

@@ -344,7 +344,7 @@ pub struct Zustand {
     pub(crate) ibkr_pruefung_ab_nr: u64,
     abgleich_wiederanlauf: Option<AbgleichWiederanlauf>,
     letzter_handelsblick: Option<Zeitpunkt>,
-    pub(crate) echt_lesefenster: Option<(Datum, bool)>,
+    pub(crate) echt_lesefenster: Option<Zeitpunkt>,
     pub laufend: Option<Auftrag>,
     gemini_laufend: Option<Auftrag>,
     /// Berater, deren Transportaufruf im laufenden Prozess noch auf eine Antwort wartet.
@@ -1934,16 +1934,11 @@ impl Dienst {
         {
             return;
         }
-        let Some(tag) = jetzt.frankfurt_tag() else {
-            return;
-        };
-        let abend =
-            Boerse::Xetra.handelstag(tag) && Boerse::Xetra.schluss(tag).is_some_and(|s| jetzt > s);
-        if z.echt_lesefenster.is_some() && (!abend || z.echt_lesefenster == Some((tag, true))) {
+        if !echtabgleich_faellig(z.echt_lesefenster, jetzt) {
             return;
         }
         let start = z.echt_lesefenster.is_none();
-        z.echt_lesefenster = Some((tag, abend));
+        z.echt_lesefenster = Some(jetzt);
         if self.echt_lesen_erlaubt() {
             let anlass = if start {
                 Anlass::Dienststart
@@ -2638,6 +2633,27 @@ fn zeitplan_faellig(z: &Zustand, tag: Datum, zeit: (u8, u8)) -> Option<Art> {
     Some(art)
 }
 
+/// Ein Start im jeweiligen Fenster zählt bereits als Abgleich. Nach dem
+/// Wochenende ist der Freitagsbeleg beim ersten Handelslauf zu alt.
+fn echtabgleich_faellig(letzter: Option<Zeitpunkt>, jetzt: Zeitpunkt) -> bool {
+    let Some(tag) = jetzt.frankfurt_tag() else {
+        return false;
+    };
+    let Some(letzter) = letzter else {
+        return true;
+    };
+    if !Boerse::Xetra.handelstag(tag) {
+        return false;
+    }
+    let Some(schluss) = Boerse::Xetra.schluss(tag) else {
+        return false;
+    };
+    if jetzt > schluss {
+        return letzter <= schluss;
+    }
+    Zeitpunkt::frankfurt(tag, 9, 20, 0).is_some_and(|beginn| letzter < beginn && beginn <= jetzt)
+}
+
 fn zeitplan_auftrag_erlaubt(z: &Zustand, art: Art, jetzt: Zeitpunkt) -> bool {
     if !z.zeitplan.an || z.erledigt_fehler.is_some() || z.zeitplan_fehler.is_some() {
         return false;
@@ -2655,6 +2671,32 @@ fn zeitplan_auftrag_erlaubt(z: &Zustand, art: Art, jetzt: Zeitpunkt) -> bool {
         | Art::IbkrEchtAbgleich => true,
         Art::Vorbereiten => vorbereitung_faellig(z, jetzt),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod lesefenster_tests {
+    use super::*;
+
+    #[test]
+    fn nach_dem_wochenende_einmal_vor_dem_handel_und_einmal_nach_schluss() -> Result<(), String> {
+        let zeit = |tag, h, m| {
+            Datum::neu(2026, 12, tag)
+                .and_then(|d| Zeitpunkt::frankfurt(d, h, m, 0))
+                .ok_or("Zeit")
+        };
+        let freitag = zeit(11, 18, 0)?;
+        let montag = zeit(14, 9, 20)?;
+        let abend = zeit(14, 18, 0)?;
+        assert!(echtabgleich_faellig(None, freitag));
+        assert!(!echtabgleich_faellig(Some(freitag), zeit(13, 10, 0)?));
+        assert!(!echtabgleich_faellig(Some(freitag), zeit(14, 9, 19)?));
+        assert!(echtabgleich_faellig(Some(freitag), montag));
+        assert!(!echtabgleich_faellig(Some(montag), zeit(14, 16, 0)?));
+        assert!(echtabgleich_faellig(Some(montag), abend));
+        assert!(!echtabgleich_faellig(Some(abend), zeit(14, 19, 0)?));
+        assert!(!echtabgleich_faellig(Some(abend), montag));
+        Ok(())
     }
 }
 

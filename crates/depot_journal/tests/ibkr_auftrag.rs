@@ -2899,3 +2899,103 @@ fn vor_pilot_belegte_alte_zustaende_bleiben_lesbar() -> Result<(), String> {
     assert!(fake.gesucht.is_empty());
     Ok(())
 }
+
+fn abnahmeprogramm(t: &Testfall) -> Result<(), String> {
+    let daten = t.wurzel.join("daten");
+    let name = BAUM.get(..16).ok_or("Standzeiger")?;
+    let programm = daten.join("programm").join(name).join(format!(
+        "{}{}",
+        depot_journal::programmbeleg::AUFTRAGSPROGRAMM,
+        std::env::consts::EXE_SUFFIX
+    ));
+    vorbedingung(fs::copy(vorbedingung(std::env::current_exe())?, &programm))?;
+    vorbedingung(fs::create_dir(t.wurzel.join("kodex")))?;
+    vorbedingung(fs::write(
+        t.wurzel.join("kodex/festschreibung.txt"),
+        "Grenzen\n",
+    ))?;
+    Ok(())
+}
+
+#[test]
+fn erstfreigabe_braucht_beide_proben_und_spaeteren_abschluss() -> Result<(), String> {
+    use depot_journal::{
+        bereich::Echt,
+        freigaben::{abnahme, erstfreigabe},
+        ibkr_auftrag::Papierschritt,
+        ibkr_kontobestaetigung::{Kontomerkmale, speichern},
+    };
+    let mut t = Testfall::mit_papierkonto()?;
+    let daten = t.wurzel.join("daten");
+    let tag = t.zeit.frankfurt_tag().ok_or("Tag")?;
+    let isin = vorbedingung(Isin::neu(LANGFRIST.etf_isin))?;
+    t.genehmigung = depot_regelwerk::papierprobe::genehmige_papierprobe(&isin, 5, KURS, 0)
+        .ok_or("EUNL-Probe")?;
+    speichern(
+        &t.papierbereich()?,
+        tag,
+        Kontomerkmale {
+            eur: true,
+            tiered: true,
+            aktien_etf_rechte: true,
+        },
+    )?;
+    let b = vorbedingung(Bereich::<Echt>::einrichten(&daten, "U12345"))?;
+    vorbedingung(b.setze_leseautomatik(true))?;
+    vorbedingung(b.belege_gatewaykontoart(t.zeit, Some("CASH")))?;
+    let pfad = b.daten().join("journal.txt");
+    vorbedingung(Journal::einrichten(&pfad))?;
+    let mut j = vorbedingung(Journal::oeffnen(&pfad))?;
+    vorbedingung(j.setze_topf(&vorbedingung(Topf::neu(TopfId::A, START))?))?;
+    let hash = depot_kern::abdruck::sha256_hex(b.konto().as_bytes());
+    vorbedingung(j.beobachte(tag, &format!("echt-start-v1;{hash};0")))?;
+    drop(j);
+    assert!(abnahme::journal_bereit(&b));
+    let commit = "a".repeat(40);
+    abnahme::vermerke(&b, t.zeit, Some((&commit, BAUM, 12, 17)))?;
+    abnahmeprogramm(&t)?;
+    assert_eq!(
+        t.oeffnen()?.stand().papierschritt(KONTO),
+        Some(Papierschritt::Storno)
+    );
+    assert!(abnahme::ziel(&t.wurzel, t.zeit).is_err());
+    let mut fake = t.broker();
+    let (zweite, zeit) = offene_fuellprobe(&t, &mut fake)?;
+    assert_eq!(
+        t.oeffnen()?.stand().papierschritt(KONTO),
+        Some(Papierschritt::Fuellung)
+    );
+    assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    fake.fuelloeffnung = Some((FUELL_ID, false));
+    let voll = t.ausfuehrung("F2.01", zweite.auftrag().stueck, 121, Some(Cent(50)))?;
+    fake.storno_antwort = Some(Ok(Some(Testfall::antwort_fuer(
+        &zweite,
+        FUELL_ID,
+        KontoStatus::Gefuellt,
+        vec![voll],
+    )?)));
+    assert_eq!(
+        vorbedingung(t.oeffnen()?.starte_fuellprobe(&mut fake, &zweite, zeit))?,
+        Z::Gefuellt
+    );
+    assert_eq!(fake.sendungen, 2);
+    assert_eq!(t.oeffnen()?.stand().papierschritt(KONTO), None);
+    assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    frischer_abgleich(&daten, &mut vorbedingung(Journal::oeffnen(&t.pfad))?)?;
+    let ziel = abnahme::ziel(&t.wurzel, zeit)?;
+    assert_eq!(ziel.commit, commit);
+    assert!(!erstfreigabe::pruefe_gespeichert(
+        &daten,
+        ziel.stand(),
+        zeit
+    ));
+    depot_journal::papierabgleich::dienststart(&daten, &"2".repeat(64))?;
+    assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    frischer_abgleich(&daten, &mut vorbedingung(Journal::oeffnen(&t.pfad))?)?;
+    assert_eq!(abnahme::ziel(&t.wurzel, zeit)?, ziel);
+    vorbedingung(b.setze_leseautomatik(false))?;
+    assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    vorbedingung(b.setze_leseautomatik(true))?;
+    assert_ne!(abnahme::ziel(&t.wurzel, zeit)?, ziel);
+    Ok(())
+}
