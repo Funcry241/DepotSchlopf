@@ -412,6 +412,50 @@ pub(crate) fn aktivitaetsfragment(d: &Dienst) -> String {
     aktivitaet_html(d, &anzeige, &ein)
 }
 
+fn papierlernen_html(html: &mut String, daten: &Path) {
+    html.push_str(
+        "<section><h3>Selbstlernen im Papierdepot</h3>\
+        <p>Je Quelle oder Kaufanlass lernt DepotSchlopf aus acht abgeschlossenen Käufen. \
+        Danach prüft es vorab, welche Käufe es auslassen würde. Erst wenn das in mindestens \
+        zehn von zwölf Gegenproben besser war und der Nettovorteil stabil bleibt, darf es \
+        einen Aktienkauf im lokalen Papierdepot auslassen. Fällt der Vorteil weg, gilt wieder \
+        die bisherige Strategie. Verkäufe und Echtgeld bleiben unverändert.</p>",
+    );
+    let belege =
+        Journal::pruefe_lesend_begrenzt(&daten.join("journal.txt"), JOURNAL_MAX, |stand| {
+            stand
+                .begruendungen()
+                .iter()
+                .rev()
+                .filter(|(tag, wer, _)| {
+                    wer == depot_lage::kandidatenschatten::selbstlernen::BELEG
+                        && stand.schlussbeleg(*tag).is_some()
+                })
+                .filter_map(|(tag, _, text)| Some((*tag, text.split_once(" · ")?.1.to_owned())))
+                .take(6)
+                .collect::<Vec<_>>()
+        });
+    match belege {
+        Err(_) => html.push_str("<p>Das Papierjournal ist gerade nicht lesbar.</p>"),
+        Ok(zeilen) if zeilen.is_empty() => html.push_str(
+            "<p>Bisherige Strategie. Noch kein abgeschlossener Papiertag mit Kaufvergleich.</p>",
+        ),
+        Ok(zeilen) => {
+            html.push_str("<h4>Letzte Kaufentscheidungen</h4><ul>");
+            for (tag, text) in zeilen {
+                let _ = write!(
+                    html,
+                    "<li><strong>{}</strong> · {}</li>",
+                    datum_text(tag),
+                    maskiere(&text)
+                );
+            }
+            html.push_str("</ul>");
+        }
+    }
+    html.push_str("</section>");
+}
+
 /// Lesende Detailseite. Sie löst keinen Vergleich aus und schreibt nichts.
 pub(crate) fn seite(
     d: &Dienst,
@@ -425,6 +469,7 @@ pub(crate) fn seite(
         "<section id=\"neuroschlopf-vergleich\"><h2>NeuroSchlopf · Belegvergleich</h2>\
         <p>Datenbasis: Papiergeld</p>",
     );
+    papierlernen_html(&mut html, &daten);
     html.push_str(&crate::lokale_ki::abschnitt(d, jetzt));
     modellansicht::html(&mut html, &daten, tag);
     let _ = write!(
@@ -1448,6 +1493,30 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn papierlernen_zeigt_nur_abgeschlossene_tage_und_maskiert_text() -> Result<(), String> {
+        let daten = Testdaten::neu()?;
+        let mut j = daten.journal()?;
+        let tag = Datum::neu(2026, 11, 24).ok_or("Tag")?;
+        let wer = depot_lage::kandidatenschatten::selbstlernen::BELEG;
+        j.begruende(tag, wer, "v1 1 · <Quelle> · Schattenvergleich")
+            .map_err(|e| format!("{e:?}"))?;
+        drop(j);
+        let mut html = String::new();
+        papierlernen_html(&mut html, &daten.0);
+        assert!(html.contains("Noch kein abgeschlossener Papiertag"));
+        assert!(!html.contains("Schattenvergleich"));
+        let mut j = daten.journal()?;
+        j.schliesse_ab(tag, depot_kern::Cent(100_000), &"a".repeat(64))
+            .map_err(|e| format!("{e:?}"))?;
+        drop(j);
+        html.clear();
+        papierlernen_html(&mut html, &daten.0);
+        assert!(html.contains("&lt;Quelle&gt; · Schattenvergleich"));
+        assert!(!html.contains("<Quelle>"));
+        Ok(())
     }
 
     #[test]
