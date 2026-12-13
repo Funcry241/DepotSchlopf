@@ -29,6 +29,8 @@ use std::{
     thread,
 };
 
+mod auftragslauf;
+
 const KONTO: &str = "U61723";
 
 fn hex(bytes: &[u8]) -> String {
@@ -189,8 +191,17 @@ impl Echtbroker for Testbroker {
         let abo = client
             .place_order(client.next_order_id(), kontrakt, order)
             .map_err(|_| Brokerausfall::KeineAntwort)?;
-        // Der Server nimmt genau einen Schreibaufruf entgegen und trennt die Verbindung.
-        let _ = abo.next_timeout(FRIST);
+        // Eine Bestätigung belegt den Eingang, keine Ausführung.
+        if let Some(Ok(ibapi::subscriptions::SubscriptionItem::Data(
+            ibapi::orders::PlaceOrder::OrderStatus(status),
+        ))) = abo.next_timeout(FRIST)
+            && status.order_id == i32::from(super::ORDER)
+            && status.client_id == super::CLIENT_ID
+            && status.perm_id == super::DAUERHAFTE_ORDER_ID
+            && status.status == ibapi::orders::OrderStatusKind::Submitted
+        {
+            return Ok(Sendeantwort::Gesendet);
+        }
         Err(Brokerausfall::KeineAntwort)
     }
 }
@@ -222,6 +233,10 @@ fn verkauf(
 }
 
 fn kauf(isin: &Isin, zeit: Zeitpunkt, topf: &Topf) -> io::Result<GenehmigterAuftrag> {
+    kauf_mit_kursen(isin, topf, &testkurse(isin, zeit)?)
+}
+
+fn kauf_mit_kursen(isin: &Isin, topf: &Topf, kurse: &Kurse) -> io::Result<GenehmigterAuftrag> {
     let universum = Universum::neu(vec![Instrument {
         isin: isin.clone(),
         name: "Testwert".into(),
@@ -242,7 +257,7 @@ fn kauf(isin: &Isin, zeit: Zeitpunkt, topf: &Topf) -> io::Result<GenehmigterAuft
             grenzen: &Grenzen::standard(),
             universum: &universum,
             topf,
-            kurse: &testkurse(isin, zeit)?,
+            kurse,
             vorschlag: Some(&vorschlag),
             halt: false,
             vor_valuta: &[],
@@ -447,8 +462,8 @@ fn pruefe_abbruch(
     );
     broker.client = Some(client);
     assert!(matches!(
-        echtversand::versuche(vor, broker, jetzt),
-        Err(Fehler::Unklar(_))
+        echtversand::auftragslauf(vor, broker, jetzt, |_,_,_|Err(Brokerausfall::KeineAntwort)),
+        Ok(echtversand::Ausgang::AbgleichOffen{nr,grund:Fehler::Unklar(_)}) if nr==vor.auftrag.auftrag().kennung.nr()
     ));
     let nachricht = netz.join().map_err(|_| io::Error::other("Testbroker"))??;
     let journal = Journal::oeffnen(pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;

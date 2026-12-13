@@ -1929,3 +1929,53 @@ fn neuroeingaben_erreichen_das_geschwaerzte_exportarchiv_vollstaendig() -> Resul
     assert!(antwort.windows(eintrag.len()).any(|w| w == eintrag));
     Ok(())
 }
+
+/// Ausschließlich die Test-Werkbank startet die lokale Auftragsprobe.
+/// Keine produktive CLI, kein konfigurierbares Konto und kein externer Port.
+#[test]
+fn dienst_verfolgt_isolierte_auftragsprobe_bis_zum_abschluss() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let starter: Starter = Box::new(|art, _| {
+        assert_eq!(art, Art::Simulation);
+        let mut cmd = Command::new(option_env!("CARGO").unwrap_or("cargo"));
+        cmd.current_dir(env!("CARGO_MANIFEST_DIR")).args([
+            "test",
+            "--offline",
+            "--locked",
+            "-p",
+            "depot_auftrag",
+            "--test",
+            "loopback",
+            "--",
+            "echt::",
+            "--nocapture",
+        ]);
+        cmd
+    });
+    let d = Arc::new(Dienst::neu(
+        wurzel.clone(),
+        TOKEN.into(),
+        starter,
+        leeres_lagebild(),
+    ));
+    let jetzt = donnerstag(12, 0)?;
+    d.einreihen(Art::Simulation, Anlass::Hand)?;
+    assert!(d.einreihen(Art::Simulation, Anlass::Hand).is_err());
+    let (nr, prozess) = some(d.schritt(jetzt), "Testprozess")?;
+    d.verfolge(nr, prozess, || donnerstag(12, 1).ok());
+    {
+        let z = d.sperre();
+        let lauf = z.verlauf.front().ok_or("Testlauf fehlt")?;
+        assert_eq!(lauf.nr, nr);
+        assert_eq!(lauf.erfolg, Some(true), "{:?}", lauf.protokoll);
+        assert!(
+            lauf.protokoll
+                .iter()
+                .any(|s| s.contains("Testbroker bestätigt beide Endstände")),
+            "{:?}",
+            lauf.protokoll
+        );
+    }
+    assert!(!wurzel.join("daten/echt").exists());
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}

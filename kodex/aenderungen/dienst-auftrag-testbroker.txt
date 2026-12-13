@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Genehmigte Aufträge einmal senden und lesend abgleichen, mit Dienst und isoliertem Testbroker bis zur Buchung prüfen
+pfade:
+crates/depot_auftrag/src/echtversand.rs
+crates/depot_auftrag/tests/echt/auftragslauf.rs
+crates/depot_auftrag/tests/echt/mod.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
