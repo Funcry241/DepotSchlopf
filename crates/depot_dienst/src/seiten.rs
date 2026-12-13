@@ -777,7 +777,7 @@ fn hauptabschnitt(hier: &str) -> &str {
         "/papier/" | "/echt" | "/echt/" => "/",
         "/papier/depot" | "/echt/depot" => "/depot",
         "/papier/gespraeche" | "/echt/gespraeche" => "/gespraeche",
-        "/papier/einrichtung" | "/echt/einrichtung" => "/einrichtung",
+        "/papier/einrichtung" | "/echt/einrichtung" | "/aufgaben" => "/einrichtung",
         pfad if pfad.starts_with("/neuroschlopf/") => "/neuroschlopf",
         pfad => pfad,
     }
@@ -795,13 +795,8 @@ fn hauptlinks(hier: &str, profil: Option<Betriebsprofil>) -> String {
         format!("<a href=\"{pfad}\"{aktuell}>{text}</a>")
     };
     format!(
-        "{}{}{}{}{}{}",
+        "{}{}{}{}{}",
         link("/", "/", "Live"),
-        link(
-            "/aufgaben",
-            "/aufgaben",
-            "Deine Aufgaben<span data-teil=\"/teil/aufgabenzahl\"></span>"
-        ),
         link("/depot", depot, "Depot"),
         link("/gespraeche", gespraeche, "KI-Gespräche"),
         link("/neuroschlopf", "/neuroschlopf", "NeuroSchlopf"),
@@ -3382,6 +3377,7 @@ pub(crate) fn gemeinsame_einrichtung(
 ) -> String {
     let mut s = String::from(
         "<section><h2>Gemeinsame Einrichtung</h2>\
+         <p><a class=\"aktion\" href=\"/aufgaben\">Deine Aufgaben<span data-teil=\"/teil/aufgabenzahl\"></span></a></p>\
          <p><a id=\"ibkr-papier\" href=\"/papier/einrichtung\">Papiergeld-Einstellungen</a> · \
          <a href=\"/echt/einrichtung\">Echtgeld einrichten</a></p>\
          <p><a id=\"journal\" href=\"/papier/einrichtung#journal\">Journal</a> · \

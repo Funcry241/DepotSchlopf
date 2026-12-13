@@ -122,7 +122,9 @@ fn anzahl(aufgaben: &[Aufgabe]) -> usize {
 
 fn karten(aufgaben: &[Aufgabe]) -> String {
     use StandDerAufgabe::{Erledigt, Jederzeit, Noetig};
-    let mut html = String::from("<section><h2>Deine Aufgaben</h2>");
+    let mut html = String::from(
+        "<section><p><a href=\"/einrichtung\">Zurück zur Einrichtung</a></p><h2>Deine Aufgaben</h2>",
+    );
     if anzahl(aufgaben) == 0 {
         html.push_str("<p>Du musst gerade nichts tun.</p>");
     }
