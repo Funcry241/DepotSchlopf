@@ -194,7 +194,7 @@ fn statuswiderspruch(
     })
 }
 
-fn orderlisten(client: &Client) -> Result<(Vec<Orders>, Vec<Orders>), &'static str> {
+pub(super) fn orderlisten(client: &Client) -> Result<(Vec<Orders>, Vec<Orders>), &'static str> {
     let offen = client
         .all_open_orders()
         .and_then(|sub| sub.collect_to_end_within(super::FRIST))

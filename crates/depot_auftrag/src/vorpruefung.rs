@@ -206,6 +206,49 @@ fn frisch(zeit: Zeitpunkt, gateway: Zeitpunkt) -> bool {
             .is_some_and(|alter| (0..=Grenzen::standard().kurs_hoechstalter_s()).contains(&alter))
 }
 
+pub(crate) fn echtkurse(
+    client: &Client,
+    details: &ContractDetails,
+) -> Result<(Kontrakt, Contract), Brokerausfall> {
+    let beginn = gateway_uhr(client)?;
+    let mut kon = details.contract.clone();
+    if !matches!(kon.primary_exchange.0.as_str(), "IBIS" | "IBIS2")
+        || !details.valid_exchanges.iter().any(|wert| wert == "SMART")
+        || !details.order_types.iter().any(|wert| wert == "LMT")
+        || details.agg_group < 0
+    {
+        return Err(DATEN);
+    }
+    in_broker_sitzung(details, beginn).ok_or(DATEN)?;
+    kon.exchange = "SMART".into();
+    if !super::versand::handelskontrakt(&kon) {
+        return Err(DATEN);
+    }
+    let k = verzoegerte_kurse(client, &kon)?;
+    let ende = gateway_uhr(client)?;
+    if ende < beginn || !frisch(k.handelszeit, ende) || !client.is_connected() {
+        return Err(DATEN);
+    }
+    in_broker_sitzung(details, ende).ok_or(DATEN)?;
+    in_broker_sitzung(details, k.handelszeit).ok_or(DATEN)?;
+    let beleg = Kontrakt {
+        id: u64::try_from(kon.contract_id).map_err(|_| DATEN)?,
+        isin: Isin::neu(LANGFRIST.etf_isin).map_err(|_| DATEN)?,
+        waehrung: kon.currency.0.clone(),
+        routing: LANGFRIST.routing.into(),
+        fortlaufender_handel: true,
+        letzter_kurs: k.letzter,
+        vortagesschluss: k.schluss,
+        geld: k.geld,
+        brief: k.brief,
+        abruf: k.handelszeit,
+    };
+    if !beleg.markt_passt(ende) {
+        return Err(DATEN);
+    }
+    Ok((beleg, kon))
+}
+
 pub(crate) fn vorpruefen(
     client: &Client,
     papier: &Bereich<Papier>,

@@ -1,0 +1,16 @@
+klasse: Funktion
+zweck: EUNL anhand von Bestand und Deckung entscheiden und genau einmal über das zugeordnete Cash-Konto senden und abgleichen
+pfade:
+crates/depot_auftrag/src/echtbroker.rs
+crates/depot_auftrag/src/lib.rs
+crates/depot_auftrag/src/versand.rs
+crates/depot_auftrag/src/vorpruefung.rs
+crates/depot_journal/src/bereich.rs
+crates/depot_journal/src/echtversand.rs
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/src/ibkr_auftrag/beleg/echt.rs
+crates/depot_regelwerk/src/langfrist.rs
+crates/depot_regelwerk/src/lib.rs
+crates/depot_sammler/src/ibkr/echtabgleich.rs
+crates/depot_sammler/src/ibkr/echtabgleich/handel.rs
+crates/depot_sammler/src/ibkr/pilotstand.rs
