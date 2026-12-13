@@ -3,7 +3,8 @@
 //! Modellpreise mit Spread, je Seite die Gebührenobergrenze. Nur unveränderte
 //! Bestände ohne Kapitalmaßnahmen oder externe Geldbewegungen vergleichen.
 use depot_kern::{
-    Boerse, Cent, Datum, Grenzen, Isin, Kurse, Rundung, Zeitpunkt, messlatte::ibkr::LANGFRIST,
+    Boerse, Cent, Datum, Grenzen, Isin, Kurse, Rundung, Zeitpunkt,
+    messlatte::ibkr::PAPIER_LANGFRIST as LANGFRIST,
 };
 use std::collections::BTreeMap;
 

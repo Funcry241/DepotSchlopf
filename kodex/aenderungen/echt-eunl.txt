@@ -1,0 +1,14 @@
+klasse: FestschreibungAenderung
+zweck: D14 und D15 für Echtgeld auf EUNL begrenzen und das Papierprofil erhalten
+pfade:
+crates/depot_auftrag/src/echtversand.rs
+crates/depot_auftrag/tests/echt/auftragslauf.rs
+crates/depot_auftrag/tests/echt/mod.rs
+crates/depot_kern/src/messlatte.rs
+crates/depot_regelwerk/src/lib.rs
+crates/depot_regelwerk/src/papierprobe.rs
+crates/depot_sammler/src/ibkr/abgleich.rs
+crates/depot_sim/src/papiertag/replay.rs
+crates/depot_sim/src/papierzwilling.rs
+kodex/festschreibung.txt
+kodex/freigaben/echt-eunl.txt

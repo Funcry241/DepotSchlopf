@@ -118,7 +118,7 @@ pub mod ibkr {
         pub tarif: &'static str,
         pub routing: &'static str,
         pub etf_isin: &'static str,
-        pub aktien_isins: [&'static str; 10],
+        pub aktien_isins: &'static [&'static str],
         pub positionen_max: u8,
         pub etf_anteil_max_bp: u16,
         pub aktienanteil_max_bp: u16,
@@ -143,7 +143,7 @@ pub mod ibkr {
         pub echtgeldkriterien: Echtgeldkriterien,
     }
 
-    pub const LANGFRIST: Profil = Profil {
+    pub const PAPIER_LANGFRIST: Profil = Profil {
         startkapital: Cent(100_000),
         langfrist: Cent(100_000),
         sicher: Cent(0),
@@ -157,7 +157,7 @@ pub mod ibkr {
         routing: "SmartRouting",
         etf_isin: "IE00B4L5Y983", // EUNL
         // Feste Liste aus #357. Änderungen an der allgemeinen Beobachtungsliste wirken hier nicht mit.
-        aktien_isins: [
+        aktien_isins: &[
             "DE0007164600", // SAP
             "DE0007236101", // Siemens
             "DE0008404005", // Allianz
@@ -205,7 +205,7 @@ pub mod ibkr {
             estr_daneben_berichten: true,
         },
         echtgeldkriterien: Echtgeldkriterien {
-            papiermonate_min_nach_technischer_abnahme: 3,
+            papiermonate_min_nach_technischer_abnahme: 0,
             regelverletzungen_max: 0,
             mehrkosten_max_bp: 2_000,
             abgleiche_muessen_stimmen: true,
@@ -213,6 +213,16 @@ pub mod ibkr {
             separate_echtgeldfreigabe: true,
             aufstockung_nach_echtmonaten_min: 12,
         },
+    };
+
+    /// D14/D15. Die zehn Vergleichswerte bleiben ausschließlich im Papierprofil.
+    pub const LANGFRIST: Profil = Profil {
+        aktien_isins: &[],
+        aktienanteil_max_bp: 0,
+        etf_anteil_max_bp: 9_700,
+        positionen_max: 1,
+        erstkauforders_max: 1,
+        ..PAPIER_LANGFRIST
     };
 }
 
@@ -224,9 +234,9 @@ mod tests {
     fn ibkr_positivliste_deckt_nur_die_freigegebenen_xetra_werte_ab() -> Result<(), String> {
         use crate::{Boerse, Isin, liste};
 
-        let profil = ibkr::LANGFRIST;
+        let profil = ibkr::PAPIER_LANGFRIST;
         let liste = liste::beobachtungsliste()?;
-        let aktien: std::collections::BTreeSet<_> = profil.aktien_isins.into_iter().collect();
+        let aktien: std::collections::BTreeSet<_> = profil.aktien_isins.iter().copied().collect();
         assert_eq!(aktien.len(), profil.aktien_isins.len());
         for isin in aktien {
             assert!(!liste::ETF_ISIN.contains(&isin));

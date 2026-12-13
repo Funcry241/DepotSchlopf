@@ -276,7 +276,7 @@ fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() ->
     let bereich = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(io::Error::other)?;
     let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| io::Error::other("Zeit"))?;
     let frist = Zeitpunkt::lies("2026-11-02T10:00:15Z").ok_or_else(|| io::Error::other("Frist"))?;
-    let isin = Isin::neu("DE0007164600").map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let isin = Isin::neu("IE00B4L5Y983").map_err(|e| io::Error::other(format!("{e:?}")))?;
     let mut topf =
         Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| io::Error::other(format!("{e:?}")))?;
     let starttopf = topf.clone();
@@ -748,7 +748,7 @@ fn zweiter_abruf_mit_fuenfzig_euro_weniger_stoppt_kauf() -> io::Result<()> {
     let bereich = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(io::Error::other)?;
     let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| io::Error::other("Zeit"))?;
     let frist = Zeitpunkt::lies("2026-11-02T10:00:15Z").ok_or_else(|| io::Error::other("Frist"))?;
-    let isin = Isin::neu("DE0007164600").map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let isin = Isin::neu("IE00B4L5Y983").map_err(|e| io::Error::other(format!("{e:?}")))?;
     let topf =
         Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| io::Error::other(format!("{e:?}")))?;
     let auftrag = kauf(&isin, zeit, &topf)?;
