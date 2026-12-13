@@ -357,6 +357,20 @@ fn positionen_lesen(
     Ok(positionen)
 }
 
+/// Entwürfe und reine Kostenabfragen sind keine Versandbelege.
+/// Der Versandmodus allein bestätigt weder Identität noch Ausführung.
+fn versandmodus_passt(order: &ibapi::orders::Order) -> bool {
+    order.transmit && !order.what_if
+}
+
+fn orderrichtung(aktion: Action) -> Result<&'static str, &'static str> {
+    match aktion {
+        Action::Buy => Ok("Kauf"),
+        Action::Sell => Ok("Verkauf"),
+        _ => Err("Gateway meldet eine unzulässige Orderrichtung."),
+    }
+}
+
 fn orders_lesen(
     client: &Client,
     konto: &str,
@@ -383,11 +397,10 @@ fn orders_lesen(
         {
             return Err("Offene Order ohne eindeutige Zuordnung zum EUR-Konto.");
         }
-        let richtung = match o.order.action {
-            Action::Buy => "Kauf",
-            Action::Sell => "Verkauf",
-            _ => return Err("Gateway meldet eine unzulässige Orderrichtung."),
-        };
+        if !versandmodus_passt(&o.order) {
+            return Err("Offene Order ist ein Entwurf oder eine Simulation.");
+        }
+        let richtung = orderrichtung(o.order.action)?;
         orders.push(OffeneOrder {
             dauerhafte_id: o.order.perm_id,
             referenz: o.order.order_ref,

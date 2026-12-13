@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Simulierte und zurückgehaltene Ordermeldungen bei Papier- und Echtabgleich abweisen und die Richtung der offenen Order mit dem Echo abgleichen
+pfade:
+crates/depot_auftrag/src/echtversand.rs
+crates/depot_auftrag/src/versand.rs
+crates/depot_auftrag/tests/echt/mod.rs
+crates/depot_sammler/src/ibkr.rs
+crates/depot_sammler/src/ibkr/echtabgleich/handel.rs
+crates/depot_sammler/src/ibkr/pilotstand.rs

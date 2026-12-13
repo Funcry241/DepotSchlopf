@@ -121,6 +121,7 @@ fn status(
                 continue;
             }
             if !referenz_passt
+                || !super::versandmodus_passt(order)
                 || order.account != konto
                 || id.is_none()
                 || abfrage.broker_id.is_some_and(|soll| id != Some(soll))
@@ -786,6 +787,18 @@ mod tests {
         assert!(status(&abfrage, KONTO, &offen, &abgeschlossen, None).is_err());
         assert!(status(&abfrage, KONTO, &[], &[], None).is_err());
         assert!(status(&abfrage, KONTO, &abgeschlossen, &[], None).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn keine_papierprobe_aus_simulation_oder_entwurf() -> Result<(), &'static str> {
+        let a = abfrage()?;
+        for (transmit, what_if) in [(true, true), (false, false)] {
+            let mut o = order(KONTO, REFERENZ, OrderStatusKind::Cancelled);
+            o.order.transmit = transmit;
+            o.order.what_if = what_if;
+            assert!(status(&a, KONTO, &[], &[Orders::OrderData(o)], None).is_err());
+        }
         Ok(())
     }
 

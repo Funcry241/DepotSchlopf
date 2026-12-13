@@ -604,6 +604,18 @@ fn pruefe_abgleich(vor: Vorbereitung<'_>, nr: u64, broker: &Testbroker) -> io::R
     let mut falsch = echo.clone();
     falsch.order.account.push('1');
     assert!(abgleich(None, &[falsch]).is_err());
+    let mut simulation = echo.clone();
+    simulation.order.what_if = true;
+    assert!(matches!(
+        abgleich(Some(4711), &[simulation]),
+        Err(Fehler::Unklar(_))
+    ));
+    let mut entwurf = echo.clone();
+    entwurf.order.transmit = false;
+    assert!(matches!(
+        abgleich(Some(4711), &[entwurf]),
+        Err(Fehler::Unklar(_))
+    ));
     let mut neu = echo.clone();
     neu.order_id = 908;
     neu.order.client_id = 116;
