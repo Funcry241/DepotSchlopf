@@ -731,6 +731,7 @@ fn main() -> ExitCode {
         ["termine"] => termine(&wurzel, &journal),
         ["estr-index"] => estr_index(),
         ["nachrichten"] => nachrichten(&wurzel, &journal),
+        ["ibkr", "echt", "abgleichen"] => ibkr::echtabgleich::ausfuehren(&wurzel),
         ["ibkr", "echt", "prüfen" | "pruefen"] => ibkr::identitaet::ausfuehren(&wurzel),
         ["ibkr", "papier"] => ibkr::zeige_papier(&wurzel),
         ["ibkr", "papier", "prüfen" | "pruefen"] => ibkr::pruefe_papier(&wurzel),

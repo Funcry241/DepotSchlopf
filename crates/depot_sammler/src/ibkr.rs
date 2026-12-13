@@ -3,6 +3,7 @@
 pub mod abgleich;
 mod ausfuehrungen;
 mod diagnose;
+pub mod echtabgleich;
 pub mod identitaet;
 pub mod kursprobe;
 mod pilotbelege;
@@ -341,7 +342,7 @@ fn positionen_lesen(
                     || p.contract.currency.0 != "EUR"
                     || p.contract.contract_id <= 0
                 {
-                    return Err("Position ohne eindeutige Zuordnung zum EUR-Papierkonto.");
+                    return Err("Position ohne eindeutige Zuordnung zum EUR-Konto.");
                 }
                 let anzahl = stueck(p.position)?;
                 if anzahl != 0 && positionen.insert(p.contract.contract_id, anzahl).is_some() {
@@ -380,7 +381,7 @@ fn orders_lesen(
             || o.order.perm_id <= 0
             || !ids.insert(o.order.perm_id)
         {
-            return Err("Offene Order ohne eindeutige Zuordnung zum EUR-Papierkonto.");
+            return Err("Offene Order ohne eindeutige Zuordnung zum EUR-Konto.");
         }
         let richtung = match o.order.action {
             Action::Buy => "Kauf",

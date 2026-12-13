@@ -165,3 +165,33 @@ impl Bereich<Echt> {
         Ok(())
     }
 }
+
+impl Bereich<Echt> {
+    /// Nur ein lesender Abruf, getrennt von jeder Handelsfreigabe.
+    pub fn leseautomatik(&self) -> Result<bool, BereichFehler> {
+        let Some(text) = lies(&self.daten.join("leseabgleich.txt"))? else {
+            return Ok(false);
+        };
+        if Self::laden(&self.basis)?.as_ref() != Some(self) {
+            return Err(BereichFehler::Kontobeleg);
+        }
+        match text.strip_suffix('\n').and_then(|s| s.split_once(';')) {
+            Some((konto, "an")) if konto == self.konto() => Ok(true),
+            Some((konto, "aus")) if konto == self.konto() => Ok(false),
+            _ => Err(BereichFehler::Kontobeleg),
+        }
+    }
+
+    pub fn setze_leseautomatik(&self, an: bool) -> Result<(), BereichFehler> {
+        let _sperre = einrichtung_sperren(&self.daten)?;
+        if Self::laden(&self.basis)?.as_ref() != Some(self) {
+            return Err(BereichFehler::Kontobeleg);
+        }
+        let wert = if an { "an" } else { "aus" };
+        schreibe_atomar(
+            &self.daten.join("leseabgleich.txt"),
+            format!("{};{wert}\n", self.konto()).as_bytes(),
+        )
+        .map_err(|_| BereichFehler::Kontobeleg)
+    }
+}
