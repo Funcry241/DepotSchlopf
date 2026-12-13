@@ -1,0 +1,6 @@
+klasse: KodexAenderung
+zweck: Nur im Echtgeldadapter drei lesende Sammlerfunktionen für Kontrakt, Deckung und Orderbeleg zulassen
+pfade:
+crates/depot_kodex/src/quellscan.rs
+kodex/festschreibung.txt
+kodex/freigaben/ibkr-echt-lesewege.txt

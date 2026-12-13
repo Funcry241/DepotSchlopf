@@ -673,10 +673,21 @@ fn pruefe_pfade(krate: &str, anzeige: &str, t: &[Token], importe: &[rust::Import
                 continue;
             }
             let sammler = auftragsstelle && rust::beginnt_mit(p, &["depot_sammler"]);
+            let echtleser = anzeige.strip_prefix("crates/").unwrap_or(anzeige)
+                == "depot_auftrag/src/echtbroker.rs"
+                && matches!(
+                    p.iter().map(String::as_str).collect::<Vec<_>>().as_slice(),
+                    [
+                        "depot_sammler",
+                        "ibkr",
+                        "echtabgleich",
+                        "handelssaldo" | "orderstand" | "eunl_kontrakt"
+                    ]
+                );
             let netz = (!lokal && rust::enthaelt(p, &["std", "net"]))
                 || p.first().is_some_and(|s| NETZ_CRATES.contains(&s.as_str()))
                 || (auftragsstelle && rust::enthaelt(p, &["std", "os", "unix", "net"]))
-                || (sammler && !papier_sammler_pfad(p));
+                || (sammler && !papier_sammler_pfad(p) && !echtleser);
             if netz && gemeldet.insert(format!("netz {}", p.join("::"))) {
                 fehler.push(format!(
                     "{anzeige}: Netzzugang {} ohne Erlaubnis",
@@ -1226,6 +1237,23 @@ mod papier_netz_tests {
             assert!(!pruefe_netz_abhaengigkeiten(AUFTRAGS_CRATE, &manifest, None).is_empty());
         }
         Ok(())
+    }
+
+    #[test]
+    fn echtbroker_nur_drei_lesewege_und_kein_client_aufbau() {
+        let adapter = "depot_auftrag/src/echtbroker.rs";
+        for name in ["handelssaldo", "orderstand", "eunl_kontrakt"] {
+            let code = format!("use depot_sammler::ibkr::echtabgleich::{name};");
+            assert!(pruefe_datei(AUFTRAGS_CRATE, true, adapter, &code).is_empty());
+            assert!(!pruefe_datei(AUFTRAGS_CRATE, true, PAPIER_VERSAND, &code).is_empty());
+        }
+        for code in [
+            "use depot_sammler::ibkr::echtabgleich::*;",
+            "use depot_sammler::ibkr::echtabgleich::senden as lesen;",
+            "use ibapi::Client; fn f(){ Client::builder(); }",
+        ] {
+            assert!(!pruefe_datei(AUFTRAGS_CRATE, true, adapter, code).is_empty());
+        }
     }
 
     #[test]
