@@ -144,3 +144,11 @@ Die lokale Papierstrategie prüft bei jedem geeigneten Aktienerstkauf, ob sie de
 3. **Rückfall.** Solange sämtliche Bedingungen gelten, darf der nächste passende Kauf ausbleiben. Die Prüfung umfasst auch die Folgen der ausgelassenen Käufe. Unter den zwölf Fällen muss weiterhin mindestens eine Gegenprobe mit tatsächlich ausgeführtem Kauf liegen, deren Fenster höchstens 90 Kalendertage zurückliegt. Verliert der Vergleich seinen Vorsprung, gilt beim nächsten Kauf automatisch die bisherige Strategie.
 
 Die Zahlen sind feste Entscheidungshürden für ein Papierexperiment. Die Summe der Basispunkte beschreibt Einzelentscheidungen. Die Prüfung bildet weder eine vollständige alternative Depotentwicklung mit Wiederanlage noch einen Nachweis künftiger Gewinne ab. Unter NeuroSchlopf erscheinen die letzten Vergleiche abgeschlossener Papiertage.
+
+### Wirtschaftliche Bilanz des Papierlernens
+
+NeuroSchlopf zeigt alle abgeschlossenen Papiertage seit Beginn. Der Prüfbericht im Analyseexport berücksichtigt die Entscheidungen im gewählten Zeitraum. Für beide gilt der Wissensstichtag des letzten abgeschlossenen Papiertags im jeweiligen Zeitraum. Dessen neue Entscheidungen sind noch offen. Spätere Kurse dürfen einen älteren Bericht nicht verbessern.
+
+Zwei getrennte Zeilen zeigen tatsächlich ausgelassene Käufe und im Voraus angekündigte Gegenproben mit regulärem Papierkauf. Die anfänglichen Trainingskäufe zählen in keiner der beiden Zeilen. Die Bilanz verwendet dieselben Einstiegslimits, Ausstiege, Spannen, Gebühren und Vergleichsregeln wie die Lernentscheidung. Sie addiert die vermiedenen Verluste und zieht die entgangenen Gewinne ab. Offene Fälle und verfehlte Einstiege stehen gesondert. Fehlt bei fälligen Vergleichen ein Beleg, bleibt die betroffene Summe offen. Doppelte Auftragsnummern oder abweichende Regelstände verhindern die Berechnung.
+
+Als Belastungsprobe fasst die Anzeige überlappende Bewertungsfenster auch über Quellen und Töpfe hinweg zu zusammenhängenden Zeiträumen zusammen. Bei mindestens zwei solchen Zeiträumen zeigt sie den Saldo ohne den besten Zeitraum. So wird sichtbar, wenn eine einzelne Marktphase das Vorzeichen bestimmt. Daraus folgen keine statistische Sicherheit, keine Aussage zum Gesamtdepot und keine Änderung der Handelsfreigaben.

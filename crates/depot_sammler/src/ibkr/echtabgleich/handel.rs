@@ -94,6 +94,7 @@ pub fn handelssaldo(
     b: &Bereich<Echt>,
     stand: &Stand,
     id: i32,
+    nach_ablehnung: bool,
 ) -> Result<(Kontoauszug, Cent), &'static str> {
     let (ist, fuellungen, ende) = lese(client, daten, b)?;
     vergleiche(
@@ -104,6 +105,14 @@ pub fn handelssaldo(
         ende.frankfurt_tag().ok_or(DATEN)?,
     )
     .map_err(|_| DATEN)?;
+    if nach_ablehnung {
+        // Nur ein Versandfenster am Tag. Auch fremde oder nicht zuordenbare
+        // Echos schließen die automatische Entwarnung aus.
+        let (offen, erledigt) = pilotstand::orderlisten(client)?;
+        if !fuellungen.is_empty() || !offen.is_empty() || !erledigt.is_empty() {
+            return Err(DATEN);
+        }
+    }
     let reserve = stand.echte_reserve(b.konto())?.ok_or(DATEN)?;
     let frei = ist
         .salden

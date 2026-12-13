@@ -423,7 +423,7 @@ fn papierlernen_html(html: &mut String, daten: &Path) {
     );
     let belege =
         Journal::pruefe_lesend_begrenzt(&daten.join("journal.txt"), JOURNAL_MAX, |stand| {
-            stand
+            let zeilen = stand
                 .begruendungen()
                 .iter()
                 .rev()
@@ -433,14 +433,26 @@ fn papierlernen_html(html: &mut String, daten: &Path) {
                 })
                 .filter_map(|(tag, _, text)| Some((*tag, text.split_once(" · ")?.1.to_owned())))
                 .take(6)
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            let tage = stand.tagesschluesse();
+            let bilanz = tage
+                .first()
+                .zip(tage.last())
+                .map_or_else(Vec::new, |((von, _), (bis, _))| {
+                    depot_lage::lernbilanz::zeilen(stand, *von, *bis)
+                });
+            (zeilen, bilanz)
         });
     match belege {
         Err(_) => html.push_str("<p>Das Papierjournal ist gerade nicht lesbar.</p>"),
-        Ok(zeilen) if zeilen.is_empty() => html.push_str(
+        Ok((zeilen, bilanz)) if zeilen.is_empty() && bilanz.is_empty() => html.push_str(
             "<p>Bisherige Strategie. Noch kein abgeschlossener Papiertag mit Kaufvergleich.</p>",
         ),
-        Ok(zeilen) => {
+        Ok((zeilen, bilanz)) => {
+            html.push_str("<h4>Was hat das Auslassen seit Beginn gebracht?</h4>");
+            for zeile in bilanz {
+                let _ = write!(html, "<p>{}</p>", maskiere(&zeile));
+            }
             html.push_str("<h4>Letzte Kaufentscheidungen</h4><ul>");
             for (tag, text) in zeilen {
                 let _ = write!(
@@ -1514,6 +1526,7 @@ mod tests {
         drop(j);
         html.clear();
         papierlernen_html(&mut html, &daten.0);
+        assert!(html.contains("nicht eindeutig berechenbar"));
         assert!(html.contains("&lt;Quelle&gt; · Schattenvergleich"));
         assert!(!html.contains("<Quelle>"));
         Ok(())

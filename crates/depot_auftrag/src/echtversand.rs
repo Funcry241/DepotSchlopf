@@ -11,7 +11,38 @@ use depot_journal::konto::Brokerdeckung;
 use depot_journal::{Journal, JournalFehler, Kontoauszug};
 use depot_kern::{Cent, Grenzen, Preis, TopfId, Zeitpunkt};
 use depot_regelwerk::GenehmigterAuftrag;
-use ibapi::orders::Order;
+use ibapi::Client;
+use ibapi::client::blocking::Subscription;
+use ibapi::orders::{Order, OrderOutcome, OrderUpdate};
+use ibapi::subscriptions::SubscriptionItem;
+
+/// Nur nach einem Fehler des einzelnen Auftragsabos aufrufen. ibapi 5.3 liefert
+/// 201 dort als Fehler. Der vor dem Senden angemeldete Strom zeigt auch
+/// widersprechende Ereignisse. Beide Sichten stammen aus derselben Meldung.
+/// Erst die unabhängige Gegenprobe beim Broker schließt einen Auftrag aus.
+pub fn pruefe_ablehnung(
+    client: &Client,
+    id: i32,
+    meldungen: &Subscription<OrderUpdate>,
+    rest: std::time::Duration,
+    gegenprobe: impl FnOnce() -> Result<(), Brokerausfall>,
+) -> Result<(), Brokerausfall> {
+    if id <= 0
+        || !client.is_connected()
+        || !matches!(meldungen.try_next(), Some(Ok(SubscriptionItem::Notice(n)))
+            if n.request_id == Some(id) && n.code == 201)
+        || !matches!(client.wait_for_fill(id, rest), Ok(OrderOutcome::Rejected(n))
+            if n.request_id == Some(id) && n.code == 201)
+        || meldungen.try_next().is_some()
+    {
+        return Err(Brokerausfall::Unvollstaendig);
+    }
+    gegenprobe()?;
+    if meldungen.try_next().is_some() || !client.is_connected() {
+        return Err(Brokerausfall::KeineAntwort);
+    }
+    Ok(())
+}
 
 #[derive(Debug)]
 pub enum Fehler {

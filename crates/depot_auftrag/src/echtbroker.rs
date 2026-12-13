@@ -78,13 +78,18 @@ impl Sitzung<'_> {
         Ok(beleg)
     }
 
-    fn saldo(&self, kon: &Contract) -> Result<(Kontoauszug, Cent), Brokerausfall> {
+    fn saldo(
+        &self,
+        kon: &Contract,
+        nach_ablehnung: bool,
+    ) -> Result<(Kontoauszug, Cent), Brokerausfall> {
         let wert = handelssaldo(
             &self.client,
             self.daten,
             self.bereich,
             &self.stand,
             kon.contract_id,
+            nach_ablehnung,
         )
         .map_err(|_| DATEN)?;
         self.gesund()?;
@@ -147,7 +152,7 @@ impl Echtbroker for Sender<'_> {
         if b != self.sitzung.bereich || daten != self.sitzung.daten {
             return Err(DATEN);
         }
-        let (neu, frei) = self.sitzung.saldo(&self.kontrakt)?;
+        let (neu, frei) = self.sitzung.saldo(&self.kontrakt, false)?;
         if neu.bargeld != self.auszug.bargeld
             || neu.bestand != self.auszug.bestand
             || frei < self.frei
@@ -174,14 +179,28 @@ impl Echtbroker for Sender<'_> {
             return Err(DATEN);
         }
         self.versucht = true;
-        self.sitzung.broker_id = Some(versand::echt_senden(
-            &self.sitzung.client,
-            k,
-            order,
-            schutz,
-        )?);
+        let antwort = versand::echt_senden(&self.sitzung.client, k, order, schutz, || {
+            let (neu, frei) = self.sitzung.saldo(k, true)?;
+            if neu.bargeld != self.auszug.bargeld
+                || neu.bestand != self.auszug.bestand
+                || frei != self.frei
+            {
+                return Err(DATEN);
+            }
+            Ok(())
+        })?;
         self.sitzung.gesund()?;
-        Ok(Sendeantwort::Gesendet)
+        match antwort {
+            versand::Platzierung::Angenommen(id) => {
+                self.sitzung.broker_id = Some(id);
+                Ok(Sendeantwort::Gesendet)
+            }
+            versand::Platzierung::Abgelehnt => Ok(Sendeantwort::EndgueltigAbgelehnt {
+                konto: order.account.clone(),
+                referenz: order.order_ref.clone(),
+                code: 201,
+            }),
+        }
     }
 }
 
@@ -298,7 +317,7 @@ pub fn lauf(
     let details = eunl_kontrakt(&sitzung.client, daten, &b).map_err(|_| STOP)?;
     let (markt, kontrakt) = vorpruefung::echtkurse(&sitzung.client, &details)
         .map_err(|_| "Kein hinreichend frischer EUNL-Kurs im Xetra-Handel.")?;
-    let (auszug, frei) = sitzung.saldo(&kontrakt).map_err(|_| STOP)?;
+    let (auszug, frei) = sitzung.saldo(&kontrakt, false).map_err(|_| STOP)?;
     let mut sender = Sender {
         sitzung,
         beleg,
@@ -335,6 +354,9 @@ pub fn lauf(
     }) {
         Ok(Ausgang::Abgeglichen(z)) if !z.offen() => Ok("EUNL-Auftrag abgeglichen."),
         Ok(_) | Err(Fehler::Unklar(_)) => Err(OFFEN),
+        Err(Fehler::Abgelehnt(201)) => Err(
+            "IBKR hat den Auftrag abgelehnt (201). Keine Ausführung. Das Tagesfenster bleibt verbraucht.",
+        ),
         Err(_) => Err("Keine Ausführung bestätigt. Journal und Freigaben prüfen."),
     }
 }

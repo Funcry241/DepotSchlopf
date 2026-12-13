@@ -29,6 +29,7 @@ use std::{
     thread,
 };
 
+mod ablehnung;
 mod auftragslauf;
 
 const KONTO: &str = "U61723";
@@ -416,7 +417,23 @@ fn pruefe_zweite_deckung(
         !depot_journal::bereichshalt::ist_bereichshalt(vor.daten, bereich.daten())
             .map_err(io::Error::other)?
     );
-    Ok(reject.auftrag().kennung.nr())
+    let journal = Journal::oeffnen(&bereich.daten().join("journal.txt"))
+        .map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let nr = reject.auftrag().kennung.nr();
+    assert_eq!(
+        journal
+            .stand()
+            .auftrag(nr)
+            .map(|a| (a.zustand, a.offen_stueck(), a.versand)),
+        Some((AuftragsZustand::Verworfen, 0, None))
+    );
+    assert!(
+        !journal.stand().echtfenster_frei(
+            zeit.frankfurt_tag()
+                .ok_or_else(|| io::Error::other("Tag"))?
+        )
+    );
+    Ok(nr)
 }
 
 fn pruefe_nicht_gesendet(
