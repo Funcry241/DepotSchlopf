@@ -115,7 +115,18 @@ fn lies_feld<T: FromStr>(text: &str) -> Result<Option<T>, T::Err> {
     }
 }
 
-fn lies_plan(ziel: &str, tage: &str) -> Result<Option<Ausstiegsplan>, ()> {
+pub(crate) fn plan_text(plan: Option<Ausstiegsplan>) -> String {
+    let Some(plan) = plan else {
+        return "- -".into();
+    };
+    let ziel = match plan.kursziel {
+        Kursziel::Absolut(Cent(cent)) => cent.to_string(),
+        Kursziel::GewinnBp(bp) => format!("+{bp}"),
+    };
+    format!("{ziel} {}", plan.handelstage)
+}
+
+pub(crate) fn lies_plan(ziel: &str, tage: &str) -> Result<Option<Ausstiegsplan>, ()> {
     if ziel == "-" && tage == "-" {
         return Ok(None);
     }
@@ -159,22 +170,15 @@ impl Kandidat {
             (Some(lauf), Some(_)) => format!("v3 {lauf}"),
         };
         let topf = topf_text(self.topf);
-        let ziel = self.plan.map_or_else(
-            || "-".into(),
-            |plan| match plan.kursziel {
-                Kursziel::Absolut(Cent(cent)) => cent.to_string(),
-                Kursziel::GewinnBp(bp) => format!("+{bp}"),
-            },
-        );
+        let plan = plan_text(self.plan);
         let basis = format!(
-            "{version} {topf} {} {} {} {} {} {} {ziel} {} {}",
+            "{version} {topf} {} {} {} {} {} {} {plan} {}",
             self.phase,
             self.isin,
             self.ziel_bp,
             feld(self.stueck),
             feld(self.limit.map(|c| c.0)),
             feld(self.stopp_bp),
-            feld(self.plan.map(|p| p.handelstage)),
             feld(self.bereit_ab.map(Zeitpunkt::sekunden))
         );
         match (self.lauf, self.kaufkalkulation) {
@@ -332,12 +336,20 @@ fn kaufquelle(
     let [nummer] = vorschlag.belege.get(&k.isin)?.as_slice() else {
         return None;
     };
+    belegquelle(stand, z.tag, *nummer, k.bereit_ab?, stand.nachrichten()).map(str::to_owned)
+}
+
+pub(crate) fn belegquelle<'a>(
+    stand: &Stand,
+    tag: &crate::Tag,
+    nummer: usize,
+    zeit: Zeitpunkt,
+    nachrichten: &'a [depot_journal::NachrichtBeleg],
+) -> Option<&'a str> {
     let index = nummer.checked_sub(1)?;
-    let frage = z.tag.ereignisse.get(index)?;
-    crate::belegrang::journalnummer(stand, z.tag.datum, index, frage)?;
-    let zeit = k.bereit_ab?;
-    let mut quellen = stand
-        .nachrichten()
+    let frage = tag.ereignisse.get(index)?;
+    crate::belegrang::journalnummer(stand, tag.datum, index, frage)?;
+    let mut quellen = nachrichten
         .iter()
         .rev()
         .filter(|n| n.abruf() <= zeit)
@@ -348,9 +360,7 @@ fn kaufquelle(
         .filter(|n| crate::papiertag::nachricht_text(n).as_ref() == Some(frage))
         .map(depot_journal::NachrichtBeleg::quelle);
     let quelle = quellen.next()?;
-    quellen
-        .all(|weitere| weitere == quelle)
-        .then(|| quelle.to_owned())
+    quellen.all(|weitere| weitere == quelle).then_some(quelle)
 }
 
 pub(crate) fn belege_erstmeinung(

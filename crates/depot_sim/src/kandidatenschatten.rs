@@ -9,6 +9,7 @@ use depot_kern::{Boerse, Cent, Datum, Grenzen, Herkunft, Isin, Preis, Rundung, Z
 use crate::positionskauf::Kursziel;
 pub mod positionen;
 pub mod quellen;
+pub mod selbstlernen;
 use crate::schattenkandidaten::{
     Kandidat, Kaufthese, Phase, beratungslaeufe, kandidaten, kaufthesen, kaufthesen_gefragt,
     modell_stueck, phasenbelege, signale,
@@ -98,9 +99,13 @@ pub struct KaufthesenZeile {
     pub lang: Thesenstand,
 }
 
-fn schlusskurse(stand: &Stand, bis: Datum, jetzt: Zeitpunkt) -> Schlusskurse<'_> {
+fn schlusskurse(
+    belege: &[depot_journal::KursBeleg],
+    bis: Datum,
+    jetzt: Zeitpunkt,
+) -> Schlusskurse<'_> {
     let mut kurse = BTreeMap::new();
-    for beleg in stand.kurse() {
+    for beleg in belege {
         let kurs = beleg.kurs();
         let datum = kurs.handelstag();
         if beleg.abruf() > jetzt
@@ -433,7 +438,7 @@ fn markt(stand: &Stand, bis: Datum, jetzt: Zeitpunkt) -> Markt<'_> {
     let kursende = jetzt.frankfurt_tag().unwrap_or(bis);
     Markt {
         g: Grenzen::standard(),
-        kurse: schlusskurse(stand, kursende, jetzt),
+        kurse: schlusskurse(stand.kurse(), kursende, jetzt),
         kapitaltage: kapitaltage(stand, jetzt),
         korb: VERGLEICH_ISIN
             .iter()
