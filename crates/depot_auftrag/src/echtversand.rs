@@ -67,6 +67,7 @@ pub trait Echtbroker {
         &mut self,
         kontrakt: &ibapi::contracts::Contract,
         order: &Order,
+        schutz: depot_journal::bereich::Versandschutz,
     ) -> Result<Sendeantwort, Brokerausfall>;
 }
 
@@ -78,6 +79,26 @@ pub struct Vorbereitung<'a> {
     pub frist: Zeitpunkt,
 }
 
+fn startzustand(
+    vor: Vorbereitung<'_>,
+    beginn: Zeitpunkt,
+) -> Result<(Bereich<Echt>, String), Fehler> {
+    if vor.auftrag.ist_papierprobe()
+        || vor.auftrag.auftrag().isin.als_str() != depot_kern::messlatte::ibkr::LANGFRIST.etf_isin
+    {
+        return Err(Fehler::Vorpruefung);
+    }
+    if !erstfreigabe::pruefe_gespeichert(vor.daten, vor.stand, beginn) {
+        return Err(Fehler::Freigabe);
+    }
+    let bereich = Bereich::<Echt>::laden(vor.daten)
+        .ok()
+        .flatten()
+        .ok_or(Fehler::Vorpruefung)?;
+    let generation = bereich.handelsgeneration().ok_or(Fehler::Freigabe)?;
+    Ok((bereich, generation))
+}
+
 /// Prüft den gespeicherten Beleg vor jedem Versuch und noch einmal nach dem
 /// dauerhaften Journal-Eintrag. Der Aufrufer ermittelt den tatsächlich aktiven
 /// Programm- und Abnahmestand, bevor er die Sitzung verwendet.
@@ -86,19 +107,8 @@ pub fn versuche(
     broker: &mut impl Echtbroker,
     mut uhr: impl FnMut() -> Option<Zeitpunkt>,
 ) -> Result<Versandabsicht, Fehler> {
-    if vor.auftrag.ist_papierprobe()
-        || vor.auftrag.auftrag().isin.als_str() != depot_kern::messlatte::ibkr::LANGFRIST.etf_isin
-    {
-        return Err(Fehler::Vorpruefung);
-    }
     let beginn = uhr().ok_or(Fehler::Vorpruefung)?;
-    if !erstfreigabe::pruefe_gespeichert(vor.daten, vor.stand, beginn) {
-        return Err(Fehler::Freigabe);
-    }
-    let bereich = Bereich::<Echt>::laden(vor.daten)
-        .ok()
-        .flatten()
-        .ok_or(Fehler::Vorpruefung)?;
+    let (bereich, generation) = startzustand(vor, beginn)?;
     let mut journal = Journal::oeffnen(&bereich.daten().join("journal.txt"))?;
     let konto = broker
         .lies_stand(&bereich, vor.auftrag)
@@ -152,26 +162,30 @@ pub fn versuche(
             .pruefe_cash_frisch(vor.daten, &bereich)?
             .pruefe(&vorher, auftrag)
             .ok_or(Brokerausfall::Unvollstaendig)?;
+        let nach_abruf = uhr()
+            .filter(|zeit| *zeit >= sendezeit && *zeit < vor.frist)
+            .ok_or(Brokerausfall::Unvollstaendig)?;
+        let schutz = bereich
+            .versandschutz(&generation)
+            .map_err(|_| Brokerausfall::Unvollstaendig)?;
         if !uhr().is_some_and(|zeit| {
-            zeit >= sendezeit
+            zeit >= nach_abruf
                 && zeit < vor.frist
                 && kurs_passt(&konto, auftrag.limit, zeit)
                 && erstfreigabe::pruefe_gespeichert(vor.daten, vor.stand, zeit)
-                && depot_journal::bereichshalt::pruefe(vor.daten, bereich.daten()).is_ok()
-                && Bereich::<Echt>::laden(vor.daten).ok().flatten().as_ref() == Some(&bereich)
         }) {
             return Err(Brokerausfall::Unvollstaendig);
         }
-        Ok(order)
+        Ok((order, schutz))
     };
-    let order = match bereite_order_vor() {
-        Ok(order) => order,
+    let (order, schutz) = match bereite_order_vor() {
+        Ok(paar) => paar,
         Err(fehler) => {
             versuch.nicht_gesendet()?;
             return Err(Fehler::NichtGesendet(fehler));
         }
     };
-    let fehler = match broker.sende_limitorder(&konto.kontrakt, &order) {
+    let fehler = match broker.sende_limitorder(&konto.kontrakt, &order, schutz) {
         Ok(Sendeantwort::Gesendet) => return Ok(versuch.in_absicht()),
         Ok(Sendeantwort::EndgueltigAbgelehnt {
             konto,

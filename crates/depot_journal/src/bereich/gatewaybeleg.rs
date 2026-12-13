@@ -187,6 +187,10 @@ impl Bereich<Echt> {
         if Self::laden(&self.basis)?.as_ref() != Some(self) {
             return Err(BereichFehler::Kontobeleg);
         }
+        if !an || self.leseautomatik() != Ok(true) {
+            crate::freigaben::abnahme::neuer_schalter(self)
+                .map_err(|_| BereichFehler::Kontobeleg)?;
+        }
         let wert = if an { "an" } else { "aus" };
         schreibe_atomar(
             &self.daten.join("leseabgleich.txt"),

@@ -70,6 +70,9 @@ fn testfreigabe(
     stand: Stand<'_>,
     zeit: Zeitpunkt,
 ) -> io::Result<()> {
+    bereich
+        .setze_leseautomatik(true)
+        .map_err(io::Error::other)?;
     let rng = SystemRandom::new();
     let algo = &signature::ECDSA_P256_SHA256_ASN1_SIGNING;
     let pkcs8 = signature::EcdsaKeyPair::generate_pkcs8(algo, &rng)
@@ -176,7 +179,9 @@ impl Echtbroker for Testbroker {
         &mut self,
         kontrakt: &Contract,
         order: &Order,
+        schutz: depot_journal::bereich::Versandschutz,
     ) -> Result<Sendeantwort, Brokerausfall> {
+        self.gesendet = Some(order.clone());
         if self.zweiter.is_some() {
             return Ok(Sendeantwort::EndgueltigAbgelehnt {
                 konto: order.account.clone(),
@@ -184,13 +189,13 @@ impl Echtbroker for Testbroker {
                 code: 201,
             });
         }
-        self.gesendet = Some(order.clone());
         self.aufrufe = self.aufrufe.saturating_add(1);
         let client = self.client.as_ref().ok_or(Brokerausfall::KeineAntwort)?;
 
         let abo = client
             .place_order(client.next_order_id(), kontrakt, order)
             .map_err(|_| Brokerausfall::KeineAntwort)?;
+        drop(schutz);
         // Eine Bestätigung belegt den Eingang, keine Ausführung.
         if let Some(Ok(ibapi::subscriptions::SubscriptionItem::Data(
             ibapi::orders::PlaceOrder::OrderStatus(status),
@@ -812,4 +817,148 @@ fn teststand() -> Stand<'static> {
         festschreibung: "3333333333333333333333333333333333333333333333333333333333333333",
         betrag: Cent(100_000),
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Stopp {
+    Aus,
+    AusUndWiederAn,
+    Nothalt,
+    Bereichshalt,
+    Frist,
+}
+
+#[test]
+fn stopp_nach_deckung_und_vor_uebergabe_verhindert_jeden_sendeaufruf() -> io::Result<()> {
+    for fall in [
+        Stopp::Aus,
+        Stopp::AusUndWiederAn,
+        Stopp::Nothalt,
+        Stopp::Bereichshalt,
+        Stopp::Frist,
+    ] {
+        pruefe_stopp(fall)?;
+    }
+    Ok(())
+}
+
+fn pruefe_stopp(stopp: Stopp) -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let bereich = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(io::Error::other)?;
+    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| io::Error::other("Zeit"))?;
+    let frist = Zeitpunkt::lies("2026-11-02T10:00:15Z").ok_or_else(|| io::Error::other("Frist"))?;
+    let isin = Isin::neu("IE00B4L5Y983").map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let topf =
+        Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let auftrag = kauf(&isin, zeit, &topf)?;
+    let pfad = bereich.daten().join("journal.txt");
+    Journal::einrichten(&pfad)
+        .and_then(|()| Journal::oeffnen(&pfad)?.setze_topf(&topf))
+        .map_err(|e| io::Error::other(format!("{e:?}")))?;
+    bereich
+        .belege_gatewaykontoart(zeit, Some("CASH"))
+        .map_err(io::Error::other)?;
+    let stand = teststand();
+    testfreigabe(&daten.0, &bereich, stand, zeit)?;
+    let vor = Vorbereitung {
+        daten: &daten.0,
+        stand,
+        auftrag: &auftrag,
+        frist,
+    };
+    let order = auftrag.auftrag();
+    let mut broker = testbroker(zeit, isin, order.limit)?;
+
+    broker.stand = Kontoauszug {
+        bargeld: Cent(100_000),
+        ..Kontoauszug::default()
+    };
+    broker.zweiter = Some(broker.stand.clone());
+    let mut aufruf = 0_u32;
+    let ergebnis = echtversand::versuche(vor, &mut broker, || {
+        aufruf = aufruf.saturating_add(1);
+        // Direkt nach dem zweiten, vollständig gedeckten Kontoauszug.
+        if aufruf == 4 {
+            match stopp {
+                Stopp::Aus | Stopp::AusUndWiederAn => {
+                    assert_eq!(bereich.setze_leseautomatik(false), Ok(()));
+                    if matches!(stopp, Stopp::AusUndWiederAn) {
+                        assert_eq!(bereich.setze_leseautomatik(true), Ok(()));
+                    }
+                }
+                Stopp::Nothalt => {
+                    assert_eq!(depot_journal::bereichshalt::nothalt(vor.daten), Ok(()));
+                }
+                Stopp::Bereichshalt => {
+                    assert_eq!(depot_journal::bereichshalt::setzen(bereich.daten()), Ok(()));
+                }
+                Stopp::Frist => {}
+            }
+        }
+        Some(if aufruf == 5 && matches!(stopp, Stopp::Frist) {
+            frist
+        } else {
+            zeit
+        })
+    });
+    assert_eq!(aufruf, if matches!(stopp, Stopp::Frist) { 5 } else { 4 });
+    assert!(
+        matches!(
+            ergebnis,
+            Err(Fehler::NichtGesendet(Brokerausfall::Unvollstaendig))
+        ),
+        "{stopp:?} {ergebnis:?}"
+    );
+    assert!(broker.gesendet.is_none());
+    assert_eq!(broker.aufrufe, 0);
+    let journal = Journal::oeffnen(&pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    assert!(journal.stand().offene_auftraege().next().is_none());
+    drop(journal);
+    assert!(
+        depot_journal::echtversand::offene_absichten(&bereich)
+            .map_err(|e| io::Error::other(format!("{e:?}")))?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn uebergabe_haelt_alle_drei_sperren_und_verwirft_die_alte_generation() -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(io::Error::other)?;
+    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| io::Error::other("Zeit"))?;
+    b.belege_gatewaykontoart(zeit, Some("CASH"))
+        .map_err(io::Error::other)?;
+    b.setze_leseautomatik(true).map_err(io::Error::other)?;
+    let alt = b
+        .handelsgeneration()
+        .ok_or_else(|| io::Error::other("Schalter"))?;
+    let schutz = b.versandschutz(&alt).map_err(io::Error::other)?;
+    // Eigene Dateihandles prüfen die Sperren ohne Wartezeit oder zufällige Threadabfolge.
+    let mut sperren = Vec::new();
+    for pfad in [
+        daten.0.join("haltverwaltung.lock"),
+        b.daten().join("haltverwaltung.lock"),
+        b.daten().join("einrichtung.lock"),
+    ] {
+        let sperrdatei = fs::OpenOptions::new().read(true).write(true).open(pfad)?;
+        assert!(matches!(
+            sperrdatei.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        sperren.push(sperrdatei);
+    }
+    drop(schutz);
+    for sperrdatei in sperren {
+        sperrdatei.try_lock().map_err(io::Error::other)?;
+    }
+    b.setze_leseautomatik(false).map_err(io::Error::other)?;
+    b.setze_leseautomatik(true).map_err(io::Error::other)?;
+    assert!(b.versandschutz(&alt).is_err());
+    let neu = b
+        .handelsgeneration()
+        .ok_or_else(|| io::Error::other("Schalter"))?;
+    assert_ne!(neu, alt);
+    assert!(b.versandschutz(&neu).is_ok());
+    Ok(())
 }

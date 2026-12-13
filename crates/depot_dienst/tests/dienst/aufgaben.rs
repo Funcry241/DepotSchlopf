@@ -230,3 +230,48 @@ fn erstfreigabe_bleibt_ohne_abnahme_rein_lesend() -> Result<(), String> {
     assert!(!bereich.daten().join("journal.txt").exists());
     Ok(())
 }
+
+#[test]
+fn erstfreigabe_und_versand_lassen_sich_nicht_als_freies_formular_ausloesen() -> Result<(), String>
+{
+    let ort = ordner()?;
+    let d = dienst(ort.clone(), true);
+    let zeit = donnerstag(11, 0)?;
+    let senden = |a: &Anfrage| status(&behandle(&d, &Attrappe::default(), a, zeit));
+    for art in [
+        "ibkr_echthandel",
+        "ibkr_echt_wiederanlauf",
+        "ibkr_papierproben",
+    ] {
+        assert_eq!(
+            senden(&formular_post(
+                "/ausfuehren",
+                &format!("t={TOKEN}&art={art}")
+            ))?,
+            400
+        );
+    }
+    for ziel in ["/echt/erstfreigabe/anfrage", "/echt/erstfreigabe/antwort"] {
+        assert_eq!(senden(&formular_post(ziel, &format!("t={TOKEN}")))?, 403);
+        let lokal = |inhalt: &str| {
+            anfrage(
+                "POST",
+                ziel,
+                &[
+                    ("Host", "localhost:47410"),
+                    ("Origin", "http://localhost:47410"),
+                    ("Content-Type", "application/x-www-form-urlencoded"),
+                ],
+                inhalt,
+            )
+        };
+        assert_eq!(senden(&lokal("t=alt"))?, 403);
+        assert_eq!(
+            senden(&lokal(&format!("t={TOKEN}&betrag=100000&freigabe=01")))?,
+            409
+        );
+    }
+    assert!(d.sperre().warteschlange.is_empty());
+    assert!(!ort.join("daten/echt/journal.txt").exists());
+    Ok(())
+}

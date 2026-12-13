@@ -1,6 +1,7 @@
 //! Persönlich bestätigte Aufteilung des KI-Budgets für Papiergeld und Echtgeld.
 
 mod beleg;
+pub(crate) mod erst;
 pub(crate) mod jahresrahmen;
 use depot_journal::freigaben::registerbeleg;
 mod wechsel;
@@ -106,6 +107,7 @@ pub(crate) struct BudgetFreigabe {
     offen: Option<Offen>,
     wechsel: Option<wechsel::Offen>,
     jahresrahmen: Option<jahresrahmen::Offen>,
+    erst: Option<erst::Offen>,
 }
 
 #[derive(Clone, Copy)]
@@ -458,6 +460,7 @@ fn budget_post_mit_zeitquelle(
     uhr: &dyn Fn() -> Option<Zeitpunkt>,
 ) -> Result<Vec<u8>, Fehler> {
     let mut budget = d.hello_budget.lock().map_err(|_| Fehler::NichtVerfuegbar)?;
+    budget.erst = None;
     let mut zustand = d.sperre();
     if zustand.neustart || zustand.auftrag_stand(crate::Art::Update).is_some() || d.update_offen() {
         budget.offen = None;

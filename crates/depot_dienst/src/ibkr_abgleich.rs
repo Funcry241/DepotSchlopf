@@ -647,10 +647,15 @@ fn weg_zum_echtgeld(
     proben: Probenstand,
     reihe: Option<&Praxisreihe>,
     verlauf: Option<(&Nachweis, Zeitpunkt)>,
+    abnahme: Option<bool>,
 ) {
     s.push_str("<section id=\"echtgeld-nachweise\"><h4>Weg zum Echtgeld</h4>");
     if let Some(reihe) = reihe {
-        let _ = write!(s, "<p>Praxistage: {} von {PRAXISTAGE}</p>", reihe.anzahl);
+        let _ = write!(
+            s,
+            "<p>Praxistage: {} von {PRAXISTAGE} · nur zur Information</p>",
+            reihe.anzahl
+        );
     } else {
         s.push_str("<p>Praxistage derzeit nicht prüfbar.</p>");
     }
@@ -660,10 +665,21 @@ fn weg_zum_echtgeld(
          <h4>Offene Schritte</h4><dl>",
     );
     proben.schritte(s);
-    s.push_str(
-        "<dt>Technische Abnahme</dt><dd>Ausstehend</dd>\
-         <dt>Deine Echtgeldfreigabe</dt><dd>Ausstehend</dd></dl>\
-         <p><a href=\"/aufgaben#echtgeld-ki-budget\">Echtgeld-KI-Budget</a></p>",
+    let technisch = if abnahme.is_some() {
+        "Belegt"
+    } else {
+        "Ausstehend"
+    };
+    let persoenlich = if abnahme == Some(true) {
+        "Gültig"
+    } else {
+        "Ausstehend"
+    };
+    let _ = write!(
+        s,
+        "<dt>Technische Abnahme</dt><dd>{technisch}</dd>\
+         <dt>Deine Echtgeldfreigabe</dt><dd>{persoenlich}</dd></dl>\
+         <p><a href=\"/aufgaben/erstfreigabe\">Nachweise und Erstfreigabe</a> · <a href=\"/aufgaben#echtgeld-ki-budget\">Echtgeld-KI-Budget</a></p>",
     );
     if let Some((n, jetzt)) = verlauf
         && n.eingerichtet()
@@ -676,7 +692,7 @@ fn weg_zum_echtgeld(
 #[cfg(test)]
 pub(super) fn proben_details_fuer_test(proben: Probenstand) -> String {
     let mut html = String::new();
-    weg_zum_echtgeld(&mut html, proben, None, None);
+    weg_zum_echtgeld(&mut html, proben, None, None, None);
     html
 }
 
@@ -1359,6 +1375,9 @@ pub(crate) fn pruefungsstand(d: &Dienst, jetzt: Zeitpunkt) -> (String, String, S
         befund.probenstand(),
         reihe.as_ref(),
         journal.ok().map(|(n, _)| (n, jetzt)),
+        depot_journal::freigaben::abnahme::ziel(&d.wurzel, jetzt)
+            .ok()
+            .map(|_| crate::hello::handelsbereit(d, jetzt)),
     );
 
     let z = d.sperre();
@@ -1534,7 +1553,13 @@ mod tests {
             ..Praxisreihe::default()
         };
         let mut html = String::new();
-        weg_zum_echtgeld(&mut html, n.probenstand(), Some(&reihe), Some((&n, jetzt)));
+        weg_zum_echtgeld(
+            &mut html,
+            n.probenstand(),
+            Some(&reihe),
+            Some((&n, jetzt)),
+            None,
+        );
         assert!(html.contains("5 von 5"));
         assert_eq!(html.matches("Gateway-Praxis unbestätigt").count(), 2);
         assert!(html.contains("<dt>Technische Abnahme</dt><dd>Ausstehend</dd>"));
@@ -1546,7 +1571,13 @@ mod tests {
             praxisproben: Some((Praxisprobe::StornoAusgefuehrt, Praxisprobe::Offen)),
             ..Nachweis::default()
         };
-        weg_zum_echtgeld(&mut html, n.probenstand(), Some(&reihe), Some((&n, jetzt)));
+        weg_zum_echtgeld(
+            &mut html,
+            n.probenstand(),
+            Some(&reihe),
+            Some((&n, jetzt)),
+            None,
+        );
         assert!(html.contains("class=\"halt\">Halt · Stornoprobe wurde ausgeführt"));
         assert!(html.contains("<dt>Füllprobe</dt><dd>Ausstehend</dd>"));
 
@@ -1558,7 +1589,13 @@ mod tests {
             )),
             ..Nachweis::default()
         };
-        weg_zum_echtgeld(&mut html, n.probenstand(), Some(&reihe), Some((&n, jetzt)));
+        weg_zum_echtgeld(
+            &mut html,
+            n.probenstand(),
+            Some(&reihe),
+            Some((&n, jetzt)),
+            None,
+        );
         assert!(html.contains(
             "<dt>Füllprobe</dt><dd>Nicht gefüllt. Storno belegt. Prüfe den Probenbeleg.</dd>"
         ));
@@ -1597,7 +1634,7 @@ mod tests {
                 ..Nachweis::default()
             };
             let mut html = String::new();
-            weg_zum_echtgeld(&mut html, n.probenstand(), None, Some((&n, jetzt)));
+            weg_zum_echtgeld(&mut html, n.probenstand(), None, Some((&n, jetzt)), None);
             let (kurz, details) = html.split_once("<details ").ok_or("Details fehlen")?;
             assert!(kurz.contains("<strong class=\"halt\">Halt · Füllprobe angehalten</strong>"));
             assert!(kurz.contains(meldung));

@@ -255,7 +255,9 @@ pub fn starter(stand: &Stand) -> Starter {
     let cargo = cargo_starter();
     Box::new(move |art: Art, wurzel: &Path| {
         let (programm, args): (&Path, &[&str]) = match art {
-            Art::IbkrPapierproben => (&auftrag, art.argumente()),
+            Art::IbkrPapierproben | Art::IbkrEchthandel | Art::IbkrEchtWiederanlauf => {
+                (&auftrag, art.argumente())
+            }
             Art::Kurse
             | Art::Kursdiagnose
             | Art::KurseVon(_)

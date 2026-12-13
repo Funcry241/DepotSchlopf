@@ -294,7 +294,42 @@ impl Bereich<Echt> {
     }
 }
 
+/// Bleibt bis zur Übergabe an den Broker im Besitz der Auftragsstelle.
+/// Ein erfolgreicher Stopp und die Übergabe haben damit eine eindeutige Reihenfolge.
+#[must_use]
+#[derive(Debug)]
+pub struct Versandschutz {
+    _einrichtung: fs::File,
+    _bereich: fs::File,
+    _gemeinsam: fs::File,
+}
+
 impl Bereich<Echt> {
+    pub fn handelsgeneration(&self) -> Option<String> {
+        if self.leseautomatik() != Ok(true) {
+            return None;
+        }
+        crate::freigaben::abnahme::schalter(self)
+    }
+
+    /// Die Reihenfolge entspricht der Kontoeinrichtung. Erst nach dem zweiten
+    /// Saldenabruf sperren, vor dem Warten auf die Brokerantwort wieder freigeben.
+    pub fn versandschutz(&self, generation: &str) -> Result<Versandschutz, BereichFehler> {
+        let gemeinsam =
+            crate::bereichshalt::sperren(&self.basis).map_err(|_| BereichFehler::Halt)?;
+        let bereich = crate::bereichshalt::sperren(&self.daten).map_err(|_| BereichFehler::Halt)?;
+        let einrichtung = einrichtung_sperren(&self.daten)?;
+        self.pruefe_kontosperre()?;
+        if self.handelsgeneration().as_deref() != Some(generation) {
+            return Err(BereichFehler::Echtfreigabe);
+        }
+        Ok(Versandschutz {
+            _einrichtung: einrichtung,
+            _bereich: bereich,
+            _gemeinsam: gemeinsam,
+        })
+    }
+
     /// Nur die aktive Auftragsstelle darf mit gültigem Eigentümerbeleg senden.
     pub fn pruefe_echtlauf(
         &self,

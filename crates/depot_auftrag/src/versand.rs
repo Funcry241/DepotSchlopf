@@ -93,6 +93,7 @@ pub(super) fn echt_senden(
     client: &Client,
     kon: &Contract,
     order: &Order,
+    schutz: depot_journal::bereich::Versandschutz,
 ) -> Result<u64, Brokerausfall> {
     let id = client.next_order_id();
     if id <= 0
@@ -110,6 +111,7 @@ pub(super) fn echt_senden(
     let abo = client
         .place_order(id, kon, order)
         .map_err(|_| Brokerausfall::KeineAntwort)?;
+    drop(schutz);
     loop {
         match abo.next_timeout(rest(beginn)?) {
             Some(Ok(SubscriptionItem::Data(PlaceOrder::OpenOrder(o)))) => {

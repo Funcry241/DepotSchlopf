@@ -143,16 +143,20 @@ pub fn pruefe(daten: &Path, stand: Stand<'_>, jetzt: Zeitpunkt, nachweis: &Nachw
 
 /// Liest den Beleg für genau diesen Stand und prüft erneut das aktive Register.
 pub fn pruefe_gespeichert(daten: &Path, stand: Stand<'_>, jetzt: Zeitpunkt) -> bool {
-    let Ok(Some(bereich)) = Bereich::<Echt>::laden(daten) else {
-        return false;
-    };
-    let Some(pfad) = dateipfad(&bereich, stand) else {
-        return false;
-    };
-    let Ok(Some(bytes)) = beleg::datei(&pfad, MAX_DATEI) else {
-        return false;
-    };
-    mit_dateinachweis(&bytes, |nachweis| pruefe(daten, stand, jetzt, nachweis)) == Some(true)
+    signaturstand(daten, stand, jetzt).is_some()
+}
+
+/// Nur nach erneuter Prüfung von Signatur, Benutzerverifikation und Register.
+pub fn signaturstand(daten: &Path, stand: Stand<'_>, jetzt: Zeitpunkt) -> Option<(Zeitpunkt, u32)> {
+    let bereich = Bereich::<Echt>::laden(daten).ok()??;
+    let pfad = dateipfad(&bereich, stand)?;
+    let bytes = beleg::datei(&pfad, MAX_DATEI).ok()??;
+    let (_, register) = beleg::lade_freigabestand(daten, &bereich).ok()?;
+    let register = register?;
+    mit_dateinachweis(&bytes, |nachweis| {
+        let zaehler = pruefe_mit_register(&bereich, &register, stand, jetzt, nachweis)?;
+        Some((nachweis.bestaetigt_am, zaehler))
+    })?
 }
 
 /// Speichert einen bereits geprüften signierten Nachweis im Echtgeldbereich.
@@ -200,8 +204,14 @@ fn pruefe_mit_register(
     stand: Stand<'_>,
     jetzt: Zeitpunkt,
     nachweis: &Nachweis<'_>,
-) -> Option<()> {
+) -> Option<u32> {
     if nachweis.bestaetigt_am > jetzt {
+        return None;
+    }
+    if !register.aktive().any(|(art, z)| {
+        art == super::schluesselregister::Verfahren::Sicherheitsschluessel
+            && z.id == nachweis.kennung
+    }) {
         return None;
     }
     let zugang = register.aktiver_schluessel_fuer_beleg(bereich.konto(), nachweis.kennung)?;
@@ -213,8 +223,7 @@ fn pruefe_mit_register(
         nachweis.signatur,
         nachweis.kennung,
         &zugang,
-    )?;
-    Some(())
+    )
 }
 
 #[cfg(test)]
@@ -297,6 +306,7 @@ mod tests {
         assert!(!pruefe_gespeichert(&daten, stand, zeit));
         speichern(&daten, stand, zeit, &beleg)?;
         assert!(pruefe_gespeichert(&daten, stand, zeit));
+        assert_eq!(signaturstand(&daten, stand, zeit), Some((zeit, 2)));
         let anders = "9".repeat(64);
         for veraendert in [
             Stand {

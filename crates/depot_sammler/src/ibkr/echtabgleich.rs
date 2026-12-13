@@ -1,5 +1,6 @@
 //! Lesender Vergleich auf Einzelabruf oder nach Einschalten der Leseautomatik. Keine Freigabe und keine
 //! Buchung aus Momentaufnahmen. Eine offene Absicht braucht den Orderbeleg.
+mod abnahme;
 mod handel;
 use super::ausfuehrungen::{ausfuehrungszeit_mit_versatz, gateway_uhr, verbindung_unterbrochen};
 use super::{Auszug, FRIST, eurocent, stueck};
@@ -191,6 +192,7 @@ fn pruefe(wurzel: &Path) -> Result<(), String> {
     let b = Bereich::<Echt>::laden(&daten)
         .map_err(|e| e.to_string())?
         .ok_or("Echtgeld ist nicht eingerichtet.")?;
+    depot_journal::freigaben::abnahme::vermerke(&b, crate::jetzt().ok_or(SITZUNG)?, None)?;
     let pfad = b.daten().join("journal.txt");
     let neu = !Journal::eingerichtet(&pfad).map_err(|_| "Echtjournal nicht lesbar.")?;
     let (client, hinweise) = Client::builder()
@@ -243,7 +245,11 @@ fn pruefe(wurzel: &Path) -> Result<(), String> {
         bereichshalt::pruefe(&daten, b.daten())?;
         initialisiere(&b, &vorher, &fuellungen, tag)?;
     }
-    auswerten(&b, &vorher, &fuellungen, tag)
+    auswerten(&b, &vorher, &fuellungen, tag)?;
+    if b.leseautomatik() == Ok(true) && depot_journal::freigaben::abnahme::journal_bereit(&b) {
+        abnahme::aktualisiere(&b, ende)?;
+    }
+    Ok(())
 }
 
 fn initialisiere(

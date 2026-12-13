@@ -1,6 +1,7 @@
 //! WebAuthn, das Eigentümerregister und lokale Freigabebelege ohne Netzschnittstelle.
 use std::fmt::Write as _;
 
+pub mod abnahme;
 pub mod beleg;
 pub mod erstfreigabe;
 pub mod registerbeleg;

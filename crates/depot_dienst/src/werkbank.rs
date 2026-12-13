@@ -42,6 +42,8 @@ pub enum Art {
     IbkrEchtKontoart,
     IbkrEchtAbgleich,
     IbkrPapierproben,
+    IbkrEchthandel,
+    IbkrEchtWiederanlauf,
     IbkrKursprobe,
     IbkrJournal,
     IbkrAbgleich,
@@ -67,7 +69,7 @@ pub enum Art {
     Update,
 }
 
-const ALLE_ARTEN: [Art; 25] = [
+const ALLE_ARTEN: [Art; 27] = [
     Art::Einrichten,
     Art::Kurse,
     Art::Kursdiagnose,
@@ -79,6 +81,8 @@ const ALLE_ARTEN: [Art; 25] = [
     Art::IbkrEchtKontoart,
     Art::IbkrEchtAbgleich,
     Art::IbkrPapierproben,
+    Art::IbkrEchthandel,
+    Art::IbkrEchtWiederanlauf,
     Art::IbkrKursprobe,
     Art::IbkrJournal,
     Art::IbkrAbgleich,
@@ -108,6 +112,8 @@ impl Art {
             Art::EstrIndex => "€STR-Index abrufen",
             Art::IbkrPapier => "IBKR-Papierabruf testen",
             Art::IbkrEchtKontoart => "Echtgeld-Kontoart prüfen",
+            Art::IbkrEchthandel => "EUNL im Echtgeldkonto prüfen und handeln",
+            Art::IbkrEchtWiederanlauf => "Offenen Echtauftrag lesend abgleichen",
             Art::IbkrPapierproben => "IBKR-Papierproben automatisch prüfen",
             Art::IbkrEchtAbgleich => "Echtgeld abgleichen",
             Art::IbkrKursprobe => "IBKR-Kursprobe",
@@ -145,6 +151,8 @@ impl Art {
             Art::EstrIndex => "estr-index",
             Art::IbkrPapier => "ibkr_papier",
             Art::IbkrEchtKontoart => "ibkr_echt_kontoart",
+            Art::IbkrEchthandel => "ibkr_echthandel",
+            Art::IbkrEchtWiederanlauf => "ibkr_echt_wiederanlauf",
             Art::IbkrPapierproben => "ibkr_papierproben",
             Art::IbkrEchtAbgleich => "ibkr_echt_abgleich",
             Art::IbkrKursprobe => "ibkr_kursprobe",
@@ -186,6 +194,8 @@ impl Art {
             Art::EstrIndex => &["estr-index"],
             Art::IbkrPapier => &["ibkr", "papier", "pruefen"],
             Art::IbkrEchtKontoart => &["ibkr", "echt", "pruefen"],
+            Art::IbkrEchthandel => &["ibkr", "echt", "automatik"],
+            Art::IbkrEchtWiederanlauf => &["ibkr", "echt", "wiederanlauf"],
             Art::IbkrPapierproben => &["ibkr", "papier", "probe", "automatik"],
             Art::IbkrEchtAbgleich => &["ibkr", "echt", "abgleichen"],
             Art::IbkrKursprobe => &["ibkr", "papier", "kursprobe"],
@@ -333,7 +343,8 @@ pub struct Zustand {
     pub naechste_nr: u64,
     pub(crate) ibkr_pruefung_ab_nr: u64,
     abgleich_wiederanlauf: Option<AbgleichWiederanlauf>,
-    pub(crate) echt_lesefenster: Option<(Datum, bool)>,
+    letzter_handelsblick: Option<Zeitpunkt>,
+    pub(crate) echt_lesefenster: Option<Zeitpunkt>,
     pub laufend: Option<Auftrag>,
     gemini_laufend: Option<Auftrag>,
     /// Berater, deren Transportaufruf im laufenden Prozess noch auf eine Antwort wartet.
@@ -765,7 +776,10 @@ pub fn cargo_starter() -> Starter {
             let programm = ordner.join(crate::programmstand::datei("depot_berater"));
             return crate::programmstand::programmbefehl(&programm, wurzel, art.argumente());
         }
-        if art == Art::IbkrPapierproben {
+        if matches!(
+            art,
+            Art::IbkrPapierproben | Art::IbkrEchthandel | Art::IbkrEchtWiederanlauf
+        ) {
             let programm =
                 depot_journal::programmbeleg::aktives_auftragsprogramm(&wurzel.join("daten"))
                     .unwrap_or_default();
@@ -1039,6 +1053,7 @@ impl Dienst {
                 naechste_nr,
                 ibkr_pruefung_ab_nr: naechste_nr,
                 abgleich_wiederanlauf: None,
+                letzter_handelsblick: None,
                 echt_lesefenster: None,
                 laufend: None,
                 gemini_laufend: None,
@@ -1919,16 +1934,11 @@ impl Dienst {
         {
             return;
         }
-        let Some(tag) = jetzt.frankfurt_tag() else {
-            return;
-        };
-        let abend =
-            Boerse::Xetra.handelstag(tag) && Boerse::Xetra.schluss(tag).is_some_and(|s| jetzt > s);
-        if z.echt_lesefenster.is_some() && (!abend || z.echt_lesefenster == Some((tag, true))) {
+        if !echtabgleich_faellig(z.echt_lesefenster, jetzt) {
             return;
         }
         let start = z.echt_lesefenster.is_none();
-        z.echt_lesefenster = Some((tag, abend));
+        z.echt_lesefenster = Some(jetzt);
         if self.echt_lesen_erlaubt() {
             let anlass = if start {
                 Anlass::Dienststart
@@ -1943,6 +1953,11 @@ impl Dienst {
         if anlass == Anlass::Zeitplan && !zeitplan_auftrag_erlaubt(z, art, jetzt) {
             return false;
         }
+        if matches!(art, Art::IbkrEchthandel | Art::IbkrEchtWiederanlauf) {
+            return anlass == Anlass::Zeitplan
+                && z.automatik_fehler().is_none()
+                && self.handelsart(jetzt) == Some(art);
+        }
         if art == Art::IbkrPapierproben {
             return anlass == Anlass::Zeitplan
                 && z.automatik_fehler().is_none()
@@ -1953,6 +1968,57 @@ impl Dienst {
             return z.zeitplan.an && z.automatik_fehler().is_none() && self.echt_lesen_erlaubt();
         }
         true
+    }
+
+    fn handelsart(&self, jetzt: Zeitpunkt) -> Option<Art> {
+        use depot_journal::{
+            bereich::{Bereich, Echt},
+            echtversand::offene_absichten,
+        };
+        let b = Bereich::<Echt>::laden(&self.wurzel.join("daten")).ok()??;
+        if !b.leseautomatik().ok()? {
+            return None;
+        }
+        if !offene_absichten(&b).ok()?.is_empty() {
+            return Some(Art::IbkrEchtWiederanlauf);
+        }
+        let (tag, h, m, ..) = jetzt.in_frankfurt()?;
+        if !Boerse::Xetra.handelstag(tag)
+            || (h, m) < (9, 20)
+            || Boerse::Xetra.schluss(tag)?.sekunden_seit(jetzt)? < 600
+        {
+            return None;
+        }
+        crate::hello::handelsbereit(self, jetzt).then_some(Art::IbkrEchthandel)
+    }
+
+    fn handelsplan(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
+        if !z.zeitplan.an
+            || z.neustart
+            || z.laufend.is_some()
+            || !z.warteschlange.is_empty()
+            || z.automatik_fehler().is_some()
+            || z.verlauf_vermerkfehler.is_some()
+            || z.letzter_handelsblick
+                .and_then(|t| jetzt.sekunden_seit(t))
+                .is_some_and(|s| s < 60)
+        {
+            return;
+        }
+        z.letzter_handelsblick = Some(jetzt);
+        if let Some(art) = self.handelsart(jetzt) {
+            if art == Art::IbkrEchthandel
+                && z.verlauf
+                    .iter()
+                    .find(|a| a.art == art)
+                    .and_then(|a| a.ende)
+                    .and_then(|ende| jetzt.sekunden_seit(ende))
+                    .is_some_and(|s| s < 900)
+            {
+                return;
+            }
+            let _ = einreihen(z, art, Anlass::Zeitplan, None);
+        }
     }
 
     fn echt_lesen_erlaubt(&self) -> bool {
@@ -1967,6 +2033,7 @@ impl Dienst {
         self.zeitplan_pruefen(z, jetzt);
         self.ibkr_zeitplan_pruefen(z, jetzt);
         self.echt_leseplan(z, jetzt);
+        self.handelsplan(z, jetzt);
         self.gemini_wiederholung_einreihen(z, jetzt);
         self.updatesuche_einreihen(z, jetzt);
     }
@@ -2566,6 +2633,27 @@ fn zeitplan_faellig(z: &Zustand, tag: Datum, zeit: (u8, u8)) -> Option<Art> {
     Some(art)
 }
 
+/// Ein Start im jeweiligen Fenster zählt bereits als Abgleich. Nach dem
+/// Wochenende ist der Freitagsbeleg beim ersten Handelslauf zu alt.
+fn echtabgleich_faellig(letzter: Option<Zeitpunkt>, jetzt: Zeitpunkt) -> bool {
+    let Some(tag) = jetzt.frankfurt_tag() else {
+        return false;
+    };
+    let Some(letzter) = letzter else {
+        return true;
+    };
+    if !Boerse::Xetra.handelstag(tag) {
+        return false;
+    }
+    let Some(schluss) = Boerse::Xetra.schluss(tag) else {
+        return false;
+    };
+    if jetzt > schluss {
+        return letzter <= schluss;
+    }
+    Zeitpunkt::frankfurt(tag, 9, 20, 0).is_some_and(|beginn| letzter < beginn && beginn <= jetzt)
+}
+
 fn zeitplan_auftrag_erlaubt(z: &Zustand, art: Art, jetzt: Zeitpunkt) -> bool {
     if !z.zeitplan.an || z.erledigt_fehler.is_some() || z.zeitplan_fehler.is_some() {
         return false;
@@ -2578,9 +2666,37 @@ fn zeitplan_auftrag_erlaubt(z: &Zustand, art: Art, jetzt: Zeitpunkt) -> bool {
         | Art::Sicherung
         | Art::IbkrAbgleich
         | Art::IbkrPapierproben
+        | Art::IbkrEchthandel
+        | Art::IbkrEchtWiederanlauf
         | Art::IbkrEchtAbgleich => true,
         Art::Vorbereiten => vorbereitung_faellig(z, jetzt),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod lesefenster_tests {
+    use super::*;
+
+    #[test]
+    fn nach_dem_wochenende_einmal_vor_dem_handel_und_einmal_nach_schluss() -> Result<(), String> {
+        let zeit = |tag, h, m| {
+            Datum::neu(2026, 12, tag)
+                .and_then(|d| Zeitpunkt::frankfurt(d, h, m, 0))
+                .ok_or("Zeit")
+        };
+        let freitag = zeit(11, 18, 0)?;
+        let montag = zeit(14, 9, 20)?;
+        let abend = zeit(14, 18, 0)?;
+        assert!(echtabgleich_faellig(None, freitag));
+        assert!(!echtabgleich_faellig(Some(freitag), zeit(13, 10, 0)?));
+        assert!(!echtabgleich_faellig(Some(freitag), zeit(14, 9, 19)?));
+        assert!(echtabgleich_faellig(Some(freitag), montag));
+        assert!(!echtabgleich_faellig(Some(montag), zeit(14, 16, 0)?));
+        assert!(echtabgleich_faellig(Some(montag), abend));
+        assert!(!echtabgleich_faellig(Some(abend), zeit(14, 19, 0)?));
+        assert!(!echtabgleich_faellig(Some(abend), montag));
+        Ok(())
     }
 }
 

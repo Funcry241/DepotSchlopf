@@ -1650,7 +1650,13 @@ pub enum Papierschritt {
 
 impl Stand {
     pub fn papierschritt(&self, konto: &str) -> Option<Papierschritt> {
-        if self.offene_auftraege().next().is_some() {
+        if let Some(lage) = self.offene_auftraege().next() {
+            if lage.zustand == AuftragsZustand::Reserviert
+                && matches!(lage.beleg.nr, 1 | 2)
+                && ausgangskonto(self)
+            {
+                return Some(Papierschritt::NurLesen);
+            }
             return self
                 .pilotabfrage(konto)
                 .ok()
