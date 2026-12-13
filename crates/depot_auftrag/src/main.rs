@@ -109,9 +109,35 @@ fn schritt(zustand: AuftragsZustand, args: &[&str]) -> &'static str {
     }
 }
 
+fn echtlauf(nur_lesen: bool) -> ExitCode {
+    use depot_journal::freigaben::abnahme;
+    let Ok(wurzel) = std::env::current_dir() else {
+        return ExitCode::FAILURE;
+    };
+    let neu = || depot_sammler::jetzt().and_then(|jetzt| abnahme::ziel(&wurzel, jetzt).ok());
+    let ziel = if nur_lesen { None } else { neu() };
+    match depot_auftrag::echtbroker::lauf(
+        &wurzel.join("daten"),
+        ziel.as_ref().map(abnahme::Ziel::stand),
+        &|| ziel.is_some() && neu() == ziel,
+    ) {
+        Ok(text) => {
+            println!("[IBKR-Echt] {text}");
+            ExitCode::SUCCESS
+        }
+        Err(text) => {
+            eprintln!("[IBKR-Echt] {text}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
+    if args == ["ibkr", "echt", "automatik"] || args == ["ibkr", "echt", "wiederanlauf"] {
+        return echtlauf(args.last() == Some(&"wiederanlauf"));
+    }
     let ergebnis = std::env::current_dir()
         .map_err(|_| "Projektordner nicht verfügbar.")
         .and_then(|wurzel| ausfuehren(&wurzel, &args));

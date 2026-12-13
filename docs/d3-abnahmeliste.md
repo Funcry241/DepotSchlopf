@@ -1,5 +1,7 @@
 # D3 – Technische Abnahmeliste
 
+Der folgende historische Prüfplan bleibt als Nachweis erhalten. Für die automatisierte Inbetriebnahme gilt [der Ablauf nach W1 bis W4 und D14/D15](ibkr-erstfreigabe.md). Der Fünf-Tage-Zähler ist informativ. Eine zusätzliche Papier-Mindestdauer und Windows Hello sind keine Voraussetzungen der persönlichen Erstfreigabe.
+
 Alle Häkchen beziehen sich auf die Abnahme des unten eingetragenen Programmstands. Den Status einzelner Befunde führt [BEFUNDE.md](BEFUNDE.md). Maßgeblich sind [Kapitel 18 und 19 der Architektur](ARCHITEKTUR.md#19-stufen-bis-zum-echtgeld) und der [Bauauftrag #356](https://github.com/Funcry241/DepotSchlopf/issues/356#issuecomment-7455601919).
 
 ## Nachweise für D3

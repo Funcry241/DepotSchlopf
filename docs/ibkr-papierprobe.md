@@ -1,6 +1,8 @@
-# Manuelle IBKR-Papierprobe
+# IBKR-Papierprobe
 
-Die C2-Proben laufen über die Auftragsstelle im aktiven, geprüften DepotSchlopf-Stand. Der normale Papiertag löst sie nicht aus. Die Auftragsstelle öffnet ausschließlich `127.0.0.1:4002` und verlangt, dass IB Gateway genau das eingerichtete Papierkonto meldet.
+Bei aktiver Zeitplanung und eingeschaltetem IBKR-Papierabgleich übernimmt der Dienst beide Proben selbst. Die folgenden Einzelaufrufe dokumentieren den manuellen Diagnoseweg. Ein offener oder abgeschlossener Versuch darf nicht erneut gesendet werden. Die [Inbetriebnahme des Langfristprofils](ibkr-erstfreigabe.md) beschreibt die Voraussetzungen und die Reihenfolge.
+
+Die C2-Proben laufen über die Auftragsstelle im aktiven, geprüften DepotSchlopf-Stand. Der normale Papiertag löst sie nicht aus. Für die Papierprobe öffnet die Auftragsstelle ausschließlich `127.0.0.1:4002` und verlangt, dass IB Gateway genau das eingerichtete Papierkonto meldet.
 
 ## Voraussetzungen
 

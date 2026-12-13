@@ -1125,6 +1125,15 @@ fn sicherung_einstellen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) ->
     }
 }
 
+fn vorbereitung_starten(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
+    let m = match d.von_hand(Art::Vorbereiten, jetzt) {
+        Ok(()) => return http::umleitung("/papier/#taetigkeit"),
+        Err(m) if m.starts_with("vorbereitung_") => m,
+        Err(_) => "auftrag_belegt",
+    };
+    http::umleitung(&format!("/papier/?m={m}#vorbereitung"))
+}
+
 fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Vec<u8> {
     let Some(art) = feld(f, "art").and_then(Art::aus_kurz) else {
         return seiten::fehler(400, "Diese Aktion gibt es nicht.");
@@ -1133,14 +1142,7 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
     let ort = match art {
         Art::Vorbereiten if d.update_offen() => "/papier/?m=vorbereitung_update",
         Art::Vorbereiten if !bestaetigt => "/papier/?m=vorbereitung_bestaetigen",
-        Art::Vorbereiten => {
-            let m = match d.von_hand(art, jetzt) {
-                Ok(()) => return http::umleitung("/papier/#taetigkeit"),
-                Err(m) if m.starts_with("vorbereitung_") => m,
-                Err(_) => "auftrag_belegt",
-            };
-            return http::umleitung(&format!("/papier/?m={m}#vorbereitung"));
-        }
+        Art::Vorbereiten => return vorbereitung_starten(d, jetzt),
         Art::Simulation => {
             let m = if bestaetigt {
                 let betrag = feld(f, "simulationskosten").and_then(|s| s.parse().ok());
@@ -1187,7 +1189,9 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
             }
         }
         Art::IbkrPapier => return ibkr_papier::testen(d),
-        Art::IbkrPapierproben => return seiten::fehler(400, "Nur über den Papierzeitplan."),
+        Art::IbkrEchthandel | Art::IbkrEchtWiederanlauf | Art::IbkrPapierproben => {
+            return seiten::fehler(400, "Nur im internen Zeitplan.");
+        }
         Art::IbkrEchtKontoart | Art::IbkrEchtAbgleich => {
             return bereichsweb::echt_pruefen(d, f, jetzt, art);
         }
@@ -1373,6 +1377,9 @@ fn behandle_anfrage(
     let seitenbereich = Seitenbereich::aus_pfad(&a.pfad);
     if !host_erlaubt(a.kopf("host")) {
         return seitenbereich.fehler(403, "Abgelehnt: fremder Host");
+    }
+    if let Some(antwort) = hello::erst_post(d, a, jetzt) {
+        return antwort;
     }
     if let Some(antwort) = hello::behandle_jahresrahmen(d, a, jetzt) {
         return antwort;

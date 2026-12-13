@@ -107,6 +107,8 @@ fn lauf(art: Art) -> &'static str {
         Art::EstrIndex => "DepotSchlopf holt den Vergleichszins für Bargeld.",
         Art::IbkrPapier => "DepotSchlopf prüft die Verbindung zum Papierkonto.",
         Art::IbkrEchtKontoart => "DepotSchlopf liest die Kontoart am Echt-Gateway.",
+        Art::IbkrEchthandel => "DepotSchlopf prüft EUNL für das freigegebene Echtgeldkonto.",
+        Art::IbkrEchtWiederanlauf => "DepotSchlopf liest den offenen Echtauftrag bei IBKR.",
         Art::IbkrPapierproben => "DepotSchlopf prüft Storno und Füllung im Papierkonto.",
         Art::IbkrEchtAbgleich => {
             "DepotSchlopf vergleicht Bargeld, Positionen und Ausführungen mit dem Echt-Gateway."

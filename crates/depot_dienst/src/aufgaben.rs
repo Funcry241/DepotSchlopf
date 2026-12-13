@@ -272,7 +272,7 @@ fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>) {
         )),
         Ok(Some(bereich)) => {
             aufgaben.push(Aufgabe::neu("echt-erstfreigabe","Echtgeld-Erstfreigabe prüfen","Echtgeld",
-                "Die technische Abnahme steht aus. Der Orderversand bleibt gesperrt.",
+                "Prüfe die Nachweise und deine persönliche Freigabe für den automatischen Handel mit EUNL.",
                 r#"<a href="/aufgaben/erstfreigabe">Programmstand und offene Aufträge prüfen</a>"#.into()
             ).als(StandDerAufgabe::Jederzeit));
             if bereich.kontoart_ungelesen() == Ok(true) {
@@ -408,7 +408,7 @@ pub(super) fn get(
     abfrage: &str,
 ) -> Option<Vec<u8>> {
     let inhalt = match pfad {
-        "/aufgaben/erstfreigabe" => return Some(erstfreigabe(d)),
+        "/aufgaben/erstfreigabe" => return Some(erstfreigabe(d, jetzt)),
         "/aufgaben" => return Some(seite(d, u, jetzt, abfrage)),
         "/teil/aufgaben" => teil(d, u, jetzt),
         "/teil/aufgabenzahl" => zaehler(d, u, jetzt),
@@ -418,14 +418,14 @@ pub(super) fn get(
 }
 
 // Erst auf ausdrücklichen Aufruf das Manifest hashen und das Journal lesen.
-fn erstfreigabe(d: &Dienst) -> Vec<u8> {
+fn erstfreigabe(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
     use depot_journal::bereich::{Bereich, Echt};
     let Ok(Some(bereich)) = Bereich::<Echt>::laden(&d.wurzel.join("daten")) else {
         return seiten::gemeinsamer_fehler(409, "Kein bestätigtes Echtkonto vorhanden.");
     };
-    let mut text = String::from(
-        "<section><h2>Echtgeld-Erstfreigabe</h2><p>Versand gesperrt. Die technische Abnahme steht aus. Erst danach kann die persönliche Bestätigung mit dem YubiKey folgen.</p>",
-    );
+    let mut text = String::from("<section><h2>Echtgeld-Erstfreigabe</h2>");
+    text.push_str(&crate::hello::bedienung(d, &bereich, jetzt));
+    text.push_str(&crate::hello::echt_uebersicht(d, bereich.konto(), jetzt));
     match depot_journal::echtversand::offene_absichten(&bereich) {
         Ok(offen) if offen.is_empty() => {
             text.push_str("<p>Keine ungeklärte Versandabsicht im Journal. Der Broker wurde nicht abgefragt.</p>");

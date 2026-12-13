@@ -817,6 +817,46 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
   };
 }
 
+(function erstfreigabe() {
+  const formular = document.querySelector("form[data-erstfreigabe]");
+  if (!formular) { return; }
+  const { t, freigabe, bindung } = formular.elements;
+  const knopf = formular.querySelector("button[type=submit]");
+  const status = formular.querySelector("[role=status]");
+  if (!t || !freigabe || !bindung || !knopf || !status) { return; }
+  if (!windowsHello.verfuegbar()) {
+    status.textContent = "Öffne die Erstfreigabe über http://localhost:47410/aufgaben/erstfreigabe.";
+    return;
+  }
+  knopf.disabled = false;
+  status.textContent = "";
+  formular.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (knopf.disabled) { return; }
+    knopf.disabled = freigabe.disabled = true;
+    const id = freigabe.value;
+    status.textContent = "Programmstand und Konto werden erneut geprüft.";
+    try {
+      const antwort = await windowsHello.senden("/echt/erstfreigabe/anfrage", t.value, {
+        freigabe: id, bindung: bindung.value
+      });
+      const daten = await antwort.json();
+      const aufgabe = kiBudgetNachweis(daten, "bestaetigen", "sicherheitsschluessel", id);
+      status.textContent = "Bestätige den automatischen Handel mit deinem Sicherheitsschlüssel.";
+      const nachweis = await windowsHello.nachweis(aufgabe);
+      if (!formular.isConnected || id !== freigabe.value || nachweis.kennung !== id) {
+        throw new Error("Die Auswahl hat sich geändert. Öffne die Erstfreigabe erneut.");
+      }
+      await windowsHello.senden("/echt/erstfreigabe/antwort", t.value, nachweis);
+      window.location.reload();
+    } catch (fehler) {
+      status.textContent = fehler?.name === "NotAllowedError" ? "Bestätigung abgebrochen." :
+        fehler?.message || "Die Erstfreigabe konnte nicht bestätigt werden.";
+      knopf.disabled = freigabe.disabled = false;
+    }
+  });
+})();
+
 (function jahresrahmen() {
   const bereich = document.querySelector("section[data-jahresrahmen]");
   if (bereich?.dataset?.jahresrahmen === undefined) { return; }
