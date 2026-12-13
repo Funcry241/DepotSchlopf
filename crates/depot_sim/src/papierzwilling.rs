@@ -99,36 +99,28 @@ impl Einstieg {
             if isin != &etf && !profil.aktien_isins.contains(&isin.als_str()) {
                 return Err(Fehler::Profil);
             }
-            let volumen = kurs(kurse, tag, isin, Rundung::Auf)?
-                .mal_stueck(n)
-                .ok_or(Fehler::Rechnung)?;
-            if volumen < profil.mindestorder
-                || volumen
-                    .anteil_bp_ab(i64::from(profil.gebuehrenquote_max_bp))
-                    .ok_or(Fehler::Rechnung)?
-                    < profil.ordergebuehr_max
-            {
-                return Err(Fehler::Profil);
+            let preis = kurs(kurse, tag, isin, Rundung::Auf)?;
+            let gepuffert = depot_regelwerk::papierprobe::kaufvolumen_passt(isin, preis, n)
+                .ok_or(Fehler::Profil)?;
+            let volumen = preis.mal_stueck(n).ok_or(Fehler::Rechnung)?;
+            if isin != &etf {
+                aktien = aktien.checked_add(gepuffert).ok_or(Fehler::Rechnung)?;
+                if aktien
+                    > profil
+                        .startkapital
+                        .anteil_bp_ab(i64::from(profil.aktienanteil_max_bp))
+                        .ok_or(Fehler::Rechnung)?
+                {
+                    return Err(Fehler::Profil);
+                }
             }
-            let (wert, grenze) = if isin == &etf {
-                (volumen, profil.etf_anteil_max_bp)
-            } else {
-                aktien = aktien.checked_add(volumen).ok_or(Fehler::Rechnung)?;
-                (aktien, profil.aktienanteil_max_bp)
-            };
-            if wert
-                > profil
-                    .startkapital
-                    .anteil_bp_ab(i64::from(grenze))
-                    .ok_or(Fehler::Rechnung)?
-            {
-                return Err(Fehler::Profil);
+            // Der Kaufpuffer ist eine Reserve, keine gebuchte Gebühr.
+            if rest_nach_kauf(rest, gepuffert)? < profil.gebuehrenpuffer {
+                return Err(Fehler::Deckung);
             }
             rest = rest_nach_kauf(rest, volumen)?;
         }
-        if rest < profil.gebuehrenpuffer {
-            return Err(Fehler::Deckung);
-        }
+
         let preis = kurs(kurse, tag, &etf, Rundung::Auf)?;
         let verfuegbar = profil
             .startkapital
@@ -313,6 +305,32 @@ mod tests {
             kosten_summe(datum(30)?, tag, &zu_viel),
             Err(Fehler::KiKosten)
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod grenztests {
+    use super::*;
+    use depot_kern::{Herkunft, Kurs};
+    #[test]
+    fn etf_nahe_sechzig_prozent_braucht_auch_den_kaufpuffer() -> Result<(), Fehler> {
+        let etf = Isin::neu(LANGFRIST.etf_isin).map_err(|_| Fehler::Profil)?;
+        let tag = Datum::neu(2026, 12, 7).ok_or(Fehler::Stichtag)?;
+        let schluss = Boerse::Xetra.schluss(tag).ok_or(Fehler::Stichtag)?;
+        let signal = Boerse::Xetra
+            .schluss(tag.plus_tage(-3).ok_or(Fehler::Stichtag)?)
+            .ok_or(Fehler::Stichtag)?;
+        let k = Kurs::neu(Cent(9950), "EUR", tag, schluss, Herkunft::Simulation)
+            .map_err(|_| Fehler::Kurs)?;
+        let kurse = Kurse::neu(schluss, vec![(etf.clone(), k)]).map_err(|_| Fehler::Kurs)?;
+        let preis = kurs(&kurse, tag, &etf, Rundung::Auf)?;
+        assert!(preis.mal_stueck(6).is_some_and(|v| v <= Cent(60_000)));
+        assert!(depot_regelwerk::papierprobe::kaufvolumen_passt(&etf, preis, 6).is_none());
+        assert!(matches!(
+            Einstieg::neu(signal, BTreeMap::from([(etf, 6)]), &kurse),
+            Err(Fehler::Profil)
+        ));
         Ok(())
     }
 }
