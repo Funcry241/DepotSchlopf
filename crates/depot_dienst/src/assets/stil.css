@@ -712,3 +712,10 @@ body:has(#not-halt.abgesetzt) main{padding-bottom:144px}
 .streifen output{display:block;margin-top:8px}
 .streifen button:focus-visible,.streifen a:focus-visible{outline:3px solid #54483b}
 [data-ungeklaert] .nachlesen{visibility:hidden}
+#auswertung[open]{grid-column:1/-1}
+.entscheidung{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,32rem),1fr));gap:20px;text-align:left;overflow-wrap:anywhere;line-height:1.55;padding-block:12px}
+.entscheidung details{border-top:1px solid #625f59;padding:5px}
+.entscheidung :is(dd,p){max-width:70ch;margin:0 0 12px}
+.entscheidung dt{font-weight:bold;color:#d4be99}
+.horizonte{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:8px}
+.horizonte>div{background:#151516;padding:8px;border-radius:4px;font-variant-numeric:tabular-nums}

@@ -213,14 +213,14 @@ fn pflichtgrund_fehlt(stand: Option<&Stand>, zeitraum: Zeitraum) -> bool {
 }
 
 #[derive(Default)]
-struct Entscheidung<'a> {
-    vorschlag: Vec<&'a str>,
-    zweitmeinung: Vec<&'a str>,
-    runde_eins: Vec<&'a str>,
-    runde_zwei: Vec<&'a str>,
-    regelwerk: Vec<&'a str>,
-    zweitmeinung_ausgefallen: bool,
-    versendet: Vec<u64>,
+pub(super) struct Entscheidung<'a> {
+    pub(super) vorschlag: Vec<&'a str>,
+    pub(super) zweitmeinung: Vec<&'a str>,
+    pub(super) runde_eins: Vec<&'a str>,
+    pub(super) runde_zwei: Vec<&'a str>,
+    pub(super) regelwerk: Vec<&'a str>,
+    pub(super) zweitmeinung_ausgefallen: bool,
+    pub(super) versendet: Vec<u64>,
 }
 
 fn zelle(belege: &[&str]) -> String {
@@ -235,7 +235,7 @@ fn zelle(belege: &[&str]) -> String {
         .replace('|', "&#124;")
 }
 
-fn entscheidungsbelege(
+pub(super) fn entscheidungsbelege(
     stand: &Stand,
     zeitraum: Zeitraum,
 ) -> BTreeMap<(Datum, TopfId), Entscheidung<'_>> {
@@ -292,7 +292,7 @@ fn entscheidungsbelege(
     tage
 }
 
-fn grund_ohne_vorschlag(eigen: &Entscheidung<'_>, fremd: &Entscheidung<'_>) -> String {
+pub(super) fn grund_ohne_vorschlag(eigen: &Entscheidung<'_>, fremd: &Entscheidung<'_>) -> String {
     const UNBELEGT: &str = "Kein Vorschlag. Der Grund ist im Journal nicht eindeutig belegt.";
     if eigen.zweitmeinung_ausgefallen {
         return "ZweitmeinungAusgefallen".into();

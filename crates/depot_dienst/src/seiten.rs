@@ -905,7 +905,7 @@ fn verlauf(profil: Option<Betriebsprofil>) -> String {
         None => return String::new(),
     };
     format!(
-        r#"<div class="nachlesen"><details id="chronik" data-lesefach><summary>Chronik · {name}</summary><div data-teil="/teil/chronik?profil={art}">Journal wird geprüft …</div></details></div>"#
+        r#"<div class="nachlesen"><details id="chronik" data-lesefach><summary>Chronik · {name}</summary><div data-teil="/teil/chronik?profil={art}">Journal wird geprüft …</div></details><details id="auswertung" data-lesefach><summary>Warum? und Rückblick · {name}</summary><div data-teil="/teil/auswertung?profil={art}">Beschlüsse werden geprüft …</div></details></div>"#
     )
 }
 

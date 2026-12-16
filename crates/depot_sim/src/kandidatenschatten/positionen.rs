@@ -42,6 +42,7 @@ pub enum Positionsstand {
 pub struct Positionszeile {
     pub these: Positionsthese,
     pub kurz: Positionsstand,
+    pub mittel: Positionsstand,
     pub lang: Positionsstand,
 }
 
@@ -170,6 +171,7 @@ pub fn auswertung(stand: &Stand, von: Datum, bis: Datum, jetzt: Zeitpunkt) -> Ve
         .filter(|t| t.bereit <= jetzt && laeufe.contains(&(t.tag, t.lauf)))
         .map(|these| Positionszeile {
             kurz: positionsstand(&markt, &these, 5).unwrap_or(Positionsstand::NichtBewertbar),
+            mittel: positionsstand(&markt, &these, 20).unwrap_or(Positionsstand::NichtBewertbar),
             lang: positionsstand(&markt, &these, 60).unwrap_or(Positionsstand::NichtBewertbar),
             these,
         })

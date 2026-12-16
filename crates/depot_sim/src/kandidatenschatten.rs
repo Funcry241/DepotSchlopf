@@ -97,6 +97,8 @@ pub struct KaufthesenZeile {
     pub these: Option<Kaufthese>,
     pub kurz: Thesenstand,
     pub lang: Thesenstand,
+    /// Ergebnisse aus belegten Annahmen, unabhängig von Prognosen.
+    pub rueckblick: [Thesenstand; 3],
 }
 
 fn schlusskurse(
@@ -195,10 +197,24 @@ impl Markt<'_> {
         handelstage: u8,
         prognose_bp: Option<i64>,
     ) -> Option<Thesenstand> {
-        use Thesenstand::{Bewertet, LimitVerfehlt, Offen, PrognoseFehlt};
         if prognose_bp.is_none() {
-            return Some(PrognoseFehlt);
+            return Some(Thesenstand::PrognoseFehlt);
         }
+        self.gegenrechnung(kandidat, handelstage)
+    }
+
+    fn rueckblick(&self, k: &Kandidat, tage: u8) -> Option<Thesenstand> {
+        let belegt = k.kaufkalkulation?.modellkosten_bp?;
+        let volumen = k.limit?.mal_stueck(k.stueck?)?;
+        let gebuehr = self.g.gebuehren().fuer(volumen)?;
+        if crate::kostenhuerde::gesamt_bp(volumen, gebuehr, Some(boerse_von(&k.isin)?))? != belegt {
+            return None;
+        }
+        self.gegenrechnung(k, tage)
+    }
+
+    fn gegenrechnung(&self, kandidat: &Kandidat, handelstage: u8) -> Option<Thesenstand> {
+        use Thesenstand::{Bewertet, LimitVerfehlt, Offen};
         let isin = &kandidat.isin;
         if boerse_von(isin) != Some(Boerse::Xetra) {
             return None;
@@ -505,12 +521,18 @@ pub fn kaufthesen_auswertung(
             };
             let kurz = auswerten(5, these.as_ref().and_then(|t| t.netto_eunl_5_bp));
             let lang = auswerten(60, these.as_ref().and_then(|t| t.netto_eunl_60_bp));
+            let rueckblick = [5, 20, 60].map(|n| {
+                markt
+                    .rueckblick(&kandidat, n)
+                    .unwrap_or(Thesenstand::NichtBewertbar)
+            });
             Some(KaufthesenZeile {
                 kandidat,
                 auswahl,
                 these,
                 kurz,
                 lang,
+                rueckblick,
             })
         })
         .collect()
@@ -568,6 +590,11 @@ mod tests {
             bereit_ab: Some(zeit(tag, 7)?),
             kaufkalkulation: None,
         };
+        assert_eq!(markt.rueckblick(&kandidat, 20), None);
+        assert!(matches!(
+            markt.gegenrechnung(&kandidat, 20),
+            Some(Thesenstand::Offen(_))
+        ));
         assert_eq!(
             markt.these_auswerten(&kandidat, 5, Some(875)),
             Some(Thesenstand::Bewertet {

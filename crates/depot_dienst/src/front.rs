@@ -27,6 +27,7 @@ pub(super) fn get(
                 a.kopf("x-anzeigetakt") == Some("1"),
             ));
         }
+        "/teil/auswertung" => crate::analyse::auswertung::html(d, jetzt, &a.abfrage),
         "/teil/chronik" => crate::analyse::chronik::html(d, u, jetzt, &a.abfrage),
         "/teil/instrumente" => crate::analyse::instrumente::html(d, jetzt, &a.abfrage),
         "/teil/front" => werte(d, u, jetzt),
