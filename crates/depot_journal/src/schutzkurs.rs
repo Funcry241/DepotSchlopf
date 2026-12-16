@@ -10,7 +10,7 @@ pub const KANAL: &str = "DEPOTSCHLOPF_SCHUTZKURS";
 const MAX: u64 = 512;
 const KENNUNG: &str = "schutzkurs-v1 ";
 
-const OFFEN: &str = "Schutzkurs erneut lesen";
+const OFFEN: &str = "Schutzkurs erneut lesen ";
 const ERFOLG: &str = "Neuer Kurs verfügbar. Kein Versand. Papiergeld bleibt angehalten.";
 const FEHLER: &str = "Wiederholte Kursabfrage ohne aktuellen Beleg. Papiergeld bleibt angehalten.";
 
@@ -20,17 +20,22 @@ pub fn vormerken(
     isin: &Isin,
     zeit: Zeitpunkt,
 ) -> Result<(), crate::JournalFehler> {
-    j.begruende(tag, OFFEN, &format!("{isin} {zeit}"))
+    j.beobachte(tag, &format!("{OFFEN}{isin} {zeit}"))
 }
 
 /// Ausschließlich die letzte offene Leseanfrage eines abgeschlossenen Papiertags.
 /// Sie enthält weder Auftrag noch Limit und kann keinen Versand wiederherstellen.
 pub fn ausstehend(stand: &crate::Stand) -> Option<(Datum, Isin, Zeitpunkt)> {
-    let (tag, wer, text) = stand.begruendungen().last()?;
-    if wer != OFFEN || stand.seit_abschluss() != 0 || stand.abschluss()?.datum != *tag {
+    let (tag, text) = stand.beobachtungen().last()?;
+    let (isin, zeit) = text.strip_prefix(OFFEN)?.split_once(' ')?;
+    let (halt_tag, wer, _) = stand.begruendungen().last()?;
+    if *tag != *halt_tag
+        || wer != "Schutzkurs"
+        || stand.seit_abschluss() != 0
+        || stand.abschluss()?.datum != *tag
+    {
         return None;
     }
-    let (isin, zeit) = text.split_once(' ')?;
     Some((*tag, Isin::neu(isin).ok()?, Zeitpunkt::lies(zeit)?))
 }
 
@@ -39,13 +44,12 @@ pub fn ergebnis_belegen(
     tag: Datum,
     erholt: bool,
 ) -> Result<(), crate::JournalFehler> {
-    j.begruende(tag, "Schutzkurs", if erholt { ERFOLG } else { FEHLER })
+    j.beobachte(tag, if erholt { ERFOLG } else { FEHLER })
 }
 
-pub(crate) fn ist_nachtrag(stand: &crate::Stand, grund: &(Datum, String, String)) -> bool {
-    grund.1 == "Schutzkurs"
-        && matches!(grund.2.as_str(), ERFOLG | FEHLER)
-        && ausstehend(stand).is_some_and(|(tag, _, _)| tag == grund.0)
+pub(crate) fn ist_nachtrag(stand: &crate::Stand, eintrag: &(Datum, String)) -> bool {
+    matches!(eintrag.1.as_str(), ERFOLG | FEHLER)
+        && ausstehend(stand).is_some_and(|(tag, _, _)| tag == eintrag.0)
 }
 
 pub fn kanal() -> io::Result<String> {

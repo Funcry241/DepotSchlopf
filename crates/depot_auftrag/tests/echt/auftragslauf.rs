@@ -382,11 +382,13 @@ fn befund_2_w4_kein_echtversand_mit_abgelaufenem_tick() -> io::Result<()> {
         assert!(!daten.0.join("bereich.halt").exists());
         let j = Journal::oeffnen(&pfad).map_err(testfehler)?;
         assert!(j.stand().offene_auftraege().next().is_none());
-        assert!(
+        assert_eq!(
             j.stand()
                 .begruendungen()
                 .iter()
-                .any(|(_, _, s)| s.contains("Schutz ungewiss"))
+                .filter(|(_, wer, s)| wer == "Schutzkurs" && s.contains("Schutz ungewiss"))
+                .count(),
+            1
         );
         assert_eq!(
             j.stand()

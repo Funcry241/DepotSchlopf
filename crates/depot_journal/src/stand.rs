@@ -1072,12 +1072,6 @@ impl Stand {
             Art::Begruendung => {
                 let b = lies_begruendung(inhalt).ok_or("Begründung unlesbar")?;
                 kanonisch(&begruendung_text(b.0, &b.1, &b.2), inhalt)?;
-                // Eine rein lesende Kursnachfrage nach dem Halt eröffnet keinen neuen
-                // Papiertag. Nur genau eine passende Antwort auf eine offene Frage.
-                if crate::schutzkurs::ist_nachtrag(self, &b) {
-                    self.begruendungen.push(b);
-                    return Ok(());
-                }
                 self.lies_alten_papier_halt(b.0, &b.1, &b.2);
                 self.begruendungen.push(b);
             }
@@ -1359,9 +1353,10 @@ impl Stand {
             self.merke_rss_abruf(a);
             Ok(true)
         } else {
-            // Behalte die Tagesnummer für bestehende Verweise. Die Rundungsnotiz
-            // gehört zum Kursabruf und beginnt keinen Papiertag.
-            let vom_sammler = depot_kern::tiingo::ist_rundungsbeobachtung(&b.1);
+            // Abrufbeobachtungen eröffnen keinen Papiertag. Nach einem Schutz-Halt
+            // gilt das nur für genau eine Antwort auf eine offene Leseanfrage.
+            let vom_sammler = depot_kern::tiingo::ist_rundungsbeobachtung(&b.1)
+                || crate::schutzkurs::ist_nachtrag(self, &b);
             self.beobachtungen.push(b);
             Ok(vom_sammler)
         }

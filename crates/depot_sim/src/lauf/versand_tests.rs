@@ -621,20 +621,27 @@ fn snapshot(
 fn pruefe_schutzhalt(j: &Journal, ort: &Ort, sap: &Isin) -> Result<(), LaufFehler> {
     assert!(depot_journal::bereichshalt::ist_bereichshalt(&ort.0, &ort.0).map_err(halt)?);
     assert!(!ort.0.join("echt/bereich.halt").exists());
+    let gruende: Vec<_> = j
+        .stand()
+        .begruendungen()
+        .iter()
+        .filter(|(_, wer, _)| wer.starts_with("Schutzkurs"))
+        .collect();
+    assert_eq!(gruende.len(), 1, "genau ein Journalgrund je Kursausfall");
     assert!(
-        j.stand()
-            .begruendungen()
+        gruende
             .iter()
-            .any(|(_, _, s)| s.contains("Schutz ungewiss") && s.contains(sap.als_str()))
+            .all(|(_, _, s)| s.contains("Schutz ungewiss") && s.contains(sap.als_str()))
     );
-    assert!(
-        ort.0
-            .join("postausgang")
-            .read_dir()
-            .map_err(|e| halt(e.to_string()))?
-            .flatten()
-            .any(|p| p.path().extension().is_some_and(|ext| ext == "json"))
-    );
+    let meldungen = ort
+        .0
+        .join("postausgang")
+        .read_dir()
+        .map_err(|e| halt(e.to_string()))?
+        .flatten()
+        .filter(|p| p.path().extension().is_some_and(|ext| ext == "json"))
+        .count();
+    assert_eq!(meldungen, 1);
     Ok(())
 }
 
@@ -671,9 +678,9 @@ fn pruefe_nachfrage(j: &Journal, erholt: bool) {
     assert_eq!(
         erholt,
         j.stand()
-            .begruendungen()
+            .beobachtungen()
             .iter()
-            .any(|(_, _, s)| s.contains("Neuer Kurs verfügbar"))
+            .any(|(_, s)| s.contains("Neuer Kurs verfügbar"))
     );
 }
 
@@ -767,7 +774,6 @@ fn schutzprobe(fall: Schutzfall, alter: &[Option<i64>]) -> Result<(), LaufFehler
             "{aus:?}"
         );
         assert_eq!(j.stand().letzte_kennung(), vorher);
-        pruefe_schutzhalt(&j, &ort, &sap)?;
         if matches!(fall, Schutzfall::Unterbrochen) {
             assert_eq!(j.stand().seit_abschluss(), 0);
             drop(j);
@@ -778,6 +784,7 @@ fn schutzprobe(fall: Schutzfall, alter: &[Option<i64>]) -> Result<(), LaufFehler
             );
             schutzkurs::wiederhole(&mut j, b.konto, &|| Some(uhr.get()))?;
         }
+        pruefe_schutzhalt(&j, &ort, &sap)?;
         pruefe_nachfrage(&j, alter.len() == 2);
     }
     drop(j);
