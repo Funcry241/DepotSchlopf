@@ -41,10 +41,37 @@ pub enum Abendstand {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) enum Schutzgrund {
+    Kurs,
+    Grenzen,
+}
+
+impl Schutzgrund {
+    pub(crate) fn fuer(beleg: &depot_regelwerk::RegelBeleg) -> Self {
+        if beleg.schutzgrenzen_passen() {
+            Self::Kurs
+        } else {
+            Self::Grenzen
+        }
+    }
+
+    pub(crate) fn hinweis(self) -> &'static str {
+        match self {
+            Self::Kurs => {
+                "Kein verwendbarer aktueller Kurs. Bitte Gateway, Kursversorgung und offene Aufträge prüfen."
+            }
+            Self::Grenzen => {
+                "Die genehmigten Handelsgrenzen weichen von den aktuellen ab. Bitte in DepotSchlopf die Grenzen und offenen Aufträge prüfen."
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 enum Nachricht {
     Abend(Abendstand),
     GatewayAnmeldung,
-    SchutzUngewiss,
+    SchutzUngewiss(Schutzgrund),
     Stau,
 }
 
@@ -53,7 +80,7 @@ impl Nachricht {
         match self {
             Self::Abend(_) => "abendbericht",
             Self::GatewayAnmeldung => "gateway-anmeldung",
-            Self::SchutzUngewiss => "schutz-ungewiss",
+            Self::SchutzUngewiss(_) => "schutz-ungewiss",
             Self::Stau => "aufgabe",
         }
     }
@@ -89,9 +116,9 @@ impl Nachricht {
                 "Halt – Abgleich fehlgeschlagen. Details unter „Heute“ am Rechner.".into(),
                 "hoch",
             ),
-            Self::SchutzUngewiss => (
+            Self::SchutzUngewiss(grund) => (
                 "Schutz ungewiss",
-                "Halt. Aktueller Kurs fehlt. Bitte Kursversorgung und offene Aufträge in DepotSchlopf prüfen.".into(),
+                format!("Halt. {}", grund.hinweis()),
                 "hoch",
             ),
             Self::GatewayAnmeldung => (
@@ -127,8 +154,13 @@ pub fn abendbericht(
 }
 
 /// Nur die Warnung geht ans Handy. Wert und Menge bleiben im lokalen Journal.
-pub fn schutz_ungewiss(stammdaten: &Path, bereich: Meldebereich, tag: Datum) -> io::Result<()> {
-    uebergebe(stammdaten, bereich, tag, Nachricht::SchutzUngewiss)
+pub(crate) fn schutz_ungewiss(
+    stammdaten: &Path,
+    bereich: Meldebereich,
+    tag: Datum,
+    grund: Schutzgrund,
+) -> io::Result<()> {
+    uebergebe(stammdaten, bereich, tag, Nachricht::SchutzUngewiss(grund))
 }
 
 /// Ein bestätigter Anmeldebedarf ergibt höchstens eine Bitte je Bereich und Tag.

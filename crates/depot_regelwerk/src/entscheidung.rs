@@ -240,7 +240,7 @@ fn groesste_passende(hoechstens: u64, passt: impl Fn(u64) -> Option<bool>) -> Op
 }
 
 /// Ganze Positionen, deren belegter Schluss den Schutz-Stopp erreicht hat. Der Ausstieg nutzt
-/// den hoechsten erlaubten Limitabstand, damit er auch an einem schwachen Folgetag fuellt (#311 H2a).
+/// denselben Abstand wie eine erneute Genehmigung mit frischem Kurs.
 pub fn stopp_auftraege(
     g: &Grenzen,
     topf: &Topf,
@@ -261,7 +261,7 @@ pub fn stopp_auftraege(
                 stueck,
                 kurs,
                 komplett: true,
-                limit_bp: Some(g.limit_abstand_max_bp()),
+                limit_bp: Some(g.limit_abstand_bp()),
                 anlass: Anlass::Stopp,
             });
         }
@@ -270,7 +270,7 @@ pub fn stopp_auftraege(
 }
 
 /// Ganze Positionen mit fälligem und nach Beratung unbegründetem Halten schließen, mit dem
-/// hoechsten erlaubten Limitabstand wie beim Stopp (#311 H2a).
+/// gleichen Limitabstand wie beim Stopp.
 pub fn frist_auftraege(
     g: &Grenzen,
     topf: &Topf,
@@ -299,7 +299,7 @@ fn frist_kandidaten(
                 stueck,
                 kurs,
                 komplett: true,
-                limit_bp: Some(g.limit_abstand_max_bp()),
+                limit_bp: Some(g.limit_abstand_bp()),
                 anlass: Anlass::FristOhneBegruendung,
             })
         })
@@ -1474,9 +1474,9 @@ mod stopp_tests {
         Ok((isin, topf, kurse))
     }
 
-    /// #311 H2a: Stopp bei Schluss 100,00 € verkauft mit Limit 97,00 €, nicht mehr 99,00 €.
+    /// Wie die erneute Genehmigung nutzt auch der erste Stopp 1 % Abstand.
     #[test]
-    fn stopp_verkauf_mit_hoechstabstand() -> Result<(), String> {
+    fn stopp_verkauf_mit_einem_prozent() -> Result<(), String> {
         let (isin, topf, kurse) = probe(10_000)?;
         let stopps = [(isin, Cent(10_000))].into_iter().collect();
         let g = Grenzen::standard();
@@ -1484,28 +1484,26 @@ mod stopp_tests {
             .ok_or("Aufträge")?;
         assert_eq!(
             orders.iter().map(|a| a.auftrag().limit).collect::<Vec<_>>(),
-            vec![Cent(9_700)]
+            vec![Cent(9_900)]
         );
-        // Der Folgeschluss 97,50 € (−2,5 %) liegt ueber dem Limit, die Order fuellt.
-        assert!(orders.iter().all(|a| a.auftrag().limit <= Cent(9_750)));
         Ok(())
     }
 
-    /// #311 H2a: Der Fristverkauf nutzt denselben Hoechstabstand, krumme Kurse runden auf.
+    /// Fristverkäufe runden bei demselben Abstand auf den nächsten Cent auf.
     #[test]
-    fn frist_verkauf_mit_hoechstabstand() -> Result<(), String> {
+    fn frist_verkauf_mit_einem_prozent() -> Result<(), String> {
         let (isin, topf, kurse) = probe(12_345)?;
         let faellig = [isin].into_iter().collect();
         let g = Grenzen::standard();
         let orders = frist_auftraege(&g, &topf, &kurse, &faellig, &mut Kennungsvergabe::nach(0))
             .ok_or("Aufträge")?;
-        // 123,45 × 0,97 = 119,7465 €, zur sicheren Seite aufgerundet 119,75 €.
+        // 123,45 × 0,99 = 122,2155 €, aufgerundet 122,22 €.
         assert_eq!(
             orders
                 .iter()
                 .map(|a| (a.auftrag().limit, a.beleg().anlass))
                 .collect::<Vec<_>>(),
-            vec![(Cent(11_975), Anlass::FristOhneBegruendung)]
+            vec![(Cent(12_222), Anlass::FristOhneBegruendung)]
         );
         Ok(())
     }

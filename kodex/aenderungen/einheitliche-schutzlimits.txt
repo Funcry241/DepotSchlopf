@@ -1,0 +1,14 @@
+klasse: Funktion
+zweck: Stopp und Frist mit einem Prozent Abstand genehmigen und bei abweichenden Grenzen den Halt erklären
+pfade:
+crates/depot_auftrag/src/echtbroker.rs
+crates/depot_auftrag/src/echtversand.rs
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/postausgang.rs
+crates/depot_journal/src/postausgang/tests.rs
+crates/depot_regelwerk/src/auftrag.rs
+crates/depot_regelwerk/src/entscheidung.rs
+crates/depot_sim/src/lauf/schutzkurs.rs
+crates/depot_sim/src/lauf/versand_tests.rs
+crates/depot_sim/tests/papiertag.rs
+docs/BEFUNDE.md

@@ -48,6 +48,7 @@ pub fn pruefe_ablehnung(
 pub enum Fehler {
     Freigabe,
     SchutzUngewiss,
+    SchutzgrenzenAbweichend,
     Vorpruefung,
     Journal(JournalFehler),
     NichtGesendet(Brokerausfall),
@@ -138,7 +139,11 @@ fn schutz_halt<T>(j: &mut Journal, vor: Vorbereitung<'_>, zeit: Zeitpunkt) -> Re
         tag,
         vor.auftrag,
     )?;
-    Err(Fehler::SchutzUngewiss)
+    Err(if vor.auftrag.beleg().schutzgrenzen_passen() {
+        Fehler::SchutzUngewiss
+    } else {
+        Fehler::SchutzgrenzenAbweichend
+    })
 }
 
 fn pruefe_vor_reservierung(

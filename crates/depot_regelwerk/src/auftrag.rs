@@ -95,6 +95,13 @@ pub struct RegelBeleg {
     pub anlass: Anlass,
 }
 
+impl RegelBeleg {
+    /// Eine Erneuerung darf die ursprünglich genehmigten Grenzen nicht ersetzen.
+    pub fn schutzgrenzen_passen(&self) -> bool {
+        self.grenzen_abdruck == depot_kern::Grenzen::standard().fingerabdruck()
+    }
+}
+
 mod siegel {
     /// Nur innerhalb von `depot_regelwerk` erzeugbar.
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,7 +179,7 @@ impl GenehmigterAuftrag {
         if self.papierprobe
             || !self.beleg.anlass.zwingend()
             || self.auftrag.richtung != Richtung::Verkauf
-            || self.beleg.grenzen_abdruck != g.fingerabdruck()
+            || !self.beleg.schutzgrenzen_passen()
             || &self.auftrag.isin != isin
             || preis <= depot_kern::Preis::NULL
             || jetzt.frankfurt_tag()? != handelszeit.frankfurt_tag()?
@@ -205,6 +212,34 @@ impl GenehmigterAuftrag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn abweichende_grenzen_sperren_auch_einen_frischen_schutzkurs() -> Result<(), String> {
+        let isin = Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;
+        let zeit = depot_kern::Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or("Zeit")?;
+        let preis = depot_kern::Preis::aus_fein(100_000_000);
+        let mut a = GenehmigterAuftrag::neu(
+            Auftrag {
+                kennung: AuftragsKennung { nr: 1 },
+                isin: isin.clone(),
+                richtung: Richtung::Verkauf,
+                stueck: 3,
+                limit: Cent(9_900),
+            },
+            RegelBeleg {
+                grenzen_abdruck: depot_kern::Grenzen::standard().fingerabdruck(),
+                anlass: Anlass::Stopp,
+            },
+        );
+        assert_eq!(
+            a.mit_schutzkurs(&isin, preis, zeit, zeit).as_ref(),
+            Some(&a)
+        );
+        a.beleg.grenzen_abdruck = "abweichende Grenzen".into();
+        assert!(!a.beleg.schutzgrenzen_passen());
+        assert!(a.mit_schutzkurs(&isin, preis, zeit, zeit).is_none());
+        Ok(())
+    }
 
     #[test]
     fn vergabe_zaehlt_fortlaufend_und_endet_sauber() {

@@ -1422,12 +1422,15 @@ impl Journal {
             Meldebereich::Echt => (ordner.parent().ok_or_else(fehler)?, "Echtgeld"),
         };
         let a = auftrag.auftrag();
+        let grund = crate::postausgang::Schutzgrund::fuer(auftrag.beleg());
         let mut text = format!(
-            "{name} · Schutz ungewiss für {} Stück {}. Kurs fehlt oder ist zu alt. Kein Versand. Bitte das {}-Gateway und die offenen Aufträge prüfen.",
-            a.stueck, a.isin, name
+            "{name} · Schutz ungewiss für {} Stück {}. Kein Versand. {}",
+            a.stueck,
+            a.isin,
+            grund.hinweis()
         );
         let sperre = crate::bereichshalt::setzen(ordner);
-        if crate::postausgang::schutz_ungewiss(stamm, bereich, tag).is_err() {
+        if crate::postausgang::schutz_ungewiss(stamm, bereich, tag, grund).is_err() {
             text.push_str(" Handy-Hinweis konnte nicht gespeichert werden.");
         }
         if sperre.is_err() {
