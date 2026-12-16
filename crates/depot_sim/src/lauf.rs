@@ -271,8 +271,17 @@ pub fn lauf(
     if !neu {
         // Wiederanlauf: zuerst der Abgleich (Kap. 11). Er belegt, was aus offenen Auftraegen
         // geworden ist, und sendet nichts.
-        pruefe_stoerung(j, &*konto)?;
-        let abweichungen = j.gleiche_ab(&*konto).map_err(journal)?;
+        let uhr = || {
+            let ab = fertig.map_or(0, |(index, _)| index.saturating_add(1));
+            Some(
+                s.tage
+                    .get(ab)
+                    .or_else(|| s.tage.last())
+                    .map_or_else(|| s.vorlauf.stand(), |tag| tag.kurse.stand()),
+            )
+        };
+        pruefe_stoerung(j, &*konto, &uhr)?;
+        let abweichungen = j.gleiche_ab_mit_uhr(&*konto, &uhr).map_err(journal)?;
         if !abweichungen.is_empty() {
             return Err(halt(format!(
                 "Kontowächter beim Wiederanlauf: {abweichungen:?}. Halt bis zur Prüfung; \
@@ -340,12 +349,16 @@ pub fn lauf(
     Ok(())
 }
 
-/// Halt bei einer Stoerung des Kontos, ohne weiteren Eintrag im Journal (K23-01). Was das
-/// Journal bis dahin hat, klaert der naechste Lauf ueber den Abgleich.
-pub(crate) fn pruefe_stoerung(j: &mut Journal, konto: &dyn Broker) -> Result<(), LaufFehler> {
+/// Bei einer Störung wird nichts mehr vom Konto bestätigt (K23-01).
+/// Für eine bekannte Teilfüllung bleibt der Schutzabbruch belegt.
+fn pruefe_stoerung(
+    j: &mut Journal,
+    konto: &dyn Broker,
+    uhr: &dyn Fn() -> Option<Zeitpunkt>,
+) -> Result<(), LaufFehler> {
     match konto.stoerung() {
         Some(s) => {
-            j.melde_schutzabbruch().map_err(journal)?;
+            j.melde_schutzabbruch(uhr).map_err(journal)?;
             Err(halt(format!(
                 "Konto gestört: {s}. Halt. Keine weitere Bestätigung."
             )))
@@ -359,8 +372,9 @@ pub(crate) fn gleiche_papierkonto_ab(
     tag: Datum,
     konto: &dyn Broker,
     modellreserve: Modellreserve,
+    uhr: &dyn Fn() -> Option<Zeitpunkt>,
 ) -> Result<Vec<Abweichung>, LaufFehler> {
-    pruefe_stoerung(j, konto)?;
+    pruefe_stoerung(j, konto, uhr)?;
     let abrechnungstag = j.stand().abrechnungstag().unwrap_or(tag);
     let offene_auftraege: Vec<_> = if modellreserve == Modellreserve::Belegen {
         j.stand()
@@ -385,7 +399,7 @@ pub(crate) fn gleiche_papierkonto_ab(
     } else {
         Vec::new()
     };
-    let abweichungen = j.gleiche_ab(konto).map_err(journal)?;
+    let abweichungen = j.gleiche_ab_mit_uhr(konto, uhr).map_err(journal)?;
     let mut gemeldet = BTreeSet::new();
     for (nr, fuellungen, topf, vorher, mehrkosten_vorher) in offene_auftraege {
         let Some(ausfuehrung) = j
@@ -440,7 +454,8 @@ pub(crate) fn gleiche_papierkonto_ab(
 /// Lauf an; nichts wird verkauft oder ausgeglichen.
 fn kontowaechter(j: &mut Journal, z: &Zyklus<'_>, konto: &dyn Broker) -> Result<(), LaufFehler> {
     let tag = z.tag;
-    let abweichungen = gleiche_papierkonto_ab(j, tag.datum, konto, z.ausstiegsreserve)?;
+    let abweichungen =
+        gleiche_papierkonto_ab(j, tag.datum, konto, z.ausstiegsreserve, &|| z.laufzeit())?;
     if abweichungen.is_empty() {
         return Ok(());
     }
@@ -550,6 +565,15 @@ pub(crate) struct Zyklus<'a> {
     pub(crate) bewertung: &'a Kurse,
 }
 
+impl Zyklus<'_> {
+    fn laufzeit(&self) -> Option<Zeitpunkt> {
+        match self.uhr {
+            Some(uhr) => uhr(),
+            None => Some(self.tag.kurse.stand()),
+        }
+    }
+}
+
 fn belege_frageliste(j: &mut Journal, tag: &Tag) -> Result<(), LaufFehler> {
     let beginn = j
         .stand()
@@ -581,7 +605,7 @@ pub(crate) fn ein_tag(
     jr.beginne_abrechnung(tag.datum).map_err(journal)?;
     kontowaechter(jr, z, &*beteiligte.konto)?;
     beteiligte.konto.rechne_ab(tag.datum);
-    pruefe_stoerung(jr, &*beteiligte.konto)?;
+    pruefe_stoerung(jr, &*beteiligte.konto, &|| z.laufzeit())?;
     if z.uhr.is_some()
         && (pruefe_papier_verlustsperre(jr, z, hoch, fehler.is_empty())?
             || jr.stand().notbremse_aktiv())
@@ -2628,6 +2652,7 @@ fn belege_abgelaufenen_auftrag(
 
 fn sende_auftrag(
     j: &mut Journal,
+    z: &Zyklus<'_>,
     a: &GenehmigterAuftrag,
     konto: &mut dyn Broker,
     versand: Option<Zeitpunkt>,
@@ -2647,7 +2672,7 @@ fn sende_auftrag(
         None => konto.sende(a),
     };
     // Ist das Konto nicht gesichert, bestaetigt das Journal nichts mehr davon (K23-01).
-    pruefe_stoerung(j, &*konto)?;
+    pruefe_stoerung(j, &*konto, &|| z.laufzeit())?;
     Ok(antwort)
 }
 
@@ -2809,7 +2834,7 @@ fn fuehre_aus_mit_kern(
             belege_abgelaufenen_auftrag(j, tag, t, nr, isin)?;
             continue;
         }
-        let antwort = sende_auftrag(j, a, konto, versand?)?;
+        let antwort = sende_auftrag(j, z, a, konto, versand?)?;
         verbuche_sendeantwort(j, tag, t, nr, antwort)?;
         gesendet.push(nr);
     }

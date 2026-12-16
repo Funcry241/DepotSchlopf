@@ -535,7 +535,10 @@ fn notbremsverkauf_meldet_gebuehrenueberschreitung_einmal() -> Result<(), LaufFe
     konto.markt(&kurse);
 
     for _ in 0..2 {
-        assert!(gleiche_papierkonto_ab(&mut j, tag, &konto, Modellreserve::Belegen)?.is_empty());
+        assert!(
+            gleiche_papierkonto_ab(&mut j, tag, &konto, Modellreserve::Belegen, &|| Some(zeit))?
+                .is_empty()
+        );
     }
     let meldungen: Vec<_> = j
         .stand()
@@ -1162,5 +1165,93 @@ fn papierlernen_braucht_eindeutig_zitierte_quellen() -> Result<(), LaufFehler> {
         assert_eq!(gruppe, erwartet);
         assert_eq!(konto.sendungen(), 1);
     }
+    Ok(())
+}
+
+#[test]
+fn befund_2_a02_abbruch_beim_wiederanlauf_nutzt_die_laufuhr() -> Result<(), LaufFehler> {
+    let ort = Ort::neu()?;
+    let mut j = ort.journal()?;
+    let (sap, alv, universum) = werte()?;
+    let tag = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Handelstag"))?;
+    let abruf = vormittag(tag, 30, 0)?;
+    let jetzt = vormittag(tag, 50, 0)?;
+    let start = start()?;
+    for topf in &start {
+        j.setze_topf(topf).map_err(journal)?;
+    }
+    belege_morgenkurse(&mut j, tag, [&sap, &alv], abruf)?;
+    let kurs = Kurs::neu(Cent(10_000), "EUR", tag, abruf, Herkunft::Simulation)
+        .map_err(|e| halt(format!("{e:?}")))?;
+    let kurse = Kurse::neu(abruf, vec![(sap.clone(), kurs)]).map_err(|e| halt(format!("{e:?}")))?;
+    let mut vorschlag = kaeufer(tag, BeraterId::Dachs, &sap)
+        .antworten
+        .remove(&tag)
+        .and_then(|a| a.vorschlag)
+        .ok_or_else(|| halt("Kaufvorschlag"))?;
+    vorschlag.stopp_bp.insert(sap, 500);
+    let grenzen = Grenzen::standard();
+    let [topf, _] = &start;
+    let entscheidung = depot_regelwerk::entscheide(
+        &Eingabe {
+            grenzen: &grenzen,
+            universum: &universum,
+            topf,
+            kurse: &kurse,
+            vorschlag: Some(&vorschlag),
+            halt: false,
+            vor_valuta: &[],
+        },
+        &mut j.kennungsvergabe(),
+    );
+    let [kauf] = entscheidung.kaeufe.as_slice() else {
+        return Err(halt("Kauf fehlt"));
+    };
+    let nr = kauf.auftrag().kennung.nr();
+    j.reserviere_papiermodell_auftrag(&grenzen, TopfId::A, kauf)
+        .map_err(journal)?;
+    for m in [
+        Meldung::Gesendet,
+        Meldung::Angenommen,
+        Meldung::Ausfuehrung(depot_journal::Ausfuehrung {
+            stueck: 3,
+            kurs: Cent(10_000),
+            gebuehr: Cent(100),
+            kurszeit: None,
+        }),
+    ] {
+        j.melde(nr, &m).map_err(journal)?;
+    }
+    drop(j);
+
+    // Nach dem Neustart fehlt die offene Order im Papierkonto.
+    let mut j = ort.journal()?;
+    let mut konto = Papierkonto::eroeffne(&start).ok_or_else(|| halt("Papierkonto"))?;
+    let mut b = Beteiligte {
+        dachs: &mut Stumm,
+        maus: &mut Stumm,
+        konto: &mut konto,
+        mindesteinsatz_bp: 0,
+        anlass_pruefen: false,
+    };
+    let lauf = crate::papiertag::papiertag_mit_modellreserve(
+        &mut j,
+        tag,
+        &universum,
+        &start,
+        &mut b,
+        &|| Some(jetzt),
+    );
+    assert!(
+        matches!(lauf, Err(LaufFehler::Halt(ref text)) if text.contains("OrderFehlt")),
+        "{lauf:?}"
+    );
+    assert_eq!(konto.sendungen(), 0);
+    drop(j);
+    let j = ort.journal()?;
+    assert_eq!(
+        j.stand().beobachtungen().last(),
+        Some(&(tag, format!("R35 {nr} {jetzt} {jetzt} 3 ungewiss")))
+    );
     Ok(())
 }
