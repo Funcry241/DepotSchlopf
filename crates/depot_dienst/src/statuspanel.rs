@@ -447,12 +447,22 @@ fn gemeinsame_lampen(s: &mut String, d: &Dienst, daten: &Path) {
 pub(super) fn antwort(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt) -> Vec<u8> {
     let daten = d.wurzel.join("daten");
     let mut s = seiten::marke(&d.start);
-    match abfrage {
-        "profil=papier" => papier(&mut s, d, jetzt, &daten),
-        "profil=echt" => echt(&mut s, &daten),
-        "profil=gemeinsam" => gemeinsame_lampen(&mut s, d, &daten),
+    let mut stand = crate::anzeige::lesen(d, jetzt);
+    let feld = match abfrage {
+        "profil=papier" => &mut stand.papier.panel,
+        "profil=echt" => &mut stand.echt.panel,
+        "profil=gemeinsam" => &mut stand.gemeinsam,
         _ => return seiten::Seitenbereich::Gemeinsam.fehler(404, "Statusbereich unbekannt"),
-    }
+    };
+    s.push_str(feld.get_or_insert_with(|| {
+        let mut html = String::new();
+        match abfrage {
+            "profil=papier" => papier(&mut html, d, jetzt, &daten),
+            "profil=echt" => echt(&mut html, &daten),
+            _ => gemeinsame_lampen(&mut html, d, &daten),
+        }
+        html
+    }));
     crate::http::antwort(200, crate::HTML, s.as_bytes())
 }
 

@@ -223,6 +223,12 @@ pub(crate) struct Anzeige {
     fertig: Option<Fertig>,
 }
 
+impl Anzeige {
+    pub(crate) fn aktiv(&self) -> bool {
+        matches!(self.status, Status::Berechnet)
+    }
+}
+
 #[derive(Debug, Default)]
 enum Status {
     #[default]

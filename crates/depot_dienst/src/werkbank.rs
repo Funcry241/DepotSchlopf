@@ -664,6 +664,7 @@ pub struct Dienst {
     /// Commit des laufenden Programms, einmal beim Dienststart ermittelt.
     pub version: Option<String>,
     pub zustand: Mutex<Zustand>,
+    pub(crate) anzeige: Mutex<crate::anzeige::Speicher>,
     pub(crate) depot_lesecache: Mutex<depot_journal::Lesecache>,
     pub(crate) papierabgleich_lesecache: Mutex<depot_journal::Lesecache>,
     pub(crate) gespraechscache: crate::zeitstrahl_ki::Cache,
@@ -1114,6 +1115,7 @@ impl Dienst {
                 boersen: depot_kern::liste::boersen(),
                 protokolle: BTreeMap::new(),
             }),
+            anzeige: Mutex::default(),
             depot_lesecache: Mutex::default(),
             papierabgleich_lesecache: Mutex::default(),
             gespraechscache: crate::zeitstrahl_ki::Cache::default(),

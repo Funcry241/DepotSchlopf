@@ -36,6 +36,12 @@ pub(crate) struct Anzeige {
     abbruch: Arc<AtomicBool>,
 }
 
+impl Anzeige {
+    pub(crate) fn aktiv(&self) -> bool {
+        self.betrieb != Betrieb::Ruhe
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Betrieb {
     #[default]
