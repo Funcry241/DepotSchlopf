@@ -1,0 +1,5 @@
+klasse: TestOnly
+zweck: Zwingenden Verkauf eines kleinen Restbestands und Halt bei drei Kontoabweichungen im Papiermodell prüfen
+pfade:
+crates/depot_journal/tests/konto.rs
+crates/depot_sim/tests/konto.rs

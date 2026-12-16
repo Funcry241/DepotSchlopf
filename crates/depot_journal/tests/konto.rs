@@ -1068,6 +1068,92 @@ fn budget_kauf_gesperrt(journal: &mut Journal, grenzen: &Grenzen, nach: u64) -> 
 }
 
 #[test]
+fn befund_2_a04_kleiner_rest_wird_trotz_halt_einmal_netto_gebucht() -> Result<(), String> {
+    use depot_regelwerk::{Anlass, Befund};
+
+    let tag = Datum::neu(2026, 11, 2).ok_or("Handelstag")?;
+    let valuta = Datum::neu(2026, 11, 4).ok_or("Valuta")?;
+    let zeit = Zeitpunkt::neu(tag, 10, 0, 0).ok_or("Zeit")?;
+    let kurs = vorbedingung(
+        Kurs::neu(Cent(4_000), "EUR", tag, zeit, Herkunft::Simulation),
+        "Kurs",
+    )?;
+    let kurse = vorbedingung(Kurse::neu(zeit, vec![(wert()?, kurs)]), "Kurse")?;
+    let g = Grenzen::standard();
+    // 80 € liegen unter der Mindestorder. Die Gebühr von 1,50 € entspricht 1,875 %.
+    assert!(Cent(8_000) < g.min_order());
+    assert_eq!(g.gebuehren().fuer(Cent(8_000)), Some(Cent(150)));
+    let bestand = topf(TopfId::A, 2)?;
+    let (pfad, mut j) = p3_bargeld_journal(bestand.bargeld())?;
+    vorbedingung(j.setze_topf(&bestand), "Altbestand ohne Ausstiegsreserve")?;
+    vorbedingung(j.beginne_abrechnung(tag), "Handelstag beginnen")?;
+    assert_eq!(j.stand().handelsbudget_rest(TopfId::A, tag), 4_000);
+
+    let ent = entscheide(
+        &Eingabe {
+            grenzen: &g,
+            universum: &Universum::default(),
+            topf: &bestand,
+            kurse: &kurse,
+            vorschlag: None,
+            halt: true,
+            vor_valuta: &[],
+        },
+        &mut j.kennungsvergabe(),
+    );
+    assert!(ent.befunde.contains(&Befund::Halt));
+    assert!(ent.kaeufe.is_empty());
+    let [ausstieg] = ent.verkaeufe.as_slice() else {
+        return Err(format!("Genau ein Restverkauf erwartet: {ent:?}"));
+    };
+    let a = ausstieg.auftrag();
+    assert_eq!(ausstieg.beleg().anlass, Anlass::AusstiegPositivliste);
+    assert_eq!(a.richtung, Richtung::Verkauf);
+    assert_eq!(a.isin, wert()?);
+    assert_eq!(a.stueck, 2);
+    assert!(a.limit > Cent::NULL && a.limit <= Cent(4_000));
+    let nr = a.kennung.nr();
+    vorbedingung(
+        j.reserviere_papiermodell_auftrag(&g, TopfId::A, ausstieg),
+        "Restverkauf reservieren",
+    )?;
+    vorbedingung(j.melde(nr, &Meldung::Gesendet), "Versand vermerken")?;
+
+    // Das Konto liefert die Füllung. Der erwartete Nettoerlös ist unabhängig vom Journal.
+    let konto = Skript {
+        auszug: Kontoauszug {
+            bargeld: Cent(107_850),
+            abrechnungen: Some(BTreeMap::from([(nr, (valuta, Cent(7_850)))])),
+            ..Kontoauszug::default()
+        },
+        orders: BTreeMap::from([(
+            nr,
+            KontoOrder {
+                status: KontoStatus::Gefuellt,
+                ausfuehrungen: vec![aus(2, 4_000, 150)],
+                versand: None,
+            },
+        )]),
+    };
+    let abweichungen = vorbedingung(j.gleiche_ab(&konto), "Restverkauf buchen")?;
+    assert!(abweichungen.is_empty(), "{abweichungen:?}");
+    drop(j);
+
+    let bytes = lesen(&pfad)?;
+    let mut j = oeffnen(&pfad)?;
+    assert_eq!(zustand(&j, nr), Some(AuftragsZustand::Gefuellt));
+    let rest = j.stand().toepfe().get(&TopfId::A).ok_or("Topf A")?;
+    assert_eq!(rest.stueck(&wert()?), 0);
+    assert_eq!(rest.bargeld(), Cent(107_850));
+    assert_eq!(j.stand().ausstiegsmehrkosten(nr), 150);
+    assert_eq!(j.stand().handelsbudget_rest(TopfId::A, tag), 3_850);
+    assert!(vorbedingung(j.gleiche_ab(&konto), "Zweiter Abgleich")?.is_empty());
+    drop(j);
+    assert_eq!(lesen(&pfad)?, bytes);
+    Ok(())
+}
+
+#[test]
 fn befund_2_a05_zwingender_ausstieg_bleibt_bei_budget_null_buchbar() -> Result<(), String> {
     let grenzen = Grenzen::standard();
     let tag = Datum::neu(2026, 12, 30).ok_or("Handelstag")?;
