@@ -4,7 +4,7 @@
 //! 4,8 % im Jahr, die ein Topf erst verdienen muss.
 //!
 //! Alles kommt aus dem Journal: die Toepfe je Abschluss (`Stand::tagesschluesse`), die Kurse
-//! eines Tages (`tageskurse_am`) und die gebuchten KI-Kosten (`Buchung::reserviert`, wie die
+//! eines Tages (`abschlusskurse`) und die gebuchten KI-Kosten (`Buchung::reserviert`, wie die
 //! Budgetanzeige). Nichts davon entscheidet etwas.
 //!
 //! **Vereinfachung:** Das Vergleichsdepot kauft am ersten Papiertag zu Schlusskursen plus Modellspread.
@@ -13,14 +13,13 @@
 //! **Rundung:** Kauf zum aufgerundeten Cent plus Gebuehr, Bewertung zum abgerundeten Cent,
 //! Rendite Richtung minus unendlich. Ein Verlust erscheint so nie kleiner.
 
-use std::collections::BTreeMap;
+use crate::depotverlauf::{Tagespunkt, abschlusskurse, ausschnitt, kurse, stichtag};
 
 use depot_journal::Stand;
-use depot_kern::liste::{VERGLEICH_ISIN, Wert, als_universum};
+use depot_kern::liste::{VERGLEICH_ISIN, Wert};
 use depot_kern::{BeraterId, Cent, Datum, Grenzen, Isin, Kurse, Preis, Rundung, TopfId};
 use depot_ki::Buchung;
 use depot_sim::papierlauf::START_JE_TOPF;
-use depot_sim::{LaufFehler, tageskurse_am};
 
 pub use depot_sim::vergleichsrechnung::{Einstieg, kaufe_gleich, rendite_bp};
 
@@ -61,10 +60,15 @@ pub struct VergleichLage {
     pub ohne: Vec<String>,
 }
 
-fn text(e: LaufFehler) -> String {
-    match e {
-        LaufFehler::Halt(t) => t,
+fn vergleichskurse(stand: &Stand, tag: Datum, werte: &[Wert]) -> Result<Kurse, String> {
+    let belege = abschlusskurse(stand, tag, werte, &std::collections::BTreeSet::new())?;
+    if belege.is_empty() {
+        return Err(format!("Am {tag} fehlen Schlusskurse"));
     }
+    kurse(
+        stichtag(stand, tag).ok_or("Stichtag fehlt")?,
+        belege.into_values(),
+    )
 }
 
 fn name(werte: &[Wert], isin: &Isin) -> String {
@@ -90,23 +94,16 @@ pub fn ki_kosten(buchungen: &[Buchung], b: BeraterId, tag: Datum) -> Option<Cent
         .try_fold(Cent::NULL, |summe, x| summe.checked_add(x.reserviert))
 }
 
-fn topf_zeile(
-    stand: &Stand,
-    topf: TopfId,
-    toepfe: &BTreeMap<TopfId, depot_kern::Topf>,
-    kurse: Result<&Kurse, &str>,
-    tag: Datum,
-) -> VergleichZeile {
+fn topf_zeile(stand: &Stand, topf: TopfId, punkt: &Tagespunkt) -> VergleichZeile {
     let berater = topf.berater();
-    let ki = ki_kosten(stand.ki().buchungen(), berater, tag);
-    let (wert, grund) = match (toepfe.get(&topf), kurse) {
-        (None, _) => (None, Some("Topf fehlt am Bewertungstag".to_string())),
-        (Some(_), Err(e)) => (None, Some(e.to_string())),
-        (Some(t), Ok(k)) => match t.wert_gerundet(k, Rundung::Ab) {
-            Some(betrag) => (Some(betrag), None),
-            None => (None, Some("ein gehaltener Wert hat keinen Kurs".into())),
-        },
-    };
+    let ki = ki_kosten(stand.ki().buchungen(), berater, punkt.tag);
+    let wert = punkt.topfwerte.get(&topf).copied();
+    let grund = wert.is_none().then(|| {
+        punkt
+            .grund
+            .clone()
+            .unwrap_or_else(|| "Topf fehlt am Bewertungstag".to_string())
+    });
     let rendite = wert.and_then(|w| rendite_bp(START_JE_TOPF, w));
     let nach_ki = wert
         .zip(ki)
@@ -133,22 +130,18 @@ pub fn vergleich_bis(s: &Stand, werte: &[Wert], bis: Option<Datum>) -> Option<Ve
     let anzahl = schluesse.partition_point(|(tag, _)| bis.is_none_or(|bis| *tag <= bis));
     let schluesse = schluesse.get(..anzahl)?;
     let (start, _) = schluesse.first()?;
-    let (bewertet, toepfe) = schluesse.last()?;
-    let universum = als_universum(werte);
+    let (bewertet, _) = schluesse.last()?;
+    let punkt = ausschnitt(s, werte, |t| t == *bewertet).pop()?;
     let vergleich: Vec<Isin> = VERGLEICH_ISIN
         .iter()
         .filter_map(|i| Isin::neu(i).ok())
         .collect();
-    let kurse_start = tageskurse_am(s, &universum, *start).map_err(text);
-    let kurse_jetzt = tageskurse_am(s, &universum, *bewertet).map_err(text);
-    let jetzt = kurse_jetzt
-        .as_ref()
-        .map(|k| &k.heute)
-        .map_err(String::as_str);
-
+    let kurse_start = vergleichskurse(s, *start, werte);
+    let kurse_jetzt = vergleichskurse(s, *bewertet, werte);
+    let jetzt = kurse_jetzt.as_ref().map_err(String::as_str);
     let mut zeilen: Vec<VergleichZeile> = [TopfId::A, TopfId::B]
         .into_iter()
-        .map(|t| topf_zeile(s, t, toepfe, jetzt, *bewertet))
+        .map(|t| topf_zeile(s, t, &punkt))
         .collect();
 
     let grenzen = Grenzen::standard();
@@ -157,7 +150,6 @@ pub fn vergleich_bis(s: &Stand, werte: &[Wert], bis: Option<Datum>) -> Option<Ve
             .iter()
             .map(|i| {
                 let preis = k
-                    .heute
                     .kurs(i)
                     .zip(depot_kern::liste::boerse_von(i))
                     .and_then(|(kurs, boerse)| grenzen.papierkurs(boerse, kurs, Rundung::Auf))
@@ -233,11 +225,10 @@ pub fn eunl(stand: &Stand, von: Datum, bis: Datum) -> Result<Cent, String> {
     let mut liste = depot_kern::liste::beobachtungsliste()
         .map_err(|_| "Die Beobachtungsliste ist nicht lesbar.")?;
     liste.retain(|wert| wert.isin == isin);
-    let universum = als_universum(&liste);
     let kurs = |tag| {
-        tageskurse_am(stand, &universum, tag)
+        vergleichskurse(stand, tag, &liste)
             .ok()
-            .and_then(|kurse| kurse.heute.kurs(&isin))
+            .and_then(|kurse| kurse.kurs(&isin))
             .ok_or_else(|| format!("Zum Depotabschluss am {tag} fehlt ein belegter EUNL-Kurs."))
     };
     eunl_modell(kurs(von)?, kurs(bis)?)

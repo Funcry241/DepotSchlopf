@@ -271,6 +271,8 @@ mod tests {
             gesamt: Some(Cent(1_000_000)),
             grund: None,
             kurstage: Vec::new(),
+            wissen: None,
+            belege: std::collections::BTreeMap::new(),
             kursbezug: BTreeMap::new(),
             ersatz: Vec::new(),
             topfwerte: [(TopfId::A, Cent(1_000_000))].into_iter().collect(),

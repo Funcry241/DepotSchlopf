@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use depot_journal::{KursBeleg, Schlussbeleg, Stand};
-use depot_kern::{Cent, Datum, Herkunft, Isin, Kurse, Zeitpunkt};
+use depot_journal::{Schlussbeleg, Stand};
+use depot_kern::{Cent, Datum, Isin};
 use depot_lage::datum_text;
+use depot_lage::depotverlauf::depotverlauf;
 
 use super::{Zeitraum, geld};
 
@@ -17,13 +18,17 @@ pub(super) struct Historie {
 
 pub(super) fn bericht(zeitraum: Zeitraum, stand: Option<&Stand>, luecken: &mut String) -> Historie {
     let mut ueberblick = String::from(
-        "## Historische Tagesübersicht\n\nJe Tag der Stand am belegten Abschluss. Die Bewertung nutzt nur Quellenkurse desselben Handelstags, die bis zum Frankfurter Tagesende vorlagen und vor dem Abschluss im Journal stehen. Fehlende Kurse lassen den Gesamtwert offen.\n\n| Tag | Journalabschluss | Bargeld | Depotwert |\n|---|---|---:|---:|\n",
+        "## Historische Tagesübersicht\n\nJe Tag der Stand am belegten Abschluss. Je Börse gilt der bis zum Wissensstichtag belegte Schlusskurs. Vor dem ersten Börsenschluss ist das der letzte reguläre Handelstag dieser Börse. Für Altbestände ohne Stichtag gelten Journalabschluss und Frankfurter Tagesende. Fehlende Kurse lassen den Gesamtwert offen.\n\n| Tag | Journalabschluss | Bargeld | Depotwert |\n|---|---|---:|---:|\n",
     );
     let mut belege = String::from(
         "# Journalbelege zur Tagesübersicht\n\nAbschluss und Bestände stammen aus der geprüften Journal-Kette. Der Abschlussabdruck bezeichnet die Vorgeschichte. Die Kursabdrücke sind die im Journal gespeicherten SHA-256-Prüfsummen der Quellenantworten.\n",
     );
     let mut abschluss_belegt = false;
     let mut depotwerte = BTreeMap::new();
+    let punkte = stand
+        .zip(depot_kern::liste::beobachtungsliste().ok())
+        .map(|(s, liste)| depotverlauf(s, &liste))
+        .unwrap_or_default();
     for tag in zeitraum.tage() {
         let datum = datum_text(tag);
         let Some(schluss) = stand.and_then(|s| s.schlussbeleg(tag)) else {
@@ -42,44 +47,9 @@ pub(super) fn bericht(zeitraum: Zeitraum, stand: Option<&Stand>, luecken: &mut S
             .values()
             .flat_map(|t| t.positionen().keys())
             .collect();
-        let ende = Zeitpunkt::frankfurt(tag, 23, 59, 59);
-        let mut verwendete = BTreeMap::new();
-        for b in schluss.kurse {
-            if b.kurs().handelstag() == tag
-                && b.kurs().herkunft() == Herkunft::Quelle
-                && ende.is_some_and(|ende| b.abruf() <= ende)
-                && positionen.contains(b.isin())
-            {
-                verwendete.insert(b.isin(), b);
-            }
-        }
-        let kurse = ende.and_then(|ende| {
-            Kurse::neu(
-                ende,
-                verwendete
-                    .values()
-                    .map(|b| (b.isin().clone(), b.kurs().clone()))
-                    .collect(),
-            )
-            .ok()
-        });
-        let bargeld = (!toepfe.is_empty())
-            .then(|| {
-                toepfe
-                    .values()
-                    .try_fold(Cent::NULL, |summe, t| summe.checked_add(t.bargeld()))
-            })
-            .flatten();
-        let depotwert = bargeld.and_then(|_| {
-            toepfe.values().try_fold(Cent::NULL, |summe, t| {
-                let wert = if t.positionen().is_empty() {
-                    t.bargeld()
-                } else {
-                    t.wert(kurse.as_ref()?)?
-                };
-                summe.checked_add(wert)
-            })
-        });
+        let punkt = punkte.iter().find(|p| p.tag == tag);
+        let bargeld = punkt.and_then(|p| p.bargeld);
+        let depotwert = punkt.and_then(|p| p.gesamt);
         let _ = writeln!(
             ueberblick,
             "| {datum} | belegt | {} | {} |",
@@ -95,7 +65,7 @@ pub(super) fn bericht(zeitraum: Zeitraum, stand: Option<&Stand>, luecken: &mut S
             );
         }
 
-        schreibe_belege(&mut belege, &datum, &schluss, positionen, &verwendete);
+        schreibe_belege(&mut belege, &datum, &schluss, positionen, punkt);
     }
     if stand.is_none() {
         belege.push_str("\nJournal-Kette nicht bestätigt. Tagesbelege fehlen.\n");
@@ -114,13 +84,21 @@ fn schreibe_belege(
     datum: &str,
     schluss: &Schlussbeleg<'_>,
     positionen: BTreeSet<&Isin>,
-    verwendete: &BTreeMap<&Isin, &KursBeleg>,
+    punkt: Option<&depot_lage::depotverlauf::Tagespunkt>,
 ) {
     let _ = writeln!(
         belege,
         "\n## {datum} · Papier · internes Depot\n\n- Abschlussabdruck: `{}`\n- Belegter Höchststand: {}",
         schluss.abschluss.abdruck, schluss.abschluss.hoechststand
     );
+    if let Some(p) = punkt {
+        if let Some(zeit) = p.wissen {
+            let _ = writeln!(belege, "- Wissensstichtag (UTC) {zeit}");
+        }
+        if let Some(grund) = &p.grund {
+            let _ = writeln!(belege, "- Bewertung offen · {grund}");
+        }
+    }
     if schluss.toepfe.is_empty() {
         belege.push_str("- Keine Topfbestände belegt.\n");
     }
@@ -131,7 +109,13 @@ fn schreibe_belege(
         }
     }
     for isin in positionen {
-        if let Some(b) = verwendete.get(isin) {
+        if let Some(b) = punkt.and_then(|p| p.belege.get(isin)) {
+            let art = if punkt.is_some_and(|p| p.ersatz.contains(isin)) {
+                "Ersatzkurs"
+            } else {
+                "Kursdatum"
+            };
+            let _ = writeln!(belege, "- {art} {} für {isin}", b.kurs().handelstag());
             let _ = writeln!(
                 belege,
                 "- {isin}: {} EUR je Stück · Quelle {} · Kurszeit (UTC) {} · Abruf (UTC) {} · Antwortabdruck `{}`",
