@@ -263,6 +263,8 @@ mod tests {
                     gesamt: wert.map(|euro| Cent(euro.saturating_mul(100))),
                     grund: None,
                     kurstage: Vec::new(),
+                    wissen: None,
+                    belege: std::collections::BTreeMap::new(),
                     kursbezug: std::collections::BTreeMap::new(),
                     ersatz: Vec::new(),
                     topfwerte: std::collections::BTreeMap::new(),

@@ -804,6 +804,8 @@ mod tests {
             gesamt: None,
             grund: Some("Kurs fehlt für <Siemens>".into()),
             kurstage: Vec::new(),
+            wissen: None,
+            belege: std::collections::BTreeMap::new(),
             kursbezug: std::collections::BTreeMap::new(),
             ersatz: Vec::new(),
             topfwerte: std::collections::BTreeMap::new(),
