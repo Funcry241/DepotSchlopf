@@ -352,7 +352,7 @@ impl<N: Netz> KiBerater<N> {
         if erlaubnis.eingabe_passt(&inhalt) {
             ergaenzt
         } else {
-            verdichtet
+            frage
         }
     }
 

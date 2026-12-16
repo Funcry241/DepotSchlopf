@@ -931,9 +931,7 @@ fn live_ki_ausblick_zeigt_neue_einstellungen_und_bewahrt_den_alten_aufruf() -> R
         assert!(ausblick.contains("Papiertag am 05.11.2026 · nach dem letzten Kursabruf"));
         assert!(ausblick.contains("Nächster Aufruf · Claude Opus 5.5 · Denktiefe Hoch"));
         assert!(ausblick.contains("Nächster Aufruf · GPT-6.2 Sol · Denktiefe Niedrig"));
-        assert!(
-            ausblick.contains("Sortiert Schlagzeilen im Vorlauf, sobald die Termine vorliegen")
-        );
+        assert!(ausblick.contains("Vorlauf nach der ersten Nachrichtenaktualisierung"));
         assert!(ausblick.contains("Belegvergleich · Wartet auf einen bestätigten Journalstand."));
         assert!(ausblick.contains("Externe Fragen · Warten auf einen geeigneten Beleg."));
         assert!(danach.contains("Dachs (Claude Opus 5.5 · Denktiefe Hoch)"));

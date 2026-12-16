@@ -5,6 +5,9 @@
 //!
 //! Die Zeile entscheidet nichts. Sie ist nur Anzeige; was gilt, steht im Journal.
 
+/// Der Sammler hat mindestens eine Schlagzeile neu oder erneut im Journal belegt.
+pub const NACHRICHTENSTAND: &str = "[Sammler] Nachrichtenstand belegt.";
+
 /// Anfang jeder Hinweiszeile.
 pub const ANFANG: &str = "[Hinweis] ";
 

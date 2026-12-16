@@ -721,15 +721,7 @@ fn gemini_speichern_meldet_fehlenden_ruecklesebeleg_am_feld() -> Result<(), Stri
     Ok(())
 }
 
-#[test]
-fn papiertag_startet_trotz_laufendem_gemini() -> Result<(), String> {
-    let wurzel = ordner()?;
-    let daten = wurzel.join("daten");
-    fs::write(
-        depot_lage::gespraeche::gemini_pfad(&daten),
-        "gratisprojekt=ja\n",
-    )
-    .map_err(|e| e.to_string())?;
+fn vorlauf_starter() -> Starter {
     let starter: Starter = Box::new(|art, _| {
         let mut c = if cfg!(windows) {
             let mut c = Command::new("cmd");
@@ -740,11 +732,108 @@ fn papiertag_startet_trotz_laufendem_gemini() -> Result<(), String> {
             c.args(["-c", "echo Probe-Standardfehler >&2"]);
             c
         };
-        if art != Art::Gemini {
+        if art == Art::KurseVon(Boerse::Xetra) {
+            let zeile = format!("echo {}", depot_kern::hinweis::NACHRICHTENSTAND);
+            c = if cfg!(windows) {
+                Command::new("cmd")
+            } else {
+                Command::new("sh")
+            };
+            c.arg(if cfg!(windows) { "/C" } else { "-c" }).arg(zeile);
+        } else if art != Art::Gemini {
             c = echo_starter(true)(art, Path::new("."));
         }
         c
     });
+    starter
+}
+
+#[test]
+fn wartender_vorlauf_verfaellt_ohne_anbieteraufruf() -> Result<(), String> {
+    use depot_lage::gespraeche::{self, GEMINI_VORLAUF_VERFALLEN};
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    fs::write(gespraeche::gemini_pfad(&daten), "gratisprojekt=ja\n").map_err(|e| e.to_string())?;
+    let d = Arc::new(Dienst::neu(
+        wurzel,
+        TOKEN.into(),
+        vorlauf_starter(),
+        leeres_lagebild(),
+    ));
+    let zeit = donnerstag(7, 30)?;
+    let tag = some(zeit.frankfurt_tag(), "Handelstag")?;
+    {
+        let mut z = d.sperre();
+        z.zeitplan.an = true;
+        z.zeitplan.papier_danach = true;
+        z.boersen = Boerse::ALLE.to_vec();
+        z.erledigt.setze(Art::Termine, tag);
+    }
+    // Beide Märkte beenden den Abruf vor dem nächsten Arbeiterschritt.
+    for _ in 0..2 {
+        let (nr, kind) = some(d.schritt(zeit), "Kursabruf")?;
+        d.verfolge(nr, kind, || donnerstag(7, 30).ok());
+    }
+    let (nr, kind) = some(d.schritt(zeit), "Papiertag")?;
+    assert_eq!(
+        d.sperre().laufend.as_ref().map(|a| a.art),
+        Some(Art::Papier)
+    );
+    assert!(d.schritt(zeit).is_none());
+    assert!(d.schritt(zeit).is_none());
+    d.verfolge(nr, kind, || donnerstag(7, 31).ok());
+    let (zeilen, _) = gespraeche::lesen(&daten, tag).map_err(|e| e.to_string())?;
+    assert_eq!(zeilen.len(), 1);
+    let e = zeilen.first().ok_or("Verfall fehlt")?;
+    assert_eq!(e.ergebnis, "uebersprungen");
+    assert_eq!(e.fehler.as_deref(), Some(GEMINI_VORLAUF_VERFALLEN));
+    assert!(e.http.is_none() && e.frage.is_none() && e.buchung.is_none());
+    assert_eq!(gespraeche::gemini_aufrufe(&daten, tag), 0);
+    Ok(())
+}
+
+#[test]
+fn kurserfolg_ohne_nachrichtenbeleg_startet_keinen_vorlauf() -> Result<(), String> {
+    let wurzel = ordner()?;
+    fs::write(
+        depot_lage::gespraeche::gemini_pfad(&wurzel.join("daten")),
+        "gratisprojekt=ja\n",
+    )
+    .map_err(|e| e.to_string())?;
+    let d = dienst(wurzel, true);
+    let zeit = donnerstag(7, 30)?;
+    let tag = some(zeit.frankfurt_tag(), "Handelstag")?;
+    {
+        let mut z = d.sperre();
+        z.zeitplan.an = true;
+        z.zeitplan.papier_danach = true;
+        z.boersen = Boerse::ALLE.to_vec();
+        z.erledigt.setze(Art::Termine, tag);
+    }
+    for art in [
+        Art::KurseVon(Boerse::Xetra),
+        Art::KurseVon(Boerse::Nyse),
+        Art::Papier,
+    ] {
+        let (nr, kind) = some(d.schritt(zeit), "Regulärer Auftrag")?;
+        assert_eq!(d.sperre().laufend.as_ref().map(|a| a.art), Some(art));
+        assert!(d.schritt(zeit).is_none());
+        d.verfolge(nr, kind, || donnerstag(7, 30).ok());
+    }
+    assert!(d.sperre().verlauf.iter().all(|a| a.art != Art::Gemini));
+    Ok(())
+}
+
+#[test]
+fn papiertag_startet_trotz_laufendem_gemini() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    fs::write(
+        depot_lage::gespraeche::gemini_pfad(&daten),
+        "gratisprojekt=ja\n",
+    )
+    .map_err(|e| e.to_string())?;
+    let starter = vorlauf_starter();
     let d = Arc::new(Dienst::neu(
         wurzel.clone(),
         TOKEN.into(),
@@ -757,18 +846,29 @@ fn papiertag_startet_trotz_laufendem_gemini() -> Result<(), String> {
         let mut z = d.sperre();
         z.zeitplan.an = true;
         z.zeitplan.papier_danach = true;
-        z.boersen = vec![Boerse::Xetra];
+        z.boersen = vec![Boerse::Xetra, Boerse::Nyse];
         z.erledigt.setze(Art::Termine, tag);
     }
-    let (gemini_nr, gemini_kind) = some(d.schritt(terminzeit), "Gemini-Vorlauf gestartet")?;
-    assert_eq!(d.sperre().auftrag_stand(Art::Gemini), Some("läuft …"));
-    assert!(d.einreihen(Art::Gemini, Anlass::Hand).is_err());
+    assert!(d.schritt(terminzeit).is_none());
     let kurszeit = donnerstag(7, 30)?;
-    let (kurs_nr, kurs_kind) = some(d.schritt(kurszeit), "Kursabruf trotz Gemini gestartet")?;
+    let (nr, kind) = some(d.schritt(kurszeit), "Erster Kursabruf")?;
     assert_eq!(
         d.sperre().laufend.as_ref().map(|a| a.art),
         Some(Art::KurseVon(Boerse::Xetra))
     );
+    assert!(d.schritt(kurszeit).is_none());
+    d.verfolge(nr, kind, || donnerstag(7, 30).ok());
+    let (kurs_nr, kurs_kind) = some(d.schritt(kurszeit), "Zweiter Kursabruf")?;
+    assert_eq!(
+        d.sperre().laufend.as_ref().map(|a| a.art),
+        Some(Art::KurseVon(Boerse::Nyse))
+    );
+    let (gemini_nr, gemini_kind) = some(
+        d.schritt(kurszeit),
+        "Gemini parallel nach erster Aktualisierung",
+    )?;
+    assert_eq!(d.sperre().auftrag_stand(Art::Gemini), Some("läuft …"));
+    assert!(d.einreihen(Art::Gemini, Anlass::Hand).is_err());
     d.verfolge(kurs_nr, kurs_kind, || donnerstag(7, 30).ok());
 
     let (papier_nr, papier_kind) = some(d.schritt(kurszeit), "Papiertag trotz Gemini gestartet")?;
@@ -793,7 +893,7 @@ fn papiertag_startet_trotz_laufendem_gemini() -> Result<(), String> {
     let lese_protokoll = |nr, zeit: Zeitpunkt| {
         depot_dienst::protokoll::lesen(&wurzel, &format!("{}-{nr}", zeit.sekunden()))
     };
-    let gemini_protokoll = lese_protokoll(gemini_nr, terminzeit)?;
+    let gemini_protokoll = lese_protokoll(gemini_nr, kurszeit)?;
     let papier_protokoll = lese_protokoll(papier_nr, kurszeit)?;
     assert!(gemini_protokoll.contains("Probe-Standardfehler"));
     assert!(!papier_protokoll.contains("Probe-Standardfehler"));

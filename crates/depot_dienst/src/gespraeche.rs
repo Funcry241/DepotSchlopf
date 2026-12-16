@@ -285,10 +285,13 @@ pub(crate) fn gemini_uebersprungen(e: &Gespraech) -> Option<&'static str> {
     use depot_kern::gemini::{
         self, JOURNAL_UNVERFUEGBAR, KEIN_HANDELSTAG, KEINE_NACHRICHTEN, WARTET_AUF_UPDATE,
     };
+    use depot_lage::gespraeche::{GEMINI_FOLGE_VERFALLEN, GEMINI_VORLAUF_VERFALLEN};
     if e.wer != gemini::DIENST || e.ergebnis != "uebersprungen" {
         return None;
     }
     match e.fehler.as_deref()? {
+        GEMINI_VORLAUF_VERFALLEN => Some(GEMINI_VORLAUF_VERFALLEN),
+        GEMINI_FOLGE_VERFALLEN => Some(GEMINI_FOLGE_VERFALLEN),
         JOURNAL_UNVERFUEGBAR => Some(JOURNAL_UNVERFUEGBAR),
         KEINE_NACHRICHTEN => Some(KEINE_NACHRICHTEN),
         KEIN_HANDELSTAG => Some(KEIN_HANDELSTAG),

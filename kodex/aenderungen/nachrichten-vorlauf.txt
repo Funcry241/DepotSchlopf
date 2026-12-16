@@ -1,0 +1,17 @@
+klasse: Funktion
+zweck: Firmenbezüge ausschließlich im Analyseexport vergleichen und den Gemini-Vorlauf an den ersten belegten Nachrichtenabruf binden
+pfade:
+crates/depot_berater/src/ki.rs
+crates/depot_berater/src/zusatz.rs
+crates/depot_dienst/src/analyse.rs
+crates/depot_dienst/src/analyse/nachrichten.rs
+crates/depot_dienst/src/analyse/nachrichten/firmenbezug.rs
+crates/depot_dienst/src/gespraeche.rs
+crates/depot_dienst/src/ki_ausblick.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/src/zeitplan.rs
+crates/depot_dienst/tests/dienst/ki_gespraeche.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_journal/src/gespraeche.rs
+crates/depot_kern/src/hinweis.rs
+crates/depot_sammler/src/main.rs

@@ -448,6 +448,9 @@ fn nachrichten_holen(
                 "[Sammler] Nachrichten: {} neu, {} schon belegt.",
                 b.neu, b.bekannt
             );
+            if b.neu > 0 || b.bekannt > 0 {
+                println!("{}", hinweis::NACHRICHTENSTAND);
+            }
             NachrichtenAusgang::Ok
         }
         Err(e) => {
