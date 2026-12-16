@@ -17,6 +17,8 @@ use depot_kern::{
 
 use crate::auftrag::{Anlass, Auftrag, GenehmigterAuftrag, Kennungsvergabe, RegelBeleg, Richtung};
 
+pub mod fristschatten;
+
 /// Alles, was das Regelwerk fuer einen Topf in einem Zyklus braucht.
 #[derive(Debug)]
 pub struct Eingabe<'a> {
@@ -237,14 +239,6 @@ fn groesste_passende(hoechstens: u64, passt: impl Fn(u64) -> Option<bool>) -> Op
     Some(unten)
 }
 
-/// Hoechstens `gewuenscht` Stueck, so dass Volumen am Limit plus Gebuehr ins Budget passt.
-fn leistbare_stueck(g: &Grenzen, limit: Cent, gewuenscht: u64, budget: Cent) -> Option<u64> {
-    groesste_passende(gewuenscht, |s| {
-        let v = limit.mal_stueck(s)?;
-        Some(v.checked_add(g.gebuehren().fuer(v)?)? <= budget)
-    })
-}
-
 /// Ganze Positionen, deren belegter Schluss den Schutz-Stopp erreicht hat. Der Ausstieg nutzt
 /// den hoechsten erlaubten Limitabstand, damit er auch an einem schwachen Folgetag fuellt (#311 H2a).
 pub fn stopp_auftraege(
@@ -284,7 +278,17 @@ pub fn frist_auftraege(
     faellig: &BTreeSet<Isin>,
     vergabe: &mut Kennungsvergabe,
 ) -> Option<Vec<GenehmigterAuftrag>> {
-    let kandidaten: Vec<_> = faellig
+    let kandidaten = frist_kandidaten(g, topf, kurse, faellig);
+    Some(genehmige(g, &kandidaten, &[], vergabe)?.verkaeufe)
+}
+
+fn frist_kandidaten(
+    g: &Grenzen,
+    topf: &Topf,
+    kurse: &Kurse,
+    faellig: &BTreeSet<Isin>,
+) -> Vec<Kandidat> {
+    faellig
         .iter()
         .filter_map(|isin| {
             let kurs = frischer_kurs(g, kurse, isin)?;
@@ -299,8 +303,7 @@ pub fn frist_auftraege(
                 anlass: Anlass::FristOhneBegruendung,
             })
         })
-        .collect();
-    Some(genehmige(g, &kandidaten, &[], vergabe)?.verkaeufe)
+        .collect()
 }
 
 pub fn entscheide(e: &Eingabe<'_>, vergabe: &mut Kennungsvergabe) -> Entscheidung {
@@ -375,6 +378,21 @@ enum Kaufbudget {
     Frei(Cent),
     /// Freies Bargeld plus die geplanten Verkäufe desselben Schlusses (#311 H1b).
     Tausch(Cent),
+    /// Reine Gegenprobe. Kein offener Verkauf schafft Geld oder Platz.
+    Fristschatten(Cent),
+}
+
+impl Kaufbudget {
+    fn bedarf(self, g: &Grenzen, volumen: Cent) -> Option<Cent> {
+        let gebuehr = g.gebuehren().fuer(volumen)?;
+        let betrag = volumen.checked_add(gebuehr)?;
+        if matches!(self, Self::Fristschatten(_)) {
+            // Der Papierlauf reserviert zusätzlich die Gebühr für den künftigen Ausstieg.
+            betrag.checked_add(gebuehr)
+        } else {
+            Some(betrag)
+        }
+    }
 }
 
 /// Bei technisch ausgefallener Zweitmeinung nur halbierte Kaufziele und zwingende Verkäufe planen.
@@ -1034,7 +1052,7 @@ fn kaufe(
     let g = e.grenzen;
     let mut budget = match kaufbudget {
         Kaufbudget::Bargeld => e.topf.bargeld(),
-        Kaufbudget::Frei(frei) | Kaufbudget::Tausch(frei) => frei,
+        Kaufbudget::Frei(frei) | Kaufbudget::Tausch(frei) | Kaufbudget::Fristschatten(frei) => frei,
     };
     let mut verlust = Cent::NULL;
     for k in verkaeufe {
@@ -1055,7 +1073,7 @@ fn kaufe(
 
     let ganz_verkauft: BTreeSet<&Isin> = verkaeufe
         .iter()
-        .filter(|k| k.komplett)
+        .filter(|k| k.komplett && !matches!(kaufbudget, Kaufbudget::Fristschatten(_)))
         .map(|k| &k.isin)
         .collect();
     let bleiben: Vec<&Isin> = e
@@ -1083,7 +1101,9 @@ fn kaufe(
         if anteil_ok < k.stueck {
             befunde.push(Befund::KaufgrenzeGekuerzt(k.isin.clone()));
         }
-        let stueck = leistbare_stueck(g, limit, anteil_ok, budget)?;
+        let stueck = groesste_passende(anteil_ok, |s| {
+            Some(kaufbudget.bedarf(g, limit.mal_stueck(s)?)? <= budget)
+        })?;
         let volumen = limit.mal_stueck(stueck)?;
         if stueck == 0 || volumen < g.min_order() {
             let befund = if anteil_ok < k.stueck {
@@ -1094,7 +1114,7 @@ fn kaufe(
             befunde.push(befund);
             continue;
         }
-        budget = budget.checked_sub(volumen.checked_add(g.gebuehren().fuer(volumen)?)?)?;
+        budget = budget.checked_sub(kaufbudget.bedarf(g, volumen)?)?;
         if als_park {
             park_frei = false;
         } else if gehalten == 0 {

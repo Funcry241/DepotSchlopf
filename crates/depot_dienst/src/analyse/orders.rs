@@ -54,6 +54,16 @@ pub(super) fn bericht(
         let nummern: Vec<_> = undatiert.iter().map(|nr| format!("#{nr}")).collect();
         let _ = writeln!(aus, "{}.", nummern.join(", "));
     }
+    let mut kopf = false;
+    for (tag, wer, zeile) in stand.begruendungen() {
+        if wer == "Fristschatten" && (zeitraum.von..=zeitraum.bis).contains(tag) {
+            if !kopf {
+                aus.push_str("\n## Kaufideen neben Fristverkäufen\n\nReine Gegenprobe ohne Auftrag und ohne weitere KI-Frage. Offene Verkäufe schaffen weder Geld noch Platz. Der Fristverkauf hat weiterhin Vorrang.\n\n");
+                kopf = true;
+            }
+            let _ = writeln!(aus, "- {tag} · {zeile}");
+        }
+    }
     aus
 }
 
