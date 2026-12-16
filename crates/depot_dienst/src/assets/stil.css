@@ -563,7 +563,7 @@ main section{border-radius:5px}
 .kopfrahmen{
  --nut:linear-gradient(135deg,transparent 42%,#161615 44% 54%,transparent 56%);
  --kopf:radial-gradient(circle at 42% 32%,#c7c7bf,#71716d 40%,#202120 64%,#000 68%,transparent 72%);
- display:grid;grid-template-columns:minmax(232px,1fr) minmax(0,3fr) 120px;
+ display:grid;grid-template-columns:minmax(max(232px,12.5rem),1fr) minmax(0,3fr) minmax(120px,min-content);
  grid-template-areas:"marke werte stopp" "wahl werte stopp";gap:8px 24px;min-height:168px;align-items:center;
  padding:24px 32px;border:1px solid #747473;border-radius:6px 6px 2px 2px;
  background:var(--nut) left 13px top 13px/8px 8px no-repeat,var(--kopf) left 10px top 10px/14px 14px no-repeat,
@@ -576,10 +576,10 @@ main section{border-radius:5px}
 .nav-kopf{grid-area:marke;gap:0;align-items:start}
 .nav-kopf .nav-logo{color:inherit;text-decoration:none;padding:0}
 .nav-kopf .nav-logo svg{width:100%;height:auto;max-width:216px}
-.nav-kopf .nav-status{font-size:.77rem;letter-spacing:.04em;margin-inline:26px 0}
+.nav-kopf .nav-status{font-size:.77rem;letter-spacing:.04em;margin-inline:26px 0;overflow-wrap:anywhere}
 .kopfrahmen .profilkopf,.gemeinsam-kopf{grid-area:wahl;margin:0;border:none;background:none;padding:0;gap:5px 12px;justify-content:start}
 .gemeinsam-kopf,.profilwahl,.nav-seiten,.otterlampe b,#mehr>summary,.betriebspaar b{letter-spacing:.07em;text-transform:uppercase;font-size:.81rem;font-weight:650}
-.kopfrahmen .profilwahl{display:grid;grid-template-columns:auto 44px auto;align-items:center;gap:4px;position:relative}
+.kopfrahmen .profilwahl{display:grid;grid-template-columns:auto 44px auto;align-items:center;gap:4px;position:relative;max-width:100%;overflow-wrap:anywhere}
 .profilwahl::after{content:"";grid-column:2;grid-row:1;width:40px;height:40px;border:2px solid #101111;border-radius:50%;box-shadow:0 2px 4px #000a,inset 0 0 0 3px #888;
  background:linear-gradient(#ffe5ab,#ffb44a) center top 4px/3px 14px no-repeat,radial-gradient(circle,#4a4b4c 0 53%,#121212 58%,#999);
  transform:rotate(-50deg);pointer-events:none}
@@ -588,7 +588,7 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
 .kopfrahmen .profilwahl>[aria-current=true]{color:#ffcd83;border:none;background:none}
 .kopfrahmen .profilwahl a::after{content:"";position:absolute;inset:0 auto 0 50%;width:44px;transform:translateX(-50%)}
 .profilkonto,.profilkopf>a{font-size:.85rem}
-.frontwerte{grid-area:werte;display:grid;grid-template-columns:minmax(9rem,1fr) minmax(13rem,1.5fr);gap:16px;align-items:stretch}
+.frontwerte{grid-area:werte;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:16px;align-items:stretch}
 .betriebspaar{display:grid;padding:2px 12px}
 .betriebspaar a{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;min-height:44px;color:var(--text);text-decoration:none}
 .betriebspaar a+a{border-top:1px solid var(--linie)}
@@ -603,10 +603,11 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
 .otterlampe:hover,.betriebspaar a:hover{text-decoration:underline}
 #not-halt{grid-area:stopp;background:none;padding:0;border:0;margin:0;text-align:center;align-self:center}
 #not-halt form{display:grid;justify-items:center;gap:5px;margin:0}
-#not-halt button{white-space:nowrap;display:grid;gap:7px;place-items:center;letter-spacing:.08em;font-weight:800;font-size:.85rem;background:none;color:#fff4d6;padding:0;border:0;box-shadow:none}
+#not-halt button{white-space:nowrap;display:grid;gap:7px;place-items:center;letter-spacing:.08em;font-weight:800;font-size:min(.85rem,12vw);background:none;color:#fff4d6;padding:0;border:0;box-shadow:none}
 #not-halt button span{display:block;width:72px;height:72px;border:8px solid #ffca36;border-radius:50%;background:radial-gradient(ellipse at 43% 21%,#ff8970,#dd241c 39%,#ac100c 68%,#5e0906 86%);box-shadow:0 3px #9a6d14,0 5px 5px #000a,inset 0 0 0 2px #621a10,inset 0 -5px 4px #5007}
 #not-halt button:active span{transform:translateY(2px)}
 #not-halt small{font-size:.76rem;line-height:1.2;color:var(--leise)}
+#not-halt :is(small,output){overflow-wrap:anywhere}
 #not-halt output:not(:empty){font-weight:700;color:#ffc59e}
 #mehr{margin:0 0 8px;background:var(--schliff),var(--platte);border:1px solid #565759;border-radius:3px}
 #mehr>summary{text-align:center;line-height:24px;list-style-position:inside;color:var(--text)}
@@ -622,22 +623,32 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
 .nav-seiten a{display:grid;flex:1 1 auto;text-align:center;place-items:center;min-height:44px;border-radius:3px;border:1px solid #555;color:var(--text);background:var(--schliff),linear-gradient(#454648,#2a2b2c);box-shadow:0 2px 2px #000a;text-decoration:none}
 .nav-seiten a[aria-current=page]{box-shadow:inset 0 3px 6px #000a,inset 0 -3px var(--offen);background:#222324;transform:translateY(1px);color:#ffd08c}
 .nav-seiten a:hover{color:white;border-color:#ffc071}
-@media(max-width:1147px){.kopfrahmen{grid-template-columns:1fr 1fr 108px;grid-template-areas:"marke wahl stopp" "werte werte werte"}}
-@container(max-width:1099px){.kopfrahmen{grid-template-columns:1fr 1fr 108px;grid-template-areas:"marke wahl stopp" "werte werte werte"}}
+@media(max-width:1147px){.kopfrahmen{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(108px,min-content);grid-template-areas:"marke wahl stopp" "werte werte werte"}}
+@container(max-width:1099px){.kopfrahmen{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(108px,min-content);grid-template-areas:"marke wahl stopp" "werte werte werte"}}
 @media(max-width:740px){
  main{padding:8px}
- .kopfrahmen{padding:24px 16px;gap:12px;grid-template-columns:minmax(0,1fr) 80px;grid-template-areas:"wahl stopp" "werte werte" "marke marke"}
- .frontwerte{grid-template-columns:1fr;gap:8px}
+ /* Der Taster steht rechts neben der Kontowahl oder bei Platzmangel allein ganz oben. */
+ .kopfrahmen{padding:24px 16px;gap:12px;display:flex;flex-flow:row-reverse wrap;justify-content:center}
+ #not-halt{order:-3;flex:1 0 min-content;min-width:min(100%,max(80px,5rem))}
+ .kopfrahmen :is(.profilkopf,.gemeinsam-kopf){order:-2;flex:4 1 min(100%,10rem + 52px)}
+ .kopfrahmen :is(.nav-kopf,.frontwerte,.instrumente){flex-basis:100%}
+ .frontwerte{order:-1;grid-template-columns:1fr;gap:8px}
  .nav-kopf{align-items:center}
  .nav-kopf .nav-status{margin:0}
- .kopfrahmen .profilwahl{font-size:.73rem;letter-spacing:0;max-width:100%}
+ .kopfrahmen .profilwahl{font-size:.73rem;letter-spacing:0}
  .profilkonto{overflow-wrap:anywhere}
  .nav-seiten a{font-size:.74rem;letter-spacing:.02em}
- .betriebspaar{grid-template-columns:1fr 1fr;gap:8px}
+ .betriebspaar{grid-template-columns:repeat(auto-fit,minmax(min(100%,5.5em),1fr));gap:8px}
  .betriebspaar a+a{border:0}
  #not-halt small{display:none}
 }
-@media(max-width:360px){.kopfrahmen{padding:24px 8px}.kopfrahmen .profilwahl{grid-template-columns:1fr}.profilwahl::after,.kopfrahmen .profilwahl a::after{display:none}.kopfrahmen .profilwahl>*{padding:2px 0}.betriebspaar{grid-template-columns:1fr}}
+@media(max-width:360px){
+ .kopfrahmen{padding:24px 8px}
+ .kopfrahmen :is(.profilkopf,.gemeinsam-kopf){flex-basis:min(100%,8.5rem)}
+ .kopfrahmen .profilwahl,.betriebspaar{grid-template-columns:1fr}
+ .profilwahl::after,.kopfrahmen .profilwahl a::after{display:none}
+ .kopfrahmen .profilwahl>*{padding:2px 0}
+}
 @media(prefers-reduced-motion:no-preference){
  .kopffiguren:is([data-denkt=dachs],[data-denkt=beide]) .dachs svg,.kopffiguren:is([data-denkt=maus],[data-denkt=beide]) .maus svg,.kopffiguren[data-otter=dran] .otter-pfote{animation:aufmerken .35s ease-out 2}
  @keyframes aufmerken{50%{transform:translateY(-3px) rotate(-6deg)}}
@@ -675,7 +686,7 @@ main .ki-lauf{container-type:inline-size}
 #ki-ausblick th{white-space:nowrap;min-width:7rem}
 @media(max-width:480px){#ki-ausblick :is(th,td){display:block;width:auto}}
 @media(min-width:1350px){[data-teil='/teil/live'] #ki-ausblick{grid-column:span 2}}
-.instrumente{grid-column:1/-1;display:grid;grid-template-columns: minmax(210px,1fr) minmax(0,3fr);gap:16px;align-items:stretch;margin-top:8px}
+.instrumente{grid-column:1/-1;display:grid;grid-template-columns: minmax(210px,1fr) minmax(0,3fr);gap:16px;align-items:stretch;margin-top:8px;overflow-wrap:anywhere}
 .instrumente:empty{display:none}
 .vumeter,.zaehlwerk{background:#161617;border:1px solid #111;border-radius:4px;padding:8px;box-shadow:inset 1px 2px 6px #000b,0 1px #fffa;color:#ffd082}
 .vumeter{text-align:center;display:grid;align-content:center;justify-items:center;gap:4px}
@@ -692,10 +703,11 @@ main .ki-lauf{container-type:inline-size}
 @media(max-width:740px){.instrumente{grid-template-columns:1fr;gap:8px}.vumeter svg{max-width:245px}.zaehlwerk{grid-template-columns:1fr 1fr;padding:8px}.zaehlwerk label{display:grid;align-content:start}}
 @media(max-width:360px){.zaehlwerk{grid-template-columns:1fr}.zaehlwerk label{display:flex}}
 #not-halt.abgesetzt{min-height:110px}
-#not-halt.abgesetzt form{position:fixed;right:10px;bottom:10px;padding:8px;border:1px solid #555;border-radius:5px;background:#232426;box-shadow:0 2px 6px #0009;z-index:10;max-width:190px}
+#not-halt.abgesetzt form{position:fixed;right:10px;bottom:10px;padding:8px;border:1px solid #555;border-radius:5px;background:#232426;box-shadow:0 2px 6px #0009;z-index:10;max-width:min(100% - 20px,max(190px,12rem))}
 #not-halt.abgesetzt small{display:none}
 #not-halt.abgesetzt button span{width:52px;height:52px}
-#not-halt.abgesetzt button{font-size:.72rem}
+#not-halt.abgesetzt button{font-size:min(.72rem,11vw)}
+#not-halt.abgesetzt output{max-height:max(1.5em,100vh - 144px);overflow:auto}
 body:has(#not-halt.abgesetzt) main{padding-bottom:144px}
 
 .nachlesen{display:grid;grid-template-columns:var(--raster);align-items:start;gap:12px}
@@ -726,7 +738,6 @@ body:has(#not-halt.abgesetzt) main{padding-bottom:144px}
  main label>input:not([type=checkbox],[type=radio],[type=hidden]){flex-basis:100%}
 }
 @media(max-width:290px){
- .kopfrahmen{grid-template-columns:1fr;grid-template-areas:"stopp" "wahl" "werte" "marke"}
  .otterlampe{grid-template-columns:1fr;padding:8px;gap:6px}
  .betriebspaar a,.zaehlwerk label{display:grid;gap:2px}
  .nav-seiten{display:grid;grid-template-columns:minmax(0,1fr)}
