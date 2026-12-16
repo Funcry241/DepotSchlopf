@@ -679,7 +679,7 @@ main .ki-lauf{container-type:inline-size}
 .instrumente:empty{display:none}
 .vumeter,.zaehlwerk{background:#161617;border:1px solid #111;border-radius:4px;padding:8px;box-shadow:inset 1px 2px 6px #000b,0 1px #fffa;color:#ffd082}
 .vumeter{text-align:center;display:grid;align-content:center;justify-items:center;gap:4px}
-.vumeter svg{width:100%;max-height:105px;border-radius:2px;background:#f3ead6;color:#242222}
+.vumeter svg{width:min(100%,255px);height:auto;border-radius:2px;background:#f3ead6;color:#242222}
 .vumeter .nadel{transform-origin:125px 112px}
 @media(prefers-reduced-motion:no-preference){.vumeter .nadel{transition:transform .32s ease-out}}
 .vumeter b{font:600 .93rem monospace}
@@ -719,3 +719,16 @@ body:has(#not-halt.abgesetzt) main{padding-bottom:144px}
 .entscheidung dt{font-weight:bold;color:#d4be99}
 .horizonte{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:8px}
 .horizonte>div{background:#151516;padding:8px;border-radius:4px;font-variant-numeric:tabular-nums}
+
+@media(max-width:480px){
+ main :is(form,label,fieldset,input,select,textarea){min-inline-size:0;max-inline-size:100%;box-sizing:border-box}
+ main label{align-items:flex-start}
+ main label>input:not([type=checkbox],[type=radio],[type=hidden]){flex-basis:100%}
+}
+@media(max-width:290px){
+ .kopfrahmen{grid-template-columns:1fr;grid-template-areas:"stopp" "wahl" "werte" "marke"}
+ .otterlampe{grid-template-columns:1fr;padding:8px;gap:6px}
+ .betriebspaar a,.zaehlwerk label{display:grid;gap:2px}
+ .nav-seiten{display:grid;grid-template-columns:minmax(0,1fr)}
+ .nav-seiten a{min-width:0}
+}
