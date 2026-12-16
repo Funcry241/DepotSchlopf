@@ -2999,3 +2999,5 @@ fn erstfreigabe_braucht_beide_proben_und_spaeteren_abschluss() -> Result<(), Str
     assert_ne!(abnahme::ziel(&t.wurzel, zeit)?, ziel);
     Ok(())
 }
+
+mod verkaufsabschluss;

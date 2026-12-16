@@ -205,6 +205,66 @@ impl Stand {
         }
     }
 
+    /// Ausschließlich für den kanonischen, bereits ausgeführten Pilotverkauf.
+    /// Der normale Reservierungsweg des Piloten bleibt gesperrt.
+    pub(crate) fn buche_pilotverkauf(
+        &mut self,
+        kauf: u64,
+        nr: u64,
+        zeit: depot_kern::Zeitpunkt,
+        auftrag: &str,
+    ) -> Result<u64, String> {
+        let (b, reserve, kosten) = super::lies_auftrag(auftrag).ok_or("Verkaufsbeleg unlesbar")?;
+        let alt = self.auftrag(kauf).ok_or("Pilotkauf fehlt")?;
+        let betrag = depot_kern::messlatte::ibkr::LANGFRIST.ordergebuehr_max;
+        if !self.hat_ibkr_papier_start()
+            || self.letzte_kennung().checked_add(1) != Some(nr)
+            || b.nr != nr
+            || b.topf != TopfId::A
+            || b.richtung != Richtung::Verkauf
+            || b.isin != alt.beleg.isin
+            || b.stueck == 0
+            || b.limit <= Cent::NULL
+            || b.stopp_bp.is_some()
+            || !b.nach.is_empty()
+            || reserve.is_some()
+            || kosten != Some(super::HandelskostenBeleg::neu(zeit.frankfurt_tag(), betrag))
+            || alt.beleg.richtung != Richtung::Kauf
+            || alt.zustand.offen()
+            || self.ausstiegsreserve(kauf) != Some(betrag)
+            || self.offene_auftraege().next().is_some()
+        {
+            return Err("Abschluss passt nicht zum belegten Pilotkauf".into());
+        }
+        self.belege_auftrag(auftrag)?;
+        self.melde(nr, &crate::Meldung::Gesendet, None)?;
+        self.melde(nr, &crate::Meldung::Angenommen, None)?;
+        Ok(b.stueck)
+    }
+
+    /// Die Gebühren werden bei jeder Ausführung belastet. Der ungenutzte
+    /// Rest verfällt erst beim bestätigten vollständigen Ausstieg.
+    pub(crate) fn schliesse_pilotreserve(&mut self, kauf: u64) -> Result<(), String> {
+        let lage = self.auftrag(kauf).ok_or("Pilotkauf fehlt")?;
+        if self
+            .toepfe
+            .get(&lage.beleg.topf)
+            .is_none_or(|t| t.stueck(&lage.beleg.isin) != 0)
+            || self.offene_auftraege().next().is_some()
+        {
+            return Err("Pilotposition noch nicht abgeschlossen".into());
+        }
+        let reserve = self
+            .ausstiegsreserven
+            .get_mut(&kauf)
+            .filter(|r| {
+                matches!(r.beleg, AusstiegsreserveBeleg::IbkrLangfrist(_)) && !r.freigegeben
+            })
+            .ok_or("Keine offene Pilotreserve")?;
+        reserve.freigegeben = true;
+        Ok(())
+    }
+
     pub(crate) fn abgleichsreife_ausstiege(&self) -> BTreeMap<u64, Vec<u64>> {
         let mut ausstiege: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
         for (&kauf, reserve) in &self.ausstiegsreserven {

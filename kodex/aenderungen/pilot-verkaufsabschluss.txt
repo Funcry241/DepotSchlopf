@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: 3·P3 · Terminale Verkaufsbelege im Papierpilot lesend abgleichen und die Reserve erst beim vollständigen Ausstieg freigeben
+pfade:
+crates/depot_journal/src/ibkr_auftrag/beleg.rs
+crates/depot_journal/src/ibkr_auftrag/beleg/verkauf.rs
+crates/depot_journal/src/stand/ausstiegsreserve.rs
+crates/depot_journal/tests/ibkr_auftrag.rs
+crates/depot_journal/tests/verkaufsabschluss/mod.rs
+docs/d3-abnahmeliste.md

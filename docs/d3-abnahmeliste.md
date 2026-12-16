@@ -65,6 +65,14 @@ Die mit Dachs vereinbarte erste Welle umfasst sieben D2-Befundzeilen. Kormoran p
 | Gartenrotschwanz | Verkaufsabschluss mit Abgleich im Papierpilot für 3·P3 belegen. |
 | Kormoran | Die vorhandenen unabhängigen Belege für 1·K02, 1·K03 und 1·R02 ins D1-Register übernehmen. |
 
+## Verkaufsabschluss im Papierpilot (3·P3)
+
+Die Gegenproben in `crates/depot_journal/tests/verkaufsabschluss/mod.rs` verwenden ausschließlich einen Testbroker. `Papierpilot::gleiche_verkaufsabschluss_ab` sucht den bereits ausgeführten Verkauf über die Referenz des Kaufs und die folgende Auftragsnummer. Der erwartete Verkauf muss unabhängig von dieser Antwort durch das Regelwerk genehmigt sein. Der Pilot kann weiterhin keinen Verkauf versenden.
+
+Nur ein endgültiger Auftrag mit gebuchten Ausführungen, Gebühren, passendem Kontoauszug und eindeutiger Zuordnung ergibt einen Abschluss. Ein Teilverkauf lässt die Höchstgebühr des Kaufs als Ausstiegsreserve gebunden. Nach dem vollständigen Ausstieg verfällt der ungenutzte Rest. Mehrkosten belasten das jeweilige Verkaufsjahr. Ein bereits bestehender Halt bleibt erhalten.
+
+Alle Buchungen eines Verkaufs und die Freigabe der Reserve stehen gemeinsam in einem neuen Beleg der Art `ibkr-pilot`. Beim Öffnen prüft das Journal die gesamte Folge erneut. Ab dem ersten solchen Beleg können ältere Programme dieses Journal nicht mehr öffnen. Die Anbindung für einen echten Gateway-Nachweis und die unabhängige Abnahme stehen aus.
+
 ## Angaben für die Abnahme
 
 | Feld | Nachweis |
