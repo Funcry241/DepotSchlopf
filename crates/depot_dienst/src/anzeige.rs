@@ -11,6 +11,7 @@ pub(crate) struct Anzeigestand<B> {
     quelle: Option<u64>,
     version: u64,
     pub panel: Option<String>,
+    pub auswertung: Option<String>,
     pub chronik: Option<String>,
     pub instrumente: Option<String>,
     art: PhantomData<B>,
@@ -22,6 +23,7 @@ impl<B> Default for Anzeigestand<B> {
             quelle: None,
             version: 0,
             panel: None,
+            auswertung: None,
             chronik: None,
             instrumente: None,
             art: PhantomData,
@@ -36,6 +38,7 @@ impl<B> Anzeigestand<B> {
         self.version = self.version.saturating_add(1);
         self.quelle = Some(quelle);
         self.panel = None;
+        self.auswertung = None;
         self.chronik = None;
         self.instrumente = None;
         true

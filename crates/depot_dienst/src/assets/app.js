@@ -262,9 +262,9 @@
     if (zustand === "halt") {
       text = updateWartetSeit === null ? "Verbindung unterbrochen" : "Neustart noch nicht bestätigt";
     }
-    herz.setAttribute("data-zustand", zustand);
-    herz.setAttribute("aria-label", text);
-    herz.setAttribute("title", text);
+    if (herz.getAttribute("data-zustand") !== zustand) { herz.setAttribute("data-zustand", zustand); }
+    if (herz.getAttribute("aria-label") !== text) { herz.setAttribute("aria-label", text); }
+    if (herz.getAttribute("title") !== text) { herz.setAttribute("title", text); }
   }
   function kopfaussagen() {
     var ziel = document.getElementById("kopffiguren");
@@ -407,7 +407,7 @@
         }
       } else {
         start = neu;
-        banner.hidden = true;
+        if (!banner.hidden) { banner.hidden = true; }
         if (mitTakt) {
           var v = /data-version="([0-9]+)-([0-9]+)-([0-9]+)"/.exec(t);
           if (!v) { throw new Error("Anzeigestand fehlt"); }

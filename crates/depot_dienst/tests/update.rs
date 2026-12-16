@@ -2002,7 +2002,9 @@ test('Takt prüft sofort, schont ruhende Teile und holt nach Rückkehr neu', asy
   await b.advance(0);
   assert.equal(b.requests[0].url,'/teil/takt');
   assert.equal(b.requests.length,3);
+  const stand=b.herz.wechsel.length;
   await b.advance(4000);assert.equal(b.requests.length,5);
+  assert.equal(b.herz.wechsel.length,stand);
   v='2-1-2';await b.advance(2000);assert.equal(b.requests.length,7);
   assert.match(b.requests.at(-1).url,/papier/);
   b.document.hidden=true;b.docEvents.visibilitychange();await b.advance(61000);
