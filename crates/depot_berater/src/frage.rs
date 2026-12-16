@@ -243,13 +243,10 @@ fn ausstiegsplan_text(
             "  Kursziel erreicht. Prüfe Gewinnmitnahme oder einen neuen Plan."
         );
     }
-    if kauf
-        .handelstage_seit_kauf(heute)
-        .is_some_and(|tage| tage >= u32::from(plan.handelstage))
-    {
+    if kauf.frist_abgelaufen(heute) {
         let _ = writeln!(
             t,
-            "  Frist abgelaufen. Begründe ausdrücklich, ob du weiter hältst oder verkaufst."
+            "  Die Frist ist erreicht. Ohne neue belegte Haltethese folgt der Ausstieg. Plane dann keinen Rückkauf und rechne weder mit dem Erlös noch mit einem freien Platz."
         );
     }
 }

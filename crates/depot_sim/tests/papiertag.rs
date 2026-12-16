@@ -4044,13 +4044,60 @@ fn kauf_erwartung_unter_huerde_und_unsinnige_erwartung_sind_keine_sperre() -> Re
     Ok(())
 }
 
+fn fristantwort(
+    dienstag: Datum,
+    isin: &Isin,
+    grund: Option<&str>,
+    mit_idee: bool,
+) -> Result<Antwort, String> {
+    let vorschlag = if mit_idee {
+        kaeufer(dienstag, &sap()?)
+            .0
+            .antworten
+            .remove(&dienstag)
+            .and_then(|a| a.vorschlag)
+    } else {
+        None
+    };
+    Ok(Antwort {
+        halten: grund
+            .into_iter()
+            .map(|g| (isin.clone(), g.to_owned()))
+            .collect(),
+        prognose: None,
+        verwertbar: true,
+        einschaetzung: "Bestand geprüft".into(),
+        vorschlag,
+    })
+}
+
+fn pruefe_fristbeleg(j: &Journal, erwartet: bool, mit_idee: bool) {
+    let schatten = j
+        .stand()
+        .begruendungen()
+        .iter()
+        .find(|(_, wer, _)| wer == "Fristschatten");
+    assert_eq!(schatten.is_some(), erwartet);
+    if mit_idee {
+        assert!(
+            schatten
+                .is_some_and(|(_, _, text)| text.contains("DE0007164600")
+                    && text.contains("Zweitmeinung fehlt")),
+            "{schatten:?}"
+        );
+        assert_eq!(j.stand().offene_auftraege().count(), 1);
+    }
+}
+
 #[test]
 fn fristverkauf_nur_bei_faelligkeit_und_ohne_haltebegruendung() -> Result<(), String> {
     use depot_regelwerk::Anlass;
-    for (dauer, grund, erwartet) in [
-        (1, None, true),
-        (1, Some("Ausblick laut Termin bestätigt"), false),
-        (2, None, false),
+    let mut referenz = None;
+    for (dauer, grund, erwartet, mit_idee) in [
+        (1, None, true, false),
+        (1, None, true, true),
+        (1, Some("Ausblick laut Termin bestätigt"), false, false),
+        (2, None, false, false),
     ] {
         let ort = Ort::neu()?;
         let mut j = ort.oeffnen()?;
@@ -4087,19 +4134,9 @@ fn fristverkauf_nur_bei_faelligkeit_und_ohne_haltebegruendung() -> Result<(), St
         let abruf = some(Zeitpunkt::frankfurt(dienstag, 7, 30, 0), "Abruf")?;
         belege_sperrprobe(&mut j, &sap()?, &[(13, 25_000), (16, 25_000)], abruf)?;
         belege_sperrprobe(&mut j, &isin, &[(13, 5_000), (16, 5_000)], abruf)?;
-        dachs.antworten.insert(
-            dienstag,
-            Antwort {
-                halten: grund
-                    .into_iter()
-                    .map(|g| (isin.clone(), g.to_owned()))
-                    .collect(),
-                prognose: None,
-                verwertbar: true,
-                einschaetzung: "Bestand geprüft".into(),
-                vorschlag: None,
-            },
-        );
+        dachs
+            .antworten
+            .insert(dienstag, fristantwort(dienstag, &isin, grund, mit_idee)?);
         let aufrufe_maus = maus.aufrufe;
         vorbedingung(
             papiertag(
@@ -4119,6 +4156,19 @@ fn fristverkauf_nur_bei_faelligkeit_und_ohne_haltebegruendung() -> Result<(), St
                 .any(|a| a.beleg.anlass == Anlass::FristOhneBegruendung),
             erwartet,
         );
+        if erwartet {
+            let stand = (j.stand().toepfe().clone(), j.stand().auftraege().to_vec());
+            if mit_idee {
+                assert_eq!(
+                    referenz.as_ref(),
+                    Some(&stand),
+                    "Unveränderte Aufträge, Füllungen, Gebühren und Topfsummen"
+                );
+            } else {
+                referenz = Some(stand);
+            }
+        }
+        pruefe_fristbeleg(&j, erwartet, mit_idee);
         assert_eq!(
             maus.aufrufe,
             aufrufe_maus.saturating_add(1),

@@ -46,6 +46,8 @@ use crate::schattenkandidaten::{self, Phase};
 use crate::szenario::{Berater, KEINE_VERWERTBARE_ANTWORT, Lage, Szenario, Tag};
 use crate::teilveto::Urteilsfolge;
 
+mod fristschatten;
+
 #[cfg(test)]
 mod versand_tests;
 
@@ -1205,27 +1207,40 @@ fn frage(
         }
         crate::ausgelassen::belege_ausgelassene(j, z, lage, &mut antwort.vorschlag, name(wer))?;
         if let Some(v) = &antwort.vorschlag {
-            for (isin, bp) in &v.zielgewichte_bp {
-                let grund = v.begruendung.get(isin).map_or("", String::as_str);
-                begruende(j, tag, name(wer), &format!("{t}: {isin} {bp} bp: {grund}"))?;
-            }
-            if let Some(p) = &v.park {
-                begruende(
-                    j,
-                    tag,
-                    name(wer),
-                    &format!(
-                        "{t}: Parkwert {}, Reserve {} bp, nächster Kauf frühestens in {} Handelstagen: {}",
-                        p.isin, p.reserve_bp, p.naechster_kauf_tage, p.begruendung
-                    ),
-                )?;
-            }
+            belege_ziele(j, tag, wer, t, v)?;
         }
         if fristverkaeufe.is_empty() {
             vorschlag = antwort.vorschlag;
+        } else {
+            fristschatten::belege(j, z, lage, &fristverkaeufe, antwort.vorschlag.as_ref())?;
         }
     }
     Ok((vorschlag, verwertbar, fristverkaeufe))
+}
+
+fn belege_ziele(
+    j: &mut Journal,
+    tag: &Tag,
+    wer: BeraterId,
+    t: &str,
+    v: &Vorschlag,
+) -> Result<(), LaufFehler> {
+    for (isin, bp) in &v.zielgewichte_bp {
+        let grund = v.begruendung.get(isin).map_or("", String::as_str);
+        begruende(j, tag, name(wer), &format!("{t}: {isin} {bp} bp: {grund}"))?;
+    }
+    if let Some(p) = &v.park {
+        begruende(
+            j,
+            tag,
+            name(wer),
+            &format!(
+                "{t}: Parkwert {}, Reserve {} bp, nächster Kauf frühestens in {} Handelstagen: {}",
+                p.isin, p.reserve_bp, p.naechster_kauf_tage, p.begruendung
+            ),
+        )?;
+    }
+    Ok(())
 }
 
 fn pruefe_fristen(

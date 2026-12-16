@@ -1,0 +1,10 @@
+klasse: Funktion
+zweck: Unabhängige Käufe neben Fristverkäufen ausschließlich als Gegenprobe im Papierlauf belegen und die Halteoption in der Erstfrage erläutern
+pfade:
+crates/depot_berater/src/frage.rs
+crates/depot_dienst/src/analyse/orders.rs
+crates/depot_regelwerk/src/entscheidung.rs
+crates/depot_regelwerk/src/entscheidung/fristschatten.rs
+crates/depot_sim/src/lauf.rs
+crates/depot_sim/src/lauf/fristschatten.rs
+crates/depot_sim/tests/papiertag.rs
