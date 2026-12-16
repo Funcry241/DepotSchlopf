@@ -30,6 +30,7 @@ mod bereichsweb;
 mod betriebskopf;
 mod depotseite;
 mod desktopdialog;
+mod front;
 mod gemeinsam;
 mod gemini;
 mod gespraeche;
@@ -694,7 +695,6 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
         "/neuroschlopf/lernlauf.json" => neuro2026::daten(),
         "/gespraeche/rohtext" => gespraechsrohtext(d, a),
         "/export" => seiten::fehler(405, "Verwende das Analyse-Exportformular."),
-        "/teil/takt" => anzeige::takt(d, jetzt),
         "/teil/verbindung" | "/teil/status" => verbindungsstatus(d, tag),
         "/teil/sicherung" => antwort(200, HTML, sicherungsinfo(d, jetzt).as_bytes()),
         "/teil/ibkr-abgleich" => antwort(200, HTML, ibkr_abgleich::status(d, jetzt).as_bytes()),
@@ -738,7 +738,6 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
             HTML,
             betriebsleiste_mit_zeitstrahl(d, jetzt, a.abfrage == "ansicht=live").as_bytes(),
         ),
-        "/teil/statuspanel" => statuspanel::antwort(d, &a.abfrage, jetzt),
         "/teil/update-hinweis" => antwort(200, HTML, update_leiste(d).as_bytes()),
         "/teil/update" => {
             let z = d.sperre();
@@ -970,6 +969,9 @@ fn post(
         "/ibkr-abgleich" => ibkr_abgleich::speichern(d, &f, jetzt),
         "/ibkr-papierjournal-neustart" => ibkr_abgleich::neustart_bestaetigen(d, &f),
         "/ibkr-papier-geldbewegung" => ibkr_abgleich::geldbewegung_bestaetigen(d, &f, jetzt),
+        "/ib-gateway/fenster" if f.len() == 2 => {
+            ib_gateway_start::fenster(d, feld(&f, "bereich"), jetzt)
+        }
         "/ib-gateway/starten" => ib_gateway_start::starten(d, u, jetzt),
         "/ibkr-papier" => ibkr_papier::speichern(
             d,
@@ -1356,7 +1358,7 @@ pub enum Sperre {
 
 /// Beantwortet eine gelesene Anfrage. Erst der Host, dann je nach Methode.
 pub fn behandle(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
-    behandle_anfrage(d, u, a, jetzt, None)
+    front::einsetzen(d, u, jetzt, behandle_anfrage(d, u, a, jetzt, None))
 }
 
 /// Antwortet sofort auf Aufrufe eines Windows-Dialogs. Dessen Ergebnis wird separat angezeigt.
@@ -1366,7 +1368,12 @@ pub fn behandle_am_desktop(
     a: &Anfrage,
     jetzt: Zeitpunkt,
 ) -> Vec<u8> {
-    behandle_anfrage(d, u.as_ref(), a, jetzt, Some((d, u)))
+    front::einsetzen(
+        d,
+        u.as_ref(),
+        jetzt,
+        behandle_anfrage(d, u.as_ref(), a, jetzt, Some((d, u))),
+    )
 }
 
 fn behandle_anfrage(
@@ -1398,6 +1405,7 @@ fn behandle_anfrage(
     let pfad = http::papierpfad(&a.pfad);
     match a.methode.as_str() {
         "GET" => gemeinsam::get(d, a)
+            .or_else(|| front::get(d, u, a, jetzt, pfad))
             .or_else(|| aufgaben::get(d, u, jetzt, pfad, &a.abfrage))
             .unwrap_or_else(|| get(d, u, a, jetzt, pfad)),
         "POST" if pfad == http::ESTR_IMPORT => analyse::massstab::importieren(d, a),

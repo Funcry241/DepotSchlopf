@@ -3,6 +3,11 @@ use depot_journal::{KiAufrufErgebnis, KiStand, KiZweck};
 use depot_kern::modelle::{Denktiefe, Modellwahl};
 use depot_kern::{BeraterId, Cent};
 
+/// Preisgrenze für einen normalen Beratungsaufruf aus derselben Rechnung wie die Reservierung.
+pub fn aufrufgrenze(modell: depot_kern::modelle::Modell) -> Option<Cent> {
+    depot_ki::KiDeckel::fuer_modell(modell).hoechstkosten()
+}
+
 /// Messwerte aus bestätigten Abrechnungen für dasselbe Anbieterprofil.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AufrufkostenSchaetzung {

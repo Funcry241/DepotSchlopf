@@ -91,3 +91,40 @@ pub(crate) fn prozess_fehlt() -> bool {
         .and_then(|mut befehl| befehl.stdout(Stdio::null()).stderr(Stdio::null()).status())
         .is_ok_and(|status| status.success())
 }
+
+/// Nur das eindeutige Fenster eines bereits zum Belegzeitpunkt laufenden Gateways.
+pub(super) fn zeigen(port: u16, zeit: i64) -> bool {
+    const FENSTER: &str = r"
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$port = [int]$env:DEPOTSCHLOPF_PORT
+$beleg = [long]$env:DEPOTSCHLOPF_BELEG
+function Find-GatewayProcess {
+    $owners = @(Get-NetTCPConnection -LocalPort $port -State Listen | Select-Object -ExpandProperty OwningProcess -Unique)
+    if ($owners.Count -ne 1) { exit 3 }
+    $p = Get-Process -Id $owners[0]
+    if ($p.ProcessName -ine 'ibgateway' -or -not (Test-Gateway $p.Path)) { exit 3 }
+    if ([DateTimeOffset]::new($p.StartTime).ToUnixTimeSeconds() -ge $beleg) { exit 3 }
+    return $p
+}
+$p = Find-GatewayProcess
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$cond = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$p.Id)
+$list = $root.FindAll([System.Windows.Automation.TreeScope]::Children,$cond)
+if ($list.Count -ne 1 -or $list[0].Current.NativeWindowHandle -ne $p.MainWindowHandle.ToInt64()) { exit 3 }
+if ((Find-GatewayProcess).Id -ne $p.Id -or $p.HasExited) { exit 3 }
+$list[0].SetFocus()
+";
+    let skript = format!("{PRUEFUNG}\n{FENSTER}");
+    powershell_dialog(&skript)
+        .and_then(|mut befehl| {
+            befehl
+                .env("DEPOTSCHLOPF_PORT", port.to_string())
+                .env("DEPOTSCHLOPF_BELEG", zeit.to_string())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+        })
+        .is_ok_and(|s| s.success())
+}

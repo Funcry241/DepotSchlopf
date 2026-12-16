@@ -241,7 +241,11 @@ fn papierabgleich_zeigt_neustart_fehlversuch_und_kontowechsel_auf_allen_seiten()
     let zeige =
         || ["/", "/papier/teil/kopf", "/teil/ibkr-abgleich"].map(|pfad| get(&d, pfad, zeit));
     let pruefe = |erwartet: &str, erfolg: bool| {
-        for seite in zeige() {
+        for (i, seite) in zeige().into_iter().enumerate() {
+            if i == 1 && erfolg {
+                assert!(!seite.contains("Abgleich erfolgreich"));
+                continue;
+            }
             assert!(seite.contains(erwartet), "{erwartet}");
             assert_eq!(seite.contains("Abgleich erfolgreich"), erfolg);
         }

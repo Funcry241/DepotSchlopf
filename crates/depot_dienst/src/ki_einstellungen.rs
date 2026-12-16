@@ -237,7 +237,13 @@ fn beraterzeile(
         "><th scope=\"row\">{name}</th><td><select name=\"{kurz}-modell\" aria-label=\"{name} Modell und Denktiefe\">"
     );
     for &modell in Modell::fuer_berater(wer) {
-        let _ = write!(s, "<optgroup label=\"{}\">", modell.name());
+        let grenze = depot_lage::ki_kostenschaetzung::aufrufgrenze(modell)
+            .map_or_else(|| "offen".into(), |g| g.to_string());
+        let _ = write!(
+            s,
+            r#"<optgroup label="{}" data-grenze="{grenze}">"#,
+            modell.name()
+        );
         for &tiefe in modell.stufen() {
             let gewaehlt = p.auswahl.modell() == modell && p.auswahl.denktiefe() == tiefe;
             let _ = write!(
