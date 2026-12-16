@@ -86,6 +86,10 @@ impl KiDeckel {
             Modell::Sonnet55 | Modell::Sol62 => (200, 1_000, 250, 10),
             Modell::Opus55 => (400, 2_000, 500, 20),
             Modell::Terra61 => (100, 500, 125, 5),
+            // Standardtarif am 16.12.2026 unter 40.000 Eingabetoken.
+            Modell::Astra62 | Modell::Astra63 => (800, 4_000, 1_000, 40),
+            Modell::Fable52 => (800, 4_000, 1_000, 20),
+            Modell::Haiku55 | Modell::Luna6 => (10, 50, 12, 1),
         };
         KiDeckel {
             max_token_ein: 40_000,
@@ -167,7 +171,27 @@ impl KiDeckel {
             .try_fold(0_i64, |summe, (menge, preis)| {
                 summe.checked_add(i64::try_from(menge).ok()?.checked_mul(preis)?)
             })?;
-        Some(Cent(kosten.checked_add(999_999)?.checked_div(1_000_000)?))
+        // Haiku und Luna kosten 12,5 Cent je Million geschriebener Cache-Token.
+        // Erst nach der Addition aller Posten auf einen ganzen Cent aufrunden.
+        let zusatz = if matches!(
+            self.preise,
+            Preise {
+                eingabe: 10,
+                ausgabe: 50,
+                cache_schreiben: 12,
+                cache_lesen: 1
+            }
+        ) {
+            i64::try_from(cache_schreiben.div_ceil(2)).ok()?
+        } else {
+            0
+        };
+        Some(Cent(
+            kosten
+                .checked_add(zusatz)?
+                .checked_add(999_999)?
+                .checked_div(1_000_000)?,
+        ))
     }
 }
 
@@ -457,6 +481,30 @@ mod tests {
 
     /// Anzahl und Eurobudget werden unabhängig geprüft: je KI höchstens
     /// 20 € im Monat (Wolfgang, 05.11.2026).
+    #[test]
+    fn neue_modelle_sind_zugeordnet_und_cache_hat_halbe_cent() -> Result<(), String> {
+        use depot_kern::modelle::{Denktiefe, Modell};
+        for id in [
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "claude-fable-5-2",
+            "gpt-6-luna",
+            "claude-haiku-5-5",
+        ] {
+            let m = Modell::lies(id).ok_or("Modell fehlt")?;
+            assert!(Modell::fuer_berater(m.berater()).contains(&m));
+            assert_eq!(m.stufen().contains(&Denktiefe::Ohne), m == Modell::Luna6);
+            let d = KiDeckel::fuer_modell(m);
+            if matches!(m, Modell::Haiku55 | Modell::Luna6) {
+                assert_eq!(d.kosten_mit_cache(80_000, 0, 80_000, 0), Some(Cent(1)));
+                assert_eq!(d.kosten_mit_cache(80_001, 0, 80_001, 0), Some(Cent(2)));
+            } else {
+                assert_eq!(d.hoechstkosten(), Some(Cent(104)));
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn zwanzig_euro_im_monat() {
         let g = KiGrenzen::standard();

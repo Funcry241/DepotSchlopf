@@ -40,6 +40,11 @@ pub(crate) fn setze_unter_sperre(bereichsdaten: &Path) -> Result<(), String> {
     speicher::neu(bereichsdaten, BEREICH).map(|_| ())
 }
 
+/// Rückmeldung für den Taster. Eine Kontoverwechslung allein bestätigt den Not-Halt nicht.
+pub fn nothalt_aktiv(daten: &Path) -> Result<bool, String> {
+    ist_gesetzt(&daten.join(BEIDE))
+}
+
 /// Sperrt neue Aufträge für Papier und Echt mit einem gemeinsamen Verzeichniseintrag.
 pub fn nothalt(daten: &Path) -> Result<(), String> {
     speicher::markierung(daten, BEIDE)

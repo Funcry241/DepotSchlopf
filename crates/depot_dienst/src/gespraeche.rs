@@ -603,13 +603,25 @@ fn aufrufe_nach_lauf(s: &mut String, aufrufe: Vec<&Gespraech>, belege: &Belege<'
     }
     let mut laeufe: Vec<_> = laeufe.into_values().collect();
     laeufe.sort_by_key(|eintraege| std::cmp::Reverse(eintraege.first().map(|e| e.zeit)));
-    for eintraege in laeufe {
+    s.push_str(r#"<div class="gespraechsraster"><aside aria-label="Gesprächsliste">"#);
+    for (nr, lauf) in laeufe.iter().enumerate() {
+        if let Some(e) = lauf.first() {
+            let _ = write!(
+                s,
+                r##"<a href="#gespraech-{nr}">{} · {}</a>"##,
+                lokale_zeit(e.zeit),
+                maskiere(name(&e.wer))
+            );
+        }
+    }
+    s.push_str("</aside><div>");
+    for (nr, eintraege) in laeufe.into_iter().enumerate() {
         let Some(erste) = eintraege.first() else {
             continue;
         };
         let _ = write!(
             s,
-            "<div class=\"ki-lauf\"><h3><time datetime=\"{}\">{}</time></h3>",
+            "<div class=\"ki-lauf\" id=\"gespraech-{nr}\"><h3><time datetime=\"{}\">{}</time></h3>",
             erste.zeit,
             lokale_zeit(erste.zeit)
         );
@@ -617,6 +629,7 @@ fn aufrufe_nach_lauf(s: &mut String, aufrufe: Vec<&Gespraech>, belege: &Belege<'
         technische_details(s, &eintraege, belege);
         s.push_str("</div>");
     }
+    s.push_str("</div></div>");
 }
 
 fn uebersprungene(s: &mut String, ausgelassen: Vec<&Gespraech>) {

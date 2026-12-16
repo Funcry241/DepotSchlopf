@@ -24,7 +24,8 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     ] {
         assert_eq!(hier.matches(&format!("action=\"{ziel}\"")).count(), 1);
     }
-    assert!(hier.contains("Echtkonto zuordnen</strong> · Echtgeld · Nötig"));
+    assert!(!hier.contains("Echtkonto zuordnen</strong> · Echtgeld · Nötig"));
+    assert!(hier.contains("Echtkonto zuordnen</strong> · Echtgeld</summary>"));
     assert!(!hier.contains("Persönliche Bestätigung testen"));
     assert!(!hier.contains("IB Gateway anmelden"));
     assert!(get(&dienst, "/echt/", jetzt).contains("href=\"/aufgaben#echtkonto\""));
@@ -43,7 +44,7 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     assert_eq!(gemeinsam.matches("/teil/aufgabenzahl").count(), 1);
     assert!(!live.contains("/teil/aufgabenzahl"));
     let zahl = get(&dienst, "/teil/aufgabenzahl", jetzt);
-    assert_eq!(zahl.split("\r\n\r\n").last(), Some(" · 4"));
+    assert_eq!(zahl.split("\r\n\r\n").last(), Some(" · 3"));
     let pfad = ort.join("daten/aufgaben-journal.txt");
     assert!(!pfad.exists());
     let bestaetigen = |token| {
@@ -274,5 +275,36 @@ fn erstfreigabe_und_versand_lassen_sich_nicht_als_freies_formular_ausloesen() ->
     }
     assert!(d.sperre().warteschlange.is_empty());
     assert!(!ort.join("daten/echt/journal.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn rote_lampe_und_aufgaben_zaehlen_dieselben_sperren() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let daten = d.wurzel.join("daten");
+    let konto = "DU12345";
+    fs::write(daten.join("ibkr-papierkonto.txt"), konto).map_err(|e| e.to_string())?;
+    ibkr_abruf::port_verweigert(&d.wurzel, konto, donnerstag(10, 0)?).map_err(|e| e.to_string())?;
+    ibkr_abruf::gateway_geschlossen(&d.wurzel, konto, donnerstag(10, 0)?)
+        .map_err(|e| e.to_string())?;
+    for zeit in [donnerstag(10, 1)?, donnerstag(10, 16)?] {
+        let liste = get(&d, "/teil/aufgaben", zeit);
+        let anzahl = liste.matches(" · Nötig</summary>").count();
+        let anzeige = get(&d, "/teil/front", zeit);
+        assert!(anzeige.contains(&format!("data-faellig=\"{anzahl}\"")));
+        assert!(anzeige.contains("href=\"/aufgaben#gateway\""));
+        assert!(anzeige.contains("Papiergeld · "));
+        for seite in ["/echt/", "/papier/", "/", "/einrichtung", "/aufgaben"] {
+            let html = get(&d, seite, zeit);
+            assert_eq!(html.matches("action=\"/not-halt\"").count(), 1);
+            assert!(html.contains(&format!("data-faellig=\"{anzahl}\"")));
+        }
+    }
+    assert!(
+        depot_journal::bereichshalt::pruefe_gatewaykonten(&daten, 4001, &[konto.into()]).is_err()
+    );
+    let spaet = get(&d, "/teil/front", donnerstag(12, 0)?);
+    assert!(spaet.contains("/aufgaben#gateway-konten"));
+    assert!(spaet.contains("HALT"));
     Ok(())
 }

@@ -748,18 +748,9 @@ impl Profilkopf {
                 format!("<span class=\"profilkonto\">IBKR-Echtkonto · {konto}</span>")
             }),
         };
-        let halt = match self.profil {
-            Betriebsprofil::Papiergeld => {
-                "<a class=\"haltklappe\" href=\"/papier/#bereichshalt\">Handel anhalten</a>"
-            }
-            Betriebsprofil::Echtgeld if self.konto.is_some() => {
-                "<a class=\"haltklappe\" href=\"/echt/#bereichshalt\">Handel anhalten</a>"
-            }
-            Betriebsprofil::Echtgeld => "",
-        };
         format!(
             "<div class=\"profilkopf\"><nav class=\"profilwahl\" aria-label=\"Ansicht wählen\">\
-             {papier}{echt}</nav>{konto}{aufgaben}{halt}</div>"
+             {papier}{echt}</nav>{konto}{aufgaben}</div>"
         )
     }
 }
@@ -957,11 +948,11 @@ fn rahmen_mit_kopf(
          <p id=\"neuverbinden\" hidden><a id=\"neuverbinden-link\" class=\"aktion\" href=\"/einrichtung\">Einrichtung neu laden</a> · Prüfe deine Eingaben vorher. Beim Verlassen fragt dein Browser wegen ungespeicherter Änderungen nach.</p><main>\
          <div id=\"update-hinweis\" data-teil=\"/teil/update-hinweis\" role=\"status\" aria-live=\"polite\">{update}</div>\
          <header class=\"seitenkopf\"><div class=\"kopfrahmen\">\
-         <div class=\"nav-kopf\"><{marken_tag} class=\"nav-marke\">{herz}<a class=\"nav-logo\" href=\"/\" aria-label=\"DepotSchlopf – Startseite\">DepotSchlopf</a></{marken_tag}><div class=\"nav-status\">{figuren}{version}</div></div>\
-         {profilwahl}</div><nav aria-label=\"Hauptnavigation\">\
-         {statuspanel}<div class=\"nav-seiten\">{links}</div></nav></header>\
-         <p class=\"leise\">Lass das schwarze DepotSchlopf-Fenster offen, damit DepotSchlopf läuft. \
-         Du kannst es minimieren.</p>"
+         <div class=\"nav-kopf\"><{marken_tag} class=\"nav-marke\">{herz}<a class=\"nav-logo\" href=\"/\" aria-label=\"DepotSchlopf – Startseite\">{logo}</a></{marken_tag}><div class=\"nav-status\">{version}</div></div>\
+         {profilwahl}<div class=\"frontwerte\" data-teil=\"/teil/front\"><!--WERTE--></div><!--STOPP--></div>\
+         <details id=\"mehr\"><summary>Mehr</summary><div class=\"innen\">{figuren}<div data-teil=\"/teil/klappe\"></div></div>{statuspanel}</details>\
+         <nav aria-label=\"Hauptnavigation\"><div class=\"nav-seiten\">{links}</div></nav></header>",
+        logo = crate::front::LOGO,
     );
     if let Some((klasse, text)) = meldung {
         let _ = write!(
@@ -2143,7 +2134,10 @@ pub(crate) fn betriebsleiste_mit_kurssperre(
         otter::pose(z, kurssperre.is_some())
     );
     s.push_str(&crate::schmuck::aussagen(z, heute, update_freigabe_offen));
-    if heute_sichtbar {
+    if heute_sichtbar
+        && !(matches!(kopf.papierabgleich, Anzeigenstand::Erfolgreich(_))
+            && meldung.contains("Abgleich erfolgreich"))
+    {
         let beschriftung = if matches!(kopf.papierabgleich, Anzeigenstand::Bereichshalt(_)) {
             "<strong>Halt</strong>"
         } else {
@@ -3531,18 +3525,11 @@ mod speicherleiste_tests {
                 .split_once("</div></div>")
                 .ok_or("Zeile 1 ist offen")?;
             let (zeile2, nav) = rest
-                .split_once("</div><nav aria-label=\"Hauptnavigation\">")
-                .ok_or("Hauptnavigation folgt nicht auf den Kopfrahmen")?;
-            assert!(
-                zeile2.starts_with("<div class=\"profilkopf\">")
-                    || zeile2 == "<p class=\"gemeinsam-kopf\">Gemeinsam</p>",
-                "{zeile2}"
-            );
-            let (nav, _) = nav
-                .split_once("</nav>")
-                .ok_or("Hauptnavigation ist offen")?;
-            assert!(nav.starts_with("<section id=\"statuspanel\""));
-            assert!(nav.contains("</section><div class=\"nav-seiten\">"));
+                .split_once("<details id=\"mehr\">")
+                .ok_or("Klappe fehlt")?;
+            assert!(zeile2.contains("<!--STOPP-->"));
+            assert!(nav.contains("<section id=\"statuspanel\""));
+            assert!(nav.contains("<nav aria-label=\"Hauptnavigation\"><div class=\"nav-seiten\">"));
             let bereich = usize::from(zeile2.starts_with("<div class=\"profilkopf\">"));
             for (teil, anzahl) in [
                 ("class=\"kopfrahmen\"", 1),
@@ -3551,15 +3538,15 @@ mod speicherleiste_tests {
                 ("<span class=\"version leise\">", 1),
                 ("class=\"profilkopf\"", bereich),
                 ("class=\"profilkonto\"", bereich),
-                ("class=\"haltklappe\"", bereich),
+                ("class=\"haltklappe\"", 0),
             ] {
                 assert_eq!(seite.matches(teil).count(), anzahl, "{teil}");
             }
             assert!(kopf.contains("id=\"herz\""));
-            assert!(kopf.contains("id=\"kopffiguren\""));
+            assert!(nav.contains("id=\"kopffiguren\""));
             assert!(kopf.contains("class=\"nav-logo\" href=\"/\""));
             assert!(kopf.contains("<span class=\"version leise\">"));
-            assert!(!nav.contains("id=\"betriebsleiste\""));
+            assert!(!kopf.contains("id=\"betriebsleiste\""));
             assert_eq!(seite.matches("id=\"herz\"").count(), 1);
             Ok(kopf.to_owned())
         };

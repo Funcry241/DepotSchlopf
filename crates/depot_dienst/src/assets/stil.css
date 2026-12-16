@@ -92,7 +92,7 @@ html[data-betriebsprofil=echtgeld] .profilwahl > [aria-current=true] {
   align-items: start;
   gap: 0 16px;
 }
-.neuro-topologie svg,.neuro-kurve svg{display:block;width:100%;max-width:38rem}
+.neuro-topologie svg,.neuro-kurve svg{display:block;width:100%;max-width:100%}
 .ki-lauf{margin-block:18px;padding-block-start:10px;border-block-start:1px solid var(--linie);overflow-wrap:anywhere}
 .ki-lauf h3,.ki-frage p,.ki-details p{margin-block:4px}
 .ki-antwort{margin-block:4px;margin-inline-start:clamp(6px,2.5vw,24px);padding-inline-start:clamp(6px,1.5vw,12px);border-inline-start:2px solid var(--linie)}
@@ -265,131 +265,10 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
   text-decoration: underline;
 }
 
-.statuspanel {
-  --panel-schrift: #f0f3f5;
-  --panel-leise: #cdd9e1;
-  --panel-fokus: #9ddeff;
-  position: relative;
-  min-inline-size: 0;
-  margin-block: 4px 8px;
-  padding: 13px 12px;
-  border: 5px solid transparent;
-  border-radius: 12px;
-  color: var(--panel-schrift);
-  background:
-    linear-gradient(172deg, transparent 46%, #131b225e 47% 49%, #cbd9df37 50%, transparent 52%) 8% 0 / 8rem 15px no-repeat padding-box,
-    linear-gradient(194deg, transparent 46%, #cbd9df36 47% 49%, #11181d66 50%, transparent 53%) 82% 0 / 5rem 13px no-repeat padding-box,
-    linear-gradient(168deg, transparent 46%, #11192060 47% 49%, #d7e5ea3d 50%, transparent 52%) 57% 100% / 7rem 12px no-repeat padding-box,
-    linear-gradient(186deg, transparent 46%, #d7e5ea38 47% 49%, #11192059 50%, transparent 52%) 96% 100% / 4rem 11px no-repeat padding-box,
-    repeating-linear-gradient(0deg, #cce2f008 0 .45px, transparent .45px 2.4px) padding-box,
-    repeating-linear-gradient(0deg, transparent 0 1.65px, #0d141c24 2.2px 2.85px, transparent 3.2px 5.3px) padding-box,
-    linear-gradient(174deg, #5d6c77 0%, #35434e 37%, #293641 64%, #455461 100%) padding-box,
-    radial-gradient(ellipse at 34% 24%, #edf1ed81, #c0cbcb38 37%, transparent 72%) left top / 32px 20px no-repeat border-box,
-    radial-gradient(ellipse at 80% 75%, #c7d2cf65, #a9b5b737 43%, transparent 68%) right bottom / 27px 19px no-repeat border-box,
-    linear-gradient(142deg, #9caab2, #687984 32%, #44545f 70%, #303b44) border-box;
-  box-shadow:
-    inset 0 0 0 1px #111920b5,
-    inset 0 2px 5px #10181d90,
-    0 0 0 1px #1a232b,
-    0 3px 8px #08101745;
-}
-.statuspanel::before {
-  --schraubenkopf: radial-gradient(circle, #89969e 0 37%, #a9b8bf 42%, #4f606c 55%, #19242d 63%, #2f3e49 69%, transparent 73%);
-  content: "";
-  position: absolute;
-  inset: 3px;
-  pointer-events: none;
-  background:
-    linear-gradient(38deg, transparent 43%, #212a30 45% 57%, transparent 59%) 1.5px 1.5px / 5px 5px,
-    linear-gradient(114deg, transparent 43%, #212a30 45% 57%, transparent 59%) right 1.5px top 1.5px / 5px 5px,
-    linear-gradient(82deg, transparent 43%, #212a30 45% 57%, transparent 59%) left 1.5px bottom 1.5px / 5px 5px,
-    linear-gradient(152deg, transparent 43%, #212a30 45% 57%, transparent 59%) right 1.5px bottom 1.5px / 5px 5px,
-    var(--schraubenkopf) left top / 8px 8px,
-    var(--schraubenkopf) right top / 8px 8px,
-    var(--schraubenkopf) left bottom / 8px 8px,
-    var(--schraubenkopf) right bottom / 8px 8px;
-  background-repeat: no-repeat;
-}
-.statuspanel-lampen {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.6rem), 1fr));
-  align-items: start;
-  gap: 7px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.statuspanel-gruppe {
-  display: grid;
-  min-inline-size: 0;
-  align-content: start;
-  gap: 5px;
-}
-.statuslampe {
-  --lampen-spiegel: #b6c8d14d;
-  --lampen-kern: #29353d;
-  --lampen-mittel: #19232a;
-  --lampen-tief: #10191e;
-  --lampen-leuchten: transparent;
-  --kachellicht: transparent;
-  --kachelrand: transparent;
-  --kratzer-a: 66% 13%;
-  --kratzer-b: 89% 78%;
-  --kratzer-c: 40% 94%;
-  --kratzer-d: 13% 11%;
-  min-inline-size: 0;
-  border: 1px solid;
-  border-color: #687985 #202c35 #101820 #53646e;
-  border-radius: 7px;
-  background:
-    radial-gradient(ellipse 104px 64px at 18px 29px, var(--kachellicht), transparent 86%),
-    linear-gradient(168deg, transparent 40%, #0c151c8c 46% 53%, #afc1cb27 57%, transparent 64%) var(--kratzer-a) / 46px 8px no-repeat,
-    linear-gradient(192deg, transparent 38%, #b4c4ce24 46% 51%, #1018208c 56%, transparent 62%) var(--kratzer-b) / 31px 7px no-repeat,
-    linear-gradient(174deg, transparent 42%, #111a2282 47% 54%, #bbcad125 56%, transparent 62%) var(--kratzer-c) / 37px 9px no-repeat,
-    linear-gradient(153deg, transparent 42%, #101a2086 48% 55%, #c3d1d924 58%, transparent 66%) var(--kratzer-d) / 16px 8px no-repeat,
-    radial-gradient(ellipse 52px 25px at 100% 100%, #090f1766, transparent 88%),
-    radial-gradient(ellipse 100% 90% at 16% 0, #b0bec80d, transparent 78%),
-    repeating-linear-gradient(0deg, #a9b9c50d 0 .45px, transparent .45px 2.2px, #0b151e2f 2.65px 3.2px, transparent 3.4px 5.3px),
-    linear-gradient(172deg, #293640, #232e37 47%, #19232d);
-  box-shadow:
-    inset 0 0 0 1px var(--kachelrand),
-    inset 1px 1px #c5d3dc26,
-    inset -1px -1px #060e15a6,
-    0 1px #b4c8d441,
-    0 2px 3px #08101759;
-}
-.statuspanel-gruppe:nth-child(2) .statuslampe {
-  --kratzer-a: 90% 27%;
-  --kratzer-b: 50% 91%;
-  --kratzer-c: 24% 10%;
-  --kratzer-d: 92% 84%;
-}
-.statuspanel-gruppe:nth-child(3) .statuslampe {
-  --kratzer-a: 54% 92%;
-  --kratzer-b: 77% 12%;
-  --kratzer-c: 18% 74%;
-  --kratzer-d: 91% 61%;
-}
-.statuspanel-gruppe:nth-child(4) .statuslampe {
-  --kratzer-a: 25% 7%;
-  --kratzer-b: 93% 48%;
-  --kratzer-c: 64% 94%;
-  --kratzer-d: 49% 18%;
-}
-.statuspanel-gruppe:nth-child(5) .statuslampe {
-  --kratzer-a: 72% 89%;
-  --kratzer-b: 79% 17%;
-  --kratzer-c: 33% 79%;
-  --kratzer-d: 23% 13%;
-}
-.statuslampe--gut {
-  --kachellicht: #8ed3a232;
-  --kachelrand: #8ed3a22a;
-}
-.statuslampe--halt {
-  --kachellicht: #f18d7430;
-  --kachelrand: #f18d742a;
-}
+.statuspanel{--panel-schrift:#efe6d3;--panel-leise:#d3cab8;--panel-fokus:#ffda8b;padding:0;margin:16px 0 0;border:none;background:none}
+.statuspanel-lampen,.gatewaypaar,.einsatz{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:8px;list-style:none;padding:0;margin:0}
+.statuspanel-gruppe,.statuslampe{min-width:0}
+.statuslampe,.gatewaypaar>div,.betriebspaar,.otterlampe{border:1px solid #111;border-radius:4px;background:linear-gradient(165deg,#242527,#181819);box-shadow:inset 1px 2px 6px #0008,0 1px #fffa}
 .statuspanel :is(.statuslampe, .statusklappe) > summary {
   min-block-size: 44px;
   list-style: none;
@@ -417,7 +296,7 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 .statuspanel .statuslampe > summary {
   position: relative;
   display: grid;
-  grid-template-columns: 19px minmax(0, 1fr);
+  grid-template-columns: 30px minmax(0, 1fr);
   align-content: center;
   align-items: center;
   column-gap: 8px;
@@ -425,102 +304,20 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
   padding: 7px 16px 7px 8px;
   line-height: 1.24;
 }
-.statuspanel :is(#statuslampe-freigabe, #statuslampe-papier) > summary::before {
-  content: "";
-  position: absolute;
-  inset-inline-end: 4px;
-  inset-block-end: 4px;
-  inline-size: 12px;
-  block-size: 12px;
-  box-sizing: border-box;
-  pointer-events: none;
-}
-.statuspanel #statuslampe-freigabe > summary::before {
-  border: 1px solid #91a2ae70;
-  border-block-start-color: #0e161c;
-  border-inline-start-color: #0e161c;
-  border-radius: 50%;
-  transform: rotate(-17deg);
-  background:
-    radial-gradient(circle 1px at 30% 29%, #0c151c 64%, #92a4ae66 82%, transparent),
-    radial-gradient(circle 1px at 70% 31%, #0c151c 64%, #92a4ae66 82%, transparent),
-    radial-gradient(circle 1.1px at 48% 56%, #0c151c 64%, #92a4ae66 82%, transparent),
-    radial-gradient(circle .95px at 66% 77%, #0c151c 64%, #92a4ae66 82%, transparent),
-    #1520296b;
-  box-shadow: inset 0 1px #0e161c9c, 0 1px #cbd9df25;
-}
-.statuspanel #statuslampe-papier > summary::before {
-  transform: rotate(-20deg);
-  background:
-    radial-gradient(ellipse 1.22px 1.55px at 15% 47%, #11191f 70%, #a9bcc852 91%, transparent),
-    radial-gradient(ellipse 1.3px 1.68px at 30% 29%, #11191f 70%, #a9bcc852 91%, transparent),
-    radial-gradient(ellipse 1.3px 1.72px at 50% 23%, #11191f 70%, #a9bcc852 91%, transparent),
-    radial-gradient(ellipse 1.3px 1.68px at 70% 29%, #11191f 70%, #a9bcc852 91%, transparent),
-    radial-gradient(ellipse 1.22px 1.55px at 85% 47%, #11191f 70%, #a9bcc852 91%, transparent),
-    radial-gradient(ellipse 3.55px 2.35px at 50% 71%, #10181e 74%, #a9bcc859 93%, transparent);
-  filter: drop-shadow(0 1px #dce5eb2b);
-}
-.statuslampe-lichter {
-  display: grid;
-  grid-row: 1 / span 2;
-  gap: 4px;
-  justify-items: center;
-}
-/* Je Farbe eine feste LED. Aus = dunkel getöntes Glas, an nur über das Licht der Kachel. */
-.statuslampe-licht--gut {
-  --lampen-kern: #31503f;
-  --lampen-mittel: #1d3529;
-  --lampen-tief: #0f1f18;
-}
-.statuslampe-licht--halt {
-  --lampen-kern: #573230;
-  --lampen-mittel: #3a1d1d;
-  --lampen-tief: #221011;
-}
-.statuslampe--gut .statuslampe-licht--gut {
-  --lampen-spiegel: #f5faf2ba;
-  --lampen-kern: #a4d5a5;
-  --lampen-mittel: #467f63;
-  --lampen-tief: #183c31;
-  --lampen-leuchten: #8ed3a267;
-}
-.statuslampe--halt .statuslampe-licht--halt {
-  --lampen-spiegel: #f5faf2ba;
-  --lampen-kern: #f4ac9a;
-  --lampen-mittel: #b15d4c;
-  --lampen-tief: #642b27;
-  --lampen-leuchten: #f18d745d;
-}
-.statuslampe-licht {
-  position: relative;
-  inline-size: 18px;
-  block-size: 18px;
-  border: 2px solid transparent;
-  border-radius: 50%;
-  background:
-    radial-gradient(ellipse at 34% 26%, var(--lampen-spiegel) 0%, var(--lampen-kern) 18%, var(--lampen-mittel) 56%, var(--lampen-tief) 86%) padding-box,
-    conic-gradient(from 305deg, #e0e9ee, #889ba7 22%, #4f626e 44%, #283944 64%, #647985 86%, #e0e9ee) border-box;
-  box-shadow:
-    0 0 0 1px #10191e,
-    0 1px 2px #071017b3,
-    0 0 7px var(--lampen-leuchten),
-    inset 0 0 0 1px #0e171c,
-    inset 0 -1px 2px #0b151750;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .statuspanel #statuslampe-abgleich.statuslampe--gut .statuslampe-licht--gut::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    pointer-events: none;
-    background: radial-gradient(ellipse at 34% 26%, transparent, #457653 20%, transparent 62%);
-    animation: statuslampe-glasreflex 17s steps(1, end) infinite;
-  }
-}
-@keyframes statuslampe-glasreflex {
-  0%, 94%, 100% { opacity: 0; }
-  92% { opacity: .31; }
+.statuslampe-lichter{display:grid;grid-row:1/span 2;gap:6px;justify-items:center}
+.statuslampe-licht--gut{--glas:#10291b}
+.statuslampe-licht--halt,.glas{--glas:#311817}
+.statuslampe--gut .statuslampe-licht--gut {--kern:#ffffef;--glas:#46d36b;--licht:#59ff858c}
+.statuslampe--halt .statuslampe-licht--halt {--kern:#fffce6;--glas:#ff4a3d;--licht:#ff332299}
+.otterlampe.an .glas{--kern:#fffce6;--glas:#ff4a3d;--licht:#ff332299}
+.statuslampe-licht,.glas{
+ --d:clamp(24px,1.8vw,28px);display:inline-block;width:var(--d);height:var(--d);
+ border:calc(var(--d)/8) solid transparent;border-radius:50%;
+ background:repeating-linear-gradient(90deg,transparent 0 2px,#0002 2px 3px,#fff2 3px 4px) padding-box,
+ radial-gradient(ellipse at 34% 20%,#fff5 0 5%,transparent 23%) padding-box,
+ radial-gradient(circle,var(--kern,var(--glas)) 0 20%,var(--glas) 55%,#150e0b 78%) padding-box,
+ conic-gradient(from 25deg,#f3efe3,#686966,#282924,#a9aaa5,#545557,#e8e2d6,#f3efe3) border-box;
+ box-shadow:0 0 0 1px #080907,0 1px 2px #000,0 0 12px var(--licht,transparent),inset 0 0 2px #000
 }
 .statuslampe-name {
   color: var(--panel-leise);
@@ -597,41 +394,6 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
   outline: 2px solid var(--panel-fokus);
   outline-offset: -2px;
 }
-@media (hover: hover) {
-  .statuspanel :is(.statuslampe, .statusklappe) > summary:hover {
-    box-shadow: inset 0 0 0 1px #b0d6ed91;
-  }
-}
-@media (max-width: 600px) {
-  .statuspanel { padding: 8px; }
-  .statuspanel::before { content: none; }
-  .statuspanel-lampen {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px;
-  }
-  .statuspanel .statuslampe > summary {
-    box-sizing: border-box;
-    grid-template-columns: 14px minmax(0, 1fr);
-    column-gap: 6px;
-    min-block-size: 44px;
-    padding: 4px 13px 4px 6px;
-  }
-  .statuspanel .statuslampe > summary::after { inset-inline-end: 6px; }
-  .statuspanel :is(#statuslampe-freigabe, #statuslampe-papier) > summary::before {
-    inset-inline-end: 3px;
-    inset-block-end: 3px;
-    inline-size: 10px;
-    block-size: 10px;
-  }
-  .statuslampe-licht {
-    inline-size: 13px;
-    block-size: 13px;
-    border-width: 2px;
-  }
-  .statuslampe-lichter { gap: 3px; }
-  .statuspanel-gruppe:has(> .statusklappe[open]) { grid-column: 1 / -1; }
-}
-
 .ruhegarten {
   position: fixed;
   inset: 0;
@@ -779,110 +541,136 @@ body:has(> .ruhegarten) .statuslampe-licht {
   box-shadow: inset 0 -1px #b0dad28c;
 }
 
-/* Kopf: zwei eingefasste Zeilen. Zeile 1 neutral, Zeile 2 in der Bereichsfarbe. */
-.kopfrahmen {
-  margin: 4px 0 10px;
-  border: 1px solid var(--linie);
-  border-radius: 10px;
-  background: var(--flaeche);
-  box-shadow: inset 0 1px #ffffff1f, 0 1px 2px #0000001f;
-  overflow: hidden;
-}
-.kopfrahmen > .nav-kopf { padding: 2px 10px; }
-.kopfrahmen > .gemeinsam-kopf {
-  margin: 0;
-  padding: 8px 10px;
-  border-block-start: 1px solid var(--linie);
-}
-.kopfrahmen > .profilkopf {
-  margin: 0;
-  padding: 6px 10px;
-  border-block-start: 1px solid var(--linie);
-  background: var(--grund);
-}
-html[data-betriebsprofil=papiergeld] .kopfrahmen > .profilkopf {
-  background: var(--papier-grund);
-  box-shadow: inset 4px 0 var(--papier-linie);
-}
-html[data-betriebsprofil=echtgeld] .kopfrahmen > .profilkopf {
-  box-shadow: inset 4px 0 var(--echt-linie);
-}
-@media (max-width: 600px) {
-  .kopfrahmen > .profilkopf > :not(.profilwahl, .haltklappe) {
-    order: 1;
-    flex-basis: 100%;
-  }
-  .kopfrahmen .profilwahl > * { padding-inline: 8px; }
-  .profilkopf .haltklappe { padding-inline: 12px; }
-}
-
-/* „Handel anhalten“ als rote, gewölbte Schalterklappe mit Chrom-Scharnier. Ein Klick wie bisher. */
-.profilkopf .haltklappe {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  box-sizing: border-box;
-  min-block-size: 44px;
-  padding: 11px 16px 7px;
-  margin-block-start: 3px;
-  border: 1px solid #5e1410;
-  border-radius: 6px 6px 11px 11px;
-  color: #fff;
-  font-weight: 700;
-  text-decoration: none;
-  text-shadow: 0 -1px #00000066;
-  background:
-    radial-gradient(ellipse 80% 62% at 50% 16%, #ffffff47, transparent 72%),
-    linear-gradient(180deg, #dc463c, #ad2019 58%, #7c1410);
-  box-shadow: inset 0 1px #ffffff59, inset 0 -2px 3px #00000059, 0 2px 3px #0000004d;
-  transform-origin: 50% 0;
-}
-.profilkopf .haltklappe::before {
-  content: "";
-  position: absolute;
-  inset-block-start: -3px;
-  inset-inline: 10px;
-  block-size: 5px;
-  border-radius: 3px;
-  background: linear-gradient(180deg, #f4f7f9, #9aa7b0 55%, #5f6c75);
-  box-shadow: 0 1px 1px #00000066;
-}
-.profilkopf .haltklappe:focus-visible {
-  outline: 3px solid var(--text);
-  outline-offset: 3px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .profilkopf .haltklappe { transition: transform 120ms ease-out; }
-  .profilkopf .haltklappe:is(:hover, :focus-visible) {
-    transform: perspective(240px) rotateX(-12deg);
-  }
-}
-
-/* Hauptmenü als flache Metallleiste wie die Kacheln, ohne Bilder, Blur oder Animation. */
-.nav-seiten {
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid #1b252d;
-  border-block-start-color: #8b9ba6;
-  border-block-end-color: #0b1217;
-  border-radius: 8px;
-  background: linear-gradient(180deg, #34424d, #27323b 55%, #1e2830);
-  box-shadow: inset 0 1px #c5d3dc26, 0 1px 2px #0810174d;
-}
-.nav-seiten a {
-  color: #e3ebf0;
-  border-block-end: 0;
-  border-radius: 6px;
-}
-.nav-seiten a:hover { background: #ffffff14; }
-.nav-seiten a[aria-current=page] {
-  background: #151d24;
-  box-shadow: inset 0 2px 3px #000000a6, inset 0 -1px #ffffff1a;
-}
-.nav-seiten a:focus-visible {
-  outline: 2px solid #b0d6ed;
-  outline-offset: 1px;
-}
-
 [data-ungeklaert] :is(.statuspanel,.instrumente,.frontwerte) { visibility:hidden }
 [data-ungeklaert] .seitenkopf::after { content:"Verbindung ungeklärt · Anzeige wird geprüft"; color:#ffb44a }
+/* Bedienelemente der Frontplatte */
+:root,html[data-betriebsprofil]{
+ --grund:#191a1b;--text:#efe6d3;--leise:#c3b9a7;--flaeche:#242526;--linie:#48494a;--nav-akzent:#ffca76;
+ --offen:#ffb44a;--gut:#71dd8c;--halt:#ff8071;--konsole:#181819;--platte:#2a2c2e;color-scheme:dark;
+ --schliff:repeating-linear-gradient(0deg,#fff1 0,.3px,#0001 .6px,transparent 1px 3px);
+ --raster:repeat(auto-fit,minmax(min(100%,26rem),1fr))
+}
+html[data-betriebsprofil=papiergeld]{--platte:#33292b;--grund:#211b1c;--flaeche:#2b2526}
+body{font-family:Bahnschrift,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1488px;padding:16px 24px;min-width:0}
+main :is(section,details,form,fieldset,div,article){min-width:0}
+main :is(p,li,label,dd,summary,button,a){overflow-wrap:anywhere}
+main :is(select,input,textarea,pre,button,svg){max-width:100%}
+main :is(button,.aktion,summary){min-height:44px;align-content:center}
+main summary{cursor:pointer;padding-block:10px}
+main :is(a,summary,button,input,select):focus-visible{outline:3px solid #ffe6a4;outline-offset:3px}
+main :target,main :focus{scroll-margin-block:96px 24px}
+main a{color:#ffcd83;text-underline-offset:3px}
+main section{border-radius:5px}
+.seitenkopf{container-type:inline-size;margin-bottom:16px}
+.kopfrahmen{
+ --nut:linear-gradient(135deg,transparent 42%,#161615 44% 54%,transparent 56%);
+ --kopf:radial-gradient(circle at 42% 32%,#c7c7bf,#71716d 40%,#202120 64%,#000 68%,transparent 72%);
+ display:grid;grid-template-columns:minmax(232px,1fr) minmax(0,3fr) 120px;
+ grid-template-areas:"marke werte stopp" "wahl werte stopp";gap:8px 24px;min-height:168px;align-items:center;
+ padding:24px 32px;border:1px solid #747473;border-radius:6px 6px 2px 2px;
+ background:var(--nut) left 13px top 13px/8px 8px no-repeat,var(--kopf) left 10px top 10px/14px 14px no-repeat,
+ var(--nut) right 13px top 13px/8px 8px no-repeat,var(--kopf) right 10px top 10px/14px 14px no-repeat,
+ var(--nut) left 13px bottom 13px/8px 8px no-repeat,var(--kopf) left 10px bottom 10px/14px 14px no-repeat,
+ var(--nut) right 13px bottom 13px/8px 8px no-repeat,var(--kopf) right 10px bottom 10px/14px 14px no-repeat,
+ var(--schliff),linear-gradient(#fff1,transparent 64%,#0002),var(--platte);
+ box-shadow:inset 0 2px #fff3,inset 0 -3px #101111,0 4px 8px #0004
+}
+.nav-kopf{grid-area:marke;gap:0;align-items:start}
+.nav-kopf .nav-logo{color:inherit;text-decoration:none;padding:0}
+.nav-kopf .nav-logo svg{width:100%;height:auto;max-width:216px}
+.nav-kopf .nav-status{font-size:.77rem;letter-spacing:.04em;margin-inline:26px 0}
+.kopfrahmen .profilkopf,.gemeinsam-kopf{grid-area:wahl;margin:0;border:none;background:none;padding:0;gap:5px 12px;justify-content:start}
+.gemeinsam-kopf,.profilwahl,.nav-seiten,.otterlampe b,#mehr>summary,.betriebspaar b{letter-spacing:.07em;text-transform:uppercase;font-size:.81rem;font-weight:650}
+.kopfrahmen .profilwahl{display:grid;grid-template-columns:auto 44px auto;align-items:center;gap:4px;position:relative}
+.profilwahl::after{content:"";grid-column:2;grid-row:1;width:40px;height:40px;border:2px solid #101111;border-radius:50%;box-shadow:0 2px 4px #000a,inset 0 0 0 3px #888;
+ background:linear-gradient(#ffe5ab,#ffb44a) center top 4px/3px 14px no-repeat,radial-gradient(circle,#4a4b4c 0 53%,#121212 58%,#999);
+ transform:rotate(-50deg);pointer-events:none}
+html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
+.kopfrahmen .profilwahl>*{padding:10px 0;border:0;background:none;color:var(--leise);min-height:44px;display:grid;align-items:center}
+.kopfrahmen .profilwahl>[aria-current=true]{color:#ffcd83;border:none;background:none}
+.kopfrahmen .profilwahl a::after{content:"";position:absolute;inset:0 auto 0 50%;width:44px;transform:translateX(-50%)}
+.profilkonto,.profilkopf>a{font-size:.85rem}
+.frontwerte{grid-area:werte;display:grid;grid-template-columns:minmax(9rem,1fr) minmax(13rem,1.5fr);gap:16px;align-items:stretch}
+.betriebspaar{display:grid;padding:2px 12px}
+.betriebspaar a{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;min-height:44px;color:var(--text);text-decoration:none}
+.betriebspaar a+a{border-top:1px solid var(--linie)}
+.betriebspaar b{color:var(--leise)}
+.betriebspaar [data-zustand=HALT] b{color:var(--halt)}
+.betriebspaar [data-zustand="LÄUFT"] b{color:var(--gut)}
+.betriebspaar [data-zustand=OFFEN] b{color:var(--offen)}
+.otterlampe{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:center;padding:12px 16px;text-decoration:none}
+.otterlampe b{display:block;color:var(--leise);margin-bottom:5px}
+.otterlampe.an b{color:#ff998b}
+.otterlampe>span>span{display:block;color:var(--text);font-size:.94rem}
+.otterlampe:hover,.betriebspaar a:hover{text-decoration:underline}
+#not-halt{grid-area:stopp;background:none;padding:0;border:0;margin:0;text-align:center;align-self:center}
+#not-halt form{display:grid;justify-items:center;gap:5px;margin:0}
+#not-halt button{display:grid;gap:7px;place-items:center;letter-spacing:.08em;font-weight:800;font-size:.85rem;background:none;color:#fff4d6;padding:0;border:0;box-shadow:none}
+#not-halt button span{display:block;width:72px;height:72px;border:8px solid #ffca36;border-radius:50%;background:radial-gradient(ellipse at 43% 21%,#ff8970,#dd241c 39%,#ac100c 68%,#5e0906 86%);box-shadow:0 3px #9a6d14,0 5px 5px #000a,inset 0 0 0 2px #621a10,inset 0 -5px 4px #5007}
+#not-halt button:active span{transform:translateY(2px)}
+#not-halt small{font-size:.76rem;line-height:1.2;color:var(--leise)}
+#not-halt output:not(:empty){font-weight:700;color:#ffc59e}
+#mehr{margin:0 0 8px;background:var(--schliff),var(--platte);border:1px solid #565759;border-radius:3px}
+#mehr>summary{text-align:center;line-height:24px;list-style-position:inside;color:var(--text)}
+#mehr>summary::after,#mehr>summary::before{content:"";display:inline-block;width:12%;height:10px;border-block:1px solid #777;background:linear-gradient(#777,#373737,#111);margin:0 12px}
+#mehr[open]{padding:0 16px 16px}
+#mehr .innen{display:flex;flex-wrap:wrap;align-items:center;gap:16px}
+.innen>[data-teil]{flex:1 1 36rem}
+.gatewaypaar{grid-template-columns:var(--raster);margin:8px 0}
+.gatewaypaar>div{padding:12px}
+.gatewaypaar p{margin-block:4px}
+.kopffigur{position:relative}
+.nav-seiten{background:#121314;padding:5px;border:1px solid #444;border-radius:4px;gap:4px}
+.nav-seiten a{display:grid;flex:1 1 auto;text-align:center;place-items:center;min-height:44px;border-radius:3px;border:1px solid #555;color:var(--text);background:var(--schliff),linear-gradient(#454648,#2a2b2c);box-shadow:0 2px 2px #000a;text-decoration:none}
+.nav-seiten a[aria-current=page]{box-shadow:inset 0 3px 6px #000a,inset 0 -3px var(--offen);background:#222324;transform:translateY(1px);color:#ffd08c}
+.nav-seiten a:hover{color:white;border-color:#ffc071}
+@media(max-width:1147px){.kopfrahmen{grid-template-columns:1fr 1fr 108px;grid-template-areas:"marke wahl stopp" "werte werte werte"}}
+@container(max-width:1099px){.kopfrahmen{grid-template-columns:1fr 1fr 108px;grid-template-areas:"marke wahl stopp" "werte werte werte"}}
+@media(max-width:740px){
+ main{padding:8px}
+ .kopfrahmen{padding:24px 16px;gap:12px;grid-template-columns:minmax(0,1fr) 80px;grid-template-areas:"wahl stopp" "werte werte" "marke marke"}
+ .frontwerte{grid-template-columns:1fr;gap:8px}
+ .nav-kopf{align-items:center}
+ .nav-kopf .nav-status{margin:0}
+ .kopfrahmen .profilwahl{font-size:.73rem;letter-spacing:0;max-width:100%}
+ .profilkonto{overflow-wrap:anywhere}
+ .nav-seiten a{font-size:.74rem;letter-spacing:.02em}
+ .betriebspaar{grid-template-columns:1fr 1fr;gap:8px}
+ .betriebspaar a+a{border:0}
+ #not-halt small{display:none}
+}
+@media(max-width:360px){.kopfrahmen{padding:24px 8px}.kopfrahmen .profilwahl{grid-template-columns:1fr}.profilwahl::after,.kopfrahmen .profilwahl a::after{display:none}.kopfrahmen .profilwahl>*{padding:2px 0}.betriebspaar{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:no-preference){
+ .kopffiguren:is([data-denkt=dachs],[data-denkt=beide]) .dachs svg,.kopffiguren:is([data-denkt=maus],[data-denkt=beide]) .maus svg,.kopffiguren[data-otter=dran] .otter-pfote{animation:aufmerken .35s ease-out 2}
+ @keyframes aufmerken{50%{transform:translateY(-3px) rotate(-6deg)}}
+}
+/* Jede Gruppe nutzt ihre eigene freie Breite. */
+[data-teil='/teil/live'],.gatewaypaar,.neuro-uebersicht,.aufgabengruppe,.handelskarten,.arbeitsfelder,.ki-dialog{display:grid;grid-template-columns:var(--raster);align-items:start;gap:16px}
+[data-teil='/teil/live']>*{grid-column:1/-1;margin-block:0}
+[data-teil='/teil/live']>:is(#taetigkeit,#betrieb,#vorbereitung,#grenzen,#ki-ausblick,.kurzkarte){grid-column:auto}
+[data-teil='/teil/live']{margin-block:16px}
+[data-teil='/teil/live'] #zeitstrahl{order:1}
+main :is(p,li,dd){max-inline-size:72ch}
+main :is(.zeitstrahl li,.statuspanel li,.breit p,pre){max-inline-size:none}
+main :is(.aufgabe,.budget-karte,.ki-lauf,section,dialog){overflow-wrap:anywhere}
+dialog{max-width:min(94vw,70rem)}
+main form[data-aenderungen]{display:flex;flex-wrap:wrap;align-items:end;gap:12px 16px}
+main form[data-aenderungen]>:is(h2,h3,div,p,table,fieldset,details){flex-basis:100%}
+main label{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
+main :is(.breit,.ki-lauf,.aufgabe,.budget-karte){overflow-x:auto}
+main table{font-variant-numeric:tabular-nums}
+main th{position:sticky;top:0;background:var(--flaeche);z-index:1}
+main :is(td.z,th.z,[data-wert]){text-align:right}
+main .aufgabe{padding:8px 12px;background:#0002;border:1px solid var(--linie);border-radius:4px}
+main .ki-lauf{container-type:inline-size}
+@container(max-width:26rem){form[data-aenderungen] label{flex-direction:column;align-items:start}}
+@media(max-width:700px){main form[data-aenderungen] label{flex-direction:column;align-items:start}main table{display:block;max-width:100%;overflow-x:auto}}
+
+.gespraechsraster{display:flex;align-items:start;gap:16px;flex-wrap:wrap}
+.gespraechsraster aside{display:flex;flex-flow:column;flex:1 1 14rem;max-height:60vh;overflow:auto}
+.gespraechsraster aside a{padding:10px 4px;min-height:44px}
+.gespraechsraster>div{flex:4 1 36rem}
+@container(min-width:53rem){.ki-frage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.ki-frage>*{grid-column:1}.ki-frage>.ki-antwort{grid-column:2;grid-row:auto}.ki-frage>.ki-antwort:first-of-type{grid-row:1/span 2}}
+[data-ki-einstellungen] td select:not([hidden]),[data-ki-einstellungen] td small{display:block;margin:4px 0}
+[data-ki-einstellungen] td select[hidden]{display:none}

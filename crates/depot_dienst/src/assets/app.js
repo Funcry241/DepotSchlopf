@@ -73,6 +73,43 @@
   window.addEventListener("beforeunload", function (e) {
     if (!gehtWeg && offen()) { e.preventDefault(); e.returnValue = ""; }
   });
+  // Die geprüfte Kombination bleibt das einzige übertragene Feld.
+  document.querySelectorAll("form[data-ki-einstellungen] select[name$='-modell']").forEach(function (wahl) {
+    var gruppen = Array.from(wahl.querySelectorAll("optgroup"));
+    var modell = document.createElement("select"), tiefe = document.createElement("select");
+    var info = document.createElement("small");
+    var name = wahl.getAttribute("aria-label").split(" ")[0];
+    modell.setAttribute("aria-label",name+" Modell");
+    tiefe.setAttribute("aria-label",name+" Denktiefe");
+    gruppen.forEach(function (gruppe, i) {
+      var aktiv = gruppe.contains(wahl.selectedOptions[0]);
+      modell.add(new Option(gruppe.label, String(i), aktiv, aktiv));
+    });
+    function stufen() {
+      var gruppe = gruppen[modell.selectedIndex];
+      var alt = tiefe.value || wahl.value.split(":")[1];
+      tiefe.replaceChildren();
+      Array.from(gruppe.children).forEach(function (o) {
+        var wert = o.value.split(":")[1];
+        tiefe.add(new Option(o.textContent.split(" · ").pop(),wert,o.defaultSelected,wert===alt));
+      });
+      if (tiefe.value !== alt) { tiefe.add(new Option("Denktiefe wählen","",false,true),0); tiefe.value=""; }
+      tiefe.required=true;
+      info.textContent = "Je Standardaufruf höchstens "+gruppe.dataset.grenze;
+    }
+    function uebernehmen() {
+      var option = Array.from(gruppen[modell.selectedIndex].children).find(function (o) {
+        return o.value.split(":")[1] === tiefe.value;
+      });
+      wahl.value = option ? option.value : "";
+      wahl.dispatchEvent(new Event("input",{bubbles:true}));
+    }
+    modell.addEventListener("change",function () { stufen(); uebernehmen(); });
+    tiefe.addEventListener("change",uebernehmen);
+    stufen();
+    wahl.hidden=true;
+    wahl.after(modell,tiefe,info);
+  });
   formulare().forEach(zeige);
   // Delegiert, da Live auch laufende Protokolle regelmäßig ersetzt.
   document.addEventListener("click", async function (e) {
@@ -152,9 +189,41 @@
     knopf.disabled = false;
     textSetzen(status, fehler);
   }
+  async function nothalt(form) {
+    var ausgabe = form.querySelector("output");
+    var knopf = form.querySelector("button");
+    if (knopf.disabled) { return; }
+    knopf.disabled = true;
+    ausgabe.textContent = "Halt unbestätigt";
+    var a = new AbortController();
+    var frist = setTimeout(function () { a.abort(); }, 6000);
+    try {
+      var r = await fetch("/not-halt", {method:"POST", credentials:"same-origin", mode:"same-origin", redirect:"manual",
+        body:new URLSearchParams(new FormData(form)), signal:a.signal});
+      if (!(r.type === "opaqueredirect" || r.ok)) { return; }
+      var t = await lade("/teil/not-halt");
+      if (kennung(t) === start && t.includes('data-nothalt="gesetzt"')) {
+        ausgabe.textContent = "Halt bestätigt. Bereits gesendete Aufträge bleiben im Abgleich.";
+        standFolge += 1;
+      }
+    } catch (_) { /* Keine Bestätigung ohne Rückmeldung. */ }
+    finally { clearTimeout(frist); knopf.disabled = false; }
+  }
   // Doppelklicks: Ein abgesendetes Formular sperrt seinen Knopf. Der Dienst lehnt doppelte
   // Aufträge ohnehin ab; so sieht man sofort, dass der Klick angekommen ist.
   document.addEventListener("submit", function (e) {
+    if (e.target.dataset.fenster !== undefined) {
+      e.preventDefault();
+      var ausgabe = e.target.querySelector("output");
+      var anfrage = new URLSearchParams(new FormData(e.target));
+      anfrage.set("bereich",e.submitter.value);
+      ausgabe.textContent = "Zuordnung wird geprüft …";
+      fetch("/ib-gateway/fenster",{method:"POST",body:anfrage,redirect:"error",mode:"same-origin"})
+        .then(function(r){ausgabe.textContent = r.ok ? "Fenster gefunden." : "Fenster nicht eindeutig zuordenbar. Prüfe das angemeldete Konto.";})
+        .catch(function(){ausgabe.textContent = "Fenster nicht bestätigt.";});
+      return;
+    }
+    if (e.target.dataset.pilz !== undefined) { e.preventDefault(); void nothalt(e.target); return; }
     if (e.target.dataset.kiBudget !== undefined || e.target.dataset.jahresrahmenForm !== undefined) { return; }
     if (andererStart) { e.preventDefault(); return; }
     if (e.target.dataset.estrImport !== undefined) {
@@ -199,7 +268,7 @@
   }
   function kopfaussagen() {
     var ziel = document.getElementById("kopffiguren");
-    var daten = document.querySelector('#betriebsleiste [data-figuren]');
+    var daten = document.querySelector('#mehr [data-figuren], #betriebsleiste [data-figuren]');
     if (!ziel || !daten) { return; }
     var blind = document.querySelector("[data-blindentscheidung]");
     var denkt = daten.getAttribute("data-denkt");
@@ -241,7 +310,7 @@
     anfragen.add(steuerung);
     var frist = setTimeout(function () { steuerung.abort(); }, 5000);
     try {
-      var r = await fetch(url, { cache: "no-store", credentials: "same-origin", signal: steuerung.signal });
+      var r = await fetch(url, { cache: "no-store", headers:{"X-Anzeigetakt":"1"}, credentials: "same-origin", signal: steuerung.signal });
       if (!r.ok) { throw new Error(String(r.status)); }
       return await r.text();
     } finally {
@@ -277,6 +346,8 @@
   var standFolge = 0;
   function unsicher(istEs) {
     if (!mitTakt) { return; }
+    var halt = document.querySelector("[data-pilz] output");
+    if (istEs && halt?.textContent?.startsWith("Halt bestätigt")) { halt.textContent = "Halt unbestätigt"; }
     document.body.toggleAttribute("data-ungeklaert", istEs);
     if (istEs) { standFolge += 1; }
   }
@@ -399,10 +470,11 @@
     var statuspanel = url.split("?")[0] === "/teil/statuspanel";
     var aufgabenzahl = url === "/teil/aufgabenzahl";
     var aufgaben = url === "/teil/aufgaben";
-    var zuletzt = null;
+    var zuletzt = mitTakt ? ziel.innerHTML : null;
     var geldstand = null;
     var letzteVersion = null;
     return async function hole(v) {
+      if (mitTakt && (statuspanel || url === "/teil/klappe") && !mehr?.open) { return true; }
       var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
       var version = v ? generation + "/" + standFolge + "/" + v[index] : null;
       if (version && letzteVersion === version) { return true; }
@@ -462,7 +534,7 @@
               }
             });
           }
-          if (url.split("?")[0] === "/teil/kopf") { kopfaussagen(); }
+          if (url.split("?")[0] === "/teil/kopf" || url === "/teil/klappe") { kopfaussagen(); }
           zuletzt = t;
           ziel.querySelectorAll("details[id]").forEach(function (d) {
             var vorher = protokolle.get(d.id);
@@ -487,6 +559,24 @@
       finally { if (!mitTakt && g === generation) { planeAbruf(hole, aufgabenzahl ? 10000 : (fehler || aufgaben ? 5000 : 2000)); } }
     };
   });
+  var mehr = mitTakt && document.querySelector("details#mehr");
+  if (mehr && mehr.tagName === "DETAILS") {
+    try { mehr.open = localStorage.getItem("bedienklappe") === "auf"; } catch (_) {}
+    mehr.addEventListener("toggle", function () {
+      try { localStorage.setItem("bedienklappe", mehr.open ? "auf" : "zu"); } catch (_) {}
+      if (mehr.open && !pausiert && !neuladen) { pause(); fortsetzen(); }
+    });
+    function aufklappen() {
+      var id = window.location.hash?.slice(1);
+      var ziel = id && document.getElementById(id);
+      if (!ziel) { return; }
+      for (var el = ziel; el; el = el.parentElement) { if (el.tagName === "DETAILS") { el.open = true; } }
+      if (id === "bereichshalt") { document.querySelector("#einzelhalt")?.setAttribute("open",""); }
+      ziel.scrollIntoView({block:"nearest"});
+    }
+    window.addEventListener("hashchange", aufklappen);
+    aufklappen();
+  }
   function starte() {
     planeAbruf(verbindung, 0);
     if (!mitTakt) { teile.forEach(function (f) { planeAbruf(f, 2000); }); }

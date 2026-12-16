@@ -40,7 +40,7 @@ fn profilkopf_zeigt_das_starteigene_papierprofil_auf_papierseiten() -> Result<()
         );
         assert!(profilkopf.contains("IBKR-Papierkonto · ••••1234"), "{pfad}");
         assert!(!profilkopf.contains(konto), "{pfad}");
-        assert!(profilkopf.contains("/papier/#bereichshalt"), "{pfad}");
+        assert!(html.contains("action=\"/not-halt\""), "{pfad}");
     }
 
     let depot = get(&d, "/papier/depot", zeit);
@@ -126,7 +126,8 @@ fn gemeinsame_seiten_waehlen_kein_konto_und_trennen_die_kontobereiche() -> Resul
         assert!(echt.contains("data-betriebsprofil=\"echtgeld\""), "{pfad}");
         assert!(echt.contains("U…6789"), "{pfad}");
         assert!(!echt.contains(echtkonto) && !echt.contains("••••1234"));
-        assert!(!echt.contains("<form"), "{pfad}");
+        assert_eq!(echt.matches("<form").count(), 1, "{pfad}");
+        assert!(echt.contains("action=\"/not-halt\""));
         assert!(
             papier.contains(&format!("{echt_link}>Echtgeld</a>")),
             "{pfad}"
@@ -265,7 +266,8 @@ fn profilwechsel_aendert_nur_die_ansicht() -> Result<(), String> {
     assert!(echt.contains("<h1>Echtgeld nicht eingerichtet</h1>"));
     assert!(!echt.contains("••••1234"));
     assert!(!echt.contains("profilkonto\""));
-    assert!(!echt.contains("<form"));
+    assert_eq!(echt.matches("<form").count(), 1);
+    assert!(echt.contains("action=\"/not-halt\""));
     assert_eq!(echt.matches("<script src=\"/app.js\"></script>").count(), 1);
     assert!(!echt.contains("data-teil=\"/teil/kopf"));
     assert!(!echt.to_ascii_lowercase().contains("set-cookie:"));
@@ -1237,7 +1239,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "e0d79fd3a8351cb5f5e02c832700642aa5daaa11fb8efd5f772f00325a92e5e2"
+        "efeea71baef5df263694f2ae7425a9e28f7c4f8a5dc08786d9a2318bc8393fc4"
     );
     Ok(())
 }
