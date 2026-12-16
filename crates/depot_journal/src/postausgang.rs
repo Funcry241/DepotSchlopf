@@ -68,16 +68,22 @@ impl Schutzgrund {
 }
 
 #[derive(Clone, Copy)]
-enum Nachricht {
+enum Nachricht<'a> {
     Abend(Abendstand),
+    Teilfuellung {
+        kauf: u64,
+        isin: &'a depot_kern::Isin,
+        stueck: u64,
+    },
     GatewayAnmeldung,
     SchutzUngewiss(Schutzgrund),
     Stau,
 }
 
-impl Nachricht {
+impl Nachricht<'_> {
     fn art(self) -> &'static str {
         match self {
+            Self::Teilfuellung { .. } => "teilfuellung",
             Self::Abend(_) => "abendbericht",
             Self::GatewayAnmeldung => "gateway-anmeldung",
             Self::SchutzUngewiss(_) => "schutz-ungewiss",
@@ -88,6 +94,13 @@ impl Nachricht {
     fn json(self, bereich: Meldebereich, tag: Datum) -> String {
         // Keine Freitexte, Adressen, Konten, Geldbeträge oder Broker-Rohdaten übernehmen.
         let (titel, text, prioritaet) = match self {
+            Self::Teilfuellung { isin, stueck, .. } => (
+                "Schutz ungewiss",
+                format!(
+                    "Halt. Schutz für {stueck} Stück {isin} prüfen. Im Papierkonto die offenen Aufträge und den Stopp kontrollieren."
+                ),
+                "hoch",
+            ),
             Self::Abend(Abendstand::Abgeglichen { kaeufe, verkaeufe }) => {
                 let kauf = if kaeufe == 1 { "Kauf" } else { "Käufe" };
                 let verkauf = if verkaeufe == 1 {
@@ -168,6 +181,21 @@ pub fn gateway_anmeldung(stammdaten: &Path, bereich: Meldebereich, tag: Datum) -
     uebergebe(stammdaten, bereich, tag, Nachricht::GatewayAnmeldung)
 }
 
+pub(crate) fn teilfuellung(
+    stamm: &Path,
+    tag: Datum,
+    kauf: u64,
+    isin: &depot_kern::Isin,
+    stueck: u64,
+) -> io::Result<()> {
+    uebergebe(
+        stamm,
+        Meldebereich::Papier,
+        tag,
+        Nachricht::Teilfuellung { kauf, isin, stueck },
+    )
+}
+
 fn sicher(pfad: &Path) -> io::Result<()> {
     kein_link_im_pfad(pfad).map_err(|_| io::Error::other("Unsicherer Postausgangspfad"))
 }
@@ -203,7 +231,7 @@ fn uebergebe(
     stamm: &Path,
     bereich: Meldebereich,
     tag: Datum,
-    nachricht: Nachricht,
+    nachricht: Nachricht<'_>,
 ) -> io::Result<()> {
     let daten = bereich.daten(stamm);
     // Ein Produzent darf keinen neuen Datenbereich einrichten.
@@ -228,7 +256,12 @@ fn uebergebe(
         .open(sperrpfad)?;
     // Nur Produzenten sperren. Auf den Sender wartet der Abgleich nie.
     sperre.lock()?;
-    let name = format!("{tag}_{}.json", nachricht.art());
+    let name = match nachricht {
+        Nachricht::Teilfuellung { kauf, stueck, .. } => {
+            format!("{tag}_teilfuellung_{kauf}_{stueck}.json")
+        }
+        _ => format!("{tag}_{}.json", nachricht.art()),
+    };
     let ziel = ordner.join(&name);
     // Erst offen, dann gesendet: Ein dazwischen verschobener Brief bleibt auffindbar.
     if vorhanden(&ziel)? || vorhanden(&gesendet.join(&name))? {

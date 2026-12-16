@@ -271,7 +271,7 @@ pub fn lauf(
     if !neu {
         // Wiederanlauf: zuerst der Abgleich (Kap. 11). Er belegt, was aus offenen Auftraegen
         // geworden ist, und sendet nichts.
-        pruefe_stoerung(&*konto)?;
+        pruefe_stoerung(j, &*konto)?;
         let abweichungen = j.gleiche_ab(&*konto).map_err(journal)?;
         if !abweichungen.is_empty() {
             return Err(halt(format!(
@@ -342,11 +342,14 @@ pub fn lauf(
 
 /// Halt bei einer Stoerung des Kontos, ohne weiteren Eintrag im Journal (K23-01). Was das
 /// Journal bis dahin hat, klaert der naechste Lauf ueber den Abgleich.
-pub(crate) fn pruefe_stoerung(konto: &dyn Broker) -> Result<(), LaufFehler> {
+pub(crate) fn pruefe_stoerung(j: &mut Journal, konto: &dyn Broker) -> Result<(), LaufFehler> {
     match konto.stoerung() {
-        Some(s) => Err(halt(format!(
-            "Konto gestört: {s}. Halt; nichts wird mehr bestätigt"
-        ))),
+        Some(s) => {
+            j.melde_schutzabbruch().map_err(journal)?;
+            Err(halt(format!(
+                "Konto gestört: {s}. Halt. Keine weitere Bestätigung."
+            )))
+        }
         None => Ok(()),
     }
 }
@@ -357,7 +360,7 @@ pub(crate) fn gleiche_papierkonto_ab(
     konto: &dyn Broker,
     modellreserve: Modellreserve,
 ) -> Result<Vec<Abweichung>, LaufFehler> {
-    pruefe_stoerung(konto)?;
+    pruefe_stoerung(j, konto)?;
     let abrechnungstag = j.stand().abrechnungstag().unwrap_or(tag);
     let offene_auftraege: Vec<_> = if modellreserve == Modellreserve::Belegen {
         j.stand()
@@ -578,7 +581,7 @@ pub(crate) fn ein_tag(
     jr.beginne_abrechnung(tag.datum).map_err(journal)?;
     kontowaechter(jr, z, &*beteiligte.konto)?;
     beteiligte.konto.rechne_ab(tag.datum);
-    pruefe_stoerung(&*beteiligte.konto)?;
+    pruefe_stoerung(jr, &*beteiligte.konto)?;
     if z.uhr.is_some()
         && (pruefe_papier_verlustsperre(jr, z, hoch, fehler.is_empty())?
             || jr.stand().notbremse_aktiv())
@@ -2644,7 +2647,7 @@ fn sende_auftrag(
         None => konto.sende(a),
     };
     // Ist das Konto nicht gesichert, bestaetigt das Journal nichts mehr davon (K23-01).
-    pruefe_stoerung(&*konto)?;
+    pruefe_stoerung(j, &*konto)?;
     Ok(antwort)
 }
 
