@@ -612,16 +612,16 @@ enum Schutzfall {
 impl Schutzfall {
     fn preis(self) -> Preis {
         Preis::aus_fein(match self {
-            Self::GleichesLimit => 92_100_000,
-            Self::NaechsterCent => 92_110_000,
+            Self::GleichesLimit => 93_999_000,
+            Self::NaechsterCent => 94_001_000,
             _ => 93_005_000,
         })
     }
 
     fn erwartet(self) -> Cent {
         match self {
-            Self::Frisch | Self::GleichesLimit => Cent(9_118),
-            Self::NaechsterCent => Cent(9_119),
+            Self::Frisch | Self::GleichesLimit => Cent(9_306),
+            Self::NaechsterCent => Cent(9_307),
             _ => Cent(9_208),
         }
     }

@@ -105,7 +105,9 @@ pub(super) fn ungewiss(
     let text = j
         .schutz_ungewiss(Meldebereich::Papier, z.tag.datum, alt)
         .map_err(journal)?;
-    if let Ok(Some(zeit)) = versandzeit(z) {
+    if alt.beleg().schutzgrenzen_passen()
+        && let Ok(Some(zeit)) = versandzeit(z)
+    {
         depot_journal::schutzkurs::vormerken(j, z.tag.datum, &alt.auftrag().isin, zeit)
             .map_err(journal)?;
     }

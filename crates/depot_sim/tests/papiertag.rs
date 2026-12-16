@@ -3721,13 +3721,12 @@ fn morgens_loest_der_schutzstopp_ohne_zweitmeinung_aus() -> Result<(), String> {
     stoppprobe().map(|_| ())
 }
 
-/// Schutz-Stopp mit dem hoechsten erlaubten Limitabstand (#311 H2a): Schluss 218,60 €,
-/// Limit 218,60 × 0,97 = 212,042 €, zur sicheren Seite aufgerundet 212,05 €.
+/// 218,60 € × 0,99 = 216,414 €. Der Mindestpreis wird aufgerundet.
 #[test]
-fn stopp_verkauf_mit_hoechstabstand() -> Result<(), String> {
+fn stopp_verkauf_mit_einem_prozent() -> Result<(), String> {
     let p = stoppprobe()?;
     let order = some(p.j.stand().auftrag(p.nr), "Order")?;
-    assert_eq!(order.beleg.limit, Cent(21_205));
+    assert_eq!(order.beleg.limit, Cent(21_642));
     Ok(())
 }
 
@@ -3752,12 +3751,23 @@ fn stopp_donnerstag(p: &mut Stoppprobe, schluss_mittwoch: i64) -> Result<(), Str
     Ok(())
 }
 
-/// −2,5 % am Folgetag: Mit 1 % Abstand (Limit 216,42 €) waere die Order verfallen, mit 3 %
-/// fuellt sie zum Schluss 213,14 €.
+/// Bei −2,5 % bleibt der Bestand erhalten. Das alte Limit wird nicht nachträglich gesenkt.
 #[test]
-fn stopp_fuellt_bei_minus_2_5() -> Result<(), String> {
+fn stopp_verfaellt_bei_minus_2_5() -> Result<(), String> {
     let mut p = stoppprobe()?;
     stopp_donnerstag(&mut p, 21_314)?;
+    let order = some(p.j.stand().auftrag(p.nr), "Order")?;
+    assert_eq!(order.zustand, depot_journal::AuftragsZustand::Verfallen);
+    assert_eq!(order.beleg.limit, Cent(21_642));
+    let topf = some(p.j.stand().toepfe().get(&TopfId::A), "Topf")?;
+    assert_eq!(topf.stueck(&p.isin), p.gehalten);
+    Ok(())
+}
+
+#[test]
+fn stopp_fuellt_innerhalb_des_korridors() -> Result<(), String> {
+    let mut p = stoppprobe()?;
+    stopp_donnerstag(&mut p, 21_750)?;
     let order = some(p.j.stand().auftrag(p.nr), "Order")?;
     assert_eq!(order.zustand, depot_journal::AuftragsZustand::Gefuellt);
     let topf = some(p.j.stand().toepfe().get(&TopfId::A), "Topf")?;
@@ -3767,8 +3777,7 @@ fn stopp_fuellt_bei_minus_2_5() -> Result<(), String> {
 }
 
 /// −4 % am Folgetag: Die Order verfaellt, der Schluss liegt weiter unter dem Stopp. Am
-/// naechsten Morgen entsteht eine neue Stopp-Order mit 3 % auf 209,86 €: 203,5642 €,
-/// aufgerundet 203,57 €.
+/// nächsten Morgen ergibt 209,86 € × 0,99 aufgerundet 207,77 €.
 #[test]
 fn stopp_wiederholt_nach_verfall() -> Result<(), String> {
     use depot_regelwerk::Anlass;
@@ -3785,7 +3794,7 @@ fn stopp_wiederholt_nach_verfall() -> Result<(), String> {
     )?;
     assert_ne!(neu.beleg.nr, p.nr);
     assert_eq!(neu.beleg.stueck, p.gehalten);
-    assert_eq!(neu.beleg.limit, Cent(20_357));
+    assert_eq!(neu.beleg.limit, Cent(20_777));
     Ok(())
 }
 

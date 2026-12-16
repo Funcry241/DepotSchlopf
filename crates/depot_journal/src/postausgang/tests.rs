@@ -147,3 +147,20 @@ fn bei_stau_bleiben_hoechstens_zweihundert_briefdateien_und_ein_hinweis() -> io:
     assert!(ordner.join("2026-12-07_abendbericht.json").is_file());
     fs::remove_dir_all(daten)
 }
+
+#[test]
+fn schutzhalt_bei_abweichenden_grenzen_meldet_den_richtigen_grund() -> io::Result<()> {
+    let mut beleg = depot_regelwerk::RegelBeleg {
+        anlass: depot_regelwerk::Anlass::FristOhneBegruendung,
+        grenzen_abdruck: "fremder Abdruck".into(),
+    };
+    for bereich in [Meldebereich::Papier, Meldebereich::Echt] {
+        let text = Nachricht::SchutzUngewiss(Schutzgrund::fuer(&beleg)).json(bereich, datum()?);
+        assert!(text.contains("Handelsgrenzen") && text.contains("offenen Aufträge"));
+        assert!(text.contains("hoch") && text.contains(bereich.name()));
+        assert!(!text.contains("Kurs") && !text.contains("fremder Abdruck"));
+    }
+    beleg.grenzen_abdruck = depot_kern::Grenzen::standard().fingerabdruck();
+    assert!(Schutzgrund::fuer(&beleg).hinweis().contains("Kurs"));
+    Ok(())
+}

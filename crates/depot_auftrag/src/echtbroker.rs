@@ -366,6 +366,9 @@ pub fn lauf(
     }) {
         Ok(Ausgang::Abgeglichen(z)) if !z.offen() => Ok("EUNL-Auftrag abgeglichen."),
         Ok(_) | Err(Fehler::Unklar(_)) => Err(OFFEN),
+        Err(Fehler::SchutzgrenzenAbweichend) => Err(
+            "Echtgeld angehalten. Die genehmigten Handelsgrenzen weichen ab. In DepotSchlopf die Grenzen und offenen Aufträge prüfen.",
+        ),
         Err(Fehler::SchutzUngewiss) => Err(
             "Echtgeld angehalten. Schutz ungewiss. Kurs und offene Aufträge im Echtgeld-Gateway prüfen.",
         ),

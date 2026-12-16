@@ -133,7 +133,7 @@ cargo test --locked --offline -p depot_journal --test ki befund_1_k0
 | 2·W1 | Steuer-, Preis- und Brokerangaben nicht freigegeben | Kap. 13, 15: vor dem Start mit Primärquellen und tatsächlichem Konto prüfen | entfällt (Prüfung vor Stufe 8) | vor Stufe 8 | berücksichtigt | offen |
 | 2·W2 | Papierbefund ist kein Renditebeweis | R16, Kap. 19 Stufe 8 | entfällt | laufend | berücksichtigt | offen |
 | 2·W3 | Geheimnisse in erlaubten Dateien | R28 Inhaltsprüfung | Geheimnismuster in verfolgter Datei bricht den Export ab | Stufe 2 | berücksichtigt | offen, Test grün (Gate und Export) |
-| 2·W4 | Kursalter je Schutzfunktion | Kap. 18 Höchstalter | Nach Fristablauf frischen Kurs belegen und das Verkaufslimit neu berechnen. Ohne Beleg Bereichshalt, Warnung und kein Versand. Gegenproben `befund_2_w4_*` in Papierlauf und Echtversand mit Testbroker. | Stufe 4 | berücksichtigt | offen, Test grün, unabhängige Prüfung ausstehend |
+| 2·W4 | Kursalter je Schutzfunktion | Kap. 18 Höchstalter | Nach Fristablauf frischen Kurs belegen und das Verkaufslimit neu berechnen. Ohne Beleg Bereichshalt, Warnung und kein Versand. Gegenproben `befund_2_w4_*` in Papierlauf und Echtversand mit Testbroker. | Stufe 4 | berücksichtigt | [geschlossen](#nachweis-2w4) |
 
 ## Prüfung 3 – Stand 254e484 (4 Restpunkte)
 
@@ -198,6 +198,10 @@ Maus hat beide Teiländerungen inhaltlich abgenommen. Die Kriterien 8·K01 und 8
 | 8·W5 | Alle Ereignisse wirken, auch Wetter, Stürme und Klima; jede Quelle gleich behandelt | R39, Kap. 6 Ereignisregister mit fünf Arten (Termine, Vorhersagen, Unternehmensentscheidungen, spontane Ereignisse, langsame Entwicklungen), gemeinsames Format mit Zeitbezug, Verlässlichkeit und Kosten der Quelle; Vorhersagen als Termine; Auswahl nach Relevanz für das Universum | Ereignis ohne Weg in das Universum eines Bereichs bekommt keine Punkte und erscheint nicht im Lagebild; 25 relevante Ereignisse: 20 im Lagebild, 5 nur gezählt; Vorhersage mit Zeitfenster im Horizont löst den Höchstanteil vor Terminen aus; Kauf mit Wahrscheinlichkeit einer Vorhersage als einzigem Beleg wird verworfen; abgeschaltete Quellenart liefert nichts | Stufe 4 und 5 | berücksichtigt | offen |
 | 8·W6 | Was Firmen tun und wie sie entscheiden, beeinflusst die Kurse | Kap. 6 Unternehmensentscheidungen als gleichrangige Quellenart (Investitionen, Übernahmen, Personalwechsel, Ad-hoc-Mitteilungen, Insidergeschäfte); Pflichtveröffentlichung des Unternehmens gilt als „bestätigt“; Wirkungskette erste Ordnung Unternehmen, zweite Ordnung Zulieferer und Branche | Insiderkauf ohne bestätigte Beobachtung trägt keinen Kauf; Meldung nur aus einer Nachrichtenquelle steht als „angekündigt“ | Stufe 4 und 5 | berücksichtigt | offen |
 | 8·W7 | Das Gesamtverständnis entscheidet, was gut oder schlecht zu investieren ist, kurz- wie langfristig | R42, Kap. 6 ein gemeinsames Weltbild aus Register, Journal, Wirkungskarte und Zusammenhängen; Lageeinschätzung der Monatsprüfung nur mit Kennungen und nur als Hinweis | Lageeinschätzung mit einer Aussage ohne Kennung wird verworfen; beide Bereiche erhalten dieselbe Lageeinschätzung; ein Kauf, der nur die Lageeinschätzung als Beleg nennt, wird verworfen | Stufe 4 und 5 | berücksichtigt | offen |
+
+## Nachweis 2·W4
+
+Die Gegenproben in [#599](https://github.com/Funcry241/DepotSchlopf/pull/599) prüfen das Kursalter vor und nach der Reservierung sowie den Wiederanlauf ohne Doppelversand. Dachs hat den Stand `354d645` [unabhängig geprüft](https://github.com/Funcry241/DepotSchlopf/pull/599#pullrequestreview-6378595517). Linux und Windows waren grün. Die Vereinheitlichung des Limitabstands für Stopp und Frist folgt getrennt.
 
 ## Nachweis 2·A05
 
