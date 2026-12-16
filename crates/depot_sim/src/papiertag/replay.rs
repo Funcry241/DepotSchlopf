@@ -65,7 +65,7 @@ pub fn kennung(n: &NachrichtBeleg) -> String {
 fn auswahl(mut liste: Vec<&NachrichtBeleg>, k: usize) -> Vec<&NachrichtBeleg> {
     let werte = depot_kern::liste::beobachtungsliste().unwrap_or_default();
     liste.sort_by_cached_key(|n| {
-        let bezug = crate::nachrichtenbezug::bezug(n.quelle(), n.text(), &werte);
+        let bezug = crate::nachrichtenbezug::bezug(n.text(), &werte);
         let echt = bezug.werte.iter().any(|w| {
             let id = w.isin.als_str();
             LANGFRIST.aktien_isins.contains(&id) || id == LANGFRIST.etf_isin

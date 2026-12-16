@@ -749,6 +749,50 @@ fn vorlauf_starter() -> Starter {
 }
 
 #[test]
+fn wartender_vorlauf_verfaellt_ohne_anbieteraufruf() -> Result<(), String> {
+    use depot_lage::gespraeche::{self, GEMINI_VORLAUF_VERFALLEN};
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    fs::write(gespraeche::gemini_pfad(&daten), "gratisprojekt=ja\n").map_err(|e| e.to_string())?;
+    let d = Arc::new(Dienst::neu(
+        wurzel,
+        TOKEN.into(),
+        vorlauf_starter(),
+        leeres_lagebild(),
+    ));
+    let zeit = donnerstag(7, 30)?;
+    let tag = some(zeit.frankfurt_tag(), "Handelstag")?;
+    {
+        let mut z = d.sperre();
+        z.zeitplan.an = true;
+        z.zeitplan.papier_danach = true;
+        z.boersen = Boerse::ALLE.to_vec();
+        z.erledigt.setze(Art::Termine, tag);
+    }
+    // Beide Märkte beenden den Abruf vor dem nächsten Arbeiterschritt.
+    for _ in 0..2 {
+        let (nr, kind) = some(d.schritt(zeit), "Kursabruf")?;
+        d.verfolge(nr, kind, || donnerstag(7, 30).ok());
+    }
+    let (nr, kind) = some(d.schritt(zeit), "Papiertag")?;
+    assert_eq!(
+        d.sperre().laufend.as_ref().map(|a| a.art),
+        Some(Art::Papier)
+    );
+    assert!(d.schritt(zeit).is_none());
+    assert!(d.schritt(zeit).is_none());
+    d.verfolge(nr, kind, || donnerstag(7, 31).ok());
+    let (zeilen, _) = gespraeche::lesen(&daten, tag).map_err(|e| e.to_string())?;
+    assert_eq!(zeilen.len(), 1);
+    let e = zeilen.first().ok_or("Verfall fehlt")?;
+    assert_eq!(e.ergebnis, "uebersprungen");
+    assert_eq!(e.fehler.as_deref(), Some(GEMINI_VORLAUF_VERFALLEN));
+    assert!(e.http.is_none() && e.frage.is_none() && e.buchung.is_none());
+    assert_eq!(gespraeche::gemini_aufrufe(&daten, tag), 0);
+    Ok(())
+}
+
+#[test]
 fn kurserfolg_ohne_nachrichtenbeleg_startet_keinen_vorlauf() -> Result<(), String> {
     let wurzel = ordner()?;
     fs::write(

@@ -35,7 +35,6 @@ pub mod ausfuehrung;
 pub mod belegrang;
 pub mod blindpruefung;
 pub mod einstand;
-pub mod firmenbezug;
 pub mod handelsergebnis;
 pub mod handelsvergleich;
 pub mod kandidatenschatten;

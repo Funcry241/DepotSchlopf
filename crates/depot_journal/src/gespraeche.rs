@@ -48,7 +48,37 @@ fn text(t: Option<&str>) -> String {
     t.map_or_else(|| "null".into(), zitiere)
 }
 
+pub const GEMINI_ZWECK: &str = "nachrichten-vorsortieren";
+pub const GEMINI_VORLAUF_VERFALLEN: &str =
+    "Gemini-Vorlauf verfallen. Das Zeitfenster vor der Papierberatung ist geschlossen.";
+pub const GEMINI_FOLGE_VERFALLEN: &str =
+    "Gemini-Folgeversuch verfallen. Nachrichtenstand geändert oder Papierlauf begonnen.";
+
 impl Gespraech {
+    /// Ohne tatsächlichen Versand bleibt dieser Eintrag eine ausgelassene Anfrage.
+    pub fn gemini_vorlauf(zeit: Zeitpunkt, lauf: &str) -> Self {
+        Self {
+            zeit,
+            lauf: lauf.into(),
+            wer: depot_kern::gemini::DIENST.into(),
+            rolle: "zusatz".into(),
+            modell: depot_kern::gemini::MODELL.into(),
+            zweck: GEMINI_ZWECK.into(),
+            ergebnis: "uebersprungen".into(),
+            http: None,
+            token_ein: None,
+            token_aus: None,
+            cache: None,
+            buchung: None,
+            schlopfmodell: None,
+            kosten_cent: None,
+            system: None,
+            frage: None,
+            antwort: None,
+            fehler: None,
+        }
+    }
+
     fn zeile(&self) -> String {
         format!(
             "{{\"v\":1,\"zeit\":{},\"lauf\":{},\"wer\":{},\"rolle\":{},\"modell\":{},\"zweck\":{},\"ergebnis\":{},\"http\":{},\"token_ein\":{},\"token_aus\":{},\"cache_geschrieben\":{},\"cache_gelesen\":{},\"buchung\":{},\"schlopfmodell\":{},\"kosten_cent\":{},\"system\":{},\"frage\":{},\"antwort\":{},\"fehler\":{}}}",

@@ -494,6 +494,9 @@ fn ki_laeufe(aus: &mut String, tag: Datum, stand: Option<&Stand>, eintraege: &[G
     }) {
         if e.wer == "gemini" && e.ergebnis == "uebersprungen" {
             gemini_uebersprungen = gemini_uebersprungen.saturating_add(1);
+            if let Some(grund) = gespraeche::gemini_uebersprungen(e) {
+                let _ = writeln!(aus, "- {} · {grund}", zeit_text(e.zeit));
+            }
         } else {
             laeufe.entry(e.lauf.as_str()).or_default().push(e);
         }

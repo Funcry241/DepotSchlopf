@@ -266,7 +266,7 @@ pub fn offene_thesen(
 
 /// Wertnennungen nach derselben Beobachtungsliste wie in der Schlagzeilenübersicht.
 pub fn nachricht_wertnennungen(text: &str, werte: &[depot_kern::liste::Wert]) -> Vec<Isin> {
-    crate::nachrichtenbezug::bezug("", text, werte)
+    crate::nachrichtenbezug::bezug(text, werte)
         .werte
         .into_iter()
         .map(|w| w.isin.clone())

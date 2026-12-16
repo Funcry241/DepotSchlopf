@@ -572,7 +572,7 @@ fn dividendenstichtag_sperrt_nur_betroffene_fenster() -> Test {
         TAGESSCHAU,
         abruf,
         abruf,
-        "NVIDIA veröffentlicht die Umsatzprognose",
+        "NVIDIA veröffentlicht neue Pläne",
     )?;
     kurs(&mut journal, EUNL, "2026-11-23", "100")?;
     kurs(&mut journal, NVDA, "2026-11-23", "100")?;

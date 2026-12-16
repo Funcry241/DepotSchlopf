@@ -1,4 +1,4 @@
-//! Gemeinsame Firmenzuordnung für die Schlagzeilen und ihre Gegenprobe.
+//! Ausschließlich die Gegenprobe im Analyseexport. Der Papierlauf liest diese Zuordnung nie.
 //! Die Auswertung nutzt ausschließlich den Originalbeleg, keine späteren Kursreaktionen.
 use depot_kern::{Isin, liste::Wert};
 use std::collections::{BTreeMap, BTreeSet};
@@ -193,7 +193,7 @@ fn satz(aus: &mut Zuordnung, quelle: &str, text: &str, werte: &[Wert]) {
 }
 
 /// Eine Meldung kann mehrere Firmen betreffen. Ein Namensrest darf keinen zweiten Treffer erzeugen.
-pub fn zuordnung(quelle: &str, text: &str, werte: &[Wert]) -> Zuordnung {
+pub(super) fn zuordnung(quelle: &str, text: &str, werte: &[Wert]) -> Zuordnung {
     // Hinter dem Trenner stehen Metadaten. Nur ein geprüfter Instrumentenpfad
     // darf dort einen Bezug begründen. Eigene Anzeigemarken sind keine Belege.
     let text = text.split(" [betrifft: ").next().unwrap_or(text);
@@ -223,17 +223,6 @@ pub fn zuordnung(quelle: &str, text: &str, werte: &[Wert]) -> Zuordnung {
     }
     aus.unklar.retain(|i| !aus.bestaetigt.contains_key(i));
     aus
-}
-
-/// Frühere Wortsuche ausschließlich für den Parallelvergleich auf demselben Beleg.
-pub fn bisher(text: &str, werte: &[Wert]) -> BTreeSet<Isin> {
-    let klein = text.to_lowercase();
-    let suche = crate::nachrichtenbezug::Wortsuche::neu(&klein);
-    werte
-        .iter()
-        .filter(|w| suche.wert(w))
-        .map(|w| w.isin.clone())
-        .collect()
 }
 
 #[cfg(test)]

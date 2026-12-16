@@ -510,7 +510,7 @@ impl Zustand {
             || !self.warteschlange.is_empty()
     }
 
-    fn naechster_auftrag(&mut self) -> Option<WartenderAuftrag> {
+    fn naechster_auftrag(&mut self, wurzel: &Path, jetzt: Zeitpunkt) -> Option<WartenderAuftrag> {
         if self.laufend.is_none()
             && let Some(i) = self.warteschlange.iter().position(|a| {
                 a.art != Art::Gemini
@@ -532,11 +532,24 @@ impl Zustand {
             .warteschlange
             .iter()
             .position(|a| a.art == Art::Gemini)?;
-        // Einen überholten Vorlauf nach Beginn des Papierlaufs nicht nachholen.
-        self.warteschlange.remove(i).filter(|a| {
-            !a.gemini_vorrang
-                || matches!(self.laufend.as_ref().map(|l| l.art), Some(Art::KurseVon(_)))
-        })
+        let a = self.warteschlange.remove(i)?;
+        if a.gemini_vorrang
+            && !matches!(self.laufend.as_ref().map(|l| l.art), Some(Art::KurseVon(_)))
+        {
+            // Der reguläre Auftrag hatte Vorrang. Den Verfall im KI-Verlauf belegen,
+            // ohne einen Prozessstart, einen Anbieteraufruf oder Kosten vorzutäuschen.
+            use depot_lage::gespraeche::{GEMINI_VORLAUF_VERFALLEN, Gespraech, anhaengen};
+            let lauf = format!("{}-{}", jetzt.sekunden(), self.naechste_nr);
+            self.naechste_nr = self.naechste_nr.saturating_add(1);
+            let mut e = Gespraech::gemini_vorlauf(jetzt, &lauf);
+            e.fehler = Some(GEMINI_VORLAUF_VERFALLEN.into());
+            if anhaengen(&wurzel.join("daten"), &e).is_err() {
+                self.verlauf_hinweis =
+                    Some("Verfall des Gemini-Vorlaufs konnte nicht gespeichert werden.".into());
+            }
+            return None;
+        }
+        Some(a)
     }
 
     pub(crate) fn update_angebot(&self) -> Option<&crate::update_angebot::Angebot> {
@@ -1581,7 +1594,7 @@ impl Dienst {
         if z.neuro_abschnitt == Some(NeuroAbschnitt::Journal) {
             return None;
         }
-        if let Some(wartend) = z.naechster_auftrag() {
+        if let Some(wartend) = z.naechster_auftrag(&self.wurzel, jetzt) {
             let WartenderAuftrag {
                 art,
                 anlass,

@@ -1,12 +1,13 @@
 //! Vergleich auf denselben Titeln. Keine nachträgliche Zuordnung von Kursreaktionen.
 use super::{Gespraech, Stand, Zeitpunkt, Zeitraum};
-use depot_lage::firmenbezug::{bisher, zuordnung};
+mod firmenbezug;
+use firmenbezug::zuordnung;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 pub(super) fn vergleich(stand: &Stand, zeitraum: Zeitraum, jetzt: Zeitpunkt) -> String {
     let mut aus = String::from(
-        "\n## Firmenbezug der Schlagzeilen\n\nJe Quelle und Nachricht zählen die alten und die neuen Zuordnungen zu einzelnen Werten. Unklare Namen bleiben allgemeine Nachrichten. Die Belegnummer bezeichnet die Position in der Nachrichtenfolge des Journals.\n\n",
+        "\n## Firmenbezug der Schlagzeilen\n\nDie Gegenprobe läuft nur im Export. Für Handel, Beratung und Grundrang gilt weiter die bisherige Zuordnung. Je Quelle und Nachricht zählen die Wertbezüge. In der Gegenprobe bleiben unklare Namen allgemeine Nachrichten. Die Belegnummer bezeichnet die Position in der Nachrichtenfolge des Journals.\n\n",
     );
     let Ok(werte) = depot_kern::liste::beobachtungsliste() else {
         return aus + "Beobachtungsliste nicht lesbar.\n";
@@ -20,7 +21,9 @@ pub(super) fn vergleich(stand: &Stand, zeitraum: Zeitraum, jetzt: Zeitpunkt) -> 
             && n.quelle() != depot_journal::splitverdacht::ENTWARNUNG
     }) {
         let q = n.quelle();
-        let alt = bisher(n.text(), &werte);
+        let alt: BTreeSet<_> = depot_lage::nachricht_wertnennungen(n.text(), &werte)
+            .into_iter()
+            .collect();
         let neu = zuordnung(q, n.text(), &werte);
         let sicher: BTreeSet<_> = neu.bestaetigt.keys().cloned().collect();
         let (a, b, u) = summen.entry(q).or_insert((0_usize, 0_usize, 0_usize));
@@ -29,8 +32,8 @@ pub(super) fn vergleich(stand: &Stand, zeitraum: Zeitraum, jetzt: Zeitpunkt) -> 
         *u = u.saturating_add(neu.unklar.len());
         for isin in alt.symmetric_difference(&sicher) {
             let grund = neu.bestaetigt.get(isin).map_or_else(
-                || "entfällt · Bezug nicht eindeutig".into(),
-                |g| format!("neu · {g:?}"),
+                || "nur aktive Wortsuche · in der Gegenprobe unbestätigt".into(),
+                |g| format!("nur Gegenprobe · {g:?}"),
             );
             let _ = writeln!(
                 details,
@@ -43,7 +46,7 @@ pub(super) fn vergleich(stand: &Stand, zeitraum: Zeitraum, jetzt: Zeitpunkt) -> 
     if summen.is_empty() {
         return aus + "Keine Nachrichten im Zeitraum.\n";
     }
-    aus.push_str("| Quelle | Bisher | Bestätigt | Unklar |\n|---|---:|---:|---:|\n");
+    aus.push_str("| Quelle | Aktive Wortsuche | Gegenprobe bestätigt | Gegenprobe unklar |\n|---|---:|---:|---:|\n");
     for (q, (a, b, u)) in summen {
         let _ = writeln!(aus, "| {q} | {a} | {b} | {u} |");
     }
@@ -97,6 +100,28 @@ pub(super) fn zuarbeit(aus: &mut String, eintraege: &[Gespraech]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn gegenprobe_aendert_die_aktive_wortsuche_nicht() -> Result<(), String> {
+        let werte = depot_kern::liste::beobachtungsliste()?;
+        for titel in [
+            "Guardian of the Amazon",
+            "Sie meldet Umsatz",
+            "Siemens Energy hebt Prognose",
+            "NVIDIA veröffentlicht neue Pläne",
+        ] {
+            let aktiv = depot_lage::nachricht_wertnennungen(titel, &werte);
+            assert!(!aktiv.is_empty(), "{titel}");
+            assert!(
+                super::zuordnung("bbc-world", titel, &werte)
+                    .bestaetigt
+                    .is_empty(),
+                "{titel}"
+            );
+            assert_eq!(depot_lage::nachricht_wertnennungen(titel, &werte), aktiv);
+        }
+        Ok(())
+    }
+
     #[test]
     fn original_ist_keine_gemini_sortierung() {
         assert_eq!(
