@@ -657,6 +657,19 @@ main form[data-aenderungen]>:is(h2,h3,div,p,table,fieldset,details){flex-basis:1
 main label{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
 main :is(.breit,.ki-lauf,.aufgabe,.budget-karte){overflow-x:auto}
 main table{font-variant-numeric:tabular-nums}
+/* Ganze Wörter bestimmen die Mindestbreite. Auch lange Gebühren passen in die Karte. */
+main :is(td,th),main .zugang-tabelle td,main td button{overflow-wrap:break-word}
+#grenzen table{display:table;table-layout:fixed}
+#grenzen td:first-child{width:55%}
+#grenzen td.z{white-space:normal}
+@media(max-width:960px){
+ main :is(.zugang-tabelle,[data-ki-einstellungen] table){display:block;max-width:100%;overflow-x:auto}
+}
+@media(max-width:360px){
+ #grenzen td{display:block}
+ #grenzen td:first-child{width:auto;border:0;padding-bottom:0}
+ .zugang-tabelle td{padding-inline:0}
+}
 main th{position:sticky;top:0;background:var(--flaeche);z-index:1}
 main :is(td.z,th.z,[data-wert]){text-align:right}
 main .aufgabe{padding:8px 12px;background:#0002;border:1px solid var(--linie);border-radius:4px}

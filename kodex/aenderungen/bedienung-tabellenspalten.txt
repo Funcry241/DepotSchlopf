@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Lesbare Spalten in Live und Einrichtung, auch bei langen Gebührenangaben
+pfade:
+crates/depot_dienst/src/assets/stil.css
