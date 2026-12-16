@@ -832,6 +832,7 @@ fn live_zeitstrahl_zeigt_erfolgreichen_kursabruf_ohne_belegte_abschlusszeit() ->
     let erledigt = Erledigt {
         kurse: Some(tag),
         xetra_abruf: Some(Abruf {
+            abbruch_wiederholt: false,
             anker,
             versuche: 2,
             ausgang: AbrufAusgang::Ok,
@@ -1047,6 +1048,7 @@ fn live_ki_ausblick_springt_nach_erfolglosen_abrufen_zum_naechsten_papiertag() -
         z.erledigt.kurse = Some(tag);
         z.erledigt.kurse_nyse = Some(tag);
         let abruf = Abruf {
+            abbruch_wiederholt: false,
             anker: donnerstag(7, 30)?,
             versuche: 1,
             ausgang: AbrufAusgang::Fehler,

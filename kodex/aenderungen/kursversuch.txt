@@ -1,0 +1,16 @@
+klasse: Funktion
+zweck: Kursversuche mit Phase, Fehlerart und begrenzter Folgeentscheidung im Dienstverlauf und im Export belegen
+pfade:
+crates/depot_dienst/src/analyse/ablauf.rs
+crates/depot_dienst/src/verlauf.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/src/zeitplan.rs
+crates/depot_dienst/src/zeitplan/kursbeleg.rs
+crates/depot_dienst/tests/dienst/aufgaben.rs
+crates/depot_dienst/tests/dienst/ki_gespraeche.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/dienst/update_leiste.rs
+crates/depot_kern/src/kursbefund.rs
+crates/depot_kern/src/lib.rs
+crates/depot_sammler/src/kursausgang.rs
+crates/depot_sammler/src/main.rs

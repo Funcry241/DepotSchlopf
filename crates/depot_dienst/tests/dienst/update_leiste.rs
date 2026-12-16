@@ -18,6 +18,7 @@ fn verlaufslauf(nr: u64, art: Art, zeit: Zeitpunkt, erfolg: bool) -> Auftrag {
         hinweis: None,
         frueher: Frueher::Nein,
         update_pause: None,
+        kursbeleg: None,
     }
 }
 
@@ -203,6 +204,7 @@ fn zeitplan_holt_kursabruf_und_papiertag_nach_update_probe_nach() -> Result<(), 
             termine: Some(tag),
             kurse: kurs_vorher,
             xetra_abruf: kurs_vorher.map(|_| depot_dienst::zeitplan::Abruf {
+                abbruch_wiederholt: false,
                 anker: faellig,
                 versuche: 1,
                 ausgang: depot_dienst::zeitplan::AbrufAusgang::Ok,

@@ -13,6 +13,7 @@
 use depot_kern::{Boerse, Datum, Zeitpunkt};
 
 use crate::werkbank::Art;
+pub mod kursbeleg;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VorbereitungsPlan {
@@ -226,13 +227,22 @@ impl AbrufAusgang {
 pub struct Abruf {
     pub anker: Zeitpunkt,
     pub versuche: u8,
+    pub abbruch_wiederholt: bool,
     pub ausgang: AbrufAusgang,
 }
 
 impl Abruf {
     fn lies(text: &str) -> Option<Self> {
         let [anker, versuche, ausgang] = text.split(';').collect::<Vec<_>>().try_into().ok()?;
-        let versuche = versuche.parse().ok()?;
+        let abbruch_wiederholt = versuche.ends_with('a');
+        let versuche = versuche
+            .strip_suffix('a')
+            .unwrap_or(versuche)
+            .parse()
+            .ok()?;
+        if versuche == 1 && abbruch_wiederholt {
+            return None;
+        }
         if !(1..=3).contains(&versuche) {
             return None;
         }
@@ -248,15 +258,17 @@ impl Abruf {
         Some(Self {
             anker: Zeitpunkt::aus_sekunden(anker.parse().ok()?)?,
             versuche,
+            abbruch_wiederholt,
             ausgang,
         })
     }
 
     fn text(self) -> String {
         format!(
-            "{};{};{}",
+            "{};{}{};{}",
             self.anker.sekunden(),
             self.versuche,
+            if self.abbruch_wiederholt { "a" } else { "" },
             self.ausgang.text()
         )
     }
@@ -266,6 +278,9 @@ impl Abruf {
             self.ausgang,
             AbrufAusgang::Voruebergehend | AbrufAusgang::Abgebrochen
         ) {
+            return None;
+        }
+        if self.ausgang == AbrufAusgang::Abgebrochen && self.abbruch_wiederholt {
             return None;
         }
         let pause = match self.versuche {
@@ -434,6 +449,8 @@ impl Erledigt {
             .filter(|a| a.anker.frankfurt_tag() == Some(tag));
         self.setze(Art::KurseVon(b), tag);
         *self.abruf_mut(b) = Some(Abruf {
+            abbruch_wiederholt: vorher
+                .is_some_and(|a| a.abbruch_wiederholt || a.ausgang == AbrufAusgang::Abgebrochen),
             anker: vorher.map_or(jetzt, |a| a.anker),
             versuche: vorher.map_or(1, |a| a.versuche.saturating_add(1)),
             ausgang: AbrufAusgang::Laeuft,
@@ -717,6 +734,21 @@ mod tests {
             geplant(&e, tag, (8, 25)),
             Some(Art::KurseVon(Boerse::Xetra))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn abbruch_wird_auch_nach_neustart_nur_einmal_wiederholt() -> Result<(), String> {
+        let tag = donnerstag()?;
+        let mut e = zustand(tag, AbrufAusgang::Abgebrochen)?;
+        e.abruf_start(
+            Boerse::Xetra,
+            tag,
+            Zeitpunkt::frankfurt(tag, 8, 0, 0).ok_or("Uhr")?,
+        );
+        let mut e = Erledigt::lies(&e.als_text())?;
+        e.abruf_ende(Boerse::Xetra, AbrufAusgang::Abgebrochen);
+        assert_eq!(geplant(&Erledigt::lies(&e.als_text())?, tag, (9, 1)), None);
         Ok(())
     }
 

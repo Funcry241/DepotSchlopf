@@ -259,6 +259,20 @@ pub struct Auftrag {
     pub frueher: Frueher,
     /// Grund eines beendeten Updates ohne Installationsversuch.
     pub update_pause: Option<UpdatePause>,
+    pub kursbeleg: Option<crate::zeitplan::kursbeleg::Kursbeleg>,
+}
+
+impl Auftrag {
+    fn prozessausgang(&self, code: Option<i32>) -> (depot_kern::kursbefund::Befund, AbrufAusgang) {
+        if matches!(self.art, Art::KurseVon(_) | Art::Kurse) {
+            crate::zeitplan::kursbeleg::ausgang(&self.protokoll, code)
+        } else {
+            (
+                depot_kern::kursbefund::Befund::OhneBeleg,
+                AbrufAusgang::aus_exitcode(code),
+            )
+        }
+    }
 }
 
 /// Warum ein Update ohne Fehler beendet wurde, bevor die Installation begann.
@@ -1604,6 +1618,7 @@ impl Dienst {
                 hinweis: None,
                 frueher: Frueher::Nein,
                 update_pause: None,
+                kursbeleg: None,
             };
             // Erst dauerhaft vermerken, dann starten (Maus zu #32): Ein Lauf, der nicht im
             // Verlauf steht, startet nicht, und die Oberflaeche zeigt den Grund.
@@ -1775,12 +1790,17 @@ impl Dienst {
         jetzt: Zeitpunkt,
         fehler: &std::io::Error,
     ) {
-        self.kursausgang_vermerken(z, &auftrag, AbrufAusgang::Fehler);
         auftrag
             .protokoll
             .push(format!("Start fehlgeschlagen: {fehler}"));
         auftrag.ende = Some(jetzt);
         auftrag.erfolg = Some(false);
+        self.kursausgang_vermerken(
+            z,
+            &mut auftrag,
+            AbrufAusgang::Fehler,
+            depot_kern::kursbefund::Befund::Start,
+        );
         self.protokoll_beenden(z, &mut auftrag);
         ende_vermerken(&self.wurzel, z, &auftrag);
         ablegen(z, auftrag);
@@ -1860,6 +1880,7 @@ impl Dienst {
             hinweis: None,
             frueher: Frueher::Nein,
             update_pause: None,
+            kursbeleg: None,
         };
         if let Err(e) = crate::verlauf::vermerke(&self.wurzel, &crate::verlauf::ende_zeile(&a)) {
             z.verlauf_vermerkfehler = Some(format!("Ausgelassenen Papiertag nicht vermerkt: {e}"));
@@ -2162,7 +2183,6 @@ impl Dienst {
         let kursprobe_antwort = self.auftragsausgabe(nr, ausgabe, uhr);
         let code = kind.wait().ok().and_then(|s| s.code());
         let gateway_meldung = crate::ib_gateway_start::prozessabschluss(self, nr, code, uhr);
-        let ausgang = AbrufAusgang::aus_exitcode(code);
         let mut z = self.sperre();
         let platz = if z.gemini_laufend.as_ref().is_some_and(|a| a.nr == nr) {
             &mut z.gemini_laufend
@@ -2182,6 +2202,7 @@ impl Dienst {
         if gateway_meldung.is_err() {
             a.protokoll.push("Der Gateway-Status oder die zugehörige Handy-Nachricht konnte nicht gespeichert werden.".into());
         }
+        let (befund, ausgang) = a.prozessausgang(code);
         let mut erfolg = ausgang == AbrufAusgang::Ok;
         if a.art == Art::IbkrKursprobe {
             erfolg &= kursprobe_antwort == Some(Ok(()));
@@ -2197,10 +2218,7 @@ impl Dienst {
             let _ = einreihen(&mut z, Art::IbkrAbgleich, Anlass::Zeitplan, None);
         }
         let nachrichten_lauf = (erfolg && a.art == Art::Nachrichten).then_some(a.anlass);
-        self.kursausgang_vermerken(&mut z, &a, ausgang);
-        if matches!(a.art, Art::KurseVon(_)) && ausgang == AbrufAusgang::Voruebergehend {
-            a.hinweis = Some("Kursabruf vorübergehend fehlgeschlagen.".into());
-        }
+        self.kursausgang_vermerken(&mut z, &mut a, ausgang, befund);
         let eingespielt =
             erfolg && a.art == Art::Update && crate::rueckfall::offen_pfad(&self.wurzel).exists();
         if eingespielt && let Ok(Some(o)) = crate::rueckfall::offen(&self.wurzel) {
@@ -2286,21 +2304,46 @@ impl Dienst {
         }
     }
 
-    fn kursausgang_vermerken(&self, z: &mut Zustand, a: &Auftrag, ausgang: AbrufAusgang) {
-        let Art::KurseVon(boerse) = a.art else {
-            return;
-        };
-        if a.anlass != Anlass::Zeitplan || z.erledigt_fehler.is_some() {
+    fn kursausgang_vermerken(
+        &self,
+        z: &mut Zustand,
+        a: &mut Auftrag,
+        ausgang: AbrufAusgang,
+        befund: depot_kern::kursbefund::Befund,
+    ) {
+        if !matches!(a.art, Art::KurseVon(_) | Art::Kurse) {
             return;
         }
-        let mut neu = z.erledigt;
-        neu.abruf_ende(boerse, ausgang);
-        match schreibe_ganz(&erledigt_pfad(&self.wurzel), &neu.als_text()) {
-            Ok(()) => z.erledigt = neu,
-            Err(e) => {
-                z.zeitplan.an = false;
-                z.erledigt_fehler = Some(format!("Zeitplan angehalten: {e}"));
+        let mut abruf = None;
+        if let Art::KurseVon(boerse) = a.art
+            && a.anlass == Anlass::Zeitplan
+            && z.erledigt_fehler.is_none()
+        {
+            let mut neu = z.erledigt;
+            neu.abruf_ende(boerse, ausgang);
+            abruf = neu.abruf(boerse);
+            match schreibe_ganz(&erledigt_pfad(&self.wurzel), &neu.als_text()) {
+                Ok(()) => z.erledigt = neu,
+                Err(e) => {
+                    z.zeitplan.an = false;
+                    z.erledigt_fehler = Some(format!("Zeitplan angehalten: {e}"));
+                }
             }
+        }
+        let schluss = a
+            .start
+            .frankfurt_tag()
+            .and_then(|d| depot_kern::liste::erster_schluss(d, &z.boersen));
+        let beleg = crate::zeitplan::kursbeleg::Kursbeleg::neu(
+            befund,
+            abruf,
+            schluss,
+            a.ende,
+            z.erledigt_fehler.is_some(),
+        );
+        a.kursbeleg = Some(beleg);
+        if ausgang != AbrufAusgang::Ok && a.hinweis.is_none() {
+            a.hinweis = Some(beleg.text());
         }
     }
 
