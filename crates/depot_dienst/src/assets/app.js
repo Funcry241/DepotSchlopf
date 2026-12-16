@@ -463,17 +463,68 @@
     }
     requestAnimationFrame(schritt);
   }
+  function lesemarke(band, bis) {
+    if (!band) { return; }
+    var meldung = band.querySelector("output");
+    var key = "chronik/" + band.dataset.streifen;
+    try {
+      var marke = Number(localStorage.getItem(key));
+      if (!Number.isSafeInteger(marke) || marke < 0) { marke = 0; }
+      if (bis && Number.isSafeInteger(bis) && bis <= Number(band.dataset.bis)) {
+        marke = Math.max(bis, marke);
+        localStorage.setItem(key, String(marke));
+      }
+      var kante = false;
+      band.querySelectorAll("li[data-nr]").forEach(function (z) {
+        var alt = Number(z.dataset.nr) <= marke;
+        z.classList.toggle("abgerissen", alt && !kante);
+        z.classList.toggle("gelesen", alt);
+        if (alt) { kante = true; }
+      });
+      meldung.textContent = marke ? "Auf diesem Gerät bis #" + marke + " gelesen" : "Noch keine Lesemarke";
+    } catch (_) { meldung.textContent = "Lesemarke nicht verfügbar. Dein Browser blockiert die Speicherung."; }
+  }
+  document.addEventListener("click", async function (ev) {
+    var knopf = ev.target.closest?.("[data-gelesen], [data-frueher]");
+    if (!knopf) { return; }
+    var band = knopf.closest("[data-streifen]");
+    if (!band || !band.isConnected) { return; }
+    if (knopf.dataset.gelesen) { lesemarke(band, Number(knopf.dataset.gelesen)); return; }
+    var g = generation;
+    knopf.disabled = true;
+    try {
+      var alt = await lade(band.closest("[data-teil]").dataset.teil + "&bis=" + knopf.dataset.frueher);
+      if (g !== generation || (start && kennung(alt) !== start) || !band.isConnected) { return; }
+      var probe = document.createElement("template");
+      probe.innerHTML = alt;
+      var vor = probe.content.querySelector("[data-streifen]");
+      if (!vor || vor.dataset.streifen !== band.dataset.streifen || vor.dataset.bis !== knopf.dataset.frueher) {
+        throw new Error("Anderer Stand");
+      }
+      band.querySelector("ol").append(...vor.querySelectorAll("li"));
+      var weiter = vor.querySelector("[data-frueher]");
+      if (weiter) { knopf.dataset.frueher = weiter.dataset.frueher; }
+      else { knopf.remove(); }
+      lesemarke(band);
+    } catch (_) { band.querySelector("output").textContent = "Ältere Einträge konnten nicht gelesen werden."; }
+    finally { knopf.disabled = false; }
+  });
+  window.addEventListener("storage", function (e) {
+    if (e.key?.startsWith("chronik/")) { lesemarke(document.querySelector("[data-streifen]")); }
+  });
   var teile = Array.from(document.querySelectorAll("[data-teil]")).map(function (ziel) {
     var url = ziel.getAttribute("data-teil");
     var depot = url.startsWith("/teil/depot?");
     var papierpruefungen = url === "/teil/papierpruefungen";
     var statuspanel = url.split("?")[0] === "/teil/statuspanel";
+    var fach = mitTakt && ziel.closest?.("[data-lesefach]");
     var aufgabenzahl = url === "/teil/aufgabenzahl";
     var aufgaben = url === "/teil/aufgaben";
     var zuletzt = mitTakt ? ziel.innerHTML : null;
     var geldstand = null;
     var letzteVersion = null;
     return async function hole(v) {
+      if (fach && (!mehr?.open || !fach.open)) { return true; }
       if (mitTakt && (statuspanel || url === "/teil/klappe") && !mehr?.open) { return true; }
       var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
       var version = v ? generation + "/" + standFolge + "/" + v[index] : null;
@@ -500,7 +551,7 @@
               || Array.from(ziel.querySelectorAll("form[data-aenderungen]")).some(istGeaendert))) { return true; }
           var geldbewegung = papierpruefungen && ziel.querySelector("form#geldbewegung");
           if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return true; }
-          var fokusImTeil = (papierpruefungen || statuspanel) && fokus && ziel.contains(fokus);
+          var fokusImTeil = (papierpruefungen || statuspanel || fach) && fokus && ziel.contains(fokus);
           var fokusId = fokusImTeil ? fokus.id : "";
           var klappengruppe = statuspanel && fokusImTeil && fokus.closest(".statusklappe")
             ? fokus.closest(".statuspanel-gruppe") : null;
@@ -524,6 +575,7 @@
             });
           });
           ziel.innerHTML = t;
+          if (fach) { lesemarke(ziel.querySelector("[data-streifen]")); }
           if (werte.size) {
             var bewegung = window.matchMedia("(prefers-reduced-motion: reduce)");
             geldwerte(ziel).forEach(function (e) {
@@ -574,6 +626,11 @@
     mehr.addEventListener("toggle", function () {
       try { localStorage.setItem("bedienklappe", mehr.open ? "auf" : "zu"); } catch (_) {}
       if (mehr.open && !pausiert && !neuladen) { pause(); fortsetzen(); }
+    });
+    mehr.querySelectorAll("[data-lesefach]").forEach(function (fach) {
+      fach.addEventListener("toggle", function () {
+        if (fach.open && mehr.open && !pausiert && !neuladen) { pause(); fortsetzen(); }
+      });
     });
     function aufklappen() {
       var id = window.location.hash?.slice(1);

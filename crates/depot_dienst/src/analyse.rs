@@ -16,6 +16,7 @@ use depot_lage::{datum_text, zeit_text};
 use crate::{Dienst, Umwelt, gespraeche, http, protokoll::Schutz, schluessel, seiten};
 
 mod ablauf;
+pub(super) mod chronik;
 mod entscheidungsgrundlage;
 mod ereignisfolge;
 mod fehler;
