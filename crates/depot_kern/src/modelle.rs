@@ -68,20 +68,33 @@ pub enum Modell {
     Opus55,
     Terra61,
     Sol62,
+    Haiku55,
+    Fable52,
+    Luna6,
+    Astra62,
+    Astra63,
 }
 
 impl Modell {
     pub fn fuer_berater(wer: BeraterId) -> &'static [Self] {
         match wer {
-            BeraterId::Dachs => &[Self::Sonnet55, Self::Opus55],
-            BeraterId::Maus => &[Self::Terra61, Self::Sol62],
+            BeraterId::Dachs => &[Self::Sonnet55, Self::Opus55, Self::Haiku55, Self::Fable52],
+            BeraterId::Maus => &[
+                Self::Terra61,
+                Self::Sol62,
+                Self::Luna6,
+                Self::Astra62,
+                Self::Astra63,
+            ],
         }
     }
 
     pub fn berater(self) -> BeraterId {
         match self {
-            Self::Sonnet55 | Self::Opus55 => BeraterId::Dachs,
-            Self::Terra61 | Self::Sol62 => BeraterId::Maus,
+            Self::Sonnet55 | Self::Opus55 | Self::Haiku55 | Self::Fable52 => BeraterId::Dachs,
+            Self::Terra61 | Self::Luna6 | Self::Sol62 | Self::Astra62 | Self::Astra63 => {
+                BeraterId::Maus
+            }
         }
     }
 
@@ -91,6 +104,11 @@ impl Modell {
             Self::Opus55 => "claude-opus-5-5",
             Self::Terra61 => MODELL_MAUS,
             Self::Sol62 => "gpt-6.2-sol",
+            Self::Haiku55 => "claude-haiku-5-5",
+            Self::Fable52 => "claude-fable-5-2",
+            Self::Luna6 => "gpt-6-luna",
+            Self::Astra62 => "gpt-6.2-astra",
+            Self::Astra63 => "gpt-6.3-astra",
         }
     }
 
@@ -113,20 +131,41 @@ impl Modell {
             Self::Opus55 => "Claude Opus 5.5",
             Self::Terra61 => "GPT-6.1 Terra",
             Self::Sol62 => "GPT-6.2 Sol",
+            Self::Haiku55 => "Claude Haiku 5.5",
+            Self::Fable52 => "Claude Fable 5.2",
+            Self::Luna6 => "GPT-6 Luna",
+            Self::Astra62 => "GPT-6.2 Astra",
+            Self::Astra63 => "GPT-6.3 Astra",
         }
     }
 
     pub fn stufen(self) -> &'static [Denktiefe] {
         match self {
-            Self::Terra61 => ALLE_STUFEN,
-            Self::Sonnet55 | Self::Opus55 | Self::Sol62 => MIT_DENKEN,
+            Self::Terra61 | Self::Luna6 => ALLE_STUFEN,
+            Self::Sonnet55
+            | Self::Opus55
+            | Self::Haiku55
+            | Self::Fable52
+            | Self::Sol62
+            | Self::Astra62
+            | Self::Astra63 => MIT_DENKEN,
         }
     }
 
     pub fn lies(kennung: &str) -> Option<Self> {
-        [Self::Sonnet55, Self::Opus55, Self::Terra61, Self::Sol62]
-            .into_iter()
-            .find(|modell| modell.kennung() == kennung)
+        [
+            Self::Sonnet55,
+            Self::Opus55,
+            Self::Haiku55,
+            Self::Fable52,
+            Self::Terra61,
+            Self::Sol62,
+            Self::Luna6,
+            Self::Astra62,
+            Self::Astra63,
+        ]
+        .into_iter()
+        .find(|modell| modell.kennung() == kennung)
     }
 }
 

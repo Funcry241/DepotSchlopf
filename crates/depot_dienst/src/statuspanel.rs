@@ -252,6 +252,12 @@ fn halt(status: &Result<(), String>, ist_gemeinsam: bool, ziel: &'static str) ->
             "Inaktiv",
             "Kein Halt in diesem Bereich belegt.",
         ),
+        Err(grund) if grund.contains("Kontoart unbekannt") => Lampe::neu(
+            HALT,
+            Licht::Halt,
+            "Aktiv",
+            "Echtgeld bleibt gesperrt. Prüfe die Kontoart im IBKR Client Portal.",
+        ),
         Err(grund) => Lampe::neu(HALT, Licht::Halt, "Aktiv", grund.clone()),
     }
     .link(ziel, "Handelsstatus ansehen");
@@ -352,7 +358,7 @@ fn echt(s: &mut String, daten: &Path) {
                 BROKER,
                 Licht::Halt,
                 "Kein Cash-Beleg",
-                "Die gemeldete Kontoart erlaubt keinen Echtgeldversand.",
+                "DepotSchlopf konnte das Cash-Konto nicht bestätigen. Prüfe die Kontoart im IBKR Client Portal.",
             ),
             Ok(_) => Lampe::neu(BROKER, Licht::Halt, "Kontoart fehlt", KONTOART_FEHLT),
             Err(_) => Lampe::neu(BROKER, Licht::Halt, "Kontoart unlesbar", KONTOART_UNLESBAR),
@@ -444,26 +450,26 @@ fn gemeinsame_lampen(s: &mut String, d: &Dienst, daten: &Path) {
     );
 }
 
-pub(super) fn antwort(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt) -> Vec<u8> {
+pub(super) fn antwort(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt, mit_takt: bool) -> Vec<u8> {
     let daten = d.wurzel.join("daten");
-    let mut s = seiten::marke(&d.start);
-    let mut stand = crate::anzeige::lesen(d, jetzt);
-    let feld = match abfrage {
-        "profil=papier" => &mut stand.papier.panel,
-        "profil=echt" => &mut stand.echt.panel,
-        "profil=gemeinsam" => &mut stand.gemeinsam,
+    let feld: fn(&mut crate::anzeige::Speicher) -> &mut Option<String> = match abfrage {
+        "profil=papier" => |s| &mut s.papier.panel,
+        "profil=echt" => |s| &mut s.echt.panel,
+        "profil=gemeinsam" => |s| &mut s.gemeinsam,
         _ => return seiten::Seitenbereich::Gemeinsam.fehler(404, "Statusbereich unbekannt"),
     };
-    s.push_str(feld.get_or_insert_with(|| {
-        let mut html = String::new();
+    let Some(html) = crate::anzeige::baustein(d, jetzt, feld, mit_takt, || {
+        let mut html = seiten::marke(&d.start);
         match abfrage {
             "profil=papier" => papier(&mut html, d, jetzt, &daten),
             "profil=echt" => echt(&mut html, &daten),
             _ => gemeinsame_lampen(&mut html, d, &daten),
         }
         html
-    }));
-    crate::http::antwort(200, crate::HTML, s.as_bytes())
+    }) else {
+        return crate::http::antwort(409, crate::HTML, b"Stand wird erneuert");
+    };
+    crate::http::antwort(200, crate::HTML, html.as_bytes())
 }
 
 #[cfg(test)]

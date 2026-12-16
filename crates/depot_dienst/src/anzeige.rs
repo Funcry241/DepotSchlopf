@@ -41,6 +41,8 @@ pub(crate) struct Speicher {
     pub papier: Anzeigestand<Papier>,
     pub echt: Anzeigestand<Echt>,
     pub gemeinsam: Option<String>,
+    pub aufgaben: Option<std::sync::Arc<Vec<crate::aufgaben::Aufgabe>>>,
+    pub front: Option<String>,
     betrieb: u64,
 }
 
@@ -61,12 +63,6 @@ fn dateien(ordner: &Path, h: &mut DefaultHasher) {
             continue;
         }
         if let Ok(m) = eintrag.metadata() {
-            // Eine aktive Schreibsperre ändert weder Länge noch Änderungszeit.
-            if name == "journal.txt" && m.is_file() {
-                let frei =
-                    std::fs::File::open(eintrag.path()).is_ok_and(|f| f.try_lock_shared().is_ok());
-                frei.hash(h);
-            }
             werte.push((name, m.len(), m.modified().ok()));
         }
     }
@@ -75,7 +71,6 @@ fn dateien(ordner: &Path, h: &mut DefaultHasher) {
 }
 
 pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
-    let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
     let daten = d.wurzel.join("daten");
     let mut p = DefaultHasher::new();
     // Bei Tages- und Minutengrenzen werden Zeitplan und relative Texte neu geprüft.
@@ -90,6 +85,7 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
             z.neuro_wartet()
         )
         .hash(&mut p);
+        format!("{:?}", z.letzter_einsatz).hash(&mut p);
         for a in z.aktive_auftraege() {
             (
                 a.nr,
@@ -136,13 +132,43 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
         // Wechsel der 900-s-Frische auch mitten in einer Minute erkennen.
         format!("{:?}", crate::ib_gateway_start::anmeldung(d, jetzt)).hash(&mut p);
     }
+    let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
     let papier = s.papier.erneuern(p.finish());
     let echt = s.echt.erneuern(e.finish());
     if papier || echt {
         s.gemeinsam = None;
+        s.aufgaben = None;
+        s.front = None;
         s.betrieb = s.betrieb.saturating_add(1);
     }
     s
+}
+
+/// Aufwendige Berechnungen laufen ohne Anzeigesperre. Falls die Quelle währenddessen
+/// wechselt, wird die Ausgabe verworfen. Ein unsteter Stand erhält keine Entwarnung.
+pub(super) fn baustein<T: Clone>(
+    d: &Dienst,
+    jetzt: Zeitpunkt,
+    feld: fn(&mut Speicher) -> &mut Option<T>,
+    verwenden: bool,
+    berechnen: impl Fn() -> T,
+) -> Option<T> {
+    for _ in 0..2 {
+        let version = {
+            let mut s = lesen(d, jetzt);
+            if verwenden && let Some(inhalt) = feld(&mut s) {
+                return Some(inhalt.clone());
+            }
+            s.betrieb
+        };
+        let ergebnis = berechnen();
+        let mut s = lesen(d, jetzt);
+        if s.betrieb == version {
+            *feld(&mut s) = Some(ergebnis.clone());
+            return Some(ergebnis);
+        }
+    }
+    None
 }
 
 pub(super) fn takt(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
@@ -151,7 +177,18 @@ pub(super) fn takt(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
         let z = d.sperre();
         z.auftrag_stand(Art::Update).is_some() || z.neustart
     };
-    let s = lesen(d, jetzt);
+    let mut s = lesen(d, jetzt);
+    // Während einer Schreibsperre später neu lesen. Im Leerlauf keine eigene
+    // Lesesperre auf das Journal setzen, die einen Schreiber abweisen könnte.
+    if s.papier
+        .panel
+        .as_ref()
+        .is_some_and(|p| p.contains("in Arbeit"))
+    {
+        s.papier.quelle = None;
+        drop(s);
+        s = lesen(d, jetzt);
+    }
     let text = format!(
         r#"<i data-start="{}" data-bereit="{}" data-update-laeuft="{}" data-version="{}-{}-{}"></i>"#,
         d.start,

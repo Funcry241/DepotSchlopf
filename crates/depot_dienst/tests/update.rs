@@ -1503,6 +1503,7 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
     const fokuselement=elements.map(e=>e.fokuspunkte.get(id)).find(Boolean);
     return budget?.ids[id]??fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
   },querySelector:s=>{
+    if(s==="details#mehr")return {open:true};
     if(s==='form[data-erstfreigabe]')return budget?.erstfreigabe??null;
     if(s==='[data-blindentscheidung]')return blind?{}:null;
     if(s.includes('[data-figuren]')){
@@ -1976,6 +1977,23 @@ test('Neustart verwirft ungespeicherte Zugangsdaten nicht automatisch',async()=>
   assert.equal(f.input.value,'nur-im-formular');
   const weg=ereignis();b.events.beforeunload(weg);assert.equal(weg.verhindert,true);
   f.input.value='';await b.advance(2000);assert.deepEqual(b.navigations,['/einrichtung#update']);
+});
+test('NOT-HALT sendet einmal trotz offener Eingabe und wartet auf Dienstbeleg',async()=>{
+  for (const wert of ['gesetzt','offen','frei','offline']) {
+    const f=formular({type:'text',value:'Entwurf',defaultValue:''});
+    const b=browser({forms:[f],confirm:()=>{throw Error('Rückfrage')},response:u=>{
+      if(u==='/not-halt')return {type:'opaqueredirect'};
+      if(wert==='offline')throw Error('offline');
+      return reply(health()+'<i data-nothalt="'+wert+'"></i>');
+    }});
+    const ausgabe={},knopf={},form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+    const e=ereignis(form,knopf);
+    b.docEvents.submit(e);b.docEvents.submit(e);
+    assert.ok(e.verhindert);assert.equal(ausgabe.textContent,'Halt unbestätigt');
+    await b.advance(0);assert.equal(b.requests.filter(r=>r.url==='/not-halt').length,1);
+    assert.equal(ausgabe.textContent.startsWith('Halt bestätigt'),wert==='gesetzt');
+    assert.equal(f.input.value,'Entwurf');assert.deepEqual(b.navigations,[]);
+  }
 });
 test('Takt prüft sofort, schont ruhende Teile und holt nach Rückkehr neu', async()=>{
   let v='1-1-1',offline=false;

@@ -24,7 +24,8 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     ] {
         assert_eq!(hier.matches(&format!("action=\"{ziel}\"")).count(), 1);
     }
-    assert!(hier.contains("Echtkonto zuordnen</strong> · Echtgeld · Nötig"));
+    assert!(!hier.contains("Echtkonto zuordnen</strong> · Echtgeld · Nötig"));
+    assert!(hier.contains("Echtkonto zuordnen</strong> · Echtgeld</summary>"));
     assert!(!hier.contains("Persönliche Bestätigung testen"));
     assert!(!hier.contains("IB Gateway anmelden"));
     assert!(get(&dienst, "/echt/", jetzt).contains("href=\"/aufgaben#echtkonto\""));
@@ -43,7 +44,7 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     assert_eq!(gemeinsam.matches("/teil/aufgabenzahl").count(), 1);
     assert!(!live.contains("/teil/aufgabenzahl"));
     let zahl = get(&dienst, "/teil/aufgabenzahl", jetzt);
-    assert_eq!(zahl.split("\r\n\r\n").last(), Some(" · 4"));
+    assert_eq!(zahl.split("\r\n\r\n").last(), Some(" · 3"));
     let pfad = ort.join("daten/aufgaben-journal.txt");
     assert!(!pfad.exists());
     let bestaetigen = |token| {
@@ -223,7 +224,11 @@ fn erstfreigabe_bleibt_ohne_abnahme_rein_lesend() -> Result<(), String> {
     assert!(!get(&dienst, "/aufgaben", jetzt).contains(pfad));
     let bereich =
         Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
-    assert!(get(&dienst, "/aufgaben", jetzt).contains(pfad));
+    let danach = get(&dienst, "/aufgaben", jetzt);
+    assert!(danach.contains(pfad));
+    assert!(danach.contains("Echt-Gateway anmelden</strong> · Echtgeld · Nötig"));
+    assert!(!danach.contains("Echtkonto zuordnen</strong>"));
+
     let hier = get(&dienst, pfad, jetzt);
     assert!(hier.contains("Versand gesperrt"));
     assert!(hier.contains("Der Broker wurde nicht abgefragt"));
@@ -274,5 +279,58 @@ fn erstfreigabe_und_versand_lassen_sich_nicht_als_freies_formular_ausloesen() ->
     }
     assert!(d.sperre().warteschlange.is_empty());
     assert!(!ort.join("daten/echt/journal.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn rote_lampe_und_aufgaben_zaehlen_dieselben_sperren() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let daten = d.wurzel.join("daten");
+    let konto = "DU12345";
+    fs::write(daten.join("ibkr-papierkonto.txt"), konto).map_err(|e| e.to_string())?;
+    ibkr_abruf::port_verweigert(&d.wurzel, konto, donnerstag(10, 0)?).map_err(|e| e.to_string())?;
+    ibkr_abruf::gateway_geschlossen(&d.wurzel, konto, donnerstag(10, 0)?)
+        .map_err(|e| e.to_string())?;
+    for zeit in [donnerstag(10, 1)?, donnerstag(10, 16)?] {
+        let liste = get(&d, "/teil/aufgaben", zeit);
+        let anzahl = liste.matches(" · Nötig</summary>").count();
+        let anzeige = get(&d, "/teil/front", zeit);
+        assert!(anzeige.contains(&format!("data-faellig=\"{anzahl}\"")));
+        assert!(anzeige.contains("href=\"/aufgaben#gateway\""));
+        assert!(anzeige.contains("Papiergeld · "));
+        for seite in ["/echt/", "/papier/", "/", "/einrichtung", "/aufgaben"] {
+            let html = get(&d, seite, zeit);
+            assert_eq!(html.matches("action=\"/not-halt\"").count(), 1);
+            assert!(html.contains(&format!("data-faellig=\"{anzahl}\"")));
+        }
+    }
+    assert!(
+        depot_journal::bereichshalt::pruefe_gatewaykonten(&daten, 4001, &[konto.into()]).is_err()
+    );
+    let spaet = get(&d, "/teil/front", donnerstag(12, 0)?);
+    assert!(spaet.contains("/aufgaben#gateway-konten"));
+    assert!(spaet.contains("HALT"));
+    Ok(())
+}
+
+#[test]
+fn dunkle_papierzeile_und_not_halt_auch_bei_fehlern() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let zeit = donnerstag(11, 0)?;
+    let start = get(&d, "/", zeit);
+    assert_eq!(start.matches("--papier-grund:").count(), 1);
+    assert!(start.contains("--papier-grund:#251b1d;"));
+    assert!(start.contains("--text:#efe6d3;"));
+    let seite = get(&d, "/papier/gibt-es-nicht", zeit);
+    assert!(seite.starts_with("HTTP/1.1 404"));
+    assert_eq!(seite.matches("data-pilz").count(), 1);
+    let fremd = text(&behandle(
+        &d,
+        &Attrappe::default(),
+        &anfrage("GET", "/", &[("Host", "fremd.invalid")], ""),
+        zeit,
+    ));
+    assert!(fremd.starts_with("HTTP/1.1 403"));
+    assert!(!fremd.contains(TOKEN));
     Ok(())
 }

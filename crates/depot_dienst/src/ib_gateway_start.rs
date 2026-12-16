@@ -22,6 +22,18 @@ pub(crate) fn anmeldung(d: &Dienst, jetzt: Zeitpunkt) -> Anmeldung {
     stand.map_or(Anmeldung::Offen, |stand| einstufen(stand, jetzt))
 }
 
+pub(super) fn alter_fehler(d: &Dienst) -> bool {
+    crate::ibkr_papier::konto(d)
+        .and_then(|k| ibkr_abruf::lesen(&d.wurzel, &k).ok().flatten())
+        .is_some_and(|s| {
+            s.fehlgeschlagen
+                && matches!(
+                    s.gatewayfehler,
+                    Some(ibkr_abruf::Gatewayfehler::Geschlossen(_))
+                )
+        })
+}
+
 fn einstufen(stand: ibkr_abruf::Abrufstand, jetzt: Zeitpunkt) -> Anmeldung {
     let frisch = |zeit| jetzt.sekunden_seit(zeit).is_some_and(|s| s <= 900);
     if stand.fehlgeschlagen {
@@ -149,6 +161,61 @@ pub(crate) fn starten(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> Vec<u8> {
         Ok(()) => http::umleitung("/aufgaben?m=gateway_gestartet#gateway"),
         Err(text) => seiten::fehler(409, &text),
     }
+}
+
+fn zuordnung(d: &Dienst, bereich: &str, jetzt: Zeitpunkt) -> Option<(u16, Zeitpunkt)> {
+    use depot_journal::bereich::{Bereich, Echt, Papier};
+    let daten = d.wurzel.join("daten");
+    if depot_journal::bereichshalt::ist_kontoverwechslung(&daten) != Ok(false) {
+        return None;
+    }
+    let (port, zeit) = match bereich {
+        "papier" => {
+            let b = Bereich::<Papier>::laden(&daten).ok()?;
+            let stand = ibkr_abruf::lesen(&d.wurzel, b.konto()).ok()??;
+            if stand.fehlgeschlagen {
+                return None;
+            }
+            (b.port(), stand.erfolg?.0)
+        }
+        "echt" => {
+            let b = Bereich::<Echt>::laden(&daten).ok()??;
+            (b.port(), b.letzte_gatewayidentitaet().ok()??)
+        }
+        _ => return None,
+    };
+    (jetzt.sekunden_seit(zeit)? <= 900).then_some((port, zeit))
+}
+
+pub(super) fn fensterknopf(d: &Dienst, bereich: &str, jetzt: Zeitpunkt) -> String {
+    if !cfg!(windows) || zuordnung(d, bereich, jetzt).is_none() {
+        return String::new();
+    }
+    let titel = if bereich == "echt" {
+        "Echtfenster"
+    } else {
+        "Papierfenster"
+    };
+    format!(
+        r#"<form method="post" action="/ib-gateway/fenster" data-fenster><input type="hidden" name="t" value="{}"><button name="bereich" value="{bereich}">{titel} suchen und zeigen</button><output role="status"></output></form>"#,
+        maskiere(&d.token)
+    )
+}
+
+pub(super) fn fenster(d: &Dienst, bereich: Option<&str>, jetzt: Zeitpunkt) -> Vec<u8> {
+    let beleg = bereich.and_then(|b| zuordnung(d, b, jetzt));
+    #[cfg(windows)]
+    if beleg.is_some_and(|(port, zeit)| windows::zeigen(port, zeit.sekunden())) {
+        return http::antwort(200, "text/plain; charset=utf-8", b"Fenster gefunden.");
+    }
+    #[cfg(not(windows))]
+    let _ = beleg;
+    http::antwort(
+        409,
+        "text/plain; charset=utf-8",
+        "Fenster nicht eindeutig zuordenbar. Prüfe das angemeldete Konto in der Kontoprüfung."
+            .as_bytes(),
+    )
 }
 
 #[cfg(test)]

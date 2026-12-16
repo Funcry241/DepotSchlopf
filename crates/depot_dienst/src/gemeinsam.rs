@@ -129,14 +129,8 @@ fn status(d: &Dienst) -> String {
 }
 
 fn live(d: &Dienst, abfrage: &str) -> Vec<u8> {
-    let token = maskiere(&d.token);
     let zeilen = status(d);
-    let inhalt = format!(
-        "<div data-teil=\"/teil/gemeinsam\">{zeilen}</div>\
-         <section class=\"not-halt\" id=\"not-halt\">\
-         <form method=\"post\" action=\"/not-halt\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
-         <button>Not-Halt: Papiergeld und Echtgeld anhalten</button></form></section>"
-    );
+    let inhalt = format!(r#"<div data-teil="/teil/gemeinsam">{zeilen}</div>"#);
     let html = seiten::gemeinsamer_rahmen(
         "/",
         seiten::meldung(abfrage),

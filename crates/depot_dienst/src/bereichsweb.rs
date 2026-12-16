@@ -85,7 +85,12 @@ fn haltbedienung(
             } else {
                 wiederanlauf(d, profil, jetzt)
             };
-            let grund = if grund == depot_journal::bereich::KONTOART_FEHLT {
+            let grund = if grund.contains("Kontoart unbekannt") {
+                format!(
+                    r#" · Echtgeld bleibt gesperrt. Die Kontoart ist nicht als Cash-Konto bestätigt. <a href="/aufgaben#echt-kontoart">Kontoart prüfen</a></p><details><summary>Technischer Befund</summary>{}</details><p>"#,
+                    maskiere(&grund)
+                )
+            } else if grund == depot_journal::bereich::KONTOART_FEHLT {
                 String::new()
             } else {
                 format!(" · {}", maskiere(&grund))
@@ -94,10 +99,7 @@ fn haltbedienung(
         }
     };
     format!(
-        "<section id=\"bereichshalt\"><h2>Handel im {name}</h2>{bedienung}</section>\
-         <section class=\"not-halt\" id=\"not-halt\"><h2>Not-Halt</h2>\
-         <form method=\"post\" action=\"{pfad}/not-halt\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
-         <button>Stoppe neue Aufträge in beiden Bereichen</button></form></section>"
+        r#"<section id="bereichshalt"><details id="einzelhalt"><summary>Halt · Handel im {name}</summary>{bedienung}</details></section>"#
     )
 }
 

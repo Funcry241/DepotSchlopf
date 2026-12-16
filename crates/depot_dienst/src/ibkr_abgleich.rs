@@ -1463,7 +1463,7 @@ fn zeitplanhinweis(d: &Dienst, konto: &str, plan: Plan, jetzt: Zeitpunkt) -> Str
     );
     kurzstatus(
         "offen",
-        "Abgleich zu früh für Ausführungsbelege.",
+        "Papiergeld · Um diese Uhrzeit fehlen möglicherweise noch Ausführungen. Wähle 18:00 Uhr für den Abgleich nach Börsenschluss. Die Taste speichert die Änderung sofort.",
         &formular,
     )
 }
@@ -1497,11 +1497,11 @@ pub(crate) fn einrichtung(d: &Dienst, felder: &[(String, String)], jetzt: Zeitpu
     };
     let hinweis = zeitplanhinweis(d, &konto, werte, jetzt);
     format!(
-        "<section id=\"ibkr-abgleichszeitplan\"><h3>IBKR-Abgleichszeitplan</h3>{meldung}{hinweis}\
+        "<section id=\"ibkr-abgleichszeitplan\"><h3>IBKR-Abgleichszeitplan</h3>{meldung}{hinweis}<details id=\"abgleich-zeitwahl\"><summary>Eigene Uhrzeit wählen · {uhrzeit} Uhr</summary>\
          <form method=\"post\" action=\"/ibkr-abgleich\" data-aenderungen><input type=\"hidden\" name=\"t\" value=\"{}\">\
          <label><input type=\"checkbox\" name=\"aktiv\" value=\"ja\"{haken}> Automatisch an Xetra-Handelstagen abgleichen</label>\
          <label>Uhrzeit (Frankfurter Zeit) <input type=\"time\" name=\"uhrzeit\" value=\"{uhrzeit}\" required></label>\
-         <button type=\"submit\" data-speichern-hervorheben>Abgleichszeitplan speichern</button></form></section>",
+         <button type=\"submit\" data-speichern-hervorheben>Abgleichszeitplan speichern</button></form></details></section>",
         depot_lage::html::maskiere(&d.token),
     )
 }

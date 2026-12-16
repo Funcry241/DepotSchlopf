@@ -1652,7 +1652,7 @@ fn gemeinsamer_kopf_fuehrt_in_allen_bereichen_zur_startseite() -> Result<(), Str
     let zeit = donnerstag(12, 0)?;
     let u = Attrappe::default();
     let kopf = "<header class=\"seitenkopf\">";
-    let logo = "<a class=\"nav-logo\" href=\"/\" aria-label=\"DepotSchlopf – Startseite\">DepotSchlopf</a>";
+    let logo = "<a class=\"nav-logo\" href=\"/\" aria-label=\"DepotSchlopf – Startseite\"><svg";
 
     for (pfad, erwartet) in [
         ("/", 200),

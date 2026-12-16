@@ -363,6 +363,7 @@ pub struct Zustand {
     gemini_laufend: Option<Auftrag>,
     /// Berater, deren Transportaufruf im laufenden Prozess noch auf eine Antwort wartet.
     pub(crate) berater_warten: BTreeSet<BeraterId>,
+    pub(crate) letzter_einsatz: BTreeMap<BeraterId, Zeitpunkt>,
     neuro_abschnitt: Option<NeuroAbschnitt>,
     neuro_wer: Option<BeraterId>,
     pub(crate) neuro_fragenstand: Option<crate::neuroauftraege::Fragenvorschau>,
@@ -1090,6 +1091,7 @@ impl Dienst {
                 laufend: None,
                 gemini_laufend: None,
                 berater_warten: BTreeSet::new(),
+                letzter_einsatz: BTreeMap::new(),
                 neuro_abschnitt: None,
                 neuro_wer: None,
                 neuro_fragenstand: None,
@@ -1756,7 +1758,11 @@ impl Dienst {
             });
             let reserviert = match signal.recv_timeout(abbrechfrist) {
                 Ok(()) => {
-                    self.sperre().neuro_abschnitt = Some(NeuroAbschnitt::Extern);
+                    let mut z = self.sperre();
+                    z.neuro_abschnitt = Some(NeuroAbschnitt::Extern);
+                    if let (Some(wer), Some(zeit)) = (z.neuro_wer, crate::jetzt()) {
+                        z.letzter_einsatz.insert(wer, zeit);
+                    }
                     true
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -2392,6 +2398,9 @@ impl Dienst {
             Art::Papier | Art::Vorbereiten | Art::Simulation | Art::Wochenrueckschau
         ) && let Some((wer, wartet)) = depot_kern::hinweis::lies_berater_anfrage(&zeile)
         {
+            if let Some(t) = zeit {
+                z.letzter_einsatz.insert(wer, t);
+            }
             if wartet {
                 z.berater_warten.insert(wer);
             } else {

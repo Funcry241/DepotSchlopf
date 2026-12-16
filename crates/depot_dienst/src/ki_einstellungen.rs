@@ -35,6 +35,7 @@ type Schaetzung = Option<(AufrufkostenSchaetzung, bool)>;
 
 #[derive(Default)]
 struct Schaubild {
+    belegt: Vec<Modellwahl>,
     dachs: Schaetzung,
     maus: Schaetzung,
     neuro: NeuroKosten,
@@ -64,6 +65,49 @@ impl NeuroKosten {
     }
 }
 
+fn bisher(modell: Modell) -> bool {
+    matches!(
+        modell,
+        Modell::Sonnet55 | Modell::Opus55 | Modell::Terra61 | Modell::Sol62
+    )
+}
+
+// Keine neue Auswahl auf Basis von Listenpreis, Reservierung oder abgelehnter Anfrage.
+fn nachweise(stand: &KiStand) -> Vec<Modellwahl> {
+    let mut belegt = Vec::new();
+    for (nr, b) in stand.buchungen().iter().enumerate() {
+        let Some(w) = stand.modellwahl(nr) else {
+            continue;
+        };
+        let m = w.modell();
+        let anbieter = match b.berater {
+            BeraterId::Maus => "openai",
+            BeraterId::Dachs => "anthropic",
+        };
+        if !bisher(m)
+            && !belegt.contains(&w)
+            && m.berater() == b.berater
+            && stand.buchungsbereich(nr) == Some(ki_einstellungen::KiKontobereich::Papier)
+            && matches!(stand.buchungsbeleg(nr), Some((_, true)))
+            && stand.aufruf(nr).is_some_and(|a| {
+                a.ergebnis == depot_journal::KiAufrufErgebnis::Beantwortet
+                    && a.antwort.is_some()
+                    && a.anbieter == anbieter
+                    && m.passt_meldung(&a.modell)
+                    && a.token_ein.is_some_and(|n| n > 0)
+                    && a.token_aus.is_some_and(|n| n > 0)
+            })
+        {
+            belegt.push(w);
+        }
+    }
+    belegt
+}
+
+fn freigegeben(w: Modellwahl, belegt: &[Modellwahl]) -> bool {
+    bisher(w.modell()) || belegt.contains(&w)
+}
+
 pub(crate) fn speichern(d: &Dienst, formular: &[(String, String)]) -> Vec<u8> {
     let profil = |wer, modell, aufrufe| {
         ki_einstellungen::profil(wer, feld(formular, modell)?, feld(formular, aufrufe)?)
@@ -77,6 +121,19 @@ pub(crate) fn speichern(d: &Dienst, formular: &[(String, String)]) -> Vec<u8> {
     ) else {
         return seiten::fehler(400, "Modell, Denktiefe oder Tageslimit ist ungültig.");
     };
+    let wahlen = [dachs.auswahl, maus.auswahl];
+    if !wahlen.iter().all(|w| bisher(w.modell()))
+        && !Journal::pruefe_lesend(&d.wurzel.join("daten/journal.txt"), |s| {
+            let belegt = nachweise(s.ki());
+            wahlen.iter().all(|&w| freigegeben(w, &belegt))
+        })
+        .unwrap_or(false)
+    {
+        return seiten::fehler(
+            400,
+            "Für dieses Modell und diese Denktiefe fehlt eine bestätigte Abrechnung.",
+        );
+    }
     let neuro_empfaenger = feld(formular, "neuro-empfaenger").map(NeuroEmpfaenger::lies);
     if matches!(neuro_empfaenger, Some(None)) {
         return seiten::fehler(400, "Die Empfängerauswahl für NeuroSchlopf ist ungültig.");
@@ -144,6 +201,7 @@ fn auswerten(stand: &KiStand, e: KiEinstellungen, tag: Option<Datum>) -> Schaubi
         )
     };
     Schaubild {
+        belegt: nachweise(stand),
         dachs: schaetzung(stand, "anthropic", e.dachs.auswahl),
         maus: schaetzung(stand, "openai", e.maus.auswahl),
         neuro: NeuroKosten {
@@ -224,6 +282,7 @@ fn beraterzeile(
     wer: BeraterId,
     p: BeraterEinstellung,
     schaetzung: Option<(AufrufkostenSchaetzung, bool)>,
+    belegt: &[Modellwahl],
 ) {
     let (name, kurz) = match wer {
         BeraterId::Dachs => ("Dachs", "dachs"),
@@ -236,9 +295,38 @@ fn beraterzeile(
         s,
         "><th scope=\"row\">{name}</th><td><select name=\"{kurz}-modell\" aria-label=\"{name} Modell und Denktiefe\">"
     );
+    let mut katalog = String::new();
     for &modell in Modell::fuer_berater(wer) {
-        let _ = write!(s, "<optgroup label=\"{}\">", modell.name());
+        let grenze = depot_lage::ki_kostenschaetzung::aufrufgrenze(modell)
+            .map_or_else(|| "offen".into(), |g| g.to_string());
+        let erlaubt =
+            |tiefe| Modellwahl::neu(wer, modell, tiefe).is_some_and(|w| freigegeben(w, belegt));
+        let gesperrt: Vec<_> = modell
+            .stufen()
+            .iter()
+            .filter(|&&t| !erlaubt(t))
+            .map(|t| t.name())
+            .collect();
+        if !gesperrt.is_empty() {
+            let _ = write!(
+                katalog,
+                "<li>{} · bis {grenze} je Standardaufruf · {}</li>",
+                modell.name(),
+                gesperrt.join(", ")
+            );
+        }
+        if gesperrt.len() == modell.stufen().len() {
+            continue;
+        }
+        let _ = write!(
+            s,
+            r#"<optgroup label="{}" data-grenze="{grenze}">"#,
+            modell.name()
+        );
         for &tiefe in modell.stufen() {
+            if !erlaubt(tiefe) {
+                continue;
+            }
             let gewaehlt = p.auswahl.modell() == modell && p.auswahl.denktiefe() == tiefe;
             let _ = write!(
                 s,
@@ -253,6 +341,12 @@ fn beraterzeile(
         s.push_str("</optgroup>");
     }
     s.push_str("</select>");
+    if !katalog.is_empty() {
+        let _ = write!(
+            s,
+            "<details><summary>Weitere Modelle und Denktiefen</summary><p>Für diese Kombinationen fehlt noch eine beantwortete und abgerechnete Anfrage im Papierkonto. Sie bleiben gesperrt.</p><ul>{katalog}</ul></details>"
+        );
+    }
     if let Some((wert, vorlaeufig)) = schaetzung {
         let zusatz = if vorlaeufig {
             " · vorläufig, Denktiefe unbelegt"
@@ -368,8 +462,20 @@ pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String 
          <th scope=\"col\">Aufrufe pro Tag</th><th scope=\"col\">Kosten pro Tag</th>\
          <th scope=\"col\">pro Monat</th><th scope=\"col\">pro Jahr</th></tr></thead><tbody>"
     );
-    beraterzeile(&mut s, BeraterId::Dachs, e.dachs, auswertung.dachs);
-    beraterzeile(&mut s, BeraterId::Maus, e.maus, auswertung.maus);
+    beraterzeile(
+        &mut s,
+        BeraterId::Dachs,
+        e.dachs,
+        auswertung.dachs,
+        &auswertung.belegt,
+    );
+    beraterzeile(
+        &mut s,
+        BeraterId::Maus,
+        e.maus,
+        auswertung.maus,
+        &auswertung.belegt,
+    );
     let gemini = gemini::budget(&daten, tag);
     let gratis = |_| Some(Cent::NULL);
     s.push_str("<tr data-kostenlimit=\"gemini-aufrufe\"");
@@ -696,5 +802,35 @@ mod tests {
             vorschau(NeuroEmpfaenger::Maus),
             Some(["0,12 €", "3,60 €", "43,80 €"].map(str::to_owned))
         );
+    }
+}
+
+#[cfg(test)]
+mod modellbelege {
+    use super::*;
+    #[test]
+    fn belege_gelten_nur_fuer_genau_eine_kombination() -> Result<(), String> {
+        use depot_kern::modelle::Denktiefe;
+        let mut neu = Vec::new();
+        for wer in [BeraterId::Dachs, BeraterId::Maus] {
+            for &m in Modell::fuer_berater(wer) {
+                for &t in m.stufen() {
+                    let w = Modellwahl::neu(wer, m, t).ok_or("Kombination")?;
+                    if bisher(m) {
+                        assert!(freigegeben(w, &[]));
+                    } else {
+                        neu.push(w);
+                    }
+                }
+            }
+        }
+        let luna =
+            Modellwahl::neu(BeraterId::Maus, Modell::Luna6, Denktiefe::Ohne).ok_or("Luna")?;
+        assert!(neu.contains(&luna));
+        for w in neu {
+            assert!(!freigegeben(w, &[]));
+            assert_eq!(freigegeben(w, &[luna]), w == luna);
+        }
+        Ok(())
     }
 }
