@@ -1406,6 +1406,38 @@ impl Journal {
             .find(|absicht| absicht.nr() == nr)
     }
 
+    /// W4. Auch bei einer Störung eines der drei Speicherwege die anderen versuchen.
+    /// Die Warnung hebt weder einen bestehenden Halt auf noch ändert sie einen Auftrag.
+    pub fn schutz_ungewiss(
+        &mut self,
+        bereich: crate::postausgang::Meldebereich,
+        tag: Datum,
+        auftrag: &GenehmigterAuftrag,
+    ) -> Result<String, JournalFehler> {
+        use crate::postausgang::Meldebereich;
+        let fehler = || JournalFehler::Halt("Schutz ungewiss. Journalpfad fehlt.".into());
+        let ordner = self.pfad.parent().ok_or_else(fehler)?;
+        let (stamm, name) = match bereich {
+            Meldebereich::Papier => (ordner, "Papiergeld"),
+            Meldebereich::Echt => (ordner.parent().ok_or_else(fehler)?, "Echtgeld"),
+        };
+        let a = auftrag.auftrag();
+        let mut text = format!(
+            "{name} · Schutz ungewiss für {} Stück {}. Kurs fehlt oder ist zu alt. Kein Versand. Bitte das {}-Gateway und die offenen Aufträge prüfen.",
+            a.stueck, a.isin, name
+        );
+        let sperre = crate::bereichshalt::setzen(ordner);
+        if crate::postausgang::schutz_ungewiss(stamm, bereich, tag).is_err() {
+            text.push_str(" Handy-Hinweis konnte nicht gespeichert werden.");
+        }
+        if sperre.is_err() {
+            text.push_str(" Bereichshalt konnte nicht gespeichert werden.");
+        }
+        self.begruende(tag, "Schutzkurs", &text)?;
+        sperre.map_err(JournalFehler::Halt)?;
+        Ok(text)
+    }
+
     /// Verriegelt die Auftragsstelle nach einem mehrdeutigen Brokerergebnis. Die
     /// bereits belegte Absicht sperrt weitere Versuche auch bei Schreibfehlern.
     pub fn halte_echtversand_an(

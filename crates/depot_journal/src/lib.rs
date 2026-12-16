@@ -80,6 +80,7 @@ pub mod papierkauf;
 pub mod postausgang;
 pub mod programmbeleg;
 pub mod rss_abruf;
+pub mod schutzkurs;
 pub mod splitverdacht;
 pub use kasse::KiZweck;
 pub use ki_abrechnung::KiAbrechnung;

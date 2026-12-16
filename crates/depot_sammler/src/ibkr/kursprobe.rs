@@ -391,7 +391,17 @@ fn gatewaykonto_pruefen(client: &Client, papier: &Bereich<Papier>) -> Result<(),
     })
 }
 
-fn aufnahme(wurzel: &Path, isin: Option<&str>) -> Result<(), Befund> {
+/// Nur der lesende Sammler greift auf das Papier-Gateway zu. Der aufrufende
+/// Papiertag hält die Journalsperre und belegt die Antwort vor der Verwendung.
+pub fn schutzkurs(wurzel: &Path, isin: &str) -> ExitCode {
+    let Ok(beleg) = aufnahme(wurzel, Some(isin)) else {
+        return ExitCode::FAILURE;
+    };
+    println!("{}", depot_journal::schutzkurs::antwort(&beleg));
+    ExitCode::SUCCESS
+}
+
+fn aufnahme(wurzel: &Path, isin: Option<&str>) -> Result<depot_journal::KursBeleg, Befund> {
     let (papier, id, isin) = konfiguration(wurzel, isin)?;
     let tap = Aufnahmeordner::neu()?;
     let (client, hinweise) = Client::builder()
@@ -454,7 +464,6 @@ fn aufnahme(wurzel: &Path, isin: Option<&str>) -> Result<(), Befund> {
         },
         &Grenzen::standard(),
     )
-    .map(|_| ())
     .map_err(Befund::from)
 }
 

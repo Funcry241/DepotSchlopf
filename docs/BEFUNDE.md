@@ -133,7 +133,7 @@ cargo test --locked --offline -p depot_journal --test ki befund_1_k0
 | 2·W1 | Steuer-, Preis- und Brokerangaben nicht freigegeben | Kap. 13, 15: vor dem Start mit Primärquellen und tatsächlichem Konto prüfen | entfällt (Prüfung vor Stufe 8) | vor Stufe 8 | berücksichtigt | offen |
 | 2·W2 | Papierbefund ist kein Renditebeweis | R16, Kap. 19 Stufe 8 | entfällt | laufend | berücksichtigt | offen |
 | 2·W3 | Geheimnisse in erlaubten Dateien | R28 Inhaltsprüfung | Geheimnismuster in verfolgter Datei bricht den Export ab | Stufe 2 | berücksichtigt | offen, Test grün (Gate und Export) |
-| 2·W4 | Kursalter je Schutzfunktion | Kap. 18 Höchstalter | zu alter Kurs führt zu Halt | Stufe 4 | berücksichtigt | offen |
+| 2·W4 | Kursalter je Schutzfunktion | Kap. 18 Höchstalter | Nach Fristablauf frischen Kurs belegen und das Verkaufslimit neu berechnen. Ohne Beleg Bereichshalt, Warnung und kein Versand. Gegenproben `befund_2_w4_*` in Papierlauf und Echtversand mit Testbroker. | Stufe 4 | berücksichtigt | offen, Test grün, unabhängige Prüfung ausstehend |
 
 ## Prüfung 3 – Stand 254e484 (4 Restpunkte)
 

@@ -169,6 +169,10 @@ fn lauf(kauf: bool, spaete_gebuehr: bool) -> io::Result<()> {
     };
     let order = auftrag.auftrag();
     let mut broker = testbroker(zeit, isin.clone(), order.limit)?;
+    if !kauf {
+        // Außerhalb des bisherigen Limitkorridors. Der neue Tick trägt einen halben Cent.
+        broker.preis = Preis::aus_fein(93_005_000);
+    }
     broker.stand = Kontoauszug {
         bargeld: topf.bargeld(),
         bestand: topf.positionen().clone(),
@@ -240,10 +244,30 @@ fn lauf(kauf: bool, spaete_gebuehr: bool) -> io::Result<()> {
         );
     }
     pruefe_draht(netz, &broker, kauf)?;
-    pruefe_buchung(&pfad, &topf, order, kauf)?;
+    let erwartet = erwartete_order(order, &broker, kauf);
+    pruefe_buchung(&pfad, &topf, &erwartet, kauf)?;
+    let bytes = fs::read(&pfad)?;
     assert!(auftragslauf(vor, &mut broker, jetzt, lesen).is_err());
     assert_eq!(broker.aufrufe, 1);
+    assert_eq!(bytes, fs::read(&pfad)?);
     Ok(())
+}
+
+fn erwartete_order(
+    order: &depot_regelwerk::Auftrag,
+    broker: &Testbroker,
+    kauf: bool,
+) -> depot_regelwerk::Auftrag {
+    let mut erwartet = order.clone();
+    if !kauf {
+        assert_eq!(order.limit, Cent(9_700));
+        erwartet.limit = Cent(9_208);
+        assert_eq!(
+            broker.gesendet.as_ref().and_then(|o| o.limit_price),
+            Some(92.08)
+        );
+    }
+    erwartet
 }
 
 fn pruefe_draht(
@@ -310,5 +334,71 @@ fn kauf_und_verkauf_bis_zum_journal() -> io::Result<()> {
     lauf(false, false)?;
     lauf(true, true)?;
     println!("Testbroker bestätigt beide Endstände");
+    Ok(())
+}
+
+#[test]
+fn befund_2_w4_kein_echtversand_mit_abgelaufenem_tick() -> io::Result<()> {
+    for ablauf_beim_versand in [false, true] {
+        let daten = Testdaten::neu()?;
+        let bereich = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+        let jetzt = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| testfehler("Zeit"))?;
+        let frist = Zeitpunkt::lies("2026-11-02T10:00:15Z").ok_or_else(|| testfehler("Frist"))?;
+        let isin = Isin::neu("IE00B4L5Y983").map_err(testfehler)?;
+        let pfad = bereich.daten().join("journal.txt");
+        let (topf, auftrag) = testauftrag(false, &pfad, jetzt, &isin)?;
+        bereich
+            .belege_gatewaykontoart(jetzt, Some("CASH"))
+            .map_err(testfehler)?;
+        let vor = Vorbereitung {
+            daten: &daten.0,
+            stand: teststand(),
+            auftrag: &auftrag,
+            frist,
+        };
+        testfreigabe(&daten.0, &bereich, vor.stand, jetzt)?;
+        let tick = Zeitpunkt::lies(if ablauf_beim_versand {
+            "2026-11-02T09:40:00Z"
+        } else {
+            "2026-11-02T09:39:59Z"
+        })
+        .ok_or_else(|| testfehler("Kurszeit"))?;
+        let mut broker = testbroker(tick, isin.clone(), auftrag.auftrag().limit)?;
+        broker.stand = Kontoauszug {
+            bargeld: topf.bargeld(),
+            bestand: topf.positionen().clone(),
+            ..Kontoauszug::default()
+        };
+        broker.zweiter = Some(broker.stand.clone());
+        let spaeter =
+            Zeitpunkt::lies("2026-11-02T10:00:01Z").ok_or_else(|| testfehler("Versandzeit"))?;
+        let mut uhr = [jetzt, jetzt, jetzt, jetzt, spaeter].into_iter();
+        assert!(echtversand::versuche(vor, &mut broker, || uhr.next()).is_err());
+        assert!(broker.gesendet.is_none());
+        assert!(
+            depot_journal::bereichshalt::ist_bereichshalt(&daten.0, bereich.daten())
+                .map_err(testfehler)?
+        );
+        assert!(!daten.0.join("bereich.halt").exists());
+        let j = Journal::oeffnen(&pfad).map_err(testfehler)?;
+        assert!(j.stand().offene_auftraege().next().is_none());
+        assert!(
+            j.stand()
+                .begruendungen()
+                .iter()
+                .any(|(_, _, s)| s.contains("Schutz ungewiss"))
+        );
+        assert_eq!(
+            j.stand()
+                .auftrag(auftrag.auftrag().kennung.nr())
+                .map(|a| a.zustand),
+            ablauf_beim_versand.then_some(AuftragsZustand::Verworfen)
+        );
+        drop(j);
+        let bytes = fs::read(&pfad)?;
+        assert!(echtversand::versuche(vor, &mut broker, || Some(spaeter)).is_err());
+        assert_eq!(bytes, fs::read(&pfad)?);
+        assert!(broker.gesendet.is_none());
+    }
     Ok(())
 }

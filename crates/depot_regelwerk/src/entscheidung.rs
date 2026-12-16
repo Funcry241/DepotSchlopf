@@ -176,7 +176,7 @@ impl Kandidat {
 /// Das Limit in ganzen Cent zur sicheren Seite: Ein Kauflimit ist ein Hoechstpreis und wird
 /// abgerundet, ein Verkaufslimit ist ein Mindestpreis und wird aufgerundet. So kauft kein
 /// Auftrag teurer und verkauft keiner billiger als Kurs und Limit-Abstand vorsehen.
-fn limit_fuer(abstand: i64, kurs: Preis, richtung: Richtung) -> Option<Cent> {
+pub(crate) fn limit_fuer(abstand: i64, kurs: Preis, richtung: Richtung) -> Option<Cent> {
     match richtung {
         Richtung::Kauf => kurs.mal_bp(BP_GANZ.checked_add(abstand)?, Rundung::Ab),
         Richtung::Verkauf => kurs.mal_bp(BP_GANZ.checked_sub(abstand)?, Rundung::Auf),

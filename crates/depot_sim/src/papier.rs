@@ -34,6 +34,16 @@ pub enum Sendeantwort {
 
 /// Der Broker, wie die Auftragsstelle ihn sieht: lesen wie der Kontowaechter, dazu senden.
 pub trait Broker: Konto {
+    /// Nur ein neuer, rein lesender Snapshot. Keine Ausführung und kein Rückgriff auf den Schluss.
+    fn schutzkurs(&mut self, _isin: &Isin) -> Option<depot_journal::KursBeleg> {
+        None
+    }
+
+    /// Die Testuhr muss für die Wiederholung keine echte Zeit verstreichen lassen.
+    fn warte_auf_schutzkurs(&self, _sekunden: u64) -> bool {
+        true
+    }
+
     fn sende(&mut self, auftrag: &GenehmigterAuftrag) -> Sendeantwort;
     /// Versand mit belegter Zeit fuer einen Auftrag im Papiertag.
     fn sende_am(&mut self, _auftrag: &GenehmigterAuftrag, _zeit: Zeitpunkt) -> Sendeantwort {

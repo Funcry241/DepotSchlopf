@@ -134,6 +134,18 @@ impl Echtbroker for Sender<'_> {
         if b != self.sitzung.bereich || auftrag.auftrag().isin != self.markt.isin {
             return Err(DATEN);
         }
+        if auftrag.beleg().anlass.zwingend() {
+            // Der reguläre Langfristlauf genehmigt nur Umschichtungen. Für einen separat
+            // genehmigten Zwangsausstieg exakt denselben Vertrag neu abfragen.
+            let s = &self.sitzung;
+            let details = eunl_kontrakt(&s.client, s.daten, s.bereich).map_err(|_| DATEN)?;
+            let (markt, kontrakt) = vorpruefung::echtkurse(&s.client, &details)?;
+            if kontrakt.contract_id != self.kontrakt.contract_id || markt.isin != self.markt.isin {
+                return Err(DATEN);
+            }
+            self.markt = markt;
+            self.kontrakt = kontrakt;
+        }
         self.pruefe()?;
         Ok(Brokerstand {
             kontrakt: self.kontrakt.clone(),
@@ -354,6 +366,9 @@ pub fn lauf(
     }) {
         Ok(Ausgang::Abgeglichen(z)) if !z.offen() => Ok("EUNL-Auftrag abgeglichen."),
         Ok(_) | Err(Fehler::Unklar(_)) => Err(OFFEN),
+        Err(Fehler::SchutzUngewiss) => Err(
+            "Echtgeld angehalten. Schutz ungewiss. Kurs und offene Aufträge im Echtgeld-Gateway prüfen.",
+        ),
         Err(Fehler::Abgelehnt(201)) => Err(
             "IBKR hat den Auftrag abgelehnt (201). Keine Ausführung. Das Tagesfenster bleibt verbraucht.",
         ),

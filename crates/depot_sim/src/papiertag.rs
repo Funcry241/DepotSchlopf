@@ -897,6 +897,35 @@ pub(crate) fn papiertag_mit_modellreserve(
     )
 }
 
+fn schutzabschluss(
+    j: &mut Journal,
+    z: &Zyklus<'_>,
+    hoch: Cent,
+    ausgang: Result<Cent, LaufFehler>,
+    konto: &mut dyn Broker,
+) -> Result<Cent, LaufFehler> {
+    match ausgang {
+        Err(LaufFehler::SchutzUngewiss(text)) => {
+            // Der Bereich bleibt angehalten. Den abgebrochenen Tag nicht erneut beraten,
+            // seine bisherigen Buchungen und Verlustgrenzen auch beim Neustart erhalten.
+            let wert = depotwert(j.stand().toepfe().values(), z.bewertung, Rundung::Auf)
+                .ok_or_else(|| rechnung("Depotwert beim Schutz-Halt"))?;
+            let stand = if z.gesperrt.is_empty() {
+                hoch.max(wert)
+            } else {
+                hoch
+            };
+            j.schliesse_ab(z.tag.datum, stand, z.abdruck)
+                .map_err(journal)?;
+            if let Some(uhr) = z.uhr {
+                crate::lauf::schutzkurs::wiederhole(j, konto, uhr)?;
+            }
+            Err(halt(text))
+        }
+        ergebnis => ergebnis,
+    }
+}
+
 fn fuehre_papiertag_aus(
     j: &mut Journal,
     heute: Datum,
@@ -1004,7 +1033,8 @@ fn fuehre_papiertag_aus(
         gesperrt: &gesperrt,
         bewertung: &bewertung,
     };
-    let hoechststand = ein_tag(j, &z, hoch, &wahl.fehler, beteiligte)?;
+    let ausgang = ein_tag(j, &z, hoch, &wahl.fehler, beteiligte);
+    let hoechststand = schutzabschluss(j, &z, hoch, ausgang, beteiligte.konto)?;
     Ok(Ausgang::Abgeschlossen {
         datum: tag.datum,
         hoechststand,
