@@ -1,4 +1,5 @@
 pub(crate) mod echt;
+mod verkauf;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +34,7 @@ pub(crate) struct Pilotstand {
     pub(super) versand: Versand,
     pub(super) broker: Option<(u64, Option<Zeitpunkt>)>,
     pub(super) abgleich: Option<Abgleich>,
+    verkaeufe: BTreeMap<u64, verkauf::Abschluss>,
     pub(super) halt: Option<Haltgrund>,
     pub(super) storno_versuch: Option<StornoKennung>,
     pub(super) storno_bestaetigt: bool,
@@ -641,6 +643,7 @@ fn belege_versand(stand: &mut Stand, versand: Versand) -> Result<(), String> {
             versand,
             broker: None,
             abgleich: None,
+            verkaeufe: BTreeMap::new(),
             halt: None,
             storno_versuch: None,
             storno_bestaetigt: false,
@@ -651,6 +654,19 @@ fn belege_versand(stand: &mut Stand, versand: Versand) -> Result<(), String> {
 }
 
 pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
+    if let Some(inhalt) = text.strip_prefix("verkaufsabschluss;") {
+        return verkauf::anwenden(stand, inhalt);
+    }
+    if stand
+        .letzter_ibkr_pilot()
+        .is_some_and(|p| !p.verkaeufe.is_empty())
+    {
+        return Err("Pilotkauf nach Verkaufsabschluss nicht mehr veränderbar".into());
+    }
+    kaufeintrag_anwenden(stand, text)
+}
+
+fn kaufeintrag_anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
     let eintrag = Eintrag::lies(text)
         .filter(|e| e.text() == text)
         .ok_or("IBKR-Pilotbeleg unlesbar oder nicht kanonisch")?;
