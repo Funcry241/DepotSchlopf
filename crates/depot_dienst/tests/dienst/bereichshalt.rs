@@ -486,3 +486,20 @@ fn neuer_halt_waehrend_des_desktopdialogs_bleibt_gesetzt() -> Result<(), String>
     assert!(halt::pruefe(&daten, &daten).is_err());
     Ok(())
 }
+
+#[test]
+fn anzeige_zaehlt_haltwechsel_auch_im_selben_augenblick() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let zeit = donnerstag(18, 0)?;
+    let takt = || get(&d, "/teil/takt", zeit);
+    let alt = takt();
+    assert!(alt.contains("data-version="));
+    assert_eq!(alt, takt());
+    let panel = || get(&d, "/teil/statuspanel?profil=papier", zeit);
+    let vorher = panel();
+    halt::nothalt(&d.wurzel.join("daten"))?;
+    assert_ne!(alt, takt());
+    assert_ne!(vorher, panel());
+    assert_eq!(panel(), panel());
+    Ok(())
+}

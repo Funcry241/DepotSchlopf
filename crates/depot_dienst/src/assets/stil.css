@@ -883,3 +883,6 @@ html[data-betriebsprofil=echtgeld] .kopfrahmen > .profilkopf {
   outline: 2px solid #b0d6ed;
   outline-offset: 1px;
 }
+
+[data-ungeklaert] :is(.statuspanel,.instrumente,.frontwerte) { visibility:hidden }
+[data-ungeklaert] .seitenkopf::after { content:"Verbindung ungeklärt · Anzeige wird geprüft"; color:#ffb44a }

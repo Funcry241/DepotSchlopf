@@ -950,7 +950,7 @@ fn rahmen_mit_kopf(
         s,
         "<!doctype html><html lang=\"de\"{profildaten}><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>{dokumenttitel}</title><style>{STIL}{STIL_DIENST}{otter_stil}{herz_stil}</style></head><body>\
+         <title>{dokumenttitel}</title><style>{STIL}{STIL_DIENST}{otter_stil}{herz_stil}</style></head><body data-takt>\
          <div id=\"getrennt\" class=\"banner\" hidden>Verbindung zum Dienst getrennt, etwa \
          beim Neustart nach einem Update. Die Seite verbindet sich von selbst neu. Wenn du das schwarze \
          Fenster geschlossen hast, starte DepotSchlopf.cmd erneut.</div>\

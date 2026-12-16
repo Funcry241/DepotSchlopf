@@ -21,6 +21,7 @@
 
 pub mod aktualisierung;
 mod analyse;
+mod anzeige;
 mod aufgaben;
 pub mod autostart;
 mod belegpruefung;
@@ -693,6 +694,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
         "/neuroschlopf/lernlauf.json" => neuro2026::daten(),
         "/gespraeche/rohtext" => gespraechsrohtext(d, a),
         "/export" => seiten::fehler(405, "Verwende das Analyse-Exportformular."),
+        "/teil/takt" => anzeige::takt(d, jetzt),
         "/teil/verbindung" | "/teil/status" => verbindungsstatus(d, tag),
         "/teil/sicherung" => antwort(200, HTML, sicherungsinfo(d, jetzt).as_bytes()),
         "/teil/ibkr-abgleich" => antwort(200, HTML, ibkr_abgleich::status(d, jetzt).as_bytes()),

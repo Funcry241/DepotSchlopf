@@ -273,11 +273,23 @@
     }
     banner.hidden = false;
   }
+  var mitTakt = document.body?.hasAttribute?.("data-takt");
+  var standFolge = 0;
+  function unsicher(istEs) {
+    if (!mitTakt) { return; }
+    document.body.toggleAttribute("data-ungeklaert", istEs);
+    if (istEs) { standFolge += 1; }
+  }
   async function verbindung() {
     var g = generation;
     var fehler = false;
     try {
-      var t = await lade("/teil/status");
+      var t;
+      try { t = await lade(mitTakt ? "/teil/takt" : "/teil/status"); }
+      catch (e) {
+        if (!mitTakt || e.message !== "404" || g !== generation) { throw e; }
+        t = await lade("/teil/status"); // Rückfall auf einen früheren Dienst.
+      }
       if (g !== generation || pausiert) { return; }
       var neu = kennung(t);
       if (!neu) { throw new Error("Startkennung fehlt"); }
@@ -287,6 +299,7 @@
       }
       var bereit = t.indexOf('data-bereit="nein"') === -1;
       if (!bereit) {
+        unsicher(true);
         if (updateWartetSeit === null) { updateWartetSeit = Date.now(); }
         zeigeUpdateWartezeit();
         return;
@@ -302,6 +315,7 @@
       updateWartetSeit = null;
       banner.removeAttribute("data-update-wartet");
       if (andererStart || updateBestaetigt || (start && neu !== start)) {
+        unsicher(true);
         andererStart = true;
         var ziel = wiederverbindungsziel();
         if (offen()) {
@@ -323,10 +337,17 @@
       } else {
         start = neu;
         banner.hidden = true;
+        if (mitTakt) {
+          var v = /data-version="([0-9]+)-([0-9]+)-([0-9]+)"/.exec(t);
+          if (!v) { throw new Error("Anzeigestand fehlt"); }
+          var ok = await Promise.all(teile.map(function (f) { return f(v); }));
+          if (g === generation) { unsicher(!ok.every(Boolean)); }
+        }
       }
     } catch (_) {
       if (g !== generation || pausiert) { return; }
       fehler = true;
+      unsicher(true);
       if (updateWartetSeit === null && updateErwartetSeit !== null) {
         updateWartetSeit = updateErwartetSeit;
       }
@@ -380,7 +401,11 @@
     var aufgaben = url === "/teil/aufgaben";
     var zuletzt = null;
     var geldstand = null;
-    return async function hole() {
+    var letzteVersion = null;
+    return async function hole(v) {
+      var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
+      var version = v ? generation + "/" + standFolge + "/" + v[index] : null;
+      if (version && letzteVersion === version) { return true; }
       var g = generation;
       var fehler = false;
       try {
@@ -393,16 +418,16 @@
         if (g !== generation || pausiert || neuladen) { return; }
         var neu = kennung(t);
         // Der zentrale Verbindungstest wartet auf die Bestätigung und lädt genau einmal neu.
-        if (start && neu && neu !== start) { return; }
+        if (start && neu && neu !== start) { return false; }
         var geldKennung = generation + "/" + geldVerbindung;
         var geldAnimation = geldstand === geldKennung && !herzVerbindung;
         geldstand = herzVerbindung ? null : geldKennung;
         if ((!depot || t) && t !== zuletzt) {
           var fokus = document.activeElement;
           if (aufgaben && ((fokus && ziel.contains(fokus) && fokus.matches("input, select, textarea, button"))
-              || Array.from(ziel.querySelectorAll("form[data-aenderungen]")).some(istGeaendert))) { return; }
+              || Array.from(ziel.querySelectorAll("form[data-aenderungen]")).some(istGeaendert))) { return true; }
           var geldbewegung = papierpruefungen && ziel.querySelector("form#geldbewegung");
-          if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return; }
+          if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return true; }
           var fokusImTeil = (papierpruefungen || statuspanel) && fokus && ziel.contains(fokus);
           var fokusId = fokusImTeil ? fokus.id : "";
           var klappengruppe = statuspanel && fokusImTeil && fokus.closest(".statusklappe")
@@ -456,21 +481,35 @@
             }
           }
         }
-      } catch (_) { fehler = true; geldstand = null; }
-      finally { if (g === generation) { planeAbruf(hole, aufgabenzahl ? 10000 : (fehler || aufgaben ? 5000 : 2000)); } }
+        letzteVersion = version;
+        return true;
+      } catch (_) { fehler = true; geldstand = null; return !statuspanel && !url.startsWith("/teil/front"); }
+      finally { if (!mitTakt && g === generation) { planeAbruf(hole, aufgabenzahl ? 10000 : (fehler || aufgaben ? 5000 : 2000)); } }
     };
   });
   function starte() {
     planeAbruf(verbindung, 0);
-    teile.forEach(function (f) { planeAbruf(f, 2000); });
+    if (!mitTakt) { teile.forEach(function (f) { planeAbruf(f, 2000); }); }
   }
-  window.addEventListener("pagehide", function () {
+  function pause() {
+    if (pausiert) { return; }
+    unsicher(true);
     pausiert = true;
     generation += 1;
     timer.forEach(function (id) { clearTimeout(id); });
     timer.clear();
     anfragen.forEach(function (a) { a.abort(); });
+  }
+  function fortsetzen() {
+    if (!pausiert || document.hidden) { return; }
+    pausiert = false;
+    generation += 1;
+    starte();
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { pause(); } else { fortsetzen(); }
   });
+  window.addEventListener("pagehide", pause);
   window.addEventListener("pageshow", function (e) {
     gehtWeg = false;
     document.querySelectorAll("button[data-gesendet]").forEach(function (b) {
@@ -479,9 +518,9 @@
       b.disabled = false;
     });
     formulare().forEach(zeige);
-    if (e.persisted) { pausiert = false; generation += 1; starte(); }
+    if (e.persisted) { fortsetzen(); }
   });
-  starte();
+  if (document.hidden) { pause(); } else { starte(); }
 })();
 
 // Die Referenzansicht zeigt den gemessenen Lauf des separaten Lernkerns.

@@ -1470,7 +1470,7 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null}={}) {
+function browser({takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const attributes=new Set();
   const banner={hidden:true,textContent:'',setAttribute:n=>attributes.add(n),removeAttribute:n=>attributes.delete(n),hasAttribute:n=>attributes.has(n)}, reconnect={hidden:true}, reconnectLink={href:'/einrichtung'};
@@ -1498,7 +1498,7 @@ function browser({parts=0,response=()=>reply(health()),href='http://127.0.0.1:47
     querySelectorAll(s){return s==='[data-wert][data-schluessel]'?this.werte:[];}
   }));
   const plane=(f,delay)=>{const id=++nr;timers.set(id,{f,at:now+delay});return id;};
-  const document={activeElement:null,body:{},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
+  const document={activeElement:null,body:{hasAttribute:()=>takt,toggleAttribute(k,v){this[k]=v;}},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
     if(id.startsWith('ki-budget-'))return budget?.ids[id]??null;
     const fokuselement=elements.map(e=>e.fokuspunkte.get(id)).find(Boolean);
     return budget?.ids[id]??fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
@@ -1976,6 +1976,23 @@ test('Neustart verwirft ungespeicherte Zugangsdaten nicht automatisch',async()=>
   assert.equal(f.input.value,'nur-im-formular');
   const weg=ereignis();b.events.beforeunload(weg);assert.equal(weg.verhindert,true);
   f.input.value='';await b.advance(2000);assert.deepEqual(b.navigations,['/einrichtung#update']);
+});
+test('Takt prüft sofort, schont ruhende Teile und holt nach Rückkehr neu', async()=>{
+  let v='1-1-1',offline=false;
+  const b=browser({takt:true,href:'http://127.0.0.1:47410/papier/',parts:2,urls:['/teil/statuspanel?profil=papier','/teil/statuspanel?profil=echt'],
+    response:u=>{if(offline)throw Error('offline');return reply(health()+'<i data-version="'+v+'"></i>');}});
+  await b.advance(0);
+  assert.equal(b.requests[0].url,'/teil/takt');
+  assert.equal(b.requests.length,3);
+  await b.advance(4000);assert.equal(b.requests.length,5);
+  v='2-1-2';await b.advance(2000);assert.equal(b.requests.length,7);
+  assert.match(b.requests.at(-1).url,/papier/);
+  b.document.hidden=true;b.docEvents.visibilitychange();await b.advance(61000);
+  assert.equal(b.requests.length,7);
+  b.document.hidden=false;b.docEvents.visibilitychange();await b.advance(0);
+  assert.equal(b.requests.length,10);
+  offline=true;await b.advance(2000);assert.equal(b.document.body['data-ungeklaert'],true);
+  offline=false;await b.advance(5000);assert.equal(b.document.body['data-ungeklaert'],false);
 });
 test('auch Protokoll und Bestätigung ohne Live-Bereich prüfen die Verbindung',async()=>{
   for(const href of ['http://127.0.0.1:47410/protokoll?lauf=123-4#ende','http://127.0.0.1:47410/bestaetigen?art=update&sha=abc']){
