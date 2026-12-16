@@ -78,6 +78,8 @@ struct Gestoert {
     auftrag_verloren: bool,
     /// Fremde Buchung beim ersten Markt.
     fremd: Option<Cent>,
+    /// Fester Kontoauszug für den ersten Abgleich und den Wiederanlauf.
+    auszug_probe: Option<Kontoauszug>,
 }
 
 impl Gestoert {
@@ -87,13 +89,16 @@ impl Gestoert {
             antwort_verloren: false,
             auftrag_verloren: false,
             fremd: None,
+            auszug_probe: None,
         }
     }
 }
 
 impl Konto for Gestoert {
     fn auszug(&self) -> Kontoauszug {
-        self.innen.auszug()
+        self.auszug_probe
+            .clone()
+            .unwrap_or_else(|| self.innen.auszug())
     }
     fn order(&self, nr: u64) -> Option<KontoOrder> {
         self.innen.order(nr)
@@ -346,6 +351,66 @@ fn absturz_direkt_nach_dem_senden_bucht_einmal_und_sendet_nicht() -> Result<(), 
     } else {
         Err(format!("{offen:#?}"))
     }
+}
+
+/// Bereits beim ersten Abgleich gibt es einen verkaufbaren Bestand. Jede Störung muss
+/// den Lauf vor einem Auftrag anhalten und einen eigenen Grund im Journal hinterlassen.
+#[test]
+fn befund_6_n01_drei_kontoabweichungen_melden_halt_ohne_verkauf() -> Result<(), String> {
+    use depot_journal::Abweichung;
+
+    let (mut s, mut dachs, mut maus) = beispiel()?;
+    let werte = s.universum.isins();
+    let wert = werte.first().ok_or("Vorbedingung: Testwert")?;
+    let topf = s.start.first_mut().ok_or("Vorbedingung: Starttopf")?;
+    topf.setze_bestand(wert.clone(), 2);
+    let normal = konto(&s)?.auszug();
+    assert_eq!(normal.bestand.get(wert), Some(&2));
+
+    let mut negativ = normal.clone();
+    negativ.bargeld = Cent(-1);
+    let mut dollar = normal.clone();
+    dollar.fremde_waehrungen.insert("USD".into());
+    let mut belastung = normal.clone();
+    belastung.bargeld = normal.bargeld.checked_sub(Cent(500)).ok_or("Belastung")?;
+    let differenz = Abweichung::Bargeld {
+        journal: normal.bargeld,
+        konto: belastung.bargeld,
+    };
+    for (auszug, abweichung) in [
+        (negativ, Abweichung::SaldoNegativ(Cent(-1))),
+        (dollar, Abweichung::Fremdwaehrung("USD".into())),
+        (belastung, differenz),
+    ] {
+        let ort = Ort::neu()?;
+        let mut pk = Gestoert::neu(konto(&s)?);
+        pk.auszug_probe = Some(auszug);
+        let grund = format!("{abweichung:?}");
+        let mut j = ort.oeffnen()?;
+        let Err(LaufFehler::Halt(text)) = lauf(&mut j, &s, &mut dachs, &mut maus, &mut pk) else {
+            return Err(format!("Halt fehlt bei {grund}"));
+        };
+        assert!(text.contains(&grund), "{text}");
+        assert!(j.stand().abschluss().is_none());
+        assert!(j.stand().auftraege().is_empty());
+        drop(j);
+
+        let vorher = ort.bytes()?;
+        let mut j = ort.oeffnen()?;
+        let meldungen = von(&j, "Kontowaechter");
+        assert!(meldungen.contains(&grund), "{meldungen:?}");
+        assert!(meldungen.iter().any(|t| t.contains("Halt bis zur Prüfung")));
+        let Err(LaufFehler::Halt(text)) = lauf(&mut j, &s, &mut dachs, &mut maus, &mut pk) else {
+            return Err(format!("Halt nach Neustart fehlt bei {grund}"));
+        };
+        assert!(text.contains(&grund), "{text}");
+        drop(j);
+        assert_eq!(ort.bytes()?, vorher);
+        assert_eq!(pk.innen.sendungen(), 0);
+        assert_eq!(pk.innen.auszug(), normal);
+        assert_eq!((dachs.aufrufe, maus.aufrufe), (0, 0));
+    }
+    Ok(())
 }
 
 /// Halt bei widerspruechlichen Bestaenden (Maus, 6·N01): Eine fremde Belastung waehrend des
