@@ -1,5 +1,5 @@
 klasse: Funktion
-zweck: Gemeinsame Bedienplatte mit direktem Not-Halt und fälligen Aufgaben sowie geprüfte Modellprofile und Preise
+zweck: Frontplatte und Aufgaben. Preise geprüft 16.12.2026 unter https://developers.openai.com/api/docs/models/gpt-6-luna und https://developers.openai.com/api/docs/models/gpt-6.2-astra und https://developers.openai.com/api/docs/models/gpt-6.3-astra sowie https://platform.claude.com/docs/en/about-claude/pricing. Neue Kombinationen nur nach beantwortetem und abgerechnetem Papieraufruf.
 pfade:
 crates/depot_dienst/src/anzeige.rs
 crates/depot_dienst/src/assets/app.js
