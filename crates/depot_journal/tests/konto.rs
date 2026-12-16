@@ -2202,3 +2202,5 @@ fn offene_order_verdeckt_weder_gebuehrenkorrektur_noch_revision() -> Result<(), 
     assert!(!neu(&teil.id, 4711));
     Ok(())
 }
+
+mod kurzfristschutz;

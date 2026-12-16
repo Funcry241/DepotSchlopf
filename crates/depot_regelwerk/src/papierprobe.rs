@@ -58,6 +58,40 @@ pub fn genehmige_papierprobe(
     ))
 }
 
+/// R35 am Testbroker. Ein Schutzverkauf bleibt auch bei einem späteren
+/// Aufruf des Echtversands durch das Papierproben-Siegel ausgeschlossen.
+pub fn schutzverkauf(
+    topf: &depot_kern::Topf,
+    isin: &Isin,
+    geschuetzt: u64,
+    kurse: &depot_kern::Kurse,
+    vergabe: &mut Kennungsvergabe,
+) -> Option<GenehmigterAuftrag> {
+    let g = Grenzen::standard();
+    let stueck = topf.stueck(isin).checked_sub(geschuetzt)?;
+    let kurs = crate::entscheidung::frischer_kurs(&g, kurse, isin)?;
+    let limit = crate::entscheidung::limit_fuer(g.limit_abstand_bp(), kurs, Richtung::Verkauf)?;
+    let oben = crate::entscheidung::limit_fuer(g.limit_abstand_bp(), kurs, Richtung::Kauf)?;
+    if stueck == 0 || limit <= Cent::NULL || limit > oben {
+        return None;
+    }
+    limit.mal_stueck(stueck)?;
+    let kennung = vergabe.vergib(1)?.into_iter().next()?;
+    Some(GenehmigterAuftrag::neu_papierprobe(
+        Auftrag {
+            kennung,
+            isin: isin.clone(),
+            richtung: Richtung::Verkauf,
+            stueck,
+            limit,
+        },
+        RegelBeleg {
+            grenzen_abdruck: g.fingerabdruck(),
+            anlass: Anlass::Stopp,
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

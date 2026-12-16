@@ -1,0 +1,13 @@
+klasse: Funktion
+zweck: R35 · Teilfüllungen am Testbroker nach Abbruch abgleichen, offene Stücke schützen und den Halt erhalten
+pfade:
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/datei/kurzfristschutz.rs
+crates/depot_journal/src/konto.rs
+crates/depot_journal/src/postausgang.rs
+crates/depot_journal/tests/konto.rs
+crates/depot_journal/tests/kurzfristschutz/mod.rs
+crates/depot_regelwerk/src/papierprobe.rs
+crates/depot_sim/src/lauf.rs
+docs/BEFUNDE.md
+docs/befunde/konto.md

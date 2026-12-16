@@ -101,6 +101,18 @@ Die Tests sind zusammen mit dem Umbau entstanden, weil es die Schnittstelle vorh
 ## Was offen bleibt
 
 - Ausstiegsreserve (3·P3), Steuerrücklage und Gebührenpuffer im verfügbaren Geld: Die Beträge dafür kommen mit dem Freigabepaket.
-- Schutzstopps und „Schutz ungewiss“ (R35, 2·A02, 3·P2) gehören zum Kurzfrist-Bereich und kommen mit dem Papierkonto beim Broker (Stufe 6).
+- Der Praxisbeleg für Schutzstopps im Kurzfrist-Bereich steht aus (R35, 2·A02, 3·P2, Stufe 6).
 - Prüfung von Cash-Konto und Handelsrechten beim Start, Nachricht an Wolfgang bei Halt und die Freigabe eines angefangenen Tages kommen mit dem echten Papierbetrieb.
 - Der Kontowächter liegt als Modul `konto` in `depot_journal`, nicht als eigenes Crate `depot_konto`: Die Reservierung ist der Eintrag im Journal, wie bei der `AufrufErlaubnis`. So kann niemand am Wächter vorbei einen Auftrag belegen. Ein eigenes Crate kommt, wenn der Wächter beim echten Broker liest.
+
+## Kurzfristschutz am Testbroker
+
+Die Tests in `crates/depot_journal/tests/kurzfristschutz/mod.rs` rufen `Journal::pruefe_papierschutz` bei der ersten Teilfüllung und bei jedem weiteren Zeitschritt auf. Der Testbroker liefert einen zusammenhängenden Stand aus Aufträgen, Ausführungen, Kontoauszug und aktiven Stopps. Nach jedem Schritt wird das Journal neu geöffnet.
+
+Bei drei von zehn gekauften Stücken und Verbindungsabbruch setzt das Journal den Papierhalt und übergibt die Warnung mit Wert und Menge an den lokalen Postausgang. Nach 30 Sekunden darf der nächste Abruf erfolgen. Erst nach vollständigem Abgleich zählt ein aktiver Stopp über die gehaltene Menge. Auch eine weitere Füllung oder ein Teilverkauf erfordert die Bestätigung der neuen Menge.
+
+Bei einer bestehenden Teilfüllung löst auch der normale Kontowächter den Halt und die Nachricht aus, wenn eine Kontostörung den Abruf verhindert oder der Abgleich eine Abweichung zeigt.
+
+Die Schutzfrist beträgt 60 Sekunden. Solange der Kaufrest offen ist, geht nur die Stornoanforderung heraus. Für einen Ausstieg braucht es den bestätigten Reststorno oder eine vollständige Füllung, einen aktuellen Kurs und eine neue Genehmigung ausschließlich für die ungeschützten Stücke. Die Versandabsicht steht vor dem Sendeversuch im Journal. Erst Ausführungen und Kontoabgleich belegen den Verkauf. Der Halt bleibt bestehen.
+
+Das ist eine isolierte Papierprüfung mit Testuhr. Sie belegt weder eine aktive Kurzfristverbindung zu IBKR noch die Zustellung auf einem Telefon. Der Echtgeldzugang und die beiden Langfristproben sind ausgeschlossen.

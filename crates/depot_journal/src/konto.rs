@@ -454,6 +454,9 @@ impl Journal {
                 "Journal im Format 1: vor dem ersten neuen Auftrag stelle_um".into(),
             ));
         }
+        if !auftrag.beleg().anlass.zwingend() {
+            self.pruefe_kurzfristhalt()?;
+        }
         pruefe_deckung(grenzen, self.stand(), topf, auftrag, ausstiegsreserve)
             .map_err(JournalFehler::Abgelehnt)
     }
@@ -489,6 +492,17 @@ impl Journal {
     /// # Errors
     /// `Abgelehnt` für ein Echtgeldjournal. Bei Papier sind Unstimmigkeiten `Abweichung`.
     pub fn gleiche_ab(&mut self, konto: &dyn Konto) -> Result<Vec<Abweichung>, JournalFehler> {
+        let abgleich = self.gleiche_kontosicht_ab(konto);
+        if !matches!(&abgleich, Ok(a) if a.is_empty()) {
+            self.melde_schutzabbruch()?;
+        }
+        abgleich
+    }
+
+    pub(crate) fn gleiche_kontosicht_ab(
+        &mut self,
+        konto: &dyn Konto,
+    ) -> Result<Vec<Abweichung>, JournalFehler> {
         if self
             .eintraege()
             .iter()

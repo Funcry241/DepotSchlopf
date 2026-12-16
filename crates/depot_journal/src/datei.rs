@@ -16,6 +16,8 @@
 //! Der Rest kommt byte-gleich in eine Quarantaenedatei, dann wird gekuerzt. Alles andere ist
 //! Halt. Jeder Schritt ist wiederholbar und fuehrt beim naechsten Start zum selben Ergebnis.
 
+pub mod kurzfristschutz;
+
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write as _};
