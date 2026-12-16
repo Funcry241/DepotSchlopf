@@ -31,6 +31,13 @@ pub struct Positionsthese {
     bereit: Zeitpunkt,
 }
 
+impl Positionsthese {
+    /// Erster in der Gegenrechnung tatsächlich erreichbarer Handelsschluss.
+    pub fn vergleichstag(&self) -> Option<Datum> {
+        papierorder_schluss(&self.isin, self.bereit)?.frankfurt_tag()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Positionsstand {
     Offen(Datum),
@@ -132,7 +139,7 @@ fn lies(tag: Datum, text: &str) -> Option<Positionsthese> {
 fn positionsstand(markt: &Markt<'_>, these: &Positionsthese, tage: u8) -> Option<Positionsstand> {
     let isin = &these.isin;
     let boerse = boerse_von(isin)?;
-    let von = papierorder_schluss(isin, these.bereit)?.frankfurt_tag()?;
+    let von = these.vergleichstag()?;
     let bis = zieltag(isin, von, tage)?;
     if boerse.schluss(bis)? > markt.jetzt {
         return Some(Positionsstand::Offen(bis));

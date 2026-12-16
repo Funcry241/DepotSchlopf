@@ -252,7 +252,7 @@ fn budgethinweis(m: &Monat) -> Option<&'static str> {
 fn zaehler(html: &mut String, m: &Monat, heute: Datum) {
     let _ = write!(
         html,
-        r#"<div class="zaehlwerk"><small>Monat · {:02}/{} · Gebuchte Kosten und offene Beträge</small>"#,
+        r#"<div class="zaehlwerk"><small>Monat · {:02}/{} · KI-Buchungen und offene Beträge nach Reservierungstag · Ordergebühren nach Ausführungstag</small>"#,
         heute.monat(),
         heute.jahr()
     );
@@ -310,6 +310,16 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn monatsanzeige_unterscheidet_reservierungs_und_ausfuehrungstag() -> Result<(), String> {
+        let mut html = String::new();
+        let erster = Datum::neu(2026, 4, 1).ok_or("Monatsanfang")?;
+        zaehler(&mut html, &Monat::default(), erster);
+        assert!(html.contains("04/2026 · KI-Buchungen und offene Beträge nach Reservierungstag"));
+        assert!(html.contains("Ordergebühren nach Ausführungstag"));
+        Ok(())
+    }
+
     #[test]
     fn budget_mit_reservierung() {
         let mut m = Monat {

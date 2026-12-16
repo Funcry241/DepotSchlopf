@@ -514,7 +514,9 @@ fn terminbasis<'a, E>(
     Ok(termine)
 }
 
-fn ex_tag(beleg: &NachrichtBeleg) -> Option<(Isin, Datum)> {
+/// Bekannter Dividendenstichtag aus einem strukturierten Kapitalbeleg.
+/// Der Stichtag allein belegt keine Gutschrift auf dem Konto.
+pub fn ex_tag(beleg: &NachrichtBeleg) -> Option<(Isin, Datum)> {
     if beleg.quelle() != depot_kern::tiingo::QUELLE_KAPITAL {
         return None;
     }
@@ -525,7 +527,18 @@ fn ex_tag(beleg: &NachrichtBeleg) -> Option<(Isin, Datum)> {
     let (_, isin) = wert.rsplit_once(" (")?;
     let (betrag, tag) = zusatz.split_once(" USD, ex ")?;
     let tag = Datum::lies(tag)?;
-    if beleg.zeit().datum() != Some(tag) || Preis::lies_euro(betrag)?.fein() <= 0 {
+    // Der Sammler schreibt euro_text() mit Dezimalkomma. Ältere Belege mit
+    // Dezimalpunkt bleiben lesbar. Die Rückformatierung prüft die Gruppierung.
+    let preis = if betrag.contains(',') {
+        let p = Preis::lies_euro(&betrag.replace('.', "").replace(',', "."))?;
+        if p.euro_text() != betrag {
+            return None;
+        }
+        p
+    } else {
+        Preis::lies_euro(betrag)?
+    };
+    if beleg.zeit().datum() != Some(tag) || preis.fein() <= 0 {
         return None;
     }
     Some((Isin::neu(isin).ok()?, tag))

@@ -563,6 +563,32 @@ fn dokumentkennung_belegt_wiederholung_aber_gleiche_titel_belegen_keine() -> Tes
 }
 
 #[test]
+fn ex_tag_erkennt_das_sammlerformat_und_fruehere_belege() -> Test {
+    let tag = datum("2026-11-25")?;
+    let t = schluss(NVDA, tag)?;
+    let erkenne = |betrag: &str| -> Test<Option<(Isin, Datum)>> {
+        let text = format!("Tiingo: NVIDIA ({NVDA}) · Dividende {betrag} USD, ex {tag}");
+        let beleg = NachrichtBeleg::neu(
+            depot_kern::tiingo::QUELLE_KAPITAL,
+            t,
+            text.as_bytes(),
+            t,
+            &text,
+        )?;
+        Ok(depot_lage::ereignisfolge::ex_tag(&beleg))
+    };
+    for wert in ["0.99", "1234.56", "0.000001", "10"] {
+        let betrag = Preis::lies_euro(wert).ok_or("Dividende")?.euro_text();
+        assert_eq!(erkenne(&betrag)?, Some((isin(NVDA)?, tag)));
+        assert_eq!(erkenne(wert)?, Some((isin(NVDA)?, tag)));
+    }
+    for falsch in ["0,00", "-0,99", "0,9,9", "1.23,00", "0"] {
+        assert_eq!(erkenne(falsch)?, None);
+    }
+    Ok(())
+}
+
+#[test]
 fn dividendenstichtag_sperrt_nur_betroffene_fenster() -> Test {
     let ort = Ort::neu()?;
     let mut journal = ort.journal()?;

@@ -6,8 +6,11 @@ use super::{
     pruefbericht::{Entscheidung, entscheidungsbelege, grund_ohne_vorschlag},
 };
 use crate::protokoll::Schutz;
-use depot_journal::{Art, Ausfuehrung, Stand, aufloesung::zieltag};
-use depot_kern::{Boerse, Cent, Isin, Rundung, TopfId, Zeitpunkt, liste::boerse_von};
+use depot_journal::{Art, Ausfuehrung, NachrichtBeleg, Stand, aufloesung::zieltag};
+use depot_kern::{
+    Boerse, Cent, Datum, Isin, Preis, Rundung, TopfId, Zeitpunkt,
+    liste::{boerse_von, papierorder_schluss},
+};
 use depot_lage::{
     ausfuehrung::Richtung,
     datum_text,
@@ -18,7 +21,10 @@ use depot_lage::{
     },
     zeit_text,
 };
-use std::fmt::Write as _;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+};
 
 const TAGE: [u8; 3] = [5, 20, 60];
 
@@ -164,6 +170,64 @@ fn fenster(s: &mut String, werte: [String; 3]) {
     s.push_str("</dl>");
 }
 
+const DIVIDENDE: &str =
+    r#"<span data-grund="dividende_unbelegt">OFFEN · Dividende nicht belegt</span>"#;
+
+/// Einmal je Abruf. Die Auswertung nutzt nur die bis dahin bekannten Ex-Tage.
+#[derive(Default)]
+struct ExTage(BTreeMap<String, BTreeSet<Datum>>);
+
+impl ExTage {
+    fn aus(belege: &[NachrichtBeleg], jetzt: Zeitpunkt) -> Self {
+        let mut tage = Self::default();
+        for (isin, tag) in belege
+            .iter()
+            .filter(|b| b.abruf() <= jetzt)
+            .filter_map(depot_lage::ereignisfolge::ex_tag)
+        {
+            tage.0.entry(isin.to_string()).or_default().insert(tag);
+        }
+        tage
+    }
+
+    fn betroffen(&self, isin: &str, von: Datum, bis: Datum) -> bool {
+        // Der erste Schlusskurs enthält den Abschlag vom Starttag bereits.
+        use std::ops::Bound::{Excluded, Included};
+        von < bis
+            && self
+                .0
+                .get(isin)
+                .is_some_and(|tage| tage.range((Excluded(von), Included(bis))).next().is_some())
+    }
+
+    fn modell(
+        &self,
+        isin: &Isin,
+        von: Option<Datum>,
+        bis: Datum,
+        mit_eunl: bool,
+    ) -> Option<&'static str> {
+        let Some(von) = von else { return Some("OFFEN") };
+        if self.betroffen(isin.als_str(), von, bis)
+            || (mit_eunl
+                && self.betroffen(depot_kern::messlatte::ibkr::LANGFRIST.etf_isin, von, bis))
+        {
+            Some(DIVIDENDE)
+        } else {
+            None
+        }
+    }
+}
+
+fn schlusswert(preis: Preis, stueck: u64, richtung: Richtung) -> Option<Cent> {
+    // Beim Verkauf wird der Vergleichswert abgezogen, beim Kauf addiert.
+    let rundung = match richtung {
+        Richtung::Kauf => Rundung::Ab,
+        Richtung::Verkauf => Rundung::Auf,
+    };
+    preis.mal_stueck(stueck, rundung)
+}
+
 fn vorteil(a: &Ausfuehrung, richtung: Richtung, wert: Cent) -> Option<Cent> {
     let betrag = a.kurs.mal_stueck(a.stueck)?;
     match richtung {
@@ -174,6 +238,7 @@ fn vorteil(a: &Ausfuehrung, richtung: Richtung, wert: Cent) -> Option<Cent> {
 
 fn ist(
     stand: &Stand,
+    ex: &ExTage,
     isin: &Isin,
     richtung: Richtung,
     a: &Ausfuehrung,
@@ -187,6 +252,9 @@ fn ist(
     let datum = datum_text(ziel);
     if schluss > jetzt {
         return Some(format!("Fällig am {datum}"));
+    }
+    if ex.betroffen(isin.als_str(), tag, ziel) {
+        return Some(DIVIDENDE.into());
     }
     if boerse != Boerse::Xetra
         || stand
@@ -207,11 +275,11 @@ fn ist(
                 && (schluss..=jetzt).contains(&k.abruf())
         })
         .min_by_key(|k| k.abruf())?;
-    let wert = beleg.kurs().preis().mal_stueck(a.stueck, Rundung::Ab)?;
+    let wert = schlusswert(beleg.kurs().preis(), a.stueck, richtung)?;
     Some(format!("{datum} · {}", vorteil(a, richtung, wert)?))
 }
 
-fn ausgefuehrt(s: &mut String, stand: &Stand, jetzt: Zeitpunkt) {
+fn ausgefuehrt(s: &mut String, stand: &Stand, ex: &ExTage, jetzt: Zeitpunkt) {
     s.push_str("<h3>Ausgeführt</h3><p>Je Ausführung mit gebuchter Gebühr. Referenz ist der Schlusswert derselben Stückzahl. Kein angenommener Wiederverkauf.</p>");
     let mut vorhanden = false;
     for (b, a) in stand
@@ -241,7 +309,7 @@ fn ausgefuehrt(s: &mut String, stand: &Stand, jetzt: Zeitpunkt) {
         fenster(
             s,
             TAGE.map(|n| {
-                ist(stand, &b.isin, b.richtung, a, n, jetzt).unwrap_or_else(|| "OFFEN".into())
+                ist(stand, ex, &b.isin, b.richtung, a, n, jetzt).unwrap_or_else(|| "OFFEN".into())
             }),
         );
         vorhanden = true;
@@ -278,7 +346,7 @@ fn position(status: Positionsstand) -> String {
     }
 }
 
-fn gegenrechnung(s: &mut String, stand: &Stand, zeit: Zeitraum, jetzt: Zeitpunkt) {
+fn gegenrechnung(s: &mut String, stand: &Stand, ex: &ExTage, zeit: Zeitraum, jetzt: Zeitpunkt) {
     s.push_str("<h3>Gegenrechnung im Papiermodell</h3><p>Vorschläge mit Modellgebühren und Kursabschlag. Positive Werte begünstigen die genannte Variante. Tag 20 zeigt nur das Ergebnis.</p>");
     let mut vorhanden = false;
     for z in positionen::auswertung(stand, zeit.von, zeit.bis, jetzt)
@@ -298,7 +366,18 @@ fn gegenrechnung(s: &mut String, stand: &Stand, zeit: Zeitraum, jetzt: Zeitpunkt
             t.topf,
             t.isin
         );
-        fenster(s, [z.kurz, z.mittel, z.lang].map(position));
+        let von = t.vergleichstag();
+        fenster(
+            s,
+            [z.kurz, z.mittel, z.lang].map(|status| {
+                if let Positionsstand::Bewertet { bis, .. } = status
+                    && let Some(hinweis) = ex.modell(&t.isin, von, bis, false)
+                {
+                    return hinweis.to_owned();
+                }
+                position(status)
+            }),
+        );
         vorhanden = true;
     }
     let mut kaeufe = kandidatenschatten::kaufthesen_auswertung(stand, zeit.von, zeit.bis, jetzt);
@@ -328,7 +407,20 @@ fn gegenrechnung(s: &mut String, stand: &Stand, zeit: Zeitraum, jetzt: Zeitpunkt
                 "<p>OFFEN · Es gibt auch einen Kaufauftrag. Die Zuordnung ist ungeklärt.</p>",
             );
         } else {
-            fenster(s, z.rueckblick.map(kauf));
+            let von = k
+                .bereit_ab
+                .and_then(|t| papierorder_schluss(&k.isin, t)?.frankfurt_tag());
+            fenster(
+                s,
+                z.rueckblick.map(|status| {
+                    if let Thesenstand::Bewertet { bis, .. } = status
+                        && let Some(hinweis) = ex.modell(&k.isin, von, bis, true)
+                    {
+                        return hinweis.to_owned();
+                    }
+                    kauf(status)
+                }),
+            );
         }
         vorhanden = true;
     }
@@ -358,11 +450,12 @@ fn anzeigen(stand: &Stand, zeilen: &[(Art, String)], jetzt: Zeitpunkt, echt: boo
         s,
         r#"<a href="{pfad}">Gespräche nachlesen</a></div><div><h2>Rückblick</h2>"#
     );
-    ausgefuehrt(&mut s, stand, jetzt);
+    let ex = ExTage::aus(stand.nachrichten(), jetzt);
+    ausgefuehrt(&mut s, stand, &ex, jetzt);
     if !echt {
-        gegenrechnung(&mut s, stand, zeit, jetzt);
+        gegenrechnung(&mut s, stand, &ex, zeit, jetzt);
     }
-    s.push_str("<small>OFFEN bei fehlendem Kurs, ungeklärter Währung, Kapitalmaßnahme oder fehlendem Beleg.</small></div></div>");
+    s.push_str("<small>OFFEN bei fehlendem Kurs, ungeklärter Währung, Kapitalmaßnahme oder fehlendem Beleg. Bei einem bekannten Ex-Tag im Vergleichszeitraum bleibt das Ergebnis ohne Dividendenbeleg offen.</small></div></div>");
     s
 }
 pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
@@ -410,12 +503,13 @@ mod tests {
         for n in TAGE {
             let ziel = zieltag(&isin, tag, n).ok_or("Ziel")?;
             assert_eq!(
-                ist(&s, &isin, Richtung::Kauf, &a, n, zeit),
+                ist(&s, &ExTage::default(), &isin, Richtung::Kauf, &a, n, zeit),
                 Some(format!("Fällig am {}", datum_text(ziel)))
             );
             assert_eq!(
                 ist(
                     &s,
+                    &ExTage::default(),
                     &isin,
                     Richtung::Kauf,
                     &a,
@@ -425,6 +519,70 @@ mod tests {
                 None
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn feine_kurse_runden_erst_nach_stueckzahl_und_gegen_die_variante() -> Result<(), String> {
+        let kurs = Preis::lies_euro("5.005").ok_or("Kurs")?;
+        assert_eq!(schlusswert(kurs, 3, Richtung::Kauf), Some(Cent(1501)));
+        assert_eq!(schlusswert(kurs, 3, Richtung::Verkauf), Some(Cent(1502)));
+        for richtung in [Richtung::Kauf, Richtung::Verkauf] {
+            assert_eq!(schlusswert(kurs, 2, richtung), Some(Cent(1001)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ex_tag_nur_nach_beginn_bis_einschliesslich_ziel_und_erst_ab_beleg() -> Result<(), String> {
+        let von = Datum::neu(2026, 11, 24).ok_or("Start")?;
+        let tag = von.plus_tage(1).ok_or("Ex-Tag")?;
+        let bis = tag.plus_tage(1).ok_or("Ende")?;
+        let isin = Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;
+        let andere = Isin::neu("DE0008430026").map_err(|e| format!("{e:?}"))?;
+        let vorher = Boerse::Xetra.schluss(von).ok_or("Schluss")?;
+        let abruf = Boerse::Xetra.schluss(tag).ok_or("Abruf")?;
+        let text = format!("Tiingo: Probe ({isin}) · Dividende 0,40 USD, ex {tag}");
+        let belege = [NachrichtBeleg::neu(
+            depot_kern::tiingo::QUELLE_KAPITAL,
+            abruf,
+            text.as_bytes(),
+            abruf,
+            &text,
+        )?];
+        assert!(!ExTage::aus(&belege, vorher).betroffen(isin.als_str(), von, bis));
+        let ex = ExTage::aus(&belege, abruf);
+        assert!(ex.betroffen(isin.als_str(), von, tag));
+        assert!(!ex.betroffen(isin.als_str(), tag, bis));
+        assert!(!ex.betroffen(andere.als_str(), von, bis));
+        assert_eq!(ex.modell(&isin, Some(von), bis, false), Some(DIVIDENDE));
+        let a = Ausfuehrung {
+            stueck: 2,
+            kurs: Cent(500),
+            gebuehr: Cent(7),
+            kurszeit: Some(vorher),
+        };
+        let s = Stand::default();
+        for richtung in [Richtung::Kauf, Richtung::Verkauf] {
+            let ziel = zieltag(&isin, von, 5).ok_or("Fenster")?;
+            let jetzt = Boerse::Xetra.schluss(ziel).ok_or("Frist")?;
+            assert_eq!(
+                ist(&s, &ex, &isin, richtung, &a, 5, jetzt).as_deref(),
+                Some(DIVIDENDE)
+            );
+            assert!(
+                ist(&s, &ex, &isin, richtung, &a, 5, abruf)
+                    .is_some_and(|x| x.starts_with("Fällig am"))
+            );
+        }
+        let eunl = Isin::neu(depot_kern::messlatte::ibkr::LANGFRIST.etf_isin)
+            .map_err(|e| format!("{e:?}"))?;
+        let referenz = ExTage(BTreeMap::from([(eunl.to_string(), BTreeSet::from([tag]))]));
+        assert_eq!(
+            referenz.modell(&isin, Some(von), bis, true),
+            Some(DIVIDENDE)
+        );
+        assert_eq!(referenz.modell(&isin, Some(von), bis, false), None);
         Ok(())
     }
 

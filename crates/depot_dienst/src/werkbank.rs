@@ -665,6 +665,7 @@ pub struct Dienst {
     /// Commit des laufenden Programms, einmal beim Dienststart ermittelt.
     pub version: Option<String>,
     pub zustand: Mutex<Zustand>,
+    pub(crate) chronik_schluessel: Option<ring::hmac::Key>,
     pub(crate) anzeige: Mutex<crate::anzeige::Speicher>,
     pub(crate) echt_lesecache: Mutex<depot_journal::Lesecache>,
     pub(crate) depot_lesecache: Mutex<depot_journal::Lesecache>,
@@ -1079,6 +1080,7 @@ impl Dienst {
             .map(|a| a.start);
         Dienst {
             hinweise: Hinweise::laden(&wurzel),
+            chronik_schluessel: crate::analyse::chronik::schluessel(&wurzel),
             wurzel,
             token,
             start,

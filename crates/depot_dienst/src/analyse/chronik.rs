@@ -6,8 +6,68 @@ use depot_journal::{
     bereich::{Bereich, Echt},
     ki_einstellungen::KiKontobereich,
 };
-use depot_kern::{Zeitpunkt, abdruck::sha256_hex};
-use std::fmt::Write as _;
+use depot_kern::Zeitpunkt;
+use ring::{
+    hmac,
+    rand::{SecureRandom as _, SystemRandom},
+};
+use std::{
+    fmt::Write as _,
+    fs,
+    io::{Read as _, Write as _},
+    path::Path,
+};
+
+const DATEI: &str = "chronik-lokal.key";
+
+/// Beim Dienststart, nie beim Abruf. Der Schlüssel gehört ausschließlich zur
+/// Lesemarke und bleibt außerhalb der Journale und der Assistentenexporte.
+pub(crate) fn schluessel(wurzel: &Path) -> Option<hmac::Key> {
+    let daten = wurzel.join("daten");
+    if !fs::symlink_metadata(&daten).ok()?.is_dir() {
+        return None;
+    }
+    let pfad = daten.join(DATEI);
+    let mut bytes = [0_u8; 32];
+    match fs::symlink_metadata(&pfad) {
+        Ok(m) => {
+            if !m.is_file() || m.len() != 32 {
+                return None;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                if m.permissions().mode() & 0o077 != 0 {
+                    return None;
+                }
+            }
+            fs::File::open(&pfad).ok()?.read_exact(&mut bytes).ok()?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            SystemRandom::new().fill(&mut bytes).ok()?;
+            let mut optionen = fs::OpenOptions::new();
+            optionen.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                optionen.mode(0o600);
+            }
+            let mut ausgabe = optionen.open(&pfad).ok()?;
+            ausgabe.write_all(&bytes).ok()?;
+            ausgabe.sync_all().ok()?;
+        }
+        Err(_) => return None,
+    }
+    if bytes == [0; 32] {
+        return None;
+    }
+    Some(hmac::Key::new(hmac::HMAC_SHA256, &bytes))
+}
+
+fn anker(key: &hmac::Key, echt: bool, konto: &str, zeilen: &[(Art, String)]) -> String {
+    let bezug = format!("chronik-v1/{echt}/{konto}/{:?}", zeilen.first());
+    depot_journal::freigaben::hex_text(hmac::sign(key, bezug.as_bytes()).as_ref())
+}
 
 fn titel(art: Art) -> Option<&'static str> {
     Some(match art {
@@ -82,7 +142,7 @@ fn streifen(
     stand: &Stand,
     zeilen: &[(Art, String)],
     echt: bool,
-    konto: &str,
+    marke: Option<&str>,
     bis: usize,
 ) -> String {
     let mut folge = std::collections::VecDeque::<Zeile>::new();
@@ -119,8 +179,10 @@ fn streifen(
         return "Noch keine Einträge.".into();
     };
     let ende = erste.nr;
-    let anker = sha256_hex(format!("{echt}/{konto}/{:?}", zeilen.first()).as_bytes());
-    let mut html = format!(r#"<div data-streifen="{anker}" data-bis="{ende}"><ol>"#);
+    let mut html = marke.map_or_else(
+        || String::from("<div><ol>"),
+        |a| format!(r#"<div data-streifen="{a}" data-bis="{ende}"><ol>"#),
+    );
     for z in folge {
         let tag = z
             .tag
@@ -137,6 +199,10 @@ fn streifen(
         );
     }
     html.push_str("</ol>");
+    if marke.is_none() {
+        html.push_str("<p>Nur die neuesten Einträge. Lesemarke und ältere Seiten sind derzeit nicht verfügbar.</p></div>");
+        return html;
+    }
     if let Some(n) = vorher {
         let _ = write!(
             html,
@@ -168,13 +234,11 @@ pub(crate) fn html(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, abfrage: &str) 
     };
     let lesen = || {
         journal(d, echt, |s, z| {
-            streifen(
-                s,
-                z,
-                echt,
-                konto.as_deref().unwrap_or(""),
-                bis.unwrap_or(z.len()),
-            )
+            let marke = d
+                .chronik_schluessel
+                .as_ref()
+                .map(|key| anker(key, echt, konto.as_deref().unwrap_or(""), z));
+            streifen(s, z, echt, marke.as_deref(), bis.unwrap_or(z.len()))
         })
         .unwrap_or_else(|| "OFFEN · Kein bestätigtes Journal verfügbar.".into())
     };
@@ -211,12 +275,42 @@ mod tests {
             (Art::Beobachtung, "2026-03-26;geheim".into()),
             (Art::Beobachtung, "2026-03-26;neu".into()),
         ];
-        let vor = streifen(&s, &z, false, "DU123456", 1);
-        let nach = streifen(&s, &z, false, "DU123456", 2);
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &[7; 32]);
+        let id = anker(&key, false, "DU123456", &z);
+        let vor = streifen(&s, &z, false, Some(&id), 1);
+        let nach = streifen(&s, &z, false, Some(&id), 2);
         assert!(vor.contains("Bis #1 gelesen") && !vor.contains("#2"));
         assert!(nach.contains("Bis #2 gelesen") && nach.contains("× 2"));
         assert!(!vor.contains("geheim") && !vor.contains("DU123456"));
-        assert_ne!(vor, streifen(&s, &z, true, "DU123456", 1));
-        assert_ne!(vor, streifen(&s, &z, false, "DU234567", 1));
+        assert_ne!(id, anker(&key, true, "DU123456", &z));
+        assert_ne!(id, anker(&key, false, "DU234567", &z));
+        assert_ne!(id, anker(&key, false, "DU123456", &[]));
+        assert_eq!(
+            id,
+            anker(&key, false, "DU123456", z.get(..1).unwrap_or_default())
+        );
+        let ohne = streifen(&s, &z, false, None, 2);
+        assert!(ohne.contains("Beobachtung erfasst") && ohne.contains("nicht verfügbar"));
+        assert!(!ohne.contains("data-streifen") && !ohne.contains("data-gelesen"));
+    }
+
+    #[test]
+    fn lokaler_anker_bleibt_beim_neustart_und_trennt_installationen() -> std::io::Result<()> {
+        let wurzel = std::env::temp_dir().join(format!("chronik-{}", crate::neues_token()));
+        let daten = wurzel.join("daten");
+        fs::create_dir_all(&daten)?;
+        let pfad = daten.join(DATEI);
+        let id = || schluessel(&wurzel).map(|key| anker(&key, false, "DU123456", &[]));
+        let erste = id();
+        assert!(erste.as_ref().is_some_and(|s| s.len() == 64));
+        assert_eq!(erste, id());
+        fs::remove_file(&pfad)?;
+        let andere = id();
+        assert!(andere.is_some() && erste != andere);
+        fs::write(&pfad, b"defekt")?;
+        assert!(id().is_none());
+        assert_eq!(fs::read(&pfad)?, b"defekt");
+        fs::remove_dir_all(&wurzel)?;
+        Ok(())
     }
 }
