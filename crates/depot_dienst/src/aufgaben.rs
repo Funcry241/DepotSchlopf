@@ -497,6 +497,28 @@ fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> std::sync::Arc<
         .unwrap_or_else(berechnen)
 }
 
+pub(super) fn fuer_chronik(
+    d: &Dienst,
+    u: &dyn crate::Umwelt,
+    jetzt: Zeitpunkt,
+    bereich: &str,
+) -> String {
+    let mut html = String::new();
+    for a in stand(d, u, jetzt).iter().filter(|a| {
+        a.stand == StandDerAufgabe::Noetig
+            && (a.bereich == "Gemeinsam" || a.bereich.contains(bereich))
+    }) {
+        let _ = write!(
+            html,
+            r#"<a class="bitte" href="/aufgaben#{}">Otter gefragt · {} · {}</a>"#,
+            a.anker,
+            a.bereich,
+            maskiere(&a.titel)
+        );
+    }
+    html
+}
+
 pub(super) fn lampe(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
     let liste = stand(d, u, jetzt);
     let n = anzahl(&liste);
