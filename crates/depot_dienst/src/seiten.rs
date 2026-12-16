@@ -898,6 +898,18 @@ fn versionsanzeige(commit: Option<&str>) -> String {
     )
 }
 
+fn messung(profil: Option<Betriebsprofil>) -> &'static str {
+    match profil {
+        Some(Betriebsprofil::Papiergeld) => {
+            r#"<div class="instrumente" data-teil="/teil/instrumente?profil=papier">Papiergeld · Messwerte werden geprüft</div>"#
+        }
+        Some(Betriebsprofil::Echtgeld) => {
+            r#"<div class="instrumente" data-teil="/teil/instrumente?profil=echt">Echtgeld · Messwerte werden geprüft</div>"#
+        }
+        None => "",
+    }
+}
+
 fn rahmen_mit_kopf(
     hier: &str,
     teil: Option<&str>,
@@ -922,6 +934,7 @@ fn rahmen_mit_kopf(
     );
     let links = hauptlinks(hier, profil);
     let statuspanel = crate::statuspanel::rahmen(profil);
+    let messung = messung(profil);
     let mut s = String::with_capacity(inhalt.len().saturating_add(4096));
     let version = versionsanzeige(commit);
     let papier_live = hier == "/papier/";
@@ -949,7 +962,7 @@ fn rahmen_mit_kopf(
          <div id=\"update-hinweis\" data-teil=\"/teil/update-hinweis\" role=\"status\" aria-live=\"polite\">{update}</div>\
          <header class=\"seitenkopf\"><div class=\"kopfrahmen\">\
          <div class=\"nav-kopf\"><{marken_tag} class=\"nav-marke\">{herz}<a class=\"nav-logo\" href=\"/\" aria-label=\"DepotSchlopf – Startseite\">{logo}</a></{marken_tag}><div class=\"nav-status\">{version}</div></div>\
-         {profilwahl}<div class=\"frontwerte\" data-teil=\"/teil/front\"><!--WERTE--></div><!--STOPP--></div>\
+         {profilwahl}<div class=\"frontwerte\" data-teil=\"/teil/front\"><!--WERTE--></div><!--STOPP-->{messung}</div>\
          <details id=\"mehr\"><summary>Mehr</summary><div class=\"innen\">{figuren}<div data-teil=\"/teil/klappe\"></div></div>{statuspanel}</details>\
          <nav aria-label=\"Hauptnavigation\"><div class=\"nav-seiten\">{links}</div></nav></header>",
         logo = crate::front::LOGO,

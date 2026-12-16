@@ -380,6 +380,18 @@ impl KiStand {
         anfang: Datum,
         ende: Datum,
     ) -> Option<KiKostenfenster> {
+        self.kosten_im_bereich(eintraege, anfang, ende, None)
+    }
+
+    /// Die Kontozuordnung folgt der ursprünglichen Reservierung, auch beim
+    /// nachträglichen Abrechnen. Keine Zuordnung anhand des aktuellen Profils.
+    pub fn kosten_im_bereich(
+        &self,
+        eintraege: &[(crate::Art, String)],
+        anfang: Datum,
+        ende: Datum,
+        bereich: Option<KiKontobereich>,
+    ) -> Option<KiKostenfenster> {
         use crate::{Art, KiAbrechnung};
 
         let abschluss = |(art, inhalt): &(Art, String), datum| {
@@ -394,7 +406,9 @@ impl KiStand {
         for (art, inhalt) in rest.get(..stop)? {
             let abrechnung = match art {
                 Art::Ki => {
-                    reservierungen.insert(nr, *self.obergrenzen.get(nr)?);
+                    if bereich.is_none() || bereich == Some(self.buchungsbereich(nr)?) {
+                        reservierungen.insert(nr, *self.obergrenzen.get(nr)?);
+                    }
                     nr = nr.checked_add(1)?;
                     None
                 }
@@ -402,7 +416,9 @@ impl KiStand {
                 Art::NeuroErgebnis => NeuroErgebnis::lies(inhalt)?.abrechnung,
                 _ => None,
             };
-            if let Some(a) = abrechnung {
+            if let Some(a) = abrechnung
+                && (bereich.is_none() || bereich == Some(self.buchungsbereich(a.nr)?))
+            {
                 reservierungen.remove(&a.nr);
                 abgerechnet = abgerechnet.checked_add(a.kosten())?;
             }

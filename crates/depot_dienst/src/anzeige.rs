@@ -11,6 +11,7 @@ pub(crate) struct Anzeigestand<B> {
     quelle: Option<u64>,
     version: u64,
     pub panel: Option<String>,
+    pub instrumente: Option<String>,
     art: PhantomData<B>,
 }
 
@@ -20,6 +21,7 @@ impl<B> Default for Anzeigestand<B> {
             quelle: None,
             version: 0,
             panel: None,
+            instrumente: None,
             art: PhantomData,
         }
     }
@@ -32,6 +34,7 @@ impl<B> Anzeigestand<B> {
         self.version = self.version.saturating_add(1);
         self.quelle = Some(quelle);
         self.panel = None;
+        self.instrumente = None;
         true
     }
 }
@@ -136,6 +139,7 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
     let papier = s.papier.erneuern(p.finish());
     let echt = s.echt.erneuern(e.finish());
     if papier || echt {
+        s.echt.instrumente = None;
         s.gemeinsam = None;
         s.aufgaben = None;
         s.front = None;

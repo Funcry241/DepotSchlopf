@@ -21,6 +21,7 @@ mod ereignisfolge;
 mod fehler;
 mod historie;
 mod ibkr_belege;
+pub(super) mod instrumente;
 mod journal;
 mod ki_kosten;
 mod kursgrundlage;

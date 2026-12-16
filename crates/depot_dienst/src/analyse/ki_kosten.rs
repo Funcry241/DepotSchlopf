@@ -1,5 +1,5 @@
 //! Kosten aus dem bestätigten Journal. Gesprächsprotokolle ergänzen belegte Token und Fragen.
-mod netto;
+pub(super) mod netto;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -296,10 +296,12 @@ fn verhaeltnis(
         text.push_str("\nKI-Kosten im Verhältnis zum Ertrag: nicht belegbar. Zwei belegte Tageswerte fehlen.\n");
         return;
     };
-    let Some(kosten) = stand
-        .ki()
-        .kosten_zwischen_abschluessen(eintraege, *anfang, *ende)
-    else {
+    let Some(kosten) = stand.ki().kosten_im_bereich(
+        eintraege,
+        *anfang,
+        *ende,
+        Some(depot_journal::ki_einstellungen::KiKontobereich::Papier),
+    ) else {
         text.push_str("\nKI-Kosten im Verhältnis zum Ertrag: nicht belegbar. Kostenfenster im Journal fehlt.\n");
         return;
     };

@@ -40,6 +40,51 @@ fn differenz(start: Cent, ende: Cent, ki: Cent, etf: Cent) -> Option<(Cent, i64)
     Some((vorsprung, rendite_bp(start, start.checked_add(vorsprung)?)?))
 }
 
+/// Eine gemeinsame Rechnung für Bericht und Instrument. Die Ordergebühren sind
+/// bereits in den beiden Depotwerten enthalten.
+pub(in crate::analyse) fn vergleich(
+    stand: &Stand,
+    fenster: [(Datum, Cent); 2],
+    ki: Cent,
+) -> Result<(Cent, i64, Cent), &'static str> {
+    let [(von, start), (bis, ende)] = fenster;
+    if von >= bis {
+        return Err("Zwei verschiedene Abschlüsse fehlen.");
+    }
+    let Some(basis) = stand.schlussbeleg(von) else {
+        return Err("Nettovorsprung offen. Anfangsabschluss fehlt.\n");
+    };
+    let mut tag = von;
+    while tag < bis {
+        let Some(folge) = tag.plus_tage(1) else {
+            return Err("Der Handelstag fehlt.");
+        };
+        tag = folge;
+        if depot_kern::liste::handelstag(tag) && stand.schlussbeleg(tag).is_none() {
+            return Err("Nettovorsprung offen. Die Abschlussreihe ist lückenhaft.\n");
+        }
+    }
+    if stand
+        .tagesschluesse()
+        .iter()
+        .any(|(tag, toepfe)| *tag > von && *tag <= bis && !toepfe.keys().eq(basis.toepfe.keys()))
+    {
+        return Err("Nettovorsprung offen. Die Zusammensetzung der Töpfe hat sich geändert.\n");
+    }
+    let Some(etf) = kurs(stand, von)
+        .zip(kurs(stand, bis))
+        .and_then(|(a, b)| halten(start, a, b))
+    else {
+        return Err(
+            "Nettovorsprung offen. Für den Vergleich fehlen belegte EUNL-Schlusskurse oder das Startgeld reicht nicht für ein Stück.\n",
+        );
+    };
+    let Some((euro, bp)) = differenz(start, ende, ki, etf) else {
+        return Err("Nettovorsprung nicht berechenbar.\n");
+    };
+    Ok((euro, bp, etf))
+}
+
 pub(super) fn bericht(
     text: &mut String,
     stand: &Stand,
@@ -57,39 +102,12 @@ pub(super) fn bericht(
         );
         return;
     }
-    let Some(basis) = stand.schlussbeleg(von) else {
-        text.push_str("Nettovorsprung offen. Anfangsabschluss fehlt.\n");
-        return;
-    };
-    let mut tag = von;
-    while tag < bis {
-        let Some(folge) = tag.plus_tage(1) else {
-            return;
-        };
-        tag = folge;
-        if depot_kern::liste::handelstag(tag) && stand.schlussbeleg(tag).is_none() {
-            text.push_str("Nettovorsprung offen. Die Abschlussreihe ist lückenhaft.\n");
+    let (euro, bp, etf) = match vergleich(stand, fenster, ki) {
+        Ok(werte) => werte,
+        Err(grund) => {
+            text.push_str(grund);
             return;
         }
-    }
-    if stand
-        .tagesschluesse()
-        .iter()
-        .any(|(tag, toepfe)| *tag > von && *tag <= bis && !toepfe.keys().eq(basis.toepfe.keys()))
-    {
-        text.push_str("Nettovorsprung offen. Die Zusammensetzung der Töpfe hat sich geändert.\n");
-        return;
-    }
-    let Some(etf) = kurs(stand, von)
-        .zip(kurs(stand, bis))
-        .and_then(|(a, b)| halten(start, a, b))
-    else {
-        text.push_str("Nettovorsprung offen. Für den Vergleich fehlen belegte EUNL-Schlusskurse oder das Startgeld reicht nicht für ein Stück.\n");
-        return;
-    };
-    let Some((euro, bp)) = differenz(start, ende, ki, etf) else {
-        text.push_str("Nettovorsprung nicht berechenbar.\n");
-        return;
     };
     let _ = writeln!(
         text,

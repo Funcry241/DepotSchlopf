@@ -1,0 +1,16 @@
+klasse: Funktion
+zweck: Nettovergleich mit EUNL und Monatszählwerk aus bestätigten Belegen
+pfade:
+crates/depot_dienst/src/analyse.rs
+crates/depot_dienst/src/analyse/instrumente.rs
+crates/depot_dienst/src/analyse/ki_kosten.rs
+crates/depot_dienst/src/analyse/ki_kosten/netto.rs
+crates/depot_dienst/src/anzeige.rs
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/front.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_journal/src/kasse.rs
+crates/depot_journal/src/ki_einstellungen.rs
