@@ -2,14 +2,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use depot_journal::Stand;
-use depot_kern::liste::{Wert, als_universum};
-use depot_kern::{Cent, Datum, Isin, Rundung, Topf, TopfId, Universum};
-use depot_sim::{AUSWAHL, ERSATZKURS, LaufFehler, tageskurse_am};
+use depot_journal::{KursBeleg, Stand};
+use depot_kern::liste::Wert;
+use depot_kern::{Cent, Datum, Herkunft, Isin, Kurse, Rundung, Topf, TopfId, Zeitpunkt};
+use depot_sim::{AUSWAHL, ERSATZKURS};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tagespunkt {
     pub tag: Datum,
+    /// Bei alten Abschlüssen ohne Stichtag gilt zusätzlich zur Journalgrenze das Tagesende.
+    pub wissen: Option<Zeitpunkt>,
+    pub belege: BTreeMap<Isin, KursBeleg>,
     pub wertpapiere: Option<Cent>,
     pub bargeld: Option<Cent>,
     pub gesamt: Option<Cent>,
@@ -69,7 +72,14 @@ impl Zeitraum {
 }
 
 pub fn depotverlauf(stand: &Stand, werte: &[Wert]) -> Vec<Tagespunkt> {
-    let universum = als_universum(werte);
+    ausschnitt(stand, werte, |_| true)
+}
+
+pub(crate) fn ausschnitt(
+    stand: &Stand,
+    werte: &[Wert],
+    enthaelt: impl Fn(Datum) -> bool,
+) -> Vec<Tagespunkt> {
     let mut ersatz = BTreeMap::<Datum, BTreeSet<Isin>>::new();
     let mut abgelehnt = BTreeSet::new();
     for (tag, wer, grund) in stand.begruendungen() {
@@ -91,10 +101,10 @@ pub fn depotverlauf(stand: &Stand, werte: &[Wert]) -> Vec<Tagespunkt> {
     stand
         .tagesschluesse()
         .iter()
+        .filter(|(tag, _)| enthaelt(*tag))
         .map(|(tag, toepfe)| {
             let mut punkt = punkt(
                 stand,
-                &universum,
                 werte,
                 *tag,
                 toepfe,
@@ -106,6 +116,7 @@ pub fn depotverlauf(stand: &Stand, werte: &[Wert]) -> Vec<Tagespunkt> {
                 punkt.grund = Some("Kursprüfung am Tag fehlgeschlagen".into());
                 punkt.kurstage.clear();
                 punkt.kursbezug.clear();
+                punkt.belege.clear();
                 punkt.topfwerte.clear();
             }
             punkt
@@ -113,48 +124,79 @@ pub fn depotverlauf(stand: &Stand, werte: &[Wert]) -> Vec<Tagespunkt> {
         .collect()
 }
 
-fn verlaufskurse(
-    stand: &Stand,
-    universum: &Universum,
-    werte: &[Wert],
-    tag: Datum,
-    gehalten: &BTreeSet<&Isin>,
-    ersatz: &BTreeSet<Isin>,
-) -> Result<depot_kern::Kurse, String> {
-    let kurse = tageskurse_am(stand, universum, tag).map_err(|LaufFehler::Halt(grund)| grund)?;
-    let split = stand
+pub(crate) fn stichtag(stand: &Stand, tag: Datum) -> Option<Zeitpunkt> {
+    stand
         .wissensstichtag(tag)
-        .map_or_else(BTreeMap::new, |zeit| {
-            depot_journal::splitverdacht::aktiv(stand, Some(zeit))
-        });
-    let vortag = depot_journal::splitverdacht::ersetze_kurse(stand, &kurse.vortag, &split, ersatz)
-        .map_err(|_| "Ersatzbewertung nach Splitverdacht unlesbar".to_string())?;
-    let fehlt: Vec<_> = gehalten
+        .or_else(|| Zeitpunkt::frankfurt(tag, 23, 59, 59))
+}
+
+/// Der ältere der beiden Journalabschnitte begrenzt die Auswahl auch bei rückdatierten Nachträgen.
+/// Nur ein ausdrücklich protokollierter Ersatz darf vom regulären Bezugstag abweichen.
+pub(crate) fn abschlusskurse<'a>(
+    stand: &'a Stand,
+    tag: Datum,
+    werte: &[Wert],
+    ersatz: &BTreeSet<Isin>,
+) -> Result<BTreeMap<&'a Isin, &'a KursBeleg>, String> {
+    let bis = stichtag(stand, tag).ok_or("Stichtag fehlt")?;
+    let morgen = stand
+        .wissensstichtag(tag)
+        .is_some_and(depot_kern::liste::morgenlauf);
+    let schluss = stand.schlussbeleg(tag).ok_or("Abschluss fehlt")?;
+    let belege = stand.kurse_bis_stichtag(tag).map_or(schluss.kurse, |k| {
+        if k.len() < schluss.kurse.len() {
+            k
+        } else {
+            schluss.kurse
+        }
+    });
+    let sperren = depot_journal::splitverdacht::aktiv(stand, Some(bis));
+    let erwartet: BTreeMap<_, _> = werte
         .iter()
-        .filter(|isin| {
-            let beleg = if ersatz.contains(**isin) {
-                &vortag
+        .filter(|w| !sperren.contains_key(&w.isin))
+        .filter_map(|w| {
+            let datum = if morgen {
+                w.boerse.bezugstag(tag)?
             } else {
-                &kurse.heute
+                tag
             };
-            beleg.kurs(isin).is_none()
+            Some((
+                &w.isin,
+                if ersatz.contains(&w.isin) {
+                    w.boerse.bezugstag(datum)?
+                } else {
+                    datum
+                },
+            ))
         })
-        .map(|isin| crate::depot::name(werte, isin.als_str()))
         .collect();
-    if !fehlt.is_empty() {
-        return Err(format!("Kurs fehlte für {}", fehlt.join(", ")));
+    let mut auswahl = BTreeMap::new();
+    for b in belege {
+        if b.abruf() <= bis
+            && b.kurs().herkunft() == Herkunft::Quelle
+            && erwartet.get(b.isin()) == Some(&b.kurs().handelstag())
+        {
+            auswahl.insert(b.isin(), b);
+        }
     }
-    if ersatz.is_empty() {
-        Ok(kurse.heute)
-    } else {
-        depot_sim::bewertungskurse(&kurse.heute, &vortag, ersatz)
-            .map_err(|LaufFehler::Halt(grund)| grund)
-    }
+    Ok(auswahl)
+}
+
+pub(crate) fn kurse<'a>(
+    bis: Zeitpunkt,
+    belege: impl Iterator<Item = &'a KursBeleg>,
+) -> Result<Kurse, String> {
+    Kurse::mit_abrufen(
+        bis,
+        belege
+            .map(|b| (b.isin().clone(), b.kurs().clone(), b.abruf()))
+            .collect(),
+    )
+    .map_err(|_| "Kursbelege widersprüchlich".into())
 }
 
 fn punkt(
     stand: &Stand,
-    universum: &Universum,
     werte: &[Wert],
     tag: Datum,
     toepfe: &BTreeMap<TopfId, Topf>,
@@ -165,6 +207,8 @@ fn punkt(
         .try_fold(Cent::NULL, |summe, topf| summe.checked_add(topf.bargeld()));
     let mut punkt = Tagespunkt {
         tag,
+        wissen: stand.wissensstichtag(tag),
+        belege: BTreeMap::new(),
         wertpapiere: None,
         bargeld,
         gesamt: None,
@@ -178,6 +222,11 @@ fn punkt(
         punkt.grund = Some("Rechenfehler beim Bargeld".into());
         return punkt;
     };
+    if toepfe.is_empty() {
+        punkt.bargeld = None;
+        punkt.grund = Some("Keine Topfbestände belegt".into());
+        return punkt;
+    }
     let gehalten: BTreeSet<_> = toepfe
         .values()
         .flat_map(|t| t.positionen().keys())
@@ -194,7 +243,27 @@ fn punkt(
         ));
         return punkt;
     }
-    let kurse = match verlaufskurse(stand, universum, werte, tag, &gehalten, ersatz) {
+    let auswahl = abschlusskurse(stand, tag, werte, ersatz).and_then(|belege| {
+        let mut fehlt = Vec::new();
+        for isin in &gehalten {
+            if let Some(&b) = belege.get(*isin) {
+                punkt.belege.insert((*isin).clone(), b.clone());
+            } else {
+                fehlt.push(crate::depot::name(werte, isin.als_str()));
+            }
+        }
+        if !fehlt.is_empty() {
+            return Err(format!(
+                "Kurs fehlte oder war gesperrt für {}",
+                fehlt.join(", ")
+            ));
+        }
+        kurse(
+            stichtag(stand, tag).ok_or("Stichtag fehlt")?,
+            punkt.belege.values(),
+        )
+    });
+    let kurse = match auswahl {
         Ok(kurse) => kurse,
         Err(grund) => {
             punkt.grund = Some(grund);

@@ -12,13 +12,15 @@ use super::{Zeitraum, geld, prozent};
 pub(super) fn bericht(stand: &Stand, zeitraum: Zeitraum, werte: &BTreeMap<Datum, Cent>) -> String {
     let mut text = String::from("\n## Depot und Leistung\n\n");
     text.push_str("| Tag | Depotwert zum belegten Abschluss |\n|---|---:|\n");
-    let mut luecken = false;
+    let mut luecken = 0_usize;
     for tag in zeitraum
         .tage()
         .filter(|tag| depot_kern::liste::handelstag(*tag) || werte.contains_key(tag))
     {
         let wert = werte.get(&tag).copied();
-        luecken |= wert.is_none();
+        if wert.is_none() {
+            luecken = luecken.saturating_add(1);
+        }
         let _ = writeln!(text, "| {tag} | {} |", geld(wert));
     }
     let rendite = werte
@@ -31,12 +33,20 @@ pub(super) fn bericht(stand: &Stand, zeitraum: Zeitraum, werte: &BTreeMap<Datum,
         "\n- Veränderung zwischen erstem und letztem belegten Depotwert: {}.",
         prozent(rendite)
     );
+    let betrag = rueckgang(werte.values().copied()).and_then(i64::checked_neg);
+    let zusatz = if luecken > 0 && betrag.is_some() {
+        "mindestens "
+    } else {
+        ""
+    };
+    let wort = if luecken == 1 { "Lücke" } else { "Lücken" };
     let _ = writeln!(
         text,
-        "- Maximaler Rückgang vom bisherigen Höchstwert im gewählten Zeitraum: {}.",
-        prozent(rueckgang(werte.values().copied()))
+        "- Maximaler Rückgang vom bisherigen Höchstwert im gewählten Zeitraum · {zusatz}{} ({} Punkte, {luecken} {wort}).",
+        prozent(betrag),
+        werte.len()
     );
-    if luecken {
+    if luecken > 0 {
         text.push_str("- Beleglücken können einen größeren Rückgang verdecken.\n");
     }
 
@@ -79,7 +89,13 @@ fn rueckgang(werte: impl IntoIterator<Item = Cent>) -> Option<i64> {
         .chain(werte)
         .try_fold(0, |tief, wert| {
             hoch = hoch.max(wert);
-            Some(tief.min(rendite_bp(hoch, wert)?))
+            // Den Betrag der Untergrenze nie aufrunden.
+            if hoch.0 <= 0 {
+                return None;
+            }
+            let delta = i128::from(wert.0).checked_sub(i128::from(hoch.0))?;
+            let bp = delta.checked_mul(10_000)?.checked_div(i128::from(hoch.0))?;
+            Some(tief.min(i64::try_from(bp).ok()?))
         })
 }
 
@@ -193,6 +209,27 @@ mod tests {
         assert!(text.contains("| 3 | A | DE0007164600 | – |"));
         assert!(!text.contains("| 4 | A |"));
         assert!(text.contains("100,00 % (1 von 1 mit Gewinn)"));
+        Ok(())
+    }
+
+    #[test]
+    fn luecke_auch_nach_dem_tief_bleibt_eine_untergrenze() -> Result<(), String> {
+        let von = Datum::neu(2026, 11, 9).ok_or("Datum")?;
+        let bis = von.plus_tage(3).ok_or("Ende")?;
+        for luecke in [1, 2] {
+            let werte = [
+                (von, Cent(100)),
+                (von.plus_tage(luecke).ok_or("Tag")?, Cent(90)),
+                (bis, Cent(95)),
+            ]
+            .into();
+            let text = bericht(&Stand::default(), Zeitraum { von, bis }, &werte);
+            assert!(
+                text.contains("mindestens 10,00 % (3 Punkte, 1 Lücke)"),
+                "{text}"
+            );
+        }
+        assert_eq!(rueckgang([Cent(6), Cent(5)]), Some(-1666));
         Ok(())
     }
 

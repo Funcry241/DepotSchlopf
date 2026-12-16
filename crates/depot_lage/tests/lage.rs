@@ -2608,3 +2608,64 @@ fn neuroeingaben_binden_these_beleg_und_rang_an_den_journalstand() -> Result<(),
     assert!(doppelt.contains("mehrdeutig") && !doppelt.contains("\"x\""));
     Ok(())
 }
+
+#[test]
+fn drei_morgenstaende_mit_us_feiertag_und_fehlendem_pflichtkurs() -> Result<(), String> {
+    use depot_kern::Boerse::{Nyse, Xetra};
+    let ort = Ort::neu()?;
+    let mut j = ort.oeffnen()?;
+    let mut a = vorbedingung(Topf::neu(TopfId::A, Cent(100_000)), "Topf")?;
+    let sap = "DE0007164600";
+    let usa = "US46625H1005";
+    for i in [sap, usa] {
+        a.setze_bestand(vorbedingung(depot_kern::Isin::neu(i), "ISIN")?, 1);
+    }
+    vorbedingung(j.setze_topf(&a), "Topf")?;
+    vorbedingung(
+        j.schliesse_ab(tag(23)?, Cent(140_000), &"0".repeat(64)),
+        "Start",
+    )?;
+    let liste = beobachtungsliste()?;
+    let mut summe = Cent::NULL;
+    for (nr, kurs, us, preis, gesamt, delta) in [
+        (25, 24, Some(20_000), 20_000, 140_000, None),
+        (26, 25, Some(20_200), 20_100, 140_300, Some(300)),
+        (27, 26, None, 20_050, 140_250, Some(-50)),
+    ] {
+        let d = tag(nr)?;
+        let bis = some(Zeitpunkt::frankfurt(d, 7, 30, 0), "Morgen")?;
+        verlaufsbeleg(&mut j, sap, Xetra, tag(kurs)?, bis, Cent(preis))?;
+        if let Some(cent) = us {
+            verlaufsbeleg(&mut j, usa, Nyse, tag(kurs)?, bis, Cent(cent))?;
+        }
+        vorbedingung(j.belege_wissensstichtag(d, bis), "Stichtag")?;
+        vorbedingung(j.schliesse_ab(d, Cent(140_300), &"2".repeat(64)), "Schluss")?;
+        let lage = depot_lage::depotstand(j.stand(), &liste);
+        assert_eq!(lage.gesamt, Some(Cent(gesamt)));
+        if let Some(delta) = delta {
+            let depot_lage::Tagesergebnis::Belegt { tag, betrag, .. } = lage.tagesergebnis else {
+                return Err("Differenz fehlt".into());
+            };
+            assert_eq!((tag, betrag), (d, Cent(delta)));
+            summe = some(summe.checked_add(betrag), "Summe")?;
+        }
+    }
+    assert_eq!(summe, Cent(250));
+    let datum = tag(30)?;
+    let bis = some(Zeitpunkt::frankfurt(datum, 7, 30, 0), "Folgetag")?;
+    verlaufsbeleg(&mut j, sap, Xetra, tag(27)?, bis, Cent(20_300))?;
+    vorbedingung(j.belege_wissensstichtag(datum, bis), "Morgen")?;
+    vorbedingung(
+        j.schliesse_ab(datum, Cent(140_300), &"3".repeat(64)),
+        "Lücke",
+    )?;
+    // Ein nachträglich eingetragener Beleg mit gleichlautender Uhrzeit zählt nicht.
+    verlaufsbeleg(&mut j, usa, Nyse, tag(27)?, bis, Cent(20_300))?;
+    let punkte = depot_lage::depotverlauf::depotverlauf(j.stand(), &liste);
+    assert_eq!(some(punkte.last(), "Letzter")?.gesamt, None);
+    assert_eq!(
+        depot_lage::letzter_tagesschluss(j.stand(), &liste, some(datum.plus_tage(1), "Tag")?),
+        None
+    );
+    Ok(())
+}
