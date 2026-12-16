@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: NOT-HALT bei vergrößerter Schrift im Kopf und nach dem Scrollen vollständig sichtbar halten
+pfade:
+crates/depot_dienst/src/assets/stil.css
