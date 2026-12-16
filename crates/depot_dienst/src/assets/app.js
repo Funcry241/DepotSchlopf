@@ -555,10 +555,19 @@
         }
         letzteVersion = version;
         return true;
-      } catch (_) { fehler = true; geldstand = null; return !statuspanel && !url.startsWith("/teil/front"); }
+      } catch (_) { fehler = true; geldstand = null; return !statuspanel && !url.startsWith("/teil/front") && !url.startsWith("/teil/instrumente"); }
       finally { if (!mitTakt && g === generation) { planeAbruf(hole, aufgabenzahl ? 10000 : (fehler || aufgaben ? 5000 : 2000)); } }
     };
   });
+  if (typeof IntersectionObserver !== "undefined" && mitTakt) {
+    var pilz = document.querySelector("#not-halt");
+    if (pilz) {
+      new IntersectionObserver(function (eintraege) {
+        var eintrag=eintraege[eintraege.length-1];
+        pilz.classList.toggle("abgesetzt", !eintrag.isIntersecting && eintrag.boundingClientRect.bottom < 0);
+      }).observe(pilz);
+    }
+  }
   var mehr = mitTakt && document.querySelector("details#mehr");
   if (mehr && mehr.tagName === "DETAILS") {
     try { mehr.open = localStorage.getItem("bedienklappe") === "auf"; } catch (_) {}

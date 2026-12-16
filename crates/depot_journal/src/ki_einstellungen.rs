@@ -250,7 +250,7 @@ fn budget_journalfehler(fehler: &JournalFehler) -> Sperre {
     }
 }
 
-pub(crate) fn budget_laden_mit_stand(daten: &Path, stand: &Stand) -> Result<KiBudgetStand, Sperre> {
+pub fn budget_laden_mit_stand(daten: &Path, stand: &Stand) -> Result<KiBudgetStand, Sperre> {
     let mut budget = if let Some(budget) = &stand.ki_budget {
         budget_konto_pruefen(daten, &budget.konto)?;
         budget.stand.clone()

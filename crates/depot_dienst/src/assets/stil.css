@@ -534,7 +534,11 @@ body:has(> .ruhegarten) .statuslampe-licht {
   box-shadow: inset 0 -1px #b0dad28c;
 }
 
-[data-ungeklaert] :is(.statuspanel,.instrumente,.frontwerte) { visibility:hidden }
+[data-ungeklaert] :is(.statuspanel,.frontwerte) { visibility:hidden }
+[data-ungeklaert] .instrumente{filter:grayscale(1)}
+[data-ungeklaert] .nadel{visibility:hidden}
+[data-ungeklaert] .instrumente :is(b,small,strong,label){display:none}
+[data-ungeklaert] .zaehlwerk::after{content:"OFFEN · Verbindung ungeklärt"}
 [data-ungeklaert] .seitenkopf::after { content:"Verbindung ungeklärt · Anzeige wird geprüft"; color:#ffb44a }
 /* Bedienelemente der Frontplatte */
 :root,html[data-betriebsprofil]{
@@ -667,3 +671,29 @@ main .ki-lauf{container-type:inline-size}
 @container(min-width:53rem){.ki-frage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.ki-frage>*{grid-column:1}.ki-frage>.ki-antwort{grid-column:2;grid-row:auto}.ki-frage>.ki-antwort:first-of-type{grid-row:1/span 2}}
 [data-ki-einstellungen] td select:not([hidden]),[data-ki-einstellungen] td small{display:block;margin:4px 0}
 [data-ki-einstellungen] td select[hidden]{display:none}
+
+#ki-ausblick th{white-space:nowrap;min-width:7rem}
+@media(max-width:480px){#ki-ausblick :is(th,td){display:block;width:auto}}
+@media(min-width:1350px){[data-teil='/teil/live'] #ki-ausblick{grid-column:span 2}}
+.instrumente{grid-column:1/-1;display:grid;grid-template-columns: minmax(210px,1fr) minmax(0,3fr);gap:16px;align-items:stretch;margin-top:8px}
+.instrumente:empty{display:none}
+.vumeter,.zaehlwerk{background:#161617;border:1px solid #111;border-radius:4px;padding:8px;box-shadow:inset 1px 2px 6px #000b,0 1px #fffa;color:#ffd082}
+.vumeter{text-align:center;display:grid;align-content:center;justify-items:center;gap:4px}
+.vumeter svg{width:100%;max-height:105px;border-radius:2px;background:#f3ead6;color:#242222}
+.vumeter .nadel{transform-origin:125px 112px}
+@media(prefers-reduced-motion:no-preference){.vumeter .nadel{transition:transform .32s ease-out}}
+.vumeter b{font:600 .93rem monospace}
+.zaehlwerk{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));align-content:center;gap:8px 16px;padding:12px 16px}
+.zaehlwerk>strong{grid-column:1/-1;color:#ffbd66;font-size:.95rem}
+.zaehlwerk>small{grid-column:1/-1;color:var(--leise)}
+.zaehlwerk label{display:flex;align-items:center;justify-content:space-between;gap:4px;color:#e3ddcf;font-size:.88rem}
+.zaehlwerk b{display:inline-flex;font:600 1.04rem/1.6 monospace;color:#ffe0a2;flex-wrap:wrap}
+.zaehlwerk i{font-style:normal;min-width:.77em;text-align:center;background:linear-gradient(#191919,#3a3732 46%,#101010 49% 52%,#282623 54%,#121212);margin-right:1px;border-radius:2px}
+@media(max-width:740px){.instrumente{grid-template-columns:1fr;gap:8px}.vumeter svg{max-width:245px}.zaehlwerk{grid-template-columns:1fr 1fr;padding:8px}.zaehlwerk label{display:grid;align-content:start}}
+@media(max-width:360px){.zaehlwerk{grid-template-columns:1fr}.zaehlwerk label{display:flex}}
+#not-halt.abgesetzt{min-height:110px}
+#not-halt.abgesetzt form{position:fixed;right:10px;bottom:10px;padding:8px;border:1px solid #555;border-radius:5px;background:#232426;box-shadow:0 2px 6px #0009;z-index:10;max-width:190px}
+#not-halt.abgesetzt small{display:none}
+#not-halt.abgesetzt button span{width:52px;height:52px}
+#not-halt.abgesetzt button{font-size:.72rem}
+body:has(#not-halt.abgesetzt) main{padding-bottom:144px}
