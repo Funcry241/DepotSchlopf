@@ -152,6 +152,7 @@ fn kopf_zeigt_fuer_jede_laufende_art_einen_satz() -> Result<(), String> {
             hinweis: None,
             frueher: Frueher::Nein,
             update_pause: None,
+            kursbeleg: None,
         });
         let html = get(&d, "/teil/kopf", jetzt);
         let satz = html

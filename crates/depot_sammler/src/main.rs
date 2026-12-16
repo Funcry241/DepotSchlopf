@@ -27,8 +27,10 @@ use depot_journal::{
     Journal, anbieter,
     kurssperre::{self, Quelle},
 };
+use depot_kern::kursbefund::{Befund, KENNUNG};
 use depot_kern::{Boerse, Datum, Grenzen, Preis, Zeitpunkt, hinweis};
 use depot_sammler::kontingent::KontingentNetz;
+mod kursausgang;
 use depot_sammler::termine::sammle_termine_geschuetzt;
 use depot_sammler::{
     Anbieter, Ergebnis, Https, Schluessel, Zugang, beobachtungsliste, einordnen,
@@ -192,13 +194,19 @@ fn pruefe_kurssperre(daten: &Path, netz: &mut dyn depot_sammler::Netz) {
 }
 
 fn kurse(wurzel: &Path, journal_pfad: &Path, boerse: Option<Boerse>) -> ExitCode {
+    let befund = kursversuch(wurzel, journal_pfad, boerse);
+    println!("{KENNUNG}{}", befund.text());
+    ExitCode::from(befund.exitcode())
+}
+
+fn kursversuch(wurzel: &Path, journal_pfad: &Path, boerse: Option<Boerse>) -> Befund {
     let daten = wurzel.join("daten");
     pruefe_kurssperre(
         &daten,
         &mut KontingentNetz::neu(Https::neu(), &daten, jetzt),
     );
     if gesperrt(wurzel) {
-        return ExitCode::FAILURE;
+        return Befund::Sperre;
     }
     let werte = match beobachtungsliste() {
         Ok(w) => w
@@ -207,12 +215,12 @@ fn kurse(wurzel: &Path, journal_pfad: &Path, boerse: Option<Boerse>) -> ExitCode
             .collect::<Vec<_>>(),
         Err(e) => {
             eprintln!("[Sammler] FEHLER: {e}");
-            return ExitCode::FAILURE;
+            return Befund::Liste;
         }
     };
     if werte.is_empty() {
         println!("[Sammler] Keine Werte dieser Börse in der Liste, nichts abzurufen.");
-        return ExitCode::SUCCESS;
+        return Befund::Verwendbar;
     }
     let schluessel = zugang(&werte);
     let mut journal = match Journal::oeffnen(journal_pfad) {
@@ -222,7 +230,7 @@ fn kurse(wurzel: &Path, journal_pfad: &Path, boerse: Option<Boerse>) -> ExitCode
                 "[Sammler] FEHLER: Journal {}: {e:?}. Beim ersten Mal: run.cmd kurse einrichten",
                 journal_pfad.display()
             );
-            return ExitCode::FAILURE;
+            return Befund::Journal;
         }
     };
     println!(
@@ -240,7 +248,7 @@ fn kurse(wurzel: &Path, journal_pfad: &Path, boerse: Option<Boerse>) -> ExitCode
         Ok(b) => b,
         Err(e) => {
             eprintln!("[Sammler] FEHLER, Lauf angehalten: {e:?}");
-            return ExitCode::FAILURE;
+            return kursausgang::sammelfehler(&e);
         }
     };
     let verwendbar = bericht.verwendbar();
@@ -280,11 +288,12 @@ fn kurse(wurzel: &Path, journal_pfad: &Path, boerse: Option<Boerse>) -> ExitCode
         && nachrichten_holen(&mut journal, &schluessel, wurzel)
             == NachrichtenAusgang::Sicherheitsabbruch
     {
-        return ExitCode::FAILURE;
+        return Befund::Sicherheitsabbruch;
     }
     // Erfolg nur mit verwendbaren Kursen: Ein spaeterer Lauf darf sich auf den Ausgang
     // verlassen (K19-02).
-    let code = kurs_exitcode(&bericht);
+    let befund = kursausgang::aus_bericht(&bericht);
+    let code = befund.exitcode();
     if code == 0 {
         println!("[Sammler] Kurse verwendbar.");
     } else if bericht.abbruch.is_some() || bericht.verbindung.is_some() {
@@ -294,17 +303,12 @@ fn kurse(wurzel: &Path, journal_pfad: &Path, boerse: Option<Boerse>) -> ExitCode
             "[Sammler] FEHLER: Kurse nicht verwendbar. Die Kursprüfung hat den Abruf nicht freigegeben."
         );
     }
-    ExitCode::from(code)
+    befund
 }
 
+#[cfg(test)]
 fn kurs_exitcode(bericht: &depot_sammler::Bericht) -> u8 {
-    if bericht.verwendbar() {
-        0
-    } else if bericht.nur_verbindungsfehler() {
-        3
-    } else {
-        1
-    }
+    kursausgang::aus_bericht(bericht).exitcode()
 }
 
 /// Trennt einen noch offenen Handelstag von fehlenden Kursen nach Börsenschluss.

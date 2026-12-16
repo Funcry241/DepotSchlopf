@@ -256,6 +256,21 @@ impl Ablauf {
                 lauf.art.name(),
                 lauf.kennung
             );
+            if matches!(lauf.art, Art::Kurse | Art::KurseVon(_))
+                && (ende || lauf.ende.is_none() && self.laufend.as_ref() != Some(&lauf.kennung))
+            {
+                let befund = lauf.kursbeleg.map_or_else(
+                    || {
+                        if lauf.frueher == Frueher::Unterbrochen {
+                            "Dienst unterbrochen · kein Abschlussbeleg".to_string()
+                        } else {
+                            "Kein strukturierter Abrufbeleg vorhanden".to_string()
+                        }
+                    },
+                    crate::zeitplan::kursbeleg::Kursbeleg::text,
+                );
+                let _ = writeln!(text, "  - {befund}");
+            }
         }
     }
 }

@@ -236,34 +236,36 @@ fn zeitstrahl_ki_ergebnisse(html: &str) -> Result<&str, String> {
     some(details.split_once("</details>"), "Ende der KI-Ergebnisse").map(|(inhalt, _)| inhalt)
 }
 
+fn papierabschluss_im_zeitstrahl(d: &Dienst, zeit: Zeitpunkt, kennung: &str) {
+    use depot_dienst::werkbank::{Auftrag, Frueher};
+    let mut z = d.sperre();
+    z.zeitplan.an = true;
+    z.zeitplan.papier_danach = true;
+    z.boersen = vec![Boerse::Xetra];
+    z.verlauf.push_front(Auftrag {
+        nr: 1,
+        kennung: kennung.to_owned(),
+        art: Art::Papier,
+        anlass: Anlass::Zeitplan,
+        start: zeit,
+        ende: Some(zeit),
+        erfolg: Some(true),
+        protokoll: Vec::new(),
+        hinweis: None,
+        frueher: Frueher::Nein,
+        update_pause: None,
+        kursbeleg: None,
+    });
+}
 #[test]
 fn zeitstrahl_ordnet_modelle_und_gespraeche_dem_genauen_lauf_zu() -> Result<(), String> {
-    use depot_dienst::werkbank::{Auftrag, Frueher};
     use depot_lage::gespraeche::{Gespraech, anhaengen};
 
     let d = dienst(ordner()?, true);
     let zeit = donnerstag(17, 50)?;
     let tag = some(zeit.in_frankfurt().map(|(d, ..)| d), "Frankfurter Tag")?;
     let kennung = format!("{}-1", zeit.sekunden());
-    {
-        let mut z = d.sperre();
-        z.zeitplan.an = true;
-        z.zeitplan.papier_danach = true;
-        z.boersen = vec![Boerse::Xetra];
-        z.verlauf.push_front(Auftrag {
-            nr: 1,
-            kennung: kennung.clone(),
-            art: Art::Papier,
-            anlass: Anlass::Zeitplan,
-            start: zeit,
-            ende: Some(zeit),
-            erfolg: Some(true),
-            protokoll: Vec::new(),
-            hinweis: None,
-            frueher: Frueher::Nein,
-            update_pause: None,
-        });
-    }
+    papierabschluss_im_zeitstrahl(&d, zeit, &kennung);
     let html = get(&d, "/teil/live", zeit);
     let auftraege = zeitstrahl_ki_ergebnisse(&html)?;
     assert!(auftraege.contains("Modell nicht protokolliert") && !auftraege.contains("Dachs ("));
@@ -607,6 +609,7 @@ fn gemini_ohne_anfrage_hat_eigenen_lauf_und_keine_erfolgsmeldung() -> Result<(),
         hinweis: None,
         frueher: Frueher::Nein,
         update_pause: None,
+        kursbeleg: None,
     });
     anhaengen(
         &d.wurzel.join("daten"),

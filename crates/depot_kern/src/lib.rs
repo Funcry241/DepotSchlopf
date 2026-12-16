@@ -33,6 +33,7 @@ pub mod ibkr_papier;
 pub mod instrument;
 pub mod json;
 pub mod kurs;
+pub mod kursbefund;
 pub mod liste;
 pub mod messlatte;
 pub mod modelle;

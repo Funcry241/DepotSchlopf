@@ -8,12 +8,13 @@
 //!
 //! Die Datei entscheidet nichts; sie dient nur der Anzeige. Zeilen:
 //! `verlauf-v1;start;<kennung>;<art>;<anlass>;<start>` und
-//! `verlauf-v1;ende;<kennung>;<art>;<anlass>;<start>;<ende|->;<ok|fehler>`.
+//! Bei einem Kurslauf darf nach Ende und Erfolg ein typisierter Kursbeleg folgen.
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
+use crate::zeitplan::kursbeleg::Kursbeleg;
 use depot_kern::{Datum, Zeitpunkt};
 
 use crate::werkbank::{Anlass, Art, Auftrag, Frueher, VERLAUF, schreibe_bytes, schreibe_ganz};
@@ -60,7 +61,7 @@ pub fn start_zeile(a: &Auftrag) -> String {
 
 /// Die Zeile beim Ende.
 pub fn ende_zeile(a: &Auftrag) -> String {
-    format!(
+    let mut zeile = format!(
         "{KOPF};ende;{};{};{};{};{};{}",
         a.kennung,
         a.art.kurz(),
@@ -73,7 +74,12 @@ pub fn ende_zeile(a: &Auftrag) -> String {
         } else {
             "fehler"
         }
-    )
+    );
+    if let Some(k) = a.kursbeleg {
+        zeile.push(';');
+        zeile.push_str(&k.feld());
+    }
+    zeile
 }
 
 /// Ein gelesener Eintrag: Kennung, Art, Anlass, Start und, falls beendet, Ende und Erfolg.
@@ -84,6 +90,7 @@ struct Zeile {
     anlass: Anlass,
     start: Zeitpunkt,
     ende: Option<(Option<Zeitpunkt>, bool)>,
+    kursbeleg: Option<Kursbeleg>,
 }
 
 fn zeit(t: &str) -> Option<Zeitpunkt> {
@@ -115,10 +122,17 @@ fn lies_zeile(z: &str) -> Option<Zeile> {
         anlass: anlass_aus(anlass)?,
         start: zeit(start)?,
         ende: None,
+        kursbeleg: None,
     };
     match (typ, f.len()) {
         ("start", 6) => {}
-        ("ende", 8) => {
+        ("ende", 8 | 9) => {
+            if let Some(feld) = f.get(8) {
+                if !matches!(zeile.art, Art::KurseVon(_) | Art::Kurse) {
+                    return None;
+                }
+                zeile.kursbeleg = Some(Kursbeleg::lies(feld)?);
+            }
             let ende = match *f.get(6)? {
                 "-" => None,
                 t => Some(zeit(t)?),
@@ -192,6 +206,7 @@ impl ZeitstrahlVerlauf {
             hinweis: None,
             frueher: a.frueher,
             update_pause: None,
+            kursbeleg: a.kursbeleg,
         };
         match self.auftraege.iter_mut().find(|alt| alt.art == a.art) {
             Some(alt) if (a.start, a.nr) > (alt.start, alt.nr) => *alt = beleg,
@@ -281,6 +296,7 @@ fn lies_bis(text: &[u8], max: usize) -> Geladen {
                 hinweis: None,
                 frueher,
                 update_pause: None,
+                kursbeleg:z.kursbeleg,
             }
         })
         .collect();
