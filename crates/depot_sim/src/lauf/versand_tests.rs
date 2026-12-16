@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use depot_journal::{Art, Konto, KontoOrder, Kontoauszug, KursBeleg};
 use depot_kern::{Datum, Instrument, InstrumentArt, Kurs, Preis};
 use depot_regelwerk::Anlass;
-use sha2::{Digest, Sha256};
 
 use super::*;
 use crate::{Antwort, Drehbuch, Papierkonto, Stumm, Urteil};
@@ -45,6 +44,9 @@ struct Uhrkonto<'a> {
     nach_versand: Option<Zeitpunkt>,
     nach_abrechnung: Option<Zeitpunkt>,
     versuche: Vec<(Anlass, Zeitpunkt)>,
+    snapshots: std::vec::IntoIter<Option<KursBeleg>>,
+    abrufe: usize,
+    unterbrechen: Cell<bool>,
 }
 
 impl Konto for Uhrkonto<'_> {
@@ -58,6 +60,16 @@ impl Konto for Uhrkonto<'_> {
 }
 
 impl Broker for Uhrkonto<'_> {
+    fn warte_auf_schutzkurs(&self, sekunden: u64) -> bool {
+        assert_eq!(sekunden, 30);
+        !self.unterbrechen.replace(false)
+    }
+
+    fn schutzkurs(&mut self, _: &Isin) -> Option<KursBeleg> {
+        self.abrufe = self.abrufe.saturating_add(1);
+        self.snapshots.next().flatten()
+    }
+
     fn sende(&mut self, auftrag: &GenehmigterAuftrag) -> Sendeantwort {
         self.innen.sende(auftrag)
     }
@@ -254,6 +266,9 @@ fn pruefe_freiwillige_auftraege_an_der_grenze(
         nach_versand: Some(abgelaufen),
         nach_abrechnung: None,
         versuche: Vec::new(),
+        snapshots: Vec::new().into_iter(),
+        unterbrechen: Cell::new(false),
+        abrufe: 0,
     };
     let mut dachs = kaeufer(datum, BeraterId::Dachs, &sap);
     let mut maus = kaeufer(datum, BeraterId::Maus, &alv);
@@ -287,6 +302,7 @@ fn pruefe_freiwillige_auftraege_an_der_grenze(
         [(Anlass::Umschichtung, grenze)],
         "Zweiter Abruf: {zweiter_abruf:?}"
     );
+    assert_eq!(konto.abrufe, 0);
     assert_eq!(konto.innen.sendungen(), 1);
     assert_eq!(
         j.eintraege()
@@ -305,6 +321,23 @@ fn pruefe_freiwillige_auftraege_an_der_grenze(
     Ok(())
 }
 
+fn ende_der_reservierung(j: &Journal) -> Result<u64, LaufFehler> {
+    let eintraege = j.eintraege();
+    let auftrag = eintraege
+        .iter()
+        .rposition(|(art, _)| *art == Art::Auftrag)
+        .ok_or_else(|| halt("Reservierung im Kontrolllauf fehlt"))?;
+    let bis_reservierung = eintraege
+        .get(..=auftrag)
+        .ok_or_else(|| halt("Reservierungsabschnitt im Kontrolllauf fehlt"))?
+        .iter()
+        .map(|(art, inhalt)| (*art, inhalt.as_str()))
+        .collect::<Vec<_>>();
+    let ende = u64::try_from(depot_journal::inhalt_fuer(&bis_reservierung).len())
+        .map_err(|e| halt(e.to_string()))?;
+    Ok(ende)
+}
+
 #[test]
 fn papiertag_verwirft_waehrend_der_reservierung_abgelaufenen_auftrag() -> Result<(), LaufFehler> {
     let datum = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Handelstag"))?;
@@ -315,19 +348,7 @@ fn papiertag_verwirft_waehrend_der_reservierung_abgelaufenen_auftrag() -> Result
     let (kontrolljournal, kontrollkonto) =
         reservierungsprobe(&kontrollort, datum, &|| Some(frisch))?;
     assert_eq!(kontrollkonto.sendungen(), 1);
-    let eintraege = kontrolljournal.eintraege();
-    let auftrag = eintraege
-        .iter()
-        .position(|(art, _)| *art == Art::Auftrag)
-        .ok_or_else(|| halt("Reservierung im Kontrolllauf fehlt"))?;
-    let bis_reservierung = eintraege
-        .get(..=auftrag)
-        .ok_or_else(|| halt("Reservierungsabschnitt im Kontrolllauf fehlt"))?
-        .iter()
-        .map(|(art, inhalt)| (*art, inhalt.as_str()))
-        .collect::<Vec<_>>();
-    let ende = u64::try_from(depot_journal::inhalt_fuer(&bis_reservierung).len())
-        .map_err(|e| halt(e.to_string()))?;
+    let ende = ende_der_reservierung(&kontrolljournal)?;
     drop(kontrolljournal);
 
     let ort = Ort::neu()?;
@@ -536,16 +557,261 @@ fn notbremsverkauf_meldet_gebuehrenueberschreitung_einmal() -> Result<(), LaufFe
 }
 
 #[test]
-fn papiertag_schutzstopp_entspricht_hauptzweig_bei_abgelaufenem_kurs() -> Result<(), LaufFehler> {
-    let ort = Ort::neu()?;
-    let mut j = ort.journal()?;
-    let (sap, alv, universum) = werte()?;
+fn befund_2_w4_ohne_frischkurs_halt_statt_altlimit() -> Result<(), LaufFehler> {
+    schutzprobe(Schutzfall::Abgelaufen, &[])?;
+    schutzprobe(Schutzfall::Abgelaufen, &[Some(1_201)])
+}
+
+#[test]
+fn befund_2_w4_neuer_kurs_am_hoechstalter_genau_ein_versand() -> Result<(), LaufFehler> {
+    schutzprobe(Schutzfall::Abgelaufen, &[Some(1_200)])
+}
+
+#[test]
+fn befund_2_w4_ursprungskurs_an_der_grenze_ohne_zusatzabruf() -> Result<(), LaufFehler> {
+    schutzprobe(Schutzfall::Frisch, &[])
+}
+
+#[test]
+fn befund_2_w4_erst_nach_halt_verfuegbarer_kurs_loest_keinen_versand_aus() -> Result<(), LaufFehler>
+{
+    schutzprobe(Schutzfall::Abgelaufen, &[None, Some(900)])
+}
+
+#[test]
+fn befund_2_w4_abbruch_vor_nachfrage_wiederholt_nur_die_leseanfrage() -> Result<(), LaufFehler> {
+    schutzprobe(Schutzfall::Unterbrochen, &[None, Some(900)])
+}
+
+#[test]
+fn befund_2_w4_gleiches_limit_braucht_trotzdem_einen_neuen_beleg() -> Result<(), LaufFehler> {
+    schutzprobe(Schutzfall::GleichesLimit, &[Some(1_200)])?;
+    schutzprobe(Schutzfall::NaechsterCent, &[Some(1_200)])
+}
+
+#[test]
+fn befund_2_w4_tick_veraltet_nach_reservierung() -> Result<(), LaufFehler> {
+    let ende = schutzlauf(Schutzfall::Abgelaufen, &[Some(1_200)])?
+        .ok_or_else(|| halt("Referenzauftrag fehlt"))?;
+    schutzprobe(
+        Schutzfall::NachReservierung(ende),
+        &[Some(1_200), Some(1_201)],
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Schutzfall {
+    Frisch,
+    Abgelaufen,
+    Unterbrochen,
+    GleichesLimit,
+    NaechsterCent,
+    NachReservierung(u64),
+}
+
+impl Schutzfall {
+    fn preis(self) -> Preis {
+        Preis::aus_fein(match self {
+            Self::GleichesLimit => 92_100_000,
+            Self::NaechsterCent => 92_110_000,
+            _ => 93_005_000,
+        })
+    }
+
+    fn erwartet(self) -> Cent {
+        match self {
+            Self::Frisch | Self::GleichesLimit => Cent(9_118),
+            Self::NaechsterCent => Cent(9_119),
+            _ => Cent(9_208),
+        }
+    }
+}
+
+fn snapshot(
+    preis: Preis,
+    sap: &Isin,
+    mittwoch: Datum,
+    abgelaufen: Zeitpunkt,
+    alter: Option<i64>,
+) -> Result<Option<KursBeleg>, LaufFehler> {
+    alter
+        .map(|s| {
+            let tick = abgelaufen
+                .sekunden()
+                .checked_sub(s)
+                .and_then(Zeitpunkt::aus_sekunden)
+                .ok_or_else(|| halt("Tickzeit"))?;
+            let kurs = Kurs::exakt(preis, "EUR", mittwoch, tick, Herkunft::Broker)
+                .map_err(|e| halt(format!("{e:?}")))?;
+            KursBeleg::neu(
+                "ibkr-verzoegert",
+                abgelaufen,
+                format!("68 {} 88 {tick}", preis.cent_text()).as_bytes(),
+                sap.clone(),
+                kurs,
+            )
+            .map_err(halt)
+        })
+        .transpose()
+}
+
+fn testkurse(
+    fall: Schutzfall,
+    sap: &Isin,
+    tag: Datum,
+    versand: Zeitpunkt,
+    spaeter: Zeitpunkt,
+    alter: &[Option<i64>],
+) -> Result<std::vec::IntoIter<Option<KursBeleg>>, LaufFehler> {
+    let veraltet = matches!(fall, Schutzfall::NachReservierung(_));
+    let kurse = alter
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            let abruf = if veraltet && i == 1 { spaeter } else { versand };
+            snapshot(fall.preis(), sap, tag, abruf, s)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if veraltet {
+        let [Some(erst), Some(zweit)] = kurse.as_slice() else {
+            return Err(halt("Beide Abrufe müssen belegt sein"));
+        };
+        // Unveränderter Tick 88 trotz neuem Abruf. Nur die Uhr rückt um eine Sekunde vor.
+        assert_eq!(erst.kurs(), zweit.kurs());
+        assert_eq!(erst.roh(), zweit.roh());
+        assert_eq!(
+            erst.abruf().sekunden_seit(erst.kurs().zeitpunkt()),
+            Some(1_200)
+        );
+        assert_eq!(
+            zweit.abruf().sekunden_seit(zweit.kurs().zeitpunkt()),
+            Some(1_201)
+        );
+    }
+    Ok(kurse.into_iter())
+}
+
+fn pruefe_schutzhalt(
+    j: &Journal,
+    ort: &Ort,
+    sap: &Isin,
+    vorher: u64,
+    fall: Schutzfall,
+) -> Result<(), LaufFehler> {
+    assert!(depot_journal::bereichshalt::ist_bereichshalt(&ort.0, &ort.0).map_err(halt)?);
+    assert!(!ort.0.join("echt/bereich.halt").exists());
+    if matches!(fall, Schutzfall::NachReservierung(_)) {
+        let nr = vorher.checked_add(1).ok_or_else(|| halt("Kennung"))?;
+        let a = j
+            .stand()
+            .auftrag(nr)
+            .ok_or_else(|| halt("Reservierung fehlt"))?;
+        assert_eq!(a.zustand, AuftragsZustand::Verworfen);
+        assert_eq!(a.versand, None);
+        assert_eq!(a.beleg.limit, fall.erwartet());
+        assert_eq!(
+            j.stand()
+                .kurse()
+                .iter()
+                .filter(|b| b.quelle() == "ibkr-verzoegert" && b.isin() == sap)
+                .count(),
+            1
+        );
+    } else {
+        assert_eq!(j.stand().letzte_kennung(), vorher);
+    }
+    let (freigaben, gruende): (Vec<_>, Vec<_>) = j
+        .stand()
+        .begruendungen()
+        .iter()
+        .filter(|(_, wer, _)| wer.starts_with("Schutzkurs"))
+        .partition(|(_, _, text)| text.contains("neuer Kursbeleg"));
+    assert_eq!(
+        freigaben.len(),
+        usize::from(matches!(fall, Schutzfall::NachReservierung(_)))
+    );
+    assert_eq!(gruende.len(), 1, "genau ein Journalgrund je Kursausfall");
+    assert!(
+        gruende
+            .iter()
+            .all(|(_, _, s)| s.contains("Schutz ungewiss") && s.contains(sap.als_str()))
+    );
+    let meldungen = ort
+        .0
+        .join("postausgang")
+        .read_dir()
+        .map_err(|e| halt(e.to_string()))?
+        .flatten()
+        .filter(|p| p.path().extension().is_some_and(|ext| ext == "json"))
+        .count();
+    assert_eq!(meldungen, 1);
+    Ok(())
+}
+
+fn pruefe_stopp(
+    j: &Journal,
+    sap: &Isin,
+    versand: Zeitpunkt,
+    fall: Schutzfall,
+) -> Result<(), LaufFehler> {
+    let stopp = j
+        .stand()
+        .offene_auftraege()
+        .find(|a| a.beleg.anlass == Anlass::Stopp)
+        .ok_or_else(|| halt("Schutz-Stopp fehlt"))?;
+    assert_eq!(stopp.versand, Some(versand));
+    assert_eq!(stopp.beleg.limit, fall.erwartet());
+    let mut kurse = j
+        .stand()
+        .kurse()
+        .iter()
+        .filter(|b| b.quelle() == "ibkr-verzoegert" && b.isin() == sap);
+    if !matches!(fall, Schutzfall::Frisch) {
+        let beleg = kurse.next().ok_or_else(|| halt("Neuer Kursbeleg fehlt"))?;
+        assert_eq!(beleg.kurs().preis(), fall.preis());
+        assert_eq!(versand.sekunden_seit(beleg.kurs().zeitpunkt()), Some(1_200));
+        assert_eq!(beleg.abruf(), versand);
+        assert!(j.stand().begruendungen().iter().any(|(_, wer, s)| {
+            wer == "Schutzkurs"
+                && s.contains(&format!("Auftrag {} ({sap})", stopp.beleg.nr))
+                && s.contains(beleg.roh())
+                && s.contains(&format!(
+                    "Regelwerk {}",
+                    Grenzen::standard().fingerabdruck()
+                ))
+                && s.contains(&format!(
+                    "Verkaufslimit {} Cent um {versand} erneut genehmigt",
+                    fall.erwartet().0
+                ))
+        }));
+    }
+    assert!(kurse.next().is_none());
+    Ok(())
+}
+
+fn pruefe_nachfrage(j: &Journal, erholt: bool) {
+    assert_eq!(j.stand().seit_abschluss(), 0);
+    assert!(depot_journal::schutzkurs::ausstehend(j.stand()).is_none());
+    assert_eq!(
+        erholt,
+        j.stand()
+            .beobachtungen()
+            .iter()
+            .any(|(_, s)| s.contains("Neuer Kurs verfügbar"))
+    );
+}
+
+fn schutzbestand(
+    j: &mut Journal,
+    universum: &Universum,
+    sap: &Isin,
+    alv: &Isin,
+    start: &[Topf],
+    dienstag: Datum,
+) -> Result<Papierkonto, LaufFehler> {
     let montag = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Montag"))?;
-    let dienstag = Datum::neu(2026, 11, 17).ok_or_else(|| halt("Dienstag"))?;
-    let mittwoch = Datum::neu(2026, 11, 18).ok_or_else(|| halt("Mittwoch"))?;
-    let start = start()?;
-    let mut innen = Papierkonto::eroeffne(&start).ok_or_else(|| halt("Papierkonto"))?;
-    let mut dachs = kaeufer(montag, BeraterId::Dachs, &sap);
+    let mut innen = Papierkonto::eroeffne(start).ok_or_else(|| halt("Papierkonto"))?;
+    let mut dachs = kaeufer(montag, BeraterId::Dachs, sap);
     dachs
         .antworten
         .get_mut(&montag)
@@ -553,29 +819,49 @@ fn papiertag_schutzstopp_entspricht_hauptzweig_bei_abgelaufenem_kurs() -> Result
         .ok_or_else(|| halt("Kaufvorschlag"))?
         .stopp_bp
         .insert(sap.clone(), 500);
-    let mut maus = kaeufer(montag, BeraterId::Maus, &alv);
+    let mut maus = kaeufer(montag, BeraterId::Maus, alv);
     maus.antworten.clear();
-    belege_morgenkurse(&mut j, montag, [&sap, &alv], vormittag(montag, 30, 0)?)?;
+    belege_morgenkurse(j, montag, [sap, alv], vormittag(montag, 30, 0)?)?;
     crate::papiertag(
-        &mut j, montag, &universum, &start, &mut dachs, &mut maus, &mut innen,
+        j, montag, universum, start, &mut dachs, &mut maus, &mut innen,
     )?;
-    belege_morgenkurse(&mut j, dienstag, [&sap, &alv], vormittag(dienstag, 30, 0)?)?;
+    belege_morgenkurse(j, dienstag, [sap, alv], vormittag(dienstag, 30, 0)?)?;
     crate::papiertag(
-        &mut j, dienstag, &universum, &start, &mut Stumm, &mut Stumm, &mut innen,
+        j, dienstag, universum, start, &mut Stumm, &mut Stumm, &mut innen,
     )?;
-    assert_eq!(j.stand().stoppkurs(TopfId::A, &sap), Some(Cent(9_505)));
+    assert_eq!(j.stand().stoppkurs(TopfId::A, sap), Some(Cent(9_505)));
 
+    Ok(innen)
+}
+
+fn schutzprobe(fall: Schutzfall, alter: &[Option<i64>]) -> Result<(), LaufFehler> {
+    schutzlauf(fall, alter).map(|_| ())
+}
+
+fn schutzlauf(fall: Schutzfall, alter: &[Option<i64>]) -> Result<Option<u64>, LaufFehler> {
+    let veraltet = !matches!(fall, Schutzfall::Frisch);
+    let ort = Ort::neu()?;
+    let mut j = ort.journal()?;
+    let (sap, alv, universum) = werte()?;
+    let dienstag = Datum::neu(2026, 11, 17).ok_or_else(|| halt("Dienstag"))?;
+    let mittwoch = Datum::neu(2026, 11, 18).ok_or_else(|| halt("Mittwoch"))?;
+    let start = start()?;
+    let innen = schutzbestand(&mut j, &universum, &sap, &alv, &start, dienstag)?;
     let abruf = vormittag(mittwoch, 30, 0)?;
     belege_schlusskurs(&mut j, dienstag, abruf, &sap, 9_400)?;
     belege_schlusskurs(&mut j, dienstag, abruf, &alv, 10_000)?;
     let uhr = Cell::new(vormittag(mittwoch, 50, 0)?);
-    let abgelaufen = vormittag(mittwoch, 50, 1)?;
+    let versand = vormittag(mittwoch, 50, u8::from(veraltet))?;
+    let spaeter = vormittag(mittwoch, 50, 2)?;
     let mut konto = Uhrkonto {
         innen,
         uhr: &uhr,
         nach_versand: None,
-        nach_abrechnung: Some(abgelaufen),
+        nach_abrechnung: Some(versand),
         versuche: Vec::new(),
+        unterbrechen: Cell::new(matches!(fall, Schutzfall::Unterbrochen)),
+        snapshots: testkurse(fall, &sap, mittwoch, versand, spaeter, alter)?,
+        abrufe: 0,
     };
     let mut b = Beteiligte {
         dachs: &mut Stumm,
@@ -584,30 +870,62 @@ fn papiertag_schutzstopp_entspricht_hauptzweig_bei_abgelaufenem_kurs() -> Result
         mindesteinsatz_bp: 0,
         anlass_pruefen: false,
     };
-    crate::papiertag::papiertag_mit_uhr(
-        &mut j,
-        mittwoch,
-        &universum,
-        &start,
-        &mut b,
-        Some(&|| Some(uhr.get())),
-    )?;
-    assert_eq!(konto.versuche, [(Anlass::Stopp, abgelaufen)]);
-    let stopp = j
-        .stand()
-        .offene_auftraege()
-        .find(|a| a.beleg.anlass == Anlass::Stopp)
-        .ok_or_else(|| halt("Schutz-Stopp fehlt"))?;
-    assert_eq!(stopp.versand, Some(abgelaufen));
-    assert_eq!(stopp.beleg.limit, Cent(9_118));
-    // Rohjournal desselben Ablaufs auf main vor der Änderung (fe18637).
+    let versanduhr = || {
+        if let Schutzfall::NachReservierung(ende) = fall
+            && Journal::hintergrund_abdruck(&ort.pfad()).ok()?.0 >= ende
+        {
+            return Some(spaeter);
+        }
+        Some(uhr.get())
+    };
+    let tag = |j: &mut Journal, b: &mut Beteiligte<'_, '_, '_>| {
+        crate::papiertag::papiertag_mit_uhr(j, mittwoch, &universum, &start, b, Some(&versanduhr))
+    };
+    let vorher = j.stand().letzte_kennung();
+    let senden = !veraltet
+        || (alter.first() == Some(&Some(1_200))
+            && !matches!(fall, Schutzfall::NachReservierung(_)));
+    let aus = tag(&mut j, &mut b);
+    if senden {
+        aus?;
+        pruefe_stopp(&j, &sap, versand, fall)?;
+    } else {
+        assert!(
+            matches!(aus, Err(LaufFehler::Halt(ref text)) if text.contains("Schutz ungewiss")),
+            "{aus:?}"
+        );
+        if matches!(fall, Schutzfall::Unterbrochen) {
+            assert_eq!(j.stand().seit_abschluss(), 0);
+            drop(j);
+            j = ort.journal()?;
+            assert_eq!(
+                depot_journal::schutzkurs::ausstehend(j.stand()),
+                Some((mittwoch, sap.clone(), versand))
+            );
+            schutzkurs::wiederhole(&mut j, b.konto, &|| Some(uhr.get()))?;
+        }
+        pruefe_schutzhalt(&j, &ort, &sap, vorher, fall)?;
+        pruefe_nachfrage(&j, matches!(alter, [None, Some(900)]));
+    }
+    let ende = senden.then(|| ende_der_reservierung(&j)).transpose()?;
     drop(j);
-    let roh = std::fs::read(ort.pfad()).map_err(|e| halt(e.to_string()))?;
-    assert_eq!(
-        format!("{:x}", Sha256::digest(roh)),
-        "2ad1f0595809bfcad6326998e08563ce445798cb1dc420b913b5d999dfc7a96d"
+    let bytes = || std::fs::read(ort.pfad()).map_err(|e| halt(e.to_string()));
+    let roh = bytes()?;
+    let mut j = ort.journal()?;
+    schutzkurs::wiederhole(&mut j, b.konto, &|| Some(uhr.get()))?;
+    assert!(
+        matches!(tag(&mut j, &mut b)?, crate::papiertag::Ausgang::SchonAbgeschlossen(d) if d == mittwoch)
     );
-    Ok(())
+    drop(j);
+    assert_eq!(bytes()?, roh);
+    if senden {
+        assert_eq!(konto.versuche, [(Anlass::Stopp, versand)]);
+        assert_eq!(konto.abrufe, usize::from(veraltet));
+    } else {
+        assert!(konto.versuche.is_empty());
+        assert_eq!(konto.abrufe, 2);
+    }
+    Ok(ende)
 }
 
 fn lernvorschlaege(

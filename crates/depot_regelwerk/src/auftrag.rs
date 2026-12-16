@@ -159,6 +159,40 @@ impl GenehmigterAuftrag {
         self.stopp_bp
     }
 
+    /// W4. Nur das Limit eines bereits genehmigten Zwangsverkaufs neu bestimmen.
+    /// Kennung, Auslöser, Menge, Richtung und Abhängigkeiten bleiben gebunden.
+    pub fn mit_schutzkurs(
+        &self,
+        isin: &Isin,
+        preis: depot_kern::Preis,
+        handelszeit: depot_kern::Zeitpunkt,
+        jetzt: depot_kern::Zeitpunkt,
+    ) -> Option<Self> {
+        let g = depot_kern::Grenzen::standard();
+        if self.papierprobe
+            || !self.beleg.anlass.zwingend()
+            || self.auftrag.richtung != Richtung::Verkauf
+            || self.beleg.grenzen_abdruck != g.fingerabdruck()
+            || &self.auftrag.isin != isin
+            || preis <= depot_kern::Preis::NULL
+            || jetzt.frankfurt_tag()? != handelszeit.frankfurt_tag()?
+            || jetzt.sekunden_seit(handelszeit)? > g.kurs_hoechstalter_s()
+        {
+            return None;
+        }
+        let limit =
+            crate::entscheidung::limit_fuer(g.limit_abstand_bp(), preis, Richtung::Verkauf)?;
+        if limit <= Cent::NULL
+            || limit > crate::entscheidung::limit_fuer(g.limit_abstand_bp(), preis, Richtung::Kauf)?
+        {
+            return None;
+        }
+        limit.mal_stueck(self.auftrag.stueck)?;
+        let mut neu = self.clone();
+        neu.auftrag.limit = limit;
+        Some(neu)
+    }
+
     pub fn auftrag(&self) -> &Auftrag {
         &self.auftrag
     }

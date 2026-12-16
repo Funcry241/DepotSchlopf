@@ -44,6 +44,7 @@ pub enum Abendstand {
 enum Nachricht {
     Abend(Abendstand),
     GatewayAnmeldung,
+    SchutzUngewiss,
     Stau,
 }
 
@@ -52,6 +53,7 @@ impl Nachricht {
         match self {
             Self::Abend(_) => "abendbericht",
             Self::GatewayAnmeldung => "gateway-anmeldung",
+            Self::SchutzUngewiss => "schutz-ungewiss",
             Self::Stau => "aufgabe",
         }
     }
@@ -87,6 +89,11 @@ impl Nachricht {
                 "Halt – Abgleich fehlgeschlagen. Details unter „Heute“ am Rechner.".into(),
                 "hoch",
             ),
+            Self::SchutzUngewiss => (
+                "Schutz ungewiss",
+                "Halt. Aktueller Kurs fehlt. Bitte Kursversorgung und offene Aufträge in DepotSchlopf prüfen.".into(),
+                "hoch",
+            ),
             Self::GatewayAnmeldung => (
                 "Gateway-Anmeldung",
                 "IB Gateway aus. Am Rechner starten und anmelden.".into(),
@@ -117,6 +124,11 @@ pub fn abendbericht(
     stand: Abendstand,
 ) -> io::Result<()> {
     uebergebe(stammdaten, bereich, tag, Nachricht::Abend(stand))
+}
+
+/// Nur die Warnung geht ans Handy. Wert und Menge bleiben im lokalen Journal.
+pub fn schutz_ungewiss(stammdaten: &Path, bereich: Meldebereich, tag: Datum) -> io::Result<()> {
+    uebergebe(stammdaten, bereich, tag, Nachricht::SchutzUngewiss)
 }
 
 /// Ein bestätigter Anmeldebedarf ergibt höchstens eine Bitte je Bereich und Tag.

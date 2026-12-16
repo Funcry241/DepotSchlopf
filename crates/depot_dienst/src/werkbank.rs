@@ -777,11 +777,13 @@ impl std::fmt::Debug for Dienst {
 pub struct Laufprozess {
     kind: Child,
     ausgabe: PipeReader,
+    kurskanal: Option<String>,
 }
 
 impl Laufprozess {
     /// Wartet auf einen Prozess, dessen Ausgabe nicht verfolgt werden muss.
     pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        drop(self.kind.stdin.take());
         std::io::copy(&mut self.ausgabe, &mut std::io::sink())?;
         self.kind.wait()
     }
@@ -833,7 +835,7 @@ pub fn cargo_starter() -> Starter {
             | Art::IbkrNeustart
             | Art::IbkrGeldbewegung
             | Art::EstrIndex => ("depot_sammler", art.argumente()),
-            Art::Papierdiagnose => ("depot_berater", art.argumente()),
+            Art::Papier | Art::Papierdiagnose => ("depot_berater", art.argumente()),
             _ => ("depot_lauf", art.argumente()),
         };
         c.current_dir(wurzel)
@@ -1738,7 +1740,11 @@ impl Dienst {
             .spawn()?;
         z.neuro_abschnitt = Some(NeuroAbschnitt::Journal);
         z.neuro_wer = (!abrechnen).then_some(wer);
-        Ok(Some(Laufprozess { kind, ausgabe }))
+        Ok(Some(Laufprozess {
+            kind,
+            ausgabe,
+            kurskanal: None,
+        }))
     }
 
     pub(crate) fn neuro_wartet(&self) -> Option<BeraterId> {
@@ -1750,7 +1756,9 @@ impl Dienst {
         lauf: Laufprozess,
         abbrechfrist: std::time::Duration,
     ) -> (Option<i32>, bool) {
-        let Laufprozess { mut kind, ausgabe } = lauf;
+        let Laufprozess {
+            mut kind, ausgabe, ..
+        } = lauf;
         let ergebnis = std::thread::scope(|faden| {
             let (sender, signal) = std::sync::mpsc::sync_channel(1);
             faden.spawn(move || {
@@ -1865,6 +1873,12 @@ impl Dienst {
                 ("GIT_HTTP_LOW_SPEED_TIME", "15"),
             ]);
         }
+        let kurskanal = (art == Art::Papier)
+            .then(depot_journal::schutzkurs::kanal)
+            .transpose()?;
+        if let Some(token) = &kurskanal {
+            befehl.env(depot_journal::schutzkurs::KANAL, token);
+        }
         let kind = befehl
             .args(zusatzargumente)
             .args(
@@ -1873,11 +1887,19 @@ impl Dienst {
             )
             .args(gemini_vorrang.then_some("papiertag"))
             .env(depot_lage::gespraeche::LAUF_ENV, kennung)
-            .stdin(Stdio::null())
+            .stdin(if kurskanal.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(schreiber.try_clone()?)
             .stderr(schreiber)
             .spawn()?;
-        Ok(Laufprozess { kind, ausgabe })
+        Ok(Laufprozess {
+            kind,
+            ausgabe,
+            kurskanal,
+        })
     }
 
     fn vermerke_ausgelassen(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
@@ -2188,10 +2210,24 @@ impl Dienst {
         let _ = einreihen(z, art, Anlass::Zeitplan, None);
     }
 
+    fn schutzkurs(&self, isin: &str) -> Option<Vec<u8>> {
+        let mut cmd = (self.starter)(Art::IbkrKursprobe, &self.wurzel);
+        kursprobe_umgebung(&mut cmd).ok()?;
+        let kind = cmd
+            .args(["--schutz", isin])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        depot_journal::schutzkurs::ergebnis(kind)
+    }
+
     fn auftragsausgabe(
         &self,
         nr: u64,
         ausgabe: PipeReader,
+        mut kanal: Option<(String, std::process::ChildStdin)>,
         uhr: fn() -> Option<Zeitpunkt>,
     ) -> Option<Result<(), &'static str>> {
         let kursprobe = self
@@ -2203,14 +2239,34 @@ impl Dienst {
         if kursprobe {
             return crate::ibkr_papier::kursprobe_antwort(leser);
         }
-        crate::protokoll::zeilen(leser, |t| self.protokolliere(nr, &t, uhr()));
+        crate::protokoll::zeilen(leser, |t| {
+            if let Some((token, eingabe)) = &mut kanal {
+                match depot_journal::schutzkurs::beantworte(&t, token, eingabe, |isin| {
+                    self.schutzkurs(isin)
+                }) {
+                    Ok(true) => return,
+                    Err(_) => {
+                        kanal = None;
+                        self.protokolliere(nr, "Schutzkurs konnte nicht übergeben werden.", uhr());
+                        return;
+                    }
+                    Ok(false) => {}
+                }
+            }
+            self.protokolliere(nr, &t, uhr());
+        });
         None
     }
 
     /// Liest Ausgabe und Ende eines gestarteten Auftrags ins Protokoll. Blockiert bis zum Ende.
     pub fn verfolge(self: &Arc<Self>, nr: u64, lauf: Laufprozess, uhr: fn() -> Option<Zeitpunkt>) {
-        let Laufprozess { mut kind, ausgabe } = lauf;
-        let kursprobe_antwort = self.auftragsausgabe(nr, ausgabe, uhr);
+        let Laufprozess {
+            mut kind,
+            ausgabe,
+            kurskanal,
+        } = lauf;
+        let kanal = kurskanal.zip(kind.stdin.take());
+        let kursprobe_antwort = self.auftragsausgabe(nr, ausgabe, kanal, uhr);
         let code = kind.wait().ok().and_then(|s| s.code());
         let gateway_meldung = crate::ib_gateway_start::prozessabschluss(self, nr, code, uhr);
         let mut z = self.sperre();

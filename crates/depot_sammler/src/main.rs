@@ -742,6 +742,9 @@ fn main() -> ExitCode {
         ["ibkr", "echt", "prüfen" | "pruefen"] => ibkr::identitaet::ausfuehren(&wurzel),
         ["ibkr", "papier"] => ibkr::zeige_papier(&wurzel),
         ["ibkr", "papier", "prüfen" | "pruefen"] => ibkr::pruefe_papier(&wurzel),
+        ["ibkr", "papier", "kursprobe", "--schutz", isin] => {
+            ibkr::kursprobe::schutzkurs(&wurzel, isin)
+        }
         ["ibkr", "papier", "kursprobe"] => ibkr::kursprobe::lesen(&wurzel, None, false),
         ["ibkr", "papier", "kursprobe", "--klartext"] => {
             ibkr::kursprobe::lesen(&wurzel, None, true)

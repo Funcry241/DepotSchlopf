@@ -142,6 +142,19 @@ impl Konto for Papierdatei {
 }
 
 impl Broker for Papierdatei {
+    fn schutzkurs(&mut self, isin: &depot_kern::Isin) -> Option<depot_journal::KursBeleg> {
+        use depot_journal::bereich::{Bereich, Papier};
+        let daten = self.pfad.parent()?;
+        let vorher = Bereich::<Papier>::laden(daten).ok()?;
+        let beleg = depot_journal::schutzkurs::anfordern(isin)?;
+        (Bereich::<Papier>::laden(daten).ok()? == vorher).then_some(beleg)
+    }
+
+    fn warte_auf_schutzkurs(&self, sekunden: u64) -> bool {
+        std::thread::sleep(std::time::Duration::from_secs(sekunden));
+        true
+    }
+
     fn lokale_kernanlage(&self) -> bool {
         true
     }

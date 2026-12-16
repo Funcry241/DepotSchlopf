@@ -120,6 +120,66 @@ fn sammler(wurzel: &Path, args: &[String]) -> ExitCode {
     programm(wurzel, "depot_sammler", args)
 }
 
+/// Der Direktstart hat denselben lesenden Kurskanal wie der Dienst. Der Papiertag
+/// erhält kein Startrecht und der Sammler hat keinen schreibenden Brokerzugang.
+fn schutzkurs(wurzel: &Path, isin: &str) -> Option<Vec<u8>> {
+    use std::process::Stdio;
+    let tap = std::env::temp_dir().join(format!(
+        "depotschlopf-kursprobe-{}-{}",
+        std::process::id(),
+        depot_journal::schutzkurs::kanal().ok()?
+    ));
+    let kind = std::process::Command::new("cargo")
+        .current_dir(wurzel)
+        .args([
+            "run",
+            "--quiet",
+            "-p",
+            "depot_sammler",
+            "--",
+            "ibkr",
+            "papier",
+            "kursprobe",
+            "--schutz",
+            isin,
+        ])
+        .env("IBAPI_RAW_CAPTURE_DIR", tap)
+        .env_remove("IBAPI_RECORDING_DIR")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    depot_journal::schutzkurs::ergebnis(kind)
+}
+
+fn papier_mit_kurskanal(
+    wurzel: &Path,
+    befehl: &mut std::process::Command,
+) -> std::io::Result<std::process::ExitStatus> {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let token = depot_journal::schutzkurs::kanal()?;
+    let mut kind = befehl
+        .env(depot_journal::schutzkurs::KANAL, &token)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let kanalfehler = || std::io::Error::other("Papier-Kurskanal fehlt");
+    let mut eingabe = kind.stdin.take().ok_or_else(kanalfehler)?;
+    let ausgabe = kind.stdout.take().ok_or_else(kanalfehler)?;
+    for zeile in BufReader::new(ausgabe).lines() {
+        let t = zeile?;
+        if !depot_journal::schutzkurs::beantworte(&t, &token, &mut eingabe, |isin| {
+            schutzkurs(wurzel, isin)
+        })? {
+            println!("{t}");
+        }
+    }
+    drop(eingabe);
+    kind.wait()
+}
+
 /// Startet ein Programm des Arbeitsbereichs im Projektordner und gibt seinen Ausgang weiter.
 fn programm(wurzel: &Path, paket: &str, args: &[String]) -> ExitCode {
     let mut c = std::process::Command::new("cargo");
@@ -146,7 +206,12 @@ fn programm(wurzel: &Path, paket: &str, args: &[String]) -> ExitCode {
             .env("IBAPI_RAW_CAPTURE_DIR", tap)
             .env_remove("IBAPI_RECORDING_DIR");
     }
-    match c.status() {
+    let ende = if paket == "depot_berater" && args.first().is_some_and(|s| s == "papier") {
+        papier_mit_kurskanal(wurzel, &mut c)
+    } else {
+        c.status()
+    };
+    match ende {
         Ok(s) if s.success() => ExitCode::SUCCESS,
         Ok(s) if paket == "depot_sammler" && s.code() == Some(3) => ExitCode::from(3),
         Ok(_) => ExitCode::FAILURE,

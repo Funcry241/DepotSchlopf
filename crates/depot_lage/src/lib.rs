@@ -392,7 +392,7 @@ pub fn zeit_text(z: Zeitpunkt) -> String {
 
 fn halt_text(e: LaufFehler) -> String {
     match e {
-        LaufFehler::Halt(t) => t,
+        LaufFehler::Halt(t) | LaufFehler::SchutzUngewiss(t) => t,
     }
 }
 

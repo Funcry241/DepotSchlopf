@@ -128,7 +128,7 @@ fn uhr() -> Option<Zeitpunkt> {
 
 fn start_erlaubt(wurzel: &Path) -> Result<(), String> {
     let daten = wurzel.join("daten");
-    depot_journal::bereichshalt::pruefe(&daten, &daten)?;
+    depot_journal::bereichshalt::pruefe_gemeinsam(&daten)?;
     if daten
         .join("update_offen.txt")
         .try_exists()
@@ -145,7 +145,20 @@ fn start_erlaubt(wurzel: &Path) -> Result<(), String> {
             depot_journal::kurssperre::KURSSPERRE
         ));
     }
-    Ok(())
+    if depot_journal::bereichshalt::ist_bereichshalt(&daten, &daten)? {
+        // Ausschließlich die unterbrochene, lesende Nachfrage. Der Halt bleibt gesetzt.
+        let pfad = daten.join("journal.txt");
+        if Journal::eingerichtet(&pfad).map_err(|e| format!("{e:?}"))? {
+            let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+            if depot_journal::schutzkurs::ausstehend(j.stand()).is_some() {
+                let mut konto = Papierdatei::oeffnen(&daten.join("papierkonto.txt"), true, &[])?;
+                crate::lauf::schutzkurs::wiederhole(&mut j, &mut konto, &uhr)
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+        }
+        return Err("Der Handel in diesem Bereich ist angehalten.".into());
+    }
+    depot_journal::bereichshalt::pruefe(&daten, &daten)
 }
 
 /// Startet den Papiertag mit optionaler Anlassprüfung für automatische Läufe.

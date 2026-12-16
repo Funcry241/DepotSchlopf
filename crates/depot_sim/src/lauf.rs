@@ -47,6 +47,7 @@ use crate::szenario::{Berater, KEINE_VERWERTBARE_ANTWORT, Lage, Szenario, Tag};
 use crate::teilveto::Urteilsfolge;
 
 mod fristschatten;
+pub(crate) mod schutzkurs;
 
 #[cfg(test)]
 mod versand_tests;
@@ -65,6 +66,8 @@ const AUFTRAGSSTELLE: &str = "Auftragsstelle";
 pub enum LaufFehler {
     /// Der Lauf steht. Was bis dahin abgeschlossen ist, steht im Journal.
     Halt(String),
+    /// Vor dem Versand sicher abgebrochen, Bereichshalt ist dauerhaft gesetzt.
+    SchutzUngewiss(String),
 }
 
 pub(crate) fn halt(text: impl Into<String>) -> LaufFehler {
@@ -2674,6 +2677,39 @@ fn reserviere(
     }
 }
 
+fn verbuche_sendeantwort(
+    j: &mut Journal,
+    tag: &Tag,
+    t: &str,
+    nr: u64,
+    antwort: Sendeantwort,
+) -> Result<(), LaufFehler> {
+    match antwort {
+        Sendeantwort::Angenommen => j.melde(nr, &Meldung::Angenommen).map_err(journal)?,
+        Sendeantwort::Abgelehnt(grund) => {
+            j.melde(nr, &Meldung::Abgelehnt).map_err(journal)?;
+            begruende(
+                j,
+                tag,
+                AUFTRAGSSTELLE,
+                &format!("{t}: Auftrag {nr} abgelehnt: {grund}"),
+            )?;
+        }
+        Sendeantwort::KeineAntwort => {
+            j.melde(nr, &Meldung::Unbekannt).map_err(journal)?;
+            begruende(
+                j,
+                tag,
+                AUFTRAGSSTELLE,
+                &format!(
+                    "{t}: Auftrag {nr}: Sendestatus unbekannt; nur Abgleich, kein neuer Versand"
+                ),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn fuehre_aus_mit_kern(
     j: &mut Journal,
     z: &Zyklus<'_>,
@@ -2710,18 +2746,33 @@ fn fuehre_aus_mit_kern(
             continue;
         }
         let nr = a.auftrag().kennung.nr();
-        let pruefe_frische = z.pruefe_versandfrische && !a.beleg().anlass.zwingend();
+        let pruefe_frische = z.pruefe_versandfrische;
         let vor_reservierung = if pruefe_frische {
-            versandzeit(z)?
+            match versandzeit(z) {
+                Ok(zeit) => zeit,
+                Err(_) if a.beleg().anlass.zwingend() => {
+                    return schutzkurs::ungewiss(j, z, a);
+                }
+                Err(fehler) => return Err(fehler),
+            }
         } else {
             None
         };
-        if pruefe_frische
-            && !vor_reservierung.is_some_and(|zeit| kurs_zum_versand_frisch(z, isin, morgens, zeit))
+        let erneuert = if let Some(zeit) = vor_reservierung
+            && !kurs_zum_versand_frisch(z, isin, morgens, zeit)
         {
-            belege_abgelaufenen_auftrag(j, tag, t, nr, isin)?;
-            continue;
-        }
+            if !a.beleg().anlass.zwingend() {
+                belege_abgelaufenen_auftrag(j, tag, t, nr, isin)?;
+                continue;
+            }
+            let Some(neu) = schutzkurs::erneuere(j, z, a, konto, zeit)? else {
+                return schutzkurs::ungewiss(j, z, a);
+            };
+            Some(neu)
+        } else {
+            None
+        };
+        let a = erneuert.as_ref().map_or(a, |neu| &neu.auftrag);
         if !reserviere(j, z, id, a)? {
             continue;
         }
@@ -2742,36 +2793,21 @@ fn fuehre_aus_mit_kern(
         // Die dauerhaften Belege können Zeit gekostet haben. Eine noch ungesendete
         // Reservierung lässt sich sicher aufheben.
         if pruefe_frische
-            && !matches!(versand, Ok(Some(zeit)) if kurs_zum_versand_frisch(z, isin, morgens, zeit))
+            && !matches!(versand, Ok(Some(zeit)) if Some(zeit) >= vor_reservierung
+                && erneuert.as_ref().map_or_else(
+                    || kurs_zum_versand_frisch(z, isin, morgens, zeit),
+                    |neu| neu.frisch(z, zeit)))
         {
             j.melde(nr, &Meldung::Verworfen).map_err(journal)?;
+            if a.beleg().anlass.zwingend() {
+                return schutzkurs::ungewiss(j, z, a);
+            }
             let _ = versand?;
             belege_abgelaufenen_auftrag(j, tag, t, nr, isin)?;
             continue;
         }
-        match sende_auftrag(j, a, konto, versand?)? {
-            Sendeantwort::Angenommen => j.melde(nr, &Meldung::Angenommen).map_err(journal)?,
-            Sendeantwort::Abgelehnt(grund) => {
-                j.melde(nr, &Meldung::Abgelehnt).map_err(journal)?;
-                begruende(
-                    j,
-                    tag,
-                    AUFTRAGSSTELLE,
-                    &format!("{t}: Auftrag {nr} abgelehnt: {grund}"),
-                )?;
-            }
-            Sendeantwort::KeineAntwort => {
-                j.melde(nr, &Meldung::Unbekannt).map_err(journal)?;
-                begruende(
-                    j,
-                    tag,
-                    AUFTRAGSSTELLE,
-                    &format!(
-                        "{t}: Auftrag {nr}: Sendestatus unbekannt; nur Abgleich, kein neuer Versand"
-                    ),
-                )?;
-            }
-        }
+        let antwort = sende_auftrag(j, a, konto, versand?)?;
+        verbuche_sendeantwort(j, tag, t, nr, antwort)?;
         gesendet.push(nr);
     }
     if z.uhr.is_none() {

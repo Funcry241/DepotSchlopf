@@ -47,6 +47,7 @@ pub fn pruefe_ablehnung(
 #[derive(Debug)]
 pub enum Fehler {
     Freigabe,
+    SchutzUngewiss,
     Vorpruefung,
     Journal(JournalFehler),
     NichtGesendet(Brokerausfall),
@@ -130,6 +131,73 @@ fn startzustand(
     Ok((bereich, generation))
 }
 
+fn schutz_halt<T>(j: &mut Journal, vor: Vorbereitung<'_>, zeit: Zeitpunkt) -> Result<T, Fehler> {
+    let tag = zeit.frankfurt_tag().ok_or(Fehler::Vorpruefung)?;
+    j.schutz_ungewiss(
+        depot_journal::postausgang::Meldebereich::Echt,
+        tag,
+        vor.auftrag,
+    )?;
+    Err(Fehler::SchutzUngewiss)
+}
+
+fn pruefe_vor_reservierung(
+    journal: &mut Journal,
+    vor: Vorbereitung<'_>,
+    bereich: &Bereich<Echt>,
+    beginn: Zeitpunkt,
+    broker: &mut impl Echtbroker,
+    uhr: &mut impl FnMut() -> Option<Zeitpunkt>,
+) -> Result<(Brokerstand, Zeitpunkt, Option<GenehmigterAuftrag>), Fehler> {
+    // Ein schon belegter Versuch hat nur noch einen Abgleich, nie eine neue Bepreisung.
+    if journal
+        .stand()
+        .auftrag(vor.auftrag.auftrag().kennung.nr())
+        .is_some()
+    {
+        return Err(Fehler::Journal(JournalFehler::Abgelehnt(
+            "Auftrag bereits belegt.".into(),
+        )));
+    }
+    depot_journal::bereichshalt::pruefe(vor.daten, bereich.daten())
+        .map_err(|_| Fehler::Freigabe)?;
+    let zwingend = vor.auftrag.beleg().anlass.zwingend();
+    let konto = match broker.lies_stand(bereich, vor.auftrag) {
+        Ok(konto) => konto,
+        Err(_) if zwingend => return schutz_halt(journal, vor, beginn),
+        Err(_) => return Err(Fehler::Vorpruefung),
+    };
+    let jetzt = uhr()
+        .filter(|zeit| *zeit >= beginn)
+        .ok_or(Fehler::Vorpruefung)?;
+    if !super::versand::handelskontrakt(&konto.kontrakt)
+        || journal
+            .stand()
+            .startgeld_je_topf(TopfId::A)
+            .is_none_or(|geld| geld > vor.stand.betrag)
+    {
+        return Err(Fehler::Vorpruefung);
+    }
+    let neu = if zwingend {
+        let Some(verkauf) = vor.auftrag.mit_schutzkurs(
+            &vor.auftrag.auftrag().isin,
+            konto.letzter_kurs,
+            konto.kurszeit,
+            jetzt,
+        ) else {
+            return schutz_halt(journal, vor, jetzt);
+        };
+        Some(verkauf)
+    } else {
+        None
+    };
+    let auftrag = neu.as_ref().unwrap_or(vor.auftrag).auftrag();
+    if !kurs_passt(&konto, auftrag.limit, jetzt) {
+        return Err(Fehler::Vorpruefung);
+    }
+    Ok((konto, jetzt, neu))
+}
+
 /// Prüft den gespeicherten Beleg vor jedem Versuch und noch einmal nach dem
 /// dauerhaften Journal-Eintrag. Der Aufrufer ermittelt den tatsächlich aktiven
 /// Programm- und Abnahmestand, bevor er die Sitzung verwendet.
@@ -141,22 +209,10 @@ pub fn versuche(
     let beginn = uhr().ok_or(Fehler::Vorpruefung)?;
     let (bereich, generation) = startzustand(vor, beginn)?;
     let mut journal = Journal::oeffnen(&bereich.daten().join("journal.txt"))?;
-    let konto = broker
-        .lies_stand(&bereich, vor.auftrag)
-        .map_err(|_| Fehler::Vorpruefung)?;
-    let jetzt = uhr()
-        .filter(|zeit| *zeit >= beginn)
-        .ok_or(Fehler::Vorpruefung)?;
-    let auftrag = vor.auftrag.auftrag();
-    if !super::versand::handelskontrakt(&konto.kontrakt)
-        || !kurs_passt(&konto, auftrag.limit, jetzt)
-        || journal
-            .stand()
-            .startgeld_je_topf(TopfId::A)
-            .is_none_or(|geld| geld > vor.stand.betrag)
-    {
-        return Err(Fehler::Vorpruefung);
-    }
+    let (konto, jetzt, neu) =
+        pruefe_vor_reservierung(&mut journal, vor, &bereich, beginn, broker, &mut uhr)?;
+    let genehmigung = neu.as_ref().unwrap_or(vor.auftrag);
+    let auftrag = genehmigung.auftrag();
     let deckung = Brokerdeckung {
         auszug: &konto.auszug,
         abgerechnet: konto.abgerechnetes_eur,
@@ -166,12 +222,18 @@ pub fn versuche(
     let vorher = journal.stand().clone();
     let versuch = journal.beginne_echtversand(
         &bereich,
-        vor.auftrag,
+        genehmigung,
         u64::try_from(konto.kontrakt.contract_id).map_err(|_| Fehler::Vorpruefung)?,
         &deckung,
         jetzt,
         vor.frist,
     )?;
+    let mut kurs_abgelaufen = false;
+    let mut frisch = |zeit| {
+        let passt = kurs_passt(&konto, auftrag.limit, zeit);
+        kurs_abgelaufen |= !passt;
+        passt
+    };
     let mut bereite_order_vor = || {
         let order = super::versand::limitorder(
             bereich.konto(),
@@ -183,7 +245,7 @@ pub fn versuche(
         let sendezeit = uhr()
             .filter(|zeit| *zeit >= jetzt && *zeit < vor.frist)
             .ok_or(Brokerausfall::Unvollstaendig)?;
-        if !kurs_passt(&konto, auftrag.limit, sendezeit)
+        if !frisch(sendezeit)
             || !erstfreigabe::pruefe_gespeichert(vor.daten, vor.stand, sendezeit)
             || depot_journal::bereichshalt::pruefe(vor.daten, bereich.daten()).is_err()
         {
@@ -202,7 +264,7 @@ pub fn versuche(
         if !uhr().is_some_and(|zeit| {
             zeit >= nach_abruf
                 && zeit < vor.frist
-                && kurs_passt(&konto, auftrag.limit, zeit)
+                && frisch(zeit)
                 && erstfreigabe::pruefe_gespeichert(vor.daten, vor.stand, zeit)
         }) {
             return Err(Brokerausfall::Unvollstaendig);
@@ -213,6 +275,14 @@ pub fn versuche(
         Ok(paar) => paar,
         Err(fehler) => {
             versuch.nicht_gesendet()?;
+            if neu.is_some()
+                && (kurs_abgelaufen
+                    || uhr().is_some_and(|zeit| {
+                        zeit >= jetzt && !kurs_passt(&konto, auftrag.limit, zeit)
+                    }))
+            {
+                return schutz_halt(&mut journal, vor, jetzt);
+            }
             return Err(Fehler::NichtGesendet(fehler));
         }
     };
