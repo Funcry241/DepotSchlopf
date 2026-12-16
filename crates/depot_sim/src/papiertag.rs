@@ -408,7 +408,7 @@ fn nachrichtenbelege(
         .into_iter()
         .map(|n| {
             (
-                crate::nachrichtenbezug::bezug(n.text(), &werte).rang(&bestand),
+                crate::nachrichtenbezug::bezug(n.quelle(), n.text(), &werte).rang(&bestand),
                 n,
             )
         })
@@ -449,13 +449,7 @@ pub fn schlagzeilen_abdeckung(
                 && !depot_kern::quelle::kapitalmeldung(n.quelle())
                 && n.quelle() != depot_journal::splitverdacht::ENTWARNUNG
         })
-        .flat_map(|n| {
-            let titel = n
-                .text()
-                .rsplit_once(" | https://")
-                .map_or(n.text(), |(titel, _)| titel);
-            crate::nachrichtenbezug::bezug(titel, &werte).werte
-        })
+        .flat_map(|n| crate::nachrichtenbezug::bezug(n.quelle(), n.text(), &werte).werte)
         .map(|w| w.isin.clone())
         .collect();
     Ok((abgedeckt, werte.len()))
@@ -467,7 +461,7 @@ pub fn nachricht_text(n: &NachrichtBeleg) -> Option<String> {
 
 pub fn nachricht_anzeige(zeit: Zeitpunkt, quelle: &str, text: &str) -> Option<String> {
     let werte = depot_kern::liste::beobachtungsliste().unwrap_or_default();
-    let markierung = crate::nachrichtenbezug::bezug(text, &werte).markierung();
+    let markierung = crate::nachrichtenbezug::bezug(quelle, text, &werte).markierung();
     Some(format!(
         "{}{markierung}",
         nachricht_ohne_markierung(zeit, quelle, text)?

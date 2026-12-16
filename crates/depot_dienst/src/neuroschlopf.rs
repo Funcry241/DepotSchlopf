@@ -267,10 +267,28 @@ struct Eingabe {
     termin: bool,
     quelle: String,
     aussage: String,
+    quell_url: Option<String>,
     zeit: String,
     abruf: Zeitpunkt,
     einordnung: Einordnung,
     werte: Vec<Isin>,
+}
+
+impl Eingabe {
+    fn ordne_zu(&mut self, werte: &[depot_kern::liste::Wert]) {
+        let original = self
+            .quell_url
+            .as_ref()
+            .map(|url| format!("{} | {url}", self.aussage));
+        self.werte = depot_lage::firmenbezug::zuordnung(
+            &self.quelle,
+            original.as_deref().unwrap_or(&self.aussage),
+            werte,
+        )
+        .bestaetigt
+        .into_keys()
+        .collect();
+    }
 }
 
 /// Strukturierte Belege genau des Abschnitts, den der Vergleich geprüft hat.
@@ -965,6 +983,10 @@ impl Fund<'_> {
             termin: self.art == "termin",
             quelle: self.quelle.to_owned(),
             aussage: self.anzeige.clone(),
+            quell_url: (self.art == "nachricht"
+                && self.id.starts_with("https://")
+                && self.id != self.aussage)
+                .then(|| self.id.clone()),
             zeit: self.zeit.clone(),
             abruf: self.abruf,
             einordnung,
@@ -1103,7 +1125,7 @@ impl Vergleichsergebnis {
         let werte = depot_kern::liste::beobachtungsliste().unwrap_or_default();
         for b in self.bereit.iter_mut().filter(|b| !b.termin) {
             schritt()?;
-            b.werte = depot_lage::nachricht_wertnennungen(&b.aussage, &werte);
+            b.ordne_zu(&werte);
         }
         let belegzeilen = self.bereit.iter().map(|b| b.zeile).collect();
         let offene_thesen = jetzt.frankfurt_tag().map_or_else(
@@ -1707,7 +1729,7 @@ mod tests {
         } = daten.vergleich_voll(t2, Some(&basis))?;
         let werte = depot_kern::liste::beobachtungsliste()?;
         for b in &mut bereit {
-            b.werte = depot_lage::nachricht_wertnennungen(&b.aussage, &werte);
+            b.ordne_zu(&werte);
         }
         let geprueft = Zeitpunkt::lies(t2).ok_or("Testzeit fehlt")?;
         let tag = geprueft.frankfurt_tag().ok_or("Testtag fehlt")?;

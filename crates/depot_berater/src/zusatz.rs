@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use depot_journal::anbieter::{self, Eintrag, Ergebnis, Wer};
 use depot_journal::gespraeche::{
-    self, GEMINI_WIEDERHOLUNG_ERLEDIGT, GeminiWiederholung, Gespraech,
+    self, GEMINI_WIEDERHOLUNG_ERLEDIGT, GEMINI_WIEDERHOLUNG_VERFALLEN, GeminiWiederholung,
+    Gespraech,
 };
 use depot_journal::{Journal, NachrichtBeleg, ki_einstellungen};
 use depot_kern::abdruck::sha256_hex;
@@ -191,14 +192,7 @@ fn antwort(text: &str, e: &mut Gespraech) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-fn reserviere(
-    daten: &Path,
-    jetzt: Zeitpunkt,
-    digest: &str,
-    vorrang: bool,
-    tagesgrenze: usize,
-) -> Result<(File, bool), &'static str> {
-    let tag = jetzt.frankfurt_tag().ok_or("Kalendertag fehlt")?;
+fn kontingent(daten: &Path, tag: Datum) -> Result<(File, String), &'static str> {
     let pfad = gespraeche::gemini_kontingent(daten, tag);
     let mut f = OpenOptions::new()
         .read(true)
@@ -218,11 +212,24 @@ fn reserviere(
     if bisher.lines().any(|s| {
         !gespraeche::gemini_digest(s)
             && s != GEMINI_WIEDERHOLUNG_ERLEDIGT
+            && s != GEMINI_WIEDERHOLUNG_VERFALLEN
             && GeminiWiederholung::lies(s).is_none()
     }) || (!bisher.is_empty() && !bisher.ends_with('\n'))
     {
         return Err("Kontingentdatei unlesbar");
     }
+    Ok((f, bisher))
+}
+
+fn reserviere(
+    daten: &Path,
+    jetzt: Zeitpunkt,
+    digest: &str,
+    vorrang: bool,
+    tagesgrenze: usize,
+) -> Result<(File, bool), &'static str> {
+    let tag = jetzt.frankfurt_tag().ok_or("Kalendertag fehlt")?;
+    let (mut f, bisher) = kontingent(daten, tag)?;
     let offen = gespraeche::gemini_wiederholung_aus(&bisher, tag);
     if offen
         .as_ref()
@@ -268,19 +275,37 @@ fn faelligkeit(jetzt: Zeitpunkt, vergangen: Duration, warten: Duration) -> Optio
     (zeit.frankfurt_tag() == jetzt.frankfurt_tag()).then_some(zeit)
 }
 
+fn noch_aktuell(
+    daten: &Path,
+    tag: Datum,
+    w: &GeminiWiederholung,
+    frage: Option<&str>,
+    papier_begonnen: bool,
+) -> Result<(), &'static str> {
+    if !(w.vorrang && papier_begonnen) && frage.is_some_and(|f| kennung(f) == w.digest) {
+        return Ok(());
+    }
+    let (mut f, bisher) = kontingent(daten, tag)?;
+    if gespraeche::gemini_wiederholung_aus(&bisher, tag).as_ref() == Some(w) {
+        vermerke_aufruf(&mut f, GEMINI_WIEDERHOLUNG_VERFALLEN)?;
+    }
+    Err("Gemini-Folgeversuch verfallen. Nachrichtenstand geändert oder Papierlauf begonnen.")
+}
+
 fn frage_fuer_versuch(
     daten: &Path,
     tag: Datum,
     jetzt: Zeitpunkt,
     universum: &Universum,
+    vorrang: bool,
 ) -> Result<String, &'static str> {
-    if let Some(w) = gespraeche::gemini_wiederholung(daten, tag) {
-        if jetzt < w.faellig {
-            return Err("Gemini wartet auf den geplanten Folgeversuch");
-        }
-        if daten.join("update_offen.txt").exists() {
-            return Err(gemini::WARTET_AUF_UPDATE);
-        }
+    let offen = gespraeche::gemini_wiederholung(daten, tag);
+    if offen.as_ref().is_some_and(|w| jetzt < w.faellig) {
+        return Err("Gemini wartet auf den geplanten Folgeversuch");
+    }
+    let (aktuell, papier_begonnen) = vorlauf_frage(daten, tag, jetzt, universum)?;
+    if let Some(w) = offen {
+        noch_aktuell(daten, tag, &w, aktuell.as_deref(), papier_begonnen)?;
         let (eintraege, _) =
             gespraeche::lesen(daten, tag).map_err(|_| "Vorheriger Gemini-Aufruf unlesbar")?;
         return eintraege
@@ -291,7 +316,10 @@ fn frage_fuer_versuch(
             .find(|frage| kennung(frage) == w.digest)
             .ok_or("Vorheriger Gemini-Aufruf fehlt");
     }
-    vorlauf_frage(daten, tag, jetzt, universum)
+    if vorrang && papier_begonnen {
+        return Err("Papierlauf bereits begonnen");
+    }
+    aktuell.ok_or(gemini::KEINE_NACHRICHTEN)
 }
 
 fn vermerke_aufruf(f: &mut File, digest: &str) -> Result<(), &'static str> {
@@ -381,7 +409,7 @@ fn vorlauf_frage(
     tag: Datum,
     jetzt: Zeitpunkt,
     universum: &Universum,
-) -> Result<String, &'static str> {
+) -> Result<(Option<String>, bool), &'static str> {
     if daten.join("update_offen.txt").exists() {
         return Err(gemini::WARTET_AUF_UPDATE);
     }
@@ -395,15 +423,17 @@ fn vorlauf_frage(
         32 * 1024 * 1024,
         &mut || Ok(()),
         |stand, _, _, _, _| {
-            frage(
-                &depot_sim::papiertag::nachrichtenbelege_ohne_sec_am(stand, ziel, jetzt),
-                universum,
-                ziel != tag,
+            (
+                frage(
+                    &depot_sim::papiertag::nachrichtenbelege_ohne_sec_am(stand, ziel, jetzt),
+                    universum,
+                    ziel != tag,
+                ),
+                stand.wissensstichtag(tag).is_some() || stand.schlussbeleg(tag).is_some(),
             )
         },
     )
-    .map_err(|_| gemini::JOURNAL_UNVERFUEGBAR)?
-    .ok_or(gemini::KEINE_NACHRICHTEN)
+    .map_err(|_| gemini::JOURNAL_UNVERFUEGBAR)
 }
 
 pub fn vorlauf(daten: &Path, jetzt: Zeitpunkt, lauf: &str, universum: &Universum, vorrang: bool) {
@@ -438,7 +468,7 @@ pub fn vorlauf(daten: &Path, jetzt: Zeitpunkt, lauf: &str, universum: &Universum
         if tagesgrenze == 0 {
             return Err("Tagesgrenze ist 0".into());
         }
-        let frage = frage_fuer_versuch(daten, tag, jetzt, universum)?;
+        let frage = frage_fuer_versuch(daten, tag, jetzt, universum, vorrang)?;
         let schluessel = Schluessel::fuer_dienst(DIENST, ADRESSE)?;
         if !sauber(&frage, &schluessel) {
             return Err("Nachrichten enthalten Zugangsdaten".into());
@@ -962,6 +992,38 @@ mod tests {
                 senden(&mut netz, &schluessel, &frage, &liste, &mut e),
                 erwartet
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn verfall_zaehlt_keinen_aufruf_und_gibt_neuen_stand_frei() -> Result<(), String> {
+        let tag = Datum::lies("2026-11-10").ok_or("Datum")?;
+        let jetzt = Zeitpunkt::frankfurt(tag, 8, 0, 0).ok_or("Zeit")?;
+        let daten = std::env::temp_dir().join(format!("depot_gemini_alt_{}", std::process::id()));
+        for (aktuell, papier) in [(Some("Neu"), false), (Some("Alt"), true), (None, false)] {
+            std::fs::create_dir(&daten).map_err(|e| e.to_string())?;
+            let w = GeminiWiederholung {
+                faellig: jetzt,
+                digest: kennung("Alt"),
+                vorrang: true,
+            };
+            let (mut konto, _) = reserviere(&daten, jetzt, &w.digest, true, 2)?;
+            vermerke_aufruf(&mut konto, &w.text())?;
+            drop(konto);
+            noch_aktuell(&daten, tag, &w, Some("Alt"), false)?;
+            assert_eq!(
+                gespraeche::gemini_wiederholung(&daten, tag).as_ref(),
+                Some(&w)
+            );
+            assert!(noch_aktuell(&daten, tag, &w, aktuell, papier).is_err());
+            assert!(gespraeche::gemini_wiederholung(&daten, tag).is_none());
+            assert_eq!(gespraeche::gemini_aufrufe(&daten, tag), 1);
+            assert!(reserviere(&daten, jetzt, &w.digest, true, 2).is_err());
+            let (konto, erneut) = reserviere(&daten, jetzt, &kennung("Neu"), true, 2)?;
+            assert!(!erneut);
+            drop(konto);
+            std::fs::remove_dir_all(&daten).map_err(|e| e.to_string())?;
         }
         Ok(())
     }

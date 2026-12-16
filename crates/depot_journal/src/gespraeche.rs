@@ -405,6 +405,7 @@ impl GeminiWiederholung {
     }
 }
 
+pub const GEMINI_WIEDERHOLUNG_VERFALLEN: &str = "wiederholung-verfallen";
 pub const GEMINI_WIEDERHOLUNG_ERLEDIGT: &str = "wiederholung-erledigt";
 
 pub fn gemini_digest(zeile: &str) -> bool {
@@ -413,8 +414,10 @@ pub fn gemini_digest(zeile: &str) -> bool {
 
 pub fn gemini_wiederholung_aus(text: &str, tag: Datum) -> Option<GeminiWiederholung> {
     let zeile = text.lines().rev().find(|z| {
-        matches!(*z, GEMINI_WIEDERHOLUNG_ERLEDIGT | "anbietersperre")
-            || z.starts_with("wiederholung;")
+        matches!(
+            *z,
+            GEMINI_WIEDERHOLUNG_ERLEDIGT | GEMINI_WIEDERHOLUNG_VERFALLEN | "anbietersperre"
+        ) || z.starts_with("wiederholung;")
     })?;
     GeminiWiederholung::lies(zeile).filter(|w| w.faellig.frankfurt_tag() == Some(tag))
 }

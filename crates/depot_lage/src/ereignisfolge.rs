@@ -968,7 +968,7 @@ pub fn tabelle_mit_schritt<E>(
         {
             continue;
         }
-        let (titel, artikel) = titel_und_artikel(beleg.text());
+        let (_, artikel) = titel_und_artikel(beleg.text());
         let ereignis = Ereignis {
             quelle,
             art: if quelle == "finanznachrichten-adhoc" {
@@ -983,7 +983,7 @@ pub fn tabelle_mit_schritt<E>(
             artikel,
             termin_nachgeaendert: false,
         };
-        let (bezug, namensanschluss_unklar) = bezug::genannte_werte(titel, werte);
+        let (bezug, namensanschluss_unklar) = bezug::genannte_werte(quelle, beleg.text(), werte);
         if namensanschluss_unklar {
             tabelle
                 .namensanschluss_unklar

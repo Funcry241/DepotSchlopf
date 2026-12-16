@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use depot_journal::Stand;
 use depot_kern::{BeraterId, Datum, Isin, Universum, liste::Wert};
 
-use crate::nachrichtenbezug::Wortsuche;
+use crate::firmenbezug;
 
 /// Absender der Kaufbelege (#325): `"{auftrag} {Berater} {n},{m}"`, Nummern der Beobachtungen
 /// des Kauftags als Tagesnummern ab 1.
@@ -157,14 +157,13 @@ impl<'a> Grundrang<'a> {
         Self { werte }
     }
 
-    fn beleginhalt(beleg: &str) -> String {
-        // Quellenlink und angehängte Wertmarkierungen begründen selbst keinen Bezug.
-        let inhalt = beleg.split(" | ").next().unwrap_or(beleg);
-        inhalt
-            .split(" [betrifft: ")
-            .next()
-            .unwrap_or(inhalt)
-            .to_lowercase()
+    fn zuordnung(&self, beleg: &str) -> firmenbezug::Zuordnung {
+        let (quelle, text) = beleg
+            .strip_prefix("Nachricht ")
+            .and_then(|s| s.split_once(" UTC ("))
+            .and_then(|(_, s)| s.split_once("): "))
+            .unwrap_or(("", beleg));
+        firmenbezug::zuordnung(quelle, text, self.werte)
     }
 
     fn ist_termin(beleg: &str) -> bool {
@@ -173,9 +172,9 @@ impl<'a> Grundrang<'a> {
 
     /// Vorbereitungsformat grundrang-paar-v1: Wertbezug, Termin, einsbasierter Fragenplatz.
     pub fn paarmerkmale(&self, beleg: &str, these: &These, platz: usize) -> [usize; 3] {
-        let inhalt = Self::beleginhalt(beleg);
+        let treffer = self.zuordnung(beleg).bestaetigt;
         [
-            usize::from(self.trifft(&Wortsuche::neu(&inhalt), these)),
+            usize::from(treffer.contains_key(&these.isin)),
             usize::from(Self::ist_termin(beleg)),
             platz,
         ]
@@ -191,44 +190,13 @@ impl<'a> Grundrang<'a> {
     }
 
     fn punkte(&self, beleg: &str, thesen: &[These]) -> u32 {
-        let inhalt = Self::beleginhalt(beleg);
-        let suche = Wortsuche::neu(&inhalt);
+        let treffer = self.zuordnung(beleg).bestaetigt;
         let isins: BTreeSet<&Isin> = thesen
             .iter()
-            .filter(|t| self.trifft(&suche, t))
+            .filter(|t| treffer.contains_key(&t.isin))
             .map(|t| &t.isin)
             .collect();
         Self::merkmalspunkte(isins.len(), Self::ist_termin(beleg))
-    }
-
-    fn trifft(&self, suche: &Wortsuche<'_>, these: &These) -> bool {
-        let isin = these.isin.als_str();
-        if suche.trifft(isin) {
-            return true;
-        }
-        if isin == "DE0007236101"
-            && ["Siemens Energy", "Siemens Healthineers", "Siemens Gamesa"]
-                .iter()
-                .any(|name| suche.trifft(name))
-        {
-            return suche.trifft("Siemens AG") || suche.trifft("SIE");
-        }
-        let alias = match isin {
-            "US02079K3059" => "Google",
-            "DE0008430026" => "Munich Re",
-            "DE0007100000" => "Mercedes",
-            "US46625H1005" => "JP Morgan",
-            _ => "",
-        };
-        suche.trifft(alias)
-            || self
-                .werte
-                .iter()
-                .find(|w| w.isin == these.isin)
-                .map_or_else(
-                    || these.name.as_deref().is_some_and(|n| suche.trifft(n)),
-                    |wert| suche.wert(wert),
-                )
     }
 }
 

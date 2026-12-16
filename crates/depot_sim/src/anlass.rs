@@ -46,7 +46,7 @@ fn ereignis(
     if let Some(wert) = crate::papiertag::nachrichtenbelege_ohne_sec_am(stand, lage.datum, wissen)
         .into_iter()
         .filter(|n| n.zeit() <= wissen && seit.is_none_or(|zeit| n.abruf() > zeit))
-        .flat_map(|n| crate::nachrichtenbezug::bezug(n.text(), &werte).werte)
+        .flat_map(|n| crate::nachrichtenbezug::bezug(n.quelle(), n.text(), &werte).werte)
         .find(|w| relevant(&w.isin))
     {
         return Some(format!("neue Meldung zu {}", wert.name));

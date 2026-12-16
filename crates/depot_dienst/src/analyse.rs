@@ -28,6 +28,7 @@ mod leerlauf;
 mod leistung;
 pub(crate) mod massstab;
 mod nachher;
+mod nachrichten;
 mod orders;
 mod pruefbericht;
 mod schutz;
@@ -552,6 +553,7 @@ fn ki_tag(
     let gespr = depot_lage::gespraeche::lesen_begrenzt(daten, tag, lesebudget);
     if let Ok(Some((eintraege, fehler))) = gespr {
         belege.erfasse(&eintraege, fehler);
+        nachrichten::zuarbeit(aus, &eintraege);
         ki_laeufe(aus, tag, stand, &eintraege);
         let _ = writeln!(aus, "\nUnlesbare Gesprächszeilen: {fehler}.");
     } else {
@@ -917,6 +919,7 @@ fn journalpaket(
             ) + &leistung::bericht(stand, zeitraum, &historie.depotwerte)
                 + &depot_lage::lernbilanz::bericht(stand, zeitraum.von, zeitraum.bis)
                 + &kursgrundlage::bericht(stand, zeitraum)
+                + &nachrichten::vergleich(stand, zeitraum, jetzt)
                 + &leerlauf::bericht(stand, &buch, zeitraum, jetzt)
                 + &depot_lage::belegauswahl::bericht(stand, zeitraum.von, zeitraum.bis)
                 + &depot_lage::belegauswahl::schlagzeilen_abdeckung(

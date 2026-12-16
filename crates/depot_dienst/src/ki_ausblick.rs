@@ -186,10 +186,23 @@ impl Ausblick {
         if let Some(grund) = z.automatik_fehler().or(z.verlauf_vermerkfehler.as_deref()) {
             return format!("Automatische Zuarbeit pausiert · {grund}");
         }
-        if let Some((tag, h, m, ..)) = ortszeit(jetzt)
-            && gemini_vorlauf_offen(z, tag, (h, m).max(z.zeitplan.termine))
-        {
-            return "Sortiert Schlagzeilen im Vorlauf, sobald die Termine vorliegen und das Zeitfenster vor dem Kursabruf frei ist.".into();
+        if let Some((tag, h, m, ..)) = ortszeit(jetzt) {
+            if gemini_vorlauf_offen(z, tag, (h, m)) {
+                return "Sortiert den ersten belegten Nachrichtenstand parallel zum nächsten Kursabruf.".into();
+            }
+            if z.zeitplan.an
+                && z.zeitplan.papier_danach
+                && z.erledigt.papier != Some(tag)
+                && (h, m) < z.zeitplan.kurse
+                && crate::zeitplan::gemini_zeitfenster(
+                    &z.zeitplan,
+                    tag,
+                    z.zeitplan.kurse,
+                    &z.boersen,
+                )
+            {
+                return "Vorlauf nach der ersten Nachrichtenaktualisierung parallel zum nächsten Kursabruf vorgesehen.".into();
+            }
         }
         if z.automatik_status() == "an" && z.zeitplan.nachrichten_an {
             "Sortiert Schlagzeilen nach dem nächsten erfolgreichen Abruf vor.".into()

@@ -1,0 +1,28 @@
+klasse: Funktion
+zweck: Firmenbezüge gemeinsam prüfen, Änderungen je Quelle ausweisen und den Gemini-Vorlauf an den ersten aktualisierten Nachrichtenstand binden
+pfade:
+crates/depot_berater/src/ki.rs
+crates/depot_berater/src/zusatz.rs
+crates/depot_dienst/src/analyse.rs
+crates/depot_dienst/src/analyse/nachrichten.rs
+crates/depot_dienst/src/ki_ausblick.rs
+crates/depot_dienst/src/neuroschlopf.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/src/zeitplan.rs
+crates/depot_dienst/tests/dienst/ki_gespraeche.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_journal/src/gespraeche.rs
+crates/depot_kern/src/hinweis.rs
+crates/depot_lage/src/ereignisfolge.rs
+crates/depot_lage/src/ereignisfolge/bezug.rs
+crates/depot_lage/src/lib.rs
+crates/depot_lage/tests/ereignisfolge.rs
+crates/depot_sammler/src/main.rs
+crates/depot_sim/src/anlass.rs
+crates/depot_sim/src/belegrang.rs
+crates/depot_sim/src/firmenbezug.rs
+crates/depot_sim/src/lib.rs
+crates/depot_sim/src/nachrichtenbezug.rs
+crates/depot_sim/src/papiertag.rs
+crates/depot_sim/src/papiertag/replay.rs
+crates/depot_sim/src/schlopfmodell.rs

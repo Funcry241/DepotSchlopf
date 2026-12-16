@@ -70,8 +70,9 @@ impl<'a> Wortsuche<'a> {
     }
 }
 
-pub(crate) fn bezug<'a>(text: &str, werte: &'a [Wert]) -> Bezug<'a> {
-    let text = text.to_lowercase();
+pub(crate) fn bezug<'a>(quelle: &str, text: &str, werte: &'a [Wert]) -> Bezug<'a> {
+    let eindeutig = crate::firmenbezug::zuordnung(quelle, text, werte).bestaetigt;
+    let text = text.split(" | ").next().unwrap_or(text).to_lowercase();
     let suche = Wortsuche::neu(&text);
     let makro = [
         "Zins",
@@ -89,7 +90,10 @@ pub(crate) fn bezug<'a>(text: &str, werte: &'a [Wert]) -> Bezug<'a> {
     ]
     .into_iter()
     .any(|wort| suche.woerter.contains(&wort.to_lowercase().as_str()));
-    let werte = werte.iter().filter(|w| suche.wert(w)).collect();
+    let werte = werte
+        .iter()
+        .filter(|w| eindeutig.contains_key(&w.isin))
+        .collect();
     Bezug { werte, makro }
 }
 
@@ -101,15 +105,19 @@ mod tests {
     #[test]
     fn ganzes_wort() -> Result<(), String> {
         let w = beobachtungsliste()?;
-        assert!(bezug("Sapporo", &w).werte.is_empty());
-        assert_eq!(bezug("sap-Aktie", &w).markierung(), " [betrifft: SAP]");
+        assert!(bezug("test", "sap-Aktie", &w).werte.is_empty());
+        assert!(bezug("test", "Sapporo", &w).werte.is_empty());
+        assert_eq!(
+            bezug("test", "SAP-Aktie", &w).markierung(),
+            " [betrifft: SAP]"
+        );
         Ok(())
     }
 
     #[test]
     fn isin_trifft() -> Result<(), String> {
         assert_eq!(
-            bezug("DE0007164600", &beobachtungsliste()?).markierung(),
+            bezug("test", "DE0007164600", &beobachtungsliste()?).markierung(),
             " [betrifft: SAP]"
         );
         Ok(())

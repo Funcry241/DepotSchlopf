@@ -532,7 +532,11 @@ impl Zustand {
             .warteschlange
             .iter()
             .position(|a| a.art == Art::Gemini)?;
-        self.warteschlange.remove(i)
+        // Einen überholten Vorlauf nach Beginn des Papierlaufs nicht nachholen.
+        self.warteschlange.remove(i).filter(|a| {
+            !a.gemini_vorrang
+                || matches!(self.laufend.as_ref().map(|l| l.art), Some(Art::KurseVon(_)))
+        })
     }
 
     pub(crate) fn update_angebot(&self) -> Option<&crate::update_angebot::Angebot> {
@@ -2103,7 +2107,8 @@ impl Dienst {
         if gemini_vorlauf_offen(z, tag, (h, m))
             && z.erledigt.termine == Some(tag)
             && z.laufend.is_none()
-            && z.warteschlange.is_empty()
+            // Der zweite Abruf kann bereits während des ersten in die Warteschlange gelangen.
+            && z.warteschlange.iter().all(|a| a.anlass == Anlass::Zeitplan && matches!(a.art, Art::KurseVon(_)))
             && depot_lage::gespraeche::gemini_aktiv(&self.wurzel.join("daten"))
             && einreihen(z, Art::Gemini, Anlass::Zeitplan, None).is_ok()
             && let Some(a) = z.warteschlange.back_mut()
@@ -2587,6 +2592,16 @@ pub(crate) fn gemini_vorlauf_offen(z: &Zustand, tag: Datum, zeit: (u8, u8)) -> b
         && z.verlauf_vermerkfehler.is_none()
         && z.zeitplan_fehler.is_none()
         && crate::zeitplan::gemini_zeitfenster(&z.zeitplan, tag, zeit, &z.boersen)
+        && matches!(zeitplan_faellig(z, tag, zeit), Some(Art::KurseVon(_)))
+        && z.verlauf.iter().any(|a| {
+            matches!(a.art, Art::KurseVon(_))
+                && a.anlass == Anlass::Zeitplan
+                && a.start.frankfurt_tag() == Some(tag)
+                && a.erfolg == Some(true)
+                && a.protokoll
+                    .iter()
+                    .any(|zeile| zeile == depot_kern::hinweis::NACHRICHTENSTAND)
+        })
         && !z
             .verlauf
             .iter()
