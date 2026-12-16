@@ -91,7 +91,11 @@ pub fn schliesse_umbuchung(
             return Ok(false);
         }
     }
-    if !betroffen || !journal.gleiche_ab(konto)?.is_empty() {
+    if !betroffen
+        || !journal
+            .gleiche_ab_mit_uhr(konto, &|| Some(jetzt))?
+            .is_empty()
+    {
         return Ok(false);
     }
     schliesse(journal, gesehen, jetzt)

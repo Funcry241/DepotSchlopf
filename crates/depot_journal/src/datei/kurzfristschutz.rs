@@ -318,7 +318,12 @@ impl Journal {
 
     /// Auch ein Fehler vor dem regulären Abgleich darf eine bekannte
     /// Teilfüllung nicht ohne Halt, lokalen Hinweis und Nachricht lassen.
-    pub fn melde_schutzabbruch(&mut self) -> Result<(), JournalFehler> {
+    /// Die Laufuhr erst bei einer betroffenen Teilfüllung und dann einmal
+    /// für den gesamten Abbruch lesen. Bei fehlender Zeit bleibt der Halt.
+    pub fn melde_schutzabbruch(
+        &mut self,
+        uhr: &dyn Fn() -> Option<Zeitpunkt>,
+    ) -> Result<(), JournalFehler> {
         if self.stand().hat_ibkr_papier_start() {
             return Ok(());
         }
@@ -361,11 +366,7 @@ impl Journal {
         if daten.ends_with("echt") {
             return Ok(());
         }
-        let jetzt = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-            .and_then(|d| i64::try_from(d.as_secs()).ok())
-            .and_then(Zeitpunkt::aus_sekunden);
+        let jetzt = uhr();
         let mut ergebnis = Ok(());
         for kauf in kaeufer {
             let meldung = (|| {

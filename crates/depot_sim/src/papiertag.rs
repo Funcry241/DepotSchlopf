@@ -926,6 +926,24 @@ fn schutzabschluss(
     }
 }
 
+/// Auch bei abgeschlossenem Tag offene Aufträge vor jeder Beratung abgleichen (K23-02).
+fn pruefe_wiederanlauf(
+    j: &mut Journal,
+    tag: Datum,
+    konto: &dyn Broker,
+    reserve: Modellreserve,
+    uhr: &dyn Fn() -> Option<Zeitpunkt>,
+) -> Result<(), LaufFehler> {
+    let abweichungen = gleiche_papierkonto_ab(j, tag, konto, reserve, uhr)?;
+    if !abweichungen.is_empty() {
+        return Err(halt(format!(
+            "Kontowächter: {abweichungen:?}. Halt bis zur Prüfung; niemand wird gefragt, \
+             nichts gesendet"
+        )));
+    }
+    Ok(())
+}
+
 fn fuehre_papiertag_aus(
     j: &mut Journal,
     heute: Datum,
@@ -941,18 +959,20 @@ fn fuehre_papiertag_aus(
         .map_err(halt)?;
     crate::splitumbuchung::pruefe_kursbasis(j.stand(), &k.heute).map_err(halt)?;
     k.vortag = crate::splitumbuchung::vergleichskurse(j.stand(), &k.vortag).map_err(halt)?;
+    let stand = k.heute.stand();
+    let belegte_zeit = || match uhr {
+        Some(uhr) => uhr().filter(|zeit| *zeit >= wissen_bis),
+        None => Some(stand),
+    };
     let neu = j.stand().toepfe().is_empty();
     if !neu {
-        // Wiederanlauf: zuerst der Abgleich, auch wenn der Tag schon abgeschlossen ist
-        // (K23-02). Er belegt, was aus offenen Auftraegen geworden ist, und sendet nichts.
-        let abweichungen =
-            gleiche_papierkonto_ab(j, k.handelstag, &*beteiligte.konto, ausstiegsreserve)?;
-        if !abweichungen.is_empty() {
-            return Err(halt(format!(
-                "Kontowächter: {abweichungen:?}. Halt bis zur Prüfung; niemand wird gefragt, \
-                 nichts gesendet"
-            )));
-        }
+        pruefe_wiederanlauf(
+            j,
+            k.handelstag,
+            &*beteiligte.konto,
+            ausstiegsreserve,
+            &belegte_zeit,
+        )?;
     }
     if let Tageslage::Abgeschlossen(d) = tageslage(j.stand(), k.handelstag)? {
         return Ok(Ausgang::SchonAbgeschlossen(d));
@@ -1014,10 +1034,6 @@ fn fuehre_papiertag_aus(
         crate::aufwaertsdruck_beleg::belege(j, tag.datum, wissen_bis, uhr)?;
     }
     let nr = tagnummer(tag.datum).ok_or_else(|| rechnung("Tagnummer"))?;
-    let belegte_zeit = || match uhr {
-        Some(uhr) => uhr().filter(|zeit| *zeit >= wissen_bis),
-        None => Some(tag.kurse.stand()),
-    };
     let z = Zyklus {
         ausstiegsreserve,
         anlass_pruefen: beteiligte.anlass_pruefen,

@@ -397,3 +397,45 @@ fn befund_2_a02_abgleich_ohne_order_erkennt_den_verbindungsabbruch() -> Result<(
     assert_eq!((halt, brief, text), (true, true, true));
     Ok(())
 }
+
+#[test]
+fn befund_2_a02_neustart_nach_kontoabweichung_zaehlt_ab_laufzeit() -> Result<(), String> {
+    let pfad = kauf_drei()?;
+    let mut b = Testbroker::default();
+    let jetzt = zeit(0)?;
+    let abw = vorbedingung(
+        oeffnen(&pfad)?.gleiche_ab_mit_uhr(&Skript::default(), &|| Some(jetzt)),
+        "Historischer Abgleich",
+    )?;
+    assert!(abw.contains(&Abweichung::OrderFehlt(1)));
+    halt(&pfad)?;
+    let bytes = lesen(&pfad)?;
+    assert_eq!(schritt(&pfad, &mut b, 29, None)?, Schutz::Ungewiss);
+    assert_eq!(b.gelesen, 0);
+    assert_eq!(lesen(&pfad)?, bytes);
+    assert_eq!(
+        schritt(&pfad, &mut b, 30, Some(sicht(30, 3, true)?))?,
+        Schutz::Bestaetigt(3)
+    );
+    assert_eq!(b.gelesen, 1);
+    // Ein echter Rücksprung bleibt ein Fehler.
+    assert!(schritt(&pfad, &mut b, 29, None).is_err());
+    assert_eq!(b.gelesen, 1);
+    halt(&pfad)
+}
+
+#[test]
+fn befund_2_a02_ohne_laufuhr_halt_ohne_erfundene_zeit() -> Result<(), String> {
+    let pfad = kauf_drei()?;
+    let daten = pfad.parent().ok_or("Pfad")?;
+    let bytes = lesen(&pfad)?;
+    assert!(oeffnen(&pfad)?.melde_schutzabbruch(&|| None).is_err());
+    assert!(bereichshalt::ist_bereichshalt(daten, daten)?);
+    assert_eq!(lesen(&pfad)?, bytes);
+    let jetzt = zeit(0)?;
+    vorbedingung(
+        oeffnen(&pfad)?.melde_schutzabbruch(&|| Some(jetzt)),
+        "Uhr wieder verfügbar",
+    )?;
+    halt(&pfad)
+}

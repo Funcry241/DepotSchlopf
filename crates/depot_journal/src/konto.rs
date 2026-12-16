@@ -488,13 +488,30 @@ impl Journal {
 
     /// Der Abgleich mit dem Konto. Belegt jede neue Meldung zu offenen Auftraegen und liefert
     /// alle Abweichungen. Leer heisst: Journal und Konto stimmen ueberein.
+    /// Bei einer Störung gilt hier die Systemzeit. Läufe mit eigener Uhr
+    /// verwenden dafür [`Self::gleiche_ab_mit_uhr`].
     ///
     /// # Errors
     /// `Abgelehnt` für ein Echtgeldjournal. Bei Papier sind Unstimmigkeiten `Abweichung`.
     pub fn gleiche_ab(&mut self, konto: &dyn Konto) -> Result<Vec<Abweichung>, JournalFehler> {
+        self.gleiche_ab_mit_uhr(konto, &|| {
+            let differenz = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            Zeitpunkt::aus_sekunden(i64::try_from(differenz.as_secs()).ok()?)
+        })
+    }
+
+    /// Wie der direkte Kontoabgleich, mit der Uhr des laufenden Papiertags.
+    /// Auch ein Schutzabbruch muss zur Zeit der Wiedergabe belegt werden.
+    pub fn gleiche_ab_mit_uhr(
+        &mut self,
+        konto: &dyn Konto,
+        uhr: &dyn Fn() -> Option<Zeitpunkt>,
+    ) -> Result<Vec<Abweichung>, JournalFehler> {
         let abgleich = self.gleiche_kontosicht_ab(konto);
         if !matches!(&abgleich, Ok(a) if a.is_empty()) {
-            self.melde_schutzabbruch()?;
+            self.melde_schutzabbruch(uhr)?;
         }
         abgleich
     }

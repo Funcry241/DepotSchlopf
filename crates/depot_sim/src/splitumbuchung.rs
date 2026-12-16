@@ -39,7 +39,7 @@ fn buche(
 ) -> Result<(), String> {
     konto.kapitalmassnahmen(journal.stand().kapitalmassnahmen())?;
     if !journal
-        .gleiche_ab(konto)
+        .gleiche_ab_mit_uhr(konto, &|| Some(jetzt))
         .map_err(|e| format!("{e:?}"))?
         .is_empty()
     {
@@ -186,7 +186,9 @@ pub(crate) fn tiingo_umbuchen(
     if offen.is_empty() {
         return Ok(());
     }
-    let abweichungen = journal.gleiche_ab(konto).map_err(|e| format!("{e:?}"))?;
+    let abweichungen = journal
+        .gleiche_ab_mit_uhr(konto, &|| Some(wissen_bis))
+        .map_err(|e| format!("{e:?}"))?;
     if !abweichungen.is_empty() {
         return Err(format!(
             "Papierkonto vor Tiingo-Umbuchung nicht abgeglichen: {abweichungen:?}"

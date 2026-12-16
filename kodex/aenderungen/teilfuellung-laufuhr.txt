@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: R35 · Teilfüllungen bei Kontoabweichung und Störung mit der Uhr des Papierlaufs belegen
+pfade:
+crates/depot_journal/src/datei/kurzfristschutz.rs
+crates/depot_journal/src/konto.rs
+crates/depot_journal/src/splitverdacht.rs
+crates/depot_journal/tests/kurzfristschutz/mod.rs
+crates/depot_sim/src/lauf.rs
+crates/depot_sim/src/lauf/versand_tests.rs
+crates/depot_sim/src/papiertag.rs
+crates/depot_sim/src/splitumbuchung.rs
