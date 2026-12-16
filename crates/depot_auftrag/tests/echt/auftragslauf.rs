@@ -150,7 +150,8 @@ fn testauftrag(
     Ok((topf, auftrag))
 }
 
-fn lauf(kauf: bool, spaete_gebuehr: bool) -> io::Result<()> {
+fn lauf(verkauf: Option<(Preis, Cent, f64)>, spaete_gebuehr: bool) -> io::Result<()> {
+    let kauf = verkauf.is_none();
     let daten = Testdaten::neu()?;
     let bereich = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
     let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| testfehler("Zeit"))?;
@@ -169,9 +170,8 @@ fn lauf(kauf: bool, spaete_gebuehr: bool) -> io::Result<()> {
     };
     let order = auftrag.auftrag();
     let mut broker = testbroker(zeit, isin.clone(), order.limit)?;
-    if !kauf {
-        // Außerhalb des bisherigen Limitkorridors. Der neue Tick trägt einen halben Cent.
-        broker.preis = Preis::aus_fein(93_005_000);
+    if let Some((preis, _, _)) = verkauf {
+        broker.preis = preis;
     }
     broker.stand = Kontoauszug {
         bargeld: topf.bargeld(),
@@ -244,7 +244,7 @@ fn lauf(kauf: bool, spaete_gebuehr: bool) -> io::Result<()> {
         );
     }
     pruefe_draht(netz, &broker, kauf)?;
-    let erwartet = erwartete_order(order, &broker, kauf);
+    let erwartet = erwartete_order(order, &broker, verkauf);
     pruefe_buchung(&pfad, &topf, &erwartet, kauf)?;
     let bytes = fs::read(&pfad)?;
     assert!(auftragslauf(vor, &mut broker, jetzt, lesen).is_err());
@@ -256,15 +256,15 @@ fn lauf(kauf: bool, spaete_gebuehr: bool) -> io::Result<()> {
 fn erwartete_order(
     order: &depot_regelwerk::Auftrag,
     broker: &Testbroker,
-    kauf: bool,
+    verkauf: Option<(Preis, Cent, f64)>,
 ) -> depot_regelwerk::Auftrag {
     let mut erwartet = order.clone();
-    if !kauf {
+    if let Some((_, limit, drahtpreis)) = verkauf {
         assert_eq!(order.limit, Cent(9_700));
-        erwartet.limit = Cent(9_208);
+        erwartet.limit = limit;
         assert_eq!(
             broker.gesendet.as_ref().and_then(|o| o.limit_price),
-            Some(92.08)
+            Some(drahtpreis)
         );
     }
     erwartet
@@ -330,11 +330,26 @@ fn pruefe_buchung(
 
 #[test]
 fn kauf_und_verkauf_bis_zum_journal() -> io::Result<()> {
-    lauf(true, false)?;
-    lauf(false, false)?;
-    lauf(true, true)?;
+    lauf(None, false)?;
+    lauf(
+        Some((Preis::aus_fein(93_005_000), Cent(9_208), 92.08)),
+        false,
+    )?;
+    lauf(None, true)?;
     println!("Testbroker bestätigt beide Endstände");
     Ok(())
+}
+
+#[test]
+fn befund_2_w4_centgrenze_bis_zum_testbroker() -> io::Result<()> {
+    lauf(
+        Some((Preis::aus_fein(92_100_000), Cent(9_118), 91.18)),
+        false,
+    )?;
+    lauf(
+        Some((Preis::aus_fein(92_110_000), Cent(9_119), 91.19)),
+        false,
+    )
 }
 
 #[test]

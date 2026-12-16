@@ -82,10 +82,11 @@ pub(super) fn erneuere(
         z.tag,
         "Schutzkurs",
         &format!(
-            "Auftrag {} ({}), neuer Kursbeleg {}. Verkaufslimit {} Cent.",
+            "Auftrag {} ({}), neuer Kursbeleg {}. Regelwerk {} hat das Verkaufslimit {} Cent um {jetzt} erneut genehmigt.",
             a.kennung.nr(),
             a.isin,
             kurs.roh(),
+            auftrag.beleg().grenzen_abdruck,
             auftrag.auftrag().limit.0
         ),
     )?;

@@ -321,6 +321,23 @@ fn pruefe_freiwillige_auftraege_an_der_grenze(
     Ok(())
 }
 
+fn ende_der_reservierung(j: &Journal) -> Result<u64, LaufFehler> {
+    let eintraege = j.eintraege();
+    let auftrag = eintraege
+        .iter()
+        .rposition(|(art, _)| *art == Art::Auftrag)
+        .ok_or_else(|| halt("Reservierung im Kontrolllauf fehlt"))?;
+    let bis_reservierung = eintraege
+        .get(..=auftrag)
+        .ok_or_else(|| halt("Reservierungsabschnitt im Kontrolllauf fehlt"))?
+        .iter()
+        .map(|(art, inhalt)| (*art, inhalt.as_str()))
+        .collect::<Vec<_>>();
+    let ende = u64::try_from(depot_journal::inhalt_fuer(&bis_reservierung).len())
+        .map_err(|e| halt(e.to_string()))?;
+    Ok(ende)
+}
+
 #[test]
 fn papiertag_verwirft_waehrend_der_reservierung_abgelaufenen_auftrag() -> Result<(), LaufFehler> {
     let datum = Datum::neu(2026, 11, 16).ok_or_else(|| halt("Handelstag"))?;
@@ -331,19 +348,7 @@ fn papiertag_verwirft_waehrend_der_reservierung_abgelaufenen_auftrag() -> Result
     let (kontrolljournal, kontrollkonto) =
         reservierungsprobe(&kontrollort, datum, &|| Some(frisch))?;
     assert_eq!(kontrollkonto.sendungen(), 1);
-    let eintraege = kontrolljournal.eintraege();
-    let auftrag = eintraege
-        .iter()
-        .position(|(art, _)| *art == Art::Auftrag)
-        .ok_or_else(|| halt("Reservierung im Kontrolllauf fehlt"))?;
-    let bis_reservierung = eintraege
-        .get(..=auftrag)
-        .ok_or_else(|| halt("Reservierungsabschnitt im Kontrolllauf fehlt"))?
-        .iter()
-        .map(|(art, inhalt)| (*art, inhalt.as_str()))
-        .collect::<Vec<_>>();
-    let ende = u64::try_from(depot_journal::inhalt_fuer(&bis_reservierung).len())
-        .map_err(|e| halt(e.to_string()))?;
+    let ende = ende_der_reservierung(&kontrolljournal)?;
     drop(kontrolljournal);
 
     let ort = Ort::neu()?;
@@ -578,14 +583,52 @@ fn befund_2_w4_abbruch_vor_nachfrage_wiederholt_nur_die_leseanfrage() -> Result<
     schutzprobe(Schutzfall::Unterbrochen, &[None, Some(900)])
 }
 
+#[test]
+fn befund_2_w4_gleiches_limit_braucht_trotzdem_einen_neuen_beleg() -> Result<(), LaufFehler> {
+    schutzprobe(Schutzfall::GleichesLimit, &[Some(1_200)])?;
+    schutzprobe(Schutzfall::NaechsterCent, &[Some(1_200)])
+}
+
+#[test]
+fn befund_2_w4_tick_veraltet_nach_reservierung() -> Result<(), LaufFehler> {
+    let ende = schutzlauf(Schutzfall::Abgelaufen, &[Some(1_200)])?
+        .ok_or_else(|| halt("Referenzauftrag fehlt"))?;
+    schutzprobe(
+        Schutzfall::NachReservierung(ende),
+        &[Some(1_200), Some(1_201)],
+    )
+}
+
 #[derive(Clone, Copy)]
 enum Schutzfall {
     Frisch,
     Abgelaufen,
     Unterbrochen,
+    GleichesLimit,
+    NaechsterCent,
+    NachReservierung(u64),
+}
+
+impl Schutzfall {
+    fn preis(self) -> Preis {
+        Preis::aus_fein(match self {
+            Self::GleichesLimit => 92_100_000,
+            Self::NaechsterCent => 92_110_000,
+            _ => 93_005_000,
+        })
+    }
+
+    fn erwartet(self) -> Cent {
+        match self {
+            Self::Frisch | Self::GleichesLimit => Cent(9_118),
+            Self::NaechsterCent => Cent(9_119),
+            _ => Cent(9_208),
+        }
+    }
 }
 
 fn snapshot(
+    preis: Preis,
     sap: &Isin,
     mittwoch: Datum,
     abgelaufen: Zeitpunkt,
@@ -598,18 +641,12 @@ fn snapshot(
                 .checked_sub(s)
                 .and_then(Zeitpunkt::aus_sekunden)
                 .ok_or_else(|| halt("Tickzeit"))?;
-            let kurs = Kurs::exakt(
-                Preis::aus_fein(93_005_000),
-                "EUR",
-                mittwoch,
-                tick,
-                Herkunft::Broker,
-            )
-            .map_err(|e| halt(format!("{e:?}")))?;
+            let kurs = Kurs::exakt(preis, "EUR", mittwoch, tick, Herkunft::Broker)
+                .map_err(|e| halt(format!("{e:?}")))?;
             KursBeleg::neu(
                 "ibkr-verzoegert",
                 abgelaufen,
-                b"Test-Snapshot",
+                format!("68 {} 88 {tick}", preis.cent_text()).as_bytes(),
                 sap.clone(),
                 kurs,
             )
@@ -618,15 +655,81 @@ fn snapshot(
         .transpose()
 }
 
-fn pruefe_schutzhalt(j: &Journal, ort: &Ort, sap: &Isin) -> Result<(), LaufFehler> {
+fn testkurse(
+    fall: Schutzfall,
+    sap: &Isin,
+    tag: Datum,
+    versand: Zeitpunkt,
+    spaeter: Zeitpunkt,
+    alter: &[Option<i64>],
+) -> Result<std::vec::IntoIter<Option<KursBeleg>>, LaufFehler> {
+    let veraltet = matches!(fall, Schutzfall::NachReservierung(_));
+    let kurse = alter
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            let abruf = if veraltet && i == 1 { spaeter } else { versand };
+            snapshot(fall.preis(), sap, tag, abruf, s)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if veraltet {
+        let [Some(erst), Some(zweit)] = kurse.as_slice() else {
+            return Err(halt("Beide Abrufe müssen belegt sein"));
+        };
+        // Unveränderter Tick 88 trotz neuem Abruf. Nur die Uhr rückt um eine Sekunde vor.
+        assert_eq!(erst.kurs(), zweit.kurs());
+        assert_eq!(erst.roh(), zweit.roh());
+        assert_eq!(
+            erst.abruf().sekunden_seit(erst.kurs().zeitpunkt()),
+            Some(1_200)
+        );
+        assert_eq!(
+            zweit.abruf().sekunden_seit(zweit.kurs().zeitpunkt()),
+            Some(1_201)
+        );
+    }
+    Ok(kurse.into_iter())
+}
+
+fn pruefe_schutzhalt(
+    j: &Journal,
+    ort: &Ort,
+    sap: &Isin,
+    vorher: u64,
+    fall: Schutzfall,
+) -> Result<(), LaufFehler> {
     assert!(depot_journal::bereichshalt::ist_bereichshalt(&ort.0, &ort.0).map_err(halt)?);
     assert!(!ort.0.join("echt/bereich.halt").exists());
-    let gruende: Vec<_> = j
+    if matches!(fall, Schutzfall::NachReservierung(_)) {
+        let nr = vorher.checked_add(1).ok_or_else(|| halt("Kennung"))?;
+        let a = j
+            .stand()
+            .auftrag(nr)
+            .ok_or_else(|| halt("Reservierung fehlt"))?;
+        assert_eq!(a.zustand, AuftragsZustand::Verworfen);
+        assert_eq!(a.versand, None);
+        assert_eq!(a.beleg.limit, fall.erwartet());
+        assert_eq!(
+            j.stand()
+                .kurse()
+                .iter()
+                .filter(|b| b.quelle() == "ibkr-verzoegert" && b.isin() == sap)
+                .count(),
+            1
+        );
+    } else {
+        assert_eq!(j.stand().letzte_kennung(), vorher);
+    }
+    let (freigaben, gruende): (Vec<_>, Vec<_>) = j
         .stand()
         .begruendungen()
         .iter()
         .filter(|(_, wer, _)| wer.starts_with("Schutzkurs"))
-        .collect();
+        .partition(|(_, _, text)| text.contains("neuer Kursbeleg"));
+    assert_eq!(
+        freigaben.len(),
+        usize::from(matches!(fall, Schutzfall::NachReservierung(_)))
+    );
     assert_eq!(gruende.len(), 1, "genau ein Journalgrund je Kursausfall");
     assert!(
         gruende
@@ -649,7 +752,7 @@ fn pruefe_stopp(
     j: &Journal,
     sap: &Isin,
     versand: Zeitpunkt,
-    veraltet: bool,
+    fall: Schutzfall,
 ) -> Result<(), LaufFehler> {
     let stopp = j
         .stand()
@@ -657,18 +760,32 @@ fn pruefe_stopp(
         .find(|a| a.beleg.anlass == Anlass::Stopp)
         .ok_or_else(|| halt("Schutz-Stopp fehlt"))?;
     assert_eq!(stopp.versand, Some(versand));
-    // 93,005 EUR × 0,99 = 92,07495 EUR, auf den nächsten Cent aufrunden.
-    assert_eq!(
-        stopp.beleg.limit,
-        if veraltet { Cent(9_208) } else { Cent(9_118) }
-    );
-    assert_eq!(
-        veraltet,
-        j.stand()
-            .kurse()
-            .iter()
-            .any(|b| b.quelle() == "ibkr-verzoegert" && b.isin() == sap)
-    );
+    assert_eq!(stopp.beleg.limit, fall.erwartet());
+    let mut kurse = j
+        .stand()
+        .kurse()
+        .iter()
+        .filter(|b| b.quelle() == "ibkr-verzoegert" && b.isin() == sap);
+    if !matches!(fall, Schutzfall::Frisch) {
+        let beleg = kurse.next().ok_or_else(|| halt("Neuer Kursbeleg fehlt"))?;
+        assert_eq!(beleg.kurs().preis(), fall.preis());
+        assert_eq!(versand.sekunden_seit(beleg.kurs().zeitpunkt()), Some(1_200));
+        assert_eq!(beleg.abruf(), versand);
+        assert!(j.stand().begruendungen().iter().any(|(_, wer, s)| {
+            wer == "Schutzkurs"
+                && s.contains(&format!("Auftrag {} ({sap})", stopp.beleg.nr))
+                && s.contains(beleg.roh())
+                && s.contains(&format!(
+                    "Regelwerk {}",
+                    Grenzen::standard().fingerabdruck()
+                ))
+                && s.contains(&format!(
+                    "Verkaufslimit {} Cent um {versand} erneut genehmigt",
+                    fall.erwartet().0
+                ))
+        }));
+    }
+    assert!(kurse.next().is_none());
     Ok(())
 }
 
@@ -718,6 +835,10 @@ fn schutzbestand(
 }
 
 fn schutzprobe(fall: Schutzfall, alter: &[Option<i64>]) -> Result<(), LaufFehler> {
+    schutzlauf(fall, alter).map(|_| ())
+}
+
+fn schutzlauf(fall: Schutzfall, alter: &[Option<i64>]) -> Result<Option<u64>, LaufFehler> {
     let veraltet = !matches!(fall, Schutzfall::Frisch);
     let ort = Ort::neu()?;
     let mut j = ort.journal()?;
@@ -731,6 +852,7 @@ fn schutzprobe(fall: Schutzfall, alter: &[Option<i64>]) -> Result<(), LaufFehler
     belege_schlusskurs(&mut j, dienstag, abruf, &alv, 10_000)?;
     let uhr = Cell::new(vormittag(mittwoch, 50, 0)?);
     let versand = vormittag(mittwoch, 50, u8::from(veraltet))?;
+    let spaeter = vormittag(mittwoch, 50, 2)?;
     let mut konto = Uhrkonto {
         innen,
         uhr: &uhr,
@@ -738,11 +860,7 @@ fn schutzprobe(fall: Schutzfall, alter: &[Option<i64>]) -> Result<(), LaufFehler
         nach_abrechnung: Some(versand),
         versuche: Vec::new(),
         unterbrechen: Cell::new(matches!(fall, Schutzfall::Unterbrochen)),
-        snapshots: alter
-            .iter()
-            .map(|&s| snapshot(&sap, mittwoch, versand, s))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter(),
+        snapshots: testkurse(fall, &sap, mittwoch, versand, spaeter, alter)?,
         abrufe: 0,
     };
     let mut b = Beteiligte {
@@ -752,28 +870,30 @@ fn schutzprobe(fall: Schutzfall, alter: &[Option<i64>]) -> Result<(), LaufFehler
         mindesteinsatz_bp: 0,
         anlass_pruefen: false,
     };
+    let versanduhr = || {
+        if let Schutzfall::NachReservierung(ende) = fall
+            && Journal::hintergrund_abdruck(&ort.pfad()).ok()?.0 >= ende
+        {
+            return Some(spaeter);
+        }
+        Some(uhr.get())
+    };
     let tag = |j: &mut Journal, b: &mut Beteiligte<'_, '_, '_>| {
-        crate::papiertag::papiertag_mit_uhr(
-            j,
-            mittwoch,
-            &universum,
-            &start,
-            b,
-            Some(&|| Some(uhr.get())),
-        )
+        crate::papiertag::papiertag_mit_uhr(j, mittwoch, &universum, &start, b, Some(&versanduhr))
     };
     let vorher = j.stand().letzte_kennung();
-    let senden = !veraltet || alter.first() == Some(&Some(1_200));
+    let senden = !veraltet
+        || (alter.first() == Some(&Some(1_200))
+            && !matches!(fall, Schutzfall::NachReservierung(_)));
     let aus = tag(&mut j, &mut b);
     if senden {
         aus?;
-        pruefe_stopp(&j, &sap, versand, veraltet)?;
+        pruefe_stopp(&j, &sap, versand, fall)?;
     } else {
         assert!(
             matches!(aus, Err(LaufFehler::Halt(ref text)) if text.contains("Schutz ungewiss")),
             "{aus:?}"
         );
-        assert_eq!(j.stand().letzte_kennung(), vorher);
         if matches!(fall, Schutzfall::Unterbrochen) {
             assert_eq!(j.stand().seit_abschluss(), 0);
             drop(j);
@@ -784,9 +904,10 @@ fn schutzprobe(fall: Schutzfall, alter: &[Option<i64>]) -> Result<(), LaufFehler
             );
             schutzkurs::wiederhole(&mut j, b.konto, &|| Some(uhr.get()))?;
         }
-        pruefe_schutzhalt(&j, &ort, &sap)?;
-        pruefe_nachfrage(&j, alter.len() == 2);
+        pruefe_schutzhalt(&j, &ort, &sap, vorher, fall)?;
+        pruefe_nachfrage(&j, matches!(alter, [None, Some(900)]));
     }
+    let ende = senden.then(|| ende_der_reservierung(&j)).transpose()?;
     drop(j);
     let bytes = || std::fs::read(ort.pfad()).map_err(|e| halt(e.to_string()));
     let roh = bytes()?;
@@ -804,7 +925,7 @@ fn schutzprobe(fall: Schutzfall, alter: &[Option<i64>]) -> Result<(), LaufFehler
         assert!(konto.versuche.is_empty());
         assert_eq!(konto.abrufe, 2);
     }
-    Ok(())
+    Ok(ende)
 }
 
 fn lernvorschlaege(
