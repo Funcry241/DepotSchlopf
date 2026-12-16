@@ -47,16 +47,29 @@ pub(super) fn halt(d: &Dienst) -> String {
 }
 
 pub(super) fn einsetzen(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, antwort: Vec<u8>) -> Vec<u8> {
-    if !antwort.starts_with(b"HTTP/1.1 200 OK\r\nContent-Type: text/html") {
-        return antwort;
-    }
-    let Some((_, seite)) = std::str::from_utf8(&antwort)
+    let Some((kopf, seite)) = std::str::from_utf8(&antwort)
         .ok()
         .and_then(|s| s.split_once("\r\n\r\n"))
-        .filter(|(_, s)| s.starts_with("<!doctype html>") && s.contains("<!--STOPP-->"))
+        .filter(|(k, s)| {
+            k.contains("\r\nContent-Type: text/html")
+                && s.starts_with("<!doctype html>")
+                && s.contains("<!--STOPP-->")
+        })
     else {
         return antwort;
     };
+    let Some(status) = kopf
+        .split_ascii_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+    else {
+        return antwort;
+    };
+    // Ablehnungen wegen fremder Herkunft oder ungültiger Formulardaten
+    // enthalten nie das lokale Formulargeheimnis.
+    if status == 403 {
+        return antwort;
+    }
     let stopp = format!(
         r#"<section class="not-halt" id="not-halt"><form method="post" action="/not-halt" data-pilz><input type="hidden" name="t" value="{}"><button type="submit" aria-label="Not-Halt: Papiergeld und Echtgeld anhalten" aria-describedby="haltwirkung"><span></span>NOT-HALT</button><small id="haltwirkung">Neue Aufträge beider Bereiche stoppen</small><output role="status" aria-live="assertive"></output></form></section>"#,
         maskiere(&d.token)
@@ -65,7 +78,7 @@ pub(super) fn einsetzen(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, antwort: V
         seite
             .replacen("<!--STOPP-->", &stopp, 1)
             .replacen("<!--WERTE-->", &werte(d, u, jetzt), 1);
-    crate::http::antwort(200, crate::HTML, html.as_bytes())
+    crate::http::antwort(status, crate::HTML, html.as_bytes())
 }
 
 fn betriebsart(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> &'static str {

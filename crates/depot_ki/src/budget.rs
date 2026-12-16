@@ -10,14 +10,43 @@ use depot_kern::{BeraterId, Cent};
 
 pub use depot_kern::Datum;
 
+/// Zehntelcent, exakt auch bei halben Cent. Ganze Werte behalten im
+/// historischen Grenzabdruck ihre Schreibweise in Cent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Zehntelcent(i64);
+
+impl std::fmt::Debug for Zehntelcent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ganz = self.0.div_euclid(10);
+        let rest = self.0.rem_euclid(10);
+        if rest == 0 {
+            write!(f, "{ganz}")
+        } else {
+            write!(f, "{ganz}.{rest}")
+        }
+    }
+}
+
 /// Listenpreise in Cent je Million Token, beide positiv (R20). Dollar werden als Euro
 /// gezaehlt; das ueberschaetzt die Kosten, solange der Euro mehr wert ist als der Dollar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Preise {
     eingabe: i64,
     ausgabe: i64,
+    // Zehntelcent je Million. Ausgabe nach außen weiterhin in Cent.
     cache_schreiben: i64,
     cache_lesen: i64,
+}
+
+impl std::fmt::Debug for Preise {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Preise")
+            .field("eingabe", &self.eingabe)
+            .field("ausgabe", &self.ausgabe)
+            .field("cache_schreiben", &Zehntelcent(self.cache_schreiben))
+            .field("cache_lesen", &self.cache_lesen)
+            .finish()
+    }
 }
 
 impl Preise {
@@ -25,16 +54,19 @@ impl Preise {
     pub(crate) fn neu(
         eingabe: i64,
         ausgabe: i64,
-        cache_schreiben: i64,
+        schreiben_zehntel: i64,
         cache_lesen: i64,
     ) -> Option<Preise> {
-        (ausgabe > 0 && cache_lesen > 0 && eingabe >= cache_lesen && cache_schreiben >= eingabe)
-            .then_some(Self {
-                eingabe,
-                ausgabe,
-                cache_schreiben,
-                cache_lesen,
-            })
+        (ausgabe > 0
+            && cache_lesen > 0
+            && eingabe >= cache_lesen
+            && schreiben_zehntel >= eingabe.checked_mul(10)?)
+        .then_some(Self {
+            eingabe,
+            ausgabe,
+            cache_schreiben: schreiben_zehntel,
+            cache_lesen,
+        })
     }
 
     pub fn cent_je_mio_ein(&self) -> i64 {
@@ -79,17 +111,18 @@ impl KiDeckel {
     }
 
     pub fn fuer_modell(modell: Modell) -> KiDeckel {
+        // Dritte Spalte in Zehntelcent je Million, übrige in Cent.
         let (ein, aus, schreiben, lesen) = match modell {
             // Anthropic: 5 Minuten. OpenAI: 30 Minuten. Geprüft am 21.11.2026.
             // https://platform.claude.com/docs/en/about-claude/pricing
             // https://developers.openai.com/api/docs/models
-            Modell::Sonnet55 | Modell::Sol62 => (200, 1_000, 250, 10),
-            Modell::Opus55 => (400, 2_000, 500, 20),
-            Modell::Terra61 => (100, 500, 125, 5),
+            Modell::Sonnet55 | Modell::Sol62 => (200, 1_000, 2_500, 10),
+            Modell::Opus55 => (400, 2_000, 5_000, 20),
+            Modell::Terra61 => (100, 500, 1_250, 5),
             // Standardtarif am 16.12.2026 unter 40.000 Eingabetoken.
-            Modell::Astra62 | Modell::Astra63 => (800, 4_000, 1_000, 40),
-            Modell::Fable52 => (800, 4_000, 1_000, 20),
-            Modell::Haiku55 | Modell::Luna6 => (10, 50, 12, 1),
+            Modell::Astra62 | Modell::Astra63 => (800, 4_000, 10_000, 40),
+            Modell::Fable52 => (800, 4_000, 10_000, 20),
+            Modell::Haiku55 | Modell::Luna6 => (10, 50, 125, 1),
         };
         KiDeckel {
             max_token_ein: 40_000,
@@ -161,36 +194,18 @@ impl KiDeckel {
             .checked_sub(cache_schreiben)?
             .checked_sub(cache_lesen)?;
         let anteile = [
-            (voll, self.preise.eingabe),
-            (token_aus, self.preise.ausgabe),
+            (voll, self.preise.eingabe.checked_mul(10)?),
+            (token_aus, self.preise.ausgabe.checked_mul(10)?),
             (cache_schreiben, self.preise.cache_schreiben),
-            (cache_lesen, self.preise.cache_lesen),
+            (cache_lesen, self.preise.cache_lesen.checked_mul(10)?),
         ];
         let kosten = anteile
             .into_iter()
             .try_fold(0_i64, |summe, (menge, preis)| {
                 summe.checked_add(i64::try_from(menge).ok()?.checked_mul(preis)?)
             })?;
-        // Haiku und Luna kosten 12,5 Cent je Million geschriebener Cache-Token.
-        // Erst nach der Addition aller Posten auf einen ganzen Cent aufrunden.
-        let zusatz = if matches!(
-            self.preise,
-            Preise {
-                eingabe: 10,
-                ausgabe: 50,
-                cache_schreiben: 12,
-                cache_lesen: 1
-            }
-        ) {
-            i64::try_from(cache_schreiben.div_ceil(2)).ok()?
-        } else {
-            0
-        };
         Some(Cent(
-            kosten
-                .checked_add(zusatz)?
-                .checked_add(999_999)?
-                .checked_div(1_000_000)?,
+            kosten.checked_add(9_999_999)?.checked_div(10_000_000)?,
         ))
     }
 }
@@ -430,7 +445,7 @@ mod tests {
         assert!(Preise::neu(-1_000_000, 2_000, 1, 1).is_none());
         assert!(Preise::neu(400, -1, 500, 20).is_none());
         assert!(Preise::neu(0, 1, 1, 1).is_none());
-        assert!(Preise::neu(1, 1, 1, 1).is_some());
+        assert!(Preise::neu(1, 1, 10, 1).is_some());
     }
 
     /// Ein ungueltiger Festwert sperrt: Mit den Ersatzpreisen gibt es keine Reservierung.
