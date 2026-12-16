@@ -168,19 +168,27 @@ fn tagesergebnis(
     let Some(tag) = kurstag else {
         return Tagesergebnis::OhneKurstag;
     };
-    if !s.tagesschluesse().iter().any(|(d, _)| *d < tag) {
+    // Am Morgen gehört der Schlusskurs von gestern zum heutigen Lauf.
+    let lauf = s.abschluss().map_or(tag, |a| a.datum.max(tag));
+    let Some(vor) = vorgaenger(s, lauf) else {
         return Tagesergebnis::OhneVortag;
-    }
-    if let Some((gesamt, vortag)) = gesamt.zip(letzter_tagesschluss(s, werte, tag))
+    };
+    let punkte = crate::depotverlauf::ausschnitt(s, werte, |d| d == vor || d == lauf);
+    let gesamt = match punkte.iter().find(|p| p.tag == lauf) {
+        Some(p) => p.gesamt,
+        None => gesamt,
+    };
+    let vortag = punkte.iter().find(|p| p.tag == vor).and_then(|p| p.gesamt);
+    if let Some((gesamt, vortag)) = gesamt.zip(vortag)
         && let Some(betrag) = gesamt.checked_sub(vortag)
     {
         return Tagesergebnis::Belegt {
-            tag,
+            tag: lauf,
             betrag,
             bp: crate::vergleich::rendite_bp(vortag, gesamt),
         };
     }
-    Tagesergebnis::NichtBewertbar(tag)
+    Tagesergebnis::NichtBewertbar(lauf)
 }
 
 pub(crate) fn faellige_ausstiegsplaene(
@@ -216,9 +224,25 @@ pub(crate) fn depot_lage(s: &Stand, werte: &[Wert]) -> DepotLage {
             .get(&m.massnahme.isin)
             .is_some_and(|b| depot_journal::splitverdacht::kennung(b) == m.massnahme.quelle)
     });
-    let bewertung = kurse.as_ref().filter(|_| !umbuchen_offen).and_then(|k| {
+    let mut bewertung = kurse.as_ref().filter(|_| !umbuchen_offen).and_then(|k| {
         depot_journal::splitverdacht::ersetze_kurse(s, &k.heute, &split, &gehalten).ok()
     });
+    // Wenn der Morgenstand noch aktuell ist, kann der letzte reguläre Schluss
+    // je Börse auf verschiedene Tage fallen. Die Einzelpositionen folgen dem Tagespunkt.
+    if s.seit_abschluss() == 0
+        && !umbuchen_offen
+        && split.is_empty()
+        && let Some(lauf) = s.abschluss().map(|a| a.datum)
+        && let Some(bis) = s
+            .wissensstichtag(lauf)
+            .filter(|&t| depot_kern::liste::morgenlauf(t))
+        && kurse.as_ref().is_none_or(|k| k.handelstag < lauf)
+        && let Some(p) = crate::depotverlauf::ausschnitt(s, werte, |tag| tag == lauf).pop()
+    {
+        bewertung = p
+            .gesamt
+            .and_then(|_| crate::depotverlauf::kurse(bis, p.belege.values()).ok());
+    }
     let toepfe: Vec<TopfLage> = s
         .toepfe()
         .values()
@@ -317,22 +341,20 @@ pub fn zustand_text(zustand: AuftragsZustand) -> &'static str {
     }
 }
 
-/// Belegter Wert des letzten abgeschlossenen Papiertags zum Schlusskurs dieses Tags.
+fn vorgaenger(s: &Stand, lauf: Datum) -> Option<Datum> {
+    use crate::depotverlauf::stichtag;
+    let bis = stichtag(s, lauf)?;
+    s.tagesschluesse()
+        .iter()
+        .rev()
+        .map(|(tag, _)| *tag)
+        .find(|&tag| stichtag(s, tag).is_some_and(|wissen| wissen < bis))
+}
+
+/// Unmittelbarer Vorgänger. Ein nicht bewertbarer Abschluss wird nie übersprungen.
 pub fn letzter_tagesschluss(s: &Stand, werte: &[Wert], vor: Datum) -> Option<Cent> {
-    let (tag, toepfe) = s.tagesschluesse().iter().rfind(|(tag, _)| *tag < vor)?;
-    let kurse = depot_sim::tageskurse_am(s, &als_universum(werte), *tag).ok()?;
-    let split = s
-        .wissensstichtag(*tag)
-        .map_or_else(std::collections::BTreeMap::new, |zeit| {
-            depot_journal::splitverdacht::aktiv(s, Some(zeit))
-        });
-    let gehalten = toepfe
-        .values()
-        .flat_map(|topf| topf.positionen().keys().cloned())
-        .collect();
-    let bewertung =
-        depot_journal::splitverdacht::ersetze_kurse(s, &kurse.heute, &split, &gehalten).ok()?;
-    toepfe.values().try_fold(Cent::NULL, |summe, topf| {
-        summe.checked_add(topf.wert_gerundet(&bewertung, Rundung::Ab)?)
-    })
+    let tag = vorgaenger(s, vor)?;
+    crate::depotverlauf::ausschnitt(s, werte, |d| d == tag)
+        .first()?
+        .gesamt
 }
