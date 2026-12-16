@@ -224,7 +224,11 @@ fn erstfreigabe_bleibt_ohne_abnahme_rein_lesend() -> Result<(), String> {
     assert!(!get(&dienst, "/aufgaben", jetzt).contains(pfad));
     let bereich =
         Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
-    assert!(get(&dienst, "/aufgaben", jetzt).contains(pfad));
+    let danach = get(&dienst, "/aufgaben", jetzt);
+    assert!(danach.contains(pfad));
+    assert!(danach.contains("Echt-Gateway anmelden</strong> · Echtgeld · Nötig"));
+    assert!(!danach.contains("Echtkonto zuordnen</strong>"));
+
     let hier = get(&dienst, pfad, jetzt);
     assert!(hier.contains("Versand gesperrt"));
     assert!(hier.contains("Der Broker wurde nicht abgefragt"));
@@ -306,5 +310,27 @@ fn rote_lampe_und_aufgaben_zaehlen_dieselben_sperren() -> Result<(), String> {
     let spaet = get(&d, "/teil/front", donnerstag(12, 0)?);
     assert!(spaet.contains("/aufgaben#gateway-konten"));
     assert!(spaet.contains("HALT"));
+    Ok(())
+}
+
+#[test]
+fn dunkle_papierzeile_und_not_halt_auch_bei_fehlern() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let zeit = donnerstag(11, 0)?;
+    let start = get(&d, "/", zeit);
+    assert_eq!(start.matches("--papier-grund:").count(), 1);
+    assert!(start.contains("--papier-grund:#251b1d;"));
+    assert!(start.contains("--text:#efe6d3;"));
+    let seite = get(&d, "/papier/gibt-es-nicht", zeit);
+    assert!(seite.starts_with("HTTP/1.1 404"));
+    assert_eq!(seite.matches("data-pilz").count(), 1);
+    let fremd = text(&behandle(
+        &d,
+        &Attrappe::default(),
+        &anfrage("GET", "/", &[("Host", "fremd.invalid")], ""),
+        zeit,
+    ));
+    assert!(fremd.starts_with("HTTP/1.1 403"));
+    assert!(!fremd.contains(TOKEN));
     Ok(())
 }

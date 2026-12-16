@@ -1,20 +1,13 @@
 :root{--konsole:#f0f0ec}@media (prefers-color-scheme:dark){:root{--konsole:#10100f}}:root{--nav-akzent:#005c97}nav{position:relative;display:grid;gap:4px}
 .nav-kopf,.nav-status,.nav-seiten{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px}
 :root {
-  --papier-grund:#fcf0f1;
-  --papier-linie:#a5515e;
-  --echt-linie:#2f6174;
+  --papier-grund:#251b1d;
+  --papier-linie:#ca8692;
+  --echt-linie:#8eb8c9;
 }
 html[data-betriebsprofil=papiergeld] {
   --grund:var(--papier-grund);
   background:var(--grund);
-}
-@media (prefers-color-scheme:dark) {
-  :root {
-    --papier-grund:#251b1d;
-    --papier-linie:#ca8692;
-    --echt-linie:#8eb8c9;
-  }
 }
 .gemeinsam-kopf {
   margin:4px 0 12px;
@@ -606,7 +599,7 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
 .otterlampe:hover,.betriebspaar a:hover{text-decoration:underline}
 #not-halt{grid-area:stopp;background:none;padding:0;border:0;margin:0;text-align:center;align-self:center}
 #not-halt form{display:grid;justify-items:center;gap:5px;margin:0}
-#not-halt button{display:grid;gap:7px;place-items:center;letter-spacing:.08em;font-weight:800;font-size:.85rem;background:none;color:#fff4d6;padding:0;border:0;box-shadow:none}
+#not-halt button{white-space:nowrap;display:grid;gap:7px;place-items:center;letter-spacing:.08em;font-weight:800;font-size:.85rem;background:none;color:#fff4d6;padding:0;border:0;box-shadow:none}
 #not-halt button span{display:block;width:72px;height:72px;border:8px solid #ffca36;border-radius:50%;background:radial-gradient(ellipse at 43% 21%,#ff8970,#dd241c 39%,#ac100c 68%,#5e0906 86%);box-shadow:0 3px #9a6d14,0 5px 5px #000a,inset 0 0 0 2px #621a10,inset 0 -5px 4px #5007}
 #not-halt button:active span{transform:translateY(2px)}
 #not-halt small{font-size:.76rem;line-height:1.2;color:var(--leise)}
