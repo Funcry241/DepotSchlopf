@@ -27,7 +27,7 @@ Für den automatischen EUNL-Handel können die Echtgeld-KI-Budgets von Dachs und
 
 Der Sammler liest über HTTPS den jüngsten Push-Lauf von `kodex.yml` für `main` in `Funcry241/DepotSchlopf`, dessen Jobs und die Kommentare am geprüften Commit. Er sendet weder Kontodaten noch lokale Prüfsummen oder Zugangsdaten. Die beiden Jobs `kodex` und `kodex-windows` müssen für denselben Commit und Lauf erfolgreich sein. Bei fehlenden, widersprüchlichen oder über 36 Stunden alten Abrufbelegen bleibt der Versand gesperrt.
 
-Nach der unabhängigen Prüfung durch Dachs dient genau ein Commit-Kommentar des Projektkontos `Funcry241` als Bestätigung des Prüfergebnisses. Der Text lautet `DepotSchlopf-Abnahme-v1 Dachs ohne Einwand <vollständige Commit-SHA>`. Der Sammler prüft Autor, Text und Commit. Er kann die Identität des Prüfers hinter dem Projektkonto nicht eigenständig feststellen. Er schreibt keinen Kommentar. Ein neuer Prüfstand benötigt eine neue Bestätigung.
+Nach der unabhängigen Prüfung durch Dachs dient genau ein Commit-Kommentar des Projektkontos `Funcry241` als Bestätigung des Prüfergebnisses. Die erste Zeile lautet `DepotSchlopf-Abnahme-v1 Dachs ohne Einwand <vollständige Commit-SHA>`. Der Sammler akzeptiert diesen Vermerk allein oder mit der unveränderten automatischen Fußzeile von Claude Code. Nur hinter der Fußzeile darf ein abschließender Zeilenumbruch stehen. Zusätze und doppelte Vermerke sperren die Abnahme. Der Sammler prüft Autor, Text und Commit. Er kann die Identität des Prüfers hinter dem Projektkonto nicht eigenständig feststellen. Er schreibt keinen Kommentar. Ein neuer Prüfstand benötigt eine neue Bestätigung.
 
 ## Wann du nach einem Update wieder bestätigen musst
 
