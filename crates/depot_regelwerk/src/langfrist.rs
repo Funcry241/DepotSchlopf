@@ -25,8 +25,9 @@ fn verlust(wert: Cent, basis: Cent, grenze: i64) -> Option<bool> {
     Some(wert <= basis.checked_sub(basis.anteil_bp_auf(grenze)?)?)
 }
 
-/// Erstkauf und spätere Umschichtung nur in ganzen Stücken. Beide Verlustgrenzen
-/// sperren neue Orders. Eine Notbremsenveräußerung erfordert eine eigene Bestätigung.
+/// Das Ziel begrenzt Erst- und Nachkäufe. Kursgewinne darüber lösen keinen Verkauf aus.
+/// Beide Verlustgrenzen sperren neue Orders. Ein Verkauf bei Notbremse erfordert
+/// eine eigene Bestätigung.
 pub fn entscheide(l: &Lage) -> Option<Entscheidung> {
     if l.geld <= Cent::NULL
         || l.brief < l.geld
@@ -59,33 +60,23 @@ pub fn entscheide(l: &Lage) -> Option<Entscheidung> {
         P.startkapital
             .anteil_bp_auf(i64::from(P.umschichtung_min_bp))?,
     );
-    if differenz.abs()? < schwelle {
+    if differenz < schwelle {
         return Some(Entscheidung::Halten);
     }
-    let (richtung, limit, anzahl) = if differenz > Cent::NULL {
-        let bar = l
-            .frei
-            .checked_sub(P.gebuehrenpuffer)?
-            .checked_sub(P.ordergebuehr_max)?;
-        let platz = ziel.checked_sub(l.brief.mal_stueck(l.bestand)?)?;
-        let budget = bar.min(platz);
-        if budget < schwelle {
-            return Some(Entscheidung::Halten);
-        }
-        let stueck = u64::try_from(budget.0.checked_div(l.brief.0)?).ok()?;
-        if !crate::echtkauf_passt(&isin, l.brief, stueck) {
-            return Some(Entscheidung::Halten);
-        }
-        (Richtung::Kauf, l.brief, stueck)
-    } else {
-        let zielstueck = u64::try_from(ziel.0.checked_div(l.geld.0)?).ok()?;
-        (
-            Richtung::Verkauf,
-            l.geld,
-            l.bestand.checked_sub(zielstueck)?,
-        )
-    };
-    let volumen = limit.mal_stueck(anzahl)?;
+    let bar = l
+        .frei
+        .checked_sub(P.gebuehrenpuffer)?
+        .checked_sub(P.ordergebuehr_max)?;
+    let platz = ziel.checked_sub(l.brief.mal_stueck(l.bestand)?)?;
+    let budget = bar.min(platz);
+    if budget < schwelle {
+        return Some(Entscheidung::Halten);
+    }
+    let stueck = u64::try_from(budget.0.checked_div(l.brief.0)?).ok()?;
+    if !crate::echtkauf_passt(&isin, l.brief, stueck) {
+        return Some(Entscheidung::Halten);
+    }
+    let volumen = l.brief.mal_stueck(stueck)?;
     if volumen < schwelle
         || volumen.anteil_bp_ab(i64::from(P.gebuehrenquote_max_bp))? < P.ordergebuehr_max
     {
@@ -99,9 +90,9 @@ pub fn entscheide(l: &Lage) -> Option<Entscheidung> {
         Auftrag {
             kennung,
             isin,
-            richtung,
-            stueck: anzahl,
-            limit,
+            richtung: Richtung::Kauf,
+            stueck,
+            limit: l.brief,
         },
         RegelBeleg {
             grenzen_abdruck: Grenzen::standard().fingerabdruck(),
@@ -113,6 +104,33 @@ pub fn entscheide(l: &Lage) -> Option<Entscheidung> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nachkauf_begrenzt_den_gesamten_bestand_zum_briefkurs() -> Result<(), String> {
+        // Acht Stück kosten je nach Briefkurs 967,76 € oder 967,84 € bei 967,82 € Kaufziel.
+        for (brief, stueck) in [(Cent(12_097), 3), (Cent(12_098), 2)] {
+            let l = Lage {
+                geld: Cent(12_096),
+                brief,
+                bestand: 5,
+                bargeld: Cent(40_000),
+                frei: Cent(40_000),
+                tagesstart: P.startkapital,
+                hochstand: P.startkapital,
+                letzte_kennung: 1,
+            };
+            let Some(Entscheidung::Auftrag(a)) = entscheide(&l) else {
+                return Err(format!("Nachkauf bei {brief}"));
+            };
+            let kauf = a.auftrag();
+            assert_eq!(
+                (kauf.richtung, kauf.stueck, kauf.limit),
+                (Richtung::Kauf, stueck, brief)
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn nur_eunl_deckung_und_schutz_vor_umschichtung() -> Result<(), String> {
         let mut l = Lage {
@@ -144,13 +162,7 @@ mod tests {
         assert!(matches!(entscheide(&l), Some(Entscheidung::Halten)));
         l.geld = Cent(15_000);
         l.brief = Cent(15_010);
-        let Some(Entscheidung::Auftrag(a)) = entscheide(&l) else {
-            return Err("Umschichtung".into());
-        };
-        assert_eq!(
-            (a.auftrag().richtung, a.auftrag().stueck),
-            (Richtung::Verkauf, 2)
-        );
+        assert!(matches!(entscheide(&l), Some(Entscheidung::Halten)));
         l.hochstand = Cent(160_000);
         assert!(matches!(entscheide(&l), Some(Entscheidung::Halt)));
         l.hochstand = Cent(131_000);
