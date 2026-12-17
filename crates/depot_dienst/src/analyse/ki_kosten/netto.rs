@@ -71,14 +71,13 @@ pub(in crate::analyse) fn vergleich(
     {
         return Err("Nettovorsprung offen. Die Zusammensetzung der Töpfe hat sich geändert.\n");
     }
-    let Some(etf) = kurs(stand, von)
-        .zip(kurs(stand, bis))
-        .and_then(|(a, b)| halten(start, a, b))
-    else {
-        return Err(
-            "Nettovorsprung offen. Für den Vergleich fehlen belegte EUNL-Schlusskurse oder das Startgeld reicht nicht für ein Stück.\n",
-        );
-    };
+    let kauf =
+        kurs(stand, von).ok_or("Nettovorsprung offen. Der EUNL-Schlusskurs zum Start fehlt.\n")?;
+    let schluss =
+        kurs(stand, bis).ok_or("Nettovorsprung offen. Der letzte EUNL-Schlusskurs fehlt.\n")?;
+    let etf = halten(start, kauf, schluss).ok_or(
+        "Nettovorsprung offen. Ein ganzer ETF-Anteil ist mit dem Startwert nicht berechenbar.\n",
+    )?;
     let Some((euro, bp)) = differenz(start, ende, ki, etf) else {
         return Err("Nettovorsprung nicht berechenbar.\n");
     };

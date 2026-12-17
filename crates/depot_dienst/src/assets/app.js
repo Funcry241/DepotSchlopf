@@ -266,13 +266,40 @@
     if (herz.getAttribute("aria-label") !== text) { herz.setAttribute("aria-label", text); }
     if (herz.getAttribute("title") !== text) { herz.setAttribute("title", text); }
   }
+  var gewaehlteMeldung = "";
+  function meldetafel(schritt) {
+    var feld = document.querySelector(".otterlampe");
+    if (!feld?.querySelectorAll) { return; }
+    var liste = Array.from(feld.querySelectorAll("[data-meldung]"));
+    var index = liste.findIndex(function (a) { return a.dataset.meldung === gewaehlteMeldung; });
+    if (index < 0 || (!schritt && liste[0]?.dataset.meldung === "gateway-konten"
+        && letzteErste !== "gateway-konten")) { index = 0; }
+    letzteErste = liste[0]?.dataset.meldung || "";
+    if (!liste.length) { gewaehlteMeldung = ""; return; }
+    index = (index + schritt + liste.length) % liste.length;
+    gewaehlteMeldung = liste[index].dataset.meldung;
+    liste.forEach(function (a, i) { a.hidden = i !== index; });
+    var tasten = feld.querySelector(".blaettern");
+    if (tasten) {
+      tasten.hidden = false;
+      tasten.onclick = function (e) {
+        var taste = e.target.closest("[data-richtung]");
+        if (taste) { meldetafel(Number(taste.dataset.richtung)); }
+      };
+    }
+  }
+  var letzteErste = "";
+  meldetafel(0);
+
   function kopfaussagen() {
     var ziel = document.getElementById("kopffiguren");
     var daten = document.querySelector('#mehr [data-figuren], #betriebsleiste [data-figuren]');
     if (!ziel || !daten) { return; }
     var blind = document.querySelector("[data-blindentscheidung]");
     var denkt = daten.getAttribute("data-denkt");
-    var pose = blind ? "dran" : daten.getAttribute("data-otter");
+    var tafel = document.querySelector(".otterlampe");
+    var zahl = Number(tafel?.dataset?.faellig || 0);
+    var pose = blind || zahl ? "dran" : daten.getAttribute("data-otter");
     if (ziel.getAttribute("data-denkt") !== denkt) { ziel.setAttribute("data-denkt", denkt); }
     if (ziel.getAttribute("data-otter") !== pose) { ziel.setAttribute("data-otter", pose); }
     ["dachs", "maus", "otter"].forEach(function (wer) {
@@ -282,6 +309,26 @@
       if (wer === "otter" && blind) {
         satz = "Eine Blindbewertung wartet auf dein Urteil." +
           (daten.getAttribute("data-otter") === "dran" ? " " + satz : "");
+      }
+      var stand = ziel.querySelector?.('[data-tier="' + wer + '"]');
+      if (stand) {
+        var feld = stand.closest("details");
+        var zeit = stand.nextElementSibling;
+        if (wer === "otter") {
+          stand.textContent = pose === "dran" ? "Gefragt" : "Ruht";
+          feld.dataset.licht = pose === "dran" ? "an" : "aus";
+          zeit.textContent = zahl ? zahl + (zahl === 1 ? " Aufgabe" : " Aufgaben") : "";
+          var auftraege = Array.from(tafel?.querySelectorAll("[data-meldung] span") || [], function (a) { return a.textContent; });
+          if (auftraege.length) {
+            satz = (blind || daten.getAttribute("data-otter") === "dran" ? satz + " " : "") + auftraege.join(" · ");
+          }
+        } else {
+          var einsatz = document.querySelector('[data-einsatz="' + wer + '"]');
+          var aktiv = einsatz ? einsatz.dataset.aktiv === "true" : denkt === wer || denkt === "beide";
+          feld.dataset.licht = aktiv ? "an" : "aus";
+          stand.textContent = aktiv ? "Aktiv" : "Ruht";
+          zeit.textContent = einsatz?.dataset.zeit ? (aktiv ? "Seit " : "Zuletzt ") + einsatz.dataset.zeit : "";
+        }
       }
       if (blase.textContent !== satz) { blase.textContent = satz; }
       var titel = daten.getAttribute("data-" + wer + "-titel");
@@ -551,7 +598,8 @@
               || Array.from(ziel.querySelectorAll("form[data-aenderungen]")).some(istGeaendert))) { return true; }
           var geldbewegung = papierpruefungen && ziel.querySelector("form#geldbewegung");
           if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return true; }
-          var fokusImTeil = (papierpruefungen || statuspanel || fach) && fokus && ziel.contains(fokus);
+          var front = url === "/teil/front";
+          var fokusImTeil = (front || url.startsWith("/teil/instrumente") || papierpruefungen || statuspanel || fach) && fokus && ziel.contains(fokus);
           var fokusId = fokusImTeil ? fokus.id : "";
           var klappengruppe = statuspanel && fokusImTeil && fokus.closest(".statusklappe")
             ? fokus.closest(".statuspanel-gruppe") : null;
@@ -586,7 +634,8 @@
               }
             });
           }
-          if (url.split("?")[0] === "/teil/kopf" || url === "/teil/klappe") { kopfaussagen(); }
+          if (front) { meldetafel(0); }
+          if (front || url.split("?")[0] === "/teil/kopf" || url === "/teil/klappe") { kopfaussagen(); }
           zuletzt = t;
           ziel.querySelectorAll("details[id]").forEach(function (d) {
             var vorher = protokolle.get(d.id);
@@ -596,6 +645,7 @@
           });
           if ((fokusId || haltlampe) && document.activeElement === document.body) {
             var ersatz = fokusId ? document.getElementById(fokusId) : null;
+            if (front && (!ersatz || ersatz.hidden)) { ersatz = ziel.querySelector(".otterlampe a:not([hidden])"); }
             if (haltlampe && (!ersatz || !ersatz.getClientRects().length)) {
               var neueLampe = document.getElementById(haltlampe.id);
               ersatz = neueLampe && neueLampe.querySelector("summary");

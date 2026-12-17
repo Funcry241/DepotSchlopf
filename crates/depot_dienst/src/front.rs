@@ -31,7 +31,7 @@ pub(super) fn get(
         "/teil/chronik" => crate::analyse::chronik::html(d, u, jetzt, &a.abfrage),
         "/teil/instrumente" => crate::analyse::instrumente::html(d, jetzt, &a.abfrage),
         "/teil/front" => werte(d, u, jetzt),
-        "/teil/klappe" => klappe(d, jetzt),
+        "/teil/klappe" => klappe(d, u, jetzt),
         "/teil/not-halt" => halt(d),
         _ => return None,
     };
@@ -134,38 +134,85 @@ pub(super) fn werte(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
     format!("{}{zustand}{lampe}", crate::seiten::marke(&d.start))
 }
 
-fn kontakt(zeit: Option<Zeitpunkt>, jetzt: Zeitpunkt) -> String {
-    zeit.map_or_else(
+fn kontakt(
+    zeit: Option<Zeitpunkt>,
+    jetzt: Zeitpunkt,
+    fehler: bool,
+    aufgabe: Option<&str>,
+    eingerichtet: bool,
+) -> String {
+    let aktuell = zeit.is_some_and(|t| {
+        jetzt
+            .sekunden_seit(t)
+            .is_some_and(|s| (0..=900).contains(&s))
+    });
+    let (licht, text) = if let Some(schritt) = aufgabe {
+        ("bernstein", schritt)
+    } else if fehler {
+        ("bernstein", "Letzter Abruf fehlgeschlagen")
+    } else if aktuell {
+        ("gruen", "Kontakt bestätigt")
+    } else if !eingerichtet {
+        ("aus", "Nicht eingerichtet")
+    } else {
+        ("bernstein", "Verbindung ungeklärt")
+    };
+    let wann = zeit.filter(|t| *t <= jetzt).map_or_else(
         || "Kein bestätigter Kontakt".into(),
-        |z| {
-            let wann = depot_lage::zeit_text(z);
-            if jetzt.sekunden_seit(z).is_some_and(|s| s <= 900) {
-                format!("Kontakt bestätigt · {wann}")
-            } else {
-                format!("Verbindung ungeklärt · Letzter Kontakt {wann}")
-            }
+        |t| {
+            let sekunden = jetzt.sekunden_seit(t).unwrap_or_default();
+            let alter = match sekunden {
+                0..=59 => "gerade eben".to_owned(),
+                60..=3599 => format!("vor {} min", sekunden.div_euclid(60)),
+                3600..=86399 => format!("vor {} h", sekunden.div_euclid(3600)),
+                86_400..=172_799 => "vor 1 Tag".to_owned(),
+                _ => format!("vor {} Tagen", sekunden.div_euclid(86400)),
+            };
+            format!("Letzter Kontakt {} · {alter}", depot_lage::zeit_text(t))
         },
+    );
+    format!(
+        r#"<p><span class="glas {licht}" aria-hidden="true"></span>{text}</p><small>{wann}</small>"#
     )
 }
 
-pub(super) fn klappe(d: &Dienst, jetzt: Zeitpunkt) -> String {
+fn klappe(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
+    let (papieraufgabe, echtaufgabe) = crate::aufgaben::gateway_aufgaben(d, u, jetzt);
     let daten = d.wurzel.join("daten");
     let papier = crate::ibkr_papier::konto(d)
         .and_then(|konto| ibkr_abruf::lesen(&d.wurzel, &konto).ok().flatten());
-    let mut p = kontakt(papier.and_then(|s| s.erfolg.map(|a| a.0)), jetzt);
-    if papier.is_some_and(|s| s.fehlgeschlagen) {
-        p = format!("Letzter Abruf fehlgeschlagen · {p}");
-    }
-    let echt = Bereich::<Echt>::laden(&daten).ok().flatten();
+    let papierkontakt = kontakt(
+        papier.and_then(|s| s.erfolg.map(|a| a.0)),
+        jetzt,
+        papier.is_some_and(|s| s.fehlgeschlagen),
+        papieraufgabe.then_some("Papierverbindung prüfen"),
+        crate::ibkr_papier::gespeichert(d),
+    );
+    let konto = Bereich::<Echt>::laden(&daten);
+    let eingerichtet = !matches!(konto, Ok(None));
+    let echt = konto.ok().flatten();
     let echtkontakt = kontakt(
         echt.as_ref().and_then(|b| {
             b.letzte_gatewayidentitaet()
                 .ok()
                 .flatten()
-                .or_else(|| b.letzte_gatewaykontoart().ok().flatten().map(|x| x.zeit))
+                .max(b.letzte_gatewaykontoart().ok().flatten().map(|x| x.zeit))
         }),
         jetzt,
+        false,
+        echtaufgabe.then_some("Echt-Gateway anmelden"),
+        eingerichtet,
     );
+    let papierziel = if papieraufgabe {
+        "/aufgaben#gateway"
+    } else {
+        "/papier/einrichtung#ibkr-papier"
+    };
+    let echtziel = if echtaufgabe {
+        "/aufgaben#echt-gateway"
+    } else {
+        "/echt/einrichtung#echt-gateway"
+    };
     let papierknopf = crate::ib_gateway_start::fensterknopf(d, "papier", jetzt);
     let echtknopf = crate::ib_gateway_start::fensterknopf(d, "echt", jetzt);
     let mut s = crate::seiten::marke(&d.start);
@@ -176,23 +223,46 @@ pub(super) fn klappe(d: &Dienst, jetzt: Zeitpunkt) -> String {
             jetzt.frankfurt_tag(),
             d.update_freigabe(&z) == crate::update_angebot::Freigabe::Wartet,
         ));
-        s.push_str(r#"<div class="einsatz">"#);
-        for (wer, name) in [(BeraterId::Dachs, "Dachs"), (BeraterId::Maus, "Maus")] {
-            let wert = if z.berater_warten.contains(&wer) || z.neuro_wartet() == Some(wer) {
-                "aktiv".to_owned()
-            } else {
-                z.letzter_einsatz.get(&wer).map_or_else(
-                    || "ruht".into(),
-                    |t| format!("zuletzt {}", depot_lage::zeit_text(*t)),
-                )
-            };
-            let _ = write!(s, "<span>{name} · {wert}</span>");
+        for (wer, name) in [(BeraterId::Dachs, "dachs"), (BeraterId::Maus, "maus")] {
+            let aktiv = z.berater_warten.contains(&wer) || z.neuro_wartet() == Some(wer);
+            let zeit = z
+                .letzter_einsatz
+                .get(&wer)
+                .filter(|t| **t <= jetzt)
+                .map_or_else(String::new, |t| depot_lage::zeit_text(*t));
+            let _ = write!(
+                s,
+                r#"<span hidden data-einsatz="{name}" data-aktiv="{aktiv}" data-zeit="{zeit}"></span>"#
+            );
         }
-        s.push_str("</div>");
     }
     let _ = write!(
         s,
-        r#"<div class="gatewaypaar"><div><b>Papiergeld · IB Gateway</b><p>{p}</p><a href="/papier/einrichtung#ibkr-papier">Papierverbindung prüfen</a>{papierknopf}</div><div><b>Echtgeld · IB Gateway</b><p>{echtkontakt}</p><a href="/echt/einrichtung#echt-gateway">Echtkonto prüfen</a>{echtknopf}</div></div><small>Ein Fenster lässt sich nur bei eindeutiger Zuordnung zeigen. Die Anzeige „API-Client getrennt“ kann auch nach einem abgeschlossenen Abruf erscheinen.</small>"#
+        r#"<div class="gatewaypaar"><div><b>Papiergeld · IB Gateway</b>{papierkontakt}<a href="{papierziel}">Verbindung prüfen</a>{papierknopf}</div><div><b>Echtgeld · IB Gateway</b>{echtkontakt}<a href="{echtziel}">Verbindung prüfen</a>{echtknopf}</div></div><small>Die Anzeige „API-Client getrennt“ kann auch nach einem abgeschlossenen Abruf erscheinen.</small>"#
     );
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn kontakt_braucht_aktuellen_beleg_ohne_fehler() -> Result<(), String> {
+        let jetzt = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or("Zeit")?;
+        let vor = |s| {
+            jetzt
+                .sekunden()
+                .checked_sub(s)
+                .and_then(Zeitpunkt::aus_sekunden)
+        };
+        let feld = |s, fehler, aufgabe| kontakt(vor(s), jetzt, fehler, aufgabe, true);
+        assert!(feld(900, false, None).contains("glas gruen"));
+        assert!(feld(901, false, None).contains("glas bernstein"));
+        assert!(feld(10800, false, None).contains("vor 3 h"));
+        assert!(!feld(-1, false, None).contains("Kontakt bestätigt"));
+        assert!(!feld(2, true, None).contains("Kontakt bestätigt"));
+        assert!(feld(2, false, Some("Anmeldung nötig")).contains("Anmeldung nötig"));
+        assert!(kontakt(None, jetzt, false, None, false).contains("glas aus"));
+        Ok(())
+    }
 }
