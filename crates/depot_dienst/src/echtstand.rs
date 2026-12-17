@@ -37,7 +37,7 @@ pub(crate) struct Anzeige {
     journal: Journalstand,
     pub fehler: bool,
     pub zugeordnet: bool,
-    pub bereit_bis: Option<Zeitpunkt>,
+    pub technik_belegt: bool,
     pub kontakt_bis: Option<Zeitpunkt>,
 }
 
@@ -55,11 +55,7 @@ impl Anzeige {
     }
 
     pub fn veraltet(&self, jetzt: Zeitpunkt) -> bool {
-        (self.kopf == "AKTIV" && !handelszeit(jetzt))
-            || [self.bereit_bis, self.kontakt_bis]
-                .into_iter()
-                .flatten()
-                .any(|t| t < jetzt)
+        (self.kopf == "AKTIV" && !handelszeit(jetzt)) || self.kontakt_bis.is_some_and(|t| t < jetzt)
     }
 }
 
@@ -97,7 +93,7 @@ impl Stand {
                 },
                 fehler,
                 zugeordnet: false,
-                bereit_bis: None,
+                technik_belegt: false,
                 kontakt_bis: None,
             },
             weg: if fehler {
@@ -166,13 +162,28 @@ struct Gateway {
     halt: bool,
 }
 
+#[derive(PartialEq, Eq)]
+enum Technik {
+    Offen,
+    Belegt,
+}
+
+impl Technik {
+    fn pruefe(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Self {
+        match d.version.as_deref() {
+            Some(commit) if abnahme::technik_belegt(b, jetzt, commit) => Self::Belegt,
+            _ => Self::Offen,
+        }
+    }
+}
+
 struct Belege {
     papier: bool,
     gateway: Gateway,
     plan: Zeitplan,
     lauf: Dienstlauf,
     fehler: bool,
-    bereit_bis: Option<Zeitpunkt>,
+    technik: Technik,
     journal: Journalstand,
     fenster: bool,
 }
@@ -239,10 +250,7 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stand {
         plan: zeitplan,
         lauf,
         fehler,
-        bereit_bis: d
-            .version
-            .as_deref()
-            .and_then(|v| abnahme::technik_bis(b, jetzt, v)),
+        technik: Technik::pruefe(d, b, jetzt),
         journal: bericht.art,
         fenster: bericht.fenster,
     };
@@ -289,7 +297,7 @@ impl Belege {
             || self.gateway.art != Kontoart::Cash
             || !self.papier
             || self.journal != Journalstand::Abgeschlossen
-            || self.bereit_bis.is_none()
+            || self.technik == Technik::Offen
             || self.lauf != Dienstlauf::Leerlauf
             || self.plan == Zeitplan::Fehler
         {
@@ -351,7 +359,7 @@ impl Belege {
                 "WARTET",
                 "Papierproben oder anschließender Papierabgleich noch offen.",
             )
-        } else if self.bereit_bis.is_none() {
+        } else if self.technik == Technik::Offen {
             (
                 "WARTET",
                 "Aktueller technischer Nachweis für diese Version fehlt.",
@@ -389,7 +397,7 @@ impl Belege {
             journal: self.journal,
             fehler: self.fehler,
             zugeordnet: true,
-            bereit_bis: self.bereit_bis,
+            technik_belegt: self.technik == Technik::Belegt,
             kontakt_bis: self
                 .gateway
                 .kontakt
@@ -459,7 +467,7 @@ impl Belege {
                 ),
             }
         };
-        let technik = if self.bereit_bis.is_some() {
+        let technik = if self.technik == Technik::Belegt {
             ("gut", "Für diese Version belegt")
         } else {
             ("bernstein", "Nachweis ausstehend")

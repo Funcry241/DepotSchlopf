@@ -3013,7 +3013,12 @@ fn pruefe_geldbeleg(
 ) -> Result<depot_journal::freigaben::abnahme::Ziel, String> {
     use depot_journal::freigaben::abnahme;
     use depot_journal::programmbeleg::geldstand;
-    assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    let gesperrt = || {
+        assert!(!abnahme::technik_belegt(b, zeit, commit));
+        assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    };
+    assert!(abnahme::installierter_stand(b).is_none());
+    gesperrt();
     let geldpfad = t
         .wurzel
         .join("daten")
@@ -3028,16 +3033,41 @@ fn pruefe_geldbeleg(
     )
     .ok_or("Prüfbaum")?;
     vorbedingung(fs::write(&geldpfad, &beleg))?;
+    assert_eq!(
+        abnahme::installierter_stand(b),
+        Some((commit.to_string(), BAUM.to_string()))
+    );
     let ziel = abnahme::ziel(&t.wurzel, zeit)?;
+    let fremd = "a".repeat(40);
+    for alter in [129_600, 129_601, 172_800, 604_800] {
+        let abruf = zeit
+            .sekunden()
+            .checked_sub(alter)
+            .and_then(Zeitpunkt::aus_sekunden)
+            .ok_or("Zeit")?;
+        abnahme::vermerke(b, abruf, Some((commit, BAUM, 12, 17)))?;
+        assert!(abnahme::technik_belegt(b, zeit, commit));
+        assert!(!abnahme::technik_belegt(b, zeit, &fremd));
+        assert_eq!(abnahme::ziel(&t.wurzel, zeit)?, ziel);
+    }
     let mut falsch = beleg.clone();
     *falsch.first_mut().ok_or("Abdruck fehlt")? ^= 1;
     vorbedingung(fs::write(&geldpfad, falsch))?;
-    assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    assert!(abnahme::installierter_stand(b).is_none());
+    gesperrt();
     vorbedingung(fs::write(&geldpfad, &beleg))?;
-    abnahme::vermerke(b, zeit, Some((&"a".repeat(40), BAUM, 12, 17)))?;
-    assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    abnahme::vermerke(b, zeit, Some((&fremd, BAUM, 12, 17)))?;
+    assert!(!abnahme::technik_belegt(b, zeit, &fremd));
+    gesperrt();
+    let zukunft = zeit
+        .sekunden()
+        .checked_add(1)
+        .and_then(Zeitpunkt::aus_sekunden)
+        .ok_or("Zeit")?;
+    abnahme::vermerke(b, zukunft, Some((commit, BAUM, 12, 17)))?;
+    gesperrt();
     abnahme::vermerke(b, zeit, None)?;
-    assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    gesperrt();
     abnahme::vermerke(b, t.zeit, Some((commit, BAUM, 12, 17)))?;
     Ok(ziel)
 }

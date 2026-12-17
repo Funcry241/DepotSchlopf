@@ -1336,8 +1336,8 @@ pub(crate) fn pruefungsstand(d: &Dienst, jetzt: Zeitpunkt) -> (String, String, S
         befund.probenstand(),
         journal.ok().map(|(n, _)| (n, jetzt)),
         status
-            .bereit_bis
-            .map(|_| status.freigabe == crate::echtstand::Freigabe::Gueltig),
+            .technik_belegt
+            .then_some(status.freigabe == crate::echtstand::Freigabe::Gueltig),
     );
 
     let z = d.sperre();
