@@ -603,7 +603,7 @@ fn papierbudget_fuehrt_zum_journal_und_zur_einzigen_grenztabelle() -> Result<(),
     let (_, budget) = some(leer.split_once("id=\"papier-ki-budget\""), "Budget")?;
     let (budget, _) = some(budget.split_once("</section>"), "Budgetende")?;
     assert!(budget.contains("<h3>Gemini</h3>"));
-    assert!(budget.contains("href=\"/aufgaben#journal\""));
+    assert!(budget.contains("id=\"papier-ki-budget-journal\" href=\"/aufgaben#journal\""));
     assert!(!budget.contains("<form") && !budget.contains("Verfügbar im Monat"));
     assert!(get(&d, "/aufgaben", zeit).contains("id=\"journal\""));
     assert!(!journal.exists());
@@ -615,8 +615,13 @@ fn papierbudget_fuehrt_zum_journal_und_zur_einzigen_grenztabelle() -> Result<(),
         assert_eq!(seite.matches("id=\"papier-ki-budget\"").count(), 1);
         assert_eq!(seite.matches("class=\"budget-karte\"").count(), 3);
         assert!(seite.contains("id=\"papier-ki-budget-hilfe\""));
-        assert!(seite.contains("href=\"/papier/einrichtung#grenzen\""));
-        assert!(seite.contains("href=\"/papier/depot\">Mehr zum Depot</a>"));
+        assert!(seite.contains("<summary id=\"papier-ki-budget-erklaerung\">"));
+        assert!(
+            seite.contains("id=\"papier-ki-budget-grenzen\" href=\"/papier/einrichtung#grenzen\"")
+        );
+        assert!(
+            seite.contains("id=\"papier-depot-details\" href=\"/papier/depot\">Mehr zum Depot</a>")
+        );
         assert!(!seite.contains("<h2>Grenzen und Budgets</h2>"));
         assert!(!seite.contains("href=\"/aufgaben#journal\""));
     }

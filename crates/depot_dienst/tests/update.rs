@@ -1662,6 +1662,30 @@ test('Papierprüfungen lassen den Fokus außerhalb ihres Abschnitts',async()=>{
   assert.equal(b.document.activeElement,ausserhalb);
   assert.equal(b.document.getElementById(id).focusOptionen,undefined);
 });
+test('Papiergeld behält den Tastaturfokus auf Budgethilfe und Links nur bei weiterhin vorhandenem Ziel',async()=>{
+  for(const [tag,id] of [['summary','papier-ki-budget-erklaerung'],['a','papier-ki-budget-journal'],
+    ['a','papier-ki-budget-grenzen'],['a','papier-depot-details']]){
+    let version=0;
+    const b=browser({takt:true,parts:1,urls:['/teil/live'],response:u=>{
+      if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-'+(++version)+'"></i>');
+      return reply(health()+(version===3?'':('<'+tag+' id="'+id+'">Stand '+version+'</'+tag+'>')));
+    }});
+    await b.advance(0);
+    const alt=b.document.getElementById(id);
+    b.document.activeElement=alt;
+    await b.advance(2000);
+    const neu=b.document.getElementById(id);
+    assert.notEqual(neu,alt);
+    assert.equal(b.document.activeElement,neu,id);
+    assert.equal(neu.focusOptionen.preventScroll,true);
+    await b.advance(2000);
+    assert.equal(b.document.activeElement,b.document.body);
+    const ausserhalb={id};
+    b.document.activeElement=ausserhalb;
+    await b.advance(2000);
+    assert.equal(b.document.activeElement,ausserhalb);
+  }
+});
 test('Ändern und Zurücksetzen zeigen genau den Speicherbedarf; Verlassen warnt',()=>{
   const f=formular(),b=browser({forms:[f]});
   assert.ok(!f.classes.has('ungespeichert'));

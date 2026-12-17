@@ -295,7 +295,7 @@ fn budget(l: &Lagebild, s: &mut String, eigenstaendig: bool) {
             s.push_str("<p>Die Budgets von Dachs und Maus erscheinen, sobald das Papierjournal eingerichtet ist.");
             if !eigenstaendig {
                 s.push_str(
-                    " <a href=\"/aufgaben#journal\">Zur Aufgabe „Papierjournal einrichten“</a>",
+                    " <a id=\"papier-ki-budget-journal\" href=\"/aufgaben#journal\">Zur Aufgabe „Papierjournal einrichten“</a>",
                 );
             }
             s.push_str("</p>");
@@ -308,7 +308,7 @@ fn budget(l: &Lagebild, s: &mut String, eigenstaendig: bool) {
     }
     if !l.budget.is_empty() {
         s.push_str(
-            "<details id=\"papier-ki-budget-hilfe\"><summary>Wie werden Verbrauch und Rest berechnet?</summary>\
+            "<details id=\"papier-ki-budget-hilfe\"><summary id=\"papier-ki-budget-erklaerung\">Wie werden Verbrauch und Rest berechnet?</summary>\
              <p><b>Verbraucht</b> ist, was die Anbieter je Aufruf \
              gemeldet haben (daten/anbieter.txt). <b>Gebucht</b> sind bestätigte tatsächliche Kosten \
              plus ungeklärte Höchstkosten im Journal. Fehlende Abrechnungen bleiben voll gebucht.</p>\
@@ -318,7 +318,7 @@ fn budget(l: &Lagebild, s: &mut String, eigenstaendig: bool) {
         );
     }
     if !eigenstaendig {
-        s.push_str("<p id=\"grenzen\"><a href=\"/papier/einrichtung#grenzen\">Alle Grenzen und Budgets ansehen</a></p>");
+        s.push_str("<p id=\"grenzen\"><a id=\"papier-ki-budget-grenzen\" href=\"/papier/einrichtung#grenzen\">Alle Grenzen und Budgets ansehen</a></p>");
     }
     s.push_str("</section>");
 }
@@ -560,7 +560,9 @@ fn depot(l: &Lagebild, s: &mut String, eigenstaendig: bool) {
         s.push_str("</table></div>");
     }
     if !eigenstaendig {
-        s.push_str("<p><a href=\"/papier/depot\">Mehr zum Depot</a></p>");
+        s.push_str(
+            "<p><a id=\"papier-depot-details\" href=\"/papier/depot\">Mehr zum Depot</a></p>",
+        );
     }
     s.push_str("</section>");
 }

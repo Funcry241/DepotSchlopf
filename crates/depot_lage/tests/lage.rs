@@ -653,7 +653,7 @@ fn budgetwerte_bleiben_ohne_aufklappen_lesbar_und_export_behaelt_grenzen() -> Re
         let (_, budget) = some(inhalt.split_once("id=\"papier-ki-budget\""), "Budget")?;
         let (budget, _) = some(budget.split_once("</section>"), "Budgetende")?;
         let (karten, erklaerung) = some(
-            budget.split_once("<details id=\"papier-ki-budget-hilfe\"><summary>"),
+            budget.split_once("<details id=\"papier-ki-budget-hilfe\"><summary id=\"papier-ki-budget-erklaerung\">"),
             "geschlossene Budgethilfe",
         )?;
         let (hilfe, _) = some(erklaerung.split_once("</details>"), "Hilfeende")?;
