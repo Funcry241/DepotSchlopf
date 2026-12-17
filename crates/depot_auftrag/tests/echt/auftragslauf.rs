@@ -1,5 +1,6 @@
 //! Echte Auftragsstelle auf einem zufälligen Loopback-Port. Nur Testdaten.
 use super::*;
+mod generalprobe;
 use depot_auftrag::echtversand::{Ausgang, auftragslauf};
 use depot_journal::{
     KontoStatus,
