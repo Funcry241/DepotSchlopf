@@ -1230,3 +1230,55 @@ fn gateway_start_nur_vom_desktop_mit_token_und_frischem_anmeldebedarf() -> Resul
     );
     Ok(())
 }
+
+#[test]
+fn mehr_unterscheidet_papierabruf_pruefung_und_anmeldung() -> Result<(), String> {
+    use depot_journal::ibkr_abruf;
+    use depot_kern::{Cent, ibkr_papier::KONTO_DATEI};
+
+    let d = dienst(ordner()?, false);
+    let konto = "DU12345";
+    let zeit = donnerstag(11, 0)?;
+    let papier = |jetzt| -> Result<String, String> {
+        let html = get(&d, "/teil/klappe", jetzt);
+        let (_, beide) = some(html.split_once("Papiergeld · IB Gateway"), "Papiergeld")?;
+        let (feld, echt) = some(beide.split_once("Echtgeld · IB Gateway"), "Echtgeld")?;
+        assert!(echt.contains("Nicht eingerichtet"));
+        assert!(!echt.contains("API-Client getrennt"));
+        assert!(!echt.contains("Abruf erfolgreich"));
+        Ok(feld.to_owned())
+    };
+    assert!(papier(zeit)?.contains("Nicht eingerichtet"));
+    fs::write(d.wurzel.join("daten").join(KONTO_DATEI), konto).map_err(|e| e.to_string())?;
+    assert!(papier(zeit)?.contains("Noch kein bestätigter Kontakt"));
+    ibkr_abruf::vermerken(&d.wurzel, konto, Some((zeit, Cent::NULL))).map_err(|e| e.to_string())?;
+    assert!(papier(donnerstag(10, 59)?)?.contains("Noch kein bestätigter Kontakt"));
+    let frisch = papier(donnerstag(11, 15)?)?;
+    assert!(frisch.contains("Abruf erfolgreich") && frisch.contains("glas gut"));
+    assert!(frisch.contains("11:00") && frisch.contains("vor 15 min"));
+    assert!(frisch.contains("API-Client getrennt"));
+    let spaeter = some(
+        zeit.sekunden()
+            .checked_add(901)
+            .and_then(Zeitpunkt::aus_sekunden),
+        "901 s",
+    )?;
+    let alt = papier(spaeter)?;
+    assert!(alt.contains("Aktuell nicht geprüft") && alt.contains("Letzter erfolgreicher Abruf"));
+    assert!(!alt.contains("glas gut") && !alt.contains("anmelden"));
+    assert!(!alt.contains("Verbindung ungeklärt") && !alt.contains("/aufgaben#gateway"));
+
+    ibkr_abruf::port_verweigert(&d.wurzel, konto, spaeter).map_err(|e| e.to_string())?;
+    let fehler = papier(spaeter)?;
+    assert!(fehler.contains("Letzter Abruf fehlgeschlagen") && fehler.contains("11:00"));
+    assert!(!fehler.contains("anmelden") && !fehler.contains("glas gut"));
+    ibkr_abruf::gateway_geschlossen(&d.wurzel, konto, spaeter).map_err(|e| e.to_string())?;
+    let anmelden = papier(spaeter)?;
+    assert!(anmelden.contains("Papier-Gateway anmelden"));
+    assert!(anmelden.contains("href=\"/aufgaben#gateway\">Zur Aufgabe"));
+    let pruefen = papier(donnerstag(11, 31)?)?;
+    assert!(!pruefen.contains("anmelden"));
+    assert!(pruefen.contains("href=\"/aufgaben#gateway\">Papierverbindung prüfen"));
+    assert!(wartend(&d).is_empty());
+    Ok(())
+}
