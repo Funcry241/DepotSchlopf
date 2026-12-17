@@ -9,7 +9,7 @@ fn bereit(t: Zeitpunkt) -> Belege {
         gateway: Gateway {
             kontakt: Some(t),
             art: Kontoart::Cash,
-            lesen: true,
+            lesen: Some(true),
             halt: false,
         },
         plan: Zeitplan::An,
@@ -39,7 +39,7 @@ fn erstfreigabe_nur_nach_pruefung_des_aktuellen_stands() -> Result<(), String> {
         },
         Belege {
             gateway: Gateway {
-                lesen: false,
+                lesen: Some(false),
                 ..bereit(t).gateway
             },
             ..bereit(t)

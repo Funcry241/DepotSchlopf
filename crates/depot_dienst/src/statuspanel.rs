@@ -413,7 +413,12 @@ fn echt(s: &mut String, daten: &Path, d: &Dienst, jetzt: Zeitpunkt) {
             Ok(_) => Lampe::neu(BROKER, Licht::Halt, "Kontoart fehlt", KONTOART_FEHLT),
             Err(_) => Lampe::neu(BROKER, Licht::Halt, "Kontoart unlesbar", KONTOART_UNLESBAR),
         }
-        .link("/echt/einrichtung#echt-gateway", "Kontoprüfung öffnen"),
+        .link(match stand.konto {
+            crate::echtstand::Kontoschritt::Portal => "/aufgaben#echt-kontoart",
+            crate::echtstand::Kontoschritt::Anmelden{..} => "/aufgaben#echt-gateway",
+            crate::echtstand::Kontoschritt::Einschalten | crate::echtstand::Kontoschritt::Abgleichen => "/aufgaben#echt-abgleich",
+            crate::echtstand::Kontoschritt::Keine => "/echt/einrichtung#echt-gateway",
+        }, "Kontoprüfung öffnen"),
         Ok(None) => Lampe::neu(
             BROKER,
             Licht::Neutral,
