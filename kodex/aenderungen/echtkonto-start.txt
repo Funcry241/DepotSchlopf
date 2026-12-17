@@ -1,0 +1,13 @@
+klasse: Funktion
+zweck: Echtkonto nach Zustimmung aus den Aufgaben abgleichen und bei unbekannter Kontoart gezielt helfen
+pfade:
+crates/depot_dienst/src/aufgaben.rs
+crates/depot_dienst/src/bereichsweb.rs
+crates/depot_dienst/src/echtstand.rs
+crates/depot_dienst/src/echtstand/kontoschritt.rs
+crates/depot_dienst/src/echtstand/tests.rs
+crates/depot_dienst/src/front.rs
+crates/depot_dienst/src/statuspanel.rs
+crates/depot_dienst/tests/dienst/aufgaben.rs
+crates/depot_journal/src/bereich/gatewaybeleg.rs
+docs/ibkr-erstfreigabe.md

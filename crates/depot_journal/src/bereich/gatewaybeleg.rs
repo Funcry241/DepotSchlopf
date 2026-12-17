@@ -169,25 +169,44 @@ impl Bereich<Echt> {
 impl Bereich<Echt> {
     /// Nur ein lesender Abruf, getrennt von jeder Handelsfreigabe.
     pub fn leseautomatik(&self) -> Result<bool, BereichFehler> {
+        Ok(self.leseplan()?.unwrap_or(false))
+    }
+
+    /// Die Einrichtung unterscheidet einen fehlenden Plan von einem bewussten Stopp.
+    pub fn leseplan(&self) -> Result<Option<bool>, BereichFehler> {
         let Some(text) = lies(&self.daten.join("leseabgleich.txt"))? else {
-            return Ok(false);
+            return Ok(None);
         };
         if Self::laden(&self.basis)?.as_ref() != Some(self) {
             return Err(BereichFehler::Kontobeleg);
         }
         match text.strip_suffix('\n').and_then(|s| s.split_once(';')) {
-            Some((konto, "an")) if konto == self.konto() => Ok(true),
-            Some((konto, "aus")) if konto == self.konto() => Ok(false),
+            Some((konto, "an")) if konto == self.konto() => Ok(Some(true)),
+            Some((konto, "aus")) if konto == self.konto() => Ok(Some(false)),
             _ => Err(BereichFehler::Kontobeleg),
         }
     }
 
     pub fn setze_leseautomatik(&self, an: bool) -> Result<(), BereichFehler> {
+        self.speichere_leseplan(an, false)
+    }
+
+    /// Ein alter Einrichtungsdialog darf einen expliziten Stopp nie rückgängig machen.
+    pub fn erster_leseplan(&self) -> Result<(), BereichFehler> {
+        self.speichere_leseplan(true, true)
+    }
+
+    fn speichere_leseplan(&self, an: bool, nur_erstmals: bool) -> Result<(), BereichFehler> {
         let _sperre = einrichtung_sperren(&self.daten)?;
         if Self::laden(&self.basis)?.as_ref() != Some(self) {
             return Err(BereichFehler::Kontobeleg);
         }
-        if !an || self.leseautomatik() != Ok(true) {
+        // Unter derselben Sperre wie der Stopp, auch bei zwei Browserfenstern.
+        let vorher = self.leseplan();
+        if nur_erstmals && vorher != Ok(None) {
+            return Err(BereichFehler::Kontobeleg);
+        }
+        if !an || vorher != Ok(Some(true)) {
             crate::freigaben::abnahme::neuer_schalter(self)
                 .map_err(|_| BereichFehler::Kontobeleg)?;
         }

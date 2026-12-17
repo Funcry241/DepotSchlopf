@@ -208,7 +208,7 @@ fn echtkontakt(
     } else if !eingerichtet {
         ("aus", "Nicht eingerichtet")
     } else {
-        ("bernstein", "Verbindung ungeklärt")
+        ("bernstein", "Aktuell nicht geprüft")
     };
     let wann = kontaktzeit(zeit, jetzt).map_or_else(
         || "Kein bestätigter Kontakt".into(),
@@ -235,10 +235,10 @@ fn klappe(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
     let echt = konto.ok().flatten();
     let echtkontakt = echtkontakt(
         echt.as_ref().and_then(|b| {
-            b.letzte_gatewayidentitaet()
-                .ok()
-                .flatten()
-                .max(b.letzte_gatewaykontoart().ok().flatten().map(|x| x.zeit))
+            crate::echtstand::letzter_kontakt(
+                b.letzte_gatewayidentitaet().ok()?,
+                b.letzte_gatewaykontoart().ok()?.as_ref(),
+            )
         }),
         jetzt,
         echtaufgabe,
@@ -293,7 +293,9 @@ mod tests {
         };
         let feld = |s| echtkontakt(vor(s), jetzt, false, true);
         assert!(feld(900).contains("glas gut"));
-        assert!(feld(901).contains("glas bernstein") && feld(901).contains("Verbindung ungeklärt"));
+        assert!(
+            feld(901).contains("glas bernstein") && feld(901).contains("Aktuell nicht geprüft")
+        );
         assert!(feld(10800).contains("vor 3 h"));
         assert!(!feld(-1).contains("Kontakt bestätigt"));
         assert!(echtkontakt(vor(2), jetzt, true, true).contains("Echt-Gateway anmelden"));

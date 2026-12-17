@@ -85,9 +85,23 @@ fn haltbedienung(
             } else {
                 wiederanlauf(d, profil, jetzt)
             };
-            let grund = if grund.contains("Kontoart unbekannt") {
+            let grund = if grund.contains("Kontoart unbekannt")
+                || grund.contains("Margin-Konto erkannt")
+            {
+                let ziel = if crate::echtstand::lesen(d, jetzt).status.konto
+                    == crate::echtstand::Kontoschritt::Portal
+                {
+                    "/aufgaben#echt-kontoart"
+                } else {
+                    "/aufgaben#echtweg"
+                };
+                let frage = if grund.to_ascii_uppercase().ends_with("(STKCASH).") {
+                    "<p>Frage an den IBKR-Support zum Kopieren</p><blockquote>Die TWS-API meldet im Feld TradingType-S den Wert STKCASH. Steht dieser Wert ausschließlich für ein Cash-Konto ohne Margin? Wo ist die Zuordnung dokumentiert?</blockquote>"
+                } else {
+                    ""
+                };
                 format!(
-                    r#" · Echtgeld bleibt gesperrt. Die Kontoart ist nicht als Cash-Konto bestätigt. <a href="/aufgaben#echt-kontoart">Kontoart prüfen</a></p><details><summary>Technischer Befund</summary>{}</details><p>"#,
+                    r#" · Echtgeld bleibt gesperrt. Die Kontoart ist nicht als Cash-Konto bestätigt. <a href="{ziel}">Kontoart prüfen</a></p><details id="echt-kontoart-befund"><summary>Technischer Befund</summary>{}{frage}</details><p>"#,
                     maskiere(&grund)
                 )
             } else if grund == depot_journal::bereich::KONTOART_FEHLT {
@@ -194,7 +208,10 @@ pub(super) fn echt_pruefen(
     jetzt: depot_kern::Zeitpunkt,
     art: crate::werkbank::Art,
 ) -> Vec<u8> {
-    if formular.len() != 2 {
+    let aufgaben = art == crate::Art::IbkrEchtAbgleich
+        && formular.len() == 3
+        && http::feld(formular, "ziel") == Some("aufgaben");
+    if !aufgaben && formular.len() != 2 {
         return fehler(400, "Die Gateway-Abfrage erwartet keine weiteren Eingaben.");
     }
     match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
@@ -203,13 +220,16 @@ pub(super) fn echt_pruefen(
         Err(grund) => return fehler(409, &grund.to_string()),
     }
     match d.von_hand(art, jetzt) {
+        Ok(()) if aufgaben => http::umleitung("/aufgaben#echtweg"),
         Ok(()) => http::umleitung("/echt/einrichtung#echt-gateway"),
         Err(grund) => fehler(409, grund),
     }
 }
 
-fn leseplan(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
+fn leseplan(d: &Dienst, f: &[(String, String)], jetzt: depot_kern::Zeitpunkt) -> Vec<u8> {
+    let aufgaben = f.len() == 3 && http::feld(f, "ziel") == Some("aufgaben");
     let an = match (f.len(), http::feld(f, "modus")) {
+        (3, Some("an")) if aufgaben => true,
         (2, Some("an")) => true,
         (2, Some("aus")) => false,
         _ => return fehler(400, "Unbekannte Einstellung für den Abgleich."),
@@ -217,11 +237,49 @@ fn leseplan(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
     let Ok(Some(b)) = Bereich::<Echt>::laden(&d.wurzel.join("daten")) else {
         return fehler(409, "Kein bestätigtes Echtkonto.");
     };
-    if b.setze_leseautomatik(an).is_err() {
+    // Die Startkarte darf nur eine erstmalige Einrichtung anstoßen.
+    // Ein veraltetes Formular darf weder die Prüfung wiederholen noch
+    // einen bereits eingerichteten, gestoppten Betrieb neu einschalten.
+    if aufgaben && (!start_moeglich(d, &b, jetzt) || b.erster_leseplan().is_err()) {
+        return fehler(
+            409,
+            "Die Startprüfung ist nicht mehr verfügbar. Öffne deine Aufgaben erneut.",
+        );
+    }
+    if !aufgaben && b.setze_leseautomatik(an).is_err() {
         return fehler(409, "Einstellung nicht gespeichert.");
     }
     d.sperre().echt_lesefenster = None;
-    http::umleitung("/echt/einrichtung#echt-gateway")
+    if aufgaben {
+        http::umleitung("/aufgaben#echtweg")
+    } else {
+        http::umleitung("/echt/einrichtung#echt-gateway")
+    }
+}
+
+fn start_moeglich(d: &Dienst, b: &Bereich<Echt>, jetzt: depot_kern::Zeitpunkt) -> bool {
+    let daten = d.wurzel.join("daten");
+    let bereit = {
+        let z = d.sperre();
+        z.zeitplan.an
+            && z.automatik_fehler().is_none()
+            && z.verlauf_vermerkfehler.is_none()
+            && !z.neustart
+            && z.auftrag_stand(crate::Art::Update).is_none()
+            && z.auftrag_stand(crate::Art::IbkrEchtAbgleich).is_none()
+            && z.auftrag_stand(crate::Art::IbkrEchtKontoart).is_none()
+    };
+    bereit
+        && !d.update_offen()
+        && matches!(
+            depot_journal::Journal::eingerichtet(&b.daten().join("journal.txt")),
+            Ok(false)
+        )
+        && bereichshalt::pruefe_gemeinsam(&daten).is_ok()
+        && bereichshalt::ist_bereichshalt(&daten, b.daten()) == Ok(false)
+        && b.letzte_gatewaykontoart().is_ok_and(|a| {
+            a.is_none_or(|a| a.zeit <= jetzt && (a.rohwert.is_none() || a.ist_cash()))
+        })
 }
 
 fn auftragsstand(d: &Dienst, jetzt: depot_kern::Zeitpunkt) -> String {
@@ -330,7 +388,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                 Err((status, grund)) => return fehler(status, grund),
             };
             let ergebnis = match a.pfad.as_str() {
-                "/echt/leseabgleich" => return leseplan(d, &f),
+                "/echt/leseabgleich" => return leseplan(d, &f, jetzt),
                 EINRICHTUNG => {
                     let konto = http::feld(&f, "konto").unwrap_or_default();
                     return match Bereich::<Echt>::einrichten(&daten, konto) {

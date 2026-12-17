@@ -286,6 +286,58 @@ fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt, konto: &str) -> Option<boo
     .ok()
 }
 
+fn kontoaufgabe(d: &Dienst, schritt: crate::echtstand::Kontoschritt) -> Option<Aufgabe> {
+    use crate::echtstand::Kontoschritt;
+    let (anker, titel, hinweis, automatisch) = match schritt {
+        Kontoschritt::Keine => return None,
+        Kontoschritt::Portal => {
+            return Some(Aufgabe::neu("echt-kontoart", "Im IBKR Client Portal die Kontoart prüfen", "Echtgeld",
+                "Profilmenü → Einstellungen → Kontokonfiguration → Kontoart. Lies die Angabe ab, ohne sie zu ändern.",
+                r#"<p>Bei Margin bleibt der Handel gesperrt. Steht dort Cash, bitte den IBKR-Support um Klärung. Ein erneuter Abruf derselben Kennung hilft nicht.</p><a href="/echt/einrichtung#echt-kontoart-befund">Technischen Befund für die Rückfrage ansehen</a>"#.into()));
+        }
+        Kontoschritt::Anmelden { automatisch } => (
+            "echt-gateway",
+            "Echt-Gateway anmelden",
+            depot_journal::bereich::KONTOART_FEHLT,
+            automatisch,
+        ),
+        Kontoschritt::Einschalten => (
+            "echt-abgleich",
+            "Automatischen Echtabgleich einschalten",
+            "Das Cash-Konto wurde erkannt. Der erste Abgleich steht noch aus.",
+            true,
+        ),
+        Kontoschritt::Abgleichen => (
+            "echt-abgleich",
+            "Ersten Echtabgleich prüfen",
+            "Prüfe die Anmeldung am Echt-Gateway (Port 4001). Für den Start müssen mindestens 1.000 € vollständig abgerechnet und verfügbar sein. Bestände, Aufträge und Ausführungen müssen leer sein.",
+            false,
+        ),
+    };
+    let (ziel, name, wert, text, folge) = if automatisch {
+        (
+            "/echt/leseabgleich",
+            "modus",
+            "an",
+            "Echtkonto prüfen und automatisch abgleichen",
+            "Der Abgleich startet, sobald der Dienst frei ist. Danach läuft er bei jedem Start und an Xetra-Handelstagen ab 09:20 Uhr und nach Schluss.",
+        )
+    } else {
+        (
+            "/ausfuehren",
+            "art",
+            "ibkr_echt_abgleich",
+            "Echtkonto einmal abgleichen",
+            "Dieser Abruf lässt die Zeitpläne unverändert.",
+        )
+    };
+    let aktion = format!(
+        r#"<p>DepotSchlopf prüft Kontoart, Guthaben und Bestände. <strong>Keine Handelsfreigabe.</strong></p><details><summary>Umfang und Zeitpunkt</summary><p>{folge} DepotSchlopf prüft auch Aufträge und Ausführungen. Der erste erfolgreiche Abgleich richtet das Echtjournal für 1.000 € ein.</p></details><form method="post" action="{ziel}"><input type="hidden" name="t" value="{}"><input type="hidden" name="ziel" value="aufgaben"><input type="hidden" name="{name}" value="{wert}"><button type="submit">{text}</button></form>"#,
+        maskiere(&d.token),
+    );
+    Some(Aufgabe::neu(anker, titel, "Echtgeld", hinweis, aktion))
+}
+
 fn erstaufgabe(freigabe: crate::echtstand::Freigabe) -> Aufgabe {
     use crate::echtstand::Freigabe;
     let (titel, text, stand) = match freigabe {
@@ -315,7 +367,7 @@ fn erstaufgabe(freigabe: crate::echtstand::Freigabe) -> Aufgabe {
 
 fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>, status: crate::echtstand::Anzeige) -> bool {
     use crate::echtstand::Freigabe;
-    use depot_journal::bereich::{Bereich, Echt, KONTOART_FEHLT};
+    use depot_journal::bereich::{Bereich, Echt};
     let mut vollstaendig = true;
     match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
         Ok(None) => aufgaben.push(
@@ -328,7 +380,7 @@ fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>, status: crate::echtstand::Anzei
             )
             .als(StandDerAufgabe::Jederzeit),
         ),
-        Ok(Some(bereich)) => {
+        Ok(Some(_)) => {
             vollstaendig &= !status.fehler;
             aufgaben.push(erstaufgabe(status.freigabe));
             if status.ungeklaert() {
@@ -336,30 +388,7 @@ fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>, status: crate::echtstand::Anzei
                     "Versand ungeklärt. Keine Order erneut aufgeben. Vergleiche die gespeicherte Referenz mit dem Auftrag bei IBKR.",
                     r#"<a class="aktion" href="/aufgaben/erstfreigabe">Auftragsreferenz ansehen</a>"#.into()));
             }
-            let art = bereich.letzte_gatewaykontoart();
-            vollstaendig &= art.is_ok();
-            if art.as_ref().is_ok_and(|b| {
-                b.as_ref()
-                    .is_some_and(|x| x.rohwert.is_some() && !x.ist_cash())
-            }) {
-                aufgaben.push(Aufgabe::neu("echt-kontoart","Im IBKR Client Portal die Kontoart prüfen","Echtgeld",
-                    "Echtgeld bleibt gesperrt. DepotSchlopf konnte das Cash-Konto nicht bestätigen. Prüfe im IBKR Client Portal die Kontoart. Ist dort ein Cash-Konto hinterlegt, lies die Kontoart erneut ein.",
-                    crate::seiten::auftrag_knopf(&d.token,&d.sperre(),crate::Art::IbkrEchtKontoart,"Kontoart erneut prüfen",false)));
-            } else if art.is_ok_and(|b| b.is_none_or(|x| x.rohwert.is_none())) {
-                aufgaben.push(Aufgabe::neu(
-                    "echt-gateway",
-                    "Echt-Gateway anmelden",
-                    "Echtgeld",
-                    KONTOART_FEHLT,
-                    crate::seiten::auftrag_knopf(
-                        &d.token,
-                        &d.sperre(),
-                        crate::Art::IbkrEchtKontoart,
-                        "Kontoart prüfen",
-                        false,
-                    ),
-                ));
-            }
+            aufgaben.extend(kontoaufgabe(d, status.konto));
             let budget = crate::hello::budgetstatus(d);
             vollstaendig &= budget.is_some();
             if let Some((schluessel, beleg)) = budget {
@@ -677,7 +706,7 @@ fn tafel(liste: &[Aufgabe], vollstaendig: bool) -> String {
             "gateway" if a.titel == "IB Gateway anmelden" => {
                 "Im Papier-Gateway anmelden. Der Abgleich wartet.".into()
             }
-            "echt-gateway" => "Im Echt-Gateway anmelden und die Kontoart prüfen.".into(),
+            "echt-gateway" => "Im Echt-Gateway anmelden und das Konto abgleichen.".into(),
             _ => maskiere(&a.titel),
         };
         let nr = i.saturating_add(1);
