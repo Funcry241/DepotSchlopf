@@ -2115,6 +2115,43 @@ test('Leere oder mehrdeutige Front entwertet die Bestätigung und wiederholt bei
     assert.equal(abrufe,2);
   }
 });
+for(const fall of ['beleg-spaet','front-spaet','post-spaet']){
+  test('NOT-HALT berücksichtigt die Startreihenfolge der Abrufe: '+fall,async()=>{
+    const postSpaet=fall==='post-spaet';
+    for(const stand of (postSpaet?['abbruch','neustart','wechsel']:['frei','offen','fehler'])){
+      let posten,lesen,front,takt=0;
+      const ausgabe={textContent:''},knopf={};
+      const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+      const b=browser({takt:true,parts:1,urls:['/teil/front'],haltausgabe:ausgabe,response:u=>{
+        if(u==='/not-halt')return postSpaet?new Promise(r=>{posten=r;}):{type:'opaqueredirect'};
+        if(u==='/teil/not-halt')return new Promise(r=>{lesen=r;});
+        if(u==='/teil/takt'){
+          takt++;
+          if(takt===2&&stand==='abbruch')throw Error('offline');
+          const start=takt===2&&stand==='wechsel'?'neu':'alt';
+          return reply(health(start,takt!==2||stand!=='neustart')+'<i data-version="1-1-'+takt+'"></i>');
+        }
+        if(takt===2)return new Promise(r=>{front=r;});
+        return reply(health()+'<i data-nothalt="frei"></i>');
+      }});
+      const weiter=()=>new Promise(r=>setImmediate(r));
+      await b.advance(0);
+      b.docEvents.submit(ereignis(form,knopf));
+      await weiter();
+      await b.advance(2000);
+      const antwort=()=>front(stand==='fehler'?{ok:false,status:503}:reply(health()+'<i data-nothalt="'+stand+'"></i>'));
+      if(postSpaet){posten({type:'opaqueredirect'});await weiter();}
+      else if(fall==='beleg-spaet'){antwort();await weiter();}
+      if(!postSpaet)assert.equal(typeof lesen,'function');
+      if(lesen){lesen(reply(health()+'<i data-nothalt="gesetzt"></i>'));await weiter();}
+      if(fall==='front-spaet'){antwort();await weiter();}
+      assert.doesNotMatch(ausgabe.textContent,/^Halt bestätigt/,stand);
+      assert.equal(knopf.disabled,false);
+      assert.equal(b.requests.filter(r=>r.url==='/not-halt').length,1);
+      if(stand==='fehler')assert.equal(b.document.body['data-ungeklaert'],true);
+    }
+  });
+}
 test('Eine schon laufende Frontanfrage lässt eine jüngere Haltbestätigung stehen',async()=>{
   for(const spaet of ['frei','offen','fehler']){
     let abschliessen;
