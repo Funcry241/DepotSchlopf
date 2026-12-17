@@ -1165,7 +1165,8 @@ fn zeitstrahl_name(art: Art) -> &'static str {
 }
 
 pub(super) fn zeitstrahl(z: &Zustand, jetzt: Zeitpunkt, live: &LiveAngaben<'_>) -> String {
-    let mut s = String::from("<section id=\"zeitstrahl\"><h2>Zeitstrahl</h2>");
+    const KOPF: &str = r#"<section id="zeitstrahl"><h2>Zeitstrahl</h2>"#;
+    let mut s = String::from(KOPF);
     if z.automatik_status() == "angehalten" {
         let klasse = automatik_halt_klasse(z);
         let _ = write!(s, "<p{klasse}>{}</p>", maskiere(&naechster_text(z, None)));
@@ -1191,6 +1192,9 @@ pub(super) fn zeitstrahl(z: &Zustand, jetzt: Zeitpunkt, live: &LiveAngaben<'_>) 
             s,
             "<details id=\"weitere-ki-auftraege\"><summary>Weitere KI-Aufträge und Ergebnisse</summary><ol class=\"zeitstrahl\">{weitere}</ol></details>",
         );
+    }
+    if s == KOPF {
+        s.push_str(r#"<p class="leise">Keine Einträge.</p>"#);
     }
     s.push_str("</section>");
     s
@@ -1328,6 +1332,17 @@ fn zeitstrahl_vermerke(
     })
 }
 
+// Uhrbild und lesbare Zeit stammen immer aus demselben Eintrag.
+fn laufzeit(s: &mut String, uhr: Uhrzeit, seit: bool) {
+    let (h, m) = uhr;
+    let praefix = if seit { "seit " } else { "" };
+    let _ = write!(
+        s,
+        r#"<i class="laufuhr" aria-hidden="true" style="--stunde:{h};--minute:{m}"></i>{praefix}<b>{} Uhr</b> "#,
+        uhrzeit_text(uhr)
+    );
+}
+
 fn zeitstrahl_heute(
     s: &mut String,
     z: &Zustand,
@@ -1356,19 +1371,14 @@ fn zeitstrahl_heute(
     zeilen.sort_by_key(|zeile| (zeile.uhr.is_none(), zeile.uhr));
     let _ = write!(
         s,
-        "<h3>Heute · {} {}</h3><ol class=\"zeitstrahl\">",
+        "<div class=\"zeitfolge\"><h3>Heute · {} {}</h3><ol class=\"zeitstrahl\">",
         wochentag_text(tag),
         datum_text(tag)
     );
     for zeile in zeilen {
         s.push_str("<li>");
         if let Some(uhr) = zeile.uhr {
-            let seit = if zeile.status.1 == "läuft" {
-                "seit "
-            } else {
-                ""
-            };
-            let _ = write!(s, "{seit}<b>{} Uhr</b> ", uhrzeit_text(uhr));
+            laufzeit(s, uhr, zeile.status.1 == "läuft");
         }
         let (klasse, status) = zeile.status;
         let _ = write!(
@@ -1387,7 +1397,7 @@ fn zeitstrahl_heute(
         }
         s.push_str("</li>");
     }
-    s.push_str("</ol>");
+    s.push_str("</ol></div>");
 }
 
 fn zeitstrahl_naechste(
@@ -1399,14 +1409,11 @@ fn zeitstrahl_naechste(
     if naechste.is_empty() {
         return;
     }
-    s.push_str("<h3>Als Nächstes</h3><ol class=\"zeitstrahl\">");
+    s.push_str("<div class=\"zeitfolge\"><h3>Als Nächstes</h3><ol class=\"zeitstrahl\">");
     for (art, tag, uhr) in naechste {
-        let _ = write!(
-            s,
-            "<li><b>{} Uhr</b> {}",
-            uhrzeit_text(*uhr),
-            zeitstrahl_name(*art)
-        );
+        s.push_str("<li>");
+        laufzeit(s, *uhr, false);
+        s.push_str(zeitstrahl_name(*art));
         if *tag != heute {
             let _ = write!(s, " · {} {}", wochentag_text(*tag), datum_text(*tag));
         }
@@ -1417,7 +1424,7 @@ fn zeitstrahl_naechste(
         };
         let _ = write!(s, " · <span class=\"leise\">{status}</span></li>");
     }
-    s.push_str("</ol>");
+    s.push_str("</ol></div>");
 }
 
 fn zeitstrahl_planung(

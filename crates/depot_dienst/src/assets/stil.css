@@ -96,46 +96,6 @@ html[data-betriebsprofil=echtgeld] .profilwahl > [aria-current=true] {
 .ki-antwort{margin-block:4px;margin-inline-start:clamp(6px,2.5vw,24px);padding-inline-start:clamp(6px,1.5vw,12px);border-inline-start:2px solid var(--linie)}
 .ki-antwort p{white-space:pre-wrap}
 .ki-details{margin-block-start:6px;color:var(--leise)}
-#ki-ausblick,
-#zeitstrahl {
-  margin-block: 8px;
-  padding-block: 9px;
-}
-#zeitstrahl > h2 {
-  margin-block-end: 4px;
-}
-#zeitstrahl > h3 {
-  margin-block: 10px 3px;
-}
-#zeitstrahl > h2 + h3,
-#zeitstrahl > p + h3 {
-  margin-block-start: 6px;
-}
-#zeitstrahl > p {
-  margin-block: 5px;
-}
-#zeitstrahl > details {
-  margin-block-start: 8px;
-}
-#zeitstrahl details > .zeitstrahl {
-  margin-block-start: 4px;
-}
-.zeitstrahl {
-  list-style: none;
-  margin: 0;
-  padding-inline-start: 14px;
-  border-inline-start: 2px solid var(--linie);
-}
-.zeitstrahl li {
-  padding-block: 2px;
-}
-.zeitstrahl li span {
-  margin-inline-start: 8px;
-}
-#zeitstrahl .optional {
-  border-bottom: 1px dashed var(--linie);
-}
-
 .blindpruefung-kopf,
 .blindpruefung-fall {
   margin-block: 8px;
@@ -966,24 +926,60 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 .nachlesen>details{min-width:0;background:#201f20;border:1px solid #625f59;border-radius:4px;padding:0 12px}
 .nachlesen summary{padding:10px 2px;color:#f5e8ce;cursor:pointer}
 .nachlesen>details>summary{font-weight:700;letter-spacing:.06em;text-transform:uppercase}
-.streifen{
- background:
-   radial-gradient(circle,#22241f 2px,transparent 2.5px) left center/14px 12px repeat-y,
-   radial-gradient(circle,#22241f 2px,transparent 2.5px) right center/14px 12px repeat-y,
-   linear-gradient(#52845821 1px,transparent 1px) 0 0/100% 12px,
-   linear-gradient(90deg,#5284581c 1px,transparent 1px) 0 0/12px 100%,#f6f1e4;
- color:#3b2a5a;padding:15px 22px 16px;font:.84rem/1.6 ui-monospace,Consolas,monospace;text-align:left;
- overflow-wrap:anywhere;box-shadow:inset 0 7px 8px -6px #000b
+/* Der Schacht gehört zum Gehäuse. Nur die Journalzeilen laufen darunter durch. */
+#chronik[open]{background:var(--lack),#252925;padding-bottom:14px;box-shadow:inset 0 0 0 2px #151715}
+#chronik[open]>div{
+ border-inline:1px solid #0d0e0d;padding:0 6px 6px;container-type:inline-size;
+ background:#161815;box-shadow:inset 0 3px 6px #000b,0 1px #ffffff38
 }
-.streifen a{color:#3b2a5a}
-.streifen .bitte{display:block;color:#542c02;background:#ffe4ad;border-left:4px solid #aa5a04;padding:6px;margin-block:6px}
+#chronik .streifen::before{
+ content:"";display:block;margin:0 calc(-1 * var(--rand)) 14px;height:15px;
+ background:var(--kopf) left 4px center/11px 11px no-repeat,var(--kopf) right 4px center/11px 11px no-repeat,
+  linear-gradient(90deg,transparent 19px,#141614 19px calc(100% - 19px),transparent calc(100% - 19px)) center/100% 2px no-repeat,
+  linear-gradient(#76786e,#444943 50%,#343933 53%,#222521);
+ border-block:1px solid #101110;border-radius:2px;box-shadow:0 3px 5px #0008
+}
+.streifen{
+ --rand:26px;--papier:#f6f1e4;--loch:radial-gradient(circle,#191b18 2px,#b6ad98 2.5px,#fff9ec 3px,transparent 3.5px);
+ --steg:linear-gradient(90deg,transparent 15px,#99784b80 15px 16px,transparent 16px calc(100% - 16px),#99784b80 calc(100% - 16px) calc(100% - 15px),transparent calc(100% - 15px));
+ background:var(--loch) left top/16px 14px repeat-y,var(--loch) right top/16px 14px repeat-y,
+  var(--steg),linear-gradient(#5284581c 1px,transparent 1px) 0 0/100% 14px,
+  linear-gradient(90deg,#52845818 1px,transparent 1px) 0 0/14px 100%,var(--papier);
+ color:#3b2a5a;padding:0 var(--rand) 15px;font:.86rem/1.55 ui-monospace,Consolas,monospace;text-align:left;
+ overflow-wrap:anywhere;box-shadow:inset 0 -7px 8px -7px #684d2580
+}
+.streifen>b{
+ display:flex;align-items:center;gap:12px;letter-spacing:.065em;text-transform:uppercase;
+ margin-bottom:10px;padding-block:4px 7px;border-bottom:3px double
+}
+.streifen>b::after{
+ content:"";flex:1;height:9px;
+ background:repeating-linear-gradient(90deg,currentColor 0 1px,transparent 1px 5px);opacity:.5
+}
+.streifen .bitte{
+ display:block;color:#542c02;background:#ffe5af;border-inline-start:4px solid #9a5010;
+ padding:6px 9px;margin-block:6px;box-shadow:inset 0 0 0 1px #9a501050
+}
 .streifen ol{max-height:23rem;overflow:auto;list-style:none;padding:0;scrollbar-color:#74604b #ede2ca}
-.streifen li{display:grid;grid-template-columns:minmax(5ch,auto) 1fr;gap:10px;border-top:1px dashed #c3b9a2;padding-block:5px}
-.streifen li.gelesen{color:#665c50}
+.streifen li{display:grid;grid-template-columns:min(6ch,36%) minmax(0,1fr);gap:10px;border-block-end:1px dashed #9f997f;padding-block:6px}
+.streifen li span:first-child{font-weight:bold;font-variant-numeric:tabular-nums}
+.streifen li.gelesen{color:#5d5347}
 .streifen li.abgerissen{border-top:4px dotted #847866;margin-top:8px}
-.streifen button{background:#fffcf3;color:#3b2a5a;border-color:#726957;font-size:inherit}
-.streifen output{display:block;margin-top:8px}
-.streifen button:focus-visible,.streifen a:focus-visible{outline:3px solid #54483b}
+.streifen button{
+ margin:4px 8px 4px 0;background:#fffcf3;color:#3b2a5a;border:2px solid #45365a;border-radius:2px;
+ font-size:inherit;box-shadow:0 2px #665975,inset 0 0 0 2px #fffcf3,inset 0 0 0 3px #45365a55
+}
+.streifen button:active{transform:translateY(2px);box-shadow:none}
+.streifen output{display:block;margin-top:8px;font-weight:600}
+.streifen :is(button,a,ol):focus-visible{outline:3px solid #362657;outline-offset:2px}
+@container(max-width:20rem){
+ .streifen{--rand:19px}
+ .streifen>b{letter-spacing:normal}
+ .streifen .bitte{padding-inline:3px}
+ .streifen li{grid-template-columns:minmax(0,1fr);gap:0}
+ .streifen button{margin-right:0;padding:8px}
+ .streifen>b::after{display:none}
+}
 [data-ungeklaert] .nachlesen{visibility:hidden}
 #auswertung[open]{grid-column:1/-1}
 .entscheidung{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,32rem),1fr));gap:20px;text-align:left;overflow-wrap:anywhere;line-height:1.55;padding-block:12px}
@@ -1068,13 +1064,105 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 .uebersicht #offene-aufgaben h3 {margin-bottom:8px}
 .uebersicht .aufgabenschritt {padding:8px 0}
 .uebersicht .aufgabenschritt p {font-size:.92rem;margin-top:3px}
-.uebersicht #ki-ausblick dl>div {display:flex;flex-wrap:wrap;gap:4px 12px;padding:8px 0;border-top:1px solid var(--linie)}
-.uebersicht #ki-ausblick dl {margin-top:8px}
-.uebersicht #ki-ausblick dt {flex:0 1 7rem;font-weight:bold}
-.uebersicht #ki-ausblick dd {flex:1 1 14rem}
-.uebersicht #zeitstrahl>ol {display:flex;gap:6px 24px;flex-wrap:wrap;border:0;padding:0}
-.uebersicht #zeitstrahl>ol li {border-left:2px solid #80807a;padding-left:9px}
-.uebersicht #zeitstrahl>h3 {font-size:.95rem;color:var(--leise)}
+/* Zeitstrahl und KI-Ausblick sind auf der Übersicht und im Papierbetrieb gleich aufgebaut. */
+#zeitstrahl,#ki-ausblick{
+ --vertieft:inset 0 2px 4px #000a,0 1px #ffffff24;
+ margin-block:8px;padding:14px 24px;
+ border:2px solid #141614;border-radius:3px;
+ background:var(--schrauben),var(--lack),var(--platte);
+ box-shadow:inset 0 0 0 1px #ffffff14
+}
+#zeitstrahl{
+ display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,31rem),1fr));
+ gap:12px 16px;align-items:start
+}
+#zeitstrahl>:is(h2,p,.zeitfolge:only-of-type,details:only-of-type){grid-column:1/-1;margin:0}
+#zeitstrahl:has(>details[open])>details{grid-column:1/-1}
+#zeitstrahl:has(>h2+p:last-child){display:flex;flex-wrap:wrap;align-items:center}
+#zeitstrahl .zeitfolge{
+ container-type:inline-size;min-width:0;align-self:stretch;border:2px solid #121412;border-radius:3px;
+ background:var(--lack),#1d211f;box-shadow:var(--vertieft)
+}
+#zeitstrahl .zeitfolge h3{
+ display:flex;gap:14px;align-items:center;margin:0;padding:8px 14px;
+ font-size:.84rem;line-height:1.45;letter-spacing:.105em;text-transform:uppercase;
+ color:#f0e5cd;text-shadow:0 -1px #000;background:var(--lack),#343b37;
+ border-bottom:2px solid #121412;box-shadow:inset 0 0 0 1px #ffffff14
+}
+#zeitstrahl .zeitfolge h3::after{
+ content:"";flex:1;height:7px;border-block:1px solid #171b18;
+ background:repeating-linear-gradient(90deg,transparent 0 5px,#14171499 5px 6px,#ffffff17 6px 7px);
+ box-shadow:inset 0 1px #ffffff21,0 1px #ffffff21
+}
+.zeitstrahl{list-style:none;padding:0;margin:0}
+.zeitstrahl li{padding:9px 14px}
+.zeitfolge:only-of-type ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr))}
+.zeitfolge:only-of-type li{border:1px solid #ffffff14}
+.zeitstrahl li+li{border-top:1px solid #ffffff24}
+.zeitfolge li:has(>.laufuhr){position:relative;padding-left:66px;min-height:54px;align-content:center}
+.laufuhr{
+ position:absolute;left:15px;top:50%;transform:translateY(-50%);
+ width:36px;height:36px;border-radius:50%;border:2px solid #101110;
+ background:radial-gradient(circle,#e9e1c9 52%,transparent 54%),
+   repeating-conic-gradient(from -3deg,#272822 0 6deg,#e9e1c9 6deg 30deg);
+ box-shadow:inset 0 0 0 1px #9c9788,0 0 0 1px #686b62,0 0 0 3px #101210,0 1px 0 3px #686b62
+}
+.laufuhr::before,.laufuhr::after{
+ content:"";position:absolute;bottom:50%;left:50%;transform-origin:50% 100%;background:#151613
+}
+.laufuhr::before{height:30%;width:3px;transform:translateX(-50%) rotate(calc(var(--stunde) * 30deg + var(--minute) * .5deg))}
+.laufuhr::after{height:43%;width:2px;transform:translateX(-50%) rotate(calc(var(--minute) * 6deg))}
+@media(forced-colors:active){
+ .laufuhr{forced-color-adjust:none}
+ .streifen :is(button,a,ol):focus-visible{outline-color:Highlight}
+}
+.zeitfolge li>b{
+ display:inline-block;max-width:100%;margin-right:10px;padding:3px 9px;
+ color:#fff1cd;letter-spacing:.025em;font:600 .94rem/1.35 ui-monospace,Consolas,monospace;
+ background:linear-gradient(#0b0c0b,#242624 47%,#080908 49%,#1d1e1c 53%,#121311);
+ border:1px solid #080908;box-shadow:inset 0 1px 3px #000b,0 1px #646762;border-radius:3px
+}
+.zeitfolge li>span{font-weight:600}
+.zeitfolge li>a{margin-left:6px}
+@container(max-width:26rem){
+ .zeitfolge li:has(>.laufuhr){padding-left:56px;padding-right:8px}
+ .laufuhr{left:10px;top:24px;width:32px;height:32px}
+ .zeitfolge li>b{margin-right:4px}
+}
+@container(max-width:17rem){
+ .zeitfolge li:has(>.laufuhr){padding-left:10px}
+ .laufuhr{display:none}
+}
+
+#zeitstrahl>details{margin:0;padding:0 12px;border:1px solid #151714;background:#14161577;box-shadow:0 1px #ffffff20}
+#zeitstrahl>details>summary{color:#ffd082;font-weight:600}
+#zeitstrahl .optional{border-bottom:1px dashed var(--linie)}
+#ki-ausblick :is(dl,table){width:100%;margin:12px 0 0}
+#ki-ausblick table{border-collapse:separate;border-spacing:0 5px}
+#ki-ausblick dl>div{display:grid;grid-template-columns:10.5rem 1fr;margin-top:6px}
+#ki-ausblick :is(dt,th){
+ padding:9px 16px;min-width:0;width:10.5rem;align-content:center;vertical-align:middle;
+ text-align:center;text-transform:uppercase;letter-spacing:.06em;font-weight:700;font-size:.81rem;
+ background:var(--emaille);color:#1d1f1e;border:1px solid #171916;
+ box-shadow:inset 0 0 0 2px #eee6d4,inset 0 0 0 3px #8a8370,0 1px 2px #0009
+}
+#ki-ausblick :is(dd,td){
+ min-width:0;vertical-align:middle;align-content:center;padding:9px 14px;margin:0;
+ background:var(--lack),#1d211f;box-shadow:var(--vertieft);border:1px solid #121412
+}
+#ki-ausblick td small{display:block;font-size:.85rem;margin-top:4px}
+#ki-ausblick{container-type:inline-size}
+@container(max-width:28rem){
+ #ki-ausblick dl>div{grid-template-columns:minmax(0,1fr)}
+ #ki-ausblick :is(table,tbody,tr,th,td){display:block;width:auto;white-space:normal}
+ #ki-ausblick tr+tr{margin-top:8px}
+ #ki-ausblick dt{width:auto}
+ #ki-ausblick :is(th,dt){text-transform:none;letter-spacing:.025em}
+}
+@media(max-width:550px){
+ #zeitstrahl>h2,#ki-ausblick h2{letter-spacing:.015em;text-wrap:balance}
+}
+
 [data-ungeklaert] #hauptseite>* {display:none}
 [data-ungeklaert] #hauptseite::after {display:block;margin:16px 0;color:var(--offen);content:"OFFEN · Die Übersicht wartet auf aktuelle Daten."}
 @media(max-width:1100px){
