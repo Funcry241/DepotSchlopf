@@ -938,27 +938,29 @@ main .ki-lauf{container-type:inline-size}
  .zaehlwerk{grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));padding:10px;gap:8px}
  .zaehlwerk label{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;align-content:start}
 }
-/* Der Platz am Seitenende deckt den kompletten schwebenden Taster ab.
-   Auf niedrigen Bildschirmen scrollt nur der Meldungstext. */
-body:has(#not-halt.abgesetzt){--haltplatz:144px}
-body:has(#not-halt.abgesetzt output:not(:empty)){--haltplatz:clamp(174px,100vh - 3.5em,144px + 6em)}
-body:has(.frontwerte>[data-nothalt=gesetzt]):has(#not-halt.abgesetzt){
+/* Auch auf kurzen Seiten kann das klebende Banner den noch teilweise
+   sichtbaren Taster verdecken. Solange es da ist, steht der Taster unten. */
+body:has(#not-halt.abgesetzt,>.banner:not([hidden])){--haltplatz:144px}
+body:has(#not-halt.abgesetzt,>.banner:not([hidden])):has(#not-halt output:not(:empty)){
+ --haltplatz:clamp(174px,100vh - 3.5em,144px + 6em)
+}
+body:has(#not-halt.abgesetzt,>.banner:not([hidden])):has(.frontwerte>[data-nothalt=gesetzt]){
  --haltplatz:clamp(174px,100vh - 3.5em,144px + 3em)
 }
-body:has(.frontwerte>[data-nothalt=gesetzt]):has(#not-halt.abgesetzt output:not(:empty)){
+body:has(#not-halt.abgesetzt,>.banner:not([hidden])):has(.frontwerte>[data-nothalt=gesetzt]):has(#not-halt output:not(:empty)){
  --haltplatz:clamp(174px,100vh - 3.5em,144px + 9em)
 }
-body:has(#not-halt.abgesetzt) main{padding-bottom:var(--haltplatz)}
-#not-halt.abgesetzt{min-height:110px}
-#not-halt.abgesetzt form{
+body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--haltplatz)}
+:is(#not-halt.abgesetzt,.banner:not([hidden])~main #not-halt){min-height:110px}
+:is(#not-halt.abgesetzt,.banner:not([hidden])~main #not-halt) form{
  position:fixed;right:10px;bottom:10px;padding:8px;border:1px solid #555;border-radius:5px;
  background:#232426;box-shadow:0 2px 6px #0009;z-index:10;
  max-width:min(100% - 20px,max(190px,12rem));max-height:calc(var(--haltplatz,144px) - 12px);
  grid-template-rows:auto minmax(0,1fr)
 }
-#not-halt.abgesetzt small{display:none}
-#not-halt.abgesetzt button{--taster:52px;font-size:min(.72rem,11vw)}
-#not-halt.abgesetzt .haltmeldung{overflow:auto}
+:is(#not-halt.abgesetzt,.banner:not([hidden])~main #not-halt) small{display:none}
+:is(#not-halt.abgesetzt,.banner:not([hidden])~main #not-halt) button{--taster:52px;font-size:min(.72rem,11vw)}
+:is(#not-halt.abgesetzt,.banner:not([hidden])~main #not-halt) .haltmeldung{overflow:auto}
 
 .nachlesen{display:grid;grid-template-columns:var(--raster);align-items:start;gap:12px}
 .nachlesen>details{min-width:0;background:#201f20;border:1px solid #625f59;border-radius:4px;padding:0 12px}
