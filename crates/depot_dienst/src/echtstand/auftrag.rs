@@ -62,8 +62,10 @@ impl Bericht {
             let lage = depot_lage::depotstand(s, &werte);
             // Das Echtjournal belegt genau einen Topf. Kein Papier-Ersatzwert.
             let startgeld = s.startgeld_je_topf(depot_kern::TopfId::A);
-            Some(crate::depotseite::kurz(
-                &lage, jetzt, "echt", auftrag, startgeld,
+            // Das vollständige Journal entscheidet, nicht die gekürzte Auftragsliste der Anzeige.
+            let offen = s.offene_auftraege().next().is_some();
+            Some(crate::depotseite::echt_kurz(
+                lage, jetzt, auftrag, startgeld, offen,
             ))
         };
         if s.auftraege().is_empty() {

@@ -931,7 +931,7 @@ body:has(#not-halt.abgesetzt) main{padding-bottom:144px}
 .uebersicht .betriebszeile p {max-inline-size:none}
 .uebersicht .betriebszeile strong {margin-right:8px;color:var(--leise)}
 .uebersicht .datenquelle {font-size:.9rem}
-.uebersicht section.depotblick {border-top:3px solid var(--farbton);container-type:inline-size}
+.uebersicht section.depotblick {border-top:3px solid var(--farbton)}
 .uebersicht section.echt {--farbton:var(--echt-linie);background:linear-gradient(100deg,#233138,#202426)}
 .uebersicht section.papier {--farbton:var(--papier-linie);background:linear-gradient(100deg,#34272b,var(--papier-grund))}
 .uebersicht :is(h2,h3) {font-size:1.07rem;line-height:1.35}
@@ -952,14 +952,14 @@ body:has(#not-halt.abgesetzt) main{padding-bottom:144px}
 .messwerte .quelle {font-size:.86rem;color:var(--leise);margin-bottom:5px}
 .depotwerte {display:grid;grid-template-columns:1fr;gap:4px;font-variant-numeric:tabular-nums}
 .depotwerte div {display:flex;justify-content:space-between;align-items:baseline;gap:2px 8px;flex-wrap:wrap}
-.depotwerte dd {font-weight:600;margin:0}
+.depotwerte dd {font-weight:600;margin:0;margin-inline-start:auto;text-align:right}
 .depotwerte div:first-child dd {font-size:1.4rem;line-height:1.25;color:#fff4db}
 .messwerte .leise {margin-top:5px;font-size:.83rem}
 .messwerte .letzter-auftrag {margin-top:13px;font-size:.95rem}
 .messwerte .letzter-auftrag strong {display:block;color:var(--farbton);font-size:.86rem;margin-bottom:2px}
 .uebersicht .vumeter {margin:0;padding:8px}
 .uebersicht .vumeter summary {min-height:0;padding:0}
-.uebersicht .vumeter b {font-size:.88rem}
+.uebersicht .vumeter b {font-size:.88rem;text-wrap:balance}
 .uebersicht .monatswerte {margin:0;color:#ffd082}
 .uebersicht .monatswerte summary {text-align:center}
 .uebersicht .zaehlwerk {padding:8px;grid-template-columns:1fr}
@@ -978,6 +978,7 @@ body:has(#not-halt.abgesetzt) main{padding-bottom:144px}
 [data-ungeklaert] #hauptseite::after {display:block;margin:16px 0;color:var(--offen);content:"OFFEN · Die Übersicht wartet auf aktuelle Daten."}
 @media(max-width:1100px){
   .uebersicht {grid-template-columns:minmax(0,1fr)}
+  .uebersicht .depotblick {container-type:inline-size}
 }
 @container(max-width:475px){
   .messwerte {grid-template-columns:minmax(0,1fr);gap:10px}

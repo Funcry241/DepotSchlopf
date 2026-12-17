@@ -86,6 +86,9 @@ fn kursstand(d: &DepotLage, jetzt: Zeitpunkt) -> String {
 }
 
 fn bargeld(d: &DepotLage) -> Option<Cent> {
+    if d.toepfe.is_empty() {
+        return None;
+    }
     d.toepfe
         .iter()
         .try_fold(Cent::NULL, |summe, topf| summe.checked_add(topf.bargeld))
@@ -100,9 +103,29 @@ fn seit_start(lage: &DepotLage, startgeld: Option<Cent>, schluessel: &str) -> Op
     ))
 }
 
+/// Nur nach bestätigter Kontobindung im Echtbericht. Vor dem ersten Schlusskurs
+/// ist ein reiner Bargeldbestand bereits vollständig bewertet.
+pub(crate) fn echt_kurz(
+    mut lage: DepotLage,
+    jetzt: Zeitpunkt,
+    auftrag: &str,
+    startgeld: Option<Cent>,
+    auftrag_offen: bool,
+) -> String {
+    if lage.gesamt.is_none()
+        && !auftrag_offen
+        && let [topf] = lage.toepfe.as_slice()
+        && topf.topf == TopfId::A
+        && topf.positionen.is_empty()
+    {
+        lage.gesamt = Some(topf.bargeld);
+    }
+    kurz(&lage, jetzt, "echt", auftrag, startgeld)
+}
+
 /// Gleiche Bewertung und gleiche Bargeldsumme wie in den Depotdetails.
 /// Der Echtgeld-Auftragsstatus kommt ausschließlich aus dem bestätigten Echtbericht.
-pub(crate) fn kurz(
+fn kurz(
     lage: &DepotLage,
     jetzt: Zeitpunkt,
     profil: &str,
@@ -117,7 +140,14 @@ pub(crate) fn kurz(
     };
     let gesamt = betrag("gesamt", lage.gesamt);
     let bar = betrag("bargeld", bargeld(lage));
-    let datum = kursstand(lage, jetzt);
+    let datum = if lage.gesamt.is_some()
+        && lage.kurse_vom.is_none()
+        && lage.toepfe.iter().all(|t| t.positionen.is_empty())
+    {
+        "Nur Bargeld · kein Kurs erforderlich".to_owned()
+    } else {
+        kursstand(lage, jetzt)
+    };
     let ergebnis = seit_start(lage, startgeld, &format!("{profil}-start"))
         .unwrap_or_else(|| "OFFEN".to_owned());
     let tag = match lage.tagesergebnis {
@@ -723,6 +753,30 @@ mod tests {
             ausfuehrungen: Vec::new(),
             vergleich: None,
         }
+    }
+
+    #[test]
+    fn reines_echtbargeld_verlangt_keinen_kurs_aber_einen_eindeutigen_stand() -> Result<(), String>
+    {
+        let jetzt = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeitpunkt")?;
+        let anzeige = |d: DepotLage, offen| echt_kurz(d, jetzt, "Probe", None, offen);
+        let fehlt = "Depotwert</dt><dd>OFFEN";
+        let mut d = lage();
+        assert!(
+            anzeige(d.clone(), false).contains(fehlt),
+            "Position ohne Kurs"
+        );
+        let topf = d.toepfe.first_mut().ok_or("Topf A")?;
+        topf.positionen.clear();
+        assert!(anzeige(d.clone(), true).contains(fehlt), "Offener Auftrag");
+        let bar = anzeige(d.clone(), false);
+        assert!(bar.contains(r#"data-schluessel="echt-gesamt" data-wert="500000""#));
+        assert!(bar.contains("Gewinn/Verlust seit Start</dt><dd>OFFEN"));
+        assert!(!bar.contains("Schlusskurse nicht belegt"));
+        d.toepfe.clear();
+        let leer = anzeige(d, false);
+        assert!(leer.contains(fehlt) && leer.contains("Bargeld</dt><dd>OFFEN"));
+        Ok(())
     }
 
     #[test]

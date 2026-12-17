@@ -1784,12 +1784,43 @@ fn uebersicht_zeigt_nur_das_dem_echtkonto_zugeordnete_journal() -> Result<(), St
             LANGFRIST.startkapital.0
         ),
         "Noch kein Auftrag".into(),
-        "Gewinn/Verlust seit Start</dt><dd>OFFEN".into(),
+        format!(
+            r#"data-schluessel="echt-gesamt" data-wert="{}""#,
+            LANGFRIST.startkapital.0
+        ),
+        r#"data-schluessel="echt-start" data-wert="0""#.into(),
+        "Nur Bargeld".into(),
     ] {
         assert!(ansicht.contains(&text) && detail.contains(&text), "{text}");
     }
+    assert!(ansicht.contains("OFFEN · Erster Depotabschluss fehlt."));
     assert!(!ansicht.contains("U12345") && !ansicht.contains("22222"));
     assert_eq!(vorher, dateien(&d.wurzel)?);
     assert!(wartend(&d).is_empty());
+    // Die Basis ist der Startbeleg, der Wert kommt aus dem aktuellen Topf.
+    let mut aktuell =
+        Topf::neu(TopfId::A, depot_kern::Cent(98_765)).map_err(|e| format!("{e:?}"))?;
+    let speichern = |topf: &Topf| {
+        Journal::oeffnen(&pfad)
+            .and_then(|mut j| j.setze_topf(topf))
+            .map_err(|e| format!("{e:?}"))
+    };
+    speichern(&aktuell)?;
+    for html in [
+        echt(get(&d, "/teil/gemeinsam", t))?,
+        get(&d, "/teil/echtstand", t),
+    ] {
+        assert!(html.contains(r#"data-schluessel="echt-gesamt" data-wert="98765""#));
+        assert!(html.contains(r#"data-schluessel="echt-start" data-wert="-1235""#));
+    }
+    aktuell.setze_bestand(
+        depot_kern::Isin::neu(LANGFRIST.etf_isin).map_err(|e| format!("{e:?}"))?,
+        1,
+    );
+    speichern(&aktuell)?;
+    let position = echt(get(&d, "/teil/gemeinsam", t))?;
+    assert!(position.contains("Depotwert</dt><dd>OFFEN"));
+    assert!(position.contains("Gewinn/Verlust seit Start</dt><dd>OFFEN"));
+    assert!(position.contains(r#"data-schluessel="echt-bargeld" data-wert="98765""#));
     Ok(())
 }
