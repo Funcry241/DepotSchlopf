@@ -180,7 +180,7 @@ pub fn vorbereiten<'a>(
             .map_err(|e| format!("{e:?}"))?;
     }
     Ok(format!(
-        "Vorbereitung für {fuer} dokumentiert. Keine Orders erzeugt; Ergebnisse und Ausfälle stehen auf Live."
+        "Vorbereitung für {fuer} dokumentiert. Keine Orders erzeugt. Ergebnisse und Ausfälle findest du unter Übersicht → Papiergeld → Vorbereitung auf den nächsten Handelstag."
     ))
 }
 

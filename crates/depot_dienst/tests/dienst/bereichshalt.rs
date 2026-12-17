@@ -72,6 +72,31 @@ fn statuspanel_steht_vor_dem_menue_und_laesst_den_bereich_getrennt() -> Result<(
 }
 
 #[test]
+fn sammellampen_zeigen_den_grund_der_uebersicht_zugeklappt() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let zeit = donnerstag(18, 0)?;
+    let uebersicht = get(&d, "/teil/gemeinsam", zeit);
+    let panel = get(&d, "/teil/statuspanel?profil=gemeinsam", zeit);
+    assert!(!panel.contains("Stand offen"));
+    for (profil, grund) in [
+        ("papier", "IBKR-Papierkonto nicht eingerichtet"),
+        ("echt", "Echtgeld nicht eingerichtet"),
+    ] {
+        assert!(uebersicht.contains(grund));
+        let id = format!("id=\"statuslampe-{profil}\"");
+        let (_, lampe) = some(panel.split_once(&id), profil)?;
+        let (lampe, _) = some(lampe.split_once("</details>"), profil)?;
+        let (kopf, details) = some(lampe.split_once("</summary>"), profil)?;
+        assert!(kopf.contains("statuslampe--wartet"));
+        let wert = format!("<span class=\"statuslampe-wert\">{grund}</span>");
+        assert!(kopf.contains(&wert));
+        assert!(!details.contains(grund));
+        assert!(details.contains(&format!("href=\"/{profil}/\"")));
+    }
+    Ok(())
+}
+
+#[test]
 fn statuspanel_zeigt_geschlossene_klappe_nur_fuer_das_aktuelle_papierangebot() -> Result<(), String>
 {
     let d = dienst(ordner()?, false);
@@ -112,6 +137,9 @@ fn statuspanel_zeigt_geschlossene_klappe_nur_fuer_das_aktuelle_papierangebot() -
     assert!(echt.contains("<span class=\"statuslampe-wert\">Fehlt</span>"));
     let gemeinsam = get(&d, "/teil/statuspanel?profil=gemeinsam", zeit);
     assert!(statusklappe(&gemeinsam).is_none());
+    assert!(gemeinsam.contains("statuslampe--halt"));
+    assert!(gemeinsam.contains("<span class=\"statuslampe-wert\">Prüfung nötig</span>"));
+    assert!(gemeinsam.contains("<p>Papier-Halt prüfen"));
     // „Gemeinsam“ steht schon im Kopf der gemeinsamen Seite, die Kachel wiederholt es nicht.
     assert!(!gemeinsam.contains("statuslampe-marke"));
 
