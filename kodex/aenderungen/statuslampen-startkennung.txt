@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Statuslampen nur mit bestätigter Startkennung aktualisieren und fehlgeschlagene Abrufe auch bei unverändertem Anzeigestand wiederholen.
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs

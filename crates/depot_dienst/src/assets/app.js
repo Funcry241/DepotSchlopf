@@ -594,7 +594,7 @@
           ziel.hidden = false;
         }
         var neu = kennung(t);
-        if (mitTakt && (aufgaben || echtstand || uebersicht) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
+        if (mitTakt && (aufgaben || echtstand || uebersicht || statuspanel) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
         // Der zentrale Verbindungstest wartet auf die Bestätigung und lädt genau einmal neu.
         if (start && neu && neu !== start) { return false; }
         var geldKennung = generation + "/" + geldVerbindung;
