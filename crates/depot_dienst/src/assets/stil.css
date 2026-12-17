@@ -762,6 +762,13 @@ main :is(.breit,.ki-lauf,.aufgabe,.budget-karte){overflow-x:auto}
 main table{font-variant-numeric:tabular-nums}
 /* Ganze Wörter bestimmen die Mindestbreite. Auch lange Gebühren passen in die Karte. */
 main :is(td,th),main .zugang-tabelle td,main td button{overflow-wrap:break-word}
+#quellen .breit{container-type:inline-size}
+@container(max-width:27em){
+ .quellen-tabelle,.quellen-tabelle :is(tbody,tr,td){display:block;width:100%}
+ .quellen-tabelle thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .quellen-tabelle tr{border-bottom:1px solid var(--linie);padding-block:6px}
+ .quellen-tabelle td{border:0;padding:0;overflow-wrap:anywhere}
+}
 #grenzen table{display:table;table-layout:fixed}
 #grenzen td:first-child{width:55%}
 #grenzen td.z{white-space:normal}

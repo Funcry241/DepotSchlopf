@@ -1628,10 +1628,12 @@ test('Papierprüfungen überschreiben beim Bearbeiten keine Geldbewegung',async(
   await b.advance(2000);
   assert.equal(b.elements[0].innerHTML,'neuer Papierstand');
 });
-test('Papierprüfungen behalten den Fokus auf einem weiterhin verfügbaren Ziel',async()=>{
-  const id='ibkr-abgleich-details-knopf';
-  const b=browser({parts:1,urls:['/teil/papierpruefungen'],
-    response:u=>reply(u==='/teil/papierpruefungen'?'<summary id="'+id+'">Stand neu</summary>':health())});
+for(const [url,id] of [
+  ['/teil/papierpruefungen','ibkr-abgleich-details-knopf'],
+  ['/teil/quellen','quellen-manuell-knopf']
+])test(url+' behält beim Aktualisieren den Fokus auf der Klappe',async()=>{
+  const b=browser({parts:1,urls:[url],
+    response:u=>reply(u===url?'<summary id="'+id+'">Stand neu</summary>':health())});
   b.elements[0].innerHTML='<summary id="'+id+'">Stand alt</summary>';
   const vorher=b.document.getElementById(id);
   b.document.activeElement=vorher;

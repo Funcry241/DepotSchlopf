@@ -607,7 +607,7 @@
           var geldbewegung = papierpruefungen && ziel.querySelector("form#geldbewegung");
           if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return true; }
           var front = url === "/teil/front";
-          var fokusImTeil = (front || liste || uebersicht || url.startsWith("/teil/instrumente") || papierpruefungen || statuspanel || fach) && fokus && ziel.contains(fokus);
+          var fokusImTeil = (front || liste || uebersicht || url.startsWith("/teil/instrumente") || papierpruefungen || url === "/teil/quellen" || statuspanel || fach) && fokus && ziel.contains(fokus);
           var fokusId = fokusImTeil ? fokus.id : "";
           var klappengruppe = statuspanel && fokusImTeil && fokus.closest(".statusklappe")
             ? fokus.closest(".statuspanel-gruppe") : null;

@@ -20,6 +20,20 @@ use crate::zeitstrahl_ki::{self, Aufrufe};
 
 const STIL_DIENST: &str = include_str!("assets/stil.css");
 
+fn passt_zum_auftrag(art: Art, lauf: Art) -> bool {
+    lauf == art || (art == Art::Kurse && matches!(lauf, Art::KurseVon(_)))
+}
+
+fn aktueller_auftrag(z: &Zustand, art: Art) -> Option<(Art, &'static str)> {
+    let lauf = z
+        .laufend
+        .iter()
+        .map(|a| a.art)
+        .chain(z.warteschlange.iter().map(|a| a.art))
+        .find(|&a| passt_zum_auftrag(art, a))?;
+    Some((lauf, z.auftrag_stand(lauf)?))
+}
+
 /// Ein Bedienelement zu einem Auftrag und seinem aktuellen Stand.
 pub(crate) fn auftrag_knopf(
     token: &str,
@@ -28,16 +42,7 @@ pub(crate) fn auftrag_knopf(
     text: &str,
     primaer: bool,
 ) -> String {
-    let passt = |a: Art| a == art || (art == Art::Kurse && matches!(a, Art::KurseVon(_)));
-    let lauf = z
-        .laufend
-        .iter()
-        .map(|a| a.art)
-        .chain(z.warteschlange.iter().map(|a| a.art))
-        .find(|a| passt(*a));
-    if let Some(lauf) = lauf
-        && let Some(status) = z.auftrag_stand(lauf)
-    {
+    if let Some((lauf, status)) = aktueller_auftrag(z, art) {
         let beschriftung = if lauf == art { text } else { lauf.name() };
         return format!(
             "<button type=\"button\" class=\"{}\" disabled>{} · {status}</button>",
@@ -71,6 +76,9 @@ pub(crate) fn auftrag_knopf(
         ""
     };
     let id = match art {
+        Art::Kurse => " id=\"quellen-kurse\"",
+        Art::Termine => " id=\"quellen-termine\"",
+        Art::Nachrichten => " id=\"quellen-nachrichten\"",
         Art::IbkrAbgleich => " id=\"papierabgleich-starten\"",
         Art::IbkrKursprobe => " id=\"ibkr-kursprobe-starten\"",
         Art::IbkrNeustartVorschau => " id=\"papierabgleich-bestand-pruefen\"",
@@ -2543,11 +2551,13 @@ pub struct Einrichtung {
 
 fn schluessel_teil(token: &str, e: &Einrichtung, s: &mut String) {
     s.push_str(
-        "<section id=\"schluessel\"><h2>Zugangsdaten (API-Schlüssel)</h2><p class=\"leise\">Gespeichert wird nur in \
-         der Windows-Anmeldeinformationsverwaltung, nie im Projektordner. Die Seite zeigt keinen \
-         Schlüssel, nur ob einer hinterlegt ist und was der Anbieter beim letzten Aufruf dazu \
-         sagte. Geprüft wird nur bei echten Läufen, nie mit eigenen, kostenpflichtigen \
-         Testaufrufen. <b>Speichern heißt hier zugleich aktiv:</b> Der nächste Lauf liest ihn.</p>",
+        "<section id=\"schluessel\"><h2>Zugangsdaten (API-Schlüssel)</h2>\
+         <p>DepotSchlopf speichert deine Schlüssel nur in der Windows-Anmeldeinformationsverwaltung \
+         und nutzt sie <strong>ab dem nächsten Lauf</strong>.</p>\
+         <details><summary>Wie prüft DepotSchlopf die Schlüssel?</summary>\
+         <p>Die Prüfung erfolgt beim regulären Abruf, ohne zusätzliche kostenpflichtige Testaufrufe. \
+         Die Tabelle zeigt nur den Stand und die letzte Rückmeldung des Anbieters. \
+         Die Schlüssel bleiben verborgen.</p></details>",
     );
     s.push_str(SCHLUESSEL_TABELLE);
     for (w, st) in &e.schluessel {
@@ -2752,48 +2762,59 @@ pub(crate) fn quellen_teil(
     alpha: Option<(usize, usize)>,
 ) -> String {
     let mut s = marke(start);
-    s.push_str(
-        "<section id=\"quellen\"><h2>Datenquellen und Verbindungstest</h2><p class=\"leise\">\
-         Jeder Verbindungstest startet einen echten Abruf. DepotSchlopf speichert die Ergebnisse im Journal. \
-         Das Protokoll steht unter Papiergeld → Tätigkeit. An börsenfreien Tagen kann ein erfolgreicher \
-         Schlagzeilenabruf die eingeschaltete automatische Vorbereitung auslösen. Diese nutzt KI-Budget.</p>\
-         <div class=\"breit\"><table class=\"quellen-tabelle\"><tr><th>Quelle</th><th>Letzter Abruf</th><th></th></tr>",
+    let _ = write!(
+        s,
+        "<section id=\"quellen\"><div class=\"einrichtungskopf\"><h2>Datenquellen</h2>\
+         <a id=\"quellen-protokolle\" href=\"/papier/#taetigkeit\">Abrufprotokolle</a></div>\
+         <p>Der <a id=\"quellen-zeitplan\" href=\"/papier/einrichtung#zeitplan\">Zeitplan</a> ist {}.</p>\
+         <div class=\"breit\"><table class=\"quellen-tabelle\">\
+         <thead><tr><th>Quelle</th><th>Abrufstand</th></tr></thead><tbody>",
+        z.automatik_status()
     );
-    for (art, name) in [
+    let mut knoepfe = String::new();
+    for (art, name, anbieter) in [
         (
             Art::Kurse,
-            "Schlusskurse aller Börsen der Liste (Xetra: Alpha Vantage, US-Börsen: Tiingo mit \
-             EZB-Referenzkursen; je mit Schlüssel)",
+            "Schlusskurse",
+            "Alpha Vantage (Xetra), Tiingo und EZB (US-Börsen)",
         ),
-        (Art::Termine, "Termine von EZB und Fed (ohne Schlüssel)"),
+        (Art::Termine, "Termine", "EZB und Fed"),
         (
             Art::Nachrichten,
-            "Schlagzeilen und Ad-hoc-Meldungen: tagesschau, BBC World und FinanzNachrichten.de (kostenlos, ohne Schlüssel; mindestens 90 Minuten Abrufpause)",
+            "Schlagzeilen und Ad-hoc-Meldungen",
+            "tagesschau, BBC World und FinanzNachrichten.de",
         ),
     ] {
-        // Ein Kursabruf je Boerse zaehlt fuer die Kursquellen mit.
-        let gleich = |a: Art| a == art || (art == Art::Kurse && matches!(a, Art::KurseVon(_)));
-        let zuletzt = z.verlauf.iter().find(|a| gleich(a.art)).map_or_else(
-            || "<span class=\"leise\">Kein Abruf im Verlauf</span>".into(),
-            |a| {
-                let (klasse, text) = ergebnis(a, z);
-                let umfang = match a.art {
-                    Art::KurseVon(boerse) => format!("{} · ", maskiere(boerse.name())),
-                    Art::Kurse => "Alle Börsen · ".into(),
-                    _ => String::new(),
-                };
-                format!(
-                    "{umfang}<span class=\"{klasse}\">{text}</span> {}",
-                    maskiere(&zeit_text(a.start))
-                )
-            },
-        );
         let _ = write!(
             s,
-            "<tr><td>{}</td><td>{zuletzt}</td><td>{}</td></tr>",
-            maskiere(name),
-            auftrag_knopf(token, z, art, art.name(), false)
+            "<tr><td><strong>{name}</strong><br><span class=\"leise\">{anbieter}</span></td><td>"
         );
+        let aktuell = aktueller_auftrag(z, art);
+        if let Some((lauf, status)) = aktuell {
+            let _ = write!(s, "<strong>{} · {status}</strong>", maskiere(lauf.name()));
+        }
+        if let Some(a) = z.verlauf.iter().find(|a| passt_zum_auftrag(art, a.art)) {
+            if aktuell.is_some() {
+                s.push_str("<br>Zuletzt ");
+            }
+            match a.art {
+                Art::KurseVon(boerse) => {
+                    let _ = write!(s, "{} · ", maskiere(boerse.name()));
+                }
+                Art::Kurse => s.push_str("Alle Börsen · "),
+                _ => {}
+            }
+            let (klasse, text) = ergebnis(a, z);
+            let _ = write!(
+                s,
+                "<span class=\"{klasse}\">{text}</span> {}",
+                maskiere(&zeit_text(a.start))
+            );
+        } else if aktuell.is_none() {
+            s.push_str("<span class=\"leise\">Kein Abruf im Verlauf</span>");
+        }
+        s.push_str("</td></tr>");
+        knoepfe.push_str(&auftrag_knopf(token, z, art, art.name(), false));
         if art == Art::Kurse {
             let kontingent = alpha.map_or_else(
                 || "Alpha-Vantage-Tageskontingent unbekannt.".into(),
@@ -2806,11 +2827,21 @@ pub(crate) fn quellen_teil(
             );
             let _ = write!(
                 s,
-                "<tr><td colspan=\"3\" class=\"leise\">{kontingent}</td></tr>"
+                "<tr><td colspan=\"2\" class=\"leise\">{kontingent}</td></tr>"
             );
         }
     }
-    s.push_str("</table></div></section>");
+    let _ = write!(
+        s,
+        "</tbody></table></div><details id=\"quellen-manuell\">\
+         <summary id=\"quellen-manuell-knopf\">Verbindungstest · Daten manuell abrufen</summary>\
+         <p>Jeder Test ruft echte Daten ab und speichert das Ergebnis im Journal. \
+         Die Kursquellen brauchen Schlüssel. Termine und Schlagzeilen sind ohne Schlüssel abrufbar. \
+         Zwischen zwei Schlagzeilenabrufen liegen mindestens 90 Minuten.</p>\
+         <p>An börsenfreien Tagen kann ein erfolgreicher Schlagzeilenabruf die automatische \
+         Vorbereitung auslösen, wenn sie eingeschaltet ist. <strong>Die Vorbereitung verbraucht KI-Budget.</strong></p>\
+         <div class=\"aktionszeile\">{knoepfe}</div></details></section>"
+    );
     s
 }
 

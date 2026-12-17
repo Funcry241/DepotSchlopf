@@ -493,6 +493,42 @@ fn speichern_und_einschalten_uebernimmt_genau_die_ausgefuellten_werte() -> Resul
 }
 
 #[test]
+fn manuelle_abrufe_stehen_nur_in_der_geschlossenen_quellenklappe() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let t = donnerstag(12, 0)?;
+    let seite = get(&d, "/einrichtung", t);
+    let teil = get(&d, "/teil/quellen", t);
+    for html in [&seite, &teil] {
+        let (_, quellen) = some(html.split_once("id=\"quellen\">"), "Datenquellen")?;
+        let (quellen, _) = some(quellen.split_once("</section>"), "Abschnittsende")?;
+        let (stand, klappe) = some(
+            quellen.split_once("<details id=\"quellen-manuell\">"),
+            "geschlossene Klappe",
+        )?;
+        let (manuell, rest) = some(klappe.split_once("</details>"), "Klappenende")?;
+        assert_eq!(stand.matches("Kein Abruf im Verlauf").count(), 3);
+        assert!(stand.contains("Alpha-Vantage-Anfragen"));
+        assert!(stand.contains("href=\"/papier/#taetigkeit\""));
+        assert!(!stand.contains("<form") && !rest.contains("<form"));
+        let (hinweise, _) = some(manuell.split_once("<form"), "erstes Formular")?;
+        assert!(hinweise.contains("Journal") && hinweise.contains("KI-Budget"));
+        assert_eq!(manuell.matches("action=\"/ausfuehren\"").count(), 3);
+        for art in [Art::Kurse, Art::Termine, Art::Nachrichten] {
+            let feld = format!("name=\"art\" value=\"{}\"", art.kurz());
+            let formular = some(
+                manuell.split("</form>").find(|s| s.contains(&feld)),
+                art.name(),
+            )?;
+            assert!(formular.contains("method=\"post\" action=\"/ausfuehren\""));
+            assert!(formular.contains(&format!("name=\"t\" value=\"{TOKEN}\"")));
+            assert!(formular.contains(&format!(">{}</button>", art.name())));
+        }
+    }
+    assert!(wartend(&d).is_empty());
+    Ok(())
+}
+
+#[test]
 fn quellenbereich_zeigt_den_tatsaechlichen_abruf_und_sein_ergebnis() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let t = donnerstag(12, 0)?;
@@ -501,17 +537,38 @@ fn quellenbereich_zeigt_den_tatsaechlichen_abruf_und_sein_ergebnis() -> Result<(
     let quellen = || get(&d, "/teil/quellen", t);
     assert!(quellen().contains("data-start="));
     assert!(quellen().contains("Kein Abruf im Verlauf"));
-    for beschriftung in ["Kurse abrufen", "Termine abrufen", "Schlagzeilen abrufen"] {
-        assert!(quellen().contains(&format!(">{beschriftung}</button>")));
-    }
+    let sichtbar = |text: &str| {
+        quellen()
+            .split_once("<details")
+            .is_some_and(|(vor, _)| vor.contains(text))
+    };
     let xetra = Art::KurseVon(Boerse::Xetra);
     d.einreihen(xetra, Anlass::Hand)?;
-    assert!(quellen().contains("Kurse Xetra abrufen · wartet"));
+    assert!(sichtbar("Kurse Xetra abrufen · wartet"));
+    assert_eq!(quellen().matches("Kein Abruf im Verlauf").count(), 2);
+    assert!(!quellen().contains("name=\"art\" value=\"kurse\""));
     let (nr, kind) = some(d.schritt(t), "Kursabruf")?;
-    assert!(quellen().contains("Kurse Xetra abrufen · läuft"));
+    assert!(sichtbar("Kurse Xetra abrufen · läuft"));
     d.verfolge(nr, kind, || donnerstag(12, 0).ok());
-    assert!(quellen().contains("Xetra · <span class=\"gut\">erfolgreich</span>"));
+    assert!(sichtbar("Xetra · <span class=\"gut\">erfolgreich</span>"));
     assert!(!quellen().contains("Kurse Xetra abrufen · läuft"));
+    assert!(quellen().contains("name=\"art\" value=\"kurse\""));
+    Ok(())
+}
+
+#[test]
+fn quellen_zeigen_fehler_auch_waehrend_eines_neuen_abrufs() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let t = donnerstag(12, 0)?;
+    d.einreihen(Art::Termine, Anlass::Hand)?;
+    let (nr, kind) = some(d.schritt(t), "Terminabruf")?;
+    d.verfolge(nr, kind, || donnerstag(12, 0).ok());
+    d.einreihen(Art::Termine, Anlass::Hand)?;
+    let html = get(&d, "/teil/quellen", t);
+    let (stand, _) = some(html.split_once("<details"), "manueller Abruf")?;
+    assert!(stand.contains("Termine abrufen · wartet"));
+    assert!(stand.contains("Zuletzt <span class=\"halt\">fehlgeschlagen</span>"));
+    assert!(!html.contains("name=\"art\" value=\"termine\""));
     Ok(())
 }
 
