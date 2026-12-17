@@ -1,0 +1,4 @@
+klasse: DokuOnly
+zweck: In der Anleitung die Erstfreigabe nach Aktualisierungen und den Umgang mit Kursgewinnen über dem EUNL-Kaufziel erklären
+pfade:
+docs/ibkr-erstfreigabe.md
