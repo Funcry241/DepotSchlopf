@@ -736,10 +736,13 @@
   if (typeof IntersectionObserver !== "undefined" && mitTakt) {
     var pilz = document.querySelector("#not-halt");
     if (pilz) {
+      // Unter dem Taster kann noch Text sichtbar sein, wenn der Taster selbst schon fehlt.
+      // Die Grenze direkt vor der Schalttafel bleibt beim Umsetzen des Tasters am selben Ort.
+      var oberkante = document.getElementById("update-hinweis") || pilz;
       new IntersectionObserver(function (eintraege) {
         var eintrag=eintraege[eintraege.length-1];
         pilz.classList.toggle("abgesetzt", !eintrag.isIntersecting && eintrag.boundingClientRect.bottom < 0);
-      }).observe(pilz);
+      }).observe(oberkante);
     }
   }
   var eintraege = Array.from(document.querySelectorAll(".gespraechsliste aside a[href]"));
