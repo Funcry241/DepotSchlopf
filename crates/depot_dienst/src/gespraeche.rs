@@ -419,6 +419,22 @@ fn antwort(s: &mut String, e: &Gespraech, belege: &Belege<'_>, rueckfragen: &[&G
     } else if e.buchung.is_some() {
         s.push_str(" · Kosten noch offen");
     }
+    let _ = write!(
+        s,
+        r#" · <time datetime="{}">{}</time>"#,
+        e.zeit,
+        lokale_zeit(e.zeit)
+    );
+    if let Some(b) = beleg
+        && let Some(sha) = &b.frage
+        && rohdatei_vorhanden(&rohdatei(belege.daten, sha))
+    {
+        let _ = write!(
+            s,
+            r#" · <a href="/papier/gespraeche/rohtext?nr={}&amp;art=frage">Originalfrage</a>"#,
+            b.nr
+        );
+    }
     s.push_str("</p>");
     let unbestaetigt = text
         .zip(neuro)
@@ -448,15 +464,18 @@ fn antwort(s: &mut String, e: &Gespraech, belege: &Belege<'_>, rueckfragen: &[&G
 
 fn faden(s: &mut String, eintraege: &[&Gespraech], belege: &Belege<'_>) {
     s.push_str("<div class=\"ki-frage\">");
-    let erstfragen = || {
-        eintraege
-            .iter()
-            .filter_map(|e| Some((*e, belege.neurofrage(e)?)))
-            .filter(|(_, v)| v.id.runde() == NeuroRunde::Erstfrage)
-    };
-    if erstfragen().next().is_some() {
-        s.push_str("<p><strong>NeuroSchlopf fragt</strong> · Belege bewerten</p>");
-        if let Some(frage) = erstfragen().find_map(|(e, v)| neurofrage(e, v)) {
+    let erstfragen: Vec<_> = eintraege
+        .iter()
+        .filter_map(|e| Some((*e, belege.neurofrage(e)?)))
+        .filter(|(_, v)| v.id.runde() == NeuroRunde::Erstfrage)
+        .collect();
+    if erstfragen.is_empty() {
+        for &e in eintraege {
+            einzelne_frage(s, e, belege);
+        }
+    } else {
+        s.push_str("<h3><strong>NeuroSchlopf fragt</strong> · Belege bewerten</h3>");
+        if let Some(frage) = erstfragen.iter().find_map(|(e, v)| neurofrage(e, v)) {
             neurofrage_text(s, &frage);
         }
         let mut folgen = BTreeMap::<_, Vec<_>>::new();
@@ -467,15 +486,18 @@ fn faden(s: &mut String, eintraege: &[&Gespraech], belege: &Belege<'_>) {
                 folgen.entry(v.wer).or_default().push(e);
             }
         }
-        for (e, v) in erstfragen() {
+        let paar = matches!(erstfragen.as_slice(), [(_, a), (_, b)] if a.wer != b.wer);
+        if paar {
+            s.push_str(r#"<div class="antwortpaar">"#);
+        }
+        for (e, v) in erstfragen {
             let rueckfragen = folgen.remove(&v.wer);
             antwort(s, e, belege, rueckfragen.as_deref().unwrap_or_default());
         }
-        for e in folgen.into_values().flatten() {
-            einzelne_frage(s, e, belege);
+        if paar {
+            s.push_str("</div>");
         }
-    } else {
-        for &e in eintraege {
+        for e in folgen.into_values().flatten() {
             einzelne_frage(s, e, belege);
         }
     }
@@ -488,7 +510,7 @@ fn einzelne_frage(s: &mut String, e: &Gespraech, belege: &Belege<'_>) {
     if let Some(v) = belege.neurofrage(e) {
         let _ = write!(
             s,
-            "<p><strong>NeuroSchlopf fragt bei {wer} nach</strong> · {zweck}</p>"
+            "<h3><strong>NeuroSchlopf fragt bei {wer} nach</strong> · {zweck}</h3>"
         );
         if let Some(frage) = neurofrage(e, v)
             && let Some(nachfrage) = frage.nachfrage
@@ -501,7 +523,7 @@ fn einzelne_frage(s: &mut String, e: &Gespraech, belege: &Belege<'_>) {
         } else {
             "DepotSchlopf"
         };
-        let _ = write!(s, "<p><strong>{fragt} fragt {wer}</strong> · {zweck}</p>");
+        let _ = write!(s, "<h3><strong>{fragt} fragt {wer}</strong> · {zweck}</h3>");
     }
     antwort(s, e, belege, &[]);
 }
@@ -590,6 +612,37 @@ fn tag_lesen(daten: &Path, datum: Datum) -> Tag {
     }
 }
 
+fn gespraechsliste(s: &mut String, laeufe: &[Vec<&Gespraech>]) {
+    s.push_str(r#"<details class="gespraechsliste" open><summary>Gesprächsliste</summary><aside aria-label="Gesprächsliste">"#);
+    let mut tag = None;
+    for (nr, lauf) in laeufe.iter().enumerate() {
+        let Some(e) = lauf.first() else { continue };
+        let uhr = if let Some((datum, h, m, ..)) = e.zeit.in_frankfurt() {
+            if tag != Some(datum) {
+                let _ = write!(s, "<b>{}</b>", depot_lage::datum_text(datum));
+                tag = Some(datum);
+            }
+            format!("{h:02}:{m:02}")
+        } else {
+            lokale_zeit(e.zeit)
+        };
+        let mut namen = Vec::new();
+        for frage in lauf {
+            let wer = name(&frage.wer);
+            if !namen.contains(&wer) {
+                namen.push(wer);
+            }
+        }
+        let _ = write!(
+            s,
+            r##"<a href="#gespraech-{nr}"><strong>{uhr} · {}</strong><span>{}</span></a>"##,
+            maskiere(&namen.join(" und ")),
+            maskiere(zweck_text(&e.zweck))
+        );
+    }
+    s.push_str("</aside></details>");
+}
+
 fn aufrufe_nach_lauf(s: &mut String, aufrufe: Vec<&Gespraech>, belege: &Belege<'_>) {
     let mut laeufe = BTreeMap::<_, Vec<_>>::new();
     for e in aufrufe.into_iter().rev() {
@@ -603,27 +656,16 @@ fn aufrufe_nach_lauf(s: &mut String, aufrufe: Vec<&Gespraech>, belege: &Belege<'
     }
     let mut laeufe: Vec<_> = laeufe.into_values().collect();
     laeufe.sort_by_key(|eintraege| std::cmp::Reverse(eintraege.first().map(|e| e.zeit)));
-    s.push_str(r#"<div class="gespraechsraster"><aside aria-label="Gesprächsliste">"#);
-    for (nr, lauf) in laeufe.iter().enumerate() {
-        if let Some(e) = lauf.first() {
-            let _ = write!(
-                s,
-                r##"<a href="#gespraech-{nr}">{} · {}</a>"##,
-                lokale_zeit(e.zeit),
-                maskiere(name(&e.wer))
-            );
-        }
+    if laeufe.is_empty() {
+        return;
     }
-    s.push_str("</aside><div>");
+    s.push_str(r#"<div class="gespraechsraster">"#);
+    gespraechsliste(s, &laeufe);
+    s.push_str(r#"<div class="unterhaltungen">"#);
     for (nr, eintraege) in laeufe.into_iter().enumerate() {
-        let Some(erste) = eintraege.first() else {
-            continue;
-        };
         let _ = write!(
             s,
-            "<div class=\"ki-lauf\" id=\"gespraech-{nr}\"><h3><time datetime=\"{}\">{}</time></h3>",
-            erste.zeit,
-            lokale_zeit(erste.zeit)
+            r#"<div class="ki-lauf" id="gespraech-{nr}" tabindex="-1">"#
         );
         faden(s, &eintraege, belege);
         technische_details(s, &eintraege, belege);
@@ -838,7 +880,7 @@ mod tests {
         let mut aufrufe = Vec::new();
         tagesstand(&mut html, &tag, "", "", &mut aufrufe, true);
         aufrufe_nach_lauf(&mut html, aufrufe, &belege);
-        assert_eq!(html.matches("<h3><time").count(), 1);
+        assert_eq!(html.matches("class=\"ki-lauf\"").count(), 1);
         assert_eq!(html.matches("Kein Zugangsschlüssel verfügbar").count(), 1);
         assert!(html.contains("2-mal nicht gefragt"));
         Ok(())

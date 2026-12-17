@@ -238,6 +238,37 @@ pub fn verzuege(zeilen: &[OrderZeile], heute: Datum) -> Vec<Verzug> {
     aus
 }
 
+fn gruppiert(betrag: i128) -> String {
+    let zahl = betrag.unsigned_abs().to_string();
+    let mut ausgabe = if betrag < 0 {
+        String::from("−")
+    } else {
+        String::new()
+    };
+    for (i, ziffer) in zahl.char_indices() {
+        if i > 0 && zahl.len().saturating_sub(i).is_multiple_of(3) {
+            ausgabe.push('.');
+        }
+        ausgabe.push(ziffer);
+    }
+    ausgabe
+}
+
+// Die Messung bleibt unverändert. Nur für die Anzeige auf einen Basispunkt runden.
+fn fuellquote(q: Quote) -> String {
+    let gefuellt = u64::from(q.gefuellt);
+    let gesamt = gefuellt.saturating_add(u64::from(q.verfallen));
+    let zaehler = gefuellt.saturating_mul(10_000).saturating_add(gesamt / 2);
+    let Some(bp) = zaehler.checked_div(gesamt) else {
+        return r#"<td class="quote">–</td><td class="anzahl"></td>"#.into();
+    };
+    format!(
+        r#"<td class="quote">{},{:02} %</td><td class="anzahl">({gefuellt}/{gesamt})</td>"#,
+        bp / 100,
+        bp % 100
+    )
+}
+
 /// Kurzer Abschnitt für die Depotseite: die letzten vier Wochen je Topf.
 pub fn html(stand: &Stand, punkte: &[Tagespunkt], heute: Datum, text: &mut String) {
     use std::fmt::Write as _;
@@ -255,7 +286,7 @@ pub fn html(stand: &Stand, punkte: &[Tagespunkt], heute: Datum, text: &mut Strin
     }
     let quoten = quote_je_anlass(&buch);
     let verzug = verzuege(&buch, heute);
-    text.push_str("<h3>Leerlauf der letzten vier Wochen</h3><table><thead><tr><th>Topf</th><th>Woche ab</th><th>Bargeldquote</th><th>Euro-Tage in Bargeld</th><th>Käufe gefüllt</th><th>Verkäufe gefüllt</th><th>Ø Handelstage Verkauf bis Kauf</th></tr></thead><tbody>");
+    text.push_str("<h3>Leerlauf der letzten vier Wochen</h3><div class=\"breit\"><table class=\"wochen\"><thead><tr><th>Topf</th><th>Woche ab</th><th>Bargeldquote</th><th>Euro-Tage in Bargeld</th><th colspan=\"2\">Käufe gefüllt</th><th colspan=\"2\">Verkäufe gefüllt</th><th>Ø Handelstage Verkauf bis Kauf</th></tr></thead><tbody>");
     for ((topf, woche), w) in &bargeld {
         let summe = |richtung: &str| {
             quoten
@@ -265,18 +296,6 @@ pub fn html(stand: &Stand, punkte: &[Tagespunkt], heute: Datum, text: &mut Strin
                     gefuellt: a.gefuellt.saturating_add(q.gefuellt),
                     verfallen: a.verfallen.saturating_add(q.verfallen),
                 })
-        };
-        let quote = |q: Quote| {
-            q.prozent().map_or_else(
-                || "–".into(),
-                |p| {
-                    format!(
-                        "{p} % ({}/{})",
-                        q.gefuellt,
-                        q.gefuellt.saturating_add(q.verfallen)
-                    )
-                },
-            )
         };
         let verzug: Vec<_> = verzug
             .iter()
@@ -289,15 +308,15 @@ pub fn html(stand: &Stand, punkte: &[Tagespunkt], heute: Datum, text: &mut Strin
             .map_or_else(|| "–".into(), |t| t.to_string());
         let _ = write!(
             text,
-            "<tr><td>{topf:?}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{mittel}</td></tr>",
+            "<tr><td>{topf:?}</td><td>{}</td><td>{}</td><td>{}</td>{}{}<td>{mittel}</td></tr>",
             crate::datum_text(*woche),
             w.quote_bp.map_or_else(|| "–".into(), crate::html::prozent),
-            w.euro_tage(),
-            quote(summe("Kauf")),
-            quote(summe("Verkauf")),
+            gruppiert(w.euro_tage()),
+            fuellquote(summe("Kauf")),
+            fuellquote(summe("Verkauf")),
         );
     }
-    text.push_str("</tbody></table><p class=\"leise\">Nur Messung (#311 M0): Einzelheiten je Anlass und Limitabstand stehen im Analyse-Export.</p>");
+    text.push_str("</tbody></table></div><p class=\"leise\">Nur Messung (#311 M0): Einzelheiten je Anlass und Limitabstand stehen im Analyse-Export.</p>");
 }
 
 #[cfg(test)]
@@ -508,6 +527,25 @@ mod tests {
     }
 
     #[test]
+    fn wochenspalten_unterscheiden_null_und_fehlenden_nachweis() {
+        assert_eq!(gruppiert(25_000), "25.000");
+        assert_eq!(gruppiert(7_124), "7.124");
+        assert_eq!(gruppiert(1_234_567), "1.234.567");
+        let wert = |gefuellt, verfallen| {
+            fuellquote(Quote {
+                gefuellt,
+                verfallen,
+            })
+        };
+        assert!(wert(0, 0).contains(">–<"));
+        assert!(wert(0, 3).contains(">0,00 %<"));
+        assert!(wert(3, 0).contains(">100,00 %<"));
+        assert!(wert(31, 12).contains(">72,09 %<"));
+        assert!(wert(31, 12).contains(">(31/43)<"));
+        assert!(wert(2, 1).contains(">66,67 %<"));
+    }
+
+    #[test]
     fn depotseite_zeigt_bargeld_der_woche() -> Result<(), String> {
         use depot_journal::Journal;
         use depot_kern::Topf;
@@ -526,7 +564,7 @@ mod tests {
         html(j.stand(), &[], tag(17)?, &mut text);
         assert!(text.contains("Leerlauf der letzten vier Wochen"), "{text}");
         // 10.000 € an einem Handelstag, ohne Bewertung keine Quote.
-        assert!(text.contains("<td>10000</td>"), "{text}");
+        assert!(text.contains("<td>10.000</td>"), "{text}");
         let mut leer = String::new();
         html(&Stand::default(), &[], tag(17)?, &mut leer);
         assert!(leer.is_empty());

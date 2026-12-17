@@ -924,12 +924,11 @@ fn live_ki_ausblick_zeigt_neue_einstellungen_und_bewahrt_den_alten_aufruf() -> R
     let vorher = dateien(&wurzel)?;
     for pfad in ["/papier/", "/teil/live"] {
         let html = get(&d, pfad, zeit);
-        let abschnitt = some(
-            html.split_once("<section id=\"ki-ausblick\">")
-                .map(|(_, s)| s),
+        let (verlauf, abschnitt) = some(
+            html.split_once("<section id=\"ki-ausblick\">"),
             "KI-Ausblick",
         )?;
-        let (ausblick, danach) = some(abschnitt.split_once("</section>"), "Ende des KI-Ausblicks")?;
+        let (ausblick, _) = some(abschnitt.split_once("</section>"), "Ende des KI-Ausblicks")?;
         assert_eq!(ausblick.matches("<th scope=\"row\">").count(), 4);
         assert!(ausblick.contains("Papiertag am 05.11.2026 · nach dem letzten Kursabruf"));
         assert!(ausblick.contains("Nächster Aufruf · Claude Opus 5.5 · Denktiefe Hoch"));
@@ -937,10 +936,10 @@ fn live_ki_ausblick_zeigt_neue_einstellungen_und_bewahrt_den_alten_aufruf() -> R
         assert!(ausblick.contains("Vorlauf nach der ersten Nachrichtenaktualisierung"));
         assert!(ausblick.contains("Belegvergleich · Wartet auf einen bestätigten Journalstand."));
         assert!(ausblick.contains("Externe Fragen · Warten auf einen geeigneten Beleg."));
-        assert!(danach.contains("Dachs (Claude Opus 5.5 · Denktiefe Hoch)"));
-        assert!(danach.contains("Maus (GPT-6.2 Sol · Denktiefe Niedrig)"));
-        assert!(danach.contains("Dachs (claude-sonnet-5-5)</a> · Antwort erhalten"));
-        assert!(danach.contains("<details id=\"weitere-ki-auftraege\"><summary>"));
+        assert!(verlauf.contains("Dachs (Claude Opus 5.5 · Denktiefe Hoch)"));
+        assert!(verlauf.contains("Maus (GPT-6.2 Sol · Denktiefe Niedrig)"));
+        assert!(verlauf.contains("Dachs (claude-sonnet-5-5)</a> · Antwort erhalten"));
+        assert!(verlauf.contains("<details id=\"weitere-ki-auftraege\"><summary>"));
     }
     assert_eq!(dateien(&wurzel)?, vorher);
     assert!(d.sperre().warteschlange.is_empty());
@@ -1239,7 +1238,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "91a340f19f698aee96fcb4c7f37a588b5b0277445c7358a64a21fa8cfeee8f80"
+        "42deb86465d405268f1ed8930981b6707e7db94462e6a28e0aa99a0eb1704291"
     );
     Ok(())
 }

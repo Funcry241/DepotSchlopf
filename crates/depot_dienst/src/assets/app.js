@@ -680,6 +680,18 @@
       }).observe(pilz);
     }
   }
+  var eintraege = Array.from(document.querySelectorAll(".gespraechsliste aside a[href]"));
+  if (eintraege.length) {
+    function markiereGespraech() {
+      var aktiv = eintraege.find(function (link) { return link.hash === window.location.hash; }) || eintraege[0];
+      eintraege.forEach(function (link) {
+        if (link === aktiv) { link.setAttribute("aria-current", "location"); }
+        else { link.removeAttribute("aria-current"); }
+      });
+    }
+    window.addEventListener("hashchange", markiereGespraech);
+    markiereGespraech();
+  }
   var mehr = mitTakt && document.querySelector("details#mehr");
   if (mehr && mehr.tagName === "DETAILS") {
     try { mehr.open = localStorage.getItem("bedienklappe") === "auf"; } catch (_) {}

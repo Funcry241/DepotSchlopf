@@ -1683,15 +1683,15 @@ fn verlaufstabelle<'a>(
         return;
     }
     s.push_str(
-        "<div class=\"breit\"><table><tr><th>Auftrag</th><th>Anlass</th><th>Start</th>\
-         <th>Ende</th><th>Ergebnis</th></tr>",
+        "<div class=\"breit\"><table class=\"laeufe\"><thead><tr><th>Auftrag</th><th>Anlass</th><th>Start</th>\
+         <th>Ende</th><th>Ergebnis</th></tr></thead><tbody>",
     );
     for a in laeufe {
         let ergebnis = auftragsergebnis_html(a, z, ki);
         let _ = write!(
             s,
-            "<tr><td>{}<br><span class=\"leise\">{}</span></td><td>{}</td><td>{}</td><td>{}</td>\
-             <td>{ergebnis}{}{}</td></tr>",
+            "<tr><td data-feld=\"Auftrag\">{}<br><span class=\"leise\">{}</span></td><td data-feld=\"Anlass\">{}</td>\
+             <td data-feld=\"Start\">{}</td><td data-feld=\"Ende\">{}</td><td data-feld=\"Ergebnis\">{ergebnis}{}{}</td></tr>",
             maskiere(a.art.name()),
             maskiere(&a.kennung),
             maskiere(&anlass_zeile(a)),
@@ -1704,7 +1704,7 @@ fn verlaufstabelle<'a>(
             protokoll(a, false)
         );
     }
-    s.push_str("</table></div>");
+    s.push_str("</tbody></table></div>");
 }
 
 /// Die bereits eingereihten Auftraege und etwaige Hinweise zur Automatik.
@@ -1800,12 +1800,6 @@ fn taetigkeit(
         );
     }
     letzter_fehler_hinweis(&mut s, z);
-    verlaufstabelle(
-        &mut s,
-        z.verlauf.iter().filter(|a| !update_auftrag(a)).peekable(),
-        z,
-        ki,
-    );
     if let Some(f) = &z.verlauf_fehler {
         let _ = write!(s, "<p class=\"kopf halt\">{}</p>", maskiere(f));
     }
@@ -1815,16 +1809,30 @@ fn taetigkeit(
     {
         let _ = write!(s, "<p class=\"offen\">{}</p>", maskiere(h));
     }
+    laufverlauf(&mut s, z, ki);
     s.push_str("</section>");
     s
 }
 
+fn laufverlauf(s: &mut String, z: &Zustand, ki: &Aufrufe) {
+    let mut laeufe = z.verlauf.iter().filter(|a| !update_auftrag(a));
+    verlaufstabelle(s, laeufe.by_ref().take(3).peekable(), z, ki);
+    let mut weitere = laeufe.peekable();
+    if weitere.peek().is_some() {
+        s.push_str(r#"<details id="weitere-laeufe"><summary>Weitere Läufe</summary>"#);
+        verlaufstabelle(s, weitere, z, ki);
+        s.push_str("</details>");
+    }
+}
+
 fn letzter_fehler_hinweis(s: &mut String, z: &Zustand) {
-    let offen = z.verlauf.iter().enumerate().find_map(|(i, a)| {
+    let mut gemeldet = Vec::new();
+    for (i, a) in z.verlauf.iter().enumerate() {
         if a.erfolg != Some(false)
             || a.art == Art::UpdatePruefen
             || a.anlass == Anlass::Hintergrund
             || a.update_pause.is_some()
+            || gemeldet.contains(&a.art)
             || z.verlauf
                 .iter()
                 .take(i)
@@ -1835,11 +1843,12 @@ fn letzter_fehler_hinweis(s: &mut String, z: &Zustand) {
                         && e.zeit > a.ende.unwrap_or(a.start)
                 }))
         {
-            return None;
+            continue;
         }
-        crate::protokoll::letzter_fehler(&a.protokoll).map(|fehler| (a, fehler))
-    });
-    if let Some((a, fehler)) = offen {
+        let fehler = crate::protokoll::letzter_fehler(&a.protokoll)
+            .or(a.hinweis.as_deref())
+            .unwrap_or("Keine Ursache im Laufprotokoll belegt.");
+        gemeldet.push(a.art);
         let _ = write!(
             s,
             "<p class=\"halt\"><b>Letzter fehlgeschlagener Lauf</b> · {} · {}\
@@ -2001,6 +2010,15 @@ fn gesamtstatus_teil(z: &Zustand, einrichtung: bool) -> String {
         _ => (b.klasse(), b.titel()),
     };
     let automatik = z.automatik_status();
+    if !einrichtung && matches!(b, depot_lage::Betrieb::Bereit) {
+        let stand = z
+            .lage
+            .as_ref()
+            .map_or_else(|| "wird geprüft".to_owned(), |l| zeit_text(l.bild.jetzt));
+        return format!(
+            r#"<section id="betrieb"><div class="livestand"><b>Automatik: Zeitplan {automatik}</b><span class="leise">Stand {stand}</span></div></section>"#
+        );
+    }
     let mut s = format!(
         "<section id=\"betrieb\">{kopf}<div class=\"kopf {klasse}\">{}</div><p>Automatik: Zeitplan {automatik}</p>",
         maskiere(titel)
@@ -2355,12 +2373,12 @@ pub(crate) fn live_mit_ki(
 ) -> String {
     let heute = ortszeit(jetzt).map(|(d, ..)| d);
     let mut s = marke(start);
+    s.push_str(&gesamtstatus_teil(z, false));
+    s.push_str(&zeitstrahl(z, jetzt, live));
+    s.push_str(&taetigkeit(z, heute, live.ki, live.update_sperre));
     if let Some(ausblick) = live.ausblick {
         s.push_str(&ausblick.html(z, jetzt, live.update_sperre.is_some()));
     }
-    s.push_str(&zeitstrahl(z, jetzt, live));
-    s.push_str(&taetigkeit(z, heute, live.ki, live.update_sperre));
-    s.push_str(&gesamtstatus_teil(z, false));
     if z.laufend.is_none()
         && !z.lage_veraltet
         && let Some(diagnose) = z

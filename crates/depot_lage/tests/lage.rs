@@ -240,6 +240,16 @@ fn vorbereitung_zeigt_beide_ergebnisse_maskiert_und_nur_echte_antworten_gruen() 
     let l = lagebild(&umgebung(zeit, Zugang::Offen(j.stand())));
     let html = html::inhalt(&l, &|_| None);
     assert!(html.contains("09.11.2026"));
+    assert!(html.contains("class=\"vorbereitungspaar\""));
+    assert!(!html.contains("Rückblick · Vorbereitung"));
+    let rueckblick = html::inhalt(
+        &lagebild(&umgebung(abends(10)?, Zugang::Offen(j.stand()))),
+        &|_| None,
+    );
+    assert!(rueckblick.contains(
+        r#"<details id="vorbereitung-rueckblick"><summary>Rückblick · Vorbereitung vom 07.11.2026"#
+    ));
+    assert!(rueckblick.contains("für den 09.11.2026</summary>"));
     assert_eq!(html.matches("Einschätzung vorhanden").count(), 1);
     assert!(html.contains("Nicht gefragt") && html.contains("Anbieterpause"));
     assert!(html.contains("These &lt;script&gt;") && !html.contains("<script>"));
