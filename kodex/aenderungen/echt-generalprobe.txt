@@ -1,0 +1,5 @@
+klasse: TestOnly
+zweck: EUNL-Erstkauf mit Testschlüssel am lokalen Testbroker bis zum Neustart mit Teilfüllung und Reststorno prüfen
+pfade:
+crates/depot_auftrag/tests/echt/auftragslauf.rs
+crates/depot_auftrag/tests/echt/auftragslauf/generalprobe.rs

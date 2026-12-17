@@ -1,0 +1,244 @@
+//! Nur ein neues Testverzeichnis, ein flüchtiger Schlüssel und ein lokaler Testbroker.
+//! Die Wiederherstellung läuft in einem eigenen Prozess ohne sendefähigen Client.
+use super::*;
+use depot_journal::{bereichshalt, echtversand::offene_absichten};
+use depot_kern::{abdruck::sha256_hex, messlatte::ibkr::LANGFRIST};
+use depot_regelwerk::langfrist::{self, Entscheidung, Lage};
+
+const NEUSTART: &str = "DEPOT_PROBE_GELESENE_REFERENZ";
+const LIMIT: Cent = Cent(9_600);
+
+fn erster_kauf() -> io::Result<GenehmigterAuftrag> {
+    let geld = LANGFRIST.startkapital;
+    let Some(Entscheidung::Auftrag(kauf)) = langfrist::entscheide(&Lage {
+        geld: Cent(9_599),
+        brief: LIMIT,
+        bestand: 0,
+        bargeld: geld,
+        frei: geld,
+        tagesstart: geld,
+        hochstand: geld,
+        letzte_kennung: 0,
+    }) else {
+        return Err(testfehler("Kein Erstkauf"));
+    };
+    let a = kauf.auftrag();
+    assert_eq!((a.richtung, a.stueck, a.limit), (Richtung::Kauf, 10, LIMIT));
+    assert_eq!(a.isin.als_str(), "IE00B4L5Y983");
+    Ok(kauf)
+}
+
+fn anlegen(b: &Bereich<Echt>, zeit: Zeitpunkt) -> io::Result<()> {
+    b.belege_gatewaykontoart(zeit, Some("CASH"))
+        .map_err(testfehler)?;
+    let pfad = b.daten().join("journal.txt");
+    Journal::einrichten(&pfad).map_err(testfehler)?;
+    let mut j = Journal::oeffnen(&pfad).map_err(testfehler)?;
+    let topf = Topf::neu(TopfId::A, LANGFRIST.startkapital).map_err(testfehler)?;
+    j.setze_topf(&topf).map_err(testfehler)?;
+    j.beobachte(
+        zeit.frankfurt_tag().ok_or_else(|| testfehler("Tag"))?,
+        &format!("echt-start-v1;{};0", sha256_hex(KONTO.as_bytes())),
+    )
+    .map_err(testfehler)
+}
+
+#[test]
+fn erstkauf_abbruch_neustart_teilfuellung_und_reststorno() -> io::Result<()> {
+    if let Ok(referenz) = std::env::var(NEUSTART) {
+        return wiederherstellen(&referenz);
+    }
+    let daten = Testdaten::neu()?;
+    let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| testfehler("Zeit"))?;
+    anlegen(&b, zeit)?;
+    let kauf = erster_kauf()?;
+    let vor = Vorbereitung {
+        daten: &daten.0,
+        stand: teststand(),
+        auftrag: &kauf,
+        frist: Zeitpunkt::lies("2026-11-02T10:01:00Z").ok_or_else(|| testfehler("Frist"))?,
+    };
+    let mut broker = testbroker(zeit, kauf.auftrag().isin.clone(), LIMIT)?;
+    broker.stand = Kontoauszug {
+        bargeld: LANGFRIST.startkapital,
+        ..Kontoauszug::default()
+    };
+    let pfad = b.daten().join("journal.txt");
+    let anfang = fs::read(&pfad)?;
+    let abbruch = |b: &mut Testbroker, v| {
+        auftragslauf(
+            v,
+            b,
+            || Some(zeit),
+            |_, _, _| Err(Brokerausfall::KeineAntwort),
+        )
+    };
+    assert!(matches!(abbruch(&mut broker, vor), Err(Fehler::Freigabe)));
+    // Nach dem Update ist ein Beleg für den alten Build wirkungslos.
+    let alt = Stand {
+        build: &"a".repeat(64),
+        ..vor.stand
+    };
+    testfreigabe(&daten.0, &b, alt, zeit)?;
+    assert!(erstfreigabe::pruefe_gespeichert(&daten.0, alt, zeit));
+    assert!(matches!(abbruch(&mut broker, vor), Err(Fehler::Freigabe)));
+    assert_eq!(broker.aufrufe, 0);
+    assert_eq!(fs::read(&pfad)?, anfang);
+
+    testfreigabe(&daten.0, &b, vor.stand, zeit)?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let adresse = listener.local_addr()?;
+    let netz = thread::spawn(move || {
+        let mut strom = handschlag(&listener, KONTO)?;
+        melde_cash(&mut strom)?;
+        let order = lese(&mut strom)?;
+        assert!(order.starts_with(&nachricht_kopf()));
+        // Der Testbroker hat die Order erhalten und trennt vor der Quittung.
+        Ok(order)
+    });
+    let client = testclient(adresse)?;
+    assert_eq!(client.managed_accounts().map_err(testfehler)?, [KONTO]);
+    broker.client = Some(client);
+    assert!(matches!(
+        abbruch(&mut broker, vor),
+        Ok(Ausgang::AbgleichOffen {
+            nr: 1,
+            grund: Fehler::Unklar(_)
+        })
+    ));
+    pruefe_draht(netz, &broker, true)?;
+    assert!(bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
+    let offen = fs::read(&pfad)?;
+    assert!(abbruch(&mut broker, vor).is_err());
+    assert_eq!(broker.aufrufe, 1);
+    assert_eq!(fs::read(&pfad)?, offen);
+    let referenz = broker
+        .gesendet
+        .take()
+        .ok_or_else(|| testfehler("Order"))?
+        .order_ref;
+    drop(broker);
+    b.setze_leseautomatik(false).map_err(testfehler)?;
+    b.setze_leseautomatik(true).map_err(testfehler)?;
+    let aus = std::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", "echt::auftragslauf::generalprobe::erstkauf_abbruch_neustart_teilfuellung_und_reststorno", "--nocapture"])
+        .env(NEUSTART, referenz).current_dir(&daten.0).output()?;
+    assert!(
+        aus.status.success() && String::from_utf8_lossy(&aus.stdout).contains("Reststorno belegt"),
+        "{aus:?}"
+    );
+    assert!(offene_absichten(&b).map_err(testfehler)?.is_empty());
+    assert!(bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
+    Ok(())
+}
+
+fn wiederherstellen(referenz: &str) -> io::Result<()> {
+    let daten = fs::canonicalize(std::env::current_dir()?)?;
+    assert_eq!(
+        daten.parent(),
+        Some(fs::canonicalize(std::env::temp_dir())?.as_path())
+    );
+    assert!(
+        daten
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("depot-auftrag-papier-test-"))
+    );
+    let b = Bereich::<Echt>::laden(&daten)
+        .map_err(testfehler)?
+        .ok_or_else(|| testfehler("Konto"))?;
+    assert_eq!(b.konto(), KONTO);
+    let pfad = b.daten().join("journal.txt");
+    let vorher = fs::read(&pfad)?;
+    let offen = offene_absichten(&b).map_err(testfehler)?;
+    let [(a, l)] = offen.as_slice() else {
+        return Err(testfehler("Genau eine Absicht erwartet"));
+    };
+    assert_eq!((a.referenz(), l.stueck, l.limit), (referenz, 10, LIMIT));
+    assert_eq!(
+        Journal::oeffnen(&pfad)
+            .map_err(testfehler)?
+            .stand()
+            .auftrag(a.nr())
+            .map(|x| x.zustand),
+        Some(AuftragsZustand::Unbekannt)
+    );
+    assert!(echtversand::wiederanlauf(&b, |_, _| Err(Brokerausfall::KeineAntwort)).is_err());
+    let mut order = Brokerorder {
+        konto: KONTO.into(),
+        kontrakt: 123,
+        referenz: referenz.into(),
+        broker_id: 4711,
+        angelegt: None,
+        richtung: Richtung::Kauf,
+        stueck: 10,
+        limit: LIMIT,
+        orderart: "LMT".into(),
+        gueltigkeit: "DAY".into(),
+        waehrung: "EUR".into(),
+        zustand: KontoStatus::Offen,
+        korrektur: false,
+        ausfuehrungen: vec![Ausfuehrungsnachweis {
+            id: "erstkauf.01".into(),
+            platz: "IBIS".into(),
+            zeit: a.zeit(),
+            stueck: 4,
+            kurs: LIMIT,
+            gebuehr: None,
+        }],
+        auszug: Kontoauszug {
+            bargeld: Cent(61_550),
+            bestand: BTreeMap::from([(l.isin.clone(), 4)]),
+            offene: [a.nr()].into(),
+            ..Kontoauszug::default()
+        },
+    };
+    let lesen = |o: &Brokerorder| echtversand::wiederanlauf(&b, |_, _| Ok(o.clone()));
+    assert!(lesen(&order).is_err());
+    assert_eq!(fs::read(&pfad)?, vorher);
+    for f in &mut order.ausfuehrungen {
+        f.gebuehr = Some(Cent(50));
+    }
+    assert_eq!(
+        lesen(&order).map_err(testfehler)?,
+        Some(AuftragsZustand::Teilgefuellt)
+    );
+    let teil = fs::read(&pfad)?;
+    assert_eq!(
+        lesen(&order).map_err(testfehler)?,
+        Some(AuftragsZustand::Teilgefuellt)
+    );
+    assert_eq!(fs::read(&pfad)?, teil);
+    pruefe_stand(&pfad, 6, a.zeit())?;
+    order.zustand = KontoStatus::Storniert;
+    order.auszug.offene.clear();
+    assert_eq!(
+        lesen(&order).map_err(testfehler)?,
+        Some(AuftragsZustand::Storniert)
+    );
+    pruefe_stand(&pfad, 0, a.zeit())?;
+    let ende = fs::read(&pfad)?;
+    assert_eq!(lesen(&order).map_err(testfehler)?, None);
+    assert_eq!(fs::read(&pfad)?, ende);
+    println!("Reststorno belegt");
+    Ok(())
+}
+
+fn pruefe_stand(pfad: &Path, rest: u64, zeit: Zeitpunkt) -> io::Result<()> {
+    let j = Journal::oeffnen(pfad).map_err(testfehler)?;
+    let s = j.stand();
+    let [a] = s.auftraege() else {
+        return Err(testfehler("Genau ein Auftrag erwartet"));
+    };
+    assert_eq!((a.gefuellt(), a.offen_stueck()), (4, rest));
+    assert_eq!(a.ausfuehrungen.len(), 1);
+    assert_eq!(a.ausfuehrungen.first().map(|f| f.gebuehr), Some(Cent(50)));
+    let t = s
+        .toepfe()
+        .get(&TopfId::A)
+        .ok_or_else(|| testfehler("Topf A"))?;
+    assert_eq!((t.stueck(&a.beleg.isin), t.bargeld()), (4, Cent(61_550)));
+    assert!(!s.echtfenster_frei(zeit.frankfurt_tag().ok_or_else(|| testfehler("Tag"))?));
+    Ok(())
+}
