@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: EUNL bei Kursgewinnen über dem Kaufziel halten und Nachkäufe weiterhin zum Briefkurs begrenzen
+pfade:
+crates/depot_regelwerk/src/langfrist.rs
