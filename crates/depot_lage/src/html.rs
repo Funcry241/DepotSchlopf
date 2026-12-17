@@ -285,11 +285,46 @@ fn vorbereitung(l: &Lagebild, knopf: Knopf<'_>, s: &mut String) {
     s.push_str("</section>");
 }
 
-fn budget(l: &Lagebild, s: &mut String) {
-    if l.budget.is_empty() && l.gemini_budget.is_none() {
-        return;
+fn budget(l: &Lagebild, s: &mut String, eigenstaendig: bool) {
+    s.push_str("<section id=\"papier-ki-budget\"><h2>KI-Budget</h2>");
+    if l.budget.is_empty() {
+        if l.punkte
+            .iter()
+            .any(|p| p.abhilfe == Some(Abhilfe::JournalEinrichten))
+        {
+            s.push_str("<p>Die Budgets von Dachs und Maus erscheinen, sobald das Papierjournal eingerichtet ist.");
+            if !eigenstaendig {
+                s.push_str(
+                    " <a id=\"papier-ki-budget-journal\" href=\"/aufgaben#journal\">Zur Aufgabe „Papierjournal einrichten“</a>",
+                );
+            }
+            s.push_str("</p>");
+        } else {
+            s.push_str("<p>Die Budgets von Dachs und Maus sind derzeit nicht verfügbar. Den Grund findest du unter „Bereitschaft“.</p>");
+        }
     }
-    s.push_str("<section><h2>KI-Budget</h2><div class=\"budget-uebersicht\">");
+    if !l.budget.is_empty() || l.gemini_budget.is_some() {
+        budgetkarten(l, s);
+    }
+    if !l.budget.is_empty() {
+        s.push_str(
+            "<details id=\"papier-ki-budget-hilfe\"><summary id=\"papier-ki-budget-erklaerung\">Wie werden Verbrauch und Rest berechnet?</summary>\
+             <p><b>Verbraucht</b> ist, was die Anbieter je Aufruf \
+             gemeldet haben (daten/anbieter.txt). <b>Gebucht</b> sind bestätigte tatsächliche Kosten \
+             plus ungeklärte Höchstkosten im Journal. Fehlende Abrechnungen bleiben voll gebucht.</p>\
+             <p><b>Verfügbar</b> ist der Monatsrest. Der Tagesrahmen verteilt ihn auf die verbleibenden \
+             Handelstage. An börsenfreien Tagen zählt heute für die Vorbereitung mit. Nach dem letzten Handelstag \
+             gilt höchstens der Betrag für einen Kurzaufruf je KI. Zusatzfragen lassen die Rücklage für Erstmeinungen frei.</p></details>",
+        );
+    }
+    if !eigenstaendig {
+        s.push_str("<p id=\"grenzen\"><a id=\"papier-ki-budget-grenzen\" href=\"/papier/einrichtung#grenzen\">Alle Grenzen und Budgets ansehen</a></p>");
+    }
+    s.push_str("</section>");
+}
+
+fn budgetkarten(l: &Lagebild, s: &mut String) {
+    s.push_str("<div class=\"budget-uebersicht\">");
     for b in &l.budget {
         let klasse = match b.status {
             BudgetStatus::Bereit => "gut",
@@ -347,14 +382,7 @@ fn budget(l: &Lagebild, s: &mut String) {
              <p>{kontingent}</p></article>"
         );
     }
-    s.push_str(
-        "</div><p class=\"leise\"><b>Verbraucht</b> ist, was die Anbieter je Aufruf \
-         gemeldet haben (daten/anbieter.txt). <b>Gebucht</b> sind bestätigte tatsächliche Kosten \
-         plus ungeklärte Höchstkosten im Journal. Fehlende Abrechnungen bleiben voll gebucht. \
-         <b>Verfügbar</b> ist der Monatsrest. Der Tagesrahmen verteilt ihn auf die verbleibenden \
-         Handelstage. An börsenfreien Tagen zählt heute für die Vorbereitung mit. Nach dem letzten Handelstag \
-         gilt höchstens der Betrag für einen Kurzaufruf je KI. Zusatzfragen lassen die Rücklage für Erstmeinungen frei.</p></section>",
-    );
+    s.push_str("</div>");
 }
 
 /// Je Handelstag: lief der Papiertag, und wer von Dachs und Maus hat beigetragen.
@@ -444,7 +472,7 @@ pub fn splitbewertung(depot: &crate::DepotLage, html: &mut String) {
     }
 }
 
-fn depot(l: &Lagebild, s: &mut String) {
+fn depot(l: &Lagebild, s: &mut String, eigenstaendig: bool) {
     let Some(d) = &l.depot else {
         return;
     };
@@ -531,7 +559,12 @@ fn depot(l: &Lagebild, s: &mut String) {
         }
         s.push_str("</table></div>");
     }
-    s.push_str("<p><a href=\"/depot\">Mehr zum Depot</a></p></section>");
+    if !eigenstaendig {
+        s.push_str(
+            "<p><a id=\"papier-depot-details\" href=\"/papier/depot\">Mehr zum Depot</a></p>",
+        );
+    }
+    s.push_str("</section>");
 }
 
 /// Basispunkte als Prozent mit Vorzeichen: `+2,46 %`, `−0,01 %`, `±0,00 %`.
@@ -685,8 +718,12 @@ fn gespraech(l: &Lagebild, s: &mut String) {
     s.push_str("</section>");
 }
 
-/// Gemeinsame Anzeige der geltenden Grenzen im Lagebild und in der Einrichtung.
+/// Die Einrichtung verlinkt auf die aktuellen Budgetkarten im Papiergeldbereich.
 pub fn grenzen(s: &mut String, werte: &[crate::Grenzwert]) {
+    grenzentabelle(s, werte, false);
+}
+
+fn grenzentabelle(s: &mut String, werte: &[crate::Grenzwert], eigenstaendig: bool) {
     s.push_str("<section id=\"grenzen\"><h2>Grenzen und Budgets</h2><table>");
     for g in werte {
         let _ = write!(
@@ -696,7 +733,13 @@ pub fn grenzen(s: &mut String, werte: &[crate::Grenzwert]) {
             maskiere(&g.wert)
         );
     }
-    s.push_str("</table><p class=\"leise\">Diese Schutzgrenzen gelten für jeden Lauf. Änderungen brauchen deine ausdrückliche Freigabe. Verbrauch und Rest je KI findest du unter Übersicht → Papiergeld → KI-Budget.</p></section>");
+    s.push_str("</table><p class=\"leise\">Diese Schutzgrenzen gelten für jeden Lauf. Änderungen brauchen deine ausdrückliche Freigabe. ");
+    if eigenstaendig {
+        s.push_str("<a href=\"#papier-ki-budget\">Zum KI-Budget</a>");
+    } else {
+        s.push_str("Verbrauch und Rest je KI findest du unter <a href=\"/papier/#papier-ki-budget\">Übersicht → Papiergeld → KI-Budget</a>.");
+    }
+    s.push_str("</p></section>");
 }
 
 /// Die Abschnitte des Lagebilds ohne Seitenrahmen. `knopf` setzt zu jeder Abhilfe ein
@@ -723,21 +766,24 @@ fn ausstiegsplaene(l: &Lagebild, s: &mut String) {
     s.push_str("</ul></section>");
 }
 
-/// Wie `inhalt`; ohne Gesamtstatus, wenn die Oberflaeche ihn selbst zeigt (mit dem Zeitplan).
-pub fn inhalt_mit(l: &Lagebild, knopf: Knopf<'_>, mit_betrieb: bool) -> String {
+/// Der eigenständige Bericht enthält auch Gesamtstatus und Grenzen. Im Dienst stehen
+/// der Gesamtstatus im Seitenkopf und die vollständigen Grenzen in der Einrichtung.
+pub fn inhalt_mit(l: &Lagebild, knopf: Knopf<'_>, eigenstaendig: bool) -> String {
     let mut s = String::with_capacity(16_384);
-    if mit_betrieb {
+    if eigenstaendig {
         kopf(l, &mut s);
     }
     ausstiegsplaene(l, &mut s);
     vorbereitung(l, knopf, &mut s);
     punkte(l, knopf, &mut s);
     tage(l, &mut s);
-    budget(l, &mut s);
-    depot(l, &mut s);
+    budget(l, &mut s, eigenstaendig);
+    depot(l, &mut s, eigenstaendig);
     prognosen(l, &mut s);
     gespraech(l, &mut s);
-    grenzen(&mut s, &l.grenzen);
+    if eigenstaendig {
+        grenzentabelle(&mut s, &l.grenzen, true);
+    }
     s
 }
 

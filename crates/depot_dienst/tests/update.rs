@@ -1516,7 +1516,7 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null}={}) {
+function browser({takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,sprung=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const haltKlassen=new Set(), hinweis={}, beobachter=[];
   const pilz={classList:{toggle(name,an){if(an)haltKlassen.add(name);else haltKlassen.delete(name);}}};
@@ -1552,6 +1552,8 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
   const plane=(f,delay)=>{const id=++nr;timers.set(id,{f,at:now+delay});return id;};
   const document={activeElement:null,body:{hasAttribute:()=>takt,toggleAttribute(k,v){this[k]=v;}},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
     if(id==='update-hinweis')return hinweis;
+    if(sprung && id===sprung.id)return sprung.ziel;
+    if(sprung && id==='betriebsleiste')return sprung.leiste;
     if(id.startsWith('ki-budget-'))return budget?.ids[id]??null;
     const fokuselement=elements.map(e=>e.fokuspunkte.get(id)).find(Boolean);
     if(id.startsWith('schritt-'))return fokuselement??null;
@@ -1560,7 +1562,8 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
     if(s==='#not-halt')return pilz;
     if(s==="[data-pilz] output")return haltausgabe;
     if(s===".otterlampe")return tafel;
-    if(s==="details#mehr")return {open:true};
+    if(sprung && s===".live-kopf")return sprung.kopf;
+    if(s==="details#mehr")return sprung?{tagName:'DETAILS',addEventListener(){},querySelectorAll:()=>[]}:{open:true};
     if(s==='form[data-erstfreigabe]')return budget?.erstfreigabe??null;
     if(s==='[data-blindentscheidung]')return blind?{}:null;
     if(s.includes('[data-figuren]')){
@@ -1576,9 +1579,10 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
   },querySelectorAll:s=>s==='[data-teil]'?elements:s==='form[data-aenderungen]'?forms:[]};
   vm.runInNewContext(script,{document,IntersectionObserver,navigator:{credentials:budget?.credentials},URL,URLSearchParams,AbortController,Set,Date:{now:()=>now},
     FormData:function(form){return Object.entries(form.elements).map(([name,field])=>[name,field.value]);},
+    getComputedStyle:el=>({position:el.position}),
     window:{confirm,matchMedia:()=>({matches:bewegungReduziert}),addEventListener:(n,f)=>events[n]=f,
       isSecureContext:!!budget,PublicKeyCredential:budget?{}:null,
-      location:{href,origin:new URL(href).origin,replace:u=>navigations.push(u),reload:()=>navigations.push(href)}},
+      location:{href,hash:new URL(href).hash,origin:new URL(href).origin,replace:u=>navigations.push(u),reload:()=>navigations.push(href)}},
     performance:{now:()=>now},requestAnimationFrame:f=>plane(()=>f(now),100),
     setTimeout:plane,clearTimeout:id=>timers.delete(id),
     fetch:(url,options)=>{requests.push({url,options});return response(url,options)}
@@ -1688,6 +1692,49 @@ test('Papierprüfungen lassen den Fokus außerhalb ihres Abschnitts',async()=>{
   await b.advance(2000);
   assert.equal(b.document.activeElement,ausserhalb);
   assert.equal(b.document.getElementById(id).focusOptionen,undefined);
+});
+test('Budgetsprünge beachten die Betriebsleiste einmal nach dem Nachladen und lassen Eingaben in Ruhe',async()=>{
+  for(const id of ['papier-ki-budget','grenzen']){
+    for(const art of [null,'wheel','keydown','pointerdown','touchstart']){
+      const spruenge=[];
+      let hoehe=175;
+      const leiste={position:'sticky',getBoundingClientRect:()=>({height:hoehe})};
+      const ziel={style:{},scrollIntoView(o){spruenge.push([o.block,this.style.scrollMarginTop]);}};
+      const sprung={id,ziel,leiste,kopf:id==='papier-ki-budget'?leiste:null};
+      const b=browser({takt:true,sprung,href:'http://127.0.0.1:47410/papier/#'+id,
+        response:()=>reply(health()+'<i data-version="1-1-1"></i>')});
+      assert.deepEqual(spruenge,[['start','183px']]);
+      hoehe=218.5;
+      if(art)b.events[art]();
+      await b.advance(0);
+      await b.advance(2000);
+      assert.deepEqual(spruenge,art?[['start','183px']]:[['start','183px'],['start','227px']]);
+    }
+  }
+});
+test('Papiergeld behält den Tastaturfokus auf Budgethilfe und Links nur bei weiterhin vorhandenem Ziel',async()=>{
+  for(const [tag,id] of [['summary','papier-ki-budget-erklaerung'],['a','papier-ki-budget-journal'],
+    ['a','papier-ki-budget-grenzen'],['a','papier-depot-details']]){
+    let version=0;
+    const b=browser({takt:true,parts:1,urls:['/teil/live'],response:u=>{
+      if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-'+(++version)+'"></i>');
+      return reply(health()+(version===3?'':('<'+tag+' id="'+id+'">Stand '+version+'</'+tag+'>')));
+    }});
+    await b.advance(0);
+    const alt=b.document.getElementById(id);
+    b.document.activeElement=alt;
+    await b.advance(2000);
+    const neu=b.document.getElementById(id);
+    assert.notEqual(neu,alt);
+    assert.equal(b.document.activeElement,neu,id);
+    assert.equal(neu.focusOptionen.preventScroll,true);
+    await b.advance(2000);
+    assert.equal(b.document.activeElement,b.document.body);
+    const ausserhalb={id};
+    b.document.activeElement=ausserhalb;
+    await b.advance(2000);
+    assert.equal(b.document.activeElement,ausserhalb);
+  }
 });
 test('Ändern und Zurücksetzen zeigen genau den Speicherbedarf; Verlassen warnt',()=>{
   const f=formular(),b=browser({forms:[f]});

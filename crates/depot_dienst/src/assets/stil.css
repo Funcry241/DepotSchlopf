@@ -831,6 +831,18 @@ main :is(td,th),main .zugang-tabelle td,main td button{overflow-wrap:break-word}
  #grenzen td:first-child{width:auto;border:0;padding-bottom:0}
  .zugang-tabelle td{padding-inline:0}
 }
+/* Die Spalten folgen der Textgröße und der verfügbaren Kartenbreite. */
+#papier-ki-budget .budget-karte,section#grenzen{container:budgetplatz / inline-size}
+#papier-ki-budget h2,section#grenzen h2{font-size:max(16px,1em)}
+#papier-ki-budget .budget-karte h3{font-size:1em}
+@container budgetplatz (max-width:16em){
+ #papier-ki-budget .budget-karte dl{grid-template-columns:1fr;gap:0}
+ #papier-ki-budget .budget-karte dt:not(:first-child){border-top:1px solid var(--linie);margin-top:.5em;padding-top:.5em}
+}
+@container budgetplatz (max-width:21em){
+ #grenzen td{display:block}
+ #grenzen td:first-child{width:auto;border:0;padding-bottom:0}
+}
 main th:not([scope=row]){position:sticky;top:0;background:var(--flaeche);z-index:1}
 main :is(td.z,th.z,[data-wert]){text-align:right}
 main .einrichtungskopf{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 16px}
