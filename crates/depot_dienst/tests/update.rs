@@ -264,6 +264,44 @@ fn gefundenes_update_ist_global_sichtbar_und_braucht_weiter_bestaetigung() -> Re
 }
 
 #[test]
+fn updateangebot_trennt_erneute_suche_von_der_bestaetigten_version() -> Result<(), String> {
+    let ort = ordner()?;
+    fs::write(
+        ort.join("daten/update_angebot.txt"),
+        format!(
+            "update-angebot-v1;{UPDATE_ALT};{UPDATE_SHA};-\nvorschau-v1;2026-12-12\nNeuer Stand\n\n"
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    let d = dienst(ort);
+    let bestaetigung = format!("href=\"/bestaetigen?art=update&amp;sha={UPDATE_SHA}\"");
+    for pfad in ["/teil/update", "/teil/aufgaben"] {
+        let html = get(&d, pfad)?;
+        let (_, angebot) = some(html.split_once("Neue Version <strong>"), pfad)?;
+        let (sichtbar, _) = some(angebot.split_once("<details"), "Update-Details")?;
+        assert!(sichtbar.contains(&bestaetigung), "{pfad}");
+        assert!(sichtbar.contains(">Erneut suchen</button>"), "{pfad}");
+        assert!(!angebot.contains("<summary>Erneut suchen</summary>"));
+        assert_eq!(angebot.matches("value=\"update_pruefen\"").count(), 1);
+        let (_, formular) = some(sichtbar.split_once("<form "), "Suchformular")?;
+        let (suche, _) = some(formular.split_once("</form>"), "Ende des Suchformulars")?;
+        assert!(suche.contains("method=\"post\" action=\"/ausfuehren\""));
+        assert!(suche.contains(&format!("name=\"t\" value=\"{TOKEN}\"")));
+        assert!(suche.contains("name=\"art\" value=\"update_pruefen\""));
+        assert!(!suche.contains("name=\"sha\"") && !suche.contains("geprueft"));
+    }
+    assert!(d.sperre().warteschlange.is_empty());
+    assert!(post_auftrag(&d, "update_pruefen")?.contains("m=updatesuche_eingereiht"));
+    assert!(post_auftrag(&d, "update_pruefen")?.contains("m=updatesuche_belegt"));
+    assert!(!get(&d, "/teil/update")?.contains(&bestaetigung));
+    assert_eq!(lauf_ab(&d, mittag()?)?, Art::UpdatePruefen);
+    assert!(d.sperre().warteschlange.is_empty());
+    assert!(!d.neustart_bereit());
+    assert!(get(&d, "/teil/update")?.contains(&bestaetigung));
+    Ok(())
+}
+
+#[test]
 fn automatische_updatesuche_wartet_auf_auftraege_und_vermerkt_den_abstand() -> Result<(), String> {
     let wurzel = ordner()?;
     let automatisch = || {
@@ -531,6 +569,12 @@ fn neutrale_updateabschluesse_bleiben_im_verlauf_lesbar() -> Result<(), String> 
         assert!(!html.contains("Erneut zur Freigabe"), "{html}");
         assert!(!rueckfall::offen_pfad(&wurzel).exists());
 
+        if code != 1 {
+            let aufgaben = get(&d, "/teil/aufgaben")?;
+            assert!(aufgaben.contains(titel), "{titel}");
+            assert!(aufgaben.contains("Nach Update suchen"));
+            assert!(!aufgaben.contains("/bestaetigen?art=update"));
+        }
         let live = get(&d, "/teil/live")?;
         if code == 1 {
             assert!(live.contains(titel));
@@ -567,7 +611,8 @@ fn einrichtung_zeigt_update_und_sperrt_den_knopf_bis_alle_auftraege_fertig_sind(
         let html = get(&d, "/teil/update")?;
         assert!(html.contains("Eine neue Version ist verfügbar."));
         assert!(html.contains("disabled>Update installieren</button>"));
-        assert!(html.contains("Möglich, sobald kein anderer Auftrag mehr läuft oder wartet."));
+        assert!(html.contains("installieren, sobald kein anderer Auftrag mehr läuft oder wartet."));
+        assert!(html.contains(">Erneut suchen</button>"));
         Ok(())
     };
     pruefe_knopf()?;
@@ -635,7 +680,8 @@ fn update_laeuft_allein_und_sperrt_auftraege_bis_zum_neustart() -> Result<(), St
 fn knoepfe_auf_der_einrichtung_und_marke_des_starts() -> Result<(), String> {
     let d = dienst(ordner()?);
     let seite = get(&d, "/einrichtung")?;
-    assert!(seite.contains("id=\"update\""));
+    let (vor_quellen, _) = some(seite.split_once("id=\"quellen\""), "Datenquellen")?;
+    assert!(vor_quellen.contains("id=\"update\""));
     assert!(seite.contains("name=\"art\" value=\"update_pruefen\""));
     assert!(!seite.contains("/bestaetigen?art=update"));
     let marke = format!("data-start=\"{}\"", d.start);

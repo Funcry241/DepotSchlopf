@@ -3043,16 +3043,10 @@ pub(crate) fn update_aktionen(
             );
         } else if z.auftrag_stand(Art::UpdatePruefen).is_some() {
             suchknopf(&mut s, token, z, true);
-        } else if letzte_update_pause(z).is_some() {
-            suchstand(&mut s, z);
-            suchknopf(&mut s, token, z, true);
         } else if let Some(angebot) = z.update_angebot().filter(|a| a.passt(update.version)) {
             zeige_update_angebot(&mut s, token, z, angebot, update.freigabe);
-            s.push_str("<details><summary>Erneut suchen</summary>");
-            suchknopf(&mut s, token, z, false);
-            s.push_str("</details>");
         } else {
-            if hinweis.is_empty() {
+            if hinweis.is_empty() || letzte_update_pause(z).is_some() {
                 suchstand(&mut s, z);
             }
             suchknopf(&mut s, token, z, true);
@@ -3094,7 +3088,7 @@ pub(crate) fn update_aktionen(
 fn suchknopf(s: &mut String, token: &str, z: &Zustand, primaer: bool) {
     let _ = write!(
         s,
-        "<p>{}</p>",
+        "<div class=\"aktionszeile\">{}</div>",
         auftrag_knopf(token, z, Art::UpdatePruefen, "Nach Update suchen", primaer)
     );
 }
@@ -3149,6 +3143,11 @@ pub(crate) fn zeige_update_angebot(
     freigabe: crate::update_angebot::Freigabe,
 ) {
     use crate::update_angebot::Freigabe;
+    if letzte_update_pause(z).is_some() {
+        suchstand(s, z);
+        suchknopf(s, token, z, true);
+        return;
+    }
     let version = crate::rueckfall::kurz(&angebot.neu);
     let _ = write!(
         s,
@@ -3195,18 +3194,25 @@ pub(crate) fn zeige_update_angebot(
             }
             Freigabe::Erteilt => {}
         }
-    } else if z.update_wartet_auf_ruhe() {
-        s.push_str("<p class=\"kopf offen\">Eine neue Version ist verfügbar.</p>");
-        s.push_str(
-            "<p><button type=\"button\" disabled>Update installieren</button>\
-                  Möglich, sobald kein anderer Auftrag mehr läuft oder wartet.</p>",
-        );
+        s.push_str("<details><summary>Erneut suchen</summary>");
+        suchknopf(s, token, z, false);
+        s.push_str("</details>");
     } else {
-        s.push_str("<p class=\"kopf gut\">Die neue Version ist bereit zur Installation.</p><p>DepotSchlopf prüft die Version, sichert deine Papierdaten und startet neu. Das dauert einige Minuten.</p>");
+        let installation = if z.update_wartet_auf_ruhe() {
+            s.push_str(
+                "<p class=\"kopf offen\">Eine neue Version ist verfügbar.</p>\
+                        <p>Du kannst sie installieren, sobald kein anderer Auftrag mehr läuft oder wartet.</p>",
+            );
+            "<button type=\"button\" disabled>Update installieren</button>".to_owned()
+        } else {
+            s.push_str("<p class=\"kopf gut\">Die neue Version ist bereit zur Installation.</p>\
+                        <p>DepotSchlopf prüft, ob diese Version noch aktuell ist. Nur dann sichert es deine Papierdaten, installiert das Update und startet neu. Das dauert einige Minuten.</p>");
+            bestaetigungslink(Art::Update, "Update installieren", Some(&angebot.neu), true)
+        };
+        let suche = auftrag_knopf(token, z, Art::UpdatePruefen, "Erneut suchen", false);
         let _ = write!(
             s,
-            "<p>{}</p>",
-            bestaetigungslink(Art::Update, "Update installieren", Some(&angebot.neu), true)
+            r#"<div class="aktionszeile">{installation}{suche}</div>"#
         );
     }
     if anzahl > 0 {
