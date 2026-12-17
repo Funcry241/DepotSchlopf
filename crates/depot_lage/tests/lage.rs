@@ -631,6 +631,76 @@ fn budget_monat_voll_und_uhr_rueckwaerts() -> Result<(), String> {
 }
 
 #[test]
+fn budgetwerte_bleiben_ohne_aufklappen_lesbar_und_export_behaelt_grenzen() -> Result<(), String> {
+    let ort = Ort::neu()?;
+    let j = ort.oeffnen()?;
+    let mut l = lagebild(&umgebung(abends(5)?, Zugang::Offen(j.stand())));
+    let dachs = some(
+        l.budget.iter_mut().find(|b| b.berater == BeraterId::Dachs),
+        "Dachs",
+    )?;
+    dachs.status = BudgetStatus::Gesperrt("Kosten <offen>".into());
+    let seite = html::seite(&l);
+    assert_eq!(seite.matches("<h2>Grenzen und Budgets</h2>").count(), 1);
+    assert!(seite.contains("href=\"#papier-ki-budget\""));
+    assert!(!seite.contains("href=\"/"));
+    assert!(seite.contains("<h2>Papierdepot</h2>"));
+    let dienst = html::inhalt_mit(&l, &|_| None, false);
+    assert!(!dienst.contains("<h2>Grenzen und Budgets</h2>"));
+    assert!(dienst.contains("href=\"/papier/einrichtung#grenzen\""));
+    assert!(dienst.contains("href=\"/papier/depot\">Mehr zum Depot</a>"));
+    for inhalt in [seite, dienst] {
+        let (_, budget) = some(inhalt.split_once("id=\"papier-ki-budget\""), "Budget")?;
+        let (budget, _) = some(budget.split_once("</section>"), "Budgetende")?;
+        let (karten, erklaerung) = some(
+            budget.split_once("<details id=\"papier-ki-budget-hilfe\"><summary>"),
+            "geschlossene Budgethilfe",
+        )?;
+        let (hilfe, _) = some(erklaerung.split_once("</details>"), "Hilfeende")?;
+        for name in ["Dachs", "Maus"] {
+            assert!(karten.contains(&format!("<h3>{name}</h3>")));
+        }
+        assert!(karten.contains("class=\"halt\">gesperrt: Kosten &lt;offen&gt;</p>"));
+        assert!(!karten.contains("Kosten <offen>"));
+        for feld in [
+            "Verbraucht im Monat",
+            "Gebucht im Monat",
+            "Verfügbar im Monat",
+            "Heute / Tagesrahmen frei",
+        ] {
+            assert_eq!(karten.matches(feld).count(), 2, "{feld}");
+        }
+        assert!(!karten.contains("daten/anbieter.txt"));
+        assert!(
+            hilfe.contains("daten/anbieter.txt") && hilfe.contains("Rücklage für Erstmeinungen")
+        );
+        assert!(!hilfe.contains("<article") && !hilfe.contains("<form"));
+    }
+    Ok(())
+}
+
+#[test]
+fn nur_ein_fehlendes_journal_verweist_auf_die_einrichtung() -> Result<(), String> {
+    for journal in [
+        Zugang::NichtEingerichtet,
+        Zugang::Belegt,
+        Zugang::Fehler("defekt"),
+    ] {
+        let l = lagebild(&umgebung(abends(5)?, journal));
+        let dienst = html::inhalt_mit(&l, &|_| None, false);
+        let fehlt = matches!(journal, Zugang::NichtEingerichtet);
+        assert_eq!(dienst.contains("href=\"/aufgaben#journal\""), fehlt);
+        assert!(!dienst.contains("papier-ki-budget-hilfe"));
+        assert!(!dienst.contains("Verfügbar im Monat"));
+        let export = html::seite(&l);
+        assert!(!export.contains("href=\"/aufgaben"));
+        assert!(export.contains("id=\"papier-ki-budget\""));
+        assert!(export.contains("href=\"#papier-ki-budget\""));
+    }
+    Ok(())
+}
+
+#[test]
 fn seite_maskiert_jeden_text() -> Result<(), String> {
     let ort = Ort::neu()?;
     let mut j = ort.oeffnen()?;

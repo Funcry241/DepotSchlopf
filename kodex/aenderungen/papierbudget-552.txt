@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Budgethilfe aufklappbar machen, fehlendes Papierjournal erklären und die Links zu Grenztabelle und Papierdepot für Dienst und Lagebericht trennen
+pfade:
+crates/depot_dienst/tests/dienst/einrichtung.rs
+crates/depot_lage/src/html.rs
+crates/depot_lage/tests/lage.rs

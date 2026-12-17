@@ -588,6 +588,48 @@ fn neuer_schluessel_ist_wieder_nur_hinterlegt() -> Result<(), String> {
 }
 
 #[test]
+fn papierbudget_fuehrt_zum_journal_und_zur_einzigen_grenztabelle() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let journal = wurzel.join("daten/journal.txt");
+    let d = Dienst::neu(
+        wurzel,
+        TOKEN.into(),
+        echo_starter(false),
+        depot_dienst::lagerechner(Arc::new(Attrappe::default())),
+    );
+    let zeit = donnerstag(7, 10)?;
+    assert!(d.schritt(zeit).is_none());
+    let leer = get(&d, "/papier/", zeit);
+    let (_, budget) = some(leer.split_once("id=\"papier-ki-budget\""), "Budget")?;
+    let (budget, _) = some(budget.split_once("</section>"), "Budgetende")?;
+    assert!(budget.contains("<h3>Gemini</h3>"));
+    assert!(budget.contains("href=\"/aufgaben#journal\""));
+    assert!(!budget.contains("<form") && !budget.contains("Verfügbar im Monat"));
+    assert!(get(&d, "/aufgaben", zeit).contains("id=\"journal\""));
+    assert!(!journal.exists());
+    depot_journal::Journal::einrichten(&journal).map_err(|e| format!("{e:?}"))?;
+    let zeit = donnerstag(7, 11)?;
+    assert!(d.schritt(zeit).is_none());
+    for pfad in ["/papier/", "/teil/live"] {
+        let seite = get(&d, pfad, zeit);
+        assert_eq!(seite.matches("id=\"papier-ki-budget\"").count(), 1);
+        assert_eq!(seite.matches("class=\"budget-karte\"").count(), 3);
+        assert!(seite.contains("id=\"papier-ki-budget-hilfe\""));
+        assert!(seite.contains("href=\"/papier/einrichtung#grenzen\""));
+        assert!(seite.contains("href=\"/papier/depot\">Mehr zum Depot</a>"));
+        assert!(!seite.contains("<h2>Grenzen und Budgets</h2>"));
+        assert!(!seite.contains("href=\"/aufgaben#journal\""));
+    }
+    let einrichtung = get(&d, "/papier/einrichtung", zeit);
+    assert_eq!(einrichtung.matches("id=\"grenzen\"").count(), 1);
+    assert!(einrichtung.contains("<h2>Grenzen und Budgets</h2><table>"));
+    assert!(einrichtung.contains("href=\"/papier/#papier-ki-budget\""));
+    assert!(get(&d, "/papier/depot", zeit).contains("<h2>Internes Papierdepot</h2>"));
+    assert!(!get(&d, "/echt/", zeit).contains("id=\"papier-ki-budget\""));
+    Ok(())
+}
+
+#[test]
 fn einrichtung_zeigt_journalbelege_eingeklappt_und_einen_defekt_offen() -> Result<(), String> {
     let wurzel = ordner()?;
     let journal = wurzel.join("daten/journal.txt");
