@@ -2210,6 +2210,46 @@ test('Echtstand und Aufgaben verbergen bei fehlendem Abruf die vorherige Entwarn
     assert.ok(b.elements[0].innerHTML.includes('Stand 4'));
   }
 });
+test('Statuslampen verwerfen unbestätigte Antworten und wiederholen den Abruf bei gleicher Version',async()=>{
+  for(const [index,profil] of ['papier','echt','gemeinsam'].entries()){
+    const url='/teil/statuspanel?profil='+profil;
+    const ids=profil==='gemeinsam'?['papier','echt','nothalt']:['broker','abgleich','halt','kaeufe','freigabe'];
+    const panel=wert=>'<div class="statuspanel-lampen">'+ids.map(id=>
+      '<div class="statuspanel-gruppe"><details id="statuslampe-'+id+'" class="statuslampe statuslampe--wartet">'+
+      '<summary id="statuslampe-'+id+'-schalter"><span class="statuslampe-wert">'+wert+'</span></summary>'+
+      '<div class="statuslampe-details"></div></details></div>').join('')+'</div>';
+    const stand=wert=>'<span hidden data-start="alt"></span>'+panel(wert);
+    const fehler={leer:'',ohne:panel('Ohne Kennung'),unbesetzt:health('')+panel('Leer'),
+      fremd:health('fremd')+panel('Fremd'),konflikt:null};
+    // Fehler sowohl beim ersten Öffnen als auch nach einer bestätigten Anzeige.
+    for(const [fall,antwort] of Object.entries(fehler))for(const fehlerBei of [1,2]){
+      const probe=profil+' / '+fall+' / Abruf '+fehlerBei;
+      const version=[1,1,1];
+      let abrufe=0;
+      const b=browser({takt:true,parts:1,urls:[url],response:u=>{
+        if(u==='/teil/takt')return reply(health()+'<i data-version="'+version.join('-')+'"></i>');
+        abrufe++;
+        if(abrufe===fehlerBei)return antwort===null?Promise.resolve({ok:false,status:409}):reply(antwort);
+        return reply(stand(abrufe<fehlerBei?'Bisher':'Neu'));
+      }});
+      const zuvor=b.elements[0].innerHTML;
+      if(fehlerBei===2){
+        await b.advance(0);
+        assert.equal(b.elements[0].innerHTML,stand('Bisher'),probe);
+        version[index]++;
+      }
+      await b.advance(fehlerBei===1?0:2000);
+      assert.equal(b.document.body['data-ungeklaert'],true,probe);
+      assert.equal(b.elements[0].innerHTML,fehlerBei===1?zuvor:stand('Bisher'),probe);
+      await b.advance(2000);
+      assert.equal(b.document.body['data-ungeklaert'],false,probe);
+      assert.equal(b.elements[0].innerHTML,stand('Neu'),probe);
+      assert.equal(abrufe,fehlerBei+1,probe);
+      await b.advance(2000);
+      assert.equal(abrufe,fehlerBei+1,probe);
+    }
+  }
+});
 test('Kopffiguren wechseln unabhängig und nur bei einer Statusänderung',async()=>{
   let denkt='dachs', freigabe='dran', durchlauf=0;
   const b=browser({parts:1,urls:['/teil/kopf'],bewegungReduziert:true,response:u=>reply(health()+(u==='/teil/kopf'?

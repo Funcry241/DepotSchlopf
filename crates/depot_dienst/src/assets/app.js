@@ -492,6 +492,38 @@
     d.dataset.konsoleGeoeffnet = "ja";
     konsolePosition(d, null);
   }, true);
+  // Beim Teilabruf werden die Elemente ersetzt. Nur belegte Messwerte
+  // desselben Instruments übernehmen, nie die Ruhestellung als Messwert.
+  function messwerke(ziel) {
+    var stand = new Map();
+    ziel.querySelectorAll(".nadel, [data-walzen]").forEach(function (element) {
+      if (element.closest("svg")?.querySelector(".aus")) { return; }
+      var bereich = element.closest("details[id]")?.id || "";
+      stand.set(bereich + "/" + (element.dataset.walzen || "Zeiger"), element);
+    });
+    return stand;
+  }
+  function messwerkwechsel(ziel, alt) {
+    messwerke(ziel).forEach(function (neu, id) {
+      var vorher = alt.get(id);
+      if (!vorher || !neu.animate) { return; }
+      if (!neu.dataset.walzen) {
+        var von = vorher.style.transform, bis = neu.style.transform;
+        if (von && bis && von !== bis) {
+          neu.animate([{transform:von}, {transform:bis}],
+            {duration:600, easing:"cubic-bezier(.3,1.4,.5,1)"});
+        }
+        return;
+      }
+      var ziffern = Array.from(vorher.querySelectorAll("i")).reverse();
+      Array.from(neu.querySelectorAll("i")).reverse().forEach(function (walze, stelle) {
+        if (ziffern[stelle]?.textContent !== walze.textContent) {
+          walze.animate([{transform:"translateY(-20%)"}, {transform:"none"}],
+            {duration:300, easing:"ease-out"});
+        }
+      });
+    });
+  }
   function geldwerte(ziel) {
     return ziel.querySelectorAll("[data-wert][data-schluessel]");
   }
@@ -594,7 +626,7 @@
           ziel.hidden = false;
         }
         var neu = kennung(t);
-        if (mitTakt && (aufgaben || echtstand || uebersicht) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
+        if (mitTakt && (aufgaben || echtstand || uebersicht || statuspanel) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
         // Der zentrale Verbindungstest wartet auf die Bestätigung und lädt genau einmal neu.
         if (start && neu && neu !== start) { return false; }
         var geldKennung = generation + "/" + geldVerbindung;
@@ -618,6 +650,8 @@
               werte.set(e.dataset.schluessel, Number(e.dataset.wert));
             });
           }
+          var instrumente = geldAnimation && (uebersicht || url.startsWith("/teil/instrumente"))
+            && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? messwerke(ziel) : null;
           var protokolle = new Map();
           ziel.querySelectorAll("details[id]").forEach(function (d) {
             var pre = d.querySelector("pre.konsole");
@@ -651,6 +685,7 @@
             if (d.open || (vorher && vorher.geoeffnet)) { d.dataset.konsoleGeoeffnet = "ja"; }
             konsolePosition(d, vorher && vorher.position);
           });
+          if (instrumente?.size) { messwerkwechsel(ziel, instrumente); }
           if ((fokusId || haltlampe) && document.activeElement === document.body) {
             var ersatz = fokusId ? document.getElementById(fokusId) : null;
             if ((liste || uebersicht) && !ersatz) { ersatz = document.getElementById("aufgaben-alle"); }
