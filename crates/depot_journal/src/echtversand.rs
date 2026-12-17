@@ -160,6 +160,18 @@ pub fn offene_absichten(
 }
 
 impl crate::Stand {
+    /// Der letzte protokollierte Echtauftrag. Ein offener Vorgang hat Vorrang.
+    /// Die zweite Angabe erfordert einen geprüften Brokerbeleg genau dieser Nummer.
+    pub fn letzter_echtauftrag(&self) -> Option<(&crate::AuftragsLage, bool)> {
+        let letzter = self
+            .offene_auftraege()
+            .next()
+            .or_else(|| self.auftraege().last())?;
+        let nr = letzter.beleg.nr;
+        self.echt_absichten.get(&nr)?;
+        Some((letzter, self.echt_abgleiche.contains_key(&nr)))
+    }
+
     /// Auch ein abgebrochener Versuch verbraucht für diesen Tag das Sendefenster.
     pub fn echtfenster_frei(&self, tag: depot_kern::Datum) -> bool {
         use depot_kern::messlatte::ibkr::LANGFRIST;

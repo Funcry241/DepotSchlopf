@@ -2,6 +2,7 @@
 
 use depot_journal::bereich::{Bereich, Echt};
 use depot_journal::bereichshalt;
+use depot_kern::Zeitpunkt;
 use depot_lage::html::maskiere;
 
 use crate::http::{Anfrage, antwort};
@@ -9,12 +10,12 @@ use crate::ibkr_abgleich::Anzeigenstand;
 use crate::werkbank::Dienst;
 use crate::{HTML, ibkr_abgleich, ibkr_papier, seiten, update_leiste};
 
-pub(super) fn get(d: &Dienst, a: &Anfrage) -> Option<Vec<u8>> {
+pub(super) fn get(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Option<Vec<u8>> {
     match a.pfad.as_str() {
-        "/" => Some(live(d, &a.abfrage)),
+        "/" => Some(live(d, &a.abfrage, jetzt)),
         "/depot" => Some(auswahl(d, "/depot", "Depot", &a.abfrage)),
         "/gespraeche" => Some(auswahl(d, "/gespraeche", "KI-Gespräche", &a.abfrage)),
-        "/teil/gemeinsam" => Some(antwort(200, HTML, status(d).as_bytes())),
+        "/teil/gemeinsam" => Some(antwort(200, HTML, status(d, jetzt).as_bytes())),
         _ => None,
     }
 }
@@ -24,6 +25,7 @@ pub(super) enum Befund {
     Gut,
     Eingriff,
     Gesperrt,
+    Freigegeben,
 }
 
 pub(super) struct Bereichsstand {
@@ -50,7 +52,7 @@ impl Bereichsstand {
     }
 }
 
-pub(super) fn bereichsstaende(d: &Dienst) -> (Bereichsstand, Bereichsstand) {
+pub(super) fn bereichsstaende(d: &Dienst, jetzt: Zeitpunkt) -> (Bereichsstand, Bereichsstand) {
     use Befund::{Eingriff, Gesperrt, Gut, Offen};
     let daten = d.wurzel.join("daten");
     let papierfreigabe = {
@@ -94,7 +96,19 @@ pub(super) fn bereichsstaende(d: &Dienst) -> (Bereichsstand, Bereichsstand) {
         Bereichsstand::neu(grund, "/echt/", Eingriff)
     } else {
         match Bereich::<Echt>::laden(&daten) {
-            Ok(Some(_)) => Bereichsstand::neu("Handel noch nicht freigegeben", "/echt/", Gesperrt),
+            Ok(Some(_)) => {
+                let s = crate::echtstand::lesen(d, jetzt).status;
+                let befund = if s.ungeklaert() || s.fehler {
+                    Eingriff
+                } else if s.freigabe == crate::echtstand::Freigabe::Gueltig {
+                    Befund::Freigegeben
+                } else if s.offen() || s.freigabe == crate::echtstand::Freigabe::Wartet {
+                    Offen
+                } else {
+                    Gesperrt
+                };
+                Bereichsstand::neu(s.grund, "/echt/", befund)
+            }
             Ok(None) => Bereichsstand::neu("Echtgeld nicht eingerichtet", "/echt/", Offen),
             Err(_) => Bereichsstand::neu("Echtkonto nicht lesbar", "/echt/", Eingriff),
         }
@@ -102,7 +116,7 @@ pub(super) fn bereichsstaende(d: &Dienst) -> (Bereichsstand, Bereichsstand) {
     (papier, echt)
 }
 
-fn status(d: &Dienst) -> String {
+fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let (datenstand, datenwarnung) = {
         let zustand = d.sperre();
         if zustand.lage_veraltet {
@@ -113,7 +127,7 @@ fn status(d: &Dienst) -> String {
             ("Datenstand fehlt", "")
         }
     };
-    let (papier, echt) = bereichsstaende(d);
+    let (papier, echt) = bereichsstaende(d, jetzt);
     format!(
         "<ul class=\"bereichsliste\">\
          <li class=\"bereichszeile{datenwarnung}\"><a href=\"/einrichtung#quellen\">Datenbasis</a> · {datenstand}</li>\
@@ -128,8 +142,8 @@ fn status(d: &Dienst) -> String {
     )
 }
 
-fn live(d: &Dienst, abfrage: &str) -> Vec<u8> {
-    let zeilen = status(d);
+fn live(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt) -> Vec<u8> {
+    let zeilen = status(d, jetzt);
     let inhalt = format!(r#"<div data-teil="/teil/gemeinsam">{zeilen}</div>"#);
     let html = seiten::gemeinsamer_rahmen(
         "/",

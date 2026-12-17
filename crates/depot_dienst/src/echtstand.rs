@@ -1,0 +1,498 @@
+//! Lesende Momentaufnahme für Frontplatte, Aufgaben und Echtdepot.
+//! Kein Teil dieses Moduls wird vom Zeitplan oder vom Versand als Freigabe benutzt.
+mod auftrag;
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    anzeige,
+    werkbank::{Art, Dienst},
+};
+use auftrag::{Bericht, Journalstand};
+use depot_journal::{
+    bereich::{Bereich, Echt},
+    bereichshalt,
+    freigaben::abnahme,
+};
+use depot_kern::{Boerse, Zeitpunkt};
+use depot_lage::{html::maskiere, zeit_text};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Freigabe {
+    Wartet,
+    Schluessel,
+    Faellig,
+    Gueltig,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Anzeige {
+    pub kopf: &'static str,
+    pub grund: &'static str,
+    pub freigabe: Freigabe,
+    journal: Journalstand,
+    pub fehler: bool,
+    pub zugeordnet: bool,
+    pub bereit_bis: Option<Zeitpunkt>,
+    pub kontakt_bis: Option<Zeitpunkt>,
+}
+
+impl Anzeige {
+    pub fn offen(&self) -> bool {
+        matches!(self.journal, Journalstand::Offen | Journalstand::Ungeklaert)
+    }
+
+    pub fn ungeklaert(&self) -> bool {
+        self.journal == Journalstand::Ungeklaert
+    }
+
+    pub fn abgeglichen(&self) -> bool {
+        self.journal == Journalstand::Abgeschlossen
+    }
+
+    pub fn veraltet(&self, jetzt: Zeitpunkt) -> bool {
+        (self.kopf == "AKTIV" && !handelszeit(jetzt))
+            || [self.bereit_bis, self.kontakt_bis]
+                .into_iter()
+                .flatten()
+                .any(|t| t < jetzt)
+    }
+}
+
+pub(crate) struct Stand {
+    pub status: Anzeige,
+    pub weg: String,
+    depot: String,
+}
+
+impl Stand {
+    pub fn veraltet(&self, jetzt: Zeitpunkt) -> bool {
+        self.status.veraltet(jetzt)
+    }
+
+    fn leer(fehler: bool) -> Self {
+        let (kopf, grund) = if fehler {
+            (
+                "OFFEN",
+                "Echtgeldstand nicht lesbar. Keine Order erneut aufgeben.",
+            )
+        } else {
+            ("AUS", "Echtgeld nicht eingerichtet.")
+        };
+        Self {
+            status: Anzeige {
+                kopf,
+                grund,
+                freigabe: Freigabe::Wartet,
+                journal: if fehler {
+                    Journalstand::Unlesbar
+                } else {
+                    Journalstand::Fehlt
+                },
+                fehler,
+                zugeordnet: false,
+                bereit_bis: None,
+                kontakt_bis: None,
+            },
+            weg: if fehler {
+                String::new()
+            } else {
+                r##"<div class="echtweg" id="echtweg"><h3>Weg zum Echtgeld</h3><p>Noch kein Echtkonto zugeordnet. <a href="#echtkonto">Echtkonto zuordnen</a></p></div>"##.into()
+            },
+            depot: format!(r#"<p>{grund} <a href="/aufgaben">Aufgaben ansehen</a></p>"#),
+        }
+    }
+}
+
+pub(crate) fn teil(d: &Dienst, jetzt: Zeitpunkt) -> String {
+    format!(
+        "{}{}",
+        crate::seiten::marke(&d.start),
+        lesen(d, jetzt).depot
+    )
+}
+
+pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> Arc<Stand> {
+    anzeige::baustein(
+        d,
+        jetzt,
+        |s| &mut s.echtstand,
+        true,
+        || {
+            Arc::new(match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
+                Ok(Some(b)) => auswerten(d, &b, jetzt),
+                Ok(None) => Stand::leer(false),
+                Err(_) => Stand::leer(true),
+            })
+        },
+    )
+    .unwrap_or_else(|| Arc::new(Stand::leer(true)))
+}
+
+#[derive(PartialEq, Eq)]
+enum Kontoart {
+    Cash,
+    Fehlt,
+    Unbestaetigt,
+}
+
+#[derive(PartialEq, Eq)]
+enum Zeitplan {
+    Fehler,
+    Aus,
+    An,
+}
+
+#[derive(PartialEq, Eq)]
+enum Dienstlauf {
+    Update,
+    Beschaeftigt,
+    Leerlauf,
+}
+
+struct Gateway {
+    kontakt: Option<Zeitpunkt>,
+    art: Kontoart,
+    lesen: bool,
+    halt: bool,
+}
+
+struct Belege {
+    papier: bool,
+    gateway: Gateway,
+    plan: Zeitplan,
+    lauf: Dienstlauf,
+    fehler: bool,
+    bereit_bis: Option<Zeitpunkt>,
+    journal: Journalstand,
+    fenster: bool,
+}
+
+fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stand {
+    let daten = d.wurzel.join("daten");
+    let bericht = Bericht::lesen(b, jetzt);
+    let kontoart = b.letzte_gatewaykontoart();
+    let identitaet = b.letzte_gatewayidentitaet();
+    let plan = b.leseautomatik();
+    let halt = bereichshalt::ist_bereichshalt(&daten, b.daten());
+    let kontakt = identitaet.as_ref().ok().copied().flatten().max(
+        kontoart
+            .as_ref()
+            .ok()
+            .and_then(|k| k.as_ref())
+            .map(|art| art.zeit),
+    );
+    let sperre = bereichshalt::pruefe_gemeinsam(&daten).is_err() || halt == Ok(true);
+    let fehler = kontoart.is_err()
+        || identitaet.is_err()
+        || plan.is_err()
+        || halt.is_err()
+        || kontakt.is_some_and(|t| t > jetzt)
+        || bericht.art == Journalstand::Unlesbar;
+    let art = kontoart.ok().flatten();
+    let update_offen = d.update_offen();
+    let (zeitplan, lauf, verlauf) = {
+        let z = d.sperre();
+        let zeitplan = if z.automatik_fehler().is_some() || z.verlauf_vermerkfehler.is_some() {
+            Zeitplan::Fehler
+        } else if z.zeitplan.an {
+            Zeitplan::An
+        } else {
+            Zeitplan::Aus
+        };
+        let lauf = if update_offen || z.neustart || z.auftrag_stand(Art::Update).is_some() {
+            Dienstlauf::Update
+        } else if z.laufend.is_some() || !z.warteschlange.is_empty() {
+            Dienstlauf::Beschaeftigt
+        } else {
+            Dienstlauf::Leerlauf
+        };
+        (zeitplan, lauf, auftrag::letzter_lauf(&z))
+    };
+    let papier = (lauf == Dienstlauf::Leerlauf)
+        .then(|| abnahme::papieranzeige(&daten))
+        .flatten();
+    let belege = Belege {
+        papier: papier.is_some(),
+        gateway: Gateway {
+            kontakt,
+            art: match art {
+                Some(a) if a.ist_cash() && a.zeit <= jetzt => Kontoart::Cash,
+                Some(a) if a.rohwert.is_some() => Kontoart::Unbestaetigt,
+                _ => Kontoart::Fehlt,
+            },
+            lesen: plan == Ok(true),
+            halt: sperre,
+        },
+        plan: zeitplan,
+        lauf,
+        fehler,
+        bereit_bis: d
+            .version
+            .as_deref()
+            .and_then(|v| abnahme::technik_bis(b, jetzt, v)),
+        journal: bericht.art,
+        fenster: bericht.fenster,
+    };
+    let freigabe = belege.freigabe(|| {
+        papier.as_ref().map_or(Freigabe::Wartet, |nachweis| {
+            crate::hello::freigabestand(d, b, jetzt, nachweis)
+        })
+    });
+    let status = belege.betrieb(freigabe, jetzt);
+    let weg = belege.weg(&status);
+    let titel = if freigabe == Freigabe::Gueltig {
+        "Persönliche Freigabe für diesen Programmstand gültig."
+    } else if status.offen() || status.fehler || belege.lauf != Dienstlauf::Leerlauf {
+        "Freigabe derzeit nicht bestätigt."
+    } else {
+        "Handel noch nicht freigegeben."
+    };
+    let depot = format!(
+        r#"<div class="echtstatus"><p><strong>{}</strong> {titel}</p>
+        <a href="/aufgaben#echtweg">Weg zum Echtgeld</a> · <a href="/aufgaben/erstfreigabe">Nachweise und Freigabe</a>
+        {}{verlauf}</div>"#,
+        if status.ungeklaert() {
+            "Bis zur Klärung ist nur ein lesender Abgleich möglich.".to_owned()
+        } else {
+            maskiere(status.grund)
+        },
+        bericht.html
+    );
+    Stand { status, weg, depot }
+}
+
+impl Belege {
+    fn freigabe(&self, pruefen: impl FnOnce() -> Freigabe) -> Freigabe {
+        if self.fehler
+            || self.gateway.halt
+            || !self.gateway.lesen
+            || self.gateway.art != Kontoart::Cash
+            || !self.papier
+            || self.journal != Journalstand::Abgeschlossen
+            || self.bereit_bis.is_none()
+            || self.lauf != Dienstlauf::Leerlauf
+            || self.plan == Zeitplan::Fehler
+        {
+            return Freigabe::Wartet;
+        }
+        pruefen()
+    }
+
+    fn betrieb(&self, freigabe: Freigabe, jetzt: Zeitpunkt) -> Anzeige {
+        let ungeklaert = self.journal == Journalstand::Ungeklaert;
+        let offen = ungeklaert || self.journal == Journalstand::Offen;
+        let (kopf, grund) = if ungeklaert {
+            ("HALT", "Versand ungeklärt. Keine Order erneut aufgeben.")
+        } else if self.gateway.halt {
+            ("HALT", "Echtgeld angehalten. Neue Aufträge sind gesperrt.")
+        } else if self.fehler {
+            (
+                "OFFEN",
+                "Nachweise nicht sicher lesbar. Keine Order erneut aufgeben.",
+            )
+        } else if offen {
+            (
+                "WARTET",
+                "Auftrag offen. Bis zum Abschluss ist nur ein lesender Abgleich möglich.",
+            )
+        } else if self.gateway.art != Kontoart::Cash {
+            ("HALT", "Cash-Konto am Echt-Gateway noch nicht bestätigt.")
+        } else if self.lauf == Dienstlauf::Update {
+            (
+                "WARTET",
+                "Nach dem Update prüft DepotSchlopf den neuen Programmstand.",
+            )
+        } else if !self.gateway.lesen {
+            ("AUS", "Automatischer Echtgeldabgleich ist ausgeschaltet.")
+        } else if self.plan == Zeitplan::Fehler {
+            (
+                "HALT",
+                "Zeitplan angehalten. Prüfe den letzten Fehler auf Live.",
+            )
+        } else if self.journal == Journalstand::Fehlt {
+            ("WARTET", "Der erste erfolgreiche Echtabgleich fehlt.")
+        } else if self.lauf != Dienstlauf::Leerlauf {
+            (
+                "PRÜFT",
+                "Dienst beschäftigt. Die Freigabe wird nach dem Lauf geprüft.",
+            )
+        } else if !self.papier {
+            (
+                "WARTET",
+                "Papierproben oder anschließender Papierabgleich noch offen.",
+            )
+        } else if self.bereit_bis.is_none() {
+            (
+                "WARTET",
+                "Aktueller technischer Nachweis für diese Version fehlt.",
+            )
+        } else {
+            match freigabe {
+                Freigabe::Schluessel => ("GESPERRT", "Externer Sicherheitsschlüssel fehlt."),
+                Freigabe::Faellig => ("GESPERRT", "Deine Bestätigung für diese Version steht aus."),
+                Freigabe::Wartet => (
+                    "OFFEN",
+                    "Der aktuelle Programmstand ist noch nicht bestätigt.",
+                ),
+                Freigabe::Gueltig if self.plan == Zeitplan::Aus => {
+                    ("AUS", "Zeitplan ausgeschaltet. Kein automatischer Auftrag.")
+                }
+                Freigabe::Gueltig if !self.fenster => (
+                    "WARTET",
+                    "Auftragsfenster für heute oder für den Startmonat ausgeschöpft.",
+                ),
+                Freigabe::Gueltig if !handelszeit(jetzt) => (
+                    "WARTET",
+                    "Außerhalb des Startfensters. Prüfung an Xetra-Handelstagen ab 09:20 Uhr bis zehn Minuten vor Schluss.",
+                ),
+                Freigabe::Gueltig => (
+                    "AKTIV",
+                    "Automatik aktiv. Vor jeder Order werden Kurs, Deckung und Grenzen erneut geprüft.",
+                ),
+            }
+        };
+        Anzeige {
+            kopf,
+            grund,
+            freigabe,
+            journal: self.journal,
+            fehler: self.fehler,
+            zugeordnet: true,
+            bereit_bis: self.bereit_bis,
+            kontakt_bis: self
+                .gateway
+                .kontakt
+                .filter(|&t| jetzt.sekunden_seit(t).is_some_and(|s| s <= 900))
+                .and_then(|t| t.sekunden().checked_add(900))
+                .and_then(Zeitpunkt::aus_sekunden),
+        }
+    }
+
+    fn schritt(&self, status: &Anzeige) -> &'static str {
+        if status.offen() {
+            return r#" <a href="/echt/depot">Auftrag ansehen</a>"#;
+        }
+        if self.gateway.art != Kontoart::Cash
+            || self.gateway.halt
+            || self.fehler
+            || self.lauf == Dienstlauf::Update
+        {
+            return "";
+        }
+        if !self.gateway.lesen {
+            r#" <a href="/echt/einrichtung#echt-gateway">Abgleich einrichten</a>"#
+        } else if self.journal == Journalstand::Fehlt {
+            r#" <a href="/echt/einrichtung#echt-gateway">Echtkonto abgleichen</a>"#
+        } else {
+            ""
+        }
+    }
+
+    fn weg(&self, status: &Anzeige) -> String {
+        let papier = if self.lauf != Dienstlauf::Leerlauf {
+            ("aus", "Prüfung nach dem laufenden Vorgang")
+        } else if self.papier {
+            ("gut", "Belegt")
+        } else {
+            ("bernstein", "Nachweise offen")
+        };
+        let kontakt = self.gateway.kontakt.map_or_else(
+            || "Kein bestätigter Kontakt".into(),
+            |t| {
+                if status.kontakt_bis.is_some() {
+                    format!("Kontakt bestätigt · {}", zeit_text(t))
+                } else {
+                    format!("Aktuell ungeklärt · letzter Kontakt {}", zeit_text(t))
+                }
+            },
+        );
+        let gateway = if status.kontakt_bis.is_some() {
+            "gut"
+        } else {
+            "bernstein"
+        };
+        let (cash, wert, ziel) = if self.gateway.art == Kontoart::Cash {
+            ("gut", "Bestätigt", "/echt/einrichtung#echt-gateway")
+        } else if self.fehler {
+            (
+                "bernstein",
+                "Prüfung offen",
+                "/echt/einrichtung#echt-gateway",
+            )
+        } else if self.gateway.art == Kontoart::Fehlt {
+            ("rot", "Kontoart einlesen", "#echt-gateway")
+        } else {
+            ("rot", "Im Client Portal prüfen", "#echt-kontoart")
+        };
+        let technik = if self.bereit_bis.is_some() {
+            ("gut", "Für diese Version belegt")
+        } else {
+            ("bernstein", "Nachweis ausstehend")
+        };
+        let (farbe, person, link) = match status.freigabe {
+            Freigabe::Faellig => (
+                "rot",
+                "Mit YubiKey bestätigen",
+                "http://localhost:47410/aufgaben/erstfreigabe",
+            ),
+            Freigabe::Schluessel => ("rot", "Schlüssel einrichten", "/echt/ki-budget#ki-budget"),
+            Freigabe::Gueltig => ("gut", "Gültig", "/aufgaben/erstfreigabe"),
+            Freigabe::Wartet => ("aus", "Wartet auf Prüfung", "/aufgaben/erstfreigabe"),
+        };
+        let betriebslicht = match status.kopf {
+            _ if status.ungeklaert() => "rot",
+            "AKTIV" => "gut",
+            "AUS" => "aus",
+            _ => "bernstein",
+        };
+        let gatewayziel = if self.gateway.art == Kontoart::Fehlt && !self.fehler {
+            "#echt-gateway"
+        } else {
+            "/echt/einrichtung#echt-gateway"
+        };
+        let felder = [
+            feld(
+                "Papierhandel",
+                papier.0,
+                papier.1,
+                "/papier/einrichtung#echtgeld-nachweise",
+            ),
+            feld("Echt-Gateway · 4001", gateway, &kontakt, gatewayziel),
+            feld("Cash-Konto", cash, wert, ziel),
+            feld(
+                "Technische Abnahme",
+                technik.0,
+                technik.1,
+                "/aufgaben/erstfreigabe",
+            ),
+            feld("Persönliche Freigabe", farbe, person, link),
+            feld("Echtgeldhandel", betriebslicht, status.kopf, "/echt/depot"),
+        ]
+        .concat();
+        let schritt = self.schritt(status);
+        format!(
+            r#"<div class="echtweg" id="echtweg"><h3>Weg zum Echtgeld</h3><div class="echtfelder">{felder}</div><p>{}{schritt}</p></div>"#,
+            maskiere(status.grund)
+        )
+    }
+}
+
+fn feld(titel: &str, licht: &str, wert: &str, ziel: &str) -> String {
+    format!(
+        r#"<a href="{ziel}"><span class="glas {licht}" aria-hidden="true"></span><strong>{titel}</strong><span>{}</span></a>"#,
+        maskiere(wert)
+    )
+}
+
+fn handelszeit(jetzt: Zeitpunkt) -> bool {
+    jetzt.in_frankfurt().is_some_and(|(tag, h, m, ..)| {
+        Boerse::Xetra.handelstag(tag)
+            && (h, m) >= (9, 20)
+            && Boerse::Xetra
+                .schluss(tag)
+                .and_then(|t| t.sekunden_seit(jetzt))
+                .is_some_and(|s| s >= 600)
+    })
+}

@@ -2184,6 +2184,31 @@ test('Aufgaben blättern und beim Takt die Auswahl oder eine neue Kontenwarnung 
   liste=['gateway-konten','journal'].map(blatt);
   await b.advance(3000);
   assert.deepEqual(sichtbar(),['gateway-konten']);
+  druck(1);
+  liste=['echt-versand','journal'].map(blatt);
+  await b.advance(3000);
+  assert.deepEqual(sichtbar(),['echt-versand']);
+  druck(1);
+  await b.advance(3000);
+  assert.deepEqual(sichtbar(),['journal']);
+});
+test('Echtstand und Aufgaben verbergen bei fehlendem Abruf die vorherige Entwarnung',async()=>{
+  for (const url of ['/teil/aufgaben','/teil/echtstand']) {
+    let v=1;
+    const b=browser({takt:true, parts:1, urls:[url], response:u=>{
+      if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-'+v+'"></i>');
+      if(v===2)throw Error('offline');
+      if(v===3)return reply('ohne Startkennung');
+      return reply(health()+'Stand '+v);
+    }});
+    await b.advance(0);
+    assert.ok(b.elements[0].innerHTML.includes('Stand 1'));
+    for (v of [2,3,4]) {
+      await b.advance(2000);
+      assert.equal(b.document.body['data-ungeklaert'],v!==4);
+    }
+    assert.ok(b.elements[0].innerHTML.includes('Stand 4'));
+  }
 });
 test('Kopffiguren wechseln unabhängig und nur bei einer Statusänderung',async()=>{
   let denkt='dachs', freigabe='dran', durchlauf=0;

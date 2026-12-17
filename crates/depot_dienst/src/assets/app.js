@@ -272,9 +272,10 @@
     if (!feld?.querySelectorAll) { return; }
     var liste = Array.from(feld.querySelectorAll("[data-meldung]"));
     var index = liste.findIndex(function (a) { return a.dataset.meldung === gewaehlteMeldung; });
-    if (index < 0 || (!schritt && liste[0]?.dataset.meldung === "gateway-konten"
-        && letzteErste !== "gateway-konten")) { index = 0; }
-    letzteErste = liste[0]?.dataset.meldung || "";
+    var erste = liste[0]?.dataset.meldung || "";
+    var dringend = erste === "gateway-konten" || erste === "echt-versand";
+    if (index < 0 || (!schritt && dringend && letzteErste !== erste)) { index = 0; }
+    letzteErste = erste;
     if (!liste.length) { gewaehlteMeldung = ""; return; }
     index = (index + schritt + liste.length) % liste.length;
     gewaehlteMeldung = liste[index].dataset.meldung;
@@ -567,6 +568,7 @@
     var fach = mitTakt && ziel.closest?.("[data-lesefach]");
     var liste = url === "/teil/aufgabenliste";
     var aufgaben = url === "/teil/aufgaben";
+    var echtstand = url === "/teil/echtstand";
     var zuletzt = mitTakt ? ziel.innerHTML : null;
     var geldstand = null;
     var letzteVersion = null;
@@ -591,6 +593,7 @@
           ziel.hidden = false;
         }
         var neu = kennung(t);
+        if (mitTakt && (aufgaben || echtstand) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
         // Der zentrale Verbindungstest wartet auf die Bestätigung und lädt genau einmal neu.
         if (start && neu && neu !== start) { return false; }
         var geldKennung = generation + "/" + geldVerbindung;
@@ -666,7 +669,7 @@
         fehler = true;
         geldstand = null;
         if (liste && g === generation) { ziel.hidden = true; letzteVersion = null; }
-        return !statuspanel && !url.startsWith("/teil/front") && !url.startsWith("/teil/instrumente");
+        return !aufgaben && !echtstand && !statuspanel && !url.startsWith("/teil/front") && !url.startsWith("/teil/instrumente");
       }
       finally { if (!mitTakt && g === generation) { planeAbruf(hole, fehler || aufgaben ? 5000 : 2000); } }
     };

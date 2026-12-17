@@ -303,7 +303,7 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 .glas.gut,.statuslampe--gut .statuslampe-licht--gut {--kern:#ffffef;--glas:#46d36b;--licht:#59ff858c}
 .statuslampe--wartet .statuslampe-licht--halt,.glas.bernstein,.otterlampe.unklar .glas,.statuslampe--halt .statuslampe-licht--halt {--kern:#fff7d6;--glas:#ffae24;--licht:#ffac2688}
 .kopffigur[data-licht=an] .glas{--kern:#fffef6;--glas:#ffe8b3;--licht:#ffe5a877}
-.otterlampe.an .glas{--kern:#fffce6;--glas:#ff4a3d;--licht:#ff332299}
+.glas.rot,.otterlampe.an .glas{--kern:#fffce6;--glas:#ff4a3d;--licht:#ff332299}
 .glas.aus,.kopffigur[data-licht=aus] .glas{--glas:#242324}
 .statuslampe-licht,.glas{
  --d:clamp(24px,1.8vw,28px);display:inline-block;width:var(--d);height:var(--d);
@@ -537,6 +537,8 @@ body:has(> .ruhegarten) .statuslampe-licht {
 }
 
 [data-ungeklaert] :is(.statuspanel,.frontwerte) { visibility:hidden }
+[data-ungeklaert] :is(.echtweg,.echtstatus)>*,[data-ungeklaert] #echt-erstfreigabe{display:none}
+[data-ungeklaert] :is(.echtweg,.echtstatus)::after{content:"Echtgeldstand ungeklärt · Verbindung wird geprüft";color:var(--offen)}
 [data-ungeklaert] .instrumente{filter:grayscale(1)}
 [data-ungeklaert] .nadel{visibility:hidden}
 [data-ungeklaert] .instrumente :is(b,small,strong,label){display:none}
@@ -782,6 +784,21 @@ main .einrichtungskopf{display:flex;align-items:baseline;justify-content:space-b
 .aufgabenliste h3 a{color:inherit;text-decoration:none}
 .aufgabenliste h3 a:is(:hover,:focus-visible){color:#ffcd83;text-decoration:underline}
 .aufgabenliste .erledigt{margin:4px 0;color:var(--gut)}
+.echtweg,.echtstatus {margin:12px 0 16px}
+.echtweg h3,.echtbeleg h3 {margin:.3em 0 .65em}
+.echtfelder,.echtbeleg dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:7px;margin:0}
+.echtfelder a,.echtbeleg dl>div{border:1px solid #625551;border-radius:4px;padding:.65rem .85rem;background:linear-gradient(155deg,#232326,#161617);box-shadow:inset 0 2px 6px #0009,0 1px #ffffff38;min-width:0;overflow-wrap:anywhere}
+.echtfelder a{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;align-items:center;gap:2px .7em;color:var(--leise);text-decoration:none}
+.echtfelder strong{color:var(--text,#f3e7d2)}
+.echtfelder a:hover strong,.echtfelder a:focus-visible strong{color:#ffd184;text-decoration:underline}
+.echtfelder .glas{--d:1.28rem;grid-row:span 2}
+.echtbeleg{border-block:1px solid var(--linie);padding:10px 0;margin-top:12px}
+.echtbeleg dt{color:var(--leise)}
+.echtbeleg dd{margin:2px 0 0;font-weight:700;font-variant-numeric:tabular-nums}
+.echtbeleg>strong{display:block;margin:.7em 0}
+.echtstatus a,.echtweg a{overflow-wrap:anywhere}
+@media(min-width:55rem){.echtfelder{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:90rem){.echtbeleg dl{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .aufgabenschritt{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 16px;border-top:1px solid var(--linie);padding:10px 0}
 .aufgabenschritt>div{flex:1 1 19rem}
 .aufgabenschritt p{color:var(--leise);margin:3px 0 0}

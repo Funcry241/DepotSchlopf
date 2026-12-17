@@ -40,56 +40,113 @@ impl Ziel {
     }
 }
 
-fn praxis(daten: &Path) -> Result<String, &'static str> {
-    use Praxisprobe::{FuellungVollstaendigLesendBelegt, Journalbeleg};
+fn papierkonto(daten: &Path) -> Result<Bereich<Papier>, &'static str> {
     let papier = Bereich::<Papier>::laden(daten).map_err(|_| PRAXIS)?;
     bereichshalt::pruefe(daten, daten).map_err(|_| PRAXIS)?;
     crate::ibkr_kontobestaetigung::lesen(&papier)
         .ok()
         .flatten()
         .ok_or(PRAXIS)?;
-    let pfad = daten
+    Ok(papier)
+}
+
+fn papierpfad(daten: &Path, papier: &Bereich<Papier>) -> std::path::PathBuf {
+    daten
         .join("ibkr-papier")
         .join(papier.konto())
-        .join("journal.txt");
-    Journal::pruefe_lesend_mit_eintraegen(&pfad, 48 * 1024 * 1024, |stand, zeilen, _| {
-        papierabgleich::aktueller_abschluss(&papier, stand)?;
-        if stand.papier_halt().is_some()
-            || stand.offene_auftraege().next().is_some()
-            || !matches!(
-                stand.ibkr_praxisproben(papier.konto()),
-                (
-                    Journalbeleg,
-                    Journalbeleg | FuellungVollstaendigLesendBelegt
-                )
+        .join("journal.txt")
+}
+
+fn praxisbeleg(
+    papier: &Bereich<Papier>,
+    stand: &crate::Stand,
+    zeilen: &[(Art, String)],
+) -> Option<String> {
+    use Praxisprobe::{FuellungVollstaendigLesendBelegt, Journalbeleg};
+    papierabgleich::aktueller_abschluss(papier, stand)?;
+    if stand.papier_halt().is_some()
+        || stand.offene_auftraege().next().is_some()
+        || !matches!(
+            stand.ibkr_praxisproben(papier.konto()),
+            (
+                Journalbeleg,
+                Journalbeleg | FuellungVollstaendigLesendBelegt
             )
-        {
-            return None;
-        }
-        let ende = zeilen.iter().rposition(|(art, _)| *art == Art::IbkrPilot)?;
-        let danach = zeilen.get(ende.checked_add(1)?..)?;
-        let erfolgreich = danach.windows(2).any(|paar| {
-            matches!(paar,
+        )
+    {
+        return None;
+    }
+    let ende = zeilen.iter().rposition(|(art, _)| *art == Art::IbkrPilot)?;
+    let danach = zeilen.get(ende.checked_add(1)?..)?;
+    let erfolgreich = danach.windows(2).any(|paar| {
+        matches!(paar,
             [(Art::Beobachtung,a),(Art::Beobachtung,b)]
             if a.split_once(';').and_then(|(_,t)|papierabgleich::ergebnis(t))==Some(true) &&
                 b.split_once(';').is_some_and(|(_,t)|t.starts_with("papierabgleich-v1;")))
-        });
-        let letzter = stand
-            .beobachtungen()
-            .iter()
-            .rev()
-            .find_map(|(_, t)| papierabgleich::ergebnis(t));
-        if !erfolgreich || letzter != Some(true) {
+    });
+    let letzter = stand
+        .beobachtungen()
+        .iter()
+        .rev()
+        .find_map(|(_, t)| papierabgleich::ergebnis(t));
+    if !erfolgreich || letzter != Some(true) {
+        return None;
+    }
+    let mut bindung = papier.konto().to_owned();
+    for (art, inhalt) in zeilen {
+        if *art == Art::IbkrPilot {
+            bindung.push('\n');
+            bindung.push_str(inhalt);
+        }
+    }
+    Some(sha256_hex(bindung.as_bytes()))
+}
+
+/// Nur für die Anzeige. Enthält weder einen signierbaren Prüfgegenstand
+/// noch eine Berechtigung für einen Versand.
+#[derive(Debug)]
+pub struct Papieranzeige(String);
+
+impl Papieranzeige {
+    /// Dieselbe Bindung wie im Dialog, ohne dessen Sperren auf den Journalen.
+    /// Bei einem abweichenden Dienststand bleibt die Anzeige offen.
+    pub fn signatur(
+        &self,
+        wurzel: &Path,
+        jetzt: Zeitpunkt,
+        commit: &str,
+        build: &str,
+    ) -> Option<bool> {
+        let z = pruefgegenstand(wurzel, jetzt, |_| Ok(self.0.clone())).ok()?;
+        if z.commit != commit || z.build != build {
             return None;
         }
-        let mut bindung = papier.konto().to_owned();
-        for (art, inhalt) in zeilen {
-            if *art == Art::IbkrPilot {
-                bindung.push('\n');
-                bindung.push_str(inhalt);
-            }
-        }
-        Some(sha256_hex(bindung.as_bytes()))
+        Some(erstfreigabe::pruefe_gespeichert(
+            &wurzel.join("daten"),
+            z.stand(),
+            jetzt,
+        ))
+    }
+}
+
+/// Keine Lesesperre gegen einen schreibenden Papierlauf.
+pub fn papieranzeige(daten: &Path) -> Option<Papieranzeige> {
+    let papier = papierkonto(daten).ok()?;
+    Journal::pruefe_im_hintergrund(
+        &papierpfad(daten, &papier),
+        48 * 1024 * 1024,
+        &mut || Ok(()),
+        |stand, zeilen, _, _, _| praxisbeleg(&papier, stand, zeilen),
+    )
+    .ok()?
+    .map(Papieranzeige)
+}
+
+fn praxis(daten: &Path) -> Result<String, &'static str> {
+    let papier = papierkonto(daten)?;
+    let pfad = papierpfad(daten, &papier);
+    Journal::pruefe_lesend_mit_eintraegen(&pfad, 48 * 1024 * 1024, |stand, zeilen, _| {
+        praxisbeleg(&papier, stand, zeilen)
     })
     .ok()
     .flatten()
@@ -142,6 +199,27 @@ pub fn vermerke(
 }
 
 fn nachweis(b: &Bereich<Echt>, jetzt: Zeitpunkt, baum: &str) -> Option<(String, u64, u64)> {
+    abruf(b, jetzt, baum).map(|(beleg, _)| beleg)
+}
+
+const ABNAHMESEKUNDEN: i64 = 129_600;
+
+/// Nur der lokale Abrufbeleg für dieses Konto und den angezeigten Stand.
+/// Weder dieser Zeitpunkt noch der Anzeigespeicher erteilen eine Freigabe.
+pub fn technik_bis(b: &Bereich<Echt>, jetzt: Zeitpunkt, commit: &str) -> Option<Zeitpunkt> {
+    let aktiv = programmbeleg::aktiver_stand(b.basis()).ok()?;
+    let ((geprueft, _, _), zeit) = abruf(b, jetzt, &aktiv.baum)?;
+    if geprueft != commit {
+        return None;
+    }
+    Zeitpunkt::aus_sekunden(zeit.sekunden().checked_add(ABNAHMESEKUNDEN)?)
+}
+
+fn abruf(
+    b: &Bereich<Echt>,
+    jetzt: Zeitpunkt,
+    baum: &str,
+) -> Option<((String, u64, u64), Zeitpunkt)> {
     let bytes = beleg::datei(&b.daten().join(DATEI), 512).ok()??;
     let text = std::str::from_utf8(&bytes).ok()?.strip_suffix('\n')?;
     let felder = text.split(';').collect::<Vec<_>>();
@@ -156,16 +234,24 @@ fn nachweis(b: &Bereich<Echt>, jetzt: Zeitpunkt, baum: &str) -> Option<(String, 
         || *konto != sha256_hex(b.konto().as_bytes())
         || lauf == 0
         || kommentar == 0
-        || !(0..=129_600).contains(&jetzt.sekunden_seit(zeit)?)
+        || !(0..=ABNAHMESEKUNDEN).contains(&jetzt.sekunden_seit(zeit)?)
     {
         return None;
     }
-    Some(((*commit).to_owned(), lauf, kommentar))
+    Some((((*commit).to_owned(), lauf, kommentar), zeit))
 }
 
 /// Kann auch während einer Reservierung aufgerufen werden. Der Echtjournalstand
 /// wird dort unter der schon gehaltenen exklusiven Sperre separat geprüft.
 pub fn ziel(wurzel: &Path, jetzt: Zeitpunkt) -> Result<Ziel, &'static str> {
+    pruefgegenstand(wurzel, jetzt, praxis)
+}
+
+fn pruefgegenstand(
+    wurzel: &Path,
+    jetzt: Zeitpunkt,
+    papier: impl FnOnce(&Path) -> Result<String, &'static str>,
+) -> Result<Ziel, &'static str> {
     let daten = wurzel.join("daten");
     let b = Bereich::<Echt>::laden(&daten).ok().flatten().ok_or(CASH)?;
     b.pruefe_kontosperre()
@@ -179,7 +265,7 @@ pub fn ziel(wurzel: &Path, jetzt: Zeitpunkt) -> Result<Ziel, &'static str> {
     {
         return Err(CASH);
     }
-    let praxis = praxis(&daten)?;
+    let praxis = papier(&daten)?;
     let aktiv = programmbeleg::aktiver_stand(&daten).map_err(|_| PROGRAMM)?;
     programmbeleg::aktives_auftragsprogramm(&daten).map_err(|_| PROGRAMM)?;
     let (commit, lauf, pruefvermerk) = nachweis(&b, jetzt, &aktiv.baum).ok_or(TECHNIK)?;
@@ -230,6 +316,10 @@ mod tests {
         assert_eq!(nachweis(&b, zeit, &baum), Some((commit.clone(), 12, 17)));
         assert!(nachweis(&b, zeit, &commit).is_none());
         assert!(nachweis(&b, spaeter, &baum).is_none());
+        let grenze = Zeitpunkt::lies("2026-12-08T22:00:00Z").ok_or("36 h")?;
+        let abgelaufen = Zeitpunkt::lies("2026-12-08T22:00:01Z").ok_or("36 h und 1 s")?;
+        assert!(nachweis(&b, grenze, &baum).is_some());
+        assert!(nachweis(&b, abgelaufen, &baum).is_none());
         assert!(!journal_bereit(&b));
         b.setze_leseautomatik(true).map_err(|e| e.to_string())?;
         let alt = schalter(&b).ok_or("Schalter")?;

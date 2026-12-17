@@ -47,6 +47,35 @@ fn ziel(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Result<Ziel, &'stati
     Ok(ziel)
 }
 
+/// Die Anzeige darf nur dann eine Bestätigung anbieten, wenn der Dialog
+/// denselben Prüfgegenstand und einen externen Schlüssel verwenden kann.
+pub(crate) fn freigabestand(
+    d: &Dienst,
+    b: &Bereich<Echt>,
+    jetzt: Zeitpunkt,
+    papier: &abnahme::Papieranzeige,
+) -> crate::echtstand::Freigabe {
+    use crate::echtstand::Freigabe;
+    let Ok(programm) = beleg::pruefe_programm(d) else {
+        return Freigabe::Wartet;
+    };
+    let Some(gueltig) = papier.signatur(&d.wurzel, jetzt, &programm.commit, &programm.beleg) else {
+        return Freigabe::Wartet;
+    };
+    let Ok((_, register)) = beleg::lade_freigabestand(&d.wurzel.join("daten"), b) else {
+        return Freigabe::Wartet;
+    };
+    if beleg::lade_bereich(d).as_ref().ok() != Some(b) {
+        Freigabe::Wartet
+    } else if !register.as_ref().is_some_and(hat_externen_schluessel) {
+        Freigabe::Schluessel
+    } else if gueltig {
+        Freigabe::Gueltig
+    } else {
+        Freigabe::Faellig
+    }
+}
+
 pub(crate) fn handelsbereit(d: &Dienst, jetzt: Zeitpunkt) -> bool {
     let Ok(b) = beleg::lade_bereich(d) else {
         return false;
@@ -55,14 +84,16 @@ pub(crate) fn handelsbereit(d: &Dienst, jetzt: Zeitpunkt) -> bool {
         .is_ok_and(|z| erstfreigabe::pruefe_gespeichert(&d.wurzel.join("daten"), z.stand(), jetzt))
 }
 
+fn hat_externen_schluessel(r: &Schluesselregister) -> bool {
+    r.aktive()
+        .any(|(art, _)| art == Registerverfahren::Sicherheitsschluessel)
+}
+
 fn register(d: &Dienst, b: &Bereich<Echt>) -> Result<Schluesselregister, &'static str> {
     beleg::lade_freigabestand(&d.wurzel.join("daten"), b)
         .ok()
         .and_then(|(_, r)| r)
-        .filter(|r| {
-            r.aktive()
-                .any(|(art, _)| art == Registerverfahren::Sicherheitsschluessel)
-        })
+        .filter(hat_externen_schluessel)
         .ok_or(SCHLUESSEL)
 }
 
@@ -91,7 +122,7 @@ pub(crate) fn bedienung(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stri
         Err(grund) => {
             let _ = write!(
                 text,
-                r#"<p>Versand gesperrt. {}</p><p><a href="/echt/einrichtung#echt-gateway">Kontostand und Abgleich prüfen</a></p>"#,
+                r#"<p>Versand gesperrt. {}</p><p><a href="/aufgaben#echtweg">Zum nächsten Schritt</a> · <a href="/echt/einrichtung#echt-gateway">Kontostand und Abgleich prüfen</a></p>"#,
                 maskiere(grund)
             );
             return text;

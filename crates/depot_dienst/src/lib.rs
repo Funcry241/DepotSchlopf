@@ -30,6 +30,7 @@ mod bereichsweb;
 mod betriebskopf;
 mod depotseite;
 mod desktopdialog;
+mod echtstand;
 mod front;
 mod gemeinsam;
 mod gemini;
@@ -1427,7 +1428,7 @@ fn behandle_anfrage(
     }
     let pfad = http::papierpfad(&a.pfad);
     match a.methode.as_str() {
-        "GET" => gemeinsam::get(d, a)
+        "GET" => gemeinsam::get(d, a, jetzt)
             .or_else(|| front::get(d, u, a, jetzt, pfad))
             .or_else(|| aufgaben::get(d, u, jetzt, pfad, &a.abfrage))
             .unwrap_or_else(|| get(d, u, a, jetzt, pfad)),
