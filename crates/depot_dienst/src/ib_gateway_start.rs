@@ -17,21 +17,29 @@ pub(crate) enum Anmeldung {
 }
 
 pub(crate) fn anmeldung(d: &Dienst, jetzt: Zeitpunkt) -> Anmeldung {
-    let stand = crate::ibkr_papier::konto(d)
-        .and_then(|konto| ibkr_abruf::lesen(&d.wurzel, &konto).ok().flatten());
-    stand.map_or(Anmeldung::Offen, |stand| einstufen(stand, jetzt))
+    let konto = crate::ibkr_papier::konto(d);
+    anmeldehinweis(d, konto.as_deref(), jetzt).map_or(Anmeldung::Offen, |(status, _)| status)
 }
 
-pub(super) fn alter_fehler(d: &Dienst) -> bool {
-    crate::ibkr_papier::konto(d)
-        .and_then(|k| ibkr_abruf::lesen(&d.wurzel, &k).ok().flatten())
-        .is_some_and(|s| {
-            s.fehlgeschlagen
-                && matches!(
-                    s.gatewayfehler,
-                    Some(ibkr_abruf::Gatewayfehler::Geschlossen(_))
-                )
-        })
+// Einmal lesen, damit Aufgaben und Lesbarkeit denselben Beleg beschreiben.
+pub(super) fn anmeldehinweis(
+    d: &Dienst,
+    konto: Option<&str>,
+    jetzt: Zeitpunkt,
+) -> std::io::Result<(Anmeldung, bool)> {
+    let stand = konto
+        .map(|k| ibkr_abruf::lesen(&d.wurzel, k))
+        .transpose()?
+        .flatten();
+    let Some(stand) = stand else {
+        return Ok((Anmeldung::Offen, false));
+    };
+    let geschlossen = stand.fehlgeschlagen
+        && matches!(
+            stand.gatewayfehler,
+            Some(ibkr_abruf::Gatewayfehler::Geschlossen(_))
+        );
+    Ok((einstufen(stand, jetzt), geschlossen))
 }
 
 fn einstufen(stand: ibkr_abruf::Abrufstand, jetzt: Zeitpunkt) -> Anmeldung {

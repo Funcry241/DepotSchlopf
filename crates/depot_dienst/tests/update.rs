@@ -1501,6 +1501,7 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
   const document={activeElement:null,body:{hasAttribute:()=>takt,toggleAttribute(k,v){this[k]=v;}},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
     if(id.startsWith('ki-budget-'))return budget?.ids[id]??null;
     const fokuselement=elements.map(e=>e.fokuspunkte.get(id)).find(Boolean);
+    if(id.startsWith('schritt-'))return fokuselement??null;
     return budget?.ids[id]??fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
   },querySelector:s=>{
     if(s===".otterlampe")return tafel;
@@ -1995,6 +1996,29 @@ test('NOT-HALT sendet einmal trotz offener Eingabe und wartet auf Dienstbeleg',a
     assert.equal(ausgabe.textContent.startsWith('Halt bestätigt'),wert==='gesetzt');
     assert.equal(f.input.value,'Entwurf');assert.deepEqual(b.navigations,[]);
   }
+});
+test('Aufgaben wechseln als Block, behalten den Fokus und verbergen veraltete Entwarnungen',async()=>{
+  let v=1, fehler=false;
+  const b=browser({takt:true,parts:1,urls:['/teil/aufgabenliste'],response:u=>{
+    if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-'+v+'"></i>');
+    if(fehler)throw Error('offline');
+    return reply('<a id="aufgaben-alle">Deine Aufgaben</a>'+(
+      v===1?'<a id="schritt-a">A</a><a id="schritt-b">B</a>':
+      v===2?'<a id="schritt-b">B</a>':'Alles erledigt'));
+  }});
+  await b.advance(0);
+  b.document.getElementById('schritt-b').focus();
+  v=2;await b.advance(2000);
+  assert.equal(b.document.getElementById('schritt-a'),null);
+  assert.equal(b.document.activeElement.id,'schritt-b');
+  v=3;await b.advance(2000);
+  assert.equal(b.document.activeElement.id,'aufgaben-alle');
+  assert.match(b.elements[0].innerHTML,/Alles erledigt/);
+  v=4;fehler=true;await b.advance(2000);
+  assert.equal(b.elements[0].hidden,true);
+  assert.equal(b.document.body['data-ungeklaert'],false);
+  fehler=false;await b.advance(2000);
+  assert.equal(b.elements[0].hidden,false);
 });
 test('Takt prüft sofort, schont ruhende Teile und holt nach Rückkehr neu', async()=>{
   let v='1-1-1',offline=false;
