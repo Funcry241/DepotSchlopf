@@ -526,6 +526,47 @@ fn haltformulare_sperren_nur_ihren_bereich_und_nothalt_beide() -> Result<(), Str
 }
 
 #[test]
+fn pilz_folgt_dem_bestaetigten_not_halt_auch_bei_geschlossener_klappe() -> Result<(), String> {
+    use depot_journal::bereichshalt;
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let d = dienst(wurzel.clone(), false);
+    let t = donnerstag(12, 0)?;
+    let pruefe = |stand: &str| {
+        let kennzeichen = format!(r#"data-nothalt="{stand}""#);
+        for pfad in [
+            "/teil/not-halt",
+            "/teil/front",
+            "/",
+            "/papier/",
+            "/echt/",
+            "/einrichtung",
+        ] {
+            let html = get(&d, pfad, t);
+            assert_eq!(html.matches(&kennzeichen).count(), 1, "{pfad} {stand}");
+            if pfad.starts_with("/teil/") {
+                assert_eq!(html.matches("data-start=").count(), 1);
+            } else {
+                assert_eq!(html.matches(r#"action="/not-halt""#).count(), 1);
+                assert!(html.contains("Zum Lösen: Halt aufheben"));
+            }
+        }
+    };
+    pruefe("frei");
+    bereichshalt::setzen(&daten)?;
+    pruefe("frei");
+    assert!(bereichshalt::pruefe_gatewaykonten(&daten, 4002, &["U12345".into()]).is_err());
+    pruefe("frei");
+    bereichshalt::nothalt(&daten)?;
+    pruefe("gesetzt");
+    let marke = daten.join("not-halt");
+    fs::remove_file(&marke).map_err(|e| e.to_string())?;
+    fs::create_dir(&marke).map_err(|e| e.to_string())?;
+    pruefe("offen");
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}
+
+#[test]
 fn auftrag_laeuft_mit_protokoll_und_eindeutiger_kennung() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let t = donnerstag(12, 0)?;
@@ -1245,7 +1286,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "ed01b204dd9e32ff6da1256113cc0a512d61aadb7bf684361afee3386eaabe7d"
+        "35c2e5a2d8a157ececc49bddc945ad180ca18dbc22b883f0509ed224ca07bf8a"
     );
     Ok(())
 }

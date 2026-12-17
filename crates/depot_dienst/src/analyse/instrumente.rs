@@ -320,20 +320,56 @@ fn zeiger(wert: Result<(Cent, i64), &str>, praefix: &str) -> String {
         },
     );
     let mut s = format!(
-        r##"<details class="vumeter" id="{praefix}weltvergleich"><summary id="{praefix}weltvergleich-schalter"><svg viewBox="0 0 250 104" role="img" aria-label="MSCI World · Mehrwert seit Start in Prozentpunkten"><g fill="#292720" text-anchor="middle" font-size="10"><text x="30" y="61">−10</text><text x="74" y="26">−5</text><text x="125" y="13">0</text><text x="176" y="26">+5</text><text x="220" y="61">+10</text><text x="125" y="53" font-size="13" font-weight="bold" letter-spacing="1">MSCI WORLD</text><text x="125" y="68">MEHRWERT SEIT START</text><text x="125" y="82" font-size="9">IN PROZENTPUNKTEN</text></g><path d="M56 54 A90 90 0 0 1 194 54" fill="none" stroke="#26231d"/>"##,
+        r#"<details class="vumeter" id="{praefix}weltvergleich"><summary id="{praefix}weltvergleich-schalter">"#
+    );
+    rundinstrument(&mut s, &winkel, wert.is_err());
+    let _ = write!(
+        s,
+        "<b>{anzeige}</b><small>Vergleich mit EUNL</small></summary><p>iShares Core MSCI World UCITS ETF · EUNL · IE00B4L5Y983</p><p>Gleicher Startbetrag, ganze ETF-Anteile und Restgeld. Die Ordergebühren stecken bereits im Depotwert. Die Differenz nach KI-Kosten geteilt durch den Startbetrag ergibt den Abstand der Renditen. Minus bedeutet Rückstand.</p>"
+    );
+    s
+}
+
+fn rundinstrument(s: &mut String, winkel: &str, offen: bool) {
+    // Teilstriche und Nadel drehen sich um denselben Lagerpunkt (100, 108).
+    s.push_str(
+        r##"<svg viewBox="0 0 200 200" role="img" aria-label="MSCI World · Mehrwert seit Start in Prozentpunkten">
+<circle cx="100" cy="100" r="98" fill="#e8e1cc" stroke="#958d79" stroke-width="3"/>
+<g fill="#1d1f1e" text-anchor="middle" font-weight="bold" font-size="13">
+<text x="32" y="56">−10</text><text x="63" y="32">−5</text><text x="100" y="24">0</text>
+<text x="137" y="32">+5</text><text x="168" y="56">+10</text>
+<text x="100" y="148" font-size="18" letter-spacing="2">EUNL</text>
+<text x="100" y="163" font-size="11" letter-spacing="1">MSCI WORLD</text>
+<text x="100" y="177" font-size="10">Pp.</text></g>
+<path d="M56 71A57.5 57.5 0 0 1 144 71" fill="none" stroke="#999b94" stroke-width="7"/>
+<path d="M56 71A57.5 57.5 0 0 1 144 71" fill="none" stroke="#d4d5cd" stroke-width="2"/>
+<g fill="none" stroke="#111"><path d="M50.2 66.2A65 65 0 0 1 149.8 66.2"/>"##,
     );
     for grad in (-50_i32..=50).step_by(5) {
-        let ende = if grad.rem_euclid(25) == 0 { 12 } else { 17 };
+        let (ende, breite) = if grad.rem_euclid(25) == 0 {
+            (30, 2)
+        } else {
+            (36, 1)
+        };
         let _ = write!(
             s,
-            r##"<path d="M125 22V{ende}" stroke="#26231d" transform="rotate({grad} 125 112)"/>"##
+            r#"<path d="M100 43V{ende}" stroke-width="{breite}" transform="rotate({grad} 100 108)"/>"#
+        );
+    }
+    s.push_str("</g>");
+    if offen {
+        s.push_str(
+            r##"<g class="aus"><rect x="79" y="67" width="42" height="21" rx="2" fill="#931e16" stroke="#471810" stroke-width="2"/>
+<text x="100" y="82" text-anchor="middle" fill="#fff" font-size="14" font-weight="bold">AUS</text></g>"##,
         );
     }
     let _ = write!(
         s,
-        r##"<path d="M36 69l7 3" stroke="#76674e" stroke-width="3"/><path class="nadel" d="M123.6 39L125 17L126.4 39Z" fill="#b62c1e" style="transform:rotate({winkel}deg)"/><path d="M0 94H250V104H0Z" fill="#191816"/></svg><b>{anzeige}</b><small>Vergleich mit EUNL</small></summary><p>iShares Core MSCI World UCITS ETF · EUNL · IE00B4L5Y983</p><p>Gleicher Startbetrag, ganze ETF-Anteile und Restgeld. Die Ordergebühren stecken bereits im Depotwert. Die Differenz nach KI-Kosten geteilt durch den Startbetrag ergibt den Abstand der Renditen. Minus bedeutet Rückstand.</p>"##
+        r##"<path class="nadel" d="M100 30L102 108L103 122H105V128H95V122H97L98 108Z" fill="#111" style="transform:rotate({winkel}deg)"/>
+<circle cx="100" cy="108" r="8" fill="#171817"/><circle cx="100" cy="108" r="4" fill="#797974"/>
+<path d="M97 110L103 106" stroke="#20201f" stroke-width="1.5"/>
+<path d="M19 93A83 83 0 0 1 138 28" fill="none" stroke="#fff" stroke-width="9" opacity=".07"/></svg>"##
     );
-    s
 }
 
 fn budgethinweis(m: &Monat) -> Option<&'static str> {
@@ -347,6 +383,42 @@ fn budgethinweis(m: &Monat) -> Option<&'static str> {
     }
     (gebunden.checked_mul(5)? >= budget.checked_mul(4)?)
         .then_some("Mindestens 80 % des KI-Budgets gebunden")
+}
+
+fn walzen(html: &mut String, name: &str, wert: Option<Cent>) {
+    let Some(betrag) = wert else {
+        html.push_str("<b>OFFEN</b>");
+        return;
+    };
+    // Mindestens fünf Stellen, auch bei Beträgen über 999,99 € nichts abschneiden.
+    // Cent liefert Vorzeichen, Gruppierung und Nachkommastellen auch für i64::MIN.
+    let text = betrag.to_string();
+    let _ = write!(
+        html,
+        r#"<b aria-label="{text}" data-walzen="{name}"><span aria-hidden="true">"#
+    );
+    let zahl = text.trim_end_matches(" €");
+    if let Some(rest) = zahl.strip_prefix('-') {
+        html.push('−');
+        ziffern(html, rest);
+    } else {
+        ziffern(html, zahl);
+    }
+    html.push_str(" €</span></b>");
+}
+
+fn ziffern(html: &mut String, zahl: &str) {
+    let stellen = zahl.chars().filter(char::is_ascii_digit).count();
+    for _ in stellen..5 {
+        html.push_str("<i>0</i>");
+    }
+    for z in zahl.chars() {
+        if z.is_ascii_digit() {
+            let _ = write!(html, "<i>{z}</i>");
+        } else {
+            html.push(z);
+        }
+    }
 }
 
 fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>) {
@@ -364,12 +436,9 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>
         ("Mehrwert", m.mehrwert),
         ("KI je Beschluss", je_beschluss(m.ki, m.beschluesse)),
     ] {
-        let text = wert.map_or_else(|| "OFFEN".into(), |x| x.to_string());
-        let _ = write!(html, r#"<label>{name} <b aria-label="{text}">"#);
-        for z in text.chars() {
-            let _ = write!(html, r#"<i aria-hidden="true">{z}</i>"#);
-        }
-        html.push_str("</b></label>");
+        let _ = write!(html, "<label>{name} ");
+        walzen(html, name, wert);
+        html.push_str("</label>");
     }
     if let Some(hinweis) = budgethinweis(m) {
         let _ = write!(html, "<strong>{hinweis}</strong>");
@@ -434,6 +503,30 @@ mod tests {
     }
 
     #[test]
+    fn walzen_bewahren_betrag_und_vorzeichen_und_lassen_fehlende_werte_offen() {
+        let mut ausgabe = String::new();
+        walzen(&mut ausgabe, "Kosten", None);
+        assert_eq!(ausgabe, "<b>OFFEN</b>");
+        for (wert, anzeige) in [
+            (0, "000,00 €"),
+            (3, "000,03 €"),
+            (-457, "−004,57 €"),
+            (123_456, "1.234,56 €"),
+            (i64::MIN, "−92.233.720.368.547.758,08 €"),
+        ] {
+            ausgabe.clear();
+            walzen(&mut ausgabe, "Kosten", Some(Cent(wert)));
+            assert!(ausgabe.contains(&format!(r#"aria-label="{}""#, Cent(wert))));
+            assert!(
+                ausgabe
+                    .replace("<i>", "")
+                    .replace("</i>", "")
+                    .contains(anzeige)
+            );
+        }
+    }
+
+    #[test]
     fn budget_mit_reservierung() {
         let mut m = Monat {
             budget: Some(Cent(100)),
@@ -471,6 +564,11 @@ mod tests {
         assert!(ruhe.contains("Schlusskurs fehlt.") && ruhe.contains("rotate(-64deg)"));
         assert!(ruhe.contains("OFFEN") && ruhe.contains("bernstein"));
         assert!(ruhe.contains("MSCI WORLD") && ruhe.contains("EUNL"));
+        assert!(ruhe.contains(">AUS</text>"));
+        assert_eq!(ruhe.matches(" 100 108)").count(), 21);
+        assert_eq!(ruhe.matches("M100 43V30").count(), 5);
+        let null = zeiger(Ok((Cent::NULL, 0)), "");
+        assert!(null.contains("rotate(0.00deg)") && !null.contains(">AUS</text>"));
         assert!(zeiger(Ok((Cent(1), -253)), "").contains("rotate(-12.65deg)"));
         assert!(zeiger(Ok((Cent(1), -253)), "").contains("-2,53 Pp."));
         assert!(!zeiger(Ok((Cent::NULL, 0)), "").contains("OFFEN"));
