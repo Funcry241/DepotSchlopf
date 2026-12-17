@@ -346,6 +346,9 @@ impl Bereich<Echt> {
             || !self.leseautomatik()?
             || aktiv.baum != baum
             || depot_kern::abdruck::sha256_hex(aktiv.als_text().as_bytes()) != stand.build
+            || !stand.geld.is_some_and(|geld| {
+                aktiv.geldabdruck(stand.commit).as_deref() == Some(geld.abdruck)
+            })
             || stand.betrag != depot_kern::messlatte::ibkr::LANGFRIST.startkapital
             || !crate::freigaben::erstfreigabe::pruefe_gespeichert(&self.basis, stand, jetzt)
         {

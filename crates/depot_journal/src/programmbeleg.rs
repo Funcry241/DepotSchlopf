@@ -1,5 +1,7 @@
 //! Das vom Dienst gesicherte Manifest und der Identitätsnachweis für den Papierversand.
 
+pub mod geldstand;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};

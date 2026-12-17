@@ -100,12 +100,14 @@ fn register(d: &Dienst, b: &Bereich<Echt>) -> Result<Schluesselregister, &'stati
 fn bindung(b: &Bereich<Echt>, ziel: &Ziel, r: &Schluesselregister) -> String {
     sha256_hex(
         format!(
-            "{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             b.konto(),
             ziel.commit,
             ziel.build,
             ziel.festschreibung,
             ziel.abnahme,
+            ziel.geldabdruck,
+            ziel.voraussetzungen,
             r.abdruck()
         )
         .as_bytes(),
@@ -165,7 +167,7 @@ pub(crate) fn bedienung(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stri
     }
     let _ = write!(
         text,
-        r#"<p>Versand gesperrt bis zur persönlichen Bestätigung. Nach einem Update ist eine neue Freigabe erforderlich.</p>
+        r#"<p>Versand gesperrt bis zur persönlichen Bestätigung. Nach reinen Stil- oder Dokumentationsänderungen kann diese Freigabe weitergelten. Jede Version wird erneut geprüft. Bei anderen Änderungen musst du wieder bestätigen.</p>
     <form method="post" action="{ANFRAGE}" data-erstfreigabe>
     <input type="hidden" name="t" value="{}"><input type="hidden" name="bindung" value="{}">
     <label>YubiKey <select name="freigabe">{auswahl}</select></label>
