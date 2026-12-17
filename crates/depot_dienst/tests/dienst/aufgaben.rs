@@ -411,7 +411,7 @@ fn echtweg_zeigt_kontakt_und_abgleich_ohne_auftrag_oder_freigabe() -> Result<(),
     let fehlt = aufgaben(jetzt);
     assert!(fehlt.contains("Kein bestätigter Kontakt"));
     assert!(fehlt.contains("href=\"#echt-gateway\""));
-    assert!(fehlt.contains("value=\"ibkr_echt_kontoart\""));
+    assert!(fehlt.contains("value=\"ibkr_echt_abgleich\""));
     b.belege_gatewaykontoart(donnerstag(10, 59)?, Some("STKCASH"))
         .map_err(|e| e.to_string())?;
     let unklar = aufgaben(jetzt);
@@ -422,14 +422,14 @@ fn echtweg_zeigt_kontakt_und_abgleich_ohne_auftrag_oder_freigabe() -> Result<(),
         .map_err(|e| e.to_string())?;
     let frisch = aufgaben(donnerstag(11, 15)?);
     assert!(frisch.contains("Kontakt bestätigt ·"));
-    assert!(frisch.contains("Abgleich einrichten"));
+    assert!(frisch.contains("Zeitplan ist ausgeschaltet"));
     assert!(!frisch.contains("Mit YubiKey bestätigen"));
     let alt = Zeitpunkt::lies("2026-11-05T10:15:01Z").ok_or("Zeit")?;
     let spaeter = aufgaben(alt);
-    assert!(spaeter.contains("Aktuell ungeklärt · letzter Kontakt"));
+    assert!(spaeter.contains("Letzter Kontakt ·"));
     assert!(!spaeter.contains("id=\"echt-gateway\""));
     b.setze_leseautomatik(true).map_err(|e| e.to_string())?;
-    assert!(aufgaben(alt).contains("Echtkonto abgleichen"));
+    assert!(aufgaben(alt).contains("Zeitplan ist ausgeschaltet"));
     let depot = get(&d, "/echt/depot", alt);
     assert!(depot.contains("data-teil=\"/teil/echtstand\""));
     assert!(depot.contains("Der erste erfolgreiche Echtabgleich fehlt"));
@@ -447,5 +447,243 @@ fn echtweg_zeigt_kontakt_und_abgleich_ohne_auftrag_oder_freigabe() -> Result<(),
         "defekt"
     );
     assert!(wartend(&d).is_empty());
+    Ok(())
+}
+
+#[test]
+fn startkarte_schaltet_nur_den_leseplan_ein_und_bleibt_bei_den_aufgaben() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = eingeschaltet(ordner()?)?;
+    let b = Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    let d = dienst(ort, false);
+    let t = donnerstag(6, 0)?;
+    let karte = get(&d, "/aufgaben", t);
+    assert!(karte.contains("Echtkonto prüfen und automatisch abgleichen"));
+    assert!(karte.contains("action=\"/echt/leseabgleich\""));
+    assert!(karte.contains("Keine Handelsfreigabe"));
+    assert!(!karte.contains("value=\"ibkr_echt_kontoart\""));
+    assert_eq!(b.leseautomatik(), Ok(false));
+    assert!(wartend(&d).is_empty());
+    let post = |s: &str| {
+        behandle(
+            &d,
+            &Attrappe::default(),
+            &formular_post("/echt/leseabgleich", s),
+            t,
+        )
+    };
+    let start = format!("t={TOKEN}&modus=an&ziel=aufgaben");
+    assert_eq!(status(&post("t=falsch&modus=an&ziel=aufgaben"))?, 403);
+    for eingabe in [
+        format!("{start}&port=4002"),
+        format!("{start}&ziel=aufgaben"),
+        format!("t={TOKEN}&modus=an&ziel=fremd"),
+        format!("t={TOKEN}&modus=aus&ziel=aufgaben"),
+    ] {
+        assert_eq!(status(&post(&eingabe))?, 400);
+    }
+    assert_eq!(b.leseautomatik(), Ok(false));
+    let antwort = post(&start);
+    assert_eq!(status(&antwort)?, 303);
+    assert!(text(&antwort).contains("Location: /aufgaben#echtweg\r\n"));
+    assert_eq!(b.leseautomatik(), Ok(true));
+    assert_eq!(status(&post(&start))?, 409);
+    let wartet = get(&d, "/aufgaben", t);
+    assert!(wartet.contains("Prüfung vorgemerkt"));
+    assert!(!wartet.contains("id=\"tafel-echt-gateway\""));
+    assert!(!wartet.contains("Mit YubiKey bestätigen"));
+    let (nr, prozess) = some(d.schritt(t), "Leseauftrag")?;
+    let lauf = get(&d, "/aufgaben", t);
+    assert!(lauf.contains("Prüfung läuft"));
+    assert!(!lauf.contains("id=\"tafel-echt-gateway\""));
+    d.verfolge(nr, prozess, || donnerstag(6, 1).ok());
+    assert_eq!(
+        d.sperre().verlauf.front().map(|a| a.art),
+        Some(Art::IbkrEchtAbgleich)
+    );
+    assert!(d.schritt(donnerstag(6, 2)?).is_none());
+    let fehler = get(&d, "/aufgaben", donnerstag(6, 2)?);
+    assert!(fehler.contains("id=\"tafel-echt-gateway\""));
+    assert!(fehler.contains("value=\"ibkr_echt_abgleich\""));
+    assert!(!b.daten().join("journal.txt").exists());
+    assert!(wartend(&d).is_empty());
+    Ok(())
+}
+
+#[test]
+fn einzelabgleich_laesst_beide_zeitplaene_aus() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = ordner()?;
+    let b = Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    let d = dienst(ort, true);
+    let t = donnerstag(10, 0)?;
+    let seite = get(&d, "/aufgaben", t);
+    assert!(seite.contains("Echtkonto einmal abgleichen"));
+    assert!(!seite.contains("Echtkonto prüfen und automatisch abgleichen"));
+    let feld = format!("t={TOKEN}&art=ibkr_echt_abgleich&ziel=aufgaben");
+    let post = |s: &str| {
+        behandle(
+            &d,
+            &Attrappe::default(),
+            &formular_post("/ausfuehren", s),
+            t,
+        )
+    };
+    assert_eq!(status(&post(&format!("{feld}&konto=U61723")))?, 400);
+    assert_eq!(status(&post(&format!("{feld}&port=4002")))?, 400);
+    assert_eq!(
+        status(&post(&format!(
+            "t={TOKEN}&art=ibkr_echt_abgleich&ziel=fremd"
+        )))?,
+        400
+    );
+    let antwort = post(&feld);
+    assert_eq!(status(&antwort)?, 303);
+    assert!(text(&antwort).contains("Location: /aufgaben#echtweg\r\n"));
+    assert_eq!(status(&post(&feld))?, 409);
+    assert_eq!(wartend(&d), vec![(Art::IbkrEchtAbgleich, Anlass::Hand)]);
+    assert!(!d.sperre().zeitplan.an);
+    assert_eq!(b.leseautomatik(), Ok(false));
+    Ok(())
+}
+
+#[test]
+fn fehlende_antwort_ist_kein_kontakt_und_unbekannte_kennung_keine_wiederholung()
+-> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = eingeschaltet(ordner()?)?;
+    let b = Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    let d = dienst(ort, true);
+    let jetzt = donnerstag(11, 0)?;
+    b.belege_gatewaykontoart(donnerstag(10, 59)?, None)
+        .map_err(|e| e.to_string())?;
+    let seite = get(&d, "/aufgaben", jetzt);
+    assert!(seite.contains("Kein bestätigter Kontakt"));
+    assert!(!seite.contains("Kontakt bestätigt ·"));
+    for (m, roh) in [(0, "STKCASH"), (1, "STKCASH"), (2, "MARGIN"), (3, "FREMD")] {
+        let t = donnerstag(11, m)?;
+        b.belege_gatewaykontoart(t, Some(roh))
+            .map_err(|e| e.to_string())?;
+        let seite = get(&d, "/aufgaben", t);
+        assert!(seite.contains("IBKR Client Portal"));
+        assert!(seite.contains("Kontokonfiguration"));
+        assert!(seite.contains("IBKR-Support"));
+        let details = get(&d, "/echt/einrichtung", t);
+        assert!(details.contains("id=\"echt-kontoart-befund\""));
+        assert!(details.contains(roh));
+        assert_eq!(
+            details.contains("TradingType-S den Wert STKCASH"),
+            roh == "STKCASH"
+        );
+        assert!(!details.contains("U61723"));
+        assert!(!seite.contains(roh) && !seite.contains("U61723"));
+        assert!(!seite.contains("Kontoart erneut prüfen"));
+        assert!(!seite.contains("Echtkonto prüfen und automatisch abgleichen"));
+        assert!(!seite.contains("Mit YubiKey bestätigen"));
+        assert!(seite.contains("href=\"#echt-kontoart\""));
+        assert!(
+            get(&d, "/teil/statuspanel?profil=echt", t)
+                .contains("href=\"/aufgaben#echt-kontoart\"")
+        );
+    }
+    let post = formular_post(
+        "/echt/leseabgleich",
+        &format!("t={TOKEN}&modus=an&ziel=aufgaben"),
+    );
+    assert_eq!(
+        status(&behandle(
+            &d,
+            &Attrappe::default(),
+            &post,
+            donnerstag(11, 4)?
+        ))?,
+        409
+    );
+    assert_eq!(b.leseautomatik(), Ok(false));
+    b.belege_gatewaykontoart(donnerstag(11, 5)?, Some("cash"))
+        .map_err(|e| e.to_string())?;
+    let ok = get(&d, "/aufgaben", donnerstag(11, 5)?);
+    assert!(!ok.contains("id=\"echt-kontoart\""));
+    assert!(ok.contains("Echtkonto prüfen und automatisch abgleichen"));
+    assert!(wartend(&d).is_empty());
+    Ok(())
+}
+
+#[test]
+fn startkarte_respektiert_stopp_halt_und_unlesbare_nachweise() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    for sperre in ["stopp", "halt", "not-halt", "defekt", "zeit", "journal"] {
+        let ort = eingeschaltet(ordner()?)?;
+        let daten = ort.join("daten");
+        let b = Bereich::<Echt>::einrichten(&daten, "U61723").map_err(|e| e.to_string())?;
+        let d = dienst(ort, true);
+        let t = donnerstag(6, 0)?;
+        let post = |s: &str| {
+            behandle(
+                &d,
+                &Attrappe::default(),
+                &formular_post("/echt/leseabgleich", s),
+                t,
+            )
+        };
+        let start = format!("t={TOKEN}&modus=an&ziel=aufgaben");
+        assert!(get(&d, "/aufgaben", t).contains("Echtkonto prüfen und automatisch abgleichen"));
+        match sperre {
+            "stopp" => {
+                assert_eq!(status(&post(&start))?, 303);
+                assert_eq!(status(&post(&format!("t={TOKEN}&modus=aus")))?, 303);
+            }
+            "halt" => depot_journal::bereichshalt::setzen(b.daten())?,
+            "not-halt" => depot_journal::bereichshalt::nothalt(&daten)?,
+            "defekt" => fs::write(b.daten().join("leseabgleich.txt"), "defekt")
+                .map_err(|e| e.to_string())?,
+            "zeit" => {
+                b.belege_gatewaykontoart(donnerstag(6, 1)?, Some("CASH"))
+                    .map_err(|e| e.to_string())?;
+            }
+            _ => fs::write(b.daten().join("journal.txt"), "defekt").map_err(|e| e.to_string())?,
+        }
+        let vorher = fs::read(b.daten().join("leseabgleich.txt")).ok();
+        assert_eq!(status(&post(&start))?, 409, "{sperre}");
+        assert_eq!(fs::read(b.daten().join("leseabgleich.txt")).ok(), vorher);
+        assert!(
+            !get(&d, "/aufgaben", t).contains("Echtkonto prüfen und automatisch abgleichen"),
+            "{sperre}"
+        );
+        assert_ne!(b.leseautomatik(), Ok(true));
+        assert!(wartend(&d).is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn zwei_startkarten_eroeffnen_nur_ein_lesefenster() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = eingeschaltet(ordner()?)?;
+    let b = Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    let d = dienst(ort, true);
+    let t = donnerstag(6, 0)?;
+    let klick = || {
+        let p = formular_post(
+            "/echt/leseabgleich",
+            &format!("t={TOKEN}&modus=an&ziel=aufgaben"),
+        );
+        status(&behandle(&d, &Attrappe::default(), &p, t))
+    };
+    let mut codes = std::thread::scope(|s| -> Result<_, String> {
+        let erster = s.spawn(klick);
+        let zweiter = klick()?;
+        Ok([erster.join().map_err(|_| "Klick")??, zweiter])
+    })?;
+    codes.sort_unstable();
+    assert_eq!(codes, [303, 409]);
+    assert_eq!(b.leseautomatik(), Ok(true));
+    let (nr, p) = some(d.schritt(t), "Leseauftrag")?;
+    d.verfolge(nr, p, || donnerstag(6, 1).ok());
+    assert_eq!(
+        d.sperre().verlauf.front().map(|a| a.art),
+        Some(Art::IbkrEchtAbgleich)
+    );
+    assert!(d.schritt(donnerstag(6, 2)?).is_none());
     Ok(())
 }

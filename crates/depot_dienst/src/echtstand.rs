@@ -1,6 +1,8 @@
 //! Lesende Momentaufnahme für Frontplatte, Aufgaben und Echtdepot.
 //! Kein Teil dieses Moduls wird vom Zeitplan oder vom Versand als Freigabe benutzt.
 mod auftrag;
+mod kontoschritt;
+pub(crate) use kontoschritt::{Kontoschritt, letzter_kontakt};
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +33,7 @@ pub(crate) struct Anzeige {
     pub kopf: &'static str,
     pub grund: &'static str,
     pub freigabe: Freigabe,
+    pub konto: Kontoschritt,
     journal: Journalstand,
     pub fehler: bool,
     pub zugeordnet: bool,
@@ -85,6 +88,7 @@ impl Stand {
                 kopf,
                 grund,
                 freigabe: Freigabe::Wartet,
+                konto: Kontoschritt::Keine,
                 journal: if fehler {
                     Journalstand::Unlesbar
                 } else {
@@ -148,13 +152,15 @@ enum Zeitplan {
 enum Dienstlauf {
     Update,
     Beschaeftigt,
+    Vorgemerkt,
+    Liest,
     Leerlauf,
 }
 
 struct Gateway {
     kontakt: Option<Zeitpunkt>,
     art: Kontoart,
-    lesen: bool,
+    lesen: Option<bool>,
     halt: bool,
 }
 
@@ -174,23 +180,19 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stand {
     let bericht = Bericht::lesen(b, jetzt);
     let kontoart = b.letzte_gatewaykontoart();
     let identitaet = b.letzte_gatewayidentitaet();
-    let plan = b.leseautomatik();
+    let plan = b.leseplan();
     let halt = bereichshalt::ist_bereichshalt(&daten, b.daten());
-    let kontakt = identitaet.as_ref().ok().copied().flatten().max(
-        kontoart
-            .as_ref()
-            .ok()
-            .and_then(|k| k.as_ref())
-            .map(|art| art.zeit),
-    );
+    let art = kontoart.as_ref().ok().and_then(Option::as_ref);
+    let kontakt = letzter_kontakt(identitaet.as_ref().ok().copied().flatten(), art);
     let sperre = bereichshalt::pruefe_gemeinsam(&daten).is_err() || halt == Ok(true);
     let fehler = kontoart.is_err()
         || identitaet.is_err()
         || plan.is_err()
         || halt.is_err()
         || kontakt.is_some_and(|t| t > jetzt)
+        || art.is_some_and(|k| k.zeit > jetzt)
         || bericht.art == Journalstand::Unlesbar;
-    let art = kontoart.ok().flatten();
+
     let update_offen = d.update_offen();
     let (zeitplan, lauf, verlauf) = {
         let z = d.sperre();
@@ -203,6 +205,13 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stand {
         };
         let lauf = if update_offen || z.neustart || z.auftrag_stand(Art::Update).is_some() {
             Dienstlauf::Update
+        } else if z.auftrag_stand(Art::IbkrEchtKontoart).is_some()
+            || z.auftrag_stand(Art::IbkrEchtAbgleich).is_some()
+        {
+            Dienstlauf::Liest
+        } else if plan == Ok(Some(true)) && zeitplan == Zeitplan::An && z.echt_lesefenster.is_none()
+        {
+            Dienstlauf::Vorgemerkt
         } else if z.laufend.is_some() || !z.warteschlange.is_empty() {
             Dienstlauf::Beschaeftigt
         } else {
@@ -222,7 +231,7 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stand {
                 Some(a) if a.rohwert.is_some() => Kontoart::Unbestaetigt,
                 _ => Kontoart::Fehlt,
             },
-            lesen: plan == Ok(true),
+            lesen: plan.ok().flatten(),
             halt: sperre,
         },
         plan: zeitplan,
@@ -267,7 +276,7 @@ impl Belege {
     fn freigabe(&self, pruefen: impl FnOnce() -> Freigabe) -> Freigabe {
         if self.fehler
             || self.gateway.halt
-            || !self.gateway.lesen
+            || self.gateway.lesen != Some(true)
             || self.gateway.art != Kontoart::Cash
             || !self.papier
             || self.journal != Journalstand::Abgeschlossen
@@ -297,6 +306,16 @@ impl Belege {
                 "WARTET",
                 "Auftrag offen. Bis zum Abschluss ist nur ein lesender Abgleich möglich.",
             )
+        } else if self.lauf == Dienstlauf::Vorgemerkt {
+            (
+                "WARTET",
+                "Prüfung vorgemerkt. DepotSchlopf gleicht das Echtkonto ab, sobald der Dienst frei ist.",
+            )
+        } else if self.lauf == Dienstlauf::Liest {
+            (
+                "PRÜFT",
+                "Prüfung läuft. Warte das Ergebnis des Gateway-Abrufs ab.",
+            )
         } else if self.gateway.art != Kontoart::Cash {
             ("HALT", "Cash-Konto am Echt-Gateway noch nicht bestätigt.")
         } else if self.lauf == Dienstlauf::Update {
@@ -304,7 +323,7 @@ impl Belege {
                 "WARTET",
                 "Nach dem Update prüft DepotSchlopf den neuen Programmstand.",
             )
-        } else if !self.gateway.lesen {
+        } else if self.gateway.lesen != Some(true) {
             ("AUS", "Automatischer Echtgeldabgleich ist ausgeschaltet.")
         } else if self.plan == Zeitplan::Fehler {
             (
@@ -357,6 +376,7 @@ impl Belege {
             kopf,
             grund,
             freigabe,
+            konto: self.kontoschritt(),
             journal: self.journal,
             fehler: self.fehler,
             zugeordnet: true,
@@ -374,19 +394,23 @@ impl Belege {
         if status.offen() {
             return r#" <a href="/echt/depot">Auftrag ansehen</a>"#;
         }
-        if self.gateway.art != Kontoart::Cash
-            || self.gateway.halt
+        if self.gateway.halt
             || self.fehler
-            || self.lauf == Dienstlauf::Update
+            || matches!(
+                self.lauf,
+                Dienstlauf::Update | Dienstlauf::Liest | Dienstlauf::Vorgemerkt
+            )
         {
             return "";
         }
-        if !self.gateway.lesen {
-            r#" <a href="/echt/einrichtung#echt-gateway">Abgleich einrichten</a>"#
-        } else if self.journal == Journalstand::Fehlt {
-            r#" <a href="/echt/einrichtung#echt-gateway">Echtkonto abgleichen</a>"#
-        } else {
-            ""
+        match status.konto {
+            Kontoschritt::Einschalten => r##" <a href="#echt-abgleich">Abgleich einrichten</a>"##,
+            Kontoschritt::Abgleichen => r##" <a href="#echt-abgleich">Echtkonto abgleichen</a>"##,
+            Kontoschritt::Keine if self.plan == Zeitplan::Aus => " Der Zeitplan ist ausgeschaltet.",
+            Kontoschritt::Keine if self.gateway.lesen != Some(true) => {
+                r#" <a href="/echt/einrichtung#echt-gateway">Abgleich einrichten</a>"#
+            }
+            _ => "",
         }
     }
 
@@ -404,7 +428,7 @@ impl Belege {
                 if status.kontakt_bis.is_some() {
                     format!("Kontakt bestätigt · {}", zeit_text(t))
                 } else {
-                    format!("Aktuell ungeklärt · letzter Kontakt {}", zeit_text(t))
+                    format!("Letzter Kontakt · {}", zeit_text(t))
                 }
             },
         );
@@ -415,16 +439,16 @@ impl Belege {
         };
         let (cash, wert, ziel) = if self.gateway.art == Kontoart::Cash {
             ("gut", "Bestätigt", "/echt/einrichtung#echt-gateway")
-        } else if self.fehler {
-            (
-                "bernstein",
-                "Prüfung offen",
-                "/echt/einrichtung#echt-gateway",
-            )
-        } else if self.gateway.art == Kontoart::Fehlt {
-            ("rot", "Kontoart einlesen", "#echt-gateway")
         } else {
-            ("rot", "Im Client Portal prüfen", "#echt-kontoart")
+            match status.konto {
+                Kontoschritt::Anmelden { .. } => ("rot", "Echt-Gateway prüfen", "#echt-gateway"),
+                Kontoschritt::Portal => ("rot", "Im Client Portal prüfen", "#echt-kontoart"),
+                _ => (
+                    "bernstein",
+                    "Prüfung offen",
+                    "/echt/einrichtung#echt-gateway",
+                ),
+            }
         };
         let technik = if self.bereit_bis.is_some() {
             ("gut", "Für diese Version belegt")
@@ -447,7 +471,7 @@ impl Belege {
             "AUS" => "aus",
             _ => "bernstein",
         };
-        let gatewayziel = if self.gateway.art == Kontoart::Fehlt && !self.fehler {
+        let gatewayziel = if matches!(status.konto, Kontoschritt::Anmelden { .. }) {
             "#echt-gateway"
         } else {
             "/echt/einrichtung#echt-gateway"

@@ -2,6 +2,18 @@
 
 Die Installation allein erteilt keine Handelsfreigabe. Unter **Aufgaben → Echtgeld-Erstfreigabe** stehen der Prüfgegenstand, fehlende Belege und offene Versandversuche. Die Kontonummer bleibt in der Anzeige maskiert.
 
+## Vom Login zur persönlichen Freigabe
+
+Unter **Deine Aufgaben → Weg zum Echtgeld** zeigt DepotSchlopf den nächsten Schritt an. Papierproben und technische Nachweise prüft der Dienst selbst.
+
+1. Melde dich im Echtgeld-Gateway auf Port 4001 an. Wähle bei aktivem Zeitplan **Echtkonto prüfen und automatisch abgleichen**. Damit erlaubst du die regelmäßigen Kontoabrufe. Bei ausgeschaltetem Zeitplan steht ein einmaliger Abgleich zur Verfügung. Er lässt beide Zeitpläne unverändert.
+2. Während der Prüfung brauchst du nichts zu tun. Der Abgleich vergleicht Kontoart, Guthaben, Bestände, Aufträge und Ausführungen. Ein Klick auf eine Statusanzeige öffnet nur die zugehörige Ansicht.
+3. Sobald die Nachweise und ein externer Sicherheitsschlüssel vorliegen, führt die Otter-Lampe zum Freigabedialog. Kontrolliere Konto, Betrag und Grenzen vor der Bestätigung. Der Kontoabgleich allein gibt keinen Handel frei.
+
+**Wenn die Kontoart unklar bleibt**, prüfe im IBKR Client Portal unter [Profilmenü → Einstellungen → Kontokonfiguration → Kontoart](https://www.ibkrguides.com/clientportal/accounttype.htm) den Eintrag für das zugeordnete Konto. Ändere dort nichts. Bei Margin bleibt der Handel gesperrt. Steht dort Cash, führt die Aufgabe zum technischen Befund für den IBKR-Support. Das Gateway-Feld [TradingType-S](https://www.interactivebrokers.com/docs/tws-api/doc/accounts/updates) muss die Kontoart eindeutig bestätigen. Wiederholungen einer unbekannten Kennung wie `STKCASH` ersetzen diese Bestätigung nicht.
+
+Ein bewusst ausgeschalteter automatischer Abgleich bleibt aus. Du findest die Einstellung unter **Echtgeld → Einrichtung → Prüfen, welches Konto angemeldet ist**. Nach dem Ausschalten ist für den Handel wieder eine persönliche Freigabe nötig.
+
 ## Reihenfolge
 
 1. **Papierkonto auf Port 4002.** Bei eingeschalteter Zeitplanung und aktivem Papierabgleich prüft der Dienst das bestätigte Papierkonto und den Abschluss seit dem Dienststart. Ab 09:20 Uhr und bis zehn Minuten vor Xetra-Schluss kann je ein Schritt laufen. Zuerst kommt der Storno unter dem Geldkurs, danach die Füllung zum aufgerundeten Briefkurs. Das zweite Volumen darf das erste nicht übersteigen. Nach einem erfolgreichen Schritt folgt der Abgleich. Der Dienst wartet zwischen Probenläufen mindestens 20 Minuten. Ein offener Versuch führt nur zum lesenden Wiederanlauf. Eine ausgebliebene oder unvollständige Füllung ist kein positiver Nachweis.
