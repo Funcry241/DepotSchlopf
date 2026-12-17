@@ -76,7 +76,7 @@ fn voraussetzungen_und_probenpaare_stimmen_in_beiden_ansichten_ueberein() -> Res
     ] {
         vergleiche(
             NichtPruefbar(grund),
-            "neutral",
+            "wartet",
             "Nicht prüfbar",
             grund,
             NACHWEISE,
@@ -85,35 +85,35 @@ fn voraussetzungen_und_probenpaare_stimmen_in_beiden_ansichten_ueberein() -> Res
     for (stand, licht, wert, grund, ziel) in [
         (
             Gelesen(Offen, Offen),
-            "neutral",
+            "wartet",
             "Ausstehend",
             "Storno- und Füllprobe stehen aus.",
             NACHWEISE,
         ),
         (
             Gelesen(Journalbeleg, Offen),
-            "neutral",
+            "wartet",
             "Ausstehend",
             "Die Füllprobe steht aus.",
             NACHWEISE,
         ),
         (
             Gelesen(Offen, Journalbeleg),
-            "neutral",
+            "wartet",
             "Ausstehend",
             "Die Stornoprobe steht aus.",
             NACHWEISE,
         ),
         (
             Gelesen(Journalbeleg, Journalbeleg),
-            "neutral",
+            "wartet",
             "Journal belegt",
             "Gateway-Praxis unbestätigt",
             NACHWEISE,
         ),
         (
             Gelesen(Journalbeleg, FuellungNichtGefuellt),
-            "neutral",
+            "wartet",
             "Nicht gefüllt",
             "Storno belegt. Prüfe den Probenbeleg.",
             NACHWEISE,

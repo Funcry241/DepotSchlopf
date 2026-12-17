@@ -94,6 +94,12 @@ fn beschluesse(stand: &Stand, von: Datum, bis: Datum) -> usize {
         .len()
 }
 
+struct Vergleich {
+    geld: Cent,
+    bp: i64,
+    rechnung: String,
+}
+
 fn vergleich(
     stand: &Stand,
     zeilen: &[(Art, String)],
@@ -101,28 +107,38 @@ fn vergleich(
     von: Datum,
     bis: Datum,
     bereich: KiKontobereich,
-) -> Option<(Cent, i64)> {
-    if von >= bis
-        || werte
-            .iter()
-            .any(|w| (von..=bis).contains(&w.tag) && (w.gesamt.is_none() || !w.ersatz.is_empty()))
+) -> Result<Vergleich, &'static str> {
+    if von >= bis {
+        return Err("Zweiter Abschluss fehlt.");
+    }
+    if werte
+        .iter()
+        .any(|w| (von..=bis).contains(&w.tag) && (w.gesamt.is_none() || !w.ersatz.is_empty()))
     {
-        return None;
+        return Err("Lücken oder Ersatzkurse im Depotverlauf.");
     }
     let wert = |tag| werte.iter().find(|w| w.tag == tag)?.gesamt;
+    let start = wert(von).ok_or("Startwert fehlt.")?;
+    let ende = wert(bis).ok_or("Letzter Xetra-Abschluss fehlt.")?;
     let kosten = stand
         .ki()
-        .kosten_im_bereich(zeilen, von, bis, Some(bereich))?;
-    if kosten.kapitalwechsel || kosten.offen_reserviert != Cent::NULL {
-        return None;
+        .kosten_im_bereich(zeilen, von, bis, Some(bereich))
+        .ok_or("KI-Kosten nicht vollständig belegt.")?;
+    if kosten.kapitalwechsel {
+        return Err("Kapital im Zeitraum geändert.");
     }
-    let (geld, bp, _) = super::ki_kosten::netto::vergleich(
-        stand,
-        [(von, wert(von)?), (bis, wert(bis)?)],
-        kosten.abgerechnet,
-    )
-    .ok()?;
-    Some((geld, bp))
+    if kosten.offen_reserviert != Cent::NULL {
+        return Err("KI-Abrechnung steht aus.");
+    }
+    let ki = kosten.abgerechnet;
+    let (geld, bp, etf) =
+        super::ki_kosten::netto::vergleich(stand, [(von, start), (bis, ende)], ki)?;
+    let rechnung = format!(
+        "{} bis {} · Start {start} · Depot {ende} − KI-Kosten {ki} − ETF mit Restgeld {etf} = {geld}",
+        depot_lage::datum_text(von),
+        depot_lage::datum_text(bis)
+    );
+    Ok(Vergleich { geld, bp, rechnung })
 }
 
 fn stichtag(tag: Datum, jetzt: Zeitpunkt) -> Option<Datum> {
@@ -174,7 +190,7 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> String {
         let liste = depot_kern::liste::beobachtungsliste().ok()?;
         let punkte = depotverlauf(s, &liste);
         let ende = stichtag(heute, jetzt)?;
-        let anfang = punkte.first()?.tag;
+        let anfang = punkte.first().map(|punkt| punkt.tag);
         let seit = Boerse::Xetra.bezugstag(erster)?;
         // Echt-Abschlüsse können erst mit einem deckungsgleichen Kostenbeleg
         // verglichen werden. Keine Papierkosten, kein geschätzter Nullwert.
@@ -182,31 +198,69 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> String {
             if echt {
                 let gemeinsam = journal(d, false, |k, z| {
                     k.ki().kosten_im_bereich(z, von, ende, Some(bereich))
-                })??;
-                let lokal = s.ki().kosten_im_bereich(zeilen, von, ende, Some(bereich))?;
+                })
+                .flatten()
+                .ok_or("Gemeinsamer KI-Kostenbeleg fehlt.")?;
+                let lokal = s
+                    .ki()
+                    .kosten_im_bereich(zeilen, von, ende, Some(bereich))
+                    .ok_or("Echtgeld-Kostenbeleg fehlt.")?;
                 if gemeinsam.abgerechnet != lokal.abgerechnet
                     || gemeinsam.offen_reserviert != Cent::NULL
                 {
-                    return None;
+                    return Err("Echtgeld-Kosten noch nicht abgeglichen.");
                 }
             }
             vergleich(s, zeilen, &punkte, von, ende, bereich)
         };
-        kosten.mehrwert = rechne(seit).map(|p| p.0);
-        rechne(anfang)
+        let monat = rechne(seit);
+        kosten.mehrwert = monat.as_ref().ok().map(|p| p.geld);
+        let gesamt = anfang
+            .ok_or("Erster Depotabschluss fehlt.")
+            .and_then(rechne);
+        Some((gesamt, monat.err()))
     })
-    .flatten();
-    let mut html = zeiger(wert);
-    zaehler(&mut html, &kosten, heute);
-    if echt && wert.is_none() {
-        html.push_str("<small>Echtgeld · Eigene Abschlüsse, KI-Kosten und EUNL-Kurse noch nicht lückenlos belegt.</small>");
+    .flatten()
+    .unwrap_or((
+        Err("Depotdaten noch nicht lesbar."),
+        Some("Monatsdaten fehlen."),
+    ));
+    let (gesamt, monatsgrund) = wert;
+    let mut html = zeiger(gesamt.as_ref().map(|v| (v.geld, v.bp)).map_err(|g| *g));
+    if let Ok(v) = &gesamt {
+        let _ = write!(html, "<p>{}</p>", v.rechnung);
+    } else if !echt
+        && let Some((tag, (h, m))) = crate::ibkr_abgleich::naechster_termin(d, heute)
+        && Zeitpunkt::frankfurt(tag, h, m, 0).is_some_and(|t| t > jetzt)
+    {
+        let _ = write!(
+            html,
+            r#"<p class="termin">Papierabgleich geplant · {} um {h:02}:{m:02} Uhr (Frankfurt)</p>"#,
+            depot_lage::datum_text(tag)
+        );
     }
+    html.push_str("</details>");
+    zaehler(&mut html, &kosten, heute, monatsgrund);
     html
 }
 
-fn zeiger(wert: Option<(Cent, i64)>) -> String {
+fn grund(text: &str) -> String {
+    text.trim()
+        .trim_start_matches("Nettovorsprung offen. ")
+        .replace("EUNL", "MSCI-World")
+}
+
+fn zeiger(wert: Result<(Cent, i64), &str>) -> String {
     let (winkel, anzeige) = wert.map_or_else(
-        || (-82, "OFFEN".to_owned()),
+        |fehlt| {
+            (
+                "-64".to_owned(),
+                format!(
+                    r#"<span class="glas bernstein" aria-hidden="true"></span>OFFEN · {}"#,
+                    depot_lage::html::maskiere(&grund(fehlt))
+                ),
+            )
+        },
         |(betrag, bp)| {
             let ueberlauf = if bp.unsigned_abs() > 1000 {
                 " · Überlauf"
@@ -214,13 +268,20 @@ fn zeiger(wert: Option<(Cent, i64)>) -> String {
                 ""
             };
             (
-                bp.clamp(-1000, 1000).div_euclid(20),
-                format!("{betrag} · {}{ueberlauf}", super::prozent(Some(bp))),
+                {
+                    let grad = bp.unsigned_abs().min(1000).saturating_mul(5);
+                    let vorzeichen = if bp < 0 { "-" } else { "" };
+                    format!("{vorzeichen}{}.{:02}", grad / 100, grad % 100)
+                },
+                format!(
+                    "{betrag} · {} Pp.{ueberlauf}",
+                    super::prozent(Some(bp)).trim_end_matches(" %")
+                ),
             )
         },
     );
     let mut s = String::from(
-        r##"<div class="vumeter"><svg viewBox="0 0 250 104" aria-hidden="true"><g fill="#292720" text-anchor="middle" font-size="10"><text x="30" y="61">−10</text><text x="74" y="26">−5</text><text x="125" y="13">0</text><text x="176" y="26">+5</text><text x="220" y="61">+10</text><text x="125" y="69" font-size="12" letter-spacing="2">EUNL · %</text><text x="125" y="84">NETTO SEIT START</text></g><path d="M56 54 A90 90 0 0 1 194 54" fill="none" stroke="#26231d"/>"##,
+        r##"<details class="vumeter" id="weltvergleich"><summary id="weltvergleich-schalter"><svg viewBox="0 0 250 104" role="img" aria-label="MSCI World · Mehrwert seit Start in Prozentpunkten"><g fill="#292720" text-anchor="middle" font-size="10"><text x="30" y="61">−10</text><text x="74" y="26">−5</text><text x="125" y="13">0</text><text x="176" y="26">+5</text><text x="220" y="61">+10</text><text x="125" y="53" font-size="13" font-weight="bold" letter-spacing="1">MSCI WORLD</text><text x="125" y="68">MEHRWERT SEIT START</text><text x="125" y="82" font-size="9">IN PROZENTPUNKTEN</text></g><path d="M56 54 A90 90 0 0 1 194 54" fill="none" stroke="#26231d"/>"##,
     );
     for grad in (-50_i32..=50).step_by(5) {
         let ende = if grad.rem_euclid(25) == 0 { 12 } else { 17 };
@@ -231,7 +292,7 @@ fn zeiger(wert: Option<(Cent, i64)>) -> String {
     }
     let _ = write!(
         s,
-        r##"<path class="nadel" d="M123 112L125 17L127 112Z" fill="#b62c1e" style="transform:rotate({winkel}deg)"/><path d="M0 94H250V104H0Z" fill="#191816"/></svg><b>{anzeige}</b></div>"##
+        r##"<path d="M36 69l7 3" stroke="#76674e" stroke-width="3"/><path class="nadel" d="M123.6 39L125 17L126.4 39Z" fill="#b62c1e" style="transform:rotate({winkel}deg)"/><path d="M0 94H250V104H0Z" fill="#191816"/></svg><b>{anzeige}</b><small>Vergleichsrechnung</small></summary><p>iShares Core MSCI World UCITS ETF · EUNL · IE00B4L5Y983</p><p>Gleicher Startbetrag, ganze ETF-Anteile und Restgeld. Die Ordergebühren stecken bereits im Depotwert. Die Differenz nach KI-Kosten geteilt durch den Startbetrag ergibt den Abstand der Renditen. Minus bedeutet Rückstand.</p>"##
     );
     s
 }
@@ -249,7 +310,7 @@ fn budgethinweis(m: &Monat) -> Option<&'static str> {
         .then_some("Mindestens 80 % des KI-Budgets gebunden")
 }
 
-fn zaehler(html: &mut String, m: &Monat, heute: Datum) {
+fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>) {
     let _ = write!(
         html,
         r#"<div class="zaehlwerk"><small>Monat · {:02}/{} · KI-Buchungen und offene Beträge nach Reservierungstag · Ordergebühren nach Ausführungstag</small>"#,
@@ -277,7 +338,14 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum) {
     if let Some(n) = m.beschluesse {
         let _ = write!(
             html,
-            "<small>{n} abgeschlossene Beschlüsse · Mehrwert zum letzten Xetra-Schluss gegenüber EUNL. OFFEN bei fehlenden Belegen.</small>"
+            "<small>{n} abgeschlossene Beschlüsse · Monatsvergleich mit dem MSCI World zum letzten Xetra-Schluss.</small>"
+        );
+    }
+    if let Some(fehlt) = monatsgrund {
+        let _ = write!(
+            html,
+            "<small>Monatsvergleich · {}</small>",
+            depot_lage::html::maskiere(&grund(fehlt))
         );
     }
     html.push_str("</div>");
@@ -303,7 +371,9 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
     format!(
         "{}{}",
         crate::seiten::marke(&d.start),
-        inhalt.as_deref().unwrap_or("OFFEN")
+        inhalt
+            .as_deref()
+            .unwrap_or("Vergleichsdaten werden geprüft.")
     )
 }
 
@@ -314,7 +384,7 @@ mod tests {
     fn monatsanzeige_unterscheidet_reservierungs_und_ausfuehrungstag() -> Result<(), String> {
         let mut html = String::new();
         let erster = Datum::neu(2026, 4, 1).ok_or("Monatsanfang")?;
-        zaehler(&mut html, &Monat::default(), erster);
+        zaehler(&mut html, &Monat::default(), erster, None);
         assert!(html.contains("04/2026 · KI-Buchungen und offene Beträge nach Reservierungstag"));
         assert!(html.contains("Ordergebühren nach Ausführungstag"));
         Ok(())
@@ -354,10 +424,15 @@ mod tests {
     fn kein_quotient_ohne_beschluss_und_offene_werte_bleiben_ausserhalb_der_skala() {
         assert_eq!(je_beschluss(Some(Cent(20)), Some(0)), None);
         assert_eq!(je_beschluss(Some(Cent(15)), Some(2)), Some(Cent(8)));
-        assert!(zeiger(None).contains("OFFEN"));
-        assert!(!zeiger(Some((Cent::NULL, 0))).contains("OFFEN"));
+        let ruhe = zeiger(Err("Schlusskurs fehlt."));
+        assert!(ruhe.contains("Schlusskurs fehlt.") && ruhe.contains("rotate(-64deg)"));
+        assert!(ruhe.contains("OFFEN") && ruhe.contains("bernstein"));
+        assert!(ruhe.contains("MSCI WORLD") && ruhe.contains("EUNL"));
+        assert!(zeiger(Ok((Cent(1), -253))).contains("rotate(-12.65deg)"));
+        assert!(zeiger(Ok((Cent(1), -253))).contains("-2,53 Pp."));
+        assert!(!zeiger(Ok((Cent::NULL, 0))).contains("OFFEN"));
         for bp in [-1500, 1500] {
-            assert!(zeiger(Some((Cent(1), bp))).contains("Überlauf"));
+            assert!(zeiger(Ok((Cent(1), bp))).contains("Überlauf"));
         }
     }
 }

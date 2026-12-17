@@ -72,7 +72,7 @@ fn papierfreigabe_zeigt_lesestand_in_kachel_und_nachweisen() -> Result<(), Strin
             .and_then(|(_, rest)| rest.split_once("</details>"))
             .map(|(lampe, _)| lampe)
             .ok_or("Freigabe-Kachel fehlt")?;
-        assert!(lampe.contains("statuslampe--neutral"), "{grund}");
+        assert!(lampe.contains("statuslampe--wartet"), "{grund}");
         assert!(
             lampe.contains(&format!("class=\"statuslampe-wert\">{wert}</span>")),
             "{grund}"

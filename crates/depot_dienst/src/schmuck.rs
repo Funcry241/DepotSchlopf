@@ -18,20 +18,16 @@ pub(crate) const STIL: &str = "
 #herz[data-zustand=offen] .herz-pause,#herz[data-zustand=halt] .herz-warnung{display:inline;stroke:var(--flaeche)}
 #herz[data-zustand=halt] .herz-ring{display:inline;stroke:currentColor}
 .kopffiguren{display:flex;gap:clamp(4px,1vw,12px)}
-.kopffigur{display:grid;justify-items:center;min-width:45px;color:var(--text);font-size:.8rem}
+.kopffigur{min-width:0;color:var(--text)}
 .kopffigur svg{width:36px;height:36px;overflow:visible;fill:currentColor}
 .dachs-fell{fill:#8b8275}.maus-fell{fill:#a995ae}.otter-fell{fill:#9d6a47}.figur-hell{fill:var(--flaeche)}
 @media(prefers-color-scheme:dark){.dachs-fell{fill:#aca395}.maus-fell{fill:#c2accb}.otter-fell{fill:#bd8b63}.figur-hell{fill:var(--text)}}
-.kopfblase{position:absolute;z-index:3;top:100%;inset-inline-end:0;width:max-content;max-width:min(20rem,80vw);display:none;
-  background:var(--flaeche);padding:6px 10px;border:1px solid var(--linie);border-radius:6px;overflow-wrap:anywhere}
-.kopffigur:hover .kopfblase:not(:empty),.kopffigur:focus .kopfblase:not(:empty){display:block}
-.kopffigur:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:3px}
+.kopffigur summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .helfer-stern,.otter-pfote{display:none}
 .kopffiguren[data-denkt=helfer] .helfer-stern{display:inline;fill:var(--offen)}
 .kopffigur .figur-auge{transform-box:fill-box;transform-origin:center;transform:scaleY(.45)}
 .kopffiguren:is([data-denkt=dachs],[data-denkt=beide]) .dachs,
-.kopffiguren:is([data-denkt=maus],[data-denkt=beide]) .maus,
-.kopffiguren[data-otter=dran] .kopf-otter{color:var(--gut)}
+.kopffiguren:is([data-denkt=maus],[data-denkt=beide]) .maus{color:var(--text)}
 .kopffiguren:is([data-denkt=dachs],[data-denkt=beide]) .dachs svg,
 .kopffiguren:is([data-denkt=maus],[data-denkt=beide]) .maus svg,
 .kopffiguren[data-otter=dran] .kopf-otter svg{transform:translateY(-2px)}
@@ -42,7 +38,7 @@ pub(crate) const STIL: &str = "
 @media(prefers-reduced-motion:no-preference){
   .kopffigur svg,.kopffigur .figur-auge{transition:transform .18s ease-out}
 }
-@media(max-width:600px){.kopffigur svg{width:28px;height:28px}.kopffigur{min-width:38px}}
+@media(max-width:600px){.kopffigur svg{width:28px;height:28px}}
 .handelskarten{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:16px;align-items:start;margin-block:16px}
 .handelskarte{--figur-akzent:#877968;min-width:0;padding:clamp(14px,2.2vw,22px);
   border:1px solid var(--linie);border-radius:14px;background:var(--flaeche);
@@ -94,16 +90,16 @@ pub(crate) const MAUS_FIGUR: &str = r#"<svg viewBox="0 0 36 36" aria-hidden="tru
 
 pub(crate) fn figuren() -> String {
     format!(
-        r#"<span id="kopffiguren" class="kopffiguren" data-denkt="niemand" data-otter="ruht">
-<span class="kopffigur dachs" tabindex="0" aria-describedby="kopf-dachs">{DACHS_FIGUR}<span>Dachs</span><span class="kopfblase" id="kopf-dachs"></span></span>
-<span class="kopffigur maus" tabindex="0" aria-describedby="kopf-maus">{MAUS_FIGUR}<span>Maus</span><span class="kopfblase" id="kopf-maus"></span></span>
-<span class="kopffigur kopf-otter" tabindex="0" aria-describedby="kopf-otter"><svg viewBox="0 0 36 36" aria-hidden="true" focusable="false">
+        r#"<div id="kopffiguren" class="kopffiguren" data-denkt="niemand" data-otter="ruht">
+<details class="kopffigur dachs"><summary>{DACHS_FIGUR}<span class="tierstand"><b>Dachs</b><span data-tier="dachs">Wird geprüft</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-dachs"></span></details>
+<details class="kopffigur maus"><summary>{MAUS_FIGUR}<span class="tierstand"><b>Maus</b><span data-tier="maus">Wird geprüft</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-maus"></span></details>
+<details class="kopffigur kopf-otter"><summary><svg viewBox="0 0 36 36" aria-hidden="true" focusable="false">
 <circle class="otter-fell" cx="7" cy="11" r="4.5"/><circle class="otter-fell" cx="27" cy="11" r="4.5"/>
 <ellipse class="otter-fell" cx="17" cy="20" rx="13" ry="14"/>
 <ellipse class="figur-hell" cx="17" cy="26" rx="10" ry="6"/>
 <circle cx="11" cy="18" r="1.6" class="figur-auge"/><circle cx="23" cy="18" r="1.6" class="figur-auge"/><ellipse cx="17" cy="24" rx="3" ry="2"/>
 <path class="otter-pfote otter-fell" d="M24 31q0-4 4-8l1-10q1-3 4-2l1 11q0 9-10 9"/>
-</svg><span>Otter</span><span class="kopfblase" id="kopf-otter"></span></span></span>"#
+</svg><span class="tierstand"><b>Otter</b><span data-tier="otter">Wird geprüft</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-otter"></span></details></div>"#
     )
 }
 
@@ -173,12 +169,16 @@ fn beitrag(
     }
     beitraege
         .iter()
-        .find(|b| b.wer == wer && Some(b.datum) == heute)
+        .find(|b| b.wer == wer && heute.is_some_and(|tag| b.datum <= tag))
         .map_or_else(
             || ("Heute noch nichts gesagt.".into(), wer.into()),
             |b| {
                 (
-                    erster_satz(&b.text),
+                    format!(
+                        "Letzter Beitrag · {} · {}",
+                        depot_lage::datum_text(b.datum),
+                        erster_satz(&b.text)
+                    ),
                     format!("{wer}, {}", depot_lage::datum_text(b.datum)),
                 )
             },

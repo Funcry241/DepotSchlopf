@@ -65,6 +65,7 @@ enum Licht {
     Gut,
     Halt,
     Neutral,
+    Wartet,
 }
 
 impl Licht {
@@ -73,6 +74,7 @@ impl Licht {
             Self::Gut => "gut",
             Self::Halt => "halt",
             Self::Neutral => "neutral",
+            Self::Wartet => "wartet",
         }
     }
 }
@@ -187,7 +189,7 @@ pub(crate) fn rahmen(profil: Option<Betriebsprofil>) -> String {
         plazierung.iter().map(|&platz| {
             Lampe::neu(
                 platz,
-                Licht::Neutral,
+                Licht::Wartet,
                 "Wird geprüft",
                 "DepotSchlopf liest den Status.",
             )
@@ -211,7 +213,7 @@ fn papier_broker(d: &Dienst, jetzt: Zeitpunkt) -> Lampe {
             "Papier-Gateway nicht verbunden. Starte es und bestätige die Anmeldung in der IBKR-App.",
         ),
         Anmeldung::Offen => (
-            Licht::Neutral,
+            Licht::Wartet,
             "Noch ungeprüft",
             "Verbindung noch nicht geprüft.",
         ),
@@ -228,11 +230,11 @@ fn papier_abgleich(stand: &Anzeigenstand, jetzt: Zeitpunkt) -> Lampe {
         A::JournalUnlesbar => (Licht::Halt, "Journal unlesbar"),
         A::GatewayAnmeldung => (Licht::Halt, "Gateway fehlt"),
         A::Bereichshalt(_) => (Licht::Neutral, "Pausiert"),
-        A::JournalBelegt => (Licht::Neutral, "Journal in Arbeit"),
-        A::Laeuft => (Licht::Neutral, "Läuft"),
-        A::KeinAbgleich => (Licht::Neutral, "Noch ungeprüft"),
+        A::JournalBelegt => (Licht::Wartet, "Journal in Arbeit"),
+        A::Laeuft => (Licht::Wartet, "Läuft"),
+        A::KeinAbgleich => (Licht::Wartet, "Noch ungeprüft"),
         A::Erfolgreich(tag) if Some(*tag) == jetzt.frankfurt_tag() => (Licht::Gut, "Stimmt"),
-        A::Erfolgreich(_) => (Licht::Neutral, "Zuletzt belegt"),
+        A::Erfolgreich(_) => (Licht::Wartet, "Zuletzt belegt"),
     };
     let (_, grund, (ziel, beschriftung)) = stand.meldung().unwrap_or_else(|| {
         (
@@ -284,14 +286,14 @@ fn papier_kaeufe(stand: &Kaufstand) -> Lampe {
         }
         Kaufstatus::KeineAllgemeineSperre => Lampe::neu(
             KAEUFE,
-            Licht::Neutral,
+            Licht::Gut,
             "Budget verfügbar",
             jahresrest.unwrap_or_default(),
         )
         .link(PAPIER_DEPOT, "Gebührenbudget ansehen"),
         Kaufstatus::Ungeprueft => Lampe::neu(
             KAEUFE,
-            Licht::Neutral,
+            Licht::Wartet,
             "Budget ungeprüft",
             "Für das Papierkonto fehlt ein belegter Jahresrest.",
         )
@@ -304,7 +306,7 @@ fn papier_freigabe(proben: Probenstand) -> Lampe {
     let (licht, link) = if a.angehalten() {
         (Licht::Halt, "Handgriff ansehen")
     } else {
-        (Licht::Neutral, "Papiernachweise ansehen")
+        (Licht::Wartet, "Papiernachweise ansehen")
     };
     Lampe::neu(FREIGABE, licht, a.wert, a.grund).link(a.ziel, link)
 }
@@ -391,7 +393,7 @@ fn echt(s: &mut String, daten: &Path) {
             broker,
             Lampe::neu(
                 ABGLEICH,
-                Licht::Neutral,
+                Licht::Wartet,
                 "Nicht geprüft",
                 "Ein Echtgeldabgleich ist noch nicht belegt.",
             )
@@ -399,14 +401,14 @@ fn echt(s: &mut String, daten: &Path) {
             haltlampe,
             Lampe::neu(
                 KAEUFE,
-                Licht::Halt,
+                Licht::Neutral,
                 "Gesperrt",
                 "Handel noch nicht freigegeben.",
             )
             .link("/echt/", "Jahresrahmen ansehen"),
             Lampe::neu(
                 FREIGABE,
-                Licht::Halt,
+                Licht::Wartet,
                 "Fehlt",
                 "Handel noch nicht freigegeben.",
             )
@@ -420,8 +422,8 @@ fn sammellampe(platz: Platz, stand: Bereichsstand) -> Lampe {
     let (licht, wert) = match stand.befund {
         Befund::Gut => (Licht::Gut, "Abgleich belegt"),
         Befund::Eingriff => (Licht::Halt, "Prüfung nötig"),
-        Befund::Gesperrt => (Licht::Halt, "Freigabe fehlt"),
-        Befund::Offen => (Licht::Neutral, "Stand offen"),
+        Befund::Gesperrt => (Licht::Wartet, "Freigabe fehlt"),
+        Befund::Offen => (Licht::Wartet, "Stand offen"),
     };
     Lampe::neu(platz, licht, wert, stand.text).link(stand.ziel, "Bereich ansehen")
 }
@@ -476,14 +478,14 @@ pub(super) fn antwort(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt, mit_takt: boo
 mod led_tests {
     use super::{BROKER, Lampe, Licht};
 
-    /// Jede Kachel trägt genau eine grüne und eine rote LED; welche leuchtet,
-    /// folgt allein aus dem Licht der Kachel (Gut = grün, Halt = rot, Neutral = keine).
+    /// Die untere Linse zeigt Warten oder Sperre in Bernstein. Rot gehört der Aufgabentafel.
     #[test]
     fn je_farbe_eine_led_und_licht_bleibt_einzige_quelle() {
         for (licht, klasse) in [
             (Licht::Gut, "gut"),
             (Licht::Halt, "halt"),
             (Licht::Neutral, "neutral"),
+            (Licht::Wartet, "wartet"),
         ] {
             let mut kachel = String::new();
             Lampe::neu(BROKER, licht, "Wert", "Grund").schreibe(&mut kachel);
@@ -493,6 +495,7 @@ mod led_tests {
             assert_eq!(kachel.matches("class=\"statuslampe-licht ").count(), 2);
         }
         let stil = include_str!("assets/stil.css");
+        assert!(stil.contains(".statuslampe--wartet .statuslampe-licht--halt"));
         assert!(stil.contains(".statuslampe--gut .statuslampe-licht--gut {"));
         assert!(stil.contains(".statuslampe--halt .statuslampe-licht--halt {"));
         assert!(!stil.contains(".statuslampe--gut .statuslampe-licht--halt"));

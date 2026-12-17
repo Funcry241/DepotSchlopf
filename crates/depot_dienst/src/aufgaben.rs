@@ -419,6 +419,16 @@ fn sammeln(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Vec<Aufgabe> 
             "Die Zuordnung stimmt nicht. Neue Aufträge sind gesperrt. Prüfe beide Konten erneut und melde das falsche Konto im zugehörigen Gateway ab.",
             r#"<a href="/papier/einrichtung#ibkr-papier">Papier prüfen</a> · <a href="/echt/einrichtung#echt-gateway">Echt prüfen</a>"#.into()));
     }
+    let ruhe = !d.sperre().update_wartet_auf_ruhe();
+    if ruhe
+        && !crate::desktopdialog::offen(d, "bereichshalt")
+        && let Ok(Some(angebot)) =
+            depot_journal::bereichshalt::papier_angebot(&d.wurzel.join("daten"), jetzt)
+    {
+        aufgaben.push(Aufgabe::neu("papier-halt", format!("Halt prüfen · {}", angebot.grund()), "Papiergeld",
+            "Prüfe zuerst den Grund. Lass den Halt bestehen, solange du unsicher bist. Nur du kannst den Wiederanlauf am Windows-Rechner bestätigen.",
+            r#"<a href="/papier/#bereichshalt">Papier-Halt ansehen</a>"#.into()));
+    }
     papier(d, jetzt, &mut aufgaben);
     echt(d, &mut aufgaben);
     einrichtung(d, u, &mut aufgaben);
@@ -519,30 +529,73 @@ pub(super) fn fuer_chronik(
     html
 }
 
+pub(super) fn gateway_aufgaben(
+    d: &Dienst,
+    u: &dyn crate::Umwelt,
+    jetzt: Zeitpunkt,
+) -> (bool, bool) {
+    let aufgaben = stand(d, u, jetzt);
+    let offen = |id| {
+        aufgaben
+            .iter()
+            .any(|a| a.stand == StandDerAufgabe::Noetig && a.anker == id)
+    };
+    (offen("gateway"), offen("echt-gateway"))
+}
+
 pub(super) fn lampe(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
     let liste = stand(d, u, jetzt);
-    let n = anzahl(&liste);
-    let (ziel, schritt) = liste
+    tafel(&liste)
+}
+
+fn rang(anker: &str) -> u8 {
+    match anker {
+        "gateway-konten" => 0,
+        "papier-halt" | "papier-geldbewegung" | "echt-kontoart" => 1,
+        "gateway" | "echt-gateway" => 2,
+        "journal" | "papierkonto" => 3,
+        "update-entscheidung" => 5,
+        _ => 4,
+    }
+}
+
+fn tafel(liste: &[Aufgabe]) -> String {
+    let mut faellig: Vec<_> = liste
         .iter()
-        .find(|a| a.stand == StandDerAufgabe::Noetig)
-        .map_or_else(
-            || (String::new(), "Keine fällige Aufgabe".to_owned()),
-            |a| {
-                let ort = match a.anker {
-                    "gateway" if a.titel == "IB Gateway anmelden" => {
-                        "Im Papier-Gateway anmelden. Der Abgleich wartet.".into()
-                    }
-                    "echt-gateway" => "Im Echt-Gateway anmelden und die Kontoart prüfen.".into(),
-                    "gateway" | "echt-kontoart" | "gateway-konten" => maskiere(&a.titel),
-                    _ => format!("Unter Aufgaben · {}", maskiere(&a.titel)),
-                };
-                (format!("#{}", a.anker), format!("{} · {ort}", a.bereich))
-            },
-        );
+        .filter(|a| a.stand == StandDerAufgabe::Noetig)
+        .collect();
+    faellig.sort_by_key(|a| rang(a.anker));
+    let n = faellig.len();
     let licht = if n > 0 { " an" } else { "" };
-    format!(
-        r#"<a class="otterlampe{licht}" href="/aufgaben{ziel}" data-faellig="{n}"><span class="glas" aria-hidden="true"></span><span><b>Otter gefragt · {n}</b><span>{schritt}</span></span></a>"#
-    )
+    let mut html = format!(
+        r#"<div class="otterlampe{licht}" data-faellig="{n}" role="group" aria-label="Aufgaben"><span class="glas" aria-hidden="true"></span><div class="meldungen" aria-live="polite" aria-atomic="true">"#
+    );
+    if n == 0 {
+        html.push_str(
+            r#"<a id="tafel-alle" href="/aufgaben"><b>Otter</b>Keine fällige Aufgabe</a>"#,
+        );
+    }
+    for (i, a) in faellig.iter().enumerate() {
+        let ort = match a.anker {
+            "gateway" if a.titel == "IB Gateway anmelden" => {
+                "Im Papier-Gateway anmelden. Der Abgleich wartet.".into()
+            }
+            "echt-gateway" => "Im Echt-Gateway anmelden und die Kontoart prüfen.".into(),
+            _ => maskiere(&a.titel),
+        };
+        let nr = i.saturating_add(1);
+        let _ = write!(
+            html,
+            r#"<a id="tafel-{}" href="/aufgaben#{}" data-meldung="{}"><b>Otter gefragt · {nr}/{n}</b><span>{} · {ort}</span><small>Anleitung öffnen ›</small></a>"#,
+            a.anker, a.anker, a.anker, a.bereich
+        );
+    }
+    html.push_str("</div>");
+    if n > 1 {
+        html.push_str(r#"<div class="blaettern" hidden><button type="button" id="tafel-zurueck" aria-label="Vorige Aufgabe" data-richtung="-1">‹</button><button type="button" id="tafel-weiter" aria-label="Nächste Aufgabe" data-richtung="1">›</button></div>"#);
+    }
+    html.push_str("</div>");
+    html
 }
 
 fn zaehler(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
@@ -574,6 +627,23 @@ fn teil(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tafel_priorisiert_nur_faellige_aufgaben() {
+        let a = |id| Aufgabe::neu(id, "Prüfen & klären", "Echtgeld", "", String::new());
+        let html = tafel(&[
+            a("zeitplan"),
+            a("gateway-konten"),
+            a("app").als(StandDerAufgabe::Erledigt),
+            a("budget").als(StandDerAufgabe::Jederzeit),
+        ]);
+        assert!(html.contains("Otter gefragt · 1/2"));
+        assert!(html.contains("Echtgeld · Prüfen &amp; klären"));
+        assert!(html.find("#gateway-konten") < html.find("#zeitplan"));
+        assert_eq!(html.matches("data-meldung=").count(), 2);
+        assert!(!tafel(&[a("gateway")]).contains("tafel-weiter"));
+        assert!(!tafel(&[]).contains("otterlampe an"));
+    }
+
     #[test]
     fn nur_faellige_aufgaben_zaehlen() {
         let aufgaben = [Aufgabe::neu(

@@ -1470,7 +1470,7 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null}={}) {
+function browser({takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const attributes=new Set();
   const banner={hidden:true,textContent:'',setAttribute:n=>attributes.add(n),removeAttribute:n=>attributes.delete(n),hasAttribute:n=>attributes.has(n)}, reconnect={hidden:true}, reconnectLink={href:'/einrichtung'};
@@ -1503,6 +1503,7 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
     const fokuselement=elements.map(e=>e.fokuspunkte.get(id)).find(Boolean);
     return budget?.ids[id]??fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
   },querySelector:s=>{
+    if(s===".otterlampe")return tafel;
     if(s==="details#mehr")return {open:true};
     if(s==='form[data-erstfreigabe]')return budget?.erstfreigabe??null;
     if(s==='[data-blindentscheidung]')return blind?{}:null;
@@ -2090,6 +2091,29 @@ test('Statusherz zeigt in allen Bereichen nur den Dienstzustand',async()=>{
     offline=false;await b.advance(5000);
     assert.equal(b.herz.attribute['data-zustand'],'gut',pfad);
   }
+});
+test('Aufgaben blättern und beim Takt die Auswahl oder eine neue Kontenwarnung zeigen',async()=>{
+  const blatt=meldung=>({dataset:{meldung},hidden:false});
+  let liste=['gateway','papierkonto','journal'].map(blatt), stand=0;
+  const tasten={}, tafel={querySelectorAll:()=>liste,querySelector:()=>tasten};
+  const b=browser({tafel,parts:1,urls:['/teil/front'],response:u=>reply(health()+(u==='/teil/front'?String(++stand):''))});
+  const sichtbar=()=>liste.filter(a=>!a.hidden).map(a=>a.dataset.meldung);
+  const druck=richtung=>tasten.onclick({target:{closest:()=>({dataset:{richtung}})}});
+  assert.deepEqual(sichtbar(),['gateway']);
+  druck(-1);
+  assert.deepEqual(sichtbar(),['journal']);
+  druck(1);
+  druck(1);
+  assert.deepEqual(sichtbar(),['papierkonto']);
+  liste=['papierkonto','journal'].map(blatt);
+  await b.advance(3000);
+  assert.deepEqual(sichtbar(),['papierkonto']);
+  liste=['journal'].map(blatt);
+  await b.advance(3000);
+  assert.deepEqual(sichtbar(),['journal']);
+  liste=['gateway-konten','journal'].map(blatt);
+  await b.advance(3000);
+  assert.deepEqual(sichtbar(),['gateway-konten']);
 });
 test('Kopffiguren wechseln unabhängig und nur bei einer Statusänderung',async()=>{
   let denkt='dachs', freigabe='dran', durchlauf=0;

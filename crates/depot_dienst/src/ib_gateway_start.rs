@@ -189,7 +189,14 @@ fn zuordnung(d: &Dienst, bereich: &str, jetzt: Zeitpunkt) -> Option<(u16, Zeitpu
 
 pub(super) fn fensterknopf(d: &Dienst, bereich: &str, jetzt: Zeitpunkt) -> String {
     if !cfg!(windows) || zuordnung(d, bereich, jetzt).is_none() {
-        return String::new();
+        let grund = if cfg!(windows) {
+            "Das Fenster lässt sich diesem Konto noch nicht eindeutig zuordnen."
+        } else {
+            "Die Fenstersuche ist nur unter Windows verfügbar."
+        };
+        return format!(
+            r#"<div class="fensterhilfe"><button type="button" disabled aria-describedby="grund-{bereich}">Fenster anzeigen</button><details id="grund-{bereich}"><summary>Warum deaktiviert?</summary>{grund}</details></div>"#
+        );
     }
     let titel = if bereich == "echt" {
         "Echtfenster"
@@ -197,7 +204,7 @@ pub(super) fn fensterknopf(d: &Dienst, bereich: &str, jetzt: Zeitpunkt) -> Strin
         "Papierfenster"
     };
     format!(
-        r#"<form method="post" action="/ib-gateway/fenster" data-fenster><input type="hidden" name="t" value="{}"><button name="bereich" value="{bereich}">{titel} suchen und zeigen</button><output role="status"></output></form>"#,
+        r#"<form method="post" action="/ib-gateway/fenster" data-fenster><input type="hidden" name="t" value="{}"><button name="bereich" value="{bereich}" aria-label="{titel} suchen und zeigen">Fenster anzeigen</button><output role="status"></output></form>"#,
         maskiere(&d.token)
     )
 }
