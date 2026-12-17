@@ -42,7 +42,7 @@ pub(super) fn anmeldehinweis(
     Ok((einstufen(stand, jetzt), geschlossen))
 }
 
-fn einstufen(stand: ibkr_abruf::Abrufstand, jetzt: Zeitpunkt) -> Anmeldung {
+pub(super) fn einstufen(stand: ibkr_abruf::Abrufstand, jetzt: Zeitpunkt) -> Anmeldung {
     let frisch = |zeit| jetzt.sekunden_seit(zeit).is_some_and(|s| s <= 900);
     if stand.fehlgeschlagen {
         if matches!(stand.gatewayfehler, Some(ibkr_abruf::Gatewayfehler::Geschlossen(zeit)) if frisch(zeit))

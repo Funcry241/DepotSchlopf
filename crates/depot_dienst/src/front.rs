@@ -134,22 +134,74 @@ pub(super) fn werte(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
     format!("{}{zustand}{lampe}", crate::seiten::marke(&d.start))
 }
 
-fn kontakt(
-    zeit: Option<Zeitpunkt>,
+fn kontaktzeit(zeit: Option<Zeitpunkt>, jetzt: Zeitpunkt) -> Option<String> {
+    let t = zeit?;
+    let sekunden = jetzt.sekunden_seit(t)?;
+    let alter = match sekunden {
+        0..=59 => "gerade eben".to_owned(),
+        60..=3599 => format!("vor {} min", sekunden.div_euclid(60)),
+        3600..=86399 => format!("vor {} h", sekunden.div_euclid(3600)),
+        86_400..=172_799 => "vor 1 Tag".to_owned(),
+        _ => format!("vor {} Tagen", sekunden.div_euclid(86400)),
+    };
+    Some(format!("{} · {alter}", depot_lage::zeit_text(t)))
+}
+
+fn papierkontakt(
+    stand: Option<ibkr_abruf::Abrufstand>,
     jetzt: Zeitpunkt,
-    fehler: bool,
-    aufgabe: Option<&str>,
+    aufgabe: bool,
     eingerichtet: bool,
 ) -> String {
-    let aktuell = zeit.is_some_and(|t| {
-        jetzt
-            .sekunden_seit(t)
-            .is_some_and(|s| (0..=900).contains(&s))
-    });
-    let (licht, text) = if let Some(schritt) = aufgabe {
-        ("bernstein", schritt)
-    } else if fehler {
+    use crate::ib_gateway_start::{Anmeldung, einstufen};
+
+    let anmeldung = stand.map_or(Anmeldung::Offen, |s| einstufen(s, jetzt));
+    let anmelden = aufgabe && anmeldung == Anmeldung::Noetig;
+    let frisch = eingerichtet && !aufgabe && anmeldung == Anmeldung::Erledigt;
+    let erfolg = kontaktzeit(stand.and_then(|s| s.erfolg.map(|a| a.0)), jetzt);
+    let (licht, text) = if anmelden {
+        ("bernstein", "Papier-Gateway anmelden")
+    } else if stand.is_some_and(|s| s.fehlgeschlagen) {
         ("bernstein", "Letzter Abruf fehlgeschlagen")
+    } else if aufgabe {
+        ("bernstein", "Papierverbindung prüfen")
+    } else if !eingerichtet {
+        ("aus", "Nicht eingerichtet")
+    } else if frisch {
+        ("gut", "Abruf erfolgreich")
+    } else if erfolg.is_some() {
+        ("bernstein", "Aktuell nicht geprüft")
+    } else {
+        ("bernstein", "Noch kein bestätigter Kontakt")
+    };
+    let wann = match erfolg {
+        Some(t) if frisch => format!("{t}<br>"),
+        Some(t) => format!("Letzter erfolgreicher Abruf · {t}<br>"),
+        None => String::new(),
+    };
+    let (ziel, link) = if anmelden {
+        ("/aufgaben#gateway", "Zur Aufgabe")
+    } else if aufgabe {
+        ("/aufgaben#gateway", "Papierverbindung prüfen")
+    } else {
+        ("/papier/einrichtung#ibkr-papier", "Verbindung prüfen")
+    };
+    format!(
+        r#"<p><span class="glas {licht}" aria-hidden="true"></span>{text}</p><small>{wann}Zwischen Abrufen kann das Gateway „API-Client getrennt“ anzeigen. Maßgeblich ist der letzte Abruf in DepotSchlopf.</small><a href="{ziel}">{link}</a>"#
+    )
+}
+
+fn echtkontakt(
+    zeit: Option<Zeitpunkt>,
+    jetzt: Zeitpunkt,
+    aufgabe: bool,
+    eingerichtet: bool,
+) -> String {
+    let aktuell = zeit
+        .and_then(|t| jetzt.sekunden_seit(t))
+        .is_some_and(|s| s <= 900);
+    let (licht, text) = if aufgabe {
+        ("bernstein", "Echt-Gateway anmelden")
     } else if aktuell {
         ("gut", "Kontakt bestätigt")
     } else if !eingerichtet {
@@ -157,19 +209,9 @@ fn kontakt(
     } else {
         ("bernstein", "Verbindung ungeklärt")
     };
-    let wann = zeit.filter(|t| *t <= jetzt).map_or_else(
+    let wann = kontaktzeit(zeit, jetzt).map_or_else(
         || "Kein bestätigter Kontakt".into(),
-        |t| {
-            let sekunden = jetzt.sekunden_seit(t).unwrap_or_default();
-            let alter = match sekunden {
-                0..=59 => "gerade eben".to_owned(),
-                60..=3599 => format!("vor {} min", sekunden.div_euclid(60)),
-                3600..=86399 => format!("vor {} h", sekunden.div_euclid(3600)),
-                86_400..=172_799 => "vor 1 Tag".to_owned(),
-                _ => format!("vor {} Tagen", sekunden.div_euclid(86400)),
-            };
-            format!("Letzter Kontakt {} · {alter}", depot_lage::zeit_text(t))
-        },
+        |t| format!("Letzter Kontakt {t}"),
     );
     format!(
         r#"<p><span class="glas {licht}" aria-hidden="true"></span>{text}</p><small>{wann}</small>"#
@@ -181,17 +223,16 @@ fn klappe(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
     let daten = d.wurzel.join("daten");
     let papier = crate::ibkr_papier::konto(d)
         .and_then(|konto| ibkr_abruf::lesen(&d.wurzel, &konto).ok().flatten());
-    let papierkontakt = kontakt(
-        papier.and_then(|s| s.erfolg.map(|a| a.0)),
+    let papierkontakt = papierkontakt(
+        papier,
         jetzt,
-        papier.is_some_and(|s| s.fehlgeschlagen),
-        papieraufgabe.then_some("Papierverbindung prüfen"),
+        papieraufgabe,
         crate::ibkr_papier::gespeichert(d),
     );
     let konto = Bereich::<Echt>::laden(&daten);
     let eingerichtet = !matches!(konto, Ok(None));
     let echt = konto.ok().flatten();
-    let echtkontakt = kontakt(
+    let echtkontakt = echtkontakt(
         echt.as_ref().and_then(|b| {
             b.letzte_gatewayidentitaet()
                 .ok()
@@ -199,15 +240,9 @@ fn klappe(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
                 .max(b.letzte_gatewaykontoart().ok().flatten().map(|x| x.zeit))
         }),
         jetzt,
-        false,
-        echtaufgabe.then_some("Echt-Gateway anmelden"),
+        echtaufgabe,
         eingerichtet,
     );
-    let papierziel = if papieraufgabe {
-        "/aufgaben#gateway"
-    } else {
-        "/papier/einrichtung#ibkr-papier"
-    };
     let echtziel = if echtaufgabe {
         "/aufgaben#echt-gateway"
     } else {
@@ -238,7 +273,7 @@ fn klappe(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
     }
     let _ = write!(
         s,
-        r#"<div class="gatewaypaar"><div><b>Papiergeld · IB Gateway</b>{papierkontakt}<a href="{papierziel}">Verbindung prüfen</a>{papierknopf}</div><div><b>Echtgeld · IB Gateway</b>{echtkontakt}<a href="{echtziel}">Verbindung prüfen</a>{echtknopf}</div></div><small>Die Anzeige „API-Client getrennt“ kann auch nach einem abgeschlossenen Abruf erscheinen.</small>"#
+        r#"<div class="gatewaypaar"><div><b>Papiergeld · IB Gateway</b>{papierkontakt}{papierknopf}</div><div><b>Echtgeld · IB Gateway</b>{echtkontakt}<a href="{echtziel}">Verbindung prüfen</a>{echtknopf}</div></div>"#
     );
     s
 }
@@ -247,7 +282,7 @@ fn klappe(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
 mod tests {
     use super::*;
     #[test]
-    fn kontakt_braucht_aktuellen_beleg_ohne_fehler() -> Result<(), String> {
+    fn echtkontakt_braucht_aktuellen_beleg() -> Result<(), String> {
         let jetzt = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or("Zeit")?;
         let vor = |s| {
             jetzt
@@ -255,14 +290,31 @@ mod tests {
                 .checked_sub(s)
                 .and_then(Zeitpunkt::aus_sekunden)
         };
-        let feld = |s, fehler, aufgabe| kontakt(vor(s), jetzt, fehler, aufgabe, true);
-        assert!(feld(900, false, None).contains("glas gut"));
-        assert!(feld(901, false, None).contains("glas bernstein"));
-        assert!(feld(10800, false, None).contains("vor 3 h"));
-        assert!(!feld(-1, false, None).contains("Kontakt bestätigt"));
-        assert!(!feld(2, true, None).contains("Kontakt bestätigt"));
-        assert!(feld(2, false, Some("Anmeldung nötig")).contains("Anmeldung nötig"));
-        assert!(kontakt(None, jetzt, false, None, false).contains("glas aus"));
+        let feld = |s| echtkontakt(vor(s), jetzt, false, true);
+        assert!(feld(900).contains("glas gut"));
+        assert!(feld(901).contains("glas bernstein") && feld(901).contains("Verbindung ungeklärt"));
+        assert!(feld(10800).contains("vor 3 h"));
+        assert!(!feld(-1).contains("Kontakt bestätigt"));
+        assert!(echtkontakt(vor(2), jetzt, true, true).contains("Echt-Gateway anmelden"));
+        assert!(echtkontakt(None, jetzt, false, false).contains("glas aus"));
+        Ok(())
+    }
+
+    #[test]
+    fn papieraufgabe_und_fehler_haben_vorrang_vor_frischem_erfolg() -> Result<(), String> {
+        let jetzt = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or("Zeit")?;
+        let mut stand = ibkr_abruf::Abrufstand {
+            erfolg: Some((jetzt, depot_kern::Cent::NULL)),
+            fehlgeschlagen: false,
+            gatewayfehler: None,
+        };
+        let feld = |s, aufgabe| papierkontakt(Some(s), jetzt, aufgabe, true);
+        assert!(feld(stand, false).contains("gerade eben"));
+        assert!(!feld(stand, true).contains("glas gut"));
+        stand.fehlgeschlagen = true;
+        let fehler = feld(stand, false);
+        assert!(fehler.contains("Letzter Abruf fehlgeschlagen"));
+        assert!(!fehler.contains("glas gut") && !fehler.contains("anmelden"));
         Ok(())
     }
 }
