@@ -1,0 +1,4 @@
+klasse: DokuOnly
+zweck: Vorhandene Befunde für den EUNL-Erstkauf nach ihrer Anwendbarkeit einordnen
+pfade:
+docs/BEFUNDE.md
