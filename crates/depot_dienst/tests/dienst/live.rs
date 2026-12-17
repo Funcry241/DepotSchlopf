@@ -600,6 +600,28 @@ fn auftrag_laeuft_mit_protokoll_und_eindeutiger_kennung() -> Result<(), String> 
 }
 
 #[test]
+fn zeitstrahl_zeigt_leerstand_nur_ohne_eintraege() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let t = donnerstag(7, 19)?;
+    for pfad in ["/", "/teil/live"] {
+        let html = get(&d, pfad, t);
+        assert!(html.contains(r#"<h2>Zeitstrahl</h2><p class="leise">Keine Einträge.</p>"#));
+    }
+    {
+        let mut z = d.sperre();
+        z.zeitplan.an = true;
+        z.zeitplan.termine = (7, 20);
+    }
+    let html = zeitstrahl_auf_live(&d, t)?;
+    assert!(!html.contains("Keine Einträge."));
+    assert!(html.contains(r#"<div class="zeitfolge"><h3>Als Nächstes</h3>"#));
+    assert!(
+        html.contains(r#"aria-hidden="true" style="--stunde:7;--minute:20"></i><b>07:20 Uhr</b>"#)
+    );
+    Ok(())
+}
+
+#[test]
 fn live_zeitstrahl_zeigt_boersenzeiten_und_bedingten_papiertag() -> Result<(), String> {
     let d = dienst(ordner()?, false);
     let t = donnerstag(7, 19)?;
@@ -764,6 +786,7 @@ fn live_zeitstrahl_unterscheidet_geplant_wartend_laufend_und_fehlenden_abschluss
     assert!(wartet.contains("Termine · <span class=\"offen\">wartet"));
     let (nr, kind) = some(d.schritt(start), "Terminabruf")?;
     let laeuft = zeitstrahl_auf_live(&d, start)?;
+    assert!(laeuft.contains(r#"--stunde:7;--minute:21"></i>seit <b>07:21 Uhr</b>"#));
     assert!(laeuft.contains("seit <b>07:21 Uhr</b> Termine · <span class=\"offen\">läuft"));
 
     // Ein Zeitplanvermerk allein belegt kein Ergebnis. Daneben bleibt der echte Start sichtbar.
@@ -910,6 +933,7 @@ fn live_zeitstrahl_zeigt_erfolgreichen_kursabruf_ohne_belegte_abschlusszeit() ->
         zeile.contains("erfolgreich · Abschlusszeit unbekannt"),
         "{zeile}"
     );
+    assert!(!zeile.contains("laufuhr"), "{zeile}");
     assert!(!zeile.contains(" Uhr"), "{zeile}");
     Ok(())
 }
