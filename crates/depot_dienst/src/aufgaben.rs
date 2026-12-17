@@ -2,8 +2,9 @@
 
 use std::{fmt::Write as _, path::Path};
 
+use depot_journal::ki_einstellungen::KiBudgetPaket;
 use depot_journal::{Journal, JournalFehler, Stand};
-use depot_kern::Zeitpunkt;
+use depot_kern::{Cent, Zeitpunkt};
 use depot_lage::html::maskiere;
 
 use crate::ib_gateway_start::{self, Anmeldung};
@@ -365,6 +366,35 @@ fn erstaufgabe(freigabe: crate::echtstand::Freigabe) -> Aufgabe {
     Aufgabe::neu("echt-erstfreigabe", titel, "Echtgeld", text, aktion.into()).als(stand)
 }
 
+fn budgetaufgabe(paket: KiBudgetPaket, bestaetigt: bool) -> Aufgabe {
+    use StandDerAufgabe::{Jederzeit, Noetig};
+    let (titel, info, stand) = if paket.dachs.echt() == Cent::NULL
+        && paket.maus.echt() == Cent::NULL
+    {
+        (
+            "KI-Budget (optional)",
+            "Dachs und Maus haben für Echtgeld jeweils 0 € im Monat. Für den EUNL-Handel ist kein KI-Budget nötig.",
+            Jederzeit,
+        )
+    } else if bestaetigt {
+        ("KI-Budget ändern", "", Jederzeit)
+    } else {
+        (
+            "Erstes Echtgeld-KI-Budget bestätigen",
+            "Lege die Aufteilung fest und bestätige sie mit deinem Sicherheitsschlüssel.",
+            Noetig,
+        )
+    };
+    Aufgabe::neu(
+        "echtgeld-ki-budget",
+        titel,
+        "Echtgeld",
+        info,
+        r#"<a href="/echt/ki-budget#ki-budget">KI-Budget und Freigabeschlüssel öffnen</a>"#.into(),
+    )
+    .als(stand)
+}
+
 fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>, status: crate::echtstand::Anzeige) -> bool {
     use crate::echtstand::Freigabe;
     use depot_journal::bereich::{Bereich, Echt};
@@ -391,25 +421,22 @@ fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>, status: crate::echtstand::Anzei
             aufgaben.extend(kontoaufgabe(d, status.konto));
             let budget = crate::hello::budgetstatus(d);
             vollstaendig &= budget.is_some();
-            if let Some((schluessel, beleg)) = budget {
-                let (titel, info, stand) = if !schluessel || status.freigabe == Freigabe::Schluessel
-                {
-                    (
+            if let Some(budget) = budget {
+                if !budget.externer_schluessel || status.freigabe == Freigabe::Schluessel {
+                    let link = if budget.schluessel_vorhanden {
+                        r#"<a href="/echt/ki-budget#ki-budget-schluessel-titel">Freigabeschlüssel verwalten</a>"#
+                    } else {
+                        r#"<a href="/echt/ki-budget#ki-budget">Sicherheitsschlüssel einrichten</a>"#
+                    };
+                    aufgaben.push(Aufgabe::neu(
+                        "echt-schluessel",
                         "Freigabeschlüssel einrichten",
-                        "Registriere deinen persönlichen Sicherheitsschlüssel.",
-                        StandDerAufgabe::Noetig,
-                    )
-                } else if !beleg {
-                    (
-                        "Erstes Echtgeld-KI-Budget bestätigen",
-                        "Lege die Aufteilung fest und bestätige sie mit deinem Sicherheitsschlüssel.",
-                        StandDerAufgabe::Noetig,
-                    )
-                } else {
-                    ("KI-Budget ändern", "", StandDerAufgabe::Jederzeit)
-                };
-                aufgaben.push(Aufgabe::neu("echtgeld-ki-budget", titel, "Echtgeld", info,
-                    "<a href=\"/echt/ki-budget#ki-budget\">KI-Budget und Freigabeschlüssel öffnen</a>".into()).als(stand));
+                        "Echtgeld",
+                        "Wähle für die persönliche Erstfreigabe einen externen FIDO2-Sicherheitsschlüssel.",
+                        link.into(),
+                    ));
+                }
+                aufgaben.push(budgetaufgabe(budget.paket, budget.bestaetigt));
             }
             aufgaben.push(
                 Aufgabe::neu(
@@ -743,9 +770,7 @@ fn grund(a: &Aufgabe) -> &'static str {
         }
         "ntfy-app" => "Die App bringt wichtige Hinweise auf dein Handy.",
         "update-entscheidung" => "Eine neue Version steht zur Entscheidung bereit.",
-        "echtgeld-ki-budget" if a.titel == "Freigabeschlüssel einrichten" => {
-            "Für die Erstfreigabe ist ein externer Sicherheitsschlüssel nötig."
-        }
+        "echt-schluessel" => "Für die Erstfreigabe ist ein externer Sicherheitsschlüssel nötig.",
         "echtgeld-ki-budget" => "Das KI-Budget benötigt deine persönliche Freigabe.",
         _ if crate::schluessel::Wer::aus_kurz(a.anker).is_some() => {
             "Der Zugangsschlüssel fehlt oder wurde abgelehnt."
@@ -820,6 +845,45 @@ fn teil(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nullbudget_bleibt_unter_jederzeit_und_zaehlt_nicht_als_aufgabe() -> Result<(), String> {
+        use depot_journal::ki_einstellungen::KiBudgetAufteilung;
+        let null = KiBudgetPaket::default();
+        let anteil = KiBudgetAufteilung::neu(Cent::NULL, Cent(1)).ok_or("Testbudget")?;
+        let dachs = KiBudgetPaket {
+            dachs: anteil,
+            ..null
+        };
+        let maus = KiBudgetPaket {
+            maus: anteil,
+            ..null
+        };
+        for (paket, bestaetigt, noetig) in [
+            (null, false, false),
+            (null, true, false),
+            (dachs, false, true),
+            (maus, false, true),
+            (maus, true, false),
+        ] {
+            let stand = Aufgabenstand {
+                liste: vec![budgetaufgabe(paket, bestaetigt)],
+                vollstaendig: true,
+                weg: String::new(),
+            };
+            let ziel = "href=\"/aufgaben#echtgeld-ki-budget\"";
+            let lampe = tafel(&stand.liste, true);
+            let html = karten(&stand.liste, true, "");
+            assert_eq!(anzahl(&stand.liste), usize::from(noetig));
+            assert_eq!(lampe.contains(ziel), noetig);
+            assert_eq!(kurzliste(&stand).contains(ziel), noetig);
+            assert_eq!(html.contains("id=\"aufgaben-jederzeit\""), !noetig);
+            assert_eq!(html.contains("KI-Budget (optional)"), paket == null);
+            assert_eq!(html.matches("id=\"echtgeld-ki-budget\"").count(), 1);
+            assert!(html.contains("href=\"/echt/ki-budget#ki-budget\""));
+        }
+        Ok(())
+    }
+
     #[test]
     fn nur_eine_faellige_freigabe_ruft_den_otter() {
         use crate::echtstand::Freigabe::*;

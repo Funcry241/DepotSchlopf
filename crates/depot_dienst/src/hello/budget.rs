@@ -507,14 +507,25 @@ fn budget_post_mit_zeitquelle(
     }
 }
 
+pub(crate) struct Budgetstatus {
+    pub(crate) schluessel_vorhanden: bool,
+    pub(crate) externer_schluessel: bool,
+    pub(crate) paket: KiBudgetPaket,
+    pub(crate) bestaetigt: bool,
+}
+
+pub(crate) fn budgetstatus(d: &Dienst) -> Option<Budgetstatus> {
+    let konto = beleg::lade_bereich(d).ok()?;
+    let (stand, register) = beleg::lade_freigabestand(&d.wurzel.join("daten"), &konto).ok()?;
+    Some(Budgetstatus {
+        schluessel_vorhanden: register
+            .as_ref()
+            .is_some_and(|r| r.aktive().next().is_some()),
+        externer_schluessel: register.as_ref().is_some_and(erst::hat_externen_schluessel),
+        paket: stand.paket,
+        bestaetigt: stand.beleg.is_some(),
+    })
+}
+
 #[cfg(test)]
 mod tests;
-pub(crate) fn budgetstatus(d: &Dienst) -> Option<(bool, bool)> {
-    let konto = beleg::lade_bereich(d).ok()?;
-    let stand = depot_journal::ki_einstellungen::budget_laden(&d.wurzel.join("daten")).ok()?;
-    let register = beleg::lade_register(&stand, &konto).ok()?;
-    Some((
-        register.is_some_and(|r| r.aktive().next().is_some()),
-        stand.beleg.is_some(),
-    ))
-}

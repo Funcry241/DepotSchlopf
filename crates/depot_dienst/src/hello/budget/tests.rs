@@ -267,6 +267,14 @@ fn pruefe_budgetaufteilung(verfahren: Verfahren) -> Result<(), String> {
         }
     }
     assert!(lese_stand()?.beleg.is_none());
+    let status = budgetstatus(&dienst).ok_or("Budgetstatus fehlt")?;
+    assert!(status.schluessel_vorhanden);
+    assert_eq!(
+        status.externer_schluessel,
+        verfahren == Verfahren::Sicherheitsschluessel
+    );
+    assert_eq!(status.paket, KiBudgetPaket::default());
+    assert!(!status.bestaetigt);
     assert!(matches!(
         budget_post(&dienst, ANFRAGE, std::slice::from_ref(&token), testprogramm),
         Err(Fehler::Anfrage)
@@ -290,6 +298,9 @@ fn pruefe_budgetaufteilung(verfahren: Verfahren) -> Result<(), String> {
     assert_eq!(gebucht.paket.maus.echt(), Cent(500));
     assert!(gebucht.beleg.is_some());
     assert!(gebucht.register.is_some());
+    let status = budgetstatus(&dienst).ok_or("Budgetstatus nach Bestätigung fehlt")?;
+    assert!(status.bestaetigt);
+    assert_eq!(status.paket, gebucht.paket);
     assert!(matches!(
         budget_post(&dienst, ANTWORT, &antwort, testprogramm),
         Err(Fehler::NeuAnfragen)

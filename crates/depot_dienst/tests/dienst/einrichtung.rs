@@ -1411,10 +1411,27 @@ fn ki_profile_halten_echtgeld_ohne_freigabe_bei_null() -> Result<(), String> {
     );
     let aufgaben = get(&d, "/aufgaben", t);
     let abgleich = get(&d, "/teil/ibkr-abgleich", t);
-    assert!(aufgaben.contains("Freigabeschlüssel einrichten"));
-    assert!(!aufgaben.contains("Erstes Echtgeld-KI-Budget bestätigen"));
+    let (auftraege, jederzeit) = some(
+        aufgaben.split_once("id=\"aufgaben-jederzeit\""),
+        "Jederzeit",
+    )?;
+    assert!(auftraege.contains("Freigabeschlüssel einrichten</strong> · Echtgeld · Nötig"));
+    assert!(auftraege.contains("id=\"echt-schluessel\" open"));
+    assert!(!auftraege.contains("id=\"echtgeld-ki-budget\""));
+    assert!(jederzeit.contains("id=\"echtgeld-ki-budget\""));
+    assert!(jederzeit.contains("Für den EUNL-Handel ist kein KI-Budget nötig."));
+    let liste = get(&d, "/teil/aufgabenliste", t);
+    assert!(liste.contains("/aufgaben#echt-schluessel"));
+    assert!(!liste.contains("/aufgaben#echtgeld-ki-budget"));
     assert!(abgleich.contains("href=\"/aufgaben#echtgeld-ki-budget\""));
     assert!(!abgleich.contains("0 € je Berater"));
+
+    fs::write(daten.join("echt/ki-budget-freigabe.txt"), "unlesbar\n")
+        .map_err(|e| e.to_string())?;
+    let fehler = get(&d, "/teil/aufgaben", t);
+    assert!(fehler.contains("Aufgaben nicht lesbar"));
+    assert!(!fehler.contains("id=\"echtgeld-ki-budget\""));
+    assert!(!fehler.contains("Du musst gerade nichts tun."));
     assert!(d.sperre().warteschlange.is_empty());
     Ok(())
 }
