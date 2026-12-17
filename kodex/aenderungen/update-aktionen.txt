@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Erneute Suche neben der Update-Installation anbieten und nach einem Standwechsel in Einrichtung und Aufgaben dieselbe Suche zeigen
+pfade:
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/update.rs
