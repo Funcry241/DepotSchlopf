@@ -685,7 +685,7 @@ fn gespraech(l: &Lagebild, s: &mut String) {
     s.push_str("</section>");
 }
 
-/// Gemeinsame Anzeige der geltenden Grenzen in Live und Einrichtung.
+/// Gemeinsame Anzeige der geltenden Grenzen im Lagebild und in der Einrichtung.
 pub fn grenzen(s: &mut String, werte: &[crate::Grenzwert]) {
     s.push_str("<section id=\"grenzen\"><h2>Grenzen und Budgets</h2><table>");
     for g in werte {
@@ -696,7 +696,7 @@ pub fn grenzen(s: &mut String, werte: &[crate::Grenzwert]) {
             maskiere(&g.wert)
         );
     }
-    s.push_str("</table><p class=\"leise\">Diese Schutzgrenzen gelten für jeden Lauf. Änderungen brauchen deine ausdrückliche Freigabe. Verbrauch und Rest je KI stehen auf Live.</p></section>");
+    s.push_str("</table><p class=\"leise\">Diese Schutzgrenzen gelten für jeden Lauf. Änderungen brauchen deine ausdrückliche Freigabe. Verbrauch und Rest je KI findest du unter Übersicht → Papiergeld → KI-Budget.</p></section>");
 }
 
 /// Die Abschnitte des Lagebilds ohne Seitenrahmen. `knopf` setzt zu jeder Abhilfe ein

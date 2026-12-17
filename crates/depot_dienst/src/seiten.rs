@@ -1,6 +1,5 @@
-//! Die zwei Seiten der Oberflaeche: **Live** (Taetigkeit, naechster Lauf, Lagebild mit Budget,
-//! Depot und Gespraech) und **Einrichtung** (die eine Config-Seite). Jeder Text ist maskiert;
-//! das einzige Skript ist `/app.js` (Auffrischen und Verbindungsanzeige).
+//! Seitenrahmen für die Übersicht, die Kontobereiche und die Einrichtung. Jeder Text ist maskiert.
+//! Das einzige Skript ist `/app.js` (Auffrischen und Verbindungsanzeige).
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -2316,7 +2315,7 @@ pub(crate) fn update_leiste(
     s
 }
 
-/// Der Inhalt der Live-Seite (auch `/teil/live`).
+/// Die Papiergeld-Details (auch `/teil/live`).
 pub fn live(token: &str, start: &str, z: &Zustand, jetzt: Zeitpunkt) -> String {
     live_mit_ki(
         token,
@@ -2930,8 +2929,7 @@ fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String
          <p>Automatik · <b>{betrieb}</b></p>{gespeichert}{voraussetzung}\
          {schalter}\
          <h3>Uhrzeiten und automatische Läufe</h3>\
-         <p>Änderungen gelten ab dem Speichern. Kurs- und Terminläufe richten sich nach den Handelstagen der Börsenliste und nach Frankfurter Zeit. Zusätzliche Schlagzeilen lassen sich unten einschalten: täglich {ZEITFENSTER}, frühestens alle 90 Minuten. An börsenfreien Tagen kann ein erfolgreicher Abruf die unten aktivierte Vorbereitung auslösen. Diese Vorbereitung nutzt KI-Budget. \
-         Für beide Börsen ist 07:30 Uhr Frankfurter Zeit voreingestellt.</p>\
+         <p>Automatische Läufe brauchen einen eingeschalteten Zeitplan.</p>\
          {entwurf_hinweis}\
          <form id=\"zeitplan-formular\" method=\"post\" action=\"/zeitplan\" data-aenderungen data-entwurf=\"{entwurf}\">\
          <input type=\"hidden\" name=\"t\" value=\"{token}\">\
@@ -2939,21 +2937,25 @@ fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String
          <div class=\"formularfelder\">\
          <label>Termine abrufen um <input type=\"time\" name=\"termine\" value=\"{}\" aria-describedby=\"zeitplan-uhrzeit\" required></label>\
          <label>Kursabruf um <input type=\"time\" name=\"kurse\" value=\"{}\" aria-describedby=\"zeitplan-uhrzeit\" required></label></div>\
-         <p id=\"zeitplan-uhrzeit\" class=\"leise\">Frankfurter Zeit · 24 Stunden</p>\
+         <p id=\"zeitplan-uhrzeit\" class=\"leise\">Frankfurter Zeit · 24 Stunden · nur an Handelstagen der jeweiligen Börse</p>\
          <p class=\"leise\">{kurse_hinweis}</p>\
          <label><input type=\"checkbox\" name=\"papier_danach\" value=\"ja\"{}> \
-         Nach dem letzten Kursabruf des Tages den Papiertag starten (wenn ein Abruf des Tages \
-         erfolgreich war; gilt nur bei eingeschaltetem Zeitplan)</label>\
-         <label><input type=\"checkbox\" name=\"nachrichten_an\" value=\"ja\"{}> \
-         Zusätzlich tagsüber Schlagzeilen abrufen (empfohlen für das Weltmodell, kostenlos; \
-         gilt nur bei eingeschaltetem Zeitplan)</label>\
-         <label><input type=\"checkbox\" name=\"vorbereitung_an\" value=\"ja\"{}> \
-         An börsenfreien Tagen den nächsten Handelstag vorbereiten (empfohlen; braucht Schlagzeilen und eingeschalteten Zeitplan). {VORBEREITUNG_HAEUFIGKEIT} Möglich {ZEITFENSTER}. \
-         Erst nach bestätigtem Update verfügbar. Der Quellenstand wird auch bei fehlendem KI-Budget belegt. Für KI-Aufrufe gelten der Tagesrahmen und die Rücklage für Erstmeinungen. An Handelstagen werden die Hypothesen in den regulären Aufrufen neu geprüft.</label>\
+         Papiertag nach dem letzten Kursabruf starten, wenn heute ein Abruf erfolgreich war</label>\
+         <label><input type=\"checkbox\" name=\"nachrichten_an\" value=\"ja\"{} aria-describedby=\"zeitplan-schlagzeilen\"> \
+         Kostenlos Schlagzeilen abrufen</label>\
+         <p id=\"zeitplan-schlagzeilen\" class=\"leise\">Täglich {ZEITFENSTER}, frühestens alle 90 Minuten.</p>\
+         <label><input type=\"checkbox\" name=\"vorbereitung_an\" value=\"ja\"{} aria-describedby=\"zeitplan-vorbereitung\"> \
+         An börsenfreien Tagen den nächsten Handelstag vorbereiten</label>\
+         <p id=\"zeitplan-vorbereitung\">Erst nach bestätigtem Update und erfolgreichem Schlagzeilenabruf. Diese Vorbereitung nutzt KI-Budget.</p>\
          <label><input type=\"checkbox\" name=\"hinweis_an\" value=\"ja\"{}> \
-         Windows-Hinweis bei Eingriff (empfohlen; zeigt im Infobereich eine Sprechblase, sobald \
-         ein neuer Grund für „Eingriff nötig“ entsteht oder ein Papiertag ausgefallen ist; löst \
-         nichts aus und gilt auch bei ausgeschaltetem Zeitplan)</label>\
+         Windows-Hinweis bei Eingriff oder ausgefallenem Papiertag (auch bei ausgeschaltetem Zeitplan)</label>\
+         <details id=\"zeitplan-erklaerung\"><summary>Wie laufen Kursabruf, Vorbereitung und Windows-Hinweise ab?</summary>\
+         <p>Für den Kursabruf ist bei beiden Börsen 07:30 Uhr Frankfurter Zeit voreingestellt.</p>\
+         <p>Schlagzeilen sind für das Weltmodell empfohlen. Wenn du auch die Vorbereitung einschaltest, \
+         kann ein erfolgreicher Abruf sie an börsenfreien Tagen auslösen. {VORBEREITUNG_HAEUFIGKEIT} Möglich {ZEITFENSTER}.</p>\
+         <p>Auch ohne KI-Budget wird der Quellenstand belegt. Für KI-Aufrufe gelten der Tagesrahmen und die Rücklage für Erstmeinungen. \
+         An Handelstagen werden die Hypothesen in den regulären Aufrufen neu geprüft.</p>\
+         <p>Windows zeigt bei einem neuen Grund für „Eingriff nötig“ oder einem ausgefallenen Papiertag eine Sprechblase im Infobereich. Der Hinweis löst keine Aktion aus.</p></details>\
          <div class=\"speicher-aktionen\"><p data-speicherstand role=\"status\">Änderungen werden erst durch Speichern wirksam.</p>\
          <button type=\"submit\" name=\"aktion\" value=\"speichern\" data-speichern-hervorheben>{speicher_text}</button> {einschalten}\
          <p>{speicher_hinweis} Du kannst die Einrichtung jederzeit später fortsetzen.</p></div></form></section>",

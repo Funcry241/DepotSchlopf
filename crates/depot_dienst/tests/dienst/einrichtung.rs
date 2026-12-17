@@ -469,6 +469,42 @@ fn k29_01_lesefehler_halten_den_zeitplan_an() -> Result<(), String> {
 }
 
 #[test]
+fn zeitplan_klappt_nur_erklaerungen_ein() -> Result<(), String> {
+    let wurzel = ordner()?;
+    fs::write(wurzel.join("daten/zeitplan.txt"), "an=ja\n").map_err(|e| e.to_string())?;
+    let d = dienst(wurzel, false);
+    let zeit = donnerstag(12, 0)?;
+    assert!(d.schritt(zeit).is_none());
+    let seite = get(&d, "/papier/einrichtung", zeit);
+    let anfang = "<section id=\"zeitplan\">";
+    let (_, plan) = some(seite.split_once(anfang), "Zeitplan")?;
+    let (plan, _) = some(plan.split_once("</section>"), "Abschnittsende")?;
+    let klappe = "<details id=\"zeitplan-erklaerung\"><summary>";
+    let (sichtbar, rest) = some(plan.split_once(klappe), "eingeklappte Hilfe")?;
+    let (hilfe, speichern) = some(rest.split_once("</details>"), "Hilfeende")?;
+    assert!(sichtbar.contains("<p class=\"halt\">"));
+    assert!(sichtbar.contains("Frankfurter Zeit") && sichtbar.contains("90 Minuten"));
+    assert!(sichtbar.contains("bestätigtem Update und erfolgreichem Schlagzeilenabruf"));
+    assert!(sichtbar.contains("Diese Vorbereitung nutzt KI-Budget."));
+    for name in [
+        "termine",
+        "kurse",
+        "papier_danach",
+        "nachrichten_an",
+        "vorbereitung_an",
+        "hinweis_an",
+    ] {
+        assert!(sichtbar.contains(&format!("name=\"{name}\"")), "{name}");
+    }
+    assert!(hilfe.contains(depot_lage::html::VORBEREITUNG_HAEUFIGKEIT));
+    assert!(hilfe.contains("Rücklage für Erstmeinungen") && hilfe.contains("Sprechblase"));
+    assert!(!hilfe.contains("<input") && !hilfe.contains("<button"));
+    assert!(speichern.contains("value=\"speichern\""));
+    assert!(speichern.contains("value=\"speichern_an\""));
+    Ok(())
+}
+
+#[test]
 fn zeitplan_ueber_die_seite_speichern_und_aktivieren() -> Result<(), String> {
     let wurzel = ordner()?;
     let d = dienst(wurzel.clone(), true);
