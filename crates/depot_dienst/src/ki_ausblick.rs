@@ -89,6 +89,14 @@ impl Ausblick {
     }
 
     pub(crate) fn html(&self, z: &Zustand, jetzt: Zeitpunkt, update_offen: bool) -> String {
+        self.anzeigen(z, jetzt, update_offen, false)
+    }
+
+    pub(crate) fn kurz(&self, z: &Zustand, jetzt: Zeitpunkt, update_offen: bool) -> String {
+        self.anzeigen(z, jetzt, update_offen, true)
+    }
+
+    fn anzeigen(&self, z: &Zustand, jetzt: Zeitpunkt, update_offen: bool, kurz: bool) -> String {
         let tag = jetzt.frankfurt_tag();
         let e = self.einstellungen;
         let wartet_auf_update =
@@ -103,9 +111,16 @@ impl Ausblick {
             Some(Fragenstand::Vorgemerkt(wer)) => Some(wer),
             _ => None,
         };
-        let mut s = String::from(
-            "<section id=\"ki-ausblick\"><h2>Was die KIs als Nächstes tun</h2><table><tbody>",
-        );
+        let mut s = if kurz {
+            String::from(
+                r#"<section id="ki-ausblick"><div class="titelzeile"><h2>KI-Ausblick · Papiergeld</h2><a id="papier-gespraeche" href="/papier/gespraeche">KI-Gespräche ›</a></div><dl>"#,
+            )
+        } else {
+            String::from(
+                "<section id=\"ki-ausblick\"><h2>Was die KIs als Nächstes tun</h2><table><tbody>",
+            )
+        };
+        let mut zeilen = Vec::new();
         let plan = berater_zeitplan(z, jetzt);
         for (wer, profil) in [
             (BeraterId::Dachs, e.map(|e| e.dachs)),
@@ -113,6 +128,15 @@ impl Ausblick {
         ] {
             let name = beratername(wer);
             let stand = beraterstand(z, tag, wer, profil, vorgemerkt, wartet_auf_update, &plan);
+            if kurz {
+                if profil.is_none_or(|p| p.max_aufrufe > 0)
+                    || z.berater_warten.contains(&wer)
+                    || aktiv == Some(wer)
+                {
+                    zeilen.push((name, stand));
+                }
+                continue;
+            }
             let modell = profil.map(|p| modell_text(p.auswahl));
             let _ = write!(
                 s,
@@ -133,6 +157,26 @@ impl Ausblick {
             s.push_str("</td></tr>");
         }
         let mut gemini = self.gemini_stand(z, jetzt, wartet_auf_update);
+        if kurz {
+            if self.gemini_aktiv || z.aktive_auftraege().any(|a| a.art == Art::Gemini) {
+                zeilen.push(("Gemini", gemini));
+            }
+            if self.neuro_aktiv || aktiv.is_some() {
+                let frage = self
+                    .externer_stand(aktiv, fragenstand, wartet_auf_update)
+                    .unwrap_or_else(|| self.neuro_aktivitaet.clone());
+                zeilen.push(("NeuroSchlopf", frage));
+            }
+            for (name, stand) in zeilen.iter().take(3) {
+                let _ = write!(s, "<div><dt>{name}</dt><dd>{}</dd></div>", maskiere(stand));
+            }
+            s.push_str("</dl>");
+            if zeilen.is_empty() {
+                s.push_str("<p>Kein KI-Auftrag geplant.</p>");
+            }
+            s.push_str("</section>");
+            return s;
+        }
         if self.gemini_aktiv {
             self.gemini_verlauf.ergaenze(&mut gemini);
         }

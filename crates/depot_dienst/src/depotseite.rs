@@ -55,7 +55,17 @@ fn kennzahlen(d: &DepotLage, jetzt: Zeitpunkt, text: &mut String) {
             bp.map_or_else(|| "–".into(), prozent)
         ),
     };
-    let kurstag = d.kurse_vom.map_or_else(
+    let kurstag = kursstand(d, jetzt);
+    let _ = write!(
+        text,
+        "<section><h2>Auf einen Blick</h2><p>Gesamtwert <strong class=\"gross\">{}</strong></p>\
+        <p>Tagesergebnis {tag}</p><p class=\"leise\">{kurstag}</p></section>",
+        geldwechsel("depot-gesamt", d.gesamt)
+    );
+}
+
+fn kursstand(d: &DepotLage, jetzt: Zeitpunkt) -> String {
+    d.kurse_vom.map_or_else(
         || "Schlusskurse nicht belegt".into(),
         |datum| {
             let alt = jetzt
@@ -72,13 +82,116 @@ fn kennzahlen(d: &DepotLage, jetzt: Zeitpunkt, text: &mut String) {
                 datum_text(datum)
             )
         },
-    );
-    let _ = write!(
-        text,
-        "<section><h2>Auf einen Blick</h2><p>Gesamtwert <strong class=\"gross\">{}</strong></p>\
-        <p>Tagesergebnis {tag}</p><p class=\"leise\">{kurstag}</p></section>",
-        geldwechsel("depot-gesamt", d.gesamt)
-    );
+    )
+}
+
+fn bargeld(d: &DepotLage) -> Option<Cent> {
+    if d.toepfe.is_empty() {
+        return None;
+    }
+    d.toepfe
+        .iter()
+        .try_fold(Cent::NULL, |summe, topf| summe.checked_add(topf.bargeld))
+}
+
+fn seit_start(lage: &DepotLage, startgeld: Option<Cent>, schluessel: &str) -> Option<String> {
+    let (wert, start) = lage.gesamt.zip(startgeld)?;
+    Some(format!(
+        "{} ({})",
+        geldwechsel(schluessel, Some(wert.checked_sub(start)?)),
+        depot_lage::vergleich::rendite_bp(start, wert).map_or_else(|| "–".into(), prozent)
+    ))
+}
+
+/// Nur nach bestätigter Kontobindung im Echtbericht. Vor dem ersten Schlusskurs
+/// ist ein reiner Bargeldbestand bereits vollständig bewertet.
+pub(crate) fn echt_kurz(
+    mut lage: DepotLage,
+    jetzt: Zeitpunkt,
+    auftrag: &str,
+    startgeld: Option<Cent>,
+    auftrag_offen: bool,
+) -> String {
+    if lage.gesamt.is_none()
+        && !auftrag_offen
+        && let [topf] = lage.toepfe.as_slice()
+        && topf.topf == TopfId::A
+        && topf.positionen.is_empty()
+    {
+        lage.gesamt = Some(topf.bargeld);
+    }
+    kurz(&lage, jetzt, "echt", auftrag, startgeld)
+}
+
+/// Gleiche Bewertung und gleiche Bargeldsumme wie in den Depotdetails.
+/// Der Echtgeld-Auftragsstatus kommt ausschließlich aus dem bestätigten Echtbericht.
+fn kurz(
+    lage: &DepotLage,
+    jetzt: Zeitpunkt,
+    profil: &str,
+    auftrag: &str,
+    startgeld: Option<Cent>,
+) -> String {
+    let betrag = |feld: &str, wert: Option<Cent>| {
+        wert.map_or_else(
+            || "OFFEN".to_owned(),
+            |c| geldwechsel(&format!("{profil}-{feld}"), Some(c)),
+        )
+    };
+    let gesamt = betrag("gesamt", lage.gesamt);
+    let bar = betrag("bargeld", bargeld(lage));
+    let datum = if lage.gesamt.is_some()
+        && lage.kurse_vom.is_none()
+        && lage.toepfe.iter().all(|t| t.positionen.is_empty())
+    {
+        "Nur Bargeld · kein Kurs erforderlich".to_owned()
+    } else {
+        kursstand(lage, jetzt)
+    };
+    let ergebnis = seit_start(lage, startgeld, &format!("{profil}-start"))
+        .unwrap_or_else(|| "OFFEN".to_owned());
+    let tag = match lage.tagesergebnis {
+        Tagesergebnis::Belegt {
+            betrag: wert, tag, ..
+        } => format!(
+            "<div><dt>Ergebnis am {}</dt><dd>{}</dd></div>",
+            datum_text(tag),
+            betrag("tag", Some(wert))
+        ),
+        _ => String::new(),
+    };
+    format!(
+        r#"<dl class="depotwerte"><div><dt>Depotwert</dt><dd>{gesamt}</dd></div><div><dt>Bargeld</dt><dd>{bar}</dd></div><div><dt>Gewinn/Verlust seit Start</dt><dd>{ergebnis}</dd></div>{tag}</dl><p class="leise">{datum}</p><p class="letzter-auftrag"><strong>Letzter Auftrag</strong> {}</p>"#,
+        maskiere(auftrag)
+    )
+}
+
+pub(crate) fn papier_kurz(d: &crate::Dienst, jetzt: Zeitpunkt) -> Option<String> {
+    let mut cache = d
+        .depot_lesecache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    depot_lage::mit_lesecache(&d.wurzel.join("daten"), &mut cache, |zugang, _| {
+        let Zugang::Offen(s) = zugang else {
+            return None;
+        };
+        if s.toepfe().is_empty() {
+            return None;
+        }
+        let werte = depot_kern::liste::beobachtungsliste().ok()?;
+        let lage = depot_lage::depotstand(s, &werte);
+        let auftrag = lage.auftraege.first().map_or_else(
+            || "Noch kein Auftrag".to_owned(),
+            |a| format!("{} · {} × {} · {}", a.richtung, a.stueck, a.name, a.zustand),
+        );
+        Some(kurz(
+            &lage,
+            jetzt,
+            "papier",
+            &auftrag,
+            depot_lage::startgeld(s),
+        ))
+    })
 }
 
 fn cash(d: &DepotLage, text: &mut String) -> Option<Cent> {
@@ -87,7 +200,7 @@ fn cash(d: &DepotLage, text: &mut String) -> Option<Cent> {
             .iter()
             .try_fold(Cent::NULL, |summe, topf| summe.checked_add(feld(topf)?))
     };
-    let bar = summe(|topf| Some(topf.bargeld));
+    let bar = bargeld(d);
     let valuta = d
         .toepfe
         .iter()
@@ -133,16 +246,7 @@ fn positionen(
         })
         .collect();
     zeilen.sort_by_key(|(_, p, _)| std::cmp::Reverse(p.wert));
-    let seit_start = d.gesamt.zip(startgeld).map_or_else(
-        || "–".into(),
-        |(wert, start)| {
-            format!(
-                "{} ({})",
-                geldwechsel("depot-start", wert.checked_sub(start)),
-                depot_lage::vergleich::rendite_bp(start, wert).map_or_else(|| "–".into(), prozent)
-            )
-        },
-    );
+    let seit_start = seit_start(d, startgeld, "depot-start").unwrap_or_else(|| "–".to_owned());
     let summiere = |feld: fn(&depot_lage::Position) -> Option<Cent>| {
         zeilen
             .iter()
@@ -649,6 +753,30 @@ mod tests {
             ausfuehrungen: Vec::new(),
             vergleich: None,
         }
+    }
+
+    #[test]
+    fn reines_echtbargeld_verlangt_keinen_kurs_aber_einen_eindeutigen_stand() -> Result<(), String>
+    {
+        let jetzt = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeitpunkt")?;
+        let anzeige = |d: DepotLage, offen| echt_kurz(d, jetzt, "Probe", None, offen);
+        let fehlt = "Depotwert</dt><dd>OFFEN";
+        let mut d = lage();
+        assert!(
+            anzeige(d.clone(), false).contains(fehlt),
+            "Position ohne Kurs"
+        );
+        let topf = d.toepfe.first_mut().ok_or("Topf A")?;
+        topf.positionen.clear();
+        assert!(anzeige(d.clone(), true).contains(fehlt), "Offener Auftrag");
+        let bar = anzeige(d.clone(), false);
+        assert!(bar.contains(r#"data-schluessel="echt-gesamt" data-wert="500000""#));
+        assert!(bar.contains("Gewinn/Verlust seit Start</dt><dd>OFFEN"));
+        assert!(!bar.contains("Schlusskurse nicht belegt"));
+        d.toepfe.clear();
+        let leer = anzeige(d, false);
+        assert!(leer.contains(fehlt) && leer.contains("Bargeld</dt><dd>OFFEN"));
+        Ok(())
     }
 
     #[test]

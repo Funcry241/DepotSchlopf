@@ -131,7 +131,7 @@ pub(crate) fn auftrag_bestaetigen(
             Ok(kosten) => kosten,
             Err(grund) => {
                 return format!(
-                    "<section><h2>KI-Simulation</h2><p role=\"status\">{}</p><a href=\"/einrichtung#ki-simulation\">Zurück zu Live</a></section>",
+                    "<section><h2>KI-Simulation</h2><p role=\"status\">{}</p><a href=\"/einrichtung#ki-simulation\">Zurück zur KI-Simulation</a></section>",
                     maskiere(grund)
                 );
             }
@@ -493,7 +493,7 @@ fn auftrags_meldung(code: &str) -> Option<(&'static str, &'static str)> {
         "update_freigabe_fehlt" => ("leise", "Gib zuerst die Abhängigkeiten unter Update frei."),
         "update" => (
             "gut",
-            "Auftrag eingereiht. Sein Protokoll steht auf Live unter Tätigkeit.",
+            "Auftrag eingereiht. Sein Protokoll steht unter Papiergeld → Tätigkeit.",
         ),
         "updatesuche_eingereiht" => (
             "gut",
@@ -787,7 +787,7 @@ fn hauptlinks(hier: &str, profil: Option<Betriebsprofil>) -> String {
     };
     format!(
         "{}{}{}{}{}",
-        link("/", "/", "Live"),
+        link("/", "/", "Übersicht"),
         link("/depot", depot, "Depot"),
         link("/gespraeche", gespraeche, "KI-Gespräche"),
         link("/neuroschlopf", "/neuroschlopf", "NeuroSchlopf"),
@@ -1165,7 +1165,7 @@ fn zeitstrahl_name(art: Art) -> &'static str {
     }
 }
 
-fn zeitstrahl(z: &Zustand, jetzt: Zeitpunkt, live: &LiveAngaben<'_>) -> String {
+pub(super) fn zeitstrahl(z: &Zustand, jetzt: Zeitpunkt, live: &LiveAngaben<'_>) -> String {
     let mut s = String::from("<section id=\"zeitstrahl\"><h2>Zeitstrahl</h2>");
     if z.automatik_status() == "angehalten" {
         let klasse = automatik_halt_klasse(z);
@@ -1546,7 +1546,7 @@ pub fn fehler(status: u16, text: &str) -> Vec<u8> {
     fehlerseite(
         status,
         text,
-        "<a href=\"/papier/\">Zurück zu Live</a> · <a href=\"/papier/einrichtung\">Papiergeld-Einstellungen</a>",
+        "<a href=\"/papier/\">Zurück zu Papiergeld</a> · <a href=\"/papier/einrichtung\">Papiergeld-Einstellungen</a>",
         Some(Profilkopf::neu(Betriebsprofil::Papiergeld, None)),
     )
 }
@@ -1555,7 +1555,7 @@ pub(crate) fn gemeinsamer_fehler(status: u16, text: &str) -> Vec<u8> {
     fehlerseite(
         status,
         text,
-        "<a href=\"/\">Zurück zu Live</a> · <a href=\"/einrichtung\">Zugangsdaten prüfen</a>",
+        "<a href=\"/\">Zurück zur Übersicht</a> · <a href=\"/einrichtung\">Zugangsdaten prüfen</a>",
         None,
     )
 }
@@ -1592,7 +1592,7 @@ fn fehlerseite(status: u16, text: &str, aktion: &str, profil: Option<Profilkopf>
 
 pub(crate) fn protokoll_seite(kennung: &str, text: &str) -> String {
     format!(
-        "<section><h2>Protokoll {0}</h2><p><a href=\"/\">Zurück zu Live</a></p>\
+        "<section><h2>Protokoll {0}</h2><p><a href=\"/\">Zurück zur Übersicht</a></p>\
          <details open><summary>Vollständiges gespeichertes Protokoll</summary>\
          <div class=\"aktionszeile\"><button type=\"button\" data-protokoll-kopieren>Protokoll kopieren</button>\
          <a href=\"/protokoll.txt?lauf={0}\" download=\"DepotSchlopf-{0}.log\">Herunterladen</a>\
@@ -2721,7 +2721,7 @@ fn kurssperre_teil(token: &str, z: &Zustand, e: &Einrichtung, s: &mut String) {
          <p class=\"halt\">Reguläre Kursabrufe und Papiertage pausieren. Unklare Altfälle prüft DepotSchlopf automatisch.</p>\
          <details><summary>Sperrgrund und Prüfabruf ansehen</summary><pre>{}</pre>\
          <p>Die Diagnose liest je Wert einmal im Abstand von 15 Sekunden. Das kann mehrere Minuten dauern.</p>\
-         <p>Unter Live → Tätigkeit siehst du Quelle, erkannten Zugang und Antwortart. Antworten und Kurse werden bei der Diagnose nicht gespeichert.</p>\
+         <p>Unter Papiergeld → Tätigkeit siehst du Quelle, erkannten Zugang und Antwortart. Antworten und Kurse werden bei der Diagnose nicht gespeichert.</p>\
          <p>Erneuere einen zweifelhaften Schlüssel beim Anbieter und hinterlege ihn unter Zugangsdaten.</p>\
          <p>Nach der Freigabe ruft DepotSchlopf alle Kurse neu ab und prüft sie. Der Sperrgrund bleibt unter <code>daten/kurse_halt_aufgehoben.txt</code> erhalten.</p></details>\
          <p>Der Prüfabruf verbraucht Quellenkontingent. Die Sperre bleibt bestehen.</p>{}\
@@ -2755,7 +2755,7 @@ pub(crate) fn quellen_teil(
     s.push_str(
         "<section id=\"quellen\"><h2>Datenquellen und Verbindungstest</h2><p class=\"leise\">\
          Jeder Verbindungstest startet einen echten Abruf. DepotSchlopf speichert die Ergebnisse im Journal. \
-         Das Protokoll steht auf Live unter Tätigkeit. An börsenfreien Tagen kann ein erfolgreicher \
+         Das Protokoll steht unter Papiergeld → Tätigkeit. An börsenfreien Tagen kann ein erfolgreicher \
          Schlagzeilenabruf die eingeschaltete automatische Vorbereitung auslösen. Diese nutzt KI-Budget.</p>\
          <div class=\"breit\"><table class=\"quellen-tabelle\"><tr><th>Quelle</th><th>Letzter Abruf</th><th></th></tr>",
     );

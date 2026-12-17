@@ -19,6 +19,7 @@ pub(super) enum Journalstand {
 pub(super) struct Bericht {
     pub art: Journalstand,
     pub html: String,
+    pub kurz: Option<String>,
     pub fenster: bool,
 }
 
@@ -28,6 +29,7 @@ impl Bericht {
             art,
             html: format!("<p>{text}</p>"),
             fenster: false,
+            kurz: None,
         }
     }
 
@@ -55,9 +57,21 @@ impl Bericht {
     fn aus_stand(s: &Stand, konto: &str, jetzt: Zeitpunkt) -> Option<Self> {
         s.echte_reserve(konto).ok()??;
         let fenster = s.echtfenster_frei(jetzt.frankfurt_tag()?);
+        let kurz = |auftrag: &str| {
+            let werte = depot_kern::liste::beobachtungsliste().ok()?;
+            let lage = depot_lage::depotstand(s, &werte);
+            // Das Echtjournal belegt genau einen Topf. Kein Papier-Ersatzwert.
+            let startgeld = s.startgeld_je_topf(depot_kern::TopfId::A);
+            // Das vollständige Journal entscheidet, nicht die gekürzte Auftragsliste der Anzeige.
+            let offen = s.offene_auftraege().next().is_some();
+            Some(crate::depotseite::echt_kurz(
+                lage, jetzt, auftrag, startgeld, offen,
+            ))
+        };
         if s.auftraege().is_empty() {
             return Some(Self {
                 art: Journalstand::Abgeschlossen,
+                kurz: kurz("Noch kein Auftrag"),
                 html: "<p>Im Echtjournal ist noch kein Auftrag verzeichnet.</p>".into(),
                 fenster,
             });
@@ -77,19 +91,27 @@ impl Bericht {
         Some(Self {
             art,
             html: zeile(lage, abgeglichen)?,
+            kurz: kurz(&format!(
+                "EUNL · {} · {} Stück · {}",
+                richtung(lage),
+                lage.beleg.stueck,
+                zustand(lage)?
+            )),
             fenster,
         })
     }
 }
 
-pub(super) fn zeile(a: &AuftragsLage, abgeglichen: bool) -> Option<String> {
-    let auftrag = &a.beleg;
-    let art = match auftrag.richtung {
+fn richtung(a: &AuftragsLage) -> &'static str {
+    match a.beleg.richtung {
         Richtung::Kauf => "Kauf",
         Richtung::Verkauf => "Verkauf",
-    };
-    let rest = auftrag.stueck.checked_sub(a.gefuellt())?;
-    let status = match a.zustand {
+    }
+}
+
+fn zustand(a: &AuftragsLage) -> Option<String> {
+    let rest = a.beleg.stueck.checked_sub(a.gefuellt())?;
+    Some(match a.zustand {
         Z::Unbekannt => "Versand ungeklärt".to_owned(),
         Z::Reserviert => "Reserviert".to_owned(),
         Z::Gesendet => "Versand begonnen, Bestätigung offen".to_owned(),
@@ -100,7 +122,13 @@ pub(super) fn zeile(a: &AuftragsLage, abgeglichen: bool) -> Option<String> {
         Z::Abgelehnt => "Abgelehnt".to_owned(),
         Z::Verworfen => "Ohne Ausführung verworfen".to_owned(),
         Z::Alt => return None,
-    };
+    })
+}
+
+pub(super) fn zeile(a: &AuftragsLage, abgeglichen: bool) -> Option<String> {
+    let auftrag = &a.beleg;
+    let art = richtung(a);
+    let status = zustand(a)?;
     let abgleich = match (a.zustand, abgeglichen) {
         (Z::Verworfen, _) => "Keine Ausführung gebucht",
         (z, true) if !z.offen() => "Abgeschlossen",

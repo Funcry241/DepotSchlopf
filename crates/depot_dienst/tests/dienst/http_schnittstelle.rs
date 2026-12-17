@@ -132,7 +132,7 @@ fn post_braucht_herkunft_formular_und_token() -> Result<(), String> {
         let a = formular_post("/ausfuehren", falsch);
         let antwort = behandle(&d, &umw, &a, t);
         assert_eq!(status(&antwort)?, 403, "{falsch}");
-        assert!(text(&antwort).contains("Zurück zu Live"));
+        assert!(text(&antwort).contains("Zurück zu Papiergeld"));
     }
     assert!(wartend(&d).is_empty(), "nichts darf eingereiht sein");
     let a = formular_post("/ausfuehren", &rumpf);

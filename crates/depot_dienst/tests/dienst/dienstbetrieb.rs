@@ -405,7 +405,7 @@ fn navigation_markiert_aktuelle_seite_und_zeigt_laufenden_stand() -> Result<(), 
     assert!(get(&d, "/", t).contains("Commit unbekannt"));
     let sha = "a".repeat(40);
     d.version = Some(sha.clone());
-    for (pfad, titel) in [("/", "Live"), ("/einrichtung", "Einrichtung")] {
+    for (pfad, titel) in [("/", "Übersicht"), ("/einrichtung", "Einrichtung")] {
         let html = get(&d, pfad, t);
         assert_eq!(html.matches("aria-current=\"page\"").count(), 1);
         assert!(html.contains(&format!(

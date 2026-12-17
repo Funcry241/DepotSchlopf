@@ -13,7 +13,7 @@ pub(crate) struct Anzeigestand<B> {
     pub panel: Option<String>,
     pub auswertung: Option<String>,
     pub chronik: Option<String>,
-    pub instrumente: Option<String>,
+    pub instrumente: Option<crate::analyse::instrumente::Messung>,
     art: PhantomData<B>,
 }
 
@@ -50,6 +50,7 @@ pub(crate) struct Speicher {
     pub papier: Anzeigestand<Papier>,
     pub echt: Anzeigestand<Echt>,
     pub gemeinsam: Option<String>,
+    pub uebersicht: Option<String>,
     pub aufgaben: Option<std::sync::Arc<crate::aufgaben::Aufgabenstand>>,
     pub front: Option<String>,
     pub echtstand: Option<std::sync::Arc<crate::echtstand::Stand>>,
@@ -154,6 +155,7 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
         s.echt.panel = None;
         s.echt.instrumente = None;
         s.gemeinsam = None;
+        s.uebersicht = None;
         s.aufgaben = None;
         s.front = None;
         s.betrieb = s.betrieb.saturating_add(1);
