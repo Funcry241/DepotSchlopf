@@ -715,7 +715,9 @@ fn gesamtstatus_ergaenzt_den_zeitplan() -> Result<(), String> {
     assert!(!d.sperre().zeitplan.an);
     assert!(live(&d).contains(">Pausiert<"), "{}", live(&d));
     d.sperre().zeitplan.an = true;
-    assert!(live(&d).contains("Vollständig bereit"), "{}", live(&d));
+    let zeile = live(&d);
+    assert!(!zeile.contains("Vollständig bereit"), "{zeile}");
+    assert!(zeile.contains("Automatik: Zeitplan an") && zeile.contains("Stand "));
     let papier = get(&d, "/papier/einrichtung", t);
     assert!(papier.contains("<h2>Papiergeld-Einstellungen</h2>"));
     assert!(papier.contains("Papierbetrieb bereit"));

@@ -23,6 +23,35 @@ fn verlaufslauf(nr: u64, art: Art, zeit: Zeitpunkt, erfolg: bool) -> Auftrag {
 }
 
 #[test]
+fn offene_fehler_bleiben_vor_dem_eingeklappten_verlauf_sichtbar() -> Result<(), String> {
+    let d = dienst(ordner()?, true);
+    let t = donnerstag(12, 0)?;
+    let mut auftrag = verlaufslauf(1, Art::Kurse, t, false);
+    auftrag.protokoll.clear();
+    auftrag.hinweis = Some("Kursquelle <nicht erreichbar>".into());
+    d.sperre().verlauf.push_front(auftrag);
+    d.sperre()
+        .verlauf
+        .push_front(verlaufslauf(2, Art::Termine, t, false));
+    for nr in 3..=6 {
+        d.sperre()
+            .verlauf
+            .push_front(verlaufslauf(nr, Art::Nachrichten, t, true));
+    }
+    let html = get(&d, "/papier/", t);
+    let (oben, weitere) = some(
+        html.split_once(r#"<details id="weitere-laeufe">"#),
+        "Weitere Läufe",
+    )?;
+    assert!(oben.contains("Kursquelle &lt;nicht erreichbar&gt;"));
+    assert!(oben.contains("FEHLER: Beispiel"));
+    assert_eq!(oben.matches("Letzter fehlgeschlagener Lauf").count(), 2);
+    assert_eq!(oben.matches(r#"data-feld="Auftrag""#).count(), 3);
+    assert!(weitere.contains("Protokoll (1 Zeilen)"));
+    Ok(())
+}
+
+#[test]
 fn roter_fehlerhinweis_verschwindet_nur_nach_erfolg_derselben_art() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let t = donnerstag(12, 0)?;

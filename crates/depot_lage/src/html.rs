@@ -191,6 +191,16 @@ pub const VORBEREITUNG_HAEUFIGKEIT: &str =
 fn vorbereitung(l: &Lagebild, knopf: Knopf<'_>, s: &mut String) {
     s.push_str("<section id=\"vorbereitung\"><h2>Vorbereitung auf den nächsten Handelstag</h2>");
     if let Some(p) = &l.vorbereitung {
+        let heute = l.jetzt.frankfurt_tag();
+        let vergangen = heute.is_some_and(|d| d > p.fuer);
+        if vergangen {
+            let _ = write!(
+                s,
+                r#"<details id="vorbereitung-rueckblick"><summary>Rückblick · Vorbereitung vom {} für den {}</summary>"#,
+                zeit_text(p.zeit),
+                datum_text(p.fuer)
+            );
+        }
         let _ = write!(
             s,
             "<p>Für <b>{}</b> · Wissensstand {} · {} belegte Ereignisse.</p>",
@@ -198,17 +208,17 @@ fn vorbereitung(l: &Lagebild, knopf: Knopf<'_>, s: &mut String) {
             zeit_text(p.zeit),
             p.ereignisse.len()
         );
-        let heute = l.jetzt.frankfurt_tag();
         if heute
             .is_some_and(|d| Some(d) != p.zeit.frankfurt_tag() && !depot_kern::liste::handelstag(d))
         {
             s.push_str("<p class=\"offen\">Heute ist noch kein neuer Wissensstand belegt. Angezeigt wird der letzte belegte Stand.</p>");
         }
-        if heute.is_some_and(|d| d > p.fuer) {
+        if vergangen {
             s.push_str("<p class=\"leise\">Das Ziel-Datum ist vergangen. Bei neuen Entscheidungen werden die Thesen erneut geprüft.</p>");
         }
+        s.push_str(r#"<div class="vorbereitungspaar">"#);
         for b in [BeraterId::Dachs, BeraterId::Maus] {
-            let _ = write!(s, "<h3>{}</h3>", berater_text(b));
+            let _ = write!(s, "<div><h3>{}</h3>", berater_text(b));
             if let Some(a) = p.antworten.iter().find(|a| a.berater == b) {
                 let (klasse, stand) = if a.verwertbar {
                     ("gut", "Einschätzung vorhanden")
@@ -252,12 +262,16 @@ fn vorbereitung(l: &Lagebild, knopf: Knopf<'_>, s: &mut String) {
                 vorbereitungsthese(&frueher.antwort, frueher.beleg.as_deref(), s);
                 s.push_str("</details>");
             }
+            s.push_str("</div>");
         }
-        s.push_str("<details><summary>Belegte Quellen der Vorbereitung</summary><ol>");
+        s.push_str("</div><details><summary>Belegte Quellen der Vorbereitung</summary><ol>");
         for e in &p.ereignisse {
             let _ = write!(s, "<li>{}</li>", maskiere(e));
         }
         s.push_str("</ol></details>");
+        if vergangen {
+            s.push_str("</details>");
+        }
     } else {
         s.push_str("<p>Noch keine separate Vorbereitung belegt.</p>");
     }

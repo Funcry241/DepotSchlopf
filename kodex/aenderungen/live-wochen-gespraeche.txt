@@ -1,0 +1,14 @@
+klasse: Funktion
+zweck: Laufstatus und Tätigkeiten auf Live übersichtlich anordnen, Wochenzahlen ausrichten und KI-Gespräche nach Tagen lesbar machen
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/gespraeche.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/einrichtung.rs
+crates/depot_dienst/tests/dienst/ki_gespraeche.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/dienst/update_leiste.rs
+crates/depot_lage/src/html.rs
+crates/depot_lage/src/leerlauf.rs
+crates/depot_lage/tests/lage.rs

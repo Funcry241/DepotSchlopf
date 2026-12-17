@@ -716,7 +716,37 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
 /* Jede Gruppe nutzt ihre eigene freie Breite. */
 [data-teil='/teil/live'],.gatewaypaar,.neuro-uebersicht,.aufgabengruppe,.handelskarten,.arbeitsfelder,.ki-dialog{display:grid;grid-template-columns:var(--raster);align-items:start;gap:16px}
 [data-teil='/teil/live']>*{grid-column:1/-1;margin-block:0}
-[data-teil='/teil/live']>:is(#taetigkeit,#betrieb,#vorbereitung,#grenzen,#ki-ausblick,.kurzkarte){grid-column:auto}
+[data-teil='/teil/live']>:is(#grenzen,.kurzkarte){grid-column:auto}
+.livestand{display:flex;align-items:baseline;justify-content:space-between;gap:4px 16px;flex-wrap:wrap}
+[data-teil='/teil/live'] #betrieb p{margin-block:4px}
+#taetigkeit{container-type:inline-size}
+#taetigkeit>p.kopf{margin:4px 0}
+#taetigkeit table.laeufe{table-layout:fixed;width:100%}
+#taetigkeit .laeufe th:nth-child(1){width:21%}
+#taetigkeit .laeufe th:nth-child(2){width:16%}
+#taetigkeit .laeufe :is(th:nth-child(3),th:nth-child(4)){width:16%}
+#taetigkeit .laeufe td{overflow-wrap:anywhere;padding-block:9px}
+#taetigkeit .laeufe :is(summary,button,a){white-space:normal;overflow-wrap:anywhere}
+#taetigkeit .laeufe pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#taetigkeit .laeufe .aktionszeile{flex-wrap:wrap}
+#taetigkeit .laeufe pre.konsole{max-width:100%}
+@container(max-width:54rem){
+ #taetigkeit .laeufe,#taetigkeit .laeufe tbody,#taetigkeit .laeufe tr{display:block;width:100%}
+ #taetigkeit .laeufe thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ #taetigkeit .laeufe tr{border-top:1px solid var(--linie);padding:10px 0}
+ #taetigkeit .laeufe td{display:block;border:0;padding:3px 0}
+ #taetigkeit .laeufe td::before{content:attr(data-feld);font-weight:bold;color:var(--leise);display:inline-block;min-width:5rem;margin-right:6px}
+}
+.vorbereitungspaar,.antwortpaar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:16px}
+.vorbereitungspaar>div{background:#0002;border:1px solid var(--linie);border-radius:4px;padding:12px}
+.vorbereitungspaar h3{margin:0}
+main table.wochen{width:100%;font-variant-numeric:tabular-nums}
+.wochen :is(td,th):nth-child(n+3){text-align:right}
+.wochen td{white-space:nowrap}
+.wochen td.anzahl{color:var(--leise);width:1%;padding-inline-start:8px}
+.wochen td.quote{padding-inline-end:0}
+.wochen :is(td,th){padding-block:7px}
+
 [data-teil='/teil/live']{margin-block:16px}
 [data-teil='/teil/live'] #zeitstrahl{order:1}
 main :is(p,li,dd){max-inline-size:72ch}
@@ -741,7 +771,7 @@ main :is(td,th),main .zugang-tabelle td,main td button{overflow-wrap:break-word}
  #grenzen td:first-child{width:auto;border:0;padding-bottom:0}
  .zugang-tabelle td{padding-inline:0}
 }
-main th{position:sticky;top:0;background:var(--flaeche);z-index:1}
+main th:not([scope=row]){position:sticky;top:0;background:var(--flaeche);z-index:1}
 main :is(td.z,th.z,[data-wert]){text-align:right}
 main .einrichtungskopf{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 16px}
 .einrichtungskopf h2{margin-block:0}
@@ -761,17 +791,42 @@ main .ki-lauf{container-type:inline-size}
 @container(max-width:26rem){form[data-aenderungen] label{flex-direction:column;align-items:start}}
 @media(max-width:700px){main form[data-aenderungen] label{flex-direction:column;align-items:start}main table{display:block;max-width:100%;overflow-x:auto}}
 
-.gespraechsraster{display:flex;align-items:start;gap:16px;flex-wrap:wrap}
-.gespraechsraster aside{display:flex;flex-flow:column;flex:1 1 14rem;max-height:60vh;overflow:auto}
-.gespraechsraster aside a{padding:10px 4px;min-height:44px}
-.gespraechsraster>div{flex:4 1 36rem}
-@container(min-width:53rem){.ki-frage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.ki-frage>*{grid-column:1}.ki-frage>.ki-antwort{grid-column:2;grid-row:auto}.ki-frage>.ki-antwort:first-of-type{grid-row:1/span 2}}
+#gespraeche>form,#gespraeche .formularfelder{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+#gespraeche>form{margin-block:1rem}
+#gespraeche :is(label,.aktionszeile,.formularfelder){margin-block:0;max-width:100%;min-width:0}
+#gespraeche :is(input,select,button){min-height:44px}
+.gespraechsraster{display:flex;align-items:start;gap:18px;flex-wrap:wrap}
+.gespraechsliste{flex:1 1 14rem;margin:0}
+.gespraechsliste:not([open]){flex:0 1 auto}
+.gespraechsliste summary{font-weight:bold}
+.gespraechsliste aside{display:flex;flex-flow:column;max-height:58vh;overflow:auto;padding:6px}
+.gespraechsliste aside b{color:var(--leise);margin:8px 0 4px}
+.gespraechsliste aside a{padding:10px 8px;min-height:44px;text-decoration:none;border-bottom:1px solid var(--linie)}
+.gespraechsliste aside a:hover{background:#ffffff0b}
+.gespraechsliste aside a[aria-current]{background:#ffca7614;box-shadow:inset 3px 0 var(--nav-akzent);padding-left:12px}
+.gespraechsliste aside span{display:block;color:var(--text)}
+.unterhaltungen{flex:5 1 38rem;max-width:100%}
+.unterhaltungen .ki-lauf{margin:0;border-top:0}
+.ki-frage h3{font-size:1.04rem;margin:.35rem 0 .45rem}
+.ki-frage .ki-antwort{padding:8px 12px;border-inline-start:3px solid #bc9057;margin:4px 0 1rem;background:#0002}
+.ki-antwort>p:first-child{color:var(--leise);font-size:.92rem}
+.ki-antwort>p:first-child strong{color:var(--text)}
+.ki-frage .ki-antwort p{max-inline-size:84ch;overflow-wrap:anywhere}
+@supports selector(:has(:target)){
+ @media screen{
+  .unterhaltungen:has(>.ki-lauf:target)>.ki-lauf:not(:target),.unterhaltungen:not(:has(>.ki-lauf:target))>.ki-lauf:not(:first-child){display:none}
+ }
+}
+@media(max-width:740px){
+ .gespraechsliste{flex-basis:100%}
+ .gespraechsliste aside{max-height:32vh}
+ #gespraeche .aktionszeile{flex-wrap:wrap}
+}
 [data-ki-einstellungen] td select:not([hidden]),[data-ki-einstellungen] td small{display:block;margin:4px 0}
 [data-ki-einstellungen] td select[hidden]{display:none}
 
 #ki-ausblick th{white-space:nowrap;min-width:7rem}
 @media(max-width:480px){#ki-ausblick :is(th,td){display:block;width:auto}}
-@media(min-width:1350px){[data-teil='/teil/live'] #ki-ausblick{grid-column:span 2}}
 .instrumente{grid-column:1/-1;display:grid;grid-template-columns: minmax(210px,1fr) minmax(0,3fr);gap:16px;align-items:stretch;margin-top:8px;overflow-wrap:anywhere}
 .instrumente:empty{display:none}
 .vumeter,.zaehlwerk{background:#161617;border:1px solid #111;border-radius:4px;padding:8px;box-shadow:inset 1px 2px 6px #000b,0 1px #fffa;color:#ffd082}

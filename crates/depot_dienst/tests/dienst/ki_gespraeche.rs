@@ -95,8 +95,12 @@ fn gespraeche_zeigt_alle_ki_rollen_filtert_und_maskiert() -> Result<(), String> 
     assert!(alles.contains("<strong>DepotSchlopf fragt Dachs</strong>"));
     assert!(alles.contains("<div class=\"ki-antwort\"><p><strong>Dachs antwortet</strong>"));
     assert!(alles.contains("<div class=\"ki-antwort\"><p><strong>Gemini antwortet</strong>"));
-    assert!(alles.contains(">05.11.2026, 17:50</time></h3>"));
+    assert!(alles.contains(">05.11.2026, 17:50</time>"));
     assert_eq!(alles.matches("class=\"ki-lauf\"").count(), 1);
+    assert!(alles.contains(r#"<details class="gespraechsliste" open>"#));
+    assert!(alles.contains("<b>05.11.2026</b>"));
+    assert!(alles.contains("<h3><strong>DepotSchlopf fragt Dachs</strong>"));
+    assert!(!alles.contains("class=\"antwortpaar\""));
     nur_in_technik(&alles, &["Hauptmodell", "Zusatzmodell", "123-1"])?;
     assert!(alles.contains("&lt;script&gt;Antwort von Dachs&lt;/script&gt;"));
     assert!(alles.contains("DE0007164600 20,00 %. Konkreter Kurstreiber."));
@@ -208,6 +212,7 @@ fn gespraech_zeigt_journalbeleg_und_liefert_nur_gepruefte_rohtexte() -> Result<(
     )));
     let rohtext_url = "/papier/gespraeche/rohtext";
     assert!(html.contains(&format!("{rohtext_url}?nr={nr}&amp;art=frage")));
+    assert!(html.contains(">Originalfrage</a>"));
     assert!(html.contains(&format!(
         "Antwort: Rohtext fehlt <code>{antwort_sha}</code>"
     )));
@@ -556,13 +561,14 @@ fn neurofaden_verbindet_belegte_antworten_und_bewahrt_alte_modellwahl() -> Resul
 
 fn pruefe_neurofaden(html: &str, direkt: &str, nachfrage: &str) -> Result<(), String> {
     let (faden, _) = sichtbarer_faden(html)?;
-    assert_eq!(faden.matches("<h3><time").count(), 1);
+    assert_eq!(faden.matches("class=\"ki-lauf\"").count(), 1);
+    assert_eq!(faden.matches("class=\"antwortpaar\"").count(), 1);
     assert_eq!(
         faden.matches("<strong>NeuroSchlopf fragt</strong>").count(),
         1
     );
     for text in [
-        ">05.11.2026, 17:50</time></h3>",
+        ">05.11.2026, 17:50</time>",
         "These aus dem Journal",
         "Beleg mit &lt;vier&gt; Teilen.",
         "<strong>Dachs antwortet</strong> · Claude Opus 5.5 · Denktiefe Hoch",
@@ -582,7 +588,7 @@ fn pruefe_neurofaden(html: &str, direkt: &str, nachfrage: &str) -> Result<(), St
     assert!(dachs_folge.contains("Begründete Antwort auf die Rückfrage."));
     assert!(!maus_antwort.contains("Begründete Antwort auf die Rückfrage."));
 
-    assert!(direkt.contains(">06.11.2026, 08:17</time></h3>"));
+    assert!(direkt.contains(">06.11.2026, 08:17</time>"));
     assert!(direkt.contains(nachfrage));
     assert!(direkt.contains("Begründete Antwort auf die Rückfrage."));
     assert!(!direkt.contains("Erstes begründetes Urteil.") && !direkt.contains("Maus antwortet"));
