@@ -356,7 +356,7 @@ fn lokale_echt_einrichtung_ist_getrennt_vom_papierkonto_und_handelt_nicht() -> R
     assert!(!daten.join("echt/umgebung.txt").exists());
     let antwort = anlegen("/echt/einrichtung", &formular);
     assert_eq!(status(&antwort)?, 303);
-    assert!(text(&antwort).contains("Location: /aufgaben#echtgeld-ki-budget\r\n"));
+    assert!(text(&antwort).contains("Location: /aufgaben#echtweg\r\n"));
     let html = get(&d, "/echt/", zeit);
     assert!(html.contains("U…6789"));
     assert_eq!(html.matches("<h1>Echtkonto zugeordnet</h1>").count(), 1);
@@ -1531,7 +1531,7 @@ fn heute_erklaert_den_ausgeschalteten_zeitplan_in_live_einrichtung_und_kopf() ->
         );
     }
     let einrichtung = get(&d, "/papier/einrichtung", zeit);
-    assert!(einrichtung.contains("Praxistage: 0 von 5"));
+    assert!(!einrichtung.contains("Praxistage"));
     assert!(einrichtung.contains("<dt>Stornoprobe</dt><dd>Aktuell nicht prüfbar</dd>"));
     assert!(einrichtung.contains("<dt>Füllprobe</dt><dd>Aktuell nicht prüfbar</dd>"));
     assert!(einrichtung.contains("<dt>Technische Abnahme</dt><dd>Ausstehend</dd>"));

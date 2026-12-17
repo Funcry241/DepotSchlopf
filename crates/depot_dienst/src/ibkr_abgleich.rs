@@ -28,7 +28,6 @@ const ZEITPLAN: &str = "abgleich-zeitplan.txt";
 const LETZTER_START: &str = "abgleich-zeitplan-start.txt";
 const VORGABE: (u8, u8) = (18, 0);
 const JOURNAL: &str = "journal.txt";
-const PRAXISTAGE: usize = 5;
 const LUECKENDATEN: usize = 5;
 const ABWEICHUNG: &str = "Abweichung vom Papierjournal";
 const ABWEICHUNG_LAUF: &str = "Abweichung vom IBKR-Papierjournal";
@@ -105,13 +104,6 @@ impl Nachweis {
     fn eingerichtet(&self) -> bool {
         self.journalbargeld.is_some()
     }
-}
-
-#[derive(Clone, Copy, Default)]
-struct Praxisreihe {
-    anzahl: usize,
-    beginn: Option<Datum>,
-    abbruch: Option<(Datum, &'static str)>,
 }
 
 fn im_ausfuehrungsfenster(tag: Datum, zeit: Zeitpunkt) -> bool {
@@ -209,35 +201,16 @@ impl Nachweis {
         }
     }
 
-    fn praxisreihe(&self, heute: Datum) -> Praxisreihe {
-        let mut stand = Praxisreihe::default();
-        let mut tag = self
-            .erster_tag
-            .into_iter()
-            .chain(self.halttage.first().copied())
-            .min();
-        while let Some(datum) = tag.filter(|tag| *tag <= heute) {
-            let abbruch = if self.halttage.contains(&datum) {
-                Some("Journalhalt")
-            } else if self.tage.contains(&datum) {
-                stand.beginn.get_or_insert(datum);
-                stand.anzahl = stand.anzahl.saturating_add(1).min(PRAXISTAGE);
-                None
-            } else if datum < heute && stand.beginn.is_some() && Boerse::Xetra.handelstag(datum) {
-                // Der heutige Abgleich kann bis zum Frankfurter Tageswechsel noch eintreffen.
-                Some("Journalabgleich fehlt")
-            } else {
-                None
-            };
-            if let Some(grund) = abbruch {
-                stand = Praxisreihe {
-                    abbruch: Some((datum, grund)),
-                    ..Praxisreihe::default()
-                };
-            }
-            tag = datum.plus_tage(1);
-        }
-        stand
+    fn letzte_abgleichluecke(&self, heute: Datum) -> Option<Datum> {
+        // Heute kann der Abgleich noch eintreffen. Ein Halt hat einen eigenen Eintrag.
+        let erster = self.erster_tag?;
+        std::iter::successors(heute.plus_tage(-1), |tag| tag.plus_tage(-1))
+            .take_while(|tag| *tag > erster)
+            .find(|tag| {
+                Boerse::Xetra.handelstag(*tag)
+                    && !self.tage.contains(tag)
+                    && !self.halttage.contains(tag)
+            })
     }
 
     fn ausfuehrungsluecken(&self, jetzt: Zeitpunkt) -> (usize, Vec<Datum>) {
@@ -645,20 +618,10 @@ fn nachweise_anzeigen(s: &mut String, n: &Nachweis, jetzt: Zeitpunkt) {
 fn weg_zum_echtgeld(
     s: &mut String,
     proben: Probenstand,
-    reihe: Option<&Praxisreihe>,
     verlauf: Option<(&Nachweis, Zeitpunkt)>,
     abnahme: Option<bool>,
 ) {
     s.push_str("<section id=\"echtgeld-nachweise\"><h4>Weg zum Echtgeld</h4>");
-    if let Some(reihe) = reihe {
-        let _ = write!(
-            s,
-            "<p>Praxistage: {} von {PRAXISTAGE} · nur zur Information</p>",
-            reihe.anzahl
-        );
-    } else {
-        s.push_str("<p>Praxistage derzeit nicht prüfbar.</p>");
-    }
     proben.kurz(s);
     s.push_str(
         "<details id=\"ibkr-abgleich-details\"><summary id=\"ibkr-abgleich-details-knopf\">Details zum Papierabgleich</summary>\
@@ -684,7 +647,7 @@ fn weg_zum_echtgeld(
     if let Some((n, jetzt)) = verlauf
         && n.eingerichtet()
     {
-        nachweisdetails(n, jetzt, &reihe.copied().unwrap_or_default(), s);
+        nachweisdetails(n, jetzt, s);
     }
     s.push_str("</details></section>");
 }
@@ -692,7 +655,7 @@ fn weg_zum_echtgeld(
 #[cfg(test)]
 pub(super) fn proben_details_fuer_test(proben: Probenstand) -> String {
     let mut html = String::new();
-    weg_zum_echtgeld(&mut html, proben, None, None, None);
+    weg_zum_echtgeld(&mut html, proben, None, None);
     html
 }
 
@@ -1366,15 +1329,11 @@ pub(crate) fn pruefungsstand(d: &Dienst, jetzt: Zeitpunkt) -> (String, String, S
     let befund = Abgleichbefund::lesen(d);
     let konto = befund.konto.as_deref();
     let journal = befund.journal.as_ref();
-    let reihe = journal
-        .ok()
-        .and_then(|(n, _)| jetzt.frankfurt_tag().map(|heute| n.praxisreihe(heute)));
     let mut s = marke(&d.start);
     let status = crate::echtstand::lesen(d, jetzt).status;
     weg_zum_echtgeld(
         &mut s,
         befund.probenstand(),
-        reihe.as_ref(),
         journal.ok().map(|(n, _)| (n, jetzt)),
         status
             .bereit_bis
@@ -1412,8 +1371,8 @@ pub(crate) fn pruefungsstand(d: &Dienst, jetzt: Zeitpunkt) -> (String, String, S
     (aktion, String::new(), s)
 }
 
-fn nachweisdetails(n: &Nachweis, jetzt: Zeitpunkt, reihe: &Praxisreihe, s: &mut String) {
-    s.push_str("<h4>Verlauf</h4><p>Ein Halt oder ein fehlender Abgleich an einem vergangenen Handelstag setzt den Zähler zurück.</p>");
+fn nachweisdetails(n: &Nachweis, jetzt: Zeitpunkt, s: &mut String) {
+    s.push_str("<h4>Verlauf</h4>");
     if n.ueberschuss > Cent::NULL {
         let _ = write!(
             s,
@@ -1421,17 +1380,13 @@ fn nachweisdetails(n: &Nachweis, jetzt: Zeitpunkt, reihe: &Praxisreihe, s: &mut 
             n.ueberschuss
         );
     }
-    if let Some(tag) = reihe.beginn {
+    if let Some(tag) = jetzt
+        .frankfurt_tag()
+        .and_then(|heute| n.letzte_abgleichluecke(heute))
+    {
         let _ = write!(
             s,
-            "<p>Laufende Reihe seit {}.</p>",
-            depot_lage::datum_text(tag)
-        );
-    }
-    if let Some((tag, grund)) = reihe.abbruch {
-        let _ = write!(
-            s,
-            "<p>Letzter Abbruch der Reihe am {} · {grund}.</p>",
+            "<p>Fehlender Journalabgleich am {}.</p>",
             depot_lage::datum_text(tag)
         );
     }
@@ -1549,19 +1504,9 @@ mod tests {
             praxisproben: Some((Praxisprobe::Journalbeleg, Praxisprobe::Journalbeleg)),
             ..Nachweis::default()
         };
-        let reihe = Praxisreihe {
-            anzahl: PRAXISTAGE,
-            ..Praxisreihe::default()
-        };
         let mut html = String::new();
-        weg_zum_echtgeld(
-            &mut html,
-            n.probenstand(),
-            Some(&reihe),
-            Some((&n, jetzt)),
-            None,
-        );
-        assert!(html.contains("5 von 5"));
+        weg_zum_echtgeld(&mut html, n.probenstand(), Some((&n, jetzt)), None);
+        assert!(!html.contains("Praxistage"));
         assert_eq!(html.matches("Gateway-Praxis unbestätigt").count(), 2);
         assert!(html.contains("<dt>Technische Abnahme</dt><dd>Ausstehend</dd>"));
         assert!(html.contains("<dt>Deine Echtgeldfreigabe</dt><dd>Ausstehend</dd>"));
@@ -1572,13 +1517,7 @@ mod tests {
             praxisproben: Some((Praxisprobe::StornoAusgefuehrt, Praxisprobe::Offen)),
             ..Nachweis::default()
         };
-        weg_zum_echtgeld(
-            &mut html,
-            n.probenstand(),
-            Some(&reihe),
-            Some((&n, jetzt)),
-            None,
-        );
+        weg_zum_echtgeld(&mut html, n.probenstand(), Some((&n, jetzt)), None);
         assert!(html.contains("class=\"halt\">Halt · Stornoprobe wurde ausgeführt"));
         assert!(html.contains("<dt>Füllprobe</dt><dd>Ausstehend</dd>"));
 
@@ -1590,13 +1529,7 @@ mod tests {
             )),
             ..Nachweis::default()
         };
-        weg_zum_echtgeld(
-            &mut html,
-            n.probenstand(),
-            Some(&reihe),
-            Some((&n, jetzt)),
-            None,
-        );
+        weg_zum_echtgeld(&mut html, n.probenstand(), Some((&n, jetzt)), None);
         assert!(html.contains(
             "<dt>Füllprobe</dt><dd>Nicht gefüllt. Storno belegt. Prüfe den Probenbeleg.</dd>"
         ));
@@ -1635,7 +1568,7 @@ mod tests {
                 ..Nachweis::default()
             };
             let mut html = String::new();
-            weg_zum_echtgeld(&mut html, n.probenstand(), None, Some((&n, jetzt)), None);
+            weg_zum_echtgeld(&mut html, n.probenstand(), Some((&n, jetzt)), None);
             let (kurz, details) = html.split_once("<details ").ok_or("Details fehlen")?;
             assert!(kurz.contains("<strong class=\"halt\">Halt · Füllprobe angehalten</strong>"));
             assert!(kurz.contains(meldung));
@@ -1648,22 +1581,18 @@ mod tests {
     }
 
     #[test]
-    fn praxistage_beruecksichtigen_auch_halt_ausserhalb_des_handels() -> Result<(), String> {
+    fn ein_wochenendhalt_bleibt_im_verlauf_und_ist_keine_abgleichluecke() -> Result<(), String> {
         let mut n = Nachweis::default();
         let freitag = tag("2026-12-11")?;
         let samstag = tag("2026-12-12")?;
         let montag = tag("2026-12-14")?;
-        n.beobachte(samstag, ABGLEICH_HALT);
         n.beobachte(freitag, ABGLEICH_OK);
-        assert_eq!(n.praxisreihe(freitag).anzahl, 1);
-        assert_eq!(n.praxisreihe(samstag).anzahl, 0);
-        assert_eq!(
-            n.praxisreihe(montag).abbruch,
-            Some((samstag, "Journalhalt"))
-        );
+        n.beobachte(samstag, ABGLEICH_HALT);
         n.beobachte(montag, ABGLEICH_OK);
-        assert_eq!(n.praxisreihe(montag).anzahl, 1);
-        assert_eq!(n.praxisreihe(montag).beginn, Some(montag));
+        assert_eq!(n.letzter_halt, Some((samstag, None)));
+        assert_eq!(n.letzte_abgleichluecke(tag("2026-12-15")?), None);
+        n.beobachte(tag("2026-12-15")?, ABGLEICH_HALT);
+        assert_eq!(n.letzte_abgleichluecke(tag("2026-12-16")?), None);
         Ok(())
     }
 

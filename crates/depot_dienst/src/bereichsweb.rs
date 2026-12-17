@@ -334,7 +334,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                 EINRICHTUNG => {
                     let konto = http::feld(&f, "konto").unwrap_or_default();
                     return match Bereich::<Echt>::einrichten(&daten, konto) {
-                        Ok(_) => http::umleitung("/aufgaben#echtgeld-ki-budget"),
+                        Ok(_) => http::umleitung("/aufgaben#echtweg"),
                         Err(grund) => fehler(409, &grund.to_string()),
                     };
                 }

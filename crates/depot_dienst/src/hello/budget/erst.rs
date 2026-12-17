@@ -84,7 +84,7 @@ pub(crate) fn handelsbereit(d: &Dienst, jetzt: Zeitpunkt) -> bool {
         .is_ok_and(|z| erstfreigabe::pruefe_gespeichert(&d.wurzel.join("daten"), z.stand(), jetzt))
 }
 
-fn hat_externen_schluessel(r: &Schluesselregister) -> bool {
+pub(super) fn hat_externen_schluessel(r: &Schluesselregister) -> bool {
     r.aktive()
         .any(|(art, _)| art == Registerverfahren::Sicherheitsschluessel)
 }
