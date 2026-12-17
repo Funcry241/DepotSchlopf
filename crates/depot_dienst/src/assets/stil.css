@@ -905,3 +905,98 @@ body:has(#not-halt.abgesetzt) main{padding-bottom:144px}
  .nav-seiten{display:grid;grid-template-columns:minmax(0,1fr)}
  .nav-seiten a{min-width:0}
 }
+
+/* Die Übersicht bleibt ohne vorausgewähltes Konto. */
+.uebersicht {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:14px;
+  margin-block:12px;
+}
+.uebersicht :is(h2,h3,p,dl,dd) {margin:0}
+.uebersicht :is(section,.depotblick),.uebersicht :is(#ki-ausblick,#zeitstrahl) {
+  margin:0;
+  padding:12px 18px;
+  border:1px solid var(--linie);
+  background:var(--flaeche);
+}
+.uebersicht .betriebszeile,.uebersicht #zeitstrahl {grid-column:1/-1}
+.uebersicht :is(.betriebszeile,.titelzeile) {
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:6px 16px;
+}
+.uebersicht .betriebszeile {justify-content:space-between;padding-inline:4px}
+.uebersicht .betriebszeile p {max-inline-size:none}
+.uebersicht .betriebszeile strong {margin-right:8px;color:var(--leise)}
+.uebersicht .datenquelle {font-size:.9rem}
+.uebersicht section.depotblick {border-top:3px solid var(--farbton);container-type:inline-size}
+.uebersicht section.echt {--farbton:var(--echt-linie);background:linear-gradient(100deg,#233138,#202426)}
+.uebersicht section.papier {--farbton:var(--papier-linie);background:linear-gradient(100deg,#34272b,var(--papier-grund))}
+.uebersicht :is(h2,h3) {font-size:1.07rem;line-height:1.35}
+.uebersicht .titelzeile h2 {margin-right:auto}
+.uebersicht .titelzeile>a,.uebersicht .monatswerte summary {font-size:.9rem}
+.uebersicht .depotblick h2 a {font-size:1.32rem;color:var(--farbton);text-decoration:none}
+.uebersicht .depotblick h2 a:hover {text-decoration:underline}
+.uebersicht .bereichsgrund {margin-block:5px 12px;max-inline-size:none}
+.uebersicht .bereichswarnung {border:0}
+.messwerte {
+  display:grid;
+  grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);
+  align-items:start;
+  gap:12px 20px;
+  padding-top:12px;
+  border-top:1px solid #ffffff24;
+}
+.messwerte .quelle {font-size:.86rem;color:var(--leise);margin-bottom:5px}
+.depotwerte {display:grid;grid-template-columns:1fr;gap:4px;font-variant-numeric:tabular-nums}
+.depotwerte div {display:flex;justify-content:space-between;align-items:baseline;gap:2px 8px;flex-wrap:wrap}
+.depotwerte dd {font-weight:600;margin:0}
+.depotwerte div:first-child dd {font-size:1.4rem;line-height:1.25;color:#fff4db}
+.messwerte .leise {margin-top:5px;font-size:.83rem}
+.messwerte .letzter-auftrag {margin-top:13px;font-size:.95rem}
+.messwerte .letzter-auftrag strong {display:block;color:var(--farbton);font-size:.86rem;margin-bottom:2px}
+.uebersicht .vumeter {margin:0;padding:8px}
+.uebersicht .vumeter summary {min-height:0;padding:0}
+.uebersicht .vumeter b {font-size:.88rem}
+.uebersicht .monatswerte {margin:0;color:#ffd082}
+.uebersicht .monatswerte summary {text-align:center}
+.uebersicht .zaehlwerk {padding:8px;grid-template-columns:1fr}
+.uebersicht .zaehlwerk label {display:grid;gap:2px}
+.uebersicht #offene-aufgaben h3 {margin-bottom:8px}
+.uebersicht .aufgabenschritt {padding:8px 0}
+.uebersicht .aufgabenschritt p {font-size:.92rem;margin-top:3px}
+.uebersicht #ki-ausblick dl>div {display:flex;flex-wrap:wrap;gap:4px 12px;padding:8px 0;border-top:1px solid var(--linie)}
+.uebersicht #ki-ausblick dl {margin-top:8px}
+.uebersicht #ki-ausblick dt {flex:0 1 7rem;font-weight:bold}
+.uebersicht #ki-ausblick dd {flex:1 1 14rem}
+.uebersicht #zeitstrahl>ol {display:flex;gap:6px 24px;flex-wrap:wrap;border:0;padding:0}
+.uebersicht #zeitstrahl>ol li {border-left:2px solid #80807a;padding-left:9px}
+.uebersicht #zeitstrahl>h3 {font-size:.95rem;color:var(--leise)}
+[data-ungeklaert] #hauptseite>* {display:none}
+[data-ungeklaert] #hauptseite::after {display:block;margin:16px 0;color:var(--offen);content:"OFFEN · Die Übersicht wartet auf aktuelle Daten."}
+@media(max-width:1100px){
+  .uebersicht {grid-template-columns:minmax(0,1fr)}
+}
+@container(max-width:475px){
+  .messwerte {grid-template-columns:minmax(0,1fr);gap:10px}
+  .messwerte .letzter-auftrag strong {display:inline}
+  .messwerte .vergleich {max-width:100%}
+}
+@media(max-width:500px){
+  .uebersicht {gap:10px}
+  .uebersicht :is(section,.depotblick),.uebersicht :is(#ki-ausblick,#zeitstrahl) {padding:10px 12px}
+  .uebersicht .titelzeile {gap:6px 12px}
+}
+@media(min-width:1101px){
+  .uebersicht .depotblick {display:grid;grid-template-rows:subgrid;grid-row:span 3;row-gap:0}
+}
+@media(max-width:740px){
+  body:has(#hauptseite) .kopfrahmen {gap:8px;align-items:center}
+  body:has(#hauptseite) .kopfrahmen .nav-kopf {order:-2;flex:3 1 min(100%,11rem);gap:3px}
+  body:has(#hauptseite) .gemeinsam-kopf {display:none}
+  body:has(#hauptseite) .nav-kopf .nav-status {font-size:.72rem}
+  body:has(#hauptseite) .nav-kopf .nav-logo {min-height:36px}
+  .uebersicht .vumeter:has(.bernstein) svg {display:none}
+}

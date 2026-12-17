@@ -784,10 +784,14 @@ fn grund(a: &Aufgabe) -> &'static str {
 }
 
 pub(super) fn uebersicht(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
-    kurzliste(&stand(d, u, jetzt))
+    kurzliste(&stand(d, u, jetzt), usize::MAX)
 }
 
-fn kurzliste(stand: &Aufgabenstand) -> String {
+pub(super) fn startseite(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
+    kurzliste(&stand(d, u, jetzt), 3)
+}
+
+fn kurzliste(stand: &Aufgabenstand, grenze: usize) -> String {
     let aufgaben = faellige(&stand.liste);
     let mut html = String::from(r#"<h3><a id="aufgaben-alle" href="/aufgaben">Deine Aufgaben</a>"#);
     if stand.vollstaendig || !aufgaben.is_empty() {
@@ -799,7 +803,7 @@ fn kurzliste(stand: &Aufgabenstand) -> String {
     } else if aufgaben.is_empty() {
         html.push_str(r#"<p class="erledigt">Alles erledigt</p>"#);
     }
-    for a in aufgaben {
+    for a in aufgaben.iter().take(grenze) {
         let titel = maskiere(&a.titel);
         let _ = write!(
             html,
@@ -810,6 +814,9 @@ fn kurzliste(stand: &Aufgabenstand) -> String {
             a.anker,
             a.bereich
         );
+    }
+    if aufgaben.len() > grenze {
+        html.push_str(r#"<a id="weitere-aufgaben" href="/aufgaben">Alle Aufgaben ansehen ›</a>"#);
     }
     html
 }
@@ -875,7 +882,7 @@ mod tests {
             let html = karten(&stand.liste, true, "");
             assert_eq!(anzahl(&stand.liste), usize::from(noetig));
             assert_eq!(lampe.contains(ziel), noetig);
-            assert_eq!(kurzliste(&stand).contains(ziel), noetig);
+            assert_eq!(kurzliste(&stand, usize::MAX).contains(ziel), noetig);
             assert_eq!(html.contains("id=\"aufgaben-jederzeit\""), !noetig);
             assert_eq!(html.contains("KI-Budget (optional)"), paket == null);
             assert_eq!(html.matches("id=\"echtgeld-ki-budget\"").count(), 1);
@@ -894,7 +901,7 @@ mod tests {
                 weg: String::new(),
             };
             let lampe = tafel(&stand.liste, true);
-            let kurz = kurzliste(&stand);
+            let kurz = kurzliste(&stand, usize::MAX);
             let ziel = "href=\"/aufgaben#echt-erstfreigabe\"";
             assert_eq!(anzahl(&stand.liste), n);
             assert!(lampe.contains(&format!("data-faellig=\"{n}\"")));
@@ -933,6 +940,33 @@ mod tests {
         assert_eq!(html.matches("data-meldung=").count(), 2);
         assert!(!tafel(&[a("gateway")], true).contains("tafel-weiter"));
         assert!(!tafel(&[], true).contains("otterlampe an"));
+    }
+
+    #[test]
+    fn startseite_begrenzt_nur_die_anzeige_und_verschweigt_keinen_lesefehler() {
+        let a = |id| Aufgabe::neu(id, "Prüfen", "Papier", "", String::new());
+        let mut stand = Aufgabenstand {
+            liste: vec![
+                a("zeitplan"),
+                a("gateway"),
+                a("papierkonto"),
+                a("echt-versand"),
+                a("app").als(StandDerAufgabe::Erledigt),
+                a("budget").als(StandDerAufgabe::Jederzeit),
+            ],
+            vollstaendig: true,
+            weg: String::new(),
+        };
+        let kurz = kurzliste(&stand, 3);
+        assert!(kurz.contains("Deine Aufgaben</a> (4)") && kurz.contains("Alle Aufgaben ansehen"));
+        assert_eq!(kurz.matches("class=\"aufgabenschritt\"").count(), 3);
+        assert!(kurz.contains("#echt-versand") && !kurz.contains("#zeitplan"));
+        assert!(kurzliste(&stand, usize::MAX).contains("#zeitplan"));
+        stand.liste.clear();
+        assert!(kurzliste(&stand, 3).contains("Alles erledigt"));
+        stand.vollstaendig = false;
+        let fehler = kurzliste(&stand, 3);
+        assert!(!fehler.contains("Alles erledigt") && fehler.contains(LESEFEHLER));
     }
 
     #[test]

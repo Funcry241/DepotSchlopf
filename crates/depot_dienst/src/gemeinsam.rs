@@ -8,14 +8,17 @@ use depot_lage::html::maskiere;
 use crate::http::{Anfrage, antwort};
 use crate::ibkr_abgleich::Anzeigenstand;
 use crate::werkbank::Dienst;
-use crate::{HTML, ibkr_abgleich, ibkr_papier, seiten, update_leiste};
+use crate::{
+    HTML, Umwelt, analyse::instrumente, anzeige, aufgaben, betriebskopf, echtstand, ibkr_abgleich,
+    ibkr_papier, seiten, update_leiste,
+};
 
-pub(super) fn get(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Option<Vec<u8>> {
+pub(super) fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt) -> Option<Vec<u8>> {
     match a.pfad.as_str() {
-        "/" => Some(live(d, &a.abfrage, jetzt)),
+        "/" => Some(startseite(d, u, &a.abfrage, jetzt)),
         "/depot" => Some(auswahl(d, "/depot", "Depot", &a.abfrage)),
         "/gespraeche" => Some(auswahl(d, "/gespraeche", "KI-Gespräche", &a.abfrage)),
-        "/teil/gemeinsam" => Some(antwort(200, HTML, status(d, jetzt).as_bytes())),
+        "/teil/gemeinsam" => Some(antwort(200, HTML, uebersicht(d, u, jetzt).as_bytes())),
         _ => None,
     }
 }
@@ -90,7 +93,7 @@ pub(super) fn bereichsstaende(d: &Dienst, jetzt: Zeitpunkt) -> (Bereichsstand, B
     } else if ibkr_papier::konto(d).is_some() {
         Bereichsstand::neu("Papierkonto zugeordnet", "/papier/", Offen)
     } else {
-        Bereichsstand::neu("Papierkonto nicht eingerichtet", "/papier/", Offen)
+        Bereichsstand::neu("IBKR-Papierkonto nicht eingerichtet", "/papier/", Offen)
     };
     let echt = if let Err(grund) = bereichshalt::pruefe(&daten, &daten.join("echt")) {
         Bereichsstand::neu(grund, "/echt/", Eingriff)
@@ -116,35 +119,105 @@ pub(super) fn bereichsstaende(d: &Dienst, jetzt: Zeitpunkt) -> (Bereichsstand, B
     (papier, echt)
 }
 
-fn status(d: &Dienst, jetzt: Zeitpunkt) -> String {
-    let (datenstand, datenwarnung) = {
-        let zustand = d.sperre();
-        if zustand.lage_veraltet {
-            ("Datenstand veraltet", " bereichswarnung")
-        } else if zustand.lage.is_some() {
-            ("Datenstand verfügbar", "")
-        } else {
-            ("Datenstand fehlt", "")
-        }
+fn uebersicht(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
+    let inhalt = anzeige::baustein(
+        d,
+        jetzt,
+        |s| &mut s.uebersicht,
+        true,
+        || inhalt(d, u, jetzt),
+    )
+    .unwrap_or_else(|| {
+        r#"<p class="offen">OFFEN · Die Depotstände werden gerade aktualisiert.</p>"#.to_owned()
+    });
+    format!("{}{}", seiten::marke(&d.start), inhalt)
+}
+
+fn spalte(
+    d: &Dienst,
+    jetzt: Zeitpunkt,
+    bericht: &Bereichsstand,
+    kurz: Option<&str>,
+    ist_echt: bool,
+) -> String {
+    let (profil, titel, quelle) = if ist_echt {
+        ("echt", "Echtgeld", "Handelsbudget ohne Reserve")
+    } else {
+        ("papier", "Papiergeld", "Internes Papierdepot")
     };
-    let (papier, echt) = bereichsstaende(d, jetzt);
+    let werte = kurz.unwrap_or(r#"<dl class="depotwerte"><div><dt>Depotwert</dt><dd>OFFEN</dd></div><div><dt>Bargeld</dt><dd>OFFEN</dd></div><div><dt>Gewinn/Verlust seit Start</dt><dd>OFFEN</dd></div></dl><p class="letzter-auftrag"><strong>Letzter Auftrag</strong> OFFEN</p>"#);
+    let vergleich = if kurz.is_some() {
+        instrumente::messung(d, jetzt, ist_echt)
+    } else {
+        instrumente::Messung::offen("Depotstand fehlt.")
+    }
+    .uebersicht(profil);
+    let grund = maskiere(&bericht.text);
+    let hilfe = if matches!(bericht.ziel, "/echt/" | "/papier/") {
+        String::new()
+    } else {
+        format!(
+            r#"<a id="{profil}-hinweis" href="{}">Ansehen ›</a>"#,
+            bericht.ziel
+        )
+    };
     format!(
-        "<ul class=\"bereichsliste\">\
-         <li class=\"bereichszeile{datenwarnung}\"><a href=\"/einrichtung#quellen\">Datenbasis</a> · {datenstand}</li>\
-         <li class=\"bereichszeile papierzeile{}\"><a href=\"{}\">Papiergeld</a> · {}</li>\
-         <li class=\"bereichszeile{}\"><a href=\"{}\">Echtgeld</a> · {}</li></ul>",
-        papier.warnung(),
-        papier.ziel,
-        maskiere(&papier.text),
-        echt.warnung(),
-        echt.ziel,
-        maskiere(&echt.text),
+        r#"<section id="blick-{profil}" class="depotblick {profil}">
+        <div class="titelzeile"><h2><a href="/{profil}/">{titel}</a></h2>
+        <a id="{profil}-depot" href="/{profil}/depot">Depot ›</a><a id="{profil}-details" href="/{profil}/" aria-label="{titel} im Detail">Details ›</a></div>
+        <p class="bereichsgrund{}">{grund} {hilfe}</p>
+        <div class="messwerte"><div><p class="quelle">{quelle}</p>{werte}</div>{vergleich}</div></section>"#,
+        bericht.warnung(),
     )
 }
 
-fn live(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt) -> Vec<u8> {
-    let zeilen = status(d, jetzt);
-    let inhalt = format!(r#"<div data-teil="/teil/gemeinsam">{zeilen}</div>"#);
+fn inhalt(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
+    let (papier, echt) = bereichsstaende(d, jetzt);
+    let stand = echtstand::lesen(d, jetzt);
+    let echt = spalte(d, jetzt, &echt, stand.kurz.as_deref(), true);
+    let papierwerte = crate::depotseite::papier_kurz(d, jetzt);
+    let papier = spalte(d, jetzt, &papier, papierwerte.as_deref(), false);
+    let aufgaben = aufgaben::startseite(d, u, jetzt);
+    let daten = d.wurzel.join("daten");
+    let tag = jetzt.frankfurt_tag();
+    let anmeldung = crate::ib_gateway_start::anmeldung(d, jetzt);
+    let abgleich = ibkr_abgleich::anzeigestand(d);
+    let kurssperre = seiten::kurssperre_status(&daten, tag);
+    crate::mit_live_angaben(d, jetzt, |z, live| {
+        let (datenstand, warnung) = if z.lage_veraltet {
+            ("Datenstand veraltet", " bereichswarnung")
+        } else if z.lage.is_some() {
+            ("Datenstand verfügbar", "")
+        } else {
+            ("Datenstand fehlt", " offen")
+        };
+        let kopf = betriebskopf::Kopf::aus(
+            anmeldung,
+            abgleich,
+            None,
+            live.abgleich,
+            jetzt.in_frankfurt().map(|(_, h, m, ..)| (h, m)),
+            false,
+        );
+        let arbeit =
+            betriebskopf::taetigkeit(z, tag, kurssperre.is_some(), live.update_sperre, &kopf);
+        let zeitstrahl = seiten::zeitstrahl(z, jetzt, live);
+        let ki = live.ausblick.map_or_else(String::new, |k| {
+            k.kurz(z, jetzt, live.update_sperre.is_some())
+        });
+        format!(
+            r#"<div class="uebersicht">
+        <div class="betriebszeile"><p><strong>Aktuell</strong> {}</p><p class="datenquelle{warnung}"><a href="/einrichtung#quellen">Datenbasis</a> · {datenstand}</p></div>
+        {echt}{papier}{zeitstrahl}
+        <section id="offene-aufgaben">{aufgaben}</section>{ki}</div>"#,
+            maskiere(&arbeit)
+        )
+    })
+}
+
+fn startseite(d: &Dienst, u: &dyn Umwelt, abfrage: &str, jetzt: Zeitpunkt) -> Vec<u8> {
+    let zeilen = uebersicht(d, u, jetzt);
+    let inhalt = format!(r#"<div id="hauptseite" data-teil="/teil/gemeinsam">{zeilen}</div>"#);
     let html = seiten::gemeinsamer_rahmen(
         "/",
         seiten::meldung(abfrage),

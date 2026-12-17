@@ -338,7 +338,11 @@ fn update_sperre(d: &Dienst, z: &werkbank::Zustand) -> Option<seiten::UpdateSper
     }
 }
 
-fn live_inhalt(d: &Dienst, jetzt: Zeitpunkt) -> String {
+fn mit_live_angaben<T>(
+    d: &Dienst,
+    jetzt: Zeitpunkt,
+    anzeigen: impl FnOnce(&werkbank::Zustand, &seiten::LiveAngaben<'_>) -> T,
+) -> T {
     let tag = heute(jetzt);
     let ki = zeitstrahl_ki::Aufrufe::lesen(&d.gespraechscache, &d.wurzel.join("daten"), tag);
     let ausblick = ki_ausblick::Ausblick::lesen(d, tag, ki.gemini_aktiv);
@@ -346,11 +350,8 @@ fn live_inhalt(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let protokolle = protokoll::vorhandene(&d.wurzel);
     let z = d.sperre();
     let sperre = update_sperre(d, &z);
-    let mut html = seiten::live_mit_ki(
-        &d.token,
-        &d.start,
+    anzeigen(
         &z,
-        jetzt,
         &seiten::LiveAngaben {
             ki: &ki,
             update_sperre: sperre.as_ref(),
@@ -358,13 +359,19 @@ fn live_inhalt(d: &Dienst, jetzt: Zeitpunkt) -> String {
             abgleich,
             protokolle: &protokolle,
         },
-    );
-    if sicherung::ziel(&d.wurzel).is_empty() {
-        html.push_str("<p class=\"leise\">Sicherung: aus</p>");
-    } else {
-        html.push_str(&sicherungsstand(d, &z, jetzt));
-    }
-    drop(z);
+    )
+}
+
+fn live_inhalt(d: &Dienst, jetzt: Zeitpunkt) -> String {
+    let mut html = mit_live_angaben(d, jetzt, |z, live| {
+        let mut html = seiten::live_mit_ki(&d.token, &d.start, z, jetzt, live);
+        if sicherung::ziel(&d.wurzel).is_empty() {
+            html.push_str("<p class=\"leise\">Sicherung: aus</p>");
+        } else {
+            html.push_str(&sicherungsstand(d, z, jetzt));
+        }
+        html
+    });
     html.push_str(&neuroschlopf::live(d));
     html.push_str(&bereichsweb::papierhalt(d, jetzt));
     html
@@ -858,7 +865,7 @@ fn verbindungsstatus(d: &Dienst, tag: Option<depot_kern::Datum>) -> Vec<u8> {
 fn protokoll_lesen(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt, rohtext: bool) -> Vec<u8> {
     let formular = formular(a.abfrage.as_bytes()).unwrap_or_default();
     let Some(kennung) = feld(&formular, "lauf").filter(|k| protokoll::gueltige_kennung(k)) else {
-        return seiten::fehler(400, "Wähle ein Protokoll unter Live aus.");
+        return seiten::fehler(400, "Wähle ein Protokoll unter Papiergeld aus.");
     };
     match protokoll::lesen(&d.wurzel, kennung) {
         Ok(text) => {
@@ -884,7 +891,7 @@ fn protokoll_lesen(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt, rohtext: bool) -> 
         }
         Err(_) => seiten::fehler(
             404,
-            "Dieses Protokoll ist nicht verfügbar. Ältere Läufe oder Läufe vor Einführung der Protokolldateien haben keine vollständige Datei. Unter Live steht der noch bekannte Verlauf.",
+            "Dieses Protokoll ist nicht verfügbar. Ältere Läufe oder Läufe vor Einführung der Protokolldateien haben keine vollständige Datei. Unter Papiergeld steht der noch bekannte Verlauf.",
         ),
     }
 }
@@ -954,7 +961,7 @@ fn geprueftes_formular(
     if !feld(&f, "t").is_some_and(|token| gleich(token, &d.token)) {
         return Err((
             403,
-            "Diese Seite ist veraltet. Öffne Live oder die Einrichtung erneut und wiederhole die Aktion.",
+            "Diese Seite ist veraltet. Öffne die Übersicht oder die Einrichtung erneut und wiederhole die Aktion.",
         ));
     }
     Ok(f)
@@ -1428,7 +1435,7 @@ fn behandle_anfrage(
     }
     let pfad = http::papierpfad(&a.pfad);
     match a.methode.as_str() {
-        "GET" => gemeinsam::get(d, a, jetzt)
+        "GET" => gemeinsam::get(d, u, a, jetzt)
             .or_else(|| front::get(d, u, a, jetzt, pfad))
             .or_else(|| aufgaben::get(d, u, jetzt, pfad, &a.abfrage))
             .unwrap_or_else(|| get(d, u, a, jetzt, pfad)),

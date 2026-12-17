@@ -169,8 +169,15 @@ fn gemeinsame_live_zeilen_warnen_bei_veralteten_daten_und_echthalt() -> Result<(
     assert!(live.contains(
         "bereichswarnung\"><a href=\"/einrichtung#quellen\">Datenbasis</a> · Datenstand veraltet"
     ));
-    assert!(live.contains("bereichswarnung\"><a href=\"/echt/\">Echtgeld</a> · Der Handel in diesem Bereich ist angehalten."));
-    assert!(live.contains("class=\"bereichszeile papierzeile\""));
+    let (echt, papier) = some(live.split_once("id=\"blick-papier\""), "Papierbereich")?;
+    assert!(
+        echt.contains("id=\"blick-echt\"")
+            && echt.contains(
+                "bereichsgrund bereichswarnung\">Der Handel in diesem Bereich ist angehalten."
+            )
+    );
+    assert!(!papier.contains("Der Handel in diesem Bereich ist angehalten."));
+    assert!(papier.contains("class=\"depotblick papier\""));
     let gemeinsame_sperre = "Not-Halt für Papier und Echtgeld ist gesetzt.";
     let einstiege = [
         ("/", "Gemeinsam", false, false),
@@ -1238,7 +1245,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "0307a6aef925a55b5cbb5e6d9502f8cd468ab8e9c9fa636a575323af3d05e8f1"
+        "ed01b204dd9e32ff6da1256113cc0a512d61aadb7bf684361afee3386eaabe7d"
     );
     Ok(())
 }
@@ -1658,4 +1665,131 @@ fn echt_leseautomatik_nur_nach_einschalten_einmal_je_fenster() -> Result<(), Str
     assert_eq!(b.leseautomatik(), Ok(false));
     assert!(dienst(wurzel.clone(), true).schritt(zeit).is_none());
     fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}
+
+#[test]
+fn uebersicht_bleibt_auch_ohne_handel_lesbar_und_ohne_vorauswahl() -> Result<(), String> {
+    let d = dienst(ordner()?, true);
+    let zeit = donnerstag(12, 0)?;
+    let vorher = dateien(&d.wurzel)?;
+    let start = get(&d, "/", zeit);
+    let teil = get(&d, "/teil/gemeinsam", zeit);
+    let (_, fragment) = some(teil.split_once("\r\n\r\n"), "Inhalt")?;
+    assert!(start.contains(fragment));
+    assert!(fragment.contains(&seiten::marke(&d.start)));
+    assert!(start.contains(r#"href="/" aria-current="page">Übersicht</a>"#));
+    assert!(start.contains(r#"data-teil="/teil/gemeinsam""#));
+    for id in [
+        "blick-echt",
+        "blick-papier",
+        "zeitstrahl",
+        "offene-aufgaben",
+        "aufgaben-alle",
+        "ki-ausblick",
+        "papier-gespraeche",
+        "echt-details",
+        "papier-details",
+    ] {
+        assert_eq!(
+            fragment.matches(&format!(r#"id="{id}""#)).count(),
+            1,
+            "{id}"
+        );
+    }
+    assert!(fragment.find("blick-echt") < fragment.find("blick-papier"));
+    assert!(fragment.contains(r#"href="/papier/gespraeche""#));
+    assert!(!fragment.contains("<form") && !fragment.contains("data-wert="));
+    assert_eq!(fragment.matches("Depotwert</dt><dd>OFFEN").count(), 2);
+    assert_eq!(fragment.matches("Bargeld</dt><dd>OFFEN").count(), 2);
+    assert_eq!(
+        fragment
+            .matches("Gewinn/Verlust seit Start</dt><dd>OFFEN")
+            .count(),
+        2
+    );
+    assert!(!fragment.contains("0,00 €") && !fragment.contains("Noch kein Auftrag"));
+    assert!(fragment.matches("class=\"aufgabenschritt\"").count() <= 3);
+    assert_eq!(start.matches(r#"action="/not-halt""#).count(), 1);
+    assert_eq!(vorher, dateien(&d.wurzel)?);
+    assert!(wartend(&d).is_empty());
+    Ok(())
+}
+
+#[test]
+fn uebersicht_zeigt_die_betraege_des_internen_papierdepots() -> Result<(), String> {
+    let d = depot_mit_positionen()?;
+    let t = donnerstag(18, 0)?;
+    let teil = get(&d, "/teil/gemeinsam", t);
+    let (echt, papier) = some(teil.split_once("id=\"blick-papier\""), "Papier")?;
+    let details = get(&d, "/papier/depot", t);
+    for feld in ["gesamt", "bargeld", "start"] {
+        let (_, wert) = some(
+            details.split_once(&format!(r#"data-schluessel="depot-{feld}" "#)),
+            feld,
+        )?;
+        let (zahl, _) = some(wert.split_once("</span>"), "Betrag")?;
+        assert!(
+            papier.contains(&format!(r#"data-schluessel="papier-{feld}" {zahl}</span>"#)),
+            "{feld}"
+        );
+        assert!(!echt.contains(zahl));
+    }
+    assert!(papier.contains("Noch kein Auftrag"));
+    let order = depot_mit_order()?;
+    let html = get(&order, "/", t);
+    assert!(html.contains("Kauf · 10 ×") && html.contains("liegt beim Papiermakler"));
+    assert!(html.contains("Vergleich mit EUNL"));
+    Ok(())
+}
+
+#[test]
+fn uebersicht_zeigt_nur_das_dem_echtkonto_zugeordnete_journal() -> Result<(), String> {
+    use depot_journal::{
+        Journal,
+        bereich::{Bereich, Echt},
+    };
+    use depot_kern::{Topf, TopfId, messlatte::ibkr::LANGFRIST};
+    let d = depot_mit_positionen()?;
+    let t = donnerstag(18, 0)?;
+    let tag = some(t.frankfurt_tag(), "Tag")?;
+    let b = Bereich::<Echt>::einrichten(&d.wurzel.join("daten"), "U12345")
+        .map_err(|e| format!("{e:?}"))?;
+    let pfad = b.daten().join("journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let topf = Topf::neu(TopfId::A, LANGFRIST.startkapital).map_err(|e| format!("{e:?}"))?;
+    {
+        let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        j.setze_topf(&topf).map_err(|e| format!("{e:?}"))?;
+    }
+    let echt = |html: String| {
+        html.split_once("id=\"blick-papier\"")
+            .map(|(teil, _)| teil.to_owned())
+            .ok_or("Spalte".to_owned())
+    };
+    let offen = echt(get(&d, "/teil/gemeinsam", t))?;
+    assert!(offen.contains("Bargeld</dt><dd>OFFEN"));
+    assert!(!offen.contains("data-schluessel=\"echt-"));
+    {
+        let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        let hash = depot_kern::abdruck::sha256_hex(b.konto().as_bytes());
+        j.beobachte(tag, &format!("echt-start-v1;{hash};22222"))
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    let vorher = dateien(&d.wurzel)?;
+    let detail = get(&d, "/echt/depot", t);
+    let ansicht = echt(get(&d, "/teil/gemeinsam", t))?;
+    for text in [
+        format!(
+            r#"data-schluessel="echt-bargeld" data-wert="{}""#,
+            LANGFRIST.startkapital.0
+        ),
+        "Noch kein Auftrag".into(),
+        "Gewinn/Verlust seit Start</dt><dd>OFFEN".into(),
+    ] {
+        assert!(ansicht.contains(&text) && detail.contains(&text), "{text}");
+    }
+    assert!(!ansicht.contains("U12345") && !ansicht.contains("22222"));
+    assert_eq!(vorher, dateien(&d.wurzel)?);
+    assert!(wartend(&d).is_empty());
+    Ok(())
 }

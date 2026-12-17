@@ -149,13 +149,47 @@ fn stichtag(tag: Datum, jetzt: Zeitpunkt) -> Option<Datum> {
     }
 }
 
-fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> String {
+#[derive(Clone)]
+pub(crate) struct Messung {
+    wert: Result<(Cent, i64), &'static str>,
+    details: String,
+    zaehlwerk: String,
+}
+
+impl Messung {
+    pub(crate) fn offen(grund: &'static str) -> Self {
+        Self {
+            wert: Err(grund),
+            details: String::new(),
+            zaehlwerk: String::new(),
+        }
+    }
+
+    fn vergleich(&self, praefix: &str) -> String {
+        format!("{}{}</details>", zeiger(self.wert, praefix), self.details)
+    }
+
+    pub(crate) fn uebersicht(&self, bereich: &str) -> String {
+        let vergleich = self.vergleich(&format!("{bereich}-"));
+        let monat = if self.zaehlwerk.is_empty() {
+            String::new()
+        } else {
+            format!(
+                r#"<details class="monatswerte" id="{bereich}-monat"><summary id="{bereich}-kosten">Kosten und Monatswerte</summary>{}</details>"#,
+                self.zaehlwerk
+            )
+        };
+        format!(r#"<div class="vergleich">{vergleich}{monat}</div>"#)
+    }
+}
+
+fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
     let Some(heute) = jetzt.frankfurt_tag() else {
-        return "Uhrzeit ungeklärt".into();
+        return Messung::offen("Uhrzeit ungeklärt");
     };
     let daten = d.wurzel.join("daten");
     if echt && matches!(Bereich::<Echt>::laden(&daten), Ok(None)) {
-        return "<small>Echtgeld · AUS · Noch kein Echtkonto zugeordnet</small>".into();
+        return Messung::offen("Noch kein Echtkonto zugeordnet");
     }
     let mut kosten = if echt {
         journal(d, false, |s, _| monat(d, s, heute, true))
@@ -226,7 +260,8 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> String {
         Some("Monatsdaten fehlen."),
     ));
     let (gesamt, monatsgrund) = wert;
-    let mut html = zeiger(gesamt.as_ref().map(|v| (v.geld, v.bp)).map_err(|g| *g));
+    let wert = gesamt.as_ref().map(|v| (v.geld, v.bp)).map_err(|g| *g);
+    let mut html = String::new();
     if let Ok(v) = &gesamt {
         let _ = write!(html, "<p>{}</p>", v.rechnung);
     } else if !echt
@@ -239,9 +274,13 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> String {
             depot_lage::datum_text(tag)
         );
     }
-    html.push_str("</details>");
-    zaehler(&mut html, &kosten, heute, monatsgrund);
-    html
+    let mut zaehlwerk = String::new();
+    zaehler(&mut zaehlwerk, &kosten, heute, monatsgrund);
+    Messung {
+        wert,
+        details: html,
+        zaehlwerk,
+    }
 }
 
 fn grund(text: &str) -> String {
@@ -250,7 +289,7 @@ fn grund(text: &str) -> String {
         .replace("EUNL", "MSCI-World")
 }
 
-fn zeiger(wert: Result<(Cent, i64), &str>) -> String {
+fn zeiger(wert: Result<(Cent, i64), &str>, praefix: &str) -> String {
     let (winkel, anzeige) = wert.map_or_else(
         |fehlt| {
             (
@@ -280,8 +319,8 @@ fn zeiger(wert: Result<(Cent, i64), &str>) -> String {
             )
         },
     );
-    let mut s = String::from(
-        r##"<details class="vumeter" id="weltvergleich"><summary id="weltvergleich-schalter"><svg viewBox="0 0 250 104" role="img" aria-label="MSCI World · Mehrwert seit Start in Prozentpunkten"><g fill="#292720" text-anchor="middle" font-size="10"><text x="30" y="61">−10</text><text x="74" y="26">−5</text><text x="125" y="13">0</text><text x="176" y="26">+5</text><text x="220" y="61">+10</text><text x="125" y="53" font-size="13" font-weight="bold" letter-spacing="1">MSCI WORLD</text><text x="125" y="68">MEHRWERT SEIT START</text><text x="125" y="82" font-size="9">IN PROZENTPUNKTEN</text></g><path d="M56 54 A90 90 0 0 1 194 54" fill="none" stroke="#26231d"/>"##,
+    let mut s = format!(
+        r##"<details class="vumeter" id="{praefix}weltvergleich"><summary id="{praefix}weltvergleich-schalter"><svg viewBox="0 0 250 104" role="img" aria-label="MSCI World · Mehrwert seit Start in Prozentpunkten"><g fill="#292720" text-anchor="middle" font-size="10"><text x="30" y="61">−10</text><text x="74" y="26">−5</text><text x="125" y="13">0</text><text x="176" y="26">+5</text><text x="220" y="61">+10</text><text x="125" y="53" font-size="13" font-weight="bold" letter-spacing="1">MSCI WORLD</text><text x="125" y="68">MEHRWERT SEIT START</text><text x="125" y="82" font-size="9">IN PROZENTPUNKTEN</text></g><path d="M56 54 A90 90 0 0 1 194 54" fill="none" stroke="#26231d"/>"##,
     );
     for grad in (-50_i32..=50).step_by(5) {
         let ende = if grad.rem_euclid(25) == 0 { 12 } else { 17 };
@@ -292,7 +331,7 @@ fn zeiger(wert: Result<(Cent, i64), &str>) -> String {
     }
     let _ = write!(
         s,
-        r##"<path d="M36 69l7 3" stroke="#76674e" stroke-width="3"/><path class="nadel" d="M123.6 39L125 17L126.4 39Z" fill="#b62c1e" style="transform:rotate({winkel}deg)"/><path d="M0 94H250V104H0Z" fill="#191816"/></svg><b>{anzeige}</b><small>Vergleichsrechnung</small></summary><p>iShares Core MSCI World UCITS ETF · EUNL · IE00B4L5Y983</p><p>Gleicher Startbetrag, ganze ETF-Anteile und Restgeld. Die Ordergebühren stecken bereits im Depotwert. Die Differenz nach KI-Kosten geteilt durch den Startbetrag ergibt den Abstand der Renditen. Minus bedeutet Rückstand.</p>"##
+        r##"<path d="M36 69l7 3" stroke="#76674e" stroke-width="3"/><path class="nadel" d="M123.6 39L125 17L126.4 39Z" fill="#b62c1e" style="transform:rotate({winkel}deg)"/><path d="M0 94H250V104H0Z" fill="#191816"/></svg><b>{anzeige}</b><small>Vergleich mit EUNL</small></summary><p>iShares Core MSCI World UCITS ETF · EUNL · IE00B4L5Y983</p><p>Gleicher Startbetrag, ganze ETF-Anteile und Restgeld. Die Ordergebühren stecken bereits im Depotwert. Die Differenz nach KI-Kosten geteilt durch den Startbetrag ergibt den Abstand der Renditen. Minus bedeutet Rückstand.</p>"##
     );
     s
 }
@@ -357,7 +396,17 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
         "profil=papier" => false,
         _ => return "Bereich ungeklärt".into(),
     };
-    let inhalt = crate::anzeige::baustein(
+    let m = messung(d, jetzt, echt);
+    format!(
+        "{}{}{}",
+        crate::seiten::marke(&d.start),
+        m.vergleich(""),
+        m.zaehlwerk
+    )
+}
+
+pub(crate) fn messung(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
+    crate::anzeige::baustein(
         d,
         jetzt,
         if echt {
@@ -367,14 +416,8 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
         },
         true,
         || werte(d, jetzt, echt),
-    );
-    format!(
-        "{}{}",
-        crate::seiten::marke(&d.start),
-        inhalt
-            .as_deref()
-            .unwrap_or("Vergleichsdaten werden geprüft.")
     )
+    .unwrap_or_else(|| Messung::offen("Vergleichsdaten werden geprüft."))
 }
 
 #[cfg(test)]
@@ -424,15 +467,15 @@ mod tests {
     fn kein_quotient_ohne_beschluss_und_offene_werte_bleiben_ausserhalb_der_skala() {
         assert_eq!(je_beschluss(Some(Cent(20)), Some(0)), None);
         assert_eq!(je_beschluss(Some(Cent(15)), Some(2)), Some(Cent(8)));
-        let ruhe = zeiger(Err("Schlusskurs fehlt."));
+        let ruhe = zeiger(Err("Schlusskurs fehlt."), "");
         assert!(ruhe.contains("Schlusskurs fehlt.") && ruhe.contains("rotate(-64deg)"));
         assert!(ruhe.contains("OFFEN") && ruhe.contains("bernstein"));
         assert!(ruhe.contains("MSCI WORLD") && ruhe.contains("EUNL"));
-        assert!(zeiger(Ok((Cent(1), -253))).contains("rotate(-12.65deg)"));
-        assert!(zeiger(Ok((Cent(1), -253))).contains("-2,53 Pp."));
-        assert!(!zeiger(Ok((Cent::NULL, 0))).contains("OFFEN"));
+        assert!(zeiger(Ok((Cent(1), -253)), "").contains("rotate(-12.65deg)"));
+        assert!(zeiger(Ok((Cent(1), -253)), "").contains("-2,53 Pp."));
+        assert!(!zeiger(Ok((Cent::NULL, 0)), "").contains("OFFEN"));
         for bp in [-1500, 1500] {
-            assert!(zeiger(Ok((Cent(1), bp))).contains("Überlauf"));
+            assert!(zeiger(Ok((Cent(1), bp)), "").contains("Überlauf"));
         }
     }
 }

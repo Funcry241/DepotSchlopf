@@ -67,6 +67,7 @@ pub(crate) struct Stand {
     pub status: Anzeige,
     pub weg: String,
     depot: String,
+    pub kurz: Option<String>,
 }
 
 impl Stand {
@@ -104,6 +105,7 @@ impl Stand {
             } else {
                 r##"<div class="echtweg" id="echtweg"><h3>Weg zum Echtgeld</h3><p>Noch kein Echtkonto zugeordnet. <a href="#echtkonto">Echtkonto zuordnen</a></p></div>"##.into()
             },
+            kurz: None,
             depot: format!(r#"<p>{grund} <a href="/aufgaben">Aufgaben ansehen</a></p>"#),
         }
     }
@@ -258,10 +260,12 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stand {
     } else {
         "Handel noch nicht freigegeben."
     };
+    let kurz = bericht.kurz.filter(|_| !status.fehler);
+    let zahlen = kurz.as_deref().unwrap_or_default();
     let depot = format!(
         r#"<div class="echtstatus"><p><strong>{}</strong> {titel}</p>
         <a href="/aufgaben#echtweg">Weg zum Echtgeld</a> · <a href="/aufgaben/erstfreigabe">Nachweise und Freigabe</a>
-        {}{verlauf}</div>"#,
+        {zahlen}{}{verlauf}</div>"#,
         if status.ungeklaert() {
             "Bis zur Klärung ist nur ein lesender Abgleich möglich.".to_owned()
         } else {
@@ -269,7 +273,12 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stand {
         },
         bericht.html
     );
-    Stand { status, weg, depot }
+    Stand {
+        status,
+        weg,
+        depot,
+        kurz,
+    }
 }
 
 impl Belege {
@@ -328,7 +337,7 @@ impl Belege {
         } else if self.plan == Zeitplan::Fehler {
             (
                 "HALT",
-                "Zeitplan angehalten. Prüfe den letzten Fehler auf Live.",
+                "Zeitplan angehalten. Prüfe den letzten Fehler unter Papiergeld.",
             )
         } else if self.journal == Journalstand::Fehlt {
             ("WARTET", "Der erste erfolgreiche Echtabgleich fehlt.")

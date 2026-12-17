@@ -569,6 +569,7 @@
     var liste = url === "/teil/aufgabenliste";
     var aufgaben = url === "/teil/aufgaben";
     var echtstand = url === "/teil/echtstand";
+    var uebersicht = url === "/teil/gemeinsam";
     var zuletzt = mitTakt ? ziel.innerHTML : null;
     var geldstand = null;
     var letzteVersion = null;
@@ -593,7 +594,7 @@
           ziel.hidden = false;
         }
         var neu = kennung(t);
-        if (mitTakt && (aufgaben || echtstand) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
+        if (mitTakt && (aufgaben || echtstand || uebersicht) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
         // Der zentrale Verbindungstest wartet auf die Bestätigung und lädt genau einmal neu.
         if (start && neu && neu !== start) { return false; }
         var geldKennung = generation + "/" + geldVerbindung;
@@ -606,7 +607,7 @@
           var geldbewegung = papierpruefungen && ziel.querySelector("form#geldbewegung");
           if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return true; }
           var front = url === "/teil/front";
-          var fokusImTeil = (front || liste || url.startsWith("/teil/instrumente") || papierpruefungen || statuspanel || fach) && fokus && ziel.contains(fokus);
+          var fokusImTeil = (front || liste || uebersicht || url.startsWith("/teil/instrumente") || papierpruefungen || statuspanel || fach) && fokus && ziel.contains(fokus);
           var fokusId = fokusImTeil ? fokus.id : "";
           var klappengruppe = statuspanel && fokusImTeil && fokus.closest(".statusklappe")
             ? fokus.closest(".statuspanel-gruppe") : null;
@@ -652,7 +653,7 @@
           });
           if ((fokusId || haltlampe) && document.activeElement === document.body) {
             var ersatz = fokusId ? document.getElementById(fokusId) : null;
-            if (liste && !ersatz) { ersatz = document.getElementById("aufgaben-alle"); }
+            if ((liste || uebersicht) && !ersatz) { ersatz = document.getElementById("aufgaben-alle"); }
             if (front && (!ersatz || ersatz.hidden)) { ersatz = ziel.querySelector(".otterlampe a:not([hidden])"); }
             if (haltlampe && (!ersatz || !ersatz.getClientRects().length)) {
               var neueLampe = document.getElementById(haltlampe.id);
@@ -669,7 +670,7 @@
         fehler = true;
         geldstand = null;
         if (liste && g === generation) { ziel.hidden = true; letzteVersion = null; }
-        return !aufgaben && !echtstand && !statuspanel && !url.startsWith("/teil/front") && !url.startsWith("/teil/instrumente");
+        return !aufgaben && !echtstand && !uebersicht && !statuspanel && !url.startsWith("/teil/front") && !url.startsWith("/teil/instrumente");
       }
       finally { if (!mitTakt && g === generation) { planeAbruf(hole, fehler || aufgaben ? 5000 : 2000); } }
     };

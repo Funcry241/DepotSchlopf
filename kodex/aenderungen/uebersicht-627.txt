@@ -1,0 +1,18 @@
+klasse: Funktion
+zweck: Auf der Übersicht beide Depotstände, Handelsaktivität, Zeitstrahl und fällige Aufgaben aus denselben Anzeigen wie die Detailseiten zusammenführen
+pfade:
+crates/depot_dienst/src/analyse/instrumente.rs
+crates/depot_dienst/src/anzeige.rs
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/aufgaben.rs
+crates/depot_dienst/src/depotseite.rs
+crates/depot_dienst/src/echtstand.rs
+crates/depot_dienst/src/echtstand/auftrag.rs
+crates/depot_dienst/src/gemeinsam.rs
+crates/depot_dienst/src/ki_ausblick.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_dienst/tests/dienst/http_schnittstelle.rs
+crates/depot_dienst/tests/dienst/live.rs
