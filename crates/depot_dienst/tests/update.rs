@@ -1518,6 +1518,12 @@ const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
 function browser({takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
+  const haltKlassen=new Set(), hinweis={}, beobachter=[];
+  const pilz={classList:{toggle(name,an){if(an)haltKlassen.add(name);else haltKlassen.delete(name);}}};
+  class IntersectionObserver {
+    constructor(melden){this.melden=melden;}
+    observe(ziel){beobachter.push({ziel,melden:this.melden});}
+  }
   const attributes=new Set();
   const banner={hidden:true,textContent:'',setAttribute:n=>attributes.add(n),removeAttribute:n=>attributes.delete(n),hasAttribute:n=>attributes.has(n)}, reconnect={hidden:true}, reconnectLink={href:'/einrichtung'};
   const element=()=>({attribute:{},wechsel:[],textContent:'',getAttribute(n){return this.attribute[n]??null;},setAttribute(n,v){this.attribute[n]=v;this.wechsel.push([n,v]);}});
@@ -1545,11 +1551,13 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
   }));
   const plane=(f,delay)=>{const id=++nr;timers.set(id,{f,at:now+delay});return id;};
   const document={activeElement:null,body:{hasAttribute:()=>takt,toggleAttribute(k,v){this[k]=v;}},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
+    if(id==='update-hinweis')return hinweis;
     if(id.startsWith('ki-budget-'))return budget?.ids[id]??null;
     const fokuselement=elements.map(e=>e.fokuspunkte.get(id)).find(Boolean);
     if(id.startsWith('schritt-'))return fokuselement??null;
     return budget?.ids[id]??fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
   },querySelector:s=>{
+    if(s==='#not-halt')return pilz;
     if(s==="[data-pilz] output")return haltausgabe;
     if(s===".otterlampe")return tafel;
     if(s==="details#mehr")return {open:true};
@@ -1566,7 +1574,7 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
     }
     return known?{getAttribute:()=>known}:null;
   },querySelectorAll:s=>s==='[data-teil]'?elements:s==='form[data-aenderungen]'?forms:[]};
-  vm.runInNewContext(script,{document,navigator:{credentials:budget?.credentials},URL,URLSearchParams,AbortController,Set,Date:{now:()=>now},
+  vm.runInNewContext(script,{document,IntersectionObserver,navigator:{credentials:budget?.credentials},URL,URLSearchParams,AbortController,Set,Date:{now:()=>now},
     FormData:function(form){return Object.entries(form.elements).map(([name,field])=>[name,field.value]);},
     window:{confirm,matchMedia:()=>({matches:bewegungReduziert}),addEventListener:(n,f)=>events[n]=f,
       isSecureContext:!!budget,PublicKeyCredential:budget?{}:null,
@@ -1575,7 +1583,7 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
     setTimeout:plane,clearTimeout:id=>timers.delete(id),
     fetch:(url,options)=>{requests.push({url,options});return response(url,options)}
   });
-  return {banner,herz,figuren,dachs,maus,otter,reconnect,reconnectLink,elements,requests,navigations,events,document,docEvents,get timers(){return timers},
+  return {beobachter,hinweis,haltKlassen,banner,herz,figuren,dachs,maus,otter,reconnect,reconnectLink,elements,requests,navigations,events,document,docEvents,get timers(){return timers},
     async advance(ms){const end=now+ms;for(let i=0;i<200;i++){const due=[...timers.entries()].filter(([,t])=>t.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!due)break;timers.delete(due[0]);now=due[1].at;due[1].f();await new Promise(r=>setImmediate(r));}now=end;}
   };
 }
@@ -1589,6 +1597,22 @@ function formular(input={type:'time',value:'17:45',defaultValue:'17:45'}) {
     classList:{toggle:(c,an)=>an?classes.add(c):classes.delete(c)}};
 }
 function ereignis(target,submitter){return {target,submitter,preventDefault(){this.verhindert=true;}};}
+test('NOT-HALT bleibt beim Sprung zum Journal erreichbar und kehrt beim Hochscrollen zurück',()=>{
+  const b=browser({takt:true,href:'http://127.0.0.1:47410/aufgaben#journal'});
+  assert.equal(b.beobachter.length,1);
+  const {ziel,melden}=b.beobachter[0];
+  // Auf der kurzen Seite ragt der Hinweistext unter dem bereits verdeckten Taster noch ins Fenster.
+  function stand(vorTafel,unterTaster){
+    const bottom=ziel===b.hinweis?vorTafel:unterTaster;
+    return {isIntersecting:bottom>=0,boundingClientRect:{bottom}};
+  }
+  const oben=stand(16,192.5), journal=stand(-173,3.5);
+  melden([oben,journal]);
+  assert.ok(b.haltKlassen.has('abgesetzt'));
+  melden([journal,oben]);
+  assert.ok(!b.haltKlassen.has('abgesetzt'));
+  assert.equal(b.requests.length,0);
+});
 test('Aufgaben übernehmen keinen Serverstand über eine bearbeitete Eingabe',async()=>{
   const f=formular({type:'text',value:'',defaultValue:''});
   const b=browser({parts:1,urls:['/teil/aufgaben'],forms:[f],
