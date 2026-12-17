@@ -2042,10 +2042,12 @@ fn der_offene_pilot_liest_kontobeleg_halt_und_programmstand_fuer_jeden_versuch_n
     let daten = t.wurzel.join("daten");
     let mut pilot = t.oeffnen()?;
     let mut broker = t.broker();
-    let standpfad = "programm/0123456789abcdef/stand.txt";
+    let ordner = format!("programm/{}", BAUM.get(..16).ok_or("Standzeiger")?);
+    let datei = format!("{ordner}/stand.txt");
+    let standpfad = datei.as_str();
     let stand = depot_journal::programmbeleg::lies(
         &vorbedingung(fs::read_to_string(daten.join(standpfad)))?,
-        daten.join("programm/0123456789abcdef"),
+        daten.join(ordner),
     )?;
     // Nur die Auftragsstelle weicht ab. Ein gleiches anderes Programm belegt den Versand nicht.
     let mut falsch = stand.clone();
