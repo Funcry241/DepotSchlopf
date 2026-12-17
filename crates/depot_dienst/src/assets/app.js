@@ -203,6 +203,8 @@
       ausgabe.textContent = stand === "frei" ? "" : "Halt unbestätigt";
     }
   }
+  // Nur eine nach dem Belegabruf gestartete Front kann diesen Beleg überholen.
+  var haltLeseprobe = null;
   async function nothalt(form) {
     var ausgabe = form.querySelector("output");
     var knopf = form.querySelector("button");
@@ -211,18 +213,28 @@
     ausgabe.textContent = "Halt unbestätigt";
     var a = new AbortController();
     var frist = setTimeout(function () { a.abort(); }, 6000);
+    var folge = standFolge;
+    var probe;
     try {
       var r = await fetch("/not-halt", {method:"POST", credentials:"same-origin", mode:"same-origin", redirect:"manual",
         body:new URLSearchParams(new FormData(form)), signal:a.signal});
       if (!(r.type === "opaqueredirect" || r.ok)) { return; }
+      if (folge !== standFolge || pausiert || neuladen || andererStart || herzVerbindung) { return; }
+      probe = { wartet: false };
+      haltLeseprobe = probe;
       var t = await lade("/teil/not-halt");
+      if (folge !== standFolge || haltLeseprobe !== probe || probe.wartet) { return; }
       if (start && kennung(t) === start && haltstand(t) === "gesetzt") {
         zeigeHalt("gesetzt");
         ausgabe.textContent = "Halt bestätigt. Bereits gesendete Aufträge bleiben im Abgleich.";
         standFolge += 1;
       }
     } catch (_) { /* Keine Bestätigung ohne Rückmeldung. */ }
-    finally { clearTimeout(frist); knopf.disabled = false; }
+    finally {
+      if (probe && haltLeseprobe === probe) { haltLeseprobe = null; }
+      clearTimeout(frist);
+      knopf.disabled = false;
+    }
   }
   // Doppelklicks: Ein abgesendetes Formular sperrt seinen Knopf. Der Dienst lehnt doppelte
   // Aufträge ohnehin ab; so sieht man sofort, dass der Klick angekommen ist.
@@ -636,6 +648,8 @@
           var stand = ziel.querySelector("[data-depot-stand]");
           if (stand) { abfrage += "&stand=" + encodeURIComponent(stand.dataset.depotStand); }
         }
+        var gegenprobe = front && haltLeseprobe;
+        if (gegenprobe) { gegenprobe.wartet = true; }
         var t = await lade(abfrage);
         if (g !== generation || pausiert || neuladen) { return; }
         // Eine inzwischen bestätigte Betätigung löst einen neuen Abruf aus.
@@ -720,6 +734,10 @@
           }
         }
         // Auch bei unverändertem HTML kann inzwischen der Taster betätigt worden sein.
+        if (gegenprobe && gegenprobe === haltLeseprobe) {
+          if (halt === "gesetzt") { gegenprobe.wartet = false; }
+          else { haltLeseprobe = null; }
+        }
         if (halt) { zeigeHalt(halt); }
         letzteVersion = version;
         return true;
