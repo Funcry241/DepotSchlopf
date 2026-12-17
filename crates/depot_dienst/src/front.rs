@@ -170,7 +170,7 @@ fn papierkontakt(
     } else if frisch {
         ("gut", "Abruf erfolgreich")
     } else if erfolg.is_some() {
-        ("aus", "Aktuell nicht geprüft")
+        ("bernstein", "Aktuell nicht geprüft")
     } else {
         ("bernstein", "Noch kein bestätigter Kontakt")
     };
@@ -292,7 +292,7 @@ mod tests {
         };
         let feld = |s| echtkontakt(vor(s), jetzt, false, true);
         assert!(feld(900).contains("glas gut"));
-        assert!(feld(901).contains("Verbindung ungeklärt"));
+        assert!(feld(901).contains("glas bernstein") && feld(901).contains("Verbindung ungeklärt"));
         assert!(feld(10800).contains("vor 3 h"));
         assert!(!feld(-1).contains("Kontakt bestätigt"));
         assert!(echtkontakt(vor(2), jetzt, true, true).contains("Echt-Gateway anmelden"));

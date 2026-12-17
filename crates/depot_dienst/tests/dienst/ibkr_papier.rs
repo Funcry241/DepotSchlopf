@@ -1265,7 +1265,7 @@ fn mehr_unterscheidet_papierabruf_pruefung_und_anmeldung() -> Result<(), String>
     )?;
     let alt = papier(spaeter)?;
     assert!(alt.contains("Aktuell nicht geprüft") && alt.contains("Letzter erfolgreicher Abruf"));
-    assert!(!alt.contains("glas gut") && !alt.contains("anmelden"));
+    assert!(alt.contains("glas bernstein") && !alt.contains("anmelden"));
     assert!(!alt.contains("Verbindung ungeklärt") && !alt.contains("/aufgaben#gateway"));
 
     ibkr_abruf::port_verweigert(&d.wurzel, konto, spaeter).map_err(|e| e.to_string())?;
