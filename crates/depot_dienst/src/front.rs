@@ -151,7 +151,7 @@ fn kontakt(
     } else if fehler {
         ("bernstein", "Letzter Abruf fehlgeschlagen")
     } else if aktuell {
-        ("gruen", "Kontakt bestätigt")
+        ("gut", "Kontakt bestätigt")
     } else if !eingerichtet {
         ("aus", "Nicht eingerichtet")
     } else {
@@ -256,7 +256,7 @@ mod tests {
                 .and_then(Zeitpunkt::aus_sekunden)
         };
         let feld = |s, fehler, aufgabe| kontakt(vor(s), jetzt, fehler, aufgabe, true);
-        assert!(feld(900, false, None).contains("glas gruen"));
+        assert!(feld(900, false, None).contains("glas gut"));
         assert!(feld(901, false, None).contains("glas bernstein"));
         assert!(feld(10800, false, None).contains("vor 3 h"));
         assert!(!feld(-1, false, None).contains("Kontakt bestätigt"));

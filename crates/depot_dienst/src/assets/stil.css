@@ -300,7 +300,7 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 .statuslampe-lichter{display:grid;grid-row:1/span 2;gap:6px;justify-items:center}
 .statuslampe-licht--gut{--glas:#10291b}
 .statuslampe-licht--halt,.glas{--glas:#311817}
-.glas.gruen,.statuslampe--gut .statuslampe-licht--gut {--kern:#ffffef;--glas:#46d36b;--licht:#59ff858c}
+.glas.gut,.statuslampe--gut .statuslampe-licht--gut {--kern:#ffffef;--glas:#46d36b;--licht:#59ff858c}
 .statuslampe--wartet .statuslampe-licht--halt,.glas.bernstein,.statuslampe--halt .statuslampe-licht--halt {--kern:#fff7d6;--glas:#ffae24;--licht:#ffac2688}
 .kopffigur[data-licht=an] .glas{--kern:#fffef6;--glas:#ffe8b3;--licht:#ffe5a877}
 .otterlampe.an .glas{--kern:#fffce6;--glas:#ff4a3d;--licht:#ff332299}
