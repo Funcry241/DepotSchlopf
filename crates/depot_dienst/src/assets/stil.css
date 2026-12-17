@@ -611,9 +611,41 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
 .meldungen a:hover,.betriebspaar a:hover{text-decoration:underline}
 #not-halt{grid-area:stopp;background:none;padding:0;border:0;margin:0;text-align:center;align-self:center}
 #not-halt form{display:grid;justify-items:center;gap:5px;margin:0}
-#not-halt button{white-space:nowrap;display:grid;gap:7px;place-items:center;letter-spacing:.08em;font-weight:800;font-size:min(.85rem,12vw);background:none;color:#fff4d6;padding:0;border:0;box-shadow:none}
-#not-halt button span{display:block;width:72px;height:72px;border:8px solid #ffca36;border-radius:50%;background:radial-gradient(ellipse at 43% 21%,#ff8970,#dd241c 39%,#ac100c 68%,#5e0906 86%);box-shadow:0 3px #9a6d14,0 5px 5px #000a,inset 0 0 0 2px #621a10,inset 0 -5px 4px #5007}
-#not-halt button:active span{transform:translateY(2px)}
+#not-halt button{
+ --taster:72px;white-space:nowrap;display:grid;gap:7px;place-items:center;letter-spacing:.08em;font-weight:800;
+ font-size:min(.85rem,12vw);line-height:1.35;text-shadow:none;background:none;color:var(--text);padding:0;border:0;box-shadow:none
+}
+#not-halt button:focus-visible{outline:3px solid #fff1bd;outline-offset:4px}
+/* Der Kragen und der lackierte Ring bleiben beim Drücken an der Platte. */
+#not-halt button span{
+ position:relative;display:block;width:var(--taster);height:var(--taster);border-radius:50%;
+ background:linear-gradient(160deg,#080909,#373534 72%,#89847a);
+ box-shadow:0 1px 1px #fff4,0 2px 3px #000b,inset 0 2px 3px #000d
+}
+#not-halt button span::before,#not-halt button span::after{
+ content:"";position:absolute;border-radius:inherit
+}
+#not-halt button span::before{
+ inset:3%;border:1px solid #392409;
+ background:radial-gradient(circle,#eab733 0 64%,transparent 66%),linear-gradient(155deg,#ffdf71 15%,#fbc343 51%,#a36b13 79%);
+ box-shadow:0 1px 2px #0009
+}
+#not-halt button span::after{
+ --kante:calc(var(--taster)*.045);
+ inset:13% 14% 15%;border:1px solid #70140e;
+ background:repeating-linear-gradient(117deg,#ffffff0b 0,.3px,transparent .6px 2px),
+ radial-gradient(ellipse at 42% 26%,#ed4233,#dc261d 57%,#c41c15 90%);
+ box-shadow:inset 0 1px 1px #ff928080,inset 0 -1px 1px #930e09,0 var(--kante) #7e100b,0 calc(var(--kante) + 1px) 2px #35130bb3
+}
+#not-halt button:hover span::after{border-color:#4f0e08;filter:brightness(1.06)}
+#not-halt button:active span::after{--kante:1px;transform:translateY(calc(var(--taster)*.028))}
+@media(prefers-reduced-motion:no-preference){#not-halt button span::after{transition:transform 80ms,box-shadow 80ms}}
+@media(forced-colors:active){
+ #not-halt button{color:ButtonText}
+ #not-halt button:focus-visible{outline-color:Highlight}
+ #not-halt button span,#not-halt button span::after{border:2px solid ButtonText}
+ #not-halt button span::before{border:0}
+}
 #not-halt small{font-size:.76rem;line-height:1.2;color:var(--leise)}
 #not-halt :is(small,output){overflow-wrap:anywhere}
 #not-halt output:not(:empty){font-weight:700;color:#ffc59e}
@@ -764,8 +796,7 @@ main .ki-lauf{container-type:inline-size}
 #not-halt.abgesetzt{min-height:110px}
 #not-halt.abgesetzt form{position:fixed;right:10px;bottom:10px;padding:8px;border:1px solid #555;border-radius:5px;background:#232426;box-shadow:0 2px 6px #0009;z-index:10;max-width:min(100% - 20px,max(190px,12rem))}
 #not-halt.abgesetzt small{display:none}
-#not-halt.abgesetzt button span{width:52px;height:52px}
-#not-halt.abgesetzt button{font-size:min(.72rem,11vw)}
+#not-halt.abgesetzt button{--taster:52px;font-size:min(.72rem,11vw)}
 #not-halt.abgesetzt output{max-height:max(1.5em,100vh - 144px);overflow:auto}
 body:has(#not-halt.abgesetzt) main{padding-bottom:144px}
 
