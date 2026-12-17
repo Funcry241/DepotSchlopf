@@ -19,6 +19,20 @@ use crate::zeitstrahl_ki::{self, Aufrufe};
 
 const STIL_DIENST: &str = include_str!("assets/stil.css");
 
+fn passt_zum_auftrag(art: Art, lauf: Art) -> bool {
+    lauf == art || (art == Art::Kurse && matches!(lauf, Art::KurseVon(_)))
+}
+
+fn aktueller_auftrag(z: &Zustand, art: Art) -> Option<(Art, &'static str)> {
+    let lauf = z
+        .laufend
+        .iter()
+        .map(|a| a.art)
+        .chain(z.warteschlange.iter().map(|a| a.art))
+        .find(|&a| passt_zum_auftrag(art, a))?;
+    Some((lauf, z.auftrag_stand(lauf)?))
+}
+
 /// Ein Bedienelement zu einem Auftrag und seinem aktuellen Stand.
 pub(crate) fn auftrag_knopf(
     token: &str,
@@ -27,16 +41,7 @@ pub(crate) fn auftrag_knopf(
     text: &str,
     primaer: bool,
 ) -> String {
-    let passt = |a: Art| a == art || (art == Art::Kurse && matches!(a, Art::KurseVon(_)));
-    let lauf = z
-        .laufend
-        .iter()
-        .map(|a| a.art)
-        .chain(z.warteschlange.iter().map(|a| a.art))
-        .find(|a| passt(*a));
-    if let Some(lauf) = lauf
-        && let Some(status) = z.auftrag_stand(lauf)
-    {
+    if let Some((lauf, status)) = aktueller_auftrag(z, art) {
         let beschriftung = if lauf == art { text } else { lauf.name() };
         return format!(
             "<button type=\"button\" class=\"{}\" disabled>{} · {status}</button>",
@@ -70,6 +75,9 @@ pub(crate) fn auftrag_knopf(
         ""
     };
     let id = match art {
+        Art::Kurse => " id=\"quellen-kurse\"",
+        Art::Termine => " id=\"quellen-termine\"",
+        Art::Nachrichten => " id=\"quellen-nachrichten\"",
         Art::IbkrAbgleich => " id=\"papierabgleich-starten\"",
         Art::IbkrKursprobe => " id=\"ibkr-kursprobe-starten\"",
         Art::IbkrNeustartVorschau => " id=\"papierabgleich-bestand-pruefen\"",
@@ -764,7 +772,6 @@ fn bereichslinks(profil: Option<Betriebsprofil>) -> (&'static str, &'static str)
 
 fn hauptabschnitt(hier: &str) -> &str {
     match hier {
-        "/papier/" | "/echt" | "/echt/" => "/",
         "/papier/depot" | "/echt/depot" => "/depot",
         "/papier/gespraeche" | "/echt/gespraeche" => "/gespraeche",
         "/papier/einrichtung" | "/echt/einrichtung" | "/aufgaben" => "/einrichtung",
@@ -775,6 +782,11 @@ fn hauptabschnitt(hier: &str) -> &str {
 
 fn hauptlinks(hier: &str, profil: Option<Betriebsprofil>) -> String {
     let (depot, gespraeche) = bereichslinks(profil);
+    // Auf den Bereichsseiten führt die Taste zurück zur gemeinsamen Übersicht.
+    let uebersicht = match hier {
+        "/papier/" | "/echt" | "/echt/" => "Zur Übersicht",
+        _ => "Übersicht",
+    };
     let hier = hauptabschnitt(hier);
     let link = |abschnitt, pfad, text| {
         let aktuell = if abschnitt == hier {
@@ -786,7 +798,7 @@ fn hauptlinks(hier: &str, profil: Option<Betriebsprofil>) -> String {
     };
     format!(
         "{}{}{}{}{}",
-        link("/", "/", "Übersicht"),
+        link("/", "/", uebersicht),
         link("/depot", depot, "Depot"),
         link("/gespraeche", gespraeche, "KI-Gespräche"),
         link("/neuroschlopf", "/neuroschlopf", "NeuroSchlopf"),
@@ -1165,7 +1177,8 @@ fn zeitstrahl_name(art: Art) -> &'static str {
 }
 
 pub(super) fn zeitstrahl(z: &Zustand, jetzt: Zeitpunkt, live: &LiveAngaben<'_>) -> String {
-    let mut s = String::from("<section id=\"zeitstrahl\"><h2>Zeitstrahl</h2>");
+    const KOPF: &str = r#"<section id="zeitstrahl"><h2>Zeitstrahl</h2>"#;
+    let mut s = String::from(KOPF);
     if z.automatik_status() == "angehalten" {
         let klasse = automatik_halt_klasse(z);
         let _ = write!(s, "<p{klasse}>{}</p>", maskiere(&naechster_text(z, None)));
@@ -1191,6 +1204,9 @@ pub(super) fn zeitstrahl(z: &Zustand, jetzt: Zeitpunkt, live: &LiveAngaben<'_>) 
             s,
             "<details id=\"weitere-ki-auftraege\"><summary>Weitere KI-Aufträge und Ergebnisse</summary><ol class=\"zeitstrahl\">{weitere}</ol></details>",
         );
+    }
+    if s == KOPF {
+        s.push_str(r#"<p class="leise">Keine Einträge.</p>"#);
     }
     s.push_str("</section>");
     s
@@ -1328,6 +1344,17 @@ fn zeitstrahl_vermerke(
     })
 }
 
+// Uhrbild und lesbare Zeit stammen immer aus demselben Eintrag.
+fn laufzeit(s: &mut String, uhr: Uhrzeit, seit: bool) {
+    let (h, m) = uhr;
+    let praefix = if seit { "seit " } else { "" };
+    let _ = write!(
+        s,
+        r#"<i class="laufuhr" aria-hidden="true" style="--stunde:{h};--minute:{m}"></i>{praefix}<b>{} Uhr</b> "#,
+        uhrzeit_text(uhr)
+    );
+}
+
 fn zeitstrahl_heute(
     s: &mut String,
     z: &Zustand,
@@ -1356,19 +1383,14 @@ fn zeitstrahl_heute(
     zeilen.sort_by_key(|zeile| (zeile.uhr.is_none(), zeile.uhr));
     let _ = write!(
         s,
-        "<h3>Heute · {} {}</h3><ol class=\"zeitstrahl\">",
+        "<div class=\"zeitfolge\"><h3>Heute · {} {}</h3><ol class=\"zeitstrahl\">",
         wochentag_text(tag),
         datum_text(tag)
     );
     for zeile in zeilen {
         s.push_str("<li>");
         if let Some(uhr) = zeile.uhr {
-            let seit = if zeile.status.1 == "läuft" {
-                "seit "
-            } else {
-                ""
-            };
-            let _ = write!(s, "{seit}<b>{} Uhr</b> ", uhrzeit_text(uhr));
+            laufzeit(s, uhr, zeile.status.1 == "läuft");
         }
         let (klasse, status) = zeile.status;
         let _ = write!(
@@ -1387,7 +1409,7 @@ fn zeitstrahl_heute(
         }
         s.push_str("</li>");
     }
-    s.push_str("</ol>");
+    s.push_str("</ol></div>");
 }
 
 fn zeitstrahl_naechste(
@@ -1399,14 +1421,11 @@ fn zeitstrahl_naechste(
     if naechste.is_empty() {
         return;
     }
-    s.push_str("<h3>Als Nächstes</h3><ol class=\"zeitstrahl\">");
+    s.push_str("<div class=\"zeitfolge\"><h3>Als Nächstes</h3><ol class=\"zeitstrahl\">");
     for (art, tag, uhr) in naechste {
-        let _ = write!(
-            s,
-            "<li><b>{} Uhr</b> {}",
-            uhrzeit_text(*uhr),
-            zeitstrahl_name(*art)
-        );
+        s.push_str("<li>");
+        laufzeit(s, *uhr, false);
+        s.push_str(zeitstrahl_name(*art));
         if *tag != heute {
             let _ = write!(s, " · {} {}", wochentag_text(*tag), datum_text(*tag));
         }
@@ -1417,7 +1436,7 @@ fn zeitstrahl_naechste(
         };
         let _ = write!(s, " · <span class=\"leise\">{status}</span></li>");
     }
-    s.push_str("</ol>");
+    s.push_str("</ol></div>");
 }
 
 fn zeitstrahl_planung(
@@ -2542,11 +2561,13 @@ pub struct Einrichtung {
 
 fn schluessel_teil(token: &str, e: &Einrichtung, s: &mut String) {
     s.push_str(
-        "<section id=\"schluessel\"><h2>Zugangsdaten (API-Schlüssel)</h2><p class=\"leise\">Gespeichert wird nur in \
-         der Windows-Anmeldeinformationsverwaltung, nie im Projektordner. Die Seite zeigt keinen \
-         Schlüssel, nur ob einer hinterlegt ist und was der Anbieter beim letzten Aufruf dazu \
-         sagte. Geprüft wird nur bei echten Läufen, nie mit eigenen, kostenpflichtigen \
-         Testaufrufen. <b>Speichern heißt hier zugleich aktiv:</b> Der nächste Lauf liest ihn.</p>",
+        "<section id=\"schluessel\"><h2>Zugangsdaten (API-Schlüssel)</h2>\
+         <p>DepotSchlopf speichert deine Schlüssel nur in der Windows-Anmeldeinformationsverwaltung \
+         und nutzt sie <strong>ab dem nächsten Lauf</strong>.</p>\
+         <details><summary>Wie prüft DepotSchlopf die Schlüssel?</summary>\
+         <p>Die Prüfung erfolgt beim regulären Abruf, ohne zusätzliche kostenpflichtige Testaufrufe. \
+         Die Tabelle zeigt nur den Stand und die letzte Rückmeldung des Anbieters. \
+         Die Schlüssel bleiben verborgen.</p></details>",
     );
     s.push_str(SCHLUESSEL_TABELLE);
     for (w, st) in &e.schluessel {
@@ -2751,48 +2772,59 @@ pub(crate) fn quellen_teil(
     alpha: Option<(usize, usize)>,
 ) -> String {
     let mut s = marke(start);
-    s.push_str(
-        "<section id=\"quellen\"><h2>Datenquellen und Verbindungstest</h2><p class=\"leise\">\
-         Jeder Verbindungstest startet einen echten Abruf. DepotSchlopf speichert die Ergebnisse im Journal. \
-         Das Protokoll steht unter Papiergeld → Tätigkeit. An börsenfreien Tagen kann ein erfolgreicher \
-         Schlagzeilenabruf die eingeschaltete automatische Vorbereitung auslösen. Diese nutzt KI-Budget.</p>\
-         <div class=\"breit\"><table class=\"quellen-tabelle\"><tr><th>Quelle</th><th>Letzter Abruf</th><th></th></tr>",
+    let _ = write!(
+        s,
+        "<section id=\"quellen\"><div class=\"einrichtungskopf\"><h2>Datenquellen</h2>\
+         <a id=\"quellen-protokolle\" href=\"/papier/#taetigkeit\">Abrufprotokolle</a></div>\
+         <p>Der <a id=\"quellen-zeitplan\" href=\"/papier/einrichtung#zeitplan\">Zeitplan</a> ist {}.</p>\
+         <div class=\"breit\"><table class=\"quellen-tabelle\">\
+         <thead><tr><th>Quelle</th><th>Abrufstand</th></tr></thead><tbody>",
+        z.automatik_status()
     );
-    for (art, name) in [
+    let mut knoepfe = String::new();
+    for (art, name, anbieter) in [
         (
             Art::Kurse,
-            "Schlusskurse aller Börsen der Liste (Xetra: Alpha Vantage, US-Börsen: Tiingo mit \
-             EZB-Referenzkursen; je mit Schlüssel)",
+            "Schlusskurse",
+            "Alpha Vantage (Xetra), Tiingo und EZB (US-Börsen)",
         ),
-        (Art::Termine, "Termine von EZB und Fed (ohne Schlüssel)"),
+        (Art::Termine, "Termine", "EZB und Fed"),
         (
             Art::Nachrichten,
-            "Schlagzeilen und Ad-hoc-Meldungen: tagesschau, BBC World und FinanzNachrichten.de (kostenlos, ohne Schlüssel; mindestens 90 Minuten Abrufpause)",
+            "Schlagzeilen und Ad-hoc-Meldungen",
+            "tagesschau, BBC World und FinanzNachrichten.de",
         ),
     ] {
-        // Ein Kursabruf je Boerse zaehlt fuer die Kursquellen mit.
-        let gleich = |a: Art| a == art || (art == Art::Kurse && matches!(a, Art::KurseVon(_)));
-        let zuletzt = z.verlauf.iter().find(|a| gleich(a.art)).map_or_else(
-            || "<span class=\"leise\">Kein Abruf im Verlauf</span>".into(),
-            |a| {
-                let (klasse, text) = ergebnis(a, z);
-                let umfang = match a.art {
-                    Art::KurseVon(boerse) => format!("{} · ", maskiere(boerse.name())),
-                    Art::Kurse => "Alle Börsen · ".into(),
-                    _ => String::new(),
-                };
-                format!(
-                    "{umfang}<span class=\"{klasse}\">{text}</span> {}",
-                    maskiere(&zeit_text(a.start))
-                )
-            },
-        );
         let _ = write!(
             s,
-            "<tr><td>{}</td><td>{zuletzt}</td><td>{}</td></tr>",
-            maskiere(name),
-            auftrag_knopf(token, z, art, art.name(), false)
+            "<tr><td><strong>{name}</strong><br><span class=\"leise\">{anbieter}</span></td><td>"
         );
+        let aktuell = aktueller_auftrag(z, art);
+        if let Some((lauf, status)) = aktuell {
+            let _ = write!(s, "<strong>{} · {status}</strong>", maskiere(lauf.name()));
+        }
+        if let Some(a) = z.verlauf.iter().find(|a| passt_zum_auftrag(art, a.art)) {
+            if aktuell.is_some() {
+                s.push_str("<br>Zuletzt ");
+            }
+            match a.art {
+                Art::KurseVon(boerse) => {
+                    let _ = write!(s, "{} · ", maskiere(boerse.name()));
+                }
+                Art::Kurse => s.push_str("Alle Börsen · "),
+                _ => {}
+            }
+            let (klasse, text) = ergebnis(a, z);
+            let _ = write!(
+                s,
+                "<span class=\"{klasse}\">{text}</span> {}",
+                maskiere(&zeit_text(a.start))
+            );
+        } else if aktuell.is_none() {
+            s.push_str("<span class=\"leise\">Kein Abruf im Verlauf</span>");
+        }
+        s.push_str("</td></tr>");
+        knoepfe.push_str(&auftrag_knopf(token, z, art, art.name(), false));
         if art == Art::Kurse {
             let kontingent = alpha.map_or_else(
                 || "Alpha-Vantage-Tageskontingent unbekannt.".into(),
@@ -2805,11 +2837,21 @@ pub(crate) fn quellen_teil(
             );
             let _ = write!(
                 s,
-                "<tr><td colspan=\"3\" class=\"leise\">{kontingent}</td></tr>"
+                "<tr><td colspan=\"2\" class=\"leise\">{kontingent}</td></tr>"
             );
         }
     }
-    s.push_str("</table></div></section>");
+    let _ = write!(
+        s,
+        "</tbody></table></div><details id=\"quellen-manuell\">\
+         <summary id=\"quellen-manuell-knopf\">Verbindungstest · Daten manuell abrufen</summary>\
+         <p>Jeder Test ruft echte Daten ab und speichert das Ergebnis im Journal. \
+         Die Kursquellen brauchen Schlüssel. Termine und Schlagzeilen sind ohne Schlüssel abrufbar. \
+         Zwischen zwei Schlagzeilenabrufen liegen mindestens 90 Minuten.</p>\
+         <p>An börsenfreien Tagen kann ein erfolgreicher Schlagzeilenabruf die automatische \
+         Vorbereitung auslösen, wenn sie eingeschaltet ist. <strong>Die Vorbereitung verbraucht KI-Budget.</strong></p>\
+         <div class=\"aktionszeile\">{knoepfe}</div></details></section>"
+    );
     s
 }
 
@@ -3565,6 +3607,23 @@ mod speicherleiste_tests {
         let kurz = Profilkopf::neu(Betriebsprofil::Echtgeld, Some("U1234")).html("/echt/");
         assert!(kurz.contains("IBKR-Echtkonto · U…</span>"));
         assert!(!kurz.contains("U1234"));
+    }
+
+    #[test]
+    fn bereichsseiten_verweisen_auf_die_gemeinsame_uebersicht() {
+        let start = super::hauptlinks("/", None);
+        assert!(start.contains(r#"<a href="/" aria-current="page">Übersicht</a>"#));
+        for (pfad, profil, depot) in [
+            ("/papier/", Betriebsprofil::Papiergeld, "/papier/depot"),
+            ("/echt/", Betriebsprofil::Echtgeld, "/echt/depot"),
+            ("/echt", Betriebsprofil::Echtgeld, "/echt/depot"),
+        ] {
+            let links = super::hauptlinks(pfad, Some(profil));
+            assert!(links.contains(r#"<a href="/">Zur Übersicht</a>"#));
+            assert!(!links.contains("aria-current"));
+            let unterseite = super::hauptlinks(depot, Some(profil));
+            assert!(unterseite.contains(&format!(r#"href="{depot}" aria-current="page">Depot"#)));
+        }
     }
 
     #[test]

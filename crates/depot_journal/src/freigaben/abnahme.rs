@@ -204,28 +204,67 @@ pub fn vermerke(
     schreibe_atomar(&b.daten().join(DATEI), text.as_bytes())
 }
 
-fn nachweis(b: &Bereich<Echt>, jetzt: Zeitpunkt, baum: &str) -> Option<(String, u64, u64)> {
-    abruf(b, jetzt, baum).map(|(beleg, _)| beleg)
-}
-
-const ABNAHMESEKUNDEN: i64 = 129_600;
-
-/// Nur der lokale Abrufbeleg für dieses Konto und den angezeigten Stand.
-/// Weder dieser Zeitpunkt noch der Anzeigespeicher erteilen eine Freigabe.
-pub fn technik_bis(b: &Bereich<Echt>, jetzt: Zeitpunkt, commit: &str) -> Option<Zeitpunkt> {
+/// Der Sammler fragt nur den Commit des lokal nachgerechneten Programmstands ab.
+pub fn installierter_stand(b: &Bereich<Echt>) -> Option<(String, String)> {
     let aktiv = programmbeleg::aktiver_stand(b.basis()).ok()?;
-    let ((geprueft, _, _), zeit) = abruf(b, jetzt, &aktiv.baum)?;
-    if geprueft != commit {
-        return None;
-    }
-    Zeitpunkt::aus_sekunden(zeit.sekunden().checked_add(ABNAHMESEKUNDEN)?)
+    let (commit, _) = aktiv.geldstand()?;
+    Some((commit, aktiv.baum))
 }
 
-fn abruf(
+struct Technik {
+    commit: String,
+    lauf: u64,
+    pruefvermerk: u64,
+    geldabdruck: String,
+}
+
+fn technik(
     b: &Bereich<Echt>,
     jetzt: Zeitpunkt,
-    baum: &str,
-) -> Option<((String, u64, u64), Zeitpunkt)> {
+    aktiv: &programmbeleg::Stand,
+) -> Result<Technik, &'static str> {
+    let (commit, lauf, pruefvermerk) = nachweis(b, jetzt, &aktiv.baum).ok_or(TECHNIK)?;
+    let geldabdruck = aktiv.geldabdruck(&commit).ok_or("Der Nachweis zum geprüften Programm fehlt oder ist beschädigt. Installiere die geprüfte Version erneut.")?;
+    Ok(Technik {
+        commit,
+        lauf,
+        pruefvermerk,
+        geldabdruck,
+    })
+}
+
+/// Anzeige und Versand prüfen denselben Beleg. Die Anzeige vergleicht
+/// zusätzlich mit dem laufenden Dienst und erteilt keine Versandfreigabe.
+pub fn technik_belegt(b: &Bereich<Echt>, jetzt: Zeitpunkt, commit: &str) -> bool {
+    programmbeleg::aktiver_stand(b.basis())
+        .and_then(|aktiv| technik(b, jetzt, &aktiv))
+        .is_ok_and(|t| t.commit == commit)
+}
+
+/// Nur für die Aktualisierung der Anzeige. Die eigentliche Prüfung in
+/// technik() rekonstruiert den vollständigen Git-Baum erst bei Bedarf.
+pub fn anzeigequelle(daten: &Path, jetzt: Zeitpunkt) -> Option<impl std::hash::Hash> {
+    let bytes = beleg::datei(&daten.join("echt").join(DATEI), 512).ok()??;
+    let (zeit, _) = std::str::from_utf8(&bytes)
+        .ok()?
+        .strip_prefix("v1;")?
+        .split_once(';')?;
+    let zukuenftig = Zeitpunkt::lies(zeit)? > jetzt;
+    let aktiv = programmbeleg::aktiver_stand(daten).ok()?;
+    let pfad = aktiv.ordner.join(programmbeleg::geldstand::DATEI);
+    crate::datei::kein_link_im_pfad(&pfad).ok()?;
+    let m = std::fs::symlink_metadata(pfad).ok()?;
+    Some((
+        bytes,
+        zukuenftig,
+        aktiv.als_text(),
+        m.is_file(),
+        m.len(),
+        m.modified().ok(),
+    ))
+}
+
+fn nachweis(b: &Bereich<Echt>, jetzt: Zeitpunkt, baum: &str) -> Option<(String, u64, u64)> {
     let bytes = beleg::datei(&b.daten().join(DATEI), 512).ok()??;
     let text = std::str::from_utf8(&bytes).ok()?.strip_suffix('\n')?;
     let felder = text.split(';').collect::<Vec<_>>();
@@ -240,11 +279,11 @@ fn abruf(
         || *konto != sha256_hex(b.konto().as_bytes())
         || lauf == 0
         || kommentar == 0
-        || !(0..=ABNAHMESEKUNDEN).contains(&jetzt.sekunden_seit(zeit)?)
+        || zeit > jetzt
     {
         return None;
     }
-    Some((((*commit).to_owned(), lauf, kommentar), zeit))
+    Some(((*commit).to_owned(), lauf, kommentar))
 }
 
 /// Kann auch während einer Reservierung aufgerufen werden. Der Echtjournalstand
@@ -274,14 +313,18 @@ fn pruefgegenstand(
     let praxis = papier(&daten)?;
     let aktiv = programmbeleg::aktiver_stand(&daten).map_err(|_| PROGRAMM)?;
     programmbeleg::aktives_auftragsprogramm(&daten).map_err(|_| PROGRAMM)?;
-    let (commit, lauf, pruefvermerk) = nachweis(&b, jetzt, &aktiv.baum).ok_or(TECHNIK)?;
+    let Technik {
+        commit,
+        lauf,
+        pruefvermerk,
+        geldabdruck,
+    } = technik(&b, jetzt, &aktiv)?;
     let text =
         std::fs::read_to_string(wurzel.join("kodex/festschreibung.txt")).map_err(|_| PROGRAMM)?;
     if text.trim().is_empty() {
         return Err(PROGRAMM);
     }
     let schalter = schalter(&b).ok_or(CASH)?;
-    let geldabdruck = aktiv.geldabdruck(&commit).ok_or("Der Nachweis zum geprüften Programm fehlt oder ist beschädigt. Installiere die geprüfte Version erneut.")?;
     // Konto und Betrag stehen separat in der signierten Aufgabe. Praxis und
     // Leseplangeneration bleiben auch bei einem reinen Anzeigeupdate gebunden.
     let voraussetzungen = sha256_hex(format!("abnahme-v2\n{schalter}\n{praxis}\n").as_bytes());
@@ -317,22 +360,38 @@ pub fn journal_bereit(b: &Bereich<Echt>) -> bool {
 mod tests {
     use super::*;
     #[test]
-    fn abnahme_verfaellt_und_bindet_baum_und_konto() -> Result<(), String> {
+    fn abnahme_bindet_baum_und_konto_ohne_altersgrenze() -> Result<(), String> {
         let daten = std::env::temp_dir().join(format!("abnahme-test-{}", std::process::id()));
         std::fs::create_dir(&daten).map_err(|e| e.to_string())?;
         let b = Bereich::<Echt>::einrichten(&daten, "U12345").map_err(|e| e.to_string())?;
         let zeit = Zeitpunkt::lies("2026-12-07T10:00:00Z").ok_or("Zeit")?;
-        let spaeter = Zeitpunkt::lies("2026-12-09T10:00:00Z").ok_or("Zeit")?;
         let baum = "2".repeat(40);
         let commit = "a".repeat(40);
         vermerke(&b, zeit, Some((&commit, &baum, 12, 17)))?;
         assert_eq!(nachweis(&b, zeit, &baum), Some((commit.clone(), 12, 17)));
         assert!(nachweis(&b, zeit, &commit).is_none());
-        assert!(nachweis(&b, spaeter, &baum).is_none());
-        let grenze = Zeitpunkt::lies("2026-12-08T22:00:00Z").ok_or("36 h")?;
-        let abgelaufen = Zeitpunkt::lies("2026-12-08T22:00:01Z").ok_or("36 h und 1 s")?;
-        assert!(nachweis(&b, grenze, &baum).is_some());
-        assert!(nachweis(&b, abgelaufen, &baum).is_none());
+        let vorher = Zeitpunkt::lies("2026-12-07T09:59:59Z").ok_or("Zeit")?;
+        assert!(nachweis(&b, vorher, &baum).is_none());
+        for text in [
+            "2026-12-08T22:00:00Z",
+            "2026-12-08T22:00:01Z",
+            "2026-12-09T10:00:00Z",
+            "2026-12-14T10:00:00Z",
+        ] {
+            let spaeter = Zeitpunkt::lies(text).ok_or("Zeit")?;
+            assert_eq!(nachweis(&b, spaeter, &baum), Some((commit.clone(), 12, 17)));
+        }
+        let pfad = b.daten().join(DATEI);
+        let text = std::fs::read_to_string(&pfad).map_err(|e| e.to_string())?;
+        std::fs::write(
+            &pfad,
+            text.replace(
+                &sha256_hex(b.konto().as_bytes()),
+                &sha256_hex(b"anderes Konto"),
+            ),
+        )
+        .map_err(|e| e.to_string())?;
+        assert!(nachweis(&b, zeit, &baum).is_none());
         assert!(!journal_bereit(&b));
         b.setze_leseautomatik(true).map_err(|e| e.to_string())?;
         let alt = schalter(&b).ok_or("Schalter")?;

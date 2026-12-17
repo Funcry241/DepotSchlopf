@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Zeitstrahl mit belegten Uhrzeiten, Chronik als Registrierstreifen und KI-Ausblick als beschriftete Anzeigen gestalten.
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/live.rs

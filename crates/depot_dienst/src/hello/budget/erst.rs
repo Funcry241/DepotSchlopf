@@ -167,7 +167,7 @@ pub(crate) fn bedienung(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stri
     }
     let _ = write!(
         text,
-        r#"<p>Versand gesperrt bis zur persönlichen Bestätigung. Nach reinen Stil- oder Dokumentationsänderungen kann diese Freigabe weitergelten. Jede Version wird erneut geprüft. Bei anderen Änderungen musst du wieder bestätigen.</p>
+        r#"<p>Bis zu deiner persönlichen Bestätigung bleibt der Versand gesperrt. Jede installierte Version braucht eine eigene technische Abnahme. Bleiben die für den Handel maßgeblichen Programmteile und die Voraussetzungen deiner Freigabe unverändert, kann deine Bestätigung auch nach einem Update weitergelten.</p>
     <form method="post" action="{ANFRAGE}" data-erstfreigabe>
     <input type="hidden" name="t" value="{}"><input type="hidden" name="bindung" value="{}">
     <label>YubiKey <select name="freigabe">{auswahl}</select></label>
