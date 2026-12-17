@@ -1,0 +1,8 @@
+klasse: FestschreibungAenderung
+zweck: Technischen Prüfvermerk mit der exakten Claude-Code-Fußzeile anerkennen. R30 für die Codeänderung laut Otters Auftrag vom 17.12.2026 um 13:02 UTC (DepotSchlopf #1167, „das soll automatisch gehen“) und anschließendem „dann los“. Keine Handelsfreigabe.
+pfade:
+crates/depot_kern/src/messlatte.rs
+crates/depot_sammler/src/ibkr/echtabgleich/abnahme.rs
+docs/ibkr-erstfreigabe.md
+kodex/festschreibung.txt
+kodex/freigaben/abnahme-fusszeile.txt
