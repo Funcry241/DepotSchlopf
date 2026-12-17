@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Bedienplatte, Meldeleuchten und Depotwerte in der Schaltwarte klarer gliedern und bei schmalen Fenstern lesbar halten.
+pfade:
+crates/depot_dienst/src/assets/stil.css
