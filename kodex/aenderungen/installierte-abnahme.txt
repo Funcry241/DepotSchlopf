@@ -1,0 +1,16 @@
+klasse: FestschreibungAenderung
+zweck: P3 und P4. Technische Abnahme des installierten Commits auf main ohne Altersgrenze, persönliche Bestätigung an die festgelegten Handelsdateien und ihre Voraussetzungen binden. Wolfgang hat R30 für diese Codeänderung am 17.12.2026 im DepotSchlopf-Chat zu #1207 und #1223 bestätigt. Keine Handelsfreigabe.
+pfade:
+crates/depot_dienst/src/echtstand.rs
+crates/depot_dienst/src/echtstand/tests.rs
+crates/depot_dienst/src/hello/budget/erst.rs
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/tests/programmstand.rs
+crates/depot_journal/src/freigaben/abnahme.rs
+crates/depot_journal/src/programmbeleg/geldstand.rs
+crates/depot_journal/tests/ibkr_auftrag.rs
+crates/depot_kern/src/messlatte.rs
+crates/depot_sammler/src/ibkr/echtabgleich/abnahme.rs
+docs/ibkr-erstfreigabe.md
+kodex/festschreibung.txt
+kodex/freigaben/installierte-abnahme.txt

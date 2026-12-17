@@ -296,7 +296,7 @@ fn abnahmeziel_ist_an_commit_manifest_und_festschreibung_gebunden() -> Result<()
 }
 
 #[test]
-fn geldstand_nur_bei_reiner_anzeige_oder_doku_gleich() -> Result<(), String> {
+fn geldstand_bindet_genau_die_festgelegten_pfade() -> Result<(), String> {
     use depot_journal::programmbeleg::geldstand;
     let (wurzel, bau) = projekt()?;
     let aendere = |pfad: &str, inhalt: &str| -> Result<_, String> {
@@ -304,13 +304,7 @@ fn geldstand_nur_bei_reiner_anzeige_oder_doku_gleich() -> Result<(), String> {
         fs::create_dir_all(ziel.parent().ok_or("Ordner")?).map_err(|e| e.to_string())?;
         fs::write(ziel, inhalt).map_err(|e| e.to_string())?;
         git(&wurzel, &["add", "--", pfad])?;
-        git(&wurzel, &["commit", "-q", "-m", "Prüfstand"])?;
-        let baum = sauberer_baum(&wurzel)?;
-        als_geprueft(&wurzel, &baum)?;
-        let commit = git(&wurzel, &["rev-parse", "HEAD"])?;
-        let stand = sichere(&wurzel, &baum, &bau)?;
-        let abdruck = stand.geldabdruck(&commit).ok_or("Abdruck fehlt")?;
-        Ok((stand, commit, abdruck))
+        sichere_aenderung(&wurzel, &bau)
     };
     let (alt, erster, basis) = aendere("Cargo.lock", "version = 4\n")?;
     let altbeleg = fs::read(alt.ordner.join(geldstand::DATEI)).map_err(|e| e.to_string())?;
@@ -319,6 +313,16 @@ fn geldstand_nur_bei_reiner_anzeige_oder_doku_gleich() -> Result<(), String> {
         "README.md",
         "kodex/aenderungen/farbe.txt",
         "crates/depot_dienst/src/assets/stil.css",
+        "crates/depot_dienst/src/hello/budget/erst.rs",
+        "crates/depot_dienst/src/assets/app.js",
+        "crates/depot_ki/src/lib.rs",
+        "crates/depot_kern_neu/src/lib.rs",
+        "crates/depot_sammler/src/ibkr_alt.rs",
+        "crates/depot_sammler/src/ibkr_alt/mod.rs",
+        "docs/eingebunden.json",
+        "docs/Cargo.lock",
+        "keinCargo.toml",
+        "unbekannt",
     ] {
         let (stand, _, neu) = aendere(pfad, "Anzeige\n")?;
         assert_ne!(stand.baum, alt.baum);
@@ -332,12 +336,12 @@ fn geldstand_nur_bei_reiner_anzeige_oder_doku_gleich() -> Result<(), String> {
         "crates/depot_regelwerk/src/langfrist.rs",
         "crates/depot_kern/src/messlatte.rs",
         "crates/depot_sammler/src/ibkr/echtabgleich/handel.rs",
-        "crates/depot_ki/src/lib.rs",
-        "crates/depot_dienst/src/hello/budget/erst.rs",
-        "crates/depot_dienst/src/assets/app.js",
-        "docs/eingebunden.json",
+        "crates/depot_sammler/src/ibkr.rs",
+        "crates/depot_dienst/Cargo.toml",
+        "extern/tief/Cargo.toml",
+        "Cargo.toml",
         "Cargo.lock",
-        "unbekannt",
+        "kodex/festschreibung.txt",
     ] {
         let (stand, commit, neu) = aendere(pfad, "Änderung\n")?;
         assert_ne!(neu, vorher, "{pfad}");
@@ -355,6 +359,58 @@ fn geldstand_nur_bei_reiner_anzeige_oder_doku_gleich() -> Result<(), String> {
         assert!(stand.geldabdruck(&commit).is_none());
         fs::remove_file(&ort).map_err(|e| e.to_string())?;
         assert!(stand.geldabdruck(&commit).is_none());
+    }
+    fs::remove_dir_all(wurzel.parent().ok_or("Projekt")?).map_err(|e| e.to_string())
+}
+
+fn sichere_aenderung(
+    wurzel: &Path,
+    bau: &Path,
+) -> Result<(programmstand::Stand, String, String), String> {
+    git(wurzel, &["commit", "-q", "-m", "Prüfstand"])?;
+    let baum = sauberer_baum(wurzel)?;
+    als_geprueft(wurzel, &baum)?;
+    let commit = git(wurzel, &["rev-parse", "HEAD"])?;
+    let stand = sichere(wurzel, &baum, bau)?;
+    let abdruck = stand.geldabdruck(&commit).ok_or("Abdruck fehlt")?;
+    Ok((stand, commit, abdruck))
+}
+
+#[test]
+fn geldstand_beruecksichtigt_modus_umbenennung_und_loeschung_nur_im_schutzbereich()
+-> Result<(), String> {
+    let (wurzel, bau) = projekt()?;
+    // Den Modus im Git-Index setzen, auch auf Windows.
+    git(&wurzel, &["config", "core.filemode", "false"])?;
+    for (pfad, neu, gebunden) in [
+        ("sonst.rs", "frei.rs", false),
+        (
+            "crates/depot_sammler/src/ibkr.rs",
+            "crates/depot_kern/neu.rs",
+            true,
+        ),
+    ] {
+        for name in [pfad, neu] {
+            fs::create_dir_all(wurzel.join(name).parent().ok_or("Ordner")?)
+                .map_err(|e| e.to_string())?;
+        }
+        let speichere = || sichere_aenderung(&wurzel, &bau).map(|(_, _, a)| a);
+        fs::write(wurzel.join(pfad), "eins").map_err(|e| e.to_string())?;
+        git(&wurzel, &["add", "--", pfad])?;
+        let normal = speichere()?;
+        git(&wurzel, &["update-index", "--chmod=+x", "--", pfad])?;
+        let ausfuehrbar = speichere()?;
+        assert!(git(&wurzel, &["ls-tree", "HEAD", "--", pfad])?.starts_with("100755 "));
+        assert_eq!(normal != ausfuehrbar, gebunden, "Modus {pfad}");
+        fs::write(wurzel.join(pfad), "zwei").map_err(|e| e.to_string())?;
+        git(&wurzel, &["add", "--", pfad])?;
+        let inhalt = speichere()?;
+        assert_eq!(ausfuehrbar != inhalt, gebunden, "Inhalt {pfad}");
+        git(&wurzel, &["mv", pfad, neu])?;
+        let name = speichere()?;
+        assert_eq!(inhalt != name, gebunden, "Name {pfad}");
+        git(&wurzel, &["rm", "-q", neu])?;
+        assert_eq!(name != speichere()?, gebunden, "Löschung {neu}");
     }
     fs::remove_dir_all(wurzel.parent().ok_or("Projekt")?).map_err(|e| e.to_string())
 }

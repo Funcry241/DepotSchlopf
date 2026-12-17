@@ -1,5 +1,5 @@
-//! Öffentliche Prüfbelege aus dem Projekt. Keine Kontodaten, Token oder lokalen
-//! Prüfsummen in den Anfragen. Die erste Adresse ist für alle Nutzer gleich.
+//! Öffentliche Prüfbelege für die nachgerechnete Git-ID des installierten Commits.
+//! Die Anfragen enthalten weder Kontodaten noch Token oder Programmdateien.
 use crate::{Https, Netz};
 use depot_journal::{
     bereich::{Bereich, Echt},
@@ -25,19 +25,36 @@ fn gruen(zeile: &Json) -> bool {
         && zeile.feld("conclusion").and_then(Json::text) == Some("success")
 }
 
-fn belege(netz: &mut impl Netz) -> Option<(String, String, u64, u64)> {
+fn auf_main(netz: &mut impl Netz, commit: &str) -> Option<()> {
+    // Nur Seite 1 enthält die (unter Umständen sehr große) Dateiliste.
+    // Auf Seite 2 darf die Commitliste leer sein, auch bei einem Nachfolger.
+    let vergleich = hole(netz, &format!("compare/{commit}...main?per_page=1&page=2"))?;
+    let status = vergleich.feld("status")?.text()?;
+    let voraus = vergleich.feld("ahead_by")?.anzahl()?;
+    (vergleich.feld("base_commit")?.feld("sha")?.text()? == commit
+        && vergleich.feld("merge_base_commit")?.feld("sha")?.text()? == commit
+        && vergleich.feld("behind_by")?.anzahl()? == 0
+        && matches!((status, voraus), ("identical", 0) | ("ahead", 1..))
+        && vergleich.feld("commits")?.liste()?.len() <= 1)
+        .then_some(())
+}
+
+fn belege(netz: &mut impl Netz, commit: &str, baum: &str) -> Option<(u64, u64)> {
+    if !ist_baum(commit) || !ist_baum(baum) || commit.len() != baum.len() {
+        return None;
+    }
     let daten = hole(
         netz,
-        "actions/workflows/kodex.yml/runs?branch=main&event=push&per_page=1",
+        &format!(
+            "actions/workflows/kodex.yml/runs?branch=main&event=push&head_sha={commit}&per_page=1"
+        ),
     )?;
     let [lauf] = daten.feld("workflow_runs")?.liste()? else {
         return None;
     };
-    let commit = lauf.feld("head_sha")?.text()?;
-    let baum = lauf.feld("head_commit")?.feld("tree_id")?.text()?;
     if !gruen(lauf)
-        || !ist_baum(commit)
-        || !ist_baum(baum)
+        || lauf.feld("head_sha")?.text()? != commit
+        || lauf.feld("head_commit")?.feld("tree_id")?.text()? != baum
         || lauf.feld("head_branch")?.text()? != "main"
         || lauf.feld("event")?.text()? != "push"
         || lauf.feld("path")?.text()? != ".github/workflows/kodex.yml"
@@ -46,6 +63,9 @@ fn belege(netz: &mut impl Netz) -> Option<(String, String, u64, u64)> {
         return None;
     }
     let id = lauf.feld("id")?.anzahl()?;
+    if id == 0 {
+        return None;
+    }
     let resultate = hole(netz, &format!("actions/runs/{id}/jobs?per_page=100"))?;
     let jobs = resultate.feld("jobs")?.liste()?;
     if resultate.feld("total_count")?.anzahl()? != u64::try_from(jobs.len()).ok()? {
@@ -85,23 +105,46 @@ fn belege(netz: &mut impl Netz) -> Option<(String, String, u64, u64)> {
     {
         return None;
     }
-    Some((commit.into(), baum.into(), id, beleg.feld("id")?.anzahl()?))
+    let kommentar = beleg.feld("id")?.anzahl()?;
+    if kommentar == 0 {
+        return None;
+    }
+    auf_main(netz, commit)?;
+    Some((id, kommentar))
 }
 
 pub(super) fn aktualisiere(b: &Bereich<Echt>, zeit: Zeitpunkt) -> Result<(), String> {
     let mut netz = Https::mit_zeitgrenze(std::time::Duration::from_secs(8));
-    if let Some((commit, baum, lauf, kommentar)) = belege(&mut netz) {
-        abnahme::vermerke(b, zeit, Some((&commit, &baum, lauf, kommentar)))?;
+    aktualisiere_mit(b, zeit, &mut netz)
+}
+
+fn aktualisiere_mit(
+    b: &Bereich<Echt>,
+    zeit: Zeitpunkt,
+    netz: &mut impl Netz,
+) -> Result<(), String> {
+    if let Some((commit, baum)) = abnahme::installierter_stand(b)
+        && let Some((lauf, kommentar)) = belege(netz, &commit, &baum)
+        && abnahme::installierter_stand(b)
+            .is_some_and(|(id, baum_neu)| id == commit && baum_neu == baum)
+    {
+        abnahme::vermerke(b, zeit, Some((&commit, &baum, lauf, kommentar)))
     } else {
         println!("[IBKR-Echt] Technische Abnahme offen. Der Handel bleibt gesperrt.");
+        abnahme::vermerke(b, zeit, None)
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    const COMMIT: &str = "d94190a5d032e72b6ea56111e290637833c3952b";
+    const BAUM: &str = "08f0a95d75f77263fbad1d6776643822dc224e8a";
+
     struct Probe {
+        vergleich: String,
+        ausfall: Option<&'static str>,
+        ersatz: Option<(&'static str, &'static str)>,
         windows: bool,
         fremd: bool,
         doppelt: bool,
@@ -110,18 +153,35 @@ mod tests {
     }
     impl Netz for Probe {
         fn hole(&mut self, adresse: &str) -> Result<Vec<u8>, crate::NetzFehler> {
-            let c = "a".repeat(40);
-            let b = "b".repeat(40);
+            let c = COMMIT;
+            let b = BAUM;
+            if self.ausfall.is_some_and(|pfad| adresse.contains(pfad)) {
+                return Err(crate::NetzFehler::voruebergehend("Abruf fehlgeschlagen"));
+            }
             let text = if adresse.contains("/workflows/") {
+                assert_eq!(
+                    adresse,
+                    format!(
+                        "{REPO}/actions/workflows/kodex.yml/runs?branch=main&event=push&head_sha={c}&per_page=1"
+                    )
+                );
                 format!(
                     r#"{{"workflow_runs":[{{"id":15,"event":"push","head_branch":"main","path":".github/workflows/kodex.yml","head_sha":"{c}","head_commit":{{"tree_id":"{b}","id":"{c}"}},"status":"completed","conclusion":"success"}}]}}"#
                 )
             } else if adresse.contains("/jobs?") {
+                assert_eq!(adresse, format!("{REPO}/actions/runs/15/jobs?per_page=100"));
                 let w = if self.windows { "success" } else { "skipped" };
                 format!(
                     r#"{{"total_count":2,"jobs":[{{"name":"kodex","run_id":15,"head_sha":"{c}","status":"completed","conclusion":"success"}},{{"name":"kodex-windows","run_id":15,"head_sha":"{c}","status":"completed","conclusion":"{w}"}}]}}"#
                 )
+            } else if adresse.contains("/compare/") {
+                assert_eq!(
+                    adresse,
+                    format!("{REPO}/compare/{c}...main?per_page=1&page=2")
+                );
+                self.vergleich.clone()
             } else {
+                assert_eq!(adresse, format!("{REPO}/commits/{c}/comments?per_page=100"));
                 let login = if self.fremd { "unbekannt" } else { "Funcry241" };
                 let text = self.text.replace('\n', "\\n");
                 let commit = &self.kommentar_commit;
@@ -134,13 +194,29 @@ mod tests {
                     format!("[{k}]")
                 }
             };
+            if let Some((alt, neu)) = self.ersatz {
+                return Ok(text.replace(alt, neu).into_bytes());
+            }
             Ok(text.into_bytes())
         }
     }
 
+    fn vergleich(status: &str, voraus: u64, zurueck: u64, basis: &str) -> String {
+        format!(
+            r#"{{"base_commit":{{"sha":"{COMMIT}"}},"merge_base_commit":{{"sha":"{basis}"}},"status":"{status}","ahead_by":{voraus},"behind_by":{zurueck},"commits":[]}}"#
+        )
+    }
+
+    fn pruefe(p: &mut Probe) -> Option<(u64, u64)> {
+        belege(p, COMMIT, BAUM)
+    }
+
     fn probe() -> Probe {
-        let commit = "a".repeat(40);
+        let commit = COMMIT.to_string();
         Probe {
+            vergleich: vergleich("identical", 0, 0, COMMIT),
+            ausfall: None,
+            ersatz: None,
             windows: true,
             fremd: false,
             doppelt: false,
@@ -152,18 +228,15 @@ mod tests {
     #[test]
     fn nur_beide_plattformen_und_ein_eindeutiger_vermerk_des_eigentuemers() {
         let mut p = probe();
-        assert_eq!(
-            belege(&mut p),
-            Some(("a".repeat(40), "b".repeat(40), 15, 25))
-        );
+        assert_eq!(pruefe(&mut p), Some((15, 25)));
         p.windows = false;
-        assert!(belege(&mut p).is_none());
+        assert!(pruefe(&mut p).is_none());
         p.windows = true;
         p.fremd = true;
-        assert!(belege(&mut p).is_none());
+        assert!(pruefe(&mut p).is_none());
         p.fremd = false;
         p.doppelt = true;
-        assert!(belege(&mut p).is_none());
+        assert!(pruefe(&mut p).is_none());
     }
 
     const FUSSZEILE: &str = "\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_";
@@ -171,14 +244,14 @@ mod tests {
     #[test]
     fn exakte_fusszeile_mit_oder_ohne_abschliessenden_zeilenumbruch() {
         let mut p = probe();
-        let soll = belege(&mut p);
+        let soll = pruefe(&mut p);
         assert!(soll.is_some());
         p.text.push_str(FUSSZEILE);
-        assert_eq!(belege(&mut p), soll);
+        assert_eq!(pruefe(&mut p), soll);
         p.text.push('\n');
-        assert_eq!(belege(&mut p), soll);
+        assert_eq!(pruefe(&mut p), soll);
         p.doppelt = true;
-        assert!(belege(&mut p).is_none());
+        assert!(pruefe(&mut p).is_none());
     }
 
     #[test]
@@ -199,10 +272,82 @@ mod tests {
             ),
         ] {
             p.text = text;
-            assert!(belege(&mut p).is_none(), "{:?}", p.text);
+            assert!(pruefe(&mut p).is_none(), "{:?}", p.text);
         }
         p.text = format!("{kopf}{FUSSZEILE}");
         p.kommentar_commit = "b".repeat(40);
-        assert!(belege(&mut p).is_none());
+        assert!(pruefe(&mut p).is_none());
+    }
+
+    #[test]
+    fn spitze_und_vorfahr_brauchen_jeweils_eigenen_lauf_und_vermerk() {
+        let mut p = probe();
+        assert_eq!(pruefe(&mut p), Some((15, 25)));
+        p.vergleich = vergleich("ahead", 1, 0, COMMIT);
+        assert_eq!(pruefe(&mut p), Some((15, 25)));
+        let fremd = "a".repeat(40);
+        assert!(belege(&mut p, COMMIT, &fremd).is_none());
+        for v in [
+            vergleich("diverged", 1, 1, &fremd),
+            vergleich("behind", 0, 1, &fremd),
+            vergleich("ahead", 1, 0, &fremd),
+            vergleich("ahead", 1, 1, COMMIT),
+            vergleich("ahead", 0, 0, COMMIT),
+            vergleich("identical", 1, 0, COMMIT),
+            vergleich("identical", 0, 0, COMMIT).replace("base_commit", "andere_basis"),
+        ] {
+            p.vergleich = v;
+            assert!(pruefe(&mut p).is_none());
+        }
+        p.vergleich = vergleich("ahead", 1, 0, COMMIT);
+        for tausch in [
+            ("main", "nebenzweig"),
+            ("push", "pull_request"),
+            ("kodex.yml", "anderer.yml"),
+            ("kodex\"", "anderer\""),
+            ("run_id\":15", "run_id\":16"),
+            ("id\":25", "id\":0"),
+            ("DepotSchlopf-Abnahme-v1", "Hinweis"),
+            (COMMIT, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        ] {
+            p.ersatz = Some(tausch);
+            assert!(pruefe(&mut p).is_none(), "{tausch:?}");
+        }
+    }
+
+    #[test]
+    fn ausfall_jedes_abrufs_entwertet_den_bisherigen_beleg() -> Result<(), String> {
+        use depot_journal::programmbeleg::geldstand;
+        use std::fs;
+        let daten = std::env::temp_dir().join(format!("abnahme-sammler-{}", std::process::id()));
+        let programm = daten.join("programm");
+        let name = BAUM.get(..16).ok_or("Name")?;
+        let aktiv = programm.join(name);
+        fs::create_dir_all(&aktiv).map_err(|e| e.to_string())?;
+        let schreiben = |pfad, daten: &[u8]| fs::write(pfad, daten).map_err(|e| e.to_string());
+        schreiben(programm.join("aktuell.txt"), format!("{name}\n").as_bytes())?;
+        let hash = "0".repeat(64);
+        schreiben(aktiv.join("stand.txt"),format!(
+            "programm-v2\nbaum={BAUM}\ndepot_waechter={hash}\ndepot_dienst={hash}\ndepot_sammler={hash}\ndepot_berater={hash}\ndepot_auftrag={hash}\n"
+        ).as_bytes())?;
+        let beleg = geldstand::beleg(
+            COMMIT,
+            BAUM,
+            format!("tree {BAUM}\n\nProbe\n").as_bytes(),
+            b"100644 blob 8b7c362149892ab72701c6e237242ba87a47328b\tCargo.lock\0",
+        )
+        .ok_or("Beleg")?;
+        schreiben(aktiv.join(geldstand::DATEI), &beleg)?;
+        let b = Bereich::<Echt>::einrichten(&daten, "U12345").map_err(|e| e.to_string())?;
+        let zeit = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeit")?;
+        for pfad in ["/workflows/", "/jobs?", "/comments?", "/compare/"] {
+            let mut p = probe();
+            aktualisiere_mit(&b, zeit, &mut p)?;
+            assert!(abnahme::technik_belegt(&b, zeit, COMMIT));
+            p.ausfall = Some(pfad);
+            aktualisiere_mit(&b, zeit, &mut p)?;
+            assert!(!abnahme::technik_belegt(&b, zeit, COMMIT), "{pfad}");
+        }
+        fs::remove_dir_all(daten).map_err(|e| e.to_string())
     }
 }

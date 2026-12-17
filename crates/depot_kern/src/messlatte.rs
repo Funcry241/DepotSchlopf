@@ -226,22 +226,25 @@ pub mod ibkr {
         matches!(rest, "" | FUSSZEILE) || rest.strip_suffix('\n') == Some(FUSSZEILE)
     }
 
-    /// R30. Nur für diese gewöhnlichen Textdateien bleibt eine persönliche
-    /// Erstfreigabe nach erneuter technischer Abnahme übertragbar.
-    pub fn anzeige_oder_dokumentation(pfad: &str) -> bool {
+    /// R30. Der persönliche Geldabdruck bindet die vollständigen Git-Einträge
+    /// dieser Dateien. Die technische Prüfung umfasst weiterhin den ganzen Stand.
+    pub fn geldrelevanter_pfad(pfad: &str) -> bool {
         matches!(
             pfad,
-            "README.md" | "CHANGELOG.md" | "crates/depot_dienst/src/assets/stil.css"
-        ) || (pfad.starts_with("docs/")
-            && std::path::Path::new(pfad)
-                .extension()
-                .is_some_and(|e| e == "md"))
-            || pfad.strip_prefix("kodex/aenderungen/").is_some_and(|name| {
-                !name.contains('/')
-                    && std::path::Path::new(name)
-                        .extension()
-                        .is_some_and(|e| e == "txt")
-            })
+            "Cargo.lock"
+                | "Cargo.toml"
+                | "kodex/festschreibung.txt"
+                | "crates/depot_sammler/src/ibkr.rs"
+        ) || pfad.ends_with("/Cargo.toml")
+            || [
+                "crates/depot_auftrag/",
+                "crates/depot_journal/",
+                "crates/depot_regelwerk/",
+                "crates/depot_kern/",
+                "crates/depot_sammler/src/ibkr/",
+            ]
+            .iter()
+            .any(|ordner| pfad.starts_with(ordner))
     }
 
     /// D14/D15. Die zehn Vergleichswerte bleiben ausschließlich im Papierprofil.

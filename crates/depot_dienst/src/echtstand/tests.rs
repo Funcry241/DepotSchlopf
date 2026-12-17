@@ -15,7 +15,7 @@ fn bereit(t: Zeitpunkt) -> Belege {
         plan: Zeitplan::An,
         lauf: Dienstlauf::Leerlauf,
         fehler: false,
-        bereit_bis: Some(t),
+        technik: Technik::Belegt,
         journal: Journalstand::Abgeschlossen,
         fenster: true,
     }
@@ -68,7 +68,7 @@ fn erstfreigabe_nur_nach_pruefung_des_aktuellen_stands() -> Result<(), String> {
             ..bereit(t)
         },
         Belege {
-            bereit_bis: None,
+            technik: Technik::Offen,
             ..bereit(t)
         },
         Belege {
@@ -104,7 +104,15 @@ fn erstfreigabe_nur_nach_pruefung_des_aktuellen_stands() -> Result<(), String> {
         assert_eq!(weg.contains("Schlüssel einrichten"), f == Schluessel);
         assert_eq!(status.kopf == "AKTIV", f == Gueltig);
         assert!(!status.veraltet(t));
-        assert!(status.veraltet(Zeitpunkt::lies("2026-12-17T10:00:01Z").ok_or("Zeit")?));
+        for sekunden in [1, 899, 900, 901, 902] {
+            let jetzt = t
+                .sekunden()
+                .checked_add(sekunden)
+                .and_then(Zeitpunkt::aus_sekunden)
+                .ok_or("Zeit")?;
+            assert_eq!(status.veraltet(jetzt), sekunden > 900);
+            assert!(!b.betrieb(f, jetzt).veraltet(jetzt));
+        }
     }
     Ok(())
 }
@@ -129,6 +137,10 @@ fn gueltige_freigabe_ist_keine_aussage_ueber_den_naechsten_kauf() -> Result<(), 
         .kopf,
         "WARTET"
     );
+    let ende = Zeitpunkt::lies("2026-12-17T16:25:00Z").ok_or("Zeit")?;
+    let bis_schluss = bereit(ende).betrieb(Freigabe::Gueltig, ende);
+    assert!(!bis_schluss.veraltet(ende));
+    assert!(bis_schluss.veraltet(Zeitpunkt::lies("2026-12-17T16:25:01Z").ok_or("Zeit")?));
     for (zeit, aktiv) in [
         ("2026-12-17T08:19:59Z", false),
         ("2026-12-17T08:20:00Z", true),
