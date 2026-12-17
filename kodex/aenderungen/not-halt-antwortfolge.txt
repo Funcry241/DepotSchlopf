@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Eine überholte Antwort zum NOT-HALT darf die neuere Statusanzeige nicht als bestätigt überschreiben. Die Gegenproben prüfen beide Antwortfolgen und einen unterbrochenen POST.
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs

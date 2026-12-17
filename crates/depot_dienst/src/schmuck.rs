@@ -66,11 +66,6 @@ pub(crate) const STIL: &str = "
 [data-wert].steigt,[data-wert].faellt{animation:wert-hinweis 1.2s ease-out}
 @keyframes wert-hinweis{from{background:color-mix(in srgb,var(--wertfarbe) 20%,transparent)}to{background:transparent}}
 @media(prefers-reduced-motion:reduce){[data-wert].steigt,[data-wert].faellt{animation-timing-function:step-end}}
-@keyframes herz-puls{0%,72%,100%{transform:scale(1)} 36%{transform:scale(1.13)}}
-@media(prefers-reduced-motion:no-preference){
-  #herz[data-zustand=gut] svg{animation:herz-puls 4s ease-in-out infinite}
-  #herz[data-zustand=offen] svg{animation:herz-puls 6s ease-in-out infinite}
-}
 ";
 
 pub(crate) const DACHS_FIGUR: &str = r#"<svg viewBox="0 0 36 36" aria-hidden="true" focusable="false">

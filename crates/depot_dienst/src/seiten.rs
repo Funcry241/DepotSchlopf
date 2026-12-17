@@ -1,6 +1,5 @@
-//! Die zwei Seiten der Oberflaeche: **Live** (Taetigkeit, naechster Lauf, Lagebild mit Budget,
-//! Depot und Gespraech) und **Einrichtung** (die eine Config-Seite). Jeder Text ist maskiert;
-//! das einzige Skript ist `/app.js` (Auffrischen und Verbindungsanzeige).
+//! Seitenrahmen für die Übersicht, die Kontobereiche und die Einrichtung. Jeder Text ist maskiert.
+//! Das einzige Skript ist `/app.js` (Auffrischen und Verbindungsanzeige).
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -773,7 +772,6 @@ fn bereichslinks(profil: Option<Betriebsprofil>) -> (&'static str, &'static str)
 
 fn hauptabschnitt(hier: &str) -> &str {
     match hier {
-        "/papier/" | "/echt" | "/echt/" => "/",
         "/papier/depot" | "/echt/depot" => "/depot",
         "/papier/gespraeche" | "/echt/gespraeche" => "/gespraeche",
         "/papier/einrichtung" | "/echt/einrichtung" | "/aufgaben" => "/einrichtung",
@@ -784,6 +782,11 @@ fn hauptabschnitt(hier: &str) -> &str {
 
 fn hauptlinks(hier: &str, profil: Option<Betriebsprofil>) -> String {
     let (depot, gespraeche) = bereichslinks(profil);
+    // Auf den Bereichsseiten führt die Taste zurück zur gemeinsamen Übersicht.
+    let uebersicht = match hier {
+        "/papier/" | "/echt" | "/echt/" => "Zur Übersicht",
+        _ => "Übersicht",
+    };
     let hier = hauptabschnitt(hier);
     let link = |abschnitt, pfad, text| {
         let aktuell = if abschnitt == hier {
@@ -795,7 +798,7 @@ fn hauptlinks(hier: &str, profil: Option<Betriebsprofil>) -> String {
     };
     format!(
         "{}{}{}{}{}",
-        link("/", "/", "Übersicht"),
+        link("/", "/", uebersicht),
         link("/depot", depot, "Depot"),
         link("/gespraeche", gespraeche, "KI-Gespräche"),
         link("/neuroschlopf", "/neuroschlopf", "NeuroSchlopf"),
@@ -1174,7 +1177,8 @@ fn zeitstrahl_name(art: Art) -> &'static str {
 }
 
 pub(super) fn zeitstrahl(z: &Zustand, jetzt: Zeitpunkt, live: &LiveAngaben<'_>) -> String {
-    let mut s = String::from("<section id=\"zeitstrahl\"><h2>Zeitstrahl</h2>");
+    const KOPF: &str = r#"<section id="zeitstrahl"><h2>Zeitstrahl</h2>"#;
+    let mut s = String::from(KOPF);
     if z.automatik_status() == "angehalten" {
         let klasse = automatik_halt_klasse(z);
         let _ = write!(s, "<p{klasse}>{}</p>", maskiere(&naechster_text(z, None)));
@@ -1200,6 +1204,9 @@ pub(super) fn zeitstrahl(z: &Zustand, jetzt: Zeitpunkt, live: &LiveAngaben<'_>) 
             s,
             "<details id=\"weitere-ki-auftraege\"><summary>Weitere KI-Aufträge und Ergebnisse</summary><ol class=\"zeitstrahl\">{weitere}</ol></details>",
         );
+    }
+    if s == KOPF {
+        s.push_str(r#"<p class="leise">Keine Einträge.</p>"#);
     }
     s.push_str("</section>");
     s
@@ -1337,6 +1344,17 @@ fn zeitstrahl_vermerke(
     })
 }
 
+// Uhrbild und lesbare Zeit stammen immer aus demselben Eintrag.
+fn laufzeit(s: &mut String, uhr: Uhrzeit, seit: bool) {
+    let (h, m) = uhr;
+    let praefix = if seit { "seit " } else { "" };
+    let _ = write!(
+        s,
+        r#"<i class="laufuhr" aria-hidden="true" style="--stunde:{h};--minute:{m}"></i>{praefix}<b>{} Uhr</b> "#,
+        uhrzeit_text(uhr)
+    );
+}
+
 fn zeitstrahl_heute(
     s: &mut String,
     z: &Zustand,
@@ -1365,19 +1383,14 @@ fn zeitstrahl_heute(
     zeilen.sort_by_key(|zeile| (zeile.uhr.is_none(), zeile.uhr));
     let _ = write!(
         s,
-        "<h3>Heute · {} {}</h3><ol class=\"zeitstrahl\">",
+        "<div class=\"zeitfolge\"><h3>Heute · {} {}</h3><ol class=\"zeitstrahl\">",
         wochentag_text(tag),
         datum_text(tag)
     );
     for zeile in zeilen {
         s.push_str("<li>");
         if let Some(uhr) = zeile.uhr {
-            let seit = if zeile.status.1 == "läuft" {
-                "seit "
-            } else {
-                ""
-            };
-            let _ = write!(s, "{seit}<b>{} Uhr</b> ", uhrzeit_text(uhr));
+            laufzeit(s, uhr, zeile.status.1 == "läuft");
         }
         let (klasse, status) = zeile.status;
         let _ = write!(
@@ -1396,7 +1409,7 @@ fn zeitstrahl_heute(
         }
         s.push_str("</li>");
     }
-    s.push_str("</ol>");
+    s.push_str("</ol></div>");
 }
 
 fn zeitstrahl_naechste(
@@ -1408,14 +1421,11 @@ fn zeitstrahl_naechste(
     if naechste.is_empty() {
         return;
     }
-    s.push_str("<h3>Als Nächstes</h3><ol class=\"zeitstrahl\">");
+    s.push_str("<div class=\"zeitfolge\"><h3>Als Nächstes</h3><ol class=\"zeitstrahl\">");
     for (art, tag, uhr) in naechste {
-        let _ = write!(
-            s,
-            "<li><b>{} Uhr</b> {}",
-            uhrzeit_text(*uhr),
-            zeitstrahl_name(*art)
-        );
+        s.push_str("<li>");
+        laufzeit(s, *uhr, false);
+        s.push_str(zeitstrahl_name(*art));
         if *tag != heute {
             let _ = write!(s, " · {} {}", wochentag_text(*tag), datum_text(*tag));
         }
@@ -1426,7 +1436,7 @@ fn zeitstrahl_naechste(
         };
         let _ = write!(s, " · <span class=\"leise\">{status}</span></li>");
     }
-    s.push_str("</ol>");
+    s.push_str("</ol></div>");
 }
 
 fn zeitstrahl_planung(
@@ -2324,7 +2334,7 @@ pub(crate) fn update_leiste(
     s
 }
 
-/// Der Inhalt der Live-Seite (auch `/teil/live`).
+/// Die Papiergeld-Details (auch `/teil/live`).
 pub fn live(token: &str, start: &str, z: &Zustand, jetzt: Zeitpunkt) -> String {
     live_mit_ki(
         token,
@@ -2961,8 +2971,7 @@ fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String
          <p>Automatik · <b>{betrieb}</b></p>{gespeichert}{voraussetzung}\
          {schalter}\
          <h3>Uhrzeiten und automatische Läufe</h3>\
-         <p>Änderungen gelten ab dem Speichern. Kurs- und Terminläufe richten sich nach den Handelstagen der Börsenliste und nach Frankfurter Zeit. Zusätzliche Schlagzeilen lassen sich unten einschalten: täglich {ZEITFENSTER}, frühestens alle 90 Minuten. An börsenfreien Tagen kann ein erfolgreicher Abruf die unten aktivierte Vorbereitung auslösen. Diese Vorbereitung nutzt KI-Budget. \
-         Für beide Börsen ist 07:30 Uhr Frankfurter Zeit voreingestellt.</p>\
+         <p>Automatische Läufe brauchen einen eingeschalteten Zeitplan.</p>\
          {entwurf_hinweis}\
          <form id=\"zeitplan-formular\" method=\"post\" action=\"/zeitplan\" data-aenderungen data-entwurf=\"{entwurf}\">\
          <input type=\"hidden\" name=\"t\" value=\"{token}\">\
@@ -2970,21 +2979,25 @@ fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String
          <div class=\"formularfelder\">\
          <label>Termine abrufen um <input type=\"time\" name=\"termine\" value=\"{}\" aria-describedby=\"zeitplan-uhrzeit\" required></label>\
          <label>Kursabruf um <input type=\"time\" name=\"kurse\" value=\"{}\" aria-describedby=\"zeitplan-uhrzeit\" required></label></div>\
-         <p id=\"zeitplan-uhrzeit\" class=\"leise\">Frankfurter Zeit · 24 Stunden</p>\
+         <p id=\"zeitplan-uhrzeit\" class=\"leise\">Frankfurter Zeit · 24 Stunden · nur an Handelstagen der jeweiligen Börse</p>\
          <p class=\"leise\">{kurse_hinweis}</p>\
          <label><input type=\"checkbox\" name=\"papier_danach\" value=\"ja\"{}> \
-         Nach dem letzten Kursabruf des Tages den Papiertag starten (wenn ein Abruf des Tages \
-         erfolgreich war; gilt nur bei eingeschaltetem Zeitplan)</label>\
-         <label><input type=\"checkbox\" name=\"nachrichten_an\" value=\"ja\"{}> \
-         Zusätzlich tagsüber Schlagzeilen abrufen (empfohlen für das Weltmodell, kostenlos; \
-         gilt nur bei eingeschaltetem Zeitplan)</label>\
-         <label><input type=\"checkbox\" name=\"vorbereitung_an\" value=\"ja\"{}> \
-         An börsenfreien Tagen den nächsten Handelstag vorbereiten (empfohlen; braucht Schlagzeilen und eingeschalteten Zeitplan). {VORBEREITUNG_HAEUFIGKEIT} Möglich {ZEITFENSTER}. \
-         Erst nach bestätigtem Update verfügbar. Der Quellenstand wird auch bei fehlendem KI-Budget belegt. Für KI-Aufrufe gelten der Tagesrahmen und die Rücklage für Erstmeinungen. An Handelstagen werden die Hypothesen in den regulären Aufrufen neu geprüft.</label>\
+         Papiertag nach dem letzten Kursabruf starten, wenn heute ein Abruf erfolgreich war</label>\
+         <label><input type=\"checkbox\" name=\"nachrichten_an\" value=\"ja\"{} aria-describedby=\"zeitplan-schlagzeilen\"> \
+         Kostenlos Schlagzeilen abrufen</label>\
+         <p id=\"zeitplan-schlagzeilen\" class=\"leise\">Täglich {ZEITFENSTER}, frühestens alle 90 Minuten.</p>\
+         <label><input type=\"checkbox\" name=\"vorbereitung_an\" value=\"ja\"{} aria-describedby=\"zeitplan-vorbereitung\"> \
+         An börsenfreien Tagen den nächsten Handelstag vorbereiten</label>\
+         <p id=\"zeitplan-vorbereitung\">Erst nach bestätigtem Update und erfolgreichem Schlagzeilenabruf. Diese Vorbereitung nutzt KI-Budget.</p>\
          <label><input type=\"checkbox\" name=\"hinweis_an\" value=\"ja\"{}> \
-         Windows-Hinweis bei Eingriff (empfohlen; zeigt im Infobereich eine Sprechblase, sobald \
-         ein neuer Grund für „Eingriff nötig“ entsteht oder ein Papiertag ausgefallen ist; löst \
-         nichts aus und gilt auch bei ausgeschaltetem Zeitplan)</label>\
+         Windows-Hinweis bei Eingriff oder ausgefallenem Papiertag (auch bei ausgeschaltetem Zeitplan)</label>\
+         <details id=\"zeitplan-erklaerung\"><summary>Wie laufen Kursabruf, Vorbereitung und Windows-Hinweise ab?</summary>\
+         <p>Für den Kursabruf ist bei beiden Börsen 07:30 Uhr Frankfurter Zeit voreingestellt.</p>\
+         <p>Schlagzeilen sind für das Weltmodell empfohlen. Wenn du auch die Vorbereitung einschaltest, \
+         kann ein erfolgreicher Abruf sie an börsenfreien Tagen auslösen. {VORBEREITUNG_HAEUFIGKEIT} Möglich {ZEITFENSTER}.</p>\
+         <p>Auch ohne KI-Budget wird der Quellenstand belegt. Für KI-Aufrufe gelten der Tagesrahmen und die Rücklage für Erstmeinungen. \
+         An Handelstagen werden die Hypothesen in den regulären Aufrufen neu geprüft.</p>\
+         <p>Windows zeigt bei einem neuen Grund für „Eingriff nötig“ oder einem ausgefallenen Papiertag eine Sprechblase im Infobereich. Der Hinweis löst keine Aktion aus.</p></details>\
          <div class=\"speicher-aktionen\"><p data-speicherstand role=\"status\">Änderungen werden erst durch Speichern wirksam.</p>\
          <button type=\"submit\" name=\"aktion\" value=\"speichern\" data-speichern-hervorheben>{speicher_text}</button> {einschalten}\
          <p>{speicher_hinweis} Du kannst die Einrichtung jederzeit später fortsetzen.</p></div></form></section>",
@@ -3594,6 +3607,23 @@ mod speicherleiste_tests {
         let kurz = Profilkopf::neu(Betriebsprofil::Echtgeld, Some("U1234")).html("/echt/");
         assert!(kurz.contains("IBKR-Echtkonto · U…</span>"));
         assert!(!kurz.contains("U1234"));
+    }
+
+    #[test]
+    fn bereichsseiten_verweisen_auf_die_gemeinsame_uebersicht() {
+        let start = super::hauptlinks("/", None);
+        assert!(start.contains(r#"<a href="/" aria-current="page">Übersicht</a>"#));
+        for (pfad, profil, depot) in [
+            ("/papier/", Betriebsprofil::Papiergeld, "/papier/depot"),
+            ("/echt/", Betriebsprofil::Echtgeld, "/echt/depot"),
+            ("/echt", Betriebsprofil::Echtgeld, "/echt/depot"),
+        ] {
+            let links = super::hauptlinks(pfad, Some(profil));
+            assert!(links.contains(r#"<a href="/">Zur Übersicht</a>"#));
+            assert!(!links.contains("aria-current"));
+            let unterseite = super::hauptlinks(depot, Some(profil));
+            assert!(unterseite.contains(&format!(r#"href="{depot}" aria-current="page">Depot"#)));
+        }
     }
 
     #[test]

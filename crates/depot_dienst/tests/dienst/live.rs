@@ -526,6 +526,47 @@ fn haltformulare_sperren_nur_ihren_bereich_und_nothalt_beide() -> Result<(), Str
 }
 
 #[test]
+fn pilz_folgt_dem_bestaetigten_not_halt_auch_bei_geschlossener_klappe() -> Result<(), String> {
+    use depot_journal::bereichshalt;
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let d = dienst(wurzel.clone(), false);
+    let t = donnerstag(12, 0)?;
+    let pruefe = |stand: &str| {
+        let kennzeichen = format!(r#"data-nothalt="{stand}""#);
+        for pfad in [
+            "/teil/not-halt",
+            "/teil/front",
+            "/",
+            "/papier/",
+            "/echt/",
+            "/einrichtung",
+        ] {
+            let html = get(&d, pfad, t);
+            assert_eq!(html.matches(&kennzeichen).count(), 1, "{pfad} {stand}");
+            if pfad.starts_with("/teil/") {
+                assert_eq!(html.matches("data-start=").count(), 1);
+            } else {
+                assert_eq!(html.matches(r#"action="/not-halt""#).count(), 1);
+                assert!(html.contains("Zum Lösen: Halt aufheben"));
+            }
+        }
+    };
+    pruefe("frei");
+    bereichshalt::setzen(&daten)?;
+    pruefe("frei");
+    assert!(bereichshalt::pruefe_gatewaykonten(&daten, 4002, &["U12345".into()]).is_err());
+    pruefe("frei");
+    bereichshalt::nothalt(&daten)?;
+    pruefe("gesetzt");
+    let marke = daten.join("not-halt");
+    fs::remove_file(&marke).map_err(|e| e.to_string())?;
+    fs::create_dir(&marke).map_err(|e| e.to_string())?;
+    pruefe("offen");
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}
+
+#[test]
 fn auftrag_laeuft_mit_protokoll_und_eindeutiger_kennung() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let t = donnerstag(12, 0)?;
@@ -555,6 +596,28 @@ fn auftrag_laeuft_mit_protokoll_und_eindeutiger_kennung() -> Result<(), String> 
     drop(z);
     assert!(d.schritt(t).is_none());
     assert!(d.sperre().lage.is_some(), "danach das Lagebild");
+    Ok(())
+}
+
+#[test]
+fn zeitstrahl_zeigt_leerstand_nur_ohne_eintraege() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let t = donnerstag(7, 19)?;
+    for pfad in ["/", "/teil/live"] {
+        let html = get(&d, pfad, t);
+        assert!(html.contains(r#"<h2>Zeitstrahl</h2><p class="leise">Keine Einträge.</p>"#));
+    }
+    {
+        let mut z = d.sperre();
+        z.zeitplan.an = true;
+        z.zeitplan.termine = (7, 20);
+    }
+    let html = zeitstrahl_auf_live(&d, t)?;
+    assert!(!html.contains("Keine Einträge."));
+    assert!(html.contains(r#"<div class="zeitfolge"><h3>Als Nächstes</h3>"#));
+    assert!(
+        html.contains(r#"aria-hidden="true" style="--stunde:7;--minute:20"></i><b>07:20 Uhr</b>"#)
+    );
     Ok(())
 }
 
@@ -723,6 +786,7 @@ fn live_zeitstrahl_unterscheidet_geplant_wartend_laufend_und_fehlenden_abschluss
     assert!(wartet.contains("Termine · <span class=\"offen\">wartet"));
     let (nr, kind) = some(d.schritt(start), "Terminabruf")?;
     let laeuft = zeitstrahl_auf_live(&d, start)?;
+    assert!(laeuft.contains(r#"--stunde:7;--minute:21"></i>seit <b>07:21 Uhr</b>"#));
     assert!(laeuft.contains("seit <b>07:21 Uhr</b> Termine · <span class=\"offen\">läuft"));
 
     // Ein Zeitplanvermerk allein belegt kein Ergebnis. Daneben bleibt der echte Start sichtbar.
@@ -869,6 +933,7 @@ fn live_zeitstrahl_zeigt_erfolgreichen_kursabruf_ohne_belegte_abschlusszeit() ->
         zeile.contains("erfolgreich · Abschlusszeit unbekannt"),
         "{zeile}"
     );
+    assert!(!zeile.contains("laufuhr"), "{zeile}");
     assert!(!zeile.contains(" Uhr"), "{zeile}");
     Ok(())
 }
@@ -1245,7 +1310,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "90fbd33a1a8bfdac39b276d543f08fa8e8781163ec1ab5653e649b5e90fd041e"
+        "0fba5480efa54021ac51f97f363e2b278b96d8b24d38a912fedaa8771a291f8f"
     );
     Ok(())
 }

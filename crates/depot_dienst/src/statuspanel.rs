@@ -82,18 +82,24 @@ impl Licht {
 struct Lampe {
     platz: Platz,
     licht: Licht,
-    wert: &'static str,
+    // Ohne Kurzbezeichnung steht der maskierte Grund direkt an der Lampe.
+    wert: Option<&'static str>,
     grund: String,
     ziel: Option<(&'static str, &'static str)>,
     gemeinsam: bool,
 }
 
 impl Lampe {
-    fn neu(platz: Platz, licht: Licht, wert: &'static str, grund: impl Into<String>) -> Self {
+    fn neu(
+        platz: Platz,
+        licht: Licht,
+        wert: impl Into<Option<&'static str>>,
+        grund: impl Into<String>,
+    ) -> Self {
         Self {
             platz,
             licht,
-            wert,
+            wert: wert.into(),
             grund: grund.into(),
             ziel: None,
             gemeinsam: false,
@@ -114,7 +120,7 @@ impl Lampe {
         let Platz { id, name } = self.platz;
         let klasse = self.licht.klasse();
         let grund = maskiere(&self.grund);
-        let wert = self.wert;
+        let wert = self.wert.unwrap_or(&grund);
         let _ = write!(
             s,
             "<details id=\"statuslampe-{id}\" class=\"statuslampe statuslampe--{klasse}\">\
@@ -126,10 +132,10 @@ impl Lampe {
         if self.gemeinsam {
             s.push_str("<span class=\"statuslampe-marke\">gemeinsam</span>");
         }
-        let _ = write!(
-            s,
-            "</summary><div class=\"statuslampe-details\"><p>{grund}</p>"
-        );
+        s.push_str("</summary><div class=\"statuslampe-details\">");
+        if self.wert.is_some() {
+            let _ = write!(s, "<p>{grund}</p>");
+        }
         if let Some((ziel, beschriftung)) = self.ziel {
             let _ = write!(
                 s,
@@ -478,11 +484,11 @@ fn echt(s: &mut String, daten: &Path, d: &Dienst, jetzt: Zeitpunkt) {
 
 fn sammellampe(platz: Platz, stand: Bereichsstand) -> Lampe {
     let (licht, wert) = match stand.befund {
-        Befund::Gut => (Licht::Gut, "Abgleich belegt"),
-        Befund::Freigegeben => (Licht::Gut, "Freigabe gültig"),
-        Befund::Eingriff => (Licht::Halt, "Prüfung nötig"),
-        Befund::Gesperrt => (Licht::Wartet, "Freigabe fehlt"),
-        Befund::Offen => (Licht::Wartet, "Stand offen"),
+        Befund::Gut => (Licht::Gut, Some("Abgleich belegt")),
+        Befund::Freigegeben => (Licht::Gut, Some("Freigabe gültig")),
+        Befund::Eingriff => (Licht::Halt, Some("Prüfung nötig")),
+        Befund::Gesperrt => (Licht::Wartet, Some("Freigabe fehlt")),
+        Befund::Offen => (Licht::Wartet, None),
     };
     Lampe::neu(platz, licht, wert, stand.text).link(stand.ziel, "Bereich ansehen")
 }

@@ -15,7 +15,7 @@ fn bereit(t: Zeitpunkt) -> Belege {
         plan: Zeitplan::An,
         lauf: Dienstlauf::Leerlauf,
         fehler: false,
-        bereit_bis: Some(t),
+        technik: Technik::Belegt,
         journal: Journalstand::Abgeschlossen,
         fenster: true,
     }
@@ -68,7 +68,7 @@ fn erstfreigabe_nur_nach_pruefung_des_aktuellen_stands() -> Result<(), String> {
             ..bereit(t)
         },
         Belege {
-            bereit_bis: None,
+            technik: Technik::Offen,
             ..bereit(t)
         },
         Belege {
@@ -104,8 +104,85 @@ fn erstfreigabe_nur_nach_pruefung_des_aktuellen_stands() -> Result<(), String> {
         assert_eq!(weg.contains("Schlüssel einrichten"), f == Schluessel);
         assert_eq!(status.kopf == "AKTIV", f == Gueltig);
         assert!(!status.veraltet(t));
-        assert!(status.veraltet(Zeitpunkt::lies("2026-12-17T10:00:01Z").ok_or("Zeit")?));
+        for sekunden in [1, 899, 900, 901, 902] {
+            let jetzt = t
+                .sekunden()
+                .checked_add(sekunden)
+                .and_then(Zeitpunkt::aus_sekunden)
+                .ok_or("Zeit")?;
+            assert_eq!(status.veraltet(jetzt), sekunden > 900);
+            assert!(!b.betrieb(f, jetzt).veraltet(jetzt));
+        }
     }
+    Ok(())
+}
+
+#[test]
+fn technikbeleg_im_laufenden_dienst_folgt_zeit_und_programmstand()
+-> Result<(), Box<dyn std::error::Error>> {
+    use depot_journal::programmbeleg::{self, geldstand};
+    use std::fs;
+
+    // Synthetischer Git-Baum mit einer einzigen Cargo.lock, wie im Sammlertest.
+    const COMMIT: &str = "d94190a5d032e72b6ea56111e290637833c3952b";
+    const BAUM: &str = "08f0a95d75f77263fbad1d6776643822dc224e8a";
+    let wurzel = std::env::temp_dir().join(format!("technik-{}", crate::neues_token()));
+    let daten = wurzel.join("daten");
+    let programm = daten.join("programm");
+    let name = BAUM.get(..16).ok_or("Baumkennung")?;
+    let ordner = programm.join(name);
+    fs::create_dir_all(&ordner)?;
+    let aktiv = programmbeleg::Stand {
+        baum: BAUM.into(),
+        ordner: ordner.clone(),
+        abdruecke: programmbeleg::PROGRAMME
+            .iter()
+            .map(|&p| (p.to_owned(), "0".repeat(64)))
+            .collect(),
+    };
+    fs::write(programm.join("aktuell.txt"), format!("{name}\n"))?;
+    let manifest = ordner.join("stand.txt");
+    fs::write(&manifest, aktiv.als_text())?;
+    let belegpfad = ordner.join(geldstand::DATEI);
+    let beleg = geldstand::beleg(
+        COMMIT,
+        BAUM,
+        format!("tree {BAUM}\n\nProbe\n").as_bytes(),
+        b"100644 blob 8b7c362149892ab72701c6e237242ba87a47328b\tCargo.lock\0",
+    )
+    .ok_or("Programmbeleg")?;
+    fs::write(&belegpfad, &beleg)?;
+    let b = Bereich::<Echt>::einrichten(&daten, "U12345").map_err(|e| e.to_string())?;
+    let t = Zeitpunkt::lies("2026-12-17T10:00:17Z").ok_or("Zeit")?;
+    let vorher = Zeitpunkt::lies("2026-12-17T10:00:16Z").ok_or("Zeit")?;
+    abnahme::vermerke(&b, t, Some((COMMIT, BAUM, 15, 25)))?;
+    let mut d = Dienst::neu(
+        wurzel.clone(),
+        "synthetisch".into(),
+        crate::werkbank::cargo_starter(),
+        crate::lagerechner(Arc::new(crate::System)),
+    );
+    d.version = Some(COMMIT.into());
+    let pruefe = |zeit, erwartet| {
+        assert_eq!(abnahme::technik_belegt(&b, zeit, COMMIT), erwartet);
+        assert_eq!(lesen(&d, zeit).status.technik_belegt, erwartet);
+    };
+    // Alles innerhalb einer Minute. Kein periodischer Neuaufbau darf helfen.
+    pruefe(vorher, false);
+    pruefe(t, true);
+    pruefe(vorher, false);
+    pruefe(t, true);
+    fs::remove_file(&belegpfad)?;
+    pruefe(t, false);
+    fs::write(&belegpfad, &beleg)?;
+    pruefe(t, true);
+    fs::remove_file(&manifest)?;
+    pruefe(t, false);
+    fs::write(&manifest, aktiv.als_text())?;
+    pruefe(t, true);
+    abnahme::vermerke(&b, t, None)?;
+    pruefe(t, false);
+    fs::remove_dir_all(wurzel)?;
     Ok(())
 }
 
@@ -129,6 +206,10 @@ fn gueltige_freigabe_ist_keine_aussage_ueber_den_naechsten_kauf() -> Result<(), 
         .kopf,
         "WARTET"
     );
+    let ende = Zeitpunkt::lies("2026-12-17T16:25:00Z").ok_or("Zeit")?;
+    let bis_schluss = bereit(ende).betrieb(Freigabe::Gueltig, ende);
+    assert!(!bis_schluss.veraltet(ende));
+    assert!(bis_schluss.veraltet(Zeitpunkt::lies("2026-12-17T16:25:01Z").ok_or("Zeit")?));
     for (zeit, aktiv) in [
         ("2026-12-17T08:19:59Z", false),
         ("2026-12-17T08:20:00Z", true),

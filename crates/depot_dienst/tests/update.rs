@@ -1516,8 +1516,14 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null}={}) {
+function browser({takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
+  const haltKlassen=new Set(), hinweis={}, beobachter=[];
+  const pilz={classList:{toggle(name,an){if(an)haltKlassen.add(name);else haltKlassen.delete(name);}}};
+  class IntersectionObserver {
+    constructor(melden){this.melden=melden;}
+    observe(ziel){beobachter.push({ziel,melden:this.melden});}
+  }
   const attributes=new Set();
   const banner={hidden:true,textContent:'',setAttribute:n=>attributes.add(n),removeAttribute:n=>attributes.delete(n),hasAttribute:n=>attributes.has(n)}, reconnect={hidden:true}, reconnectLink={href:'/einrichtung'};
   const element=()=>({attribute:{},wechsel:[],textContent:'',getAttribute(n){return this.attribute[n]??null;},setAttribute(n,v){this.attribute[n]=v;this.wechsel.push([n,v]);}});
@@ -1545,11 +1551,14 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
   }));
   const plane=(f,delay)=>{const id=++nr;timers.set(id,{f,at:now+delay});return id;};
   const document={activeElement:null,body:{hasAttribute:()=>takt,toggleAttribute(k,v){this[k]=v;}},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
+    if(id==='update-hinweis')return hinweis;
     if(id.startsWith('ki-budget-'))return budget?.ids[id]??null;
     const fokuselement=elements.map(e=>e.fokuspunkte.get(id)).find(Boolean);
     if(id.startsWith('schritt-'))return fokuselement??null;
     return budget?.ids[id]??fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
   },querySelector:s=>{
+    if(s==='#not-halt')return pilz;
+    if(s==="[data-pilz] output")return haltausgabe;
     if(s===".otterlampe")return tafel;
     if(s==="details#mehr")return {open:true};
     if(s==='form[data-erstfreigabe]')return budget?.erstfreigabe??null;
@@ -1565,7 +1574,7 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
     }
     return known?{getAttribute:()=>known}:null;
   },querySelectorAll:s=>s==='[data-teil]'?elements:s==='form[data-aenderungen]'?forms:[]};
-  vm.runInNewContext(script,{document,navigator:{credentials:budget?.credentials},URL,URLSearchParams,AbortController,Set,Date:{now:()=>now},
+  vm.runInNewContext(script,{document,IntersectionObserver,navigator:{credentials:budget?.credentials},URL,URLSearchParams,AbortController,Set,Date:{now:()=>now},
     FormData:function(form){return Object.entries(form.elements).map(([name,field])=>[name,field.value]);},
     window:{confirm,matchMedia:()=>({matches:bewegungReduziert}),addEventListener:(n,f)=>events[n]=f,
       isSecureContext:!!budget,PublicKeyCredential:budget?{}:null,
@@ -1574,7 +1583,7 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
     setTimeout:plane,clearTimeout:id=>timers.delete(id),
     fetch:(url,options)=>{requests.push({url,options});return response(url,options)}
   });
-  return {banner,herz,figuren,dachs,maus,otter,reconnect,reconnectLink,elements,requests,navigations,events,document,docEvents,get timers(){return timers},
+  return {beobachter,hinweis,haltKlassen,banner,herz,figuren,dachs,maus,otter,reconnect,reconnectLink,elements,requests,navigations,events,document,docEvents,get timers(){return timers},
     async advance(ms){const end=now+ms;for(let i=0;i<200;i++){const due=[...timers.entries()].filter(([,t])=>t.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!due)break;timers.delete(due[0]);now=due[1].at;due[1].f();await new Promise(r=>setImmediate(r));}now=end;}
   };
 }
@@ -1588,6 +1597,22 @@ function formular(input={type:'time',value:'17:45',defaultValue:'17:45'}) {
     classList:{toggle:(c,an)=>an?classes.add(c):classes.delete(c)}};
 }
 function ereignis(target,submitter){return {target,submitter,preventDefault(){this.verhindert=true;}};}
+test('NOT-HALT bleibt beim Sprung zum Journal erreichbar und kehrt beim Hochscrollen zurück',()=>{
+  const b=browser({takt:true,href:'http://127.0.0.1:47410/aufgaben#journal'});
+  assert.equal(b.beobachter.length,1);
+  const {ziel,melden}=b.beobachter[0];
+  // Auf der kurzen Seite ragt der Hinweistext unter dem bereits verdeckten Taster noch ins Fenster.
+  function stand(vorTafel,unterTaster){
+    const bottom=ziel===b.hinweis?vorTafel:unterTaster;
+    return {isIntersecting:bottom>=0,boundingClientRect:{bottom}};
+  }
+  const oben=stand(16,192.5), journal=stand(-173,3.5);
+  melden([oben,journal]);
+  assert.ok(b.haltKlassen.has('abgesetzt'));
+  melden([journal,oben]);
+  assert.ok(!b.haltKlassen.has('abgesetzt'));
+  assert.equal(b.requests.length,0);
+});
 test('Aufgaben übernehmen keinen Serverstand über eine bearbeitete Eingabe',async()=>{
   const f=formular({type:'text',value:'',defaultValue:''});
   const b=browser({parts:1,urls:['/teil/aufgaben'],forms:[f],
@@ -2045,6 +2070,114 @@ test('NOT-HALT sendet einmal trotz offener Eingabe und wartet auf Dienstbeleg',a
     assert.equal(f.input.value,'Entwurf');assert.deepEqual(b.navigations,[]);
   }
 });
+test('Frische Front berichtigt die Haltbestätigung auch bei unverändertem Inhalt',async()=>{
+  for(const vorher of ['gesetzt','frei','offen'])for(const aktuell of ['frei','offen']){
+    let v=1,stand=vorher;
+    const ausgabe={textContent:''},knopf={};
+    const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+    const b=browser({takt:true,parts:1,urls:['/teil/front'],haltausgabe:ausgabe,response:u=>{
+      if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-'+v+'"></i>');
+      if(u==='/not-halt')return {type:'opaqueredirect'};
+      return reply(health()+'<i data-nothalt="'+(u==='/teil/not-halt'?'gesetzt':stand)+'"></i>');
+    }});
+    await b.advance(0);
+    b.docEvents.submit(ereignis(form,knopf));
+    await new Promise(r=>setImmediate(r));
+    assert.match(ausgabe.textContent,/^Halt bestätigt/);
+    if(vorher==='gesetzt'){
+      await b.advance(2000);
+      assert.match(ausgabe.textContent,/^Halt bestätigt/);
+      v++;
+    }
+    stand=aktuell;
+    await b.advance(2000);
+    assert.equal(ausgabe.textContent,aktuell==='frei'?'':'Halt unbestätigt',vorher+' → '+aktuell);
+    assert.equal(b.requests.filter(r=>r.url==='/not-halt').length,1);
+  }
+});
+test('Leere oder mehrdeutige Front entwertet die Bestätigung und wiederholt bei gleicher Version',async()=>{
+  const aktiv='<i data-nothalt="gesetzt"></i>';
+  const gueltig=health()+aktiv;
+  for(const kaputt of ['',aktiv,health('')+aktiv,health('fremd')+aktiv,health(),
+      health()+'<i data-nothalt="anders"></i>',gueltig+'<i data-nothalt="frei"></i>']){
+    const ausgabe={textContent:'Halt bestätigt.'};
+    let abrufe=0;
+    const b=browser({takt:true,parts:1,urls:['/teil/front'],haltausgabe:ausgabe,response:u=>{
+      if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-1"></i>');
+      return reply(++abrufe===1?kaputt:gueltig);
+    }});
+    await b.advance(0);
+    assert.equal(b.document.body['data-ungeklaert'],true,kaputt);
+    assert.equal(ausgabe.textContent,'Halt unbestätigt');
+    assert.equal(b.elements[0].innerHTML,'alt');
+    await b.advance(2000);
+    assert.equal(b.document.body['data-ungeklaert'],false);
+    assert.equal(b.elements[0].innerHTML,gueltig);
+    await b.advance(2000);
+    assert.equal(abrufe,2);
+  }
+});
+for(const fall of ['beleg-spaet','front-spaet','post-spaet']){
+  test('NOT-HALT berücksichtigt die Startreihenfolge der Abrufe: '+fall,async()=>{
+    const postSpaet=fall==='post-spaet';
+    for(const stand of (postSpaet?['abbruch','neustart','wechsel']:['frei','offen','fehler'])){
+      let posten,lesen,front,takt=0;
+      const ausgabe={textContent:''},knopf={};
+      const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+      const b=browser({takt:true,parts:1,urls:['/teil/front'],haltausgabe:ausgabe,response:u=>{
+        if(u==='/not-halt')return postSpaet?new Promise(r=>{posten=r;}):{type:'opaqueredirect'};
+        if(u==='/teil/not-halt')return new Promise(r=>{lesen=r;});
+        if(u==='/teil/takt'){
+          takt++;
+          if(takt===2&&stand==='abbruch')throw Error('offline');
+          const start=takt===2&&stand==='wechsel'?'neu':'alt';
+          return reply(health(start,takt!==2||stand!=='neustart')+'<i data-version="1-1-'+takt+'"></i>');
+        }
+        if(takt===2)return new Promise(r=>{front=r;});
+        return reply(health()+'<i data-nothalt="frei"></i>');
+      }});
+      const weiter=()=>new Promise(r=>setImmediate(r));
+      await b.advance(0);
+      b.docEvents.submit(ereignis(form,knopf));
+      await weiter();
+      await b.advance(2000);
+      const antwort=()=>front(stand==='fehler'?{ok:false,status:503}:reply(health()+'<i data-nothalt="'+stand+'"></i>'));
+      if(postSpaet){posten({type:'opaqueredirect'});await weiter();}
+      else if(fall==='beleg-spaet'){antwort();await weiter();}
+      if(!postSpaet)assert.equal(typeof lesen,'function');
+      if(lesen){lesen(reply(health()+'<i data-nothalt="gesetzt"></i>'));await weiter();}
+      if(fall==='front-spaet'){antwort();await weiter();}
+      assert.doesNotMatch(ausgabe.textContent,/^Halt bestätigt/,stand);
+      assert.equal(knopf.disabled,false);
+      assert.equal(b.requests.filter(r=>r.url==='/not-halt').length,1);
+      if(stand==='fehler')assert.equal(b.document.body['data-ungeklaert'],true);
+    }
+  });
+}
+test('Eine schon laufende Frontanfrage lässt eine jüngere Haltbestätigung stehen',async()=>{
+  for(const spaet of ['frei','offen','fehler']){
+    let abschliessen;
+    const ausgabe={textContent:''},knopf={};
+    const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+    const b=browser({takt:true,parts:1,urls:['/teil/front'],haltausgabe:ausgabe,response:u=>{
+      if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-1"></i>');
+      if(u==='/not-halt')return {type:'opaqueredirect'};
+      if(u==='/teil/front'&&!abschliessen)return new Promise(r=>{abschliessen=r;});
+      return reply(health()+'<i data-nothalt="gesetzt"></i>');
+    }});
+    await b.advance(0);
+    b.docEvents.submit(ereignis(form,knopf));
+    await new Promise(r=>setImmediate(r));
+    assert.match(ausgabe.textContent,/^Halt bestätigt/);
+    abschliessen(spaet==='fehler'?{ok:false,status:409}:reply(health()+'<i data-nothalt="'+spaet+'"></i>'));
+    await new Promise(r=>setImmediate(r));
+    assert.match(ausgabe.textContent,/^Halt bestätigt/);
+    assert.equal(b.elements[0].innerHTML,'alt');
+    await b.advance(2000);
+    assert.match(b.elements[0].innerHTML,/data-nothalt="gesetzt"/);
+    assert.match(ausgabe.textContent,/^Halt bestätigt/);
+  }
+});
 test('Aufgaben wechseln als Block, behalten den Fokus und verbergen veraltete Entwarnungen',async()=>{
   let v=1, fehler=false;
   const b=browser({takt:true,parts:1,urls:['/teil/aufgabenliste'],response:u=>{
@@ -2210,6 +2343,46 @@ test('Echtstand und Aufgaben verbergen bei fehlendem Abruf die vorherige Entwarn
       assert.equal(b.document.body['data-ungeklaert'],v!==4);
     }
     assert.ok(b.elements[0].innerHTML.includes('Stand 4'));
+  }
+});
+test('Statuslampen verwerfen unbestätigte Antworten und wiederholen den Abruf bei gleicher Version',async()=>{
+  for(const [index,profil] of ['papier','echt','gemeinsam'].entries()){
+    const url='/teil/statuspanel?profil='+profil;
+    const ids=profil==='gemeinsam'?['papier','echt','nothalt']:['broker','abgleich','halt','kaeufe','freigabe'];
+    const panel=wert=>'<div class="statuspanel-lampen">'+ids.map(id=>
+      '<div class="statuspanel-gruppe"><details id="statuslampe-'+id+'" class="statuslampe statuslampe--wartet">'+
+      '<summary id="statuslampe-'+id+'-schalter"><span class="statuslampe-wert">'+wert+'</span></summary>'+
+      '<div class="statuslampe-details"></div></details></div>').join('')+'</div>';
+    const stand=wert=>'<span hidden data-start="alt"></span>'+panel(wert);
+    const fehler={leer:'',ohne:panel('Ohne Kennung'),unbesetzt:health('')+panel('Leer'),
+      fremd:health('fremd')+panel('Fremd'),konflikt:null};
+    // Fehler sowohl beim ersten Öffnen als auch nach einer bestätigten Anzeige.
+    for(const [fall,antwort] of Object.entries(fehler))for(const fehlerBei of [1,2]){
+      const probe=profil+' / '+fall+' / Abruf '+fehlerBei;
+      const version=[1,1,1];
+      let abrufe=0;
+      const b=browser({takt:true,parts:1,urls:[url],response:u=>{
+        if(u==='/teil/takt')return reply(health()+'<i data-version="'+version.join('-')+'"></i>');
+        abrufe++;
+        if(abrufe===fehlerBei)return antwort===null?Promise.resolve({ok:false,status:409}):reply(antwort);
+        return reply(stand(abrufe<fehlerBei?'Bisher':'Neu'));
+      }});
+      const zuvor=b.elements[0].innerHTML;
+      if(fehlerBei===2){
+        await b.advance(0);
+        assert.equal(b.elements[0].innerHTML,stand('Bisher'),probe);
+        version[index]++;
+      }
+      await b.advance(fehlerBei===1?0:2000);
+      assert.equal(b.document.body['data-ungeklaert'],true,probe);
+      assert.equal(b.elements[0].innerHTML,fehlerBei===1?zuvor:stand('Bisher'),probe);
+      await b.advance(2000);
+      assert.equal(b.document.body['data-ungeklaert'],false,probe);
+      assert.equal(b.elements[0].innerHTML,stand('Neu'),probe);
+      assert.equal(abrufe,fehlerBei+1,probe);
+      await b.advance(2000);
+      assert.equal(abrufe,fehlerBei+1,probe);
+    }
   }
 });
 test('Kopffiguren wechseln unabhängig und nur bei einer Statusänderung',async()=>{
