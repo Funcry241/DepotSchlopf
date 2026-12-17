@@ -50,7 +50,7 @@ pub(crate) struct Speicher {
     pub papier: Anzeigestand<Papier>,
     pub echt: Anzeigestand<Echt>,
     pub gemeinsam: Option<String>,
-    pub aufgaben: Option<std::sync::Arc<Vec<crate::aufgaben::Aufgabe>>>,
+    pub aufgaben: Option<std::sync::Arc<crate::aufgaben::Aufgabenstand>>,
     pub front: Option<String>,
     betrieb: u64,
 }

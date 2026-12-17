@@ -491,6 +491,35 @@ fn live_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
     antwort(200, HTML, s.as_bytes())
 }
 
+fn papierzusatz(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> String {
+    let mut html = mindesteinsatz_formular(d);
+    html.push_str(&splitverdacht::formular(d));
+    html.push_str(&ibkr_papier::einrichtung(
+        d,
+        &a.abfrage,
+        ibkr_papier::gespeichert(d),
+        jetzt,
+    ));
+    html
+}
+
+fn gemeinsamer_zusatz(
+    d: &Dienst,
+    a: &Anfrage,
+    jetzt: Zeitpunkt,
+    tag: Option<depot_kern::Datum>,
+    gemini_stand: depot_lage::SchluesselStand,
+) -> String {
+    let mut html = gemini::einrichtung(d, gemini_stand, tag, &a.abfrage);
+    html.push_str(&sicherung::formular(
+        &d.token,
+        &sicherung::ziel(&d.wurzel),
+        &sicherungsinfo(d, jetzt),
+    ));
+    html.push_str(&analyse::massstab::einrichtung(d));
+    html
+}
+
 fn einrichtungsseite(
     d: &Dienst,
     u: &dyn Umwelt,
@@ -553,25 +582,11 @@ fn einrichtungsseite(
         schluessel_stand(gemini_schluessel, &protokoll, Wer::Gemini.protokoll())
     };
     let zusatz = if papier {
-        let mut html = mindesteinsatz_formular(d);
-        html.push_str(&splitverdacht::formular(d));
-        html.push_str(&ibkr_papier::einrichtung(
-            d,
-            &a.abfrage,
-            ibkr_papier::gespeichert(d),
-            jetzt,
-        ));
-        html
+        papierzusatz(d, a, jetzt)
     } else {
-        let mut html = gemini::einrichtung(d, gemini_stand, tag, &a.abfrage);
-        html.push_str(&sicherung::formular(
-            &d.token,
-            &sicherung::ziel(&d.wurzel),
-            &sicherungsinfo(d, jetzt),
-        ));
-        html.push_str(&analyse::massstab::einrichtung(d));
-        html
+        gemeinsamer_zusatz(d, a, jetzt, tag, gemini_stand)
     };
+    let aufgaben = (!papier).then(|| aufgaben::uebersicht(d, u, jetzt));
     let zustand = d.sperre();
     let gespeichert = seiten::Einrichtung {
         zeitplan_gespeichert: match datei {
@@ -581,9 +596,7 @@ fn einrichtungsseite(
         },
         ..gespeichert
     };
-    let inhalt = if papier {
-        seiten::einrichtung(&d.token, &d.start, &zustand, tag, &gespeichert, &zusatz)
-    } else {
+    let inhalt = if let Some(aufgaben) = aufgaben {
         let sperre = update_sperre(d, &zustand);
         let update = seiten::UpdateAnzeige {
             sperre: sperre.as_ref(),
@@ -591,7 +604,17 @@ fn einrichtungsseite(
             jetzt: Some(jetzt),
             freigabe: d.update_freigabe(&zustand),
         };
-        seiten::gemeinsame_einrichtung(&d.token, &d.start, &zustand, &gespeichert, &zusatz, update)
+        seiten::gemeinsame_einrichtung(
+            &d.token,
+            &d.start,
+            &zustand,
+            &gespeichert,
+            &zusatz,
+            update,
+            &aufgaben,
+        )
+    } else {
+        seiten::einrichtung(&d.token, &d.start, &zustand, tag, &gespeichert, &zusatz)
     };
     drop(zustand);
     antwort(

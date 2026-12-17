@@ -1,0 +1,13 @@
+klasse: Funktion
+zweck: Fällige Aufgaben in der Einrichtung mit Grund und direktem Ziel anzeigen und NOT-HALT als mechanischen Pilztaster gestalten
+pfade:
+crates/depot_dienst/src/anzeige.rs
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/aufgaben.rs
+crates/depot_dienst/src/ib_gateway_start.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/aufgaben.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs

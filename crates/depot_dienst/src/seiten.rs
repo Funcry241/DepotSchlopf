@@ -3393,17 +3393,20 @@ pub(crate) fn gemeinsame_einrichtung(
     e: &Einrichtung,
     zusatz: &str,
     update: UpdateAnzeige<'_>,
+    aufgaben: &str,
 ) -> String {
-    let mut s = String::from(
-        "<section><h2>Gemeinsame Einrichtung</h2>\
-         <p><a class=\"aktion\" href=\"/aufgaben\">Deine Aufgaben<span data-teil=\"/teil/aufgabenzahl\"></span></a></p>\
-         <p><a id=\"ibkr-papier\" href=\"/papier/einrichtung\">Papiergeld-Einstellungen</a> · \
-         <a href=\"/echt/einrichtung\">Echtgeld einrichten</a></p>\
-         <p><a id=\"journal\" href=\"/papier/einrichtung#journal\">Journal</a> · \
-         <a id=\"zeitplan\" href=\"/papier/einrichtung#zeitplan\">Zeitplan</a> · \
-         <a id=\"ki-einstellungen\" href=\"/papier/einrichtung#ki-einstellungen\">KI-Profil Papiergeld</a> · \
-         <a href=\"/echt/einrichtung#ki-einstellungen\">KI-Profil Echtgeld</a> · \
-         <a id=\"papierfreigabe\" href=\"/papier/einrichtung#papierfreigabe\">Papierfreigabe</a></p></section>",
+    // Frühere Lesezeichen zeigen nur den jeweils angesprungenen Verweis.
+    let mut s = format!(
+        r#"<section><div class="einrichtungskopf"><h2>Gemeinsame Einrichtung</h2>
+        <div><a id="ibkr-papier" href="/papier/einrichtung">Papiergeld-Einstellungen</a> · <a href="/echt/einrichtung">Echtgeld einrichten</a></div></div>
+        <div class="einstellungsziele">
+        <a id="journal" href="/papier/einrichtung#journal">Journal</a>
+        <a id="zeitplan" href="/papier/einrichtung#zeitplan">Zeitplan</a>
+        <a id="ki-einstellungen" href="/papier/einrichtung#ki-einstellungen">KI-Profil Papiergeld</a>
+        <a id="papierfreigabe" href="/papier/einrichtung#papierfreigabe">Papierfreigabe</a></div>
+        <div class="aufgabenliste" aria-live="polite" aria-atomic="true">
+        <div data-teil="/teil/aufgabenliste">{aufgaben}</div>
+        <p class="lesefehler">Aufgaben nicht lesbar · Verbindung wird geprüft.</p></div></section>"#
     );
     update_teil(token, start, z, e, &mut s, update);
     if !matches!(&e.ki_halt, Ok(None)) {
