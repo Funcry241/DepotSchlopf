@@ -189,6 +189,20 @@
     knopf.disabled = false;
     textSetzen(status, fehler);
   }
+  function haltstand(html) {
+    var marken = html.match(/data-nothalt="[^"]*"/g);
+    if (marken?.length !== 1) { return null; }
+    return /data-nothalt="(gesetzt|frei|offen)"/.exec(marken[0])?.[1];
+  }
+  function zeigeHalt(stand) {
+    // Der Beleg nach dem Klick kann vor der nächsten Frontantwort ankommen.
+    var marke = document.querySelector(".frontwerte > [data-nothalt]");
+    if (marke?.dataset && marke.dataset.nothalt !== stand) { marke.dataset.nothalt = stand; }
+    var ausgabe = document.querySelector("[data-pilz] output");
+    if (stand !== "gesetzt" && ausgabe?.textContent?.startsWith("Halt bestätigt")) {
+      ausgabe.textContent = stand === "frei" ? "" : "Halt unbestätigt";
+    }
+  }
   async function nothalt(form) {
     var ausgabe = form.querySelector("output");
     var knopf = form.querySelector("button");
@@ -202,7 +216,8 @@
         body:new URLSearchParams(new FormData(form)), signal:a.signal});
       if (!(r.type === "opaqueredirect" || r.ok)) { return; }
       var t = await lade("/teil/not-halt");
-      if (kennung(t) === start && t.includes('data-nothalt="gesetzt"')) {
+      if (start && kennung(t) === start && haltstand(t) === "gesetzt") {
+        zeigeHalt("gesetzt");
         ausgabe.textContent = "Halt bestätigt. Bereits gesendete Aufträge bleiben im Abgleich.";
         standFolge += 1;
       }
@@ -496,6 +511,38 @@
     d.dataset.konsoleGeoeffnet = "ja";
     konsolePosition(d, null);
   }, true);
+  // Beim Teilabruf werden die Elemente ersetzt. Nur belegte Messwerte
+  // desselben Instruments übernehmen, nie die Ruhestellung als Messwert.
+  function messwerke(ziel) {
+    var stand = new Map();
+    ziel.querySelectorAll(".nadel, [data-walzen]").forEach(function (element) {
+      if (element.closest("svg")?.querySelector(".aus")) { return; }
+      var bereich = element.closest("details[id]")?.id || "";
+      stand.set(bereich + "/" + (element.dataset.walzen || "Zeiger"), element);
+    });
+    return stand;
+  }
+  function messwerkwechsel(ziel, alt) {
+    messwerke(ziel).forEach(function (neu, id) {
+      var vorher = alt.get(id);
+      if (!vorher || !neu.animate) { return; }
+      if (!neu.dataset.walzen) {
+        var von = vorher.style.transform, bis = neu.style.transform;
+        if (von && bis && von !== bis) {
+          neu.animate([{transform:von}, {transform:bis}],
+            {duration:600, easing:"cubic-bezier(.3,1.4,.5,1)"});
+        }
+        return;
+      }
+      var ziffern = Array.from(vorher.querySelectorAll("i")).reverse();
+      Array.from(neu.querySelectorAll("i")).reverse().forEach(function (walze, stelle) {
+        if (ziffern[stelle]?.textContent !== walze.textContent) {
+          walze.animate([{transform:"translateY(-20%)"}, {transform:"none"}],
+            {duration:300, easing:"ease-out"});
+        }
+      });
+    });
+  }
   function geldwerte(ziel) {
     return ziel.querySelectorAll("[data-wert][data-schluessel]");
   }
@@ -574,6 +621,7 @@
     var aufgaben = url === "/teil/aufgaben";
     var echtstand = url === "/teil/echtstand";
     var uebersicht = url === "/teil/gemeinsam";
+    var front = url === "/teil/front";
     var zuletzt = mitTakt ? ziel.innerHTML : null;
     var geldstand = null;
     var letzteVersion = null;
@@ -581,7 +629,8 @@
       if (fach && (!mehr?.open || !fach.open)) { return true; }
       if (mitTakt && (statuspanel || url === "/teil/klappe") && !mehr?.open) { return true; }
       var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
-      var version = v ? generation + "/" + standFolge + "/" + v[index] : null;
+      var folge = standFolge;
+      var version = v ? generation + "/" + folge + "/" + v[index] : null;
       if (version && letzteVersion === version) { return true; }
       var g = generation;
       var fehler = false;
@@ -593,14 +642,18 @@
         }
         var t = await lade(abfrage);
         if (g !== generation || pausiert || neuladen) { return; }
+        // Eine inzwischen bestätigte Betätigung löst einen neuen Abruf aus.
+        if (front && folge !== standFolge) { return true; }
         if (liste) {
           if (!t.includes('id="aufgaben-alle"')) { throw new Error("Aufgaben nicht lesbar"); }
           ziel.hidden = false;
         }
         var neu = kennung(t);
-        if (mitTakt && (aufgaben || echtstand || uebersicht) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
+        if (mitTakt && (aufgaben || echtstand || uebersicht || statuspanel || front) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
         // Der zentrale Verbindungstest wartet auf die Bestätigung und lädt genau einmal neu.
         if (start && neu && neu !== start) { return false; }
+        var halt = front && mitTakt && haltstand(t);
+        if (front && mitTakt && !halt) { throw new Error("Haltstand fehlt"); }
         var geldKennung = generation + "/" + geldVerbindung;
         var geldAnimation = geldstand === geldKennung && !herzVerbindung;
         geldstand = herzVerbindung ? null : geldKennung;
@@ -610,7 +663,6 @@
               || Array.from(ziel.querySelectorAll("form[data-aenderungen]")).some(istGeaendert))) { return true; }
           var geldbewegung = papierpruefungen && ziel.querySelector("form#geldbewegung");
           if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return true; }
-          var front = url === "/teil/front";
           var fokusImTeil = (front || liste || uebersicht || url.startsWith("/teil/instrumente") || papierpruefungen
             || url === "/teil/live" || statuspanel || fach) && fokus && ziel.contains(fokus);
           var fokusId = fokusImTeil ? fokus.id : "";
@@ -623,6 +675,8 @@
               werte.set(e.dataset.schluessel, Number(e.dataset.wert));
             });
           }
+          var instrumente = geldAnimation && (uebersicht || url.startsWith("/teil/instrumente"))
+            && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? messwerke(ziel) : null;
           var protokolle = new Map();
           ziel.querySelectorAll("details[id]").forEach(function (d) {
             var pre = d.querySelector("pre.konsole");
@@ -656,6 +710,7 @@
             if (d.open || (vorher && vorher.geoeffnet)) { d.dataset.konsoleGeoeffnet = "ja"; }
             konsolePosition(d, vorher && vorher.position);
           });
+          if (instrumente?.size) { messwerkwechsel(ziel, instrumente); }
           if ((fokusId || haltlampe) && document.activeElement === document.body) {
             var ersatz = fokusId ? document.getElementById(fokusId) : null;
             if ((liste || uebersicht) && !ersatz) { ersatz = document.getElementById("aufgaben-alle"); }
@@ -669,9 +724,12 @@
             }
           }
         }
+        // Auch bei unverändertem HTML kann inzwischen der Taster betätigt worden sein.
+        if (halt) { zeigeHalt(halt); }
         letzteVersion = version;
         return true;
       } catch (_) {
+        if (front && folge !== standFolge) { return true; }
         fehler = true;
         geldstand = null;
         if (liste && g === generation) { ziel.hidden = true; letzteVersion = null; }

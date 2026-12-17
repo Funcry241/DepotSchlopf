@@ -8,7 +8,11 @@ use depot_kern::{BeraterId, Zeitpunkt};
 use depot_lage::html::maskiere;
 use std::fmt::Write as _;
 
-pub const LOGO: &str = r##"<svg viewBox="0 0 220 38" width="220" height="38" aria-hidden="true"><defs><linearGradient id="silber" x2="0%" y2="100%"><stop stop-color="#f8fbff"/><stop offset=".42" stop-color="#d9dde0"/><stop offset=".54" stop-color="#9aa3a8"/><stop offset="1" stop-color="#e8ecee"/></linearGradient></defs><g transform="skewX(-7)" font-size="29" font-weight="800" letter-spacing="-.6"><text x="6" y="30" fill="#121314" textLength="205" lengthAdjust="spacingAndGlyphs">DepotSchlopf</text><text x="6" y="28" fill="url(#silber)" textLength="205" lengthAdjust="spacingAndGlyphs">DepotSchlopf</text></g></svg>"##;
+pub const LOGO: &str = r##"<svg viewBox="0 0 220 38" width="220" height="38" aria-hidden="true">
+<g font-size="26" font-weight="800" letter-spacing="1.5">
+<text x="2" y="29" fill="#121412" textLength="216" lengthAdjust="spacingAndGlyphs">DepotSchlopf</text>
+<text x="2" y="27" fill="#e6e1d2" textLength="216" lengthAdjust="spacingAndGlyphs">DepotSchlopf</text>
+</g></svg>"##;
 
 pub(super) fn get(
     d: &Dienst,
@@ -45,7 +49,10 @@ pub(super) fn halt(d: &Dienst) -> String {
         Ok(false) => "frei",
         Err(_) => "offen",
     };
-    format!(r#"<i data-start="{}" data-nothalt="{stand}"></i>"#, d.start)
+    format!(
+        r#"<i hidden data-start="{}" data-nothalt="{stand}"></i>"#,
+        maskiere(&d.start)
+    )
 }
 
 pub(super) fn einsetzen(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, antwort: Vec<u8>) -> Vec<u8> {
@@ -73,7 +80,12 @@ pub(super) fn einsetzen(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, antwort: V
         return antwort;
     }
     let stopp = format!(
-        r#"<section class="not-halt" id="not-halt"><form method="post" action="/not-halt" data-pilz><input type="hidden" name="t" value="{}"><button type="submit" aria-label="Not-Halt: Papiergeld und Echtgeld anhalten" aria-describedby="haltwirkung"><span></span>NOT-HALT</button><small id="haltwirkung">Neue Aufträge beider Bereiche stoppen</small><output role="status" aria-live="assertive"></output></form></section>"#,
+        r#"<section class="not-halt" id="not-halt"><form method="post" action="/not-halt" data-pilz>
+<input type="hidden" name="t" value="{}">
+<button type="submit" aria-label="Not-Halt: Papiergeld und Echtgeld anhalten" aria-describedby="haltwirkung"><span></span>NOT-HALT</button>
+<small id="haltwirkung">Neue Aufträge beider Bereiche stoppen</small>
+<div class="haltmeldung"><output role="status" aria-live="assertive"></output><span class="entriegelung">Zum Lösen: Halt aufheben</span></div>
+</form></section>"#,
         maskiere(&d.token)
     );
     let html =
@@ -132,7 +144,9 @@ pub(super) fn werte(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
         let e=betriebsart(d,jetzt,true);
         format!(r#"<div class="betriebspaar"><a href="/papier/" data-zustand="{p}">Papiergeld <b>{p}</b></a><a href="/echt/" data-zustand="{e}">Echtgeld <b>{e}</b></a></div>"#)
     }).unwrap_or_else(||"Stand ungeklärt".to_owned());
-    format!("{}{zustand}{lampe}", crate::seiten::marke(&d.start))
+    // Nur der gemeinsame Not-Halt drückt den Pilz. Ein Bereichshalt kann
+    // dieselbe Beschriftung „HALT“ tragen, ohne den Taster zu verriegeln.
+    format!("{}{zustand}{lampe}", halt(d))
 }
 
 fn kontaktzeit(zeit: Option<Zeitpunkt>, jetzt: Zeitpunkt) -> Option<String> {
