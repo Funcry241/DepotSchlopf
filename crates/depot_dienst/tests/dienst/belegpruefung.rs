@@ -2,7 +2,9 @@ use super::*;
 use depot_journal::{
     Journal, KiAufruf, KiAufrufErgebnis, KiZweck, Lesecache, NachrichtBeleg,
     gespraeche::{Gespraech, anhaengen},
-    neurofrage::{NeuroAuftragId, NeuroErgebnis, NeuroRunde, NeuroUrteil, NeuroUrteilswert},
+    neurofrage::{
+        NeuroAuftragId, NeuroErgebnis, NeuroFrage, NeuroRunde, NeuroUrteil, NeuroUrteilswert,
+    },
 };
 use depot_kern::{Cent, modelle::BeraterEinstellung};
 use depot_lage::blindpruefung::prueffaelle_mit_zeilen;
@@ -76,7 +78,7 @@ fn textprobe_bindet_lokale_rangwerte_an_dieselben_belege() -> Result<(), String>
 
 #[test]
 fn textprobe_merkt_nur_die_vereinigten_top3_fuer_gewahlte_ki_vor() -> Result<(), String> {
-    use depot_journal::{ki_einstellungen, neurofrage::NeuroFrage};
+    use depot_journal::ki_einstellungen;
     use depot_kern::{
         abdruck::sha256_hex,
         json,
@@ -1080,4 +1082,167 @@ fn nur_belegte_paare_und_gueltige_urteile_mit_token_werden_angenommen() -> Resul
     );
     assert_eq!(get(&d, PFAD, zeit), vorher);
     Ok(())
+}
+
+fn vorpruefung_fuer_anzeige() -> Result<(Arc<Dienst>, NeuroFrage), String> {
+    let wurzel = ordner()?;
+    let zeit = beispiel(&wurzel)?;
+    let tag = some(zeit.frankfurt_tag(), "Prüftag")?;
+    let daten = wurzel.join("daten");
+    let pfad = daten.join("journal.txt");
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    journal
+        .schliesse_ab(tag, Cent(1000), &journal.bestaetigt().1)
+        .map_err(|e| format!("{e:?}"))?;
+    drop(journal);
+    let sammlung = daten.join("neuroschlopf-fragen");
+    fs::create_dir(&sammlung).map_err(|e| e.to_string())?;
+    let id = some(
+        NeuroAuftragId::neu(&"a".repeat(64), NeuroRunde::Erstfrage),
+        "Fall",
+    )?;
+    let frage = NeuroFrage {
+        id,
+        wer: BeraterId::Maus,
+        thesen_wer: BeraterId::Maus,
+        these_vom: tag,
+        these_gueltig_bis: tag,
+        isin: depot_kern::Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?,
+        these: "Die <These> bleibt beim Aufklappen vollständig lesbar.".into(),
+        bisher_zeile: None,
+        beleg_zeile: 71,
+        quelle: "Quelle & Archiv".into(),
+        bisher: None,
+        jetzt: "Meldung <Original>".into(),
+        bekannt: zeit,
+        nachfrage: None,
+    };
+    Ok((dienst(wurzel, true), frage))
+}
+
+fn frage_speichern(d: &Dienst, f: &NeuroFrage) -> Result<(), String> {
+    let sammlung = d.wurzel.join("daten/neuroschlopf-fragen");
+    let wer = match f.wer {
+        BeraterId::Dachs => "dachs",
+        BeraterId::Maus => "maus",
+    };
+    let name = format!("{}-{wer}-{}.frage.json", f.id.fall(), f.id.runde().text());
+    fs::write(sammlung.join(name), f.text()).map_err(|e| e.to_string())
+}
+
+fn externe_fragen(d: &Dienst, zeit: Zeitpunkt) -> Result<String, String> {
+    let html = get(d, "/neuroschlopf", zeit);
+    let (_, fragen) = some(
+        html.split_once("Externe Fragen von NeuroSchlopf</h3>"),
+        "Überschrift",
+    )?;
+    Ok(fragen.to_owned())
+}
+
+#[test]
+fn vorpruefung_vergleicht_einzelurteile_ohne_die_eingabe_zu_verdoppeln() -> Result<(), String> {
+    use BeraterId::{Dachs, Maus};
+
+    let (d, mut frage) = vorpruefung_fuer_anzeige()?;
+    let pfad = d.wurzel.join("daten/journal.txt");
+    let id = frage.id.clone();
+    let tag = frage.these_vom;
+    let zeit = frage.bekannt;
+    let anzeige = || externe_fragen(&d, zeit);
+    frage_speichern(&d, &frage)?;
+    belege_kiurteil(&pfad, tag, id.clone(), Maus, NeuroUrteilswert::Offen, None)?;
+    let einzeln = anzeige()?;
+    assert_eq!(einzeln.matches("<article>").count(), 1);
+    assert!(einzeln.contains("Einzelbewertung · Lässt die These offen"));
+    frage.wer = Dachs;
+    frage_speichern(&d, &frage)?;
+    assert!(anzeige()?.contains("Keine Übermittlung belegt."));
+    belege_kiurteil(
+        &pfad,
+        tag,
+        id.clone(),
+        Dachs,
+        NeuroUrteilswert::KeinBezug,
+        None,
+    )?;
+    let vorher = fs::read(&pfad).map_err(|e| e.to_string())?;
+    let beide = anzeige()?;
+    assert_eq!(
+        beide
+            .matches("Die &lt;These&gt; bleibt beim Aufklappen vollständig lesbar.")
+            .count(),
+        1
+    );
+    assert_eq!(beide.matches("Historischer Beleg · J71").count(), 1);
+    assert_eq!(beide.matches("Quelle &amp; Archiv").count(), 1);
+    assert_eq!(beide.matches("Meldung &lt;Original&gt;").count(), 1);
+    assert!(!beide.contains("stimmen überein"));
+    let (dachs, maus) = some(beide.split_once("</article>"), "Erstes Urteil")?;
+    assert!(dachs.contains(">Dachs<") && dachs.contains("Einzelbewertung · Kein Bezug zur These"));
+    assert!(maus.contains(">Maus<") && maus.contains("Einzelbewertung · Lässt die These offen"));
+    assert_eq!(beide.matches("Dieser KI-Text").count(), 2);
+
+    frage.quelle = "Andere Quelle".into();
+    frage_speichern(&d, &frage)?;
+    let abweichend = anzeige()?;
+    assert!(abweichend.contains("Vorprüfung mit unterschiedlichen Eingaben"));
+    assert!(abweichend.contains("Andere Quelle") && abweichend.contains("Quelle &amp; Archiv"));
+    assert_eq!(abweichend.matches("Historischer Beleg · J71").count(), 2);
+    frage.id = some(
+        NeuroAuftragId::neu(id.fall(), NeuroRunde::Rueckfrage),
+        "Rückfrage",
+    )?;
+    frage.nachfrage = Some("Welche <Quelle> ist gemeint?".into());
+    frage_speichern(&d, &frage)?;
+    let nachfrage = anzeige()?;
+    assert!(nachfrage.contains("Rückfrage an Dachs"));
+    assert_eq!(
+        nachfrage
+            .matches("Welche &lt;Quelle&gt; ist gemeint?")
+            .count(),
+        1
+    );
+    assert_eq!(fs::read(&pfad).map_err(|e| e.to_string())?, vorher);
+    Ok(())
+}
+
+#[test]
+fn vorpruefung_ordnet_reservierung_und_fehler_dem_richtigen_empfaenger_zu() -> Result<(), String> {
+    let (d, mut frage) = vorpruefung_fuer_anzeige()?;
+    frage_speichern(&d, &frage)?;
+    frage.wer = BeraterId::Dachs;
+    frage_speichern(&d, &frage)?;
+    let pfad = d.wurzel.join("daten/journal.txt");
+    let oeffnen = || Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"));
+    let erlaubnis = oeffnen()?
+        .reserviere_neurofrage(
+            &frage.id,
+            frage.wer,
+            frage.these_vom,
+            1,
+            BeraterEinstellung::standard(frage.wer),
+            20,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+    let pruefen = |status: &str| -> Result<(), String> {
+        let html = externe_fragen(&d, frage.bekannt)?;
+        let (dachs, maus) = some(html.split_once("</article>"), "Dachs und Maus")?;
+        assert!(dachs.contains(">Dachs<") && dachs.contains(status));
+        assert!(maus.contains(">Maus<") && maus.contains("Keine Übermittlung belegt."));
+        assert!(!maus.contains(status) && !html.contains("stimmen überein"));
+        Ok(())
+    };
+    pruefen("Aufruf reserviert")?;
+    let fehler = NeuroErgebnis::neu(
+        frage.id,
+        frage.wer,
+        erlaubnis.buchung(),
+        Err("Antwort <unlesbar>".into()),
+        None,
+        erlaubnis.aufruf().abrechnung(20, 10),
+    );
+    oeffnen()?
+        .belege_neuroergebnis(&fehler)
+        .map_err(|e| format!("{e:?}"))?;
+    pruefen("Keine verwertbare Bewertung · Antwort &lt;unlesbar&gt;")
 }

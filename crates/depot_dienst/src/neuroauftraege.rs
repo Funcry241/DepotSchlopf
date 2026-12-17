@@ -594,6 +594,11 @@ fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand) {
     if let Some(nachfrage) = &f.nachfrage {
         let _ = write!(html, "<p>{}</p>", maskiere(nachfrage));
     }
+    anzeige_antwort(html, f, ki);
+    html.push_str("</article>");
+}
+
+fn anzeige_antwort(html: &mut String, f: &NeuroFrage, ki: &KiStand) {
     let versuch = ki
         .neurofragen()
         .iter()
@@ -625,7 +630,6 @@ fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand) {
         }
         None => html.push_str("<p>Keine Übermittlung belegt.</p>"),
     }
-    html.push_str("</article>");
 }
 
 pub(crate) fn bewertungstext(wert: NeuroUrteilswert) -> &'static str {
@@ -635,6 +639,74 @@ pub(crate) fn bewertungstext(wert: NeuroUrteilswert) -> &'static str {
         NeuroUrteilswert::KeinBezug => "Kein Bezug zur These",
         NeuroUrteilswert::Offen => "Lässt die These offen",
     }
+}
+
+fn anzeige_vorpruefung(
+    html: &mut String,
+    auftraege: &[Auftrag],
+    id: &str,
+    ki: &KiStand,
+    konsens: Option<NeuroUrteilswert>,
+) {
+    let (mut erste, rueckfragen): (Vec<_>, Vec<_>) = auftraege
+        .iter()
+        .filter(|a| a.frage.ist_vorpruefung() && a.frage.id.fall() == id)
+        .partition(|a| a.frage.id.runde() == NeuroRunde::Erstfrage);
+    erste.sort_by_key(|a| a.frage.wer);
+    html.push_str("<section>");
+    // Nur der Empfänger darf abweichen. Auch neue Felder der Frage werden mitverglichen.
+    if let Some((a, weitere)) = erste.split_first()
+        && weitere.iter().all(|b| {
+            b.frage
+                == NeuroFrage {
+                    wer: b.frage.wer,
+                    ..a.frage.clone()
+                }
+        })
+    {
+        let f = &a.frage;
+        let urheber = crate::gespraeche::name(kurz(f.thesen_wer));
+        let _ = write!(
+            html,
+            "<h4>Vorprüfung · {}</h4>\
+             <div class=\"ki-dialog\">\
+             <details open><summary>These von {urheber} vom {}</summary><p>{}</p></details>\
+             <details open><summary>Historischer Beleg · J{} · {}</summary><p>{}</p></details>\
+             </div>",
+            f.isin,
+            datum_text(f.these_vom),
+            maskiere(&f.these),
+            f.beleg_zeile,
+            maskiere(&f.quelle),
+            maskiere(&f.jetzt)
+        );
+        if let Some(wert) = konsens {
+            let text = bewertungstext(wert);
+            let _ = write!(
+                html,
+                "<p><strong>KI-Bewertung · Dachs und Maus stimmen überein</strong> · {text}</p>"
+            );
+        }
+        html.push_str("<div class=\"ki-dialog\">");
+        for auftrag in erste {
+            let name = crate::gespraeche::name(kurz(auftrag.frage.wer));
+            let _ = write!(html, "<article><strong>{name}</strong>");
+            anzeige_antwort(html, &auftrag.frage, ki);
+            html.push_str("</article>");
+        }
+        html.push_str("</div>");
+    } else {
+        if !erste.is_empty() {
+            html.push_str("<h4>Vorprüfung mit unterschiedlichen Eingaben</h4>");
+        }
+        for auftrag in erste {
+            anzeige_fall(html, auftrag, ki);
+        }
+    }
+    for auftrag in rueckfragen {
+        anzeige_fall(html, auftrag, ki);
+    }
+    html.push_str("</section>");
 }
 
 fn anzeige_auftraege(html: &mut String, auftraege: &[Auftrag], ki: &KiStand) {
@@ -654,21 +726,10 @@ fn anzeige_auftraege(html: &mut String, auftraege: &[Auftrag], ki: &KiStand) {
             continue;
         }
         let id = a.frage.id.fall();
-        html.push_str("<section><h4>Vorprüfung desselben These-Beleg-Paars</h4>");
-        if let Some(wert) = bewertet
+        let konsens = bewertet
             .get(id)
-            .and_then(crate::prueftag::Vorbewertung::uebereinstimmung)
-        {
-            let text = bewertungstext(wert);
-            let _ = write!(
-                html,
-                "<p><strong>KI-Bewertung · Dachs und Maus stimmen überein</strong> · {text}</p>"
-            );
-        }
-        for befund in auftraege.iter().filter(|b| b.frage.id.fall() == id) {
-            anzeige_fall(html, befund, ki);
-        }
-        html.push_str("</section>");
+            .and_then(crate::prueftag::Vorbewertung::uebereinstimmung);
+        anzeige_vorpruefung(html, auftraege, id, ki, konsens);
     }
     if gesamt > BEFUNDE_MAX {
         let _ = write!(
@@ -680,19 +741,20 @@ fn anzeige_auftraege(html: &mut String, auftraege: &[Auftrag], ki: &KiStand) {
 
 pub(crate) fn anzeige(d: &Dienst, daten: &Path) -> String {
     let mut html = String::from(
-        "<section><h3>Externe Fragen von NeuroSchlopf</h3>\
-        <p>Der lokale Vergleich und die Blindbewertung kosten 0 €. \
-        Eine Frage an Maus oder Dachs kann API-Kosten verursachen.</p>",
+        "<section><h3>Externe Fragen von NeuroSchlopf</h3><div class=\"ki-dialog\">\
+        <div>Der lokale Vergleich und die Blindbewertung kosten 0 €. \
+        Eine Frage an Maus oder Dachs kann API-Kosten verursachen.</div>",
     );
     if let Ok(e) = ki_einstellungen::lesen(daten) {
         let _ = write!(
             html,
-            "<p>Gewählte Empfänger: {} · {} externe Aufrufe pro Tag · \
-            <a href=\"/papier/einrichtung#ki-einstellungen\">KI-Einstellungen</a></p>",
+            "<div>Gewählte Empfänger: {} · {} externe Aufrufe pro Tag · \
+            <a href=\"/papier/einrichtung#ki-einstellungen\">KI-Einstellungen</a></div>",
             e.neuro_empfaenger.name(),
             e.neuroschlopf
         );
     }
+    html.push_str("</div>");
     if let Some(wer) = d.neuro_wartet() {
         let _ = write!(
             html,
@@ -760,14 +822,15 @@ mod tests {
         let mut html = String::new();
         anzeige_auftraege(&mut html, &auftraege, &KiStand::default());
         assert_eq!(
-            html.matches("Vorprüfung desselben These-Beleg-Paars")
-                .count(),
+            html.matches("<h4>Vorprüfung · DE0007164600</h4>").count(),
             BEFUNDE_MAX
         );
         assert_eq!(
             html.matches("<article>").count(),
             BEFUNDE_MAX.saturating_mul(2)
         );
+        assert_eq!(html.matches("Beispielthese").count(), BEFUNDE_MAX);
+        assert_eq!(html.matches("Beispielbeleg").count(), BEFUNDE_MAX);
         assert!(html.contains("20 von 22 Befunden angezeigt."));
 
         html.clear();
