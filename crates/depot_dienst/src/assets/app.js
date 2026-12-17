@@ -392,6 +392,7 @@
   }
   var mitTakt = document.body?.hasAttribute?.("data-takt");
   var standFolge = 0;
+  var budgetNachStart = null;
   function unsicher(istEs) {
     if (!mitTakt) { return; }
     var halt = document.querySelector("[data-pilz] output");
@@ -460,7 +461,10 @@
           var v = /data-version="([0-9]+)-([0-9]+)-([0-9]+)"/.exec(t);
           if (!v) { throw new Error("Anzeigestand fehlt"); }
           var ok = await Promise.all(teile.map(function (f) { return f(v); }));
-          if (g === generation) { unsicher(!ok.every(Boolean)); }
+          if (g === generation) {
+            unsicher(!ok.every(Boolean));
+            if (budgetNachStart) { budgetNachStart(); }
+          }
         }
       }
     } catch (_) {
@@ -715,10 +719,29 @@
       if (!ziel) { return; }
       for (var el = ziel; el; el = el.parentElement) { if (el.tagName === "DETAILS") { el.open = true; } }
       if (id === "bereichshalt") { document.querySelector("#einzelhalt")?.setAttribute("open",""); }
+      if (id === "papier-ki-budget" || id === "grenzen") {
+        var kopf = document.querySelector(".live-kopf") || document.getElementById("betriebsleiste");
+        if (kopf && getComputedStyle(kopf).position === "sticky") {
+          ziel.style.scrollMarginTop = Math.ceil(kopf.getBoundingClientRect().height + 8) + "px";
+        } else {
+          ziel.style.removeProperty("scroll-margin-top");
+        }
+        ziel.scrollIntoView({block:"start"});
+        return true;
+      }
       ziel.scrollIntoView({block:"nearest"});
     }
     window.addEventListener("hashchange", aufklappen);
-    aufklappen();
+    if (aufklappen()) {
+      // Die erste Antwort ersetzt die Instrumente und ggf. das Sprungziel.
+      // Wer schon weitergelesen hat, wird dabei nicht zurückgeholt.
+      var sprung = new AbortController();
+      var abbrechen = function () { sprung.abort(); budgetNachStart = null; };
+      ["wheel", "pointerdown", "touchstart", "keydown", "hashchange", "pagehide"].forEach(function (art) {
+        window.addEventListener(art, abbrechen, {capture:true, passive:true, signal:sprung.signal});
+      });
+      budgetNachStart = function () { abbrechen(); aufklappen(); };
+    }
   }
   function starte() {
     planeAbruf(verbindung, 0);
