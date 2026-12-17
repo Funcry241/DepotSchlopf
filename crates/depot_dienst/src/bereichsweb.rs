@@ -224,9 +224,21 @@ fn leseplan(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
     http::umleitung("/echt/einrichtung#echt-gateway")
 }
 
-fn echt_leseansicht(d: &Dienst, daten: &Path, pfad: &str) -> Option<Vec<u8>> {
+fn auftragsstand(d: &Dienst, jetzt: depot_kern::Zeitpunkt) -> String {
+    format!(
+        r#"<div data-teil="/teil/echtstand">{}</div>"#,
+        crate::echtstand::teil(d, jetzt)
+    )
+}
+
+fn echt_leseansicht(
+    d: &Dienst,
+    daten: &Path,
+    pfad: &str,
+    jetzt: depot_kern::Zeitpunkt,
+) -> Option<Vec<u8>> {
     let (titel, hinweis) = match pfad {
-        "/echt/depot" => ("Depot", "Das Echtgeld-Depot ist noch nicht verfügbar."),
+        "/echt/depot" => ("Depot", "Hier siehst du den letzten Echtauftrag."),
         "/echt/gespraeche" => (
             "KI-Gespräche",
             "Für Echtgeld sind noch keine KI-Gespräche verfügbar.",
@@ -237,7 +249,9 @@ fn echt_leseansicht(d: &Dienst, daten: &Path, pfad: &str) -> Option<Vec<u8>> {
         Ok(bereich) => bereich,
         Err(grund) => return Some(fehler(409, &grund.to_string())),
     };
-    let inhalt = if bereich.is_some() {
+    let inhalt = if bereich.is_some() && pfad == "/echt/depot" {
+        auftragsstand(d, jetzt)
+    } else if bereich.is_some() {
         format!("<p>{hinweis}</p>")
     } else {
         format!(r#"<p>{hinweis}</p><p><a href="{EINRICHTUNG}">Echtgeld einrichten</a></p>"#)
@@ -255,7 +269,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
     let daten = d.wurzel.join("daten");
     match a.methode.as_str() {
         "GET" => {
-            if let Some(ansicht) = echt_leseansicht(d, &daten, &a.pfad) {
+            if let Some(ansicht) = echt_leseansicht(d, &daten, &a.pfad, jetzt) {
                 return ansicht;
             }
             if !matches!(a.pfad.as_str(), "/echt" | "/echt/" | EINRICHTUNG) {
@@ -280,11 +294,12 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                         &a.pfad,
                         "Echtkonto zugeordnet",
                         &format!(
-                            "<p>Handel noch nicht freigegeben. \
+                            "{}<p>\
                              <a href=\"/papier/einrichtung#echtgeld-nachweise\">Offene Nachweise ansehen</a></p>\
                              {}{}\
                              <form method=\"post\" action=\"/echt/export\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
                              <button>Herunterladen (ZIP mit Kontobelegen)</button></form>{halt}{ki_profil}",
+                            auftragsstand(d, jetzt),
                             crate::hello::echt_uebersicht(d, bereich.konto(), jetzt),
                             echt_gateway_uebersicht(d, &bereich),
                         ),

@@ -1848,6 +1848,8 @@ fn echtabgleich_nach_neustart_ist_atomar_und_wiederholbar() -> Result<(), String
         let spaeter = teil.zeit;
         pruefe_teilauftrag(&bereich, &order, &teil)?;
         let mut j = oeffnen(&pfad)?;
+        let (offen, bestaetigt) = j.stand().letzter_echtauftrag().ok_or("Teilauftrag")?;
+        assert!(bestaetigt && offen.zustand == AuftragsZustand::Teilgefuellt);
         order.auszug.offene.clear();
         order.zustand = ende;
         let ziel = match ende {
@@ -1874,6 +1876,7 @@ fn echtabgleich_nach_neustart_ist_atomar_und_wiederholbar() -> Result<(), String
         )?;
         assert_eq!(vorher, j.bestaetigt());
         let lage = j.stand().auftrag(1).ok_or("Auftrag")?;
+        assert_eq!(j.stand().letzter_echtauftrag(), Some((lage, true)));
         assert_eq!((lage.zustand, lage.offen_stueck()), (ziel, 0));
         assert_eq!(lage.ausfuehrungen.len(), order.ausfuehrungen.len());
         let deckung = Brokerdeckung {
@@ -1894,6 +1897,9 @@ fn echtabgleich_nach_neustart_ist_atomar_und_wiederholbar() -> Result<(), String
         )?
         .nicht_gesendet()
         .map_err(|e| format!("{e:?}"))?;
+        let (folge, bestaetigt) = j.stand().letzter_echtauftrag().ok_or("Folgeauftrag")?;
+        assert_eq!(folge.beleg.nr, 2);
+        assert!(!bestaetigt);
     }
     Ok(())
 }

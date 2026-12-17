@@ -30,6 +30,7 @@ pub(super) fn get(
         "/teil/auswertung" => crate::analyse::auswertung::html(d, jetzt, &a.abfrage),
         "/teil/chronik" => crate::analyse::chronik::html(d, u, jetzt, &a.abfrage),
         "/teil/instrumente" => crate::analyse::instrumente::html(d, jetzt, &a.abfrage),
+        "/teil/echtstand" if a.pfad == pfad => crate::echtstand::teil(d, jetzt),
         "/teil/front" => werte(d, u, jetzt),
         "/teil/klappe" => klappe(d, u, jetzt),
         "/teil/not-halt" => halt(d),
@@ -99,7 +100,7 @@ fn betriebsart(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> &'static str {
         return match Bereich::<Echt>::laden(&daten) {
             Ok(None) => "AUS",
             Ok(Some(_)) if bereichshalt::pruefe(&daten, &ordner).is_err() => "HALT",
-            Ok(Some(_)) => "GESPERRT",
+            Ok(Some(_)) => crate::echtstand::lesen(d, jetzt).status.kopf,
             Err(_) => "OFFEN",
         };
     }
@@ -118,7 +119,7 @@ fn betriebsart(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> &'static str {
     {
         return "OFFEN";
     }
-    match crate::gemeinsam::bereichsstaende(d).0.befund {
+    match crate::gemeinsam::bereichsstaende(d, jetzt).0.befund {
         crate::gemeinsam::Befund::Gut => "LÄUFT",
         _ => "OFFEN",
     }

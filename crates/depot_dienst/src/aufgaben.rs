@@ -61,6 +61,7 @@ enum StandDerAufgabe {
 
 pub(crate) struct Aufgabenstand {
     liste: Vec<Aufgabe>,
+    weg: String,
     vollstaendig: bool,
 }
 
@@ -125,11 +126,12 @@ fn anzahl(aufgaben: &[Aufgabe]) -> usize {
         .count()
 }
 
-fn karten(aufgaben: &[Aufgabe], vollstaendig: bool) -> String {
+fn karten(aufgaben: &[Aufgabe], vollstaendig: bool, weg: &str) -> String {
     use StandDerAufgabe::{Erledigt, Jederzeit, Noetig};
     let mut html = String::from(
         "<section><p><a href=\"/einrichtung\">Zurück zur Einrichtung</a></p><h2>Deine Aufgaben</h2>",
     );
+    html.push_str(weg);
     if !vollstaendig {
         html.push_str(LESEFEHLER);
     } else if anzahl(aufgaben) == 0 {
@@ -284,7 +286,35 @@ fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt, konto: &str) -> Option<boo
     .ok()
 }
 
-fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>) -> bool {
+fn erstaufgabe(freigabe: crate::echtstand::Freigabe) -> Aufgabe {
+    use crate::echtstand::Freigabe;
+    let (titel, text, stand) = match freigabe {
+        Freigabe::Faellig => (
+            "Persönliche Freigabe mit YubiKey prüfen",
+            "Für diese Version fehlt deine Bestätigung. Prüfe Konto, Betrag und Grenzen, bevor du den automatischen Handel erlaubst.",
+            StandDerAufgabe::Noetig,
+        ),
+        Freigabe::Gueltig => (
+            "Persönliche Freigabe gültig",
+            "Die Freigabe gilt für den geprüften Programmstand.",
+            StandDerAufgabe::Erledigt,
+        ),
+        _ => (
+            "Echtgeld-Erstfreigabe prüfen",
+            "Prüfe den Stand der Nachweise für den automatischen Handel mit EUNL.",
+            StandDerAufgabe::Jederzeit,
+        ),
+    };
+    let aktion = if freigabe == Freigabe::Faellig {
+        r#"<a class="aktion" href="http://localhost:47410/aufgaben/erstfreigabe">Konto und Grenzen vor der Freigabe prüfen</a>"#
+    } else {
+        r#"<a class="aktion" href="/aufgaben/erstfreigabe">Nachweise und Freigabe öffnen</a>"#
+    };
+    Aufgabe::neu("echt-erstfreigabe", titel, "Echtgeld", text, aktion.into()).als(stand)
+}
+
+fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>, status: crate::echtstand::Anzeige) -> bool {
+    use crate::echtstand::Freigabe;
     use depot_journal::bereich::{Bereich, Echt, KONTOART_FEHLT};
     let mut vollstaendig = true;
     match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
@@ -299,10 +329,13 @@ fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>) -> bool {
             .als(StandDerAufgabe::Jederzeit),
         ),
         Ok(Some(bereich)) => {
-            aufgaben.push(Aufgabe::neu("echt-erstfreigabe","Echtgeld-Erstfreigabe prüfen","Echtgeld",
-                "Prüfe die Nachweise und deine persönliche Freigabe für den automatischen Handel mit EUNL.",
-                r#"<a href="/aufgaben/erstfreigabe">Programmstand und offene Aufträge prüfen</a>"#.into()
-            ).als(StandDerAufgabe::Jederzeit));
+            vollstaendig &= !status.fehler;
+            aufgaben.push(erstaufgabe(status.freigabe));
+            if status.ungeklaert() {
+                aufgaben.push(Aufgabe::neu("echt-versand","Offenen Auftrag bei IBKR prüfen","Echtgeld",
+                    "Versand ungeklärt. Keine Order erneut aufgeben. Vergleiche die gespeicherte Referenz mit dem Auftrag bei IBKR.",
+                    r#"<a class="aktion" href="/aufgaben/erstfreigabe">Auftragsreferenz ansehen</a>"#.into()));
+            }
             let art = bereich.letzte_gatewaykontoart();
             vollstaendig &= art.is_ok();
             if art.as_ref().is_ok_and(|b| {
@@ -311,20 +344,27 @@ fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>) -> bool {
             }) {
                 aufgaben.push(Aufgabe::neu("echt-kontoart","Im IBKR Client Portal die Kontoart prüfen","Echtgeld",
                     "Echtgeld bleibt gesperrt. DepotSchlopf konnte das Cash-Konto nicht bestätigen. Prüfe im IBKR Client Portal die Kontoart. Ist dort ein Cash-Konto hinterlegt, lies die Kontoart erneut ein.",
-                    r#"<a href="/echt/einrichtung#echt-gateway">Kontoart erneut prüfen</a>"#.into()));
+                    crate::seiten::auftrag_knopf(&d.token,&d.sperre(),crate::Art::IbkrEchtKontoart,"Kontoart erneut prüfen",false)));
             } else if art.is_ok_and(|b| b.is_none_or(|x| x.rohwert.is_none())) {
                 aufgaben.push(Aufgabe::neu(
                     "echt-gateway",
                     "Echt-Gateway anmelden",
                     "Echtgeld",
                     KONTOART_FEHLT,
-                    "<a href=\"/echt/einrichtung#echt-gateway\">Kontoprüfung öffnen</a>".into(),
+                    crate::seiten::auftrag_knopf(
+                        &d.token,
+                        &d.sperre(),
+                        crate::Art::IbkrEchtKontoart,
+                        "Kontoart prüfen",
+                        false,
+                    ),
                 ));
             }
             let budget = crate::hello::budgetstatus(d);
             vollstaendig &= budget.is_some();
             if let Some((schluessel, beleg)) = budget {
-                let (titel, info, stand) = if !schluessel {
+                let (titel, info, stand) = if !schluessel || status.freigabe == Freigabe::Schluessel
+                {
                     (
                         "Freigabeschlüssel einrichten",
                         "Registriere deinen persönlichen Sicherheitsschlüssel.",
@@ -456,13 +496,15 @@ fn sammeln(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Aufgabenstand
     }
     // Bei einem Lesefehler alle übrigen Quellen trotzdem auswerten.
     vollstaendig &= papier(d, jetzt, &mut aufgaben);
-    vollstaendig &= echt(d, &mut aufgaben);
+    let echtstand = crate::echtstand::lesen(d, jetzt);
+    vollstaendig &= echt(d, &mut aufgaben, echtstand.status);
     vollstaendig &= einrichtung(d, u, &mut aufgaben);
     let app = app(d);
     vollstaendig &= app.is_some();
     aufgaben.extend(app);
     Aufgabenstand {
         liste: aufgaben,
+        weg: echtstand.weg.clone(),
         vollstaendig,
     }
 }
@@ -485,7 +527,7 @@ pub(super) fn get(
     Some(crate::http::antwort(200, crate::HTML, inhalt.as_bytes()))
 }
 
-// Erst auf ausdrücklichen Aufruf das Manifest hashen und das Journal lesen.
+// Den eigentlichen Freigabedialog immer frisch und außerhalb des Anzeigespeichers prüfen.
 fn erstfreigabe(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
     use depot_journal::bereich::{Bereich, Echt};
     let Ok(Some(bereich)) = Bereich::<Echt>::laden(&d.wurzel.join("daten")) else {
@@ -499,7 +541,11 @@ fn erstfreigabe(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
             text.push_str("<p>Keine ungeklärte Versandabsicht im Journal. Der Broker wurde nicht abgefragt.</p>");
         }
         Ok(offen) => {
-            text.push_str("<p>Versand ungeklärt. Keinen Auftrag erneut aufgeben. Gleiche die Referenz mit IBKR ab.</p><ul>");
+            if crate::echtstand::lesen(d, jetzt).status.ungeklaert() {
+                text.push_str("<p>Versand ungeklärt. Keinen Auftrag erneut aufgeben. Gleiche die Referenz mit IBKR ab.</p><ul>");
+            } else {
+                text.push_str("<p>Auftragsabgleich noch offen. Keinen Auftrag erneut aufgeben. Gleiche die Referenz mit IBKR ab.</p><ul>");
+            }
             for (a, _) in offen {
                 let _ = write!(
                     text,
@@ -538,6 +584,7 @@ fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> std::sync::Arc<
     crate::anzeige::baustein(d, jetzt, |s| &mut s.aufgaben, true, berechnen).unwrap_or_else(|| {
         std::sync::Arc::new(Aufgabenstand {
             liste: Vec::new(),
+            weg: String::new(),
             vollstaendig: false,
         })
     })
@@ -587,7 +634,7 @@ pub(super) fn lampe(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Stri
 
 fn rang(anker: &str) -> u8 {
     match anker {
-        "gateway-konten" => 0,
+        "gateway-konten" | "echt-versand" => 0,
         "papier-halt" | "papier-geldbewegung" | "echt-kontoart" => 1,
         "gateway" | "echt-gateway" => 2,
         "journal" | "papierkonto" => 3,
@@ -667,6 +714,9 @@ fn grund(a: &Aufgabe) -> &'static str {
         }
         "ntfy-app" => "Die App bringt wichtige Hinweise auf dein Handy.",
         "update-entscheidung" => "Eine neue Version steht zur Entscheidung bereit.",
+        "echtgeld-ki-budget" if a.titel == "Freigabeschlüssel einrichten" => {
+            "Für die Erstfreigabe ist ein externer Sicherheitsschlüssel nötig."
+        }
         "echtgeld-ki-budget" => "Das KI-Budget benötigt deine persönliche Freigabe.",
         _ if crate::schluessel::Wer::aus_kurz(a.anker).is_some() => {
             "Der Zugangsschlüssel fehlt oder wurde abgelehnt."
@@ -734,12 +784,44 @@ fn seite(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt, abfrage: &str) -> 
 
 fn teil(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
     let stand = stand(d, u, jetzt);
-    karten(&stand.liste, stand.vollstaendig)
+    let karten = karten(&stand.liste, stand.vollstaendig, &stand.weg);
+    format!("{}{karten}", seiten::marke(&d.start))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nur_eine_faellige_freigabe_ruft_den_otter() {
+        use crate::echtstand::Freigabe::*;
+        for (freigabe, n) in [(Wartet, 0), (Schluessel, 0), (Faellig, 1), (Gueltig, 0)] {
+            let stand = Aufgabenstand {
+                liste: vec![erstaufgabe(freigabe)],
+                vollstaendig: true,
+                weg: String::new(),
+            };
+            let lampe = tafel(&stand.liste, true);
+            let kurz = kurzliste(&stand);
+            let ziel = "href=\"/aufgaben#echt-erstfreigabe\"";
+            assert_eq!(anzahl(&stand.liste), n);
+            assert!(lampe.contains(&format!("data-faellig=\"{n}\"")));
+            assert_eq!(lampe.matches(ziel).count(), n);
+            assert_eq!(kurz.matches(ziel).count(), n);
+            assert_eq!(
+                lampe.contains("Echtgeld · Persönliche Freigabe mit YubiKey"),
+                n == 1
+            );
+            let karte = karten(&stand.liste, true, "");
+            assert_eq!(karte.matches("id=\"echt-erstfreigabe\"").count(), 1);
+            assert!(karte.contains("/aufgaben/erstfreigabe\""));
+            assert_eq!(
+                karte.contains("http://localhost:47410/aufgaben/erstfreigabe"),
+                n == 1
+            );
+            assert!(!karte.contains("<form"));
+        }
+    }
+
     #[test]
     fn tafel_priorisiert_nur_faellige_aufgaben() {
         let a = |id| Aufgabe::neu(id, "Prüfen & klären", "Echtgeld", "", String::new());
@@ -770,7 +852,7 @@ mod tests {
             String::new(),
         )
         .als(StandDerAufgabe::Erledigt)];
-        let html = karten(&aufgaben, true);
+        let html = karten(&aufgaben, true, "");
         assert!(html.contains("Du musst gerade nichts tun."));
         assert!(html.contains("id=\"probe\"><summary>"));
     }

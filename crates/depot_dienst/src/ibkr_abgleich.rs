@@ -20,7 +20,7 @@ use crate::werkbank::{Anlass, Art, Dienst, Frueher, Zustand, lies_falls_da, schr
 use crate::zeitplan::{lies_uhrzeit, uhrzeit_text};
 
 mod praxisproben;
-pub(super) use praxisproben::{NACHWEISE, Probenstand};
+pub(super) use praxisproben::Probenstand;
 
 const JOURNAL_BELEGT: &str = "Papierjournal ist in Arbeit.";
 const JOURNAL_UNLESBAR: &str = "Papierjournal nicht lesbar.";
@@ -1370,14 +1370,15 @@ pub(crate) fn pruefungsstand(d: &Dienst, jetzt: Zeitpunkt) -> (String, String, S
         .ok()
         .and_then(|(n, _)| jetzt.frankfurt_tag().map(|heute| n.praxisreihe(heute)));
     let mut s = marke(&d.start);
+    let status = crate::echtstand::lesen(d, jetzt).status;
     weg_zum_echtgeld(
         &mut s,
         befund.probenstand(),
         reihe.as_ref(),
         journal.ok().map(|(n, _)| (n, jetzt)),
-        depot_journal::freigaben::abnahme::ziel(&d.wurzel, jetzt)
-            .ok()
-            .map(|_| crate::hello::handelsbereit(d, jetzt)),
+        status
+            .bereit_bis
+            .map(|_| status.freigabe == crate::echtstand::Freigabe::Gueltig),
     );
 
     let z = d.sperre();

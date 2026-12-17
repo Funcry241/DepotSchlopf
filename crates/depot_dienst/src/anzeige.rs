@@ -52,6 +52,7 @@ pub(crate) struct Speicher {
     pub gemeinsam: Option<String>,
     pub aufgaben: Option<std::sync::Arc<crate::aufgaben::Aufgabenstand>>,
     pub front: Option<String>,
+    pub echtstand: Option<std::sync::Arc<crate::echtstand::Stand>>,
     betrieb: u64,
 }
 
@@ -144,7 +145,13 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
     let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
     let papier = s.papier.erneuern(p.finish());
     let echt = s.echt.erneuern(e.finish());
-    if papier || echt {
+    let abgelaufen = s.echtstand.as_ref().is_some_and(|a| a.veraltet(jetzt));
+    if papier || echt || abgelaufen {
+        if !echt {
+            s.echt.version = s.echt.version.saturating_add(1);
+        }
+        s.echtstand = None;
+        s.echt.panel = None;
         s.echt.instrumente = None;
         s.gemeinsam = None;
         s.aufgaben = None;

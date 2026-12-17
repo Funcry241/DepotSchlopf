@@ -10,7 +10,7 @@ use depot_lage::html::maskiere;
 
 use crate::gemeinsam::{self, Befund, Bereichsstand};
 use crate::ib_gateway_start::{self, Anmeldung};
-use crate::ibkr_abgleich::{self, Anzeigenstand, NACHWEISE, Probenstand};
+use crate::ibkr_abgleich::{self, Anzeigenstand, Probenstand};
 use crate::seiten::{self, Betriebsprofil};
 use crate::werkbank::Dienst;
 
@@ -344,13 +344,61 @@ fn papier(s: &mut String, d: &Dienst, jetzt: Zeitpunkt, daten: &Path) {
     );
 }
 
-fn echt(s: &mut String, daten: &Path) {
+fn echtabgleich(d: &Dienst, stand: crate::echtstand::Anzeige) -> Lampe {
+    let (licht, wert, grund) = {
+        let z = d.sperre();
+        let letzter = z
+            .verlauf
+            .iter()
+            .find(|a| a.art == crate::Art::IbkrEchtAbgleich);
+        if stand.offen() {
+            (Licht::Wartet, "Auftrag offen", stand.grund.into())
+        } else if stand.fehler {
+            (Licht::Wartet, "Nicht lesbar", stand.grund.into())
+        } else if stand.abgeglichen()
+            && let Some(a) = letzter
+        {
+            let zeit = depot_lage::zeit_text(a.ende.unwrap_or(a.start));
+            if a.erfolg == Some(true) {
+                (
+                    Licht::Gut,
+                    "Letzter Abruf OK",
+                    format!("Kontoabgleich am {zeit}."),
+                )
+            } else {
+                (
+                    Licht::Wartet,
+                    "Offen",
+                    format!("Kein bestätigter Abschluss beim Abruf am {zeit}."),
+                )
+            }
+        } else {
+            (
+                Licht::Wartet,
+                "Nicht geprüft",
+                "Ein Echtgeldabgleich ist noch nicht belegt.".to_owned(),
+            )
+        }
+    };
+    Lampe::neu(ABGLEICH, licht, wert, grund).link("/echt/depot", "Echtdepot ansehen")
+}
+
+fn echt(s: &mut String, daten: &Path, d: &Dienst, jetzt: Zeitpunkt) {
+    use crate::echtstand::Freigabe;
     use depot_journal::bereich::{Bereich, Echt, KONTOART_FEHLT, KONTOART_UNLESBAR};
+    let stand = crate::echtstand::lesen(d, jetzt).status;
+    let (farbe, freigabe) = match stand.freigabe {
+        Freigabe::Gueltig => (Licht::Gut, "Gültig"),
+        Freigabe::Faellig => (Licht::Wartet, "Bestätigung offen"),
+        Freigabe::Schluessel => (Licht::Wartet, "Schlüssel fehlt"),
+        Freigabe::Wartet if !stand.zugeordnet && !stand.fehler => (Licht::Wartet, "Fehlt"),
+        Freigabe::Wartet => (Licht::Wartet, "Ausstehend"),
+    };
     let haltstatus = bereichshalt::pruefe(daten, &daten.join("echt"));
     let gemeinsam = bereichshalt::pruefe_gemeinsam(daten).is_err();
     let broker = match Bereich::<Echt>::laden(daten) {
         Ok(Some(bereich)) => match bereich.letzte_gatewaykontoart() {
-            Ok(Some(beleg)) if beleg.ist_cash() => Lampe::neu(
+            Ok(Some(beleg)) if beleg.ist_cash() && beleg.zeit <= jetzt => Lampe::neu(
                 BROKER,
                 Licht::Gut,
                 "Cash bestätigt",
@@ -391,28 +439,33 @@ fn echt(s: &mut String, daten: &Path) {
         s,
         [
             broker,
-            Lampe::neu(
-                ABGLEICH,
-                Licht::Wartet,
-                "Nicht geprüft",
-                "Ein Echtgeldabgleich ist noch nicht belegt.",
-            )
-            .link("/echt/depot", "Echtdepot ansehen"),
+            echtabgleich(d, stand),
             haltlampe,
             Lampe::neu(
                 KAEUFE,
-                Licht::Neutral,
-                "Gesperrt",
-                "Handel noch nicht freigegeben.",
+                if stand.kopf == "AKTIV" {
+                    Licht::Neutral
+                } else {
+                    Licht::Wartet
+                },
+                if stand.kopf == "AKTIV" {
+                    "Je Auftrag prüfen"
+                } else if stand.kopf == "WARTET" {
+                    "Wartet"
+                } else {
+                    "Gesperrt"
+                },
+                stand.grund,
             )
             .link("/echt/", "Jahresrahmen ansehen"),
-            Lampe::neu(
-                FREIGABE,
-                Licht::Wartet,
-                "Fehlt",
-                "Handel noch nicht freigegeben.",
-            )
-            .link(NACHWEISE, "Offene Nachweise ansehen"),
+            Lampe::neu(FREIGABE, farbe, freigabe, stand.grund).link(
+                if stand.zugeordnet {
+                    "/aufgaben#echtweg"
+                } else {
+                    "/aufgaben"
+                },
+                "Nachweise ansehen",
+            ),
         ],
         None,
     );
@@ -421,6 +474,7 @@ fn echt(s: &mut String, daten: &Path) {
 fn sammellampe(platz: Platz, stand: Bereichsstand) -> Lampe {
     let (licht, wert) = match stand.befund {
         Befund::Gut => (Licht::Gut, "Abgleich belegt"),
+        Befund::Freigegeben => (Licht::Gut, "Freigabe gültig"),
         Befund::Eingriff => (Licht::Halt, "Prüfung nötig"),
         Befund::Gesperrt => (Licht::Wartet, "Freigabe fehlt"),
         Befund::Offen => (Licht::Wartet, "Stand offen"),
@@ -428,8 +482,8 @@ fn sammellampe(platz: Platz, stand: Bereichsstand) -> Lampe {
     Lampe::neu(platz, licht, wert, stand.text).link(stand.ziel, "Bereich ansehen")
 }
 
-fn gemeinsame_lampen(s: &mut String, d: &Dienst, daten: &Path) {
-    let (papier, echt) = gemeinsam::bereichsstaende(d);
+fn gemeinsame_lampen(s: &mut String, d: &Dienst, daten: &Path, jetzt: Zeitpunkt) {
+    let (papier, echt) = gemeinsam::bereichsstaende(d, jetzt);
     let nothalt = match bereichshalt::pruefe_gemeinsam(daten) {
         Ok(()) => Lampe::neu(
             NOTHALT,
@@ -464,8 +518,8 @@ pub(super) fn antwort(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt, mit_takt: boo
         let mut html = seiten::marke(&d.start);
         match abfrage {
             "profil=papier" => papier(&mut html, d, jetzt, &daten),
-            "profil=echt" => echt(&mut html, &daten),
-            _ => gemeinsame_lampen(&mut html, d, &daten),
+            "profil=echt" => echt(&mut html, &daten, d, jetzt),
+            _ => gemeinsame_lampen(&mut html, d, &daten, jetzt),
         }
         html
     }) else {

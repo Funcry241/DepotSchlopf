@@ -398,3 +398,54 @@ fn dunkle_papierzeile_und_not_halt_auch_bei_fehlern() -> Result<(), String> {
     assert!(!fremd.contains(TOKEN));
     Ok(())
 }
+
+#[test]
+fn echtweg_zeigt_kontakt_und_abgleich_ohne_auftrag_oder_freigabe() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = ordner()?;
+    let d = dienst(ort.clone(), true);
+    let jetzt = donnerstag(11, 0)?;
+    let aufgaben = |t| get(&d, "/aufgaben", t);
+    assert!(aufgaben(jetzt).contains("Noch kein Echtkonto zugeordnet"));
+    let b = Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    let fehlt = aufgaben(jetzt);
+    assert!(fehlt.contains("Kein bestätigter Kontakt"));
+    assert!(fehlt.contains("href=\"#echt-gateway\""));
+    assert!(fehlt.contains("value=\"ibkr_echt_kontoart\""));
+    b.belege_gatewaykontoart(donnerstag(10, 59)?, Some("STKCASH"))
+        .map_err(|e| e.to_string())?;
+    let unklar = aufgaben(jetzt);
+    assert!(unklar.contains("Im Client Portal prüfen"));
+    assert!(unklar.contains("href=\"#echt-kontoart\""));
+    assert!(!unklar.contains("STKCASH") && !unklar.contains("U61723"));
+    b.belege_gatewaykontoart(jetzt, Some("CASH"))
+        .map_err(|e| e.to_string())?;
+    let frisch = aufgaben(donnerstag(11, 15)?);
+    assert!(frisch.contains("Kontakt bestätigt ·"));
+    assert!(frisch.contains("Abgleich einrichten"));
+    assert!(!frisch.contains("Mit YubiKey bestätigen"));
+    let alt = Zeitpunkt::lies("2026-11-05T10:15:01Z").ok_or("Zeit")?;
+    let spaeter = aufgaben(alt);
+    assert!(spaeter.contains("Aktuell ungeklärt · letzter Kontakt"));
+    assert!(!spaeter.contains("id=\"echt-gateway\""));
+    b.setze_leseautomatik(true).map_err(|e| e.to_string())?;
+    assert!(aufgaben(alt).contains("Echtkonto abgleichen"));
+    let depot = get(&d, "/echt/depot", alt);
+    assert!(depot.contains("data-teil=\"/teil/echtstand\""));
+    assert!(depot.contains("Der erste erfolgreiche Echtabgleich fehlt"));
+    assert!(get(&d, "/teil/echtstand", alt).contains("data-start="));
+    assert!(!get(&d, "/papier/teil/echtstand", alt).contains("class=\"echtstatus\""));
+    let pfad = b.daten().join("journal.txt");
+    assert!(!pfad.exists());
+    fs::write(&pfad, "defekt").map_err(|e| e.to_string())?;
+    let unsicher = get(&d, "/teil/echtstand", alt);
+    assert!(unsicher.contains("Keine Order erneut aufgeben"));
+    assert!(!unsicher.contains("Automatik aktiv") && !unsicher.contains("<form"));
+    assert!(!aufgaben(alt).contains("Mit YubiKey bestätigen"));
+    assert_eq!(
+        fs::read_to_string(&pfad).map_err(|e| e.to_string())?,
+        "defekt"
+    );
+    assert!(wartend(&d).is_empty());
+    Ok(())
+}
