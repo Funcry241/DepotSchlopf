@@ -1516,7 +1516,7 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null}={}) {
+function browser({takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const attributes=new Set();
   const banner={hidden:true,textContent:'',setAttribute:n=>attributes.add(n),removeAttribute:n=>attributes.delete(n),hasAttribute:n=>attributes.has(n)}, reconnect={hidden:true}, reconnectLink={href:'/einrichtung'};
@@ -1550,6 +1550,7 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
     if(id.startsWith('schritt-'))return fokuselement??null;
     return budget?.ids[id]??fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
   },querySelector:s=>{
+    if(s==="[data-pilz] output")return haltausgabe;
     if(s===".otterlampe")return tafel;
     if(s==="details#mehr")return {open:true};
     if(s==='form[data-erstfreigabe]')return budget?.erstfreigabe??null;
@@ -2041,6 +2042,77 @@ test('NOT-HALT sendet einmal trotz offener Eingabe und wartet auf Dienstbeleg',a
     await b.advance(0);assert.equal(b.requests.filter(r=>r.url==='/not-halt').length,1);
     assert.equal(ausgabe.textContent.startsWith('Halt bestätigt'),wert==='gesetzt');
     assert.equal(f.input.value,'Entwurf');assert.deepEqual(b.navigations,[]);
+  }
+});
+test('Frische Front berichtigt die Haltbestätigung auch bei unverändertem Inhalt',async()=>{
+  for(const vorher of ['gesetzt','frei','offen'])for(const aktuell of ['frei','offen']){
+    let v=1,stand=vorher;
+    const ausgabe={textContent:''},knopf={};
+    const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+    const b=browser({takt:true,parts:1,urls:['/teil/front'],haltausgabe:ausgabe,response:u=>{
+      if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-'+v+'"></i>');
+      if(u==='/not-halt')return {type:'opaqueredirect'};
+      return reply(health()+'<i data-nothalt="'+(u==='/teil/not-halt'?'gesetzt':stand)+'"></i>');
+    }});
+    await b.advance(0);
+    b.docEvents.submit(ereignis(form,knopf));
+    await new Promise(r=>setImmediate(r));
+    assert.match(ausgabe.textContent,/^Halt bestätigt/);
+    if(vorher==='gesetzt'){
+      await b.advance(2000);
+      assert.match(ausgabe.textContent,/^Halt bestätigt/);
+      v++;
+    }
+    stand=aktuell;
+    await b.advance(2000);
+    assert.equal(ausgabe.textContent,aktuell==='frei'?'':'Halt unbestätigt',vorher+' → '+aktuell);
+    assert.equal(b.requests.filter(r=>r.url==='/not-halt').length,1);
+  }
+});
+test('Leere oder mehrdeutige Front entwertet die Bestätigung und wiederholt bei gleicher Version',async()=>{
+  const aktiv='<i data-nothalt="gesetzt"></i>';
+  const gueltig=health()+aktiv;
+  for(const kaputt of ['',aktiv,health('')+aktiv,health('fremd')+aktiv,health(),
+      health()+'<i data-nothalt="anders"></i>',gueltig+'<i data-nothalt="frei"></i>']){
+    const ausgabe={textContent:'Halt bestätigt.'};
+    let abrufe=0;
+    const b=browser({takt:true,parts:1,urls:['/teil/front'],haltausgabe:ausgabe,response:u=>{
+      if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-1"></i>');
+      return reply(++abrufe===1?kaputt:gueltig);
+    }});
+    await b.advance(0);
+    assert.equal(b.document.body['data-ungeklaert'],true,kaputt);
+    assert.equal(ausgabe.textContent,'Halt unbestätigt');
+    assert.equal(b.elements[0].innerHTML,'alt');
+    await b.advance(2000);
+    assert.equal(b.document.body['data-ungeklaert'],false);
+    assert.equal(b.elements[0].innerHTML,gueltig);
+    await b.advance(2000);
+    assert.equal(abrufe,2);
+  }
+});
+test('Eine schon laufende Frontanfrage lässt eine jüngere Haltbestätigung stehen',async()=>{
+  for(const spaet of ['frei','offen','fehler']){
+    let abschliessen;
+    const ausgabe={textContent:''},knopf={};
+    const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+    const b=browser({takt:true,parts:1,urls:['/teil/front'],haltausgabe:ausgabe,response:u=>{
+      if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-1"></i>');
+      if(u==='/not-halt')return {type:'opaqueredirect'};
+      if(u==='/teil/front'&&!abschliessen)return new Promise(r=>{abschliessen=r;});
+      return reply(health()+'<i data-nothalt="gesetzt"></i>');
+    }});
+    await b.advance(0);
+    b.docEvents.submit(ereignis(form,knopf));
+    await new Promise(r=>setImmediate(r));
+    assert.match(ausgabe.textContent,/^Halt bestätigt/);
+    abschliessen(spaet==='fehler'?{ok:false,status:409}:reply(health()+'<i data-nothalt="'+spaet+'"></i>'));
+    await new Promise(r=>setImmediate(r));
+    assert.match(ausgabe.textContent,/^Halt bestätigt/);
+    assert.equal(b.elements[0].innerHTML,'alt');
+    await b.advance(2000);
+    assert.match(b.elements[0].innerHTML,/data-nothalt="gesetzt"/);
+    assert.match(ausgabe.textContent,/^Halt bestätigt/);
   }
 });
 test('Aufgaben wechseln als Block, behalten den Fokus und verbergen veraltete Entwarnungen',async()=>{

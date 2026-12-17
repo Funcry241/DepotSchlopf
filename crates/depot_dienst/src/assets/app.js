@@ -189,6 +189,20 @@
     knopf.disabled = false;
     textSetzen(status, fehler);
   }
+  function haltstand(html) {
+    var marken = html.match(/data-nothalt="[^"]*"/g);
+    if (marken?.length !== 1) { return null; }
+    return /data-nothalt="(gesetzt|frei|offen)"/.exec(marken[0])?.[1];
+  }
+  function zeigeHalt(stand) {
+    // Der Beleg nach dem Klick kann vor der nächsten Frontantwort ankommen.
+    var marke = document.querySelector(".frontwerte > [data-nothalt]");
+    if (marke?.dataset && marke.dataset.nothalt !== stand) { marke.dataset.nothalt = stand; }
+    var ausgabe = document.querySelector("[data-pilz] output");
+    if (stand !== "gesetzt" && ausgabe?.textContent?.startsWith("Halt bestätigt")) {
+      ausgabe.textContent = stand === "frei" ? "" : "Halt unbestätigt";
+    }
+  }
   async function nothalt(form) {
     var ausgabe = form.querySelector("output");
     var knopf = form.querySelector("button");
@@ -202,7 +216,8 @@
         body:new URLSearchParams(new FormData(form)), signal:a.signal});
       if (!(r.type === "opaqueredirect" || r.ok)) { return; }
       var t = await lade("/teil/not-halt");
-      if (kennung(t) === start && t.includes('data-nothalt="gesetzt"')) {
+      if (start && kennung(t) === start && haltstand(t) === "gesetzt") {
+        zeigeHalt("gesetzt");
         ausgabe.textContent = "Halt bestätigt. Bereits gesendete Aufträge bleiben im Abgleich.";
         standFolge += 1;
       }
@@ -602,6 +617,7 @@
     var aufgaben = url === "/teil/aufgaben";
     var echtstand = url === "/teil/echtstand";
     var uebersicht = url === "/teil/gemeinsam";
+    var front = url === "/teil/front";
     var zuletzt = mitTakt ? ziel.innerHTML : null;
     var geldstand = null;
     var letzteVersion = null;
@@ -609,7 +625,8 @@
       if (fach && (!mehr?.open || !fach.open)) { return true; }
       if (mitTakt && (statuspanel || url === "/teil/klappe") && !mehr?.open) { return true; }
       var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
-      var version = v ? generation + "/" + standFolge + "/" + v[index] : null;
+      var folge = standFolge;
+      var version = v ? generation + "/" + folge + "/" + v[index] : null;
       if (version && letzteVersion === version) { return true; }
       var g = generation;
       var fehler = false;
@@ -621,14 +638,18 @@
         }
         var t = await lade(abfrage);
         if (g !== generation || pausiert || neuladen) { return; }
+        // Eine inzwischen bestätigte Betätigung löst einen neuen Abruf aus.
+        if (front && folge !== standFolge) { return true; }
         if (liste) {
           if (!t.includes('id="aufgaben-alle"')) { throw new Error("Aufgaben nicht lesbar"); }
           ziel.hidden = false;
         }
         var neu = kennung(t);
-        if (mitTakt && (aufgaben || echtstand || uebersicht || statuspanel) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
+        if (mitTakt && (aufgaben || echtstand || uebersicht || statuspanel || front) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
         // Der zentrale Verbindungstest wartet auf die Bestätigung und lädt genau einmal neu.
         if (start && neu && neu !== start) { return false; }
+        var halt = front && mitTakt && haltstand(t);
+        if (front && mitTakt && !halt) { throw new Error("Haltstand fehlt"); }
         var geldKennung = generation + "/" + geldVerbindung;
         var geldAnimation = geldstand === geldKennung && !herzVerbindung;
         geldstand = herzVerbindung ? null : geldKennung;
@@ -638,7 +659,6 @@
               || Array.from(ziel.querySelectorAll("form[data-aenderungen]")).some(istGeaendert))) { return true; }
           var geldbewegung = papierpruefungen && ziel.querySelector("form#geldbewegung");
           if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return true; }
-          var front = url === "/teil/front";
           var fokusImTeil = (front || liste || uebersicht || url.startsWith("/teil/instrumente") || papierpruefungen || statuspanel || fach) && fokus && ziel.contains(fokus);
           var fokusId = fokusImTeil ? fokus.id : "";
           var klappengruppe = statuspanel && fokusImTeil && fokus.closest(".statusklappe")
@@ -699,9 +719,12 @@
             }
           }
         }
+        // Auch bei unverändertem HTML kann inzwischen der Taster betätigt worden sein.
+        if (halt) { zeigeHalt(halt); }
         letzteVersion = version;
         return true;
       } catch (_) {
+        if (front && folge !== standFolge) { return true; }
         fehler = true;
         geldstand = null;
         if (liste && g === generation) { ziel.hidden = true; letzteVersion = null; }
