@@ -25,6 +25,8 @@ pub struct Ziel {
     pub build: String,
     pub festschreibung: String,
     pub abnahme: String,
+    pub geldabdruck: String,
+    pub voraussetzungen: String,
     pub lauf: u64,
     pub pruefvermerk: u64,
 }
@@ -36,6 +38,10 @@ impl Ziel {
             abnahme: &self.abnahme,
             festschreibung: &self.festschreibung,
             betrag: LANGFRIST.startkapital,
+            geld: Some(erstfreigabe::Geld {
+                abdruck: &self.geldabdruck,
+                voraussetzungen: &self.voraussetzungen,
+            }),
         }
     }
 }
@@ -275,6 +281,11 @@ fn pruefgegenstand(
         return Err(PROGRAMM);
     }
     let schalter = schalter(&b).ok_or(CASH)?;
+    let geldabdruck = aktiv.geldabdruck(&commit).ok_or("Der Nachweis zum geprüften Programm fehlt oder ist beschädigt. Installiere die geprüfte Version erneut.")?;
+    // Konto und Betrag stehen separat in der signierten Aufgabe. Praxis und
+    // Leseplangeneration bleiben auch bei einem reinen Anzeigeupdate gebunden.
+    let voraussetzungen = sha256_hex(format!("abnahme-v2\n{schalter}\n{praxis}\n").as_bytes());
+    // Unverändert für die Prüfung alter Belege und den kurzlebigen Dialog.
     let abnahme = sha256_hex(
         format!(
             "abnahme-v1\n{schalter}\n{commit}\n{}\n{lauf}\n{pruefvermerk}\n{praxis}\n",
@@ -286,6 +297,8 @@ fn pruefgegenstand(
         commit,
         build: sha256_hex(aktiv.als_text().as_bytes()),
         abnahme,
+        geldabdruck,
+        voraussetzungen,
         festschreibung: sha256_hex(text.replace("\r\n", "\n").as_bytes()),
         lauf,
         pruefvermerk,

@@ -294,3 +294,67 @@ fn abnahmeziel_ist_an_commit_manifest_und_festschreibung_gebunden() -> Result<()
     assert!(pruefe().is_err());
     Ok(())
 }
+
+#[test]
+fn geldstand_nur_bei_reiner_anzeige_oder_doku_gleich() -> Result<(), String> {
+    use depot_journal::programmbeleg::geldstand;
+    let (wurzel, bau) = projekt()?;
+    let aendere = |pfad: &str, inhalt: &str| -> Result<_, String> {
+        let ziel = wurzel.join(pfad);
+        fs::create_dir_all(ziel.parent().ok_or("Ordner")?).map_err(|e| e.to_string())?;
+        fs::write(ziel, inhalt).map_err(|e| e.to_string())?;
+        git(&wurzel, &["add", "--", pfad])?;
+        git(&wurzel, &["commit", "-q", "-m", "Prüfstand"])?;
+        let baum = sauberer_baum(&wurzel)?;
+        als_geprueft(&wurzel, &baum)?;
+        let commit = git(&wurzel, &["rev-parse", "HEAD"])?;
+        let stand = sichere(&wurzel, &baum, &bau)?;
+        let abdruck = stand.geldabdruck(&commit).ok_or("Abdruck fehlt")?;
+        Ok((stand, commit, abdruck))
+    };
+    let (alt, erster, basis) = aendere("Cargo.lock", "version = 4\n")?;
+    let altbeleg = fs::read(alt.ordner.join(geldstand::DATEI)).map_err(|e| e.to_string())?;
+    for pfad in [
+        "docs/Anleitung.md",
+        "README.md",
+        "kodex/aenderungen/farbe.txt",
+        "crates/depot_dienst/src/assets/stil.css",
+    ] {
+        let (stand, _, neu) = aendere(pfad, "Anzeige\n")?;
+        assert_ne!(stand.baum, alt.baum);
+        assert!(stand.geldabdruck(&erster).is_none());
+        assert_eq!(neu, basis, "{pfad}");
+    }
+    let mut vorher = basis;
+    for pfad in [
+        "crates/depot_auftrag/src/echtbroker.rs",
+        "crates/depot_journal/src/bereich.rs",
+        "crates/depot_regelwerk/src/langfrist.rs",
+        "crates/depot_kern/src/messlatte.rs",
+        "crates/depot_sammler/src/ibkr/echtabgleich/handel.rs",
+        "crates/depot_ki/src/lib.rs",
+        "crates/depot_dienst/src/hello/budget/erst.rs",
+        "crates/depot_dienst/src/assets/app.js",
+        "docs/eingebunden.json",
+        "Cargo.lock",
+        "unbekannt",
+    ] {
+        let (stand, commit, neu) = aendere(pfad, "Änderung\n")?;
+        assert_ne!(neu, vorher, "{pfad}");
+        vorher = neu;
+        let ort = stand.ordner.join(geldstand::DATEI);
+        let mut bytes = fs::read(&ort).map_err(|e| e.to_string())?;
+        *bytes.first_mut().ok_or("Abdruck fehlt")? ^= 1;
+        fs::write(&ort, &bytes).map_err(|e| e.to_string())?;
+        assert!(stand.geldabdruck(&commit).is_none());
+        *bytes.first_mut().ok_or("Abdruck fehlt")? ^= 1;
+        *bytes.iter_mut().rev().nth(1).ok_or("Baum fehlt")? ^= 1;
+        fs::write(&ort, bytes).map_err(|e| e.to_string())?;
+        assert!(stand.geldabdruck(&commit).is_none());
+        fs::write(&ort, &altbeleg).map_err(|e| e.to_string())?;
+        assert!(stand.geldabdruck(&commit).is_none());
+        fs::remove_file(&ort).map_err(|e| e.to_string())?;
+        assert!(stand.geldabdruck(&commit).is_none());
+    }
+    fs::remove_dir_all(wurzel.parent().ok_or("Projekt")?).map_err(|e| e.to_string())
+}

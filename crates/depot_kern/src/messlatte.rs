@@ -215,6 +215,24 @@ pub mod ibkr {
         },
     };
 
+    /// R30. Nur für diese gewöhnlichen Textdateien bleibt eine persönliche
+    /// Erstfreigabe nach erneuter technischer Abnahme übertragbar.
+    pub fn anzeige_oder_dokumentation(pfad: &str) -> bool {
+        matches!(
+            pfad,
+            "README.md" | "CHANGELOG.md" | "crates/depot_dienst/src/assets/stil.css"
+        ) || (pfad.starts_with("docs/")
+            && std::path::Path::new(pfad)
+                .extension()
+                .is_some_and(|e| e == "md"))
+            || pfad.strip_prefix("kodex/aenderungen/").is_some_and(|name| {
+                !name.contains('/')
+                    && std::path::Path::new(name)
+                        .extension()
+                        .is_some_and(|e| e == "txt")
+            })
+    }
+
     /// D14/D15. Die zehn Vergleichswerte bleiben ausschließlich im Papierprofil.
     pub const LANGFRIST: Profil = Profil {
         aktien_isins: &[],

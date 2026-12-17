@@ -43,6 +43,77 @@ fn anlegen(b: &Bereich<Echt>, zeit: Zeitpunkt) -> io::Result<()> {
     .map_err(testfehler)
 }
 
+fn pruefe_standwechsel<'a>(
+    vor: Vorbereitung<'a>,
+    broker: &mut Testbroker,
+    b: &Bereich<Echt>,
+    zeit: Zeitpunkt,
+) -> io::Result<Vorbereitung<'a>> {
+    let pfad = b.daten().join("journal.txt");
+    let anfang = fs::read(&pfad)?;
+    let abbruch = |b: &mut Testbroker, v| {
+        auftragslauf(
+            v,
+            b,
+            || Some(zeit),
+            |_, _, _| Err(Brokerausfall::KeineAntwort),
+        )
+    };
+    assert!(matches!(abbruch(broker, vor), Err(Fehler::Freigabe)));
+    // Nach dem Update ist ein Beleg für den alten Build wirkungslos.
+    let alt = Stand {
+        build: &"a".repeat(64),
+        ..vor.stand
+    };
+    testfreigabe(vor.daten, b, alt, zeit)?;
+    assert!(erstfreigabe::pruefe_gespeichert(vor.daten, alt, zeit));
+    assert!(matches!(abbruch(broker, vor), Err(Fehler::Freigabe)));
+    assert_eq!(broker.aufrufe, 0);
+    assert_eq!(fs::read(&pfad)?, anfang);
+
+    // Auch nach einem gültigen v2-Beleg muss ein geänderter Geldstand
+    // vor jeder Reservierung und vor dem ersten Brokerkontakt sperren.
+    let geld = erstfreigabe::Geld {
+        abdruck: "6666666666666666666666666666666666666666666666666666666666666666",
+        voraussetzungen: "7777777777777777777777777777777777777777777777777777777777777777",
+    };
+    let stand = Stand {
+        geld: Some(geld),
+        ..vor.stand
+    };
+    testfreigabe(vor.daten, b, stand, zeit)?;
+    let fremd = Stand {
+        geld: Some(erstfreigabe::Geld {
+            abdruck: &"8".repeat(64),
+            ..geld
+        }),
+        ..stand
+    };
+    assert!(matches!(
+        abbruch(
+            broker,
+            Vorbereitung {
+                stand: fremd,
+                ..vor
+            }
+        ),
+        Err(Fehler::Freigabe)
+    ));
+    assert_eq!(broker.aufrufe, 0);
+    assert_eq!(fs::read(&pfad)?, anfang);
+    // Ein technisch neu abgenommener Stand mit identischen Geldteilen
+    // verwendet die Unterschrift weiter. Die Abbruchprobe läuft damit.
+    Ok(Vorbereitung {
+        stand: Stand {
+            commit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            build: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            abnahme: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            ..stand
+        },
+        ..vor
+    })
+}
+
 #[test]
 fn erstkauf_abbruch_neustart_teilfuellung_und_reststorno() -> io::Result<()> {
     if let Ok(referenz) = std::env::var(NEUSTART) {
@@ -65,7 +136,7 @@ fn erstkauf_abbruch_neustart_teilfuellung_und_reststorno() -> io::Result<()> {
         ..Kontoauszug::default()
     };
     let pfad = b.daten().join("journal.txt");
-    let anfang = fs::read(&pfad)?;
+    let vor = pruefe_standwechsel(vor, &mut broker, &b, zeit)?;
     let abbruch = |b: &mut Testbroker, v| {
         auftragslauf(
             v,
@@ -74,19 +145,6 @@ fn erstkauf_abbruch_neustart_teilfuellung_und_reststorno() -> io::Result<()> {
             |_, _, _| Err(Brokerausfall::KeineAntwort),
         )
     };
-    assert!(matches!(abbruch(&mut broker, vor), Err(Fehler::Freigabe)));
-    // Nach dem Update ist ein Beleg für den alten Build wirkungslos.
-    let alt = Stand {
-        build: &"a".repeat(64),
-        ..vor.stand
-    };
-    testfreigabe(&daten.0, &b, alt, zeit)?;
-    assert!(erstfreigabe::pruefe_gespeichert(&daten.0, alt, zeit));
-    assert!(matches!(abbruch(&mut broker, vor), Err(Fehler::Freigabe)));
-    assert_eq!(broker.aufrufe, 0);
-    assert_eq!(fs::read(&pfad)?, anfang);
-
-    testfreigabe(&daten.0, &b, vor.stand, zeit)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let adresse = listener.local_addr()?;
     let netz = thread::spawn(move || {

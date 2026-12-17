@@ -46,7 +46,8 @@ impl Drop for Testfall {
     }
 }
 
-const BAUM: &str = "0123456789abcdef0123456789abcdef01234567";
+// Git-Baum der unten verwendeten kleinen Cargo.lock.
+const BAUM: &str = "08f0a95d75f77263fbad1d6776643822dc224e8a";
 
 fn programmbeleg(daten: &std::path::Path) -> Result<(), String> {
     use depot_journal::programmbeleg::{PROGRAMME, Stand};
@@ -2041,10 +2042,12 @@ fn der_offene_pilot_liest_kontobeleg_halt_und_programmstand_fuer_jeden_versuch_n
     let daten = t.wurzel.join("daten");
     let mut pilot = t.oeffnen()?;
     let mut broker = t.broker();
-    let standpfad = "programm/0123456789abcdef/stand.txt";
+    let ordner = format!("programm/{}", BAUM.get(..16).ok_or("Standzeiger")?);
+    let relativ = format!("{ordner}/stand.txt");
+    let standpfad = relativ.as_str();
     let stand = depot_journal::programmbeleg::lies(
         &vorbedingung(fs::read_to_string(daten.join(standpfad)))?,
-        daten.join("programm/0123456789abcdef"),
+        daten.join(ordner),
     )?;
     // Nur die Auftragsstelle weicht ab. Ein gleiches anderes Programm belegt den Versand nicht.
     let mut falsch = stand.clone();
@@ -2951,7 +2954,7 @@ fn erstfreigabe_braucht_beide_proben_und_spaeteren_abschluss() -> Result<(), Str
     vorbedingung(j.beobachte(tag, &format!("echt-start-v1;{hash};0")))?;
     drop(j);
     assert!(abnahme::journal_bereit(&b));
-    let commit = "a".repeat(40);
+    let commit = "d94190a5d032e72b6ea56111e290637833c3952b".to_string();
     abnahme::vermerke(&b, t.zeit, Some((&commit, BAUM, 12, 17)))?;
     abnahmeprogramm(&t)?;
     assert_eq!(
@@ -2982,7 +2985,7 @@ fn erstfreigabe_braucht_beide_proben_und_spaeteren_abschluss() -> Result<(), Str
     assert_eq!(t.oeffnen()?.stand().papierschritt(KONTO), None);
     assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
     frischer_abgleich(&daten, &mut vorbedingung(Journal::oeffnen(&t.pfad))?)?;
-    let ziel = abnahme::ziel(&t.wurzel, zeit)?;
+    let ziel = pruefe_geldbeleg(&t, &b, zeit, &commit)?;
     assert_eq!(ziel.commit, commit);
     assert!(!erstfreigabe::pruefe_gespeichert(
         &daten,
@@ -2996,8 +2999,47 @@ fn erstfreigabe_braucht_beide_proben_und_spaeteren_abschluss() -> Result<(), Str
     vorbedingung(b.setze_leseautomatik(false))?;
     assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
     vorbedingung(b.setze_leseautomatik(true))?;
-    assert_ne!(abnahme::ziel(&t.wurzel, zeit)?, ziel);
+    let nach_stopp = abnahme::ziel(&t.wurzel, zeit)?;
+    assert_eq!(nach_stopp.geldabdruck, ziel.geldabdruck);
+    assert_ne!(nach_stopp.voraussetzungen, ziel.voraussetzungen);
     Ok(())
+}
+
+fn pruefe_geldbeleg(
+    t: &Testfall,
+    b: &Bereich<depot_journal::bereich::Echt>,
+    zeit: Zeitpunkt,
+    commit: &str,
+) -> Result<depot_journal::freigaben::abnahme::Ziel, String> {
+    use depot_journal::freigaben::abnahme;
+    use depot_journal::programmbeleg::geldstand;
+    assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    let geldpfad = t
+        .wurzel
+        .join("daten")
+        .join("programm")
+        .join(BAUM.get(..16).ok_or("Name")?)
+        .join(geldstand::DATEI);
+    let beleg = geldstand::beleg(
+        commit,
+        BAUM,
+        format!("tree {BAUM}\n\nProbe\n").as_bytes(),
+        b"100644 blob 8b7c362149892ab72701c6e237242ba87a47328b\tCargo.lock\0",
+    )
+    .ok_or("Prüfbaum")?;
+    vorbedingung(fs::write(&geldpfad, &beleg))?;
+    let ziel = abnahme::ziel(&t.wurzel, zeit)?;
+    let mut falsch = beleg.clone();
+    *falsch.first_mut().ok_or("Abdruck fehlt")? ^= 1;
+    vorbedingung(fs::write(&geldpfad, falsch))?;
+    assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    vorbedingung(fs::write(&geldpfad, &beleg))?;
+    abnahme::vermerke(b, zeit, Some((&"a".repeat(40), BAUM, 12, 17)))?;
+    assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    abnahme::vermerke(b, zeit, None)?;
+    assert!(abnahme::ziel(&t.wurzel, zeit).is_err());
+    abnahme::vermerke(b, t.zeit, Some((commit, BAUM, 12, 17)))?;
+    Ok(ziel)
 }
 
 mod verkaufsabschluss;

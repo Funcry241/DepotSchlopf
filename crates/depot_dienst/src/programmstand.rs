@@ -23,7 +23,7 @@ use depot_kern::abdruck::sha256_hex;
 
 use crate::werkbank::{Art, Starter, cargo_starter, lies_falls_da, schreibe_ganz};
 
-use depot_journal::programmbeleg::{AUFTRAGSPROGRAMM, ist_baum};
+use depot_journal::programmbeleg::{AUFTRAGSPROGRAMM, geldstand, ist_baum};
 pub use depot_journal::programmbeleg::{PROGRAMME, Stand, datei, lies};
 
 /// Eine Zeile in `daten/geprueft.txt` (wie in `depot_lauf`): `geprueft-v1;<baum>`.
@@ -41,7 +41,7 @@ pub fn geprueft_pfad(wurzel: &Path) -> PathBuf {
     wurzel.join("daten").join("geprueft.txt")
 }
 
-fn git(wurzel: &Path, args: &[&str]) -> Result<String, String> {
+fn git_roh(wurzel: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let aus = Command::new("git")
         .arg("-C")
         .arg(wurzel)
@@ -55,7 +55,35 @@ fn git(wurzel: &Path, args: &[&str]) -> Result<String, String> {
             String::from_utf8_lossy(&aus.stderr).trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&aus.stdout).trim().to_string())
+    Ok(aus.stdout)
+}
+
+fn git(wurzel: &Path, args: &[&str]) -> Result<String, String> {
+    Ok(String::from_utf8_lossy(&git_roh(wurzel, args)?)
+        .trim()
+        .to_string())
+}
+
+fn geldbeleg(wurzel: &Path, baum: &str) -> Result<Vec<u8>, String> {
+    let commit = commit_fuer_baum(wurzel, baum).ok_or("Aktiver Commit fehlt.")?;
+    let objekt = git_roh(
+        wurzel,
+        &["--no-replace-objects", "cat-file", "commit", &commit],
+    )?;
+    let liste = git_roh(
+        wurzel,
+        &[
+            "--no-replace-objects",
+            "ls-tree",
+            "-r",
+            "-t",
+            "-z",
+            "--full-tree",
+            baum,
+        ],
+    )?;
+    geldstand::beleg(&commit, baum, &objekt, &liste)
+        .ok_or_else(|| "Geldrelevante Programmteile nicht nachweisbar.".into())
 }
 
 /// Der Baum, auf dem der Projektordner steht, wenn er sauber ist.
@@ -187,9 +215,13 @@ pub fn sichere(wurzel: &Path, baum: &str, von: &Path) -> Result<Stand, String> {
     }
     let name: String = baum.chars().take(16).collect();
     let ziel = ordner(wurzel).join(&name);
+    let beleg = geldbeleg(wurzel, baum)?;
     let stand = match aktuell(wurzel) {
-        Ok(Some(s)) if s.baum == baum && s.abdruck(AUFTRAGSPROGRAMM).is_some() => s,
-        _ => kopiere(baum, von, &ziel)?,
+        Ok(Some(s)) if s.baum == baum && s.abdruck(AUFTRAGSPROGRAMM).is_some() => {
+            crate::werkbank::schreibe_bytes(&ziel.join(geldstand::DATEI), &beleg)?;
+            s
+        }
+        _ => kopiere(baum, von, &ziel, &beleg)?,
     };
     let alt = lies_falls_da(&aktuell_pfad(wurzel)).ok().flatten();
     schreibe_ganz(&aktuell_pfad(wurzel), &format!("{name}\n"))?;
@@ -197,7 +229,7 @@ pub fn sichere(wurzel: &Path, baum: &str, von: &Path) -> Result<Stand, String> {
     Ok(stand)
 }
 
-fn kopiere(baum: &str, von: &Path, ziel: &Path) -> Result<Stand, String> {
+fn kopiere(baum: &str, von: &Path, ziel: &Path, beleg: &[u8]) -> Result<Stand, String> {
     let neu = ziel.with_extension("neu");
     let _ = fs::remove_dir_all(&neu);
     fs::create_dir_all(&neu).map_err(|e| format!("{}: {e}", neu.display()))?;
@@ -218,6 +250,7 @@ fn kopiere(baum: &str, von: &Path, ziel: &Path) -> Result<Stand, String> {
         ordner: ziel.to_path_buf(),
         abdruecke,
     };
+    crate::werkbank::schreibe_bytes(&neu.join(geldstand::DATEI), beleg)?;
     schreibe_ganz(&neu.join("stand.txt"), &stand.als_text())?;
     let _ = fs::remove_dir_all(ziel);
     depot_journal::dateiersatz::ersetze(&neu, ziel)

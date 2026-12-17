@@ -840,6 +840,7 @@ fn zweiter_abruf_mit_fuenfzig_euro_weniger_stoppt_kauf() -> io::Result<()> {
 
 fn teststand() -> Stand<'static> {
     Stand {
+        geld: None,
         commit: "0123456789abcdef0123456789abcdef01234567",
         build: "1111111111111111111111111111111111111111111111111111111111111111",
         abnahme: "2222222222222222222222222222222222222222222222222222222222222222",

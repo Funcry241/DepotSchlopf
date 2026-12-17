@@ -13,6 +13,7 @@ use super::beleg;
 use super::{hex_text, lies_hex, schluesselregister::Schluesselregister, webauthn};
 
 const DATEIKOPF: &str = "echtgeld-erstfreigabe-v1";
+const DATEIKOPF_GELD: &str = "echtgeld-erstfreigabe-v2";
 const MAX_DATEI: usize = 12_288;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +23,24 @@ pub struct Stand<'a> {
     pub abnahme: &'a str,
     pub festschreibung: &'a str,
     pub betrag: Cent,
+    /// Alte Belege kennen nur den exakten technischen Stand.
+    pub geld: Option<Geld<'a>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Geld<'a> {
+    pub abdruck: &'a str,
+    pub voraussetzungen: &'a str,
+}
+
+impl Stand<'_> {
+    fn kopf(self) -> &'static str {
+        if self.geld.is_some() {
+            DATEIKOPF_GELD
+        } else {
+            DATEIKOPF
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -43,9 +62,9 @@ impl std::fmt::Debug for Nachweis<'_> {
 }
 
 impl Nachweis<'_> {
-    fn text(&self) -> String {
+    fn text(&self, kopf: &str) -> String {
         format!(
-            "{DATEIKOPF}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+            "{kopf}\n{}\n{}\n{}\n{}\n{}\n{}\n",
             self.bestaetigt_am,
             hex_text(self.zufall),
             hex_text(self.kennung),
@@ -56,10 +75,14 @@ impl Nachweis<'_> {
     }
 }
 
-fn mit_dateinachweis<T>(bytes: &[u8], nutze: impl FnOnce(&Nachweis<'_>) -> T) -> Option<T> {
+fn mit_dateinachweis<T>(
+    bytes: &[u8],
+    kopf: &str,
+    nutze: impl FnOnce(&Nachweis<'_>) -> T,
+) -> Option<T> {
     let text = std::str::from_utf8(bytes).ok()?;
     let mut felder = text.strip_suffix('\n')?.split('\n');
-    if felder.next()? != DATEIKOPF {
+    if felder.next()? != kopf {
         return None;
     }
     let bestaetigt_am = Zeitpunkt::lies(felder.next()?)?;
@@ -76,12 +99,14 @@ fn mit_dateinachweis<T>(bytes: &[u8], nutze: impl FnOnce(&Nachweis<'_>) -> T) ->
         authentifikatordaten: &authentifikatordaten,
         signatur: &signatur,
     };
-    (felder.next().is_none() && nachweis.text() == text).then(|| nutze(&nachweis))
+    (felder.next().is_none() && nachweis.text(kopf) == text).then(|| nutze(&nachweis))
 }
 
 fn dateipfad(bereich: &Bereich<Echt>, stand: Stand<'_>) -> Option<PathBuf> {
     let bindung = bindungsdaten(bereich, stand)?;
-    let bezug = sha256_hex(format!("depotschlopf-erstfreigabedatei-v1\0{bindung}").as_bytes());
+    let version = if stand.geld.is_some() { "v2" } else { "v1" };
+    let bezug =
+        sha256_hex(format!("depotschlopf-erstfreigabedatei-{version}\0{bindung}").as_bytes());
     Some(bereich.daten().join(format!("erstfreigabe-{bezug}.txt")))
 }
 
@@ -101,6 +126,19 @@ fn bindungsdaten(bereich: &Bereich<Echt>, stand: Stand<'_>) -> Option<String> {
         || stand.betrag <= Cent::NULL
     {
         return None;
+    }
+    if let Some(geld) = stand.geld {
+        if !hex(geld.abdruck, 64) || !hex(geld.voraussetzungen, 64) {
+            return None;
+        }
+        return Some(format!(
+            "aktion=echtgeld-erstfreigabe-v2\nbereich=echt\nprofil=langfrist\nkonto={}\ngeld={}\nabnahme={}\nfestschreibung={}\nbetrag-cent={}\n",
+            bereich.konto(),
+            geld.abdruck,
+            geld.voraussetzungen,
+            stand.festschreibung,
+            stand.betrag.0
+        ));
     }
     Some(format!(
         "aktion=echtgeld-erstfreigabe-v1\nbereich=echt\nprofil=langfrist\nkonto={}\ncommit={}\nbuild={}\nabnahme={}\nfestschreibung={}\nbetrag-cent={}\n",
@@ -122,7 +160,7 @@ pub fn challenge(
 ) -> Option<[u8; 32]> {
     let bindung = bindungsdaten(bereich, stand)?;
     let mut digest = digest::Context::new(&SHA256);
-    digest.update(b"depotschlopf-echtgeld-erstfreigabe-v1\0");
+    digest.update(format!("depotschlopf-{}\0", stand.kopf()).as_bytes());
     digest.update(zufall);
     digest.update(bindung.as_bytes());
     digest.update(format!("zeit={zeit}\n").as_bytes());
@@ -150,10 +188,25 @@ pub fn pruefe_gespeichert(daten: &Path, stand: Stand<'_>, jetzt: Zeitpunkt) -> b
 pub fn signaturstand(daten: &Path, stand: Stand<'_>, jetzt: Zeitpunkt) -> Option<(Zeitpunkt, u32)> {
     let bereich = Bereich::<Echt>::laden(daten).ok()??;
     let pfad = dateipfad(&bereich, stand)?;
-    let bytes = beleg::datei(&pfad, MAX_DATEI).ok()??;
+    // Nur ein fehlender v2-Beleg erlaubt die Suche nach dem exakten Altbeleg.
+    // Bei einer beschädigten Datei gibt es keinen Rückfall auf eine andere Fassung.
+    let (stand, bytes) = match beleg::datei(&pfad, MAX_DATEI).ok()? {
+        Some(bytes) => (stand, bytes),
+        None if stand.geld.is_some() => {
+            let alt = Stand {
+                geld: None,
+                ..stand
+            };
+            (
+                alt,
+                beleg::datei(&dateipfad(&bereich, alt)?, MAX_DATEI).ok()??,
+            )
+        }
+        None => return None,
+    };
     let (_, register) = beleg::lade_freigabestand(daten, &bereich).ok()?;
     let register = register?;
-    mit_dateinachweis(&bytes, |nachweis| {
+    mit_dateinachweis(&bytes, stand.kopf(), |nachweis| {
         let zaehler = pruefe_mit_register(&bereich, &register, stand, jetzt, nachweis)?;
         Some((nachweis.bestaetigt_am, zaehler))
     })?
@@ -173,8 +226,9 @@ pub fn speichern(
     if !pruefe(daten, stand, jetzt, nachweis) {
         return Err("Signierter Erstfreigabebeleg ungültig.");
     }
-    let text = nachweis.text();
-    if text.len() > MAX_DATEI || mit_dateinachweis(text.as_bytes(), |_| ()).is_none() {
+    let text = nachweis.text(stand.kopf());
+    if text.len() > MAX_DATEI || mit_dateinachweis(text.as_bytes(), stand.kopf(), |_| ()).is_none()
+    {
         return Err("Signierter Erstfreigabebeleg ungültig.");
     }
     let mut temp_id = [0; 16];
@@ -247,7 +301,11 @@ mod tests {
         assert!(speichern(daten, stand, zeit, &falsch).is_err());
         assert!(pruefe_gespeichert(daten, stand, zeit));
         let pfad = dateipfad(bereich, stand).ok_or("Belegpfad fehlt")?;
-        fs::write(&pfad, format!("{}fremder Anhang\n", beleg.text())).map_err(|e| e.to_string())?;
+        fs::write(
+            &pfad,
+            format!("{}fremder Anhang\n", beleg.text(stand.kopf())),
+        )
+        .map_err(|e| e.to_string())?;
         assert!(!pruefe_gespeichert(daten, stand, zeit));
         speichern(daten, stand, zeit, &beleg)?;
         assert!(pruefe_gespeichert(daten, stand, zeit));
@@ -272,6 +330,7 @@ mod tests {
         let zufall = [23; 32];
         let zeit = Zeitpunkt::lies("2026-12-10T09:00:00Z").ok_or("Zeit fehlt")?;
         let stand = Stand {
+            geld: None,
             commit: "0123456789abcdef0123456789abcdef01234567",
             build: &"1".repeat(64),
             abnahme: &"2".repeat(64),
@@ -341,7 +400,82 @@ mod tests {
         super::beleg::schreibe_ersten_zugang(&fremd_bereich, &zugang, &zufall)
             .map_err(|e| format!("Fremder Testschlüssel: {e:?}"))?;
         assert!(!pruefe(&fremd, stand, zeit, &beleg));
-        pruefe_speicherung(&daten, &bereich, stand, zeit, beleg)?;
+        pruefe_update(&daten, &bereich, stand, zeit, beleg, &privat)?;
         fs::remove_dir_all(daten).map_err(|e| e.to_string())
+    }
+
+    fn pruefe_update(
+        daten: &Path,
+        bereich: &Bereich<Echt>,
+        stand: Stand<'_>,
+        zeit: Zeitpunkt,
+        beleg: Nachweis<'_>,
+        privat: &ring::signature::EcdsaKeyPair,
+    ) -> Result<(), String> {
+        let anders = "9".repeat(64);
+        let geld = Geld {
+            abdruck: &"4".repeat(64),
+            voraussetzungen: &"5".repeat(64),
+        };
+        let neu = Stand {
+            geld: Some(geld),
+            ..stand
+        };
+        let update = Stand {
+            commit: &anders,
+            build: &anders,
+            abnahme: &anders,
+            ..neu
+        };
+        // Altbeleg nur beim identischen Stand, niemals als Unterschrift für v2.
+        assert!(pruefe_gespeichert(daten, neu, zeit));
+        assert!(!pruefe_gespeichert(daten, update, zeit));
+        assert!(!pruefe(daten, neu, zeit, &beleg));
+        let aufgabe = challenge(bereich, neu, zeit, beleg.zufall).ok_or("Aufgabe v2")?;
+        let clientdaten = tests::clientdaten_fuer("webauthn.get", ORIGIN, &aufgabe);
+        let signatur = tests::signiere(privat, clientdaten.as_bytes(), beleg.authentifikatordaten)
+            .map_err(|_| "Testsignatur v2")?;
+        let neu_beleg = Nachweis {
+            clientdaten: clientdaten.as_bytes(),
+            signatur: signatur.as_ref(),
+            ..beleg
+        };
+        speichern(daten, neu, zeit, &neu_beleg)?;
+        fs::remove_file(dateipfad(bereich, stand).ok_or("v1")?).map_err(|e| e.to_string())?;
+        assert!(!pruefe_gespeichert(daten, stand, zeit));
+        assert!(pruefe_gespeichert(daten, update, zeit));
+        assert!(!pruefe(&daten.join("fremd"), update, zeit, &neu_beleg));
+        for anderer in [
+            Stand {
+                geld: Some(Geld {
+                    abdruck: &anders,
+                    ..geld
+                }),
+                ..update
+            },
+            Stand {
+                geld: Some(Geld {
+                    voraussetzungen: &anders,
+                    ..geld
+                }),
+                ..update
+            },
+            Stand {
+                festschreibung: &anders,
+                ..update
+            },
+            Stand {
+                betrag: Cent(100_001),
+                ..update
+            },
+            Stand {
+                commit: "",
+                ..update
+            },
+        ] {
+            assert!(!pruefe(daten, anderer, zeit, &neu_beleg));
+            assert!(!pruefe_gespeichert(daten, anderer, zeit));
+        }
+        pruefe_speicherung(daten, bereich, update, zeit, neu_beleg)
     }
 }
