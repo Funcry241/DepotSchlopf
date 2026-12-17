@@ -137,6 +137,7 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
             .hash(&mut e);
     }
     dateien(&daten.join("echt"), &mut e);
+    depot_journal::freigaben::abnahme::anzeigequelle(&daten, jetzt).hash(&mut e);
     dateien(&daten, &mut p);
     if let Some(konto) = crate::ibkr_papier::konto(d) {
         dateien(&daten.join("ibkr-papier").join(konto), &mut p);
