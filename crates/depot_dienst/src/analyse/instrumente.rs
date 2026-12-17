@@ -335,12 +335,16 @@ fn rundinstrument(s: &mut String, winkel: &str, offen: bool) {
     s.push_str(
         r##"<svg viewBox="0 0 200 200" role="img" aria-label="MSCI World · Mehrwert seit Start in Prozentpunkten">
 <circle cx="100" cy="100" r="98" fill="#e8e1cc" stroke="#958d79" stroke-width="3"/>
+<circle cx="100" cy="100" r="94" fill="none" stroke="#837d6c" stroke-width=".8"/>
 <g fill="#1d1f1e" text-anchor="middle" font-weight="bold" font-size="13">
 <text x="32" y="56">−10</text><text x="63" y="32">−5</text><text x="100" y="24">0</text>
 <text x="137" y="32">+5</text><text x="168" y="56">+10</text>
+<path d="M37 142H62M138 142H163" stroke="#797568" stroke-width="1"/>
 <text x="100" y="148" font-size="18" letter-spacing="2">EUNL</text>
 <text x="100" y="163" font-size="11" letter-spacing="1">MSCI WORLD</text>
-<text x="100" y="177" font-size="10">Pp.</text></g>
+<text x="100" y="178" font-size="11">Pp.</text></g>
+<g fill="#807e70" stroke="#393931"><circle cx="28" cy="123" r="4"/><circle cx="172" cy="123" r="4"/>
+<path d="M25 121L31 125M170 126L174 120" stroke-width="1.5"/></g>
 <path d="M56 71A57.5 57.5 0 0 1 144 71" fill="none" stroke="#999b94" stroke-width="7"/>
 <path d="M56 71A57.5 57.5 0 0 1 144 71" fill="none" stroke="#d4d5cd" stroke-width="2"/>
 <g fill="none" stroke="#111"><path d="M50.2 66.2A65 65 0 0 1 149.8 66.2"/>"##,
@@ -359,14 +363,16 @@ fn rundinstrument(s: &mut String, winkel: &str, offen: bool) {
     s.push_str("</g>");
     if offen {
         s.push_str(
-            r##"<g class="aus"><rect x="79" y="67" width="42" height="21" rx="2" fill="#931e16" stroke="#471810" stroke-width="2"/>
+            r##"<g class="aus"><rect x="76" y="64" width="48" height="27" rx="3" fill="#787569"/>
+<rect x="79" y="67" width="42" height="21" rx="1" fill="#931e16" stroke="#471810" stroke-width="2"/>
 <text x="100" y="82" text-anchor="middle" fill="#fff" font-size="14" font-weight="bold">AUS</text></g>"##,
         );
     }
     let _ = write!(
         s,
-        r##"<path class="nadel" d="M100 30L102 108L103 122H105V128H95V122H97L98 108Z" fill="#111" style="transform:rotate({winkel}deg)"/>
-<circle cx="100" cy="108" r="8" fill="#171817"/><circle cx="100" cy="108" r="4" fill="#797974"/>
+        r##"<path class="nadel" d="M99.4 30H100.6L102 108L103 122H105V128H95V122H97L98 108Z" fill="#111" style="transform:rotate({winkel}deg)"/>
+<circle cx="100" cy="108" r="9" fill="#171817"/><circle cx="100" cy="108" r="6" fill="#8d713e"/>
+<circle cx="100" cy="108" r="4.5" fill="#c6ad77"/>
 <path d="M97 110L103 106" stroke="#20201f" stroke-width="1.5"/>
 <path d="M19 93A83 83 0 0 1 138 28" fill="none" stroke="#fff" stroke-width="9" opacity=".07"/></svg>"##
     );
@@ -395,7 +401,7 @@ fn walzen(html: &mut String, name: &str, wert: Option<Cent>) {
     let text = betrag.to_string();
     let _ = write!(
         html,
-        r#"<b aria-label="{text}" data-walzen="{name}"><span aria-hidden="true">"#
+        r#"<b role="img" aria-label="{text}" data-walzen="{name}"><span aria-hidden="true"><span>"#
     );
     let zahl = text.trim_end_matches(" €");
     if let Some(rest) = zahl.strip_prefix('-') {
@@ -404,7 +410,7 @@ fn walzen(html: &mut String, name: &str, wert: Option<Cent>) {
     } else {
         ziffern(html, zahl);
     }
-    html.push_str(" €</span></b>");
+    html.push_str(" €</span></span></b>");
 }
 
 fn ziffern(html: &mut String, zahl: &str) {
@@ -415,6 +421,9 @@ fn ziffern(html: &mut String, zahl: &str) {
     for z in zahl.chars() {
         if z.is_ascii_digit() {
             let _ = write!(html, "<i>{z}</i>");
+        } else if z == '.' {
+            // Im schmalen Monatsfach nur nach einer Tausendergruppe umbrechen.
+            html.push_str(".</span><span>");
         } else {
             html.push(z);
         }
@@ -424,7 +433,7 @@ fn ziffern(html: &mut String, zahl: &str) {
 fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>) {
     let _ = write!(
         html,
-        r#"<div class="zaehlwerk"><small>Monat · {:02}/{} · KI-Buchungen und offene Beträge nach Reservierungstag · Ordergebühren nach Ausführungstag</small>"#,
+        r#"<div class="zaehlwerk"><small class="monatskopf"><span>Monat · {:02}/{}</span> <span>KI-Buchungen und offene Beträge nach Reservierungstag · Ordergebühren nach Ausführungstag</span></small><dl>"#,
         heute.monat(),
         heute.jahr()
     );
@@ -436,10 +445,11 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>
         ("Mehrwert", m.mehrwert),
         ("KI je Beschluss", je_beschluss(m.ki, m.beschluesse)),
     ] {
-        let _ = write!(html, "<label>{name} ");
+        let _ = write!(html, "<div><dt>{name}</dt><dd>");
         walzen(html, name, wert);
-        html.push_str("</label>");
+        html.push_str("</dd></div>");
     }
+    html.push_str("</dl>");
     if let Some(hinweis) = budgethinweis(m) {
         let _ = write!(html, "<strong>{hinweis}</strong>");
     }
@@ -497,7 +507,11 @@ mod tests {
         let mut html = String::new();
         let erster = Datum::neu(2026, 4, 1).ok_or("Monatsanfang")?;
         zaehler(&mut html, &Monat::default(), erster, None);
-        assert!(html.contains("04/2026 · KI-Buchungen und offene Beträge nach Reservierungstag"));
+        assert!(html.contains("<span>Monat · 04/2026</span>"));
+        assert!(html.contains("KI-Buchungen und offene Beträge nach Reservierungstag"));
+        assert_eq!(html.matches("<div><dt>").count(), 6);
+        assert_eq!(html.matches("</dt><dd><b>OFFEN</b></dd></div>").count(), 6);
+        assert!(!html.contains("data-walzen"));
         assert!(html.contains("Ordergebühren nach Ausführungstag"));
         Ok(())
     }
@@ -516,11 +530,16 @@ mod tests {
         ] {
             ausgabe.clear();
             walzen(&mut ausgabe, "Kosten", Some(Cent(wert)));
-            assert!(ausgabe.contains(&format!(r#"aria-label="{}""#, Cent(wert))));
+            assert!(ausgabe.contains(&format!(r#"role="img" aria-label="{}""#, Cent(wert))));
+            assert_eq!(
+                ausgabe.matches(".</span><span>").count(),
+                anzeige.matches('.').count()
+            );
             assert!(
                 ausgabe
                     .replace("<i>", "")
                     .replace("</i>", "")
+                    .replace("</span><span>", "")
                     .contains(anzeige)
             );
         }

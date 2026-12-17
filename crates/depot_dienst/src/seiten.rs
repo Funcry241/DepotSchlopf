@@ -764,7 +764,6 @@ fn bereichslinks(profil: Option<Betriebsprofil>) -> (&'static str, &'static str)
 
 fn hauptabschnitt(hier: &str) -> &str {
     match hier {
-        "/papier/" | "/echt" | "/echt/" => "/",
         "/papier/depot" | "/echt/depot" => "/depot",
         "/papier/gespraeche" | "/echt/gespraeche" => "/gespraeche",
         "/papier/einrichtung" | "/echt/einrichtung" | "/aufgaben" => "/einrichtung",
@@ -775,6 +774,11 @@ fn hauptabschnitt(hier: &str) -> &str {
 
 fn hauptlinks(hier: &str, profil: Option<Betriebsprofil>) -> String {
     let (depot, gespraeche) = bereichslinks(profil);
+    // Auf den Bereichsseiten führt die Taste zurück zur gemeinsamen Übersicht.
+    let uebersicht = match hier {
+        "/papier/" | "/echt" | "/echt/" => "Zur Übersicht",
+        _ => "Übersicht",
+    };
     let hier = hauptabschnitt(hier);
     let link = |abschnitt, pfad, text| {
         let aktuell = if abschnitt == hier {
@@ -786,7 +790,7 @@ fn hauptlinks(hier: &str, profil: Option<Betriebsprofil>) -> String {
     };
     format!(
         "{}{}{}{}{}",
-        link("/", "/", "Übersicht"),
+        link("/", "/", uebersicht),
         link("/depot", depot, "Depot"),
         link("/gespraeche", gespraeche, "KI-Gespräche"),
         link("/neuroschlopf", "/neuroschlopf", "NeuroSchlopf"),
@@ -3565,6 +3569,23 @@ mod speicherleiste_tests {
         let kurz = Profilkopf::neu(Betriebsprofil::Echtgeld, Some("U1234")).html("/echt/");
         assert!(kurz.contains("IBKR-Echtkonto · U…</span>"));
         assert!(!kurz.contains("U1234"));
+    }
+
+    #[test]
+    fn bereichsseiten_verweisen_auf_die_gemeinsame_uebersicht() {
+        let start = super::hauptlinks("/", None);
+        assert!(start.contains(r#"<a href="/" aria-current="page">Übersicht</a>"#));
+        for (pfad, profil, depot) in [
+            ("/papier/", Betriebsprofil::Papiergeld, "/papier/depot"),
+            ("/echt/", Betriebsprofil::Echtgeld, "/echt/depot"),
+            ("/echt", Betriebsprofil::Echtgeld, "/echt/depot"),
+        ] {
+            let links = super::hauptlinks(pfad, Some(profil));
+            assert!(links.contains(r#"<a href="/">Zur Übersicht</a>"#));
+            assert!(!links.contains("aria-current"));
+            let unterseite = super::hauptlinks(depot, Some(profil));
+            assert!(unterseite.contains(&format!(r#"href="{depot}" aria-current="page">Depot"#)));
+        }
     }
 
     #[test]

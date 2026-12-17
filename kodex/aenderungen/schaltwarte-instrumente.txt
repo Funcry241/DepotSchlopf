@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Die Rückkehr zur Übersicht kenntlich machen, die Teilstriche und den Zeiger klarer zeichnen und die sechs Monatsanzeigen der verfügbaren Breite anpassen.
+pfade:
+crates/depot_dienst/src/analyse/instrumente.rs
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/seiten.rs
