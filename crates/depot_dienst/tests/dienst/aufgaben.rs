@@ -41,8 +41,9 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     assert!(hier.contains("href=\"/einrichtung\" aria-current=\"page\""));
     assert!(hier.contains("Zurück zur Einrichtung"));
     assert!(gemeinsam.contains("href=\"/aufgaben\">Deine Aufgaben"));
-    assert_eq!(gemeinsam.matches("/teil/aufgabenzahl").count(), 1);
-    assert!(!live.contains("/teil/aufgabenzahl"));
+    assert_eq!(gemeinsam.matches("/teil/aufgabenliste").count(), 1);
+    assert!(!gemeinsam.contains("/teil/aufgabenzahl"));
+    assert!(!live.contains("/teil/aufgabenliste"));
     let zahl = get(&dienst, "/teil/aufgabenzahl", jetzt);
     assert_eq!(zahl.split("\r\n\r\n").last(), Some(" · 3"));
     let pfad = ort.join("daten/aufgaben-journal.txt");
@@ -68,6 +69,69 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     ));
     assert!(!hier.contains("App ist installiert</button>"));
     assert!(!ort.join("daten/journal.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn einrichtung_zeigt_nur_faellige_schritte_und_keine_entwarnung_bei_lesefehlern()
+-> Result<(), String> {
+    let ort = ordner()?;
+    let daten = ort.join("daten");
+    let d = dienst(ort, false);
+    let t = donnerstag(11, 0)?;
+    d.sperre().zeitplan.an = true;
+    fs::write(daten.join("ibkr-papierkonto.txt"), "DU12345").map_err(|e| e.to_string())?;
+    let pruefe = |ziele: &[&str]| {
+        let liste = get(&d, "/teil/aufgabenliste", t);
+        let kopf = get(&d, "/teil/front", t);
+        let karten = get(&d, "/aufgaben", t);
+        let n = ziele.len();
+        assert!(
+            liste.contains(&format!("Deine Aufgaben</a> ({n})")),
+            "{liste}"
+        );
+        assert_eq!(liste.matches("class=\"aufgabenschritt\"").count(), n);
+        assert_eq!(liste.matches("href=\"/aufgaben#").count(), n);
+        assert_eq!(liste.contains("Alles erledigt"), n == 0);
+        assert!(kopf.contains(&format!("data-faellig=\"{n}\"")));
+        assert!(!liste.contains("/einrichtung") && !liste.contains("<form"));
+        for ziel in ziele {
+            let link = format!("href=\"/aufgaben#{ziel}\"");
+            assert!(liste.contains(&link) && kopf.contains(&link));
+            assert!(karten.contains(&format!("class=\"aufgabe\" id=\"{ziel}\" open")));
+        }
+        let seite = get(&d, "/einrichtung", t);
+        assert!(
+            seite.contains(
+                liste
+                    .split_once("\r\n\r\n")
+                    .map_or(liste.as_str(), |(_, inhalt)| inhalt)
+            )
+        );
+    };
+    pruefe(&["journal", "ntfy-app"]);
+    depot_journal::Journal::einrichten(&daten.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
+    pruefe(&["ntfy-app"]);
+    let post = formular_post("/aufgaben/ntfy-app", &format!("t={TOKEN}"));
+    assert_eq!(status(&behandle(&d, &Attrappe::default(), &post, t))?, 303);
+    pruefe(&[]);
+    fs::write(daten.join("aufgaben-journal.txt"), "unlesbar").map_err(|e| e.to_string())?;
+    for ziel in [
+        "/teil/aufgabenliste",
+        "/einrichtung",
+        "/teil/front",
+        "/teil/aufgaben",
+    ] {
+        let html = get(&d, ziel, t);
+        assert!(html.contains("Aufgaben nicht lesbar"), "{ziel}");
+        assert!(!html.contains("Alles erledigt") && !html.contains("Keine fällige Aufgabe"));
+        assert!(!html.contains("Du musst gerade nichts tun."));
+    }
+    fs::remove_file(daten.join("ibkr-papierkonto.txt")).map_err(|e| e.to_string())?;
+    let rest = get(&d, "/teil/aufgabenliste", t);
+    assert!(
+        rest.contains("Aufgaben nicht lesbar") && rest.contains("href=\"/aufgaben#papierkonto\"")
+    );
     Ok(())
 }
 
