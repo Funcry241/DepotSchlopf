@@ -978,6 +978,10 @@ fn weltmodell_unterscheidet_fruehen_sprung_gegenposition_und_markt() -> Test {
     assert!(export.contains("-1700 bp"));
     assert!(export.contains("| testquelle | Dachs | 1 | 1 | 1 | 1 | 0 |"));
     assert!(export.contains("| testquelle | Maus | 1 | 1 | 1 | 0 | 1 |"));
+    assert!(export.contains("| Dachs | testquelle | 1 | steigt (+1) |"));
+    for zeile in export.lines().filter(|z| z.starts_with("| 2026-")) {
+        assert_eq!(zeile.matches('|').count(), 17);
+    }
     assert!(!export.contains("Synthetische These"));
     assert!(!export.contains("Testkriterium"));
     assert!(!bericht(s, mo, mo, jetzt).contains("-1700 bp"));

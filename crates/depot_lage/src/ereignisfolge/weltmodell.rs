@@ -265,7 +265,7 @@ impl Kurse<'_> {
 }
 
 /// Erkennt identische Ereignisbelege im selben Lauf. Sie können mehrere ISINs betreffen.
-/// Auch später verworfene Thesen bleiben an ihrem ursprünglichen Ziel messbar.
+/// Auch später zurückgezogene Thesen bleiben an ihrem ursprünglichen Ziel messbar.
 pub fn auswerten<E>(
     stand: &Stand,
     jetzt: Zeitpunkt,
@@ -413,11 +413,16 @@ impl Bilanz {
             .flat_map(|f| &f.thesen)
             .filter(|t| t.messung.is_ok())
             .count();
+        let faelle = self.faelle.len();
+        let fall = if faelle == 1 { "Fall" } else { "Fälle" };
+        let prognose = if insgesamt == 1 {
+            "Prognose"
+        } else {
+            "Prognosen"
+        };
         format!(
-            "{} Fälle mit {insgesamt} Prognosen. Bei {messbar} ist der Verlauf ab Eröffnung messbar. {} verworfen, davon {} wegen des Bezugskurses.",
-            self.faelle.len(),
-            self.verworfen,
-            self.kursfehler
+            "{faelle} {fall} · {insgesamt} {prognose} · {messbar} ab Eröffnung messbar · {} verworfen, davon {} wegen des Bezugskurses",
+            self.verworfen, self.kursfehler
         )
     }
 }
@@ -444,8 +449,8 @@ pub fn bericht(s: &Stand, von: Datum, bis: Datum, jetzt: Zeitpunkt) -> String {
             z.insgesamt, z.messbar, z.ab_bezug, z.ab_eroeffnung
         );
     }
-    text.push_str("\nPrognosen im Zeitraum, ausgewertet zum Exportzeitpunkt. Vorher bedeutet Bezugsschluss bis zur ersten Eröffnung nach der Prognose. Danach reicht bis zum ursprünglichen Zielschluss. Die Spalte in Thesenrichtung kehrt bei einer erwarteten Abwärtsbewegung das Vorzeichen von Danach um. Die Differenz zu EUNL verwendet die tatsächliche Kursrichtung. Alle Angaben sind Kursbewegungen ohne Kosten.\n\n");
-    text.push_str("| Prognose | ISIN | Ziel | Vergleich | Berater | These | Abgabe belegt | Eröffnung | Vorher | Danach | In Thesenrichtung | Anteil danach | Gegen EUNL | Befund |\n|---|---|---|---|---|---|---|---|---:|---:|---:|---:|---:|---|\n");
+    text.push_str("\nPrognosen im Zeitraum, ausgewertet zum Exportzeitpunkt. Die Belegnummer gilt innerhalb des Prognosetags. „Vorher“ reicht vom Bezugsschluss bis zur ersten Eröffnung nach der Prognose. „Danach“ reicht bis zum ursprünglichen Zielschluss. Die Spalte in Thesenrichtung kehrt bei einer erwarteten Abwärtsbewegung das Vorzeichen von Danach um. Die Differenz zu EUNL verwendet die tatsächliche Kursrichtung. Alle Angaben sind Kursbewegungen ohne Kosten.\n\n");
+    text.push_str("| Prognosetag | ISIN | Ziel | Vergleich | Berater | Quelle | Beleg | These | Abgabe belegt | Eröffnung | Vorher | Danach | In Thesenrichtung | Anteil danach | Gegen EUNL | Befund |\n|---|---|---|---|---|---|---:|---|---|---|---:|---:|---:|---:|---:|---|\n");
     for f in &bilanz.faelle {
         let ziel = f.ziel.map_or_else(|| "offen".into(), |t| t.to_string());
         for t in &f.thesen {
@@ -454,12 +459,15 @@ pub fn bericht(s: &Stand, von: Datum, bis: Datum, jetzt: Zeitpunkt) -> String {
                 .map_or_else(|| "offen".into(), |zeit| zeit.to_string());
             let _ = write!(
                 text,
-                "| {} | {} | {ziel} | {} | {} | {} | {bekannt} | ",
+                "| {} | {} | {ziel} | {} | {} | {} | {} | {} (+{}) | {bekannt} | ",
                 f.tag,
                 f.isin,
                 f.vergleich(),
                 t.wer(),
-                t.richtung()
+                t.quelle.as_deref().unwrap_or("nicht zugeordnet"),
+                t.beleg.prognose.ereignis_nr,
+                t.richtung(),
+                t.beleg.prognose.handelstage
             );
             match &t.messung {
                 Err(grund) => {

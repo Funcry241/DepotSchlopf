@@ -159,6 +159,7 @@ mod tests {
             assert!(text.contains(&format!("&lt;{wort}&gt;")));
             assert!(!text.contains(&format!("<{wort}>")));
         }
+        assert!(text.contains("1 Fall · 1 Prognose · 0 ab Eröffnung messbar"));
         assert!(text.contains("Zeitpunkt der Prognose fehlt"));
         assert!(text.contains("Einzelthese"));
         Ok(())
