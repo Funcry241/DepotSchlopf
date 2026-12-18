@@ -20,6 +20,8 @@
 //!
 //! Beides steht als Hinweiszeile (`depot_kern::hinweis`) in Alltagssprache in der Ausgabe.
 
+mod quellenprobe;
+use depot_sim::kandidatenschatten::quellengewinn::votum::Voten;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
@@ -88,6 +90,7 @@ pub struct KiBerater<N: Netz> {
     kaufthesen: Option<
         std::collections::BTreeMap<depot_kern::Isin, depot_sim::schattenkandidaten::Kaufthese>,
     >,
+    quellenprobe: quellenprobe::Stand,
     belegverwerfungen: Vec<(Verwerfungsgrund, usize)>,
 }
 
@@ -153,6 +156,7 @@ impl<N: Netz> KiBerater<N> {
             thesenpruefung: None,
             kursprognosen: Vec::new(),
             kaufthesen: None,
+            quellenprobe: quellenprobe::Stand::Aus,
             belegverwerfungen: Vec::new(),
         }
     }
@@ -1347,6 +1351,17 @@ impl<N: Netz> Berater for KiBerater<N> {
         std::mem::take(&mut self.kursprognosen)
     }
 
+    fn erfrage_quellenvotum(&mut self) {
+        self.quellenprobe = quellenprobe::Stand::Vormerkung;
+    }
+
+    fn quellenvoten(&mut self) -> Voten {
+        match std::mem::take(&mut self.quellenprobe) {
+            quellenprobe::Stand::Antwort(voten) => voten,
+            _ => Voten::new(),
+        }
+    }
+
     fn kaufthesen(
         &mut self,
     ) -> Option<
@@ -1411,6 +1426,7 @@ impl<N: Netz> Berater for KiBerater<N> {
         self.thesenpruefung = None;
         self.belegverwerfungen.clear();
         self.kaufthesen = None;
+        let (f, gefragt) = self.quellenfrage(f, &system, lage, &erlaubnis);
         let e = self.fragen(
             &erlaubnis,
             &system,
@@ -1445,6 +1461,7 @@ impl<N: Netz> Berater for KiBerater<N> {
             .as_ref()
             .ok()
             .and_then(|text| self.lies_kaufthesen(text));
+        let probe = self.quellenauswertung(gefragt, e.text.as_ref().ok());
         let mut prognose_verworfen = None;
         match e
             .text
@@ -1467,6 +1484,7 @@ impl<N: Netz> Berater for KiBerater<N> {
             }) {
             Ok(mut a) => {
                 self.kaufthesen = kaufthesen;
+                self.quellenprobe = probe;
                 self.thesenpruefung = thesenpruefung;
                 self.mindesteinsatz_grund = mindesteinsatz_grund.map(|grund| (lage.datum, grund));
                 self.pruefe_belege(&mut a, lage, &f, prognose_verworfen);

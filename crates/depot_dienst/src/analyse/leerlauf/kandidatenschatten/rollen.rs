@@ -22,6 +22,10 @@ struct Kennzahlen {
     gebuehr: Cent,
 }
 
+pub(super) fn netto_bp(zeile: &Zeile, grenzen: &Grenzen) -> Option<i64> {
+    Some(kennzahlen(zeile, grenzen)?.netto_bp)
+}
+
 fn kennzahlen(zeile: &Zeile, grenzen: &Grenzen) -> Option<Kennzahlen> {
     let StandImSchatten::Abgeschlossen {
         einstieg,
