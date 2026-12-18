@@ -2470,8 +2470,7 @@ fn schreibe_beleg_und_abrechnung(
     pruefe_aufrufe_vor_abrechnung(journal)
 }
 
-#[test]
-fn vorbereitung_belegt_beide_aufrufe() -> Result<(), String> {
+fn samstag_mit_vorbereitung() -> Result<Ort, String> {
     let mut ort = Ort::neu()?;
     let zeit = samstagsuhr().ok_or("Zeit")?;
     let meldung = depot_journal::NachrichtBeleg::neu(
@@ -2487,8 +2486,12 @@ fn vorbereitung_belegt_beide_aufrufe() -> Result<(), String> {
     dachs_netz.antworten.push_back(claude(text, 1000, 300, 0));
     let mut maus_netz = Attrappe::default();
     maus_netz.antworten.push_back(gpt(text, 1000, 300));
-    let mut dachs = berater(&ort, BeraterId::Dachs, dachs_netz)?.fuer_vorbereitung(zeit);
-    let mut maus = berater(&ort, BeraterId::Maus, maus_netz)?.fuer_vorbereitung(zeit);
+    let mut dachs = berater(&ort, BeraterId::Dachs, dachs_netz)?
+        .mit_protokoll(ort.dir.join("anbieter.txt"), samstagsuhr)
+        .fuer_vorbereitung(zeit);
+    let mut maus = berater(&ort, BeraterId::Maus, maus_netz)?
+        .mit_protokoll(ort.dir.join("anbieter.txt"), samstagsuhr)
+        .fuer_vorbereitung(zeit);
     depot_sim::vorbereitung::vorbereiten(
         &mut ort.journal,
         zeit,
@@ -2497,8 +2500,136 @@ fn vorbereitung_belegt_beide_aufrufe() -> Result<(), String> {
         &mut maus,
         || Some(zeit),
     )?;
+    assert_eq!(dachs.netz().gesendet.len(), 1);
+    assert_eq!(maus.netz().gesendet.len(), 1);
+    Ok(ort)
+}
+
+#[test]
+fn vorbereitung_belegt_beide_aufrufe() -> Result<(), String> {
+    let ort = samstag_mit_vorbereitung()?;
     assert_eq!(ort.journal.stand().ki().buchungen().len(), 2);
     pruefe_aufrufe_vor_abrechnung(&ort.journal)
+}
+
+fn pruefe_vorarbeit(netz: &Attrappe, knapp: bool) -> Result<(), String> {
+    let [(_, _, frage)] = netz.gesendet.as_slice() else {
+        return Err("Je Berater genau eine Erstmeinung erwartet".into());
+    };
+    let mut rest = frage.as_str();
+    for text in [
+        "Ereignis 1: Frühere Wochenlehre Dachs",
+        "Absatz prüfen",
+        "Ereignis 2: Frühere KI-Hypothese Dachs",
+        "Ausblick",
+        "Ereignis 3: Frühere KI-Hypothese Maus",
+        "Ausblick",
+        "Ereignis 4: Nachricht ",
+        "Montagsmeldung 01",
+    ] {
+        rest = rest
+            .split_once(text)
+            .ok_or_else(|| format!("In der Erstmeinung fehlt {text}"))?
+            .1;
+    }
+    let sichtbar = frage.matches("Montagsmeldung ").count();
+    if knapp {
+        assert!((1..30).contains(&sichtbar));
+        let fehlen = 30_usize.saturating_sub(sichtbar);
+        assert!(frage.contains(&format!("({fehlen} weitere ausgelassen, Platz erschöpft)")));
+    } else {
+        assert_eq!(sichtbar, 30);
+        assert!(!frage.contains("Platz erschöpft"));
+    }
+    assert_eq!(frage.contains("Montagsmeldung 30"), !knapp);
+    Ok(())
+}
+
+/// P40 (#312): Vom Samstagsjournal bis zur gesendeten Frage und zurück zur
+/// belegten Prognose. Nur die Länge der Montagsmeldungen unterscheidet die Fälle.
+#[test]
+fn vorarbeit_bleibt_bei_platzmangel_in_beiden_erstmeinungen() -> Result<(), String> {
+    use depot_journal::{KursBeleg, NachrichtBeleg};
+    use depot_kern::liste;
+    use depot_sim::{Ausgang, Papierdatei, papiertag};
+
+    let samstag = samstagsuhr().and_then(Zeitpunkt::datum).ok_or("Samstag")?;
+    let montag = samstag.plus_tage(2).ok_or("Montag")?;
+    let abruf = Zeitpunkt::frankfurt(montag, 17, 40, 0).ok_or("Abruf")?;
+    for knapp in [false, true] {
+        let mut ort = samstag_mit_vorbereitung()?;
+        for text in ["begonnen", "Lehren: Absatz prüfen"] {
+            vorbedingung(
+                ort.journal.belege_lehre(samstag, "Dachs", text),
+                "Wochenlehre",
+            )?;
+        }
+        for tag in [samstag.plus_tage(-1).ok_or("Freitag")?, montag] {
+            let zeit = Zeitpunkt::frankfurt(tag, 17, 35, 0).ok_or("Schluss")?;
+            let kurs = vorbedingung(
+                Kurs::neu(Cent(23_000), "EUR", tag, zeit, Herkunft::Quelle),
+                "Kurs",
+            )?;
+            let beleg = vorbedingung(
+                KursBeleg::neu(liste::QUELLE, abruf, b"Kurs", sap()?, kurs),
+                "Kursbeleg",
+            )?;
+            vorbedingung(ort.journal.belege_kurs(&beleg), "Kurs buchen")?;
+        }
+        // Unter der Einzelgrenze von 600 Zeichen, zusammen über dem Bytebudget.
+        let zusatz = if knapp {
+            "ä".repeat(500)
+        } else {
+            "kurz".into()
+        };
+        for nr in 1..=30 {
+            let text = format!("Montagsmeldung {nr:02} {zusatz}");
+            let n = NachrichtBeleg::neu("test", abruf, text.as_bytes(), abruf, &text)?;
+            assert!(vorbedingung(ort.journal.belege_nachricht(&n), "Meldung")?);
+        }
+        // Beleg 4 bleibt sichtbar. Nur die lange Fassung verdrängt Beleg 33.
+        let antwort = |nr: u8| {
+            format!(
+                r#"{{"einschaetzung":"Abwarten","ziele":null,"prognose":{{"ereignis_nr":{nr},"isin":"DE0007164600","richtung":"steigt","handelstage":3,"begruendung":"Ausblick","widerlegung":"Absatz sinkt"}}}}"#
+            )
+        };
+        let mut a = Attrappe::default();
+        a.antworten.push_back(claude(&antwort(4), 10_000, 300, 0));
+        let mut b = Attrappe::default();
+        b.antworten.push_back(gpt(&antwort(33), 10_000, 300));
+        let mut dachs = berater(&ort, BeraterId::Dachs, a)?;
+        let mut maus = berater(&ort, BeraterId::Maus, b)?;
+        let start = [
+            vorbedingung(Topf::neu(TopfId::A, Cent(500_000)), "Topf A")?,
+            vorbedingung(Topf::neu(TopfId::B, Cent(500_000)), "Topf B")?,
+        ];
+        let mut konto = Papierdatei::oeffnen(&ort.dir.join("papierkonto.txt"), false, &start)?;
+        let lauf = papiertag(
+            &mut ort.journal,
+            montag,
+            &universum()?,
+            &start,
+            &mut dachs,
+            &mut maus,
+            &mut konto,
+        );
+        assert!(
+            matches!(lauf, Ok(Ausgang::Abgeschlossen { .. })),
+            "{lauf:?}"
+        );
+        pruefe_vorarbeit(dachs.netz(), knapp)?;
+        pruefe_vorarbeit(maus.netz(), knapp)?;
+        let prognosen: Vec<_> = ort
+            .journal
+            .stand()
+            .weltprognosen()
+            .iter()
+            .map(|p| (p.berater, p.prognose.ereignis_nr))
+            .collect();
+        assert!(prognosen.contains(&(BeraterId::Dachs, 4)));
+        assert_eq!(prognosen.contains(&(BeraterId::Maus, 33)), !knapp);
+    }
+    Ok(())
 }
 
 #[test]
