@@ -1693,25 +1693,27 @@ test('Papierprüfungen lassen den Fokus außerhalb ihres Abschnitts',async()=>{
   assert.equal(b.document.activeElement,ausserhalb);
   assert.equal(b.document.getElementById(id).focusOptionen,undefined);
 });
-test('Budgetsprünge beachten die Betriebsleiste einmal nach dem Nachladen und lassen Eingaben in Ruhe',async()=>{
-  for(const id of ['papier-ki-budget','grenzen']){
-    for(const art of [null,'wheel','keydown','pointerdown','touchstart']){
-      const spruenge=[];
-      let hoehe=175;
-      const leiste={position:'sticky',getBoundingClientRect:()=>({height:hoehe})};
-      const ziel={style:{},scrollIntoView(o){spruenge.push([o.block,this.style.scrollMarginTop]);}};
-      const sprung={id,ziel,leiste,kopf:id==='papier-ki-budget'?leiste:null};
-      const b=browser({takt:true,sprung,href:'http://127.0.0.1:47410/papier/#'+id,
-        response:()=>reply(health()+'<i data-version="1-1-1"></i>')});
-      assert.deepEqual(spruenge,[['start','183px']]);
-      hoehe=218.5;
-      if(art)b.events[art]();
-      await b.advance(0);
-      await b.advance(2000);
-      assert.deepEqual(spruenge,art?[['start','183px']]:[['start','183px'],['start','227px']]);
+for(const id of ['papier-ki-budget','grenzen','taetigkeit','zeitplan']){
+  test('Sprungziel '+id+' beachtet die Betriebsleiste einmal nach dem Nachladen und lässt Eingaben in Ruhe',async()=>{
+    for(const liveKopf of [true,false]){
+      for(const art of [null,'wheel','keydown','pointerdown','touchstart']){
+        const spruenge=[];
+        let hoehe=175;
+        const leiste={position:'sticky',getBoundingClientRect:()=>({height:hoehe})};
+        const ziel={style:{},scrollIntoView(o){spruenge.push([o.block,this.style.scrollMarginTop]);}};
+        const sprung={id,ziel,leiste,kopf:liveKopf?leiste:null};
+        const b=browser({takt:true,sprung,href:'http://127.0.0.1:47410/papier/#'+id,
+          response:()=>reply(health()+'<i data-version="1-1-1"></i>')});
+        assert.deepEqual(spruenge,[['start','183px']]);
+        hoehe=218.5;
+        if(art)b.events[art]();
+        await b.advance(0);
+        await b.advance(2000);
+        assert.deepEqual(spruenge,art?[['start','183px']]:[['start','183px'],['start','227px']]);
+      }
     }
-  }
-});
+  });
+}
 test('Papiergeld behält den Tastaturfokus auf Budgethilfe und Links nur bei weiterhin vorhandenem Ziel',async()=>{
   for(const [tag,id] of [['summary','papier-ki-budget-erklaerung'],['a','papier-ki-budget-journal'],
     ['a','papier-ki-budget-grenzen'],['a','papier-depot-details']]){

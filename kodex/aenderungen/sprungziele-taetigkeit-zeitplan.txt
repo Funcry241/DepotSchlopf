@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Die Sprungziele Tätigkeit und Zeitplan wie Budget und Grenzen unter der angehefteten Betriebsleiste sichtbar halten; einmal nach dem ersten Abruf nachführen, solange keine Eingabe erfolgt
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs

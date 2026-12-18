@@ -798,7 +798,7 @@
       if (!ziel) { return; }
       for (var el = ziel; el; el = el.parentElement) { if (el.tagName === "DETAILS") { el.open = true; } }
       if (id === "bereichshalt") { document.querySelector("#einzelhalt")?.setAttribute("open",""); }
-      if (id === "papier-ki-budget" || id === "grenzen") {
+      if (id === "papier-ki-budget" || id === "grenzen" || id === "taetigkeit" || id === "zeitplan") {
         var kopf = document.querySelector(".live-kopf") || document.getElementById("betriebsleiste");
         if (kopf && getComputedStyle(kopf).position === "sticky") {
           ziel.style.scrollMarginTop = Math.ceil(kopf.getBoundingClientRect().height + 8) + "px";
