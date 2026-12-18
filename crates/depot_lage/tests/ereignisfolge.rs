@@ -828,3 +828,276 @@ fn pruefe_beobachtungsgewicht(original: &Folgezeile, tag: Zeitpunkt) -> Test {
     assert_eq!(gruppen, b.quellenvergleich(tag));
     Ok(())
 }
+
+const PROGNOSEZEIT: &str = "2026-11-06T17:00:00Z";
+
+fn weltmodell_freitag(ort: &Ort, zeiten: &[&str], zweiter_wert: &str) -> Test<Journal> {
+    use depot_journal::{PrognoseBeleg, Prognoserichtung, Weltprognose};
+    use depot_kern::{BeraterId, Cent, Kurse};
+
+    let mut j = ort.journal()?;
+    let tag = datum("2026-11-06")?;
+    let z = zeit("2026-11-06T14:00:00Z")?;
+    let n = NachrichtBeleg::neu("testquelle", z, b"Test", z, "SAP meldet neue Aufträge")?;
+    j.belege_nachricht(&n).map_err(|e| format!("{e:?}"))?;
+    let ereignis = depot_sim::papiertag::nachricht_text(&n).ok_or("Nachricht fehlt")?;
+    if zweiter_wert != SAP {
+        kurs(&mut j, zweiter_wert, "2026-11-06", "100")?;
+    }
+    kurs(&mut j, SAP, "2026-11-06", "100")?;
+    let basis = j.stand().kurse().last().ok_or("Kurs")?;
+    let start = basis.abruf();
+    let ausgangskurs = basis.kurs().preis();
+    let auswahl = Kurse::neu(
+        start,
+        j.stand()
+            .kurse()
+            .iter()
+            .map(|k| (k.isin().clone(), k.kurs().clone()))
+            .collect(),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    j.belege_wissensstichtag(tag, start)
+        .map_err(|e| format!("{e:?}"))?;
+    j.belege_kursgrundlage(tag, &auswahl)
+        .map_err(|e| format!("{e:?}"))?;
+    j.beginne_abrechnung(tag).map_err(|e| format!("{e:?}"))?;
+    j.beobachte(tag, &ereignis).map_err(|e| format!("{e:?}"))?;
+    for (berater, richtung, wert) in [
+        (BeraterId::Maus, Prognoserichtung::Faellt, SAP),
+        (BeraterId::Dachs, Prognoserichtung::Steigt, zweiter_wert),
+    ] {
+        j.belege_weltprognose(&PrognoseBeleg {
+            datum: tag,
+            berater,
+            ausgangskurs,
+            ereignis: ereignis.clone(),
+            prognose: Weltprognose {
+                isin: isin(wert)?,
+                richtung,
+                handelstage: 1,
+                ereignis_nr: 1,
+                begruendung: "Synthetische These".into(),
+                widerlegung: "Testkriterium".into(),
+            },
+        })
+        .map_err(|e| format!("{e:?}"))?;
+        for zeit in zeiten {
+            j.begruende(
+                tag,
+                "Weltprognosezeit",
+                &format!("v1 {berater:?} {wert} 1 {zeit}"),
+            )
+            .map_err(|e| format!("{e:?}"))?;
+        }
+    }
+    j.schliesse_ab(tag, Cent(100_000), &"a".repeat(64))
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(j)
+}
+
+fn weltmodell_montag(j: &mut Journal, eroeffnung: Option<&str>, mit_etf: bool) -> Test {
+    use depot_kern::{Cent, Devisen};
+    let tag = datum("2026-11-09")?;
+    for (wert, open, schlusskurs) in [(SAP, eroeffnung, "110"), (EUNL, Some("100"), "105")] {
+        if wert == EUNL && !mit_etf {
+            continue;
+        }
+        let zeit = schluss(wert, tag)?;
+        let kurs = Kurs::exakt(
+            Preis::lies_euro(schlusskurs).ok_or("Preis")?,
+            "EUR",
+            tag,
+            zeit,
+            Herkunft::Quelle,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let mut b = KursBeleg::neu(
+            liste::QUELLE,
+            sekunde_danach(zeit)?,
+            b"Synthetischer Kurs",
+            isin(wert)?,
+            kurs,
+        )?;
+        if let Some(preis) = open {
+            b = b
+                .mit_eroeffnung(
+                    Preis::lies_euro(preis).ok_or("Eröffnungspreis")?,
+                    &Devisen::keine(),
+                )
+                .ok_or("Eröffnung")?;
+        }
+        j.belege_kurs(&b).map_err(|e| format!("{e:?}"))?;
+    }
+    j.beginne_abrechnung(tag).map_err(|e| format!("{e:?}"))?;
+    j.schliesse_ab(tag, Cent(100_000), &"b".repeat(64))
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(j.loese_prognosen_auf().map_err(|e| format!("{e:?}"))?, 2);
+    Ok(())
+}
+
+#[test]
+fn weltmodell_unterscheidet_fruehen_sprung_gegenposition_und_markt() -> Test {
+    use depot_lage::ereignisfolge::weltmodell::{auswerten, bericht};
+    let ort = Ort::neu()?;
+    let mut j = weltmodell_freitag(&ort, &[PROGNOSEZEIT], SAP)?;
+    weltmodell_montag(&mut j, Some("125"), true)?;
+    drop(j);
+    let j = ort.journal()?;
+    let s = j.stand();
+    let jetzt = zeit("2026-11-09T19:00:00Z")?;
+    let b = auswerten(s, jetzt, None, &mut || Ok::<(), String>(()))?;
+    let [fall] = b.faelle.as_slice() else {
+        return Err("Genau ein Szenario erwartet".into());
+    };
+    assert_eq!(fall.vergleich(), "Gegenpositionen");
+    let finde = |wer: &str| {
+        fall.thesen
+            .iter()
+            .find(|t| t.wer() == wer)
+            .ok_or("These fehlt")
+    };
+    let dachs = finde("Dachs")?;
+    assert_eq!(dachs.quelle.as_deref(), Some("testquelle"));
+    let m = dachs.messung.as_ref().map_err(|e| (*e).to_owned())?;
+    assert_eq!(
+        (m.vorher_bp, m.danach_bp, m.gegen_eunl_bp),
+        (2500, -1200, Some(-1700))
+    );
+    assert_eq!(m.anteil_danach_bp, Some(3243));
+    assert_eq!(m.befund(), "Treffer nur vom Bezugskurs aus");
+    let maus = finde("Maus")?
+        .messung
+        .as_ref()
+        .map_err(|e| (*e).to_owned())?;
+    assert_eq!(maus.in_thesenrichtung_bp, 1200);
+    assert_eq!(maus.befund(), "Erst ab Eröffnung in Thesenrichtung");
+    let fr = datum("2026-11-06")?;
+    let mo = datum("2026-11-09")?;
+    let export = bericht(s, fr, fr, jetzt);
+    assert!(export.contains("-1700 bp"));
+    assert!(export.contains("| testquelle | Dachs | 1 | 1 | 1 | 1 | 0 |"));
+    assert!(export.contains("| testquelle | Maus | 1 | 1 | 1 | 0 | 1 |"));
+    assert!(export.contains("| Dachs | testquelle | 1 | steigt (+1) |"));
+    for zeile in export.lines().filter(|z| z.starts_with("| 2026-")) {
+        assert_eq!(zeile.matches('|').count(), 17);
+    }
+    assert!(!export.contains("Synthetische These"));
+    assert!(!export.contains("Testkriterium"));
+    assert!(!bericht(s, mo, mo, jetzt).contains("-1700 bp"));
+    let frueh = bericht(s, fr, fr, zeit("2026-11-09T08:00:00Z")?);
+    assert!(frueh.contains("Zieltag ausstehend"));
+    assert!(!frueh.contains("-1700 bp"));
+    Ok(())
+}
+
+#[test]
+fn weltmodell_fehlende_zeit_oder_eroeffnung_bleibt_offen() -> Test {
+    use depot_lage::ereignisfolge::weltmodell::auswerten;
+    let keine_zeit = "Zeitpunkt der Prognose fehlt";
+    for (zeiten, preis, erwartet) in [
+        (vec![], Some("100"), keine_zeit),
+        (vec![PROGNOSEZEIT, PROGNOSEZEIT], Some("100"), keine_zeit),
+        (vec!["2026-11-06T13:00:00Z"], Some("100"), keine_zeit),
+        (vec![PROGNOSEZEIT], None, "Erste Eröffnung fehlt"),
+    ] {
+        let ort = Ort::neu()?;
+        let mut j = weltmodell_freitag(&ort, &zeiten, SAP)?;
+        weltmodell_montag(&mut j, preis, true)?;
+        let b = auswerten(j.stand(), zeit("2026-11-09T19:00:00Z")?, None, &mut || {
+            Ok::<(), String>(())
+        })?;
+        let f = b.faelle.first().ok_or("Fall fehlt")?;
+        assert_eq!(f.thesen.len(), 2);
+        assert!(f.thesen.iter().all(|t| t.messung == Err(erwartet)));
+        assert!(b.quellen().values().all(|z| z.insgesamt == 1
+            && z.messbar == 0
+            && z.ab_bezug == 0
+            && z.ab_eroeffnung == 0));
+    }
+    Ok(())
+}
+
+#[test]
+fn weltmodell_bewegung_erst_nach_eroeffnung_auch_ohne_etf_messbar() -> Test {
+    use depot_lage::ereignisfolge::weltmodell::auswerten;
+    let ort = Ort::neu()?;
+    let mut j = weltmodell_freitag(&ort, &[PROGNOSEZEIT], SAP)?;
+    weltmodell_montag(&mut j, Some("100"), false)?;
+    let jetzt = zeit("2026-11-09T19:00:00Z")?;
+    let b = auswerten(j.stand(), jetzt, None, &mut || Ok::<(), String>(()))?;
+    let t = b
+        .faelle
+        .first()
+        .and_then(|f| f.thesen.first())
+        .ok_or("These fehlt")?;
+    let m = t.messung.as_ref().map_err(|e| (*e).to_owned())?;
+    assert_eq!(
+        (m.vorher_bp, m.danach_bp, m.anteil_danach_bp),
+        (0, 1000, Some(10_000))
+    );
+    assert_eq!(m.gegen_eunl_bp, None);
+    assert_eq!(
+        auswerten(j.stand(), jetzt, None, &mut || Err("Stopp")),
+        Err("Stopp")
+    );
+    Ok(())
+}
+
+#[test]
+fn weltmodell_gleicher_beleg_mit_zwei_werten_ist_keine_gegenposition() -> Test {
+    use depot_lage::ereignisfolge::weltmodell::auswerten;
+    let ort = Ort::neu()?;
+    let j = weltmodell_freitag(&ort, &[PROGNOSEZEIT], EUNL)?;
+    let aus = |zeitpunkt| auswerten(j.stand(), zeitpunkt, None, &mut || Ok::<(), String>(()));
+    assert!(aus(zeit("2026-11-06T16:59:59Z")?)?.faelle.is_empty());
+    let b = aus(zeit(PROGNOSEZEIT)?)?;
+    assert_eq!(b.faelle.len(), 2);
+    for f in b.faelle {
+        assert_eq!(f.vergleich(), "Einzelthese");
+        let t = f.thesen.first().ok_or("These fehlt")?;
+        let andere = if f.isin == isin(SAP)? { EUNL } else { SAP };
+        assert_eq!(t.weitere_werte, [isin(andere)?]);
+    }
+    Ok(())
+}
+
+#[test]
+fn weltmodell_zaehlt_verwerfungen_ohne_erfundene_treffer() -> Test {
+    use depot_lage::ereignisfolge::weltmodell::auswerten;
+    let ort = Ort::neu()?;
+    let mut j = ort.journal()?;
+    let tag = datum("2026-11-06")?;
+    j.beginne_abrechnung(tag).map_err(|e| format!("{e:?}"))?;
+    for (wer, grund) in [
+        (
+            "Dachs",
+            "Kein Quellenkurs mit diesem Ausgangspreis am Prognosetag belegt",
+        ),
+        (
+            "Maus",
+            "Der Ausgangspreis ist nicht durch den ausgewählten Bezugsschluss des Morgenlaufs belegt",
+        ),
+        (
+            "Dachs",
+            "Ereignisnummer und Ereignistext passen nicht zum Journalbeleg des Prognosetags",
+        ),
+        (
+            "Prüfung",
+            "Kein Quellenkurs mit diesem Ausgangspreis am Prognosetag belegt",
+        ),
+    ] {
+        j.begruende(
+            tag,
+            wer,
+            &format!("Prognose verworfen: Weltprognose: {grund}"),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+    }
+    let b = auswerten(j.stand(), zeit(PROGNOSEZEIT)?, None, &mut || {
+        Ok::<(), String>(())
+    })?;
+    assert_eq!((b.verworfen, b.kursfehler), (3, 2));
+    assert!(b.faelle.is_empty() && b.quellen().is_empty());
+    Ok(())
+}
