@@ -1,0 +1,17 @@
+klasse: Funktion
+zweck: Unabhängige Szenarien aus bestätigten KI-Simulationen nach drei und sechs Kalendermonaten gegen EUNL prüfen
+pfade:
+crates/depot_berater/src/ki.rs
+crates/depot_berater/tests/berater.rs
+crates/depot_dienst/src/analyse.rs
+crates/depot_dienst/src/gespraeche.rs
+crates/depot_dienst/src/neuroschlopf.rs
+crates/depot_dienst/src/neuroschlopf/langfrist.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_lage/src/ereignisfolge.rs
+crates/depot_lage/src/ereignisfolge/langfrist.rs
+crates/depot_lage/src/ereignisfolge/langfrist/belege.rs
+crates/depot_lage/src/ereignisfolge/weltmodell.rs
+crates/depot_lage/tests/ereignisfolge.rs
+crates/depot_sim/src/vorschau.rs
+docs/befunde/weltmodell.md

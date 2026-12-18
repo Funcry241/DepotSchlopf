@@ -6,6 +6,7 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 
+use crate::neuroschlopf::langfrist;
 use depot_export::Zip;
 use depot_journal::{Journal, JournalFehler, Stand};
 use depot_kern::json::{Json, erstes_objekt};
@@ -940,7 +941,8 @@ fn journalpaket(
                 + &ki_kosten::bericht(stand, eintraege, zeitraum, &historie.depotwerte, &belege)
                 + &crate::papiervergleich::bericht(daten, stand, jetzt, zeitraum.von, zeitraum.bis)
                 + &nachher.bericht
-                + &historische_kursberichte(stand, jetzt, zeitraum);
+                + &historische_kursberichte(stand, jetzt, zeitraum)
+                + &langfrist::bericht(daten, stand, eintraege, zeitraum.von..=zeitraum.bis, jetzt);
             Journalpaket {
                 neuroeingaben: depot_lage::belegauswahl_neuro::eingaben(
                     stand,
@@ -1223,6 +1225,7 @@ mod tests {
         let text = text?;
         assert!(text.contains("## Historische Signalprüfung nach Rangfünfteln"));
         assert!(text.contains("### Weltmodell im Papierbetrieb"));
+        assert!(text.contains("### Langfristszenarien der KI-Simulation"));
         assert!(text.contains("## Paarweise Kurs-Rückschau zum Ausstieg"));
         assert!(text.contains("Aufwärtsdruck"));
         assert!(text.contains("#### Änderungen der Kandidatenauswahl"));

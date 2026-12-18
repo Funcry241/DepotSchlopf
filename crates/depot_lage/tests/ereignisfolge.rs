@@ -1101,3 +1101,254 @@ fn weltmodell_zaehlt_verwerfungen_ohne_erfundene_treffer() -> Test {
     assert!(b.faelle.is_empty() && b.quellen().is_empty());
     Ok(())
 }
+
+mod langfrist {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use depot_journal::{KiAufruf, KiAufrufErgebnis, KiZweck};
+    use depot_kern::{BeraterId, Devisen, abdruck::sha256_hex, json::zitiere};
+    use depot_lage::ereignisfolge::langfrist::{Bilanz, auswerten};
+
+    const SZENARIO: &str = r#"{"isin":"DE0007164600","ereignis_nr":1,"risiko":"Nachfrage","eingepreist":"stabile Marge","basis":"Aufträge stützen Gewinn","gegenfall":"Gewinn sinkt mit den Aufträgen","signal":"Auftragseingang nächstes Quartal","widerlegung":"Auftragsrückgang über 10 %","plan":"prüfen","dann":"meiden","chance3":80,"chance6":25}"#;
+
+    #[derive(Default)]
+    struct Archiv(BTreeMap<String, String>);
+
+    impl Archiv {
+        fn eintragen(&mut self, roh: String) -> String {
+            let hash = sha256_hex(roh.as_bytes());
+            self.0.insert(hash.clone(), roh);
+            hash
+        }
+
+        fn frage(&mut self, j: &mut Journal, wer: BeraterId, lauf: &str, liste: &str) -> Test {
+            let tag = datum("2026-11-06")?;
+            let e = j
+                .reserviere_fuer(
+                    wer,
+                    tag,
+                    depot_sim::papiertag::tagnummer(tag).ok_or("Tag")?,
+                    KiZweck::Simulation,
+                )
+                .map_err(|e| format!("{e:?}"))?;
+            let system = format!(
+                "Simulation\n{}{}",
+                depot_sim::vorschau::LANGFRIST_V1,
+                sha256_hex(lauf.as_bytes())
+            );
+            let vorlage = sha256_hex(system.as_bytes());
+            let system = zitiere(&system);
+            let f = zitiere(
+                "Datum: 2026-11-09\n- SAP (DE0007164600, Aktie): 100,00 EUR\n- Nvidia (US67066G1040, Aktie): 200,00 EUR\nBelegte Termine und Nachrichten:\n- Ereignis 1: Quartalszahlen\n",
+            );
+            let rest = zitiere("\nTopflage:\nPlan");
+            let a = zitiere(&format!(
+                r#"{{"einschaetzung":"abwarten","ziele":null,"langfrist":[{liste}]}}"#
+            ));
+            let (anbieter, frage, antwort) = match wer {
+                BeraterId::Maus => (
+                    "openai",
+                    format!(
+                        r#"{{"instructions":{system},"input":[{{"role":"user","content":[{{"type":"input_text","text":{f}}},{{"type":"input_text","text":{rest}}}]}}]}}"#
+                    ),
+                    format!(
+                        r#"{{"status":"completed","output":[{{"type":"message","content":[{{"type":"output_text","text":{a}}}]}}]}}"#
+                    ),
+                ),
+                BeraterId::Dachs => (
+                    "anthropic",
+                    format!(
+                        r#"{{"system":{system},"messages":[{{"role":"user","content":[{{"type":"text","text":{f}}},{{"type":"text","text":{rest}}}]}}]}}"#
+                    ),
+                    format!(
+                        r#"{{"stop_reason":"end_turn","content":[{{"type":"text","text":{a}}}]}}"#
+                    ),
+                ),
+            };
+            let aufruf = KiAufruf {
+                nr: e.buchungsnummer(),
+                anbieter: anbieter.into(),
+                modell: "Test".into(),
+                vorlage,
+                frage: Some(self.eintragen(frage)),
+                antwort: Some(self.eintragen(antwort)),
+                token_ein: Some(100),
+                token_aus: Some(100),
+                ergebnis: KiAufrufErgebnis::Beantwortet,
+            };
+            j.belege_ki_aufruf(&aufruf).map_err(|e| format!("{e:?}"))?;
+            j.rechne_ki_ab(&e.abrechnung(100, 100).ok_or("Abrechnung")?)
+                .map_err(|e| format!("{e:?}"))
+        }
+
+        fn bilanz(&self, j: &Journal, stand: &str) -> Test<Bilanz> {
+            auswerten(
+                j.stand(),
+                j.eintraege(),
+                zeit(stand)?,
+                None,
+                |hash| self.0.get(hash).cloned(),
+                &mut || Ok(()),
+            )
+        }
+    }
+
+    fn start(j: &mut Journal, stunde: u8, mit_open: bool) -> Test {
+        let tag = datum("2026-11-09")?;
+        j.belege_wissensstichtag(tag, Zeitpunkt::frankfurt(tag, stunde, 0, 0).ok_or("Zeit")?)
+            .map_err(|e| format!("{e:?}"))?;
+        for id in [SAP, EUNL] {
+            let zeit = schluss(id, tag)?;
+            let p = Preis::lies_euro("100").ok_or("Preis")?;
+            let k =
+                Kurs::exakt(p, "EUR", tag, zeit, Herkunft::Quelle).map_err(|e| format!("{e:?}"))?;
+            let mut b =
+                KursBeleg::neu(liste::QUELLE, sekunde_danach(zeit)?, b"Probe", isin(id)?, k)?;
+            if mit_open || id == EUNL {
+                b = b.mit_eroeffnung(p, &Devisen::keine()).ok_or("Eröffnung")?;
+            }
+            j.belege_kurs(&b).map_err(|e| format!("{e:?}"))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn langfrist_getrennte_chancen_aus_beiden_erstmeinungen_mit_gemeinsamem_risiko() -> Test {
+        let ort = Ort::neu()?;
+        let mut j = ort.journal()?;
+        let mut roh = Archiv::default();
+        roh.frage(&mut j, BeraterId::Maus, "A", SZENARIO)?;
+        roh.frage(
+            &mut j,
+            BeraterId::Dachs,
+            "A",
+            &format!(
+                "{},{}",
+                SZENARIO.replace(":80", ":30"),
+                SZENARIO.replace(SAP, NVDA)
+            ),
+        )?;
+        start(&mut j, 8, true)?;
+        for (tag, aktie, markt) in [("2027-02-09", "110.001", "110"), ("2027-05-10", "90", "90")] {
+            kurs(&mut j, SAP, tag, aktie)?;
+            kurs(&mut j, EUNL, tag, markt)?;
+        }
+        drop(j);
+        let j = ort.journal()?;
+        let frueh = roh.bilanz(&j, "2027-02-09T15:00:00Z")?;
+        assert_eq!(frueh.mittel(BeraterId::Dachs, 3), (0, None));
+        let drei = roh.bilanz(&j, "2027-02-10T12:00:00Z")?;
+        assert_eq!(drei.mittel(BeraterId::Maus, 3), (1, Some(400)));
+        assert_eq!(drei.mittel(BeraterId::Dachs, 3), (1, Some(4900)));
+        assert_eq!(drei.mittel(BeraterId::Maus, 6), (0, None));
+        let b = roh.bilanz(&j, "2027-05-10T19:00:00Z")?;
+        let [lauf] = b.laeufe.as_slice() else {
+            return Err(format!("{b:?}"));
+        };
+        assert_eq!(lauf.risiken().get("Nachfrage").ok_or("Risiko")?.len(), 2);
+        let [maus, _, nvda] = lauf.thesen.as_slice() else {
+            return Err("Thesen".into());
+        };
+        assert_eq!(maus.start, datum("2026-11-09")?);
+        assert_eq!(maus.szenario.anlass, "Quartalszahlen");
+        let [kurz, lang] = &maus.fristen;
+        assert_eq!(kurz.ziel, datum("2027-02-09")?);
+        assert_eq!(lang.ziel, datum("2027-05-10")?);
+        assert!(
+            kurz.ergebnis
+                .as_ref()
+                .is_ok_and(|m| m.besser && m.abstand_bp == 0)
+        );
+        assert!(
+            lang.ergebnis
+                .as_ref()
+                .is_ok_and(|m| !m.besser && m.brier == 625)
+        );
+        assert!(nvda.fristen.iter().all(|f| f.ergebnis.is_err()));
+        Ok(())
+    }
+
+    #[test]
+    fn langfrist_ohne_zeit_oder_eroeffnung_kein_ausweichen_auf_folgetage() -> Test {
+        for (stunde, open, grund) in [
+            (9, true, "Zeitbeleg vor der Eröffnung fehlt"),
+            (8, false, "Eröffnung der Aktie fehlt"),
+            (8, true, "Zielschluss fehlt"),
+        ] {
+            let ort = Ort::neu()?;
+            let mut j = ort.journal()?;
+            let mut roh = Archiv::default();
+            roh.frage(&mut j, BeraterId::Maus, "A", SZENARIO)?;
+            start(&mut j, stunde, open)?;
+            kurs(&mut j, SAP, "2027-02-10", "190")?;
+            kurs(&mut j, EUNL, "2027-02-10", "100")?;
+            let b = roh.bilanz(&j, "2027-02-11T12:00:00Z")?;
+            let f = b
+                .laeufe
+                .first()
+                .and_then(|l| l.thesen.first())
+                .and_then(|t| t.fristen.first())
+                .ok_or("Frist")?;
+            assert_eq!(f.ergebnis, Err(grund));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn langfrist_fehlende_oder_mehrdeutige_belege_bleiben_ausserhalb_der_bilanz() -> Test {
+        for falsch in [
+            SZENARIO.replace(":80", ":101"),
+            SZENARIO.replace(":80", r#":80,"chance3":0"#),
+            SZENARIO.replace("nr\":1", "nr\":2"),
+            SZENARIO.replace("meiden", "prüfen"),
+            SZENARIO.replace(SAP, EUNL),
+            format!("{SZENARIO},{SZENARIO}"),
+        ] {
+            let ort = Ort::neu()?;
+            let mut j = ort.journal()?;
+            let mut roh = Archiv::default();
+            roh.frage(&mut j, BeraterId::Dachs, "A", &falsch)?;
+            let b = roh.bilanz(&j, "2026-11-08T12:00:00Z")?;
+            assert!(b.laeufe.is_empty());
+            assert_eq!(b.verworfen, 1);
+            roh.0.clear();
+            assert_eq!(roh.bilanz(&j, "2026-11-08T12:00:00Z")?.ohne_rohbeleg, 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn langfrist_laeufe_am_selben_tag_nicht_vermischen_und_erstantwort_bewahren() -> Test {
+        let ort = Ort::neu()?;
+        let mut j = ort.journal()?;
+        let mut roh = Archiv::default();
+        roh.frage(&mut j, BeraterId::Maus, "A", SZENARIO)?;
+        roh.frage(
+            &mut j,
+            BeraterId::Maus,
+            "A",
+            &SZENARIO.replace(":80", ":20"),
+        )?;
+        roh.frage(&mut j, BeraterId::Dachs, "B", SZENARIO)?;
+        let b = roh.bilanz(&j, "2026-11-08T12:00:00Z")?;
+        assert_eq!(b.verworfen, 1);
+        assert_eq!(b.laeufe.len(), 2);
+        assert!(
+            b.laeufe
+                .iter()
+                .all(|l| l.thesen.len() == 1 && l.thesen.iter().all(|t| t.szenario.chance3 == 80))
+        );
+        let tag = datum("2026-11-07")?;
+        let gefiltert = auswerten(
+            j.stand(),
+            j.eintraege(),
+            zeit("2026-11-08T12:00:00Z")?,
+            Some(tag..=tag),
+            |_| None,
+            &mut || Ok::<_, String>(()),
+        )?;
+        assert_eq!(gefiltert, Bilanz::default());
+        Ok(())
+    }
+}

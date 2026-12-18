@@ -13,6 +13,10 @@ use crate::abstimmung::{AbstimmungsStand, gleiche_ziele};
 use crate::szenario::{Antwort, Berater, Lage};
 use crate::{papiertag, vorbereitung};
 
+/// Nur in der unabhängigen Erstfrage einer Simulation. Die letzte Systemzeile
+/// bindet beide Antworten an einen Lauf, auch bei mehreren Läufen am selben Tag.
+pub const LANGFRIST_V1: &str = "DepotSchlopf Langfrist v1 ";
+
 const RUNDEN: u32 = crate::abstimmung::ABSTIMMUNG_RUNDEN;
 const AUFRUFE_JE_BERATER: u32 = RUNDEN + 2;
 

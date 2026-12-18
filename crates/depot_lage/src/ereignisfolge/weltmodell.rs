@@ -168,7 +168,7 @@ impl Kurse<'_> {
             })
     }
 
-    fn stoerung(&self, isin: &Isin, z: Zeitraum) -> bool {
+    pub(super) fn stoerung(&self, isin: &Isin, z: Zeitraum) -> bool {
         self.kapitalmassnahme(isin, z, None) || self.splitverdacht(isin, z, None)
     }
 
