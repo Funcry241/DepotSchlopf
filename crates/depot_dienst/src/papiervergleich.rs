@@ -13,7 +13,7 @@ use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
 
 mod urteil;
 
-const PRUEFUNG: &str = "Nach 125 Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Bei zeitlich abhängigen Renditen können Fehlalarme häufiger sein. Wir stoppen, sobald der e-Wert für einen Nachteil gegen R0 oder R3 mindestens 20 erreicht. Diese Risikoschwelle gilt je Vergleich. Für beide zusammen kann die Fehlalarmquote über 5 % liegen. Der Stopp bezieht sich auf das Verhältnis der Wachstumsfaktoren. Die Hauptprüfung der logarithmischen Renditen entfällt dann. Keine Freigabe für Echtgeld.";
+const PRUEFUNG: &str = "Wir zählen nur Xetra-Tage. Auch an reinen US-Handelstagen muss der Papierabschluss vorliegen. Nach 125 Xetra-Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Bei zeitlich abhängigen Renditen können Fehlalarme häufiger sein. Wir stoppen, sobald der e-Wert für einen Nachteil gegen R0 oder R3 mindestens 20 erreicht. Diese Risikoschwelle gilt je Vergleich. Für beide zusammen kann die Fehlalarmquote über 5 % liegen. Der Stopp bezieht sich auf das Verhältnis der Wachstumsfaktoren. Die Hauptprüfung der logarithmischen Renditen entfällt dann. Keine Freigabe für Echtgeld.";
 
 const DATEI: &str = "papier/vergleich-v1.tsv";
 const KOPF: &str = "DepotSchlopf-Papiervergleich-v1";
@@ -456,6 +456,64 @@ mod tests {
     }
 
     #[test]
+    fn us_tag_braucht_abschluss_aber_keine_eigene_xetra_zeile() -> Result<(), String> {
+        mit_journal("us-handel", |ort, j| {
+            let us = tag(24)?;
+            assert!(!Boerse::Xetra.handelstag(us) && Boerse::Nyse.handelstag(us));
+            ergaenze(ort, j.stand(), zeit(23, 9)?)?;
+            beleg(j, 23, 12_000)?;
+            let vor_schluss = zeit(24, 18)?;
+            let schluss = Boerse::Nyse.schluss(us).ok_or("US-Schluss")?;
+            assert!(vor_schluss < schluss);
+            ergaenze(ort, j.stand(), vor_schluss)?;
+            assert!(lesen(ort, j.stand(), vor_schluss)?.fest.offen.is_none());
+            assert_eq!(
+                lesen(ort, j.stand(), schluss)?.fest.offen.map(|(t, _)| t),
+                Some(us)
+            );
+            let morgens = zeit(28, 9)?;
+            ergaenze(ort, j.stand(), morgens)?;
+            let vorher = lesen(ort, j.stand(), morgens)?.fest;
+            assert_eq!(vorher.tage.len(), 1);
+            assert_eq!(vorher.offen, Some((us, "Papierabschluss steht aus".into())));
+            j.schliesse_ab(us, START, &"a".repeat(64))
+                .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 28, 12_100)?;
+            let abend = zeit(28, 23)?;
+            ergaenze(ort, j.stand(), abend)?;
+            let heute = lesen(ort, j.stand(), abend)?;
+            assert_eq!(heute.fest.tage.len(), 1);
+            assert_eq!(heute.vorlaeufig.map(|t| t.tag), Some(tag(28)?));
+            let danach = zeit(29, 9)?;
+            ergaenze(ort, j.stand(), danach)?;
+            let nachher = lesen(ort, j.stand(), danach)?.fest;
+            assert_eq!(nachher.offen, None);
+            let tage: Vec<_> = nachher.tage.iter().map(|t| t.tag).collect();
+            assert_eq!(tage, [tag(23)?, tag(28)?]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn spaeterer_abschluss_darf_die_us_luecke_nicht_verdecken() -> Result<(), String> {
+        mit_journal("us-luecke", |ort, j| {
+            ergaenze(ort, j.stand(), zeit(23, 9)?)?;
+            beleg(j, 23, 12_000)?;
+            beleg(j, 28, 12_100)?;
+            let jetzt = zeit(29, 9)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let m = lesen(ort, j.stand(), jetzt)?.fest;
+            assert_eq!(m.tage.len(), 1);
+            assert_eq!(m.offen.map(|(t, _)| t), Some(tag(24)?));
+            let export = bericht(ort, j.stand(), jetzt, tag(23)?, tag(28)?);
+            assert!(export.contains("1/125 Handelstage"));
+            assert!(export.contains("OFFEN am 2026-12-24"));
+            assert!(!export.contains("| 2026-12-28 |"));
+            Ok(())
+        })
+    }
+
+    #[test]
     fn spaete_neurokosten_veraendern_keine_feste_zeile() -> Result<(), String> {
         use depot_journal::neurofrage::{NeuroAuftragId, NeuroErgebnis, NeuroRunde};
         use depot_kern::{BeraterId, modelle::BeraterEinstellung};
@@ -561,12 +619,16 @@ mod tests {
             while tage.len() < 125 {
                 if Boerse::Xetra.handelstag(datum) {
                     kurs_am(j, datum, 12_000)?;
+                    tage.push(datum);
+                }
+                if depot_kern::liste::handelstag(datum) {
                     j.schliesse_ab(datum, START, &"a".repeat(64))
                         .map_err(|e| format!("{e:?}"))?;
-                    tage.push(datum);
                 }
                 datum = datum.plus_tage(1).ok_or("Kalender")?;
             }
+            assert!(j.stand().schlussbeleg(tag(24)?).is_some());
+            assert!(!tage.contains(&tag(24)?));
             let prueftag = tage.pop().ok_or("Prüftag")?;
             let davor = tage.pop().ok_or("Vortag")?;
             let jetzt = Zeitpunkt::frankfurt(datum, 9, 0, 0).ok_or("Zeit")?;
