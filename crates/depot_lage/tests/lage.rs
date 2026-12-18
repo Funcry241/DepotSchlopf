@@ -243,7 +243,7 @@ fn vorbereitung_zeigt_beide_ergebnisse_maskiert_und_nur_echte_antworten_gruen() 
     assert!(html.contains("class=\"vorbereitungspaar\""));
     assert!(!html.contains("Rückblick · Vorbereitung"));
     let rueckblick = html::inhalt(
-        &lagebild(&umgebung(abends(10)?, Zugang::Offen(j.stand()))),
+        &lagebild(&umgebung(abends(14)?, Zugang::Offen(j.stand()))),
         &|_| None,
     );
     assert!(rueckblick.contains(
@@ -344,12 +344,36 @@ fn vorbereitungshinweise_wechseln_um_frankfurter_mitternacht() -> Result<(), Str
     );
     assert!(html.contains("Heute ist noch kein neuer Wissensstand belegt"));
 
+    let montag = some(Zeitpunkt::frankfurt(ziel, 0, 30, 0), "Montag")?;
+    assert_eq!(montag.datum(), Some(tag(8)?));
     let dienstag = some(Zeitpunkt::frankfurt(tag(10)?, 0, 30, 0), "Dienstag")?;
+    let knopf = |a| (a == Abhilfe::Vorbereiten).then(|| "Vorbereitungstestknopf".into());
+    let alt = lagebild(&umgebung(sonntag, Zugang::Offen(j.stand())));
+    for jetzt in [montag, dienstag] {
+        let l = lagebild(&umgebung(jetzt, Zugang::Offen(j.stand())));
+        assert!(l.vorbereitung.is_some(), "Beleg bleibt im Lagebild");
+        for html in [
+            html::inhalt(&l, &knopf),
+            html::inhalt_mit_zeit(&alt, &knopf, false, jetzt),
+        ] {
+            assert!(!html.contains("id=\"vorbereitung\""));
+            assert!(!html.contains("Belegter Quellenstand"));
+            assert!(!html.contains("Vorbereitungstestknopf"));
+        }
+    }
+
+    // Nach den Handelstagen bleibt der alte Journalbeleg auch nach erneutem Öffnen sichtbar.
+    drop(j);
+    let j = ort.oeffnen()?;
+    let samstag = abends(14)?;
     let html = html::inhalt(
-        &lagebild(&umgebung(dienstag, Zugang::Offen(j.stand()))),
-        &|_| None,
+        &lagebild(&umgebung(samstag, Zugang::Offen(j.stand()))),
+        &knopf,
     );
+    assert!(html.contains("id=\"vorbereitung-rueckblick\""));
     assert!(html.contains("Das Ziel-Datum ist vergangen"));
+    assert!(html.contains("Belegter Quellenstand"));
+    assert!(html.contains("Vorbereitungstestknopf"));
     Ok(())
 }
 

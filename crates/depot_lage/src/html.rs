@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use depot_kern::{BeraterId, Cent, TopfId};
+use depot_kern::{BeraterId, Cent, TopfId, Zeitpunkt};
 
 use crate::budget::{BudgetStatus, euro};
 use crate::{Abhilfe, Ampel, Lagebild, datum_text, zeit_text};
@@ -188,10 +188,13 @@ fn vorbereitungsthese(
 pub const VORBEREITUNG_HAEUFIGKEIT: &str =
     "Je KI ist an einem börsenfreien Tag höchstens ein kurzer Aufruf möglich.";
 
-fn vorbereitung(l: &Lagebild, knopf: Knopf<'_>, s: &mut String) {
+fn vorbereitung(l: &Lagebild, knopf: Knopf<'_>, s: &mut String, jetzt: Zeitpunkt) {
+    let heute = jetzt.frankfurt_tag();
+    if heute.is_some_and(depot_kern::liste::handelstag) {
+        return;
+    }
     s.push_str("<section id=\"vorbereitung\"><h2>Vorbereitung auf den nächsten Handelstag</h2>");
     if let Some(p) = &l.vorbereitung {
-        let heute = l.jetzt.frankfurt_tag();
         let vergangen = heute.is_some_and(|d| d > p.fuer);
         if vergangen {
             let _ = write!(
@@ -769,12 +772,22 @@ fn ausstiegsplaene(l: &Lagebild, s: &mut String) {
 /// Der eigenständige Bericht enthält auch Gesamtstatus und Grenzen. Im Dienst stehen
 /// der Gesamtstatus im Seitenkopf und die vollständigen Grenzen in der Einrichtung.
 pub fn inhalt_mit(l: &Lagebild, knopf: Knopf<'_>, eigenstaendig: bool) -> String {
+    inhalt_mit_zeit(l, knopf, eigenstaendig, l.jetzt)
+}
+
+/// Die Vorbereitung richtet sich nach der Anzeigezeit, auch bei älterem Lagebild im Dienst.
+pub fn inhalt_mit_zeit(
+    l: &Lagebild,
+    knopf: Knopf<'_>,
+    eigenstaendig: bool,
+    jetzt: Zeitpunkt,
+) -> String {
     let mut s = String::with_capacity(16_384);
     if eigenstaendig {
         kopf(l, &mut s);
     }
     ausstiegsplaene(l, &mut s);
-    vorbereitung(l, knopf, &mut s);
+    vorbereitung(l, knopf, &mut s, jetzt);
     punkte(l, knopf, &mut s);
     tage(l, &mut s);
     budget(l, &mut s, eigenstaendig);

@@ -1375,6 +1375,10 @@ fn live_zeigt_den_tatsaechlichen_stand_der_vorbereitungsautomatik() -> Result<()
 
     let d = dienst(ordner()?, true);
     let t = donnerstag(12, 0)?;
+    let samstag = some(
+        Datum::neu(2026, 11, 7).and_then(|d| Zeitpunkt::frankfurt(d, 12, 0, 0)),
+        "Samstag",
+    )?;
     assert!(d.schritt(t).is_none());
     for (an, vorbereitung, fehler, erwartet) in [
         (
@@ -1400,6 +1404,9 @@ fn live_zeigt_den_tatsaechlichen_stand_der_vorbereitungsautomatik() -> Result<()
             z.zeitplan_fehler = fehler.map(str::to_owned);
         }
         let live = get(&d, "/teil/live", t);
+        assert!(!live.contains("<section id=\"vorbereitung\">"));
+        // Auch beim noch vom Donnerstag stammenden Lagebild gilt die Anzeigezeit.
+        let live = get(&d, "/teil/live", samstag);
         let abschnitt = live
             .split_once("<section id=\"vorbereitung\">")
             .and_then(|(_, rest)| rest.split_once("</section>"))
@@ -1407,7 +1414,7 @@ fn live_zeigt_den_tatsaechlichen_stand_der_vorbereitungsautomatik() -> Result<()
             .ok_or("Vorbereitung fehlt")?;
         assert!(abschnitt.contains("Noch keine separate Vorbereitung belegt."));
         assert!(abschnitt.contains(erwartet), "{abschnitt}");
-        assert!(abschnitt.contains("Heute ist Handelstag."));
+        assert!(!abschnitt.contains("Heute ist Handelstag."));
         assert!(!abschnitt.contains("Automatik einrichten"));
     }
     Ok(())
