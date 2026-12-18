@@ -124,6 +124,51 @@ Die historische Auswertung verwendet als Trennzeit das Frankfurter Tagesende 60 
 
 Die rollierenden Prüfzeiträume überschneiden sich. Eine bessere Schätzung der Stärke belegt weder eine bessere Sortierung noch einen Nettogewinn. Keine automatische Übernahme in die Belegauswahl.
 
+## Quellen nach realisiertem Papiergewinn (#546)
+
+Die Quellenbilanz beantwortet die Frage, wie viel bei den tatsächlich ausgeführten und wieder verkauften Papierpositionen mit einem zitierten Nachrichtenbeleg übrig blieb. Der Betrag ist ein zugerechnetes Ergebnis gegenüber unverzinstem Bargeld. Ob die Entscheidung ohne die Quelle anders ausgefallen wäre, bleibt offen. Der frühere Vergleich der Reaktionsstärke und die Trefferquote der vorgeschlagenen Kaufideen liefern dafür kein Gewicht.
+
+### Zuordnung und Kosten
+
+1. Maßgeblich ist der Kaufbeleg der versandten Order. Topf, Berater, Zeit, Frageabschnitt und Originalmeldung müssen zusammenpassen. Die Nachricht muss vor der Entscheidung vorgelegen haben und den gekauften Wert nach der strengeren Firmenprüfung bestätigen. Fehlt bei einem der zitierten Belege die Zuordnung, erhält keine Quelle den gesamten Erfolg. Unklare Aktienpositionen werden separat gezählt.
+2. Eine Position beginnt mit der ersten Ausführung und endet, wenn der Bestand im selben Topf wieder null ist. Einstand und Erlös kommen aus den Ausführungen inklusive Handelsspanne und gebuchten Gebühren. Teilverkäufe gehen erst nach vollständiger Auflösung in die Summe ein. Zukäufe, nicht getrennt zuordenbare Ausführungen, Kapitalwechsel und offene KI-Rechnungen erzeugen eine Lücke.
+3. Die abgerechneten Papierkosten für Erstmeinungen, Zweitmeinungen und Abstimmungen eines Versandtags verteilen sich gleichmäßig auf die versandten freiwilligen Aufträge beider Töpfe. Auch unerfüllte Aufträge behalten ihren Anteil. Käufe und Verkäufe tragen ihren jeweiligen Kostenanteil einmal je Auftrag. Reine Schutzaufträge erhalten keinen Anteil. Andere laufende Kosten, Steuern, Ausschüttungen und Beratungstage ohne Versand sind nicht enthalten.
+4. Eine Quelle kann pro Position höchstens einmal beteiligt sein. Bei n verschiedenen bestätigten Quellen verteilen wir Nettoergebnis, Einstand und KI-Kosten zu je 1/n. Restcent gehen in alphabetischer Reihenfolge an die ersten Quellen, bei Aufträgen in der Reihenfolge der Kennungen. Das erhält auch negative Summen centgenau. Über Quellen addierte Fallzahlen sind daher keine Anzahl eindeutiger Geschäfte.
+
+### Kurze und lange Rückschau
+
+Für die letzten 20 und 120 Handelstage vor der Beratung sowie seit Beginn zählt das Datum des vollständigen Ausstiegs. Ein Handelstag ist ein Tag mit mindestens einer geöffneten Börse der Beobachtungsliste. Rendite in Basispunkten ist 10.000 mal die Summe der Nettoergebnisse geteilt durch die Summe der Einstandsbeträge. Die kurzfristige und die langfristige Sicht überlappen sich. Ihre Eurobeträge dürfen nicht addiert werden.
+
+Bei der Prüfung der Verlässlichkeit bilden zeitlich überlappende Positionen je Quelle einen gemeinsamen Block. Das Ranggewicht bleibt neutral, solange eine der folgenden Bedingungen fehlt.
+
+- Mindestens acht getrennte Blöcke enden in der langen Rückschau, davon mindestens zwei in der kurzen.
+- Die beiden Nettosummen sind von null verschieden und weisen in dieselbe Richtung. Offene und in den letzten 120 Handelstagen geschlossene Positionen dieser Quelle haben keine Abrechnungslücke. Ältere Lücken bleiben sichtbar, sperren den Rang aber nicht mehr.
+- Sowohl in den früheren Blöcken als auch in den letzten drei späteren Blöcken bleibt diese Richtung bestehen, wenn der jeweils stärkste Beitrag in dieser Richtung entfällt.
+
+Je Rückschau dämpfen wir die Rendite mit dem Faktor n/(n+8), wobei n die Zahl der Blöcke ist. Das arithmetische Mittel der beiden gedämpften Renditen ergibt das Ranggewicht in Basispunkten. Die Ganzzahlrechnung rundet zur Null. Die Fenster und Schwellen sind feste Annahmen für das Papierexperiment. Der Vergleich der beiden Zeitabschnitte ist eine Stabilitätsprüfung. Ein zusätzlicher Strategiegewinn durch das Sortieren muss separat gemessen werden.
+
+Der Papiertag speichert die Bilanz vor der Frageliste als versionierte Begründung im Journal. Frühere Tage behalten ihren gespeicherten Stand. Vor Einführung der Bilanz gilt die alte Reihenfolge. Nur die bereits ausgewählten und bestätigten Unternehmensmeldungen innerhalb derselben Bestandspriorität tauschen Plätze. Die Mengenbegrenzung, Meldungen mit Makrobezug, SEC-Zusatzbelege, Anlasserkennung, Gemini-Vorauswahl, das Regelwerk und das Echtgeldprofil bleiben unverändert.
+
+### Was wäre ohne eine Quelle übrig geblieben?
+
+Für jede Nachrichtenquelle berechnet NeuroSchlopf getrennt für 20 Handelstage, 120 Handelstage und seit Beginn zwei Vergleiche. Beide verwenden den Stand vor der nächsten Papierberatung. Der letzte Verkauf bestimmt die Zugehörigkeit zum Fenster. Es zählen nur vollständig geschlossene, eindeutig zugeordnete Aktienpositionen mit belegten Kosten. Offene Positionen, Abrechnungslücken und Fälle ohne eindeutige Quellenzuordnung bleiben außerhalb der Vergleichssumme. Sie ist daher ein Ausschnitt des Papierergebnisses.
+
+**Vergleich mit fester Regel.** Der Ausgangswert ist die Summe der Nettogewinne aller auswertbaren Käufe. Jede Position zählt genau einmal. Wir entfernen gedanklich alle zitierten Meldungen derselben Quelle. Bleibt mindestens eine andere bestätigte zitierte Quelle übrig, bleibt der Kauf gleich. Sonst bleibt der Einsatz in Bargeld. Die Zahl der entfallenen Käufe und die Zahl aller Käufe mit dieser Quelle stehen nebeneinander. Ohne auswertbaren Kauf gibt es keine Zeile. Die Regel kann auch ältere, vollständig belegte Geschäfte einbeziehen.
+
+**Vergleich nach Vorabantwort.** Bei der ersten Papiermeinung kann die KI im selben Aufruf für jede zitierte Nachrichtenquelle angeben, ob sie ohne sämtliche Meldungen dieser Quelle den Kauf unverändert vorgeschlagen oder auf ihn verzichtet hätte. Dazu genügt im Ziel ein Eintrag pro Quelle in `ohne_quelle`, etwa `[{"nr":2,"wahl":"bar"},{"nr":5,"wahl":"gleich"}]`. Die Nummer verweist auf eine sichtbare und im Ziel zitierte Nachricht. Unklare Antworten, andere Alternativen, doppelte Quellenangaben und neue Kaufziele aus der späteren Abstimmung ergeben keine Vergleichspaare. Der optionale Zusatz entfällt, wenn keine Nachricht sichtbar ist oder die vollständige Frage den vorhandenen Eingabedeckel überschreiten würde. Er kann den Tokenverbrauch innerhalb des bestehenden Budgets erhöhen.
+
+Noch vor dem Versand bindet das Journal die Antwort an Tag, Berater, Wert, Zielgewicht, Limit, Stopp, Erwartung, Begründung und Zitate des Vorschlags sowie die Auftragsnummer. Stimmen die Kaufangaben nicht mehr überein, bleibt das Paar offen. Beide Spalten verwenden ausschließlich die Käufe mit einem solchen Vorabvotum für die betrachtete Quelle. Angezeigt werden die Anzahl der Verzichtsvoten, der verwertbaren Antworten und aller Käufe mit einem Zitat dieser Quelle. Die KI hat die Quelle gesehen. Ihre Selbstauskunft erlaubt keine Aussage darüber, wie eine unabhängig befragte KI mit gekürzter Informationslage entschieden hätte.
+
+**Rechnung.** Bei Verzicht entfallen der Kauf, seine Verkäufe und die zugehörigen Handelskosten. Die bereits angefallenen anteiligen KI-Kosten bleiben in beiden Varianten gleich. Frei bleibendes Geld verdient keine Zinsen, sämtliche anderen Geschäfte bleiben unverändert. Es gibt keine Ersatzkäufe, keine Umschichtung und keine Neuberechnung späterer Entscheidungen. Der Beitrag ist das Ergebnis mit Quelle abzüglich des Ergebnisses ohne diese Quelle. Ein positiver Betrag spricht unter den jeweiligen Annahmen für die Quelle. Ein negativer Betrag zeigt, wie viel der Verzicht erspart hätte. Die Zeilen verschiedener Quellen dürfen nicht addiert werden.
+
+Ein Beispiel verdeutlicht den Unterschied zur anteiligen Gewinnzuordnung. Ein Kauf mit zwei bestätigten Quellen erzielt nach Handelskosten 4,10 € Gewinn. Nach 0,11 € KI-Kosten verbleiben 3,99 €. Die Quellenbilanz teilt 2,00 € und 1,99 € zu. Die feste Regel behält den Kauf bei Wegfall jeweils einer Quelle bei, beide Beiträge betragen 0,00 €. Hat die KI für die erste Quelle vorab Bargeld angegeben, ergibt sich für dieses Paar ohne die erste Quelle ein Ergebnis von −0,11 € und damit ein Beitrag von 4,10 €.
+
+Die Vergleiche haben keinen Einfluss auf Rang, Handelsregeln oder Echtgeld. Der versionierte Tagesbeleg steht vor der Frageliste. Ein späterer Verkauf verändert frühere Auswertungen nicht. Für alte Tagesstände ohne Vergleichsbeleg bleiben die Vergleiche offen. Die nächste Papierberatung bezieht die auswertbare Historie in die feste Regel ein.
+
+### Verkaufsszenarien
+
+Der getrennte Modellvergleich berechnet ab dem tatsächlichen Kauf eine hypothetische vollständige Veräußerung nach 1, 5 und 20 Handelstagen der Aktie. Maßgeblich sind der erste belegte Schluss am genauen Zieltag, der Papiergeldkurs, die Verkaufsgebühr und der Einstand inklusive anteiliger Kaufberatung. Fehlende Kurse oder Kapitalwechsel im Fenster geben keinen Modellwert. Der wirkliche Verkaufszeitpunkt spielt im Modell keine Rolle. Die Szenarien verändern die Ranggewichte nicht.
+
 ## Selbstlernen bei Papierkäufen
 
 Die lokale Papierstrategie prüft bei jedem geeigneten Aktienerstkauf, ob sie den Kauf auslassen soll. Die bisherige Strategie liefert dafür einen bereits genehmigten und gedeckten Auftrag. Beide Varianten haben dieselbe KI-Beratung und daher dieselben KI-Kosten. Die Lernentscheidung steht vor dem Versand als Begründung „Papierlernen“ im Journal. Sie kann nur die ungesendete Reservierung verwerfen. Ein Kauf unterbleibt dann auch im Papierkonto. Keine zusätzliche KI-Anfrage, keine Änderung an Verkäufen, Schutzstopps, ETFs, Parkwerten, Tauschplänen, Ersatzkäufen, Wiederholungen, IBKR-Proben oder Echtgeld.
