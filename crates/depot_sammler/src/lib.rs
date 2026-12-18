@@ -23,6 +23,7 @@
     clippy::cast_sign_loss
 )]
 
+pub mod ciss;
 pub mod diagnose;
 pub mod ergebnisse;
 pub mod ezb;

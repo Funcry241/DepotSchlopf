@@ -1,0 +1,4 @@
+klasse: TestOnly
+zweck: Wochenlehre und Vorbereitung bei Platzmangel in beiden Erstmeinungen sowie die Gültigkeit der Belegnummern prüfen (#312 P40)
+pfade:
+crates/depot_berater/tests/berater.rs
