@@ -1,0 +1,12 @@
+klasse: Funktion
+zweck: New CISS der EZB rechtzeitig für Papierentscheidungen erfassen und den Nutzen des Abwartens nach Kosten messen
+pfade:
+README.md
+crates/depot_dienst/src/analyse.rs
+crates/depot_dienst/src/analyse/auswertung.rs
+crates/depot_dienst/src/analyse/ciss.rs
+crates/depot_dienst/src/analyse/ciss/tests.rs
+crates/depot_sammler/src/ciss.rs
+crates/depot_sammler/src/ciss/tests.rs
+crates/depot_sammler/src/lib.rs
+crates/depot_sammler/src/main.rs
