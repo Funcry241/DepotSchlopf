@@ -11,6 +11,7 @@ use depot_journal::Stand;
 use depot_kern::{Boerse, Cent, Datum, Zeitpunkt};
 use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
 
+mod auswahl;
 mod urteil;
 
 const PRUEFUNG: &str = "Wir zählen nur Xetra-Tage. Auch an reinen US-Handelstagen muss der Papierabschluss vorliegen. Nach 125 Xetra-Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Bei zeitlich abhängigen Renditen können Fehlalarme häufiger sein. Wir stoppen, sobald der e-Wert für einen Nachteil gegen R0 oder R3 mindestens 20 erreicht. Diese Risikoschwelle gilt je Vergleich. Für beide zusammen kann die Fehlalarmquote über 5 % liegen. Der Stopp bezieht sich auf das Verhältnis der Wachstumsfaktoren. Die Hauptprüfung der logarithmischen Renditen entfällt dann. Keine Freigabe für Echtgeld.";
@@ -19,7 +20,7 @@ const DATEI: &str = "papier/vergleich-v1.tsv";
 const KOPF: &str = "DepotSchlopf-Papiervergleich-v1";
 const FEHLER: &str = "Papiervergleich nicht lesbar";
 const BRUCH: &str = "Die gespeicherten Tage stimmen nicht mit den Belegen überein";
-const MODELL: &str = "Modell mit ganzen Stücken, Spread und Tiered-Gebühren. Schlusswerte vor Steuern, ohne fiktiven Verkauf. R2 nutzt die gemeinsamen Kaufideen mit ihren Limits ab dem Zeitpunkt des Vorschlags. R3 wählt zum Wissensstichtag die drei stärksten Werte über 20 Tage mit Standardlimit. Der Vergleich erfasst Titelauswahl, Limit und Zeitpunkt gemeinsam. Je bis zu drei gleich gewichtete Positionen für fünf Börsentage mit demselben Schutzstopp. Gebuchte Papier-KI-Kosten belasten nur R2.";
+const MODELL: &str = "Modell mit ganzen Stücken, Spread und Tiered-Gebühren. In der Hauptprüfung gelten Schlusswerte vor Steuern. Die Verkaufsprobe wird separat berechnet. R2 nutzt die gemeinsamen Kaufideen mit ihren Limits ab dem Zeitpunkt des Vorschlags. R3 wählt zum Wissensstichtag die drei stärksten Werte über 20 Tage mit Standardlimit. Der Vergleich erfasst Titelauswahl, Limit und Zeitpunkt gemeinsam. Je bis zu drei gleich gewichtete Positionen für fünf Börsentage mit demselben Schutzstopp. Gebuchte Papier-KI-Kosten belasten nur R2.";
 
 fn starttag(jetzt: Zeitpunkt) -> Option<Datum> {
     let mut tag = jetzt.frankfurt_tag()?;
@@ -219,6 +220,25 @@ fn kostenvergleich(t: &Tag) -> Option<String> {
     ))
 }
 
+fn verkaufsprobe(t: &Tag) -> String {
+    let betrag = |w: &Wert| {
+        w.nach_verkauf
+            .map_or_else(|| "offen".into(), |v| differenz(v, START))
+    };
+    let r3 = if t.rang_vollstaendig {
+        betrag(&t.mechanisch)
+    } else {
+        "offen".into()
+    };
+    format!(
+        "Seit Start bei Modellverkauf am {} · R1 EUNL-Regel {} · R2 KI {} · R0 EUNL halten {} · R3 Kursstärke {r3}. Nach Modellspread und Gebühren, R2 einschließlich gebuchter KI-Kosten. Vor Steuern. Keine Verkaufsorder.",
+        depot_lage::datum_text(t.tag),
+        betrag(&t.regel),
+        betrag(&t.forschung),
+        betrag(&t.halten),
+    )
+}
+
 fn standtext(m: &Messung) -> String {
     let letzte = m.tage.last().map_or_else(
         || "Noch kein vollständiger Tag".to_owned(),
@@ -381,6 +401,9 @@ pub(super) fn bericht(
             differenz(t.forschung.netto, t.mechanisch.netto),
             t.gruende.join(" · ")
         );
+    }
+    if let Some(letzter) = m.tage.last() {
+        auswahl::anhaengen(&mut s, stand, von.max(m.start), bis.min(letzter.tag), jetzt);
     }
     s
 }
@@ -621,6 +644,7 @@ mod tests {
                     kurs_am(j, datum, 12_000)?;
                     tage.push(datum);
                 }
+                // Auch reine US-Tage brauchen einen Schlussbeleg. Nur Xetra zählt.
                 if depot_kern::liste::handelstag(datum) {
                     j.schliesse_ab(datum, START, &"a".repeat(64))
                         .map_err(|e| format!("{e:?}"))?;
@@ -640,6 +664,12 @@ mod tests {
             assert!(alt.contains("124/125 Handelstage"));
             assert!(alt.contains("Hauptprüfung offen"));
             assert!(!alt.contains("125/125 Handelstage"));
+            for zeile in ["Seit Start bei Modellverkauf am", "R2 gegenüber R3 bis"] {
+                let am = |tag| format!("{zeile} {}", depot_lage::datum_text(tag));
+                assert!(alt.contains(&am(davor)), "{zeile}");
+                assert!(!alt.contains(&am(prueftag)));
+                assert!(ganz.contains(&am(prueftag)));
+            }
             Ok(())
         })
     }
@@ -739,6 +769,7 @@ mod tests {
                 "Tiered",
                 "Hauptprüfung offen",
                 "2/125 Handelstage",
+                "Seit Start bei Modellverkauf",
                 "Newey-West",
             ] {
                 assert!(anzeige.contains(text) && export.contains(text), "{text}");
@@ -757,6 +788,7 @@ mod tests {
     #[test]
     fn weniger_gebuehren_koennen_einen_rueckstand_umkehren() -> Result<(), String> {
         let wert = |netto, kosten| Wert {
+            nach_verkauf: None,
             netto: Cent(netto),
             bar: Cent::NULL,
             gebuehren: Cent(kosten),

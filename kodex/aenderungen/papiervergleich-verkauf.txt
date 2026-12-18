@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Modellverkauf zum Prüfdatum und den Einfluss von Limit, Zeitpunkt und Titelauswahl im Papiervergleich getrennt ausweisen
+pfade:
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_dienst/src/papiervergleich/auswahl.rs
+crates/depot_dienst/src/papiervergleich/urteil.rs
+crates/depot_sim/src/papiervergleich.rs
+crates/depot_sim/src/papiervergleich/auswahl.rs
+crates/depot_sim/src/papiervergleich/belege.rs

@@ -9,6 +9,7 @@ use depot_kern::{
 };
 use depot_regelwerk::langfrist::{self, Entscheidung, Lage};
 
+pub mod auswahl;
 mod belege;
 use belege::Belege;
 
@@ -19,6 +20,9 @@ const XETRA: Boerse = Boerse::Xetra;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wert {
     pub netto: Cent,
+    /// Zusatzinformation zur Anzeige, weder Buchung noch Eingang des Haupttests.
+    /// Bei einer geschlossenen Börse gibt es keinen ausführbaren Schluss für den Tag.
+    pub nach_verkauf: Option<Cent>,
     pub bar: Cent,
     pub gebuehren: Cent,
 }
@@ -92,6 +96,22 @@ impl Depot {
             .try_fold(self.bar, |geld, (_, wert)| geld.checked_sub(*wert))
     }
 
+    fn verkaufswert(&self, markt: &Belege, tag: Datum, ki: Cent) -> Option<Cent> {
+        let g = Grenzen::standard();
+        self.positionen
+            .iter()
+            .try_fold(self.bar.checked_sub(ki)?, |bar, (isin, p)| {
+                let platz = boerse_von(isin)?;
+                if !platz.handelstag(tag) {
+                    return None;
+                }
+                let preis = markt.schluss(isin, tag).ok()?;
+                let geld = g.papierkurs(platz, preis, Rundung::Ab)?;
+                let volumen = geld.mal_stueck(p.stueck)?;
+                bar.checked_add(volumen.checked_sub(g.gebuehren().fuer(volumen)?)?)
+            })
+    }
+
     fn bewerten(&mut self, markt: &Belege, tag: Datum, ki: Cent) -> Result<Wert, String> {
         let mut wert = self.bar;
         for (isin, p) in &self.positionen {
@@ -105,6 +125,7 @@ impl Depot {
         self.hoch = self.hoch.max(wert);
         Ok(Wert {
             netto: wert.checked_sub(ki).ok_or(RECHNUNG)?,
+            nach_verkauf: self.verkaufswert(markt, tag, ki),
             bar: self.bar,
             gebuehren: self.gebuehren,
         })
@@ -375,6 +396,48 @@ mod tests {
 
     fn preis(c: i64) -> Result<Preis, String> {
         Preis::aus_cent(Cent(c)).ok_or_else(|| "Preis".into())
+    }
+
+    #[test]
+    fn positives_buchergebnis_kann_nach_modellverkauf_negativ_sein() -> Result<(), String> {
+        let mut depot = Depot::default();
+        let mut markt = Belege::default();
+        let tag = datum(14)?;
+        let sap = isin("DE0007164600")?;
+        let ki = Cent(10);
+        assert_eq!(depot.verkaufswert(&markt, tag, ki), START.checked_sub(ki));
+        depot
+            .kaufe(&sap, Cent(10_000), 3, 5, None)
+            .ok_or(RECHNUNG)?;
+        assert_eq!(depot.verkaufswert(&markt, tag, ki), None);
+        markt.preise.insert((tag, sap.clone()), preis(10_080)?);
+        let wert = depot.bewerten(&markt, tag, ki)?;
+        // 3 × 100,80 € gegen 3 × 100 € Kauf, einmal Kaufgebühr und 10 Cent KI.
+        assert_eq!(wert.netto, Cent(100_080));
+        // 3 × 100,74 € Geldkurs, zusätzlich einmal 1,50 € Verkaufsgebühr.
+        assert_eq!(wert.nach_verkauf, Some(Cent(99_912)));
+        assert_eq!((wert.bar, wert.gebuehren), (Cent(69_850), Cent(150)));
+        assert_eq!(depot.positionen.get(&sap).map(|p| p.stueck), Some(3));
+        assert_eq!(depot.vortag, Cent(100_090));
+        Ok(())
+    }
+
+    #[test]
+    fn kein_verkauf_zum_alten_kurs_einer_geschlossenen_boerse() -> Result<(), String> {
+        let mut d = Depot::default();
+        let mut markt = Belege::default();
+        let wert = isin("US0231351067")?;
+        let feiertag = Datum::neu(2026, 11, 26).ok_or(RECHNUNG)?;
+        assert!(!Boerse::Nyse.handelstag(feiertag) && XETRA.handelstag(feiertag));
+        d.kaufe(&wert, Cent(10_000), 1, 5, None).ok_or(RECHNUNG)?;
+        markt.preise.insert(
+            (feiertag.plus_tage(-1).ok_or(RECHNUNG)?, wert),
+            preis(10_200)?,
+        );
+        let w = d.bewerten(&markt, feiertag, Cent::NULL)?;
+        assert_eq!(w.netto, Cent(100_050));
+        assert_eq!(w.nach_verkauf, None);
+        Ok(())
     }
 
     #[test]

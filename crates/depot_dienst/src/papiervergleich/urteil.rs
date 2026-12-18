@@ -289,7 +289,7 @@ impl Probe {
             std::cmp::Ordering::Equal => "unverändert",
         };
         format!(
-            "{gesamt} · {n}/{N} Handelstage bis {} · R2 {absolut} ({} seit Start). {}. {}.",
+            "{gesamt} · {n}/{N} Handelstage bis {} · R2 {absolut} zum Schlusskurs ({} seit Start). {}. {}.",
             depot_lage::datum_text(self.letzte),
             super::differenz(self.netto, START),
             self.etf.beschreibung("Gegen R0", a),
@@ -304,13 +304,15 @@ pub(super) fn auswertung(m: &Messung) -> (String, Option<String>) {
     };
     // Für den Kostenvergleich gilt derselbe Endtag wie für die Statistik,
     // auch nach einem frühen Abbruch oder weiteren laufenden Papiertagen.
-    let kosten = m
-        .tage
-        .iter()
-        .find(|t| t.tag == p.letzte)
+    let tag = m.tage.iter().find(|t| t.tag == p.letzte);
+    let kosten = tag
         .filter(|_| p.vollstaendig)
         .and_then(super::kostenvergleich);
-    (p.text(), kosten)
+    let text = tag.map_or_else(
+        || p.text(),
+        |t| format!("{} {}", super::verkaufsprobe(t), p.text()),
+    );
+    (text, kosten)
 }
 
 #[cfg(test)]
@@ -324,6 +326,7 @@ mod tests {
 
     fn wert(netto: Cent) -> Wert {
         Wert {
+            nach_verkauf: Some(netto),
             netto,
             bar: Cent::NULL,
             gebuehren: Cent::NULL,
@@ -413,6 +416,23 @@ mod tests {
                         && !text.contains("Nachteil belegt"),
                     "{text}"
                 );
+                let fest = auswertung(&m);
+                let mut spaeter = m.tage.last().ok_or("Stopptag fehlt")?.clone();
+                let datum = depot_lage::datum_text(spaeter.tag);
+                assert!(
+                    fest.0
+                        .contains(&format!("Seit Start bei Modellverkauf am {datum}"))
+                );
+                assert!(
+                    fest.1
+                        .as_ref()
+                        .is_some_and(|s| s.contains(&format!("R2 gegenüber R3 bis {datum}")))
+                );
+                spaeter.tag = spaeter.tag.plus_tage(1).ok_or("Folgetag fehlt")?;
+                spaeter.ki = Cent(123);
+                spaeter.forschung.nach_verkauf = Some(Cent(103_000));
+                m.tage.push(spaeter);
+                assert_eq!(fest, auswertung(&m));
             }
         }
         assert_eq!(stopps, 1);
@@ -541,6 +561,26 @@ mod tests {
             vorher.checked_mul(10)
         );
         assert_eq!(minus.einsatz(), Some(0));
+        Ok(())
+    }
+
+    #[test]
+    fn verkaufsprobe_verwendet_denselben_stichtag_wie_das_urteil() -> Result<(), String> {
+        let mut m = probe(3_000_000, N).ok_or("Probe")?;
+        let t = m.tage.last_mut().ok_or("Prüftag fehlt")?;
+        t.forschung.nach_verkauf = Some(Cent(99_912));
+        t.regel.nach_verkauf = None;
+        let mut spaeter = t.clone();
+        spaeter.tag = spaeter.tag.plus_tage(1).ok_or("Folgetag fehlt")?;
+        spaeter.forschung.nach_verkauf = Some(Cent(105_000));
+        let vorher = urteil(&m);
+        assert!(vorher.starts_with("Seit Start bei Modellverkauf"));
+        assert!(
+            vorher.contains("R1 EUNL-Regel offen · R2 KI -0,88 €"),
+            "{vorher}"
+        );
+        m.tage.push(spaeter);
+        assert_eq!(vorher, urteil(&m));
         Ok(())
     }
 

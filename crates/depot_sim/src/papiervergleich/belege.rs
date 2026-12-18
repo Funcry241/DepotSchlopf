@@ -15,7 +15,7 @@ use crate::schattenkandidaten::{Kandidat, Phase, beratungslaeufe, kandidaten, ph
 // Stückzahl im 10.000-Euro-Papierdepot ist nicht auf den Versuch übertragbar.
 const FRIST: u16 = 5;
 
-fn auswahl(reihe: &'static str, isin: Isin, limit: Cent) -> Kauf {
+pub(super) fn auswahl(reihe: &'static str, isin: Isin, limit: Cent) -> Kauf {
     Kauf {
         reihe,
         isin,
@@ -38,7 +38,7 @@ pub(super) struct Belege {
 }
 
 impl Belege {
-    pub fn neu(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Self {
+    pub(super) fn preisstand(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Self {
         let mut b = Self::default();
         for beleg in stand.kurse().iter().filter(|b| {
             b.kurs().handelstag() >= start
@@ -59,6 +59,11 @@ impl Belege {
                 b.sperren.insert((tag, isin));
             }
         }
+        b
+    }
+
+    pub fn neu(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Self {
+        let mut b = Self::preisstand(stand, start, jetzt);
         b.kosten_erfassen(stand, start);
         match beobachtungsliste() {
             Ok(werte) => b.vorschlaege(stand, start, jetzt, &als_universum(&werte)),
@@ -138,21 +143,8 @@ impl Belege {
         jetzt: Zeitpunkt,
         universum: &Universum,
     ) {
-        let laeufe: BTreeSet<_> = beratungslaeufe(stand)
-            .into_iter()
-            .filter(|l| l.tag >= start)
-            .map(|l| (l.tag, l.lauf))
-            .collect();
-        let gemeinsam: BTreeSet<_> = phasenbelege(stand)
-            .into_iter()
-            .filter(|p| p.phase == Phase::Gemeinsam && laeufe.contains(&(p.tag, p.lauf)))
-            .map(|p| (p.tag, p.lauf, p.topf))
-            .collect();
-        for k in kandidaten(stand).into_iter().filter(|k| {
-            k.phase == Phase::Gemeinsam
-                && k.lauf
-                    .is_some_and(|l| gemeinsam.contains(&(k.tag, l, k.topf)))
-        }) {
+        let (tage, ideen) = gemeinsame_ideen(stand, start);
+        for k in ideen {
             match forschung(&k, universum) {
                 Ok((bereit, kauf)) if bereit <= jetzt => self.einplanen(bereit, kauf),
                 Ok(_) => (),
@@ -164,7 +156,7 @@ impl Belege {
             }
         }
         // Ein mechanischer Durchgang pro Beratungstag, auch bei leerer KI-Auswahl.
-        for tag in gemeinsam.iter().map(|t| t.0).collect::<BTreeSet<_>>() {
+        for tag in tage {
             if let Err(grund) = self.rang(stand, universum, tag) {
                 self.ohne_rang.insert(tag);
                 self.gruende
@@ -181,39 +173,79 @@ impl Belege {
         universum: &Universum,
         tag: Datum,
     ) -> Result<(), &'static str> {
-        let zeit = stand.wissensstichtag(tag).ok_or("Wissensstichtag fehlt")?;
-        let belege = stand.kursgrundlage(tag).ok_or("Kursgrundlage fehlt")?;
-        let kurse = Kurse::mit_abrufen(
-            zeit,
-            belege
-                .iter()
-                .filter(|b| crate::handelsvergleich::ist_quellen_schlusskurs(b))
-                .map(|b| (b.isin().clone(), b.kurs().clone(), b.abruf()))
-                .collect(),
-        )
-        .map_err(|_| "Kursgrundlage ungültig")?;
-        let g = Grenzen::standard();
-        let rang = crate::relative_staerke::kurzrang(stand, &kurse, universum, tag);
-        let spitze: Vec<_> = rang
-            .into_iter()
-            .filter(|(i, _)| universum.handelbar(i, &g))
-            .take(3)
-            .collect();
-        if spitze.len() < 3 {
-            return Err("20-Tage-Rang unvollständig");
-        }
-        for (isin, _) in spitze {
-            let limit = kurse
-                .kurs(&isin)
-                .and_then(|p| p.mal_bp(BP_GANZ.checked_add(g.limit_abstand_bp())?, Rundung::Ab))
-                .ok_or(RECHNUNG)?;
+        let (zeit, kurse, spitze) = rangdaten(stand, universum, tag)?;
+        for isin in spitze.ok_or(RANG_FEHLT)? {
+            let limit = standardlimit(&kurse, &isin)?;
             self.einplanen(zeit, auswahl("R3", isin, limit));
         }
         Ok(())
     }
 }
 
-fn forschung(k: &Kandidat, universum: &Universum) -> Result<(Zeitpunkt, Kauf), &'static str> {
+pub(super) fn gemeinsame_ideen(stand: &Stand, start: Datum) -> (BTreeSet<Datum>, Vec<Kandidat>) {
+    let laeufe: BTreeSet<_> = beratungslaeufe(stand)
+        .into_iter()
+        .filter(|l| l.tag >= start)
+        .map(|l| (l.tag, l.lauf))
+        .collect();
+    let gemeinsam: BTreeSet<_> = phasenbelege(stand)
+        .into_iter()
+        .filter(|p| p.phase == Phase::Gemeinsam && laeufe.contains(&(p.tag, p.lauf)))
+        .map(|p| (p.tag, p.lauf, p.topf))
+        .collect();
+    let ideen = kandidaten(stand)
+        .into_iter()
+        .filter(|k| {
+            k.phase == Phase::Gemeinsam
+                && k.lauf
+                    .is_some_and(|l| gemeinsam.contains(&(k.tag, l, k.topf)))
+        })
+        .collect();
+
+    (gemeinsam.iter().map(|t| t.0).collect(), ideen)
+}
+
+pub(super) const RANG_FEHLT: &str = "20-Tage-Rang unvollständig";
+
+pub(super) fn rangdaten(
+    stand: &Stand,
+    universum: &Universum,
+    tag: Datum,
+) -> Result<(Zeitpunkt, Kurse, Option<Vec<Isin>>), &'static str> {
+    let zeit = stand.wissensstichtag(tag).ok_or("Wissensstichtag fehlt")?;
+    let belege = stand.kursgrundlage(tag).ok_or("Kursgrundlage fehlt")?;
+    let kurse = Kurse::mit_abrufen(
+        zeit,
+        belege
+            .iter()
+            .filter(|b| crate::handelsvergleich::ist_quellen_schlusskurs(b))
+            .map(|b| (b.isin().clone(), b.kurs().clone(), b.abruf()))
+            .collect(),
+    )
+    .map_err(|_| "Kursgrundlage ungültig")?;
+    let g = Grenzen::standard();
+    let rang = crate::relative_staerke::kurzrang(stand, &kurse, universum, tag);
+    let spitze: Vec<_> = rang
+        .into_iter()
+        .filter(|(i, _)| universum.handelbar(i, &g))
+        .map(|(isin, _)| isin)
+        .take(3)
+        .collect();
+    Ok((zeit, kurse, (spitze.len() == 3).then_some(spitze)))
+}
+
+pub(super) fn standardlimit(kurse: &Kurse, isin: &Isin) -> Result<Cent, &'static str> {
+    let g = Grenzen::standard();
+    kurse
+        .kurs(isin)
+        .and_then(|p| p.mal_bp(BP_GANZ.checked_add(g.limit_abstand_bp())?, Rundung::Ab))
+        .ok_or(RECHNUNG)
+}
+
+pub(super) fn forschung(
+    k: &Kandidat,
+    universum: &Universum,
+) -> Result<(Zeitpunkt, Kauf), &'static str> {
     let g = Grenzen::standard();
     if !universum.handelbar(&k.isin, &g) {
         return Err("außerhalb der Beobachtungsliste");
@@ -321,6 +353,22 @@ mod tests {
             assert!(b.ohne_rang.is_empty(), "{:?}", b.gruende);
             assert!(!b.kaeufe.contains_key(&tag));
             let kaeufe = b.kaeufe.get(&folge).ok_or("Keine Käufe")?;
+            let ideen = crate::papiervergleich::auswahl::vergleichen(j.stand(), tag, folge, bis)?;
+            assert_eq!(ideen.len(), 1);
+            let gruppe = ideen
+                .first()
+                .ok_or("Idee fehlt")?
+                .ergebnis
+                .as_ref()
+                .map_err(Clone::clone)?;
+            assert_eq!(gruppe.ki.isin.als_str(), "DE0005557508");
+            assert_eq!(gruppe.ki.einstieg, folge);
+            let rang = gruppe.alternativen.as_ref().ok_or("Rang fehlt")?;
+            assert_eq!(rang.len(), 3);
+            assert!(
+                rang.iter()
+                    .all(|(vorher, gleich)| vorher == gleich && gleich.einstieg == folge)
+            );
             let auswahl: Vec<_> = kaeufe.iter().map(|k| (k.reihe, k.isin.als_str())).collect();
             assert_eq!(
                 auswahl,
