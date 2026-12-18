@@ -2411,7 +2411,7 @@ pub(crate) fn live_mit_ki(
         s.push_str("<p class=\"leise\">Das Lagebild zeigt den Stand vor dem laufenden Auftrag und wird danach aktualisiert.</p>");
     }
     match &z.lage {
-        Some(l) => s.push_str(&depot_lage::html::inhalt_mit(
+        Some(l) => s.push_str(&depot_lage::html::inhalt_mit_zeit(
             &l.bild,
             &|a| {
                 if a == Abhilfe::Vorbereiten {
@@ -2420,6 +2420,7 @@ pub(crate) fn live_mit_ki(
                 None
             },
             false,
+            jetzt,
         )),
         None => s.push_str("<section><p class=\"leise\">Lagebild wird berechnet …</p></section>"),
     }
