@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Den relativen Mehrwert der KI einmalig nach 125 Handelstagen gegen EUNL und Kursstärke prüfen und den absoluten Gewinn getrennt zeigen
+pfade:
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_dienst/src/papiervergleich/urteil.rs

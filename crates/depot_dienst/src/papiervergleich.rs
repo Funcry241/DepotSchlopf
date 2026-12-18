@@ -11,6 +11,10 @@ use depot_journal::Stand;
 use depot_kern::{Boerse, Cent, Datum, Zeitpunkt};
 use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
 
+mod urteil;
+
+const PRUEFUNG: &str = "Nach 125 Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Frühabbruch bei e ≥ 20 für einen Nachteil je Vergleich. Keine Freigabe für Echtgeld.";
+
 const DATEI: &str = "papier/vergleich-v1.tsv";
 const KOPF: &str = "DepotSchlopf-Papiervergleich-v1";
 const FEHLER: &str = "Papiervergleich nicht lesbar";
@@ -191,25 +195,38 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
         depot_lage::datum_text(m.start)
     );
     if let Some(t) = m.tage.last() {
-        s.push_str("<table><thead><tr><th>Reihe</th><th>Netto</th><th>Seit Start</th><th>Bargeld</th></tr></thead><tbody>");
+        s.push_str(
+            r#"<table><thead><tr><th>Reihe</th><th class="z">Seit Start</th></tr></thead><tbody>"#,
+        );
         for (name, w) in reihen(t) {
             let _ = write!(
                 s,
-                "<tr><th>{name}</th><td>{}</td><td>{}</td><td>{}</td></tr>",
-                w.netto,
-                differenz(w.netto, START),
-                w.bar
+                r#"<tr><th scope="row">{name}</th><td class="z">{}</td></tr>"#,
+                differenz(w.netto, START)
             );
         }
         let _ = write!(
             s,
-            "</tbody></table><p>R2 gegenüber R0 {} · gegenüber R3 {} · KI-Kosten {}</p>",
+            "</tbody></table><p>R2 gegenüber R0 {}<br>R2 gegenüber R3 {}<br>KI-Kosten {}</p>",
             differenz(t.forschung.netto, t.halten.netto),
             differenz(t.forschung.netto, t.mechanisch.netto),
             t.ki
         );
+        s.push_str("<details><summary>Netto, Bargeld und Gebühren</summary>");
+        for (name, w) in reihen(t) {
+            let _ = write!(
+                s,
+                "<p><strong>{name}</strong><br>Netto {}<br>Bargeld {}<br>Gebühren {}</p>",
+                w.netto, w.bar, w.gebuehren
+            );
+        }
+        s.push_str("</details>");
     }
-    let _ = write!(s, "<p>{MODELL}</p>");
+    let _ = write!(
+        s,
+        "<h4>KI-Mehrwert</h4><p>{}</p><details><summary>Berechnung und Prüfverfahren</summary><p>{PRUEFUNG}</p><p>{MODELL}</p></details>",
+        depot_lage::html::maskiere(&urteil::urteil(&m))
+    );
     s
 }
 
@@ -226,6 +243,7 @@ pub(super) fn bericht(
         Err(e) => return format!("{s}OFFEN · {e}\n"),
     };
     let _ = writeln!(s, "Start {} · {}\n\n{MODELL}\n", m.start, standtext(&m));
+    let _ = writeln!(s, "{}\n\n{PRUEFUNG}\n", urteil::urteil(&m));
     s.push_str("| Tag | Reihe | Netto | Seit Start | Bargeld | Gebühren |\n|---|---|---:|---:|---:|---:|\n");
     for t in m.tage.iter().filter(|t| (von..=bis).contains(&t.tag)) {
         for (name, w) in reihen(t) {
@@ -320,7 +338,17 @@ mod tests {
             assert_eq!(folge.lines().count(), 4);
             let anzeige = html(&ort, j.stand(), jetzt);
             let export = bericht(&ort, j.stand(), jetzt, tag(18)?, tag(21)?);
-            for text in ["R0", "R1", "R2", "R3", "1.006,02 €", "Tiered"] {
+            for text in [
+                "R0",
+                "R1",
+                "R2",
+                "R3",
+                "1.006,02 €",
+                "Tiered",
+                "Hauptprüfung offen",
+                "2/125 Handelstage",
+                "Newey-West",
+            ] {
                 assert!(anzeige.contains(text) && export.contains(text), "{text}");
             }
             assert_eq!(vorher, fs::read(&pfad).map_err(|e| e.to_string())?);
