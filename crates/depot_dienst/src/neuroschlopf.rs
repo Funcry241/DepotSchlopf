@@ -1519,6 +1519,13 @@ mod tests {
         }
     }
 
+    // Vor und nach dem Journalabschluss am 24.11.2026 gilt dieselbe Testuhr (20 Uhr Frankfurt).
+    fn papierlernen_html(html: &mut String, daten: &Path) {
+        let jetzt = Zeitpunkt::lies("2026-11-24T19:00:00Z")
+            .unwrap_or_else(|| unreachable!("Ungültige Testzeit"));
+        super::papierlernen_html(html, daten, jetzt);
+    }
+
     #[test]
     fn papierlernen_zeigt_nur_abgeschlossene_tage_und_maskiert_text() -> Result<(), String> {
         let daten = Testdaten::neu()?;
@@ -1529,11 +1536,8 @@ mod tests {
             .map_err(|e| format!("{e:?}"))?;
         drop(j);
         let mut html = String::new();
-        papierlernen_html(
-            &mut html,
-            &daten.0,
-            Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or("Zeit")?,
-        );
+        papierlernen_html(&mut html, &daten.0);
+        assert_eq!(html.matches("Handelsvolumen").count(), 1);
         assert!(html.contains("Noch kein abgeschlossener Papiertag"));
         assert!(!html.contains("Schattenvergleich"));
         let mut j = daten.journal()?;
@@ -1541,11 +1545,8 @@ mod tests {
             .map_err(|e| format!("{e:?}"))?;
         drop(j);
         html.clear();
-        papierlernen_html(
-            &mut html,
-            &daten.0,
-            Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or("Zeit")?,
-        );
+        papierlernen_html(&mut html, &daten.0);
+        assert_eq!(html.matches("Handelsvolumen").count(), 1);
         assert!(html.contains("nicht eindeutig berechenbar"));
         assert!(html.contains("&lt;Quelle&gt; · Schattenvergleich"));
         assert!(!html.contains("<Quelle>"));
