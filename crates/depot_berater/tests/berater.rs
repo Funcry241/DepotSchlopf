@@ -650,11 +650,17 @@ fn quellengewinn_zusatz_nur_einmal_ohne_zweiten_aufruf_oder_geaendertes_ziel() -
         Some(&Wahl::Bar)
     );
     assert!(dachs.quellenvoten().is_empty());
-    let e = ort.erlaubnis(BeraterId::Dachs, 2)?;
+    // Zweiter regulärer Papiertag mit demselben Berater, ohne Vormerkung.
+    let folgetag = tag()?.plus_tage(3).ok_or("Folgetag")?;
+    let e = vorbedingung(
+        ort.journal.reserviere(BeraterId::Dachs, folgetag, 2),
+        "Folgetag",
+    )?;
     let b = mit_lage(|l| {
         dachs.vorschlagen(
             e,
             &Lage {
+                datum: folgetag,
                 ereignisse: &ereignisse,
                 ..*l
             },

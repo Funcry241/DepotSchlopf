@@ -458,6 +458,7 @@ fn berechne(stand: &Stand, tag: Datum) -> Option<(Bericht, Option<Gegenprobe>)> 
         grenzen: Grenzen::standard(),
     };
     let (kurz, lang) = (beginn(tag, 20)?, beginn(tag, 120)?);
+    let mut antworten = votum::lesen(stand.begruendungen_bis_stichtag(tag).unwrap_or_default());
     let mut probe = Some(Gegenprobe::default());
     for (isin, p) in positionen(stand, bis)? {
         let zugeordnet = belege
@@ -472,7 +473,7 @@ fn berechne(stand: &Stand, tag: Datum) -> Option<(Bericht, Option<Gegenprobe>)> 
             .and_then(|k| Some((k, kaufquellen(stand, k, &werte)?)));
         if let Some((k, q)) = zugeordnet {
             if let Buchung::Geschlossen(fall) = markt.zuweisen(&mut reihen, &isin, &p, &q)? {
-                let voten = votum::lesen(stand, k.datum, k.auftrag).unwrap_or_default();
+                let voten = antworten.remove(&(k.datum, k.auftrag)).unwrap_or_default();
                 if let Some(v) = &mut probe
                     && v.buche(fall, &q, &voten, kurz, lang).is_none()
                 {
