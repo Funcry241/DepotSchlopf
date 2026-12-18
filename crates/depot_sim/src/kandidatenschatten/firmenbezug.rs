@@ -1,4 +1,4 @@
-//! Ausschließlich die Gegenprobe im Analyseexport. Der Papierlauf liest diese Zuordnung nie.
+//! Prüft den Firmenbezug für die Gewinnzuordnung und den Vergleich im Analyseexport.
 //! Die Auswertung nutzt ausschließlich den Originalbeleg, keine späteren Kursreaktionen.
 use depot_kern::{Isin, liste::Wert};
 use std::collections::{BTreeMap, BTreeSet};
@@ -193,7 +193,7 @@ fn satz(aus: &mut Zuordnung, quelle: &str, text: &str, werte: &[Wert]) {
 }
 
 /// Eine Meldung kann mehrere Firmen betreffen. Ein Namensrest darf keinen zweiten Treffer erzeugen.
-pub(super) fn zuordnung(quelle: &str, text: &str, werte: &[Wert]) -> Zuordnung {
+pub fn zuordnung(quelle: &str, text: &str, werte: &[Wert]) -> Zuordnung {
     // Hinter dem Trenner stehen Metadaten. Nur ein geprüfter Instrumentenpfad
     // darf dort einen Bezug begründen. Eigene Anzeigemarken sind keine Belege.
     let text = text.split(" [betrifft: ").next().unwrap_or(text);

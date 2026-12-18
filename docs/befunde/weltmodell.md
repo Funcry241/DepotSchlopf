@@ -23,4 +23,28 @@ Ein synthetischer Fall zeigt den Unterschied. Bei B = 100 €, O = 125 € und Z
 
 Die Ansicht zeigt die zwölf jüngsten Fälle des geprüften Stands. Der Analyse-Export wählt nach Prognosetag und bewertet mit den bis zum Exportzeitpunkt verfügbaren Belegen. Für den Export bleiben Freitexte der Berater aus der neuen Tabelle heraus. Die Auswertung nutzt ausschließlich vorhandene Daten und verändert weder die Belegauswahl noch die Beratung, das Journal oder den Handel.
 
-Die Beobachtung entspricht keiner tatsächlichen Ausführung. Gebühren, Spanne, Liquidität, mögliche Limitverletzungen und KI-Kosten gehören in den gesonderten Papiervergleich. Die Szenarien über drei bis sechs Monate und die Entscheidung zwischen neutralem Auftrag und zusätzlicher Szenarienprüfung bleiben ein eigener Versuch nach der vereinbarten Grundlinie. Dieser Bericht erfindet keine solchen Langfristprognosen aus den bisherigen 1–20 Handelstagen.
+Die Beobachtung entspricht keiner tatsächlichen Ausführung. Gebühren, Spanne, Liquidität, mögliche Limitverletzungen und KI-Kosten gehören in den gesonderten Papiervergleich. Die 1–20 Handelstage bleiben eine eigene Reihe.
+
+## Drei und sechs Monate in der KI-Simulation
+
+Wer die KI-Simulation bestätigt, bezahlt wie bisher deren KI-Aufrufe. Bei einer Erstfrage mit sichtbaren Ereignissen bittet der Dienst Maus und Dachs unabhängig um bis zu drei Szenarien. Der Zusatz entfällt, wenn der Eingabedeckel nicht reicht. Er kann den Tokenverbrauch erhöhen. Gibt es keinen tragfähigen Fall, darf die Liste leer bleiben. Es gibt keinen neuen Aufrufschritt. Die bestehende Behandlung einer abgebrochenen Antwort bleibt erhalten.
+
+Für jede Aktie nennen die Berater einen nummerierten Beleg, die vermutete Markterwartung und zwei mögliche Entwicklungen der Gewinne. Sie legen fest, welches beobachtbare Signal die Fälle trennt, was die These widerlegt und wie sich ihr hypothetischer Plan dann ändert. Eine Zinssenkung kann zum Beispiel bei stabilen Aufträgen die Finanzierung verbilligen. Brechen die Aufträge ein, könnte die geringere Nachfrage diesen Vorteil aufzehren. Der nächste Auftragseingang könnte die beiden Fälle unterscheiden.
+
+Unter NeuroSchlopf erscheinen die zwölf jüngsten Läufe mit Szenarien. Je Lauf und Risikogruppe zählt eine Aktie einmal, auch wenn beide Berater sie nennen. Die Gruppe „Sonstiges“ fasst unklassifizierte Risiken zusammen. Die Zahl der Nennungen misst weder deren Korrelation noch den Depotanteil. Eine fehlende Zweitstimme lässt keinen Schluss auf Zustimmung zu.
+
+### Welche Antworten zählen
+
+Maßgeblich sind abgerechnete Simulationsbuchungen im Papierprofil. Die vorhandenen Aufrufbelege binden Systemvorlage, gesendete Frage und Antwort über ihre SHA-256-Abdrücke. Nur die Systemvorlage der ersten Frage trägt die Versionskennung und den Abdruck der Laufkennung. Entscheidungsrunden, alte Simulationen und normale Papierprognosen liefern keine Ersatzdaten. Fehlen Rohbelege, bleibt die Lücke sichtbar. Der neue Abschnitt im Analyse-Export wählt nach Simulationstag und übernimmt keine Freitexte.
+
+Pro Lauf und Berater zählt die erste abgeschlossene, belegte Erstmeinung. Die Liste muss eindeutig sein. Doppelte Aktien, fehlende Felder, ein unsichtbares Ereignis, ein fehlender Aktienkurs in der Frage oder ungültige Wahrscheinlichkeiten verwerfen die Liste. Die maschinelle Prüfung beurteilt weder den wirtschaftlichen Zusammenhang noch die Qualität der Begründung.
+
+### Vorab festgelegter Vergleich
+
+- Start ist der erste gemeinsame Handelstag von Aktie und EUNL nach dem Frankfurter Buchungstag. Der Aufrufbeleg muss im Journal vor dem Wissensstichtag dieses Starttags stehen. Der Stichtag muss vor der ersten regulären Eröffnung liegen. Gemessen wird ab den jeweiligen belegten Eröffnungskursen in Euro.
+- Beide Ziele werden direkt vom Start aus berechnet. Fehlt der Kalendertag nach drei oder sechs Monaten, gilt der letzte Tag des Zielmonats. Fällt der Termin auf einen Schließtag, gilt der erste gemeinsame Handelstag danach. Die Kurse beider Börsen können zu unterschiedlichen Uhrzeiten festgestellt werden.
+- Es gelten die ersten belegten Quellenschlüsse am jeweiligen Zieltag, soweit sie zum Auswertungszeitpunkt vorliegen. Bei fehlendem Zeitbeleg, fehlender Eröffnung, fehlendem Zielkurs, Kapitalmaßnahme oder Splitverdacht bleibt der betroffene Vergleich offen. Ein besser dokumentierter Nachbartag ersetzt kein fehlendes Datum.
+- Die Chance von 0 bis 100 Prozent gilt für eine strikt höhere Kursrendite als EUNL. Der Vergleich benutzt die ungerundeten Preise. Nur der angezeigte Abstand wird zur Null auf ganze Basispunkte gerundet. Bei einem Vorsprung ist das Ergebnis 100, sonst 0. Der ausgewiesene Brier-Fehler ist das Quadrat der Differenz zwischen Prozentprognose und Ergebnis. Eine Prognose von 80 Prozent ergibt bei einem Vorsprung 400, sonst 6 400. Eine konstante Prognose von 50 Prozent ergibt immer 2 500.
+- Das Mittel wird je Berater und Horizont über die messbaren Prognosen in ganzen Fehlerpunkten angegeben. Kleine, unterschiedlich ausgewählte oder überlappende Stichproben erlauben keine Rangliste. Die Auswertung weist weder Kausalität noch einen Gewinn nach Kosten nach.
+
+Die Simulation erzeugt keine Handelsaufträge und ändert weder Quellengewichte noch die reguläre Papierberatung. Der geplante Vergleich des bisherigen Auftrags mit einem neutralen Auftrag und einem neutralen Auftrag mit Szenarien bleibt bis nach der vierwöchigen Grundmessung getrennt. Nur der Vergleich der letzten beiden Varianten kann dort den zusätzlichen Nutzen der Szenarien untersuchen.

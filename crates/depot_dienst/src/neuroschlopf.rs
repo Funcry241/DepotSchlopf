@@ -1,4 +1,5 @@
 //! Lokaler Belegvergleich für das gemeinsame SchlopfModell.
+pub(crate) mod langfrist;
 mod modellansicht;
 mod weltmodell;
 
@@ -247,6 +248,7 @@ struct Fertig {
     bereit: VecDeque<Eingabe>,
     offene_thesen: Vec<OffeneThese>,
     weltmodell: depot_lage::ereignisfolge::weltmodell::Bilanz,
+    langfrist: depot_lage::ereignisfolge::langfrist::Bilanz,
     pruefungen: Vec<Thesenpruefung>,
     marktreaktionen: Marktreaktionen,
 }
@@ -420,7 +422,7 @@ pub(crate) fn aktivitaetsfragment(d: &Dienst) -> String {
     aktivitaet_html(d, &anzeige, &ein)
 }
 
-fn papierlernen_html(html: &mut String, daten: &Path) {
+fn papierlernen_html(html: &mut String, daten: &Path, jetzt: Zeitpunkt) {
     html.push_str(
         "<section><h3>Selbstlernen im Papierdepot</h3>\
         <p>Je Quelle oder Kaufanlass lernt DepotSchlopf aus acht abgeschlossenen Käufen. \
@@ -443,20 +445,30 @@ fn papierlernen_html(html: &mut String, daten: &Path) {
                 .take(6)
                 .collect::<Vec<_>>();
             let tage = stand.tagesschluesse();
+            let tabelle = tage
+                .last()
+                .and_then(|(bis, _)| depot_lage::lernbilanz::quellentabelle(stand, *bis));
+            quellengewinn_html(html, tabelle.as_ref());
             let bilanz = tage
                 .first()
                 .zip(tage.last())
                 .map_or_else(Vec::new, |((von, _), (bis, _))| {
                     depot_lage::lernbilanz::zeilen(stand, *von, *bis)
                 });
-            (zeilen, bilanz)
+            (
+                zeilen,
+                bilanz,
+                crate::analyse::handelsvolumen::html(daten, stand, jetzt),
+            )
         });
     match belege {
         Err(_) => html.push_str("<p>Das Papierjournal ist gerade nicht lesbar.</p>"),
-        Ok((zeilen, bilanz)) if zeilen.is_empty() && bilanz.is_empty() => html.push_str(
-            "<p>Bisherige Strategie. Noch kein abgeschlossener Papiertag mit Kaufvergleich.</p>",
-        ),
-        Ok((zeilen, bilanz)) => {
+        Ok((zeilen, bilanz, volumen)) => {
+            html.push_str(&volumen);
+            if zeilen.is_empty() && bilanz.is_empty() {
+                html.push_str("<p>Bisherige Strategie. Noch kein abgeschlossener Papiertag mit Kaufvergleich.</p></section>");
+                return;
+            }
             html.push_str("<h4>Was hat das Auslassen seit Beginn gebracht?</h4>");
             for zeile in bilanz {
                 let _ = write!(html, "<p>{}</p>", maskiere(&zeile));
@@ -476,6 +488,61 @@ fn papierlernen_html(html: &mut String, daten: &Path) {
     html.push_str("</section>");
 }
 
+fn tabellenzeilen<const N: usize>(html: &mut String, titel: [&str; N], zeilen: &[[String; N]]) {
+    html.push_str("<div class=\"breit\"><table><thead><tr>");
+    for t in titel {
+        let _ = write!(html, "<th scope=\"col\">{}</th>", maskiere(t));
+    }
+    html.push_str("</tr></thead><tbody>");
+    for zeile in zeilen {
+        html.push_str("<tr>");
+        for (i, feld) in zeile.iter().enumerate() {
+            if i == 0 {
+                let _ = write!(html, "<th scope=\"row\">{}</th>", maskiere(feld));
+            } else {
+                let _ = write!(html, "<td>{}</td>", maskiere(feld));
+            }
+        }
+        html.push_str("</tr>");
+    }
+    html.push_str("</tbody></table></div>");
+}
+
+fn ohne_quelle_html(html: &mut String, t: &depot_lage::lernbilanz::Quellentabelle) {
+    use depot_lage::lernbilanz::{BEITRAG, OHNE, REGELTEXT, TITEL, VOTEN, VOTENTEXT, VOTENTITEL};
+    let _ = write!(html, "<h4>{TITEL}</h4>");
+    if t.ohne.is_empty() {
+        html.push_str("<p>Noch kein auswertbarer Vergleich mit abgeschlossenen Käufen.</p>");
+        return;
+    }
+    let _ = write!(html, "<p>{REGELTEXT}</p><p>{BEITRAG}</p>");
+    tabellenzeilen(html, OHNE, &t.ohne);
+    let _ = write!(html, "<h4>{VOTENTITEL}</h4><p>{VOTENTEXT}</p>");
+    if t.voten.is_empty() {
+        html.push_str("<p>Noch keine auswertbare Vorabantwort.</p>");
+    } else {
+        tabellenzeilen(html, VOTEN, &t.voten);
+    }
+}
+
+fn quellengewinn_html(html: &mut String, tabelle: Option<&depot_lage::lernbilanz::Quellentabelle>) {
+    use depot_lage::lernbilanz::{ERKLAERUNG, KOPF, MODELL, MODELLTEXT, RANG};
+    html.push_str("<h4>Nettogewinn nach Nachrichtenquelle</h4>");
+    let Some(t) = tabelle else {
+        html.push_str("<p>Noch keine auswertbare Quellenbilanz vor einer Papierberatung. Die Reihenfolge bleibt neutral.</p>");
+        return;
+    };
+    let _ = write!(html, "<p>{}</p><p>{ERKLAERUNG}</p>", maskiere(&t.stand));
+    tabellenzeilen(html, KOPF, &t.zeilen);
+    ohne_quelle_html(html, t);
+    let _ = write!(
+        html,
+        "<p>{RANG}</p><details><summary>Modellvergleich nach 1, 5 und 20 Handelstagen</summary><p>{MODELLTEXT}</p>"
+    );
+    tabellenzeilen(html, MODELL, &t.modelle);
+    html.push_str("</details>");
+}
+
 /// Lesende Detailseite. Sie löst keinen Vergleich aus und schreibt nichts.
 pub(crate) fn seite(
     d: &Dienst,
@@ -489,7 +556,7 @@ pub(crate) fn seite(
         "<section id=\"neuroschlopf-vergleich\"><h2>NeuroSchlopf · Belegvergleich</h2>\
         <p>Datenbasis: Papiergeld</p>",
     );
-    papierlernen_html(&mut html, &daten);
+    papierlernen_html(&mut html, &daten, jetzt);
     html.push_str(&crate::lokale_ki::abschnitt(d, jetzt));
     modellansicht::html(&mut html, &daten, tag);
     let _ = write!(
@@ -705,6 +772,7 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
 
 fn thesenstand_html(html: &mut String, fertig: Option<&Fertig>, heute: Option<Datum>) {
     weltmodell::html(html, fertig.map(|f| (&f.weltmodell, f.geprueft)));
+    langfrist::html(html, fertig.map(|f| &f.langfrist));
     offene_thesen_html(html, fertig, heute);
 }
 
@@ -1109,7 +1177,9 @@ struct Vergleichsergebnis {
 impl Vergleichsergebnis {
     fn fertig(
         mut self,
+        daten: &Path,
         stand: &Stand,
+        eintraege: &[(Art, String)],
         jetzt: Zeitpunkt,
         schritt: &mut dyn FnMut() -> Result<(), String>,
     ) -> Result<Fertig, String> {
@@ -1133,6 +1203,7 @@ impl Vergleichsergebnis {
             weltmodell: depot_lage::ereignisfolge::weltmodell::auswerten(
                 stand, jetzt, None, schritt,
             )?,
+            langfrist: langfrist::auswerten(daten, stand, eintraege, jetzt, None, schritt)?,
             pruefungen: depot_lage::schlopfmodell_thesenpruefungen(stand),
             marktreaktionen: Marktreaktionen {
                 ohne_wert: bericht.ohne_wert,
@@ -1389,7 +1460,7 @@ pub(crate) fn arbeite(d: &Arc<Dienst>) {
             |s, e, bytes, m, schritt| {
                 let vergleich =
                     verglichen(s, e, bytes, m.into(), jetzt, gespeichert.as_ref(), schritt)?
-                        .fertig(s, jetzt, schritt)?;
+                        .fertig(&daten, s, e, jetzt, schritt)?;
                 let faelle = if einstellungen.is_some() {
                     neue_fragefaelle(s, e, &vergleich, schritt)?
                 } else {
@@ -1457,14 +1528,93 @@ mod tests {
 
     struct Testdaten(PathBuf);
 
+    #[test]
+    fn langfrist_maskiert_freitext_und_verwirft_geaenderte_rohdaten() -> Result<(), String> {
+        use depot_journal::{KiAufruf, KiAufrufErgebnis, KiZweck};
+        use depot_kern::abdruck::sha256_hex;
+
+        let daten = Testdaten::neu()?;
+        let ordner = daten.0.join("roh/ki");
+        fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+        let mut j = Journal::oeffnen(&daten.0.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
+        let tag = Datum::lies("2026-11-06").ok_or("Tag")?;
+        let jetzt = Zeitpunkt::lies("2026-11-07T12:00:00Z").ok_or("Zeit")?;
+        let e = j
+            .reserviere_fuer(BeraterId::Maus, tag, 1, KiZweck::Simulation)
+            .map_err(|e| format!("{e:?}"))?;
+        let system = format!("DepotSchlopf Langfrist v1 {}", sha256_hex(b"42"));
+        let text = "- SAP (DE0007164600, Aktie): 100,00 EUR\nBelegte Termine und Nachrichten:\n- Ereignis 1: <Testmeldung>\n\nTopflage:\nPlan";
+        let frage = format!(
+            r#"{{"instructions":{},"input":{}}}"#,
+            zitiere(&system),
+            zitiere(text)
+        );
+        let ausgabe = r#"{"langfrist":[{"isin":"DE0007164600","ereignis_nr":1,"risiko":"Zins","eingepreist":"stabil","basis":"<Testthese>","gegenfall":"Kosten steigen","signal":"Zinsaufwand","widerlegung":"steigende Zinsquote","plan":"prüfen","dann":"meiden","chance3":60,"chance6":40}]}"#;
+        let antwort = format!(
+            r#"{{"status":"completed","output":[{{"type":"message","content":[{{"type":"output_text","text":{}}}]}}]}}"#,
+            zitiere(ausgabe)
+        );
+        let ablegen = |roh: &str| -> Result<String, String> {
+            let hash = sha256_hex(roh.as_bytes());
+            fs::write(ordner.join(format!("{hash}.txt")), roh).map_err(|e| e.to_string())?;
+            Ok(hash)
+        };
+        let hash = ablegen(&antwort)?;
+        j.belege_ki_aufruf(&KiAufruf {
+            nr: e.buchungsnummer(),
+            anbieter: "openai".into(),
+            modell: "Test".into(),
+            vorlage: sha256_hex(system.as_bytes()),
+            frage: Some(ablegen(&frage)?),
+            antwort: Some(hash.clone()),
+            token_ein: Some(100),
+            token_aus: Some(100),
+            ergebnis: KiAufrufErgebnis::Beantwortet,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+        j.rechne_ki_ab(&e.abrechnung(100, 100).ok_or("Abrechnung")?)
+            .map_err(|e| format!("{e:?}"))?;
+        let lesen = || {
+            langfrist::auswerten(&daten.0, j.stand(), j.eintraege(), jetzt, None, &mut || {
+                Ok::<_, String>(())
+            })
+        };
+        let mut html = String::new();
+        langfrist::html(&mut html, Some(&lesen()?));
+        assert!(html.contains("&lt;Testmeldung&gt;") && html.contains("&lt;Testthese&gt;"));
+        assert!(html.contains("60 % / 40 %") && html.contains("kein Votum"));
+        assert!(!html.contains("<Testthese>"));
+        let bericht = langfrist::bericht(&daten.0, j.stand(), j.eintraege(), tag..=tag, jetzt);
+        assert!(bericht.contains("DE0007164600") && bericht.contains("60 %"));
+        assert!(!bericht.contains("Testthese") && !bericht.contains("Testmeldung"));
+        fs::write(
+            ordner.join(format!("{hash}.txt")),
+            antwort.replace("60", "90"),
+        )
+        .map_err(|e| e.to_string())?;
+        let ohne = lesen()?;
+        assert!(ohne.laeufe.is_empty());
+        assert_eq!(ohne.ohne_rohbeleg, 1);
+        Ok(())
+    }
+
     impl Testdaten {
-        fn neu() -> Result<Self, String> {
+        fn ordner() -> Result<Self, String> {
             static NR: AtomicUsize = AtomicUsize::new(0);
             let n = NR.fetch_add(1, Ordering::Relaxed);
             let p = std::env::temp_dir().join(format!("schlopfmodell-{}-{n}", std::process::id()));
             fs::create_dir(&p).map_err(|e| e.to_string())?;
-            Journal::einrichten(&p.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
             Ok(Self(p))
+        }
+
+        fn neu() -> Result<Self, String> {
+            let daten = Self::ordner()?;
+            daten.einrichten()?;
+            Ok(daten)
+        }
+
+        fn einrichten(&self) -> Result<(), String> {
+            Journal::einrichten(&self.0.join("journal.txt")).map_err(|e| format!("{e:?}"))
         }
 
         fn belege(&self, zeit: &str, text: &str, url: &str) -> Result<(), String> {
@@ -1523,6 +1673,13 @@ mod tests {
         }
     }
 
+    // Vor und nach dem Journalabschluss am 24.11.2026 gilt dieselbe Testuhr (20 Uhr Frankfurt).
+    fn papierlernen_html(html: &mut String, daten: &Path) {
+        let jetzt = Zeitpunkt::lies("2026-11-24T19:00:00Z")
+            .unwrap_or_else(|| unreachable!("Ungültige Testzeit"));
+        super::papierlernen_html(html, daten, jetzt);
+    }
+
     #[test]
     fn papierlernen_zeigt_nur_abgeschlossene_tage_und_maskiert_text() -> Result<(), String> {
         let daten = Testdaten::neu()?;
@@ -1534,6 +1691,7 @@ mod tests {
         drop(j);
         let mut html = String::new();
         papierlernen_html(&mut html, &daten.0);
+        assert_eq!(html.matches("Handelsvolumen").count(), 1);
         assert!(html.contains("Noch kein abgeschlossener Papiertag"));
         assert!(!html.contains("Schattenvergleich"));
         let mut j = daten.journal()?;
@@ -1542,9 +1700,84 @@ mod tests {
         drop(j);
         html.clear();
         papierlernen_html(&mut html, &daten.0);
+        assert_eq!(html.matches("Handelsvolumen").count(), 1);
         assert!(html.contains("nicht eindeutig berechenbar"));
         assert!(html.contains("&lt;Quelle&gt; · Schattenvergleich"));
         assert!(!html.contains("<Quelle>"));
+        Ok(())
+    }
+
+    #[test]
+    fn quellengewinn_in_ansicht_und_export_erst_nach_abschluss() -> Result<(), String> {
+        let root = Testdaten::ordner()?;
+        let daten = Testdaten(root.0.join("daten"));
+        fs::create_dir(&daten.0).map_err(|e| e.to_string())?;
+        daten.einrichten()?;
+        let tag = Datum::neu(2026, 11, 24).ok_or("Tag")?;
+        let jetzt = Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or("Zeit")?;
+        let dienst = Dienst::neu(
+            root.0.clone(),
+            "testtoken".into(),
+            crate::werkbank::cargo_starter(),
+            crate::lagerechner(Arc::new(crate::System)),
+        );
+        // Beide Zustände über dieselbe lesende Seite wie im Dienst prüfen.
+        let ansicht = || -> Result<String, String> {
+            let dateien = || {
+                let lies = |name: &str| fs::read(daten.0.join(name)).map_err(|e| e.to_string());
+                Ok::<_, String>((lies("journal.txt")?, lies("journal.vermerk")?))
+            };
+            let vorher = dateien()?;
+            let html = String::from_utf8(seite(
+                &dienst,
+                &crate::zeitstrahl_ki::Aufrufe::default(),
+                jetzt,
+            ))
+            .map_err(|e| e.to_string())?;
+            assert!(html.starts_with("HTTP/1.1 200 "));
+            assert_eq!(
+                html.matches("Nettogewinn nach Nachrichtenquelle").count(),
+                1
+            );
+            assert_eq!(dateien()?, vorher);
+            Ok(html)
+        };
+        let mut j = daten.journal()?;
+        let beleg = "v1 1 | test-a 0 1 0 0 1 7 1 10000 -123 1 10000 -123 1 10000 -123 1 10000 321 0 0 0 0 0 0";
+        j.begruende(tag, "Quellenbilanz", beleg)
+            .map_err(|e| format!("{e:?}"))?;
+        let basis = " 1 0 -123 -123".repeat(3);
+        let paare = " 1 1 -123 -7 1 0 -123 -123".repeat(3);
+        j.begruende(
+            tag,
+            "Quellenvergleich",
+            &format!("v1{basis} | test-a{paare}"),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        assert!(!depot_lage::lernbilanz::bericht(j.stand(), tag, tag).contains("test-a"));
+        drop(j);
+        assert!(!ansicht()?.contains("test-a"));
+        let mut j = daten.journal()?;
+        j.schliesse_ab(tag, depot_kern::Cent(100_000), &"a".repeat(64))
+            .map_err(|e| format!("{e:?}"))?;
+        let export = depot_lage::lernbilanz::bericht(j.stand(), tag, tag);
+        drop(j);
+        for ausgabe in [ansicht()?, export] {
+            assert!(ausgabe.contains("test-a"));
+            assert!(ausgabe.contains("-1,23 € · −1,23 % · n = 1"));
+            assert!(ausgabe.contains("0,07 €"));
+            assert!(ausgabe.contains("neutral · 1/8"));
+            assert!(ausgabe.contains("Ohne diese Quelle"));
+            assert!(ausgabe.contains("-1,16 €"));
+            assert!(ausgabe.contains("-0,07 €"));
+            assert!(ausgabe.contains("0 / 1 / 1"));
+            assert!(ausgabe.contains("Ohne laut KI"));
+            let (bilanz, modell) = ausgabe
+                .split_once("Modellvergleich")
+                .ok_or("Modell fehlt")?;
+            assert!(!bilanz.contains("3,21 €"));
+            assert!(modell.contains("3,21 €"));
+        }
         Ok(())
     }
 
@@ -1744,6 +1977,7 @@ mod tests {
             }],
             pruefungen: Vec::new(),
             weltmodell: depot_lage::ereignisfolge::weltmodell::Bilanz::default(),
+            langfrist: depot_lage::ereignisfolge::langfrist::Bilanz::default(),
             marktreaktionen: Marktreaktionen::default(),
         };
         let mut html = String::new();

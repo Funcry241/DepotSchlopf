@@ -62,11 +62,19 @@ fn belegte_nachrichten(stand: &Stand, jetzt: Zeitpunkt) -> Vec<Beleg> {
         if titel.trim().is_empty() {
             continue;
         }
-        let stand = kennung.map_or("offen", |link| match zuvor.insert(link, titel.clone()) {
-            Some(alt) if alt == titel => "wiederholt",
-            Some(_) => "Wortlaut geändert",
-            None => "erste belegte Fassung",
-        });
+        // Ein neuer Zeitstempel allein liefert dem Modell keinen neuen Text.
+        // Nur direkt aufeinanderfolgende Fassungen derselben Quelle und URL
+        // zusammenfassen. A → B → A bleibt eine erneute Änderung.
+        let stand = if let Some(link) = kennung {
+            match zuvor.insert((n.quelle(), link), (tag, titel.clone())) {
+                Some((alt_tag, alt)) if alt == titel && alt_tag == tag => continue,
+                Some((_, alt)) if alt == titel => "wiederholt",
+                Some(_) => "Wortlaut geändert",
+                None => "erste belegte Fassung",
+            }
+        } else {
+            "offen"
+        };
         aus.push(beleg(
             tag,
             format!("{} · {} · {titel}", n.quelle(), n.zeit()),
@@ -146,7 +154,8 @@ pub(super) fn offen(stand: &Stand, jetzt: Zeitpunkt, erledigt: &BTreeSet<String>
     }
     let mut gesehen = BTreeSet::new();
     aus.retain(|b| !erledigt.contains(&b.id) && gesehen.insert(b.id.clone()));
-    aus.sort_by_key(|b| b.tag);
+    // Aktuelle Belege stehen vor dem historischen Rückstand.
+    aus.sort_by_key(|b| std::cmp::Reverse(b.tag));
     aus
 }
 

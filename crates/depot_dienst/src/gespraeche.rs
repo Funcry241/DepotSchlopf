@@ -109,8 +109,6 @@ fn rohdatei_vorhanden(pfad: &Path) -> bool {
 }
 
 pub(crate) fn rohtext(daten: &Path, nr: usize, art: &str) -> Option<Vec<u8>> {
-    // Anbieterantworten sind auf 4 MiB begrenzt. Auch lokale Dateien begrenzt lesen.
-    const MAX_BYTES: u64 = 4 * 1024 * 1024;
     let sha = Journal::pruefe_lesend(&daten.join("journal.txt"), |stand| {
         let beleg = stand.ki().aufruf(nr)?;
         match art {
@@ -120,7 +118,16 @@ pub(crate) fn rohtext(daten: &Path, nr: usize, art: &str) -> Option<Vec<u8>> {
         }
     })
     .ok()??;
-    let pfad = rohdatei(daten, &sha);
+    rohtext_zum_abdruck(daten, &sha)
+}
+
+pub(crate) fn rohtext_zum_abdruck(daten: &Path, sha: &str) -> Option<Vec<u8>> {
+    // Anbieterantworten sind auf 4 MiB begrenzt. Auch lokale Dateien begrenzt lesen.
+    const MAX_BYTES: u64 = 4 * 1024 * 1024;
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let pfad = rohdatei(daten, sha);
     if !rohdatei_vorhanden(&pfad) {
         return None;
     }

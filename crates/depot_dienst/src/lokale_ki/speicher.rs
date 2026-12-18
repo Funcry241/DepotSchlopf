@@ -13,9 +13,10 @@ use super::belege::{Beleg, Ergebnis};
 
 const DATEI_MAX: u64 = 48_000;
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub(super) struct Steuerung {
     pub an: bool,
+    pub nur_abends: bool,
     pub sparsam: bool,
     pub sperre_bis: i64,
     pub abend: Option<Datum>,
@@ -30,8 +31,12 @@ impl Steuerung {
             });
         };
         let j = json::lies(&t).ok()?;
+        if j.doppelte_felder() {
+            return None;
+        }
         Some(Self {
             an: j.feld("an")?.wahr()?,
+            nur_abends: j.feld("nur_abends").map_or(Some(false), Json::wahr)?,
             sparsam: j.feld("sparsam")?.wahr()?,
             sperre_bis: j.feld("sperre_bis")?.ganz()?,
             abend: j.feld("abend")?.text().and_then(Datum::lies),
@@ -41,8 +46,9 @@ impl Steuerung {
     pub fn speichern(&self, daten: &Path) -> Result<(), String> {
         let abend = self.abend.map_or_else(String::new, |tag| tag.to_string());
         let text = format!(
-            "{{\"an\":{},\"sparsam\":{},\"sperre_bis\":{},\"abend\":{}}}",
+            "{{\"an\":{},\"nur_abends\":{},\"sparsam\":{},\"sperre_bis\":{},\"abend\":{}}}",
             self.an,
+            self.nur_abends,
             self.sparsam,
             self.sperre_bis,
             zitiere(&abend)
@@ -117,7 +123,6 @@ fn lies_paket(pfad: &Path) -> io::Result<Json> {
     json::lies(&text).map_err(io::Error::other)
 }
 
-#[cfg(all(test, unix))]
 pub(super) fn ausgang(daten: &Path) -> Option<String> {
     datei(&ordner(daten).join("letzter-ausgang.txt"), 1800).ok()?
 }

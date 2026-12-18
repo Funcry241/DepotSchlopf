@@ -14,7 +14,7 @@ use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
 mod auswahl;
 mod urteil;
 
-const PRUEFUNG: &str = "Nach 125 Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Bei zeitlich abhängigen Renditen können Fehlalarme häufiger sein. Wir stoppen, sobald der e-Wert für einen Nachteil gegen R0 oder R3 mindestens 20 erreicht. Diese Risikoschwelle gilt je Vergleich. Für beide zusammen kann die Fehlalarmquote über 5 % liegen. Der Stopp bezieht sich auf das Verhältnis der Wachstumsfaktoren. Die Hauptprüfung der logarithmischen Renditen entfällt dann. Keine Freigabe für Echtgeld.";
+const PRUEFUNG: &str = "Wir zählen nur Xetra-Tage. Auch an reinen US-Handelstagen muss der Papierabschluss vorliegen. Nach 125 Xetra-Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Bei zeitlich abhängigen Renditen können Fehlalarme häufiger sein. Wir stoppen, sobald der e-Wert für einen Nachteil gegen R0 oder R3 mindestens 20 erreicht. Diese Risikoschwelle gilt je Vergleich. Für beide zusammen kann die Fehlalarmquote über 5 % liegen. Der Stopp bezieht sich auf das Verhältnis der Wachstumsfaktoren. Die Hauptprüfung der logarithmischen Renditen entfällt dann. Keine Freigabe für Echtgeld.";
 
 const DATEI: &str = "papier/vergleich-v1.tsv";
 const KOPF: &str = "DepotSchlopf-Papiervergleich-v1";
@@ -103,14 +103,34 @@ fn tagesstand(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Result<Tagesstan
 
 fn ergaenze(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Result<(), &'static str> {
     fs::create_dir_all(daten.join("papier")).map_err(|_| FEHLER)?;
-    let mut protokoll = OpenOptions::new()
+    let protokoll = OpenOptions::new()
         .read(true)
         .append(true)
         .create(true)
         .open(daten.join(DATEI))
         .map_err(|_| FEHLER)?;
+    ergaenze_datei(protokoll, stand, jetzt)
+}
+
+fn ergaenze_datei(
+    mut protokoll: File,
+    stand: &Stand,
+    jetzt: Zeitpunkt,
+) -> Result<(), &'static str> {
     protokoll.try_lock().map_err(|_| FEHLER)?;
-    let alt = lies(&protokoll)?;
+    let ergebnis = schreibe_rest(&mut protokoll, stand, jetzt);
+    // Ein gleichzeitig gestarteter Prozess kann kurz denselben offenen
+    // Dateizugriff erben. Die Sperre vor der Rückgabe ausdrücklich lösen.
+    protokoll.unlock().map_err(|_| FEHLER)?;
+    ergebnis
+}
+
+fn schreibe_rest(
+    protokoll: &mut File,
+    stand: &Stand,
+    jetzt: Zeitpunkt,
+) -> Result<(), &'static str> {
+    let alt = lies(protokoll)?;
     let start = if alt.is_empty() {
         starttag(jetzt).ok_or(FEHLER)?
     } else {
@@ -465,6 +485,15 @@ mod tests {
             assert!(!Boerse::Xetra.handelstag(us) && Boerse::Nyse.handelstag(us));
             ergaenze(ort, j.stand(), zeit(23, 9)?)?;
             beleg(j, 23, 12_000)?;
+            let vor_schluss = zeit(24, 18)?;
+            let schluss = Boerse::Nyse.schluss(us).ok_or("US-Schluss")?;
+            assert!(vor_schluss < schluss);
+            ergaenze(ort, j.stand(), vor_schluss)?;
+            assert!(lesen(ort, j.stand(), vor_schluss)?.fest.offen.is_none());
+            assert_eq!(
+                lesen(ort, j.stand(), schluss)?.fest.offen.map(|(t, _)| t),
+                Some(us)
+            );
             let morgens = zeit(28, 9)?;
             ergaenze(ort, j.stand(), morgens)?;
             let vorher = lesen(ort, j.stand(), morgens)?.fest;
@@ -484,6 +513,25 @@ mod tests {
             assert_eq!(nachher.offen, None);
             let tage: Vec<_> = nachher.tage.iter().map(|t| t.tag).collect();
             assert_eq!(tage, [tag(23)?, tag(28)?]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn spaeterer_abschluss_darf_die_us_luecke_nicht_verdecken() -> Result<(), String> {
+        mit_journal("us-luecke", |ort, j| {
+            ergaenze(ort, j.stand(), zeit(23, 9)?)?;
+            beleg(j, 23, 12_000)?;
+            beleg(j, 28, 12_100)?;
+            let jetzt = zeit(29, 9)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let m = lesen(ort, j.stand(), jetzt)?.fest;
+            assert_eq!(m.tage.len(), 1);
+            assert_eq!(m.offen.map(|(t, _)| t), Some(tag(24)?));
+            let export = bericht(ort, j.stand(), jetzt, tag(23)?, tag(28)?);
+            assert!(export.contains("1/125 Handelstage"));
+            assert!(export.contains("OFFEN am 2026-12-24"));
+            assert!(!export.contains("| 2026-12-28 |"));
             Ok(())
         })
     }
@@ -632,6 +680,36 @@ mod tests {
         assert_eq!(starttag(zeit(25, 10)?), Some(tag(28)?));
         assert_eq!(starttag(zeit(30, 15)?), Datum::neu(2027, 1, 4));
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn weiterer_dateideskriptor_haelt_schreibsperre_nicht_fest() -> Result<(), String> {
+        mit_journal("sperre", |ort, j| {
+            let pfad = ort.join("vergleich.tsv");
+            let oeffnen = || {
+                OpenOptions::new()
+                    .read(true)
+                    .append(true)
+                    .create(true)
+                    .open(&pfad)
+                    .map_err(|e| e.to_string())
+            };
+            let jetzt = zeit(18, 9)?;
+            let datei = oeffnen()?;
+            // Wie bei einem parallelen Prozessstart bleibt vorübergehend
+            // ein zweiter Verweis auf dieselbe geöffnete Datei bestehen.
+            let kopie = datei.try_clone().map_err(|e| e.to_string())?;
+            ergaenze_datei(datei, j.stand(), jetzt)?;
+            let zweite = oeffnen()?;
+            zweite
+                .try_lock()
+                .map_err(|e| format!("Sperre nach Rückgabe: {e:?}"))?;
+            // Eine fremde Sperre bleibt wirksam.
+            assert_eq!(ergaenze_datei(oeffnen()?, j.stand(), jetzt), Err(FEHLER));
+            drop(kopie);
+            Ok(())
+        })
     }
 
     #[test]

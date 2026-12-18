@@ -1184,7 +1184,12 @@ fn frage(
         )?;
     } else if let Some(e) = erlaubnis(j, tag, zyklus, id, wer, "kein Vorschlag", frager)? {
         let bilanz = prognosebilanz(j.stand());
+        let vergleich = z.uhr.is_some()
+            && crate::kandidatenschatten::quellengewinn::am(j.stand(), tag.datum).is_some();
         let mut antwort = ki_mit_wiederholung(j, frager, e, |ki, e| {
+            if vergleich {
+                ki.erfrage_quellenvotum();
+            }
             ki.vorschlagen_mit_bilanz(e, lage, &bilanz)
         })?;
         if z.uhr.is_some() {
@@ -1224,6 +1229,15 @@ fn frage(
         }
         if let Some(v) = &antwort.vorschlag {
             belege_erstmeinungsziele(j, tag, wer, v)?;
+            if vergleich {
+                crate::kandidatenschatten::quellengewinn::votum::vorab(
+                    j,
+                    tag,
+                    lage.topf,
+                    v,
+                    frager.quellenvoten(),
+                )?;
+            }
         }
         if verwertbar {
             schattenkandidaten::belege_erstmeinung(
@@ -2462,6 +2476,7 @@ fn belege_kauf(
         && let Some(v) = vorschlag
         && let Some(nummern) = v.belege.get(&a.isin)
     {
+        crate::kandidatenschatten::quellengewinn::votum::binde(j, tag.datum, nr, v, &a.isin)?;
         belege_kaufbelege(j, tag, nr, v.berater, nummern)?;
     }
     Ok(())

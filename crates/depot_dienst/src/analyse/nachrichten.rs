@@ -1,13 +1,12 @@
 //! Vergleich auf denselben Titeln. Keine nachträgliche Zuordnung von Kursreaktionen.
 use super::{Gespraech, Stand, Zeitpunkt, Zeitraum};
-mod firmenbezug;
-use firmenbezug::zuordnung;
+use depot_lage::kandidatenschatten::firmenbezug::zuordnung;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 pub(super) fn vergleich(stand: &Stand, zeitraum: Zeitraum, jetzt: Zeitpunkt) -> String {
     let mut aus = String::from(
-        "\n## Firmenbezug der Schlagzeilen\n\nDie Gegenprobe läuft nur im Export. Für Handel, Beratung und Grundrang gilt weiter die bisherige Zuordnung. Je Quelle und Nachricht zählen die Wertbezüge. In der Gegenprobe bleiben unklare Namen allgemeine Nachrichten. Die Belegnummer bezeichnet die Position in der Nachrichtenfolge des Journals.\n\n",
+        "\n## Firmenbezug der Schlagzeilen\n\nDie Gewinnbilanz verlangt den bestätigten Firmenbezug. Die ursprüngliche Wortsuche bleibt für die Grundauswahl erhalten. Je Quelle und Nachricht zählen die Wertbezüge. In der Gegenprobe bleiben unklare Namen allgemeine Nachrichten. Die Belegnummer bezeichnet die Position in der Nachrichtenfolge des Journals.\n\n",
     );
     let Ok(werte) = depot_kern::liste::beobachtungsliste() else {
         return aus + "Beobachtungsliste nicht lesbar.\n";

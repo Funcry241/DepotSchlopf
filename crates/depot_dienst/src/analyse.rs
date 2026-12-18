@@ -6,6 +6,7 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 
+use crate::neuroschlopf::langfrist;
 use depot_export::Zip;
 use depot_journal::{Journal, JournalFehler, Stand};
 use depot_kern::json::{Json, erstes_objekt};
@@ -22,6 +23,7 @@ mod ciss;
 mod entscheidungsgrundlage;
 mod ereignisfolge;
 mod fehler;
+pub(crate) mod handelsvolumen;
 mod historie;
 mod ibkr_belege;
 pub(super) mod instrumente;
@@ -918,6 +920,7 @@ fn journalpaket(
             let historie = historie::bericht(zeitraum, Some(stand), luecken);
             let (ki, belege) = ki(daten, zeitraum, Some(stand), luecken);
             let nachher = nachher::auswertung(stand, &buch, zeitraum, jetzt);
+            let volumen = handelsvolumen::tabelle(daten, stand, zeitraum.tage(), jetzt);
             let pruefbericht = pruefbericht::bericht(
                 Some(stand),
                 zeitraum,
@@ -929,7 +932,7 @@ fn journalpaket(
                 + &kursgrundlage::bericht(stand, zeitraum)
                 + &ciss::bericht(daten, stand, zeitraum, jetzt)
                 + &nachrichten::vergleich(stand, zeitraum, jetzt)
-                + &leerlauf::bericht(stand, &buch, zeitraum, jetzt)
+                + &leerlauf::bericht(stand, &buch, zeitraum, jetzt, &volumen)
                 + &depot_lage::belegauswahl::bericht(stand, zeitraum.von, zeitraum.bis)
                 + &depot_lage::belegauswahl::schlagzeilen_abdeckung(
                     stand,
@@ -940,7 +943,8 @@ fn journalpaket(
                 + &ki_kosten::bericht(stand, eintraege, zeitraum, &historie.depotwerte, &belege)
                 + &crate::papiervergleich::bericht(daten, stand, jetzt, zeitraum.von, zeitraum.bis)
                 + &nachher.bericht
-                + &historische_kursberichte(stand, jetzt, zeitraum);
+                + &historische_kursberichte(stand, jetzt, zeitraum)
+                + &langfrist::bericht(daten, stand, eintraege, zeitraum.von..=zeitraum.bis, jetzt);
             Journalpaket {
                 neuroeingaben: depot_lage::belegauswahl_neuro::eingaben(
                     stand,
@@ -1223,6 +1227,7 @@ mod tests {
         let text = text?;
         assert!(text.contains("## Historische Signalprüfung nach Rangfünfteln"));
         assert!(text.contains("### Weltmodell im Papierbetrieb"));
+        assert!(text.contains("### Langfristszenarien der KI-Simulation"));
         assert!(text.contains("## Paarweise Kurs-Rückschau zum Ausstieg"));
         assert!(text.contains("Aufwärtsdruck"));
         assert!(text.contains("#### Änderungen der Kandidatenauswahl"));

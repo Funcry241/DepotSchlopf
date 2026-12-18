@@ -103,6 +103,13 @@ pub trait Berater {
         Vec::new()
     }
 
+    /// Nur die Papier-Erstmeinung des nächsten Aufrufs darf den Vergleich erfragen.
+    fn erfrage_quellenvotum(&mut self) {}
+
+    fn quellenvoten(&mut self) -> crate::kandidatenschatten::quellengewinn::votum::Voten {
+        BTreeMap::new()
+    }
+
     fn kaufthesen(&mut self) -> Option<BTreeMap<Isin, crate::schattenkandidaten::Kaufthese>> {
         None
     }

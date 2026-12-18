@@ -352,13 +352,17 @@ pub fn messen(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Messung {
     };
     let markt = Belege::neu(stand, start, jetzt);
     let mut versuch = Versuch::default();
+    let boersen = depot_kern::liste::boersen();
     let mut tag = start;
     while tag <= heute {
-        if tag == heute && XETRA.schluss(tag).is_none_or(|t| t > jetzt) {
+        if tag == heute
+            && depot_kern::liste::erster_schluss(tag, &boersen).is_none_or(|t| t > jetzt)
+        {
             break;
         }
-        // Auch ein reiner US-Handelstag kann Gebühren und Bestände der nächsten Xetra-Zeile ändern.
-        if depot_kern::liste::handelstag(tag) && stand.schlussbeleg(tag).is_none() {
+        // Auch reine US-Handelstage können Bestände und Kosten der nächsten
+        // Xetra-Zeile ändern. Der Zeitplan verlangt für jeden Handelstag einen Abschluss.
+        if boersen.iter().any(|b| b.handelstag(tag)) && stand.schlussbeleg(tag).is_none() {
             aus.offen = Some((tag, "Papierabschluss steht aus".into()));
             break;
         }

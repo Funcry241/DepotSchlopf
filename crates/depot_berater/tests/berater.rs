@@ -613,6 +613,119 @@ fn dachs_schlaegt_vor_und_die_kosten_stehen_dabei() -> Result<(), String> {
 }
 
 #[test]
+fn quellengewinn_zusatz_nur_einmal_ohne_zweiten_aufruf_oder_geaendertes_ziel() -> Result<(), String>
+{
+    use depot_sim::kandidatenschatten::quellengewinn::votum::Wahl;
+    let mut ort = Ort::neu()?;
+    let mut netz = Attrappe::default();
+    let antwort = r#"{"einschaetzung":"Papier","ziele":[{"isin":"DE0007164600","gewicht_bp":3000,"begruendung":"Quartalszahlen","belege":[1],"ohne_quelle":[{"nr":1,"wahl":"bar"}]}]}"#;
+    for _ in 0..2 {
+        netz.antworten.push_back(claude(antwort, 20_000, 1_500, 0));
+    }
+    let mut dachs = berater(&ort, BeraterId::Dachs, netz)?;
+    let ereignisse = ["Nachricht 06.11.2026 08:15 UTC (test-a): SAP meldet Gewinn".to_owned()];
+    let e = ort.erlaubnis(BeraterId::Dachs, 1)?;
+    dachs.erfrage_quellenvotum();
+    let a = mit_lage(|l| {
+        dachs.vorschlagen(
+            e,
+            &Lage {
+                ereignisse: &ereignisse,
+                ..*l
+            },
+        )
+    })?;
+    let v = a.vorschlag.ok_or("Vorschlag fehlt")?;
+    assert_eq!(v.zielgewichte_bp.get(&sap()?), Some(&3000));
+    assert_eq!(dachs.netz().gesendet.len(), 1);
+    assert!(
+        dachs
+            .netz()
+            .gesendet
+            .first()
+            .is_some_and(|(_, _, f)| f.contains("ohne_quelle"))
+    );
+    assert_eq!(
+        dachs.quellenvoten().get(&sap()?).and_then(|v| v.get(&1)),
+        Some(&Wahl::Bar)
+    );
+    assert!(dachs.quellenvoten().is_empty());
+    // Zweiter regulärer Papiertag mit demselben Berater, ohne Vormerkung.
+    let folgetag = tag()?.plus_tage(3).ok_or("Folgetag")?;
+    let e = vorbedingung(
+        ort.journal.reserviere(BeraterId::Dachs, folgetag, 2),
+        "Folgetag",
+    )?;
+    let b = mit_lage(|l| {
+        dachs.vorschlagen(
+            e,
+            &Lage {
+                datum: folgetag,
+                ereignisse: &ereignisse,
+                ..*l
+            },
+        )
+    })?;
+    assert_eq!(b.vorschlag, Some(v));
+    assert_eq!(dachs.netz().gesendet.len(), 2);
+    assert!(
+        dachs
+            .netz()
+            .gesendet
+            .last()
+            .is_some_and(|(_, _, f)| !f.contains("ohne_quelle"))
+    );
+    assert!(dachs.quellenvoten().is_empty());
+    Ok(())
+}
+
+#[test]
+fn quellengewinn_nur_in_der_papiererstmeinung_auch_bei_vormerkung() -> Result<(), String> {
+    let meldungen = ["Nachricht 06.11.2026 08:15 UTC (test-a): SAP meldet Gewinn".to_owned()];
+    // Auch eine unaufgefordert gelieferte Wahl darf die Simulation nicht verlassen.
+    let text = r#"{"einschaetzung":"Papier","ziele":[{"isin":"DE0007164600","gewicht_bp":3000,"begruendung":"Quartalszahlen","belege":[1],"ohne_quelle":[{"nr":1,"wahl":"bar"}]}]}"#;
+    for wer in [BeraterId::Maus, BeraterId::Dachs] {
+        for (simulation, zweck, erwartet) in [
+            (false, KiZweck::Erstmeinung, true),
+            (false, KiZweck::Simulation, false),
+            (true, KiZweck::Erstmeinung, false),
+            (true, KiZweck::Simulation, false),
+        ] {
+            let mut ort = Ort::neu()?;
+            let mut netz = Attrappe::default();
+            netz.antworten.push_back(match wer {
+                BeraterId::Maus => gpt(text, 100, 100),
+                BeraterId::Dachs => claude(text, 100, 100, 0),
+            });
+            let mut b = berater(&ort, wer, netz)?.mit_gespraechen("42-7".into(), None);
+            if simulation {
+                b = b.fuer_simulation();
+            }
+            let e = vorbedingung(
+                ort.journal.reserviere_fuer(wer, tag()?, 1, zweck),
+                "Buchung",
+            )?;
+            b.erfrage_quellenvotum();
+            let a = mit_lage(|l| {
+                b.vorschlagen(
+                    e,
+                    &Lage {
+                        ereignisse: &meldungen,
+                        ..*l
+                    },
+                )
+            })?;
+            assert!(a.vorschlag.is_some(), "{}", a.einschaetzung);
+            assert_eq!(b.netz().gesendet.len(), 1);
+            let (_, _, roh) = some(b.netz().gesendet.first(), "Aufruf")?;
+            assert_eq!(roh.contains("ohne_quelle"), erwartet);
+            assert_eq!(b.quellenvoten().contains_key(&sap()?), erwartet);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn sol_mittel_wird_gebucht_gesendet_und_nach_neustart_belegt() -> Result<(), String> {
     let mut ort = Ort::neu()?;
     let wer = BeraterId::Maus;
@@ -2698,5 +2811,58 @@ fn zweitmeinung_liest_abgelehnte_werte() -> Result<(), String> {
     assert_eq!(widerspruch.abgelehnt, Some(Vec::new()));
     let ja_leer = lies_urteil(r#"{"zustimmung": true, "abgelehnt": [], "begruendung": "ja"}"#)?;
     assert!(ja_leer.zustimmung);
+    Ok(())
+}
+
+#[test]
+fn langfrist_nur_in_der_simulierten_erstmeinung_ohne_zusaetzliche_anfrage() -> Result<(), String> {
+    for wer in [BeraterId::Maus, BeraterId::Dachs] {
+        for (simulation, zweck, erwartet) in [
+            (true, KiZweck::Simulation, true),
+            (false, KiZweck::Erstmeinung, false),
+            (true, KiZweck::Erstmeinung, false),
+            (false, KiZweck::Simulation, false),
+        ] {
+            let mut ort = Ort::neu()?;
+            let mut netz = Attrappe::default();
+            let text = r#"{"einschaetzung":"abwarten","ziele":null,"langfrist":[]}"#;
+            netz.antworten.push_back(match wer {
+                BeraterId::Dachs => claude(text, 100, 100, 0),
+                BeraterId::Maus => gpt(text, 100, 100),
+            });
+            let berater = berater(&ort, wer, netz)?.mit_gespraechen("42-7".into(), None);
+            let mut b = if simulation {
+                berater.fuer_simulation()
+            } else {
+                berater
+            };
+            let e = vorbedingung(
+                ort.journal.reserviere_fuer(wer, tag()?, 1, zweck),
+                "Buchung",
+            )?;
+            let a = mit_lage(|l| b.vorschlagen(e, l))?;
+            assert!(a.verwertbar && a.vorschlag.is_none(), "{}", a.einschaetzung);
+            assert_eq!(b.netz().gesendet.len(), 1);
+            let (_, _, roh) = some(b.netz().gesendet.first(), "Aufruf")?;
+            let frage = depot_kern::json::lies(roh)?;
+            let feld = match wer {
+                BeraterId::Maus => "instructions",
+                BeraterId::Dachs => "system",
+            };
+            let system = frage
+                .feld(feld)
+                .and_then(depot_kern::json::Json::text)
+                .ok_or("Auftrag")?;
+            let kennung = format!(
+                "{}{}",
+                depot_sim::vorschau::LANGFRIST_V1,
+                depot_kern::abdruck::sha256_hex(b"42-7")
+            );
+            assert_eq!(system.ends_with(&kennung), erwartet);
+            assert_eq!(system.contains("chance6"), erwartet);
+            assert!(!system.contains("42-7"));
+            assert!(roh.contains("- Ereignis 1: SAP"));
+        }
+    }
     Ok(())
 }
