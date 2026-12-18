@@ -8,12 +8,14 @@ use std::time::{Duration, Instant};
 use depot_kern::{Datum, Zeitpunkt, json::Json};
 
 use super::{
-    Betrieb, JE_PAKET, LokaleKiStart, PAKETE, PAUSE, Steuerung, Vorschau, Zustand, aufraeumen,
+    Betrieb, JE_PAKET, LokaleKiStart, PAKETE, Steuerung, Vorschau, Zustand, aufraeumen,
     belege::{self, Beleg, Ergebnis},
-    fehlertext, ollama, speicher,
+    fehlertext, ollama, speicher, takt,
 };
 
 const FRIST: Duration = Duration::from_secs(480);
+// Eine laufende Anfrage darf noch bis zu 92 Sekunden benötigen.
+const PAKETSTART_BIS: Duration = Duration::from_secs(180);
 const SPARSAM_PAKET: usize = 3;
 
 pub(super) struct Auftrag {
@@ -112,12 +114,19 @@ impl Auftrag {
         let mut breite = if v.sparsam { SPARSAM_PAKET } else { JE_PAKET };
         let mut transport_wiederholt = false;
         for index in 0..PAKETE {
-            if self.abbruch.load(Ordering::Acquire) || start.elapsed() >= FRIST {
-                v.grund = if self.abbruch.load(Ordering::Acquire) {
-                    "abbruch"
-                } else {
-                    "frist"
-                };
+            if v.bearbeitet == self.vorlage.offen.len() {
+                return;
+            }
+            if self.abbruch.load(Ordering::Acquire) {
+                v.grund = "abbruch";
+                return;
+            }
+            if !self.steuerung.nur_abends && start.elapsed() >= PAKETSTART_BIS {
+                v.grund = "zeitfenster";
+                return;
+            }
+            if start.elapsed() >= FRIST {
+                v.grund = "frist";
                 return;
             }
             let Some(offen) = self.vorlage.offen.get(v.bearbeitet..) else {
@@ -210,13 +219,22 @@ impl Auftrag {
 
     fn abschliessen(self, start: Instant, v: &Verlauf, entladen: bool, verschoben: bool) {
         let mut a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
+        let dauer = start.elapsed();
+        let grund = if self.abbruch.load(Ordering::Acquire) {
+            "abbruch"
+        } else if !entladen {
+            "entladung"
+        } else {
+            v.grund
+        };
         let mut pause_gesichert = false;
         if let Some(mut steuerung) = Steuerung::laden(&self.daten) {
-            steuerung.sperre_bis = self
-                .zeit
-                .sekunden()
-                .saturating_add(i64::try_from(start.elapsed().as_secs()).unwrap_or_default())
-                .saturating_add(PAUSE);
+            steuerung.sperre_bis = takt::naechster_start(
+                self.zeit,
+                i64::try_from(dauer.as_secs()).unwrap_or(i64::MAX),
+                steuerung.nur_abends,
+                grund,
+            );
             steuerung.sparsam = v.sparsam;
             if !verschoben {
                 steuerung.abend = self.abend.or(steuerung.abend);
@@ -224,14 +242,10 @@ impl Auftrag {
             pause_gesichert = steuerung.speichern(&self.daten).is_ok();
         }
         a.betrieb = Betrieb::Ruhe;
-        a.vorschau = Some(Vorschau {
-            offen: self.vorlage.offen.into_iter().skip(v.bearbeitet).collect(),
-        });
-        let grund = if self.abbruch.load(Ordering::Acquire) {
-            "abbruch"
-        } else {
-            v.grund
-        };
+        let rest = self.vorlage.offen.len().saturating_sub(v.bearbeitet);
+        if rest == 0 && grund == "fertig" {
+            a.leer = self.vorlage.stand;
+        }
         let modell = if entladen {
             "Kein eigenes Modell aus diesem Lauf aktiv."
         } else {
@@ -243,12 +257,16 @@ impl Auftrag {
             " Die neue Sperrfrist konnte nicht gespeichert werden."
         };
         let text = format!(
-            "{} {} Belege ausgewertet, {} übersprungen. {modell}{fehler}",
+            "{} {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{fehler}",
             fehlertext(grund),
             v.erfolgreich,
-            v.bearbeitet.saturating_sub(v.erfolgreich)
+            v.bearbeitet.saturating_sub(v.erfolgreich),
+            dauer.as_millis()
         );
-        let _ = speicher::ausgang_sichern(&self.daten, &format!("{} · {text}", self.zeit));
+        let _ = speicher::ausgang_sichern(
+            &self.daten,
+            &format!("{} · {text}", depot_lage::zeit_text(self.zeit)),
+        );
     }
 }
 

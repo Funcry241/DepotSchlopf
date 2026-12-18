@@ -105,6 +105,16 @@ Fehlt ein Schlüssel, wird dieser Berater nicht gefragt. Die KI-Kosten sind auf 
 
 `run.cmd lage` schreibt das Lagebild nach `daten/lage.html` (im Browser öffnen): was für den nächsten Papiertag bereit ist oder fehlt, KI-Budget, Papierdepot, Begründungen und Grenzen. Es liest nur.
 
+### Lokale KI im Papierbetrieb
+
+Unter **Deine Aufgaben → Jederzeit → Lokale KI** kannst du die lokale KI ausschalten oder auf **Nur abends prüfen** umstellen. Bei eingeschalteter KI gilt nach dem Update der Fünf-Minuten-Takt. Ein gespeichertes Aus bleibt erhalten. Die erste Prüfung startet frühestens zwei Minuten nach dem Dienststart. Laufende Aufträge und Updates haben Vorrang.
+
+DepotSchlopf prüft das Papierjournal auf offene Meldungen und geänderte Bewertungen von Kauf-, Halte- und Verkaufsideen. Die jüngsten Belegtage kommen zuerst. Bei derselben Quelle und Adresse wird eine unveränderte Überschrift am selben Tag nur einmal ausgewertet. Das Modell startet nur für offene Belege. Ein unveränderter, abgearbeiteter Journalstand wird bis zum nächsten Börsenschluss oder Tageswechsel anhand des Journalvermerks erkannt. Die Abrufzeiten der Nachrichtenquellen bleiben gleich.
+
+Im Fünf-Minuten-Takt beginnt nach drei Minuten Analyse kein weiteres Teilpaket. Die laufende Anfrage darf enden. Danach gibt DepotSchlopf das Modell frei. Bei Rückstand folgt ein weiterer Lauf frühestens fünf Minuten nach dem letzten Start und mindestens eine Minute nach seinem Ende. Bei belegter GPU wird im nächsten Takt erneut geprüft, bei einem technischen Fehler normalerweise nach 30 Minuten. Im Abendbetrieb bleibt es bei einem Lauf je Börsentag mit Nachholen verpasster Termine.
+
+**NeuroSchlopf → Lokale Analysen** zeigt die letzte Prüfung sowie Dauer, ausgewertete, übersprungene und noch offene Belege des letzten Laufs. Die Laufzeit umfasst auch die Modellvorbereitung und das Beenden der eigenen Ollama-Instanz. Die Ergebnisse dienen der Auswertung. Der Takt löst keine externen KI-Fragen oder Orders aus.
+
 ### Oberfläche (Dienst auf 127.0.0.1)
 
 Doppelklick auf `DepotSchlopf.cmd` startet den Dienst und öffnet http://127.0.0.1:47410/. Läuft er schon, öffnet sich nur die Seite. Der Dienst lauscht nur auf diesem Rechner und schreibt selbst nie ins Journal; jede Arbeit ist ein eigener Lauf wie `run.cmd kurse`.

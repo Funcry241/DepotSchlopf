@@ -235,3 +235,45 @@ fn lokale_ki_nutzt_rueckfall_und_haelt_timeout_offen() -> Result<(), String> {
     assert!(get(&d, TEIL, zeit).contains("Noch keine lokale Analyse verfügbar."));
     Ok(())
 }
+
+#[test]
+fn lokale_ki_takt_uebernimmt_aus_und_wechselt_nur_ueber_aufgaben() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let ordner = wurzel.join("daten/lokale-ki");
+    std::fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let pfad = ordner.join("steuerung.json");
+    let alt = r#"{"an":false,"sparsam":true,"sperre_bis":123,"abend":"2026-12-10"}"#;
+    std::fs::write(&pfad, alt).map_err(|e| e.to_string())?;
+    let d = Dienst::neu(
+        wurzel,
+        TOKEN.into(),
+        Box::new(|_, _| Command::new("unbenutzt")),
+        leeres_lagebild(),
+    );
+    let zeit = donnerstag(10, 0)?;
+    let senden = |ziel, token, aktion| {
+        let post = formular_post(ziel, &format!("t={token}&aktion={aktion}"));
+        text(&behandle(&d, &Attrappe::default(), &post, zeit))
+    };
+    let lesen = || std::fs::read_to_string(&pfad).map_err(|e| e.to_string());
+    let seite = get(&d, "/aufgaben", zeit);
+    assert!(seite.contains("Lokale KI ist ausgeschaltet."));
+    assert!(seite.contains("Alle 5 Minuten auf offene Belege prüfen"));
+    assert!(senden("/aufgaben/lokale-ki", "falsch", "abend").contains("403"));
+    assert!(senden(AKTION, TOKEN, "abend").contains("303"));
+    assert_eq!(lesen()?, alt);
+    assert!(senden("/aufgaben/lokale-ki", TOKEN, "abend").contains("303"));
+    assert!(get(&d, TEIL, zeit).contains("Einmal nach Börsenschluss"));
+    assert!(senden("/aufgaben/lokale-ki", TOKEN, "takt").contains("303"));
+    let neu = lesen()?;
+    for feld in [
+        r#""nur_abends":false"#,
+        r#""an":false"#,
+        r#""sparsam":true"#,
+        r#""sperre_bis":123"#,
+        "2026-12-10",
+    ] {
+        assert!(neu.contains(feld), "{neu}");
+    }
+    Ok(())
+}

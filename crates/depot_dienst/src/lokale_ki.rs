@@ -1,9 +1,10 @@
-//! Manuell gestartete Papieranalysen mit verifizierter, lokaler Ollama-Anbindung.
+//! Lokale Papieranalysen mit verifizierter, lokaler Ollama-Anbindung.
 
 mod auftrag;
 mod belege;
 mod ollama;
 mod speicher;
+mod takt;
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -13,8 +14,8 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use depot_kern::{Boerse, Datum, Zeitpunkt, json::Json};
-use depot_lage::{Zugang, html::maskiere};
+use depot_kern::{Datum, Zeitpunkt, json::Json};
+use depot_lage::{html::maskiere, zeit_text};
 
 use crate::http::{feld, umleitung};
 use crate::werkbank::{Dienst, LokaleKiStart};
@@ -31,7 +32,8 @@ const FEHLER: &str = "Die lokale Analyse konnte nicht abgeschlossen werden.";
 
 #[derive(Debug, Default)]
 pub(crate) struct Anzeige {
-    vorschau: Option<Vorschau>,
+    geprueft: Option<Zeitpunkt>,
+    leer: Option<takt::Datenstand>,
     betrieb: Betrieb,
     abbruch: Arc<AtomicBool>,
 }
@@ -53,6 +55,7 @@ enum Betrieb {
 #[derive(Debug)]
 struct Vorschau {
     offen: Vec<Beleg>,
+    stand: Option<takt::Datenstand>,
 }
 
 type Zustand = Arc<Mutex<Anzeige>>;
@@ -77,6 +80,7 @@ fn fehlertext(code: &str) -> &'static str {
             "Lokale Analyse konnte nicht gespeichert werden. Die offenen Belege bleiben vorgemerkt."
         }
         "fertig" => "Analyse beendet.",
+        "zeitfenster" => "Zeitfenster beendet. Offene Belege folgen im nächsten Lauf.",
         "grenze" => "Teilpaketgrenze erreicht. Der Rückstand bleibt vorgemerkt.",
         "modell" => "Das gewählte Modell ist bei Ollama nicht als lokales Modell verfügbar.",
         "format" => {
@@ -84,15 +88,6 @@ fn fehlertext(code: &str) -> &'static str {
         }
         _ => FEHLER,
     }
-}
-
-fn vorschau(daten: &Path, jetzt: Zeitpunkt) -> Result<Vorschau, &'static str> {
-    let erledigt = speicher::erledigt(daten).map_err(|_| "Die lokale Ablage ist nicht lesbar.")?;
-    let offen = depot_lage::mit_journal(daten, |z| match z {
-        Zugang::Offen(stand) => Ok(belege::offen(stand, jetzt, &erledigt)),
-        _ => Err("Das Papierjournal ist gerade nicht lesbar."),
-    })?;
-    Ok(Vorschau { offen })
 }
 
 fn ist_entladen(start: &LokaleKiStart, modell: &str) -> Result<bool, &'static str> {
@@ -150,6 +145,7 @@ fn beginnen(
         let _ = speicher::ausgang_sichern(&daten, fehlertext("ablage"));
         return;
     }
+    a.leer = None;
     a.abbruch = Arc::default();
     a.betrieb = Betrieb::Analysiert;
     let lauf = auftrag::Auftrag {
@@ -175,54 +171,10 @@ fn manuell(d: &Dienst, a: &mut Anzeige, jetzt: Zeitpunkt) {
     if jetzt.sekunden() < plan.sperre_bis {
         return;
     }
-    if let Some(v) = a
-        .vorschau
-        .take()
-        .filter(|v| !v.offen.is_empty())
-        .or_else(|| vorschau(&daten, jetzt).ok().filter(|v| !v.offen.is_empty()))
+    if let Ok(v) = takt::vorschau(&daten, jetzt)
+        && !v.offen.is_empty()
     {
         beginnen(d, a, plan, v, jetzt, None);
-    }
-}
-
-fn abendtermin(jetzt: Zeitpunkt) -> Option<Datum> {
-    let heute = jetzt.frankfurt_tag()?;
-    (0_i64..=7)
-        .filter_map(|n| heute.plus_tage(n.checked_neg()?))
-        .find(|tag| {
-            Boerse::ALLE
-                .into_iter()
-                .filter(|b| b.handelstag(*tag))
-                .filter_map(|b| b.schluss(*tag))
-                .max()
-                .and_then(|schluss| jetzt.sekunden_seit(schluss))
-                .is_some_and(|sekunden| sekunden >= 15 * 60)
-        })
-}
-
-fn automatisch(d: &Dienst, jetzt: Zeitpunkt, abend: Datum) {
-    if d.update_offen() {
-        return;
-    }
-    let daten = d.wurzel.join("daten");
-    let Some(plan) =
-        Steuerung::laden(&daten).filter(|p| p.an && p.abend.is_none_or(|tag| tag < abend))
-    else {
-        return;
-    };
-    if jetzt.sekunden() < plan.sperre_bis {
-        return;
-    }
-    let mut a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
-    if a.betrieb != Betrieb::Ruhe {
-        return;
-    }
-    if let Some(v) = vorschau(&daten, jetzt).ok().filter(|v| !v.offen.is_empty())
-        && let Some(plan) = Steuerung::laden(&daten).filter(|p| {
-            p.an && p.abend.is_none_or(|tag| tag < abend) && jetzt.sekunden() >= p.sperre_bis
-        })
-    {
-        beginnen(d, &mut a, plan, v, jetzt, Some(abend));
     }
 }
 
@@ -231,9 +183,8 @@ pub(crate) fn arbeite(dienst: &Dienst) {
     loop {
         if seit.elapsed() >= Duration::from_secs(120)
             && let Some(jetzt) = crate::jetzt()
-            && let Some(abend) = abendtermin(jetzt)
         {
-            automatisch(dienst, jetzt, abend);
+            takt::automatisch(dienst, jetzt);
         }
         std::thread::sleep(Duration::from_secs(30));
     }
@@ -258,19 +209,23 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     match feld(felder, "aktion") {
-        Some(aktion @ ("an" | "aus")) if aufgaben => {
-            if let Some(mut plan) = Steuerung::laden(&daten) {
-                plan.an = aktion == "an";
-                if !plan.an && anzeige.betrieb == Betrieb::Analysiert {
-                    anzeige.abbruch.store(true, Ordering::Release);
-                    anzeige.betrieb = Betrieb::Abbruch;
-                }
-                if plan.speichern(&daten).is_err() {
-                    return crate::seiten::gemeinsamer_fehler(
-                        409,
-                        "Die Einstellung konnte nicht gespeichert werden.",
-                    );
-                }
+        Some(aktion @ ("an" | "aus" | "abend" | "takt")) if aufgaben => {
+            let Some(mut plan) = Steuerung::laden(&daten) else {
+                return crate::seiten::gemeinsamer_fehler(409, "Einstellungen nicht lesbar.");
+            };
+            match aktion {
+                "an" | "aus" => plan.an = aktion == "an",
+                _ => plan.nur_abends = aktion == "abend",
+            }
+            if !plan.an && anzeige.betrieb == Betrieb::Analysiert {
+                anzeige.abbruch.store(true, Ordering::Release);
+                anzeige.betrieb = Betrieb::Abbruch;
+            }
+            if plan.speichern(&daten).is_err() {
+                return crate::seiten::gemeinsamer_fehler(
+                    409,
+                    "Die Einstellung konnte nicht gespeichert werden.",
+                );
             }
         }
         Some("starten") if anzeige.betrieb == Betrieb::Ruhe && !dienst.update_offen() => {
@@ -292,13 +247,46 @@ pub(crate) fn abschnitt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     )
 }
 
-pub(crate) fn inhalt(dienst: &Dienst, _jetzt: Zeitpunkt) -> String {
+pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     let daten = dienst.wurzel.join("daten");
+    let mut html = String::new();
+    if let Some(plan) = Steuerung::laden(&daten) {
+        html.push_str(&lokalstatus(&plan));
+        let a = dienst
+            .lokale_ki
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match a.betrieb {
+            Betrieb::Analysiert => html.push_str("<p>Lokale Analyse läuft.</p>"),
+            Betrieb::Abbruch => html.push_str("<p>Lokale Analyse wird beendet.</p>"),
+            Betrieb::Ruhe if plan.an => {
+                if let Some(zeit) = a.geprueft {
+                    let _ = write!(html, "<p>Letzte Prüfung · {}</p>", zeit_text(zeit));
+                }
+                if let Some(ab) = Zeitpunkt::aus_sekunden(plan.sperre_bis).filter(|t| *t > jetzt) {
+                    let _ = write!(
+                        html,
+                        "<p>Nächste Prüfung frühestens am {}</p>",
+                        zeit_text(ab)
+                    );
+                }
+            }
+            Betrieb::Ruhe => {}
+        }
+    } else {
+        html.push_str("<p>Einstellungen nicht lesbar.</p>");
+    }
+    if let Some(text) = speicher::ausgang(&daten) {
+        let _ = write!(
+            html,
+            "<p>Letzter Lauf · {}</p>",
+            maskiere(&depot_kern::geheimnis::maskiere(&text))
+        );
+    }
     let berichte = speicher::letzte(&daten, PAKETE);
     if berichte.is_empty() {
-        return "<p>Noch keine lokale Analyse verfügbar.</p>".into();
+        html.push_str("<p>Noch keine lokale Analyse verfügbar.</p>");
     }
-    let mut html = String::new();
     for (name, titel, bericht) in berichte {
         let _ = write!(
             html,
@@ -311,12 +299,18 @@ pub(crate) fn inhalt(dienst: &Dienst, _jetzt: Zeitpunkt) -> String {
     html
 }
 
-fn lokalstatus(p: &Steuerung) -> &'static str {
-    if p.an {
-        "<p><strong>Lokale KI ist eingeschaltet.</strong></p>"
+fn lokalstatus(p: &Steuerung) -> String {
+    let status = if p.an {
+        "eingeschaltet"
     } else {
-        "<p><strong>Lokale KI ist ausgeschaltet.</strong></p>"
-    }
+        "ausgeschaltet"
+    };
+    let takt = if p.nur_abends {
+        "Einmal nach Börsenschluss"
+    } else {
+        "Alle 5 Minuten auf offene Belege prüfen"
+    };
+    format!("<p><strong>Lokale KI ist {status}.</strong> {takt} · nur Papiergeld</p>")
 }
 
 pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
@@ -329,8 +323,13 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
     } else {
         ("an", "Lokale KI einschalten")
     };
+    let (modus, wechsel) = if plan.nur_abends {
+        ("takt", "Alle 5 Minuten prüfen")
+    } else {
+        ("abend", "Nur abends prüfen")
+    };
     format!(
-        "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button></form>",
+        "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button></form>",
         lokalstatus(&plan)
     )
 }
@@ -343,6 +342,141 @@ mod tests {
     use std::process::Command;
 
     #[cfg(unix)]
+    fn probedienst(wurzel: &Path, modus: &'static str) -> Dienst {
+        let start: crate::werkbank::Starter = Box::new(move |_, ort| {
+            let mut c = Command::new("sh");
+            c.env("ORT", ort).env("MODUS", modus).args([
+                "-c",
+                r#"
+                case "$1" in
+                    gpu) echo gpu >> "$ORT/starts"; printf '%s' '{"frei_mib":19000}' ;;
+                    laufzeit) printf '%s' '{"laufzeit":"v1.2.3","rueckfall":""}' ;;
+                    versionsprobe|aktivieren) printf '%s' '{}' ;;
+                    modellpflege) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
+                    server) cat >/dev/null ;;
+                    status) printf '%s' '{"entladen":true}' ;;
+                    weiter|analyse|sparsam)
+                        cat >> "$ORT/eingaben"
+                        if [ "$MODUS" = speicher ]; then
+                            printf '%s' '{"fehler":"speicher"}'
+                        else
+                            printf '%s' '{"antwort":"{\"analyse\":[],\"meldungen\":[{\"nr\":1,\"art\":\"markt\",\"isin\":null,\"richtung\":\"offen\"}]}"}'
+                        fi ;;
+                    *) exit 2 ;;
+                esac
+                "#,
+                "probe",
+            ]);
+            c
+        });
+        Dienst::neu(
+            wurzel.into(),
+            "lokal".into(),
+            start,
+            crate::lagerechner(Arc::new(crate::System)),
+        )
+    }
+
+    #[cfg(unix)]
+    fn warte_auf_ruhe(d: &Dienst) -> Result<(), String> {
+        let start = Instant::now();
+        while d
+            .lokale_ki
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .aktiv()
+        {
+            if start.elapsed() >= Duration::from_secs(8) {
+                return Err("Lokale Analyse läuft noch".into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn zwoelf_pruefungen_zwei_modellstarts_auch_mit_neustart() -> Result<(), String> {
+        use depot_journal::{Journal, NachrichtBeleg};
+        use std::fs;
+
+        let wurzel = std::env::temp_dir().join(crate::neues_token());
+        let daten = wurzel.join("daten");
+        fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
+        let pfad = daten.join("journal.txt");
+        Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        let tag = Datum::neu(2026, 12, 11).ok_or("Tag")?;
+        let zeit = |min, sek| Zeitpunkt::frankfurt(tag, 10, min, sek).ok_or("Zeit");
+        let melde = |min, titel: &str| -> Result<(), String> {
+            let z = zeit(min, 0)?;
+            let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+            j.belege_nachricht(&NachrichtBeleg::neu(
+                "tagesschau",
+                z,
+                titel.as_bytes(),
+                z,
+                &format!("{titel} | https://example.org/a"),
+            )?)
+            .map_err(|e| format!("{e:?}"))?;
+            Ok(())
+        };
+        // Auch mit bereits vermerktem Vorabend muss der Tagesbetrieb laufen.
+        Steuerung {
+            an: true,
+            abend: tag.plus_tage(-1),
+            ..Steuerung::default()
+        }
+        .speichern(&daten)?;
+        let mut d = probedienst(&wurzel, "ok");
+        for min in (0..60).step_by(5) {
+            match min {
+                5 => melde(1, "Erstfassung")?,
+                10 => {
+                    d = probedienst(&wurzel, "ok");
+                    melde(8, "Korrektur")?;
+                    takt::automatisch(&d, zeit(9, 59)?);
+                    assert!(
+                        d.lokale_ki
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .geprueft
+                            .is_none()
+                    );
+                }
+                15 => melde(14, "Korrektur")?,
+                _ => {}
+            }
+            let jetzt = zeit(min, 0)?;
+            let vorher = fs::read(&pfad).map_err(|e| e.to_string())?;
+            takt::automatisch(&d, jetzt);
+            warte_auf_ruhe(&d)?;
+            let a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
+            assert_eq!(a.geprueft, Some(jetzt));
+            assert!(a.leer.is_some());
+            assert_eq!(vorher, fs::read(&pfad).map_err(|e| e.to_string())?);
+            let soll = match min {
+                0 => 0,
+                5 => 1,
+                _ => 2,
+            };
+            assert_eq!(
+                speicher::erledigt(&daten).map_err(|e| e.to_string())?.len(),
+                soll
+            );
+        }
+        let starts = fs::read_to_string(wurzel.join("starts")).map_err(|e| e.to_string())?;
+        assert_eq!(starts.lines().count(), 2);
+        let eingaben = fs::read_to_string(wurzel.join("eingaben")).map_err(|e| e.to_string())?;
+        assert_eq!(eingaben.matches("Erstfassung").count(), 1);
+        assert_eq!(eingaben.matches("Korrektur").count(), 1);
+        let html = inhalt(&d, zeit(55, 0)?);
+        assert!(html.contains("0 offen. Laufzeit"));
+        assert!(html.contains("Letzte Prüfung"));
+        fs::remove_dir_all(&wurzel).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
     #[test]
     fn verpasster_abend_wird_auch_nach_dienstneustart_nur_einmal_nachgeholt() -> Result<(), String>
     {
@@ -352,7 +486,7 @@ mod tests {
         let tag = Datum::neu(2026, 12, 11).ok_or("Tag")?;
         let morgen = tag.plus_tage(1).ok_or("Morgen")?;
         let zeit = Zeitpunkt::frankfurt(morgen, 9, 0, 0).ok_or("Uhrzeit")?;
-        assert_eq!(abendtermin(zeit), Some(tag));
+
         let wurzel = std::env::temp_dir().join(crate::neues_token());
         let daten = wurzel.join("daten");
         fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
@@ -370,67 +504,25 @@ mod tests {
             .map_err(|e| format!("{e:?}"))?;
         }
         drop(j);
-        let anlegen = || {
-            let start: crate::werkbank::Starter = Box::new(|_, _| {
-                let mut c = Command::new("sh");
-                c.args([
-                "-c",
-                r#"
-                case "$1" in
-                    gpu) printf '%s' '{"frei_mib":19000}' ;;
-                    laufzeit) printf '%s' '{"laufzeit":"v1.2.3","rueckfall":""}' ;;
-                    versionsprobe|aktivieren) printf '%s' '{}' ;;
-                    modellpflege) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
-                    server) cat >/dev/null ;;
-                    status) printf '%s' '{"entladen":true}' ;;
-                    weiter|analyse) cat >/dev/null; printf '%s' '{"fehler":"speicher"}' ;;
-                    sparsam) cat >/dev/null; printf '%s' '{"fehler":"speicher"}' ;;
-                    *) exit 2 ;;
-                esac
-            "#,
-                "probe",
-            ]);
-                c
-            });
-            Dienst::neu(
-                wurzel.clone(),
-                "lokal".into(),
-                start,
-                crate::lagerechner(Arc::new(crate::System)),
-            )
-        };
         Steuerung {
             an: true,
+            nur_abends: true,
             ..Steuerung::default()
         }
         .speichern(&daten)?;
-        let d = anlegen();
-        automatisch(&d, zeit, tag);
-        let gestartet = Instant::now();
-        loop {
-            if speicher::ausgang(&daten)
-                .is_some_and(|s| s.contains("Arbeitsspeicher oder VRAM reicht"))
-            {
-                break;
-            }
-            if gestartet.elapsed() >= Duration::from_secs(8) {
-                return Err(inhalt(&d, zeit));
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let d = probedienst(&wurzel, "speicher");
+        takt::automatisch(&d, zeit);
+        warte_auf_ruhe(&d)?;
         assert!(
-            d.lokale_ki
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .vorschau
-                .as_ref()
-                .is_some_and(|v| v.offen.len() == 2)
+            speicher::ausgang(&daten)
+                .is_some_and(|s| s.contains("Arbeitsspeicher oder VRAM reicht"))
         );
+        assert_eq!(takt::vorschau(&daten, zeit)?.offen.len(), 2);
         let plan = Steuerung::laden(&daten).ok_or("Steuerung fehlt")?;
         assert_eq!(plan.abend, Some(tag));
         let spaeter = Zeitpunkt::frankfurt(morgen, 12, 0, 0).ok_or("Später")?;
-        let neu = anlegen();
-        automatisch(&neu, spaeter, tag);
+        let neu = probedienst(&wurzel, "speicher");
+        takt::automatisch(&neu, spaeter);
         assert_eq!(
             neu.lokale_ki
                 .lock()
