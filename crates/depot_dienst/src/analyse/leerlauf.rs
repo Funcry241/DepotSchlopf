@@ -17,6 +17,7 @@ pub(super) fn bericht(
     buch: &[OrderZeile],
     zeitraum: Zeitraum,
     jetzt: depot_kern::Zeitpunkt,
+    volumen: &super::handelsvolumen::Tabelle,
 ) -> String {
     let mut text = String::from(
         "\n## Leerlauf je Topf und Woche\n\nNur lesend aus Journal und Ausführungsbuch. Woche = Montag der Kalenderwoche. Gezählt werden nur entschiedene Orders (gefüllt oder verfallen).\n",
@@ -110,7 +111,7 @@ pub(super) fn bericht(
     if leer {
         text.push_str("| – | – | – | – | – | – |\n");
     }
-    kandidatenschatten::bericht(&mut text, stand, buch, zeitraum, jetzt);
+    kandidatenschatten::bericht(&mut text, stand, buch, zeitraum, jetzt, volumen);
     text
 }
 
@@ -179,7 +180,13 @@ mod tests {
             bis: mittwoch,
         };
         let jetzt = Zeitpunkt::frankfurt(mittwoch, 22, 30, 0).ok_or("Uhrzeit")?;
-        let text = bericht(&Stand::default(), &buch, zeitraum, jetzt);
+        let text = bericht(
+            &Stand::default(),
+            &buch,
+            zeitraum,
+            jetzt,
+            &crate::analyse::handelsvolumen::Tabelle::new(),
+        );
         assert!(text.contains("## Leerlauf je Topf und Woche"));
         assert!(text.contains("### Schattendepot der Kaufkandidaten"));
         assert!(text.contains("| B | 2026-11-16 | Verkauf | Stopp | 1 | 0 | 100 % |"));
@@ -190,7 +197,13 @@ mod tests {
             von: Datum::neu(2026, 11, 30).ok_or("Tag")?,
             bis: Datum::neu(2026, 12, 4).ok_or("Tag")?,
         };
-        let text = bericht(&Stand::default(), &buch, spaeter, jetzt);
+        let text = bericht(
+            &Stand::default(),
+            &buch,
+            spaeter,
+            jetzt,
+            &crate::analyse::handelsvolumen::Tabelle::new(),
+        );
         assert!(!text.contains("#7"));
         Ok(())
     }

@@ -418,7 +418,7 @@ pub(crate) fn aktivitaetsfragment(d: &Dienst) -> String {
     aktivitaet_html(d, &anzeige, &ein)
 }
 
-fn papierlernen_html(html: &mut String, daten: &Path) {
+fn papierlernen_html(html: &mut String, daten: &Path, jetzt: Zeitpunkt) {
     html.push_str(
         "<section><h3>Selbstlernen im Papierdepot</h3>\
         <p>Je Quelle oder Kaufanlass lernt DepotSchlopf aus acht abgeschlossenen Käufen. \
@@ -447,14 +447,20 @@ fn papierlernen_html(html: &mut String, daten: &Path) {
                 .map_or_else(Vec::new, |((von, _), (bis, _))| {
                     depot_lage::lernbilanz::zeilen(stand, *von, *bis)
                 });
-            (zeilen, bilanz)
+            (
+                zeilen,
+                bilanz,
+                crate::analyse::handelsvolumen::html(daten, stand, jetzt),
+            )
         });
     match belege {
         Err(_) => html.push_str("<p>Das Papierjournal ist gerade nicht lesbar.</p>"),
-        Ok((zeilen, bilanz)) if zeilen.is_empty() && bilanz.is_empty() => html.push_str(
-            "<p>Bisherige Strategie. Noch kein abgeschlossener Papiertag mit Kaufvergleich.</p>",
-        ),
-        Ok((zeilen, bilanz)) => {
+        Ok((zeilen, bilanz, volumen)) => {
+            html.push_str(&volumen);
+            if zeilen.is_empty() && bilanz.is_empty() {
+                html.push_str("<p>Bisherige Strategie. Noch kein abgeschlossener Papiertag mit Kaufvergleich.</p></section>");
+                return;
+            }
             html.push_str("<h4>Was hat das Auslassen seit Beginn gebracht?</h4>");
             for zeile in bilanz {
                 let _ = write!(html, "<p>{}</p>", maskiere(&zeile));
@@ -487,7 +493,7 @@ pub(crate) fn seite(
         "<section id=\"neuroschlopf-vergleich\"><h2>NeuroSchlopf · Belegvergleich</h2>\
         <p>Datenbasis: Papiergeld</p>",
     );
-    papierlernen_html(&mut html, &daten);
+    papierlernen_html(&mut html, &daten, jetzt);
     html.push_str(&crate::lokale_ki::abschnitt(d, jetzt));
     modellansicht::html(&mut html, &daten, tag);
     let _ = write!(
@@ -1523,7 +1529,11 @@ mod tests {
             .map_err(|e| format!("{e:?}"))?;
         drop(j);
         let mut html = String::new();
-        papierlernen_html(&mut html, &daten.0);
+        papierlernen_html(
+            &mut html,
+            &daten.0,
+            Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or("Zeit")?,
+        );
         assert!(html.contains("Noch kein abgeschlossener Papiertag"));
         assert!(!html.contains("Schattenvergleich"));
         let mut j = daten.journal()?;
@@ -1531,7 +1541,11 @@ mod tests {
             .map_err(|e| format!("{e:?}"))?;
         drop(j);
         html.clear();
-        papierlernen_html(&mut html, &daten.0);
+        papierlernen_html(
+            &mut html,
+            &daten.0,
+            Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or("Zeit")?,
+        );
         assert!(html.contains("nicht eindeutig berechenbar"));
         assert!(html.contains("&lt;Quelle&gt; · Schattenvergleich"));
         assert!(!html.contains("<Quelle>"));

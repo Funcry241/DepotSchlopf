@@ -1,10 +1,8 @@
 use std::fmt::Write as _;
 
-use depot_journal::Stand;
-use depot_kern::Zeitpunkt;
-use depot_lage::kandidatenschatten::positionen::{Positionsstand, Richtung, auswertung};
+use depot_lage::kandidatenschatten::positionen::{Positionsstand, Positionszeile, Richtung};
 
-use super::{Zeitraum, prozent};
+use super::prozent;
 
 fn ergebnis(stand: Positionsstand) -> String {
     match stand {
@@ -16,8 +14,7 @@ fn ergebnis(stand: Positionsstand) -> String {
     }
 }
 
-pub(super) fn bericht(text: &mut String, stand: &Stand, zeitraum: Zeitraum, jetzt: Zeitpunkt) {
-    let zeilen = auswertung(stand, zeitraum.von, zeitraum.bis, jetzt);
+pub(super) fn bericht(text: &mut String, zeilen: &[Positionszeile]) {
     if zeilen.is_empty() {
         return;
     }
@@ -30,7 +27,7 @@ pub(super) fn bericht(text: &mut String, stand: &Stand, zeitraum: Zeitraum, jetz
         "|---|---|---|---|---:|---:|\n"
     ));
     for zeile in zeilen {
-        let these = zeile.these;
+        let these = &zeile.these;
         let richtung = match these.richtung {
             Richtung::Halten => "Halten",
             Richtung::Verkaufen => "Verkaufen",
