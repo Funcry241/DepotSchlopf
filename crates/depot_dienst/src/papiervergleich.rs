@@ -381,8 +381,8 @@ mod tests {
             ergaenze(ort, j.stand(), zeit(18, 9)?)?;
             beleg(j, 18, 12_000)?;
             ergaenze(ort, j.stand(), zeit(18, 19)?)?;
-            let vorher = fs::read(ort.join(DATEI)).map_err(|e| e.to_string())?;
-            assert_eq!(vorher, kopf(tag(18)?).as_bytes());
+            let vorher = fs::read_to_string(ort.join(DATEI)).map_err(|e| e.to_string())?;
+            assert_eq!(vorher, kopf(tag(18)?));
             let wer = BeraterId::Maus;
             let id =
                 NeuroAuftragId::neu(&"a".repeat(64), NeuroRunde::Erstfrage).ok_or("Kennung")?;
@@ -414,7 +414,7 @@ mod tests {
             assert!(m.fest.tage.is_empty());
             assert_eq!(m.vorlaeufig.map(|t| t.ki), Some(Cent(1)));
             assert_eq!(
-                fs::read(ort.join(DATEI)).map_err(|e| e.to_string())?,
+                fs::read_to_string(ort.join(DATEI)).map_err(|e| e.to_string())?,
                 vorher
             );
             for s in [
@@ -432,9 +432,9 @@ mod tests {
                 };
                 assert_eq!((t.ki, t.forschung.netto), (Cent(1), Cent(99_999)));
             }
-            let nachher = fs::read(ort.join(DATEI)).map_err(|e| e.to_string())?;
+            let nachher = fs::read_to_string(ort.join(DATEI)).map_err(|e| e.to_string())?;
             assert!(nachher.starts_with(&vorher));
-            assert_eq!(nachher.iter().filter(|&&b| b == b'\n').count(), 3);
+            assert_eq!(nachher.lines().count(), 3);
             Ok(())
         })
     }
