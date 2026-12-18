@@ -191,23 +191,32 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
         depot_lage::datum_text(m.start)
     );
     if let Some(t) = m.tage.last() {
-        s.push_str("<table><thead><tr><th>Reihe</th><th>Netto</th><th>Seit Start</th><th>Bargeld</th></tr></thead><tbody>");
+        s.push_str(
+            r#"<table><thead><tr><th>Reihe</th><th class="z">Seit Start</th></tr></thead><tbody>"#,
+        );
         for (name, w) in reihen(t) {
             let _ = write!(
                 s,
-                "<tr><th>{name}</th><td>{}</td><td>{}</td><td>{}</td></tr>",
-                w.netto,
-                differenz(w.netto, START),
-                w.bar
+                r#"<tr><th scope="row">{name}</th><td class="z">{}</td></tr>"#,
+                differenz(w.netto, START)
             );
         }
         let _ = write!(
             s,
-            "</tbody></table><p>R2 gegenüber R0 {} · gegenüber R3 {} · KI-Kosten {}</p>",
+            "</tbody></table><p>R2 gegenüber R0 {}<br>R2 gegenüber R3 {}<br>KI-Kosten {}</p>",
             differenz(t.forschung.netto, t.halten.netto),
             differenz(t.forschung.netto, t.mechanisch.netto),
             t.ki
         );
+        s.push_str("<details><summary>Netto, Bargeld und Gebühren</summary>");
+        for (name, w) in reihen(t) {
+            let _ = write!(
+                s,
+                "<p><strong>{name}</strong><br>Netto {}<br>Bargeld {}<br>Gebühren {}</p>",
+                w.netto, w.bar, w.gebuehren
+            );
+        }
+        s.push_str("</details>");
     }
     let _ = write!(s, "<p>{MODELL}</p>");
     s
@@ -312,21 +321,25 @@ mod tests {
             ergaenze(&ort, j.stand(), zeit(20, 21)?)?;
             assert_eq!(inhalt()?, erster);
             beleg(&mut j, 21, 12_100)?;
+            // Das Journal hält eine exklusive Dateisperre. Vor dem unabhängigen
+            // Bytevergleich den Stand übernehmen und den Journalzugriff beenden.
+            let stand = j.stand().clone();
+            drop(j);
             let vorher = fs::read(&pfad).map_err(|e| e.to_string())?;
             let jetzt = zeit(21, 19)?;
-            ergaenze(&ort, j.stand(), jetzt)?;
+            ergaenze(&ort, &stand, jetzt)?;
             let folge = inhalt()?;
             assert!(folge.starts_with(&erster));
             assert_eq!(folge.lines().count(), 4);
-            let anzeige = html(&ort, j.stand(), jetzt);
-            let export = bericht(&ort, j.stand(), jetzt, tag(18)?, tag(21)?);
+            let anzeige = html(&ort, &stand, jetzt);
+            let export = bericht(&ort, &stand, jetzt, tag(18)?, tag(21)?);
             for text in ["R0", "R1", "R2", "R3", "1.006,02 €", "Tiered"] {
                 assert!(anzeige.contains(text) && export.contains(text), "{text}");
             }
             assert_eq!(vorher, fs::read(&pfad).map_err(|e| e.to_string())?);
             fs::write(&aus, folge.trim_end()).map_err(|e| e.to_string())?;
-            assert_eq!(ergaenze(&ort, j.stand(), jetzt), Err(BRUCH));
-            assert!(lesen(&ort, j.stand(), jetzt).is_err());
+            assert_eq!(ergaenze(&ort, &stand, jetzt), Err(BRUCH));
+            assert!(lesen(&ort, &stand, jetzt).is_err());
             assert_eq!(inhalt()?, folge.trim_end());
             Ok(())
         })();
