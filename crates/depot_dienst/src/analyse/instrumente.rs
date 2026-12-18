@@ -198,9 +198,11 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
     } else {
         Monat::default()
     };
+    let mut papier = String::new();
     let wert = journal(d, echt, |s, zeilen| {
         if !echt {
             kosten = monat(d, s, heute, false).unwrap_or_default();
+            papier = crate::papiervergleich::html(&daten, s, jetzt);
         }
         let erster = Datum::neu(heute.jahr(), heute.monat(), 1)?;
         kosten.gebuehren = s
@@ -274,6 +276,7 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
             depot_lage::datum_text(tag)
         );
     }
+    html.push_str(&papier);
     let mut zaehlwerk = String::new();
     zaehler(&mut zaehlwerk, &kosten, heute, monatsgrund);
     Messung {

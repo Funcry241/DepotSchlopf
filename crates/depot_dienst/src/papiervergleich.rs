@@ -1,0 +1,336 @@
+//! Der einzelne Dienst-Arbeiter schreibt den Papiervergleich. Anzeige und Export
+//! akzeptieren nur eine vollständige, aus dem Papierjournal reproduzierbare Folge.
+use std::{
+    fmt::Write as _,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::Path,
+};
+
+use depot_journal::Stand;
+use depot_kern::{Boerse, Cent, Datum, Zeitpunkt};
+use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
+
+const DATEI: &str = "papier/vergleich-v1.tsv";
+const KOPF: &str = "DepotSchlopf-Papiervergleich-v1";
+const FEHLER: &str = "Papiervergleich nicht lesbar";
+const BRUCH: &str = "Die gespeicherten Tage stimmen nicht mit den Belegen überein";
+const MODELL: &str = "Modell mit ganzen Stücken, Spread und Tiered-Gebühren. Schlusswerte vor Steuern, ohne fiktiven Verkauf. R2 nutzt die gemeinsamen Kaufideen und Limits, R3 die drei stärksten Werte über 20 Tage. Je bis zu drei gleich gewichtete Positionen für fünf Börsentage mit demselben Schutzstopp. Gebuchte Papier-KI-Kosten belasten nur R2.";
+
+fn starttag(jetzt: Zeitpunkt) -> Option<Datum> {
+    let mut tag = jetzt.frankfurt_tag()?;
+    while !Boerse::Xetra.handelstag(tag) || Boerse::Xetra.schluss(tag)? <= jetzt {
+        tag = tag.plus_tage(1)?;
+    }
+    Some(tag)
+}
+
+fn kopf(start: Datum) -> String {
+    format!(
+        "{KOPF}\t{start}\t{}\tCent\tModell Tiered und Spread\nTag\tR0\tBar0\tGeb0\tR1\tBar1\tGeb1\tR2\tBar2\tGeb2\tR3\tBar3\tGeb3\tKI\tR2-Start\tR2-R0\tR2-R3\tBelege\n",
+        START.0
+    )
+}
+
+fn text(m: &Messung) -> Result<String, &'static str> {
+    let mut s = kopf(m.start);
+    for t in &m.tage {
+        let _ = write!(s, "{}", t.tag);
+        for w in [&t.halten, &t.regel, &t.forschung, &t.mechanisch] {
+            let _ = write!(s, "\t{}\t{}\t{}", w.netto.0, w.bar.0, w.gebuehren.0);
+        }
+        let _ = write!(s, "\t{}", t.ki.0);
+        for basis in [START, t.halten.netto, t.mechanisch.netto] {
+            let _ = write!(
+                s,
+                "\t{}",
+                t.forschung.netto.checked_sub(basis).ok_or(BRUCH)?.0
+            );
+        }
+        let _ = writeln!(s, "\t{}", t.gruende.join(" · "));
+    }
+    Ok(s)
+}
+
+fn lies(protokoll: &File) -> Result<String, &'static str> {
+    if protokoll.metadata().map_err(|_| FEHLER)?.len() > 16 * 1024 * 1024 {
+        return Err(FEHLER);
+    }
+    let mut s = String::new();
+    protokoll
+        .take(16 * 1024 * 1024 + 1)
+        .read_to_string(&mut s)
+        .map_err(|_| FEHLER)?;
+    Ok(s)
+}
+
+fn anfang(alt: &str) -> Result<Datum, &'static str> {
+    let tag = alt
+        .lines()
+        .next()
+        .and_then(|zeile| zeile.split('\t').nth(1))
+        .and_then(Datum::lies)
+        .filter(|tag| Boerse::Xetra.handelstag(*tag))
+        .ok_or(BRUCH)?;
+    if !alt.starts_with(&kopf(tag)) || !alt.ends_with('\n') {
+        return Err(BRUCH);
+    }
+    Ok(tag)
+}
+
+fn ergaenze(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Result<(), &'static str> {
+    fs::create_dir_all(daten.join("papier")).map_err(|_| FEHLER)?;
+    let mut protokoll = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(daten.join(DATEI))
+        .map_err(|_| FEHLER)?;
+    protokoll.try_lock().map_err(|_| FEHLER)?;
+    let alt = lies(&protokoll)?;
+    let start = if alt.is_empty() {
+        starttag(jetzt).ok_or(FEHLER)?
+    } else {
+        anfang(&alt)?
+    };
+    let neu = text(&messen(stand, start, jetzt))?;
+    let rest = neu.strip_prefix(&alt).ok_or(BRUCH)?;
+    if !rest.is_empty() {
+        protokoll
+            .write_all(rest.as_bytes())
+            .and_then(|()| protokoll.sync_data())
+            .map_err(|_| FEHLER)?;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct Schreiber {
+    zuletzt: Option<(Datum, usize, bool, bool)>,
+}
+
+impl Schreiber {
+    pub fn aktualisiere(&mut self, daten: &Path, stand: &Stand, zeilen: usize, jetzt: Zeitpunkt) {
+        let Some(tag) = jetzt.frankfurt_tag() else {
+            return;
+        };
+        let vorbei = |b: Boerse| b.schluss(tag).is_some_and(|s| s <= jetzt);
+        let standort = (tag, zeilen, vorbei(Boerse::Xetra), vorbei(Boerse::Nyse));
+        if self.zuletzt == Some(standort) || stand.toepfe().is_empty() {
+            return;
+        }
+        // Bei Schreibproblemen bleibt das Urteil offen. Der nächste Durchlauf versucht es erneut.
+        if ergaenze(daten, stand, jetzt).is_ok() {
+            self.zuletzt = Some(standort);
+        }
+    }
+}
+
+pub(super) fn lesen(
+    daten: &Path,
+    stand: &Stand,
+    jetzt: Zeitpunkt,
+) -> Result<Messung, &'static str> {
+    let protokoll = File::open(daten.join(DATEI)).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "Erster Dienstlauf steht aus"
+        } else {
+            FEHLER
+        }
+    })?;
+    let alt = lies(&protokoll)?;
+    let m = messen(stand, anfang(&alt)?, jetzt);
+    if text(&m)? != alt {
+        return Err(BRUCH);
+    }
+    Ok(m)
+}
+
+fn reihen(t: &Tag) -> [(&'static str, &Wert); 4] {
+    [
+        ("R0 · EUNL halten", &t.halten),
+        ("R1 · EUNL nach Regel", &t.regel),
+        ("R2 · KI-Auswahl", &t.forschung),
+        ("R3 · Kursstärke ohne KI", &t.mechanisch),
+    ]
+}
+
+fn differenz(wert: Cent, basis: Cent) -> String {
+    wert.checked_sub(basis)
+        .map_or_else(|| "offen".into(), |w| w.to_string())
+}
+
+fn standtext(m: &Messung) -> String {
+    let letzte = m.tage.last().map_or_else(
+        || "Noch kein vollständiger Tag".to_owned(),
+        |t| {
+            format!(
+                "{} Handelstage bis {}",
+                m.tage.len(),
+                depot_lage::datum_text(t.tag)
+            )
+        },
+    );
+    if let Some((tag, grund)) = &m.offen {
+        format!("{letzte} · OFFEN am {tag} · {grund}")
+    } else if m.tage.last().is_some_and(|t| !t.rang_vollstaendig) {
+        format!("{letzte} · R3 offen wegen fehlender Rangbelege")
+    } else {
+        letzte
+    }
+}
+
+pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
+    let m = match lesen(daten, stand, jetzt) {
+        Ok(m) => m,
+        Err(e) => return format!("<p>Papiervergleich offen · {e}</p>"),
+    };
+    let status = depot_lage::html::maskiere(&standtext(&m));
+    let mut s = format!(
+        "<h4>Papiervergleich ab {} · {START}</h4><p>{status}</p>",
+        depot_lage::datum_text(m.start)
+    );
+    if let Some(t) = m.tage.last() {
+        s.push_str("<table><thead><tr><th>Reihe</th><th>Netto</th><th>Seit Start</th><th>Bargeld</th></tr></thead><tbody>");
+        for (name, w) in reihen(t) {
+            let _ = write!(
+                s,
+                "<tr><th>{name}</th><td>{}</td><td>{}</td><td>{}</td></tr>",
+                w.netto,
+                differenz(w.netto, START),
+                w.bar
+            );
+        }
+        let _ = write!(
+            s,
+            "</tbody></table><p>R2 gegenüber R0 {} · gegenüber R3 {} · KI-Kosten {}</p>",
+            differenz(t.forschung.netto, t.halten.netto),
+            differenz(t.forschung.netto, t.mechanisch.netto),
+            t.ki
+        );
+    }
+    let _ = write!(s, "<p>{MODELL}</p>");
+    s
+}
+
+pub(super) fn bericht(
+    daten: &Path,
+    stand: &Stand,
+    jetzt: Zeitpunkt,
+    von: Datum,
+    bis: Datum,
+) -> String {
+    let mut s = String::from("\n## Papiervergleich mit 1.000 €\n\n");
+    let m = match lesen(daten, stand, jetzt) {
+        Ok(m) => m,
+        Err(e) => return format!("{s}OFFEN · {e}\n"),
+    };
+    let _ = writeln!(s, "Start {} · {}\n\n{MODELL}\n", m.start, standtext(&m));
+    s.push_str("| Tag | Reihe | Netto | Seit Start | Bargeld | Gebühren |\n|---|---|---:|---:|---:|---:|\n");
+    for t in m.tage.iter().filter(|t| (von..=bis).contains(&t.tag)) {
+        for (name, w) in reihen(t) {
+            let _ = writeln!(
+                s,
+                "| {} | {name} | {} | {} | {} | {} |",
+                t.tag,
+                w.netto,
+                differenz(w.netto, START),
+                w.bar,
+                w.gebuehren
+            );
+        }
+    }
+    s.push('\n');
+    for t in m.tage.iter().filter(|t| (von..=bis).contains(&t.tag)) {
+        let _ = writeln!(
+            s,
+            "- {} · KI seit Start {} · R2 gegenüber R0 {} · gegenüber R3 {} · {}",
+            t.tag,
+            t.ki,
+            differenz(t.forschung.netto, t.halten.netto),
+            differenz(t.forschung.netto, t.mechanisch.netto),
+            t.gruende.join(" · ")
+        );
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use depot_journal::{Journal, KursBeleg};
+    use depot_kern::{Herkunft, Isin, Kurs, messlatte::ibkr::LANGFRIST};
+
+    fn tag(t: u8) -> Result<Datum, String> {
+        Datum::neu(2026, 12, t).ok_or_else(|| "Datum".into())
+    }
+    fn zeit(t: u8, h: u8) -> Result<Zeitpunkt, String> {
+        Zeitpunkt::frankfurt(tag(t)?, h, 0, 0).ok_or_else(|| "Zeit".into())
+    }
+    fn beleg(j: &mut Journal, d: u8, cent: i64) -> Result<(), String> {
+        let datum = tag(d)?;
+        let schluss = Boerse::Xetra.schluss(datum).ok_or("Schluss")?;
+        let etf = Isin::neu(LANGFRIST.etf_isin).map_err(|e| format!("{e:?}"))?;
+        let k = Kurs::neu(Cent(cent), "EUR", datum, schluss, Herkunft::Quelle)
+            .map_err(|e| format!("{e:?}"))?;
+        let b = KursBeleg::neu("alphavantage", schluss, b"Kurs", etf, k)?;
+        j.belege_kurs(&b).map_err(|e| format!("{e:?}"))?;
+        j.schliesse_ab(datum, START, &"a".repeat(64))
+            .map_err(|e| format!("{e:?}"))
+    }
+
+    #[test]
+    fn feiertag_und_spaeter_start() -> Result<(), String> {
+        assert_eq!(starttag(zeit(18, 18)?), Some(tag(21)?));
+        assert_eq!(starttag(zeit(25, 10)?), Some(tag(28)?));
+        assert_eq!(starttag(zeit(30, 15)?), Datum::neu(2027, 1, 4));
+        Ok(())
+    }
+
+    #[test]
+    fn neustart_luecke_wiederholung_und_abweichender_beleg() -> Result<(), String> {
+        let ort = std::env::temp_dir().join(format!("depot-m1-{}", std::process::id()));
+        fs::create_dir(&ort).map_err(|e| e.to_string())?;
+        let probe = (|| -> Result<(), String> {
+            let pfad = ort.join("journal.txt");
+            Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+            let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+            ergaenze(&ort, j.stand(), zeit(18, 9)?)?;
+            let aus = ort.join(DATEI);
+            let inhalt = || fs::read_to_string(&aus).map_err(|e| e.to_string());
+            assert_eq!(inhalt()?, kopf(tag(18)?));
+            ergaenze(&ort, j.stand(), zeit(18, 18)?)?;
+            assert!(lesen(&ort, j.stand(), zeit(18, 18)?)?.offen.is_some());
+            assert_eq!(inhalt()?, kopf(tag(18)?));
+            beleg(&mut j, 18, 12_000)?;
+            ergaenze(&ort, j.stand(), zeit(18, 19)?)?;
+            let erster = inhalt()?;
+            assert_eq!(erster.lines().count(), 3);
+            drop(j);
+            let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+            ergaenze(&ort, j.stand(), zeit(18, 20)?)?;
+            ergaenze(&ort, j.stand(), zeit(20, 21)?)?;
+            assert_eq!(inhalt()?, erster);
+            beleg(&mut j, 21, 12_100)?;
+            let vorher = fs::read(&pfad).map_err(|e| e.to_string())?;
+            let jetzt = zeit(21, 19)?;
+            ergaenze(&ort, j.stand(), jetzt)?;
+            let folge = inhalt()?;
+            assert!(folge.starts_with(&erster));
+            assert_eq!(folge.lines().count(), 4);
+            let anzeige = html(&ort, j.stand(), jetzt);
+            let export = bericht(&ort, j.stand(), jetzt, tag(18)?, tag(21)?);
+            for text in ["R0", "R1", "R2", "R3", "1.006,02 €", "Tiered"] {
+                assert!(anzeige.contains(text) && export.contains(text), "{text}");
+            }
+            assert_eq!(vorher, fs::read(&pfad).map_err(|e| e.to_string())?);
+            fs::write(&aus, folge.trim_end()).map_err(|e| e.to_string())?;
+            assert_eq!(ergaenze(&ort, j.stand(), jetzt), Err(BRUCH));
+            assert!(lesen(&ort, j.stand(), jetzt).is_err());
+            assert_eq!(inhalt()?, folge.trim_end());
+            Ok(())
+        })();
+        fs::remove_dir_all(ort).map_err(|e| e.to_string())?;
+        probe
+    }
+}
