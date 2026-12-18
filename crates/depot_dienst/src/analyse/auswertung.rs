@@ -89,7 +89,13 @@ fn belege(s: &mut String, schutz: &Schutz, e: &Entscheidung<'_>) {
     s.push_str("</dl>");
 }
 
-fn warum(s: &mut String, stand: &Stand, zeilen: &[(Art, String)], zeit: Zeitraum) {
+fn warum(
+    s: &mut String,
+    stand: &Stand,
+    zeilen: &[(Art, String)],
+    zeit: Zeitraum,
+    stress: Option<&super::ciss::Archiv>,
+) {
     let tage = entscheidungsbelege(stand, zeit);
     let mut schutz = Schutz::laden();
     for (_, text) in zeilen.iter().filter(|(a, _)| *a == Art::IbkrPapierStart) {
@@ -137,6 +143,9 @@ fn warum(s: &mut String, stand: &Stand, zeilen: &[(Art, String)], zeit: Zeitraum
             );
         } else {
             s.push_str("<p>Wissensstand OFFEN · Der genaue Zeitpunkt fehlt. Nur protokollierte Angaben.</p>");
+        }
+        if let Some(archiv) = stress {
+            let _ = write!(s, "<p>{}</p>", maskiere(&archiv.zum_tag(stand, tag)));
         }
         belege(s, &schutz, e);
         let _ = write!(s, "<p><b>Beschluss</b> · {beschluss}</p>");
@@ -429,7 +438,13 @@ fn gegenrechnung(s: &mut String, stand: &Stand, ex: &ExTage, zeit: Zeitraum, jet
     }
 }
 
-fn anzeigen(stand: &Stand, zeilen: &[(Art, String)], jetzt: Zeitpunkt, echt: bool) -> String {
+fn anzeigen(
+    stand: &Stand,
+    zeilen: &[(Art, String)],
+    jetzt: Zeitpunkt,
+    echt: bool,
+    daten: &std::path::Path,
+) -> String {
     let Some(bis) = jetzt.frankfurt_tag() else {
         return "Datum OFFEN".into();
     };
@@ -440,7 +455,11 @@ fn anzeigen(stand: &Stand, zeilen: &[(Art, String)], jetzt: Zeitpunkt, echt: boo
     let mut s = String::from(
         r#"<div class="entscheidung"><div><h2>Warum?</h2><p>Letzte 30 Tagesentscheidungen aus einem Jahr</p>"#,
     );
-    warum(&mut s, stand, zeilen, zeit);
+    let stress = (!echt).then(|| super::ciss::Archiv::laden(daten, jetzt));
+    if let Some(archiv) = &stress {
+        let _ = write!(s, "<p>{}</p>", maskiere(&archiv.heute(bis)));
+    }
+    warum(&mut s, stand, zeilen, zeit, stress.as_ref());
     let pfad = if echt {
         "/echt/gespraeche"
     } else {
@@ -474,8 +493,10 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
         },
         true,
         || {
-            journal(d, echt, |s, z| anzeigen(s, z, jetzt, echt))
-                .unwrap_or_else(|| "OFFEN · Kein bestätigtes Journal verfügbar.".into())
+            journal(d, echt, |s, z| {
+                anzeigen(s, z, jetzt, echt, &d.wurzel.join("daten"))
+            })
+            .unwrap_or_else(|| "OFFEN · Kein bestätigtes Journal verfügbar.".into())
         },
     );
     format!(
@@ -488,6 +509,17 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ciss_erscheint_ausschliesslich_im_papierbereich() -> Result<(), String> {
+        let jetzt = Zeitpunkt::lies("2026-12-18T07:15:00Z").ok_or("Zeit")?;
+        let daten = std::env::temp_dir().join(crate::neues_token());
+        let stand = Stand::default();
+        assert!(anzeigen(&stand, &[], jetzt, false, &daten).contains("EZB New CISS"));
+        assert!(!anzeigen(&stand, &[], jetzt, true, &daten).contains("EZB New CISS"));
+        assert!(!daten.exists());
+        Ok(())
+    }
+
     #[test]
     fn faelligkeit_ist_kein_ergebnis() -> Result<(), String> {
         let tag = depot_kern::Datum::neu(2026, 11, 24).ok_or("Tag")?;

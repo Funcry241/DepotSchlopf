@@ -555,6 +555,19 @@ fn termine(wurzel: &Path, journal_pfad: &Path) -> ExitCode {
     for fehler in sec.fehler {
         eprintln!("[Sammler] SEC: {fehler}.");
     }
+    // Eigener Zeitrahmen und eigenes Papierjournal. Ausfall hat keinen Einfluss auf Termine.
+    match depot_sammler::ciss::sammle(
+        &daten,
+        &mut Https::mit_zeitgrenze(Duration::from_secs(5)),
+        &zugang,
+        &mut jetzt,
+    ) {
+        Ok(Some(tag)) => {
+            println!("[Sammler] EZB New CISS vom {tag} für den Papiervergleich erfasst.");
+        }
+        Ok(None) => {}
+        Err(grund) => eprintln!("[Sammler] EZB New CISS für den Papiervergleich fehlt. {grund}"),
+    }
     if ezb_ok && kalender_ok && fed_ok {
         ExitCode::SUCCESS
     } else {
