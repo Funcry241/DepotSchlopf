@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Offene Papierabschlüsse über Mitternacht beachten und späte KI-Kosten vor der endgültigen Vergleichszeile erfassen (#546)
+pfade:
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_sim/src/papiervergleich.rs

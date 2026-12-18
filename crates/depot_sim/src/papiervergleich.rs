@@ -336,9 +336,8 @@ pub fn messen(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Messung {
         if tag == heute && XETRA.schluss(tag).is_none_or(|t| t > jetzt) {
             break;
         }
-        // Im Abendbetrieb können nach dem Xetra-Abruf noch Beschlüsse und Kosten
-        // für denselben Tag folgen. Erst den abgeschlossenen Papiertag festschreiben.
-        if tag == heute && XETRA.handelstag(tag) && stand.schlussbeleg(tag).is_none() {
+        // Auch rückblickend belegt ein Kurs allein keinen abgeschlossenen Papiertag.
+        if XETRA.handelstag(tag) && stand.schlussbeleg(tag).is_none() {
             aus.offen = Some((tag, "Papierabschluss steht aus".into()));
             break;
         }
