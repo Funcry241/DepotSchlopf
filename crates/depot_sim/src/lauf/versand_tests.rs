@@ -1259,6 +1259,25 @@ fn befund_2_a02_abbruch_beim_wiederanlauf_nutzt_die_laufuhr() -> Result<(), Lauf
 struct MitAbrechnung(Drehbuch, Option<depot_journal::KiAbrechnung>);
 
 impl crate::Berater for MitAbrechnung {
+    fn quellenvoten(&mut self) -> crate::kandidatenschatten::quellengewinn::votum::Voten {
+        use crate::kandidatenschatten::quellengewinn::votum::Wahl;
+        self.0
+            .antworten
+            .values()
+            .filter_map(|a| a.vorschlag.as_ref())
+            .flat_map(|v| &v.belege)
+            .map(|(isin, nummern)| {
+                let wahlen = nummern
+                    .iter()
+                    .copied()
+                    .take(2)
+                    .zip([Wahl::Bar, Wahl::Gleich])
+                    .collect();
+                (isin.clone(), wahlen)
+            })
+            .collect()
+    }
+
     fn vorschlagen(
         &mut self,
         e: depot_journal::AufrufErlaubnis,
@@ -1281,6 +1300,36 @@ impl crate::Berater for MitAbrechnung {
     fn abrechnung(&mut self) -> Option<depot_journal::KiAbrechnung> {
         self.1.take()
     }
+}
+
+fn pruefe_quellenvergleich(
+    stand: &depot_journal::Stand,
+    tag: Datum,
+    bericht: &crate::kandidatenschatten::quellengewinn::Bericht,
+    ertrag: Cent,
+) -> Result<(), LaufFehler> {
+    use crate::kandidatenschatten::quellengewinn::vergleich;
+    let v = vergleich::am(stand, tag, bericht).ok_or_else(|| halt("Vergleich fehlt"))?;
+    let a = v
+        .quellen
+        .get("test-a")
+        .and_then(|zeile| zeile.last())
+        .ok_or_else(|| halt("A"))?;
+    let b = v
+        .quellen
+        .get("test-b")
+        .and_then(|zeile| zeile.last())
+        .ok_or_else(|| halt("B"))?;
+    // Drei Zitate, ein Kauf. B ist der erste Beleg, ohne B hätte die KI
+    // ausdrücklich verzichtet. Ohne A hätte sie dasselbe gekauft.
+    assert!(v.referenz.iter().all(|p| p.faelle == 1));
+    assert_eq!(a.regel.beitrag(), Some(Cent::NULL));
+    assert_eq!(b.regel.beitrag(), Some(Cent::NULL));
+    assert_eq!(a.vorab.beitrag(), Some(Cent::NULL), "{v:?}");
+    assert_eq!(b.vorab.beitrag(), Some(ertrag));
+    assert!(b.vorab.ohne < Cent::NULL);
+    assert_eq!(b.vorab.mit, a.regel.mit);
+    Ok(())
 }
 
 #[test]
@@ -1364,6 +1413,11 @@ fn quellengewinn_vom_originalbeleg_bis_zum_neustart() -> Result<(), LaufFehler> 
             }
             assert_eq!(bestand.stueck, 0);
             assert!(netto < Cent::NULL);
+            pruefe_quellenvergleich(stand, tag, &heute, netto)?;
+            assert!(
+                quellengewinn::vergleich::am(stand, von, &damals)
+                    .is_some_and(|p| p.quellen.is_empty())
+            );
             assert_eq!(
                 a.gesamt.netto.checked_add(b.gesamt.netto),
                 netto.checked_sub(a.ki).and_then(|n| n.checked_sub(b.ki))
@@ -1439,6 +1493,17 @@ fn quellengewinn_veraendert_die_belegte_folgende_frage() -> Result<(), LaufFehle
             drop(j);
             j = ort.journal()?;
             let stand = j.stand();
+            let probe = quellengewinn::vergleich::am(stand, tag, &bericht)
+                .ok_or_else(|| halt("Vergleich"))?;
+            let a = probe
+                .quellen
+                .get("test-a")
+                .and_then(|z| z.first())
+                .ok_or_else(|| halt("Quelle A"))?;
+            assert_eq!(a.regel.bar, 8);
+            assert_eq!(a.regel, a.vorab);
+            assert!(a.regel.beitrag().is_some_and(|betrag| betrag < Cent::NULL));
+            assert!(!probe.quellen.contains_key("test-b"));
             let vorher = nachrichtenbelege_ohne_sec_am(stand, tag, zeit);
             let nachher = nachrichtenbelege_am(stand, tag, zeit);
             assert_eq!(vorher.first().map(|n| n.quelle()), Some("test-a"));

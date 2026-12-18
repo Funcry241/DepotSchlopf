@@ -284,3 +284,104 @@ fn rang_bleibt_beim_neustart_gebunden_und_laesst_warnungen_am_platz() -> Result<
     );
     Ok(())
 }
+
+#[test]
+fn ohne_quelle_rechnet_jeden_kauf_einmal_und_behaelt_die_beratung() -> Result<(), &'static str> {
+    use super::votum::Wahl::{Bar, Gleich};
+    let mut probe = Gegenprobe::default();
+    let mut fall = Fall {
+        von: tag(1)?,
+        bis: tag(3)?,
+        einstand: Cent(10_000),
+        netto: Cent(-205),
+        ki: Cent(5),
+    };
+    let kurz = tag(5)?;
+    let lang = tag(2)?;
+    // Ein Verzicht erspart den Handelsverlust, nicht die KI-Ausgabe.
+    probe
+        .buche(
+            fall,
+            &BTreeSet::from(["a".into()]),
+            &BTreeMap::new(),
+            kurz,
+            lang,
+        )
+        .ok_or("Alt")?;
+    fall.bis = tag(6)?;
+    fall.netto = Cent(399);
+    fall.ki = Cent(11);
+    probe
+        .buche(
+            fall,
+            &BTreeSet::from(["a".into(), "b".into()]),
+            &BTreeMap::from([("a".into(), Bar), ("b".into(), Gleich)]),
+            kurz,
+            lang,
+        )
+        .ok_or("Gemeinsam")?;
+    fall.bis = tag(0)?;
+    fall.von = tag(0)?;
+    fall.netto = Cent(33);
+    probe
+        .buche(
+            fall,
+            &BTreeSet::from(["b".into()]),
+            &BTreeMap::new(),
+            kurz,
+            lang,
+        )
+        .ok_or("Früher")?;
+    let [aktuell, weit, gesamt] = probe.referenz;
+    assert_eq!((aktuell.faelle, weit.faelle, gesamt.faelle), (1, 2, 3));
+    assert_eq!(
+        (aktuell.mit, weit.mit, gesamt.mit),
+        (Cent(399), Cent(194), Cent(227))
+    );
+    let [a, a_lang, _] = probe.quellen.get("a").ok_or("A")?;
+    let [b, _, b_gesamt] = probe.quellen.get("b").ok_or("B")?;
+    assert_eq!(a.regel.beitrag(), Some(Cent::NULL));
+    assert_eq!(b.regel.beitrag(), Some(Cent::NULL));
+    assert_eq!(a_lang.regel.beitrag(), Some(Cent(-200)));
+    assert_eq!(a_lang.regel.ohne, Cent(394));
+    assert_eq!(a_lang.vorab.faelle, 1);
+    assert_eq!(
+        (a.vorab.mit, a.vorab.ohne, a.vorab.beitrag()),
+        (Cent(399), Cent(-11), Some(Cent(410)))
+    );
+    assert_eq!(b.vorab.beitrag(), Some(Cent::NULL));
+    assert_eq!(b_gesamt.regel.beitrag(), Some(Cent(44)));
+    assert_eq!(b_gesamt.vorab.faelle, 1);
+    Ok(())
+}
+
+#[test]
+fn ohne_quelle_keine_erfundene_null_bei_fehlern() -> Result<(), &'static str> {
+    use super::vergleich::Paar;
+    assert_eq!(Paar::default().beitrag(), None);
+    let p = Paar {
+        faelle: 1,
+        bar: 1,
+        mit: Cent(i64::MAX),
+        ohne: Cent(-1),
+    };
+    assert_eq!(p.beitrag(), None);
+    let mut gegenprobe = Gegenprobe::default();
+    let f = Fall {
+        von: tag(0)?,
+        bis: tag(0)?,
+        einstand: Cent(50),
+        netto: Cent(i64::MIN),
+        ki: Cent::NULL,
+    };
+    let q = BTreeSet::from(["a".to_owned()]);
+    gegenprobe
+        .buche(f, &q, &BTreeMap::new(), tag(0)?, tag(0)?)
+        .ok_or("Fall")?;
+    assert!(
+        gegenprobe
+            .buche(f, &q, &BTreeMap::new(), tag(0)?, tag(0)?)
+            .is_none()
+    );
+    Ok(())
+}

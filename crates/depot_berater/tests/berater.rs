@@ -613,6 +613,67 @@ fn dachs_schlaegt_vor_und_die_kosten_stehen_dabei() -> Result<(), String> {
 }
 
 #[test]
+fn quellengewinn_zusatz_nur_einmal_ohne_zweiten_aufruf_oder_geaendertes_ziel() -> Result<(), String>
+{
+    use depot_sim::kandidatenschatten::quellengewinn::votum::Wahl;
+    let mut ort = Ort::neu()?;
+    let mut netz = Attrappe::default();
+    let antwort = r#"{"einschaetzung":"Papier","ziele":[{"isin":"DE0007164600","gewicht_bp":3000,"begruendung":"Quartalszahlen","belege":[1],"ohne_quelle":[{"nr":1,"wahl":"bar"}]}]}"#;
+    for _ in 0..2 {
+        netz.antworten.push_back(claude(antwort, 20_000, 1_500, 0));
+    }
+    let mut dachs = berater(&ort, BeraterId::Dachs, netz)?;
+    let ereignisse = ["Nachricht 06.11.2026 08:15 UTC (test-a): SAP meldet Gewinn".to_owned()];
+    let e = ort.erlaubnis(BeraterId::Dachs, 1)?;
+    dachs.erfrage_quellenvotum();
+    let a = mit_lage(|l| {
+        dachs.vorschlagen(
+            e,
+            &Lage {
+                ereignisse: &ereignisse,
+                ..*l
+            },
+        )
+    })?;
+    let v = a.vorschlag.ok_or("Vorschlag fehlt")?;
+    assert_eq!(v.zielgewichte_bp.get(&sap()?), Some(&3000));
+    assert_eq!(dachs.netz().gesendet.len(), 1);
+    assert!(
+        dachs
+            .netz()
+            .gesendet
+            .first()
+            .is_some_and(|(_, _, f)| f.contains("ohne_quelle"))
+    );
+    assert_eq!(
+        dachs.quellenvoten().get(&sap()?).and_then(|v| v.get(&1)),
+        Some(&Wahl::Bar)
+    );
+    assert!(dachs.quellenvoten().is_empty());
+    let e = ort.erlaubnis(BeraterId::Dachs, 2)?;
+    let b = mit_lage(|l| {
+        dachs.vorschlagen(
+            e,
+            &Lage {
+                ereignisse: &ereignisse,
+                ..*l
+            },
+        )
+    })?;
+    assert_eq!(b.vorschlag, Some(v));
+    assert_eq!(dachs.netz().gesendet.len(), 2);
+    assert!(
+        dachs
+            .netz()
+            .gesendet
+            .last()
+            .is_some_and(|(_, _, f)| !f.contains("ohne_quelle"))
+    );
+    assert!(dachs.quellenvoten().is_empty());
+    Ok(())
+}
+
+#[test]
 fn sol_mittel_wird_gebucht_gesendet_und_nach_neustart_belegt() -> Result<(), String> {
     let mut ort = Ort::neu()?;
     let wer = BeraterId::Maus;

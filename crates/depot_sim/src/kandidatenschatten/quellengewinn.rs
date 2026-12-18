@@ -2,6 +2,9 @@
 //! Vor jeder Beratung wird der damalige Stand festgehalten. Ein späterer
 //! Verkauf, eine Rechnung oder eine Kurskorrektur ändert ihn nie.
 mod bilanz;
+pub mod vergleich;
+pub mod votum;
+use vergleich::Gegenprobe;
 #[cfg(test)]
 mod tests;
 
@@ -74,8 +77,15 @@ pub(crate) fn festhalten(j: &mut Journal, tag: Datum) -> Result<(), LaufFehler> 
     if stand.nachrichten().is_empty() {
         return Ok(());
     }
-    let text = berechne(stand, tag).map_or_else(|| "offen".into(), |b| b.text());
-    j.begruende(tag, BELEG, &text).map_err(journal)
+    let Some((bericht, probe)) = berechne(stand, tag) else {
+        return j.begruende(tag, BELEG, "offen").map_err(journal);
+    };
+    j.begruende(tag, BELEG, &bericht.text()).map_err(journal)?;
+    if let Some(probe) = probe {
+        j.begruende(tag, vergleich::BELEG, &probe.text())
+            .map_err(journal)?;
+    }
+    Ok(())
 }
 
 // Nur innerhalb der bereits ausgewählten Unternehmensmeldungen sortieren.
@@ -333,6 +343,11 @@ struct Markt<'a> {
     grenzen: Grenzen,
 }
 
+enum Buchung {
+    Ausstehend,
+    Geschlossen(Fall),
+}
+
 impl Markt<'_> {
     fn wechsel(&self, isin: &Isin, von: Datum, bis: Datum) -> bool {
         self.wechsel
@@ -362,10 +377,11 @@ impl Markt<'_> {
         isin: &Isin,
         p: &Position,
         quellen: &BTreeSet<String>,
-    ) -> Option<()> {
+    ) -> Option<Buchung> {
         let (von, bis) = (p.von.frankfurt_tag()?, p.letzte.frankfurt_tag()?);
         let unklar = p.unklar || bis < von || self.wechsel(isin, von, bis);
         let n = quellen.len();
+        let unklar = unklar || p.einstand.0 < i64::try_from(n).ok()?;
         for (i, quelle) in quellen.iter().enumerate() {
             let r = reihen.entry(quelle.clone()).or_default();
             let b = &mut r.bilanz;
@@ -391,7 +407,16 @@ impl Markt<'_> {
                 netto: anteil(p.ergebnis.checked_sub(p.ki)?, i, n)?,
             });
         }
-        Some(())
+        if unklar || p.bestand.stueck > 0 {
+            return Some(Buchung::Ausstehend);
+        }
+        Some(Buchung::Geschlossen(Fall {
+            von,
+            bis,
+            einstand: p.einstand,
+            ki: p.ki,
+            netto: p.ergebnis.checked_sub(p.ki)?,
+        }))
     }
 }
 
@@ -402,7 +427,7 @@ fn beginn(tag: Datum, tage: usize) -> Option<Datum> {
         .nth(tage.checked_sub(1)?)
 }
 
-fn berechne(stand: &Stand, tag: Datum) -> Option<Bericht> {
+fn berechne(stand: &Stand, tag: Datum) -> Option<(Bericht, Option<Gegenprobe>)> {
     let bis = stand.wissensstichtag(tag)?;
     let quellen: BTreeSet<_> = stand
         .nachrichten_bis_stichtag(tag)?
@@ -432,6 +457,8 @@ fn berechne(stand: &Stand, tag: Datum) -> Option<Bericht> {
         wechsel: kapitaltage(stand, bis),
         grenzen: Grenzen::standard(),
     };
+    let (kurz, lang) = (beginn(tag, 20)?, beginn(tag, 120)?);
+    let mut probe = Some(Gegenprobe::default());
     for (isin, p) in positionen(stand, bis)? {
         let zugeordnet = belege
             .get(&p.kauf)
@@ -442,20 +469,29 @@ fn berechne(stand: &Stand, tag: Datum) -> Option<Bericht> {
                     .and_then(|a| a.versand)
                     .is_some_and(|t| t < p.von)
             })
-            .and_then(|k| kaufquellen(stand, k, &werte));
-        if let Some(q) = zugeordnet {
-            markt.zuweisen(&mut reihen, &isin, &p, &q)?;
+            .and_then(|k| Some((k, kaufquellen(stand, k, &werte)?)));
+        if let Some((k, q)) = zugeordnet {
+            if let Buchung::Geschlossen(fall) = markt.zuweisen(&mut reihen, &isin, &p, &q)? {
+                let voten = votum::lesen(stand, k.datum, k.auftrag).unwrap_or_default();
+                if let Some(v) = &mut probe
+                    && v.buche(fall, &q, &voten, kurz, lang).is_none()
+                {
+                    probe = None;
+                }
+            }
         } else if !ETF_ISIN.contains(&isin.als_str()) {
             ohne_zuordnung = ohne_zuordnung.checked_add(1)?;
         }
     }
-    let (kurz, lang) = (beginn(tag, 20)?, beginn(tag, 120)?);
     let quellen = reihen
         .into_iter()
         .map(|(q, r)| Some((q, r.abschliessen(kurz, lang)?)))
         .collect::<Option<_>>()?;
-    Some(Bericht {
-        quellen,
-        ohne_zuordnung,
-    })
+    Some((
+        Bericht {
+            quellen,
+            ohne_zuordnung,
+        },
+        probe,
+    ))
 }

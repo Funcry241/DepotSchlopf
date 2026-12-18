@@ -498,6 +498,23 @@ fn tabellenzeilen<const N: usize>(html: &mut String, titel: [&str; N], zeilen: &
     html.push_str("</tbody></table></div>");
 }
 
+fn ohne_quelle_html(html: &mut String, t: &depot_lage::lernbilanz::Quellentabelle) {
+    use depot_lage::lernbilanz::{BEITRAG, OHNE, REGELTEXT, TITEL, VOTEN, VOTENTEXT, VOTENTITEL};
+    let _ = write!(html, "<h4>{TITEL}</h4>");
+    if t.ohne.is_empty() {
+        html.push_str("<p>Noch kein auswertbarer Vergleich mit abgeschlossenen Käufen.</p>");
+        return;
+    }
+    let _ = write!(html, "<p>{REGELTEXT}</p><p>{BEITRAG}</p>");
+    tabellenzeilen(html, OHNE, &t.ohne);
+    let _ = write!(html, "<h4>{VOTENTITEL}</h4><p>{VOTENTEXT}</p>");
+    if t.voten.is_empty() {
+        html.push_str("<p>Noch keine auswertbare Vorabantwort.</p>");
+    } else {
+        tabellenzeilen(html, VOTEN, &t.voten);
+    }
+}
+
 fn quellengewinn_html(html: &mut String, tabelle: Option<&depot_lage::lernbilanz::Quellentabelle>) {
     use depot_lage::lernbilanz::{ERKLAERUNG, KOPF, MODELL, MODELLTEXT, RANG};
     html.push_str("<h4>Nettogewinn nach Nachrichtenquelle</h4>");
@@ -507,6 +524,7 @@ fn quellengewinn_html(html: &mut String, tabelle: Option<&depot_lage::lernbilanz
     };
     let _ = write!(html, "<p>{}</p><p>{ERKLAERUNG}</p>", maskiere(&t.stand));
     tabellenzeilen(html, KOPF, &t.zeilen);
+    ohne_quelle_html(html, t);
     let _ = write!(
         html,
         "<p>{RANG}</p><details><summary>Modellvergleich nach 1, 5 und 20 Handelstagen</summary><p>{MODELLTEXT}</p>"
@@ -1587,6 +1605,14 @@ mod tests {
         let beleg = "v1 1 | test-a 0 1 0 0 1 7 1 10000 -123 1 10000 -123 1 10000 -123 1 10000 321 0 0 0 0 0 0";
         j.begruende(tag, "Quellenbilanz", beleg)
             .map_err(|e| format!("{e:?}"))?;
+        let basis = " 1 0 -123 -123".repeat(3);
+        let paare = " 1 1 -123 -7 1 0 -123 -123".repeat(3);
+        j.begruende(
+            tag,
+            "Quellenvergleich",
+            &format!("v1{basis} | test-a{paare}"),
+        )
+        .map_err(|e| format!("{e:?}"))?;
         assert!(!depot_lage::lernbilanz::bericht(j.stand(), tag, tag).contains("test-a"));
         drop(j);
         let mut html = String::new();
@@ -1604,6 +1630,11 @@ mod tests {
             assert!(ausgabe.contains("-1,23 € · −1,23 % · n = 1"));
             assert!(ausgabe.contains("0,07 €"));
             assert!(ausgabe.contains("neutral · 1/8"));
+            assert!(ausgabe.contains("Ohne diese Quelle"));
+            assert!(ausgabe.contains("-1,16 €"));
+            assert!(ausgabe.contains("-0,07 €"));
+            assert!(ausgabe.contains("0 / 1 / 1"));
+            assert!(ausgabe.contains("Ohne laut KI"));
             let (bilanz, modell) = ausgabe
                 .split_once("Modellvergleich")
                 .ok_or("Modell fehlt")?;
