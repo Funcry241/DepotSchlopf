@@ -206,6 +206,23 @@ fn grundlage(daten: &Path, j: &mut Journal) -> Result<(), String> {
 }
 
 #[test]
+fn anzeige_zeigt_das_volumen_erst_ab_dem_wissensstichtag() -> Result<(), String> {
+    mit_daten(|daten, j| {
+        grundlage(daten, j)?;
+        // Die Rohdateien liegen ab 7 Uhr vor. Ihre Auswahl steht erst um 8 Uhr fest.
+        let davor = Zeitpunkt::neu(tag()?, 7, 59, 59).ok_or("Zeit vor dem Stichtag")?;
+        let vorher = html(daten, j.stand(), davor);
+        assert!(vorher.contains("noch kein Wissensstichtag"));
+        assert!(!vorher.contains("200,00 %"));
+        let ab_stichtag = html(daten, j.stand(), zeit(8)?);
+        assert_eq!(ab_stichtag.matches("200,00 %").count(), 1);
+        assert_eq!(ab_stichtag.matches("49,75 %").count(), 1);
+        assert_eq!(vorher, html(daten, j.stand(), davor));
+        Ok(())
+    })
+}
+
+#[test]
 fn nur_gewaehlter_abruf_mit_originalabdruck_zaehlt() -> Result<(), String> {
     mit_daten(|daten, j| {
         grundlage(daten, j)?;
