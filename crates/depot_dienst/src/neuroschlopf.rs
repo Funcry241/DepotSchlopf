@@ -1507,13 +1507,22 @@ mod tests {
     struct Testdaten(PathBuf);
 
     impl Testdaten {
-        fn neu() -> Result<Self, String> {
+        fn ordner() -> Result<Self, String> {
             static NR: AtomicUsize = AtomicUsize::new(0);
             let n = NR.fetch_add(1, Ordering::Relaxed);
             let p = std::env::temp_dir().join(format!("schlopfmodell-{}-{n}", std::process::id()));
             fs::create_dir(&p).map_err(|e| e.to_string())?;
-            Journal::einrichten(&p.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
             Ok(Self(p))
+        }
+
+        fn neu() -> Result<Self, String> {
+            let daten = Self::ordner()?;
+            daten.einrichten()?;
+            Ok(daten)
+        }
+
+        fn einrichten(&self) -> Result<(), String> {
+            Journal::einrichten(&self.0.join("journal.txt")).map_err(|e| format!("{e:?}"))
         }
 
         fn belege(&self, zeit: &str, text: &str, url: &str) -> Result<(), String> {
@@ -1599,8 +1608,39 @@ mod tests {
 
     #[test]
     fn quellengewinn_in_ansicht_und_export_erst_nach_abschluss() -> Result<(), String> {
-        let daten = Testdaten::neu()?;
+        let root = Testdaten::ordner()?;
+        let daten = Testdaten(root.0.join("daten"));
+        fs::create_dir(&daten.0).map_err(|e| e.to_string())?;
+        daten.einrichten()?;
         let tag = Datum::neu(2026, 11, 24).ok_or("Tag")?;
+        let jetzt = Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or("Zeit")?;
+        let dienst = Dienst::neu(
+            root.0.clone(),
+            "testtoken".into(),
+            crate::werkbank::cargo_starter(),
+            crate::lagerechner(Arc::new(crate::System)),
+        );
+        // Beide Zustände über dieselbe lesende Seite wie im Dienst prüfen.
+        let ansicht = || -> Result<String, String> {
+            let dateien = || {
+                let lies = |name: &str| fs::read(daten.0.join(name)).map_err(|e| e.to_string());
+                Ok::<_, String>((lies("journal.txt")?, lies("journal.vermerk")?))
+            };
+            let vorher = dateien()?;
+            let html = String::from_utf8(seite(
+                &dienst,
+                &crate::zeitstrahl_ki::Aufrufe::default(),
+                jetzt,
+            ))
+            .map_err(|e| e.to_string())?;
+            assert!(html.starts_with("HTTP/1.1 200 "));
+            assert_eq!(
+                html.matches("Nettogewinn nach Nachrichtenquelle").count(),
+                1
+            );
+            assert_eq!(dateien()?, vorher);
+            Ok(html)
+        };
         let mut j = daten.journal()?;
         let beleg = "v1 1 | test-a 0 1 0 0 1 7 1 10000 -123 1 10000 -123 1 10000 -123 1 10000 321 0 0 0 0 0 0";
         j.begruende(tag, "Quellenbilanz", beleg)
@@ -1615,17 +1655,13 @@ mod tests {
         .map_err(|e| format!("{e:?}"))?;
         assert!(!depot_lage::lernbilanz::bericht(j.stand(), tag, tag).contains("test-a"));
         drop(j);
-        let mut html = String::new();
-        papierlernen_html(&mut html, &daten.0);
-        assert!(!html.contains("test-a"));
+        assert!(!ansicht()?.contains("test-a"));
         let mut j = daten.journal()?;
         j.schliesse_ab(tag, depot_kern::Cent(100_000), &"a".repeat(64))
             .map_err(|e| format!("{e:?}"))?;
         let export = depot_lage::lernbilanz::bericht(j.stand(), tag, tag);
         drop(j);
-        html.clear();
-        papierlernen_html(&mut html, &daten.0);
-        for ausgabe in [html, export] {
+        for ausgabe in [ansicht()?, export] {
             assert!(ausgabe.contains("test-a"));
             assert!(ausgabe.contains("-1,23 € · −1,23 % · n = 1"));
             assert!(ausgabe.contains("0,07 €"));
