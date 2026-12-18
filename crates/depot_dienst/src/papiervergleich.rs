@@ -13,7 +13,7 @@ use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
 
 mod urteil;
 
-const PRUEFUNG: &str = "Nach 125 Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Frühabbruch bei e ≥ 20 für einen Nachteil je Vergleich. Keine Freigabe für Echtgeld.";
+const PRUEFUNG: &str = "Nach 125 Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Bei zeitlich abhängigen Renditen können Fehlalarme häufiger sein. Frühabbruch bei e ≥ 20 für einen Nachteil je Vergleich. Keine Freigabe für Echtgeld.";
 
 const DATEI: &str = "papier/vergleich-v1.tsv";
 const KOPF: &str = "DepotSchlopf-Papiervergleich-v1";
@@ -164,13 +164,39 @@ fn differenz(wert: Cent, basis: Cent) -> String {
         .map_or_else(|| "offen".into(), |w| w.to_string())
 }
 
+// Zerlegung des beobachteten Abstands bei denselben Stückzahlen und
+// Ausführungspreisen. Keine fiktive Neuanlage ersparter Gebühren.
+fn kostenvergleich(t: &Tag) -> Option<String> {
+    let netto = t.forschung.netto.checked_sub(t.mechanisch.netto)?;
+    let vorteil = t.mechanisch.gebuehren.checked_sub(t.forschung.gebuehren)?;
+    let vorher = netto.checked_sub(vorteil)?.checked_add(t.ki)?;
+    let gebuehren = match vorteil.cmp(&Cent::NULL) {
+        std::cmp::Ordering::Greater => format!("R2 zahlte {vorteil} weniger Ordergebühren"),
+        std::cmp::Ordering::Equal => "Beide zahlten gleich hohe Ordergebühren".into(),
+        std::cmp::Ordering::Less => {
+            let mehr = Cent::NULL.checked_sub(vorteil)?;
+            format!("R2 zahlte {mehr} mehr Ordergebühren")
+        }
+    };
+    Some(format!(
+        "R2 gegenüber R3 bis {} · Vor Ordergebühren und KI-Kosten {vorher}, einschließlich Spread. {gebuehren}. KI-Kosten für R2 {}. Nettoabstand {netto}.",
+        depot_lage::datum_text(t.tag),
+        t.ki
+    ))
+}
+
 fn standtext(m: &Messung) -> String {
     let letzte = m.tage.last().map_or_else(
         || "Noch kein vollständiger Tag".to_owned(),
         |t| {
             format!(
-                "{} Handelstage bis {}",
+                "{} {} bis {}",
                 m.tage.len(),
+                if m.tage.len() == 1 {
+                    "Handelstag"
+                } else {
+                    "Handelstage"
+                },
                 depot_lage::datum_text(t.tag)
             )
         },
@@ -222,10 +248,22 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
         }
         s.push_str("</details>");
     }
+    let (urteil, kosten) = urteil::auswertung(&m);
     let _ = write!(
         s,
-        "<h4>KI-Mehrwert</h4><p>{}</p><details><summary>Berechnung und Prüfverfahren</summary><p>{PRUEFUNG}</p><p>{MODELL}</p></details>",
-        depot_lage::html::maskiere(&urteil::urteil(&m))
+        "<h4>KI-Mehrwert</h4><p>{}</p>",
+        depot_lage::html::maskiere(&urteil)
+    );
+    if let Some(text) = kosten {
+        let _ = write!(
+            s,
+            "<details><summary>Wie viel erklären die Kosten?</summary><p>{}</p></details>",
+            depot_lage::html::maskiere(&text)
+        );
+    }
+    let _ = write!(
+        s,
+        "<details><summary>Berechnung und Prüfverfahren</summary><p>{PRUEFUNG}</p><p>{MODELL}</p></details>"
     );
     s
 }
@@ -243,7 +281,12 @@ pub(super) fn bericht(
         Err(e) => return format!("{s}OFFEN · {e}\n"),
     };
     let _ = writeln!(s, "Start {} · {}\n\n{MODELL}\n", m.start, standtext(&m));
-    let _ = writeln!(s, "{}\n\n{PRUEFUNG}\n", urteil::urteil(&m));
+    let (urteil, kosten) = urteil::auswertung(&m);
+    let _ = writeln!(s, "{urteil}\n");
+    if let Some(text) = kosten {
+        let _ = writeln!(s, "{text}\n");
+    }
+    let _ = writeln!(s, "{PRUEFUNG}\n");
     s.push_str("| Tag | Reihe | Netto | Seit Start | Bargeld | Gebühren |\n|---|---|---:|---:|---:|---:|\n");
     for t in m.tage.iter().filter(|t| (von..=bis).contains(&t.tag)) {
         for (name, w) in reihen(t) {
@@ -360,6 +403,85 @@ mod tests {
             assert_eq!(ergaenze(&ort, &stand, jetzt), Err(BRUCH));
             assert!(lesen(&ort, &stand, jetzt).is_err());
             assert_eq!(inhalt()?, folge.trim_end());
+            Ok(())
+        })();
+        fs::remove_dir_all(ort).map_err(|e| e.to_string())?;
+        probe
+    }
+
+    #[test]
+    fn weniger_gebuehren_koennen_einen_rueckstand_umkehren() -> Result<(), String> {
+        let wert = |netto, kosten| Wert {
+            netto: Cent(netto),
+            bar: Cent::NULL,
+            gebuehren: Cent(kosten),
+        };
+        let mut t = Tag {
+            tag: tag(18)?,
+            halten: wert(100_000, 150),
+            regel: wert(100_000, 150),
+            forschung: wert(94_489, 5_250),
+            mechanisch: wert(84_119, 15_750),
+            ki: Cent(18),
+            gruende: Vec::new(),
+            rang_vollstaendig: true,
+        };
+        let text = kostenvergleich(&t).ok_or("Vergleich")?;
+        assert!(text.contains("KI-Kosten -1,12 €") && text.contains("105,00 € weniger"));
+        assert!(text.contains("Nettoabstand 103,70 €"));
+        std::mem::swap(&mut t.forschung, &mut t.mechanisch);
+        t.ki = Cent::NULL;
+        let text = kostenvergleich(&t).ok_or("Gegenrichtung")?;
+        assert!(text.contains("105,00 € mehr") && text.contains("Nettoabstand -103,70 €"));
+        Ok(())
+    }
+
+    #[test]
+    fn erst_abgerechnete_papierkosten_in_r2_ohne_getrennte_simulation() -> Result<(), String> {
+        use depot_journal::KiZweck;
+        use depot_kern::BeraterId;
+
+        let ort = std::env::temp_dir().join(format!("depot-m2-kosten-{}", std::process::id()));
+        fs::create_dir(&ort).map_err(|e| e.to_string())?;
+        let probe = (|| -> Result<(), String> {
+            let pfad = ort.join("journal.txt");
+            let fehler = |e| format!("{e:?}");
+            Journal::einrichten(&pfad).map_err(fehler)?;
+            let mut j = Journal::oeffnen(&pfad).map_err(fehler)?;
+            let tag = tag(18)?;
+            let jetzt = zeit(18, 19)?;
+            ergaenze(&ort, j.stand(), zeit(18, 9)?)?;
+            let beratung = j
+                .reserviere_fuer(BeraterId::Maus, tag, 1, KiZweck::Erstmeinung)
+                .map_err(|e| format!("{e:?}"))?;
+            let aufwand = beratung.abrechnung(110, 40).ok_or("Beratung")?;
+            let simulation = j
+                .reserviere_fuer(BeraterId::Dachs, tag, 1, KiZweck::Simulation)
+                .map_err(|e| format!("{e:?}"))?
+                .abrechnung(110, 40)
+                .ok_or("Simulation")?;
+            assert!(aufwand.kosten() > Cent::NULL && simulation.kosten() > Cent::NULL);
+            j.rechne_ki_ab(&simulation).map_err(fehler)?;
+            beleg(&mut j, 18, 12_000)?;
+            ergaenze(&ort, j.stand(), jetzt)?;
+            let offen = lesen(&ort, j.stand(), jetzt)?;
+            assert!(offen.tage.is_empty());
+            assert_eq!(offen.offen, Some((tag, "KI-Abrechnung offen".into())));
+            j.rechne_ki_ab(&aufwand).map_err(fehler)?;
+            ergaenze(&ort, j.stand(), jetzt)?;
+            let messung = lesen(&ort, j.stand(), jetzt)?;
+            let erster = messung.tage.first().ok_or("Abrechnung fehlt")?;
+            assert_eq!(erster.ki, aufwand.kosten());
+            assert_eq!(erster.forschung.netto.checked_add(erster.ki), Some(START));
+            assert_eq!(erster.mechanisch.netto, START);
+            let (text, kosten) = urteil::auswertung(&messung);
+            assert!(text.contains("R2 Verlust") && text.contains("Hauptprüfung offen"));
+            let kosten = kosten.ok_or("Kostenvergleich fehlt")?;
+            assert!(kosten.contains("KI-Kosten 0,00 €") && kosten.contains("gleich hohe"));
+            for zeile in [text, kosten] {
+                assert!(html(&ort, j.stand(), jetzt).contains(&zeile));
+                assert!(bericht(&ort, j.stand(), jetzt, tag, tag).contains(&zeile));
+            }
             Ok(())
         })();
         fs::remove_dir_all(ort).map_err(|e| e.to_string())?;

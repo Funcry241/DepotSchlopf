@@ -107,7 +107,10 @@ impl Prozess {
             return Some(SKALA / 2);
         }
         Some(
+            // x liegt in Nanoteilen vor, x² in deren Quadrat. Erst bei
+            // λ = Summe(x) / Summe(x²) auf die Ausgabeskala zurückrechnen.
             self.summe
+                .checked_mul(SKALA)?
                 .checked_mul(SKALA)?
                 .checked_div(self.quadrate)?
                 .clamp(0, SKALA),
@@ -127,9 +130,7 @@ impl Prozess {
         let faktor = SKALA.checked_add(einsatz.checked_mul(x)?.checked_div_euclid(SKALA)?)?;
         self.e = self.e.checked_mul(faktor)?.checked_div(SKALA)?;
         self.summe = self.summe.checked_add(x)?;
-        self.quadrate = self
-            .quadrate
-            .checked_add(x.checked_mul(x)?.checked_div(SKALA)?)?;
+        self.quadrate = self.quadrate.checked_add(x.checked_mul(x)?)?;
         Some(())
     }
 }
@@ -188,9 +189,9 @@ impl Paar {
                 let vorzeichen = if t < 0 { "−" } else { "" };
                 let betrag = t.unsigned_abs();
                 format!(
-                    " · t = {vorzeichen}{},{:03}",
+                    " · t = {vorzeichen}{},{:06}",
                     betrag.div_euclid(1_000_000),
-                    betrag.rem_euclid(1_000_000).div_euclid(1_000)
+                    betrag.rem_euclid(1_000_000)
                 )
             })
         } else {
@@ -294,17 +295,29 @@ impl Probe {
     }
 }
 
-pub(super) fn urteil(m: &Messung) -> String {
-    Probe::aus(m).map_or_else(
-        || "Urteil offen · Nettowerte nicht auswertbar.".into(),
-        |p| p.text(),
-    )
+pub(super) fn auswertung(m: &Messung) -> (String, Option<String>) {
+    let Some(p) = Probe::aus(m) else {
+        return ("Urteil offen · Nettowerte nicht auswertbar.".into(), None);
+    };
+    // Für den Kostenvergleich gilt derselbe Endtag wie für die Statistik,
+    // auch nach einem frühen Abbruch oder weiteren laufenden Papiertagen.
+    let kosten = m
+        .tage
+        .iter()
+        .find(|t| t.tag == p.letzte)
+        .filter(|_| p.vollstaendig)
+        .and_then(super::kostenvergleich);
+    (p.text(), kosten)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use depot_lage::papiervergleich::{Tag, Wert};
+
+    fn urteil(m: &Messung) -> String {
+        auswertung(m).0
+    }
 
     fn wert(netto: Cent) -> Wert {
         Wert {
@@ -380,17 +393,20 @@ mod tests {
     #[test]
     fn ablesung_nur_am_festen_tag_und_nur_gegen_beide() -> Result<(), String> {
         let mut m = probe(3_000_000, 126).ok_or("Probe")?;
-        let vorher = urteil(&m);
+        let vorher = auswertung(&m);
         assert!(
-            vorher.contains("Mehrwert gegenüber beiden Maßstäben belegt"),
-            "{vorher}"
+            vorher
+                .0
+                .contains("Mehrwert gegenüber beiden Maßstäben belegt"),
+            "{vorher:?}"
         );
         m.tage.pop();
-        assert_eq!(vorher, urteil(&m));
+        assert_eq!(vorher, auswertung(&m));
         if let Some(t) = m.tage.last_mut() {
             t.rang_vollstaendig = false;
         }
         assert!(urteil(&m).contains("Rangbelege fehlen"));
+        assert_eq!(auswertung(&m).1, None);
         for t in &mut m.tage {
             t.rang_vollstaendig = true;
             t.mechanisch = t.forschung.clone();
@@ -412,12 +428,22 @@ mod tests {
         let mut stark = probe(-60_000_000, 125).ok_or("Probe")?;
         let p = Probe::aus(&stark).ok_or("Probe")?;
         assert!(p.abbruch() && p.etf.differenzen.len() < N);
-        let ende = p.text();
+        let ende = auswertung(&stark);
         stark.tage.truncate(p.etf.differenzen.len());
-        assert_eq!(ende, urteil(&stark));
+        assert_eq!(ende, auswertung(&stark));
         let positiv = probe(60_000_000, 100).ok_or("Probe")?;
         assert!(Probe::aus(&positiv).is_some_and(|p| p.etf.vorteil.e >= STOPP));
         assert!(urteil(&positiv).contains("Hauptprüfung offen"));
+        Ok(())
+    }
+
+    #[test]
+    fn ein_cent_bei_tausend_euro_bleibt_im_einsatz_erhalten() -> Result<(), String> {
+        for (wert, erwartet) in [(99_999, 0), (100_001, SKALA)] {
+            let mut prozess = Prozess::default();
+            prozess.fortsetzen(wert, 100_000).ok_or("Erster Tag")?;
+            assert_eq!(prozess.einsatz(), Some(erwartet));
+        }
         Ok(())
     }
 
