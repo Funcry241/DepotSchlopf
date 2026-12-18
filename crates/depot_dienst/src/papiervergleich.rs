@@ -11,6 +11,10 @@ use depot_journal::Stand;
 use depot_kern::{Boerse, Cent, Datum, Zeitpunkt};
 use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
 
+mod urteil;
+
+const PRUEFUNG: &str = "Wir zählen nur Xetra-Tage. Auch an reinen US-Handelstagen muss der Papierabschluss vorliegen. Nach 125 Xetra-Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Bei zeitlich abhängigen Renditen können Fehlalarme häufiger sein. Wir stoppen, sobald der e-Wert für einen Nachteil gegen R0 oder R3 mindestens 20 erreicht. Diese Risikoschwelle gilt je Vergleich. Für beide zusammen kann die Fehlalarmquote über 5 % liegen. Der Stopp bezieht sich auf das Verhältnis der Wachstumsfaktoren. Die Hauptprüfung der logarithmischen Renditen entfällt dann. Keine Freigabe für Echtgeld.";
+
 const DATEI: &str = "papier/vergleich-v1.tsv";
 const KOPF: &str = "DepotSchlopf-Papiervergleich-v1";
 const FEHLER: &str = "Papiervergleich nicht lesbar";
@@ -98,14 +102,34 @@ fn tagesstand(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Result<Tagesstan
 
 fn ergaenze(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Result<(), &'static str> {
     fs::create_dir_all(daten.join("papier")).map_err(|_| FEHLER)?;
-    let mut protokoll = OpenOptions::new()
+    let protokoll = OpenOptions::new()
         .read(true)
         .append(true)
         .create(true)
         .open(daten.join(DATEI))
         .map_err(|_| FEHLER)?;
+    ergaenze_datei(protokoll, stand, jetzt)
+}
+
+fn ergaenze_datei(
+    mut protokoll: File,
+    stand: &Stand,
+    jetzt: Zeitpunkt,
+) -> Result<(), &'static str> {
     protokoll.try_lock().map_err(|_| FEHLER)?;
-    let alt = lies(&protokoll)?;
+    let ergebnis = schreibe_rest(&mut protokoll, stand, jetzt);
+    // Ein gleichzeitig gestarteter Prozess kann kurz denselben offenen
+    // Dateizugriff erben. Die Sperre vor der Rückgabe ausdrücklich lösen.
+    protokoll.unlock().map_err(|_| FEHLER)?;
+    ergebnis
+}
+
+fn schreibe_rest(
+    protokoll: &mut File,
+    stand: &Stand,
+    jetzt: Zeitpunkt,
+) -> Result<(), &'static str> {
+    let alt = lies(protokoll)?;
     let start = if alt.is_empty() {
         starttag(jetzt).ok_or(FEHLER)?
     } else {
@@ -174,13 +198,39 @@ fn differenz(wert: Cent, basis: Cent) -> String {
         .map_or_else(|| "offen".into(), |w| w.to_string())
 }
 
+// Zerlegung des beobachteten Abstands bei denselben Stückzahlen und
+// Ausführungspreisen. Keine fiktive Neuanlage ersparter Gebühren.
+fn kostenvergleich(t: &Tag) -> Option<String> {
+    let netto = t.forschung.netto.checked_sub(t.mechanisch.netto)?;
+    let vorteil = t.mechanisch.gebuehren.checked_sub(t.forschung.gebuehren)?;
+    let vorher = netto.checked_sub(vorteil)?.checked_add(t.ki)?;
+    let gebuehren = match vorteil.cmp(&Cent::NULL) {
+        std::cmp::Ordering::Greater => format!("R2 zahlte {vorteil} weniger Ordergebühren"),
+        std::cmp::Ordering::Equal => "Beide zahlten gleich hohe Ordergebühren".into(),
+        std::cmp::Ordering::Less => {
+            let mehr = Cent::NULL.checked_sub(vorteil)?;
+            format!("R2 zahlte {mehr} mehr Ordergebühren")
+        }
+    };
+    Some(format!(
+        "R2 gegenüber R3 bis {} · Vor Ordergebühren und KI-Kosten {vorher}, einschließlich Spread. {gebuehren}. KI-Kosten für R2 {}. Nettoabstand {netto}.",
+        depot_lage::datum_text(t.tag),
+        t.ki
+    ))
+}
+
 fn standtext(m: &Messung) -> String {
     let letzte = m.tage.last().map_or_else(
         || "Noch kein vollständiger Tag".to_owned(),
         |t| {
             format!(
-                "{} Handelstage bis {}",
+                "{} {} bis {}",
                 m.tage.len(),
+                if m.tage.len() == 1 {
+                    "Handelstag"
+                } else {
+                    "Handelstage"
+                },
                 depot_lage::datum_text(t.tag)
             )
         },
@@ -250,7 +300,23 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
         }
         s.push_str("</details>");
     }
-    let _ = write!(s, "<p>{MODELL}</p>");
+    let (urteil, kosten) = urteil::auswertung(&m);
+    let _ = write!(
+        s,
+        "<h4>KI-Mehrwert</h4><p>{}</p>",
+        depot_lage::html::maskiere(&urteil)
+    );
+    if let Some(text) = kosten {
+        let _ = write!(
+            s,
+            "<details><summary>Wie viel erklären die Kosten?</summary><p>{}</p></details>",
+            depot_lage::html::maskiere(&text)
+        );
+    }
+    let _ = write!(
+        s,
+        "<details><summary>Berechnung und Prüfverfahren</summary><p>{PRUEFUNG}</p><p>{MODELL}</p></details>"
+    );
     s
 }
 
@@ -263,12 +329,20 @@ pub(super) fn bericht(
 ) -> String {
     let mut s = String::from("\n## Papiervergleich mit 1.000 €\n\n");
     let Tagesstand {
-        fest: m,
+        fest: mut m,
         vorlaeufig,
     } = match lesen(daten, stand, jetzt) {
         Ok(m) => m,
         Err(e) => return format!("{s}OFFEN · {e}\n"),
     };
+    if m.start > bis {
+        s.push_str("Bis zum Berichtsende hat der Papiervergleich noch nicht begonnen.\n");
+        return s;
+    }
+    // Der Bericht endet für Tabelle, Kosten und Urteil am selben Stichtag.
+    // Das Startdatum des Versuchs bleibt unabhängig vom Tabellenanfang.
+    m.tage.retain(|t| t.tag <= bis);
+    m.offen = m.offen.filter(|(tag, _)| *tag <= bis);
     let im_zeitraum = |t: &&Tag| (von..=bis).contains(&t.tag);
     let heute = vorlaeufig.as_ref().filter(im_zeitraum);
     if let Some(t) = heute {
@@ -276,6 +350,12 @@ pub(super) fn bericht(
     }
     let tage = m.tage.iter().filter(im_zeitraum).chain(heute);
     let _ = writeln!(s, "Start {} · {}\n\n{MODELL}\n", m.start, standtext(&m));
+    let (urteil, kosten) = urteil::auswertung(&m);
+    let _ = writeln!(s, "{urteil}\n");
+    if let Some(text) = kosten {
+        let _ = writeln!(s, "{text}\n");
+    }
+    let _ = writeln!(s, "{PRUEFUNG}\n");
     s.push_str("| Tag | Reihe | Netto | Seit Start | Bargeld | Gebühren |\n|---|---|---:|---:|---:|---:|\n");
     for t in tage.clone() {
         for (name, w) in reihen(t) {
@@ -318,7 +398,9 @@ mod tests {
         Zeitpunkt::frankfurt(tag(t)?, h, 0, 0).ok_or_else(|| "Zeit".into())
     }
     fn kurs(j: &mut Journal, d: u8, cent: i64) -> Result<(), String> {
-        let datum = tag(d)?;
+        kurs_am(j, tag(d)?, cent)
+    }
+    fn kurs_am(j: &mut Journal, datum: Datum, cent: i64) -> Result<(), String> {
         let schluss = Boerse::Xetra.schluss(datum).ok_or("Schluss")?;
         let etf = Isin::neu(LANGFRIST.etf_isin).map_err(|e| format!("{e:?}"))?;
         let k = Kurs::neu(Cent(cent), "EUR", datum, schluss, Herkunft::Quelle)
@@ -369,6 +451,64 @@ mod tests {
                 );
                 assert_eq!(m.offen.map(|(d, _)| d), Some(datum));
             }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn us_tag_braucht_abschluss_aber_keine_eigene_xetra_zeile() -> Result<(), String> {
+        mit_journal("us-handel", |ort, j| {
+            let us = tag(24)?;
+            assert!(!Boerse::Xetra.handelstag(us) && Boerse::Nyse.handelstag(us));
+            ergaenze(ort, j.stand(), zeit(23, 9)?)?;
+            beleg(j, 23, 12_000)?;
+            let vor_schluss = zeit(24, 18)?;
+            let schluss = Boerse::Nyse.schluss(us).ok_or("US-Schluss")?;
+            assert!(vor_schluss < schluss);
+            ergaenze(ort, j.stand(), vor_schluss)?;
+            assert!(lesen(ort, j.stand(), vor_schluss)?.fest.offen.is_none());
+            assert_eq!(
+                lesen(ort, j.stand(), schluss)?.fest.offen.map(|(t, _)| t),
+                Some(us)
+            );
+            let morgens = zeit(28, 9)?;
+            ergaenze(ort, j.stand(), morgens)?;
+            let vorher = lesen(ort, j.stand(), morgens)?.fest;
+            assert_eq!(vorher.tage.len(), 1);
+            assert_eq!(vorher.offen, Some((us, "Papierabschluss steht aus".into())));
+            j.schliesse_ab(us, START, &"a".repeat(64))
+                .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 28, 12_100)?;
+            let abend = zeit(28, 23)?;
+            ergaenze(ort, j.stand(), abend)?;
+            let heute = lesen(ort, j.stand(), abend)?;
+            assert_eq!(heute.fest.tage.len(), 1);
+            assert_eq!(heute.vorlaeufig.map(|t| t.tag), Some(tag(28)?));
+            let danach = zeit(29, 9)?;
+            ergaenze(ort, j.stand(), danach)?;
+            let nachher = lesen(ort, j.stand(), danach)?.fest;
+            assert_eq!(nachher.offen, None);
+            let tage: Vec<_> = nachher.tage.iter().map(|t| t.tag).collect();
+            assert_eq!(tage, [tag(23)?, tag(28)?]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn spaeterer_abschluss_darf_die_us_luecke_nicht_verdecken() -> Result<(), String> {
+        mit_journal("us-luecke", |ort, j| {
+            ergaenze(ort, j.stand(), zeit(23, 9)?)?;
+            beleg(j, 23, 12_000)?;
+            beleg(j, 28, 12_100)?;
+            let jetzt = zeit(29, 9)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let m = lesen(ort, j.stand(), jetzt)?.fest;
+            assert_eq!(m.tage.len(), 1);
+            assert_eq!(m.offen.map(|(t, _)| t), Some(tag(24)?));
+            let export = bericht(ort, j.stand(), jetzt, tag(23)?, tag(28)?);
+            assert!(export.contains("1/125 Handelstage"));
+            assert!(export.contains("OFFEN am 2026-12-24"));
+            assert!(!export.contains("| 2026-12-28 |"));
             Ok(())
         })
     }
@@ -440,11 +580,106 @@ mod tests {
     }
 
     #[test]
+    fn historischer_export_bleibt_am_stichtag_stehen() -> Result<(), String> {
+        mit_journal("stichtag", |ort, j| {
+            ergaenze(ort, j.stand(), zeit(18, 9)?)?;
+            beleg(j, 18, 12_000)?;
+            let freitag = tag(18)?;
+            let montag = tag(21)?;
+            let samstag = zeit(19, 9)?;
+            ergaenze(ort, j.stand(), samstag)?;
+            let vorher = bericht(ort, j.stand(), samstag, freitag, freitag);
+            assert!(vorher.contains("1/125 Handelstage"));
+            let abend = zeit(21, 19)?;
+            ergaenze(ort, j.stand(), abend)?;
+            // Auch ein offener Montag gehört nicht in den Freitagsbericht.
+            assert_eq!(bericht(ort, j.stand(), abend, freitag, freitag), vorher);
+            beleg(j, 21, 12_100)?;
+            let dienstag = zeit(22, 9)?;
+            ergaenze(ort, j.stand(), dienstag)?;
+            assert_eq!(bericht(ort, j.stand(), dienstag, freitag, freitag), vorher);
+            // Der Tabellenanfang darf den festen Versuchsbeginn nicht verschieben.
+            let ab_montag = bericht(ort, j.stand(), dienstag, montag, montag);
+            assert!(ab_montag.contains("2/125 Handelstage"));
+            assert!(!ab_montag.contains(&format!("| {freitag} |")));
+            let davor = bericht(ort, j.stand(), dienstag, tag(17)?, tag(17)?);
+            assert!(davor.contains("noch nicht begonnen"));
+            assert!(!davor.contains("/125 Handelstage"));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn bericht_vor_dem_prueftag_kennt_das_ergebnis_noch_nicht() -> Result<(), String> {
+        mit_journal("prueftag", |ort, j| {
+            let start = tag(18)?;
+            ergaenze(ort, j.stand(), zeit(18, 9)?)?;
+            let mut datum = start;
+            let mut tage = Vec::new();
+            while tage.len() < 125 {
+                if Boerse::Xetra.handelstag(datum) {
+                    kurs_am(j, datum, 12_000)?;
+                    tage.push(datum);
+                }
+                if depot_kern::liste::handelstag(datum) {
+                    j.schliesse_ab(datum, START, &"a".repeat(64))
+                        .map_err(|e| format!("{e:?}"))?;
+                }
+                datum = datum.plus_tage(1).ok_or("Kalender")?;
+            }
+            assert!(j.stand().schlussbeleg(tag(24)?).is_some());
+            assert!(!tage.contains(&tag(24)?));
+            let prueftag = tage.pop().ok_or("Prüftag")?;
+            let davor = tage.pop().ok_or("Vortag")?;
+            let jetzt = Zeitpunkt::frankfurt(datum, 9, 0, 0).ok_or("Zeit")?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let alt = bericht(ort, j.stand(), jetzt, start, davor);
+            let ganz = bericht(ort, j.stand(), jetzt, start, prueftag);
+            assert!(ganz.contains("125/125 Handelstage"));
+            assert!(!ganz.contains("Hauptprüfung offen"));
+            assert!(alt.contains("124/125 Handelstage"));
+            assert!(alt.contains("Hauptprüfung offen"));
+            assert!(!alt.contains("125/125 Handelstage"));
+            Ok(())
+        })
+    }
+
+    #[test]
     fn feiertag_und_spaeter_start() -> Result<(), String> {
         assert_eq!(starttag(zeit(18, 18)?), Some(tag(21)?));
         assert_eq!(starttag(zeit(25, 10)?), Some(tag(28)?));
         assert_eq!(starttag(zeit(30, 15)?), Datum::neu(2027, 1, 4));
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn weiterer_dateideskriptor_haelt_schreibsperre_nicht_fest() -> Result<(), String> {
+        mit_journal("sperre", |ort, j| {
+            let pfad = ort.join("vergleich.tsv");
+            let oeffnen = || {
+                OpenOptions::new()
+                    .read(true)
+                    .append(true)
+                    .create(true)
+                    .open(&pfad)
+                    .map_err(|e| e.to_string())
+            };
+            let jetzt = zeit(18, 9)?;
+            let datei = oeffnen()?;
+            // Wie bei einem parallelen Prozessstart bleibt vorübergehend
+            // ein zweiter Verweis auf dieselbe geöffnete Datei bestehen.
+            let kopie = datei.try_clone().map_err(|e| e.to_string())?;
+            ergaenze_datei(datei, j.stand(), jetzt)?;
+            let zweite = oeffnen()?;
+            zweite
+                .try_lock()
+                .map_err(|e| format!("Sperre nach Rückgabe: {e:?}"))?;
+            // Eine fremde Sperre bleibt wirksam.
+            assert_eq!(ergaenze_datei(oeffnen()?, j.stand(), jetzt), Err(FEHLER));
+            drop(kopie);
+            Ok(())
+        })
     }
 
     #[test]
@@ -495,7 +730,17 @@ mod tests {
             assert_eq!(folge.lines().count(), 4);
             let anzeige = html(&ort, &stand, jetzt);
             let export = bericht(&ort, &stand, jetzt, tag(18)?, tag(21)?);
-            for text in ["R0", "R1", "R2", "R3", "1.006,02 €", "Tiered"] {
+            for text in [
+                "R0",
+                "R1",
+                "R2",
+                "R3",
+                "1.006,02 €",
+                "Tiered",
+                "Hauptprüfung offen",
+                "2/125 Handelstage",
+                "Newey-West",
+            ] {
                 assert!(anzeige.contains(text) && export.contains(text), "{text}");
             }
             assert_eq!(vorher, fs::read(&pfad).map_err(|e| e.to_string())?);
@@ -507,5 +752,94 @@ mod tests {
         })();
         fs::remove_dir_all(ort).map_err(|e| e.to_string())?;
         probe
+    }
+
+    #[test]
+    fn weniger_gebuehren_koennen_einen_rueckstand_umkehren() -> Result<(), String> {
+        let wert = |netto, kosten| Wert {
+            netto: Cent(netto),
+            bar: Cent::NULL,
+            gebuehren: Cent(kosten),
+        };
+        let mut t = Tag {
+            tag: tag(18)?,
+            halten: wert(100_000, 150),
+            regel: wert(100_000, 150),
+            forschung: wert(94_489, 5_250),
+            mechanisch: wert(84_119, 15_750),
+            ki: Cent(18),
+            gruende: Vec::new(),
+            rang_vollstaendig: true,
+        };
+        let text = kostenvergleich(&t).ok_or("Vergleich")?;
+        assert!(text.contains("KI-Kosten -1,12 €") && text.contains("105,00 € weniger"));
+        assert!(text.contains("Nettoabstand 103,70 €"));
+        std::mem::swap(&mut t.forschung, &mut t.mechanisch);
+        t.ki = Cent::NULL;
+        let text = kostenvergleich(&t).ok_or("Gegenrichtung")?;
+        assert!(text.contains("105,00 € mehr") && text.contains("Nettoabstand -103,70 €"));
+        Ok(())
+    }
+
+    #[test]
+    fn erst_abgerechnete_papierkosten_in_r2_ohne_getrennte_simulation() -> Result<(), String> {
+        use depot_journal::KiZweck;
+        use depot_kern::BeraterId;
+
+        mit_journal("m2-kosten", |ort, j| {
+            let fehler = |e| format!("{e:?}");
+            let tag = tag(18)?;
+            let jetzt = zeit(18, 19)?;
+            ergaenze(ort, j.stand(), zeit(18, 9)?)?;
+            let beratung = j
+                .reserviere_fuer(BeraterId::Maus, tag, 1, KiZweck::Erstmeinung)
+                .map_err(|e| format!("{e:?}"))?;
+            let aufwand = beratung.abrechnung(110, 40).ok_or("Beratung")?;
+            let simulation = j
+                .reserviere_fuer(BeraterId::Dachs, tag, 1, KiZweck::Simulation)
+                .map_err(|e| format!("{e:?}"))?
+                .abrechnung(110, 40)
+                .ok_or("Simulation")?;
+            assert!(aufwand.kosten() > Cent::NULL && simulation.kosten() > Cent::NULL);
+            j.rechne_ki_ab(&simulation).map_err(fehler)?;
+            beleg(j, 18, 12_000)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let offen = lesen(ort, j.stand(), jetzt)?.fest;
+            assert!(offen.tage.is_empty());
+            assert_eq!(offen.offen, Some((tag, "KI-Abrechnung offen".into())));
+            j.rechne_ki_ab(&aufwand).map_err(fehler)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let abend = lesen(ort, j.stand(), jetzt)?;
+            assert!(abend.fest.tage.is_empty());
+            assert_eq!(abend.vorlaeufig.map(|t| t.ki), Some(aufwand.kosten()));
+            for ansicht in [
+                html(ort, j.stand(), jetzt),
+                bericht(ort, j.stand(), jetzt, tag, tag),
+            ] {
+                assert!(ansicht.contains("Vorläufig"));
+                assert!(ansicht.contains("Noch kein vollständiger Vergleichstag"));
+                assert!(!ansicht.contains("1/125 Handelstage"));
+            }
+            let jetzt = zeit(19, 0)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let tagesstand = lesen(ort, j.stand(), jetzt)?;
+            assert!(tagesstand.vorlaeufig.is_none());
+            let messung = tagesstand.fest;
+            assert_eq!(messung.tage.len(), 1);
+            let erster = messung.tage.first().ok_or("Abrechnung fehlt")?;
+            assert_eq!(erster.ki, aufwand.kosten());
+            assert_eq!(erster.forschung.netto.checked_add(erster.ki), Some(START));
+            assert_eq!(erster.mechanisch.netto, START);
+            let (text, kosten) = urteil::auswertung(&messung);
+            assert!(text.contains("1/125 Handelstage"));
+            assert!(text.contains("R2 Verlust") && text.contains("Hauptprüfung offen"));
+            let kosten = kosten.ok_or("Kostenvergleich fehlt")?;
+            assert!(kosten.contains("KI-Kosten 0,00 €") && kosten.contains("gleich hohe"));
+            for zeile in [text, kosten] {
+                assert!(html(ort, j.stand(), jetzt).contains(&zeile));
+                assert!(bericht(ort, j.stand(), jetzt, tag, tag).contains(&zeile));
+            }
+            Ok(())
+        })
     }
 }
