@@ -11,11 +11,16 @@ use depot_journal::Stand;
 use depot_kern::{Boerse, Cent, Datum, Zeitpunkt};
 use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
 
+mod auswahl;
+mod urteil;
+
+const PRUEFUNG: &str = "Nach 125 Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Bei zeitlich abhängigen Renditen können Fehlalarme häufiger sein. Wir stoppen, sobald der e-Wert für einen Nachteil gegen R0 oder R3 mindestens 20 erreicht. Diese Risikoschwelle gilt je Vergleich. Für beide zusammen kann die Fehlalarmquote über 5 % liegen. Der Stopp bezieht sich auf das Verhältnis der Wachstumsfaktoren. Die Hauptprüfung der logarithmischen Renditen entfällt dann. Keine Freigabe für Echtgeld.";
+
 const DATEI: &str = "papier/vergleich-v1.tsv";
 const KOPF: &str = "DepotSchlopf-Papiervergleich-v1";
 const FEHLER: &str = "Papiervergleich nicht lesbar";
 const BRUCH: &str = "Die gespeicherten Tage stimmen nicht mit den Belegen überein";
-const MODELL: &str = "Modell mit ganzen Stücken, Spread und Tiered-Gebühren. Schlusswerte vor Steuern, ohne fiktiven Verkauf. R2 nutzt die gemeinsamen Kaufideen mit ihren Limits ab dem Zeitpunkt des Vorschlags. R3 wählt zum Wissensstichtag die drei stärksten Werte über 20 Tage mit Standardlimit. Der Vergleich erfasst Titelauswahl, Limit und Zeitpunkt gemeinsam. Je bis zu drei gleich gewichtete Positionen für fünf Börsentage mit demselben Schutzstopp. Gebuchte Papier-KI-Kosten belasten nur R2.";
+const MODELL: &str = "Modell mit ganzen Stücken, Spread und Tiered-Gebühren. In der Hauptprüfung gelten Schlusswerte vor Steuern. Die Verkaufsprobe wird separat berechnet. R2 nutzt die gemeinsamen Kaufideen mit ihren Limits ab dem Zeitpunkt des Vorschlags. R3 wählt zum Wissensstichtag die drei stärksten Werte über 20 Tage mit Standardlimit. Der Vergleich erfasst Titelauswahl, Limit und Zeitpunkt gemeinsam. Je bis zu drei gleich gewichtete Positionen für fünf Börsentage mit demselben Schutzstopp. Gebuchte Papier-KI-Kosten belasten nur R2.";
 
 fn starttag(jetzt: Zeitpunkt) -> Option<Datum> {
     let mut tag = jetzt.frankfurt_tag()?;
@@ -174,13 +179,58 @@ fn differenz(wert: Cent, basis: Cent) -> String {
         .map_or_else(|| "offen".into(), |w| w.to_string())
 }
 
+// Zerlegung des beobachteten Abstands bei denselben Stückzahlen und
+// Ausführungspreisen. Keine fiktive Neuanlage ersparter Gebühren.
+fn kostenvergleich(t: &Tag) -> Option<String> {
+    let netto = t.forschung.netto.checked_sub(t.mechanisch.netto)?;
+    let vorteil = t.mechanisch.gebuehren.checked_sub(t.forschung.gebuehren)?;
+    let vorher = netto.checked_sub(vorteil)?.checked_add(t.ki)?;
+    let gebuehren = match vorteil.cmp(&Cent::NULL) {
+        std::cmp::Ordering::Greater => format!("R2 zahlte {vorteil} weniger Ordergebühren"),
+        std::cmp::Ordering::Equal => "Beide zahlten gleich hohe Ordergebühren".into(),
+        std::cmp::Ordering::Less => {
+            let mehr = Cent::NULL.checked_sub(vorteil)?;
+            format!("R2 zahlte {mehr} mehr Ordergebühren")
+        }
+    };
+    Some(format!(
+        "R2 gegenüber R3 bis {} · Vor Ordergebühren und KI-Kosten {vorher}, einschließlich Spread. {gebuehren}. KI-Kosten für R2 {}. Nettoabstand {netto}.",
+        depot_lage::datum_text(t.tag),
+        t.ki
+    ))
+}
+
+fn verkaufsprobe(t: &Tag) -> String {
+    let betrag = |w: &Wert| {
+        w.nach_verkauf
+            .map_or_else(|| "offen".into(), |v| differenz(v, START))
+    };
+    let r3 = if t.rang_vollstaendig {
+        betrag(&t.mechanisch)
+    } else {
+        "offen".into()
+    };
+    format!(
+        "Seit Start bei Modellverkauf am {} · R1 EUNL-Regel {} · R2 KI {} · R0 EUNL halten {} · R3 Kursstärke {r3}. Nach Modellspread und Gebühren, R2 einschließlich gebuchter KI-Kosten. Vor Steuern. Keine Verkaufsorder.",
+        depot_lage::datum_text(t.tag),
+        betrag(&t.regel),
+        betrag(&t.forschung),
+        betrag(&t.halten),
+    )
+}
+
 fn standtext(m: &Messung) -> String {
     let letzte = m.tage.last().map_or_else(
         || "Noch kein vollständiger Tag".to_owned(),
         |t| {
             format!(
-                "{} Handelstage bis {}",
+                "{} {} bis {}",
                 m.tage.len(),
+                if m.tage.len() == 1 {
+                    "Handelstag"
+                } else {
+                    "Handelstage"
+                },
                 depot_lage::datum_text(t.tag)
             )
         },
@@ -250,7 +300,23 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
         }
         s.push_str("</details>");
     }
-    let _ = write!(s, "<p>{MODELL}</p>");
+    let (urteil, kosten) = urteil::auswertung(&m);
+    let _ = write!(
+        s,
+        "<h4>KI-Mehrwert</h4><p>{}</p>",
+        depot_lage::html::maskiere(&urteil)
+    );
+    if let Some(text) = kosten {
+        let _ = write!(
+            s,
+            "<details><summary>Wie viel erklären die Kosten?</summary><p>{}</p></details>",
+            depot_lage::html::maskiere(&text)
+        );
+    }
+    let _ = write!(
+        s,
+        "<details><summary>Berechnung und Prüfverfahren</summary><p>{PRUEFUNG}</p><p>{MODELL}</p></details>"
+    );
     s
 }
 
@@ -263,12 +329,20 @@ pub(super) fn bericht(
 ) -> String {
     let mut s = String::from("\n## Papiervergleich mit 1.000 €\n\n");
     let Tagesstand {
-        fest: m,
+        fest: mut m,
         vorlaeufig,
     } = match lesen(daten, stand, jetzt) {
         Ok(m) => m,
         Err(e) => return format!("{s}OFFEN · {e}\n"),
     };
+    if m.start > bis {
+        s.push_str("Bis zum Berichtsende hat der Papiervergleich noch nicht begonnen.\n");
+        return s;
+    }
+    // Der Bericht endet für Tabelle, Kosten und Urteil am selben Stichtag.
+    // Das Startdatum des Versuchs bleibt unabhängig vom Tabellenanfang.
+    m.tage.retain(|t| t.tag <= bis);
+    m.offen = m.offen.filter(|(tag, _)| *tag <= bis);
     let im_zeitraum = |t: &&Tag| (von..=bis).contains(&t.tag);
     let heute = vorlaeufig.as_ref().filter(im_zeitraum);
     if let Some(t) = heute {
@@ -276,6 +350,12 @@ pub(super) fn bericht(
     }
     let tage = m.tage.iter().filter(im_zeitraum).chain(heute);
     let _ = writeln!(s, "Start {} · {}\n\n{MODELL}\n", m.start, standtext(&m));
+    let (urteil, kosten) = urteil::auswertung(&m);
+    let _ = writeln!(s, "{urteil}\n");
+    if let Some(text) = kosten {
+        let _ = writeln!(s, "{text}\n");
+    }
+    let _ = writeln!(s, "{PRUEFUNG}\n");
     s.push_str("| Tag | Reihe | Netto | Seit Start | Bargeld | Gebühren |\n|---|---|---:|---:|---:|---:|\n");
     for t in tage.clone() {
         for (name, w) in reihen(t) {
@@ -302,6 +382,9 @@ pub(super) fn bericht(
             t.gruende.join(" · ")
         );
     }
+    if let Some(letzter) = m.tage.last() {
+        auswahl::anhaengen(&mut s, stand, von.max(m.start), bis.min(letzter.tag), jetzt);
+    }
     s
 }
 
@@ -318,7 +401,9 @@ mod tests {
         Zeitpunkt::frankfurt(tag(t)?, h, 0, 0).ok_or_else(|| "Zeit".into())
     }
     fn kurs(j: &mut Journal, d: u8, cent: i64) -> Result<(), String> {
-        let datum = tag(d)?;
+        kurs_am(j, tag(d)?, cent)
+    }
+    fn kurs_am(j: &mut Journal, datum: Datum, cent: i64) -> Result<(), String> {
         let schluss = Boerse::Xetra.schluss(datum).ok_or("Schluss")?;
         let etf = Isin::neu(LANGFRIST.etf_isin).map_err(|e| format!("{e:?}"))?;
         let k = Kurs::neu(Cent(cent), "EUR", datum, schluss, Herkunft::Quelle)
@@ -369,6 +454,36 @@ mod tests {
                 );
                 assert_eq!(m.offen.map(|(d, _)| d), Some(datum));
             }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn us_tag_braucht_abschluss_aber_keine_eigene_xetra_zeile() -> Result<(), String> {
+        mit_journal("us-handel", |ort, j| {
+            let us = tag(24)?;
+            assert!(!Boerse::Xetra.handelstag(us) && Boerse::Nyse.handelstag(us));
+            ergaenze(ort, j.stand(), zeit(23, 9)?)?;
+            beleg(j, 23, 12_000)?;
+            let morgens = zeit(28, 9)?;
+            ergaenze(ort, j.stand(), morgens)?;
+            let vorher = lesen(ort, j.stand(), morgens)?.fest;
+            assert_eq!(vorher.tage.len(), 1);
+            assert_eq!(vorher.offen, Some((us, "Papierabschluss steht aus".into())));
+            j.schliesse_ab(us, START, &"a".repeat(64))
+                .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 28, 12_100)?;
+            let abend = zeit(28, 23)?;
+            ergaenze(ort, j.stand(), abend)?;
+            let heute = lesen(ort, j.stand(), abend)?;
+            assert_eq!(heute.fest.tage.len(), 1);
+            assert_eq!(heute.vorlaeufig.map(|t| t.tag), Some(tag(28)?));
+            let danach = zeit(29, 9)?;
+            ergaenze(ort, j.stand(), danach)?;
+            let nachher = lesen(ort, j.stand(), danach)?.fest;
+            assert_eq!(nachher.offen, None);
+            let tage: Vec<_> = nachher.tage.iter().map(|t| t.tag).collect();
+            assert_eq!(tage, [tag(23)?, tag(28)?]);
             Ok(())
         })
     }
@@ -440,6 +555,78 @@ mod tests {
     }
 
     #[test]
+    fn historischer_export_bleibt_am_stichtag_stehen() -> Result<(), String> {
+        mit_journal("stichtag", |ort, j| {
+            ergaenze(ort, j.stand(), zeit(18, 9)?)?;
+            beleg(j, 18, 12_000)?;
+            let freitag = tag(18)?;
+            let montag = tag(21)?;
+            let samstag = zeit(19, 9)?;
+            ergaenze(ort, j.stand(), samstag)?;
+            let vorher = bericht(ort, j.stand(), samstag, freitag, freitag);
+            assert!(vorher.contains("1/125 Handelstage"));
+            let abend = zeit(21, 19)?;
+            ergaenze(ort, j.stand(), abend)?;
+            // Auch ein offener Montag gehört nicht in den Freitagsbericht.
+            assert_eq!(bericht(ort, j.stand(), abend, freitag, freitag), vorher);
+            beleg(j, 21, 12_100)?;
+            let dienstag = zeit(22, 9)?;
+            ergaenze(ort, j.stand(), dienstag)?;
+            assert_eq!(bericht(ort, j.stand(), dienstag, freitag, freitag), vorher);
+            // Der Tabellenanfang darf den festen Versuchsbeginn nicht verschieben.
+            let ab_montag = bericht(ort, j.stand(), dienstag, montag, montag);
+            assert!(ab_montag.contains("2/125 Handelstage"));
+            assert!(!ab_montag.contains(&format!("| {freitag} |")));
+            let davor = bericht(ort, j.stand(), dienstag, tag(17)?, tag(17)?);
+            assert!(davor.contains("noch nicht begonnen"));
+            assert!(!davor.contains("/125 Handelstage"));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn bericht_vor_dem_prueftag_kennt_das_ergebnis_noch_nicht() -> Result<(), String> {
+        mit_journal("prueftag", |ort, j| {
+            let start = tag(18)?;
+            ergaenze(ort, j.stand(), zeit(18, 9)?)?;
+            let mut datum = start;
+            let mut tage = Vec::new();
+            while tage.len() < 125 {
+                if Boerse::Xetra.handelstag(datum) {
+                    kurs_am(j, datum, 12_000)?;
+                    tage.push(datum);
+                }
+                // Auch reine US-Tage brauchen einen Schlussbeleg. Nur Xetra zählt.
+                if depot_kern::liste::handelstag(datum) {
+                    j.schliesse_ab(datum, START, &"a".repeat(64))
+                        .map_err(|e| format!("{e:?}"))?;
+                }
+                datum = datum.plus_tage(1).ok_or("Kalender")?;
+            }
+            assert!(j.stand().schlussbeleg(tag(24)?).is_some());
+            assert!(!tage.contains(&tag(24)?));
+            let prueftag = tage.pop().ok_or("Prüftag")?;
+            let davor = tage.pop().ok_or("Vortag")?;
+            let jetzt = Zeitpunkt::frankfurt(datum, 9, 0, 0).ok_or("Zeit")?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let alt = bericht(ort, j.stand(), jetzt, start, davor);
+            let ganz = bericht(ort, j.stand(), jetzt, start, prueftag);
+            assert!(ganz.contains("125/125 Handelstage"));
+            assert!(!ganz.contains("Hauptprüfung offen"));
+            assert!(alt.contains("124/125 Handelstage"));
+            assert!(alt.contains("Hauptprüfung offen"));
+            assert!(!alt.contains("125/125 Handelstage"));
+            for zeile in ["Seit Start bei Modellverkauf am", "R2 gegenüber R3 bis"] {
+                let am = |tag| format!("{zeile} {}", depot_lage::datum_text(tag));
+                assert!(alt.contains(&am(davor)), "{zeile}");
+                assert!(!alt.contains(&am(prueftag)));
+                assert!(ganz.contains(&am(prueftag)));
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
     fn feiertag_und_spaeter_start() -> Result<(), String> {
         assert_eq!(starttag(zeit(18, 18)?), Some(tag(21)?));
         assert_eq!(starttag(zeit(25, 10)?), Some(tag(28)?));
@@ -495,7 +682,18 @@ mod tests {
             assert_eq!(folge.lines().count(), 4);
             let anzeige = html(&ort, &stand, jetzt);
             let export = bericht(&ort, &stand, jetzt, tag(18)?, tag(21)?);
-            for text in ["R0", "R1", "R2", "R3", "1.006,02 €", "Tiered"] {
+            for text in [
+                "R0",
+                "R1",
+                "R2",
+                "R3",
+                "1.006,02 €",
+                "Tiered",
+                "Hauptprüfung offen",
+                "2/125 Handelstage",
+                "Seit Start bei Modellverkauf",
+                "Newey-West",
+            ] {
                 assert!(anzeige.contains(text) && export.contains(text), "{text}");
             }
             assert_eq!(vorher, fs::read(&pfad).map_err(|e| e.to_string())?);
@@ -507,5 +705,95 @@ mod tests {
         })();
         fs::remove_dir_all(ort).map_err(|e| e.to_string())?;
         probe
+    }
+
+    #[test]
+    fn weniger_gebuehren_koennen_einen_rueckstand_umkehren() -> Result<(), String> {
+        let wert = |netto, kosten| Wert {
+            nach_verkauf: None,
+            netto: Cent(netto),
+            bar: Cent::NULL,
+            gebuehren: Cent(kosten),
+        };
+        let mut t = Tag {
+            tag: tag(18)?,
+            halten: wert(100_000, 150),
+            regel: wert(100_000, 150),
+            forschung: wert(94_489, 5_250),
+            mechanisch: wert(84_119, 15_750),
+            ki: Cent(18),
+            gruende: Vec::new(),
+            rang_vollstaendig: true,
+        };
+        let text = kostenvergleich(&t).ok_or("Vergleich")?;
+        assert!(text.contains("KI-Kosten -1,12 €") && text.contains("105,00 € weniger"));
+        assert!(text.contains("Nettoabstand 103,70 €"));
+        std::mem::swap(&mut t.forschung, &mut t.mechanisch);
+        t.ki = Cent::NULL;
+        let text = kostenvergleich(&t).ok_or("Gegenrichtung")?;
+        assert!(text.contains("105,00 € mehr") && text.contains("Nettoabstand -103,70 €"));
+        Ok(())
+    }
+
+    #[test]
+    fn erst_abgerechnete_papierkosten_in_r2_ohne_getrennte_simulation() -> Result<(), String> {
+        use depot_journal::KiZweck;
+        use depot_kern::BeraterId;
+
+        mit_journal("m2-kosten", |ort, j| {
+            let fehler = |e| format!("{e:?}");
+            let tag = tag(18)?;
+            let jetzt = zeit(18, 19)?;
+            ergaenze(ort, j.stand(), zeit(18, 9)?)?;
+            let beratung = j
+                .reserviere_fuer(BeraterId::Maus, tag, 1, KiZweck::Erstmeinung)
+                .map_err(|e| format!("{e:?}"))?;
+            let aufwand = beratung.abrechnung(110, 40).ok_or("Beratung")?;
+            let simulation = j
+                .reserviere_fuer(BeraterId::Dachs, tag, 1, KiZweck::Simulation)
+                .map_err(|e| format!("{e:?}"))?
+                .abrechnung(110, 40)
+                .ok_or("Simulation")?;
+            assert!(aufwand.kosten() > Cent::NULL && simulation.kosten() > Cent::NULL);
+            j.rechne_ki_ab(&simulation).map_err(fehler)?;
+            beleg(j, 18, 12_000)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let offen = lesen(ort, j.stand(), jetzt)?.fest;
+            assert!(offen.tage.is_empty());
+            assert_eq!(offen.offen, Some((tag, "KI-Abrechnung offen".into())));
+            j.rechne_ki_ab(&aufwand).map_err(fehler)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let abend = lesen(ort, j.stand(), jetzt)?;
+            assert!(abend.fest.tage.is_empty());
+            assert_eq!(abend.vorlaeufig.map(|t| t.ki), Some(aufwand.kosten()));
+            for ansicht in [
+                html(ort, j.stand(), jetzt),
+                bericht(ort, j.stand(), jetzt, tag, tag),
+            ] {
+                assert!(ansicht.contains("Vorläufig"));
+                assert!(ansicht.contains("Noch kein vollständiger Vergleichstag"));
+                assert!(!ansicht.contains("1/125 Handelstage"));
+            }
+            let jetzt = zeit(19, 0)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let tagesstand = lesen(ort, j.stand(), jetzt)?;
+            assert!(tagesstand.vorlaeufig.is_none());
+            let messung = tagesstand.fest;
+            assert_eq!(messung.tage.len(), 1);
+            let erster = messung.tage.first().ok_or("Abrechnung fehlt")?;
+            assert_eq!(erster.ki, aufwand.kosten());
+            assert_eq!(erster.forschung.netto.checked_add(erster.ki), Some(START));
+            assert_eq!(erster.mechanisch.netto, START);
+            let (text, kosten) = urteil::auswertung(&messung);
+            assert!(text.contains("1/125 Handelstage"));
+            assert!(text.contains("R2 Verlust") && text.contains("Hauptprüfung offen"));
+            let kosten = kosten.ok_or("Kostenvergleich fehlt")?;
+            assert!(kosten.contains("KI-Kosten 0,00 €") && kosten.contains("gleich hohe"));
+            for zeile in [text, kosten] {
+                assert!(html(ort, j.stand(), jetzt).contains(&zeile));
+                assert!(bericht(ort, j.stand(), jetzt, tag, tag).contains(&zeile));
+            }
+            Ok(())
+        })
     }
 }

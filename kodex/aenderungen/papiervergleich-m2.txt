@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Den KI-Mehrwert bis zum Berichtsende prüfen, Risikostopp und Gewinn getrennt zeigen und Kaufideen auswerten
+pfade:
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_dienst/src/papiervergleich/auswahl.rs
+crates/depot_dienst/src/papiervergleich/urteil.rs
+crates/depot_sim/src/papiervergleich.rs
+crates/depot_sim/src/papiervergleich/auswahl.rs
+crates/depot_sim/src/papiervergleich/belege.rs
