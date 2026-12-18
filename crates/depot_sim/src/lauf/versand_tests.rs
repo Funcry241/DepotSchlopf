@@ -1255,3 +1255,202 @@ fn befund_2_a02_abbruch_beim_wiederanlauf_nutzt_die_laufuhr() -> Result<(), Lauf
     );
     Ok(())
 }
+
+struct MitAbrechnung(Drehbuch, Option<depot_journal::KiAbrechnung>);
+
+impl crate::Berater for MitAbrechnung {
+    fn vorschlagen(
+        &mut self,
+        e: depot_journal::AufrufErlaubnis,
+        lage: &crate::Lage<'_>,
+    ) -> Antwort {
+        self.1 = e.abrechnung(100, 25);
+        self.0.vorschlagen(e, lage)
+    }
+
+    fn pruefen(
+        &mut self,
+        e: depot_journal::AufrufErlaubnis,
+        lage: &crate::Lage<'_>,
+        v: &Vorschlag,
+    ) -> Urteil {
+        self.1 = e.abrechnung(100, 25);
+        self.0.pruefen(e, lage, v)
+    }
+
+    fn abrechnung(&mut self) -> Option<depot_journal::KiAbrechnung> {
+        self.1.take()
+    }
+}
+
+#[test]
+fn quellengewinn_vom_originalbeleg_bis_zum_neustart() -> Result<(), LaufFehler> {
+    use crate::kandidatenschatten::quellengewinn;
+    let ort = Ort::neu()?;
+    let (sap, alv, universum) = werte()?;
+    let start = start()?;
+    let mut konto = Papierkonto::eroeffne(&start).ok_or_else(|| halt("Papierkonto"))?;
+    let mut j = ort.journal()?;
+    let von = Datum::neu(2026, 6, 1).ok_or_else(|| halt("Start"))?;
+    let mut tag = von;
+    for i in 0..5 {
+        let abruf = vormittag(tag, 30, 0)?;
+        let zeit = vormittag(tag, 45, 0)?;
+        belege_morgenkurse(&mut j, tag, [&sap, &alv], abruf)?;
+        let (mut dachs, maus) = lernvorschlaege(tag, &sap, &alv, i == 0, false)?;
+        if i == 0 {
+            for (q, text) in [
+                ("test-a", "SAP meldet Gewinn"),
+                ("test-a", "SAP meldet Umsatz"),
+                ("test-b", "SAP hebt Prognose"),
+            ] {
+                let beleg =
+                    depot_journal::NachrichtBeleg::neu(q, abruf, text.as_bytes(), abruf, text)
+                        .map_err(halt)?;
+                j.belege_nachricht(&beleg).map_err(journal)?;
+            }
+            dachs
+                .antworten
+                .get_mut(&tag)
+                .and_then(|a| a.vorschlag.as_mut())
+                .ok_or_else(|| halt("Vorschlag"))?
+                .belege
+                .insert(sap.clone(), vec![1, 2, 3]);
+        }
+        crate::papiertag::papiertag_mit_modellreserve(
+            &mut j,
+            tag,
+            &universum,
+            &start,
+            &mut Beteiligte {
+                dachs: &mut MitAbrechnung(dachs, None),
+                maus: &mut MitAbrechnung(maus, None),
+                konto: &mut konto,
+                mindesteinsatz_bp: 0,
+                anlass_pruefen: false,
+            },
+            &|| Some(zeit),
+        )?;
+        let bericht = quellengewinn::am(j.stand(), tag).ok_or_else(|| halt("Quellenbilanz"))?;
+        if i == 0 {
+            assert_eq!(bericht.quellen.len(), 2);
+            assert!(bericht.quellen.values().all(|b| b.gesamt.faelle == 0));
+        } else if i == 4 {
+            drop(j);
+            j = ort.journal()?;
+            assert_eq!(quellengewinn::am(j.stand(), tag), Some(bericht));
+            let stand = j.stand();
+            let damals = quellengewinn::am(stand, von).ok_or_else(|| halt("Alter Rang"))?;
+            assert!(damals.quellen.values().all(|b| b.gesamt.faelle == 0));
+            let heute = quellengewinn::am(stand, tag).ok_or_else(|| halt("Neuer Rang"))?;
+            let a = heute
+                .quellen
+                .get("test-a")
+                .ok_or_else(|| halt("Quelle A"))?;
+            let b = heute
+                .quellen
+                .get("test-b")
+                .ok_or_else(|| halt("Quelle B"))?;
+            assert_eq!((a.gesamt.faelle, b.gesamt.faelle), (1, 1), "{heute:?}");
+            assert_eq!(a.gewicht_bp, 0);
+            assert!(a.ki > Cent::NULL);
+            let mut bestand = crate::einstand::Einstand::default();
+            let mut netto = Cent::NULL;
+            for (auftrag, fill) in stand.ausfuehrungsfolge() {
+                let gewinn = bestand
+                    .buche(auftrag.richtung, fill)
+                    .ok_or_else(|| halt("Ausführung"))?;
+                netto = netto.checked_add(gewinn).ok_or_else(|| halt("Summe"))?;
+            }
+            assert_eq!(bestand.stueck, 0);
+            assert!(netto < Cent::NULL);
+            assert_eq!(
+                a.gesamt.netto.checked_add(b.gesamt.netto),
+                netto.checked_sub(a.ki).and_then(|n| n.checked_sub(b.ki))
+            );
+            assert!(a.gesamt.netto.0.abs_diff(b.gesamt.netto.0) <= 1);
+            assert!(a.modell.first().is_some_and(|s| s.faelle == 1));
+            return Ok(());
+        }
+        tag = depot_journal::aufloesung::zieltag(&sap, tag, 1).ok_or_else(|| halt("Folgetag"))?;
+    }
+    Err(halt("Auswertung fehlt"))
+}
+
+/// Ohne Rang kommt A zuerst. Bei unveränderten Kursen bleiben achtmal
+/// die Kosten als Verlust. Die nächste echte Papierfrage muss B vorziehen.
+#[test]
+fn quellengewinn_veraendert_die_belegte_folgende_frage() -> Result<(), LaufFehler> {
+    use crate::kandidatenschatten::quellengewinn;
+    use crate::papiertag::{nachrichtenbelege_am, nachrichtenbelege_ohne_sec_am};
+    let ort = Ort::neu()?;
+    let (sap, alv, universum) = werte()?;
+    let start = start()?;
+    let mut konto = Papierkonto::eroeffne(&start).ok_or_else(|| halt("Papierkonto"))?;
+    let mut j = ort.journal()?;
+    let mut tag = Datum::neu(2026, 6, 1).ok_or_else(|| halt("Start"))?;
+    for i in 0..=17 {
+        let abruf = vormittag(tag, 30, 0)?;
+        let zeit = vormittag(tag, 45, 0)?;
+        belege_morgenkurse(&mut j, tag, [&sap, &alv], abruf)?;
+        let kaufen = i < 16 && i % 2 == 0;
+        let (mut dachs, maus) = lernvorschlaege(tag, &sap, &alv, kaufen, false)?;
+        if kaufen || i == 17 {
+            for (q, text) in [
+                ("test-a", "SAP meldet Gewinn"),
+                ("test-b", "SAP meldet Umsatz"),
+            ] {
+                let beleg =
+                    depot_journal::NachrichtBeleg::neu(q, abruf, text.as_bytes(), abruf, text)
+                        .map_err(halt)?;
+                j.belege_nachricht(&beleg).map_err(journal)?;
+            }
+        }
+        if kaufen {
+            dachs
+                .antworten
+                .get_mut(&tag)
+                .and_then(|a| a.vorschlag.as_mut())
+                .ok_or_else(|| halt("Vorschlag"))?
+                .belege
+                .insert(sap.clone(), vec![1]);
+        }
+        crate::papiertag::papiertag_mit_modellreserve(
+            &mut j,
+            tag,
+            &universum,
+            &start,
+            &mut Beteiligte {
+                dachs: &mut MitAbrechnung(dachs, None),
+                maus: &mut MitAbrechnung(maus, None),
+                konto: &mut konto,
+                mindesteinsatz_bp: 0,
+                anlass_pruefen: false,
+            },
+            &|| Some(zeit),
+        )?;
+        let bericht = quellengewinn::am(j.stand(), tag).ok_or_else(|| halt("Quellenbilanz"))?;
+        let a = bericht.quellen.get("test-a").ok_or_else(|| halt("A"))?;
+        if i < 16 {
+            assert_eq!(a.gewicht_bp, 0);
+        } else if i == 17 {
+            assert_eq!(a.bloecke, 8, "{bericht:?}");
+            assert!(a.gewicht_bp < 0);
+            drop(j);
+            j = ort.journal()?;
+            let stand = j.stand();
+            let vorher = nachrichtenbelege_ohne_sec_am(stand, tag, zeit);
+            let nachher = nachrichtenbelege_am(stand, tag, zeit);
+            assert_eq!(vorher.first().map(|n| n.quelle()), Some("test-a"));
+            assert_eq!(nachher.first().map(|n| n.quelle()), Some("test-b"));
+            let fragen = crate::belegrang::eindeutige_frageliste(stand, tag).map_err(halt)?;
+            assert!(
+                fragen.first().is_some_and(|s| s.contains("(test-b)")),
+                "{fragen:?}"
+            );
+            return Ok(());
+        }
+        tag = depot_journal::aufloesung::zieltag(&sap, tag, 1).ok_or_else(|| halt("Folgetag"))?;
+    }
+    Err(halt("Folgefrage fehlt"))
+}

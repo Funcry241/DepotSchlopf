@@ -441,6 +441,10 @@ fn papierlernen_html(html: &mut String, daten: &Path) {
                 .take(6)
                 .collect::<Vec<_>>();
             let tage = stand.tagesschluesse();
+            let tabelle = tage
+                .last()
+                .and_then(|(bis, _)| depot_lage::lernbilanz::quellentabelle(stand, *bis));
+            quellengewinn_html(html, tabelle.as_ref());
             let bilanz = tage
                 .first()
                 .zip(tage.last())
@@ -472,6 +476,43 @@ fn papierlernen_html(html: &mut String, daten: &Path) {
         }
     }
     html.push_str("</section>");
+}
+
+fn tabellenzeilen<const N: usize>(html: &mut String, titel: [&str; N], zeilen: &[[String; N]]) {
+    html.push_str("<div class=\"breit\"><table><thead><tr>");
+    for t in titel {
+        let _ = write!(html, "<th scope=\"col\">{}</th>", maskiere(t));
+    }
+    html.push_str("</tr></thead><tbody>");
+    for zeile in zeilen {
+        html.push_str("<tr>");
+        for (i, feld) in zeile.iter().enumerate() {
+            if i == 0 {
+                let _ = write!(html, "<th scope=\"row\">{}</th>", maskiere(feld));
+            } else {
+                let _ = write!(html, "<td>{}</td>", maskiere(feld));
+            }
+        }
+        html.push_str("</tr>");
+    }
+    html.push_str("</tbody></table></div>");
+}
+
+fn quellengewinn_html(html: &mut String, tabelle: Option<&depot_lage::lernbilanz::Quellentabelle>) {
+    use depot_lage::lernbilanz::{ERKLAERUNG, KOPF, MODELL, MODELLTEXT, RANG};
+    html.push_str("<h4>Nettogewinn nach Nachrichtenquelle</h4>");
+    let Some(t) = tabelle else {
+        html.push_str("<p>Noch keine auswertbare Quellenbilanz vor einer Papierberatung. Die Reihenfolge bleibt neutral.</p>");
+        return;
+    };
+    let _ = write!(html, "<p>{}</p><p>{ERKLAERUNG}</p>", maskiere(&t.stand));
+    tabellenzeilen(html, KOPF, &t.zeilen);
+    let _ = write!(
+        html,
+        "<p>{RANG}</p><details><summary>Modellvergleich nach 1, 5 und 20 Handelstagen</summary><p>{MODELLTEXT}</p>"
+    );
+    tabellenzeilen(html, MODELL, &t.modelle);
+    html.push_str("</details>");
 }
 
 /// Lesende Detailseite. Sie löst keinen Vergleich aus und schreibt nichts.
@@ -1535,6 +1576,40 @@ mod tests {
         assert!(html.contains("nicht eindeutig berechenbar"));
         assert!(html.contains("&lt;Quelle&gt; · Schattenvergleich"));
         assert!(!html.contains("<Quelle>"));
+        Ok(())
+    }
+
+    #[test]
+    fn quellengewinn_in_ansicht_und_export_erst_nach_abschluss() -> Result<(), String> {
+        let daten = Testdaten::neu()?;
+        let tag = Datum::neu(2026, 11, 24).ok_or("Tag")?;
+        let mut j = daten.journal()?;
+        let beleg = "v1 1 | test-a 0 1 0 0 1 7 1 10000 -123 1 10000 -123 1 10000 -123 1 10000 321 0 0 0 0 0 0";
+        j.begruende(tag, "Quellenbilanz", beleg)
+            .map_err(|e| format!("{e:?}"))?;
+        assert!(!depot_lage::lernbilanz::bericht(j.stand(), tag, tag).contains("test-a"));
+        drop(j);
+        let mut html = String::new();
+        papierlernen_html(&mut html, &daten.0);
+        assert!(!html.contains("test-a"));
+        let mut j = daten.journal()?;
+        j.schliesse_ab(tag, depot_kern::Cent(100_000), &"a".repeat(64))
+            .map_err(|e| format!("{e:?}"))?;
+        let export = depot_lage::lernbilanz::bericht(j.stand(), tag, tag);
+        drop(j);
+        html.clear();
+        papierlernen_html(&mut html, &daten.0);
+        for ausgabe in [html, export] {
+            assert!(ausgabe.contains("test-a"));
+            assert!(ausgabe.contains("-1,23 € · −1,23 % · n = 1"));
+            assert!(ausgabe.contains("0,07 €"));
+            assert!(ausgabe.contains("neutral · 1/8"));
+            let (bilanz, modell) = ausgabe
+                .split_once("Modellvergleich")
+                .ok_or("Modell fehlt")?;
+            assert!(!bilanz.contains("3,21 €"));
+            assert!(modell.contains("3,21 €"));
+        }
         Ok(())
     }
 

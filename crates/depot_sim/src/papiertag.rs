@@ -415,7 +415,7 @@ fn nachrichtenbelege(
         .collect();
     sortiert.sort_by_key(|(rang, _)| *rang);
     let mut priorisiert = 0_usize;
-    sortiert
+    let mut auswahl: Vec<_> = sortiert
         .into_iter()
         .filter_map(|(rang, n)| {
             if rang == 3 {
@@ -425,7 +425,14 @@ fn nachrichtenbelege(
             (priorisiert <= 20).then_some(n)
         })
         .take(MAX_NACHRICHTEN_LAGE)
-        .collect()
+        .collect();
+    if mit_sec
+        && stand.wissensstichtag(handelstag) == Some(wissen_bis)
+        && let Some(bericht) = crate::kandidatenschatten::quellengewinn::am(stand, handelstag)
+    {
+        crate::kandidatenschatten::quellengewinn::ordne(&mut auswahl, &bestand, &werte, &bericht);
+    }
+    auswahl
 }
 
 /// Belegte Schlagzeilenbezüge je Aktie im Frankfurter Abrufzeitraum.
@@ -944,6 +951,20 @@ fn pruefe_wiederanlauf(
     Ok(())
 }
 
+fn beratungsereignisse(
+    j: &mut Journal,
+    k: &Tageskurse,
+    wissen_bis: Zeitpunkt,
+) -> Result<Vec<String>, LaufFehler> {
+    crate::kandidatenschatten::quellengewinn::festhalten(j, k.handelstag)?;
+    Ok(crate::zahlenreaktion::ereignisse(
+        j.stand(),
+        &k.heute,
+        wissen_bis,
+        weltlage_am(j.stand(), k.handelstag, wissen_bis),
+    ))
+}
+
 fn fuehre_papiertag_aus(
     j: &mut Journal,
     heute: Datum,
@@ -998,12 +1019,7 @@ fn fuehre_papiertag_aus(
             .papier_waechterreferenz()
             .ok_or_else(|| halt("Töpfe ohne Abschluss im Journal"))?
     };
-    let ereignisse = crate::zahlenreaktion::ereignisse(
-        j.stand(),
-        &k.heute,
-        wissen_bis,
-        weltlage_am(j.stand(), k.handelstag, wissen_bis),
-    );
+    let ereignisse = beratungsereignisse(j, &k, wissen_bis)?;
     let tag = Tag {
         datum: k.handelstag,
         kurse: k.heute,

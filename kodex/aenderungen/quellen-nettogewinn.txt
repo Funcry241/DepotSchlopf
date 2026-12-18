@@ -1,0 +1,15 @@
+klasse: Funktion
+zweck: Zitierte Quellen nach gebuchtem Papierergebnis über kurze und lange Zeiträume gewichten und die Rangfolge vor der Beratung belegen
+pfade:
+crates/depot_dienst/src/analyse/nachrichten.rs
+crates/depot_dienst/src/analyse/nachrichten/firmenbezug.rs
+crates/depot_dienst/src/neuroschlopf.rs
+crates/depot_lage/src/lernbilanz.rs
+crates/depot_sim/src/kandidatenschatten.rs
+crates/depot_sim/src/kandidatenschatten/firmenbezug.rs
+crates/depot_sim/src/kandidatenschatten/quellengewinn.rs
+crates/depot_sim/src/kandidatenschatten/quellengewinn/bilanz.rs
+crates/depot_sim/src/kandidatenschatten/quellengewinn/tests.rs
+crates/depot_sim/src/lauf/versand_tests.rs
+crates/depot_sim/src/papiertag.rs
+docs/MATHEMATIK.md
