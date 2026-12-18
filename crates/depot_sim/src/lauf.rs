@@ -1205,7 +1205,7 @@ fn frage(
                 && let Some(prognose) = antwort.prognose.take()
                 && z.universum.isins().contains(&prognose.isin)
             {
-                belege_prognose(j, lage, wer, prognose)?;
+                belege_prognose(j, lage, wer, prognose, z.uhr)?;
             }
             ANTWORT_VERWENDET
         } else {
@@ -1341,6 +1341,7 @@ fn belege_prognose(
     lage: &Lage<'_>,
     berater: BeraterId,
     mut prognose: Weltprognose,
+    uhr: Option<&dyn Fn() -> Option<Zeitpunkt>>,
 ) -> Result<(), LaufFehler> {
     let ereignis = prognose
         .ereignis_nr
@@ -1359,14 +1360,31 @@ fn belege_prognose(
             ).map_err(journal);
         };
         prognose.ereignis_nr = nr;
-        match j.belege_weltprognose(&PrognoseBeleg {
+        let beleg = PrognoseBeleg {
             datum: lage.datum,
             berater,
             prognose,
             ausgangskurs,
             ereignis,
-        }) {
-            Ok(()) => {}
+        };
+        match j.belege_weltprognose(&beleg) {
+            Ok(()) => {
+                // Der Wissensstichtag liegt vor der Antwort. Erst nach dem Schreiben
+                // ist die Prognose nachweislich verfügbar. Ohne Uhr bleibt die Zeit offen.
+                if let Some(zeit) = uhr.and_then(|jetzt| jetzt())
+                    && zeit.frankfurt_tag() == Some(lage.datum)
+                    && j.stand()
+                        .wissensstichtag(lage.datum)
+                        .is_some_and(|wissen| zeit >= wissen)
+                {
+                    j.begruende(
+                        lage.datum,
+                        "Weltprognosezeit",
+                        &format!("v1 {} {} {nr} {zeit}", name(berater), beleg.prognose.isin),
+                    )
+                    .map_err(journal)?;
+                }
+            }
             Err(JournalFehler::Abgelehnt(grund)) => j
                 .begruende(
                     lage.datum,
@@ -3434,8 +3452,20 @@ mod tests {
             widerlegung: "Gegenbeleg".into(),
         };
         // In dieser Probe fehlen der Kurs- und der Ereignisbeleg im Journal.
-        belege_prognose(&mut j, &lage, BeraterId::Dachs, prognose)?;
+        belege_prognose(
+            &mut j,
+            &lage,
+            BeraterId::Dachs,
+            prognose,
+            Some(&|| Some(zeit)),
+        )?;
         assert!(j.stand().weltprognosen().is_empty());
+        assert!(
+            !j.stand()
+                .begruendungen()
+                .iter()
+                .any(|(_, wer, _)| wer == "Weltprognosezeit")
+        );
         assert!(j.stand().begruendungen().iter().any(|(_, _, t)| {
             t.starts_with("Prognose verworfen: Weltprognose: Ereignisnummer und Ereignistext")
         }));

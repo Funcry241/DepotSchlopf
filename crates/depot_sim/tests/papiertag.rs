@@ -4694,3 +4694,89 @@ fn pruefe_kernverkauf(
     assert_eq!(kauf.beleg.nach, [verkauf.beleg.nr]);
     Ok(())
 }
+
+#[test]
+fn weltprognose_am_montagmorgen_behaelt_freitagskurs_und_entscheidungsdatum() -> Result<(), String>
+{
+    use depot_journal::{Prognoserichtung, Weltprognose};
+    let ort = Ort::neu()?;
+    let montag = tag(9)?;
+    let mut j = ort.oeffnen()?;
+    let abruf = some(Zeitpunkt::frankfurt(montag, 7, 30, 0), "Morgen")?;
+    belege_morgen(&mut j, 6, abruf)?;
+    let meldung = NachrichtBeleg::neu(
+        "rss-test",
+        abruf,
+        b"Testdaten",
+        abruf,
+        "SAP meldet neue Aufträge",
+    )?;
+    vorbedingung(j.belege_nachricht(&meldung), "Nachricht")?;
+    let mut k = konto(&ort, &j)?;
+    let mut dachs = Drehbuch::default();
+    dachs.antworten.insert(
+        montag,
+        Antwort {
+            halten: std::collections::BTreeMap::new(),
+            prognose: Some(Weltprognose {
+                isin: sap()?,
+                richtung: Prognoserichtung::Steigt,
+                handelstage: 1,
+                ereignis_nr: 1,
+                begruendung: "Wachsende Nachfrage".into(),
+                widerlegung: "Stornierungen nehmen zu".into(),
+            }),
+            verwertbar: true,
+            einschaetzung: "Auftragslage prüfen".into(),
+            vorschlag: None,
+        },
+    );
+    vorbedingung(
+        papiertag(
+            &mut j,
+            montag,
+            &universum()?,
+            &start()?,
+            &mut dachs,
+            &mut Stumm,
+            &mut k,
+        ),
+        "Morgenlauf",
+    )?;
+    drop(j);
+    let j = ort.oeffnen()?;
+    let [beleg] = j.stand().weltprognosen() else {
+        return Err(format!(
+            "Genau eine Weltprognose erwartet. {:?}",
+            j.stand()
+                .begruendungen()
+                .iter()
+                .filter(|(_, _, text)| text.contains("Prognose verworfen"))
+                .collect::<Vec<_>>()
+        ));
+    };
+    assert_eq!(beleg.datum, montag);
+    assert_eq!(
+        beleg.ausgangskurs,
+        some(Preis::aus_cent(Cent(23_010)), "Freitag")?
+    );
+    assert!(beleg.ereignis.contains("neue Aufträge"));
+    let erwartet = format!(
+        "v1 Dachs {} {} {abruf}",
+        beleg.prognose.isin, beleg.prognose.ereignis_nr
+    );
+    assert!(
+        j.stand()
+            .begruendungen()
+            .iter()
+            .any(|(tag, wer, text)| *tag == montag
+                && wer == "Weltprognosezeit"
+                && text == &erwartet)
+    );
+    assert!(j.stand().offene_auftraege().next().is_none());
+    assert_eq!(
+        depot_journal::aufloesung::zieltag(&beleg.prognose.isin, beleg.datum, 1),
+        Some(tag(10)?)
+    );
+    Ok(())
+}

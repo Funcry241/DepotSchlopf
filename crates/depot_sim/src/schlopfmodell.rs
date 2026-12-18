@@ -204,18 +204,37 @@ pub fn offene_thesen(
     belegzeilen: &BTreeSet<u64>,
     schritt: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<Vec<OffeneThese>, String> {
+    auswahl(s, heute, belegzeilen, None, schritt)
+}
+
+// Anzeige und Erstmeinung haben dieselbe Definition von „offen“. Die Erstmeinung
+// braucht nur die jüngste eigene These, für die der Belegstand noch neu ist.
+fn auswahl(
+    s: &Stand,
+    heute: Datum,
+    belegzeilen: &BTreeSet<u64>,
+    beratung: Option<(BeraterId, Zeitpunkt)>,
+    schritt: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<Vec<OffeneThese>, String> {
     let mut pruefungen = BTreeMap::<_, Vec<_>>::new();
     for p in protokolle(s) {
         schritt()?;
         pruefungen
             .entry((p.wer, p.tag, p.isin))
             .or_default()
-            .push(p.pruefung);
+            .push((p.stand, p.pruefung));
     }
     let mut offen = Vec::new();
     for p in s.weltprognosen().iter().rev() {
         schritt()?;
-        if p.datum > heute {
+        if p.datum > heute
+            || beratung.is_some_and(|(wer, wissen)| {
+                p.berater != wer
+                    || p.datum == heute
+                    || s.wissensstichtag(p.datum)
+                        .is_some_and(|zeit| zeit >= wissen)
+            })
+        {
             continue;
         }
         let Some(gueltig_bis) =
@@ -228,19 +247,17 @@ pub fn offene_thesen(
             continue;
         }
         let pruefungen = pruefungen.get(&(p.berater, p.datum, p.prognose.isin.clone()));
-        if pruefungen
-            .into_iter()
-            .flatten()
-            .any(|a| a.status == "zurückziehen")
-        {
+        if pruefungen.into_iter().flatten().any(|(stand, a)| {
+            a.status == "zurückziehen" || beratung.is_some_and(|(_, wissen)| *stand >= wissen)
+        }) {
             continue;
         }
         let grundtext = thesentext(p);
         let mut text = grundtext.clone();
-        if let Some(a) = pruefungen
+        if let Some((_, a)) = pruefungen
             .into_iter()
             .flatten()
-            .find(|a| a.status == "präzisieren")
+            .find(|(_, a)| a.status == "präzisieren")
         {
             let _ = write!(text, " Letzte Präzisierung: {}", a.begruendung);
         }
@@ -256,10 +273,13 @@ pub fn offene_thesen(
                 .into_iter()
                 .flatten()
                 .rev()
-                .filter(|a| belegzeilen.contains(&a.beleg))
-                .map(|a| (a.beleg, a.begruendung.clone()))
+                .filter(|(_, a)| belegzeilen.contains(&a.beleg))
+                .map(|(_, a)| (a.beleg, a.begruendung.clone()))
                 .collect(),
         });
+        if beratung.is_some() {
+            break;
+        }
     }
     Ok(offen)
 }
@@ -303,28 +323,15 @@ pub fn letzte_pruefungen(s: &Stand) -> Vec<String> {
 }
 
 fn bisherige_these(s: &Stand, wer: BeraterId, heute: Datum, wissen: Zeitpunkt) -> Option<These> {
-    let p = s.weltprognosen().iter().rev().find(|p| {
-        p.berater == wer
-            && p.datum < heute
-            && !s.aufloesungen().iter().any(|a| a.zu(p))
-            && depot_journal::aufloesung::zieltag(&p.prognose.isin, p.datum, p.prognose.handelstage)
-                .is_some_and(|tag| tag >= heute)
-    })?;
-    let mut text = thesentext(p);
-    for a in protokolle(s).filter(|a| a.wer == wer && a.tag == p.datum && a.isin == p.prognose.isin)
-    {
-        if a.pruefung.status == "zurückziehen" || a.stand >= wissen {
-            return None;
-        }
-        if a.pruefung.status == "präzisieren" {
-            let _ = write!(text, " Letzte Präzisierung: {}", a.pruefung.begruendung);
-            break;
-        }
-    }
+    let p = auswahl(s, heute, &BTreeSet::new(), Some((wer, wissen)), &mut || {
+        Ok(())
+    })
+    .ok()?
+    .pop()?;
     Some(These {
-        tag: p.datum,
-        isin: p.prognose.isin.clone(),
-        text,
+        tag: p.tag,
+        isin: p.isin,
+        text: p.text,
     })
 }
 
@@ -553,6 +560,78 @@ mod tests {
         assert!(offene_thesen(stand, nach_zieltag, &belege, &mut || Ok(()))?.is_empty());
         let spaeter = Zeitpunkt::lies("2026-11-13T08:00:00Z").ok_or("Testzeit später")?;
         assert!(bisherige_these(stand, BeraterId::Maus, heute, spaeter).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn aeltere_offene_these_bleibt_nach_rueckzug_und_neustart_erreichbar() -> Result<(), String> {
+        let daten = Testpfad::neu()?;
+        let mut j = daten.journal()?;
+        let isin = Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;
+        let alt = Datum::neu(2026, 11, 9).ok_or("Montag")?;
+        let neu = alt.plus_tage(1).ok_or("Dienstag")?;
+        let heute = neu.plus_tage(1).ok_or("Mittwoch")?;
+        let wissen = Zeitpunkt::frankfurt(heute, 7, 30, 0).ok_or("Wissen")?;
+        for tag in [alt, neu] {
+            let zeit = depot_kern::Boerse::Xetra.schluss(tag).ok_or("Schluss")?;
+            let k = Kurs::neu(Cent(10_000), "EUR", tag, zeit, Herkunft::Quelle)
+                .map_err(|e| format!("{e:?}"))?;
+            let ausgangskurs = k.preis();
+            let b = KursBeleg::neu("test", zeit, b"Test", isin.clone(), k)?;
+            j.belege_kurs(&b).map_err(|e| format!("{e:?}"))?;
+            j.beginne_abrechnung(tag).map_err(|e| format!("{e:?}"))?;
+            j.beobachte(tag, "Meldung").map_err(|e| format!("{e:?}"))?;
+            j.belege_weltprognose(&PrognoseBeleg {
+                datum: tag,
+                berater: BeraterId::Dachs,
+                ereignis: "Meldung".into(),
+                ausgangskurs,
+                prognose: Weltprognose {
+                    isin: isin.clone(),
+                    richtung: Prognoserichtung::Steigt,
+                    handelstage: 5,
+                    ereignis_nr: 1,
+                    begruendung: "Aufträge".into(),
+                    widerlegung: "Storno".into(),
+                },
+            })
+            .map_err(|e| format!("{e:?}"))?;
+            j.schliesse_ab(tag, Cent(100_000), &"a".repeat(64))
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let wer = BeraterId::Dachs;
+        let protokoll = |tag, status| {
+            Protokoll {
+                wer,
+                tag,
+                isin: isin.clone(),
+                stand: wissen,
+                pruefung: Pruefung {
+                    status,
+                    begruendung: "Nachtrag".into(),
+                    beleg: 2,
+                },
+            }
+            .zeile()
+        };
+        let aktuell = |s: &Stand, zeit| bisherige_these(s, wer, heute, zeit).map(|p| p.tag);
+        assert_eq!(aktuell(j.stand(), wissen), Some(neu));
+        belege_pruefung(&mut j, heute, wer, &protokoll(neu, "beibehalten"))
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(aktuell(j.stand(), wissen), Some(alt));
+        let spaeter = Zeitpunkt::frankfurt(heute, 8, 0, 0).ok_or("Später")?;
+        assert_eq!(aktuell(j.stand(), spaeter), Some(neu));
+        belege_pruefung(&mut j, heute, wer, &protokoll(neu, "zurückziehen"))
+            .map_err(|e| format!("{e:?}"))?;
+        drop(j);
+        let mut j = daten.journal()?;
+        assert_eq!(aktuell(j.stand(), spaeter), Some(alt));
+        assert!(bisherige_these(j.stand(), BeraterId::Maus, heute, spaeter).is_none());
+        belege_pruefung(&mut j, heute, wer, &protokoll(alt, "präzisieren"))
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(aktuell(j.stand(), wissen), None);
+        let t = bisherige_these(j.stand(), wer, heute, spaeter).ok_or("Präzisierung fehlt")?;
+        assert!(t.text.contains("Letzte Präzisierung: Nachtrag"));
         Ok(())
     }
 

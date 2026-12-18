@@ -274,15 +274,32 @@ fn kursliste(t: &mut String, lage: &Lage<'_>, universum: &Universum) {
         .collect();
     let mut werte: Vec<_> = universum.instrumente().iter().collect();
     werte.sort_by_key(|i| rang.get(&i.isin).map_or(usize::MAX, |(nr, _)| *nr));
-    t.push_str("Schlusskurse heute (handelbare Werte):\n");
+    let tage: std::collections::BTreeSet<_> = werte
+        .iter()
+        .filter_map(|i| {
+            lage.kurse
+                .eintrag(&i.isin)
+                .map(depot_kern::Kurs::handelstag)
+        })
+        .collect();
+    if let Some(tag) = tage.first().filter(|_| tage.len() == 1) {
+        let _ = writeln!(t, "Schlusskurse vom {tag} (handelbare Werte):");
+    } else {
+        t.push_str("Schlusskurse (handelbare Werte):\n");
+    }
     for i in werte {
         let staerke = rang.get(&i.isin).map_or_else(
             || " · zu wenig Kursdaten für einen Rang".into(),
             |(nr, bp)| format!(" · Rang {nr}, {} Pp.", bewegung(*bp).replace(" %", "")),
         );
+        let bezug = lage
+            .kurse
+            .eintrag(&i.isin)
+            .filter(|_| tage.len() > 1)
+            .map_or_else(String::new, |k| format!(" vom {}", k.handelstag()));
         let _ = writeln!(
             t,
-            "- {} ({}, {:?}): {} EUR · {}{staerke}",
+            "- {} ({}, {:?}): {} EUR{bezug} · {}{staerke}",
             i.name,
             i.isin,
             i.art,
@@ -1621,7 +1638,7 @@ mod handelssystem_tests {
             .map_err(|e| format!("{e:?}"))?;
         let kurse = Kurse::neu(zeit, vec![(isin.clone(), preis)]).map_err(|e| format!("{e:?}"))?;
         let mut topf = Topf::neu(TopfId::A, Cent(383_000)).map_err(|e| format!("{e:?}"))?;
-        topf.setze_bestand(isin, 10);
+        topf.setze_bestand(isin.clone(), 10);
         let lage = Lage {
             anlass: None,
             datum,
@@ -1637,6 +1654,18 @@ mod handelssystem_tests {
         };
         let text = lage_text(&lage, &Universum::neu(Vec::new()), &[]);
         assert!(text.contains("Topfwert: 5.000,00 EUR"), "{text}");
+        let universum = Universum::neu(vec![depot_kern::Instrument {
+            isin,
+            name: "SAP".into(),
+            art: depot_kern::InstrumentArt::Aktie,
+        }]);
+        let morgens = Lage {
+            datum: datum.plus_tage(1).ok_or("Folgetag")?,
+            ..lage
+        };
+        let frage = lage_text(&morgens, &universum, &[]);
+        assert!(frage.contains("Schlusskurse vom 2026-11-10"));
+        assert!(!frage.contains("Schlusskurse heute"));
         assert!(
             text.contains("Gewicht heute 23,4 % (2340 bp), höchstens 40,0 % (2.000,00 EUR)"),
             "{text}"

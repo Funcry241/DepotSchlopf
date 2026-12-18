@@ -1374,6 +1374,31 @@ impl Stand {
         Ok(())
     }
 
+    // Am Morgen gibt es noch keinen Schluss des Entscheidungstags. Nur der vor der
+    // Beratung ausgewählte Originalbeleg darf den Preis erklären. Die Kursgrundlage
+    // begrenzt sowohl die Journalposition als auch die Abrufzeit am Wissensstichtag.
+    fn morgenkurs_der_prognose(&self, b: &PrognoseBeleg, start: Zeitpunkt) -> bool {
+        let isin = &b.prognose.isin;
+        let Some(boerse) = depot_kern::liste::boerse_von(isin) else {
+            return false;
+        };
+        let Some(tag) = boerse.bezugstag(b.datum) else {
+            return false;
+        };
+        self.kursgrundlage(b.datum).is_some_and(|kurse| {
+            kurse.into_iter().any(|k| {
+                k.isin() == isin
+                    && k.kurs().handelstag() == tag
+                    && boerse.schluss(tag) == Some(k.kurs().zeitpunkt())
+                    && k.kurs().preis() == b.ausgangskurs
+                    && k.abruf().frankfurt_tag() == Some(b.datum)
+                    && start
+                        .sekunden_seit(k.abruf())
+                        .is_some_and(|alter| alter <= Grenzen::standard().kurs_hoechstalter_s())
+            })
+        })
+    }
+
     fn belege_weltprognose(&mut self, inhalt: &str) -> Result<(), String> {
         let b = PrognoseBeleg::lies(inhalt).ok_or("Weltprognose unlesbar")?;
         if self.abrechnungstag != Some(b.datum) {
@@ -1406,7 +1431,14 @@ impl Stand {
         {
             return Err("Weltprognose: Ereignisnummer und Ereignistext passen nicht zum Journalbeleg des Prognosetags".into());
         }
-        if !self.kurse.iter().any(|k| {
+        if let Some(start) = self
+            .wissensstichtag(b.datum)
+            .filter(|t| depot_kern::liste::morgenlauf(*t))
+        {
+            if !self.morgenkurs_der_prognose(&b, start) {
+                return Err("Weltprognose: Der Ausgangspreis ist nicht durch den ausgewählten Bezugsschluss des Morgenlaufs belegt".into());
+            }
+        } else if !self.kurse.iter().any(|k| {
             k.isin() == &b.prognose.isin
                 && k.kurs().handelstag() == b.datum
                 && k.kurs().preis() == b.ausgangskurs
