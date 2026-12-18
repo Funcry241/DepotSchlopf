@@ -356,6 +356,44 @@ impl<N: Netz> KiBerater<N> {
         }
     }
 
+    fn simulationsauftrag(
+        &self,
+        system: String,
+        frage: &str,
+        erlaubnis: &AufrufErlaubnis,
+    ) -> String {
+        if !self.simulation
+            || self.vorbereitung.is_some()
+            || self.antwortmodus == Antwortmodus::Kurz
+            || erlaubnis.zweck() != KiZweck::Simulation
+            || !frage.lines().any(|z| z.starts_with("- Ereignis "))
+        {
+            return system;
+        }
+        let Some(lauf) = &self.gespraechslauf else {
+            return system;
+        };
+        let kennung = depot_kern::abdruck::sha256_hex(lauf.as_bytes());
+        let zusatz = r#"Nur für die Simulation, getrennt von deinen Zielen und der Kurzfristprognose. Ergänze im selben JSON das optionale Feld "langfrist" als Liste mit bis zu drei verschiedenen Aktien mit sichtbarem Kurs und nummeriertem Beleg. Ohne tragfähige These bleibt die Liste leer. Lass sie bei Platzmangel weg. Je Aktie:
+{"isin":"...","ereignis_nr":1,"risiko":"Nachfrage","eingepreist":"Markterwartung","basis":"was bei den künftigen Gewinnen unterschätzt sein könnte und warum","gegenfall":"andere Gewinnentwicklung aus demselben Anlass","signal":"welcher beobachtbare Beleg trennt die Fälle","widerlegung":"woran scheitert die These konkret","plan":"beobachten","dann":"meiden","chance3":50,"chance6":50}
+Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, Kosten, Währung, Lieferkette, Regulierung, Wettbewerb, Sonstiges. Plan und geänderte Handlung bei Widerlegung nur hypothetisch aus prüfen, beobachten, meiden. Chance in ganzen Prozent 0 bis 100, dass die EUR-Kursrendite EUNL strikt übertrifft, ab der ersten gemeinsamen Eröffnung nach dem Simulationstag bis zum ersten gemeinsamen Schluss ab drei bzw. sechs Kalendermonaten. Kein Auftrag."#;
+        let erweitert = format!(
+            "{system}\n{zusatz}\n{}{kennung}",
+            depot_sim::vorschau::LANGFRIST_V1
+        );
+        let anfrage = Anbieter::anfrage_mit_modell(
+            erlaubnis.modellwahl(),
+            erlaubnis.deckel(),
+            &erweitert,
+            frage,
+        );
+        if erlaubnis.eingabe_passt(&anfrage) {
+            erweitert
+        } else {
+            system
+        }
+    }
+
     fn frage_mit_schlopfmodell(
         &self,
         frage: String,
@@ -1407,6 +1445,7 @@ impl<N: Netz> Berater for KiBerater<N> {
         };
         let (f, modell_gesendet) = self.frage_mit_schlopfmodell(f, &system, &erlaubnis);
         let f = self.ergaenze_frage(f, lage, &system, &erlaubnis);
+        let system = self.simulationsauftrag(system, &f, &erlaubnis);
         self.mindesteinsatz_grund = None;
         self.thesenpruefung = None;
         self.belegverwerfungen.clear();

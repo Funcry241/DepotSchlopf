@@ -2700,3 +2700,56 @@ fn zweitmeinung_liest_abgelehnte_werte() -> Result<(), String> {
     assert!(ja_leer.zustimmung);
     Ok(())
 }
+
+#[test]
+fn langfrist_nur_in_der_simulierten_erstmeinung_ohne_zusaetzliche_anfrage() -> Result<(), String> {
+    for wer in [BeraterId::Maus, BeraterId::Dachs] {
+        for (simulation, zweck, erwartet) in [
+            (true, KiZweck::Simulation, true),
+            (false, KiZweck::Erstmeinung, false),
+            (true, KiZweck::Erstmeinung, false),
+            (false, KiZweck::Simulation, false),
+        ] {
+            let mut ort = Ort::neu()?;
+            let mut netz = Attrappe::default();
+            let text = r#"{"einschaetzung":"abwarten","ziele":null,"langfrist":[]}"#;
+            netz.antworten.push_back(match wer {
+                BeraterId::Dachs => claude(text, 100, 100, 0),
+                BeraterId::Maus => gpt(text, 100, 100),
+            });
+            let berater = berater(&ort, wer, netz)?.mit_gespraechen("42-7".into(), None);
+            let mut b = if simulation {
+                berater.fuer_simulation()
+            } else {
+                berater
+            };
+            let e = vorbedingung(
+                ort.journal.reserviere_fuer(wer, tag()?, 1, zweck),
+                "Buchung",
+            )?;
+            let a = mit_lage(|l| b.vorschlagen(e, l))?;
+            assert!(a.verwertbar && a.vorschlag.is_none(), "{}", a.einschaetzung);
+            assert_eq!(b.netz().gesendet.len(), 1);
+            let (_, _, roh) = some(b.netz().gesendet.first(), "Aufruf")?;
+            let frage = depot_kern::json::lies(roh)?;
+            let feld = match wer {
+                BeraterId::Maus => "instructions",
+                BeraterId::Dachs => "system",
+            };
+            let system = frage
+                .feld(feld)
+                .and_then(depot_kern::json::Json::text)
+                .ok_or("Auftrag")?;
+            let kennung = format!(
+                "{}{}",
+                depot_sim::vorschau::LANGFRIST_V1,
+                depot_kern::abdruck::sha256_hex(b"42-7")
+            );
+            assert_eq!(system.ends_with(&kennung), erwartet);
+            assert_eq!(system.contains("chance6"), erwartet);
+            assert!(!system.contains("42-7"));
+            assert!(roh.contains("- Ereignis 1: SAP"));
+        }
+    }
+    Ok(())
+}

@@ -1,4 +1,5 @@
 //! Lokaler Belegvergleich für das gemeinsame SchlopfModell.
+pub(crate) mod langfrist;
 mod modellansicht;
 mod weltmodell;
 
@@ -247,6 +248,7 @@ struct Fertig {
     bereit: VecDeque<Eingabe>,
     offene_thesen: Vec<OffeneThese>,
     weltmodell: depot_lage::ereignisfolge::weltmodell::Bilanz,
+    langfrist: depot_lage::ereignisfolge::langfrist::Bilanz,
     pruefungen: Vec<Thesenpruefung>,
     marktreaktionen: Marktreaktionen,
 }
@@ -705,6 +707,7 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
 
 fn thesenstand_html(html: &mut String, fertig: Option<&Fertig>, heute: Option<Datum>) {
     weltmodell::html(html, fertig.map(|f| (&f.weltmodell, f.geprueft)));
+    langfrist::html(html, fertig.map(|f| &f.langfrist));
     offene_thesen_html(html, fertig, heute);
 }
 
@@ -1109,7 +1112,9 @@ struct Vergleichsergebnis {
 impl Vergleichsergebnis {
     fn fertig(
         mut self,
+        daten: &Path,
         stand: &Stand,
+        eintraege: &[(Art, String)],
         jetzt: Zeitpunkt,
         schritt: &mut dyn FnMut() -> Result<(), String>,
     ) -> Result<Fertig, String> {
@@ -1133,6 +1138,7 @@ impl Vergleichsergebnis {
             weltmodell: depot_lage::ereignisfolge::weltmodell::auswerten(
                 stand, jetzt, None, schritt,
             )?,
+            langfrist: langfrist::auswerten(daten, stand, eintraege, jetzt, None, schritt)?,
             pruefungen: depot_lage::schlopfmodell_thesenpruefungen(stand),
             marktreaktionen: Marktreaktionen {
                 ohne_wert: bericht.ohne_wert,
@@ -1389,7 +1395,7 @@ pub(crate) fn arbeite(d: &Arc<Dienst>) {
             |s, e, bytes, m, schritt| {
                 let vergleich =
                     verglichen(s, e, bytes, m.into(), jetzt, gespeichert.as_ref(), schritt)?
-                        .fertig(s, jetzt, schritt)?;
+                        .fertig(&daten, s, e, jetzt, schritt)?;
                 let faelle = if einstellungen.is_some() {
                     neue_fragefaelle(s, e, &vergleich, schritt)?
                 } else {
@@ -1456,6 +1462,76 @@ mod tests {
     use depot_lage::ereignisfolge::Ereignisart;
 
     struct Testdaten(PathBuf);
+
+    #[test]
+    fn langfrist_maskiert_freitext_und_verwirft_geaenderte_rohdaten() -> Result<(), String> {
+        use depot_journal::{KiAufruf, KiAufrufErgebnis, KiZweck};
+        use depot_kern::abdruck::sha256_hex;
+
+        let daten = Testdaten::neu()?;
+        let ordner = daten.0.join("roh/ki");
+        fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+        let mut j = Journal::oeffnen(&daten.0.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
+        let tag = Datum::lies("2026-11-06").ok_or("Tag")?;
+        let jetzt = Zeitpunkt::lies("2026-11-07T12:00:00Z").ok_or("Zeit")?;
+        let e = j
+            .reserviere_fuer(BeraterId::Maus, tag, 1, KiZweck::Simulation)
+            .map_err(|e| format!("{e:?}"))?;
+        let system = format!("DepotSchlopf Langfrist v1 {}", sha256_hex(b"42"));
+        let text = "- SAP (DE0007164600, Aktie): 100,00 EUR\nBelegte Termine und Nachrichten:\n- Ereignis 1: <Testmeldung>\n\nTopflage:\nPlan";
+        let frage = format!(
+            r#"{{"instructions":{},"input":{}}}"#,
+            zitiere(&system),
+            zitiere(text)
+        );
+        let ausgabe = r#"{"langfrist":[{"isin":"DE0007164600","ereignis_nr":1,"risiko":"Zins","eingepreist":"stabil","basis":"<Testthese>","gegenfall":"Kosten steigen","signal":"Zinsaufwand","widerlegung":"steigende Zinsquote","plan":"prüfen","dann":"meiden","chance3":60,"chance6":40}]}"#;
+        let antwort = format!(
+            r#"{{"status":"completed","output":[{{"type":"message","content":[{{"type":"output_text","text":{}}}]}}]}}"#,
+            zitiere(ausgabe)
+        );
+        let ablegen = |roh: &str| -> Result<String, String> {
+            let hash = sha256_hex(roh.as_bytes());
+            fs::write(ordner.join(format!("{hash}.txt")), roh).map_err(|e| e.to_string())?;
+            Ok(hash)
+        };
+        let hash = ablegen(&antwort)?;
+        j.belege_ki_aufruf(&KiAufruf {
+            nr: e.buchungsnummer(),
+            anbieter: "openai".into(),
+            modell: "Test".into(),
+            vorlage: sha256_hex(system.as_bytes()),
+            frage: Some(ablegen(&frage)?),
+            antwort: Some(hash.clone()),
+            token_ein: Some(100),
+            token_aus: Some(100),
+            ergebnis: KiAufrufErgebnis::Beantwortet,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+        j.rechne_ki_ab(&e.abrechnung(100, 100).ok_or("Abrechnung")?)
+            .map_err(|e| format!("{e:?}"))?;
+        let lesen = || {
+            langfrist::auswerten(&daten.0, j.stand(), j.eintraege(), jetzt, None, &mut || {
+                Ok::<_, String>(())
+            })
+        };
+        let mut html = String::new();
+        langfrist::html(&mut html, Some(&lesen()?));
+        assert!(html.contains("&lt;Testmeldung&gt;") && html.contains("&lt;Testthese&gt;"));
+        assert!(html.contains("60 % / 40 %") && html.contains("kein Votum"));
+        assert!(!html.contains("<Testthese>"));
+        let bericht = langfrist::bericht(&daten.0, j.stand(), j.eintraege(), tag..=tag, jetzt);
+        assert!(bericht.contains("DE0007164600") && bericht.contains("60 %"));
+        assert!(!bericht.contains("Testthese") && !bericht.contains("Testmeldung"));
+        fs::write(
+            ordner.join(format!("{hash}.txt")),
+            antwort.replace("60", "90"),
+        )
+        .map_err(|e| e.to_string())?;
+        let ohne = lesen()?;
+        assert!(ohne.laeufe.is_empty());
+        assert_eq!(ohne.ohne_rohbeleg, 1);
+        Ok(())
+    }
 
     impl Testdaten {
         fn neu() -> Result<Self, String> {
@@ -1744,6 +1820,7 @@ mod tests {
             }],
             pruefungen: Vec::new(),
             weltmodell: depot_lage::ereignisfolge::weltmodell::Bilanz::default(),
+            langfrist: depot_lage::ereignisfolge::langfrist::Bilanz::default(),
             marktreaktionen: Marktreaktionen::default(),
         };
         let mut html = String::new();

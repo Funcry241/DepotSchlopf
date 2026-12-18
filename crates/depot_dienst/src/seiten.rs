@@ -2437,7 +2437,7 @@ fn simulationswerkzeug(token: &str, z: &Zustand) -> String {
         Art::Simulation.name(),
         false,
     ));
-    s.push_str("<p class=\"leise\">Verbraucht echtes KI-Budget. Keine Orders.</p>");
+    s.push_str("<p class=\"leise\">Verbraucht echtes KI-Budget. Keine Orders. Die Erstmeinungen können Szenarien für drei und sechs Monate enthalten. Das kann mehr Token kosten. Die Auswertung steht unter NeuroSchlopf.</p>");
     if let Some(lauf) = z
         .laufend
         .iter()
