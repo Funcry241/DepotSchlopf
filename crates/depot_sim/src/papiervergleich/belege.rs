@@ -1,0 +1,339 @@
+//! Einmalige Zuordnung der Quellen, Beschlüsse und Kosten zu den Handelstagen.
+//! Kein Rang und kein Limit verwenden den späteren Ausführungskurs.
+use std::collections::{BTreeMap, BTreeSet};
+
+use depot_journal::{KiZweck, Stand, ki_einstellungen::KiKontobereich};
+use depot_kern::{
+    BP_GANZ, Cent, Datum, Grenzen, Isin, Kurse, Preis, Rundung, Universum, Zeitpunkt,
+    liste::{als_universum, beobachtungsliste, boerse_von, papierorder_schluss},
+};
+
+use super::{Kauf, RECHNUNG};
+use crate::schattenkandidaten::{Kandidat, Phase, beratungslaeufe, kandidaten, phasenbelege};
+
+// Beide Auswahlverfahren erhalten dieselbe Größe und Frist. Die individuelle
+// Stückzahl im 10.000-Euro-Papierdepot ist nicht auf den Versuch übertragbar.
+const FRIST: u16 = 5;
+
+fn auswahl(reihe: &'static str, isin: Isin, limit: Cent) -> Kauf {
+    Kauf {
+        reihe,
+        isin,
+        gewicht: 3_333,
+        limit,
+        dauer: FRIST,
+        stopp: Some(Grenzen::standard().stopp_min_bp()),
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Belege {
+    pub ohne_rang: BTreeSet<Datum>,
+    pub kaeufe: BTreeMap<Datum, Vec<Kauf>>,
+    pub gruende: BTreeMap<Datum, Vec<String>>,
+    pub preise: BTreeMap<(Datum, Isin), Preis>,
+    pub kosten: BTreeMap<Datum, Option<Cent>>,
+    sperren: BTreeSet<(Datum, Isin)>,
+    luecken: BTreeMap<Datum, String>,
+}
+
+impl Belege {
+    pub fn neu(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Self {
+        let mut b = Self::default();
+        for beleg in stand.kurse().iter().filter(|b| {
+            b.kurs().handelstag() >= start
+                && b.abruf() <= jetzt
+                && crate::handelsvergleich::ist_quellen_schlusskurs(b)
+        }) {
+            // Der erste belegte Schluss ist bindend. Spätere Abrufe ersetzen ihn nicht.
+            b.preise
+                .entry((beleg.kurs().handelstag(), beleg.isin().clone()))
+                .or_insert(beleg.kurs().preis());
+        }
+        for gebucht in stand.kapitalmassnahmen() {
+            let m = &gebucht.massnahme;
+            b.sperren.insert((m.wirksam, m.isin.clone()));
+        }
+        for (isin, beleg) in depot_journal::splitverdacht::aktiv(stand, Some(jetzt)) {
+            if let Some(tag) = beleg.zeit().frankfurt_tag() {
+                b.sperren.insert((tag, isin));
+            }
+        }
+        b.kosten_erfassen(stand, start);
+        match beobachtungsliste() {
+            Ok(werte) => b.vorschlaege(stand, start, jetzt, &als_universum(&werte)),
+            Err(_) => {
+                b.luecken.insert(start, "Beobachtungsliste fehlt".into());
+            }
+        }
+        b
+    }
+
+    fn kosten_erfassen(&mut self, stand: &Stand, start: Datum) {
+        let ki = stand.ki();
+        for (nr, buchung) in ki.buchungen().iter().enumerate() {
+            if buchung.datum < start || ki.buchungsbereich(nr) == Some(KiKontobereich::Echt) {
+                continue;
+            }
+            let beleg = ki.buchungsbeleg(nr);
+            if matches!(beleg, Some((KiZweck::Simulation, _))) {
+                continue;
+            }
+            let summe = self.kosten.entry(buchung.datum).or_insert(Some(Cent::NULL));
+            // Erst nach Abrechnung enthält das Feld die tatsächliche Belastung.
+            *summe = match (ki.buchungsbereich(nr), beleg) {
+                (Some(KiKontobereich::Papier), Some((_, true))) => {
+                    summe.and_then(|c| c.checked_add(buchung.reserviert))
+                }
+                _ => None,
+            };
+        }
+    }
+
+    pub fn kosten(&self, tag: Datum) -> Result<Cent, String> {
+        if let Some(grund) = self.luecken.get(&tag) {
+            return Err(grund.clone());
+        }
+        self.kosten
+            .get(&tag)
+            .copied()
+            .unwrap_or(Some(Cent::NULL))
+            .ok_or_else(|| "KI-Abrechnung offen".into())
+    }
+
+    pub fn schluss(&self, isin: &Isin, tag: Datum) -> Result<Preis, String> {
+        let key = (tag, isin.clone());
+        if self.sperren.contains(&key) {
+            return Err(format!("Kapitalmaßnahme bei {isin} prüfen"));
+        }
+        self.preise
+            .get(&key)
+            .copied()
+            .ok_or_else(|| format!("Schlusskurs {isin} vom {tag} fehlt"))
+    }
+
+    pub fn bewertung(&self, isin: &Isin, tag: Datum) -> Result<Preis, String> {
+        let platz = boerse_von(isin).ok_or(RECHNUNG)?;
+        let bezug = if platz.handelstag(tag) {
+            tag
+        } else {
+            platz.bezugstag(tag).ok_or(RECHNUNG)?
+        };
+        self.schluss(isin, bezug)
+    }
+
+    fn einplanen(&mut self, bereit: Zeitpunkt, k: Kauf) {
+        if let Some(tag) = papierorder_schluss(&k.isin, bereit).and_then(Zeitpunkt::frankfurt_tag) {
+            self.kaeufe.entry(tag).or_default().push(k);
+        } else if let Some(tag) = bereit.frankfurt_tag() {
+            self.luecken
+                .insert(tag, format!("Ausführungszeit für {} fehlt", k.isin));
+        }
+    }
+
+    fn vorschlaege(
+        &mut self,
+        stand: &Stand,
+        start: Datum,
+        jetzt: Zeitpunkt,
+        universum: &Universum,
+    ) {
+        let laeufe: BTreeSet<_> = beratungslaeufe(stand)
+            .into_iter()
+            .filter(|l| l.tag >= start)
+            .map(|l| (l.tag, l.lauf))
+            .collect();
+        let gemeinsam: BTreeSet<_> = phasenbelege(stand)
+            .into_iter()
+            .filter(|p| p.phase == Phase::Gemeinsam && laeufe.contains(&(p.tag, p.lauf)))
+            .map(|p| (p.tag, p.lauf, p.topf))
+            .collect();
+        for k in kandidaten(stand).into_iter().filter(|k| {
+            k.phase == Phase::Gemeinsam
+                && k.lauf
+                    .is_some_and(|l| gemeinsam.contains(&(k.tag, l, k.topf)))
+        }) {
+            match forschung(&k, universum) {
+                Ok((bereit, kauf)) if bereit <= jetzt => self.einplanen(bereit, kauf),
+                Ok(_) => (),
+                Err(grund) => self
+                    .gruende
+                    .entry(k.tag)
+                    .or_default()
+                    .push(format!("R2 {} {grund}", k.isin)),
+            }
+        }
+        // Ein mechanischer Durchgang pro Beratungstag, auch bei leerer KI-Auswahl.
+        for tag in gemeinsam.iter().map(|t| t.0).collect::<BTreeSet<_>>() {
+            if let Err(grund) = self.rang(stand, universum, tag) {
+                self.ohne_rang.insert(tag);
+                self.gruende
+                    .entry(tag)
+                    .or_default()
+                    .push(format!("R3 offen · {grund}"));
+            }
+        }
+    }
+
+    fn rang(
+        &mut self,
+        stand: &Stand,
+        universum: &Universum,
+        tag: Datum,
+    ) -> Result<(), &'static str> {
+        let zeit = stand.wissensstichtag(tag).ok_or("Wissensstichtag fehlt")?;
+        let belege = stand.kursgrundlage(tag).ok_or("Kursgrundlage fehlt")?;
+        let kurse = Kurse::mit_abrufen(
+            zeit,
+            belege
+                .iter()
+                .filter(|b| crate::handelsvergleich::ist_quellen_schlusskurs(b))
+                .map(|b| (b.isin().clone(), b.kurs().clone(), b.abruf()))
+                .collect(),
+        )
+        .map_err(|_| "Kursgrundlage ungültig")?;
+        let g = Grenzen::standard();
+        let rang = crate::relative_staerke::kurzrang(stand, &kurse, universum, tag);
+        let spitze: Vec<_> = rang
+            .into_iter()
+            .filter(|(i, _)| universum.handelbar(i, &g))
+            .take(3)
+            .collect();
+        if spitze.len() < 3 {
+            return Err("20-Tage-Rang unvollständig");
+        }
+        for (isin, _) in spitze {
+            let limit = kurse
+                .kurs(&isin)
+                .and_then(|p| p.mal_bp(BP_GANZ.checked_add(g.limit_abstand_bp())?, Rundung::Ab))
+                .ok_or(RECHNUNG)?;
+            self.einplanen(zeit, auswahl("R3", isin, limit));
+        }
+        Ok(())
+    }
+}
+
+fn forschung(k: &Kandidat, universum: &Universum) -> Result<(Zeitpunkt, Kauf), &'static str> {
+    let g = Grenzen::standard();
+    if !universum.handelbar(&k.isin, &g) {
+        return Err("außerhalb der Beobachtungsliste");
+    }
+    if !(1..=g.max_anteil_bp()).contains(&k.ziel_bp) {
+        return Err("Zielgewicht unzulässig");
+    }
+    if k.stueck.ok_or("Stückzahl fehlt")? == 0 {
+        return Err("im Papierdepot nicht stückelbar");
+    }
+    let zeit = k
+        .bereit_ab
+        .filter(|t| t.frankfurt_tag() == Some(k.tag))
+        .ok_or("Zeitpunkt fehlt")?;
+    let limit = k.limit.filter(|c| *c > Cent::NULL).ok_or("Limit fehlt")?;
+    Ok((zeit, auswahl("R2", k.isin.clone(), limit)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use depot_journal::{Journal, KursBeleg};
+    use depot_kern::{Boerse, Herkunft, Kurs, liste::VERGLEICH_ISIN};
+
+    fn kurse(j: &mut Journal, tag: Datum, staerke: bool) -> Result<Kurse, String> {
+        let mut liste = Vec::new();
+        for (nr, code) in VERGLEICH_ISIN.into_iter().enumerate() {
+            let isin = Isin::neu(code).map_err(|e| format!("{e:?}"))?;
+            let schluss = boerse_von(&isin)
+                .and_then(|b| b.schluss(tag))
+                .ok_or("Schluss")?;
+            let wert = match (staerke, nr) {
+                (true, 0) => 11_000,
+                (true, 1) => 10_700,
+                (true, 2) => 10_400,
+                _ => 10_000,
+            };
+            let kurs = Kurs::neu(Cent(wert), "EUR", tag, schluss, Herkunft::Quelle)
+                .map_err(|e| format!("{e:?}"))?;
+            let b = KursBeleg::neu("test", schluss, b"Kurs", isin.clone(), kurs.clone())?;
+            j.belege_kurs(&b).map_err(|e| format!("{e:?}"))?;
+            liste.push((isin, kurs, schluss));
+        }
+        let zeit = Zeitpunkt::frankfurt(tag, 23, 0, 0).ok_or("Zeit")?;
+        Kurse::mit_abrufen(zeit, liste).map_err(|e| format!("{e:?}"))
+    }
+
+    fn beratung(
+        j: &mut Journal,
+        tag: Datum,
+        zeit: Zeitpunkt,
+        grundlage: &Kurse,
+    ) -> Result<(), String> {
+        j.belege_wissensstichtag(tag, zeit)
+            .map_err(|e| format!("{e:?}"))?;
+        j.belege_kursgrundlage(tag, grundlage)
+            .map_err(|e| format!("{e:?}"))?;
+        let mut beleg = |wer, text: &str| j.begruende(tag, wer, text).map_err(|e| format!("{e:?}"));
+        beleg("Schattenberatung", "v1 Beginn 1 0")?;
+        beleg("Schattenphase", "v1 1 A Gemeinsam")?;
+        for (phase, isin) in [
+            ("Erstmeinung", "DE0007100000"),
+            ("Gemeinsam", "DE0005557508"),
+        ] {
+            beleg(
+                "Schattenkandidat",
+                &format!(
+                    "v2 1 A {phase} {isin} 3500 6 10100 - - - {}",
+                    zeit.sekunden()
+                ),
+            )?;
+        }
+        beleg("Schattenberatung", "v1 Ende 1 0")
+    }
+
+    #[test]
+    fn nur_gemeinsamer_beschluss_und_alter_rang_am_ersten_erreichbaren_schluss()
+    -> Result<(), String> {
+        let ort = std::env::temp_dir().join(format!("depot-m1-rang-{}", std::process::id()));
+        std::fs::create_dir(&ort).map_err(|e| e.to_string())?;
+        let probe = (|| -> Result<(), String> {
+            let pfad = ort.join("journal.txt");
+            Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+            let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+            let tag = Datum::neu(2026, 12, 17).ok_or("Datum")?;
+            let mut von = tag;
+            for _ in 0..20 {
+                loop {
+                    von = von.plus_tage(-1).ok_or("Datum")?;
+                    if Boerse::ALLE.iter().all(|b| b.handelstag(von))
+                        && !depot_kern::boerse::target_geschlossen(von)
+                    {
+                        break;
+                    }
+                }
+            }
+            kurse(&mut j, von, false)?;
+            let grundlage = kurse(&mut j, tag, true)?;
+            let zeit = Zeitpunkt::frankfurt(tag, 23, 0, 0).ok_or("Zeit")?;
+            beratung(&mut j, tag, zeit, &grundlage)?;
+            let folge = tag.plus_tage(1).ok_or("Tag")?;
+            kurse(&mut j, folge, false)?;
+            let bis = Zeitpunkt::frankfurt(folge, 23, 0, 0).ok_or("Zeit")?;
+            let b = Belege::neu(j.stand(), tag, bis);
+            assert!(b.ohne_rang.is_empty(), "{:?}", b.gruende);
+            assert!(!b.kaeufe.contains_key(&tag));
+            let kaeufe = b.kaeufe.get(&folge).ok_or("Keine Käufe")?;
+            let auswahl: Vec<_> = kaeufe.iter().map(|k| (k.reihe, k.isin.als_str())).collect();
+            assert_eq!(
+                auswahl,
+                [
+                    ("R2", "DE0005557508"),
+                    ("R3", "DE0007164600"),
+                    ("R3", "DE0007236101"),
+                    ("R3", "DE0008404005")
+                ]
+            );
+            Ok(())
+        })();
+        std::fs::remove_dir_all(ort).map_err(|e| e.to_string())?;
+        probe
+    }
+}

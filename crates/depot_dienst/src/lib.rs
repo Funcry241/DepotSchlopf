@@ -54,6 +54,7 @@ pub use neuromodell::{neuro_pilot, neuro_textprobe, neuro_textprobe_ki};
 mod neuroschlopf;
 mod otter;
 mod papierdialog;
+mod papiervergleich;
 pub use papierdialog::DialogErgebnis;
 pub mod programmstand;
 pub mod protokoll;
@@ -221,6 +222,7 @@ impl Umwelt for System {
 /// Schluessel und Knoepfe, die Auftraege einreihen.
 pub fn lagerechner(umwelt: std::sync::Arc<dyn Umwelt>) -> Lagerechner {
     let lesecache = std::sync::Mutex::new(depot_journal::Lesecache::default());
+    let vergleich = std::sync::Mutex::new(papiervergleich::Schreiber::default());
     Box::new(move |wurzel: &Path, jetzt: Zeitpunkt| {
         let daten = wurzel.join("daten");
         let sperren = sperrdateien(&daten);
@@ -254,6 +256,10 @@ pub fn lagerechner(umwelt: std::sync::Arc<dyn Umwelt>) -> Lagerechner {
                 einstellungen.as_ref().copied().map_err(String::as_str),
             );
             if let depot_lage::Zugang::Offen(stand) = journal {
+                vergleich
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .aktualisiere(&daten, stand, eintraege.len(), jetzt);
                 bild.wiederanlauf =
                     depot_lage::wiederanlauf::Diagnose::lies(&daten, stand, eintraege);
             }

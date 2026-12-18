@@ -937,6 +937,7 @@ fn journalpaket(
                     jetzt,
                 )
                 + &ki_kosten::bericht(stand, eintraege, zeitraum, &historie.depotwerte, &belege)
+                + &crate::papiervergleich::bericht(daten, stand, jetzt, zeitraum.von, zeitraum.bis)
                 + &nachher.bericht
                 + &historische_kursberichte(stand, jetzt, zeitraum);
             Journalpaket {

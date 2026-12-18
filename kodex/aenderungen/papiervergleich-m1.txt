@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Vier Papierdepots täglich aus zeitlich belegten Entscheidungen und Kosten vergleichen und in Dienst und Analyse ausweisen
+pfade:
+crates/depot_dienst/src/analyse.rs
+crates/depot_dienst/src/analyse/instrumente.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_lage/src/lib.rs
+crates/depot_sim/src/lib.rs
+crates/depot_sim/src/papiervergleich.rs
+crates/depot_sim/src/papiervergleich/belege.rs
