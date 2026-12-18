@@ -1,0 +1,10 @@
+klasse: Funktion
+zweck: Weltprognosen im Morgenlauf an die belegte Kursgrundlage binden und ältere offene Thesen weiter prüfen
+pfade:
+crates/depot_berater/src/frage.rs
+crates/depot_journal/src/stand.rs
+crates/depot_journal/tests/prognosen.rs
+crates/depot_sim/src/lauf.rs
+crates/depot_sim/src/schlopfmodell.rs
+crates/depot_sim/tests/papiertag.rs
+docs/befunde/morgenlauf.md

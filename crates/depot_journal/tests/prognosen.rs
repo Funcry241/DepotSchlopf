@@ -380,3 +380,74 @@ fn auswertung_vergleicht_mit_steigt_immer() -> Result<(), String> {
         Err(format!("{offen:#?}"))
     }
 }
+
+#[test]
+fn morgenprognose_braucht_genau_den_eingefrorenen_bezugsschluss() -> Result<(), String> {
+    use depot_kern::{Boerse, Kurse};
+
+    let freitag = datum(2026, 11, 6)?;
+    let montag = datum(2026, 11, 9)?;
+    let dienstag = datum(2026, 11, 10)?;
+    let morgen = Zeitpunkt::frankfurt(montag, 7, 35, 0).ok_or("Startzeit")?;
+    let p = neuer_pfad()?;
+    let mut j = vorbedingung(Journal::oeffnen(&p), "Journal")?;
+    let kurs = |euro: &str| -> Result<KursBeleg, String> {
+        let schluss = Boerse::Xetra.schluss(freitag).ok_or("Schluss")?;
+        let preis = Preis::lies_euro(euro).ok_or("Preis")?;
+        let k = vorbedingung(
+            Kurs::exakt(preis, "EUR", freitag, schluss, Herkunft::Quelle),
+            "Kurs",
+        )?;
+        KursBeleg::neu("alphavantage", morgen, euro.as_bytes(), sap()?, k)
+    };
+    let (alt, gewaehlt, spaet) = (kurs("229")?, kurs("230")?, kurs("231")?);
+    vorbedingung(j.belege_kurs(&alt), "Alter Kurs")?;
+    vorbedingung(j.belege_kurs(&gewaehlt), "Bekannter Kurs")?;
+    vorbedingung(j.belege_wissensstichtag(montag, morgen), "Wissen")?;
+    // Derselbe Abrufzeitpunkt genügt nicht. Die letzte Version kam hinter dem Stichtag.
+    vorbedingung(j.belege_kurs(&spaet), "Späte Korrektur")?;
+    let auswahl = vorbedingung(
+        Kurse::neu(morgen, vec![(sap()?, gewaehlt.kurs().clone())]),
+        "Auswahl",
+    )?;
+    vorbedingung(j.belege_kursgrundlage(montag, &auswahl), "Kursgrundlage")?;
+    vorbedingung(j.beginne_abrechnung(montag), "Abrechnung")?;
+    vorbedingung(j.beobachte(montag, "Nachfrage"), "Beleg")?;
+    let mut beleg = PrognoseBeleg {
+        datum: montag,
+        berater: BeraterId::Maus,
+        prognose: Weltprognose {
+            isin: sap()?,
+            richtung: Prognoserichtung::Steigt,
+            handelstage: 1,
+            ereignis_nr: 1,
+            begruendung: "Mehr Aufträge".into(),
+            widerlegung: "Auftragsrückgang".into(),
+        },
+        ausgangskurs: gewaehlt.kurs().preis(),
+        ereignis: "Nachfrage".into(),
+    };
+    for falsch in [alt, spaet] {
+        beleg.ausgangskurs = falsch.kurs().preis();
+        assert!(
+            matches!(j.belege_weltprognose(&beleg), Err(JournalFehler::Abgelehnt(grund)) if grund.contains("Bezugsschluss"))
+        );
+    }
+    beleg.ausgangskurs = gewaehlt.kurs().preis();
+    vorbedingung(j.belege_weltprognose(&beleg), "Richtige Prognose")?;
+    vorbedingung(
+        j.schliesse_ab(montag, Cent(1_000_000), &abdruck()),
+        "Abschluss",
+    )?;
+    assert_eq!(vorbedingung(j.loese_prognosen_auf(), "Montag")?, 0);
+    belege_kurs(&mut j, dienstag, "231")?;
+    schliesse(&mut j, dienstag)?;
+    assert_eq!(vorbedingung(j.loese_prognosen_auf(), "Dienstag")?, 1);
+    drop(j);
+    let mut j = vorbedingung(Journal::oeffnen(&p), "Wiederöffnen")?;
+    assert_eq!(j.stand().weltprognosen(), &[beleg]);
+    let a = j.stand().aufloesungen().first().ok_or("Auflösung fehlt")?;
+    assert_eq!((a.zieltag, a.ergebnis), (dienstag, Ergebnis::Eingetroffen));
+    assert_eq!(vorbedingung(j.loese_prognosen_auf(), "Nach Neustart")?, 0);
+    Ok(())
+}
