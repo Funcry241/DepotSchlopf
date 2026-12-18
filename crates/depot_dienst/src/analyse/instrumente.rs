@@ -343,8 +343,6 @@ fn rundinstrument(s: &mut String, winkel: &str, offen: bool) {
 <text x="100" y="148" font-size="18" letter-spacing="2">EUNL</text>
 <text x="100" y="163" font-size="11" letter-spacing="1">MSCI WORLD</text>
 <text x="100" y="178" font-size="11">Pp.</text></g>
-<g fill="#807e70" stroke="#393931"><circle cx="28" cy="123" r="4"/><circle cx="172" cy="123" r="4"/>
-<path d="M25 121L31 125M170 126L174 120" stroke-width="1.5"/></g>
 <path d="M56 71A57.5 57.5 0 0 1 144 71" fill="none" stroke="#999b94" stroke-width="7"/>
 <path d="M56 71A57.5 57.5 0 0 1 144 71" fill="none" stroke="#d4d5cd" stroke-width="2"/>
 <g fill="none" stroke="#111"><path d="M50.2 66.2A65 65 0 0 1 149.8 66.2"/>"##,
@@ -373,7 +371,7 @@ fn rundinstrument(s: &mut String, winkel: &str, offen: bool) {
         r##"<path class="nadel" d="M99.4 30H100.6L102 108L103 122H105V128H95V122H97L98 108Z" fill="#111" style="transform:rotate({winkel}deg)"/>
 <circle cx="100" cy="108" r="9" fill="#171817"/><circle cx="100" cy="108" r="6" fill="#8d713e"/>
 <circle cx="100" cy="108" r="4.5" fill="#c6ad77"/>
-<path d="M97 110L103 106" stroke="#20201f" stroke-width="1.5"/>
+<circle cx="100" cy="108" r="2" fill="#e1c88c"/>
 <path d="M19 93A83 83 0 0 1 138 28" fill="none" stroke="#fff" stroke-width="9" opacity=".07"/></svg>"##
     );
 }
