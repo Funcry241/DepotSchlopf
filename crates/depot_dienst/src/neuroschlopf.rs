@@ -1,5 +1,6 @@
 //! Lokaler Belegvergleich für das gemeinsame SchlopfModell.
 mod modellansicht;
+mod weltmodell;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
@@ -245,6 +246,7 @@ struct Fertig {
     eingaben: Option<Eingaben>,
     bereit: VecDeque<Eingabe>,
     offene_thesen: Vec<OffeneThese>,
+    weltmodell: depot_lage::ereignisfolge::weltmodell::Bilanz,
     pruefungen: Vec<Thesenpruefung>,
     marktreaktionen: Marktreaktionen,
 }
@@ -496,7 +498,7 @@ pub(crate) fn seite(
         aktivitaetsfragment(d),
     );
     let anzeige = d.neuro.lock().unwrap_or_else(PoisonError::into_inner);
-    offene_thesen_html(&mut html, anzeige.fertig.as_ref(), tag);
+    thesenstand_html(&mut html, anzeige.fertig.as_ref(), tag);
     let gespeichert;
     let (bild, eingaben, pruefungen) = if let Some(f) = &anzeige.fertig {
         {
@@ -699,6 +701,11 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
          von +0 bis +20 Handelstagen. +0 bezeichnet den ersten Börsenschluss nach dem belegten \
          Bekanntwerden, jeweils an der Börse des Werts und des ETF.</p></section>",
     );
+}
+
+fn thesenstand_html(html: &mut String, fertig: Option<&Fertig>, heute: Option<Datum>) {
+    weltmodell::html(html, fertig.map(|f| (&f.weltmodell, f.geprueft)));
+    offene_thesen_html(html, fertig, heute);
 }
 
 fn offene_thesen_html(html: &mut String, fertig: Option<&Fertig>, heute: Option<Datum>) {
@@ -1123,6 +1130,9 @@ impl Vergleichsergebnis {
             eingaben: self.eingaben,
             bereit: self.bereit,
             offene_thesen,
+            weltmodell: depot_lage::ereignisfolge::weltmodell::auswerten(
+                stand, jetzt, None, schritt,
+            )?,
             pruefungen: depot_lage::schlopfmodell_thesenpruefungen(stand),
             marktreaktionen: Marktreaktionen {
                 ohne_wert: bericht.ohne_wert,
@@ -1733,6 +1743,7 @@ mod tests {
                 belege: BTreeMap::from([(2, "Die Aufträge stützen den erwarteten Umsatz.".into())]),
             }],
             pruefungen: Vec::new(),
+            weltmodell: depot_lage::ereignisfolge::weltmodell::Bilanz::default(),
             marktreaktionen: Marktreaktionen::default(),
         };
         let mut html = String::new();

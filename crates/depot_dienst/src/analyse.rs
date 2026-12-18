@@ -896,6 +896,7 @@ fn historische_kursberichte(stand: &Stand, jetzt: Zeitpunkt, zeitraum: Zeitraum)
             zeitraum.von,
             zeitraum.bis,
         )
+        + &depot_lage::ereignisfolge::weltmodell::bericht(stand, zeitraum.von, zeitraum.bis, jetzt)
 }
 
 fn journalpaket(
@@ -1218,6 +1219,7 @@ mod tests {
         fs::remove_dir_all(&wurzel).map_err(|e| e.to_string())?;
         let text = text?;
         assert!(text.contains("## Historische Signalprüfung nach Rangfünfteln"));
+        assert!(text.contains("### Weltmodell im Papierbetrieb"));
         assert!(text.contains("## Paarweise Kurs-Rückschau zum Ausstieg"));
         assert!(text.contains("Aufwärtsdruck"));
         assert!(text.contains("#### Änderungen der Kandidatenauswahl"));
