@@ -25,15 +25,17 @@ pub(super) enum Stand {
 impl<N: Netz> KiBerater<N> {
     pub(super) fn quellenfrage(
         &mut self,
-        f: &mut String,
+        mut f: String,
         system: &str,
         lage: &Lage<'_>,
         e: &AufrufErlaubnis,
-    ) -> bool {
-        matches!(std::mem::take(&mut self.quellenprobe), Stand::Vormerkung)
+    ) -> (String, bool) {
+        // Erst nach allen übrigen Aufträgen am endgültigen Eingabedeckel prüfen.
+        let gefragt = matches!(std::mem::take(&mut self.quellenprobe), Stand::Vormerkung)
             && self.vorbereitung.is_none()
             && !self.simulation
-            && ergaenze(f, system, lage, e)
+            && ergaenze(&mut f, system, lage, e);
+        (f, gefragt)
     }
 
     pub(super) fn quellenauswertung(&self, gefragt: bool, text: Option<&String>) -> Stand {

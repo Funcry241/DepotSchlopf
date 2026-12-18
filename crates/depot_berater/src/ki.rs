@@ -1421,12 +1421,12 @@ impl<N: Netz> Berater for KiBerater<N> {
             f
         };
         let (f, modell_gesendet) = self.frage_mit_schlopfmodell(f, &system, &erlaubnis);
-        let mut f = self.ergaenze_frage(f, lage, &system, &erlaubnis);
-        let gefragt = self.quellenfrage(&mut f, &system, lage, &erlaubnis);
+        let f = self.ergaenze_frage(f, lage, &system, &erlaubnis);
         self.mindesteinsatz_grund = None;
         self.thesenpruefung = None;
         self.belegverwerfungen.clear();
         self.kaufthesen = None;
+        let (f, gefragt) = self.quellenfrage(f, &system, lage, &erlaubnis);
         let e = self.fragen(
             &erlaubnis,
             &system,

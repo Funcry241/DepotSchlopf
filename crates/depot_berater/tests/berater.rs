@@ -680,6 +680,52 @@ fn quellengewinn_zusatz_nur_einmal_ohne_zweiten_aufruf_oder_geaendertes_ziel() -
 }
 
 #[test]
+fn quellengewinn_nur_in_der_papiererstmeinung_auch_bei_vormerkung() -> Result<(), String> {
+    let meldungen = ["Nachricht 06.11.2026 08:15 UTC (test-a): SAP meldet Gewinn".to_owned()];
+    // Auch eine unaufgefordert gelieferte Wahl darf die Simulation nicht verlassen.
+    let text = r#"{"einschaetzung":"Papier","ziele":[{"isin":"DE0007164600","gewicht_bp":3000,"begruendung":"Quartalszahlen","belege":[1],"ohne_quelle":[{"nr":1,"wahl":"bar"}]}]}"#;
+    for wer in [BeraterId::Maus, BeraterId::Dachs] {
+        for (simulation, zweck, erwartet) in [
+            (false, KiZweck::Erstmeinung, true),
+            (false, KiZweck::Simulation, false),
+            (true, KiZweck::Erstmeinung, false),
+            (true, KiZweck::Simulation, false),
+        ] {
+            let mut ort = Ort::neu()?;
+            let mut netz = Attrappe::default();
+            netz.antworten.push_back(match wer {
+                BeraterId::Maus => gpt(text, 100, 100),
+                BeraterId::Dachs => claude(text, 100, 100, 0),
+            });
+            let mut b = berater(&ort, wer, netz)?.mit_gespraechen("42-7".into(), None);
+            if simulation {
+                b = b.fuer_simulation();
+            }
+            let e = vorbedingung(
+                ort.journal.reserviere_fuer(wer, tag()?, 1, zweck),
+                "Buchung",
+            )?;
+            b.erfrage_quellenvotum();
+            let a = mit_lage(|l| {
+                b.vorschlagen(
+                    e,
+                    &Lage {
+                        ereignisse: &meldungen,
+                        ..*l
+                    },
+                )
+            })?;
+            assert!(a.vorschlag.is_some(), "{}", a.einschaetzung);
+            assert_eq!(b.netz().gesendet.len(), 1);
+            let (_, _, roh) = some(b.netz().gesendet.first(), "Aufruf")?;
+            assert_eq!(roh.contains("ohne_quelle"), erwartet);
+            assert_eq!(b.quellenvoten().contains_key(&sap()?), erwartet);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn sol_mittel_wird_gebucht_gesendet_und_nach_neustart_belegt() -> Result<(), String> {
     let mut ort = Ort::neu()?;
     let wer = BeraterId::Maus;
