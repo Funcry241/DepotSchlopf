@@ -512,7 +512,7 @@ body:has(> .ruhegarten) .statuslampe-licht {
 [data-ungeklaert] .seitenkopf::after { content:"Verbindung ungeklärt · Anzeige wird geprüft"; color:#ffb44a }
 /* Verdeckte Montage. Nur das Fabrikschild trägt zwei runde Vollniete. */
 :root,html[data-betriebsprofil]{
- --grund:#151b1b;--text:#f1efe4;--leise:#c7cdc4;--flaeche:#273231;--linie:#54605b;--nav-akzent:#ffcf80;
+ --grund:#151b1b;--text:#efe6d3;--leise:#c7cdc4;--flaeche:#273231;--linie:#54605b;--nav-akzent:#ffcf80;
  --offen:#ffbd57;--gut:#84dfa3;--halt:#ff9281;--konsole:#111817;--platte:#394845;color-scheme:dark;
  --lack:radial-gradient(circle at 34% 45%,#ffffff06,transparent 1.1px) 0 0/3px 3px,
    radial-gradient(circle,#00000008,transparent 1px) 1px 0/4px 5px;
