@@ -178,7 +178,7 @@ impl Paar {
             return format!("{name} · Rangbelege fehlen");
         }
         let text = match befund {
-            Befund::Nachteil => "Nachteil belegt",
+            Befund::Nachteil => "Risikoschwelle erreicht",
             Befund::Mehrwert => "Mehrwert belegt",
             Befund::NichtBelegt => "Mehrwert nicht belegt",
             Befund::KeineStreuung => "nicht belegt, Streuung nicht bestimmbar",
@@ -260,6 +260,9 @@ impl Probe {
         Some(p)
     }
 
+    // Die Wette prüft den Wachstumsfaktor des Maßstabs relativ zu R2.
+    // Schon ein Treffer stoppt den Versuch. Die Marke 20 gilt je Vergleich,
+    // ohne gemeinsame 5-%-Zusage oder Aussage zum mittleren Log-Ertrag.
     fn abbruch(&self) -> bool {
         self.etf.nachteil.e >= STOPP || (self.vollstaendig && self.rang.nachteil.e >= STOPP)
     }
@@ -272,7 +275,7 @@ impl Probe {
         let a = self.etf.beurteile(true, self.abbruch());
         let b = self.rang.beurteile(self.vollstaendig, self.abbruch());
         let gesamt = if self.abbruch() {
-            "Versuch wegen Nachteil beendet"
+            "Versuch an der Risikoschwelle beendet · kein Urteil aus der Hauptprüfung"
         } else if n < N {
             "Hauptprüfung offen"
         } else if a == Befund::Mehrwert && b == Befund::Mehrwert {
@@ -374,6 +377,80 @@ mod tests {
             tag = tag.plus_tage(1)?;
         }
         Some(m)
+    }
+
+    // Der Test des mittleren Log-Ertrags und die Verhältnis-Wette haben
+    // verschiedene Nullhypothesen. Extreme synthetische Faktoren dienen
+    // ausschließlich zur Prüfung der Grenze, nicht zur Kursmodellierung.
+    #[test]
+    fn gleiche_logerwartung_kann_die_risikoschwelle_ausloesen() -> Result<(), String> {
+        let mut stopps = 0_u32;
+        // Beide Faktoren sind gleich wahrscheinlich. Das erwartete Log-Verhältnis
+        // ist null. Genau einer von 16 Pfaden erreicht e >= 20.
+        for pfad in 0_u8..16 {
+            let mut m = probe(0, 4).ok_or("Probe")?;
+            let mut geld = START.0;
+            for (tag, maske) in m.tage.iter_mut().zip([1, 2, 4, 8]) {
+                geld = if pfad & maske == 0 {
+                    geld.checked_mul(5)
+                } else {
+                    geld.checked_div(5)
+                }
+                .ok_or("Faktor")?;
+                tag.forschung = wert(START);
+                tag.halten = wert(Cent(geld));
+                tag.mechanisch = wert(START);
+            }
+            let p = Probe::aus(&m).ok_or("Paar")?;
+            if p.abbruch() {
+                assert_eq!(p.etf.nachteil.e, 24 * SKALA);
+                assert_eq!(p.etf.differenzen.len(), 4);
+                stopps = stopps.checked_add(1).ok_or("Zähler")?;
+                let text = urteil(&m);
+                assert!(
+                    text.contains("Risikoschwelle erreicht")
+                        && text.contains("kein Urteil aus der Hauptprüfung")
+                        && !text.contains("Nachteil belegt"),
+                    "{text}"
+                );
+            }
+        }
+        assert_eq!(stopps, 1);
+        Ok(())
+    }
+
+    // Beide Maßstäbe haben in jedem Schritt einen bedingten mittleren
+    // Wachstumsfaktor von 1. R2 bleibt unverändert. Die hohen Ausschläge
+    // der Maßstäbe treffen an Tag 2 auf voneinander getrennte Pfade.
+    #[test]
+    fn schwelle_je_vergleich_ist_keine_gemeinsame_fuenfprozentgrenze() -> Result<(), String> {
+        let mut zaehler = [0_u32; 3];
+        // 1/125 oder 124/125, danach im zweiten Fall 1/25, 1/25 und 23/25.
+        for (gewicht, tag1, etf, rang) in [
+            (25, 800, 800, 800),
+            (124, 100_800, 2_016_000, 21_000),
+            (124, 100_800, 21_000, 2_016_000),
+            (2852, 100_800, 21_000, 21_000),
+        ] {
+            let mut m = probe(0, 2).ok_or("Probe")?;
+            for (t, (a, b)) in m.tage.iter_mut().zip([(tag1, tag1), (etf, rang)]) {
+                t.forschung = wert(START);
+                t.halten = wert(Cent(a));
+                t.mechanisch = wert(Cent(b));
+            }
+            let p = Probe::aus(&m).ok_or("Paar")?;
+            let a = p.etf.nachteil.e >= STOPP;
+            let b = p.rang.nachteil.e >= STOPP;
+            for (n, ja) in zaehler.iter_mut().zip([a, b, p.abbruch()]) {
+                if ja {
+                    *n = n.checked_add(gewicht).ok_or("Zähler")?;
+                }
+            }
+        }
+        // Von 3125 gleich gewichteten Fällen treffen 124 je Maßstab,
+        // insgesamt 248 (7,936 %) die Schwelle.
+        assert_eq!(zaehler, [124, 124, 248]);
+        Ok(())
     }
 
     #[test]
