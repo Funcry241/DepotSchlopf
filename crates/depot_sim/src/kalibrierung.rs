@@ -31,6 +31,9 @@ pub struct These {
     pub gruppe: Gruppe,
     pub nummer: u64,
     pub gestellt: Datum,
+    pub boerse: depot_kern::Boerse,
+    /// Erster Tag mit vollständigem Ergebnisbeleg.
+    pub bekannt: Datum,
     pub aufgeloest: Datum,
     pub zuversicht_bp: u16,
     /// Vorteil der vorgeschlagenen Handlung gegenüber EUNL nach Kosten.
@@ -130,9 +133,22 @@ pub fn lerne(gruppe: Gruppe, heute: Datum, thesen: &[These]) -> Option<Kurve> {
     let mut stufen = BTreeMap::new();
     for t in thesen
         .iter()
-        .filter(|t| t.gruppe == gruppe && t.aufgeloest < heute)
+        .filter(|t| t.gruppe == gruppe && t.aufgeloest < heute && t.bekannt < heute)
     {
         let ab = t.zuversicht_bp;
+        if t.aufgeloest > t.bekannt || !t.boerse.handelstag(t.aufgeloest) {
+            return None;
+        }
+        let mut start = t.aufgeloest;
+        for _ in 0..match gruppe.frist {
+            Frist::Fuenf => 5,
+            Frist::Sechzig => 60,
+        } {
+            start = t.boerse.bezugstag(start)?;
+        }
+        if start != t.gestellt {
+            return None;
+        }
         if t.gestellt >= t.aufgeloest || ab > 10_000 || !nummern.insert(t.nummer) {
             return None;
         }

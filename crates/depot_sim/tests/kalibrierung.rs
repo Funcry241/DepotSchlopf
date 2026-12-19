@@ -11,6 +11,8 @@ fn fall(nummer: u64, bp: u16, netto: i64) -> Result<These, &'static str> {
     Ok(These {
         gruppe: GRUPPE,
         nummer,
+        boerse: depot_kern::Boerse::Xetra,
+        bekannt: Datum::neu(2026, 12, 14).ok_or("Tag")?,
         gestellt: Datum::neu(2026, 12, 7).ok_or("Tag")?,
         aufgeloest: Datum::neu(2026, 12, 14).ok_or("Tag")?,
         zuversicht_bp: bp,
@@ -108,5 +110,20 @@ fn ungueltige_daten_und_fehlende_grundquote() -> Result<(), &'static str> {
         )
         .is_none()
     );
+    Ok(())
+}
+#[test]
+fn frist_und_spaete_belege() -> Result<(), &'static str> {
+    let heute = Datum::neu(2026, 12, 15).ok_or("Tag")?;
+    let mut probe = fall(1, 6000, 1)?;
+    probe.gruppe.frist = Frist::Sechzig;
+    assert!(lerne(probe.gruppe, heute, &[probe]).is_none());
+    probe.gestellt = Datum::neu(2026, 9, 21).ok_or("Start")?;
+    assert_eq!(
+        lerne(probe.gruppe, heute, &[probe]).map(|k| k.faelle()),
+        Some(1)
+    );
+    probe.bekannt = heute;
+    assert!(lerne(probe.gruppe, heute, &[probe]).is_none());
     Ok(())
 }
