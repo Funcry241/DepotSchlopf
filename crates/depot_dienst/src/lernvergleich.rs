@@ -51,7 +51,7 @@ impl<'a> Tagesfrage<'a> {
     ) -> Option<Self> {
         let tag = zeit.frankfurt_tag()?;
         if !Boerse::Xetra.handelstag(tag)
-            || zeit > Boerse::Xetra.schluss(tag)?
+            || zeit >= Boerse::Xetra.schluss(tag)?
             || [kern, schutz, lage, modell]
                 .iter()
                 .any(|s| s.trim().is_empty())
@@ -75,17 +75,49 @@ impl<'a> Tagesfrage<'a> {
         })
     }
 
+    /// Vor dem ersten Aufruf speichern. Die Feldlängen trennen auch Freitext
+    /// mit Zeilenumbrüchen eindeutig. Keine Frage im Diagnoseprotokoll.
+    pub fn abdruck(&self) -> String {
+        let mut hash = depot_kern::abdruck::Sha256Abdruck::default();
+        for feld in [
+            "S4-v1",
+            &self.tag.to_string(),
+            self.modell,
+            self.kern,
+            self.schutz,
+            self.lage,
+            Lernteil::Bestand.text(),
+            Lernteil::Termine.text(),
+            Lernteil::Gewinnwarnungen.text(),
+        ] {
+            hash.abschnitt(format!("{}:", feld.len()).as_bytes());
+            hash.abschnitt(feld.as_bytes());
+        }
+        hash.abschliessen()
+    }
+
     /// Die drei Aufrufe liefern nur als vollständige Gruppe einen Vergleich.
     /// Bei Abbruch oder Modellwechsel gibt es keinen verwertbaren Entscheidungstag.
     pub fn abends<T>(
         self,
-        jetzt: Zeitpunkt,
+        erwartet: &str,
+        mut uhr: impl FnMut() -> Option<Zeitpunkt>,
         mut lokal: impl FnMut(&str, &str, &str) -> Option<(String, T)>,
     ) -> Option<[(Lernteil, T); 3]> {
-        if jetzt <= self.schluss || jetzt.frankfurt_tag() != Some(self.tag) {
+        if self.abdruck() != erwartet {
             return None;
         }
+        let mut letzte = self.schluss;
+        let mut pruefe = || {
+            let jetzt = uhr()?;
+            if jetzt <= self.schluss || jetzt < letzte || jetzt.frankfurt_tag() != Some(self.tag) {
+                return None;
+            }
+            letzte = jetzt;
+            Some(())
+        };
         let mut aufruf = |teil: Lernteil| {
+            pruefe()?;
             let text = format!(
                 "{}\n\nLernteil\n{}\n\n{}",
                 self.kern,
@@ -93,6 +125,7 @@ impl<'a> Tagesfrage<'a> {
                 self.schutz
             );
             let (kennung, antwort) = lokal(self.modell, &text, self.lage)?;
+            pruefe()?;
             (kennung == self.modell).then_some((teil, antwort))
         };
         Some([
@@ -130,10 +163,11 @@ mod tests {
         };
         let vorher = frage().ok_or("Frage")?;
         assert!(!format!("{vorher:?}").contains("Geheime"));
-        assert!(vorher.abends(frueh, &mut lokal).is_none());
+        let fest = vorher.abdruck();
+        assert!(vorher.abends(&fest, || Some(frueh), &mut lokal).is_none());
         let [amt, eins, zwei] = frage()
             .ok_or("Frage")?
-            .abends(abend, lokal)
+            .abends(&fest, || Some(abend), lokal)
             .ok_or("Vergleich")?;
         assert_eq!(zahl, 3);
         assert_ne!(amt.1, eins.1);
@@ -141,9 +175,37 @@ mod tests {
         assert!(
             frage()
                 .ok_or("Frage")?
-                .abends(abend, |_, _, _| Some(("Anderes".into(), ())))
+                .abends(
+                    &fest,
+                    || Some(abend),
+                    |_, _, _| Some(("Anderes".into(), ()))
+                )
                 .is_none()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn abbruch_bei_neuem_tag_oder_veraenderter_lage() -> Result<(), String> {
+        let abend = Zeitpunkt::lies("2026-03-02T21:15:00Z").ok_or("Abend")?;
+        let morgen = Zeitpunkt::lies("2026-03-02T23:00:00Z").ok_or("Morgen")?;
+        let fest = frage().ok_or("Frage")?.abdruck();
+        let mut anders = frage().ok_or("Frage")?;
+        anders.lage = "Nachträglicher Bericht";
+        let mut anzahl = 0_u8;
+        let mut lokal = |modell: &str, _: &str, _: &str| {
+            anzahl = anzahl.saturating_add(1);
+            Some((modell.to_owned(), ()))
+        };
+        assert!(anders.abends(&fest, || Some(abend), &mut lokal).is_none());
+        let mut zeit = [abend, abend, abend, morgen].into_iter();
+        assert!(
+            frage()
+                .ok_or("Frage")?
+                .abends(&fest, || zeit.next(), lokal)
+                .is_none()
+        );
+        assert_eq!(anzahl, 2);
         Ok(())
     }
 }
