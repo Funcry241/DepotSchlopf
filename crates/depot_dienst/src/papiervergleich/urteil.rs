@@ -1,5 +1,11 @@
 //! Ein vorab festes Fenster einschließlich der Einstiegskosten. Keine rollende
-//! Neuwahl des Starttags und kein vorzeitiges positives Urteil.
+//! Neuwahl des Starttags. Der vorläufige Befund ist vom Haupturteil getrennt.
+//! Blockprobe ohne Depotdaten, Saat 6762026, 125 Tage je Pfad. In 66 von
+//! 10 000 Pfaden (0,66 %) lagen beide e-Werte früh gleichzeitig bei ≥ 40,
+//! vor dem Risikostopp, ohne die zusätzlichen Gewinnbedingungen.
+//! Fünferblöcke mit gemeinsamer Schwankungsstärke, siehe frueh::tests.
+//! Die bedingte Nullhypothese betrifft den relativen Wachstumsfaktor,
+//! nicht den mittleren Log-Ertrag und nicht die Summe aller Prüfungen.
 //!
 //! Newey und West (1987), Bartlett-Gewichte, Lag 5, doi:10.2307/1913610.
 //! Das nominale Niveau ist keine Garantie für beliebige abhängige Renditen.
@@ -9,6 +15,8 @@
 //! Die Tests verwenden davon unabhängige Reihen.
 use depot_kern::{Cent, Datum};
 use depot_lage::papiervergleich::{Messung, START};
+
+mod frueh;
 
 const N: usize = 125;
 const LAG: usize = 5;
@@ -225,6 +233,7 @@ enum Befund {
 
 #[derive(Debug)]
 struct Probe {
+    frueh: frueh::Verlauf,
     etf: Paar,
     rang: Paar,
     vollstaendig: bool,
@@ -235,6 +244,7 @@ struct Probe {
 impl Probe {
     fn aus(m: &Messung) -> Option<Self> {
         let mut p = Self {
+            frueh: frueh::Verlauf::default(),
             etf: Paar::default(),
             rang: Paar::default(),
             vollstaendig: true,
@@ -253,6 +263,13 @@ impl Probe {
             p.netto = neu;
             etf = t.halten.netto;
             rang = t.mechanisch.netto;
+            p.frueh.beobachte(
+                t,
+                p.etf.differenzen.len(),
+                p.etf.vorteil.e,
+                p.rang.vorteil.e,
+                p.vollstaendig && !p.abbruch(),
+            );
             if p.abbruch() {
                 break;
             }
@@ -312,7 +329,8 @@ pub(super) fn auswertung(m: &Messung) -> (String, Option<String>) {
         || p.text(),
         |t| format!("{} {}", super::verkaufsprobe(t), p.text()),
     );
-    (text, kosten)
+    let zusatz = p.frueh.hinweis(&p, m.offen.is_some());
+    (format!("{text}{zusatz}"), kosten)
 }
 
 #[cfg(test)]
@@ -532,6 +550,37 @@ mod tests {
         let positiv = probe(60_000_000, 100).ok_or("Probe")?;
         assert!(Probe::aus(&positiv).is_some_and(|p| p.etf.vorteil.e >= STOPP));
         assert!(urteil(&positiv).contains("Hauptprüfung offen"));
+        Ok(())
+    }
+
+    #[test]
+    fn fruehbefund_bleibt_vorlaeufig_und_kann_entfallen() -> Result<(), String> {
+        let mut m = probe(110_000_000, 41).ok_or("Probe")?;
+        let mut folge = m.tage.pop().ok_or("Folgetag")?;
+        let positiv = urteil(&m);
+        assert!(
+            positiv.contains("Mehrwert früh belegt (vorläufig)"),
+            "{positiv}"
+        );
+        assert!(positiv.contains("Hauptprüfung offen") && positiv.contains("nach 40 Tagen"));
+        assert!(positiv.contains("Keine Echtgeldfreigabe"));
+        m.offen = Some((folge.tag, "Beleg fehlt".into()));
+        assert!(urteil(&m).contains("Frühbefund ausgesetzt"));
+        m.offen = None;
+        folge.forschung = wert(Cent(50_000));
+        m.tage.push(folge);
+        let text = urteil(&m);
+        assert!(text.contains("Frühbefund zurückgenommen"), "{text}");
+        assert!(text.contains("e-Vorteil unter 1"), "{text}");
+        assert!(!text.contains("Mehrwert früh belegt"));
+        m.tage.pop();
+        assert_eq!(urteil(&m), positiv);
+        let mut p = Probe::aus(&m).ok_or("Stand")?;
+        p.etf.nachteil.e = STOPP;
+        assert!(p.frueh.hinweis(&p, false).contains("Risikostopp"));
+        let ende = probe(60_000_000, N).ok_or("Ende")?;
+        assert!(urteil(&ende).contains("Frühprüfung beendet"));
+        assert!(!urteil(&ende).contains("Mehrwert früh belegt"));
         Ok(())
     }
 

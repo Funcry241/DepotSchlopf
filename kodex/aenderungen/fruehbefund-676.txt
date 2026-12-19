@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Vorläufigen Mehrwert nur mit Nettogewinn und beiden Vergleichsnachweisen ausweisen, bei Wegfall zurücknehmen. Freigabe Otter am 19.12.2026 unter unabhängiger Prüfung.
+pfade:
+crates/depot_dienst/src/papiervergleich/urteil.rs
+crates/depot_dienst/src/papiervergleich/urteil/frueh.rs
+crates/depot_dienst/src/papiervergleich/urteil/frueh/tests.rs
+docs/Fruehbefund.md
