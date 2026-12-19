@@ -98,8 +98,14 @@ fn beschluesse(stand: &Stand, von: Datum, bis: Datum) -> usize {
 
 const KI_OFFEN: &str = "KI-Abrechnung steht aus.";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hinweis {
+    NettoVom(Datum),
+    VorKi(Datum),
+}
+
 struct Vergleich {
-    letzter_stand: Option<Datum>,
+    hinweis: Option<Hinweis>,
     geld: Cent,
     bp: i64,
     rechnung: String,
@@ -112,6 +118,7 @@ fn vergleich(
     von: Datum,
     bis: Datum,
     bereich: KiKontobereich,
+    vor_ki: bool,
 ) -> Result<Vergleich, &'static str> {
     if von >= bis {
         return Err("Zweiter Abschluss fehlt.");
@@ -132,6 +139,21 @@ fn vergleich(
     if kosten.kapitalwechsel {
         return Err("Kapital im Zeitraum geändert.");
     }
+    if vor_ki && bereich == KiKontobereich::Papier && kosten.offen_reserviert != Cent::NULL {
+        // Reiner Kursvergleich. Keine Schätzung oder Buchung der offenen Kosten.
+        let (geld, bp, etf) =
+            super::ki_kosten::netto::vergleich(stand, [(von, start), (bis, ende)], Cent::NULL)?;
+        return Ok(Vergleich {
+            geld,
+            bp,
+            hinweis: Some(Hinweis::VorKi(bis)),
+            rechnung: format!(
+                "{} bis {} · Start {start} · Depot {ende} − ETF mit Restgeld {etf} = {geld} vor KI-Kosten. Der Nettowert ist offen.",
+                depot_lage::datum_text(von),
+                depot_lage::datum_text(bis)
+            ),
+        });
+    }
     if kosten.offen_reserviert != Cent::NULL {
         return Err(KI_OFFEN);
     }
@@ -147,7 +169,7 @@ fn vergleich(
         geld,
         bp,
         rechnung,
-        letzter_stand: None,
+        hinweis: None,
     })
 }
 
@@ -163,12 +185,23 @@ fn seit_start(
     if matches!(aktuell, Err(KI_OFFEN)) {
         for tag in tage.rev().filter(|&t| von < t && t < ende) {
             if let Ok(mut wert) = rechne(von, tag) {
-                wert.letzter_stand = Some(tag);
+                wert.hinweis = Some(Hinweis::NettoVom(tag));
                 return Ok(wert);
             }
         }
     }
     aktuell
+}
+
+fn papieranzeige(
+    netto: Result<Vergleich, &'static str>,
+    echt: bool,
+    vor_ki: impl FnOnce() -> Result<Vergleich, &'static str>,
+) -> Result<Vergleich, &'static str> {
+    if !echt && matches!(netto, Err(KI_OFFEN)) {
+        return vor_ki();
+    }
+    netto
 }
 
 fn stichtag(tag: Datum, jetzt: Zeitpunkt) -> Option<Datum> {
@@ -182,7 +215,7 @@ fn stichtag(tag: Datum, jetzt: Zeitpunkt) -> Option<Datum> {
 #[derive(Clone)]
 pub(crate) struct Messung {
     wert: Result<(Cent, i64), &'static str>,
-    letzter_stand: Option<Datum>,
+    hinweis: Option<Hinweis>,
     details: String,
     zaehlwerk: String,
 }
@@ -191,7 +224,7 @@ impl Messung {
     pub(crate) fn offen(grund: &'static str) -> Self {
         Self {
             wert: Err(grund),
-            letzter_stand: None,
+            hinweis: None,
             details: String::new(),
             zaehlwerk: String::new(),
         }
@@ -200,7 +233,7 @@ impl Messung {
     fn vergleich(&self, praefix: &str) -> String {
         format!(
             "{}{}</details>",
-            zeiger(self.wert, praefix, self.letzter_stand),
+            zeiger(self.wert, praefix, self.hinweis),
             self.details
         )
     }
@@ -231,6 +264,16 @@ fn monatsgebuehren(s: &Stand, erster: Datum, heute: Datum) -> Option<Cent> {
                 Some(summe)
             }
         })
+}
+
+fn journalhinweis(gelesen: bool, echt: bool) -> &'static str {
+    if gelesen {
+        "Depotverlauf noch nicht auswertbar."
+    } else if echt {
+        "Echtjournal nicht lesbar. Ersten erfolgreichen Abgleich prüfen."
+    } else {
+        "Internes Papierjournal nicht lesbar. Der IBKR-Abruf ist separat."
+    }
 }
 
 fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
@@ -288,24 +331,23 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
                     return Err("Echtgeld-Kosten noch nicht abgeglichen.");
                 }
             }
-            vergleich(s, zeilen, &punkte, von, ende, bereich)
+            vergleich(s, zeilen, &punkte, von, ende, bereich, false)
         };
         let monat = rechne(seit, ende);
         kosten.mehrwert = monat.as_ref().ok().map(|p| p.geld);
         let gesamt = anfang
             .ok_or("Erster Depotabschluss fehlt.")
-            .and_then(|von| seit_start(von, ende, punkte.iter().map(|p| p.tag), rechne));
+            .and_then(|von| {
+                let netto = seit_start(von, ende, punkte.iter().map(|p| p.tag), rechne);
+                papieranzeige(netto, echt, || {
+                    vergleich(s, zeilen, &punkte, von, ende, bereich, true)
+                })
+            });
         Some((gesamt, monat.err()))
     })
     .flatten()
     .unwrap_or((
-        Err(if gelesen {
-            "Depotverlauf noch nicht auswertbar."
-        } else if echt {
-            "Echtjournal nicht lesbar. Ersten erfolgreichen Abgleich prüfen."
-        } else {
-            "Internes Papierjournal nicht lesbar. Der IBKR-Abruf ist separat."
-        }),
+        Err(journalhinweis(gelesen, echt)),
         Some("Monatsdaten fehlen."),
     ));
     let (gesamt, monatsgrund) = wert;
@@ -327,7 +369,7 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
     let mut zaehlwerk = String::new();
     zaehler(&mut zaehlwerk, &kosten, heute, monatsgrund);
     Messung {
-        letzter_stand: gesamt.ok().and_then(|v| v.letzter_stand),
+        hinweis: gesamt.ok().and_then(|v| v.hinweis),
         wert,
         details: html,
         zaehlwerk,
@@ -340,7 +382,7 @@ fn grund(text: &str) -> String {
         .replace("EUNL", "MSCI-World")
 }
 
-fn zeiger(wert: Result<(Cent, i64), &str>, praefix: &str, letzter_stand: Option<Datum>) -> String {
+fn zeiger(wert: Result<(Cent, i64), &str>, praefix: &str, hinweis: Option<Hinweis>) -> String {
     let (winkel, anzeige) = wert.map_or_else(
         |fehlt| {
             (
@@ -370,9 +412,14 @@ fn zeiger(wert: Result<(Cent, i64), &str>, praefix: &str, letzter_stand: Option<
             )
         },
     );
-    let anzeige = if let (Ok(_), Some(tag)) = (wert, letzter_stand) {
+    let vor_ki = matches!(hinweis, Some(Hinweis::VorKi(_)));
+    let anzeige = if let (Ok(_), Some(art)) = (wert, hinweis) {
+        let (titel, tag) = match art {
+            Hinweis::NettoVom(t) => ("", t),
+            Hinweis::VorKi(t) => ("Vor KI-Kosten<br>", t),
+        };
         format!(
-            r#"{anzeige}<br><span class="glas bernstein" aria-hidden="true"></span>Stand {}<br>{KI_OFFEN}"#,
+            r#"{titel}{anzeige}<br><span class="glas bernstein" aria-hidden="true"></span>Stand {}<br>{KI_OFFEN}"#,
             depot_lage::datum_text(tag)
         )
     } else {
@@ -382,9 +429,10 @@ fn zeiger(wert: Result<(Cent, i64), &str>, praefix: &str, letzter_stand: Option<
         r#"<details class="vumeter" id="{praefix}weltvergleich"><summary id="{praefix}weltvergleich-schalter">"#
     );
     rundinstrument(&mut s, &winkel, wert.is_err());
+    let kosten = if vor_ki { "vor" } else { "nach" };
     let _ = write!(
         s,
-        "<b>{anzeige}</b><small>Vergleich mit EUNL</small></summary><p>iShares Core MSCI World UCITS ETF · EUNL · IE00B4L5Y983</p><p>Gleicher Startbetrag, ganze ETF-Anteile und Restgeld. Die Ordergebühren stecken bereits im Depotwert. Die Differenz nach KI-Kosten geteilt durch den Startbetrag ergibt den Abstand der Renditen. Minus bedeutet Rückstand.</p>"
+        "<b>{anzeige}</b><small>Vergleich mit EUNL</small></summary><p>iShares Core MSCI World UCITS ETF · EUNL · IE00B4L5Y983</p><p>Gleicher Startbetrag, ganze ETF-Anteile und Restgeld. Die Ordergebühren stecken bereits im Depotwert. Die Differenz {kosten} KI-Kosten geteilt durch den Startbetrag ergibt den Abstand der Renditen. Minus bedeutet Rückstand.</p>"
     );
     s
 }
@@ -667,7 +715,7 @@ mod tests {
             geld: Cent(-253),
             bp: -253,
             rechnung: String::new(),
-            letzter_stand: None,
+            hinweis: None,
         };
         let v = seit_start(start, ende, tage.into_iter(), |von, bis| {
             assert_eq!(von, start);
@@ -679,8 +727,8 @@ mod tests {
                 Ok(belegt())
             }
         })?;
-        assert_eq!(v.letzter_stand, Some(letzter));
-        let html = zeiger(Ok((v.geld, v.bp)), "papier-", v.letzter_stand);
+        assert_eq!(v.hinweis, Some(Hinweis::NettoVom(letzter)));
+        let html = zeiger(Ok((v.geld, v.bp)), "papier-", v.hinweis);
         let anzeige = html.split_once("</summary>").ok_or("Anzeige")?.0;
         assert!(anzeige.contains("Stand 16.12.2026") && anzeige.contains(KI_OFFEN));
         assert!(anzeige.contains("rotate(-12.65deg)") && !anzeige.contains(">AUS</text>"));
@@ -688,7 +736,7 @@ mod tests {
             assert_eq!(bis, ende);
             Ok(belegt())
         })?;
-        assert_eq!(aktuell.letzter_stand, None);
+        assert_eq!(aktuell.hinweis, None);
         for grund in [
             KI_OFFEN,
             "Kurs fehlt",
@@ -700,6 +748,44 @@ mod tests {
             });
             assert_eq!(fehlt.err(), Some(grund));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn nur_papier_ohne_netto_darf_den_kursvergleich_zeigen() -> Result<(), String> {
+        let tag = Datum::neu(2026, 12, 18).ok_or("Freitag")?;
+        let kurs = || {
+            Ok(Vergleich {
+                geld: Cent(125),
+                bp: 25,
+                hinweis: Some(Hinweis::VorKi(tag)),
+                rechnung: String::new(),
+            })
+        };
+        let v = papieranzeige(Err(KI_OFFEN), false, kurs)?;
+        let html = zeiger(Ok((v.geld, v.bp)), "papier-", v.hinweis);
+        let anzeige = html.split_once("</summary>").ok_or("Anzeige")?.0;
+        assert!(anzeige.contains("Vor KI-Kosten") && anzeige.contains("Stand 18.12.2026"));
+        assert!(anzeige.contains(KI_OFFEN) && anzeige.contains("rotate(1.25deg)"));
+        assert!(!anzeige.contains(">AUS</text>") && !html.contains("nach KI-Kosten"));
+        assert_eq!(
+            papieranzeige(Err(KI_OFFEN), true, kurs).err(),
+            Some(KI_OFFEN)
+        );
+        assert_eq!(
+            papieranzeige(Err("Kurs fehlt"), false, kurs).err(),
+            Some("Kurs fehlt")
+        );
+        assert_eq!(
+            papieranzeige(Err(KI_OFFEN), false, || Err("ETF fehlt")).err(),
+            Some("ETF fehlt")
+        );
+        let mut netto = kurs()?;
+        netto.hinweis = Some(Hinweis::NettoVom(tag));
+        assert_eq!(
+            papieranzeige(Ok(netto), false, kurs)?.hinweis,
+            Some(Hinweis::NettoVom(tag))
+        );
         Ok(())
     }
 
