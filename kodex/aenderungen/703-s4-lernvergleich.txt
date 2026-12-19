@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: S4 · Drei Lerntexte erst nach Handelsschluss vergleichen
+pfade:
+crates/depot_dienst/src/lernvergleich.rs
+crates/depot_dienst/src/lib.rs
