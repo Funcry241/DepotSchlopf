@@ -255,6 +255,7 @@ struct Fertig {
 
 #[derive(Debug, Default)]
 struct Marktreaktionen {
+    quellenrang: depot_lage::ereignisfolge::quellenrang::Rang,
     ohne_wert: usize,
     nicht_datierbar: usize,
     quellen: Vec<Quellenstand>,
@@ -708,6 +709,29 @@ fn gegenprobe_html(html: &mut String, probe: Option<&depot_lage::ereignisfolge::
     html.push_str("</tbody></table></details>");
 }
 
+fn quellenkopf(html: &mut String) {
+    html.push_str(
+                "<p>Die Kursabdeckung zählt vollständige Kurspaare unter den fälligen, messbaren Fällen. \
+                 Ziel sind 90 %. Die Zuordnungsquote bezieht sich auf alle fälligen Fälle. \
+                 Für den Median des absoluten Abstands zu EUNL zählen einzeln auswertbare Fälle mit belegten Kursen.</p>\
+                 <p>Der Betrag |z| misst, wie stark die Reaktion vom üblichen Gleichlauf mit EUNL abweicht. \
+                 Die Einheit ist die typische Schwankung dieser Abweichung. Beides wird aus den Kursen vor dem \
+                 Ereignis geschätzt.</p>\
+                 <p>Das Beobachtungsgewicht schätzt die typische Stärke |z|. Ältere Fälle verlieren alle 120 Handelstage die Hälfte ihres Gewichts. \
+                 Kleine Stichproben werden zum Mittel der Ereignisart gezogen. Ohne vergleichbare Quellen bleibt das Gewicht offen. \
+                 Vergleiche nur gleiche Zeiträume. Die Stärke sagt nichts über Richtung oder Gewinn aus und ändert die Belegauswahl nicht.</p>\
+                 <p>S1 vergleicht jede Quelle mit dem Mittel ihrer Ereignisart. 1,00 entspricht dem Mittel. \
+                 Der Wert fasst die letzten abgeschlossenen Messungen für +1, +5 und +20 Handelstage zusammen \
+                 und ist deshalb in allen drei Zeilen gleich. Fehlende Zeiträume zählen neutral. Ohne Messung bleibt S1 offen.</p>\
+                 <div class=\"breit quellenvergleich\"><table><thead><tr><th scope=\"col\">Quelle</th>\
+                 <th scope=\"col\">Ereignisart</th><th scope=\"col\">Handelstage</th><th scope=\"col\">Kursabdeckung</th>\
+                 <th scope=\"col\">Zuordnungsquote</th><th scope=\"col\">Einzeln auswertbar</th>\
+                 <th scope=\"col\">Median ETF-Abstand in Prozentpunkten</th>\
+                 <th scope=\"col\">≥ 2 Prozentpunkte</th><th scope=\"col\">Median |z|</th>\
+                 <th scope=\"col\">Beobachtungsgewicht</th></tr></thead><tbody>",
+            );
+}
+
 fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen, Zeitpunkt)>) {
     html.push_str(
         "<section aria-labelledby=\"marktreaktionen-titel\"><h3 id=\"marktreaktionen-titel\">\
@@ -735,24 +759,12 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
             };
             let dezimal =
                 |hundertstel: u64| format!("{},{:02}", hundertstel / 100, hundertstel % 100);
-            html.push_str(
-                "<p>Die Kursabdeckung zählt vollständige Kurspaare unter den fälligen, messbaren Fällen. \
-                 Ziel sind 90 %. Die Zuordnungsquote bezieht sich auf alle fälligen Fälle. \
-                 Für den Median des absoluten Abstands zu EUNL zählen einzeln auswertbare Fälle mit belegten Kursen.</p>\
-                 <p>Der Betrag |z| misst, wie stark die Reaktion vom üblichen Gleichlauf mit EUNL abweicht. \
-                 Die Einheit ist die typische Schwankung dieser Abweichung. Beides wird aus den Kursen vor dem \
-                 Ereignis geschätzt.</p>\
-                 <p>Das Beobachtungsgewicht schätzt die typische Stärke |z|. Ältere Fälle verlieren alle 120 Handelstage die Hälfte ihres Gewichts. \
-                 Kleine Stichproben werden zum Mittel der Ereignisart gezogen. Ohne vergleichbare Quellen bleibt das Gewicht offen. \
-                 Vergleiche nur gleiche Zeiträume. Die Stärke sagt nichts über Richtung oder Gewinn aus und ändert die Belegauswahl nicht.</p>\
-                 <div class=\"breit quellenvergleich\"><table><thead><tr><th scope=\"col\">Quelle</th>\
-                 <th scope=\"col\">Ereignisart</th><th scope=\"col\">Handelstage</th><th scope=\"col\">Kursabdeckung</th>\
-                 <th scope=\"col\">Zuordnungsquote</th><th scope=\"col\">Einzeln auswertbar</th>\
-                 <th scope=\"col\">Median ETF-Abstand in Prozentpunkten</th>\
-                 <th scope=\"col\">≥ 2 Prozentpunkte</th><th scope=\"col\">Median |z|</th>\
-                 <th scope=\"col\">Beobachtungsgewicht</th></tr></thead><tbody>",
-            );
+            quellenkopf(html);
             for q in &stand.quellen {
+                let rang = stand
+                    .quellenrang
+                    .hundertstel(&q.quelle, q.art)
+                    .map_or_else(|| "offen".into(), dezimal);
                 let gewicht = q.gewicht_millionstel.map_or_else(
                     || "offen".into(),
                     |z| dezimal(z.saturating_add(5_000) / 10_000),
@@ -765,7 +777,7 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
                     html,
                     "<tr><th scope=\"row\">{}</th><td>{}</td><td>+{}</td><td>{}</td><td>{}</td>\
                      <td>{}</td><td>{median}</td><td>{}</td><td>{median_z}</td>\
-                     <td>{gewicht} · {} normierte Fälle</td></tr>\
+                     <td>{gewicht} · {} normierte Fälle<br>S1 · {rang}</td></tr>\
                      <tr><td colspan=\"10\"><details><summary>Ausgeschlossene Fälle und Normierung · {} ohne eindeutige Zuordnung</summary>\
                      Vorfenster zu kurz {} · Streuung null {} · Normierung offen {}<br>\
                      Kapitalmaßnahme {} · Splitverdacht {} · {} ohne eindeutige Zuordnung<br>\
@@ -1246,6 +1258,10 @@ impl Vergleichsergebnis {
             marktreaktionen: Marktreaktionen {
                 ohne_wert: bericht.ohne_wert,
                 nicht_datierbar: bericht.nicht_datierbar,
+                quellenrang: depot_lage::ereignisfolge::quellenrang::Rang::aus_bericht(
+                    &bericht, jetzt,
+                )
+                .unwrap_or_default(),
                 quellen: bericht.quellenvergleich(jetzt),
                 gegenprobe: depot_lage::ereignisfolge::pruefe_spaeter(
                     stand, &werte, jetzt, &bericht, schritt,
@@ -1825,6 +1841,7 @@ mod tests {
     #[test]
     fn marktreaktionen_zeigt_getrennte_quoten_und_ausgeschlossene_faelle() -> Result<(), String> {
         let stand = Marktreaktionen {
+            quellenrang: depot_lage::ereignisfolge::quellenrang::Rang::default(),
             ohne_wert: 2,
             nicht_datierbar: 1,
             gegenprobe: None,
@@ -1860,7 +1877,7 @@ mod tests {
         marktreaktionen_html(&mut html, Some((&stand, zeit)));
         for zeichen in [
             "Ereignisse ohne Wertbezug 2 · Ohne belegbaren Informationszeitpunkt 1",
-            "1,42 · 3 normierte Fälle",
+            "1,42 · 3 normierte Fälle<br>S1 · offen",
             "&lt;Quelle&gt;",
             "6/8 · 75 %",
             "5/10 · 50 %",
