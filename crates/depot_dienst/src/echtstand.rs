@@ -63,7 +63,7 @@ pub(crate) struct Stand {
     pub status: Anzeige,
     pub weg: String,
     depot: String,
-    pub kurz: Option<String>,
+    pub kurz: Option<crate::depotseite::Kurz>,
 }
 
 impl Stand {
@@ -271,7 +271,7 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stand {
         "Handel noch nicht freigegeben."
     };
     let kurz = bericht.kurz.filter(|_| !status.fehler);
-    let zahlen = kurz.as_deref().unwrap_or_default();
+    let zahlen = kurz.as_ref().map_or("", |k| k.html.as_str());
     let depot = format!(
         r#"<div class="echtstatus"><p><strong>{}</strong> {titel}</p>
         <a href="/aufgaben#echtweg">Weg zum Echtgeld</a> · <a href="/aufgaben/erstfreigabe">Nachweise und Freigabe</a>

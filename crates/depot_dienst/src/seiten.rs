@@ -17,6 +17,36 @@ use crate::werkbank::{Anlass, Art, Auftrag, Frueher, ZeitplanAbgelehnt, Zustand}
 use crate::zeitplan::{Zeitplan, geplante_abrufe, lies_uhrzeit, naechster_fuer, uhrzeit_text};
 use crate::zeitstrahl_ki::{self, Aufrufe};
 
+type Datei = std::sync::LazyLock<(String, String)>;
+fn mit_abdruck(name: &str, endung: &str, text: &str) -> (String, String) {
+    let inhalt = text.replace("\r\n", "\n");
+    let hash = depot_kern::abdruck::sha256_hex(inhalt.as_bytes());
+    (format!("/{name}-{hash}.{endung}"), inhalt)
+}
+static SKRIPT: Datei = Datei::new(|| mit_abdruck("app", "js", APP_JS));
+static STILPFAD: Datei = Datei::new(|| {
+    mit_abdruck(
+        "stil",
+        "css",
+        &[STIL, STIL_DIENST, otter::STIL, crate::schmuck::STIL].join("\n"),
+    )
+});
+pub(super) fn datei(pfad: &str) -> Option<Vec<u8>> {
+    if pfad.starts_with("/app-") && pfad == SKRIPT.0 {
+        Some(crate::http::statisch(
+            "text/javascript; charset=utf-8",
+            &SKRIPT.1,
+        ))
+    } else if pfad.starts_with("/stil-") && pfad == STILPFAD.0 {
+        Some(crate::http::statisch(
+            "text/css; charset=utf-8",
+            &STILPFAD.1,
+        ))
+    } else {
+        None
+    }
+}
+
 const STIL_DIENST: &str = include_str!("assets/stil.css");
 
 fn passt_zum_auftrag(art: Art, lauf: Art) -> bool {
@@ -916,17 +946,17 @@ fn verlauf(profil: Option<Betriebsprofil>) -> String {
         None => return String::new(),
     };
     format!(
-        r#"<div class="nachlesen"><details id="chronik" data-lesefach><summary>Chronik · {name}</summary><div data-teil="/teil/chronik?profil={art}">Journal wird geprüft …</div></details><details id="auswertung" data-lesefach><summary>Warum? und Rückblick · {name}</summary><div data-teil="/teil/auswertung?profil={art}">Beschlüsse werden geprüft …</div></details></div>"#
+        r#"<div class="nachlesen"><details id="chronik" data-lesefach><summary>Chronik · {name}</summary><div data-teil="/teil/chronik?profil={art}">Chronik beim Öffnen laden</div></details><details id="auswertung" data-lesefach><summary>Warum? und Rückblick · {name}</summary><div data-teil="/teil/auswertung?profil={art}">Rückblick beim Öffnen laden</div></details></div>"#
     )
 }
 
 fn messung(profil: Option<Betriebsprofil>) -> &'static str {
     match profil {
         Some(Betriebsprofil::Papiergeld) => {
-            r#"<div class="instrumente" data-teil="/teil/instrumente?profil=papier">Papiergeld · Messwerte werden geprüft</div>"#
+            r#"<div class="instrumente" data-teil="/teil/instrumente?profil=papier"><!--MESSUNG-papier--></div>"#
         }
         Some(Betriebsprofil::Echtgeld) => {
-            r#"<div class="instrumente" data-teil="/teil/instrumente?profil=echt">Echtgeld · Messwerte werden geprüft</div>"#
+            r#"<div class="instrumente" data-teil="/teil/instrumente?profil=echt"><!--MESSUNG-echt--></div>"#
         }
         None => "",
     }
@@ -955,28 +985,26 @@ fn rahmen_mit_kopf(
         },
     );
     let links = hauptlinks(hier, profil);
+    let ansicht = crate::lagezeile::ansicht(hier, profil);
     let statuspanel = crate::statuspanel::rahmen(profil);
     let messung = messung(profil);
     let mut s = String::with_capacity(inhalt.len().saturating_add(4096));
     let version = versionsanzeige(commit);
     let papier_live = hier == "/papier/";
-    let otter_stil = if papier_live { otter::STIL } else { "" };
+    let skript = &SKRIPT.0;
+    let stil = &STILPFAD.0;
     let titel = seitentitel.map(maskiere);
     let dokumenttitel = titel.as_ref().map_or_else(
         || "DepotSchlopf".into(),
         |titel| format!("{titel} · DepotSchlopf"),
     );
     let marken_tag = if titel.is_some() { "div" } else { "h1" };
-    let (herz, herz_stil, figuren) = (
-        crate::schmuck::HERZ,
-        crate::schmuck::STIL,
-        crate::schmuck::figuren(),
-    );
+    let (herz, figuren) = (crate::schmuck::HERZ, crate::schmuck::figuren());
     let _ = write!(
         s,
         "<!doctype html><html lang=\"de\"{profildaten}><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>{dokumenttitel}</title><link rel=\"preload\" as=\"script\" href=\"/app.js\"><style>{STIL}{STIL_DIENST}{otter_stil}{herz_stil}</style></head><body data-takt>\
+         <title>{dokumenttitel}</title><link rel=\"preload\" as=\"script\" href=\"{skript}\"><link rel=\"stylesheet\" href=\"{stil}\"></head><body data-takt>\
          <div id=\"getrennt\" class=\"banner\" hidden>Verbindung zum Dienst getrennt, etwa \
          beim Neustart nach einem Update. Die Seite verbindet sich von selbst neu. Wenn du das schwarze \
          Fenster geschlossen hast, starte DepotSchlopf.cmd erneut.</div>\
@@ -986,7 +1014,7 @@ fn rahmen_mit_kopf(
          <div class=\"nav-kopf\"><{marken_tag} class=\"nav-marke\">{herz}<a class=\"nav-logo\" href=\"/\" aria-label=\"DepotSchlopf – Startseite\">{logo}</a></{marken_tag}><div class=\"nav-status\">{version}</div></div>\
          {profilwahl}<div class=\"frontwerte\" data-teil=\"/teil/front\"><!--WERTE--></div><!--STOPP-->{messung}</div>\
          <details id=\"mehr\"><summary>Mehr</summary><div class=\"innen\">{figuren}<div data-teil=\"/teil/klappe\"></div></div>{statuspanel}{verlauf}</details>\
-         <nav aria-label=\"Hauptnavigation\"><div class=\"nav-seiten\">{links}</div></nav></header>",
+         <nav aria-label=\"Hauptnavigation\"><div class=\"nav-seiten\">{links}</div></nav></header><aside class=\"lagezeile\" aria-label=\"Auf einen Blick\" data-teil=\"/teil/lage?seite={ansicht}\"><!--LAGE-{ansicht}--></aside>",
         logo = crate::front::LOGO,
         verlauf = verlauf(profil),
     );
@@ -1020,9 +1048,10 @@ fn rahmen_mit_kopf(
         } else {
             "/teil/kopf"
         };
+        let hash = depot_kern::abdruck::sha256_hex(betrieb.as_bytes());
         let _ = write!(
             s,
-            "<div id=\"betriebsleiste\" data-teil=\"{kopf_url}\" role=\"status\" aria-live=\"polite\">{betrieb}</div>"
+            "<div id=\"betriebsleiste\" data-teil=\"{kopf_url}\" data-abdruck=\"{hash}\" role=\"status\" aria-live=\"polite\">{betrieb}</div>"
         );
         if papier_live {
             s.push_str(otter::BILD);
@@ -1035,7 +1064,7 @@ fn rahmen_mit_kopf(
     let _ = writeln!(
         s,
         "<div id=\"teil\"{teil}>{inhalt}</div></main>\
-        <script src=\"/app.js\"></script></body></html>"
+        <script src=\"{skript}\"></script></body></html>"
     );
     s
 }

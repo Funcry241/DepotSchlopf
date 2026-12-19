@@ -1676,3 +1676,17 @@ main .papierblick h2{font-size:.92em}
 #papier-reife>ul>li:last-child{grid-column:1/-1}
 #papier-reife>p{max-width:none}
 #papier-reife>h3{margin-top:0}
+
+/* Die Lage bleibt auch bei schmalen Fenstern lesbar. */
+.lagezeile{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.45rem;margin:.7rem 0;font-variant-numeric:tabular-nums}
+.lagezeile>a{display:grid;grid-template-columns:1fr auto;align-items:center;gap:.15rem .65rem;border-left:3px solid;padding:.4rem .7rem;color:#fcf5dd;text-decoration:none}
+.lagezeile>a:hover span,.lagezeile>a:focus-visible span{text-decoration:underline}
+.lagezeile>.lage-papier{background:#473331;border-color:#efb9a7}
+.lagezeile>.lage-echt{background:#233e49;border-color:#afe3ef}
+.lagezeile strong{font-size:1.12rem;white-space:nowrap}
+.lagezeile small{grid-column:1/-1;font-size:.92em}
+.lagezeile p,.uebersicht>.ereignistermin{grid-column:1/-1;max-width:none;margin:.1rem 0}
+.uebersicht>.ereignistermin{padding:.45rem .7rem;border-block:1px solid var(--linie);overflow-wrap:anywhere}
+.ereignistermin strong{margin-right:.5rem}
+@media(max-width:58rem){.lagezeile{grid-template-columns:repeat(2,minmax(0,1fr))}.lagezeile>a:nth-child(3){grid-column:1/-1}}
+@media(max-width:38rem){.lagezeile{grid-template-columns:1fr}}

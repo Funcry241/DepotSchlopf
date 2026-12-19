@@ -185,23 +185,6 @@ pub(crate) fn rahmen(profil: Option<Betriebsprofil>) -> String {
     let mut s = format!(
         "<section id=\"statuspanel\" class=\"statuspanel\" data-teil=\"/teil/statuspanel?profil={wert}\" aria-label=\"Statusanzeige\">"
     );
-    let plazierung: &[_] = if profil.is_some() {
-        &[BROKER, ABGLEICH, HALT, KAEUFE, FREIGABE]
-    } else {
-        &[PAPIER, ECHT, NOTHALT]
-    };
-    lampen(
-        &mut s,
-        plazierung.iter().map(|&platz| {
-            Lampe::neu(
-                platz,
-                Licht::Wartet,
-                "Wird geprüft",
-                "DepotSchlopf liest den Status.",
-            )
-        }),
-        None,
-    );
     s.push_str("</section>");
     s
 }

@@ -382,12 +382,12 @@ let pflanzenSchalten = null;
     timer.add(id);
     return id;
   }
-  async function lade(url) {
+  async function lade(url, staende) {
     var steuerung = new AbortController();
     anfragen.add(steuerung);
     var frist = setTimeout(function () { steuerung.abort(); }, 5000);
     try {
-      var r = await fetch(url, { cache: "no-store", headers:{"X-Anzeigetakt":"1"}, credentials: "same-origin", signal: steuerung.signal });
+      var r = await fetch(url, { cache: "no-store", headers:staende ? {"X-Anzeigetakt":"1","X-Teile":staende} : {"X-Anzeigetakt":"1"}, credentials: "same-origin", signal: steuerung.signal });
       if (!r.ok) { throw new Error(String(r.status)); }
       return await r.text();
     } finally {
@@ -531,6 +531,7 @@ let pflanzenSchalten = null;
         if (mitTakt) {
           var v = /data-version="([0-9]+)-([0-9]+)-([0-9]+)"/.exec(t);
           if (!v) { throw new Error("Anzeigestand fehlt"); }
+          v.depot = /data-depot="([0-9]+)"/.exec(t)?.[1];
           var ok = await Promise.all(teile.map(function (f) { return f(v); }));
           if (g === generation) {
             unsicher(!ok.every(Boolean));
@@ -725,6 +726,20 @@ let pflanzenSchalten = null;
   window.addEventListener("storage", function (e) {
     if (e.key?.startsWith("chronik/")) { lesemarke(document.querySelector("[data-streifen]")); }
   });
+  var erststand = mitTakt && document.querySelector('meta[name="erststand"]')?.content?.split("-");
+  var sammlung = null;
+  function sammle(url, hash) {
+    if (!sammlung) {
+      var felder = new Map();
+      sammlung = {felder:felder, antwort:Promise.resolve().then(async function () {
+        sammlung = null;
+        var kopf = Array.from(felder, function (p) { return p.join(":"); }).join(",");
+        return JSON.parse(await lade("/teil/staende", kopf));
+      })};
+    }
+    sammlung.felder.set(url, hash);
+    return sammlung.antwort;
+  }
   var teile = Array.from(document.querySelectorAll("[data-teil]")).map(function (ziel) {
     var url = ziel.getAttribute("data-teil");
     var depot = url.startsWith("/teil/depot?");
@@ -738,7 +753,11 @@ let pflanzenSchalten = null;
     var uebersicht = url === "/teil/gemeinsam";
     var front = url === "/teil/front";
     var zuletzt = mitTakt ? ziel.innerHTML : null;
-    var letzteVersion = null;
+    var gruppe = erststand && /^\/teil\/(gemeinsam|live|kopf|update-hinweis|quellen|ibkr-depot|neuroschlopf-lokal|neuroschlopf-aktivitaet|sicherung|journal|instrumente|statuspanel|klappe)(\?|$)/.test(url);
+    var abdruck = ziel.dataset?.abdruck || "";
+    var bereit = erststand && !fach && (!statuspanel || kennung(zuletzt)) && url !== "/teil/klappe"
+      && (!front || haltstand(zuletzt)) && (!liste || zuletzt.includes('id="aufgaben-alle"'));
+    var letzteVersion = bereit ? "0/0/" + erststand[statuspanel && url.endsWith("=papier") ? 0 : statuspanel && url.endsWith("=echt") ? 1 : 2] : null;
     return async function hole(v) {
       if (fach && (!mehr?.open || !fach.open)) { return true; }
       if (mitTakt && (statuspanel || url === "/teil/klappe") && !mehr?.open) { return true; }
@@ -752,12 +771,21 @@ let pflanzenSchalten = null;
         var abfrage = url;
         if (depot) {
           var stand = ziel.querySelector("[data-depot-stand]");
+          if (stand && v?.depot && stand.dataset.depotStand === v.depot) { letzteVersion = version; return true; }
           if (stand) { abfrage += "&stand=" + encodeURIComponent(stand.dataset.depotStand); }
         }
         var gegenprobe = front && haltLeseprobe;
         if (gegenprobe) { gegenprobe.wartet = true; }
         var nr = ++abrufNr;
-        var t = await lade(abfrage);
+        var daten;
+        if (gruppe && v) {
+          daten = (await sammle(url, abdruck))[url];
+          if (!daten && abdruck) {
+            if (g === generation && folge === standFolge && nr === abrufNr) { letzteVersion = version; }
+            return true;
+          }
+        }
+        var t = daten ? daten[1] : await lade(abfrage);
         if (echtstand && nr !== abrufNr) { return true; }
         if (g !== generation || pausiert || neuladen) { return; }
         // Eine inzwischen bestätigte Betätigung löst einen neuen Abruf aus.
@@ -833,6 +861,7 @@ let pflanzenSchalten = null;
           else { haltLeseprobe = null; }
         }
         if (halt) { zeigeHalt(halt); }
+        abdruck = daten ? daten[0] : "";
         letzteVersion = version;
         return true;
       } catch (_) {

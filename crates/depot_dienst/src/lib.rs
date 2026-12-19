@@ -56,6 +56,7 @@ mod otter;
 mod papierdialog;
 mod papiervergleich;
 pub use papierdialog::DialogErgebnis;
+mod lagezeile;
 pub mod programmstand;
 pub mod protokoll;
 mod prueftag;
@@ -68,6 +69,7 @@ pub mod seiten;
 mod sicherung;
 mod splitverdacht;
 mod statuspanel;
+mod teilstand;
 mod update_angebot;
 pub mod verlauf;
 pub mod waechter;
@@ -500,7 +502,9 @@ fn update_leiste(d: &Dienst) -> String {
 fn live_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
     let export = analyse::formular(d, heute(jetzt));
     let (live, termin) = live_mit_termin(d, jetzt);
-    let inhalt = format!("{export}<div data-teil=\"/teil/live\">{live}</div>");
+    let hash = depot_kern::abdruck::sha256_hex(live.as_bytes());
+    let inhalt =
+        format!("{export}<div data-abdruck=\"{hash}\" data-teil=\"/teil/live\">{live}</div>");
     // Alte Weiterleitungen liefern keinen aktuellen Auftragsstatus.
     let abfrage = if a.abfrage == "m=auftrag" {
         ""
@@ -1415,7 +1419,7 @@ pub enum Sperre {
 
 /// Beantwortet eine gelesene Anfrage. Erst der Host, dann je nach Methode.
 pub fn behandle(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
-    front::einsetzen(d, u, jetzt, behandle_anfrage(d, u, a, jetzt, None))
+    ausliefern(d, u, a, jetzt, None)
 }
 
 /// Antwortet sofort auf Aufrufe eines Windows-Dialogs. Dessen Ergebnis wird separat angezeigt.
@@ -1425,12 +1429,25 @@ pub fn behandle_am_desktop(
     a: &Anfrage,
     jetzt: Zeitpunkt,
 ) -> Vec<u8> {
-    front::einsetzen(
-        d,
-        u.as_ref(),
-        jetzt,
-        behandle_anfrage(d, u.as_ref(), a, jetzt, Some((d, u))),
-    )
+    let seit = std::time::Instant::now();
+    http::gemessen(ausliefern(d, u.as_ref(), a, jetzt, Some((d, u))), seit)
+}
+
+fn ausliefern(
+    d: &Dienst,
+    u: &dyn Umwelt,
+    a: &Anfrage,
+    jetzt: Zeitpunkt,
+    hintergrund: Option<desktopdialog::Umgebung<'_>>,
+) -> Vec<u8> {
+    // Vor dem Aufbau lesen. Jede Änderung während des Aufbaus löst einen neuen Abruf aus.
+    let stand = (a.methode == "GET"
+        && host_erlaubt(a.kopf("host"))
+        && !a.pfad.contains("/teil/")
+        && !a.pfad.contains('.'))
+    .then(|| anzeige::version(d, jetzt));
+    let roh = behandle_anfrage(d, u, a, jetzt, hintergrund);
+    front::einsetzen(d, u, jetzt, roh, stand.as_deref())
 }
 
 fn behandle_anfrage(
@@ -1443,6 +1460,11 @@ fn behandle_anfrage(
     let seitenbereich = Seitenbereich::aus_pfad(&a.pfad);
     if !host_erlaubt(a.kopf("host")) {
         return seitenbereich.fehler(403, "Abgelehnt: fremder Host");
+    }
+    if a.methode == "GET"
+        && let Some(datei) = seiten::datei(&a.pfad)
+    {
+        return datei;
     }
     if let Some(antwort) = hello::erst_post(d, a, jetzt) {
         return antwort;

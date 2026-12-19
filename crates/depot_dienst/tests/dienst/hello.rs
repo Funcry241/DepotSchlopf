@@ -44,7 +44,7 @@ fn hello_probe_wechselt_von_ip_zu_localhost() -> Result<(), String> {
     let seite = get(SEITE, LOKALER_HOST);
     assert_eq!(status(&seite)?, 200);
     assert!(text(&seite).contains("Mit Windows Hello bestätigen"));
-    assert!(text(&seite).contains("src=\"/app.js\""));
+    assert!(text(&seite).contains("src=\"/app-"));
     let skript = get(SKRIPT, LOKALER_HOST);
     assert_eq!(status(&skript)?, 200);
     assert!(text(&skript).contains("userVerification: \"required\""));

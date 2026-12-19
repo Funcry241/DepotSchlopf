@@ -275,7 +275,7 @@ fn profilwechsel_aendert_nur_die_ansicht() -> Result<(), String> {
     assert!(!echt.contains("profilkonto\""));
     assert_eq!(echt.matches("<form").count(), 1);
     assert!(echt.contains("action=\"/not-halt\""));
-    assert_eq!(echt.matches("<script src=\"/app.js\"></script>").count(), 1);
+    assert_eq!(echt.matches("<script src=\"/app-").count(), 1);
     assert!(!echt.contains("data-teil=\"/teil/kopf"));
     assert!(!echt.to_ascii_lowercase().contains("set-cookie:"));
 
@@ -1244,6 +1244,7 @@ fn angehaltene_automatik_zeigt_wartenden_handauftrag_und_rot_im_zeitstrahl() -> 
 fn konsole_stil_hell_dunkel() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let html = get(&d, "/papier/", donnerstag(12, 0)?);
+    let html = stil(&d, &html, donnerstag(12, 0)?)?;
     assert!(html.contains(":root{--konsole:#f0f0ec}"));
     assert!(html.contains("@media (prefers-color-scheme:dark){:root{--konsole:#10100f}}"));
     assert!(html.contains(".konsole{border:1px solid var(--linie)"));
@@ -1292,7 +1293,7 @@ fn pruefe_bild(pfad: &str, laenge: usize, abdruck: &str) -> Result<(), String> {
         "Content-Type: image/webp",
         "Cache-Control: no-store",
         "Content-Security-Policy: default-src 'none'; script-src 'self'; \
-         style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; \
+         style-src 'self'; style-src-attr 'unsafe-inline'; connect-src 'self'; form-action 'self'; \
          frame-ancestors 'none'; base-uri 'none'",
     ] {
         assert!(
@@ -1323,7 +1324,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "12955fe14de91dd9f139e47c15e323dba401398108d2d9c0ec5201f4f3fb8a7c"
+        "29b192afbf42d634319a637aa8d4a73b899709fddda63d74324a536d2595ef6b"
     );
     Ok(())
 }
@@ -1931,5 +1932,92 @@ fn pflanzenbewuchs_gilt_sofort_und_nach_neustart() -> Result<(), String> {
     assert!(get(&neu, "/einrichtung", t).contains(r#"value="aus" selected>aus"#));
     assert!(poste("an").contains("Location: /einrichtung#pflanzen"));
     assert!(get(&d, "/teil/takt", t).contains(r#"data-pflanzen="an""#));
+    Ok(())
+}
+
+#[test]
+fn erststand_und_dateien_sind_an_den_inhalt_gebunden() -> Result<(), String> {
+    let d = dienst(ordner()?, true);
+    let t = donnerstag(12, 0)?;
+    let u: Arc<dyn Umwelt> = Arc::new(Attrappe::default());
+    let antwort =
+        depot_dienst::behandle_am_desktop(&d, &u, &anfrage("GET", "/", &[("Host", HOST)], ""), t);
+    let html = text(&antwort);
+    assert!(html.contains("\r\nServer-Timing: dienst;dur="));
+    for url in [
+        "/",
+        "/papier/",
+        "/echt/",
+        "/einrichtung",
+        "/neuroschlopf",
+        "/aufgaben",
+        "/papier/depot",
+    ] {
+        let s = get(&d, url, t);
+        assert!(s.contains("Cache-Control: no-store"));
+        assert!(s.contains("name=\"erststand\""), "{url}");
+        assert!(s.contains("class=\"lagezeile\"") && s.contains("Papier-Zwilling"));
+        assert!(
+            !s.contains("<style>")
+                && !s.contains("Wird geprüft")
+                && !s.contains("Messwerte werden geprüft"),
+            "{url}"
+        );
+    }
+    for (anfang, name, endung) in [
+        (r#"<script src=""#, "app", "js"),
+        (r#"rel="stylesheet" href=""#, "stil", "css"),
+    ] {
+        let pfad = html
+            .split_once(anfang)
+            .and_then(|(_, s)| s.split_once('"'))
+            .ok_or("Dateipfad")?
+            .0;
+        let datei = get(&d, pfad, t);
+        let (kopf, rumpf) = datei.split_once("\r\n\r\n").ok_or("Datei")?;
+        assert!(kopf.contains("Cache-Control: private, max-age=31536000, immutable"));
+        let hash = depot_kern::abdruck::sha256_hex(rumpf.as_bytes());
+        assert_eq!(pfad, format!("/{name}-{hash}.{endung}"));
+        assert!(!get(&d, &format!("/{name}-alt.{endung}"), t).contains("immutable"));
+    }
+    Ok(())
+}
+
+#[test]
+fn teilstand_liefert_nur_geaenderte_lesefelder() -> Result<(), String> {
+    let d = dienst(ordner()?, true);
+    let t = donnerstag(12, 0)?;
+    let laden = |felder: &str| {
+        text(&behandle(
+            &d,
+            &Attrappe::default(),
+            &anfrage(
+                "GET",
+                "/teil/staende",
+                &[("Host", HOST), ("X-Teile", felder)],
+                "",
+            ),
+            t,
+        ))
+    };
+    let s = get(&d, "/", t);
+    let hash = s
+        .split_once(r#"id="hauptseite" data-abdruck=""#)
+        .and_then(|(_, s)| s.split_once('"'))
+        .ok_or("Erststand")?
+        .0;
+    let gleich = laden(&format!("/teil/gemeinsam:{hash}"));
+    assert!(gleich.ends_with("\r\n\r\n{}"));
+    let neu = laden(&format!("/teil/gemeinsam:{hash},/teil/live:"));
+    assert!(neu.contains("\"/teil/live\":[") && !neu.contains("\"/teil/gemeinsam\":["));
+    for feld in [
+        "/not-halt:",
+        "/teil/staende:",
+        "/teil/live:,/teil/live:",
+        "/teil/live:x",
+    ] {
+        assert!(laden(feld).starts_with("HTTP/1.1 4"));
+    }
+    assert!(wartend(&d).is_empty());
     Ok(())
 }
