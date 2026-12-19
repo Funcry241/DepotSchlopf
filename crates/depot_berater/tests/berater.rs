@@ -368,6 +368,7 @@ fn frage_enthaelt_5t() -> Result<(), String> {
                     t20_bp: 1980,
                     unter_hoch_bp: 0,
                     ueber_tief_bp: 1980,
+                    schwankung: Some((130, -290)),
                 },
             )
         })
@@ -386,8 +387,9 @@ fn frage_enthaelt_5t() -> Result<(), String> {
         frage.matches("1T +0,8 %, 5T −2,1 %, 20T +19,8 %").count(),
         2
     );
+    assert_eq!(frage.matches("σ20 1,3 % · Min20 −2,9 %").count(), 2);
     assert_eq!(
-        frage.matches("zu wenig Verlauf").count(),
+        frage.matches("σ zu wenig Verlauf").count(),
         werte.len().saturating_sub(2)
     );
     Ok(())
@@ -2046,6 +2048,7 @@ fn groesste_lage_passt_unter_den_deckel() -> Result<(), String> {
                     t20_bp: 1_040,
                     unter_hoch_bp: 320,
                     ueber_tief_bp: 1_040,
+                    schwankung: Some((110, -250)),
                 },
             )
         })

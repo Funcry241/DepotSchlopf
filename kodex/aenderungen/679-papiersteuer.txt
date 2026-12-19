@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: Steuern im Papiervergleich je Reihe separat schätzen
+pfade:
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_dienst/src/papiervergleich/steuer.rs
+crates/depot_dienst/src/papiervergleich/urteil.rs
+crates/depot_sim/src/papiervergleich.rs
+docs/Papiersteuer.md

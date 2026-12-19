@@ -55,6 +55,11 @@ pub(super) fn aufrufen(
     let j = json::lies(std::str::from_utf8(&aus).map_err(|_| "format")?).map_err(|_| "format")?;
     match j.feld("fehler").and_then(Json::text) {
         Some("frist") => Err("frist"),
+        Some("portfrist") => Err("portfrist"),
+        Some("listenfrist") => Err("listenfrist"),
+        Some("kopierfrist") => Err("kopierfrist"),
+        Some("downloadfrist") => Err("downloadfrist"),
+        Some("probefrist") => Err("probefrist"),
         Some("ollama") => Err("ollama"),
         Some("modell") => Err("modell"),
         Some("offline") => Err("offline"),

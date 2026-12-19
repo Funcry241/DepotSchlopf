@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Zeitgrenzen für Modellliste und lokale Kopie anpassen und den blockierten Vorbereitungsschritt der Papieranalysen sichtbar machen.
+pfade:
+crates/depot_berater/src/lokal/verwaltung.rs
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/lokale_ki/ollama.rs
+crates/depot_dienst/tests/dienst/lokale_ki.rs
