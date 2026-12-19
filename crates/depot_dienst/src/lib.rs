@@ -46,6 +46,7 @@ mod ibkr_papier;
 mod ki_ausblick;
 mod ki_einstellungen;
 pub mod kostenschutz;
+pub mod lernvergleich;
 mod lokale_ki;
 mod neuro2026;
 mod neuroauftraege;
