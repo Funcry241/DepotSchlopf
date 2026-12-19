@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Bei ausstehender KI-Abrechnung den letzten belegten EUNL-Vergleich samt Datum und Hinweis anzeigen.
+pfade:
+crates/depot_dienst/src/analyse/instrumente.rs
