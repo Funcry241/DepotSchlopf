@@ -379,6 +379,7 @@
     if (pausiert || neuladen) { return; }
     var id = setTimeout(function () { timer.delete(id); f(); }, ms);
     timer.add(id);
+    return id;
   }
   async function lade(url) {
     var steuerung = new AbortController();
@@ -427,15 +428,57 @@
     document.body.toggleAttribute("data-ungeklaert", istEs);
     if (istEs) { standFolge += 1; }
   }
+  // Nur eine Aktualisierung gleichzeitig. Bei mehreren Meldungen reicht der
+  // jüngste Stand, denn jede Meldung enthält die vollständigen Versionsnummern.
+  var kanal = null, taktTimer = null, laeuft = false, naechster = null;
+  var erneutAb = 0;
+  function planeTakt(ms) {
+    clearTimeout(taktTimer);
+    timer.delete(taktTimer);
+    taktTimer = planeAbruf(verbindung, ms);
+  }
+  function schliesseKanal() {
+    var alt = kanal;
+    kanal = null;
+    naechster = null;
+    if (alt) { alt.close(); }
+  }
+  function oeffneKanal() {
+    if (!mitTakt || kanal || pausiert || neuladen || Date.now() < erneutAb ||
+        typeof EventSource !== "function") { return; }
+    var quelle;
+    try { quelle = new EventSource("/teil/ereignisse"); }
+    catch (_) { erneutAb = Date.now() + 15000; return; }
+    kanal = quelle;
+    quelle.onmessage = function (e) {
+      if (quelle !== kanal || pausiert || neuladen) { return; }
+      naechster = e.data;
+      if (!laeuft) { planeTakt(0); }
+    };
+    quelle.onerror = function () {
+      if (quelle !== kanal) { return; }
+      schliesseKanal();
+      erneutAb = Date.now() + 15000;
+      if (!laeuft) { planeTakt(0); }
+    };
+  }
   async function verbindung() {
     var g = generation;
     var fehler = false;
+    laeuft = true;
     try {
-      var t;
-      try { t = await lade(mitTakt ? "/teil/takt" : "/teil/status"); }
-      catch (e) {
-        if (!mitTakt || e.message !== "404" || g !== generation) { throw e; }
-        t = await lade("/teil/status"); // Rückfall auf einen früheren Dienst.
+      var t = naechster;
+      naechster = null;
+      if (t === null) {
+        if (kanal) {
+          schliesseKanal();
+          erneutAb = Date.now() + 15000;
+        }
+        try { t = await lade(mitTakt ? "/teil/takt" : "/teil/status"); }
+        catch (e) {
+          if (!mitTakt || e.message !== "404" || g !== generation) { throw e; }
+          t = await lade("/teil/status"); // Rückfall auf einen früheren Dienst.
+        }
       }
       if (g !== generation || pausiert) { return; }
       var neu = kennung(t);
@@ -508,7 +551,13 @@
       banner.textContent = "Verbindung zu DepotSchlopf unterbrochen. Die Seite versucht es automatisch erneut. Lass das DepotSchlopf-Fenster offen.";
       banner.hidden = false;
     } finally {
-      if (g === generation) { planeAbruf(verbindung, fehler ? 5000 : 2000); }
+      if (g === generation) {
+        laeuft = false;
+        if (fehler) { schliesseKanal(); }
+        else { oeffneKanal(); }
+        // Ohne Lebenszeichen wieder aktiv beim Dienst nachfragen.
+        planeTakt(naechster !== null ? 0 : fehler ? 5000 : kanal ? 3000 : 2000);
+      }
     }
   }
   function konsolePosition(d, vorher) {
@@ -823,13 +872,15 @@
     }
   }
   function starte() {
-    planeAbruf(verbindung, 0);
+    planeTakt(0);
     if (!mitTakt) { teile.forEach(function (f) { planeAbruf(f, 2000); }); }
   }
   function pause() {
     if (pausiert) { return; }
     unsicher(true);
     pausiert = true;
+    schliesseKanal();
+    laeuft = false;
     generation += 1;
     timer.forEach(function (id) { clearTimeout(id); });
     timer.clear();

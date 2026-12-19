@@ -1516,7 +1516,7 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,sprung=null}={}) {
+function browser({EventSource,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,sprung=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const haltKlassen=new Set(), hinweis={}, beobachter=[];
   const pilz={classList:{toggle(name,an){if(an)haltKlassen.add(name);else haltKlassen.delete(name);}}};
@@ -1577,7 +1577,7 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
     }
     return known?{getAttribute:()=>known}:null;
   },querySelectorAll:s=>s==='[data-teil]'?elements:s==='form[data-aenderungen]'?forms:[]};
-  vm.runInNewContext(script,{document,IntersectionObserver,navigator:{credentials:budget?.credentials},URL,URLSearchParams,AbortController,Set,Date:{now:()=>now},
+  vm.runInNewContext(script,{EventSource,document,IntersectionObserver,navigator:{credentials:budget?.credentials},URL,URLSearchParams,AbortController,Set,Date:{now:()=>now},
     FormData:function(form){return Object.entries(form.elements).map(([name,field])=>[name,field.value]);},
     getComputedStyle:el=>({position:el.position}),
     window:{confirm,matchMedia:()=>({matches:bewegungReduziert}),addEventListener:(n,f)=>events[n]=f,
@@ -1591,6 +1591,61 @@ function browser({takt=false,parts=0,response=()=>reply(health()),href='http://1
     async advance(ms){const end=now+ms;for(let i=0;i<200;i++){const due=[...timers.entries()].filter(([,t])=>t.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!due)break;timers.delete(due[0]);now=due[1].at;due[1].f();await new Promise(r=>setImmediate(r));}now=end;}
   };
 }
+function kanalpaar(response) {
+  const quellen=[];
+  class Quelle {
+    constructor(url){assert.equal(url,'/teil/ereignisse');quellen.push(this);}
+    close(){this.zu=true;}
+    sende(n){this.onmessage({data:health()+'<i data-version="1-1-'+n+'"></i>'});}
+  }
+  const b=browser({EventSource:Quelle,takt:true,parts:1,urls:['/teil/live'],response:u=>
+    u==='/teil/takt'?reply(health()+'<i data-version="1-1-1"></i>'):response()});
+  return {b,quellen};
+}
+test('Ereignisse bündeln, alte Seiten verwerfen, bei Abbruch wieder abfragen',async()=>{
+  let nr=0;
+  const {b,quellen}=kanalpaar(()=>reply(health()+String(++nr)));
+  await b.advance(0);
+  const alt=quellen[0];
+  alt.sende(1);
+  await b.advance(0);
+  assert.equal(nr,1);
+  alt.sende(2);alt.sende(3);
+  await b.advance(0);
+  assert.equal(nr,2);
+  assert.equal(b.requests.filter(r=>r.url==='/teil/takt').length,1);
+  b.document.hidden=true;b.docEvents.visibilitychange();
+  assert.ok(alt.zu);
+  b.document.hidden=false;b.docEvents.visibilitychange();
+  await b.advance(0);
+  alt.sende(4);
+  await b.advance(0);
+  assert.equal(nr,3);
+  quellen[1].onerror();
+  await b.advance(0);
+  assert.ok(quellen[1].zu);
+  await b.advance(2000);
+  assert.equal(b.requests.filter(r=>r.url==='/teil/takt').length,4);
+});
+test('Während eines langsamen Abrufs folgt genau der jüngste Stand',async()=>{
+  let nr=0,fertig;
+  const {b,quellen}=kanalpaar(()=>++nr===2?new Promise(r=>{fertig=r;}):reply(health()+String(nr)));
+  await b.advance(0);
+  quellen[0].sende(2);
+  await b.advance(0);
+  quellen[0].sende(3);quellen[0].sende(4);
+  await b.advance(0);
+  assert.equal(nr,2);
+  fertig(await reply(health()+'2'));
+  await new Promise(r=>setImmediate(r));
+  await b.advance(0);
+  assert.equal(nr,3);
+  quellen[0].sende(4);
+  await b.advance(0);
+  assert.equal(nr,3);
+  await b.advance(3000);
+  assert.equal(b.requests.filter(r=>r.url==='/teil/takt').length,2);
+});
 function formular(input={type:'time',value:'17:45',defaultValue:'17:45'}) {
   input.matches=s=>s===':autofill' && input.autofill===true;
   const status={textContent:''},classes=new Set(),knopfKlassen=new Set();

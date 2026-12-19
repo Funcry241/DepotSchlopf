@@ -192,6 +192,10 @@ pub(super) fn baustein<T: Clone>(
 }
 
 pub(super) fn takt(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
+    crate::http::antwort(200, crate::HTML, takt_text(d, jetzt).as_bytes())
+}
+
+pub(crate) fn takt_text(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let bereit = !d.update_offen();
     let update = {
         let z = d.sperre();
@@ -209,7 +213,7 @@ pub(super) fn takt(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
         drop(s);
         s = lesen(d, jetzt);
     }
-    let text = format!(
+    format!(
         r#"<i data-start="{}" data-bereit="{}" data-update-laeuft="{}" data-version="{}-{}-{}"></i>"#,
         d.start,
         if bereit { "ja" } else { "nein" },
@@ -217,6 +221,5 @@ pub(super) fn takt(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
         s.papier.version,
         s.echt.version,
         s.betrieb
-    );
-    crate::http::antwort(200, crate::HTML, text.as_bytes())
+    )
 }
