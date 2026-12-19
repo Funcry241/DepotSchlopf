@@ -1,0 +1,95 @@
+use super::{Abschluss, Boerse, Cent, Datum, Phase, STOPP, Tor, Verfahren};
+
+fn start(art: Verfahren) -> Result<Tor, String> {
+    let tag = Datum::neu(2026, 1, 5).ok_or("Datum")?;
+    Tor::start(art, (2, 3), tag, Cent(100)).ok_or_else(|| "Start".into())
+}
+
+fn folge(t: &Tor, faelle: u32) -> Result<Abschluss, String> {
+    let tag = (1..=10)
+        .filter_map(|n| t.stand.0.plus_tage(n))
+        .find(|d| Boerse::Xetra.handelstag(*d))
+        .ok_or("Tag")?;
+    Ok(Abschluss {
+        tag,
+        alt: Cent(100),
+        neu: Cent(3900),
+        faelle,
+        rang: None,
+    })
+}
+
+#[test]
+fn schwellen_und_getrennte_lauefe() -> Result<(), String> {
+    for (art, minimum) in [(Verfahren::Urteil, 30_u32), (Verfahren::Ausfuehrung, 40)] {
+        let mut tor = start(art)?;
+        let mut ohne_vorteil = tor.clone();
+        let mut gleich = folge(&tor, minimum)?;
+        gleich.neu = gleich.alt;
+        assert_eq!(ohne_vorteil.buche(gleich)?, None);
+        assert_eq!(tor.buche(folge(&tor, minimum.saturating_sub(1))?)?, None);
+        let w = tor.buche(folge(&tor, 1)?)?.ok_or("Wechsel fehlt")?;
+        assert_eq!(w.e_nano, STOPP);
+        assert_eq!(w.faelle, u64::from(minimum));
+        assert_eq!(ohne_vorteil.phase(), Phase::Schatten);
+        assert!(w.journalzeile().contains("2 → 3"));
+    }
+    Ok(())
+}
+
+#[test]
+fn rueckfall_nach_zehn_xetra_tagen() -> Result<(), String> {
+    let mut tor = start(Verfahren::Ausfuehrung)?;
+    tor.buche(folge(&tor, 40)?)?.ok_or("Übernahme")?;
+    for tag in 1..=10 {
+        let mut a = folge(&tor, 1)?;
+        if tag == 1 {
+            a.neu = Cent(100);
+        }
+        let wechsel = tor.buche(a)?;
+        if tag < 10 {
+            assert_eq!(wechsel, None);
+        } else {
+            let w = wechsel.ok_or("Rückfall fehlt")?;
+            assert_eq!((w.vorher, w.nachher, w.phase), (3, 2, Phase::Zurueck));
+            assert_eq!(w.tag, a.tag);
+        }
+    }
+    assert!(tor.buche(folge(&tor, 40)?).is_err());
+    Ok(())
+}
+
+#[test]
+fn luecke_wiederholung_und_ungueltiger_abschluss_bleiben_folgenlos() -> Result<(), String> {
+    let mut tor = start(Verfahren::Lernteil)?;
+    let mut a = folge(&tor, 2)?;
+    assert!(tor.buche(a).is_err());
+    a.faelle = 1;
+    let mut luecke = a;
+    luecke.tag = a.tag.plus_tage(1).ok_or("Lücke")?;
+    assert!(tor.buche(luecke).is_err());
+    assert_eq!(tor.buche(a)?, None);
+    assert!(tor.buche(a).is_err());
+    for _ in 1..59 {
+        assert_eq!(tor.buche(folge(&tor, 1)?)?, None);
+    }
+    assert!(tor.buche(folge(&tor, 1)?)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn quellen_brauchen_60_aufloesungstage_und_200_faelle_im_fenster() -> Result<(), String> {
+    let mut tor = start(Verfahren::Quellen)?;
+    for tag in 1..=60 {
+        let mut a = folge(&tor, if tag == 1 { 200 } else { 1 })?;
+        a.rang = Some((1, 1));
+        assert_eq!(tor.buche(a)?, None);
+    }
+    let mut a = folge(&tor, 1)?;
+    a.rang = Some((1, 2));
+    assert_eq!(tor.buche(a)?, None);
+    let mut b = folge(&tor, 141)?;
+    b.rang = Some((1, 1));
+    assert_eq!(tor.buche(b)?.ok_or("S1")?.faelle, 200);
+    Ok(())
+}

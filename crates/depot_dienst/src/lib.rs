@@ -28,6 +28,7 @@ mod belegpruefung;
 mod belegurteile;
 mod bereichsweb;
 mod betriebskopf;
+pub mod bewaehrungstor;
 mod depotseite;
 mod desktopdialog;
 mod echtstand;
