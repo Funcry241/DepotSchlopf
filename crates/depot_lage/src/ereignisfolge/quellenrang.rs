@@ -124,6 +124,56 @@ pub fn ndcg3(rang: &[usize], relevanz: &BTreeMap<usize, u64>) -> Option<u32> {
     u32::try_from(ist.checked_mul(1_000_000)?.checked_div(dcg(&werte)?)?).ok()
 }
 
+/// Vor der Auflösung festgelegte Reihenfolgen derselben frei sortierbaren
+/// Ereignisse. Weder der Nachrichteninhalt noch spätere Gewichte sind nötig.
+#[derive(Debug)]
+pub struct Rangpaar {
+    stand: Zeitpunkt,
+    alt: Vec<usize>,
+    neu: Vec<usize>,
+}
+
+impl Rangpaar {
+    /// Nur die bereits begrenzte Auswahl verwenden. Pflichtbelege bleiben außen vor.
+    pub fn festhalten(
+        rang: &Rang,
+        stand: Zeitpunkt,
+        mut auswahl: Vec<(String, Ereignisart, usize)>,
+    ) -> Option<Self> {
+        let alt: Vec<_> = auswahl.iter().map(|b| b.2).collect();
+        if alt.is_empty() || alt.iter().collect::<BTreeSet<_>>().len() != alt.len() {
+            return None;
+        }
+        rang.ordne(&mut auswahl);
+        Some(Self {
+            stand,
+            alt,
+            neu: auswahl.into_iter().map(|b| b.2).collect(),
+        })
+    }
+
+    /// Die Relevanz jeder Kennung muss später und spätestens zum
+    /// Auswertungszeitpunkt bekannt geworden sein. Keine Teilauswertung.
+    pub fn auswerten(
+        &self,
+        jetzt: Zeitpunkt,
+        belege: &BTreeMap<usize, (Zeitpunkt, u64)>,
+    ) -> Option<(u32, u32, u32)> {
+        let mut relevanz = BTreeMap::new();
+        for (&nr, &(bekannt, wert)) in belege {
+            if bekannt <= self.stand || bekannt > jetzt {
+                return None;
+            }
+            relevanz.insert(nr, wert);
+        }
+        Some((
+            u32::try_from(relevanz.len()).ok()?,
+            ndcg3(&self.alt, &relevanz)?,
+            ndcg3(&self.neu, &relevanz)?,
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,5 +200,38 @@ mod tests {
         assert_eq!(ndcg3(&[2, 1, 3, 4], &r), Some(630_930));
         assert_eq!(ndcg3(&[2, 3, 4, 1], &r), Some(0));
         assert_eq!(ndcg3(&[1, 1, 3, 4], &r), None);
+    }
+
+    #[test]
+    fn nur_vollstaendige_spaetere_aufloesungen() -> Result<(), String> {
+        let art = Ereignisart::Meldung;
+        let mut rang = Rang(BTreeMap::from([(("B".into(), art), 3_500_000)]));
+        let stand = Zeitpunkt::lies("2026-03-02T10:00:00Z").ok_or("Start")?;
+        let bis = Zeitpunkt::lies("2026-03-03T19:00:00Z").ok_or("Ziel")?;
+        let liste = vec![
+            ("A".into(), art, 1),
+            ("B".into(), art, 2),
+            ("C".into(), art, 3),
+            ("D".into(), art, 4),
+        ];
+        let paar = Rangpaar::festhalten(&rang, stand, liste).ok_or("Rang")?;
+        rang.0.clear();
+        let mut werte =
+            BTreeMap::from([(1, (bis, 0)), (2, (bis, 9)), (3, (bis, 0)), (4, (bis, 0))]);
+        assert_eq!(paar.auswerten(stand, &werte), None);
+        assert_eq!(paar.auswerten(bis, &werte), Some((4, 630_930, 1_000_000)));
+        werte.insert(1, (stand, 0));
+        assert_eq!(paar.auswerten(bis, &werte), None);
+        werte.remove(&1);
+        assert_eq!(paar.auswerten(bis, &werte), None);
+        assert!(
+            Rangpaar::festhalten(
+                &rang,
+                stand,
+                vec![("A".into(), art, 1), ("B".into(), art, 1)]
+            )
+            .is_none()
+        );
+        Ok(())
     }
 }
