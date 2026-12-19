@@ -271,7 +271,7 @@ fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt, konto: &str) -> Result<boo
     let rahmen = papierrahmen_laden(&daten, konto, tag)
         .map_err(|_| "Papiergeld · Prüfe den gespeicherten Jahresrahmen.")?;
     let pfad = daten.join("ibkr-papier").join(konto).join("journal.txt");
-    if !Journal::eingerichtet(&pfad).map_err(rahmen_fehler)? {
+    if !Journal::eingerichtet(&pfad).map_err(|fehler| rahmen_fehler(&fehler))? {
         return Ok(false);
     }
     // Reine Anzeige wie bei den Praxisproben. Ein laufender Auftrag darf
@@ -284,12 +284,12 @@ fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt, konto: &str) -> Result<boo
         rest.saturating_mul(5) <= rahmen.orders
             || gebuehren.saturating_mul(5) <= i128::from(rahmen.gebuehren.0)
     })
-    .map_err(rahmen_fehler)
+    .map_err(|fehler| rahmen_fehler(&fehler))
 }
 
 const BELEGT: &str = "Das IBKR-Papierjournal ist gerade belegt. Prüfe den Jahresrahmen nach dem laufenden Auftrag erneut.";
 
-fn rahmen_fehler(fehler: JournalFehler) -> &'static str {
+fn rahmen_fehler(fehler: &JournalFehler) -> &'static str {
     match fehler {
         JournalFehler::Belegt => BELEGT,
         _ => "Papier-Jahresrahmen · Prüfe das IBKR-Papierjournal unter Papierabgleich.",
@@ -1045,12 +1045,12 @@ mod tests {
 
     #[test]
     fn belegtes_journal_und_mehrere_quellen_bleiben_unterscheidbar() {
-        let belegt = rahmen_fehler(JournalFehler::Belegt);
+        let belegt = rahmen_fehler(&JournalFehler::Belegt);
         let karte = karten(&[], &[belegt], "");
         assert!(karte.contains("Papierjournal in Benutzung"));
         assert!(tafel(&[], &[belegt]).contains("Papierjournal in Benutzung"));
         assert!(!karte.contains(LESEFEHLER) && !karte.contains("Du musst gerade nichts tun."));
-        let fehler = rahmen_fehler(JournalFehler::Halt("intern".into()));
+        let fehler = rahmen_fehler(&JournalFehler::Halt("intern".into()));
         let seite = karten(&[], &[fehler, "Anbieterprotokoll"], "");
         assert!(seite.contains("IBKR-Papierjournal") && seite.contains("Anbieterprotokoll"));
         assert!(!seite.contains("intern"));
