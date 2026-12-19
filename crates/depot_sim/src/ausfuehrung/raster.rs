@@ -68,7 +68,11 @@ impl Kaufprobe {
         }
         let mut ergebnisse = BTreeMap::new();
         let kauf = zeit.frankfurt_tag()?;
-        if !Boerse::Xetra.handelstag(kauf) {
+        if !Boerse::Xetra.handelstag(kauf)
+            || zeit < Zeitpunkt::frankfurt(kauf, 9, 0, 0)?
+            || zeit > Boerse::Xetra.schluss(kauf)?
+            || ausstiege.len() != 8
+        {
             return None;
         }
         let mut zuletzt = zeit;
@@ -82,8 +86,20 @@ impl Kaufprobe {
                 if !Boerse::Xetra.handelstag(tag) {
                     return None;
                 }
-                if verkauf == ZeitpunktVerkauf::Morgen {
-                    tag = Boerse::Xetra.bezugstag(tag)?;
+                // Ein beliebiger Tageskurs darf nicht als Morgen- oder Schlusskurs gelten.
+                match verkauf {
+                    ZeitpunktVerkauf::Morgen => {
+                        let beginn = Zeitpunkt::frankfurt(tag, 9, 0, 0)?;
+                        let mittag = Zeitpunkt::frankfurt(tag, 12, 0, 0)?;
+                        if !(beginn..mittag).contains(&aus.zeit) {
+                            return None;
+                        }
+                        tag = Boerse::Xetra.bezugstag(tag)?;
+                    }
+                    ZeitpunktVerkauf::Schluss if aus.zeit != Boerse::Xetra.schluss(tag)? => {
+                        return None;
+                    }
+                    ZeitpunktVerkauf::Schluss => {}
                 }
                 for _ in 0..frist {
                     tag = Boerse::Xetra.bezugstag(tag)?;
@@ -140,7 +156,11 @@ mod tests {
                 aus.insert(
                     (frist, art),
                     Ausstieg {
-                        zeit: Zeitpunkt::neu(datum, 12, 0, 0).ok_or("Zeit")?,
+                        zeit: match art {
+                            ZeitpunktVerkauf::Schluss => Boerse::Xetra.schluss(datum),
+                            ZeitpunktVerkauf::Morgen => Zeitpunkt::frankfurt(datum, 9, 0, 0),
+                        }
+                        .ok_or("Zeit")?,
                         geld: Cent(10200),
                         gebuehr: Cent(5),
                     },
@@ -163,6 +183,19 @@ mod tests {
                 }
             );
         }
+        for art in [ZeitpunktVerkauf::Morgen, ZeitpunktVerkauf::Schluss] {
+            let mut falsch = aus.clone();
+            let zeile = falsch.get_mut(&(3, art)).ok_or("Ausstieg")?;
+            zeile.zeit = Zeitpunkt::frankfurt(zeile.zeit.frankfurt_tag().ok_or("Tag")?, 12, 0, 0)
+                .ok_or("Mittag")?;
+            assert!(
+                probe
+                    .auswerten(zeit, Cent(10100), Cent(4), &falsch)
+                    .is_none()
+            );
+        }
+        let nacht = Zeitpunkt::lies("2026-03-02T22:00:00Z").ok_or("Nacht")?;
+        assert!(probe.auswerten(nacht, Cent(10100), Cent(4), &aus).is_none());
         aus.pop_last();
         assert!(probe.auswerten(zeit, Cent(10100), Cent(4), &aus).is_none());
         Ok(())
