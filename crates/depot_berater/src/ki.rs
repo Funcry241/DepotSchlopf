@@ -398,6 +398,33 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
         }
     }
 
+    fn erstfrage(
+        &self,
+        lage: &Lage<'_>,
+        bilanz: &[(BeraterId, depot_journal::Auswertung)],
+        rueckblick: &str,
+        erlaubnis: &AufrufErlaubnis,
+    ) -> (String, String) {
+        let system = self.vorbereitung.map_or_else(
+            || frage::system(self.wer, &self.grenzen),
+            |_| frage::vorbereitung_system(self.wer),
+        );
+        let f = self.vorbereitung.map_or_else(
+            || frage::vorschlag_frage(lage, &self.universum, bilanz),
+            |zeit| frage::vorbereitung_frage(lage, &self.universum, zeit),
+        );
+        let f = if let Some(bp) = self
+            .mindesteinsatz_bp
+            .filter(|_| self.vorbereitung.is_none())
+        {
+            format!("{f}\nDer Papier-Mindesteinsatz für diesen Topf beträgt {bp} Basispunkte.")
+        } else {
+            f
+        };
+        let f = self.mit_rueckblick(f, rueckblick, &system, erlaubnis);
+        (system, f)
+    }
+
     fn mit_rueckblick(
         &self,
         frage: String,
@@ -1483,23 +1510,7 @@ impl<N: Netz> Berater for KiBerater<N> {
         bilanz: &[(BeraterId, depot_journal::Auswertung)],
         rueckblick: &str,
     ) -> Antwort {
-        let system = self.vorbereitung.map_or_else(
-            || frage::system(self.wer, &self.grenzen),
-            |_| frage::vorbereitung_system(self.wer),
-        );
-        let f = self.vorbereitung.map_or_else(
-            || frage::vorschlag_frage(lage, &self.universum, bilanz),
-            |zeit| frage::vorbereitung_frage(lage, &self.universum, zeit),
-        );
-        let f = if let Some(bp) = self
-            .mindesteinsatz_bp
-            .filter(|_| self.vorbereitung.is_none())
-        {
-            format!("{f}\nDer Papier-Mindesteinsatz für diesen Topf beträgt {bp} Basispunkte.")
-        } else {
-            f
-        };
-        let f = self.mit_rueckblick(f, rueckblick, &system, &erlaubnis);
+        let (system, f) = self.erstfrage(lage, bilanz, rueckblick, &erlaubnis);
         let (f, modell_gesendet) = self.frage_mit_schlopfmodell(f, &system, &erlaubnis);
         let f = self.ergaenze_frage(f, lage, &system, &erlaubnis);
         let system = self.simulationsauftrag(system, &f, &erlaubnis);
