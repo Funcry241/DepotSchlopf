@@ -64,7 +64,7 @@ impl Belege {
 
     pub fn neu(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Self {
         let mut b = Self::preisstand(stand, start, jetzt);
-        b.kosten_erfassen(stand, start);
+        b.kosten_erfassen(stand, start, None);
         match beobachtungsliste() {
             Ok(werte) => b.vorschlaege(stand, start, jetzt, &als_universum(&werte)),
             Err(_) => {
@@ -74,10 +74,18 @@ impl Belege {
         b
     }
 
-    fn kosten_erfassen(&mut self, stand: &Stand, start: Datum) {
+    pub(super) fn kosten_erfassen(
+        &mut self,
+        stand: &Stand,
+        start: Datum,
+        wer: Option<depot_kern::BeraterId>,
+    ) {
         let ki = stand.ki();
         for (nr, buchung) in ki.buchungen().iter().enumerate() {
-            if buchung.datum < start || ki.buchungsbereich(nr) == Some(KiKontobereich::Echt) {
+            if wer.is_some_and(|id| id != buchung.berater)
+                || buchung.datum < start
+                || ki.buchungsbereich(nr) == Some(KiKontobereich::Echt)
+            {
                 continue;
             }
             let beleg = ki.buchungsbeleg(nr);
@@ -127,7 +135,7 @@ impl Belege {
         self.schluss(isin, bezug)
     }
 
-    fn einplanen(&mut self, bereit: Zeitpunkt, k: Kauf) {
+    pub(super) fn einplanen(&mut self, bereit: Zeitpunkt, k: Kauf) {
         if let Some(tag) = papierorder_schluss(&k.isin, bereit).and_then(Zeitpunkt::frankfurt_tag) {
             self.kaeufe.entry(tag).or_default().push(k);
         } else if let Some(tag) = bereit.frankfurt_tag() {
