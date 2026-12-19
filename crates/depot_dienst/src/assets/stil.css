@@ -531,6 +531,7 @@ body:has(> .ruhegarten) .statuslampe-licht {
 }
 html[data-betriebsprofil=papiergeld]{--platte:#663f39;--grund:var(--papier-grund);--flaeche:#3c2c2a}
 html[data-betriebsprofil=echtgeld]{--platte:#344f5b;--grund:#151f22;--flaeche:#25393e}
+html{scrollbar-gutter:stable}
 body{font-family:var(--schrift);font-variant-numeric:tabular-nums}
 main{max-width:1488px;padding:16px 24px;min-width:0}
 main :is(section,details,form,fieldset,div,article){min-width:0}
@@ -582,6 +583,7 @@ main>form>section:where(:not(.meldung,.not-halt,.aktiver-bereich,.einstellungsgr
 }
 .kopfrahmen:not(:has(.instrumente)){padding-bottom:16px}
 .nav-kopf{
+ align-self:start;
  grid-area:marke;min-width:0;gap:0;justify-content:center;justify-self:center;width:100%;max-width:100%;
  padding:4px 19px 8px;border:1px solid #080f0e;border-radius:2px;
  background:var(--niet) left 7px center/7px 7px no-repeat,var(--niet) right 7px center/7px 7px no-repeat,
