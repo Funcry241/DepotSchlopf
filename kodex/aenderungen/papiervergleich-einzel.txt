@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Erstmeinungen von Dachs und Maus mit eigenen Kosten getrennt gegen R0 auswerten
+pfade:
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_sim/src/papiervergleich.rs
+crates/depot_sim/src/papiervergleich/belege.rs
+crates/depot_sim/src/papiervergleich/einzel.rs
