@@ -42,6 +42,8 @@ pub(super) struct Paar {
 #[derive(Default, Debug)]
 pub(super) struct Reihe {
     paare: Vec<Paar>,
+    probenbeginn: usize,
+    letzte_probe: Option<Datum>,
 }
 
 impl Reihe {
@@ -59,6 +61,19 @@ impl Reihe {
                 .is_some_and(|p| p.bis.plus_tage(FRISCHE_TAGE).is_none_or(|bis| bis < tag))
             {
                 self.paare.clear();
+                self.probenbeginn = 0;
+                self.letzte_probe = None;
+            }
+            // Reguläre Käufe erneuern nur das Lernfenster. Für die Gegenprobe
+            // zählt der Abstand vom letzten Prüfende zum nächsten Prüfstart.
+            if paar.votum != Votum::Kaufen {
+                if self
+                    .letzte_probe
+                    .is_some_and(|ende| ende.plus_tage(FRISCHE_TAGE).is_none_or(|bis| bis < tag))
+                {
+                    self.probenbeginn = self.paare.len();
+                }
+                self.letzte_probe = Some(paar.bis);
             }
             self.paare.push(paar);
         }
@@ -68,6 +83,7 @@ impl Reihe {
         let lernen: Vec<_> = self.paare.iter().rev().take(TRAINING).collect();
         let probe: Vec<_> = self
             .paare
+            .get(self.probenbeginn..)?
             .iter()
             .rev()
             .filter(|p| p.votum != Votum::Kaufen)
@@ -348,6 +364,53 @@ mod tests {
             paar.votum = Votum::Kaufen;
         }
         assert_eq!(r.entscheidung(tag).ok_or("Votum")?.0, Votum::Beobachten);
+        Ok(())
+    }
+
+    #[test]
+    fn ein_grosser_einsatz_traegt_nicht_die_ganze_probe() -> Result<(), String> {
+        let (mut r, tag) = aufbau(&[50; PROBE])?;
+        let mut probe = r.paare.iter_mut().skip(TRAINING);
+        probe.next().ok_or("Erste Probe")?.cent = 600;
+        let zweite = probe.next().ok_or("Zweite Probe")?;
+        zweite.cent = -500;
+        zweite.bp = -10;
+        let (v, grund) = r.entscheidung(tag).ok_or("Votum")?;
+        assert_eq!(v, Votum::Beobachten, "{grund}");
+        assert!(grund.contains("Ohne besten Fall +0 Cent"), "{grund}");
+        Ok(())
+    }
+
+    #[test]
+    fn normale_kaeufe_halten_alte_gegenprobe_nicht_frisch() -> Result<(), String> {
+        for (pause, erwartet) in [(90, Votum::Auslassen), (91, Votum::Beobachten)] {
+            let (mut r, _) = aufbau(&[50; 11])?;
+            let letzte = *r.paare.last().ok_or("Paar")?;
+            let bruecke = letzte.bis.plus_tage(45).ok_or("Tag")?;
+            r.belege(
+                bruecke,
+                Paar {
+                    bis: bruecke,
+                    votum: Votum::Kaufen,
+                    ..letzte
+                },
+            );
+            let mut tag = letzte.bis.plus_tage(pause).ok_or("Tag")?;
+            for i in 1..=PROBE {
+                r.belege(tag, Paar { bis: tag, ..letzte });
+                tag = tag.plus_tage(1).ok_or("Tag")?;
+                let (v, grund) = r.entscheidung(tag).ok_or("Votum")?;
+                assert_eq!(
+                    v,
+                    if i == PROBE {
+                        Votum::Auslassen
+                    } else {
+                        erwartet
+                    },
+                    "{grund}"
+                );
+            }
+        }
         Ok(())
     }
 }
