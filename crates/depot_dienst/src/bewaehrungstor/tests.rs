@@ -129,3 +129,27 @@ fn vierzig_varianten_teilen_die_schwelle() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn rueckfall_ueber_den_jahreswechsel_auch_ohne_neue_order() -> Result<(), String> {
+    let tag = Datum::neu(2026, 12, 21).ok_or("Tag")?;
+    let mut tor =
+        Tor::start(Verfahren::Ausfuehrung, (2, 3), tag, Cent(100), 1, 1).ok_or("Start")?;
+    tor.buche(folge(&tor, 40)?)?.ok_or("Übernahme")?;
+    for i in 1..=10 {
+        let mut a = folge(&tor, 0)?;
+        if i == 1 {
+            a.neu = Cent(100);
+        }
+        let wechsel = tor.buche(a)?;
+        if i < 10 {
+            assert!(wechsel.is_none());
+        } else {
+            let w = wechsel.ok_or("Rückfall")?;
+            assert_eq!(w.tag, Datum::neu(2027, 1, 11).ok_or("Tag")?);
+            assert_eq!(w.faelle, 0);
+            assert_eq!(w.e_nano, STOPP);
+        }
+    }
+    Ok(())
+}
