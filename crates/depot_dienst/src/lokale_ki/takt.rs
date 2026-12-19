@@ -7,7 +7,7 @@ use std::sync::PoisonError;
 use depot_journal::Journal;
 use depot_kern::{Boerse, Datum, Zeitpunkt};
 
-use super::{Dienst, PAUSE, Steuerung, Vorschau, beginnen, belege, speicher};
+use super::{Dienst, STUNDE, Steuerung, Vorschau, beginnen, belege, speicher};
 
 const TAKT: i64 = 5 * 60;
 
@@ -59,17 +59,10 @@ pub(super) fn vorschau(daten: &Path, jetzt: Zeitpunkt) -> Result<Vorschau, &'sta
     .map_err(|_| "Das Papierjournal ist gerade nicht lesbar.")
 }
 
-pub(super) fn naechster_start(start: Zeitpunkt, dauer: i64, nur_abends: bool, grund: &str) -> i64 {
-    let ende = start.sekunden().saturating_add(dauer);
-    if nur_abends || !matches!(grund, "fertig" | "grenze" | "zeitfenster" | "gpu") {
-        return ende.saturating_add(PAUSE);
-    }
-    // Ein schneller Lauf verschiebt den Takt nicht. Nach einem langen Lauf
-    // bleibt mindestens eine Minute Ruhe. Verpasste Starts werden nie gestapelt.
+pub(super) fn naechster_start(start: Zeitpunkt, dauer: i64) -> i64 {
     start
         .sekunden()
-        .saturating_add(TAKT)
-        .max(ende.saturating_add(60))
+        .saturating_add(STUNDE.max(dauer.saturating_add(60)))
 }
 
 fn abendtermin(jetzt: Zeitpunkt) -> Option<Datum> {
@@ -87,7 +80,7 @@ fn abendtermin(jetzt: Zeitpunkt) -> Option<Datum> {
         })
 }
 
-fn frei(d: &Dienst) -> bool {
+pub(super) fn frei(d: &Dienst) -> bool {
     if d.update_offen() {
         return false;
     }
@@ -148,16 +141,11 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn kurze_laeufe_verschieben_den_takt_nicht_und_fehler_bremsen() -> Result<(), String> {
+    fn stundenabstand_auch_nach_kurzem_lauf() -> Result<(), String> {
         let start = Zeitpunkt::aus_sekunden(1000).ok_or("Start")?;
-        for grund in ["fertig", "zeitfenster", "gpu", "grenze"] {
-            assert_eq!(naechster_start(start, 15, false, grund), 1300);
-            assert_eq!(naechster_start(start, 360, false, grund), 1420);
-        }
-        for grund in ["frist", "speicher", "abbruch", "integritaet", "ablage"] {
-            assert_eq!(naechster_start(start, 10, false, grund), 2810);
-        }
-        assert_eq!(naechster_start(start, 10, true, "fertig"), 2810);
+        assert_eq!(naechster_start(start, 15), 4600);
+        assert_eq!(naechster_start(start, 300), 4600);
+        assert_eq!(naechster_start(start, 3700), 4760);
         Ok(())
     }
 

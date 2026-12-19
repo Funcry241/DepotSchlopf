@@ -1,25 +1,18 @@
 use std::path::PathBuf;
-use std::sync::{
-    Arc, PoisonError,
-    atomic::{AtomicBool, Ordering},
-};
-use std::time::{Duration, Instant};
+use std::sync::{PoisonError, atomic::Ordering};
+use std::time::Instant;
 
 use depot_kern::{Datum, Zeitpunkt, json::Json};
 
 use super::{
-    Betrieb, JE_PAKET, LokaleKiStart, PAKETE, Steuerung, Vorschau, Zustand, aufraeumen,
+    Betrieb, JE_PAKET, LokaleKiStart, PAKETE, Steuerung, Vorschau, aufraeumen,
     belege::{self, Beleg, Ergebnis},
     fehlertext, ollama, speicher, takt,
 };
 
-const FRIST: Duration = Duration::from_secs(480);
-// Eine laufende Anfrage darf noch bis zu 92 Sekunden benötigen.
-const PAKETSTART_BIS: Duration = Duration::from_secs(180);
 const SPARSAM_PAKET: usize = 3;
 
 pub(super) struct Auftrag {
-    pub a: Zustand,
     pub start: LokaleKiStart,
     pub daten: PathBuf,
     pub vorlage: Vorschau,
@@ -28,7 +21,7 @@ pub(super) struct Auftrag {
     pub quelle: String,
     pub abend: Option<Datum>,
     pub zeit: Zeitpunkt,
-    pub abbruch: Arc<AtomicBool>,
+    pub kontrolle: ollama::Kontrolle,
 }
 
 struct Verlauf {
@@ -57,7 +50,7 @@ impl Auftrag {
             modus,
             Some(&self.alias),
             Some(&belege::eingabe(paket)),
-            Some(&self.abbruch),
+            Some(&self.kontrolle),
         )?;
         let text = j.feld("antwort").and_then(Json::text).ok_or("format")?;
         belege::ergebnis(text, paket).ok_or("format")
@@ -65,11 +58,11 @@ impl Auftrag {
 
     fn vorbereiten(&mut self) -> Result<ollama::Server, &'static str> {
         let start = &self.start;
-        let gpu = ollama::befehl(start, "gpu", None, None)?;
+        let gpu = ollama::aufrufen(start, "gpu", None, None, Some(&self.kontrolle))?;
         let platz = gpu.feld("frei_mib").and_then(Json::anzahl).ok_or("gpu")?;
         let klasse = modellklasse(platz).ok_or("gpu")?;
         let (server, aktiver_start, alias, quelle) =
-            ollama::Server::vorbereiten(start, klasse, &self.abbruch)?;
+            ollama::Server::vorbereiten(start, klasse, &self.kontrolle)?;
         if !aufraeumen(&aktiver_start, &self.daten) {
             return Err("entladung");
         }
@@ -86,7 +79,11 @@ impl Auftrag {
         index: usize,
         paket: &[Beleg],
     ) -> Result<bool, &'static str> {
-        let a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
+        let a = self
+            .kontrolle
+            .anzeige
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if a.betrieb == Betrieb::Abbruch {
             return Err("abbruch");
         }
@@ -110,23 +107,15 @@ impl Auftrag {
         }
     }
 
-    fn analysieren(&self, start: Instant, v: &mut Verlauf) {
+    fn analysieren(&self, v: &mut Verlauf) {
         let mut breite = if v.sparsam { SPARSAM_PAKET } else { JE_PAKET };
         let mut transport_wiederholt = false;
         for index in 0..PAKETE {
             if v.bearbeitet == self.vorlage.offen.len() {
                 return;
             }
-            if self.abbruch.load(Ordering::Acquire) {
-                v.grund = "abbruch";
-                return;
-            }
-            if !self.steuerung.nur_abends && start.elapsed() >= PAKETSTART_BIS {
-                v.grund = "zeitfenster";
-                return;
-            }
-            if start.elapsed() >= FRIST {
-                v.grund = "laufgrenze";
+            if let Err(grund) = self.kontrolle.pruefe() {
+                v.grund = grund;
                 return;
             }
             let Some(offen) = self.vorlage.offen.get(v.bearbeitet..) else {
@@ -185,14 +174,12 @@ impl Auftrag {
         if !aufraeumen(&self.start, &self.daten) {
             return Err("entladung");
         }
-        if self.abbruch.load(Ordering::Acquire) {
-            return Err("abbruch");
-        }
+        self.kontrolle.pruefe()?;
         speicher::modell_notieren(&self.daten, &self.alias).map_err(|_| "ablage")
     }
 
     pub fn laufen(mut self) {
-        let seit = Instant::now();
+        let seit = self.kontrolle.seit;
         let mut v = Verlauf {
             bearbeitet: 0,
             erfolgreich: 0,
@@ -201,7 +188,8 @@ impl Auftrag {
         };
         let (entladen, verschoben) = match self.vorbereiten() {
             Ok(server) => {
-                self.analysieren(Instant::now(), &mut v);
+                self.analysieren(&mut v);
+                self.kontrolle.schritt("Modell entladen");
                 let entladen = aufraeumen(&self.start, &self.daten);
                 let beendet = server.stoppen();
                 if beendet.is_err() {
@@ -218,9 +206,15 @@ impl Auftrag {
     }
 
     fn abschliessen(self, start: Instant, v: &Verlauf, entladen: bool, verschoben: bool) {
-        let mut a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut a = self
+            .kontrolle
+            .anzeige
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let dauer = start.elapsed();
-        let grund = if self.abbruch.load(Ordering::Acquire) {
+        let grund = if a.vorrang {
+            "vorrang"
+        } else if self.kontrolle.abbruch.load(Ordering::Acquire) {
             "abbruch"
         } else if !entladen {
             "entladung"
@@ -232,8 +226,6 @@ impl Auftrag {
             steuerung.sperre_bis = takt::naechster_start(
                 self.zeit,
                 i64::try_from(dauer.as_secs()).unwrap_or(i64::MAX),
-                steuerung.nur_abends,
-                grund,
             );
             steuerung.sparsam = v.sparsam;
             if !verschoben {
@@ -245,6 +237,9 @@ impl Auftrag {
         let rest = self.vorlage.offen.len().saturating_sub(v.bearbeitet);
         if rest == 0 && grund == "fertig" {
             a.leer = self.vorlage.stand;
+        }
+        if v.erfolgreich > 0 && entladen && matches!(grund, "fertig" | "grenze" | "laufgrenze") {
+            super::messung::merke(&self.daten, self.zeit, v.erfolgreich, rest);
         }
         let modell = if entladen {
             "Kein eigenes Modell aus diesem Lauf aktiv."

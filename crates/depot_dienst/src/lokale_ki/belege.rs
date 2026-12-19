@@ -156,7 +156,24 @@ pub(super) fn offen(stand: &Stand, jetzt: Zeitpunkt, erledigt: &BTreeSet<String>
     aus.retain(|b| !erledigt.contains(&b.id) && gesehen.insert(b.id.clone()));
     // Aktuelle Belege stehen vor dem historischen Rückstand.
     aus.sort_by_key(|b| std::cmp::Reverse(b.tag));
-    aus
+    mische_rueckstand(aus)
+}
+
+// Auch im Sparbetrieb (drei Belege) kommt die älteste offene Meldung zum Zug.
+fn mische_rueckstand(aus: Vec<Beleg>) -> Vec<Beleg> {
+    if aus.len() <= super::JE_PAKET {
+        return aus;
+    }
+    let mut rest = aus.into_iter();
+    let mut folge = Vec::with_capacity(rest.len());
+    while let Some(neu) = rest.next() {
+        folge.push(neu);
+        if let Some(alt) = rest.next_back() {
+            folge.push(alt);
+        }
+        folge.extend(rest.by_ref().take(super::JE_PAKET.saturating_sub(2)));
+    }
+    folge
 }
 
 pub(super) fn eingabe(belege: &[Beleg]) -> String {
@@ -268,6 +285,21 @@ pub(super) fn ergebnis(text: &str, belege: &[Beleg]) -> Option<Ergebnis> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rueckstand_kommt_auch_im_ersten_kleinen_paket_zum_zug() -> Result<(), String> {
+        let tag = Datum::neu(2026, 12, 11).ok_or("Tag")?;
+        let folge = mische_rueckstand((0..23).map(|i| beleg(tag, i.to_string(), None)).collect());
+        let nummer = |i: usize| folge.get(i).map(|b| b.text.as_str());
+        assert_eq!(nummer(0), Some("0"));
+        assert_eq!(nummer(1), Some("22"));
+        assert_eq!(nummer(11), Some("21"));
+        assert_eq!(
+            folge.iter().map(|b| &b.id).collect::<BTreeSet<_>>().len(),
+            23
+        );
+        Ok(())
+    }
 
     #[test]
     fn antwort_braucht_passende_belegnummern_und_zugelassene_isin() -> Result<(), String> {

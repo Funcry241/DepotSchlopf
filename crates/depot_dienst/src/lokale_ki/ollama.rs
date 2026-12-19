@@ -1,11 +1,37 @@
+use super::Zustand;
 use std::io::{Read as _, Write as _};
 use std::process::Child;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, atomic::Ordering};
 use std::time::{Duration, Instant};
 
 use depot_kern::json::{self, Json};
 
 use crate::werkbank::LokaleKiStart;
+
+pub(super) struct Kontrolle {
+    pub seit: Instant,
+    pub anzeige: Zustand,
+    pub abbruch: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Kontrolle {
+    pub fn pruefe(&self) -> Result<(), &'static str> {
+        if self.abbruch.load(Ordering::Acquire) {
+            Err("abbruch")
+        } else if self.seit.elapsed() >= super::ZEITFENSTER {
+            Err("laufgrenze")
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn schritt(&self, text: &'static str) {
+        self.anzeige
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .schritt = text;
+    }
+}
 
 pub(super) fn befehl(
     start: &LokaleKiStart,
@@ -21,10 +47,18 @@ pub(super) fn aufrufen(
     modus: &str,
     modell: Option<&str>,
     eingabe: Option<&str>,
-    abbruch: Option<&AtomicBool>,
+    abbruch: Option<&Kontrolle>,
 ) -> Result<Json, &'static str> {
-    if abbruch.is_some_and(|a| a.load(Ordering::Acquire)) {
-        return Err("abbruch");
+    if let Some(k) = abbruch {
+        k.pruefe()?;
+        k.schritt(match modus {
+            "gpu" => "Grafikspeicher prüfen",
+            "laufzeit" => "Ollama vorbereiten",
+            "versionsprobe" => "Ollama starten",
+            "modellpflege" => "Modell prüfen und laden",
+            "aktivieren" => "Modell aktivieren",
+            _ => "Belegpaket auswerten",
+        });
     }
     let mut kind = start
         .starten(modus, modell, eingabe.is_some())
@@ -73,7 +107,7 @@ pub(super) fn aufrufen(
 
 fn warten(
     kind: &mut Child,
-    abbruch: Option<&AtomicBool>,
+    abbruch: Option<&Kontrolle>,
     frist: Duration,
 ) -> Result<Vec<u8>, &'static str> {
     let stdout = kind.stdout.take().ok_or("programm")?;
@@ -83,11 +117,11 @@ fn warten(
     });
     let start = Instant::now();
     let erfolg = loop {
-        let abbrechen = abbruch.is_some_and(|flag| flag.load(Ordering::Acquire));
-        if abbrechen || start.elapsed() >= frist {
+        let grund = abbruch.and_then(|k| k.pruefe().err());
+        if grund.is_some() || start.elapsed() >= frist {
             let _ = kind.kill();
             let _ = kind.wait();
-            return Err(if abbrechen { "abbruch" } else { "frist" });
+            return Err(grund.unwrap_or("frist"));
         }
         match kind.try_wait() {
             Ok(Some(s)) => break s.success(),
@@ -117,11 +151,9 @@ impl Server {
         &mut self,
         start: &LokaleKiStart,
         tag: &str,
-        flag: &AtomicBool,
+        flag: &Kontrolle,
     ) -> Result<LokaleKiStart, &'static str> {
-        if flag.load(Ordering::Acquire) {
-            return Err("abbruch");
-        }
+        flag.pruefe()?;
         #[cfg(windows)]
         let port = std::net::TcpListener::bind((::std::net::Ipv4Addr::LOCALHOST, 11435))
             .map_err(|_| "port")?;
@@ -172,9 +204,7 @@ impl Server {
                 }
             });
             loop {
-                if flag.load(Ordering::Acquire) {
-                    return Err("abbruch");
-                }
+                flag.pruefe()?;
                 match empfangen.recv_timeout(Duration::from_millis(100)) {
                     Ok(Ok(pid)) => {
                         aktiv.pid = Some(pid);
@@ -187,7 +217,8 @@ impl Server {
                 }
             }
         }
-        while frist.elapsed() < Duration::from_secs(25) && !flag.load(Ordering::Acquire) {
+        while frist.elapsed() < Duration::from_secs(25) {
+            flag.pruefe()?;
             if self
                 .0
                 .as_mut()
@@ -207,7 +238,7 @@ impl Server {
     pub fn vorbereiten(
         start: &LokaleKiStart,
         klasse: &str,
-        flag: &AtomicBool,
+        flag: &Kontrolle,
     ) -> Result<(Self, LokaleKiStart, String, String), &'static str> {
         let versionen = aufrufen(start, "laufzeit", None, None, Some(flag))?;
         let zuerst = versionen
@@ -221,7 +252,7 @@ impl Server {
         let mut versuch = Self::probiere(start, zuerst, klasse, flag);
         if matches!(versuch, Err(e) if !matches!(e, "abbruch" | "platz" | "port" | "integritaet"))
             && let Some(fallback) = fallback
-            && !flag.load(Ordering::Acquire)
+            && flag.pruefe().is_ok()
         {
             versuch = Self::probiere(start, fallback, klasse, flag);
         }
@@ -232,7 +263,7 @@ impl Server {
         start: &LokaleKiStart,
         tag: &str,
         klasse: &str,
-        flag: &AtomicBool,
+        flag: &Kontrolle,
     ) -> Result<(Self, LokaleKiStart, String, String), &'static str> {
         let mut server = Self::default();
         let aktiv = server.starten(start, tag, flag)?;
@@ -279,4 +310,43 @@ impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.stoppe_kind();
     }
+}
+
+#[test]
+fn abgelaufene_frist_sperrt_auch_die_vorbereitung() -> Result<(), String> {
+    let k = Kontrolle {
+        seit: Instant::now()
+            .checked_sub(super::ZEITFENSTER)
+            .ok_or("Startzeit")?,
+        anzeige: Arc::default(),
+        abbruch: Arc::default(),
+    };
+    assert_eq!(k.pruefe(), Err("laufgrenze"));
+    k.abbruch.store(true, Ordering::Release);
+    assert_eq!(k.pruefe(), Err("abbruch"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn laufende_anfrage_endet_an_der_gemeinsamen_frist() -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let k = Kontrolle {
+        seit: Instant::now()
+            .checked_sub(super::ZEITFENSTER.saturating_sub(Duration::from_millis(100)))
+            .ok_or("Startzeit")?,
+        anzeige: Arc::default(),
+        abbruch: Arc::default(),
+    };
+    let mut kind = Command::new("sleep")
+        .arg("4")
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    assert_eq!(
+        warten(&mut kind, Some(&k), Duration::from_secs(2)),
+        Err("laufgrenze")
+    );
+    assert!(kind.try_wait().map_err(|e| e.to_string())?.is_some());
+    Ok(())
 }

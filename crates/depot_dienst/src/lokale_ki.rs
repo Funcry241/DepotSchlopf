@@ -2,6 +2,7 @@
 
 mod auftrag;
 mod belege;
+mod messung;
 mod ollama;
 mod speicher;
 mod takt;
@@ -25,8 +26,8 @@ use speicher::Steuerung;
 
 const JE_PAKET: usize = 10;
 const PAKETE: usize = 20;
-const PAUSE: i64 = 30 * 60;
-const RESERVIERUNG: i64 = 10 * 60;
+const STUNDE: i64 = 3600;
+const ZEITFENSTER: Duration = Duration::from_secs(300);
 const ZIEL: &str = "/neuroschlopf#lokale-ki";
 const FEHLER: &str = "Die lokale Analyse konnte nicht abgeschlossen werden.";
 
@@ -36,6 +37,8 @@ pub(crate) struct Anzeige {
     leer: Option<takt::Datenstand>,
     betrieb: Betrieb,
     abbruch: Arc<AtomicBool>,
+    vorrang: bool,
+    schritt: &'static str,
 }
 
 impl Anzeige {
@@ -65,7 +68,7 @@ fn fehlertext(code: &str) -> &'static str {
         "startfrist" => {
             "Zeitgrenze bei der Vorbereitung der lokalen KI erreicht. Die Belege bleiben vorgemerkt."
         }
-        "laufgrenze" => "Acht Minuten Analysezeit erreicht. Offene Belege folgen im nächsten Lauf.",
+        "laufgrenze" => "Fünf Minuten Laufzeit erreicht. Offene Belege folgen im nächsten Lauf.",
         "frist" => {
             "Zeitgrenze beim Bearbeiten eines Pakets erreicht. Das offene Paket bleibt für den nächsten Lauf vorgemerkt."
         }
@@ -79,6 +82,7 @@ fn fehlertext(code: &str) -> &'static str {
         "speicher" => "Arbeitsspeicher oder VRAM reicht für dieses Modell gerade nicht aus.",
         "kontext" => "Kontext- oder Antwortgrenze des Modells erreicht.",
         "abbruch" => "Lokale Analyse abgebrochen. Gespeicherte Teilpakete bleiben erhalten.",
+        "vorrang" => "Dienstauftrag hat Vorrang. Offene Belege folgen im nächsten Lauf.",
         "gpu" => "GPU belegt. DepotSchlopf versucht es später erneut.",
         "belegt" => "Das gewählte Modell ist bereits in Ollama geladen. DepotSchlopf wartet.",
         "entladung" => "Das Entladen eines vorigen Laufs ist noch nicht bestätigt.",
@@ -86,7 +90,6 @@ fn fehlertext(code: &str) -> &'static str {
             "Lokale Analyse konnte nicht gespeichert werden. Die offenen Belege bleiben vorgemerkt."
         }
         "fertig" => "Analyse beendet.",
-        "zeitfenster" => "Zeitfenster beendet. Offene Belege folgen im nächsten Lauf.",
         "grenze" => "Teilpaketgrenze erreicht. Der Rückstand bleibt vorgemerkt.",
         "modell" => "Das gewählte Modell ist bei Ollama nicht als lokales Modell verfügbar.",
         "format" => {
@@ -143,19 +146,18 @@ fn beginnen(
     abend: Option<Datum>,
 ) {
     let daten = d.wurzel.join("daten");
-    plan.sperre_bis = jetzt
-        .sekunden()
-        .saturating_add(PAUSE)
-        .saturating_add(RESERVIERUNG);
+    // Vor dem ersten Kindprozess sichern. Ein Absturz darf keinen zweiten Start erlauben.
+    plan.sperre_bis = jetzt.sekunden().saturating_add(STUNDE);
     if plan.speichern(&daten).is_err() {
         let _ = speicher::ausgang_sichern(&daten, fehlertext("ablage"));
         return;
     }
+    a.vorrang = false;
+    a.schritt = "Grafikspeicher prüfen";
     a.leer = None;
     a.abbruch = Arc::default();
     a.betrieb = Betrieb::Analysiert;
     let lauf = auftrag::Auftrag {
-        a: Arc::clone(&d.lokale_ki),
         start: d.lokale_ki_starter(),
         daten,
         vorlage: v,
@@ -164,7 +166,11 @@ fn beginnen(
         quelle: String::new(),
         abend,
         zeit: jetzt,
-        abbruch: Arc::clone(&a.abbruch),
+        kontrolle: ollama::Kontrolle {
+            seit: Instant::now(),
+            abbruch: Arc::clone(&a.abbruch),
+            anzeige: Arc::clone(&d.lokale_ki),
+        },
     };
     std::thread::spawn(move || lauf.laufen());
 }
@@ -186,13 +192,28 @@ fn manuell(d: &Dienst, a: &mut Anzeige, jetzt: Zeitpunkt) {
 
 pub(crate) fn arbeite(dienst: &Dienst) {
     let seit = Instant::now();
+    let mut letzte_pruefung = Instant::now();
     loop {
+        std::thread::sleep(Duration::from_secs(1));
         if seit.elapsed() >= Duration::from_secs(120)
+            && letzte_pruefung.elapsed() >= Duration::from_secs(30)
             && let Some(jetzt) = crate::jetzt()
         {
+            letzte_pruefung = Instant::now();
             takt::automatisch(dienst, jetzt);
         }
-        std::thread::sleep(Duration::from_secs(30));
+        // Dienst- und Anzeigesperre nie gleichzeitig halten.
+        if !takt::frei(dienst) {
+            let mut a = dienst
+                .lokale_ki
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if a.betrieb == Betrieb::Analysiert {
+                a.vorrang = true;
+                a.abbruch.store(true, Ordering::Release);
+                a.betrieb = Betrieb::Abbruch;
+            }
+        }
     }
 }
 
@@ -210,6 +231,7 @@ pub(crate) fn route(
 
 fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben: bool) -> Vec<u8> {
     let daten = dienst.wurzel.join("daten");
+    let start_frei = !matches!(feld(felder, "aktion"), Some("starten")) || takt::frei(dienst);
     let mut anzeige = dienst
         .lokale_ki
         .lock()
@@ -234,7 +256,7 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
                 );
             }
         }
-        Some("starten") if anzeige.betrieb == Betrieb::Ruhe && !dienst.update_offen() => {
+        Some("starten") if anzeige.betrieb == Betrieb::Ruhe && start_frei => {
             manuell(dienst, &mut anzeige, jetzt);
         }
         _ => {}
@@ -263,7 +285,9 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         match a.betrieb {
-            Betrieb::Analysiert => html.push_str("<p>Lokale Analyse läuft.</p>"),
+            Betrieb::Analysiert => {
+                let _ = write!(html, "<p>Lokale Analyse läuft. Schritt · {}</p>", a.schritt);
+            }
             Betrieb::Abbruch => html.push_str("<p>Lokale Analyse wird beendet.</p>"),
             Betrieb::Ruhe if plan.an => {
                 if let Some(zeit) = a.geprueft {
@@ -282,6 +306,7 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     } else {
         html.push_str("<p>Einstellungen nicht lesbar.</p>");
     }
+    messung::zeige(&daten, &mut html);
     if let Some(text) = speicher::ausgang(&daten) {
         let _ = write!(
             html,
@@ -316,7 +341,9 @@ fn lokalstatus(p: &Steuerung) -> String {
     } else {
         "Alle 5 Minuten auf offene Belege prüfen"
     };
-    format!("<p><strong>Lokale KI ist {status}.</strong> {takt} · nur Papiergeld</p>")
+    format!(
+        "<p><strong>Lokale KI ist {status}.</strong> {takt} · höchstens ein Lauf pro Stunde für bis zu fünf Minuten · nur Papiergeld</p>"
+    )
 }
 
 pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
@@ -402,7 +429,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn zwoelf_pruefungen_zwei_modellstarts_auch_mit_neustart() -> Result<(), String> {
+    fn stundensperre_gilt_auch_nach_neustart_und_bei_handstart() -> Result<(), String> {
         use depot_journal::{Journal, NachrichtBeleg};
         use std::fs;
 
@@ -412,7 +439,9 @@ mod tests {
         let pfad = daten.join("journal.txt");
         Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
         let tag = Datum::neu(2026, 12, 11).ok_or("Tag")?;
-        let zeit = |min, sek| Zeitpunkt::frankfurt(tag, 10, min, sek).ok_or("Zeit");
+        let zeit = |min: u8, sek| {
+            Zeitpunkt::frankfurt(tag, if min < 60 { 10 } else { 11 }, min % 60, sek).ok_or("Zeit")
+        };
         let melde = |min, titel: &str| -> Result<(), String> {
             let z = zeit(min, 0)?;
             let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
@@ -434,7 +463,7 @@ mod tests {
         }
         .speichern(&daten)?;
         let mut d = probedienst(&wurzel, "ok");
-        for min in (0..60).step_by(5) {
+        for min in (0..=65).step_by(5) {
             match min {
                 5 => melde(1, "Erstfassung")?,
                 10 => {
@@ -449,6 +478,11 @@ mod tests {
                             .is_none()
                     );
                 }
+                65 => {
+                    let mut a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
+                    manuell(&d, &mut a, zeit(64, 59)?);
+                    assert!(!a.aktiv());
+                }
                 15 => melde(14, "Korrektur")?,
                 _ => {}
             }
@@ -457,13 +491,17 @@ mod tests {
             takt::automatisch(&d, jetzt);
             warte_auf_ruhe(&d)?;
             let a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
-            assert_eq!(a.geprueft, Some(jetzt));
-            assert!(a.leer.is_some());
+            if (10..65).contains(&min) {
+                assert!(a.geprueft.is_none());
+            } else {
+                assert_eq!(a.geprueft, Some(jetzt));
+                assert!(a.leer.is_some());
+            }
             assert_eq!(vorher, fs::read(&pfad).map_err(|e| e.to_string())?);
             let soll = match min {
                 0 => 0,
-                5 => 1,
-                _ => 2,
+                65 => 2,
+                _ => 1,
             };
             assert_eq!(
                 speicher::erledigt(&daten).map_err(|e| e.to_string())?.len(),
@@ -475,7 +513,7 @@ mod tests {
         let eingaben = fs::read_to_string(wurzel.join("eingaben")).map_err(|e| e.to_string())?;
         assert_eq!(eingaben.matches("Erstfassung").count(), 1);
         assert_eq!(eingaben.matches("Korrektur").count(), 1);
-        let html = inhalt(&d, zeit(55, 0)?);
+        let html = inhalt(&d, zeit(65, 0)?);
         assert!(html.contains("0 offen. Laufzeit"));
         assert!(html.contains("Letzte Prüfung"));
         fs::remove_dir_all(&wurzel).map_err(|e| e.to_string())?;
