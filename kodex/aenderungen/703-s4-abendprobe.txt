@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: S4 als getrennt schaltbare lokale Abendprobe auf dem vorhandenen Papierlauf auswerten
+pfade:
+crates/depot_berater/src/lokal.rs
+crates/depot_berater/src/lokal/lernfrage.rs
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/lokale_ki/auftrag.rs
+crates/depot_dienst/src/lokale_ki/lernprobe.rs
