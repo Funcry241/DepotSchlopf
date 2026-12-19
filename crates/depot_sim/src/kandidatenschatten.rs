@@ -9,6 +9,7 @@ use depot_kern::{Boerse, Cent, Datum, Grenzen, Herkunft, Isin, Preis, Rundung, Z
 pub use crate::kalibrierung;
 use crate::positionskauf::Kursziel;
 pub mod firmenbezug;
+pub mod marktphase;
 pub mod positionen;
 pub mod quellen;
 pub mod quellengewinn;

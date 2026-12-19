@@ -25,8 +25,16 @@ fn ergebnis(stand: Thesenstand) -> String {
     }
 }
 
-pub(super) fn bericht(text: &mut String, stand: &Stand, zeitraum: Zeitraum, jetzt: Zeitpunkt) {
+pub(super) fn bericht(
+    text: &mut String,
+    stand: &Stand,
+    zeitraum: Zeitraum,
+    jetzt: Zeitpunkt,
+    buch: &[super::OrderZeile],
+    positionen: &[depot_lage::kandidatenschatten::positionen::Positionszeile],
+) {
     let zeilen = kaufthesen_auswertung(stand, zeitraum.von, zeitraum.bis, jetzt);
+    super::chancen::bericht(text, stand, buch, jetzt, &zeilen, positionen);
     if zeilen.is_empty() {
         return;
     }
