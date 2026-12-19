@@ -1,0 +1,141 @@
+//! Wiederanlauf aus vorab festgehaltenen Paaren, ohne historische Neuberechnung.
+//! Der Aufrufer verwahrt den letzten bestätigten Abdruck getrennt von der Folge.
+use super::{Abschluss, Tor, Verfahren, Wechsel};
+use depot_kern::{
+    Cent, Datum,
+    abdruck::{Sha256Abdruck, sha256_hex},
+};
+
+#[derive(Debug, Clone, Copy)]
+pub struct Start {
+    pub verfahren: Verfahren,
+    pub versionen: (u32, u32),
+    pub tag: Datum,
+    pub kapital: Cent,
+    /// Abdruck der festgelegten Verfahren, Varianten und ihrer Konfiguration.
+    pub regeln: [u8; 32],
+}
+
+#[derive(Debug)]
+pub struct Folge {
+    tor: Tor,
+    abdruck: String,
+}
+
+impl Folge {
+    pub fn neu(start: Start) -> Option<Self> {
+        if start.regeln == [0; 32] {
+            return None;
+        }
+        let tor = Tor::start(start.verfahren, start.versionen, start.tag, start.kapital)?;
+        let mut hash = Sha256Abdruck::default();
+        let kern = include_str!("../bewaehrungstor.rs").replace("\r\n", "\n");
+        let art = match start.verfahren {
+            Verfahren::Quellen => "S1",
+            Verfahren::Urteil => "S2",
+            Verfahren::Ausfuehrung => "S3",
+            Verfahren::Lernteil => "S4",
+        };
+        hash.abschnitt(
+            format!(
+                "Papier-v1|{}|{art}|{}|{}|{}|{}|",
+                sha256_hex(kern.as_bytes()),
+                start.versionen.0,
+                start.versionen.1,
+                start.tag,
+                start.kapital.0
+            )
+            .as_bytes(),
+        );
+        hash.abschnitt(&start.regeln);
+        let abdruck = hash.abschliessen();
+        Some(Self { tor, abdruck })
+    }
+
+    pub fn abdruck(&self) -> &str {
+        &self.abdruck
+    }
+
+    pub fn buche(&mut self, tag: Abschluss) -> Result<Option<Wechsel>, &'static str> {
+        let wechsel = self.tor.buche(tag)?;
+        let rang = tag
+            .rang
+            .map_or_else(|| "-".to_owned(), |(alt, neu)| format!("{alt}:{neu}"));
+        let beleg = wechsel.map(|w| w.journalzeile()).unwrap_or_default();
+        self.abdruck = sha256_hex(
+            format!(
+                "{}|{}|{}|{}|{}|{rang}|{beleg}",
+                self.abdruck, tag.tag, tag.alt.0, tag.neu.0, tag.faelle
+            )
+            .as_bytes(),
+        );
+        Ok(wechsel)
+    }
+
+    /// Kein erneutes Veröffentlichen alter Wechsel beim Wiederanlauf.
+    pub fn fortsetzen(
+        start: Start,
+        belege: &[Abschluss],
+        erwartet: &str,
+    ) -> Result<Self, &'static str> {
+        let mut folge = Self::neu(start).ok_or("Start ungültig")?;
+        for &tag in belege {
+            folge.buche(tag)?;
+        }
+        if folge.abdruck != erwartet {
+            return Err("Regeln oder Tagesfolge geändert");
+        }
+        Ok(folge)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn neustart_bindet_regeln_und_tage() -> Result<(), String> {
+        let start = Start {
+            verfahren: Verfahren::Urteil,
+            versionen: (1, 2),
+            tag: Datum::neu(2026, 1, 5).ok_or("Tag")?,
+            kapital: Cent(100),
+            regeln: [1; 32],
+        };
+        let mut folge = Folge::neu(start).ok_or("Start")?;
+        let eins = Abschluss {
+            tag: Datum::neu(2026, 1, 6).ok_or("Tag")?,
+            alt: Cent(100),
+            neu: Cent(3900),
+            faelle: 29,
+            rang: None,
+        };
+        let zwei = Abschluss {
+            tag: Datum::neu(2026, 1, 7).ok_or("Tag")?,
+            faelle: 1,
+            ..eins
+        };
+        assert_eq!(folge.buche(eins)?, None);
+        let fest = folge.abdruck().to_owned();
+        assert!(folge.buche(eins).is_err());
+        assert_eq!(folge.abdruck(), fest);
+        assert!(Folge::fortsetzen(start, &[], &fest).is_err());
+        assert!(
+            Folge::fortsetzen(
+                Start {
+                    regeln: [2; 32],
+                    ..start
+                },
+                &[eins],
+                &fest
+            )
+            .is_err()
+        );
+        assert!(Folge::fortsetzen(start, &[Abschluss { faelle: 30, ..eins }], &fest).is_err());
+        let mut neu = Folge::fortsetzen(start, &[eins], &fest)?;
+        let wechsel = neu.buche(zwei)?;
+        assert!(wechsel.is_some());
+        assert_eq!(folge.buche(zwei)?, wechsel);
+        assert_eq!(folge.abdruck(), neu.abdruck());
+        Ok(())
+    }
+}

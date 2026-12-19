@@ -2,6 +2,7 @@ klasse: Funktion
 zweck: Bewährungstor für getrennte Papierpaare mit dem e-Prozess des Papiervergleichs
 pfade:
 crates/depot_dienst/src/bewaehrungstor.rs
+crates/depot_dienst/src/bewaehrungstor/folge.rs
 crates/depot_dienst/src/bewaehrungstor/tests.rs
 crates/depot_dienst/src/lib.rs
 crates/depot_dienst/src/papiervergleich/urteil.rs

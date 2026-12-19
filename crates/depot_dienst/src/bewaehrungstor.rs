@@ -1,6 +1,7 @@
 //! Rein lesende Auswertung prospektiver Papierpaare je Variante.
 //! Ein Lauf endet nach Rückfall. Neue Regeln brauchen einen neuen Lauf.
 //! Keine Verbindung zu Orderversand oder Einstellungen.
+pub mod folge;
 use depot_kern::{Boerse, Cent, Datum};
 use std::collections::VecDeque;
 
@@ -260,5 +261,34 @@ impl Tor {
         Some(())
     }
 }
+
+impl Abschluss {
+    /// Beide vorab festgehaltenen Ranglisten müssen exakt dieselben Belege
+    /// enthalten. Pflichtbelege zählen weder für nDCG noch für die Fallzahl.
+    pub fn quellen(
+        tag: Datum,
+        altwert: Cent,
+        neu: Cent,
+        belege: &[depot_lage::relevanzmessung::Beleg],
+        alt: &[usize],
+        versuch: &[usize],
+    ) -> Option<Self> {
+        use depot_lage::relevanzmessung::{Vergleich, messe};
+        let wert = |folge: &[usize]| match messe(belege, folge)?.vergleich {
+            Vergleich::Bewertet(bp) => bp.checked_mul(100),
+            _ => None,
+        };
+        let rang = Some((wert(alt)?, wert(versuch)?));
+        let faelle = u32::try_from(belege.iter().filter(|b| !b.pflicht).count()).ok()?;
+        Some(Self {
+            tag,
+            alt: altwert,
+            neu,
+            faelle,
+            rang,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -93,3 +93,46 @@ fn quellen_brauchen_60_aufloesungstage_und_200_faelle_im_fenster() -> Result<(),
     assert_eq!(tor.buche(b)?.ok_or("S1")?.faelle, 200);
     Ok(())
 }
+#[test]
+fn ranglisten_messen_nur_gleiche_vollstaendige_faelle() -> Result<(), &'static str> {
+    use depot_lage::relevanzmessung::{Beleg, Urteil};
+    let tag = Datum::neu(2026, 1, 6).ok_or("Tag")?;
+    let leer = Beleg {
+        urteil: Some(Urteil::KeinBezug),
+        pflicht: false,
+    };
+    let pflicht = Beleg {
+        urteil: None,
+        pflicht: true,
+    };
+    let gut = Beleg {
+        urteil: Some(Urteil::Bezug),
+        pflicht: false,
+    };
+    let messe = |belege: &[Beleg], rang: &[usize]| {
+        Abschluss::quellen(tag, Cent(100), Cent(100), belege, &[0, 1, 2, 3, 4], rang)
+    };
+    let alle = [pflicht, leer, leer, leer, gut];
+    let rang = [0, 4, 3, 2, 1];
+    let wert = messe(&alle, &rang).ok_or("Rang")?;
+    assert_eq!(wert.rang, Some((0, 1_000_000)));
+    assert_eq!(wert.faelle, 4);
+    assert!(messe(&alle, &[0, 4, 4, 2, 1]).is_none());
+    assert!(
+        messe(
+            &[
+                pflicht,
+                leer,
+                leer,
+                Beleg {
+                    urteil: None,
+                    ..leer
+                },
+                gut
+            ],
+            &rang
+        )
+        .is_none()
+    );
+    Ok(())
+}
