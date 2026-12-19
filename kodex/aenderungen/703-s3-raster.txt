@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: S3 · 40 Ausführungsvarianten für Xetra-Kaufproben auswerten
+pfade:
+crates/depot_sim/src/ausfuehrung.rs
+crates/depot_sim/src/ausfuehrung/raster.rs
