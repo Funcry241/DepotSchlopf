@@ -12,6 +12,5 @@ crates/depot_sim/src/handelsergebnis/rueckblick.rs
 crates/depot_sim/src/lauf.rs
 crates/depot_sim/src/papiertag.rs
 crates/depot_sim/src/papiervergleich.rs
-crates/depot_sim/src/papiervergleich/belege.rs
 crates/depot_sim/src/szenario.rs
 crates/depot_sim/tests/papiertag.rs

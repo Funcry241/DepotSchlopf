@@ -22,7 +22,7 @@ const DATEI: &str = "papier/vergleich-v2.tsv";
 const KOPF: &str = "DepotSchlopf-Papiervergleich-v2";
 const FEHLER: &str = "Papiervergleich nicht lesbar";
 const BRUCH: &str = "Die gespeicherten Tage stimmen nicht mit den Belegen überein";
-const MODELL: &str = "Modell mit ganzen Stücken, Spread und Tiered-Gebühren. In der Hauptprüfung gelten Schlusswerte vor Steuern. Die Verkaufsprobe wird separat berechnet. R2 nutzt die gemeinsamen Kaufideen mit ihren Limits ab dem Zeitpunkt des Vorschlags. R3 wählt zum Wissensstichtag die drei stärksten Werte über 20 Tage mit Standardlimit. Der Vergleich erfasst Titelauswahl, Limit und Zeitpunkt gemeinsam. Je bis zu drei gleich gewichtete Positionen für fünf Börsentage mit demselben Schutzstopp. Gebuchte Papier-KI-Kosten belasten nur R2.";
+const MODELL: &str = "Modell mit ganzen Stücken, Spread und Tiered-Gebühren. In der Hauptprüfung gelten Schlusswerte vor Steuern. Die Verkaufsprobe wird separat berechnet. R2 nutzt die gemeinsamen Kaufideen mit ihren Limits ab dem Zeitpunkt des Vorschlags. R3 wählt zum Wissensstichtag die drei stärksten Werte über 20 Tage mit Standardlimit. Der Vergleich erfasst Titelauswahl, Limit und Zeitpunkt gemeinsam. Je bis zu drei gleich gewichtete Positionen für fünf Börsentage mit demselben Schutzstopp. R2 trägt alle gebuchten Papier-KI-Kosten. R2-D und R2-M zeigen nur die Erstmeinungen und Kosten von Dachs bzw. Maus, ohne eigenes Urteil. Tage ohne Erstmeinung zählen als Lücke. Frühere Aufträge und Haltefristen gelten weiter.";
 
 fn starttag(jetzt: Zeitpunkt) -> Option<Datum> {
     let mut tag = jetzt.frankfurt_tag()?;
@@ -289,6 +289,33 @@ fn hinweis(t: &Tag) -> String {
     )
 }
 
+fn einzelzeile(stand: &Stand, start: Datum, t: &Tag, jetzt: Zeitpunkt) -> String {
+    use depot_kern::TopfId;
+    use depot_lage::papiervergleich::einzel::nachrechnen;
+    let reihe = |topf| {
+        let Ok(e) = nachrechnen(stand, topf, start, t.tag, jetzt) else {
+            return "offen".to_owned();
+        };
+        let mut text = differenz(e.wert.netto, t.halten.netto);
+        if let Some(tag) = e.luecken.last() {
+            let _ = write!(
+                text,
+                " (Tage ohne Erstmeinung: {}, zuletzt {})",
+                e.luecken.len(),
+                depot_lage::datum_text(*tag)
+            );
+        }
+        text
+    };
+    format!(
+        "Netto gegen R0 bis {} · R2-D {} · R2-M {} · R2 gemeinsam {}",
+        depot_lage::datum_text(t.tag),
+        reihe(TopfId::A),
+        reihe(TopfId::B),
+        differenz(t.forschung.netto, t.halten.netto)
+    )
+}
+
 pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
     let archiv = wechsel::archiv(daten, stand, jetzt, None);
     let Tagesstand {
@@ -307,6 +334,7 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
         let _ = write!(s, "<p>{}</p>", hinweis(t));
     }
     if let Some(t) = vorlaeufig.as_ref().or_else(|| m.tage.last()) {
+        let _ = write!(s, "<p>{}</p>", einzelzeile(stand, m.start, t, jetzt));
         s.push_str(
             r#"<table><thead><tr><th>Reihe</th><th class="z">Seit Start</th></tr></thead><tbody>"#,
         );
@@ -391,6 +419,9 @@ pub(super) fn bericht(
         let _ = writeln!(s, "{}\n", hinweis(t));
     }
     let tage = m.tage.iter().filter(im_zeitraum).chain(heute);
+    if let Some(t) = tage.clone().next_back() {
+        let _ = writeln!(s, "{}\n", einzelzeile(stand, m.start, t, jetzt));
+    }
     let _ = writeln!(s, "Start {} · {}\n\n{MODELL}\n", m.start, standtext(&m));
     let (urteil, kosten) = urteil::auswertung(&m);
     let _ = writeln!(s, "{urteil}\n");
@@ -467,6 +498,39 @@ mod tests {
         kurs(j, d, cent)?;
         j.schliesse_ab(tag(d)?, START, &"a".repeat(64))
             .map_err(|e| format!("{e:?}"))
+    }
+
+    #[test]
+    fn erstmeinungen_trennen_kosten_auch_ohne_kauf() -> Result<(), String> {
+        use depot_journal::KiZweck;
+        use depot_kern::{BeraterId, TopfId};
+        use depot_lage::papiervergleich::einzel::nachrechnen;
+        mit_journal("einzelkosten", |_, j| {
+            let datum = tag(18)?;
+            let jetzt = zeit(18, 19)?;
+            let mut buche = |wer, tokens| -> Result<Cent, String> {
+                let a = j
+                    .reserviere_fuer(wer, datum, 1, KiZweck::Erstmeinung)
+                    .map_err(|e| format!("{e:?}"))?
+                    .abrechnung(tokens, 40)
+                    .ok_or("Kosten")?;
+                j.rechne_ki_ab(&a).map_err(|e| format!("{e:?}"))?;
+                Ok(a.kosten())
+            };
+            let d = buche(BeraterId::Dachs, 12000)?;
+            let m = buche(BeraterId::Maus, 110)?;
+            assert_ne!(d, m);
+            beleg(j, 18, 12000)?;
+            let messung = messen(j.stand(), datum, jetzt);
+            assert_eq!(messung.tage.first().map(|t| t.ki), d.checked_add(m));
+            for (topf, kosten) in [(TopfId::A, d), (TopfId::B, m)] {
+                let e = nachrechnen(j.stand(), topf, datum, datum, jetzt)?;
+                assert_eq!(e.wert.bar, START);
+                assert_eq!(Some(e.wert.netto), START.checked_sub(kosten));
+                assert_eq!(e.luecken, [datum]);
+            }
+            Ok(())
+        })
     }
 
     fn mit_journal(
@@ -844,6 +908,10 @@ mod tests {
                 "Tiered",
                 "Hauptprüfung offen",
                 "2/125 Handelstage",
+                "Netto gegen R0",
+                "R2-D",
+                "R2-M",
+                "Tage ohne Erstmeinung: 2",
                 "Seit Start bei Modellverkauf",
                 "Newey-West",
             ] {

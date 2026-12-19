@@ -36,3 +36,43 @@ pub(super) fn atlas_antwort() -> Vec<u8> {
         |bild| crate::http::antwort(200, "image/webp", bild),
     )
 }
+
+use crate::werkbank::{Dienst, lies_falls_da, schreibe_ganz};
+
+const DATEI: &str = "daten/pflanzenbewuchs.txt";
+
+pub(super) fn aktiv(d: &Dienst) -> bool {
+    match lies_falls_da(&d.wurzel.join(DATEI)) {
+        Ok(None) => true,
+        Ok(Some(wert)) => wert.trim() == "an",
+        Err(_) => false,
+    }
+}
+
+pub(super) fn formular(d: &Dienst) -> String {
+    let (an, aus) = if aktiv(d) {
+        (" selected", "")
+    } else {
+        ("", " selected")
+    };
+    format!(
+        r#"<form id="pflanzen" method="post" action="/pflanzenbewuchs" data-aenderungen>
+<input type="hidden" name="t" value="{}">
+<label for="bewuchs">Pflanzenbewuchs</label>
+<select id="bewuchs" name="bewuchs"><option value="an"{an}>an</option><option value="aus"{aus}>aus</option></select>
+<button type="submit">Speichern</button></form>"#,
+        depot_lage::html::maskiere(&d.token)
+    )
+}
+
+pub(super) fn speichern(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
+    let Some(wert @ ("an" | "aus")) = crate::http::feld(f, "bewuchs").filter(|_| f.len() == 2)
+    else {
+        return crate::seiten::fehler(400, "Wähle für den Pflanzenbewuchs an oder aus.");
+    };
+    let _zustand = d.sperre();
+    if schreibe_ganz(&d.wurzel.join(DATEI), wert).is_err() {
+        return crate::seiten::fehler(409, "Pflanzenbewuchs konnte nicht gespeichert werden.");
+    }
+    crate::http::umleitung("/einrichtung#pflanzen")
+}
