@@ -17,6 +17,7 @@ mod bezug;
 mod gegenprobe;
 mod gewicht;
 pub mod langfrist;
+pub mod quellenrang;
 pub mod weltmodell;
 pub use gegenprobe::{Fehlervergleich, Gegenprobe, pruefe_spaeter};
 mod normierung;
