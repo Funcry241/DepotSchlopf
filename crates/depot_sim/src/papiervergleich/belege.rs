@@ -64,7 +64,7 @@ impl Belege {
 
     pub fn neu(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Self {
         let mut b = Self::preisstand(stand, start, jetzt);
-        b.kosten_erfassen(stand, start);
+        b.kosten_erfassen(stand, start, None);
         match beobachtungsliste() {
             Ok(werte) => b.vorschlaege(stand, start, jetzt, &als_universum(&werte)),
             Err(_) => {
@@ -74,10 +74,18 @@ impl Belege {
         b
     }
 
-    fn kosten_erfassen(&mut self, stand: &Stand, start: Datum) {
+    pub(super) fn kosten_erfassen(
+        &mut self,
+        stand: &Stand,
+        start: Datum,
+        topf: Option<depot_kern::TopfId>,
+    ) {
         let ki = stand.ki();
         for (nr, buchung) in ki.buchungen().iter().enumerate() {
-            if buchung.datum < start || ki.buchungsbereich(nr) == Some(KiKontobereich::Echt) {
+            if topf.is_some_and(|t| t.berater() != buchung.berater)
+                || buchung.datum < start
+                || ki.buchungsbereich(nr) == Some(KiKontobereich::Echt)
+            {
                 continue;
             }
             let beleg = ki.buchungsbeleg(nr);
@@ -127,7 +135,7 @@ impl Belege {
         self.schluss(isin, bezug)
     }
 
-    fn einplanen(&mut self, bereit: Zeitpunkt, k: Kauf) {
+    pub(super) fn einplanen(&mut self, bereit: Zeitpunkt, k: Kauf) {
         if let Some(tag) = papierorder_schluss(&k.isin, bereit).and_then(Zeitpunkt::frankfurt_tag) {
             self.kaeufe.entry(tag).or_default().push(k);
         } else if let Some(tag) = bereit.frankfurt_tag() {
@@ -306,6 +314,16 @@ mod tests {
         let mut beleg = |wer, text: &str| j.begruende(tag, wer, text).map_err(|e| format!("{e:?}"));
         beleg("Schattenberatung", "v1 Beginn 1 0")?;
         beleg("Schattenphase", "v1 1 A Gemeinsam")?;
+        beleg("Schattenphase", "v1 1 A Erstmeinung")?;
+        beleg("Schattenphase", "v1 1 B Erstmeinung")?;
+        // Nur Maus nennt diesen Wert. Ihr Limit verfehlt den nächsten Schluss.
+        beleg(
+            "Schattenkandidat",
+            &format!(
+                "v2 1 B Erstmeinung DE000BASF111 3500 6 9900 - - - {}",
+                zeit.sekunden()
+            ),
+        )?;
         for (phase, isin) in [
             ("Erstmeinung", "DE0007100000"),
             ("Gemeinsam", "DE0005557508"),
@@ -319,6 +337,27 @@ mod tests {
             )?;
         }
         beleg("Schattenberatung", "v1 Ende 1 0")
+    }
+
+    fn pruefe_einzel(
+        stand: &Stand,
+        tag: Datum,
+        folge: Datum,
+        jetzt: Zeitpunkt,
+    ) -> Result<(), String> {
+        use crate::papiervergleich::{START, einzel::nachrechnen};
+        use depot_kern::TopfId;
+        let vorher = nachrechnen(stand, TopfId::A, tag, tag, jetzt)?;
+        assert_eq!(vorher.wert.bar, START);
+        assert!(vorher.luecken.is_empty());
+        let dachs = nachrechnen(stand, TopfId::A, tag, folge, jetzt)?;
+        let maus = nachrechnen(stand, TopfId::B, tag, folge, jetzt)?;
+        assert_eq!(dachs.luecken, [folge]);
+        assert_eq!(maus.luecken, [folge]);
+        assert!(dachs.wert.bar < START);
+        assert!(dachs.wert.netto < maus.wert.netto);
+        assert_eq!(maus.wert.bar, START);
+        Ok(())
     }
 
     #[test]
@@ -349,6 +388,7 @@ mod tests {
             let folge = tag.plus_tage(1).ok_or("Tag")?;
             kurse(&mut j, folge, false)?;
             let bis = Zeitpunkt::frankfurt(folge, 23, 0, 0).ok_or("Zeit")?;
+            pruefe_einzel(j.stand(), tag, folge, bis)?;
             let b = Belege::neu(j.stand(), tag, bis);
             assert!(b.ohne_rang.is_empty(), "{:?}", b.gruende);
             assert!(!b.kaeufe.contains_key(&tag));

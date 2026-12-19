@@ -11,6 +11,7 @@ use depot_regelwerk::langfrist::{self, Entscheidung, Lage};
 
 pub mod auswahl;
 mod belege;
+pub mod einzel;
 use belege::Belege;
 
 pub const START: Cent = P.startkapital;
