@@ -11,3 +11,4 @@ crates/depot_sammler/src/netz.rs
 docs/hybrid-tls.md
 kodex/aenderungen/hybrid-tls.txt
 kodex/festschreibung.txt
+kodex/freigaben/hybrid-tls.txt
