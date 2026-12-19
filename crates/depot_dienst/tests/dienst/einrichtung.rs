@@ -1513,6 +1513,7 @@ fn ki_profile_halten_echtgeld_ohne_freigabe_bei_null() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let fehler = get(&d, "/teil/aufgaben", t);
     assert!(fehler.contains("Aufgaben nicht lesbar"));
+    assert!(fehler.contains("KI-Budget und Freigabeschlüssel"));
     assert!(!fehler.contains("id=\"echtgeld-ki-budget\""));
     assert!(!fehler.contains("Du musst gerade nichts tun."));
     assert!(d.sperre().warteschlange.is_empty());

@@ -150,6 +150,8 @@ fn einrichtung_zeigt_nur_faellige_schritte_und_keine_entwarnung_bei_lesefehlern(
     }
     fs::remove_file(daten.join("ibkr-papierkonto.txt")).map_err(|e| e.to_string())?;
     let rest = get(&d, "/teil/aufgabenliste", t);
+    assert!(rest.contains("Anbieterprotokoll"));
+    assert!(get(&d, "/aufgaben", t).contains("Anbieterprotokoll"));
     assert!(
         rest.contains("Aufgaben nicht lesbar") && rest.contains("href=\"/aufgaben#papierkonto\"")
     );
