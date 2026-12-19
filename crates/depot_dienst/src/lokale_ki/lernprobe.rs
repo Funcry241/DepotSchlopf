@@ -60,8 +60,11 @@ pub(super) fn status(daten: &Path, tag: Datum) -> &'static str {
 }
 
 fn erstfrage(daten: &Path, tag: Datum, ab: Zeitpunkt) -> Option<Gespraech> {
-    let laeufe = verlauf::laden(daten.parent()?).ok()?;
-    let (fragen, fehler) = gespraeche::lesen(daten, tag).ok()?;
+    // laden() verdichtet den Dienstverlauf. Die Probe darf ihn nur lesen.
+    let text = speicher::datei(&verlauf::pfad(daten.parent()?), 16 * 1024 * 1024).ok()??;
+    let laeufe = verlauf::lies_zeitraum(&text, tag, tag);
+    let mut budget = 16 * 1024 * 1024;
+    let (fragen, fehler) = gespraeche::lesen_begrenzt(daten, tag, &mut budget).ok()??;
     if fehler != 0 || laeufe.unlesbar != 0 {
         return None;
     }
@@ -168,6 +171,46 @@ mod tests {
         assert_eq!(auswahl(r#"{"isin":null,"order":true}"#, ""), None);
         Ok(())
     }
+    #[test]
+    fn nur_belegte_papierfrage_verlauf_bleibt_unveraendert() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("s4-papier-{}", std::process::id()));
+        std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        let daten = dir.join("daten");
+        let ab = Zeitpunkt::lies("2026-03-02T07:00:00Z").ok_or("Aktivierung")?;
+        let beginn = Zeitpunkt::lies("2026-03-02T08:00:00Z").ok_or("Start")?;
+        let zeit = Zeitpunkt::lies("2026-03-02T08:03:00Z").ok_or("Zeit")?;
+        let tag = zeit.frankfurt_tag().ok_or("Tag")?;
+        let eintrag = Gespraech {
+            wer: "maus".into(),
+            rolle: "haupt".into(),
+            zweck: "erstmeinung".into(),
+            ergebnis: "ok".into(),
+            http: Some(200),
+            buchung: Some(17),
+            frage: Some("Lage".into()),
+            system: Some("Kern".into()),
+            ..Gespraech::gemini_vorlauf(zeit, "123-4")
+        };
+        let pfad = verlauf::pfad(&dir);
+        let verlauf = format!(
+            "verlauf-v1;start;123-4;papier;zeitplan;{}\nverlauf-v1;ende;123-4;papier;zeitplan;{};{};ok\n",
+            beginn.sekunden(),
+            beginn.sekunden(),
+            zeit.sekunden()
+        );
+        schreibe_ganz(&pfad, &verlauf.replace(";papier;", ";simulation;"))?;
+        gespraeche::anhaengen(&daten, &eintrag).map_err(|e| e.to_string())?;
+        assert!(erstfrage(&daten, tag, ab).is_none());
+        schreibe_ganz(&pfad, &verlauf)?;
+        assert!(erstfrage(&daten, tag, beginn).is_none());
+        assert_eq!(erstfrage(&daten, tag, ab).and_then(|e| e.buchung), Some(17));
+        assert_eq!(
+            std::fs::read_to_string(pfad).map_err(|e| e.to_string())?,
+            verlauf
+        );
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())
+    }
+
     #[test]
     fn start_bleibt_auch_nach_abbruch_gesperrt() -> Result<(), String> {
         let dir = std::env::temp_dir().join(format!("s4-probe-{}", std::process::id()));
