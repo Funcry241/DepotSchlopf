@@ -307,10 +307,10 @@ let pflanzenSchalten = null;
     if (!liste.length) { gewaehlteMeldung = ""; return; }
     index = (index + schritt + liste.length) % liste.length;
     gewaehlteMeldung = liste[index].dataset.meldung;
-    liste.forEach(function (a, i) { a.hidden = i !== index; });
+    liste.forEach(function (a, i) { if (a.hidden !== (i !== index)) { a.hidden = i !== index; } });
     var tasten = feld.querySelector(".blaettern");
     if (tasten) {
-      tasten.hidden = false;
+      if (tasten.hidden) { tasten.hidden = false; }
       tasten.onclick = function (e) {
         var taste = e.target.closest("[data-richtung]");
         if (taste) { meldetafel(Number(taste.dataset.richtung)); }
@@ -344,9 +344,9 @@ let pflanzenSchalten = null;
         var feld = stand.closest("details");
         var zeit = stand.nextElementSibling;
         if (wer === "otter") {
-          stand.textContent = pose === "dran" ? "Gefragt" : "Ruht";
-          feld.dataset.licht = pose === "dran" ? "an" : "aus";
-          zeit.textContent = zahl ? zahl + (zahl === 1 ? " Aufgabe" : " Aufgaben") : "";
+          textSetzen(stand, pose === "dran" ? "Gefragt" : "Ruht");
+          var licht = pose === "dran" ? "an" : "aus";
+          textSetzen(zeit, zahl ? zahl + (zahl === 1 ? " Aufgabe" : " Aufgaben") : "");
           var auftraege = Array.from(tafel?.querySelectorAll("[data-meldung] span") || [], function (a) { return a.textContent; });
           if (auftraege.length) {
             satz = (blind || daten.getAttribute("data-otter") === "dran" ? satz + " " : "") + auftraege.join(" · ");
@@ -354,14 +354,15 @@ let pflanzenSchalten = null;
         } else {
           var einsatz = document.querySelector('[data-einsatz="' + wer + '"]');
           var aktiv = einsatz ? einsatz.dataset.aktiv === "true" : denkt === wer || denkt === "beide";
-          feld.dataset.licht = aktiv ? "an" : "aus";
-          stand.textContent = aktiv ? "Aktiv" : "Ruht";
-          zeit.textContent = einsatz?.dataset.zeit ? (aktiv ? "Seit " : "Zuletzt ") + einsatz.dataset.zeit : "";
+          licht = aktiv ? "an" : "aus";
+          textSetzen(stand, aktiv ? "Aktiv" : "Ruht");
+          textSetzen(zeit, einsatz?.dataset.zeit ? (aktiv ? "Seit " : "Zuletzt ") + einsatz.dataset.zeit : "");
         }
+        if (feld.dataset.licht !== licht) { feld.dataset.licht = licht; }
       }
       if (blase.textContent !== satz) { blase.textContent = satz; }
       var titel = daten.getAttribute("data-" + wer + "-titel");
-      if (titel) { blase.setAttribute("title", titel); }
+      if (titel && blase.getAttribute("title") !== titel) { blase.setAttribute("title", titel); }
     });
   }
   kopfaussagen();
@@ -373,7 +374,6 @@ let pflanzenSchalten = null;
   var updateFrist = 180000;
   var pausiert = false;
   var generation = 0;
-  var geldVerbindung = 0;
   var timer = new Set();
   var anfragen = new Set();
   function planeAbruf(f, ms) {
@@ -499,7 +499,6 @@ let pflanzenSchalten = null;
       if (t.indexOf('data-update-laeuft="nein"') !== -1) {
         updateErwartetSeit = null;
       }
-      if (herzVerbindung) { geldVerbindung += 1; }
       herzVerbindung = null;
       dienstBereit = true;
       zeigeHerz();
@@ -562,68 +561,120 @@ let pflanzenSchalten = null;
       }
     }
   }
+  // Erst alle Höhen lesen, dann scrollen. Dazwischen kein Layout durch Schreibzugriffe.
   function konsolePosition(d, vorher) {
+    if (!d.open) { return null; }
     var pre = d.querySelector("pre.konsole");
-    if (!pre || !d.open) { return; }
-    pre.scrollTop = vorher == null || vorher.unten ? pre.scrollHeight : vorher.scrollTop;
+    if (!pre) { return null; }
+    var oben = vorher == null || vorher.unten ? Math.max(0, pre.scrollHeight - pre.clientHeight) : vorher.scrollTop;
+    return pre.scrollTop === oben ? null : function () { pre.scrollTop = oben; };
   }
-  document.querySelectorAll("details[open]").forEach(function (d) { konsolePosition(d, null); });
+  konsolenSetzen(document.querySelectorAll("details[open]"));
   document.addEventListener("toggle", function (e) {
     var d = e.target;
     if (!(d instanceof HTMLDetailsElement) || !d.open || d.dataset.konsoleGeoeffnet) { return; }
     d.dataset.konsoleGeoeffnet = "ja";
-    konsolePosition(d, null);
+    konsolePosition(d, null)?.();
   }, true);
-  // Beim Teilabruf werden die Elemente ersetzt. Nur belegte Messwerte
-  // desselben Instruments übernehmen, nie die Ruhestellung als Messwert.
-  function messwerke(ziel) {
-    var stand = new Map();
-    ziel.querySelectorAll(".nadel, [data-walzen]").forEach(function (element) {
-      if (element.closest("svg")?.querySelector(".aus")) { return; }
-      var bereich = element.closest("details[id]")?.id || "";
-      stand.set(bereich + "/" + (element.dataset.walzen || "Zeiger"), element);
-    });
-    return stand;
+  // Nur geänderte Knoten anfassen. Der Browser behält dadurch Fokus,
+  // Textauswahl, Scrollposition und laufende Animationen der übrigen Anzeige.
+  function passt(alt, neu) {
+    return alt && neu && alt.nodeName === neu.nodeName && alt.namespaceURI === neu.namespaceURI &&
+      alt.id === neu.id && alt.dataset?.schluessel === neu.dataset?.schluessel &&
+      alt.dataset?.meldung === neu.dataset?.meldung && alt.dataset?.nr === neu.dataset?.nr;
   }
-  function messwerkwechsel(ziel, alt) {
-    messwerke(ziel).forEach(function (neu, id) {
-      var vorher = alt.get(id);
-      if (!vorher || !neu.animate) { return; }
-      if (!neu.dataset.walzen) {
-        var von = vorher.style.transform, bis = neu.style.transform;
-        if (von && bis && von !== bis) {
-          neu.animate([{transform:von}, {transform:bis}],
-            {duration:600, easing:"cubic-bezier(.3,1.4,.5,1)"});
+  // Nur bei versetzten Zeilen suchen. Die feste Grenze hält auch einen
+  // vollständigen Listenwechsel linear, inklusive trennender Textknoten.
+  function abstand(start, anker) {
+    if (!anker.id && !anker.dataset?.schluessel && !anker.dataset?.meldung && !anker.dataset?.nr) { return 0; }
+    var kandidat = start.nextSibling;
+    for (var i = 1; kandidat && i <= 64; i++, kandidat = kandidat.nextSibling) {
+      if (passt(kandidat, anker)) { return i; }
+    }
+    return 0;
+  }
+  function angleichen(ziel, quelle) {
+    var alt = ziel.firstChild;
+    var neu = quelle.firstChild;
+    // Bei komplett neuen Listen nicht für jede Zeile erneut vorausschauen.
+    var suche = true;
+    while (neu) {
+      if (!alt) {
+        // Den ganzen Rest mit einer Einfügung ins sichtbare Dokument übernehmen.
+        var restNeu = document.createDocumentFragment();
+        while (neu) {
+          var folge = neu.nextSibling;
+          restNeu.appendChild(neu);
+          neu = folge;
         }
+        ziel.appendChild(restNeu);
         return;
       }
-      var ziffern = Array.from(vorher.querySelectorAll("i")).reverse();
-      Array.from(neu.querySelectorAll("i")).reverse().forEach(function (walze, stelle) {
-        if (ziffern[stelle]?.textContent !== walze.textContent) {
-          walze.animate([{transform:"translateY(-20%)"}, {transform:"none"}],
-            {duration:300, easing:"ease-out"});
+      var danach = neu.nextSibling;
+      if (alt.isEqualNode(neu)) {
+        if (alt.nodeType === 1) { suche = true; }
+        alt = alt.nextSibling;
+        neu = danach;
+        continue;
+      }
+      var gleich = passt(alt, neu);
+      if (!gleich) {
+        var davor = passt(alt, danach) ? 1 : suche && abstand(neu, alt);
+        if (davor) {
+          var block = document.createDocumentFragment();
+          while (davor-- > 0) {
+            danach = neu.nextSibling;
+            block.appendChild(neu);
+            neu = danach;
+          }
+          ziel.insertBefore(block, alt);
+          continue;
         }
-      });
-    });
-  }
-  function geldwerte(ziel) {
-    return ziel.querySelectorAll("[data-wert][data-schluessel]");
-  }
-  function geldwechsel(element, von, bis, bewegung) {
-    var endtext = element.textContent;
-    element.classList.add(bis > von ? "steigt" : "faellt");
-    if (bewegung.matches) { return; }
-    var format = new Intl.NumberFormat("de-DE", {style:"currency", currency:"EUR"});
-    var beginn = performance.now();
-    element.textContent = format.format(von / 100);
-    function schritt(jetzt) {
-      if (!element.isConnected) { return; }
-      var anteil = (jetzt - beginn) / 600;
-      if (anteil >= 1 || bewegung.matches) { element.textContent = endtext; return; }
-      element.textContent = format.format(Math.round(von + (bis - von) * anteil) / 100);
-      requestAnimationFrame(schritt);
+        var entfallen = passt(alt.nextSibling, neu) ? 1 : suche && abstand(alt, neu);
+        if (entfallen) {
+          while (entfallen-- > 0) {
+            var weg = alt;
+            alt = alt.nextSibling;
+            weg.remove();
+          }
+          continue;
+        }
+      }
+      if (alt.nodeType === 1 && neu.nodeType === 1) { suche = gleich; }
+      var weiter = alt.nextSibling;
+      if (!gleich || alt.matches?.("form,input,select,textarea,button,template")) {
+        // Geänderte Aktionen samt Token und Formularzustand gemeinsam übernehmen.
+        alt.replaceWith(neu);
+      } else if (alt.nodeType !== 1) {
+        alt.nodeValue = neu.nodeValue;
+      } else {
+        var klappe = alt.localName === "details";
+        for (var a of Array.from(alt.attributes)) {
+          if (klappe && (a.name === "open" || a.name === "data-konsole-geoeffnet")) { continue; }
+          if (!neu.hasAttributeNS(a.namespaceURI, a.localName)) { alt.removeAttributeNode(a); }
+        }
+        for (var b of neu.attributes) {
+          if (klappe && b.name === "open") { continue; }
+          if (alt.getAttributeNS(b.namespaceURI, b.localName) !== b.value) {
+            alt.setAttributeNS(b.namespaceURI, b.name, b.value);
+          }
+        }
+        angleichen(alt, neu);
+      }
+      neu = danach;
+      alt = weiter;
     }
-    requestAnimationFrame(schritt);
+    while (alt) {
+      var rest = alt.nextSibling;
+      alt.remove();
+      alt = rest;
+    }
+  }
+  function teilErneuern(ziel, html) {
+    var vorlage = document.createElement("template");
+    vorlage.innerHTML = html;
+    if (!ziel.firstChild) { ziel.appendChild(vorlage.content); return; }
+    angleichen(ziel, vorlage.content);
   }
   function lesemarke(band, bis) {
     if (!band) { return; }
@@ -687,7 +738,6 @@ let pflanzenSchalten = null;
     var uebersicht = url === "/teil/gemeinsam";
     var front = url === "/teil/front";
     var zuletzt = mitTakt ? ziel.innerHTML : null;
-    var geldstand = null;
     var letzteVersion = null;
     return async function hole(v) {
       if (fach && (!mehr?.open || !fach.open)) { return true; }
@@ -722,9 +772,6 @@ let pflanzenSchalten = null;
         if (start && neu && neu !== start) { return false; }
         var halt = front && mitTakt && haltstand(t);
         if (front && mitTakt && !halt) { throw new Error("Haltstand fehlt"); }
-        var geldKennung = generation + "/" + geldVerbindung;
-        var geldAnimation = geldstand === geldKennung && !herzVerbindung;
-        geldstand = herzVerbindung ? null : geldKennung;
         if ((!depot || t) && t !== zuletzt) {
           var fokus = document.activeElement;
           if (aufgaben && ((fokus && ziel.contains(fokus) && fokus.matches("input, select, textarea, button"))
@@ -739,17 +786,9 @@ let pflanzenSchalten = null;
           var klappengruppe = statuspanel && fokusImTeil && fokus.closest(".statusklappe")
             ? fokus.closest(".statuspanel-gruppe") : null;
           var haltlampe = klappengruppe && klappengruppe.querySelector(".statuslampe[id]");
-          var werte = new Map();
-          if (geldAnimation) {
-            geldwerte(ziel).forEach(function (e) {
-              werte.set(e.dataset.schluessel, Number(e.dataset.wert));
-            });
-          }
-          var instrumente = geldAnimation && (uebersicht || url.startsWith("/teil/instrumente"))
-            && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? messwerke(ziel) : null;
           var protokolle = new Map();
           ziel.querySelectorAll("details[id]").forEach(function (d) {
-            var pre = d.querySelector("pre.konsole");
+            var pre = d.open && d.querySelector("pre.konsole");
             protokolle.set(d.id, {
               offen: d.open,
               geoeffnet: d.dataset.konsoleGeoeffnet,
@@ -759,28 +798,18 @@ let pflanzenSchalten = null;
               } : null
             });
           });
-          ziel.innerHTML = t;
+          teilErneuern(ziel, t);
           if (fach) { lesemarke(ziel.querySelector("[data-streifen]")); }
-          if (werte.size) {
-            var bewegung = window.matchMedia("(prefers-reduced-motion: reduce)");
-            geldwerte(ziel).forEach(function (e) {
-              var von = werte.get(e.dataset.schluessel);
-              var bis = Number(e.dataset.wert);
-              if (Number.isSafeInteger(von) && Number.isSafeInteger(bis) && von !== bis) {
-                geldwechsel(e, von, bis, bewegung);
-              }
-            });
-          }
           if (front) { meldetafel(0); }
           if (front || url.split("?")[0] === "/teil/kopf" || url === "/teil/klappe") { kopfaussagen(); }
           zuletzt = t;
-          ziel.querySelectorAll("details[id]").forEach(function (d) {
+          var klappen = ziel.querySelectorAll("details[id]");
+          klappen.forEach(function (d) {
             var vorher = protokolle.get(d.id);
-            if (vorher) { d.open = vorher.offen; }
-            if (d.open || (vorher && vorher.geoeffnet)) { d.dataset.konsoleGeoeffnet = "ja"; }
-            konsolePosition(d, vorher && vorher.position);
+            if (vorher && d.open !== vorher.offen) { d.open = vorher.offen; }
+            if (!d.dataset.konsoleGeoeffnet && (d.open || (vorher && vorher.geoeffnet))) { d.dataset.konsoleGeoeffnet = "ja"; }
           });
-          if (instrumente?.size) { messwerkwechsel(ziel, instrumente); }
+          konsolenSetzen(klappen, protokolle);
           if ((fokusId || haltlampe || gatewayFokus >= 0) && document.activeElement === document.body) {
             var ersatz = fokusId ? document.getElementById(fokusId) : null;
             if (gatewayFokus >= 0) {
@@ -810,13 +839,21 @@ let pflanzenSchalten = null;
         if (echtstand && nr !== abrufNr) { return true; }
         if (front && folge !== standFolge) { return true; }
         fehler = true;
-        geldstand = null;
         if (liste && g === generation) { ziel.hidden = true; letzteVersion = null; }
         return !aufgaben && !echtstand && !uebersicht && !statuspanel && !url.startsWith("/teil/front") && !url.startsWith("/teil/instrumente");
       }
       finally { if (!mitTakt && g === generation) { planeAbruf(hole, fehler || aufgaben ? 5000 : 2000); } }
     };
   });
+  function konsolenSetzen(klappen, protokolle) {
+    var schreiben = [];
+    klappen.forEach(function (d) {
+      var vorher = protokolle?.get(d.id);
+      var setzen = konsolePosition(d, vorher && vorher.position);
+      if (setzen) { schreiben.push(setzen); }
+    });
+    schreiben.forEach(function (setzen) { setzen(); });
+  }
   // Nur Dekoration. Der echte Taster funktioniert auch vor dem Laden und bei Fehlern.
   async function eisbaeren(pilz) {
     if (typeof window.createImageBitmap !== "function" || !pilz.querySelector) { return; }
@@ -2396,6 +2433,9 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
       const farbe = "rgb(235 248 255 / " + alpha + ")";
       pinsel.lineWidth = (nah ? .69 : .39) + zufall() * .3;
       for (let versatz = y - halbePeriode; versatz < canvas.height; versatz += halbePeriode) {
+        // Die Vorgängerperiode nur zeichnen, wenn die Spur bis ins Bild reicht.
+        // Ein Pixel Reserve für die Kantenglättung, Zufallsfolge bleibt gleich.
+        if (versatz + spur < -1) { continue; }
         const schein = pinsel.createLinearGradient(0, versatz, 0, versatz + spur);
         schein.addColorStop(0, "transparent");
         schein.addColorStop(.37, "rgb(228 246 252 / " + alpha * .38 + ")");

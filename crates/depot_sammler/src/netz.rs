@@ -120,6 +120,13 @@ impl Https {
 
     pub fn mit_zeitgrenze(zeitgrenze: Duration) -> Https {
         let config = ureq::Agent::config_builder()
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+                        rustls::crypto::aws_lc_rs::default_provider(),
+                    ))
+                    .build(),
+            )
             .https_only(true)
             .max_redirects(0)
             .timeout_global(Some(zeitgrenze))
@@ -432,4 +439,18 @@ pub fn ausfall_text(a: &Ausfall, verwendbar: bool, grenzen: &Grenzen) -> String 
              Papiertag laufen. Bitte die Internetverbindung prüfen."
         )
     }
+}
+
+#[test]
+fn https_bevorzugt_hybrid_und_erlaubt_x25519() -> Result<(), &'static str> {
+    let agent = Https::neu();
+    let tls = agent.0.config().tls_config();
+    let provider = tls
+        .unversioned_rustls_crypto_provider()
+        .as_ref()
+        .ok_or("Expliziter TLS-Anbieter fehlt")?;
+    let mut gruppen = provider.kx_groups.iter().map(|gruppe| gruppe.name());
+    assert_eq!(gruppen.next(), Some(rustls::NamedGroup::X25519MLKEM768));
+    assert!(gruppen.any(|gruppe| gruppe == rustls::NamedGroup::X25519));
+    Ok(())
 }

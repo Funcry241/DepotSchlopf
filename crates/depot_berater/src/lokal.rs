@@ -30,7 +30,9 @@ const KURZ: Duration = Duration::from_secs(3);
 const ANALYSE: Duration = Duration::from_secs(85);
 
 fn agent(frist: Duration) -> ureq::Agent {
+    // Derselbe Agent lädt unter Windows auch das Ollama-Archiv per HTTPS.
     ureq::Agent::config_builder()
+        .tls_config(depot_berater::netz::tls_config())
         .max_redirects(0)
         .proxy(None)
         .timeout_connect(Some(KURZ))
@@ -289,6 +291,20 @@ pub(super) fn lauf(daten: &Path, args: &[String]) -> std::process::ExitCode {
         Err(code) => println!("{{\"fehler\":\"{code}\"}}"),
     }
     std::process::ExitCode::SUCCESS
+}
+
+#[test]
+fn ollama_download_hat_expliziten_tls_anbieter() {
+    let a = agent(KURZ);
+    assert_eq!(
+        a.config()
+            .tls_config()
+            .unversioned_rustls_crypto_provider()
+            .as_ref()
+            .and_then(|p| p.kx_groups.first())
+            .map(|g| g.name()),
+        Some(rustls::NamedGroup::X25519MLKEM768)
+    );
 }
 
 #[cfg(test)]

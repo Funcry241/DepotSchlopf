@@ -1568,6 +1568,7 @@ function browser({EventSource,takt=false,parts=0,response=()=>reply(health()),hr
   const herz=element(),figuren=element(),dachs=element(),maus=element(),otter=element();
   const elements=Array.from({length:parts},(_,i)=>({
     html:'alt',werte:[],fokuspunkte:new Map(),
+    appendChild(fragment){this.innerHTML=fragment.html;},
     get innerHTML(){return this.html;},
     set innerHTML(html){
       this.html=html;
@@ -1588,7 +1589,14 @@ function browser({EventSource,takt=false,parts=0,response=()=>reply(health()),hr
     querySelectorAll(s){return s==='[data-wert][data-schluessel]'?this.werte:[];}
   }));
   const plane=(f,delay)=>{const id=++nr;timers.set(id,{f,at:now+delay});return id;};
-  const document={activeElement:null,body:{hasAttribute:()=>takt,toggleAttribute(k,v){this[k]=v;}},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
+  const document={
+    createElement(tag){
+      assert.equal(tag,'template');
+      return {set innerHTML(html){this.content={html,firstChild:{
+        nodeName:'#text',nodeType:3,nodeValue:html,nextSibling:null
+      }};}};
+    },
+    activeElement:null,body:{hasAttribute:()=>takt,toggleAttribute(k,v){this[k]=v;}},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
     if(id==='update-hinweis')return hinweis;
     if(sprung && id===sprung.id)return sprung.ziel;
     if(sprung && id==='betriebsleiste')return sprung.leiste;
@@ -2570,10 +2578,82 @@ test('Otter bleibt bei einer offenen Blindfrage auch nach der Kopfaktualisierung
   assert.equal(b.figuren.attribute['data-otter'],'dran');
   assert.equal(b.otter.textContent,'Eine Blindbewertung wartet auf dein Urteil.');
 });
+function ausschnittVon(beginn, ende) {
+  const von=script.indexOf(beginn), bis=script.indexOf(ende,von);
+  assert.ok(von>=0 && bis>von);
+  return script.slice(von,bis);
+}
+test('Gleiche Teilbäume brauchen keinen Schlüsselvergleich',()=>{
+  const umgebung={};
+  vm.runInNewContext(ausschnittVon('function passt(', 'function teilErneuern('),umgebung);
+  const alt={isEqualNode:()=>true,get dataset(){throw Error('unnötiger Zugriff');}};
+  umgebung.angleichen({firstChild:alt},{firstChild:{}});
+});
+test('Mehrere neue Zeilen erhalten die bisherige Zeile und kommen blockweise an',()=>{
+  const umgebung={document:{createDocumentFragment:()=>({zeilen:[],appendChild(k){this.zeilen.push(k);}})}};
+  vm.runInNewContext(ausschnittVon('function passt(', 'function teilErneuern('),umgebung);
+  function liste(nummern) {
+    return nummern.reduceRight((nextSibling,nr)=>({
+      nodeName:'LI',nodeType:1,dataset:{nr},nextSibling,
+      isEqualNode(k){return k.dataset.nr===nr;},remove(){entfernt.push(nr);}
+    }),null);
+  }
+  const erhalten=liste(['3','4']), entfernt=[], bloecke=[];
+  const ziel={firstChild:erhalten,
+    insertBefore(block,anker){assert.equal(anker,erhalten);bloecke.push(block.zeilen.map(k=>k.dataset.nr));},
+    appendChild(block){bloecke.push(block.zeilen.map(k=>k.dataset.nr));}};
+  umgebung.angleichen(ziel,{firstChild:liste(['1','2','3','4','5','6'])});
+  assert.deepEqual(bloecke,[['1','2'],['5','6']]);
+  ziel.firstChild=liste(['1','2','3','4']);
+  umgebung.angleichen(ziel,{firstChild:liste(['3','4'])});
+  assert.deepEqual(entfernt,['1','2']);
+});
+test('Konsolen lesen vor dem Scrollen und lassen geschlossene und passende Stände in Ruhe',()=>{
+  const umgebung={}, folge=[];
+  vm.runInNewContext(ausschnittVon('function konsolePosition(', 'konsolenSetzen(document')+
+    ausschnittVon('function konsolenSetzen(', 'if (typeof IntersectionObserver'),umgebung);
+  const klappen=[0,1,2,3].map(id=>({id,open:id!==0,querySelector(){
+    folge.push('lesen'+id);
+    return {scrollHeight:120,clientHeight:20,get scrollTop(){return id===2?100:0;},
+      set scrollTop(y){folge.push([id,y]);}};
+  }}));
+  umgebung.konsolenSetzen(klappen,new Map([[3,{position:{unten:false,scrollTop:17}}]]));
+  assert.deepEqual(folge,['lesen1','lesen2','lesen3',[1,100],[3,17]]);
+});
+test('Regen lässt unsichtbare Spuren aus und behält angeschnittene Tropfen',()=>{
+  const startpunkte=[];
+  const pinsel={createLinearGradient(x,y){startpunkte.push(y);return {addColorStop(){}};},
+    beginPath(){},moveTo(){},lineTo(){},stroke(){}};
+  const umgebung={document:{createElement:()=>({style:{},getContext:()=>pinsel,append(){},animate(){}})}};
+  vm.runInNewContext(ausschnittVon('function regenlage(', 'function regenblende('),umgebung);
+  for(const nah of [false,true]){
+    for(const wert of [.1,.99]){
+      startpunkte.length=0;
+      let ziehungen=0;
+      umgebung.regenlage({fenster:{append(){}},breite:110,hoehe:146},.85,nah,()=>{ziehungen++;return wert;});
+      assert.equal(ziehungen,5*(nah?21:18));
+      assert.equal(startpunkte.some(y=>y<0),wert===.99);
+      assert.ok(startpunkte.some(y=>y>=0));
+    }
+  }
+});
+test('Eine Textänderung behält den vorhandenen Knoten',async()=>{
+  let html='vorher';
+  const b=browser({parts:1,urls:['/teil/live'],response:u=>reply(u==='/teil/live'?html:health())});
+  await b.advance(2000);
+  const teil=b.elements[0];
+  const text={nodeName:'#text',nodeType:3,nodeValue:html,nextSibling:null,
+    isEqualNode(anderer){return this.nodeValue===anderer.nodeValue;}};
+  teil.firstChild=text;
+  html='nachher';
+  await b.advance(2000);
+  assert.equal(teil.firstChild,text);
+  assert.equal(text.nodeValue,'nachher');
+});
 function geldbetrag(wert, text) {
   return `<span data-schluessel="saldo" data-wert="${wert}">${text}</span>`;
 }
-test('Geldwechsel zählt nach dem ersten Abruf und stellt den genauen Servertext wieder her',async()=>{
+test('Geldwechsel zeigt den genauen Servertext sofort und ohne Zwischenwerte',async()=>{
   let html=geldbetrag(1234,'12,34 €');
   const b=browser({parts:1,urls:['/teil/live'],response:u=>reply(u==='/teil/live'?html:health())});
   await b.advance(2000);
@@ -2581,10 +2661,10 @@ test('Geldwechsel zählt nach dem ersten Abruf und stellt den genauen Servertext
   html=geldbetrag(2534,'25,34 €');
   await b.advance(2000);
   const wert=b.elements[0].werte[0];
-  assert.ok(wert.klassen.has('steigt'));
-  assert.match(wert.textContent,/12,34/);
+  assert.equal(wert.klassen.size,0);
+  assert.equal(wert.textContent,'25,34 €');
   await b.advance(300);
-  assert.match(wert.textContent,/18,84/);
+  assert.equal(wert.textContent,'25,34 €');
   await b.advance(300);
   assert.equal(wert.textContent,'25,34 €');
 });
@@ -2596,7 +2676,7 @@ test('Reduzierte Bewegung zeigt sofort den Servertext, Wiederverbindung überspr
   html=geldbetrag(-100,'-1,00 €');
   await b.advance(2000);
   assert.equal(b.elements[0].werte[0].textContent,'-1,00 €');
-  assert.ok(b.elements[0].werte[0].klassen.has('faellt'));
+  assert.equal(b.elements[0].werte[0].klassen.size,0);
   offline=true;await b.advance(2000);
   html=geldbetrag(1234,'12,34 €');
   offline=false;await b.advance(5000);
