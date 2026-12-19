@@ -62,7 +62,13 @@ type Zustand = Arc<Mutex<Anzeige>>;
 
 fn fehlertext(code: &str) -> &'static str {
     match code {
-        "frist" => "Zeitgrenze erreicht. Das offene Paket bleibt für den nächsten Lauf vorgemerkt.",
+        "startfrist" => {
+            "Zeitgrenze bei der Vorbereitung der lokalen KI erreicht. Die Belege bleiben vorgemerkt."
+        }
+        "laufgrenze" => "Acht Minuten Analysezeit erreicht. Offene Belege folgen im nächsten Lauf.",
+        "frist" => {
+            "Zeitgrenze beim Bearbeiten eines Pakets erreicht. Das offene Paket bleibt für den nächsten Lauf vorgemerkt."
+        }
         "ollama" | "offline" => "Ollama antwortet auf diesem Rechner nicht.",
         "installation" => "Ollama ist nicht gestartet oder fehlt am Windows-Installationspfad.",
         "port" => "Port 11435 ist durch einen anderen Prozess belegt.",

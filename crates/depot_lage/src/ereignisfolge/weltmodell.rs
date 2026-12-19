@@ -18,6 +18,7 @@ pub struct Bilanz {
     pub faelle: Vec<Fall>,
     pub verworfen: usize,
     pub kursfehler: usize,
+    pub fehlender_quellenkurs: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -293,6 +294,9 @@ pub fn auswerten<E>(
                 || grund.contains("Bezugsschluss des Morgenlaufs")
             {
                 bilanz.kursfehler = bilanz.kursfehler.saturating_add(1);
+                if grund.starts_with("Kein Quellenkurs mit diesem Ausgangspreis") {
+                    bilanz.fehlender_quellenkurs = bilanz.fehlender_quellenkurs.saturating_add(1);
+                }
             }
         }
     }

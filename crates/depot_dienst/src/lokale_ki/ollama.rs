@@ -197,7 +197,7 @@ impl Server {
             }
             match aufrufen(&aktiv, "versionsprobe", Some(tag), None, Some(flag)) {
                 Ok(_) => return Ok(aktiv),
-                Err("offline") => std::thread::sleep(Duration::from_millis(250)),
+                Err("offline" | "frist") => std::thread::sleep(Duration::from_millis(250)),
                 Err(e) => return Err(e),
             }
         }

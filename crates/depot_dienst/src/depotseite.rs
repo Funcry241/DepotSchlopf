@@ -58,7 +58,7 @@ fn kennzahlen(d: &DepotLage, jetzt: Zeitpunkt, text: &mut String) {
     let kurstag = kursstand(d, jetzt);
     let _ = write!(
         text,
-        "<section><h2>Auf einen Blick</h2><p>Gesamtwert <strong class=\"gross\">{}</strong></p>\
+        "<section class=\"papierblick\"><h2>Auf einen Blick</h2><p>Gesamtwert <strong class=\"gross\">{}</strong></p>\
         <p>Tagesergebnis {tag}</p><p class=\"leise\">{kurstag}</p></section>",
         geldwechsel("depot-gesamt", d.gesamt)
     );
@@ -660,7 +660,7 @@ fn reifeampel(
 pub fn inhalt(d: &crate::Dienst, jetzt: Zeitpunkt, zeitraum: Zeitraum) -> (String, bool) {
     let daten = d.wurzel.join("daten");
     let mut text = format!(
-        "<section><h2>Internes Papierdepot</h2><p class=\"leise\">Stand {}</p></section>",
+        "<section class=\"papierkopf\"><h2>Internes Papierdepot</h2><p class=\"leise\">Stand {}</p></section>",
         zeit_text(jetzt)
     );
     let mut cache = d

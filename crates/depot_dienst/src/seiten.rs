@@ -3071,6 +3071,7 @@ pub(crate) fn update_aktionen(
     update: UpdateAnzeige<'_>,
 ) -> String {
     let mut s = marke(start);
+    s.push_str("<div class=\"updatefelder\"><div>");
     let hinweis = update_hinweis(z, update.sperre, update.jetzt);
     s.push_str(&hinweis);
     if let Some((true, text)) = &z.programm_meldung {
@@ -3089,7 +3090,7 @@ pub(crate) fn update_aktionen(
         } else if z.auftrag_stand(Art::UpdatePruefen).is_some() {
             suchknopf(&mut s, token, z, true);
         } else if let Some(angebot) = z.update_angebot().filter(|a| a.passt(update.version)) {
-            zeige_update_angebot(&mut s, token, z, angebot, update.freigabe);
+            update_knopfleiste(&mut s, token, z, angebot, update.freigabe);
         } else {
             if hinweis.is_empty() || letzte_update_pause(z).is_some() {
                 suchstand(&mut s, z);
@@ -3097,6 +3098,13 @@ pub(crate) fn update_aktionen(
             suchknopf(&mut s, token, z, true);
         }
     }
+    s.push_str("</div>");
+    if let Some(angebot) = z.update_angebot().filter(|a| a.passt(update.version)) {
+        neuerungen(&mut s, angebot);
+    } else {
+        s.push_str(r#"<div class="neuerungen"><h3>Was ist neu?</h3><p>In dieser Installation</p><ul>            <li>DepotSchlopf erkennt beim IB Gateway deutsche Zeitangaben für Winter und Sommer automatisch.</li>            <li>Beim Echtkonto siehst du den Abbruchgrund und den aktuellen Stand des Abgleichs.</li>            <li>Fehlt der Papiernachweis nach Börsenschluss, versucht es der aktive Zeitplan am selben Tag noch einmal.</li>            <li>Monatskosten sind erklärt. NeuroSchlopf und die Einrichtung nutzen breite Fenster besser.</li>            </ul></div>"#);
+    }
+    s.push_str("</div>");
     let bestaetigt = z
         .update_ergebnisse
         .last()
@@ -3187,6 +3195,35 @@ pub(crate) fn zeige_update_angebot(
     angebot: &crate::update_angebot::Angebot,
     freigabe: crate::update_angebot::Freigabe,
 ) {
+    neuerungen(s, angebot);
+    update_knopfleiste(s, token, z, angebot, freigabe);
+}
+
+fn neuerungen(s: &mut String, angebot: &crate::update_angebot::Angebot) {
+    let _ = write!(
+        s,
+        r#"<div class="neuerungen"><h3>Was ist neu?</h3><p>Im angebotenen Update {}</p>"#,
+        maskiere(crate::rueckfall::kurz(&angebot.neu))
+    );
+    if angebot.titel.trim().is_empty() {
+        s.push_str("<p>Für dieses Update liegen keine Änderungstitel vor.</p>");
+    } else {
+        s.push_str("<ul>");
+        for titel in angebot.titel.lines() {
+            let _ = write!(s, "<li>{}</li>", maskiere(titel));
+        }
+        s.push_str("</ul>");
+    }
+    s.push_str("</div>");
+}
+
+fn update_knopfleiste(
+    s: &mut String,
+    token: &str,
+    z: &Zustand,
+    angebot: &crate::update_angebot::Angebot,
+    freigabe: crate::update_angebot::Freigabe,
+) {
     use crate::update_angebot::Freigabe;
     if letzte_update_pause(z).is_some() {
         suchstand(s, z);
@@ -3259,13 +3296,6 @@ pub(crate) fn zeige_update_angebot(
             s,
             r#"<div class="aktionszeile">{installation}{suche}</div>"#
         );
-    }
-    if anzahl > 0 {
-        s.push_str("<details><summary>Was ist neu?</summary><ul>");
-        for titel in angebot.titel.lines() {
-            let _ = write!(s, "<li>{}</li>", maskiere(titel));
-        }
-        s.push_str("</ul></details>");
     }
     if angebot.abdruck.is_some() {
         let _ = write!(

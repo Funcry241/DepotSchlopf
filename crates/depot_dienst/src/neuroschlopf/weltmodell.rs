@@ -20,6 +20,14 @@ pub(super) fn html(html: &mut String, stand: Option<(&Bilanz, Zeitpunkt)>) {
         bilanz.zusammenfassung()
     );
     if bilanz.kursfehler > 0 {
+        let _ = write!(
+            html,
+            "<p>Kein Quellenkurs zum Ausgangspreis · {}<br>Bezugsschluss des Morgenlaufs nicht bestätigt · {}</p>",
+            bilanz.fehlender_quellenkurs,
+            bilanz
+                .kursfehler
+                .saturating_sub(bilanz.fehlender_quellenkurs)
+        );
         html.push_str("<p>Verworfene Prognosen ohne passenden Bezugskurs fehlen in der Trefferquote. Sie werden nicht nachträglich bewertet.</p>");
     }
     if bilanz.faelle.is_empty() {
@@ -149,6 +157,7 @@ mod tests {
             }],
             verworfen: 2,
             kursfehler: 1,
+            fehlender_quellenkurs: 1,
         };
         let mut text = String::new();
         html(

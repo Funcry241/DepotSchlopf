@@ -566,6 +566,7 @@ pub(crate) fn seite(
         <p>Datenbasis: Papiergeld</p>",
     );
     papierlernen_html(&mut html, &daten, jetzt);
+    html.push_str("<div class=\"neurofelder\">");
     html.push_str(&crate::lokale_ki::abschnitt(d, jetzt));
     modellansicht::html(&mut html, &daten, tag);
     let _ = write!(
@@ -575,6 +576,7 @@ pub(crate) fn seite(
     );
     let anzeige = d.neuro.lock().unwrap_or_else(PoisonError::into_inner);
     thesenstand_html(&mut html, anzeige.fertig.as_ref(), tag);
+    html.push_str("</div>");
     let gespeichert;
     let (bild, eingaben, pruefungen) = if let Some(f) = &anzeige.fertig {
         {
@@ -721,12 +723,12 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
                  <p>Das Beobachtungsgewicht schätzt die typische Stärke |z|. Ältere Fälle verlieren alle 120 Handelstage die Hälfte ihres Gewichts. \
                  Kleine Stichproben werden zum Mittel der Ereignisart gezogen. Ohne vergleichbare Quellen bleibt das Gewicht offen. \
                  Vergleiche nur gleiche Zeiträume. Die Stärke sagt nichts über Richtung oder Gewinn aus und ändert die Belegauswahl nicht.</p>\
-                 <div class=\"breit\"><table><thead><tr><th scope=\"col\">Quelle</th>\
+                 <div class=\"breit quellenvergleich\"><table><thead><tr><th scope=\"col\">Quelle</th>\
                  <th scope=\"col\">Ereignisart</th><th scope=\"col\">Handelstage</th><th scope=\"col\">Kursabdeckung</th>\
                  <th scope=\"col\">Zuordnungsquote</th><th scope=\"col\">Einzeln auswertbar</th>\
                  <th scope=\"col\">Median ETF-Abstand in Prozentpunkten</th>\
                  <th scope=\"col\">≥ 2 Prozentpunkte</th><th scope=\"col\">Median |z|</th>\
-                 <th scope=\"col\">Beobachtungsgewicht</th><th scope=\"col\">Ausgeschlossene Fälle</th></tr></thead><tbody>",
+                 <th scope=\"col\">Beobachtungsgewicht</th></tr></thead><tbody>",
             );
             for q in &stand.quellen {
                 let gewicht = q.gewicht_millionstel.map_or_else(
@@ -740,11 +742,13 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
                 let _ = write!(
                     html,
                     "<tr><th scope=\"row\">{}</th><td>{}</td><td>+{}</td><td>{}</td><td>{}</td>\
-                     <td>{}</td><td>{median}</td><td>{}</td><td>{median_z}<br>\
-                     Vorfenster zu kurz {} · Streuung null {} · Normierung offen {}</td>\
-                     <td>{gewicht} · {} normierte Fälle</td><td>Kapitalmaßnahme {} · Splitverdacht {} · {} ohne eindeutige Zuordnung<br>\
+                     <td>{}</td><td>{median}</td><td>{}</td><td>{median_z}</td>\
+                     <td>{gewicht} · {} normierte Fälle</td></tr>\
+                     <tr><td colspan=\"10\"><details><summary>Ausgeschlossene Fälle und Normierung · {} ohne eindeutige Zuordnung</summary>\
+                     Vorfenster zu kurz {} · Streuung null {} · Normierung offen {}<br>\
+                     Kapitalmaßnahme {} · Splitverdacht {} · {} ohne eindeutige Zuordnung<br>\
                      Zeit unscharf {} · Wiederholung {} · \
-                     mehrere Ereignisse vor demselben Bezugsschluss {} · später überlagert {}</td></tr>",
+                     mehrere Ereignisse vor demselben Bezugsschluss {} · später überlagert {}</details></td></tr>",
                     maskiere(&q.quelle),
                     q.art,
                     q.handelstage,
@@ -752,10 +756,11 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
                     quote(q.zurechenbar, q.gesamt_faellig),
                     q.einzeln_auswertbar,
                     quote(q.ueber_200_bp, q.einzeln_auswertbar),
+                    q.normierte_faelle,
+                    q.nicht_zurechenbar,
                     q.vorfenster_zu_kurz,
                     q.streuung_null,
                     q.normierung_offen,
-                    q.normierte_faelle,
                     q.kapitalmassnahme,
                     q.splitverdacht,
                     q.nicht_zurechenbar,
@@ -782,7 +787,9 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
 fn thesenstand_html(html: &mut String, fertig: Option<&Fertig>, heute: Option<Datum>) {
     weltmodell::html(html, fertig.map(|f| (&f.weltmodell, f.geprueft)));
     langfrist::html(html, fertig.map(|f| &f.langfrist));
+    html.push_str("<section>");
     offene_thesen_html(html, fertig, heute);
+    html.push_str("</section>");
 }
 
 fn offene_thesen_html(html: &mut String, fertig: Option<&Fertig>, heute: Option<Datum>) {
