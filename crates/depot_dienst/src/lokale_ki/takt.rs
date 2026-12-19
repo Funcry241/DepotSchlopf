@@ -51,6 +51,7 @@ pub(super) fn vorschau(daten: &Path, jetzt: Zeitpunkt) -> Result<Vorschau, &'sta
                 Datenstand::neu(abdruck, jetzt)
             };
             Vorschau {
+                muster: super::muster::offen(daten, stand, jetzt),
                 offen: belege::offen(stand, jetzt, &erledigt),
                 stand: stand_bekannt,
             }
@@ -137,7 +138,7 @@ pub(super) fn automatisch(d: &Dienst, jetzt: Zeitpunkt) {
     if a.aktiv() || Steuerung::laden(&daten).as_ref() != Some(&plan) {
         return;
     }
-    if v.offen.is_empty() {
+    if v.offen.is_empty() && v.muster.is_none() {
         a.leer = v.stand;
         return;
     }

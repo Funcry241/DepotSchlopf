@@ -3,6 +3,7 @@
 mod auftrag;
 mod belege;
 mod fortschritt;
+mod muster;
 mod ollama;
 mod speicher;
 mod takt;
@@ -56,6 +57,7 @@ enum Betrieb {
 
 #[derive(Debug)]
 struct Vorschau {
+    muster: Option<usize>,
     offen: Vec<Beleg>,
     stand: Option<takt::Datenstand>,
 }
@@ -182,7 +184,7 @@ fn manuell(d: &Dienst, a: &mut Anzeige, jetzt: Zeitpunkt) {
         return;
     }
     if let Ok(v) = takt::vorschau(&daten, jetzt)
-        && !v.offen.is_empty()
+        && (!v.offen.is_empty() || v.muster.is_some())
         && takt::frei(d)
     {
         beginnen(d, a, plan, v, jetzt, None);
@@ -300,6 +302,7 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
             maskiere(&depot_kern::geheimnis::maskiere(&text))
         );
     }
+    muster::anzeigen(&daten, &mut html);
     fortschritt::anzeigen(&daten, &mut html);
     let berichte = speicher::letzte(&daten, PAKETE);
     if berichte.is_empty() {

@@ -10,7 +10,7 @@ use depot_kern::{BeraterId, Datum, Zeitpunkt};
 use depot_lage::ereignisfolge::langfrist::{self, Bilanz, Frist, Lauf, These};
 use depot_lage::{datum_text, html::maskiere};
 
-pub(super) fn auswerten<E>(
+pub(crate) fn auswerten<E>(
     daten: &Path,
     stand: &Stand,
     eintraege: &[(Art, String)],
