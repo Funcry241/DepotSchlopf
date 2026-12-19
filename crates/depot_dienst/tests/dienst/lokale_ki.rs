@@ -231,7 +231,9 @@ fn lokale_ki_nutzt_rueckfall_und_haelt_timeout_offen() -> Result<(), String> {
         std::fs::read_to_string(wurzel.join("version-aktiv")).map_err(|e| e.to_string())?;
     assert_eq!(version, "v1.2.2");
     let (d, zeit, wurzel) = angenommener_lauf("timeout", &["Meldung"])?;
-    assert!(warten(&wurzel)?.contains("Zeitgrenze erreicht"));
+    let meldung = warten(&wurzel)?;
+    assert!(meldung.contains("Zeitgrenze beim Bearbeiten eines Pakets erreicht."));
+    assert!(meldung.contains("Das offene Paket bleibt für den nächsten Lauf vorgemerkt."));
     assert!(get(&d, TEIL, zeit).contains("Noch keine lokale Analyse verfügbar."));
     Ok(())
 }

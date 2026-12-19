@@ -316,7 +316,7 @@ fn pruefe(wurzel: &Path) -> Result<(), String> {
         != Some(&b)
     {
         return Err(sitzung(
-            "E14 · Kontoeinrichtung während des Abrufs geändert. Stand prüfen.",
+            "E14 · Einstellungen des Kontos während des Abrufs geändert. Stand prüfen.",
         ));
     }
     let nachher = nachher.map_err(|_| {
