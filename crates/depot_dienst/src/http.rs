@@ -257,7 +257,7 @@ pub fn gleich(a: &str, b: &str) -> bool {
 }
 
 const SICHERHEIT: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; \
-style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; \
+style-src 'self'; style-src-attr 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; \
 base-uri 'none'\r\nX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\n\
 Referrer-Policy: same-origin\r\nCache-Control: no-store\r\nConnection: close\r\n";
 
@@ -277,7 +277,7 @@ fn status_text(status: u16) -> &'static str {
 
 /// Eine vollstaendige Antwort.
 pub fn antwort(status: u16, typ: &str, rumpf: &[u8]) -> Vec<u8> {
-    antwort_mit_kopf(status, typ, "", rumpf)
+    antwort_mit_kopf(status, typ, "", rumpf, SICHERHEIT)
 }
 
 pub(crate) fn download(name: &str, rumpf: &[u8]) -> Vec<u8> {
@@ -286,12 +286,13 @@ pub(crate) fn download(name: &str, rumpf: &[u8]) -> Vec<u8> {
         "application/zip",
         &format!("Content-Disposition: attachment; filename=\"{name}\"\r\n"),
         rumpf,
+        SICHERHEIT,
     )
 }
 
-fn antwort_mit_kopf(status: u16, typ: &str, kopf: &str, rumpf: &[u8]) -> Vec<u8> {
+fn antwort_mit_kopf(status: u16, typ: &str, kopf: &str, rumpf: &[u8], sicherheit: &str) -> Vec<u8> {
     let mut a = format!(
-        "HTTP/1.1 {status} {}\r\nContent-Type: {typ}\r\nContent-Length: {}\r\n{kopf}{SICHERHEIT}\r\n",
+        "HTTP/1.1 {status} {}\r\nContent-Type: {typ}\r\nContent-Length: {}\r\n{kopf}{sicherheit}\r\n",
         status_text(status),
         rumpf.len()
     )
@@ -309,4 +310,26 @@ pub fn umleitung(ort: &str) -> Vec<u8> {
 /// Eine kurze Textantwort fuer Fehler.
 pub fn text(status: u16, t: &str) -> Vec<u8> {
     antwort(status, "text/plain; charset=utf-8", t.as_bytes())
+}
+
+/// Nur statische Dateien mit dem Abdruck ihres Inhalts im Pfad.
+pub(super) fn statisch(typ: &str, text: &str) -> Vec<u8> {
+    let kopf = SICHERHEIT.replace(
+        "Cache-Control: no-store",
+        "Cache-Control: private, max-age=31536000, immutable",
+    );
+    antwort_mit_kopf(200, typ, "", text.as_bytes(), &kopf)
+}
+
+pub(super) fn gemessen(mut antwort: Vec<u8>, seit: std::time::Instant) -> Vec<u8> {
+    if let Some(i) = finde(&antwort, b"\r\n") {
+        let dauer = seit.elapsed();
+        let kopf = format!(
+            "\r\nServer-Timing: dienst;dur={}.{:03}",
+            dauer.as_millis(),
+            dauer.subsec_micros() % 1000
+        );
+        antwort.splice(i..i, kopf.bytes());
+    }
+    antwort
 }

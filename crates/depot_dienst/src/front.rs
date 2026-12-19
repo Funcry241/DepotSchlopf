@@ -81,6 +81,7 @@ pub(super) fn get(
 ) -> Option<Vec<u8>> {
     let inhalt = match pfad {
         "/teil/takt" => return Some(crate::anzeige::takt(d, jetzt)),
+        "/teil/staende" => return Some(crate::teilstand::antwort(d, u, jetzt, a)),
         "/teil/statuspanel" => {
             return Some(crate::statuspanel::antwort(
                 d,
@@ -94,6 +95,7 @@ pub(super) fn get(
         "/teil/instrumente" => crate::analyse::instrumente::html(d, jetzt, &a.abfrage),
         "/teil/echt-gateway" if a.pfad == pfad => crate::bereichsweb::gateway_teil(d),
         "/teil/echtstand" if a.pfad == pfad => crate::echtstand::teil(d, jetzt),
+        "/teil/lage" => crate::lagezeile::html(d, u, jetzt, a.abfrage.strip_prefix("seite=")?)?,
         "/teil/front" => werte(d, u, jetzt),
         "/teil/klappe" => klappe(d, u, jetzt),
         "/teil/not-halt" => halt(d),
@@ -114,7 +116,13 @@ pub(super) fn halt(d: &Dienst) -> String {
     )
 }
 
-pub(super) fn einsetzen(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, antwort: Vec<u8>) -> Vec<u8> {
+pub(super) fn einsetzen(
+    d: &Dienst,
+    u: &dyn Umwelt,
+    jetzt: Zeitpunkt,
+    antwort: Vec<u8>,
+    stand: Option<&str>,
+) -> Vec<u8> {
     let Some((kopf, seite)) = std::str::from_utf8(&antwort)
         .ok()
         .and_then(|s| s.split_once("\r\n\r\n"))
@@ -148,10 +156,32 @@ pub(super) fn einsetzen(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, antwort: V
 </form></section>"#,
         maskiere(&d.token)
     );
-    let html =
+    let mut html =
         seite
             .replacen("<!--STOPP-->", &stopp, 1)
             .replacen("<!--WERTE-->", &werte(d, u, jetzt), 1);
+    if let Some((_, rest)) = html.split_once("<!--LAGE-")
+        && let Some((seite, _)) = rest.split_once("-->")
+        && let Some(lage) = crate::lagezeile::html(d, u, jetzt, seite)
+    {
+        html = html.replacen(&format!("<!--LAGE-{seite}-->"), &lage, 1);
+    }
+    for art in ["papier", "echt"] {
+        let marke = format!("<!--MESSUNG-{art}-->");
+        if html.contains(&marke) {
+            let werte = crate::analyse::instrumente::html(d, jetzt, &format!("profil={art}"));
+            html = html.replacen(&marke, &werte, 1);
+        }
+    }
+    if status == 200
+        && let Some(v) = stand
+    {
+        html = html.replacen(
+            "</head>",
+            &format!(r#"<meta name="erststand" content="{v}"></head>"#),
+            1,
+        );
+    }
     crate::http::antwort(status, crate::HTML, html.as_bytes())
 }
 
