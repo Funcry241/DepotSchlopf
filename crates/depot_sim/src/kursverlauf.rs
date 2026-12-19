@@ -14,6 +14,8 @@ pub enum Verlauf {
         t20_bp: i64,
         unter_hoch_bp: i64,
         ueber_tief_bp: i64,
+        /// Streuung und kleinste Tagesrendite in Basispunkten, nur als Hinweis.
+        schwankung: Option<(i64, i64)>,
     },
 }
 
@@ -72,18 +74,7 @@ fn berechne(
         .map(|tag| belege.get(tag).map(|(_, preis)| *preis))
         .collect::<Option<_>>()?;
     let aktuell = *preise.first()?;
-    let bewegung = |basis: depot_kern::Preis| {
-        if basis.fein() <= 0 {
-            return None;
-        }
-        let differenz = i128::from(aktuell.fein()).checked_sub(i128::from(basis.fein()))?;
-        i64::try_from(
-            differenz
-                .checked_mul(10_000)?
-                .checked_div(i128::from(basis.fein()))?,
-        )
-        .ok()
-    };
+    let bewegung = |basis| rendite(aktuell, basis);
     let hoch = *preise.iter().max()?;
     let tief = *preise.iter().min()?;
     Some(Verlauf::Da {
@@ -92,7 +83,44 @@ fn berechne(
         t20_bp: bewegung(*preise.get(20)?)?,
         unter_hoch_bp: bewegung(hoch)?.checked_neg()?,
         ueber_tief_bp: bewegung(tief)?,
+        schwankung: schwankung(&preise),
     })
+}
+
+fn rendite(aktuell: depot_kern::Preis, basis: depot_kern::Preis) -> Option<i64> {
+    if basis.fein() <= 0 {
+        return None;
+    }
+    let differenz = i128::from(aktuell.fein()).checked_sub(i128::from(basis.fein()))?;
+    i64::try_from(
+        differenz
+            .checked_mul(10_000)?
+            .checked_div(i128::from(basis.fein()))?,
+    )
+    .ok()
+}
+
+// Neuester Kurs zuerst. Die vollständigen 20 Tagesrenditen bilden die Grundgesamtheit.
+// σ = √(n Σr² − (Σr)²) / n. Erst das Ergebnis auf ganze Basispunkte runden.
+fn schwankung(preise: &[depot_kern::Preis]) -> Option<(i64, i64)> {
+    if preise.len() != 21 {
+        return None;
+    }
+    let mut summe = 0_i128;
+    let mut quadrate = 0_i128;
+    let mut minimum = i64::MAX;
+    for paar in preise.windows(2) {
+        let r = rendite(*paar.first()?, *paar.last()?)?;
+        minimum = minimum.min(r);
+        let wert = i128::from(r);
+        summe = summe.checked_add(wert)?;
+        quadrate = quadrate.checked_add(wert.checked_mul(wert)?)?;
+    }
+    let zaehler = quadrate
+        .checked_mul(20)?
+        .checked_sub(summe.checked_mul(summe)?)?;
+    let sigma = zaehler.checked_isqrt()?.checked_add(10)?.checked_div(20)?;
+    Some((i64::try_from(sigma).ok()?, minimum))
 }
 
 /// Kurzfristige Veränderung, auch bei weniger als 21 belegten Börsentagen.
@@ -177,6 +205,20 @@ pub fn haltedauer(isin: &Isin, kauf: Datum, bis: Datum) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zwanzig_tagesrenditen_ohne_luecken() -> Result<(), String> {
+        use depot_kern::{Cent, Preis};
+        let tief = Preis::aus_cent(Cent(10_000)).ok_or("Tief")?;
+        let hoch = Preis::aus_cent(Cent(12_500)).ok_or("Hoch")?;
+        let mut preise: Vec<_> = [tief, hoch].into_iter().cycle().take(21).collect();
+        // Je zehnmal +25 % und −20 %, also Mittel +2,5 % und σ 22,5 %.
+        assert_eq!(schwankung(&preise), Some((2250, -2000)));
+        assert_eq!(schwankung(&[tief; 21]), Some((0, 0)));
+        preise.pop();
+        assert_eq!(schwankung(&preise), None);
+        Ok(())
+    }
 
     #[test]
     fn haltedauer_zaehlt_boersentage() -> Result<(), String> {

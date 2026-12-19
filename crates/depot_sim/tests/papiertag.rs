@@ -231,6 +231,7 @@ fn verlauf_21_tage() -> Result<(), String> {
             t20_bp: 1980,
             unter_hoch_bp: 0,
             ueber_tief_bp: 1980,
+            schwankung: Some((5, 83)),
         }
     );
     Ok(())
