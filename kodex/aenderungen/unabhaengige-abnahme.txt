@@ -1,0 +1,8 @@
+klasse: FestschreibungAenderung
+zweck: R30 gemäß Wolfgangs Auftrag vom 19.12.2026 zur unabhängigen Abnahme auch durch andere Prüfer. Das Projektkonto bestätigt namentlich getrennte Rollen je Commit. Keine Handelsfreigabe.
+pfade:
+crates/depot_kern/src/messlatte.rs
+crates/depot_sammler/src/ibkr/echtabgleich/abnahme.rs
+docs/ibkr-erstfreigabe.md
+kodex/festschreibung.txt
+kodex/freigaben/unabhaengige-abnahme.txt

@@ -29,7 +29,21 @@ Der Sammler ermittelt die Git-ID des installierten Commits aus dem gespeicherten
 
 Der installierte Commit muss die Spitze von `main` oder ein Vorgänger in dessen Historie sein. Ein anderer Commit mit identischen Dateien reicht nicht aus. Ein neuerer Stand auf `main` und das Alter des Nachweises allein machen die Abnahme nicht ungültig. Fehlende, widersprüchliche oder in der Zukunft liegende Abrufbelege sperren den Versand.
 
-Nach der unabhängigen Prüfung durch Dachs dient genau ein Commit-Kommentar des Projektkontos `Funcry241` als Bestätigung des Prüfergebnisses. Die erste Zeile lautet `DepotSchlopf-Abnahme-v1 Dachs ohne Einwand <vollständige Commit-SHA>`. Der Sammler akzeptiert diesen Vermerk allein oder mit der unveränderten automatischen Fußzeile von Claude Code. Nur hinter der Fußzeile darf ein abschließender Zeilenumbruch stehen. Zusätze und doppelte Vermerke sperren die Abnahme. Der Sammler prüft Autor, Text und Commit. Er kann die Identität des Prüfers hinter dem Projektkonto nicht eigenständig feststellen. Er schreibt keinen Kommentar. Ein neuer Prüfstand benötigt eine neue Bestätigung.
+### Vier-Augen-Prüfung
+
+Dachs oder ein anderer unabhängiger Prüfer kann die technische Prüfung übernehmen. Wer an der Umsetzung mitgearbeitet hat, darf diese Fassung nicht selbst abnehmen, auch nicht unter einem anderen Namen. Bei mehreren Mitwirkenden muss der Prüfer von allen unabhängig sein. Das Projektkonto prüft diese Trennung und das Ergebnis anhand der tatsächlichen Gegenprüfung. Bei offenen Einwänden bleibt die Abnahme aus.
+
+Nach der Prüfung bestätigt das Projektkonto `Funcry241` das Ergebnis mit genau einem Kommentar direkt am installierten Commit. Verwende die folgende Vorlage und ersetze alle Platzhalter. Als Autor gilt die für die Umsetzung verantwortliche Person oder KI. Als Prüfer wird der tatsächlich unabhängige Prüfer genannt. Ein zweites GitHub-Konto ist nicht erforderlich.
+
+```text
+DepotSchlopf-Abnahme-v2 | Autor: <Name> | Prüfer: <Name> | unabhängig ohne Einwand | <vollständige Commit-SHA>
+```
+
+Verwende die im Projekt bekannten Namen. Erlaubt sind je Name bis zu 80 UTF-8-Bytes mit lateinischen Buchstaben A bis Z, deutschen Umlauten, ß, Ziffern und einzelnen Leerzeichen oder Bindestrichen zwischen Namensteilen. Beginne mit einem Buchstaben. Großschreibung, Leerzeichen, Bindestriche und die üblichen Umschreibungen von Umlauten und ß machen aus einem Namen keinen zweiten Prüfer.
+
+Der Sammler prüft das GitHub-Konto anhand von Login und numerischer ID, die Commit-Zuordnung, die vollständige SHA und die beiden Namen. Die tatsächliche Unabhängigkeit hinter den Namen kann er nicht feststellen. Er schreibt keinen Kommentar. Zulässig bleibt die exakte automatische Fußzeile von Claude Code, optional mit einem abschließenden Zeilenumbruch. Weitere Zusätze oder mehrere Abnahmevermerke des Projektkontos sperren die Abnahme. Eine Korrektur erfordert einen eindeutigen gültigen Vermerk.
+
+**Umstellung auf v2.** Auch für Dachs gilt die neue Vorlage. Alte v1-Vermerke enthalten keinen Autor und gelten für den neuen Programmstand nicht. Frühere Commits bleiben unverändert. Nach jeder Änderung des geprüften Stands ist eine erneute technische Prüfung erforderlich. Die Papiernachweise und die persönliche Erstfreigabe bleiben eigenständige Voraussetzungen.
 
 ## Wann du nach einem Update wieder bestätigen musst
 
