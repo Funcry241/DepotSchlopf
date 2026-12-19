@@ -89,6 +89,8 @@ pub enum Phase {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Wechsel {
+    pub lauf: u32,
+    pub varianten: u32,
     pub tag: Datum,
     pub verfahren: Verfahren,
     pub vorher: u32,
@@ -101,7 +103,7 @@ pub struct Wechsel {
 impl Wechsel {
     pub fn journalzeile(&self) -> String {
         format!(
-            "{} · {:?} · {:?} · {} → {} · e {}.{:09} · {} Fälle",
+            "{} · {:?} · {:?} · {} → {} · e {}.{:09} · {} Fälle · Lauf {} · K {}",
             self.tag,
             self.verfahren,
             self.phase,
@@ -109,13 +111,17 @@ impl Wechsel {
             self.nachher,
             self.e_nano / SKALA,
             self.e_nano % SKALA,
-            self.faelle
+            self.faelle,
+            self.lauf,
+            self.varianten
         )
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct Tor {
+    lauf: u32,
+    varianten: u32,
     verfahren: Verfahren,
     versionen: (u32, u32),
     phase: Phase,
@@ -133,13 +139,22 @@ impl Tor {
         versionen: (u32, u32),
         tag: Datum,
         kapital: Cent,
+        lauf: u32,
+        varianten: u32,
     ) -> Option<Self> {
-        if kapital.0 <= 0 || versionen.0 == versionen.1 || !Boerse::Xetra.handelstag(tag) {
+        if lauf == 0
+            || varianten == 0
+            || kapital.0 <= 0
+            || versionen.0 == versionen.1
+            || !Boerse::Xetra.handelstag(tag)
+        {
             return None;
         }
         Some(Self {
             verfahren,
             versionen,
+            lauf,
+            varianten,
             phase: Phase::Schatten,
             stand: (tag, kapital, kapital),
             prozess: Prozess::default(),
@@ -194,6 +209,8 @@ impl Tor {
                     _ => return None,
                 }
                 Some(
+                    // Jeder Auflösungstag zählt einmal, damit meldungsreiche Tage
+                    // die Rangqualität nicht dominieren. Fallzahl separat prüfen.
                     self.rang.len() == 60
                         && self.faelle >= 200
                         && self.rang.iter().map(|p| p.1).sum::<i64>() > 0,
@@ -215,11 +232,14 @@ impl Tor {
         let (vorher, nachher) = self.versionen;
         if self.phase == Phase::Schatten {
             self.prozess.fortsetzen(neu, alt)?;
-            if genug && self.prozess.e >= STOPP {
+            // K vorab festgelegte Alternativen teilen sich die Übernahmeschwelle.
+            if genug && self.prozess.e >= STOPP.checked_mul(i128::from(self.varianten))? {
                 self.phase = Phase::Uebernommen;
                 let wechsel = Wechsel {
                     tag: a.tag,
                     verfahren: self.verfahren,
+                    lauf: self.lauf,
+                    varianten: self.varianten,
                     vorher,
                     nachher,
                     e_nano: self.prozess.e,
@@ -241,6 +261,8 @@ impl Tor {
                     self.rueckfall = Some(Wechsel {
                         tag: a.tag,
                         verfahren: self.verfahren,
+                        lauf: self.lauf,
+                        varianten: self.varianten,
                         vorher: nachher,
                         nachher: vorher,
                         e_nano: self.prozess.e,

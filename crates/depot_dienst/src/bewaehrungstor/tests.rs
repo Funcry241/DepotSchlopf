@@ -2,7 +2,7 @@ use super::{Abschluss, Boerse, Cent, Datum, Phase, STOPP, Tor, Verfahren};
 
 fn start(art: Verfahren) -> Result<Tor, String> {
     let tag = Datum::neu(2026, 1, 5).ok_or("Datum")?;
-    Tor::start(art, (2, 3), tag, Cent(100)).ok_or_else(|| "Start".into())
+    Tor::start(art, (2, 3), tag, Cent(100), 1, 1).ok_or_else(|| "Start".into())
 }
 
 fn folge(t: &Tor, faelle: u32) -> Result<Abschluss, String> {
@@ -134,5 +134,24 @@ fn ranglisten_messen_nur_gleiche_vollstaendige_faelle() -> Result<(), &'static s
         )
         .is_none()
     );
+    Ok(())
+}
+
+#[test]
+fn vierzig_varianten_teilen_die_schwelle() -> Result<(), String> {
+    let tag = Datum::neu(2026, 1, 5).ok_or("Tag")?;
+    let neu = |lauf, k| Tor::start(Verfahren::Ausfuehrung, (2, 3), tag, Cent(100), lauf, k);
+    assert!(neu(0, 1).is_none());
+    assert!(neu(1, 0).is_none());
+    for (wert, erlaubt) in [(3900, false), (159899, false), (159900, true)] {
+        let mut tor = neu(3, 40).ok_or("Start")?;
+        let mut a = folge(&tor, 40)?;
+        a.neu = Cent(wert);
+        let w = tor.buche(a)?;
+        assert_eq!(w.is_some(), erlaubt);
+        if let Some(w) = w {
+            assert!(w.journalzeile().contains("Lauf 3 · K 40"));
+        }
+    }
     Ok(())
 }

@@ -8,6 +8,9 @@ use depot_kern::{
 
 #[derive(Debug, Clone, Copy)]
 pub struct Start {
+    pub lauf: u32,
+    /// Alle gleichzeitig geprüften Herausforderer des Verfahrens.
+    pub varianten: u32,
     pub verfahren: Verfahren,
     pub versionen: (u32, u32),
     pub tag: Datum,
@@ -27,7 +30,14 @@ impl Folge {
         if start.regeln == [0; 32] {
             return None;
         }
-        let tor = Tor::start(start.verfahren, start.versionen, start.tag, start.kapital)?;
+        let tor = Tor::start(
+            start.verfahren,
+            start.versionen,
+            start.tag,
+            start.kapital,
+            start.lauf,
+            start.varianten,
+        )?;
         let mut hash = Sha256Abdruck::default();
         let kern = include_str!("../bewaehrungstor.rs").replace("\r\n", "\n");
         let art = match start.verfahren {
@@ -38,8 +48,10 @@ impl Folge {
         };
         hash.abschnitt(
             format!(
-                "Papier-v1|{}|{art}|{}|{}|{}|{}|",
+                "Papier-v2|{}|{art}|{}|{}|{}|{}|{}|{}|",
                 sha256_hex(kern.as_bytes()),
+                start.lauf,
+                start.varianten,
                 start.versionen.0,
                 start.versionen.1,
                 start.tag,
@@ -95,6 +107,8 @@ mod tests {
     #[test]
     fn neustart_bindet_regeln_und_tage() -> Result<(), String> {
         let start = Start {
+            lauf: 1,
+            varianten: 1,
             verfahren: Verfahren::Urteil,
             versionen: (1, 2),
             tag: Datum::neu(2026, 1, 5).ok_or("Tag")?,
@@ -131,6 +145,15 @@ mod tests {
             .is_err()
         );
         assert!(Folge::fortsetzen(start, &[Abschluss { faelle: 30, ..eins }], &fest).is_err());
+        for anders in [
+            Start { lauf: 2, ..start },
+            Start {
+                varianten: 2,
+                ..start
+            },
+        ] {
+            assert!(Folge::fortsetzen(anders, &[eins], &fest).is_err());
+        }
         let mut neu = Folge::fortsetzen(start, &[eins], &fest)?;
         let wechsel = neu.buche(zwei)?;
         assert!(wechsel.is_some());
