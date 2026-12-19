@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Bei offener KI-Abrechnung ohne früheren Nettowert zeigt das Papierinstrument den belegten Vergleich vor KI-Kosten mit Datum. Monatswerte und Echtgeld bleiben unverändert.
+pfade:
+crates/depot_dienst/src/analyse/instrumente.rs
