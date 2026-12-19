@@ -530,6 +530,18 @@ fn nur_der_zum_beleg_passende_entwurf_darf_zum_broker() -> Result<(), &'static s
     anders = original.clone();
     anders.limit_price = Some(96.01);
     assert!(pruefe(&beleg, &anders, 123).is_err());
+    anders = original.clone();
+    anders.account.push('X');
+    assert!(pruefe(&beleg, &anders, 123).is_err());
+    anders = original.clone();
+    anders.order_ref.push('X');
+    assert!(pruefe(&beleg, &anders, 123).is_err());
+    anders = original.clone();
+    anders.order_type = "MKT".into();
+    assert!(pruefe(&beleg, &anders, 123).is_err());
+    anders = original.clone();
+    anders.total_quantity = 11.0;
+    assert!(pruefe(&beleg, &anders, 123).is_err());
     beleg.richtung = Richtung::Verkauf;
     assert!(pruefe(&beleg, &original, 123).is_err());
     beleg.richtung = Richtung::Kauf;
