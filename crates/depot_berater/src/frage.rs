@@ -103,15 +103,26 @@ fn verlauf_text(lage: &Lage<'_>, isin: &Isin) -> String {
             t5_bp,
             t20_bp,
             unter_hoch_bp,
+            schwankung,
             ..
         }) => format!(
-            "1T {}, 5T {}, 20T {}, {} unter 20T-Hoch",
+            "1T {}, 5T {}, 20T {}, {} unter 20T-Hoch · {}",
             bewegung(t1_bp),
             bewegung(t5_bp),
             bewegung(t20_bp),
-            bewegung(unter_hoch_bp).trim_start_matches('+')
+            bewegung(unter_hoch_bp).trim_start_matches('+'),
+            schwankung.map_or_else(
+                || "σ nicht berechenbar".to_owned(),
+                |(sigma, minimum)| {
+                    format!(
+                        "σ20 {} · Min20 {}",
+                        bewegung(sigma).trim_start_matches('+'),
+                        bewegung(minimum)
+                    )
+                }
+            )
         ),
-        _ => "zu wenig Verlauf".into(),
+        _ => "σ zu wenig Verlauf".into(),
     }
 }
 
