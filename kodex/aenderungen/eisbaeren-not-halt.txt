@@ -1,6 +1,5 @@
 klasse: Funktion
 zweck: Vier dekorative Eisbären am Not-Halt der Schaltwarte zeigen, ohne die Bedienung zu ändern.
 pfade:
-crates/depot_dienst/src/assets/eisbaeren.svg
 crates/depot_dienst/src/assets/stil.css
 crates/depot_dienst/src/front.rs

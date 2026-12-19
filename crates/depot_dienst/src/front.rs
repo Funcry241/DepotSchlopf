@@ -8,6 +8,50 @@ use depot_kern::{BeraterId, Zeitpunkt};
 use depot_lage::html::maskiere;
 use std::fmt::Write as _;
 
+const EISBAEREN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" class="eisbaeren" preserveAspectRatio="none" viewBox="0 0 208 174" aria-hidden="true" focusable="false">
+  <defs>
+    <radialGradient id="fell" cx=".4" cy=".28" r=".75">
+      <stop stop-color="#fffefa"/>
+      <stop offset=".58" stop-color="#e4e9ec"/>
+      <stop offset="1" stop-color="#93a1ac"/>
+    </radialGradient>
+    <radialGradient id="schnauze" cx=".5" cy=".7" r=".7">
+      <stop stop-color="#fffcf4"/>
+      <stop offset="1" stop-color="#c5cdd1"/>
+    </radialGradient>
+    <g id="eisbaer" fill="url(#fell)" transform="translate(28 27) rotate(-45) scale(.84)">
+      <ellipse cx="-15" cy="-13" rx="7" ry="10" transform="rotate(-20 -15 -13)"/>
+      <ellipse cx="15" cy="-13" rx="7" ry="10" transform="rotate(20 15 -13)"/>
+      <ellipse rx="20" ry="23"/>
+      <circle cy="-18" r="5"/>
+      <path d="M-17 1Q-32 25-19 51Q-13 59-7 51L-10 12Z"/>
+      <path d="M17 1Q32 10 29 36Q27 46 19 42L10 12Z"/>
+      <ellipse cy="15" rx="18" ry="16"/>
+      <circle cx="-13" cy="5" r="5"/>
+      <circle cx="13" cy="5" r="5"/>
+      <g fill="#b9a7a1">
+        <circle cx="-13" cy="5" r="2.6"/>
+        <circle cx="13" cy="5" r="2.6"/>
+      </g>
+      <ellipse cy="24" rx="9" ry="8" fill="url(#schnauze)"/>
+      <g fill="#101921">
+        <circle cx="-7" cy="17" r="1.9"/>
+        <circle cx="7" cy="17" r="1.9"/>
+        <ellipse cy="26" rx="4.7" ry="3.3"/>
+      </g>
+      <g fill="white">
+        <circle cx="-7.5" cy="16.4" r=".65"/>
+        <circle cx="6.5" cy="16.4" r=".65"/>
+        <ellipse cx="-1" cy="25" rx="1.8" ry=".7"/>
+      </g>
+    </g>
+  </defs>
+  <use href="#eisbaer"/>
+  <use href="#eisbaer" transform="translate(208 0) scale(-1 1)"/>
+  <use href="#eisbaer" transform="translate(0 174) scale(1 -1)"/>
+  <use href="#eisbaer" transform="translate(208 174) scale(-1 -1)"/>
+</svg>"##;
+
 // Schmale Gravurschrift und Werkzeichen bleiben auch ohne installierte DIN-Schrift gleich.
 pub const LOGO: &str = r#"<svg viewBox="0 0 246 38" width="246" height="38" aria-hidden="true">
 <title>DepotSchlopf</title>
@@ -97,13 +141,12 @@ pub(super) fn einsetzen(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, antwort: V
     let stopp = format!(
         r#"<section class="not-halt" id="not-halt"><form method="post" action="/not-halt" data-pilz>
 <input type="hidden" name="t" value="{}">
-{}
+{EISBAEREN}
 <button type="submit" aria-label="Not-Halt: Papiergeld und Echtgeld anhalten" aria-describedby="haltwirkung"><span></span>NOT-HALT</button>
 <small id="haltwirkung">Neue Aufträge beider Bereiche stoppen</small>
 <div class="haltmeldung"><output role="status" aria-live="assertive"></output><span class="entriegelung">Zum Lösen: Halt aufheben</span></div>
 </form></section>"#,
-        maskiere(&d.token),
-        include_str!("assets/eisbaeren.svg")
+        maskiere(&d.token)
     );
     let html =
         seite
