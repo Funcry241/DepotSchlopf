@@ -369,18 +369,25 @@ fn mit_live_angaben<T>(
 }
 
 fn live_inhalt(d: &Dienst, jetzt: Zeitpunkt) -> String {
-    let mut html = mit_live_angaben(d, jetzt, |z, live| {
+    live_mit_termin(d, jetzt).0
+}
+
+type Abgleichtermin = Option<(depot_kern::Datum, (u8, u8))>;
+
+// Beim Aufbau der Papierseite gilt derselbe Termin für Zeitstrahl und Betriebsleiste.
+fn live_mit_termin(d: &Dienst, jetzt: Zeitpunkt) -> (String, Abgleichtermin) {
+    let (mut html, termin) = mit_live_angaben(d, jetzt, |z, live| {
         let mut html = seiten::live_mit_ki(&d.token, &d.start, z, jetzt, live);
         if sicherung::ziel(&d.wurzel).is_empty() {
             html.push_str("<p class=\"leise\">Sicherung: aus</p>");
         } else {
             html.push_str(&sicherungsstand(d, z, jetzt));
         }
-        html
+        (html, live.abgleich)
     });
     html.push_str(&neuroschlopf::live(d));
     html.push_str(&bereichsweb::papierhalt(d, jetzt));
-    html
+    (html, termin)
 }
 
 fn sicherungsstand(d: &Dienst, z: &werkbank::Zustand, jetzt: Zeitpunkt) -> String {
@@ -443,13 +450,22 @@ fn betriebsleiste_mit_zeitstrahl(
     jetzt: Zeitpunkt,
     zeitstrahl_sichtbar: bool,
 ) -> String {
+    let termin = heute(jetzt).and_then(|tag| ibkr_abgleich::naechster_termin(d, tag));
+    betriebsleiste_mit_termin(d, jetzt, zeitstrahl_sichtbar, termin)
+}
+
+fn betriebsleiste_mit_termin(
+    d: &Dienst,
+    jetzt: Zeitpunkt,
+    zeitstrahl_sichtbar: bool,
+    abgleich: Abgleichtermin,
+) -> String {
     let tag = heute(jetzt);
     let daten = d.wurzel.join("daten");
     let anmeldung = ib_gateway_start::anmeldung(d, jetzt);
     let nachrichten = depot_journal::postausgang::staut_sich(&daten);
     let papierabgleich = ibkr_abgleich::anzeigestand(d);
     let kurssperre = seiten::kurssperre_status(&d.wurzel.join("daten"), tag);
-    let abgleich = tag.and_then(|tag| ibkr_abgleich::naechster_termin(d, tag));
     let z = d.sperre();
     let sperre = update_sperre(d, &z);
     let update_freigabe_offen = update_entscheidung_offen(d, &z, sperre.as_ref());
@@ -483,7 +499,7 @@ fn update_leiste(d: &Dienst) -> String {
 
 fn live_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
     let export = analyse::formular(d, heute(jetzt));
-    let live = live_inhalt(d, jetzt);
+    let (live, termin) = live_mit_termin(d, jetzt);
     let inhalt = format!("{export}<div data-teil=\"/teil/live\">{live}</div>");
     // Alte Weiterleitungen liefern keinen aktuellen Auftragsstatus.
     let abfrage = if a.abfrage == "m=auftrag" {
@@ -497,7 +513,7 @@ fn live_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
         d.version.as_deref(),
         (
             profilkopf(d),
-            &betriebsleiste_mit_zeitstrahl(d, jetzt, true),
+            &betriebsleiste_mit_termin(d, jetzt, true, termin),
             &update_leiste(d),
         ),
         seiten::meldungs_aktion(abfrage),
@@ -525,6 +541,7 @@ fn gemeinsamer_zusatz(
     gemini_stand: depot_lage::SchluesselStand,
 ) -> String {
     let mut html = gemini::einrichtung(d, gemini_stand, tag, &a.abfrage);
+    html.push_str(&aufgaben::app_einrichtung(d));
     html.push_str(&sicherung::formular(
         &d.token,
         &sicherung::ziel(&d.wurzel),

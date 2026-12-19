@@ -424,13 +424,14 @@ pub(crate) fn aktivitaetsfragment(d: &Dienst) -> String {
 
 fn papierlernen_html(html: &mut String, daten: &Path, jetzt: Zeitpunkt) {
     html.push_str(
-        "<section><h3>Selbstlernen im Papierdepot</h3>\
+        "<section class=\"papierlernen\"><div class=\"lernvergleich\"><div><h3>Selbstlernen im Papierdepot</h3>\
         <p>Je Quelle oder Kaufanlass lernt DepotSchlopf aus acht abgeschlossenen Käufen. \
         Danach prüft es vorab, welche Käufe es auslassen würde. Erst wenn das in mindestens \
         zehn von zwölf Gegenproben besser war und der Nettovorteil stabil bleibt, darf es \
         einen Aktienkauf im lokalen Papierdepot auslassen. Fällt der Vorteil weg, gilt wieder \
         die bisherige Strategie. Verkäufe und Echtgeld bleiben unverändert.</p>",
     );
+    let mut quellen = String::new();
     let belege =
         Journal::pruefe_lesend_begrenzt(&daten.join("journal.txt"), JOURNAL_MAX, |stand| {
             let zeilen = stand
@@ -448,7 +449,12 @@ fn papierlernen_html(html: &mut String, daten: &Path, jetzt: Zeitpunkt) {
             let tabelle = tage
                 .last()
                 .and_then(|(bis, _)| depot_lage::lernbilanz::quellentabelle(stand, *bis));
-            quellengewinn_html(html, tabelle.as_ref());
+            // Nur die kurze Leermeldung passt zu den Lernregeln. Tabellen nutzen die ganze Breite.
+            if tabelle.is_some() {
+                quellengewinn_html(&mut quellen, tabelle.as_ref());
+            } else {
+                quellengewinn_html(html, None);
+            }
             let bilanz = tage
                 .first()
                 .zip(tage.last())
@@ -461,28 +467,31 @@ fn papierlernen_html(html: &mut String, daten: &Path, jetzt: Zeitpunkt) {
                 crate::analyse::handelsvolumen::html(daten, stand, jetzt),
             )
         });
+    html.push_str("</div><div><h4>Was hat das Auslassen seit Beginn gebracht?</h4>");
     match belege {
-        Err(_) => html.push_str("<p>Das Papierjournal ist gerade nicht lesbar.</p>"),
+        Err(_) => html.push_str("<p>Das Papierjournal ist gerade nicht lesbar.</p></div></div>"),
         Ok((zeilen, bilanz, volumen)) => {
-            html.push_str(&volumen);
             if zeilen.is_empty() && bilanz.is_empty() {
-                html.push_str("<p>Bisherige Strategie. Noch kein abgeschlossener Papiertag mit Kaufvergleich.</p></section>");
-                return;
+                html.push_str("<p>Bisherige Strategie. Noch kein abgeschlossener Papiertag mit Kaufvergleich.</p>");
             }
-            html.push_str("<h4>Was hat das Auslassen seit Beginn gebracht?</h4>");
             for zeile in bilanz {
                 let _ = write!(html, "<p>{}</p>", maskiere(&zeile));
             }
-            html.push_str("<h4>Letzte Kaufentscheidungen</h4><ul>");
-            for (tag, text) in zeilen {
-                let _ = write!(
-                    html,
-                    "<li><strong>{}</strong> · {}</li>",
-                    datum_text(tag),
-                    maskiere(&text)
-                );
+            html.push_str("</div></div>");
+            html.push_str(&quellen);
+            html.push_str(&volumen);
+            if !zeilen.is_empty() {
+                html.push_str("<h4>Letzte Kaufentscheidungen</h4><ul class=\"lernkaeufe\">");
+                for (tag, text) in zeilen {
+                    let _ = write!(
+                        html,
+                        "<li><strong>{}</strong> · {}</li>",
+                        datum_text(tag),
+                        maskiere(&text)
+                    );
+                }
+                html.push_str("</ul>");
             }
-            html.push_str("</ul>");
         }
     }
     html.push_str("</section>");
@@ -1693,6 +1702,8 @@ mod tests {
         papierlernen_html(&mut html, &daten.0);
         assert_eq!(html.matches("Handelsvolumen").count(), 1);
         assert!(html.contains("Noch kein abgeschlossener Papiertag"));
+        assert!(!html.contains("Letzte Kaufentscheidungen"));
+        assert!(html.contains(r#"class="lernvergleich""#));
         assert!(!html.contains("Schattenvergleich"));
         let mut j = daten.journal()?;
         j.schliesse_ab(tag, depot_kern::Cent(100_000), &"a".repeat(64))
@@ -1702,6 +1713,7 @@ mod tests {
         papierlernen_html(&mut html, &daten.0);
         assert_eq!(html.matches("Handelsvolumen").count(), 1);
         assert!(html.contains("nicht eindeutig berechenbar"));
+        assert!(html.contains(r#"class="lernkaeufe""#));
         assert!(html.contains("&lt;Quelle&gt; · Schattenvergleich"));
         assert!(!html.contains("<Quelle>"));
         Ok(())

@@ -46,7 +46,7 @@ pub(super) fn app_bestaetigen(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
         Ok(())
     };
     match speichern() {
-        Ok(()) => crate::http::umleitung("/aufgaben#ntfy-app"),
+        Ok(()) => crate::http::umleitung("/einrichtung#ntfy-app"),
         Err(_) => {
             seiten::gemeinsamer_fehler(409, "Bestätigung fehlgeschlagen. Versuche es erneut.")
         }
@@ -156,31 +156,18 @@ fn karten(aufgaben: &[Aufgabe], vollstaendig: bool, weg: &str) -> String {
     html
 }
 
-fn app(d: &Dienst) -> Option<Aufgabe> {
+pub(super) fn app_einrichtung(d: &Dienst) -> String {
     let ort = d.wurzel.join("daten/aufgaben-journal.txt");
-    let installiert = app_beleg(&ort).ok()?;
-    let (info, aktion, stand) = if installiert {
-        ("Installiert.", String::new(), StandDerAufgabe::Erledigt)
-    } else {
-        (
-            "Installiere die ntfy-App und erlaube Mitteilungen.",
-            format!(
-                "<form method=\"post\" action=\"/aufgaben/ntfy-app\"><input type=\"hidden\" name=\"t\" value=\"{}\"><button>App ist installiert</button></form>",
-                maskiere(&d.token)
-            ),
-            StandDerAufgabe::Noetig,
-        )
+    let inhalt: String = match app_beleg(&ort) {
+        Ok(true) => "<p>Installation bestätigt.</p>".into(),
+        Ok(false) => format!(
+            r#"<p>Für Hinweise auf dem Handy kannst du die ntfy-App installieren und Mitteilungen erlauben.</p>
+            <form method="post" action="/aufgaben/ntfy-app"><input type="hidden" name="t" value="{}"><button>App ist installiert</button></form>"#,
+            maskiere(&d.token)
+        ),
+        Err(_) => "<p>Die Bestätigung der Installation ist nicht lesbar.</p>".into(),
     };
-    Some(
-        Aufgabe::neu(
-            "ntfy-app",
-            "ntfy-App installieren",
-            "Gemeinsam",
-            info,
-            aktion,
-        )
-        .als(stand),
-    )
+    format!(r#"<section id="ntfy-app"><h2>ntfy-App · optional</h2>{inhalt}</section>"#)
 }
 
 fn papier(d: &Dienst, jetzt: Zeitpunkt, aufgaben: &mut Vec<Aufgabe>) -> bool {
@@ -555,9 +542,6 @@ fn sammeln(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Aufgabenstand
     let echtstand = crate::echtstand::lesen(d, jetzt);
     vollstaendig &= echt(d, &mut aufgaben, echtstand.status);
     vollstaendig &= einrichtung(d, u, &mut aufgaben);
-    let app = app(d);
-    vollstaendig &= app.is_some();
-    aufgaben.extend(app);
     Aufgabenstand {
         liste: aufgaben,
         weg: echtstand.weg.clone(),
@@ -768,7 +752,6 @@ fn grund(a: &Aufgabe) -> &'static str {
         "gateway" if a.titel == "IB Gateway anmelden" => {
             "Der Papierabgleich wartet auf die Anmeldung."
         }
-        "ntfy-app" => "Die App bringt wichtige Hinweise auf dein Handy.",
         "update-entscheidung" => "Eine neue Version steht zur Entscheidung bereit.",
         "echt-schluessel" => "Für die Erstfreigabe ist ein externer Sicherheitsschlüssel nötig.",
         "echtgeld-ki-budget" => "Das KI-Budget benötigt deine persönliche Freigabe.",

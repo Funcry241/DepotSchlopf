@@ -10,18 +10,13 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     let hier = get(&dienst, "/aufgaben", jetzt);
     let live = get(&dienst, "/papier/", jetzt);
     let einrichtung = get(&dienst, "/papier/einrichtung", jetzt);
-    for id in ["ntfy-app", "papierkonto", "echtkonto", "journal"] {
+    for id in ["papierkonto", "echtkonto", "journal"] {
         let suche = format!("class=\"aufgabe\" id=\"{id}\"");
         assert_eq!(hier.matches(&suche).count(), 1, "{id}");
         assert!(!live.contains(&suche), "{id}");
         assert!(!einrichtung.contains(&suche), "{id}");
     }
-    for ziel in [
-        "/aufgaben/ntfy-app",
-        "/echt/einrichtung",
-        "/ibkr-papier",
-        "/ausfuehren",
-    ] {
+    for ziel in ["/echt/einrichtung", "/ibkr-papier", "/ausfuehren"] {
         assert_eq!(hier.matches(&format!("action=\"{ziel}\"")).count(), 1);
     }
     assert!(!hier.contains("Echtkonto zuordnen</strong> · Echtgeld · Nötig"));
@@ -45,7 +40,24 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     assert!(!gemeinsam.contains("/teil/aufgabenzahl"));
     assert!(!live.contains("/teil/aufgabenliste"));
     let zahl = get(&dienst, "/teil/aufgabenzahl", jetzt);
-    assert_eq!(zahl.split("\r\n\r\n").last(), Some(" · 3"));
+    assert_eq!(zahl.split("\r\n\r\n").last(), Some(" · 2"));
+    assert_eq!(gemeinsam.matches(r#"id="ntfy-app""#).count(), 1);
+    assert!(gemeinsam.contains("ntfy-App · optional"));
+    assert_eq!(
+        gemeinsam.matches(r#"action="/aufgaben/ntfy-app""#).count(),
+        1
+    );
+    for ziel in [
+        "/aufgaben",
+        "/teil/aufgaben",
+        "/teil/aufgabenliste",
+        "/teil/front",
+        "/teil/gemeinsam",
+        "/papier/einrichtung",
+        "/echt/einrichtung",
+    ] {
+        assert!(!get(&dienst, ziel, jetzt).contains("ntfy-app"), "{ziel}");
+    }
     let pfad = ort.join("daten/aufgaben-journal.txt");
     assert!(!pfad.exists());
     let bestaetigen = |token| {
@@ -58,16 +70,18 @@ fn aufgaben_stehen_einmal_und_nur_auf_ihrer_seite() -> Result<(), String> {
     };
     assert_eq!(status(&bestaetigen("falsch"))?, 403);
     assert!(!pfad.exists());
-    assert_eq!(status(&bestaetigen(TOKEN))?, 303);
+    let antwort = bestaetigen(TOKEN);
+    assert_eq!(status(&antwort)?, 303);
+    assert!(text(&antwort).contains("Location: /einrichtung#ntfy-app\r\n"));
     let vorher = fs::read(&pfad).map_err(|e| e.to_string())?;
     assert_eq!(status(&bestaetigen(TOKEN))?, 303);
     assert_eq!(fs::read(&pfad).map_err(|e| e.to_string())?, vorher);
     let neu = super::dienst(ort.clone(), false);
-    let hier = get(&neu, "/aufgaben", jetzt);
-    assert!(hier.contains(
-        "id=\"ntfy-app\"><summary><strong>ntfy-App installieren</strong> · Gemeinsam · Erledigt"
-    ));
-    assert!(!hier.contains("App ist installiert</button>"));
+    let seite = get(&neu, "/einrichtung", jetzt);
+    assert!(seite.contains("Installation bestätigt."));
+    assert!(!seite.contains("App ist installiert</button>"));
+    assert!(!get(&neu, "/aufgaben", jetzt).contains("ntfy-app"));
+    assert_eq!(get(&neu, "/teil/aufgabenzahl", jetzt), zahl);
     assert!(!ort.join("daten/journal.txt").exists());
     Ok(())
 }
@@ -109,13 +123,20 @@ fn einrichtung_zeigt_nur_faellige_schritte_und_keine_entwarnung_bei_lesefehlern(
             )
         );
     };
-    pruefe(&["journal", "ntfy-app"]);
+    pruefe(&["journal"]);
     depot_journal::Journal::einrichten(&daten.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
-    pruefe(&["ntfy-app"]);
+    pruefe(&[]);
     let post = formular_post("/aufgaben/ntfy-app", &format!("t={TOKEN}"));
     assert_eq!(status(&behandle(&d, &Attrappe::default(), &post, t))?, 303);
     pruefe(&[]);
     fs::write(daten.join("aufgaben-journal.txt"), "unlesbar").map_err(|e| e.to_string())?;
+    pruefe(&[]);
+    let seite = get(&d, "/einrichtung", t);
+    assert!(seite.contains("Die Bestätigung der Installation ist nicht lesbar."));
+    assert!(!seite.contains("App ist installiert</button>"));
+    assert!(get(&d, "/teil/front", t).contains("Keine fällige Aufgabe"));
+    // Ein echter Lesefehler in einer Aufgabenquelle bleibt dagegen sichtbar.
+    fs::write(daten.join("anbieter.txt"), [0xff]).map_err(|e| e.to_string())?;
     for ziel in [
         "/teil/aufgabenliste",
         "/einrichtung",
