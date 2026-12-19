@@ -2905,3 +2905,24 @@ fn rueckblick_bleibt_im_eigenen_tagesblock() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn kurze_wiederholung_vermerkt_ausgelassene_chance() -> Result<(), String> {
+    let mut ort = Ort::neu()?;
+    let mut netz = Attrappe::default();
+    netz.antworten.push_back(claude(VORSCHLAG, 1000, 300, 0));
+    let mut dachs = berater(&ort, BeraterId::Dachs, netz)?;
+    let e = vorbedingung(
+        ort.journal
+            .reserviere_fuer(BeraterId::Dachs, tag()?, 1, KiZweck::Erstmeinung),
+        "Buchung",
+    )?;
+    let nr = e.buchungsnummer();
+    dachs.kurze_antwort_anfordern();
+    let _ = mit_lage(|l| dachs.vorschlagen(e, l))?;
+    let (_, _, text) = some(dachs.netz().gesendet.first(), "Aufruf")?;
+    assert!(!text.contains("chance_5_bp"));
+    assert_eq!(dachs.chancenfrage(), Some((nr, false)));
+    assert_eq!(dachs.chancenfrage(), None);
+    Ok(())
+}
