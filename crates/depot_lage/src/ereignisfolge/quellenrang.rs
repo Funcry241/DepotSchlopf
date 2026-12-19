@@ -101,7 +101,7 @@ impl Rang {
     }
 }
 
-/// Lineare Relevanz, Abschläge 1/log2(i+1), Ergebnis in Millionsteln.
+/// Lineare Relevanz |z| in Millionsteln wie bei der Rangbildung, Abschläge 1/log2(i+1), Ergebnis in Millionsteln.
 /// Keine Auswertung bei unterschiedlichen Belegmengen oder fehlender Relevanz.
 pub fn ndcg3(rang: &[usize], relevanz: &BTreeMap<usize, u64>) -> Option<u32> {
     if rang.len() != relevanz.len() || rang.iter().collect::<BTreeSet<_>>().len() != rang.len() {
@@ -152,19 +152,20 @@ impl Rangpaar {
         })
     }
 
-    /// Die Relevanz jeder Kennung muss später und spätestens zum
+    /// Der normierte Überschuss z (vorzeichenbehaftet, Millionstel) jeder Kennung muss später und spätestens zum
     /// Auswertungszeitpunkt bekannt geworden sein. Keine Teilauswertung.
     pub fn auswerten(
         &self,
         jetzt: Zeitpunkt,
-        belege: &BTreeMap<usize, (Zeitpunkt, u64)>,
+        belege: &BTreeMap<usize, (Zeitpunkt, i64)>,
     ) -> Option<(u32, u32, u32)> {
         let mut relevanz = BTreeMap::new();
         for (&nr, &(bekannt, wert)) in belege {
             if bekannt <= self.stand || bekannt > jetzt {
                 return None;
             }
-            relevanz.insert(nr, wert);
+            // Die Ausschlagstärke |z| misst keine Handelsrendite. Der Nettovergleich bleibt separat.
+            relevanz.insert(nr, wert.unsigned_abs());
         }
         Some((
             u32::try_from(relevanz.len()).ok()?,
@@ -217,7 +218,7 @@ mod tests {
         let paar = Rangpaar::festhalten(&rang, stand, liste).ok_or("Rang")?;
         rang.0.clear();
         let mut werte =
-            BTreeMap::from([(1, (bis, 0)), (2, (bis, 9)), (3, (bis, 0)), (4, (bis, 0))]);
+            BTreeMap::from([(1, (bis, 0)), (2, (bis, -9)), (3, (bis, 0)), (4, (bis, 0))]);
         assert_eq!(paar.auswerten(stand, &werte), None);
         assert_eq!(paar.auswerten(bis, &werte), Some((4, 630_930, 1_000_000)));
         werte.insert(1, (stand, 0));
