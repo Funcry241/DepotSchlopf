@@ -35,8 +35,16 @@ pub struct Rang(BTreeMap<(String, Ereignisart), u128>);
 impl Rang {
     /// Nur aus dem zum Entscheidungszeitpunkt verfügbaren Stand aufrufen.
     pub fn am(stand: &Stand, werte: &[Wert], jetzt: Zeitpunkt) -> Option<Self> {
+        Self::aus_bericht(&tabelle(stand, werte, jetzt), jetzt)
+    }
+
+    pub fn hundertstel(&self, quelle: &str, art: Ereignisart) -> Option<u64> {
+        let summe = self.0.get(&(quelle.to_owned(), art))?;
+        u64::try_from(summe.checked_add(15_000)?.checked_div(30_000)?).ok()
+    }
+
+    pub fn aus_bericht(bericht: &super::Bericht, jetzt: Zeitpunkt) -> Option<Self> {
         let bis = jetzt.frankfurt_tag()?;
-        let bericht = tabelle(stand, werte, jetzt);
         let von = bericht
             .zeilen
             .iter()
@@ -129,6 +137,8 @@ mod tests {
         let a = Ereignisart::Meldung;
         let rang = Rang(BTreeMap::from([(("B".into(), a), 3_500_000)]));
         let mut liste = [("A".into(), a, 1), ("B".into(), a, 2), ("C".into(), a, 3)];
+        assert_eq!(rang.hundertstel("B", a), Some(117));
+        assert_eq!(rang.hundertstel("A", a), None);
         rang.ordne(&mut liste);
         assert_eq!(liste.map(|x| x.2), [2, 1, 3]);
         Ok(())
