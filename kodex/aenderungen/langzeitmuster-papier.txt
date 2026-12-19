@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Aus früheren Papierthesen Muster für andere Werte ableiten und vorab gespeicherte Chancen gegen EUNL prüfen.
+pfade:
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/lokale_ki/auftrag.rs
+crates/depot_dienst/src/lokale_ki/muster.rs
+crates/depot_dienst/src/lokale_ki/muster/ablage.rs
+crates/depot_dienst/src/lokale_ki/muster/lernen.rs
+crates/depot_dienst/src/lokale_ki/muster/tests.rs
+crates/depot_dienst/src/lokale_ki/takt.rs
+crates/depot_dienst/src/neuroschlopf/langfrist.rs

@@ -209,9 +209,27 @@ impl Auftrag {
             sparsam: self.steuerung.sparsam,
             grund: "fertig",
         };
-        let (entladen, verschoben) = match self.vorbereiten() {
+        let muster_fehler = self.vorlage.muster.is_some_and(|n| {
+            self.schritt("Langzeitmuster prüfen");
+            super::muster::pruefen(&self.daten, self.zeit, n, &self.abbruch).is_err()
+        });
+        let (entladen, verschoben) = if self.vorlage.offen.is_empty() {
+            (true, muster_fehler)
+        } else {
+            self.schritt("Grafikspeicher prüfen");
+            self.modelllauf(seit, &mut v)
+        };
+        drop(fertig);
+        if waechter.join().unwrap_or(false) && v.grund != "abbau" {
+            v.grund = "laufgrenze";
+        }
+        self.abschliessen(seit, &v, entladen, verschoben, muster_fehler);
+    }
+
+    fn modelllauf(&mut self, seit: Instant, v: &mut Verlauf) -> (bool, bool) {
+        match self.vorbereiten() {
             Ok(server) => {
-                self.analysieren(seit, &mut v);
+                self.analysieren(seit, v);
                 if matches!(v.grund, "fertig" | "grenze" | "zeitfenster") {
                     self.schritt("Modell entladen");
                 }
@@ -229,15 +247,17 @@ impl Auftrag {
                 v.grund = if e == "frist" { "startfrist" } else { e };
                 (true, e != "plattform")
             }
-        };
-        drop(fertig);
-        if waechter.join().unwrap_or(false) && v.grund != "abbau" {
-            v.grund = "laufgrenze";
         }
-        self.abschliessen(seit, &v, entladen, verschoben);
     }
 
-    fn abschliessen(self, start: Instant, v: &Verlauf, entladen: bool, verschoben: bool) {
+    fn abschliessen(
+        self,
+        start: Instant,
+        v: &Verlauf,
+        entladen: bool,
+        verschoben: bool,
+        muster_fehler: bool,
+    ) {
         let mut a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
         let dauer = start.elapsed();
         let grund = if !entladen {
@@ -261,7 +281,7 @@ impl Auftrag {
         }
         a.betrieb = Betrieb::Ruhe;
         let rest = self.vorlage.offen.len().saturating_sub(v.bearbeitet);
-        if rest == 0 && grund == "fertig" {
+        if rest == 0 && grund == "fertig" && !muster_fehler {
             a.leer = self.vorlage.stand;
         }
         let modell = if entladen {
@@ -277,8 +297,13 @@ impl Auftrag {
         if v.erfolgreich > 0 && matches!(grund, "fertig" | "zeitfenster" | "grenze") {
             fortschritt::sichern(&self.daten, self.zeit, v.erfolgreich, rest, dauer);
         }
+        let hinweis = if muster_fehler {
+            " Langzeitprüfung unvollständig. Der letzte Musterstand bleibt unverändert."
+        } else {
+            ""
+        };
         let text = format!(
-            "{} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{fehler}",
+            "{} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{fehler}{hinweis}",
             fehlertext(grund),
             a.schritt,
             v.erfolgreich,
