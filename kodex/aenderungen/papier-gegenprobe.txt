@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Gegenproben im Papierlernen nach mehr als 90 Tagen ohne Anschluss neu aufbauen
+pfade:
+crates/depot_sim/src/kandidatenschatten/selbstlernen/nachweis.rs
+docs/MATHEMATIK.md
