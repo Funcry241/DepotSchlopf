@@ -1353,8 +1353,29 @@ impl Journal {
         )
         .ok_or_else(|| ablehnen("Versandzeit oder Auftragskennung ungültig."))?;
         let beleg = beleg_text(TopfId::A, auftrag, None, None);
+        let anker = (self.laenge, self.kette.clone());
         self.schreibe_eintrag(Art::EchtVersand, &versuch.text(bereich.konto(), &beleg))?;
-        Ok(crate::echtversand::BegonnenerVersand::neu(self, versuch))
+        Ok(crate::echtversand::BegonnenerVersand::neu(
+            self, versuch, anker,
+        ))
+    }
+
+    /// Liest nur die eben geschriebene Zeile über das weiterhin exklusiv gesperrte Handle.
+    pub(crate) fn versandzeile(&mut self, anker: &(u64, String)) -> Result<String, JournalFehler> {
+        let v = lies_vermerk(&self.vermerk)?;
+        if v.geplant != 0 || v.laenge != self.laenge || v.kette != self.kette {
+            return Err(halt(
+                "Journalvermerk weicht vom bestätigten Versandstand ab.",
+            ));
+        }
+        let zeilen = lesecache_zeilen(&mut self.datei, anker.0, &v, &anker.1)?;
+        let [zeile] = zeilen.as_slice() else {
+            return Err(halt("Genau ein Versandbeleg erwartet."));
+        };
+        let Some((Art::EchtVersand, text)) = trenne(zeile) else {
+            return Err(halt("Versandbeleg fehlt am Journalende."));
+        };
+        Ok(text.to_owned())
     }
 
     /// Übernimmt nur eine vollständige, zur gespeicherten Absicht passende Brokersicht.

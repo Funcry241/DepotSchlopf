@@ -27,7 +27,10 @@ pub fn eunl_kontrakt(
 ) -> Result<ContractDetails, &'static str> {
     identitaet::pruefe_cash_in_sitzung(client, daten, b).map_err(|_| SITZUNG)?;
     let papier = Bereich::<Papier>::laden(daten).map_err(|_| DATEN)?;
-    kursprobe::pruefe_kontrakt(client, &papier, &isin()?)
+    let wert = isin()?;
+    let details = kursprobe::pruefe_kontrakt(client, &papier, &wert)?;
+    kursprobe::pruefe_handelskennung(&details, &wert)?;
+    Ok(details)
 }
 
 fn lese(
