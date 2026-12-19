@@ -6,6 +6,12 @@ use std::fmt::Write as _;
 
 use super::{Datum, Ereignis, Zeitpunkt, zeit_text};
 
+// Keine Zeiten, Laufnummern, Kontodaten oder Diagnosewerte in der Kennung.
+fn abdruck(ort: &str, art: &str) -> String {
+    let schluessel = format!("S5-v1|{}:{ort}{}:{art}", ort.len(), art.len());
+    depot_kern::abdruck::sha256_hex(schluessel.as_bytes())
+}
+
 struct Gruppe {
     tage: BTreeSet<Datum>,
     anzahl: usize,
@@ -38,17 +44,18 @@ pub(super) fn ergaenze(aus: &mut String, ereignisse: &[&Ereignis]) {
                 "\n### Wiederkehrende Störungen im Zeitraum\n\n",
                 "Gleicher Ort und gleiche Ursache an mindestens drei Frankfurter Kalendertagen. ",
                 "Mehrere Belege am selben Tag zählen als ein Tag.\n\n",
-                "| Ort | Ursache | Belege | Tage | Zuletzt |\n",
-                "|---|---|---:|---:|---|\n",
+                "| Ort | Ursache | Belege | Tage | Zuletzt | Fingerabdruck |\n",
+                "|---|---|---:|---:|---|---|\n",
             ));
             titel = true;
         }
         let _ = writeln!(
             aus,
-            "| {ort} | {art} | {} | {} | {} |",
+            "| {ort} | {art} | {} | {} | {} | {} |",
             gruppe.anzahl,
             gruppe.tage.len(),
-            zeit_text(gruppe.zuletzt)
+            zeit_text(gruppe.zuletzt),
+            abdruck(ort, art)
         );
     }
 }
@@ -94,6 +101,27 @@ mod tests {
         assert_eq!(aus.matches("| Abruf |").count(), 1);
         assert!(aus.contains(&format!("| Abruf | Netz | 4 | 3 | {} |", zeit_text(d.zeit))));
         assert!(!aus.contains("Geheim"));
+        Ok(())
+    }
+
+    #[test]
+    fn gleicher_abdruck_ohne_werte_auch_bei_anderer_reihenfolge() -> Result<(), String> {
+        let a = stoerung("2026-11-10T12:15:00Z")?;
+        let b = stoerung("2026-11-11T08:00:00Z")?;
+        let mut c = stoerung("2026-11-12T08:00:00Z")?;
+        let mut vorher = String::new();
+        ergaenze(&mut vorher, &[&a, &b, &c]);
+        c.beleg = "Konto 123456".to_owned();
+        c.reaktion = "Kennwort 123456".to_owned();
+        let mut nachher = String::new();
+        ergaenze(&mut nachher, &[&c, &a, &b]);
+        let id = super::abdruck("Abruf", "Netz");
+        assert!(nachher.contains(&id));
+        assert_eq!(vorher, nachher);
+        assert!(!nachher.contains("123456"));
+        assert_ne!(id, super::abdruck("Abruf", "Limit"));
+        assert_ne!(id, super::abdruck("Abgleich", "Netz"));
+        assert_ne!(super::abdruck("ab", "c"), super::abdruck("a", "bc"));
         Ok(())
     }
 }
