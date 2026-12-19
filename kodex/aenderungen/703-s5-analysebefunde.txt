@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Wiederkehrende Störungen aus typisierten Fehlerbelegen im lokalen Analysebericht zusammenfassen
+pfade:
+crates/depot_dienst/src/analyse/fehler.rs
+crates/depot_dienst/src/analyse/fehler/befunde.rs

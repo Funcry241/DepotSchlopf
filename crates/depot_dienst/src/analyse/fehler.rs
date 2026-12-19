@@ -1,5 +1,7 @@
 //! Fehlerbelege aus typisierten Quellen. Diagnosefreitext bleibt lokal.
 
+mod befunde;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -134,7 +136,7 @@ impl Belege {
         if ereignisse.is_empty() {
             aus.push_str("| – | – | – | Kein Ereignis aus diesen Quellen belegt | – | – |\n");
         }
-        for e in ereignisse {
+        for e in &ereignisse {
             let _ = writeln!(
                 aus,
                 "| {} | {} | {} | {} | {} | {} |",
@@ -146,6 +148,7 @@ impl Belege {
                 e.beleg
             );
         }
+        befunde::ergaenze(&mut aus, &ereignisse);
         if !neue_netzfehler.is_empty() {
             let _ = writeln!(
                 aus,
