@@ -1080,7 +1080,21 @@ fn nur_belegte_paare_und_gueltige_urteile_mit_token_werden_angenommen() -> Resul
         status(&behandle(&d, &Attrappe::default(), &ohne_token, zeit))?,
         403
     );
-    assert_eq!(get(&d, PFAD, zeit), vorher);
+    // Die Anzeigeversion kann sich auch ohne neues Belegurteil ändern.
+    // Nur diesen Zähler ausnehmen, den übrigen Seiteninhalt vollständig vergleichen.
+    fn belegseite(antwort: &str) -> Result<(&str, &str), String> {
+        assert_eq!(status(antwort.as_bytes())?, 200);
+        let (_, html) = antwort.split_once("\r\n\r\n").ok_or("HTTP-Kopf")?;
+        let (kopf, rest) = html
+            .split_once(r#"<meta name="erststand" content=""#)
+            .ok_or("Erststand fehlt")?;
+        let (stand, ende) = rest.split_once('"').ok_or("Erststand unvollständig")?;
+        assert_eq!(stand.split('-').count(), 3);
+        assert!(stand.split('-').all(|teil| teil.parse::<u64>().is_ok()));
+        Ok((kopf, ende))
+    }
+    let nachher = get(&d, PFAD, zeit);
+    assert_eq!(belegseite(&nachher)?, belegseite(&vorher)?);
     Ok(())
 }
 
