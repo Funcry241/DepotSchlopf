@@ -1,0 +1,10 @@
+klasse: Funktion
+zweck: Lokale Papieranalysen stündlich begrenzen, Dienstaufgaben vorziehen und den Fortschritt anzeigen.
+pfade:
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/lokale_ki/auftrag.rs
+crates/depot_dienst/src/lokale_ki/belege.rs
+crates/depot_dienst/src/lokale_ki/fortschritt.rs
+crates/depot_dienst/src/lokale_ki/speicher.rs
+crates/depot_dienst/src/lokale_ki/takt.rs
+crates/depot_dienst/tests/dienst/lokale_ki.rs

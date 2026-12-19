@@ -10,12 +10,13 @@ use depot_kern::{Datum, Zeitpunkt, json::Json};
 use super::{
     Betrieb, JE_PAKET, LokaleKiStart, PAKETE, Steuerung, Vorschau, Zustand, aufraeumen,
     belege::{self, Beleg, Ergebnis},
-    fehlertext, ollama, speicher, takt,
+    fehlertext, fortschritt, ollama, speicher,
 };
 
-const FRIST: Duration = Duration::from_secs(480);
+// Einschließlich Vorbereitung. Reserve für Status, Entladen und Serverende.
+const FRIST: Duration = Duration::from_secs(250);
 // Eine laufende Anfrage darf noch bis zu 92 Sekunden benötigen.
-const PAKETSTART_BIS: Duration = Duration::from_secs(180);
+const PAKETSTART_BIS: Duration = Duration::from_secs(158);
 const SPARSAM_PAKET: usize = 3;
 
 pub(super) struct Auftrag {
@@ -39,6 +40,13 @@ struct Verlauf {
 }
 
 impl Auftrag {
+    fn schritt(&self, name: &'static str) {
+        let mut a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
+        if a.betrieb == Betrieb::Analysiert {
+            a.schritt = name;
+        }
+    }
+
     fn auswerten(
         &self,
         paket: &[Beleg],
@@ -65,9 +73,10 @@ impl Auftrag {
 
     fn vorbereiten(&mut self) -> Result<ollama::Server, &'static str> {
         let start = &self.start;
-        let gpu = ollama::befehl(start, "gpu", None, None)?;
+        let gpu = ollama::aufrufen(start, "gpu", None, None, Some(&self.abbruch))?;
         let platz = gpu.feld("frei_mib").and_then(Json::anzahl).ok_or("gpu")?;
         let klasse = modellklasse(platz).ok_or("gpu")?;
+        self.schritt("Ollama und Modell vorbereiten");
         let (server, aktiver_start, alias, quelle) =
             ollama::Server::vorbereiten(start, klasse, &self.abbruch)?;
         if !aufraeumen(&aktiver_start, &self.daten) {
@@ -121,12 +130,8 @@ impl Auftrag {
                 v.grund = "abbruch";
                 return;
             }
-            if !self.steuerung.nur_abends && start.elapsed() >= PAKETSTART_BIS {
+            if start.elapsed() >= PAKETSTART_BIS {
                 v.grund = "zeitfenster";
-                return;
-            }
-            if start.elapsed() >= FRIST {
-                v.grund = "laufgrenze";
                 return;
             }
             let Some(offen) = self.vorlage.offen.get(v.bearbeitet..) else {
@@ -136,6 +141,7 @@ impl Auftrag {
             let Some(paket) = offen.get(..n).filter(|p| !p.is_empty()) else {
                 return;
             };
+            self.schritt("Belegpaket auswerten");
             let antwort = self.auswerten(paket, n == offen.len(), v.sparsam);
             match antwort {
                 Err("speicher") if !v.sparsam => {
@@ -161,6 +167,9 @@ impl Auftrag {
                     continue;
                 }
                 _ => {}
+            }
+            if antwort.is_ok() {
+                self.schritt("Ergebnis sichern");
             }
             match self.speichern(antwort, index, paket) {
                 Ok(erfolg) => {
@@ -193,6 +202,7 @@ impl Auftrag {
 
     pub fn laufen(mut self) {
         let seit = Instant::now();
+        let (fertig, waechter) = zeitwache(Arc::clone(&self.abbruch), FRIST);
         let mut v = Verlauf {
             bearbeitet: 0,
             erfolgreich: 0,
@@ -201,8 +211,14 @@ impl Auftrag {
         };
         let (entladen, verschoben) = match self.vorbereiten() {
             Ok(server) => {
-                self.analysieren(Instant::now(), &mut v);
-                let entladen = aufraeumen(&self.start, &self.daten);
+                self.analysieren(seit, &mut v);
+                if matches!(v.grund, "fertig" | "grenze" | "zeitfenster") {
+                    self.schritt("Modell entladen");
+                }
+                // Bei Abbruch während eines Entladeversuchs den eigenen Server
+                // direkt beenden, statt ein zweites Mal auf Statusantworten zu warten.
+                let entladen =
+                    !self.abbruch.load(Ordering::Acquire) && aufraeumen(&self.start, &self.daten);
                 let beendet = server.stoppen();
                 if beendet.is_err() {
                     v.grund = "abbau";
@@ -214,27 +230,29 @@ impl Auftrag {
                 (true, e != "plattform")
             }
         };
+        drop(fertig);
+        if waechter.join().unwrap_or(false) && v.grund != "abbau" {
+            v.grund = "laufgrenze";
+        }
         self.abschliessen(seit, &v, entladen, verschoben);
     }
 
     fn abschliessen(self, start: Instant, v: &Verlauf, entladen: bool, verschoben: bool) {
         let mut a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
         let dauer = start.elapsed();
-        let grund = if self.abbruch.load(Ordering::Acquire) {
-            "abbruch"
-        } else if !entladen {
+        let grund = if !entladen {
             "entladung"
+        } else if matches!(v.grund, "laufgrenze" | "abbau") {
+            v.grund
+        } else if self.abbruch.load(Ordering::Acquire) {
+            if a.vorrang { "vorrang" } else { "abbruch" }
         } else {
             v.grund
         };
         let mut pause_gesichert = false;
         if let Some(mut steuerung) = Steuerung::laden(&self.daten) {
-            steuerung.sperre_bis = takt::naechster_start(
-                self.zeit,
-                i64::try_from(dauer.as_secs()).unwrap_or(i64::MAX),
-                steuerung.nur_abends,
-                grund,
-            );
+            // Auch nach Fehler, Abbruch oder Umschalten bleibt die Reservierung gültig.
+            steuerung.sperre_bis = steuerung.sperre_bis.max(self.steuerung.sperre_bis);
             steuerung.sparsam = v.sparsam;
             if !verschoben {
                 steuerung.abend = self.abend.or(steuerung.abend);
@@ -256,9 +274,13 @@ impl Auftrag {
         } else {
             " Die neue Sperrfrist konnte nicht gespeichert werden."
         };
+        if v.erfolgreich > 0 && matches!(grund, "fertig" | "zeitfenster" | "grenze") {
+            fortschritt::sichern(&self.daten, self.zeit, v.erfolgreich, rest, dauer);
+        }
         let text = format!(
-            "{} {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{fehler}",
+            "{} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{fehler}",
             fehlertext(grund),
+            a.schritt,
             v.erfolgreich,
             v.bearbeitet.saturating_sub(v.erfolgreich),
             dauer.as_millis()
@@ -268,6 +290,33 @@ impl Auftrag {
             &format!("{} · {text}", depot_lage::zeit_text(self.zeit)),
         );
     }
+}
+
+fn zeitwache(
+    stop: Arc<AtomicBool>,
+    frist: Duration,
+) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<bool>) {
+    let (fertig, ende) = std::sync::mpsc::channel();
+    let waechter = std::thread::spawn(move || {
+        matches!(
+            ende.recv_timeout(frist),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) && !stop.swap(true, Ordering::AcqRel)
+    });
+    (fertig, waechter)
+}
+
+#[cfg(test)]
+#[test]
+fn zeitwache_unterscheidet_frist_und_regulaeres_ende() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (fertig, wache) = zeitwache(Arc::clone(&stop), FRIST);
+    drop(fertig);
+    assert!(matches!(wache.join(), Ok(false)));
+    assert!(!stop.load(Ordering::Acquire));
+    let (_offen, wache) = zeitwache(Arc::clone(&stop), Duration::ZERO);
+    assert!(matches!(wache.join(), Ok(true)));
+    assert!(stop.load(Ordering::Acquire));
 }
 
 fn modellklasse(frei_mib: u64) -> Option<&'static str> {

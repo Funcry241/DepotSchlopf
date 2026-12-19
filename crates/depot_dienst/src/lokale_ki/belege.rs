@@ -156,7 +156,18 @@ pub(super) fn offen(stand: &Stand, jetzt: Zeitpunkt, erledigt: &BTreeSet<String>
     aus.retain(|b| !erledigt.contains(&b.id) && gesehen.insert(b.id.clone()));
     // Aktuelle Belege stehen vor dem historischen Rückstand.
     aus.sort_by_key(|b| std::cmp::Reverse(b.tag));
-    aus
+    // Schon das erste kleine Paket berücksichtigt den ältesten Rückstand.
+    // Pro Dreiergruppe zwei neue, dann ein alter Beleg. Kein Duplikat.
+    let mut rest = aus.into_iter();
+    (0..rest.len())
+        .filter_map(|i| {
+            if i % 3 == 2 {
+                rest.next_back()
+            } else {
+                rest.next()
+            }
+        })
+        .collect()
 }
 
 pub(super) fn eingabe(belege: &[Beleg]) -> String {

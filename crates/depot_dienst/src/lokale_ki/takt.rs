@@ -7,7 +7,7 @@ use std::sync::PoisonError;
 use depot_journal::Journal;
 use depot_kern::{Boerse, Datum, Zeitpunkt};
 
-use super::{Dienst, PAUSE, Steuerung, Vorschau, beginnen, belege, speicher};
+use super::{Betrieb, Dienst, Steuerung, Vorschau, beginnen, belege, speicher};
 
 const TAKT: i64 = 5 * 60;
 
@@ -59,17 +59,20 @@ pub(super) fn vorschau(daten: &Path, jetzt: Zeitpunkt) -> Result<Vorschau, &'sta
     .map_err(|_| "Das Papierjournal ist gerade nicht lesbar.")
 }
 
-pub(super) fn naechster_start(start: Zeitpunkt, dauer: i64, nur_abends: bool, grund: &str) -> i64 {
-    let ende = start.sekunden().saturating_add(dauer);
-    if nur_abends || !matches!(grund, "fertig" | "grenze" | "zeitfenster" | "gpu") {
-        return ende.saturating_add(PAUSE);
+pub(super) fn vorrang(d: &Dienst) {
+    let aktiv = d
+        .lokale_ki
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .aktiv();
+    if aktiv && !frei(d) {
+        let mut a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
+        if a.betrieb == Betrieb::Analysiert {
+            a.vorrang = true;
+            a.abbruch.store(true, std::sync::atomic::Ordering::Release);
+            a.betrieb = Betrieb::Abbruch;
+        }
     }
-    // Ein schneller Lauf verschiebt den Takt nicht. Nach einem langen Lauf
-    // bleibt mindestens eine Minute Ruhe. Verpasste Starts werden nie gestapelt.
-    start
-        .sekunden()
-        .saturating_add(TAKT)
-        .max(ende.saturating_add(60))
 }
 
 fn abendtermin(jetzt: Zeitpunkt) -> Option<Datum> {
@@ -87,7 +90,7 @@ fn abendtermin(jetzt: Zeitpunkt) -> Option<Datum> {
         })
 }
 
-fn frei(d: &Dienst) -> bool {
+pub(super) fn frei(d: &Dienst) -> bool {
     if d.update_offen() {
         return false;
     }
@@ -148,20 +151,6 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn kurze_laeufe_verschieben_den_takt_nicht_und_fehler_bremsen() -> Result<(), String> {
-        let start = Zeitpunkt::aus_sekunden(1000).ok_or("Start")?;
-        for grund in ["fertig", "zeitfenster", "gpu", "grenze"] {
-            assert_eq!(naechster_start(start, 15, false, grund), 1300);
-            assert_eq!(naechster_start(start, 360, false, grund), 1420);
-        }
-        for grund in ["frist", "speicher", "abbruch", "integritaet", "ablage"] {
-            assert_eq!(naechster_start(start, 10, false, grund), 2810);
-        }
-        assert_eq!(naechster_start(start, 10, true, "fertig"), 2810);
-        Ok(())
-    }
-
-    #[test]
     fn boersenschluss_und_tageswechsel_beenden_den_leerlauf() -> Result<(), String> {
         let tag = Datum::neu(2026, 12, 11).ok_or("Tag")?;
         let zeit = |tag, stunde| Zeitpunkt::frankfurt(tag, stunde, 0, 0).ok_or("Uhrzeit");
@@ -208,7 +197,7 @@ mod tests {
         let v = vorschau(&daten, zeit(tag, 3)?)?;
         assert_eq!(v.offen.len(), 4);
         assert_eq!(v.offen.first().map(|b| b.tag), Some(tag));
-        assert_eq!(v.offen.last().map(|b| b.tag), Some(gestern));
+        assert_eq!(v.offen.get(2).map(|b| b.tag), Some(gestern));
         fs::remove_dir_all(&daten).map_err(|e| e.to_string())?;
         Ok(())
     }

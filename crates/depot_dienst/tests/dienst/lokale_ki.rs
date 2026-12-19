@@ -260,7 +260,7 @@ fn lokale_ki_takt_uebernimmt_aus_und_wechselt_nur_ueber_aufgaben() -> Result<(),
     let lesen = || std::fs::read_to_string(&pfad).map_err(|e| e.to_string());
     let seite = get(&d, "/aufgaben", zeit);
     assert!(seite.contains("Lokale KI ist ausgeschaltet."));
-    assert!(seite.contains("Alle 5 Minuten auf offene Belege prüfen"));
+    assert!(seite.contains("Bei offenen Belegen höchstens einmal pro Stunde"));
     assert!(senden("/aufgaben/lokale-ki", "falsch", "abend").contains("403"));
     assert!(senden(AKTION, TOKEN, "abend").contains("303"));
     assert_eq!(lesen()?, alt);

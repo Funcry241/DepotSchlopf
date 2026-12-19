@@ -57,11 +57,11 @@ impl Steuerung {
     }
 }
 
-fn ordner(daten: &Path) -> PathBuf {
+pub(super) fn ordner(daten: &Path) -> PathBuf {
     daten.join("lokale-ki")
 }
 
-fn datei(pfad: &Path, max: u64) -> io::Result<Option<String>> {
+pub(super) fn datei(pfad: &Path, max: u64) -> io::Result<Option<String>> {
     let m = match fs::symlink_metadata(pfad) {
         Ok(m) => m,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
