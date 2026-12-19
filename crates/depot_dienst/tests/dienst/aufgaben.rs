@@ -405,6 +405,7 @@ fn dunkle_papierzeile_und_not_halt_auch_bei_fehlern() -> Result<(), String> {
     let d = dienst(ordner()?, false);
     let zeit = donnerstag(11, 0)?;
     let start = get(&d, "/", zeit);
+    let start = stil(&d, &start, zeit)?;
     assert_eq!(start.matches("--papier-grund:").count(), 1);
     assert!(start.contains("--papier-grund:#251b1d;"));
     assert!(start.contains("--text:#efe6d3;"));

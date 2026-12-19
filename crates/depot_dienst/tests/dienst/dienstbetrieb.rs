@@ -75,7 +75,7 @@ fn antworten_verbieten_einbetten_und_fremde_skripte() -> Result<(), String> {
         assert!(r.contains(kopf), "{kopf}");
     }
     assert!(!r.contains("<script>"), "kein eingebettetes Skript");
-    assert!(r.contains("<script src=\"/app.js\"></script>"));
+    assert!(r.contains("<script src=\"/app-"));
     Ok(())
 }
 
@@ -1752,7 +1752,7 @@ fn gemeinsamer_kopf_fuehrt_in_allen_bereichen_zur_startseite() -> Result<(), Str
             assert!(kopf_html.contains(element), "{pfad}: {element}");
             assert_eq!(html.matches(element).count(), 1, "{pfad}: {element}");
         }
-        assert_eq!(html.matches("src=\"/app.js\"").count(), 1, "{pfad}");
+        assert_eq!(html.matches("src=\"/app-").count(), 1, "{pfad}");
         if pfad == "/" || pfad.starts_with("/echt/") {
             assert!(!html.contains("data-teil=\"/teil/kopf"), "{pfad}");
             assert!(!html.contains("••••1234"), "{pfad}");

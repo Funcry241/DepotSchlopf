@@ -93,8 +93,8 @@ pub(crate) const MAUS_FIGUR: &str = r##"<svg viewBox="0 0 100 100" aria-hidden="
 pub(crate) fn figuren() -> String {
     format!(
         r##"<div id="kopffiguren" class="kopffiguren" data-denkt="niemand" data-otter="ruht">
-<details class="kopffigur dachs"><summary>{DACHS_FIGUR}<span class="tierstand"><b>Dachs</b><span data-tier="dachs">Wird geprüft</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-dachs"></span></details>
-<details class="kopffigur maus"><summary>{MAUS_FIGUR}<span class="tierstand"><b>Maus</b><span data-tier="maus">Wird geprüft</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-maus"></span></details>
+<details class="kopffigur dachs"><summary>{DACHS_FIGUR}<span class="tierstand"><b>Dachs</b><span data-tier="dachs">–</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-dachs"></span></details>
+<details class="kopffigur maus"><summary>{MAUS_FIGUR}<span class="tierstand"><b>Maus</b><span data-tier="maus">–</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-maus"></span></details>
 <details class="kopffigur kopf-otter"><summary><svg viewBox="0 0 100 100" aria-hidden="true" focusable="false" class="werkzeichen">
 <circle cx="50" cy="50" r="48" fill="#203431" stroke="#dcdbc9" stroke-width="3"/>
 <g fill="#f3efdb" stroke-linecap="round" stroke-linejoin="round">
@@ -112,7 +112,7 @@ pub(crate) fn figuren() -> String {
 <path fill="#352a20" d="M74 67Q79 59 85 63Q92 71 84 70Q79 69 76 71Q71 71 74 67Z"/>
 <g fill="#352a20" stroke="none"><circle cx="76" cy="58.5" r="2.1"/><circle cx="82.8" cy="55" r="2.3"/><circle cx="89.5" cy="57.5" r="2.1"/></g>
 </g>
-</g></svg><span class="tierstand"><b>Otter</b><span data-tier="otter">Wird geprüft</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-otter"></span></details></div>"##
+</g></svg><span class="tierstand"><b>Otter</b><span data-tier="otter">–</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-otter"></span></details></div>"##
     )
 }
 

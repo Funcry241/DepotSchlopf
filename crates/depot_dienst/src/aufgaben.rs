@@ -743,6 +743,11 @@ pub(super) fn gateway_aufgaben(
     (offen("gateway"), offen("echt-gateway"))
 }
 
+pub(super) fn offene_anzahl(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Option<usize> {
+    let a = stand(d, u, jetzt);
+    a.hinweise.is_empty().then(|| anzahl(&a.liste))
+}
+
 pub(super) fn lampe(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
     let liste = stand(d, u, jetzt);
     tafel(&liste.liste, &liste.hinweise)
