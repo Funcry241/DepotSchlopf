@@ -1,5 +1,7 @@
 //! Gemeinsame, schreibfreie Auswertung der Papierorders für Anzeige und Beratung.
 
+pub mod raster;
+
 use depot_journal::{AuftragsLage, AuftragsZustand, Stand};
 use depot_kern::{Cent, Datum, Herkunft, Isin, Preis, Rundung, TopfId, Zeitpunkt};
 pub use depot_regelwerk::{Anlass, Richtung};
