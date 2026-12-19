@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: cafefc9dac9e6b1e8bbc4454690359ae17732b9e
+          ref: 91e383c93193c44a20eefdabba8dc91b6ba0693f
           persist-credentials: false
       - name: Firefox mit isoliertem Profil und lokalen Testdaten
         shell: python
