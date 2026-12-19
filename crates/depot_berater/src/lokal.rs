@@ -32,7 +32,7 @@ const ANALYSE: Duration = Duration::from_secs(85);
 fn agent(frist: Duration) -> ureq::Agent {
     // Derselbe Agent lädt unter Windows auch das Ollama-Archiv per HTTPS.
     ureq::Agent::config_builder()
-        .tls_config(crate::netz::tls_config())
+        .tls_config(depot_berater::netz::tls_config())
         .max_redirects(0)
         .proxy(None)
         .timeout_connect(Some(KURZ))
