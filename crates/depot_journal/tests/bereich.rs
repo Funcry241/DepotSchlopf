@@ -320,3 +320,39 @@ fn parallele_einrichtung_ordnet_genau_ein_konto_zu() -> Ergebnis {
         Ok(())
     })
 }
+
+#[test]
+fn stkcash_ohne_passende_bindung_bleibt_gesperrt() -> Ergebnis {
+    let ordner = Ordner::neu("stkcash")?;
+    let echt = Bereich::<Echt>::einrichten(&ordner.0, "U61723")?;
+    let zeit = depot_kern::Zeitpunkt::lies("2026-12-19T10:00:00Z").ok_or("Zeit")?;
+    assert!(
+        !echt
+            .belege_gatewaykontoart(zeit, Some("STKCASH"))?
+            .ist_cash()
+    );
+    fs::write(echt.daten().join("stkcash.bindung"), [b'a'; 96])?;
+    assert!(
+        !echt
+            .letzte_gatewaykontoart()?
+            .ok_or("Beleg fehlt")?
+            .ist_cash()
+    );
+    let pfad = echt.daten().join("gateway-kontoart.txt");
+    fs::write(
+        &pfad,
+        format!("echt-gateway-kontoart-v2;U61723;{zeit};STKCASH\n"),
+    )?;
+    assert!(
+        !echt
+            .letzte_gatewaykontoart()?
+            .ok_or("Beleg fehlt")?
+            .ist_cash()
+    );
+    fs::write(
+        &pfad,
+        format!("echt-gateway-kontoart-v2;U61723;{zeit};CASH\n"),
+    )?;
+    assert!(echt.letzte_gatewaykontoart().is_err());
+    Ok(())
+}

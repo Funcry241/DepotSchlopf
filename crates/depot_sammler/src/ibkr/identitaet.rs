@@ -143,8 +143,12 @@ fn cash_bestaetigt(
     beleg: &depot_journal::bereich::GatewayKontoart,
     beginn: Zeitpunkt,
 ) -> bool {
-    rohwert.is_some_and(|wert| wert.trim().eq_ignore_ascii_case("CASH"))
-        && beleg.zeit == beginn
+    // Der frisch gelesene Wert muss zum kontogebundenen Beleg passen.
+    rohwert.is_some_and(|wert| {
+        let aktuell = wert.trim();
+        (wert == "STKCASH" || aktuell.eq_ignore_ascii_case("CASH"))
+            && beleg.rohwert.as_deref() == Some(aktuell)
+    }) && beleg.zeit == beginn
         && beleg.ist_cash()
 }
 
@@ -258,6 +262,11 @@ mod tests {
                 "2026-11-02T10:00:02Z",
                 vec!["U98233".into()],
                 Some("CASH".into()),
+            ),
+            (
+                "2026-11-02T10:00:03Z",
+                vec!["U61723".into()],
+                Some("STKCASH".into()),
             ),
         ] {
             assert!(pruefe(zeit, konten, wert).is_err());

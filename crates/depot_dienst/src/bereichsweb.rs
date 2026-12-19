@@ -96,7 +96,7 @@ fn haltbedienung(
                     "/aufgaben#echtweg"
                 };
                 let frage = if grund.to_ascii_uppercase().ends_with("(STKCASH).") {
-                    "<p>Frage an den IBKR-Support zum Kopieren</p><blockquote>Die TWS-API meldet im Feld TradingType-S den Wert STKCASH. Steht dieser Wert ausschließlich für ein Cash-Konto ohne Margin? Wo ist die Zuordnung dokumentiert?</blockquote>"
+                    "<p>Bei bereits verifiziertem Cash-Konto die persönliche Bindungsdatei unter <code>daten/echt/stkcash.bindung</code> ablegen und unter „Prüfen, welches Konto angemeldet ist“ die Kontoart neu abrufen. Bei einem anderen Konto bleibt diese Kennung gesperrt.</p><p>Frage an den IBKR-Support zum Kopieren</p><blockquote>Die TWS-API meldet im Feld TradingType-S den Wert STKCASH. Steht dieser Wert ausschließlich für ein Cash-Konto ohne Margin? Wo ist die Zuordnung dokumentiert?</blockquote>"
                 } else {
                     ""
                 };
@@ -193,6 +193,9 @@ fn echt_gateway_uebersicht(d: &Dienst, bereich: &Bereich<Echt>) -> String {
         plan.0, plan.1
     );
     let ergebnis = match bereich.letzte_gatewaykontoart() {
+        Ok(Some(beleg)) if beleg.ist_cash() && beleg.rohwert.as_deref() == Some("STKCASH") => {
+            "<p>Cash-Konto bestätigt. STKCASH gilt nur für dieses verifizierte Echtkonto.</p>"
+        }
         Ok(Some(beleg)) if beleg.ist_cash() => "<p>Cash-Konto bestätigt.</p>",
         _ => "",
     };
