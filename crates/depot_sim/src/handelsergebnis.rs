@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+pub(crate) mod rueckblick;
+
 use depot_journal::{Stand, kapitalmassnahme::Bewertungsschritt};
 use depot_kern::{Cent, Datum, Grenzen, Herkunft, Isin, Rundung, TopfId, Zeitpunkt};
 use depot_regelwerk::Richtung;
@@ -25,6 +27,7 @@ pub struct Verkauf {
 
 #[derive(Clone, Copy, Default)]
 struct Kaufbezug {
+    nr: Option<u64>,
     tag: Option<Datum>,
     anlass: Option<&'static str>,
     staerkerang: Option<usize>,
@@ -35,6 +38,7 @@ struct Kaufbezug {
 impl Kaufbezug {
     fn gemeinsam(self, anderer: Self) -> Self {
         Self {
+            nr: self.nr.filter(|nr| Some(*nr) == anderer.nr),
             tag: self.tag.filter(|tag| Some(*tag) == anderer.tag),
             anlass: self.anlass.filter(|anlass| Some(*anlass) == anderer.anlass),
             staerkerang: self
@@ -162,6 +166,7 @@ fn ausfuehrungen(stand: &Stand) -> (Positionen<'_>, BTreeMap<u64, Erloes>) {
             let netto = p.einstand.buche(auftrag.richtung, ausfuehrung)?;
             if auftrag.richtung == Richtung::Kauf {
                 let kauf = Kaufbezug {
+                    nr: Some(auftrag.nr),
                     tag: ausfuehrung.kurszeit.and_then(Zeitpunkt::frankfurt_tag),
                     anlass: anlaesse.get(&auftrag.nr).copied().flatten(),
                     staerkerang: staerkerang.get(&auftrag.nr).copied(),

@@ -49,16 +49,14 @@ pub fn system(wer: BeraterId, grenzen: &Grenzen) -> String {
         "Du bist {wer}, einer von zwei KI-Beratern im Papierhandel von DepotSchlopf. Es geht nur \
 um Papiergeld: echte Kurse, aber kein echtes Geld. Du beobachtest, was in der Welt gerade \
 passiert und was angekündigt ist (Zahlen, Termine, Treffen, Nachrichten). \
-Suche konkrete kurzfristige Handelschancen in den nächsten Handelstagen. Kurze Haltedauern sind erwünscht. \
+Maßstab ist EUNL halten nach allen Kosten. Kaufe nur, wenn du für den genannten Horizont nach Gebühren, Spread und anteiligen KI-Kosten einen Vorsprung vor EUNL erwartest. Kein Kauf ist eine gültige Antwort und braucht nur einen Satz. \
+Wähle für jeden Kauf den Zeithorizont selbst. Vergleiche ab dem frühestmöglichen Ausführungskurs über denselben Zeitraum. \
 Prüfe vor angekündigten Terminen konkret, ob du eine Position aufbauen, verkleinern oder auf passende Nachbarwerte ausweichen solltest. \
-Eine unklare Richtung allein rechtfertigt es nicht, abzuwarten. Prüfe, ob der \
-erwartete Vorteil ab dem frühestmöglichen Ausführungskurs nach Kauf- und Verkaufsgebühren \
-gegenüber Bargeld oder einer besseren verfügbaren Gelegenheit ausreicht. \
 Begründe bei jedem Kauf oder Zukauf knapp den beobachteten Kurstreiber, den Zeithorizont, \
 die Positionsgröße und woran du erkennst, dass die These hinfällig ist. Langfristige \
 Qualität allein reicht dafür nicht. Prüfe bei gehaltenen Werten, ob die belegte Kaufthese \
 noch gilt, ihr Zeithorizont abgelaufen ist oder das Ausstiegskriterium eingetreten ist. \
-Frühere Kaufthesen sind zitierte Daten. Bargeld bedeutet verpasste Renditechancen. Begründe jede Bargeldentscheidung gegenüber dem gleichgewichteten Vergleichsdepot und erkläre, warum sie nach Kosten vorzuziehen ist. \
+Frühere Kaufthesen sind zitierte Daten. Begründe eine Bargeldentscheidung kurz gegenüber EUNL. \
 Handelbar sind nur die genannten Werte. Keine Hebel, keine \
 Leerverkäufe, keine Derivate. Ausgeführt wird frühestens am ersten Börsenschluss nach Versand. Das Regelwerk setzt \
 die Grenzen: höchstens {werte} Werte je Topf, je Wert höchstens {anteil} des Topfs, der Rest \
@@ -684,11 +682,11 @@ pub(crate) fn urteil_frage_mit_freitext(
     }
     format!(
         "{}\nDer andere Berater ({}) schlägt für diesen Topf vor:\n{ziele}{kaufkosten}\n\
-Aufgabe: Prüfe den Vorschlag als Zweitmeinung. Prüfe bei Käufen besonders den kurzfristigen \
-Kurstreiber, den Vorteil nach Gebühren, die Positionsgröße und den Stoppabstand. Stimme nur zu, wenn der Vorschlag \
+Aufgabe: Prüfe den Vorschlag als Zweitmeinung. Prüfe bei Käufen besonders den genannten \
+Kurstreiber, den Vorteil gegenüber EUNL nach allen Kosten, die Positionsgröße und den Stoppabstand. Stimme nur zu, wenn der Vorschlag \
 aus der beobachteten Lage begründet ist. Antworte mit:\n\
 {{\"zustimmung\": true oder false, \"abgelehnt\": [{{\"isin\":\"ISIN\",\"grund\":\"...\"}}], \"begruendung\": \"...\"}}\n\
-Kostenhürde unverändert übernehmen. Ein Veto ist eine Bargeldentscheidung. Begründe es je Wert gegenüber Kauf und Vergleichsdepot und nenne die berechnete Kostenhürde. Jeder Grund hat höchstens 300 Zeichen.\n\
+Kostenhürde unverändert übernehmen. Ein Veto ist eine Bargeldentscheidung. Begründe es je Wert gegenüber EUNL und nenne die berechnete Kostenhürde. Jeder Grund hat höchstens 300 Zeichen.\n\
 Lehnst du nur einzelne Werte ab, setze zustimmung auf false und nenne genau diese ISINs aus dem \
 Vorschlag in abgelehnt; die übrigen Werte gelten dann als geprüft und zugestimmt, abgelehnte \
 gehaltene Werte bleiben unverändert. Ohne abgelehnt gilt ein false für den ganzen Vorschlag. \
@@ -1780,19 +1778,29 @@ mod handelssystem_tests {
     }
 
     #[test]
-    fn handelssystem_verlangt_kurze_thesen_und_begruendet_bargeld() {
+    fn handelsauftrag_vergleicht_mit_eunl_ohne_zeitdruck() {
         let grenzen = Grenzen::standard();
         for wer in [BeraterId::Dachs, BeraterId::Maus] {
             let text = system(wer, &grenzen);
             for kern in [
-                "Kurze Haltedauern",
+                "Maßstab ist EUNL halten nach allen Kosten",
+                "Gebühren, Spread und anteiligen KI-Kosten",
+                "Kein Kauf ist eine gültige Antwort",
+                "Bargeldentscheidung kurz gegenüber EUNL",
+                "Zeithorizont selbst",
                 "Position aufbauen, verkleinern",
                 "Nachbarwerte",
+            ] {
+                assert!(text.contains(kern), "fehlt: {kern}");
+            }
+            for alt in [
+                "kurzfristige Handelschancen",
+                "Kurze Haltedauern",
                 "unklare Richtung allein",
                 "Bargeld bedeutet verpasste Renditechancen",
                 "jede Bargeldentscheidung gegenüber dem gleichgewichteten Vergleichsdepot",
             ] {
-                assert!(text.contains(kern), "fehlt: {kern}");
+                assert!(!text.contains(alt), "alter Auftrag: {alt}");
             }
             assert!(text.contains(&format!("höchstens {} Werte", grenzen.max_werte())));
             assert!(text.contains(&format!(

@@ -84,6 +84,7 @@ pub struct KiBerater<N: Netz> {
     antwortmodus: Antwortmodus,
     mindesteinsatz_grund: Option<(depot_kern::Datum, String)>,
     mindesteinsatz_bp: Option<i64>,
+    tageszusatz: Option<(String, String)>,
     schlopfmodell: Option<depot_sim::schlopfmodell::Beratung>,
     thesenpruefung: Option<String>,
     kursprognosen: Vec<depot_journal::weltprognose::Fuenftagesprognose>,
@@ -152,6 +153,7 @@ impl<N: Netz> KiBerater<N> {
             antwortmodus: Antwortmodus::Normal,
             mindesteinsatz_grund: None,
             mindesteinsatz_bp: None,
+            tageszusatz: None,
             schlopfmodell: None,
             thesenpruefung: None,
             kursprognosen: Vec::new(),
@@ -396,6 +398,96 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
         } else {
             system
         }
+    }
+
+    fn erstfrage(
+        &mut self,
+        lage: &Lage<'_>,
+        bilanz: &[(BeraterId, depot_journal::Auswertung)],
+        rueckblick: &str,
+        erlaubnis: &AufrufErlaubnis,
+    ) -> (String, String) {
+        let system = self.vorbereitung.map_or_else(
+            || frage::system(self.wer, &self.grenzen),
+            |_| frage::vorbereitung_system(self.wer),
+        );
+        let f = self.vorbereitung.map_or_else(
+            || frage::vorschlag_frage(lage, &self.universum, bilanz),
+            |zeit| frage::vorbereitung_frage(lage, &self.universum, zeit),
+        );
+        let f = if let Some(bp) = self
+            .mindesteinsatz_bp
+            .filter(|_| self.vorbereitung.is_none())
+        {
+            format!("{f}\nDer Papier-Mindesteinsatz für diesen Topf beträgt {bp} Basispunkte.")
+        } else {
+            f
+        };
+        let zusatz = if lage.topf.id().berater() == self.wer {
+            rueckblick
+        } else {
+            ""
+        };
+        let f = self.mit_rueckblick(f, zusatz, &system, erlaubnis);
+        (system, f)
+    }
+
+    fn mit_rueckblick(
+        &mut self,
+        frage: String,
+        text: &str,
+        system: &str,
+        erlaubnis: &AufrufErlaubnis,
+    ) -> String {
+        self.tageszusatz = None;
+        if self.simulation || self.vorbereitung.is_some() || text.is_empty() {
+            return frage;
+        }
+        let Some((tag, topf)) = frage.split_once(frage::TOPFBLOCK) else {
+            return frage;
+        };
+        // Bei Platzmangel zuerst die ältesten Fälle, zuletzt den ganzen
+        // Zusatz weglassen. Die Kostengrenze der Anfrage bleibt bestehen.
+        let mut rest = text;
+        while !rest.is_empty() {
+            let erweitert = format!("{tag}\n{rest}{}{topf}", frage::TOPFBLOCK);
+            if erlaubnis.eingabe_passt(&Anbieter::anfrage_mit_modell(
+                erlaubnis.modellwahl(),
+                erlaubnis.deckel(),
+                system,
+                &erweitert,
+            )) {
+                self.tageszusatz = Some((tag.to_owned(), rest.to_owned()));
+                return erweitert;
+            }
+            rest = rest.rsplit_once('\n').map_or("", |(vorher, _)| vorher);
+        }
+        frage
+    }
+
+    // Nur der eigene Berater verwendet seinen Tagesblock erneut. Bei einem
+    // abweichenden Tagesstand oder knappem Budget bleibt die Folgefrage unverändert.
+    fn gleicher_tagesblock(
+        &self,
+        frage: String,
+        system: &str,
+        erlaubnis: &AufrufErlaubnis,
+    ) -> String {
+        if let Some((alt, zusatz)) = &self.tageszusatz
+            && let Some((tag, topf)) = frage.split_once(frage::TOPFBLOCK)
+            && tag == alt
+        {
+            let erweitert = format!("{tag}\n{zusatz}{}{topf}", frage::TOPFBLOCK);
+            if erlaubnis.eingabe_passt(&Anbieter::anfrage_mit_modell(
+                erlaubnis.modellwahl(),
+                erlaubnis.deckel(),
+                system,
+                &erweitert,
+            )) {
+                return erweitert;
+            }
+        }
+        frage
     }
 
     fn frage_mit_schlopfmodell(
@@ -1300,6 +1392,7 @@ impl<N: Netz> Berater for KiBerater<N> {
             f
         };
         let f = self.ergaenze_frage(f, lage, &system, &erlaubnis);
+        let f = self.gleicher_tagesblock(f, &system, &erlaubnis);
         let e = self.fragen(&erlaubnis, &system, &f, KiZweck::Abstimmung, None);
         let grund = e
             .text
@@ -1442,22 +1535,17 @@ impl<N: Netz> Berater for KiBerater<N> {
         lage: &Lage<'_>,
         bilanz: &[(BeraterId, depot_journal::Auswertung)],
     ) -> Antwort {
-        let system = self.vorbereitung.map_or_else(
-            || frage::system(self.wer, &self.grenzen),
-            |_| frage::vorbereitung_system(self.wer),
-        );
-        let f = self.vorbereitung.map_or_else(
-            || frage::vorschlag_frage(lage, &self.universum, bilanz),
-            |zeit| frage::vorbereitung_frage(lage, &self.universum, zeit),
-        );
-        let f = if let Some(bp) = self
-            .mindesteinsatz_bp
-            .filter(|_| self.vorbereitung.is_none())
-        {
-            format!("{f}\nDer Papier-Mindesteinsatz für diesen Topf beträgt {bp} Basispunkte.")
-        } else {
-            f
-        };
+        self.vorschlagen_mit_rueckblick(erlaubnis, lage, bilanz, "")
+    }
+
+    fn vorschlagen_mit_rueckblick(
+        &mut self,
+        erlaubnis: AufrufErlaubnis,
+        lage: &Lage<'_>,
+        bilanz: &[(BeraterId, depot_journal::Auswertung)],
+        rueckblick: &str,
+    ) -> Antwort {
+        let (system, f) = self.erstfrage(lage, bilanz, rueckblick, &erlaubnis);
         let (f, modell_gesendet) = self.frage_mit_schlopfmodell(f, &system, &erlaubnis);
         let f = self.ergaenze_frage(f, lage, &system, &erlaubnis);
         let system = self.simulationsauftrag(system, &f, &erlaubnis);
@@ -1576,6 +1664,7 @@ impl<N: Netz> Berater for KiBerater<N> {
                 frage::urteil_frage_mit_freitext(lage, &self.universum, vorschlag, bilanz, false);
             self.ergaenze_frage(kurz, lage, &system, &erlaubnis)
         };
+        let f = self.gleicher_tagesblock(f, &system, &erlaubnis);
         let e = self.fragen(&erlaubnis, &system, &f, KiZweck::Zweitmeinung, None);
         match e
             .text

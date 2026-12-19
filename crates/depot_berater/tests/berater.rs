@@ -2869,3 +2869,34 @@ fn langfrist_nur_in_der_simulierten_erstmeinung_ohne_zusaetzliche_anfrage() -> R
     }
     Ok(())
 }
+
+#[test]
+fn rueckblick_bleibt_im_eigenen_tagesblock() -> Result<(), String> {
+    let mut ort = Ort::neu()?;
+    let mut netz = Attrappe::default();
+    netz.antworten.push_back(claude(VORSCHLAG, 100, 100, 0));
+    netz.antworten.push_back(claude(
+        r#"{"zustimmung":true,"begruendung":"Test"}"#,
+        100,
+        100,
+        0,
+    ));
+    let mut dachs = berater(&ort, BeraterId::Dachs, netz)?;
+    let e = ort.erlaubnis(BeraterId::Dachs, 1)?;
+    let antwort = mit_lage(|l| dachs.vorschlagen_mit_rueckblick(e, l, &[], "KI-Kosten Testfall"))?;
+    let v = some(antwort.vorschlag, "Vorschlag")?;
+    let e = ort.erlaubnis(BeraterId::Dachs, 1)?;
+    let _ = mit_lage(|l| dachs.pruefen(e, l, &v))?;
+    assert_eq!(dachs.netz().gesendet.len(), 2);
+    let auftrag = zitiere(&depot_berater::frage::system(
+        BeraterId::Dachs,
+        &depot_kern::Grenzen::standard(),
+    ));
+    for (_, _, inhalt) in &dachs.netz().gesendet {
+        assert!(inhalt.contains(&auftrag));
+        assert!(!inhalt.contains("Vergleichsdepot"));
+        let (tag, _) = some(inhalt.split_once("cache_control"), "Tagesblock")?;
+        assert_eq!(tag.matches("KI-Kosten Testfall").count(), 1);
+    }
+    Ok(())
+}

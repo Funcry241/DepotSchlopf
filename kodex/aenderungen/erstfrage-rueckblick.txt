@@ -1,0 +1,16 @@
+klasse: Funktion
+zweck: Handelsauftrag auf EUNL nach Kosten ausrichten, eigene Papierergebnisse und Kosten anzeigen, Messabschnitte trennen. Otter hat den Auftragswechsel am 19.12.2026 freigegeben.
+pfade:
+crates/depot_berater/src/frage.rs
+crates/depot_berater/src/ki.rs
+crates/depot_berater/tests/berater.rs
+crates/depot_dienst/src/analyse/ki_kosten.rs
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_dienst/src/papiervergleich/wechsel.rs
+crates/depot_sim/src/handelsergebnis.rs
+crates/depot_sim/src/handelsergebnis/rueckblick.rs
+crates/depot_sim/src/lauf.rs
+crates/depot_sim/src/papiertag.rs
+crates/depot_sim/src/papiervergleich.rs
+crates/depot_sim/src/szenario.rs
+crates/depot_sim/tests/papiertag.rs

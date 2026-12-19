@@ -45,6 +45,7 @@ impl Tokenbelege {
 }
 
 struct Aufruf {
+    zusatz: Option<usize>,
     tag: Datum,
     wer: BeraterId,
     zweck: String,
@@ -87,6 +88,7 @@ impl Gespraechsbelege {
                 .and_modify(|beleg| *beleg = None)
                 .or_insert_with(|| {
                     Some(Aufruf {
+                        zusatz: e.frage.as_deref().and_then(zusatzlaenge),
                         tag,
                         wer,
                         zweck: e.zweck.clone(),
@@ -97,6 +99,15 @@ impl Gespraechsbelege {
                 });
         }
     }
+}
+
+// Der Anbieter weist nur die gesamte Eingabe aus. Für den Zusatz
+// deshalb denselben konservativen Byte-Deckel wie beim Versand angeben.
+fn zusatzlaenge(frage: &str) -> Option<usize> {
+    let (tag, _) = frage.split_once("\nTopflage:\n")?;
+    let (_, rest) = tag.rsplit_once("\nKI-Kosten ")?;
+    let zusatz = format!("\nKI-Kosten {rest}");
+    Some(depot_kern::json::zitiere(&zusatz).len().saturating_sub(2))
 }
 
 fn berater(wer: &str) -> Option<BeraterId> {
@@ -175,6 +186,7 @@ pub(super) fn bericht(
     );
     let mut je_tag = BTreeMap::<(Datum, &str), Tagessumme>::new();
     let mut aufrufe = String::new();
+    let mut zusatz = String::new();
     let mut gesamt = Tagessumme::default();
     for (nr, b) in stand
         .ki()
@@ -195,6 +207,15 @@ pub(super) fn bericht(
             .get(&nr)
             .and_then(Option::as_ref)
             .filter(|a| a.tag == b.datum && a.wer == b.berater && a.zweck == zweck.text());
+        if zweck == depot_journal::KiZweck::Erstmeinung
+            && let Some(n) = aufruf.and_then(|a| a.zusatz)
+        {
+            let _ = writeln!(
+                zusatz,
+                "- {} · {wer} · Buchung {nr} · höchstens {n} zusätzliche Eingabe-Token",
+                b.datum
+            );
+        }
         let ein = aufruf.and_then(|a| a.ein);
         let aus = aufruf.and_then(|a| a.aus);
         let cache = aufruf.and_then(|a| a.cache);
@@ -224,6 +245,10 @@ pub(super) fn bericht(
         gesamt.offen
     );
     tagessummen(&mut text, je_tag, &belege.gemini);
+    if !zusatz.is_empty() {
+        text.push_str("\n### Rückblick je Erstfrage\n\nObergrenze aus der Länge des Zusatzes in der Anfrage. Der Anbieter zählt nur die gesamte Eingabe.\n\n");
+        text.push_str(&zusatz);
+    }
     if !aufrufe.is_empty() {
         text.push_str("\n### Buchungen je Entscheidung\n\n| Tag | KI | Zyklus | Entscheidungsphase | Buchung | Betrag | Status | Token ein | Token aus | Cache geschrieben | Cache gelesen |\n|---|---|---:|---|---:|---:|---|---:|---:|---:|---:|\n");
         text.push_str(&aufrufe);
@@ -463,7 +488,11 @@ mod tests {
             .map_err(|e| format!("{e:?}"))?;
         assert!(ausserhalb.buchung().reserviert > Cent::NULL);
         let zeit = Zeitpunkt::neu(bis, 12, 0, 0).ok_or("Zeit")?;
-        let gespr = gespraech(zeit, zweite.buchungsnummer());
+        let mut gespr = gespraech(zeit, zweite.buchungsnummer());
+        gespr.frage = Some(
+            "Datum: heute\nKI-Kosten im Papierbereich · noch zu wenige Tage\nTopflage:\nTest"
+                .into(),
+        );
         let werte = [(von, Cent(100_000)), (bis, Cent(100_100))].into();
         let zeitraum = Zeitraum { von, bis };
         let mut belege = Gespraechsbelege::default();
@@ -491,6 +520,7 @@ mod tests {
             )
         };
         let text = bericht_mit(&werte, &belege);
+        assert!(text.contains("zusätzliche Eingabe-Token"));
         assert!(text.contains("Nettovorsprung offen. Noch reservierte KI-Kosten"));
         assert!(text.contains(&format!(
             "| Dachs | {kosten} | 0,00 € (0) | 0 von 1 | – | – | – | – |"
@@ -531,6 +561,7 @@ mod tests {
         assert_eq!(anteil_bp(Cent(1), Cent(3), true), Some(3_334));
         belege.erfasse(&[gespr], 0);
         let text = bericht_mit(&werte, &belege);
+        assert!(!text.contains("zusätzliche Eingabe-Token"));
         assert!(text.contains("Nettovorsprung offen. Noch reservierte KI-Kosten"));
         assert!(text.contains(&format!(
             "| Maus | 0,00 € | {betrag} (1) | 0 von 1 | – | – | – | – |"
