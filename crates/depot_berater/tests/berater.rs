@@ -721,6 +721,11 @@ fn quellengewinn_nur_in_der_papiererstmeinung_auch_bei_vormerkung() -> Result<()
             assert_eq!(b.netz().gesendet.len(), 1);
             let (_, _, roh) = some(b.netz().gesendet.first(), "Aufruf")?;
             assert_eq!(roh.contains("ohne_quelle"), erwartet);
+            let s2 = erwartet && wer == BeraterId::Dachs;
+            assert_eq!(roh.contains("chance_5_bp"), s2);
+            assert_eq!(roh.contains("ohne KI-Kosten, die EUNL-Kursrendite"), s2);
+            assert_eq!(b.chancenfrage().map(|(_, w)| w), s2.then_some(true));
+            assert_eq!(b.chancenfrage(), None);
             assert_eq!(b.quellenvoten().contains_key(&sap()?), erwartet);
         }
     }
@@ -2898,5 +2903,26 @@ fn rueckblick_bleibt_im_eigenen_tagesblock() -> Result<(), String> {
         let (tag, _) = some(inhalt.split_once("cache_control"), "Tagesblock")?;
         assert_eq!(tag.matches("KI-Kosten Testfall").count(), 1);
     }
+    Ok(())
+}
+
+#[test]
+fn kurze_wiederholung_vermerkt_ausgelassene_chance() -> Result<(), String> {
+    let mut ort = Ort::neu()?;
+    let mut netz = Attrappe::default();
+    netz.antworten.push_back(claude(VORSCHLAG, 1000, 300, 0));
+    let mut dachs = berater(&ort, BeraterId::Dachs, netz)?;
+    let e = vorbedingung(
+        ort.journal
+            .reserviere_fuer(BeraterId::Dachs, tag()?, 1, KiZweck::Erstmeinung),
+        "Buchung",
+    )?;
+    let nr = e.buchungsnummer();
+    dachs.kurze_antwort_anfordern();
+    let _ = mit_lage(|l| dachs.vorschlagen(e, l))?;
+    let (_, _, text) = some(dachs.netz().gesendet.first(), "Aufruf")?;
+    assert!(!text.contains("chance_5_bp"));
+    assert_eq!(dachs.chancenfrage(), Some((nr, false)));
+    assert_eq!(dachs.chancenfrage(), None);
     Ok(())
 }

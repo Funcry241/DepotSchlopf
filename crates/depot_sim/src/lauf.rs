@@ -1070,11 +1070,35 @@ pub(crate) fn belege_ki(
     j: &mut Journal,
     berater: &mut dyn Berater,
 ) -> Result<(), depot_journal::JournalFehler> {
+    let frage = berater.chancenfrage();
+    let mut zusatz = None;
     if let Some(aufruf) = berater.aufruf() {
         j.belege_ki_aufruf(&aufruf)?;
+        if let Some((nr, enthalten)) = frage
+            && nr == aufruf.nr
+            && let Some(b) = j.stand().ki().buchungen().get(nr)
+            && j.stand().ki().buchungsbereich(nr)
+                == Some(depot_journal::ki_einstellungen::KiKontobereich::Papier)
+            && matches!(
+                j.stand().ki().buchungsbeleg(nr),
+                Some((depot_journal::KiZweck::Erstmeinung, _))
+            )
+        {
+            let stand = if aufruf.frage.is_none() {
+                "kein Fragebeleg"
+            } else if enthalten {
+                "enthalten"
+            } else {
+                "weggelassen"
+            };
+            zusatz = Some((b.datum, format!("v1 {nr} {stand}")));
+        }
     }
     if let Some(abrechnung) = berater.abrechnung() {
         j.rechne_ki_ab(&abrechnung)?;
+    }
+    if let Some((datum, text)) = zusatz {
+        j.begruende(datum, "S2-Chancenfrage", &text)?;
     }
     Ok(())
 }
