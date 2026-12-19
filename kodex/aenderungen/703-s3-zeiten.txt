@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Nur passende Xetra-Zeitpunkte für Kauf, Schluss und Morgen auswerten
+pfade:
+crates/depot_sim/src/ausfuehrung/raster.rs
