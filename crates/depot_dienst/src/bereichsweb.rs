@@ -158,6 +158,16 @@ pub(crate) fn echtkontoformular(token: &str) -> String {
 
 const EINRICHTUNG: &str = "/echt/einrichtung";
 
+pub(super) fn gateway_teil(d: &Dienst) -> String {
+    let mut html = seiten::marke(&d.start);
+    if let Ok(Some(bereich)) = Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
+        html.push_str(&echt_gateway_uebersicht(d, &bereich));
+    } else {
+        html.push_str("<p>Echtkonto nicht lesbar. Bitte Einrichtung neu öffnen.</p>");
+    }
+    html
+}
+
 fn echt_gateway_uebersicht(d: &Dienst, bereich: &Bereich<Echt>) -> String {
     let (offen, kontoart) = if bereich.kontoart_ungelesen() == Ok(true) {
         (
@@ -350,11 +360,12 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                         &a.pfad,
                         "Echtkonto zugeordnet",
                         &format!(
-                            "{}<p>\
+                            "<div class=\"echtkonfiguration\"><div>{}<p>\
                              <a href=\"/papier/einrichtung#echtgeld-nachweise\">Offene Nachweise ansehen</a></p>\
-                             {}{}\
+                             {}\
                              <form method=\"post\" action=\"/echt/export\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
-                             <button>Herunterladen (ZIP mit Kontobelegen)</button></form>{halt}{ki_profil}",
+                             <button>Herunterladen (ZIP mit Kontobelegen)</button></form></div>\
+                             <div data-teil=\"/teil/echt-gateway\">{}</div></div>{halt}{ki_profil}",
                             auftragsstand(d, jetzt),
                             crate::hello::echt_uebersicht(d, bereich.konto(), jetzt),
                             echt_gateway_uebersicht(d, &bereich),

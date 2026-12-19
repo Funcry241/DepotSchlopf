@@ -421,7 +421,7 @@ fn schattenbilanz(stand: &Stand, text: &mut String) {
     };
     let ergebnisse = schatten.ergebnisse();
     let korb = ergebnisse.last().and_then(|e| e.netto);
-    text.push_str("<h4>Schattenstrategien · nur gerechnet</h4><table><tr><th>Strategie</th><th>Ergebnis netto</th><th>Abgeschlossene Trades</th><th>Abstand zum Korb</th></tr>");
+    text.push_str("<h4>Schattenstrategien · nur gerechnet</h4><table class=\"schattenwerte\"><tr><th>Strategie</th><th>Ergebnis netto</th><th>Abgeschlossene Trades</th><th>Abstand zum Korb</th></tr>");
     for e in ergebnisse {
         let abstand = e.netto.zip(korb).and_then(|(n, k)| n.checked_sub(k));
         let _ = write!(

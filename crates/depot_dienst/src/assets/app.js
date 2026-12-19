@@ -680,7 +680,8 @@
     var fach = mitTakt && ziel.closest?.("[data-lesefach]");
     var liste = url === "/teil/aufgabenliste";
     var aufgaben = url === "/teil/aufgaben";
-    var echtstand = url === "/teil/echtstand";
+    var echtstand = url === "/teil/echtstand" || url === "/teil/echt-gateway";
+    var abrufNr = 0;
     var uebersicht = url === "/teil/gemeinsam";
     var front = url === "/teil/front";
     var zuletzt = mitTakt ? ziel.innerHTML : null;
@@ -703,7 +704,9 @@
         }
         var gegenprobe = front && haltLeseprobe;
         if (gegenprobe) { gegenprobe.wartet = true; }
+        var nr = ++abrufNr;
         var t = await lade(abfrage);
+        if (echtstand && nr !== abrufNr) { return true; }
         if (g !== generation || pausiert || neuladen) { return; }
         // Eine inzwischen bestätigte Betätigung löst einen neuen Abruf aus.
         if (front && folge !== standFolge) { return true; }
@@ -726,9 +729,11 @@
               || Array.from(ziel.querySelectorAll("form[data-aenderungen]")).some(istGeaendert))) { return true; }
           var geldbewegung = papierpruefungen && ziel.querySelector("form#geldbewegung");
           if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return true; }
-          var fokusImTeil = (front || liste || uebersicht || url.startsWith("/teil/instrumente") || papierpruefungen
+          var fokusImTeil = (front || echtstand || liste || uebersicht || url.startsWith("/teil/instrumente") || papierpruefungen
             || url === "/teil/quellen" || url === "/teil/live" || statuspanel || fach) && fokus && ziel.contains(fokus);
           var fokusId = fokusImTeil ? fokus.id : "";
+          var gatewayFokus = url === "/teil/echt-gateway" && fokusImTeil
+            ? Array.from(ziel.querySelectorAll("summary,button")).indexOf(fokus) : -1;
           var klappengruppe = statuspanel && fokusImTeil && fokus.closest(".statusklappe")
             ? fokus.closest(".statuspanel-gruppe") : null;
           var haltlampe = klappengruppe && klappengruppe.querySelector(".statuslampe[id]");
@@ -774,8 +779,12 @@
             konsolePosition(d, vorher && vorher.position);
           });
           if (instrumente?.size) { messwerkwechsel(ziel, instrumente); }
-          if ((fokusId || haltlampe) && document.activeElement === document.body) {
+          if ((fokusId || haltlampe || gatewayFokus >= 0) && document.activeElement === document.body) {
             var ersatz = fokusId ? document.getElementById(fokusId) : null;
+            if (gatewayFokus >= 0) {
+              ersatz = ziel.querySelectorAll("summary,button")[gatewayFokus];
+              if (!ersatz || ersatz.matches(":disabled")) { ersatz = ziel.querySelector("summary"); }
+            }
             if ((liste || uebersicht) && !ersatz) { ersatz = document.getElementById("aufgaben-alle"); }
             if (front && (!ersatz || ersatz.hidden)) { ersatz = ziel.querySelector(".otterlampe a:not([hidden])"); }
             if (haltlampe && (!ersatz || !ersatz.getClientRects().length)) {
@@ -796,6 +805,7 @@
         letzteVersion = version;
         return true;
       } catch (_) {
+        if (echtstand && nr !== abrufNr) { return true; }
         if (front && folge !== standFolge) { return true; }
         fehler = true;
         geldstand = null;

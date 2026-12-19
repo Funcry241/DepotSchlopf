@@ -48,6 +48,7 @@ pub(super) fn get(
         "/teil/auswertung" => crate::analyse::auswertung::html(d, jetzt, &a.abfrage),
         "/teil/chronik" => crate::analyse::chronik::html(d, u, jetzt, &a.abfrage),
         "/teil/instrumente" => crate::analyse::instrumente::html(d, jetzt, &a.abfrage),
+        "/teil/echt-gateway" if a.pfad == pfad => crate::bereichsweb::gateway_teil(d),
         "/teil/echtstand" if a.pfad == pfad => crate::echtstand::teil(d, jetzt),
         "/teil/front" => werte(d, u, jetzt),
         "/teil/klappe" => klappe(d, u, jetzt),

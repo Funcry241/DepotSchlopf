@@ -25,7 +25,9 @@ pub(crate) fn journal<T>(
         (&d.depot_lesecache, daten.join("journal.txt"))
     };
     let mut leser = cache.lock().unwrap_or_else(PoisonError::into_inner);
-    let (stand, zeilen) = leser.lesen(&pfad, 32 * 1024 * 1024).ok()?;
+    // Wie die Depotseite denselben bereits geprüften Papierstand verwenden.
+    let limit = if echt { 32 * 1024 * 1024 } else { u64::MAX };
+    let (stand, zeilen) = leser.lesen(&pfad, limit).ok()?;
     Some(f(stand, zeilen))
 }
 
@@ -217,6 +219,20 @@ impl Messung {
     }
 }
 
+fn monatsgebuehren(s: &Stand, erster: Datum, heute: Datum) -> Option<Cent> {
+    s.auftraege()
+        .iter()
+        .flat_map(|a| &a.ausfuehrungen)
+        .try_fold(Cent::NULL, |summe, a| {
+            let tag = a.kurszeit?.frankfurt_tag()?;
+            if (erster..=heute).contains(&tag) {
+                summe.checked_add(a.gebuehr)
+            } else {
+                Some(summe)
+            }
+        })
+}
+
 fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
     let Some(heute) = jetzt.frankfurt_tag() else {
         return Messung::offen("Uhrzeit ungeklärt");
@@ -233,24 +249,15 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
         Monat::default()
     };
     let mut papier = String::new();
+    let mut gelesen = false;
     let wert = journal(d, echt, |s, zeilen| {
+        gelesen = true;
         if !echt {
             kosten = monat(d, s, heute, false).unwrap_or_default();
             papier = crate::papiervergleich::html(&daten, s, jetzt);
         }
         let erster = Datum::neu(heute.jahr(), heute.monat(), 1)?;
-        kosten.gebuehren = s
-            .auftraege()
-            .iter()
-            .flat_map(|a| &a.ausfuehrungen)
-            .try_fold(Cent::NULL, |summe, a| {
-                let tag = a.kurszeit?.frankfurt_tag()?;
-                if (erster..=heute).contains(&tag) {
-                    summe.checked_add(a.gebuehr)
-                } else {
-                    Some(summe)
-                }
-            });
+        kosten.gebuehren = monatsgebuehren(s, erster, heute);
         kosten.beschluesse = Some(beschluesse(s, erster, heute));
         let bereich = if echt {
             KiKontobereich::Echt
@@ -292,7 +299,13 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
     })
     .flatten()
     .unwrap_or((
-        Err("Depotdaten noch nicht lesbar."),
+        Err(if gelesen {
+            "Depotverlauf noch nicht auswertbar."
+        } else if echt {
+            "Echtjournal nicht lesbar. Ersten erfolgreichen Abgleich prüfen."
+        } else {
+            "Internes Papierjournal nicht lesbar. Der IBKR-Abruf ist separat."
+        }),
         Some("Monatsdaten fehlen."),
     ));
     let (gesamt, monatsgrund) = wert;
@@ -500,6 +513,23 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>
         html.push_str("</dd></div>");
     }
     html.push_str("</dl>");
+    if m.ki == Some(Cent::NULL) {
+        html.push_str("<small>KI gebucht · Bisher keine Kosten für Reservierungen dieses Monats verbucht.</small>");
+    }
+    if m.reserviert == Some(Cent::NULL) {
+        html.push_str("<small>Reserviert · Kein offener KI-Betrag aus diesem Monat.</small>");
+    }
+    if m.gebuehren.is_none() {
+        html.push_str(
+            "<small>Ordergebühren offen · Depotjournal oder Ausführungszeit fehlt.</small>",
+        );
+    }
+    match m.beschluesse {
+        None => html.push_str("<small>KI je Beschluss offen · Zahl der Beschlüsse fehlt.</small>"),
+        Some(0) => html.push_str("<small>KI je Beschluss offen · Diesen Monat noch kein abgeschlossener Beschluss.</small>"),
+        Some(_) if m.ki.is_none() => html.push_str("<small>KI je Beschluss offen · KI-Buchungen fehlen.</small>"),
+        Some(_) => {}
+    }
     if let Some(hinweis) = budgethinweis(m) {
         let _ = write!(html, "<strong>{hinweis}</strong>");
     }

@@ -268,8 +268,17 @@ fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt, konto: &str) -> Result<boo
     let tag = jetzt
         .frankfurt_tag()
         .ok_or("Papier-Jahresrahmen · Datum unklar.")?;
-    let rahmen = papierrahmen_laden(&daten, konto, tag)
-        .map_err(|_| "Papiergeld · Prüfe den gespeicherten Jahresrahmen.")?;
+    let pfad = daten.join("journal.txt");
+    let rahmen = if depot_kern::ibkr_papier::kontonummer_gueltig(konto)
+        && matches!(Journal::eingerichtet(&pfad), Ok(true)) {
+        let mut cache = d.depot_lesecache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.lesen(&pfad, u64::MAX).map(|(s, _)| s.jahresrahmen(depot_journal::ki_einstellungen::KiKontobereich::Papier, konto, tag))
+    } else {
+        papierrahmen_laden(&daten, konto, tag)
+    }.map_err(|e| match e {
+        JournalFehler::Belegt => "Papiergeld · Das gemeinsame Journal ist gerade belegt. Der Jahresrahmen wird beim nächsten Abruf geprüft.",
+        _ => "Papiergeld · Prüfe den gespeicherten Jahresrahmen.",
+    })?;
     let pfad = daten.join("ibkr-papier").join(konto).join("journal.txt");
     if !Journal::eingerichtet(&pfad).map_err(|fehler| rahmen_fehler(&fehler))? {
         return Ok(false);

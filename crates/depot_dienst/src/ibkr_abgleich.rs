@@ -26,6 +26,7 @@ const JOURNAL_BELEGT: &str = "Papierjournal ist in Arbeit.";
 const JOURNAL_UNLESBAR: &str = "Papierjournal nicht lesbar.";
 const ZEITPLAN: &str = "abgleich-zeitplan.txt";
 const LETZTER_START: &str = "abgleich-zeitplan-start.txt";
+const NACHLAUF: &str = "abgleich-nachlauf.txt";
 const VORGABE: (u8, u8) = (18, 0);
 const JOURNAL: &str = "journal.txt";
 const LUECKENDATEN: usize = 5;
@@ -417,6 +418,33 @@ pub(crate) fn naechster_termin(d: &Dienst, heute: Datum) -> Option<(Datum, (u8, 
     None
 }
 
+// Nur ein heutiger Planstart darf einen Nachlauf auslösen. Alte Startvermerke
+// ohne Uhrzeit sowie beschädigte oder verbrauchte Vermerke bleiben gesperrt.
+fn nachlauf_ab(tag: Datum, text: &str) -> Option<Zeitpunkt> {
+    let start = Zeitpunkt::aus_sekunden(text.strip_suffix('\n')?.parse().ok()?)?;
+    if start.frankfurt_tag()? != tag || !Boerse::Xetra.handelstag(tag) {
+        return None;
+    }
+    let basis = start.max(Boerse::Xetra.schluss(tag)?);
+    let ab = Zeitpunkt::aus_sekunden(basis.sekunden().checked_add(900)?)?;
+    (ab.frankfurt_tag()? == tag).then_some(ab)
+}
+
+fn nachlauf_einmal(ordner: &Path, tag: Datum, jetzt: Zeitpunkt, journal: &Nachweis) -> bool {
+    let pfad = ordner.join(NACHLAUF);
+    let Ok(Some(text)) = lies_falls_da(&pfad) else {
+        return false;
+    };
+    if !journal.eingerichtet()
+        || jetzt.frankfurt_tag() != Some(tag)
+        || nachlauf_ab(tag, &text).is_none_or(|ab| jetzt < ab)
+    {
+        return false;
+    }
+    // Der Dienst hält die Auftragssperre. Vor dem Einreihen dauerhaft verbrauchen.
+    schreibe_ganz(&pfad, "erledigt\n").is_ok() && !journal.ausfuehrungstage.contains_key(&tag)
+}
+
 pub(crate) fn zum_zeitplan_faellig(d: &Dienst, jetzt: Zeitpunkt) -> bool {
     let Some((tag, stunde, minute, ..)) = jetzt.in_frankfurt() else {
         return false;
@@ -432,12 +460,25 @@ pub(crate) fn zum_zeitplan_faellig(d: &Dienst, jetzt: Zeitpunkt) -> bool {
     }
     let vermerk = ordner.join(LETZTER_START);
     let heute = format!("{tag}\n");
-    if !lies_falls_da(&vermerk).is_ok_and(|alt| {
-        alt.is_none_or(|alt| {
-            alt.strip_suffix('\n')
-                .and_then(Datum::lies)
-                .is_some_and(|alt| alt < tag)
-        })
+    let Ok(alt) = lies_falls_da(&vermerk) else {
+        return false;
+    };
+    if alt.as_ref() == Some(&heute) {
+        let Ok(Some(text)) = lies_falls_da(&ordner.join(NACHLAUF)) else {
+            return false;
+        };
+        let daten = d.wurzel.join("daten");
+        if nachlauf_ab(tag, &text).is_none_or(|ab| jetzt < ab)
+            || depot_journal::bereichshalt::pruefe(&daten, &daten).is_err()
+        {
+            return false;
+        }
+        return nachweis(&ordner, &konto).is_ok_and(|j| nachlauf_einmal(&ordner, tag, jetzt, &j));
+    }
+    if alt.is_some_and(|text| {
+        text.strip_suffix('\n')
+            .and_then(Datum::lies)
+            .is_none_or(|t| t >= tag)
     }) {
         return false;
     }
@@ -446,7 +487,11 @@ pub(crate) fn zum_zeitplan_faellig(d: &Dienst, jetzt: Zeitpunkt) -> bool {
     };
     let schon_belegt = journal.tage.contains(&tag)
         && (!im_ausfuehrungsfenster(tag, jetzt) || journal.ausfuehrungstage.contains_key(&tag));
-    journal.eingerichtet() && schreibe_ganz(&vermerk, &heute).is_ok() && !schon_belegt
+    if !journal.eingerichtet() || schreibe_ganz(&vermerk, &heute).is_err() {
+        return false;
+    }
+    let _ = schreibe_ganz(&ordner.join(NACHLAUF), &format!("{}\n", jetzt.sekunden()));
+    !schon_belegt
 }
 
 fn zurueck(meldung: &str) -> Vec<u8> {
@@ -582,7 +627,7 @@ fn nachweise_anzeigen(s: &mut String, n: &Nachweis, jetzt: Zeitpunkt) {
         };
         let _ = write!(
             s,
-            "<p>Fehlender Ausführungsabruf · {luecken} {einheit}{zusatz} ({tage}).</p>"
+            "<p>Fehlender Ausführungsabruf · {luecken} {einheit}{zusatz} ({tage}). Frühere Lücken bleiben sichtbar und sperren allein keine Echtgeldfreigabe.</p>"
         );
     }
     if let Some((tag, grund)) = &n.letzter_ausfuehrungsfehler {
@@ -1451,7 +1496,28 @@ pub(crate) fn einrichtung(d: &Dienst, felder: &[(String, String)], jetzt: Zeitpu
     } else {
         format!("<p role=\"status\">{meldung}</p>")
     };
-    let hinweis = zeitplanhinweis(d, &konto, werte, jetzt);
+    let mut hinweis = zeitplanhinweis(d, &konto, werte, jetzt);
+    if werte.aktiv
+        && d.sperre().zeitplan.an
+        && let Some(tag) = jetzt.frankfurt_tag()
+        && lies_falls_da(&ordner.join(LETZTER_START)).ok().flatten() == Some(format!("{tag}\n"))
+        && let Ok(n) = nachweis(&ordner, &konto)
+        && !n.ausfuehrungstage.contains_key(&tag)
+    {
+        if let Some((_, h, m, sek, _)) = lies_falls_da(&ordner.join(NACHLAUF))
+            .ok()
+            .flatten()
+            .and_then(|text| nachlauf_ab(tag, &text))
+            .and_then(Zeitpunkt::in_frankfurt)
+        {
+            let _ = write!(
+                hinweis,
+                "<p>Heutiger Ausführungsnachweis offen. Ein weiterer Papierabruf ist frühestens um {h:02}:{m:02}:{sek:02} Uhr (Frankfurt) vorgesehen. Papier-Gateway angemeldet lassen.</p>"
+            );
+        } else {
+            hinweis.push_str("<p>Heute kein weiterer automatischer Nachlauf vorgesehen. Prüfe Tätigkeit und Papier-Gateway.</p>");
+        }
+    }
     format!(
         "<section id=\"ibkr-abgleichszeitplan\"><h3>IBKR-Abgleichszeitplan</h3>{meldung}{hinweis}<details id=\"abgleich-zeitwahl\"><summary>Eigene Uhrzeit wählen · {uhrzeit} Uhr</summary>\
          <form method=\"post\" action=\"/ibkr-abgleich\" data-aenderungen><input type=\"hidden\" name=\"t\" value=\"{}\">\
@@ -1495,6 +1561,52 @@ mod tests {
 
     fn tag(text: &str) -> Result<Datum, String> {
         Datum::lies(text).ok_or_else(|| format!("Testdatum unlesbar: {text}"))
+    }
+
+    #[test]
+    fn nachlauf_beachtet_verkuerzten_schluss_und_tagesgrenze() -> Result<(), String> {
+        let kurz = tag("2026-12-30")?;
+        let vermerk = |t: Zeitpunkt| format!("{}\n", t.sekunden());
+        assert_eq!(
+            nachlauf_ab(kurz, &vermerk(zeit("2026-12-30T08:00:00Z")?)),
+            Some(zeit("2026-12-30T13:20:00Z")?)
+        );
+        assert_eq!(
+            nachlauf_ab(kurz, &vermerk(zeit("2026-12-30T22:51:00Z")?)),
+            None
+        );
+        assert_eq!(nachlauf_ab(kurz, "kaputt"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn nachlauf_mit_abstand_ohne_doppelstart_und_ohne_rueckdatierung() -> Result<(), String> {
+        let ort = Ort::neu()?;
+        let tag = tag("2026-12-18")?;
+        let pfad = ort.0.join(NACHLAUF);
+        let start = zeit("2026-12-18T17:00:00Z")?;
+        let ab = zeit("2026-12-18T17:15:00Z")?;
+        let text = format!("{}\n", start.sekunden());
+        let mut j = Nachweis {
+            journalbargeld: Some(Cent::NULL),
+            ..Nachweis::default()
+        };
+        for belegt in [false, true] {
+            if belegt {
+                j.ausfuehrungstage.insert(tag, (start, 0));
+            }
+            fs::write(&pfad, &text).map_err(|e| e.to_string())?;
+            assert!(!nachlauf_einmal(&ort.0, tag, start, &j));
+            assert!(!nachlauf_einmal(
+                &ort.0,
+                tag,
+                zeit("2026-12-19T10:00:00Z")?,
+                &j
+            ));
+            assert_eq!(nachlauf_einmal(&ort.0, tag, ab, &j), !belegt);
+            assert!(!nachlauf_einmal(&ort.0, tag, ab, &j));
+        }
+        Ok(())
     }
 
     #[test]

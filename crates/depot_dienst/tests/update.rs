@@ -423,7 +423,8 @@ fn vorschau_mit_und_ohne_paketfreigabe() -> Result<(), String> {
             ">{}</strong> vom 12.12.2026 · 2 Änderungen",
             rueckfall::kurz(UPDATE_SHA)
         )));
-        assert!(html.contains("<summary>Was ist neu?</summary><ul><li>Kurse &lt;neu&gt;</li><li>Zweiter Titel</li></ul>"));
+        assert!(html.contains("<h3>Was ist neu?</h3>"));
+        assert!(html.contains("<ul><li>Kurse &lt;neu&gt;</li><li>Zweiter Titel</li></ul>"));
         assert_eq!(html.contains("Paket &lt;probe&gt;"), abdruck != "-");
         assert_eq!(html.contains("Update installieren"), abdruck == "-");
         assert_eq!(html.contains("action=\"/update-freigabe\""), abdruck != "-");
@@ -1591,14 +1592,14 @@ function browser({EventSource,takt=false,parts=0,response=()=>reply(health()),hr
     async advance(ms){const end=now+ms;for(let i=0;i<200;i++){const due=[...timers.entries()].filter(([,t])=>t.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!due)break;timers.delete(due[0]);now=due[1].at;due[1].f();await new Promise(r=>setImmediate(r));}now=end;}
   };
 }
-function kanalpaar(response) {
+function kanalpaar(response,url='/teil/live') {
   const quellen=[];
   class Quelle {
     constructor(url){assert.equal(url,'/teil/ereignisse');quellen.push(this);}
     close(){this.zu=true;}
     sende(n){this.onmessage({data:health()+'<i data-version="1-1-'+n+'"></i>'});}
   }
-  const b=browser({EventSource:Quelle,takt:true,parts:1,urls:['/teil/live'],response:u=>
+  const b=browser({EventSource:Quelle,takt:true,parts:1,urls:[url],response:u=>
     u==='/teil/takt'?reply(health()+'<i data-version="1-1-1"></i>'):response()});
   return {b,quellen};
 }
@@ -1626,6 +1627,22 @@ test('Ereignisse bündeln, alte Seiten verwerfen, bei Abbruch wieder abfragen',a
   assert.ok(quellen[1].zu);
   await b.advance(2000);
   assert.equal(b.requests.filter(r=>r.url==='/teil/takt').length,4);
+});
+test('Echtabgleich zeigt nach verspäteter Antwort den freigegebenen Knopf',async()=>{
+  let nr=0,fertig;
+  const frei=health()+'<button>Echtgeld abgleichen</button>';
+  const {b,quellen}=kanalpaar(()=>++nr===2?new Promise(r=>{fertig=r;}):reply(frei),'/teil/echt-gateway');
+  await b.advance(0);
+  quellen[0].sende(2);
+  await b.advance(0);
+  quellen[0].sende(3);
+  await b.advance(0);
+  fertig(await reply(health()+'<button disabled>Echtgeld abgleichen · läuft …</button>'));
+  await new Promise(r=>setImmediate(r));
+  await b.advance(0);
+  assert.equal(nr,3);
+  assert.equal(b.elements[0].innerHTML,frei);
+  assert.ok(b.requests.every(r=>!r.options.method||r.options.method==='GET'));
 });
 test('Während eines langsamen Abrufs folgt genau der jüngste Stand',async()=>{
   let nr=0,fertig;
@@ -2432,7 +2449,7 @@ test('Aufgaben blättern und beim Takt die Auswahl oder eine neue Kontenwarnung 
   assert.deepEqual(sichtbar(),['journal']);
 });
 test('Echtstand und Aufgaben verbergen bei fehlendem Abruf die vorherige Entwarnung',async()=>{
-  for (const url of ['/teil/aufgaben','/teil/echtstand']) {
+  for (const url of ['/teil/aufgaben','/teil/echtstand','/teil/echt-gateway']) {
     let v=1;
     const b=browser({takt:true, parts:1, urls:[url], response:u=>{
       if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-'+v+'"></i>');
@@ -2789,5 +2806,14 @@ fn gegenprobe_volles_diagnoseprotokoll_blockiert_bestaetigung_nicht() -> Result<
             .map(|e| e.phase),
         Some(depot_dienst::aktualisierung::Phase::Bestaetigt)
     );
+    Ok(())
+}
+
+#[test]
+fn neuerungen_auch_ohne_angebot_sichtbar() -> Result<(), String> {
+    let d = dienst(ordner()?);
+    let html = get(&d, "/teil/update")?;
+    assert!(html.contains("<h3>Was ist neu?</h3><p>In dieser Installation</p>"));
+    assert!(!html.contains("Update installieren"));
     Ok(())
 }

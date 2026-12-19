@@ -19,8 +19,13 @@ use ibapi::{
 };
 use std::{collections::BTreeMap, path::Path, process::ExitCode};
 
+fn sitzung(grund: &'static str) -> String {
+    format!("{grund} Abgleich abgebrochen.")
+}
+
+// Der Handelspfad benötigt weiterhin die statische Abbruchmeldung.
 const SITZUNG: &str = "Echtgeld-Sitzung nicht durchgehend bestätigt. Erneut abgleichen.";
-const DATEN: &str = "Ausführungen oder Gebühren unvollständig. Abgleich ausstehend.";
+const DATEN: &str = "E21 · Ausführungen oder Gebühren unvollständig. Abgleich ausstehend.";
 const ABWEICHUNG: &str = "Echtgeld angehalten. Bargeld, Positionen, offene Aufträge oder Ausführungen weichen vom Journal ab.";
 
 fn auszug(client: &Client, konto: &str) -> Result<Auszug, &'static str> {
@@ -187,12 +192,60 @@ fn vergleiche(
     Ok(())
 }
 
+fn pruefe_auszuege(vorher: &Auszug, nachher: &Auszug) -> Result<(), String> {
+    if vorher != nachher {
+        return Err(sitzung(if vorher.salden != nachher.salden {
+            "E15 · Salden während des Abrufs geändert. Stand prüfen."
+        } else if vorher.positionen != nachher.positionen {
+            "E16 · Positionen während des Abrufs geändert. Stand prüfen."
+        } else {
+            "E17 · Auftragsstand während des Abrufs geändert. Stand prüfen."
+        }));
+    }
+    Ok(())
+}
+
+fn pruefe_tag(start: Zeitpunkt, rechner: Option<Zeitpunkt>) -> Result<depot_kern::Datum, String> {
+    let tag = start.frankfurt_tag().ok_or_else(|| {
+        sitzung("E04 · Gateway-Datum zu Beginn ungültig. Uhrzeit und Zeitzone prüfen.")
+    })?;
+    if rechner
+        .and_then(Zeitpunkt::frankfurt_tag)
+        .ok_or_else(|| sitzung("E05 · Rechnerzeit nicht lesbar. Windows-Uhr prüfen."))?
+        != tag
+    {
+        return Err(sitzung(
+            "E06 · Gateway und Rechner melden verschiedene Frankfurter Kalendertage. Uhren prüfen.",
+        ));
+    }
+    Ok(tag)
+}
+
+fn pruefe_zeitfolge(start: Zeitpunkt, ende: Zeitpunkt) -> Result<(), String> {
+    if ende < start {
+        return Err(sitzung(
+            "E09 · Gateway-Uhr ist zurückgesprungen. Uhrzeit und Zeitzone prüfen.",
+        ));
+    }
+    if start.frankfurt_tag() != ende.frankfurt_tag() {
+        return Err(sitzung(
+            "E10 · Tageswechsel während des Abrufs. Erneut abgleichen.",
+        ));
+    }
+    Ok(())
+}
+
 fn pruefe(wurzel: &Path) -> Result<(), String> {
     let daten = wurzel.join("daten");
     let b = Bereich::<Echt>::laden(&daten)
         .map_err(|e| e.to_string())?
         .ok_or("Echtgeld ist nicht eingerichtet.")?;
-    depot_journal::freigaben::abnahme::vermerke(&b, crate::jetzt().ok_or(SITZUNG)?, None)?;
+    depot_journal::freigaben::abnahme::vermerke(
+        &b,
+        crate::jetzt()
+            .ok_or_else(|| sitzung("E00 · Systemzeit fehlt. Uhrzeit und Zeitzone prüfen."))?,
+        None,
+    )?;
     let pfad = b.daten().join("journal.txt");
     let neu = !Journal::eingerichtet(&pfad).map_err(|_| "Echtjournal nicht lesbar.")?;
     let (client, hinweise) = Client::builder()
@@ -200,20 +253,25 @@ fn pruefe(wurzel: &Path) -> Result<(), String> {
         .client_id(super::CLIENT_ID)
         .max_reconnect_attempts(0)
         .connect_with_notice_stream()
-        .map_err(|_| SITZUNG)?;
+        .map_err(|_| {
+            sitzung(
+                "E01 · Verbindung zum Echt-Gateway fehlgeschlagen. Anmeldung und API-Port prüfen.",
+            )
+        })?;
     super::identitaet::pruefe_cash_in_sitzung(&client, &daten, &b)?;
     let versatz = i64::from(
         client
             .connection_time()
-            .ok_or(SITZUNG)?
+            .ok_or_else(|| {
+                sitzung("E02 · Gateway-Verbindungszeit fehlt. Zeitzone des Gateways prüfen.")
+            })?
             .offset()
             .whole_seconds(),
     );
-    let start = gateway_uhr(&client).map_err(|_| SITZUNG)?;
-    let tag = start.frankfurt_tag().ok_or(SITZUNG)?;
-    if crate::jetzt().and_then(Zeitpunkt::frankfurt_tag) != Some(tag) {
-        return Err(SITZUNG.into());
-    }
+    let start = gateway_uhr(&client).map_err(|_| {
+        sitzung("E03 · Gateway-Uhr zu Beginn nicht abrufbar. Gateway-Verbindung prüfen.")
+    })?;
+    let tag = pruefe_tag(start, crate::jetzt())?;
     let vorher = auszug(&client, b.konto());
     let antwort = client
         .executions(ExecutionFilter {
@@ -223,23 +281,48 @@ fn pruefe(wurzel: &Path) -> Result<(), String> {
         .and_then(|sub| sub.collect_to_end_within(FRIST))
         .map_err(|_| DATEN);
     let nachher = auszug(&client, b.konto());
-    let konten = super::konten_lesen(&client, false)?;
+    let konten = super::konten_lesen(&client, false)
+        .map_err(|_| sitzung("E20 · Kontenliste fehlt. Anmeldung prüfen."))?;
     bereichshalt::pruefe_gatewaykonten(&daten, b.port(), &konten)?;
-    let vorher = vorher?;
-    let ende = gateway_uhr(&client).map_err(|_| SITZUNG)?;
-    if !matches!(konten.as_slice(), [k] if k == b.konto())
-        || ende < start
-        || start.frankfurt_tag() != ende.frankfurt_tag()
-        || !client.is_connected()
-        || std::iter::from_fn(|| hinweise.try_next()).any(|n| verbindung_unterbrochen(n.code))
-        || Bereich::<Echt>::laden(&daten)
-            .map_err(|e| e.to_string())?
-            .as_ref()
-            != Some(&b)
-        || vorher != nachher?
-    {
-        return Err(SITZUNG.into());
+    let vorher = vorher.map_err(|_| {
+        sitzung("E18 · Erster Kontoauszug unvollständig. Gateway und API-Rechte prüfen.")
+    })?;
+    let ende = gateway_uhr(&client).map_err(|_| {
+        sitzung("E07 · Gateway-Uhr am Ende nicht abrufbar. Gateway-Verbindung prüfen.")
+    })?;
+    if !matches!(konten.as_slice(), [k] if k == b.konto()) {
+        return Err(sitzung(
+            "E08 · Kontozuordnung am Ende nicht eindeutig. Anmeldung prüfen.",
+        ));
     }
+    pruefe_zeitfolge(start, ende)?;
+    if !client.is_connected() {
+        return Err(sitzung(
+            "E11 · Gateway-Verbindung am Ende getrennt. Gateway-Verbindung prüfen.",
+        ));
+    }
+    if let Some(n) =
+        std::iter::from_fn(|| hinweise.try_next()).find(|n| verbindung_unterbrochen(n.code))
+    {
+        return Err(sitzung(if n.code == ibapi::NOTICE_STREAM_LAG_CODE {
+            "E12 · Meldungsstrom unvollständig. Bei ruhigem Gateway erneut abgleichen."
+        } else {
+            "E13 · Verbindung unterbrochen. Gateway-Verbindung prüfen."
+        }));
+    }
+    if Bereich::<Echt>::laden(&daten)
+        .map_err(|e| e.to_string())?
+        .as_ref()
+        != Some(&b)
+    {
+        return Err(sitzung(
+            "E14 · Einstellungen des Kontos während des Abrufs geändert. Stand prüfen.",
+        ));
+    }
+    let nachher = nachher.map_err(|_| {
+        sitzung("E19 · Zweiter Kontoauszug unvollständig. Gateway und API-Rechte prüfen.")
+    })?;
+    pruefe_auszuege(&vorher, &nachher)?;
     let fuellungen = belege(b.konto(), antwort?, versatz, ende)?;
     if neu {
         bereichshalt::pruefe(&daten, b.daten())?;
@@ -317,7 +400,7 @@ pub fn ausfuehren(wurzel: &Path) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("[IBKR-Echt] {e}");
+            eprintln!("[IBKR-Echt] Fehler · {e}");
             ExitCode::FAILURE
         }
     }
@@ -351,6 +434,43 @@ mod tests {
             ..CommissionReport::default()
         })
     }
+    #[test]
+    fn zeitdiagnose_trennt_tag_und_ruecksprung() -> Result<(), String> {
+        let start = Zeitpunkt::lies("2026-12-18T22:59:59Z").ok_or("Start")?;
+        let ende = Zeitpunkt::lies("2026-12-18T23:00:00Z").ok_or("Ende")?;
+        assert!(pruefe_tag(start, None).is_err_and(|e| e.starts_with("E05")));
+        assert!(pruefe_tag(start, Some(ende)).is_err_and(|e| e.starts_with("E06")));
+        assert!(pruefe_zeitfolge(ende, start).is_err_and(|e| e.starts_with("E09")));
+        assert!(pruefe_zeitfolge(start, ende).is_err_and(|e| e.starts_with("E10")));
+        pruefe_zeitfolge(start, start)
+    }
+
+    #[test]
+    fn auszug_diagnose_nennt_nur_die_kategorie() {
+        let auszug = || Auszug {
+            salden: super::super::Salden {
+                gesamt: Cent(123_456),
+                abgerechnet: None,
+                verfuegbar: None,
+            },
+            positionen: BTreeMap::new(),
+            orders: vec![],
+        };
+        let vorher = auszug();
+        let mut neu = auszug();
+        assert!(pruefe_auszuege(&vorher, &neu).is_ok());
+        neu.positionen.insert(987_654, 1);
+        assert!(
+            pruefe_auszuege(&vorher, &neu)
+                .is_err_and(|e| e.starts_with("E16") && !e.contains("987654"))
+        );
+        neu.salden.gesamt = Cent::NULL;
+        assert!(
+            pruefe_auszuege(&vorher, &neu)
+                .is_err_and(|e| e.starts_with("E15") && !e.contains("123456"))
+        );
+    }
+
     #[test]
     fn kauf_und_verkauf_nur_mit_gebundener_gebuehr() -> Result<(), &'static str> {
         let ende = Zeitpunkt::lies("2026-12-07T12:02:00Z").ok_or("Zeit")?;

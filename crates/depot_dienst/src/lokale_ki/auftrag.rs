@@ -126,7 +126,7 @@ impl Auftrag {
                 return;
             }
             if start.elapsed() >= FRIST {
-                v.grund = "frist";
+                v.grund = "laufgrenze";
                 return;
             }
             let Some(offen) = self.vorlage.offen.get(v.bearbeitet..) else {
@@ -210,7 +210,7 @@ impl Auftrag {
                 (entladen || beendet.is_ok(), false)
             }
             Err(e) => {
-                v.grund = e;
+                v.grund = if e == "frist" { "startfrist" } else { e };
                 (true, e != "plattform")
             }
         };

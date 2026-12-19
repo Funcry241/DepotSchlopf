@@ -149,7 +149,11 @@ fn spalte(
     let vergleich = if kurz.is_some() {
         instrumente::messung(d, jetzt, ist_echt)
     } else {
-        instrumente::Messung::offen("Depotstand fehlt.")
+        instrumente::Messung::offen(if ist_echt {
+            "Depotstand fehlt. Echtabgleich prüfen."
+        } else {
+            "Depotstand fehlt. Internes Papierjournal prüfen. Der IBKR-Abruf ist separat."
+        })
     }
     .uebersicht(profil);
     let grund = maskiere(&bericht.text);

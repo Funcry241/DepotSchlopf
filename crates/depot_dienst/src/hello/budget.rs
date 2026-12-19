@@ -516,7 +516,20 @@ pub(crate) struct Budgetstatus {
 
 pub(crate) fn budgetstatus(d: &Dienst) -> Option<Budgetstatus> {
     let konto = beleg::lade_bereich(d).ok()?;
-    let (stand, register) = beleg::lade_freigabestand(&d.wurzel.join("daten"), &konto).ok()?;
+    let daten = d.wurzel.join("daten");
+    let pfad = daten.join("journal.txt");
+    let (stand, register) = if Journal::eingerichtet(&pfad).ok()? {
+        let mut cache = d
+            .depot_lesecache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (s, _) = cache.lesen(&pfad, u64::MAX).ok()?;
+        let budget = depot_journal::ki_einstellungen::budget_laden_mit_stand(&daten, s).ok()?;
+        let register = beleg::lade_register(&budget, &konto).ok()?;
+        (budget, register)
+    } else {
+        beleg::lade_freigabestand(&daten, &konto).ok()?
+    };
     Some(Budgetstatus {
         schluessel_vorhanden: register
             .as_ref()

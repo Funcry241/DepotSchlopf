@@ -789,6 +789,29 @@ impl Laufprozess {
     }
 }
 
+// Deutsche Gateway-Anmeldezeiten nur für den IBKR-Kindprozess ergänzen.
+// Die Zonenregeln bestimmen den Versatz am jeweiligen Tag.
+fn gateway_zeitzonen(vorgabe: &str) -> String {
+    let mut namen = vorgabe.to_owned();
+    for zone in [
+        "Mitteleuropäische Normalzeit",
+        "Mitteleuropäische Sommerzeit",
+    ] {
+        if vorgabe.split(';').any(|paar| {
+            paar.split_once('=')
+                .is_some_and(|(name, ziel)| name.trim() == zone && !ziel.trim().is_empty())
+        }) {
+            continue;
+        }
+        if !namen.is_empty() && !namen.ends_with(';') {
+            namen.push(';');
+        }
+        namen.push_str(zone);
+        namen.push_str("=Europe/Berlin");
+    }
+    namen
+}
+
 fn kursprobe_umgebung(befehl: &mut Command) -> std::io::Result<()> {
     let temp = std::path::absolute(std::env::temp_dir())?;
     let ordner = temp.join(format!(
@@ -1862,6 +1885,13 @@ impl Dienst {
         }
         let (ausgabe, schreiber) = pipe()?;
         let mut befehl = (self.starter)(art, &self.wurzel);
+        if art.argumente().first() == Some(&"ibkr") {
+            const NAME: &str = "IBAPI_TIMEZONE_ALIASES";
+            let vorgabe = std::env::var_os(NAME).unwrap_or_default();
+            if let Some(text) = vorgabe.to_str() {
+                befehl.env(NAME, gateway_zeitzonen(text));
+            }
+        }
         if art == Art::IbkrKursprobe {
             kursprobe_umgebung(&mut befehl)?;
         }
@@ -2845,6 +2875,25 @@ mod lesefenster_tests {
 #[cfg(test)]
 mod kursprobe_tests {
     use super::*;
+
+    #[test]
+    fn gateway_ergaenzt_beide_deutschen_zeiten_genau_einmal() {
+        let beide = gateway_zeitzonen("");
+        assert_eq!(
+            beide,
+            "Mitteleuropäische Normalzeit=Europe/Berlin;Mitteleuropäische Sommerzeit=Europe/Berlin"
+        );
+        assert_eq!(gateway_zeitzonen(&beide), beide);
+    }
+
+    #[test]
+    fn gateway_bewahrt_eigene_zuordnungen() {
+        let alt = "Eigene Zone=Europe/Rome; Mitteleuropäische Normalzeit = Europe/Vienna;";
+        assert_eq!(
+            gateway_zeitzonen(alt),
+            format!("{alt}Mitteleuropäische Sommerzeit=Europe/Berlin")
+        );
+    }
 
     #[test]
     fn kursprobe_gibt_nur_dem_kind_einen_frischen_temp_aufnahmepfad() -> std::io::Result<()> {
