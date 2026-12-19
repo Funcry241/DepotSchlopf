@@ -14,6 +14,15 @@ mod belege;
 use belege::Belege;
 
 pub const START: Cent = P.startkapital;
+pub(crate) const WECHSEL: &str = "Auftrag geändert · EUNL nach allen Kosten (V2).";
+
+/// Der erste Vermerk bleibt auch nach Neustarts maßgeblich.
+pub fn auftragswechsel(stand: &Stand) -> Option<Datum> {
+    stand.begruendungen().iter().find_map(|(tag, wer, text)| {
+        (wer == "Papiertag" && text.ends_with(WECHSEL)).then_some(*tag)
+    })
+}
+
 const RECHNUNG: &str = "Rechnung nicht belegbar";
 const XETRA: Boerse = Boerse::Xetra;
 

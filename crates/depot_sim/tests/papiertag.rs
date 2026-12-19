@@ -372,6 +372,10 @@ fn erster_papiertag_eroeffnet_depot_und_schliesst_ab() -> Result<(), String> {
     let j = ort.oeffnen()?;
     assert_eq!(j.stand().toepfe().len(), 2);
     assert_eq!(j.stand().abschluss().map(|a| a.datum), Some(tag(5)?));
+    assert_eq!(
+        depot_sim::papiervergleich::auftragswechsel(j.stand()),
+        Some(tag(5)?)
+    );
     assert!(
         j.stand().ki().buchungen().is_empty(),
         "ohne Anbindung wird nichts reserviert"

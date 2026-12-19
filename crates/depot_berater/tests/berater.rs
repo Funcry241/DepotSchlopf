@@ -2885,7 +2885,13 @@ fn rueckblick_bleibt_im_eigenen_tagesblock() -> Result<(), String> {
     let e = ort.erlaubnis(BeraterId::Dachs, 1)?;
     let _ = mit_lage(|l| dachs.pruefen(e, l, &v))?;
     assert_eq!(dachs.netz().gesendet.len(), 2);
+    let auftrag = zitiere(&depot_berater::frage::system(
+        BeraterId::Dachs,
+        &depot_kern::Grenzen::standard(),
+    ));
     for (_, _, inhalt) in &dachs.netz().gesendet {
+        assert!(inhalt.contains(&auftrag));
+        assert!(!inhalt.contains("Vergleichsdepot"));
         let (tag, _) = some(inhalt.split_once("cache_control"), "Tagesblock")?;
         assert_eq!(tag.matches("KI-Kosten Testfall").count(), 1);
     }

@@ -1025,11 +1025,16 @@ fn fuehre_papiertag_aus(
         kurse: k.heute,
         ereignisse,
     };
+    let wechsel = if crate::papiervergleich::auftragswechsel(j.stand()).is_none() {
+        format!(" {}", crate::papiervergleich::WECHSEL)
+    } else {
+        String::new()
+    };
     j.begruende(
         tag.datum,
         PAPIERTAG,
         &format!(
-            "Papiergeld; Ausführung erst zu einem geprüften Schlusskurs nach Versand. Weltmodell: Wissensstand {wissen_bis}."
+            "Papiergeld; Ausführung erst zu einem geprüften Schlusskurs nach Versand. Weltmodell: Wissensstand {wissen_bis}.{wechsel}"
         ),
     )
     .map_err(journal)?;

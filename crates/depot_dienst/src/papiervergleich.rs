@@ -13,11 +13,12 @@ use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
 
 mod auswahl;
 mod urteil;
+mod wechsel;
 
 const PRUEFUNG: &str = "Wir zählen nur Xetra-Tage. Auch an reinen US-Handelstagen muss der Papierabschluss vorliegen. Nach 125 Xetra-Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Bei zeitlich abhängigen Renditen können Fehlalarme häufiger sein. Wir stoppen, sobald der e-Wert für einen Nachteil gegen R0 oder R3 mindestens 20 erreicht. Diese Risikoschwelle gilt je Vergleich. Für beide zusammen kann die Fehlalarmquote über 5 % liegen. Der Stopp bezieht sich auf das Verhältnis der Wachstumsfaktoren. Die Hauptprüfung der logarithmischen Renditen entfällt dann. Keine Freigabe für Echtgeld.";
 
-const DATEI: &str = "papier/vergleich-v1.tsv";
-const KOPF: &str = "DepotSchlopf-Papiervergleich-v1";
+const DATEI: &str = "papier/vergleich-v2.tsv";
+const KOPF: &str = "DepotSchlopf-Papiervergleich-v2";
 const FEHLER: &str = "Papiervergleich nicht lesbar";
 const BRUCH: &str = "Die gespeicherten Tage stimmen nicht mit den Belegen überein";
 const MODELL: &str = "Modell mit ganzen Stücken, Spread und Tiered-Gebühren. In der Hauptprüfung gelten Schlusswerte vor Steuern. Die Verkaufsprobe wird separat berechnet. R2 nutzt die gemeinsamen Kaufideen mit ihren Limits ab dem Zeitpunkt des Vorschlags. R3 wählt zum Wissensstichtag die drei stärksten Werte über 20 Tage mit Standardlimit. Der Vergleich erfasst Titelauswahl, Limit und Zeitpunkt gemeinsam. Je bis zu drei gleich gewichtete Positionen für fünf Börsentage mit demselben Schutzstopp. Gebuchte Papier-KI-Kosten belasten nur R2.";
@@ -103,22 +104,24 @@ fn tagesstand(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Result<Tagesstan
 
 fn ergaenze(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Result<(), &'static str> {
     fs::create_dir_all(daten.join("papier")).map_err(|_| FEHLER)?;
+    let wechsel = wechsel::beginn(daten, stand, jetzt)?;
     let protokoll = OpenOptions::new()
         .read(true)
         .append(true)
         .create(true)
         .open(daten.join(DATEI))
         .map_err(|_| FEHLER)?;
-    ergaenze_datei(protokoll, stand, jetzt)
+    ergaenze_datei(protokoll, stand, jetzt, wechsel)
 }
 
 fn ergaenze_datei(
     mut protokoll: File,
     stand: &Stand,
     jetzt: Zeitpunkt,
+    wechsel: Option<Datum>,
 ) -> Result<(), &'static str> {
     protokoll.try_lock().map_err(|_| FEHLER)?;
-    let ergebnis = schreibe_rest(&mut protokoll, stand, jetzt);
+    let ergebnis = schreibe_rest(&mut protokoll, stand, jetzt, wechsel);
     // Ein gleichzeitig gestarteter Prozess kann kurz denselben offenen
     // Dateizugriff erben. Die Sperre vor der Rückgabe ausdrücklich lösen.
     protokoll.unlock().map_err(|_| FEHLER)?;
@@ -129,12 +132,13 @@ fn schreibe_rest(
     protokoll: &mut File,
     stand: &Stand,
     jetzt: Zeitpunkt,
+    wechsel: Option<Datum>,
 ) -> Result<(), &'static str> {
     let alt = lies(protokoll)?;
     let start = if alt.is_empty() {
-        starttag(jetzt).ok_or(FEHLER)?
+        wechsel.or_else(|| starttag(jetzt)).ok_or(FEHLER)?
     } else {
-        anfang(&alt)?
+        wechsel::pruefe(wechsel, &alt)?
     };
     let neu = text(&tagesstand(stand, start, jetzt)?.fest)?;
     let rest = neu.strip_prefix(&alt).ok_or(BRUCH)?;
@@ -159,7 +163,10 @@ impl Schreiber {
         };
         let vorbei = |b: Boerse| b.schluss(tag).is_some_and(|s| s <= jetzt);
         let standort = (tag, zeilen, vorbei(Boerse::Xetra), vorbei(Boerse::Nyse));
-        if self.zuletzt == Some(standort) || stand.toepfe().is_empty() {
+        if self.zuletzt == Some(standort)
+            || stand.toepfe().is_empty()
+            || depot_lage::papiervergleich::auftragswechsel(stand).is_none()
+        {
             return;
         }
         // Bei Schreibproblemen bleibt das Urteil offen. Der nächste Durchlauf versucht es erneut.
@@ -170,6 +177,7 @@ impl Schreiber {
 }
 
 fn lesen(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Result<Tagesstand, &'static str> {
+    let wechsel = wechsel::beginn(daten, stand, jetzt)?;
     let protokoll = File::open(daten.join(DATEI)).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             "Erster Dienstlauf steht aus"
@@ -178,7 +186,7 @@ fn lesen(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Result<Tagesstand, &'
         }
     })?;
     let alt = lies(&protokoll)?;
-    let m = tagesstand(stand, anfang(&alt)?, jetzt)?;
+    let m = tagesstand(stand, wechsel::pruefe(wechsel, &alt)?, jetzt)?;
     if text(&m.fest)? != alt {
         return Err(BRUCH);
     }
@@ -277,16 +285,17 @@ fn hinweis(t: &Tag) -> String {
 }
 
 pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
+    let archiv = wechsel::archiv(daten, stand, jetzt, None);
     let Tagesstand {
         fest: m,
         vorlaeufig,
     } = match lesen(daten, stand, jetzt) {
         Ok(m) => m,
-        Err(e) => return format!("<p>Papiervergleich offen · {e}</p>"),
+        Err(e) => return format!("{archiv}<p>Papiervergleich offen · {e}</p>"),
     };
     let status = depot_lage::html::maskiere(&standtext(&m));
     let mut s = format!(
-        "<h4>Papiervergleich ab {} · {START}</h4><p>{status}</p>",
+        "{archiv}<h4>Papiervergleich ab {} · {START}</h4><p>{status}</p>",
         depot_lage::datum_text(m.start)
     );
     if let Some(t) = &vorlaeufig {
@@ -348,6 +357,7 @@ pub(super) fn bericht(
     bis: Datum,
 ) -> String {
     let mut s = String::from("\n## Papiervergleich mit 1.000 €\n\n");
+    s.push_str(&wechsel::archiv(daten, stand, jetzt, Some((von, bis))));
     let Tagesstand {
         fest: mut m,
         vorlaeufig,
@@ -452,6 +462,44 @@ mod tests {
         })();
         fs::remove_dir_all(ort).map_err(|e| e.to_string())?;
         pruefung
+    }
+
+    #[test]
+    fn auftrag_wechselt_einmal_und_erhaelt_die_alte_messung() -> Result<(), String> {
+        mit_journal("auftrag-eunl", |ort, j| {
+            let alt = ort.join("papier/vergleich-v1.tsv");
+            fs::create_dir_all(ort.join("papier")).map_err(|e| e.to_string())?;
+            beleg(j, 18, 12_000)?;
+            let v1 = text(&tagesstand(j.stand(), tag(18)?, zeit(19, 9)?)?.fest)?.replacen(
+                KOPF,
+                "DepotSchlopf-Papiervergleich-v1",
+                1,
+            );
+            fs::write(&alt, &v1).map_err(|e| e.to_string())?;
+            assert!(ergaenze(ort, j.stand(), zeit(19, 9)?).is_err());
+            assert!(!ort.join(DATEI).exists());
+            j.begruende(
+                tag(21)?,
+                "Papiertag",
+                "Auftrag geändert · EUNL nach allen Kosten (V2).",
+            )
+            .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 21, 12_200)?;
+            let jetzt = zeit(22, 9)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            ergaenze(ort, j.stand(), zeit(23, 9)?)?;
+            let m = lesen(ort, j.stand(), jetzt)?.fest;
+            assert_eq!(m.start, tag(21)?);
+            assert_eq!(m.tage.len(), 1);
+            assert_eq!(fs::read_to_string(&alt).map_err(|e| e.to_string())?, v1);
+            assert!(html(ort, j.stand(), jetzt).contains("Auftrag geändert"));
+            let export = bericht(ort, j.stand(), jetzt, tag(18)?, tag(18)?);
+            assert!(export.contains("2026-12-18") && !export.contains("2026-12-21"));
+            fs::write(ort.join(DATEI), kopf(tag(22)?)).map_err(|e| e.to_string())?;
+            assert!(matches!(lesen(ort, j.stand(), jetzt), Err(BRUCH)));
+            assert_eq!(ergaenze(ort, j.stand(), jetzt), Err(BRUCH));
+            Ok(())
+        })
     }
 
     #[test]
@@ -700,13 +748,16 @@ mod tests {
             // Wie bei einem parallelen Prozessstart bleibt vorübergehend
             // ein zweiter Verweis auf dieselbe geöffnete Datei bestehen.
             let kopie = datei.try_clone().map_err(|e| e.to_string())?;
-            ergaenze_datei(datei, j.stand(), jetzt)?;
+            ergaenze_datei(datei, j.stand(), jetzt, None)?;
             let zweite = oeffnen()?;
             zweite
                 .try_lock()
                 .map_err(|e| format!("Sperre nach Rückgabe: {e:?}"))?;
             // Eine fremde Sperre bleibt wirksam.
-            assert_eq!(ergaenze_datei(oeffnen()?, j.stand(), jetzt), Err(FEHLER));
+            assert_eq!(
+                ergaenze_datei(oeffnen()?, j.stand(), jetzt, None),
+                Err(FEHLER)
+            );
             drop(kopie);
             Ok(())
         })
