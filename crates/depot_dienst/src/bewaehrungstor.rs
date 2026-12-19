@@ -285,29 +285,22 @@ impl Tor {
 }
 
 impl Abschluss {
-    /// Beide vorab festgehaltenen Ranglisten müssen exakt dieselben Belege
-    /// enthalten. Pflichtbelege zählen weder für nDCG noch für die Fallzahl.
+    /// Übernimmt (Anzahl, alt, neu) aus Rangpaar::auswerten mit |z| als Relevanz.
     pub fn quellen(
         tag: Datum,
-        altwert: Cent,
+        alt: Cent,
         neu: Cent,
-        belege: &[depot_lage::relevanzmessung::Beleg],
-        alt: &[usize],
-        versuch: &[usize],
+        (faelle, a, b): (u32, u32, u32),
     ) -> Option<Self> {
-        use depot_lage::relevanzmessung::{Vergleich, messe};
-        let wert = |folge: &[usize]| match messe(belege, folge)?.vergleich {
-            Vergleich::Bewertet(bp) => bp.checked_mul(100),
-            _ => None,
-        };
-        let rang = Some((wert(alt)?, wert(versuch)?));
-        let faelle = u32::try_from(belege.iter().filter(|b| !b.pflicht).count()).ok()?;
+        if faelle == 0 || a > 1_000_000 || b > 1_000_000 {
+            return None;
+        }
         Some(Self {
             tag,
-            alt: altwert,
+            alt,
             neu,
             faelle,
-            rang,
+            rang: Some((a, b)),
         })
     }
 }
