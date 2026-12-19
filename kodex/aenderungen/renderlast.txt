@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Unveränderte Zeilen erhalten, Einfügungen und Konsolen bündeln und Regenstreifen sparsamer zeichnen
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/tests/update.rs

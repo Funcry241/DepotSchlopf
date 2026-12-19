@@ -561,17 +561,20 @@ let pflanzenSchalten = null;
       }
     }
   }
+  // Erst alle Höhen lesen, dann scrollen. Dazwischen kein Layout durch Schreibzugriffe.
   function konsolePosition(d, vorher) {
+    if (!d.open) { return null; }
     var pre = d.querySelector("pre.konsole");
-    if (!pre || !d.open) { return; }
-    pre.scrollTop = vorher == null || vorher.unten ? pre.scrollHeight : vorher.scrollTop;
+    if (!pre) { return null; }
+    var oben = vorher == null || vorher.unten ? Math.max(0, pre.scrollHeight - pre.clientHeight) : vorher.scrollTop;
+    return pre.scrollTop === oben ? null : function () { pre.scrollTop = oben; };
   }
-  document.querySelectorAll("details[open]").forEach(function (d) { konsolePosition(d, null); });
+  konsolenSetzen(document.querySelectorAll("details[open]"));
   document.addEventListener("toggle", function (e) {
     var d = e.target;
     if (!(d instanceof HTMLDetailsElement) || !d.open || d.dataset.konsoleGeoeffnet) { return; }
     d.dataset.konsoleGeoeffnet = "ja";
-    konsolePosition(d, null);
+    konsolePosition(d, null)?.();
   }, true);
   // Nur geänderte Knoten anfassen. Der Browser behält dadurch Fokus,
   // Textauswahl, Scrollposition und laufende Animationen der übrigen Anzeige.
@@ -580,47 +583,83 @@ let pflanzenSchalten = null;
       alt.id === neu.id && alt.dataset?.schluessel === neu.dataset?.schluessel &&
       alt.dataset?.meldung === neu.dataset?.meldung && alt.dataset?.nr === neu.dataset?.nr;
   }
+  // Nur bei versetzten Zeilen suchen. Die feste Grenze hält auch einen
+  // vollständigen Listenwechsel linear, inklusive trennender Textknoten.
+  function abstand(start, anker) {
+    if (!anker.id && !anker.dataset?.schluessel && !anker.dataset?.meldung && !anker.dataset?.nr) { return 0; }
+    var kandidat = start.nextSibling;
+    for (var i = 1; kandidat && i <= 64; i++, kandidat = kandidat.nextSibling) {
+      if (passt(kandidat, anker)) { return i; }
+    }
+    return 0;
+  }
   function angleichen(ziel, quelle) {
     var alt = ziel.firstChild;
     var neu = quelle.firstChild;
+    // Bei komplett neuen Listen nicht für jede Zeile erneut vorausschauen.
+    var suche = true;
     while (neu) {
-      var danach = neu.nextSibling;
       if (!alt) {
-        ziel.appendChild(neu);
+        // Den ganzen Rest mit einer Einfügung ins sichtbare Dokument übernehmen.
+        var restNeu = document.createDocumentFragment();
+        while (neu) {
+          var folge = neu.nextSibling;
+          restNeu.appendChild(neu);
+          neu = folge;
+        }
+        ziel.appendChild(restNeu);
+        return;
+      }
+      var danach = neu.nextSibling;
+      if (alt.isEqualNode(neu)) {
+        if (alt.nodeType === 1) { suche = true; }
+        alt = alt.nextSibling;
         neu = danach;
         continue;
       }
-      if (!passt(alt, neu)) {
-        // Ein neuer Hinweis vor einem bestehenden Bereich bzw. ein entfallener Hinweis.
-        if (passt(alt, neu.nextSibling)) { ziel.insertBefore(neu, alt); neu = danach; continue; }
-        if (passt(alt.nextSibling, neu)) {
-          var weg = alt;
-          alt = alt.nextSibling;
-          weg.remove();
+      var gleich = passt(alt, neu);
+      if (!gleich) {
+        var davor = passt(alt, danach) ? 1 : suche && abstand(neu, alt);
+        if (davor) {
+          var block = document.createDocumentFragment();
+          while (davor-- > 0) {
+            danach = neu.nextSibling;
+            block.appendChild(neu);
+            neu = danach;
+          }
+          ziel.insertBefore(block, alt);
+          continue;
+        }
+        var entfallen = passt(alt.nextSibling, neu) ? 1 : suche && abstand(alt, neu);
+        if (entfallen) {
+          while (entfallen-- > 0) {
+            var weg = alt;
+            alt = alt.nextSibling;
+            weg.remove();
+          }
           continue;
         }
       }
+      if (alt.nodeType === 1 && neu.nodeType === 1) { suche = gleich; }
       var weiter = alt.nextSibling;
-      if (!alt.isEqualNode(neu)) {
-        if (!passt(alt, neu) || alt.matches?.("form,input,select,textarea,button,template")) {
-          // Geänderte Aktionen samt Token und Formularzustand gemeinsam übernehmen.
-          alt.replaceWith(neu);
-        } else if (alt.nodeType !== 1) {
-          alt.nodeValue = neu.nodeValue;
-        } else {
-          var klappe = alt.localName === "details";
-          for (var a of Array.from(alt.attributes)) {
-            if (klappe && (a.name === "open" || a.name === "data-konsole-geoeffnet")) { continue; }
-            if (!neu.hasAttributeNS(a.namespaceURI, a.localName)) { alt.removeAttributeNode(a); }
-          }
-          for (var b of neu.attributes) {
-            if (klappe && b.name === "open") { continue; }
-            if (alt.getAttributeNS(b.namespaceURI, b.localName) !== b.value) {
-              alt.setAttributeNS(b.namespaceURI, b.name, b.value);
-            }
-          }
-          angleichen(alt, neu);
+      if (!gleich || alt.matches?.("form,input,select,textarea,button,template")) {
+        // Geänderte Aktionen samt Token und Formularzustand gemeinsam übernehmen.
+        alt.replaceWith(neu);
+      } else if (alt.nodeType !== 1) {
+        alt.nodeValue = neu.nodeValue;
+      } else {
+        var klappe = alt.localName === "details";
+        for (var a of Array.from(alt.attributes)) {
+          if (klappe && (a.name === "open" || a.name === "data-konsole-geoeffnet")) { continue; }
+          if (!neu.hasAttributeNS(a.namespaceURI, a.localName)) { alt.removeAttributeNode(a); }
         }
+        for (var b of neu.attributes) {
+          if (klappe && b.name === "open") { continue; }
+          if (alt.getAttributeNS(b.namespaceURI, b.localName) !== b.value) {
+            alt.setAttributeNS(b.namespaceURI, b.name, b.value);
+          }
+        }
+        angleichen(alt, neu);
       }
       neu = danach;
       alt = weiter;
@@ -749,7 +788,7 @@ let pflanzenSchalten = null;
           var haltlampe = klappengruppe && klappengruppe.querySelector(".statuslampe[id]");
           var protokolle = new Map();
           ziel.querySelectorAll("details[id]").forEach(function (d) {
-            var pre = d.querySelector("pre.konsole");
+            var pre = d.open && d.querySelector("pre.konsole");
             protokolle.set(d.id, {
               offen: d.open,
               geoeffnet: d.dataset.konsoleGeoeffnet,
@@ -764,12 +803,13 @@ let pflanzenSchalten = null;
           if (front) { meldetafel(0); }
           if (front || url.split("?")[0] === "/teil/kopf" || url === "/teil/klappe") { kopfaussagen(); }
           zuletzt = t;
-          ziel.querySelectorAll("details[id]").forEach(function (d) {
+          var klappen = ziel.querySelectorAll("details[id]");
+          klappen.forEach(function (d) {
             var vorher = protokolle.get(d.id);
             if (vorher && d.open !== vorher.offen) { d.open = vorher.offen; }
             if (!d.dataset.konsoleGeoeffnet && (d.open || (vorher && vorher.geoeffnet))) { d.dataset.konsoleGeoeffnet = "ja"; }
-            konsolePosition(d, vorher && vorher.position);
           });
+          konsolenSetzen(klappen, protokolle);
           if ((fokusId || haltlampe || gatewayFokus >= 0) && document.activeElement === document.body) {
             var ersatz = fokusId ? document.getElementById(fokusId) : null;
             if (gatewayFokus >= 0) {
@@ -805,6 +845,15 @@ let pflanzenSchalten = null;
       finally { if (!mitTakt && g === generation) { planeAbruf(hole, fehler || aufgaben ? 5000 : 2000); } }
     };
   });
+  function konsolenSetzen(klappen, protokolle) {
+    var schreiben = [];
+    klappen.forEach(function (d) {
+      var vorher = protokolle?.get(d.id);
+      var setzen = konsolePosition(d, vorher && vorher.position);
+      if (setzen) { schreiben.push(setzen); }
+    });
+    schreiben.forEach(function (setzen) { setzen(); });
+  }
   if (typeof IntersectionObserver !== "undefined" && mitTakt) {
     var pilz = document.querySelector("#not-halt");
     if (pilz) {
@@ -2362,6 +2411,9 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
       const farbe = "rgb(235 248 255 / " + alpha + ")";
       pinsel.lineWidth = (nah ? .69 : .39) + zufall() * .3;
       for (let versatz = y - halbePeriode; versatz < canvas.height; versatz += halbePeriode) {
+        // Die Vorgängerperiode nur zeichnen, wenn die Spur bis ins Bild reicht.
+        // Ein Pixel Reserve für die Kantenglättung, Zufallsfolge bleibt gleich.
+        if (versatz + spur < -1) { continue; }
         const schein = pinsel.createLinearGradient(0, versatz, 0, versatz + spur);
         schein.addColorStop(0, "transparent");
         schein.addColorStop(.37, "rgb(228 246 252 / " + alpha * .38 + ")");
