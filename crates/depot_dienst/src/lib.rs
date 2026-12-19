@@ -586,6 +586,7 @@ fn einrichtungsseite(
         } else {
             String::new()
         },
+        pflanzen: ruhegarten::formular(d),
         sec_kontakt: sec_kontakt::formular(d, &a.abfrage),
         entwurf: formular(a.abfrage.as_bytes())
             .map(|f| seiten::Entwurf::aus_formular(&f))
@@ -1018,6 +1019,7 @@ fn post(
         "/update-freigabe" => update_freigabe_starten(d, &f),
         "/export" => analyse::exportieren(d, u, jetzt, &f),
         "/gemini" => gemini::speichern(d, &f),
+        "/pflanzenbewuchs" => ruhegarten::speichern(d, &f),
         "/sec-kontakt" => sec_kontakt::speichern(d, &f),
         "/ki-einstellungen" => ki_einstellungen::speichern(d, &f),
         "/ibkr-abgleich" => ibkr_abgleich::speichern(d, &f, jetzt),

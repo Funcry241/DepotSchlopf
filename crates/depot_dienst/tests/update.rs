@@ -1515,6 +1515,43 @@ const BROWSER_TESTS: &str = r#"// Verhaltensprüfungen des ausgelieferten Skript
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
+test('Pflanzenbewuchs aus verhindert den Atlasabruf und beendet laufende Abrufe',()=>{
+  const beginn=script.indexOf('(function ruhegarten()');
+  assert.ok(beginn>=0);
+  for(const pathname of ['/','/papier/','/echt/']){
+    let jetzt=0, wecker=null;
+    const abrufe=[], bewegung={matches:false,addEventListener(){}}, body={};
+    const umgebung={
+      window:{location:{pathname},createImageBitmap(){},Element:class {animate(){}}},
+      document:{body,activeElement:body,getElementById:()=>body,addEventListener(){},
+        querySelector:()=>null,querySelectorAll:()=>[],
+        createElement:()=>({setAttribute(){},getAnimations:()=>[],remove(){},querySelectorAll:()=>[]})},
+      location:{hash:''},performance:{now:()=>jetzt},matchMedia:()=>bewegung,
+      MutationObserver:class {observe(){} disconnect(){}}, AbortController,
+      addEventListener(){},setTimeout(fn){wecker=fn;return 1;},clearTimeout(){wecker=null;},
+      fetch(url,optionen){abrufe.push({url,signal:optionen.signal});return new Promise(()=>{});}
+    };
+    vm.runInNewContext(script.slice(beginn),umgebung);
+    umgebung.pflanzenSchalten(false);
+    assert.equal(wecker,null);
+    umgebung.pflanzenSchalten(true);
+    const start=wecker;
+    umgebung.pflanzenSchalten(false);
+    jetzt+=61000;
+    start();
+    assert.equal(abrufe.length,0);
+    umgebung.pflanzenSchalten(true);
+    jetzt+=61000;
+    wecker();
+    assert.equal(abrufe.length,1);
+    assert.equal(abrufe[0].url,'/ruhegarten.webp');
+    umgebung.pflanzenSchalten(false);
+    assert.equal(abrufe[0].signal.aborted,true);
+    bewegung.matches=true;
+    umgebung.pflanzenSchalten(true);
+    assert.equal(wecker,null);
+  }
+});
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
 function browser({EventSource,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,sprung=null}={}) {

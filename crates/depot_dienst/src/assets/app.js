@@ -1,4 +1,5 @@
 "use strict";
+let pflanzenSchalten = null;
 (function () {
   // Änderungen bleiben im Formular; insbesondere kein Schlüssel in Browser-Speichern.
   var gehtWeg = false;
@@ -487,6 +488,7 @@
       if (t.indexOf('data-update-laeuft="ja"') !== -1 && updateErwartetSeit === null) {
         updateErwartetSeit = Date.now();
       }
+      pflanzenSchalten?.(t.includes('data-pflanzen="an"'));
       var bereit = t.indexOf('data-bereit="nein"') === -1;
       if (!bereit) {
         unsicher(true);
@@ -1772,6 +1774,7 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
   if (!leseansichten.includes(window.location.pathname) || !document.getElementById("statuspanel")) {
     return;
   }
+  let aktiv = false;
   const ruhezeit = 60_000;
   const bewegung = matchMedia("(prefers-reduced-motion: reduce)");
   const warnungen = ".banner:not([hidden]), .bereichswarnung, .meldung.halt, "
@@ -1783,7 +1786,7 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
 
   function erlaubt() {
     const fokus = document.activeElement;
-    return !document.hidden && !bewegung.matches
+    return aktiv && !document.hidden && !bewegung.matches
       && (fokus === document.body || fokus?.matches("a[href]"))
       && !["#not-halt", "#bereichshalt"].includes(location.hash)
       && !document.querySelector("dialog[open], [aria-modal='true']:not([hidden]), [aria-busy='true']")
@@ -1798,7 +1801,7 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
   }
 
   function plane() {
-    if (wecker === null && !versuch && !document.hidden && !bewegung.matches) {
+    if (aktiv && wecker === null && !versuch && !document.hidden && !bewegung.matches) {
       wecker = setTimeout(starte, Math.max(0, letzteEingabe + ruhezeit - performance.now()));
     }
   }
@@ -2579,7 +2582,11 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
     if (bewegung.matches) { pausieren(); }
     else { aufwecken(); }
   });
-  addEventListener("pagehide", pausieren);
+  pflanzenSchalten = an => {
+    if (an === aktiv) { return; }
+    aktiv = an;
+    if (aktiv) { aufwecken(); } else { pausieren(); }
+  };
+  addEventListener("pagehide", () => { aktiv = false; pausieren(); });
   addEventListener("pageshow", aufwecken);
-  plane();
 })();
