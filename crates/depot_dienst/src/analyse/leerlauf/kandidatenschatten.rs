@@ -1,3 +1,4 @@
+mod chancen;
 mod kaufthesen;
 mod kosten;
 mod positionen;
@@ -144,13 +145,13 @@ pub(super) fn bericht(
     ));
     rollen::bericht(text, stand, &zeilen, zeitraum);
     kosten::bericht(text, stand, zeitraum);
-    kaufthesen::bericht(text, stand, zeitraum, jetzt);
     let positionen = depot_lage::kandidatenschatten::positionen::auswertung(
         stand,
         zeitraum.von,
         zeitraum.bis,
         jetzt,
     );
+    kaufthesen::bericht(text, stand, zeitraum, jetzt, buch, &positionen);
     positionen::bericht(text, &positionen);
     volumen::bericht(text, stand, &zeilen, &positionen, aktivitaet);
     if zeilen.is_empty() {
