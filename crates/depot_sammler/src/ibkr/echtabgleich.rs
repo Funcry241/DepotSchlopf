@@ -22,6 +22,9 @@ use std::{collections::BTreeMap, path::Path, process::ExitCode};
 fn sitzung(grund: &'static str) -> String {
     format!("{grund} Abgleich abgebrochen.")
 }
+
+// Der Handelspfad benötigt weiterhin die statische Abbruchmeldung.
+const SITZUNG: &str = "Echtgeld-Sitzung nicht durchgehend bestätigt. Erneut abgleichen.";
 const DATEN: &str = "E21 · Ausführungen oder Gebühren unvollständig. Abgleich ausstehend.";
 const ABWEICHUNG: &str = "Echtgeld angehalten. Bargeld, Positionen, offene Aufträge oder Ausführungen weichen vom Journal ab.";
 

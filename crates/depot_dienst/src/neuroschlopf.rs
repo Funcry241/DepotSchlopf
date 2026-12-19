@@ -552,6 +552,23 @@ fn quellengewinn_html(html: &mut String, tabelle: Option<&depot_lage::lernbilanz
     html.push_str("</details>");
 }
 
+fn vergleichskopf(d: &Dienst, daten: &Path, jetzt: Zeitpunkt) -> String {
+    let mut html = String::from(
+        "<section id=\"neuroschlopf-vergleich\"><h2>NeuroSchlopf · Belegvergleich</h2>\
+        <p>Datenbasis: Papiergeld</p>",
+    );
+    papierlernen_html(&mut html, daten, jetzt);
+    html.push_str("<div class=\"neurofelder\">");
+    html.push_str(&crate::lokale_ki::abschnitt(d, jetzt));
+    modellansicht::html(&mut html, daten, jetzt.frankfurt_tag());
+    let _ = write!(
+        html,
+        "<section><h3>Aktivität des Belegvergleichs</h3><div data-teil=\"/teil/neuroschlopf-aktivitaet\">{}</div></section>",
+        aktivitaetsfragment(d),
+    );
+    html
+}
+
 /// Lesende Detailseite. Sie löst keinen Vergleich aus und schreibt nichts.
 pub(crate) fn seite(
     d: &Dienst,
@@ -561,19 +578,7 @@ pub(crate) fn seite(
     let tag = jetzt.frankfurt_tag();
     let daten = d.wurzel.join("daten");
     let ein = einstellung(&daten);
-    let mut html = String::from(
-        "<section id=\"neuroschlopf-vergleich\"><h2>NeuroSchlopf · Belegvergleich</h2>\
-        <p>Datenbasis: Papiergeld</p>",
-    );
-    papierlernen_html(&mut html, &daten, jetzt);
-    html.push_str("<div class=\"neurofelder\">");
-    html.push_str(&crate::lokale_ki::abschnitt(d, jetzt));
-    modellansicht::html(&mut html, &daten, tag);
-    let _ = write!(
-        html,
-        "<section><h3>Aktivität des Belegvergleichs</h3><div data-teil=\"/teil/neuroschlopf-aktivitaet\">{}</div></section>",
-        aktivitaetsfragment(d),
-    );
+    let mut html = vergleichskopf(d, &daten, jetzt);
     let anzeige = d.neuro.lock().unwrap_or_else(PoisonError::into_inner);
     thesenstand_html(&mut html, anzeige.fertig.as_ref(), tag);
     html.push_str("</div>");
