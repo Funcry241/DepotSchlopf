@@ -187,12 +187,25 @@ pub(super) fn aktivieren(daten: &Path, tag: &str) -> Result<String, &'static str
     Ok("{}".into())
 }
 
+// Beim ersten Start kann Ollama noch seine lokale Modellablage öffnen.
+// Nur die Vorbereitung erhält mehr Zeit. Verbindungsaufbau und Analyse bleiben begrenzt.
+const MODELLZUGRIFF: std::time::Duration = std::time::Duration::from_secs(12);
+
+fn bei_frist(fehler: &'static str, schritt: &'static str) -> &'static str {
+    if fehler == "frist" { schritt } else { fehler }
+}
+
+fn modell_url(pfad: &str) -> Result<String, &'static str> {
+    super::url(pfad).map_err(|e| bei_frist(e, "portfrist"))
+}
+
 fn lokaler_digest(name: &str) -> Result<Option<String>, &'static str> {
     let j = super::lesen(
-        super::agent(super::KURZ)
-            .get(super::url("/api/tags")?)
+        super::agent(MODELLZUGRIFF)
+            .get(modell_url("/api/tags")?)
             .call(),
-    )?;
+    )
+    .map_err(|e| bei_frist(e, "listenfrist"))?;
     let eintraege = j.feld("models").and_then(Json::liste).ok_or("format")?;
     let eintrag = eintraege
         .iter()
@@ -217,10 +230,11 @@ pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str>
         _ => return Err("modell"),
     };
     let bestand = lesen(daten, "aktives-modell");
-    let alt = bestand
-        .as_deref()
-        .and_then(Modellstand::lies)
-        .filter(|m| lokaler_digest(m.alias).ok().flatten().as_deref() == Some(m.digest));
+    // Eine fehlgeschlagene Abfrage belegt kein fehlendes Modell.
+    let alt = match bestand.as_deref().and_then(Modellstand::lies) {
+        Some(m) if lokaler_digest(m.alias)?.as_deref() == Some(m.digest) => Some(m),
+        _ => None,
+    };
     if let Some(modell) = &alt
         && modell.digest == digest
     {
@@ -275,10 +289,11 @@ fn modell_bereitstellen(daten: &Path, kandidat: &Modellstand<'_>) -> Result<(), 
         );
         let pull = super::lesen(
             super::agent(std::time::Duration::from_secs(60 * 60))
-                .post(super::url("/api/pull")?)
+                .post(modell_url("/api/pull")?)
                 .header("Content-Type", "application/json")
                 .send(payload),
-        )?;
+        )
+        .map_err(|e| bei_frist(e, "downloadfrist"))?;
         if pull.feld("status").and_then(Json::text) != Some("success") {
             return Err("modell");
         }
@@ -292,11 +307,11 @@ fn modell_bereitstellen(daten: &Path, kandidat: &Modellstand<'_>) -> Result<(), 
         zitiere(quelle),
         zitiere(ziel)
     );
-    let r = super::agent(super::KURZ)
-        .post(super::url("/api/copy")?)
+    let r = super::agent(MODELLZUGRIFF)
+        .post(modell_url("/api/copy")?)
         .header("Content-Type", "application/json")
         .send(copy)
-        .map_err(|e| super::fehler(&e))?;
+        .map_err(|e| bei_frist(super::fehler(&e), "kopierfrist"))?;
     if r.status().as_u16() != 200 || lokaler_digest(ziel)?.as_deref() != Some(digest) {
         return Err("modell");
     }
@@ -312,10 +327,11 @@ fn kurzprobe(modell: &str) -> Result<(), &'static str> {
     );
     let j = super::lesen(
         super::agent(super::ANALYSE)
-            .post(super::url("/api/chat")?)
+            .post(modell_url("/api/chat")?)
             .header("Content-Type", "application/json")
             .send(probe),
-    )?;
+    )
+    .map_err(|e| bei_frist(e, "probefrist"))?;
     let bereit = super::vollstaendige_antwort(&j)
         .and_then(|t| json::lies(t).ok())
         .and_then(|inhalt| inhalt.feld("bereit").and_then(Json::wahr));

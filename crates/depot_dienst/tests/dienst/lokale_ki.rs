@@ -99,7 +99,11 @@ fn angenommener_lauf(
                             printf '%s' '{"fehler":"offline"}'
                         fi ;;
                     aktivieren) printf '%s' "$2" > "$PROBE_ORT/version-aktiv"; printf '%s' '{}' ;;
-                    modellpflege) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
+                    modellpflege) case "$PROBE_MODUS" in
+                        portfrist|listenfrist|kopierfrist|downloadfrist|probefrist)
+                            printf '{"fehler":"%s"}' "$PROBE_MODUS" ;;
+                        *) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
+                        esac ;;
                     server)
                         [ "$DEPOTSCHLOPF_OLLAMA_PORT" = 11435 ] || exit 2
                         : > "$PROBE_ORT/server-gestartet"
@@ -276,6 +280,25 @@ fn lokale_ki_takt_uebernimmt_aus_und_wechselt_nur_ueber_aufgaben() -> Result<(),
         "2026-12-10",
     ] {
         assert!(neu.contains(feld), "{neu}");
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lokale_ki_meldet_vorbereitungsschritt_und_bewahrt_belege() -> Result<(), String> {
+    for (code, schritt) in [
+        ("portfrist", "Ollama-Ports"),
+        ("listenfrist", "Modellliste"),
+        ("kopierfrist", "Modellkopie"),
+        ("downloadfrist", "Herunterladen des Modells"),
+        ("probefrist", "Test des Modells"),
+    ] {
+        let (_, _, wurzel) = angenommener_lauf(code, &["Meldung"])?;
+        let text = warten(&wurzel)?;
+        assert!(text.contains(schritt), "{code}: {text}");
+        assert!(text.contains("0 Belege ausgewertet, 0 übersprungen. 1 offen."));
+        assert!(!wurzel.join("version-aktiv").exists());
     }
     Ok(())
 }
