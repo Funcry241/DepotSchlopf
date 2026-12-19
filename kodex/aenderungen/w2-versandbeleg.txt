@@ -7,3 +7,5 @@ crates/depot_auftrag/tests/echt/auftragslauf/generalprobe.rs
 crates/depot_journal/src/datei.rs
 crates/depot_journal/src/echtversand.rs
 crates/depot_journal/src/stand.rs
+crates/depot_sammler/src/ibkr/echtabgleich/handel.rs
+crates/depot_sammler/src/ibkr/kursprobe.rs

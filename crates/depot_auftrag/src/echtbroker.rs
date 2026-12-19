@@ -329,7 +329,7 @@ pub fn lauf(
         };
     }
     let beleg = freigabe.ok_or(STOP)?;
-    let details = eunl_kontrakt(&sitzung.client, daten, &b).map_err(|_| STOP)?;
+    let details = eunl_kontrakt(&sitzung.client, daten, &b)?;
     let (markt, kontrakt) = vorpruefung::echtkurse(&sitzung.client, &details)
         .map_err(|_| "Kein hinreichend frischer EUNL-Kurs im Xetra-Handel.")?;
     let (auszug, frei) = sitzung.saldo(&kontrakt, false).map_err(|_| STOP)?;

@@ -205,9 +205,9 @@ fn konfigurierte_kontrakte(papier: &Bereich<Papier>) -> Result<BTreeMap<i32, Isi
     super::abgleich::kontrakte(&text).map_err(|_| Befund::KontraktdateiUngueltig)
 }
 
-fn identischer_kontrakt(antwort: &ContractDetails, id: i32, isin: &Isin) -> bool {
+fn gemeldete_isins(antwort: &ContractDetails) -> impl Iterator<Item = &str> {
     let kontrakt = &antwort.contract;
-    let mut kennungen = antwort
+    antwort
         .sec_id_list
         .iter()
         .filter(|eintrag| eintrag.tag == "ISIN")
@@ -215,13 +215,34 @@ fn identischer_kontrakt(antwort: &ContractDetails, id: i32, isin: &Isin) -> bool
         .chain(
             (kontrakt.security_id_type == Some(SecurityIdType::Isin))
                 .then_some(kontrakt.security_id.as_str()),
+        )
+}
+
+/// Für neue Handelsaufträge genügt die lokal konfigurierte ID allein nicht.
+pub(super) fn pruefe_handelskennung(
+    antwort: &ContractDetails,
+    isin: &Isin,
+) -> Result<(), &'static str> {
+    if antwort.contract.currency.0 != "EUR" {
+        return Err("Auftrag nicht gesendet. Kontraktwährung ist nicht EUR.");
+    }
+    let mut kennungen = gemeldete_isins(antwort).peekable();
+    if kennungen.peek().is_none() || !kennungen.all(|kennung| kennung == isin.als_str()) {
+        return Err(
+            "Auftrag nicht gesendet. Die ISIN fehlt in der Kontraktantwort oder weicht ab.",
         );
+    }
+    Ok(())
+}
+
+fn identischer_kontrakt(antwort: &ContractDetails, id: i32, isin: &Isin) -> bool {
+    let kontrakt = &antwort.contract;
     kontrakt.contract_id == id
         && kontrakt.currency.0 == "EUR"
         && kontrakt.security_type == SecurityType::Stock
         // Die eindeutige Anfrage enthält den lokal verifizierten conId und die ISIN.
         // Das optionale ISIN-Feld in der Antwort kann für Xetra fehlen.
-        && kennungen.all(|kennung| kennung == isin.als_str())
+        && gemeldete_isins(antwort).all(|kennung| kennung == isin.als_str())
 }
 
 fn kontraktdetails_lesen(client: &Client, id: i32, isin: &Isin) -> Result<ContractDetails, Befund> {
@@ -685,6 +706,38 @@ mod tests {
         )
         .map_err(|befund| io::Error::other(Befund::from(befund).code()))?;
         assert_eq!(beleg.roh(), depot_kern::abdruck::sha256_hex(&erwartet_roh));
+        Ok(())
+    }
+
+    #[test]
+    fn gleicher_kontrakt_allein_genuegt_nicht_fuer_den_handel() -> Result<(), &'static str> {
+        use ibapi::contracts::TagValue;
+        let wert = Isin::neu("IE00B4L5Y983").map_err(|_| "Testwert")?;
+        let mut antwort = ContractDetails {
+            contract: Contract {
+                contract_id: 456,
+                currency: "EUR".into(),
+                security_type: SecurityType::Stock,
+                ..Contract::default()
+            },
+            ..ContractDetails::default()
+        };
+        assert!(identischer_kontrakt(&antwort, 456, &wert));
+        assert!(pruefe_handelskennung(&antwort, &wert).is_err_and(|grund| grund.contains("ISIN")));
+        antwort.sec_id_list.push(TagValue {
+            tag: "ISIN".into(),
+            value: wert.als_str().into(),
+        });
+        pruefe_handelskennung(&antwort, &wert)?;
+        antwort.contract.currency = "USD".into();
+        assert!(!identischer_kontrakt(&antwort, 456, &wert));
+        assert!(pruefe_handelskennung(&antwort, &wert).is_err_and(|grund| grund.contains("EUR")));
+        antwort.contract.currency = "EUR".into();
+        antwort.sec_id_list.push(TagValue {
+            tag: "ISIN".into(),
+            value: "DE0007164600".into(),
+        });
+        assert!(pruefe_handelskennung(&antwort, &wert).is_err());
         Ok(())
     }
 
