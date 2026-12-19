@@ -73,12 +73,12 @@ mod tests {
         let a = stoerung("2026-11-10T23:15:00Z")?;
         let b = stoerung("2026-11-11T08:00:00Z")?;
         let c = stoerung("2026-11-12T08:00:00Z")?;
-        let mut d = stoerung("2026-11-13T08:00:00Z")?;
-        d.ort = "Abgleich";
-        let mut e = stoerung("2026-11-13T08:00:00Z")?;
-        e.ursache = "Limit";
+        let mut anderer_ort = stoerung("2026-11-13T08:00:00Z")?;
+        anderer_ort.ort = "Abgleich";
+        let mut andere_art = stoerung("2026-11-13T08:00:00Z")?;
+        andere_art.ursache = "Limit";
         let mut aus = String::new();
-        ergaenze(&mut aus, &[&a, &b, &c, &d, &e]);
+        ergaenze(&mut aus, &[&a, &b, &c, &anderer_ort, &andere_art]);
         assert!(aus.is_empty());
         Ok(())
     }
