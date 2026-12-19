@@ -2578,6 +2578,65 @@ test('Otter bleibt bei einer offenen Blindfrage auch nach der Kopfaktualisierung
   assert.equal(b.figuren.attribute['data-otter'],'dran');
   assert.equal(b.otter.textContent,'Eine Blindbewertung wartet auf dein Urteil.');
 });
+function ausschnittVon(beginn, ende) {
+  const von=script.indexOf(beginn), bis=script.indexOf(ende,von);
+  assert.ok(von>=0 && bis>von);
+  return script.slice(von,bis);
+}
+test('Gleiche Teilbäume brauchen keinen Schlüsselvergleich',()=>{
+  const umgebung={};
+  vm.runInNewContext(ausschnittVon('function passt(', 'function teilErneuern('),umgebung);
+  const alt={isEqualNode:()=>true,get dataset(){throw Error('unnötiger Zugriff');}};
+  umgebung.angleichen({firstChild:alt},{firstChild:{}});
+});
+test('Mehrere neue Zeilen erhalten die bisherige Zeile und kommen blockweise an',()=>{
+  const umgebung={document:{createDocumentFragment:()=>({zeilen:[],appendChild(k){this.zeilen.push(k);}})}};
+  vm.runInNewContext(ausschnittVon('function passt(', 'function teilErneuern('),umgebung);
+  function liste(nummern) {
+    return nummern.reduceRight((nextSibling,nr)=>({
+      nodeName:'LI',nodeType:1,dataset:{nr},nextSibling,
+      isEqualNode(k){return k.dataset.nr===nr;},remove(){entfernt.push(nr);}
+    }),null);
+  }
+  const erhalten=liste(['3','4']), entfernt=[], bloecke=[];
+  const ziel={firstChild:erhalten,
+    insertBefore(block,anker){assert.equal(anker,erhalten);bloecke.push(block.zeilen.map(k=>k.dataset.nr));},
+    appendChild(block){bloecke.push(block.zeilen.map(k=>k.dataset.nr));}};
+  umgebung.angleichen(ziel,{firstChild:liste(['1','2','3','4','5','6'])});
+  assert.deepEqual(bloecke,[['1','2'],['5','6']]);
+  ziel.firstChild=liste(['1','2','3','4']);
+  umgebung.angleichen(ziel,{firstChild:liste(['3','4'])});
+  assert.deepEqual(entfernt,['1','2']);
+});
+test('Konsolen lesen vor dem Scrollen und lassen geschlossene und passende Stände in Ruhe',()=>{
+  const umgebung={}, folge=[];
+  vm.runInNewContext(ausschnittVon('function konsolePosition(', 'konsolenSetzen(document')+
+    ausschnittVon('function konsolenSetzen(', 'if (typeof IntersectionObserver'),umgebung);
+  const klappen=[0,1,2,3].map(id=>({id,open:id!==0,querySelector(){
+    folge.push('lesen'+id);
+    return {scrollHeight:120,clientHeight:20,get scrollTop(){return id===2?100:0;},
+      set scrollTop(y){folge.push([id,y]);}};
+  }}));
+  umgebung.konsolenSetzen(klappen,new Map([[3,{position:{unten:false,scrollTop:17}}]]));
+  assert.deepEqual(folge,['lesen1','lesen2','lesen3',[1,100],[3,17]]);
+});
+test('Regen lässt unsichtbare Spuren aus und behält angeschnittene Tropfen',()=>{
+  const startpunkte=[];
+  const pinsel={createLinearGradient(x,y){startpunkte.push(y);return {addColorStop(){}};},
+    beginPath(){},moveTo(){},lineTo(){},stroke(){}};
+  const umgebung={document:{createElement:()=>({style:{},getContext:()=>pinsel,append(){},animate(){}})}};
+  vm.runInNewContext(ausschnittVon('function regenlage(', 'function regenblende('),umgebung);
+  for(const nah of [false,true]){
+    for(const wert of [.1,.99]){
+      startpunkte.length=0;
+      let ziehungen=0;
+      umgebung.regenlage({fenster:{append(){}},breite:110,hoehe:146},.85,nah,()=>{ziehungen++;return wert;});
+      assert.equal(ziehungen,5*(nah?21:18));
+      assert.equal(startpunkte.some(y=>y<0),wert===.99);
+      assert.ok(startpunkte.some(y=>y>=0));
+    }
+  }
+});
 test('Eine Textänderung behält den vorhandenen Knoten',async()=>{
   let html='vorher';
   const b=browser({parts:1,urls:['/teil/live'],response:u=>reply(u==='/teil/live'?html:health())});
