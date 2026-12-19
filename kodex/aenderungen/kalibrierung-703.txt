@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: S2 Zuversicht je KI, Zweck und Horizont isotonisch im Papierbereich messen
+pfade:
+crates/depot_sim/src/kalibrierung.rs
+crates/depot_sim/src/lib.rs
+crates/depot_sim/tests/kalibrierung.rs

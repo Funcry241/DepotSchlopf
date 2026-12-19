@@ -37,6 +37,7 @@ pub mod blindpruefung;
 pub mod einstand;
 pub mod handelsergebnis;
 pub mod handelsvergleich;
+pub mod kalibrierung;
 pub mod kandidatenschatten;
 pub mod kernanlage;
 pub mod kursverlauf;
