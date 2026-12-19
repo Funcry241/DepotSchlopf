@@ -131,7 +131,10 @@ impl Echtbroker for Sender<'_> {
         b: &Bereich<Echt>,
         auftrag: &GenehmigterAuftrag,
     ) -> Result<Brokerstand, Brokerausfall> {
-        if b != self.sitzung.bereich || auftrag.auftrag().isin != self.markt.isin {
+        if b != self.sitzung.bereich
+            || auftrag.auftrag().isin != self.markt.isin
+            || u64::try_from(self.kontrakt.contract_id).ok() != Some(self.markt.id)
+        {
             return Err(DATEN);
         }
         if auftrag.beleg().anlass.zwingend() {
@@ -366,6 +369,9 @@ pub fn lauf(
     }) {
         Ok(Ausgang::Abgeglichen(z)) if !z.offen() => Ok("EUNL-Auftrag abgeglichen."),
         Ok(_) | Err(Fehler::Unklar(_)) => Err(OFFEN),
+        Err(Fehler::Versandbeleg) => Err(
+            "Auftrag nicht gesendet. Versandbeleg oder Auftragsdaten widersprüchlich. Journal und Kontrakt prüfen.",
+        ),
         Err(Fehler::SchutzgrenzenAbweichend) => Err(
             "Echtgeld angehalten. Die genehmigten Handelsgrenzen weichen ab. In DepotSchlopf die Grenzen und offenen Aufträge prüfen.",
         ),

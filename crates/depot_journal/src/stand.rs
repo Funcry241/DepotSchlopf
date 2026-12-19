@@ -2238,7 +2238,7 @@ fn lies_nach(t: &str) -> Option<Vec<u64>> {
     (!nach.is_empty() && nach.windows(2).all(|w| w.first() < w.get(1))).then_some(nach)
 }
 
-fn lies_auftrag(
+pub(crate) fn lies_auftrag(
     inhalt: &str,
 ) -> Option<(
     AuftragsBeleg,

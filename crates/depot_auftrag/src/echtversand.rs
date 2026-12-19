@@ -51,6 +51,7 @@ pub enum Fehler {
     SchutzgrenzenAbweichend,
     Vorpruefung,
     Journal(JournalFehler),
+    Versandbeleg,
     NichtGesendet(Brokerausfall),
     Unklar(Brokerausfall),
     Abgelehnt(i32),
@@ -225,7 +226,7 @@ pub fn versuche(
     };
     // Unter derselben Journalsperre. Eigene neue Reservierung nicht doppelt abziehen.
     let vorher = journal.stand().clone();
-    let versuch = journal.beginne_echtversand(
+    let mut versuch = journal.beginne_echtversand(
         &bereich,
         genehmigung,
         u64::try_from(konto.kontrakt.contract_id).map_err(|_| Fehler::Vorpruefung)?,
@@ -276,7 +277,7 @@ pub fn versuche(
         }
         Ok((order, schutz))
     };
-    let (order, schutz) = match bereite_order_vor() {
+    let (entwurf, schutz) = match bereite_order_vor() {
         Ok(paar) => paar,
         Err(fehler) => {
             versuch.nicht_gesendet()?;
@@ -291,6 +292,7 @@ pub fn versuche(
             return Err(Fehler::NichtGesendet(fehler));
         }
     };
+    let order = versandorder(&mut versuch, &bereich, &entwurf, &auftrag.isin, &konto)?;
     let fehler = match broker.sende_limitorder(&konto.kontrakt, &order, schutz) {
         Ok(Sendeantwort::Gesendet) => return Ok(versuch.in_absicht()),
         Ok(Sendeantwort::EndgueltigAbgelehnt {
@@ -306,6 +308,51 @@ pub fn versuche(
     };
     versuch.unklar(&bereich)?;
     Err(Fehler::Unklar(fehler))
+}
+
+// Bei Widerspruch nichts nachtragen. Der Beleg bleibt für die Klärung erhalten.
+fn versandorder(
+    versuch: &mut depot_journal::echtversand::BegonnenerVersand<'_>,
+    bereich: &Bereich<Echt>,
+    entwurf: &Order,
+    isin: &depot_kern::Isin,
+    konto: &Brokerstand,
+) -> Result<Order, Fehler> {
+    let (absicht, beleg) = versuch
+        .pruefe_beleg(bereich.konto())
+        .map_err(|_| Fehler::Versandbeleg)?;
+    order_aus_beleg(
+        absicht.referenz(),
+        absicht.kontrakt(),
+        &beleg,
+        bereich.konto(),
+        entwurf,
+        isin,
+        konto.kontrakt.contract_id,
+    )
+}
+
+fn order_aus_beleg(
+    referenz: &str,
+    kontrakt_id: Option<u64>,
+    beleg: &depot_journal::AuftragsBeleg,
+    konto: &str,
+    entwurf: &Order,
+    isin: &depot_kern::Isin,
+    kontrakt: i32,
+) -> Result<Order, Fehler> {
+    if beleg.isin != *isin
+        || kontrakt_id != Some(u64::try_from(kontrakt).map_err(|_| Fehler::Versandbeleg)?)
+    {
+        return Err(Fehler::Versandbeleg);
+    }
+    let order =
+        super::versand::limitorder(konto, referenz, beleg.richtung, beleg.limit, beleg.stueck)
+            .map_err(|_| Fehler::Versandbeleg)?;
+    if order != *entwurf {
+        return Err(Fehler::Versandbeleg);
+    }
+    Ok(order)
 }
 
 fn kurs_passt(konto: &Brokerstand, limit: Cent, jetzt: Zeitpunkt) -> bool {
@@ -450,4 +497,43 @@ pub fn auftragslauf<B: Echtbroker>(
         Err(e) => e,
     };
     Ok(Ausgang::AbgleichOffen { nr, grund })
+}
+
+#[test]
+fn nur_der_zum_beleg_passende_entwurf_darf_zum_broker() -> Result<(), &'static str> {
+    use depot_regelwerk::{Anlass, Richtung};
+    let isin = depot_kern::Isin::neu("IE00B4L5Y983").map_err(|_| "Testwert")?;
+    let mut beleg = depot_journal::AuftragsBeleg {
+        nr: 1,
+        topf: TopfId::A,
+        isin: isin.clone(),
+        richtung: Richtung::Kauf,
+        stueck: 10,
+        limit: Cent(9600),
+        anlass: Anlass::Umschichtung,
+        stopp_bp: None,
+        nach: Vec::new(),
+    };
+    let original = super::versand::limitorder("U61723", "test", Richtung::Kauf, Cent(9600), 10)
+        .map_err(|_| "Testorder")?;
+    let pruefe = |b: &depot_journal::AuftragsBeleg, entwurf: &Order, id| {
+        order_aus_beleg("test", Some(123), b, "U61723", entwurf, &isin, id)
+    };
+    assert_eq!(
+        pruefe(&beleg, &original, 123).map_err(|_| "Normalfall")?,
+        original
+    );
+    assert!(pruefe(&beleg, &original, 456).is_err());
+    let mut anders = original.clone();
+    anders.action = ibapi::orders::Action::Sell;
+    assert!(pruefe(&beleg, &anders, 123).is_err());
+    anders = original.clone();
+    anders.limit_price = Some(96.01);
+    assert!(pruefe(&beleg, &anders, 123).is_err());
+    beleg.richtung = Richtung::Verkauf;
+    assert!(pruefe(&beleg, &original, 123).is_err());
+    beleg.richtung = Richtung::Kauf;
+    beleg.isin = depot_kern::Isin::neu("DE0007164600").map_err(|_| "Zweiter Testwert")?;
+    assert!(pruefe(&beleg, &original, 123).is_err());
+    Ok(())
 }
