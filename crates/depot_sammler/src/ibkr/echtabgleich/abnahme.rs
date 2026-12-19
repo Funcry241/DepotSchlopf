@@ -12,6 +12,9 @@ use depot_kern::{
     messlatte::ibkr::abnahmevermerk_passt,
 };
 
+// GitHub-Konto des Projekteigentümers. Auch ein gleichnamiges neues Konto
+// darf einen Vermerk nicht übernehmen.
+const PROJEKTKONTO: u64 = 143_520_770;
 const REPO: &str = "https://api.github.com/repos/Funcry241/DepotSchlopf";
 
 fn hole(netz: &mut impl Netz, pfad: &str) -> Option<Json> {
@@ -104,6 +107,7 @@ fn belege(netz: &mut impl Netz, commit: &str, baum: &str) -> Option<(u64, u64)> 
     if kommentare.len() >= 100 {
         return None;
     }
+    // Auch ein alter oder unbekannter Vermerk neben v2 ist mehrdeutig.
     let mut bestaetigungen = kommentare.iter().filter(|k| {
         k.feld("user")
             .and_then(|u| u.feld("login"))
@@ -111,10 +115,11 @@ fn belege(netz: &mut impl Netz, commit: &str, baum: &str) -> Option<(u64, u64)> 
             == Some("Funcry241")
             && k.feld("body")
                 .and_then(Json::text)
-                .is_some_and(|s| s.starts_with("DepotSchlopf-Abnahme-v1"))
+                .is_some_and(|s| s.trim_start().starts_with("DepotSchlopf-Abnahme-"))
     });
     let beleg = bestaetigungen.next()?;
     if bestaetigungen.next().is_some()
+        || beleg.feld("user")?.feld("id")?.anzahl()? != PROJEKTKONTO
         || beleg.feld("commit_id")?.text()? != commit
         || !abnahmevermerk_passt(beleg.feld("body")?.text()?, commit)
     {
@@ -201,7 +206,7 @@ mod tests {
                 let text = self.text.replace('\n', "\\n");
                 let commit = &self.kommentar_commit;
                 let k = format!(
-                    r#"{{"id":25,"commit_id":"{commit}","user":{{"login":"{login}"}},"body":"{text}"}}"#
+                    r#"{{"id":25,"commit_id":"{commit}","user":{{"login":"{login}","id":143520770}},"body":"{text}"}}"#
                 );
                 if self.doppelt {
                     format!("[{k},{k}]")
@@ -235,7 +240,9 @@ mod tests {
             windows: true,
             fremd: false,
             doppelt: false,
-            text: format!("DepotSchlopf-Abnahme-v1 Dachs ohne Einwand {commit}"),
+            text: format!(
+                "DepotSchlopf-Abnahme-v2 | Autor: Maus | Prüfer: Dachs | unabhängig ohne Einwand | {commit}"
+            ),
             kommentar_commit: commit,
         }
     }
@@ -251,6 +258,72 @@ mod tests {
         assert!(pruefe(&mut p).is_none());
         p.fremd = false;
         p.doppelt = true;
+        assert!(pruefe(&mut p).is_none());
+    }
+
+    #[test]
+    fn projektkonto_bestaetigt_unabhaengige_pruefer_fuer_genau_einen_stand() {
+        let mut p = probe();
+        for name in [
+            "Dachs",
+            "Hermelin",
+            "Europäische Haubenmeise 2",
+            "Anne-Marie",
+        ] {
+            p.text = probe().text.replace("Dachs", name);
+            assert_eq!(pruefe(&mut p), Some((15, 25)), "{name}");
+        }
+        p.ersatz = Some(("143520770", "143520771"));
+        assert!(pruefe(&mut p).is_none());
+        p.ersatz = None;
+        p.fremd = true;
+        assert!(pruefe(&mut p).is_none());
+        p.fremd = false;
+        p.doppelt = true;
+        assert!(pruefe(&mut p).is_none());
+    }
+
+    #[test]
+    fn gleiche_rollen_leere_namen_und_zusatzfelder_sperren() {
+        let mut p = probe();
+        for (autor, pruefer) in [
+            ("Maus", "Maus"),
+            ("Maus", "mAuS"),
+            ("Maus", "M- aus"),
+            ("Ähren-Maus", "AEHREN MAUS"),
+            ("Weiß", "WEISS"),
+            ("", "Dachs"),
+            ("Maus", ""),
+            ("Maus", " Dachs"),
+            ("Maus", "Dachs "),
+            ("Maus", "Dachs | Prüfer: Hermelin"),
+            ("Maus", "Dachs\nEinwand"),
+            ("Maus", "Ma\u{200b}us"),
+            ("Maus", "123"),
+            ("Maus", "M-a-u-s"),
+        ] {
+            p.text = format!(
+                "DepotSchlopf-Abnahme-v2 | Autor: {autor} | Prüfer: {pruefer} | unabhängig ohne Einwand | {COMMIT}"
+            );
+            assert!(pruefe(&mut p).is_none(), "{autor} / {pruefer}");
+        }
+        p.text = format!("DepotSchlopf-Abnahme-v1 Dachs ohne Einwand {COMMIT}");
+        assert!(pruefe(&mut p).is_none());
+        p.text = probe()
+            .text
+            .replace("unabhängig ohne Einwand", "mit Einwand");
+        assert!(pruefe(&mut p).is_none());
+        p.text = probe().text.replace("Dachs", &"A".repeat(81));
+        assert!(pruefe(&mut p).is_none());
+    }
+
+    #[test]
+    fn alte_und_neue_vermerke_zusammen_sind_nicht_eindeutig() {
+        let mut p = probe();
+        p.ersatz = Some((
+            r#"[{"id":25,"#,
+            r#"[{"id":24,"user":{"login":"Funcry241","id":143520770},"body":"DepotSchlopf-Abnahme-v1 Dachs ohne Einwand alt"},{"id":25,"#,
+        ));
         assert!(pruefe(&mut p).is_none());
     }
 
@@ -309,7 +382,7 @@ mod tests {
             format!("{kopf}{FUSSZEILE}{FUSSZEILE}"),
             format!("{kopf}{}", FUSSZEILE.replace("claude.ai", "example.org")),
             format!(
-                "DepotSchlopf-Abnahme-v1 Dachs ohne Einwand {}{FUSSZEILE}",
+                "DepotSchlopf-Abnahme-v2 | Autor: Maus | Prüfer: Dachs | unabhängig ohne Einwand | {}{FUSSZEILE}",
                 "b".repeat(40)
             ),
         ] {
@@ -349,7 +422,7 @@ mod tests {
             ("kodex\"", "anderer\""),
             ("run_id\":15", "run_id\":16"),
             ("id\":25", "id\":0"),
-            ("DepotSchlopf-Abnahme-v1", "Hinweis"),
+            ("DepotSchlopf-Abnahme-v2", "Hinweis"),
             (COMMIT, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
         ] {
             p.ersatz = Some(tausch);
