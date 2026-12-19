@@ -75,6 +75,19 @@ fn fehlertext(code: &str) -> &'static str {
         "platz" => "Für die lokale KI fehlt freier Speicherplatz auf dem Laufwerk.",
         "abbau" => "Die lokale KI konnte nicht innerhalb der Frist beendet werden.",
         "laden" => "Die lokale KI konnte nicht vollständig heruntergeladen werden.",
+        "portfrist" => {
+            "Zeitgrenze bei der Prüfung des lokalen Ollama-Ports erreicht. Belege bleiben offen."
+        }
+        "listenfrist" => {
+            "Zeitgrenze beim Lesen der lokalen Modellliste erreicht. Belege bleiben offen."
+        }
+        "kopierfrist" => {
+            "Zeitgrenze beim Anlegen der lokalen Modellkopie erreicht. Belege bleiben offen."
+        }
+        "downloadfrist" => {
+            "Zeitgrenze beim Herunterladen des Modells erreicht. Belege bleiben offen."
+        }
+        "probefrist" => "Zeitgrenze beim ersten Test des Modells erreicht. Belege bleiben offen.",
         "integritaet" => "Die Prüfsumme der lokalen KI stimmt nicht.",
         "speicher" => "Arbeitsspeicher oder VRAM reicht für dieses Modell gerade nicht aus.",
         "kontext" => "Kontext- oder Antwortgrenze des Modells erreicht.",
