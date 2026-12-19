@@ -433,12 +433,12 @@ fn echtweg_zeigt_kontakt_und_abgleich_ohne_auftrag_oder_freigabe() -> Result<(),
     assert!(fehlt.contains("Kein bestätigter Kontakt"));
     assert!(fehlt.contains("href=\"#echt-gateway\""));
     assert!(fehlt.contains("value=\"ibkr_echt_abgleich\""));
-    b.belege_gatewaykontoart(donnerstag(10, 59)?, Some("STKCASH"))
+    b.belege_gatewaykontoart(donnerstag(10, 59)?, Some("STKMRGN"))
         .map_err(|e| e.to_string())?;
     let unklar = aufgaben(jetzt);
     assert!(unklar.contains("Im Client Portal prüfen"));
     assert!(unklar.contains("href=\"#echt-kontoart\""));
-    assert!(!unklar.contains("STKCASH") && !unklar.contains("U61723"));
+    assert!(!unklar.contains("STKMRGN") && !unklar.contains("U61723"));
     b.belege_gatewaykontoart(jetzt, Some("CASH"))
         .map_err(|e| e.to_string())?;
     let frisch = aufgaben(donnerstag(11, 15)?);
@@ -581,7 +581,7 @@ fn fehlende_antwort_ist_kein_kontakt_und_unbekannte_kennung_keine_wiederholung()
     let seite = get(&d, "/aufgaben", jetzt);
     assert!(seite.contains("Kein bestätigter Kontakt"));
     assert!(!seite.contains("Kontakt bestätigt ·"));
-    for (m, roh) in [(0, "STKCASH"), (1, "STKCASH"), (2, "MARGIN"), (3, "FREMD")] {
+    for (m, roh) in [(0, "STKMRGN"), (1, "STKNOPT"), (2, "MARGIN"), (3, "FREMD")] {
         let t = donnerstag(11, m)?;
         b.belege_gatewaykontoart(t, Some(roh))
             .map_err(|e| e.to_string())?;
@@ -592,10 +592,6 @@ fn fehlende_antwort_ist_kein_kontakt_und_unbekannte_kennung_keine_wiederholung()
         let details = get(&d, "/echt/einrichtung", t);
         assert!(details.contains("id=\"echt-kontoart-befund\""));
         assert!(details.contains(roh));
-        assert_eq!(
-            details.contains("TradingType-S den Wert STKCASH"),
-            roh == "STKCASH"
-        );
         assert!(!details.contains("U61723"));
         assert!(!seite.contains(roh) && !seite.contains("U61723"));
         assert!(!seite.contains("Kontoart erneut prüfen"));
@@ -621,9 +617,13 @@ fn fehlende_antwort_ist_kein_kontakt_und_unbekannte_kennung_keine_wiederholung()
         409
     );
     assert_eq!(b.leseautomatik(), Ok(false));
-    b.belege_gatewaykontoart(donnerstag(11, 5)?, Some("cash"))
+    b.belege_gatewaykontoart(donnerstag(11, 5)?, Some("STKCASH"))
         .map_err(|e| e.to_string())?;
+    let details = get(&d, "/echt/einrichtung", donnerstag(11, 5)?);
+    assert!(details.contains("Wertpapierbereich als Cash eingestuft"));
+    assert!(!details.contains("U61723"));
     let ok = get(&d, "/aufgaben", donnerstag(11, 5)?);
+    assert!(ok.contains("Wertpapierbereich"));
     assert!(!ok.contains("id=\"echt-kontoart\""));
     assert!(ok.contains("Echtkonto prüfen und automatisch abgleichen"));
     assert!(wartend(&d).is_empty());

@@ -10,35 +10,11 @@ const FORMAT: &str = "echt-gateway-identitaet-v1";
 const KONTOART_DATEI: &str = "gateway-kontoart.txt";
 const KONTOART_FORMAT: &str = "echt-gateway-kontoart-v1";
 
-// v1 wird nie rückwirkend aufgewertet. Der gebundene Befund bleibt auch
-// für ältere Programmstände gesperrt, die das neue Format nicht kennen.
-const GEBUNDEN: &str = "echt-gateway-kontoart-v2";
-const BINDUNG: &str = "stkcash.bindung";
-// Unabhängig vom Konto erzeugter öffentlicher Ed25519-Schlüssel.
-// Die private Datei enthält 32 Zufallsbytes und die Signatur für genau
-// diese Bytes, den Zweck, den Port und die geprüfte Kontokennung.
-const PRUEFSCHLUESSEL: [u8; 32] = [
-    154, 213, 57, 77, 180, 74, 124, 168, 222, 122, 138, 98, 196, 145, 203, 168, 31, 219, 86, 37,
-    114, 183, 181, 46, 141, 34, 150, 97, 10, 140, 2, 76,
-];
-
-fn nachricht(konto: &str, zufall: &[u8]) -> Vec<u8> {
-    let mut text = b"DepotSchlopf/STKCASH/4001/v1\0".to_vec();
-    text.extend_from_slice(zufall);
-    text.extend_from_slice(konto.as_bytes());
-    text
-}
-
-fn bindung_passt(konto: &str, lokal: &[u8], schluessel: &[u8]) -> bool {
-    use ring::signature::{ED25519, UnparsedPublicKey};
-    let Some((zufall, signatur)) = lokal.split_at_checked(32) else {
-        return false;
-    };
-    signatur.len() == 64
-        && UnparsedPublicKey::new(&ED25519, schluessel)
-            .verify(&nachricht(konto, zufall), signatur)
-            .is_ok()
-}
+// v1 hat Leerzeichen entfernt, v2 setzte eine lokale Signatur voraus.
+// Erst ein neuer, exakt gelesener Wert darf die Segmentregel verwenden.
+const SIGNIERT: &str = "echt-gateway-kontoart-v2";
+const WERTPAPIERE: &str = "echt-gateway-kontoart-v3";
+const STKCASH: &str = "STKCASH";
 
 pub const KONTOART_FEHLT: &str = "Kontoart noch nicht gelesen: Echt-Gateway (Port 4001) anmelden.";
 pub const KONTOART_UNLESBAR: &str = "Kontoart-Beleg unlesbar. Echtgeld bleibt gesperrt.";
@@ -48,14 +24,14 @@ pub const KONTOART_UNLESBAR: &str = "Kontoart-Beleg unlesbar. Echtgeld bleibt ge
 pub struct GatewayKontoart {
     pub zeit: Zeitpunkt,
     pub rohwert: Option<String>,
-    gebunden: bool,
 }
 
 impl GatewayKontoart {
+    /// Für den Wertpapierhandel. Keine Aussage über andere IBKR-Segmente.
     pub fn ist_cash(&self) -> bool {
-        self.rohwert.as_ref().is_some_and(|wert| {
-            wert.eq_ignore_ascii_case("CASH") || (self.gebunden && wert == "STKCASH")
-        })
+        self.rohwert
+            .as_ref()
+            .is_some_and(|wert| wert.eq_ignore_ascii_case("CASH") || wert == STKCASH)
     }
 
     pub(crate) fn haltgrund(&self) -> Option<String> {
@@ -66,9 +42,10 @@ impl GatewayKontoart {
             return Some(KONTOART_FEHLT.into());
         };
         let norm = wert.to_ascii_uppercase();
-        let grund = if ["MARGIN", "REG T", "PORTFOLIO"]
-            .iter()
-            .any(|art| norm.contains(art))
+        let grund = if matches!(norm.as_str(), "STKMRGN" | "PMRGN")
+            || ["MARGIN", "REG T", "PORTFOLIO"]
+                .iter()
+                .any(|art| norm.contains(art))
         {
             "Margin-Konto erkannt"
         } else {
@@ -87,21 +64,6 @@ fn gueltiger_rohwert(wert: &str) -> bool {
 }
 
 impl Bereich<Echt> {
-    fn stkcash_gebunden(&self) -> bool {
-        use std::io::Read as _;
-        let pfad = self.daten.join(BINDUNG);
-        if self.port() != 4001
-            || super::pfad_pruefen(&pfad).is_err()
-            || !matches!(crate::datei::datei_da(&pfad), Ok(true))
-        {
-            return false;
-        }
-        let mut lokal = Vec::new();
-        std::fs::File::open(pfad)
-            .and_then(|datei| datei.take(97).read_to_end(&mut lokal))
-            .is_ok_and(|n| n == 96 && bindung_passt(self.konto(), &lokal, &PRUEFSCHLUESSEL))
-    }
-
     /// Historischer Befund für genau dieses Konto. Versand braucht einen frischen Abruf.
     pub fn letzte_gatewaykontoart(&self) -> Result<Option<GatewayKontoart>, BereichFehler> {
         if Self::laden(&self.basis)?.as_ref() != Some(self) {
@@ -114,12 +76,10 @@ impl Bereich<Echt> {
             .strip_suffix('\n')
             .ok_or(BereichFehler::Kontobeleg)?
             .split(';');
-        let gebunden = match felder.next() {
-            Some(KONTOART_FORMAT) => false,
-            Some(GEBUNDEN) => true,
-            _ => return Err(BereichFehler::Kontobeleg),
-        };
-        if felder.next() != Some(self.konto()) {
+        let format = felder.next().ok_or(BereichFehler::Kontobeleg)?;
+        if !matches!(format, KONTOART_FORMAT | SIGNIERT | WERTPAPIERE)
+            || felder.next() != Some(self.konto())
+        {
             return Err(BereichFehler::Kontobeleg);
         }
         let zeit = felder
@@ -127,7 +87,7 @@ impl Bereich<Echt> {
             .and_then(Zeitpunkt::lies)
             .ok_or(BereichFehler::Kontobeleg)?;
         let rohwert = felder.next().ok_or(BereichFehler::Kontobeleg)?;
-        if (gebunden && rohwert != "STKCASH")
+        if (format != KONTOART_FORMAT && rohwert != STKCASH)
             || felder.next().is_some()
             || (!rohwert.is_empty() && !gueltiger_rohwert(rohwert))
         {
@@ -135,8 +95,8 @@ impl Bereich<Echt> {
         }
         Ok(Some(GatewayKontoart {
             zeit,
-            gebunden: gebunden && self.stkcash_gebunden(),
-            rohwert: (!rohwert.is_empty()).then(|| rohwert.to_owned()),
+            rohwert: (!rohwert.is_empty() && (rohwert != STKCASH || format == WERTPAPIERE))
+                .then(|| rohwert.to_owned()),
         }))
     }
 
@@ -148,16 +108,25 @@ impl Bereich<Echt> {
     ) -> Result<GatewayKontoart, BereichFehler> {
         let _sperre = einrichtung_sperren(&self.daten)?;
         let alt = self.letzte_gatewaykontoart()?;
-        let gebunden = rohwert == Some("STKCASH") && self.stkcash_gebunden();
         let rohwert = rohwert
-            .map(str::trim)
+            .map(|wert| {
+                if wert.trim().eq_ignore_ascii_case("CASH") {
+                    wert.trim()
+                } else {
+                    wert
+                }
+            })
             .filter(|wert| gueltiger_rohwert(wert));
         if let Some(alt) = alt
             && (alt.zeit > zeit || alt.zeit == zeit && !alt.ist_cash())
         {
             return Ok(alt);
         }
-        let format = if gebunden { GEBUNDEN } else { KONTOART_FORMAT };
+        let format = if rohwert == Some(STKCASH) {
+            WERTPAPIERE
+        } else {
+            KONTOART_FORMAT
+        };
         let beleg = format!(
             "{format};{};{zeit};{}\n",
             self.konto(),
@@ -167,7 +136,6 @@ impl Bereich<Echt> {
             .map_err(|_| BereichFehler::Kontobeleg)?;
         Ok(GatewayKontoart {
             zeit,
-            gebunden,
             rohwert: rohwert.map(str::to_owned),
         })
     }
@@ -274,53 +242,5 @@ impl Bereich<Echt> {
             format!("{};{wert}\n", self.konto()).as_bytes(),
         )
         .map_err(|_| BereichFehler::Kontobeleg)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stkcash_braucht_genau_das_paar_aus_konto_und_datei() -> Result<(), &'static str> {
-        use ring::signature::{Ed25519KeyPair, KeyPair};
-        let paar = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
-            .ok()
-            .and_then(|der| Ed25519KeyPair::from_pkcs8(der.as_ref()).ok())
-            .ok_or("Testschlüssel")?;
-        let public = paar.public_key().as_ref();
-        let mut lokal = vec![1; 32];
-        let signatur = paar.sign(&nachricht("U61723", &lokal));
-        lokal.extend_from_slice(signatur.as_ref());
-        assert!(bindung_passt("U61723", &lokal, public));
-        assert!(!bindung_passt("U61723", &lokal, &PRUEFSCHLUESSEL));
-        assert!(!bindung_passt("U61724", &lokal, public));
-        assert!(!bindung_passt("U61723", &[], public));
-        lokal.push(0);
-        assert!(!bindung_passt("U61723", &lokal, public));
-        lokal.pop();
-        *lokal.first_mut().ok_or("Testdaten")? = 2;
-        assert!(!bindung_passt("U61723", &lokal, public));
-        Ok(())
-    }
-
-    #[test]
-    fn nur_der_exakte_gebundene_wert_ergaenzt_cash() -> Result<(), &'static str> {
-        let zeit = Zeitpunkt::lies("2026-12-19T10:00:00Z").ok_or("Zeit")?;
-        let pruefe = |wert: &str, gebunden| {
-            GatewayKontoart {
-                zeit,
-                rohwert: Some(wert.to_owned()),
-                gebunden,
-            }
-            .ist_cash()
-        };
-        assert!(pruefe("Cash", false));
-        assert!(pruefe("STKCASH", true));
-        assert!(!pruefe("STKCASH", false));
-        for wert in ["STKMRGN", "Margin", "stkcash", "STKCASH ", ""] {
-            assert!(!pruefe(wert, true));
-        }
-        Ok(())
     }
 }

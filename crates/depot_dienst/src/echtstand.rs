@@ -158,6 +158,7 @@ enum Dienstlauf {
 struct Gateway {
     kontakt: Option<Zeitpunkt>,
     art: Kontoart,
+    wertpapiersegment: bool,
     lesen: Option<bool>,
     halt: bool,
 }
@@ -239,6 +240,7 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stand {
         papier: papier.is_some(),
         gateway: Gateway {
             kontakt,
+            wertpapiersegment: art.is_some_and(|a| a.rohwert.as_deref() == Some("STKCASH")),
             art: match art {
                 Some(a) if a.ist_cash() && a.zeit <= jetzt => Kontoart::Cash,
                 Some(a) if a.rohwert.is_some() => Kontoart::Unbestaetigt,
@@ -455,7 +457,12 @@ impl Belege {
             "bernstein"
         };
         let (cash, wert, ziel) = if self.gateway.art == Kontoart::Cash {
-            ("gut", "Bestätigt", "/echt/einrichtung#echt-gateway")
+            let text = if self.gateway.wertpapiersegment {
+                "Wertpapierbereich"
+            } else {
+                "Bestätigt"
+            };
+            ("gut", text, "/echt/einrichtung#echt-gateway")
         } else {
             match status.konto {
                 Kontoschritt::Anmelden { .. } => ("rot", "Echt-Gateway prüfen", "#echt-gateway"),

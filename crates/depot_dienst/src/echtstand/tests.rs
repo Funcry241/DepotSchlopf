@@ -8,6 +8,7 @@ fn bereit(t: Zeitpunkt) -> Belege {
         papier: true,
         gateway: Gateway {
             kontakt: Some(t),
+            wertpapiersegment: false,
             art: Kontoart::Cash,
             lesen: Some(true),
             halt: false,

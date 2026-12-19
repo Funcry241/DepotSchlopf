@@ -1,0 +1,12 @@
+klasse: Funktion
+zweck: Exaktes STKCASH im Wertpapierbereich nach frischem Gateway-Abruf als Cash einstufen und die Reichweite der Zuordnung anzeigen.
+pfade:
+README.md
+crates/depot_dienst/src/aufgaben.rs
+crates/depot_dienst/src/bereichsweb.rs
+crates/depot_dienst/src/echtstand.rs
+crates/depot_dienst/src/echtstand/tests.rs
+crates/depot_dienst/tests/dienst/aufgaben.rs
+crates/depot_journal/src/bereich/gatewaybeleg.rs
+crates/depot_journal/tests/bereich.rs
+crates/depot_sammler/src/ibkr/identitaet.rs
