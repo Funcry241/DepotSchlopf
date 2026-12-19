@@ -276,33 +276,6 @@ fn hinweis(t: &Tag) -> String {
     )
 }
 
-fn einzelvergleich(stand: &Stand, start: Datum, jetzt: Zeitpunkt, t: &Tag) -> String {
-    use depot_kern::TopfId;
-    let mut text = format!("Erstmeinungen am {} · Netto seit Start gegenüber R0", t.tag);
-    for (name, topf) in [("R2-D (Dachs)", TopfId::A), ("R2-M (Maus)", TopfId::B)] {
-        let _ = write!(text, " · {name} ");
-        match depot_lage::papiervergleich::einzel::messen(stand, start, t.tag, jetzt, topf) {
-            Ok(w) => {
-                let _ = write!(
-                    text,
-                    "{} (KI-Kosten {})",
-                    differenz(w.netto, t.halten.netto),
-                    w.kosten
-                );
-                if let Some(tag) = w.letzte_luecke {
-                    let _ = write!(
-                        text,
-                        ", Tage ohne Erstmeinung {} (zuletzt {tag})",
-                        w.ohne_erstmeinung
-                    );
-                }
-            }
-            Err(_) => text.push_str("offen"),
-        }
-    }
-    text
-}
-
 pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
     let Tagesstand {
         fest: m,
@@ -336,11 +309,6 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
             differenz(t.forschung.netto, t.halten.netto),
             differenz(t.forschung.netto, t.mechanisch.netto),
             t.ki
-        );
-        let _ = write!(
-            s,
-            "<p>{}</p>",
-            depot_lage::html::maskiere(&einzelvergleich(stand, m.start, jetzt, t))
         );
         s.push_str("<details><summary>Netto, Bargeld und Gebühren</summary>");
         for (name, w) in reihen(t) {
@@ -406,9 +374,6 @@ pub(super) fn bericht(
     let _ = writeln!(s, "{urteil}\n");
     if let Some(text) = kosten {
         let _ = writeln!(s, "{text}\n");
-    }
-    if let Some(t) = tage.clone().next_back() {
-        let _ = writeln!(s, "{}\n", einzelvergleich(stand, m.start, jetzt, t));
     }
     let _ = writeln!(s, "{PRUEFUNG}\n");
     s.push_str("| Tag | Reihe | Netto | Seit Start | Bargeld | Gebühren |\n|---|---|---:|---:|---:|---:|\n");

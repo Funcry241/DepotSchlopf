@@ -1,7 +1,0 @@
-klasse: Funktion
-zweck: Erstmeinungen mit eigenen Papierkosten getrennt gegen R0 anzeigen und exportieren.
-pfade:
-crates/depot_dienst/src/papiervergleich.rs
-crates/depot_sim/src/papiervergleich.rs
-crates/depot_sim/src/papiervergleich/belege.rs
-crates/depot_sim/src/papiervergleich/einzel.rs

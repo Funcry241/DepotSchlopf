@@ -78,11 +78,11 @@ impl Belege {
         &mut self,
         stand: &Stand,
         start: Datum,
-        wer: Option<depot_kern::BeraterId>,
+        topf: Option<depot_kern::TopfId>,
     ) {
         let ki = stand.ki();
         for (nr, buchung) in ki.buchungen().iter().enumerate() {
-            if wer.is_some_and(|id| id != buchung.berater)
+            if topf.is_some_and(|t| t.berater() != buchung.berater)
                 || buchung.datum < start
                 || ki.buchungsbereich(nr) == Some(KiKontobereich::Echt)
             {
@@ -135,7 +135,7 @@ impl Belege {
         self.schluss(isin, bezug)
     }
 
-    pub(super) fn einplanen(&mut self, bereit: Zeitpunkt, k: Kauf) {
+    fn einplanen(&mut self, bereit: Zeitpunkt, k: Kauf) {
         if let Some(tag) = papierorder_schluss(&k.isin, bereit).and_then(Zeitpunkt::frankfurt_tag) {
             self.kaeufe.entry(tag).or_default().push(k);
         } else if let Some(tag) = bereit.frankfurt_tag() {

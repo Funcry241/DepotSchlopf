@@ -84,6 +84,7 @@ pub struct KiBerater<N: Netz> {
     antwortmodus: Antwortmodus,
     mindesteinsatz_grund: Option<(depot_kern::Datum, String)>,
     mindesteinsatz_bp: Option<i64>,
+    tageszusatz: Option<(String, String)>,
     schlopfmodell: Option<depot_sim::schlopfmodell::Beratung>,
     thesenpruefung: Option<String>,
     kursprognosen: Vec<depot_journal::weltprognose::Fuenftagesprognose>,
@@ -152,6 +153,7 @@ impl<N: Netz> KiBerater<N> {
             antwortmodus: Antwortmodus::Normal,
             mindesteinsatz_grund: None,
             mindesteinsatz_bp: None,
+            tageszusatz: None,
             schlopfmodell: None,
             thesenpruefung: None,
             kursprognosen: Vec::new(),
@@ -399,7 +401,7 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
     }
 
     fn erstfrage(
-        &self,
+        &mut self,
         lage: &Lage<'_>,
         bilanz: &[(BeraterId, depot_journal::Auswertung)],
         rueckblick: &str,
@@ -421,17 +423,23 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
         } else {
             f
         };
-        let f = self.mit_rueckblick(f, rueckblick, &system, erlaubnis);
+        let zusatz = if lage.topf.id().berater() == self.wer {
+            rueckblick
+        } else {
+            ""
+        };
+        let f = self.mit_rueckblick(f, zusatz, &system, erlaubnis);
         (system, f)
     }
 
     fn mit_rueckblick(
-        &self,
+        &mut self,
         frage: String,
         text: &str,
         system: &str,
         erlaubnis: &AufrufErlaubnis,
     ) -> String {
+        self.tageszusatz = None;
         if self.simulation || self.vorbereitung.is_some() || text.is_empty() {
             return frage;
         }
@@ -449,9 +457,35 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
                 system,
                 &erweitert,
             )) {
+                self.tageszusatz = Some((tag.to_owned(), rest.to_owned()));
                 return erweitert;
             }
             rest = rest.rsplit_once('\n').map_or("", |(vorher, _)| vorher);
+        }
+        frage
+    }
+
+    // Nur der eigene Berater verwendet seinen Tagesblock erneut. Bei einem
+    // abweichenden Tagesstand oder knappem Budget bleibt die Folgefrage unverändert.
+    fn gleicher_tagesblock(
+        &self,
+        frage: String,
+        system: &str,
+        erlaubnis: &AufrufErlaubnis,
+    ) -> String {
+        if let Some((alt, zusatz)) = &self.tageszusatz
+            && let Some((tag, topf)) = frage.split_once(frage::TOPFBLOCK)
+            && tag == alt
+        {
+            let erweitert = format!("{tag}\n{zusatz}{}{topf}", frage::TOPFBLOCK);
+            if erlaubnis.eingabe_passt(&Anbieter::anfrage_mit_modell(
+                erlaubnis.modellwahl(),
+                erlaubnis.deckel(),
+                system,
+                &erweitert,
+            )) {
+                return erweitert;
+            }
         }
         frage
     }
@@ -1358,6 +1392,7 @@ impl<N: Netz> Berater for KiBerater<N> {
             f
         };
         let f = self.ergaenze_frage(f, lage, &system, &erlaubnis);
+        let f = self.gleicher_tagesblock(f, &system, &erlaubnis);
         let e = self.fragen(&erlaubnis, &system, &f, KiZweck::Abstimmung, None);
         let grund = e
             .text
@@ -1629,6 +1664,7 @@ impl<N: Netz> Berater for KiBerater<N> {
                 frage::urteil_frage_mit_freitext(lage, &self.universum, vorschlag, bilanz, false);
             self.ergaenze_frage(kurz, lage, &system, &erlaubnis)
         };
+        let f = self.gleicher_tagesblock(f, &system, &erlaubnis);
         let e = self.fragen(&erlaubnis, &system, &f, KiZweck::Zweitmeinung, None);
         match e
             .text
