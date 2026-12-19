@@ -26,6 +26,7 @@ pub(super) struct Auftrag {
     pub vorlage: Vorschau,
     pub steuerung: Steuerung,
     pub alias: String,
+    pub gross: bool,
     pub quelle: String,
     pub abend: Option<Datum>,
     pub zeit: Zeitpunkt,
@@ -84,6 +85,7 @@ impl Auftrag {
         }
         speicher::modell_notieren(&self.daten, &alias).map_err(|_| "ablage")?;
         self.start = aktiver_start;
+        self.gross = klasse == "gross";
         self.alias = alias;
         self.quelle = quelle;
         Ok(server)
@@ -235,6 +237,15 @@ impl Auftrag {
         match self.vorbereiten() {
             Ok(server) => {
                 self.analysieren(seit, v);
+                if v.grund == "fertig"
+                    && !v.sparsam
+                    && self.abend.is_some()
+                    && self.gross
+                    && super::lernprobe::aktiv(&self.daten).is_some()
+                {
+                    self.schritt("S4 · Lerntexte vergleichen");
+                    let _ = super::lernprobe::abends(self, seit, PAKETSTART_BIS);
+                }
                 if matches!(v.grund, "fertig" | "grenze" | "zeitfenster") {
                     self.schritt("Modell entladen");
                 }

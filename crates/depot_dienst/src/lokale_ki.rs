@@ -3,6 +3,7 @@
 mod auftrag;
 mod belege;
 mod fortschritt;
+mod lernprobe;
 mod muster;
 mod ollama;
 mod speicher;
@@ -180,6 +181,7 @@ fn beginnen(
         vorlage: v,
         steuerung: plan,
         alias: String::new(),
+        gross: false,
         quelle: String::new(),
         abend,
         zeit: jetzt,
@@ -239,6 +241,14 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     match feld(felder, "aktion") {
+        Some(aktion @ ("s4-an" | "s4-aus")) if aufgaben => {
+            if lernprobe::schalten(&daten, (aktion == "s4-an").then_some(jetzt)).is_err() {
+                return crate::seiten::gemeinsamer_fehler(
+                    409,
+                    "S4-Einstellung konnte nicht gespeichert werden.",
+                );
+            }
+        }
         Some(aktion @ ("an" | "aus" | "abend" | "takt")) if aufgaben => {
             let Some(mut plan) = Steuerung::laden(&daten) else {
                 return crate::seiten::gemeinsamer_fehler(409, "Einstellungen nicht lesbar.");
@@ -282,6 +292,9 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     let mut html = String::new();
     if let Some(plan) = Steuerung::laden(&daten) {
         html.push_str(&lokalstatus(&plan));
+        if let Some(tag) = jetzt.frankfurt_tag() {
+            let _ = write!(html, "<p>{}</p>", lernprobe::status(&daten, tag));
+        }
         let a = dienst
             .lokale_ki
             .lock()
@@ -359,13 +372,18 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
     } else {
         ("an", "Lokale KI einschalten")
     };
+    let (s4, titel_s4) = if lernprobe::aktiv(&dienst.wurzel.join("daten")).is_some() {
+        ("s4-aus", "S4 ausschalten")
+    } else {
+        ("s4-an", "S4 einschalten")
+    };
     let (modus, wechsel) = if plan.nur_abends {
         ("takt", "Stündlich prüfen")
     } else {
         ("abend", "Nur abends prüfen")
     };
     format!(
-        "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button></form>",
+        "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button> <button name=\"aktion\" value=\"{s4}\">{titel_s4}</button></form><p>S4 vergleicht ab der nächsten Papier-Erstfrage drei Lerntexte im lokalen Abendlauf. Nur mit laufender lokaler KI und großem Modell. Bei Zeitmangel bleibt der Tag offen. Keine Orders.</p>",
         lokalstatus(&plan)
     )
 }

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use depot_kern::json::{self, Json, zitiere};
 
+mod lernfrage;
 mod prozess;
 mod verwaltung;
 
@@ -277,6 +278,10 @@ pub(super) fn lauf(daten: &Path, args: &[String]) -> std::process::ExitCode {
         }
         [modus] if modus == "gpu" => Ok(prozess::gpu()),
         [modus] if modus == "modelle" => modelle(),
+        [modus, modell] if modellname(modell) && modus == "lernfrage" => lernfrage::frage(modell),
+        [modus, modell] if modellname(modell) && modus == "lernmodell" => {
+            lernfrage::kennung(modell)
+        }
         [modus, modell] if modellname(modell) && modus == "status" => status(modell),
         [modus, modell] if modellname(modell) && modus == "entladen" => entladen(modell),
         [modus, modell] if modellname(modell) && modus == "analyse" => {
