@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Den abgesetzten Not-Halt mit vier Eisbären ohne Rahmen direkt auf dem Seitenhintergrund zeigen.
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/tests/dienst/live.rs
