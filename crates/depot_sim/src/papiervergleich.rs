@@ -14,6 +14,19 @@ mod belege;
 pub mod einzel;
 use belege::Belege;
 
+/// Abgerechnete Papierkosten beider Berater, wie bei R2. Der laufende
+/// Beratungstag mit seinen offenen Reservierungen bleibt außerhalb.
+pub(crate) fn papierkosten(stand: &Stand, von: Datum, bis: Datum) -> Option<Cent> {
+    let mut markt = Belege::default();
+    markt.kosten_erfassen(stand, von, None);
+    markt
+        .kosten
+        .range(von..=bis)
+        .try_fold(Cent::NULL, |summe, (_, betrag)| {
+            summe.checked_add((*betrag)?)
+        })
+}
+
 pub const START: Cent = P.startkapital;
 const RECHNUNG: &str = "Rechnung nicht belegbar";
 const XETRA: Boerse = Boerse::Xetra;

@@ -398,6 +398,37 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
         }
     }
 
+    fn mit_rueckblick(
+        &self,
+        frage: String,
+        text: &str,
+        system: &str,
+        erlaubnis: &AufrufErlaubnis,
+    ) -> String {
+        if self.simulation || self.vorbereitung.is_some() || text.is_empty() {
+            return frage;
+        }
+        let Some((tag, topf)) = frage.split_once(frage::TOPFBLOCK) else {
+            return frage;
+        };
+        // Bei Platzmangel zuerst die ältesten Fälle, zuletzt den ganzen
+        // Zusatz weglassen. Die Kostengrenze der Anfrage bleibt bestehen.
+        let mut rest = text;
+        while !rest.is_empty() {
+            let erweitert = format!("{tag}\n{rest}{}{topf}", frage::TOPFBLOCK);
+            if erlaubnis.eingabe_passt(&Anbieter::anfrage_mit_modell(
+                erlaubnis.modellwahl(),
+                erlaubnis.deckel(),
+                system,
+                &erweitert,
+            )) {
+                return erweitert;
+            }
+            rest = rest.rsplit_once('\n').map_or("", |(vorher, _)| vorher);
+        }
+        frage
+    }
+
     fn frage_mit_schlopfmodell(
         &self,
         frage: String,
@@ -1442,6 +1473,16 @@ impl<N: Netz> Berater for KiBerater<N> {
         lage: &Lage<'_>,
         bilanz: &[(BeraterId, depot_journal::Auswertung)],
     ) -> Antwort {
+        self.vorschlagen_mit_rueckblick(erlaubnis, lage, bilanz, "")
+    }
+
+    fn vorschlagen_mit_rueckblick(
+        &mut self,
+        erlaubnis: AufrufErlaubnis,
+        lage: &Lage<'_>,
+        bilanz: &[(BeraterId, depot_journal::Auswertung)],
+        rueckblick: &str,
+    ) -> Antwort {
         let system = self.vorbereitung.map_or_else(
             || frage::system(self.wer, &self.grenzen),
             |_| frage::vorbereitung_system(self.wer),
@@ -1458,6 +1499,7 @@ impl<N: Netz> Berater for KiBerater<N> {
         } else {
             f
         };
+        let f = self.mit_rueckblick(f, rueckblick, &system, &erlaubnis);
         let (f, modell_gesendet) = self.frage_mit_schlopfmodell(f, &system, &erlaubnis);
         let f = self.ergaenze_frage(f, lage, &system, &erlaubnis);
         let system = self.simulationsauftrag(system, &f, &erlaubnis);

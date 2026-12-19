@@ -1186,11 +1186,16 @@ fn frage(
         let bilanz = prognosebilanz(j.stand());
         let vergleich = z.uhr.is_some()
             && crate::kandidatenschatten::quellengewinn::am(j.stand(), tag.datum).is_some();
+        let rueckblick = if z.uhr.is_some() {
+            crate::handelsergebnis::rueckblick::text(j.stand(), lage)
+        } else {
+            String::new()
+        };
         let mut antwort = ki_mit_wiederholung(j, frager, e, |ki, e| {
             if vergleich {
                 ki.erfrage_quellenvotum();
             }
-            ki.vorschlagen_mit_bilanz(e, lage, &bilanz)
+            ki.vorschlagen_mit_rueckblick(e, lage, &bilanz, &rueckblick)
         })?;
         if z.uhr.is_some() {
             belege_kursprognosen(j, lage.datum, wer, &frager.kursprognosen())?;

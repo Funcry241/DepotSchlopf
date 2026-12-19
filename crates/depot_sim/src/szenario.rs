@@ -196,6 +196,17 @@ pub trait Berater {
         self.vorschlagen(erlaubnis, lage)
     }
 
+    /// Rückblick nur für die Erstmeinung im eigenen Papiertopf.
+    fn vorschlagen_mit_rueckblick(
+        &mut self,
+        erlaubnis: AufrufErlaubnis,
+        lage: &Lage<'_>,
+        bilanz: &[(BeraterId, depot_journal::Auswertung)],
+        _rueckblick: &str,
+    ) -> Antwort {
+        self.vorschlagen_mit_bilanz(erlaubnis, lage, bilanz)
+    }
+
     /// Zweitmeinung mit derselben Auswertung.
     fn pruefen_mit_bilanz(
         &mut self,
