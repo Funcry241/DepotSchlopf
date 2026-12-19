@@ -1310,7 +1310,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "e94297520113df9722d0468a446943b2ed36e52f8e01a1695b2c76a0be1763a2"
+        "e7cd7f480223f710c9220b3dff911409af2e83057f83991d475051396c593036"
     );
     Ok(())
 }
@@ -1894,5 +1894,29 @@ fn uebersicht_zeigt_nur_das_dem_echtkonto_zugeordnete_journal() -> Result<(), St
     assert!(position.contains("Depotwert</dt><dd>OFFEN"));
     assert!(position.contains("Gewinn/Verlust seit Start</dt><dd>OFFEN"));
     assert!(position.contains(r#"data-schluessel="echt-bargeld" data-wert="98765""#));
+    Ok(())
+}
+
+#[test]
+fn pflanzenbewuchs_gilt_sofort_und_nach_neustart() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let d = dienst(wurzel.clone(), true);
+    let t = donnerstag(12, 0)?;
+    let poste = |wert: &str| {
+        let a = formular_post("/pflanzenbewuchs", &format!("t={TOKEN}&bewuchs={wert}"));
+        text(&behandle(&d, &Attrappe::default(), &a, t))
+    };
+    assert!(get(&d, "/einrichtung", t).contains(r#"value="an" selected>an"#));
+    assert!(get(&d, "/teil/takt", t).contains(r#"data-pflanzen="an""#));
+    assert!(poste("aus").contains("Location: /einrichtung#pflanzen"));
+    assert!(get(&d, "/teil/takt", t).contains(r#"data-pflanzen="aus""#));
+    assert!(poste("falsch").starts_with("HTTP/1.1 400 "));
+    for pfad in ["/", "/papier/", "/echt/"] {
+        assert!(!get(&d, pfad, t).contains("data-ruhegarten"));
+    }
+    let neu = dienst(wurzel, true);
+    assert!(get(&neu, "/einrichtung", t).contains(r#"value="aus" selected>aus"#));
+    assert!(poste("an").contains("Location: /einrichtung#pflanzen"));
+    assert!(get(&d, "/teil/takt", t).contains(r#"data-pflanzen="an""#));
     Ok(())
 }

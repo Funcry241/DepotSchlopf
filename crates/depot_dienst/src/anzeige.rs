@@ -196,6 +196,7 @@ pub(super) fn takt(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
 }
 
 pub(crate) fn takt_text(d: &Dienst, jetzt: Zeitpunkt) -> String {
+    let pflanzen = crate::ruhegarten::aktiv(d);
     let bereit = !d.update_offen();
     let update = {
         let z = d.sperre();
@@ -214,12 +215,13 @@ pub(crate) fn takt_text(d: &Dienst, jetzt: Zeitpunkt) -> String {
         s = lesen(d, jetzt);
     }
     format!(
-        r#"<i data-start="{}" data-bereit="{}" data-update-laeuft="{}" data-version="{}-{}-{}"></i>"#,
+        r#"<i data-start="{}" data-bereit="{}" data-update-laeuft="{}" data-version="{}-{}-{}" data-pflanzen="{}"></i>"#,
         d.start,
         if bereit { "ja" } else { "nein" },
         if update { "ja" } else { "nein" },
         s.papier.version,
         s.echt.version,
-        s.betrieb
+        s.betrieb,
+        if pflanzen { "an" } else { "aus" }
     )
 }
