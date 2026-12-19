@@ -899,7 +899,21 @@ let pflanzenSchalten = null;
         foto.setAttribute("aria-hidden", "true");
         foto.width = bild.width;
         foto.height = bild.height;
-        foto.getContext("2d").drawImage(bild, 0, 0);
+        var flaeche = foto.getContext("2d");
+        flaeche.drawImage(bild, 0, 0);
+        // Nur den dunkelgrünen Boden ausblenden. Weiche Übergänge erhalten die Fellspitzen.
+        var pixel = flaeche.getImageData(0, 0, bild.width, bild.height);
+        var farben = pixel.data;
+        for (var i = 0; i < farben.length; i += 4) {
+          // Das Gehäuse samt Beschriftung bleibt vollständig deckend.
+          var x = (i / 4) % bild.width;
+          var y = Math.floor(i / 4 / bild.width);
+          if (x >= 132 && x < 366 && y >= 124 && y < 360) { continue; }
+          var rot = farben[i];
+          var gruen = farben[i + 1];
+          farben[i + 3] = 255 * Math.max((rot - 34) / 42, Math.min((rot - 7) / 12, (rot - gruen + 10) / 8));
+        }
+        flaeche.putImageData(pixel, 0, 0);
         form.append(foto);
       } finally { bild.close(); }
     } catch (_) { /* Ohne Bild bleibt der normale Taster sichtbar. */ }

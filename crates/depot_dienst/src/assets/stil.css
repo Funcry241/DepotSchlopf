@@ -1222,9 +1222,13 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
   padding:4px;width:180px;max-height:calc(var(--haltplatz,144px) + 60px);
   grid-template-rows:168px minmax(0,1fr)
  }
+ body:not(:has(>.banner:not([hidden]))) #not-halt.abgesetzt form:has(>.eisbaeren){
+  border-color:transparent;background:none;box-shadow:none
+ }
+ body:not(:has(>.banner:not([hidden]))) #not-halt.abgesetzt form:has(>.eisbaeren) .haltmeldung{background:var(--platte);border-radius:4px;padding-inline:4px}
  #not-halt.abgesetzt button{grid-area:1/1;align-self:center}
  body:not(:has(>.banner:not([hidden]))) #not-halt.abgesetzt .eisbaeren{
-  display:block;grid-area:1/1;z-index:1;width:168px;height:168px;border-radius:4px
+  display:block;grid-area:1/1;z-index:1;width:168px;height:168px;filter:drop-shadow(0 3px 3px #0007)
  }
  #not-halt.abgesetzt button:focus-visible{z-index:2;outline:3px solid #fff1bd;outline-offset:1px}
  #not-halt.abgesetzt button:is(:active,:disabled,:focus-visible)~.eisbaeren,
