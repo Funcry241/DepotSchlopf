@@ -142,6 +142,60 @@ impl Kurve {
     }
 }
 
+/// Tagesangaben beziehen sich auf die Börse des Wertes, der Ergebnisbeleg
+/// muss bereits vor der nächsten Frage vorliegen.
+#[derive(Debug, Clone, Copy)]
+pub struct These {
+    pub gruppe: Gruppe,
+    pub nummer: u64,
+    pub boerse: depot_kern::Boerse,
+    pub gestellt: depot_kern::Datum,
+    pub aufgeloest: depot_kern::Datum,
+    pub bekannt: depot_kern::Datum,
+    pub zuversicht_bp: u16,
+    pub netto_gegen_eunl_bp: i64,
+}
+
+pub fn lerne(gruppe: Gruppe, heute: depot_kern::Datum, thesen: &[These]) -> Option<Kurve> {
+    let mut faelle = Vec::new();
+    let mut daten = BTreeMap::new();
+    for t in thesen
+        .iter()
+        .filter(|t| t.gruppe == gruppe && t.bekannt < heute)
+    {
+        if t.aufgeloest > t.bekannt || !t.boerse.handelstag(t.aufgeloest) {
+            return None;
+        }
+        let mut start = t.aufgeloest;
+        for _ in 0..match gruppe.frist {
+            Frist::Fuenf => 5,
+            Frist::Sechzig => 60,
+        } {
+            start = t.boerse.bezugstag(start)?;
+        }
+        let zeit = (t.gestellt, t.aufgeloest, t.boerse);
+        if start != t.gestellt || daten.insert(t.nummer, zeit).is_some_and(|alt| alt != zeit) {
+            return None;
+        }
+        faelle.push(Aufloesung {
+            gruppe,
+            nummer: t.nummer,
+            chance_bp: t.zuversicht_bp,
+            vorsprung_bp: t.netto_gegen_eunl_bp,
+        });
+    }
+    if faelle.is_empty() {
+        return None;
+    }
+    Kurve::aus(gruppe, &faelle)
+}
+
+impl Kurve {
+    pub fn faelle(&self) -> u128 {
+        self.gesamt.n
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

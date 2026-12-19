@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: S2 nur vollständig abgeschlossene Thesen aus der Zeit vor dem Stichtag zulassen
+pfade:
+crates/depot_sim/src/kalibrierung.rs
+crates/depot_sim/tests/kalibrierung.rs
