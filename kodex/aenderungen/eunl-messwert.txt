@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: EUNL-Zeiger beim jüngsten belegten Vergleich halten und fehlende Messwerte erklären.
+pfade:
+crates/depot_dienst/src/analyse/instrumente.rs
