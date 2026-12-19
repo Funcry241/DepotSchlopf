@@ -1,6 +1,11 @@
 klasse: Funktion
-zweck: S2 Zuversicht je KI, Zweck und Horizont isotonisch im Papierbereich messen
+zweck: Papierchancen erfassen und je KI und Horizont anhand der Xetra-Kaufthesen auswerten
 pfade:
+crates/depot_berater/src/ki.rs
+crates/depot_dienst/src/analyse/auswertung.rs
 crates/depot_sim/src/kalibrierung.rs
+crates/depot_sim/src/kandidatenschatten.rs
 crates/depot_sim/src/lib.rs
+crates/depot_sim/src/schattenkandidaten.rs
+crates/depot_sim/src/schattenkandidaten/kaufthese.rs
 crates/depot_sim/tests/kalibrierung.rs

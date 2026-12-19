@@ -355,6 +355,88 @@ fn position(status: Positionsstand) -> String {
     }
 }
 
+/// Auswertung zum Auswertungszeitpunkt, keine Rekonstruktion einer früheren Entscheidung.
+fn chancen(
+    s: &mut String,
+    zeilen: &[kandidatenschatten::KaufthesenZeile],
+    ex: &ExTage,
+    heute: Datum,
+) {
+    use kandidatenschatten::kalibrierung::{Frist, Gruppe, Stimme, These, Zweck, lerne};
+    let Some(morgen) = heute.plus_tage(1) else {
+        return;
+    };
+    let mut titel = false;
+    for topf in [TopfId::A, TopfId::B] {
+        for (frist, tage) in [(Frist::Fuenf, 5), (Frist::Sechzig, 60)] {
+            let gruppe = Gruppe {
+                stimme: Stimme::Bezahlt(topf.berater()),
+                zweck: Zweck::Kauf,
+                frist,
+            };
+            let proben: Vec<_> = zeilen
+                .iter()
+                .enumerate()
+                .filter_map(|(nr, z)| {
+                    let k = &z.kandidat;
+                    if k.topf != topf {
+                        return None;
+                    }
+                    let these = z.these.as_ref()?;
+                    let (chance, stand) = match frist {
+                        Frist::Fuenf => (these.chance_5_bp?, z.kurz),
+                        Frist::Sechzig => (these.chance_60_bp?, z.lang),
+                    };
+                    let Thesenstand::Bewertet {
+                        bis,
+                        netto_gegen_eunl_bp,
+                        ..
+                    } = stand
+                    else {
+                        return None;
+                    };
+                    let von = papierorder_schluss(&k.isin, k.bereit_ab?)?.frankfurt_tag()?;
+                    if bis >= heute || ex.modell(&k.isin, Some(von), bis, true).is_some() {
+                        return None;
+                    }
+                    // Nur diese Auswertung ist als Kenntniszeitpunkt gesichert.
+                    Some(These {
+                        gruppe,
+                        nummer: u64::try_from(nr).ok()?,
+                        gestellt: von,
+                        boerse: Boerse::Xetra,
+                        aufgeloest: bis,
+                        bekannt: heute,
+                        zuversicht_bp: chance,
+                        netto_gegen_eunl_bp,
+                    })
+                })
+                .collect();
+            let Some(kurve) = lerne(gruppe, morgen, &proben) else {
+                continue;
+            };
+            if !titel {
+                s.push_str("<h4>S2 · Zuversicht bei Xetra-Kaufideen</h4><p>Erstmeinungen mit expliziter Chance und modelliertem Kauf, auch bei nicht übernommenen Ideen. Netto nach Spread und Handelsgebühren gegen EUNL, ohne KI-Kosten. Nur Fenster vor dem Auswertungstag ohne bekannte Dividendenlücke. Beim Brier-Wert ist 0 ideal und 1 der größte Fehler. Keine Änderung der Ordergröße.</p>");
+                titel = true;
+            }
+            let wert = kurve.brier_millionstel();
+            let _ = write!(
+                s,
+                "<p>{:?} · {tage} Handelstage · {} {} · Brier-Wert {},{:06}</p>",
+                topf.berater(),
+                kurve.faelle(),
+                if kurve.faelle() == 1 {
+                    "Fall"
+                } else {
+                    "Fälle"
+                },
+                wert / 1_000_000,
+                wert % 1_000_000
+            );
+        }
+    }
+}
+
 fn gegenrechnung(s: &mut String, stand: &Stand, ex: &ExTage, zeit: Zeitraum, jetzt: Zeitpunkt) {
     s.push_str("<h3>Gegenrechnung im Papiermodell</h3><p>Vorschläge mit Modellgebühren und Kursabschlag. Positive Werte begünstigen die genannte Variante. Tag 20 zeigt nur das Ergebnis.</p>");
     let mut vorhanden = false;
@@ -391,6 +473,9 @@ fn gegenrechnung(s: &mut String, stand: &Stand, ex: &ExTage, zeit: Zeitraum, jet
     }
     let mut kaeufe = kandidatenschatten::kaufthesen_auswertung(stand, zeit.von, zeit.bis, jetzt);
     kaeufe.sort_by_key(|z| z.kandidat.tag);
+    if let Some(heute) = jetzt.frankfurt_tag() {
+        chancen(s, &kaeufe, ex, heute);
+    }
     for z in kaeufe
         .iter()
         .rev()
@@ -509,6 +594,58 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chancen_nur_bei_beleg_und_ohne_ex_tag() -> Result<(), String> {
+        use depot_lage::schattenkandidaten::{Kandidat, Kaufthese, Phase};
+        let tag = Datum::neu(2026, 12, 7).ok_or("Tag")?;
+        let bis = Datum::neu(2026, 12, 14).ok_or("Ziel")?;
+        let heute = Datum::neu(2026, 12, 15).ok_or("Heute")?;
+        let zeile = kandidatenschatten::KaufthesenZeile {
+            kandidat: Kandidat {
+                tag,
+                lauf: Some(1),
+                topf: TopfId::A,
+                phase: Phase::Erstmeinung,
+                isin: Isin::neu("DE0007164600").map_err(|_| "Wert")?,
+                ziel_bp: 1000,
+                stueck: Some(1),
+                limit: Some(Cent(10000)),
+                stopp_bp: None,
+                plan: None,
+                bereit_ab: Zeitpunkt::frankfurt(tag, 10, 0, 0),
+                kaufkalkulation: None,
+            },
+            auswahl: Auswahl::NichtUebernommen,
+            these: Some(Kaufthese {
+                netto_eunl_5_bp: Some(25),
+                netto_eunl_60_bp: None,
+                chance_5_bp: Some(8000),
+                chance_60_bp: None,
+                ausloeser: "A".into(),
+                widerlegung: "B".into(),
+            }),
+            kurz: Thesenstand::Bewertet {
+                bis,
+                netto_gegen_eunl_bp: 20,
+                netto_gegen_nichtkauf_bp: 30,
+            },
+            lang: Thesenstand::PrognoseFehlt,
+            rueckblick: [Thesenstand::NichtBewertbar; 3],
+        };
+        let mut aus = String::new();
+        let mut ex = ExTage(BTreeMap::new());
+        chancen(&mut aus, std::slice::from_ref(&zeile), &ex, bis);
+        assert!(aus.is_empty());
+        chancen(&mut aus, std::slice::from_ref(&zeile), &ex, heute);
+        assert!(aus.contains("Dachs · 5 Handelstage · 1 Fall · Brier-Wert 0,040000"));
+        assert!(!aus.contains("Maus"));
+        aus.clear();
+        ex.0.insert("DE0007164600".into(), BTreeSet::from([bis]));
+        chancen(&mut aus, &[zeile], &ex, heute);
+        assert!(aus.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn ciss_erscheint_ausschliesslich_im_papierbereich() -> Result<(), String> {
         let jetzt = Zeitpunkt::lies("2026-12-18T07:15:00Z").ok_or("Zeit")?;

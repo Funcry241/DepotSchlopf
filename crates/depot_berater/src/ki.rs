@@ -461,6 +461,38 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
         (system, f)
     }
 
+    fn mit_chancen(
+        &self,
+        f: String,
+        lage: &Lage<'_>,
+        system: &str,
+        erlaubnis: &AufrufErlaubnis,
+    ) -> String {
+        // Alle vorhandenen Fragebestandteile haben Vorrang. Nur im Papierbetrieb
+        // und nur, wenn beide Zusatzfelder noch in dieselbe Anfrage passen.
+        if !erlaubnis.ist_echt()
+            && !self.simulation
+            && self.vorbereitung.is_none()
+            && lage.topf.id().berater() == self.wer
+        {
+            let erweitert = format!(
+                "{f}\nErgänze in kaufthese für Xetra die geschätzte Wahrscheinlichkeit, dass die jeweilige Nettorendite EUNL strikt übertrifft, als chance_5_bp und chance_60_bp (ganze Zahl von 0 bis 10000, 10000 bedeutet 100 %). Ohne eigene Schätzung oder Renditeprognose lasse das jeweilige Feld weg. Die Angabe dient der Papierauswertung."
+            );
+            if erlaubnis.eingabe_passt(&Anbieter::anfrage_mit_modell(
+                erlaubnis.modellwahl(),
+                erlaubnis.deckel(),
+                system,
+                &erweitert,
+            )) {
+                erweitert
+            } else {
+                f
+            }
+        } else {
+            f
+        }
+    }
+
     fn mit_rueckblick(
         &mut self,
         frage: String,
@@ -1591,6 +1623,7 @@ impl<N: Netz> Berater for KiBerater<N> {
         } else {
             self.quellenfrage(f, &system, lage, &erlaubnis)
         };
+        let f = self.mit_chancen(f, lage, &system, &erlaubnis);
         let e = self.fragen(
             &erlaubnis,
             &system,
