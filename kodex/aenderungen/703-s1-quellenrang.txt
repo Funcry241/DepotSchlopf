@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: S1 · Quellenrang und nDCG für abgeschlossene Ereignisse
+pfade:
+crates/depot_lage/src/ereignisfolge.rs
+crates/depot_lage/src/ereignisfolge/quellenrang.rs
