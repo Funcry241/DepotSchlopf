@@ -21,8 +21,7 @@ mod frueh;
 const N: usize = 125;
 const LAG: usize = 5;
 const GRENZE_MIKRO: i128 = 1_750_000;
-const SKALA: i128 = 1_000_000_000;
-const STOPP: i128 = 20 * SKALA;
+use crate::bewaehrungstor::{Prozess, SKALA, STOPP};
 
 // ln(w) = k ln(2) + 2 atanh((w - 2^k)/(w + 2^k)). Das Argument liegt
 // zwischen 0 und 1/3. Erst nach der Reihe von Piko- auf Nanoeinheiten runden.
@@ -89,58 +88,6 @@ fn newey_west(d: &[i128]) -> Option<i128> {
         .checked_mul(n)?
         .checked_mul(6_000_000)?
         .checked_div(wurzel)
-}
-
-#[derive(Debug)]
-struct Prozess {
-    e: i128,
-    summe: i128,
-    quadrate: i128,
-}
-
-impl Default for Prozess {
-    fn default() -> Self {
-        Self {
-            e: SKALA,
-            summe: 0,
-            quadrate: 0,
-        }
-    }
-}
-
-impl Prozess {
-    // Nur Informationen bis t-1. Keine Kappung der eingetretenen Rendite.
-    fn einsatz(&self) -> Option<i128> {
-        if self.quadrate == 0 {
-            return Some(SKALA / 2);
-        }
-        Some(
-            // x liegt in Nanoteilen vor, x² in deren Quadrat. Erst bei
-            // λ = Summe(x) / Summe(x²) auf die Ausgabeskala zurückrechnen.
-            self.summe
-                .checked_mul(SKALA)?
-                .checked_mul(SKALA)?
-                .checked_div(self.quadrate)?
-                .clamp(0, SKALA),
-        )
-    }
-
-    fn fortsetzen(&mut self, zaehler: i128, nenner: i128) -> Option<()> {
-        if zaehler <= 0 || nenner <= 0 {
-            return None;
-        }
-        let einsatz = self.einsatz()?;
-        let x = zaehler
-            .checked_mul(SKALA)?
-            .checked_div(nenner)?
-            .checked_sub(SKALA)?;
-        // Auch bei negativen x nach unten runden, damit Rundung die Evidenz nicht erhöht.
-        let faktor = SKALA.checked_add(einsatz.checked_mul(x)?.checked_div_euclid(SKALA)?)?;
-        self.e = self.e.checked_mul(faktor)?.checked_div(SKALA)?;
-        self.summe = self.summe.checked_add(x)?;
-        self.quadrate = self.quadrate.checked_add(x.checked_mul(x)?)?;
-        Some(())
-    }
 }
 
 #[derive(Debug, Default)]
