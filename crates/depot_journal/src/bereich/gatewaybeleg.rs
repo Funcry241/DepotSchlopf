@@ -10,6 +10,12 @@ const FORMAT: &str = "echt-gateway-identitaet-v1";
 const KONTOART_DATEI: &str = "gateway-kontoart.txt";
 const KONTOART_FORMAT: &str = "echt-gateway-kontoart-v1";
 
+// v1 hat Leerzeichen entfernt, v2 setzte eine lokale Signatur voraus.
+// Erst ein neuer, exakt gelesener Wert darf die Segmentregel verwenden.
+const SIGNIERT: &str = "echt-gateway-kontoart-v2";
+const WERTPAPIERE: &str = "echt-gateway-kontoart-v3";
+const STKCASH: &str = "STKCASH";
+
 pub const KONTOART_FEHLT: &str = "Kontoart noch nicht gelesen: Echt-Gateway (Port 4001) anmelden.";
 pub const KONTOART_UNLESBAR: &str = "Kontoart-Beleg unlesbar. Echtgeld bleibt gesperrt.";
 
@@ -21,10 +27,11 @@ pub struct GatewayKontoart {
 }
 
 impl GatewayKontoart {
+    /// Für den Wertpapierhandel. Keine Aussage über andere IBKR-Segmente.
     pub fn ist_cash(&self) -> bool {
         self.rohwert
             .as_ref()
-            .is_some_and(|wert| wert.eq_ignore_ascii_case("CASH"))
+            .is_some_and(|wert| wert.eq_ignore_ascii_case("CASH") || wert == STKCASH)
     }
 
     pub(crate) fn haltgrund(&self) -> Option<String> {
@@ -35,9 +42,10 @@ impl GatewayKontoart {
             return Some(KONTOART_FEHLT.into());
         };
         let norm = wert.to_ascii_uppercase();
-        let grund = if ["MARGIN", "REG T", "PORTFOLIO"]
-            .iter()
-            .any(|art| norm.contains(art))
+        let grund = if matches!(norm.as_str(), "STKMRGN" | "PMRGN")
+            || ["MARGIN", "REG T", "PORTFOLIO"]
+                .iter()
+                .any(|art| norm.contains(art))
         {
             "Margin-Konto erkannt"
         } else {
@@ -68,7 +76,10 @@ impl Bereich<Echt> {
             .strip_suffix('\n')
             .ok_or(BereichFehler::Kontobeleg)?
             .split(';');
-        if felder.next() != Some(KONTOART_FORMAT) || felder.next() != Some(self.konto()) {
+        let format = felder.next().ok_or(BereichFehler::Kontobeleg)?;
+        if !matches!(format, KONTOART_FORMAT | SIGNIERT | WERTPAPIERE)
+            || felder.next() != Some(self.konto())
+        {
             return Err(BereichFehler::Kontobeleg);
         }
         let zeit = felder
@@ -76,12 +87,16 @@ impl Bereich<Echt> {
             .and_then(Zeitpunkt::lies)
             .ok_or(BereichFehler::Kontobeleg)?;
         let rohwert = felder.next().ok_or(BereichFehler::Kontobeleg)?;
-        if felder.next().is_some() || (!rohwert.is_empty() && !gueltiger_rohwert(rohwert)) {
+        if (format != KONTOART_FORMAT && rohwert != STKCASH)
+            || felder.next().is_some()
+            || (!rohwert.is_empty() && !gueltiger_rohwert(rohwert))
+        {
             return Err(BereichFehler::Kontobeleg);
         }
         Ok(Some(GatewayKontoart {
             zeit,
-            rohwert: (!rohwert.is_empty()).then(|| rohwert.to_owned()),
+            rohwert: (!rohwert.is_empty() && (rohwert != STKCASH || format == WERTPAPIERE))
+                .then(|| rohwert.to_owned()),
         }))
     }
 
@@ -94,15 +109,26 @@ impl Bereich<Echt> {
         let _sperre = einrichtung_sperren(&self.daten)?;
         let alt = self.letzte_gatewaykontoart()?;
         let rohwert = rohwert
-            .map(str::trim)
+            .map(|wert| {
+                if wert.trim().eq_ignore_ascii_case("CASH") {
+                    wert.trim()
+                } else {
+                    wert
+                }
+            })
             .filter(|wert| gueltiger_rohwert(wert));
         if let Some(alt) = alt
             && (alt.zeit > zeit || alt.zeit == zeit && !alt.ist_cash())
         {
             return Ok(alt);
         }
+        let format = if rohwert == Some(STKCASH) {
+            WERTPAPIERE
+        } else {
+            KONTOART_FORMAT
+        };
         let beleg = format!(
-            "{KONTOART_FORMAT};{};{zeit};{}\n",
+            "{format};{};{zeit};{}\n",
             self.konto(),
             rohwert.unwrap_or_default()
         );

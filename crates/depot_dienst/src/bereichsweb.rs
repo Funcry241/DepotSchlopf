@@ -95,13 +95,8 @@ fn haltbedienung(
                 } else {
                     "/aufgaben#echtweg"
                 };
-                let frage = if grund.to_ascii_uppercase().ends_with("(STKCASH).") {
-                    "<p>Frage an den IBKR-Support zum Kopieren</p><blockquote>Die TWS-API meldet im Feld TradingType-S den Wert STKCASH. Steht dieser Wert ausschließlich für ein Cash-Konto ohne Margin? Wo ist die Zuordnung dokumentiert?</blockquote>"
-                } else {
-                    ""
-                };
                 format!(
-                    r#" · Echtgeld bleibt gesperrt. Die Kontoart ist nicht als Cash-Konto bestätigt. <a href="{ziel}">Kontoart prüfen</a></p><details id="echt-kontoart-befund"><summary>Technischer Befund</summary>{}{frage}</details><p>"#,
+                    r#" · Echtgeld bleibt gesperrt. Die Kontoart ist nicht als Cash-Konto bestätigt. <a href="{ziel}">Kontoart prüfen</a></p><details id="echt-kontoart-befund"><summary>Technischer Befund</summary>{}</details><p>"#,
                     maskiere(&grund)
                 )
             } else if grund == depot_journal::bereich::KONTOART_FEHLT {
@@ -193,6 +188,9 @@ fn echt_gateway_uebersicht(d: &Dienst, bereich: &Bereich<Echt>) -> String {
         plan.0, plan.1
     );
     let ergebnis = match bereich.letzte_gatewaykontoart() {
+        Ok(Some(beleg)) if beleg.ist_cash() && beleg.rohwert.as_deref() == Some("STKCASH") => {
+            "<p>Wertpapierbereich als Cash eingestuft (TradingType-S = STKCASH). Das belegt keine Marginfreiheit für andere Kontosegmente.</p>"
+        }
         Ok(Some(beleg)) if beleg.ist_cash() => "<p>Cash-Konto bestätigt.</p>",
         _ => "",
     };

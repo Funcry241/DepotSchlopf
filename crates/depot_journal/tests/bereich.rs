@@ -320,3 +320,52 @@ fn parallele_einrichtung_ordnet_genau_ein_konto_zu() -> Ergebnis {
         Ok(())
     })
 }
+
+#[test]
+fn stkcash_nur_nach_neuem_exaktem_abruf() -> Ergebnis {
+    use depot_kern::Zeitpunkt;
+    let ordner = Ordner::neu("stkcash")?;
+    let echt = Bereich::<Echt>::einrichten(&ordner.0, "U61723")?;
+    let alt = Zeitpunkt::lies("2026-12-19T10:00:00Z").ok_or("Zeit")?;
+    let neu = Zeitpunkt::lies("2026-12-19T10:01:00Z").ok_or("Zeit")?;
+    let pfad = echt.daten().join("gateway-kontoart.txt");
+    for version in [1, 2] {
+        fs::write(
+            &pfad,
+            format!("echt-gateway-kontoart-v{version};U61723;{alt};STKCASH\n"),
+        )?;
+        assert!(echt.kontoart_ungelesen()?);
+        assert!(depot_journal::bereichshalt::pruefe(&ordner.0, echt.daten()).is_err());
+    }
+    assert!(
+        echt.belege_gatewaykontoart(neu, Some("STKCASH"))?
+            .ist_cash()
+    );
+    assert!(
+        echt.letzte_gatewaykontoart()?
+            .ok_or("Beleg fehlt")?
+            .ist_cash()
+    );
+    assert!(
+        !echt
+            .belege_gatewaykontoart(neu, Some("STKMRGN"))?
+            .ist_cash()
+    );
+    assert!(
+        !echt
+            .belege_gatewaykontoart(neu, Some("STKCASH"))?
+            .ist_cash()
+    );
+    for (konto, wert) in [
+        ("U61723", "CASH"),
+        ("U61723", "STKMRGN"),
+        ("U61724", "STKCASH"),
+    ] {
+        fs::write(
+            &pfad,
+            format!("echt-gateway-kontoart-v3;{konto};{neu};{wert}\n"),
+        )?;
+        assert!(echt.letzte_gatewaykontoart().is_err());
+    }
+    Ok(())
+}

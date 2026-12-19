@@ -281,7 +281,7 @@ fn kontoaufgabe(d: &Dienst, schritt: crate::echtstand::Kontoschritt) -> Option<A
         Kontoschritt::Portal => {
             return Some(Aufgabe::neu("echt-kontoart", "Im IBKR Client Portal die Kontoart prüfen", "Echtgeld",
                 "Profilmenü → Einstellungen → Kontokonfiguration → Kontoart. Lies die Angabe ab, ohne sie zu ändern.",
-                r#"<p>Bei Margin bleibt der Handel gesperrt. Steht dort Cash, bitte den IBKR-Support um Klärung. Ein erneuter Abruf derselben Kennung hilft nicht.</p><a href="/echt/einrichtung#echt-kontoart-befund">Technischen Befund für die Rückfrage ansehen</a>"#.into()));
+                r#"<p>Bei Margin bleibt der Handel gesperrt. Steht dort Cash, bitte den IBKR-Support um Klärung. Ein erneuter Abruf derselben Kennung hilft nicht.</p><a href="/echt/einrichtung#echt-kontoart-befund">Technischen Befund ansehen</a>"#.into()));
         }
         Kontoschritt::Anmelden { automatisch } => (
             "echt-gateway",

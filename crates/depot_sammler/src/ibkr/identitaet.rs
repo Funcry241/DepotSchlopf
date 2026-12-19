@@ -91,7 +91,7 @@ fn lese_kontoart(
             }
             AccountUpdate::AccountValue(wert)
                 if wert.key.eq_ignore_ascii_case("AccountReady")
-                    && wert.value.eq_ignore_ascii_case("false") =>
+                    && !wert.value.eq_ignore_ascii_case("true") =>
             {
                 Err(KONTOART_FEHLER)
             }
@@ -143,8 +143,12 @@ fn cash_bestaetigt(
     beleg: &depot_journal::bereich::GatewayKontoart,
     beginn: Zeitpunkt,
 ) -> bool {
-    rohwert.is_some_and(|wert| wert.trim().eq_ignore_ascii_case("CASH"))
-        && beleg.zeit == beginn
+    // Der frisch gelesene Wert muss zum kontogebundenen Beleg passen.
+    rohwert.is_some_and(|wert| {
+        let aktuell = wert.trim();
+        (wert == "STKCASH" || aktuell.eq_ignore_ascii_case("CASH"))
+            && beleg.rohwert.as_deref() == Some(aktuell)
+    }) && beleg.zeit == beginn
         && beleg.ist_cash()
 }
 
@@ -218,7 +222,9 @@ fn echt_pruefen(wurzel: &Path) -> Result<(), String> {
 pub fn ausfuehren(wurzel: &Path) -> ExitCode {
     match echt_pruefen(wurzel) {
         Ok(()) => {
-            println!("[IBKR-Echt] Identität und Cash-Konto auf Port 4001 lesend bestätigt.");
+            println!(
+                "[IBKR-Echt] Identität und Cash-Prüfung für Wertpapiere auf Port 4001 erfolgreich."
+            );
             ExitCode::SUCCESS
         }
         Err(grund) => {
@@ -259,6 +265,11 @@ mod tests {
                 vec!["U98233".into()],
                 Some("CASH".into()),
             ),
+            (
+                "2026-11-02T10:00:03Z",
+                vec!["U61723".into()],
+                Some("STKMRGN".into()),
+            ),
         ] {
             assert!(pruefe(zeit, konten, wert).is_err());
             let beleg = bereich
@@ -267,6 +278,19 @@ mod tests {
                 .ok_or("Beleg fehlt")?;
             assert_eq!(beleg.zeit, Zeitpunkt::lies(zeit).ok_or("Testzeit fehlt")?);
             assert!(!beleg.ist_cash());
+        }
+        pruefe(
+            "2026-11-02T10:00:04Z",
+            vec!["U61723".into()],
+            Some("STKCASH".into()),
+        )?;
+        for (zeit, konto, wert) in [
+            ("2026-11-02T10:00:05Z", "U61723", "STKCASH "),
+            ("2026-11-02T10:00:06Z", "U98233", "STKCASH"),
+            ("2026-11-02T10:00:07Z", "U61723", "stkcash"),
+            ("2026-11-02T10:00:04Z", "U61723", "STKCASH"),
+        ] {
+            assert!(pruefe(zeit, vec![konto.into()], Some(wert.into())).is_err());
         }
         fs::remove_dir_all(daten).map_err(|e| e.to_string())
     }
@@ -293,6 +317,29 @@ mod tests {
             lesen(vec![zeile("U12345", "Cash"), AccountUpdate::End]),
             Ok(Some("Cash".into()))
         );
+        assert_eq!(
+            lesen(vec![zeile("U12345", "STKCASH"), AccountUpdate::End]),
+            Ok(Some("STKCASH".into()))
+        );
+        for zweiter in ["STKCASH", "STKMRGN"] {
+            assert!(
+                lesen(vec![
+                    zeile("U12345", "STKCASH"),
+                    zeile("U12345", zweiter),
+                    AccountUpdate::End
+                ])
+                .is_err()
+            );
+        }
+        for bereit in ["false", "unbekannt"] {
+            let status = AccountUpdate::AccountValue(AccountValue {
+                key: "AccountReady".into(),
+                value: bereit.into(),
+                account: Some("U12345".into()),
+                ..AccountValue::default()
+            });
+            assert!(lesen(vec![zeile("U12345", "STKCASH"), status, AccountUpdate::End]).is_err());
+        }
         assert_eq!(lesen(vec![AccountUpdate::End]), Ok(None));
         assert!(lesen(vec![zeile("U12345", "Cash")]).is_err());
         assert!(lesen(vec![zeile("U54321", "Cash"), AccountUpdate::End]).is_err());
