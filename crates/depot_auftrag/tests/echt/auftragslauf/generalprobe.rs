@@ -300,3 +300,80 @@ fn pruefe_stand(pfad: &Path, rest: u64, zeit: Zeitpunkt) -> io::Result<()> {
     assert!(!s.echtfenster_frei(zeit.frankfurt_tag().ok_or_else(|| testfehler("Tag"))?));
     Ok(())
 }
+
+#[test]
+fn veraenderter_vermerk_stoppt_vor_der_uebergabe() -> io::Result<()> {
+    pruefe_belegstoerung("journal.vermerk", |text| {
+        text.replacen("vermerk-v1", "vermerk-v2", 1)
+    })
+}
+
+// Unter Windows sperrt das Betriebssystem bereits den zweiten Schreibzugriff.
+#[cfg(unix)]
+#[test]
+fn ein_byte_im_limit_stoppt_vor_der_uebergabe() -> io::Result<()> {
+    pruefe_belegstoerung("journal.txt", |text| {
+        text.replacen(";10;9600;", ";10;9601;", 1)
+    })
+}
+
+fn pruefe_belegstoerung(ziel: &str, aendere: impl Fn(&str) -> String) -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| testfehler("Zeit"))?;
+    anlegen(&b, zeit)?;
+    let kauf = erster_kauf()?;
+    testfreigabe(&daten.0, &b, teststand(), zeit)?;
+    let vor = Vorbereitung {
+        daten: &daten.0,
+        stand: teststand(),
+        auftrag: &kauf,
+        frist: Zeitpunkt::lies("2026-11-02T10:01:00Z").ok_or_else(|| testfehler("Frist"))?,
+    };
+    let mut broker = testbroker(zeit, kauf.auftrag().isin.clone(), LIMIT)?;
+    broker.stand = Kontoauszug {
+        bargeld: LANGFRIST.startkapital,
+        ..Kontoauszug::default()
+    };
+    broker.zweiter = Some(broker.stand.clone());
+    let pfad = b.daten().join(ziel);
+    let mut takt = 0_u32;
+    let mut gestoert = None;
+    let ergebnis = echtversand::versuche(vor, &mut broker, || {
+        takt = takt.saturating_add(1);
+        if takt == 5 {
+            let original = fs::read_to_string(&pfad).ok()?;
+            let neu = aendere(&original);
+            assert_eq!(original.len(), neu.len());
+            assert_eq!(
+                original
+                    .bytes()
+                    .zip(neu.bytes())
+                    .filter(|(a, b)| a != b)
+                    .count(),
+                1
+            );
+            let position = original
+                .bytes()
+                .zip(neu.bytes())
+                .position(|(a, b)| a != b)?;
+            let mut ausgabe = fs::OpenOptions::new().write(true).open(&pfad).ok()?;
+            io::Seek::seek(
+                &mut ausgabe,
+                io::SeekFrom::Start(u64::try_from(position).ok()?),
+            )
+            .ok()?;
+            io::Write::write_all(&mut ausgabe, &[*neu.as_bytes().get(position)?]).ok()?;
+            ausgabe.sync_all().ok()?;
+            gestoert = Some(neu);
+        }
+        Some(zeit)
+    });
+    assert!(
+        matches!(ergebnis, Err(Fehler::Versandbeleg)),
+        "{ergebnis:?}"
+    );
+    assert!(broker.gesendet.is_none());
+    assert_eq!(Some(fs::read_to_string(&pfad)?), gestoert);
+    Ok(())
+}

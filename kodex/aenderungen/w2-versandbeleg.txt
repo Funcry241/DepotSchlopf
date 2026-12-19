@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Dauerhaften Versandbeleg unter der Journalsperre nachprüfen und die Limitorder vor Übergabe daran binden
+pfade:
+crates/depot_auftrag/src/echtbroker.rs
+crates/depot_auftrag/src/echtversand.rs
+crates/depot_auftrag/tests/echt/auftragslauf/generalprobe.rs
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/echtversand.rs
+crates/depot_journal/src/stand.rs
+crates/depot_sammler/src/ibkr/echtabgleich/handel.rs
+crates/depot_sammler/src/ibkr/kursprobe.rs

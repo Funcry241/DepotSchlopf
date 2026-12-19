@@ -95,17 +95,49 @@ impl Versandabsicht {
 /// gelesene Absicht erlaubt nur Abgleich, keinen Vorversand-Abbruch.
 #[derive(Debug)]
 pub struct BegonnenerVersand<'a> {
+    anker: (u64, String),
     journal: &'a mut crate::Journal,
     absicht: Versandabsicht,
 }
 
 impl<'a> BegonnenerVersand<'a> {
-    pub(crate) fn neu(journal: &'a mut crate::Journal, absicht: Versandabsicht) -> Self {
-        Self { journal, absicht }
+    pub(crate) fn neu(
+        journal: &'a mut crate::Journal,
+        absicht: Versandabsicht,
+        anker: (u64, String),
+    ) -> Self {
+        Self {
+            anker,
+            journal,
+            absicht,
+        }
     }
 
     pub fn absicht(&self) -> &Versandabsicht {
         &self.absicht
+    }
+
+    /// Rekonstruiert den Auftrag unmittelbar vor der Übergabe aus dem dauerhaften Eintrag.
+    pub fn pruefe_beleg(
+        &mut self,
+        konto: &str,
+    ) -> Result<(Versandabsicht, crate::AuftragsBeleg), crate::JournalFehler> {
+        let fehler = || {
+            crate::JournalFehler::Halt("Versandbeleg widerspricht dem laufenden Auftrag.".into())
+        };
+        let text = self.journal.versandzeile(&self.anker)?;
+        let (absicht, teil) = Versandabsicht::lesen(&text).ok_or_else(fehler)?;
+        let (beleg, reserve, kosten) = crate::stand::lies_auftrag(teil).ok_or_else(fehler)?;
+        if absicht != self.absicht
+            || absicht.text(konto, teil) != text
+            || beleg.nr != absicht.nr()
+            || beleg.topf != depot_kern::TopfId::A
+            || reserve.is_some()
+            || kosten.is_some()
+        {
+            return Err(fehler());
+        }
+        Ok((absicht, beleg))
     }
 
     pub fn nicht_gesendet(self) -> Result<(), crate::JournalFehler> {
