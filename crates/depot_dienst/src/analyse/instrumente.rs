@@ -94,7 +94,10 @@ fn beschluesse(stand: &Stand, von: Datum, bis: Datum) -> usize {
         .len()
 }
 
+const KI_OFFEN: &str = "KI-Abrechnung steht aus.";
+
 struct Vergleich {
+    letzter_stand: Option<Datum>,
     geld: Cent,
     bp: i64,
     rechnung: String,
@@ -128,7 +131,7 @@ fn vergleich(
         return Err("Kapital im Zeitraum geändert.");
     }
     if kosten.offen_reserviert != Cent::NULL {
-        return Err("KI-Abrechnung steht aus.");
+        return Err(KI_OFFEN);
     }
     let ki = kosten.abgerechnet;
     let (geld, bp, etf) =
@@ -138,7 +141,32 @@ fn vergleich(
         depot_lage::datum_text(von),
         depot_lage::datum_text(bis)
     );
-    Ok(Vergleich { geld, bp, rechnung })
+    Ok(Vergleich {
+        geld,
+        bp,
+        rechnung,
+        letzter_stand: None,
+    })
+}
+
+// Nur das Instrument darf bei offener Abrechnung zurückblicken.
+// Der Start und alle Prüfungen bleiben für jeden früheren Abschluss gleich.
+fn seit_start(
+    von: Datum,
+    ende: Datum,
+    tage: impl DoubleEndedIterator<Item = Datum>,
+    rechne: impl Fn(Datum, Datum) -> Result<Vergleich, &'static str>,
+) -> Result<Vergleich, &'static str> {
+    let aktuell = rechne(von, ende);
+    if matches!(aktuell, Err(KI_OFFEN)) {
+        for tag in tage.rev().filter(|&t| von < t && t < ende) {
+            if let Ok(mut wert) = rechne(von, tag) {
+                wert.letzter_stand = Some(tag);
+                return Ok(wert);
+            }
+        }
+    }
+    aktuell
 }
 
 fn stichtag(tag: Datum, jetzt: Zeitpunkt) -> Option<Datum> {
@@ -152,6 +180,7 @@ fn stichtag(tag: Datum, jetzt: Zeitpunkt) -> Option<Datum> {
 #[derive(Clone)]
 pub(crate) struct Messung {
     wert: Result<(Cent, i64), &'static str>,
+    letzter_stand: Option<Datum>,
     details: String,
     zaehlwerk: String,
 }
@@ -160,13 +189,18 @@ impl Messung {
     pub(crate) fn offen(grund: &'static str) -> Self {
         Self {
             wert: Err(grund),
+            letzter_stand: None,
             details: String::new(),
             zaehlwerk: String::new(),
         }
     }
 
     fn vergleich(&self, praefix: &str) -> String {
-        format!("{}{}</details>", zeiger(self.wert, praefix), self.details)
+        format!(
+            "{}{}</details>",
+            zeiger(self.wert, praefix, self.letzter_stand),
+            self.details
+        )
     }
 
     pub(crate) fn uebersicht(&self, bereich: &str) -> String {
@@ -230,7 +264,7 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
         let seit = Boerse::Xetra.bezugstag(erster)?;
         // Echt-Abschlüsse können erst mit einem deckungsgleichen Kostenbeleg
         // verglichen werden. Keine Papierkosten, kein geschätzter Nullwert.
-        let rechne = |von| {
+        let rechne = |von, ende| {
             if echt {
                 let gemeinsam = journal(d, false, |k, z| {
                     k.ki().kosten_im_bereich(z, von, ende, Some(bereich))
@@ -242,18 +276,18 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
                     .kosten_im_bereich(zeilen, von, ende, Some(bereich))
                     .ok_or("Echtgeld-Kostenbeleg fehlt.")?;
                 if gemeinsam.abgerechnet != lokal.abgerechnet
-                    || gemeinsam.offen_reserviert != Cent::NULL
+                    || gemeinsam.offen_reserviert != lokal.offen_reserviert
                 {
                     return Err("Echtgeld-Kosten noch nicht abgeglichen.");
                 }
             }
             vergleich(s, zeilen, &punkte, von, ende, bereich)
         };
-        let monat = rechne(seit);
+        let monat = rechne(seit, ende);
         kosten.mehrwert = monat.as_ref().ok().map(|p| p.geld);
         let gesamt = anfang
             .ok_or("Erster Depotabschluss fehlt.")
-            .and_then(rechne);
+            .and_then(|von| seit_start(von, ende, punkte.iter().map(|p| p.tag), rechne));
         Some((gesamt, monat.err()))
     })
     .flatten()
@@ -280,6 +314,7 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
     let mut zaehlwerk = String::new();
     zaehler(&mut zaehlwerk, &kosten, heute, monatsgrund);
     Messung {
+        letzter_stand: gesamt.ok().and_then(|v| v.letzter_stand),
         wert,
         details: html,
         zaehlwerk,
@@ -292,7 +327,7 @@ fn grund(text: &str) -> String {
         .replace("EUNL", "MSCI-World")
 }
 
-fn zeiger(wert: Result<(Cent, i64), &str>, praefix: &str) -> String {
+fn zeiger(wert: Result<(Cent, i64), &str>, praefix: &str, letzter_stand: Option<Datum>) -> String {
     let (winkel, anzeige) = wert.map_or_else(
         |fehlt| {
             (
@@ -322,6 +357,14 @@ fn zeiger(wert: Result<(Cent, i64), &str>, praefix: &str) -> String {
             )
         },
     );
+    let anzeige = if let (Ok(_), Some(tag)) = (wert, letzter_stand) {
+        format!(
+            r#"{anzeige}<br><span class="glas bernstein" aria-hidden="true"></span>Stand {}<br>{KI_OFFEN}"#,
+            depot_lage::datum_text(tag)
+        )
+    } else {
+        anzeige
+    };
     let mut s = format!(
         r#"<details class="vumeter" id="{praefix}weltvergleich"><summary id="{praefix}weltvergleich-schalter">"#
     );
@@ -583,23 +626,71 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn nur_bei_offener_abrechnung_gilt_der_letzte_belegte_vergleich() -> Result<(), String> {
+        let start = Datum::neu(2026, 12, 14).ok_or("Start")?;
+        let alt = Datum::neu(2026, 12, 15).ok_or("Alt")?;
+        let letzter = Datum::neu(2026, 12, 16).ok_or("Stand")?;
+        let luecke = Datum::neu(2026, 12, 17).ok_or("Lücke")?;
+        let ende = Datum::neu(2026, 12, 18).ok_or("Ende")?;
+        let tage = [start, alt, letzter, luecke, ende];
+        let belegt = || Vergleich {
+            geld: Cent(-253),
+            bp: -253,
+            rechnung: String::new(),
+            letzter_stand: None,
+        };
+        let v = seit_start(start, ende, tage.into_iter(), |von, bis| {
+            assert_eq!(von, start);
+            if bis == ende {
+                Err(KI_OFFEN)
+            } else if bis == luecke {
+                Err("Kurs fehlt")
+            } else {
+                Ok(belegt())
+            }
+        })?;
+        assert_eq!(v.letzter_stand, Some(letzter));
+        let html = zeiger(Ok((v.geld, v.bp)), "papier-", v.letzter_stand);
+        let anzeige = html.split_once("</summary>").ok_or("Anzeige")?.0;
+        assert!(anzeige.contains("Stand 16.12.2026") && anzeige.contains(KI_OFFEN));
+        assert!(anzeige.contains("rotate(-12.65deg)") && !anzeige.contains(">AUS</text>"));
+        let aktuell = seit_start(start, ende, tage.into_iter(), |_, bis| {
+            assert_eq!(bis, ende);
+            Ok(belegt())
+        })?;
+        assert_eq!(aktuell.letzter_stand, None);
+        for grund in [
+            KI_OFFEN,
+            "Kurs fehlt",
+            "Echtgeld-Kosten noch nicht abgeglichen.",
+        ] {
+            let fehlt = seit_start(start, ende, tage.into_iter(), |_, bis| {
+                assert!(bis == ende || (grund == KI_OFFEN && bis > start));
+                Err(grund)
+            });
+            assert_eq!(fehlt.err(), Some(grund));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn kein_quotient_ohne_beschluss_und_offene_werte_bleiben_ausserhalb_der_skala() {
         assert_eq!(je_beschluss(Some(Cent(20)), Some(0)), None);
         assert_eq!(je_beschluss(Some(Cent(15)), Some(2)), Some(Cent(8)));
-        let ruhe = zeiger(Err("Schlusskurs fehlt."), "");
+        let ruhe = zeiger(Err("Schlusskurs fehlt."), "", None);
         assert!(ruhe.contains("Schlusskurs fehlt.") && ruhe.contains("rotate(-64deg)"));
         assert!(ruhe.contains("OFFEN") && ruhe.contains("bernstein"));
         assert!(ruhe.contains("MSCI WORLD") && ruhe.contains("EUNL"));
         assert!(ruhe.contains(">AUS</text>"));
         assert_eq!(ruhe.matches(" 100 108)").count(), 21);
         assert_eq!(ruhe.matches("M100 43V30").count(), 5);
-        let null = zeiger(Ok((Cent::NULL, 0)), "");
+        let null = zeiger(Ok((Cent::NULL, 0)), "", None);
         assert!(null.contains("rotate(0.00deg)") && !null.contains(">AUS</text>"));
-        assert!(zeiger(Ok((Cent(1), -253)), "").contains("rotate(-12.65deg)"));
-        assert!(zeiger(Ok((Cent(1), -253)), "").contains("-2,53 Pp."));
-        assert!(!zeiger(Ok((Cent::NULL, 0)), "").contains("OFFEN"));
+        assert!(zeiger(Ok((Cent(1), -253)), "", None).contains("rotate(-12.65deg)"));
+        assert!(zeiger(Ok((Cent(1), -253)), "", None).contains("-2,53 Pp."));
+        assert!(!zeiger(Ok((Cent::NULL, 0)), "", None).contains("OFFEN"));
         for bp in [-1500, 1500] {
-            assert!(zeiger(Ok((Cent(1), bp)), "").contains("Überlauf"));
+            assert!(zeiger(Ok((Cent(1), bp)), "", None).contains("Überlauf"));
         }
     }
 }

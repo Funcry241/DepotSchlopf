@@ -16,7 +16,7 @@ enum Impuls {
     Bedienung,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Kanal(SyncSender<Impuls>);
 
 impl Kanal {
