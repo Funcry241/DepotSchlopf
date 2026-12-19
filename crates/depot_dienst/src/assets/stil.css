@@ -926,6 +926,17 @@ main :is(.breit,.ki-lauf,.aufgabe,.budget-karte){overflow-x:auto}
 main table{font-variant-numeric:tabular-nums}
 /* Ganze Wörter bestimmen die Mindestbreite. Auch lange Gebühren passen in die Karte. */
 main :is(td,th),main .zugang-tabelle td,main td button{overflow-wrap:break-word}
+/* Belegvergleich. Breite Tabellen bleiben außerhalb der beiden Textspalten. */
+.papierlernen .lernvergleich,.papierlernen :is(.lernkaeufe,details>ul){
+ display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,30rem),1fr));
+ gap:1rem 2rem;
+}
+.papierlernen .lernvergleich{border-bottom:1px solid var(--linie);padding-bottom:1rem;margin-bottom:1rem}
+.lernvergleich>div>:first-child{font-size:1.08rem;line-height:1.35;margin:0 0 .75rem}
+.lernvergleich>div>:last-child{margin-bottom:0}
+.lernvergleich :is(p,h4){margin-block:.75rem}
+.papierlernen :is(.lernkaeufe,details>ul){padding-inline-start:1.25rem}
+.papierlernen :is(.lernkaeufe,details>ul)>li{max-inline-size:none}
 #quellen .breit{container-type:inline-size}
 @container(max-width:27em){
  .quellen-tabelle,.quellen-tabelle :is(tbody,tr,td){display:block;width:100%}
