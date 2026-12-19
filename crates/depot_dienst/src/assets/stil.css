@@ -1212,6 +1212,27 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 :is(#not-halt.abgesetzt,.banner:not([hidden])~main #not-halt) button{--taster:52px;font-size:min(.72rem,11vw)}
 :is(#not-halt.abgesetzt,.banner:not([hidden])~main #not-halt) .haltmeldung{overflow:auto}
 
+/* Nur die abgesetzte Schaltfläche. Die Bildmitte liegt über dem echten Knopf. */
+#not-halt .eisbaeren{display:none;pointer-events:none}
+@media(min-width:46rem) and (min-height:32rem) and (forced-colors:none){
+ body:not(:has(>.banner:not([hidden]))):has(#not-halt.abgesetzt) main{
+  padding-bottom:calc(var(--haltplatz,144px) + 72px)
+ }
+ body:not(:has(>.banner:not([hidden]))) #not-halt.abgesetzt form{
+  padding:4px;width:180px;max-height:calc(var(--haltplatz,144px) + 60px);
+  grid-template-rows:168px minmax(0,1fr)
+ }
+ #not-halt.abgesetzt button{grid-area:1/1;align-self:center}
+ body:not(:has(>.banner:not([hidden]))) #not-halt.abgesetzt .eisbaeren{
+  display:block;grid-area:1/1;z-index:1;width:168px;height:168px;border-radius:4px
+ }
+ #not-halt.abgesetzt button:focus-visible{z-index:2;outline:3px solid #fff1bd;outline-offset:1px}
+ #not-halt.abgesetzt button:is(:active,:disabled,:focus-visible)~.eisbaeren,
+ body:not([data-ungeklaert]) .frontwerte:has(>[data-nothalt=gesetzt])+#not-halt.abgesetzt .eisbaeren{
+  clip-path:polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,25% 24%,25% 76%,75% 76%,75% 24%,25% 24%)
+ }
+}
+
 .nachlesen{margin-top:12px;display:grid;grid-template-columns:var(--raster);align-items:start;gap:12px}
 .nachlesen>details{min-width:0;background:var(--fenster);border:1px solid var(--linie);border-radius:4px;padding:0 12px}
 .nachlesen summary{padding:10px 2px;color:#f5e8ce;cursor:pointer}

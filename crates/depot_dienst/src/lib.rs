@@ -815,6 +815,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
         "/bestaetigen" => auftrag_bestaetigen(d, a, jetzt),
         "/protokoll" | "/protokoll.txt" => protokoll_lesen(d, a, jetzt, pfad == "/protokoll.txt"),
         "/einrichtung" => einrichtungsseite(d, u, a, jetzt, tag),
+        "/eisbaeren.webp" => ruhegarten::eisbaeren_antwort(),
         "/ruhegarten.webp" => ruhegarten::atlas_antwort(),
         "/app.js" => {
             // Rust-Quelltext normalisierte im früheren Literal CRLF bereits beim Einlesen.
