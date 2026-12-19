@@ -276,7 +276,12 @@ mod tests {
 
     #[test]
     fn zehn_bewertete_faelle_in_beiden_fenstern() -> Result<(), &'static str> {
-        let mut b = Bilanz::default();
+        let mut b = Bilanz {
+            offen: 100,
+            ohne_einstieg: 100,
+            verfallen: 100,
+            ..Bilanz::default()
+        };
         for _ in 0..9 {
             b.alt.buche(20).ok_or("Alt")?;
             b.neu.buche(-20).ok_or("Neu")?;
@@ -290,6 +295,8 @@ mod tests {
         assert_eq!(b.signal(), "zuletzt vorteilhaft");
         std::mem::swap(&mut b.alt, &mut b.neu);
         assert_eq!(b.signal(), "zuletzt nachteilig");
+        b.neu.buche(200).ok_or("Ausgleich")?;
+        assert_eq!(b.signal(), "kein Vorzeichenwechsel");
         Ok(())
     }
 
