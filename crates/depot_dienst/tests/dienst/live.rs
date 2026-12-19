@@ -1310,7 +1310,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "e7cd7f480223f710c9220b3dff911409af2e83057f83991d475051396c593036"
+        "2c2faaeadac0468c91acd5ec99d6d11a19591ec54a4309bbc0af1a5fefc0981d"
     );
     Ok(())
 }
@@ -1319,7 +1319,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
 fn app_js_rettet_scrollstand() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let js = get(&d, "/app.js", donnerstag(12, 0)?);
-    let (vorher, nachher) = some(js.split_once("ziel.innerHTML = t"), "Auffrischung")?;
+    let (vorher, nachher) = some(js.split_once("teilErneuern(ziel, t);"), "Auffrischung")?;
     assert!(vorher.contains("pre.konsole"));
     assert!(vorher.contains("pre.scrollHeight - pre.scrollTop - pre.clientHeight < 20"));
     assert!(nachher.contains("konsolePosition(d, vorher && vorher.position)"));
