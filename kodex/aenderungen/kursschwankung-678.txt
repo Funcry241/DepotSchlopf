@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Streuung und kleinste Tagesrendite aus belegten Schlusskursen als Hinweis in der Kursliste anzeigen.
+pfade:
+crates/depot_berater/src/frage.rs
+crates/depot_berater/tests/berater.rs
+crates/depot_sim/src/kursverlauf.rs
+crates/depot_sim/tests/papiertag.rs
