@@ -412,6 +412,46 @@ mod tests {
     }
 
     #[test]
+    fn erstfrage_und_r2_belasten_dieselben_papierkosten() -> Result<(), String> {
+        use depot_journal::{Journal, KiZweck};
+        use depot_kern::BeraterId;
+        let ort = std::env::temp_dir().join(format!("depot-r2-kosten-{}", std::process::id()));
+        std::fs::create_dir(&ort).map_err(|e| e.to_string())?;
+        let pfad = ort.join("journal.txt");
+        let fehler = |e| format!("{e:?}");
+        Journal::einrichten(&pfad).map_err(fehler)?;
+        let mut j = Journal::oeffnen(&pfad).map_err(fehler)?;
+        let tag = datum(17)?;
+        let jetzt = Zeitpunkt::frankfurt(tag, 23, 0, 0).ok_or("Zeit")?;
+        let mut soll = Cent::NULL;
+        for (wer, zweck) in [
+            (BeraterId::Maus, KiZweck::Erstmeinung),
+            (BeraterId::Dachs, KiZweck::Erstmeinung),
+            (BeraterId::Dachs, KiZweck::Simulation),
+        ] {
+            let r = j
+                .reserviere_fuer(wer, tag, 1, zweck)
+                .map_err(|e| format!("{e:?}"))?
+                .abrechnung(110, 40)
+                .ok_or("Abrechnung")?;
+            if zweck != KiZweck::Simulation {
+                assert_eq!(papierkosten(j.stand(), tag, tag), None);
+                soll = soll.checked_add(r.kosten()).ok_or(RECHNUNG)?;
+            }
+            j.rechne_ki_ab(&r).map_err(fehler)?;
+        }
+        let markt = Belege::neu(j.stand(), tag, jetzt);
+        assert_eq!(markt.kosten(tag)?, soll);
+        assert_eq!(papierkosten(j.stand(), tag, tag), Some(soll));
+        assert_eq!(
+            papierkosten(j.stand(), datum(16)?, datum(16)?),
+            Some(Cent::NULL)
+        );
+        drop(j);
+        std::fs::remove_dir_all(ort).map_err(|e| e.to_string())
+    }
+
+    #[test]
     fn positives_buchergebnis_kann_nach_modellverkauf_negativ_sein() -> Result<(), String> {
         let mut depot = Depot::default();
         let mut markt = Belege::default();
