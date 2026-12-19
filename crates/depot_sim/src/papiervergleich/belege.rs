@@ -78,11 +78,11 @@ impl Belege {
         &mut self,
         stand: &Stand,
         start: Datum,
-        wer: Option<depot_kern::BeraterId>,
+        topf: Option<depot_kern::TopfId>,
     ) {
         let ki = stand.ki();
         for (nr, buchung) in ki.buchungen().iter().enumerate() {
-            if wer.is_some_and(|id| id != buchung.berater)
+            if topf.is_some_and(|t| t.berater() != buchung.berater)
                 || buchung.datum < start
                 || ki.buchungsbereich(nr) == Some(KiKontobereich::Echt)
             {

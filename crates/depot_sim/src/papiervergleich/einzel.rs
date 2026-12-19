@@ -30,7 +30,7 @@ pub fn messen(
         return Err(RECHNUNG.into());
     }
     let mut markt = Belege::preisstand(stand, start, jetzt);
-    markt.kosten_erfassen(stand, start, Some(topf.berater()));
+    markt.kosten_erfassen(stand, start, Some(topf));
     let laeufe: BTreeSet<_> = beratungslaeufe(stand)
         .into_iter()
         .filter(|l| (start..=bis).contains(&l.tag))
