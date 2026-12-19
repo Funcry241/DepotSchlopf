@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Papierkäufe nur bei positivem Centvorteil auch ohne den besten Einzelfall auslassen
+pfade:
+crates/depot_sim/src/kandidatenschatten/selbstlernen/nachweis.rs
+docs/MATHEMATIK.md

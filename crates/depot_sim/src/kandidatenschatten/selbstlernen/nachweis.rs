@@ -83,6 +83,7 @@ impl Reihe {
         let (cent, netto) = bilanz(&probe)?;
         let (zuletzt_cent, zuletzt_bp) = bilanz(probe.get(..3).unwrap_or(&probe))?;
         let treffer = probe.iter().filter(|p| p.bp > 0).count();
+        let rest = cent.checked_sub(probe.iter().map(|p| i128::from(p.cent)).max().unwrap_or(0))?;
         let votum = if lernen.len() != TRAINING
             || !lernen.first().is_some_and(frisch)
             || verluste < 6
@@ -98,6 +99,7 @@ impl Reihe {
                 .is_some_and(frisch)
             && treffer >= 10
             && cent > 0
+            && rest > 0
             && zuletzt_cent > 0
             && zuletzt_bp > 0
             && vorsprung(&probe, netto)?
@@ -105,6 +107,11 @@ impl Reihe {
             Votum::Auslassen
         } else {
             Votum::Beobachten
+        };
+        let belastung = if probe.len() == PROBE {
+            format!(" Ohne besten Fall {rest:+} Cent.")
+        } else {
+            String::new()
         };
         let trend = if probe.len() >= 3 {
             format!(
@@ -114,7 +121,7 @@ impl Reihe {
             String::new()
         };
         let grund = format!(
-            "Lernfenster {}/{TRAINING}, davon {verluste} Verlustkäufe. Gegenprobe {}/{PROBE}, davon {treffer} besser. Vorteil des Auslassens in der Probe insgesamt {cent:+} Cent ({netto:+} bp summiert).{trend}",
+            "Lernfenster {}/{TRAINING}, davon {verluste} Verlustkäufe. Gegenprobe {}/{PROBE}, davon {treffer} besser. Vorteil des Auslassens in der Probe insgesamt {cent:+} Cent ({netto:+} bp summiert).{trend}{belastung}",
             lernen.len(),
             probe.len()
         );
@@ -195,6 +202,31 @@ mod einsatz_tests {
             .ok_or("Votum")?;
         assert_eq!(votum, Votum::Beobachten, "{grund}");
         assert!(grund.contains("-90 Cent"), "{grund}");
+        Ok(())
+    }
+
+    #[test]
+    fn centvorteil_muss_ohne_besten_fall_bleiben() -> Result<(), &'static str> {
+        let (mut reihe, tag) = lauf()?;
+        // Zehn kleine Treffer zu 75 Cent und ein großer zu 900 Cent.
+        // Der Gegenfall liegt vor dem jüngsten Lernfenster.
+        reihe.paare.get_mut(TRAINING).ok_or("Treffer")?.cent = 900;
+        let stelle = TRAINING.checked_add(1).ok_or("Stelle")?;
+        for (cent, erwartet, rest) in [
+            (-751, Votum::Beobachten, "-1"),
+            (-750, Votum::Beobachten, "+0"),
+            (-749, Votum::Auslassen, "+1"),
+        ] {
+            let gegenfall = reihe.paare.get_mut(stelle).ok_or("Gegenfall")?;
+            gegenfall.cent = cent;
+            gegenfall.bp = -50;
+            let (votum, grund) = reihe.entscheidung(tag).ok_or("Votum")?;
+            assert_eq!(votum, erwartet, "{grund}");
+            assert!(
+                grund.contains(&format!("Ohne besten Fall {rest} Cent")),
+                "{grund}"
+            );
+        }
         Ok(())
     }
 
