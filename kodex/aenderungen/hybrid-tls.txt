@@ -1,0 +1,14 @@
+klasse: FestschreibungAenderung
+zweck: Hybriden TLS-Schluesselaustausch fuer Sammler und Berater bevorzugen
+pfade:
+Cargo.lock
+Cargo.toml
+crates/depot_berater/Cargo.toml
+crates/depot_berater/src/lokal.rs
+crates/depot_berater/src/netz.rs
+crates/depot_sammler/Cargo.toml
+crates/depot_sammler/src/netz.rs
+docs/hybrid-tls.md
+kodex/aenderungen/hybrid-tls.txt
+kodex/festschreibung.txt
+kodex/freigaben/hybrid-tls.txt

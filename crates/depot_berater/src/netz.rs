@@ -44,6 +44,15 @@ pub trait Netz {
 #[derive(Debug)]
 pub struct Https(ureq::Agent);
 
+/// Gemeinsame TLS-Konfiguration für Beratung und Ollama-Download.
+pub fn tls_config() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .build()
+}
+
 impl Https {
     pub fn neu() -> Https {
         Self::mit_zeitgrenze(ZEITGRENZE)
@@ -51,6 +60,7 @@ impl Https {
 
     pub(crate) fn mit_zeitgrenze(zeitgrenze: Duration) -> Https {
         let config = ureq::Agent::config_builder()
+            .tls_config(tls_config())
             .https_only(true)
             .max_redirects(0)
             .timeout_global(Some(zeitgrenze))
@@ -111,4 +121,18 @@ impl Netz for Https {
             warten,
         })
     }
+}
+
+#[test]
+fn https_bevorzugt_hybrid_und_erlaubt_x25519() -> Result<(), &'static str> {
+    let agent = Https::neu();
+    let tls = agent.0.config().tls_config();
+    let provider = tls
+        .unversioned_rustls_crypto_provider()
+        .as_ref()
+        .ok_or("Expliziter TLS-Anbieter fehlt")?;
+    let mut gruppen = provider.kx_groups.iter().map(|gruppe| gruppe.name());
+    assert_eq!(gruppen.next(), Some(rustls::NamedGroup::X25519MLKEM768));
+    assert!(gruppen.any(|gruppe| gruppe == rustls::NamedGroup::X25519));
+    Ok(())
 }
