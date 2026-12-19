@@ -99,7 +99,7 @@ fn beschluesse(stand: &Stand, von: Datum, bis: Datum) -> usize {
 const KI_OFFEN: &str = "KI-Abrechnung steht aus.";
 
 struct Vergleich {
-    letzter_stand: Option<Datum>,
+    letzter_stand: Option<(Datum, &'static str)>,
     geld: Cent,
     bp: i64,
     rechnung: String,
@@ -151,24 +151,66 @@ fn vergleich(
     })
 }
 
-// Nur das Instrument darf bei offener Abrechnung zurückblicken.
-// Der Start und alle Prüfungen bleiben für jeden früheren Abschluss gleich.
+// Nur das Instrument darf zurückblicken. Jeder Kandidat durchläuft
+// dieselben Prüfungen ab demselben Start wie der aktuelle Abschluss.
+#[derive(Debug)]
+struct Fehlstand {
+    aktuell: &'static str,
+    vorher: Vec<(Datum, &'static str)>,
+}
+
+impl Fehlstand {
+    fn neu(aktuell: &'static str) -> Self {
+        Self {
+            aktuell,
+            vorher: Vec::new(),
+        }
+    }
+
+    fn hinweis(&self) -> String {
+        let mut text = String::from("Kein früherer Messwert belegbar.");
+        for (tag, ursache) in &self.vorher {
+            let _ = write!(
+                text,
+                " {} · {}",
+                depot_lage::datum_text(*tag),
+                grund(ursache)
+            );
+        }
+        text
+    }
+}
+
 fn seit_start(
     von: Datum,
     ende: Datum,
     tage: impl DoubleEndedIterator<Item = Datum>,
     rechne: impl Fn(Datum, Datum) -> Result<Vergleich, &'static str>,
-) -> Result<Vergleich, &'static str> {
-    let aktuell = rechne(von, ende);
-    if matches!(aktuell, Err(KI_OFFEN)) {
-        for tag in tage.rev().filter(|&t| von < t && t < ende) {
-            if let Ok(mut wert) = rechne(von, tag) {
-                wert.letzter_stand = Some(tag);
+) -> Result<Vergleich, Fehlstand> {
+    let mut fehler = match rechne(von, ende) {
+        Ok(wert) => return Ok(wert),
+        Err(ursache) => Fehlstand::neu(ursache),
+    };
+    for tag in tage.rev().filter(|&t| von < t && t < ende) {
+        match rechne(von, tag) {
+            Ok(mut wert) => {
+                wert.letzter_stand = Some((tag, fehler.aktuell));
                 return Ok(wert);
+            }
+            Err(ursache) => {
+                // Bei wiederholten Fehlern nur den jüngsten Beleg je Ursache anzeigen.
+                if !fehler.vorher.iter().any(|&(_, g)| g == ursache) {
+                    fehler.vorher.push((tag, ursache));
+                }
             }
         }
     }
-    aktuell
+    Err(fehler)
+}
+
+fn anzeigestand(v: &Vergleich, heute: Datum, ende: Datum) -> Option<(Datum, &'static str)> {
+    v.letzter_stand
+        .or_else(|| (!Boerse::Xetra.handelstag(heute)).then_some((ende, "Xetra geschlossen.")))
 }
 
 fn stichtag(tag: Datum, jetzt: Zeitpunkt) -> Option<Datum> {
@@ -182,7 +224,7 @@ fn stichtag(tag: Datum, jetzt: Zeitpunkt) -> Option<Datum> {
 #[derive(Clone)]
 pub(crate) struct Messung {
     wert: Result<(Cent, i64), &'static str>,
-    letzter_stand: Option<Datum>,
+    letzter_stand: Option<(Datum, &'static str)>,
     details: String,
     zaehlwerk: String,
 }
@@ -293,27 +335,56 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
         let monat = rechne(seit, ende);
         kosten.mehrwert = monat.as_ref().ok().map(|p| p.geld);
         let gesamt = anfang
-            .ok_or("Erster Depotabschluss fehlt.")
+            .ok_or_else(|| Fehlstand::neu("Erster Depotabschluss fehlt."))
             .and_then(|von| seit_start(von, ende, punkte.iter().map(|p| p.tag), rechne));
-        Some((gesamt, monat.err()))
+        let letzter_stand = gesamt
+            .as_ref()
+            .ok()
+            .and_then(|v| anzeigestand(v, heute, ende));
+        Some((gesamt, monat.err(), letzter_stand))
     })
     .flatten()
     .unwrap_or((
-        Err(if gelesen {
+        Err(Fehlstand::neu(if gelesen {
             "Depotverlauf noch nicht auswertbar."
         } else if echt {
             "Echtjournal nicht lesbar. Ersten erfolgreichen Abgleich prüfen."
         } else {
             "Internes Papierjournal nicht lesbar. Der IBKR-Abruf ist separat."
-        }),
+        })),
         Some("Monatsdaten fehlen."),
+        None,
     ));
-    let (gesamt, monatsgrund) = wert;
-    let wert = gesamt.as_ref().map(|v| (v.geld, v.bp)).map_err(|g| *g);
-    let mut html = String::new();
-    if let Ok(v) = &gesamt {
-        let _ = write!(html, "<p>{}</p>", v.rechnung);
-    } else if !echt
+    let (gesamt, monatsgrund, letzter_stand) = wert;
+    let wert = gesamt
+        .as_ref()
+        .map(|v| (v.geld, v.bp))
+        .map_err(|g| g.aktuell);
+    let mut html = vergleichstext(d, heute, jetzt, echt, &gesamt);
+    html.push_str(&papier);
+    let mut zaehlwerk = String::new();
+    zaehler(&mut zaehlwerk, &kosten, heute, monatsgrund);
+    Messung {
+        letzter_stand,
+        wert,
+        details: html,
+        zaehlwerk,
+    }
+}
+
+fn vergleichstext(
+    d: &Dienst,
+    heute: Datum,
+    jetzt: Zeitpunkt,
+    echt: bool,
+    gesamt: &Result<Vergleich, Fehlstand>,
+) -> String {
+    let fehler = match gesamt {
+        Ok(v) => return format!("<p>{}</p>", v.rechnung),
+        Err(fehler) => fehler,
+    };
+    let mut html = format!("<p>{}</p>", depot_lage::html::maskiere(&fehler.hinweis()));
+    if !echt
         && let Some((tag, (h, m))) = crate::ibkr_abgleich::naechster_termin(d, heute)
         && Zeitpunkt::frankfurt(tag, h, m, 0).is_some_and(|t| t > jetzt)
     {
@@ -323,15 +394,7 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
             depot_lage::datum_text(tag)
         );
     }
-    html.push_str(&papier);
-    let mut zaehlwerk = String::new();
-    zaehler(&mut zaehlwerk, &kosten, heute, monatsgrund);
-    Messung {
-        letzter_stand: gesamt.ok().and_then(|v| v.letzter_stand),
-        wert,
-        details: html,
-        zaehlwerk,
-    }
+    html
 }
 
 fn grund(text: &str) -> String {
@@ -340,7 +403,11 @@ fn grund(text: &str) -> String {
         .replace("EUNL", "MSCI-World")
 }
 
-fn zeiger(wert: Result<(Cent, i64), &str>, praefix: &str, letzter_stand: Option<Datum>) -> String {
+fn zeiger(
+    wert: Result<(Cent, i64), &str>,
+    praefix: &str,
+    letzter_stand: Option<(Datum, &'static str)>,
+) -> String {
     let (winkel, anzeige) = wert.map_or_else(
         |fehlt| {
             (
@@ -370,10 +437,11 @@ fn zeiger(wert: Result<(Cent, i64), &str>, praefix: &str, letzter_stand: Option<
             )
         },
     );
-    let anzeige = if let (Ok(_), Some(tag)) = (wert, letzter_stand) {
+    let anzeige = if let (Ok(_), Some((tag, ursache))) = (wert, letzter_stand) {
         format!(
-            r#"{anzeige}<br><span class="glas bernstein" aria-hidden="true"></span>Stand {}<br>{KI_OFFEN}"#,
-            depot_lage::datum_text(tag)
+            r#"{anzeige}<br><span class="glas bernstein" aria-hidden="true"></span>Stand {}<br>{}"#,
+            depot_lage::datum_text(tag),
+            depot_lage::html::maskiere(&grund(ursache))
         )
     } else {
         anzeige
@@ -424,12 +492,9 @@ fn rundinstrument(s: &mut String, winkel: &str, offen: bool) {
         );
     }
     s.push_str("</g>");
+    // Die Teilaktualisierung erkennt die Ruhestellung am Marker.
     if offen {
-        s.push_str(
-            r##"<g class="aus"><rect x="76" y="64" width="48" height="27" rx="3" fill="#787569"/>
-<rect x="79" y="67" width="42" height="21" rx="1" fill="#931e16" stroke="#471810" stroke-width="2"/>
-<text x="100" y="82" text-anchor="middle" fill="#fff" font-size="14" font-weight="bold">AUS</text></g>"##,
-        );
+        s.push_str(r#"<g class="aus"><title>Kein belegter Messwert</title></g>"#);
     }
     let _ = write!(
         s,
@@ -656,7 +721,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn nur_bei_offener_abrechnung_gilt_der_letzte_belegte_vergleich() -> Result<(), String> {
+    fn letzter_belegter_vergleich_bei_fehlenden_daten() -> Result<(), String> {
         let start = Datum::neu(2026, 12, 14).ok_or("Start")?;
         let alt = Datum::neu(2026, 12, 15).ok_or("Alt")?;
         let letzter = Datum::neu(2026, 12, 16).ok_or("Stand")?;
@@ -678,8 +743,9 @@ mod tests {
             } else {
                 Ok(belegt())
             }
-        })?;
-        assert_eq!(v.letzter_stand, Some(letzter));
+        })
+        .map_err(|e| e.aktuell)?;
+        assert_eq!(v.letzter_stand, Some((letzter, KI_OFFEN)));
         let html = zeiger(Ok((v.geld, v.bp)), "papier-", v.letzter_stand);
         let anzeige = html.split_once("</summary>").ok_or("Anzeige")?.0;
         assert!(anzeige.contains("Stand 16.12.2026") && anzeige.contains(KI_OFFEN));
@@ -687,19 +753,79 @@ mod tests {
         let aktuell = seit_start(start, ende, tage.into_iter(), |_, bis| {
             assert_eq!(bis, ende);
             Ok(belegt())
-        })?;
+        })
+        .map_err(|e| e.aktuell)?;
         assert_eq!(aktuell.letzter_stand, None);
         for grund in [
             KI_OFFEN,
             "Kurs fehlt",
             "Echtgeld-Kosten noch nicht abgeglichen.",
         ] {
+            let frueher = seit_start(start, ende, tage.into_iter(), |von, bis| {
+                assert_eq!(von, start);
+                if bis == ende {
+                    Err(grund)
+                } else {
+                    Ok(belegt())
+                }
+            })
+            .map_err(|e| e.aktuell)?;
+            let anzeige = zeiger(
+                Ok((frueher.geld, frueher.bp)),
+                "echt-",
+                frueher.letzter_stand,
+            );
+            assert!(anzeige.contains("Stand 17.12.2026") && anzeige.contains(grund));
+            assert!(anzeige.contains("bernstein") && !anzeige.contains(r#"class="aus""#));
             let fehlt = seit_start(start, ende, tage.into_iter(), |_, bis| {
-                assert!(bis == ende || (grund == KI_OFFEN && bis > start));
+                assert!(bis > start);
                 Err(grund)
             });
-            assert_eq!(fehlt.err(), Some(grund));
+            let fehler = fehlt.err().ok_or("Fehler erwartet")?;
+            assert_eq!(fehler.aktuell, grund);
+            assert_eq!(fehler.vorher, [(luecke, grund)]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn samstag_zeigt_freitagswert_oder_erklaert_den_rueckblick() -> Result<(), String> {
+        let start = Datum::neu(2026, 12, 14).ok_or("Start")?;
+        let freitag = Datum::neu(2026, 12, 18).ok_or("Freitag")?;
+        let samstag = freitag.plus_tage(1).ok_or("Samstag")?;
+        let jetzt = Zeitpunkt::frankfurt(samstag, 18, 55, 0).ok_or("Zeit")?;
+        assert_eq!(stichtag(samstag, jetzt), Some(freitag));
+        let wert = Vergleich {
+            geld: Cent(5),
+            bp: 3,
+            rechnung: String::new(),
+            letzter_stand: None,
+        };
+        let html = zeiger(
+            Ok((wert.geld, wert.bp)),
+            "papier-",
+            anzeigestand(&wert, samstag, freitag),
+        );
+        assert!(html.contains("Stand 18.12.2026") && html.contains("rotate(0.15deg)"));
+        assert!(html.contains("Xetra geschlossen.") && !html.contains(KI_OFFEN));
+        assert_eq!(anzeigestand(&wert, freitag, freitag), None);
+        let tage = (0..=4).filter_map(|n| start.plus_tage(n));
+        let fehler = seit_start(start, freitag, tage, |_, tag| {
+            if tag == freitag {
+                Err(KI_OFFEN)
+            } else if tag == start.plus_tage(1).ok_or("Datum")? {
+                Err("Startkurs fehlt.")
+            } else {
+                Err("Schlusskurs fehlt.")
+            }
+        })
+        .err()
+        .ok_or("Fehler erwartet")?;
+        assert_eq!(fehler.aktuell, KI_OFFEN);
+        let text = fehler.hinweis();
+        assert!(text.contains("17.12.2026 · Schlusskurs fehlt."));
+        assert!(text.contains("15.12.2026 · Startkurs fehlt."));
+        assert_eq!(text.matches("Schlusskurs fehlt.").count(), 1);
         Ok(())
     }
 
@@ -711,7 +837,7 @@ mod tests {
         assert!(ruhe.contains("Schlusskurs fehlt.") && ruhe.contains("rotate(-64deg)"));
         assert!(ruhe.contains("OFFEN") && ruhe.contains("bernstein"));
         assert!(ruhe.contains("MSCI WORLD") && ruhe.contains("EUNL"));
-        assert!(ruhe.contains(">AUS</text>"));
+        assert!(!ruhe.contains(">AUS</text>") && ruhe.contains(r#"class="aus""#));
         assert_eq!(ruhe.matches(" 100 108)").count(), 21);
         assert_eq!(ruhe.matches("M100 43V30").count(), 5);
         let null = zeiger(Ok((Cent::NULL, 0)), "", None);
