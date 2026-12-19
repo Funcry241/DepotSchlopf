@@ -721,6 +721,11 @@ fn quellengewinn_nur_in_der_papiererstmeinung_auch_bei_vormerkung() -> Result<()
             assert_eq!(b.netz().gesendet.len(), 1);
             let (_, _, roh) = some(b.netz().gesendet.first(), "Aufruf")?;
             assert_eq!(roh.contains("ohne_quelle"), erwartet);
+            let s2 = erwartet && wer == BeraterId::Dachs;
+            assert_eq!(roh.contains("chance_5_bp"), s2);
+            assert_eq!(roh.contains("ohne KI-Kosten, die EUNL-Kursrendite"), s2);
+            assert_eq!(b.chancenfrage().map(|(_, w)| w), s2.then_some(true));
+            assert_eq!(b.chancenfrage(), None);
             assert_eq!(b.quellenvoten().contains_key(&sap()?), erwartet);
         }
     }

@@ -866,6 +866,8 @@ mod tests {
             isin.clone(),
             Kaufthese {
                 netto_eunl_5_bp: Some(-20),
+                chance_5_bp: Some(4100),
+                chance_60_bp: None,
                 netto_eunl_60_bp: None,
                 ausloeser: "Bericht; bestätigt".into(),
                 widerlegung: "Ausblick sinkt".into(),

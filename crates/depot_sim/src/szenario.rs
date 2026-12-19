@@ -160,6 +160,11 @@ pub trait Berater {
         self.abstimmen(erlaubnis, lage, stand)
     }
 
+    /// Buchungsnummer und Aufnahme der optionalen S2-Frage in den Papierauftrag.
+    fn chancenfrage(&mut self) -> Option<(usize, bool)> {
+        None
+    }
+
     fn aufruf(&mut self) -> Option<depot_journal::KiAufruf> {
         None
     }

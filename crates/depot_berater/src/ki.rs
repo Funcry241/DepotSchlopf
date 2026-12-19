@@ -80,6 +80,7 @@ pub struct KiBerater<N: Netz> {
     simulation: bool,
     abrechnung: Option<depot_journal::KiAbrechnung>,
     aufruf: Option<KiAufruf>,
+    chancenfrage: Option<(usize, bool)>,
     technischer_ausfall: bool,
     antwortmodus: Antwortmodus,
     mindesteinsatz_grund: Option<(depot_kern::Datum, String)>,
@@ -149,6 +150,7 @@ impl<N: Netz> KiBerater<N> {
             simulation: false,
             abrechnung: None,
             aufruf: None,
+            chancenfrage: None,
             technischer_ausfall: false,
             antwortmodus: Antwortmodus::Normal,
             mindesteinsatz_grund: None,
@@ -459,6 +461,39 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
         };
         let f = self.mit_rueckblick(f, zusatz, &system, erlaubnis);
         (system, f)
+    }
+
+    fn mit_chancen(
+        &mut self,
+        f: String,
+        lage: &Lage<'_>,
+        system: &str,
+        erlaubnis: &AufrufErlaubnis,
+    ) -> String {
+        // Alle vorhandenen Fragebestandteile haben Vorrang. Nur im Papierbetrieb
+        // und nur, wenn beide Zusatzfelder noch in dieselbe Anfrage passen.
+        self.chancenfrage = None;
+        if !erlaubnis.ist_echt()
+            && erlaubnis.zweck() == KiZweck::Erstmeinung
+            && !self.simulation
+            && self.vorbereitung.is_none()
+            && lage.topf.id().berater() == self.wer
+        {
+            let erweitert = format!(
+                "{f}\nErgänze in kaufthese für Xetra die geschätzte Wahrscheinlichkeit, dass die jeweilige Rendite nach Spread und Handelsgebühren, ohne KI-Kosten, die EUNL-Kursrendite strikt übertrifft, als chance_5_bp und chance_60_bp (ganze Zahl von 0 bis 10000, 10000 bedeutet 100 %). Ohne eigene Schätzung oder Renditeprognose lasse das jeweilige Feld weg. Die Angabe dient der Papierauswertung."
+            );
+            let passt = self.antwortmodus != Antwortmodus::Kurz
+                && erlaubnis.eingabe_passt(&Anbieter::anfrage_mit_modell(
+                    erlaubnis.modellwahl(),
+                    erlaubnis.deckel(),
+                    system,
+                    &erweitert,
+                ));
+            self.chancenfrage = Some((erlaubnis.buchungsnummer(), passt));
+            if passt { erweitert } else { f }
+        } else {
+            f
+        }
     }
 
     fn mit_rueckblick(
@@ -1464,6 +1499,10 @@ impl<N: Netz> Berater for KiBerater<N> {
             }
         }
     }
+    fn chancenfrage(&mut self) -> Option<(usize, bool)> {
+        self.chancenfrage.take()
+    }
+
     fn aufruf(&mut self) -> Option<KiAufruf> {
         self.aufruf.take()
     }
@@ -1591,6 +1630,7 @@ impl<N: Netz> Berater for KiBerater<N> {
         } else {
             self.quellenfrage(f, &system, lage, &erlaubnis)
         };
+        let f = self.mit_chancen(f, lage, &system, &erlaubnis);
         let e = self.fragen(
             &erlaubnis,
             &system,
