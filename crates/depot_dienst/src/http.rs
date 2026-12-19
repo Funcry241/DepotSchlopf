@@ -11,6 +11,8 @@
 
 use std::io::Read;
 
+pub mod ereignisse;
+
 /// Fester Port der Oberflaeche.
 pub const PORT: u16 = 47_410;
 /// Groesste Kopfzeilen samt Anfragezeile.

@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Sichtbare Seiten über einen lokalen Ereigniskanal aktualisieren und bei Ausfall zu Einzelabfragen zurückkehren.
+pfade:
+README.md
+crates/depot_dienst/src/anzeige.rs
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/http.rs
+crates/depot_dienst/src/http/ereignisse.rs
+crates/depot_dienst/src/main.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs

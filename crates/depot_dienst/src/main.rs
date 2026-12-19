@@ -34,12 +34,26 @@ use depot_dienst::{
 /// So viele Verbindungen werden hoechstens zugleich bedient; weitere werden geschlossen.
 const VERBINDUNGEN_MAX: usize = 32;
 
-fn bediene(d: &Arc<Dienst>, u: &Arc<dyn Umwelt>, mut strom: TcpStream) {
+fn bediene(
+    d: &Arc<Dienst>,
+    u: &Arc<dyn Umwelt>,
+    mut strom: TcpStream,
+    kanal: &http::ereignisse::Kanal,
+) {
     let _ = strom.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = strom.set_write_timeout(Some(Duration::from_secs(10)));
     let antwort = match http::lies_mit_profil(&mut strom) {
+        Ok(anfrage) if anfrage.pfad == "/teil/ereignisse" => {
+            return kanal.anmelden(&anfrage, strom);
+        }
         Ok(anfrage) => match jetzt() {
-            Some(t) => behandle_am_desktop(d, u, &anfrage, t),
+            Some(t) => {
+                let antwort = behandle_am_desktop(d, u, &anfrage, t);
+                if anfrage.methode == "POST" && !antwort.starts_with(b"HTTP/1.1 403") {
+                    kanal.wecken();
+                }
+                antwort
+            }
             None => depot_dienst::seiten::Seitenbereich::aus_pfad(&anfrage.pfad)
                 .fehler(500, "Uhr liefert keinen Zeitpunkt"),
         },
@@ -325,6 +339,7 @@ fn dienst_starten() -> ExitCode {
     if !ohne_browser {
         oeffne_browser();
     }
+    let kanal = http::ereignisse::Kanal::starten(Arc::clone(&dienst));
     let offen = Arc::new(AtomicUsize::new(0));
     for verbindung in lauscher.incoming() {
         let Ok(s) = verbindung else {
@@ -336,8 +351,9 @@ fn dienst_starten() -> ExitCode {
             continue;
         }
         let (d, u, o) = (Arc::clone(&dienst), Arc::clone(&umwelt), Arc::clone(&offen));
+        let meldungen = kanal.clone();
         thread::spawn(move || {
-            bediene(&d, &u, s);
+            bediene(&d, &u, s, &meldungen);
             o.fetch_sub(1, Ordering::SeqCst);
         });
     }

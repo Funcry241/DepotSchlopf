@@ -171,6 +171,8 @@ Schutz gegen fremde Webseiten: Jede Anfrage braucht `Host` 127.0.0.1 oder localh
 
 Die Oberfläche unterscheidet Einspielen, Neustart zur Probe, bestätigtes Update und Rückfall. Erst nach der Prüfung des neuen Dienstes und der Papierdaten gilt das Update als bestätigt. Höchstens 20 Abschlussbelege mit insgesamt höchstens 128 KiB bleiben unter `daten/update_ergebnisse.txt` erhalten; der vorhandene Verlauf und das kopierbare Protokoll bekommen ebenfalls den endgültigen Ausgang. Bei einem Rückfall stehen Version und Grund in der Einrichtung.
 
+Die Schaltwarte empfängt Änderungen über einen lokalen Ereigniskanal. Er überträgt die Startkennung, den Bereitschafts- und Aktualisierungsstatus und die Versionsnummern der Anzeigen. Die Seite lädt geänderte Inhalte über die bisherigen Adressen nach. Nach einer Bedienhandlung prüft der Dienst den Stand sofort, bei externen Änderungen alle 500 Millisekunden. Bis zu drei sichtbare Seiten teilen sich diese Prüfung. Weitere Seiten oder Browser ohne Ereigniskanal fragen den Stand wie bisher ab. Beim Ausblenden schließt die Seite den Kanal.
+
 Alle Seiten prüfen die Verbindung, auch Bestätigung und Protokoll. Hängende HTTP-Anfragen und Antwortkörper werden nach fünf Sekunden abgebrochen und erneut versucht. Nach einem Dienstwechsel wartet die Seite auf dessen Bestätigung und lädt genau einmal neu. Die Position `#update` sowie notwendige Protokollparameter bleiben erhalten. Vorläufige Meldungen verschwinden. Eine Browser-Seite aus dem Zurück-Speicher nimmt die Verbindungsprüfung wieder auf.
 
 Für die [externe Datensicherung](docs/befunde/sicherung.md) wählst du in der Einrichtung
