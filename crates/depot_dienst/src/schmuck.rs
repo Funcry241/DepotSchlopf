@@ -20,8 +20,6 @@ pub(crate) const STIL: &str = "
 .kopffiguren{display:flex;gap:clamp(4px,1vw,12px)}
 .kopffigur{min-width:0;color:var(--text)}
 .kopffigur svg{width:36px;height:36px;overflow:visible;fill:currentColor}
-.dachs-fell{fill:#8b8275}.maus-fell{fill:#a995ae}.otter-fell{fill:#9d6a47}.figur-hell{fill:var(--flaeche)}
-@media(prefers-color-scheme:dark){.dachs-fell{fill:#aca395}.maus-fell{fill:#c2accb}.otter-fell{fill:#bd8b63}.figur-hell{fill:var(--text)}}
 .kopffigur summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .helfer-stern,.otter-pfote{display:none}
 .kopffiguren[data-denkt=helfer] .helfer-stern{display:inline;fill:var(--offen)}
@@ -68,33 +66,53 @@ pub(crate) const STIL: &str = "
 @media(prefers-reduced-motion:reduce){[data-wert].steigt,[data-wert].faellt{animation-timing-function:step-end}}
 ";
 
-pub(crate) const DACHS_FIGUR: &str = r#"<svg viewBox="0 0 36 36" aria-hidden="true" focusable="false">
-<path class="dachs-fell" d="M4 16 5 8 12 10Q18 5 24 10L31 8 32 16Q34 27 18 32 2 27 4 16"/>
-<path class="figur-hell" d="M16 10 9 15 12 27 18 31 24 27 27 15 20 10 18 18Z"/>
-<path d="M8 15 12 13 16 23 11 23Zm20 0-4-2-4 10 5 0ZM15 26h6l-3 3Z"/>
-<circle cx="12" cy="18" r="1" class="figur-hell figur-auge"/><circle cx="24" cy="18" r="1" class="figur-hell figur-auge"/>
-<path class="helfer-stern" d="m30 2 1.2 2.8 3 .2-2.3 2 .8 3-2.7-1.5L27.3 10l.8-3-2.3-2 3-.2Z"/>
-</svg>"#;
+pub(crate) const DACHS_FIGUR: &str = r##"<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false" class="werkzeichen">
+<circle cx="50" cy="50" r="48" fill="#233331" stroke="#dcdbc9" stroke-width="3"/>
+<g fill="#f3efdb" stroke-linecap="round" stroke-linejoin="round">
+<path d="M17 33C11 17 26 15 34 22Q50 12 66 22C74 15 89 17 83 33Q91 47 89 60L83 57L85 65L74 63L76 68Q65 73 59 84Q50 92 41 84Q35 73 24 68L26 63L15 65L17 57L11 60Q9 47 17 33Z"/>
+<path fill="#192524" d="M22 32Q18 19 30 25L27 29Q44 35 45 74Q40 64 29 56Q16 46 22 32ZM78 32Q82 19 70 25L73 29Q56 35 55 74Q60 64 71 56Q84 46 78 32Z"/>
+<path fill="#192524" d="M41 76Q50 71 59 76Q59 82 50 84Q41 82 41 76Z"/>
+<path class="figur-auge" d="M24 45Q32 42 36 49Q29 52 24 45Z"/>
+<path class="figur-auge" d="M76 45Q68 42 64 49Q71 52 76 45Z"/>
+<path class="helfer-stern" d="M87 0L91 9L101 12L91 16L87 26L83 16L73 12L83 9Z" stroke="#1b2624" stroke-width="3"/>
+</g></svg>"##;
 
-pub(crate) const MAUS_FIGUR: &str = r#"<svg viewBox="0 0 36 36" aria-hidden="true" focusable="false">
-<circle class="maus-fell" cx="8" cy="11" r="7"/><circle class="maus-fell" cx="28" cy="11" r="7"/>
-<circle class="figur-hell" cx="8" cy="11" r="4"/><circle class="figur-hell" cx="28" cy="11" r="4"/>
-<path class="maus-fell" d="M5 20Q5 11 18 11 31 11 31 20 31 26 18 33 5 26 5 20"/>
-<circle cx="12" cy="19" r="1.7" class="figur-auge"/><circle cx="24" cy="19" r="1.7" class="figur-auge"/><ellipse cx="18" cy="28" rx="3" ry="2"/>
-</svg>"#;
+pub(crate) const MAUS_FIGUR: &str = r##"<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false" class="werkzeichen">
+<circle cx="50" cy="50" r="48" fill="#293b3a" stroke="#dcdbc9" stroke-width="3"/>
+<g fill="#f3efdb" stroke-linecap="round" stroke-linejoin="round">
+<path d="M16 44C1 27 26 7 41 25Q50 21 59 25C74 7 99 27 84 44L78 48Q81 61 68 66L55 79Q50 84 45 79L32 66Q19 61 22 48Z"/>
+<path fill="#aa8050" d="M24 42C4 32 27 13 36 29Q28 33 24 42ZM76 42C96 32 73 13 64 29Q72 33 76 42Z"/>
+<g fill="#212b2b">
+<ellipse class="figur-auge" cx="36" cy="50" rx="4.3" ry="5.6"/><ellipse class="figur-auge" cx="64" cy="50" rx="4.3" ry="5.6"/>
+<path d="M43 69Q50 65 57 69Q56 75 50 77Q44 75 43 69Z"/>
+</g>
+<path stroke="#f3efdb" stroke-width="3.1" d="M13 57L25 60M16 72L29 69M87 57L75 60M84 72L71 69"/>
+<path stroke="#283432" stroke-width="2.4" d="M25 60L39 64M29 69L39 67M75 60L61 64M71 69L61 67"/>
+</g></svg>"##;
 
 pub(crate) fn figuren() -> String {
     format!(
-        r#"<div id="kopffiguren" class="kopffiguren" data-denkt="niemand" data-otter="ruht">
+        r##"<div id="kopffiguren" class="kopffiguren" data-denkt="niemand" data-otter="ruht">
 <details class="kopffigur dachs"><summary>{DACHS_FIGUR}<span class="tierstand"><b>Dachs</b><span data-tier="dachs">Wird geprüft</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-dachs"></span></details>
 <details class="kopffigur maus"><summary>{MAUS_FIGUR}<span class="tierstand"><b>Maus</b><span data-tier="maus">Wird geprüft</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-maus"></span></details>
-<details class="kopffigur kopf-otter"><summary><svg viewBox="0 0 36 36" aria-hidden="true" focusable="false">
-<circle class="otter-fell" cx="7" cy="11" r="4.5"/><circle class="otter-fell" cx="27" cy="11" r="4.5"/>
-<ellipse class="otter-fell" cx="17" cy="20" rx="13" ry="14"/>
-<ellipse class="figur-hell" cx="17" cy="26" rx="10" ry="6"/>
-<circle cx="11" cy="18" r="1.6" class="figur-auge"/><circle cx="23" cy="18" r="1.6" class="figur-auge"/><ellipse cx="17" cy="24" rx="3" ry="2"/>
-<path class="otter-pfote otter-fell" d="M24 31q0-4 4-8l1-10q1-3 4-2l1 11q0 9-10 9"/>
-</svg><span class="tierstand"><b>Otter</b><span data-tier="otter">Wird geprüft</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-otter"></span></details></div>"#
+<details class="kopffigur kopf-otter"><summary><svg viewBox="0 0 100 100" aria-hidden="true" focusable="false" class="werkzeichen">
+<circle cx="50" cy="50" r="48" fill="#203431" stroke="#dcdbc9" stroke-width="3"/>
+<g fill="#f3efdb" stroke-linecap="round" stroke-linejoin="round">
+<path fill="#be8b55" d="M19 48Q9 32 26 33Q34 22 50 22Q66 22 74 33Q91 32 81 48C94 65 68 81 50 81C32 81 6 65 19 48Z"/>
+<path fill="#f3efdb" d="M15.6 54Q26 57 34 53Q50 42 66 53Q74 57 84.4 54C86.2 68 65 81 50 81C35 81 13.8 68 15.6 54Z"/>
+<g fill="#1b2422">
+<circle class="figur-auge" cx="33" cy="44" r="4.5"/><circle class="figur-auge" cx="67" cy="44" r="4.5"/>
+<path d="M39 54Q50 49 61 54Q61 61 50 63Q39 61 39 54Z"/>
+</g>
+<path stroke="#182521" fill="none" stroke-width="3.2" d="M50 60V65Q45 73 38 66M50 65Q55 73 62 66"/>
+<path stroke="#f3efdb" stroke-width="2.6" d="M9 55L18 57M10 68L20 66M91 55L82 57M90 68L80 66"/>
+<path stroke="#574833" stroke-width="2.5" d="M18 57L33 60M20 66L33 64M82 57L67 60M80 66L67 64"/>
+<g class="otter-pfote">
+<path fill="#c38e53" stroke="#1c2a28" stroke-width="3" d="M64 88L70 75Q64 68 67 62Q69 59 72 61L72 56Q73 50 78 53Q79 43 85 47L87 50Q95 45 95 56L94 66Q92 75 84 77L80 88Z"/>
+<path fill="#352a20" d="M74 67Q79 59 85 63Q92 71 84 70Q79 69 76 71Q71 71 74 67Z"/>
+<g fill="#352a20" stroke="none"><circle cx="76" cy="58.5" r="2.1"/><circle cx="82.8" cy="55" r="2.3"/><circle cx="89.5" cy="57.5" r="2.1"/></g>
+</g>
+</g></svg><span class="tierstand"><b>Otter</b><span data-tier="otter">Wird geprüft</span><small></small></span><i class="glas" aria-hidden="true"></i></summary><span class="kopfblase" id="kopf-otter"></span></details></div>"##
     )
 }
 
@@ -212,6 +230,25 @@ mod figuren_tests {
             assert!(!figuren.contains(verboten));
         }
         assert!(figuren.len() < 6144);
+    }
+
+    #[test]
+    fn jedes_werkzeichen_hat_einen_eigenen_lesbaren_status() {
+        let html = figuren();
+        assert_eq!(html.matches("<summary>").count(), 3);
+        for tier in ["dachs", "maus", "otter"] {
+            let kennung = format!(r#"data-tier="{tier}""#);
+            assert_eq!(html.matches(&kennung).count(), 1);
+        }
+        for feld in html.split("<summary>").skip(1) {
+            let titel = feld.split("</summary>").next().unwrap_or_default();
+            assert_eq!(titel.matches("data-tier=").count(), 1);
+            assert_eq!(titel.matches(r#"class="werkzeichen""#).count(), 1);
+            assert_eq!(titel.matches(r#"class="glas""#).count(), 1);
+            assert_eq!(titel.matches(r#"class="figur-auge""#).count(), 2);
+        }
+        assert_eq!(html.matches(r#"class="helfer-stern""#).count(), 1);
+        assert_eq!(html.matches(r#"class="otter-pfote""#).count(), 1);
     }
 
     #[test]

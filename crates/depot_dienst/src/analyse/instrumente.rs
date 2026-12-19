@@ -337,18 +337,24 @@ fn rundinstrument(s: &mut String, winkel: &str, offen: bool) {
     // Teilstriche und Nadel drehen sich um denselben Lagerpunkt (100, 108).
     s.push_str(
         r##"<svg viewBox="0 0 200 200" role="img" aria-label="MSCI World · Mehrwert seit Start in Prozentpunkten">
-<circle cx="100" cy="100" r="98" fill="#e8e1cc" stroke="#958d79" stroke-width="3"/>
-<circle cx="100" cy="100" r="94" fill="none" stroke="#837d6c" stroke-width=".8"/>
-<g fill="#1d1f1e" text-anchor="middle" font-weight="bold" font-size="13">
-<text x="32" y="56">−10</text><text x="63" y="32">−5</text><text x="100" y="24">0</text>
-<text x="137" y="32">+5</text><text x="168" y="56">+10</text>
-<path d="M37 142H62M138 142H163" stroke="#797568" stroke-width="1"/>
-<text x="100" y="148" font-size="18" letter-spacing="2">EUNL</text>
-<text x="100" y="163" font-size="11" letter-spacing="1">MSCI WORLD</text>
-<text x="100" y="178" font-size="11">Pp.</text></g>
-<path d="M56 71A57.5 57.5 0 0 1 144 71" fill="none" stroke="#999b94" stroke-width="7"/>
-<path d="M56 71A57.5 57.5 0 0 1 144 71" fill="none" stroke="#d4d5cd" stroke-width="2"/>
-<g fill="none" stroke="#111"><path d="M50.2 66.2A65 65 0 0 1 149.8 66.2"/>"##,
+<circle cx="100" cy="100" r="98" fill="#f3f0dd" stroke="#958f78" stroke-width="3"/>
+<circle cx="100" cy="100" r="95" fill="none" stroke="#c7c4b1" stroke-width="1"/>
+<g fill="#151a17" text-anchor="middle" font-weight="600" font-size="13">
+<text x="37.2" y="55.3" transform="rotate(-50 37.2 55.3)">−10</text>
+<text x="65.3" y="33.7" transform="rotate(-25 65.3 33.7)">−5</text>
+<text x="100" y="26">0</text>
+<text x="134.7" y="33.7" transform="rotate(25 134.7 33.7)">+5</text>
+<text x="162.8" y="55.3" transform="rotate(50 162.8 55.3)">+10</text>
+<text x="150" y="112" font-size="13">Pp.</text>
+<text x="100" y="148" font-size="17" letter-spacing="2">EUNL</text>
+<text x="100" y="163" font-size="11" letter-spacing="1.5">MSCI WORLD</text></g>
+<g fill="none" stroke="#303630">
+<path d="M34 142H62M138 142H166"/>
+<circle cx="50" cy="108" r="10.2" stroke-width="1.2"/>
+<path stroke-width="1.4" d="M45 102H49A6 6 0 0 1 49 114H45ZM53 105H46A1.5 1.5 0 0 0 46 108H52A1.5 1.5 0 0 1 52 111H45"/>
+<path d="M56 71A57.5 57.5 0 0 1 144 71" stroke="#888e88" stroke-width="7"/>
+<path d="M56 71A57.5 57.5 0 0 1 144 71" stroke="#d7dad3" stroke-width="3"/>
+<path d="M50.2 66.2A65 65 0 0 1 149.8 66.2" stroke-width="1.3"/>"##,
     );
     for grad in (-50_i32..=50).step_by(5) {
         let (ende, breite) = if grad.rem_euclid(25) == 0 {
@@ -371,11 +377,11 @@ fn rundinstrument(s: &mut String, winkel: &str, offen: bool) {
     }
     let _ = write!(
         s,
-        r##"<path class="nadel" d="M99.4 30H100.6L102 108L103 122H105V128H95V122H97L98 108Z" fill="#111" style="transform:rotate({winkel}deg)"/>
-<circle cx="100" cy="108" r="9" fill="#171817"/><circle cx="100" cy="108" r="6" fill="#8d713e"/>
-<circle cx="100" cy="108" r="4.5" fill="#c6ad77"/>
-<circle cx="100" cy="108" r="2" fill="#e1c88c"/>
-<path d="M19 93A83 83 0 0 1 138 28" fill="none" stroke="#fff" stroke-width="9" opacity=".07"/></svg>"##
+        r##"<path class="nadel" d="M99.4 30H100.6L101 87L102.5 99V119H105V128H95V119H97.5V99L99 87Z" fill="#101312" style="transform:rotate({winkel}deg)"/>
+<circle cx="100" cy="108" r="10.5" fill="#242621" stroke="#111410" stroke-width="1.5"/>
+<circle cx="100" cy="108" r="7.5" fill="none" stroke="#626055"/>
+<circle cx="100" cy="108" r="4" fill="#b9a36e" stroke="#201e19"/>
+<path d="M19 93A83 83 0 0 1 138 28" fill="none" stroke="#fff" stroke-width="9" opacity=".06"/></svg>"##
     );
 }
 

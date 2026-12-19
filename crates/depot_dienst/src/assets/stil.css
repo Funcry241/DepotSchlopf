@@ -226,7 +226,7 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 .statuspanel{--panel-schrift:#efe6d3;--panel-leise:#d3cab8;--panel-fokus:#ffda8b;padding:0;margin:16px 0 0;border:none;background:none}
 .statuspanel-lampen,.gatewaypaar,.einsatz{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:8px;list-style:none;padding:0;margin:0}
 .statuspanel-gruppe,.statuslampe{min-width:0}
-.statuslampe,.gatewaypaar>div,.betriebspaar,.otterlampe,#mehr .kopffigur,.vumeter,.zaehlwerk{
+.statuslampe,.gatewaypaar>div,#mehr .kopffigur{
   border:2px solid #141614;border-radius:3px;
   background:var(--fenster);box-shadow:var(--mulde)
 }
@@ -278,7 +278,7 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
    radial-gradient(circle,var(--kern,transparent) 5%,var(--glas,var(--rest,transparent)) 45%,#111a 76%),#1f2421;
   box-shadow:inset 0 0 2px #000,0 0 0 1px #141514,0 0 6px var(--licht,transparent)
 }
-.statuslampe-name,.zaehlwerk dt,.gatewaypaar b,.tierstand b{
+.statuslampe-name,.gatewaypaar b,.tierstand b{
   font-family:var(--schrift);
   color:#e6e1d2;text-shadow:0 -1px #000a
 }
@@ -510,25 +510,27 @@ body:has(> .ruhegarten) .statuslampe-licht {
 [data-ungeklaert] .instrumente :is(b,small,strong,dl){display:none}
 [data-ungeklaert] .zaehlwerk::after{content:"OFFEN · Verbindung ungeklärt"}
 [data-ungeklaert] .seitenkopf::after { content:"Verbindung ungeklärt · Anzeige wird geprüft"; color:#ffb44a }
-/* Verdeckte Montage. Nur das Fabrikschild trägt zwei runde Vollniete. */
+/* Lackiertes Bedienfeld, gemeinsame Messplatte und zwei Vollniete am Werkzeichen. */
 :root,html[data-betriebsprofil]{
- --grund:#151b1b;--text:#efe6d3;--leise:#c7cdc4;--flaeche:#273231;--linie:#54605b;--nav-akzent:#ffcf80;
- --offen:#ffbd57;--gut:#84dfa3;--halt:#ff9281;--konsole:#111817;--platte:#394845;color-scheme:dark;
- --lack:radial-gradient(circle at 34% 45%,#ffffff06,transparent 1.1px) 0 0/3px 3px,
-   radial-gradient(circle,#00000008,transparent 1px) 1px 0/4px 5px;
- --guss:inset 0 1px #ffffff38,inset 1px 0 #ffffff17,inset -1px -2px #0004,0 1px 0 #ffffff19,0 3px 5px #0005;
+ --grund:#1c2423;--text:#efe6d3;--leise:#d3d9d3;--flaeche:#303d3a;--linie:#65726c;--nav-akzent:#ffda8b;
+ --offen:#ffce76;--gut:#92e1a3;--halt:#ff9e8d;--konsole:#111817;--platte:#44544f;color-scheme:dark;
+ --lack:radial-gradient(circle at 34% 45%,#ffffff0b,transparent 1.25px) 0 0/3px 3px,
+   radial-gradient(circle,#0000000c,transparent 1.2px) 1px 0/4px 5px;
+ --guss:inset 0 1px #ffffff42,inset 1px 0 #ffffff17,inset -1px -2px #0005,0 1px #ffffff1a,0 3px 5px #0005;
  --schattierung:linear-gradient(112deg,#ffffff06,transparent 44%,#0001);
  --niet:radial-gradient(circle at 44% 38%,#eee9d9,#999d96 32%,#505651 52%,#090f0f 61%,transparent 71%);
- --messing:linear-gradient(#e3c782,#d1b470 70%,#bea060);
- --emaille:linear-gradient(#eeeada,#ded9c8);
+ --emaille:linear-gradient(#f3f0df,#e3e1d1);
  --stahl:conic-gradient(from 25deg,#717a78,#a1a7a3 17%,#5f6967 33%,#3e4947 52%,#878f89 70%,#bec3b8 85%,#717a78);
  --mulde:inset 0 2px 5px #0009,inset 0 0 0 1px #0e1413,0 1px #ffffff40;
  --fenster:linear-gradient(#141c1c,#1d2625);
- --schrift:"Bahnschrift", "DIN 1451 Mittelschrift", "IBM Plex Sans", "Segoe UI", sans-serif;
+ --messplatte:var(--schattierung),var(--lack),#b2bdb2;
+ --gravur:#18231f;
+ --schrift:"Bahnschrift","DIN 1451 Mittelschrift","IBM Plex Sans","Segoe UI",sans-serif;
+ --schmal:"Bahnschrift SemiCondensed","DIN 1451 Engschrift","Barlow Condensed","Arial Narrow",var(--schrift);
  --raster:repeat(auto-fit,minmax(min(100%,26rem),1fr))
 }
-html[data-betriebsprofil=papiergeld]{--platte:#493839;--grund:var(--papier-grund);--flaeche:#33272a;--bereich:var(--papier-linie)}
-html[data-betriebsprofil=echtgeld]{--platte:#30444b;--grund:#131c20;--flaeche:#222f35;--bereich:var(--echt-linie)}
+html[data-betriebsprofil=papiergeld]{--platte:#663f39;--grund:var(--papier-grund);--flaeche:#3c2c2a}
+html[data-betriebsprofil=echtgeld]{--platte:#344f5b;--grund:#151f22;--flaeche:#25393e}
 body{font-family:var(--schrift);font-variant-numeric:tabular-nums}
 main{max-width:1488px;padding:16px 24px;min-width:0}
 main :is(section,details,form,fieldset,div,article){min-width:0}
@@ -538,7 +540,7 @@ main :is(button,.aktion,summary){min-height:44px;align-content:center}
 main summary{cursor:pointer;padding-block:10px}
 main :is(a,summary,button,input,select,textarea):focus-visible{outline:3px solid #ffe6a4;outline-offset:3px}
 main :target,main :focus{scroll-margin-block:96px 24px}
-main a{color:#ffcd83;text-underline-offset:3px}
+main a{color:#ffdfaa;text-underline-offset:3px}
 main section,main :is(.handelskarte,.budget-karte,.betrieb,.speicher-aktionen,.konsole,fieldset){border-radius:3px}
 main .live-kopf .otter{border-radius:3px;box-shadow:var(--mulde)}
 main .betrieb{background:var(--fenster);box-shadow:var(--mulde)}
@@ -557,7 +559,7 @@ main h2,.betriebspaar b,#mehr>summary{
  width:fit-content;max-width:100%;padding:2px 16px;border:1px solid #0008;border-radius:2px;
  background:var(--emaille);
  box-shadow:inset 0 1px #fff9,inset 0 -1px #716c5f,0 0 0 1px #1119,0 2px 2px #0006;
- text-transform:uppercase;letter-spacing:.08em;color:#1d1f1e;overflow-wrap:anywhere
+ font-family:var(--schmal);text-transform:uppercase;letter-spacing:.095em;color:#1d1f1e;overflow-wrap:anywhere
 }
 main h2 :is(a,.leise){color:#20465b}
 main h2 :is(.halt,.offen){color:#683400}
@@ -570,99 +572,110 @@ main>form>section:where(:not(.meldung,.not-halt,.aktiver-bereich,.einstellungsgr
 }
 .seitenkopf{container-type:inline-size;margin-bottom:16px}
 .kopfrahmen{
- --profil:linear-gradient(#ffffff26,#0002 3px,#080f0e 3px 5px,#ffffff1a 5px);
- display:grid;grid-template-columns:minmax(max(266px,14.5rem),1fr) minmax(0,3fr) minmax(max(120px,6rem),min-content);
- grid-template-areas:"marke werte stopp" "wahl werte stopp";gap:8px 20px;min-height:168px;align-items:center;
- padding:20px 24px;border:2px solid #101615;border-radius:3px;
- background:linear-gradient(var(--bereich,transparent),var(--bereich,transparent)) left/4px calc(100% - 12px) no-repeat,
-  var(--profil) top/100% 6px no-repeat,var(--profil) bottom/100% 6px no-repeat,
-  var(--schattierung),var(--lack),var(--platte);
- box-shadow:var(--guss)
+ --teilbreite:clamp(max(284px,15rem),24%,22rem);
+ --rand:clamp(12px,1.5vw,24px);
+ display:grid;grid-template-columns:var(--teilbreite) minmax(0,1fr) minmax(max(122px,7rem),min-content);
+ grid-template-areas:"marke werte stopp" "wahl werte stopp";gap:9px var(--rand);align-items:center;
+ padding:18px var(--rand) 0;border:2px solid #101615;border-radius:2px;
+ background:var(--schattierung),var(--lack),var(--platte);
+ box-shadow:inset 0 4px #ffffff1c,inset 0 5px #10151180,var(--guss)
 }
-/* Fabrikschild mit einer gefassten, emaillierten Innenfläche. */
+.kopfrahmen:not(:has(.instrumente)){padding-bottom:16px}
 .nav-kopf{
- grid-area:marke;min-width:0;gap:0;justify-content:center;justify-self:center;width:100%;max-width:278px;
- padding:8px 18px 10px;border:1px solid #080f0e;border-radius:3px;
- background:var(--niet) left 6px center/7px 7px no-repeat,var(--niet) right 6px center/7px 7px no-repeat,
-   linear-gradient(165deg,#172525,#101a1b);
- box-shadow:inset 0 0 0 1px #adb4a8,inset 0 0 0 4px #172120,inset 0 0 0 5px #838e83,0 2px 3px #0008
+ grid-area:marke;min-width:0;gap:0;justify-content:center;justify-self:center;width:100%;max-width:100%;
+ padding:4px 19px 8px;border:1px solid #080f0e;border-radius:2px;
+ background:var(--niet) left 7px center/7px 7px no-repeat,var(--niet) right 7px center/7px 7px no-repeat,
+   var(--lack),#17201f;
+ box-shadow:inset 0 0 0 3px #17201f,inset 0 0 0 4px #c2c4b4,0 1px #ffffff40,0 2px 2px #0006
 }
-.nav-kopf .nav-marke{max-width:100%;margin:0}
-.nav-kopf .nav-logo{color:inherit;text-decoration:none;padding:0;min-width:0}
-.nav-kopf .nav-logo svg{width:100%;height:auto;max-width:216px}
-.nav-kopf .nav-status{font-size:.77rem;letter-spacing:.04em;padding-top:3px;border-top:1px solid #ffffff3d;margin:0;text-align:center;overflow-wrap:anywhere;text-wrap:balance}
-.kopfrahmen .profilkopf,.gemeinsam-kopf{grid-area:wahl;margin:0;border:none;background:none;padding:0;gap:5px 12px;justify-content:start}
-.gemeinsam-kopf,.profilwahl,.nav-seiten,.otterlampe b,#mehr>summary,.betriebspaar b{letter-spacing:.07em;text-transform:uppercase;font-size:.85rem;font-weight:650}
+.nav-kopf .nav-marke{max-width:100%;margin:0;width:100%;justify-content:center}
+.nav-kopf .nav-marke #herz{order:1;font-size:.81em;margin:0 0 0 8px}
+.nav-kopf .nav-logo{color:#efeddd;text-decoration:none;padding:0;min-width:0;border-radius:0}
+.nav-kopf .nav-logo svg{width:100%;height:auto;max-width:226px}
+.nav-kopf .nav-status{
+ font-size:.77rem;letter-spacing:.06em;border-top:1px solid #ffffff53;width:100%;justify-content:center;
+ margin:0;padding-top:2px;text-align:center;overflow-wrap:anywhere;text-wrap:balance
+}
+.kopfrahmen .profilkopf,.gemeinsam-kopf{grid-area:wahl;margin:0;border:none;background:none;padding:0;gap:5px 12px;justify-content:center}
+.gemeinsam-kopf,.profilwahl,.nav-seiten,.otterlampe b,#mehr>summary,.betriebspaar b{
+ font:600 1rem/1.3 var(--schmal);letter-spacing:.085em;text-transform:uppercase
+}
 .kopfrahmen .profilwahl{
- display:grid;grid-template-columns:minmax(0,1fr) 48px minmax(0,1fr);align-items:center;gap:4px;
- position:relative;width:min(100%,13rem + 56px);overflow-wrap:anywhere;letter-spacing:0;text-align:center
+ display:grid;grid-template-columns:minmax(0,1fr) 54px minmax(0,1fr);align-items:center;gap:6px;
+ position:relative;width:min(100%,20rem);overflow-wrap:anywhere;letter-spacing:.015em;text-align:center;
+ font-size:clamp(.84rem,4.95cqi,1rem)
 }
 .profilwahl::before,.profilwahl::after{
  content:"";grid-column:2;grid-row:1;place-self:center;pointer-events:none
 }
 /* Feststehender Stellring und erhabener Knebel mit heller Dreieckspitze. */
 .profilwahl::before{
- width:48px;height:48px;border-radius:50%;
+ width:54px;height:54px;border-radius:50%;
  background:radial-gradient(circle,transparent 0 50%,#101312 51% 56%,transparent 57%),
    conic-gradient(transparent 46deg,#fff8df 46deg 54deg,transparent 54deg 306deg,#fff8df 306deg 314deg,transparent 314deg),
    radial-gradient(circle,#262e2c 46%,#101413 48% 65%,#8d948f 66% 68%,#141918 69%);
  box-shadow:0 1px #fff4,0 2px 3px #0008,inset 0 1px 2px #000b
 }
 .profilwahl::after{
- width:17px;height:36px;border:1px solid #080b0a;border-radius:5px 5px 3px 3px;
+ width:18px;height:40px;border:1px solid #080b0a;border-radius:5px 5px 3px 3px;
  background:conic-gradient(from 150deg at 50% 2px,#fff7df 60deg,transparent 60deg) center top/10px 10px no-repeat,
+   var(--griffspuren,none),
    repeating-linear-gradient(#070a09 0 1px,#484e48 1px 2px,transparent 2px 4px) center bottom 4px/9px 13px no-repeat,
    linear-gradient(90deg,#141816,#555d56 17%,#242c28 35%,#1d2421 74%,#060908 95%);
  box-shadow:inset 0 1px #adb2a5,0 2px 2px #000b,2px 3px 4px #000a;transform:rotate(-50deg)
 }
 html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
-.kopfrahmen .profilwahl>*{padding:4px 2px;border:0;color:var(--leise);min-height:44px;display:grid;align-items:center}
+.kopfrahmen .profilwahl>*{padding:4px 2px;border:0;border-radius:1px;color:#f8f2df;min-height:44px;display:grid;align-items:center}
 .kopfrahmen .profilwahl>[aria-current=true],.gemeinsam-kopf{
- width:fit-content;max-width:100%;border:1px solid #201b11;border-radius:2px;padding:4px 6px;
- color:#121008;background:var(--messing);
- text-shadow:0 1px #e9d7a5;box-shadow:0 1px 2px #0008,inset 0 0 0 1px #ffe2a34d
+ max-width:100%;border:1px solid #1f231d;border-radius:1px;padding:4px 3px;
+ color:#171c19;background:var(--emaille);box-shadow:0 1px 2px #0008,inset 0 0 0 2px #edecdc,inset 0 0 0 3px #797a6f
 }
-.gemeinsam-kopf{
- justify-self:center;min-width:min(100%,11em);padding:4px 14px;text-align:center;
- background:var(--messing)
+.gemeinsam-kopf{justify-self:center;min-width:min(100%,11em);padding:5px 14px;text-align:center}
+.kopfrahmen .profilwahl>[aria-current=true]{width:100%;font-weight:700}
+.kopfrahmen .profilwahl a::after{content:"";position:absolute;inset:0 auto 0 50%;width:54px;transform:translateX(-50%)}
+.profilkonto,.profilkopf>a{font-size:.84rem;text-align:center}
+.profilkonto{font-weight:500;color:#fff4e3}
+.frontwerte{
+ grid-area:werte;display:grid;grid-template-columns:minmax(9.25rem,1fr) minmax(0,1.65fr);
+ gap:var(--rand);align-items:stretch;align-self:stretch
 }
-.kopfrahmen .profilwahl>[aria-current=true]{width:100%;box-shadow:0 3px var(--bereich),inset 0 0 0 1px #ffe2a34d}
-.kopfrahmen .profilwahl a::after{content:"";position:absolute;inset:0 auto 0 50%;width:48px;transform:translateX(-50%)}
-.profilkonto,.profilkopf>a{font-size:.85rem}
-.frontwerte{grid-area:werte;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:16px;align-items:stretch}
 .betriebspaar,.otterlampe{
- background:var(--fenster);box-shadow:var(--mulde)
+ border:2px solid #141a18;border-radius:2px;background:var(--lack),#27322f;
+ box-shadow:inset 0 0 0 1px #ffffff25,0 1px #ffffff40,0 -1px #0004
 }
-.betriebspaar{display:grid;padding:2px 12px}
+.betriebspaar{display:grid;padding:3px 14px}
 .betriebspaar a[href="/papier/"]{--profilstrich:var(--papier-linie)}
 .betriebspaar a[href="/echt/"]{--profilstrich:var(--echt-linie)}
-.betriebspaar a{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;min-height:44px;color:var(--text);font-size:1rem;font-weight:600;text-decoration:none;
+.betriebspaar a{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;min-height:44px;color:#f5f2e5;font:600 1.03rem/1.4 var(--schmal);letter-spacing:.065em;text-transform:uppercase;text-decoration:none;
  padding:5px 0 5px 12px;text-shadow:0 -1px #000a;background:linear-gradient(var(--profilstrich),var(--profilstrich)) left center/3px calc(100% - 20px) no-repeat
 }
 .betriebspaar a+a{border-top:1px solid var(--linie)}
-.betriebspaar b{min-width:min(100%,7.6em);padding:4px 10px;text-shadow:none;text-align:center}
+.betriebspaar b{min-width:min(100%,6em);padding:6px 10px;text-shadow:none;text-align:center;
+ border:3px solid #101411;box-shadow:0 1px #fff3,inset 0 2px 4px #22231755}
 .betriebspaar [data-zustand=HALT] b{color:#791b10;background:#ffd4c8}
-.betriebspaar [data-zustand=OFFEN] b{color:#5c3404;background:#f3d9a8}
-.betriebspaar [data-zustand="LÄUFT"] b{color:#174429}
-.otterlampe{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 12px}
-.meldungen a:not([hidden]){display:grid;align-content:center;color:var(--text);font-size:.94rem;text-decoration:none;min-height:44px}
-.meldungen small,.vumeter small,.fensterhilfe summary{color:#ffd082;text-decoration:underline;text-underline-offset:3px}
+.betriebspaar [data-zustand=OFFEN] b{color:#452904;background:#efd699}
+.betriebspaar [data-zustand="LÄUFT"] b{color:#133921;background:#b9dfa8}
+.otterlampe{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:10px 14px}
+.otterlampe .glas{width:30px;height:30px}
+.otterlampe .glas::before{inset:4px}
+.meldungen a:not([hidden]){display:grid;align-content:center;color:var(--text);font-size:1rem;text-decoration:none;min-height:44px}
+.meldungen small,.fensterhilfe summary{color:#f5e8ce;text-decoration:underline;text-underline-offset:3px}
 .meldungen small{margin-top:4px}
-.blaettern:not([hidden]){display:grid;gap:3px}
+.blaettern:not([hidden]){display:grid;gap:7px}
 .blaettern button{min-width:44px;padding:0 6px;font-size:1.55rem;line-height:1}
 @media(max-width:520px){.blaettern:not([hidden]){grid-column:1/-1;grid-template-columns:repeat(2,1fr);gap:10px}.otterlampe{gap:8px;grid-template-columns:auto minmax(0,1fr)}}
 .otterlampe b{display:block;color:var(--leise);margin-bottom:5px}
-.otterlampe.an b{color:#ff998b}
+.otterlampe.an b{color:#ffad98}
 .meldungen a:hover,.betriebspaar a:hover{text-decoration:underline}
 #not-halt{grid-area:stopp;background:none;padding:0;border:0;margin:0;text-align:center;align-self:center}
 #not-halt form{display:grid;justify-items:center;gap:5px;margin:0}
 #not-halt button{
  --taster:72px;white-space:nowrap;display:grid;gap:6px;place-items:center;letter-spacing:.08em;font-weight:800;
- font-size:min(.85rem,10vw);line-height:1.35;color:#2a1d05;text-shadow:0 1px #f3d36a;
- background:var(--lack),#ecb81d;
+ font:700 min(1rem,10vw)/1.2 var(--schmal);letter-spacing:.11em;color:#251c07;
+ background:var(--lack),#edbe32;
  padding:8px 8px 4px;border:1px solid #342708;border-radius:4px;
  max-width:none;min-width:calc(var(--taster)*1.5);
- box-shadow:inset 0 1px #ffea96,inset 0 -2px #976b05,inset 0 0 0 3px #eabb36,inset 0 0 0 4px #a5790d,0 1px #614003,0 3px 4px #000b
+ box-shadow:inset 0 0 0 3px #edbe32,inset 0 0 0 4px #77590d,0 1px #101411,0 3px 4px #0007
 }
 #not-halt button:focus-visible{outline:3px solid #fff1bd;outline-offset:4px}
 /* Der Stahlkragen steht fest, nur der Pilz hat Hub. */
@@ -678,9 +691,9 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
    repeating-conic-gradient(#10171355 0 1deg,transparent 1deg 6deg)
 }
 #not-halt button span::after{
- --kante:2px;inset:12% 14% 16%;border:1px solid #6b130e;
- background:var(--lack),radial-gradient(circle at 45% 36%,#d13322,#b42519 59%,#961c10);
- box-shadow:inset 0 1px 1px #ed5542,inset 0 0 0 2px #89190f,inset 0 -3px 4px #720f07,
+ --kante:2px;inset:8% 10% 12%;border:1px solid #550d0a;
+ background:var(--lack),radial-gradient(circle at 45% 36%,#c82f1e,#b72819 63%,#951c11 70%);
+ box-shadow:inset 0 2px 2px #ef6851,inset 0 0 0 4px #9f1f13,inset 0 -4px 4px #670b06,
    0 var(--kante) #4a0b07,0 calc(var(--kante) + 1px) 2px #190903ca
 }
 #not-halt button:hover span::after{filter:brightness(1.04)}
@@ -688,27 +701,27 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
 body:not([data-ungeklaert]) .frontwerte:has(>[data-nothalt=gesetzt])+#not-halt button span::after{
  --kante:0px;transform:translateY(3px);box-shadow:inset 0 2px 5px #4d0b06,inset 0 -1px #ce3021
 }
-#not-halt small,#not-halt .entriegelung{font-size:.76rem;line-height:1.2;color:var(--leise)}
+#not-halt small,#not-halt .entriegelung{font-size:.78rem;line-height:1.22;color:#f5efdf}
 #not-halt :is(small,output,.entriegelung){min-width:0;overflow-wrap:anywhere}
 #not-halt .entriegelung{display:none;color:#e6e1d2;text-shadow:0 -1px #000a}
 body:not([data-ungeklaert]) .frontwerte:has(>[data-nothalt=gesetzt])+#not-halt .entriegelung{display:block}
 #not-halt output:not(:empty){display:block;font-weight:700;color:#ffc59e}
 #mehr{
- margin:0 0 8px;padding:5px 16px;border:2px solid #141614;border-radius:3px;box-shadow:var(--guss);
- background:var(--schattierung),var(--lack),var(--platte)
+ margin:0;padding:4px 16px;border:2px solid #101615;border-top:0;border-radius:0;
+ background:var(--schattierung),var(--lack),var(--platte);box-shadow:var(--guss)
 }
-#mehr:not([open]){
- background:repeating-linear-gradient(#0a0c0b80 0 2px,#ffffff1a 2px 3px,transparent 3px 7px) center/min(74%,44rem) 17px no-repeat,
-   var(--schattierung),var(--lack),var(--platte)
+#mehr>summary{
+ margin:auto;min-width:min(100%,11em);text-align:center;line-height:1.3;list-style-position:inside;
+ background:var(--lack),#25302e;color:#f2efdd;border-color:#0d110f;
+ box-shadow:inset 0 0 0 1px #ffffff40,inset 0 -2px #0005,0 1px 2px #0009
 }
-#mehr>summary{margin:auto;min-width:min(100%,10em);text-align:center;line-height:1.3;list-style-position:inside}
 #mehr[open]{padding-bottom:16px}
 #mehr[open]>summary{margin-bottom:10px}
 #mehr .innen{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;overflow-wrap:anywhere}
 #mehr .kopffiguren{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
 
 .kopffigur summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;padding:10px 14px;align-items:center;list-style:none}
-.kopffigur summary::-webkit-details-marker,.vumeter summary::-webkit-details-marker{display:none}
+.kopffigur summary::-webkit-details-marker,.vumeter>summary::-webkit-details-marker{display:none}
 .tierstand b::after{content:" · ";color:#928d81}
 .tierstand small{display:block;color:var(--leise);font-variant-numeric:tabular-nums}
 .tierstand small:empty{display:none}
@@ -732,15 +745,20 @@ body:not([data-ungeklaert]) .frontwerte:has(>[data-nothalt=gesetzt])+#not-halt .
 [data-ungeklaert] #mehr .innen,[data-ungeklaert] .vumeter{visibility:hidden}
 .nav-seiten{
  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch;gap:4px;
- background:#0f1514;padding:5px;border:1px solid #505955;border-radius:3px
+ background:#141a19;padding:6px;border:1px solid #101312;border-radius:1px;box-shadow:0 1px #ffffff35
 }
+@container(max-width:60rem){.nav-seiten a{font-size:.92rem;letter-spacing:.035em}}
 @container(max-width:52rem){
  .nav-seiten{grid-template-columns:repeat(2,minmax(0,1fr))}
  .nav-seiten a:first-child{grid-column:1/-1}
 }
 @container(max-width:20.5rem){.nav-seiten{grid-template-columns:minmax(0,1fr)}}
 .nav-seiten a{display:grid;text-align:center;place-items:center;min-height:44px;text-decoration:none}
-.nav-seiten a,main :is(button.primaer:not(:disabled),a.primaer),main .blaettern button{
+.nav-seiten a,main .blaettern button{
+ border:1px solid #0f1413;border-radius:2px;color:#18201f;background:var(--emaille);
+ box-shadow:inset 1px 1px #ffffff66,inset -1px -1px #0003,inset 0 -3px #a5a698,0 2px 2px #0009
+}
+main :is(button.primaer:not(:disabled),a.primaer){
  border:1px solid #818b82;border-radius:3px;color:var(--text);text-shadow:0 -1px #141612;
  background:linear-gradient(#45524f,#303c39 78%,#27302d);
  box-shadow:inset 0 0 0 1px #121411,inset 0 2px #ffffff38,inset 0 -3px #0005,0 2px 0 #111,0 3px 4px #0009
@@ -750,43 +768,116 @@ main :is(.nav-seiten a,button.primaer:not(:disabled),a.primaer,.blaettern button
 }
 .nav-seiten a[aria-current=page]{box-shadow:inset 0 3px 7px #000b,inset 0 -3px var(--offen);
  background:var(--fenster);transform:translateY(1px);color:#ffd08c}
-.nav-seiten a:hover{color:white;border-color:#ffc071}
-.nav-seiten a:focus-visible{outline-offset:0}
+.nav-seiten a:hover{outline:2px solid #b67d25;outline-offset:-3px}
+main :is(.nav-seiten a,.blaettern button):focus-visible{outline:3px solid #1b4e60;outline-offset:-5px}
+main .nav-seiten a[aria-current=page]:focus-visible{outline-color:#fff4c2}
+main .blaettern button:not(:disabled):hover{outline-color:#fff4c2}
 #mehr>summary:focus-visible{outline-offset:2px}
-@media(max-width:1147px){.kopfrahmen{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(max(112px,6rem),min-content);grid-template-areas:"marke wahl stopp" "werte werte werte"}}
-@container(max-width:68.75rem){.kopfrahmen{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(max(112px,6rem),min-content);grid-template-areas:"marke wahl stopp" "werte werte werte"}}
+/* Leicht blank gegriffener Profilknebel und zwei polierte Tastenkanten. */
+@media screen and (forced-colors:none) and (prefers-contrast:no-preference){
+ .profilwahl::after{
+  --griffspuren:
+   radial-gradient(ellipse 2.7px 13px at 17% 61%,#fffbe848,#f7edd419 58%,transparent),
+   radial-gradient(ellipse 1px 5px at 15% 68%,#fffbea54,transparent),
+   linear-gradient(119deg,transparent 38%,#ffffff43 44%,#0a161139 54%,transparent 60%) 1px 21px/5px 3px no-repeat,
+   radial-gradient(ellipse 1.8px 9px at 86% 36%,#f7edd62e,transparent),
+   radial-gradient(ellipse 5px 7px at 46% 73%,#f7f3dc23,transparent)
+ }
+ .nav-seiten a:first-child:where(:not([aria-current],:active,:hover,:focus-visible)){
+  background:
+   linear-gradient(117deg,transparent 41%,#8271594a 48%,#fffff6ac 54%,transparent 61%) left 62% bottom 3px/6px 3px no-repeat,
+   radial-gradient(ellipse 10px 1px at 59% calc(100% - 3.5px),#fffef2db,transparent),
+   radial-gradient(ellipse 34px 1.7px at 55% calc(100% - 3px),#fffef1b8,transparent),
+   radial-gradient(ellipse 46px 6px at 54% calc(100% - 3px),#fffefa9e,transparent),
+   var(--emaille)
+ }
+ .nav-seiten a:nth-child(2):where(:not([aria-current],:active,:hover,:focus-visible)){
+  background:
+   radial-gradient(ellipse 9px .9px at 42% calc(100% - 3.5px),#ffffedd5,transparent),
+   radial-gradient(ellipse 28px 1.6px at 44% calc(100% - 3px),#fffef496,transparent),
+   radial-gradient(ellipse 34px 6px at 47% calc(100% - 3px),#fffef782,transparent),
+   var(--emaille)
+ }
+}
+@media(max-width:1147px){.kopfrahmen{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(max(112px,7rem),min-content);grid-template-areas:"marke wahl stopp" "werte werte werte"}}
+@container(max-width:68.75rem){.kopfrahmen{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(max(112px,7rem),min-content);grid-template-areas:"marke wahl stopp" "werte werte werte"}}
 @media(max-width:740px){
  main{padding:8px}
  /* Der Taster bleibt rechts neben dem Fabrikschild oder bei Platzmangel allein oben. */
- .kopfrahmen{padding:16px 12px;gap:10px;display:flex;flex-flow:row-reverse wrap;align-items:center;justify-content:center}
- #not-halt{order:-3;flex:1 0 min-content;min-width:min(100%,max(108px,6rem))}
+ .kopfrahmen{--rand:12px;padding:16px var(--rand) 0;gap:10px;display:flex;flex-flow:row-reverse wrap;align-items:center;justify-content:center}
+ #not-halt{order:-3;flex:1 0 min-content;min-width:min(100%,max(108px,7rem))}
  .kopfrahmen .nav-kopf{order:-2;flex:3 1 min(100%,10.75rem);gap:3px;padding-inline:14px}
  .kopfrahmen :is(.profilkopf,.gemeinsam-kopf){order:-1;flex-basis:100%;justify-content:center}
  .kopfrahmen :is(.frontwerte,.instrumente){flex-basis:100%}
  .nav-kopf .nav-status{font-size:.75rem;letter-spacing:.025em}
  .nav-kopf .nav-logo{min-height:36px}
  .frontwerte{order:-1;grid-template-columns:1fr;gap:8px}
- .kopfrahmen .profilwahl{font-size:.78rem}
  .profilkonto{overflow-wrap:anywhere}
- .nav-seiten a{font-size:.79rem;letter-spacing:.025em}
- .betriebspaar{grid-template-columns:repeat(auto-fit,minmax(min(100%,5.5em),1fr));gap:8px}
+ .nav-seiten a{font-size:.94rem;letter-spacing:.025em}
+ .betriebspaar{grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:8px}
  .betriebspaar a+a{border:0}
  #not-halt small{display:none}
 }
 @media(max-width:360px){
- .kopfrahmen{padding:16px 8px;gap:8px}
+ .kopfrahmen{--rand:8px;gap:8px}
  .betriebspaar{grid-template-columns:minmax(0,1fr)}
 }
 .kopfrahmen .profilkopf{container-type:inline-size}
 /* Beide Namen lesbar halten, auch wenn nur die Schrift vergrößert wird. */
-@container(max-width:calc(12.5rem + 60px)){
- .kopfrahmen .profilwahl{width:100%;grid-template-columns:minmax(0,1fr)}
+@container(max-width:calc(13rem + 66px)){
+ .kopfrahmen .profilwahl{width:100%;grid-template-columns:minmax(0,1fr);font-size:.95rem}
  .profilwahl::before,.profilwahl::after,.kopfrahmen .profilwahl a::after{display:none}
  .kopfrahmen .profilwahl>*{padding:2px 0;border-radius:2px}
 }
 @media(prefers-reduced-motion:no-preference){
  .kopffiguren:is([data-denkt=dachs],[data-denkt=beide]) .dachs svg,.kopffiguren:is([data-denkt=maus],[data-denkt=beide]) .maus svg,.kopffiguren[data-otter=dran] .otter-pfote{animation:aufmerken .35s ease-out 2}
  @keyframes aufmerken{50%{transform:translateY(-3px) rotate(-6deg)}}
+}
+/* Aufgabentafel und Klappengriff. Die Fassung bleibt beim Drücken stehen. */
+@media (forced-colors:none){
+ .otterlampe .blaettern:not([hidden]){
+  background:#101513;border-radius:2px;
+  box-shadow:0 0 0 3px #101513,0 1px 0 4px #ffffff47,0 -1px 0 4px #0e131180
+ }
+ main .blaettern button{
+  position:relative;border-radius:2px;background:var(--emaille);
+  color:#18231f;text-shadow:none;
+  box-shadow:inset 0 1px #fff9,inset 0 -3px #a4a598,inset 0 -4px #faf9ef,0 2px 2px #000b
+ }
+ main .blaettern button:enabled:hover{background:#fbf9ed}
+ main .blaettern button:enabled:focus-visible{outline:3px solid #18546a;outline-offset:-6px}
+ main .blaettern button:enabled:active{
+  transform:translateY(2px);background:#d8dacd;box-shadow:inset 0 2px 3px #0b130e70,inset 0 -1px #93968a
+ }
+ @supports (clip-path:polygon(0 0,100% 0,0 100%)){
+  /* Die Pfeile folgen der Anordnung der beiden Tasten. */
+  .blaettern :is(#tafel-zurueck,#tafel-weiter){color:transparent}
+  .blaettern :is(#tafel-zurueck,#tafel-weiter)::before{
+   content:"";position:absolute;inset:0 0 2px;pointer-events:none;margin:auto;width:20px;height:20px;
+   background:#18231f;clip-path:polygon(50% 0,95% 45%,81% 59%,60% 38%,60% 100%,40% 100%,40% 38%,19% 59%,5% 45%)
+  }
+  #tafel-weiter::before{transform:rotate(180deg)}
+  @media(max-width:520px){
+   #tafel-zurueck::before{transform:rotate(-90deg)}
+   #tafel-weiter::before{transform:rotate(90deg)}
+  }
+ }
+ #mehr>summary{
+  --riffel:repeating-linear-gradient(90deg,#0d1311 0 1px,#ffffff40 1px 2px,transparent 2px 4px);
+  display:flex;align-items:center;justify-content:center;gap:.55em;list-style:none;padding-inline:30px;
+  color:#f2efdd;border-color:#0d110f;
+  background:var(--riffel) left 11px center/14px 18px no-repeat,var(--riffel) right 11px center/14px 18px no-repeat,
+   var(--lack),linear-gradient(#34423e,#27312e);
+  box-shadow:inset 0 1px #ffffff50,inset 0 -3px #141b18,0 0 0 1px #121814,0 2px 2px #0009
+ }
+ #mehr>summary::-webkit-details-marker{display:none}
+ #mehr>summary::before{
+  content:"";flex:none;width:.42em;height:.42em;border:solid currentColor;border-width:0 2px 2px 0;
+  transform:translate(-1px,-1px) rotate(45deg)
+ }
+ #mehr[open]>summary::before{transform:translate(-1px,2px) rotate(225deg)}
+ #mehr[open]>summary,#mehr>summary:active{box-shadow:inset 0 2px 5px #000a,0 1px #ffffff4d}
+ #mehr>summary:hover{color:#fff;border-color:#bac5b9}
 }
 /* Jede Gruppe nutzt ihre eigene freie Breite. */
 [data-teil='/teil/live'],.gatewaypaar,.neuro-uebersicht,.aufgabengruppe,.handelskarten,.arbeitsfelder,.ki-dialog{display:grid;grid-template-columns:var(--raster);align-items:start;gap:16px}
@@ -936,32 +1027,44 @@ main .ki-lauf{container-type:inline-size}
 
 #ki-ausblick th{white-space:nowrap;min-width:7rem}
 @media(max-width:480px){#ki-ausblick :is(th,td){display:block;width:auto}}
-/* Messwerk und Zählwerk sitzen in einem Rahmen. Die Anordnung folgt der
-   tatsächlichen Feldbreite, auch im aufklappbaren Monatsfach der Übersicht. */
+/* Die Trennfuge der Messplatte folgt der Achse zwischen Werkzeichen und Meldefeld. */
 .instrumente{
- grid-column:1/-1;display:grid;grid-template-columns:minmax(232px,1fr) minmax(0,3fr);
- gap:12px;align-items:stretch;margin-top:8px;overflow-wrap:anywhere
+ grid-column:1/-1;display:grid;grid-template-columns:var(--teilbreite) minmax(0,1fr);
+ gap:var(--rand);align-items:stretch;margin:6px calc(-1 * var(--rand)) 0;
+ padding:14px var(--rand);overflow-wrap:anywhere;border-block:2px solid #131915;
+ background:var(--messplatte);color:var(--gravur);box-shadow:var(--guss)
 }
 .instrumente:empty{display:none}
 .vumeter,.zaehlwerk{
- padding:14px;background:var(--fenster);box-shadow:var(--mulde)
+ padding:12px;border:1px solid #4f5952;border-radius:1px;
+ background:var(--messplatte);color:var(--gravur);
+ box-shadow:inset 0 1px #ffffff69,inset 0 -1px #0002,0 1px #ffffff57;
+ overflow-wrap:anywhere
 }
-.vumeter{text-align:center;align-content:center;overflow-wrap:anywhere}
-.vumeter summary{display:grid;justify-items:center;gap:6px;list-style:none;padding:0}
+.vumeter{text-align:center;align-content:center}
+.vumeter :is(a,summary small){color:#193d40;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+main .vumeter th:not([scope=row]){background:#32403b;color:#f8f6e8}
+main .vumeter :is(th,td){white-space:normal;overflow-wrap:anywhere}
+.instrumente>.vumeter[open]:has(table),.instrumente>.vumeter[open]:has(table)+.zaehlwerk{grid-column:1/-1}
+.vumeter :is(a,summary):focus-visible{outline-color:#152f32}
+.vumeter>summary{display:grid;justify-items:center;gap:6px;list-style:none;padding:0}
 .vumeter summary small::before{content:"▸ "}
-.vumeter[open] summary small::before{content:"▾ "}
-.vumeter p{text-align:left;color:var(--text);font-size:.91rem;margin:10px 4px}
+.vumeter[open]>summary small::before{content:"▾ "}
+.vumeter p{text-align:left;color:var(--gravur);font-size:.91rem;margin:10px 4px}
+.vumeter details summary{text-decoration:underline;text-underline-offset:3px}
 .vumeter .glas{vertical-align:middle;margin-right:6px}
 .vumeter svg{
- width:min(100% - 16px,186px);height:auto;margin:8px;border:8px solid #141512;border-radius:50%;
- background:#111;box-shadow:0 0 0 1px #89918c,0 0 0 3px #0e1212,0 0 0 5px #58645f,
-  0 -1px 0 5px #a7afa6,0 2px 0 6px #101514,0 5px 7px 4px #0009
+ width:min(100% - 24px,194px);height:auto;margin:10px 12px 12px;
+ border:9px solid #1e211e;border-radius:50%;background:#151714;
+ box-shadow:0 0 0 1px #555751,0 0 0 3px #111411,0 0 0 6px #282d29,
+  0 -1px 0 6px #535852,0 0 0 7px #141714,0 5px 5px 5px #0e130d75;
+ font-family:var(--schrift)
 }
 .vumeter .nadel{transform-origin:100px 108px}
-.vumeter b{font:600 .93rem/1.45 monospace;color:#e6e1d2;text-shadow:0 -1px #000a;text-wrap:balance}
+.vumeter b{font:600 1rem/1.35 var(--schrift);letter-spacing:.025em;color:var(--gravur);text-wrap:balance}
 .instrumente>.vumeter:last-child{grid-column:1/-1}
 @container(min-width:42rem){
- .instrumente>.vumeter:last-child summary{
+ .instrumente>.vumeter:last-child>summary{
   grid-template-columns:168px minmax(0,max-content);gap:8px 24px;justify-content:center;
   grid-template-rows:1fr 1fr;text-align:start;justify-items:start
  }
@@ -970,65 +1073,65 @@ main .ki-lauf{container-type:inline-size}
 }
 .zaehlwerk{
  container:zaehlwerk / inline-size;display:flex;flex-direction:column;justify-content:start;
- gap:12px;padding:12px 16px;overflow-wrap:anywhere
+ gap:10px;padding:12px 16px
 }
-.zaehlwerk>strong{color:var(--offen);font-size:.95rem}
-.zaehlwerk>small{color:var(--leise);font-size:.83rem}
-.zaehlwerk .monatskopf{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
+.zaehlwerk>strong{color:#682317;font-size:.95rem}
+.zaehlwerk>small{color:#24302a;font-size:.855rem;font-weight:500}
+.zaehlwerk .monatskopf{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap}
 .monatskopf span:first-child{
- padding:3px 16px;border:1px solid #0008;border-radius:2px;background:var(--emaille);
- color:#1d1f1e;font-weight:700;letter-spacing:.07em;text-transform:uppercase;
- box-shadow:inset 0 0 0 1px #fff6,0 1px 2px #0008
+ padding:3px 14px;border:1px solid #111915;border-radius:1px;background:#232c28;
+ color:#f6f2e3;font:600 1rem/1.3 var(--schmal);letter-spacing:.085em;text-transform:uppercase;
+ box-shadow:inset 0 0 0 1px #ffffff36,0 1px #fff8
 }
 .monatskopf span+span{flex:1 1 21rem}
 .zaehlwerk dl{
- display:grid;grid-template-columns:repeat(3,minmax(0,1fr));flex:1 0 auto;gap:2px;
- margin:0;padding:2px;background:#101210;box-shadow:0 1px #fff2
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));flex:1 0 auto;gap:1px;
+ margin:0;padding:1px;background:#5d6b62;box-shadow:0 1px #ffffff80
 }
 .zaehlwerk dl>div{
- display:grid;align-content:center;justify-items:center;gap:6px;min-width:0;
- padding:10px 6px;background:var(--lack),linear-gradient(#34423f,#2b3836);
- box-shadow:inset 0 0 0 1px #ffffff18,inset 0 -3px 4px #0003
+ display:grid;align-content:center;justify-items:center;gap:7px;min-width:0;
+ padding:9px 6px 12px;background:var(--lack),#b9c3b9;
+ box-shadow:inset 0 1px #ffffff57,inset 1px 0 #ffffff45
 }
 .zaehlwerk dt{
- text-align:center;font-size:.875rem;font-weight:650;letter-spacing:.07em;
- text-transform:uppercase;line-height:1.35
+ text-align:center;font:600 1rem/1.25 var(--schmal);letter-spacing:.09em;
+ text-transform:uppercase;color:var(--gravur);text-shadow:0 1px #fff5
 }
 .zaehlwerk dd{
- margin:0;min-width:min(100%,8.8rem);max-width:100%;padding:4px;border-radius:3px;background:var(--stahl);
- box-shadow:0 0 0 1px #080907,0 2px 3px #000a,inset 0 1px #ffffff38,inset 0 -1px #0e100f
+ margin:0;min-width:min(100%,8.8rem);max-width:100%;padding:5px 8px 6px;
+ border:1px solid #101311;border-radius:3px;background:linear-gradient(#303531,#1d211e);
+ box-shadow:0 -1px #f7fff473,0 2px 2px #17231880,inset 0 1px #ffffff45,inset 0 -2px #0e120f
 }
 .zaehlwerk b{
  display:block;padding:1px 4px;
- background:#0b0c0b;color:#e6e1d2;text-align:center;font:700 1.16rem/1.55 Consolas,ui-monospace,monospace;
- letter-spacing:.12em;text-shadow:none;box-shadow:inset 0 2px 3px #000
+ background:#0b0e0c;color:#f4f2e6;text-align:center;font:600 1.16rem/1.48 Consolas,ui-monospace,monospace;
+ letter-spacing:.12em;text-shadow:none;box-shadow:inset 0 2px 3px #000,0 1px #ffffff30
 }
-.zaehlwerk [data-walzen]{color:#fff;letter-spacing:0}
+.zaehlwerk [data-walzen]{color:#fffef3;letter-spacing:0}
 .zaehlwerk [data-walzen]>span{display:block;overflow:hidden}
 .zaehlwerk [data-walzen] span span{display:inline-block;max-width:100%}
 .zaehlwerk i{
  display:inline-block;font-style:normal;min-width:.87em;text-align:center;
  background:linear-gradient(#080908,#282a27 28%,#30332f 48%,#222420 72%,#080908);
- margin-right:1px;border-radius:2px
+ margin-right:1px;border-radius:1px
 }
 .zaehlwerk span:last-child>i:last-of-type{background:linear-gradient(#440a07,#a7211b 46%,#61100e)}
 @container zaehlwerk (min-width:42rem){
- .zaehlwerk dd{
-  padding-inline:16px;min-width:10.7rem;
-  background:linear-gradient(#90998f,#727b74 45%,#515a55)
- }
- .zaehlwerk b{font-size:1.24rem}
+ .zaehlwerk dd{padding-inline:13px;min-width:11.5rem}
+ .zaehlwerk b{font-size:1.35rem}
+ .zaehlwerk i{min-width:.96em}
 }
+@container zaehlwerk (max-width:36rem){.zaehlwerk dt{font-size:.92rem;letter-spacing:.035em}}
 @container zaehlwerk (max-width:33rem){.zaehlwerk dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container zaehlwerk (max-width:28rem){
  .zaehlwerk dl:has([data-walzen] span+span){grid-template-columns:minmax(0,1fr)}
 }
 @container zaehlwerk (max-width:22rem){
  .zaehlwerk b{font-size:1.06rem}
- .zaehlwerk dt{letter-spacing:.025em}
+ .zaehlwerk dt{font-size:.875rem;letter-spacing:0}
 }
 @container zaehlwerk (max-width:10rem){
- .zaehlwerk dt{text-transform:none;letter-spacing:0}
+ .zaehlwerk dt{text-transform:none;font-weight:500}
  .zaehlwerk b{font-size:1rem}
  .zaehlwerk i{min-width:.76em}
  .monatskopf span:first-child{letter-spacing:.01em;text-align:center}
@@ -1036,7 +1139,8 @@ main .ki-lauf{container-type:inline-size}
 @container zaehlwerk (max-width:19rem){.zaehlwerk dl{grid-template-columns:minmax(0,1fr)}}
 @container(max-width:40rem){.instrumente{grid-template-columns:minmax(0,1fr);gap:8px}}
 @media(max-width:740px){
- .instrumente{grid-template-columns:minmax(0,1fr);gap:8px}
+ .instrumente{grid-template-columns:minmax(0,1fr);gap:8px;padding-block:10px}
+ .kopfrahmen .instrumente{flex-basis:calc(100% + 2 * var(--rand))}
  .zaehlwerk{padding:10px;gap:8px}
 }
 /* Auch auf kurzen Seiten kann das klebende Banner den noch teilweise
@@ -1168,15 +1272,15 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 .uebersicht .betriebszeile strong {margin-right:8px;color:var(--leise)}
 .uebersicht .datenquelle {font-size:.9rem}
 .uebersicht section.depotblick {border-top:3px solid var(--farbton)}
-.uebersicht section.echt {--farbton:var(--echt-linie);--feld:#242e31;--schrift:#20465b}
-.uebersicht section.papier {--farbton:var(--papier-linie);--feld:#33272a;--schrift:#703644}
+.uebersicht section.echt {--farbton:#b7e5ef;--feld:#2f4851;--titelfarbe:#20465b}
+.uebersicht section.papier {--farbton:#ffc2b5;--feld:#543632;--titelfarbe:#703644}
 .uebersicht :is(h2,h3) {font-size:1.07rem;line-height:1.35}
 .uebersicht .titelzeile h2 {margin-right:auto}
 #ki-ausblick .titelzeile{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}
 #ki-ausblick .titelzeile h2{margin:0}
 #ki-ausblick .titelzeile>a{display:inline-flex;min-height:44px;align-items:center}
 .uebersicht .titelzeile>a,.uebersicht .monatswerte summary {font-size:.9rem}
-.uebersicht .depotblick h2 a {font-size:1.18rem;color:var(--schrift);text-decoration:none}
+.uebersicht .depotblick h2 a {font-size:1.18rem;color:var(--titelfarbe);text-decoration:none}
 .uebersicht .depotblick h2 a:hover {text-decoration:underline}
 .uebersicht .titelzeile>a{
  display:inline-flex;align-items:center;min-height:44px;font-weight:600;text-decoration-thickness:1px
@@ -1199,22 +1303,22 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 @container(max-width:23em){.depotwerte div:nth-child(3) dt{flex-basis:100%}}
 .depotwerte{
  container-type:inline-size;display:grid;grid-template-columns:minmax(0,1fr);font-variant-numeric:tabular-nums;
- padding:2px 12px;border:1px solid #141614;border-radius:3px;
- background:var(--fenster);box-shadow:var(--mulde)
+ padding:2px 12px;border:2px solid #151c18;border-radius:1px;
+ background:var(--lack),#e6e5d7;color:var(--gravur);box-shadow:inset 0 1px 4px #151c184d,0 1px #fff3
 }
 .depotwerte div{display:flex;justify-content:space-between;align-items:baseline;gap:2px 8px;flex-wrap:wrap;padding-block:9px}
-.depotwerte div+div{border-top:1px solid #ffffff24}
+.depotwerte div+div{border-top:1px solid #9a9f94}
 .depotwerte dt{overflow-wrap:anywhere}
 .depotwerte dd {font-weight:600;margin:0;margin-inline-start:auto;text-align:right}
-.depotwerte div:first-child dd {font-size:1.4rem;line-height:1.25;color:#fff8df}
+.depotwerte div:first-child dd {font-size:1.4rem;line-height:1.25;color:#101613}
 .messwerte .leise {margin-top:5px;font-size:.83rem}
 .messwerte .letzter-auftrag {margin-top:13px;font-size:.95rem}
 .messwerte .letzter-auftrag strong{display:block;color:var(--farbton);font-size:.82rem;margin-bottom:3px;letter-spacing:.045em;text-transform:uppercase}
 .uebersicht .vumeter {margin:0;padding:10px}
-.uebersicht .vumeter svg{width:min(100% - 10px,158px)}
-.uebersicht .vumeter summary {min-height:0;padding:0}
+.uebersicht .vumeter svg{width:min(100% - 24px,158px)}
+.uebersicht .vumeter>summary {min-height:0;padding:0}
 .uebersicht .vumeter b {font-size:.88rem;text-wrap:balance}
-.uebersicht .monatswerte {margin:0;color:#ffd082}
+.uebersicht .monatswerte {margin:0;color:#ffdfaa}
 .uebersicht .monatswerte summary {text-align:center}
 /* Die Monatswerte nutzen unter Depotwerten und Messwerk die ganze Spalte. */
 .uebersicht .vergleich:has(>.monatswerte){display:contents}
@@ -1227,7 +1331,7 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 #zeitstrahl,#ki-ausblick{
  margin-block:8px;padding:14px 24px;
  border:2px solid #141614;border-radius:3px;
- background:var(--schattierung),var(--lack),var(--platte);
+ background:var(--schattierung),var(--lack),var(--flaeche);
  box-shadow:var(--guss)
 }
 #zeitstrahl{
@@ -1243,14 +1347,12 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 }
 #zeitstrahl .zeitfolge h3{
  display:flex;gap:14px;align-items:center;margin:0;padding:8px 14px;
- font-size:.84rem;line-height:1.45;letter-spacing:.105em;text-transform:uppercase;
+ font:600 1rem/1.3 var(--schmal);letter-spacing:.09em;text-transform:uppercase;
  color:var(--text);text-shadow:0 -1px #000;background:var(--lack),#34423f;
  border-bottom:2px solid #121412;box-shadow:inset 0 0 0 1px #ffffff14
 }
 #zeitstrahl .zeitfolge h3::after{
- content:"";flex:1;height:7px;border-block:1px solid #171b18;
- background:repeating-linear-gradient(90deg,transparent 0 5px,#14171499 5px 6px,#ffffff17 6px 7px);
- box-shadow:inset 0 1px #ffffff21,0 1px #ffffff21
+ content:"";flex:1;height:1px;background:#9ba79c
 }
 .zeitstrahl{list-style:none;padding:0;margin:0}
 .zeitstrahl li{padding:9px 14px}
@@ -1298,9 +1400,10 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 #ki-ausblick :is(dl,table){width:100%;margin:12px 0 0}
 #ki-ausblick table{border-collapse:separate;border-spacing:0 5px}
 #ki-ausblick dl>div{display:grid;grid-template-columns:10.5rem 1fr;margin-top:6px}
+#ki-ausblick dd{max-inline-size:none}
 #ki-ausblick :is(dt,th){
  padding:9px 16px;min-width:0;width:10.5rem;align-content:center;vertical-align:middle;
- text-align:center;text-transform:uppercase;letter-spacing:.06em;font-weight:700;font-size:.81rem;
+ text-align:center;text-transform:uppercase;letter-spacing:.085em;font:600 1rem/1.3 var(--schmal);
  background:var(--emaille);color:#1d1f1e;border:1px solid #171916;
  box-shadow:inset 0 0 0 2px #eee6d4,inset 0 0 0 3px #8a8370,0 1px 2px #0009
 }
@@ -1349,15 +1452,117 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 }
 
 @media(forced-colors:active){
- .nav-seiten a[aria-current=page],.kopfrahmen .profilwahl>[aria-current=true]{border-bottom:4px solid Highlight}
+ .kopfrahmen .profilwahl>[aria-current=true]{border-bottom:4px solid Highlight}
  #not-halt button{color:ButtonText;border:2px solid ButtonText}
  #not-halt button:focus-visible,main h2 a:focus-visible{outline-color:Highlight}
  #not-halt button span,#not-halt button span::after,.profilwahl::before,.glas,.statuslampe-licht{border:2px solid ButtonText}
  .profilwahl::after{border-radius:2px;width:12px;height:32px;background:ButtonText;clip-path:polygon(50% 0,100% 30%,100% 100%,0 100%,0 30%)}
- .nav-logo text:first-child{display:none}
- .nav-logo text:last-child{fill:LinkText}
+ .nav-logo svg{forced-color-adjust:none;color:LinkText}
+ .nav-seiten a,.betriebspaar b,.zaehlwerk dd{border:2px solid ButtonText}
+ .nav-seiten a[aria-current=page]{border-bottom:4px solid Highlight}
  .statuslampe-licht,.glas{clip-path:none;border-radius:50%}
  .statuslampe-licht::before,.glas::before{forced-color-adjust:none;background:var(--fuellung,Canvas);box-shadow:none}
  .vumeter svg{forced-color-adjust:none}
  .zaehlwerk span:last-child>i:last-of-type{border-bottom:2px solid CanvasText}
+}
+
+/* Namensleisten im Klappfach, gleiche Schrift wie auf der Bedienplatte. */
+#mehr .tierstand{min-width:0}
+#mehr .tierstand b{
+ display:block;color:#f5f0de;font:600 1.03rem/1.25 var(--schmal,var(--schrift));
+ text-transform:uppercase;letter-spacing:.085em;
+}
+#mehr .tierstand b::after{content:none}
+#mehr .tierstand b::before{display:inline-block;width:1em}
+#mehr [data-tier],#mehr .tierstand small{padding-inline-start:1.04rem}
+#mehr [data-tier]{display:block;color:var(--leise);font-size:.92rem}
+#mehr [data-licht=an] [data-tier]{color:#fff2cb}
+#mehr .statuslampe-name{font:600 .97rem/1.25 var(--schmal,var(--schrift));letter-spacing:.08em}
+@media (forced-colors:none){
+ #mehr .statuslampe-name{
+  background:var(--emaille);color:#18211e;text-shadow:none;
+  box-shadow:inset 0 1px #fff9,inset 0 -1px #999e90,0 1px 2px #0007;
+  border:1px solid #131916;border-radius:1px;padding:3px 12px;
+ }
+ #mehr .kopffigur summary:focus-visible,#mehr .statuslampe>summary:focus-visible{
+  outline:3px solid #ffe6a4;outline-offset:-4px
+ }
+}
+@container(max-width:26rem){
+ #mehr .kopffigur summary{gap:9px;padding-inline:10px}
+ #mehr .statuslampe-name{letter-spacing:.04em}
+}
+@container(max-width:20rem){
+ #mehr .tierstand b{letter-spacing:.015em}
+ #mehr [data-tier],#mehr .tierstand small{padding-inline-start:0}
+ #mehr .statuslampe-name{padding-inline:6px;max-width:100%}
+}
+@media (forced-colors:active){
+ #mehr :is(.kopffigur,.statuslampe)>summary:focus-visible{outline:2px solid Highlight;outline-offset:-3px}
+}
+
+/* Geschliffenes Meldeglas. Farben und Kontaktzustände kommen aus der Anzeige. */
+@media (forced-colors:none){
+ .statuslampe-licht,.glas{
+  background:
+   radial-gradient(circle,#111614 0 47%,#acaea0 49%,#40473f 52%,#1a201e 54%,transparent 56%),
+   linear-gradient(155deg,#fff3,transparent 36%,#0004),
+   conic-gradient(from 330deg,#c8cabe 60deg,#878e86 60deg 120deg,#515951 120deg 180deg,
+    #6d746a 180deg 240deg,#929a90 240deg 300deg,#b2b7a9 300deg);
+ }
+ .statuslampe-licht::before,.glas::before{
+  background:
+   radial-gradient(ellipse 42% 23% at 39% 20%,#fffff569,transparent 79%),
+   radial-gradient(circle,transparent 48%,#15191255 64%,#080d0c 73%),
+   repeating-linear-gradient(90deg,#12161224 0 1px,#fff9d30c 1px 2px,transparent 2px 3px),
+   radial-gradient(circle at 50% 47%,var(--kern,transparent) 0%,var(--glas,var(--rest,transparent)) 37% 58%,#131611 72%),
+   #171e1c;
+  box-shadow:inset 0 1px 2px #070d0c,0 0 0 1px #0f1411,0 0 5px var(--licht,transparent);
+ }
+ .statuslampe-licht::after,.glas::after{
+  content:"";position:absolute;inset:23%;border-radius:50%;pointer-events:none;
+  box-shadow:inset 0 -1px var(--licht,transparent),0 0 0 1px #15181126;
+  background:radial-gradient(ellipse 29% 14% at 39% 13%,#fff9,transparent);
+  transform:rotate(-25deg);
+ }
+}
+
+/* Die emaillierten Zeichen sind dekorativ, der Klartext bleibt im Feld. */
+.kopffigur .werkzeichen,.handelskarte-figur .werkzeichen{
+ border-radius:50%;box-shadow:0 0 0 1px #0f1917,0 1px 2px 1px #0006;
+ forced-color-adjust:none;
+}
+@media(min-width:601px){
+ .kopffigur .werkzeichen{width:42px;height:42px}
+}
+.kopffiguren[data-otter=dran] .werkzeichen .otter-pfote{stroke:none}
+@media(forced-colors:active){
+ .kopffigur .werkzeichen,.handelskarte-figur .werkzeichen{box-shadow:none}
+}
+
+/* Werkuhr. Die vorhandenen Uhrzeiten, Drehwinkel und schmalen Ansichten bleiben erhalten. */
+.laufuhr{
+ --blatt:#f2efdd;
+ background:
+  radial-gradient(circle,#171c19 0 11%,var(--blatt) 12% 41%,transparent 42%),
+  repeating-conic-gradient(from -6deg,#171c19 0 12deg,transparent 12deg 90deg),
+  radial-gradient(circle,var(--blatt) 0 50%,transparent 51%),
+  repeating-conic-gradient(from -3.2deg,#171c19 0 6.4deg,var(--blatt) 6.4deg 30deg);
+ border-color:#191e1c;
+ box-shadow:inset 0 0 0 1px #cbcabb,inset 0 1px 2px 1px #27291c54,
+  0 -1px 0 1px #9ca398,0 0 0 2px #0c100e,0 2px 0 2px #ffffff38,0 3px 4px 1px #0007;
+}
+.laufuhr::before,.laufuhr::after{background:#121613}
+.laufuhr::before{height:31%;width:10%}
+.laufuhr::after{
+ height:43%;width:6%;
+ background:radial-gradient(circle at 50% 100%,#b89555 0 .72px,transparent .92px),#121613;
+}
+@media (forced-colors:none){
+ .zeitfolge li:has(>.laufuhr)>b{
+  color:#18221f;background:var(--emaille);border:1px solid #111915;
+  border-radius:1px;letter-spacing:.035em;text-align:center;
+  font:650 1rem/1.35 var(--schmal,var(--schrift));font-variant-numeric:tabular-nums;
+  box-shadow:inset 0 1px #fff9,inset 0 -1px #a4a493,0 1px 2px #0007;
+ }
 }

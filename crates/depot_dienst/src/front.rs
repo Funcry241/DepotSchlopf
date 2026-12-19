@@ -8,11 +8,25 @@ use depot_kern::{BeraterId, Zeitpunkt};
 use depot_lage::html::maskiere;
 use std::fmt::Write as _;
 
-pub const LOGO: &str = r##"<svg viewBox="0 0 220 38" width="220" height="38" aria-hidden="true">
-<g font-size="26" font-weight="800" letter-spacing="1.5">
-<text x="2" y="29" fill="#121412" textLength="216" lengthAdjust="spacingAndGlyphs">DepotSchlopf</text>
-<text x="2" y="27" fill="#e6e1d2" textLength="216" lengthAdjust="spacingAndGlyphs">DepotSchlopf</text>
-</g></svg>"##;
+// Schmale Gravurschrift und Werkzeichen bleiben auch ohne installierte DIN-Schrift gleich.
+pub const LOGO: &str = r#"<svg viewBox="0 0 246 38" width="246" height="38" aria-hidden="true">
+<title>DepotSchlopf</title>
+<g fill="none" stroke="currentColor">
+<circle cx="19" cy="19" r="17" stroke-width="2"/>
+<path stroke-width="2.4" d="M11 9H18A10 10 0 0 1 18 29H11ZM24 14H12A2.5 2.5 0 0 0 12 19H22A2.5 2.5 0 0 1 22 24H11"/>
+<path stroke-width="2.8" d="M49 8H54Q60 8 60 14V24Q60 30 54 30H49Z
+M77 8H67V30H77M67 18H75
+M83 31V8H89Q94 8 94 13V15Q94 20 89 20H83
+M100 13A5.5 5.5 0 0 1 111 13V25A5.5 5.5 0 0 1 100 25Z
+M116 8H129M122.5 8V31
+M144 13C144 5.5 133.5 5.5 133.5 13C133.5 20 144.5 17 144.5 25C144.5 32.5 133 32.5 133 25
+M161 14V13A5.5 5.5 0 0 0 150 13V25A5.5 5.5 0 0 0 161 25V24
+M167 7V31M167 18H178M178 7V31
+M185 7V30H195
+M199 13A5.5 5.5 0 0 1 210 13V25A5.5 5.5 0 0 1 199 25Z
+M217 31V8H223Q228 8 228 13V15Q228 20 223 20H217
+M234 31V8H245M234 18H243"/>
+</g></svg>"#;
 
 pub(super) fn get(
     d: &Dienst,
