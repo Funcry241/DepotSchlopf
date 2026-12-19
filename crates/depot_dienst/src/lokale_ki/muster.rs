@@ -18,6 +18,7 @@ use ablage::Stand;
 use lernen::{Fall, Tipp, fehler};
 
 const MAX: u64 = 128_000;
+const KOPF: &str = "v2 ";
 const DATEI: &str = "musterstand.txt";
 
 pub(super) fn offen(daten: &Path, s: &depot_journal::Stand, jetzt: Zeitpunkt) -> Option<usize> {
@@ -32,7 +33,10 @@ pub(super) fn offen(daten: &Path, s: &depot_journal::Stand, jetzt: Zeitpunkt) ->
         return None;
     }
     if let Ok(Some(text)) = datei(&ordner(daten).join(DATEI), MAX)
-        && let Some((n, frist)) = text.lines().next().and_then(|z| z.split_once(' '))
+        && let Some((n, frist)) = text
+            .strip_prefix(KOPF)
+            .and_then(|t| t.lines().next())
+            .and_then(|z| z.split_once(' '))
         && n.parse::<usize>().ok() == Some(anzahl)
         && (frist == "-"
             || Datum::lies(frist)
@@ -57,12 +61,13 @@ pub(super) fn anzeigen(daten: &Path, html: &mut String) {
     }
 }
 
+/// Bei fehlenden Rohbelegen bleibt die Prüfung im nächsten Stundenfenster fällig.
 pub(super) fn pruefen(
     daten: &Path,
     jetzt: Zeitpunkt,
     n: usize,
     stop: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let seit = Instant::now();
     let pfad = daten.join("journal.txt");
     let mut schritt = || {
@@ -104,18 +109,22 @@ pub(super) fn pruefen(
         "Fehlende Rohbelege · {} · verworfen · {}",
         b.ohne_rohbeleg, b.verworfen
     );
+    if b.ohne_rohbeleg > 0 {
+        bericht.naechste = Some(tag);
+    }
     let frist = bericht
         .naechste
         .map_or_else(|| "-".into(), |z| z.to_string());
     let text = format!(
-        "{n} {frist}\nStand {} · {} Fälle mit Horizont\n{}\n{}",
+        "{KOPF}{n} {frist}\nStand {} · {} Fälle mit Horizont\n{}\n{}",
         zeit_text(jetzt),
         alle.len(),
         format_args!("{}\n{}", bericht.bilanz(), lernen::stand(&alle, tag)),
         bericht.text
     );
     schritt()?;
-    crate::werkbank::schreibe_ganz(&ordner.join(DATEI), &text)
+    crate::werkbank::schreibe_ganz(&ordner.join(DATEI), &text)?;
+    Ok(b.ohne_rohbeleg > 0)
 }
 
 #[derive(Default)]

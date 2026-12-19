@@ -601,4 +601,110 @@ mod tests {
         fs::remove_dir_all(&wurzel).map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    #[cfg(unix)]
+    fn simulation_ohne_antwort(daten: &Path) -> Result<(std::path::PathBuf, String), String> {
+        use depot_journal::{Journal, KiAufruf, KiAufrufErgebnis, KiZweck};
+        use depot_kern::{BeraterId, abdruck::sha256_hex, json::zitiere};
+        use std::fs;
+        let ordner = daten.join("roh/ki");
+        fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+        let mut j = Journal::oeffnen(&daten.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
+        let tag = Datum::lies("2026-11-06").ok_or("Tag")?;
+
+        let e = j
+            .reserviere_fuer(BeraterId::Maus, tag, 1, KiZweck::Simulation)
+            .map_err(|e| format!("{e:?}"))?;
+        let system = format!("DepotSchlopf Langfrist v1 {}", sha256_hex(b"42"));
+        let text = "- SAP (DE0007164600, Aktie): 100,00 EUR\nBelegte Termine und Nachrichten:\n- Ereignis 1: <Testmeldung>\n\nTopflage:\nPlan";
+        let frage = format!(
+            r#"{{"instructions":{},"input":{}}}"#,
+            zitiere(&system),
+            zitiere(text)
+        );
+        let ausgabe = r#"{"langfrist":[{"isin":"DE0007164600","ereignis_nr":1,"risiko":"Zins","eingepreist":"stabil","basis":"<Testthese>","gegenfall":"Kosten steigen","signal":"Zinsaufwand","widerlegung":"steigende Zinsquote","plan":"prüfen","dann":"meiden","chance3":60,"chance6":40}]}"#;
+        let antwort = format!(
+            r#"{{"status":"completed","output":[{{"type":"message","content":[{{"type":"output_text","text":{}}}]}}]}}"#,
+            zitiere(ausgabe)
+        );
+        let ablegen = |roh: &str| -> Result<String, String> {
+            let hash = sha256_hex(roh.as_bytes());
+            fs::write(ordner.join(format!("{hash}.txt")), roh).map_err(|e| e.to_string())?;
+            Ok(hash)
+        };
+        let hash = ablegen(&antwort)?;
+        j.belege_ki_aufruf(&KiAufruf {
+            nr: e.buchungsnummer(),
+            anbieter: "openai".into(),
+            modell: "Test".into(),
+            vorlage: sha256_hex(system.as_bytes()),
+            frage: Some(ablegen(&frage)?),
+            antwort: Some(hash.clone()),
+            token_ein: Some(100),
+            token_aus: Some(100),
+            ergebnis: KiAufrufErgebnis::Beantwortet,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+        j.rechne_ki_ab(&e.abrechnung(100, 100).ok_or("Abrechnung")?)
+            .map_err(|e| format!("{e:?}"))?;
+
+        let pfad = ordner.join(format!("{hash}.txt"));
+        fs::remove_file(&pfad).map_err(|e| e.to_string())?;
+        Ok((pfad, antwort))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rohbeleg_im_naechsten_fenster() -> Result<(), String> {
+        use std::fs;
+        for alt in [None, Some(""), Some("1 -"), Some("1 2027-01-01")] {
+            let wurzel = std::env::temp_dir().join(crate::neues_token());
+            let daten = wurzel.join("daten");
+            fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
+            let journal = daten.join("journal.txt");
+            depot_journal::Journal::einrichten(&journal).map_err(|e| format!("{e:?}"))?;
+            let (pfad, antwort) = simulation_ohne_antwort(&daten)?;
+            let vorher = fs::read(&journal).map_err(|e| e.to_string())?;
+            Steuerung {
+                an: true,
+                ..Steuerung::default()
+            }
+            .speichern(&daten)?;
+            let stand = daten.join("lokale-ki/musterstand.txt");
+            let lesen = || fs::read_to_string(&stand).map_err(|e| e.to_string());
+            let zeit = |h, m| {
+                Zeitpunkt::frankfurt(Datum::lies("2026-11-07").ok_or("Tag")?, h, m, 0).ok_or("Zeit")
+            };
+            let mut d = probedienst(&wurzel, "ok");
+            takt::automatisch(&d, zeit(12, 0)?);
+            warte_auf_ruhe(&d)?;
+            assert!(lesen()?.contains("Fehlende Rohbelege · 1"));
+            if let Some(kopf) = alt {
+                if !kopf.is_empty() {
+                    fs::write(&stand, format!("{kopf}\nFehlende Rohbelege · 1"))
+                        .map_err(|e| e.to_string())?;
+                }
+                d = probedienst(&wurzel, "ok");
+            }
+            fs::write(pfad, antwort).map_err(|e| e.to_string())?;
+            takt::automatisch(&d, zeit(12, 55)?);
+            warte_auf_ruhe(&d)?;
+            assert!(lesen()?.contains("Fehlende Rohbelege · 1"));
+            takt::automatisch(&d, zeit(13, 5)?);
+            warte_auf_ruhe(&d)?;
+            let fertig = lesen()?;
+            assert!(
+                fertig.contains("2 Fälle mit Horizont")
+                    && fertig.contains("Fehlende Rohbelege · 0"),
+                "Altstand {alt:?}: {fertig}"
+            );
+            takt::automatisch(&d, zeit(14, 10)?);
+            warte_auf_ruhe(&d)?;
+            assert_eq!(lesen()?, fertig);
+            assert_eq!(fs::read(&journal).map_err(|e| e.to_string())?, vorher);
+            assert!(!wurzel.join("starts").exists() && !daten.join("starts").exists());
+            fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
 }

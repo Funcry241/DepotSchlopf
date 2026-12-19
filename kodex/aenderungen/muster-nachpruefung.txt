@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Fehlende Rohbelege der Papierthesen im nächsten erlaubten Stundenfenster erneut prüfen, auch nach einem Neustart.
+pfade:
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/lokale_ki/auftrag.rs
+crates/depot_dienst/src/lokale_ki/muster.rs

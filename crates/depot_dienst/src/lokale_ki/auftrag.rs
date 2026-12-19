@@ -211,7 +211,12 @@ impl Auftrag {
         };
         let muster_fehler = self.vorlage.muster.is_some_and(|n| {
             self.schritt("Langzeitmuster prüfen");
-            super::muster::pruefen(&self.daten, self.zeit, n, &self.abbruch).is_err()
+            let ergebnis = super::muster::pruefen(&self.daten, self.zeit, n, &self.abbruch);
+            // Nachgereichte Dateien ändern den Journalabdruck nicht.
+            if matches!(ergebnis, Ok(true)) {
+                self.vorlage.stand = None;
+            }
+            ergebnis.is_err()
         });
         let (entladen, verschoben) = if self.vorlage.offen.is_empty() {
             (true, muster_fehler)
