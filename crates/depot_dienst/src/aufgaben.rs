@@ -63,7 +63,7 @@ enum StandDerAufgabe {
 pub(crate) struct Aufgabenstand {
     liste: Vec<Aufgabe>,
     weg: String,
-    vollstaendig: bool,
+    hinweise: Vec<&'static str>,
 }
 
 struct Aufgabe {
@@ -127,14 +127,14 @@ fn anzahl(aufgaben: &[Aufgabe]) -> usize {
         .count()
 }
 
-fn karten(aufgaben: &[Aufgabe], vollstaendig: bool, weg: &str) -> String {
+fn karten(aufgaben: &[Aufgabe], hinweise: &[&str], weg: &str) -> String {
     use StandDerAufgabe::{Erledigt, Jederzeit, Noetig};
     let mut html = String::from(
         "<section><p><a href=\"/einrichtung\">Zurück zur Einrichtung</a></p><h2>Deine Aufgaben</h2>",
     );
     html.push_str(weg);
-    if !vollstaendig {
-        html.push_str(LESEFEHLER);
+    if !hinweise.is_empty() {
+        zeige_hinweise(&mut html, hinweise);
     } else if anzahl(aufgaben) == 0 {
         html.push_str("<p>Du musst gerade nichts tun.</p>");
     }
@@ -170,10 +170,17 @@ pub(super) fn app_einrichtung(d: &Dienst) -> String {
     format!(r#"<section id="ntfy-app"><h2>ntfy-App · optional</h2>{inhalt}</section>"#)
 }
 
-fn papier(d: &Dienst, jetzt: Zeitpunkt, aufgaben: &mut Vec<Aufgabe>) -> bool {
+fn papier(
+    d: &Dienst,
+    jetzt: Zeitpunkt,
+    aufgaben: &mut Vec<Aufgabe>,
+    hinweise: &mut Vec<&'static str>,
+) {
     let konto = crate::ibkr_papier::konto(d);
     let stand = ib_gateway_start::anmeldehinweis(d, konto.as_deref(), jetzt);
-    let mut vollstaendig = stand.is_ok();
+    if stand.is_err() {
+        hinweise.push("Papier-Gateway · Letzter Abruf unklar. Prüfe die Papierverbindung.");
+    }
     let (anmeldung, geschlossen) = stand.unwrap_or((Anmeldung::Offen, false));
     match anmeldung {
         Anmeldung::Noetig => aufgaben.push(Aufgabe::neu(
@@ -230,7 +237,9 @@ fn papier(d: &Dienst, jetzt: Zeitpunkt, aufgaben: &mut Vec<Aufgabe>) -> bool {
     }
     if let Some(konto) = konto {
         let faellig = papierrahmen_faellig(d, jetzt, &konto);
-        vollstaendig &= faellig.is_some();
+        if let Err(grund) = faellig {
+            hinweise.push(grund);
+        }
         let stand = rahmen_stand(faellig.unwrap_or(false));
         aufgaben.push(
             Aufgabe::neu(
@@ -243,7 +252,6 @@ fn papier(d: &Dienst, jetzt: Zeitpunkt, aufgaben: &mut Vec<Aufgabe>) -> bool {
             .als(stand),
         );
     }
-    vollstaendig
 }
 
 fn rahmen_stand(faellig: bool) -> StandDerAufgabe {
@@ -254,16 +262,21 @@ fn rahmen_stand(faellig: bool) -> StandDerAufgabe {
     }
 }
 
-fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt, konto: &str) -> Option<bool> {
+fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt, konto: &str) -> Result<bool, &'static str> {
     use depot_journal::jahresrahmen::papierrahmen_laden;
     let daten = d.wurzel.join("daten");
-    let tag = jetzt.frankfurt_tag()?;
-    let rahmen = papierrahmen_laden(&daten, konto, tag).ok()?;
+    let tag = jetzt
+        .frankfurt_tag()
+        .ok_or("Papier-Jahresrahmen · Datum unklar.")?;
+    let rahmen = papierrahmen_laden(&daten, konto, tag)
+        .map_err(|_| "Papiergeld · Prüfe den gespeicherten Jahresrahmen.")?;
     let pfad = daten.join("ibkr-papier").join(konto).join("journal.txt");
-    if !Journal::eingerichtet(&pfad).ok()? {
-        return Some(false);
+    if !Journal::eingerichtet(&pfad).map_err(|fehler| rahmen_fehler(&fehler))? {
+        return Ok(false);
     }
-    Journal::pruefe_lesend(&pfad, |s| {
+    // Reine Anzeige wie bei den Praxisproben. Ein laufender Auftrag darf
+    // das Journal offen halten. Änderungen während der Prüfung bleiben sichtbar.
+    Journal::pruefe_im_hintergrund(&pfad, u64::MAX, &mut || Ok(()), |s, _, _, _, _| {
         let Some(rest) = s.langfrist_orders_rest_mit_rahmen(tag, rahmen) else {
             return false;
         };
@@ -271,7 +284,16 @@ fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt, konto: &str) -> Option<boo
         rest.saturating_mul(5) <= rahmen.orders
             || gebuehren.saturating_mul(5) <= i128::from(rahmen.gebuehren.0)
     })
-    .ok()
+    .map_err(|fehler| rahmen_fehler(&fehler))
+}
+
+const BELEGT: &str = "Das IBKR-Papierjournal ist gerade belegt. Prüfe den Jahresrahmen nach dem laufenden Auftrag erneut.";
+
+fn rahmen_fehler(fehler: &JournalFehler) -> &'static str {
+    match fehler {
+        JournalFehler::Belegt => BELEGT,
+        _ => "Papier-Jahresrahmen · Prüfe das IBKR-Papierjournal unter Papierabgleich.",
+    }
 }
 
 fn kontoaufgabe(d: &Dienst, schritt: crate::echtstand::Kontoschritt) -> Option<Aufgabe> {
@@ -382,10 +404,15 @@ fn budgetaufgabe(paket: KiBudgetPaket, bestaetigt: bool) -> Aufgabe {
     .als(stand)
 }
 
-fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>, status: crate::echtstand::Anzeige) -> bool {
+fn echt(
+    d: &Dienst,
+    aufgaben: &mut Vec<Aufgabe>,
+    status: crate::echtstand::Anzeige,
+    hinweise: &mut Vec<&'static str>,
+) {
     use crate::echtstand::Freigabe;
     use depot_journal::bereich::{Bereich, Echt};
-    let mut vollstaendig = true;
+
     match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
         Ok(None) => aufgaben.push(
             Aufgabe::neu(
@@ -398,7 +425,11 @@ fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>, status: crate::echtstand::Anzei
             .als(StandDerAufgabe::Jederzeit),
         ),
         Ok(Some(_)) => {
-            vollstaendig &= !status.fehler;
+            if status.fehler {
+                hinweise.push(
+                    "Echtgeld · Prüfe Kontostand, Uhrzeit und Nachweise unter Weg zum Echtgeld.",
+                );
+            }
             aufgaben.push(erstaufgabe(status.freigabe));
             if status.ungeklaert() {
                 aufgaben.push(Aufgabe::neu("echt-versand","Offenen Auftrag bei IBKR prüfen","Echtgeld",
@@ -407,7 +438,10 @@ fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>, status: crate::echtstand::Anzei
             }
             aufgaben.extend(kontoaufgabe(d, status.konto));
             let budget = crate::hello::budgetstatus(d);
-            vollstaendig &= budget.is_some();
+            if budget.is_none() {
+                hinweise
+                    .push("Echtgeld · Prüfe KI-Budget und Freigabeschlüssel in der Einrichtung.");
+            }
             if let Some(budget) = budget {
                 if !budget.externer_schluessel || status.freigabe == Freigabe::Schluessel {
                     let link = if budget.schluessel_vorhanden {
@@ -436,21 +470,48 @@ fn echt(d: &Dienst, aufgaben: &mut Vec<Aufgabe>, status: crate::echtstand::Anzei
                 .als(StandDerAufgabe::Jederzeit),
             );
         }
-        Err(_) => vollstaendig = false,
+        Err(_) => hinweise.push("Echtgeld · Prüfe die Zuordnung des Echtkontos."),
     }
-    vollstaendig
 }
 
-fn einrichtung(d: &Dienst, u: &dyn crate::Umwelt, aufgaben: &mut Vec<Aufgabe>) -> bool {
+fn einrichtung(
+    d: &Dienst,
+    u: &dyn crate::Umwelt,
+    aufgaben: &mut Vec<Aufgabe>,
+    hinweise: &mut Vec<&'static str>,
+) {
     use crate::werkbank::Art;
     use depot_lage::SchluesselStand;
     let daten = d.wurzel.join("daten");
     let journal = Journal::eingerichtet(&daten.join("journal.txt"));
     let (protokoll, fehler) = crate::anbieterprotokoll(&daten);
-    let mut vollstaendig = journal.is_ok() && fehler == 0;
+    if journal.is_err() {
+        hinweise.push("Papiergeld · Prüfe das lokale Papierjournal und den zugehörigen Vermerk.");
+    }
+    if fehler != 0 {
+        hinweise.push("Anbieterprotokoll · Prüfe die Einträge in anbieter.txt.");
+    }
     for wer in crate::schluessel::ALLE {
         let stand = crate::schluessel_stand(u.schluessel(wer), &protokoll, wer.protokoll());
-        vollstaendig &= stand != SchluesselStand::Unbekannt;
+        if stand == SchluesselStand::Unbekannt {
+            hinweise.push(match wer {
+                crate::schluessel::Wer::Kursquelle => {
+                    "Alpha Vantage · Prüfe den Schlüsselstatus in der Einrichtung."
+                }
+                crate::schluessel::Wer::KursquelleUs => {
+                    "Tiingo · Prüfe den Schlüsselstatus in der Einrichtung."
+                }
+                crate::schluessel::Wer::Berater(depot_kern::BeraterId::Maus) => {
+                    "Maus · Prüfe den Schlüsselstatus in der Einrichtung."
+                }
+                crate::schluessel::Wer::Berater(depot_kern::BeraterId::Dachs) => {
+                    "Dachs · Prüfe den Schlüsselstatus in der Einrichtung."
+                }
+                crate::schluessel::Wer::Gemini => {
+                    "Gemini · Prüfe den Schlüsselstatus in der Einrichtung."
+                }
+            });
+        }
         if matches!(
             stand,
             SchluesselStand::Fehlt | SchluesselStand::Abgelehnt(_)
@@ -504,7 +565,6 @@ fn einrichtung(d: &Dienst, u: &dyn crate::Umwelt, aufgaben: &mut Vec<Aufgabe>) -
             formular,
         ));
     }
-    vollstaendig
 }
 
 fn sammeln(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Aufgabenstand {
@@ -521,7 +581,10 @@ fn sammeln(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Aufgabenstand
     );
     let daten = d.wurzel.join("daten");
     let verwechselt = depot_journal::bereichshalt::ist_kontoverwechslung(&daten);
-    let mut vollstaendig = verwechselt.is_ok();
+    let mut hinweise = Vec::new();
+    if verwechselt.is_err() {
+        hinweise.push("Not-Halt · Der Status einer möglichen Kontoverwechslung ist unklar. Prüfe beide Gateways.");
+    }
     if verwechselt == Ok(true) {
         aufgaben.push(Aufgabe::neu("gateway-konten","In beiden IB Gateways das angemeldete Konto prüfen","Papiergeld und Echtgeld",
             "Die Zuordnung stimmt nicht. Neue Aufträge sind gesperrt. Prüfe beide Konten erneut und melde das falsche Konto im zugehörigen Gateway ab.",
@@ -530,7 +593,9 @@ fn sammeln(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Aufgabenstand
     let ruhe = !d.sperre().update_wartet_auf_ruhe();
     if ruhe && !crate::desktopdialog::offen(d, "bereichshalt") {
         let angebot = depot_journal::bereichshalt::papier_angebot(&daten, jetzt);
-        vollstaendig &= angebot.is_ok();
+        if angebot.is_err() {
+            hinweise.push("Papiergeld · Prüfe den Halt und den Wiederanlauf.");
+        }
         if let Ok(Some(angebot)) = angebot {
             aufgaben.push(Aufgabe::neu("papier-halt", format!("Halt prüfen · {}", angebot.grund()), "Papiergeld",
             "Prüfe zuerst den Grund. Lass den Halt bestehen, solange du unsicher bist. Nur du kannst den Wiederanlauf am Windows-Rechner bestätigen.",
@@ -538,14 +603,14 @@ fn sammeln(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Aufgabenstand
         }
     }
     // Bei einem Lesefehler alle übrigen Quellen trotzdem auswerten.
-    vollstaendig &= papier(d, jetzt, &mut aufgaben);
+    papier(d, jetzt, &mut aufgaben, &mut hinweise);
     let echtstand = crate::echtstand::lesen(d, jetzt);
-    vollstaendig &= echt(d, &mut aufgaben, echtstand.status);
-    vollstaendig &= einrichtung(d, u, &mut aufgaben);
+    echt(d, &mut aufgaben, echtstand.status, &mut hinweise);
+    einrichtung(d, u, &mut aufgaben, &mut hinweise);
     Aufgabenstand {
         liste: aufgaben,
         weg: echtstand.weg.clone(),
-        vollstaendig,
+        hinweise,
     }
 }
 
@@ -625,7 +690,9 @@ fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> std::sync::Arc<
         std::sync::Arc::new(Aufgabenstand {
             liste: Vec::new(),
             weg: String::new(),
-            vollstaendig: false,
+            hinweise: vec![
+                "Die Anzeige hat sich während des Lesens geändert. Rufe die Aufgaben erneut auf.",
+            ],
         })
     })
 }
@@ -669,7 +736,7 @@ pub(super) fn gateway_aufgaben(
 
 pub(super) fn lampe(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
     let liste = stand(d, u, jetzt);
-    tafel(&liste.liste, liste.vollstaendig)
+    tafel(&liste.liste, &liste.hinweise)
 }
 
 fn rang(anker: &str) -> u8 {
@@ -692,7 +759,8 @@ fn faellige(liste: &[Aufgabe]) -> Vec<&Aufgabe> {
     faellig
 }
 
-fn tafel(liste: &[Aufgabe], vollstaendig: bool) -> String {
+fn tafel(liste: &[Aufgabe], hinweise: &[&str]) -> String {
+    let vollstaendig = hinweise.is_empty();
     let faellig = faellige(liste);
     let n = faellig.len();
     let licht = if n > 0 {
@@ -706,7 +774,11 @@ fn tafel(liste: &[Aufgabe], vollstaendig: bool) -> String {
         r#"<div class="otterlampe{licht}" data-faellig="{n}" role="group" aria-label="Aufgaben"><span class="glas" aria-hidden="true"></span><div class="meldungen" aria-live="polite" aria-atomic="true">"#
     );
     if n == 0 && !vollstaendig {
-        html.push_str(r#"<a id="tafel-alle" class="offen" href="/aufgaben"><b>Otter</b>Aufgaben nicht lesbar</a>"#);
+        let _ = write!(
+            html,
+            r#"<a id="tafel-alle" class="offen" href="/aufgaben"><b>Otter</b>{}</a>"#,
+            hinweistitel(hinweise)
+        );
     } else if n == 0 {
         html.push_str(
             r#"<a id="tafel-alle" href="/aufgaben"><b>Otter</b>Keine fällige Aufgabe</a>"#,
@@ -735,8 +807,27 @@ fn tafel(liste: &[Aufgabe], vollstaendig: bool) -> String {
     html
 }
 
-const LESEFEHLER: &str =
-    r#"<p class="offen">Aufgaben nicht lesbar · Die Liste kann unvollständig sein.</p>"#;
+const LESEFEHLER: &str = "Einzelne Aufgaben nicht lesbar";
+
+fn hinweistitel(hinweise: &[&str]) -> &'static str {
+    if hinweise == [BELEGT] {
+        "Papierjournal in Benutzung"
+    } else {
+        LESEFEHLER
+    }
+}
+
+fn zeige_hinweise(html: &mut String, hinweise: &[&str]) {
+    let titel = hinweistitel(hinweise);
+    let _ = write!(
+        html,
+        r#"<div class="offen" role="status"><strong>{titel}</strong><ul>"#
+    );
+    for hinweis in hinweise {
+        let _ = write!(html, "<li>{}</li>", maskiere(hinweis));
+    }
+    html.push_str("</ul></div>");
+}
 
 fn grund(a: &Aufgabe) -> &'static str {
     match a.anker {
@@ -777,12 +868,12 @@ pub(super) fn startseite(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) ->
 fn kurzliste(stand: &Aufgabenstand, grenze: usize) -> String {
     let aufgaben = faellige(&stand.liste);
     let mut html = String::from(r#"<h3><a id="aufgaben-alle" href="/aufgaben">Deine Aufgaben</a>"#);
-    if stand.vollstaendig || !aufgaben.is_empty() {
+    if stand.hinweise.is_empty() || !aufgaben.is_empty() {
         let _ = write!(html, " ({})", aufgaben.len());
     }
     html.push_str("</h3>");
-    if !stand.vollstaendig {
-        html.push_str(LESEFEHLER);
+    if !stand.hinweise.is_empty() {
+        zeige_hinweise(&mut html, &stand.hinweise);
     } else if aufgaben.is_empty() {
         html.push_str(r#"<p class="erledigt">Alles erledigt</p>"#);
     }
@@ -828,7 +919,7 @@ fn seite(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt, abfrage: &str) -> 
 
 fn teil(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
     let stand = stand(d, u, jetzt);
-    let karten = karten(&stand.liste, stand.vollstaendig, &stand.weg);
+    let karten = karten(&stand.liste, &stand.hinweise, &stand.weg);
     format!("{}{karten}", seiten::marke(&d.start))
 }
 
@@ -857,12 +948,12 @@ mod tests {
         ] {
             let stand = Aufgabenstand {
                 liste: vec![budgetaufgabe(paket, bestaetigt)],
-                vollstaendig: true,
+                hinweise: Vec::new(),
                 weg: String::new(),
             };
             let ziel = "href=\"/aufgaben#echtgeld-ki-budget\"";
-            let lampe = tafel(&stand.liste, true);
-            let html = karten(&stand.liste, true, "");
+            let lampe = tafel(&stand.liste, &[]);
+            let html = karten(&stand.liste, &[], "");
             assert_eq!(anzahl(&stand.liste), usize::from(noetig));
             assert_eq!(lampe.contains(ziel), noetig);
             assert_eq!(kurzliste(&stand, usize::MAX).contains(ziel), noetig);
@@ -880,10 +971,10 @@ mod tests {
         for (freigabe, n) in [(Wartet, 0), (Schluessel, 0), (Faellig, 1), (Gueltig, 0)] {
             let stand = Aufgabenstand {
                 liste: vec![erstaufgabe(freigabe)],
-                vollstaendig: true,
+                hinweise: Vec::new(),
                 weg: String::new(),
             };
-            let lampe = tafel(&stand.liste, true);
+            let lampe = tafel(&stand.liste, &[]);
             let kurz = kurzliste(&stand, usize::MAX);
             let ziel = "href=\"/aufgaben#echt-erstfreigabe\"";
             assert_eq!(anzahl(&stand.liste), n);
@@ -894,7 +985,7 @@ mod tests {
                 lampe.contains("Echtgeld · Persönliche Freigabe mit YubiKey"),
                 n == 1
             );
-            let karte = karten(&stand.liste, true, "");
+            let karte = karten(&stand.liste, &[], "");
             assert_eq!(karte.matches("id=\"echt-erstfreigabe\"").count(), 1);
             assert!(karte.contains("/aufgaben/erstfreigabe\""));
             assert_eq!(
@@ -915,14 +1006,14 @@ mod tests {
                 a("app").als(StandDerAufgabe::Erledigt),
                 a("budget").als(StandDerAufgabe::Jederzeit),
             ],
-            true,
+            &[],
         );
         assert!(html.contains("Otter gefragt · 1/2"));
         assert!(html.contains("Echtgeld · Prüfen &amp; klären"));
         assert!(html.find("#gateway-konten") < html.find("#zeitplan"));
         assert_eq!(html.matches("data-meldung=").count(), 2);
-        assert!(!tafel(&[a("gateway")], true).contains("tafel-weiter"));
-        assert!(!tafel(&[], true).contains("otterlampe an"));
+        assert!(!tafel(&[a("gateway")], &[]).contains("tafel-weiter"));
+        assert!(!tafel(&[], &[]).contains("otterlampe an"));
     }
 
     #[test]
@@ -937,7 +1028,7 @@ mod tests {
                 a("app").als(StandDerAufgabe::Erledigt),
                 a("budget").als(StandDerAufgabe::Jederzeit),
             ],
-            vollstaendig: true,
+            hinweise: Vec::new(),
             weg: String::new(),
         };
         let kurz = kurzliste(&stand, 3);
@@ -947,9 +1038,22 @@ mod tests {
         assert!(kurzliste(&stand, usize::MAX).contains("#zeitplan"));
         stand.liste.clear();
         assert!(kurzliste(&stand, 3).contains("Alles erledigt"));
-        stand.vollstaendig = false;
+        stand.hinweise.push("Anbieterprotokoll");
         let fehler = kurzliste(&stand, 3);
         assert!(!fehler.contains("Alles erledigt") && fehler.contains(LESEFEHLER));
+    }
+
+    #[test]
+    fn belegtes_journal_und_mehrere_quellen_bleiben_unterscheidbar() {
+        let belegt = rahmen_fehler(&JournalFehler::Belegt);
+        let karte = karten(&[], &[belegt], "");
+        assert!(karte.contains("Papierjournal in Benutzung"));
+        assert!(tafel(&[], &[belegt]).contains("Papierjournal in Benutzung"));
+        assert!(!karte.contains(LESEFEHLER) && !karte.contains("Du musst gerade nichts tun."));
+        let fehler = rahmen_fehler(&JournalFehler::Halt("intern".into()));
+        let seite = karten(&[], &[fehler, "Anbieterprotokoll"], "");
+        assert!(seite.contains("IBKR-Papierjournal") && seite.contains("Anbieterprotokoll"));
+        assert!(!seite.contains("intern"));
     }
 
     #[test]
@@ -962,7 +1066,7 @@ mod tests {
             String::new(),
         )
         .als(StandDerAufgabe::Erledigt)];
-        let html = karten(&aufgaben, true, "");
+        let html = karten(&aufgaben, &[], "");
         assert!(html.contains("Du musst gerade nichts tun."));
         assert!(html.contains("id=\"probe\"><summary>"));
     }
