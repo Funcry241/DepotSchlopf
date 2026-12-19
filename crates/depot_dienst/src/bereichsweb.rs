@@ -297,6 +297,19 @@ fn auftragsstand(d: &Dienst, jetzt: depot_kern::Zeitpunkt) -> String {
     )
 }
 
+fn lernbericht(bereich: &Bereich<Echt>, jetzt: depot_kern::Zeitpunkt) -> String {
+    let Some(text) = jetzt
+        .frankfurt_tag()
+        .and_then(|tag| bereich.lernbericht(tag))
+    else {
+        return "<p>Langzeitlernen · offen. Für den Bericht fehlt ein bestätigter Depotwert der letzten sieben abgeschlossenen Tage oder ein eindeutiger Kontobeleg.</p>".into();
+    };
+    format!(
+        r#"<details open><summary>Langzeitlernen · Echtgeld · Beratungsgrundlage für Maus und Dachs</summary><pre>{}</pre><button type="button" data-protokoll-kopieren>Bericht kopieren</button> <span role="status"></span><p>Nur das Echtjournal zählt. Je Tag gilt der letzte beobachtete Wert. Der Vergleichswert liegt 30 bis 37 Tage zurück. Das Monatsziel darf um höchstens sieben Tage überschritten werden. Je Gruppe zählen mindestens drei vorherige Zeiträume. Vor jeder neuen Beobachtung erhält ein Anstieg die geschätzte Chance (Anstiege + 1) / (Fälle + 2). Die Gegenprobe vergleicht den mittleren quadratischen Fehler in Prozentpunkten zum Quadrat mit der Schätzung über alle Ausgangslagen.</p><p>Diese Ansicht versendet nichts. Externe Erstmeinungen benötigen ein freigegebenes KI-Profil und Budget. Der Handel bleibt regelbasiert.</p></details>"#,
+        maskiere(&text)
+    )
+}
+
 fn echt_leseansicht(
     d: &Dienst,
     daten: &Path,
@@ -316,9 +329,12 @@ fn echt_leseansicht(
         Err(grund) => return Some(fehler(409, &grund.to_string())),
     };
     let inhalt = if bereich.is_some() && pfad == "/echt/depot" {
-        auftragsstand(d, jetzt)
-    } else if bereich.is_some() {
-        format!("<p>{hinweis}</p>")
+        format!(
+            r#"{}<p><a href="/echt/gespraeche">Lernbericht für Maus und Dachs</a></p>"#,
+            auftragsstand(d, jetzt)
+        )
+    } else if let Some(b) = &bereich {
+        format!("<p>{hinweis}</p>{}", lernbericht(b, jetzt))
     } else {
         format!(r#"<p>{hinweis}</p><p><a href="{EINRICHTUNG}">Echtgeld einrichten</a></p>"#)
     };

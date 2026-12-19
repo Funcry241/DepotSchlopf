@@ -344,6 +344,9 @@ impl<N: Netz> KiBerater<N> {
         {
             frage::ausfuehrungsschluss(&mut frage, &self.universum, jetzt);
         }
+        if erlaubnis.ist_echt() {
+            return self.mit_echthinweis(frage, system, erlaubnis);
+        }
         let Some(hinweise) = self.zuarbeit.hinweise(lage.ereignisse, &frage) else {
             return frage;
         };
@@ -357,6 +360,32 @@ impl<N: Netz> KiBerater<N> {
         );
         if erlaubnis.eingabe_passt(&inhalt) {
             ergaenzt
+        } else {
+            frage
+        }
+    }
+
+    fn mit_echthinweis(&self, frage: String, system: &str, erlaubnis: &AufrufErlaubnis) -> String {
+        if self.simulation || self.vorbereitung.is_some() || self.antwortmodus == Antwortmodus::Kurz
+        {
+            return frage;
+        }
+        let Some(hinweis) = self
+            .gespraechszeit()
+            .and_then(Zeitpunkt::frankfurt_tag)
+            .and_then(|tag| erlaubnis.echt_lernhinweis(self.wer, tag))
+        else {
+            return frage;
+        };
+        let erweitert =
+            format!("{frage}\n\nLokaler Lernbericht für die unabhängige Erstmeinung\n{hinweis}");
+        if erlaubnis.eingabe_passt(&Anbieter::anfrage_mit_modell(
+            erlaubnis.modellwahl(),
+            erlaubnis.deckel(),
+            system,
+            &erweitert,
+        )) {
+            erweitert
         } else {
             frage
         }
@@ -417,13 +446,13 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
         );
         let f = if let Some(bp) = self
             .mindesteinsatz_bp
-            .filter(|_| self.vorbereitung.is_none())
+            .filter(|_| self.vorbereitung.is_none() && !erlaubnis.ist_echt())
         {
             format!("{f}\nDer Papier-Mindesteinsatz für diesen Topf beträgt {bp} Basispunkte.")
         } else {
             f
         };
-        let zusatz = if lage.topf.id().berater() == self.wer {
+        let zusatz = if !erlaubnis.ist_echt() && lage.topf.id().berater() == self.wer {
             rueckblick
         } else {
             ""
@@ -1546,14 +1575,22 @@ impl<N: Netz> Berater for KiBerater<N> {
         rueckblick: &str,
     ) -> Antwort {
         let (system, f) = self.erstfrage(lage, bilanz, rueckblick, &erlaubnis);
-        let (f, modell_gesendet) = self.frage_mit_schlopfmodell(f, &system, &erlaubnis);
+        let (f, modell_gesendet) = if erlaubnis.ist_echt() {
+            (f, None)
+        } else {
+            self.frage_mit_schlopfmodell(f, &system, &erlaubnis)
+        };
         let f = self.ergaenze_frage(f, lage, &system, &erlaubnis);
         let system = self.simulationsauftrag(system, &f, &erlaubnis);
         self.mindesteinsatz_grund = None;
         self.thesenpruefung = None;
         self.belegverwerfungen.clear();
         self.kaufthesen = None;
-        let (f, gefragt) = self.quellenfrage(f, &system, lage, &erlaubnis);
+        let (f, gefragt) = if erlaubnis.ist_echt() {
+            (f, false)
+        } else {
+            self.quellenfrage(f, &system, lage, &erlaubnis)
+        };
         let e = self.fragen(
             &erlaubnis,
             &system,

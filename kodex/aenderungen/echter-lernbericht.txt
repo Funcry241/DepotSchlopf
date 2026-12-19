@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Getrennte Lernberichte aus bestätigten Echtwerten für die Anzeige und bereits gebuchte Erstmeinungen bereitstellen.
+pfade:
+crates/depot_berater/src/ki.rs
+crates/depot_dienst/src/bereichsweb.rs
+crates/depot_journal/src/bereich.rs
+crates/depot_journal/src/bereich/lernbericht.rs
+crates/depot_journal/src/bereich/lernbericht/tests.rs
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/datei/ki_bereichsprobe.rs
+crates/depot_journal/src/kasse.rs

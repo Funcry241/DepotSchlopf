@@ -44,6 +44,8 @@ pub struct AufrufErlaubnis {
     deckel: KiDeckel,
     auswahl: Modellwahl,
     zweck: KiZweck,
+    bereich: KiKontobereich,
+    lernbereich: Option<Box<crate::bereich::Bereich<crate::bereich::Echt>>>,
     _siegel: siegel::Siegel,
 }
 
@@ -61,8 +63,46 @@ impl AufrufErlaubnis {
             deckel,
             auswahl,
             zweck,
+            bereich: KiKontobereich::Papier,
+            lernbereich: None,
             _siegel: siegel::Siegel::neu(),
         }
+    }
+
+    pub(crate) fn mit_lernbereich(
+        mut self,
+        bereich: Option<KiKontobereich>,
+        daten: Option<&std::path::Path>,
+    ) -> Self {
+        self.bereich = bereich.unwrap_or(KiKontobereich::Papier);
+        if self.ist_echt() && self.zweck == KiZweck::Erstmeinung {
+            self.lernbereich = daten
+                .and_then(|pfad| {
+                    crate::bereich::Bereich::<crate::bereich::Echt>::laden(pfad)
+                        .ok()
+                        .flatten()
+                })
+                .map(Box::new);
+        }
+        self
+    }
+
+    /// Für die Trennung von Papierzusätzen und Echtgeldberatung.
+    pub fn ist_echt(&self) -> bool {
+        self.bereich == KiKontobereich::Echt
+    }
+
+    /// Die Kontozuordnung stammt ausschließlich aus der bestätigten Reservierung.
+    pub fn echt_lernhinweis(&self, wer: BeraterId, tag: Datum) -> Option<String> {
+        if wer != self.buchung.berater || tag != self.buchung.datum {
+            return None;
+        }
+        self.lernbereich.as_ref()?.lernbericht(tag)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hat_lernbereich(&self) -> bool {
+        self.lernbereich.is_some()
     }
 
     /// Nur eine plausible Anbieterabrechnung kann eine Reservierung vermindern.
