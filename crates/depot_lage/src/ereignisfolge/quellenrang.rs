@@ -221,6 +221,12 @@ mod tests {
             BTreeMap::from([(1, (bis, 0)), (2, (bis, -9)), (3, (bis, 0)), (4, (bis, 0))]);
         assert_eq!(paar.auswerten(stand, &werte), None);
         assert_eq!(paar.auswerten(bis, &werte), Some((4, 630_930, 1_000_000)));
+        werte.insert(2, (bis, 9));
+        assert_eq!(paar.auswerten(bis, &werte), Some((4, 630_930, 1_000_000)));
+        werte.insert(2, (bis, 0));
+        assert_eq!(paar.auswerten(bis, &werte), None);
+        werte.insert(2, (bis, i64::MIN));
+        assert_eq!(paar.auswerten(bis, &werte), Some((4, 630_930, 1_000_000)));
         werte.insert(1, (stand, 0));
         assert_eq!(paar.auswerten(bis, &werte), None);
         werte.remove(&1);
