@@ -111,7 +111,7 @@ pub(crate) fn echt_kurz(
     auftrag: &str,
     startgeld: Option<Cent>,
     auftrag_offen: bool,
-) -> String {
+) -> Kurz {
     if lage.gesamt.is_none()
         && !auftrag_offen
         && let [topf] = lage.toepfe.as_slice()
@@ -123,6 +123,14 @@ pub(crate) fn echt_kurz(
     kurz(&lage, jetzt, "echt", auftrag, startgeld)
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct Kurz {
+    pub html: String,
+    pub gesamt: Option<Cent>,
+    pub heute: Option<Cent>,
+    pub erfolg: Option<Cent>,
+}
+
 /// Gleiche Bewertung und gleiche Bargeldsumme wie in den Depotdetails.
 /// Der Echtgeld-Auftragsstatus kommt ausschließlich aus dem bestätigten Echtbericht.
 fn kurz(
@@ -131,7 +139,7 @@ fn kurz(
     profil: &str,
     auftrag: &str,
     startgeld: Option<Cent>,
-) -> String {
+) -> Kurz {
     let betrag = |feld: &str, wert: Option<Cent>| {
         wert.map_or_else(
             || "OFFEN".to_owned(),
@@ -160,13 +168,28 @@ fn kurz(
         ),
         _ => String::new(),
     };
-    format!(
+    let html = format!(
         r#"<dl class="depotwerte"><div><dt>Depotwert</dt><dd>{gesamt}</dd></div><div><dt>Bargeld</dt><dd>{bar}</dd></div><div><dt>Gewinn/Verlust seit Start</dt><dd>{ergebnis}</dd></div>{tag}</dl><p class="leise">{datum}</p><p class="letzter-auftrag"><strong>Letzter Auftrag</strong> {}</p>"#,
         maskiere(auftrag)
-    )
+    );
+    let heute = match lage.tagesergebnis {
+        Tagesergebnis::Belegt { tag, betrag, .. } if Some(tag) == jetzt.frankfurt_tag() => {
+            Some(betrag)
+        }
+        _ => None,
+    };
+    Kurz {
+        html,
+        gesamt: lage.gesamt,
+        heute,
+        erfolg: lage
+            .gesamt
+            .zip(startgeld)
+            .and_then(|(g, s)| g.checked_sub(s)),
+    }
 }
 
-pub(crate) fn papier_kurz(d: &crate::Dienst, jetzt: Zeitpunkt) -> Option<String> {
+pub(crate) fn papier_kurz(d: &crate::Dienst, jetzt: Zeitpunkt) -> Option<Kurz> {
     let mut cache = d
         .depot_lesecache
         .lock()
@@ -697,6 +720,9 @@ pub fn inhalt(d: &crate::Dienst, jetzt: Zeitpunkt, zeitraum: Zeitraum) -> (Strin
         depot_lage::html::ausfuehrungsbilanz(&lage, &mut text);
         let verlauf = depotverlauf(stand, &werte);
         let ab = jetzt.frankfurt_tag().and_then(|heute| zeitraum.ab(heute));
+        text.push_str(
+            r#"<details id="depot-rueckblick"><summary>Entwicklung und Handelsbilanz</summary>"#,
+        );
         entwicklung(im_zeitraum(&verlauf, ab), startgeld, zeitraum, &mut text);
         if let Some(heute) = jetzt.frankfurt_tag() {
             depot_lage::leerlauf::html(stand, &verlauf, heute, &mut text);
@@ -708,6 +734,7 @@ pub fn inhalt(d: &crate::Dienst, jetzt: Zeitpunkt, zeitraum: Zeitraum) -> (Strin
             &depot_kern::Grenzen::standard(),
             &mut text,
         );
+        text.push_str("</details>");
         reifeampel(d, stand, &werte, jetzt, &mut text);
         text.push_str("<p class=\"leise\">Nur Papiergeld. Depotwerte zum abgerundeten Cent, Einstand aufgerundet. Offene Ergebnisse werden vor dem Abrunden summiert.</p>");
         true
@@ -759,7 +786,7 @@ mod tests {
     fn reines_echtbargeld_verlangt_keinen_kurs_aber_einen_eindeutigen_stand() -> Result<(), String>
     {
         let jetzt = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeitpunkt")?;
-        let anzeige = |d: DepotLage, offen| echt_kurz(d, jetzt, "Probe", None, offen);
+        let anzeige = |d: DepotLage, offen| echt_kurz(d, jetzt, "Probe", None, offen).html;
         let fehlt = "Depotwert</dt><dd>OFFEN";
         let mut d = lage();
         assert!(

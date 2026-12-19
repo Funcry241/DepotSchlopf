@@ -315,6 +315,18 @@ impl Probe {
     }
 }
 
+pub(super) fn kurz(m: &Messung) -> Option<(String, String)> {
+    let p = Probe::aus(m)?;
+    let n = p.etf.differenzen.len();
+    let t = m.tage.get(n.checked_sub(1)?)?;
+    let differenz = p.netto.checked_sub(t.halten.netto)?;
+    let e_wert = dezimal(p.etf.vorteil.e);
+    Some((
+        differenz.to_string(),
+        format!("Tag {n} von {N} · e = {e_wert}"),
+    ))
+}
+
 pub(super) fn auswertung(m: &Messung) -> (String, Option<String>) {
     let Some(p) = Probe::aus(m) else {
         return ("Urteil offen · Nettowerte nicht auswertbar.".into(), None);
@@ -404,6 +416,29 @@ mod tests {
     // Der Test des mittleren Log-Ertrags und die Verhältnis-Wette haben
     // verschiedene Nullhypothesen. Extreme synthetische Faktoren dienen
     // ausschließlich zur Prüfung der Grenze, nicht zur Kursmodellierung.
+    #[test]
+    fn lage_nur_mit_festen_tagen_und_demselben_e_wert() -> Result<(), String> {
+        let mut m = probe(0, 2).ok_or("Probe")?;
+        let p = Probe::aus(&m).ok_or("Paar")?;
+        let (v, t) = kurz(&m).ok_or("Kurzansicht")?;
+        let tag = m.tage.last().ok_or("Tag")?;
+        assert_eq!(
+            v,
+            tag.forschung
+                .netto
+                .checked_sub(tag.halten.netto)
+                .ok_or("Abstand")?
+                .to_string()
+        );
+        assert_eq!(
+            t,
+            format!("Tag 2 von 125 · e = {}", dezimal(p.etf.vorteil.e))
+        );
+        m.tage.clear();
+        assert_eq!(kurz(&m), None);
+        Ok(())
+    }
+
     #[test]
     fn gleiche_logerwartung_kann_die_risikoschwelle_ausloesen() -> Result<(), String> {
         let mut stopps = 0_u32;

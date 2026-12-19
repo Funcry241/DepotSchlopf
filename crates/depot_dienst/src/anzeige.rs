@@ -53,6 +53,7 @@ pub(crate) struct Speicher {
     pub uebersicht: Option<String>,
     pub aufgaben: Option<std::sync::Arc<crate::aufgaben::Aufgabenstand>>,
     pub front: Option<String>,
+    pub lage: Option<std::sync::Arc<crate::lagezeile::Lage>>,
     pub echtstand: Option<std::sync::Arc<crate::echtstand::Stand>>,
     betrieb: u64,
 }
@@ -159,6 +160,7 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
         s.uebersicht = None;
         s.aufgaben = None;
         s.front = None;
+        s.lage = None;
         s.betrieb = s.betrieb.saturating_add(1);
     }
     s
@@ -195,7 +197,15 @@ pub(super) fn takt(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
     crate::http::antwort(200, crate::HTML, takt_text(d, jetzt).as_bytes())
 }
 
+pub(super) fn version(d: &Dienst, jetzt: Zeitpunkt) -> String {
+    let s = lesen(d, jetzt);
+    format!("{}-{}-{}", s.papier.version, s.echt.version, s.betrieb)
+}
+
 pub(crate) fn takt_text(d: &Dienst, jetzt: Zeitpunkt) -> String {
+    let depot = crate::depot_version(d)
+        .map(|v| v.to_string())
+        .unwrap_or_default();
     let pflanzen = crate::ruhegarten::aktiv(d);
     let bereit = !d.update_offen();
     let update = {
@@ -215,7 +225,7 @@ pub(crate) fn takt_text(d: &Dienst, jetzt: Zeitpunkt) -> String {
         s = lesen(d, jetzt);
     }
     format!(
-        r#"<i data-start="{}" data-bereit="{}" data-update-laeuft="{}" data-version="{}-{}-{}" data-pflanzen="{}"></i>"#,
+        r#"<i data-start="{}" data-bereit="{}" data-update-laeuft="{}" data-version="{}-{}-{}" data-depot="{depot}" data-pflanzen="{}"></i>"#,
         d.start,
         if bereit { "ja" } else { "nein" },
         if update { "ja" } else { "nein" },
