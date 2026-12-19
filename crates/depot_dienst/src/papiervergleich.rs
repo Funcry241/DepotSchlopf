@@ -316,6 +316,10 @@ fn einzelzeile(stand: &Stand, start: Datum, t: &Tag, jetzt: Zeitpunkt) -> String
     )
 }
 
+pub(super) fn kurz(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Option<(String, String)> {
+    urteil::kurz(&lesen(daten, stand, jetzt).ok()?.fest)
+}
+
 pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
     let archiv = wechsel::archiv(daten, stand, jetzt, None);
     let Tagesstand {

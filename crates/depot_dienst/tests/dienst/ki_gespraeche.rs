@@ -929,7 +929,7 @@ fn otter_auf_live_bleibt_ausserhalb_der_aktualisierten_teile() -> Result<(), Str
     let zeit = donnerstag(12, 0)?;
     let html = get(&d, "/papier/", zeit);
     assert_eq!(html.matches("class=\"otter\"").count(), 1);
-    assert!(html.contains("prefers-reduced-motion:no-preference"));
+    assert!(stil(&d, &html, zeit)?.contains("prefers-reduced-motion:no-preference"));
     assert!(html.contains("</div>\n<div class=\"otter\" aria-hidden=\"true\">"));
     for pfad in ["/teil/kopf", "/teil/live", "/einrichtung"] {
         assert!(!get(&d, pfad, zeit).contains("class=\"otter\""), "{pfad}");

@@ -1554,7 +1554,7 @@ test('Pflanzenbewuchs aus verhindert den Atlasabruf und beendet laufende Abrufe'
 });
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({EventSource,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,sprung=null}={}) {
+function browser({EventSource,erststand=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,sprung=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const haltKlassen=new Set(), hinweis={}, beobachter=[];
   const pilz={classList:{toggle(name,an){if(an)haltKlassen.add(name);else haltKlassen.delete(name);}}};
@@ -1567,6 +1567,7 @@ function browser({EventSource,takt=false,parts=0,response=()=>reply(health()),hr
   const element=()=>({attribute:{},wechsel:[],textContent:'',getAttribute(n){return this.attribute[n]??null;},setAttribute(n,v){this.attribute[n]=v;this.wechsel.push([n,v]);}});
   const herz=element(),figuren=element(),dachs=element(),maus=element(),otter=element();
   const elements=Array.from({length:parts},(_,i)=>({
+    dataset:erststand?{abdruck:'a'.repeat(64)}:{},
     html:'alt',werte:[],fokuspunkte:new Map(),
     appendChild(fragment){this.innerHTML=fragment.html;},
     get innerHTML(){return this.html;},
@@ -1605,6 +1606,7 @@ function browser({EventSource,takt=false,parts=0,response=()=>reply(health()),hr
     if(id.startsWith('schritt-'))return fokuselement??null;
     return budget?.ids[id]??fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
   },querySelector:s=>{
+    if(s==='meta[name="erststand"]')return erststand?{content:erststand}:null;
     if(s==='#not-halt')return pilz;
     if(s==="[data-pilz] output")return haltausgabe;
     if(s===".otterlampe")return tafel;
@@ -1637,6 +1639,21 @@ function browser({EventSource,takt=false,parts=0,response=()=>reply(health()),hr
     async advance(ms){const end=now+ms;for(let i=0;i<200;i++){const due=[...timers.entries()].filter(([,t])=>t.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!due)break;timers.delete(due[0]);now=due[1].at;due[1].f();await new Promise(r=>setImmediate(r));}now=end;}
   };
 }
+test('Erststand spart Teilabrufe und beim nächsten Takt kommt nur die Änderung',async()=>{
+  let kanal;
+  class Quelle { constructor(){kanal=this;} close(){} }
+  const urls=['/teil/live','/teil/kopf','/teil/journal'];
+  const b=browser({EventSource:Quelle,erststand:'1-1-1',takt:true,parts:3,urls,response:u=>
+    u==='/teil/takt'?reply(health()+'<i data-version="1-1-1"></i>'):
+    reply(JSON.stringify({'/teil/journal':['b'.repeat(64),'neu']}))});
+  await b.advance(0);
+  assert.deepEqual(b.requests.map(r=>r.url),['/teil/takt']);
+  kanal.onmessage({data:health()+'<i data-version="1-1-2"></i>'});
+  await b.advance(0);
+  assert.deepEqual(b.requests.map(r=>r.url),['/teil/takt','/teil/staende']);
+  assert.deepEqual(b.elements.map(e=>e.html),['alt','alt','neu']);
+  assert.equal(b.requests[1].options.headers['X-Teile'],urls.map(u=>u+':'+ 'a'.repeat(64)).join(','));
+});
 function kanalpaar(response,url='/teil/live') {
   const quellen=[];
   class Quelle {

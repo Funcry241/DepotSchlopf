@@ -128,6 +128,15 @@ impl Cache {
         Some(eintraege)
     }
 
+    pub(super) fn heute(&self, daten: &Path, tag: Datum) -> Option<usize> {
+        let pfad = daten.join("gespraeche").join(format!("{tag}.jsonl"));
+        let vorher = dateistand(&pfad)?;
+        let liste = self.tag(daten, tag, || {
+            gespraeche::lesen(daten, tag).map(|(e, _)| e.into_iter().map(Kurz::from).collect())
+        })?;
+        (Some(vorher) == dateistand(&pfad)).then(|| liste.iter().filter(|e| e.gefragt).count())
+    }
+
     pub(crate) fn gemini_verlauf(
         &self,
         daten: &Path,

@@ -1,0 +1,31 @@
+klasse: Funktion
+zweck: Die Anzeige schneller laden und Depotstände, Messung und Aufgaben auf jeder Seite zusammenfassen.
+pfade:
+crates/depot_dienst/src/anzeige.rs
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/aufgaben.rs
+crates/depot_dienst/src/depotseite.rs
+crates/depot_dienst/src/echtstand.rs
+crates/depot_dienst/src/echtstand/auftrag.rs
+crates/depot_dienst/src/front.rs
+crates/depot_dienst/src/gemeinsam.rs
+crates/depot_dienst/src/http.rs
+crates/depot_dienst/src/lagezeile.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/neuroschlopf.rs
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_dienst/src/papiervergleich/urteil.rs
+crates/depot_dienst/src/schmuck.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/statuspanel.rs
+crates/depot_dienst/src/teilstand.rs
+crates/depot_dienst/src/zeitstrahl_ki.rs
+crates/depot_dienst/tests/dienst/aufgaben.rs
+crates/depot_dienst/tests/dienst/depot.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_dienst/tests/dienst/hello.rs
+crates/depot_dienst/tests/dienst/ki_gespraeche.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/dienst/main.rs
+crates/depot_dienst/tests/update.rs

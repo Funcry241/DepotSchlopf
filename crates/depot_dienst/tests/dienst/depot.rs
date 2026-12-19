@@ -470,7 +470,8 @@ fn depot_ohne_technik() -> Result<(), String> {
         "Reserviert",
         "DE0007164600",
     ] {
-        assert!(!html.contains(roh), "{roh}");
+        let (_, depot) = html.split_once("id=\"teil\"").ok_or("Depotinhalt fehlt")?;
+        assert!(!depot.contains(roh), "{roh}");
     }
     Ok(())
 }

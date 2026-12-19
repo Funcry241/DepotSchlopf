@@ -19,7 +19,7 @@ pub(super) enum Journalstand {
 pub(super) struct Bericht {
     pub art: Journalstand,
     pub html: String,
-    pub kurz: Option<String>,
+    pub kurz: Option<crate::depotseite::Kurz>,
     pub fenster: bool,
 }
 

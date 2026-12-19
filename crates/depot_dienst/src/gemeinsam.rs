@@ -178,9 +178,23 @@ fn spalte(
 fn inhalt(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
     let (papier, echt) = bereichsstaende(d, jetzt);
     let stand = echtstand::lesen(d, jetzt);
-    let echt = spalte(d, jetzt, &echt, stand.kurz.as_deref(), true);
-    let papierwerte = crate::depotseite::papier_kurz(d, jetzt);
-    let papier = spalte(d, jetzt, &papier, papierwerte.as_deref(), false);
+    let echt = spalte(
+        d,
+        jetzt,
+        &echt,
+        stand.kurz.as_ref().map(|k| k.html.as_str()),
+        true,
+    );
+    let lage = crate::lagezeile::lesen(d, jetzt);
+    let papierwerte = &lage.papier;
+    let termin = maskiere(lage.termin.as_deref().unwrap_or("–"));
+    let papier = spalte(
+        d,
+        jetzt,
+        &papier,
+        papierwerte.as_ref().map(|k| k.html.as_str()),
+        false,
+    );
     let aufgaben = aufgaben::startseite(d, u, jetzt);
     let daten = d.wurzel.join("daten");
     let tag = jetzt.frankfurt_tag();
@@ -212,7 +226,7 @@ fn inhalt(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
         format!(
             r#"<div class="uebersicht">
         <div class="betriebszeile"><p><strong>Aktuell</strong> {}</p><p class="datenquelle{warnung}"><a href="/einrichtung#quellen">Datenbasis</a> · {datenstand}</p></div>
-        {echt}{papier}{zeitstrahl}
+        {echt}{papier}<p class="ereignistermin"><strong>Nächster Börsentermin</strong> {termin}</p>{zeitstrahl}
         <section id="offene-aufgaben">{aufgaben}</section>{ki}</div>"#,
             maskiere(&arbeit)
         )
@@ -221,7 +235,10 @@ fn inhalt(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
 
 fn startseite(d: &Dienst, u: &dyn Umwelt, abfrage: &str, jetzt: Zeitpunkt) -> Vec<u8> {
     let zeilen = uebersicht(d, u, jetzt);
-    let inhalt = format!(r#"<div id="hauptseite" data-teil="/teil/gemeinsam">{zeilen}</div>"#);
+    let hash = depot_kern::abdruck::sha256_hex(zeilen.as_bytes());
+    let inhalt = format!(
+        r#"<div id="hauptseite" data-abdruck="{hash}" data-teil="/teil/gemeinsam">{zeilen}</div>"#
+    );
     let html = seiten::gemeinsamer_rahmen(
         "/",
         seiten::meldung(abfrage),

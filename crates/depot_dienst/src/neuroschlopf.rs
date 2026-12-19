@@ -417,6 +417,21 @@ fn aktivitaet_html(d: &Dienst, anzeige: &Anzeige, ein: &Result<bool, String>) ->
     html
 }
 
+pub(super) fn kurz(d: &Dienst, jetzt: Zeitpunkt) -> Option<String> {
+    let heute = jetzt.frankfurt_tag()?;
+    let anzeige = d.neuro.lock().unwrap_or_else(PoisonError::into_inner);
+    let f = anzeige.fertig.as_ref()?;
+    let n = f
+        .offene_thesen
+        .iter()
+        .filter(|t| t.gueltig_bis >= heute)
+        .count();
+    Some(format!(
+        "Offene Thesen {n} · geprüft {}",
+        depot_lage::zeit_text(f.geprueft)
+    ))
+}
+
 pub(crate) fn aktivitaetsfragment(d: &Dienst) -> String {
     let ein = einstellung(&d.wurzel.join("daten"));
     let anzeige = d.neuro.lock().unwrap_or_else(PoisonError::into_inner);
@@ -627,6 +642,7 @@ pub(crate) fn seite(
             (gespeichert.as_ref(), None, None)
         }
     };
+    html.push_str(r#"<details id="neuro-auswertungen"><summary>Marktreaktionen, Modell und Thesen im Detail</summary>"#);
     marktreaktionen_html(
         &mut html,
         anzeige
@@ -639,6 +655,7 @@ pub(crate) fn seite(
     }
     aufrufe.schlopfmodell(&mut html);
     thesen_html(&mut html, bild, pruefungen);
+    html.push_str("</details>");
     if let Some(b) = bild {
         html.push_str("<details><summary>Alle neuen Belege</summary>");
         ergebnis_html(&mut html, b, eingaben);

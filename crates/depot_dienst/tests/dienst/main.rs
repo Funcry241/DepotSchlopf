@@ -560,3 +560,12 @@ mod live;
 mod lokale_ki;
 mod papier_wiederanlauf;
 mod update_leiste;
+
+fn stil(d: &Dienst, html: &str, t: Zeitpunkt) -> Result<String, String> {
+    let pfad = html
+        .split_once(r#"rel="stylesheet" href=""#)
+        .and_then(|(_, s)| s.split_once('"'))
+        .ok_or("Stil fehlt")?
+        .0;
+    Ok(get(d, pfad, t))
+}
