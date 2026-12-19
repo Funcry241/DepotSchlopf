@@ -44,6 +44,14 @@ pub trait Netz {
 #[derive(Debug)]
 pub struct Https(ureq::Agent);
 
+pub(crate) fn tls_config() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .build()
+}
+
 impl Https {
     pub fn neu() -> Https {
         Self::mit_zeitgrenze(ZEITGRENZE)
@@ -51,13 +59,7 @@ impl Https {
 
     pub(crate) fn mit_zeitgrenze(zeitgrenze: Duration) -> Https {
         let config = ureq::Agent::config_builder()
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .unversioned_rustls_crypto_provider(std::sync::Arc::new(
-                        rustls::crypto::aws_lc_rs::default_provider(),
-                    ))
-                    .build(),
-            )
+            .tls_config(tls_config())
             .https_only(true)
             .max_redirects(0)
             .timeout_global(Some(zeitgrenze))

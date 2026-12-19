@@ -4,6 +4,7 @@ pfade:
 Cargo.lock
 Cargo.toml
 crates/depot_berater/Cargo.toml
+crates/depot_berater/src/lokal.rs
 crates/depot_berater/src/netz.rs
 crates/depot_sammler/Cargo.toml
 crates/depot_sammler/src/netz.rs
