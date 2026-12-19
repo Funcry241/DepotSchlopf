@@ -12,6 +12,7 @@ use depot_kern::{Boerse, Cent, Datum, Zeitpunkt};
 use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
 
 mod auswahl;
+mod steuer;
 mod urteil;
 
 const PRUEFUNG: &str = "Wir zählen nur Xetra-Tage. Auch an reinen US-Handelstagen muss der Papierabschluss vorliegen. Nach 125 Xetra-Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Bei zeitlich abhängigen Renditen können Fehlalarme häufiger sein. Wir stoppen, sobald der e-Wert für einen Nachteil gegen R0 oder R3 mindestens 20 erreicht. Diese Risikoschwelle gilt je Vergleich. Für beide zusammen kann die Fehlalarmquote über 5 % liegen. Der Stopp bezieht sich auf das Verhältnis der Wachstumsfaktoren. Die Hauptprüfung der logarithmischen Renditen entfällt dann. Keine Freigabe für Echtgeld.";
@@ -194,6 +195,10 @@ fn reihen(t: &Tag) -> [(&'static str, &Wert); 4] {
     ]
 }
 
+fn schaetzung(wert: Option<Cent>) -> String {
+    wert.map_or_else(|| "offen".into(), |w| differenz(w, START))
+}
+
 fn differenz(wert: Cent, basis: Cent) -> String {
     wert.checked_sub(basis)
         .map_or_else(|| "offen".into(), |w| w.to_string())
@@ -296,16 +301,23 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
         s.push_str(
             r#"<table><thead><tr><th>Reihe</th><th class="z">Seit Start</th></tr></thead><tbody>"#,
         );
-        for (name, w) in reihen(t) {
+        let steuer = steuer::verlauf(m.tage.iter().chain(vorlaeufig.as_ref()), true);
+        let nach = steuer.get(&t.tag).copied().unwrap_or_default();
+        for ((name, w), betrag) in reihen(t).into_iter().zip(nach) {
             let _ = write!(
                 s,
                 r#"<tr><th scope="row">{name}</th><td class="z">{}</td></tr>"#,
                 differenz(w.netto, START)
             );
+            let _ = write!(
+                s,
+                r#"<tr><td>nach Steuern (Schätzung)</td><td class="z">{}</td></tr>"#,
+                schaetzung(betrag)
+            );
         }
         let _ = write!(
             s,
-            "</tbody></table><p>R2 gegenüber R0 {}<br>R2 gegenüber R3 {}<br>KI-Kosten {}</p>",
+            "</tbody></table><p>Steuer geschätzt, ohne Gewähr.</p><p>R2 gegenüber R0 {}<br>R2 gegenüber R3 {}<br>KI-Kosten {}</p>",
             differenz(t.forschung.netto, t.halten.netto),
             differenz(t.forschung.netto, t.mechanisch.netto),
             t.ki
@@ -377,8 +389,10 @@ pub(super) fn bericht(
     }
     let _ = writeln!(s, "{PRUEFUNG}\n");
     s.push_str("| Tag | Reihe | Netto | Seit Start | Bargeld | Gebühren |\n|---|---|---:|---:|---:|---:|\n");
+    let steuer = steuer::verlauf(m.tage.iter().chain(heute), false);
     for t in tage.clone() {
-        for (name, w) in reihen(t) {
+        let nach = steuer.get(&t.tag).copied().unwrap_or_default();
+        for ((name, w), betrag) in reihen(t).into_iter().zip(nach) {
             let _ = writeln!(
                 s,
                 "| {} | {name} | {} | {} | {} | {} |",
@@ -388,9 +402,16 @@ pub(super) fn bericht(
                 w.bar,
                 w.gebuehren
             );
+            let _ = writeln!(
+                s,
+                "| {} | {name} nach Steuern (Schätzung) | {} | {} | – | – |",
+                t.tag,
+                betrag.map_or_else(|| "offen".into(), |v| v.to_string()),
+                schaetzung(betrag)
+            );
         }
     }
-    s.push('\n');
+    s.push_str("\nSteuer geschätzt, ohne Gewähr. Export ohne persönlichen Freibetrag.\n\n");
     for t in tage {
         let _ = writeln!(
             s,
@@ -760,6 +781,9 @@ mod tests {
             assert_eq!(folge.lines().count(), 4);
             let anzeige = html(&ort, &stand, jetzt);
             let export = bericht(&ort, &stand, jetzt, tag(18)?, tag(21)?);
+            assert_eq!(anzeige.matches("nach Steuern (Schätzung)").count(), 4);
+            assert_eq!(export.matches("nach Steuern (Schätzung)").count(), 8);
+            assert!(!export.contains("DEPOTSCHLOPF_FREIBETRAG"));
             for text in [
                 "R0",
                 "R1",
@@ -788,6 +812,7 @@ mod tests {
     #[test]
     fn weniger_gebuehren_koennen_einen_rueckstand_umkehren() -> Result<(), String> {
         let wert = |netto, kosten| Wert {
+            steuerbelege: Vec::new(),
             nach_verkauf: None,
             netto: Cent(netto),
             bar: Cent::NULL,

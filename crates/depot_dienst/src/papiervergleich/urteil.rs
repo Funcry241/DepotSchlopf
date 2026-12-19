@@ -326,6 +326,7 @@ mod tests {
 
     fn wert(netto: Cent) -> Wert {
         Wert {
+            steuerbelege: Vec::new(),
             nach_verkauf: Some(netto),
             netto,
             bar: Cent::NULL,

@@ -18,7 +18,16 @@ const RECHNUNG: &str = "Rechnung nicht belegbar";
 const XETRA: Boerse = Boerse::Xetra;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Steuerbeleg {
+    Kauf(Datum, Isin, u64, Cent, Cent),
+    Verkauf(Datum, Isin, Cent),
+    Fondsschluss(Isin, Cent),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wert {
+    /// Nur zur nachgelagerten Schätzung, einschließlich reiner US-Handelstage.
+    pub steuerbelege: Vec<Steuerbeleg>,
     pub netto: Cent,
     /// Zusatzinformation zur Anzeige, weder Buchung noch Eingang des Haupttests.
     /// Bei einer geschlossenen Börse gibt es keinen ausführbaren Schluss für den Tag.
@@ -67,6 +76,7 @@ struct Position {
 
 #[derive(Debug)]
 struct Depot {
+    steuerbelege: Vec<Steuerbeleg>,
     bar: Cent,
     gebuehren: Cent,
     positionen: BTreeMap<Isin, Position>,
@@ -78,6 +88,7 @@ struct Depot {
 impl Default for Depot {
     fn default() -> Self {
         Self {
+            steuerbelege: Vec::new(),
             bar: START,
             gebuehren: Cent::NULL,
             positionen: BTreeMap::new(),
@@ -115,15 +126,20 @@ impl Depot {
     fn bewerten(&mut self, markt: &Belege, tag: Datum, ki: Cent) -> Result<Wert, String> {
         let mut wert = self.bar;
         for (isin, p) in &self.positionen {
-            let volumen = markt
-                .bewertung(isin, tag)?
-                .mal_stueck(p.stueck, Rundung::Ab)
-                .ok_or(RECHNUNG)?;
+            let kurs = markt.bewertung(isin, tag)?;
+            if depot_kern::liste::ETF_ISIN.contains(&isin.als_str())
+                && let Some(cent) = kurs.mal_stueck(1, Rundung::Ab)
+            {
+                self.steuerbelege
+                    .push(Steuerbeleg::Fondsschluss(isin.clone(), cent));
+            }
+            let volumen = kurs.mal_stueck(p.stueck, Rundung::Ab).ok_or(RECHNUNG)?;
             wert = wert.checked_add(volumen).ok_or(RECHNUNG)?;
         }
         self.vortag = wert;
         self.hoch = self.hoch.max(wert);
         Ok(Wert {
+            steuerbelege: std::mem::take(&mut self.steuerbelege),
             netto: wert.checked_sub(ki).ok_or(RECHNUNG)?,
             nach_verkauf: self.verkaufswert(markt, tag, ki),
             bar: self.bar,
@@ -133,6 +149,7 @@ impl Depot {
 
     fn kaufe(
         &mut self,
+        tag: Datum,
         isin: &Isin,
         brief: Cent,
         n: u64,
@@ -152,6 +169,8 @@ impl Depot {
             Some(bp) => Some(brief.checked_sub(brief.anteil_bp_auf(bp)?)?),
             None => None,
         };
+        self.steuerbelege
+            .push(Steuerbeleg::Kauf(tag, isin.clone(), n, wert, gebuehr));
         self.positionen.insert(
             isin.clone(),
             Position {
@@ -193,6 +212,8 @@ impl Depot {
             let erloes = wert.checked_sub(gebuehr).ok_or(RECHNUNG)?;
             self.gebuehren = self.gebuehren.checked_add(gebuehr).ok_or(RECHNUNG)?;
             self.bar = self.bar.checked_add(erloes).ok_or(RECHNUNG)?;
+            self.steuerbelege
+                .push(Steuerbeleg::Verkauf(tag, isin.clone(), erloes));
             self.gutschriften.push((
                 depot_journal::konto::papier_valuta(tag).ok_or(RECHNUNG)?,
                 erloes,
@@ -236,7 +257,7 @@ impl Depot {
         if brief.mal_stueck(n).ok_or(RECHNUNG)? < g.min_order() {
             return Ok("unter Papier-Mindestorder".into());
         }
-        self.kaufe(&k.isin, brief, n, k.dauer, k.stopp)
+        self.kaufe(tag, &k.isin, brief, n, k.dauer, k.stopp)
             .ok_or(RECHNUNG)?;
         Ok(format!("+{n} zu {brief}"))
     }
@@ -272,7 +293,7 @@ fn regelstueck(regel: &Depot, etf: &Isin, geld: Cent, brief: Cent) -> Option<(u6
 }
 
 impl Versuch {
-    fn etf(&mut self, preis: Preis) -> Option<()> {
+    fn etf(&mut self, tag: Datum, preis: Preis) -> Option<()> {
         let etf = Isin::neu(P.etf_isin).ok()?;
         let g = Grenzen::standard();
         let geld = g.papierkurs(XETRA, preis, Rundung::Ab)?;
@@ -289,12 +310,12 @@ impl Versuch {
             if n == 0 {
                 return None;
             }
-            self.halten.kaufe(&etf, brief, n, 0, None)?;
+            self.halten.kaufe(tag, &etf, brief, n, 0, None)?;
             self.gruende.push(format!("R0 EUNL +{n} zu {brief}"));
         }
         let (n, grund) = regelstueck(&self.regel, &etf, geld, brief)?;
         if n > 0 {
-            self.regel.kaufe(&etf, brief, n, 0, None)?;
+            self.regel.kaufe(tag, &etf, brief, n, 0, None)?;
             self.gruende.push(format!("R1 EUNL +{n} zu {brief}"));
         } else {
             self.gruende.push(format!("R1 {grund}"));
@@ -325,7 +346,7 @@ impl Versuch {
             return Ok(None);
         }
         let etf = Isin::neu(P.etf_isin).map_err(|_| RECHNUNG)?;
-        self.etf(markt.schluss(&etf, tag)?).ok_or(RECHNUNG)?;
+        self.etf(tag, markt.schluss(&etf, tag)?).ok_or(RECHNUNG)?;
         Ok(Some(Tag {
             tag,
             halten: self.halten.bewerten(markt, tag, Cent::NULL)?,
@@ -407,7 +428,7 @@ mod tests {
         let ki = Cent(10);
         assert_eq!(depot.verkaufswert(&markt, tag, ki), START.checked_sub(ki));
         depot
-            .kaufe(&sap, Cent(10_000), 3, 5, None)
+            .kaufe(tag, &sap, Cent(10_000), 3, 5, None)
             .ok_or(RECHNUNG)?;
         assert_eq!(depot.verkaufswert(&markt, tag, ki), None);
         markt.preise.insert((tag, sap.clone()), preis(10_080)?);
@@ -429,7 +450,8 @@ mod tests {
         let wert = isin("US0231351067")?;
         let feiertag = Datum::neu(2026, 11, 26).ok_or(RECHNUNG)?;
         assert!(!Boerse::Nyse.handelstag(feiertag) && XETRA.handelstag(feiertag));
-        d.kaufe(&wert, Cent(10_000), 1, 5, None).ok_or(RECHNUNG)?;
+        d.kaufe(feiertag, &wert, Cent(10_000), 1, 5, None)
+            .ok_or(RECHNUNG)?;
         markt.preise.insert(
             (feiertag.plus_tage(-1).ok_or(RECHNUNG)?, wert),
             preis(10_200)?,
@@ -448,15 +470,15 @@ mod tests {
             regelstueck(&v.regel, &etf, Cent(11_990), Cent(12_000)),
             Some((8, "Kauf"))
         );
-        v.etf(preis(12_000)?).ok_or(RECHNUNG)?;
-        v.etf(preis(12_500)?).ok_or(RECHNUNG)?;
+        v.etf(datum(14)?, preis(12_000)?).ok_or(RECHNUNG)?;
+        v.etf(datum(14)?, preis(12_500)?).ok_or(RECHNUNG)?;
         for depot in [&v.halten, &v.regel] {
             assert_eq!(depot.positionen.get(&etf).map(|p| p.stueck), Some(8));
             assert_eq!(depot.gebuehren, Cent(150));
             assert_eq!(depot.bar, Cent(3_802));
         }
         let mut eng = Versuch::default();
-        eng.etf(preis(9_800)?).ok_or(RECHNUNG)?;
+        eng.etf(datum(14)?, preis(9_800)?).ok_or(RECHNUNG)?;
         assert_eq!(eng.halten.positionen.get(&etf).map(|p| p.stueck), Some(10));
         assert_eq!(eng.regel.positionen.get(&etf).map(|p| p.stueck), Some(9));
         Ok(())
