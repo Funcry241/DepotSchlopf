@@ -97,11 +97,13 @@ pub(super) fn einsetzen(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, antwort: V
     let stopp = format!(
         r#"<section class="not-halt" id="not-halt"><form method="post" action="/not-halt" data-pilz>
 <input type="hidden" name="t" value="{}">
+{}
 <button type="submit" aria-label="Not-Halt: Papiergeld und Echtgeld anhalten" aria-describedby="haltwirkung"><span></span>NOT-HALT</button>
 <small id="haltwirkung">Neue Aufträge beider Bereiche stoppen</small>
 <div class="haltmeldung"><output role="status" aria-live="assertive"></output><span class="entriegelung">Zum Lösen: Halt aufheben</span></div>
 </form></section>"#,
-        maskiere(&d.token)
+        maskiere(&d.token),
+        include_str!("assets/eisbaeren.svg")
     );
     let html =
         seite
