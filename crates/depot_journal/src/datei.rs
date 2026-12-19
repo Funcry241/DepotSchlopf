@@ -2061,7 +2061,8 @@ impl Journal {
             ),
         )
         .map_err(|e| Sperre::Kassenbuch(format!("Journal: {e:?}")))?;
-        Ok(AufrufErlaubnis::neu(buchung, deckel, wahl, nr, zweck))
+        Ok(AufrufErlaubnis::neu(buchung, deckel, wahl, nr, zweck)
+            .mit_lernbereich(Some(bereich), self.pfad.parent()))
     }
 
     fn schreibe_ki(
@@ -2102,7 +2103,8 @@ impl Journal {
             wahl,
             self.stand.ki().buchungen().len().saturating_sub(1),
             zweck,
-        ))
+        )
+        .mit_lernbereich(belegbereich, self.pfad.parent()))
     }
 
     pub fn reserviere(

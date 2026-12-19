@@ -3,6 +3,7 @@
 //! zusätzlich zum eigenen Ordner einen gültigen Umgebungsbeleg voraus.
 
 mod gatewaybeleg;
+mod lernbericht;
 pub use gatewaybeleg::{GatewayKontoart, KONTOART_FEHLT, KONTOART_UNLESBAR};
 
 use std::fmt;

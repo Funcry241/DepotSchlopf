@@ -498,9 +498,10 @@ fn beide_profile_haben_eigene_tageslimits_und_echt_eroeffnet_keinen_papiertag() 
     let papier = KiKontobereich::Papier;
     let echt = KiKontobereich::Echt;
     let zyklus = 1;
-    journal
+    let erlaubnis = journal
         .reserviere_ki_im_bereich(echt, BERATER, tag, zyklus, zweck, wahl)
         .map_err(|e| format!("{e:?}"))?;
+    assert!(erlaubnis.hat_lernbereich());
     assert_eq!(journal.stand().seit_abschluss(), 0);
     drop(journal);
 
@@ -510,9 +511,10 @@ fn beide_profile_haben_eigene_tageslimits_und_echt_eroeffnet_keinen_papiertag() 
         journal.pruefe_ki_im_bereich(echt, BERATER, tag, zyklus, zweck, wahl),
         Err(Sperre::TagVoll)
     );
-    journal
+    let erlaubnis = journal
         .reserviere_ki_im_bereich(papier, BERATER, tag, zyklus, zweck, wahl)
         .map_err(|e| format!("{e:?}"))?;
+    assert!(!erlaubnis.hat_lernbereich());
     assert!(journal.stand().seit_abschluss() > 0);
     assert_eq!(
         journal.pruefe_ki_im_bereich(papier, BERATER, tag, zyklus, zweck, wahl),
