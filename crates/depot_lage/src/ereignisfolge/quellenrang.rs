@@ -204,6 +204,15 @@ mod tests {
     }
 
     #[test]
+    fn ndcg3_vergleicht_drei_plaetze_mit_dem_ideal_aller_vier_belege() {
+        let r = BTreeMap::from([(1, 1), (2, 2), (3, 3), (4, 4)]);
+        // Rang vier zählt nur im Ideal mit, wenn er dort unter die ersten drei rückt.
+        // 3_761_860 / 6_892_790 in Millionsteln, abgerundet.
+        assert_eq!(ndcg3(&[1, 2, 3, 4], &r), Some(545_767));
+        assert_eq!(ndcg3(&[4, 3, 2, 1], &r), Some(1_000_000));
+    }
+
+    #[test]
     fn nur_vollstaendige_spaetere_aufloesungen() -> Result<(), String> {
         let art = Ereignisart::Meldung;
         let mut rang = Rang(BTreeMap::from([(("B".into(), art), 3_500_000)]));

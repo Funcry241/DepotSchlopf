@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Beim lesenden Echtabgleich nach Fristablauf keinen weiteren Abruf starten und nDCG@3 mit vier unterschiedlich relevanten Belegen prüfen
+pfade:
+crates/depot_lage/src/ereignisfolge/quellenrang.rs
+crates/depot_sammler/src/ibkr/diagnose/echt.rs
