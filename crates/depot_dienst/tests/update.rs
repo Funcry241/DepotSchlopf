@@ -1554,7 +1554,7 @@ fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
     }
 }
 
-const BROWSER_TESTS: &str = r#"// Verhaltensprüfungen des ausgelieferten Skripts, ohne Browser-/Paketabhängigkeit.
+const BROWSER_TESTS: &str = r##"// Verhaltensprüfungen des ausgelieferten Skripts, ohne Browser-/Paketabhängigkeit.
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
@@ -3264,7 +3264,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     }
   }finally{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3});}
 });
-"#;
+"##;
 
 /// Die Probe startet in einem eigenen Prozess mit privaten temporären Dateien. Auch
 /// bei einem echten laufenden Wächter darf sie dessen Sperre und Port nicht übernehmen.
