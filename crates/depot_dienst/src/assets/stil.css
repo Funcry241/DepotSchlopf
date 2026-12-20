@@ -78,7 +78,10 @@ html[data-betriebsprofil=echtgeld] .profilwahl > [aria-current=true] {
 .nav-marke{display:flex;align-items:center;margin:0;font-size:20px;font-weight:700}
 .nav-kopf .nav-logo{display:inline-flex;align-items:center;min-height:44px;padding:0 6px;border:0;border-radius:6px}
 .nav-status{margin-inline-start:auto;justify-content:flex-end}.version{font-variant-numeric:tabular-nums}
-@media (prefers-color-scheme:dark){:root{--nav-akzent:#74c7ff}}nav a{color:inherit;text-decoration:none;padding:6px 10px;border-bottom:3px solid transparent;border-radius:6px 6px 0 0}nav a:hover{background:var(--flaeche)}nav a[aria-current=page]{font-weight:700;background:var(--flaeche);border-bottom-color:var(--nav-akzent)}nav a:focus-visible{outline:2px solid currentColor;outline-offset:2px}form.knopf{display:inline;margin:0}a.aktion{display:inline-block;text-decoration:none;padding:10px 16px;border:1px solid var(--linie);border-radius:6px;color:inherit}button,.analyse-export summary{font:inherit;font-weight:600;min-height:44px;padding:10px 16px;border:2px solid var(--linie);border-radius:6px;background:var(--flaeche);color:var(--text);cursor:pointer}button:disabled{color:var(--leise);border-style:dashed;cursor:default}button:not(:disabled):hover,a.aktion:hover,.analyse-export summary:hover{outline:2px solid currentColor;outline-offset:2px}button:focus-visible,a.aktion:focus-visible,.analyse-export summary:focus-visible{outline:3px solid var(--text);outline-offset:3px}button.primaer,a.primaer,form.ungespeichert:valid button[data-speichern-hervorheben]:not(:disabled){background:#005c97;color:#fff;border:2px solid #005c97;font-weight:700}button.primaer:disabled{background:var(--flaeche);color:var(--leise);border-color:var(--linie)}button.laeuft{border:2px solid var(--offen);color:var(--offen)}#betriebsleiste{position:sticky;top:0;z-index:2;background:var(--grund);padding:4px 0}.betrieb{border:2px solid var(--linie);border-radius:8px;padding:10px 14px;margin:0}.betrieb.aktiv{border-color:var(--offen)}.betrieb p{margin:4px 0}.betrieb progress{width:90px;max-width:30%;vertical-align:middle;margin-right:8px}.update-angebot{margin:4px 0;padding:5px 10px;border-inline-start:3px solid var(--nav-akzent);background:var(--flaeche)}.aktiver-bereich{border:2px solid var(--offen)}section[id],#journal,#kostenschutz,#kurssperre,#papierfreigabe{scroll-margin-top:180px}@media(max-width:600px){#betriebsleiste{position:static}}input[type=password],input[type=time],#sicherungsziel{font:inherit;padding:3px 6px;border:1px solid var(--linie);border-radius:6px;background:var(--grund);color:var(--text);max-width:100%}#sicherungsziel{box-sizing:border-box;min-height:44px;width:24rem}.sicherungszeile{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0 12px}pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Consolas,monospace;margin:6px 0}.konsole{border:1px solid var(--linie);border-radius:6px;background:var(--konsole);padding:8px 10px;margin:6px 0 12px;max-height:24em;overflow:auto}
+@media (prefers-color-scheme:dark){:root{--nav-akzent:#74c7ff}}nav a{color:inherit;text-decoration:none;padding:6px 10px;border-bottom:3px solid transparent;border-radius:6px 6px 0 0}nav a:hover{background:var(--flaeche)}nav a[aria-current=page]{font-weight:700;background:var(--flaeche);border-bottom-color:var(--nav-akzent)}nav a:focus-visible{outline:2px solid currentColor;outline-offset:2px}form.knopf{display:inline;margin:0}a.aktion{display:inline-block;text-decoration:none;padding:10px 16px;border:1px solid var(--linie);border-radius:6px;color:inherit}button,.analyse-export summary{font:inherit;font-weight:600;min-height:44px;padding:10px 16px;border:2px solid var(--linie);border-radius:6px;background:var(--flaeche);color:var(--text);cursor:pointer}button:disabled{color:var(--leise);border-style:dashed;cursor:default}button:not(:disabled):hover,a.aktion:hover,.analyse-export summary:hover{outline:2px solid currentColor;outline-offset:2px}button:focus-visible,a.aktion:focus-visible,.analyse-export summary:focus-visible{outline:3px solid var(--text);outline-offset:3px}button.primaer,a.primaer,form.ungespeichert:valid button[data-speichern-hervorheben]:not(:disabled){background:#005c97;color:#fff;border:2px solid #005c97;font-weight:700}button.primaer:disabled{background:var(--flaeche);color:var(--leise);border-color:var(--linie)}button.laeuft{border:2px solid var(--offen);color:var(--offen)}#betriebsleiste{position:sticky;top:0;z-index:2;background:var(--grund);padding:4px 0}.betrieb{border:2px solid var(--linie);border-radius:8px;padding:10px 14px;margin:0}.betrieb.aktiv{border-color:var(--offen)}.betrieb p{margin:4px 0}.betrieb progress{width:90px;max-width:30%;vertical-align:middle;margin-right:8px}
+/* Die Kopfzeile bleibt auch beim Ein- und Ausblenden des Update-Links am Platz. */
+#update-hinweis{display:grid;min-block-size:calc(1lh + 10px)}
+.update-angebot{margin:0;padding:5px 10px;border-inline-start:3px solid var(--nav-akzent);background:var(--flaeche)}.aktiver-bereich{border:2px solid var(--offen)}section[id],#journal,#kostenschutz,#kurssperre,#papierfreigabe{scroll-margin-top:180px}@media(max-width:600px){#betriebsleiste{position:static}}input[type=password],input[type=time],#sicherungsziel{font:inherit;padding:3px 6px;border:1px solid var(--linie);border-radius:6px;background:var(--grund);color:var(--text);max-width:100%}#sicherungsziel{box-sizing:border-box;min-height:44px;width:24rem}.sicherungszeile{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0 12px}pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Consolas,monospace;margin:6px 0}.konsole{border:1px solid var(--linie);border-radius:6px;background:var(--konsole);padding:8px 10px;margin:6px 0 12px;max-height:24em;overflow:auto}
 .banner{
  position:sticky;top:0;z-index:3;background:var(--halt);color:#1d1f1e;padding:8px 16px;font-weight:600;
  max-height:clamp(48px,100vh - var(--haltplatz,174px) - 2px,50vh);overflow:auto;overflow-wrap:anywhere
@@ -921,7 +924,15 @@ main table.wochen{width:100%;font-variant-numeric:tabular-nums}
 [data-teil='/teil/live']{margin-block:16px}
 [data-teil='/teil/live'] #zeitstrahl{order:1}
 /* Lesebreite für Fließtext und Anleitungen, volle Breite für Journal- und Datenzeilen. */
-main :is(p,ol:not([class])>li){max-inline-size:72ch}
+/* Wechselnde Anzeigen dürfen die ganze verfügbare Breite nutzen, auch in
+   neuen Teilansichten. Die Lesebreite gilt weiter für Anleitungen. */
+main :is(p,ol:not([class])>li):not(:where(
+ [data-teil], [data-teil] *, [role=status], [role=status] *, [aria-live], [aria-live] *,
+ .meldung, .meldung *, .lesefehler, [data-heute], [data-taetigkeit], .betrieb, .betrieb *
+)),
+main :where([data-teil]) :is(.anleitung,.hilfe,.papierabgleich-hilfe,[data-lesefach],.aufgabenschritt details) :is(p,ol>li){
+ max-inline-size:72ch
+}
 main :is(li,dt,dd){overflow-wrap:anywhere}
 main :is(.streifen,#vorbereitung) ol>li,main #echtgeld-nachweise p{max-inline-size:none}
 main :is(#echtgeld-nachweise,#echt-fuellungen,#ausstiegsplaene,#papier-reife) ul{
@@ -1299,8 +1310,10 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 
 /* Die Übersicht bleibt ohne vorausgewähltes Konto. */
 .uebersicht {
+  container-type:inline-size;
   display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
+  /* Schmale Anzeigeflächen brauchen auch im breiten Fenster eine Spalte. */
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,max(30rem,45%)),1fr));
   gap:14px;
   margin-block:12px;
 }
@@ -1319,7 +1332,18 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
   flex-wrap:wrap;
   gap:6px 16px;
 }
-.uebersicht .betriebszeile {justify-content:space-between;padding-inline:4px}
+.uebersicht .betriebszeile {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,19rem);
+  align-items:start;padding-inline:4px
+}
+.uebersicht .betriebszeile .datenquelle{text-align:end}
+@container(max-width:54rem){
+ .uebersicht .betriebszeile{grid-template-columns:minmax(0,1fr)}
+ .uebersicht .betriebszeile .datenquelle{text-align:start}
+}
+@container(max-width:34rem){
+ .messwerte p.letzter-auftrag{min-block-size:4lh}
+}
 .uebersicht .betriebszeile p {max-inline-size:none}
 .uebersicht .betriebszeile strong {margin-right:8px;color:var(--leise)}
 .uebersicht .datenquelle {font-size:.9rem}
@@ -1491,7 +1515,6 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
   .uebersicht .titelzeile {gap:6px 12px}
 }
 @media(min-width:1101px){
-  .uebersicht {container-type:inline-size}
   .uebersicht .depotblick {display:grid;grid-template-rows:subgrid;grid-row:span 3;row-gap:0}
   /* Bei großer Schrift stehen die Werte über dem Vergleich, die Zeilen bleiben gekoppelt. */
   @container(max-width:64rem){.messwerte {grid-template-columns:minmax(0,1fr)}}
@@ -1682,15 +1705,48 @@ main .papierblick h2{font-size:.92em}
 .anzeigerahmen:has(.banner:not([hidden]))>.frontwerte::after{content:none}
 @media(max-width:740px){.kopfrahmen .anzeigerahmen{order:-1;flex:1 0 100%}}
 .otterlampe{min-block-size:8rem}
-.meldungen{min-width:0;max-block-size:8rem;overflow:auto;overflow-wrap:anywhere}
+.meldungen{min-width:0;min-block-size:3lh;max-block-size:8rem;overflow:auto;overflow-wrap:anywhere}
 .lagezeile>a,.depotwerte>div,.zaehlwerk dl>div{position:relative;min-width:0}
 .lagezeile>a{grid-template-columns:minmax(0,1fr) minmax(0,max-content);min-height:4.2rem}
 .lagezeile strong{font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;text-align:right}
+/* Die Bilanz nutzt alle drei Spalten. Der Aufgabenlink wechselt als Ganzes
+   die Zeile, unabhängig davon, welcher Status gerade gemeldet wird. */
 .lagezeile p{min-height:1.55em}
-.uebersicht .bereichsgrund,.messwerte .letzter-auftrag{min-block-size:2lh}
+.lagezeile>p>a{display:inline-block;vertical-align:top;inline-size:min(100%,17em)}
+/* Platz für häufige Textwechsel. Längere Hinweise und Bedienelemente
+   dürfen stets wachsen, insbesondere bei größerer Schrift. */
+.uebersicht .betriebszeile>p:first-child{min-block-size:2lh}
+@container(max-width:34rem){
+ .uebersicht .betriebszeile>p:first-child{min-block-size:4lh}
+}
+.uebersicht .bereichsgrund,.messwerte .leise,
+.gatewaypaar :is(p,small),.statuslampe-wert,.statuslampe-marke,
+[data-teil] :is([data-heute],[data-taetigkeit],.meldung,.lesefehler),
+.aufgabenliste [data-teil]>p,.aufgabenschritt>p,
+#offene-aufgaben>p,#ki-ausblick>p,#zeitstrahl>p,
+.zaehlwerk>small:not(.monatskopf){min-block-size:2lh}
+.uebersicht>.ereignistermin{min-block-size:calc(2lh + .9rem + 2px)}
+.messwerte .letzter-auftrag{min-block-size:calc(3lh + 3px)}
+.uebersicht .betriebszeile .datenquelle{min-block-size:1.5lh}
+@media(max-width:24rem){
+ #update-hinweis{min-block-size:calc(2lh + 10px)}
+ .uebersicht .betriebszeile .datenquelle{min-block-size:2lh}
+}
+.uebersicht .betriebszeile>p,.gatewaypaar :is(p,small),.zaehlwerk>small{min-inline-size:0;overflow-wrap:anywhere}
+@container(max-width:34rem){
+ .uebersicht .bereichsgrund{min-block-size:4lh}
+}
+@media(max-width:34rem){
+ .aufgabenliste [data-teil]>p,
+ .aufgabenschritt>p,.zaehlwerk>small:not(.monatskopf){min-block-size:4lh}
+ .gatewaypaar small,
+ [data-teil] :is([data-heute],[data-taetigkeit],.meldung,.lesefehler),
+ #offene-aufgaben>p,#ki-ausblick>p,#zeitstrahl>p{min-block-size:3lh}
+ .uebersicht>.ereignistermin{min-block-size:calc(3lh + .9rem + 2px)}
+}
 .uebersicht .depotwerte{min-block-size:11.5rem}
 .aufgabenliste{min-block-size:6.5rem}
-.vumeter>summary>b{min-block-size:3lh;max-block-size:6lh;overflow:auto}
+.vumeter>summary>b{min-inline-size:0;inline-size:100%;min-block-size:4lh;overflow-wrap:anywhere}
 .messdatum{display:block;color:#ffda8b;font-size:.8rem;line-height:1.25;font-weight:600;white-space:normal;text-align:center}
 .vumeter .messdatum,.zaehlwerk dl>div>.messdatum{color:#5d3000}
 .depotwerte .messdatum{color:#603900}

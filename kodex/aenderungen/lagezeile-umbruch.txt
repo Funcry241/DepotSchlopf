@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Dynamische Anzeigen der Schaltwarte ohne unnötige Umbrüche darstellen und ihre Position bei Textwechseln prüfen
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/tests/update.rs
