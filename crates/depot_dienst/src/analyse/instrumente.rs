@@ -280,7 +280,16 @@ impl Messung {
         }
     }
 
-    fn vergleich(&self, praefix: &str) -> String {
+    fn vergleich(&self, praefix: &str, kurz: Option<&crate::depotseite::Kurz>) -> String {
+        if let Err(grund) = self.wert
+            && let Some((bp, tag)) = kurz.and_then(|k| k.rendite)
+        {
+            return format!(
+                "{}{}</details>",
+                depotzeiger(praefix, bp, tag, grund),
+                self.details
+            );
+        }
         format!(
             "{}{}</details>",
             zeiger(self.wert, praefix, self.letzter_stand),
@@ -288,8 +297,12 @@ impl Messung {
         )
     }
 
-    pub(crate) fn uebersicht(&self, bereich: &str) -> String {
-        let vergleich = self.vergleich(&format!("{bereich}-"));
+    pub(crate) fn uebersicht(
+        &self,
+        bereich: &str,
+        kurz: Option<&crate::depotseite::Kurz>,
+    ) -> String {
+        let vergleich = self.vergleich(&format!("{bereich}-"), kurz);
         let monat = if self.zaehlwerk.is_empty() {
             String::new()
         } else {
@@ -473,6 +486,36 @@ fn grund(text: &str) -> String {
         .replace("EUNL", "MSCI-World")
 }
 
+fn ausschlag(bp: i64) -> String {
+    let grad = bp.unsigned_abs().min(1000).saturating_mul(5);
+    let vorzeichen = if bp < 0 { "-" } else { "" };
+    format!("{vorzeichen}{}.{:02}", grad / 100, grad % 100)
+}
+
+// Eigene Skala nur für die bestätigte Rendite aus derselben Depotkarte.
+fn depotzeiger(praefix: &str, bp: i64, tag: Option<Datum>, fehlt: &str) -> String {
+    let mut s = format!(
+        r#"<details class="vumeter" id="{praefix}weltvergleich"><summary id="{praefix}weltvergleich-schalter">"#
+    );
+    rundinstrument(&mut s, &ausschlag(bp), false, true);
+    let datum = tag.map_or_else(
+        || "Nur Bargeld".to_owned(),
+        |t| format!("Kurse vom {}", depot_lage::datum_text(t)),
+    );
+    let grenze = if bp.unsigned_abs() > 1000 {
+        " · Überlauf"
+    } else {
+        ""
+    };
+    let _ = write!(
+        s,
+        r#"<b>Depot {}{grenze}<br>{datum}<br><span class="glas bernstein" aria-hidden="true"></span>EUNL offen</b><small>Vergleich mit EUNL</small></summary><p>Die Nadel zeigt die eigene Depotrendite seit Start in Prozent. Vergleich mit EUNL offen · {}</p>"#,
+        depot_lage::html::prozent(bp),
+        depot_lage::html::maskiere(&grund(fehlt))
+    );
+    s
+}
+
 fn zeiger(
     wert: Result<(Cent, i64), &str>,
     praefix: &str,
@@ -495,11 +538,7 @@ fn zeiger(
                 ""
             };
             (
-                {
-                    let grad = bp.unsigned_abs().min(1000).saturating_mul(5);
-                    let vorzeichen = if bp < 0 { "-" } else { "" };
-                    format!("{vorzeichen}{}.{:02}", grad / 100, grad % 100)
-                },
+                ausschlag(bp),
                 format!(
                     "{betrag} · {} Pp.{ueberlauf}",
                     super::prozent(Some(bp)).trim_end_matches(" %")
@@ -528,7 +567,7 @@ fn zeiger(
     let mut s = format!(
         r#"<details class="vumeter" id="{praefix}weltvergleich"><summary id="{praefix}weltvergleich-schalter">"#
     );
-    rundinstrument(&mut s, &winkel, wert.is_err());
+    rundinstrument(&mut s, &winkel, wert.is_err(), false);
     let _ = write!(
         s,
         "<b>{anzeige}</b><small>Vergleich mit EUNL</small></summary><p>iShares Core MSCI World UCITS ETF · EUNL · IE00B4L5Y983</p><p>Gleicher Startbetrag, ganze ETF-Anteile und Restgeld. Die Ordergebühren stecken bereits im Depotwert. Die Differenz {kosten} KI-Kosten geteilt durch den Startbetrag ergibt den Abstand der Renditen. Minus bedeutet Rückstand.</p>"
@@ -536,10 +575,26 @@ fn zeiger(
     s
 }
 
-fn rundinstrument(s: &mut String, winkel: &str, offen: bool) {
+fn rundinstrument(s: &mut String, winkel: &str, offen: bool, depot: bool) {
+    let (titel, einheit, oben, unten) = if depot {
+        (
+            "Depotrendite seit Start in Prozent",
+            "%",
+            "DEPOT",
+            "SEIT START",
+        )
+    } else {
+        (
+            "MSCI World · Mehrwert seit Start in Prozentpunkten",
+            "Pp.",
+            "EUNL",
+            "MSCI WORLD",
+        )
+    };
     // Teilstriche und Nadel drehen sich um denselben Lagerpunkt (100, 108).
-    s.push_str(
-        r##"<svg viewBox="0 0 200 200" role="img" aria-label="MSCI World · Mehrwert seit Start in Prozentpunkten">
+    let _ = write!(
+        s,
+        r##"<svg viewBox="0 0 200 200" role="img" aria-label="{titel}">
 <circle cx="100" cy="100" r="98" fill="#f3f0dd" stroke="#958f78" stroke-width="3"/>
 <circle cx="100" cy="100" r="95" fill="none" stroke="#c7c4b1" stroke-width="1"/>
 <g fill="#151a17" text-anchor="middle" font-weight="600" font-size="13">
@@ -548,9 +603,9 @@ fn rundinstrument(s: &mut String, winkel: &str, offen: bool) {
 <text x="100" y="26">0</text>
 <text x="134.7" y="33.7" transform="rotate(25 134.7 33.7)">+5</text>
 <text x="162.8" y="55.3" transform="rotate(50 162.8 55.3)">+10</text>
-<text x="150" y="112" font-size="13">Pp.</text>
-<text x="100" y="148" font-size="17" letter-spacing="2">EUNL</text>
-<text x="100" y="163" font-size="11" letter-spacing="1.5">MSCI WORLD</text></g>
+<text x="150" y="112" font-size="13">{einheit}</text>
+<text x="100" y="148" font-size="17" letter-spacing="2">{oben}</text>
+<text x="100" y="163" font-size="11" letter-spacing="1.5">{unten}</text></g>
 <g fill="none" stroke="#303630">
 <path d="M34 142H62M138 142H166"/>
 <circle cx="50" cy="108" r="10.2" stroke-width="1.2"/>
@@ -572,6 +627,9 @@ fn rundinstrument(s: &mut String, winkel: &str, offen: bool) {
     }
     s.push_str("</g>");
     // Die Teilaktualisierung erkennt die Ruhestellung am Marker.
+    if depot {
+        s.push_str(r#"<g class="depotrendite"></g>"#);
+    }
     if offen {
         s.push_str(r#"<g class="aus"><title>Kein belegter Messwert</title></g>"#);
     }
@@ -709,10 +767,17 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
         _ => return "Bereich ungeklärt".into(),
     };
     let m = messung(d, jetzt, echt);
+    let kurz = if m.wert.is_ok() {
+        None
+    } else if echt {
+        crate::echtstand::lesen(d, jetzt).kurz.clone()
+    } else {
+        crate::lagezeile::lesen(d, jetzt).papier.clone()
+    };
     format!(
         "{}{}{}",
         crate::seiten::marke(&d.start),
-        m.vergleich(""),
+        m.vergleich("", kurz.as_ref()),
         m.zaehlwerk
     )
 }
@@ -995,6 +1060,35 @@ mod tests {
         assert!(text.contains("17.12.2026 · Schlusskurs fehlt."));
         assert!(text.contains("15.12.2026 · Startkurs fehlt."));
         assert_eq!(text.matches("Schlusskurs fehlt.").count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn depotzeiger_hat_eigene_skala_und_bleibt_vom_etf_getrennt() -> Result<(), String> {
+        let tag = Datum::neu(2026, 12, 17).ok_or("Tag")?;
+        let mut m = Messung::offen("Lücke");
+        let mut karte = crate::depotseite::Kurz::default();
+        assert!(m.vergleich("", Some(&karte)).contains("rotate(-64deg)"));
+        karte.rendite = Some((-146, Some(tag)));
+        let papier = m.uebersicht("papier", Some(&karte));
+        for text in [
+            "rotate(-7.30deg)",
+            ">DEPOT<",
+            ">%<",
+            "17.12.2026",
+            "EUNL offen",
+            "Lücke",
+        ] {
+            assert!(papier.contains(text), "{text}");
+        }
+        assert!(!papier.contains(">Pp.<"));
+        karte.rendite = Some((0, None));
+        let echt = m.vergleich("", Some(&karte));
+        assert!(echt.contains("Nur Bargeld") && echt.contains("rotate(0.00deg)"));
+        m.wert = Ok((Cent(1), 100));
+        let etf = m.vergleich("", Some(&karte));
+        assert!(etf.contains("rotate(5.00deg)") && etf.contains(">EUNL<"));
+        assert!(!etf.contains("depotrendite"));
         Ok(())
     }
 

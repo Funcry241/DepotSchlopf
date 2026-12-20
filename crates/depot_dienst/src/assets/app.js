@@ -730,7 +730,7 @@ let pflanzenSchalten = null;
       var neuKopf = skala.querySelector("summary");
       var altKopf = alt?.querySelector("summary");
       if (!neuKopf?.querySelector("svg .aus") || !altKopf?.querySelector(".nadel") ||
-          altKopf.querySelector("svg .aus") || !altKopf.querySelector("b")) { continue; }
+          altKopf.querySelector("svg .aus, svg .depotrendite") || !altKopf.querySelector("b")) { continue; }
       var ursache = neuKopf.querySelector("b")?.textContent || "Vergleich offen";
       neuKopf.querySelector("svg").replaceWith(altKopf.querySelector("svg").cloneNode(true));
       var wert = altKopf.querySelector("b").cloneNode(true);
