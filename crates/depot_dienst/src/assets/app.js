@@ -420,6 +420,15 @@ let pflanzenSchalten = null;
     banner.hidden = false;
   }
   var mitTakt = document.body?.hasAttribute?.("data-takt");
+  // Das Verbindungsbanner nutzt das Meldefeld. Kein Versetzen des Not-Halts.
+  var frontfeld = mitTakt && document.querySelector(".kopfrahmen > .frontwerte");
+  if (frontfeld && banner) {
+    var rahmen = document.createElement("div");
+    rahmen.className = "anzeigerahmen";
+    frontfeld.before(rahmen);
+    rahmen.append(frontfeld, banner);
+    banner.setAttribute("role", "alert");
+  }
   var standFolge = 0;
   var budgetNachStart = null;
   var letzterLesefehler = null, guteLesungen = 0, gegenlesen = false, leseprobe = 0;
@@ -690,9 +699,86 @@ let pflanzenSchalten = null;
       alt = rest;
     }
   }
+  // Nur im aktuellen Dokument. Nie Kontodaten, Formulare oder Freigaben speichern.
+  var lesezeit = new Intl.DateTimeFormat("de-DE", {
+    timeZone:"Europe/Berlin", day:"2-digit", month:"2-digit", year:"numeric",
+    hour:"2-digit", minute:"2-digit", second:"2-digit"
+  });
+  function zeitmarke() { return lesezeit.format(Date.now()); }
+  function messwerteBehalten(ziel, neu) {
+    if (!ziel.dataset?.ablesung || !neu.querySelectorAll || !ziel.querySelector) { return; }
+    var vorher = ziel.dataset.ablesung;
+    function historisch(alt, feld) {
+      if (!alt || !feld || !/^(OFFEN|–)$/.test(feld.textContent.trim()) ||
+          !/[0-9]/.test(alt.textContent)) { return; }
+      var hinweis = document.createElement("small");
+      hinweis.className = "messdatum";
+      var zeit = alt.dataset.fruehererWert || vorher;
+      hinweis.textContent = "Zuletzt gelesen " + zeit;
+      feld.dataset.fruehererWert = zeit;
+      feld.dataset.zahl = alt.dataset.zahl || alt.textContent.trim();
+      feld.replaceChildren(document.createTextNode(feld.dataset.zahl), hinweis);
+    }
+    // Keine Werte zwischen Bereichen, Zählperioden oder unterschiedlichen Skalen übertragen.
+    for (var skala of neu.querySelectorAll("details.vumeter[id]")) {
+      var alt = ziel.querySelector("details.vumeter#" + CSS.escape(skala.id));
+      var neuKopf = skala.querySelector("summary");
+      var altKopf = alt?.querySelector("summary");
+      if (!neuKopf?.querySelector("svg .aus") || !altKopf?.querySelector(".nadel") ||
+          altKopf.querySelector("svg .aus") || !altKopf.querySelector("b")) { continue; }
+      var ursache = neuKopf.querySelector("b")?.textContent || "Vergleich offen";
+      neuKopf.querySelector("svg").replaceWith(altKopf.querySelector("svg").cloneNode(true));
+      var wert = altKopf.querySelector("b").cloneNode(true);
+      var zeit = wert.dataset.fruehererWert || vorher;
+      wert.dataset.fruehererWert = zeit;
+      wert.querySelector(".messdatum")?.remove();
+      var stand = document.createElement("span");
+      stand.className = "messdatum";
+      stand.textContent = "Zuletzt gelesen " + zeit + " · " + ursache;
+      wert.append(stand);
+      neuKopf.querySelector("b")?.replaceWith(wert);
+    }
+    for (var tafel of neu.querySelectorAll(".zaehlwerk")) {
+      var bereich = tafel.closest(".depotblick")?.id;
+      var altTafel = ziel.querySelector((bereich ? "#" + CSS.escape(bereich) + " " : "") + ".zaehlwerk");
+      var monat = tafel.querySelector(".monatskopf span")?.textContent;
+      if (!monat || monat !== altTafel?.querySelector(".monatskopf span")?.textContent) { continue; }
+      for (var fach of tafel.querySelectorAll("dt")) {
+        var name = fach.textContent;
+        var altFach = Array.from(altTafel.querySelectorAll("dt")).find(function (x) { return x.textContent === name; });
+        var vorheriges = altFach?.nextElementSibling;
+        var fachwert = fach.nextElementSibling;
+        if (fachwert?.textContent === "OFFEN" && vorheriges?.querySelector("[data-walzen]")) {
+          var kopie = vorheriges.cloneNode(true);
+          if (!kopie.dataset.fruehererWert) {
+            kopie.dataset.fruehererWert = vorher;
+            var zeittext = document.createElement("span");
+            zeittext.className = "messdatum";
+            zeittext.textContent = "Zuletzt gelesen " + vorher;
+            kopie.append(zeittext);
+          }
+          fachwert.replaceWith(kopie);
+        }
+      }
+    }
+    for (var art of ["papier","echt"]) {
+      var klasse = ".lage-" + art + "[href^='/" + art + "/depot'] strong";
+      historisch(ziel.querySelector(klasse), neu.querySelector(klasse));
+      var selector = "#blick-" + art + " .depotwerte";
+      var bisher = ziel.querySelector(selector);
+      var jetzt = neu.querySelector(selector);
+      if (bisher && jetzt) {
+        for (var zeile of jetzt.querySelectorAll("dt")) {
+          var dt = Array.from(bisher.querySelectorAll("dt")).find(function (x) { return x.textContent === zeile.textContent; });
+          historisch(dt?.nextElementSibling, zeile.nextElementSibling);
+        }
+      }
+    }
+  }
   function teilErneuern(ziel, html) {
     var vorlage = document.createElement("template");
     vorlage.innerHTML = html;
+    messwerteBehalten(ziel, vorlage.content);
     if (!ziel.firstChild) { ziel.appendChild(vorlage.content); return; }
     angleichen(ziel, vorlage.content);
   }
@@ -771,6 +857,16 @@ let pflanzenSchalten = null;
     var abrufNr = 0;
     var uebersicht = url === "/teil/gemeinsam";
     var front = url === "/teil/front";
+    var instrument = url.startsWith("/teil/instrumente?");
+    var lage = url.startsWith("/teil/lage?");
+    var messfeld = instrument || lage || uebersicht || depot;
+    function bestaetigt() {
+      if (!messfeld || !ziel.dataset) { return; }
+      if (ziel.dataset.lesepause !== undefined) { delete ziel.dataset.lesepause; }
+      var zeit = zeitmarke();
+      if (ziel.dataset.ablesung !== zeit) { ziel.dataset.ablesung = zeit; }
+    }
+    if (messfeld && ziel.innerHTML?.trim()) { bestaetigt(); }
     var zuletzt = mitTakt ? ziel.innerHTML : null;
     var gruppe = erststand && /^\/teil\/(gemeinsam|live|kopf|update-hinweis|quellen|ibkr-depot|neuroschlopf-lokal|neuroschlopf-aktivitaet|sicherung|journal|instrumente|statuspanel|klappe)(\?|$)/.test(url);
     var abdruck = ziel.dataset?.abdruck || "";
@@ -790,7 +886,7 @@ let pflanzenSchalten = null;
         var abfrage = url;
         if (depot) {
           var stand = ziel.querySelector("[data-depot-stand]");
-          if (stand && v?.depot && stand.dataset.depotStand === v.depot) { letzteVersion = version; return true; }
+          if (stand && v?.depot && stand.dataset.depotStand === v.depot) { letzteVersion = version; bestaetigt(); return true; }
           if (stand) { abfrage += "&stand=" + encodeURIComponent(stand.dataset.depotStand); }
         }
         var gegenprobe = front && haltLeseprobe;
@@ -800,7 +896,7 @@ let pflanzenSchalten = null;
         if (gruppe && v) {
           daten = (await sammle(url, abdruck))[url];
           if (!daten && abdruck) {
-            if (g === generation && folge === standFolge && nr === abrufNr) { letzteVersion = version; }
+            if (g === generation && folge === standFolge && nr === abrufNr) { letzteVersion = version; bestaetigt(); }
             return true;
           }
         }
@@ -817,6 +913,12 @@ let pflanzenSchalten = null;
         if (mitTakt && (aufgaben || echtstand || uebersicht || statuspanel || front) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
         // Der zentrale Verbindungstest wartet auf die Bestätigung und lädt genau einmal neu.
         if (start && neu && neu !== start) { return false; }
+        if (mitTakt && ((uebersicht && !t.includes('class="uebersicht"')) ||
+            (instrument && (!neu || !t.includes('class="vumeter"') ||
+             (!t.includes('class="zaehlwerk"') && ziel.querySelector(".zaehlwerk")))) ||
+            (lage && !t.includes('class="lage-papier"')))) {
+          throw new Error("Unvollständige Messung");
+        }
         var halt = front && mitTakt && haltstand(t);
         if (front && mitTakt && !halt) { throw new Error("Haltstand fehlt"); }
         if ((!depot || t) && t !== zuletzt) {
@@ -880,6 +982,7 @@ let pflanzenSchalten = null;
           else { haltLeseprobe = null; }
         }
         if (halt) { zeigeHalt(halt); }
+        bestaetigt();
         abdruck = daten ? daten[0] : "";
         letzteVersion = version;
         return true;
@@ -888,6 +991,12 @@ let pflanzenSchalten = null;
         if (front && folge !== standFolge) { return true; }
         fehler = true;
         if (liste && g === generation) { ziel.hidden = true; letzteVersion = null; }
+        if (messfeld && g === generation && folge === standFolge && ziel.dataset) {
+          if (ziel.dataset.lesepause === undefined) { ziel.dataset.lesepause = ""; }
+          letzteVersion = null;
+          // Reine Messfelder entwerten keine unabhängig geprüfte Not-Halt-Anzeige.
+          if ((instrument || lage || uebersicht) && !andererStart && ziel.dataset.ablesung) { return true; }
+        }
         return !aufgaben && !echtstand && !uebersicht && !statuspanel && !url.startsWith("/teil/front") && !url.startsWith("/teil/instrumente");
       }
       finally { if (!mitTakt && g === generation) { planeAbruf(hole, fehler || aufgaben ? 5000 : 2000); } }
