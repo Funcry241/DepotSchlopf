@@ -3012,43 +3012,42 @@ mod neuro_vorrang_tests {
 
     const FREIGABE_DATEI: &str = "neuro-antwort-fertig";
 
-    fn starter(art: Art, wurzel: &Path) -> Command {
-        #[cfg(windows)]
-        let mut befehl = if art == Art::NeuroFrage {
-            let mut befehl = Command::new("powershell.exe");
-            let skript = concat!(
-                "& { Write-Output 'NeuroSchlopf: Reservierung abgeschlossen'; ",
-                "$frist = [DateTime]::UtcNow.AddSeconds(45); ",
-                "while (!(Test-Path -LiteralPath $env:DEPOTSCHLOPF_TEST_NEURO_FREIGABE)) { ",
-                "if ([DateTime]::UtcNow -ge $frist) { exit 1 }; ",
-                "Start-Sleep -Milliseconds 100 }; exit 0 }"
-            );
-            befehl.args(["-NoProfile", "-NonInteractive", "-Command", skript]);
-            befehl
+    const FREIGABE_ENV: &str = "DEPOTSCHLOPF_TEST_NEURO_FREIGABE";
+
+    // Derselbe Testprozess als Kind statt PowerShell bzw. sh. Die Leerzeile
+    // trennt das Signal vom Testnamen, den libtest ohne Zeilenende ausgibt.
+    #[test]
+    fn auftragskind() -> std::io::Result<()> {
+        let Some(pfad) = std::env::var_os(FREIGABE_ENV) else {
+            return Ok(());
+        };
+        let freigabe = Path::new(&pfad);
+        let mut ausgabe = std::io::stdout().lock();
+        writeln!(ausgabe, "\nNeuroSchlopf: Reservierung abgeschlossen")?;
+        ausgabe.flush()?;
+        drop(ausgabe);
+        let start = std::time::Instant::now();
+        while !freigabe.try_exists()? {
+            if start.elapsed() >= std::time::Duration::from_secs(45) {
+                return Err(std::io::Error::other("Freigabe der Neuro-Antwort fehlt"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    fn starter(programm: &Path, art: Art, wurzel: &Path) -> Command {
+        let mut befehl = Command::new(programm);
+        befehl.args([
+            "--exact",
+            "werkbank::neuro_vorrang_tests::auftragskind",
+            "--nocapture",
+        ]);
+        if art == Art::NeuroFrage {
+            befehl.env(FREIGABE_ENV, wurzel.join(FREIGABE_DATEI));
         } else {
-            let mut befehl = Command::new("cmd.exe");
-            befehl.args(["/D", "/C", "exit", "/B", "0"]);
-            befehl
-        };
-        #[cfg(not(windows))]
-        let mut befehl = {
-            let mut befehl = Command::new("sh");
-            let skript = if art == Art::NeuroFrage {
-                concat!(
-                    "printf '%s\n' 'NeuroSchlopf: Reservierung abgeschlossen'; ",
-                    "n=0; while [ ! -f \"$DEPOTSCHLOPF_TEST_NEURO_FREIGABE\" ]; do ",
-                    "[ \"$n\" -ge 450 ] && exit 1; n=$((n + 1)); sleep 0.1; done"
-                )
-            } else {
-                "exit 0"
-            };
-            befehl.args(["-c", skript]);
-            befehl
-        };
-        befehl.env(
-            "DEPOTSCHLOPF_TEST_NEURO_FREIGABE",
-            wurzel.join(FREIGABE_DATEI),
-        );
+            befehl.env_remove(FREIGABE_ENV);
+        }
         befehl
     }
 
@@ -3059,10 +3058,11 @@ mod neuro_vorrang_tests {
         let wurzel =
             std::env::temp_dir().join(format!("depot-neuro-vorrang-{}", crate::neues_token()));
         fs::create_dir_all(wurzel.join("daten")).map_err(|e| e.to_string())?;
+        let programm = std::env::current_exe().map_err(|e| e.to_string())?;
         let d = Arc::new(Dienst::neu(
             wurzel.clone(),
             String::new(),
-            Box::new(starter),
+            Box::new(move |art, ort| starter(&programm, art, ort)),
             crate::lagerechner(Arc::new(crate::System)),
         ));
         let jetzt = Zeitpunkt::lies("2026-11-20T07:00:00Z").ok_or("Uhrzeit")?;
