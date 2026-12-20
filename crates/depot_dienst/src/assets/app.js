@@ -883,45 +883,9 @@ let pflanzenSchalten = null;
     });
     schreiben.forEach(function (setzen) { setzen(); });
   }
-  // Nur Dekoration. Der echte Taster funktioniert auch vor dem Laden und bei Fehlern.
-  async function eisbaeren(pilz) {
-    if (typeof window.createImageBitmap !== "function" || !pilz.querySelector) { return; }
-    var form = pilz.querySelector("form[data-pilz]");
-    if (!form) { return; }
-    try {
-      var antwort = await fetch("/eisbaeren.webp", {mode:"same-origin", redirect:"error"});
-      if (!antwort.ok) { return; }
-      var bild = await createImageBitmap(await antwort.blob());
-      try {
-        if (bild.width !== 504 || bild.height !== 504) { return; }
-        var foto = document.createElement("canvas");
-        foto.className = "eisbaeren";
-        foto.setAttribute("aria-hidden", "true");
-        foto.width = bild.width;
-        foto.height = bild.height;
-        var flaeche = foto.getContext("2d");
-        flaeche.drawImage(bild, 0, 0);
-        // Nur den dunkelgrünen Boden ausblenden. Weiche Übergänge erhalten die Fellspitzen.
-        var pixel = flaeche.getImageData(0, 0, bild.width, bild.height);
-        var farben = pixel.data;
-        for (var i = 0; i < farben.length; i += 4) {
-          // Das Gehäuse samt Beschriftung bleibt vollständig deckend.
-          var x = (i / 4) % bild.width;
-          var y = Math.floor(i / 4 / bild.width);
-          if (x >= 132 && x < 366 && y >= 124 && y < 360) { continue; }
-          var rot = farben[i];
-          var gruen = farben[i + 1];
-          farben[i + 3] = 255 * Math.max((rot - 34) / 42, Math.min((rot - 7) / 12, (rot - gruen + 10) / 8));
-        }
-        flaeche.putImageData(pixel, 0, 0);
-        form.append(foto);
-      } finally { bild.close(); }
-    } catch (_) { /* Ohne Bild bleibt der normale Taster sichtbar. */ }
-  }
   if (typeof IntersectionObserver !== "undefined" && mitTakt) {
     var pilz = document.querySelector("#not-halt");
     if (pilz) {
-      void eisbaeren(pilz);
       // Unter dem Taster kann noch Text sichtbar sein, wenn der Taster selbst schon fehlt.
       // Die Grenze direkt vor der Schalttafel bleibt beim Umsetzen des Tasters am selben Ort.
       var oberkante = document.getElementById("update-hinweis") || pilz;

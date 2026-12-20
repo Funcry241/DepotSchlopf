@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Den Not-Halt ohne Eisbären anzeigen und das bisherige Bild samt Abruf entfernen.
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/ruhegarten.rs
+crates/depot_dienst/tests/dienst/live.rs
+docs/schaltwarte/eisbaeren.webp.hex
