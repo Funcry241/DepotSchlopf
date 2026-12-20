@@ -3007,6 +3007,13 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       if(!platte.hidden){
         const halt=document.querySelector('#not-halt button'),r=halt.getBoundingClientRect();
         const karte=platte.getBoundingClientRect();
+        if(n===0){
+          const ziel=platte.querySelector('a');
+          if(!ziel || ziel.getAttribute('href')===null || ziel.getBoundingClientRect().height<44 ||
+              getComputedStyle(ziel).textDecorationLine!=='none' || !parseFloat(getComputedStyle(ziel).borderLeftWidth)){
+            document.title='Update-Taste fehlt';return;
+          }
+        }
         if(karte.height<40 || (karte.top<r.bottom && karte.bottom>r.top) ||
            platte.querySelector('form') || (n===2 && !platte.textContent.includes('Versand ungeklärt'))){
           document.title='Platte oder Not-Halt '+n;return;

@@ -1847,7 +1847,7 @@ main .papierblick h2{font-size:.92em}
 .otter-karte>strong{letter-spacing:.11em;font-size:.84rem;color:var(--signal,#ffdb8d)}
 .otter-karte h2{margin:.5rem 0;font-size:1.35rem}
 .otter-karte :is(a,button){color:#ffe1a1;min-height:44px;display:inline-flex;align-items:center;margin:.15rem .6rem .15rem 0}
-.otter-karte button{padding:.5rem .85rem;background:#1a2824;border:1px solid #8a9b91;border-radius:2px}
+.otter-karte>a,.otter-karte button{text-decoration:none;padding:.5rem .85rem;background:#1a2824;border:1px solid #8a9b91;border-radius:2px}
 .otter-karte>a:first-of-type{background:#f3e8c8;color:#15201f;font-weight:700}
 .otter-karte ol{padding:0;list-style:none;border-top:1px solid #67736d}
 .otter-karte :focus-visible,.otter-kurz:focus-visible{outline:3px solid #ffdc7f;outline-offset:2px}
