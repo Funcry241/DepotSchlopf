@@ -2926,3 +2926,60 @@ fn kurze_wiederholung_vermerkt_ausgelassene_chance() -> Result<(), String> {
     assert_eq!(dachs.chancenfrage(), None);
     Ok(())
 }
+
+#[test]
+fn wertdialog_tokenbudget_je_anbieter_und_runde() -> Result<(), String> {
+    let blick = "L1 Daten, 5T bp/EUNL, Erst/gemeinsam: 2026-10-19/B/DE0007164600:12/14";
+    for wer in [BeraterId::Maus, BeraterId::Dachs] {
+        for runde in [1, 2] {
+            let vorher = r#"{"bestaetigt":true,"zustimmung_fremd":false}"#;
+            let jetzt = if runde == 1 {
+                r#"{"bestaetigt":true,"zustimmung_fremd":false,"dialog":[["B","DE0007164600","Abbau",[],"Ausblick",-10,20]]}"#
+            } else {
+                r#"{"bestaetigt":true,"zustimmung_fremd":true}"#
+            };
+            let mut ort = Ort::neu()?;
+            let mut netz = Attrappe::default();
+            netz.antworten.push_back(match wer {
+                BeraterId::Maus => gpt(jetzt, 500, 40),
+                BeraterId::Dachs => claude(jetzt, 500, 40, 0),
+            });
+            let mut ki = berater(&ort, wer, netz)?;
+            ki.wertdialog().ok_or("Dialog")?.rueckblick = blick.to_owned();
+            let erlaubt = ort.erlaubnis(wer, 1)?;
+            let stand = depot_sim::abstimmung::AbstimmungsStand {
+                runde,
+                eigener_vorschlag: None,
+                fremder_vorschlag: None,
+                eigene_erstmeinung: String::new(),
+                fremde_beitraege: String::new(),
+                kaufkosten: String::new(),
+            };
+            let _antwort = mit_lage(|lage| ki.abstimmen(erlaubt, lage, &stand))?;
+            let daten = &ki.netz().gesendet.first().ok_or("Anfrage")?.2;
+            assert!(daten.contains(blick));
+            let (_, rest) = daten
+                .split_once("Prüfe beide Vorschläge nach Handelsauftrag.")
+                .ok_or("Beginn")?;
+            let (mitte, _) = rest.split_once("mit verkaufsgrund.").ok_or("Ende")?;
+            let neu = mitte
+                .len()
+                .saturating_add("Prüfe beide Vorschläge nach Handelsauftrag.".len())
+                .saturating_add("mit verkaufsgrund.".len());
+            // Referenz fefcb935: 1777 UTF-8-Bytes des bisherigen JSON-Abschnitts.
+            let alt = daten
+                .len()
+                .saturating_sub(neu)
+                .saturating_sub(blick.len())
+                .saturating_sub(2)
+                .saturating_add(1777);
+            let tokens =
+                |ein: usize, aus: &str| ein.div_ceil(3).saturating_add(aus.len().div_ceil(3));
+            assert!(
+                tokens(daten.len(), jetzt).saturating_mul(100)
+                    <= tokens(alt, vorher).saturating_mul(110)
+            );
+        }
+    }
+    Ok(())
+}

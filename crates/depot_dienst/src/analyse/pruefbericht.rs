@@ -197,6 +197,13 @@ pub(super) fn bericht_mit_anzahl(
     }
     text.push_str(&entscheidungen);
     text.push_str(&nichthandeln);
+    if let Some(stand) = stand {
+        text.push_str(&depot_sim::kandidatenschatten::dialog::bericht(
+            stand,
+            zeitraum.von,
+            zeitraum.bis,
+        ));
+    }
     (text, rote_punkte)
 }
 

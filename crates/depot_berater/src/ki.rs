@@ -85,6 +85,7 @@ pub struct KiBerater<N: Netz> {
     antwortmodus: Antwortmodus,
     mindesteinsatz_grund: Option<(depot_kern::Datum, String)>,
     mindesteinsatz_bp: Option<i64>,
+    dialog: depot_sim::abstimmung::dialog::Dialog,
     tageszusatz: Option<(String, String)>,
     schlopfmodell: Option<depot_sim::schlopfmodell::Beratung>,
     thesenpruefung: Option<String>,
@@ -155,6 +156,7 @@ impl<N: Netz> KiBerater<N> {
             antwortmodus: Antwortmodus::Normal,
             mindesteinsatz_grund: None,
             mindesteinsatz_bp: None,
+            dialog: depot_sim::abstimmung::dialog::Dialog::default(),
             tageszusatz: None,
             schlopfmodell: None,
             thesenpruefung: None,
@@ -549,6 +551,25 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
                 &erweitert,
             )) {
                 return erweitert;
+            }
+        }
+        frage
+    }
+
+    fn dialogfrage(&self, frage: String, system: &str, erlaubnis: &AufrufErlaubnis) -> String {
+        let daten = &self.dialog.rueckblick;
+        if !daten.is_empty()
+            && daten.len() <= 384
+            && let Some((tag, rest)) = frage.split_once(frage::TOPFBLOCK)
+        {
+            let neu = format!("{tag}\n{daten}{}{rest}", frage::TOPFBLOCK);
+            if erlaubnis.eingabe_passt(&Anbieter::anfrage_mit_modell(
+                erlaubnis.modellwahl(),
+                erlaubnis.deckel(),
+                system,
+                &neu,
+            )) {
+                return neu;
             }
         }
         frage
@@ -1427,6 +1448,10 @@ impl<N: Netz> Berater for KiBerater<N> {
         self.antwortmodus = Antwortmodus::Kurz;
     }
 
+    fn wertdialog(&mut self) -> Option<&mut depot_sim::abstimmung::dialog::Dialog> {
+        Some(&mut self.dialog)
+    }
+
     fn kann_abstimmen(&self) -> bool {
         true
     }
@@ -1457,6 +1482,8 @@ impl<N: Netz> Berater for KiBerater<N> {
         };
         let f = self.ergaenze_frage(f, lage, &system, &erlaubnis);
         let f = self.gleicher_tagesblock(f, &system, &erlaubnis);
+        let f = self.dialogfrage(f, &system, &erlaubnis);
+        self.dialog.beitraege.clear();
         let e = self.fragen(&erlaubnis, &system, &f, KiZweck::Abstimmung, None);
         let grund = e
             .text
@@ -1474,6 +1501,14 @@ impl<N: Netz> Berater for KiBerater<N> {
                 )?;
                 if !bestaetigt {
                     frage::belege_gesamtverkauf(&t, lage, &mut antwort.eigene)?;
+                }
+                if !self.geheim_im_gespraech(&t) {
+                    let mut beitraege = depot_sim::abstimmung::dialog::lesen(&t, |nr| {
+                        frage::ereignis_sichtbar(nr, lage, &f)
+                    });
+                    beitraege
+                        .retain(|b| !b.texte().into_iter().any(|s| self.geheim_im_gespraech(s)));
+                    self.dialog.beitraege = beitraege;
                 }
                 Ok(antwort)
             })
