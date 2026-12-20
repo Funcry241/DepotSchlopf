@@ -64,6 +64,38 @@ fn git(wurzel: &Path, args: &[&str]) -> Result<String, String> {
         .to_string())
 }
 
+/// Nur lokale Titel zum laufenden Commit lesen, unabhängig vom aktuellen HEAD.
+pub(crate) fn aenderungstitel(
+    wurzel: &Path,
+    version: &str,
+    vorher: Option<&str>,
+) -> Option<String> {
+    use crate::rueckfall::ist_commit;
+    if !ist_commit(version) || vorher.is_some_and(|alt| !ist_commit(alt)) {
+        return None;
+    }
+    let (anzahl, bereich) = match vorher {
+        Some(alt) => ("-21", format!("{alt}..{version}")),
+        None => ("-1", version.to_owned()),
+    };
+    git(
+        wurzel,
+        &[
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "log",
+            "--topo-order",
+            "--no-show-signature",
+            "--no-decorate",
+            "--format=%cs%x09%s",
+            anzahl,
+            &bereich,
+            "--",
+        ],
+    )
+    .ok()
+}
+
 fn geldbeleg(wurzel: &Path, baum: &str) -> Result<Vec<u8>, String> {
     let commit = commit_fuer_baum(wurzel, baum).ok_or("Aktiver Commit fehlt.")?;
     let objekt = git_roh(

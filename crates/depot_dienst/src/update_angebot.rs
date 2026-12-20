@@ -141,28 +141,7 @@ fn aenderungen(
     version: &str,
     vorher: Option<&str>,
 ) -> Option<(Option<depot_kern::Datum>, Vec<String>)> {
-    let mut git = std::process::Command::new("git");
-    git.current_dir(wurzel).env("GIT_NO_LAZY_FETCH", "1").args([
-        "--no-replace-objects",
-        "log",
-        "--topo-order",
-        "--no-show-signature",
-        "--no-decorate",
-        "--format=%cs%x09%s",
-    ]);
-    if let Some(alt) = vorher {
-        if !ist_commit(alt) {
-            return None;
-        }
-        git.args(["-21", &format!("{alt}..{version}")]);
-    } else {
-        git.args(["-1", version]);
-    }
-    let aus = git.arg("--").output().ok()?;
-    if !aus.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&aus.stdout);
+    let text = crate::programmstand::aenderungstitel(wurzel, version, vorher)?;
     let datum = text
         .split_whitespace()
         .next()

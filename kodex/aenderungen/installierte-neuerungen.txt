@@ -2,6 +2,7 @@ klasse: Funktion
 zweck: Änderungstitel der laufenden Version aus dem bestätigten Updatebereich mit Zeitpunkt und Commit anzeigen
 pfade:
 crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/programmstand.rs
 crates/depot_dienst/src/seiten.rs
 crates/depot_dienst/src/update_angebot.rs
 crates/depot_dienst/src/werkbank.rs
