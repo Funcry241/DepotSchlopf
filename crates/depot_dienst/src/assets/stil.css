@@ -1860,7 +1860,8 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 
 /* Der Befund wechselt unabhängig von den bedienbaren Aufgabenschritten. */
 .aufgabenbefund{
-  block-size:4.5lh;overflow:auto;scrollbar-gutter:stable;overflow-wrap:anywhere;
+  /* Rückblick, Überschrift und drei Hinweise samt Listenabstand. */
+  block-size:5.5lh;overflow:auto;scrollbar-gutter:stable;overflow-wrap:anywhere;
   min-inline-size:0;line-height:1.4
 }
 .aufgabenbefund ul{margin:.15rem 0 0;padding-inline-start:1.25rem}

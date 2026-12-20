@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Aufgabenhinweise mit Rückblick bei 1440 Pixeln vollständig sichtbar halten
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/tests/update.rs
