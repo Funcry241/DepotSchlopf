@@ -2770,7 +2770,7 @@ test('Rückfall auf älteren Dienst ohne Bereitschaftsmarker wird erkannt',async
   const b=browser({response:()=>reply('<span data-start="alter-rueckfall"></span>')});
   await b.advance(0);assert.deepEqual(b.navigations,['/einrichtung#update']);
 });
-test('Schaltwarte hält die Positionen beim Verbindungswechsel in Chrome',t=>{
+test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chrome',t=>{
   const fs=require('node:fs'),path=require('node:path');
   const {spawnSync}=require('node:child_process');
   // Das temporäre Dokument hat weder Zugangsdaten noch eine Verbindung zum Dienst.
@@ -2832,6 +2832,71 @@ test('Schaltwarte hält die Positionen beim Verbindungswechsel in Chrome',t=>{
       lage.style.removeProperty('width');
       return true;
     }
+    // Die Testfelder liegen außerhalb des sichtbaren Bereichs, nehmen aber
+    // am Layout teil. Gemessen wird jeweils der nächste Bedienpunkt.
+    function anzeigenStabil(){
+      const feld=document.createElement('div');
+      feld.style.cssText='position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;container-type:inline-size';
+      feld.dataset.teil='/teil/probe';
+      document.querySelector('main').append(feld);
+      const faelle=[
+        ['Betrieb','<div class="uebersicht"><div class="betriebszeile"><p data-text></p><p class="datenquelle">Datenbasis · Datenstand verfügbar</p></div></div>',
+         'Aktuell · Bereit','Aktuell · DepotSchlopf wartet auf den nächsten Abruf der Börsentermine am 21.12.2026 um 07:20 Uhr.'],
+        ['Termin','<div class="uebersicht"><p class="ereignistermin" data-text></p></div>',
+         'Termin offen','Nächster Börsentermin · Montag, 21.12.2026 um 09:00 Uhr'],
+        ['Konto','<div class="uebersicht"><p class="bereichsgrund" data-text></p></div>',
+         'Abgleich erfolgreich','Papierproben oder anschließender Papierabgleich noch offen.'],
+        ['Auftrag','<div class="messwerte"><div><p class="letzter-auftrag"><strong>Letzter Auftrag</strong><span data-text></span></p></div></div>',
+         'Kein Auftrag','Kauf · 2 × iShares Core MSCI World UCITS ETF · liegt beim Papiermakler'],
+        ['Instrument','<details class="vumeter"><summary><b data-text></b><small>Vergleich mit EUNL</small></summary></details>',
+         '0,00 %','Stand 17.12.2026 · Die Abschlussreihe ist lückenhaft.'],
+        ['Monat','<div class="zaehlwerk"><small data-text></small></div>',
+         'Abgerechnet','Monatsvergleich · KI-Abrechnung steht aus.'],
+        ['Gateway','<div class="gatewaypaar"><div><small data-text></small></div></div>',
+         'Bereit','Verbindung wird geprüft.'],
+        ['Aufgaben','<div class="aufgabenliste"><div data-teil="/teil/aufgabenliste"><p data-text></p></div></div>',
+         'Keine Aufgabe','Die Anzeige hat sich während des Lesens geändert.'],
+        ['Otter','<div class="otterlampe"><i></i><div class="meldungen"><a data-text></a></div></div>',
+         'Keine fällige Aufgabe','Einzelne Aufgaben nicht lesbar'],
+        ['Statuslampe','<div class="statuspanel"><details class="statuslampe"><summary><span class="statuslampe-wert" data-text></span></summary></details></div>',
+         'Bereit','Daten werden geprüft'],
+        ['Live','<div data-teil="/teil/live"><p data-taetigkeit data-text></p></div>',
+         'Bereit','Papiergeld · Abgleich wird vorbereitet'],
+        ['Status','<p data-heute data-text></p>','Bereit','Heute · Der nächste Abgleich steht noch aus.']
+      ];
+      try{
+        for(const breite of [320,390,576,740,1024,1440]){
+          feld.style.width=breite+'px';
+          for(const [name,html,kurz,lang] of faelle){
+            feld.innerHTML=html+'<button type="button">Weiter</button>';
+            const text=feld.querySelector('[data-text]');
+            const messen=wert=>{
+              text.textContent=wert;
+              return feld.lastElementChild.getBoundingClientRect().top;
+            };
+            const start=messen(kurz);
+            if(Math.abs(messen(lang)-start)>1 || feld.scrollWidth>feld.clientWidth+1 ||
+               (text.clientHeight>0 && text.scrollHeight>text.clientHeight+1) ||
+               Math.abs(messen(kurz)-start)>1){
+              document.title='Sprung '+name+' bei '+breite+' px';return false;
+            }
+          }
+        }
+        feld.style.width='390px';
+        feld.innerHTML='<div id="update-hinweis" data-teil="/teil/update-hinweis"></div><button>Weiter</button>';
+        const position=()=>feld.lastElementChild.getBoundingClientRect().top;
+        const leer=position();
+        feld.firstChild.innerHTML='<p class="update-angebot">Neue Version verfügbar · <a>Ansehen</a></p>';
+        if(Math.abs(position()-leer)>1){document.title='Update verschiebt Kopf';return false;}
+        feld.innerHTML='<p>Anzeige</p><ol><li>Eintrag</li></ol><div class="anleitung"><p>Hilfe</p></div>';
+        if(getComputedStyle(feld.firstChild).maxInlineSize!=='none' ||
+           getComputedStyle(feld.querySelector('li')).maxInlineSize!=='none' ||
+           getComputedStyle(feld.querySelector('.anleitung p')).maxInlineSize==='none'){
+          document.title='Lesebreite falsch';return false;
+        }
+        return true;
+      }finally{feld.remove();}
+    }
     const ort=()=>['#not-halt button','nav a','.nadel','.zaehlwerk dd','.lagezeile a','#konto','#ende'].flatMap(s=>{
       const r=document.querySelector(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height];
     });
@@ -2856,7 +2921,7 @@ test('Schaltwarte hält die Positionen beim Verbindungswechsel in Chrome',t=>{
       phase++;
       setTimeout(()=>messen(phase),phase===4?5000:2000);
     }
-    if(lageStabil())setTimeout(()=>messen(0),100);
+    if(lageStabil() && anzeigenStabil())setTimeout(()=>messen(0),100);
     </script></body></html>`);
     for(const breite of [390,1440]){
       const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
