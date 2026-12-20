@@ -1,5 +1,7 @@
 //! Teilt die Struktur der Broker-Antwort, ohne Beträge, Kontonummern oder Broker-Freitext auszugeben.
 
+pub(super) mod echt;
+
 use std::collections::BTreeMap;
 use std::time::Duration;
 
