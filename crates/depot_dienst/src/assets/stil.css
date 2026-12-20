@@ -1900,3 +1900,19 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  [data-ziel],.sprungknopf{outline-color:Highlight}
 }
 #zappel-schreiber pre{white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;block-size:12rem;font-size:.86rem}
+
+/* Nur die ausführliche Aufgabenseite. Die Liste darf wechseln, ohne
+   „Jederzeit“ zu verschieben. Auch offene Anleitungen bleiben erreichbar. */
+[data-teil="/teil/aufgaben"] .echtweg{container-type:inline-size}
+[data-teil="/teil/aufgaben"] :is(.echtweg>p,.aufgabengruppe){
+ overflow:auto;scrollbar-gutter:stable;overflow-wrap:anywhere;min-inline-size:0;
+}
+[data-teil="/teil/aufgaben"] .echtweg>p{block-size:2lh}
+[data-teil="/teil/aufgaben"] .aufgabengruppe{
+ block-size:clamp(10rem,26svh,16rem);align-content:start;scroll-padding-block:6px
+}
+[data-teil="/teil/aufgaben"] .aufgabengruppe:focus-visible{outline:2px solid #ffdc7f;outline-offset:2px}
+@container(max-width:40rem){
+ [data-teil="/teil/aufgaben"] .echtweg>p{block-size:4lh}
+ [data-teil="/teil/aufgaben"] .echtfelder{grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))}
+}

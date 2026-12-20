@@ -1383,6 +1383,11 @@ let pflanzenSchalten = null;
     var r = ziel.getBoundingClientRect?.();
     var unten = r && (document.querySelector("#not-halt.abgesetzt")?.getBoundingClientRect().top || innerHeight);
     var sichtbar = r && r.top >= oben && r.bottom <= unten && r.left >= 0 && r.right <= innerWidth;
+    var gruppe = ziel.closest?.(".aufgabengruppe");
+    if (sichtbar && gruppe) {
+      var ausschnitt = gruppe.getBoundingClientRect();
+      sichtbar = r.top >= ausschnitt.top && r.bottom <= ausschnitt.bottom;
+    }
     var weg = r ? Math.abs(r.top + r.height / 2 - (oben + unten) / 2) : 0;
     if (!sichtbar) {
       ziel.scrollIntoView({block:r && r.height < unten-oben ? "center" : "start", inline:"nearest"});
@@ -1427,8 +1432,13 @@ let pflanzenSchalten = null;
       var seite = sessionStorage.getItem("sprungseite");
       sessionStorage.removeItem("sprungseite");
       if (!location.hash && seite === "ja") {
-        var anfang = document.querySelector("main h1") || document.getElementById("teil");
+        // Das Markenlogo im Kopf kann selbst ein h1 sein.
+        var anfang = document.querySelector("main > h1, #teil h1, #teil h2") || document.getElementById("teil");
         if (anfang) {
+          var lage = anfang.getBoundingClientRect();
+          if (lage.top < 0 || lage.top >= innerHeight || (lage.height <= innerHeight && lage.bottom > innerHeight)) {
+            anfang.scrollIntoView({block:"start"});
+          }
           anfang.tabIndex = -1;
           anfang.focus({preventScroll:true});
           leuchten(anfang,6000,location.pathname.startsWith("/aufgaben"));

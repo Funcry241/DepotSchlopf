@@ -159,7 +159,9 @@ fn aufgabenkarten(
     if hinweise.is_empty() && anzahl(aufgaben) > 0 {
         html.push_str("Offene Aufgaben zuerst");
     }
-    html.push_str(r#"</div><div class="aufgabengruppe">"#);
+    html.push_str(
+        r#"</div><div class="aufgabengruppe" tabindex="0" role="region" aria-label="Nötige und erledigte Aufgaben">"#,
+    );
     for stand in [Noetig, Erledigt] {
         for a in aufgaben.iter().filter(|a| a.stand == stand) {
             a.zeigen(&mut html);
