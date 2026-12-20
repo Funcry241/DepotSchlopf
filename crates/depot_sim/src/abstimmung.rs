@@ -5,6 +5,8 @@ use depot_journal::{Journal, KiZweck};
 use depot_kern::{BeraterId, Isin, Kurse, Topf, Vorschlag};
 use depot_ki::Sperre;
 
+pub mod dialog;
+
 pub(crate) const ABSTIMMUNG_RUNDEN: u32 = 2;
 pub(crate) const OHNE_BEGRUENDUNG: &str = "ohne Begründung";
 
@@ -113,6 +115,29 @@ fn runde_frei(
     Ok(true)
 }
 
+fn rueckblick(
+    buch: &Journal,
+    zyklus: &Zyklus<'_>,
+    zweite: &mut dyn Berater,
+    dialog: &AbstimmungsStand,
+) {
+    if let Some(daten) = zweite.wertdialog() {
+        let mut werte = dialog::werte(dialog.eigener_vorschlag.as_ref());
+        werte.extend(dialog::werte(dialog.fremder_vorschlag.as_ref()));
+        daten.rueckblick = zyklus
+            .uhr
+            .and_then(|u| u())
+            .map_or_else(String::new, |zeit| {
+                crate::kandidatenschatten::dialog::rueckblick(
+                    buch.stand(),
+                    zyklus.tag.datum,
+                    zeit,
+                    &werte,
+                )
+            });
+    }
+}
+
 fn frage(
     buch: &mut Journal,
     zyklus: &Zyklus<'_>,
@@ -161,6 +186,7 @@ fn frage(
         ereignisse: &zyklus.tag.ereignisse,
     };
     let bilanz = crate::lauf::prognosebilanz(buch.stand());
+    rueckblick(buch, zyklus, zweite, dialog);
     let mut erste = crate::lauf::ki_mit_wiederholung(buch, zweite, erlaubnis, |ki, e| {
         ki.abstimmen_mit_bilanz(e, &lage, dialog, &bilanz)
     })?;
@@ -187,6 +213,10 @@ fn frage(
         )?;
         erste.eigene.vorschlag = bereinige(erste.eigene.vorschlag.take(), teilveto);
     }
+    let beitraege = zweite
+        .wertdialog()
+        .map_or_else(Vec::new, |d| std::mem::take(&mut d.beitraege));
+    dialog::protokoll(buch, zyklus, topf.topf.id(), dialog, &erste, &beitraege)?;
     let vorschlag = erste.eigene.vorschlag.as_ref();
     let geaendert =
         !gleiche_abstimmungsziele(vorschlag, dialog.eigener_vorschlag.as_ref(), teilveto);
@@ -575,6 +605,8 @@ fn abstimmungsrunden(
         )? {
             abschliessen(gb, vb.as_ref(), (&zweite, &erste), &teilveto_b);
         }
+        dialog::stand(buch, zyklus, runde, ga, (&erste, &zweite), va.as_ref())?;
+        dialog::stand(buch, zyklus, runde, gb, (&zweite, &erste), vb.as_ref())?;
         let gleich =
             gleiche_abstimmungsziele(va.as_ref(), erste.eigene.vorschlag.as_ref(), &teilveto_a)
                 && gleiche_abstimmungsziele(

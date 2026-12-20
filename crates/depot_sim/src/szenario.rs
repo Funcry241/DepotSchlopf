@@ -139,6 +139,10 @@ pub trait Berater {
 
     fn kurze_antwort_anfordern(&mut self) {}
 
+    fn wertdialog(&mut self) -> Option<&mut crate::abstimmung::dialog::Dialog> {
+        None
+    }
+
     fn kann_abstimmen(&self) -> bool {
         false
     }
