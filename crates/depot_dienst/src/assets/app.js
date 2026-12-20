@@ -655,10 +655,53 @@ let pflanzenSchalten = null;
     var m = /data-start="([^"]*)"/.exec(t);
     return m ? m[1] : null;
   }
-  function wiederverbindungsziel() {
-    // Die Position und fachliche Parameter bleiben erhalten, die alte Rückmeldung entfällt.
+  // Nur die Rückmeldung zum angenommenen Update verfolgen, auch nach Dienstwechsel.
+  var auftragsfeld = document.querySelector(".meldung.updateauftrag");
+  var auftragsNr = new URL(window.location.href).searchParams.get("update_nr");
+  var auftragsStand = "";
+  function auftragSchliessen() {
     var ziel = new URL(window.location.href);
+    ziel.searchParams.delete("update_nr");
     ziel.searchParams.delete("m");
+    window.history.replaceState(window.history.state, "", ziel.pathname + ziel.search + ziel.hash);
+    var aktion = auftragsfeld.nextElementSibling;
+    if (aktion?.matches(".meldungs-aktion")) { aktion.remove(); }
+    auftragsfeld.remove();
+    auftragsfeld = null;
+  }
+  function auftragZeigen() {
+    if (!auftragsfeld) { return; }
+    var marker = /^[1-9][0-9]*$/.test(auftragsNr)
+      ? document.querySelector('[data-update-nr="' + auftragsNr + '"]') : null;
+    var stand = marker?.dataset.stand || "unbekannt";
+    if (stand === auftragsStand || auftragsStand === "fertig" || auftragsStand === "fehler") { return; }
+    auftragsStand = stand;
+    var [farbe, text] = {
+      wartet: ["offen", "Auftrag eingereiht"],
+      laeuft: ["ausfuehrung", "Auftrag wird ausgeführt"],
+      pruefung: ["ausfuehrung", "Auftrag wird ausgeführt – Neustart wird geprüft"],
+      fertig: ["gut", "Auftrag erfolgreich abgeschlossen"],
+      fehler: ["halt", "Auftrag fehlgeschlagen"],
+      pause: ["offen", "Update nicht eingespielt. Den Grund findest du im Protokoll."],
+      unbekannt: ["offen", "Abschluss unklar. Bitte prüfe das Protokoll."]
+    }[stand];
+    auftragsfeld.className = "meldung updateauftrag " + farbe;
+    auftragsfeld.textContent = text;
+    if (stand === "fertig") {
+      setTimeout(auftragSchliessen, 5000);
+    } else if (stand === "fehler" || stand === "pause" || stand === "unbekannt") {
+      var ok = document.createElement("button");
+      ok.type = "button";
+      ok.textContent = "Zur Kenntnis genommen";
+      ok.addEventListener("click", auftragSchliessen);
+      auftragsfeld.append(" ", ok);
+    }
+  }
+  auftragZeigen();
+  function wiederverbindungsziel() {
+    // Ein Update braucht seine Auftragsnummer auch nach dem Neustart.
+    var ziel = new URL(window.location.href);
+    if (!auftragsfeld) { ziel.searchParams.delete("m"); }
     return ziel.pathname + ziel.search + ziel.hash;
   }
   function zeigeUpdateWartezeit() {
@@ -1244,6 +1287,7 @@ let pflanzenSchalten = null;
             });
           });
           teilErneuern(ziel, t);
+          if (url === "/teil/update") { auftragZeigen(); }
           nachMessen?.();
           if (aufgabenteil || lage) { aufgabenGeaendert(); }
           if (fach) { lesemarke(ziel.querySelector("[data-streifen]")); }

@@ -656,11 +656,19 @@ fn otter_zeigt_einen_updateauftrag_auch_nach_zweitem_klick() -> Result<(), Strin
     let d = dienst(ordner()?);
     let t = mittag()?;
     suche_update(&d, t)?;
-    assert!(bestaetige_update(&d)?.contains("m=update#update"));
+    let erwartet = d.sperre().naechste_nr;
+    assert!(bestaetige_update(&d)?.contains(&format!("update_nr={erwartet}&m=update#update")));
+    assert!(get(&d, "/teil/update")?.contains(&format!(
+        r#"data-update-nr="{erwartet}" data-stand="wartet""#
+    )));
     assert!(bestaetige_update(&d)?.contains("m=update_belegt"));
     assert_eq!(d.sperre().warteschlange.len(), 1);
     assert!(get(&d, "/teil/front")?.contains("Update angenommen"));
     let (nr, kind) = some(d.schritt(t), "laufender Auftrag")?;
+    assert_eq!(nr, erwartet);
+    assert!(
+        get(&d, "/teil/update")?.contains(&format!(r#"data-update-nr="{nr}" data-stand="laeuft""#))
+    );
     let lauf = get(&d, "/teil/front")?;
     assert!(lauf.contains("Update läuft") && lauf.contains("data-signal=\"arbeit\""));
     assert!(bestaetige_update(&d)?.contains("m=update_belegt"));
@@ -1264,9 +1272,25 @@ fn pruefe_neustartanzeige(fertig: &Dienst, bestaetigen: bool) -> Result<(), Stri
     Ok(())
 }
 
+fn pruefe_updatebeleg(w: &Path, kennung: &str, bestaetigen: bool) -> Result<(), String> {
+    use depot_dienst::aktualisierung::{self, Phase};
+    let belege = aktualisierung::laden(w)?;
+    let e = belege.last().ok_or("Abschluss fehlt")?;
+    assert_eq!(e.lauf, kennung);
+    assert_eq!(
+        e.phase,
+        if bestaetigen {
+            Phase::Bestaetigt
+        } else {
+            Phase::Rueckfall
+        }
+    );
+    Ok(())
+}
+
 #[test]
 fn update_abschluss_bleibt_nach_bestaetigung_und_rueckfall_sichtbar() -> Result<(), String> {
-    use depot_dienst::aktualisierung::{self, Phase};
+    use depot_dienst::aktualisierung;
     for bestaetigen in [true, false] {
         let (w, vorher, neu) = zwei_staende()?;
         let d = dienst(w.clone());
@@ -1278,6 +1302,10 @@ fn update_abschluss_bleibt_nach_bestaetigung_und_rueckfall_sichtbar() -> Result<
         let (nr, kind) = some(d.schritt(t), "Update startet")?;
         offen_schreiben(&w, &vorher, &neu)?;
         d.verfolge(nr, kind, || mittag().ok());
+        assert!(
+            get(&d, "/teil/update")?
+                .contains(&format!(r#"data-update-nr="{nr}" data-stand="pruefung""#))
+        );
         let pending = get(&d, "/teil/live")?;
         assert!(pending.contains("Neustart noch nicht bestätigt"));
         let kennung = aktualisierung::laden(&w)?
@@ -1293,17 +1321,7 @@ fn update_abschluss_bleibt_nach_bestaetigung_und_rueckfall_sichtbar() -> Result<
         } else {
             rueckfall::zuruecksetzen_mit_grund(&w, "Erfundener Startfehler <i>")?;
         }
-        let belege = aktualisierung::laden(&w)?;
-        let e = belege.last().ok_or("Abschluss fehlt")?;
-        assert_eq!(e.lauf, kennung);
-        assert_eq!(
-            e.phase,
-            if bestaetigen {
-                Phase::Bestaetigt
-            } else {
-                Phase::Rueckfall
-            }
-        );
+        pruefe_updatebeleg(&w, &kennung, bestaetigen)?;
         let alt_lesbar = depot_dienst::verlauf::lies(
             &fs::read_to_string(depot_dienst::verlauf::pfad(&w)).map_err(|e| e.to_string())?,
         );
@@ -1319,6 +1337,8 @@ fn update_abschluss_bleibt_nach_bestaetigung_und_rueckfall_sichtbar() -> Result<
         pruefe_neustartanzeige(&fertig, bestaetigen)?;
         let live = get(&fertig, "/teil/live")?;
         let update = get(&fertig, "/teil/update")?;
+        let stand = if bestaetigen { "fertig" } else { "fehler" };
+        assert!(update.contains(&format!(r#"data-update-nr="{nr}" data-stand="{stand}""#)));
         if bestaetigen {
             let meldung = format!("Update auf {} bestätigt.", rueckfall::kurz(&neu));
             assert!(update.contains(&meldung), "{update}");
@@ -1597,7 +1617,7 @@ test('Pflanzenbewuchs aus verhindert den Atlasabruf und beendet laufende Abrufe'
 });
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({EventSource,erststand=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,sprung=null}={}) {
+function browser({auftrag=null,EventSource,erststand=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,sprung=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const haltKlassen=new Set(), hinweis={}, beobachter=[];
   const pilz={classList:{toggle(name,an){if(an)haltKlassen.add(name);else haltKlassen.delete(name);}}};
@@ -1635,6 +1655,7 @@ function browser({EventSource,erststand=null,takt=false,parts=0,response=()=>rep
   const plane=(f,delay)=>{const id=++nr;timers.set(id,{f,at:now+delay});return id;};
   const document={
     createElement(tag){
+      if(auftrag && tag==='button')return {addEventListener(n,f){this[n]=f;}};
       assert.equal(tag,'template');
       return {set innerHTML(html){this.content={html,firstChild:{
         nodeName:'#text',nodeType:3,nodeValue:html,nextSibling:null
@@ -1649,6 +1670,8 @@ function browser({EventSource,erststand=null,takt=false,parts=0,response=()=>rep
     if(id.startsWith('schritt-'))return fokuselement??null;
     return budget?.ids[id]??fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
   },querySelector:s=>{
+    if(s==='.meldung.updateauftrag')return auftrag;
+    if(s==='[data-update-nr="42"]')return auftrag;
     if(s==='meta[name="erststand"]')return erststand?{content:erststand}:null;
     if(s==='.kopfrahmen > .frontwerte')return null;
     if(s==='#not-halt')return pilz;
@@ -1672,7 +1695,7 @@ function browser({EventSource,erststand=null,takt=false,parts=0,response=()=>rep
   vm.runInNewContext(script,{EventSource,document,IntersectionObserver,navigator:{credentials:budget?.credentials},URL,URLSearchParams,AbortController,Set,Date:{now:()=>now},
     FormData:function(form){return Object.entries(form.elements).map(([name,field])=>[name,field.value]);},
     getComputedStyle:el=>({position:el.position}),
-    window:{confirm,matchMedia:()=>({matches:bewegungReduziert}),addEventListener:(n,f)=>events[n]=f,
+    window:{history:{replaceState:(_,t,u)=>navigations.push(u)},confirm,matchMedia:()=>({matches:bewegungReduziert}),addEventListener:(n,f)=>events[n]=f,
       isSecureContext:!!budget,PublicKeyCredential:budget?{}:null,
       location:{href,hash:new URL(href).hash,origin:new URL(href).origin,replace:u=>navigations.push(u),reload:()=>navigations.push(href)}},
     performance:{now:()=>now},requestAnimationFrame:f=>plane(()=>f(now),100),
@@ -1683,6 +1706,40 @@ function browser({EventSource,erststand=null,takt=false,parts=0,response=()=>rep
     async advance(ms){const end=now+ms;for(let i=0;i<200;i++){const due=[...timers.entries()].filter(([,t])=>t.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!due)break;timers.delete(due[0]);now=due[1].at;due[1].f();await new Promise(r=>setImmediate(r));}now=end;}
   };
 }
+test('Updateauftrag bleibt bis zur Kenntnisnahme oder fünf Sekunden nach Erfolg',async()=>{
+  for(const stand of ['wartet','laeuft','pruefung','fertig','fehler','unbekannt','pause']){
+    const auftrag={dataset:{stand},remove(){this.weg=true;},append(_,ok){this.ok=ok;},
+      nextElementSibling:{matches:s=>s==='.meldungs-aktion',remove(){this.weg=true;}}};
+    const b=browser({auftrag,href:'http://127.0.0.1:47410/einrichtung?bleibt=1&update_nr=42&m=update#update'});
+    assert.equal(auftrag.className,'meldung updateauftrag '+({wartet:'offen',laeuft:'ausfuehrung',
+      pruefung:'ausfuehrung',fertig:'gut',fehler:'halt',unbekannt:'offen',pause:'offen'})[stand]);
+    await b.advance(4999);
+    assert.ok(!auftrag.weg);
+    await b.advance(5001);
+    if(stand!=='fertig'){
+      assert.ok(!auftrag.weg);
+      if(['wartet','laeuft','pruefung'].includes(stand))continue;
+      auftrag.ok.click();
+    }
+    assert.ok(auftrag.weg && auftrag.nextElementSibling.weg);
+    assert.deepEqual(b.navigations,['/einrichtung?bleibt=1#update']);
+  }
+});
+test('Updateauftrag folgt dem Teilabruf und behält die Nummer beim Neustart',async()=>{
+  const auftrag={dataset:{stand:'wartet'}};
+  const href='http://127.0.0.1:47410/einrichtung?update_nr=42&m=update#update';
+  let neu=false;
+  const b=browser({auftrag,href,parts:1,urls:['/teil/update'],response:url=>{
+    if(url==='/teil/update')auftrag.dataset.stand='laeuft';
+    return reply(health(neu?'neu':'alt'));
+  }});
+  assert.equal(auftrag.textContent,'Auftrag eingereiht');
+  await b.advance(2000);
+  assert.equal(auftrag.textContent,'Auftrag wird ausgeführt');
+  neu=true;
+  await b.advance(5000);
+  assert.deepEqual(b.navigations,['/einrichtung?update_nr=42&m=update#update']);
+});
 test('Erststand spart Teilabrufe und beim nächsten Takt kommt nur die Änderung',async()=>{
   let kanal;
   class Quelle { constructor(){kanal=this;} close(){} }
