@@ -1311,7 +1311,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "4c517776705494ee5982500c287f85d0e91b1378951506a83069a3c199a1f858"
+        "b72172c3c66d00d8ae90314008b7602ad83937534565d4f1b68035fac5a74dcb"
     );
     Ok(())
 }
@@ -1866,7 +1866,9 @@ fn uebersicht_zeigt_nur_das_dem_echtkonto_zugeordnete_journal() -> Result<(), St
     ] {
         assert!(ansicht.contains(&text) && detail.contains(&text), "{text}");
     }
-    assert!(ansicht.contains("OFFEN · Erster Depotabschluss fehlt."));
+    assert!(ansicht.contains("Vergleich mit EUNL offen · Erster Depotabschluss fehlt."));
+    assert!(ansicht.contains("Depotrendite seit Start in Prozent"));
+    assert!(ansicht.contains("rotate(0.00deg)") && ansicht.contains("EUNL offen"));
     assert!(!ansicht.contains("U12345") && !ansicht.contains("22222"));
     assert_eq!(vorher, dateien(&d.wurzel)?);
     assert!(wartend(&d).is_empty());

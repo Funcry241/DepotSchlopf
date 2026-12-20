@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: EUNL-Kontrakt und gemeldete ISIN nach dem Echtabgleich lesend prüfen und getrennt protokollieren
+pfade:
+crates/depot_sammler/src/ibkr/echtabgleich.rs
+crates/depot_sammler/src/ibkr/echtabgleich/eunl.rs
+docs/ibkr-erstfreigabe.md

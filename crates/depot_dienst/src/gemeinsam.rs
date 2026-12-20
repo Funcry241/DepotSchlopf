@@ -137,7 +137,7 @@ fn spalte(
     d: &Dienst,
     jetzt: Zeitpunkt,
     bericht: &Bereichsstand,
-    kurz: Option<&str>,
+    kurz: Option<&crate::depotseite::Kurz>,
     ist_echt: bool,
 ) -> String {
     let (profil, titel, quelle) = if ist_echt {
@@ -145,7 +145,7 @@ fn spalte(
     } else {
         ("papier", "Papiergeld", "Internes Papierdepot")
     };
-    let werte = kurz.unwrap_or(r#"<dl class="depotwerte"><div><dt>Depotwert</dt><dd>OFFEN</dd></div><div><dt>Bargeld</dt><dd>OFFEN</dd></div><div><dt>Gewinn/Verlust seit Start</dt><dd>OFFEN</dd></div></dl><p class="letzter-auftrag"><strong>Letzter Auftrag</strong> OFFEN</p>"#);
+    let werte = kurz.map_or(r#"<dl class="depotwerte"><div><dt>Depotwert</dt><dd>OFFEN</dd></div><div><dt>Bargeld</dt><dd>OFFEN</dd></div><div><dt>Gewinn/Verlust seit Start</dt><dd>OFFEN</dd></div></dl><p class="letzter-auftrag"><strong>Letzter Auftrag</strong> OFFEN</p>"#, |k| k.html.as_str());
     let vergleich = if kurz.is_some() {
         instrumente::messung(d, jetzt, ist_echt)
     } else {
@@ -155,7 +155,7 @@ fn spalte(
             "Depotstand fehlt. Internes Papierjournal prüfen. Der IBKR-Abruf ist separat."
         })
     }
-    .uebersicht(profil);
+    .uebersicht(profil, kurz);
     let grund = maskiere(&bericht.text);
     let hilfe = if matches!(bericht.ziel, "/echt/" | "/papier/") {
         String::new()
@@ -178,23 +178,11 @@ fn spalte(
 fn inhalt(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
     let (papier, echt) = bereichsstaende(d, jetzt);
     let stand = echtstand::lesen(d, jetzt);
-    let echt = spalte(
-        d,
-        jetzt,
-        &echt,
-        stand.kurz.as_ref().map(|k| k.html.as_str()),
-        true,
-    );
+    let echt = spalte(d, jetzt, &echt, stand.kurz.as_ref(), true);
     let lage = crate::lagezeile::lesen(d, jetzt);
     let papierwerte = &lage.papier;
     let termin = maskiere(lage.termin.as_deref().unwrap_or("–"));
-    let papier = spalte(
-        d,
-        jetzt,
-        &papier,
-        papierwerte.as_ref().map(|k| k.html.as_str()),
-        false,
-    );
+    let papier = spalte(d, jetzt, &papier, papierwerte.as_ref(), false);
     let aufgaben = aufgaben::startseite(d, u, jetzt);
     let daten = d.wurzel.join("daten");
     let tag = jetzt.frankfurt_tag();
