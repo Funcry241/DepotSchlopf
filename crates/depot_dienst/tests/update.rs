@@ -1574,7 +1574,7 @@ fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
     }
 }
 
-const BROWSER_TESTS: &str = r#"// Verhaltensprüfungen des ausgelieferten Skripts, ohne Browser-/Paketabhängigkeit.
+const BROWSER_TESTS: &str = r##"// Verhaltensprüfungen des ausgelieferten Skripts, ohne Browser-/Paketabhängigkeit.
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
@@ -2929,13 +2929,15 @@ test('Taster und Aktionen haben Kontrast, Ruhezustand und Systemfarben',()=>{
     const c=farbe.match(/../g).map(h=>parseInt(h,16)/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);
     return c[0]*0.2126+c[1]*0.7152+c[2]*0.0722;
   }
-  for(const [hell,dunkel] of [['d1a13e','251c07'],['fff4d9','384541'],['ffdfb0','565957']]){
+  for(const [hell,dunkel] of [['d1a13e','251c07'],['fff4d9','384541'],['fff5dc','76000b']]){
     assert.ok(css.includes('#'+hell)||tastzeichen.includes('#'+hell));
     assert.ok(css.includes('#'+dunkel)||tastzeichen.includes('#'+dunkel));
     assert.ok((licht(hell)+0.05)/(licht(dunkel)+0.05)>=4.5);
   }
   assert.match(css,/@media [(]forced-colors:active[)][^{]*[{][^@]*ButtonText/);
   assert.match(css,/@media [(]prefers-reduced-motion:no-preference[)][^{]*[{]\s*#not-halt .druck/);
+  assert.match(tastzeichen,/fill="url\(#nh-glas\)"/);
+  assert.match(tastzeichen,/stroke="#76000b"[\s\S]*stroke="#fff5dc"/);
   assert.doesNotMatch(tastzeichen,/<(?:script|image|animate|filter)|href=/i);
   assert.doesNotMatch(css,/#not-halt[^{]*[{][^}]*animation\s*:/);
 });
@@ -3319,7 +3321,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     }
   }finally{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3});}
 });
-"#;
+"##;
 
 /// Die Probe startet in einem eigenen Prozess mit privaten temporären Dateien. Auch
 /// bei einem echten laufenden Wächter darf sie dessen Sperre und Port nicht übernehmen.

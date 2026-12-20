@@ -3615,23 +3615,33 @@ pub const TASTZEICHEN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" aria-h
 <linearGradient id="nh-fase" x2="0" y2="1">
 <stop stop-color="#fff5dc"/><stop offset=".18" stop-color="#888f8d"/><stop offset=".56" stop-color="#343936"/><stop offset=".86" stop-color="#121313"/><stop offset="1" stop-color="#d0c7ae"/>
 </linearGradient>
-<radialGradient id="nh-tiefe" cx=".49" cy=".32" r=".72">
-<stop stop-color="#565957"/><stop offset=".58" stop-color="#292323"/><stop offset=".88" stop-color="#1d1011"/><stop offset="1" stop-color="#120604"/>
+<radialGradient id="nh-glas" cx=".49" cy=".59" r=".56">
+<stop stop-color="#ff7351"/><stop offset=".32" stop-color="#ff3420"/><stop offset=".62" stop-color="#eb0614"/>
+<stop offset=".84" stop-color="#af0010"/><stop offset=".96" stop-color="#66000b"/><stop offset="1" stop-color="#420009"/>
 </radialGradient>
-<linearGradient id="nh-licht" x2="0" y2="1">
-<stop stop-color="#ffd59b"/><stop offset=".23" stop-color="#ff6c48"/><stop offset=".73" stop-color="#f7331c"/><stop offset="1" stop-color="#ff8350"/>
+<linearGradient id="nh-licht" x2=".28" y2="1">
+<stop stop-color="#ffd4b9"/><stop offset=".17" stop-color="#ff5547"/><stop offset=".5" stop-color="#ad0011"/>
+<stop offset=".83" stop-color="#ff271c"/><stop offset="1" stop-color="#ff9461"/>
+</linearGradient>
+<radialGradient id="nh-saum" cx=".5" cy=".9" r=".48">
+<stop stop-color="#ffe4a3"/><stop offset=".48" stop-color="#ff8b4e"/><stop offset="1" stop-color="#ff371d" stop-opacity="0"/>
+</radialGradient>
+<linearGradient id="nh-spiegel" x2=".15" y2="1">
+<stop stop-color="#fff5ec" stop-opacity=".68"/><stop offset=".5" stop-color="#ffb5a4" stop-opacity=".24"/>
+<stop offset="1" stop-color="#ff8877" stop-opacity=".04"/>
 </linearGradient>
 </defs>
 <circle cx="48" cy="48" r="46.4" stroke="#181716" stroke-width=".7" fill="none"/>
 <circle cx="48" cy="48" r="44" fill="#101313" stroke="url(#nh-fase)" stroke-width="2"/>
 <g class="druck">
-<circle cx="48" cy="47" r="39" fill="url(#nh-tiefe)" stroke="#ad1006" stroke-width="4"/>
+<circle cx="48" cy="47" r="39" fill="url(#nh-glas)" stroke="#ad1006" stroke-width="4"/>
 <circle cx="48" cy="47" r="39" stroke="url(#nh-licht)" stroke-width="3.8" fill="none"/>
-<circle cx="48" cy="47" r="35.5" stroke="#ff8054" stroke-opacity=".46" fill="none"/>
-<path d="M22 30Q44 1 74 30Q47 15 22 30" fill="#ffbc91" opacity=".14"/>
+<path d="M15 39A34 34 0 0 1 76 27Q52 23 22 46Q13 51 15 39" fill="url(#nh-spiegel)"/>
+<path d="M22 30Q31 16 47 15Q33 18 26 29Q23 33 22 30Z" fill="#fff5e8" opacity=".85"/>
+<path d="M14 48A34 34 0 0 0 82 48Q76 77 48 78Q20 76 14 48" fill="url(#nh-saum)"/>
 <g transform="translate(7.7 9) scale(.84)" stroke-linejoin="round" stroke-linecap="round" fill="none">
-<path d="M35 39a12 12 0 1 1 18 0M30 43a18 18 0 1 1 28 0M40 56V31a4 4 0 0 1 8 0v15a4 4 0 0 1 8 0v2a4 4 0 0 1 8 0v3a3.5 3.5 0 0 1 7 0v8q0 6-7 14H44L27 55q-3-6 4-6l9 7" stroke="#ff512e" stroke-width="6" opacity=".25"/>
-<path d="M35 39a12 12 0 1 1 18 0M30 43a18 18 0 1 1 28 0M40 56V31a4 4 0 0 1 8 0v15a4 4 0 0 1 8 0v2a4 4 0 0 1 8 0v3a3.5 3.5 0 0 1 7 0v8q0 6-7 14H44L27 55q-3-6 4-6l9 7" stroke="#ffdfb0" stroke-width="3.2"/>
+<path d="M35 39a12 12 0 1 1 18 0M30 43a18 18 0 1 1 28 0M40 56V31a4 4 0 0 1 8 0v15a4 4 0 0 1 8 0v2a4 4 0 0 1 8 0v3a3.5 3.5 0 0 1 7 0v8q0 6-7 14H44L27 55q-3-6 4-6l9 7" stroke="#76000b" stroke-width="6.4"/>
+<path d="M35 39a12 12 0 1 1 18 0M30 43a18 18 0 1 1 28 0M40 56V31a4 4 0 0 1 8 0v15a4 4 0 0 1 8 0v2a4 4 0 0 1 8 0v3a3.5 3.5 0 0 1 7 0v8q0 6-7 14H44L27 55q-3-6 4-6l9 7" stroke="#fff5dc" stroke-width="3.2"/>
 </g></g></svg>"##;
 
 /// Das einzige Skript: laedt den Bereich mit `data-teil` alle zwei Sekunden neu, laesst
