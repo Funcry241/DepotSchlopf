@@ -476,6 +476,25 @@ let pflanzenSchalten = null;
       };
     }
   }
+  // Verschiedene HTTP-Antworten können eine Versionsgrenze überspannen.
+  // Entwarnungen erst zeigen, wenn Aufgaben und Kopf zusammenpassen.
+  function aufgabenAbgleichen() {
+    var lampe = document.querySelector(".otterlampe");
+    if (!lampe?.dataset?.aufgabenbild) { return false; }
+    var gemischt = Array.from(document.querySelectorAll("[data-aufgabenbild]")).some(
+      feld => feld.dataset.aufgabenbild !== lampe.dataset.aufgabenbild);
+    var fehlt = document.querySelector('.aufgabenliste > [data-teil][hidden], [data-lesepause] #offene-aufgaben');
+    var unklar = gemischt || !!fehlt;
+    document.body.toggleAttribute("data-aufgabenwechsel", unklar);
+    var link = document.querySelector('.lagezeile a[href="/aufgaben"]');
+    var n = Number(lampe.dataset.faellig);
+    if (link) {
+      textSetzen(link, unklar || lampe.dataset.luecke === "true" ? "Aufgaben unvollständig · prüfen" :
+        n === 0 ? "Für dich ist nichts offen" : n === 1 ? "1 Aufgabe für dich" : n + " Aufgaben für dich");
+    }
+    return gemischt;
+  }
+  aufgabenAbgleichen();
   var letzteErste = "";
   meldetafel(0);
 
@@ -503,7 +522,8 @@ let pflanzenSchalten = null;
         var feld = stand.closest("details");
         var zeit = stand.nextElementSibling;
         if (wer === "otter") {
-          textSetzen(stand, pose === "dran" ? "Gefragt" : "Ruht");
+          var luecke = tafel?.dataset?.luecke === "true" || (tafel?.dataset?.aufgabenbild && document.body.hasAttribute("data-aufgabenwechsel"));
+          textSetzen(stand, pose === "dran" ? "Gefragt" : luecke ? "Wird geprüft" : "Ruht");
           var licht = pose === "dran" ? "an" : "aus";
           textSetzen(zeit, zahl ? zahl + (zahl === 1 ? " Aufgabe" : " Aufgaben") : "");
           var auftraege = Array.from(tafel?.querySelectorAll("[data-meldung] span") || [], function (a) { return a.textContent; });
@@ -722,6 +742,7 @@ let pflanzenSchalten = null;
           v.depot = /data-depot="([0-9]+)"/.exec(t)?.[1];
           var ok = await Promise.all(teile.map(function (f) { return f(v); }));
           if (g === generation) {
+            if (aufgabenAbgleichen()) { leseprobe += 1; }
             pruefeAnzeige(ok.every(Boolean));
             if (budgetNachStart) { budgetNachStart(); }
           }
@@ -945,7 +966,21 @@ let pflanzenSchalten = null;
     vorlage.innerHTML = html;
     messwerteBehalten(ziel, vorlage.content);
     if (!ziel.firstChild) { ziel.appendChild(vorlage.content); return; }
+    // Bei einer Leselücke dürfen ausfallende Aufgaben den nächsten Knopf
+    // nicht nach oben ziehen. Nur die Höhe übernehmen, nie alte Aktionen.
+    var luecke = vorlage.content.querySelector?.(".aufgabenbefund .offen");
+    var alt = luecke && ziel.querySelector(".aufgabenbefund");
+    var hoehe = alt?.parentElement?.getBoundingClientRect().height;
+    if (ziel.dataset?.teil === "/teil/aufgabenliste" && ziel.style) {
+      ziel.style.removeProperty("min-block-size");
+    }
     angleichen(ziel, vorlage.content);
+    if (hoehe) {
+      var befund = ziel.querySelector(".aufgabenbefund");
+      if (befund && befund.parentElement.getBoundingClientRect().height < hoehe) {
+        befund.parentElement.style.minBlockSize = hoehe + "px";
+      }
+    }
   }
   function lesemarke(band, bis) {
     if (!band) { return; }
@@ -1148,6 +1183,7 @@ let pflanzenSchalten = null;
         }
         if (halt) { zeigeHalt(halt); }
         bestaetigt();
+        if (front || lage || uebersicht || liste || aufgaben) { aufgabenAbgleichen(); }
         abdruck = daten ? daten[0] : "";
         letzteVersion = version;
         return true;

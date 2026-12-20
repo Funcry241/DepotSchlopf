@@ -2428,6 +2428,28 @@ test('Wechselnde Lesefehler bleiben bis zur zweiten vollständigen Gegenprobe si
   await b.advance(2000);
   assert.equal(abrufe,vorher+1);
 });
+test('Lagezeile übernimmt nur den übereinstimmenden Aufgabenstand und erholt sich',async()=>{
+  const tafel={dataset:{aufgabenbild:'1',faellig:'0',luecke:'false'},querySelectorAll:()=>[]};
+  const b=browser({takt:true,parts:0,known:null,tafel,response:()=>reply(health()+'<i data-version="1-1-1"></i>')});
+  const link={textContent:''},liste={dataset:{aufgabenbild:'2'}};
+  const suche=b.document.querySelector;
+  b.document.querySelector=s=>s==='.lagezeile a[href="/aufgaben"]'?link:suche(s);
+  b.document.querySelectorAll=s=>s==='[data-aufgabenbild]'?[tafel,liste]:[];
+  await b.advance(0);
+  assert.equal(b.document.body['data-aufgabenwechsel'],true);
+  assert.match(link.textContent,/unvollständig/);
+  tafel.dataset.aufgabenbild='2';
+  tafel.dataset.luecke='true';
+  await b.advance(2000);
+  assert.equal(b.document.body['data-aufgabenwechsel'],false);
+  assert.match(link.textContent,/unvollständig/);
+  tafel.dataset.luecke='false';
+  await b.advance(2000);
+  assert.equal(link.textContent,'Für dich ist nichts offen');
+  tafel.dataset.faellig='1';
+  await b.advance(2000);
+  assert.equal(link.textContent,'1 Aufgabe für dich');
+});
 test('Aufgaben wechseln als Block, behalten den Fokus und verbergen veraltete Entwarnungen',async()=>{
   let v=1, fehler=false;
   const b=browser({takt:true,parts:1,urls:['/teil/aufgabenliste'],response:u=>{
@@ -2847,7 +2869,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     <div id="getrennt" class="banner" hidden></div><main>
     <header class="seitenkopf"><div class="kopfrahmen">
     <div class="nav-kopf">DepotSchlopf</div><div class="gemeinsam-kopf">Gemeinsam</div>
-    <div class="frontwerte" data-teil="/teil/front"><div class="betriebspaar" data-start="probe" data-nothalt="frei">Papiergeld</div><div class="otterlampe" data-angebot="probe"><button type="button" class="otter-verlauf">Verlauf</button>
+    <div class="frontwerte" data-teil="/teil/front"><div class="betriebspaar" data-start="probe" data-nothalt="frei">Papiergeld</div><div class="otterlampe" data-angebot="probe" data-aufgabenbild="1" data-faellig="0" data-luecke="false"><button type="button" class="otter-verlauf">Verlauf</button>
     <div class="meldungen"><a href="/einrichtung#update" data-meldung="lauf-pakete" data-signal="frage"><b>Windows wartet auf Dich</b><span>Prüfe die Pakete</span></a></div>
     <ol class="otter-historie" hidden><li>Abgleich abgeschlossen</li></ol></div></div>
     <section id="not-halt"><form data-pilz><button type="submit"><span></span>NOT-HALT</button><small>Beide Bereiche</small><output></output></form></section>
@@ -2855,7 +2877,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     </div><nav><a href='#ende'>Einrichtung</a></nav></header>
     <aside class="lagezeile" data-teil="/teil/lage?seite=papier"><a class="lage-papier" href="/papier/depot"><span>Depotwert</span><strong>120,00 €</strong><small>Heute</small></a><p>Papiergeld seit Start −145,42 € · Echtgeld seit Start 0,00 € · <a href="/aufgaben">Für dich ist nichts offen</a></p></aside>
     <div id="hauptseite" data-teil="/teil/gemeinsam"><i hidden data-start="probe"></i><div class="uebersicht"><div class="betriebszeile">Aktuell</div><section id="offene-aufgaben">Aufgaben</section></div></div>
-    <div class="aufgabenliste"><div data-teil="/teil/aufgabenliste"><h3 id="aufgaben-alle">Deine Aufgaben</h3><div style="height:150px">Prüfung</div></div><p class="lesefehler">Verbindung wird geprüft</p></div>
+    <div class="aufgabenliste"><div data-teil="/teil/aufgabenliste"><h3 id="aufgaben-alle">Deine Aufgaben</h3><div data-aufgabenbild="1" class="aufgabenbefund"><p class="erledigt">Alles erledigt</p></div></div><p class="lesefehler">Verbindung wird geprüft</p></div>
     <div data-teil="/teil/echt-gateway"><i hidden data-start="probe"></i><button id="konto">Echtkonto prüfen</button></div>
     <button id="ende">Weitere Einstellungen</button></main>
     <script>
@@ -2864,6 +2886,9 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     let phase=0;
     window.fetch=async url=>{
       if(phase===3 || (phase===1 && url.includes('instrumente')) || (phase===2 && url.includes('aufgabenliste')))throw Error('lokale Probe');
+      if(url==='/teil/aufgabenliste' && phase===1){
+        return {ok:true,text:async()=>teile.get(url).replace('data-aufgabenbild="1"','data-aufgabenbild="2"')};
+      }
       if(url==='/teil/front' && phase>=2 && phase<5){
         const stand=phase===2?['echt-versand','halt','Versand ungeklärt']:['lauf-installation','arbeit','Update läuft'];
         return {ok:true,text:async()=>teile.get(url).replace('lauf-pakete',stand[0]).replace('data-signal="frage"','data-signal="'+stand[1]+'"').replace('Windows wartet auf Dich',stand[2])};
@@ -2897,6 +2922,30 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     }
     // Die Testfelder liegen außerhalb des sichtbaren Bereichs, nehmen aber
     // am Layout teil. Gemessen wird jeweils der nächste Bedienpunkt.
+    function aufgabenStabil(feld){
+      for(const rahmen of ['<div class="aufgabenliste"><div data-teil="/teil/aufgabenliste">','<div class="uebersicht"><section id="offene-aufgaben">']){
+        feld.innerHTML=rahmen+'<h3>Deine Aufgaben (0)</h3><div class="aufgabenbefund" tabindex="0"></div>'+
+          (rahmen.includes('section')?'</section>':'</div>')+'</div><button>Nach Update suchen</button>';
+        const status=feld.querySelector('.aufgabenbefund'),titel=feld.querySelector('h3');
+        const messen=()=>feld.lastElementChild.getBoundingClientRect().top;
+        const gut='<p class="erledigt">Alles erledigt</p>';
+        const luecke='<div class="aufgabenalt">Stand wird geprüft · Letzter vollständiger Stand vom 20.12.2026 · 0 offene Aufgaben</div>'+
+          '<div class="offen" role="status"><strong>Einzelne Aufgaben nicht lesbar</strong><ul>'+
+          '<li>Papiergeld · Das gemeinsame Journal ist gerade belegt. Der Jahresrahmen wird beim nächsten Abruf geprüft.</li>'+
+          '<li>Echtgeld · Prüfe KI-Budget und Freigabeschlüssel in der Einrichtung.</li></ul></div>';
+        status.innerHTML=gut;
+        const start=messen();
+        for(const text of [luecke,gut,luecke,gut]){
+          titel.textContent=text===gut?'Deine Aufgaben (0)':'Deine Aufgaben';
+          status.innerHTML=text;
+          if(Math.abs(messen()-start)>1 || feld.scrollWidth>feld.clientWidth+1 ||
+             (status.scrollHeight>status.clientHeight+1 && getComputedStyle(status).overflowY!=='auto')){
+            document.title='Aufgabenwechsel bei '+feld.style.width;return false;
+          }
+        }
+      }
+      return true;
+    }
     function anzeigenStabil(){
       const feld=document.createElement('div');
       feld.style.cssText='position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;container-type:inline-size';
@@ -2930,6 +2979,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       try{
         for(const breite of [320,390,576,740,1024,1440]){
           feld.style.width=breite+'px';
+          if(!aufgabenStabil(feld))return false;
           for(const [name,html,kurz,lang] of faelle){
             feld.innerHTML=html+'<button type="button">Weiter</button>';
             const text=feld.querySelector('[data-text]');
@@ -2965,6 +3015,14 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     });
     let ausgang;
     function messen(n){
+      if(n===1 || n===4){
+        const gemischt=document.body.hasAttribute('data-aufgabenwechsel');
+        const offen=document.querySelector('.lagezeile p a').textContent.includes('unvollständig');
+        const gruen=getComputedStyle(document.querySelector('.aufgabenbefund .erledigt')).display!=='none';
+        if(gemischt!==(n===1) || offen!==gemischt || gruen===gemischt){
+          document.title='Uneinheitliche Aufgaben '+n;return;
+        }
+      }
       const platte=document.querySelector('.otter-karte');
       if(!platte || platte.hidden!==(n!==0 && n!==2 && n!==5)){document.title='Rückfrage '+n;return;}
       if(!platte.hidden){

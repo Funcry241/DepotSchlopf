@@ -1831,3 +1831,18 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  .otterlampe:has(.otter-verlauf){gap:.35rem;padding-inline:.35rem}
  .otterlampe:has(.otter-verlauf) .meldungen{block-size:9rem}
 }
+
+/* Der Befund wechselt unabhängig von den bedienbaren Aufgabenschritten. */
+.aufgabenbefund{
+  block-size:4.5lh;overflow:auto;scrollbar-gutter:stable;overflow-wrap:anywhere;
+  min-inline-size:0;line-height:1.4
+}
+.aufgabenbefund ul{margin:.15rem 0 0;padding-inline-start:1.25rem}
+.aufgabenbefund li,.aufgabenbefund p{margin:0}
+.aufgabenalt{color:var(--leise);overflow-wrap:anywhere}
+.aufgabenbefund:focus-visible{outline:2px solid #ffdc7f;outline-offset:2px}
+@media(max-width:40rem){.aufgabenbefund{block-size:6lh}}
+[data-aufgabenwechsel] :is(.aufgabenbefund .erledigt,.otterlampe #tafel-alle:not([data-meldung])){display:none}
+[data-aufgabenwechsel] :is(.aufgabenbefund:has(.erledigt),.otterlampe .meldungen:has(#tafel-alle:not([data-meldung])))::before{
+  content:"Aufgaben werden geprüft";color:var(--offen)
+}
