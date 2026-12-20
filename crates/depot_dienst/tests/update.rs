@@ -3021,10 +3021,11 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       const karte='<details class="aufgabe"><summary>IB Gateway anmelden · Papiergeld · Erledigt</summary></details>';
       const offen='<details class="aufgabe" open><summary>Gateway prüfen · Nötig</summary>'+
         '<p>Bitte die Einstellungen und die Verbindung zum Gateway prüfen.</p><button>Öffnen</button></details>';
-      const fehler='<div class="aufgabenalt">Stand wird geprüft · 0 offene Aufgaben</div>'+
-        '<div class="offen"><strong>Einzelne Aufgaben nicht lesbar</strong><ul>'+
-        '<li>Papiergeld · Das gemeinsame Journal ist gerade belegt.</li>'+
-        '<li>Echtgeld · Prüfe KI-Budget und Freigabeschlüssel in der Einrichtung.</li></ul></div>';
+      const fehler='<div class="aufgabenalt">Stand wird geprüft · Letzter vollständiger Stand vom 20.12.2026 17:31 MEZ · 0 offene Aufgaben</div>'+
+        '<div class="offen" role="status"><strong>Einzelne Aufgaben nicht lesbar</strong><ul>'+
+        '<li>Papiergeld · Das gemeinsame Journal ist gerade belegt. Der Jahresrahmen wird beim nächsten Abruf geprüft.</li>'+
+        '<li>Echtgeld · Prüfe KI-Budget und Freigabeschlüssel in der Einrichtung.</li>'+
+        '<li>Anbieterprotokoll · Prüfe die Einträge in anbieter.txt.</li></ul></div>';
       let start;
       for(const [text,status,karten] of [
         ['Bereit','Du musst gerade nichts tun.',karte],
@@ -3032,6 +3033,11 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
         ['Nachweise und weitere Schritte prüfen. '.repeat(12),'Offene Aufgaben zuerst',offen.repeat(9)],
         ['Bereit','Du musst gerade nichts tun.',karte]]){
         hinweis.textContent=text;befund.innerHTML=status;gruppe.innerHTML=karten;
+        if(status===fehler && feld.clientWidth===1440 &&
+           (befund.scrollHeight>befund.clientHeight || befund.scrollTop!==0 ||
+            befund.querySelector('li:last-child').getBoundingClientRect().bottom>befund.getBoundingClientRect().bottom+1)){
+          document.title='Aufgabenhinweis bei 1440 px verdeckt';return false;
+        }
         const punkte=messen();
         if(!start)start=punkte;
         if(punkte.some((y,i)=>Math.abs(y-start[i])>1) || feld.scrollWidth>feld.clientWidth+1 ||
