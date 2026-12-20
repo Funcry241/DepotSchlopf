@@ -717,7 +717,12 @@ let pflanzenSchalten = null;
       hinweis.textContent = "Zuletzt gelesen " + zeit;
       feld.dataset.fruehererWert = zeit;
       feld.dataset.zahl = alt.dataset.zahl || alt.textContent.trim();
-      feld.replaceChildren(document.createTextNode(feld.dataset.zahl), hinweis);
+      feld.textContent = feld.dataset.zahl;
+      if (feld.matches("strong") && feld.nextElementSibling?.matches("small")) {
+        feld.nextElementSibling.replaceWith(hinweis);
+      } else {
+        feld.append(hinweis);
+      }
     }
     // Keine Werte zwischen Bereichen, Zählperioden oder unterschiedlichen Skalen übertragen.
     for (var skala of neu.querySelectorAll("details.vumeter[id]")) {

@@ -2805,6 +2805,7 @@ test('Schaltwarte hält die Positionen beim Verbindungswechsel in Chrome',t=>{
     let phase=0;
     window.fetch=async url=>{
       if(phase===3 || (phase===1 && url.includes('instrumente')) || (phase===2 && url.includes('aufgabenliste')))throw Error('lokale Probe');
+      if(phase===5 && url.includes('/teil/lage?'))return {ok:true,text:async()=>teile.get(url).replace('120,00 €','–')};
       const html=url==='/teil/takt'?'<i data-start="probe" data-version="1-1-'+phase+'"></i>':teile.get(url);
       return {ok:true,text:async()=>html};
     };
@@ -2823,10 +2824,14 @@ test('Schaltwarte hält die Positionen beim Verbindungswechsel in Chrome',t=>{
       const sichtbar=s=>getComputedStyle(document.querySelector(s)).visibility==='visible';
       if(diff>=0 || unklar!==(n===3) || sichtbar('#konto')===unklar || !sichtbar('.nadel') ||
          !sichtbar('#not-halt button') || document.querySelector('.instrumente').hasAttribute('data-lesepause')!==(n===1) ||
-         !!document.querySelector('.aufgabenliste [hidden]')!==(n===2)){
-        document.title='Fehler '+[n,diff,xy[diff],ausgang[diff],unklar];return;
+         !!document.querySelector('.aufgabenliste [hidden]')!==(n===2 || n===3)){
+        document.title='Fehler '+[n,diff,xy[diff],ausgang[diff],unklar,sichtbar('#konto'),sichtbar('.nadel'),sichtbar('#not-halt button'),document.querySelector('.instrumente').hasAttribute('data-lesepause'),!!document.querySelector('.aufgabenliste [hidden]')];return;
       }
-      if(n===4){document.title='Stabil';return;}
+      if(n===5 && (!document.querySelector('.lagezeile .messdatum') ||
+          document.querySelector('.lagezeile strong').textContent!=='120,00 €')){
+        document.title='Historischer Depotwert fehlt';return;
+      }
+      if(n===6){document.title=document.querySelector('.lagezeile .messdatum')?'Stand blieb alt':'Stabil';return;}
       phase++;
       setTimeout(()=>messen(phase),phase===4?5000:2000);
     }
@@ -2835,7 +2840,7 @@ test('Schaltwarte hält die Positionen beim Verbindungswechsel in Chrome',t=>{
     for(const breite of [390,1440]){
       const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
         '--user-data-dir='+path.join(tmp,'profil'+breite),'--window-size='+breite+',960',
-        '--virtual-time-budget=13000','--dump-dom',require('node:url').pathToFileURL(datei).href],
+        '--virtual-time-budget=17500','--dump-dom',require('node:url').pathToFileURL(datei).href],
         {encoding:'utf8',timeout:45000,maxBuffer:4000000});
       assert.equal(r.status,0,String(r.error||r.stderr).slice(-600));
       assert.equal(r.stdout.match(/<title>([^<]*)<[/]title>/)?.[1],'Stabil',breite+' px: '+r.stdout.match(/<title>[^<]*/)?.[0]);

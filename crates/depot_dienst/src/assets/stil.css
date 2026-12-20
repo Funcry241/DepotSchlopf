@@ -1694,7 +1694,14 @@ main .papierblick h2{font-size:.92em}
 .messdatum{display:block;color:#ffda8b;font-size:.8rem;line-height:1.25;font-weight:600;white-space:normal;text-align:center}
 .vumeter .messdatum,.zaehlwerk dl>div>.messdatum{color:#5d3000}
 .depotwerte .messdatum{color:#603900}
-.lagezeile .messdatum{font-size:.76rem}
+.lagezeile .messdatum{font-size:.76rem;text-align:left;line-height:1.35rem}
+.lagezeile>a>small{min-block-size:1.5rem;line-height:1.35rem}
+.zaehlwerk dl>div{padding-bottom:1.85rem}
+.zaehlwerk dd .messdatum{
+ position:absolute;inset:auto 2px 2px;max-block-size:1.65rem;overflow:auto;
+ color:#5d3000;font-size:.74rem;line-height:1.1
+}
+.zaehlwerk [data-frueherer-wert],.lagezeile [data-frueherer-wert]{outline:2px solid #d59b32}
 [data-ablesung]::before{
  content:"";display:block;grid-column:1/-1;
  color:var(--leise);font-size:.83rem;line-height:1.35;min-block-size:1.35em;
