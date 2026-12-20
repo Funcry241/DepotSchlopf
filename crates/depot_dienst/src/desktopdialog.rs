@@ -24,6 +24,15 @@ pub(crate) fn offen(d: &Dienst, anker: &str) -> bool {
         .is_some_and(|s| s.anker == anker && s.antwort.is_none())
 }
 
+/// Nur die offene Rückfrage melden. Die Dialogkennung bleibt auf der Ursprungsseite.
+pub(crate) fn wartet(d: &Dienst) -> bool {
+    d.desktopdialog
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|s| s.antwort.is_none())
+}
+
 enum Antwort {
     Meldung(String),
     Fehler(u16, String),

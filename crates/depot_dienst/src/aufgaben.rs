@@ -11,6 +11,8 @@ use crate::ib_gateway_start::{self, Anmeldung};
 use crate::seiten;
 use crate::werkbank::Dienst;
 
+mod zentrale;
+
 const APP_BELEG: &str = "Otter hat die Installation der ntfy-App bestätigt.";
 
 fn app_installiert(stand: &Stand) -> bool {
@@ -750,7 +752,7 @@ pub(super) fn offene_anzahl(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt)
 
 pub(super) fn lampe(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
     let liste = stand(d, u, jetzt);
-    tafel(&liste.liste, &liste.hinweise)
+    bedienplatte(&liste.liste, &liste.hinweise, &zentrale::lesen(d, jetzt))
 }
 
 fn rang(anker: &str) -> u8 {
@@ -773,7 +775,12 @@ fn faellige(liste: &[Aufgabe]) -> Vec<&Aufgabe> {
     faellig
 }
 
+#[cfg(test)]
 fn tafel(liste: &[Aufgabe], hinweise: &[&str]) -> String {
+    bedienplatte(liste, hinweise, &zentrale::Anzeige::default())
+}
+
+fn bedienplatte(liste: &[Aufgabe], hinweise: &[&str], anzeige: &zentrale::Anzeige) -> String {
     let vollstaendig = hinweise.is_empty();
     let faellig = faellige(liste);
     let n = faellig.len();
@@ -785,15 +792,17 @@ fn tafel(liste: &[Aufgabe], hinweise: &[&str]) -> String {
         " unklar"
     };
     let mut html = format!(
-        r#"<div class="otterlampe{licht}" data-faellig="{n}" role="group" aria-label="Aufgaben"><span class="glas" aria-hidden="true"></span><div class="meldungen" aria-live="polite" aria-atomic="true">"#
+        r#"<div class="otterlampe{licht}" data-faellig="{n}" data-angebot="{}" role="group" aria-label="Aufgaben und Vorgänge"><button type="button" class="otter-verlauf" aria-label="Meldungen und Verlauf öffnen" aria-haspopup="dialog"><span class="glas" aria-hidden="true"></span>Verlauf</button><div class="meldungen" aria-live="polite" aria-atomic="true">"#,
+        maskiere(&anzeige.angebot)
     );
+    html.push_str(&anzeige.links);
     if n == 0 && !vollstaendig {
         let _ = write!(
             html,
-            r#"<a id="tafel-alle" class="offen" href="/aufgaben"><b>Otter</b>{}</a>"#,
+            r#"<a id="tafel-alle" data-meldung="lesefehler" class="offen" href="/aufgaben"><b>Otter</b>{}</a>"#,
             hinweistitel(hinweise)
         );
-    } else if n == 0 {
+    } else if n == 0 && anzeige.anzahl == 0 {
         html.push_str(
             r#"<a id="tafel-alle" href="/aufgaben"><b>Otter</b>Keine fällige Aufgabe</a>"#,
         );
@@ -814,10 +823,15 @@ fn tafel(liste: &[Aufgabe], hinweise: &[&str]) -> String {
         );
     }
     html.push_str("</div>");
-    if n > 1 {
+    let zahl = n.saturating_add(anzeige.anzahl);
+    if zahl > 1 || (zahl == 1 && n == 0 && !vollstaendig) {
         html.push_str(r#"<div class="blaettern" hidden><button type="button" id="tafel-zurueck" aria-label="Vorige Aufgabe" data-richtung="-1">‹</button><button type="button" id="tafel-weiter" aria-label="Nächste Aufgabe" data-richtung="1">›</button></div>"#);
     }
-    html.push_str("</div>");
+    let _ = write!(
+        html,
+        r#"<ol class="otter-historie" hidden>{}</ol></div>"#,
+        anzeige.verlauf
+    );
     html
 }
 

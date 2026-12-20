@@ -498,10 +498,19 @@ fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> 
     let d = dienst(wurzel.clone());
     let wartet = get(&d, "/teil/update")?;
     assert!(wartet.contains("Entscheide im geöffneten Windows-Dialog."));
+    for ort in ["/teil/front", "/", "/einrichtung", "/papier/"] {
+        let tafel = get(&d, ort)?;
+        assert!(
+            tafel.contains("Windows wartet auf Dich") && tafel.contains("Alt + Tab"),
+            "{ort}"
+        );
+    }
+    assert!(d.sperre().warteschlange.is_empty());
     assert!(!wartet.contains("Windows-Desktop") && !wartet.contains("action=\"/update-freigabe\""));
     d.einreihen(Art::Nachrichten, Anlass::Hand)?;
     assert_eq!(lauf_ab(&d, mittag()?)?, Art::Nachrichten);
     drop(sperre);
+    assert!(!get(&d, "/teil/front")?.contains("Windows wartet auf Dich"));
 
     fs::write(
         wurzel.join("daten/update_abhaengigkeiten.txt"),
@@ -639,6 +648,27 @@ fn doppelte_updatesuche_meldet_den_richtigen_auftrag() -> Result<(), String> {
     let html = get(&d, "/einrichtung?m=updatesuche_belegt")?;
     assert!(html.contains("Updatesuche nicht eingereiht."));
     assert!(html.contains("href=\"#update\">Zum Update"));
+    Ok(())
+}
+
+#[test]
+fn otter_zeigt_einen_updateauftrag_auch_nach_zweitem_klick() -> Result<(), String> {
+    let d = dienst(ordner()?);
+    let t = mittag()?;
+    suche_update(&d, t)?;
+    assert!(bestaetige_update(&d)?.contains("m=update#update"));
+    assert!(bestaetige_update(&d)?.contains("m=update_belegt"));
+    assert_eq!(d.sperre().warteschlange.len(), 1);
+    assert!(get(&d, "/teil/front")?.contains("Update angenommen"));
+    let (nr, kind) = some(d.schritt(t), "laufender Auftrag")?;
+    let lauf = get(&d, "/teil/front")?;
+    assert!(lauf.contains("Update läuft") && lauf.contains("data-signal=\"arbeit\""));
+    assert!(bestaetige_update(&d)?.contains("m=update_belegt"));
+    d.verfolge(nr, kind, || mittag().ok());
+    assert!(d.sperre().warteschlange.is_empty());
+    let ende = get(&d, "/teil/front")?;
+    assert!(ende.contains("Keine bestätigte Aktivierung für diesen Lauf"));
+    assert!(!ende.contains("Aktivierung bestätigt"));
     Ok(())
 }
 
@@ -1223,6 +1253,17 @@ fn abgelehnter_stand_ist_sichtbar_und_blockiert_keine_suche() -> Result<(), Stri
     suche_update(&d, mittag()?)
 }
 
+fn pruefe_neustartanzeige(fertig: &Dienst, bestaetigen: bool) -> Result<(), String> {
+    let front = get(fertig, "/teil/front")?;
+    assert_eq!(front.contains("Aktivierung bestätigt"), bestaetigen);
+    assert_eq!(
+        front.contains("Zurückgesetzt · alter Stand aktiv"),
+        !bestaetigen
+    );
+    assert!(get(fertig, "/teil/verbindung")?.contains("data-bereit=\"ja\""));
+    Ok(())
+}
+
 #[test]
 fn update_abschluss_bleibt_nach_bestaetigung_und_rueckfall_sichtbar() -> Result<(), String> {
     use depot_dienst::aktualisierung::{self, Phase};
@@ -1275,9 +1316,9 @@ fn update_abschluss_bleibt_nach_bestaetigung_und_rueckfall_sichtbar() -> Result<
             Some(bestaetigen)
         );
         let fertig = dienst(w.clone());
+        pruefe_neustartanzeige(&fertig, bestaetigen)?;
         let live = get(&fertig, "/teil/live")?;
         let update = get(&fertig, "/teil/update")?;
-        assert!(get(&fertig, "/teil/verbindung")?.contains("data-bereit=\"ja\""));
         if bestaetigen {
             let meldung = format!("Update auf {} bestätigt.", rueckfall::kurz(&neu));
             assert!(update.contains(&meldung), "{update}");
@@ -2506,6 +2547,22 @@ test('Statusherz zeigt in allen Bereichen nur den Dienstzustand',async()=>{
     assert.equal(b.herz.attribute['data-zustand'],'gut',pfad);
   }
 });
+test('Ein Formular übermittelt auch mit zwei verschiedenen Tastern nur einmal',()=>{
+  const b=browser(), f=formular();
+  const a=ereignis(f,f.button), zweiter=ereignis(f,{dataset:{},textContent:'Nochmals'});
+  b.docEvents.submit(a); b.docEvents.submit(zweiter);
+  assert.ok(!a.verhindert);assert.equal(zweiter.verhindert,true);
+});
+test('Warnungen vor Rückfragen, danach laufende und beendete Aufträge',()=>{
+  const blatt=(meldung,signal)=>({dataset:{meldung,signal},hidden:false});
+  const liste=[blatt('lauf-alt','fertig'),blatt('lauf-update','arbeit'),blatt('lauf-pakete','frage'),blatt('echt-versand')];
+  const tasten={},tafel={querySelectorAll:()=>liste,querySelector:()=>tasten};
+  browser({tafel});
+  for(const id of ['echt-versand','lauf-pakete','lauf-update','lauf-alt']){
+    assert.deepEqual(liste.filter(e=>!e.hidden).map(e=>e.dataset.meldung),[id]);
+    tasten.onclick({target:{closest:()=>({dataset:{richtung:1}})}});
+  }
+});
 test('Aufgaben blättern und beim Takt die Auswahl oder eine neue Kontenwarnung zeigen',async()=>{
   const blatt=meldung=>({dataset:{meldung},hidden:false});
   let liste=['gateway','papierkonto','journal'].map(blatt), stand=0;
@@ -2790,7 +2847,9 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     <div id="getrennt" class="banner" hidden></div><main>
     <header class="seitenkopf"><div class="kopfrahmen">
     <div class="nav-kopf">DepotSchlopf</div><div class="gemeinsam-kopf">Gemeinsam</div>
-    <div class="frontwerte" data-teil="/teil/front"><div class="betriebspaar" data-start="probe" data-nothalt="frei">Papiergeld</div><div class="otterlampe">Otter</div></div>
+    <div class="frontwerte" data-teil="/teil/front"><div class="betriebspaar" data-start="probe" data-nothalt="frei">Papiergeld</div><div class="otterlampe" data-angebot="probe"><button type="button" class="otter-verlauf">Verlauf</button>
+    <div class="meldungen"><a href="/einrichtung#update" data-meldung="lauf-pakete" data-signal="frage"><b>Windows wartet auf Dich</b><span>Prüfe die Pakete</span></a></div>
+    <ol class="otter-historie" hidden><li>Abgleich abgeschlossen</li></ol></div></div>
     <section id="not-halt"><form data-pilz><button type="submit"><span></span>NOT-HALT</button><small>Beide Bereiche</small><output></output></form></section>
     <div class="instrumente" data-teil="/teil/instrumente?profil=papier"><i hidden data-start="probe"></i><details class="vumeter" id="weltvergleich"><summary><svg viewBox="0 0 200 200"><path class="nadel" d="M10 10L50 90"/></svg><b>3,00 €</b></summary></details><div class="zaehlwerk"><dl><div><dt>Gebühren</dt><dd><b>12,00 €</b></dd></div></dl></div></div>
     </div><nav><a href='#ende'>Einrichtung</a></nav></header>
@@ -2805,6 +2864,10 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     let phase=0;
     window.fetch=async url=>{
       if(phase===3 || (phase===1 && url.includes('instrumente')) || (phase===2 && url.includes('aufgabenliste')))throw Error('lokale Probe');
+      if(url==='/teil/front' && phase>=2 && phase<5){
+        const stand=phase===2?['echt-versand','halt','Versand ungeklärt']:['lauf-installation','arbeit','Update läuft'];
+        return {ok:true,text:async()=>teile.get(url).replace('lauf-pakete',stand[0]).replace('data-signal="frage"','data-signal="'+stand[1]+'"').replace('Windows wartet auf Dich',stand[2])};
+      }
       if(phase===5 && url.includes('/teil/lage?'))return {ok:true,text:async()=>teile.get(url).replace('120,00 €','–')};
       const html=url==='/teil/takt'?'<i data-start="probe" data-version="1-1-'+phase+'"></i>':teile.get(url);
       return {ok:true,text:async()=>html};
@@ -2902,6 +2965,25 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     });
     let ausgang;
     function messen(n){
+      const platte=document.querySelector('.otter-karte');
+      if(!platte || platte.hidden!==(n!==0 && n!==2 && n!==5)){document.title='Rückfrage '+n;return;}
+      if(!platte.hidden){
+        const halt=document.querySelector('#not-halt button'),r=halt.getBoundingClientRect();
+        const karte=platte.getBoundingClientRect();
+        if(karte.height<40 || (karte.top<r.bottom && karte.bottom>r.top) ||
+           platte.querySelector('form') || (n===2 && !platte.textContent.includes('Versand ungeklärt'))){
+          document.title='Platte oder Not-Halt '+n;return;
+        }
+        platte.lastElementChild.click();
+        if(!platte.hidden){document.title='Später';return;}
+      }
+      if(n===4){
+        document.querySelector('.otter-verlauf').click();
+        if(!platte.textContent.includes('Abgleich abgeschlossen') || !platte.textContent.includes('Update läuft')){
+          document.title='Verlauf fehlt';return;
+        }
+        platte.lastElementChild.click();
+      }
       const xy=ort();
       if(!n)ausgang=xy;
       if(!document.querySelector('.instrumente').dataset.ablesung || !document.querySelector('.anzeigerahmen')){document.title='Skript fehlt';return;}

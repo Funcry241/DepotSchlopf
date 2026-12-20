@@ -198,7 +198,7 @@ let pflanzenSchalten = null;
   function zeigeHalt(stand) {
     // Der Beleg nach dem Klick kann vor der nächsten Frontantwort ankommen.
     var marke = document.querySelector(".frontwerte > [data-nothalt]");
-    if (marke?.dataset && marke.dataset.nothalt !== stand) { marke.dataset.nothalt = stand; }
+    if (marke?.dataset && marke.dataset.nothalt !== stand) { marke.dataset.nothalt = stand; if (zentrale) { meldetafel(0); } }
     var ausgabe = document.querySelector("[data-pilz] output");
     if (stand !== "gesetzt" && ausgabe?.textContent?.startsWith("Halt bestätigt")) {
       ausgabe.textContent = stand === "frei" ? "" : "Halt unbestätigt";
@@ -272,7 +272,10 @@ let pflanzenSchalten = null;
     }
     if (b) {
       if (b.disabled) { e.preventDefault(); return; }
-      if (b.dataset.gesendet) { e.preventDefault(); return; }
+      if (b.dataset.gesendet !== undefined || e.target.dataset.uebermittlung !== undefined) { e.preventDefault(); return; }
+      if (e.defaultPrevented) { return; }
+      e.target.dataset.uebermittlung = "ja";
+      b.setAttribute?.("aria-busy","true");
       gehtWeg = true;
       b.dataset.gesendet = b.textContent;
       setTimeout(function () { b.disabled = true; b.textContent = "wird gesendet …"; }, 0);
@@ -294,19 +297,175 @@ let pflanzenSchalten = null;
     if (herz.getAttribute("aria-label") !== text) { herz.setAttribute("aria-label", text); }
     if (herz.getAttribute("title") !== text) { herz.setAttribute("title", text); }
   }
+  // Nur Anzeige und Navigation. Die Platte hat keine eigene Freigabeaktion.
+  function signal(a) {
+    var id = a.dataset.meldung;
+    if (["gateway-konten", "echt-versand", "papier-halt"].includes(id)) { return "halt"; }
+    if (["echt-erstfreigabe", "gateway", "echt-gateway", "update-entscheidung", "echt-schluessel"].includes(id)) { return "frage"; }
+    return a.dataset.signal || "hinweis";
+  }
+  function vorrang(a) {
+    return ["halt", "fehler", "frage", "arbeit", "fertig", "hinweis"].indexOf(signal(a));
+  }
+  function meldestelle() {
+    var knopf = document.querySelector(".otter-verlauf");
+    if (!knopf?.closest) { return null; }
+    var karte = document.createElement("aside");
+    karte.className = "otter-karte";
+    karte.setAttribute("role", "dialog");
+    karte.setAttribute("aria-labelledby", "otter-titel");
+    karte.hidden = true;
+    var kurz = document.createElement("button");
+    kurz.type = "button";
+    kurz.className = "otter-kurz";
+    kurz.hidden = true;
+    document.body.append(karte, kurz);
+    var zuletzt = "", offenAls = "", rueckkehr, inhalt = "", weg = new Set();
+    var speicher = "otter-spaeter";
+    try { weg = new Set(JSON.parse(sessionStorage.getItem(speicher) || "[]")); } catch (_) {}
+    function merken() {
+      try { sessionStorage.setItem(speicher, JSON.stringify(Array.from(weg))); } catch (_) {}
+    }
+    function schliessen() {
+      karte.hidden = true;
+      if (karte.contains(document.activeElement)) {
+        (rueckkehr?.isConnected ? rueckkehr : document.querySelector(".otter-verlauf"))?.focus({preventScroll:true});
+      }
+      offenAls = "";
+    }
+    function platz() {
+      if (karte.hidden) { return; }
+      // Den Not-Halt einschließlich der abgesetzten Variante immer aussparen.
+      var r = document.querySelector("#not-halt form")?.getBoundingClientRect();
+      var oben = 8, unten = innerHeight - 8;
+      if (r && r.top < unten && r.bottom > oben) {
+        if (innerHeight - r.bottom >= r.top) { oben = r.bottom + 8; }
+        else { unten = r.top - 8; }
+      }
+      karte.style.maxHeight = Math.max(0, unten - oben) + "px";
+      karte.style.top = Math.max(oben, (oben + unten - karte.offsetHeight) / 2) + "px";
+    }
+    function zeile(tag, text) {
+      var element = document.createElement(tag);
+      element.textContent = text;
+      return element;
+    }
+    function zeige(feld, liste, halt, manuell) {
+      var erste = liste[0];
+      var art = halt ? "halt" : erste ? signal(erste) : "ruhe";
+      var titel = halt ? "Not-Halt aktiv" : erste?.querySelector("b")?.textContent || "Otter";
+      var text = halt ? "Neue Aufträge beider Bereiche sind gestoppt. Prüfe den Grund vor einer Wiederaufnahme." :
+        erste?.querySelector("span")?.textContent || erste?.textContent || "Keine fällige Aufgabe";
+      var id = halt ? "not-halt" : erste?.dataset.meldung || "";
+      var update = ["lauf-pakete","update-entscheidung","lauf-fehler","lauf-wechsel"].includes(id);
+      function kennung(name, zustand) {
+        var version = ["lauf-pakete","update-entscheidung","lauf-fehler","lauf-wechsel"].includes(name);
+        return [name, zustand, version ? feld.dataset.angebot : ""].join("/");
+      }
+      var merkmal = kennung(id, art);
+      var dringend = ["halt","fehler","frage"].includes(art);
+      var taste = feld.querySelector(".otter-verlauf");
+      taste.title = "Meldungen und Verlauf · " + liste.length + " aktuell";
+      taste.onclick = kurz.onclick = function(e) {
+        rueckkehr = e.currentTarget;
+        zeige(feld, liste, halt, true);
+      };
+      kurz.hidden = !erste && !halt;
+      kurz.dataset.signal = art;
+      textSetzen(kurz, titel + " · " + text);
+      if (zuletzt !== merkmal && offenAls === "frage") { schliessen(); }
+      zuletzt = merkmal;
+      if (document.body.hasAttribute("data-ungeklaert")) { schliessen(); return; }
+      // Nur feste Meldungsarten und öffentliche Versionskennungen merken.
+      // Erst nach belegtem Ende erneut fragen. Vorrangwechsel und Leselücken zählen nicht.
+      if (weg.size && !liste.some(a => a.dataset.meldung === "lesefehler")) {
+        var aktiv = new Set(liste.map(a => kennung(a.dataset.meldung, signal(a))));
+        if (halt) { aktiv.add(merkmal); }
+        var vorher = weg.size;
+        for (var alt of weg) { if (!aktiv.has(alt)) { weg.delete(alt); } }
+        if (vorher !== weg.size) { merken(); }
+      }
+      var bekannt = weg.has(merkmal);
+      if (!manuell && !offenAls) {
+        if (!dringend || bekannt || gehtWeg || offen() ||
+            document.querySelector("dialog[open],[aria-modal=true]") ||
+            (art !== "halt" && (location.pathname === "/bestaetigen" ||
+             location.pathname === "/desktop-dialog" || location.pathname.startsWith("/aufgaben") ||
+             (update && location.hash === "#update" && id !== "lauf-pakete")))) { return; }
+        rueckkehr = document.activeElement;
+      }
+      if (manuell) { offenAls = "verlauf"; }
+      else if (!offenAls) { offenAls = "frage"; }
+      var alle = offenAls === "verlauf";
+      var historie = feld.querySelector(".otter-historie");
+      var stand = [offenAls, merkmal, text, feld.querySelector(".meldungen").textContent, historie?.innerHTML, liste.map(a => a.href).join("|")].join("|");
+      if (!karte.hidden && inhalt === stand) { return; }
+      inhalt = stand;
+      var ende = zeile("button", dringend ? "Später" : "Schließen");
+      ende.type = "button";
+      ende.onclick = function() {
+        if (dringend) {
+          weg.add(merkmal);
+          merken();
+        }
+        schliessen();
+      };
+      var kopf = zeile("h2", alle ? "Meldungen und Verlauf" : titel);
+      kopf.id = "otter-titel";
+      karte.dataset.signal = art;
+      karte.replaceChildren(zeile("strong", dringend ? "OTTER · BITTE PRÜFEN" : "OTTER · SCHALTWARTE"), kopf);
+      if (halt || !alle || !liste.length) { karte.append(zeile("p", text)); }
+      for (var link of (alle ? liste : halt ? [] : liste.slice(0,1))) {
+        var ziel = zeile("a", alle ? [link.querySelector("b")?.textContent, link.querySelector("span")?.textContent].filter(Boolean).join(" · ") :
+          id === "update-entscheidung" ? "Update prüfen" : "Details öffnen");
+        ziel.href = link.href;
+        ziel.onclick = schliessen;
+        karte.append(ziel);
+      }
+      if (alle && historie?.childElementCount) {
+        var chronik = historie.cloneNode(true);
+        chronik.hidden = false;
+        karte.append(zeile("h3", "Letzte Aufträge"), chronik);
+      }
+      if (!alle && liste.length > 1) {
+        var mehr = zeile("button", "Alle Meldungen (" + liste.length + ")");
+        mehr.type = "button";
+        mehr.onclick = function(){ zeige(feld,liste,halt,true); };
+        karte.append(mehr);
+      }
+      karte.append(ende);
+      karte.hidden = false;
+      platz();
+      if (manuell) { ende.focus({preventScroll:true}); }
+    }
+    window.addEventListener("resize", platz);
+    window.addEventListener("scroll", platz, {passive:true});
+    document.addEventListener("keydown", function(e) {
+      if (e.key === "Escape" && !karte.hidden && !e.defaultPrevented) { karte.lastElementChild.click(); }
+    });
+    return {zeige,schliessen,platz};
+  }
+  var zentrale = meldestelle();
   var gewaehlteMeldung = "";
   function meldetafel(schritt) {
     var feld = document.querySelector(".otterlampe");
     if (!feld?.querySelectorAll) { return; }
     var liste = Array.from(feld.querySelectorAll("[data-meldung]"));
+    liste.sort(function(a,b) { return vorrang(a) - vorrang(b); });
+    var haltAktiv = document.querySelector(".frontwerte > [data-nothalt]")?.dataset?.nothalt === "gesetzt";
+    if (zentrale && feld.querySelector(".otter-verlauf")) {
+      zentrale.zeige(feld,liste,haltAktiv,false);
+    }
     var index = liste.findIndex(function (a) { return a.dataset.meldung === gewaehlteMeldung; });
     var erste = liste[0]?.dataset.meldung || "";
-    var dringend = erste === "gateway-konten" || erste === "echt-versand";
+    var dringend = liste.length && vorrang(liste[0]) < 5;
     if (index < 0 || (!schritt && dringend && letzteErste !== erste)) { index = 0; }
     letzteErste = erste;
+    if (feld.dataset) { feld.dataset.signal = haltAktiv ? "halt" : "ruhe"; }
     if (!liste.length) { gewaehlteMeldung = ""; return; }
     index = (index + schritt + liste.length) % liste.length;
     gewaehlteMeldung = liste[index].dataset.meldung;
+    if (feld.dataset && !haltAktiv) { feld.dataset.signal = signal(liste[index]); }
     liste.forEach(function (a, i) { if (a.hidden !== (i !== index)) { a.hidden = i !== index; } });
     var tasten = feld.querySelector(".blaettern");
     if (tasten) {
@@ -455,7 +614,8 @@ let pflanzenSchalten = null;
     var halt = document.querySelector("[data-pilz] output");
     if (istEs && halt?.textContent?.startsWith("Halt bestätigt")) { halt.textContent = "Halt unbestätigt"; }
     document.body.toggleAttribute("data-ungeklaert", istEs);
-    if (istEs) { standFolge += 1; }
+    if (istEs) { standFolge += 1; zentrale?.schliessen(); }
+    else if (zentrale) { meldetafel(0); }
   }
   // Nur eine Aktualisierung gleichzeitig. Bei mehreren Meldungen reicht der
   // jüngste Stand, denn jede Meldung enthält die vollständigen Versionsnummern.
@@ -1025,6 +1185,7 @@ let pflanzenSchalten = null;
       new IntersectionObserver(function (eintraege) {
         var eintrag=eintraege[eintraege.length-1];
         pilz.classList.toggle("abgesetzt", !eintrag.isIntersecting && eintrag.boundingClientRect.bottom < 0);
+        zentrale?.platz();
       }).observe(oberkante);
     }
   }
@@ -1112,6 +1273,8 @@ let pflanzenSchalten = null;
     document.querySelectorAll("button[data-gesendet]").forEach(function (b) {
       b.textContent = b.dataset.gesendet;
       delete b.dataset.gesendet;
+      b.removeAttribute?.("aria-busy");
+      if (b.form) { delete b.form.dataset.uebermittlung; }
       b.disabled = false;
     });
     formulare().forEach(zeige);

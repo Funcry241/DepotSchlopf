@@ -98,6 +98,10 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
         )
         .hash(&mut p);
         format!("{:?}", z.letzter_einsatz).hash(&mut p);
+        // Der Windows-Dialog kann ohne neuen Journal- oder Dateieintrag enden.
+        if z.update_angebot().is_some_and(|a| a.abdruck.is_some()) {
+            std::mem::discriminant(&d.update_freigabe(&z)).hash(&mut p);
+        }
         for a in z.aktive_auftraege() {
             (
                 a.nr,
