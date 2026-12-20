@@ -3153,6 +3153,23 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     if(!ziel.parentElement.open || r.top<0 || r.bottom>innerHeight || document.activeElement!==ziel ||
       !ziel.hasAttribute('data-ziel') || !ziel.querySelector('.sprungknopf') ||
       !document.querySelector('.sprunglicht'))throw Error(document.title='Sprung');
+    const licht=document.querySelector('.sprunglicht');
+    function pruefeRand(){
+      const z=ziel.getBoundingClientRect(), l=licht.getBoundingClientRect(), stil=getComputedStyle(licht);
+      const abstand=[z.top-l.top,l.right-z.right,l.bottom-z.bottom,z.left-l.left];
+      const platz=[z.top,document.documentElement.clientWidth-z.right,innerHeight-z.bottom,z.left];
+      const innen=[stil.paddingTop,stil.paddingRight,stil.paddingBottom,stil.paddingLeft];
+      if(parseFloat(getComputedStyle(ziel).outlineOffset)<0 ||
+         platz.some((px,i)=>Math.abs(abstand[i]-Math.min(6,px))>.1 ||
+           parseFloat(innen[i])>Math.max(0,abstand[i]-2)+.1)){
+        throw Error(document.title='Rahmen verdeckt Inhalt');
+      }
+    }
+    pruefeRand();
+    ziel.style.cssText='position:fixed;inset:0 auto auto 0;width:50%;margin:0';
+    window.dispatchEvent(new Event('resize'));
+    pruefeRand();
+    ziel.style.cssText='';
     window.dispatchEvent(new Event('wheel'));
     if(document.querySelector('[data-ziel]'))throw Error(document.title='Abbruch');
     links[2].click();

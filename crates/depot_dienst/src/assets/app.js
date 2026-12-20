@@ -484,13 +484,18 @@ let pflanzenSchalten = null;
       if (ende.signal.aborted) { return; }
       if (!ziel.getClientRects().length) { aus(); return; }
       var r = ziel.getBoundingClientRect();
-      // Auch bei sehr langen Tabellen bleibt der Lichtlauf im sichtbaren Ausschnitt.
-      var oben = Math.max(5, r.top), links = Math.max(5, r.left);
-      var h = Math.min(innerHeight - 5, r.bottom) - oben;
-      var b = Math.min(document.documentElement.clientWidth - 5, r.right) - links;
-      rand.hidden = h <= 0 || b <= 0;
+      // Außen 2 px Weiß und 4 px Licht. Am Fensterrand abschneiden,
+      // niemals eine fehlende Kante nach innen auf die Schrift schieben.
+      var breite = document.documentElement.clientWidth;
+      var oben = Math.max(0, r.top - 6), links = Math.max(0, r.left - 6);
+      var h = Math.min(innerHeight, r.bottom + 6) - oben;
+      var b = Math.min(breite, r.right + 6) - links;
+      rand.hidden = r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= breite || h <= 0 || b <= 0;
       if (!rand.hidden) {
-        Object.assign(rand.style, {top:oben+"px",left:links+"px",width:b+"px",height:h+"px"});
+        var platz = [r.top, breite - r.right, innerHeight - r.bottom, r.left];
+        var kanten = platz.map(px => Math.min(4, Math.max(0, px - 2)) + "px");
+        Object.assign(rand.style, {top:oben+"px",left:links+"px",width:b+"px",height:h+"px",
+          padding:kanten.join(" "),borderRadius:platz.some(px => px < 6) ? "0" : ""});
         rand.style.setProperty("--mass", Math.ceil(Math.hypot(b,h)+4)+"px");
       }
     }

@@ -1886,7 +1886,7 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  background:conic-gradient(var(--lila) 0 64%,#b58cff 80%,white 95%,white 99%,var(--lila));
  animation:zielrunde var(--lauf) cubic-bezier(.33,.66,.67,1) forwards
 }
-[data-ziel]{outline:2px solid white;outline-offset:-6px}
+[data-ziel]{outline:2px solid white;outline-offset:0}
 .sprungknopf{outline:3px solid #9252ed;outline-offset:2px;box-shadow:0 0 0 2px white,0 0 14px 5px #af76ff}
 .sprungfehler{bottom:25%;left:50%;transform:translateX(-50%);padding:.7rem 1rem;background:#261341;color:white;border-radius:6px}
 @keyframes zielrunde{
