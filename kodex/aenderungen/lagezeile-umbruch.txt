@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Aufgabenwechsel unter den Depotkacheln ohne Höhenänderung anzeigen und in Chrome prüfen
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/tests/update.rs

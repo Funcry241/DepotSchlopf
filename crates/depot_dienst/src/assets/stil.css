@@ -1686,7 +1686,11 @@ main .papierblick h2{font-size:.92em}
 .lagezeile>a,.depotwerte>div,.zaehlwerk dl>div{position:relative;min-width:0}
 .lagezeile>a{grid-template-columns:minmax(0,1fr) minmax(0,max-content);min-height:4.2rem}
 .lagezeile strong{font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;text-align:right}
+/* Die Bilanz nutzt alle drei Spalten. Der Aufgabenlink wechselt als Ganzes
+   die Zeile, unabhängig davon, welcher Status gerade gemeldet wird. */
+main .lagezeile[data-teil]>p{max-inline-size:none;overflow-wrap:anywhere}
 .lagezeile p{min-height:1.55em}
+.lagezeile>p>a{display:inline-block;vertical-align:top;inline-size:min(100%,17em)}
 .uebersicht .bereichsgrund,.messwerte .letzter-auftrag{min-block-size:2lh}
 .uebersicht .depotwerte{min-block-size:11.5rem}
 .aufgabenliste{min-block-size:6.5rem}

@@ -2794,7 +2794,7 @@ test('Schaltwarte hält die Positionen beim Verbindungswechsel in Chrome',t=>{
     <section id="not-halt"><form data-pilz><button type="submit"><span></span>NOT-HALT</button><small>Beide Bereiche</small><output></output></form></section>
     <div class="instrumente" data-teil="/teil/instrumente?profil=papier"><i hidden data-start="probe"></i><details class="vumeter" id="weltvergleich"><summary><svg viewBox="0 0 200 200"><path class="nadel" d="M10 10L50 90"/></svg><b>3,00 €</b></summary></details><div class="zaehlwerk"><dl><div><dt>Gebühren</dt><dd><b>12,00 €</b></dd></div></dl></div></div>
     </div><nav><a href='#ende'>Einrichtung</a></nav></header>
-    <aside class="lagezeile" data-teil="/teil/lage?seite=papier"><a class="lage-papier" href="/papier/depot"><span>Depotwert</span><strong>120,00 €</strong><small>Heute</small></a><p>Aufgaben</p></aside>
+    <aside class="lagezeile" data-teil="/teil/lage?seite=papier"><a class="lage-papier" href="/papier/depot"><span>Depotwert</span><strong>120,00 €</strong><small>Heute</small></a><p>Papiergeld seit Start −145,42 € · Echtgeld seit Start 0,00 € · <a href="/aufgaben">Für dich ist nichts offen</a></p></aside>
     <div id="hauptseite" data-teil="/teil/gemeinsam"><i hidden data-start="probe"></i><div class="uebersicht"><div class="betriebszeile">Aktuell</div><section id="offene-aufgaben">Aufgaben</section></div></div>
     <div class="aufgabenliste"><div data-teil="/teil/aufgabenliste"><h3 id="aufgaben-alle">Deine Aufgaben</h3><div style="height:150px">Prüfung</div></div><p class="lesefehler">Verbindung wird geprüft</p></div>
     <div data-teil="/teil/echt-gateway"><i hidden data-start="probe"></i><button id="konto">Echtkonto prüfen</button></div>
@@ -2811,6 +2811,27 @@ test('Schaltwarte hält die Positionen beim Verbindungswechsel in Chrome',t=>{
     };
     </script><script>${script}</script>
     <script>
+    // Teste die Textwechsel auch direkt an der Umbruchgrenze, ohne Abruf oder Wartezeit.
+    function lageStabil(){
+      const lage=document.querySelector('.lagezeile'),link=lage.querySelector('p a');
+      const p=link.parentElement,original=link.textContent;
+      const y=()=>document.querySelector('.betriebszeile').getBoundingClientRect().top;
+      for(const breite of [320,390,576,610,660,740,800,1024,1440]){
+        lage.style.width=breite+'px';
+        link.textContent=original;
+        const start=y();
+        for(const text of ['Aufgaben unvollständig · prüfen','1 Aufgabe für dich','12 Aufgaben für dich',original]){
+          link.textContent=text;
+          if(Math.abs(y()-start)>1 || p.scrollWidth>p.clientWidth+1 ||
+             (breite===1440 && (p.clientWidth<1400 || link.getBoundingClientRect().top-p.getBoundingClientRect().top>2))){
+            document.title='Lagezeile springt bei '+breite+' px · '+text;
+            return false;
+          }
+        }
+      }
+      lage.style.removeProperty('width');
+      return true;
+    }
     const ort=()=>['#not-halt button','nav a','.nadel','.zaehlwerk dd','.lagezeile a','#konto','#ende'].flatMap(s=>{
       const r=document.querySelector(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height];
     });
@@ -2835,7 +2856,7 @@ test('Schaltwarte hält die Positionen beim Verbindungswechsel in Chrome',t=>{
       phase++;
       setTimeout(()=>messen(phase),phase===4?5000:2000);
     }
-    setTimeout(()=>messen(0),100);
+    if(lageStabil())setTimeout(()=>messen(0),100);
     </script></body></html>`);
     for(const breite of [390,1440]){
       const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
