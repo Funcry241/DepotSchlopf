@@ -80,7 +80,7 @@ pub fn lesen(text: &str, sichtbar: impl Fn(usize) -> bool) -> Vec<Beitrag> {
     for b in zeilen.iter().filter_map(|z| lies(z, &sichtbar)) {
         let id = (b.topf, b.isin.clone());
         if gesehen.insert(id.clone()) {
-            aus.push(b)
+            aus.push(b);
         } else {
             doppelt.insert(id);
         }

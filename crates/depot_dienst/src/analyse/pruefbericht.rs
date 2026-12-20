@@ -197,6 +197,11 @@ pub(super) fn bericht_mit_anzahl(
     }
     text.push_str(&entscheidungen);
     text.push_str(&nichthandeln);
+    wertdialog(&mut text, stand, zeitraum);
+    (text, rote_punkte)
+}
+
+fn wertdialog(text: &mut String, stand: Option<&Stand>, zeitraum: Zeitraum) {
     if let Some(stand) = stand {
         text.push_str(&depot_sim::kandidatenschatten::dialog::bericht(
             stand,
@@ -204,7 +209,6 @@ pub(super) fn bericht_mit_anzahl(
             zeitraum.bis,
         ));
     }
-    (text, rote_punkte)
 }
 
 fn pflichtgrund_fehlt(stand: Option<&Stand>, zeitraum: Zeitraum) -> bool {

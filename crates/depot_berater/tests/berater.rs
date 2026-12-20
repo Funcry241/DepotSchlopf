@@ -2947,6 +2947,7 @@ fn wertdialog_tokenbudget_je_anbieter_und_runde() -> Result<(), String> {
             let mut ki = berater(&ort, wer, netz)?;
             ki.wertdialog().ok_or("Dialog")?.rueckblick = blick.to_owned();
             let erlaubt = ort.erlaubnis(wer, 1)?;
+            let deckel = *erlaubt.deckel();
             let stand = depot_sim::abstimmung::AbstimmungsStand {
                 runde,
                 eigener_vorschlag: None,
@@ -2955,7 +2956,12 @@ fn wertdialog_tokenbudget_je_anbieter_und_runde() -> Result<(), String> {
                 fremde_beitraege: String::new(),
                 kaufkosten: String::new(),
             };
-            let _antwort = mit_lage(|lage| ki.abstimmen(erlaubt, lage, &stand))?;
+            let antwort = mit_lage(|lage| ki.abstimmen(erlaubt, lage, &stand))?;
+            assert!(antwort.eigene.verwertbar);
+            assert_eq!(
+                ki.wertdialog().ok_or("Dialog")?.beitraege.len(),
+                usize::from(runde == 1)
+            );
             let daten = &ki.netz().gesendet.first().ok_or("Anfrage")?.2;
             assert!(daten.contains(blick));
             let (_, rest) = daten
@@ -2978,6 +2984,21 @@ fn wertdialog_tokenbudget_je_anbieter_und_runde() -> Result<(), String> {
             assert!(
                 tokens(daten.len(), jetzt).saturating_mul(100)
                     <= tokens(alt, vorher).saturating_mul(110)
+            );
+            // Auf 100 gleiche Anfragen hochrechnen, um Cent-Rundung zu begrenzen.
+            let kosten = |ein: usize, aus: &str| {
+                let mal_hundert = |n: usize| u64::try_from(n.div_ceil(3)).ok()?.checked_mul(100);
+                deckel.kosten_ist(mal_hundert(ein)?, mal_hundert(aus.len())?)
+            };
+            assert!(
+                kosten(daten.len(), jetzt)
+                    .ok_or("Kosten neu")?
+                    .0
+                    .saturating_mul(100)
+                    <= kosten(alt, vorher)
+                        .ok_or("Kosten alt")?
+                        .0
+                        .saturating_mul(110)
             );
         }
     }

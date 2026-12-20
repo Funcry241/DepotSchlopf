@@ -182,6 +182,10 @@ pub(crate) fn rueckblick(
         return String::new();
     }
     let daten = faelle(s, von, bis, zeit);
+    zusammenfassung(&daten, werte)
+}
+
+fn zusammenfassung(daten: &BTreeMap<Fall, Phasen>, werte: &BTreeSet<Isin>) -> String {
     let mut anzahl = BTreeMap::<&Isin, usize>::new();
     let mut bilanz = BTreeMap::<(TopfId, bool), (usize, i64)>::new();
     let mut zeilen = String::new();
@@ -242,6 +246,33 @@ mod tests {
             None
         );
         assert_eq!(aufgeloest(Some(t), ende), Some(e));
+        Ok(())
+    }
+
+    #[test]
+    fn rueckblick_nur_zum_wert_und_bei_tragfaehiger_bilanz() -> Result<(), String> {
+        let ende = Datum::neu(2026, 6, 1).ok_or("Tag")?;
+        let isin = Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;
+        let werte = BTreeSet::from([isin.clone()]);
+        let e = Ergebnis {
+            ende,
+            eunl: 80,
+            bar: 100,
+        };
+        let p = BTreeMap::from([(Phase::Erstmeinung, [Some(e), None])]);
+        let mut daten = BTreeMap::new();
+        for n in -29..=-1 {
+            daten.insert(
+                (ende.plus_tage(n).ok_or("Tag")?, 1, TopfId::A, isin.clone()),
+                p.clone(),
+            );
+        }
+        assert!(zusammenfassung(&daten, &BTreeSet::new()).is_empty());
+        let text = zusammenfassung(&daten, &werte);
+        assert_eq!(text.matches("DE0007164600").count(), 3);
+        assert!(text.contains("A abgelehnt 29"));
+        daten.insert((ende.plus_tage(-30).ok_or("Tag")?, 1, TopfId::A, isin), p);
+        assert!(zusammenfassung(&daten, &werte).is_empty());
         Ok(())
     }
 }
