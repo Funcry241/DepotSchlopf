@@ -1,6 +1,7 @@
 //! Lesender Vergleich auf Einzelabruf oder nach Einschalten der Leseautomatik. Keine Freigabe und keine
 //! Buchung aus Momentaufnahmen. Eine offene Absicht braucht den Orderbeleg.
 mod abnahme;
+mod eunl;
 mod handel;
 use super::ausfuehrungen::{ausfuehrungszeit_mit_versatz, gateway_uhr, verbindung_unterbrochen};
 use super::{Auszug, FRIST, eurocent, stueck};
@@ -372,6 +373,10 @@ fn pruefe(wurzel: &Path) -> Result<(), String> {
     if b.leseautomatik() == Ok(true) && depot_journal::freigaben::abnahme::journal_bereit(&b) {
         abnahme::aktualisiere(&b, ende)?;
     }
+    let probe = eunl::lese(&client, &daten);
+    let verbunden = client.is_connected()
+        && !std::iter::from_fn(|| hinweise.try_next()).any(|n| verbindung_unterbrochen(n.code));
+    eunl::melde(probe, verbunden);
     Ok(())
 }
 
