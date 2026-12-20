@@ -316,6 +316,30 @@ fn monatsgebuehren(s: &Stand, erster: Datum, heute: Datum) -> Option<Cent> {
         })
 }
 
+fn monatsvergleich(
+    kosten: &mut Monat,
+    heute: Datum,
+    seit: Datum,
+    ende: Datum,
+    tage: impl DoubleEndedIterator<Item = Datum>,
+    rechne: impl Fn(Datum, Datum) -> Result<Vergleich, &'static str>,
+) -> Option<&'static str> {
+    // Gleicher Monatsanker, keine Anzeige aus dem Vormonat.
+    let im_monat = |tag: &Datum| tag.jahr() == heute.jahr() && tag.monat() == heute.monat();
+    let monat = seit_start(seit, ende, tage.filter(im_monat), rechne);
+    match monat {
+        Ok(v) => {
+            kosten.mehrwert = Some(v.geld);
+            if let Some(Hinweis::NettoVom(tag, ursache)) = anzeigestand(&v, heute, ende) {
+                kosten.mehrwert_vom = Some(tag);
+                return Some(ursache);
+            }
+            None
+        }
+        Err(fehler) => Some(fehler.aktuell),
+    }
+}
+
 fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
     let Some(heute) = jetzt.frankfurt_tag() else {
         return Messung::offen("Uhrzeit ungeklärt");
@@ -373,30 +397,12 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
             }
             vergleich(s, zeilen, &punkte, von, ende, bereich, false)
         };
-        // Der Vergleich beginnt immer am selben Monatsanker. Kein Wert aus dem Vormonat.
-        let monat = seit_start(
-            seit,
-            ende,
-            punkte.iter().map(|p| p.tag).filter(|tag| *tag >= erster),
-            rechne,
-        );
-        let monatsgrund = match &monat {
-            Ok(v) => {
-                kosten.mehrwert = Some(v.geld);
-                match anzeigestand(v, heute, ende) {
-                    Some(Hinweis::NettoVom(tag, ursache)) => {
-                        kosten.mehrwert_vom = Some(tag);
-                        Some(ursache)
-                    }
-                    _ => None,
-                }
-            }
-            Err(fehler) => Some(fehler.aktuell),
-        };
+        let tage = punkte.iter().map(|p| p.tag);
+        let monatsgrund = monatsvergleich(&mut kosten, heute, seit, ende, tage.clone(), rechne);
         let gesamt = anfang
             .ok_or_else(|| Fehlstand::neu("Erster Depotabschluss fehlt."))
             .and_then(|von| {
-                let netto = seit_start(von, ende, punkte.iter().map(|p| p.tag), rechne);
+                let netto = seit_start(von, ende, tage, rechne);
                 papieranzeige(netto, echt, || {
                     vergleich(s, zeilen, &punkte, von, ende, bereich, true)
                 })
@@ -648,7 +654,6 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>
     ] {
         let _ = write!(html, "<div><dt>{name}</dt><dd>");
         walzen(html, name, wert);
-        html.push_str("</dd>");
         if name == "Mehrwert"
             && let Some(tag) = m.mehrwert_vom
         {
@@ -658,7 +663,7 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>
                 depot_lage::datum_text(tag)
             );
         }
-        html.push_str("</div>");
+        html.push_str("</dd></div>");
     }
     html.push_str("</dl>");
     if m.ki == Some(Cent::NULL) {
@@ -879,6 +884,25 @@ mod tests {
             rechnung: String::new(),
             letzter_stand: None,
         };
+        let mut monat = Monat::default();
+        let grund = monatsvergleich(
+            &mut monat,
+            ende,
+            start,
+            ende,
+            tage.into_iter(),
+            |von, bis| {
+                assert_eq!(von, start);
+                if bis > letzter {
+                    Err("Kurs fehlt")
+                } else {
+                    Ok(belegt())
+                }
+            },
+        );
+        assert_eq!(grund, Some("Kurs fehlt"));
+        assert_eq!(monat.mehrwert_vom, Some(letzter));
+        assert_eq!(monat.mehrwert, Some(Cent(-253)));
         let v = seit_start(start, ende, tage.into_iter(), |von, bis| {
             assert_eq!(von, start);
             if bis == ende {
