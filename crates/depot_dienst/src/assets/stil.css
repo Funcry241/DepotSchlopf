@@ -1788,3 +1788,46 @@ main .papierblick h2{font-size:.92em}
  [data-ablesung]::before{min-block-size:2.7em}
  .lagezeile p{min-height:3lh}
 }
+
+/* Die Zentrale bleibt am selben Platz. Der Not-Halt hat seine eigene Ebene. */
+.otterlampe:has(.otter-verlauf){
+ grid-template-columns:3.5rem minmax(0,1fr) 2.8rem;gap:.65rem;
+ min-block-size:9rem;padding:.55rem .72rem
+}
+.otterlampe .otter-verlauf{
+ display:grid;justify-items:center;gap:.42rem;padding:.42rem 0;
+ background:none;color:var(--text);border:0;box-shadow:none;
+ font:600 .78rem/1.2 var(--schrift);text-decoration:underline;text-underline-offset:3px
+}
+.otterlampe .otter-verlauf .glas{width:30px;height:30px}
+.otterlampe:has(.otter-verlauf) .meldungen{block-size:7.6rem;align-content:safe center;scrollbar-gutter:stable}
+.otterlampe:has(.otter-verlauf) .blaettern:not([hidden]){grid-column:3;grid-template-columns:1fr;gap:6px}
+.otterlampe .otter-historie[hidden],.otter-karte[hidden],.otter-kurz[hidden]{display:none}
+:is(.otterlampe,.otter-karte,.otter-kurz)[data-signal=arbeit]{--signal:#96dcff}
+:is(.otterlampe,.otter-karte,.otter-kurz)[data-signal=frage]{--signal:#ffcf74}
+:is(.otterlampe,.otter-karte,.otter-kurz):is([data-signal=halt],[data-signal=fehler]){--signal:#ff998b}
+:is(.otterlampe,.otter-karte,.otter-kurz)[data-signal=fertig]{--signal:#95e4a6}
+.otterlampe[data-signal] .meldungen b{color:var(--signal,var(--leise))}
+.otterlampe[data-signal]:not([data-signal=ruhe]) .otter-verlauf .glas{
+ --kern:#fffde8;--glas:var(--signal,#ffcb77);--licht:var(--signal,#ffcb77)
+}
+.otterlampe[data-signal=arbeit] .meldungen a:not([hidden]){border-left:3px solid var(--signal);padding-left:.6rem}
+.otter-karte,.otter-kurz{
+ position:fixed;z-index:5;box-sizing:border-box;color:#fff8df;background:var(--lack),#263731;
+ border:2px solid #101612;box-shadow:inset 0 0 0 1px #ffffff57,0 6px 25px #0009;
+ overflow-wrap:anywhere;border-inline-start:5px solid var(--signal,#d5dbca)
+}
+.otter-karte{left:50%;transform:translateX(-50%);width:min(32rem,96vw);padding:clamp(.65rem,2vw,1.5rem);overflow:auto;overscroll-behavior:contain}
+.otter-karte>strong{letter-spacing:.11em;font-size:.84rem;color:var(--signal,#ffdb8d)}
+.otter-karte h2{margin:.5rem 0;font-size:1.35rem}
+.otter-karte :is(a,button){color:#ffe1a1;min-height:44px;display:inline-flex;align-items:center;margin:.15rem .6rem .15rem 0}
+.otter-karte>a,.otter-karte button{padding:.5rem .85rem;background:#1a2824;border:1px solid #8a9b91;border-radius:2px}
+.otter-karte>a:first-of-type{background:#f3e8c8;color:#15201f;font-weight:700}
+.otter-karte ol{padding:0;list-style:none;border-top:1px solid #67736d}
+.otter-karte :focus-visible,.otter-kurz:focus-visible{outline:3px solid #ffdc7f;outline-offset:2px}
+.otter-kurz{display:none;left:8px;top:8px;max-width:min(28rem,90vw);max-height:18vh;overflow:auto;padding:.6rem;text-align:left}
+body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){display:block}
+@media(max-width:34rem){
+ .otterlampe:has(.otter-verlauf){gap:.35rem;padding-inline:.35rem}
+ .otterlampe:has(.otter-verlauf) .meldungen{block-size:9rem}
+}
