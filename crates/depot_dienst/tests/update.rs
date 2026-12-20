@@ -1253,6 +1253,17 @@ fn abgelehnter_stand_ist_sichtbar_und_blockiert_keine_suche() -> Result<(), Stri
     suche_update(&d, mittag()?)
 }
 
+fn pruefe_neustartanzeige(fertig: &Dienst, bestaetigen: bool) -> Result<(), String> {
+    let front = get(fertig, "/teil/front")?;
+    assert_eq!(front.contains("Aktivierung bestätigt"), bestaetigen);
+    assert_eq!(
+        front.contains("Zurückgesetzt · alter Stand aktiv"),
+        !bestaetigen
+    );
+    assert!(get(fertig, "/teil/verbindung")?.contains("data-bereit=\"ja\""));
+    Ok(())
+}
+
 #[test]
 fn update_abschluss_bleibt_nach_bestaetigung_und_rueckfall_sichtbar() -> Result<(), String> {
     use depot_dienst::aktualisierung::{self, Phase};
@@ -1305,15 +1316,9 @@ fn update_abschluss_bleibt_nach_bestaetigung_und_rueckfall_sichtbar() -> Result<
             Some(bestaetigen)
         );
         let fertig = dienst(w.clone());
-        let front = get(&fertig, "/teil/front")?;
-        assert_eq!(front.contains("Aktivierung bestätigt"), bestaetigen);
-        assert_eq!(
-            front.contains("Zurückgesetzt · alter Stand aktiv"),
-            !bestaetigen
-        );
+        pruefe_neustartanzeige(&fertig, bestaetigen)?;
         let live = get(&fertig, "/teil/live")?;
         let update = get(&fertig, "/teil/update")?;
-        assert!(get(&fertig, "/teil/verbindung")?.contains("data-bereit=\"ja\""));
         if bestaetigen {
             let meldung = format!("Update auf {} bestätigt.", rueckfall::kurz(&neu));
             assert!(update.contains(&meldung), "{update}");
