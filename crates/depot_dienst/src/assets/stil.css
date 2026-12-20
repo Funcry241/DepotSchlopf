@@ -1872,3 +1872,31 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 [data-aufgabenwechsel] :is(.aufgabenbefund:has(.erledigt),.otterlampe .meldungen:has(#tafel-alle:not([data-meldung])))::before{
   content:"Aufgaben werden geprüft";color:var(--offen)
 }
+
+/* Wegweiser außerhalb des Seitenflusses. Statusfarben und Not-Halt bleiben frei. */
+.sprunglicht,.sprungfehler{position:fixed;pointer-events:none;z-index:6}
+.sprunglicht{
+ --lila:#6022b9;box-sizing:border-box;border-radius:9px;padding:4px;
+ background:var(--lila);overflow:hidden;
+ mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude;
+ animation:zielende .45s var(--lauf) forwards
+}
+.sprunglicht::before{
+ content:"";position:absolute;left:50%;top:50%;width:var(--mass);height:var(--mass);
+ background:conic-gradient(var(--lila) 0 64%,#b58cff 80%,white 95%,white 99%,var(--lila));
+ animation:zielrunde var(--lauf) cubic-bezier(.33,.66,.67,1) forwards
+}
+[data-ziel]{outline:2px solid white;outline-offset:-6px}
+.sprungknopf{outline:3px solid #9252ed;outline-offset:2px;box-shadow:0 0 0 2px white,0 0 14px 5px #af76ff}
+.sprungfehler{bottom:25%;left:50%;transform:translateX(-50%);padding:.7rem 1rem;background:#261341;color:white;border-radius:6px}
+@keyframes zielrunde{
+ from{transform:translate(-50%,-50%) rotate(var(--winkel))}
+ to{transform:translate(-50%,-50%) rotate(calc(var(--winkel) + var(--runden)))}
+}
+@keyframes zielende{to{opacity:.3}}
+@media(prefers-color-scheme:dark){.sprunglicht{--lila:#c8a9ff}}
+@media(forced-colors:active){
+ .sprunglicht{forced-color-adjust:none;--lila:Highlight}
+ [data-ziel],.sprungknopf{outline-color:Highlight}
+}
+#zappel-schreiber pre{white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;block-size:12rem;font-size:.86rem}

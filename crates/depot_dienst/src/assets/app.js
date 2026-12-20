@@ -440,6 +440,7 @@ let pflanzenSchalten = null;
       karte.hidden = false;
       platz();
       if (manuell) { ende.focus({preventScroll:true}); }
+      if (art !== "halt" && (manuell || art === "frage")) { leuchten(karte,6000,art === "frage"); }
     }
     window.addEventListener("resize", platz);
     window.addEventListener("scroll", platz, {passive:true});
@@ -447,6 +448,61 @@ let pflanzenSchalten = null;
       if (e.key === "Escape" && !karte.hidden && !e.defaultPrevented) { karte.lastElementChild.click(); }
     });
     return {zeige,schliessen,platz};
+  }
+  var lichtAus = function () {};
+  var nachZeichnen = function () {};
+  var schutz = "#not-halt,#bereichshalt,#einzelhalt,.profilwahl,.profilkopf,[data-pilz]";
+  function leuchten(ziel, dauer, aufgabe) {
+    lichtAus();
+    if (!ziel?.getClientRects?.().length || ziel.closest(schutz) || ziel.querySelector("#not-halt")) { return; }
+    var rand = document.createElement("div");
+    rand.className = "sprunglicht";
+    rand.setAttribute("aria-hidden", "true");
+    var zeit = Math.round(dauer * (0.8 + Math.random() * 0.4));
+    rand.style.setProperty("--lauf", zeit + "ms");
+    rand.style.setProperty("--winkel", Math.round(Math.random() * 360) + "deg");
+    rand.style.setProperty("--runden", (zeit / 1000) + "turn");
+    var knopf = Array.from(ziel.querySelectorAll("button:enabled,input:enabled,select:enabled,textarea:enabled,a[href],summary"))
+      .find(el => !el.closest(schutz) && el.getClientRects().length);
+    if (knopf) { knopf.classList.add("sprungknopf"); }
+    ziel.setAttribute("data-ziel", "");
+    var ende = new AbortController();
+    var opt = {capture:true, passive:true, signal:ende.signal};
+    var puls = knopf?.animate?.([{opacity:1},{opacity:.84},{opacity:1}], {duration:1050,iterations:2});
+    var frist = setTimeout(aus, aufgabe ? 30000 : zeit + 450);
+    function aus() {
+      clearTimeout(frist);
+      puls?.cancel();
+      ende.abort();
+      rand.remove();
+      ziel.removeAttribute("data-ziel");
+      knopf?.classList.remove("sprungknopf");
+      beobachter?.disconnect();
+      lichtAus = nachZeichnen = function () {};
+    }
+    function zeichnen() {
+      if (ende.signal.aborted) { return; }
+      if (!ziel.getClientRects().length) { aus(); return; }
+      var r = ziel.getBoundingClientRect();
+      // Auch bei sehr langen Tabellen bleibt der Lichtlauf im sichtbaren Ausschnitt.
+      var oben = Math.max(5, r.top), links = Math.max(5, r.left);
+      var h = Math.min(innerHeight - 5, r.bottom) - oben;
+      var b = Math.min(document.documentElement.clientWidth - 5, r.right) - links;
+      rand.hidden = h <= 0 || b <= 0;
+      if (!rand.hidden) {
+        Object.assign(rand.style, {top:oben+"px",left:links+"px",width:b+"px",height:h+"px"});
+        rand.style.setProperty("--mass", Math.ceil(Math.hypot(b,h)+4)+"px");
+      }
+    }
+    var beobachter = window.ResizeObserver && new ResizeObserver(zeichnen);
+    beobachter?.observe(ziel);
+    lichtAus = aus;
+    nachZeichnen = zeichnen;
+    document.body.append(rand);
+    zeichnen();
+    window.addEventListener("resize", zeichnen, opt);
+    window.addEventListener("scroll", zeichnen, opt);
+    ["click","pointerdown","wheel","touchstart","keydown","pagehide"].forEach(art => window.addEventListener(art, aus, opt));
   }
   var zentrale = meldestelle();
   var gewaehlteMeldung = "";
@@ -900,7 +956,7 @@ let pflanzenSchalten = null;
     }
     while (alt) {
       var rest = alt.nextSibling;
-      alt.remove();
+      if (alt.id !== "zappel-schreiber" || ziel.id !== "taetigkeit") { alt.remove(); }
       alt = rest;
     }
   }
@@ -1183,6 +1239,7 @@ let pflanzenSchalten = null;
             });
           });
           teilErneuern(ziel, t);
+          nachMessen?.();
           if (aufgabenteil || lage) { aufgabenGeaendert(); }
           if (fach) { lesemarke(ziel.querySelector("[data-streifen]")); }
           if (front) { meldetafel(0); }
@@ -1284,36 +1341,213 @@ let pflanzenSchalten = null;
         if (fach.open && mehr.open && !pausiert && !neuladen) { pause(); fortsetzen(); }
       });
     });
-    function aufklappen() {
-      var id = window.location.hash?.slice(1);
-      var ziel = id && document.getElementById(id);
-      if (!ziel) { return; }
-      for (var el = ziel; el; el = el.parentElement) { if (el.tagName === "DETAILS") { el.open = true; } }
-      if (id === "bereichshalt") { document.querySelector("#einzelhalt")?.setAttribute("open",""); }
-      if (id === "papier-ki-budget" || id === "grenzen" || id === "taetigkeit" || id === "zeitplan") {
-        var kopf = document.querySelector(".live-kopf") || document.getElementById("betriebsleiste");
-        if (kopf && getComputedStyle(kopf).position === "sticky") {
-          ziel.style.scrollMarginTop = Math.ceil(kopf.getBoundingClientRect().height + 8) + "px";
-        } else {
-          ziel.style.removeProperty("scroll-margin-top");
-        }
-        ziel.scrollIntoView({block:"start"});
-        return true;
-      }
-      ziel.scrollIntoView({block:"nearest"});
-    }
-    window.addEventListener("hashchange", aufklappen);
-    if (aufklappen()) {
-      // Die erste Antwort ersetzt die Instrumente und ggf. das Sprungziel.
-      // Wer schon weitergelesen hat, wird dabei nicht zurückgeholt.
-      var sprung = new AbortController();
-      var abbrechen = function () { sprung.abort(); budgetNachStart = null; };
-      ["wheel", "pointerdown", "touchstart", "keydown", "hashchange", "pagehide"].forEach(function (art) {
-        window.addEventListener(art, abbrechen, {capture:true, passive:true, signal:sprung.signal});
-      });
-      budgetNachStart = function () { abbrechen(); aufklappen(); };
-    }
   }
+  // Nur ausdrückliche Navigation markieren. Ein Live-Takt darf den Blick nicht zurückholen.
+  var warteZiel = null;
+  ["wheel","pointerdown","touchstart","keydown","pagehide"].forEach(art => {
+    window.addEventListener(art, () => clearTimeout(warteZiel), {capture:true, passive:true});
+  });
+  function aufklappen(wechsel, nachladen) {
+    var id = window.location.hash?.slice(1);
+    if (!id) { return; }
+    try { id = decodeURIComponent(id); } catch (_) {}
+    var ziel = document.getElementById(id);
+    if (!ziel?.scrollIntoView || ziel.matches?.("input[type=hidden],script,style")) {
+      if (!nachladen && window.HTMLElement) {
+        clearTimeout(warteZiel);
+        warteZiel = setTimeout(function () {
+          if (aufklappen(wechsel,true)) { return; }
+          var info = document.createElement("div");
+          info.className = "sprungfehler";
+          info.setAttribute("role","status");
+          info.textContent = "Ziel nicht gefunden";
+          document.body.append(info);
+          setTimeout(() => info.remove(), 3000);
+        }, 1500);
+      }
+      return;
+    }
+    for (var el = ziel; el; el = el.parentElement) { if (el.tagName === "DETAILS") { el.open = true; } }
+    if (id === "bereichshalt") { document.querySelector("#einzelhalt")?.setAttribute("open",""); }
+    var kopf = document.querySelector(".live-kopf") || document.getElementById("betriebsleiste");
+    var oben = 0;
+    if (kopf && !kopf.contains?.(ziel) && getComputedStyle(kopf).position === "sticky") {
+      oben = Math.ceil(kopf.getBoundingClientRect().height + 8);
+      ziel.style.scrollMarginTop = oben + "px";
+    } else { ziel.style?.removeProperty("scroll-margin-top"); }
+    var r = ziel.getBoundingClientRect?.();
+    var unten = r && (document.querySelector("#not-halt.abgesetzt")?.getBoundingClientRect().top || innerHeight);
+    var sichtbar = r && r.top >= oben && r.bottom <= unten && r.left >= 0 && r.right <= innerWidth;
+    var weg = r ? Math.abs(r.top + r.height / 2 - (oben + unten) / 2) : 0;
+    if (!sichtbar) {
+      ziel.scrollIntoView({block:r && r.height < unten-oben ? "center" : "start", inline:"nearest"});
+    }
+    if (r && !ziel.closest(schutz) && !ziel.querySelector("#not-halt")) {
+      if (ziel.tabIndex < 0 && !ziel.hasAttribute("tabindex")) { ziel.tabIndex = -1; }
+      ziel.focus({preventScroll:true});
+      if (!nachladen || !ziel.hasAttribute("data-ziel")) {
+        leuchten(ziel, wechsel ? 6000 : sichtbar ? 2000 : Math.min(6000,3000+weg),
+          location.pathname.startsWith("/aufgaben") || ziel.closest(".aufgabenliste,[data-signal=frage]"));
+      }
+    }
+    return true;
+  }
+  function navigation(wechsel) {
+    lichtAus();
+    clearTimeout(warteZiel);
+    aufklappen(wechsel,false);
+  }
+  window.addEventListener("hashchange", () => navigation(false));
+  if (window.HTMLElement) {
+    document.addEventListener("click", function (e) {
+      var link = e.target.closest("a[href]");
+      if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey ||
+          link.target || link.hasAttribute("download") || link.origin !== location.origin) { return; }
+      if (link.pathname === location.pathname && link.search === location.search && link.hash) {
+        e.preventDefault();
+        var alt = location.href;
+        if (link.href !== alt) {
+          history.pushState(history.state,"",link.href);
+          window.dispatchEvent(new HashChangeEvent("hashchange",{oldURL:alt,newURL:location.href}));
+        } else { navigation(false); }
+      } else if (!link.hash) {
+        try { sessionStorage.setItem("sprungseite","ja"); } catch (_) {}
+      }
+    });
+    document.addEventListener("toggle", function (e) {
+      if (e.target.open && e.target.matches("dialog,details") && e.target.contains(document.activeElement)
+          && !document.querySelector("[data-ziel]")) { leuchten(e.target,2000,false); }
+    },true);
+    try {
+      var seite = sessionStorage.getItem("sprungseite");
+      sessionStorage.removeItem("sprungseite");
+      if (!location.hash && seite === "ja") {
+        var anfang = document.querySelector("main h1") || document.getElementById("teil");
+        if (anfang) {
+          anfang.tabIndex = -1;
+          anfang.focus({preventScroll:true});
+          leuchten(anfang,6000,location.pathname.startsWith("/aufgaben"));
+        }
+      }
+    } catch (_) {}
+  }
+  if (aufklappen(true,false) && mitTakt) {
+    var sprung = new AbortController();
+    var abbrechen = function () { sprung.abort(); budgetNachStart = null; };
+    ["wheel", "pointerdown", "touchstart", "keydown", "hashchange", "pagehide"].forEach(function (art) {
+      window.addEventListener(art, abbrechen, {capture:true, passive:true, signal:sprung.signal});
+    });
+    budgetNachStart = function () { abbrechen(); aufklappen(true,true); };
+  }
+  // Nur feste Namen und Messwerte. Keine Texte, Konten, URLs oder freien DOM-Kennungen.
+  function zappelSchreiber() {
+    var key = "depot-layout-1";
+    var bereiche = [".kopfrahmen",".lagezeile",".uebersicht",".frontwerte",".instrumente",
+      "#betriebsleiste","#teil","#update-hinweis",".aufgabenliste","#not-halt"];
+    var teileNamen = ["front","lage","instrumente","kopf","gemeinsam","update-hinweis","live",
+      "aufgabenliste","aufgaben","echt-gateway","echtstand","depot","statuspanel","klappe"];
+    var letzter = new Map(), vorher = new Map(), beobachtet = new Set();
+    var lokal = true, daten = [], geplant = false, fach, liste;
+    function lesen() {
+      try {
+        var alt = JSON.parse(localStorage.getItem(key) || "[]");
+        if (lokal && Array.isArray(alt)) {
+          daten = alt.slice(-80).filter(a => Array.isArray(a) && a.length === 6 &&
+            a.every(Number.isSafeInteger) && a[0] > Date.now()-86400000 && bereiche[a[1]]);
+        }
+      } catch (_) { lokal = false; }
+    }
+    function speichern() {
+      try { localStorage.setItem(key,JSON.stringify(daten)); } catch (_) { lokal = false; }
+    }
+    function anzeigen() {
+      if (!fach?.open) { return; }
+      liste.textContent = (lokal ? "" : "Speicherung nur bis zum Seitenwechsel.\n") +
+        (daten.slice().reverse().map(([zeit,n,t,y,h,b]) =>
+          new Date(zeit).toLocaleTimeString("de-DE")+" · "+bereiche[n]+
+          (teileNamen[t] ? " · "+teileNamen[t] : "")+" · Δy "+y+" · Δh "+h+" · "+b+" px"
+        ).join("\n") || "Keine Verschiebung ab 4 px aufgezeichnet.");
+    }
+    function einbauen() {
+      var ort = document.getElementById("taetigkeit");
+      if (!ort || ort.contains(fach || null)) { return; }
+      if (!fach) {
+        fach = document.createElement("details");
+        fach.id = "zappel-schreiber";
+        var titel = document.createElement("summary");
+        titel.textContent = "Zappel-Schreiber · Verschiebungen ab 4 px";
+        var text = document.createElement("p");
+        text.textContent = "Die letzten 80 Messungen dieses Browsers innerhalb von 24 Stunden. Position (Δy), Höhe (Δh) und Fensterbreite in Pixeln.";
+        liste = document.createElement("pre");
+        var loeschen = document.createElement("button");
+        loeschen.type = "button";
+        loeschen.textContent = "Messungen löschen";
+        loeschen.onclick = function () { daten = []; speichern(); anzeigen(); };
+        fach.append(titel,text,liste,loeschen);
+        fach.addEventListener("toggle", function () { lesen(); anzeigen(); });
+      }
+      ort.append(fach);
+    }
+    function notiere(el,n,y,h) {
+      y = Math.round(y); h = Math.round(h);
+      if (Math.max(Math.abs(y),Math.abs(h)) < 4 || document.hidden) { return; }
+      var zeit = Date.now();
+      if (zeit - (letzter.get(n) || 0) < 250) { return; }
+      letzter.set(n,zeit);
+      var teil = el.closest("[data-teil]")?.dataset.teil.split("?")[0];
+      var t = teileNamen.findIndex(name => teil === "/teil/"+name);
+      lesen();
+      daten.push([zeit,n,t,y,h,innerWidth]);
+      daten = daten.slice(-80);
+      speichern();
+      anzeigen();
+    }
+    function messen() {
+      geplant = false;
+      einbauen();
+      var neu = new Set();
+      bereiche.forEach(function (name,n) {
+        var el = document.querySelector(name);
+        if (!el) { vorher.delete(n); return; }
+        neu.add(el);
+        if (!beobachtet.has(el)) { groesse.observe(el); }
+        var r = el.getBoundingClientRect();
+        var pos = getComputedStyle(el).position;
+        var y = pos === "fixed" || pos === "sticky" ? 0 : r.top + scrollY;
+        var alt = vorher.get(n);
+        if (alt) { notiere(el,n,y-alt.y,r.height-alt.h); }
+        vorher.set(n,{y:y,h:r.height});
+      });
+      beobachtet.forEach(el => { if (!neu.has(el)) { groesse.unobserve(el); } });
+      beobachtet = neu;
+      nachZeichnen();
+    }
+    function plane() {
+      if (!geplant) { geplant = true; requestAnimationFrame(messen); }
+    }
+    var groesse = new ResizeObserver(plane);
+    lesen();
+    if (lokal) { speichern(); }
+    messen();
+    window.addEventListener("resize",plane);
+    window.addEventListener("storage",function (e) { if (e.key === key) { lesen(); anzeigen(); } });
+    if (window.PerformanceObserver?.supportedEntryTypes?.includes("layout-shift")) {
+      new PerformanceObserver(function (liste) {
+        liste.getEntries().forEach(function (eintrag) {
+          if (eintrag.hadRecentInput) { return; }
+          for (var quelle of eintrag.sources || []) {
+            var n = bereiche.findIndex(name => quelle.node?.closest?.(name));
+            if (n >= 0) {
+              var a = quelle.previousRect, b = quelle.currentRect;
+              notiere(quelle.node,n,b.y-a.y,b.height-a.height);
+            }
+          }
+        });
+      }).observe({type:"layout-shift"});
+    }
+    return plane;
+  }
+  var nachMessen = window.ResizeObserver && window.requestAnimationFrame ? zappelSchreiber() : null;
   function starte() {
     planeTakt(0);
     if (!mitTakt) { teile.forEach(function (f) { planeAbruf(f, 2000); }); }
