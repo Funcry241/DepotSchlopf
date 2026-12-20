@@ -19,6 +19,20 @@ pub(in crate::ibkr) fn betrag(
     })
 }
 
+// Wie bei abrechnung_lesen endet der Auszug bei abgelaufener Frist,
+// auch wenn das Abo noch Daten oder eine Endmeldung liefern könnte.
+fn mit_restfrist<T>(
+    mut naechster: impl FnMut(Duration) -> Option<T>,
+) -> impl FnMut(Duration) -> Option<T> {
+    move |rest| {
+        if rest.is_zero() {
+            None
+        } else {
+            naechster(rest)
+        }
+    }
+}
+
 fn lese(
     konto: &str,
     tag: Datum,
@@ -28,7 +42,7 @@ fn lese(
     let mut wertpapiere = None;
     let mut direkt = None;
     lese_bis(
-        naechster,
+        mit_restfrist(naechster),
         |update| {
             let a = match update {
                 AccountUpdate::End => return Ok(true),
@@ -79,6 +93,21 @@ fn lese(
 mod tests {
     use super::*;
     use ibapi::accounts::AccountValue;
+
+    #[test]
+    fn abgelaufene_frist_ruft_das_abo_nicht_mehr_auf() {
+        let mut aufrufe = Vec::new();
+        let knapp = Duration::from_nanos(1);
+        {
+            let mut abruf = mit_restfrist(|rest| {
+                aufrufe.push(rest);
+                Some(AccountUpdate::End)
+            });
+            assert!(matches!(abruf(knapp), Some(AccountUpdate::End)));
+            assert!(abruf(Duration::ZERO).is_none());
+        }
+        assert_eq!(aufrufe, [knapp]);
+    }
 
     fn zeile(key: &str, konto: &str, waehrung: &str, wert: &str) -> AccountUpdate {
         AccountUpdate::AccountValue(AccountValue {
