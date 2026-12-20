@@ -2940,7 +2940,7 @@ fn dialoganfrage(
         BeraterId::Dachs => claude(jetzt, 500, 40, 0),
     });
     let mut ki = berater(&ort, wer, netz)?;
-    ki.wertdialog().ok_or("Dialog")?.rueckblick = blick.to_owned();
+    blick.clone_into(&mut ki.wertdialog().ok_or("Dialog")?.rueckblick);
     let erlaubt = ort.erlaubnis(wer, 1)?;
     let deckel = *erlaubt.deckel();
     let stand = depot_sim::abstimmung::AbstimmungsStand {
