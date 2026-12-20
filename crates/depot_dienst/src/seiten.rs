@@ -1990,6 +1990,7 @@ fn morgenlauf_faellig(z: &Zustand, jetzt: Zeitpunkt) -> Option<(u8, u8)> {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct UpdateAnzeige<'a> {
+    pub installation: Option<&'a crate::update_angebot::Installation>,
     pub sperre: Option<&'a UpdateSperre>,
     pub version: Option<&'a str>,
     pub jetzt: Option<Zeitpunkt>,
@@ -3168,7 +3169,7 @@ pub(crate) fn update_aktionen(
     if let Some(angebot) = z.update_angebot().filter(|a| a.passt(update.version)) {
         neuerungen(&mut s, angebot);
     } else {
-        s.push_str(r#"<div class="neuerungen"><h3>Was ist neu?</h3><p>In dieser Installation</p><ul>            <li>DepotSchlopf erkennt beim IB Gateway deutsche Zeitangaben für Winter und Sommer automatisch.</li>            <li>Beim Echtkonto siehst du den Abbruchgrund und den aktuellen Stand des Abgleichs.</li>            <li>Fehlt der Papiernachweis nach Börsenschluss, versucht es der aktive Zeitplan am selben Tag noch einmal.</li>            <li>Monatskosten sind erklärt. NeuroSchlopf und die Einrichtung nutzen breite Fenster besser.</li>            </ul></div>"#);
+        installation_zeigen(&mut s, update);
     }
     s.push_str("</div>");
     let bestaetigt = z
@@ -3263,6 +3264,47 @@ pub(crate) fn zeige_update_angebot(
 ) {
     neuerungen(s, angebot);
     update_knopfleiste(s, token, z, angebot, freigabe);
+}
+
+fn installation_zeigen(s: &mut String, update: UpdateAnzeige<'_>) {
+    s.push_str(r#"<div class="neuerungen"><h3>Was ist neu?</h3><p>In dieser Installation</p>"#);
+    if let Some(version) = update.version.filter(|v| crate::rueckfall::ist_commit(v)) {
+        let _ = write!(
+            s,
+            "<p>Version <strong>{}</strong>",
+            crate::rueckfall::kurz(version)
+        );
+        if let Some(i) = update.installation {
+            if let Some(zeit) = i.bestaetigt {
+                let _ = write!(s, " · bestätigt am {}", zeit_text(zeit));
+            } else if let Some(datum) = i.datum {
+                let _ = write!(s, " · Commit vom {}", datum_text(datum));
+            }
+        }
+        s.push_str("</p>");
+    }
+    if let Some(i) = update.installation.filter(|i| !i.titel.is_empty()) {
+        if i.bestaetigt.is_none() {
+            s.push_str("<p>Ohne Updatebeleg ist nur der letzte Commit sichtbar.</p>");
+        }
+        s.push_str("<ul>");
+        for (n, titel) in i.titel.iter().take(20).enumerate() {
+            if n == 4 {
+                s.push_str(r#"</ul><details id="weitere-neuerungen"><summary>Weitere Änderungen</summary><ul>"#);
+            }
+            let _ = write!(s, "<li>{}</li>", maskiere(titel));
+        }
+        s.push_str("</ul>");
+        if i.titel.len() > 20 {
+            s.push_str("<p>Die 20 jüngsten Änderungen sind aufgeführt.</p>");
+        }
+        if i.titel.len() > 4 {
+            s.push_str("</details>");
+        }
+    } else {
+        s.push_str("<p>Für diese Installation liegen keine bestätigten Änderungstitel vor.</p>");
+    }
+    s.push_str("</div>");
 }
 
 fn neuerungen(s: &mut String, angebot: &crate::update_angebot::Angebot) {

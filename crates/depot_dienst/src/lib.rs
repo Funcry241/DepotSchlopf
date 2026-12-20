@@ -625,6 +625,7 @@ fn einrichtungsseite(
         gemeinsamer_zusatz(d, a, jetzt, tag, gemini_stand)
     };
     let aufgaben = (!papier).then(|| aufgaben::uebersicht(d, u, jetzt));
+    let installation = aufgaben.as_ref().and_then(|_| d.installation());
     let zustand = d.sperre();
     let gespeichert = seiten::Einrichtung {
         zeitplan_gespeichert: match datei {
@@ -637,6 +638,7 @@ fn einrichtungsseite(
     let inhalt = if let Some(aufgaben) = aufgaben {
         let sperre = update_sperre(d, &zustand);
         let update = seiten::UpdateAnzeige {
+            installation,
             sperre: sperre.as_ref(),
             version: d.version.as_deref(),
             jetzt: Some(jetzt),
@@ -801,9 +803,11 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
         ),
         "/teil/update-hinweis" => antwort(200, HTML, update_leiste(d).as_bytes()),
         "/teil/update" => {
+            let installation = d.installation();
             let z = d.sperre();
             let sperre = update_sperre(d, &z);
             let update = seiten::UpdateAnzeige {
+                installation,
                 sperre: sperre.as_ref(),
                 version: d.version.as_deref(),
                 jetzt: Some(jetzt),
