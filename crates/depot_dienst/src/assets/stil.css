@@ -1312,7 +1312,8 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 .uebersicht {
   container-type:inline-size;
   display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
+  /* Schmale Anzeigeflächen brauchen auch im breiten Fenster eine Spalte. */
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,max(30rem,45%)),1fr));
   gap:14px;
   margin-block:12px;
 }
@@ -1732,8 +1733,11 @@ main .papierblick h2{font-size:.92em}
  .uebersicht .betriebszeile .datenquelle{min-block-size:2lh}
 }
 .uebersicht .betriebszeile>p,.gatewaypaar :is(p,small),.zaehlwerk>small{min-inline-size:0;overflow-wrap:anywhere}
+@container(max-width:34rem){
+ .uebersicht .bereichsgrund{min-block-size:4lh}
+}
 @media(max-width:34rem){
- .uebersicht .bereichsgrund,.aufgabenliste [data-teil]>p,
+ .aufgabenliste [data-teil]>p,
  .aufgabenschritt>p,.zaehlwerk>small:not(.monatskopf){min-block-size:4lh}
  .gatewaypaar small,
  [data-teil] :is([data-heute],[data-taetigkeit],.meldung,.lesefehler),
