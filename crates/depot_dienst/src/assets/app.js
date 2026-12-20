@@ -422,6 +422,25 @@ let pflanzenSchalten = null;
   var mitTakt = document.body?.hasAttribute?.("data-takt");
   var standFolge = 0;
   var budgetNachStart = null;
+  var letzterLesefehler = null, guteLesungen = 0, gegenlesen = false, leseprobe = 0;
+  function pruefeAnzeige(vollstaendig) {
+    var jetzt = performance.now();
+    if (!vollstaendig) {
+      // Fehler sofort zeigen. Bei raschem Wechsel erst nach zwei guten Lesungen entwarnen.
+      gegenlesen = gegenlesen || (guteLesungen === 1 && letzterLesefehler !== null && jetzt - letzterLesefehler <= 6000);
+      guteLesungen = 0;
+      letzterLesefehler = jetzt;
+      unsicher(true);
+    } else if (gegenlesen) {
+      gegenlesen = false;
+      guteLesungen = 1;
+      // Auch bei unveränderter Version die Teile noch einmal prüfen.
+      leseprobe += 1;
+    } else {
+      guteLesungen = Math.min(2, guteLesungen + 1);
+      unsicher(false);
+    }
+  }
   function unsicher(istEs) {
     if (!mitTakt) { return; }
     var halt = document.querySelector("[data-pilz] output");
@@ -534,7 +553,7 @@ let pflanzenSchalten = null;
           v.depot = /data-depot="([0-9]+)"/.exec(t)?.[1];
           var ok = await Promise.all(teile.map(function (f) { return f(v); }));
           if (g === generation) {
-            unsicher(!ok.every(Boolean));
+            pruefeAnzeige(ok.every(Boolean));
             if (budgetNachStart) { budgetNachStart(); }
           }
         }
@@ -757,13 +776,13 @@ let pflanzenSchalten = null;
     var abdruck = ziel.dataset?.abdruck || "";
     var bereit = erststand && !fach && (!statuspanel || kennung(zuletzt)) && url !== "/teil/klappe"
       && (!front || haltstand(zuletzt)) && (!liste || zuletzt.includes('id="aufgaben-alle"'));
-    var letzteVersion = bereit ? "0/0/" + erststand[statuspanel && url.endsWith("=papier") ? 0 : statuspanel && url.endsWith("=echt") ? 1 : 2] : null;
+    var letzteVersion = bereit ? "0/0/0/" + erststand[statuspanel && url.endsWith("=papier") ? 0 : statuspanel && url.endsWith("=echt") ? 1 : 2] : null;
     return async function hole(v) {
       if (fach && (!mehr?.open || !fach.open)) { return true; }
       if (mitTakt && (statuspanel || url === "/teil/klappe") && !mehr?.open) { return true; }
       var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
       var folge = standFolge;
-      var version = v ? generation + "/" + folge + "/" + v[index] : null;
+      var version = v ? generation + "/" + folge + "/" + leseprobe + "/" + v[index] : null;
       if (version && letzteVersion === version) { return true; }
       var g = generation;
       var fehler = false;

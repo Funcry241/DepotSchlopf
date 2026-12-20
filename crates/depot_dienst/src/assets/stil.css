@@ -509,7 +509,13 @@ body:has(> .ruhegarten) .statuslampe-licht {
 [data-ungeklaert] .nadel{visibility:hidden}
 [data-ungeklaert] .instrumente :is(b,small,strong,dl){display:none}
 [data-ungeklaert] .zaehlwerk::after{content:"OFFEN · Verbindung ungeklärt"}
-[data-ungeklaert] .seitenkopf::after { content:"Verbindung ungeklärt · Anzeige wird geprüft"; color:#ffb44a }
+/* Die Warnung belegt den vorhandenen Platz der ausgeblendeten Anzeigen. */
+[data-ungeklaert] .frontwerte{position:relative}
+[data-ungeklaert] .frontwerte::after{
+ content:"Verbindung ungeklärt · Anzeige wird geprüft";visibility:visible;
+ position:absolute;inset:0;display:grid;place-items:center;text-align:center;
+ padding:.5rem;overflow-wrap:anywhere;color:#ffcf80;background:#27322f;border:1px solid currentColor
+}
 /* Lackiertes Bedienfeld, gemeinsame Messplatte und zwei Vollniete am Werkzeichen. */
 :root,html[data-betriebsprofil]{
  --grund:#1c2423;--text:#efe6d3;--leise:#d3d9d3;--flaeche:#303d3a;--linie:#65726c;--nav-akzent:#ffda8b;
@@ -995,7 +1001,11 @@ main :is(td.z,th.z,[data-wert]){text-align:right}
 main .einrichtungskopf{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 16px}
 .einrichtungskopf h2{margin-block:0}
 .einrichtungskopf>div{font-size:.92rem}
-.einstellungsziele a:not(:target),.aufgabenliste .lesefehler,[data-ungeklaert] .aufgabenliste [data-teil]{display:none}
+.einstellungsziele a:not(:target),.aufgabenliste .lesefehler{display:none}
+.aufgabenliste{display:grid;grid-template-columns:minmax(0,1fr)}
+.aufgabenliste>[data-teil],.aufgabenliste>.lesefehler{grid-area:1/1;align-self:start}
+/* Die bisherige Liste bestimmt nur die Höhe. Ihre Links bleiben unsichtbar und unerreichbar. */
+[data-ungeklaert] .aufgabenliste>[data-teil],.aufgabenliste>[data-teil][hidden]{display:block;visibility:hidden}
 [data-ungeklaert] .aufgabenliste .lesefehler,.aufgabenliste [hidden]+.lesefehler{display:block;color:var(--offen)}
 .aufgabenliste h3{margin:1rem 0 .4rem}
 .aufgabenliste h3 a{color:inherit;text-decoration:none}

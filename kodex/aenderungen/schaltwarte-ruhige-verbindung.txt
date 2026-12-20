@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Bei wechselnden Lesefehlern Warnungen an festen Plätzen zeigen und die Erholung erneut prüfen.
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/tests/update.rs
+crates/depot_dienst/tests/dienst/live.rs

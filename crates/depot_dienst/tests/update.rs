@@ -2361,6 +2361,30 @@ test('Eine schon laufende Frontanfrage lässt eine jüngere Haltbestätigung ste
     assert.match(ausgabe.textContent,/^Halt bestätigt/);
   }
 });
+test('Wechselnde Lesefehler bleiben bis zur zweiten vollständigen Gegenprobe sichtbar',async()=>{
+  let fehler=true, version=1, abrufe=0;
+  const b=browser({takt:true,parts:1,urls:['/teil/front'],response:u=>{
+    if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-'+version+'"></i>');
+    abrufe++;
+    return reply(fehler?'':health()+'<i data-nothalt="frei"></i>');
+  }});
+  await b.advance(0);
+  assert.equal(b.document.body['data-ungeklaert'],true);
+  fehler=false;await b.advance(2000);
+  assert.equal(b.document.body['data-ungeklaert'],false);
+  for(let i=0;i<3;i++){
+    fehler=true;version++;await b.advance(2000);
+    assert.equal(b.document.body['data-ungeklaert'],true);
+    fehler=false;await b.advance(2000);
+    assert.equal(b.document.body['data-ungeklaert'],true);
+  }
+  const vorher=abrufe;
+  await b.advance(2000);
+  assert.equal(abrufe,vorher+1);
+  assert.equal(b.document.body['data-ungeklaert'],false);
+  await b.advance(2000);
+  assert.equal(abrufe,vorher+1);
+});
 test('Aufgaben wechseln als Block, behalten den Fokus und verbergen veraltete Entwarnungen',async()=>{
   let v=1, fehler=false;
   const b=browser({takt:true,parts:1,urls:['/teil/aufgabenliste'],response:u=>{
