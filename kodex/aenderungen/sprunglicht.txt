@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Sprungziele sichtbar machen und vertikale Verschiebungen lokal unter Tätigkeit erfassen
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs

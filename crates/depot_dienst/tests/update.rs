@@ -3130,6 +3130,72 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       document.title='Sprung beim ersten Aufbau';
     }else if(lageStabil() && anzeigenStabil())setTimeout(()=>messen(0),100);
     </script></body></html>`);
+    const sprung=path.join(tmp,'sprung.html');
+    fs.writeFileSync(sprung,`<!doctype html><meta charset="utf-8"><title>Start</title>
+    <style>${css}</style><div hidden id="getrennt"></div><main>
+    <div class="kopfrahmen">Probe</div>
+    <a href='#probe'>Zum Ziel</a><a href='#fehlt'>Fehlt</a><a href='#not-halt'>Halt</a>
+    <section id="not-halt">Halt</section><div style="height:150vh"></div>
+    <details><summary>Test</summary><section id="probe"><h2>Ziel</h2><button>Bedienung</button></section></details>
+    <section id="taetigkeit"><h2>Tätigkeit</h2></section><div style="height:90vh"></div></main>
+    <script>
+    window.fetch=()=>new Promise(()=>{});window.EventSource=undefined;
+    // Auch ohne LayoutShift API. Den Größenwechsel unabhängig von der virtuellen Chrome-Uhr auslösen.
+    window.PerformanceObserver=undefined;
+    let messung;
+    window.ResizeObserver=class{constructor(f){this.f=f} observe(el){if(el.matches('.kopfrahmen'))messung=this.f}
+      unobserve(){} disconnect(){}};
+    window.requestAnimationFrame=f=>setTimeout(f,16);
+    </script><script>${script}</script><script>
+    const ziel=document.getElementById('probe'),links=document.querySelectorAll('main>a');
+    links[0].click();
+    const r=ziel.getBoundingClientRect();
+    if(!ziel.parentElement.open || r.top<0 || r.bottom>innerHeight || document.activeElement!==ziel ||
+      !ziel.hasAttribute('data-ziel') || !ziel.querySelector('.sprungknopf') ||
+      !document.querySelector('.sprunglicht'))throw Error(document.title='Sprung');
+    const licht=document.querySelector('.sprunglicht');
+    function pruefeRand(){
+      const z=ziel.getBoundingClientRect(), l=licht.getBoundingClientRect(), stil=getComputedStyle(licht);
+      const abstand=[z.top-l.top,l.right-z.right,l.bottom-z.bottom,z.left-l.left];
+      const platz=[z.top,document.documentElement.clientWidth-z.right,innerHeight-z.bottom,z.left];
+      const innen=[stil.paddingTop,stil.paddingRight,stil.paddingBottom,stil.paddingLeft];
+      if(parseFloat(getComputedStyle(ziel).outlineOffset)<0 ||
+         platz.some((px,i)=>Math.abs(abstand[i]-Math.min(6,px))>.1 ||
+           parseFloat(innen[i])>Math.max(0,abstand[i]-2)+.1)){
+        throw Error(document.title='Rahmen verdeckt Inhalt');
+      }
+    }
+    pruefeRand();
+    ziel.style.cssText='position:fixed;inset:0 auto auto 0;width:50%;margin:0';
+    window.dispatchEvent(new Event('resize'));
+    pruefeRand();
+    ziel.style.cssText='';
+    window.dispatchEvent(new Event('wheel'));
+    if(document.querySelector('[data-ziel]'))throw Error(document.title='Abbruch');
+    links[2].click();
+    if(document.querySelector('[data-ziel]'))throw Error(document.title='Halt');
+    links[1].click();
+    const kopf=document.querySelector('.kopfrahmen');
+    kopf.style.paddingBottom='100px';kopf.textContent='Privater Testinhalt';messung();
+    setTimeout(()=>{
+      const fach=document.getElementById('zappel-schreiber');
+      fach.open=true;
+      fach.dispatchEvent(new Event('toggle'));
+      const zeilen=fach.querySelector('pre').textContent;
+      if(!zeilen.includes('.kopfrahmen') || zeilen.includes('Privater'))throw Error(document.title='Messung');
+      fach.querySelector('button').click();
+      if(fach.querySelector('pre').textContent.includes('.kopfrahmen'))throw Error(document.title='Löschen');
+      document.title=document.querySelector('.sprungfehler')?.textContent==='Ziel nicht gefunden'?'Geprüft':'Fehlendes Ziel';
+    },1750);
+    </script>`);
+    for(const breite of [600,1280]){
+      const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
+        '--user-data-dir='+path.join(tmp,'licht'+breite),'--window-size='+breite+',960',
+        '--virtual-time-budget=2400','--dump-dom',require('node:url').pathToFileURL(sprung).href],
+        {encoding:'utf8',timeout:45000,maxBuffer:4000000});
+      assert.equal(r.status,0,String(r.error||r.stderr).slice(-600));
+      assert.equal(r.stdout.match(/<title>([^<]*)<[/]title>/)?.[1],'Geprüft',breite+' px Sprungziel');
+    }
     for(const breite of [390,1440]){
       const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
         '--user-data-dir='+path.join(tmp,'profil'+breite),'--window-size='+breite+',960',
