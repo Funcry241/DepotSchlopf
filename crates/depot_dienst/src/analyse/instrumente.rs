@@ -39,6 +39,7 @@ struct Monat {
     gebuehren: Option<Cent>,
     beschluesse: Option<usize>,
     mehrwert: Option<Cent>,
+    mehrwert_vom: Option<Datum>,
 }
 
 fn monat(d: &Dienst, stand: &Stand, heute: Datum, echt: bool) -> Option<Monat> {
@@ -315,6 +316,30 @@ fn monatsgebuehren(s: &Stand, erster: Datum, heute: Datum) -> Option<Cent> {
         })
 }
 
+fn monatsvergleich(
+    kosten: &mut Monat,
+    heute: Datum,
+    seit: Datum,
+    ende: Datum,
+    tage: impl DoubleEndedIterator<Item = Datum>,
+    rechne: impl Fn(Datum, Datum) -> Result<Vergleich, &'static str>,
+) -> Option<&'static str> {
+    // Gleicher Monatsanker, keine Anzeige aus dem Vormonat.
+    let im_monat = |tag: &Datum| tag.jahr() == heute.jahr() && tag.monat() == heute.monat();
+    let monat = seit_start(seit, ende, tage.filter(im_monat), rechne);
+    match monat {
+        Ok(v) => {
+            kosten.mehrwert = Some(v.geld);
+            if let Some(Hinweis::NettoVom(tag, ursache)) = anzeigestand(&v, heute, ende) {
+                kosten.mehrwert_vom = Some(tag);
+                return Some(ursache);
+            }
+            None
+        }
+        Err(fehler) => Some(fehler.aktuell),
+    }
+}
+
 fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
     let Some(heute) = jetzt.frankfurt_tag() else {
         return Messung::offen("Uhrzeit ungeklärt");
@@ -372,12 +397,12 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
             }
             vergleich(s, zeilen, &punkte, von, ende, bereich, false)
         };
-        let monat = rechne(seit, ende);
-        kosten.mehrwert = monat.as_ref().ok().map(|p| p.geld);
+        let tage = punkte.iter().map(|p| p.tag);
+        let monatsgrund = monatsvergleich(&mut kosten, heute, seit, ende, tage.clone(), rechne);
         let gesamt = anfang
             .ok_or_else(|| Fehlstand::neu("Erster Depotabschluss fehlt."))
             .and_then(|von| {
-                let netto = seit_start(von, ende, punkte.iter().map(|p| p.tag), rechne);
+                let netto = seit_start(von, ende, tage, rechne);
                 papieranzeige(netto, echt, || {
                     vergleich(s, zeilen, &punkte, von, ende, bereich, true)
                 })
@@ -386,7 +411,7 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
             .as_ref()
             .ok()
             .and_then(|v| anzeigestand(v, heute, ende));
-        Some((gesamt, monat.err(), letzter_stand))
+        Some((gesamt, monatsgrund, letzter_stand))
     })
     .flatten()
     .unwrap_or((
@@ -629,6 +654,15 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>
     ] {
         let _ = write!(html, "<div><dt>{name}</dt><dd>");
         walzen(html, name, wert);
+        if name == "Mehrwert"
+            && let Some(tag) = m.mehrwert_vom
+        {
+            let _ = write!(
+                html,
+                r#"<small class="messdatum">Stand {}</small>"#,
+                depot_lage::datum_text(tag)
+            );
+        }
         html.push_str("</dd></div>");
     }
     html.push_str("</dl>");
@@ -655,7 +689,7 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>
     if let Some(n) = m.beschluesse {
         let _ = write!(
             html,
-            "<small>{n} abgeschlossene Beschlüsse · Monatsvergleich mit dem MSCI World zum letzten Xetra-Schluss.</small>"
+            "<small>{n} abgeschlossene Beschlüsse · Monatsvergleich mit dem MSCI World.</small>"
         );
     }
     if let Some(fehlt) = monatsgrund {
@@ -701,6 +735,22 @@ pub(crate) fn messung(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn historischer_mehrwert_hat_datum_und_ursache() -> Result<(), String> {
+        let tag = Datum::neu(2026, 12, 17).ok_or("Tag")?;
+        let monat = Monat {
+            mehrwert: Some(Cent(1234)),
+            mehrwert_vom: Some(tag),
+            ..Monat::default()
+        };
+        let mut html = String::new();
+        zaehler(&mut html, &monat, tag, Some("Abschluss fehlt."));
+        assert!(html.contains("Stand 17.12.2026"));
+        assert!(html.contains("Monatsvergleich · Abschluss fehlt."));
+        assert!(html.contains("12,34 €"));
+        Ok(())
+    }
+
     #[test]
     fn monatsanzeige_unterscheidet_reservierungs_und_ausfuehrungstag() -> Result<(), String> {
         let mut html = String::new();
@@ -834,6 +884,25 @@ mod tests {
             rechnung: String::new(),
             letzter_stand: None,
         };
+        let mut monat = Monat::default();
+        let grund = monatsvergleich(
+            &mut monat,
+            ende,
+            start,
+            ende,
+            tage.into_iter(),
+            |von, bis| {
+                assert_eq!(von, start);
+                if bis > letzter {
+                    Err("Kurs fehlt")
+                } else {
+                    Ok(belegt())
+                }
+            },
+        );
+        assert_eq!(grund, Some("Kurs fehlt"));
+        assert_eq!(monat.mehrwert_vom, Some(letzter));
+        assert_eq!(monat.mehrwert, Some(Cent(-253)));
         let v = seit_start(start, ende, tage.into_iter(), |von, bis| {
             assert_eq!(von, start);
             if bis == ende {

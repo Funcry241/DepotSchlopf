@@ -1485,8 +1485,9 @@ fn windows_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String> {
 fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
     let test = ordner()?.join("browser.cjs");
     let code = format!(
-        "const script = {};\n{}",
+        "const script = {};\nconst css = {};\n{}",
         depot_kern::json::zitiere(depot_dienst::seiten::APP_JS),
+        depot_kern::json::zitiere(include_str!("../src/assets/stil.css")),
         BROWSER_TESTS
     );
     fs::write(&test, code).map_err(|e| e.to_string())?;
@@ -1607,6 +1608,7 @@ function browser({EventSource,erststand=null,takt=false,parts=0,response=()=>rep
     return budget?.ids[id]??fokuselement??(id==='neuverbinden'?reconnect:id==='neuverbinden-link'?reconnectLink:id==='herz'?herz:id==='kopffiguren'?figuren:id==='kopf-dachs'?dachs:id==='kopf-maus'?maus:id==='kopf-otter'?otter:banner);
   },querySelector:s=>{
     if(s==='meta[name="erststand"]')return erststand?{content:erststand}:null;
+    if(s==='.kopfrahmen > .frontwerte')return null;
     if(s==='#not-halt')return pilz;
     if(s==="[data-pilz] output")return haltausgabe;
     if(s===".otterlampe")return tafel;
@@ -2361,6 +2363,30 @@ test('Eine schon laufende Frontanfrage lässt eine jüngere Haltbestätigung ste
     assert.match(ausgabe.textContent,/^Halt bestätigt/);
   }
 });
+test('Wechselnde Lesefehler bleiben bis zur zweiten vollständigen Gegenprobe sichtbar',async()=>{
+  let fehler=true, version=1, abrufe=0;
+  const b=browser({takt:true,parts:1,urls:['/teil/front'],response:u=>{
+    if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-'+version+'"></i>');
+    abrufe++;
+    return reply(fehler?'':health()+'<i data-nothalt="frei"></i>');
+  }});
+  await b.advance(0);
+  assert.equal(b.document.body['data-ungeklaert'],true);
+  fehler=false;await b.advance(2000);
+  assert.equal(b.document.body['data-ungeklaert'],false);
+  for(let i=0;i<3;i++){
+    fehler=true;version++;await b.advance(2000);
+    assert.equal(b.document.body['data-ungeklaert'],true);
+    fehler=false;await b.advance(2000);
+    assert.equal(b.document.body['data-ungeklaert'],true);
+  }
+  const vorher=abrufe;
+  await b.advance(2000);
+  assert.equal(abrufe,vorher+1);
+  assert.equal(b.document.body['data-ungeklaert'],false);
+  await b.advance(2000);
+  assert.equal(abrufe,vorher+1);
+});
 test('Aufgaben wechseln als Block, behalten den Fokus und verbergen veraltete Entwarnungen',async()=>{
   let v=1, fehler=false;
   const b=browser({takt:true,parts:1,urls:['/teil/aufgabenliste'],response:u=>{
@@ -2743,6 +2769,83 @@ test('Update-Hinweis erscheint ohne Seitenneuladung',async()=>{
 test('Rückfall auf älteren Dienst ohne Bereitschaftsmarker wird erkannt',async()=>{
   const b=browser({response:()=>reply('<span data-start="alter-rueckfall"></span>')});
   await b.advance(0);assert.deepEqual(b.navigations,['/einrichtung#update']);
+});
+test('Schaltwarte hält die Positionen beim Verbindungswechsel in Chrome',t=>{
+  const fs=require('node:fs'),path=require('node:path');
+  const {spawnSync}=require('node:child_process');
+  // Das temporäre Dokument hat weder Zugangsdaten noch eine Verbindung zum Dienst.
+  const chrome=['/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser',
+    path.join(process.env.ProgramFiles||'','Google/Chrome/Application/chrome.exe')]
+    .find(p=>path.isAbsolute(p)&&fs.existsSync(p)&&spawnSync(p,['--version'],{timeout:5000}).status===0);
+  if(!chrome){
+    assert.ok(!(process.env.GITHUB_ACTIONS && process.platform==='linux'),'Chrome auf Linux-CI fehlt');
+    t.skip('Kein lokales Chrome');return;
+  }
+  const tmp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'depot-layout-'));
+  try{
+    const datei=path.join(tmp,'probe.html');
+    fs.writeFileSync(datei,`<!doctype html><html lang="de"><head><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+    <style>${css}</style></head><body data-takt>
+    <div id="getrennt" class="banner" hidden></div><main>
+    <header class="seitenkopf"><div class="kopfrahmen">
+    <div class="nav-kopf">DepotSchlopf</div><div class="gemeinsam-kopf">Gemeinsam</div>
+    <div class="frontwerte" data-teil="/teil/front"><div class="betriebspaar" data-start="probe" data-nothalt="frei">Papiergeld</div><div class="otterlampe">Otter</div></div>
+    <section id="not-halt"><form data-pilz><button type="submit"><span></span>NOT-HALT</button><small>Beide Bereiche</small><output></output></form></section>
+    <div class="instrumente" data-teil="/teil/instrumente?profil=papier"><i hidden data-start="probe"></i><details class="vumeter" id="weltvergleich"><summary><svg viewBox="0 0 200 200"><path class="nadel" d="M10 10L50 90"/></svg><b>3,00 €</b></summary></details><div class="zaehlwerk"><dl><div><dt>Gebühren</dt><dd><b>12,00 €</b></dd></div></dl></div></div>
+    </div><nav><a href='#ende'>Einrichtung</a></nav></header>
+    <aside class="lagezeile" data-teil="/teil/lage?seite=papier"><a class="lage-papier" href="/papier/depot"><span>Depotwert</span><strong>120,00 €</strong><small>Heute</small></a><p>Aufgaben</p></aside>
+    <div id="hauptseite" data-teil="/teil/gemeinsam"><i hidden data-start="probe"></i><div class="uebersicht"><div class="betriebszeile">Aktuell</div><section id="offene-aufgaben">Aufgaben</section></div></div>
+    <div class="aufgabenliste"><div data-teil="/teil/aufgabenliste"><h3 id="aufgaben-alle">Deine Aufgaben</h3><div style="height:150px">Prüfung</div></div><p class="lesefehler">Verbindung wird geprüft</p></div>
+    <div data-teil="/teil/echt-gateway"><i hidden data-start="probe"></i><button id="konto">Echtkonto prüfen</button></div>
+    <button id="ende">Weitere Einstellungen</button></main>
+    <script>
+    window.EventSource=undefined;
+    const teile=new Map(Array.from(document.querySelectorAll('[data-teil]'),el=>[el.dataset.teil,el.innerHTML]));
+    let phase=0;
+    window.fetch=async url=>{
+      if(phase===3 || (phase===1 && url.includes('instrumente')) || (phase===2 && url.includes('aufgabenliste')))throw Error('lokale Probe');
+      if(phase===5 && url.includes('/teil/lage?'))return {ok:true,text:async()=>teile.get(url).replace('120,00 €','–')};
+      const html=url==='/teil/takt'?'<i data-start="probe" data-version="1-1-'+phase+'"></i>':teile.get(url);
+      return {ok:true,text:async()=>html};
+    };
+    </script><script>${script}</script>
+    <script>
+    const ort=()=>['#not-halt button','nav a','.nadel','.zaehlwerk dd','.lagezeile a','#konto','#ende'].flatMap(s=>{
+      const r=document.querySelector(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height];
+    });
+    let ausgang;
+    function messen(n){
+      const xy=ort();
+      if(!n)ausgang=xy;
+      if(!document.querySelector('.instrumente').dataset.ablesung || !document.querySelector('.anzeigerahmen')){document.title='Skript fehlt';return;}
+      const diff=xy.findIndex((x,i)=>Math.abs(x-ausgang[i])>1);
+      const unklar=document.body.hasAttribute('data-ungeklaert');
+      const sichtbar=s=>getComputedStyle(document.querySelector(s)).visibility==='visible';
+      if(diff>=0 || unklar!==(n===3) || sichtbar('#konto')===unklar || !sichtbar('.nadel') ||
+         !sichtbar('#not-halt button') || document.querySelector('.instrumente').hasAttribute('data-lesepause')!==(n===1) ||
+         !!document.querySelector('.aufgabenliste [hidden]')!==(n===2 || n===3)){
+        document.title='Fehler '+[n,diff,xy[diff],ausgang[diff],unklar,sichtbar('#konto'),sichtbar('.nadel'),sichtbar('#not-halt button'),document.querySelector('.instrumente').hasAttribute('data-lesepause'),!!document.querySelector('.aufgabenliste [hidden]')];return;
+      }
+      if(n===5 && (!document.querySelector('.lagezeile .messdatum') ||
+          document.querySelector('.lagezeile strong').textContent!=='120,00 €')){
+        document.title='Historischer Depotwert fehlt';return;
+      }
+      if(n===6){document.title=document.querySelector('.lagezeile .messdatum')?'Stand blieb alt':'Stabil';return;}
+      phase++;
+      setTimeout(()=>messen(phase),phase===4?5000:2000);
+    }
+    setTimeout(()=>messen(0),100);
+    </script></body></html>`);
+    for(const breite of [390,1440]){
+      const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
+        '--user-data-dir='+path.join(tmp,'profil'+breite),'--window-size='+breite+',960',
+        '--virtual-time-budget=17500','--dump-dom',require('node:url').pathToFileURL(datei).href],
+        {encoding:'utf8',timeout:45000,maxBuffer:4000000});
+      assert.equal(r.status,0,String(r.error||r.stderr).slice(-600));
+      assert.equal(r.stdout.match(/<title>([^<]*)<[/]title>/)?.[1],'Stabil',breite+' px: '+r.stdout.match(/<title>[^<]*/)?.[0]);
+    }
+  }finally{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3});}
 });
 "#;
 

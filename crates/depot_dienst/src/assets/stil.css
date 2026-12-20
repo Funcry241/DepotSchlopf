@@ -503,13 +503,16 @@ body:has(> .ruhegarten) .statuslampe-licht {
 }
 
 [data-ungeklaert] :is(.statuspanel,.frontwerte) { visibility:hidden }
-[data-ungeklaert] :is(.echtweg,.echtstatus)>*,[data-ungeklaert] #echt-erstfreigabe{display:none}
+[data-ungeklaert] :is(.echtweg,.echtstatus)>*,[data-ungeklaert] #echt-erstfreigabe{visibility:hidden}
 [data-ungeklaert] :is(.echtweg,.echtstatus)::after{content:"Echtgeldstand ungeklärt · Verbindung wird geprüft";color:var(--offen)}
-[data-ungeklaert] .instrumente{filter:grayscale(1)}
-[data-ungeklaert] .nadel{visibility:hidden}
-[data-ungeklaert] .instrumente :is(b,small,strong,dl){display:none}
-[data-ungeklaert] .zaehlwerk::after{content:"OFFEN · Verbindung ungeklärt"}
-[data-ungeklaert] .seitenkopf::after { content:"Verbindung ungeklärt · Anzeige wird geprüft"; color:#ffb44a }
+
+/* Die Warnung belegt den vorhandenen Platz der ausgeblendeten Anzeigen. */
+[data-ungeklaert] .frontwerte{position:relative}
+[data-ungeklaert] .frontwerte::after{
+ content:"Verbindung ungeklärt · Anzeige wird geprüft";visibility:visible;
+ position:absolute;inset:0;display:grid;place-items:center;text-align:center;
+ padding:.5rem;overflow-wrap:anywhere;color:#ffcf80;background:#27322f;border:1px solid currentColor
+}
 /* Lackiertes Bedienfeld, gemeinsame Messplatte und zwei Vollniete am Werkzeichen. */
 :root,html[data-betriebsprofil]{
  --grund:#1c2423;--text:#efe6d3;--leise:#d3d9d3;--flaeche:#303d3a;--linie:#65726c;--nav-akzent:#ffda8b;
@@ -700,13 +703,13 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
 }
 #not-halt button:hover span::after{filter:brightness(1.04)}
 #not-halt button:active span::after,
-body:not([data-ungeklaert]) .frontwerte:has(>[data-nothalt=gesetzt])+#not-halt button span::after{
+body:not([data-ungeklaert]) .kopfrahmen:has(.frontwerte>[data-nothalt=gesetzt])>#not-halt button span::after{
  --kante:0px;transform:translateY(3px);box-shadow:inset 0 2px 5px #4d0b06,inset 0 -1px #ce3021
 }
 #not-halt small,#not-halt .entriegelung{font-size:.78rem;line-height:1.22;color:#f5efdf}
 #not-halt :is(small,output,.entriegelung){min-width:0;overflow-wrap:anywhere}
 #not-halt .entriegelung{display:none;color:#e6e1d2;text-shadow:0 -1px #000a}
-body:not([data-ungeklaert]) .frontwerte:has(>[data-nothalt=gesetzt])+#not-halt .entriegelung{display:block}
+body:not([data-ungeklaert]) .kopfrahmen:has(.frontwerte>[data-nothalt=gesetzt])>#not-halt .entriegelung{display:block}
 #not-halt output:not(:empty){display:block;font-weight:700;color:#ffc59e}
 #mehr{
  margin:0;padding:4px 16px;border:2px solid #101615;border-top:0;border-radius:0;
@@ -744,7 +747,7 @@ body:not([data-ungeklaert]) .frontwerte:has(>[data-nothalt=gesetzt])+#not-halt .
 .fensterhilfe summary{font-size:.86rem}
 @media(max-width:1100px){.gatewaypaar :is(form,.fensterhilfe){grid-row:auto;grid-column:1/-1;max-width:none}.gatewaypaar>div{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:800px){#mehr :is(.kopffiguren,.gatewaypaar){grid-template-columns:minmax(0,1fr)}}
-[data-ungeklaert] #mehr .innen,[data-ungeklaert] .vumeter{visibility:hidden}
+[data-ungeklaert] #mehr .innen{visibility:hidden}
 .nav-seiten{
  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch;gap:4px;
  background:#141a19;padding:6px;border:1px solid #101312;border-radius:1px;box-shadow:0 1px #ffffff35
@@ -995,7 +998,11 @@ main :is(td.z,th.z,[data-wert]){text-align:right}
 main .einrichtungskopf{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 16px}
 .einrichtungskopf h2{margin-block:0}
 .einrichtungskopf>div{font-size:.92rem}
-.einstellungsziele a:not(:target),.aufgabenliste .lesefehler,[data-ungeklaert] .aufgabenliste [data-teil]{display:none}
+.einstellungsziele a:not(:target),.aufgabenliste .lesefehler{display:none}
+.aufgabenliste{display:grid;grid-template-columns:minmax(0,1fr)}
+.aufgabenliste>[data-teil],.aufgabenliste>.lesefehler{grid-area:1/1;align-self:start}
+/* Die bisherige Liste bestimmt nur die Höhe. Ihre Links bleiben unsichtbar und unerreichbar. */
+[data-ungeklaert] .aufgabenliste>[data-teil],.aufgabenliste>[data-teil][hidden]{display:block;visibility:hidden}
 [data-ungeklaert] .aufgabenliste .lesefehler,.aufgabenliste [hidden]+.lesefehler{display:block;color:var(--offen)}
 .aufgabenliste h3{margin:1rem 0 .4rem}
 .aufgabenliste h3 a{color:inherit;text-decoration:none}
@@ -1469,8 +1476,6 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
  #zeitstrahl>h2,#ki-ausblick h2{letter-spacing:.015em;text-wrap:balance}
 }
 
-[data-ungeklaert] #hauptseite>* {display:none}
-[data-ungeklaert] #hauptseite::after {display:block;margin:16px 0;color:var(--offen);content:"OFFEN · Die Übersicht wartet auf aktuelle Daten."}
 @media(max-width:1100px){
   .uebersicht {grid-template-columns:minmax(0,1fr)}
   .uebersicht .depotblick {container-type:inline-size}
@@ -1626,7 +1631,7 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 @container (min-width:64rem){
   .neurofelder{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-[data-ungeklaert] [data-teil="/teil/echt-gateway"]>*{display:none}
+[data-ungeklaert] [data-teil="/teil/echt-gateway"]>*{visibility:hidden}
 [data-ungeklaert] [data-teil="/teil/echt-gateway"]::after{content:"Gateway-Status offen · Verbindung wird geprüft";color:var(--offen)}
 
 .updatefelder{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr));gap:1rem;margin-block:.6rem;align-items:start}
@@ -1669,3 +1674,61 @@ main .papierblick h2{font-size:.92em}
 .ereignistermin strong{margin-right:.5rem}
 @media(max-width:58rem){.lagezeile{grid-template-columns:repeat(2,minmax(0,1fr))}.lagezeile>a:nth-child(3){grid-column:1/-1}}
 @media(max-width:38rem){.lagezeile{grid-template-columns:1fr}}
+
+/* Meldungen und Zahlen bleiben in ihren eigenen Feldern. */
+.anzeigerahmen{grid-area:werte;align-self:stretch;display:grid;position:relative;min-width:0}
+.anzeigerahmen>.frontwerte{grid-area:1/1}
+.anzeigerahmen>.banner{position:absolute;inset:0;max-height:none;overflow:auto}
+.anzeigerahmen:has(.banner:not([hidden]))>.frontwerte::after{content:none}
+@media(max-width:740px){.kopfrahmen .anzeigerahmen{order:-1;flex:1 0 100%}}
+.otterlampe{min-block-size:8rem}
+.meldungen{min-width:0;max-block-size:8rem;overflow:auto;overflow-wrap:anywhere}
+.lagezeile>a,.depotwerte>div,.zaehlwerk dl>div{position:relative;min-width:0}
+.lagezeile>a{grid-template-columns:minmax(0,1fr) minmax(0,max-content);min-height:4.2rem}
+.lagezeile strong{font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;text-align:right}
+.lagezeile p{min-height:1.55em}
+.uebersicht .bereichsgrund,.messwerte .letzter-auftrag{min-block-size:2lh}
+.uebersicht .depotwerte{min-block-size:11.5rem}
+.aufgabenliste{min-block-size:6.5rem}
+.vumeter>summary>b{min-block-size:3lh;max-block-size:6lh;overflow:auto}
+.messdatum{display:block;color:#ffda8b;font-size:.8rem;line-height:1.25;font-weight:600;white-space:normal;text-align:center}
+.vumeter .messdatum,.zaehlwerk dl>div>.messdatum{color:#5d3000}
+.depotwerte .messdatum{color:#603900}
+.lagezeile .messdatum{font-size:.76rem;text-align:left;line-height:1.35rem}
+.lagezeile>a>small{min-block-size:1.5rem;line-height:1.35rem}
+.zaehlwerk dl>div{padding-bottom:1.85rem}
+.zaehlwerk dd .messdatum{
+ position:absolute;inset:auto 2px 2px;max-block-size:1.65rem;overflow:auto;
+ color:#5d3000;font-size:.74rem;line-height:1.1
+}
+.zaehlwerk [data-frueherer-wert],.lagezeile [data-frueherer-wert]{outline:2px solid #d59b32}
+[data-ablesung]::before{
+ content:"";display:block;grid-column:1/-1;
+ color:var(--leise);font-size:.83rem;line-height:1.35;min-block-size:1.35em;
+ font-variant-numeric:tabular-nums;overflow-wrap:anywhere
+}
+.instrumente[data-ablesung]::before{color:#27322f}
+[data-ablesung]::before{box-sizing:border-box}
+[data-ungeklaert] [data-teil="/teil/aufgaben"] :is(button,input,select,textarea),
+[data-ungeklaert] [data-teil="/teil/echtstand"] :is(button,input,select,textarea){visibility:hidden}
+
+:is([data-lesepause],[data-ungeklaert] [data-ablesung])::before{
+ content:"● Stand " attr(data-ablesung) " · Aktualisierung offen";color:#ffda8b;background:#382c15
+}
+:is([data-ungeklaert],[data-lesepause]) .uebersicht :is(.betriebszeile,.bereichsgrund,.letzter-auftrag,#offene-aufgaben,#ki-ausblick,#zeitstrahl,.ereignistermin),
+:is([data-ungeklaert],[data-lesepause]) .lagezeile p,.lagezeile[data-lesepause] p,
+:is([data-ungeklaert],[data-lesepause]) .zaehlwerk>strong,
+:is([data-ungeklaert],[data-lesepause]) .zaehlwerk>small:not(.monatskopf),
+:is([data-ungeklaert],[data-lesepause]) :is(.vumeter,.monatswerte)>:not(summary,.zaehlwerk),
+:is([data-ungeklaert],[data-lesepause]) [data-teil^="/teil/depot?"] form,
+[data-lesepause] form{visibility:hidden}
+:is([data-ungeklaert],[data-lesepause]) :is(.vumeter,.zaehlwerk,.depotwerte),
+.lagezeile:is([data-lesepause],[data-ungeklaert] .lagezeile)>a{outline:2px solid #d59b32;outline-offset:-2px}
+:is(.echtweg,.echtstatus,[data-teil="/teil/echt-gateway"]){position:relative}
+[data-ungeklaert] :is(.echtweg,.echtstatus,[data-teil="/teil/echt-gateway"])::after{
+ position:absolute;inset:0;overflow:auto;padding:.45em;background:var(--grund)
+}
+@media(max-width:740px){
+ [data-ablesung]::before{min-block-size:2.7em}
+ .lagezeile p{min-height:3lh}
+}
