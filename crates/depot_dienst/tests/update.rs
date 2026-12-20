@@ -3004,6 +3004,51 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       }
       return true;
     }
+    function aufgabenseiteStabil(feld){
+      const namen=['Papierhandel','Echt-Gateway · 4001','Cash-Konto',
+        'Technische Abnahme','Persönliche Freigabe','Echtgeldhandel'];
+      const ampeln=namen.map(name=>'<a href="/aufgaben"><span class="glas"></span><strong>'+name+
+        '</strong><span>Prüfung offen</span></a>').join('');
+      feld.innerHTML='<div data-teil="/teil/aufgaben"><div data-aufgabenbild="1"><section>'+
+        '<p><a href="/einrichtung">Zurück zur Einrichtung</a></p><h2>Deine Aufgaben</h2>'+
+        '<div class="echtweg"><h3>Weg zum Echtgeld</h3><div class="echtfelder">'+ampeln+'</div><p></p></div>'+
+        '<div class="aufgabenbefund" tabindex="0"></div><div class="aufgabengruppe" tabindex="0"></div>'+
+        '<details id="aufgaben-jederzeit"><summary>Jederzeit</summary></details></section></div></div>'+
+        '<button type="button">Weiter</button>';
+      const hinweis=feld.querySelector('.echtweg>p'),befund=feld.querySelector('.aufgabenbefund');
+      const gruppe=feld.querySelector('.aufgabengruppe'),jederzeit=feld.querySelector('summary');
+      const messen=()=>[befund,gruppe,jederzeit,feld.lastElementChild].map(el=>el.getBoundingClientRect().top);
+      const karte='<details class="aufgabe"><summary>IB Gateway anmelden · Papiergeld · Erledigt</summary></details>';
+      const offen='<details class="aufgabe" open><summary>Gateway prüfen · Nötig</summary>'+
+        '<p>Bitte die Einstellungen und die Verbindung zum Gateway prüfen.</p><button>Öffnen</button></details>';
+      const fehler='<div class="aufgabenalt">Stand wird geprüft · 0 offene Aufgaben</div>'+
+        '<div class="offen"><strong>Einzelne Aufgaben nicht lesbar</strong><ul>'+
+        '<li>Papiergeld · Das gemeinsame Journal ist gerade belegt.</li>'+
+        '<li>Echtgeld · Prüfe KI-Budget und Freigabeschlüssel in der Einrichtung.</li></ul></div>';
+      let start;
+      for(const [text,status,karten] of [
+        ['Bereit','Du musst gerade nichts tun.',karte],
+        ['Papierproben oder anschließender Papierabgleich noch offen.',fehler,''],
+        ['Nachweise und weitere Schritte prüfen. '.repeat(12),'Offene Aufgaben zuerst',offen.repeat(9)],
+        ['Bereit','Du musst gerade nichts tun.',karte]]){
+        hinweis.textContent=text;befund.innerHTML=status;gruppe.innerHTML=karten;
+        const punkte=messen();
+        if(!start)start=punkte;
+        if(punkte.some((y,i)=>Math.abs(y-start[i])>1) || feld.scrollWidth>feld.clientWidth+1 ||
+           [hinweis,befund,gruppe].some(el=>el.scrollHeight>el.clientHeight+1 && getComputedStyle(el).overflowY!=='auto')){
+          document.title='Aufgabenseite springt bei '+feld.style.width;return false;
+        }
+        if(gruppe.querySelector('button')){
+          for(const el of [gruppe,hinweis]){
+            el.scrollTop=el.scrollHeight;
+            if(el.scrollTop<1 || el.scrollTop+el.clientHeight<el.scrollHeight-1){
+              document.title='Inhalt nicht erreichbar';return false;
+            }
+          }
+        }
+      }
+      return true;
+    }
     function anzeigenStabil(){
       const feld=document.createElement('div');
       feld.style.cssText='position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;container-type:inline-size';
@@ -3037,7 +3082,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       try{
         for(const breite of [320,390,576,740,1024,1440]){
           feld.style.width=breite+'px';
-          if(!aufgabenStabil(feld))return false;
+          if(!aufgabenStabil(feld) || !aufgabenseiteStabil(feld))return false;
           for(const [name,html,kurz,lang] of faelle){
             feld.innerHTML=html+'<button type="button">Weiter</button>';
             const text=feld.querySelector('[data-text]');
@@ -3133,13 +3178,15 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     const sprung=path.join(tmp,'sprung.html');
     fs.writeFileSync(sprung,`<!doctype html><meta charset="utf-8"><title>Start</title>
     <style>${css}</style><div hidden id="getrennt"></div><main>
-    <div class="kopfrahmen">Probe</div>
+    <header><div class="kopfrahmen"><h1 class="nav-marke"><a href="/">DepotSchlopf</a></h1></div></header>
+    <div id="teil"><section><h2>Deine Aufgaben</h2></section></div>
     <a href='#probe'>Zum Ziel</a><a href='#fehlt'>Fehlt</a><a href='#not-halt'>Halt</a>
     <section id="not-halt">Halt</section><div style="height:150vh"></div>
     <details><summary>Test</summary><section id="probe"><h2>Ziel</h2><button>Bedienung</button></section></details>
     <section id="taetigkeit"><h2>Tätigkeit</h2></section><div style="height:90vh"></div></main>
     <script>
     window.fetch=()=>new Promise(()=>{});window.EventSource=undefined;
+    sessionStorage.setItem('sprungseite','ja');
     // Auch ohne LayoutShift API. Den Größenwechsel unabhängig von der virtuellen Chrome-Uhr auslösen.
     window.PerformanceObserver=undefined;
     let messung;
@@ -3147,6 +3194,9 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       unobserve(){} disconnect(){}};
     window.requestAnimationFrame=f=>setTimeout(f,16);
     </script><script>${script}</script><script>
+    const titel=document.querySelector('main > div#teil h2');
+    if(!titel.hasAttribute('data-ziel') || document.activeElement!==titel ||
+      document.querySelector('header [data-ziel],header .sprungknopf'))throw Error(document.title='Markenlogo');
     const ziel=document.getElementById('probe'),links=document.querySelectorAll('main>a');
     links[0].click();
     const r=ziel.getBoundingClientRect();
