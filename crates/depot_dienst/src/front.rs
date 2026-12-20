@@ -105,39 +105,84 @@ pub(super) fn einsetzen(
     let stopp = format!(
         r#"<section class="not-halt" id="not-halt"><form method="post" action="/not-halt" data-pilz>
 <input type="hidden" name="t" value="{}">
-<button type="submit" aria-label="Not-Halt: Papiergeld und Echtgeld anhalten" aria-describedby="haltwirkung"><span></span>NOT-HALT</button>
+<button type="submit" aria-label="Not-Halt: Papiergeld und Echtgeld anhalten" aria-describedby="haltwirkung"><span>{}</span>NOT-HALT</button>
 <small id="haltwirkung">Neue Aufträge beider Bereiche stoppen</small>
 <div class="haltmeldung"><output role="status" aria-live="assertive"></output><span class="entriegelung">Zum Lösen: Halt aufheben</span></div>
 </form></section>"#,
-        maskiere(&d.token)
+        maskiere(&d.token),
+        crate::seiten::TASTZEICHEN
     );
-    let mut html =
-        seite
-            .replacen("<!--STOPP-->", &stopp, 1)
-            .replacen("<!--WERTE-->", &werte(d, u, jetzt), 1);
-    if let Some((_, rest)) = html.split_once("<!--LAGE-")
-        && let Some((seite, _)) = rest.split_once("-->")
-        && let Some(lage) = crate::lagezeile::html(d, u, jetzt, seite)
-    {
-        html = html.replacen(&format!("<!--LAGE-{seite}-->"), &lage, 1);
-    }
-    for art in ["papier", "echt"] {
+    let front = werte(d, u, jetzt);
+    let lage = seite
+        .split_once("<!--LAGE-")
+        .and_then(|(_, rest)| rest.split_once("-->"))
+        .and_then(|(name, _)| {
+            crate::lagezeile::html(d, u, jetzt, name)
+                .map(|html| (format!("<!--LAGE-{name}-->"), html))
+        });
+    let messung = ["papier", "echt"].into_iter().find_map(|art| {
         let marke = format!("<!--MESSUNG-{art}-->");
-        if html.contains(&marke) {
-            let werte = crate::analyse::instrumente::html(d, jetzt, &format!("profil={art}"));
-            html = html.replacen(&marke, &werte, 1);
-        }
-    }
-    if status == 200
-        && let Some(v) = stand
-    {
-        html = html.replacen(
-            "</head>",
-            &format!(r#"<meta name="erststand" content="{v}"></head>"#),
-            1,
-        );
-    }
+        seite.contains(&marke).then(|| {
+            (
+                marke,
+                crate::analyse::instrumente::html(d, jetzt, &format!("profil={art}")),
+            )
+        })
+    });
+    let meta = stand
+        .filter(|_| status == 200)
+        .map(|v| format!(r#"<meta name="erststand" content="{v}"></head>"#));
+    let html = rahmen_fuellen(
+        seite,
+        meta.as_deref(),
+        &front,
+        &stopp,
+        messung.as_ref(),
+        lage.as_ref(),
+    );
     crate::http::antwort(status, crate::HTML, html.as_bytes())
+}
+
+// Reihenfolge aus rahmen_mit_kopf. Nur in der Vorlage suchen und den
+// langen Seiteninhalt hinter dem Kopf genau einmal kopieren.
+fn rahmen_fuellen(
+    seite: &str,
+    meta: Option<&str>,
+    front: &str,
+    stopp: &str,
+    messung: Option<&(String, String)>,
+    lage: Option<&(String, String)>,
+) -> String {
+    let mut html = String::with_capacity(
+        seite
+            .len()
+            .saturating_add(front.len())
+            .saturating_add(stopp.len())
+            .saturating_add(meta.map_or(0, str::len))
+            .saturating_add(messung.map_or(0, |m| m.1.len()))
+            .saturating_add(lage.map_or(0, |l| l.1.len())),
+    );
+    let mut rest = seite;
+    let mut einfuegen = |marke: &str, wert: &str| {
+        if let Some((vor, nach)) = rest.split_once(marke) {
+            html.push_str(vor);
+            html.push_str(wert);
+            rest = nach;
+        }
+    };
+    if let Some(m) = meta {
+        einfuegen("</head>", m);
+    }
+    einfuegen("<!--WERTE-->", front);
+    einfuegen("<!--STOPP-->", stopp);
+    if let Some((marke, wert)) = messung {
+        einfuegen(marke, wert);
+    }
+    if let Some((marke, wert)) = lage {
+        einfuegen(marke, wert);
+    }
+    html.push_str(rest);
+    html
 }
 
 fn betriebsart(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> &'static str {
@@ -379,4 +424,34 @@ mod tests {
         assert!(!fehler.contains("glas gut") && !fehler.contains("anmelden"));
         Ok(())
     }
+}
+
+#[test]
+fn kopf_ersetzt_nur_vorlagen_und_laesst_das_formular_am_platz() {
+    let vorlage = "<head></head><!--WERTE--><!--STOPP--><!--MESSUNG-echt--><!--LAGE-echt--><main>Inhalt</main>";
+    let stopp = "<button>NOT-HALT</button>";
+    let bild = rahmen_fuellen(
+        vorlage,
+        Some("<meta></head>"),
+        "Werte",
+        stopp,
+        Some(&("<!--MESSUNG-echt-->".into(), "Zeiger".into())),
+        Some(&("<!--LAGE-echt-->".into(), "Lage".into())),
+    );
+    assert_eq!(
+        bild,
+        "<head><meta></head>Werte<button>NOT-HALT</button>ZeigerLage<main>Inhalt</main>"
+    );
+    let ganz = rahmen_fuellen(
+        "<!--WERTE--><!--STOPP--><main>Text</main>",
+        None,
+        "<!--STOPP-->",
+        stopp,
+        None,
+        None,
+    );
+    assert_eq!(
+        ganz,
+        "<!--STOPP--><button>NOT-HALT</button><main>Text</main>"
+    );
 }

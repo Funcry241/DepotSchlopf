@@ -3527,7 +3527,7 @@ pub(crate) fn gemeinsame_einrichtung(
     // Frühere Lesezeichen zeigen nur den jeweils angesprungenen Verweis.
     let mut s = format!(
         r#"<section><div class="einrichtungskopf"><h2>Gemeinsame Einrichtung</h2>
-        <div><a id="ibkr-papier" href="/papier/einrichtung">Papiergeld-Einstellungen</a> · <a href="/echt/einrichtung">Echtgeld einrichten</a></div></div>
+        <div><a id="ibkr-papier" href="/papier/einrichtung">Papiergeld-Einstellungen</a> <a href="/echt/einrichtung">Echtgeld einrichten</a></div></div>
         <div class="einstellungsziele">
         <a id="journal" href="/papier/einrichtung#journal">Journal</a>
         <a id="zeitplan" href="/papier/einrichtung#zeitplan">Zeitplan</a>
@@ -3572,6 +3572,31 @@ pub(crate) fn gemeinsame_einrichtung(
     );
     s
 }
+
+/// Der Taster zeichnet sein Zeichen ohne weitere Datei oder Schriftart.
+pub const TASTZEICHEN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" width="72" height="72" viewBox="0 0 96 96">
+<defs>
+<linearGradient id="nh-fase" x2="0" y2="1">
+<stop stop-color="#fff5dc"/><stop offset=".18" stop-color="#888f8d"/><stop offset=".56" stop-color="#343936"/><stop offset=".86" stop-color="#121313"/><stop offset="1" stop-color="#d0c7ae"/>
+</linearGradient>
+<radialGradient id="nh-tiefe" cx=".49" cy=".32" r=".72">
+<stop stop-color="#565957"/><stop offset=".58" stop-color="#292323"/><stop offset=".88" stop-color="#1d1011"/><stop offset="1" stop-color="#120604"/>
+</radialGradient>
+<linearGradient id="nh-licht" x2="0" y2="1">
+<stop stop-color="#ffd59b"/><stop offset=".23" stop-color="#ff6c48"/><stop offset=".73" stop-color="#f7331c"/><stop offset="1" stop-color="#ff8350"/>
+</linearGradient>
+</defs>
+<circle cx="48" cy="48" r="46.4" stroke="#181716" stroke-width=".7" fill="none"/>
+<circle cx="48" cy="48" r="44" fill="#101313" stroke="url(#nh-fase)" stroke-width="2"/>
+<g class="druck">
+<circle cx="48" cy="47" r="39" fill="url(#nh-tiefe)" stroke="#ad1006" stroke-width="4"/>
+<circle cx="48" cy="47" r="39" stroke="url(#nh-licht)" stroke-width="3.8" fill="none"/>
+<circle cx="48" cy="47" r="35.5" stroke="#ff8054" stroke-opacity=".46" fill="none"/>
+<path d="M22 30Q44 1 74 30Q47 15 22 30" fill="#ffbc91" opacity=".14"/>
+<g transform="translate(7.7 9) scale(.84)" stroke-linejoin="round" stroke-linecap="round" fill="none">
+<path d="M35 39a12 12 0 1 1 18 0M30 43a18 18 0 1 1 28 0M40 56V31a4 4 0 0 1 8 0v15a4 4 0 0 1 8 0v2a4 4 0 0 1 8 0v3a3.5 3.5 0 0 1 7 0v8q0 6-7 14H44L27 55q-3-6 4-6l9 7" stroke="#ff512e" stroke-width="6" opacity=".25"/>
+<path d="M35 39a12 12 0 1 1 18 0M30 43a18 18 0 1 1 28 0M40 56V31a4 4 0 0 1 8 0v15a4 4 0 0 1 8 0v2a4 4 0 0 1 8 0v3a3.5 3.5 0 0 1 7 0v8q0 6-7 14H44L27 55q-3-6 4-6l9 7" stroke="#ffdfb0" stroke-width="3.2"/>
+</g></g></svg>"##;
 
 /// Das einzige Skript: laedt den Bereich mit `data-teil` alle zwei Sekunden neu, laesst
 /// aufgeklappte Protokolle offen und zeigt, wenn der Dienst nicht antwortet. Antwortet ein neu
