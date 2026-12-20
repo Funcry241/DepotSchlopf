@@ -129,6 +129,7 @@ pub(crate) struct Kurz {
     pub gesamt: Option<Cent>,
     pub heute: Option<Cent>,
     pub erfolg: Option<Cent>,
+    pub rendite: Option<(i64, Option<Datum>)>,
 }
 
 /// Gleiche Bewertung und gleiche Bargeldsumme wie in den Depotdetails.
@@ -180,6 +181,15 @@ fn kurz(
     };
     Kurz {
         html,
+        rendite: lage.gesamt.zip(startgeld).and_then(|(wert, start)| {
+            if lage.kurse_vom.is_none() && !lage.toepfe.iter().all(|t| t.positionen.is_empty()) {
+                return None;
+            }
+            Some((
+                depot_lage::vergleich::rendite_bp(start, wert)?,
+                lage.kurse_vom,
+            ))
+        }),
         gesamt: lage.gesamt,
         heute,
         erfolg: lage
