@@ -36,6 +36,43 @@ fn auszug(client: &Client, konto: &str) -> Result<Auszug, &'static str> {
     })
 }
 
+// Beide Auszüge unabhängig ergänzen. Ein Wechsel der Quelle zählt als Abweichung.
+fn datiert(
+    auszug: &Result<Auszug, &'static str>,
+    abruf: impl FnOnce() -> Result<Cent, &'static str>,
+) -> Result<Option<Cent>, &'static str> {
+    match auszug {
+        Ok(a) if a.salden.abgerechnet.is_none() && a.salden.verfuegbar.is_some() => {
+            abruf().map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+fn ergaenze(
+    vorher: &mut Auszug,
+    nachher: &Auszug,
+    erster: Result<Option<Cent>, &'static str>,
+    zweiter: Result<Option<Cent>, &'static str>,
+) -> Result<(), String> {
+    pruefe_auszuege(vorher, nachher)?;
+    let fehlt =
+        || sitzung("E22 · Datierter EUR-Abrechnungsnachweis fehlt oder ist widersprüchlich.");
+    let a = erster.map_err(|_| fehlt())?;
+    if a != zweiter.map_err(|_| fehlt())? {
+        return Err(fehlt());
+    }
+    if let Some(betrag) = a {
+        if betrag < Cent::NULL || vorher.salden.abgerechnet.is_some() {
+            return Err(fehlt());
+        }
+        super::pruefe_datierten_saldo(&vorher.salden, &nachher.salden, betrag)
+            .map_err(|_| fehlt())?;
+        vorher.salden.abgerechnet = Some(betrag);
+    }
+    Ok(())
+}
+
 struct Fuellung {
     referenz: String,
     broker_id: u64,
@@ -272,7 +309,9 @@ fn pruefe(wurzel: &Path) -> Result<(), String> {
         sitzung("E03 · Gateway-Uhr zu Beginn nicht abrufbar. Gateway-Verbindung prüfen.")
     })?;
     let tag = pruefe_tag(start, crate::jetzt())?;
+    let abruf = || super::diagnose::echt::betrag(&client, b.konto(), tag);
     let vorher = auszug(&client, b.konto());
+    let erster = datiert(&vorher, abruf);
     let antwort = client
         .executions(ExecutionFilter {
             account_code: b.konto().to_owned(),
@@ -281,10 +320,11 @@ fn pruefe(wurzel: &Path) -> Result<(), String> {
         .and_then(|sub| sub.collect_to_end_within(FRIST))
         .map_err(|_| DATEN);
     let nachher = auszug(&client, b.konto());
+    let zweiter = datiert(&nachher, abruf);
     let konten = super::konten_lesen(&client, false)
         .map_err(|_| sitzung("E20 · Kontenliste fehlt. Anmeldung prüfen."))?;
     bereichshalt::pruefe_gatewaykonten(&daten, b.port(), &konten)?;
-    let vorher = vorher.map_err(|_| {
+    let mut vorher = vorher.map_err(|_| {
         sitzung("E18 · Erster Kontoauszug unvollständig. Gateway und API-Rechte prüfen.")
     })?;
     let ende = gateway_uhr(&client).map_err(|_| {
@@ -322,7 +362,7 @@ fn pruefe(wurzel: &Path) -> Result<(), String> {
     let nachher = nachher.map_err(|_| {
         sitzung("E19 · Zweiter Kontoauszug unvollständig. Gateway und API-Rechte prüfen.")
     })?;
-    pruefe_auszuege(&vorher, &nachher)?;
+    ergaenze(&mut vorher, &nachher, erster, zweiter)?;
     let fuellungen = belege(b.konto(), antwort?, versatz, ende)?;
     if neu {
         bereichshalt::pruefe(&daten, b.daten())?;
@@ -517,7 +557,27 @@ mod tests {
             orders: vec![],
         };
         assert!(initialisiere(&b, &ist, &[], tag).is_err());
-        ist.salden.abgerechnet = Some(geld);
+        let nachher = Auszug {
+            salden: super::super::Salden {
+                gesamt: geld,
+                abgerechnet: None,
+                verfuegbar: Some(geld),
+            },
+            positionen: BTreeMap::new(),
+            orders: vec![],
+        };
+        let ok = Ok(Some(geld));
+        for falsch in [Err("Abo"), Ok(None), Ok(Some(Cent(123_455)))] {
+            assert!(ergaenze(&mut ist, &nachher, ok, falsch).is_err());
+            assert!(ist.salden.abgerechnet.is_none());
+        }
+        let zu_viel = Ok(Some(Cent(123_457)));
+        assert!(ergaenze(&mut ist, &nachher, zu_viel, zu_viel).is_err());
+        let weniger = Ok(Some(Cent(123_455)));
+        ergaenze(&mut ist, &nachher, weniger, weniger)?;
+        assert!(initialisiere(&b, &ist, &[], tag).is_err());
+        ist.salden.abgerechnet = None;
+        ergaenze(&mut ist, &nachher, ok, ok)?;
         ist.positionen.insert(123, 1);
         assert!(initialisiere(&b, &ist, &[], tag).is_err());
         ist.positionen.clear();

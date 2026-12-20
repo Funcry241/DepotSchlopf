@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Beim lesenden Echtabgleich fehlendes SettledCash durch zwei übereinstimmende datierte EUR-Nachweise ergänzen.
+pfade:
+crates/depot_sammler/src/ibkr/diagnose.rs
+crates/depot_sammler/src/ibkr/diagnose/echt.rs
+crates/depot_sammler/src/ibkr/echtabgleich.rs
