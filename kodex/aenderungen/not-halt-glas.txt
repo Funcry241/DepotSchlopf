@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Rotes Glas des Not-Halts hinterleuchten und Kontrast des Tastzeichens prüfen
+pfade:
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/update.rs
