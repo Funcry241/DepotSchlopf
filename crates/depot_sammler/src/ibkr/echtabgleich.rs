@@ -273,6 +273,18 @@ fn pruefe_zeitfolge(start: Zeitpunkt, ende: Zeitpunkt) -> Result<(), String> {
     Ok(())
 }
 
+fn gateway_versatz(client: &Client) -> Result<i64, String> {
+    Ok(i64::from(
+        client
+            .connection_time()
+            .ok_or_else(|| {
+                sitzung("E02 · Gateway-Verbindungszeit fehlt. Zeitzone des Gateways prüfen.")
+            })?
+            .offset()
+            .whole_seconds(),
+    ))
+}
+
 fn pruefe(wurzel: &Path) -> Result<(), String> {
     let daten = wurzel.join("daten");
     let b = Bereich::<Echt>::laden(&daten)
@@ -297,15 +309,7 @@ fn pruefe(wurzel: &Path) -> Result<(), String> {
             )
         })?;
     super::identitaet::pruefe_cash_in_sitzung(&client, &daten, &b)?;
-    let versatz = i64::from(
-        client
-            .connection_time()
-            .ok_or_else(|| {
-                sitzung("E02 · Gateway-Verbindungszeit fehlt. Zeitzone des Gateways prüfen.")
-            })?
-            .offset()
-            .whole_seconds(),
-    );
+    let versatz = gateway_versatz(&client)?;
     let start = gateway_uhr(&client).map_err(|_| {
         sitzung("E03 · Gateway-Uhr zu Beginn nicht abrufbar. Gateway-Verbindung prüfen.")
     })?;
