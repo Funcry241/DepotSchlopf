@@ -119,7 +119,7 @@ fn ergebnis(z: &Zustand, a: &Auftrag) -> (&'static str, &'static str) {
             .find(|e| e.lauf == a.kennung)
         {
             return match e.phase {
-                Phase::Bestaetigt => ("fertig", "Update bestätigt"),
+                Phase::Bestaetigt => ("fertig", "Aktivierung bestätigt"),
                 Phase::Rueckfall => ("fehler", "Zurückgesetzt · alter Stand aktiv"),
                 Phase::Probe => ("arbeit", "Aktivierung noch offen"),
             };

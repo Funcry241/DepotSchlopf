@@ -668,7 +668,7 @@ fn otter_zeigt_einen_updateauftrag_auch_nach_zweitem_klick() -> Result<(), Strin
     assert!(d.sperre().warteschlange.is_empty());
     let ende = get(&d, "/teil/front")?;
     assert!(ende.contains("Keine bestätigte Aktivierung für diesen Lauf"));
-    assert!(!ende.contains("Update bestätigt"));
+    assert!(!ende.contains("Aktivierung bestätigt"));
     Ok(())
 }
 
@@ -1305,6 +1305,12 @@ fn update_abschluss_bleibt_nach_bestaetigung_und_rueckfall_sichtbar() -> Result<
             Some(bestaetigen)
         );
         let fertig = dienst(w.clone());
+        let front = get(&fertig, "/teil/front")?;
+        assert_eq!(front.contains("Aktivierung bestätigt"), bestaetigen);
+        assert_eq!(
+            front.contains("Zurückgesetzt · alter Stand aktiv"),
+            !bestaetigen
+        );
         let live = get(&fertig, "/teil/live")?;
         let update = get(&fertig, "/teil/update")?;
         assert!(get(&fertig, "/teil/verbindung")?.contains("data-bereit=\"ja\""));
@@ -2853,7 +2859,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     let phase=0;
     window.fetch=async url=>{
       if(phase===3 || (phase===1 && url.includes('instrumente')) || (phase===2 && url.includes('aufgabenliste')))throw Error('lokale Probe');
-      if(url==='/teil/front' && phase>=2){
+      if(url==='/teil/front' && phase>=2 && phase<5){
         const stand=phase===2?['echt-versand','halt','Versand ungeklärt']:['lauf-installation','arbeit','Update läuft'];
         return {ok:true,text:async()=>teile.get(url).replace('lauf-pakete',stand[0]).replace('data-signal="frage"','data-signal="'+stand[1]+'"').replace('Windows wartet auf Dich',stand[2])};
       }
@@ -2955,7 +2961,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     let ausgang;
     function messen(n){
       const platte=document.querySelector('.otter-karte');
-      if(!platte || platte.hidden!==(n!==0 && n!==2)){document.title='Rückfrage '+n;return;}
+      if(!platte || platte.hidden!==(n!==0 && n!==2 && n!==5)){document.title='Rückfrage '+n;return;}
       if(!platte.hidden){
         const halt=document.querySelector('#not-halt button'),r=halt.getBoundingClientRect();
         const karte=platte.getBoundingClientRect();

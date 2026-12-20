@@ -321,6 +321,11 @@ let pflanzenSchalten = null;
     kurz.hidden = true;
     document.body.append(karte, kurz);
     var zuletzt = "", offenAls = "", rueckkehr, inhalt = "", weg = new Set();
+    var speicher = "otter-spaeter";
+    try { weg = new Set(JSON.parse(sessionStorage.getItem(speicher) || "[]")); } catch (_) {}
+    function merken() {
+      try { sessionStorage.setItem(speicher, JSON.stringify(Array.from(weg))); } catch (_) {}
+    }
     function schliessen() {
       karte.hidden = true;
       if (karte.contains(document.activeElement)) {
@@ -353,7 +358,11 @@ let pflanzenSchalten = null;
         erste?.querySelector("span")?.textContent || erste?.textContent || "Keine fällige Aufgabe";
       var id = halt ? "not-halt" : erste?.dataset.meldung || "";
       var update = ["lauf-pakete","update-entscheidung","lauf-fehler","lauf-wechsel"].includes(id);
-      var merkmal = [id, art, update ? feld.dataset.angebot : ""].join("/");
+      function kennung(name, zustand) {
+        var version = ["lauf-pakete","update-entscheidung","lauf-fehler","lauf-wechsel"].includes(name);
+        return [name, zustand, version ? feld.dataset.angebot : ""].join("/");
+      }
+      var merkmal = kennung(id, art);
       var dringend = ["halt","fehler","frage"].includes(art);
       var taste = feld.querySelector(".otter-verlauf");
       taste.title = "Meldungen und Verlauf · " + liste.length + " aktuell";
@@ -368,9 +377,15 @@ let pflanzenSchalten = null;
       zuletzt = merkmal;
       if (document.body.hasAttribute("data-ungeklaert")) { schliessen(); return; }
       // Nur feste Meldungsarten und öffentliche Versionskennungen merken.
-      var schluessel = "otter-spaeter/" + merkmal;
-      var bekannt = weg.has(schluessel);
-      try { bekannt ||= sessionStorage.getItem(schluessel) === "ja"; } catch (_) {}
+      // Erst nach belegtem Ende erneut fragen. Vorrangwechsel und Leselücken zählen nicht.
+      if (weg.size && !liste.some(a => a.dataset.meldung === "lesefehler")) {
+        var aktiv = new Set(liste.map(a => kennung(a.dataset.meldung, signal(a))));
+        if (halt) { aktiv.add(merkmal); }
+        var vorher = weg.size;
+        for (var alt of weg) { if (!aktiv.has(alt)) { weg.delete(alt); } }
+        if (vorher !== weg.size) { merken(); }
+      }
+      var bekannt = weg.has(merkmal);
       if (!manuell && !offenAls) {
         if (!dringend || bekannt || gehtWeg || offen() ||
             document.querySelector("dialog[open],[aria-modal=true]") ||
@@ -383,15 +398,15 @@ let pflanzenSchalten = null;
       else if (!offenAls) { offenAls = "frage"; }
       var alle = offenAls === "verlauf";
       var historie = feld.querySelector(".otter-historie");
-      var stand = [offenAls, merkmal, text, feld.querySelector(".meldungen").textContent, historie?.textContent].join("|");
+      var stand = [offenAls, merkmal, text, feld.querySelector(".meldungen").textContent, historie?.innerHTML, liste.map(a => a.href).join("|")].join("|");
       if (!karte.hidden && inhalt === stand) { return; }
       inhalt = stand;
       var ende = zeile("button", dringend ? "Später" : "Schließen");
       ende.type = "button";
       ende.onclick = function() {
         if (dringend) {
-          weg.add(schluessel);
-          try { sessionStorage.setItem(schluessel,"ja"); } catch (_) {}
+          weg.add(merkmal);
+          merken();
         }
         schliessen();
       };
