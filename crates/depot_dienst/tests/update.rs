@@ -3526,3 +3526,84 @@ fn neuerungen_auch_ohne_angebot_sichtbar() -> Result<(), String> {
     assert!(!html.contains("Update installieren"));
     Ok(())
 }
+
+#[test]
+fn installation_zeigt_nur_die_bestaetigte_spannweite() -> Result<(), String> {
+    use depot_dienst::aktualisierung::{self, Phase};
+    let (w, vorher, _) = zwei_staende()?;
+    g(
+        &w,
+        &["commit", "--allow-empty", "-qm", "Glas <hell> & klar"],
+    )?;
+    let neu = g(&w, &["rev-parse", "HEAD"])?;
+    let o = Offen {
+        vorher,
+        neu: neu.clone(),
+    };
+    let beleg = aktualisierung::vermerke(&w, &o, Phase::Bestaetigt, "ok", None)?;
+    // HEAD kann nach dem Dienststart bereits weiter sein.
+    g(
+        &w,
+        &["commit", "--allow-empty", "-qm", "Noch nicht installiert"],
+    )?;
+    let mut d = dienst(w);
+    some(Arc::get_mut(&mut d), "Dienst")?.version = Some(neu.clone());
+    for pfad in ["/einrichtung", "/teil/update"] {
+        let html = get(&d, pfad)?;
+        assert!(html.contains(&format!(
+            "Version <strong>{}</strong> · bestätigt am {}",
+            rueckfall::kurz(&neu),
+            depot_lage::zeit_text(beleg.zeit)
+        )));
+        assert!(html.contains("<li>Glas &lt;hell&gt; &amp; klar</li><li>neu</li>"));
+        assert!(!html.contains("<li>alt</li>") && !html.contains("Noch nicht installiert"));
+    }
+    Ok(())
+}
+
+#[test]
+fn installation_verwechselt_probe_und_rueckfall_nicht_mit_erfolg() -> Result<(), String> {
+    use depot_dienst::aktualisierung::{self, Phase};
+    let (w, vorher, neu) = zwei_staende()?;
+    let o = Offen {
+        vorher,
+        neu: neu.clone(),
+    };
+    for phase in [Phase::Probe, Phase::Rueckfall] {
+        aktualisierung::vermerke(&w, &o, phase, "Test", None)?;
+        let mut d = dienst(w.clone());
+        some(Arc::get_mut(&mut d), "Dienst")?.version = Some(neu.clone());
+        let html = get(&d, "/teil/update")?;
+        assert!(!html.contains("<li>neu</li>") && !html.contains("· bestätigt am"));
+    }
+    Ok(())
+}
+
+#[test]
+fn ohne_updatebeleg_nur_laufender_commit_mit_commitdatum() -> Result<(), String> {
+    let (w, _, neu) = zwei_staende()?;
+    let mut d = dienst(w);
+    some(Arc::get_mut(&mut d), "Dienst")?.version = Some(neu);
+    let html = get(&d, "/teil/update")?;
+    assert!(html.contains("· Commit vom ") && html.contains("<li>neu</li>"));
+    assert!(!html.contains("<li>alt</li>") && !html.contains("· bestätigt am"));
+    Ok(())
+}
+
+#[test]
+fn fehlende_git_historie_behaelt_datum_und_version() -> Result<(), String> {
+    use depot_dienst::aktualisierung::{self, Phase};
+    let w = ordner()?;
+    let o = Offen {
+        vorher: UPDATE_ALT.into(),
+        neu: UPDATE_SHA.into(),
+    };
+    let beleg = aktualisierung::vermerke(&w, &o, Phase::Bestaetigt, "ok", None)?;
+    let mut d = dienst(w);
+    some(Arc::get_mut(&mut d), "Dienst")?.version = Some(o.neu);
+    let html = get(&d, "/teil/update")?;
+    assert!(html.contains(&depot_lage::zeit_text(beleg.zeit)));
+    assert!(html.contains(rueckfall::kurz(UPDATE_SHA)));
+    assert!(html.contains("keine bestätigten Änderungstitel"));
+    Ok(())
+}

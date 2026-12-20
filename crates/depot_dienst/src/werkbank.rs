@@ -671,6 +671,7 @@ pub struct Dienst {
     pub start: String,
     /// Commit des laufenden Programms, einmal beim Dienststart ermittelt.
     pub version: Option<String>,
+    pub(crate) installation: std::sync::OnceLock<crate::update_angebot::Installation>,
     pub zustand: Mutex<Zustand>,
     pub(crate) chronik_schluessel: Option<ring::hmac::Key>,
     pub(crate) anzeige: Mutex<crate::anzeige::Speicher>,
@@ -1117,6 +1118,7 @@ impl Dienst {
             token,
             start,
             version: None,
+            installation: std::sync::OnceLock::new(),
             zustand: Mutex::new(Zustand {
                 naechste_nr,
                 ibkr_pruefung_ab_nr: naechste_nr,

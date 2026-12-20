@@ -96,3 +96,85 @@ impl Angebot {
         }
     }
 }
+
+/// Änderungsumfang des laufenden Dienstes. Ohne Updatebeleg ist nur der
+/// einzelne laufende Commit bekannt, nicht der Umfang einer Installation.
+pub(crate) struct Installation {
+    pub bestaetigt: Option<depot_kern::Zeitpunkt>,
+    pub datum: Option<depot_kern::Datum>,
+    pub titel: Vec<String>,
+}
+
+impl crate::werkbank::Dienst {
+    pub(crate) fn installation(&self) -> Option<&Installation> {
+        let version = self.version.as_deref().filter(|v| ist_commit(v))?;
+        if self.update_offen() {
+            return None;
+        }
+        let beleg = {
+            let z = self.sperre();
+            if z.update_angebot().is_some_and(|a| a.alt == version) {
+                return None;
+            }
+            let e = z.update_ergebnisse.iter().rev().find(|e| e.neu == version);
+            if e.is_some_and(|e| e.phase != crate::aktualisierung::Phase::Bestaetigt) {
+                return None;
+            }
+            e.map(|e| (e.vorher.clone(), e.zeit))
+        };
+        // Erst nach Freigabe der Werkbank lesen, einmal je Dienststart.
+        Some(self.installation.get_or_init(|| {
+            let (datum, titel) =
+                aenderungen(&self.wurzel, version, beleg.as_ref().map(|b| b.0.as_str()))
+                    .unwrap_or_default();
+            Installation {
+                bestaetigt: beleg.map(|b| b.1),
+                datum,
+                titel,
+            }
+        }))
+    }
+}
+
+fn aenderungen(
+    wurzel: &Path,
+    version: &str,
+    vorher: Option<&str>,
+) -> Option<(Option<depot_kern::Datum>, Vec<String>)> {
+    let mut git = std::process::Command::new("git");
+    git.current_dir(wurzel).env("GIT_NO_LAZY_FETCH", "1").args([
+        "--no-replace-objects",
+        "log",
+        "--topo-order",
+        "--no-show-signature",
+        "--no-decorate",
+        "--format=%cs%x09%s",
+    ]);
+    if let Some(alt) = vorher {
+        if !ist_commit(alt) {
+            return None;
+        }
+        git.args(["-21", &format!("{alt}..{version}")]);
+    } else {
+        git.args(["-1", version]);
+    }
+    let aus = git.arg("--").output().ok()?;
+    if !aus.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&aus.stdout);
+    let datum = text
+        .split_whitespace()
+        .next()
+        .and_then(depot_kern::Datum::lies);
+    let schutz = crate::protokoll::Schutz::laden();
+    let titel = text
+        .lines()
+        .filter_map(|zeile| {
+            let (_, titel) = zeile.split_once('\t')?;
+            let titel = titel.trim();
+            (!titel.is_empty()).then(|| schutz.bereinige(titel).chars().take(240).collect())
+        })
+        .collect();
+    Some((datum, titel))
+}
