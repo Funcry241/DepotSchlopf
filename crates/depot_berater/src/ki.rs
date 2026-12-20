@@ -562,7 +562,7 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
             && daten.len() <= 384
             && let Some((tag, rest)) = frage.split_once(frage::TOPFBLOCK)
         {
-            let neu = format!("{tag}\n{daten}{}{rest}", frage::TOPFBLOCK);
+            let neu = format!("{tag}{}{daten}\n{rest}", frage::TOPFBLOCK);
             if erlaubnis.eingabe_passt(&Anbieter::anfrage_mit_modell(
                 erlaubnis.modellwahl(),
                 erlaubnis.deckel(),

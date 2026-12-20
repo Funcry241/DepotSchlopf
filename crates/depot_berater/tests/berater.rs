@@ -2927,6 +2927,42 @@ fn kurze_wiederholung_vermerkt_ausgelassene_chance() -> Result<(), String> {
     Ok(())
 }
 
+fn dialoganfrage(
+    wer: BeraterId,
+    runde: u32,
+    jetzt: &str,
+    blick: &str,
+) -> Result<(String, depot_ki::KiDeckel), String> {
+    let mut ort = Ort::neu()?;
+    let mut netz = Attrappe::default();
+    netz.antworten.push_back(match wer {
+        BeraterId::Maus => gpt(jetzt, 500, 40),
+        BeraterId::Dachs => claude(jetzt, 500, 40, 0),
+    });
+    let mut ki = berater(&ort, wer, netz)?;
+    ki.wertdialog().ok_or("Dialog")?.rueckblick = blick.to_owned();
+    let erlaubt = ort.erlaubnis(wer, 1)?;
+    let deckel = *erlaubt.deckel();
+    let stand = depot_sim::abstimmung::AbstimmungsStand {
+        runde,
+        eigener_vorschlag: None,
+        fremder_vorschlag: None,
+        eigene_erstmeinung: String::new(),
+        fremde_beitraege: String::new(),
+        kaufkosten: String::new(),
+    };
+    let antwort = mit_lage(|lage| ki.abstimmen(erlaubt, lage, &stand))?;
+    assert!(antwort.eigene.verwertbar);
+    assert_eq!(
+        ki.wertdialog().ok_or("Dialog")?.beitraege.len(),
+        usize::from(runde == 1)
+    );
+    Ok((
+        ki.netz().gesendet.first().ok_or("Anfrage")?.2.clone(),
+        deckel,
+    ))
+}
+
 #[test]
 fn wertdialog_tokenbudget_je_anbieter_und_runde() -> Result<(), String> {
     let blick = "L1 Daten, 5T bp/EUNL, Erst/gemeinsam: 2026-10-19/B/DE0007164600:12/14";
@@ -2938,32 +2974,14 @@ fn wertdialog_tokenbudget_je_anbieter_und_runde() -> Result<(), String> {
             } else {
                 r#"{"bestaetigt":true,"zustimmung_fremd":true}"#
             };
-            let mut ort = Ort::neu()?;
-            let mut netz = Attrappe::default();
-            netz.antworten.push_back(match wer {
-                BeraterId::Maus => gpt(jetzt, 500, 40),
-                BeraterId::Dachs => claude(jetzt, 500, 40, 0),
-            });
-            let mut ki = berater(&ort, wer, netz)?;
-            ki.wertdialog().ok_or("Dialog")?.rueckblick = blick.to_owned();
-            let erlaubt = ort.erlaubnis(wer, 1)?;
-            let deckel = *erlaubt.deckel();
-            let stand = depot_sim::abstimmung::AbstimmungsStand {
-                runde,
-                eigener_vorschlag: None,
-                fremder_vorschlag: None,
-                eigene_erstmeinung: String::new(),
-                fremde_beitraege: String::new(),
-                kaufkosten: String::new(),
-            };
-            let antwort = mit_lage(|lage| ki.abstimmen(erlaubt, lage, &stand))?;
-            assert!(antwort.eigene.verwertbar);
-            assert_eq!(
-                ki.wertdialog().ok_or("Dialog")?.beitraege.len(),
-                usize::from(runde == 1)
-            );
-            let daten = &ki.netz().gesendet.first().ok_or("Anfrage")?.2;
-            assert!(daten.contains(blick));
+            let (ohne, _) = dialoganfrage(wer, runde, jetzt, "")?;
+            let (daten, deckel) = dialoganfrage(wer, runde, jetzt, blick)?;
+            let marker = r"\nTopflage:\n";
+            let (tag, rest) = daten.split_once(marker).ok_or("Topfblock mit Rückschau")?;
+            let (original, topf) = ohne.split_once(marker).ok_or("Topfblock ohne Rückschau")?;
+            assert_eq!(tag.as_bytes(), original.as_bytes());
+            assert_eq!(rest, format!("{blick}\\n{topf}"));
+            assert!(rest.contains("Bestätigte Ziele mit den Werten des eigenen Stands."));
             let (_, rest) = daten
                 .split_once("Prüfe beide Vorschläge nach Handelsauftrag.")
                 .ok_or("Beginn")?;
@@ -2973,12 +2991,7 @@ fn wertdialog_tokenbudget_je_anbieter_und_runde() -> Result<(), String> {
                 .saturating_add("Prüfe beide Vorschläge nach Handelsauftrag.".len())
                 .saturating_add("mit verkaufsgrund.".len());
             // Referenz fefcb935: 1777 UTF-8-Bytes des bisherigen JSON-Abschnitts.
-            let alt = daten
-                .len()
-                .saturating_sub(neu)
-                .saturating_sub(blick.len())
-                .saturating_sub(2)
-                .saturating_add(1777);
+            let alt = ohne.len().saturating_sub(neu).saturating_add(1777);
             let tokens =
                 |ein: usize, aus: &str| ein.div_ceil(3).saturating_add(aus.len().div_ceil(3));
             assert!(
