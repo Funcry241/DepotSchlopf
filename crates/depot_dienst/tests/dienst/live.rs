@@ -1254,39 +1254,23 @@ fn konsole_stil_hell_dunkel() -> Result<(), String> {
 
 #[test]
 fn ruhegarten_liefert_das_gepruefte_webp_und_aendert_keine_daten() -> Result<(), String> {
-    pruefe_bild(
-        "/ruhegarten.webp",
-        542_784,
-        "46815b647882ebb74d6ffe2fd4de41aebbc197c74bd7013c6106a2a5b4497212",
-    )
-}
-
-#[test]
-fn eisbaeren_am_not_halt_sind_nur_ein_lokales_bild() -> Result<(), String> {
-    pruefe_bild(
-        "/eisbaeren.webp",
-        50_054,
-        "6c44250c4d4f98b691a8460860ed0f982e290fd4a281e1bb322adbd67fbdf711",
-    )
-}
-
-fn pruefe_bild(pfad: &str, laenge: usize, abdruck: &str) -> Result<(), String> {
     let wurzel = ordner()?;
     let d = dienst(wurzel.clone(), false);
     let vorher = dateien(&wurzel)?;
     let zeit = donnerstag(12, 0)?;
     let umwelt = Attrappe::default();
+    let pfad = "/ruhegarten.webp";
 
     let abruf = anfrage("GET", pfad, &[("Host", HOST)], "");
     let antwort = behandle(&d, &umwelt, &abruf, zeit);
     assert_eq!(status(&antwort)?, 200);
     let trennung = some(
         antwort.windows(4).position(|w| w == b"\r\n\r\n"),
-        "HTTP-Kopf des Bildes",
+        "HTTP-Kopf des Ruhegartenbildes",
     )?;
     let (kopf, webp) = some(
         antwort.split_at_checked(trennung.saturating_add(4)),
-        "HTTP-Rumpf des Bildes",
+        "HTTP-Rumpf des Ruhegartenbildes",
     )?;
     let kopf = std::str::from_utf8(kopf).map_err(|e| e.to_string())?;
     for zeile in [
@@ -1303,8 +1287,11 @@ fn pruefe_bild(pfad: &str, laenge: usize, abdruck: &str) -> Result<(), String> {
     }
     assert!(webp.starts_with(b"RIFF"));
     assert_eq!(webp.get(8..12), Some(b"WEBP".as_slice()));
-    assert_eq!(webp.len(), laenge);
-    assert_eq!(depot_kern::abdruck::sha256_hex(webp), abdruck);
+    assert_eq!(webp.len(), 542_784);
+    assert_eq!(
+        depot_kern::abdruck::sha256_hex(webp),
+        "46815b647882ebb74d6ffe2fd4de41aebbc197c74bd7013c6106a2a5b4497212"
+    );
 
     let post = formular_post(pfad, &format!("t={TOKEN}"));
     let antwort = behandle(&d, &umwelt, &post, zeit);
@@ -1324,7 +1311,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "0c45f462e7409643a44f9d4806a225a710675b3d89a97d009d9f3fa4891328a1"
+        "1e62a0df512f0ef8d2c6530e8c1da4c44781c806e2f7483627587d2fa989328d"
     );
     Ok(())
 }

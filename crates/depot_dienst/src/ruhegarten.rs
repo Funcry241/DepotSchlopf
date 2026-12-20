@@ -5,13 +5,7 @@ const LAENGE: usize = 542_784;
 // Lesbare Quellfassung für die Inhaltsprüfung. Die ausgelieferten Bytes
 // entsprechen dem geprüften, eigens erzeugten WebP.
 const QUELLE: &str = include_str!("../../../docs/ruhegarten/ruhegarten.webp.hex");
-static ATLAS: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| dekodiere(QUELLE, LAENGE));
-static EISBAEREN: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
-    dekodiere(
-        include_str!("../../../docs/schaltwarte/eisbaeren.webp.hex"),
-        50_054,
-    )
-});
+static ATLAS: LazyLock<Option<Vec<u8>>> = LazyLock::new(dekodiere);
 
 fn ziffer(zeichen: u8) -> Option<u8> {
     match zeichen {
@@ -21,31 +15,23 @@ fn ziffer(zeichen: u8) -> Option<u8> {
     }
 }
 
-fn dekodiere(quelle: &str, laenge: usize) -> Option<Vec<u8>> {
-    let mut bild = Vec::with_capacity(laenge);
-    for zeile in quelle.lines() {
+fn dekodiere() -> Option<Vec<u8>> {
+    let mut bild = Vec::with_capacity(LAENGE);
+    for zeile in QUELLE.lines() {
         let (paare, rest) = zeile.as_bytes().as_chunks::<2>();
-        if !rest.is_empty() || bild.len().checked_add(paare.len())? > laenge {
+        if !rest.is_empty() || bild.len().checked_add(paare.len())? > LAENGE {
             return None;
         }
         for [hoch, tief] in paare {
             bild.push(ziffer(*hoch)?.checked_mul(16)? | ziffer(*tief)?);
         }
     }
-    (bild.len() == laenge && bild.starts_with(b"RIFF") && bild.get(8..12) == Some(b"WEBP"))
+    (bild.len() == LAENGE && bild.starts_with(b"RIFF") && bild.get(8..12) == Some(b"WEBP"))
         .then_some(bild)
 }
 
 pub(super) fn atlas_antwort() -> Vec<u8> {
-    bild_antwort(ATLAS.as_deref())
-}
-
-pub(super) fn eisbaeren_antwort() -> Vec<u8> {
-    bild_antwort(EISBAEREN.as_deref())
-}
-
-fn bild_antwort(bild: Option<&[u8]>) -> Vec<u8> {
-    bild.map_or_else(
+    ATLAS.as_deref().map_or_else(
         || crate::http::text(404, "Der Fotoatlas ist nicht verfügbar."),
         |bild| crate::http::antwort(200, "image/webp", bild),
     )
