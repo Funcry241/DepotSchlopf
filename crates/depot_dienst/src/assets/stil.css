@@ -557,6 +557,30 @@ main :is(input:not([type]),input:is([type=text],[type=number],[type=time],[type=
 }
 main :where(input,textarea)::placeholder{color:var(--leise)}
 main :is(button,a.aktion,.analyse-export summary){border-radius:3px}
+/* Bedienelemente verwenden dieselbe Taste wie die vorhandenen Aktionen.
+   Ziele im Lesetext bleiben Textlinks. */
+main :is(.einrichtungskopf a,.titelzeile>a,.fensterhilfe summary,
+ .lagezeile>p>a,.datenquelle a,.meldungen small,
+ .statuslampe-details a,.statusklappe a,.alternative-geldbewegung>summary,
+ .monatswerte>summary,.vumeter summary small,.vumeter details summary,
+ #weitere-aufgaben,p>a[href="/papier/#taetigkeit"]:not(.aktion),p>a[href^="/protokoll?lauf="]:not(.aktion)){
+ box-sizing:border-box;max-inline-size:100%;padding:.28rem .58rem;
+ border:1px solid #86918b;border-radius:3px;color:#fff4d9;
+ background:linear-gradient(#384541,#293431);
+ box-shadow:inset 0 1px #ffffff24,inset 0 -2px #0005,0 1px #0006;
+ text-decoration:none;font-weight:600;overflow-wrap:anywhere
+}
+main :is(.einrichtungskopf a,.titelzeile>a,.datenquelle a,.statuslampe-details a,
+ .statusklappe a,#weitere-aufgaben,.vumeter summary small){
+ display:inline-flex;align-items:center;justify-content:center;min-block-size:44px
+}
+main :is(.einrichtungskopf a,.titelzeile>a,.lagezeile>p>a,.datenquelle a,
+ .statuslampe-details a,.statusklappe a,.otter-verlauf,.fensterhilfe summary,
+ .monatswerte>summary,.alternative-geldbewegung>summary,#weitere-aufgaben,
+ p>a[href="/papier/#taetigkeit"],p>a[href^="/protokoll?lauf="]):is(:hover,:focus-visible),
+main .meldungen a:is(:hover,:focus-visible) small,main .vumeter summary:is(:hover,:focus-visible) small{
+ color:#fff9e7;outline:2px solid #ffda8b;outline-offset:1px;text-decoration:none
+}
 main button:where(:enabled:not([class],[data-speichern-hervorheben])),main a.aktion:where(:not(.primaer,.simulation-start)),main .analyse-export summary{
  border-color:#7f8982;background:linear-gradient(#384541,#293431);box-shadow:inset 0 1px #ffffff24,inset 0 -2px #0005,0 1px #0006
 }
@@ -667,47 +691,46 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
 .otterlampe .glas{width:30px;height:30px}
 .otterlampe .glas::before{inset:4px}
 .meldungen a:not([hidden]){display:grid;align-content:center;color:var(--text);font-size:1rem;text-decoration:none;min-height:44px}
-.meldungen small,.fensterhilfe summary{color:#f5e8ce;text-decoration:underline;text-underline-offset:3px}
+.meldungen small{justify-self:start;max-width:100%}
 .meldungen small{margin-top:4px}
 .blaettern:not([hidden]){display:grid;gap:7px}
 .blaettern button{min-width:44px;padding:0 6px;font-size:1.55rem;line-height:1}
 @media(max-width:520px){.blaettern:not([hidden]){grid-column:1/-1;grid-template-columns:repeat(2,1fr);gap:10px}.otterlampe{gap:8px;grid-template-columns:auto minmax(0,1fr)}}
 .otterlampe b{display:block;color:var(--leise);margin-bottom:5px}
 .otterlampe.an b{color:#ffad98}
-.meldungen a:hover,.betriebspaar a:hover{text-decoration:underline}
+.betriebspaar a:hover{color:#ffdc91}
 #not-halt{grid-area:stopp;background:none;padding:0;border:0;margin:0;text-align:center;align-self:center}
 #not-halt form{display:grid;justify-items:center;gap:5px;margin:0}
 #not-halt button{
  --taster:72px;white-space:nowrap;display:grid;gap:6px;place-items:center;letter-spacing:.08em;font-weight:800;
  font:700 min(1rem,10vw)/1.2 var(--schmal);letter-spacing:.11em;color:#251c07;
- background:var(--lack),#edbe32;
- padding:8px 8px 4px;border:1px solid #342708;border-radius:4px;
+ background:linear-gradient(112deg,#e9bd54,#ffe08a 29%,#d1a13e 64%,#f3c664);
+ padding:8px 8px 4px;border:1px solid #211b11;border-radius:4px;
  max-width:none;min-width:calc(var(--taster)*1.5);
- box-shadow:inset 0 0 0 3px #edbe32,inset 0 0 0 4px #77590d,0 1px #101411,0 3px 4px #0007
+ box-shadow:inset 0 1px #fff3be,inset 0 -2px #87631e,0 2px 3px #0006
 }
 #not-halt button:focus-visible{outline:3px solid #fff1bd;outline-offset:4px}
-/* Der Stahlkragen steht fest, nur der Pilz hat Hub. */
+/* Das Gehäuse bleibt stehen. Nur der Einsatz bewegt sich, ohne Dauertakt. */
 #not-halt button span{
- position:relative;display:block;width:var(--taster);height:var(--taster);border-radius:50%;
- background:var(--stahl);
- box-shadow:inset 0 1px 1px #e1e2d9,inset 0 -2px 1px #2c3029,0 0 0 1px #171815,0 0 0 3px #a97a09,0 0 0 4px #fbd362,0 3px 4px 2px #523b06
+ display:block;width:var(--taster);height:var(--taster);border-radius:50%;
+ background:var(--stahl);box-shadow:0 0 0 1px #191913,0 1px 0 2px #fff3b899;
+ pointer-events:none
 }
-#not-halt button span::before,#not-halt button span::after{content:"";position:absolute;border-radius:inherit}
-#not-halt button span::before{
- inset:0;
- background:radial-gradient(circle,#111614 53%,#282d28 54% 57%,#d1d1bc 58%,transparent 60%),
-   repeating-conic-gradient(#10171355 0 1deg,transparent 1deg 6deg)
+#not-halt button svg{display:block;width:100%;height:100%}
+#not-halt .druck{opacity:.94}
+#not-halt button:is(:hover,:focus-visible) .druck{opacity:1}
+#not-halt button:active .druck,
+body:not([data-ungeklaert]) .kopfrahmen:has(.frontwerte>[data-nothalt=gesetzt])>#not-halt .druck{
+ transform:translateY(2px);opacity:1
 }
-#not-halt button span::after{
- --kante:2px;inset:8% 10% 12%;border:1px solid #550d0a;
- background:var(--lack),radial-gradient(circle at 45% 36%,#c82f1e,#b72819 63%,#951c11 70%);
- box-shadow:inset 0 2px 2px #ef6851,inset 0 0 0 4px #9f1f13,inset 0 -4px 4px #670b06,
-   0 var(--kante) #4a0b07,0 calc(var(--kante) + 1px) 2px #190903ca
+@media (prefers-reduced-motion:no-preference){
+ #not-halt .druck{transition:opacity 160ms ease-out,transform 100ms ease-out}
 }
-#not-halt button:hover span::after{filter:brightness(1.04)}
-#not-halt button:active span::after,
-body:not([data-ungeklaert]) .kopfrahmen:has(.frontwerte>[data-nothalt=gesetzt])>#not-halt button span::after{
- --kante:0px;transform:translateY(3px);box-shadow:inset 0 2px 5px #4d0b06,inset 0 -1px #ce3021
+@media (forced-colors:active){
+ #not-halt button{border-color:ButtonText}
+ #not-halt button:focus-visible{outline-color:Highlight}
+ #not-halt svg circle,#not-halt svg path{fill:none;stroke:ButtonText}
+ #not-halt svg .druck>path,#not-halt svg .druck g path:first-child{display:none}
 }
 #not-halt small,#not-halt .entriegelung{font-size:.78rem;line-height:1.22;color:#f5efdf}
 #not-halt :is(small,output,.entriegelung){min-width:0;overflow-wrap:anywhere}
@@ -1008,7 +1031,7 @@ main th:not([scope=row]){position:sticky;top:0;background:var(--flaeche);z-index
 main :is(td.z,th.z,[data-wert]){text-align:right}
 main .einrichtungskopf{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 16px}
 .einrichtungskopf h2{margin-block:0}
-.einrichtungskopf>div{font-size:.92rem}
+.einrichtungskopf>div{font-size:.92rem;display:flex;flex-wrap:wrap;gap:.45rem}
 .einstellungsziele a:not(:target),.aufgabenliste .lesefehler{display:none}
 .aufgabenliste{display:grid;grid-template-columns:minmax(0,1fr)}
 .aufgabenliste>[data-teil],.aufgabenliste>.lesefehler{grid-area:1/1;align-self:start}
@@ -1712,7 +1735,7 @@ main .papierblick h2{font-size:.92em}
 /* Die Bilanz nutzt alle drei Spalten. Der Aufgabenlink wechselt als Ganzes
    die Zeile, unabhängig davon, welcher Status gerade gemeldet wird. */
 .lagezeile p{min-height:1.55em}
-.lagezeile>p>a{display:inline-block;vertical-align:top;inline-size:min(100%,17em)}
+.lagezeile>p>a{display:inline-grid;place-items:center;vertical-align:top;inline-size:min(100%,17em);min-block-size:max(44px,3.35em);line-height:1.28;text-align:center}
 /* Platz für häufige Textwechsel. Längere Hinweise und Bedienelemente
    dürfen stets wachsen, insbesondere bei größerer Schrift. */
 .uebersicht .betriebszeile>p:first-child{min-block-size:2lh}
@@ -1790,18 +1813,19 @@ main .papierblick h2{font-size:.92em}
 }
 
 /* Die Zentrale bleibt am selben Platz. Der Not-Halt hat seine eigene Ebene. */
-.otterlampe:has(.otter-verlauf){
+.otterlampe[data-angebot]{
  grid-template-columns:3.5rem minmax(0,1fr) 2.8rem;gap:.65rem;
  min-block-size:9rem;padding:.55rem .72rem
 }
 .otterlampe .otter-verlauf{
  display:grid;justify-items:center;gap:.42rem;padding:.42rem 0;
- background:none;color:var(--text);border:0;box-shadow:none;
- font:600 .78rem/1.2 var(--schrift);text-decoration:underline;text-underline-offset:3px
+ color:#fff4d9;border:1px solid #86918b;background:linear-gradient(#384541,#293431);
+ box-shadow:inset 0 1px #ffffff24,inset 0 -2px #0005,0 1px #0006;
+ font:600 .78rem/1.2 var(--schrift)
 }
 .otterlampe .otter-verlauf .glas{width:30px;height:30px}
-.otterlampe:has(.otter-verlauf) .meldungen{block-size:7.6rem;align-content:safe center;scrollbar-gutter:stable}
-.otterlampe:has(.otter-verlauf) .blaettern:not([hidden]){grid-column:3;grid-template-columns:1fr;gap:6px}
+.otterlampe[data-angebot] .meldungen{block-size:7.6rem;align-content:safe center;scrollbar-gutter:stable}
+.otterlampe[data-angebot] .blaettern:not([hidden]){grid-column:3;grid-template-columns:1fr;gap:6px}
 .otterlampe .otter-historie[hidden],.otter-karte[hidden],.otter-kurz[hidden]{display:none}
 :is(.otterlampe,.otter-karte,.otter-kurz)[data-signal=arbeit]{--signal:#96dcff}
 :is(.otterlampe,.otter-karte,.otter-kurz)[data-signal=frage]{--signal:#ffcf74}
@@ -1821,13 +1845,14 @@ main .papierblick h2{font-size:.92em}
 .otter-karte>strong{letter-spacing:.11em;font-size:.84rem;color:var(--signal,#ffdb8d)}
 .otter-karte h2{margin:.5rem 0;font-size:1.35rem}
 .otter-karte :is(a,button){color:#ffe1a1;min-height:44px;display:inline-flex;align-items:center;margin:.15rem .6rem .15rem 0}
-.otter-karte>a,.otter-karte button{padding:.5rem .85rem;background:#1a2824;border:1px solid #8a9b91;border-radius:2px}
+.otter-karte button{padding:.5rem .85rem;background:#1a2824;border:1px solid #8a9b91;border-radius:2px}
 .otter-karte>a:first-of-type{background:#f3e8c8;color:#15201f;font-weight:700}
 .otter-karte ol{padding:0;list-style:none;border-top:1px solid #67736d}
 .otter-karte :focus-visible,.otter-kurz:focus-visible{outline:3px solid #ffdc7f;outline-offset:2px}
 .otter-kurz{display:none;left:8px;top:8px;max-width:min(28rem,90vw);max-height:18vh;overflow:auto;padding:.6rem;text-align:left}
 body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){display:block}
 @media(max-width:34rem){
- .otterlampe:has(.otter-verlauf){gap:.35rem;padding-inline:.35rem}
- .otterlampe:has(.otter-verlauf) .meldungen{block-size:9rem}
+ .otterlampe[data-angebot]{gap:.35rem;padding-inline:.35rem}
+ .otterlampe[data-angebot] .meldungen{block-size:9rem}
 }
+

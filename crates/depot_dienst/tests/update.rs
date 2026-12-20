@@ -1526,9 +1526,10 @@ fn windows_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String> {
 fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
     let test = ordner()?.join("browser.cjs");
     let code = format!(
-        "const script = {};\nconst css = {};\n{}",
+        "const script = {};\nconst css = {};\nconst tastzeichen = {};\n{}",
         depot_kern::json::zitiere(depot_dienst::seiten::APP_JS),
         depot_kern::json::zitiere(include_str!("../src/assets/stil.css")),
+        depot_kern::json::zitiere(depot_dienst::seiten::TASTZEICHEN),
         BROWSER_TESTS
     );
     fs::write(&test, code).map_err(|e| e.to_string())?;
@@ -2827,6 +2828,21 @@ test('Rückfall auf älteren Dienst ohne Bereitschaftsmarker wird erkannt',async
   const b=browser({response:()=>reply('<span data-start="alter-rueckfall"></span>')});
   await b.advance(0);assert.deepEqual(b.navigations,['/einrichtung#update']);
 });
+test('Taster und Aktionen haben Kontrast, Ruhezustand und Systemfarben',()=>{
+  function licht(farbe){
+    const c=farbe.match(/../g).map(h=>parseInt(h,16)/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);
+    return c[0]*0.2126+c[1]*0.7152+c[2]*0.0722;
+  }
+  for(const [hell,dunkel] of [['d1a13e','251c07'],['fff4d9','384541'],['ffdfb0','565957']]){
+    assert.ok(css.includes('#'+hell)||tastzeichen.includes('#'+hell));
+    assert.ok(css.includes('#'+dunkel)||tastzeichen.includes('#'+dunkel));
+    assert.ok((licht(hell)+0.05)/(licht(dunkel)+0.05)>=4.5);
+  }
+  assert.match(css,/@media [(]forced-colors:active[)][^{]*[{][^@]*ButtonText/);
+  assert.match(css,/@media [(]prefers-reduced-motion:no-preference[)][^{]*[{]\s*#not-halt .druck/);
+  assert.doesNotMatch(tastzeichen,/<(?:script|image|animate|filter)|href=/i);
+  assert.doesNotMatch(css,/#not-halt[^{]*[{][^}]*animation\s*:/);
+});
 test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chrome',t=>{
   const fs=require('node:fs'),path=require('node:path');
   const {spawnSync}=require('node:child_process');
@@ -2850,7 +2866,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     <div class="frontwerte" data-teil="/teil/front"><div class="betriebspaar" data-start="probe" data-nothalt="frei">Papiergeld</div><div class="otterlampe" data-angebot="probe"><button type="button" class="otter-verlauf">Verlauf</button>
     <div class="meldungen"><a href="/einrichtung#update" data-meldung="lauf-pakete" data-signal="frage"><b>Windows wartet auf Dich</b><span>Prüfe die Pakete</span></a></div>
     <ol class="otter-historie" hidden><li>Abgleich abgeschlossen</li></ol></div></div>
-    <section id="not-halt"><form data-pilz><button type="submit"><span></span>NOT-HALT</button><small>Beide Bereiche</small><output></output></form></section>
+    <section id="not-halt"><form data-pilz><button type="submit"><span>${tastzeichen}</span>NOT-HALT</button><small>Beide Bereiche</small><output></output></form></section>
     <div class="instrumente" data-teil="/teil/instrumente?profil=papier"><i hidden data-start="probe"></i><details class="vumeter" id="weltvergleich"><summary><svg viewBox="0 0 200 200"><path class="nadel" d="M10 10L50 90"/></svg><b>3,00 €</b></summary></details><div class="zaehlwerk"><dl><div><dt>Gebühren</dt><dd><b>12,00 €</b></dd></div></dl></div></div>
     </div><nav><a href='#ende'>Einrichtung</a></nav></header>
     <aside class="lagezeile" data-teil="/teil/lage?seite=papier"><a class="lage-papier" href="/papier/depot"><span>Depotwert</span><strong>120,00 €</strong><small>Heute</small></a><p>Papiergeld seit Start −145,42 € · Echtgeld seit Start 0,00 € · <a href="/aufgaben">Für dich ist nichts offen</a></p></aside>
@@ -2876,6 +2892,27 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     <script>
     // Teste die Textwechsel auch direkt an der Umbruchgrenze, ohne Abruf oder Wartezeit.
     function lageStabil(){
+      const knopf=document.querySelector('#not-halt button'),hebel=knopf.querySelector('svg');
+      if(!hebel || hebel.getAttribute('aria-hidden')!=='true' || knopf.type!=='submit'){
+        document.title='Tastzeichen fehlt';return false;
+      }
+      const pilz=knopf.closest('section');
+      for(const klein of [false,true]){
+        pilz.classList.toggle('abgesetzt',klein);
+        const r=knopf.getBoundingClientRect(),symbol=hebel.getBoundingClientRect();
+        const punkt=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+        if(r.width<(klein?78:108) || r.height<(klein?76:100) || symbol.width!==(klein?52:72) ||
+            !knopf.contains(punkt) || knopf.getAnimations({subtree:true}).some(a=>a.effect.getTiming().iterations===Infinity)){
+          document.title='Not-Halt-Fläche '+[klein,r.width,r.height,symbol.width];return false;
+        }
+      }
+      pilz.classList.remove('abgesetzt');
+      const aufgabe=document.querySelector('.lagezeile p a');
+      if(aufgabe.getAttribute('href')!=='/aufgaben' || aufgabe.getBoundingClientRect().height<44 ||
+          getComputedStyle(aufgabe).textDecorationLine!=='none' ||
+          getComputedStyle(document.querySelector('.otter-verlauf')).textDecorationLine!=='none'){
+        document.title='Aufgabentaste';return false;
+      }
       const lage=document.querySelector('.lagezeile'),link=lage.querySelector('p a');
       const p=link.parentElement,original=link.textContent;
       const y=()=>document.querySelector('.betriebszeile').getBoundingClientRect().top;
