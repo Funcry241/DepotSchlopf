@@ -55,7 +55,9 @@ pub(crate) struct Speicher {
     pub front: Option<String>,
     pub lage: Option<std::sync::Arc<crate::lagezeile::Lage>>,
     pub echtstand: Option<std::sync::Arc<crate::echtstand::Stand>>,
-    betrieb: u64,
+    pub(super) betrieb: u64,
+    aufgaben_versuch: Option<i64>,
+    pub letzte_aufgaben: Option<crate::aufgaben::Rueckblick>,
 }
 
 // Auch außerhalb des Dienstes schreiben Sammler und Journal. Nur Metadaten der
@@ -152,8 +154,12 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
     let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
     let papier = s.papier.erneuern(p.finish());
     let echt = s.echt.erneuern(e.finish());
+    // Auch nach Freigabe einer .lock-Datei ohne Nutzdatenänderung erneut prüfen.
+    let nachlesen = s.aufgaben.as_ref().is_some_and(|a| a.unvollstaendig())
+        && s.aufgaben_versuch != Some(jetzt.sekunden().div_euclid(5));
     let abgelaufen = s.echtstand.as_ref().is_some_and(|a| a.veraltet(jetzt));
-    if papier || echt || abgelaufen {
+    if papier || echt || abgelaufen || nachlesen {
+        s.aufgaben_versuch = Some(jetzt.sekunden().div_euclid(5));
         if !echt {
             s.echt.version = s.echt.version.saturating_add(1);
         }

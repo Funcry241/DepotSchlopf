@@ -307,6 +307,7 @@ let pflanzenSchalten = null;
   function vorrang(a) {
     return ["halt", "fehler", "frage", "arbeit", "fertig", "hinweis"].indexOf(signal(a));
   }
+  var frageZurueckgestellt = false;
   function meldestelle() {
     var knopf = document.querySelector(".otter-verlauf");
     if (!knopf?.closest) { return null; }
@@ -386,12 +387,14 @@ let pflanzenSchalten = null;
         if (vorher !== weg.size) { merken(); }
       }
       var bekannt = weg.has(merkmal);
+      frageZurueckgestellt = false;
       if (!manuell && !offenAls) {
-        if (!dringend || bekannt || gehtWeg || offen() ||
+        if (!dringend || bekannt) { return; }
+        if (gehtWeg || offen() ||
             document.querySelector("dialog[open],[aria-modal=true]") ||
             (art !== "halt" && (location.pathname === "/bestaetigen" ||
              location.pathname === "/desktop-dialog" || location.pathname.startsWith("/aufgaben") ||
-             (update && location.hash === "#update" && id !== "lauf-pakete")))) { return; }
+             (update && location.hash === "#update" && id !== "lauf-pakete")))) { frageZurueckgestellt = true; return; }
         rueckkehr = document.activeElement;
       }
       if (manuell) { offenAls = "verlauf"; }
@@ -476,6 +479,38 @@ let pflanzenSchalten = null;
       };
     }
   }
+  // Verschiedene HTTP-Antworten können eine Versionsgrenze überspannen.
+  // Entwarnungen erst zeigen, wenn Aufgaben und Kopf zusammenpassen.
+  function aufgabenAbgleichen() {
+    var lampe = document.querySelector(".otterlampe");
+    if (!lampe?.dataset?.aufgabenbild) { return false; }
+    var gemischt = Array.from(document.querySelectorAll("[data-aufgabenbild]")).some(
+      feld => feld.dataset.aufgabenbild !== lampe.dataset.aufgabenbild);
+    var fehlt = document.querySelector('.aufgabenliste > [data-teil][hidden], [data-lesepause] #offene-aufgaben');
+    var unklar = gemischt || !!fehlt;
+    document.body.toggleAttribute("data-aufgabenwechsel", unklar);
+    var link = document.querySelector('.lagezeile a[href="/aufgaben"]');
+    var n = Number(lampe.dataset.faellig);
+    if (link) {
+      textSetzen(link, unklar || lampe.dataset.luecke === "true" ? "Aufgaben unvollständig · prüfen" :
+        n === 0 ? "Für dich ist nichts offen" : n === 1 ? "1 Aufgabe für dich" : n + " Aufgaben für dich");
+    }
+    return gemischt;
+  }
+  // Bei langsamen Teilantworten noch vor dem nächsten Bild prüfen. Treffen
+  // die Teile gemeinsam ein, genügt eine Prüfung am Ende des Abrufs.
+  var aufgabenGemischt = aufgabenAbgleichen(), aufgabenProbe = 0, aufgabenNeu = false;
+  function aufgabenAktualisieren() {
+    if (!aufgabenNeu) { return; }
+    aufgabenNeu = false;
+    aufgabenGemischt = aufgabenAbgleichen();
+  }
+  function aufgabenGeaendert() {
+    if (aufgabenNeu) { return; }
+    aufgabenNeu = true;
+    if (mitTakt) { requestAnimationFrame(aufgabenAktualisieren); }
+    else { aufgabenAktualisieren(); }
+  }
   var letzteErste = "";
   meldetafel(0);
 
@@ -503,7 +538,8 @@ let pflanzenSchalten = null;
         var feld = stand.closest("details");
         var zeit = stand.nextElementSibling;
         if (wer === "otter") {
-          textSetzen(stand, pose === "dran" ? "Gefragt" : "Ruht");
+          var luecke = tafel?.dataset?.luecke === "true" || (tafel?.dataset?.aufgabenbild && document.body.hasAttribute("data-aufgabenwechsel"));
+          textSetzen(stand, pose === "dran" ? "Gefragt" : luecke ? "Wird geprüft" : "Ruht");
           var licht = pose === "dran" ? "an" : "aus";
           textSetzen(zeit, zahl ? zahl + (zahl === 1 ? " Aufgabe" : " Aufgaben") : "");
           var auftraege = Array.from(tafel?.querySelectorAll("[data-meldung] span") || [], function (a) { return a.textContent; });
@@ -609,8 +645,14 @@ let pflanzenSchalten = null;
       unsicher(false);
     }
   }
+  var verbindungUnsicher = null;
   function unsicher(istEs) {
     if (!mitTakt) { return; }
+    if (!istEs && verbindungUnsicher === false) {
+      if (frageZurueckgestellt) { meldetafel(0); }
+      return;
+    }
+    verbindungUnsicher = istEs;
     var halt = document.querySelector("[data-pilz] output");
     if (istEs && halt?.textContent?.startsWith("Halt bestätigt")) { halt.textContent = "Halt unbestätigt"; }
     document.body.toggleAttribute("data-ungeklaert", istEs);
@@ -722,6 +764,9 @@ let pflanzenSchalten = null;
           v.depot = /data-depot="([0-9]+)"/.exec(t)?.[1];
           var ok = await Promise.all(teile.map(function (f) { return f(v); }));
           if (g === generation) {
+            aufgabenAktualisieren();
+            // Nur die beteiligten Teile nachlesen. Depot und Protokolle bleiben unberührt.
+            if (aufgabenGemischt) { aufgabenProbe += 1; }
             pruefeAnzeige(ok.every(Boolean));
             if (budgetNachStart) { budgetNachStart(); }
           }
@@ -864,7 +909,15 @@ let pflanzenSchalten = null;
     timeZone:"Europe/Berlin", day:"2-digit", month:"2-digit", year:"numeric",
     hour:"2-digit", minute:"2-digit", second:"2-digit"
   });
-  function zeitmarke() { return lesezeit.format(Date.now()); }
+  var lesesekunde, lesetext;
+  function zeitmarke() {
+    var jetzt = Date.now(), sekunde = Math.floor(jetzt / 1000);
+    if (sekunde !== lesesekunde) {
+      lesetext = lesezeit.format(jetzt);
+      lesesekunde = sekunde;
+    }
+    return lesetext;
+  }
   function messwerteBehalten(ziel, neu) {
     if (!ziel.dataset?.ablesung || !neu.querySelectorAll || !ziel.querySelector) { return; }
     var vorher = ziel.dataset.ablesung;
@@ -945,7 +998,22 @@ let pflanzenSchalten = null;
     vorlage.innerHTML = html;
     messwerteBehalten(ziel, vorlage.content);
     if (!ziel.firstChild) { ziel.appendChild(vorlage.content); return; }
+    // Bei einer Leselücke dürfen ausfallende Aufgaben den nächsten Knopf
+    // nicht nach oben ziehen. Nur die Höhe übernehmen, nie alte Aktionen.
+    var luecke = (ziel.dataset?.teil === "/teil/aufgabenliste" || ziel.dataset?.teil === "/teil/aufgaben" ||
+      ziel.dataset?.teil === "/teil/gemeinsam") && vorlage.content.querySelector?.(".aufgabenbefund .offen");
+    var alt = luecke && ziel.querySelector(".aufgabenbefund");
+    var hoehe = alt?.parentElement?.getBoundingClientRect().height;
+    if (ziel.dataset?.teil === "/teil/aufgabenliste" && ziel.style?.minBlockSize) {
+      ziel.style.removeProperty("min-block-size");
+    }
     angleichen(ziel, vorlage.content);
+    if (hoehe) {
+      var befund = ziel.querySelector(".aufgabenbefund");
+      if (befund) {
+        befund.parentElement.style.minBlockSize = hoehe + "px";
+      }
+    }
   }
   function lesemarke(band, bis) {
     if (!band) { return; }
@@ -1024,10 +1092,11 @@ let pflanzenSchalten = null;
     var front = url === "/teil/front";
     var instrument = url.startsWith("/teil/instrumente?");
     var lage = url.startsWith("/teil/lage?");
+    var aufgabenteil = front || uebersicht || liste || aufgaben;
     var messfeld = instrument || lage || uebersicht || depot;
     function bestaetigt() {
       if (!messfeld || !ziel.dataset) { return; }
-      if (ziel.dataset.lesepause !== undefined) { delete ziel.dataset.lesepause; }
+      if (ziel.dataset.lesepause !== undefined) { delete ziel.dataset.lesepause; if (uebersicht) { aufgabenGeaendert(); } }
       var zeit = zeitmarke();
       if (ziel.dataset.ablesung !== zeit) { ziel.dataset.ablesung = zeit; }
     }
@@ -1044,6 +1113,7 @@ let pflanzenSchalten = null;
       var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
       var folge = standFolge;
       var version = v ? generation + "/" + folge + "/" + leseprobe + "/" + v[index] : null;
+      if (version && aufgabenteil && aufgabenProbe) { version += "/" + aufgabenProbe; }
       if (version && letzteVersion === version) { return true; }
       var g = generation;
       var fehler = false;
@@ -1072,7 +1142,7 @@ let pflanzenSchalten = null;
         if (front && folge !== standFolge) { return true; }
         if (liste) {
           if (!t.includes('id="aufgaben-alle"')) { throw new Error("Aufgaben nicht lesbar"); }
-          ziel.hidden = false;
+          if (ziel.hidden) { ziel.hidden = false; aufgabenGeaendert(); }
         }
         var neu = kennung(t);
         if (mitTakt && (aufgaben || echtstand || uebersicht || statuspanel || front) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
@@ -1113,6 +1183,7 @@ let pflanzenSchalten = null;
             });
           });
           teilErneuern(ziel, t);
+          if (aufgabenteil || lage) { aufgabenGeaendert(); }
           if (fach) { lesemarke(ziel.querySelector("[data-streifen]")); }
           if (front) { meldetafel(0); }
           if (front || url.split("?")[0] === "/teil/kopf" || url === "/teil/klappe") { kopfaussagen(); }
@@ -1155,9 +1226,9 @@ let pflanzenSchalten = null;
         if (echtstand && nr !== abrufNr) { return true; }
         if (front && folge !== standFolge) { return true; }
         fehler = true;
-        if (liste && g === generation) { ziel.hidden = true; letzteVersion = null; }
+        if (liste && g === generation) { ziel.hidden = true; letzteVersion = null; aufgabenGeaendert(); }
         if (messfeld && g === generation && folge === standFolge && ziel.dataset) {
-          if (ziel.dataset.lesepause === undefined) { ziel.dataset.lesepause = ""; }
+          if (ziel.dataset.lesepause === undefined) { ziel.dataset.lesepause = ""; if (uebersicht) { aufgabenGeaendert(); } }
           letzteVersion = null;
           // Reine Messfelder entwerten keine unabhängig geprüfte Not-Halt-Anzeige.
           if ((instrument || lage || uebersicht) && !andererStart && ziel.dataset.ablesung) { return true; }

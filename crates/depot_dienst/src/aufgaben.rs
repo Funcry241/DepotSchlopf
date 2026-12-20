@@ -11,6 +11,9 @@ use crate::ib_gateway_start::{self, Anmeldung};
 use crate::seiten;
 use crate::werkbank::Dienst;
 
+mod bild;
+pub(crate) use bild::Rueckblick;
+use bild::stand;
 mod zentrale;
 
 const APP_BELEG: &str = "Otter hat die Installation der ntfy-App bestätigt.";
@@ -65,6 +68,7 @@ enum StandDerAufgabe {
 pub(crate) struct Aufgabenstand {
     liste: Vec<Aufgabe>,
     weg: String,
+    rueckblick: Option<String>,
     hinweise: Vec<&'static str>,
 }
 
@@ -129,18 +133,33 @@ fn anzahl(aufgaben: &[Aufgabe]) -> usize {
         .count()
 }
 
+#[cfg(test)]
 fn karten(aufgaben: &[Aufgabe], hinweise: &[&str], weg: &str) -> String {
+    aufgabenkarten(aufgaben, hinweise, weg, None)
+}
+
+fn aufgabenkarten(
+    aufgaben: &[Aufgabe],
+    hinweise: &[&str],
+    weg: &str,
+    vorher: Option<&str>,
+) -> String {
     use StandDerAufgabe::{Erledigt, Jederzeit, Noetig};
     let mut html = String::from(
         "<section><p><a href=\"/einrichtung\">Zurück zur Einrichtung</a></p><h2>Deine Aufgaben</h2>",
     );
     html.push_str(weg);
+    html.push_str(r#"<div class="aufgabenbefund" tabindex="0" aria-label="Stand der Aufgaben">"#);
     if !hinweise.is_empty() {
+        rueckblick(&mut html, vorher);
         zeige_hinweise(&mut html, hinweise);
     } else if anzahl(aufgaben) == 0 {
-        html.push_str("<p>Du musst gerade nichts tun.</p>");
+        html.push_str(r#"<p class="erledigt">Du musst gerade nichts tun.</p>"#);
     }
-    html.push_str(r#"<div class="aufgabengruppe">"#);
+    if hinweise.is_empty() && anzahl(aufgaben) > 0 {
+        html.push_str("Offene Aufgaben zuerst");
+    }
+    html.push_str(r#"</div><div class="aufgabengruppe">"#);
     for stand in [Noetig, Erledigt] {
         for a in aufgaben.iter().filter(|a| a.stand == stand) {
             a.zeigen(&mut html);
@@ -621,6 +640,7 @@ fn sammeln(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Aufgabenstand
     Aufgabenstand {
         liste: aufgaben,
         weg: echtstand.weg.clone(),
+        rueckblick: None,
         hinweise,
     }
 }
@@ -695,19 +715,6 @@ fn erstfreigabe(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
     crate::http::antwort(200, crate::HTML, html.as_bytes())
 }
 
-fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> std::sync::Arc<Aufgabenstand> {
-    let berechnen = || std::sync::Arc::new(sammeln(d, u, jetzt));
-    crate::anzeige::baustein(d, jetzt, |s| &mut s.aufgaben, true, berechnen).unwrap_or_else(|| {
-        std::sync::Arc::new(Aufgabenstand {
-            liste: Vec::new(),
-            weg: String::new(),
-            hinweise: vec![
-                "Die Anzeige hat sich während des Lesens geändert. Rufe die Aufgaben erneut auf.",
-            ],
-        })
-    })
-}
-
 pub(super) fn fuer_chronik(
     d: &Dienst,
     u: &dyn crate::Umwelt,
@@ -715,7 +722,11 @@ pub(super) fn fuer_chronik(
     bereich: &str,
 ) -> String {
     let mut html = String::new();
-    for a in stand(d, u, jetzt).liste.iter().filter(|a| {
+    let bild = stand(d, u, jetzt);
+    if bild.unvollstaendig() {
+        html.push_str(r#"<a class="bitte" href="/aufgaben">Aufgaben unvollständig · prüfen</a>"#);
+    }
+    for a in bild.liste.iter().filter(|a| {
         a.stand == StandDerAufgabe::Noetig
             && (a.bereich == "Gemeinsam" || a.bereich.contains(bereich))
     }) {
@@ -752,7 +763,12 @@ pub(super) fn offene_anzahl(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt)
 
 pub(super) fn lampe(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
     let liste = stand(d, u, jetzt);
-    bedienplatte(&liste.liste, &liste.hinweise, &zentrale::lesen(d, jetzt))
+    bedienplatte(
+        &liste.liste,
+        &liste.hinweise,
+        &zentrale::lesen(d, jetzt),
+        liste.kennung(),
+    )
 }
 
 fn rang(anker: &str) -> u8 {
@@ -777,10 +793,15 @@ fn faellige(liste: &[Aufgabe]) -> Vec<&Aufgabe> {
 
 #[cfg(test)]
 fn tafel(liste: &[Aufgabe], hinweise: &[&str]) -> String {
-    bedienplatte(liste, hinweise, &zentrale::Anzeige::default())
+    bedienplatte(liste, hinweise, &zentrale::Anzeige::default(), 0)
 }
 
-fn bedienplatte(liste: &[Aufgabe], hinweise: &[&str], anzeige: &zentrale::Anzeige) -> String {
+fn bedienplatte(
+    liste: &[Aufgabe],
+    hinweise: &[&str],
+    anzeige: &zentrale::Anzeige,
+    bild: u64,
+) -> String {
     let vollstaendig = hinweise.is_empty();
     let faellig = faellige(liste);
     let n = faellig.len();
@@ -792,11 +813,12 @@ fn bedienplatte(liste: &[Aufgabe], hinweise: &[&str], anzeige: &zentrale::Anzeig
         " unklar"
     };
     let mut html = format!(
-        r#"<div class="otterlampe{licht}" data-faellig="{n}" data-angebot="{}" role="group" aria-label="Aufgaben und Vorgänge"><button type="button" class="otter-verlauf" aria-label="Meldungen und Verlauf öffnen" aria-haspopup="dialog"><span class="glas" aria-hidden="true"></span>Verlauf</button><div class="meldungen" aria-live="polite" aria-atomic="true">"#,
+        r#"<div class="otterlampe{licht}" data-faellig="{n}" data-aufgabenbild="{bild}" data-luecke="{}" data-angebot="{}" role="group" aria-label="Aufgaben und Vorgänge"><button type="button" class="otter-verlauf" aria-label="Meldungen und Verlauf öffnen" aria-haspopup="dialog"><span class="glas" aria-hidden="true"></span>Verlauf</button><div class="meldungen" aria-live="polite" aria-atomic="true">"#,
+        !vollstaendig,
         maskiere(&anzeige.angebot)
     );
     html.push_str(&anzeige.links);
-    if n == 0 && !vollstaendig {
+    if !vollstaendig {
         let _ = write!(
             html,
             r#"<a id="tafel-alle" data-meldung="lesefehler" class="offen" href="/aufgaben"><b>Otter</b>{}</a>"#,
@@ -824,7 +846,7 @@ fn bedienplatte(liste: &[Aufgabe], hinweise: &[&str], anzeige: &zentrale::Anzeig
     }
     html.push_str("</div>");
     let zahl = n.saturating_add(anzeige.anzahl);
-    if zahl > 1 || (zahl == 1 && n == 0 && !vollstaendig) {
+    if zahl > 1 || (zahl == 1 && !vollstaendig) {
         html.push_str(r#"<div class="blaettern" hidden><button type="button" id="tafel-zurueck" aria-label="Vorige Aufgabe" data-richtung="-1">‹</button><button type="button" id="tafel-weiter" aria-label="Nächste Aufgabe" data-richtung="1">›</button></div>"#);
     }
     let _ = write!(
@@ -893,6 +915,16 @@ pub(super) fn startseite(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) ->
     kurzliste(&stand(d, u, jetzt), 3)
 }
 
+fn rueckblick(html: &mut String, vorher: Option<&str>) {
+    if let Some(text) = vorher {
+        let _ = write!(
+            html,
+            r#"<div class="aufgabenalt">Stand wird geprüft · {}</div>"#,
+            maskiere(text)
+        );
+    }
+}
+
 fn kurzliste(stand: &Aufgabenstand, grenze: usize) -> String {
     let aufgaben = faellige(&stand.liste);
     let mut html = String::from(r#"<h3><a id="aufgaben-alle" href="/aufgaben">Deine Aufgaben</a>"#);
@@ -900,11 +932,20 @@ fn kurzliste(stand: &Aufgabenstand, grenze: usize) -> String {
         let _ = write!(html, " ({})", aufgaben.len());
     }
     html.push_str("</h3>");
+    let _ = write!(
+        html,
+        r#"<div class="aufgabenbefund" data-aufgabenbild="{}" role="status" tabindex="0" aria-label="Stand der Aufgaben">"#,
+        stand.kennung()
+    );
     if !stand.hinweise.is_empty() {
+        rueckblick(&mut html, stand.rueckblick.as_deref());
         zeige_hinweise(&mut html, &stand.hinweise);
     } else if aufgaben.is_empty() {
         html.push_str(r#"<p class="erledigt">Alles erledigt</p>"#);
+    } else {
+        html.push_str("Die nächsten Schritte findest du unten.");
     }
+    html.push_str("</div>");
     for a in aufgaben.iter().take(grenze) {
         let titel = maskiere(&a.titel);
         let _ = write!(
@@ -924,7 +965,11 @@ fn kurzliste(stand: &Aufgabenstand, grenze: usize) -> String {
 }
 
 fn zaehler(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
-    match anzahl(&stand(d, u, jetzt).liste) {
+    let bild = stand(d, u, jetzt);
+    if bild.unvollstaendig() {
+        return " · Stand offen".into();
+    }
+    match anzahl(&bild.liste) {
         0 => String::new(),
         n => format!(" · {n}"),
     }
@@ -947,8 +992,17 @@ fn seite(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt, abfrage: &str) -> 
 
 fn teil(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
     let stand = stand(d, u, jetzt);
-    let karten = karten(&stand.liste, &stand.hinweise, &stand.weg);
-    format!("{}{karten}", seiten::marke(&d.start))
+    let karten = aufgabenkarten(
+        &stand.liste,
+        &stand.hinweise,
+        &stand.weg,
+        stand.rueckblick.as_deref(),
+    );
+    format!(
+        r#"{}<div data-aufgabenbild="{}">{karten}</div>"#,
+        seiten::marke(&d.start),
+        stand.kennung()
+    )
 }
 
 #[cfg(test)]
@@ -978,6 +1032,7 @@ mod tests {
                 liste: vec![budgetaufgabe(paket, bestaetigt)],
                 hinweise: Vec::new(),
                 weg: String::new(),
+                rueckblick: None,
             };
             let ziel = "href=\"/aufgaben#echtgeld-ki-budget\"";
             let lampe = tafel(&stand.liste, &[]);
@@ -1001,6 +1056,7 @@ mod tests {
                 liste: vec![erstaufgabe(freigabe)],
                 hinweise: Vec::new(),
                 weg: String::new(),
+                rueckblick: None,
             };
             let lampe = tafel(&stand.liste, &[]);
             let kurz = kurzliste(&stand, usize::MAX);
@@ -1058,6 +1114,7 @@ mod tests {
             ],
             hinweise: Vec::new(),
             weg: String::new(),
+            rueckblick: None,
         };
         let kurz = kurzliste(&stand, 3);
         assert!(kurz.contains("Deine Aufgaben</a> (4)") && kurz.contains("Alle Aufgaben ansehen"));
