@@ -1237,8 +1237,11 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
         Art::Update if !bestaetigt => "/einrichtung?m=update_bestaetigen#update",
         Art::Update => {
             let sha = feld(f, "sha").unwrap_or_default();
-            let m = d.update_von_hand(sha).err().unwrap_or("update");
-            return http::umleitung(&format!("/einrichtung?m={m}#update"));
+            let meldung = match d.update_von_hand(sha) {
+                Ok(nr) => format!("update_nr={nr}&m=update"),
+                Err(grund) => format!("m={grund}"),
+            };
+            return http::umleitung(&format!("/einrichtung?{meldung}#update"));
         }
         Art::Sicherung => {
             if d.von_hand(art, jetzt).is_ok() {

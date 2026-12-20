@@ -528,10 +528,7 @@ fn auftrags_meldung(code: &str) -> Option<(&'static str, &'static str)> {
             "Ein anderes Freigabefenster ist noch offen. Schließe es, bevor du dieses Angebot freigibst.",
         ),
         "update_freigabe_fehlt" => ("leise", "Gib zuerst die Abhängigkeiten unter Update frei."),
-        "update" => (
-            "gut",
-            "Auftrag eingereiht. Sein Protokoll steht unter Papiergeld → Tätigkeit.",
-        ),
+        "update" => ("offen updateauftrag", "Auftragsstand wird geprüft …"),
         "updatesuche_eingereiht" => (
             "gut",
             "Updatesuche eingereiht. Das Ergebnis erscheint im Abschnitt Update.",
@@ -3094,6 +3091,44 @@ fn autostart_knopf(s: &mut String, token: &str, wert: &str, knopf: &str, bestaet
     );
 }
 
+fn update_staende(z: &Zustand, s: &mut String) {
+    for nr in z.warteschlange.iter().filter_map(|w| w.update_nr) {
+        let _ = write!(
+            s,
+            r#"<i hidden data-update-nr="{nr}" data-stand="wartet"></i>"#
+        );
+    }
+    for a in z
+        .aktive_auftraege()
+        .chain(&z.verlauf)
+        .filter(|a| a.art == Art::Update)
+    {
+        let stand = if a.erfolg.is_none() {
+            "laeuft"
+        } else if a.update_pause.is_some() {
+            "pause"
+        } else {
+            // Dieselbe Bewertung wie im Protokoll. Exit 0 allein ist kein Erfolg.
+            match ergebnis(a, z).0 {
+                "gut" => "fertig",
+                "halt" => "fehler",
+                _ if z.update_ergebnisse.iter().any(|e| {
+                    e.lauf == a.kennung && e.phase == crate::aktualisierung::Phase::Probe
+                }) =>
+                {
+                    "pruefung"
+                }
+                _ => "unbekannt",
+            }
+        };
+        let _ = write!(
+            s,
+            r#"<i hidden data-update-nr="{}" data-stand="{stand}"></i>"#,
+            a.nr
+        );
+    }
+}
+
 pub(crate) fn update_aktionen(
     token: &str,
     start: &str,
@@ -3101,6 +3136,7 @@ pub(crate) fn update_aktionen(
     update: UpdateAnzeige<'_>,
 ) -> String {
     let mut s = marke(start);
+    update_staende(z, &mut s);
     s.push_str("<div class=\"updatefelder\"><div>");
     let hinweis = update_hinweis(z, update.sperre, update.jetzt);
     s.push_str(&hinweis);
