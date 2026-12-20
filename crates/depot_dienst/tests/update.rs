@@ -2430,25 +2430,42 @@ test('Wechselnde Lesefehler bleiben bis zur zweiten vollständigen Gegenprobe si
 });
 test('Lagezeile übernimmt nur den übereinstimmenden Aufgabenstand und erholt sich',async()=>{
   const tafel={dataset:{aufgabenbild:'1',faellig:'0',luecke:'false'},querySelectorAll:()=>[]};
-  const b=browser({takt:true,parts:0,known:null,tafel,response:()=>reply(health()+'<i data-version="1-1-1"></i>')});
+  let stand=0,pruefungen=0;
+  const b=browser({takt:true,parts:3,known:null,tafel,urls:['/teil/aufgabenliste','/teil/lage?seite=papier','/teil/journal'],
+    response:url=>url==='/teil/takt'?reply(health()+'<i data-version="1-1-'+stand+'"></i>'):
+      reply('<a class="lage-papier" id="aufgaben-alle">Aufgaben</a>'+stand)});
   const link={textContent:''},liste={dataset:{aufgabenbild:'2'}};
   const suche=b.document.querySelector;
   b.document.querySelector=s=>s==='.lagezeile a[href="/aufgaben"]'?link:suche(s);
-  b.document.querySelectorAll=s=>s==='[data-aufgabenbild]'?[tafel,liste]:[];
+  b.document.querySelectorAll=s=>{if(s!=='[data-aufgabenbild]')return [];pruefungen++;return [tafel,liste];};
   await b.advance(0);
   assert.equal(b.document.body['data-aufgabenwechsel'],true);
   assert.match(link.textContent,/unvollständig/);
+  assert.equal(pruefungen,1);
+  stand++;
   tafel.dataset.aufgabenbild='2';
   tafel.dataset.luecke='true';
   await b.advance(2000);
   assert.equal(b.document.body['data-aufgabenwechsel'],false);
   assert.match(link.textContent,/unvollständig/);
-  tafel.dataset.luecke='false';
+  stand++;tafel.dataset.luecke='false';
   await b.advance(2000);
   assert.equal(link.textContent,'Für dich ist nichts offen');
-  tafel.dataset.faellig='1';
+  stand++;tafel.dataset.faellig='1';
   await b.advance(2000);
   assert.equal(link.textContent,'1 Aufgabe für dich');
+  assert.equal(pruefungen,4);
+  await b.advance(10000);
+  assert.equal(pruefungen,4,'Kein erneutes Durchsuchen der Seite im Leerlauf');
+});
+test('Gemischte Aufgaben laden nur die betroffenen Teilansichten nach',async()=>{
+  const tafel={dataset:{aufgabenbild:'1',faellig:'0'},querySelectorAll:()=>[]};
+  const b=browser({takt:true,parts:2,known:null,tafel,urls:['/teil/aufgabenliste','/teil/journal'],
+    response:u=>u==='/teil/takt'?reply(health()+'<i data-version="1-1-1"></i>'):reply('<a id="aufgaben-alle">Aufgaben</a>')});
+  b.document.querySelectorAll=s=>s==='[data-aufgabenbild]'?[tafel,{dataset:{aufgabenbild:'2'}}]:[];
+  await b.advance(2000);
+  assert.equal(b.requests.filter(r=>r.url==='/teil/journal').length,1);
+  assert.equal(b.requests.filter(r=>r.url==='/teil/aufgabenliste').length,2);
 });
 test('Aufgaben wechseln als Block, behalten den Fokus und verbergen veraltete Entwarnungen',async()=>{
   let v=1, fehler=false;
@@ -2882,6 +2899,10 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     <button id="ende">Weitere Einstellungen</button></main>
     <script>
     window.EventSource=undefined;
+    const messpunkte=()=>['#not-halt button','nav a','.nadel','.lagezeile a','#konto','#ende'].flatMap(s=>{
+      const r=document.querySelector(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height];
+    });
+    const ersterAufbau=messpunkte();
     const teile=new Map(Array.from(document.querySelectorAll('[data-teil]'),el=>[el.dataset.teil,el.innerHTML]));
     let phase=0;
     window.fetch=async url=>{
@@ -3061,7 +3082,9 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       phase++;
       setTimeout(()=>messen(phase),phase===4?5000:2000);
     }
-    if(lageStabil() && anzeigenStabil())setTimeout(()=>messen(0),100);
+    if(messpunkte().some((wert,i)=>Math.abs(wert-ersterAufbau[i])>1)){
+      document.title='Sprung beim ersten Aufbau';
+    }else if(lageStabil() && anzeigenStabil())setTimeout(()=>messen(0),100);
     </script></body></html>`);
     for(const breite of [390,1440]){
       const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',

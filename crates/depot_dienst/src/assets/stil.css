@@ -1758,13 +1758,13 @@ main .papierblick h2{font-size:.92em}
  color:#5d3000;font-size:.74rem;line-height:1.1
 }
 .zaehlwerk [data-frueherer-wert],.lagezeile [data-frueherer-wert]{outline:2px solid #d59b32}
-[data-ablesung]::before{
- content:"";display:block;grid-column:1/-1;
+/* Bereits das ausgelieferte HTML reserviert die Zeile vor der ersten Messung. */
+:is([data-teil="/teil/gemeinsam"],[data-teil^="/teil/instrumente?"],[data-teil^="/teil/lage?"],[data-teil^="/teil/depot?"])::before{
+ content:"";display:block;grid-column:1/-1;box-sizing:border-box;
  color:var(--leise);font-size:.83rem;line-height:1.35;min-block-size:1.35em;
  font-variant-numeric:tabular-nums;overflow-wrap:anywhere
 }
 .instrumente[data-ablesung]::before{color:#27322f}
-[data-ablesung]::before{box-sizing:border-box}
 [data-ungeklaert] [data-teil="/teil/aufgaben"] :is(button,input,select,textarea),
 [data-ungeklaert] [data-teil="/teil/echtstand"] :is(button,input,select,textarea){visibility:hidden}
 
@@ -1785,7 +1785,7 @@ main .papierblick h2{font-size:.92em}
  position:absolute;inset:0;overflow:auto;padding:.45em;background:var(--grund)
 }
 @media(max-width:740px){
- [data-ablesung]::before{min-block-size:2.7em}
+ :is([data-teil="/teil/gemeinsam"],[data-teil^="/teil/instrumente?"],[data-teil^="/teil/lage?"],[data-teil^="/teil/depot?"])::before{min-block-size:2.7em}
  .lagezeile p{min-height:3lh}
 }
 
