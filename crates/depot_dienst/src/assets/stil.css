@@ -1917,3 +1917,6 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  [data-teil="/teil/aufgaben"] .echtweg>p{block-size:4lh}
  [data-teil="/teil/aufgaben"] .echtfelder{grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))}
 }
+
+.meldung.updateauftrag.ausfuehrung{color:#86caff}
+.meldung.updateauftrag button{margin-inline-start:.75rem}

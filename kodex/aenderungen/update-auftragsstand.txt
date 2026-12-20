@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Updateauftrag von der Annahme bis zur Neustartbestätigung verfolgen und die Rückmeldung nach Erfolg oder Kenntnisnahme schließen
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/update.rs

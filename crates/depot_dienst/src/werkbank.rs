@@ -343,6 +343,7 @@ pub struct WartenderAuftrag {
     pub anlass: Anlass,
     zusatzargumente: Option<Vec<String>>,
     gemini_vorrang: bool,
+    pub(crate) update_nr: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,6 +436,12 @@ pub enum ZeitplanAbgelehnt {
 pub const DOPPELT_SEKUNDEN: i64 = 30;
 
 impl Zustand {
+    fn vergib_nr(&mut self) -> u64 {
+        let nr = self.naechste_nr;
+        self.naechste_nr = nr.saturating_add(1);
+        nr
+    }
+
     pub(crate) fn abgleich_wartet_aufs_gateway(&self, abdruck: &str) -> bool {
         self.zeitplan.an
             && self
@@ -1556,7 +1563,7 @@ impl Dienst {
         Ok(())
     }
 
-    pub(crate) fn update_von_hand(&self, sha: &str) -> Result<(), &'static str> {
+    pub(crate) fn update_von_hand(&self, sha: &str) -> Result<u64, &'static str> {
         let mut z = self.sperre();
         if z.update_angebot()
             .is_none_or(|angebot| angebot.neu != sha || !angebot.passt(self.version.as_deref()))
@@ -1566,13 +1573,15 @@ impl Dienst {
         if self.update_freigabe(&z) != crate::update_angebot::Freigabe::Erteilt {
             return Err("update_freigabe_fehlt");
         }
+        let nr = z.naechste_nr;
         einreihen(
             &mut z,
             Art::Update,
             Anlass::Hand,
             Some(vec![sha.to_owned()]),
         )
-        .map_err(|_| "update_belegt")
+        .map_err(|_| "update_belegt")?;
+        Ok(nr)
     }
 
     /// Speichert und aktiviert einen neuen Zeitplan. Einschalten (aus wird an) geht nur, wenn
@@ -1647,6 +1656,7 @@ impl Dienst {
                 anlass,
                 zusatzargumente,
                 gemini_vorrang,
+                update_nr,
             } = wartend;
             if !self.start_erlaubt(&z, art, anlass, jetzt) {
                 return None;
@@ -1654,8 +1664,7 @@ impl Dienst {
             if art == Art::UpdatePruefen {
                 z.letzte_updatesuche = Some(jetzt);
             }
-            let nr = z.naechste_nr;
-            z.naechste_nr = nr.saturating_add(1);
+            let nr = update_nr.unwrap_or_else(|| z.vergib_nr());
             let mut auftrag = Auftrag {
                 nr,
                 kennung: format!("{}-{nr}", jetzt.sekunden()),
@@ -2577,7 +2586,11 @@ fn einreihen(
     if z.warteschlange.len() >= WARTEN_MAX {
         return Err("zu viele wartende Aufträge");
     }
+    // Nur das Update bekommt seine Nummer schon bei Annahme. Der Browser
+    // verfolgt damit denselben Auftrag über Warteschlange und Neustart hinweg.
+    let update_nr = (art == Art::Update).then(|| z.vergib_nr());
     z.warteschlange.push_back(WartenderAuftrag {
+        update_nr,
         art,
         anlass,
         zusatzargumente,
