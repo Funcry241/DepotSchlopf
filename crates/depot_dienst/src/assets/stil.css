@@ -691,6 +691,8 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
 .otterlampe .glas{width:30px;height:30px}
 .otterlampe .glas::before{inset:4px}
 .meldungen a:not([hidden]){display:grid;align-content:center;color:var(--text);font-size:1rem;text-decoration:none;min-height:44px}
+.update-angebot a{display:inline;padding:.1em .45em;color:#fff4d9;background:#293431;border:1px solid #86918b;border-radius:3px;text-decoration:none}
+.update-angebot a:is(:hover,:focus-visible){outline:2px solid #ffda8b}
 .meldungen small{justify-self:start;max-width:100%}
 .meldungen small{margin-top:4px}
 .blaettern:not([hidden]){display:grid;gap:7px}
@@ -1855,4 +1857,3 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  .otterlampe[data-angebot]{gap:.35rem;padding-inline:.35rem}
  .otterlampe[data-angebot] .meldungen{block-size:9rem}
 }
-
