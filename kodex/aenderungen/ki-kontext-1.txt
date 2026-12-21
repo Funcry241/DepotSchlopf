@@ -1,0 +1,5 @@
+klasse: TestOnly
+zweck: Kompakte Abfragen des Assistentenexports prüfen und den Kontextbedarf messen
+pfade:
+crates/depot_lauf/tests/ki_kontext.py
+docs/kaltstart.md

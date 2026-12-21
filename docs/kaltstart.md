@@ -6,6 +6,40 @@ Diese Datei zuerst lesen, wenn ein neuer Bearbeiter (Mensch oder KI) ohne Vorges
 
 `run.cmd` (ohne Argument) prüft alles und schreibt danach `assistant_export_latest.zip` in den Projektordner, auch wenn etwas scheitert. Für eine neue KI-Sitzung genügt diese eine Datei: hochladen und `assistant_handoff_latest.txt` darin lesen lassen. Laufzeitdaten und Zugangsdaten sind nie enthalten.
 
+## Kleine Abfragen für die Entwicklung
+
+Für einen bekannten Stand zuerst den letzten geprüften Commit und die offene Frage nennen.
+Bei GitHub direkt den PR-Diff oder einzelne Zeilen am selben Commit lesen.
+Lokal gibt es eine optionale Kontextprobe mit Python 3.10+ im Projektordner.
+
+```text
+python crates/depot_lauf/tests/ki_kontext.py --export assistant_export_latest.zip
+python crates/depot_lauf/tests/ki_kontext.py --funktion testsumme --pfad crates/depot_lauf/src/export.rs
+python crates/depot_lauf/tests/ki_kontext.py --wort testsumme --radius 4
+python crates/depot_lauf/tests/ki_kontext.py --basis HEAD~1
+python -m unittest crates/depot_lauf/tests/ki_kontext.py
+```
+
+Ohne `--export` gilt der lokale Git-Commit HEAD einschließlich seiner archivierten Quellen.
+Vorgemerkte und ungespeicherte Änderungen fehlen. `--basis` vergleicht zwei Commits direkt
+und nennt bis zu 30 geänderte Pfade aus crates, docs und kodex. Für den geprüften Index
+bei der Suche `--export assistant_export_latest.zip` ergänzen. Prüfstatus und Testzahlen
+stammen dann aus assistant_context.json. Fehlende Angaben bleiben unbekannt.
+
+`--index` zeigt erkannte Funktionsköpfe. `--funktion` sucht freie Rust-Funktionen
+an Spalte eins bis zur ersten einzelnen schließenden Klammer an Spalte eins.
+Das ist eine Näherung. Attribute, Kommentare davor und Methoden fehlen, mehrzeilige
+Zeichenketten können täuschen. Bei Zweifeln mit `--wort` und größerem Radius nachlesen.
+Bereiche enthalten Pfad, erste und letzte Zeile (ab eins, einschließlich) und Text.
+`--limit` begrenzt die Bereiche auf zusammen 6000 JSON-Zeichen als Vorgabe.
+Bei ausgelassenen Bereichen mit `--ab` ab der nächsten Bereichsnummer fortsetzen.
+Passt kein Bereich, Limit erhöhen oder Suche eingrenzen.
+
+Nur bei Bedarf weitere Stellen lesen. Geänderte Regeln, Aufrufer, Tests und die
+unabhängige Prüfung bleiben erforderlich, insbesondere vor Änderungen am Echtgeldpfad.
+Bei der Übergabe genügen Commit, Befund, Prüfstatus und offene Entscheidung.
+Keine zyklischen Statusabfragen.
+
 ## Reihenfolge
 
 1. `README.md` – Zweck, Crates, Leitsatz.
