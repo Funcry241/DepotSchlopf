@@ -95,3 +95,13 @@ Die ersten beiden Zeilen stammen aus demselben Windows-Stapeltest. Die separat w
 Die CPU bleibt für den Depotmodelllauf der Standard. Ein neuer GPU-Vergleich ist für eine deutlich andere Arbeitslast sinnvoll, etwa die 4-Bit-Textkodierung. Deren Messung ist vom WGPU-Training getrennt. Die vorliegenden Läufe messen keine GPU-Auslastung. Die 10 % bleiben ein Ziel für den späteren Hintergrundbetrieb. Die Grenze des Windows-Job-Objekts betrifft die CPU-Zeit.
 
 Quelle für das optionale Backend: [Burn WGPU 0.21.0](https://docs.rs/crate/burn-wgpu/0.21.0/source/README.md).
+
+### Automatischer Windows-Betrieb mit dem privaten P7-Paket
+
+Bei eingeschaltetem NeuroSchlopf genügt das unveränderte Archiv `DepotSchlopf-Neuro2026-P7.zip` im persönlichen Ordner `%USERPROFILE%\Downloads` oder bevorzugt in `%LOCALAPPDATA%\DepotSchlopf\Neuro2026`. Es enthält den privaten Kern und bleibt außerhalb des Projekts. Der Offline-Pilot bleibt separat verwendbar.
+
+Beim vollständigen Neustart mit dem neuen Wächter prüft DepotSchlopf den hinterlegten SHA-256-Abdruck des Archivs. Der erste Bau braucht Rust 1.98, Windows-tar und gegebenenfalls Netz für die in Cargo.lock festgelegten Abhängigkeiten. Er kann mehrere Minuten dauern. Vor dem Dienststart prüft der Wächter das Beenden der Prozessgruppe und die CPU-Grenze. Der CPU-Test verwendet synthetische Daten und benötigt vorübergehend den freien Dienstport. Nur nach erfolgreicher Prüfung liegt das Programm mit dem Prüfbericht unter dem eigenen Abdruck im lokalen Modellordner.
+
+Ein regulärer Neubau bindet den Programmabdruck in den Dienst ein. Bei einem bereits gesicherten Dienst ohne Bindung prüft und baut der Dienst das Paket vor dem Öffnen des Ports für diese Sitzung erneut. Bis zum nächsten regulären Neubau wiederholt sich das beim vollständigen Neustart. Ein laufendes Probeupdate startet keine zusätzliche Sitzungsvorbereitung. Bei einem fehlenden oder veränderten Paket entsteht keine neue Bindung. Der Dienst kann ohne Modell starten.
+
+Unter **Live → NeuroSchlopf** zeigt der Dienst den Zustand. Ein gebundenes Programm wartet auf positive und negative Trainingsfälle sowie spätere Prüfbeispiele. Änderungen innerhalb der Stundenpause werden für den nächsten freien Lauf vorgemerkt. Ein Modelllauf hat höchstens fünf Minuten. Hauptaufträge und Abschalten haben Vorrang. Der lokale Rangvergleich erteilt keine Handelsfreigabe.

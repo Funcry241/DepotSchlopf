@@ -185,6 +185,17 @@ pub(super) fn baustein<T: Clone>(
     verwenden: bool,
     berechnen: impl Fn() -> T,
 ) -> Option<T> {
+    lesbarer_baustein(d, jetzt, feld, verwenden, || Some(berechnen()))
+}
+
+/// Eine vorübergehende Lesesperre darf keinen leeren Stand im Speicher hinterlassen.
+pub(super) fn lesbarer_baustein<T: Clone>(
+    d: &Dienst,
+    jetzt: Zeitpunkt,
+    feld: fn(&mut Speicher) -> &mut Option<T>,
+    verwenden: bool,
+    berechnen: impl Fn() -> Option<T>,
+) -> Option<T> {
     for _ in 0..2 {
         let version = {
             let mut s = lesen(d, jetzt);
@@ -193,7 +204,7 @@ pub(super) fn baustein<T: Clone>(
             }
             s.betrieb
         };
-        let ergebnis = berechnen();
+        let ergebnis = berechnen()?;
         let mut s = lesen(d, jetzt);
         if s.betrieb == version {
             *feld(&mut s) = Some(ergebnis.clone());

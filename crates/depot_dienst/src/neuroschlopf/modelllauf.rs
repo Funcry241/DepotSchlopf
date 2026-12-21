@@ -20,29 +20,53 @@ fn bereit(s: &Lernstand) -> bool {
     s.mit_bezug > 0 && s.ohne_bezug > 0 && s.prueffaelle > 0
 }
 
-pub(super) fn nach_vergleich(
-    d: &Dienst,
-    daten: &Path,
-    jetzt: Zeitpunkt,
-    letzter: &mut Option<Instant>,
-) {
-    if !cfg!(windows) || option_env!("DEPOT_NEURO_WORKER_SHA256").is_none() {
+#[derive(Default)]
+pub(super) struct Plan {
+    letzter: Option<Instant>,
+    offen: bool,
+}
+impl Plan {
+    pub(super) fn pruefen(&mut self, d: &Dienst, daten: &Path, jetzt: Zeitpunkt, neu: bool) {
+        self.offen |= neu;
+        if self.offen && faellig(self.letzter) && frei(d, daten) {
+            self.offen = false;
+            nach_vergleich(d, daten, jetzt, &mut self.letzter);
+        }
+    }
+}
+
+fn faellig(letzter: Option<Instant>) -> bool {
+    letzter.is_none_or(|t| t.elapsed() >= ABSTAND)
+}
+
+fn nach_vergleich(d: &Dienst, daten: &Path, jetzt: Zeitpunkt, letzter: &mut Option<Instant>) {
+    if !cfg!(windows) {
         return;
     }
-    if letzter.is_some_and(|t| t.elapsed() < ABSTAND) || !frei(d, daten) {
+    if crate::waechter::neuro::bindung().is_none() {
+        melden(
+            d,
+            "Kein Modellprogramm gebunden. Geprüftes P7-Paket im Downloadordner ablegen und DepotSchlopf neu starten.",
+        );
+        return;
+    }
+    if !faellig(*letzter) || !frei(d, daten) {
         return;
     }
     let Some(tag) = jetzt.frankfurt_tag() else {
         return;
     };
     let Ok(Some(s)) = neuromodell::lernstand(daten, tag) else {
-        melden(d, "Trainingsdaten nicht bestätigt.");
+        melden(
+            d,
+            "Modellprogramm gebunden. Trainingsdaten nicht bestätigt.",
+        );
         return;
     };
     if !bereit(&s) {
         melden(
             d,
-            "Wartet auf beide Trainingsklassen und spätere Prüffälle.",
+            "Modellprogramm gebunden. Wartet auf beide Trainingsklassen und spätere Prüffälle.",
         );
         return;
     }
@@ -132,6 +156,14 @@ fn messung(ort: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn aufgeschobener_lauf_bleibt_bis_zum_stundenabstand_offen() {
+        let jetzt = Instant::now();
+        assert!(faellig(None));
+        assert!(!faellig(Some(jetzt)));
+        assert!(faellig(jetzt.checked_sub(ABSTAND)));
+    }
+
     #[test]
     fn keine_erfundene_cpu_bei_unvollstaendiger_messung() -> Result<(), String> {
         let ort = std::env::temp_dir().join(format!("depot-cpu-{}", std::process::id()));

@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Monatswerte und Papierzeiger bei belegtem Journal zusammenhalten
+pfade:
+crates/depot_dienst/src/analyse/instrumente.rs
+crates/depot_dienst/src/anzeige.rs
+crates/depot_dienst/src/depotseite.rs
+crates/depot_dienst/tests/update.rs

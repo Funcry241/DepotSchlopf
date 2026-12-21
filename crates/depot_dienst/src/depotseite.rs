@@ -181,15 +181,7 @@ fn kurz(
     };
     Kurz {
         html,
-        rendite: lage.gesamt.zip(startgeld).and_then(|(wert, start)| {
-            if lage.kurse_vom.is_none() && !lage.toepfe.iter().all(|t| t.positionen.is_empty()) {
-                return None;
-            }
-            Some((
-                depot_lage::vergleich::rendite_bp(start, wert)?,
-                lage.kurse_vom,
-            ))
-        }),
+        rendite: rendite(lage, startgeld),
         gesamt: lage.gesamt,
         heute,
         erfolg: lage
@@ -197,6 +189,18 @@ fn kurz(
             .zip(startgeld)
             .and_then(|(g, s)| g.checked_sub(s)),
     }
+}
+
+pub(crate) fn rendite(lage: &DepotLage, startgeld: Option<Cent>) -> Option<(i64, Option<Datum>)> {
+    lage.gesamt.zip(startgeld).and_then(|(wert, start)| {
+        if lage.kurse_vom.is_none() && !lage.toepfe.iter().all(|t| t.positionen.is_empty()) {
+            return None;
+        }
+        Some((
+            depot_lage::vergleich::rendite_bp(start, wert)?,
+            lage.kurse_vom,
+        ))
+    })
 }
 
 pub(crate) fn papier_kurz(d: &crate::Dienst, jetzt: Zeitpunkt) -> Option<Kurz> {

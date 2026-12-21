@@ -173,3 +173,58 @@ pub fn prozess_sperre() -> Result<Option<std::fs::File>, String> {
         Err(std::fs::TryLockError::Error(e)) => Err(format!("Wächtersperre nicht verwendbar: {e}")),
     }
 }
+
+pub(crate) mod neuro;
+
+/// Bindung nur aus dem geprüften Paket oder aus diesem bereits gebundenen Wächter.
+pub fn modellbindung(wurzel: &Path) -> Option<String> {
+    match neuro::vorbereiten(wurzel) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "[Neuro2026] Vorbereitung fehlgeschlagen: {e}. Dienst startet ohne neuen Modellprozess."
+            );
+            None
+        }
+    }
+}
+
+fn worker_bauen(quelle: &Path) -> std::io::Result<()> {
+    for schritt in ["test", "build"] {
+        let mut c = std::process::Command::new("cargo");
+        c.current_dir(quelle)
+            .env("CARGO_TARGET_DIR", quelle.join("target"))
+            .env("RUSTUP_TOOLCHAIN", "1.98.0")
+            .env_remove("NEURO_TESTKIND")
+            .args([
+                schritt,
+                "--locked",
+                "--release",
+                "--jobs",
+                "2",
+                "--bin",
+                "depot-neuro-worker",
+                "--features",
+                "windows-abnahme",
+            ]);
+        if schritt == "test" {
+            c.args(["--", "--test-threads=1"]);
+        }
+        if !c.status()?.success() {
+            return Err(std::io::Error::other(
+                "Modellbau oder Gruppentest fehlgeschlagen",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Der gesicherte Dienst bleibt unverändert. Die Bindung gilt nur für diesen Prozess.
+pub fn modell_fuer_gesicherten_stand(wurzel: &Path) {
+    if cfg!(windows)
+        && !crate::rueckfall::offen_pfad(wurzel).exists()
+        && crate::programmstand::startklar(wurzel).is_ok()
+    {
+        neuro::vorbereite_sitzung(wurzel);
+    }
+}

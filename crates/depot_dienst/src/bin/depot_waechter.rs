@@ -44,10 +44,12 @@ const NEUSTARTS_MAX: u32 = 20;
 
 /// Baut den Dienst und nennt seine Programmdatei. Der Waechter startet sie direkt, nicht ueber
 /// `cargo run`: So beendet er bei abgelaufener Frist wirklich den Dienst und nicht nur Cargo.
-fn baue(wurzel: &Path) -> Option<PathBuf> {
-    let aus = depot_dienst::waechter::baubefehl(wurzel)
-        .stderr(Stdio::inherit())
-        .output();
+fn baue(wurzel: &Path, bindung: Option<&str>) -> Option<PathBuf> {
+    let mut bau = depot_dienst::waechter::baubefehl(wurzel);
+    if let Some(sha) = bindung {
+        bau.env("DEPOT_NEURO_WORKER_SHA256", sha);
+    }
+    let aus = bau.stderr(Stdio::inherit()).output();
     match aus {
         Ok(a) if a.status.success() => {
             let p = programm_aus_bau(&String::from_utf8_lossy(&a.stdout));
@@ -204,9 +206,10 @@ fn main() -> ExitCode {
         }
         // Der Baum vor dem Bau: Nur wenn er danach noch derselbe ist, wird gesichert.
         let baum = programmstand::sauberer_baum(&wurzel).ok();
-        let gebaut = baue(&wurzel).or_else(|| {
+        let bindung = depot_dienst::waechter::modellbindung(&wurzel);
+        let gebaut = baue(&wurzel, bindung.as_deref()).or_else(|| {
             zuruecksetzen(&wurzel, "Bau des neuen Stands gescheitert")
-                .then(|| baue(&wurzel))
+                .then(|| baue(&wurzel, None))
                 .flatten()
         });
         let Some(programm) = gebaut else {
