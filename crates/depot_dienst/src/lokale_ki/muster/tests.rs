@@ -145,33 +145,35 @@ fn these_nur_vorab_und_messung_nur_einmal() -> Result<(), String> {
         chance: 60,
         ergebnis: Err("offen"),
     };
-    let these = These {
-        nr: 7,
-        wer: depot_kern::BeraterId::Maus,
-        start,
-        szenario: Szenario {
-            isin: Isin::neu("DE0006231004").map_err(|_| "ISIN")?,
-            anlass: "Engpass".into(),
-            risiko: "Lieferkette",
-            eingepreist: "teilweise".into(),
-            basis: "Erholung".into(),
-            gegenfall: "Ausfall".into(),
-            signal: "Lieferzeit".into(),
-            widerlegung: "Stillstand".into(),
-            plan: "prüfen",
-            dann: "meiden",
-            chance3: 60,
-            chance6: 60,
-        },
-        fristen: [
-            frist(3, Datum::neu(2026, 12, 1).ok_or("Ziel")?),
-            frist(6, Datum::neu(2027, 3, 1).ok_or("Ziel")?),
-        ],
+    let these = |nr| {
+        Ok::<_, String>(These {
+            nr,
+            wer: depot_kern::BeraterId::Maus,
+            start,
+            szenario: Szenario {
+                isin: Isin::neu("DE0006231004").map_err(|_| "ISIN")?,
+                anlass: "Engpass".into(),
+                risiko: "Lieferkette",
+                eingepreist: "teilweise".into(),
+                basis: "Erholung".into(),
+                gegenfall: "Ausfall".into(),
+                signal: "Lieferzeit".into(),
+                widerlegung: "Stillstand".into(),
+                plan: "prüfen",
+                dann: "meiden",
+                chance3: 60,
+                chance6: 60,
+            },
+            fristen: [
+                frist(3, Datum::neu(2026, 12, 1).ok_or("Ziel")?),
+                frist(6, Datum::neu(2027, 3, 1).ok_or("Ziel")?),
+            ],
+        })
     };
     let mut b = Bilanz {
         laeufe: vec![Lauf {
             tag,
-            thesen: vec![these],
+            thesen: vec![these(7)?],
         }],
         ..Bilanz::default()
     };
@@ -184,22 +186,25 @@ fn these_nur_vorab_und_messung_nur_einmal() -> Result<(), String> {
         journal: b"vorher\nnachher\n",
     };
     let lauf = |b: &Bilanz, s: &Stand<'_>| register::erfassen(&ort, b, s, &mut || Ok(()));
-    assert_eq!(lauf(&b, &nach)?, (0, 0));
-    assert_eq!(lauf(&b, &vor)?, (2, 0));
+    assert_eq!(lauf(&b, &nach)?, (0, 0, 0));
+    assert_eq!(lauf(&b, &vor)?, (2, 0, 0));
     erste(&mut b)?.fristen[0].ergebnis = Ok(Messung {
         abstand_bp: 10,
         besser: true,
         brier: 1600,
     });
-    assert_eq!(lauf(&b, &nach)?, (2, 1));
-    assert_eq!(lauf(&b, &nach)?, (2, 1));
+    assert_eq!(lauf(&b, &nach)?, (2, 1, 0));
+    assert_eq!(lauf(&b, &nach)?, (2, 1, 0));
     erste(&mut b)?.fristen[0].ergebnis = Ok(Messung {
         abstand_bp: 20,
         besser: true,
         brier: 1600,
     });
-    assert!(lauf(&b, &nach).is_err());
+    assert_eq!(lauf(&b, &nach)?, (2, 0, 1));
     erste(&mut b)?.szenario.gegenfall.clear();
-    assert!(lauf(&b, &vor).is_err());
+    b.laeufe.first_mut().ok_or("Lauf")?.thesen.push(these(8)?);
+    assert_eq!(lauf(&b, &vor)?, (2, 0, 2));
+    assert_eq!(lauf(&b, &nach)?, (2, 0, 2));
+    assert!(register::erfassen(&ort, &b, &nach, &mut || Err("Stopp".into())).is_err());
     std::fs::remove_dir_all(ort).map_err(|e| e.to_string())
 }

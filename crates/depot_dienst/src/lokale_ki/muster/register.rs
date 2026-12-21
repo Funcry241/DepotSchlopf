@@ -9,8 +9,9 @@ pub(super) fn erfassen(
     b: &Bilanz,
     stand: &Stand<'_>,
     schritt: &mut impl FnMut() -> Result<(), String>,
-) -> Result<(usize, usize), String> {
+) -> Result<(usize, usize, usize), String> {
     let tag = stand.zeit.frankfurt_tag().ok_or("Tag fehlt")?;
+    let mut abgewiesen = 0_usize;
     let mut fest = 0_usize;
     let mut fertig = 0_usize;
     for lauf in &b.laeufe {
@@ -18,8 +19,16 @@ pub(super) fn erfassen(
             let pfad = ort.join(format!("these-{}-{:?}", t.nr, t.wer));
             for f in &t.fristen {
                 schritt()?;
-                if lauf.tag > tag || !sichern(&pfad, lauf.tag, t, f, stand)? {
+                if lauf.tag > tag {
                     continue;
+                }
+                match sichern(&pfad, lauf.tag, t, f, stand)? {
+                    Sicherung::ZuSpaet => continue,
+                    Sicherung::Konflikt => {
+                        abgewiesen = abgewiesen.saturating_add(1);
+                        continue;
+                    }
+                    Sicherung::Fest => {}
                 }
                 fest = fest.saturating_add(1);
                 if tag >= f.ziel
@@ -38,13 +47,16 @@ pub(super) fn erfassen(
                         m.brier,
                         sha256_hex(grund(lauf.tag, t).as_bytes())
                     );
-                    aufloesen(&ergebnis, &text)?;
+                    if !aufloesen(&ergebnis, &text)? {
+                        abgewiesen = abgewiesen.saturating_add(1);
+                        continue;
+                    }
                     fertig = fertig.saturating_add(1);
                 }
             }
         }
     }
-    Ok((fest, fertig))
+    Ok((fest, fertig, abgewiesen))
 }
 
 fn grund(tag: Datum, t: &These) -> String {
@@ -64,13 +76,19 @@ fn grund(tag: Datum, t: &These) -> String {
     )
 }
 
+enum Sicherung {
+    ZuSpaet,
+    Konflikt,
+    Fest,
+}
+
 fn sichern(
     pfad: &Path,
     tag: Datum,
     t: &These,
     f: &Frist,
     stand: &Stand<'_>,
-) -> Result<bool, String> {
+) -> Result<Sicherung, String> {
     let fall = Fall {
         isin: &t.szenario.isin,
         start: t.start,
@@ -81,17 +99,20 @@ fn sichern(
         besser: f.ergebnis.as_ref().ok().map(|m| m.besser),
     };
     let chance = u64::from(f.chance);
-    if let Some((zeit, alt)) = ablage::lesen(pfad, &fall, stand)? {
+    let Ok(beleg) = ablage::lesen(pfad, &fall, stand) else {
+        return Ok(Sicherung::Konflikt);
+    };
+    if let Some((zeit, alt)) = beleg {
         if zeit.frankfurt_tag().is_none_or(|d| d < tag)
             || alt.chance != chance
             || alt.grund != grund(tag, t)
         {
-            return Err("Papierthese hat sich geändert".into());
+            return Ok(Sicherung::Konflikt);
         }
-        return Ok(true);
+        return Ok(Sicherung::Fest);
     }
     if stand.zeit.frankfurt_tag().is_none_or(|d| d >= t.start) || f.ergebnis.is_ok() {
-        return Ok(false);
+        return Ok(Sicherung::ZuSpaet);
     }
     std::fs::create_dir_all(pfad).map_err(|e| e.to_string())?;
     ablage::festhalten(
@@ -104,15 +125,15 @@ fn sichern(
             grund: grund(tag, t),
         },
     )?;
-    Ok(true)
+    Ok(Sicherung::Fest)
 }
 
-fn aufloesen(pfad: &Path, text: &str) -> Result<(), String> {
-    if let Some(alt) = datei(pfad, 1024).map_err(|e| e.to_string())? {
-        if alt != text {
-            return Err("Abweichende Messung zur Papierthese".into());
-        }
-        return Ok(());
+fn aufloesen(pfad: &Path, text: &str) -> Result<bool, String> {
+    let Ok(beleg) = datei(pfad, 1024) else {
+        return Ok(false);
+    };
+    if let Some(alt) = beleg {
+        return Ok(alt == text);
     }
     let mut neu = OpenOptions::new()
         .write(true)
@@ -121,5 +142,6 @@ fn aufloesen(pfad: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     neu.write_all(text.as_bytes())
         .and_then(|()| neu.sync_all())
+        .map(|()| true)
         .map_err(|e| e.to_string())
 }
