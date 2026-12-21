@@ -7,6 +7,34 @@ use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::{MutexGuard, PoisonError};
 
+pub(crate) const BUDGET_BELEGT: &str = "Das gemeinsame Journal ist gerade belegt. Budget und Schlüsselstatus werden beim nächsten Abruf geprüft.";
+
+/// Nur für die Anzeige. Eine exklusive Sperre erlaubt weder eine Buchung
+/// noch die ungeprüfte Übernahme eines früheren Standes.
+pub(crate) fn gemeinsames_journal<T>(
+    d: &Dienst,
+    auslesen: impl FnOnce(&depot_journal::Stand) -> T,
+) -> Result<T, depot_journal::JournalFehler> {
+    use depot_journal::{Journal, JournalFehler};
+    const GRENZE: u64 = 32 * 1024 * 1024;
+    let pfad = d.wurzel.join("daten/journal.txt");
+    let mut cache = d
+        .depot_lesecache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    match cache.lese_anzeige(&pfad, u64::MAX) {
+        Ok((stand, _)) => Ok(auslesen(stand)),
+        // Nur Systeme ohne obligatorische Byte-Sperre können kalt nachlesen.
+        Err(JournalFehler::Belegt) if !cfg!(windows) => {
+            drop(cache);
+            Journal::pruefe_im_hintergrund(&pfad, GRENZE, &mut || Ok(()), |stand, _, _, _, _| {
+                auslesen(stand)
+            })
+        }
+        Err(fehler) => Err(fehler),
+    }
+}
+
 pub(crate) struct Anzeigestand<B> {
     quelle: Option<u64>,
     version: u64,

@@ -515,22 +515,30 @@ pub(crate) struct Budgetstatus {
 }
 
 pub(crate) fn budgetstatus(d: &Dienst) -> Option<Budgetstatus> {
-    let konto = beleg::lade_bereich(d).ok()?;
+    budgetanzeige(d).ok()
+}
+
+/// Nur die Aufgabenliste und der lesende Export nutzen diese Anzeige.
+pub(crate) fn budgetanzeige(d: &Dienst) -> Result<Budgetstatus, &'static str> {
+    const FEHLER: &str = "Echtgeld · Prüfe KI-Budget und Freigabeschlüssel in der Einrichtung.";
+    let konto = beleg::lade_bereich(d).map_err(|_| FEHLER)?;
     let daten = d.wurzel.join("daten");
     let pfad = daten.join("journal.txt");
-    let (stand, register) = if Journal::eingerichtet(&pfad).ok()? {
-        let mut cache = d
-            .depot_lesecache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (s, _) = cache.lesen(&pfad, u64::MAX).ok()?;
-        let budget = depot_journal::ki_einstellungen::budget_laden_mit_stand(&daten, s).ok()?;
-        let register = beleg::lade_register(&budget, &konto).ok()?;
+    let (stand, register) = if Journal::eingerichtet(&pfad).map_err(|_| FEHLER)? {
+        let budget = crate::anzeige::gemeinsames_journal(d, |s| {
+            depot_journal::ki_einstellungen::budget_laden_mit_stand(&daten, s)
+        })
+        .map_err(|e| match e {
+            depot_journal::JournalFehler::Belegt => crate::anzeige::BUDGET_BELEGT,
+            _ => FEHLER,
+        })?
+        .map_err(|_| FEHLER)?;
+        let register = beleg::lade_register(&budget, &konto).map_err(|_| FEHLER)?;
         (budget, register)
     } else {
-        beleg::lade_freigabestand(&daten, &konto).ok()?
+        beleg::lade_freigabestand(&daten, &konto).map_err(|_| FEHLER)?
     };
-    Some(Budgetstatus {
+    Ok(Budgetstatus {
         schluessel_vorhanden: register
             .as_ref()
             .is_some_and(|r| r.aktive().next().is_some()),

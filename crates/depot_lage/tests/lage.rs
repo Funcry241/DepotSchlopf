@@ -800,6 +800,23 @@ fn papierkonto_ohne_journal_ist_halt() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn lage_und_weiterer_leser_koennen_gleichzeitig_lesen() -> Result<(), String> {
+    let ort = Ort::neu()?;
+    let datei = fs::File::open(&ort.journal).map_err(|e| e.to_string())?;
+    datei.try_lock_shared().map_err(|e| e.to_string())?;
+    assert!(mit_journal(&ort.dir, |z| matches!(z, Zugang::Offen(_))));
+    assert!(matches!(
+        Journal::oeffnen(&ort.journal),
+        Err(depot_journal::JournalFehler::Belegt)
+    ));
+    drop(datei);
+    let schreiber = ort.oeffnen()?;
+    assert!(mit_journal(&ort.dir, |z| matches!(z, Zugang::Belegt)));
+    drop(schreiber);
+    Ok(())
+}
+
 /// Ohne jede Spur ist der Bestand neu; mit eingerichtetem Journal ist er offen; hat ein Lauf
 /// das Journal, ist er belegt.
 #[test]

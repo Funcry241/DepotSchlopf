@@ -94,7 +94,7 @@ pub use depot_sim::vorschau::{
 };
 pub use tage::{KiBeitrag, TagErgebnis, TagStand};
 pub use zugang::{
-    DatenprobeFehler, PAPIERKONTO, anbieterprotokoll, ki_halt, mit_journal,
+    DatenprobeFehler, PAPIERKONTO, anbieterprotokoll, ki_halt, mit_anzeigecache, mit_journal,
     mit_journal_und_eintraegen, mit_lesecache, sperrdateien, update_datenprobe,
 };
 

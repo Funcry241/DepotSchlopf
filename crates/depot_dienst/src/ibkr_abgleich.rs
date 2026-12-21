@@ -326,7 +326,7 @@ pub(crate) fn papierdepot_stand(
         .papierabgleich_lesecache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (stand, _) = cache.lesen(&pfad, u64::MAX)?;
+    let (stand, _) = cache.lese_anzeige(&pfad, u64::MAX)?;
     stand
         .ibkr_papier_ueberschuss(konto)
         .map_err(|grund| JournalFehler::Abgelehnt(grund.into()))?;

@@ -36,7 +36,7 @@ fn journal_mit_sperre<T>(
     let mut leser = cache.lock().unwrap_or_else(PoisonError::into_inner);
     // Wie die Depotseite denselben bereits geprüften Papierstand verwenden.
     let limit = if echt { 32 * 1024 * 1024 } else { u64::MAX };
-    let (stand, zeilen) = match leser.lesen(&pfad, limit) {
+    let (stand, zeilen) = match leser.lese_anzeige(&pfad, limit) {
         Ok(daten) => daten,
         Err(depot_journal::JournalFehler::Belegt) => {
             *belegt = true;
@@ -857,6 +857,9 @@ mod tests {
         assert!(!text.contains("zaehlwerk") && !text.contains("Monatsdaten fehlen"));
         drop(sperre);
         assert!(html(&d, jetzt, "profil=papier").contains("zaehlwerk"));
+        let sperre = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        assert!(journal(&d, false, |_, _| ()).is_some());
+        drop(sperre);
         drop(d);
         std::fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
     }

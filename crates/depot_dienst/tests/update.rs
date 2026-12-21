@@ -2515,13 +2515,14 @@ test('Lagezeile übernimmt nur den übereinstimmenden Aufgabenstand und erholt s
   const b=browser({takt:true,parts:3,known:null,tafel,urls:['/teil/aufgabenliste','/teil/lage?seite=papier','/teil/journal'],
     response:url=>url==='/teil/takt'?reply(health()+'<i data-version="1-1-'+stand+'"></i>'):
       reply('<a class="lage-papier" id="aufgaben-alle">Aufgaben</a>'+stand)});
-  const link={textContent:''},liste={dataset:{aufgabenbild:'2'}};
+  const link={textContent:'',dataset:{}},liste={dataset:{aufgabenbild:'2'}};
   const suche=b.document.querySelector;
   b.document.querySelector=s=>s==='.lagezeile a[href="/aufgaben"]'?link:suche(s);
   b.document.querySelectorAll=s=>{if(s!=='[data-aufgabenbild]')return [];pruefungen++;return [tafel,liste];};
   await b.advance(0);
   assert.equal(b.document.body['data-aufgabenwechsel'],true);
-  assert.match(link.textContent,/unvollständig/);
+  assert.equal(link.textContent,'Daten werden aktualisiert');
+  assert.equal(link.dataset.aufgabenstatus,'lesen');
   assert.equal(pruefungen,1);
   stand++;
   tafel.dataset.aufgabenbild='2';
@@ -2529,15 +2530,21 @@ test('Lagezeile übernimmt nur den übereinstimmenden Aufgabenstand und erholt s
   await b.advance(2000);
   assert.equal(b.document.body['data-aufgabenwechsel'],false);
   assert.match(link.textContent,/unvollständig/);
+  assert.equal(link.dataset.aufgabenstatus,'fehler');
+  stand++;tafel.dataset.aufgabenstatus='lesen';
+  await b.advance(2000);
+  assert.equal(link.textContent,'Daten werden aktualisiert');
   stand++;tafel.dataset.luecke='false';
   await b.advance(2000);
   assert.equal(link.textContent,'Für dich ist nichts offen');
+  assert.equal(link.dataset.aufgabenstatus,'frei');
   stand++;tafel.dataset.faellig='1';
   await b.advance(2000);
   assert.equal(link.textContent,'1 Aufgabe für dich');
-  assert.equal(pruefungen,4);
+  assert.equal(link.dataset.aufgabenstatus,'frage');
+  assert.equal(pruefungen,5);
   await b.advance(10000);
-  assert.equal(pruefungen,4,'Kein erneutes Durchsuchen der Seite im Leerlauf');
+  assert.equal(pruefungen,5,'Kein erneutes Durchsuchen der Seite im Leerlauf');
 });
 test('Gemischte Aufgaben laden nur die betroffenen Teilansichten nach',async()=>{
   const tafel={dataset:{aufgabenbild:'1',faellig:'0'},querySelectorAll:()=>[]};
@@ -3059,7 +3066,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
         lage.style.width=breite+'px';
         link.textContent=original;
         const start=y();
-        for(const text of ['Aufgaben unvollständig · prüfen','1 Aufgabe für dich','12 Aufgaben für dich',original]){
+        for(const text of ['Daten werden aktualisiert','Offene Aufgaben ansehen','Aufgaben unvollständig · prüfen','1 Aufgabe für dich','12 Aufgaben für dich',original]){
           link.textContent=text;
           if(Math.abs(y()-start)>1 || p.scrollWidth>p.clientWidth+1 ||
              (breite===1440 && (p.clientWidth<1400 || link.getBoundingClientRect().top-p.getBoundingClientRect().top>2))){
@@ -3219,7 +3226,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     function messen(n){
       if(n===1 || n===4){
         const gemischt=document.body.hasAttribute('data-aufgabenwechsel');
-        const offen=document.querySelector('.lagezeile p a').textContent.includes('unvollständig');
+        const offen=document.querySelector('.lagezeile p a').textContent.includes('Daten werden aktualisiert');
         const gruen=getComputedStyle(document.querySelector('.aufgabenbefund .erledigt')).display!=='none';
         if(gemischt!==(n===1) || offen!==gemischt || gruen===gemischt){
           document.title='Uneinheitliche Aufgaben '+n;return;

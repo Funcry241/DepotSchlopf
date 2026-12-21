@@ -484,6 +484,29 @@ impl Lesecache {
         Ok(&alt.stand)
     }
 
+    /// Ausschließlich für Anzeigen. Bei belegter Datei dürfen Stand und
+    /// Einträge nur zusammen aus derselben bestätigten Version stammen.
+    /// Für Buchungen, Zeitplan, Auftrags- und Freigabeprüfungen gilt weiter `lesen`.
+    ///
+    /// # Errors
+    /// Gibt die Lesesperre weiter, falls kein passender geprüfter Stand vorliegt.
+    /// Andere Lesefehler werden nie durch frühere Werte ersetzt.
+    pub fn lese_anzeige(
+        &mut self,
+        pfad: &Path,
+        limit: u64,
+    ) -> Result<GelesenerJournalstand<'_>, JournalFehler> {
+        match self.lesen(pfad, limit) {
+            Ok(_) => {}
+            Err(JournalFehler::Belegt) => {
+                self.anzeige_bei_sperre(pfad, limit.min(32 * 1024 * 1024))?;
+            }
+            Err(fehler) => return Err(fehler),
+        }
+        let stand = self.stand.as_ref().ok_or(JournalFehler::Belegt)?;
+        Ok((&stand.stand, &stand.eintraege))
+    }
+
     /// Liest unter geteilter Sperre. Ein bestätigter Anhang wird ab der letzten
     /// bekannten Kette geprüft. Der erste Zugriff und die regelmäßige
     /// Vollprüfung prüfen die ganze Datei.
