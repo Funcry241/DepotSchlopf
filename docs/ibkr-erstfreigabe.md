@@ -12,6 +12,8 @@ Unter **Deine Aufgaben → Weg zum Echtgeld** zeigt DepotSchlopf den nächsten S
 
 Nach erfolgreichem Echtabgleich fragt der Sammler in derselben Sitzung die EUNL-Kontraktdetails ab. Im Tätigkeitsprotokoll des Abgleichs steht **EUNL-Kontrakt** mit dem Ergebnis. „Bestätigt“ verlangt eine eindeutige Antwort zur hinterlegten conId, mindestens eine gemeldete ISIN, ausschließlich IE00B4L5Y983, EUR und IBIS oder IBIS2 als Primärbörse. „Offen“ lässt den Kontoabgleich bestehen. Die Auskunft braucht keinen laufenden Handel und löst keine Order aus. Beim Versand gelten alle Prüfungen erneut.
 
+Fehlt nur die Primärbörse, fragt der Sammler einmal mit derselben conId über SMART nach. Die Antwort muss für sich allein alle Merkmale bestätigen. Eine abweichende Primärbörse bleibt offen, auch wenn Xetra unter den möglichen Handelsplätzen steht. Die Meldung trennt beide Angaben.
+
 **Wenn die Kontoart unklar bleibt**, prüfe im IBKR Client Portal unter [Profilmenü → Einstellungen → Kontokonfiguration → Kontoart](https://www.ibkrguides.com/clientportal/accounttype.htm) den Eintrag für das zugeordnete Konto. Ändere dort nichts. Bei Margin bleibt der Handel gesperrt. Steht dort Cash, führt die Aufgabe zum technischen Befund für den IBKR-Support. Das Gateway-Feld [TradingType-S](https://www.interactivebrokers.com/docs/tws-api/doc/accounts/updates) muss die Kontoart eindeutig bestätigen. Wiederholungen einer unbekannten Kennung wie `STKCASH` ersetzen diese Bestätigung nicht.
 
 Ein bewusst ausgeschalteter automatischer Abgleich bleibt aus. Du findest die Einstellung unter **Echtgeld → Einrichtung → Prüfen, welches Konto angemeldet ist**. Nach dem Ausschalten ist für den Handel wieder eine persönliche Freigabe nötig.
