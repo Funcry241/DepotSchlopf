@@ -14,7 +14,9 @@ Nach erfolgreichem Echtabgleich fragt der Sammler in derselben Sitzung die EUNL-
 
 Fehlt nur die Primärbörse, fragt der Sammler einmal mit derselben conId über SMART nach. Die Antwort muss für sich allein alle Merkmale bestätigen. Eine abweichende Primärbörse bleibt offen, auch wenn Xetra unter den möglichen Handelsplätzen steht. Die Meldung trennt beide Angaben.
 
-**Wenn die Kontoart unklar bleibt**, prüfe im IBKR Client Portal unter [Profilmenü → Einstellungen → Kontokonfiguration → Kontoart](https://www.ibkrguides.com/clientportal/accounttype.htm) den Eintrag für das zugeordnete Konto. Ändere dort nichts. Bei Margin bleibt der Handel gesperrt. Steht dort Cash, führt die Aufgabe zum technischen Befund für den IBKR-Support. Das Gateway-Feld [TradingType-S](https://www.interactivebrokers.com/docs/tws-api/doc/accounts/updates) muss die Kontoart eindeutig bestätigen. Wiederholungen einer unbekannten Kennung wie `STKCASH` ersetzen diese Bestätigung nicht.
+**Cash im Wertpapierbereich.** Meldet das Gateway beim aktuellen Abgleich im Feld [TradingType-S](https://www.interactivebrokers.com/docs/tws-api/doc/accounts/updates) genau `STKCASH`, akzeptiert DepotSchlopf das als Cash für den Wertpapierbereich. Der Wert muss zum frischen Beleg für das zugeordnete Echtkonto passen. Ein alter Eintrag genügt nicht. Die Einstufung sagt nichts über die Marginfähigkeit anderer Kontosegmente aus.
+
+**Wenn die Kontoart unklar bleibt**, prüfe im IBKR Client Portal unter [Profilmenü → Einstellungen → Kontokonfiguration → Kontoart](https://www.ibkrguides.com/clientportal/accounttype.htm) den Eintrag für das zugeordnete Konto. Ändere dort nichts. Bei Margin bleibt der Handel gesperrt. Steht dort Cash, führt die Aufgabe zum technischen Befund für den IBKR-Support.
 
 Ein bewusst ausgeschalteter automatischer Abgleich bleibt aus. Du findest die Einstellung unter **Echtgeld → Einrichtung → Prüfen, welches Konto angemeldet ist**. Nach dem Ausschalten ist für den Handel wieder eine persönliche Freigabe nötig.
 
