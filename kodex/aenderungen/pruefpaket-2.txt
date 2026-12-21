@@ -1,0 +1,6 @@
+klasse: DokuOnly
+zweck: Lokale Prüfhilfe für unabhängige Reviews mit Änderungsvergleich und kompakter Übergabe dokumentieren
+pfade:
+docs/entwicklung/pruefpaket.py
+docs/entwicklung/pruefpaket_test.py
+docs/kaltstart.md
