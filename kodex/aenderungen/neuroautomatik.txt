@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Privates Neuro2026-Paket vor dem Windows-Dienststart prüfen und Modellprogramm an den Bau binden
+pfade:
+crates/depot_dienst/src/bin/depot_waechter.rs
+crates/depot_dienst/src/main.rs
+crates/depot_dienst/src/neuroschlopf.rs
+crates/depot_dienst/src/neuroschlopf/modelllauf.rs
+crates/depot_dienst/src/waechter.rs
+crates/depot_dienst/src/waechter/neuro.rs
+crates/depot_dienst/src/werkbank.rs
+docs/neuroschlopf/prueffaelle.md

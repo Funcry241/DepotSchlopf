@@ -3115,20 +3115,23 @@ mod neuro_vorrang_tests {
     }
 }
 
-/// Ausschließlich das beim Dienstbau gebundene Begleitprogramm im selben Ordner.
+/// Nur das beim Dienstbau gebundene Programm im privaten Modellordner oder neben dem Dienst.
 /// Der Windows-Aufseher beendet seine Prozessgruppe beim Schließen des Job-Handles.
 pub(crate) fn modellschritt(
     ort: &Path,
     op: &str,
     erlaubt: impl Fn() -> bool,
 ) -> Result<(), String> {
-    let sha = option_env!("DEPOT_NEURO_WORKER_SHA256").ok_or("Modellprogramm fehlt")?;
+    let sha = crate::waechter::neuro::bindung().ok_or("Modellprogramm fehlt")?;
     if !cfg!(windows) || !matches!(op, "train" | "rank") || !erlaubt() {
         return Err("Modelllauf gesperrt".into());
     }
-    let exe = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name("depot-neuro-worker.exe");
+    let exe = match crate::waechter::neuro::programm(sha) {
+        Some(p) => p,
+        None => std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name("depot-neuro-worker.exe"),
+    };
     let mut optionen = OpenOptions::new();
     optionen.read(true);
     #[cfg(windows)]
