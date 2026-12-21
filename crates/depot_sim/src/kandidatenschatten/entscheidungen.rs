@@ -7,7 +7,7 @@ use depot_kern::{Boerse, Isin, TopfId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-type Tage = BTreeMap<Datum, Vec<i64>>;
+type Tage = BTreeMap<Datum, Vec<(i64, i64)>>;
 type Gruppen = BTreeMap<(&'static str, &'static str, u8), Tage>;
 fn mittel(werte: &[i64]) -> Option<i64> {
     let summe = werte
@@ -58,6 +58,10 @@ fn bargeld(m: &Markt<'_>, von: Datum, h: u8) -> Option<i64> {
     start.checked_sub(m.kurs(&etf, bis)?)?.in_bp_von(start)
 }
 
+fn nichtkauf(ertrag: i64, bar: i64) -> Option<(i64, i64)> {
+    Some((ertrag.checked_sub(bar)?, bar.checked_neg()?))
+}
+
 fn ideen(s: &Stand, von: Datum, bis: Datum, m: &Markt<'_>, g: &mut Gruppen) {
     let laeufe = BTreeSet::from_iter(beratungslaeufe(s).into_iter().map(|l| (l.tag, l.lauf)));
     let phasen = BTreeSet::from_iter(
@@ -94,11 +98,11 @@ fn ideen(s: &Stand, von: Datum, bis: Datum, m: &Markt<'_>, g: &mut Gruppen) {
                 .or_default()
                 .entry(k.tag)
                 .or_default()
-                .push(ertrag);
+                .push((ertrag, bar));
             if k.phase != Phase::Erstmeinung {
                 continue;
             }
-            let Some(nichtkauf) = ertrag.checked_sub(bar) else {
+            let Some(nichtkauf) = nichtkauf(ertrag, bar) else {
                 continue;
             };
             let fehlt = |phase| {
@@ -141,12 +145,14 @@ pub fn bericht(s: &Stand, von: Datum, bis: Datum) -> String {
             continue;
         };
         for h in [1, 5, 20] {
-            if let Some(bp) = positionen::abbau(&m, &t, h).and_then(|()| bargeld(&m, start, h)) {
+            if let Some((kosten, alternative)) = positionen::abbau(&m, &t, h)
+                && let Some(bp) = bargeld(&m, start, h).and_then(|b| b.checked_add(kosten))
+            {
                 g.entry((wer(t.topf), "Abbau", h))
                     .or_default()
                     .entry(t.tag)
                     .or_default()
-                    .push(bp);
+                    .push((bp, alternative));
             }
         }
     }
@@ -156,16 +162,25 @@ pub fn bericht(s: &Stand, von: Datum, bis: Datum) -> String {
         );
     }
     let mut text = String::from(
-        "\n### L1 · Entscheidungen gegen EUNL\n\nXetra-Modell ab erreichbarem Schluss. Zukauf nach Spread und Gebühren, ohne KI-Kosten. Abbau ab vollständigem Verkauf zum Nettoerlös. Veto und nach Abstimmung entfallene Kaufideen belassen den jeweiligen Betrag in Bargeld. Nur belegte Phasen und bewertbare Kurse. Gleiches Gewicht je Entscheidungstag. 95-%-Intervall aus 1.000 Blockstichproben mit 5 bzw. 20 Beobachtungstagen, ab vier Blöcken. Alle Ergebnisse in Basispunkten.\n\n| Beratung | Entscheidung | Handelstage | Tage | Mittel | 95-%-Intervall |\n|---|---|---:|---:|---:|---:|\n",
+        "\n### L1 · Entscheidungen gegen EUNL\n\nXetra-Modell ab erreichbarem Schluss. Zukauf nach Spread und Gebühren, ohne KI-Kosten. Die Alternative zum Zukauf ist Bargeld, zu Veto und Bargeld der verworfene Kauf. Beim vollständigen Abbau zählt der Verkauf nach Spread und Gebühren gegen Halten zum Schlusskurs ohne weiteren Verkauf. Veto und nach Abstimmung entfallene Kaufideen belassen den jeweiligen Betrag in Bargeld. Nur belegte Phasen und bewertbare Kurse. Gleiches Gewicht je Entscheidungstag. 95-%-Intervall aus 1.000 Blockstichproben mit 5 bzw. 20 Beobachtungstagen, ab vier Blöcken. Alle Ergebnisse in Basispunkten.\n\n| Beratung | Entscheidung | Handelstage | Tage | Gegen EUNL | 95-%-Intervall gegen EUNL | Gegen die Alternative |\n|---|---|---:|---:|---:|---:|---:|\n",
     );
     for ((autor, art, h), tage) in g {
-        let werte: Vec<_> = tage.values().filter_map(|v| mittel(v)).collect();
+        let (werte, alternativen): (Vec<_>, Vec<_>) = tage
+            .values()
+            .filter_map(|v| {
+                let (gegen_eunl, gegen_alternative): (Vec<_>, Vec<_>) = v.iter().copied().unzip();
+                Some((mittel(&gegen_eunl)?, mittel(&gegen_alternative)?))
+            })
+            .unzip();
+        let Some(alternative) = mittel(&alternativen) else {
+            continue;
+        };
         let Some(bp) = mittel(&werte) else { continue };
         let band =
             intervall(&werte, h).map_or_else(|| "offen".into(), |(a, b)| format!("{a} bis {b}"));
         let _ = writeln!(
             text,
-            "| {autor} | {art} | {h} | {} | {bp} | {band} |",
+            "| {autor} | {art} | {h} | {} | {bp} | {band} | {alternative} |",
             werte.len()
         );
     }
@@ -175,6 +190,12 @@ pub fn bericht(s: &Stand, von: Datum, bis: Datum) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn veto_unterscheidet_werte_am_selben_tag() {
+        assert_eq!(nichtkauf(80, 100), Some((-20, -100)));
+        assert_eq!(nichtkauf(-70, -50), Some((-20, 50)));
+        assert_eq!(nichtkauf(i64::MIN, i64::MIN), None);
+    }
     #[test]
     fn intervall_braucht_vier_bloecke_und_ist_wiederholbar() {
         assert_eq!(intervall(&[12; 79], 20), None);

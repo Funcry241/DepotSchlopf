@@ -136,12 +136,29 @@ fn lies(tag: Datum, text: &str) -> Option<Positionsthese> {
     })
 }
 
-pub(super) fn abbau(markt: &Markt<'_>, these: &Positionsthese, tage: u8) -> Option<()> {
-    matches!(
-        positionsstand(markt, these, tage)?,
-        Positionsstand::Bewertet { .. }
-    )
-    .then_some(())
+/// Verkauf heute gegen Bargeld und gegen unverändertes Halten zum Schlusskurs.
+pub(super) fn abbau(markt: &Markt<'_>, these: &Positionsthese, tage: u8) -> Option<(i64, i64)> {
+    let isin = &these.isin;
+    let boerse = boerse_von(isin)?;
+    let von = these.vergleichstag()?;
+    let bis = zieltag(isin, von, tage)?;
+    if these.richtung != Richtung::Verkaufen
+        || boerse.schluss(bis)? > markt.jetzt
+        || markt.kapitalwechsel(isin, these.tag, bis).is_some()
+    {
+        return None;
+    }
+    let kurs = markt.kurs(isin, von)?;
+    let basis = kurs.mal_stueck(these.stueck, Rundung::Ab)?;
+    let halten = markt
+        .kurs(isin, bis)?
+        .mal_stueck(these.stueck, Rundung::Ab)?;
+    let verkauf = markt.g.papierkurs(boerse, kurs, Rundung::Ab)?;
+    let bar = erloes(&markt.g, verkauf, these.stueck).filter(|e| e.0 > 0)?;
+    Some((
+        bar.checked_sub(basis)?.in_bp_von(basis)?,
+        bar.checked_sub(halten)?.in_bp_von(basis)?,
+    ))
 }
 
 fn positionsstand(markt: &Markt<'_>, these: &Positionsthese, tage: u8) -> Option<Positionsstand> {
@@ -238,6 +255,10 @@ mod tests {
             })
         );
         these.richtung = Richtung::Verkaufen;
+        let (kosten, vergleich) = abbau(&markt, &these, 5).ok_or("Abbau")?;
+        assert!(kosten < 0);
+        assert_eq!(vergleich.checked_add(1000), Some(kosten));
+        assert_eq!(abbau(&markt, &these, 60), None);
         assert_eq!(
             positionsstand(&markt, &these, 5),
             Some(Positionsstand::Bewertet {
