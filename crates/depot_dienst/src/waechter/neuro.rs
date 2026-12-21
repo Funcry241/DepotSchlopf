@@ -1,0 +1,194 @@
+//! Privates P7-Paket nur aus festgelegten Benutzerordnern und mit bekanntem Abdruck.
+//! Der Aufseher prüft die Prozessgruppe und die CPU-Grenze ohne laufenden Dienst.
+use depot_kern::abdruck::sha256_hex;
+use std::{
+    fs,
+    io::{self, Write as _},
+    path::{Path, PathBuf},
+};
+
+const PAKET: &str = "DepotSchlopf-Neuro2026-P7.zip";
+const SHA: &str = "a8410b24197c8c19d110f7e56b77db6468f912b3b7e8b9538559433b213cc043";
+const EXE: &str = "depot-neuro-worker.exe";
+
+static SITZUNG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub(crate) fn bindung() -> Option<&'static str> {
+    option_env!("DEPOT_NEURO_WORKER_SHA256").or_else(|| SITZUNG.get().map(String::as_str))
+}
+
+pub(super) fn vorbereite_sitzung(wurzel: &Path) {
+    if bindung().is_none()
+        && let Some(sha) = super::modellbindung(wurzel)
+    {
+        let _ = SITZUNG.set(sha);
+    }
+}
+
+fn basis() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("DepotSchlopf/Neuro2026"))
+}
+
+fn ziel(root: &Path, sha: &str) -> Option<PathBuf> {
+    (sha.len() == 64
+        && sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')))
+    .then(|| root.join(sha).join(EXE))
+}
+
+pub(crate) fn programm(sha: &str) -> Option<PathBuf> {
+    let pfad = ziel(&basis()?, sha)?;
+    pfad.is_file().then_some(pfad)
+}
+
+fn archiv(root: &Path) -> Option<PathBuf> {
+    let pfad = root.join(PAKET);
+    if pfad.exists() {
+        return Some(pfad);
+    }
+    std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("Downloads").join(PAKET))
+        .filter(|p| p.is_file())
+}
+
+fn lesen(p: &Path, max: u64) -> io::Result<Vec<u8>> {
+    let m = fs::symlink_metadata(p)?;
+    if !m.is_file() || m.len() > max {
+        return Err(io::Error::other("Keine passende Datei"));
+    }
+    fs::read(p)
+}
+
+fn pruefe_paket(bytes: &[u8]) -> io::Result<()> {
+    if sha256_hex(bytes) != SHA {
+        return Err(io::Error::other("P7-Paket weicht vom geprüften Stand ab"));
+    }
+    Ok(())
+}
+
+fn bereitstellen(root: &Path, bytes: &[u8]) -> io::Result<String> {
+    let sha = sha256_hex(bytes);
+    let ort = root.join(&sha);
+    fs::create_dir_all(&ort)?;
+    let pfad = ort.join(EXE);
+    if !pfad.exists() {
+        let neu = ort.join(crate::neues_token());
+        let mut f = fs::File::create_new(&neu)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(neu, &pfad)?;
+    }
+    if lesen(&pfad, 64 * 1024 * 1024)? != bytes {
+        return Err(io::Error::other("Modellprogramm weicht ab"));
+    }
+    Ok(sha)
+}
+
+fn installieren(root: &Path, temp: &Path, bytes: &[u8]) -> io::Result<String> {
+    pruefe_paket(bytes)?;
+    fs::write(temp.join("P7.zip"), bytes)?;
+    let system = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| io::Error::other("Windows-Ordner fehlt"))?;
+    let tar = system.join("System32/tar.exe");
+    if !crate::programmstand::programmbefehl(&tar, temp, &["-xf", "P7.zip"])
+        .status()?
+        .success()
+    {
+        return Err(io::Error::other("Entpacken fehlgeschlagen"));
+    }
+    let quelle = temp.join("Neuro2026-P7");
+    super::worker_bauen(&quelle)?;
+    let exe = quelle.join("target/release").join(EXE);
+    let inhalt = lesen(&exe, 64 * 1024 * 1024)?;
+    let probe = crate::programmstand::programmbefehl(&exe, &quelle, &["cpu-abnahme"]).output()?;
+    if !probe.status.success() || !belegt(&probe.stdout) {
+        return Err(io::Error::other("CPU-Prüfung nicht bestanden"));
+    }
+    let sha = bereitstellen(root, &inhalt)?;
+    fs::write(root.join(&sha).join("cpu-pruefung.json"), probe.stdout)?;
+    Ok(sha)
+}
+
+fn belegt(bytes: &[u8]) -> bool {
+    let Some(j) = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|s| depot_kern::json::lies(s).ok())
+    else {
+        return false;
+    };
+    !j.doppelte_felder()
+        && j.feld("format").and_then(depot_kern::json::Json::text)
+            == Some("depot-neuro-windows-abnahme-v1")
+        && j.feld("bestanden").and_then(depot_kern::json::Json::wahr) == Some(true)
+}
+
+pub(super) fn vorbereiten(wurzel: &Path) -> io::Result<Option<String>> {
+    if !cfg!(windows) {
+        return Ok(None);
+    }
+    if let Some(sha) = option_env!("DEPOT_NEURO_WORKER_SHA256")
+        && let Some(pfad) = programm(sha)
+        && lesen(&pfad, 64 * 1024 * 1024).is_ok_and(|b| sha256_hex(&b) == sha)
+    {
+        return Ok(Some(sha.into()));
+    }
+    if crate::neuroschlopf::einstellung(&wurzel.join("daten")) != Ok(true) {
+        return Ok(None);
+    }
+    let Some(root) = basis() else { return Ok(None) };
+    let Some(zip) = archiv(&root) else {
+        return Ok(None);
+    };
+    let bytes = lesen(&zip, 1024 * 1024)?;
+    pruefe_paket(&bytes)?;
+    println!(
+        "[Neuro2026] Privates P7-Paket erkannt. Bau, Gruppentest und CPU-Prüfung vor dem Dienststart."
+    );
+    fs::create_dir_all(&root)?;
+    let temp = root.join(crate::neues_token().chars().take(20).collect::<String>());
+    fs::create_dir(&temp)?;
+    let ergebnis = installieren(&root, &temp, &bytes);
+    if fs::remove_dir_all(&temp).is_err() {
+        eprintln!("[Neuro2026] Temporärer Bauordner blieb erhalten.");
+    }
+    ergebnis.map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn kein_ersatz_durch_fremdes_paket_oder_programm() -> io::Result<()> {
+        assert!(pruefe_paket(b"anderes Paket").is_err());
+        let root = std::env::temp_dir().join(crate::neues_token());
+        assert!(ziel(&root, "../fremd").is_none());
+        let sha = bereitstellen(&root, b"Test")?;
+        assert_eq!(bereitstellen(&root, b"Test")?, sha);
+        let pfad = ziel(&root, &sha).ok_or_else(|| io::Error::other("Pfad"))?;
+        fs::write(pfad, b"anders")?;
+        assert!(bereitstellen(&root, b"Test").is_err());
+        fs::remove_dir_all(root)
+    }
+    #[test]
+    fn abnahme_verlangt_eindeutigen_erfolg() {
+        assert!(belegt(
+            br#"{"format":"depot-neuro-windows-abnahme-v1","bestanden":true}"#
+        ));
+        assert!(!belegt(
+            br#"{"format":"depot-neuro-windows-abnahme-v1","bestanden":false}"#
+        ));
+        assert!(!belegt(br#"{"bestanden":true}"#));
+        assert!(!belegt(
+            br#"{"format":"depot-neuro-windows-abnahme-v1","bestanden":false,"bestanden":true}"#
+        ));
+    }
+}

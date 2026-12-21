@@ -294,6 +294,9 @@ fn dienst_starten() -> ExitCode {
         eprintln!("[Dienst] FEHLER: Projektordner nicht gefunden. DepotSchlopf.cmd dort starten.");
         return ExitCode::FAILURE;
     };
+    if matches!(herkunft, Herkunft::Stand) {
+        depot_dienst::waechter::modell_fuer_gesicherten_stand(&wurzel);
+    }
     let lauscher = match TcpListener::bind((::std::net::Ipv4Addr::LOCALHOST, http::PORT)) {
         Ok(l) => l,
         Err(e) if e.kind() == ErrorKind::AddrInUse => {

@@ -1525,7 +1525,7 @@ fn neue_fragefaelle(
 pub(crate) fn arbeite(d: &Arc<Dienst>) {
     let daten = d.wurzel.join("daten");
     let pfad = daten.join("journal.txt");
-    let mut letzter_modelllauf = None;
+    let mut modell = modelllauf::Plan::default();
     let mut gespeichert = Bild::lese(&daten);
     let mut geprueft = false;
     loop {
@@ -1548,6 +1548,7 @@ pub(crate) fn arbeite(d: &Arc<Dienst>) {
             }
         };
         if geprueft && gespeichert.as_ref().is_some_and(|b| b.journal == marke) {
+            modell.pruefen(d, &daten, jetzt, false);
             continue;
         }
         anzeige(&d.neuro, Status::Berechnet);
@@ -1618,7 +1619,7 @@ pub(crate) fn arbeite(d: &Arc<Dienst>) {
         anzeige.fertig = Some(fertig);
         geprueft = true;
         drop(anzeige);
-        modelllauf::nach_vergleich(d, &daten, jetzt, &mut letzter_modelllauf);
+        modell.pruefen(d, &daten, jetzt, true);
     }
 }
 
