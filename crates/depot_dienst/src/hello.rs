@@ -14,9 +14,9 @@ use crate::werkbank::Dienst;
 use webauthn::{Schluessel, Zugang};
 
 pub(crate) use budget::BudgetFreigabe;
-pub(crate) use budget::budgetstatus;
 pub(crate) use budget::erst::{bedienung, erst_post, freigabestand, handelsbereit};
 pub(crate) use budget::jahresrahmen::{behandle as behandle_jahresrahmen, echt_uebersicht};
+pub(crate) use budget::{budgetanzeige, budgetstatus};
 pub use depot_journal::freigaben::erstfreigabe;
 
 pub(super) use depot_journal::freigaben::ORIGIN;

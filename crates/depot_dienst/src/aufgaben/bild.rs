@@ -77,18 +77,22 @@ pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<
             return uebernehmen(&mut s, neu, jetzt);
         }
     }
-    uebernehmen(
-        &mut lesen(d, jetzt),
-        Aufgabenstand {
-            liste: Vec::new(),
-            weg: String::new(),
-            rueckblick: None,
-            hinweise: vec![
-                "Die Anzeige hat sich während des Lesens geändert. Der Dienst prüft erneut.",
-            ],
-        },
-        jetzt,
-    )
+    // Kein leeres Fehlerbild in eine neuere, noch ungeprüfte Version schreiben.
+    wechselbild(&mut lesen(d, jetzt), jetzt)
+}
+
+fn wechselbild(s: &mut Speicher, jetzt: Zeitpunkt) -> Arc<Aufgabenstand> {
+    if let Some(bild) = &s.aufgaben {
+        return Arc::clone(bild);
+    }
+    let mut wechsel = Aufgabenstand {
+        liste: Vec::new(),
+        weg: String::new(),
+        rueckblick: None,
+        hinweise: vec![super::WECHSEL],
+    };
+    wechsel.merke(&mut s.letzte_aufgaben, jetzt);
+    Arc::new(wechsel)
 }
 
 #[cfg(test)]
@@ -103,6 +107,19 @@ mod tests {
             weg: String::new(),
             rueckblick: None,
         }
+    }
+
+    #[test]
+    fn quellwechsel_verdeckt_keinen_neuen_stand() -> Result<(), String> {
+        let jetzt = Zeitpunkt::aus_sekunden(1_800_000_000).ok_or("Zeitpunkt")?;
+        let mut s = Speicher::default();
+        let wechsel = wechselbild(&mut s, jetzt);
+        assert!(wechsel.unvollstaendig());
+        assert!(s.aufgaben.is_none());
+        let neu = uebernehmen(&mut s, probe(vec![], vec![]), jetzt);
+        assert!(!neu.unvollstaendig());
+        assert!(Arc::ptr_eq(&neu, &wechselbild(&mut s, jetzt)));
+        Ok(())
     }
 
     #[test]

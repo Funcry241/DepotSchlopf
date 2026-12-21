@@ -294,28 +294,20 @@ fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt, konto: &str) -> Result<boo
         .ok_or("Papier-Jahresrahmen · Datum unklar.")?;
     let pfad = daten.join("journal.txt");
     let rahmen = if depot_kern::ibkr_papier::kontonummer_gueltig(konto)
-        && matches!(Journal::eingerichtet(&pfad), Ok(true)) {
-        let mut cache = d.depot_lesecache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let auslesen = |s: &Stand| s.jahresrahmen(depot_journal::ki_einstellungen::KiKontobereich::Papier, konto, tag);
-        let gelesen = cache.lesen(&pfad, u64::MAX).map(|(s, _)| auslesen(s));
-        // Windows sperrt auch den zweiten Lesezugriff auf die Journalbytes.
-        if cfg!(windows) && matches!(gelesen, Err(JournalFehler::Belegt)) {
-            cache.anzeige_bei_sperre(&pfad, 32 * 1024 * 1024).map(auslesen)
-        } else {
-            drop(cache);
-            match gelesen {
-                Err(JournalFehler::Belegt) => {
-                    // Nur Anzeige. Ein offener Anhang oder wechselnder Vermerk bleibt ungeklärt.
-                    Journal::pruefe_im_hintergrund(&pfad, 32 * 1024 * 1024, &mut || Ok(()),
-                        |s, _, _, _, _| auslesen(s))
-                }
-                anderer => anderer,
-            }
-        }
+        && matches!(Journal::eingerichtet(&pfad), Ok(true))
+    {
+        crate::anzeige::gemeinsames_journal(d, |s| {
+            s.jahresrahmen(
+                depot_journal::ki_einstellungen::KiKontobereich::Papier,
+                konto,
+                tag,
+            )
+        })
     } else {
         papierrahmen_laden(&daten, konto, tag)
-    }.map_err(|e| match e {
-        JournalFehler::Belegt => "Papiergeld · Das gemeinsame Journal ist gerade belegt. Der Jahresrahmen wird beim nächsten Abruf geprüft.",
+    }
+    .map_err(|e| match e {
+        JournalFehler::Belegt => RAHMEN_BELEGT,
         _ => "Papiergeld · Prüfe den gespeicherten Jahresrahmen.",
     })?;
     let pfad = daten.join("ibkr-papier").join(konto).join("journal.txt");
@@ -335,6 +327,8 @@ fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt, konto: &str) -> Result<boo
     .map_err(|fehler| rahmen_fehler(&fehler))
 }
 
+const RAHMEN_BELEGT: &str = "Papiergeld · Das gemeinsame Journal ist gerade belegt. Der Jahresrahmen wird beim nächsten Abruf geprüft.";
+const WECHSEL: &str = "Die Anzeige hat sich während des Lesens geändert. Der Dienst prüft erneut.";
 const BELEGT: &str = "Das IBKR-Papierjournal ist gerade belegt. Prüfe den Jahresrahmen nach dem laufenden Auftrag erneut.";
 
 fn rahmen_fehler(fehler: &JournalFehler) -> &'static str {
@@ -485,12 +479,11 @@ fn echt(
                     r#"<a class="aktion" href="/aufgaben/erstfreigabe">Auftragsreferenz ansehen</a>"#.into()));
             }
             aufgaben.extend(kontoaufgabe(d, status.konto));
-            let budget = crate::hello::budgetstatus(d);
-            if budget.is_none() {
-                hinweise
-                    .push("Echtgeld · Prüfe KI-Budget und Freigabeschlüssel in der Einrichtung.");
+            let budget = crate::hello::budgetanzeige(d);
+            if let Err(grund) = budget {
+                hinweise.push(grund);
             }
-            if let Some(budget) = budget {
+            if let Ok(budget) = budget {
                 if !budget.externer_schluessel || status.freigabe == Freigabe::Schluessel {
                     let link = if budget.schluessel_vorhanden {
                         r#"<a href="/echt/ki-budget#ki-budget-schluessel-titel">Freigabeschlüssel verwalten</a>"#
@@ -888,6 +881,14 @@ const LESEFEHLER: &str = "Einzelne Aufgaben nicht lesbar";
 fn hinweistitel(hinweise: &[&str]) -> &'static str {
     if hinweise == [BELEGT] {
         "Papierjournal in Benutzung"
+    } else if hinweise == [WECHSEL] {
+        "Aufgaben werden aktualisiert"
+    } else if !hinweise.is_empty()
+        && hinweise
+            .iter()
+            .all(|h| matches!(*h, BELEGT | RAHMEN_BELEGT | crate::anzeige::BUDGET_BELEGT))
+    {
+        "Journal in Benutzung"
     } else {
         LESEFEHLER
     }
@@ -1155,6 +1156,53 @@ mod tests {
     }
 
     #[test]
+    fn aufgaben_mit_exklusivem_schreiber_und_geprueftem_stand() -> Result<(), String> {
+        use depot_journal::bereich::{Bereich, Echt};
+        let wurzel = std::env::temp_dir().join(crate::neues_token());
+        let daten = wurzel.join("daten");
+        std::fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
+        let pfad = daten.join("journal.txt");
+        let jetzt = Zeitpunkt::lies("2026-12-21T11:20:00Z").ok_or("Zeit")?;
+        Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        Bereich::<Echt>::einrichten(&daten, "U61723").map_err(|e| e.to_string())?;
+        let d = Dienst::neu(
+            wurzel.clone(),
+            "test".into(),
+            Box::new(|_, _| std::process::Command::new("unbenutzt")),
+            crate::lagerechner(std::sync::Arc::new(crate::System)),
+        );
+        let lesen = || {
+            let mut hinweise = Vec::new();
+            let mut liste = Vec::new();
+            echt(
+                &d,
+                &mut liste,
+                crate::echtstand::lesen(&d, jetzt).status,
+                &mut hinweise,
+            );
+            (hinweise, liste.iter().map(|a| a.anker).collect::<Vec<_>>())
+        };
+        let vorher = lesen();
+        assert!(vorher.0.is_empty(), "{:?}", vorher.0);
+        let schreiber = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        assert!(matches!(
+            Journal::pruefe_lesend(&pfad, |_| ()),
+            Err(JournalFehler::Belegt)
+        ));
+        let waehrend = lesen();
+        drop(schreiber);
+        let nachher = lesen();
+        std::fs::write(&pfad, b"unbestaetigt").map_err(|e| e.to_string())?;
+        let defekt = lesen();
+        drop(d);
+        std::fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
+        assert_eq!(waehrend, vorher);
+        assert_eq!(nachher, vorher);
+        assert!(defekt.0.iter().any(|h| h.contains("KI-Budget")));
+        Ok(())
+    }
+
+    #[test]
     fn jahresrahmen_bei_belegtem_gemeinsamen_journal() -> Result<(), String> {
         let wurzel = std::env::temp_dir().join(crate::neues_token());
         let daten = wurzel.join("daten");
@@ -1213,6 +1261,13 @@ mod tests {
         assert!(karte.contains("Papierjournal in Benutzung"));
         assert!(tafel(&[], &[belegt]).contains("Papierjournal in Benutzung"));
         assert!(!karte.contains(LESEFEHLER) && !karte.contains("Du musst gerade nichts tun."));
+        let budget = crate::anzeige::BUDGET_BELEGT;
+        assert_eq!(
+            hinweistitel(&[RAHMEN_BELEGT, budget]),
+            "Journal in Benutzung"
+        );
+        assert_eq!(hinweistitel(&[budget, "Defekt"]), LESEFEHLER);
+        assert_eq!(hinweistitel(&[WECHSEL]), "Aufgaben werden aktualisiert");
         let fehler = rahmen_fehler(&JournalFehler::Halt("intern".into()));
         let seite = karten(&[], &[fehler, "Anbieterprotokoll"], "");
         assert!(seite.contains("IBKR-Papierjournal") && seite.contains("Anbieterprotokoll"));
