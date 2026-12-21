@@ -651,7 +651,7 @@ fn einspielen_mit_datenprobe(
     pruefe: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
     let daten = wurzel.join("daten");
-    let journal = crate::updatedaten::journal_sperren(&daten)?;
+    let journal = crate::updatedaten::journal_sperren(&daten, std::thread::sleep)?;
     let stand = crate::updatedaten::lesen(&daten)?;
     let probe = crate::updatedaten::Probe::neu(ablage)?;
     crate::updatedaten::kopiere(&stand, &probe.0)?;
@@ -1364,6 +1364,45 @@ mod tests {
         );
         // Solange es offen ist, gibt es kein weiteres Update.
         assert!(vorbedingungen(&a.projekt).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn update_wartet_nur_auf_ein_belegtes_journal() -> Result<(), String> {
+        let a = aufbau()?;
+        let daten = a.projekt.join("daten");
+        let pfad = daten.join("journal.txt");
+        let schreiber = File::create(&pfad).map_err(|e| e.to_string())?;
+        schreiber.lock().map_err(|e| e.to_string())?;
+        let mut dauer = std::time::Duration::ZERO;
+        let fehler = crate::updatedaten::journal_sperren(&daten, |pause| {
+            dauer = dauer.saturating_add(pause);
+        });
+        assert!(fehler.is_err_and(|e| e.contains("Update-Sicherung belegt")));
+        assert_eq!(dauer, std::time::Duration::from_secs(30));
+        assert!(!daten.join("sicherung").exists());
+        assert!(!offen_pfad(&a.projekt).exists());
+
+        let mut freigegeben = false;
+        let sperre = crate::updatedaten::journal_sperren(&daten, |_| {
+            assert!(!freigegeben);
+            freigegeben = schreiber.unlock().is_ok();
+        })?
+        .ok_or("Lesesperre fehlt")?;
+        assert!(freigegeben);
+        assert!(matches!(
+            schreiber.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        sperre.unlock().map_err(|e| e.to_string())?;
+        drop(sperre);
+        drop(schreiber);
+
+        fs::remove_file(&pfad).map_err(|e| e.to_string())?;
+        fs::create_dir(&pfad).map_err(|e| e.to_string())?;
+        let fehler = crate::updatedaten::journal_sperren(&daten, |_| freigegeben = false);
+        assert!(fehler.is_err_and(|e| e.contains("keine reguläre Datei")));
+        assert!(freigegeben);
         Ok(())
     }
 
