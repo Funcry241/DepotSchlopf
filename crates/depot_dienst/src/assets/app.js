@@ -2488,6 +2488,76 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
 })();
 
 // Dekoration für unberührte Leseansichten. Der Atlas wird erst im Leerlauf geladen.
+(function signalleuchte() {
+  const panel = document.getElementById("statuspanel");
+  if (!panel || !panel.dataset || typeof MutationObserver === "undefined") { return; }
+  const ton = "depot.signal.ton";
+  const stand = "depot.signal.halt." + panel.dataset.teil;
+  let an = false, zuletzt = "", klang = null, stimme = null;
+  try {
+    an = localStorage.getItem(ton) === "an";
+    zuletzt = localStorage.getItem(stand) || "";
+  } catch {}
+  function aus() {
+    if (klang) { void klang.close().catch(()=>{}); klang = null; }
+    if (stimme) { window.speechSynthesis.cancel(); stimme = null; }
+  }
+  function spielen(satz) {
+    if (!an || document.hidden) { return; }
+    aus();
+    try {
+      const ctx = new AudioContext();
+      klang = ctx;
+      const sinus = ctx.createOscillator(), laut = ctx.createGain(), t = ctx.currentTime;
+      sinus.frequency.value = 196;
+      laut.gain.setValueAtTime(0,t);
+      laut.gain.linearRampToValueAtTime(.1,t+.12);
+      laut.gain.linearRampToValueAtTime(0,t+.85);
+      sinus.connect(laut).connect(ctx.destination);
+      sinus.onended = () => { if (klang === ctx) { klang = null; void ctx.close().catch(()=>{}); } };
+      sinus.start(t); sinus.stop(t+.9);
+      void ctx.resume().catch(()=>{});
+      setTimeout(()=>{ if (klang === ctx) { klang = null; void ctx.close().catch(()=>{}); } },1400);
+    } catch { aus(); }
+    try {
+      const sprache = window.speechSynthesis;
+      const englisch = sprache.getVoices().find(v=>v.localService && /^en(-|$)/i.test(v.lang));
+      if (!englisch || document.hidden) { return; }
+      const text = new SpeechSynthesisUtterance(satz);
+      text.voice = englisch; text.lang = englisch.lang;
+      text.onend = text.onerror = () => { if (stimme === text) { stimme = null; } };
+      stimme = text; sprache.speak(text);
+    } catch { stimme = null; }
+  }
+  function anzeigen(knopf) {
+    knopf.setAttribute("aria-pressed",String(an));
+    knopf.querySelector("b").textContent = an ? "🔊" : "🔇";
+  }
+  function wechsel() {
+    const feld = panel.querySelector("[data-signalart]");
+    if (!feld) { return; }
+    anzeigen(feld.querySelector("button"));
+    const art = feld.dataset.signalart;
+    if (zuletzt === art) { return; }
+    zuletzt = art;
+    try { localStorage.setItem(stand,art); } catch {}
+    if (!art) { aus(); return; }
+    if (feld.getClientRects().length) { spielen(feld.querySelector("strong").textContent); }
+  }
+  panel.addEventListener("click", e=>{
+    const knopf = e.target.closest("#signalton");
+    if (!knopf || !e.isTrusted) { return; }
+    an = !an;
+    try { localStorage.setItem(ton,an ? "an" : "aus"); } catch {}
+    anzeigen(knopf);
+    if (!an) { aus(); }
+  });
+  document.addEventListener("visibilitychange",()=>{ if (document.hidden) { aus(); } });
+  window.addEventListener("pagehide",aus);
+  new MutationObserver(wechsel).observe(panel,{childList:true});
+  wechsel();
+})();
+
 (function ruhegarten() {
   if (typeof window.createImageBitmap !== "function" || typeof window.Element?.prototype.animate !== "function") {
     return;

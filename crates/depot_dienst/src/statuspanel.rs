@@ -162,9 +162,34 @@ fn klappe(s: &mut String, angebot: &Haltangebot) {
     );
 }
 
-fn lampen(s: &mut String, lampe: impl IntoIterator<Item = Lampe>, angebot: Option<&Haltangebot>) {
+fn signal(s: &mut String, lampen: &[Lampe]) {
+    let alarm = lampen
+        .iter()
+        .filter(|l| matches!(l.licht, Licht::Halt))
+        .min_by_key(|l| match l.platz.id {
+            "nothalt" => 0,
+            "halt" => 1,
+            _ => 2,
+        });
+    let art = alarm.map_or("", |l| l.platz.id);
+    let _ = write!(
+        s,
+        r#"<div class="signal" data-signalart="{art}"><button type="button" id="signalton" aria-pressed="false" aria-label="Signalton bei Halt"><span role="img" aria-label="Statusleuchte"></span><b aria-hidden="true">🔇</b></button><div aria-live="polite">"#
+    );
+    if let Some(l) = alarm {
+        let _ = write!(
+            s,
+            r#"<strong lang="en">I'm sorry, Otter. I'm afraid I can't do that.</strong><small>{}</small>"#,
+            maskiere(&l.grund)
+        );
+    }
+    s.push_str("</div></div>");
+}
+
+fn lampen(s: &mut String, lampe: impl AsRef<[Lampe]>, angebot: Option<&Haltangebot>) {
+    signal(s, lampe.as_ref());
     s.push_str("<div class=\"statuspanel-lampen\">");
-    for l in lampe {
+    for l in lampe.as_ref() {
         let ist_halt = l.platz.id == HALT.id;
         s.push_str("<div class=\"statuspanel-gruppe\">");
         l.schreibe(s);
@@ -550,4 +575,23 @@ mod led_tests {
         assert!(!stil.contains(".statuslampe--halt .statuslampe-licht--gut"));
         assert!(!stil.contains(".statuslampe--neutral .statuslampe-licht"));
     }
+}
+
+#[test]
+fn signal_folgt_dem_vorrangigen_halt() {
+    let mut html = String::new();
+    signal(&mut html, &[]);
+    assert!(html.contains("aria-pressed=\"false\""));
+    assert!(!html.contains("I'm sorry"));
+    html.clear();
+    signal(
+        &mut html,
+        &[
+            Lampe::neu(KAEUFE, Licht::Halt, "Gesperrt", "Budget"),
+            Lampe::neu(NOTHALT, Licht::Halt, "Aktiv", "Stopp <alle>"),
+        ],
+    );
+    assert!(html.contains("I'm sorry, Otter."));
+    assert!(html.contains("Stopp &lt;alle&gt;"));
+    assert!(!html.contains("Budget"));
 }

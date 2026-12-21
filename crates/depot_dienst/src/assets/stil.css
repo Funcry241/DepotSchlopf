@@ -1920,3 +1920,16 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 
 .meldung.updateauftrag.ausfuehrung{color:#86caff}
 .meldung.updateauftrag button{margin-inline-start:.75rem}
+
+/* Die Leuchte sitzt außerhalb der Schutzklappen und belegt immer zwei Textzeilen. */
+.statuspanel .signal{display:flex;align-items:center;gap:12px;min-height:4rem;margin-bottom:8px;color:var(--panel-schrift)}
+.signal button{position:relative;flex:none;width:52px;height:52px;border-radius:50%;padding:5px;background:linear-gradient(145deg,#b3b0a7,#292925 55%,#898679);border:1px solid #191917}
+.signal [role=img]{display:block;width:100%;height:100%;border-radius:50%;background:radial-gradient(ellipse at 34% 20%,#fff9,transparent 24%),radial-gradient(circle,#ffcc68 2%,#ff3e1a 13%,#a50902 42%,#360400 65%,#110905 69%);box-shadow:inset 0 0 5px #000}
+.signal[data-signalart=""] [role=img]{opacity:.64}
+.signal b{position:absolute;right:-5px;bottom:-3px;font-size:14px;background:#282722;border-radius:50%;line-height:22px;width:22px}
+.signal div{min-width:0}
+.signal small{display:block;overflow-wrap:anywhere;color:var(--panel-leise)}
+@media(prefers-reduced-motion:no-preference){
+ .signal[data-signalart=""] [role=img]{animation:signalleuchte 6s ease-in-out infinite alternate}
+}
+@keyframes signalleuchte{from{opacity:.55}to{opacity:.78}}

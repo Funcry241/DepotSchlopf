@@ -1578,6 +1578,29 @@ const BROWSER_TESTS: &str = r##"// Verhaltensprüfungen des ausgelieferten Skrip
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
+test('Signalton verlangt einen Klick und bleibt bei Wiederholung und im Hintergrund stumm',()=>{
+  const speicher=new Map();
+  let art='halt',klick,wechsel,ton=0,sprache=0,aktiv;
+  const knopf={setAttribute(k,v){aktiv=v;},querySelector:()=>({})};
+  const feld={dataset:{get signalart(){return art;}},getClientRects:()=>[{}],
+    querySelector:k=>k==='button'?knopf:{textContent:'Test'}};
+  const panel={dataset:{teil:'papier'},querySelector:()=>feld,addEventListener(k,f){klick=f;}};
+  const document={hidden:false,getElementById:()=>panel,addEventListener(){}};
+  const kontext={document,window:{addEventListener(){},speechSynthesis:{
+    getVoices:()=>[{lang:'en-US',localService:true}],speak(){sprache++;},cancel(){}}},
+    SpeechSynthesisUtterance:class {},AudioContext:class {constructor(){ton++;throw Error('kein Gerät');}},
+    MutationObserver:class {constructor(f){wechsel=f;}observe(){}},
+    localStorage:{getItem:k=>speicher.get(k),setItem:(k,v)=>speicher.set(k,v)}};
+  const start=()=>vm.runInNewContext(script.slice(script.indexOf('(function signalleuchte()'),script.indexOf('(function ruhegarten()')),kontext);
+  const druck=()=>klick({target:{closest:()=>knopf},isTrusted:true});
+  start();assert.equal(aktiv,'false');assert.equal(ton,0);assert.equal(sprache,0);
+  druck();assert.equal(aktiv,'true');wechsel();assert.equal(ton,0);
+  art='';wechsel();art='halt';wechsel();wechsel();start();
+  assert.equal(ton,1);assert.equal(sprache,1);
+  document.hidden=true;art='';wechsel();art='halt';wechsel();document.hidden=false;wechsel();
+  assert.equal(ton,1);assert.equal(sprache,1);
+  druck();art='';wechsel();art='halt';wechsel();assert.equal(ton,1);assert.equal(sprache,1);
+});
 test('Pflanzenbewuchs aus verhindert den Atlasabruf und beendet laufende Abrufe',()=>{
   const beginn=script.indexOf('(function ruhegarten()');
   assert.ok(beginn>=0);
