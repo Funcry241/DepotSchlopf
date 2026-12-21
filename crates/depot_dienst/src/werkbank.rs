@@ -3114,3 +3114,91 @@ mod neuro_vorrang_tests {
         Ok(())
     }
 }
+
+/// Ausschließlich das beim Dienstbau gebundene Begleitprogramm im selben Ordner.
+/// Der Windows-Aufseher beendet seine Prozessgruppe beim Schließen des Job-Handles.
+pub(crate) fn modellschritt(
+    ort: &Path,
+    op: &str,
+    erlaubt: impl Fn() -> bool,
+) -> Result<(), String> {
+    let sha = option_env!("DEPOT_NEURO_WORKER_SHA256").ok_or("Modellprogramm fehlt")?;
+    if !cfg!(windows) || !matches!(op, "train" | "rank") || !erlaubt() {
+        return Err("Modelllauf gesperrt".into());
+    }
+    let exe = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("depot-neuro-worker.exe");
+    let mut optionen = OpenOptions::new();
+    optionen.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        optionen.share_mode(1);
+    }
+    let datei = optionen.open(&exe).map_err(|e| e.to_string())?;
+    if !fs::symlink_metadata(&exe).is_ok_and(|m| m.is_file() && m.len() <= 64 * 1024 * 1024)
+        || depot_kern::abdruck::sha256_hex(&fs::read(&exe).map_err(|e| e.to_string())?) != sha
+    {
+        return Err("Modellprogramm nicht bestätigt".into());
+    }
+    let eingabe =
+        fs::File::open(ort.join(format!("{op}-eingabe.json"))).map_err(|e| e.to_string())?;
+    if !eingabe.metadata().is_ok_and(|m| m.len() <= 1_048_576) || !erlaubt() {
+        return Err("Modelleingabe gesperrt".into());
+    }
+    let ausgabe =
+        fs::File::create_new(ort.join(format!("{op}-antwort.json"))).map_err(|e| e.to_string())?;
+    let mut befehl = crate::programmstand::programmbefehl(&exe, ort, &["supervise", op]);
+    befehl
+        .env_clear()
+        .env("DEPOT_NEURO_GRUPPENZEIT", "1")
+        .env(
+            "SystemRoot",
+            std::env::var_os("SystemRoot").ok_or("Windows-Ordner fehlt")?,
+        )
+        .arg(ort.join("modell"))
+        .stdin(eingabe)
+        .stdout(ausgabe)
+        .stderr(Stdio::null());
+    let kind = befehl.spawn().map_err(|e| e.to_string())?;
+    drop(datei);
+    modell_ueberwachen(kind, erlaubt)
+}
+
+fn modell_ueberwachen(mut kind: Child, erlaubt: impl Fn() -> bool) -> Result<(), String> {
+    while erlaubt() {
+        match kind.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => return Err("Modellprozess fehlgeschlagen".into()),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(_) => break,
+        }
+    }
+    kind.kill().map_err(|e| e.to_string())?;
+    kind.wait().map_err(|e| e.to_string())?;
+    Err("Modellprozess angehalten".into())
+}
+
+#[cfg(test)]
+mod modelltests {
+    use super::*;
+    #[test]
+    fn aufseher_stoppt_bei_aus() -> Result<(), String> {
+        if std::env::var_os("DEPOT_TEST_AUFSEHER").is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(8));
+            return Ok(());
+        }
+        let mut befehl = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        let kind = befehl
+            .args(["--exact", "werkbank::modelltests::aufseher_stoppt_bei_aus"])
+            .env("DEPOT_TEST_AUFSEHER", "1")
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        assert_eq!(
+            modell_ueberwachen(kind, || false),
+            Err("Modellprozess angehalten".into())
+        );
+        Ok(())
+    }
+}

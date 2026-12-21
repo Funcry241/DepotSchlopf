@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Getrennten lokalen Modellprozess nach dem Belegvergleich überwachen und nur bestätigte Ergebnisse anzeigen
+pfade:
+crates/depot_dienst/src/neuromodell.rs
+crates/depot_dienst/src/neuroschlopf.rs
+crates/depot_dienst/src/neuroschlopf/modelllauf.rs
+crates/depot_dienst/src/werkbank.rs
