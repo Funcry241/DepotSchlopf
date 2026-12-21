@@ -295,7 +295,17 @@ fn papierrahmen_faellig(d: &Dienst, jetzt: Zeitpunkt, konto: &str) -> Result<boo
     let rahmen = if depot_kern::ibkr_papier::kontonummer_gueltig(konto)
         && matches!(Journal::eingerichtet(&pfad), Ok(true)) {
         let mut cache = d.depot_lesecache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache.lesen(&pfad, u64::MAX).map(|(s, _)| s.jahresrahmen(depot_journal::ki_einstellungen::KiKontobereich::Papier, konto, tag))
+        let auslesen = |s: &Stand| s.jahresrahmen(depot_journal::ki_einstellungen::KiKontobereich::Papier, konto, tag);
+        let gelesen = cache.lesen(&pfad, u64::MAX).map(|(s, _)| auslesen(s));
+        drop(cache);
+        match gelesen {
+            Err(JournalFehler::Belegt) => {
+                // Nur Anzeige. Ein offener Anhang oder wechselnder Vermerk bleibt ungeklärt.
+                Journal::pruefe_im_hintergrund(&pfad, 32 * 1024 * 1024, &mut || Ok(()),
+                    |s, _, _, _, _| auslesen(s))
+            }
+            anderer => anderer,
+        }
     } else {
         papierrahmen_laden(&daten, konto, tag)
     }.map_err(|e| match e {
@@ -1128,6 +1138,30 @@ mod tests {
         stand.hinweise.push("Anbieterprotokoll");
         let fehler = kurzliste(&stand, 3);
         assert!(!fehler.contains("Alles erledigt") && fehler.contains(LESEFEHLER));
+    }
+
+    #[test]
+    fn jahresrahmen_bei_belegtem_gemeinsamen_journal() -> Result<(), String> {
+        let wurzel = std::env::temp_dir().join(crate::neues_token());
+        let daten = wurzel.join("daten");
+        std::fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
+        let pfad = daten.join("journal.txt");
+        let jetzt = Zeitpunkt::lies("2026-12-21T11:20:00Z").ok_or("Zeit")?;
+        Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        let d = Dienst::neu(
+            wurzel.clone(),
+            "test".into(),
+            Box::new(|_, _| std::process::Command::new("unbenutzt")),
+            crate::lagerechner(std::sync::Arc::new(crate::System)),
+        );
+        let sperre = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(papierrahmen_faellig(&d, jetzt, "DU123"), Ok(false));
+        assert!(papierrahmen_faellig(&d, jetzt, "falsch").is_err());
+        drop(sperre);
+        std::fs::write(&pfad, b"unbestaetigt").map_err(|e| e.to_string())?;
+        assert!(papierrahmen_faellig(&d, jetzt, "DU123").is_err());
+        drop(d);
+        std::fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
     }
 
     #[test]

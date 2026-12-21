@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Papierjahresrahmen bei belegtem Journal aus einem stabilen bestätigten Stand anzeigen
+pfade:
+crates/depot_dienst/src/aufgaben.rs
