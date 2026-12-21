@@ -1,0 +1,4 @@
+klasse: DokuOnly
+zweck: Aktuellen STKCASH-Beleg und seine Beschränkung auf den Wertpapierbereich erklären
+pfade:
+docs/ibkr-erstfreigabe.md
