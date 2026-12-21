@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: Zeitabweichungen, EUNL-Rückfragen und lange Journalsperren erklären und die Lesewege dokumentieren
+pfade:
+crates/depot_dienst/src/anzeige.rs
+crates/depot_dienst/src/aufgaben.rs
+crates/depot_dienst/src/aufgaben/bild.rs
+crates/depot_dienst/src/echtstand/betriebsstand.rs
+crates/depot_lage/src/lib.rs

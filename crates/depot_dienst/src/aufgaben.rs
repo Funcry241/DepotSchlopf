@@ -12,8 +12,8 @@ use crate::seiten;
 use crate::werkbank::Dienst;
 
 mod bild;
-pub(crate) use bild::Rueckblick;
 use bild::stand;
+pub(crate) use bild::{Journalwartezeiten, Rueckblick};
 mod zentrale;
 
 const APP_BELEG: &str = "Otter hat die Installation der ntfy-App bestätigt.";
