@@ -156,6 +156,19 @@ fn papier(s: &mut String, d: &Dienst) {
     }
 }
 
+fn wartegrund(jetzt: Zeitpunkt, ende: Option<Zeitpunkt>) -> &'static str {
+    let Some(ende) = ende else {
+        return "Endzeit fehlt. Automatische Wiederholung gesperrt.\n";
+    };
+    match jetzt.sekunden_seit(ende) {
+        None => {
+            "Die Endzeit der letzten Papierprobe liegt in der Zukunft. Automatische Wiederholung gesperrt. Prüfe die Systemzeit.\n"
+        }
+        Some(s) if s < 1200 => "20 Minuten Mindestabstand noch nicht erreicht.\n",
+        Some(_) => "",
+    }
+}
+
 fn probenlauf(s: &mut String, d: &Dienst, jetzt: Zeitpunkt) {
     let befund = crate::ibkr_abgleich::probenbedingung(d, jetzt).unwrap_or_else(|grund| grund);
     let _ = writeln!(s, "Papierprobe jetzt · {befund}");
@@ -171,13 +184,7 @@ fn probenlauf(s: &mut String, d: &Dienst, jetzt: Zeitpunkt) {
         let Some(a) = z.verlauf.iter().find(|a| a.art == art) else {
             return s.push_str("Keine Papierprobe im verfügbaren Verlauf.\n");
         };
-        if let Some(ende) = a.ende {
-            if jetzt.sekunden_seit(ende).is_some_and(|s| s < 1200) {
-                s.push_str("20 Minuten Mindestabstand noch nicht erreicht.\n");
-            }
-        } else {
-            s.push_str("Endzeit fehlt. Automatische Wiederholung gesperrt.\n");
-        }
+        s.push_str(wartegrund(jetzt, a.ende));
         (a.kennung.clone(), a.start, a.erfolg)
     };
     let status = match erfolg {
@@ -296,7 +303,13 @@ fn protokoll(s: &mut String, log: &str, id: &str, stand: &str) {
         };
         let meldung = if let Some(befund) = text.strip_prefix("EUNL-Kontrakt · ") {
             kontrakt = true;
-            eunl(befund)
+            let hinweis = eunl(befund);
+            if befund.starts_with("offen · Rückfrage · ") {
+                // Nur den festen Hinweis ergänzen. Keine Vertrags- oder Kontodaten übernehmen.
+                let _ = writeln!(s, "{zeit} · {hinweis} · nach Rückfrage");
+                continue;
+            }
+            hinweis
         } else if text
             == "Bargeld, Bestände und gemeldete Ausführungen stimmen überein. Bestehende Sperren bleiben erhalten."
         {
@@ -365,6 +378,38 @@ fn eunl(text: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endzeit_und_mindestabstand_sind_eindeutig() -> Result<(), &'static str> {
+        let jetzt = Zeitpunkt::aus_sekunden(1_800_000_000).ok_or("Zeitpunkt")?;
+        let abstand = |s| wartegrund(jetzt, Zeitpunkt::aus_sekunden(jetzt.sekunden() - s));
+        assert!(wartegrund(jetzt, None).contains("Endzeit fehlt"));
+        assert!(abstand(-1).contains("in der Zukunft"));
+        assert!(abstand(-1).contains("gesperrt"));
+        for sekunden in [0, 1199] {
+            assert!(abstand(sekunden).contains("20 Minuten"));
+        }
+        assert!(abstand(1200).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn abgelehnte_rueckfrage_bleibt_erkennbar_und_gefiltert() {
+        let t = "[2026-12-21T11:17:40Z]";
+        let v = "a".repeat(40);
+        for (zusatz, erwartet) in [("", false), ("Rückfrage · ", true)] {
+            let log = format!(
+                "{t} Lauf 12-1 · Echtgeld abgleichen · Version {v}\n{t} [IBKR-Echt] EUNL-Kontrakt · offen · {zusatz}conId 98765 · Primärbörse LSEETF · Xetra als Handelsplatz gemeldet ja · U61723 · Keine Handelsfreigabe."
+            );
+            let mut s = String::new();
+            protokoll(&mut s, &log, "12-1", &v);
+            assert!(s.contains("abweichende Primärbörse"));
+            assert_eq!(s.contains("nach Rückfrage"), erwartet);
+            for privat in ["98765", "U61723", "LSEETF", "bestätigt"] {
+                assert!(!s.contains(privat));
+            }
+        }
+    }
 
     #[test]
     fn abgleich_ist_keine_freigabe_und_verschweigt_rohtexte() {

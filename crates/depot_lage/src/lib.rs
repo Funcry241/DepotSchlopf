@@ -6,8 +6,9 @@
 //! Funktionen, mit denen Papiertag und Kostenschutz entscheiden (`depot_sim::kurse_von_heute`,
 //! `depot_sim::tageslage`, `depot_ki::pruefe`). Anzeige und Schutz sehen so denselben Stand
 //! (D16). Grenzen und Budgets werden nur angezeigt; sie aendern sich nur ueber die Freigabe.
-//! Lesen ist nur `mit_journal`: Es oeffnet das Journal wie jeder Lauf und entscheidet, ob ein
-//! Datenbestand neu, belegt oder unvollstaendig ist.
+//! `mit_journal` und `mit_lesecache` lesen unter geteilter Sperre. Nur für die
+//! Darstellung darf `mit_anzeigecache` bei einer Schreibsperre einen geprüften,
+//! unveränderten Stand verwenden. Die Wiederherstellung bleibt dem Schreiber vorbehalten.
 
 #![forbid(
     unsafe_code,

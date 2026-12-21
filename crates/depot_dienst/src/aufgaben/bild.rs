@@ -2,6 +2,37 @@
 use super::{Aufgabenstand, Dienst, Zeitpunkt, faellige, sammeln};
 use crate::anzeige::{Speicher, lesen};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Nur für die Aufgabenanzeige. Ein Uhrsprung darf keine Warnung auslösen.
+#[derive(Default)]
+pub(crate) struct Journalwartezeiten {
+    gemeinsam: Option<Instant>,
+    papier: Option<Instant>,
+}
+
+fn ueberfaellig(seit: &mut Option<Instant>, belegt: bool, jetzt: Instant) -> bool {
+    if !belegt {
+        *seit = None;
+        return false;
+    }
+    jetzt.saturating_duration_since(*seit.get_or_insert(jetzt)) >= Duration::from_secs(15 * 60)
+}
+
+impl Journalwartezeiten {
+    fn pruefe(&mut self, hinweise: &mut Vec<&'static str>, jetzt: Instant) {
+        let gemeinsam =
+            |h: &&str| matches!(*h, super::RAHMEN_BELEGT | crate::anzeige::BUDGET_BELEGT);
+        if ueberfaellig(&mut self.gemeinsam, hinweise.iter().any(gemeinsam), jetzt) {
+            hinweise.retain(|h| !gemeinsam(h));
+            hinweise.push("Gemeinsames Journal seit mindestens 15 Minuten nicht lesbar. Prüfe unter Verlauf, welcher Vorgang noch läuft.");
+        }
+        if ueberfaellig(&mut self.papier, hinweise.contains(&super::BELEGT), jetzt) {
+            hinweise.retain(|h| *h != super::BELEGT);
+            hinweise.push("IBKR-Papierjournal seit mindestens 15 Minuten nicht lesbar. Prüfe den Papierabgleich und die laufenden Aufträge.");
+        }
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct Rueckblick {
@@ -56,6 +87,9 @@ fn uebernehmen(s: &mut Speicher, mut neu: Aufgabenstand, jetzt: Zeitpunkt) -> Ar
     if let Some(a) = &s.aufgaben {
         return Arc::clone(a);
     }
+    // Nur einen stabil übernommenen Befund zählen, nie eine verworfene Teilansicht.
+    s.journalwartezeiten
+        .pruefe(&mut neu.hinweise, Instant::now());
     neu.merke(&mut s.letzte_aufgaben, jetzt);
     let bild = Arc::new(neu);
     s.aufgaben = Some(Arc::clone(&bild));
@@ -107,6 +141,37 @@ mod tests {
             weg: String::new(),
             rueckblick: None,
         }
+    }
+
+    #[test]
+    fn lesesperren_eskalieren_getrennt_und_enden_mit_dem_leseerfolg() {
+        use crate::anzeige::BUDGET_BELEGT;
+        use crate::aufgaben::{RAHMEN_BELEGT, lage};
+        let start = Instant::now();
+        let mut zeiten = Journalwartezeiten::default();
+        let mut lesen = |sek, mut h: Vec<&'static str>| {
+            zeiten.pruefe(&mut h, start + Duration::from_secs(sek));
+            h
+        };
+        let kurz = lesen(0, vec![BUDGET_BELEGT]);
+        assert_eq!(lage(0, &kurz).0, "lesen");
+        let vorher = lesen(899, vec![RAHMEN_BELEGT, BELEGT]);
+        assert_eq!(lage(0, &vorher).0, "lesen");
+        let lang = lesen(900, vec![BUDGET_BELEGT, RAHMEN_BELEGT, BELEGT]);
+        assert_eq!(lage(0, &lang).0, "fehler");
+        assert!(lang.contains(&BELEGT));
+        assert_eq!(lang.iter().filter(|h| h.contains("15 Minuten")).count(), 1);
+        assert!(tafel(&[], &lang).contains("data-signal=\"fehler\""));
+        assert_eq!(lage(0, &lesen(901, vec![BELEGT])).0, "lesen");
+        let getrennt = lesen(1799, vec![BUDGET_BELEGT, BELEGT, "Defekt"]);
+        assert!(getrennt.contains(&BUDGET_BELEGT) && getrennt.contains(&"Defekt"));
+        assert!(
+            getrennt
+                .iter()
+                .any(|h| h.starts_with("IBKR-Papierjournal seit"))
+        );
+        assert_eq!(lage(0, &lesen(1800, vec![])).0, "frei");
+        assert_eq!(lage(0, &lesen(1801, vec![BELEGT])).0, "lesen");
     }
 
     #[test]

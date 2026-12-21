@@ -85,6 +85,7 @@ pub(crate) struct Speicher {
     pub echtstand: Option<std::sync::Arc<crate::echtstand::Stand>>,
     pub(super) betrieb: u64,
     aufgaben_versuch: Option<i64>,
+    pub(crate) journalwartezeiten: crate::aufgaben::Journalwartezeiten,
     pub letzte_aufgaben: Option<crate::aufgaben::Rueckblick>,
 }
 
