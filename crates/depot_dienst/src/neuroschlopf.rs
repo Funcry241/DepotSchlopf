@@ -1,6 +1,7 @@
 //! Lokaler Belegvergleich für das gemeinsame SchlopfModell.
 pub(crate) mod langfrist;
 mod modellansicht;
+mod modelllauf;
 mod weltmodell;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -221,6 +222,7 @@ impl Bild {
 
 #[derive(Debug, Default)]
 pub(crate) struct Anzeige {
+    modell: String,
     status: Status,
     fertig: Option<Fertig>,
 }
@@ -414,6 +416,9 @@ fn aktivitaet_html(d: &Dienst, anzeige: &Anzeige, ein: &Result<bool, String>) ->
         html,
         "<p class=\"leise\">CPU-Auslastung nicht gemessen · CPU-Budget des Belegvergleichs {CPU_PROZENT} %</p>"
     );
+    if !anzeige.modell.is_empty() {
+        let _ = write!(html, "<p>Neuro2026 · {}</p>", maskiere(&anzeige.modell));
+    }
     html
 }
 
@@ -1477,6 +1482,7 @@ fn neue_fragefaelle(
 pub(crate) fn arbeite(d: &Arc<Dienst>) {
     let daten = d.wurzel.join("daten");
     let pfad = daten.join("journal.txt");
+    let mut letzter_modelllauf = None;
     let mut gespeichert = Bild::lese(&daten);
     let mut geprueft = false;
     loop {
@@ -1568,6 +1574,8 @@ pub(crate) fn arbeite(d: &Arc<Dienst>) {
         anzeige.status = Status::Fertig;
         anzeige.fertig = Some(fertig);
         geprueft = true;
+        drop(anzeige);
+        modelllauf::nach_vergleich(d, &daten, jetzt, &mut letzter_modelllauf);
     }
 }
 
