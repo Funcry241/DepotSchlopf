@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Seitenhinweis und Aufgabentaste mittig ausrichten und bei schmaler Ansicht sauber umbrechen
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/lagezeile.rs
+crates/depot_dienst/tests/update.rs
