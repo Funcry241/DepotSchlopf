@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Nach der Update-Prüfung bei belegtem Journal begrenzt auf die Sicherung warten
+pfade:
+crates/depot_lauf/src/update.rs
+crates/depot_lauf/src/updatedaten.rs

@@ -535,6 +535,109 @@ fn einzelne_frage(s: &mut String, e: &Gespraech, belege: &Belege<'_>) {
     antwort(s, e, belege, &[]);
 }
 
+fn vorarbeit(frage: &str) -> Option<usize> {
+    let mut vorher = false;
+    let mut nachricht = false;
+    for zeile in frage.lines() {
+        if let Some((nr, text)) = zeile
+            .strip_prefix("- Ereignis ")
+            .and_then(|z| z.split_once(": "))
+        {
+            if nr.parse::<usize>().ok()? == 0 {
+                return None;
+            }
+            if text.starts_with("Nachricht ") {
+                if !vorher {
+                    return None;
+                }
+                nachricht = true;
+            } else if text.starts_with("Frühere Wochenlehre ")
+                || text.starts_with("Frühere KI-Hypothese ")
+                || text.starts_with("Frühere Hypothese ")
+            {
+                if nachricht {
+                    return None;
+                }
+                vorher = true;
+            }
+        } else if nachricht {
+            let n = zeile
+                .strip_prefix("- (")?
+                .strip_suffix(" weitere ausgelassen, Platz erschöpft)")?
+                .parse()
+                .ok()?;
+            return (n > 0).then_some(n);
+        }
+    }
+    None
+}
+
+fn anfragetext(roh: &str) -> Option<String> {
+    let paket = depot_kern::json::lies(roh).ok()?;
+    let eingabe = paket.feld("input").or_else(|| paket.feld("messages"))?;
+    if let Some(text) = eingabe.text() {
+        return Some(text.to_owned());
+    }
+    let [beitrag] = eingabe.liste()? else {
+        return None;
+    };
+    if beitrag.feld("role")?.text()? != "user" {
+        return None;
+    }
+    let inhalt = beitrag.feld("content")?;
+    if let Some(text) = inhalt.text() {
+        return Some(text.to_owned());
+    }
+    inhalt
+        .liste()?
+        .iter()
+        .map(|teil| teil.feld("text")?.text())
+        .collect()
+}
+
+fn vorarbeitsbeleg(daten: &Path, e: &Gespraech, beleg: &KiAufruf) -> Option<usize> {
+    if e.zweck != "erstmeinung" || e.http != Some(200) || beleg.antwort.is_none() {
+        return None;
+    }
+    let frage = e.frage.as_deref()?;
+    let n = vorarbeit(frage)?;
+    let roh = rohtext_zum_abdruck(daten, beleg.frage.as_deref()?)?;
+    (anfragetext(std::str::from_utf8(&roh).ok()?)? == frage).then_some(n)
+}
+
+#[test]
+fn vorarbeit_braucht_reihenfolge_und_echte_kuerzung() {
+    let alt = "- Ereignis 1: Frühere Wochenlehre Maus (KI-Auswertung, kein Quellenbeleg): prüfen";
+    let neu = "- Ereignis 2: Nachricht 21.12.2026";
+    let ende = "- (12 weitere ausgelassen, Platz erschöpft)";
+    assert_eq!(vorarbeit(&format!("{alt}\n{neu}\n{ende}")), Some(12));
+    for f in [
+        format!("{alt}\n{neu}"),
+        format!("{neu}\n{alt}\n{ende}"),
+        format!("{alt}\n{ende}"),
+        format!("{neu} {alt}\n{ende}"),
+        format!("{alt}\n{neu}\n{}", ende.replace("12", "0")),
+    ] {
+        assert_eq!(vorarbeit(&f), None);
+    }
+}
+
+#[test]
+fn anfragetext_liegt_im_nutzerbeitrag() {
+    for roh in [
+        r#"{"input":"ab"}"#,
+        r#"{"messages":[{"role":"user","content":"ab"}]}"#,
+        r#"{"input":[{"role":"user","content":[{"text":"a"},{"text":"b"}]}]}"#,
+        r#"{"messages":[{"role":"user","content":[{"text":"a"},{"text":"b"}]}]}"#,
+    ] {
+        assert_eq!(anfragetext(roh).as_deref(), Some("ab"));
+    }
+    assert_eq!(
+        anfragetext(r#"{"messages":[{"role":"system","content":"ab"}]}"#),
+        None
+    );
+}
+
 fn technische_details(s: &mut String, eintraege: &[&Gespraech], belege: &Belege<'_>) {
     s.push_str("<details class=\"ki-details\"><summary>Technische Details</summary>");
     for e in eintraege {
@@ -549,6 +652,13 @@ fn technische_details(s: &mut String, eintraege: &[&Gespraech], belege: &Belege<
         );
         if let Some(beleg) = belege.buchung(e).and_then(|(nr, _)| belege.aufruf(nr)) {
             journalbeleg(s, belege.daten, beleg);
+            if let Some(n) = vorarbeitsbeleg(belege.daten, e, beleg) {
+                let _ = write!(
+                    s,
+                    "<p>Erstfrage an {} · Vorarbeit vor der ersten Nachricht belegt · {n} weitere Ereignisse aus Platzgründen ausgelassen.</p>",
+                    maskiere(name(&e.wer))
+                );
+            }
         }
     }
     s.push_str("</details>");

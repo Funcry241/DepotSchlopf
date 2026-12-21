@@ -246,7 +246,7 @@ impl ModellBericht {
         })
     }
 
-    fn speichere(&self, daten: &Path) -> Result<(), String> {
+    pub(crate) fn speichere(&self, daten: &Path) -> Result<(), String> {
         let gruppen = self
             .gruppen
             .iter()
@@ -904,6 +904,18 @@ pub fn neuro_pilot(
     bis: Datum,
     austauschordner: Option<&Path>,
 ) -> Result<String, String> {
+    let bericht = beobachtung(daten, von, train_bis, bis, austauschordner)?;
+    bericht.speichere(daten)?;
+    Ok(bericht.stand)
+}
+
+pub(crate) fn beobachtung(
+    daten: &Path,
+    von: Datum,
+    train_bis: Datum,
+    bis: Datum,
+    austauschordner: Option<&Path>,
+) -> Result<ModellBericht, String> {
     if von > train_bis || train_bis >= bis {
         return Err("Die Daten müssen in der Reihenfolge VON, TRAIN_BIS, BIS liegen.".into());
     }
@@ -955,8 +967,7 @@ pub fn neuro_pilot(
     } else {
         "Der Fallbestand ist für einen ersten Lauf vorbereitet. Es fehlt ein Beobachtungslauf mit Neuro2026.".into()
     };
-    bericht.speichere(daten)?;
-    Ok(bericht.stand)
+    Ok(bericht)
 }
 
 #[cfg(test)]

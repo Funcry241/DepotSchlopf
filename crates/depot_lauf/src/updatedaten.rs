@@ -82,8 +82,25 @@ pub fn sicherung_sperren(daten: &Path, belegt: &str) -> Result<File, String> {
     Ok(sperre)
 }
 
-pub fn journal_sperren(daten: &Path) -> Result<Option<File>, String> {
-    journal_sperren_fuer(daten, "Update-Sicherung", || false)
+const JOURNAL_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
+const JOURNAL_PAUSEN: usize = 120;
+
+pub fn journal_sperren(
+    daten: &Path,
+    mut pause: impl FnMut(std::time::Duration),
+) -> Result<Option<File>, String> {
+    let mut pausen = 0..JOURNAL_PAUSEN;
+    journal_sperren_fuer(daten, "Update-Sicherung", || {
+        match pausen.next() {
+            None => return false,
+            Some(0) => println!(
+                "[Update] Journal belegt. Die Sicherung wartet bis zu 30 Sekunden. Die Prüfung bleibt gültig."
+            ),
+            Some(_) => {}
+        }
+        pause(JOURNAL_PAUSE);
+        true
+    })
 }
 
 pub fn journal_sperren_fuer(
@@ -106,8 +123,7 @@ pub fn journal_sperren_fuer(
                 drop(f);
                 if !warten() {
                     return Err(format!(
-                        "Journal für die {zweck} belegt oder nicht sperrbar: {}",
-                        std::fs::TryLockError::WouldBlock
+                        "Journal für die {zweck} belegt. Die Wartezeit ist abgelaufen."
                     ));
                 }
             }
