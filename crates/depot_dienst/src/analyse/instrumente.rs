@@ -17,6 +17,15 @@ pub(crate) fn journal<T>(
     echt: bool,
     f: impl FnOnce(&Stand, &[(Art, String)]) -> T,
 ) -> Option<T> {
+    journal_mit_sperre(d, echt, &mut false, f)
+}
+
+fn journal_mit_sperre<T>(
+    d: &Dienst,
+    echt: bool,
+    belegt: &mut bool,
+    f: impl FnOnce(&Stand, &[(Art, String)]) -> T,
+) -> Option<T> {
     let daten = d.wurzel.join("daten");
     let (cache, pfad) = if echt {
         let bereich = Bereich::<Echt>::laden(&daten).ok()??;
@@ -27,7 +36,14 @@ pub(crate) fn journal<T>(
     let mut leser = cache.lock().unwrap_or_else(PoisonError::into_inner);
     // Wie die Depotseite denselben bereits geprüften Papierstand verwenden.
     let limit = if echt { 32 * 1024 * 1024 } else { u64::MAX };
-    let (stand, zeilen) = leser.lesen(&pfad, limit).ok()?;
+    let (stand, zeilen) = match leser.lesen(&pfad, limit) {
+        Ok(daten) => daten,
+        Err(depot_journal::JournalFehler::Belegt) => {
+            *belegt = true;
+            return None;
+        }
+        Err(_) => return None,
+    };
     Some(f(stand, zeilen))
 }
 
@@ -264,6 +280,7 @@ fn stichtag(tag: Datum, jetzt: Zeitpunkt) -> Option<Datum> {
 
 #[derive(Clone)]
 pub(crate) struct Messung {
+    papier_rendite: Option<(i64, Option<Datum>)>,
     wert: Result<(Cent, i64), &'static str>,
     letzter_stand: Option<Hinweis>,
     details: String,
@@ -273,6 +290,7 @@ pub(crate) struct Messung {
 impl Messung {
     pub(crate) fn offen(grund: &'static str) -> Self {
         Self {
+            papier_rendite: None,
             wert: Err(grund),
             letzter_stand: None,
             details: String::new(),
@@ -282,7 +300,7 @@ impl Messung {
 
     fn vergleich(&self, praefix: &str, kurz: Option<&crate::depotseite::Kurz>) -> String {
         if let Err(grund) = self.wert
-            && let Some((bp, tag)) = kurz.and_then(|k| k.rendite)
+            && let Some((bp, tag)) = kurz.and_then(|k| k.rendite).or(self.papier_rendite)
         {
             return format!(
                 "{}{}</details>",
@@ -353,24 +371,39 @@ fn monatsvergleich(
     }
 }
 
-fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
+fn anfangskosten(d: &Dienst, echt: bool, heute: Datum, belegt: &mut bool) -> Monat {
+    if !echt {
+        return Monat::default();
+    }
+    journal_mit_sperre(d, false, belegt, |s, _| monat(d, s, heute, true))
+        .flatten()
+        .unwrap_or_default()
+}
+
+fn lesefehler(gelesen: bool, echt: bool) -> &'static str {
+    if gelesen {
+        "Depotverlauf noch nicht auswertbar."
+    } else if echt {
+        "Echtjournal nicht lesbar. Ersten erfolgreichen Abgleich prüfen."
+    } else {
+        "Internes Papierjournal nicht lesbar. Der IBKR-Abruf ist separat."
+    }
+}
+
+fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Option<Messung> {
     let Some(heute) = jetzt.frankfurt_tag() else {
-        return Messung::offen("Uhrzeit ungeklärt");
+        return Some(Messung::offen("Uhrzeit ungeklärt"));
     };
     let daten = d.wurzel.join("daten");
     if echt && matches!(Bereich::<Echt>::laden(&daten), Ok(None)) {
-        return Messung::offen("Noch kein Echtkonto zugeordnet");
+        return Some(Messung::offen("Noch kein Echtkonto zugeordnet"));
     }
-    let mut kosten = if echt {
-        journal(d, false, |s, _| monat(d, s, heute, true))
-            .flatten()
-            .unwrap_or_default()
-    } else {
-        Monat::default()
-    };
+    let mut belegt = false;
+    let mut papier_rendite = None;
+    let mut kosten = anfangskosten(d, echt, heute, &mut belegt);
     let mut papier = String::new();
     let mut gelesen = false;
-    let wert = journal(d, echt, |s, zeilen| {
+    let wert = journal_mit_sperre(d, echt, &mut belegt, |s, zeilen| {
         gelesen = true;
         if !echt {
             kosten = monat(d, s, heute, false).unwrap_or_default();
@@ -420,6 +453,12 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
                     vergleich(s, zeilen, &punkte, von, ende, bereich, true)
                 })
             });
+        if !echt && gesamt.is_err() && !s.toepfe().is_empty() {
+            papier_rendite = crate::depotseite::rendite(
+                &depot_lage::depotstand(s, &liste),
+                depot_lage::startgeld(s),
+            );
+        }
         let letzter_stand = gesamt
             .as_ref()
             .ok()
@@ -428,16 +467,13 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
     })
     .flatten()
     .unwrap_or((
-        Err(Fehlstand::neu(if gelesen {
-            "Depotverlauf noch nicht auswertbar."
-        } else if echt {
-            "Echtjournal nicht lesbar. Ersten erfolgreichen Abgleich prüfen."
-        } else {
-            "Internes Papierjournal nicht lesbar. Der IBKR-Abruf ist separat."
-        })),
+        Err(Fehlstand::neu(lesefehler(gelesen, echt))),
         Some("Monatsdaten fehlen."),
         None,
     ));
+    if belegt {
+        return None;
+    }
     let (gesamt, monatsgrund, letzter_stand) = wert;
     let wert = gesamt
         .as_ref()
@@ -447,12 +483,13 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
     html.push_str(&papier);
     let mut zaehlwerk = String::new();
     zaehler(&mut zaehlwerk, &kosten, heute, monatsgrund);
-    Messung {
+    Some(Messung {
+        papier_rendite,
         letzter_stand,
         wert,
         details: html,
         zaehlwerk,
-    }
+    })
 }
 
 fn vergleichstext(
@@ -772,7 +809,7 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
     } else if echt {
         crate::echtstand::lesen(d, jetzt).kurz.clone()
     } else {
-        crate::lagezeile::lesen(d, jetzt).papier.clone()
+        None
     };
     format!(
         "{}{}{}",
@@ -783,7 +820,7 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
 }
 
 pub(crate) fn messung(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
-    crate::anzeige::baustein(
+    crate::anzeige::lesbarer_baustein(
         d,
         jetzt,
         if echt {
@@ -800,6 +837,30 @@ pub(crate) fn messung(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sperre_liefert_keinen_ersatzmonat_und_bleibt_nicht_im_speicher() -> Result<(), String> {
+        use depot_journal::Journal;
+        let wurzel = std::env::temp_dir().join(crate::neues_token());
+        let daten = wurzel.join("daten");
+        std::fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
+        let pfad = daten.join("journal.txt");
+        let jetzt = Zeitpunkt::lies("2026-12-21T11:20:00Z").ok_or("Zeit")?;
+        Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        let d = Dienst::neu(
+            wurzel.clone(),
+            "test".into(),
+            Box::new(|_, _| std::process::Command::new("unbenutzt")),
+            crate::lagerechner(std::sync::Arc::new(crate::System)),
+        );
+        let sperre = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        let text = html(&d, jetzt, "profil=papier");
+        assert!(!text.contains("zaehlwerk") && !text.contains("Monatsdaten fehlen"));
+        drop(sperre);
+        assert!(html(&d, jetzt, "profil=papier").contains("zaehlwerk"));
+        drop(d);
+        std::fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+    }
+
     #[test]
     fn historischer_mehrwert_hat_datum_und_ursache() -> Result<(), String> {
         let tag = Datum::neu(2026, 12, 17).ok_or("Tag")?;

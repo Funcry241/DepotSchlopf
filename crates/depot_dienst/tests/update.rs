@@ -3012,6 +3012,9 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
         const stand=phase===2?['echt-versand','halt','Versand ungeklärt']:['lauf-installation','arbeit','Update läuft'];
         return {ok:true,text:async()=>teile.get(url).replace('lauf-pakete',stand[0]).replace('data-signal="frage"','data-signal="'+stand[1]+'"').replace('Windows wartet auf Dich',stand[2])};
       }
+      if(phase===5 && url.includes('/teil/instrumente?')){
+        return {ok:true,text:async()=>'<i hidden data-start="probe"></i><details class="vumeter"><summary>Vergleichsdaten werden geprüft.</summary></details>'};
+      }
       if(phase===5 && url.includes('/teil/lage?'))return {ok:true,text:async()=>teile.get(url).replace('120,00 €','–')};
       const html=url==='/teil/takt'?'<i data-start="probe" data-version="1-1-'+phase+'"></i>':teile.get(url);
       return {ok:true,text:async()=>html};
@@ -3247,9 +3250,13 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       const unklar=document.body.hasAttribute('data-ungeklaert');
       const sichtbar=s=>getComputedStyle(document.querySelector(s)).visibility==='visible';
       if(diff>=0 || unklar!==(n===3) || sichtbar('#konto')===unklar || !sichtbar('.nadel') ||
-         !sichtbar('#not-halt button') || document.querySelector('.instrumente').hasAttribute('data-lesepause')!==(n===1) ||
+         !sichtbar('#not-halt button') || document.querySelector('.instrumente').hasAttribute('data-lesepause')!==(n===1 || n===5) ||
          !!document.querySelector('.aufgabenliste [hidden]')!==(n===2 || n===3)){
         document.title='Fehler '+[n,diff,xy[diff],ausgang[diff],unklar,sichtbar('#konto'),sichtbar('.nadel'),sichtbar('#not-halt button'),document.querySelector('.instrumente').hasAttribute('data-lesepause'),!!document.querySelector('.aufgabenliste [hidden]')];return;
+      }
+      if(n===5 && (!document.querySelector('.instrumente .zaehlwerk').textContent.includes('12,00 €') ||
+          !document.querySelector('.instrumente .vumeter').textContent.includes('3,00 €'))){
+        document.title='Unvollständige Instrumente übernommen';return;
       }
       if(n===5 && (!document.querySelector('.lagezeile .messdatum') ||
           document.querySelector('.lagezeile strong').textContent!=='120,00 €')){
