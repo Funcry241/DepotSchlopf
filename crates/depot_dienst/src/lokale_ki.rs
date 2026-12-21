@@ -388,6 +388,77 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
     )
 }
 
+/// Ausschließlich feste Meldungen und Durchsatzzahlen, keine Eingaben oder Antworten.
+pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
+    let daten = d.wurzel.join("daten");
+    let plan = match Steuerung::laden(&daten) {
+        None => "Einstellung unlesbar",
+        Some(p) if !p.an => "aus",
+        Some(p) if p.nur_abends => "ein, nach Börsenschluss",
+        Some(_) => "ein, höchstens stündlich",
+    };
+    let (betrieb, zeit) = {
+        let a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
+        (a.betrieb, a.geprueft)
+    };
+    let phase = match betrieb {
+        Betrieb::Analysiert => "Analyse läuft",
+        Betrieb::Abbruch => "wird beendet",
+        Betrieb::Ruhe => "ruht",
+    };
+    let mut s = format!("Ollama · nur Papiergeld · {plan} · {phase}\n");
+    if let Some(t) = zeit {
+        let _ = writeln!(s, "Zuletzt geprüft · {t}");
+    }
+    if let Some((t, n, rest, ms)) = fortschritt::lesen(&daten).first()
+        && *t <= jetzt
+    {
+        let _ = writeln!(
+            s,
+            "Letzter produktiver Lauf · {t} · {n} Belege ausgewertet · damals {rest} offen · {ms} ms"
+        );
+    } else {
+        s.push_str("Produktiver Lauf nicht belegt.\n");
+    }
+    let ausgang = speicher::ausgang(&daten).unwrap_or_default();
+    let grund = [
+        "fertig",
+        "zeitfenster",
+        "grenze",
+        "installation",
+        "offline",
+        "speicher",
+        "gpu",
+        "laden",
+        "modell",
+        "port",
+        "format",
+        "frist",
+        "vorrang",
+        "abbruch",
+        "belegt",
+        "ablage",
+        "integritaet",
+        "kontext",
+        "platz",
+        "entladung",
+        "abbau",
+        "laufgrenze",
+        "startfrist",
+        "downloadfrist",
+        "portfrist",
+        "listenfrist",
+        "kopierfrist",
+        "probefrist",
+    ]
+    .into_iter()
+    .map(fehlertext)
+    .find(|t| ausgang.contains(t))
+    .unwrap_or("Nicht belegt");
+    let _ = writeln!(s, "Letzter Ausgang · {grund}");
+    s
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]

@@ -6,7 +6,7 @@ use std::time::Duration;
 use super::speicher::{datei, ordner};
 use depot_kern::Zeitpunkt;
 
-fn lesen(daten: &Path) -> Vec<(Zeitpunkt, u64, u64, u64)> {
+pub(super) fn lesen(daten: &Path) -> Vec<(Zeitpunkt, u64, u64, u64)> {
     datei(&ordner(daten).join("durchsatz.txt"), 512)
         .ok()
         .flatten()

@@ -1623,6 +1623,61 @@ pub(crate) fn arbeite(d: &Arc<Dienst>) {
     }
 }
 
+/// Trennt die Bindung in dieser Sitzung vom zuletzt gespeicherten Rangvergleich.
+pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
+    let daten = d.wurzel.join("daten");
+    let plan = match einstellung(&daten) {
+        Ok(true) => "ein",
+        Ok(false) => "aus",
+        Err(_) => "nicht lesbar",
+    };
+    let bindung = if crate::waechter::neuro::bindung().is_some() {
+        "gebunden"
+    } else {
+        "nicht gebunden"
+    };
+    let mut s = format!("NeuroSchlopf · {plan} · Neuro2026-Programm {bindung}\n");
+    {
+        let a = d.neuro.lock().unwrap_or_else(PoisonError::into_inner);
+        let phase = match a.status {
+            Status::Wartet => "wartet",
+            Status::Berechnet => "läuft",
+            Status::Fertig => "abgeschlossen",
+            Status::Fehler(_) => "fehlgeschlagen",
+        };
+        let _ = writeln!(s, "Belegvergleich · {phase}");
+        if !a.modell.is_empty() {
+            // modelllauf::melden enthält ausschließlich Programmtexte, Modellabdruck und CPU-Zahlen.
+            let _ = writeln!(s, "Sitzungsmeldung · {}", a.modell);
+        }
+    }
+    if let Some(tag) = jetzt.frankfurt_tag()
+        && let Ok(Some(l)) = crate::neuromodell::lernstand(&daten, tag)
+    {
+        let _ = writeln!(
+            s,
+            "Trainingsfälle mit Bezug {} · ohne Bezug {} · spätere Prüffälle {} · bis {}",
+            l.mit_bezug, l.ohne_bezug, l.prueffaelle, l.bis
+        );
+    } else {
+        s.push_str("Trainingsstand nicht belegt.\n");
+    }
+    match crate::neuromodell::ansicht(&daten) {
+        Ok(Some(b)) if b.modellabdruck.is_some() => {
+            let _ = writeln!(
+                s,
+                "Gespeicherter Modellbericht · {} Trainingstage · {} Prüftage · {} Ranggruppen",
+                b.trainingstage,
+                b.prueftage,
+                b.gruppen.len()
+            );
+        }
+        Err(_) => s.push_str("Modellbericht nicht lesbar.\n"),
+        _ => s.push_str("Kein gespeicherter Modelllauf belegt.\n"),
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

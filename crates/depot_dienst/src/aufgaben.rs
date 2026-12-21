@@ -149,6 +149,7 @@ fn aufgabenkarten(
         "<section><p><a href=\"/einrichtung\">Zurück zur Einrichtung</a></p><h2>Deine Aufgaben</h2>",
     );
     html.push_str(weg);
+    html.push_str(r#"<p><a class="aktion" href="/aufgaben/betriebsstand.txt" download="DepotSchlopf-Betriebsstand.txt">Betriebsstand exportieren</a> <small>Echtgeld, letzter Abgleich und lokale KI · ohne Kontonummern</small></p>"#);
     html.push_str(r#"<div class="aufgabenbefund" tabindex="0" aria-label="Stand der Aufgaben">"#);
     if !hinweise.is_empty() {
         rueckblick(&mut html, vorher);
@@ -670,6 +671,14 @@ pub(super) fn get(
     abfrage: &str,
 ) -> Option<Vec<u8>> {
     let inhalt = match pfad {
+        "/aufgaben/betriebsstand.txt" => {
+            let text = crate::echtstand::betriebsstand::bericht(d, jetzt);
+            return Some(crate::http::antwort(
+                200,
+                "text/plain; charset=utf-8",
+                text.as_bytes(),
+            ));
+        }
         "/aufgaben/erstfreigabe" => return Some(erstfreigabe(d, jetzt)),
         "/aufgaben" => return Some(seite(d, u, jetzt, abfrage)),
         "/teil/aufgaben" => teil(d, u, jetzt),
