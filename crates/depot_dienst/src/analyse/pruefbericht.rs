@@ -203,6 +203,11 @@ pub(super) fn bericht_mit_anzahl(
 
 fn wertdialog(text: &mut String, stand: Option<&Stand>, zeitraum: Zeitraum) {
     if let Some(stand) = stand {
+        text.push_str(&depot_lage::kandidatenschatten::entscheidungen::bericht(
+            stand,
+            zeitraum.von,
+            zeitraum.bis,
+        ));
         text.push_str(&depot_lage::kandidatenschatten::dialog::bericht(
             stand,
             zeitraum.von,
