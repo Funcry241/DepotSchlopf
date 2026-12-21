@@ -3,8 +3,8 @@
 //! **Neu ist nur, was keine Spur hat (K26-01):** „Nicht eingerichtet“ heisst, dass weder
 //! Journal noch Vermerk noch Papierkonto da sind. Ob das Journal eingerichtet ist, entscheidet
 //! `Journal::eingerichtet`, dieselbe Pruefung, mit der `Journal::oeffnen` beginnt. Fehlt nur ein
-//! Teil, ist der Datenbestand unvollstaendig: Halt, nie „neu einrichten“. Sonst oeffnet das
-//! Lagebild das Journal wie jeder Lauf (geprueft, exklusiv).
+//! Teil, ist der Datenbestand unvollstaendig: Halt, nie „neu einrichten“. Das Lagebild liest nur einen
+//! geprüften Stand. Eine Wiederherstellung bleibt dem exklusiven Schreiber vorbehalten.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -35,27 +35,17 @@ fn spur(pfad: &Path) -> Result<bool, String> {
     }
 }
 
-/// Oeffnet das Journal im Datenordner `daten` und ruft `f` mit dem Zugang auf. Das Journal ist
-/// nur waehrend `f` offen.
+/// Prüft das Journal unter geteilter Lesesperre und übergibt den Stand an `f`.
 pub fn mit_journal<R>(daten: &Path, f: impl FnOnce(Zugang<'_>) -> R) -> R {
     mit_journal_und_eintraegen(daten, |zugang, _| f(zugang))
 }
 
-/// Nutzt denselben geöffneten Journalstand auch für die Diagnose der letzten Einträge.
+/// Nutzt denselben geprüften Journalstand auch für die Diagnose der letzten Einträge.
 pub fn mit_journal_und_eintraegen<R>(
     daten: &Path,
     f: impl FnOnce(Zugang<'_>, &[(depot_journal::Art, String)]) -> R,
 ) -> R {
-    let pfad = match journalpfad(daten) {
-        Ok(Some(pfad)) => pfad,
-        Ok(None) => return f(Zugang::NichtEingerichtet, &[]),
-        Err(grund) => return f(Zugang::Fehler(&grund), &[]),
-    };
-    match Journal::oeffnen(&pfad) {
-        Ok(j) => f(Zugang::Offen(j.stand()), j.eintraege()),
-        Err(JournalFehler::Belegt) => f(Zugang::Belegt, &[]),
-        Err(e) => f(Zugang::Fehler(&fehler_text(&e)), &[]),
-    }
+    mit_lesecache(daten, &mut depot_journal::Lesecache::default(), f)
 }
 
 /// Liest das Journal für die Dienstansicht über deren eigenen Speicher.
@@ -64,12 +54,29 @@ pub fn mit_lesecache<R>(
     cache: &mut depot_journal::Lesecache,
     f: impl FnOnce(Zugang<'_>, &[(depot_journal::Art, String)]) -> R,
 ) -> R {
+    aus_cache(daten, |pfad| cache.lesen(pfad, u64::MAX), f)
+}
+
+/// Nur für die Darstellung. Die operative Lage bleibt bei `mit_lesecache`.
+pub fn mit_anzeigecache<R>(
+    daten: &Path,
+    cache: &mut depot_journal::Lesecache,
+    f: impl FnOnce(Zugang<'_>, &[(depot_journal::Art, String)]) -> R,
+) -> R {
+    aus_cache(daten, |pfad| cache.lese_anzeige(pfad, u64::MAX), f)
+}
+
+fn aus_cache<'a, R>(
+    daten: &Path,
+    lesen: impl FnOnce(&Path) -> Result<depot_journal::GelesenerJournalstand<'a>, JournalFehler>,
+    f: impl FnOnce(Zugang<'_>, &[(depot_journal::Art, String)]) -> R,
+) -> R {
     let pfad = match journalpfad(daten) {
         Ok(Some(pfad)) => pfad,
         Ok(None) => return f(Zugang::NichtEingerichtet, &[]),
         Err(grund) => return f(Zugang::Fehler(&grund), &[]),
     };
-    match cache.lesen(&pfad, u64::MAX) {
+    match lesen(&pfad) {
         Ok((stand, eintraege)) => f(Zugang::Offen(stand), eintraege),
         Err(JournalFehler::Belegt) => f(Zugang::Belegt, &[]),
         Err(e) => f(Zugang::Fehler(&fehler_text(&e)), &[]),

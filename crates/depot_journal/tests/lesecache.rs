@@ -29,13 +29,29 @@ fn bestaetigter_anhang_und_veraenderte_alte_zeile_erkannt() -> Result<(), String
         cache.lesen(&pfad, 4096),
         Err(JournalFehler::Belegt)
     ));
+    assert!(matches!(
+        cache.lese_anzeige(&pfad, 4096),
+        Err(JournalFehler::Belegt)
+    ));
     drop(journal);
 
     let (_, zuerst) = cache.lesen(&pfad, 4096).map_err(journalfehler)?;
     assert_eq!(zuerst.len(), 1);
     assert_eq!(cache.lesen(&pfad, 4096).map_err(journalfehler)?.1.len(), 1);
     let mut journal = Journal::oeffnen(&pfad).map_err(journalfehler)?;
+    let (stand, zeilen) = cache.lese_anzeige(&pfad, 4096).map_err(journalfehler)?;
+    assert_eq!(stand, journal.stand());
+    assert_eq!(zeilen, journal.eintraege());
+    assert!(matches!(
+        cache.lesen(&pfad, 4096),
+        Err(JournalFehler::Belegt)
+    ));
+    assert!(cache.lese_anzeige(&pfad, 0).is_err());
     journal.beobachte(tag, "Anhang").map_err(journalfehler)?;
+    assert!(matches!(
+        cache.lese_anzeige(&pfad, 4096),
+        Err(JournalFehler::Belegt)
+    ));
     let erwartet = (journal.stand().clone(), journal.eintraege().to_vec());
     drop(journal);
 

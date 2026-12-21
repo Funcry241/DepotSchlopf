@@ -743,7 +743,11 @@ pub(super) fn fuer_chronik(
     let mut html = String::new();
     let bild = stand(d, u, jetzt);
     if bild.unvollstaendig() {
-        html.push_str(r#"<a class="bitte" href="/aufgaben">Aufgaben unvollständig · prüfen</a>"#);
+        let (art, text) = lage(anzahl(&bild.liste), &bild.hinweise);
+        let _ = write!(
+            html,
+            r#"<a class="bitte" data-aufgabenstatus="{art}" href="/aufgaben">{text}</a>"#
+        );
     }
     for a in bild.liste.iter().filter(|a| {
         a.stand == StandDerAufgabe::Noetig
@@ -775,9 +779,30 @@ pub(super) fn gateway_aufgaben(
     (offen("gateway"), offen("echt-gateway"))
 }
 
-pub(super) fn offene_anzahl(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Option<usize> {
+fn lage(n: usize, hinweise: &[&str]) -> (&'static str, String) {
+    if !hinweise.is_empty() {
+        if hinweistitel(hinweise) == LESEFEHLER {
+            return ("fehler", "Aufgaben unvollständig · prüfen".into());
+        }
+        if n == 0 {
+            return ("lesen", "Daten werden aktualisiert".into());
+        }
+        return ("frage", "Offene Aufgaben ansehen".into());
+    }
+    match n {
+        0 => ("frei", "Für dich ist nichts offen".into()),
+        1 => ("frage", "1 Aufgabe für dich".into()),
+        _ => ("frage", format!("{n} Aufgaben für dich")),
+    }
+}
+
+pub(super) fn lagehinweis(
+    d: &Dienst,
+    u: &dyn crate::Umwelt,
+    jetzt: Zeitpunkt,
+) -> (&'static str, String) {
     let a = stand(d, u, jetzt);
-    a.hinweise.is_empty().then(|| anzahl(&a.liste))
+    lage(anzahl(&a.liste), &a.hinweise)
 }
 
 pub(super) fn lampe(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
@@ -824,6 +849,7 @@ fn bedienplatte(
     let vollstaendig = hinweise.is_empty();
     let faellig = faellige(liste);
     let n = faellig.len();
+    let (art, _) = lage(n, hinweise);
     let licht = if n > 0 {
         " an"
     } else if vollstaendig {
@@ -832,15 +858,20 @@ fn bedienplatte(
         " unklar"
     };
     let mut html = format!(
-        r#"<div class="otterlampe{licht}" data-faellig="{n}" data-aufgabenbild="{bild}" data-luecke="{}" data-angebot="{}" role="group" aria-label="Aufgaben und Vorgänge"><button type="button" class="otter-verlauf" aria-label="Meldungen und Verlauf öffnen" aria-haspopup="dialog"><span class="glas" aria-hidden="true"></span>Verlauf</button><div class="meldungen" aria-live="polite" aria-atomic="true">"#,
+        r#"<div class="otterlampe{licht}" data-faellig="{n}" data-aufgabenbild="{bild}" data-luecke="{}" data-aufgabenstatus="{art}" data-angebot="{}" role="group" aria-label="Aufgaben und Vorgänge"><button type="button" class="otter-verlauf" aria-label="Meldungen und Verlauf öffnen" aria-haspopup="dialog"><span class="glas" aria-hidden="true"></span>Verlauf</button><div class="meldungen" aria-live="polite" aria-atomic="true">"#,
         !vollstaendig,
         maskiere(&anzeige.angebot)
     );
     html.push_str(&anzeige.links);
     if !vollstaendig {
+        let (signal, titel) = if art == "fehler" {
+            ("fehler", "Otter")
+        } else {
+            ("hinweis", "Status")
+        };
         let _ = write!(
             html,
-            r#"<a id="tafel-alle" data-meldung="lesefehler" class="offen" href="/aufgaben"><b>Otter</b>{}</a>"#,
+            r#"<a id="tafel-alle" data-meldung="lesefehler" data-signal="{signal}" class="offen" href="/aufgaben"><b>{titel}</b><span>{}</span></a>"#,
             hinweistitel(hinweise)
         );
     } else if n == 0 && anzeige.anzahl == 0 {
@@ -1272,6 +1303,26 @@ mod tests {
         let seite = karten(&[], &[fehler, "Anbieterprotokoll"], "");
         assert!(seite.contains("IBKR-Papierjournal") && seite.contains("Anbieterprotokoll"));
         assert!(!seite.contains("intern"));
+    }
+
+    #[test]
+    fn lagen_trennen_lesepause_aufgabe_und_fehler() {
+        for (n, hinweise, art) in [
+            (0, vec![], "frei"),
+            (1, vec![], "frage"),
+            (0, vec![BELEGT], "lesen"),
+            (0, vec![WECHSEL], "lesen"),
+            (1, vec![RAHMEN_BELEGT], "frage"),
+            (0, vec![BELEGT, "Defekt"], "fehler"),
+            (2, vec!["Defekt"], "fehler"),
+        ] {
+            let (zustand, text) = lage(n, &hinweise);
+            assert_eq!(zustand, art);
+            assert_eq!(text.contains("nichts offen"), art == "frei");
+            assert_eq!(text.contains("prüfen"), art == "fehler");
+        }
+        assert!(tafel(&[], &[BELEGT]).contains("data-aufgabenstatus=\"lesen\""));
+        assert!(tafel(&[], &["Defekt"]).contains("data-signal=\"fehler\""));
     }
 
     #[test]

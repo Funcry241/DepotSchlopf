@@ -22,13 +22,10 @@ pub(crate) fn gemeinsames_journal<T>(
         .depot_lesecache
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    match cache.lesen(&pfad, u64::MAX) {
+    match cache.lese_anzeige(&pfad, u64::MAX) {
         Ok((stand, _)) => Ok(auslesen(stand)),
-        // Unter Windows kann die exklusive Sperre auch die Journalbytes sperren.
-        Err(JournalFehler::Belegt) if cfg!(windows) => {
-            cache.anzeige_bei_sperre(&pfad, GRENZE).map(auslesen)
-        }
-        Err(JournalFehler::Belegt) => {
+        // Nur Systeme ohne obligatorische Byte-Sperre können kalt nachlesen.
+        Err(JournalFehler::Belegt) if !cfg!(windows) => {
             drop(cache);
             Journal::pruefe_im_hintergrund(&pfad, GRENZE, &mut || Ok(()), |stand, _, _, _, _| {
                 auslesen(stand)

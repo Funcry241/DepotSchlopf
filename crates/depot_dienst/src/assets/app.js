@@ -553,7 +553,13 @@ let pflanzenSchalten = null;
     var link = document.querySelector('.lagezeile a[href="/aufgaben"]');
     var n = Number(lampe.dataset.faellig);
     if (link) {
-      textSetzen(link, unklar || lampe.dataset.luecke === "true" ? "Aufgaben unvollständig · prüfen" :
+      var luecke = lampe.dataset.luecke === "true";
+      var status = lampe.dataset.aufgabenstatus;
+      var fehler = luecke && status !== "lesen" && status !== "frage";
+      var art = fehler ? "fehler" : unklar ? "lesen" : n > 0 ? "frage" : luecke ? "lesen" : "frei";
+      link.dataset.aufgabenstatus = art;
+      textSetzen(link, art === "fehler" ? "Aufgaben unvollständig · prüfen" :
+        art === "lesen" ? "Daten werden aktualisiert" : luecke ? "Offene Aufgaben ansehen" :
         n === 0 ? "Für dich ist nichts offen" : n === 1 ? "1 Aufgabe für dich" : n + " Aufgaben für dich");
     }
     return gemischt;

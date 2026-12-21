@@ -208,7 +208,7 @@ pub(crate) fn papier_kurz(d: &crate::Dienst, jetzt: Zeitpunkt) -> Option<Kurz> {
         .depot_lesecache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    depot_lage::mit_lesecache(&d.wurzel.join("daten"), &mut cache, |zugang, _| {
+    depot_lage::mit_anzeigecache(&d.wurzel.join("daten"), &mut cache, |zugang, _| {
         let Zugang::Offen(s) = zugang else {
             return None;
         };
@@ -704,7 +704,7 @@ pub fn inhalt(d: &crate::Dienst, jetzt: Zeitpunkt, zeitraum: Zeitraum) -> (Strin
         .depot_lesecache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let lesbar = depot_lage::mit_lesecache(&daten, &mut cache, |zugang, _| {
+    let lesbar = depot_lage::mit_anzeigecache(&daten, &mut cache, |zugang, _| {
         let stand = match zugang {
             Zugang::Offen(stand) if !stand.toepfe().is_empty() => stand,
             Zugang::NichtEingerichtet | Zugang::Offen(_) => {
@@ -712,7 +712,7 @@ pub fn inhalt(d: &crate::Dienst, jetzt: Zeitpunkt, zeitraum: Zeitraum) -> (Strin
                 return true;
             }
             Zugang::Belegt => {
-                text.push_str("<p class=\"offen\">Journal belegt. Lade die Seite erneut, sobald der Lauf beendet ist.</p>");
+                text.push_str("<p class=\"offen\">Journal in Benutzung. Der Depotstand wird beim nächsten Abruf geprüft.</p>");
                 return false;
             }
             Zugang::Fehler(grund) => {

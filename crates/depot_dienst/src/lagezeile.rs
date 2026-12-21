@@ -129,13 +129,8 @@ pub(super) fn html(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, seite: &str) ->
         .vergleich
         .as_ref()
         .map_or(("–", "–"), |(v, m)| (v.as_str(), m.as_str()));
-    let aufgaben = match crate::aufgaben::offene_anzahl(d, u, jetzt) {
-        None => "Aufgaben unvollständig · prüfen".into(),
-        Some(0) => "Für dich ist nichts offen".into(),
-        Some(1) => "1 Aufgabe für dich".into(),
-        Some(n) => format!("{n} Aufgaben für dich"),
-    };
+    let (art, aufgaben) = crate::aufgaben::lagehinweis(d, u, jetzt);
     Some(format!(
-        r#"{echt}{papier}<a class="lage-papier" href="/#papier-weltvergleich"><span>Papier-Zwilling · gegen EUNL</span><strong>{vorsprung}</strong><small>Nach KI-Kosten · {probe}</small></a><p><span>{text}</span><a href="/aufgaben">{aufgaben}</a></p>"#
+        r#"{echt}{papier}<a class="lage-papier" href="/#papier-weltvergleich"><span>Papier-Zwilling · gegen EUNL</span><strong>{vorsprung}</strong><small>Nach KI-Kosten · {probe}</small></a><p><span>{text}</span><a data-aufgabenstatus="{art}" href="/aufgaben">{aufgaben}</a></p>"#
     ))
 }

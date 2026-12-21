@@ -1744,6 +1744,10 @@ main .lagezeile>p>a{
  border:1px solid #64766f;border-radius:3px;color:#fff4d9;text-decoration:none;font-weight:600;overflow-wrap:anywhere;
  box-shadow:inset 0 1px #ffffff12
 }
+main .lagezeile>p>a[data-aufgabenstatus=frei]{color:#95e4a6;border-color:#62936b}
+main .lagezeile>p>a[data-aufgabenstatus=lesen]{color:#d5e0df;border-color:#738380}
+main .lagezeile>p>a[data-aufgabenstatus=frage]{color:#ffcf74;border-color:#c49d55}
+main .lagezeile>p>a[data-aufgabenstatus=fehler]{color:#ff998b;border-color:#de796d}
 main .lagezeile>p>a:is(:hover,:focus-visible){background:#354641}
 /* Platz für häufige Textwechsel. Längere Hinweise und Bedienelemente
    dürfen stets wachsen, insbesondere bei größerer Schrift. */
