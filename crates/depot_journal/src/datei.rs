@@ -456,6 +456,34 @@ impl Lesecache {
         Some((v.laenge, v.kette.clone()))
     }
 
+    /// Nur für die Anzeige bei exklusiver Dateisperre. Keine Freigabe für Buchungen.
+    /// Die Frist der Vollprüfung wird durch diese Abfrage nicht verlängert.
+    ///
+    /// # Errors
+    /// Ohne passenden, unveränderten und bestätigten Stand bleibt die Anzeige offen.
+    pub fn anzeige_bei_sperre(&self, pfad: &Path, limit: u64) -> Result<&Stand, JournalFehler> {
+        let alt = self.stand.as_ref().ok_or(JournalFehler::Belegt)?;
+        if alt.pfad != pfad
+            || alt.voll_geprueft.elapsed() >= LESECACHE_VOLLPRUEFUNG
+            || alt.vermerk.laenge > limit
+            || alt.geaendert.is_none()
+        {
+            return Err(JournalFehler::Belegt);
+        }
+        let anker = Journal::hintergrund_abdruck(pfad)?;
+        if anker.0 != alt.vermerk.laenge || anker.1 != alt.vermerk.kette {
+            return Err(JournalFehler::Belegt);
+        }
+        let meta = fs::metadata(pfad).map_err(|e| halt(e.to_string()))?;
+        if meta.len() != anker.0
+            || meta.modified().ok() != alt.geaendert
+            || Journal::hintergrund_abdruck(pfad)? != anker
+        {
+            return Err(JournalFehler::Belegt);
+        }
+        Ok(&alt.stand)
+    }
+
     /// Liest unter geteilter Sperre. Ein bestätigter Anhang wird ab der letzten
     /// bekannten Kette geprüft. Der erste Zugriff und die regelmäßige
     /// Vollprüfung prüfen die ganze Datei.
