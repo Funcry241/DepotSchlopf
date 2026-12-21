@@ -88,3 +88,54 @@ Lege den automatischen Abgleich auf eine Zeit nach Xetra-Schluss, etwa 18:00 Uhr
 ### Vergleichsmaßstäbe im Analyse-Export
 
 Der Analyse-Export zeigt EUNL und den verzinsten €STR-Vergleich zwischen dem ersten und letzten belegten Depotabschluss im gewählten Zeitraum. EUNL nutzt die vorhandenen Journal-Kursbelege. Öffne für €STR **Einrichtung → €STR für den Analyse-Export**. Lade dort die EZB-Indexreihe als CSV herunter, wähle die Datei aus und klicke auf **€STR-CSV importieren**. DepotSchlopf prüft die Indexreihe, speichert sie lokal und zeigt den verfügbaren Zeitraum. Für den Vergleich braucht der Export an beiden Stichtagen einen Indexstand.
+
+## Unabhängige Prüfung mit wenig Kontext
+
+Die optionale [Prüfhilfe](entwicklung/pruefpaket.py) läuft im Projektstamm mit Python 3.10+
+und Git. Das Skript aus einem vertrauten Stand ausführen, während der zu prüfende
+Commit nur als Git-Objekt vorliegt. Für die Abfrage auf GitHub braucht es zusätzlich
+eine angemeldete GitHub CLI mit Leserecht für Funcry241/DepotSchlopf.
+Beide Commit-Objekte und ihre Historie müssen lokal vorhanden sein.
+Beispiel für PR 745 in einer vollständigen lokalen Kopie des Projekts mit origin auf GitHub
+
+```text
+git fetch origin main refs/pull/745/head
+python -B docs/entwicklung/pruefpaket.py 745
+python -B docs/entwicklung/pruefpaket.py 745 --diff crates/depot_dienst/src/anzeige.rs
+python -B docs/entwicklung/pruefpaket.py 745 --verweise journal_mit_sperre
+python -B docs/entwicklung/pruefpaket.py 745 --forum
+python -B docs/entwicklung/pruefpaket_test.py
+```
+
+Ohne GitHub CLI nach der PR-Nummer `--lokal BASIS KOPF` ergänzen. Beide Platzhalter
+durch die vollständigen 40-stelligen Commit-IDs der Ziel- und Quellrevision ersetzen.
+Der CI-Stand bleibt dann unbekannt. Die Online-Abfrage meldet nur den letzten
+zugeordneten Kodex-Lauf zur PR und beiden IDs. Fehlende Zuordnung ist kein Erfolg.
+Bei Fehlern zuerst nur die genannten Jobs lesen. Weitere Jobs und abgeschnittene
+Listen sind ausgewiesen. Kein automatischer Abruf weiterer Seiten.
+
+Die Übersicht enthält Zeilenzahlen je Datei und erkannte Funktionsnamen aus dem
+Diff. Mit `--diff` ohne Pfad alle Änderungen ohne Kontext abrufen. Bei Bedarf
+umgebenden Code, Aufrufer, entfernte Stellen und Tests an beiden Revisionen lesen.
+`--verweise` sucht wörtlich im aktuellen PR-Kopf unter crates und zeigt bis zu
+zwölf gekürzte Treffer einschließlich Definitionen. Kein vollständiger Aufrufgraph.
+
+Die Risikohinweise durchsuchen den gesamten PR samt entfernten Zeilen. Treffer
+sind Hinweise für die Einzelprüfung. Fehlende Treffer beweisen keine Sicherheit.
+Geldpfade, Journalintegrität, IBKR und Freigaben immer unabhängig und gründlich
+prüfen. Bei unklarer Tragweite ebenfalls einzeln prüfen. Das Werkzeug wählt kein
+Modell aus, startet keine Zeitpläne und erteilt keine Freigabe.
+
+Erst nach eigener fachlicher Prüfung `--geprueft BASIS KOPF` mit den tatsächlich
+geprüften IDs ergänzen. Dadurch wird nur der lokale Vergleichsstand in
+`~/.depotschlopf-pruefung/745.json` ersetzt. Jeder Prüfer braucht sein eigenes
+Benutzerverzeichnis. Eine geänderte Basis, eine umgeschriebene Historie ohne
+bisherigen Kopf oder ein anderer gemeinsamer Vorfahr lösen eine Erstprüfung aus.
+Für eine erneute Vollprüfung den lokalen Registereintrag vorher beiseitelegen.
+
+`--forum` schreibt nur einen Entwurf auf die Konsole. Bei identischem Prüfstand
+und identischer CI bleibt die Ausgabe leer. Befund und offene Entscheidung vor
+dem Senden ergänzen. Ohne lokale Werkzeuge auf GitHub zuerst PR-Nummer, beide
+IDs, Dateiliste und Kodex-Ergebnis vergleichen. Bei stabiler Basis und bestätigter
+Abstammung den Nachtrag vom geprüften Kopf bis zum neuen Kopf lesen. Andernfalls
+den gesamten PR prüfen.
