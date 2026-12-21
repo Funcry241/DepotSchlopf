@@ -17,10 +17,45 @@ use depot_kern::{
 const PROJEKTKONTO: u64 = 143_520_770;
 const REPO: &str = "https://api.github.com/repos/Funcry241/DepotSchlopf";
 
-fn hole(netz: &mut impl Netz, pfad: &str) -> Option<Json> {
-    let bytes = netz.hole(&format!("{REPO}/{pfad}")).ok()?;
-    let wert = json::lies(std::str::from_utf8(&bytes).ok()?).ok()?;
-    eindeutig(&wert).then_some(wert)
+struct Pruefung<'a> {
+    netz: &'a mut dyn Netz,
+    wiederholt: bool,
+    grund: &'static str,
+}
+
+impl<'a> Pruefung<'a> {
+    fn neu(netz: &'a mut impl Netz) -> Self {
+        Self {
+            netz,
+            wiederholt: false,
+            grund: "Installationsbeleg",
+        }
+    }
+
+    fn hole(&mut self, pfad: &str, schritt: &'static str) -> Option<Json> {
+        let url = format!("{REPO}/{pfad}");
+        let mut antwort = self.netz.hole(&url);
+        if !self.wiederholt && antwort.as_ref().is_err_and(|e| e.voruebergehend) {
+            self.wiederholt = true;
+            antwort = self.netz.hole(&url);
+        }
+        let bytes = antwort
+            .map_err(|e| {
+                self.grund = if e.voruebergehend {
+                    "Netzausfall"
+                } else {
+                    "HTTPS-Abruf"
+                };
+            })
+            .ok()?;
+        self.grund = "Antwortformat";
+        let wert = json::lies(std::str::from_utf8(&bytes).ok()?).ok()?;
+        if !eindeutig(&wert) {
+            return None;
+        }
+        self.grund = schritt;
+        Some(wert)
+    }
 }
 
 // Auch Listen mit Prüfläufen, Jobs und Vermerken enthalten eigene Objekte.
@@ -43,10 +78,13 @@ fn gruen(zeile: &Json) -> bool {
         && zeile.feld("conclusion").and_then(Json::text) == Some("success")
 }
 
-fn auf_main(netz: &mut impl Netz, commit: &str) -> Option<()> {
+fn auf_main(netz: &mut Pruefung<'_>, commit: &str) -> Option<()> {
     // Nur Seite 1 enthält die (unter Umständen sehr große) Dateiliste.
     // Auf Seite 2 darf die Commitliste leer sein, auch bei einem Nachfolger.
-    let vergleich = hole(netz, &format!("compare/{commit}...main?per_page=1&page=2"))?;
+    let vergleich = netz.hole(
+        &format!("compare/{commit}...main?per_page=1&page=2"),
+        "main-Vergleich",
+    )?;
     let status = vergleich.feld("status")?.text()?;
     let voraus = vergleich.feld("ahead_by")?.anzahl()?;
     (vergleich.feld("base_commit")?.feld("sha")?.text()? == commit
@@ -57,15 +95,15 @@ fn auf_main(netz: &mut impl Netz, commit: &str) -> Option<()> {
         .then_some(())
 }
 
-fn belege(netz: &mut impl Netz, commit: &str, baum: &str) -> Option<(u64, u64)> {
+fn belege(netz: &mut Pruefung<'_>, commit: &str, baum: &str) -> Option<(u64, u64)> {
     if !ist_baum(commit) || !ist_baum(baum) || commit.len() != baum.len() {
         return None;
     }
-    let daten = hole(
-        netz,
+    let daten = netz.hole(
         &format!(
             "actions/workflows/kodex.yml/runs?branch=main&event=push&head_sha={commit}&per_page=1"
         ),
+        "Prüflauf",
     )?;
     let [lauf] = daten.feld("workflow_runs")?.liste()? else {
         return None;
@@ -84,7 +122,7 @@ fn belege(netz: &mut impl Netz, commit: &str, baum: &str) -> Option<(u64, u64)> 
     if id == 0 {
         return None;
     }
-    let resultate = hole(netz, &format!("actions/runs/{id}/jobs?per_page=100"))?;
+    let resultate = netz.hole(&format!("actions/runs/{id}/jobs?per_page=100"), "Prüfjobs")?;
     let jobs = resultate.feld("jobs")?.liste()?;
     if resultate.feld("total_count")?.anzahl()? != u64::try_from(jobs.len()).ok()? {
         return None;
@@ -102,7 +140,10 @@ fn belege(netz: &mut impl Netz, commit: &str, baum: &str) -> Option<(u64, u64)> 
             return None;
         }
     }
-    let antwort = hole(netz, &format!("commits/{commit}/comments?per_page=100"))?;
+    let antwort = netz.hole(
+        &format!("commits/{commit}/comments?per_page=100"),
+        "Abnahmevermerk",
+    )?;
     let kommentare = antwort.liste()?;
     if kommentare.len() >= 100 {
         return None;
@@ -130,6 +171,7 @@ fn belege(netz: &mut impl Netz, commit: &str, baum: &str) -> Option<(u64, u64)> 
         return None;
     }
     auf_main(netz, commit)?;
+    netz.grund = "Standwechsel";
     Some((id, kommentar))
 }
 
@@ -143,14 +185,18 @@ fn aktualisiere_mit(
     zeit: Zeitpunkt,
     netz: &mut impl Netz,
 ) -> Result<(), String> {
+    let mut pruefung = Pruefung::neu(netz);
     if let Some((commit, baum)) = abnahme::installierter_stand(b)
-        && let Some((lauf, kommentar)) = belege(netz, &commit, &baum)
+        && let Some((lauf, kommentar)) = belege(&mut pruefung, &commit, &baum)
         && abnahme::installierter_stand(b)
             .is_some_and(|(id, baum_neu)| id == commit && baum_neu == baum)
     {
         abnahme::vermerke(b, zeit, Some((&commit, &baum, lauf, kommentar)))
     } else {
-        println!("[IBKR-Echt] Technische Abnahme offen. Der Handel bleibt gesperrt.");
+        println!(
+            "[IBKR-Echt] Technische Abnahme offen. {} · Der Handel bleibt gesperrt.",
+            pruefung.grund
+        );
         abnahme::vermerke(b, zeit, None)
     }
 }
@@ -227,8 +273,36 @@ mod tests {
         )
     }
 
+    #[test]
+    fn nur_ein_zusatzabruf_und_nur_bei_netzausfall() {
+        struct Netzprobe(Probe, usize, bool);
+        impl Netz for Netzprobe {
+            fn hole(&mut self, url: &str) -> Result<Vec<u8>, crate::NetzFehler> {
+                self.1 += 1;
+                if self.1 == 1 || self.1 == 3 && self.2 {
+                    return Err(crate::NetzFehler::voruebergehend("Zeitgrenze"));
+                }
+                self.0.hole(url)
+            }
+        }
+        let mut n = Netzprobe(probe(), 0, false);
+        assert!(belege(&mut Pruefung::neu(&mut n), COMMIT, BAUM).is_some());
+        assert_eq!(n.1, 5);
+        let mut n = Netzprobe(probe(), 0, true);
+        let mut p = Pruefung::neu(&mut n);
+        assert!(belege(&mut p, COMMIT, BAUM).is_none());
+        assert_eq!(p.grund, "Netzausfall");
+        assert_eq!(n.1, 3);
+        let mut n = probe();
+        n.windows = false;
+        let mut p = Pruefung::neu(&mut n);
+        assert!(belege(&mut p, COMMIT, BAUM).is_none());
+        assert!(!p.wiederholt);
+        assert_eq!(p.grund, "Prüfjobs");
+    }
+
     fn pruefe(p: &mut Probe) -> Option<(u64, u64)> {
-        belege(p, COMMIT, BAUM)
+        belege(&mut Pruefung::neu(p), COMMIT, BAUM)
     }
 
     fn probe() -> Probe {
@@ -401,7 +475,7 @@ mod tests {
         p.vergleich = vergleich("ahead", 1, 0, COMMIT);
         assert_eq!(pruefe(&mut p), Some((15, 25)));
         let fremd = "a".repeat(40);
-        assert!(belege(&mut p, COMMIT, &fremd).is_none());
+        assert!(belege(&mut Pruefung::neu(&mut p), COMMIT, &fremd).is_none());
         for v in [
             vergleich("diverged", 1, 1, &fremd),
             vergleich("behind", 0, 1, &fremd),

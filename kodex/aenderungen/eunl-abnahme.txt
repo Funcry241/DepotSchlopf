@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: EUNL-Zuordnung unabhängig gegenprüfen und vorübergehende Abruffehler der technischen Abnahme abfangen
+pfade:
+crates/depot_dienst/src/echtstand/betriebsstand.rs
+crates/depot_sammler/src/ibkr/echtabgleich/abnahme.rs
+crates/depot_sammler/src/ibkr/echtabgleich/eunl.rs
+docs/ibkr-erstfreigabe.md

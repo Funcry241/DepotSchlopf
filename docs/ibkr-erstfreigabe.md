@@ -12,7 +12,7 @@ Unter **Deine Aufgaben → Weg zum Echtgeld** zeigt DepotSchlopf den nächsten S
 
 Nach erfolgreichem Echtabgleich fragt der Sammler in derselben Sitzung die EUNL-Kontraktdetails ab. Im Tätigkeitsprotokoll des Abgleichs steht **EUNL-Kontrakt** mit dem Ergebnis. „Bestätigt“ verlangt eine eindeutige Antwort zur hinterlegten conId, mindestens eine gemeldete ISIN, ausschließlich IE00B4L5Y983, EUR und IBIS oder IBIS2 als Primärbörse. „Offen“ lässt den Kontoabgleich bestehen. Die Auskunft braucht keinen laufenden Handel und löst keine Order aus. Beim Versand gelten alle Prüfungen erneut.
 
-Fehlt nur die Primärbörse, fragt der Sammler einmal mit derselben conId über SMART nach. Die Antwort muss für sich allein alle Merkmale bestätigen. Eine abweichende Primärbörse bleibt offen, auch wenn Xetra unter den möglichen Handelsplätzen steht. Die Meldung trennt beide Angaben.
+Fehlt nur die Primärbörse, fragt der Sammler einmal mit derselben conId über SMART nach. Die Antwort muss für sich allein alle Merkmale bestätigen. Eine abweichende Primärbörse bleibt offen, auch wenn Xetra unter den möglichen Handelsplätzen steht. Bei einer Abweichung sucht der Sammler über SMART mit ISIN und EUR ohne vorgegebene conId oder Primärbörse. Nur ein eindeutiger anderer EUNL-Treffer mit Xetra-Primärbörse, passendem Handelsplatz, SMART, Limitorder und Handelsgruppe kommt als Hinweis infrage. Die zweite Abfrage mit der gefundenen conId muss dieselben Kriterien und dieselbe Primärbörse bestätigen. Prüfe den Vorschlag im lokalen Tätigkeitsprotokoll gegen deine Brokerunterlagen. Die Zuordnung in `kontrakte.txt` bleibt unverändert. Auch ein passender Vorschlag gibt keinen Handel frei.
 
 **Cash im Wertpapierbereich.** Meldet das Gateway beim aktuellen Abgleich im Feld [TradingType-S](https://www.interactivebrokers.com/docs/tws-api/doc/accounts/updates) genau `STKCASH`, akzeptiert DepotSchlopf das als Cash für den Wertpapierbereich. Der Wert muss zum frischen Beleg für das zugeordnete Echtkonto passen. Ein alter Eintrag genügt nicht. Die Einstufung sagt nichts über die Marginfähigkeit anderer Kontosegmente aus.
 
@@ -32,6 +32,8 @@ Für den automatischen EUNL-Handel können die Echtgeld-KI-Budgets von Dachs und
 ## Öffentliche Nachweise
 
 Der Sammler ermittelt die Git-ID des installierten Commits aus dem gespeicherten Commit-Objekt und prüft den vollständigen Quellbaum. Über HTTPS fragt er bei GitHub mit dieser ID den zugehörigen Push-Lauf von `kodex.yml` auf `main` in `Funcry241/DepotSchlopf` ab. Er sendet weder Kontodaten noch Zugangsdaten oder den Geldabdruck. Der Lauf und seine beiden Jobs `kodex` und `kodex-windows` müssen für genau diesen Commit erfolgreich sein.
+
+Bei einem vorübergehenden Netzfehler erhält höchstens ein GitHub-Abruf pro Prüfung einen zweiten Versuch. Eine Ablehnung oder ein ungültiger Beleg wird nicht wiederholt. Bleibt die Prüfung offen, zeigt der Betriebsstand den Fehlerbereich. Der bisherige Nachweis wird bei einer gescheiterten Prüfung entwertet.
 
 Der installierte Commit muss die Spitze von `main` oder ein Vorgänger in dessen Historie sein. Ein anderer Commit mit identischen Dateien reicht nicht aus. Ein neuerer Stand auf `main` und das Alter des Nachweises allein machen die Abnahme nicht ungültig. Fehlende, widersprüchliche oder in der Zukunft liegende Abrufbelege sperren den Versand.
 
