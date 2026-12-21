@@ -691,7 +691,7 @@ fn gegenprobe_html(html: &mut String, probe: Option<&depot_lage::ereignisfolge::
     };
     let _ = write!(
         html,
-        "<details><summary>Hilft die Quelle bei der Schätzung der Stärke?</summary><p>Trainiert bis {}. Danach vergleichen wir auf denselben Fällen den mittleren absoluten Fehler für |z|. Kleiner ist besser. Die letzte Spalte zeigt den Vergleich ohne Quellenangabe. Kein Nachweis für Handelsgewinne.</p><table><thead><tr><th>Handelstage</th><th>Verglichen / normiert</th><th>Mit Quelle</th><th>Nur Ereignisart</th></tr></thead><tbody>",
+        "<details><summary>Hilft die Quelle bei der Schätzung der Stärke?</summary><p>Trainiert bis {}. Danach vergleichen wir auf denselben Fällen den mittleren absoluten und den mittleren quadratischen Fehler für |z|. Kleiner ist besser. Die letzte Spalte zeigt den Vergleich ohne Quellenangabe. Kein Nachweis für Handelsgewinne.</p><table><thead><tr><th>Handelstage</th><th>Verglichen / normiert</th><th>Mit Quelle</th><th>Nur Ereignisart</th><th>Quadratisch mit Quelle</th><th>Quadratisch nur Ereignisart</th></tr></thead><tbody>",
         zeit_text(probe.schnitt)
     );
     for f in &probe.fehler {
@@ -700,9 +700,20 @@ fn gegenprobe_html(html: &mut String, probe: Option<&depot_lage::ereignisfolge::
             || ("offen".into(), "offen".into()),
             |(q, a)| (fehler(q), fehler(a)),
         );
+        let quadrat = |x: u128| {
+            format!(
+                "{},{:06}",
+                x / 1_000_000_000_000,
+                (x % 1_000_000_000_000) / 1_000_000
+            )
+        };
+        let (q2, a2) = f.quadratisches_mittel().map_or_else(
+            || ("offen".into(), "offen".into()),
+            |(q, a)| (quadrat(q), quadrat(a)),
+        );
         let _ = write!(
             html,
-            "<tr><th>+{}</th><td>{}/{}</td><td>{q}</td><td>{a}</td></tr>",
+            "<tr><th>+{}</th><td>{}/{}</td><td>{q}</td><td>{a}</td><td>{q2}</td><td>{a2}</td></tr>",
             f.tage, f.paare, f.normiert
         );
     }
@@ -732,6 +743,37 @@ fn quellenkopf(html: &mut String) {
             );
 }
 
+fn abdeckung(html: &mut String, quellen: &[Quellenstand]) {
+    let (auf, alle) =
+        quellen
+            .iter()
+            .filter(|q| q.handelstage == 5)
+            .fold((0usize, 0usize), |(a, b), q| {
+                (
+                    a.saturating_add(q.aufgeloest),
+                    b.saturating_add(q.gesamt_faellig),
+                )
+            });
+    let wert = auf
+        .checked_mul(10_000)
+        .and_then(|n| n.checked_div(alle))
+        .map_or_else(
+            || "noch offen".to_owned(),
+            |bp| {
+                format!(
+                    "{},{:02} % · Ziel {}",
+                    bp / 100,
+                    bp % 100,
+                    if bp >= 9000 { "erreicht" } else { "verfehlt" }
+                )
+            },
+        );
+    let _ = write!(
+        html,
+        "<p>L0 · Nach 5 Handelstagen · {auf} von {alle} fälligen Ereignis-Wert-Paaren mit belegtem Ergebnis · {wert} · Ziel mindestens 90 %</p>"
+    );
+}
+
 fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen, Zeitpunkt)>) {
     html.push_str(
         "<section aria-labelledby=\"marktreaktionen-titel\"><h3 id=\"marktreaktionen-titel\">\
@@ -747,6 +789,7 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
             stand.ohne_wert,
             stand.nicht_datierbar,
         );
+        abdeckung(html, &stand.quellen);
         gegenprobe_html(html, stand.gegenprobe.as_ref());
         if stand.quellen.is_empty() {
             html.push_str("<p>Im Papierjournal fehlen bisher Ereignisse mit Wertbezug.</p>");
@@ -1875,6 +1918,9 @@ mod tests {
         let zeit = Zeitpunkt::lies("2026-11-12T16:00:00Z").ok_or("Testzeit fehlt")?;
         let mut html = String::new();
         marktreaktionen_html(&mut html, Some((&stand, zeit)));
+        assert!(
+            html.contains("6 von 10 fälligen Ereignis-Wert-Paaren") && html.contains("60,00 %")
+        );
         for zeichen in [
             "Ereignisse ohne Wertbezug 2 · Ohne belegbaren Informationszeitpunkt 1",
             "1,42 · 3 normierte Fälle<br>S1 · offen",

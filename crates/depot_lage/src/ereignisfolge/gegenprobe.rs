@@ -9,6 +9,7 @@ pub struct Fehlervergleich {
     pub paare: usize,
     pub quelle: u128,
     pub art: u128,
+    quadrate: Option<(u128, u128)>,
 }
 
 impl Fehlervergleich {
@@ -17,9 +18,26 @@ impl Fehlervergleich {
         Some((self.quelle.checked_div(n)?, self.art.checked_div(n)?))
     }
 
+    pub fn quadratisches_mittel(&self) -> Option<(u128, u128)> {
+        let n = u128::try_from(self.paare).ok()?;
+        let (q, a) = self.quadrate?;
+        Some((q.checked_div(n)?, a.checked_div(n)?))
+    }
+
     fn zaehle(&mut self, ist: u64, paar: Option<(u64, u64)>) {
         self.normiert = self.normiert.saturating_add(1);
         if let Some((quelle, art)) = paar {
+            let bisher = if self.paare == 0 {
+                Some((0_u128, 0_u128))
+            } else {
+                self.quadrate
+            };
+            self.quadrate = bisher.and_then(|(q, a)| {
+                Some((
+                    q.checked_add(u128::from(quelle.abs_diff(ist)).checked_pow(2)?)?,
+                    a.checked_add(u128::from(art.abs_diff(ist)).checked_pow(2)?)?,
+                ))
+            });
             self.paare = self.paare.saturating_add(1);
             self.quelle = self.quelle.saturating_add(u128::from(quelle.abs_diff(ist)));
             self.art = self.art.saturating_add(u128::from(art.abs_diff(ist)));
@@ -108,5 +126,9 @@ mod tests {
         f.zaehle(110, Some((120, 100)));
         assert_eq!((f.normiert, f.paare), (3, 2));
         assert_eq!(f.mittel(), Some((20, 30)));
+        assert_eq!(f.quadratisches_mittel(), Some((500, 1300)));
+        f.zaehle(0, Some((u64::MAX, u64::MAX)));
+        f.zaehle(0, Some((u64::MAX, u64::MAX)));
+        assert_eq!(f.quadratisches_mittel(), None);
     }
 }

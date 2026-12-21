@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Tagesweise Bewertung der Papierentscheidungen gegen EUNL und Abdeckung der Ereignisse nach fünf Handelstagen anzeigen
+pfade:
+crates/depot_dienst/src/analyse/pruefbericht.rs
+crates/depot_dienst/src/neuroschlopf.rs
+crates/depot_lage/src/ereignisfolge/gegenprobe.rs
+crates/depot_sim/src/kandidatenschatten.rs
+crates/depot_sim/src/kandidatenschatten/entscheidungen.rs
+crates/depot_sim/src/kandidatenschatten/positionen.rs

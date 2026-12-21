@@ -136,6 +136,14 @@ fn lies(tag: Datum, text: &str) -> Option<Positionsthese> {
     })
 }
 
+pub(super) fn abbau(markt: &Markt<'_>, these: &Positionsthese, tage: u8) -> Option<()> {
+    matches!(
+        positionsstand(markt, these, tage)?,
+        Positionsstand::Bewertet { .. }
+    )
+    .then_some(())
+}
+
 fn positionsstand(markt: &Markt<'_>, these: &Positionsthese, tage: u8) -> Option<Positionsstand> {
     let isin = &these.isin;
     let boerse = boerse_von(isin)?;
