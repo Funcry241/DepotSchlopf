@@ -711,3 +711,94 @@ fn zwei_startkarten_eroeffnen_nur_ein_lesefenster() -> Result<(), String> {
     assert!(d.schritt(donnerstag(6, 2)?).is_none());
     Ok(())
 }
+
+#[test]
+fn betriebsstand_zeigt_keine_kontodaten_und_startet_keine_auftraege() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = ordner()?;
+    let d = dienst(ort.clone(), false);
+    let t = donnerstag(11, 0)?;
+    let abruf = || get(&d, "/aufgaben/betriebsstand.txt", t);
+    let html = get(&d, "/aufgaben", t);
+    assert_eq!(
+        html.matches("download=\"DepotSchlopf-Betriebsstand.txt\"")
+            .count(),
+        1
+    );
+    let leer = abruf();
+    assert!(leer.contains("Kein Echtkonto zugeordnet"));
+    assert!(leer.contains("Kein Echtabgleich im verfügbaren Verlauf"));
+    assert!(leer.contains("Produktiver Lauf nicht belegt"));
+    let daten = ort.join("daten");
+    let b = Bereich::<Echt>::einrichten(&daten, "U61723").map_err(|e| e.to_string())?;
+    b.belege_gatewaykontoart(t, Some("CASH"))
+        .map_err(|e| e.to_string())?;
+    let lokal = daten.join("lokale-ki");
+    fs::create_dir_all(&lokal).map_err(|e| e.to_string())?;
+    fs::write(
+        lokal.join("durchsatz.txt"),
+        format!("{} 7 9 501\n", t.sekunden()),
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(lokal.join("letzter-ausgang.txt"), "U61723 interneNachricht")
+        .map_err(|e| e.to_string())?;
+    let text = abruf();
+    for wort in [
+        "text/plain",
+        "no-store",
+        "Cash bestätigt",
+        "Technische Abnahme dieser Version · offen",
+        "Persönliche Freigabe",
+        "Ollama",
+        "7 Belege ausgewertet",
+        "Neuro2026",
+    ] {
+        assert!(text.contains(wort), "{wort}");
+    }
+    for wort in ["U61723", "interneNachricht", TOKEN, "<form"] {
+        assert!(!text.contains(wort));
+    }
+    assert!(d.sperre().laufend.is_none());
+    assert!(d.sperre().warteschlange.is_empty());
+    assert!(!b.daten().join("journal.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn betriebsstand_ordner_und_lauf_muessen_zusammenpassen() -> Result<(), String> {
+    let ort = ordner()?;
+    let d = dienst(ort.clone(), false);
+    let t = donnerstag(11, 0)?;
+    let ordner = ort.join("daten/protokolle");
+    fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let id = format!("{}-7", t.sekunden());
+    let pfad = ordner.join(format!("{id}.log"));
+    let log = format!(
+        "[{t}] Lauf {id} · Echtgeld abgleichen · Version {}\n[{t}] [IBKR-Echt] EUNL-Kontrakt · bestätigt · IE00B4L5Y983 · EUR · IBIS · conId 456 · Keine Handelsfreigabe.\n[{t}] [IBKR-Echt] Fehler · {TOKEN}",
+        "b".repeat(40)
+    );
+    fs::write(&pfad, log).map_err(|e| e.to_string())?;
+    d.sperre().verlauf.push_front(Auftrag {
+        nr: 7,
+        kennung: id,
+        art: Art::IbkrEchtAbgleich,
+        anlass: Anlass::Hand,
+        start: t,
+        ende: Some(t),
+        erfolg: Some(false),
+        protokoll: Vec::new(),
+        hinweis: None,
+        frueher: Frueher::Nein,
+        update_pause: None,
+        kursbeleg: None,
+    });
+    let abruf = || get(&d, "/aufgaben/betriebsstand.txt", t);
+    let text = abruf();
+    assert!(text.contains("IBIS bestätigt"));
+    assert!(text.contains("Laufergebnis · fehlgeschlagen"));
+    assert!(text.contains("Kein Laufnachweis für die aktuelle Dienstversion"));
+    assert!(!text.contains(TOKEN));
+    fs::remove_file(pfad).map_err(|e| e.to_string())?;
+    assert!(abruf().contains("Laufprotokoll fehlt"));
+    Ok(())
+}

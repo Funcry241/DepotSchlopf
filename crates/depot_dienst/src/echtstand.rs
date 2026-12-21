@@ -1,6 +1,7 @@
 //! Lesende Momentaufnahme für Frontplatte, Aufgaben und Echtdepot.
 //! Kein Teil dieses Moduls wird vom Zeitplan oder vom Versand als Freigabe benutzt.
 mod auftrag;
+pub(crate) mod betriebsstand;
 mod kontoschritt;
 pub(crate) use kontoschritt::{Kontoschritt, letzter_kontakt};
 #[cfg(test)]
@@ -123,7 +124,7 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> Arc<Stand> {
         true,
         || {
             Arc::new(match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
-                Ok(Some(b)) => auswerten(d, &b, jetzt),
+                Ok(Some(b)) => auswerten(d, &b, jetzt).0,
                 Ok(None) => Stand::leer(false),
                 Err(_) => Stand::leer(true),
             })
@@ -189,7 +190,7 @@ struct Belege {
     fenster: bool,
 }
 
-fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stand {
+fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> (Stand, Belege) {
     let daten = d.wurzel.join("daten");
     let bericht = Bericht::lesen(b, jetzt);
     let kontoart = b.letzte_gatewaykontoart();
@@ -283,12 +284,13 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stand {
         },
         bericht.html
     );
-    Stand {
+    let stand = Stand {
         status,
         weg,
         depot,
         kurz,
-    }
+    };
+    (stand, belege)
 }
 
 impl Belege {
