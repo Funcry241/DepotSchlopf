@@ -86,12 +86,85 @@ fn auskunft(
         .map_err(|e| format!("Rückfrage · {e}"))
 }
 
+// Ein anderer Kontrakt kann nur einen Korrekturhinweis liefern.
+// Beide Antworten müssen die Identität unabhängig voneinander belegen.
+fn kandidat(d: &ContractDetails, wert: &Isin) -> bool {
+    bestaetige(d, wert).is_ok()
+        && d.contract.symbol.0 == "EUNL"
+        && d.valid_exchanges.iter().any(|p| p == "SMART")
+        && d.valid_exchanges
+            .iter()
+            .any(|p| p == &d.contract.primary_exchange.0)
+        && d.order_types.iter().any(|t| t == "LMT")
+        && d.agg_group >= 0
+}
+
+fn gegenprobe(
+    alt: i32,
+    wert: &Isin,
+    mut lesen: impl FnMut(&Contract) -> Result<Vec<ContractDetails>, String>,
+) -> Result<i32, &'static str> {
+    let mut suche = Contract {
+        security_id_type: Some(ibapi::contracts::SecurityIdType::Isin),
+        security_id: wert.als_str().to_owned(),
+        security_type: SecurityType::Stock,
+        currency: "EUR".into(),
+        exchange: "SMART".into(),
+        ..Contract::default()
+    };
+    let liste = lesen(&suche).map_err(|_| "Gegenprobe fehlgeschlagen")?;
+    let [treffer] = liste.as_slice() else {
+        return Err("Gegenprobe ohne eindeutigen Treffer");
+    };
+    if !kandidat(treffer, wert) || treffer.contract.contract_id == alt {
+        return Err("Keine andere Xetra-Zuordnung belegt");
+    }
+    suche.contract_id = treffer.contract.contract_id;
+    let kontrolle = lesen(&suche).map_err(|_| "Gegenprobe fehlgeschlagen")?;
+    let [neu] = kontrolle.as_slice() else {
+        return Err("Gegenprobe ohne eindeutigen Treffer");
+    };
+    if !kandidat(neu, wert)
+        || neu.contract.contract_id != suche.contract_id
+        || neu.contract.primary_exchange != treffer.contract.primary_exchange
+    {
+        return Err("Gegenprobe widersprüchlich");
+    }
+    Ok(suche.contract_id)
+}
+
+fn diagnose(
+    d: &ContractDetails,
+    wert: &Isin,
+    lesen: impl FnMut(&Contract) -> Result<Vec<ContractDetails>, String>,
+) -> Result<String, String> {
+    if matches!(
+        d.contract.primary_exchange.0.as_str(),
+        "" | "IBIS" | "IBIS2"
+    ) || d.contract.contract_id <= 0
+        || d.contract.security_type != SecurityType::Stock
+        || kursprobe::pruefe_handelskennung(d, wert).is_err()
+    {
+        return auskunft(d, wert, lesen);
+    }
+    bestaetige(d, wert).map_err(|grund| {
+        let zusatz = match gegenprobe(d.contract.contract_id, wert, lesen) {
+            Ok(id) => format!(
+                "Andere Xetra-Zuordnung prüfen · kontrakte.txt · {id} {}",
+                wert.als_str()
+            ),
+            Err(hinweis) => hinweis.to_owned(),
+        };
+        format!("{grund} · {zusatz}")
+    })
+}
+
 pub(super) fn lese(client: &Client, daten: &Path) -> Result<String, String> {
     let papier = Bereich::<Papier>::laden(daten).map_err(|_| "Papierzuordnung nicht lesbar.")?;
     let wert = Isin::neu(LANGFRIST.etf_isin).map_err(|_| "ISIN nicht eingerichtet.")?;
     // Wie bei eunl_kontrakt nur genau eine Antwort zur hinterlegten Xetra-conId.
     let details = kursprobe::pruefe_kontrakt(client, &papier, &wert)?;
-    auskunft(&details, &wert, |suche| {
+    diagnose(&details, &wert, |suche| {
         client
             .contract_details_stream(suche)
             .subscribe()
@@ -200,6 +273,56 @@ mod tests {
         );
         d.contract.primary_exchange = "ABC\nDEF".into();
         assert!(auskunft(&d, &wert, unerwartet).is_err_and(|e| !e.contains("ABC")));
+        Ok(())
+    }
+
+    #[test]
+    fn abweichende_boerse_bleibt_auch_mit_anderem_treffer_offen() -> Result<(), String> {
+        let wert = Isin::neu(LANGFRIST.etf_isin).map_err(|_| "Testwert")?;
+        let alt = ContractDetails {
+            contract: Contract {
+                contract_id: 123,
+                symbol: "EUNL".into(),
+                currency: "EUR".into(),
+                primary_exchange: "LSEETF".into(),
+                security_type: SecurityType::Stock,
+                ..Contract::default()
+            },
+            sec_id_list: vec![TagValue {
+                tag: "ISIN".into(),
+                value: wert.als_str().into(),
+            }],
+            valid_exchanges: vec!["SMART".into(), "IBIS2".into()],
+            order_types: vec!["LMT".into()],
+            agg_group: 1,
+            ..ContractDetails::default()
+        };
+        let mut neu = alt.clone();
+        neu.contract.primary_exchange = "IBIS2".into();
+        neu.contract.contract_id = 456;
+        let mut ids = Vec::new();
+        let ergebnis = diagnose(&alt, &wert, |q| {
+            assert!(q.primary_exchange.0.is_empty());
+            assert_eq!(q.security_id, wert.als_str());
+            ids.push(q.contract_id);
+            Ok(vec![neu.clone()])
+        });
+        assert_eq!(ids, [0, 456]);
+        assert!(ergebnis.is_err_and(|e| e.contains("kontrakte.txt · 456 IE00B4L5Y983")));
+        assert!(gegenprobe(456, &wert, |_| Ok(vec![neu.clone()])).is_err());
+        assert!(gegenprobe(123, &wert, |_| Ok(vec![neu.clone(), neu.clone()])).is_err());
+        let mut falsch = neu.clone();
+        falsch.sec_id_list.clear();
+        assert!(
+            gegenprobe(123, &wert, |q| Ok(vec![if q.contract_id == 0 {
+                neu.clone()
+            } else {
+                falsch.clone()
+            }]))
+            .is_err()
+        );
+        neu.order_types.clear();
+        assert!(!kandidat(&neu, &wert));
         Ok(())
     }
 }

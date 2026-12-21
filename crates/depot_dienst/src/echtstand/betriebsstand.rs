@@ -315,7 +315,7 @@ fn protokoll(s: &mut String, log: &str, id: &str, stand: &str) {
         {
             "Bargeld, Bestände und gemeldete Ausführungen stimmen überein. Sperren bleiben erhalten."
         } else if text.starts_with("Technische Abnahme offen.") {
-            "Technische Abnahme im Lauf offen."
+            abnahmegrund(text)
         } else if text.contains("E22 ·") {
             "E22 · Datierter EUR-Nachweis fehlt oder ist widersprüchlich."
         } else if text.starts_with("Fehler") {
@@ -327,6 +327,38 @@ fn protokoll(s: &mut String, log: &str, id: &str, stand: &str) {
     }
     if !kontrakt {
         s.push_str("EUNL · keine Kontraktmeldung in diesem Lauf.\n");
+    }
+}
+
+fn abnahmegrund(text: &str) -> &'static str {
+    match text
+        .strip_prefix("Technische Abnahme offen. ")
+        .and_then(|t| t.strip_suffix(" · Der Handel bleibt gesperrt."))
+    {
+        Some("Installationsbeleg") => {
+            "Technische Abnahme offen · lokaler Programmbeleg fehlt oder ist ungültig"
+        }
+        Some("Standwechsel") => {
+            "Technische Abnahme offen · Programmstand nach Abruf geändert oder nicht lesbar"
+        }
+        Some("Netzausfall") => "Technische Abnahme offen · GitHub vorübergehend nicht erreichbar",
+        Some("HTTPS-Abruf") => {
+            "Technische Abnahme offen · HTTPS-Abruf abgelehnt oder fehlgeschlagen"
+        }
+        Some("Antwortformat") => {
+            "Technische Abnahme offen · GitHub-Antwort ungültig oder mehrdeutig"
+        }
+        Some("Prüflauf") => {
+            "Technische Abnahme offen · grüner main-Lauf für Commit und Dateibaum nicht belegt"
+        }
+        Some("Prüfjobs") => {
+            "Technische Abnahme offen · Linux- und Windows-Prüfung nicht gemeinsam belegt"
+        }
+        Some("Abnahmevermerk") => {
+            "Technische Abnahme offen · v2-Vermerk fehlt, ist ungültig oder mehrdeutig"
+        }
+        Some("main-Vergleich") => "Technische Abnahme offen · Zugehörigkeit zu main nicht belegt",
+        _ => "Technische Abnahme im Lauf offen.",
     }
 }
 
@@ -350,7 +382,17 @@ fn eunl(text: &str) -> &'static str {
             _ => "EUNL · Primärbörse nicht bestätigt",
         };
     }
-    if befund.contains("Rückfrage fehlgeschlagen") {
+    if befund.contains("Andere Xetra-Zuordnung prüfen") {
+        "EUNL · abweichende Primärbörse, andere Zuordnung im lokalen Protokoll prüfen"
+    } else if befund.contains("Gegenprobe fehlgeschlagen") {
+        "EUNL · abweichende Primärbörse, Gegenprobe fehlgeschlagen"
+    } else if befund.contains("Gegenprobe widersprüchlich") {
+        "EUNL · abweichende Primärbörse, Gegenprobe widersprüchlich"
+    } else if befund.contains("Gegenprobe ohne eindeutigen Treffer")
+        || befund.contains("Keine andere Xetra-Zuordnung belegt")
+    {
+        "EUNL · abweichende Primärbörse, keine eindeutige Alternative belegt"
+    } else if befund.contains("Rückfrage fehlgeschlagen") {
         "EUNL · Rückfrage fehlgeschlagen"
     } else if befund.contains("Rückfrage meldet andere conId") {
         "EUNL · Rückfrage mit abweichender Kontraktkennung"
@@ -391,6 +433,25 @@ mod tests {
         }
         assert!(abstand(1200).is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn abnahme_und_gegenprobe_exportieren_nur_feste_gruende() {
+        let t = "[2026-12-21T11:17:40Z]";
+        let v = "a".repeat(40);
+        let log = format!(
+            "{t} Lauf 12-1 · Echtgeld abgleichen · Version {v}\n{t} [IBKR-Echt] Technische Abnahme offen. Abnahmevermerk · Der Handel bleibt gesperrt.\n{t} [IBKR-Echt] EUNL-Kontrakt · offen · conId 98765 · Primärbörse LSEETF · Andere Xetra-Zuordnung prüfen · kontrakte.txt · 12345 IE00B4L5Y983 · Keine Handelsfreigabe."
+        );
+        let mut s = String::new();
+        protokoll(&mut s, &log, "12-1", &v);
+        assert!(s.contains("v2-Vermerk") && s.contains("andere Zuordnung"));
+        for privat in ["98765", "12345", "LSEETF", "bestätigt"] {
+            assert!(!s.contains(privat));
+        }
+        assert_eq!(
+            abnahmegrund("Technische Abnahme offen. U61723 · Der Handel bleibt gesperrt."),
+            "Technische Abnahme im Lauf offen."
+        );
     }
 
     #[test]
