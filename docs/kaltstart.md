@@ -13,11 +13,11 @@ Bei GitHub direkt den PR-Diff oder einzelne Zeilen am selben Commit lesen.
 Lokal gibt es eine optionale Kontextprobe mit Python 3.10+ im Projektordner.
 
 ```text
-python crates/depot_lauf/tests/ki_kontext.py --export assistant_export_latest.zip
-python crates/depot_lauf/tests/ki_kontext.py --funktion testsumme --pfad crates/depot_lauf/src/export.rs
-python crates/depot_lauf/tests/ki_kontext.py --wort testsumme --radius 4
-python crates/depot_lauf/tests/ki_kontext.py --basis HEAD~1
-python -m unittest crates/depot_lauf/tests/ki_kontext.py
+python docs/entwicklung/ki_kontext.py --export assistant_export_latest.zip
+python docs/entwicklung/ki_kontext.py --funktion testsumme --pfad crates/depot_lauf/src/export.rs
+python docs/entwicklung/ki_kontext.py --wort testsumme --radius 4
+python docs/entwicklung/ki_kontext.py --basis HEAD~1
+python -m unittest docs/entwicklung/ki_kontext.py
 ```
 
 Ohne `--export` gilt der lokale Git-Commit HEAD einschließlich seiner archivierten Quellen.
