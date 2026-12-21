@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Fehlende EUNL-Primärbörse einmal lesend nachfragen und abweichende Angaben ausweisen
+pfade:
+crates/depot_sammler/src/ibkr/echtabgleich/eunl.rs
+docs/ibkr-erstfreigabe.md
