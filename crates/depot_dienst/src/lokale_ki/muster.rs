@@ -1,6 +1,7 @@
 //! Lokale Papierprognosen im bereits reservierten Stundenfenster.
 mod ablage;
 mod lernen;
+mod register;
 #[cfg(test)]
 mod tests;
 
@@ -18,7 +19,7 @@ use ablage::Stand;
 use lernen::{Fall, Tipp, fehler};
 
 const MAX: u64 = 128_000;
-const KOPF: &str = "v2 ";
+const KOPF: &str = "v3 ";
 const DATEI: &str = "musterstand.txt";
 
 pub(super) fn offen(daten: &Path, s: &depot_journal::Stand, jetzt: Zeitpunkt) -> Option<usize> {
@@ -100,6 +101,11 @@ pub(super) fn pruefen(
     let alle = lernen::faelle(&b);
     let tag = jetzt.frankfurt_tag().ok_or("Tag fehlt")?;
     let mut bericht = auswertung(&ort, &alle, &stand, &mut schritt)?;
+    let (fest, fertig, abgewiesen) = register::erfassen(&ort, &b, &stand, &mut schritt)?;
+    let _ = writeln!(
+        bericht.text,
+        "Papierthesen je Berater und Frist · vor Start gesichert {fest} · davon aufgelöst {fertig} · abgewiesen {abgewiesen}"
+    );
     for f in alle.iter().filter(|f| f.ziel >= tag && f.besser.is_none()) {
         let termin = f.ziel.plus_tage(1);
         bericht.naechste = bericht.naechste.into_iter().chain(termin).min();
