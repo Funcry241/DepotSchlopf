@@ -1,0 +1,5 @@
+klasse: DokuOnly
+zweck: Kompakte Abfragen des Assistentenexports prüfen und den Kontextbedarf messen
+pfade:
+docs/entwicklung/ki_kontext.py
+docs/kaltstart.md
