@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Papierthesen vor dem Start sichern und später getrennt auswerten
+pfade:
+crates/depot_dienst/src/lokale_ki/muster.rs
+crates/depot_dienst/src/lokale_ki/muster/register.rs
+crates/depot_dienst/src/lokale_ki/muster/tests.rs
