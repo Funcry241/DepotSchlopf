@@ -2990,7 +2990,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     <section id="not-halt"><form data-pilz><button type="submit"><span>${tastzeichen}</span>NOT-HALT</button><small>Beide Bereiche</small><output></output></form></section>
     <div class="instrumente" data-teil="/teil/instrumente?profil=papier"><i hidden data-start="probe"></i><details class="vumeter" id="weltvergleich"><summary><svg viewBox="0 0 200 200"><path class="nadel" d="M10 10L50 90"/></svg><b>3,00 €</b></summary></details><div class="zaehlwerk"><dl><div><dt>Gebühren</dt><dd><b>12,00 €</b></dd></div></dl></div></div>
     </div><nav><a href='#ende'>Einrichtung</a></nav></header>
-    <aside class="lagezeile" data-teil="/teil/lage?seite=papier"><a class="lage-papier" href="/papier/depot"><span>Depotwert</span><strong>120,00 €</strong><small>Heute</small></a><p>Papiergeld seit Start −145,42 € · Echtgeld seit Start 0,00 € · <a href="/aufgaben">Für dich ist nichts offen</a></p></aside>
+    <aside class="lagezeile" data-teil="/teil/lage?seite=papier"><a class="lage-papier" href="/papier/depot"><span>Depotwert</span><strong>120,00 €</strong><small>Heute</small></a><p><span>Papiergeld seit Start −145,42 € · Echtgeld seit Start 0,00 €</span><a href="/aufgaben">Für dich ist nichts offen</a></p></aside>
     <div id="hauptseite" data-teil="/teil/gemeinsam"><i hidden data-start="probe"></i><div class="uebersicht"><div class="betriebszeile">Aktuell</div><section id="offene-aufgaben">Aufgaben</section></div></div>
     <div class="aufgabenliste"><div data-teil="/teil/aufgabenliste"><h3 id="aufgaben-alle">Deine Aufgaben</h3><div data-aufgabenbild="1" class="aufgabenbefund"><p class="erledigt">Alles erledigt</p></div></div><p class="lesefehler">Verbindung wird geprüft</p></div>
     <div data-teil="/teil/echt-gateway"><i hidden data-start="probe"></i><button id="konto">Echtkonto prüfen</button></div>
@@ -3046,6 +3046,14 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       }
       const lage=document.querySelector('.lagezeile'),link=lage.querySelector('p a');
       const p=link.parentElement,original=link.textContent;
+      const hinweis=p.querySelector('span'),vorher=hinweis.textContent;
+      hinweis.textContent='Einrichtung';
+      lage.style.width='1356px';
+      const mitte=e=>{const r=e.getBoundingClientRect();return r.top+r.height/2;};
+      if(Math.abs(mitte(hinweis)-mitte(link))>1 || link.getBoundingClientRect().left-hinweis.getBoundingClientRect().right<6){
+        document.title='Einrichtung und Aufgabentaste versetzt';return false;
+      }
+      hinweis.textContent=vorher;
       const y=()=>document.querySelector('.betriebszeile').getBoundingClientRect().top;
       for(const breite of [320,390,576,610,660,740,800,1024,1440]){
         lage.style.width=breite+'px';

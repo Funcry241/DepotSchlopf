@@ -560,7 +560,7 @@ main :is(button,a.aktion,.analyse-export summary){border-radius:3px}
 /* Bedienelemente verwenden dieselbe Taste wie die vorhandenen Aktionen.
    Ziele im Lesetext bleiben Textlinks. */
 main :is(.einrichtungskopf a,.titelzeile>a,.fensterhilfe summary,
- .lagezeile>p>a,.datenquelle a,.meldungen small,
+ .datenquelle a,.meldungen small,
  .statuslampe-details a,.statusklappe a,.alternative-geldbewegung>summary,
  .monatswerte>summary,.vumeter summary small,.vumeter details summary,
  #weitere-aufgaben,p>a[href="/papier/#taetigkeit"]:not(.aktion),p>a[href^="/protokoll?lauf="]:not(.aktion)){
@@ -1736,8 +1736,15 @@ main .papierblick h2{font-size:.92em}
 .lagezeile strong{font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;text-align:right}
 /* Die Bilanz nutzt alle drei Spalten. Der Aufgabenlink wechselt als Ganzes
    die Zeile, unabhängig davon, welcher Status gerade gemeldet wird. */
-.lagezeile p{min-height:1.55em}
-.lagezeile>p>a{display:inline-grid;place-items:center;vertical-align:top;inline-size:min(100%,17em);min-block-size:max(44px,3.35em);line-height:1.28;text-align:center}
+.lagezeile>p{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .8rem}
+.lagezeile>p>span{min-width:0;overflow-wrap:anywhere}
+main .lagezeile>p>a{
+ display:grid;place-items:center;inline-size:min(100%,16em);min-block-size:max(44px,3em);
+ box-sizing:border-box;padding:.15em .55em;line-height:1.25;text-align:center;background:#293632;
+ border:1px solid #64766f;border-radius:3px;color:#fff4d9;text-decoration:none;font-weight:600;overflow-wrap:anywhere;
+ box-shadow:inset 0 1px #ffffff12
+}
+main .lagezeile>p>a:is(:hover,:focus-visible){background:#354641}
 /* Platz für häufige Textwechsel. Längere Hinweise und Bedienelemente
    dürfen stets wachsen, insbesondere bei größerer Schrift. */
 .uebersicht .betriebszeile>p:first-child{min-block-size:2lh}
@@ -1811,7 +1818,7 @@ main .papierblick h2{font-size:.92em}
 }
 @media(max-width:740px){
  :is([data-teil="/teil/gemeinsam"],[data-teil^="/teil/instrumente?"],[data-teil^="/teil/lage?"],[data-teil^="/teil/depot?"])::before{min-block-size:2.7em}
- .lagezeile p{min-height:3lh}
+ .lagezeile>p{row-gap:.3rem}
 }
 
 /* Die Zentrale bleibt am selben Platz. Der Not-Halt hat seine eigene Ebene. */

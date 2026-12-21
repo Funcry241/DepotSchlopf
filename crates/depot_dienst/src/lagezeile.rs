@@ -136,6 +136,6 @@ pub(super) fn html(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, seite: &str) ->
         Some(n) => format!("{n} Aufgaben für dich"),
     };
     Some(format!(
-        r#"{echt}{papier}<a class="lage-papier" href="/#papier-weltvergleich"><span>Papier-Zwilling · gegen EUNL</span><strong>{vorsprung}</strong><small>Nach KI-Kosten · {probe}</small></a><p>{text} · <a href="/aufgaben">{aufgaben}</a></p>"#
+        r#"{echt}{papier}<a class="lage-papier" href="/#papier-weltvergleich"><span>Papier-Zwilling · gegen EUNL</span><strong>{vorsprung}</strong><small>Nach KI-Kosten · {probe}</small></a><p><span>{text}</span><a href="/aufgaben">{aufgaben}</a></p>"#
     ))
 }
