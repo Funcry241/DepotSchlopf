@@ -249,19 +249,41 @@ pub(crate) fn echtkurse(
     Ok((beleg, kon))
 }
 
+fn boersenbefund(platz: &str) -> &'static str {
+    match platz {
+        "" => "EUNL-Primärbörse fehlt.",
+        "IBIS" | "IBIS2" => "SMART, Limitorder oder Handelsgruppe nicht bestätigt.",
+        _ => "EUNL-Primärbörse weicht von IBIS und IBIS2 ab.",
+    }
+}
+
 pub(crate) fn vorpruefen(
     client: &Client,
     papier: &Bereich<Papier>,
     isin: &Isin,
     jetzt: Zeitpunkt,
 ) -> Result<(Vorpruefung, Contract), Brokerausfall> {
+    let mut schritt = "";
+    mit_befund(client, papier, isin, jetzt, &mut schritt)
+}
+
+pub(crate) fn mit_befund(
+    client: &Client,
+    papier: &Bereich<Papier>,
+    isin: &Isin,
+    jetzt: Zeitpunkt,
+    schritt: &mut &'static str,
+) -> Result<(Vorpruefung, Contract), Brokerausfall> {
+    *schritt = "Kontobestätigung, Papierkonto oder Gateway-Zeit nicht belegt.";
     let tag = jetzt.frankfurt_tag().ok_or(DATEN)?;
     let profil = ibkr_kontobestaetigung::lesen(papier).map_err(|_| DATEN)?;
     profil.filter(|beleg| *beleg <= tag).ok_or(DATEN)?;
     exakt_papierkonto(client, papier).map_err(|_| DATEN)?;
     let gateway_beginn = gateway_uhr(client)?;
+    *schritt = "EUNL-Kontrakt nicht eindeutig belegt.";
     let details = pruefe_kontrakt(client, papier, isin).map_err(|_| DATEN)?;
     let kon = &details.contract;
+    *schritt = boersenbefund(&kon.primary_exchange.0);
     if !matches!(kon.primary_exchange.0.as_str(), "IBIS" | "IBIS2")
         || !details.valid_exchanges.iter().any(|wert| wert == "SMART")
         || !details.order_types.iter().any(|wert| wert == "LMT")
@@ -269,11 +291,15 @@ pub(crate) fn vorpruefen(
     {
         return Err(DATEN);
     }
+    *schritt = "Handelszeit laut Broker nicht bestätigt.";
     in_broker_sitzung(&details, gateway_beginn).ok_or(DATEN)?;
     let mut kontrakt = kon.clone();
     kontrakt.exchange = "SMART".into();
+    *schritt = "Verzögerte Kurse nicht vollständig belegt.";
     let kurse = verzoegerte_kurse(client, &kontrakt)?;
+    *schritt = "Papierkonto oder Leerstand nicht bestätigt.";
     let (auszug, abgerechnet, verfuegbar) = leerstand(client, papier, tag).map_err(|_| DATEN)?;
+    *schritt = "Zeit, Kursalter oder verfügbares Guthaben nicht bestätigt.";
     let gateway_ende = gateway_uhr(client)?;
     if !client.is_connected()
         || gateway_beginn > gateway_ende
@@ -285,6 +311,7 @@ pub(crate) fn vorpruefen(
     {
         return Err(DATEN);
     }
+    *schritt = "Handelszeit oder Kurszeit außerhalb der bestätigten Sitzung.";
     in_broker_sitzung(&details, gateway_ende).ok_or(DATEN)?;
     in_broker_sitzung(&details, kurse.handelszeit).ok_or(DATEN)?;
     Ok((
@@ -319,6 +346,15 @@ pub(crate) fn vorpruefen(
 mod tests {
     use super::*;
     use ibapi::market_data::realtime::{TickPrice, TickString};
+
+    #[test]
+    fn primaerboerse_nicht_mit_limit_verwechseln() {
+        assert!(boersenbefund("").contains("fehlt"));
+        assert!(boersenbefund("LSEETF").contains("weicht"));
+        for platz in ["IBIS", "IBIS2"] {
+            assert!(boersenbefund(platz).contains("SMART"));
+        }
+    }
 
     #[test]
     fn snapshot_bewahrt_halbe_cent_und_verlangt_eindeutige_verzoegerte_kurse()

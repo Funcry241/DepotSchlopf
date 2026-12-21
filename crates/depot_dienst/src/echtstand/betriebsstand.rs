@@ -46,6 +46,7 @@ pub(crate) fn bericht(d: &Dienst, jetzt: Zeitpunkt) -> String {
     });
     let _ = writeln!(s, "Externer Sicherheitsschlüssel · {schluessel}");
     papier(&mut s, d);
+    probenlauf(&mut s, d, jetzt);
     s.push_str("\n2. Letzter Echtabgleich · gefiltertes Laufprotokoll\n");
     abgleich(&mut s, d, stand);
     s.push_str("\n3. Lokale Modelle\n");
@@ -155,6 +156,96 @@ fn papier(s: &mut String, d: &Dienst) {
     }
 }
 
+fn probenlauf(s: &mut String, d: &Dienst, jetzt: Zeitpunkt) {
+    let befund = crate::ibkr_abgleich::probenbedingung(d, jetzt).unwrap_or_else(|grund| grund);
+    let _ = writeln!(s, "Papierprobe jetzt · {befund}");
+    let art = Art::IbkrPapierproben;
+    let (id, start, erfolg) = {
+        let z = d.sperre();
+        if z.automatik_fehler().is_some() || z.verlauf_vermerkfehler.is_some() {
+            s.push_str("Automatik oder Verlaufsaufzeichnung gestört.\n");
+        }
+        if let Some(aktiv) = z.auftrag_stand(art) {
+            let _ = writeln!(s, "Aktuelle Papierprobe · {aktiv}");
+        }
+        let Some(a) = z.verlauf.iter().find(|a| a.art == art) else {
+            return s.push_str("Keine Papierprobe im verfügbaren Verlauf.\n");
+        };
+        if let Some(ende) = a.ende {
+            if jetzt.sekunden_seit(ende).is_some_and(|s| s < 1200) {
+                s.push_str("20 Minuten Mindestabstand noch nicht erreicht.\n");
+            }
+        } else {
+            s.push_str("Endzeit fehlt. Automatische Wiederholung gesperrt.\n");
+        }
+        (a.kennung.clone(), a.start, a.erfolg)
+    };
+    let status = match erfolg {
+        Some(true) => "Lauf erfolgreich",
+        Some(false) => "Lauf fehlgeschlagen",
+        None => "Ausgang offen",
+    };
+    let _ = writeln!(s, "Letzte Papierprobe · {start} · {status}");
+    if let Ok(log) = crate::protokoll::lesen(&d.wurzel, &id) {
+        papierlog(s, &log, &id);
+    } else {
+        s.push_str("Protokoll der Papierprobe nicht lesbar.\n");
+    }
+}
+
+fn papierlog(s: &mut String, log: &str, id: &str) {
+    let mut zeilen = log.lines();
+    let kopf = format!("Lauf {id} · {} · Version ", Art::IbkrPapierproben.name());
+    let Some(v) = zeilen
+        .next()
+        .and_then(lauftext)
+        .and_then(|z| z.strip_prefix(&kopf))
+    else {
+        return s.push_str("Papierprotokoll nicht eindeutig zugeordnet.\n");
+    };
+    let _ = writeln!(s, "Papierlaufversion · {}", version(v));
+    let grund = zeilen
+        .filter_map(lauftext)
+        .filter_map(|z| z.strip_prefix("[IBKR-Papier] "))
+        .next_back();
+    let befund = match grund {
+        Some("Kein zulässiges Limit oder Volumen für beide Papierproben.") => {
+            "Limit oder Volumen unzulässig"
+        }
+        Some("Kein passendes EUNL-Limit für beide Papierproben.") => {
+            "Limit oder Vorprüfung unklar"
+        }
+        Some("EUNL-Primärbörse fehlt.") => "EUNL-Primärbörse fehlt",
+        Some("EUNL-Primärbörse weicht von IBIS und IBIS2 ab.") => "EUNL-Primärbörse abweichend",
+        Some("EUNL-Kontrakt nicht eindeutig belegt.") => "EUNL-Kontrakt unklar",
+        Some("Papier-Gateway nicht erreichbar.") => "Papier-Gateway nicht erreichbar",
+        Some("SMART, Limitorder oder Handelsgruppe nicht bestätigt.") => "Handelsmerkmale unklar",
+        Some("Verzögerte Kurse nicht vollständig belegt.") => "Kursbeleg unvollständig",
+        Some("Papierkonto oder Leerstand nicht bestätigt.") => "Papierkonto oder Leerstand unklar",
+        Some("Zeit, Kursalter oder verfügbares Guthaben nicht bestätigt.") => {
+            "Zeit, Kursalter oder Guthaben unklar"
+        }
+        Some("Kontobestätigung, Papierkonto oder Gateway-Zeit nicht belegt.") => {
+            "Kontobestätigung, Konto oder Gateway-Zeit unklar"
+        }
+        Some(
+            "Handelszeit laut Broker nicht bestätigt."
+            | "Handelszeit oder Kurszeit außerhalb der bestätigten Sitzung.",
+        ) => "Handelszeit oder Kurszeit unklar",
+        Some("Kontobestätigung oder Abschlussabgleich fehlt.") => {
+            "Kontobestätigung oder Abschlussabgleich fehlt"
+        }
+        _ => return s.push_str("Weitere Einzelheiten nur im lokalen Papierprotokoll.\n"),
+    };
+    let _ = writeln!(s, "Papierlauf · {befund}");
+}
+
+fn lauftext(zeile: &str) -> Option<&str> {
+    let (zeit, text) = zeile.strip_prefix('[')?.split_once("] ")?;
+    Zeitpunkt::lies(zeit)?;
+    Some(text)
+}
+
 fn abgleich(s: &mut String, d: &Dienst, stand: &str) {
     let (id, start, ende, erfolg) = {
         let z = d.sperre();
@@ -238,14 +329,30 @@ fn eunl(text: &str) -> &'static str {
             .parse::<i32>()
             .is_ok_and(|n| n > 0)
     {
-        return match platz {
-            "IBIS" => "EUNL · IE00B4L5Y983 · EUR · IBIS bestätigt",
-            "IBIS2" => "EUNL · IE00B4L5Y983 · EUR · IBIS2 bestätigt",
+        return match (platz, id.ends_with(" · nach Rückfrage")) {
+            ("IBIS", true) => "EUNL · nur nach Rückfrage · IE00B4L5Y983 · EUR · IBIS bestätigt",
+            ("IBIS2", true) => "EUNL · nur nach Rückfrage · IE00B4L5Y983 · EUR · IBIS2 bestätigt",
+            ("IBIS", false) => "EUNL · IE00B4L5Y983 · EUR · IBIS bestätigt",
+            ("IBIS2", false) => "EUNL · IE00B4L5Y983 · EUR · IBIS2 bestätigt",
             _ => "EUNL · Primärbörse nicht bestätigt",
         };
     }
     if befund.contains("Rückfrage fehlgeschlagen") {
         "EUNL · Rückfrage fehlgeschlagen"
+    } else if befund.contains("Rückfrage meldet andere conId") {
+        "EUNL · Rückfrage mit abweichender Kontraktkennung"
+    } else if befund.contains("Rückfrage ergab 0 Treffer") {
+        "EUNL · Primärbörse fehlt, Rückfrage ohne Treffer"
+    } else if befund.contains("Rückfrage ergab ") {
+        "EUNL · Primärbörse fehlt, Rückfrage nicht eindeutig"
+    } else if befund.contains("Primärbörse fehlt") {
+        "EUNL · Primärbörse fehlt"
+    } else if befund.contains("Primärbörse ungültige Angabe") {
+        "EUNL · ungültige Primärbörse"
+    } else if befund.contains("Xetra als Handelsplatz gemeldet ja") {
+        "EUNL · abweichende Primärbörse, Xetra nur als Handelsplatz gemeldet"
+    } else if befund.contains("Xetra als Handelsplatz gemeldet nein") {
+        "EUNL · abweichende Primärbörse, Xetra nicht als Handelsplatz gemeldet"
     } else if befund.contains("Primärbörse") {
         "EUNL · Primärbörse oder Kontraktkennung offen"
     } else if befund.contains("ISIN") {
@@ -270,7 +377,7 @@ mod tests {
         protokoll(&mut s, &log, "12-1", &"b".repeat(40));
         assert!(s.contains("Kein Laufnachweis"));
         assert!(s.contains("Technische Abnahme im Lauf offen"));
-        assert!(s.contains("Primärbörse oder Kontraktkennung offen"));
+        assert!(s.contains("Primärbörse fehlt"));
         assert!(s.contains("stimmen überein"));
         assert!(!s.contains("U61723") && !s.contains("98765") && !s.contains("Kundenpfad"));
         s.clear();
@@ -281,6 +388,7 @@ mod tests {
     #[test]
     fn nur_eindeutige_kontraktmeldung_zaehlt() {
         let ok = "bestätigt · IE00B4L5Y983 · EUR · IBIS2 · conId 456 · nach Rückfrage · Keine Handelsfreigabe.";
+        assert!(eunl(ok).contains("nur nach Rückfrage"));
         assert!(eunl(ok).ends_with("IBIS2 bestätigt"));
         for z in [
             ok.replace("IBIS2", "FREMD"),
@@ -290,4 +398,56 @@ mod tests {
             assert!(!eunl(&z).ends_with("IBIS2 bestätigt"));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn rueckfrage_und_abweichende_primaerboerse_bleiben_offen() {
+    for (grund, erwartet) in [
+        (
+            "Primärbörse fehlt · Rückfrage meldet andere conId.",
+            "abweichender Kontraktkennung",
+        ),
+        (
+            "Primärbörse fehlt · Rückfrage ergab 0 Treffer.",
+            "ohne Treffer",
+        ),
+        (
+            "Primärbörse fehlt · Rückfrage ergab 2 Treffer.",
+            "nicht eindeutig",
+        ),
+        (
+            "Primärbörse LSEETF · Xetra als Handelsplatz gemeldet ja",
+            "nur als Handelsplatz",
+        ),
+        (
+            "Primärbörse LSEETF · Xetra als Handelsplatz gemeldet nein",
+            "nicht als Handelsplatz",
+        ),
+    ] {
+        let befund = eunl(&format!(
+            "offen · conId 98765 · {grund} · Keine Handelsfreigabe."
+        ));
+        assert!(befund.contains(erwartet));
+        assert!(!befund.contains("bestätigt") && !befund.contains("98765"));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn papierlauf_nur_zugeordnet_und_ohne_rohdaten() {
+    let t = "[2026-12-21T11:17:40Z]";
+    let log = format!(
+        "{t} Lauf 12-1 · IBKR-Papierproben automatisch prüfen · Version {}\n{t} [IBKR-Papier] EUNL-Primärbörse fehlt.",
+        "a".repeat(40)
+    );
+    let mut s = String::new();
+    papierlog(&mut s, &log, "12-1");
+    assert!(s.contains("EUNL-Primärbörse fehlt"));
+    s.clear();
+    papierlog(&mut s, &log, "12-2");
+    assert!(!s.contains("EUNL"));
+    s.clear();
+    papierlog(&mut s, &format!("{log} DU12345"), "12-1");
+    assert!(!s.contains("DU12345") && !s.contains("EUNL"));
 }

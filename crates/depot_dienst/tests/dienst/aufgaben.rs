@@ -729,6 +729,7 @@ fn betriebsstand_zeigt_keine_kontodaten_und_startet_keine_auftraege() -> Result<
     assert!(leer.contains("Kein Echtkonto zugeordnet"));
     assert!(leer.contains("Kein Echtabgleich im verfügbaren Verlauf"));
     assert!(leer.contains("Produktiver Lauf nicht belegt"));
+    assert!(leer.contains("Keine Papierprobe im verfügbaren Verlauf"));
     let daten = ort.join("daten");
     let b = Bereich::<Echt>::einrichten(&daten, "U61723").map_err(|e| e.to_string())?;
     b.belege_gatewaykontoart(t, Some("CASH"))
@@ -800,5 +801,25 @@ fn betriebsstand_ordner_und_lauf_muessen_zusammenpassen() -> Result<(), String> 
     assert!(!text.contains(TOKEN));
     fs::remove_file(pfad).map_err(|e| e.to_string())?;
     assert!(abruf().contains("Laufprotokoll fehlt"));
+    Ok(())
+}
+
+#[test]
+fn betriebsstand_trennt_papierplan_und_kontobestaetigung() -> Result<(), String> {
+    let ort = ordner()?;
+    let d = dienst(ort.clone(), false);
+    let t = donnerstag(11, 0)?;
+    let abruf = || get(&d, "/aufgaben/betriebsstand.txt", t);
+    let daten = ort.join("daten");
+    let pfad = daten.join("ibkr-papier/DU12345");
+    fs::create_dir_all(&pfad).map_err(|e| e.to_string())?;
+    fs::write(daten.join("ibkr-papierkonto.txt"), "DU12345").map_err(|e| e.to_string())?;
+    assert!(abruf().contains("Papierabgleichsplan aus"));
+    fs::write(pfad.join("abgleich-zeitplan.txt"), "an;18:00\n").map_err(|e| e.to_string())?;
+    let text = abruf();
+    assert!(text.contains("Papierkontobestätigung fehlt"));
+    assert!(!text.contains("DU12345"));
+    assert!(d.sperre().warteschlange.is_empty());
+    assert!(!pfad.join("journal.txt").exists());
     Ok(())
 }
