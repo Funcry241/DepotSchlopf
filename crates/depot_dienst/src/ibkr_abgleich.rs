@@ -340,29 +340,82 @@ pub(crate) fn papierdepot_stand(
 }
 
 pub(crate) fn papierprobe_faellig(d: &Dienst, jetzt: Zeitpunkt) -> Option<()> {
+    probenbedingung(d, jetzt).ok().map(|_| ())
+}
+
+/// Dieselben lokalen Bedingungen für Zeitplan und Bericht. Kein Brokerzugriff.
+pub(crate) fn probenbedingung(d: &Dienst, jetzt: Zeitpunkt) -> Result<&'static str, &'static str> {
     use depot_journal::ibkr_auftrag::Papierschritt;
     let daten = d.wurzel.join("daten");
-    let papier = Bereich::<Papier>::laden(&daten).ok()?;
+    let papier = Bereich::<Papier>::laden(&daten)
+        .map_err(|_| "Papierkonto nicht lesbar oder nicht zugeordnet")?;
     let ordner = daten.join("ibkr-papier").join(papier.konto());
-    if !zeitplan(&ordner).ok()?.aktiv {
-        return None;
+    if !zeitplan(&ordner)
+        .map_err(|_| "Papierabgleichsplan nicht lesbar")?
+        .aktiv
+    {
+        return Err("Papierabgleichsplan aus");
     }
-    depot_journal::ibkr_kontobestaetigung::lesen(&papier).ok()??;
+    depot_journal::ibkr_kontobestaetigung::lesen(&papier)
+        .map_err(|_| "Papierkontobestätigung nicht lesbar")?
+        .ok_or("Papierkontobestätigung fehlt")?;
     let mut cache = d
         .papierabgleich_lesecache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (stand, _) = cache.lesen(&ordner.join(JOURNAL), u64::MAX).ok()?;
-    if stand.papierschritt(papier.konto())? == Papierschritt::NurLesen {
-        return Some(());
+    let (stand, _) = cache
+        .lesen(&ordner.join(JOURNAL), u64::MAX)
+        .map_err(|_| "Papierjournal nicht lesbar")?;
+    let naechster = match stand.papierschritt(papier.konto()) {
+        Some(Papierschritt::NurLesen) => return Ok("nur lesender Wiederanlauf"),
+        Some(Papierschritt::Storno) => "Storno",
+        Some(Papierschritt::Fuellung) => "Füllung",
+        None => return Err("Journal lässt keine weitere Probe zu"),
+    };
+    depot_journal::bereichshalt::pruefe(&daten, &daten)
+        .map_err(|_| "Halt oder Haltstatus unklar")?;
+    depot_journal::papierabgleich::aktueller_abschluss(&papier, stand)
+        .ok_or("aktueller Abschlussabgleich fehlt")?;
+    probenfenster(jetzt)?;
+    Ok(naechster)
+}
+
+fn probenfenster(jetzt: Zeitpunkt) -> Result<(), &'static str> {
+    let (tag, h, m, ..) = jetzt.in_frankfurt().ok_or("Ortszeit unklar")?;
+    if !Boerse::Xetra.handelstag(tag) {
+        return Err("kein Xetra-Handelstag");
     }
-    depot_journal::bereichshalt::pruefe(&daten, &daten).ok()?;
-    depot_journal::papierabgleich::aktueller_abschluss(&papier, stand)?;
-    let (tag, h, m, ..) = jetzt.in_frankfurt()?;
-    (Boerse::Xetra.handelstag(tag)
-        && (h, m) >= (9, 20)
-        && Boerse::Xetra.schluss(tag)?.sekunden_seit(jetzt)? >= 600)
-        .then_some(())
+    if (h, m) < (9, 20) {
+        return Err("vor 09:20 Uhr in Frankfurt");
+    }
+    if Boerse::Xetra
+        .schluss(tag)
+        .and_then(|t| t.sekunden_seit(jetzt))
+        .is_none_or(|s| s < 600)
+    {
+        return Err("Probenfenster beendet oder Börsenschluss unklar");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn probenfenster_nur_im_zulaessigen_zeitraum() -> Result<(), &'static str> {
+    for (zeit, erlaubt) in [
+        ("2026-12-21T08:19:59Z", false),
+        ("2026-12-21T08:20:00Z", true),
+        ("2026-12-21T16:25:00Z", true),
+        ("2026-12-21T16:25:01Z", false),
+        ("2026-12-21T17:24:51Z", false),
+        ("2026-12-20T10:00:00Z", false),
+    ] {
+        assert_eq!(
+            probenfenster(Zeitpunkt::lies(zeit).ok_or("Testzeit")?).is_ok(),
+            erlaubt,
+            "{zeit}"
+        );
+    }
+    Ok(())
 }
 
 /// Liest die Grundlage eines nötigen Wiederanlaufs, ohne die Werkbank zu sperren.

@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: Papierproben und EUNL-Rückfragen im Betriebsstand ohne Rohdaten unterscheiden
+pfade:
+crates/depot_auftrag/src/papierautomatik.rs
+crates/depot_auftrag/src/vorpruefung.rs
+crates/depot_dienst/src/echtstand/betriebsstand.rs
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/tests/dienst/aufgaben.rs

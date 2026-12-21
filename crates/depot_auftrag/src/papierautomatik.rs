@@ -51,13 +51,17 @@ pub fn automatische_probe(wurzel: &Path) -> Result<AuftragsZustand, Pilotfehler>
             "Kontobestätigung oder Abschlussabgleich fehlt.",
         ));
     }
-    let fehler = || Pilotfehler::Vorpruefung("Kein passendes EUNL-Limit für beide Papierproben.");
+    let fehler =
+        || Pilotfehler::Vorpruefung("Kein zulässiges Limit oder Volumen für beide Papierproben.");
     let isin = Isin::neu(LANGFRIST.etf_isin).map_err(|_| fehler())?;
     let sitzung = Versand::verbinde(&b)
         .map_err(|_| Pilotfehler::Vorpruefung("Papier-Gateway nicht erreichbar."))?;
-    let jetzt = depot_sammler::jetzt().ok_or_else(fehler)?;
+    let jetzt =
+        depot_sammler::jetzt().ok_or(Pilotfehler::Vorpruefung("Systemzeit nicht verfügbar."))?;
+    let mut schritt = "";
     let (daten, kontrakt) =
-        vorpruefung::vorpruefen(sitzung.client(), &b, &isin, jetzt).map_err(|_| fehler())?;
+        vorpruefung::mit_befund(sitzung.client(), &b, &isin, jetzt, &mut schritt)
+            .map_err(|_| Pilotfehler::Vorpruefung(schritt))?;
     let k = &daten.kontrakt;
     let brief = k.brief.mal_stueck(1, Rundung::Auf).ok_or_else(fehler)?;
     let limit = match probe {
