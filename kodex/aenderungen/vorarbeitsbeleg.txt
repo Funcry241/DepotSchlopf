@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Vorarbeit vor der ersten Nachricht bei gekürzten Erstfragen am Versandbeleg nachweisen
+pfade:
+crates/depot_dienst/src/gespraeche.rs
