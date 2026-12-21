@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
+mod quellenschatten;
 use depot_dienst::programmstand;
 use depot_dienst::rueckfall::{self, NEUSTART};
 use depot_dienst::werkbank::{Dienst, cargo_starter};
@@ -244,6 +245,7 @@ fn main() -> ExitCode {
         .as_deref()
         .and_then(std::ffi::OsStr::to_str)
     {
+        Some("--quellenschatten") => quellenschatten::start(),
         Some("--neuro-pilot") => neuro_pilot(),
         Some("--neuro-textprobe") => neuro_textprobe(),
         _ => dienst_starten(),
