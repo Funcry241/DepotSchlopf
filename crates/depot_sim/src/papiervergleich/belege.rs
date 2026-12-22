@@ -9,7 +9,7 @@ use depot_kern::{
 };
 
 use super::{Kauf, RECHNUNG};
-use crate::schattenkandidaten::{Kandidat, Phase, beratungslaeufe, kandidaten, phasenbelege};
+use crate::schattenkandidaten::{Kandidat, Phase, beratungslaeufe, phasenbelege, vergleichsziele};
 
 // Beide Auswahlverfahren erhalten dieselbe Größe und Frist. Die individuelle
 // Stückzahl im 10.000-Euro-Papierdepot ist nicht auf den Versuch übertragbar.
@@ -19,7 +19,7 @@ pub(super) fn auswahl(reihe: &'static str, isin: Isin, limit: Cent) -> Kauf {
     Kauf {
         reihe,
         isin,
-        gewicht: 3_333,
+        gewicht: super::GEWICHT,
         limit,
         dauer: FRIST,
         stopp: Some(Grenzen::standard().stopp_min_bp()),
@@ -201,7 +201,7 @@ pub(super) fn gemeinsame_ideen(stand: &Stand, start: Datum) -> (BTreeSet<Datum>,
         .filter(|p| p.phase == Phase::Gemeinsam && laeufe.contains(&(p.tag, p.lauf)))
         .map(|p| (p.tag, p.lauf, p.topf))
         .collect();
-    let ideen = kandidaten(stand)
+    let ideen = vergleichsziele(stand)
         .into_iter()
         .filter(|k| {
             k.phase == Phase::Gemeinsam

@@ -1,63 +1,82 @@
 //! Der alte Vergleich bleibt unverändert. Der erste neue Papiertag im
 //! Journal legt den Beginn fest, auch wenn der Dienst erst später läuft.
-use super::{BRUCH, FEHLER, KOPF, anfang, lies, tagesstand, text};
+use super::{BRUCH, FEHLER, anfang, lies, text_fuer};
 use depot_journal::Stand;
 use depot_kern::{Boerse, Datum, Zeitpunkt};
-use depot_lage::papiervergleich::auftragswechsel;
+use depot_lage::papiervergleich::{ARCHIV_START, archiv_messen, auftragswechsel};
 use std::{fmt::Write as _, fs::File, path::Path};
 
 const ALT: &str = "papier/vergleich-v1.tsv";
+const ZWEI: &str = "papier/vergleich-v2.tsv";
 const V1: &str = "DepotSchlopf-Papiervergleich-v1";
 
-pub(super) fn beginn(
-    daten: &Path,
-    stand: &Stand,
-    jetzt: Zeitpunkt,
-) -> Result<Option<Datum>, &'static str> {
-    let Some(mut tag) = auftragswechsel(stand) else {
-        return if daten.join(ALT).try_exists().map_err(|_| FEHLER)? {
-            Err("Auftrag geändert · erster Papiertag mit EUNL als Maßstab steht aus")
-        } else {
-            Ok(None)
-        };
-    };
+pub(super) fn beginn(stand: &Stand, jetzt: Zeitpunkt) -> Result<Datum, &'static str> {
+    let mut tag =
+        auftragswechsel(stand).ok_or("Auftrag geändert · erster Papiertag für v3 steht aus")?;
     if tag > jetzt.frankfurt_tag().ok_or(FEHLER)? {
         return Err(BRUCH);
     }
     while !Boerse::Xetra.handelstag(tag) {
         tag = tag.plus_tage(1).ok_or(FEHLER)?;
     }
-    Ok(Some(tag))
+    Ok(tag)
 }
 
-pub(super) fn pruefe(wechsel: Option<Datum>, inhalt: &str) -> Result<Datum, &'static str> {
+pub(super) fn pruefe(wechsel: Datum, inhalt: &str) -> Result<Datum, &'static str> {
     let start = anfang(inhalt)?;
-    if wechsel.is_some_and(|tag| tag != start) {
+    if wechsel != start {
         return Err(BRUCH);
     }
     Ok(start)
 }
 
-fn vorher(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Result<String, &'static str> {
-    let protokoll = match File::open(daten.join(ALT)) {
+fn vorher(
+    daten: &Path,
+    stand: &Stand,
+    jetzt: Zeitpunkt,
+    pfad: &str,
+    kennung: &str,
+) -> Result<String, &'static str> {
+    let protokoll = match File::open(daten.join(pfad)) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
         Err(_) => return Err(FEHLER),
     };
     let alt = lies(&protokoll)?;
-    let rest = alt.strip_prefix(V1).ok_or(BRUCH)?;
-    let start = anfang(&format!("{KOPF}{rest}"))?;
-    let mut m = tagesstand(stand, start, jetzt)?.fest;
-    if let Some(ab) = auftragswechsel(stand) {
-        m.tage.retain(|t| t.tag < ab);
+    let start = alt
+        .lines()
+        .next()
+        .and_then(|zeile| zeile.split('\t').nth(1))
+        .and_then(Datum::lies)
+        .filter(|tag| Boerse::Xetra.handelstag(*tag))
+        .ok_or(BRUCH)?;
+    if !alt.ends_with('\n')
+        || alt.lines().count() < 2
+        || !alt.starts_with(&super::kopf_fuer(start, kennung, ARCHIV_START))
+    {
+        return Err(BRUCH);
     }
-    // Der letzte V1-Tag kann bei der Aktualisierung noch vorläufig gewesen sein.
-    // Nur reproduzierbare ganze Zeilen gelten als Archiv.
-    let voll = text(&m)?.replacen(KOPF, V1, 1);
+    let mut ende = jetzt.frankfurt_tag().ok_or(FEHLER)?;
+    if let Some(ab) = auftragswechsel(stand) {
+        ende = ende.min(ab);
+    }
+    if kennung == V1
+        && let Some(ab) = stand.begruendungen().iter().find_map(|(tag, wer, text)| {
+            (wer == "Papiertag"
+                && text.ends_with("Auftrag geändert · EUNL nach allen Kosten (V2)."))
+            .then_some(*tag)
+        })
+    {
+        ende = ende.min(ab);
+    }
+    let stichtag = Zeitpunkt::frankfurt(ende, 0, 0, 0).ok_or(FEHLER)?;
+    let mut m = archiv_messen(stand, start, stichtag);
+    m.tage.retain(|t| t.tag < ende);
+    let voll = text_fuer(&m, kennung, ARCHIV_START)?;
     if !voll.starts_with(&alt) {
         return Err(BRUCH);
     }
-    Ok(voll)
+    Ok(alt)
 }
 
 pub(super) fn archiv(
@@ -66,7 +85,26 @@ pub(super) fn archiv(
     jetzt: Zeitpunkt,
     zeitraum: Option<(Datum, Datum)>,
 ) -> String {
-    let Ok(alt) = vorher(daten, stand, jetzt) else {
+    [
+        (ALT, V1, "V1"),
+        (ZWEI, "DepotSchlopf-Papiervergleich-v2", "V2"),
+    ]
+    .into_iter()
+    .map(|(pfad, kennung, version)| {
+        abschnitt(
+            vorher(daten, stand, jetzt, pfad, kennung),
+            version,
+            zeitraum,
+        )
+    })
+    .collect()
+}
+fn abschnitt(
+    alt: Result<String, &'static str>,
+    version: &str,
+    zeitraum: Option<(Datum, Datum)>,
+) -> String {
+    let Ok(alt) = alt else {
         return if zeitraum.is_some() {
             "Früherer Papiervergleich nicht prüfbar.\n".into()
         } else {
@@ -76,7 +114,7 @@ pub(super) fn archiv(
     if alt.is_empty() {
         return String::new();
     }
-    let titel = "Auftrag geändert · früherer Papiervergleich";
+    let titel = format!("Auftrag geändert · früherer Papiervergleich {version} · 1.000 €");
     let mut aus = String::new();
     for zeile in alt.lines().skip(2) {
         let Some(tag) = zeile.split('\t').next().and_then(Datum::lies) else {

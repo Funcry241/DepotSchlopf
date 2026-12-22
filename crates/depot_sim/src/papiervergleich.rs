@@ -15,8 +15,10 @@ pub mod einzel;
 pub mod messpaket;
 use belege::Belege;
 
-pub const START: Cent = P.startkapital;
-pub(crate) const WECHSEL: &str = "Auftrag geändert · EUNL nach allen Kosten (V2).";
+pub(crate) const GEWICHT: i64 = 3_333;
+pub const START: Cent = depot_kern::messlatte::ibkr::PLAN_PAPIER.startkapital;
+pub const ARCHIV_START: Cent = Cent(100_000);
+pub const WECHSEL: &str = "Auftrag geändert · Papiervergleich mit 10.000 Euro (V3).";
 
 /// Der erste Vermerk bleibt auch nach Neustarts maßgeblich.
 pub fn auftragswechsel(stand: &Stand) -> Option<Datum> {
@@ -276,6 +278,7 @@ impl Depot {
 
 #[derive(Default)]
 struct Versuch {
+    archiv: bool,
     halten: Depot,
     regel: Depot,
     forschung: Depot,
@@ -304,16 +307,34 @@ fn regelstueck(regel: &Depot, etf: &Isin, geld: Cent, brief: Cent) -> Option<(u6
 }
 
 impl Versuch {
+    fn alt() -> Self {
+        let depot = || Depot {
+            bar: ARCHIV_START,
+            vortag: ARCHIV_START,
+            hoch: ARCHIV_START,
+            ..Depot::default()
+        };
+        Self {
+            archiv: true,
+            halten: depot(),
+            regel: depot(),
+            forschung: depot(),
+            mechanisch: depot(),
+            ..Self::default()
+        }
+    }
+
     fn etf(&mut self, tag: Datum, preis: Preis) -> Option<()> {
         let etf = Isin::neu(P.etf_isin).ok()?;
         let g = Grenzen::standard();
         let geld = g.papierkurs(XETRA, preis, Rundung::Ab)?;
         let brief = g.papierkurs(XETRA, preis, Rundung::Auf)?;
         if self.halten.positionen.is_empty() {
-            let mut n = u64::try_from(START.0.checked_div(brief.0)?).ok()?;
+            let einsatz = self.halten.bar;
+            let mut n = u64::try_from(einsatz.0.checked_div(brief.0)?).ok()?;
             while n > 0 {
                 let v = brief.mal_stueck(n)?;
-                if v.checked_add(g.gebuehren().fuer(v)?)? <= START {
+                if v.checked_add(g.gebuehren().fuer(v)?)? <= einsatz {
                     break;
                 }
                 n = n.checked_sub(1)?;
@@ -324,7 +345,11 @@ impl Versuch {
             self.halten.kaufe(tag, &etf, brief, n, 0, None)?;
             self.gruende.push(format!("R0 EUNL +{n} zu {brief}"));
         }
-        let (n, grund) = regelstueck(&self.regel, &etf, geld, brief)?;
+        let (n, grund) = if self.archiv {
+            regelstueck(&self.regel, &etf, geld, brief)?
+        } else {
+            messpaket::plan::regel(&self.regel, &etf, geld, brief)?
+        };
         if n > 0 {
             self.regel.kaufe(tag, &etf, brief, n, 0, None)?;
             self.gruende.push(format!("R1 EUNL +{n} zu {brief}"));
@@ -334,7 +359,7 @@ impl Versuch {
         Some(())
     }
 
-    fn auswahl(&mut self, markt: &Belege, tag: Datum) -> Result<(), String> {
+    fn tag(&mut self, markt: &Belege, tag: Datum) -> Result<Option<Tag>, String> {
         self.ki = self.ki.checked_add(markt.kosten(tag)?).ok_or(RECHNUNG)?;
         self.forschung
             .ausstiege(markt, tag, "R2", &mut self.gruende)?;
@@ -353,11 +378,6 @@ impl Versuch {
             let grund = depot.vorschlag(markt, tag, k)?;
             self.gruende.push(format!("{} {} {grund}", k.reihe, k.isin));
         }
-        Ok(())
-    }
-
-    fn tag(&mut self, markt: &Belege, tag: Datum) -> Result<Option<Tag>, String> {
-        self.auswahl(markt, tag)?;
         if !XETRA.handelstag(tag) {
             return Ok(None);
         }
@@ -379,6 +399,15 @@ impl Versuch {
 /// Vollständige Wiederholung ab dem einmal festgelegten Start. Der letzte
 /// verfügbare Handelsschluss einer am Stichtag geschlossenen Börse bleibt gültig.
 pub fn messen(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Messung {
+    rechnen(stand, start, jetzt, Versuch::default())
+}
+
+/// Nur zum Belegabgleich geschlossener v1/v2-Dateien. Kein zweites Urteil.
+pub fn archiv_messen(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Messung {
+    rechnen(stand, start, jetzt, Versuch::alt())
+}
+
+fn rechnen(stand: &Stand, start: Datum, jetzt: Zeitpunkt, mut versuch: Versuch) -> Messung {
     let mut aus = Messung {
         start,
         tage: Vec::new(),
@@ -388,7 +417,6 @@ pub fn messen(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Messung {
         return aus;
     };
     let markt = Belege::neu(stand, start, jetzt);
-    let mut versuch = Versuch::default();
     let boersen = depot_kern::liste::boersen();
     let mut tag = start;
     while tag <= heute {
@@ -503,12 +531,12 @@ mod tests {
         markt.preise.insert((tag, sap.clone()), preis(10_080)?);
         let wert = depot.bewerten(&markt, tag, ki)?;
         // 3 × 100,80 € gegen 3 × 100 € Kauf, einmal Kaufgebühr und 10 Cent KI.
-        assert_eq!(wert.netto, Cent(100_080));
+        assert_eq!(wert.netto, Cent(1_000_080));
         // 3 × 100,74 € Geldkurs, zusätzlich einmal 1,50 € Verkaufsgebühr.
-        assert_eq!(wert.nach_verkauf, Some(Cent(99_912)));
-        assert_eq!((wert.bar, wert.gebuehren), (Cent(69_850), Cent(150)));
+        assert_eq!(wert.nach_verkauf, Some(Cent(999_912)));
+        assert_eq!((wert.bar, wert.gebuehren), (Cent(969_850), Cent(150)));
         assert_eq!(depot.positionen.get(&sap).map(|p| p.stueck), Some(3));
-        assert_eq!(depot.vortag, Cent(100_090));
+        assert_eq!(depot.vortag, Cent(1_000_090));
         Ok(())
     }
 
@@ -526,7 +554,7 @@ mod tests {
             preis(10_200)?,
         );
         let w = d.bewerten(&markt, feiertag, Cent::NULL)?;
-        assert_eq!(w.netto, Cent(100_050));
+        assert_eq!(w.netto, Cent(1_000_050));
         assert_eq!(w.nach_verkauf, None);
         Ok(())
     }
@@ -534,7 +562,7 @@ mod tests {
     #[test]
     fn regel_nimmt_acht_ohne_zweite_barquote_und_nur_eine_gebuehr() -> Result<(), String> {
         let etf = isin(P.etf_isin)?;
-        let mut v = Versuch::default();
+        let mut v = Versuch::alt();
         assert_eq!(
             regelstueck(&v.regel, &etf, Cent(11_990), Cent(12_000)),
             Some((8, "Kauf"))
@@ -546,7 +574,7 @@ mod tests {
             assert_eq!(depot.gebuehren, Cent(150));
             assert_eq!(depot.bar, Cent(3_802));
         }
-        let mut eng = Versuch::default();
+        let mut eng = Versuch::alt();
         eng.etf(datum(14)?, preis(9_800)?).ok_or(RECHNUNG)?;
         assert_eq!(eng.halten.positionen.get(&etf).map(|p| p.stueck), Some(10));
         assert_eq!(eng.regel.positionen.get(&etf).map(|p| p.stueck), Some(9));
@@ -590,11 +618,11 @@ mod tests {
             assert_eq!(z.forschung.bar, z.mechanisch.bar);
             assert_eq!(
                 z.forschung.gebuehren,
-                if d == 16 { Cent(300) } else { Cent(150) }
+                if d == 16 { Cent(381) } else { Cent(191) }
             );
         }
-        assert_eq!(v.forschung.bar, Cent(99_670));
-        assert_eq!(v.forschung.frei(datum(17)?), Some(Cent(69_835)));
+        assert_eq!(v.forschung.bar, Cent(999_289));
+        assert_eq!(v.forschung.frei(datum(17)?), Some(Cent(669_644)));
         assert_eq!(v.forschung.frei(datum(18)?), Some(v.forschung.bar));
         Ok(())
     }

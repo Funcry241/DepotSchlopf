@@ -19,36 +19,34 @@ mod wechsel;
 
 const PRUEFUNG: &str = "Wir zählen nur Xetra-Tage. Auch an reinen US-Handelstagen muss der Papierabschluss vorliegen. Nach 125 Xetra-Handelstagen prüfen wir den mittleren Unterschied der logarithmischen Tagesrenditen einmalig gegen beide Maßstäbe. Einseitiger Test mit Newey-West-Standardfehler (Lag 5). Die Schwelle t > 1,75 wurde für unabhängige normalverteilte Tageswerte bei nominal 5 % kalibriert. Bei zeitlich abhängigen Renditen können Fehlalarme häufiger sein. Wir stoppen, sobald der e-Wert für einen Nachteil gegen R0 oder R3 mindestens 20 erreicht. Diese Risikoschwelle gilt je Vergleich. Für beide zusammen kann die Fehlalarmquote über 5 % liegen. Der Stopp bezieht sich auf das Verhältnis der Wachstumsfaktoren. Die Hauptprüfung der logarithmischen Renditen entfällt dann. Keine Freigabe für Echtgeld.";
 
-const DATEI: &str = "papier/vergleich-v2.tsv";
-const KOPF: &str = "DepotSchlopf-Papiervergleich-v2";
+const DATEI: &str = "papier/vergleich-v3.tsv";
+const KOPF: &str = "DepotSchlopf-Papiervergleich-v3";
 const FEHLER: &str = "Papiervergleich nicht lesbar";
 const BRUCH: &str = "Die gespeicherten Tage stimmen nicht mit den Belegen überein";
 const MODELL: &str = "Modell mit ganzen Stücken, Spread und Tiered-Gebühren. In der Hauptprüfung gelten Schlusswerte vor Steuern. Die Verkaufsprobe wird separat berechnet. R2 nutzt die gemeinsamen Kaufideen mit ihren Limits ab dem Zeitpunkt des Vorschlags. R3 wählt zum Wissensstichtag die drei stärksten Werte über 20 Tage mit Standardlimit. Der Vergleich erfasst Titelauswahl, Limit und Zeitpunkt gemeinsam. Je bis zu drei gleich gewichtete Positionen für fünf Börsentage mit demselben Schutzstopp. R2 trägt alle gebuchten Papier-KI-Kosten. R2-D und R2-M zeigen nur die Erstmeinungen und Kosten von Dachs bzw. Maus, ohne eigenes Urteil. Tage ohne Erstmeinung zählen als Lücke. Frühere Aufträge und Haltefristen gelten weiter.";
 
-fn starttag(jetzt: Zeitpunkt) -> Option<Datum> {
-    let mut tag = jetzt.frankfurt_tag()?;
-    while !Boerse::Xetra.handelstag(tag) || Boerse::Xetra.schluss(tag)? <= jetzt {
-        tag = tag.plus_tage(1)?;
-    }
-    Some(tag)
-}
-
 fn kopf(start: Datum) -> String {
+    kopf_fuer(start, KOPF, START)
+}
+fn kopf_fuer(start: Datum, kennung: &str, kapital: Cent) -> String {
     format!(
-        "{KOPF}\t{start}\t{}\tCent\tModell Tiered und Spread\nTag\tR0\tBar0\tGeb0\tR1\tBar1\tGeb1\tR2\tBar2\tGeb2\tR3\tBar3\tGeb3\tKI\tR2-Start\tR2-R0\tR2-R3\tBelege\n",
-        START.0
+        "{kennung}\t{start}\t{}\tCent\tModell Tiered und Spread\nTag\tR0\tBar0\tGeb0\tR1\tBar1\tGeb1\tR2\tBar2\tGeb2\tR3\tBar3\tGeb3\tKI\tR2-Start\tR2-R0\tR2-R3\tBelege\n",
+        kapital.0
     )
 }
 
 fn text(m: &Messung) -> Result<String, &'static str> {
-    let mut s = kopf(m.start);
+    text_fuer(m, KOPF, START)
+}
+fn text_fuer(m: &Messung, kennung: &str, kapital: Cent) -> Result<String, &'static str> {
+    let mut s = kopf_fuer(m.start, kennung, kapital);
     for t in &m.tage {
         let _ = write!(s, "{}", t.tag);
         for w in [&t.halten, &t.regel, &t.forschung, &t.mechanisch] {
             let _ = write!(s, "\t{}\t{}\t{}", w.netto.0, w.bar.0, w.gebuehren.0);
         }
         let _ = write!(s, "\t{}", t.ki.0);
-        for basis in [START, t.halten.netto, t.mechanisch.netto] {
+        for basis in [kapital, t.halten.netto, t.mechanisch.netto] {
             let _ = write!(
                 s,
                 "\t{}",
@@ -106,7 +104,7 @@ fn tagesstand(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Result<Tagesstan
 
 fn ergaenze(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Result<(), &'static str> {
     fs::create_dir_all(daten.join("papier")).map_err(|_| FEHLER)?;
-    let wechsel = wechsel::beginn(daten, stand, jetzt)?;
+    let wechsel = wechsel::beginn(stand, jetzt)?;
     let protokoll = OpenOptions::new()
         .read(true)
         .append(true)
@@ -120,7 +118,7 @@ fn ergaenze_datei(
     mut protokoll: File,
     stand: &Stand,
     jetzt: Zeitpunkt,
-    wechsel: Option<Datum>,
+    wechsel: Datum,
 ) -> Result<(), &'static str> {
     protokoll.try_lock().map_err(|_| FEHLER)?;
     let ergebnis = schreibe_rest(&mut protokoll, stand, jetzt, wechsel);
@@ -134,11 +132,11 @@ fn schreibe_rest(
     protokoll: &mut File,
     stand: &Stand,
     jetzt: Zeitpunkt,
-    wechsel: Option<Datum>,
+    wechsel: Datum,
 ) -> Result<(), &'static str> {
     let alt = lies(protokoll)?;
     let start = if alt.is_empty() {
-        wechsel.or_else(|| starttag(jetzt)).ok_or(FEHLER)?
+        wechsel
     } else {
         wechsel::pruefe(wechsel, &alt)?
     };
@@ -179,7 +177,7 @@ impl Schreiber {
 }
 
 fn lesen(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Result<Tagesstand, &'static str> {
-    let wechsel = wechsel::beginn(daten, stand, jetzt)?;
+    let wechsel = wechsel::beginn(stand, jetzt)?;
     let protokoll = File::open(daten.join(DATEI)).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             "Erster Dienstlauf steht aus"
@@ -332,7 +330,7 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
     };
     let status = depot_lage::html::maskiere(&standtext(&m));
     let mut s = format!(
-        "{archiv}<h4>Papiervergleich ab {} · {START}</h4><p>{status}</p>",
+        "{archiv}<h4>Papiervergleich v3 ab {} · {START}</h4><p>{status}</p>",
         depot_lage::datum_text(m.start)
     );
     if let Some(t) = &vorlaeufig {
@@ -388,11 +386,6 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
         let _ = write!(s, "<p>{}</p>", depot_lage::html::maskiere(&zeile));
     }
     s.push_str("</details>");
-    s.push_str("<details><summary>Plan mit 10.000 € · getrennte Rückrechnung</summary>");
-    for zeile in depot_lage::papiervergleich::messpaket::plan::zeilen(stand, &m, jetzt) {
-        let _ = write!(s, "<p>{}</p>", depot_lage::html::maskiere(&zeile));
-    }
-    s.push_str("</details>");
     if let Some(text) = kosten {
         let _ = write!(
             s,
@@ -414,7 +407,7 @@ pub(super) fn bericht(
     von: Datum,
     bis: Datum,
 ) -> String {
-    let mut s = String::from("\n## Papiervergleich mit 1.000 €\n\n");
+    let mut s = String::from("\n## Papiervergleich v3 mit 10.000 €\n\n");
     s.push_str(&wechsel::archiv(daten, stand, jetzt, Some((von, bis))));
     let Tagesstand {
         fest: mut m,
@@ -456,11 +449,6 @@ pub(super) fn bericht(
     if let Some(text) = kosten {
         let _ = writeln!(s, "{text}\n");
     }
-    s.push_str("### Plan mit 10.000 € · getrennte Rückrechnung\n\n");
-    for zeile in depot_lage::papiervergleich::messpaket::plan::zeilen(stand, &m, jetzt) {
-        let _ = writeln!(s, "- {zeile}");
-    }
-    s.push_str("\n### Laufende Messung mit 1.000 €\n\n");
     let _ = writeln!(s, "{PRUEFUNG}\n");
     s.push_str("| Tag | Reihe | Netto | Seit Start | Bargeld | Gebühren |\n|---|---|---:|---:|---:|---:|\n");
     let steuer = steuer::verlauf(m.tage.iter().chain(heute), false);
@@ -508,6 +496,7 @@ mod tests {
     use super::*;
     use depot_journal::{Journal, KursBeleg};
     use depot_kern::{Herkunft, Isin, Kurs, messlatte::ibkr::LANGFRIST};
+    use depot_lage::papiervergleich::{ARCHIV_START, WECHSEL, archiv_messen};
 
     fn tag(t: u8) -> Result<Datum, String> {
         Datum::neu(2026, 12, t).ok_or_else(|| "Datum".into())
@@ -588,23 +577,21 @@ mod tests {
             let alt = ort.join("papier/vergleich-v1.tsv");
             fs::create_dir_all(ort.join("papier")).map_err(|e| e.to_string())?;
             beleg(j, 18, 12_000)?;
-            let v1 = text(&tagesstand(j.stand(), tag(18)?, zeit(19, 9)?)?.fest)?.replacen(
-                KOPF,
+            let v1 = text_fuer(
+                &archiv_messen(j.stand(), tag(18)?, zeit(19, 9)?),
                 "DepotSchlopf-Papiervergleich-v1",
-                1,
-            );
+                ARCHIV_START,
+            )?;
             fs::write(&alt, &v1).map_err(|e| e.to_string())?;
             assert!(ergaenze(ort, j.stand(), zeit(19, 9)?).is_err());
             assert!(!ort.join(DATEI).exists());
-            j.begruende(
-                tag(21)?,
-                "Papiertag",
-                "Auftrag geändert · EUNL nach allen Kosten (V2).",
-            )
-            .map_err(|e| format!("{e:?}"))?;
+            j.begruende(tag(21)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
             beleg(j, 21, 12_200)?;
             let jetzt = zeit(22, 9)?;
             ergaenze(ort, j.stand(), jetzt)?;
+            j.begruende(tag(23)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
             ergaenze(ort, j.stand(), zeit(23, 9)?)?;
             let m = lesen(ort, j.stand(), jetzt)?.fest;
             assert_eq!(m.start, tag(21)?);
@@ -623,6 +610,8 @@ mod tests {
     #[test]
     fn ein_kurs_ersetzt_auch_nach_mitternacht_keinen_abschluss() -> Result<(), String> {
         mit_journal("mitternacht", |ort, j| {
+            j.begruende(self::tag(18)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
             ergaenze(ort, j.stand(), zeit(18, 9)?)?;
             let datum = tag(18)?;
             kurs(j, 18, 12_000)?;
@@ -649,6 +638,8 @@ mod tests {
         mit_journal("us-handel", |ort, j| {
             let us = tag(24)?;
             assert!(!Boerse::Xetra.handelstag(us) && Boerse::Nyse.handelstag(us));
+            j.begruende(tag(23)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
             ergaenze(ort, j.stand(), zeit(23, 9)?)?;
             beleg(j, 23, 12_000)?;
             let vor_schluss = zeit(24, 18)?;
@@ -686,6 +677,8 @@ mod tests {
     #[test]
     fn spaeterer_abschluss_darf_die_us_luecke_nicht_verdecken() -> Result<(), String> {
         mit_journal("us-luecke", |ort, j| {
+            j.begruende(tag(23)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
             ergaenze(ort, j.stand(), zeit(23, 9)?)?;
             beleg(j, 23, 12_000)?;
             beleg(j, 28, 12_100)?;
@@ -707,6 +700,8 @@ mod tests {
         use depot_journal::neurofrage::{NeuroAuftragId, NeuroErgebnis, NeuroRunde};
         use depot_kern::{BeraterId, modelle::BeraterEinstellung};
         mit_journal("neuro", |ort, j| {
+            j.begruende(self::tag(18)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
             ergaenze(ort, j.stand(), zeit(18, 9)?)?;
             beleg(j, 18, 12_000)?;
             ergaenze(ort, j.stand(), zeit(18, 19)?)?;
@@ -750,7 +745,9 @@ mod tests {
                 html(ort, j.stand(), abend),
                 bericht(ort, j.stand(), abend, tag(18)?, tag(18)?),
             ] {
-                assert!(s.contains("Vorläufig") && s.contains("999,99 €") && s.contains("0,01 €"));
+                assert!(
+                    s.contains("Vorläufig") && s.contains("9.999,99 €") && s.contains("0,01 €")
+                );
             }
             for jetzt in [zeit(19, 0)?, zeit(19, 10)?] {
                 ergaenze(ort, j.stand(), jetzt)?;
@@ -759,7 +756,7 @@ mod tests {
                 let [t] = m.fest.tage.as_slice() else {
                     return Err("Ein Tag erwartet".into());
                 };
-                assert_eq!((t.ki, t.forschung.netto), (Cent(1), Cent(99_999)));
+                assert_eq!((t.ki, t.forschung.netto), (Cent(1), Cent(999_999)));
             }
             let nachher = fs::read_to_string(ort.join(DATEI)).map_err(|e| e.to_string())?;
             assert!(nachher.starts_with(&vorher));
@@ -771,6 +768,8 @@ mod tests {
     #[test]
     fn historischer_export_bleibt_am_stichtag_stehen() -> Result<(), String> {
         mit_journal("stichtag", |ort, j| {
+            j.begruende(self::tag(18)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
             ergaenze(ort, j.stand(), zeit(18, 9)?)?;
             beleg(j, 18, 12_000)?;
             let freitag = tag(18)?;
@@ -802,6 +801,8 @@ mod tests {
     fn bericht_vor_dem_prueftag_kennt_das_ergebnis_noch_nicht() -> Result<(), String> {
         mit_journal("prueftag", |ort, j| {
             let start = tag(18)?;
+            j.begruende(self::tag(18)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
             ergaenze(ort, j.stand(), zeit(18, 9)?)?;
             let mut datum = start;
             let mut tage = Vec::new();
@@ -842,10 +843,15 @@ mod tests {
 
     #[test]
     fn feiertag_und_spaeter_start() -> Result<(), String> {
-        assert_eq!(starttag(zeit(18, 18)?), Some(tag(21)?));
-        assert_eq!(starttag(zeit(25, 10)?), Some(tag(28)?));
-        assert_eq!(starttag(zeit(30, 15)?), Datum::neu(2027, 1, 4));
-        Ok(())
+        mit_journal("feiertag-v3", |ort, j| {
+            assert!(ergaenze(ort, j.stand(), zeit(18, 18)?).is_err());
+            assert!(!ort.join(DATEI).exists());
+            j.begruende(tag(25)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
+            assert_eq!(wechsel::beginn(j.stand(), zeit(25, 10)?)?, tag(28)?);
+            assert_eq!(wechsel::beginn(j.stand(), zeit(30, 15)?)?, tag(28)?);
+            Ok(())
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -866,14 +872,14 @@ mod tests {
             // Wie bei einem parallelen Prozessstart bleibt vorübergehend
             // ein zweiter Verweis auf dieselbe geöffnete Datei bestehen.
             let kopie = datei.try_clone().map_err(|e| e.to_string())?;
-            ergaenze_datei(datei, j.stand(), jetzt, None)?;
+            ergaenze_datei(datei, j.stand(), jetzt, tag(18)?)?;
             let zweite = oeffnen()?;
             zweite
                 .try_lock()
                 .map_err(|e| format!("Sperre nach Rückgabe: {e:?}"))?;
             // Eine fremde Sperre bleibt wirksam.
             assert_eq!(
-                ergaenze_datei(oeffnen()?, j.stand(), jetzt, None),
+                ergaenze_datei(oeffnen()?, j.stand(), jetzt, tag(18)?),
                 Err(FEHLER)
             );
             drop(kopie);
@@ -889,6 +895,8 @@ mod tests {
             let pfad = ort.join("journal.txt");
             Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
             let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+            j.begruende(self::tag(18)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
             ergaenze(&ort, j.stand(), zeit(18, 9)?)?;
             let aus = ort.join(DATEI);
             let inhalt = || fs::read_to_string(&aus).map_err(|e| e.to_string());
@@ -921,7 +929,7 @@ mod tests {
             assert_eq!(zwischenstand.fest.tage.len(), 1);
             assert_eq!(zwischenstand.vorlaeufig.map(|t| t.tag), Some(tag(21)?));
             let alt = bericht(&ort, &stand, abend, tag(18)?, tag(18)?);
-            assert!(!alt.contains("Vorläufig") && !alt.contains("1.006,02 €"));
+            assert!(!alt.contains("Vorläufig") && !alt.contains("10.072,78 €"));
             let jetzt = zeit(22, 9)?;
             ergaenze(&ort, &stand, jetzt)?;
             let folge = inhalt()?;
@@ -937,7 +945,7 @@ mod tests {
                 "R1",
                 "R2",
                 "R3",
-                "1.006,02 €",
+                "10.072,78 €",
                 "Tiered",
                 "Hauptprüfung offen",
                 "2/125 Handelstage",
@@ -999,6 +1007,8 @@ mod tests {
             let fehler = |e| format!("{e:?}");
             let tag = tag(18)?;
             let jetzt = zeit(18, 19)?;
+            j.begruende(self::tag(18)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
             ergaenze(ort, j.stand(), zeit(18, 9)?)?;
             let beratung = j
                 .reserviere_fuer(BeraterId::Maus, tag, 1, KiZweck::Erstmeinung)
@@ -1054,7 +1064,14 @@ mod tests {
     #[test]
     fn p1_gold() -> Result<(), String> {
         mit_journal("p1-gold", |ort, j| {
-            ergaenze(ort, j.stand(), zeit(18, 9)?)?;
+            let alt = ort.join("papier/vergleich-v2.tsv");
+            fs::create_dir_all(ort.join("papier")).map_err(|e| e.to_string())?;
+            j.begruende(
+                tag(18)?,
+                "Papiertag",
+                "Auftrag geändert · EUNL nach allen Kosten (V2).",
+            )
+            .map_err(|e| format!("{e:?}"))?;
             let a = j
                 .reserviere_fuer(
                     depot_kern::BeraterId::Maus,
@@ -1069,30 +1086,51 @@ mod tests {
             beleg(j, 18, 12000)?;
             beleg(j, 21, 12100)?;
             let z = zeit(22, 9)?;
+            let gold = "DepotSchlopf-Papiervergleich-v2\t2026-12-18\t100000\tCent\tModell Tiered und Spread\nTag\tR0\tBar0\tGeb0\tR1\tBar1\tGeb1\tR2\tBar2\tGeb2\tR3\tBar3\tGeb3\tKI\tR2-Start\tR2-R0\tR2-R3\tBelege\n2026-12-18\t99802\t3802\t150\t99802\t3802\t150\t99999\t100000\t0\t100000\t100000\t0\t1\t-1\t197\t-1\tR0 EUNL +8 zu 120,06 € · R1 EUNL +8 zu 120,06 €\n2026-12-21\t100602\t3802\t150\t100602\t3802\t150\t99999\t100000\t0\t100000\t100000\t0\t1\t-1\t-603\t-1\tR1 Halten\n";
+            assert_eq!(
+                text_fuer(
+                    &archiv_messen(j.stand(), tag(18)?, z),
+                    "DepotSchlopf-Papiervergleich-v2",
+                    ARCHIV_START
+                )?,
+                gold
+            );
+            fs::write(&alt, gold).map_err(|e| e.to_string())?;
+            assert!(ergaenze(ort, j.stand(), z).is_err());
+            assert!(!ort.join(DATEI).exists());
+            assert!(html(ort, j.stand(), z).contains("99802"));
+            j.begruende(tag(22)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 22, 12000)?;
+            beleg(j, 23, 12100)?;
+            let z = zeit(24, 9)?;
             ergaenze(ort, j.stand(), z)?;
             let m = lesen(ort, j.stand(), z)?.fest;
-            let datei = || fs::read(ort.join(DATEI)).map_err(|e| e.to_string());
-            let gold = "DepotSchlopf-Papiervergleich-v2\t2026-12-18\t100000\tCent\tModell Tiered und Spread\nTag\tR0\tBar0\tGeb0\tR1\tBar1\tGeb1\tR2\tBar2\tGeb2\tR3\tBar3\tGeb3\tKI\tR2-Start\tR2-R0\tR2-R3\tBelege\n2026-12-18\t99802\t3802\t150\t99802\t3802\t150\t99999\t100000\t0\t100000\t100000\t0\t1\t-1\t197\t-1\tR0 EUNL +8 zu 120,06 € · R1 EUNL +8 zu 120,06 €\n2026-12-21\t100602\t3802\t150\t100602\t3802\t150\t99999\t100000\t0\t100000\t100000\t0\t1\t-1\t-603\t-1\tR1 Halten\n";
-            let pruefung = "Seit Start bei Modellverkauf am 21.12.2026 · R1 EUNL-Regel 3,96 € · R2 KI -0,01 € · R0 EUNL halten 3,96 € · R3 Kursstärke 0,00 €. Nach Modellspread und Gebühren, R2 einschließlich gebuchter KI-Kosten. Vor Steuern. Keine Verkaufsorder. Hauptprüfung offen · 2/125 Handelstage bis 21.12.2026 · R2 Verlust zum Schlusskurs (-0,01 € seit Start). Gegen R0 · offen · e Vorteil 0,993 / Nachteil 0,999. Gegen R3 · offen · e Vorteil 0,999 / Nachteil 1,000.";
-            assert_eq!(datei()?, gold.as_bytes());
-            assert_eq!(text(&m)?, gold);
-            assert_eq!(urteil::auswertung(&m).0, pruefung);
+            assert_eq!(m.start, tag(22)?);
+            assert_eq!(m.tage.len(), 2);
+            let [eins, zwei] = m.tage.as_slice() else {
+                return Err("Zwei Tage erwartet".into());
+            };
+            assert_eq!(eins.ki, Cent::NULL);
+            assert_eq!(eins.regel.netto, Cent(999_014));
+            assert_eq!(zwei.forschung.netto, Cent(1_000_000));
+            let vor = text(&m)?;
+            ergaenze(ort, j.stand(), z)?;
             for ausgabe in [
                 html(ort, j.stand(), z),
-                bericht(ort, j.stand(), z, tag(18)?, tag(21)?),
+                bericht(ort, j.stand(), z, tag(18)?, tag(23)?),
             ] {
-                assert!(ausgabe.contains("R2-E · Echtprofil-Takt · Orders 1"));
+                assert!(ausgabe.contains("99802") && ausgabe.contains("V2"));
+                assert!(ausgabe.contains("R2-E · Echtprofil-Takt · Orders 2"));
                 assert!(ausgabe.contains("noch zu wenige Tage"));
-                assert!(ausgabe.contains("R0 EUNL halten 10.072,78 €"), "{ausgabe}");
-                assert!(ausgabe.contains("R2 9.999,99 €"));
-                assert!(ausgabe.contains("Gebührengrenze überschritten"));
-                assert!(ausgabe.contains("R2-E Papier · Orders 2"));
-                assert!(ausgabe.contains("KI 0,01 € · 0,13 % p.a."));
             }
-            assert_eq!(datei()?, gold.as_bytes());
-            let nach = lesen(ort, j.stand(), z)?.fest;
-            assert_eq!(nach.tage, m.tage);
-            assert_eq!(urteil::auswertung(&nach).0, pruefung);
+            assert_eq!(fs::read(&alt).map_err(|e| e.to_string())?, gold.as_bytes());
+            assert_eq!(
+                fs::read(ort.join(DATEI)).map_err(|e| e.to_string())?,
+                vor.as_bytes()
+            );
+            fs::write(&alt, gold.replace("99802", "99803")).map_err(|e| e.to_string())?;
+            assert!(html(ort, j.stand(), z).contains("nicht prüfbar"));
             Ok(())
         })
     }
@@ -1100,6 +1138,8 @@ mod tests {
     #[test]
     fn p1_wochenblick_nach_fehlversuch_mit_beiden_beratern() -> Result<(), String> {
         mit_journal("p1-blick", |ort, j| {
+            j.begruende(tag(21)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
             ergaenze(ort, j.stand(), zeit(21, 9)?)?;
             for (d, beginn, ende) in [(21, 0, 2), (22, 2, 4), (23, 4, 6)] {
                 let tag = tag(d)?;

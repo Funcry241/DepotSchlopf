@@ -1,4 +1,4 @@
-//! P1 liest ausschließlich den abgeschlossenen Teil der v2-Messung.
+//! P1 liest ausschließlich den abgeschlossenen Teil der v3-Messung.
 use super::{Belege, Depot, Messung, START, Steuerbeleg, Wert, XETRA, belege};
 use depot_journal::Stand;
 use depot_kern::{Cent, Datum, Grenzen, Isin, Rundung, Zeitpunkt, liste::boerse_von};
@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 mod echtprofil;
 mod ideen;
-pub mod plan;
+pub(super) mod plan;
 
 fn prozent(bp: i128) -> String {
     let z = bp.unsigned_abs();
@@ -15,11 +15,7 @@ fn prozent(bp: i128) -> String {
 }
 
 fn kosten(c: Cent, n: usize) -> Option<String> {
-    kosten_ab(c, n, START)
-}
-
-fn kosten_ab(c: Cent, n: usize, start: Cent) -> Option<String> {
-    let teiler = i128::from(start.0).checked_mul(i128::try_from(n).ok()?)?;
+    let teiler = i128::from(START.0).checked_mul(i128::try_from(n).ok()?)?;
     let zaehler = i128::from(c.0).checked_mul(2_500_000)?;
     let bp = zaehler
         .checked_add(teiler.checked_sub(1)?)?
@@ -214,7 +210,7 @@ fn belegte_kosten_und_luecken() -> Result<(), String> {
     assert_eq!((bilanz.gebuehr, bilanz.spread), (Cent(300), Cent(30)));
     assert_eq!(
         kosten(bilanz.summe().ok_or("Kosten")?, 2).as_deref(),
-        Some("3,30 € · 41,25 % p.a.")
+        Some("3,30 € · 4,13 % p.a.")
     );
     let mut fehlt = kauf.clone();
     fehlt.steuerbelege.clear();

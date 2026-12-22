@@ -9,7 +9,7 @@ use depot_kern::{
 };
 
 use super::{Belege, Depot, RECHNUNG, Wert, belege};
-use crate::schattenkandidaten::{Phase, beratungslaeufe, kandidaten, phasenbelege};
+use crate::schattenkandidaten::{Phase, beratungslaeufe, phasenbelege, vergleichsziele};
 
 #[derive(Debug)]
 pub struct Einzelstand {
@@ -44,7 +44,7 @@ pub fn nachrechnen(
         .collect();
     let werte = beobachtungsliste().map_err(|_| "Beobachtungsliste fehlt")?;
     let universum = als_universum(&werte);
-    for k in kandidaten(stand) {
+    for k in vergleichsziele(stand) {
         if k.topf == topf
             && k.phase == Phase::Erstmeinung
             && k.lauf.is_some_and(|l| phasen.contains(&(k.tag, l)))
