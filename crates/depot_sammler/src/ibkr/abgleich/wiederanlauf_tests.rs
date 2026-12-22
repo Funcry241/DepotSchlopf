@@ -123,7 +123,7 @@ fn wiederanlauf_abends_belegt_abgleich_und_ausfuehrungen_aus_derselben_sitzung()
         |papier, wiederanlauf| {
             assert_eq!(papier.konto(), KONTO);
             assert!(wiederanlauf && !schon_abgerufen.replace(true));
-            Ok((73, auszug(LANGFRIST.startkapital), "Einzelkonto"))
+            Ok((73, auszug(LANGFRIST.startkapital), "Einzelkonto", true))
         },
         |sitzung, papier, tag| {
             assert_eq!(
@@ -142,6 +142,7 @@ fn wiederanlauf_abends_belegt_abgleich_und_ausfuehrungen_aus_derselben_sitzung()
     assert_ne!(nachher.1, vorher.1);
     let journal = String::from_utf8(nachher.0).map_err(fehler)?;
     assert!(journal.contains(ABGLEICH_AUSFUEHRUNGEN));
+    assert!(journal.contains(depot_journal::ibkr_kontobestaetigung::BASIS_EUR));
     Ok(())
 }
 
@@ -154,7 +155,7 @@ fn wiederanlauf_meldet_zeitgrund_und_behaelt_journalcode_bei() -> Result<(), Str
         &test.wurzel,
         Anlass::Dienststart(&abdruck),
         || Zeitpunkt::lies("2026-12-08T17:30:00Z"),
-        |_, _| Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto")),
+        |_, _| Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto", true)),
         |(), _, _| {
             Err(ausfuehrungen::Fehler::Zeitfenster(
                 ausfuehrungen::Zeitgrund::Versatz {
@@ -197,7 +198,7 @@ fn wiederanlauf_protokolliert_zeitgrund_bei_gleichzeitigem_kontofehler() -> Resu
         &test.wurzel,
         Anlass::Dienststart(&abdruck),
         || Zeitpunkt::lies("2026-12-08T17:30:00Z"),
-        |_, _| Ok(((), auszug(Cent::NULL), "Einzelkonto")),
+        |_, _| Ok(((), auszug(Cent::NULL), "Einzelkonto", true)),
         |(), _, _| {
             Err(ausfuehrungen::Fehler::Zeitfenster(
                 ausfuehrungen::Zeitgrund::Versatz {
@@ -239,7 +240,7 @@ fn wiederanlauf_verwirft_abruf_nach_generationwechsel() -> Result<(), String> {
         || Zeitpunkt::lies("2026-12-08T09:00:00Z"),
         |papier, _| {
             dienststart(papier.daten(), &"3".repeat(64)).map_err(|_| "Test-Dienststart")?;
-            Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto"))
+            Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto", true))
         },
         |(), _, _| Err(ausfuehrungen::Fehler::Gateway),
         |_| (),
@@ -268,7 +269,7 @@ fn wiederanlauf_vermerkt_keinen_erfolg_bei_generationwechsel_waehrend_ausfuehrun
         &test.wurzel,
         Anlass::Dienststart(&abdruck),
         || Some(zeit),
-        |_, _| Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto")),
+        |_, _| Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto", true)),
         |(), papier, _| {
             dienststart(papier.daten(), &"3".repeat(64))
                 .map_err(|_| ausfuehrungen::Fehler::Gateway)?;
@@ -300,7 +301,7 @@ fn wiederanlauf_verwirft_abruf_nach_kontowechsel() -> Result<(), String> {
         |papier, _| {
             Bereich::<Papier>::einrichten(papier.daten(), ANDERES_KONTO)
                 .map_err(|_| "Test-Kontowechsel")?;
-            Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto"))
+            Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto", true))
         },
         |(), _, _| Err(ausfuehrungen::Fehler::Gateway),
         |_| (),
@@ -318,7 +319,7 @@ fn wiederanlauf_bucht_echte_abweichung_als_abgleichhalt() -> Result<(), String> 
         &test.wurzel,
         Anlass::Dienststart(&abdruck),
         || Zeitpunkt::lies("2026-12-08T09:00:00Z"),
-        |_, _| Ok(((), auszug(Cent::NULL), "Einzelkonto")),
+        |_, _| Ok(((), auszug(Cent::NULL), "Einzelkonto", true)),
         |(), _, _| Err(ausfuehrungen::Fehler::Gateway),
         |_| (),
     );
@@ -345,7 +346,7 @@ fn wiederanlauf_haelt_bei_verwechslung_der_kontoart_an() -> Result<(), String> {
         || Zeitpunkt::lies("2026-12-08T09:00:00Z"),
         |papier, _| {
             super::super::papierkonten_pruefen(papier, &["U12345".into()], false)?;
-            Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto"))
+            Ok(((), auszug(LANGFRIST.startkapital), "Einzelkonto", true))
         },
         |(), _, _| Err(ausfuehrungen::Fehler::Gateway),
         |_| (),

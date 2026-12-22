@@ -2,6 +2,7 @@
 
 pub mod abgleich;
 mod ausfuehrungen;
+mod basiswaehrung;
 mod diagnose;
 pub mod echtabgleich;
 pub mod identitaet;
@@ -469,6 +470,12 @@ pub fn leerstand(
     pilotstand::exakt_papierkonto(client, papier)?;
     let konto = papier.konto();
     let (salden, _) = summen_lesen(client, konto, false, false)?;
+    if !basiswaehrung::euro(client, konto)?
+        && depot_journal::ibkr_kontobestaetigung::automatische_basis(papier)
+            .map_err(|_| "Papierprofil unlesbar.")?
+    {
+        return Err("Automatisch belegte Basiswährung nicht erneut bestätigt.");
+    }
     let abgerechnet = match salden.abgerechnet {
         None if salden.verfuegbar.is_some() => {
             let datiert = diagnose::abgerechnetes_eur_bargeld(client, konto, tag)?;

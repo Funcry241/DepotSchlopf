@@ -1269,3 +1269,73 @@ fn mehr_unterscheidet_papierabruf_pruefung_und_anmeldung() -> Result<(), String>
     assert!(wartend(&d).is_empty());
     Ok(())
 }
+
+#[test]
+fn papierprofil_braucht_aktuellen_eurobeleg_und_beide_bestaetigungen() -> Result<(), String> {
+    use depot_journal::Journal;
+    use depot_journal::bereich::{Bereich, Papier};
+    use depot_journal::ibkr_kontobestaetigung::{BASIS_EUR, automatische_basis, lesen};
+    use depot_journal::papierabgleich::{Papierabgleich, dienststart};
+    use depot_kern::ibkr_papier::ABGLEICH_OK;
+
+    let d = dienst(ordner()?, true);
+    let zeit = donnerstag(12, 0)?;
+    let tag = some(zeit.frankfurt_tag(), "Tag")?;
+    let daten = d.wurzel.join("daten");
+    let konto = "DU12345";
+    Bereich::<Papier>::einrichten(&daten, konto).map_err(|e| e.to_string())?;
+    let papier = Bereich::<Papier>::laden(&daten).map_err(|e| e.to_string())?;
+    let ordner = daten.join("ibkr-papier").join(konto);
+    fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let pfad = ordner.join("journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    dienststart(&daten, &"1".repeat(64))?;
+    let abgleich = |am, zusatz: &str| -> Result<(), String> {
+        let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        let mut a = Papierabgleich::beginne(&papier, &mut j, am)?;
+        a.journal()
+            .beobachte(am, &format!("{ABGLEICH_OK}. Salden.{zusatz}"))
+            .map_err(|e| format!("{e:?}"))?;
+        a.abschliessen()
+    };
+    let seite = || get(&d, "/papier/einrichtung", zeit);
+    let html = seite();
+    let abdruck = some(
+        html.split_once("name=\"kontoabdruck\" value=\"")
+            .and_then(|(_, s)| s.split_once('"'))
+            .map(|(wert, _)| wert),
+        "Kontobindung",
+    )?;
+    let post = |felder: &str| {
+        let anfrage = formular_post(
+            "/ibkr-papier/kontobestaetigung",
+            &format!("t={TOKEN}&kontoabdruck={abdruck}&basis=abruf&{felder}"),
+        );
+        behandle(&d, &Attrappe::default(), &anfrage, zeit)
+    };
+    let beide = "tiered=ja&aktien_etf_rechte=ja";
+    assert_eq!(status(&post(beide))?, 409);
+    abgleich(some(tag.plus_tage(-1), "Vortag")?, BASIS_EUR)?;
+    assert_eq!(status(&post(beide))?, 409);
+    abgleich(tag, BASIS_EUR)?;
+    assert!(seite().contains("heute im Papierabgleich belegt"));
+    assert!(!seite().contains("name=\"eur\""));
+    for teil in [
+        "tiered=ja",
+        "aktien_etf_rechte=ja",
+        "eur=ja&tiered=ja&aktien_etf_rechte=ja",
+    ] {
+        assert_eq!(status(&post(teil))?, 400);
+    }
+    abgleich(tag, "")?;
+    assert_eq!(status(&post(beide))?, 409);
+    abgleich(tag, BASIS_EUR)?;
+    dienststart(&daten, &"2".repeat(64))?;
+    assert_eq!(status(&post(beide))?, 409);
+    assert_eq!(lesen(&papier)?, None);
+    abgleich(tag, BASIS_EUR)?;
+    assert!(text(&post(beide)).contains("Location: /papier/einrichtung#ibkr-kontobestaetigung"));
+    assert_eq!(lesen(&papier)?, Some(tag));
+    assert!(automatische_basis(&papier)?);
+    Ok(())
+}
