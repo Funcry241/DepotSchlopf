@@ -284,6 +284,78 @@ let pflanzenSchalten = null;
   // Eine Verbindungsprüfung gilt für jede Seite, auch Bestätigung und Protokoll.
   var banner = document.getElementById("getrennt");
   var herz = document.getElementById("herz");
+  // Nur die Zeit der letzten Übersicht bleibt lokal. Keine Kontodaten oder Protokolle.
+  var besuchVorNeustart = null;
+  function besuchMerken() {
+    if (besuchVorNeustart === null) { return; }
+    try { sessionStorage.setItem("depot.uebersicht.neustart", String(besuchVorNeustart)); } catch (_) {}
+  }
+  function besuchsbericht() {
+    var feld = document.querySelector("details[data-besuch]");
+    if (!feld?.dataset?.besuch) { return; }
+    var jetzt = Number(feld.dataset.besuch), alt = 0;
+    try {
+      alt = Number(localStorage.getItem("depot.uebersicht.seit"));
+      var bisher = null;
+      try {
+        bisher = sessionStorage.getItem("depot.uebersicht.neustart");
+        sessionStorage.removeItem("depot.uebersicht.neustart");
+      } catch (_) {}
+      if (bisher != null) { alt = Number(bisher); }
+      else { localStorage.setItem("depot.uebersicht.seit", String(jetzt)); }
+      besuchVorNeustart = alt;
+    } catch (_) { return; }
+    if (!(alt > 0 && alt <= jetzt)) { return; }
+    var laeufe = Array.from(feld.querySelectorAll("li[data-ende]"));
+    var neu = laeufe.filter(li => Number(li.dataset.ende) > alt);
+    var titel = feld.querySelector("summary");
+    titel.textContent = "Seit dem letzten Besuch · " + (neu.length === 1 ? "1 neuer Abschluss" : neu.length + " neue Abschlüsse") + " im Verlauf";
+    neu.forEach(li => { li.prepend("Neu · "); });
+  }
+  besuchsbericht();
+
+  // Versteckte, rein lokale Anzeige. Verbindungswarnungen gehen immer vor.
+  function auge(feld) {
+    if (!feld?.addEventListener) { return; }
+    var klicks = 0, anfang = 0, ton = null, aktiv = false, sperre = false;
+    function klang() {
+      if (document.hidden || !window.AudioContext) { return; }
+      try {
+        ton?.close().catch(() => {});
+        ton = new window.AudioContext();
+        var o = ton.createOscillator(), g = ton.createGain(), t = ton.currentTime;
+        o.frequency.value = 196;
+        g.gain.setValueAtTime(0,t);
+        g.gain.linearRampToValueAtTime(.07,t+.07);
+        g.gain.linearRampToValueAtTime(0,t+.65);
+        o.connect(g); g.connect(ton.destination);
+        var kontext = ton;
+        o.onended = () => { if (ton === kontext) { ton = null; kontext.close().catch(() => {}); } };
+        o.start(t); o.stop(t+.66);
+      } catch (_) { /* Ton ist optional. */ }
+    }
+    function druck() {
+      if (feld.dataset.zustand !== "gut") { return; }
+      var zeit = Date.now();
+      if (!klicks || zeit - anfang > 1300) { anfang = zeit; klicks = 0; }
+      if (++klicks < 3) { return; }
+      klicks = 0;
+      aktiv = !aktiv;
+      feld.toggleAttribute("data-auge", aktiv);
+      feld.setAttribute("aria-pressed", String(aktiv));
+      if (aktiv) { klang(); }
+      else { ton?.close().catch(() => {}); ton = null; }
+    }
+    feld.addEventListener("click", druck);
+    feld.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!e.repeat) { druck(); } }
+    });
+    return function(gesperrt) {
+      if (aktiv && gesperrt && !sperre && feld.dataset.zustand === "gut") { klang(); }
+      sperre = gesperrt;
+    };
+  }
+  var augensignal = auge(herz);
   var dienstBereit = false;
   var herzVerbindung = null;
   function zeigeHerz() {
@@ -464,6 +536,7 @@ let pflanzenSchalten = null;
     rand.style.setProperty("--runden", (zeit / 1000) + "turn");
     var knopf = Array.from(ziel.querySelectorAll("button:enabled,input:enabled,select:enabled,textarea:enabled,a[href],summary"))
       .find(el => !el.closest(schutz) && el.getClientRects().length);
+    if (ziel.matches?.("h1,h2,h3,h4,summary") && knopf?.matches?.("a,summary")) { knopf = null; }
     if (knopf) { knopf.classList.add("sprungknopf"); }
     ziel.setAttribute("data-ziel", "");
     var ende = new AbortController();
@@ -517,6 +590,7 @@ let pflanzenSchalten = null;
     var liste = Array.from(feld.querySelectorAll("[data-meldung]"));
     liste.sort(function(a,b) { return vorrang(a) - vorrang(b); });
     var haltAktiv = document.querySelector(".frontwerte > [data-nothalt]")?.dataset?.nothalt === "gesetzt";
+    augensignal?.(haltAktiv || liste.some(a => signal(a) === "halt"));
     if (zentrale && feld.querySelector(".otter-verlauf")) {
       zentrale.zeige(feld,liste,haltAktiv,false);
     }
@@ -857,6 +931,7 @@ let pflanzenSchalten = null;
           document.getElementById("neuverbinden").hidden = false;
         } else if (!neuladen) {
           banner.hidden = true;
+          besuchMerken();
           // Derselbe Anker kann bei replace() eine Navigation im selben Dokument sein.
           if (ziel === window.location.pathname + window.location.search + window.location.hash) {
             window.location.reload();

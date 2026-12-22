@@ -1,5 +1,5 @@
 use depot_journal::bereich::{Bereich, BereichFehler, Echt, Papier};
-use depot_journal::ibkr_kontobestaetigung::{Kontomerkmale, lesen, speichern};
+use depot_journal::ibkr_kontobestaetigung::{Kontomerkmale, anzeige, lesen, speichern};
 use depot_kern::Datum;
 use std::error::Error;
 use std::fs;
@@ -49,6 +49,8 @@ fn papierkontobestaetigung_wird_beim_kontowechsel_entwertet() -> Ergebnis {
     );
     assert_eq!(lesen(&papier)?, None);
     speichern(&papier, datum, merkmale)?;
+    assert!(anzeige(&papier, datum)?);
+    assert!(anzeige(&papier, datum.plus_tage(-1).ok_or("Vortag")?).is_err());
     let belegpfad = ordner.0.join("ibkr-papier-kontobestaetigung.txt");
     assert!(fs::read_to_string(&belegpfad)?.starts_with("ibkr-papier-kontobestaetigung-v2;"));
     fs::write(
@@ -62,6 +64,8 @@ fn papierkontobestaetigung_wird_beim_kontowechsel_entwertet() -> Ergebnis {
     Bereich::<Papier>::einrichten(&ordner.0, "DU5678")?;
     let anderes = Bereich::<Papier>::laden(&ordner.0)?;
     assert_eq!(lesen(&anderes)?, None);
+    assert!(!anzeige(&anderes, datum)?);
+    assert!(anzeige(&papier, datum).is_err());
     assert_eq!(lesen(&papier)?, None);
     assert!(speichern(&papier, datum, merkmale).is_err());
     Bereich::<Papier>::einrichten(&ordner.0, "DU1234")?;

@@ -502,7 +502,7 @@ fn update_leiste(d: &Dienst) -> String {
 }
 
 fn live_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
-    let export = analyse::formular(d, heute(jetzt));
+    let export = analyse::LINK;
     let (live, termin) = live_mit_termin(d, jetzt);
     let hash = depot_kern::abdruck::sha256_hex(live.as_bytes());
     let inhalt =
@@ -852,7 +852,7 @@ pub fn gespraeche_beim_start(wurzel: &std::path::Path) {
 fn gespraechsseite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
     let heute = heute(jetzt);
     let abfrage = formular(a.abfrage.as_bytes()).unwrap_or_default();
-    let mut inhalt = analyse::formular(d, heute);
+    let mut inhalt = String::from(analyse::LINK);
     inhalt.push_str(&gespraeche::inhalt(
         &d.wurzel.join("daten"),
         heute,

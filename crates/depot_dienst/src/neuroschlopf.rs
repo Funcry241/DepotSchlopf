@@ -860,7 +860,7 @@ fn marktreaktionen_html(html: &mut String, auswertung: Option<(&Marktreaktionen,
         );
     }
     html.push_str(
-        "<p>Der <a href=\"/papier/#analyse-zeitraum\">Analyse-Export</a> enthält jeden Messpunkt \
+        "<p>Der <a href=\"/aufgaben#exporte\">Analyse-Export</a> enthält jeden Messpunkt \
          von +0 bis +20 Handelstagen. +0 bezeichnet den ersten Börsenschluss nach dem belegten \
          Bekanntwerden, jeweils an der Börse des Werts und des ETF.</p></section>",
     );

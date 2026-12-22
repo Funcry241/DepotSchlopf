@@ -127,6 +127,9 @@ impl Zeitraum {
     }
 }
 
+pub(crate) const LINK: &str =
+    r#"<p><a id="analyse-zeitraum" href="/aufgaben#exporte">Exporte für Maus und Dachs</a></p>"#;
+
 pub(crate) fn formular(d: &Dienst, heute: Option<Datum>) -> String {
     let Some(heute) = heute else {
         return String::new();

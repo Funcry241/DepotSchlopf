@@ -31,6 +31,8 @@ fn profilkopf_zeigt_das_starteigene_papierprofil_auf_papierseiten() -> Result<()
         );
         let wechsel = if pfad.starts_with("/papier/depot") {
             "/echt/depot"
+        } else if pfad == "/papier/einrichtung" {
+            "/echt/einrichtung"
         } else {
             "/echt/"
         };
@@ -143,7 +145,12 @@ fn gemeinsame_seiten_waehlen_kein_konto_und_trennen_die_kontobereiche() -> Resul
             gemeinsam.contains("class=\"gemeinsam-kopf\">Gemeinsam</p>"),
             "{pfad}"
         );
-        assert!(!gemeinsam.contains("class=\"profilkopf\""), "{pfad}");
+        assert!(
+            gemeinsam.contains(r#"class="profilkopf neutral""#),
+            "{pfad}"
+        );
+        assert!(!gemeinsam.contains("data-betriebsprofil="), "{pfad}");
+        assert_eq!(gemeinsam.matches(r#"id="bereichswahl""#).count(), 1);
     }
     assert!(get(&d, "/papier/", zeit).contains("data-teil=\"/teil/live\""));
     assert_eq!(vorher, dateien(&wurzel)?);
@@ -1311,7 +1318,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "4b81ed2306510c5e9b691e3f339287a72f81727fdacdaedf5d7ba8c023a41cbb"
+        "dbce06649c81fdb6efad38fe80a7c28343647c8f68614b200ca2e3259bce7476"
     );
     Ok(())
 }
@@ -1851,6 +1858,9 @@ fn uebersicht_zeigt_nur_das_dem_echtkonto_zugeordnete_journal() -> Result<(), St
     let vorher = dateien(&d.wurzel)?;
     let detail = get(&d, "/echt/depot", t);
     let ansicht = echt(get(&d, "/teil/gemeinsam", t))?;
+    assert!(!offen.contains("Echtjournal · kein offener Auftrag"));
+    assert!(ansicht.contains("Echtjournal · kein offener Auftrag"));
+    assert!(!ansicht.contains("Kein erfolgreicher Abgleich im Verlauf"));
     for text in [
         format!(
             r#"data-schluessel="echt-bargeld" data-wert="{}""#,

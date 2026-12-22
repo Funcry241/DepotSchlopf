@@ -686,7 +686,6 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
  border:3px solid #101411;box-shadow:0 1px #fff3,inset 0 2px 4px #22231755}
 .betriebspaar [data-zustand=HALT] b{color:#791b10;background:#ffd4c8}
 .betriebspaar [data-zustand=OFFEN] b{color:#452904;background:#efd699}
-.betriebspaar [data-zustand="LÄUFT"] b{color:#133921;background:#b9dfa8}
 .otterlampe{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:10px 14px}
 .otterlampe .glas{width:30px;height:30px}
 .otterlampe .glas::before{inset:4px}
@@ -840,7 +839,7 @@ main .blaettern button:not(:disabled):hover{outline-color:#fff4c2}
  .kopfrahmen{--rand:12px;padding:16px var(--rand) 0;gap:10px;display:flex;flex-flow:row-reverse wrap;align-items:center;justify-content:center}
  #not-halt{order:-3;flex:1 0 min-content;min-width:min(100%,max(108px,7rem))}
  .kopfrahmen .nav-kopf{order:-2;flex:3 1 min(100%,10.75rem);gap:3px;padding-inline:14px}
- .kopfrahmen :is(.profilkopf,.gemeinsam-kopf){order:-1;flex-basis:100%;justify-content:center}
+ .kopfrahmen .profilkopf{order:-1;flex-basis:100%;justify-content:center}
  .kopfrahmen :is(.frontwerte,.instrumente){flex-basis:100%}
  .nav-kopf .nav-status{font-size:.75rem;letter-spacing:.025em}
  .nav-kopf .nav-logo{min-height:36px}
@@ -1545,7 +1544,6 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
   @container(max-width:64rem){.messwerte {grid-template-columns:minmax(0,1fr)}}
 }
 @media(max-width:740px){
-  body:has(#hauptseite) .gemeinsam-kopf {display:none}
   .uebersicht .vumeter svg{max-width:144px}
 }
 
@@ -1944,3 +1942,71 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  .signal[data-signalart=""] [role=img]{animation:signalleuchte 6s ease-in-out infinite alternate}
 }
 @keyframes signalleuchte{from{opacity:.55}to{opacity:.78}}
+
+/* Die Gesprächszeilen bestimmen die Scrollhöhe, auch bei mehrzeiligen Titeln. */
+.gespraechsliste aside > :is(a,b){flex:none}
+.gespraechsliste aside a{overflow-wrap:anywhere}
+
+/* Mittelstellung ist eine Ansicht ohne Kontowahl. */
+.kopfrahmen .neutral .profilwahl::after{transform:rotate(0)}
+.kopfrahmen .neutral .gemeinsam-kopf{grid-area:auto;display:block}
+.kopfrahmen .profilwahl a::after{content:none}
+.kopfrahmen .profilkopf{display:grid;grid-template-columns:1fr;justify-items:center;gap:3px;min-width:0}
+.kopfrahmen .profilkopf .gemeinsam-kopf,.kopfrahmen .mittelstellung{
+ margin:0;padding:2px 10px;min-width:0;font:600 .85rem/1.35 var(--schmal);letter-spacing:.065em;
+ text-transform:uppercase;text-align:center;border-radius:2px
+}
+.kopfrahmen .mittelstellung{color:#fff3d4;text-decoration:none;border:1px solid #ffffff52}
+.kopfrahmen .mittelstellung:hover{background:#ffffff1a}
+.kopfrahmen .profilwahl:focus-visible{outline:2px solid #ffdc7f}
+.kopfrahmen .profilkopf .profilkonto{line-height:1.2}
+@container (min-width:calc(13rem + 67px)){
+ .kopfrahmen .profilkopf{position:relative}
+ .kopfrahmen .mittelstellung::before{content:"";position:absolute;top:0;left:50%;width:54px;height:54px;transform:translateX(-50%)}
+}
+.lagezeile{container-type:inline-size}
+@container(min-width:38.01rem){
+ .lagezeile>p{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:.45rem}
+ .lagezeile>p>span{grid-column:span 2}
+ main .lagezeile>p>a{justify-self:end;width:100%}
+}
+@container(min-width:38.01rem) and (max-width:58rem){
+ .lagezeile>p{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .lagezeile>p>span{grid-column:span 1}
+}
+@container(max-width:38rem){main .lagezeile>p>a{width:100%}}
+/* Matt lackiertes Messfeld. Die Walzen und der Skalenradius bleiben unverändert. */
+.kopfrahmen .instrumente{padding-block:8px;margin-block-start:0;background:var(--lack),#a6b3a8}
+.instrumente :is(.zaehlwerk,.vumeter){padding-block:8px;background:var(--lack),#b7c1b6}
+.instrumente .zaehlwerk{gap:5px}
+.instrumente .zaehlwerk>small:not(.monatskopf){min-block-size:0;line-height:1.32;margin:0}
+.instrumente .zaehlwerk dl{flex-grow:0}
+.instrumente .zaehlwerk dl>div{padding-block:6px;gap:4px;background:var(--lack),#bdc6b8}
+.instrumente .zaehlwerk dt{text-shadow:0 1px #fff9;letter-spacing:.065em}
+.instrumente .zaehlwerk dd{box-shadow:inset 0 2px 4px #000b,0 1px #faf8de,0 -1px #293128}
+.instrumente .vumeter>summary{gap:3px}
+.instrumente .vumeter p{margin-block:3px}
+#exporte .exportwahl,#exporte .analyse-export{display:flex;align-items:flex-start;flex-wrap:wrap;gap:.55rem}
+#exporte :is(form,details,.analyse-export){margin:0;min-width:0;max-width:100%}
+#exporte .analyse-export{flex:1 1 24rem}
+#exporte .analyse-export details[open]{flex-basis:100%}
+#exporte small{display:block;margin-top:.5rem}
+.besuchsbericht{margin-block:1rem}
+.besuchsbericht li{font-variant-numeric:tabular-nums}
+.betriebspaar [data-zustand=AKTIV] b{color:#133921;background:#b9dfa8}
+.betriebspaar [data-zustand=GESPERRT] b{color:#531d0b;background:#ffca91}
+.betriebspaar [data-zustand=PRÜFT] b{color:#14282d;background:#bde4eb}
+#herz:focus-visible{outline:2px solid #ffdc7f}
+#herz{user-select:none;position:relative}
+#herz[data-auge][data-zustand=gut] svg{visibility:hidden}
+#herz[data-auge][data-zustand=gut]::before{
+ content:"";position:absolute;inset:0;border-radius:50%;
+ background:radial-gradient(circle,#fffbdc 3%,#ffb537 10%,#ee2211 22%,#800600 40%,#180506 56%,#101214 60%,#545858 68%,#080909 72%);
+ box-shadow:inset 1px 1px 2px #fff5,0 1px 2px #0009
+}
+@media(forced-colors:active){#herz[data-auge][data-zustand=gut] svg{visibility:visible}#herz[data-auge]::before{display:none}}
+.kopfrahmen .instrumente{row-gap:4px;padding-block:4px}
+@media(min-width:72rem){
+ .kopfrahmen:has(.instrumente){padding-top:10px;row-gap:5px}
+ .instrumente .vumeter>summary>b{line-height:1.28}
+}
