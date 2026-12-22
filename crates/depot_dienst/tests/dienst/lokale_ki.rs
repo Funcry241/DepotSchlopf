@@ -114,11 +114,11 @@ fn angenommener_lauf(
                         test ! -f "$PROBE_ORT/kalt" || PROBE_MODUS=normal
                         case "$PROBE_MODUS" in
                             sensor) printf '%s' '{"karten":[]}' ;;
-                            heiss) printf '%s' '{"karten":[{"grad":79,"stopp":80}]}' ;;
+                            heiss) printf '%s' '{"karten":[{"grad":61,"stopp":70}]}' ;;
                             *)
                                 grad=53
-                                if [ -f "$PROBE_ORT/rechnet" ] && [ ! -f "$PROBE_ORT/kalt" ]; then grad=81; fi
-                                printf '{"karten":[{"grad":%s,"stopp":80,"watt":147,"luefter":39}]}' "$grad" ;;
+                                if [ -f "$PROBE_ORT/rechnet" ] && [ ! -f "$PROBE_ORT/kalt" ]; then grad=70; fi
+                                printf '{"karten":[{"grad":%s,"stopp":70,"watt":147,"luefter":39}]}' "$grad" ;;
                         esac ;;
                     gpu) if [ "$PROBE_MODUS" = gpu ]; then printf '%s' '{"frei_mib":1024}'; else printf '%s' '{"frei_mib":19000}'; fi ;;
                     analyse|weiter|sparsam)
@@ -343,7 +343,7 @@ fn lokale_ki_stoppt_beim_rechnen_und_holt_nach_abkuehlung_nach() -> Result<(), S
     for pfad in [TEIL, "/aufgaben/betriebsstand.txt"] {
         let s = get(&d, pfad, zeit);
         assert!(
-            s.contains("Spitzen im Lauf · 81 °C")
+            s.contains("Spitzen im Lauf · 70 °C")
                 && s.contains("147 W")
                 && s.contains("Lüfter-Soll 39 %"),
             "{pfad}"

@@ -38,7 +38,7 @@ impl Anzeige {
         for karte in karten {
             let wert = |name| karte.feld(name)?.anzahl();
             let grad = wert("grad").filter(|g| (1..=150).contains(g))?;
-            let stopp = wert("stopp").filter(|s| (11..=80).contains(s))?;
+            let stopp = wert("stopp").filter(|s| (11..=70).contains(s))?;
             let watt = wert("watt").filter(|v| *v <= 10000);
             let luefter = wert("luefter").filter(|v| *v <= 200);
             spitze.grad = spitze.grad.max(grad);
@@ -139,7 +139,7 @@ mod tests {
     use super::*;
     fn messen(a: &mut Anzeige, t: u64) -> Option<bool> {
         let j = depot_kern::json::lies(&format!(
-            r#"{{"karten":[{{"grad":{t},"stopp":78,"watt":230,"luefter":41}}]}}"#
+            r#"{{"karten":[{{"grad":{t},"stopp":70,"watt":230,"luefter":41}}]}}"#
         ))
         .ok()?;
         a.erfassen(&j)
@@ -147,28 +147,28 @@ mod tests {
     #[test]
     fn startreserve_und_stoppgrenze() {
         let mut a = Anzeige::default();
-        assert_eq!(messen(&mut a, 68), Some(true));
-        assert_eq!(messen(&mut a, 77), Some(true));
-        assert_eq!(messen(&mut a, 74), Some(true));
-        assert!(a.text().contains("Spitzen im Lauf · 77 °C"));
-        assert_eq!(messen(&mut a, 78), Some(false));
-        assert_eq!(messen(&mut Anzeige::default(), 69), Some(false));
-        assert_eq!(messen(&mut Anzeige::default(), 68), Some(true));
+        assert_eq!(messen(&mut a, 60), Some(true));
+        assert_eq!(messen(&mut a, 69), Some(true));
+        assert_eq!(messen(&mut a, 64), Some(true));
+        assert!(a.text().contains("Spitzen im Lauf · 69 °C"));
+        assert_eq!(messen(&mut a, 70), Some(false));
+        assert_eq!(messen(&mut Anzeige::default(), 61), Some(false));
+        assert_eq!(messen(&mut Anzeige::default(), 60), Some(true));
     }
     #[test]
     fn kleinste_reserve_zaehlt_und_fehlende_karte_stoppt() -> Result<(), String> {
         let mut a = Anzeige::default();
         let j = depot_kern::json::lies(
-            r#"{"karten":[{"grad":69,"stopp":80},{"grad":67,"stopp":75}]}"#,
+            r#"{"karten":[{"grad":59,"stopp":70},{"grad":57,"stopp":65}]}"#,
         )?;
         assert_eq!(a.erfassen(&j), Some(false));
-        assert_eq!(a.zuletzt.grad, 67);
-        assert_eq!(a.spitze.grad, 69);
+        assert_eq!(a.zuletzt.grad, 57);
+        assert_eq!(a.spitze.grad, 59);
         assert_eq!(messen(&mut a, 45), None);
         for text in [
             r#"{"karten":[]}"#,
-            r#"{"karten":[{"grad":null,"stopp":80}]}"#,
-            r#"{"karten":[{"grad":60,"stopp":81}]}"#,
+            r#"{"karten":[{"grad":null,"stopp":70}]}"#,
+            r#"{"karten":[{"grad":60,"stopp":71}]}"#,
         ] {
             assert_eq!(
                 Anzeige::default().erfassen(&depot_kern::json::lies(text)?),

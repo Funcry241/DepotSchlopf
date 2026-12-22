@@ -38,7 +38,7 @@ fn karte(gpu: &str) -> Option<String> {
     .flatten()
     .filter(|v| (1..=150).contains(v))
     .min();
-    let stopp = grenze.map_or(80, |v| v.saturating_sub(5).min(80));
+    let stopp = grenze.map_or(70, |v| v.saturating_sub(5).min(70));
     let luefter = zahl(gpu, "fan_speed", "%").filter(|v| (0..=200).contains(v));
     let wert = |n: Option<i32>| n.map_or_else(|| "null".to_owned(), |v| v.to_string());
     Some(format!(
@@ -68,15 +68,15 @@ mod tests {
     fn mehrere_karten_und_unterschiedliche_treiber() {
         let xml = r#"<attached_gpus>2</attached_gpus>
         <gpu id="privat"><fan_speed>35 %</fan_speed><temperature><gpu_temp>66 C</gpu_temp><gpu_temp_max_gpu_threshold>82 C</gpu_temp_max_gpu_threshold></temperature><gpu_power_readings><instant_power_draw>267.12 W</instant_power_draw></gpu_power_readings></gpu>
-        <gpu id="zweite"><temperature><gpu_temp>79 C</gpu_temp><gpu_temp_tlimit>3 C</gpu_temp_tlimit></temperature><fan_speed>N/A</fan_speed></gpu>"#;
+        <gpu id="zweite"><temperature><gpu_temp>69 C</gpu_temp><gpu_temp_tlimit>3 C</gpu_temp_tlimit></temperature><fan_speed>N/A</fan_speed></gpu>"#;
         assert_eq!(
             ausgabe(xml).as_deref(),
             Some(
-                r#"{"karten":[{"grad":66,"stopp":77,"watt":267,"luefter":35},{"grad":79,"stopp":77,"watt":null,"luefter":null}]}"#
+                r#"{"karten":[{"grad":66,"stopp":70,"watt":267,"luefter":35},{"grad":69,"stopp":67,"watt":null,"luefter":null}]}"#
             )
         );
         for schlecht in [
-            xml.replace("79 C", "N/A"),
+            xml.replace("69 C", "N/A"),
             xml.replace("66 C", "0 C"),
             xml.replace(">2<", ">3<"),
             xml.replace("</gpu>", ""),
@@ -88,6 +88,6 @@ mod tests {
     #[test]
     fn ohne_grenze_gilt_die_obergrenze_und_alte_leistung_bleibt_lesbar() {
         let s = "<temperature><gpu_temp>45 C</gpu_temp></temperature><power_readings><power_draw>12.90 W</power_draw></power_readings>";
-        assert!(karte(s).is_some_and(|v| v.contains(r#""stopp":80,"watt":12"#)));
+        assert!(karte(s).is_some_and(|v| v.contains(r#""stopp":70,"watt":12"#)));
     }
 }

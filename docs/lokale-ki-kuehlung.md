@@ -5,8 +5,8 @@ Unter **NeuroSchlopf → Lokale Analysen** und im Betriebsstand stehen der letzt
 ## Wann pausiert die KI?
 
 - Vor der Modellvorbereitung und während des Laufs liest DepotSchlopf unter Windows die NVIDIA-Sensoren mit `nvidia-smi -q -x`. Zwischen zwei Abrufen liegen drei Sekunden. Im Leerlauf, in der Kühlpause und beim Öffnen der Anzeige erfolgen keine Abfragen.
-- Die Software pausiert fünf Grad unter der niedrigsten gemeldeten Betriebs- oder Drosselgrenze, spätestens bei 80 °C. Bei relativen Angaben wird der verbleibende Abstand (T.Limit) zur GPU-Temperatur addiert. Ohne bekannte Grenze verwendet die Anwendung 80 °C. Diese Werte sind Vorsichtsentscheidungen von DepotSchlopf.
-- Jeder Start verlangt mindestens zehn Grad Abstand zur Pausengrenze. Bei mehreren NVIDIA-Karten zählt die knappste Reserve. Die Spitzenwerte werden je Messgröße über alle Karten gebildet.
+- Die Software pausiert fünf Grad unter der niedrigsten gemeldeten Betriebs- oder Drosselgrenze, spätestens bei 70 °C. Bei relativen Angaben wird der verbleibende Abstand (T.Limit) zur GPU-Temperatur addiert. Ohne bekannte Grenze verwendet die Anwendung 70 °C. Diese Werte sind Vorsichtsentscheidungen von DepotSchlopf.
+- Jeder Start verlangt mindestens zehn Grad Abstand zur Pausengrenze. Bei einer Pausengrenze von 70 °C startet die KI also erst bei höchstens 60 °C. Bei mehreren NVIDIA-Karten zählt die knappste Reserve. Die Spitzenwerte werden je Messgröße über alle Karten gebildet.
 - Fehlende oder ungültige Temperaturen, eine geänderte Kartenanzahl während des Laufs oder ein abgebrochener Sensorabruf verhindern die weitere Analyse. Leistung und Lüfterangaben sind optional.
 - DepotSchlopf beendet die eigene Modellanfrage und fährt seinen Ollama-Server herunter. Gesicherte Pakete bleiben erhalten. Offene Belege werden beim nächsten regulären Termin nach ausreichender Abkühlung automatisch nachgeholt. Die Stundensperre und der Abendplan bleiben wirksam.
 

@@ -492,8 +492,8 @@ mod tests {
                 case "$1" in
                     temperatur)
                         grad=51
-                        if [ -f "$ORT/heiss" ]; then grad=81; fi
-                        printf '{"karten":[{"grad":%s,"stopp":80}]}' "$grad" ;;
+                        if [ -f "$ORT/heiss" ]; then grad=70; fi
+                        printf '{"karten":[{"grad":%s,"stopp":70}]}' "$grad" ;;
                     gpu) echo gpu >> "$ORT/starts"; printf '%s' '{"frei_mib":19000}' ;;
                     laufzeit) printf '%s' '{"laufzeit":"v1.2.3","rueckfall":""}' ;;
                     versionsprobe|aktivieren) printf '%s' '{}' ;;
