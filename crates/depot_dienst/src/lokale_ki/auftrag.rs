@@ -14,9 +14,10 @@ use super::{
 };
 
 // Einschließlich Vorbereitung. Reserve für Status, Entladen und Serverende.
-const FRIST: Duration = Duration::from_secs(250);
+const LAUFFENSTER: Duration = Duration::from_secs(270);
+const FRIST: Duration = LAUFFENSTER.saturating_sub(Duration::from_secs(50));
 // Eine laufende Anfrage darf noch bis zu 92 Sekunden benötigen.
-const PAKETSTART_BIS: Duration = Duration::from_secs(158);
+const PAKETSTART_BIS: Duration = FRIST.saturating_sub(Duration::from_secs(92));
 const SPARSAM_PAKET: usize = 3;
 
 pub(super) struct Auftrag {

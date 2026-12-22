@@ -29,7 +29,7 @@ use speicher::Steuerung;
 
 const JE_PAKET: usize = 10;
 const PAKETE: usize = 20;
-const STUNDE: i64 = 3600;
+const STARTABSTAND: i64 = 30 * 60;
 const ZIEL: &str = "/neuroschlopf#lokale-ki";
 const FEHLER: &str = "Die lokale Analyse konnte nicht abgeschlossen werden.";
 
@@ -170,7 +170,7 @@ fn beginnen(
     abend: Option<Datum>,
 ) {
     let daten = d.wurzel.join("daten");
-    plan.sperre_bis = jetzt.sekunden().saturating_add(STUNDE);
+    plan.sperre_bis = jetzt.sekunden().saturating_add(STARTABSTAND);
     if plan.speichern(&daten).is_err() {
         let _ = speicher::ausgang_sichern(&daten, fehlertext("ablage"));
         return;
@@ -366,10 +366,10 @@ fn lokalstatus(p: &Steuerung) -> String {
     let takt = if p.nur_abends {
         "Einmal nach Börsenschluss"
     } else {
-        "Bei offenen Belegen höchstens einmal pro Stunde"
+        "Bei offenen Belegen alle 30 Minuten rund um die Uhr"
     };
     format!(
-        "<p><strong>Lokale KI ist {status}.</strong> {takt} · höchstens fünf Minuten je Lauf · nur Papiergeld</p>"
+        "<p><strong>Lokale KI ist {status}.</strong> {takt} · bis zu ca. 4 Min. 30 Sek. je Lauf · nur Papiergeld</p>"
     )
 }
 
@@ -389,7 +389,7 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
         ("s4-an", "S4 einschalten")
     };
     let (modus, wechsel) = if plan.nur_abends {
-        ("takt", "Stündlich prüfen")
+        ("takt", "Alle 30 Minuten prüfen")
     } else {
         ("abend", "Nur abends prüfen")
     };
@@ -406,7 +406,7 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         None => "Einstellung unlesbar",
         Some(p) if !p.an => "aus",
         Some(p) if p.nur_abends => "ein, nach Börsenschluss",
-        Some(_) => "ein, höchstens stündlich",
+        Some(_) => "ein, alle 30 Minuten bei Bedarf · bis zu ca. 4 Min. 30 Sek. je Lauf",
     };
     let (betrieb, zeit, messung) = {
         let a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
@@ -599,12 +599,12 @@ mod tests {
         assert!(betriebsstand(&d, t).contains("Kühlpause"));
         assert_eq!(Steuerung::laden(&daten).ok_or("Plan")?.abend, None);
         fs::remove_file(heiss).map_err(|e| e.to_string())?;
-        takt::automatisch(&d, zeit(9, 59)?);
+        takt::automatisch(&d, zeit(9, 29)?);
         warte_auf_ruhe(&d)?;
         assert!(!wurzel.join("starts").exists());
-        takt::automatisch(&d, zeit(10, 0)?);
+        takt::automatisch(&d, zeit(9, 30)?);
         warte_auf_ruhe(&d)?;
-        assert!(takt::vorschau(&daten, zeit(10, 1)?)?.offen.is_empty());
+        assert!(takt::vorschau(&daten, zeit(9, 31)?)?.offen.is_empty());
         assert_eq!(
             Steuerung::laden(&daten).ok_or("Plan")?.abend,
             tag.plus_tage(-1)
@@ -615,7 +615,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn stundenabstand_gilt_auch_nach_neustart() -> Result<(), String> {
+    fn halbstundenabstand_gilt_auch_nach_neustart() -> Result<(), String> {
         use depot_journal::{Journal, NachrichtBeleg};
         use std::fs;
 
@@ -624,10 +624,9 @@ mod tests {
         fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
         let pfad = daten.join("journal.txt");
         Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
-        let tag = Datum::neu(2026, 12, 11).ok_or("Tag")?;
-        let zeit = |min: u8, sek| {
-            Zeitpunkt::frankfurt(tag, 10_u8.saturating_add(min / 60), min % 60, sek).ok_or("Zeit")
-        };
+        // Sonntag nach Mitternacht, der Freitagabend wurde bereits verarbeitet.
+        let tag = Datum::neu(2026, 12, 13).ok_or("Tag")?;
+        let zeit = |min: u8, sek| Zeitpunkt::frankfurt(tag, 0, min, sek).ok_or("Zeit");
         let melde = |min, titel: &str| -> Result<(), String> {
             let z = zeit(min, 0)?;
             let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
@@ -641,15 +640,15 @@ mod tests {
             .map_err(|e| format!("{e:?}"))?;
             Ok(())
         };
-        // Auch mit bereits vermerktem Vorabend muss der Tagesbetrieb laufen.
+        // Auch mit bereits vermerktem Freitagabend muss der Wochenendbetrieb laufen.
         Steuerung {
             an: true,
-            abend: tag.plus_tage(-1),
+            abend: tag.plus_tage(-2),
             ..Steuerung::default()
         }
         .speichern(&daten)?;
         let mut d = probedienst(&wurzel, "ok");
-        for min in (0..=70).step_by(5) {
+        for min in (0..=40).step_by(5) {
             match min {
                 5 => melde(1, "Erstfassung")?,
                 10 => {
@@ -667,14 +666,23 @@ mod tests {
                 15 => melde(14, "Korrektur")?,
                 _ => {}
             }
+            if min == 35 {
+                takt::automatisch(&d, zeit(34, 59)?);
+                assert!(
+                    !d.lokale_ki
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .aktiv()
+                );
+            }
             let jetzt = zeit(min, 0)?;
             let vorher = fs::read(&pfad).map_err(|e| e.to_string())?;
             takt::automatisch(&d, jetzt);
             warte_auf_ruhe(&d)?;
             let a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
-            if min == 70 {
-                assert_eq!(a.geprueft, Some(zeit(65, 0)?));
-            } else if (10..65).contains(&min) {
+            if min == 40 {
+                assert_eq!(a.geprueft, Some(zeit(35, 0)?));
+            } else if (10..35).contains(&min) {
                 assert!(a.geprueft.is_none());
             } else {
                 assert_eq!(a.geprueft, Some(jetzt));
@@ -683,7 +691,7 @@ mod tests {
             assert_eq!(vorher, fs::read(&pfad).map_err(|e| e.to_string())?);
             let soll = match min {
                 0 => 0,
-                5..=60 => 1,
+                5..=30 => 1,
                 _ => 2,
             };
             assert_eq!(
@@ -696,7 +704,9 @@ mod tests {
         let eingaben = fs::read_to_string(wurzel.join("eingaben")).map_err(|e| e.to_string())?;
         assert_eq!(eingaben.matches("Erstfassung").count(), 1);
         assert_eq!(eingaben.matches("Korrektur").count(), 1);
-        let html = inhalt(&d, zeit(70, 0)?);
+        let html = inhalt(&d, zeit(40, 0)?);
+        assert!(betriebsstand(&d, zeit(40, 0)?).contains("alle 30 Minuten bei Bedarf"));
+        assert!(html.contains("bis zu ca. 4 Min. 30 Sek. je Lauf"));
         assert!(html.contains("0 offen. Laufzeit"));
         assert!(html.contains("Letzte Prüfung"));
         assert!(html.contains("Letzter Erfolg"));
@@ -847,10 +857,10 @@ mod tests {
                 d = probedienst(&wurzel, "ok");
             }
             fs::write(pfad, antwort).map_err(|e| e.to_string())?;
-            takt::automatisch(&d, zeit(12, 55)?);
+            takt::automatisch(&d, zeit(12, 29)?);
             warte_auf_ruhe(&d)?;
             assert!(lesen()?.contains("Fehlende Rohbelege · 1"));
-            takt::automatisch(&d, zeit(13, 5)?);
+            takt::automatisch(&d, zeit(12, 30)?);
             warte_auf_ruhe(&d)?;
             let fertig = lesen()?;
             assert!(

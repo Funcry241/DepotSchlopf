@@ -1,4 +1,4 @@
-//! Lokale Papierprognosen im bereits reservierten Stundenfenster.
+//! Lokale Papierprognosen im bereits reservierten Zeitfenster.
 mod ablage;
 mod lernen;
 mod register;
@@ -62,7 +62,7 @@ pub(super) fn anzeigen(daten: &Path, html: &mut String) {
     }
 }
 
-/// Bei fehlenden Rohbelegen bleibt die Prüfung im nächsten Stundenfenster fällig.
+/// Bei fehlenden Rohbelegen bleibt die Prüfung im nächsten Zeitfenster fällig.
 pub(super) fn pruefen(
     daten: &Path,
     jetzt: Zeitpunkt,

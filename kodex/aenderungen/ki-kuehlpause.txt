@@ -1,5 +1,5 @@
 klasse: Funktion
-zweck: Lokale Papier-KI bei Hitze oder fehlender GPU-Messung pausieren und Messwerte im Betriebsstand anzeigen
+zweck: Lokale Papier-KI alle 30 Minuten für bis zu etwa 270 Sekunden ausführen, bei Hitze oder fehlender GPU-Messung pausieren und Messwerte im Betriebsstand anzeigen
 pfade:
 crates/depot_berater/src/lokal.rs
 crates/depot_berater/src/lokal/prozess.rs
@@ -7,6 +7,7 @@ crates/depot_berater/src/lokal/prozess/temperatur.rs
 crates/depot_dienst/src/lokale_ki.rs
 crates/depot_dienst/src/lokale_ki/auftrag.rs
 crates/depot_dienst/src/lokale_ki/kuehlung.rs
+crates/depot_dienst/src/lokale_ki/muster.rs
 crates/depot_dienst/src/lokale_ki/ollama.rs
 crates/depot_dienst/tests/dienst/lokale_ki.rs
 docs/lokale-ki-kuehlung.md

@@ -278,7 +278,7 @@ fn lokale_ki_takt_uebernimmt_aus_und_wechselt_nur_ueber_aufgaben() -> Result<(),
     let lesen = || std::fs::read_to_string(&pfad).map_err(|e| e.to_string());
     let seite = get(&d, "/aufgaben", zeit);
     assert!(seite.contains("Lokale KI ist ausgeschaltet."));
-    assert!(seite.contains("Bei offenen Belegen höchstens einmal pro Stunde"));
+    assert!(seite.contains("Bei offenen Belegen alle 30 Minuten"));
     assert!(senden("/aufgaben/lokale-ki", "falsch", "abend").contains("403"));
     assert!(senden(AKTION, TOKEN, "abend").contains("303"));
     assert_eq!(lesen()?, alt);
@@ -352,8 +352,8 @@ fn lokale_ki_stoppt_beim_rechnen_und_holt_nach_abkuehlung_nach() -> Result<(), S
     std::fs::write(wurzel.join("kalt"), "").map_err(|e| e.to_string())?;
     std::fs::remove_file(wurzel.join("daten/lokale-ki/letzter-ausgang.txt"))
         .map_err(|e| e.to_string())?;
-    post(&d, donnerstag(11, 1)?, "aktion=starten");
+    post(&d, donnerstag(10, 30)?, "aktion=starten");
     assert!(warten(&wurzel)?.contains("1 Belege ausgewertet"));
-    assert!(!get(&d, TEIL, donnerstag(11, 2)?).contains("Kühlpause"));
+    assert!(!get(&d, TEIL, donnerstag(10, 31)?).contains("Kühlpause"));
     Ok(())
 }
