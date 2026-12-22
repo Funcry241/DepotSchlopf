@@ -1,0 +1,10 @@
+klasse: KodexAenderung
+zweck: Technischen v2-Vermerk nach ausdrücklichem unabhängigem Review und grüner main-CI ereignisgesteuert eintragen
+pfade:
+.github/scripts/abnahme_v2.py
+.github/scripts/test_abnahme_v2.py
+.github/workflows/abnahme-v2.yml
+docs/abnahme-automatik.md
+docs/ibkr-erstfreigabe.md
+kodex/festschreibung.txt
+kodex/freigaben/v2-ereignis.txt

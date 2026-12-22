@@ -1,0 +1,90 @@
+name: Technische v2-Abnahme
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/abnahme-v2.yml'
+      - '.github/scripts/*abnahme_v2.py'
+  workflow_run:
+    workflows: [Kodex]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  gegenproben:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s .github/scripts -p test_abnahme_v2.py
+
+  belege:
+    if: >-
+      github.event_name == 'workflow_run' && github.repository == 'Funcry241/DepotSchlopf' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.path == '.github/workflows/kodex.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      vermerk: ${{ steps.pruefung.outputs.vermerk }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: pruefung
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAND: ${{ github.sha }}
+          LAUF: ${{ github.event.workflow_run.id }}
+        run: python3 -I -B .github/scripts/abnahme_v2.py
+
+  schreiben:
+    needs: belege
+    if: >-
+      github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' &&
+      needs.belege.outputs.vermerk != ''
+    concurrency:
+      group: technische-abnahme-${{ github.sha }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: technische-abnahme
+    permissions: {}
+    steps:
+      - name: Exakten Commit einmalig bestätigen
+        env:
+          GH_TOKEN: ${{ secrets.DEPOTSCHLOPF_V2_TOKEN }}
+          STAND: ${{ github.sha }}
+          TEXT: ${{ needs.belege.outputs.vermerk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::Projektkonto für technische Abnahme fehlt"; exit 1; }
+          test "$(gh api user --jq '[.login,.id] | @tsv')" = $'Funcry241\t143520770'
+          repo=repos/Funcry241/DepotSchlopf
+          test "$(gh api "$repo/commits/main" --jq .sha)" = "$STAND"
+          test "${TEXT: -40}" = "$STAND"
+          pfad="$repo/commits/$STAND/comments"
+          liste=$(gh api "$pfad?per_page=100")
+          jq -e 'length < 100' <<<"$liste" >/dev/null
+          vorhanden=$(jq '[.[] | select(.user.id == 143520770 and (.body | test("^\\s*DepotSchlopf-Abnahme-")))] | length' <<<"$liste")
+          if [[ "$vorhanden" != 0 ]]; then
+            echo "Bereits ein Vermerk vorhanden. Keine Änderung."
+            exit 0
+          fi
+          antwort=$(gh api --method POST "$pfad" -f body="$TEXT")
+          jq -e --arg sha "$STAND" --arg text "$TEXT" \
+            '.commit_id == $sha and .body == $text and .user.id == 143520770 and .user.login == "Funcry241"' <<<"$antwort" >/dev/null
