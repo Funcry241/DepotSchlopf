@@ -174,7 +174,7 @@ fn signal(s: &mut String, lampen: &[Lampe]) {
     let art = alarm.map_or("", |l| l.platz.id);
     let _ = write!(
         s,
-        r#"<div class="signal" data-signalart="{art}"><button type="button" id="signalton" aria-pressed="false" aria-label="Signalton bei Halt"><span role="img" aria-label="Statusleuchte"></span><b aria-hidden="true">🔇</b></button><div aria-live="polite">"#
+        r#"<div class="signal" data-signalart="{art}"><button type="button" id="signalton" aria-pressed="false" aria-label="Signalton bei Halt"><b aria-hidden="true">🔇</b> Signalton</button><div aria-live="polite">"#
     );
     if let Some(l) = alarm {
         let _ = write!(
@@ -583,6 +583,8 @@ fn signal_folgt_dem_vorrangigen_halt() {
     signal(&mut html, &[]);
     assert!(html.contains("aria-pressed=\"false\""));
     assert!(!html.contains("I'm sorry"));
+    assert!(!html.contains("Statusleuchte"));
+    assert!(html.contains("Signalton bei Halt"));
     html.clear();
     signal(
         &mut html,

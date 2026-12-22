@@ -1913,35 +1913,52 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 
 /* Nur die ausführliche Aufgabenseite. Die Liste darf wechseln, ohne
    „Jederzeit“ zu verschieben. Auch offene Anleitungen bleiben erreichbar. */
-[data-teil="/teil/aufgaben"] .echtweg{container-type:inline-size}
+[data-teil="/teil/aufgaben"] .echtweg{container-type:inline-size;margin-block:8px}
+[data-teil="/teil/aufgaben"] .echtweg>p{margin-block:6px}
+[data-teil="/teil/aufgaben"] .aufgabenbefund{block-size:3.5lh;align-content:safe center}
+[data-teil="/teil/aufgaben"] .aufgabenbefund ul{
+ clear:both;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));column-gap:2rem
+}
+[data-teil="/teil/aufgaben"] .aufgabenalt{float:inline-end;margin-inline-start:1rem}
 [data-teil="/teil/aufgaben"] :is(.echtweg>p,.aufgabengruppe){
  overflow:auto;scrollbar-gutter:stable;overflow-wrap:anywhere;min-inline-size:0;
 }
-[data-teil="/teil/aufgaben"] .echtweg>p{block-size:2lh}
+[data-teil="/teil/aufgaben"] .echtweg>p{block-size:1.5lh}
 [data-teil="/teil/aufgaben"] .aufgabengruppe{
- block-size:clamp(10rem,26svh,16rem);align-content:start;scroll-padding-block:6px
+ block-size:clamp(9rem,16svh,11rem);align-content:start;scroll-padding-block:6px
 }
 [data-teil="/teil/aufgaben"] .aufgabengruppe:focus-visible{outline:2px solid #ffdc7f;outline-offset:2px}
 @container(max-width:40rem){
- [data-teil="/teil/aufgaben"] .echtweg>p{block-size:4lh}
+ [data-teil="/teil/aufgaben"] .echtweg>p{block-size:3lh}
  [data-teil="/teil/aufgaben"] .echtfelder{grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))}
 }
 
 .meldung.updateauftrag.ausfuehrung{color:#86caff}
 .meldung.updateauftrag button{margin-inline-start:.75rem}
 
-/* Die Leuchte sitzt außerhalb der Schutzklappen und belegt immer zwei Textzeilen. */
-.statuspanel .signal{display:flex;align-items:center;gap:12px;min-height:4rem;margin-bottom:8px;color:var(--panel-schrift)}
-.signal button{position:relative;flex:none;width:52px;height:52px;border-radius:50%;padding:5px;background:linear-gradient(145deg,#b3b0a7,#292925 55%,#898679);border:1px solid #191917}
-.signal [role=img]{display:block;width:100%;height:100%;border-radius:50%;background:radial-gradient(ellipse at 34% 20%,#fff9,transparent 24%),radial-gradient(circle,#ffcc68 2%,#ff3e1a 13%,#a50902 42%,#360400 65%,#110905 69%);box-shadow:inset 0 0 5px #000}
-.signal[data-signalart=""] [role=img]{opacity:.64}
-.signal b{position:absolute;right:-5px;bottom:-3px;font-size:14px;background:#282722;border-radius:50%;line-height:22px;width:22px}
-.signal div{min-width:0}
+/* Der Tonschalter bleibt außerhalb der Schutzklappen. Nur ein Halt braucht eine Meldezeile. */
+.statuspanel .signal{display:flex;align-items:center;gap:12px;color:var(--panel-schrift)}
+.signal button{flex:none;display:grid;justify-items:center;gap:2px;min-height:44px;padding:6px;font-size:.8rem}
+.signal b{font-size:1.1rem}
+.signal div,.statuspanel-lampen{min-width:0}
 .signal small{display:block;overflow-wrap:anywhere;color:var(--panel-leise)}
-@media(prefers-reduced-motion:no-preference){
- .signal[data-signalart=""] [role=img]{animation:signalleuchte 6s ease-in-out infinite alternate}
+.signal:not([data-signalart=""]){margin-bottom:8px}
+.statuspanel:not([hidden]):has(>.signal[data-signalart=""]){display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px}
+.signal[data-signalart=""]{gap:0}
+
+/* Im Scrollbereich muss auch der äußere Tastaturrahmen Platz haben. */
+.otterlampe .meldungen{padding:6px;scroll-padding:6px}
+@media(max-width:34rem){
+ .otterlampe[data-angebot] .meldungen{max-block-size:none;line-height:1.15}
+ .otterlampe[data-angebot] .meldungen a{font-size:.875rem}
+ .otterlampe[data-angebot]:not(:has(.blaettern:not([hidden]))){grid-template-columns:3.5rem minmax(0,1fr)}
 }
-@keyframes signalleuchte{from{opacity:.55}to{opacity:.78}}
+.otterlampe .meldungen a{min-inline-size:0;grid-template-columns:minmax(0,1fr)}
+#sec-kontakt[open]{padding:10px}
+#sec-kontakt form{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
+#sec-kontakt form+form{margin-top:8px}
+#sec-kontakt-wert{flex:1 1 24rem;min-width:0}
+#sec-kontakt :is(input,button){box-sizing:border-box;min-height:2.875rem;max-width:100%;margin:0}
 
 /* Die Gesprächszeilen bestimmen die Scrollhöhe, auch bei mehrzeiligen Titeln. */
 .gespraechsliste aside > :is(a,b){flex:none}
@@ -1976,7 +1993,7 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 }
 @container(max-width:38rem){main .lagezeile>p>a{width:100%}}
 /* Matt lackiertes Messfeld. Die Walzen und der Skalenradius bleiben unverändert. */
-.kopfrahmen .instrumente{padding-block:8px;margin-block-start:0;background:var(--lack),#a6b3a8}
+.kopfrahmen .instrumente{margin-block-start:0;background:var(--lack),#a6b3a8}
 .instrumente :is(.zaehlwerk,.vumeter){padding-block:8px;background:var(--lack),#b7c1b6}
 .instrumente .zaehlwerk{gap:5px}
 .instrumente .zaehlwerk>small:not(.monatskopf){min-block-size:0;line-height:1.32;margin:0}
@@ -2005,7 +2022,12 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  box-shadow:inset 1px 1px 2px #fff5,0 1px 2px #0009
 }
 @media(forced-colors:active){#herz[data-auge][data-zustand=gut] svg{visibility:visible}#herz[data-auge]::before{display:none}}
-.kopfrahmen .instrumente{row-gap:4px;padding-block:4px}
+/* Die reservierte Standzeile bildet zugleich den oberen Innenabstand. */
+.kopfrahmen .instrumente{--abstand:1rem;row-gap:4px;padding-block:0 var(--abstand)}
+.kopfrahmen .instrumente[data-teil]::before{
+ min-block-size:var(--abstand);line-height:1rem;margin-bottom:-4px
+}
+@media(max-width:740px){.kopfrahmen .instrumente{--abstand:2rem}}
 @media(min-width:72rem){
  .kopfrahmen:has(.instrumente){padding-top:10px;row-gap:5px}
  .instrumente .vumeter>summary>b{line-height:1.28}

@@ -3039,7 +3039,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     <header class="seitenkopf"><div class="kopfrahmen">
     <div class="nav-kopf">DepotSchlopf</div><div class="gemeinsam-kopf">Gemeinsam</div>
     <div class="frontwerte" data-teil="/teil/front"><div class="betriebspaar" data-start="probe" data-nothalt="frei">Papiergeld</div><div class="otterlampe" data-angebot="probe" data-aufgabenbild="1" data-faellig="0" data-luecke="false"><button type="button" class="otter-verlauf">Verlauf</button>
-    <div class="meldungen"><a href="/einrichtung#update" data-meldung="lauf-pakete" data-signal="frage"><b>Windows wartet auf Dich</b><span>Prüfe die Pakete</span></a></div>
+    <div class="meldungen"><a href="/einrichtung#update" data-meldung="lauf-pakete" data-signal="frage"><b>Windows wartet auf Dich</b><span>Prüfe die Pakete</span><small>Anleitung öffnen ›</small></a></div>
     <ol class="otter-historie" hidden><li>Abgleich abgeschlossen</li></ol></div></div>
     <section id="not-halt"><form data-pilz><button type="submit"><span>${tastzeichen}</span>NOT-HALT</button><small>Beide Bereiche</small><output></output></form></section>
     <div class="instrumente" data-teil="/teil/instrumente?profil=papier"><i hidden data-start="probe"></i><details class="vumeter" id="weltvergleich"><summary><svg viewBox="0 0 200 200"><path class="nadel" d="M10 10L50 90"/></svg><b>3,00 €</b></summary></details><div class="zaehlwerk"><dl><div><dt>Gebühren</dt><dd><b>12,00 €</b></dd></div></dl></div></div>
@@ -3185,6 +3185,9 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
             befund.querySelector('li:last-child').getBoundingClientRect().bottom>befund.getBoundingClientRect().bottom+1)){
           document.title='Aufgabenhinweis bei 1440 px verdeckt';return false;
         }
+        if(feld.clientWidth===1440 && (gruppe.clientHeight>180 || befund.clientHeight>90)){
+          document.title='Aufgaben zu hoch';return false;
+        }
         const punkte=messen();
         if(!start)start=punkte;
         if(punkte.some((y,i)=>Math.abs(y-start[i])>1) || feld.scrollWidth>feld.clientWidth+1 ||
@@ -3305,6 +3308,17 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
         }
         platte.lastElementChild.click();
       }
+      if(n===0){
+        const rand=document.querySelector('.meldungen').getBoundingClientRect();
+        const link=document.querySelector('.meldungen small').getBoundingClientRect();
+        if(link.left-rand.left<3 || rand.right-link.right<3 || rand.bottom-link.bottom<3){
+          document.title='Rahmen der Anleitung abgeschnitten';return;
+        }
+        const platte=document.querySelector('.instrumente').getBoundingClientRect();
+        const oben=document.querySelector('.vumeter').getBoundingClientRect().top-platte.top;
+        const unten=platte.bottom-document.querySelector('.zaehlwerk').getBoundingClientRect().bottom;
+        if(Math.abs(oben-unten)>1){document.title='Instrumente nicht mittig';return;}
+      }
       const xy=ort();
       if(!n)ausgang=xy;
       if(!document.querySelector('.instrumente').dataset.ablesung || !document.querySelector('.anzeigerahmen')){document.title='Skript fehlt';return;}
@@ -3338,6 +3352,10 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     <header><div class="kopfrahmen"><h1 class="nav-marke"><a href="/">DepotSchlopf</a></h1></div></header>
     <div id="teil"><section><h2><a href="/echt/">Echtgeld</a></h2></section></div>
     <a href='#probe'>Zum Ziel</a><a href='#fehlt'>Fehlt</a><a href='#not-halt'>Halt</a>
+    <a href='#sec-kontakt'>Kontakt</a>
+    <details id="sec-kontakt"><summary>SEC: Kontakt eintragen</summary><p>Optional</p>
+    <form><label for="sec-kontakt-wert">Name und E-Mail für SEC-Abrufe</label>
+    <input id="sec-kontakt-wert" type="password"><button>Kontakt speichern</button></form></details>
     <section id="not-halt">Halt</section><div style="height:150vh"></div>
     <details><summary>Test</summary><section id="probe"><h2>Ziel</h2><button>Bedienung</button></section></details>
     <section id="taetigkeit"><h2>Tätigkeit</h2></section><div style="height:90vh"></div></main>
@@ -3379,6 +3397,13 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     ziel.style.cssText='';
     window.dispatchEvent(new Event('wheel'));
     if(document.querySelector('[data-ziel]'))throw Error(document.title='Abbruch');
+    links[3].click();
+    const sec=document.querySelector('#sec-kontakt');
+    const eingabe=sec.querySelector('input').getBoundingClientRect(), speichern=sec.querySelector('button').getBoundingClientRect();
+    if(!sec.open || !sec.hasAttribute('data-ziel') || sec.querySelector('.sprungknopf') ||
+       Math.abs(eingabe.height-speichern.height)>1 || sec.scrollWidth>sec.clientWidth+1 ||
+       sec.getBoundingClientRect().bottom-Math.max(eingabe.bottom,speichern.bottom)<6)
+      throw Error(document.title='Kontaktformular');
     links[2].click();
     if(document.querySelector('[data-ziel]'))throw Error(document.title='Halt');
     links[1].click();

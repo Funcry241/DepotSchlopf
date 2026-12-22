@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Fokusrahmen, Aufgabenabstände, SEC-Formular, Tonschalter und Instrumentenränder korrigieren
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/statuspanel.rs
+crates/depot_dienst/tests/update.rs
