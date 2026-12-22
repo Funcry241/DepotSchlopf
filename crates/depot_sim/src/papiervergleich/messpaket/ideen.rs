@@ -6,7 +6,29 @@ use depot_kern::liste::{als_universum, beobachtungsliste};
 struct Stichprobe(BTreeMap<Datum, Vec<i128>>);
 
 impl Stichprobe {
-    fn daten(&self) -> Option<(i128, Option<i128>)> {
+    fn getrennt(&self, n: u8) -> bool {
+        let mut ende = None;
+        for &tag in self.0.keys() {
+            if ende.is_some_and(|bis| tag < bis) || !super::XETRA.handelstag(tag) {
+                return false;
+            }
+            let mut bis = tag;
+            for _ in 0..n {
+                loop {
+                    let Some(d) = bis.plus_tage(1) else {
+                        return false;
+                    };
+                    bis = d;
+                    if super::XETRA.handelstag(bis) {
+                        break;
+                    }
+                }
+            }
+            ende = Some(bis);
+        }
+        true
+    }
+    fn daten(&self, horizont: u8) -> Option<(i128, Option<i128>)> {
         // Hundertstel Basispunkte, gleiches Gewicht je Einstiegstag.
         let tage = self
             .0
@@ -26,14 +48,14 @@ impl Stichprobe {
             .copied()
             .try_fold(0i128, i128::checked_add)?
             .checked_div_euclid(n)?;
-        if n < 2 {
+        if n < 20 || !self.getrennt(horizont) {
             return Some((mittel, None));
         }
         let q = tage.iter().try_fold(0i128, |s, v| {
             s.checked_add(v.checked_sub(mittel)?.checked_pow(2)?)
         })?;
         let var = q
-            .checked_mul(196 * 196)?
+            .checked_mul(210 * 210)?
             .checked_div(n.checked_mul(n.checked_sub(1)?)?)?;
         Some((
             mittel,
@@ -41,8 +63,8 @@ impl Stichprobe {
         ))
     }
 
-    fn text(&self) -> Option<String> {
-        let (m, r) = self.daten()?;
+    fn text(&self, horizont: u8) -> Option<String> {
+        let (m, r) = self.daten(horizont)?;
         let band = if let Some(r) = r {
             format!(
                 "{} bis {}",
@@ -53,7 +75,7 @@ impl Stichprobe {
             "offen".into()
         };
         Some(format!(
-            "{} Ideen an {} Tagen · Ø {} · 95-%-Band {band}",
+            "{} Ideen an {} Tagen · Ø {} · 95-%-Band (Näherung) {band}",
             self.0.values().map(Vec::len).sum::<usize>(),
             self.0.len(),
             prozent(m.div_euclid(100))
@@ -167,11 +189,12 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
     let mut z = vec![format!(
         "R2-Ideen gegen EUNL · {gekauft} gekauft · Limit verfehlt {limit} · Platz belegt {platz} · sonstige Ausfälle {sonst} · Einstieg offen {ausstehend}"
     )];
+    z.push("Band erst ab 20 getrennten Einstiegstagen ohne überlappende Zeiträume. Netto nur mit belegten Modellkosten.".into());
     for (n, f) in fenster {
         z.push(format!(
             "{n} Xetra-Tage · brutto {} · nach Modellkosten {}",
-            offen(f.brutto.text()),
-            offen(f.netto.text())
+            offen(f.brutto.text(n)),
+            offen(f.netto.text(n))
         ));
     }
     Some(z)
@@ -183,10 +206,29 @@ fn zwei_ideen_ein_cluster() -> Result<(), String> {
     let mut f = Fenster::default();
     f.erfasse(tag, 100, Some(25));
     f.erfasse(tag, 300, Some(25));
-    assert_eq!(f.brutto.daten(), Some((20000, None)));
-    assert_eq!(f.netto.daten(), Some((17500, None)));
+    assert_eq!(f.brutto.daten(5), Some((20000, None)));
+    assert_eq!(f.netto.daten(5), Some((17500, None)));
     f.erfasse(tag.plus_tage(3).ok_or("Tag")?, 400, None);
-    assert_eq!(f.brutto.daten(), Some((30000, Some(19600))));
+    assert_eq!(f.brutto.daten(5), Some((30000, None)));
     assert_eq!(f.netto.0.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn band_nur_fuer_getrennte_fenster() -> Result<(), String> {
+    let mut s = Stichprobe::default();
+    let mut d = Datum::neu(2026, 1, 5).ok_or("Tag")?;
+    for i in 0..20 {
+        s.0.insert(d, vec![if i % 2 == 0 { 100 } else { -100 }]);
+        if i == 18 {
+            assert_eq!(s.daten(5).and_then(|v| v.1), None);
+        }
+        d = d.plus_tage(14).ok_or("Tag")?;
+        while !super::XETRA.handelstag(d) {
+            d = d.plus_tage(1).ok_or("Tag")?;
+        }
+    }
+    assert!(s.daten(5).and_then(|v| v.1).is_some());
+    assert_eq!(s.daten(20).and_then(|v| v.1), None);
     Ok(())
 }

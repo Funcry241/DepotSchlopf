@@ -85,7 +85,7 @@ fn paar(m: &Messung, rang: bool) -> Option<String> {
     }
     let (sigma, x) = streuung(&d)?;
     Some(format!(
-        "Nachweisbar ab etwa {} p.a. Vorsprung ({} Xetra-Tage, σ täglich {})",
+        "Rechnerische Schwelle bei t = 1,75 · {} p.a. (bisher {} Xetra-Tage, σ täglich {}), keine Aussage zur Trefferchance",
         zahl(x),
         d.len(),
         zahl(sigma)

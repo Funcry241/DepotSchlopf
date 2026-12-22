@@ -1084,10 +1084,10 @@ mod tests {
     }
 
     #[test]
-    fn p1_wochenblick_kostet_nur_die_erste_erstmeinung() -> Result<(), String> {
+    fn p1_wochenblick_nach_fehlversuch_mit_beiden_beratern() -> Result<(), String> {
         mit_journal("p1-blick", |ort, j| {
             ergaenze(ort, j.stand(), zeit(21, 9)?)?;
-            for (d, beginn, ende) in [(21, 0, 2), (22, 2, 4)] {
+            for (d, beginn, ende) in [(21, 0, 2), (22, 2, 4), (23, 4, 6)] {
                 let tag = tag(d)?;
                 j.begruende(tag, "Schattenberatung", &format!("v1 Beginn 1 {beginn}"))
                     .map_err(|e| format!("{e:?}"))?;
@@ -1101,20 +1101,42 @@ mod tests {
                         .abrechnung(110, 40)
                         .ok_or("Kosten")?;
                     j.rechne_ki_ab(&a).map_err(|e| format!("{e:?}"))?;
+                    if d == 21 {
+                        continue;
+                    }
                     j.begruende(tag, "Schattenphase", &format!("v1 1 {topf} Erstmeinung"))
+                        .map_err(|e| format!("{e:?}"))?;
+                }
+                if d != 21 {
+                    j.begruende(tag, "Schattenphase", "v1 1 A Gemeinsam")
+                        .map_err(|e| format!("{e:?}"))?;
+                    let bereit = zeit(d, 12)?.sekunden();
+                    j.begruende(
+                        tag,
+                        "Schattenkandidat",
+                        &format!("v2 1 A Gemeinsam DE0005557508 3500 6 9500 - - - {bereit}"),
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let z = Boerse::Xetra.schluss(tag).ok_or("Zeit")?;
+                    let k = Kurs::neu(Cent(9400), "EUR", tag, z, Herkunft::Quelle)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let id = Isin::neu("DE0005557508").map_err(|e| format!("{e:?}"))?;
+                    j.belege_kurs(&KursBeleg::neu("test", z, b"Kurs", id, k)?)
                         .map_err(|e| format!("{e:?}"))?;
                 }
                 j.begruende(tag, "Schattenberatung", &format!("v1 Ende 1 {ende}"))
                     .map_err(|e| format!("{e:?}"))?;
                 beleg(j, d, 12000)?;
             }
-            let z = zeit(23, 9)?;
+            let z = zeit(24, 9)?;
             ergaenze(ort, j.stand(), z)?;
-            let s = bericht(ort, j.stand(), z, tag(21)?, tag(22)?);
+            let s = bericht(ort, j.stand(), z, tag(21)?, tag(23)?);
             let zeile = s.lines().find(|l| l.contains("R2-E")).ok_or("R2-E fehlt")?;
             assert!(
-                zeile.contains("Erstmeinungen 1")
-                    && zeile.contains("KI 0,01 €")
+                zeile.contains("gemeinsame Beschlüsse 1")
+                    && zeile.contains("KI 0,04 €")
+                    && zeile.contains("Fehlversuche 1")
+                    && zeile.contains("Orders 2")
                     && zeile.contains("KI 1,50 €"),
                 "{zeile}"
             );

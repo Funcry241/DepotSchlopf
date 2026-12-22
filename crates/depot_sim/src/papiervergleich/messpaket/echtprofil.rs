@@ -8,78 +8,67 @@ use crate::{
     schattenkandidaten::{self as sk, Kandidat, Phase},
 };
 use depot_journal::{KiZweck, ki_einstellungen::KiKontobereich};
-use depot_kern::{
-    Preis, TopfId, liste::papierorder_schluss, messlatte::ibkr::PAPIER_LANGFRIST as P,
-};
+use depot_kern::{Preis, liste::papierorder_schluss, messlatte::ibkr::PAPIER_LANGFRIST as P};
 use depot_regelwerk::langfrist::{self, Entscheidung, Lage};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
 struct Blick {
+    gemeinsam: bool,
     ideen: Vec<Kandidat>,
     kosten: Option<Cent>,
 }
 
-fn blicke(stand: &Stand, von: Datum, bis: Datum) -> Option<BTreeMap<Datum, Option<Blick>>> {
+fn laufkosten(stand: &Stand, lauf: &sk::Beratungslauf) -> Option<Cent> {
     let ki = stand.ki();
+    let mut summe = Cent::NULL;
+    let mut belegt = false;
+    for nr in lauf.buchungen.clone() {
+        let buch = ki.buchungen().get(nr)?;
+        if ki.buchungsbereich(nr)? != KiKontobereich::Papier {
+            continue;
+        }
+        let (zweck, fertig) = ki.buchungsbeleg(nr)?;
+        if zweck == KiZweck::Simulation {
+            continue;
+        }
+        if !fertig || buch.datum != lauf.tag {
+            return None;
+        }
+        belegt = true;
+        summe = summe.checked_add(buch.reserviert)?;
+    }
+    belegt.then_some(summe)
+}
+
+fn blicke(stand: &Stand, von: Datum, bis: Datum) -> BTreeMap<Datum, Vec<Blick>> {
     let phasen: BTreeSet<_> = sk::phasenbelege(stand)
         .into_iter()
-        .filter(|p| p.phase == Phase::Erstmeinung)
-        .map(|p| (p.tag, p.lauf, p.topf))
+        .filter(|p| p.phase == Phase::Gemeinsam)
+        .map(|p| (p.tag, p.lauf))
         .collect();
     let mut ideen = BTreeMap::new();
-    for k in sk::kandidaten(stand)
-        .into_iter()
-        .filter(|k| k.phase == Phase::Erstmeinung)
-    {
+    for k in super::belege::gemeinsame_ideen(stand, von).1 {
         if let Some(l) = k.lauf {
-            ideen
-                .entry((k.tag, l, k.topf))
-                .or_insert_with(Vec::new)
-                .push(k);
+            ideen.entry((k.tag, l)).or_insert_with(Vec::new).push(k);
         }
     }
     let mut tage = BTreeMap::new();
     let mut laeufe = sk::beratungslaeufe(stand);
     laeufe.sort_by_key(|l| l.buchungen.start);
     for l in laeufe.into_iter().filter(|l| (von..=bis).contains(&l.tag)) {
-        if tage.contains_key(&l.tag) {
+        let key = (l.tag, l.lauf);
+        let gemeinsam = phasen.contains(&key);
+        if !gemeinsam && l.buchungen.is_empty() {
             continue;
         }
-        let mut auswahl = None;
-        for nr in l.buchungen {
-            let buch = ki.buchungen().get(nr)?;
-            if buch.datum != l.tag || ki.buchungsbereich(nr) != Some(KiKontobereich::Papier) {
-                continue;
-            }
-            if let Some((KiZweck::Erstmeinung, fertig)) = ki.buchungsbeleg(nr) {
-                let topf = [TopfId::A, TopfId::B]
-                    .into_iter()
-                    .find(|t| t.berater() == buch.berater)?;
-                auswahl = Some((topf, fertig.then_some(buch.reserviert)));
-                break;
-            }
-        }
-        let Some((topf, kosten)) = auswahl else {
-            if phasen.iter().any(|(t, r, _)| (*t, *r) == (l.tag, l.lauf)) {
-                return None;
-            }
-            continue;
-        };
-        let key = (l.tag, l.lauf, topf);
-        if !phasen.contains(&key) {
-            tage.insert(l.tag, None);
-            continue;
-        }
-        tage.insert(
-            l.tag,
-            Some(Blick {
-                ideen: ideen.remove(&key).unwrap_or_default(),
-                kosten,
-            }),
-        );
+        tage.entry(l.tag).or_insert_with(Vec::new).push(Blick {
+            gemeinsam,
+            ideen: ideen.remove(&key).unwrap_or_default(),
+            kosten: laufkosten(stand, &l),
+        });
     }
-    Some(tage)
+    tage
 }
 
 #[derive(Default)]
@@ -128,6 +117,8 @@ struct Schatten {
     plan: BTreeMap<Datum, Vec<Kandidat>>,
     fremd: usize,
     blick: usize,
+    fehler: usize,
+    unvollstaendig: usize,
 }
 
 impl Schatten {
@@ -254,8 +245,15 @@ impl Schatten {
                 self.fremd = self.fremd.checked_add(1)?;
                 continue;
             }
-            let ab = k.bereit_ab.filter(|z| z.frankfurt_tag() == Some(tag))?;
-            let datum = papierorder_schluss(&k.isin, ab)?.frankfurt_tag()?;
+            let datum = k
+                .bereit_ab
+                .filter(|z| z.frankfurt_tag() == Some(tag))
+                .and_then(|ab| papierorder_schluss(&k.isin, ab))
+                .and_then(depot_kern::Zeitpunkt::frankfurt_tag);
+            let (Some(datum), Some(_)) = (datum, k.limit.filter(|l| *l > Cent::NULL)) else {
+                self.unvollstaendig = self.unvollstaendig.checked_add(1)?;
+                continue;
+            };
             self.plan.entry(datum).or_default().push(k);
         }
         Some(())
@@ -285,7 +283,7 @@ fn variante(abstand: Cent, handel: Cent, ki: Cent, n: usize) -> Option<String> {
 
 pub(super) fn messen(stand: &Stand, m: &Messung, b: &Belege) -> Option<String> {
     let ende = m.tage.last()?;
-    let mut tage = blicke(stand, m.start, ende.tag)?;
+    let mut tage = blicke(stand, m.start, ende.tag);
     let etf = Isin::neu(P.etf_isin).ok()?;
     let mut s = Schatten::default();
     let mut wochen = BTreeSet::new();
@@ -298,12 +296,18 @@ pub(super) fn messen(stand: &Stand, m: &Messung, b: &Belege) -> Option<String> {
         let anlass = s.ausstieg(b, tag, &etf)?;
         while ab <= tag {
             monate.insert((ab.jahr(), ab.monat()));
-            if let Some(blick) = tage.remove(&ab) {
+            if let Some(versuche) = tage.remove(&ab) {
                 let montag = ab.plus_tage(1i64.checked_sub(i64::from(ab.wochentag()?))?)?;
-                if wochen.insert(montag) || (ab == tag && anlass) {
-                    let blick = blick?;
-                    ki = ki.and_then(|c| c.checked_add(blick.kosten?));
-                    s.vormerken(ab, blick)?;
+                if !wochen.contains(&montag) || (ab == tag && anlass) {
+                    for blick in versuche {
+                        ki = ki.and_then(|c| c.checked_add(blick.kosten?));
+                        if blick.gemeinsam {
+                            wochen.insert(montag);
+                            s.vormerken(ab, blick)?;
+                            break;
+                        }
+                        s.fehler = s.fehler.checked_add(1)?;
+                    }
                 }
             }
             ab = ab.plus_tage(1)?;
@@ -324,8 +328,10 @@ pub(super) fn messen(stand: &Stand, m: &Messung, b: &Belege) -> Option<String> {
     let rechnung = |c| variante(abstand, s.bilanz.summe()?, c, m.tage.len());
     let orders = s.bilanz.kauf.checked_add(s.bilanz.verkauf)?;
     Some(format!(
-        "Orders {orders} · Erstmeinungen {} · nicht im Echtprofil {} · Orderbudget blockiert {} · gebucht {} · Monatsbudget {}",
+        "Orders {orders} · gemeinsame Beschlüsse {} · Fehlversuche {} · ohne Limit oder Zeitpunkt {} · nicht im Echtprofil {} · Orderbudget blockiert {} · gebucht {} · Monatsbudget {}",
         s.blick,
+        s.fehler,
+        s.unvollstaendig,
         s.fremd,
         s.orders.abgelehnt,
         offen(ki.and_then(rechnung)),
@@ -336,6 +342,7 @@ pub(super) fn messen(stand: &Stand, m: &Messung, b: &Belege) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use depot_kern::TopfId;
     #[test]
     fn budget_und_erstkauf() -> Result<(), String> {
         let d = Datum::neu(2026, 12, 18).ok_or("Datum")?;
@@ -360,7 +367,7 @@ mod tests {
             tag,
             lauf: Some(1),
             topf: TopfId::A,
-            phase: Phase::Erstmeinung,
+            phase: Phase::Gemeinsam,
             isin: id.clone(),
             ziel_bp: 1000,
             stueck: Some(3),
@@ -378,10 +385,27 @@ mod tests {
         );
         s.aktie(&b, tag, &k).ok_or("Kauf")?;
         assert_eq!(s.depot.positionen.get(&id).map(|p| p.rest), Some(60));
+        let mut ohne_limit = k.clone();
+        ohne_limit.limit = None;
+        let mut ohne_zeit = k.clone();
+        ohne_zeit.bereit_ab = None;
+        s.vormerken(
+            tag,
+            Blick {
+                gemeinsam: true,
+                ideen: vec![ohne_limit, ohne_zeit, k.clone()],
+                kosten: Some(Cent(1)),
+            },
+        )
+        .ok_or("Plan")?;
+        assert_eq!(s.unvollstaendig, 2);
+        assert_eq!(s.plan.values().flatten().count(), 1);
+        s.plan.clear();
         k.isin = Isin::neu("US0378331005").map_err(|e| format!("{e:?}"))?;
         s.vormerken(
             tag,
             Blick {
+                gemeinsam: true,
                 ideen: vec![k],
                 kosten: Some(Cent(1)),
             },
