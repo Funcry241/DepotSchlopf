@@ -823,3 +823,87 @@ fn betriebsstand_trennt_papierplan_und_kontobestaetigung() -> Result<(), String>
     assert!(!pfad.join("journal.txt").exists());
     Ok(())
 }
+
+#[test]
+fn generalprobe_bei_einrichtung_ist_lokal_und_ohne_auftrag() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = ordner()?;
+    let d = dienst(ort.clone(), false);
+    let t = donnerstag(11, 0)?;
+    let abruf = || get(&d, "/echt/einrichtung", t);
+    assert!(abruf().contains("Kein Echtkonto zugeordnet"));
+    let b = Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    b.belege_gatewaykontoart(t, Some("CASH"))
+        .map_err(|e| e.to_string())?;
+    for _ in 0..2 {
+        let html = abruf();
+        let probe = html
+            .split_once("id=\"generalprobe\"")
+            .and_then(|(_, h)| h.split_once("</details>"))
+            .ok_or("Keine Generalprobe")?
+            .0;
+        for text in [
+            "Cash bestätigt",
+            "Offen · Echtjournal abgeschlossen",
+            "Kein Echtabgleich im verfügbaren Verlauf",
+            "Papierkonto",
+            "Persönliche Freigabe",
+            "Technische v2-Abnahme",
+        ] {
+            assert!(probe.contains(text), "{text}");
+        }
+        for text in ["U61723", TOKEN, "<form", "<button", "/ausfuehren"] {
+            assert!(!probe.contains(text));
+        }
+    }
+    assert!(d.sperre().laufend.is_none());
+    assert!(d.sperre().warteschlange.is_empty());
+    assert!(!b.daten().join("journal.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn handelsgruende_ueberstehen_dienstneustart() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let t = donnerstag(11, 0)?;
+    let sek = t.sekunden();
+    let id = format!("{sek}-7");
+    for (ausgang, grund, erwartet) in [
+        (
+            "ok",
+            "EUNL halten. Kein Auftrag erforderlich. Auftragsfenster ausgeschöpft.",
+            "Halten · Auftragsfenster ausgeschöpft.",
+        ),
+        (
+            "fehler",
+            "Verlustgrenze erreicht. Echtgeld angehalten.",
+            "Halt · Verlustgrenze erreicht",
+        ),
+    ] {
+        let ort = ordner()?;
+        let daten = ort.join("daten");
+        Bereich::<Echt>::einrichten(&daten, "U61723").map_err(|e| e.to_string())?;
+        let protokolle = daten.join("protokolle");
+        fs::create_dir_all(&protokolle).map_err(|e| e.to_string())?;
+        let lauf = format!("{id};ibkr_echthandel;zeitplan;{sek}");
+        fs::write(
+            daten.join("dienst_verlauf.txt"),
+            format!("verlauf-v1;start;{lauf}\nverlauf-v1;ende;{lauf};{sek};{ausgang}\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        fs::write(
+            protokolle.join(format!("{id}.log")),
+            format!("[{t}] [IBKR-Echt] {grund}\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        let d = dienst(ort, false);
+        let html = get(&d, "/echt/depot", t);
+        assert!(html.contains(erwartet), "{erwartet}");
+        assert!(html.contains("id=\"echt-handelspruefungen\""));
+        if ausgang == "ok" {
+            assert!(html.contains("EUNL halten · kein Auftrag erforderlich"));
+        }
+        assert!(d.sperre().warteschlange.is_empty());
+    }
+    Ok(())
+}

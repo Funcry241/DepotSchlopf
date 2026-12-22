@@ -237,7 +237,10 @@ fn verlaufswerte(stand: &Stand, tag: Datum) -> Option<(Cent, Cent)> {
     Some((letzter, hoch))
 }
 
-fn entscheidung(sender: &Sender<'_>, tag: Datum) -> Result<Entscheidung, &'static str> {
+fn entscheidung(
+    sender: &Sender<'_>,
+    tag: Datum,
+) -> Result<(Entscheidung, &'static str), &'static str> {
     let s = &sender.sitzung;
     let bestand = sender
         .auszug
@@ -271,15 +274,16 @@ fn entscheidung(sender: &Sender<'_>, tag: Datum) -> Result<Entscheidung, &'stati
     {
         return Err(STOP);
     }
-    let mut entscheidung = langfrist::entscheide(&lage).ok_or(STOP)?;
+    let (mut entscheidung, mut grund) = langfrist::mit_grund(&lage).ok_or(STOP)?;
     if !s.stand.echtfenster_frei(tag) && matches!(entscheidung, Entscheidung::Auftrag(_)) {
         entscheidung = Entscheidung::Halten;
+        grund = "EUNL halten. Kein Auftrag erforderlich. Auftragsfenster ausgeschöpft.";
     }
     let text = format!("echt-wert-v1;{}", wert.0);
     if j.stand().beobachtungen().last() != Some(&(tag, text.clone())) {
         j.beobachte(tag, &text).map_err(|_| STOP)?;
     }
-    Ok(entscheidung)
+    Ok((entscheidung, grund))
 }
 
 /// Ohne aktuellen Nachweis ist nur der Wiederanlauf möglich. Die erneute
@@ -345,12 +349,13 @@ pub fn lauf(
     };
     sender.pruefe().map_err(|_| STOP)?;
     let tag = jetzt.frankfurt_tag().ok_or(STOP)?;
-    let auftrag = match entscheidung(&sender, tag)? {
+    let (wahl, grund) = entscheidung(&sender, tag)?;
+    let auftrag = match wahl {
         Entscheidung::Halt => {
             depot_journal::bereichshalt::setzen(b.daten()).map_err(|_| STOP)?;
             return Err("Verlustgrenze erreicht. Echtgeld angehalten.");
         }
-        Entscheidung::Halten => return Ok("EUNL halten. Kein Auftrag erforderlich."),
+        Entscheidung::Halten => return Ok(grund),
         Entscheidung::Auftrag(a) => a,
     };
     let frist = depot_sammler::jetzt()

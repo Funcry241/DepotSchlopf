@@ -2,6 +2,7 @@
 //! Kein Teil dieses Moduls wird vom Zeitplan oder vom Versand als Freigabe benutzt.
 mod auftrag;
 pub(crate) mod betriebsstand;
+mod generalprobe;
 mod kontoschritt;
 pub(crate) use kontoschritt::{Kontoschritt, letzter_kontakt};
 #[cfg(test)]
@@ -435,6 +436,41 @@ impl Belege {
         }
     }
 
+    // Nur bereits erhobene Befunde. Keine zweite Gateway-Abfrage, keine Freigabe.
+    fn startdetails(&self) -> String {
+        let lesen = match self.gateway.lesen {
+            _ if self.fehler => "Nicht sicher feststellbar",
+            Some(true) => "Eingeschaltet",
+            Some(false) => "Ausgeschaltet",
+            None => "Nicht bestätigt",
+        };
+        let zeitplan = match self.plan {
+            Zeitplan::An => "Eingeschaltet",
+            Zeitplan::Aus => "Ausgeschaltet",
+            Zeitplan::Fehler => "Gestört",
+        };
+        let halt = match (self.gateway.halt, self.fehler) {
+            (true, _) => "Gesperrt",
+            (_, true) => "Nicht sicher feststellbar",
+            _ => "Kein Bereichshalt festgestellt",
+        };
+        let journal = match self.journal {
+            Journalstand::Fehlt => "Erster Abgleich fehlt",
+            Journalstand::Unlesbar => "Nicht lesbar",
+            Journalstand::Offen => "Auftrag offen · nur lesender Abgleich",
+            Journalstand::Ungeklaert => "Versand ungeklärt · keine Order erneut aufgeben",
+            Journalstand::Abgeschlossen => "Kein offener Auftrag im Journal",
+        };
+        format!(
+            r#"<details id="startdetails"><summary>Startprüfung im Detail</summary>
+            <dl><dt><a href="/echt/einrichtung#echt-gateway">Automatischer Leseabgleich</a></dt><dd>{lesen}</dd>
+            <dt>Zeitplan</dt><dd>{zeitplan}</dd>
+            <dt>Bereichshalt</dt><dd>{halt}</dd>
+            <dt><a href="/echt/depot">Auftragsjournal</a></dt><dd>{journal}</dd></dl>
+            <p>Der Leseabgleich erteilt keine Handelsfreigabe. Die persönliche Freigabe gilt für den geprüften Programmstand. Vor jeder Order gelten weitere Prüfungen.</p></details>"#
+        )
+    }
+
     fn weg(&self, status: &Anzeige) -> String {
         let papier = if self.lauf != Dienstlauf::Leerlauf {
             ("aus", "Prüfung nach dem laufenden Vorgang")
@@ -522,8 +558,9 @@ impl Belege {
         ]
         .concat();
         let schritt = self.schritt(status);
+        let details = self.startdetails();
         format!(
-            r#"<div class="echtweg" id="echtweg"><h3>Weg zum Echtgeld</h3><div class="echtfelder">{felder}</div><p>{}{schritt}</p></div>"#,
+            r#"<div class="echtweg" id="echtweg"><h3>Weg zum Echtgeld</h3><div class="echtfelder">{felder}</div><p>{}{schritt}</p>{details}<p><a href="/echt/einrichtung#generalprobe">Generalprobe ansehen</a></p></div>"#,
             maskiere(status.grund)
         )
     }
