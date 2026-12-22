@@ -7,9 +7,17 @@ Die C2-Proben laufen über die Auftragsstelle im aktiven, geprüften DepotSchlop
 ## Voraussetzungen
 
 - IB Gateway im Papiermodus anmelden. API-Socketzugriff auf Port 4002 und Einzelaufträge für das Papierkonto zulassen. Die Auftragsstelle verwendet Client-ID 357.
-- In DepotSchlopf das passende Papierkonto und dessen Basiswährung, Tarif und Wertpapierrechte bestätigen. Derselbe Programmstand braucht einen erfolgreichen, frischen Papierabgleich für den laufenden Dienststart.
+- In DepotSchlopf das passende Papierkonto auswählen und die offenen Angaben im Abschnitt „IBKR-Kontoangaben für Papierproben“ prüfen. Derselbe Programmstand braucht einen erfolgreichen, frischen Papierabgleich für den laufenden Dienststart.
 - Die Probe findet im fortlaufenden Xetra-Handel statt. Der verzögerte Snapshot muss für den aufgelösten EUR-Kontrakt Geldkurs, Briefkurs, letzten Handel, Vortagesschluss und Zeitstempel dieses Handels liefern. Der letzte Handel darf höchstens 1.200 Sekunden zurückliegen. Fehlt der Vortagesschluss, stoppt die Vorprüfung. Die lesende Kursprobe liefert den Rohbeleg vor dem ersten Versand.
 - ISIN, Stückzahl und Limit in Cent vor dem Start prüfen. Die Grenze des festgeschriebenen Langfristprofils gilt für beide Käufe.
+
+## Welche Angaben kann das Papier-Gateway belegen?
+
+- **Basiswährung.** Beim Papierabgleich fragt der Sammler in derselben Sitzung separat [`$LEDGER`](https://www.interactivebrokers.com/docs/tws-api/doc/accounts/summary) ab. Ein EUR-Guthaben allein genügt nicht. Bei eindeutigem Basissaldo in EUR entfällt das Häkchen nach einem erfolgreichen Abgleich. Der Dienst prüft beim Speichern erneut Konto, Frankfurter Kalendertag und Dienstgeneration. Vor einer Probe muss das Gateway die automatisch übernommene Währung erneut belegen. Meldet es nur `BASE`, bleibt die manuelle Bestätigung möglich. Widersprüche oder Abruffehler blockieren den Abgleich.
+- **Tarif.** [Tiered ist die Voreinstellung neuer Papierkonten](https://www.interactivebrokers.com/support/faq/content/change-commission-structure-paper-trading-51685899). Nur für Papierproben übernimmt DepotSchlopf diesen Standard ohne Häkchen und speichert ihn als `tiered-annahme`. Das Gateway bestätigt den individuellen Tarif damit nicht. Bei abweichendem Tarif keine Papierproben starten. Der Preisplan des Echtgeldkontos oder eine einzelne Provision belegen ihn nicht. Die Gebührengrenze bleibt bei 2,18 € je Order.
+- **Aktien und ETFs.** Die [Handelsberechtigungen des zugehörigen Echtgeldkontos](https://www.interactivebrokers.com/support/faq/content/have-different-trading-permissions-paper-23298988) gelten auch im Papierkonto. Im Client Portal unter Einstellungen → Handel → Handelsberechtigungen prüfen. Nur bestätigte Rechte für die benötigten Produkte und Märkte angeben. Kurs und Börsenzuordnung reichen dafür nicht.
+
+DepotSchlopf startet dafür weder eine zweite Handelssitzung noch eine Testorder. Die Handelsrechte bleiben kontogebunden zu bestätigen. Bei Änderungen das Profil vor weiteren Proben neu prüfen. Ein Kontowechsel entwertet die Bestätigung. Keine dieser Angaben erteilt eine persönliche Echtgeldfreigabe.
 
 ## Probe und Wiederanlauf
 

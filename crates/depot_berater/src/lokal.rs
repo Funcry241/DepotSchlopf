@@ -231,7 +231,18 @@ fn analyse(modell: &str, weiter: bool, sparsam: bool) -> Result<String, &'static
         return Err("kontext");
     }
     let inhalt = vollstaendige_antwort(&antwort).ok_or("format")?;
-    Ok(format!("{{\"antwort\":{}}}", zitiere(inhalt)))
+    Ok(mit_ladezeit(&antwort, inhalt, ""))
+}
+
+fn mit_ladezeit(antwort: &Json, inhalt: &str, zusatz: &str) -> String {
+    let ns = antwort
+        .feld("load_duration")
+        .and_then(Json::anzahl)
+        .map_or_else(|| "null".to_owned(), |v| v.to_string());
+    format!(
+        r#"{{"antwort":{},"lade_ns":{ns}{zusatz}}}"#,
+        zitiere(inhalt)
+    )
 }
 
 fn vollstaendige_antwort(antwort: &Json) -> Option<&str> {

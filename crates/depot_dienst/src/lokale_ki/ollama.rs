@@ -16,6 +16,11 @@ pub(super) fn befehl(
     aufrufen(start, modus, modell, eingabe, None)
 }
 
+pub(super) struct Modell {
+    pub alias: String,
+    pub quelle: String,
+    pub gross: bool,
+}
 pub(super) fn aufrufen(
     start: &LokaleKiStart,
     modus: &str,
@@ -23,6 +28,20 @@ pub(super) fn aufrufen(
     eingabe: Option<&str>,
     abbruch: Option<&AtomicBool>,
 ) -> Result<Json, &'static str> {
+    aufrufen_bis(start, modus, modell, eingabe, abbruch, Duration::MAX)
+}
+pub(super) fn aufrufen_bis(
+    start: &LokaleKiStart,
+    modus: &str,
+    modell: Option<&str>,
+    eingabe: Option<&str>,
+    abbruch: Option<&AtomicBool>,
+    rest: Duration,
+) -> Result<Json, &'static str> {
+    let seit = Instant::now();
+    if rest.is_zero() {
+        return Err("frist");
+    }
     if abbruch.is_some_and(|a| a.load(Ordering::Acquire)) {
         return Err("abbruch");
     }
@@ -47,7 +66,8 @@ pub(super) fn aufrufen(
             "modellpflege" => Duration::from_secs(63 * 60),
             "temperatur" | "status" | "entladen" | "versionsprobe" => Duration::from_secs(5),
             _ => Duration::from_secs(92),
-        },
+        }
+        .min(rest.saturating_sub(seit.elapsed())),
     )?;
     if aus.len() > 160_000 {
         return Err("programm");
@@ -213,7 +233,7 @@ impl Server {
         start: &LokaleKiStart,
         klasse: &str,
         flag: &AtomicBool,
-    ) -> Result<(Self, LokaleKiStart, String, String), &'static str> {
+    ) -> Result<(Self, LokaleKiStart, Modell), &'static str> {
         let versionen = aufrufen(start, "laufzeit", None, None, Some(flag))?;
         let zuerst = versionen
             .feld("laufzeit")
@@ -238,14 +258,22 @@ impl Server {
         tag: &str,
         klasse: &str,
         flag: &AtomicBool,
-    ) -> Result<(Self, LokaleKiStart, String, String), &'static str> {
+    ) -> Result<(Self, LokaleKiStart, Modell), &'static str> {
         let mut server = Self::default();
         let aktiv = server.starten(start, tag, flag)?;
         let modell = aufrufen(&aktiv, "modellpflege", Some(klasse), None, Some(flag))?;
         let alias = modell.feld("modell").and_then(Json::text).ok_or("modell")?;
         let quelle = modell.feld("quelle").and_then(Json::text).ok_or("modell")?;
         aufrufen(start, "aktivieren", Some(tag), None, Some(flag))?;
-        Ok((server, aktiv, alias.to_owned(), quelle.to_owned()))
+        Ok((
+            server,
+            aktiv,
+            Modell {
+                alias: alias.to_owned(),
+                quelle: quelle.to_owned(),
+                gross: modell.feld("gross").and_then(Json::wahr) == Some(true),
+            },
+        ))
     }
     pub fn stoppen(mut self) -> Result<(), &'static str> {
         self.stoppe_kind()

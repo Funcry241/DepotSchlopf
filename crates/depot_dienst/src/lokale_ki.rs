@@ -307,8 +307,8 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let messung = a.gpu.text();
-        if !messung.is_empty() {
-            let _ = write!(html, "<p>{}</p>", maskiere(&messung));
+        for zeile in messung.lines() {
+            let _ = write!(html, "<p>{}</p>", maskiere(zeile));
         }
         match a.betrieb {
             Betrieb::Analysiert => {
@@ -424,13 +424,17 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
     if let Some(t) = zeit {
         let _ = writeln!(s, "Zuletzt geprüft · {t}");
     }
-    if let Some((t, n, rest, ms)) = fortschritt::lesen(&daten).first()
+    let werte = fortschritt::lesen(&daten);
+    if let Some((t, n, rest, ms)) = werte.first()
         && *t <= jetzt
     {
         let _ = writeln!(
             s,
             "Letzter produktiver Lauf · {t} · {n} Belege ausgewertet · damals {rest} offen · {ms} ms"
         );
+        if werte.len() > 1 && werte.iter().all(|w| w.0 <= jetzt) {
+            let _ = writeln!(s, "{}", fortschritt::trend(&werte));
+        }
     } else {
         s.push_str("Produktiver Lauf nicht belegt.\n");
     }

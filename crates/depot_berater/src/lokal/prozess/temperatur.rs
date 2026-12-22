@@ -1,4 +1,4 @@
-//! Nur Zahlen aus der lokalen nvidia-smi-Ausgabe weiterreichen, keine Kennungen.
+//! Nur Messwerte und bekannte Modellnamen aus der lokalen nvidia-smi-Ausgabe weiterreichen, keine Kennungen.
 fn feld<'a>(s: &'a str, name: &str) -> Option<&'a str> {
     let (_, rest) = s.split_once(&format!("<{name}>"))?;
     rest.split_once(&format!("</{name}>"))
@@ -24,6 +24,11 @@ fn leistung(gpu: &str) -> Option<i32> {
 }
 
 fn karte(gpu: &str) -> Option<String> {
+    let name = match feld(gpu, "product_name") {
+        Some("Tesla P40" | "NVIDIA Tesla P40") => "Tesla P40",
+        Some("NVIDIA GeForce RTX 3070" | "GeForce RTX 3070") => "RTX 3070",
+        _ => "NVIDIA",
+    };
     let block = feld(gpu, "temperature")?;
     let c = |name| zahl(block, name, "C");
     let temp = c("gpu_temp").filter(|v| (1..=150).contains(v))?;
@@ -42,7 +47,7 @@ fn karte(gpu: &str) -> Option<String> {
     let luefter = zahl(gpu, "fan_speed", "%").filter(|v| (0..=200).contains(v));
     let wert = |n: Option<i32>| n.map_or_else(|| "null".to_owned(), |v| v.to_string());
     Some(format!(
-        r#"{{"grad":{temp},"stopp":{stopp},"watt":{},"luefter":{}}}"#,
+        r#"{{"name":"{name}","grad":{temp},"stopp":{stopp},"watt":{},"luefter":{}}}"#,
         wert(leistung(gpu)),
         wert(luefter)
     ))
@@ -67,12 +72,12 @@ mod tests {
     #[test]
     fn mehrere_karten_und_unterschiedliche_treiber() {
         let xml = r#"<attached_gpus>2</attached_gpus>
-        <gpu id="privat"><fan_speed>35 %</fan_speed><temperature><gpu_temp>66 C</gpu_temp><gpu_temp_max_gpu_threshold>82 C</gpu_temp_max_gpu_threshold></temperature><gpu_power_readings><instant_power_draw>267.12 W</instant_power_draw></gpu_power_readings></gpu>
-        <gpu id="zweite"><temperature><gpu_temp>69 C</gpu_temp><gpu_temp_tlimit>3 C</gpu_temp_tlimit></temperature><fan_speed>N/A</fan_speed></gpu>"#;
+        <gpu id="privat"><product_name>NVIDIA GeForce RTX 3070</product_name><fan_speed>35 %</fan_speed><temperature><gpu_temp>66 C</gpu_temp><gpu_temp_max_gpu_threshold>82 C</gpu_temp_max_gpu_threshold></temperature><gpu_power_readings><instant_power_draw>267.12 W</instant_power_draw></gpu_power_readings></gpu>
+        <gpu id="zweite"><product_name>Tesla P40</product_name><temperature><gpu_temp>69 C</gpu_temp><gpu_temp_tlimit>3 C</gpu_temp_tlimit></temperature><fan_speed>N/A</fan_speed></gpu>"#;
         assert_eq!(
             ausgabe(xml).as_deref(),
             Some(
-                r#"{"karten":[{"grad":66,"stopp":70,"watt":267,"luefter":35},{"grad":69,"stopp":67,"watt":null,"luefter":null}]}"#
+                r#"{"karten":[{"name":"RTX 3070","grad":66,"stopp":70,"watt":267,"luefter":35},{"name":"Tesla P40","grad":69,"stopp":67,"watt":null,"luefter":null}]}"#
             )
         );
         for schlecht in [

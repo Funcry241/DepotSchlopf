@@ -75,10 +75,10 @@ pub(super) fn frage(modell: &str) -> Result<String, &'static str> {
     let inhalt = vollstaendige_antwort(&antwort)
         .filter(|s| s.len() <= 256)
         .ok_or("format")?;
-    Ok(format!(
-        "{{\"digest\":{},\"antwort\":{}}}",
-        zitiere(&vor),
-        zitiere(inhalt)
+    Ok(super::mit_ladezeit(
+        &antwort,
+        inhalt,
+        &format!(r#","digest":{}"#, zitiere(&vor)),
     ))
 }
 

@@ -86,7 +86,7 @@ fn angenommener_lauf(
         if art == Art::LokaleKi {
             c.env("PROBE_ORT", &ort).env("PROBE_MODUS", modus).args(["-c", r#"
                 antwort() {
-                    printf '%s' '{"antwort":"{\"analyse\":[],\"meldungen\":[{\"nr\":1,\"art\":\"unternehmen\",\"isin\":\"DE0005557508\",\"richtung\":\"positiv\"}]}"}'
+                    printf '%s' '{"lade_ns":123000000,"antwort":"{\"analyse\":[],\"meldungen\":[{\"nr\":1,\"art\":\"unternehmen\",\"isin\":\"DE0005557508\",\"richtung\":\"positiv\"}]}"}'
                 }
                 case "$1" in
                     laufzeit) printf '%s' '{"laufzeit":"v1.2.3","rueckfall":"v1.2.2"}' ;;
@@ -105,6 +105,7 @@ fn angenommener_lauf(
                         *) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
                         esac ;;
                     server)
+                        [ "$DEPOTSCHLOPF_P40" = GPU-12345678-1234-1234-1234-123456789abc ] || exit 2
                         [ "$DEPOTSCHLOPF_OLLAMA_PORT" = 11435 ] || exit 2
                         : > "$PROBE_ORT/server-gestartet"
                         : > "$PROBE_ORT/server-bereit"
@@ -120,7 +121,7 @@ fn angenommener_lauf(
                                 if [ -f "$PROBE_ORT/rechnet" ] && [ ! -f "$PROBE_ORT/kalt" ]; then grad=70; fi
                                 printf '{"karten":[{"grad":%s,"stopp":70,"watt":147,"luefter":39}]}' "$grad" ;;
                         esac ;;
-                    gpu) if [ "$PROBE_MODUS" = gpu ]; then printf '%s' '{"frei_mib":1024}'; else printf '%s' '{"frei_mib":19000}'; fi ;;
+                    gpu) if [ "$PROBE_MODUS" = gpu ]; then printf '%s' '{"frei_mib":1024}'; else printf '%s' '{"frei_mib":19000,"p40":"GPU-12345678-1234-1234-1234-123456789abc"}'; fi ;;
                     analyse|weiter|sparsam)
                         cat >/dev/null
                         case "$PROBE_MODUS:$1" in
@@ -162,7 +163,13 @@ fn angenommener_lauf(
 #[test]
 fn lokale_ki_analysiert_eine_meldung_bewahrt_beleg_und_entlaedt() -> Result<(), String> {
     let (d, zeit, wurzel) = angenommener_lauf("normal", &["Telekom hebt Ausblick"])?;
-    assert!(warten(&wurzel)?.contains("1 Belege ausgewertet"));
+    let text = warten(&wurzel)?;
+    assert!(text.contains("1 Belege ausgewertet"));
+    for pfad in [TEIL, "/aufgaben/betriebsstand.txt"] {
+        let s = get(&d, pfad, zeit);
+        assert!(s.contains("Ollama-Ladezeit · 123 ms"));
+        assert!(!s.contains("GPU-12345678"));
+    }
     let html = get(&d, TEIL, zeit);
     assert!(html.contains("DE0005557508"));
     assert!(html.contains("Telekom hebt Ausblick"));

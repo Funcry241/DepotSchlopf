@@ -722,6 +722,7 @@ impl Hinweise {
 
 #[derive(Clone)]
 pub(crate) struct LokaleKiStart {
+    pub(crate) p40: Option<String>,
     start: std::sync::Arc<Starter>,
     wurzel: std::path::PathBuf,
     pub(crate) pid: Option<u32>,
@@ -745,6 +746,12 @@ impl LokaleKiStart {
         if let Some(version) = &self.version {
             c.env("DEPOTSCHLOPF_OLLAMA_VERSION", version);
         }
+        c.env_remove("DEPOTSCHLOPF_P40");
+        if modus == "server"
+            && let Some(id) = &self.p40
+        {
+            c.env("DEPOTSCHLOPF_P40", id);
+        }
         c.arg(modus)
             .args(argument)
             .stdout(Stdio::piped())
@@ -757,6 +764,7 @@ impl LokaleKiStart {
 impl Dienst {
     pub(crate) fn lokale_ki_starter(&self) -> LokaleKiStart {
         LokaleKiStart {
+            p40: None,
             start: std::sync::Arc::clone(&self.starter),
             wurzel: self.wurzel.clone(),
             pid: None,
