@@ -49,6 +49,30 @@ class Abnahme(unittest.TestCase):
         self.review["body"] += v.FUSS + "\n"
         self.assertEqual(self.ausgabe(), V2)
 
+    def test_fusszeile(self):
+        for ende in ("\n", "\r\n"):
+            for fuss in ("", v.FUSS, "\n" + v.FUSS):
+                for schluss in ("", "\n"):
+                    text = (self.review["body"] + fuss + schluss).replace("\n", ende)
+                    with self.subTest(text=text), patch.dict(self.review, body=text):
+                        self.assertEqual(self.ausgabe(), V2)
+
+    def test_ohne_bestaetigung_kein_schreibauftrag(self):
+        for text in ("", "Alles grün", "Geprüft.\n" + v.FUSS):
+            with patch.dict(self.review, body=text):
+                self.assertIsNone(self.ausgabe())
+        self.reviews.clear()
+        self.assertIsNone(self.ausgabe())
+
+    def test_keine_stille_annahme_bei_widerspruch(self):
+        alt = self.review["body"]
+        for text in (alt + "\n" + alt, alt + v.FUSS + "!", alt + "\nZusatz" + v.FUSS,
+                     alt.replace(v.PREFIX, "DepotSchlopf-Prüfung-v2|"), alt + "\r"):
+            with self.subTest(text=text), patch.dict(self.review, body=text):
+                self.assertRaises(ValueError, self.ausgabe)
+        self.reviews.append(dict(self.review, body="Noch einmal prüfen."))
+        self.assertRaises(ValueError, self.ausgabe)
+
     def test_mehrfach(self):
         self.comments.append({"user": USER, "body": V2, "commit_id": SHA})
         self.assertIsNone(self.ausgabe())
@@ -78,7 +102,7 @@ class Abnahme(unittest.TestCase):
             (self.jobs[0], {"head_sha": BASIS}), (self.jobs[1], {"status": "queued"}),
             (self.jobs[1], {"conclusion": "skipped"}), (self.jobs[1], {"name": "kodex"}),
             (self.review, {"user": dict(USER, id=1)}), (self.review, {"commit_id": SHA}),
-            (self.review, {"state": "DISMISSED"}), (self.review, {"body": "Alles grün"}),
+            (self.review, {"state": "DISMISSED"}), (self.review, {"body": v.PREFIX}),
             (self.review, {"submitted_at": "2026-12-22T11:01:00Z"}),
             (self.pr, {"merge_commit_sha": BASIS}), (self.pr, {"merged_at": None}),
             (self.pr, {"head": {"repo": {"full_name": "Fork/test"}, "sha": KOPF}}),
@@ -86,16 +110,25 @@ class Abnahme(unittest.TestCase):
             with self.subTest(felder=felder), patch.dict(obj, felder):
                 self.assertRaises(ValueError, self.ausgabe)
 
+    def test_widerspruch_auch_ohne_pruefzeile(self):
+        for feld in (dict(commit_id=SHA), dict(state="DISMISSED"), dict(user=dict(USER, id=1)),
+                     dict(submitted_at="2026-12-22T11:01:00Z")):
+            with self.subTest(feld=feld), patch.dict(self.review, body="Geprüft", **feld):
+                self.assertRaises(ValueError, self.ausgabe)
+
     def test_einwand(self):
         self.reviews.insert(0, {"user": {"id": 11}, "state": "CHANGES_REQUESTED"})
         self.assertRaises(ValueError, self.ausgabe)
 
-    def test_kein_review_kein_pr_oder_zu_viele(self):
+        self.review["body"] = "Keine Prüfzeile"
+        self.assertRaisesRegex(ValueError, "Offener Einwand", self.ausgabe)
+
+    def test_kein_pr_oder_zu_viele(self):
+        with patch.object(self, "posts", []):
+            self.assertRaises(ValueError, self.ausgabe)
         for liste in [self.reviews, self.posts]:
             alt = liste.copy()
-            liste.clear()
-            self.assertRaises(ValueError, self.ausgabe)
-            liste.extend(alt * 100)
+            liste[:] = alt * 100
             self.assertRaises(ValueError, self.ausgabe)
             liste[:] = alt
 
