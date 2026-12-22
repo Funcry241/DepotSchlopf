@@ -135,6 +135,14 @@ pub(super) fn server(daten: &std::path::Path, tag: &str) -> Result<(), &'static 
             .ok_or("installation")?;
         let port = super::port()?;
         let mut c = client(WindowsProgramm::Ollama(programm.clone())).ok_or("installation")?;
+        if let Some(id) = std::env::var_os("DEPOTSCHLOPF_P40") {
+            let ziel = id.to_str().filter(|s| gueltig(s)).ok_or("installation")?;
+            if std::env::var_os("CUDA_VISIBLE_DEVICES").is_some_and(|v| v != id) {
+                return Err("installation");
+            }
+            c.env("CUDA_VISIBLE_DEVICES", ziel)
+                .env_remove("DEPOTSCHLOPF_P40");
+        }
         c.arg("serve")
             .env("OLLAMA_HOST", format!("127.0.0.1:{port}"))
             .env(
@@ -239,32 +247,62 @@ pub(super) fn eigener_listener() -> Result<(), &'static str> {
 }
 
 #[cfg(any(windows, test))]
-fn vram(text: &str) -> Option<u64> {
-    let werte = text
-        .lines()
-        .map(|w| w.trim().parse::<u64>())
-        .collect::<Result<Vec<_>, _>>();
-    werte.ok()?.into_iter().max()
+fn auswahl(text: &str) -> Option<(u64, Option<&str>)> {
+    let mut beste = None;
+    let mut p40 = None;
+    for zeile in text.lines() {
+        let mut f = zeile.split(',').map(str::trim);
+        let name = f.next()?;
+        let uuid = f.next()?;
+        let frei = f.next()?;
+        if name.is_empty() || f.next().is_some() {
+            return None;
+        }
+        if matches!(name, "Tesla P40" | "NVIDIA Tesla P40") {
+            if p40.is_some() || !gueltig(uuid) {
+                return None;
+            }
+            p40 = Some((frei.parse().ok()?, Some(uuid)));
+        } else {
+            let n = frei.parse::<u64>().ok()?;
+            beste = beste.max(Some(n));
+        }
+    }
+    p40.or_else(|| beste.map(|n| (n, None)))
 }
 
-fn freier_vram() -> Option<u64> {
-    #[cfg(windows)]
-    {
-        let mut c = client(WindowsProgramm::Nvidia)?;
-        let aus = begrenzt(
-            c.args(["--query-gpu=memory.free", "--format=csv,noheader,nounits"]),
-            std::time::Duration::from_secs(2),
-        )
-        .ok()?;
-        vram(std::str::from_utf8(&aus).ok()?)
-    }
-    #[cfg(not(windows))]
-    None
+#[cfg(any(windows, test))]
+fn gueltig(id: &str) -> bool {
+    let Some(s) = id.strip_prefix("GPU-") else {
+        return false;
+    };
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
 }
 
 pub(super) fn gpu() -> String {
-    let frei = freier_vram().map_or_else(|| "null".into(), |m| m.to_string());
-    format!("{{\"frei_mib\":{frei}}}")
+    #[cfg(windows)]
+    if let Some(mut c) = client(WindowsProgramm::Nvidia)
+        && let Ok(aus) = begrenzt(
+            c.args([
+                "--query-gpu=name,uuid,memory.free",
+                "--format=csv,noheader,nounits",
+            ]),
+            std::time::Duration::from_secs(2),
+        )
+        && let Ok(text) = std::str::from_utf8(&aus)
+        && let Some((frei, id)) = auswahl(text)
+    {
+        let ziel = id.map_or_else(|| "null".to_owned(), depot_kern::json::zitiere);
+        return format!(r#"{{"frei_mib":{frei},"p40":{ziel}}}"#);
+    }
+    r#"{"frei_mib":null}"#.into()
 }
 
 #[cfg(test)]
@@ -272,11 +310,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vram_probe_verschiebt_nur_bei_bekannten_knappen_gpus() {
-        assert_eq!(vram("1024\n512\n"), Some(1024));
-        assert_eq!(vram("1024\n2048\n"), Some(2048));
-        assert_eq!(vram("1024\nN/A\n"), None);
-        assert_eq!(vram(""), None);
+    fn p40_bindung_folgt_dem_modell_auch_bei_knappem_speicher() {
+        let id = "GPU-12345678-1234-1234-1234-123456789abc";
+        let a = "NVIDIA GeForce RTX 3070, GPU-andere, 7900";
+        let b = format!("Tesla P40, {id}, 512");
+        for text in [format!("{a}\n{b}"), format!("{b}\r\n{a}")] {
+            assert_eq!(auswahl(&text), Some((512, Some(id))));
+        }
+        assert_eq!(auswahl(a), Some((7900, None)));
+        assert_eq!(auswahl(&format!("{a}\nRTX, GPU-zweite, N/A")), None);
+        assert_eq!(
+            auswahl(&format!("{a}\nRTX, GPU-zweite, 8100")),
+            Some((8100, None))
+        );
+        assert_eq!(auswahl(&format!("{b}\n{b}")), None);
+        assert_eq!(auswahl(&b.replace("512", "N/A")), None);
+        assert_eq!(auswahl("Tesla P40, 0, 9000"), None);
+        assert_eq!(auswahl(""), None);
     }
 
     #[test]
@@ -302,4 +352,18 @@ mod tests {
         assert!(start.elapsed() < std::time::Duration::from_secs(3));
         Ok(())
     }
+}
+
+#[cfg(any(windows, test))]
+mod temperatur;
+
+pub(super) fn messung() -> Result<String, &'static str> {
+    #[cfg(windows)]
+    {
+        let mut c = client(WindowsProgramm::Nvidia).ok_or("installation")?;
+        let aus = begrenzt(c.args(["-q", "-x"]), std::time::Duration::from_secs(2))?;
+        temperatur::ausgabe(&String::from_utf8_lossy(&aus)).ok_or("format")
+    }
+    #[cfg(not(windows))]
+    Err("plattform")
 }

@@ -114,7 +114,15 @@ pub(super) fn abends(a: &Auftrag, seit: Instant, bis: std::time::Duration) -> Op
         {
             return None;
         }
-        ollama::aufrufen(&a.start, modus, Some(&a.alias), eingabe, Some(&a.abbruch)).ok()
+        ollama::aufrufen_bis(
+            &a.start,
+            modus,
+            Some(&a.alias),
+            eingabe,
+            Some(&a.abbruch),
+            bis.saturating_sub(seit.elapsed()),
+        )
+        .ok()
     };
     let modell = lokal("lernmodell", None)?;
     let id = modell.feld("digest")?.text()?;
@@ -139,10 +147,11 @@ pub(super) fn abends(a: &Auftrag, seit: Instant, bis: std::time::Duration) -> Op
             zitiere(daten)
         );
         let j = lokal("lernfrage", Some(&eingabe))?;
+        a.ladezeit(&j);
         let aus = auswahl(j.feld("antwort")?.text()?, daten)?;
         Some((j.feld("digest")?.text()?.to_owned(), aus))
     })?;
-    if a.abbruch.load(Ordering::Acquire) || aktiv(&a.daten) != Some(ab) {
+    if seit.elapsed() >= bis || a.abbruch.load(Ordering::Acquire) || aktiv(&a.daten) != Some(ab) {
         return None;
     }
     let [(_, amt), (_, termine), (_, warnung)] = vergleich;

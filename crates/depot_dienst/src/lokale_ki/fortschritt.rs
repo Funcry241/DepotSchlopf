@@ -36,6 +36,22 @@ pub(super) fn sichern(daten: &Path, zeit: Zeitpunkt, n: usize, rest: usize, daue
     let _ = crate::werkbank::schreibe_ganz(&ordner(daten).join("durchsatz.txt"), &text);
 }
 
+pub(super) fn trend(werte: &[(Zeitpunkt, u64, u64, u64)]) -> String {
+    let [neu, .., alt] = werte else {
+        return String::new();
+    };
+    let richtung = match neu.2.cmp(&alt.2) {
+        std::cmp::Ordering::Less => "sinkt",
+        std::cmp::Ordering::Equal => "unverändert",
+        std::cmp::Ordering::Greater => "wächst",
+    };
+    format!(
+        "Rückstand {richtung} · {} → {} Belege in {} Läufen.",
+        alt.2,
+        neu.2,
+        werte.len()
+    )
+}
 pub(super) fn anzeigen(daten: &Path, html: &mut String) {
     let werte = lesen(daten);
     let Some(&(zeit, n, rest, _)) = werte.first() else {
@@ -68,7 +84,7 @@ pub(super) fn anzeigen(daten: &Path, html: &mut String) {
             " Für diesen Rückstand geschätzt {laeufe} weitere Läufe · etwa {minuten} Minuten Arbeitszeit ohne Pausen und neue Meldungen."
         );
     }
-    html.push_str("</p>");
+    let _ = write!(html, " {}</p>", trend(&werte));
 }
 
 #[cfg(test)]
@@ -81,6 +97,7 @@ fn schaetzung_erst_nach_drei_laeufen() -> Result<(), String> {
         sichern(&daten, z, 10, 21, Duration::from_secs(60));
         let mut html = String::new();
         anzeigen(&daten, &mut html);
+        assert_eq!(html.contains("Rückstand unverändert"), i >= 2);
         assert!(html.contains("10 Belege je Laufminute"));
         assert_eq!(html.contains("3 weitere Läufe · etwa 3 Minuten"), i >= 3);
     }

@@ -14,9 +14,10 @@ use super::{
 };
 
 // Einschließlich Vorbereitung. Reserve für Status, Entladen und Serverende.
-const FRIST: Duration = Duration::from_secs(250);
+const LAUFFENSTER: Duration = Duration::from_secs(270);
+const FRIST: Duration = LAUFFENSTER.saturating_sub(Duration::from_secs(50));
 // Eine laufende Anfrage darf noch bis zu 92 Sekunden benötigen.
-const PAKETSTART_BIS: Duration = Duration::from_secs(158);
+const PAKETSTART_BIS: Duration = FRIST.saturating_sub(Duration::from_secs(92));
 const SPARSAM_PAKET: usize = 3;
 
 pub(super) struct Auftrag {
@@ -48,6 +49,12 @@ impl Auftrag {
         }
     }
 
+    pub(super) fn ladezeit(&self, j: &Json) {
+        if let Some(ns) = j.feld("lade_ns").and_then(Json::anzahl) {
+            let mut a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
+            a.gpu.lade_ns = Some(a.gpu.lade_ns.unwrap_or_default().saturating_add(ns));
+        }
+    }
     fn auswerten(
         &self,
         paket: &[Beleg],
@@ -68,24 +75,39 @@ impl Auftrag {
             Some(&belege::eingabe(paket)),
             Some(&self.abbruch),
         )?;
+        self.ladezeit(&j);
         let text = j.feld("antwort").and_then(Json::text).ok_or("format")?;
         belege::ergebnis(text, paket).ok_or("format")
     }
 
     fn vorbereiten(&mut self) -> Result<ollama::Server, &'static str> {
+        let gpu = ollama::aufrufen(&self.start, "gpu", None, None, Some(&self.abbruch))?;
+        if gpu.doppelte_felder() {
+            return Err("gpu");
+        }
+        self.start.p40 = match gpu.feld("p40") {
+            None | Some(Json::Null) => None,
+            Some(v) => Some(v.text().ok_or("gpu")?.to_owned()),
+        };
         let start = &self.start;
-        let gpu = ollama::aufrufen(start, "gpu", None, None, Some(&self.abbruch))?;
         let platz = gpu.feld("frei_mib").and_then(Json::anzahl).ok_or("gpu")?;
         let klasse = modellklasse(platz).ok_or("gpu")?;
         self.schritt("Ollama und Modell vorbereiten");
-        let (server, aktiver_start, alias, quelle) =
-            ollama::Server::vorbereiten(start, klasse, &self.abbruch)?;
+        let (
+            server,
+            aktiver_start,
+            ollama::Modell {
+                alias,
+                quelle,
+                gross,
+            },
+        ) = ollama::Server::vorbereiten(start, klasse, &self.abbruch)?;
         if !aufraeumen(&aktiver_start, &self.daten) {
             return Err("entladung");
         }
         speicher::modell_notieren(&self.daten, &alias).map_err(|_| "ablage")?;
         self.start = aktiver_start;
-        self.gross = klasse == "gross";
+        self.gross = klasse == "gross" && gross;
         self.alias = alias;
         self.quelle = quelle;
         Ok(server)
@@ -98,7 +120,7 @@ impl Auftrag {
         paket: &[Beleg],
     ) -> Result<bool, &'static str> {
         let a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
-        if a.betrieb == Betrieb::Abbruch {
+        if a.betrieb == Betrieb::Abbruch || self.abbruch.load(Ordering::Acquire) {
             return Err("abbruch");
         }
         match antwort {
@@ -144,6 +166,7 @@ impl Auftrag {
                 return;
             };
             self.schritt("Belegpaket auswerten");
+            let beginn = Instant::now();
             let antwort = self.auswerten(paket, n == offen.len(), v.sparsam);
             match antwort {
                 Err("speicher") if !v.sparsam => {
@@ -178,6 +201,7 @@ impl Auftrag {
                     transport_wiederholt = false;
                     v.bearbeitet = v.bearbeitet.saturating_add(n);
                     if erfolg {
+                        breite = anpassen(breite, n, beginn.elapsed(), v.sparsam);
                         v.erfolgreich = v.erfolgreich.saturating_add(n);
                     }
                 }
@@ -224,7 +248,7 @@ impl Auftrag {
             (true, muster_fehler)
         } else {
             self.schritt("Grafikspeicher prüfen");
-            self.modelllauf(seit, &mut v)
+            self.bewacht(seit, &mut v)
         };
         drop(fertig);
         if waechter.join().unwrap_or(false) && v.grund != "abbau" {
@@ -233,19 +257,49 @@ impl Auftrag {
         self.abschliessen(seit, &v, entladen, verschoben, muster_fehler);
     }
 
+    fn bewacht(&mut self, seit: Instant, v: &mut Verlauf) -> (bool, bool) {
+        let wache = super::kuehlung::wache(
+            self.start.clone(),
+            Arc::clone(&self.a),
+            Arc::clone(&self.abbruch),
+        );
+        let (fertig, thread) = match wache {
+            Ok(w) => w,
+            Err(e) => {
+                v.grund = e;
+                return (true, true);
+            }
+        };
+        let (entladen, verschoben) = self.modelllauf(seit, v);
+        drop(fertig);
+        let fehler = thread.join().is_err();
+        let grund = self
+            .a
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .gpu
+            .grund;
+        if let Some(e) = grund.or(fehler.then_some("temperatur")) {
+            if v.grund != "abbau" {
+                v.grund = e;
+            }
+            return (entladen, true);
+        }
+        (entladen, verschoben)
+    }
+
     fn modelllauf(&mut self, seit: Instant, v: &mut Verlauf) -> (bool, bool) {
         match self.vorbereiten() {
             Ok(server) => {
-                self.analysieren(seit, v);
-                if v.grund == "fertig"
-                    && !v.sparsam
+                if !v.sparsam
                     && self.abend.is_some()
                     && self.gross
                     && super::lernprobe::aktiv(&self.daten).is_some()
                 {
                     self.schritt("S4 · Lerntexte vergleichen");
-                    let _ = super::lernprobe::abends(self, seit, PAKETSTART_BIS);
+                    let _ = super::lernprobe::abends(self, seit, s4_bis(seit.elapsed()));
                 }
+                self.analysieren(seit, v);
                 if matches!(v.grund, "fertig" | "grenze" | "zeitfenster") {
                     self.schritt("Modell entladen");
                 }
@@ -278,7 +332,10 @@ impl Auftrag {
         let dauer = start.elapsed();
         let grund = if !entladen {
             "entladung"
-        } else if matches!(v.grund, "laufgrenze" | "abbau") {
+        } else if matches!(
+            v.grund,
+            "laufgrenze" | "abbau" | "temperatur" | "kuehlpause"
+        ) {
             v.grund
         } else if self.abbruch.load(Ordering::Acquire) {
             if a.vorrang { "vorrang" } else { "abbruch" }
@@ -333,6 +390,33 @@ impl Auftrag {
     }
 }
 
+fn s4_bis(bisher: Duration) -> Duration {
+    bisher
+        .saturating_add(Duration::from_secs(90))
+        .min(PAKETSTART_BIS)
+}
+fn anpassen(breite: usize, n: usize, dauer: Duration, sparsam: bool) -> usize {
+    let max = if sparsam { SPARSAM_PAKET } else { JE_PAKET };
+    if dauer >= Duration::from_secs(45) {
+        (n / 2).max(1)
+    } else if n == breite && dauer <= Duration::from_secs(15) {
+        breite.saturating_add(1).min(max)
+    } else {
+        breite
+    }
+}
+#[cfg(test)]
+#[test]
+fn pakettempo_und_abendbudget() {
+    let s = Duration::from_secs;
+    assert_eq!(s4_bis(s(10)), s(100));
+    assert_eq!(s4_bis(s(100)), PAKETSTART_BIS);
+    assert_eq!(anpassen(10, 10, s(45), false), 5);
+    assert_eq!(anpassen(5, 5, s(10), false), 6);
+    assert_eq!(anpassen(5, 2, s(10), false), 5);
+    assert_eq!(anpassen(3, 3, s(10), true), 3);
+    assert_eq!(anpassen(1, 1, s(60), false), 1);
+}
 fn zeitwache(
     stop: Arc<AtomicBool>,
     frist: Duration,
