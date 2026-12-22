@@ -861,3 +861,49 @@ fn generalprobe_bei_einrichtung_ist_lokal_und_ohne_auftrag() -> Result<(), Strin
     assert!(!b.daten().join("journal.txt").exists());
     Ok(())
 }
+
+#[test]
+fn handelsgruende_ueberstehen_dienstneustart() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let t = donnerstag(11, 0)?;
+    let sek = t.sekunden();
+    let id = format!("{sek}-7");
+    for (ausgang, grund, erwartet) in [
+        (
+            "ok",
+            "EUNL halten. Kein Auftrag erforderlich. Auftragsfenster ausgeschöpft.",
+            "Halten · Auftragsfenster ausgeschöpft.",
+        ),
+        (
+            "fehler",
+            "Verlustgrenze erreicht. Echtgeld angehalten.",
+            "Halt · Verlustgrenze erreicht",
+        ),
+    ] {
+        let ort = ordner()?;
+        let daten = ort.join("daten");
+        Bereich::<Echt>::einrichten(&daten, "U61723").map_err(|e| e.to_string())?;
+        let protokolle = daten.join("protokolle");
+        fs::create_dir_all(&protokolle).map_err(|e| e.to_string())?;
+        let lauf = format!("{id};ibkr_echthandel;zeitplan;{sek}");
+        fs::write(
+            daten.join("dienst_verlauf.txt"),
+            format!("verlauf-v1;start;{lauf}\nverlauf-v1;ende;{lauf};{sek};{ausgang}\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        fs::write(
+            protokolle.join(format!("{id}.log")),
+            format!("[{t}] [IBKR-Echt] {grund}\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        let d = dienst(ort, false);
+        let html = get(&d, "/echt/depot", t);
+        assert!(html.contains(erwartet), "{erwartet}");
+        assert!(html.contains("id=\"echt-handelspruefungen\""));
+        if ausgang == "ok" {
+            assert!(html.contains("EUNL halten · kein Auftrag erforderlich"));
+        }
+        assert!(d.sperre().warteschlange.is_empty());
+    }
+    Ok(())
+}

@@ -271,7 +271,7 @@ fn papierlog(s: &mut String, log: &str, id: &str) {
     let _ = writeln!(s, "Papierlauf · {befund}");
 }
 
-fn lauftext(zeile: &str) -> Option<&str> {
+pub(super) fn lauftext(zeile: &str) -> Option<&str> {
     let (zeit, text) = zeile.strip_prefix('[')?.split_once("] ")?;
     Zeitpunkt::lies(zeit)?;
     Some(text)

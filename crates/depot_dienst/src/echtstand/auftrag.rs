@@ -183,7 +183,7 @@ pub(super) fn zeile(a: &AuftragsLage, abgeglichen: bool) -> Option<String> {
 pub(super) fn entscheidungen(auftraege: &[AuftragsLage]) -> String {
     use depot_lage::ausfuehrung::Anlass;
     let mut html = String::from(
-        "<details><summary>Entscheidungsprotokoll · letzte EUNL-Aufträge</summary><p>Auftragsgrund und Ausführung sind getrennt. Das Startprofil verkauft bei einer Verlustgrenze nicht automatisch.</p><ol>",
+        "<details id=\"echt-entscheidungen\"><summary>Entscheidungsprotokoll · letzte EUNL-Aufträge</summary><p>Auftragsgrund und Ausführung sind getrennt. Das Startprofil verkauft bei einer Verlustgrenze nicht automatisch.</p><ol>",
     );
     for a in auftraege
         .iter()
@@ -220,8 +220,13 @@ pub(super) fn entscheidungen(auftraege: &[AuftragsLage]) -> String {
     html
 }
 
+// Im Speicher ohne Zeitstempel, nach einem Neustart im Dateiformat.
+fn meldung(zeile: &str) -> &str {
+    super::betriebsstand::lauftext(zeile).unwrap_or(zeile)
+}
+
 pub(super) fn haltegrund(zeile: &str) -> Option<&'static str> {
-    let grund = zeile
+    let grund = meldung(zeile)
         .strip_prefix("[IBKR-Echt] EUNL halten. Kein Auftrag erforderlich.")?
         .trim();
     [
@@ -286,9 +291,9 @@ pub(super) fn letzter_lauf(z: &crate::werkbank::Zustand) -> String {
                 |g| format!("Halten · {g}"),
             ),
             Some(false)
-                if a.protokoll
-                    .iter()
-                    .any(|s| s == "[IBKR-Echt] Verlustgrenze erreicht. Echtgeld angehalten.") =>
+                if a.protokoll.iter().any(|s| {
+                    meldung(s) == "[IBKR-Echt] Verlustgrenze erreicht. Echtgeld angehalten."
+                }) =>
             {
                 "Halt · Verlustgrenze erreicht".into()
             }
@@ -300,7 +305,7 @@ pub(super) fn letzter_lauf(z: &crate::werkbank::Zustand) -> String {
     if !liste.is_empty() {
         let _ = write!(
             html,
-            "<details><summary>Letzte Handelsprüfungen im Dienstverlauf</summary><ol>{liste}</ol></details>"
+            "<details id=\"echt-handelspruefungen\"><summary>Letzte Handelsprüfungen im Dienstverlauf</summary><ol>{liste}</ol></details>"
         );
     }
     html

@@ -249,6 +249,7 @@ fn auftragsbeleg_trennt_ungeklaert_teilfuellung_und_storno() -> Result<(), Strin
         ausfuehrungen: Vec::new(),
     };
     let kauf = auftrag::entscheidungen(std::slice::from_ref(&a));
+    assert!(kauf.contains("id=\"echt-entscheidungen\""));
     assert!(kauf.contains("Kauf · Umschichtung zum Anlageziel"));
     assert!(kauf.contains("Ausführung ungeklärt") && !kauf.contains("0 von 10"));
     a.beleg.richtung = Richtung::Verkauf;
@@ -339,6 +340,7 @@ fn generalprobe_bleibt_ohne_order_und_trennt_freigaben() -> Result<(), String> {
 #[test]
 fn nur_feste_haltegruende_aus_dem_echtlauf() {
     let basis = "[IBKR-Echt] EUNL halten. Kein Auftrag erforderlich.";
+    assert_eq!(auftrag::haltegrund(&format!("[kein Datum] {basis}")), None);
     assert_eq!(
         auftrag::haltegrund(&format!("{basis} Auftragsfenster ausgeschöpft.")),
         Some("Auftragsfenster ausgeschöpft.")
