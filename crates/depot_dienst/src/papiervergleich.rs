@@ -13,6 +13,7 @@ use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
 
 mod auswahl;
 mod steuer;
+mod trennschaerfe;
 mod urteil;
 mod wechsel;
 
@@ -379,6 +380,14 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
         "<h4>KI-Mehrwert</h4><p>{}</p>",
         depot_lage::html::maskiere(&urteil)
     );
+    for zeile in trennschaerfe::zeilen(&m) {
+        let _ = write!(s, "<p>{}</p>", depot_lage::html::maskiere(&zeile));
+    }
+    s.push_str("<details><summary>Kosten, Kaufideen und Echtprofil-Takt</summary>");
+    for zeile in depot_lage::papiervergleich::messpaket::zeilen(stand, &m, jetzt) {
+        let _ = write!(s, "<p>{}</p>", depot_lage::html::maskiere(&zeile));
+    }
+    s.push_str("</details>");
     if let Some(text) = kosten {
         let _ = write!(
             s,
@@ -429,6 +438,16 @@ pub(super) fn bericht(
     let _ = writeln!(s, "Start {} · {}\n\n{MODELL}\n", m.start, standtext(&m));
     let (urteil, kosten) = urteil::auswertung(&m);
     let _ = writeln!(s, "{urteil}\n");
+    for zeile in
+        trennschaerfe::zeilen(&m)
+            .into_iter()
+            .chain(depot_lage::papiervergleich::messpaket::zeilen(
+                stand, &m, jetzt,
+            ))
+    {
+        let _ = writeln!(s, "- {zeile}");
+    }
+    s.push('\n');
     if let Some(text) = kosten {
         let _ = writeln!(s, "{text}\n");
     }
@@ -1019,6 +1038,108 @@ mod tests {
                 assert!(html(ort, j.stand(), jetzt).contains(&zeile));
                 assert!(bericht(ort, j.stand(), jetzt, tag, tag).contains(&zeile));
             }
+            Ok(())
+        })
+    }
+    #[test]
+    fn p1_gold() -> Result<(), String> {
+        mit_journal("p1-gold", |ort, j| {
+            ergaenze(ort, j.stand(), zeit(18, 9)?)?;
+            let a = j
+                .reserviere_fuer(
+                    depot_kern::BeraterId::Maus,
+                    tag(18)?,
+                    1,
+                    depot_journal::KiZweck::Erstmeinung,
+                )
+                .map_err(|e| format!("{e:?}"))?
+                .abrechnung(110, 40)
+                .ok_or("Kosten")?;
+            j.rechne_ki_ab(&a).map_err(|e| format!("{e:?}"))?;
+            beleg(j, 18, 12000)?;
+            beleg(j, 21, 12100)?;
+            let z = zeit(22, 9)?;
+            ergaenze(ort, j.stand(), z)?;
+            let m = lesen(ort, j.stand(), z)?.fest;
+            let datei = || fs::read(ort.join(DATEI)).map_err(|e| e.to_string());
+            let gold = "DepotSchlopf-Papiervergleich-v2\t2026-12-18\t100000\tCent\tModell Tiered und Spread\nTag\tR0\tBar0\tGeb0\tR1\tBar1\tGeb1\tR2\tBar2\tGeb2\tR3\tBar3\tGeb3\tKI\tR2-Start\tR2-R0\tR2-R3\tBelege\n2026-12-18\t99802\t3802\t150\t99802\t3802\t150\t99999\t100000\t0\t100000\t100000\t0\t1\t-1\t197\t-1\tR0 EUNL +8 zu 120,06 € · R1 EUNL +8 zu 120,06 €\n2026-12-21\t100602\t3802\t150\t100602\t3802\t150\t99999\t100000\t0\t100000\t100000\t0\t1\t-1\t-603\t-1\tR1 Halten\n";
+            let pruefung = "Seit Start bei Modellverkauf am 21.12.2026 · R1 EUNL-Regel 3,96 € · R2 KI -0,01 € · R0 EUNL halten 3,96 € · R3 Kursstärke 0,00 €. Nach Modellspread und Gebühren, R2 einschließlich gebuchter KI-Kosten. Vor Steuern. Keine Verkaufsorder. Hauptprüfung offen · 2/125 Handelstage bis 21.12.2026 · R2 Verlust zum Schlusskurs (-0,01 € seit Start). Gegen R0 · offen · e Vorteil 0,993 / Nachteil 0,999. Gegen R3 · offen · e Vorteil 0,999 / Nachteil 1,000.";
+            assert_eq!(datei()?, gold.as_bytes());
+            assert_eq!(text(&m)?, gold);
+            assert_eq!(urteil::auswertung(&m).0, pruefung);
+            for ausgabe in [
+                html(ort, j.stand(), z),
+                bericht(ort, j.stand(), z, tag(18)?, tag(21)?),
+            ] {
+                assert!(ausgabe.contains("R2-E · Echtprofil-Takt · Orders 1"));
+                assert!(ausgabe.contains("noch zu wenige Tage"));
+                assert!(ausgabe.contains("KI 0,01 € · 0,13 % p.a."));
+            }
+            assert_eq!(datei()?, gold.as_bytes());
+            let nach = lesen(ort, j.stand(), z)?.fest;
+            assert_eq!(nach.tage, m.tage);
+            assert_eq!(urteil::auswertung(&nach).0, pruefung);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn p1_wochenblick_nach_fehlversuch_mit_beiden_beratern() -> Result<(), String> {
+        mit_journal("p1-blick", |ort, j| {
+            ergaenze(ort, j.stand(), zeit(21, 9)?)?;
+            for (d, beginn, ende) in [(21, 0, 2), (22, 2, 4), (23, 4, 6)] {
+                let tag = tag(d)?;
+                j.begruende(tag, "Schattenberatung", &format!("v1 Beginn 1 {beginn}"))
+                    .map_err(|e| format!("{e:?}"))?;
+                for (wer, topf) in [
+                    (depot_kern::BeraterId::Maus, "B"),
+                    (depot_kern::BeraterId::Dachs, "A"),
+                ] {
+                    let a = j
+                        .reserviere_fuer(wer, tag, 1, depot_journal::KiZweck::Erstmeinung)
+                        .map_err(|e| format!("{e:?}"))?
+                        .abrechnung(110, 40)
+                        .ok_or("Kosten")?;
+                    j.rechne_ki_ab(&a).map_err(|e| format!("{e:?}"))?;
+                    if d == 21 {
+                        continue;
+                    }
+                    j.begruende(tag, "Schattenphase", &format!("v1 1 {topf} Erstmeinung"))
+                        .map_err(|e| format!("{e:?}"))?;
+                }
+                if d != 21 {
+                    j.begruende(tag, "Schattenphase", "v1 1 A Gemeinsam")
+                        .map_err(|e| format!("{e:?}"))?;
+                    let bereit = zeit(d, 12)?.sekunden();
+                    j.begruende(
+                        tag,
+                        "Schattenkandidat",
+                        &format!("v2 1 A Gemeinsam DE0005557508 3500 6 9500 - - - {bereit}"),
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let z = Boerse::Xetra.schluss(tag).ok_or("Zeit")?;
+                    let k = Kurs::neu(Cent(9400), "EUR", tag, z, Herkunft::Quelle)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let id = Isin::neu("DE0005557508").map_err(|e| format!("{e:?}"))?;
+                    j.belege_kurs(&KursBeleg::neu("test", z, b"Kurs", id, k)?)
+                        .map_err(|e| format!("{e:?}"))?;
+                }
+                j.begruende(tag, "Schattenberatung", &format!("v1 Ende 1 {ende}"))
+                    .map_err(|e| format!("{e:?}"))?;
+                beleg(j, d, 12000)?;
+            }
+            let z = zeit(24, 9)?;
+            ergaenze(ort, j.stand(), z)?;
+            let s = bericht(ort, j.stand(), z, tag(21)?, tag(23)?);
+            let zeile = s.lines().find(|l| l.contains("R2-E")).ok_or("R2-E fehlt")?;
+            assert!(
+                zeile.contains("gemeinsame Beschlüsse 1")
+                    && zeile.contains("KI 0,04 €")
+                    && zeile.contains("Fehlversuche 1")
+                    && zeile.contains("Orders 2")
+                    && zeile.contains("KI 1,50 €"),
+                "{zeile}"
+            );
             Ok(())
         })
     }

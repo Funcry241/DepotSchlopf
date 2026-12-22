@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Papiervergleich um rein lesende Kostenzerlegung, Trennschärfe, Ideenbilanz und Echtprofil-Schattenrechnung ergänzen
+pfade:
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_dienst/src/papiervergleich/trennschaerfe.rs
+crates/depot_sim/src/papiervergleich.rs
+crates/depot_sim/src/papiervergleich/auswahl.rs
+crates/depot_sim/src/papiervergleich/messpaket.rs
+crates/depot_sim/src/papiervergleich/messpaket/echtprofil.rs
+crates/depot_sim/src/papiervergleich/messpaket/ideen.rs
+docs/messpaket-p1.md

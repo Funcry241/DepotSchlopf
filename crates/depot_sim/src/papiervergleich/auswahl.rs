@@ -50,6 +50,12 @@ struct Fenster {
     bis: Datum,
 }
 
+pub(super) fn einstieg(k: &Kauf, bereit: Zeitpunkt) -> Result<Datum, &'static str> {
+    papierorder_schluss(&k.isin, bereit)
+        .and_then(Zeitpunkt::frankfurt_tag)
+        .ok_or(RECHNUNG)
+}
+
 impl Fenster {
     fn ausgang(&self, k: &Kauf, mut tag: Datum) -> Result<Ausgang, String> {
         if tag > self.bis {
@@ -76,9 +82,7 @@ impl Fenster {
     }
 
     fn probe(&self, k: &Kauf, bereit: Zeitpunkt) -> Result<Probe, String> {
-        let einstieg = papierorder_schluss(&k.isin, bereit)
-            .and_then(Zeitpunkt::frankfurt_tag)
-            .ok_or(RECHNUNG)?;
+        let einstieg = einstieg(k, bereit)?;
         let g = Grenzen::standard();
         let ziel = START
             .anteil_bp_ab(k.gewicht)
