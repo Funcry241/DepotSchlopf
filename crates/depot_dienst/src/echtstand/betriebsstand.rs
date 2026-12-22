@@ -216,6 +216,7 @@ fn papierlog(s: &mut String, log: &str, id: &str) {
         .filter_map(|z| z.strip_prefix("[IBKR-Papier] "))
         .next_back();
     let befund = match grund {
+        Some(g) if g.starts_with("EUNL · AEB · ") => "EUNL · Xetra-Nachweis für AEB offen",
         Some("Kein zulässiges Limit oder Volumen für beide Papierproben.") => {
             "Limit oder Volumen unzulässig"
         }
@@ -366,6 +367,36 @@ fn eunl(text: &str) -> &'static str {
     let befund = text
         .strip_suffix(" · Keine Handelsfreigabe.")
         .unwrap_or_default();
+    match befund {
+        "Xetra-Zuordnung bestätigt · IE00B4L5Y983 · EUR · AEB · IBIS · SMART" => {
+            return "EUNL · Primärbörse AEB · Xetra-Zuordnung IBIS bestätigt · Routing SMART";
+        }
+        "Xetra-Zuordnung bestätigt · IE00B4L5Y983 · EUR · AEB · IBIS2 · SMART" => {
+            return "EUNL · Primärbörse AEB · Xetra-Zuordnung IBIS2 bestätigt · Routing SMART";
+        }
+        "offen · EUNL · AEB · SMART-Kennung oder Handelsmerkmale unvollständig." => {
+            return "EUNL · Primärbörse AEB · SMART-Kennung oder Handelsmerkmale unvollständig";
+        }
+        "offen · EUNL · AEB · Kein Xetra-Handelsplatz gemeldet." => {
+            return "EUNL · Primärbörse AEB · kein Xetra-Handelsplatz gemeldet";
+        }
+        "offen · EUNL · AEB · Xetra-Handelsplatz nicht eindeutig zurückgemeldet." => {
+            return "EUNL · Primärbörse AEB · Xetra-Handelsplatz nicht eindeutig zurückgemeldet";
+        }
+        "offen · EUNL · AEB · Xetra meldet eine andere conId." => {
+            return "EUNL · Primärbörse AEB · Xetra meldet abweichende Kontraktkennung";
+        }
+        "offen · EUNL · AEB · Xetra-Abfrage fehlgeschlagen." => {
+            return "EUNL · Primärbörse AEB · Xetra-Abfrage fehlgeschlagen";
+        }
+        "offen · EUNL · AEB · Xetra-Abfrage ohne eindeutigen Treffer." => {
+            return "EUNL · Primärbörse AEB · Xetra-Abfrage ohne eindeutigen Treffer";
+        }
+        "offen · EUNL · AEB · Xetra-Nachweis fehlt oder widerspricht dem SMART-Kontrakt." => {
+            return "EUNL · Primärbörse AEB · Xetra-Nachweis fehlt oder widerspricht SMART";
+        }
+        _ => {}
+    }
     if let Some(rest) = befund.strip_prefix("bestätigt · IE00B4L5Y983 · EUR · ")
         && let Some((platz, id)) = rest.split_once(" · conId ")
         && id
@@ -433,6 +464,22 @@ mod tests {
         }
         assert!(abstand(1200).is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn aeb_nur_mit_vollstaendigem_zuordnungsbefund() {
+        let ok = "Xetra-Zuordnung bestätigt · IE00B4L5Y983 · EUR · AEB · IBIS2 · SMART · Keine Handelsfreigabe.";
+        assert!(eunl(ok).contains("IBIS2 bestätigt"));
+        assert!(eunl(&ok.replace("IBIS2", "IBIS")).contains("IBIS bestätigt"));
+        for z in [
+            ok.replace("SMART", "AEB"),
+            ok.replace("IBIS2", "LSEETF"),
+            ok.replace("EUR", "USD"),
+            format!("{ok} U61723"),
+        ] {
+            assert!(!eunl(&z).contains("bestätigt") || eunl(&z).contains("nicht bestätigt"));
+            assert!(!eunl(&z).contains("U61723"));
+        }
     }
 
     #[test]

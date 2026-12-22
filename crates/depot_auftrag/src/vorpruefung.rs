@@ -206,20 +206,49 @@ fn frisch(zeit: Zeitpunkt, gateway: Zeitpunkt) -> bool {
             .is_some_and(|alter| (0..=Grenzen::standard().kurs_hoechstalter_s()).contains(&alter))
 }
 
+// Bei AEB gilt zusätzlich der in dieser Sitzung vom Sammler geprüfte
+// Xetra-Beleg. Kursabruf und Versand verwenden immer den SMART-Vertrag.
+type Kontraktpaar<'a> = (&'a ContractDetails, Option<&'a ContractDetails>);
+
+fn platz_passt((smart, direkt): Kontraktpaar<'_>) -> bool {
+    match (smart.contract.primary_exchange.0.as_str(), direkt) {
+        ("IBIS" | "IBIS2", None) => true,
+        ("AEB", Some(d)) => {
+            let platz = d.contract.exchange.0.as_str();
+            matches!(platz, "IBIS" | "IBIS2")
+                && smart.contract.exchange.0 == "SMART"
+                && smart.valid_exchanges.iter().any(|p| p == platz)
+                && d.contract.primary_exchange.0 == "AEB"
+                && d.contract.contract_id == smart.contract.contract_id
+                && d.contract.contract_id > 0
+        }
+        _ => false,
+    }
+}
+
+fn sitzungszeit((smart, direkt): Kontraktpaar<'_>, zeit: Zeitpunkt) -> Option<()> {
+    in_broker_sitzung(smart, zeit)?;
+    if let Some(d) = direkt {
+        in_broker_sitzung(d, zeit)?;
+    }
+    Some(())
+}
+
 pub(crate) fn echtkurse(
     client: &Client,
-    details: &ContractDetails,
+    paar: Kontraktpaar<'_>,
 ) -> Result<(Kontrakt, Contract), Brokerausfall> {
     let beginn = gateway_uhr(client)?;
+    let details = paar.0;
     let mut kon = details.contract.clone();
-    if !matches!(kon.primary_exchange.0.as_str(), "IBIS" | "IBIS2")
+    if !platz_passt(paar)
         || !details.valid_exchanges.iter().any(|wert| wert == "SMART")
         || !details.order_types.iter().any(|wert| wert == "LMT")
         || details.agg_group < 0
     {
         return Err(DATEN);
     }
-    in_broker_sitzung(details, beginn).ok_or(DATEN)?;
+    sitzungszeit(paar, beginn).ok_or(DATEN)?;
     kon.exchange = "SMART".into();
     if !super::versand::handelskontrakt(&kon) {
         return Err(DATEN);
@@ -229,8 +258,8 @@ pub(crate) fn echtkurse(
     if ende < beginn || !frisch(k.handelszeit, ende) || !client.is_connected() {
         return Err(DATEN);
     }
-    in_broker_sitzung(details, ende).ok_or(DATEN)?;
-    in_broker_sitzung(details, k.handelszeit).ok_or(DATEN)?;
+    sitzungszeit(paar, ende).ok_or(DATEN)?;
+    sitzungszeit(paar, k.handelszeit).ok_or(DATEN)?;
     let beleg = Kontrakt {
         id: u64::try_from(kon.contract_id).map_err(|_| DATEN)?,
         isin: Isin::neu(LANGFRIST.etf_isin).map_err(|_| DATEN)?,
@@ -252,7 +281,7 @@ pub(crate) fn echtkurse(
 fn boersenbefund(platz: &str) -> &'static str {
     match platz {
         "" => "EUNL-Primärbörse fehlt.",
-        "IBIS" | "IBIS2" => "SMART, Limitorder oder Handelsgruppe nicht bestätigt.",
+        "IBIS" | "IBIS2" | "AEB" => "SMART, Limitorder oder Handelsgruppe nicht bestätigt.",
         _ => "EUNL-Primärbörse weicht von IBIS und IBIS2 ab.",
     }
 }
@@ -281,10 +310,17 @@ pub(crate) fn mit_befund(
     exakt_papierkonto(client, papier).map_err(|_| DATEN)?;
     let gateway_beginn = gateway_uhr(client)?;
     *schritt = "EUNL-Kontrakt nicht eindeutig belegt.";
-    let details = pruefe_kontrakt(client, papier, isin).map_err(|_| DATEN)?;
+    let beleg = pruefe_kontrakt(client, papier, isin).map_err(|grund| {
+        if grund.starts_with("EUNL · AEB · ") {
+            *schritt = grund;
+        }
+        DATEN
+    })?;
+    let paar = beleg.paar();
+    let details = paar.0;
     let kon = &details.contract;
     *schritt = boersenbefund(&kon.primary_exchange.0);
-    if !matches!(kon.primary_exchange.0.as_str(), "IBIS" | "IBIS2")
+    if !platz_passt(paar)
         || !details.valid_exchanges.iter().any(|wert| wert == "SMART")
         || !details.order_types.iter().any(|wert| wert == "LMT")
         || details.agg_group < 0
@@ -292,7 +328,7 @@ pub(crate) fn mit_befund(
         return Err(DATEN);
     }
     *schritt = "Handelszeit laut Broker nicht bestätigt.";
-    in_broker_sitzung(&details, gateway_beginn).ok_or(DATEN)?;
+    sitzungszeit(paar, gateway_beginn).ok_or(DATEN)?;
     let mut kontrakt = kon.clone();
     kontrakt.exchange = "SMART".into();
     *schritt = "Verzögerte Kurse nicht vollständig belegt.";
@@ -312,8 +348,8 @@ pub(crate) fn mit_befund(
         return Err(DATEN);
     }
     *schritt = "Handelszeit oder Kurszeit außerhalb der bestätigten Sitzung.";
-    in_broker_sitzung(&details, gateway_ende).ok_or(DATEN)?;
-    in_broker_sitzung(&details, kurse.handelszeit).ok_or(DATEN)?;
+    sitzungszeit(paar, gateway_ende).ok_or(DATEN)?;
+    sitzungszeit(paar, kurse.handelszeit).ok_or(DATEN)?;
     Ok((
         Vorpruefung {
             konto: papier.konto().into(),
@@ -346,6 +382,26 @@ pub(crate) fn mit_befund(
 mod tests {
     use super::*;
     use ibapi::market_data::realtime::{TickPrice, TickString};
+
+    #[test]
+    fn primaerboerse_allein_oder_liste_reicht_bei_aeb_nicht() {
+        let mut smart = ContractDetails::default();
+        smart.contract.contract_id = 100_292_038;
+        smart.contract.primary_exchange = "AEB".into();
+        smart.contract.exchange = "SMART".into();
+        smart.valid_exchanges = vec!["SMART".into(), "IBIS2".into()];
+        let mut direkt = smart.clone();
+        assert!(!platz_passt((&smart, None)));
+        assert!(!platz_passt((&smart, Some(&direkt))));
+        direkt.contract.exchange = "IBIS2".into();
+        assert!(platz_passt((&smart, Some(&direkt))));
+        direkt.contract.contract_id += 1;
+        assert!(!platz_passt((&smart, Some(&direkt))));
+        smart.contract.primary_exchange = "LSEETF".into();
+        assert!(!platz_passt((&smart, None)));
+        smart.contract.primary_exchange = "IBIS".into();
+        assert!(platz_passt((&smart, None)));
+    }
 
     #[test]
     fn primaerboerse_nicht_mit_limit_verwechseln() {
@@ -466,7 +522,11 @@ mod tests {
         };
         assert_eq!(in_broker_sitzung(&details, vormittag), Some(()));
         assert_eq!(in_broker_sitzung(&details, feierabend), None);
+        let smart = details.clone();
+        assert_eq!(sitzungszeit((&smart, Some(&details)), vormittag), Some(()));
         details.liquid_hours = vec!["20261208:CLOSED".into()];
+        assert_eq!(sitzungszeit((&smart, Some(&details)), vormittag), None);
+        assert_eq!(sitzungszeit((&details, Some(&smart)), vormittag), None);
         assert_eq!(in_broker_sitzung(&details, vormittag), None);
         Ok(())
     }
