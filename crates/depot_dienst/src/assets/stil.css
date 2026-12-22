@@ -265,9 +265,9 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 .statuslampe-licht--gut{--rest:#46d36b1a}
 .statuslampe-licht--halt{--rest:#ffae241a}
 .glas.gut,.statuslampe--gut .statuslampe-licht--gut {--fuellung:CanvasText;--kern:#f5fff0;--glas:#45e374;--licht:#59ff858c}
-.statuslampe--wartet .statuslampe-licht--halt,.glas.bernstein,.otterlampe.unklar .glas,.statuslampe--halt .statuslampe-licht--halt {--fuellung:CanvasText;--kern:#fff7d6;--glas:#ffae24;--licht:#ffac2688}
-.kopffigur[data-licht=an] .glas{--fuellung:CanvasText;--kern:#fffef6;--glas:#ffe8b3;--licht:#ffe5a877}
-.glas.rot,.otterlampe.an .glas{--fuellung:CanvasText;--kern:#fffce6;--glas:#ff4a3d;--licht:#ff332299}
+.statuslampe--wartet .statuslampe-licht--halt,.glas.bernstein,.otterlampe.unklar .glas {--fuellung:CanvasText;--kern:#fff7d6;--glas:#ffae24;--licht:#ffac2688}
+.kopffigur.kopf-otter[data-licht=an] .glas{--fuellung:CanvasText;--kern:#fff7d6;--glas:#ffae24;--licht:#ffac2688}
+.glas.rot,.otterlampe.an .glas,.statuslampe--fehler .statuslampe-licht--halt,.statuslampe--halt .statuslampe-licht--halt {--fuellung:CanvasText;--kern:#fffce6;--glas:#ff4a3d;--licht:#ff332299}
 .statuslampe-licht,.glas{
   display:inline-block;position:relative;width:24px;height:24px;flex-shrink:0;
   background:conic-gradient(from 30deg,#a6a99f 60deg,#71746c 60deg 120deg,#53554d 120deg 180deg,
@@ -2032,3 +2032,36 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  .kopfrahmen:has(.instrumente){padding-top:10px;row-gap:5px}
  .instrumente .vumeter>summary>b{line-height:1.28}
 }
+
+.otterlampe[data-vorrang=rot][data-signal] .otter-verlauf .glas{
+ --kern:#fffce6;--glas:#ff4a3d;--licht:#ff332299
+}
+.otterlampe[data-vorrang=frage][data-signal] .otter-verlauf .glas{
+ --kern:#fff7d6;--glas:#ffae24;--licht:#ffac2688
+}
+/* Nur die Deckkraft des Glühkerns ändert sich. Die Fassung bleibt unverändert.
+   Stufen je Halbperiode begrenzen die Bildwechsel im Leerlauf auf fünf pro Sekunde. */
+@media (forced-colors:none){
+ .glas.blau,.statuslampe--blau .statuslampe-licht--halt,
+ .glas.lauf,.statuslampe--lauf .statuslampe-licht--halt,.kopffigur:is(.maus,.dachs)[data-licht=an] .glas,
+ .otterlampe[data-licht=lauf] .otter-verlauf .glas,
+ .otterlampe[data-licht=zyklus][data-signal=ruhe] .otter-verlauf .glas{
+  --kern:#d4f4ff;--glas:#318ad9;--licht:#389fff99
+ }
+}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none){
+ .glas.lauf::after,.statuslampe--lauf .statuslampe-licht--halt::after,.kopffigur:is(.maus,.dachs)[data-licht=an] .glas::after,
+ .otterlampe:is([data-licht=lauf],[data-licht=impuls],[data-licht=zyklus][data-signal=ruhe]) .otter-verlauf .glas::after{
+  background:radial-gradient(circle,#fff 0%,#80dfff 36%,#228aff 72%);
+  box-shadow:0 0 7px #389fff;opacity:0
+ }
+ .otterlampe[data-licht=zyklus][data-signal=ruhe] .otter-verlauf .glas::after{
+  animation:meldepuls 8s steps(20) infinite;--maximum:.55
+ }
+ .glas.lauf::after,.statuslampe--lauf .statuslampe-licht--halt::after,.kopffigur:is(.maus,.dachs)[data-licht=an] .glas::after,
+ .otterlampe[data-licht=lauf] .otter-verlauf .glas::after{animation:meldepuls 1s steps(15) infinite}
+ .otterlampe[data-licht=impuls] .otter-verlauf .glas::after{animation:nachglut 1.2s ease-out}
+ :is([data-ungeklaert],[data-lesepause]) .otterlampe[data-licht] .otter-verlauf .glas::after{animation:none}
+}
+@keyframes meldepuls{0%,100%{opacity:var(--maximum,1)}50%{opacity:.08}}
+@keyframes nachglut{from{opacity:1}to{opacity:0}}

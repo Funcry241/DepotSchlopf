@@ -298,17 +298,19 @@ fn papierkontakt(
     let (licht, text) = if anmelden {
         ("bernstein", "Papier-Gateway anmelden")
     } else if stand.is_some_and(|s| s.fehlgeschlagen) {
-        ("bernstein", "Letzter Abruf fehlgeschlagen")
+        ("rot", "Letzter Abruf fehlgeschlagen")
     } else if aufgabe {
         ("bernstein", "Papierverbindung prüfen")
     } else if !eingerichtet {
         ("aus", "Nicht eingerichtet")
+    } else if stand.and_then(|s| s.erfolg).is_some_and(|(t, _)| t > jetzt) {
+        ("rot", "Kontaktzeit prüfen")
     } else if frisch {
         ("gut", "Abruf erfolgreich")
     } else if erfolg.is_some() {
-        ("bernstein", "Aktuell nicht geprüft")
+        ("blau", "Aktuell nicht geprüft · Kontakt veraltet")
     } else {
-        ("bernstein", "Noch kein bestätigter Kontakt")
+        ("aus", "Noch kein bestätigter Kontakt")
     };
     let wann = match erfolg {
         Some(t) if frisch => format!("{t}<br>"),
@@ -342,8 +344,12 @@ fn echtkontakt(
         ("gut", "Kontakt bestätigt")
     } else if !eingerichtet {
         ("aus", "Nicht eingerichtet")
+    } else if zeit.is_none() {
+        ("aus", "Noch kein bestätigter Kontakt")
+    } else if zeit.is_some_and(|t| t > jetzt) {
+        ("rot", "Kontaktzeit prüfen")
     } else {
-        ("bernstein", "Aktuell nicht geprüft")
+        ("blau", "Aktuell nicht geprüft · Kontakt veraltet")
     };
     let wann = kontaktzeit(zeit, jetzt).map_or_else(
         || "Kein bestätigter Kontakt".into(),
@@ -428,9 +434,7 @@ mod tests {
         };
         let feld = |s| echtkontakt(vor(s), jetzt, false, true);
         assert!(feld(900).contains("glas gut"));
-        assert!(
-            feld(901).contains("glas bernstein") && feld(901).contains("Aktuell nicht geprüft")
-        );
+        assert!(feld(901).contains("glas blau") && feld(901).contains("Aktuell nicht geprüft"));
         assert!(feld(10800).contains("vor 3 h"));
         assert!(!feld(-1).contains("Kontakt bestätigt"));
         assert!(echtkontakt(vor(2), jetzt, true, true).contains("Echt-Gateway anmelden"));

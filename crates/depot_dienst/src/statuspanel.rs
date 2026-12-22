@@ -62,6 +62,9 @@ const NOTHALT: Platz = Platz {
 
 #[derive(Clone, Copy)]
 enum Licht {
+    Blau,
+    Lauf,
+    Fehler,
     Gut,
     Halt,
     Neutral,
@@ -71,6 +74,9 @@ enum Licht {
 impl Licht {
     fn klasse(self) -> &'static str {
         match self {
+            Self::Blau => "blau",
+            Self::Lauf => "lauf",
+            Self::Fehler => "fehler",
             Self::Gut => "gut",
             Self::Halt => "halt",
             Self::Neutral => "neutral",
@@ -215,22 +221,56 @@ pub(crate) fn rahmen(profil: Option<Betriebsprofil>) -> String {
 }
 
 fn papier_broker(d: &Dienst, jetzt: Zeitpunkt) -> Lampe {
-    let (licht, wert, grund) = match ib_gateway_start::anmeldung(d, jetzt) {
+    let abruf = crate::ibkr_papier::konto(d)
+        .map(|k| depot_journal::ibkr_abruf::lesen(&d.wurzel, &k))
+        .transpose();
+    let Ok(abruf) = abruf else {
+        return Lampe::neu(
+            BROKER,
+            Licht::Fehler,
+            "Nicht lesbar",
+            "Papierkontakt nicht lesbar.",
+        )
+        .link("/aufgaben#gateway", "Gateway ansehen");
+    };
+    let stand = abruf.flatten();
+    let (licht, wert, grund) = match stand
+        .map_or(Anmeldung::Offen, |s| ib_gateway_start::einstufen(s, jetzt))
+    {
         Anmeldung::Erledigt => (
             Licht::Gut,
             "IBKR verbunden",
             "Ein aktueller Papierabruf belegt die Verbindung.",
         ),
         Anmeldung::Noetig => (
-            Licht::Halt,
+            Licht::Wartet,
             "Anmeldung nötig",
             "Papier-Gateway nicht verbunden. Starte es und bestätige die Anmeldung in der IBKR-App.",
         ),
+        Anmeldung::Offen if stand.is_some_and(|s| s.fehlgeschlagen) => (
+            Licht::Fehler,
+            "Abruf gescheitert",
+            "Letzter Abruf fehlgeschlagen.",
+        ),
+        Anmeldung::Offen if stand.and_then(|s| s.erfolg).is_some_and(|(t, _)| t > jetzt) => (
+            Licht::Fehler,
+            "Kontaktzeit prüfen",
+            "Kontaktzeit liegt in der Zukunft.",
+        ),
+        Anmeldung::Offen if stand.and_then(|s| s.erfolg).is_some() => {
+            (Licht::Blau, "Kontakt veraltet", "Neuer Abruf offen.")
+        }
         Anmeldung::Offen => (
-            Licht::Wartet,
+            Licht::Neutral,
             "Noch ungeprüft",
             "Verbindung noch nicht geprüft.",
         ),
+    };
+    let grund = match stand.and_then(|s| s.erfolg) {
+        Some((zeit, _)) if zeit <= jetzt => {
+            format!("{grund} Letzter Erfolg · {}", depot_lage::zeit_text(zeit))
+        }
+        _ => grund.to_owned(),
     };
     Lampe::neu(BROKER, licht, wert, grund).link("/aufgaben#gateway", "Gateway ansehen")
 }
@@ -238,17 +278,18 @@ fn papier_broker(d: &Dienst, jetzt: Zeitpunkt) -> Lampe {
 fn papier_abgleich(stand: &Anzeigenstand, jetzt: Zeitpunkt) -> Lampe {
     use Anzeigenstand as A;
     let (licht, wert) = match stand {
-        A::KontoFehltNachHalt | A::Noetig => (Licht::Halt, "Fehlt"),
+        A::KontoFehltNachHalt | A::Noetig => (Licht::Wartet, "Fehlt"),
         A::Journalhalt => (Licht::Halt, "Abgleich angehalten"),
         A::Fehlgeschlagen => (Licht::Halt, "Gescheitert"),
         A::JournalUnlesbar => (Licht::Halt, "Journal unlesbar"),
-        A::GatewayAnmeldung => (Licht::Halt, "Gateway fehlt"),
-        A::Bereichshalt(_) => (Licht::Neutral, "Pausiert"),
-        A::JournalBelegt => (Licht::Wartet, "Journal in Arbeit"),
-        A::Laeuft => (Licht::Wartet, "Läuft"),
-        A::KeinAbgleich => (Licht::Wartet, "Noch ungeprüft"),
+        A::GatewayAnmeldung => (Licht::Wartet, "Gateway fehlt"),
+        A::Bereichshalt(_) => (Licht::Fehler, "Pausiert"),
+        A::JournalBelegt => (Licht::Blau, "Journal in Arbeit"),
+        A::Vorgemerkt => (Licht::Blau, "Vorgemerkt"),
+        A::Laeuft => (Licht::Lauf, "Läuft"),
+        A::KeinAbgleich => (Licht::Neutral, "Noch ungeprüft"),
         A::Erfolgreich(tag) if Some(*tag) == jetzt.frankfurt_tag() => (Licht::Gut, "Stimmt"),
-        A::Erfolgreich(_) => (Licht::Wartet, "Zuletzt belegt"),
+        A::Erfolgreich(_) => (Licht::Blau, "Neuer Abgleich offen"),
     };
     let (_, grund, (ziel, beschriftung)) = stand.meldung().unwrap_or_else(|| {
         (
@@ -320,7 +361,13 @@ fn papier_freigabe(proben: Probenstand) -> Lampe {
     let (licht, link) = if a.angehalten() {
         (Licht::Halt, "Handgriff ansehen")
     } else {
-        (Licht::Wartet, "Papiernachweise ansehen")
+        let licht = match proben {
+            Probenstand::NichtPruefbar(ibkr_abgleich::JOURNAL_BELEGT) => Licht::Blau,
+            Probenstand::NichtPruefbar(ibkr_abgleich::JOURNAL_UNLESBAR) => Licht::Fehler,
+            Probenstand::NichtPruefbar(_) => Licht::Neutral,
+            Probenstand::Gelesen(..) => Licht::Wartet,
+        };
+        (licht, "Papiernachweise ansehen")
     };
     Lampe::neu(FREIGABE, licht, a.wert, a.grund).link(a.ziel, link)
 }
@@ -365,12 +412,19 @@ fn echtabgleich(d: &Dienst, stand: crate::echtstand::Anzeige) -> Lampe {
             .verlauf
             .iter()
             .find(|a| a.art == crate::Art::IbkrEchtAbgleich);
-        if stand.offen() {
-            (Licht::Wartet, "Auftrag offen", stand.grund.into())
-        } else if stand.fehler {
-            (Licht::Wartet, "Nicht lesbar", stand.grund.into())
-        } else if stand.abgeglichen()
-            && let Some(a) = letzter
+        if stand.fehler || stand.ungeklaert() {
+            (Licht::Fehler, "Prüfung nötig", stand.grund.into())
+        } else if stand.offen() {
+            (Licht::Blau, "Auftrag offen", stand.grund.into())
+        } else if z
+            .aktive_auftraege()
+            .any(|a| a.art == crate::Art::IbkrEchtAbgleich)
+        {
+            (Licht::Lauf, "Läuft", "Echtabgleich läuft.".into())
+        } else if z.auftrag_stand(crate::Art::IbkrEchtAbgleich).is_some() {
+            (Licht::Blau, "Vorgemerkt", "Echtabgleich vorgemerkt.".into())
+        } else if let Some(a) = letzter
+            && (stand.abgeglichen() || a.erfolg == Some(false))
         {
             let zeit = depot_lage::zeit_text(a.ende.unwrap_or(a.start));
             if a.erfolg == Some(true) {
@@ -381,14 +435,18 @@ fn echtabgleich(d: &Dienst, stand: crate::echtstand::Anzeige) -> Lampe {
                 )
             } else {
                 (
-                    Licht::Wartet,
-                    "Offen",
+                    Licht::Fehler,
+                    if a.erfolg == Some(false) {
+                        "Gescheitert"
+                    } else {
+                        "Offen"
+                    },
                     format!("Kein bestätigter Abschluss beim Abruf am {zeit}."),
                 )
             }
         } else {
             (
-                Licht::Wartet,
+                Licht::Neutral,
                 "Nicht geprüft",
                 "Ein Echtgeldabgleich ist noch nicht belegt.".to_owned(),
             )
@@ -405,8 +463,9 @@ fn echt(s: &mut String, daten: &Path, d: &Dienst, jetzt: Zeitpunkt) {
         Freigabe::Gueltig => (Licht::Gut, "Gültig"),
         Freigabe::Faellig => (Licht::Wartet, "Bestätigung offen"),
         Freigabe::Schluessel => (Licht::Wartet, "Schlüssel fehlt"),
-        Freigabe::Wartet if !stand.zugeordnet && !stand.fehler => (Licht::Wartet, "Fehlt"),
-        Freigabe::Wartet => (Licht::Wartet, "Ausstehend"),
+        Freigabe::Wartet if stand.fehler || stand.ungeklaert() => (Licht::Fehler, "Prüfung nötig"),
+        Freigabe::Wartet if !stand.zugeordnet => (Licht::Neutral, "Fehlt"),
+        Freigabe::Wartet => (Licht::Blau, "Ausstehend"),
     };
     let haltstatus = bereichshalt::pruefe(daten, &daten.join("echt"));
     let gemeinsam = bereichshalt::pruefe_gemeinsam(daten).is_err();
@@ -420,11 +479,11 @@ fn echt(s: &mut String, daten: &Path, d: &Dienst, jetzt: Zeitpunkt) {
             ),
             Ok(Some(beleg)) if beleg.rohwert.is_some() => Lampe::neu(
                 BROKER,
-                Licht::Halt,
+                Licht::Wartet,
                 "Kein Cash-Beleg",
                 "DepotSchlopf konnte das Cash-Konto nicht bestätigen. Prüfe die Kontoart im IBKR Client Portal.",
             ),
-            Ok(_) => Lampe::neu(BROKER, Licht::Halt, "Kontoart fehlt", KONTOART_FEHLT),
+            Ok(_) => Lampe::neu(BROKER, Licht::Wartet, "Kontoart fehlt", KONTOART_FEHLT),
             Err(_) => Lampe::neu(BROKER, Licht::Halt, "Kontoart unlesbar", KONTOART_UNLESBAR),
         }
         .link(match stand.konto {
@@ -462,7 +521,11 @@ fn echt(s: &mut String, daten: &Path, d: &Dienst, jetzt: Zeitpunkt) {
             haltlampe,
             Lampe::neu(
                 KAEUFE,
-                if stand.kopf == "AKTIV" {
+                if stand.kopf == "HALT" || stand.fehler || stand.ungeklaert() {
+                    Licht::Fehler
+                } else if matches!(stand.kopf, "WARTET" | "PRÜFT") {
+                    Licht::Blau
+                } else if matches!(stand.kopf, "AKTIV" | "AUS") {
                     Licht::Neutral
                 } else {
                     Licht::Wartet
@@ -492,9 +555,14 @@ fn echt(s: &mut String, daten: &Path, d: &Dienst, jetzt: Zeitpunkt) {
 
 fn sammellampe(platz: Platz, stand: Bereichsstand) -> Lampe {
     let (licht, wert) = match stand.befund {
+        Befund::Aus => (Licht::Neutral, None),
+        Befund::Blau => (Licht::Blau, None),
+        Befund::Lauf => (Licht::Lauf, None),
+        Befund::Fehler => (Licht::Fehler, None),
         Befund::Gut => (Licht::Gut, Some("Abgleich belegt")),
         Befund::Freigegeben => (Licht::Gut, Some("Freigabe gültig")),
         Befund::Eingriff => (Licht::Halt, Some("Prüfung nötig")),
+        Befund::Handgriff => (Licht::Wartet, Some("Prüfung nötig")),
         Befund::Gesperrt => (Licht::Wartet, Some("Freigabe fehlt")),
         Befund::Offen => (Licht::Wartet, None),
     };
@@ -551,10 +619,13 @@ pub(super) fn antwort(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt, mit_takt: boo
 mod led_tests {
     use super::{BROKER, Lampe, Licht};
 
-    /// Die untere Linse zeigt Warten oder Sperre in Bernstein. Rot gehört der Aufgabentafel.
+    /// Handlungsbedarf ist bernsteinfarben, Halt und Fehler sind rot.
     #[test]
     fn je_farbe_eine_led_und_licht_bleibt_einzige_quelle() {
         for (licht, klasse) in [
+            (Licht::Blau, "blau"),
+            (Licht::Lauf, "lauf"),
+            (Licht::Fehler, "fehler"),
             (Licht::Gut, "gut"),
             (Licht::Halt, "halt"),
             (Licht::Neutral, "neutral"),
@@ -596,4 +667,25 @@ fn signal_folgt_dem_vorrangigen_halt() {
     assert!(html.contains("I'm sorry, Otter."));
     assert!(html.contains("Stopp &lt;alle&gt;"));
     assert!(!html.contains("Budget"));
+}
+
+#[test]
+fn handlungsbedarf_bleibt_bernstein_und_halt_rot() -> Result<(), String> {
+    use Anzeigenstand as A;
+    let zeit = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeit")?;
+    for stand in [A::Noetig, A::GatewayAnmeldung, A::KontoFehltNachHalt] {
+        assert!(matches!(papier_abgleich(&stand, zeit).licht, Licht::Wartet));
+    }
+    for stand in [A::Journalhalt, A::JournalUnlesbar, A::Fehlgeschlagen] {
+        assert!(matches!(papier_abgleich(&stand, zeit).licht, Licht::Halt));
+    }
+    for (befund, klasse) in [(Befund::Handgriff, "wartet"), (Befund::Eingriff, "halt")] {
+        let stand = Bereichsstand {
+            text: String::new(),
+            ziel: "/papier/",
+            befund,
+        };
+        assert_eq!(sammellampe(PAPIER, stand).licht.klasse(), klasse);
+    }
+    Ok(())
 }

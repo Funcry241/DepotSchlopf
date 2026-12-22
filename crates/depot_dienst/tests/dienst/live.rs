@@ -1318,7 +1318,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "5136da241c271127a37284e4256f3604ffebf44d20ad1af0906a224cefba2599"
+        "a1d943021a4e2ac09a0351b9a617255fb2f8351909495fa441bd9b25fa953359"
     );
     Ok(())
 }
@@ -2077,4 +2077,28 @@ fn wartender_echtabgleich_beachtet_inzwischen_abgeschalteten_leseplan() -> Resul
     assert!(wartend(&d).is_empty());
     assert!(d.sperre().laufend.is_none());
     fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}
+
+#[test]
+fn erster_gescheiterter_echtabgleich_ist_auch_ohne_abschluss_rot() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let wurzel = eingeschaltet(ordner()?)?;
+    Bereich::<Echt>::einrichten(&wurzel.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    let d = dienst(wurzel, false);
+    let zeit = donnerstag(6, 0)?;
+    let panel = "/teil/statuspanel?profil=echt";
+    let vorher = get(&d, panel, zeit);
+    assert!(vorher.contains(r#"id="statuslampe-broker" class="statuslampe statuslampe--wartet""#));
+    assert!(
+        vorher.contains(r#"id="statuslampe-abgleich" class="statuslampe statuslampe--neutral""#)
+    );
+    d.einreihen(Art::IbkrEchtAbgleich, Anlass::Hand)?;
+    let (nr, prozess) = some(d.schritt(zeit), "Abgleich")?;
+    d.verfolge(nr, prozess, || donnerstag(6, 1).ok());
+    let danach = get(&d, panel, donnerstag(6, 2)?);
+    assert!(
+        danach.contains(r#"id="statuslampe-abgleich" class="statuslampe statuslampe--fehler""#)
+    );
+    assert!(danach.contains("Gescheitert"));
+    Ok(())
 }

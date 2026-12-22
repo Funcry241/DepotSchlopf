@@ -87,7 +87,7 @@ fn sammellampen_zeigen_den_grund_der_uebersicht_zugeklappt() -> Result<(), Strin
         let (_, lampe) = some(panel.split_once(&id), profil)?;
         let (lampe, _) = some(lampe.split_once("</details>"), profil)?;
         let (kopf, details) = some(lampe.split_once("</summary>"), profil)?;
-        assert!(kopf.contains("statuslampe--wartet"));
+        assert!(kopf.contains("statuslampe--neutral"));
         let wert = format!("<span class=\"statuslampe-wert\">{grund}</span>");
         assert!(kopf.contains(&wert));
         assert!(!details.contains(grund));

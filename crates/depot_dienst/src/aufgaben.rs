@@ -885,9 +885,11 @@ fn bedienplatte(
         " unklar"
     };
     let mut html = format!(
-        r#"<div class="otterlampe{licht}" data-faellig="{n}" data-aufgabenbild="{bild}" data-luecke="{}" data-aufgabenstatus="{art}" data-angebot="{}" role="group" aria-label="Aufgaben und Vorgänge"><button type="button" class="otter-verlauf" aria-label="Meldungen und Verlauf öffnen" aria-haspopup="dialog"><span class="glas" aria-hidden="true"></span>Verlauf</button><div class="meldungen" aria-live="polite" aria-atomic="true">"#,
+        r#"<div class="otterlampe{licht}" data-faellig="{n}" data-aufgabenbild="{bild}" data-luecke="{}" data-aufgabenstatus="{art}" data-angebot="{}" data-taktlicht="{}" data-abschluss="{}" role="group" aria-label="Aufgaben und Vorgänge"><button type="button" class="otter-verlauf" aria-label="Meldungen und Verlauf öffnen" aria-haspopup="dialog"><span class="glas" aria-hidden="true"></span>Verlauf</button><div class="meldungen" aria-live="polite" aria-atomic="true">"#,
         !vollstaendig,
-        maskiere(&anzeige.angebot)
+        maskiere(&anzeige.angebot),
+        anzeige.takt,
+        anzeige.abschluss
     );
     html.push_str(&anzeige.links);
     if !vollstaendig {

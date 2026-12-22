@@ -3018,6 +3018,25 @@ test('Taster und Aktionen haben Kontrast, Ruhezustand und Systemfarben',()=>{
   assert.doesNotMatch(tastzeichen,/<(?:script|image|animate|filter)|href=/i);
   assert.doesNotMatch(css,/#not-halt[^{]*[{][^}]*animation\s*:/);
 });
+test('Taktlicht trennt Zyklus, aktiven Lauf und einmalige Nachglut ohne Timer',()=>{
+  let ende;
+  const kontext={document:{hidden:false,addEventListener(art,f){assert.equal(art,'animationend');ende=f;}}};
+  vm.runInNewContext(script.slice(script.indexOf('var letzterAbschluss;'),script.indexOf('function meldetafel(')),kontext);
+  const dataset={faellig:'0',luecke:'false',taktlicht:'zyklus',abschluss:'4'};
+  const feld={dataset},licht=(gesperrt=false)=>{kontext.taktlicht(feld,gesperrt);return dataset.licht;};
+  assert.equal(licht(),'zyklus');
+  dataset.taktlicht='lauf';assert.equal(licht(),'lauf');
+  dataset.taktlicht='zyklus';dataset.abschluss='5';assert.equal(licht(),'impuls');
+  ende({animationName:'nachglut',target:{closest:()=>feld}});
+  assert.equal(licht(),'zyklus');
+  dataset.abschluss='6';assert.equal(licht(),'impuls');
+  assert.equal(licht(true),undefined);
+  assert.equal(licht(),'zyklus');
+  dataset.faellig='1';assert.equal(licht(),undefined);
+  dataset.faellig='0';dataset.luecke='true';assert.equal(licht(),undefined);
+  dataset.luecke='false';dataset.abschluss='7';kontext.document.hidden=true;assert.equal(licht(),'zyklus');
+  kontext.document.hidden=false;kontext.matchMedia=()=>({matches:true});dataset.abschluss='8';assert.equal(licht(),'zyklus');
+});
 test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chrome',t=>{
   const fs=require('node:fs'),path=require('node:path');
   const {spawnSync}=require('node:child_process');
@@ -3369,6 +3388,19 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       unobserve(){} disconnect(){}};
     window.requestAnimationFrame=f=>setTimeout(f,16);
     </script><script>${script}</script><script>
+    for(const tier of ['maus','dachs']){
+      const figur=document.createElement('div');
+      figur.className='kopffigur '+tier;
+      figur.innerHTML='<span class="glas"></span>';
+      document.body.append(figur);
+      const puls=()=>getComputedStyle(figur.firstChild,'::after').animationName;
+      figur.dataset.licht='an';
+      const bewegt=matchMedia('(prefers-reduced-motion:no-preference) and (forced-colors:none)').matches;
+      if(puls()!==(bewegt?'meldepuls':'none'))throw Error(document.title=tier+' Arbeitslicht');
+      figur.dataset.licht='aus';
+      if(puls()!=='none')throw Error(document.title=tier+' Ruhezustand');
+      figur.remove();
+    }
     const titel=document.querySelector('main > div#teil h2');
     if(titel.querySelector(".sprungknopf") || !titel.hasAttribute('data-ziel') || document.activeElement!==titel ||
       document.querySelector('header [data-ziel],header .sprungknopf'))throw Error(document.title='Markenlogo');

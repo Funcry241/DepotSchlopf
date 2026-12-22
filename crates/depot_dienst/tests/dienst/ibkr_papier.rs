@@ -72,7 +72,13 @@ fn papierfreigabe_zeigt_lesestand_in_kachel_und_nachweisen() -> Result<(), Strin
             .and_then(|(_, rest)| rest.split_once("</details>"))
             .map(|(lampe, _)| lampe)
             .ok_or("Freigabe-Kachel fehlt")?;
-        assert!(lampe.contains("statuslampe--wartet"), "{grund}");
+        let klasse = match grund {
+            "Papierjournal ist in Arbeit." => "blau",
+            "Papierjournal nicht lesbar." => "fehler",
+            "Papierkonto fehlt." | "Papierjournal fehlt." => "neutral",
+            _ => "wartet",
+        };
+        assert!(lampe.contains(&format!("statuslampe--{klasse}")), "{grund}");
         assert!(
             lampe.contains(&format!("class=\"statuslampe-wert\">{wert}</span>")),
             "{grund}"
@@ -1239,7 +1245,12 @@ fn mehr_unterscheidet_papierabruf_pruefung_und_anmeldung() -> Result<(), String>
     fs::write(d.wurzel.join("daten").join(KONTO_DATEI), konto).map_err(|e| e.to_string())?;
     assert!(papier(zeit)?.contains("Noch kein bestätigter Kontakt"));
     ibkr_abruf::vermerken(&d.wurzel, konto, Some((zeit, Cent::NULL))).map_err(|e| e.to_string())?;
-    assert!(papier(donnerstag(10, 59)?)?.contains("Noch kein bestätigter Kontakt"));
+    let zukunft = papier(donnerstag(10, 59)?)?;
+    assert!(
+        zukunft.contains("Kontaktzeit prüfen")
+            && zukunft.contains("glas rot")
+            && !zukunft.contains("Abruf erfolgreich")
+    );
     let frisch = papier(donnerstag(11, 15)?)?;
     assert!(frisch.contains("Abruf erfolgreich") && frisch.contains("glas gut"));
     assert!(frisch.contains("11:00") && frisch.contains("vor 15 min"));
@@ -1252,7 +1263,7 @@ fn mehr_unterscheidet_papierabruf_pruefung_und_anmeldung() -> Result<(), String>
     )?;
     let alt = papier(spaeter)?;
     assert!(alt.contains("Aktuell nicht geprüft") && alt.contains("Letzter erfolgreicher Abruf"));
-    assert!(alt.contains("glas bernstein") && !alt.contains("anmelden"));
+    assert!(alt.contains("glas blau") && !alt.contains("anmelden"));
     assert!(!alt.contains("Verbindung ungeklärt") && !alt.contains("/aufgaben#gateway"));
 
     ibkr_abruf::port_verweigert(&d.wurzel, konto, spaeter).map_err(|e| e.to_string())?;

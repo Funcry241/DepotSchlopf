@@ -264,7 +264,7 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> (Stand, Belege)
         })
     });
     let status = belege.betrieb(freigabe, jetzt);
-    let weg = belege.weg(&status);
+    let weg = belege.weg(&status, || crate::ibkr_abgleich::papierlicht(d));
     let titel = if freigabe == Freigabe::Gueltig {
         "Persönliche Freigabe für diesen Programmstand gültig."
     } else if status.offen() || status.fehler || belege.lauf != Dienstlauf::Leerlauf {
@@ -471,13 +471,28 @@ impl Belege {
         )
     }
 
-    fn weg(&self, status: &Anzeige) -> String {
-        let papier = if self.lauf != Dienstlauf::Leerlauf {
-            ("aus", "Prüfung nach dem laufenden Vorgang")
-        } else if self.papier {
-            ("gut", "Belegt")
+    fn gatewaylicht(&self, status: &Anzeige) -> &'static str {
+        if matches!(status.konto, Kontoschritt::Anmelden { .. }) {
+            "bernstein"
+        } else if status.kontakt_bis.is_some() {
+            "gut"
+        } else if self.gateway.kontakt.is_some() {
+            "blau"
         } else {
-            ("bernstein", "Nachweise offen")
+            "aus"
+        }
+    }
+
+    fn weg(&self, status: &Anzeige, offen: impl FnOnce() -> (&'static str, String)) -> String {
+        let papier = if self.lauf != Dienstlauf::Leerlauf {
+            match offen() {
+                alarm @ ("rot", _) => alarm,
+                _ => ("blau", "Prüfung nach dem laufenden Vorgang".to_owned()),
+            }
+        } else if self.papier {
+            ("gut", "Belegt".to_owned())
+        } else {
+            offen()
         };
         let kontakt = self.gateway.kontakt.map_or_else(
             || "Kein bestätigter Kontakt".into(),
@@ -489,11 +504,7 @@ impl Belege {
                 }
             },
         );
-        let gateway = if status.kontakt_bis.is_some() {
-            "gut"
-        } else {
-            "bernstein"
-        };
+        let gateway = self.gatewaylicht(status);
         let (cash, wert, ziel) = if self.gateway.art == Kontoart::Cash {
             let text = if self.gateway.wertpapiersegment {
                 "Wertpapierbereich"
@@ -503,8 +514,10 @@ impl Belege {
             ("gut", text, "/echt/einrichtung#echt-gateway")
         } else {
             match status.konto {
-                Kontoschritt::Anmelden { .. } => ("rot", "Echt-Gateway prüfen", "#echt-gateway"),
-                Kontoschritt::Portal => ("rot", "Im Client Portal prüfen", "#echt-kontoart"),
+                Kontoschritt::Anmelden { .. } => {
+                    ("bernstein", "Echt-Gateway prüfen", "#echt-gateway")
+                }
+                Kontoschritt::Portal => ("bernstein", "Im Client Portal prüfen", "#echt-kontoart"),
                 _ => (
                     "bernstein",
                     "Prüfung offen",
@@ -515,20 +528,26 @@ impl Belege {
         let technik = if self.technik == Technik::Belegt {
             ("gut", "Für diese Version belegt")
         } else {
-            ("bernstein", "Nachweis ausstehend")
+            ("blau", "Nachweis für diese Version offen")
         };
         let (farbe, person, link) = match status.freigabe {
             Freigabe::Faellig => (
-                "rot",
+                "bernstein",
                 "Mit YubiKey bestätigen",
                 "http://localhost:47410/aufgaben/erstfreigabe",
             ),
-            Freigabe::Schluessel => ("rot", "Schlüssel einrichten", "/echt/ki-budget#ki-budget"),
+            Freigabe::Schluessel => (
+                "bernstein",
+                "Schlüssel einrichten",
+                "/echt/ki-budget#ki-budget",
+            ),
             Freigabe::Gueltig => ("gut", "Gültig", "/aufgaben/erstfreigabe"),
-            Freigabe::Wartet => ("aus", "Wartet auf Prüfung", "/aufgaben/erstfreigabe"),
+            Freigabe::Wartet => ("blau", "Wartet auf Prüfung", "/aufgaben/erstfreigabe"),
         };
         let betriebslicht = match status.kopf {
-            _ if status.ungeklaert() => "rot",
+            _ if status.ungeklaert() || status.fehler => "rot",
+            "HALT" => "rot",
+            "WARTET" | "PRÜFT" => "blau",
             "AKTIV" => "gut",
             "AUS" => "aus",
             _ => "bernstein",
@@ -542,7 +561,7 @@ impl Belege {
             feld(
                 "Papierhandel",
                 papier.0,
-                papier.1,
+                &papier.1,
                 "/papier/einrichtung#echtgeld-nachweise",
             ),
             feld("Echt-Gateway · 4001", gateway, &kontakt, gatewayziel),
