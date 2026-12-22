@@ -98,7 +98,7 @@ impl Auftrag {
         paket: &[Beleg],
     ) -> Result<bool, &'static str> {
         let a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
-        if a.betrieb == Betrieb::Abbruch {
+        if a.betrieb == Betrieb::Abbruch || self.abbruch.load(Ordering::Acquire) {
             return Err("abbruch");
         }
         match antwort {
@@ -224,13 +224,44 @@ impl Auftrag {
             (true, muster_fehler)
         } else {
             self.schritt("Grafikspeicher prüfen");
-            self.modelllauf(seit, &mut v)
+            self.bewacht(seit, &mut v)
         };
         drop(fertig);
         if waechter.join().unwrap_or(false) && v.grund != "abbau" {
             v.grund = "laufgrenze";
         }
         self.abschliessen(seit, &v, entladen, verschoben, muster_fehler);
+    }
+
+    fn bewacht(&mut self, seit: Instant, v: &mut Verlauf) -> (bool, bool) {
+        let wache = super::kuehlung::wache(
+            self.start.clone(),
+            Arc::clone(&self.a),
+            Arc::clone(&self.abbruch),
+        );
+        let (fertig, thread) = match wache {
+            Ok(w) => w,
+            Err(e) => {
+                v.grund = e;
+                return (true, true);
+            }
+        };
+        let (entladen, verschoben) = self.modelllauf(seit, v);
+        drop(fertig);
+        let fehler = thread.join().is_err();
+        let grund = self
+            .a
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .gpu
+            .grund;
+        if let Some(e) = grund.or(fehler.then_some("temperatur")) {
+            if v.grund != "abbau" {
+                v.grund = e;
+            }
+            return (entladen, true);
+        }
+        (entladen, verschoben)
     }
 
     fn modelllauf(&mut self, seit: Instant, v: &mut Verlauf) -> (bool, bool) {
@@ -278,7 +309,10 @@ impl Auftrag {
         let dauer = start.elapsed();
         let grund = if !entladen {
             "entladung"
-        } else if matches!(v.grund, "laufgrenze" | "abbau") {
+        } else if matches!(
+            v.grund,
+            "laufgrenze" | "abbau" | "temperatur" | "kuehlpause"
+        ) {
             v.grund
         } else if self.abbruch.load(Ordering::Acquire) {
             if a.vorrang { "vorrang" } else { "abbruch" }

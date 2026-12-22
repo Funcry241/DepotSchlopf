@@ -3,6 +3,7 @@
 mod auftrag;
 mod belege;
 mod fortschritt;
+mod kuehlung;
 mod lernprobe;
 mod muster;
 mod ollama;
@@ -34,6 +35,7 @@ const FEHLER: &str = "Die lokale Analyse konnte nicht abgeschlossen werden.";
 
 #[derive(Debug, Default)]
 pub(crate) struct Anzeige {
+    gpu: kuehlung::Anzeige,
     vorrang: bool,
     schritt: &'static str,
     geprueft: Option<Zeitpunkt>,
@@ -100,6 +102,10 @@ fn fehlertext(code: &str) -> &'static str {
         "speicher" => "Arbeitsspeicher oder VRAM reicht für dieses Modell gerade nicht aus.",
         "kontext" => "Kontext- oder Antwortgrenze des Modells erreicht.",
         "abbruch" => "Lokale Analyse abgebrochen. Gespeicherte Teilpakete bleiben erhalten.",
+        "kuehlpause" => "Kühlpause. Die lokale KI prüft beim nächsten geplanten Lauf erneut.",
+        "temperatur" => {
+            "Temperatur nicht verlässlich lesbar. Lokale KI pausiert bis zur nächsten Prüfung."
+        }
         "gpu" => "GPU belegt. DepotSchlopf versucht es später erneut.",
         "belegt" => "Das gewählte Modell ist bereits in Ollama geladen. DepotSchlopf wartet.",
         "entladung" => "Das Entladen eines vorigen Laufs ist noch nicht bestätigt.",
@@ -169,6 +175,7 @@ fn beginnen(
         let _ = speicher::ausgang_sichern(&daten, fehlertext("ablage"));
         return;
     }
+    a.gpu = kuehlung::Anzeige::default();
     a.vorrang = false;
     a.schritt = "Grafikspeicher prüfen";
     a.leer = None;
@@ -299,6 +306,10 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
             .lokale_ki
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let messung = a.gpu.text();
+        if !messung.is_empty() {
+            let _ = write!(html, "<p>{}</p>", maskiere(&messung));
+        }
         match a.betrieb {
             Betrieb::Analysiert => {
                 let _ = write!(html, "<p>Lokale Analyse läuft · {}</p>", a.schritt);
@@ -397,9 +408,9 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         Some(p) if p.nur_abends => "ein, nach Börsenschluss",
         Some(_) => "ein, höchstens stündlich",
     };
-    let (betrieb, zeit) = {
+    let (betrieb, zeit, messung) = {
         let a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
-        (a.betrieb, a.geprueft)
+        (a.betrieb, a.geprueft, a.gpu.text())
     };
     let phase = match betrieb {
         Betrieb::Analysiert => "Analyse läuft",
@@ -407,6 +418,9 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         Betrieb::Ruhe => "ruht",
     };
     let mut s = format!("Ollama · nur Papiergeld · {plan} · {phase}\n");
+    if !messung.is_empty() {
+        let _ = writeln!(s, "{messung}");
+    }
     if let Some(t) = zeit {
         let _ = writeln!(s, "Zuletzt geprüft · {t}");
     }
@@ -428,6 +442,8 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         "installation",
         "offline",
         "speicher",
+        "kuehlpause",
+        "temperatur",
         "gpu",
         "laden",
         "modell",
@@ -474,6 +490,10 @@ mod tests {
                 "-c",
                 r#"
                 case "$1" in
+                    temperatur)
+                        grad=51
+                        if [ -f "$ORT/heiss" ]; then grad=81; fi
+                        printf '{"karten":[{"grad":%s,"stopp":80}]}' "$grad" ;;
                     gpu) echo gpu >> "$ORT/starts"; printf '%s' '{"frei_mib":19000}' ;;
                     laufzeit) printf '%s' '{"laufzeit":"v1.2.3","rueckfall":""}' ;;
                     versionsprobe|aktivieren) printf '%s' '{}' ;;
@@ -540,6 +560,57 @@ mod tests {
         let a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
         assert!(a.vorrang && a.abbruch.load(Ordering::Acquire));
         assert_eq!(a.betrieb, Betrieb::Abbruch);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn abendplan_holt_nach_kuehlpause_automatisch_nach() -> Result<(), String> {
+        use depot_journal::{Journal, NachrichtBeleg};
+        use std::fs;
+        let wurzel = std::env::temp_dir().join(crate::neues_token());
+        let daten = wurzel.join("daten");
+        fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
+        let pfad = daten.join("journal.txt");
+        Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        let tag = Datum::neu(2026, 12, 11).ok_or("Tag")?;
+        let zeit = |h, m| Zeitpunkt::frankfurt(tag, h, m, 0).ok_or("Uhrzeit");
+        let t = zeit(9, 0)?;
+        Journal::oeffnen(&pfad)
+            .map_err(|e| format!("{e:?}"))?
+            .belege_nachricht(&NachrichtBeleg::neu(
+                "tagesschau",
+                t,
+                b"quelle",
+                t,
+                "Meldung",
+            )?)
+            .map_err(|e| format!("{e:?}"))?;
+        Steuerung {
+            an: true,
+            nur_abends: true,
+            ..Steuerung::default()
+        }
+        .speichern(&daten)?;
+        let d = probedienst(&wurzel, "ok");
+        let heiss = wurzel.join("heiss");
+        fs::write(&heiss, "").map_err(|e| e.to_string())?;
+        takt::automatisch(&d, t);
+        warte_auf_ruhe(&d)?;
+        assert!(betriebsstand(&d, t).contains("Kühlpause"));
+        assert_eq!(Steuerung::laden(&daten).ok_or("Plan")?.abend, None);
+        fs::remove_file(heiss).map_err(|e| e.to_string())?;
+        takt::automatisch(&d, zeit(9, 59)?);
+        warte_auf_ruhe(&d)?;
+        assert!(!wurzel.join("starts").exists());
+        takt::automatisch(&d, zeit(10, 0)?);
+        warte_auf_ruhe(&d)?;
+        assert!(takt::vorschau(&daten, zeit(10, 1)?)?.offen.is_empty());
+        assert_eq!(
+            Steuerung::laden(&daten).ok_or("Plan")?.abend,
+            tag.plus_tage(-1)
+        );
+        fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     #[cfg(unix)]

@@ -277,6 +277,7 @@ pub(super) fn lauf(daten: &Path, args: &[String]) -> std::process::ExitCode {
             versionsprobe(tag)
         }
         [modus] if modus == "gpu" => Ok(prozess::gpu()),
+        [modus] if modus == "temperatur" => prozess::messung(),
         [modus] if modus == "modelle" => modelle(),
         [modus, modell] if modellname(modell) && modus == "lernfrage" => lernfrage::frage(modell),
         [modus, modell] if modellname(modell) && modus == "lernmodell" => {

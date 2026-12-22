@@ -110,10 +110,24 @@ fn angenommener_lauf(
                         : > "$PROBE_ORT/server-bereit"
                         cat >/dev/null
                         rm "$PROBE_ORT/server-bereit" ;;
+                    temperatur)
+                        test ! -f "$PROBE_ORT/kalt" || PROBE_MODUS=normal
+                        case "$PROBE_MODUS" in
+                            sensor) printf '%s' '{"karten":[]}' ;;
+                            heiss) printf '%s' '{"karten":[{"grad":79,"stopp":80}]}' ;;
+                            *)
+                                grad=53
+                                if [ -f "$PROBE_ORT/rechnet" ] && [ ! -f "$PROBE_ORT/kalt" ]; then grad=81; fi
+                                printf '{"karten":[{"grad":%s,"stopp":80,"watt":147,"luefter":39}]}' "$grad" ;;
+                        esac ;;
                     gpu) if [ "$PROBE_MODUS" = gpu ]; then printf '%s' '{"frei_mib":1024}'; else printf '%s' '{"frei_mib":19000}'; fi ;;
                     analyse|weiter|sparsam)
                         cat >/dev/null
                         case "$PROBE_MODUS:$1" in
+                            hitze:analyse)
+                                if [ -f "$PROBE_ORT/kalt" ]; then antwort; else
+                                    : > "$PROBE_ORT/rechnet"; exec sleep 45
+                                fi ;;
                             ram:analyse|ramkaputt:analyse|ramkaputt:sparsam) printf '%s' '{"fehler":"speicher"}' ;;
                             kontext:analyse)
                                 if [ -f "$PROBE_ORT/klein" ]; then antwort; else
@@ -300,5 +314,46 @@ fn lokale_ki_meldet_vorbereitungsschritt_und_bewahrt_belege() -> Result<(), Stri
         assert!(text.contains("0 Belege ausgewertet, 0 übersprungen. 1 offen."));
         assert!(!wurzel.join("version-aktiv").exists());
     }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lokale_ki_startet_ohne_temperaturreserve_kein_modell() -> Result<(), String> {
+    for (modus, hinweis) in [
+        ("sensor", "Temperatur nicht verlässlich"),
+        ("heiss", "Kühlpause"),
+    ] {
+        let (d, zeit, wurzel) = angenommener_lauf(modus, &["Meldung"])?;
+        assert!(warten(&wurzel)?.contains(hinweis));
+        assert!(!wurzel.join("server-gestartet").exists());
+        assert!(get(&d, TEIL, zeit).contains(hinweis));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lokale_ki_stoppt_beim_rechnen_und_holt_nach_abkuehlung_nach() -> Result<(), String> {
+    let (d, zeit, wurzel) = angenommener_lauf("hitze", &["Meldung"])?;
+    let ausgang = warten(&wurzel)?;
+    assert!(ausgang.contains("Kühlpause") && ausgang.contains("1 offen"));
+    assert!(wurzel.join("rechnet").exists());
+    assert!(!wurzel.join("server-bereit").exists());
+    for pfad in [TEIL, "/aufgaben/betriebsstand.txt"] {
+        let s = get(&d, pfad, zeit);
+        assert!(
+            s.contains("Spitzen im Lauf · 81 °C")
+                && s.contains("147 W")
+                && s.contains("Lüfter-Soll 39 %"),
+            "{pfad}"
+        );
+    }
+    std::fs::write(wurzel.join("kalt"), "").map_err(|e| e.to_string())?;
+    std::fs::remove_file(wurzel.join("daten/lokale-ki/letzter-ausgang.txt"))
+        .map_err(|e| e.to_string())?;
+    post(&d, donnerstag(11, 1)?, "aktion=starten");
+    assert!(warten(&wurzel)?.contains("1 Belege ausgewertet"));
+    assert!(!get(&d, TEIL, donnerstag(11, 2)?).contains("Kühlpause"));
     Ok(())
 }

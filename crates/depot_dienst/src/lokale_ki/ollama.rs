@@ -45,7 +45,7 @@ pub(super) fn aufrufen(
         match modus {
             "laufzeit" => Duration::from_secs(32 * 60),
             "modellpflege" => Duration::from_secs(63 * 60),
-            "status" | "entladen" | "versionsprobe" => Duration::from_secs(5),
+            "temperatur" | "status" | "entladen" | "versionsprobe" => Duration::from_secs(5),
             _ => Duration::from_secs(92),
         },
     )?;

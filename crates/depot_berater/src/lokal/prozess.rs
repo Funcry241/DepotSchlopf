@@ -303,3 +303,17 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(any(windows, test))]
+mod temperatur;
+
+pub(super) fn messung() -> Result<String, &'static str> {
+    #[cfg(windows)]
+    {
+        let mut c = client(WindowsProgramm::Nvidia).ok_or("installation")?;
+        let aus = begrenzt(c.args(["-q", "-x"]), std::time::Duration::from_secs(2))?;
+        temperatur::ausgabe(&String::from_utf8_lossy(&aus)).ok_or("format")
+    }
+    #[cfg(not(windows))]
+    Err("plattform")
+}
