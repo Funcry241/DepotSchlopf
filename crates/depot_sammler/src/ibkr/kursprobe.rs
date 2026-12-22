@@ -1,6 +1,7 @@
 //! Ein kostenloser lesender Snapshot am eingerichteten IBKR-Papierkonto.
 
 mod rohdaten;
+mod xetra;
 
 use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder};
@@ -271,12 +272,25 @@ fn kontrakt_lesen(client: &Client, id: i32, isin: &Isin) -> Result<Contract, Bef
     kontraktdetails_lesen(client, id, isin).map(|antwort| antwort.contract)
 }
 
-/// Liest die Handelsmerkmale des eindeutig für diese Xetra-ISIN eingerichteten Kontrakts.
+/// Nur der Sammler kann das Paar aus SMART-Vertrag und Zusatzbeleg bilden.
+#[derive(Debug)]
+pub struct Kontraktbeleg {
+    smart: ContractDetails,
+    direkt: Option<ContractDetails>,
+}
+
+impl Kontraktbeleg {
+    pub fn paar(&self) -> (&ContractDetails, Option<&ContractDetails>) {
+        (&self.smart, self.direkt.as_ref())
+    }
+}
+
+/// Liest die Handelsmerkmale in der aktuellen Sitzung. Keine Order, kein Cache.
 pub fn pruefe_kontrakt(
     client: &Client,
     papier: &Bereich<Papier>,
     isin: &Isin,
-) -> Result<ContractDetails, &'static str> {
+) -> Result<Kontraktbeleg, &'static str> {
     let kontrakte = konfigurierte_kontrakte(papier)
         .map_err(|_| "Kontraktzuordnung fehlt oder ist ungültig.")?;
     let mut treffer = kontrakte
@@ -286,7 +300,20 @@ pub fn pruefe_kontrakt(
     if treffer.next().is_some() || boerse_von(isin) != Some(Boerse::Xetra) {
         return Err("Kontraktzuordnung ist ungültig.");
     }
-    kontraktdetails_lesen(client, id, isin).map_err(|_| "Gateway-Kontrakt nicht eindeutig belegt.")
+    let smart = kontraktdetails_lesen(client, id, isin)
+        .map_err(|_| "Gateway-Kontrakt nicht eindeutig belegt.")?;
+    let direkt = if smart.contract.primary_exchange.0 == "AEB" {
+        Some(xetra::nachweis(&smart, isin, |suche| {
+            client
+                .contract_details_stream(suche)
+                .subscribe()
+                .and_then(|abo| abo.collect_to_end_within(super::FRIST))
+                .map_err(|_| ())
+        })?)
+    } else {
+        None
+    };
+    Ok(Kontraktbeleg { smart, direkt })
 }
 
 #[derive(Debug)]

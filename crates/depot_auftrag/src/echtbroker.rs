@@ -142,7 +142,7 @@ impl Echtbroker for Sender<'_> {
             // genehmigten Zwangsausstieg exakt denselben Vertrag neu abfragen.
             let s = &self.sitzung;
             let details = eunl_kontrakt(&s.client, s.daten, s.bereich).map_err(|_| DATEN)?;
-            let (markt, kontrakt) = vorpruefung::echtkurse(&s.client, &details)?;
+            let (markt, kontrakt) = vorpruefung::echtkurse(&s.client, details.paar())?;
             if kontrakt.contract_id != self.kontrakt.contract_id || markt.isin != self.markt.isin {
                 return Err(DATEN);
             }
@@ -330,7 +330,7 @@ pub fn lauf(
     }
     let beleg = freigabe.ok_or(STOP)?;
     let details = eunl_kontrakt(&sitzung.client, daten, &b)?;
-    let (markt, kontrakt) = vorpruefung::echtkurse(&sitzung.client, &details)
+    let (markt, kontrakt) = vorpruefung::echtkurse(&sitzung.client, details.paar())
         .map_err(|_| "Kein hinreichend frischer EUNL-Kurs im Xetra-Handel.")?;
     let (auszug, frei) = sitzung.saldo(&kontrakt, false).map_err(|_| STOP)?;
     let mut sender = Sender {

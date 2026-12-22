@@ -164,7 +164,15 @@ pub(super) fn lese(client: &Client, daten: &Path) -> Result<String, String> {
     let wert = Isin::neu(LANGFRIST.etf_isin).map_err(|_| "ISIN nicht eingerichtet.")?;
     // Wie bei eunl_kontrakt nur genau eine Antwort zur hinterlegten Xetra-conId.
     let details = kursprobe::pruefe_kontrakt(client, &papier, &wert)?;
-    diagnose(&details, &wert, |suche| {
+    let (smart, direkt) = details.paar();
+    if let Some(xetra) = direkt {
+        return Ok(format!(
+            "Xetra-Zuordnung bestätigt · {} · EUR · AEB · {} · SMART",
+            wert.als_str(),
+            xetra.contract.exchange.0
+        ));
+    }
+    diagnose(smart, &wert, |suche| {
         client
             .contract_details_stream(suche)
             .subscribe()
