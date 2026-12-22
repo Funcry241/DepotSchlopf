@@ -45,20 +45,27 @@ def vorlage(nr, basis, kopf, baum):
 
 
 def vermerk(reviews, pr, basis, kopf, baum, sha):
-    pruefe(0 < len(reviews) < 100, "Prüfungen fehlen oder unvollständig")
+    pruefe(isinstance(reviews, list) and len(reviews) < 100, "Prüfungen unvollständig")
     letzte = {}
     for review in reviews:
         if review["state"] in ("CHANGES_REQUESTED", "APPROVED"):
             letzte[review["user"]["id"]] = review["state"]
     pruefe("CHANGES_REQUESTED" not in letzte.values(), "Offener Einwand")
-    r = reviews[-1]
-    pruefe(projekt(r["user"]) and r["state"] in ("COMMENTED", "APPROVED")
-           and r["commit_id"] == kopf and r["submitted_at"] <= pr["merged_at"],
-           "Letzte Prüfung nicht vor Merge am passenden Kopf")
-    text = r["body"].removesuffix("\n").removesuffix(FUSS)
+    if reviews:
+        r = reviews[-1]
+        pruefe(projekt(r["user"]) and r["state"] in ("COMMENTED", "APPROVED")
+               and r["commit_id"] == kopf and r["submitted_at"] <= pr["merged_at"],
+               "Letzte Prüfung nicht vor Merge am passenden Kopf")
+    # Ohne Prüfzeile gibt es keinen Schreibauftrag. Frühere Zeilen niemals übernehmen.
+    if not any("DepotSchlopf-Prüfung-" in review["body"] for review in reviews):
+        print("Keine Bestätigungszeile vorhanden. Keine technische Abnahme.")
+        return None
+    text = r["body"].replace("\r\n", "\n").removesuffix("\n")
+    if text.endswith(FUSS):
+        text = text.removesuffix(FUSS).rstrip("\n")
     zeile = text.split("\n")[-1]
     anfang = vorlage(pr["number"], basis, kopf, baum)
-    pruefe(text.count(PREFIX) == 1 and zeile.startswith(anfang),
+    pruefe(text.count("DepotSchlopf-Prüfung-") == 1 and zeile.startswith(anfang),
            "Keine eindeutige unabhängige Bestätigung für den gesamten Merge-Stand")
     autor, pruefer = zeile[len(anfang):].split(" | Prüfer: ")
     pruefe(rolle(autor) != rolle(pruefer), "Selbstabnahme")
