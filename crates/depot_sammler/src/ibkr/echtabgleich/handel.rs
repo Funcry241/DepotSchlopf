@@ -10,7 +10,6 @@ use depot_journal::{
 use depot_kern::{Cent, Isin, Zeitpunkt, messlatte::ibkr::LANGFRIST};
 use ibapi::{
     Client,
-    contracts::ContractDetails,
     orders::{ExecutionFilter, OrderData, OrderStatusKind, Orders},
 };
 use std::path::Path;
@@ -24,12 +23,12 @@ pub fn eunl_kontrakt(
     client: &Client,
     daten: &Path,
     b: &Bereich<Echt>,
-) -> Result<ContractDetails, &'static str> {
+) -> Result<kursprobe::Kontraktbeleg, &'static str> {
     identitaet::pruefe_cash_in_sitzung(client, daten, b).map_err(|_| SITZUNG)?;
     let papier = Bereich::<Papier>::laden(daten).map_err(|_| DATEN)?;
     let wert = isin()?;
     let details = kursprobe::pruefe_kontrakt(client, &papier, &wert)?;
-    kursprobe::pruefe_handelskennung(&details, &wert)?;
+    kursprobe::pruefe_handelskennung(details.paar().0, &wert)?;
     Ok(details)
 }
 
