@@ -1622,9 +1622,10 @@ fn heute_exportieren_liefert_zip_ohne_schreibzugriff() -> Result<(), String> {
         .ok_or("Live-Teil fehlt")?;
     assert!(fest.contains("href=\"/aufgaben#exporte\""));
     let seite = get(&d, "/aufgaben", jetzt);
-    let (export, _) = seite
-        .split_once("data-teil=\"/teil/aufgaben\"")
-        .ok_or("Aufgaben fehlen")?;
+    let (aufgaben, export) = seite.split_once("id=\"exporte\"").ok_or("Exporte fehlen")?;
+    assert!(aufgaben.contains("Deine Aufgaben"));
+    assert!(aufgaben.contains("Zurück zur Einrichtung"));
+    assert!(!aufgaben.contains("Betriebsstand exportieren"));
     assert!(export.contains("action=\"/export\" data-download"));
     assert!(export.contains("Betriebsstand exportieren"));
     let teil = anfrage("GET", "/teil/live", &[("Host", HOST)], "");

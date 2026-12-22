@@ -1578,6 +1578,53 @@ const BROWSER_TESTS: &str = r##"// Verhaltensprüfungen des ausgelieferten Skrip
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
+test('Automatischer Neustart bewahrt den Besuch und die Einzahl',()=>{
+  const speicher=new Map(), tab=new Map();
+  const storage=m=>({getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)});
+  const code=script.slice(script.indexOf('var besuchVorNeustart'),script.indexOf('function auge('));
+  const oeffnen=zeit=>{
+    const titel={}, zeile={dataset:{ende:'150'},prepend(w){this.neu=w;}};
+    const feld={dataset:{besuch:String(zeit)},querySelector:()=>titel,querySelectorAll:()=>[zeile]};
+    const kontext={document:{querySelector:()=>feld},localStorage:storage(speicher),sessionStorage:storage(tab)};
+    vm.runInNewContext(code,kontext);
+    return {titel,zeile,kontext};
+  };
+  oeffnen(100);
+  const a=oeffnen(200);
+  assert.match(a.titel.textContent,/1 neuer Abschluss im Verlauf/);
+  a.kontext.besuchMerken();
+  const b=oeffnen(210);
+  assert.equal(b.zeile.neu,'Neu · ');
+  assert.equal(b.titel.textContent,a.titel.textContent);
+  assert.equal(speicher.get('depot.uebersicht.seit'),'200');
+  assert.equal(oeffnen(250).zeile.neu,undefined);
+});
+test('Auge nur auf grünem Herz nach drei Klicks, auch per Tastatur abschaltbar',()=>{
+  const events={}, attribute={};
+  let ton=0,geschlossen=0;
+  class AudioContext {
+    currentTime=0;
+    createOscillator(){return {frequency:{},connect(){},start(){ton++;},stop(){}};}
+    createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){}},connect(){}};}
+    async close(){geschlossen++;}
+  }
+  const herz={dataset:{zustand:'halt'},addEventListener:(k,f)=>events[k]=f,
+    toggleAttribute:(k,v)=>attribute[k]=v,setAttribute:(k,v)=>attribute[k]=v};
+  const code=script.slice(script.indexOf('function auge('),script.indexOf('var dienstBereit'));
+  vm.runInNewContext(code,{herz,document:{hidden:false},window:{AudioContext}});
+  for(let i=0;i<3;i++)events.click();
+  assert.equal(ton,0);
+  herz.dataset.zustand='gut';
+  events.click();events.click();
+  assert.equal(attribute['data-auge'],undefined);
+  events.click();
+  assert.equal(attribute['data-auge'],true);
+  assert.equal(ton,1);
+  for(let i=0;i<3;i++)events.keydown({key:'Enter',preventDefault(){}});
+  assert.equal(attribute['aria-pressed'],'false');
+  assert.equal(attribute['data-auge'],false);
+  assert.equal(geschlossen,1);
+});
 test('Signalton verlangt einen Klick und bleibt bei Wiederholung und im Hintergrund stumm',()=>{
   const speicher=new Map();
   let art='halt',klick,wechsel,ton=0,sprache=0,aktiv;

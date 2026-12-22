@@ -283,6 +283,19 @@ fn papierabgleich_zeigt_neustart_fehlversuch_und_kontowechsel_auf_allen_seiten()
     abgleich(Some(ABGLEICH_OK), true)?;
     pruefe("Abgleich erfolgreich", true);
 
+    // Der Journalbeleg bleibt maßgeblich, auch wenn der Dienstverlauf rotiert.
+    fuelle_kurzverlauf(&d, zeit);
+    let html = get(&d, "/", zeit);
+    assert!(html.contains("Abgleich erfolgreich · 05.11.2026"));
+    assert!(!html.contains("Kein erfolgreicher Abgleich im Verlauf"));
+    let bericht = html
+        .split_once("data-besuch=")
+        .and_then(|(_, s)| s.split_once("</details>"))
+        .ok_or("Rückblick fehlt")?
+        .0;
+    assert_eq!(bericht.matches("<li ").count(), 1);
+    assert!(bericht.contains("Nach Update suchen · fehlgeschlagen"));
+    d.sperre().verlauf.clear();
     dienststart(&daten, &"2".repeat(64))?;
     pruefe("Papierabgleich nötig.", false);
     assert!(get(&d, "/teil/ibkr-abgleich", zeit).contains("Letzter erfolgreicher Journalabgleich"));
@@ -534,4 +547,32 @@ fn anzeige_zaehlt_haltwechsel_auch_im_selben_augenblick() -> Result<(), String> 
     assert_ne!(vorher, panel());
     assert_eq!(panel(), panel());
     Ok(())
+}
+
+fn fuelle_kurzverlauf(d: &Dienst, zeit: Zeitpunkt) {
+    use std::fmt::Write as _;
+    let mut zeilen = String::new();
+    for nr in 1..=22 {
+        let sek = zeit.sekunden().saturating_sub(23).saturating_add(nr);
+        let art = if nr == 1 {
+            "ibkr_abgleich"
+        } else {
+            "update_pruefen"
+        };
+        let ergebnis = if nr == 22 { "fehler" } else { "ok" };
+        let _ = writeln!(
+            zeilen,
+            "verlauf-v1;ende;{sek}-{nr};{art};zeitplan;{sek};{sek};{ergebnis}"
+        );
+    }
+    let geladen = depot_dienst::verlauf::lies(&zeilen);
+    assert_eq!(geladen.unlesbar, 0);
+    assert_eq!(geladen.auftraege.len(), 20);
+    assert!(
+        geladen
+            .auftraege
+            .iter()
+            .all(|a| a.art == Art::UpdatePruefen)
+    );
+    d.sperre().verlauf = geladen.auftraege.into();
 }

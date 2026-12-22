@@ -1318,7 +1318,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "2081898ae14057325583f0d127938ef96fa3d0a9d8732d1f5b69e999cce1ac9d"
+        "dbce06649c81fdb6efad38fe80a7c28343647c8f68614b200ca2e3259bce7476"
     );
     Ok(())
 }
@@ -1858,6 +1858,9 @@ fn uebersicht_zeigt_nur_das_dem_echtkonto_zugeordnete_journal() -> Result<(), St
     let vorher = dateien(&d.wurzel)?;
     let detail = get(&d, "/echt/depot", t);
     let ansicht = echt(get(&d, "/teil/gemeinsam", t))?;
+    assert!(!offen.contains("Echtjournal · kein offener Auftrag"));
+    assert!(ansicht.contains("Echtjournal · kein offener Auftrag"));
+    assert!(!ansicht.contains("Kein erfolgreicher Abgleich im Verlauf"));
     for text in [
         format!(
             r#"data-schluessel="echt-bargeld" data-wert="{}""#,

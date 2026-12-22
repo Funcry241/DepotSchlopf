@@ -839,7 +839,7 @@ main .blaettern button:not(:disabled):hover{outline-color:#fff4c2}
  .kopfrahmen{--rand:12px;padding:16px var(--rand) 0;gap:10px;display:flex;flex-flow:row-reverse wrap;align-items:center;justify-content:center}
  #not-halt{order:-3;flex:1 0 min-content;min-width:min(100%,max(108px,7rem))}
  .kopfrahmen .nav-kopf{order:-2;flex:3 1 min(100%,10.75rem);gap:3px;padding-inline:14px}
- .kopfrahmen :is(.profilkopf,.gemeinsam-kopf){order:-1;flex-basis:100%;justify-content:center}
+ .kopfrahmen .profilkopf{order:-1;flex-basis:100%;justify-content:center}
  .kopfrahmen :is(.frontwerte,.instrumente){flex-basis:100%}
  .nav-kopf .nav-status{font-size:.75rem;letter-spacing:.025em}
  .nav-kopf .nav-logo{min-height:36px}
@@ -1544,7 +1544,6 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
   @container(max-width:64rem){.messwerte {grid-template-columns:minmax(0,1fr)}}
 }
 @media(max-width:740px){
-  body:has(#hauptseite) .gemeinsam-kopf {display:none}
   .uebersicht .vumeter svg{max-width:144px}
 }
 

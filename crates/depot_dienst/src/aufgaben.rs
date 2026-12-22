@@ -1071,7 +1071,7 @@ fn seite(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt, abfrage: &str) -> 
         "/aufgaben",
         seiten::meldung(abfrage),
         &format!(
-            "{export}<div data-teil=\"/teil/aufgaben\">{}</div>",
+            "<div data-teil=\"/teil/aufgaben\">{}</div>{export}",
             teil(d, u, jetzt)
         ),
         d.version.as_deref(),

@@ -133,26 +133,14 @@ fn uebersicht(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
     format!("{}{}", seiten::marke(&d.start), inhalt)
 }
 
-fn letzter_abgleich(d: &Dienst, echt: bool) -> String {
-    let z = d.sperre();
-    let art = if echt {
-        crate::Art::IbkrEchtAbgleich
+// Das Datum des Papierabgleichs steht bereits in Anzeigenstand::Erfolgreich.
+// Der kurze Dienstverlauf ist weder kontogebunden noch ein Abschlussbeleg.
+fn journalhinweis(s: &echtstand::Anzeige) -> &'static str {
+    if s.zugeordnet && !s.fehler && s.abgeglichen() {
+        "<br><small>Echtjournal · kein offener Auftrag</small>"
     } else {
-        crate::Art::IbkrAbgleich
-    };
-    z.verlauf
-        .iter()
-        .find(|a| a.art == art && a.erfolg == Some(true))
-        .and_then(|a| a.ende)
-        .map_or_else(
-            || "Kein erfolgreicher Abgleich im Verlauf".to_owned(),
-            |t| {
-                format!(
-                    "Letzter erfolgreicher Abgleich · {}",
-                    depot_lage::zeit_text(t)
-                )
-            },
-        )
+        ""
+    }
 }
 
 fn spalte(
@@ -160,8 +148,9 @@ fn spalte(
     jetzt: Zeitpunkt,
     bericht: &Bereichsstand,
     kurz: Option<&crate::depotseite::Kurz>,
-    ist_echt: bool,
+    echt: Option<&echtstand::Anzeige>,
 ) -> String {
+    let ist_echt = echt.is_some();
     let (profil, titel, quelle) = if ist_echt {
         ("echt", "Echtgeld", "Handelsbudget ohne Reserve")
     } else {
@@ -179,7 +168,7 @@ fn spalte(
     }
     .uebersicht(profil, kurz);
     let grund = maskiere(&bericht.text);
-    let zeit = letzter_abgleich(d, ist_echt);
+    let hinweis = echt.map_or("", journalhinweis);
     let hilfe = if matches!(bericht.ziel, "/echt/" | "/papier/") {
         String::new()
     } else {
@@ -193,7 +182,7 @@ fn spalte(
         <div class="titelzeile"><h2><a href="/{profil}/">{titel}</a></h2>
         <a id="{profil}-depot" href="/{profil}/depot">Depot ›</a><a id="{profil}-details" href="/{profil}/" aria-label="{titel} im Detail">Details ›</a></div>
         <p class="bereichsgrund{}">{grund} {hilfe}</p>
-        <div class="messwerte"><div><p class="quelle">{quelle}<br><small>{zeit}</small></p>{werte}</div>{vergleich}</div></section>"#,
+        <div class="messwerte"><div><p class="quelle">{quelle}{hinweis}</p>{werte}</div>{vergleich}</div></section>"#,
         bericht.warnung(),
     )
 }
@@ -201,11 +190,11 @@ fn spalte(
 fn inhalt(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
     let (papier, echt) = bereichsstaende(d, jetzt);
     let stand = echtstand::lesen(d, jetzt);
-    let echt = spalte(d, jetzt, &echt, stand.kurz.as_ref(), true);
+    let echt = spalte(d, jetzt, &echt, stand.kurz.as_ref(), Some(&stand.status));
     let lage = crate::lagezeile::lesen(d, jetzt);
     let papierwerte = &lage.papier;
     let termin = maskiere(lage.termin.as_deref().unwrap_or("–"));
-    let papier = spalte(d, jetzt, &papier, papierwerte.as_ref(), false);
+    let papier = spalte(d, jetzt, &papier, papierwerte.as_ref(), None);
     let aufgaben = aufgaben::startseite(d, u, jetzt);
     let daten = d.wurzel.join("daten");
     let tag = jetzt.frankfurt_tag();
@@ -249,7 +238,12 @@ fn rueckblick(d: &Dienst, jetzt: Zeitpunkt) -> String {
     use std::fmt::Write as _;
     let mut liste = String::new();
     let z = d.sperre();
-    for a in z.verlauf.iter().take(20) {
+    for a in z
+        .verlauf
+        .iter()
+        .filter(|a| !(a.art == crate::Art::UpdatePruefen && a.erfolg == Some(true)))
+        .take(20)
+    {
         if let (Some(t), Some(ok)) = (a.ende, a.erfolg) {
             let _ = write!(
                 liste,
@@ -262,7 +256,7 @@ fn rueckblick(d: &Dienst, jetzt: Zeitpunkt) -> String {
         }
     }
     format!(
-        r#"<details class="besuchsbericht" data-besuch="{}"><summary>Letzte abgeschlossene Läufe</summary><p>Stand beim Öffnen · {} · höchstens 20 Läufe</p><ul>{liste}</ul></details>"#,
+        r#"<details class="besuchsbericht" data-besuch="{}"><summary>Letzte abgeschlossene Läufe</summary><p>Stand beim Öffnen · {} · höchstens 20 Läufe, erfolgreiche Updatesuchen ausgeblendet</p><ul>{liste}</ul></details>"#,
         jetzt.sekunden(),
         depot_lage::zeit_text(jetzt)
     )

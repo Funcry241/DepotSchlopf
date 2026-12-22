@@ -285,19 +285,31 @@ let pflanzenSchalten = null;
   var banner = document.getElementById("getrennt");
   var herz = document.getElementById("herz");
   // Nur die Zeit der letzten Übersicht bleibt lokal. Keine Kontodaten oder Protokolle.
+  var besuchVorNeustart = null;
+  function besuchMerken() {
+    if (besuchVorNeustart === null) { return; }
+    try { sessionStorage.setItem("depot.uebersicht.neustart", String(besuchVorNeustart)); } catch (_) {}
+  }
   function besuchsbericht() {
     var feld = document.querySelector("details[data-besuch]");
     if (!feld?.dataset?.besuch) { return; }
     var jetzt = Number(feld.dataset.besuch), alt = 0;
     try {
       alt = Number(localStorage.getItem("depot.uebersicht.seit"));
-      localStorage.setItem("depot.uebersicht.seit", String(jetzt));
+      var bisher = null;
+      try {
+        bisher = sessionStorage.getItem("depot.uebersicht.neustart");
+        sessionStorage.removeItem("depot.uebersicht.neustart");
+      } catch (_) {}
+      if (bisher != null) { alt = Number(bisher); }
+      else { localStorage.setItem("depot.uebersicht.seit", String(jetzt)); }
+      besuchVorNeustart = alt;
     } catch (_) { return; }
     if (!(alt > 0 && alt <= jetzt)) { return; }
     var laeufe = Array.from(feld.querySelectorAll("li[data-ende]"));
     var neu = laeufe.filter(li => Number(li.dataset.ende) > alt);
     var titel = feld.querySelector("summary");
-    titel.textContent = "Seit dem letzten Besuch · " + neu.length + " neue Abschlüsse im Verlauf";
+    titel.textContent = "Seit dem letzten Besuch · " + (neu.length === 1 ? "1 neuer Abschluss" : neu.length + " neue Abschlüsse") + " im Verlauf";
     neu.forEach(li => { li.prepend("Neu · "); });
   }
   besuchsbericht();
@@ -919,6 +931,7 @@ let pflanzenSchalten = null;
           document.getElementById("neuverbinden").hidden = false;
         } else if (!neuladen) {
           banner.hidden = true;
+          besuchMerken();
           // Derselbe Anker kann bei replace() eine Navigation im selben Dokument sein.
           if (ziel === window.location.pathname + window.location.search + window.location.hash) {
             window.location.reload();
