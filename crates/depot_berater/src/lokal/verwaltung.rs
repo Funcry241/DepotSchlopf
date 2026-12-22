@@ -271,9 +271,10 @@ pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str>
 
 fn antwort(alias: &str, quelle: &str) -> String {
     format!(
-        r#"{{"modell":{},"quelle":{}}}"#,
+        r#"{{"modell":{},"quelle":{},"gross":{}}}"#,
         zitiere(alias),
-        zitiere(quelle)
+        zitiere(quelle),
+        quelle == GROSS.0
     )
 }
 

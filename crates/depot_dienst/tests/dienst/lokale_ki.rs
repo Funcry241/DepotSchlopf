@@ -86,7 +86,7 @@ fn angenommener_lauf(
         if art == Art::LokaleKi {
             c.env("PROBE_ORT", &ort).env("PROBE_MODUS", modus).args(["-c", r#"
                 antwort() {
-                    printf '%s' '{"antwort":"{\"analyse\":[],\"meldungen\":[{\"nr\":1,\"art\":\"unternehmen\",\"isin\":\"DE0005557508\",\"richtung\":\"positiv\"}]}"}'
+                    printf '%s' '{"lade_ns":123000000,"antwort":"{\"analyse\":[],\"meldungen\":[{\"nr\":1,\"art\":\"unternehmen\",\"isin\":\"DE0005557508\",\"richtung\":\"positiv\"}]}"}'
                 }
                 case "$1" in
                     laufzeit) printf '%s' '{"laufzeit":"v1.2.3","rueckfall":"v1.2.2"}' ;;
@@ -105,15 +105,30 @@ fn angenommener_lauf(
                         *) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
                         esac ;;
                     server)
+                        [ "$DEPOTSCHLOPF_P40" = GPU-12345678-1234-1234-1234-123456789abc ] || exit 2
                         [ "$DEPOTSCHLOPF_OLLAMA_PORT" = 11435 ] || exit 2
                         : > "$PROBE_ORT/server-gestartet"
                         : > "$PROBE_ORT/server-bereit"
                         cat >/dev/null
                         rm "$PROBE_ORT/server-bereit" ;;
-                    gpu) if [ "$PROBE_MODUS" = gpu ]; then printf '%s' '{"frei_mib":1024}'; else printf '%s' '{"frei_mib":19000}'; fi ;;
+                    temperatur)
+                        test ! -f "$PROBE_ORT/kalt" || PROBE_MODUS=normal
+                        case "$PROBE_MODUS" in
+                            sensor) printf '%s' '{"karten":[]}' ;;
+                            heiss) printf '%s' '{"karten":[{"grad":61,"stopp":70}]}' ;;
+                            *)
+                                grad=53
+                                if [ -f "$PROBE_ORT/rechnet" ] && [ ! -f "$PROBE_ORT/kalt" ]; then grad=70; fi
+                                printf '{"karten":[{"grad":%s,"stopp":70,"watt":147,"luefter":39}]}' "$grad" ;;
+                        esac ;;
+                    gpu) if [ "$PROBE_MODUS" = gpu ]; then printf '%s' '{"frei_mib":1024}'; else printf '%s' '{"frei_mib":19000,"p40":"GPU-12345678-1234-1234-1234-123456789abc"}'; fi ;;
                     analyse|weiter|sparsam)
                         cat >/dev/null
                         case "$PROBE_MODUS:$1" in
+                            hitze:analyse)
+                                if [ -f "$PROBE_ORT/kalt" ]; then antwort; else
+                                    : > "$PROBE_ORT/rechnet"; exec sleep 45
+                                fi ;;
                             ram:analyse|ramkaputt:analyse|ramkaputt:sparsam) printf '%s' '{"fehler":"speicher"}' ;;
                             kontext:analyse)
                                 if [ -f "$PROBE_ORT/klein" ]; then antwort; else
@@ -148,7 +163,13 @@ fn angenommener_lauf(
 #[test]
 fn lokale_ki_analysiert_eine_meldung_bewahrt_beleg_und_entlaedt() -> Result<(), String> {
     let (d, zeit, wurzel) = angenommener_lauf("normal", &["Telekom hebt Ausblick"])?;
-    assert!(warten(&wurzel)?.contains("1 Belege ausgewertet"));
+    let text = warten(&wurzel)?;
+    assert!(text.contains("1 Belege ausgewertet"));
+    for pfad in [TEIL, "/aufgaben/betriebsstand.txt"] {
+        let s = get(&d, pfad, zeit);
+        assert!(s.contains("Ollama-Ladezeit · 123 ms"));
+        assert!(!s.contains("GPU-12345678"));
+    }
     let html = get(&d, TEIL, zeit);
     assert!(html.contains("DE0005557508"));
     assert!(html.contains("Telekom hebt Ausblick"));
@@ -264,7 +285,7 @@ fn lokale_ki_takt_uebernimmt_aus_und_wechselt_nur_ueber_aufgaben() -> Result<(),
     let lesen = || std::fs::read_to_string(&pfad).map_err(|e| e.to_string());
     let seite = get(&d, "/aufgaben", zeit);
     assert!(seite.contains("Lokale KI ist ausgeschaltet."));
-    assert!(seite.contains("Bei offenen Belegen höchstens einmal pro Stunde"));
+    assert!(seite.contains("Bei offenen Belegen alle 30 Minuten"));
     assert!(senden("/aufgaben/lokale-ki", "falsch", "abend").contains("403"));
     assert!(senden(AKTION, TOKEN, "abend").contains("303"));
     assert_eq!(lesen()?, alt);
@@ -300,5 +321,46 @@ fn lokale_ki_meldet_vorbereitungsschritt_und_bewahrt_belege() -> Result<(), Stri
         assert!(text.contains("0 Belege ausgewertet, 0 übersprungen. 1 offen."));
         assert!(!wurzel.join("version-aktiv").exists());
     }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lokale_ki_startet_ohne_temperaturreserve_kein_modell() -> Result<(), String> {
+    for (modus, hinweis) in [
+        ("sensor", "Temperatur nicht verlässlich"),
+        ("heiss", "Kühlpause"),
+    ] {
+        let (d, zeit, wurzel) = angenommener_lauf(modus, &["Meldung"])?;
+        assert!(warten(&wurzel)?.contains(hinweis));
+        assert!(!wurzel.join("server-gestartet").exists());
+        assert!(get(&d, TEIL, zeit).contains(hinweis));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lokale_ki_stoppt_beim_rechnen_und_holt_nach_abkuehlung_nach() -> Result<(), String> {
+    let (d, zeit, wurzel) = angenommener_lauf("hitze", &["Meldung"])?;
+    let ausgang = warten(&wurzel)?;
+    assert!(ausgang.contains("Kühlpause") && ausgang.contains("1 offen"));
+    assert!(wurzel.join("rechnet").exists());
+    assert!(!wurzel.join("server-bereit").exists());
+    for pfad in [TEIL, "/aufgaben/betriebsstand.txt"] {
+        let s = get(&d, pfad, zeit);
+        assert!(
+            s.contains("Spitzen im Lauf · 70 °C")
+                && s.contains("147 W")
+                && s.contains("Lüfter-Soll 39 %"),
+            "{pfad}"
+        );
+    }
+    std::fs::write(wurzel.join("kalt"), "").map_err(|e| e.to_string())?;
+    std::fs::remove_file(wurzel.join("daten/lokale-ki/letzter-ausgang.txt"))
+        .map_err(|e| e.to_string())?;
+    post(&d, donnerstag(10, 30)?, "aktion=starten");
+    assert!(warten(&wurzel)?.contains("1 Belege ausgewertet"));
+    assert!(!get(&d, TEIL, donnerstag(10, 31)?).contains("Kühlpause"));
     Ok(())
 }

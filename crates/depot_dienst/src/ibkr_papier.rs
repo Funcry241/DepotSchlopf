@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use depot_journal::bereich::{Bereich, Papier};
 use depot_journal::ibkr_abruf;
-use depot_journal::ibkr_kontobestaetigung::{self, Kontomerkmale};
+use depot_journal::ibkr_kontobestaetigung;
 use depot_journal::papierkauf::{Jahresrest, Kaufstatus, Sperrart};
 use depot_kern::ibkr_papier::{KONTO_DATEI, kontonummer_gueltig, kursprobe_hinweis};
 use depot_kern::{Cent, Zeitpunkt};
@@ -171,7 +171,7 @@ fn kontobestaetigung_abdruck(d: &Dienst, konto: &str) -> String {
     )
 }
 
-fn kontobestaetigung(d: &Dienst) -> String {
+fn kontobestaetigung(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let Ok(papier) = Bereich::<Papier>::laden(&d.wurzel.join("daten")) else {
         return String::new();
     };
@@ -193,17 +193,28 @@ fn kontobestaetigung(d: &Dienst) -> String {
             format!("Bestätigung für Papierkonto {konto} unlesbar."),
         ),
     };
+    let euro = jetzt.frankfurt_tag().is_some_and(|tag| {
+        let mut cache = d
+            .papierabgleich_lesecache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        ibkr_kontobestaetigung::euro_belegt(&papier, tag, &mut cache)
+    });
+    let waehrung = if euro {
+        r#"<p class="gut">Basiswährung EUR · heute im Papierabgleich belegt</p><input type="hidden" name="basis" value="abruf">"#
+    } else {
+        r#"<p>Der nächste Papierabgleich prüft die Basiswährung. Ohne eindeutigen Nachweis bitte selbst prüfen.</p><label><input type="checkbox" name="eur" value="ja" required> Basiswährung EUR</label>"#
+    };
     format!(
         "<section id=\"ibkr-kontobestaetigung\"><h4>IBKR-Kontoangaben für Papierproben</h4>\
          <p class=\"{klasse}\" role=\"status\">{meldung}</p>\
          <details><summary>Kontoangaben bestätigen</summary>\
-         <p>Prüfe diese Angaben für dein Papierkonto im IBKR Client Portal.</p>\
          <form method=\"post\" action=\"/ibkr-papier/kontobestaetigung\" data-aenderungen>\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
          <input type=\"hidden\" name=\"kontoabdruck\" value=\"{}\">\
-         <label><input type=\"checkbox\" name=\"eur\" value=\"ja\" required> Basiswährung EUR</label>\
-         <label><input type=\"checkbox\" name=\"tiered\" value=\"ja\" required> Tiered</label>\
-         <label><input type=\"checkbox\" name=\"aktien_etf_rechte\" value=\"ja\" required> Aktien und ETFs erlaubt</label>\
+         {waehrung}\
+         <p>Tiered · Standardannahme für Papierproben · Gebührengrenze 2,18 € je Order. Bei abweichendem Tarif keine Proben starten.</p>\
+         <label><input type=\"checkbox\" name=\"aktien_etf_rechte\" value=\"ja\" required> Aktien und ETFs erlaubt</label><p>Prüfe die Handelsberechtigungen des zugehörigen Echtgeldkontos für Deutschland. Ein Kursabruf allein genügt nicht.</p>\
          <button type=\"submit\">Bestätigung speichern</button></form></details></section>",
         maskiere(&d.token),
         kontobestaetigung_abdruck(d, papier.konto()),
@@ -216,13 +227,16 @@ pub(crate) fn kontobestaetigung_speichern(
     jetzt: Zeitpunkt,
 ) -> Vec<u8> {
     let bestaetigt = |name| feld(felder, name) == Some("ja");
-    let merkmale = Kontomerkmale {
-        eur: bestaetigt("eur"),
-        tiered: bestaetigt("tiered"),
-        aktien_etf_rechte: bestaetigt("aktien_etf_rechte"),
-    };
-    if !(merkmale.eur && merkmale.tiered && merkmale.aktien_etf_rechte) {
-        return crate::seiten::fehler(400, "Bestätige die drei geprüften IBKR-Kontoangaben.");
+    let eur_manuell = bestaetigt("eur");
+    let rechte = bestaetigt("aktien_etf_rechte");
+    let automatisch = feld(felder, "basis") == Some("abruf");
+    if automatisch == eur_manuell
+        || !rechte
+        || felder
+            .iter()
+            .any(|(k, _)| matches!(k.as_str(), "tiered" | "tarif"))
+    {
+        return crate::seiten::fehler(400, "Prüfe die noch offenen IBKR-Kontoangaben.");
     }
     let z = d.sperre();
     if z.neustart || z.auftrag_stand(Art::Update).is_some() || d.update_offen() {
@@ -240,10 +254,10 @@ pub(crate) fn kontobestaetigung_speichern(
     let Some(tag) = jetzt.frankfurt_tag() else {
         return crate::seiten::fehler(409, "Das Bestätigungsdatum ist gerade nicht verfügbar.");
     };
-    if ibkr_kontobestaetigung::speichern(&papier, tag, merkmale).is_err() {
+    if ibkr_kontobestaetigung::mit_standardtarif(&papier, tag, eur_manuell, rechte).is_err() {
         return crate::seiten::fehler(
             409,
-            "Die Bestätigung konnte nicht gespeichert werden. Öffne die Einrichtung erneut.",
+            "Nachweis fehlt oder Speichern fehlgeschlagen. Öffne die Einrichtung erneut.",
         );
     }
     umleitung("/papier/einrichtung#ibkr-kontobestaetigung")
@@ -533,7 +547,7 @@ pub(crate) fn einrichtung(
     } else {
         ""
     };
-    let kontobestaetigung = kontobestaetigung(d);
+    let kontobestaetigung = kontobestaetigung(d, jetzt);
     let anmeldung = "<p class=\"leise\">Lass das IBKR Gateway im Paper-Trading geöffnet. \
                        Empfohlener Neustart: <b>03:00 Uhr Ortszeit</b>. Nach dem IBKR-Wochenreset \
                        meldest du dich von Hand an.</p>";

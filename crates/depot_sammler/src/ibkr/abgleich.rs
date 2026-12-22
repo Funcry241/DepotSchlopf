@@ -328,7 +328,12 @@ fn abgleich(wurzel: &Path, anlass: Anlass<'_>) -> Result<(), String> {
         wurzel,
         anlass,
         crate::jetzt,
-        |papier, wiederanlauf| abruf_mit_beleg(wurzel, papier, false, true, wiederanlauf),
+        |papier, wiederanlauf| {
+            let (client, auszug, struktur) =
+                abruf_mit_beleg(wurzel, papier, false, true, wiederanlauf)?;
+            let eur = super::basiswaehrung::euro(&client, papier.konto())?;
+            Ok((client, auszug, struktur, eur))
+        },
         ausfuehrungen::lesen,
         |zeile| eprintln!("{zeile}"),
     )
@@ -404,11 +409,27 @@ fn abendabschluss(
     Ok(())
 }
 
+fn salden_text(auszug: &Auszug, eur: bool) -> String {
+    let basis = if eur {
+        depot_journal::ibkr_kontobestaetigung::BASIS_EUR
+    } else {
+        ""
+    };
+    format!(
+        "Abgerechnetes Bargeld: {}. Verfügbare Mittel: {}.{basis}",
+        saldo_text(auszug.salden.abgerechnet),
+        saldo_text(auszug.salden.verfuegbar),
+    )
+}
+
 fn abgleich_mit_abruf<Sitzung>(
     wurzel: &Path,
     anlass: Anlass<'_>,
     jetzt: impl FnOnce() -> Option<Zeitpunkt>,
-    abruf: impl Fn(&Bereich<Papier>, bool) -> Result<(Sitzung, Auszug, &'static str), &'static str>,
+    abruf: impl Fn(
+        &Bereich<Papier>,
+        bool,
+    ) -> Result<(Sitzung, Auszug, &'static str, bool), &'static str>,
     ausfuehrungen_lesen: impl FnOnce(&Sitzung, &Bereich<Papier>, Datum) -> Ausfuehrungsnachweis,
     zusatzdiagnose: impl FnOnce(&str),
 ) -> Result<(), String> {
@@ -450,16 +471,12 @@ fn abgleich_mit_abruf<Sitzung>(
     let mut ausfuehrungen = None;
     let mut fehlercode = "gateway";
     let vergleich: Result<(), String> = (|| {
-        let (client, auszug, struktur) = match vorab {
+        let (client, auszug, struktur, eur) = match vorab {
             Some(abruf) => abruf,
             None => abruf(&papier, false)?,
         };
         kontostruktur = Some(struktur);
-        saldenbericht = Some(format!(
-            "Abgerechnetes Bargeld: {}. Verfügbare Mittel: {}.",
-            saldo_text(auszug.salden.abgerechnet),
-            saldo_text(auszug.salden.verfuegbar),
-        ));
+        saldenbericht = Some(salden_text(&auszug, eur));
         if nach_schluss {
             ausfuehrungen = Some(ausfuehrungen_lesen(&client, &papier, tag));
         }
