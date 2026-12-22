@@ -90,7 +90,7 @@ impl Bericht {
         };
         Some(Self {
             art,
-            html: zeile(lage, abgeglichen)?,
+            html: zeile(lage, abgeglichen)? + &entscheidungen(s.auftraege()),
             kurz: kurz(&format!(
                 "EUNL · {} · {} Stück · {}",
                 richtung(lage),
@@ -180,6 +180,62 @@ pub(super) fn zeile(a: &AuftragsLage, abgeglichen: bool) -> Option<String> {
     Some(html)
 }
 
+pub(super) fn entscheidungen(auftraege: &[AuftragsLage]) -> String {
+    use depot_lage::ausfuehrung::Anlass;
+    let mut html = String::from(
+        "<details><summary>Entscheidungsprotokoll · letzte EUNL-Aufträge</summary><p>Auftragsgrund und Ausführung sind getrennt. Das Startprofil verkauft bei einer Verlustgrenze nicht automatisch.</p><ol>",
+    );
+    for a in auftraege
+        .iter()
+        .rev()
+        .filter(|a| a.beleg.isin.als_str() == LANGFRIST.etf_isin)
+        .take(10)
+    {
+        let grund = match (a.beleg.richtung, a.beleg.anlass) {
+            (Richtung::Kauf, Anlass::Umschichtung) => "Umschichtung zum Anlageziel",
+            (_, Anlass::Umschichtung) => "Umschichtung",
+            (_, Anlass::Abbau) => "Bestandsgrenze",
+            (_, Anlass::AusstiegPositivliste) => "Wert außerhalb der Positivliste",
+            (_, Anlass::Stopp) => "Schutzstopp",
+            (_, Anlass::Notbremse) => "Notbremse",
+            (_, Anlass::FristOhneBegruendung) => "Frist ohne Haltebegründung abgelaufen",
+        };
+        let status = zustand(a).unwrap_or_else(|| "Status ungeklärt".to_owned());
+        let zeit = a
+            .versand
+            .map_or_else(|| "Versandzeit offen".to_owned(), zeit_text);
+        let fuellung = if a.zustand.offen() && a.ausfuehrungen.is_empty() {
+            "Ausführung ungeklärt".to_owned()
+        } else {
+            format!("{} von {} Stück ausgeführt", a.gefuellt(), a.beleg.stueck)
+        };
+        let _ = write!(
+            html,
+            "<li>#{} · {zeit} · {} · {grund} · {fuellung} · {status}</li>",
+            a.beleg.nr,
+            richtung(a)
+        );
+    }
+    html.push_str("</ol></details>");
+    html
+}
+
+pub(super) fn haltegrund(zeile: &str) -> Option<&'static str> {
+    let grund = zeile
+        .strip_prefix("[IBKR-Echt] EUNL halten. Kein Auftrag erforderlich.")?
+        .trim();
+    [
+        "Abstand zum Anlageziel unter der Mindestschwelle.",
+        "Kaufbudget nach Reserven und Zielgrenze zu klein.",
+        "Stückzahl oder Limit außerhalb der Kaufgrenzen.",
+        "Mindestvolumen oder Gebührenquote nicht erfüllt.",
+        "Auftragsfenster ausgeschöpft.",
+    ]
+    .into_iter()
+    .find(|&g| g == grund)
+    .or(Some("Einzelgrund nicht protokolliert."))
+}
+
 pub(super) fn letzter_lauf(z: &crate::werkbank::Zustand) -> String {
     use crate::werkbank::Art::{IbkrEchtAbgleich, IbkrEchtWiederanlauf, IbkrEchthandel};
     let mut html = String::new();
@@ -201,9 +257,8 @@ pub(super) fn letzter_lauf(z: &crate::werkbank::Zustand) -> String {
         let ergebnis = match a.erfolg {
             Some(true) if abgleich => "Erfolgreich",
             Some(true)
-                if a.protokoll
-                    .iter()
-                    .any(|z| z.contains("EUNL halten. Kein Auftrag erforderlich.")) =>
+                if a.art == IbkrEchthandel
+                    && a.protokoll.iter().any(|z| haltegrund(z).is_some()) =>
             {
                 "EUNL halten · kein Auftrag erforderlich"
             }
@@ -215,6 +270,37 @@ pub(super) fn letzter_lauf(z: &crate::werkbank::Zustand) -> String {
             html,
             r#"<p class="leise">{name} · {} · {ergebnis}</p>"#,
             maskiere(&zeit_text(a.ende.unwrap_or(a.start)))
+        );
+    }
+    let mut liste = String::new();
+    for a in z
+        .verlauf
+        .iter()
+        .filter(|a| a.art == IbkrEchthandel)
+        .take(10)
+    {
+        let zeit = zeit_text(a.ende.unwrap_or(a.start));
+        let grund = match a.erfolg {
+            Some(true) => a.protokoll.iter().find_map(|s| haltegrund(s)).map_or_else(
+                || "Prüfung abgeschlossen · Richtung und Ausführung nur laut Journal".into(),
+                |g| format!("Halten · {g}"),
+            ),
+            Some(false)
+                if a.protokoll
+                    .iter()
+                    .any(|s| s == "[IBKR-Echt] Verlustgrenze erreicht. Echtgeld angehalten.") =>
+            {
+                "Halt · Verlustgrenze erreicht".into()
+            }
+            Some(false) => "Prüfung fehlgeschlagen · keine Entscheidung ableiten".into(),
+            None => "Ausgang offen".into(),
+        };
+        let _ = write!(liste, "<li>{zeit} · {grund}</li>");
+    }
+    if !liste.is_empty() {
+        let _ = write!(
+            html,
+            "<details><summary>Letzte Handelsprüfungen im Dienstverlauf</summary><ol>{liste}</ol></details>"
         );
     }
     html

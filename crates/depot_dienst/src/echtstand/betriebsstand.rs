@@ -15,6 +15,28 @@ fn version(s: &str) -> &str {
     }
 }
 
+/// Pro Seitenaufruf einmal. Keine Auftragsplanung, keine Kontobestätigung.
+pub(crate) fn generalprobe(d: &Dienst, jetzt: Zeitpunkt) -> String {
+    let version = version(d.version.as_deref().unwrap_or_default());
+    let mut text = String::new();
+    echt(&mut text, d, jetzt);
+    text.push_str("\nPapierkonto\n");
+    papier(&mut text, d);
+    let schluessel = crate::hello::budgetstatus(d).map_or("nicht prüfbar", |b| {
+        if b.externer_schluessel {
+            "registriert"
+        } else {
+            "fehlt"
+        }
+    });
+    let _ = writeln!(text, "Externer Sicherheitsschlüssel · {schluessel}");
+    if matches!(Bereich::<Echt>::laden(&d.wurzel.join("daten")), Ok(Some(_))) {
+        text.push_str("\nLetzter Echtabgleich im Verlauf · keine aktuelle Bestätigung\n");
+        abgleich(&mut text, d, version);
+    }
+    super::generalprobe::karte(version, jetzt, &text)
+}
+
 pub(crate) fn bericht(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let stand = version(d.version.as_deref().unwrap_or_default());
     let mut s = format!(
@@ -88,6 +110,8 @@ fn echt(s: &mut String, d: &Dienst, jetzt: Zeitpunkt) {
         s.push_str("Gateway 4001 · Kontakt nicht bestätigt\n");
     }
     nachweise(s, &belege, &a);
+    s.push_str("Generalprobe · rein lokal, ohne Orderversand\n");
+    s.push_str(&super::generalprobe::pruefen(&belege, &a, jetzt));
 }
 
 fn nachweise(s: &mut String, b: &super::Belege, a: &super::Anzeige) {

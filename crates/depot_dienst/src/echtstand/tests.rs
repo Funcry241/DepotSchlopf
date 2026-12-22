@@ -100,7 +100,12 @@ fn erstfreigabe_nur_nach_pruefung_des_aktuellen_stands() -> Result<(), String> {
         let status = b.betrieb(b.freigabe(|| f), t);
         assert!(status.freigabe == f);
         let weg = b.weg(&status);
-        assert_eq!(weg.matches("<a href=").count(), 6);
+        let (felder, details) = weg
+            .split_once("<details id=\"startdetails\"")
+            .ok_or("Startdetails fehlen")?;
+        assert_eq!(felder.matches("<a href=").count(), 6);
+        assert_eq!(details.matches("<a href=").count(), 3);
+        assert!(details.contains("/echt/einrichtung#generalprobe"));
         assert_eq!(weg.contains("Mit YubiKey bestätigen"), f == Faellig);
         assert_eq!(weg.contains("Schlüssel einrichten"), f == Schluessel);
         assert_eq!(status.kopf == "AKTIV", f == Gueltig);
@@ -243,6 +248,15 @@ fn auftragsbeleg_trennt_ungeklaert_teilfuellung_und_storno() -> Result<(), Strin
         frist: None,
         ausfuehrungen: Vec::new(),
     };
+    let kauf = auftrag::entscheidungen(std::slice::from_ref(&a));
+    assert!(kauf.contains("Kauf · Umschichtung zum Anlageziel"));
+    assert!(kauf.contains("Ausführung ungeklärt") && !kauf.contains("0 von 10"));
+    a.beleg.richtung = Richtung::Verkauf;
+    a.beleg.anlass = Anlass::Stopp;
+    let verkauf = auftrag::entscheidungen(std::slice::from_ref(&a));
+    assert!(verkauf.contains("Verkauf · Schutzstopp"));
+    a.beleg.richtung = Richtung::Kauf;
+    a.beleg.anlass = Anlass::Umschichtung;
     let offen = auftrag::zeile(&a, false).ok_or("Auftrag fehlt")?;
     assert!(offen.contains("Versand ungeklärt") && offen.contains("Keine Order erneut aufgeben"));
     assert!(offen.contains("Noch kein Beleg") && !offen.contains("0 von 10 Stück"));
@@ -271,4 +285,70 @@ fn auftragsbeleg_trennt_ungeklaert_teilfuellung_und_storno() -> Result<(), Strin
     let verworfen = auftrag::zeile(&a, false).ok_or("Verworfen")?;
     assert!(verworfen.contains("Verkauf") && verworfen.contains("Keine Ausführung gebucht"));
     Ok(())
+}
+
+#[test]
+fn startdetails_trennen_leseplan_von_freigabe_und_versand() -> Result<(), String> {
+    let t = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeit")?;
+    let mut b = bereit(t);
+    b.journal = Journalstand::Ungeklaert;
+    let weg = b.weg(&b.betrieb(Freigabe::Wartet, t));
+    assert!(weg.contains("Startprüfung im Detail"));
+    assert!(weg.contains("Versand ungeklärt · keine Order erneut aufgeben"));
+    assert!(weg.contains("Leseabgleich erteilt keine Handelsfreigabe"));
+    b.fehler = true;
+    b.journal = Journalstand::Unlesbar;
+    let details = b.startdetails();
+    assert!(details.contains("Nicht lesbar"));
+    assert!(!details.contains("Kein Bereichshalt festgestellt"));
+    assert!(!details.contains("<form"));
+    assert!(!details.contains("<button"));
+    Ok(())
+}
+
+#[test]
+fn generalprobe_bleibt_ohne_order_und_trennt_freigaben() -> Result<(), String> {
+    let t = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeit")?;
+    let mut b = bereit(t);
+    let status = b.betrieb(Freigabe::Faellig, t);
+    let probe = generalprobe::pruefen(&b, &status, t);
+    assert!(probe.contains("1 von 12 offen"));
+    assert!(probe.contains("Offen · Persönliche Freigabe"));
+    assert!(probe.contains("Leseabgleich · eingeplant"));
+    b.gateway.halt = true;
+    b.technik = Technik::Offen;
+    b.gateway.kontakt = None;
+    b.journal = Journalstand::Ungeklaert;
+    let status = b.betrieb(Freigabe::Wartet, t);
+    let s = generalprobe::pruefen(&b, &status, t);
+    for punkt in [
+        "Versand ungeklärt",
+        "Offen · Technische v2-Abnahme",
+        "Offen · Gatewaykontakt",
+        "Offen · Kein Bereichshalt",
+        "Offen · Auftragsfenster",
+    ] {
+        assert!(s.contains(punkt), "{punkt}");
+    }
+    let html = generalprobe::karte("unbekannt", t, "<form><script>");
+    assert!(!html.contains("<form") && !html.contains("<script"));
+    assert!(html.contains("Keine Order und keine Handelsfreigabe"));
+    Ok(())
+}
+
+#[test]
+fn nur_feste_haltegruende_aus_dem_echtlauf() {
+    let basis = "[IBKR-Echt] EUNL halten. Kein Auftrag erforderlich.";
+    assert_eq!(
+        auftrag::haltegrund(&format!("{basis} Auftragsfenster ausgeschöpft.")),
+        Some("Auftragsfenster ausgeschöpft.")
+    );
+    assert_eq!(
+        auftrag::haltegrund(&format!("{basis} U1234")),
+        Some("Einzelgrund nicht protokolliert.")
+    );
+    assert_eq!(
+        auftrag::haltegrund("fremd EUNL halten. Kein Auftrag erforderlich."),
+        None
+    );
 }

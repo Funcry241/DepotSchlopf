@@ -29,6 +29,11 @@ fn verlust(wert: Cent, basis: Cent, grenze: i64) -> Option<bool> {
 /// Beide Verlustgrenzen sperren neue Orders. Ein Verkauf bei Notbremse erfordert
 /// eine eigene Bestätigung.
 pub fn entscheide(l: &Lage) -> Option<Entscheidung> {
+    mit_grund(l).map(|(entscheidung, _)| entscheidung)
+}
+
+/// Die Begründung entsteht im selben Zweig wie die Entscheidung. Keine zweite Berechnung.
+pub fn mit_grund(l: &Lage) -> Option<(Entscheidung, &'static str)> {
     if l.geld <= Cent::NULL
         || l.brief < l.geld
         || l.bargeld < Cent::NULL
@@ -48,7 +53,7 @@ pub fn entscheide(l: &Lage) -> Option<Entscheidung> {
             i64::from(P.schutz.notbremse_hochstand_bp),
         )?
     {
-        return Some(Entscheidung::Halt);
+        return Some((Entscheidung::Halt, "Verlustgrenze erreicht."));
     }
     let isin = Isin::neu(P.etf_isin).ok()?;
     let ziel = P
@@ -61,7 +66,10 @@ pub fn entscheide(l: &Lage) -> Option<Entscheidung> {
             .anteil_bp_auf(i64::from(P.umschichtung_min_bp))?,
     );
     if differenz < schwelle {
-        return Some(Entscheidung::Halten);
+        return Some((
+            Entscheidung::Halten,
+            "EUNL halten. Kein Auftrag erforderlich. Abstand zum Anlageziel unter der Mindestschwelle.",
+        ));
     }
     let bar = l
         .frei
@@ -70,35 +78,47 @@ pub fn entscheide(l: &Lage) -> Option<Entscheidung> {
     let platz = ziel.checked_sub(l.brief.mal_stueck(l.bestand)?)?;
     let budget = bar.min(platz);
     if budget < schwelle {
-        return Some(Entscheidung::Halten);
+        return Some((
+            Entscheidung::Halten,
+            "EUNL halten. Kein Auftrag erforderlich. Kaufbudget nach Reserven und Zielgrenze zu klein.",
+        ));
     }
     let stueck = u64::try_from(budget.0.checked_div(l.brief.0)?).ok()?;
     if !crate::echtkauf_passt(&isin, l.brief, stueck) {
-        return Some(Entscheidung::Halten);
+        return Some((
+            Entscheidung::Halten,
+            "EUNL halten. Kein Auftrag erforderlich. Stückzahl oder Limit außerhalb der Kaufgrenzen.",
+        ));
     }
     let volumen = l.brief.mal_stueck(stueck)?;
     if volumen < schwelle
         || volumen.anteil_bp_ab(i64::from(P.gebuehrenquote_max_bp))? < P.ordergebuehr_max
     {
-        return Some(Entscheidung::Halten);
+        return Some((
+            Entscheidung::Halten,
+            "EUNL halten. Kein Auftrag erforderlich. Mindestvolumen oder Gebührenquote nicht erfüllt.",
+        ));
     }
     let kennung = Kennungsvergabe::nach(l.letzte_kennung)
         .vergib(1)?
         .into_iter()
         .next()?;
-    Some(Entscheidung::Auftrag(GenehmigterAuftrag::neu(
-        Auftrag {
-            kennung,
-            isin,
-            richtung: Richtung::Kauf,
-            stueck,
-            limit: l.brief,
-        },
-        RegelBeleg {
-            grenzen_abdruck: Grenzen::standard().fingerabdruck(),
-            anlass: Anlass::Umschichtung,
-        },
-    )))
+    Some((
+        Entscheidung::Auftrag(GenehmigterAuftrag::neu(
+            Auftrag {
+                kennung,
+                isin,
+                richtung: Richtung::Kauf,
+                stueck,
+                limit: l.brief,
+            },
+            RegelBeleg {
+                grenzen_abdruck: Grenzen::standard().fingerabdruck(),
+                anlass: Anlass::Umschichtung,
+            },
+        )),
+        "Kauf bis zur Zielgrenze innerhalb des verfügbaren Budgets.",
+    ))
 }
 
 #[cfg(test)]
@@ -154,12 +174,15 @@ mod tests {
             ),
             (Richtung::Kauf, 8, P.etf_isin)
         );
+        assert!(mit_grund(&l).is_some_and(|(_, g)| g.starts_with("Kauf bis")));
         l.frei = Cent(21_999);
         assert!(matches!(entscheide(&l), Some(Entscheidung::Halten)));
+        assert!(mit_grund(&l).is_some_and(|(_, g)| g.contains("Kaufbudget")));
         l.bestand = 8;
         l.bargeld = Cent(3_702);
         l.frei = l.bargeld;
         assert!(matches!(entscheide(&l), Some(Entscheidung::Halten)));
+        assert!(mit_grund(&l).is_some_and(|(_, g)| g.contains("Anlageziel")));
         l.geld = Cent(15_000);
         l.brief = Cent(15_010);
         assert!(matches!(entscheide(&l), Some(Entscheidung::Halten)));

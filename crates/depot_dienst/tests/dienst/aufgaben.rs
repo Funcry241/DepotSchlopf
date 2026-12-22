@@ -823,3 +823,41 @@ fn betriebsstand_trennt_papierplan_und_kontobestaetigung() -> Result<(), String>
     assert!(!pfad.join("journal.txt").exists());
     Ok(())
 }
+
+#[test]
+fn generalprobe_bei_einrichtung_ist_lokal_und_ohne_auftrag() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = ordner()?;
+    let d = dienst(ort.clone(), false);
+    let t = donnerstag(11, 0)?;
+    let abruf = || get(&d, "/echt/einrichtung", t);
+    assert!(abruf().contains("Kein Echtkonto zugeordnet"));
+    let b = Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    b.belege_gatewaykontoart(t, Some("CASH"))
+        .map_err(|e| e.to_string())?;
+    for _ in 0..2 {
+        let html = abruf();
+        let probe = html
+            .split_once("id=\"generalprobe\"")
+            .and_then(|(_, h)| h.split_once("</details>"))
+            .ok_or("Keine Generalprobe")?
+            .0;
+        for text in [
+            "Cash bestätigt",
+            "Offen · Echtjournal abgeschlossen",
+            "Kein Echtabgleich im verfügbaren Verlauf",
+            "Papierkonto",
+            "Persönliche Freigabe",
+            "Technische v2-Abnahme",
+        ] {
+            assert!(probe.contains(text), "{text}");
+        }
+        for text in ["U61723", TOKEN, "<form", "<button", "/ausfuehren"] {
+            assert!(!probe.contains(text));
+        }
+    }
+    assert!(d.sperre().laufend.is_none());
+    assert!(d.sperre().warteschlange.is_empty());
+    assert!(!b.daten().join("journal.txt").exists());
+    Ok(())
+}
