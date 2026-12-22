@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use depot_journal::bereich::{Bereich, Papier};
 use depot_journal::ibkr_abruf;
-use depot_journal::ibkr_kontobestaetigung::{self, Kontomerkmale};
+use depot_journal::ibkr_kontobestaetigung;
 use depot_journal::papierkauf::{Jahresrest, Kaufstatus, Sperrart};
 use depot_kern::ibkr_papier::{KONTO_DATEI, kontonummer_gueltig, kursprobe_hinweis};
 use depot_kern::{Cent, Zeitpunkt};
@@ -209,12 +209,11 @@ fn kontobestaetigung(d: &Dienst, jetzt: Zeitpunkt) -> String {
         "<section id=\"ibkr-kontobestaetigung\"><h4>IBKR-Kontoangaben für Papierproben</h4>\
          <p class=\"{klasse}\" role=\"status\">{meldung}</p>\
          <details><summary>Kontoangaben bestätigen</summary>\
-         <p>Das Papier-Gateway meldet Tarif und Handelsrechte nicht direkt. Bestätige nur geprüfte Angaben für dieses Papierkonto.</p>\
          <form method=\"post\" action=\"/ibkr-papier/kontobestaetigung\" data-aenderungen>\
          <input type=\"hidden\" name=\"t\" value=\"{}\">\
          <input type=\"hidden\" name=\"kontoabdruck\" value=\"{}\">\
          {waehrung}\
-         <label><input type=\"checkbox\" name=\"tiered\" value=\"ja\" required> Tiered</label><p>Für neue Papierkonten ist Tiered voreingestellt. Bei Unklarheit den Papiertarif beim IBKR-Support erfragen. Fixed überschreitet die Gebührengrenze.</p>\
+         <p>Tiered · Standardannahme für Papierproben · Gebührengrenze 2,18 € je Order. Bei abweichendem Tarif keine Proben starten.</p>\
          <label><input type=\"checkbox\" name=\"aktien_etf_rechte\" value=\"ja\" required> Aktien und ETFs erlaubt</label><p>Prüfe die Handelsberechtigungen des zugehörigen Echtgeldkontos für Deutschland. Ein Kursabruf allein genügt nicht.</p>\
          <button type=\"submit\">Bestätigung speichern</button></form></details></section>",
         maskiere(&d.token),
@@ -228,13 +227,15 @@ pub(crate) fn kontobestaetigung_speichern(
     jetzt: Zeitpunkt,
 ) -> Vec<u8> {
     let bestaetigt = |name| feld(felder, name) == Some("ja");
-    let merkmale = Kontomerkmale {
-        eur: bestaetigt("eur"),
-        tiered: bestaetigt("tiered"),
-        aktien_etf_rechte: bestaetigt("aktien_etf_rechte"),
-    };
+    let eur_manuell = bestaetigt("eur");
+    let rechte = bestaetigt("aktien_etf_rechte");
     let automatisch = feld(felder, "basis") == Some("abruf");
-    if automatisch == merkmale.eur || !merkmale.tiered || !merkmale.aktien_etf_rechte {
+    if automatisch == eur_manuell
+        || !rechte
+        || felder
+            .iter()
+            .any(|(k, _)| matches!(k.as_str(), "tiered" | "tarif"))
+    {
         return crate::seiten::fehler(400, "Prüfe die noch offenen IBKR-Kontoangaben.");
     }
     let z = d.sperre();
@@ -253,7 +254,7 @@ pub(crate) fn kontobestaetigung_speichern(
     let Some(tag) = jetzt.frankfurt_tag() else {
         return crate::seiten::fehler(409, "Das Bestätigungsdatum ist gerade nicht verfügbar.");
     };
-    if ibkr_kontobestaetigung::speichern(&papier, tag, merkmale).is_err() {
+    if ibkr_kontobestaetigung::mit_standardtarif(&papier, tag, eur_manuell, rechte).is_err() {
         return crate::seiten::fehler(
             409,
             "Nachweis fehlt oder Speichern fehlgeschlagen. Öffne die Einrichtung erneut.",

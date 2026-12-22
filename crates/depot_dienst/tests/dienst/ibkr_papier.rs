@@ -123,7 +123,7 @@ fn papierfreigabe_zeigt_lesestand_in_kachel_und_nachweisen() -> Result<(), Strin
 }
 
 #[test]
-fn portalbestaetigung_braucht_alle_merkmale_und_das_angezeigte_papierkonto() -> Result<(), String> {
+fn papierprofil_bindet_manuelles_eur_und_rechte_an_das_angezeigte_konto() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let zeit = donnerstag(12, 0)?;
     let tag = some(zeit.frankfurt_tag(), "Bestätigungsdatum")?;
@@ -150,7 +150,7 @@ fn portalbestaetigung_braucht_alle_merkmale_und_das_angezeigte_papierkonto() -> 
             .map(|(wert, _)| wert),
         "Kontobindung",
     )?;
-    let teil = format!("t={TOKEN}&kontoabdruck={abdruck}&eur=ja&tiered=ja");
+    let teil = format!("t={TOKEN}&kontoabdruck={abdruck}&eur=ja");
     let alle = format!("{teil}&aktien_etf_rechte=ja");
     assert_eq!(status(&post(ziel, &teil))?, 400);
     assert_eq!(status(&post(ziel, &alle.replace(TOKEN, "falsch")))?, 403);
@@ -1271,7 +1271,7 @@ fn mehr_unterscheidet_papierabruf_pruefung_und_anmeldung() -> Result<(), String>
 }
 
 #[test]
-fn papierprofil_braucht_aktuellen_eurobeleg_und_beide_bestaetigungen() -> Result<(), String> {
+fn papierprofil_braucht_aktuellen_eurobeleg_und_rechte_ohne_tarifhaken() -> Result<(), String> {
     use depot_journal::Journal;
     use depot_journal::bereich::{Bereich, Papier};
     use depot_journal::ibkr_kontobestaetigung::{BASIS_EUR, automatische_basis, lesen};
@@ -1313,29 +1313,39 @@ fn papierprofil_braucht_aktuellen_eurobeleg_und_beide_bestaetigungen() -> Result
         );
         behandle(&d, &Attrappe::default(), &anfrage, zeit)
     };
-    let beide = "tiered=ja&aktien_etf_rechte=ja";
-    assert_eq!(status(&post(beide))?, 409);
+    let rechte = "aktien_etf_rechte=ja";
+    assert_eq!(status(&post(rechte))?, 409);
     abgleich(some(tag.plus_tage(-1), "Vortag")?, BASIS_EUR)?;
-    assert_eq!(status(&post(beide))?, 409);
+    assert_eq!(status(&post(rechte))?, 409);
     abgleich(tag, BASIS_EUR)?;
     assert!(seite().contains("heute im Papierabgleich belegt"));
+    assert!(seite().contains("Tiered · Standardannahme für Papierproben · Gebührengrenze 2,18 €"));
+    assert!(!seite().contains(r#"name="tiered""#));
+    assert_eq!(
+        depot_kern::messlatte::ibkr::LANGFRIST.ordergebuehr_max.0,
+        218
+    );
     assert!(!seite().contains("name=\"eur\""));
     for teil in [
-        "tiered=ja",
-        "aktien_etf_rechte=ja",
-        "eur=ja&tiered=ja&aktien_etf_rechte=ja",
+        "",
+        "tarif=Fixed&aktien_etf_rechte=ja",
+        "tiered=nein&aktien_etf_rechte=ja",
+        "eur=ja&aktien_etf_rechte=ja",
     ] {
         assert_eq!(status(&post(teil))?, 400);
     }
     abgleich(tag, "")?;
-    assert_eq!(status(&post(beide))?, 409);
+    assert_eq!(status(&post(rechte))?, 409);
     abgleich(tag, BASIS_EUR)?;
     dienststart(&daten, &"2".repeat(64))?;
-    assert_eq!(status(&post(beide))?, 409);
+    assert_eq!(status(&post(rechte))?, 409);
     assert_eq!(lesen(&papier)?, None);
     abgleich(tag, BASIS_EUR)?;
-    assert!(text(&post(beide)).contains("Location: /papier/einrichtung#ibkr-kontobestaetigung"));
+    assert!(text(&post(rechte)).contains("Location: /papier/einrichtung#ibkr-kontobestaetigung"));
     assert_eq!(lesen(&papier)?, Some(tag));
     assert!(automatische_basis(&papier)?);
+    let beleg = std::fs::read_to_string(daten.join("ibkr-papier-kontobestaetigung.txt"))
+        .map_err(|e| e.to_string())?;
+    assert!(beleg.contains(";tiered-annahme;"));
     Ok(())
 }

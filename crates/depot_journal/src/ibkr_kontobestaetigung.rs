@@ -15,6 +15,7 @@ const AUTO_FORMAT: &str = "ibkr-papier-kontobestaetigung-v3";
 const FORMAT: &str = "ibkr-papier-kontobestaetigung-v2";
 const ALT_FORMAT: &str = "ibkr-papier-kontobestaetigung-v1";
 const ENTWERTET: &str = "entwertet\n";
+const STANDARD: &str = "eur;tiered-annahme;aktien-etf";
 const MERKMALE: &str = "eur;tiered;aktien-etf";
 const ALT_MERKMALE: &str = "cash;eur;tiered;aktien-etf";
 const LESEFEHLER: &str = "Die Papierkontobestätigung ist nicht lesbar.";
@@ -90,7 +91,8 @@ fn profil(papier: &Bereich<Papier>) -> Result<Option<(Datum, bool)>, String> {
         .filter(|(konto, _)| kontonummer_gueltig(konto))
         .and_then(|(konto, s)| {
             let (tag, belegt) = s.split_once(';')?;
-            (belegt == merkmale).then_some((konto, Datum::lies(tag)?))
+            (belegt == merkmale || (merkmale == MERKMALE && belegt == STANDARD))
+                .then_some((konto, Datum::lies(tag)?))
         })
         .ok_or(LESEFEHLER)?;
     Ok((konto == papier.konto()).then_some((datum, text.starts_with(AUTO_FORMAT))))
@@ -133,22 +135,44 @@ pub fn speichern(
     if !(merkmale.tiered && merkmale.aktien_etf_rechte) {
         return Err("Tarif und Handelsrechte müssen bestätigt sein.".into());
     }
-    let _generation = if merkmale.eur {
+    schreiben(papier, datum, merkmale.eur, MERKMALE)
+}
+
+/// Nur für das Papierprofil. Die Tarifannahme bleibt vom manuellen Beleg unterscheidbar.
+pub fn mit_standardtarif(
+    papier: &Bereich<Papier>,
+    datum: Datum,
+    eur_manuell: bool,
+    aktien_etf_rechte: bool,
+) -> Result<(), String> {
+    if !aktien_etf_rechte || depot_kern::messlatte::ibkr::LANGFRIST.tarif != "Tiered" {
+        return Err("Handelsrechte fehlen oder der Papiertarif passt nicht.".into());
+    }
+    schreiben(papier, datum, eur_manuell, STANDARD)
+}
+
+fn schreiben(
+    papier: &Bereich<Papier>,
+    datum: Datum,
+    eur_manuell: bool,
+    quelle: &str,
+) -> Result<(), String> {
+    let _generation = if eur_manuell {
         None
     } else {
         Some(crate::papierabgleich::generation_sperren(papier.daten())?)
     };
-    if !merkmale.eur && !euro_belegt(papier, datum, &mut crate::Lesecache::default()) {
+    if !eur_manuell && !euro_belegt(papier, datum, &mut crate::Lesecache::default()) {
         return Err("Aktueller EUR-Nachweis fehlt.".into());
     }
-    let format = if merkmale.eur { FORMAT } else { AUTO_FORMAT };
+    let format = if eur_manuell { FORMAT } else { AUTO_FORMAT };
     let _sperre = crate::bereichshalt::sperren(papier.daten())?;
     if !aktuelles_konto(papier) {
         return Err("Das eingerichtete Papierkonto hat sich geändert.".into());
     }
     let pfad = papier.daten().join(DATEI);
     vorhanden(&pfad)?;
-    let beleg = format!("{format};{};{datum};{MERKMALE}\n", papier.konto());
+    let beleg = format!("{format};{};{datum};{quelle}\n", papier.konto());
     schreibe_atomar(&pfad, beleg.as_bytes())
         .map_err(|_| "Die Papierkontobestätigung konnte nicht gespeichert werden.".into())
 }
