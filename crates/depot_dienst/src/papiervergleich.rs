@@ -388,6 +388,11 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
         let _ = write!(s, "<p>{}</p>", depot_lage::html::maskiere(&zeile));
     }
     s.push_str("</details>");
+    s.push_str("<details><summary>Plan mit 10.000 € · getrennte Rückrechnung</summary>");
+    for zeile in depot_lage::papiervergleich::messpaket::plan::zeilen(stand, &m, jetzt) {
+        let _ = write!(s, "<p>{}</p>", depot_lage::html::maskiere(&zeile));
+    }
+    s.push_str("</details>");
     if let Some(text) = kosten {
         let _ = write!(
             s,
@@ -451,6 +456,11 @@ pub(super) fn bericht(
     if let Some(text) = kosten {
         let _ = writeln!(s, "{text}\n");
     }
+    s.push_str("### Plan mit 10.000 € · getrennte Rückrechnung\n\n");
+    for zeile in depot_lage::papiervergleich::messpaket::plan::zeilen(stand, &m, jetzt) {
+        let _ = writeln!(s, "- {zeile}");
+    }
+    s.push_str("\n### Laufende Messung mit 1.000 €\n\n");
     let _ = writeln!(s, "{PRUEFUNG}\n");
     s.push_str("| Tag | Reihe | Netto | Seit Start | Bargeld | Gebühren |\n|---|---|---:|---:|---:|---:|\n");
     let steuer = steuer::verlauf(m.tage.iter().chain(heute), false);
@@ -1073,6 +1083,10 @@ mod tests {
             ] {
                 assert!(ausgabe.contains("R2-E · Echtprofil-Takt · Orders 1"));
                 assert!(ausgabe.contains("noch zu wenige Tage"));
+                assert!(ausgabe.contains("R0 EUNL halten 10.072,78 €"), "{ausgabe}");
+                assert!(ausgabe.contains("R2 9.999,99 €"));
+                assert!(ausgabe.contains("Gebührengrenze überschritten"));
+                assert!(ausgabe.contains("R2-E Papier · Orders 2"));
                 assert!(ausgabe.contains("KI 0,01 € · 0,13 % p.a."));
             }
             assert_eq!(datei()?, gold.as_bytes());

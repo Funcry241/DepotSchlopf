@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 mod echtprofil;
 mod ideen;
+pub mod plan;
 
 fn prozent(bp: i128) -> String {
     let z = bp.unsigned_abs();
@@ -14,7 +15,11 @@ fn prozent(bp: i128) -> String {
 }
 
 fn kosten(c: Cent, n: usize) -> Option<String> {
-    let teiler = i128::from(START.0).checked_mul(i128::try_from(n).ok()?)?;
+    kosten_ab(c, n, START)
+}
+
+fn kosten_ab(c: Cent, n: usize, start: Cent) -> Option<String> {
+    let teiler = i128::from(start.0).checked_mul(i128::try_from(n).ok()?)?;
     let zaehler = i128::from(c.0).checked_mul(2_500_000)?;
     let bp = zaehler
         .checked_add(teiler.checked_sub(1)?)?

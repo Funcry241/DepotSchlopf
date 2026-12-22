@@ -334,7 +334,7 @@ impl Versuch {
         Some(())
     }
 
-    fn tag(&mut self, markt: &Belege, tag: Datum) -> Result<Option<Tag>, String> {
+    fn auswahl(&mut self, markt: &Belege, tag: Datum) -> Result<(), String> {
         self.ki = self.ki.checked_add(markt.kosten(tag)?).ok_or(RECHNUNG)?;
         self.forschung
             .ausstiege(markt, tag, "R2", &mut self.gruende)?;
@@ -353,6 +353,11 @@ impl Versuch {
             let grund = depot.vorschlag(markt, tag, k)?;
             self.gruende.push(format!("{} {} {grund}", k.reihe, k.isin));
         }
+        Ok(())
+    }
+
+    fn tag(&mut self, markt: &Belege, tag: Datum) -> Result<Option<Tag>, String> {
+        self.auswahl(markt, tag)?;
         if !XETRA.handelstag(tag) {
             return Ok(None);
         }

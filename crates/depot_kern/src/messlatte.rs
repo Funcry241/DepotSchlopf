@@ -298,6 +298,25 @@ pub mod ibkr {
         erstkauforders_max: 1,
         ..PAPIER_LANGFRIST
     };
+    /// Ausschließlich für neue Modellrechnungen. Bestehende Belege bleiben an LANGFRIST gebunden.
+    pub const PLAN_PAPIER: Profil = Profil {
+        startkapital: Cent(1_000_000),
+        langfrist: Cent(1_000_000),
+        gebuehrenpuffer: Cent(30_000),
+        handelsbudget_jahr_ohne_erstkauf_bp: 40,
+        ki_und_gebuehrenbudget_jahr_bp: 65,
+        ..PAPIER_LANGFRIST
+    };
+
+    /// Inaktives Zielprofil. Keine Übernahme einer früheren Erstfreigabe.
+    pub const PLAN_ECHT: Profil = Profil {
+        startkapital: PLAN_PAPIER.startkapital,
+        langfrist: PLAN_PAPIER.langfrist,
+        gebuehrenpuffer: PLAN_PAPIER.gebuehrenpuffer,
+        handelsbudget_jahr_ohne_erstkauf_bp: PLAN_PAPIER.handelsbudget_jahr_ohne_erstkauf_bp,
+        ki_und_gebuehrenbudget_jahr_bp: PLAN_PAPIER.ki_und_gebuehrenbudget_jahr_bp,
+        ..LANGFRIST
+    };
 }
 
 #[cfg(test)]
@@ -398,6 +417,37 @@ mod tests {
         assert_eq!(
             bewertung(60, Some(-1), Some(0), Some(0)),
             Ergebnis::Verfehlt
+        );
+    }
+}
+
+#[test]
+fn plan_ist_getrennt_und_erhoeht_keine_kostengrenze() {
+    use ibkr::{LANGFRIST, PLAN_ECHT, PLAN_PAPIER};
+    assert_eq!(LANGFRIST.startkapital, Cent(100_000));
+    assert_ne!(LANGFRIST, PLAN_ECHT);
+    assert_eq!(PLAN_ECHT.etf_anteil_max_bp, 9700);
+    assert!(PLAN_ECHT.aktien_isins.is_empty());
+    assert_eq!(PLAN_ECHT.aktienanteil_max_bp, 0);
+    assert_eq!(PLAN_ECHT.positionen_max, 1);
+    assert_eq!(PLAN_ECHT.erstkauforders_max, 1);
+    for p in [PLAN_PAPIER, PLAN_ECHT] {
+        assert_eq!(p.startkapital, Cent(1_000_000));
+        assert_eq!(p.langfrist, p.startkapital);
+        assert_eq!(p.schutz, LANGFRIST.schutz);
+        assert_eq!(p.echtgeldkriterien, LANGFRIST.echtgeldkriterien);
+        assert!(!p.margin_erlaubt && p.echtgeldkriterien.separate_echtgeldfreigabe);
+        assert_eq!(p.ordergebuehr_max, Cent(218));
+        assert_eq!(p.ki_budget_monat_gemeinsam, Cent(150));
+        assert_eq!(
+            p.startkapital
+                .anteil_bp_ab(i64::from(p.handelsbudget_jahr_ohne_erstkauf_bp)),
+            Some(Cent(4000))
+        );
+        assert_eq!(
+            p.startkapital
+                .anteil_bp_ab(i64::from(p.ki_und_gebuehrenbudget_jahr_bp)),
+            Some(Cent(6500))
         );
     }
 }
