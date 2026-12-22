@@ -537,6 +537,8 @@ let pflanzenSchalten = null;
     var knopf = Array.from(ziel.querySelectorAll("button:enabled,input:enabled,select:enabled,textarea:enabled,a[href],summary"))
       .find(el => !el.closest(schutz) && el.getClientRects().length);
     if (ziel.matches?.("h1,h2,h3,h4,summary") && knopf?.matches?.("a,summary")) { knopf = null; }
+    // Ein Klappbereich und sein Titel bilden ein gemeinsames Sprungziel.
+    if (ziel.matches?.("details") && knopf?.matches?.("summary")) { knopf = null; }
     if (knopf) { knopf.classList.add("sprungknopf"); }
     ziel.setAttribute("data-ziel", "");
     var ende = new AbortController();
