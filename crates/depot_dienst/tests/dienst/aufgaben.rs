@@ -123,6 +123,19 @@ fn einrichtung_zeigt_nur_faellige_schritte_und_keine_entwarnung_bei_lesefehlern(
             )
         );
     };
+    pruefe(&["journal", "papier-merkmale"]);
+    assert!(get(&d, "/aufgaben", t).contains("/papier/einrichtung#ibkr-kontobestaetigung"));
+    let papier = depot_journal::bereich::Bereich::<depot_journal::bereich::Papier>::laden(&daten)
+        .map_err(|_| "Papierkonto")?;
+    depot_journal::ibkr_kontobestaetigung::speichern(
+        &papier,
+        t.frankfurt_tag().ok_or("Datum")?,
+        depot_journal::ibkr_kontobestaetigung::Kontomerkmale {
+            eur: true,
+            tiered: true,
+            aktien_etf_rechte: true,
+        },
+    )?;
     pruefe(&["journal"]);
     depot_journal::Journal::einrichten(&daten.join("journal.txt")).map_err(|e| format!("{e:?}"))?;
     pruefe(&[]);

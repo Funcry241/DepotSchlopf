@@ -222,7 +222,7 @@ fn betriebsart(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> &'static str {
         return "OFFEN";
     }
     match crate::gemeinsam::bereichsstaende(d, jetzt).0.befund {
-        crate::gemeinsam::Befund::Gut => "LÄUFT",
+        crate::gemeinsam::Befund::Gut => "AKTIV",
         _ => "OFFEN",
     }
 }

@@ -3289,7 +3289,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     fs.writeFileSync(sprung,`<!doctype html><meta charset="utf-8"><title>Start</title>
     <style>${css}</style><div hidden id="getrennt"></div><main>
     <header><div class="kopfrahmen"><h1 class="nav-marke"><a href="/">DepotSchlopf</a></h1></div></header>
-    <div id="teil"><section><h2>Deine Aufgaben</h2></section></div>
+    <div id="teil"><section><h2><a href="/echt/">Echtgeld</a></h2></section></div>
     <a href='#probe'>Zum Ziel</a><a href='#fehlt'>Fehlt</a><a href='#not-halt'>Halt</a>
     <section id="not-halt">Halt</section><div style="height:150vh"></div>
     <details><summary>Test</summary><section id="probe"><h2>Ziel</h2><button>Bedienung</button></section></details>
@@ -3305,7 +3305,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     window.requestAnimationFrame=f=>setTimeout(f,16);
     </script><script>${script}</script><script>
     const titel=document.querySelector('main > div#teil h2');
-    if(!titel.hasAttribute('data-ziel') || document.activeElement!==titel ||
+    if(titel.querySelector(".sprungknopf") || !titel.hasAttribute('data-ziel') || document.activeElement!==titel ||
       document.querySelector('header [data-ziel],header .sprungknopf'))throw Error(document.title='Markenlogo');
     const ziel=document.getElementById('probe'),links=document.querySelectorAll('main>a');
     links[0].click();

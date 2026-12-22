@@ -2,7 +2,7 @@
 
 use depot_kern::BeraterId;
 
-pub(crate) const HERZ: &str = r#"<span id="herz" data-zustand="offen" role="img" aria-label="Dienststatus wird geprüft" title="Dienststatus wird geprüft"><svg viewBox="0 0 32 32" focusable="false" aria-hidden="true">
+pub(crate) const HERZ: &str = r#"<span id="herz" data-zustand="offen" role="button" tabindex="0" aria-pressed="false" aria-label="Dienststatus wird geprüft" title="Dienststatus wird geprüft"><svg viewBox="0 0 32 32" focusable="false" aria-hidden="true">
 <circle class="herz-ring" cx="16" cy="16" r="14"/>
 <path d="M16 25 7.6 17C2 11.1 10 5.1 16 11.7 22 5.1 30 11.1 24.4 17Z"/>
 <path class="herz-pause" d="M14 14v5m4-5v5"/>

@@ -1520,7 +1520,7 @@ fn automatisch_aufgehobene_kurssperre_erzeugt_einen_hinweis() -> Result<(), Stri
 #[test]
 fn formular_ohne_rohdaten() -> Result<(), String> {
     let d = dienst(ordner()?, true);
-    let html = get(&d, "/papier/", donnerstag(12, 0)?);
+    let html = get(&d, "/aufgaben", donnerstag(12, 0)?);
     assert!(html.contains("action=\"/export\""));
     assert!(!html.contains("name=\"rohdaten\""));
     assert!(!html.contains("name=\"ki_texte\""));
@@ -1570,7 +1570,7 @@ fn pruefbericht_steht_zuerst_und_standard_ist_diese_woche() -> Result<(), String
         .map_err(|e| format!("{e:?}"))?;
     let d = dienst(wurzel, true);
     let zeit = donnerstag(12, 0)?;
-    let html = get(&d, "/papier/", zeit);
+    let html = get(&d, "/aufgaben", zeit);
     assert!(html.contains("Diese Woche exportieren"));
     let eigenes_formular = html
         .split("</form>")
@@ -1620,7 +1620,13 @@ fn heute_exportieren_liefert_zip_ohne_schreibzugriff() -> Result<(), String> {
     let (fest, _) = live
         .split_once("data-teil=\"/teil/live\"")
         .ok_or("Live-Teil fehlt")?;
-    assert!(fest.contains("action=\"/export\" data-download"));
+    assert!(fest.contains("href=\"/aufgaben#exporte\""));
+    let seite = get(&d, "/aufgaben", jetzt);
+    let (export, _) = seite
+        .split_once("data-teil=\"/teil/aufgaben\"")
+        .ok_or("Aufgaben fehlen")?;
+    assert!(export.contains("action=\"/export\" data-download"));
+    assert!(export.contains("Betriebsstand exportieren"));
     let teil = anfrage("GET", "/teil/live", &[("Host", HOST)], "");
     assert!(!text(&behandle(&d, &umwelt, &teil, jetzt)).contains("action=\"/export\""));
     let post = formular_post("/export", &format!("t={TOKEN}&zeitraum=heute"));

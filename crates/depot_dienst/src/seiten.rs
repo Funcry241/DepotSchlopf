@@ -755,11 +755,10 @@ impl Profilkopf {
         let (_, aktiv) = self.profil.beschriftung();
         let anderes = self.profil.anderes();
         let (_, inaktiv) = anderes.beschriftung();
-        let (depot, gespraeche) = bereichslinks(Some(anderes));
-        let ziel = match hauptabschnitt(hier) {
-            "/depot" => depot,
-            "/gespraeche" => gespraeche,
-            _ => anderes.startseite(),
+        let ziel = profilziel(anderes, hier);
+        let mitte = match hauptabschnitt(hier) {
+            path @ ("/depot" | "/gespraeche" | "/einrichtung") => path,
+            _ => "/",
         };
         let aktiv = format!("<strong aria-current=\"true\">{aktiv}</strong>");
         let inaktiv = format!("<a href=\"{ziel}\">{inaktiv}</a>");
@@ -783,10 +782,31 @@ impl Profilkopf {
             }),
         };
         format!(
-            "<div class=\"profilkopf\"><nav class=\"profilwahl\" aria-label=\"Ansicht wählen\">\
-             {papier}{echt}</nav>{konto}{aufgaben}</div>"
+            "<div class=\"profilkopf\"><nav class=\"profilwahl\" id=\"bereichswahl\" aria-label=\"Ansicht wählen\">\
+             {papier}{echt}</nav><a class=\"mittelstellung\" href=\"{mitte}\">Gemeinsam</a>{konto}{aufgaben}</div>"
         )
     }
+}
+
+fn profilziel(profil: Betriebsprofil, hier: &str) -> &'static str {
+    let (depot, gespraeche) = bereichslinks(Some(profil));
+    match hauptabschnitt(hier) {
+        "/depot" => depot,
+        "/gespraeche" => gespraeche,
+        "/einrichtung" => match profil {
+            Betriebsprofil::Papiergeld => "/papier/einrichtung",
+            Betriebsprofil::Echtgeld => "/echt/einrichtung",
+        },
+        _ => profil.startseite(),
+    }
+}
+
+fn neutral(hier: &str) -> String {
+    let papier = profilziel(Betriebsprofil::Papiergeld, hier);
+    let echt = profilziel(Betriebsprofil::Echtgeld, hier);
+    format!(
+        r#"<div class="profilkopf neutral"><nav class="profilwahl" id="bereichswahl" aria-label="Ansicht wählen" tabindex="-1"><a href="{papier}">Papiergeld</a><a href="{echt}">Echtgeld</a></nav><p class="gemeinsam-kopf">Gemeinsam</p></div>"#
+    )
 }
 
 fn bereichslinks(profil: Option<Betriebsprofil>) -> (&'static str, &'static str) {
@@ -970,12 +990,7 @@ fn rahmen_mit_kopf(
 ) -> String {
     let profil = bereich.as_ref().map(|(kopf, _)| kopf.profil);
     let (profildaten, profilwahl) = bereich.as_ref().map_or_else(
-        || {
-            (
-                String::new(),
-                "<p class=\"gemeinsam-kopf\">Gemeinsam</p>".into(),
-            )
-        },
+        || (String::new(), neutral(hier)),
         |(kopf, _)| {
             let (name, _) = kopf.profil.beschriftung();
             (format!(" data-betriebsprofil=\"{name}\""), kopf.html(hier))
@@ -3604,8 +3619,8 @@ pub(crate) fn gemeinsame_einrichtung(
 ) -> String {
     // Frühere Lesezeichen zeigen nur den jeweils angesprungenen Verweis.
     let mut s = format!(
-        r#"<section><div class="einrichtungskopf"><h2>Gemeinsame Einrichtung</h2>
-        <div><a id="ibkr-papier" href="/papier/einrichtung">Papiergeld-Einstellungen</a> <a href="/echt/einrichtung">Echtgeld einrichten</a></div></div>
+        r##"<section><div class="einrichtungskopf"><h2>Gemeinsame Einrichtung</h2>
+        <a id="ibkr-papier" href="#bereichswahl">Kontobereich oben wählen</a></div>
         <div class="einstellungsziele">
         <a id="journal" href="/papier/einrichtung#journal">Journal</a>
         <a id="zeitplan" href="/papier/einrichtung#zeitplan">Zeitplan</a>
@@ -3613,7 +3628,7 @@ pub(crate) fn gemeinsame_einrichtung(
         <a id="papierfreigabe" href="/papier/einrichtung#papierfreigabe">Papierfreigabe</a></div>
         <div class="aufgabenliste" aria-live="polite" aria-atomic="true">
         <div data-teil="/teil/aufgabenliste">{aufgaben}</div>
-        <p class="lesefehler">Aufgaben nicht lesbar · Verbindung wird geprüft.</p></div></section>"#
+        <p class="lesefehler">Aufgaben nicht lesbar · Verbindung wird geprüft.</p></div></section>"##
     );
     update_teil(token, start, z, e, &mut s, update);
     if !matches!(&e.ki_halt, Ok(None)) {

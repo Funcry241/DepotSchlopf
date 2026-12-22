@@ -385,10 +385,7 @@ fn handelsbilanz_zeigt_offenen_verlust_ohne_verkauf() -> Result<(), String> {
         ampel.contains("Prüfbericht ohne Rot (06.11.–07.11.) · 4 rote Punkte"),
         "{ampel}"
     );
-    assert!(
-        ampel.contains("href=\"/papier/#analyse-zeitraum\""),
-        "{ampel}"
-    );
+    assert!(ampel.contains("href=\"/aufgaben#exporte\""), "{ampel}");
     Ok(())
 }
 

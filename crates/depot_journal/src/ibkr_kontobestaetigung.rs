@@ -38,6 +38,20 @@ fn aktuelles_konto(papier: &Bereich<Papier>) -> bool {
 /// Liest das Datum der gültigen lokalen Bestätigung für dieses Papierkonto.
 pub fn lesen(papier: &Bereich<Papier>) -> Result<Option<Datum>, String> {
     let _sperre = crate::bereichshalt::sperren(papier.daten())?;
+    datum_lesen(papier)
+}
+
+/// Ausschließlich Anzeige. Liefert keinen datierten Beleg für die Auftragsprüfung.
+/// Die atomar ersetzte Datei ohne Schreibsperre lesen und das Konto erneut abgleichen.
+pub fn anzeige(papier: &Bereich<Papier>, heute: Datum) -> Result<bool, String> {
+    let datum = datum_lesen(papier)?;
+    if !aktuelles_konto(papier) || datum.is_some_and(|tag| tag > heute) {
+        return Err(LESEFEHLER.into());
+    }
+    Ok(datum.is_some())
+}
+
+fn datum_lesen(papier: &Bereich<Papier>) -> Result<Option<Datum>, String> {
     let pfad = papier.daten().join(DATEI);
     if !aktuelles_konto(papier) || !vorhanden(&pfad)? {
         return Ok(None);

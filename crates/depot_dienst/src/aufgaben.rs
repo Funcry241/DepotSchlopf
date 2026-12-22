@@ -149,7 +149,7 @@ fn aufgabenkarten(
         "<section><p><a href=\"/einrichtung\">Zurück zur Einrichtung</a></p><h2>Deine Aufgaben</h2>",
     );
     html.push_str(weg);
-    html.push_str(r#"<p><a class="aktion" href="/aufgaben/betriebsstand.txt" download="DepotSchlopf-Betriebsstand.txt">Betriebsstand exportieren</a> <small>Echtgeld, letzter Abgleich und lokale KI · ohne Kontonummern</small></p>"#);
+
     html.push_str(r#"<div class="aufgabenbefund" tabindex="0" aria-label="Stand der Aufgaben">"#);
     if !hinweise.is_empty() {
         rueckblick(&mut html, vorher);
@@ -192,6 +192,32 @@ pub(super) fn app_einrichtung(d: &Dienst) -> String {
         Err(_) => "<p>Die Bestätigung der Installation ist nicht lesbar.</p>".into(),
     };
     format!(r#"<section id="ntfy-app"><h2>ntfy-App · optional</h2>{inhalt}</section>"#)
+}
+
+fn papierbestaetigung(
+    d: &Dienst,
+    jetzt: Zeitpunkt,
+    aufgaben: &mut Vec<Aufgabe>,
+    hinweise: &mut Vec<&'static str>,
+) {
+    use depot_journal::bereich::{Bereich, Papier};
+    let status = Bereich::<Papier>::laden(&d.wurzel.join("daten"))
+        .ok()
+        .and_then(|b| {
+            depot_journal::ibkr_kontobestaetigung::anzeige(&b, jetzt.frankfurt_tag()?).ok()
+        });
+    match status {
+        Some(true) => (),
+        Some(false) => aufgaben.push(Aufgabe::neu(
+            "papier-merkmale",
+            "Kontoangaben für Papierproben bestätigen",
+            "Papiergeld",
+            "Prüfe die Angaben zum Papierkonto vor der Storno- und Füllungsprobe.",
+            r#"<a href="/papier/einrichtung#ibkr-kontobestaetigung">Kontoangaben prüfen</a>"#
+                .into(),
+        )),
+        _ => hinweise.push("Papiergeld · Bestätigung der Kontoangaben nicht zuverlässig lesbar."),
+    }
 }
 
 fn papier(
@@ -260,6 +286,7 @@ fn papier(
         ));
     }
     if let Some(konto) = konto {
+        papierbestaetigung(d, jetzt, aufgaben, hinweise);
         let faellig = papierrahmen_faellig(d, jetzt, &konto);
         if let Err(grund) = faellig {
             hinweise.push(grund);
@@ -1034,11 +1061,17 @@ fn zaehler(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
 }
 
 fn seite(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
+    let analyse = crate::analyse::formular(d, crate::heute(jetzt));
+    let export = format!(
+        r#"<section id="exporte"><h2>Exporte für Maus und Dachs</h2>
+    <div class="exportwahl"><a class="aktion" href="/aufgaben/betriebsstand.txt" download="DepotSchlopf-Betriebsstand.txt">Betriebsstand exportieren</a>{analyse}</div>
+    <small>TXT · Stand, Abgleiche und lokale KI ohne Kontonummern. ZIP · Analyse des Papierhandels. Beide Dateien bleiben bei dir.</small></section>"#
+    );
     let html = seiten::gemeinsamer_rahmen(
         "/aufgaben",
         seiten::meldung(abfrage),
         &format!(
-            "<div data-teil=\"/teil/aufgaben\">{}</div>",
+            "{export}<div data-teil=\"/teil/aufgaben\">{}</div>",
             teil(d, u, jetzt)
         ),
         d.version.as_deref(),
