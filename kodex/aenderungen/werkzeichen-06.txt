@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Bogeninstrument als gemeinsames Werkzeichen auf Kopfplatte und Zifferblättern
+pfade:
+crates/depot_dienst/src/analyse/instrumente.rs
+crates/depot_dienst/src/front.rs
