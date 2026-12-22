@@ -628,6 +628,7 @@ fn rundinstrument(s: &mut String, winkel: &str, offen: bool, depot: bool) {
             "MSCI WORLD",
         )
     };
+    let werkzeichen = crate::front::WERKZEICHEN;
     // Teilstriche und Nadel drehen sich um denselben Lagerpunkt (100, 108).
     let _ = write!(
         s,
@@ -645,8 +646,7 @@ fn rundinstrument(s: &mut String, winkel: &str, offen: bool, depot: bool) {
 <text x="100" y="163" font-size="11" letter-spacing="1.5">{unten}</text></g>
 <g fill="none" stroke="#303630">
 <path d="M34 142H62M138 142H166"/>
-<circle cx="50" cy="108" r="10.2" stroke-width="1.2"/>
-<path stroke-width="1.4" d="M45 102H49A6 6 0 0 1 49 114H45ZM53 105H46A1.5 1.5 0 0 0 46 108H52A1.5 1.5 0 0 1 52 111H45"/>
+<g transform="translate(38 97) scale(0.24)" color="#303630">{werkzeichen}</g>
 <path d="M56 71A57.5 57.5 0 0 1 144 71" stroke="#888e88" stroke-width="7"/>
 <path d="M56 71A57.5 57.5 0 0 1 144 71" stroke="#d7dad3" stroke-width="3"/>
 <path d="M50.2 66.2A65 65 0 0 1 149.8 66.2" stroke-width="1.3"/>"##,
@@ -1125,6 +1125,20 @@ mod tests {
         assert!(text.contains("15.12.2026 · Startkurs fehlt."));
         assert_eq!(text.matches("Schlusskurs fehlt.").count(), 1);
         Ok(())
+    }
+
+    #[test]
+    fn werkzeichen_bleibt_unabhaengig_vom_messwert() {
+        let zeichen = crate::front::WERKZEICHEN;
+        assert!(zeichen.contains("rotate(19.98 50 53)"));
+        assert_eq!(crate::front::LOGO.matches(zeichen).count(), 1);
+        for (depot, winkel) in [(true, "-25"), (false, "40")] {
+            let mut html = String::new();
+            rundinstrument(&mut html, winkel, false, depot);
+            assert_eq!(html.matches(zeichen).count(), 1);
+            assert_eq!(html.matches("class=\"nadel\"").count(), 1);
+            assert!(html.contains(&format!("rotate({winkel}deg)")));
+        }
     }
 
     #[test]

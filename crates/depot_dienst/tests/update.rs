@@ -3388,6 +3388,19 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       unobserve(){} disconnect(){}};
     window.requestAnimationFrame=f=>setTimeout(f,16);
     </script><script>${script}</script><script>
+    for(const tier of ['maus','dachs']){
+      const figur=document.createElement('div');
+      figur.className='kopffigur '+tier;
+      figur.innerHTML='<span class="glas"></span>';
+      document.body.append(figur);
+      const puls=()=>getComputedStyle(figur.firstChild,'::after').animationName;
+      figur.dataset.licht='an';
+      const bewegt=matchMedia('(prefers-reduced-motion:no-preference) and (forced-colors:none)').matches;
+      if(puls()!==(bewegt?'meldepuls':'none'))throw Error(document.title=tier+' Arbeitslicht');
+      figur.dataset.licht='aus';
+      if(puls()!=='none')throw Error(document.title=tier+' Ruhezustand');
+      figur.remove();
+    }
     const titel=document.querySelector('main > div#teil h2');
     if(titel.querySelector(".sprungknopf") || !titel.hasAttribute('data-ziel') || document.activeElement!==titel ||
       document.querySelector('header [data-ziel],header .sprungknopf'))throw Error(document.title='Markenlogo');

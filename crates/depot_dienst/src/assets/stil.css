@@ -2050,7 +2050,7 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  }
 }
 @media (prefers-reduced-motion:no-preference) and (forced-colors:none){
- .glas.lauf::after,.statuslampe--lauf .statuslampe-licht--halt::after,.kopffigur:is(.maus::after,.dachs)[data-licht=an] .glas::after,
+ .glas.lauf::after,.statuslampe--lauf .statuslampe-licht--halt::after,.kopffigur:is(.maus,.dachs)[data-licht=an] .glas::after,
  .otterlampe:is([data-licht=lauf],[data-licht=impuls],[data-licht=zyklus][data-signal=ruhe]) .otter-verlauf .glas::after{
   background:radial-gradient(circle,#fff 0%,#80dfff 36%,#228aff 72%);
   box-shadow:0 0 7px #389fff;opacity:0
@@ -2058,7 +2058,7 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  .otterlampe[data-licht=zyklus][data-signal=ruhe] .otter-verlauf .glas::after{
   animation:meldepuls 8s steps(20) infinite;--maximum:.55
  }
- .glas.lauf::after,.statuslampe--lauf .statuslampe-licht--halt::after,.kopffigur:is(.maus::after,.dachs)[data-licht=an] .glas::after,
+ .glas.lauf::after,.statuslampe--lauf .statuslampe-licht--halt::after,.kopffigur:is(.maus,.dachs)[data-licht=an] .glas::after,
  .otterlampe[data-licht=lauf] .otter-verlauf .glas::after{animation:meldepuls 1s steps(15) infinite}
  .otterlampe[data-licht=impuls] .otter-verlauf .glas::after{animation:nachglut 1.2s ease-out}
  :is([data-ungeklaert],[data-lesepause]) .otterlampe[data-licht] .otter-verlauf .glas::after{animation:none}

@@ -31,6 +31,7 @@ pub(super) enum Befund {
     Offen,
     Gut,
     Eingriff,
+    Handgriff,
     Gesperrt,
     Freigegeben,
 }
@@ -51,7 +52,7 @@ impl Bereichsstand {
     }
 
     fn warnung(&self) -> &'static str {
-        if matches!(self.befund, Befund::Eingriff) {
+        if matches!(self.befund, Befund::Eingriff | Befund::Handgriff) {
             " bereichswarnung"
         } else {
             ""
@@ -80,12 +81,18 @@ pub(super) fn bereichsstaende(d: &Dienst, jetzt: Zeitpunkt) -> (Bereichsstand, B
     } else if abgleich.eingriff()
         && let Some((_, meldung, (pfad, _))) = abgleich.meldung()
     {
-        Bereichsstand::neu(meldung, pfad, Eingriff)
+        let befund = match abgleich {
+            Anzeigenstand::Noetig
+            | Anzeigenstand::GatewayAnmeldung
+            | Anzeigenstand::KontoFehltNachHalt => Befund::Handgriff,
+            _ => Eingriff,
+        };
+        Bereichsstand::neu(meldung, pfad, befund)
     } else if papierfreigabe {
         Bereichsstand::neu(
             "Papierfreigabe prüfen",
             "/papier/einrichtung#papierfreigabe",
-            Eingriff,
+            Befund::Handgriff,
         )
     } else if let Some((_, meldung, (pfad, _))) = abgleich.meldung() {
         let befund = match abgleich {

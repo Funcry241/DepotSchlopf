@@ -485,7 +485,10 @@ impl Belege {
 
     fn weg(&self, status: &Anzeige, offen: impl FnOnce() -> (&'static str, String)) -> String {
         let papier = if self.lauf != Dienstlauf::Leerlauf {
-            ("blau", "Prüfung nach dem laufenden Vorgang".to_owned())
+            match offen() {
+                alarm @ ("rot", _) => alarm,
+                _ => ("blau", "Prüfung nach dem laufenden Vorgang".to_owned()),
+            }
         } else if self.papier {
             ("gut", "Belegt".to_owned())
         } else {

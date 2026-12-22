@@ -357,3 +357,35 @@ fn nur_feste_haltegruende_aus_dem_echtlauf() {
         None
     );
 }
+
+#[test]
+fn papieralarm_hat_vorrang_vor_laufendem_vorgang() -> Result<(), String> {
+    let t = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeit")?;
+    for lauf in [
+        Dienstlauf::Update,
+        Dienstlauf::Beschaeftigt,
+        Dienstlauf::Liest,
+        Dienstlauf::Vorgemerkt,
+    ] {
+        let b = Belege {
+            lauf,
+            papier: false,
+            ..bereit(t)
+        };
+        let status = b.betrieb(Freigabe::Wartet, t);
+        for grund in ["Papier-Halt", "Journal unlesbar", "Abgleich gescheitert"] {
+            let weg = b.weg(&status, || ("rot", grund.into()));
+            assert!(weg.contains(&feld(
+                "Papierhandel",
+                "rot",
+                grund,
+                "/papier/einrichtung#echtgeld-nachweise"
+            )));
+        }
+        assert!(
+            b.weg(&status, || ("bernstein", "Abgleich nötig".into()))
+                .contains("Prüfung nach dem laufenden Vorgang")
+        );
+    }
+    Ok(())
+}
