@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: EUNL bei AEB mit eigenständiger Xetra-Auskunft und beiden Handelszeitplänen für Papier und Echtgeld prüfen
+pfade:
+crates/depot_auftrag/src/echtbroker.rs
+crates/depot_auftrag/src/vorpruefung.rs
+crates/depot_dienst/src/echtstand/betriebsstand.rs
+crates/depot_sammler/src/ibkr/echtabgleich/eunl.rs
+crates/depot_sammler/src/ibkr/echtabgleich/handel.rs
+crates/depot_sammler/src/ibkr/kursprobe.rs
+crates/depot_sammler/src/ibkr/kursprobe/xetra.rs
+docs/ibkr-erstfreigabe.md
