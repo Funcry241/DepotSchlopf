@@ -104,7 +104,7 @@ fn arbeiter(d: &Arc<Dienst>) {
 }
 
 /// Ein offenes Update gilt als bestaetigt, wenn dieser Dienst eine Weile laeuft.
-fn bestaetigen(d: &Arc<Dienst>) {
+fn bestaetigen(d: &Arc<Dienst>) -> Option<thread::JoinHandle<()>> {
     match rueckfall::offen(&d.wurzel) {
         Ok(None) => {}
         Ok(Some(o)) => {
@@ -124,7 +124,7 @@ fn bestaetigen(d: &Arc<Dienst>) {
                 format!("Update auf {} läuft zur Probe.", rueckfall::kurz(&o.neu)),
             ));
             let d = Arc::clone(d);
-            thread::spawn(move || {
+            return Some(thread::spawn(move || {
                 thread::sleep(rueckfall::BESTAETIGEN_NACH);
                 let m = match rueckfall::bestaetige_mit_wiederholung(
                     &d.wurzel,
@@ -153,10 +153,11 @@ fn bestaetigen(d: &Arc<Dienst>) {
                     z.update_ergebnisse = e;
                 }
                 z.update_meldung = m;
-            });
+            }));
         }
         Err(e) => d.sperre().update_meldung = Some((true, e)),
     }
+    None
 }
 
 /// Woher dieses Programm kommt: aus dem gesicherten Stand, oder mit Cargo aus einem Baum.
@@ -210,20 +211,30 @@ fn starter_fuer(
 }
 
 /// Sichert nach `BESTAETIGEN_NACH` die gebauten Programme als Stand fuer den naechsten Start.
-fn sichern(d: &Arc<Dienst>, baum: String) {
+fn sichern(d: &Arc<Dienst>, baum: String, probe: Option<thread::JoinHandle<()>>) {
+    // Noch vor dem Start des Arbeiters, einschließlich der Update-Probezeit.
+    d.sperre().programmstand_wird_gesichert = true;
     let d = Arc::clone(d);
     thread::spawn(move || {
         thread::sleep(rueckfall::BESTAETIGEN_NACH);
         // Erst nach einer Probezeit: Ein offenes Update muss zuerst bestaetigt sein.
         thread::sleep(Duration::from_secs(2));
+        // Die Datenprobe kann bei einem belegten Journal länger dauern. Kein Dienst-Lock beim Warten.
+        let abgebrochen = probe.is_some_and(|lauf| lauf.join().is_err());
         let von = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
         let m = match von {
-            _ if rueckfall::offen_pfad(&d.wurzel).exists() => (
-                true,
-                "Update noch nicht bestätigt; Programmstand nicht gesichert.".into(),
-            ),
+            _ if abgebrochen
+                || rueckfall::offen_pfad(&d.wurzel)
+                    .try_exists()
+                    .unwrap_or(true) =>
+            {
+                (
+                    true,
+                    "Update noch nicht bestätigt; Programmstand nicht gesichert.".into(),
+                )
+            }
             None => (true, "Ort des Programms unbekannt; nicht gesichert.".into()),
             Some(von) => match programmstand::sichere(&d.wurzel, &baum, &von) {
                 Ok(s) => programmstand::neustart_meldung(&d.wurzel, d.version.as_deref(), &s.baum),
@@ -235,7 +246,10 @@ fn sichern(d: &Arc<Dienst>, baum: String) {
                 ),
             },
         };
-        d.sperre().programm_meldung = Some(m);
+        let mut z = d.sperre();
+        z.programm_meldung = Some(m);
+        // Auch bei einem Fehler bleibt der Leseabgleich möglich. Er prüft die Belege selbst.
+        z.programmstand_wird_gesichert = false;
     });
 }
 
@@ -335,9 +349,9 @@ fn dienst_starten() -> ExitCode {
     dienst.version = version;
     let dienst = Arc::new(dienst);
     dienst.sperre().programm_meldung = Some(meldung);
-    bestaetigen(&dienst);
+    let probe = bestaetigen(&dienst);
     if let Herkunft::Gebaut(baum) = herkunft {
-        sichern(&dienst, baum);
+        sichern(&dienst, baum, probe);
     }
     starte_arbeiter(&dienst);
     println!("[Dienst] Bereit. Fenster offen lassen; Schließen beendet den Dienst.");

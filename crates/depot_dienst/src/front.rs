@@ -8,12 +8,42 @@ use depot_kern::{BeraterId, Zeitpunkt};
 use depot_lage::html::maskiere;
 use std::fmt::Write as _;
 
+// Ein SVG-Fragment für beide Größen. 19,98° ist fest und kein Messwert.
+macro_rules! bogeninstrument {
+    () => {
+        r#"<g fill="none" stroke="currentColor">
+<path stroke-width="6" d="M9 49A41 41 0 0 1 91 49V58Q91 85 61 85H9Z"/>
+<g transform="rotate(-60 50 49)">
+<path stroke-width="4" d="M50 9V18"/>
+</g>
+<g transform="rotate(-30 50 49)">
+<path stroke-width="4" d="M50 9V18"/>
+</g>
+<path stroke-width="4" d="M50 9V20"/>
+<g transform="rotate(30 50 49)">
+<path stroke-width="4" d="M50 9V18"/>
+</g>
+<g transform="rotate(60 50 49)">
+<path stroke-width="4" d="M50 9V18"/>
+</g>
+<g transform="rotate(19.98 50 53)">
+<path fill="currentColor" stroke="none" d="M46 51L50 21L54 51Z"/>
+</g>
+<circle cx="50" cy="53" r="5" stroke-width="4"/>
+<path stroke-width="6" d="M42 40H32A7.5 7.5 0 0 0 32 55H44M56 55H68A7.5 7.5 0 0 1 68 70H25"/>
+</g>"#
+    };
+}
+pub(crate) const WERKZEICHEN: &str = bogeninstrument!();
+
 // Schmale Gravurschrift und Werkzeichen bleiben auch ohne installierte DIN-Schrift gleich.
-pub const LOGO: &str = r#"<svg viewBox="0 0 246 38" width="246" height="38" aria-hidden="true">
+pub const LOGO: &str = concat!(
+    r#"<svg viewBox="0 0 246 38" width="246" height="38" aria-hidden="true">
 <title>DepotSchlopf</title>
 <g fill="none" stroke="currentColor">
-<circle cx="19" cy="19" r="17" stroke-width="2"/>
-<path stroke-width="2.4" d="M11 9H18A10 10 0 0 1 18 29H11ZM24 14H12A2.5 2.5 0 0 0 12 19H22A2.5 2.5 0 0 1 22 24H11"/>
+<g transform="scale(0.38)">"#,
+    bogeninstrument!(),
+    r#"</g>
 <path stroke-width="2.8" d="M49 8H54Q60 8 60 14V24Q60 30 54 30H49Z
 M77 8H67V30H77M67 18H75
 M83 31V8H89Q94 8 94 13V15Q94 20 89 20H83
@@ -26,7 +56,8 @@ M185 7V30H195
 M199 13A5.5 5.5 0 0 1 210 13V25A5.5 5.5 0 0 1 199 25Z
 M217 31V8H223Q228 8 228 13V15Q228 20 223 20H217
 M234 31V8H245M234 18H243"/>
-</g></svg>"#;
+</g></svg>"#
+);
 
 pub(super) fn get(
     d: &Dienst,

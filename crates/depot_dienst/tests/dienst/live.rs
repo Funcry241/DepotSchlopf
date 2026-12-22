@@ -2020,3 +2020,61 @@ fn teilstand_liefert_nur_geaenderte_lesefelder() -> Result<(), String> {
     assert!(wartend(&d).is_empty());
     Ok(())
 }
+
+#[test]
+fn echtabgleich_wartet_auf_programmstand_ohne_auftrag_zu_verlieren() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    for anlass in [Anlass::Dienststart, Anlass::Hand] {
+        let wurzel = eingeschaltet(ordner()?)?;
+        let konto = Bereich::<Echt>::einrichten(&wurzel.join("daten"), "U61723")
+            .map_err(|e| e.to_string())?;
+        let d = dienst(wurzel.clone(), true);
+        let zeit = donnerstag(6, 0)?;
+        d.sperre().programmstand_wird_gesichert = true;
+        if anlass == Anlass::Hand {
+            d.einreihen(Art::IbkrEchtAbgleich, anlass)?;
+        } else {
+            konto.setze_leseautomatik(true).map_err(|e| e.to_string())?;
+        }
+        for _ in 0..2 {
+            assert!(d.schritt(zeit).is_none());
+            assert_eq!(wartend(&d), vec![(Art::IbkrEchtAbgleich, anlass)]);
+        }
+        d.sperre().programmstand_wird_gesichert = false;
+        let (nr, prozess) = some(d.schritt(zeit), "Abgleich nach der Sicherung")?;
+        d.verfolge(nr, prozess, || donnerstag(6, 1).ok());
+        assert_eq!(
+            d.sperre().verlauf.front().map(|a| a.art),
+            Some(Art::IbkrEchtAbgleich)
+        );
+        assert!(d.schritt(zeit).is_none());
+        assert!(wartend(&d).is_empty());
+        fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[test]
+fn wartender_echtabgleich_beachtet_inzwischen_abgeschalteten_leseplan() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let wurzel = eingeschaltet(ordner()?)?;
+    let konto =
+        Bereich::<Echt>::einrichten(&wurzel.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    konto.setze_leseautomatik(true).map_err(|e| e.to_string())?;
+    let d = dienst(wurzel.clone(), true);
+    let zeit = donnerstag(6, 0)?;
+    d.sperre().programmstand_wird_gesichert = true;
+    assert!(d.schritt(zeit).is_none());
+    assert_eq!(
+        wartend(&d),
+        vec![(Art::IbkrEchtAbgleich, Anlass::Dienststart)]
+    );
+    konto
+        .setze_leseautomatik(false)
+        .map_err(|e| e.to_string())?;
+    d.sperre().programmstand_wird_gesichert = false;
+    assert!(d.schritt(zeit).is_none());
+    assert!(wartend(&d).is_empty());
+    assert!(d.sperre().laufend.is_none());
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}

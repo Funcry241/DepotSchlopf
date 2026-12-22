@@ -392,6 +392,8 @@ pub struct Zustand {
     /// Woher die Programme kommen und ob der Stand fuer einen Start ohne Cargo gesichert ist;
     /// `true` heisst Fehler.
     pub programm_meldung: Option<(bool, String)>,
+    /// Der frisch gebaute Dienst veröffentlicht noch den lokalen Beleg für die v2-Prüfung.
+    pub programmstand_wird_gesichert: bool,
     /// Warum der Verlauf frueherer Starts nicht vollstaendig gezeigt wird.
     pub verlauf_hinweis: Option<String>,
     /// Der Verlauf liess sich zuletzt nicht schreiben; bis das wieder geht, startet nichts.
@@ -540,6 +542,13 @@ impl Zustand {
                         || !matches!(a.art, Art::Update | Art::Sicherung))
             })
         {
+            // Nicht entnehmen und später verwerfen. Ein nachfolgender Handelsauftrag
+            // darf den wartenden Leseabgleich auch nicht überholen.
+            if self.programmstand_wird_gesichert
+                && self.warteschlange.get(i)?.art == Art::IbkrEchtAbgleich
+            {
+                return None;
+            }
             return self.warteschlange.remove(i);
         }
         if self.gemini_laufend.is_some()
@@ -1148,6 +1157,7 @@ impl Dienst {
                 update_angebot,
                 letzte_updatesuche,
                 programm_meldung: None,
+                programmstand_wird_gesichert: false,
                 verlauf_hinweis,
                 verlauf_fehler: None,
                 verlauf_vermerkfehler: None,
