@@ -93,13 +93,14 @@ fn erstfreigabe_nur_nach_pruefung_des_aktuellen_stands() -> Result<(), String> {
         assert!(!aufgerufen && f == Wartet);
         let status = belege.betrieb(f, t);
         assert_ne!(status.kopf, "AKTIV");
-        assert!(!belege.weg(&status).contains("Mit YubiKey bestätigen"));
+        let weg = belege.weg(&status, || ("bernstein", "Abgleich nötig".into()));
+        assert!(!weg.contains("Mit YubiKey bestätigen"));
     }
     let b = bereit(t);
     for f in [Wartet, Schluessel, Faellig, Gueltig] {
         let status = b.betrieb(b.freigabe(|| f), t);
         assert!(status.freigabe == f);
-        let weg = b.weg(&status);
+        let weg = b.weg(&status, || ("bernstein", "Abgleich nötig".into()));
         let (felder, details) = weg
             .split_once("<details id=\"startdetails\"")
             .ok_or("Startdetails fehlen")?;
@@ -293,7 +294,9 @@ fn startdetails_trennen_leseplan_von_freigabe_und_versand() -> Result<(), String
     let t = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeit")?;
     let mut b = bereit(t);
     b.journal = Journalstand::Ungeklaert;
-    let weg = b.weg(&b.betrieb(Freigabe::Wartet, t));
+    let weg = b.weg(&b.betrieb(Freigabe::Wartet, t), || {
+        ("bernstein", "Abgleich nötig".into())
+    });
     assert!(weg.contains("Startprüfung im Detail"));
     assert!(weg.contains("Versand ungeklärt · keine Order erneut aufgeben"));
     assert!(weg.contains("Leseabgleich erteilt keine Handelsfreigabe"));

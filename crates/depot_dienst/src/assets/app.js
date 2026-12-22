@@ -586,12 +586,42 @@ let pflanzenSchalten = null;
   }
   var zentrale = meldestelle();
   var gewaehlteMeldung = "";
+  // Ein Auftrag kann zwischen zwei Meldungen beginnen und enden.
+  var letzterAbschluss;
+  function taktlicht(feld, gesperrt) {
+    var daten = feld.dataset;
+    if (daten?.abschluss === undefined) { return; }
+    var neu = letzterAbschluss !== undefined && daten.abschluss !== letzterAbschluss;
+    letzterAbschluss = daten.abschluss;
+    if (gesperrt || daten.faellig !== "0" || daten.luecke !== "false") {
+      delete daten.licht;
+    } else if (daten.taktlicht === "lauf") {
+      daten.licht = "lauf";
+    } else if (neu && daten.abschluss && daten.abschluss !== "0" && !document.hidden &&
+               !globalThis.matchMedia?.("(prefers-reduced-motion: reduce), (forced-colors: active)").matches) {
+      daten.licht = "impuls";
+    } else if (daten.licht !== "impuls" || !daten.abschluss || daten.abschluss === "0") {
+      daten.licht = daten.taktlicht;
+    }
+  }
+  document.addEventListener("animationend", function (e) {
+    if (e.animationName !== "nachglut") { return; }
+    var feld = e.target.closest(".otterlampe");
+    if (feld?.dataset.licht === "impuls") { feld.dataset.licht = feld.dataset.taktlicht; }
+  });
   function meldetafel(schritt) {
     var feld = document.querySelector(".otterlampe");
     if (!feld?.querySelectorAll) { return; }
     var liste = Array.from(feld.querySelectorAll("[data-meldung]"));
     liste.sort(function(a,b) { return vorrang(a) - vorrang(b); });
     var haltAktiv = document.querySelector(".frontwerte > [data-nothalt]")?.dataset?.nothalt === "gesetzt";
+    var rang = liste.length ? vorrang(liste[0]) : 5;
+    if (feld.dataset) {
+      if (haltAktiv || rang < 2) { feld.dataset.vorrang = "rot"; }
+      else if (rang === 2 || Number(feld.dataset.faellig) > 0) { feld.dataset.vorrang = "frage"; }
+      else { delete feld.dataset.vorrang; }
+    }
+    taktlicht(feld, haltAktiv || rang < 3);
     augensignal?.(haltAktiv || liste.some(a => signal(a) === "halt"));
     if (zentrale && feld.querySelector(".otter-verlauf")) {
       zentrale.zeige(feld,liste,haltAktiv,false);

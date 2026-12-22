@@ -18,6 +18,8 @@ pub(super) struct Anzeige {
     pub anzahl: usize,
     pub verlauf: String,
     pub angebot: String,
+    pub takt: &'static str,
+    pub abschluss: u64,
 }
 
 impl Anzeige {
@@ -150,6 +152,19 @@ pub(super) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> Anzeige {
         );
     }
     let z = d.sperre();
+    b.takt = if z.aktive_auftraege().next().is_some() || z.neuro_wartet().is_some() {
+        "lauf"
+    } else if z.automatik_status() == "an" && z.verlauf_vermerkfehler.is_none() && !z.neustart {
+        "zyklus"
+    } else {
+        ""
+    };
+    if let Some(a) = z.verlauf.front()
+        && ergebnis(&z, a).0 == "fertig"
+        && a.frueher == Frueher::Nein
+    {
+        b.abschluss = a.nr;
+    }
     update(d, &z, &mut b);
     for a in z
         .aktive_auftraege()

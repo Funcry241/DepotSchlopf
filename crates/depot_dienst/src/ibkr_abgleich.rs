@@ -22,8 +22,8 @@ use crate::zeitplan::{lies_uhrzeit, uhrzeit_text};
 mod praxisproben;
 pub(super) use praxisproben::Probenstand;
 
-const JOURNAL_BELEGT: &str = "Papierjournal ist in Arbeit.";
-const JOURNAL_UNLESBAR: &str = "Papierjournal nicht lesbar.";
+pub(super) const JOURNAL_BELEGT: &str = "Papierjournal ist in Arbeit.";
+pub(super) const JOURNAL_UNLESBAR: &str = "Papierjournal nicht lesbar.";
 const ZEITPLAN: &str = "abgleich-zeitplan.txt";
 const LETZTER_START: &str = "abgleich-zeitplan-start.txt";
 const NACHLAUF: &str = "abgleich-nachlauf.txt";
@@ -1137,6 +1137,7 @@ pub(crate) enum Anzeigenstand {
     GatewayAnmeldung,
     Fehlgeschlagen,
     Laeuft,
+    Vorgemerkt,
     Noetig,
     Erfolgreich(Datum),
 }
@@ -1198,6 +1199,12 @@ impl Anzeigenstand {
                 abgleich,
                 "Abgleich prüfen",
             ),
+            Self::Vorgemerkt => (
+                "leise",
+                "Papierabgleich vorgemerkt.".into(),
+                abgleich,
+                "Abgleich ansehen",
+            ),
             Self::Laeuft => (
                 "leise",
                 "Papierabgleich läuft.".into(),
@@ -1234,7 +1241,13 @@ fn stand_aus_nachweis(
     } else if z.auftrag_stand(Art::IbkrAbgleich).is_some()
         || z.auftrag_stand(Art::IbkrGeldbewegung).is_some()
     {
-        Anzeigenstand::Laeuft
+        if z.aktive_auftraege()
+            .any(|a| matches!(a.art, Art::IbkrAbgleich | Art::IbkrGeldbewegung))
+        {
+            Anzeigenstand::Laeuft
+        } else {
+            Anzeigenstand::Vorgemerkt
+        }
     } else if abschluss.is_none()
         && n.wiederanlauf_abdruck
             .as_deref()
@@ -1325,6 +1338,62 @@ pub(super) fn anzeigestand(d: &Dienst) -> Anzeigenstand {
     befund.anzeigen(&d.sperre()).0
 }
 
+pub(super) fn papierlicht(d: &Dienst) -> (&'static str, String) {
+    let befund = Abgleichbefund::lesen(d);
+    let letzter = befund
+        .journal
+        .as_ref()
+        .ok()
+        .and_then(|(n, _)| n.letzter_erfolg);
+    let stand = befund.anzeigen(&d.sperre()).0;
+    papierhinweis(&stand, befund.probenstand(), letzter)
+}
+
+fn papierhinweis(
+    stand: &Anzeigenstand,
+    proben: Probenstand,
+    letzter: Option<Datum>,
+) -> (&'static str, String) {
+    use Anzeigenstand as A;
+    let probe = proben.anzeige();
+    let (farbe, text) = match stand {
+        A::Journalhalt | A::Bereichshalt(_) => ("rot", "Papier-Halt"),
+        A::JournalUnlesbar => ("rot", "Journal unlesbar"),
+        A::Fehlgeschlagen => ("rot", "Abgleich gescheitert"),
+        _ if probe.angehalten() => ("rot", probe.wert),
+        A::GatewayAnmeldung => ("bernstein", "Gateway anmelden"),
+        A::JournalBelegt => ("blau", "Journal belegt"),
+        A::Vorgemerkt => ("blau", "Abgleich vorgemerkt"),
+        A::Laeuft => ("lauf", "Abgleich läuft"),
+        A::KeinAbgleich => ("aus", "Kein Papierabgleich"),
+        A::Erfolgreich(_)
+            if matches!(
+                proben,
+                Probenstand::Gelesen(Praxisprobe::Offen, _)
+                    | Probenstand::Gelesen(_, Praxisprobe::Offen)
+            ) && !probe.grund.is_empty() =>
+        {
+            ("bernstein", probe.grund)
+        }
+        A::Erfolgreich(_) => ("bernstein", "Nachweise prüfen"),
+        A::Noetig if letzter.is_some() => ("bernstein", "Neuer Abgleich nötig"),
+        _ => ("bernstein", "Abgleich nötig"),
+    };
+    (
+        farbe,
+        letzter.map_or_else(
+            || text.into(),
+            |tag| {
+                format!(
+                    "{} · Abgleich vom {}",
+                    text.trim_end_matches('.'),
+                    depot_lage::datum_text(tag)
+                )
+            },
+        ),
+    )
+}
+
 pub(super) fn panelstand(d: &Dienst) -> (Anzeigenstand, Probenstand) {
     let befund = Abgleichbefund::lesen(d);
     (befund.anzeigen(&d.sperre()).0, befund.probenstand())
@@ -1372,8 +1441,13 @@ fn abgleichergebnis(
             Some(("So behebst du den Halt", link))
         }
         Anzeigenstand::Fehlgeschlagen => Some(("Abgleich prüfen", link)),
-        Anzeigenstand::Laeuft if geldbewegung_laeuft => {
-            meldung = "Geldbewegung wird geprüft".into();
+        Anzeigenstand::Laeuft | Anzeigenstand::Vorgemerkt if geldbewegung_laeuft => {
+            meldung = if z.aktive_auftraege().any(|a| a.art == Art::IbkrGeldbewegung) {
+                "Geldbewegung wird geprüft"
+            } else {
+                "Geldbewegung vorgemerkt"
+            }
+            .into();
             Some(("Prüfung der Geldbewegung", "Prüfung ansehen"))
         }
         _ => None,
@@ -1614,6 +1688,36 @@ mod tests {
 
     fn tag(text: &str) -> Result<Datum, String> {
         Datum::lies(text).ok_or_else(|| format!("Testdatum unlesbar: {text}"))
+    }
+
+    #[test]
+    fn papierlicht_unterscheidet_alt_teilbeleg_warteschlange_und_halt() -> Result<(), String> {
+        use Anzeigenstand as A;
+        let t = tag("2026-12-18")?;
+        let offen = Probenstand::Gelesen(Praxisprobe::Journalbeleg, Praxisprobe::Offen);
+        let hinweis = |stand| papierhinweis(&stand, offen, Some(t));
+        assert_eq!(
+            hinweis(A::Erfolgreich(t)),
+            (
+                "bernstein",
+                "Die Füllprobe steht aus · Abgleich vom 18.12.2026".to_owned()
+            )
+        );
+        assert!(hinweis(A::Noetig).1.contains("Neuer Abgleich nötig"));
+        assert!(
+            !papierhinweis(&A::KeinAbgleich, offen, None)
+                .1
+                .contains("vom")
+        );
+        for (stand, farbe) in [
+            (A::Vorgemerkt, "blau"),
+            (A::Laeuft, "lauf"),
+            (A::Journalhalt, "rot"),
+            (A::Fehlgeschlagen, "rot"),
+        ] {
+            assert_eq!(hinweis(stand).0, farbe);
+        }
+        Ok(())
     }
 
     #[test]

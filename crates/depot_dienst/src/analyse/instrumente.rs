@@ -594,7 +594,7 @@ fn zeiger(
             Hinweis::VorKi(tag) => ("Vor KI-Kosten<br>", tag, KI_OFFEN),
         };
         format!(
-            r#"{titel}{anzeige}<br><span class="glas bernstein" aria-hidden="true"></span>Stand {}<br>{}"#,
+            r#"{titel}{anzeige}<br><span class="glas blau" aria-hidden="true"></span>Stand {}<br>{}"#,
             depot_lage::datum_text(tag),
             depot_lage::html::maskiere(&grund(ursache))
         )
@@ -1074,7 +1074,7 @@ mod tests {
                 frueher.letzter_stand,
             );
             assert!(anzeige.contains("Stand 17.12.2026") && anzeige.contains(grund));
-            assert!(anzeige.contains("bernstein") && !anzeige.contains(r#"class="aus""#));
+            assert!(anzeige.contains("glas blau") && !anzeige.contains(r#"class="aus""#));
             let fehlt = seit_start(start, ende, tage.into_iter(), |_, bis| {
                 assert!(bis > start);
                 Err(grund)

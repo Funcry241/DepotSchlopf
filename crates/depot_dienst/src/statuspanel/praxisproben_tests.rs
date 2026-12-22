@@ -68,15 +68,15 @@ fn vergleiche(
 fn voraussetzungen_und_probenpaare_stimmen_in_beiden_ansichten_ueberein() -> Result<(), String> {
     use Praxisprobe::{FuellungNichtGefuellt, Journalbeleg, Offen, StornoAusgefuehrt};
     use Probenstand::{Gelesen, NichtPruefbar};
-    for grund in [
-        "Papierkonto fehlt.",
-        "Papierjournal fehlt.",
-        "Papierjournal nicht lesbar.",
-        "Papierjournal ist in Arbeit.",
+    for (grund, licht) in [
+        ("Papierkonto fehlt.", "neutral"),
+        ("Papierjournal fehlt.", "neutral"),
+        ("Papierjournal nicht lesbar.", "fehler"),
+        ("Papierjournal ist in Arbeit.", "blau"),
     ] {
         vergleiche(
             NichtPruefbar(grund),
-            "wartet",
+            licht,
             "Nicht prüfbar",
             grund,
             NACHWEISE,

@@ -1318,7 +1318,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "5136da241c271127a37284e4256f3604ffebf44d20ad1af0906a224cefba2599"
+        "a1d943021a4e2ac09a0351b9a617255fb2f8351909495fa441bd9b25fa953359"
     );
     Ok(())
 }

@@ -166,6 +166,7 @@ fn papier(s: &mut String, d: &Dienst) {
         A::GatewayAnmeldung => "Anmeldung erforderlich",
         A::Fehlgeschlagen => "fehlgeschlagen",
         A::Laeuft => "läuft",
+        A::Vorgemerkt => "vorgemerkt",
         A::Noetig => "nötig",
         A::Erfolgreich(tag) => &format!("erfolgreich · {tag}"),
     };

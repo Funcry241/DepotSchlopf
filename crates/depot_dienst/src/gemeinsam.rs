@@ -24,6 +24,10 @@ pub(super) fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt) -> 
 }
 
 pub(super) enum Befund {
+    Aus,
+    Blau,
+    Lauf,
+    Fehler,
     Offen,
     Gut,
     Eingriff,
@@ -84,16 +88,23 @@ pub(super) fn bereichsstaende(d: &Dienst, jetzt: Zeitpunkt) -> (Bereichsstand, B
             Eingriff,
         )
     } else if let Some((_, meldung, (pfad, _))) = abgleich.meldung() {
-        let befund = if matches!(abgleich, Anzeigenstand::Erfolgreich(_)) {
-            Gut
-        } else {
-            Offen
+        let befund = match abgleich {
+            Anzeigenstand::Erfolgreich(tag) if Some(tag) == jetzt.frankfurt_tag() => Gut,
+            Anzeigenstand::Erfolgreich(_)
+            | Anzeigenstand::JournalBelegt
+            | Anzeigenstand::Vorgemerkt => Befund::Blau,
+            Anzeigenstand::Laeuft => Befund::Lauf,
+            _ => Offen,
         };
         Bereichsstand::neu(meldung, pfad, befund)
     } else if ibkr_papier::konto(d).is_some() {
         Bereichsstand::neu("Papierkonto zugeordnet", "/papier/", Offen)
     } else {
-        Bereichsstand::neu("IBKR-Papierkonto nicht eingerichtet", "/papier/", Offen)
+        Bereichsstand::neu(
+            "IBKR-Papierkonto nicht eingerichtet",
+            "/papier/",
+            Befund::Aus,
+        )
     };
     let echt = if let Err(grund) = bereichshalt::pruefe(&daten, &daten.join("echt")) {
         Bereichsstand::neu(grund, "/echt/", Eingriff)
@@ -103,16 +114,22 @@ pub(super) fn bereichsstaende(d: &Dienst, jetzt: Zeitpunkt) -> (Bereichsstand, B
                 let s = crate::echtstand::lesen(d, jetzt).status;
                 let befund = if s.ungeklaert() || s.fehler {
                     Eingriff
+                } else if s.kopf == "HALT" {
+                    Befund::Fehler
                 } else if s.freigabe == crate::echtstand::Freigabe::Gueltig {
                     Befund::Freigegeben
                 } else if s.offen() || s.freigabe == crate::echtstand::Freigabe::Wartet {
-                    Offen
+                    if s.kopf == "AUS" {
+                        Befund::Aus
+                    } else {
+                        Befund::Blau
+                    }
                 } else {
                     Gesperrt
                 };
                 Bereichsstand::neu(s.grund, "/echt/", befund)
             }
-            Ok(None) => Bereichsstand::neu("Echtgeld nicht eingerichtet", "/echt/", Offen),
+            Ok(None) => Bereichsstand::neu("Echtgeld nicht eingerichtet", "/echt/", Befund::Aus),
             Err(_) => Bereichsstand::neu("Echtkonto nicht lesbar", "/echt/", Eingriff),
         }
     };
