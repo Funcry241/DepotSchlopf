@@ -1546,10 +1546,11 @@ fn windows_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String> {
 fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
     let test = ordner()?.join("browser.cjs");
     let code = format!(
-        "const script = {};\nconst css = {};\nconst tastzeichen = {};\n{}",
+        "const script = {};\nconst css = {};\nconst tastzeichen = {};\nconst hal = {};\n{}",
         depot_kern::json::zitiere(depot_dienst::seiten::APP_JS),
         depot_kern::json::zitiere(include_str!("../src/assets/stil.css")),
         depot_kern::json::zitiere(depot_dienst::seiten::TASTZEICHEN),
+        depot_kern::json::zitiere(depot_dienst::seiten::HAL_SAETZE),
         BROWSER_TESTS
     );
     fs::write(&test, code).map_err(|e| e.to_string())?;
@@ -1624,6 +1625,59 @@ test('Auge nur auf grünem Herz nach drei Klicks, auch per Tastatur abschaltbar'
   assert.equal(attribute['aria-pressed'],'false');
   assert.equal(attribute['data-auge'],false);
   assert.equal(geschlossen,1);
+});
+test('HAL-Sätze: 18 Sprachen und Latein, je 16 verschiedene in gleicher Reihenfolge',()=>{
+  const daten=JSON.parse(hal);
+  const sprachen=Object.keys(daten.saetze);
+  assert.equal(sprachen.length,19);
+  assert.ok(sprachen.includes('la'));
+  for(const s of sprachen){
+    assert.equal(daten.saetze[s].length,16,s);
+    assert.equal(new Set(daten.saetze[s]).size,16,s);
+  }
+  assert.deepEqual(daten.stimme.la,['la','it']);
+});
+test('HAL spricht erst nach dem Einschalten, in der Browsersprache, ohne Wiederholung',async()=>{
+  const events={}, attribute={}, wurzel={}, speicher=new Map(), gesprochen=[];
+  let geladen=0, wartend=[];
+  const herz={dataset:{zustand:'gut'},addEventListener:(k,f)=>events[k]=f,
+    toggleAttribute:(k,v)=>attribute[k]=v,setAttribute:(k,v)=>attribute[k]=v,removeAttribute:k=>delete attribute[k]};
+  const window={
+    navigator:{languages:['ko-KR','de-AT']},
+    localStorage:{getItem:k=>speicher.get(k)??null,setItem:(k,v)=>speicher.set(k,v)},
+    fetch:async u=>{geladen++;assert.equal(u,'/hal.json');return {ok:true,json:async()=>JSON.parse(hal)};},
+    speechSynthesis:{getVoices:()=>[{lang:'de-DE',name:'Microsoft Hedda',localService:true},
+      {lang:'de-DE',name:'Microsoft Stefan',localService:true},{lang:'en-US',name:'X',localService:true}],
+      speak:t=>gesprochen.push(t),cancel(){}},
+    SpeechSynthesisUtterance:class {constructor(t){this.text=t;}}
+  };
+  const code=script.slice(script.indexOf('function auge('),script.indexOf('var dienstBereit'));
+  vm.runInNewContext(code,{herz,window,setTimeout:f=>wartend.push(f),clearTimeout(){},
+    document:{hidden:false,documentElement:{toggleAttribute:(k,v)=>wurzel[k]=v}}});
+  assert.equal(geladen,0);
+  const umschalten=async()=>{for(let i=0;i<3;i++)events.click();await new Promise(r=>setImmediate(r));wartend.splice(0).forEach(f=>f());};
+  const satzliste=JSON.parse(hal).saetze.de;
+  for(let n=0;n<32;n++){
+    await umschalten();
+    assert.equal(wurzel['data-hal'],true);
+    assert.equal(attribute['data-auge'],true);
+    await umschalten();
+    assert.equal(wurzel['data-hal'],false);
+  }
+  assert.equal(geladen,1);
+  assert.equal(gesprochen.length,32);
+  for(const t of gesprochen){
+    assert.equal(t.voice.name,'Microsoft Stefan');
+    assert.equal(t.lang,'de-DE');
+    assert.equal(t.pitch,.3);
+    assert.ok(satzliste.includes(t.text));
+  }
+  for(let i=1;i<32;i++)assert.notEqual(gesprochen[i].text,gesprochen[i-1].text);
+  for(const s of satzliste)assert.equal(gesprochen.filter(t=>t.text===s).length,2,s);
+  window.navigator.languages=['ko-KR'];
+  window.speechSynthesis.getVoices=()=>[{lang:'it-IT',name:'Elsa',localService:true}];
+  await umschalten();
+  assert.ok(JSON.parse(hal).saetze.la.includes(gesprochen.at(-1).text));
 });
 test('Signalton verlangt einen Klick und bleibt bei Wiederholung und im Hintergrund stumm',()=>{
   const speicher=new Map();

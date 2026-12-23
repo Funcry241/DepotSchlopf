@@ -315,9 +315,12 @@ let pflanzenSchalten = null;
   besuchsbericht();
 
   // Versteckte, rein lokale Anzeige. Verbindungswarnungen gehen immer vor.
+  // Auge und Logo pulsieren im selben Takt; beim Einschalten spricht HAL einen Satz.
   function auge(feld) {
     if (!feld?.addEventListener) { return; }
     var klicks = 0, anfang = 0, ton = null, aktiv = false, sperre = false;
+    var wurzel = document.documentElement, basis = null, beobachter = null;
+    var saetze = null, stimme = null, warten = null;
     function klang() {
       if (document.hidden || !window.AudioContext) { return; }
       try {
@@ -334,6 +337,70 @@ let pflanzenSchalten = null;
         o.start(t); o.stop(t+.66);
       } catch (_) { /* Ton ist optional. */ }
     }
+    // Neu eingesetzte Teile übernehmen den Takt des Einschaltens.
+    function takt() {
+      if (basis === null || !document.getAnimations) { return; }
+      for (var a of document.getAnimations()) {
+        if (/^hal(puls|glut)$/.test(a.animationName) && a.startTime !== basis) { a.startTime = basis; }
+      }
+    }
+    function sprache(liste) {
+      var nav = window.navigator || {};
+      for (var l of nav.languages || [nav.language]) {
+        var h = String(l || "").toLowerCase().split("-")[0];
+        if (h === "no" || h === "nn") { h = "nb"; }
+        if (liste[h]) { return h; }
+      }
+      return "la";
+    }
+    // Mischbeutel: jeder Satz einmal, nie derselbe zweimal hintereinander.
+    function naechster(sp, n) {
+      var schluessel = "depot.hal.beutel." + sp, stand = {};
+      try { stand = JSON.parse(window.localStorage.getItem(schluessel)) || {}; } catch (_) {}
+      var beutel = Array.isArray(stand.b) ? stand.b.filter(i => Number.isInteger(i) && i >= 0 && i < n) : [];
+      if (!beutel.length) {
+        beutel = Array.from({length:n}, (_, i) => i);
+        for (var i = n - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); [beutel[i], beutel[j]] = [beutel[j], beutel[i]]; }
+        if (n > 1 && beutel[0] === stand.z) { beutel.push(beutel.shift()); }
+      }
+      var satz = beutel.shift();
+      try { window.localStorage.setItem(schluessel, JSON.stringify({b:beutel, z:satz})); } catch (_) {}
+      return satz;
+    }
+    function waehleStimme(kandidaten) {
+      var alle = window.speechSynthesis.getVoices().filter(v => v.localService);
+      for (var k of kandidaten) {
+        var passend = alle.filter(v => new RegExp("^" + k + "([-_]|$)", "i").test(v.lang));
+        if (passend.length) { return passend.find(v => /stefan|conrad|david|mark|george|guy|male|männlich/i.test(v.name)) || passend[0]; }
+      }
+      return null;
+    }
+    function verstummen() {
+      if (warten) { clearTimeout(warten); warten = null; }
+      if (stimme) { stimme = null; try { window.speechSynthesis.cancel(); } catch (_) {} }
+      feld.removeAttribute?.("data-spricht");
+    }
+    // Die Sätze werden erst beim ersten Einschalten geladen.
+    function sprechen() {
+      if (!window.speechSynthesis || !window.fetch) { return; }
+      saetze = saetze || window.fetch("/hal.json").then(a => a.ok ? a.json() : null).catch(() => null);
+      saetze.then(daten => {
+        if (!daten?.saetze) { saetze = null; return; }
+        if (!aktiv || document.hidden) { return; }
+        var sp = sprache(daten.saetze), liste = daten.saetze[sp];
+        var v = waehleStimme(daten.stimme?.[sp] || [sp]);
+        if (!v || !liste?.length) { return; }
+        // Erst brummt das Auge, dann spricht es.
+        warten = setTimeout(() => {
+          if (!aktiv || document.hidden) { return; }
+          var text = new window.SpeechSynthesisUtterance(liste[naechster(sp, liste.length)]);
+          text.voice = v; text.lang = v.lang; text.pitch = .3; text.rate = .85;
+          text.onstart = () => { if (stimme === text) { feld.setAttribute("data-spricht", ""); } };
+          text.onend = text.onerror = () => { if (stimme === text) { stimme = null; feld.removeAttribute?.("data-spricht"); takt(); } };
+          stimme = text; window.speechSynthesis.speak(text);
+        }, 700);
+      });
+    }
     function druck() {
       if (feld.dataset.zustand !== "gut") { return; }
       var zeit = Date.now();
@@ -343,8 +410,20 @@ let pflanzenSchalten = null;
       aktiv = !aktiv;
       feld.toggleAttribute("data-auge", aktiv);
       feld.setAttribute("aria-pressed", String(aktiv));
-      if (aktiv) { klang(); }
-      else { ton?.close().catch(() => {}); ton = null; }
+      wurzel?.toggleAttribute("data-hal", aktiv);
+      if (aktiv) {
+        basis = document.timeline?.currentTime ?? null;
+        if (window.MutationObserver && document.body) {
+          beobachter = new window.MutationObserver(takt);
+          beobachter.observe(document.body, {childList:true, subtree:true});
+        }
+        window.requestAnimationFrame?.(takt);
+        klang(); sprechen();
+      } else {
+        beobachter?.disconnect(); beobachter = null; basis = null;
+        verstummen();
+        ton?.close().catch(() => {}); ton = null;
+      }
     }
     feld.addEventListener("click", druck);
     feld.addEventListener("keydown", e => {

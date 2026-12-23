@@ -827,6 +827,11 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
         "/protokoll" | "/protokoll.txt" => protokoll_lesen(d, a, jetzt, pfad == "/protokoll.txt"),
         "/einrichtung" => einrichtungsseite(d, u, a, jetzt, tag),
         "/ruhegarten.webp" => ruhegarten::atlas_antwort(),
+        "/hal.json" => antwort(
+            200,
+            "application/json; charset=utf-8",
+            seiten::HAL_SAETZE.as_bytes(),
+        ),
         "/app.js" => {
             // Rust-Quelltext normalisierte im früheren Literal CRLF bereits beim Einlesen.
             // Der ausgelieferte Text bleibt auch aus einem Windows-Checkout bytegleich.
