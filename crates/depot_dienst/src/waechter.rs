@@ -251,3 +251,19 @@ fn gepruefter_baum(wurzel: &Path) -> Option<String> {
     }
     Some(crate::programmstand::startklar(wurzel).ok()?.baum)
 }
+
+/// P7 beansprucht während der CPU-Abnahme selbst den Dienstport.
+/// Nur eine bereits getestete, noch nicht abgenommene Fassung braucht diesen Schritt.
+pub fn offene_cpu_probe(wurzel: &Path) {
+    if cfg!(windows)
+        && neuro::bindung().is_none()
+        && crate::neuroschlopf::einstellung(&wurzel.join("daten")) == Ok(true)
+        && let Err(e) = neuro::cpu_vor_start(wurzel)
+    {
+        start::melde(
+            wurzel,
+            "P7: CPU-Abnahme nicht bestätigt. Dienst startet ohne neues Modell.",
+        );
+        eprintln!("[Neuro2026] {e}");
+    }
+}

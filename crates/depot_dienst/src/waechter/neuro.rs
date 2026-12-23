@@ -1,8 +1,10 @@
 //! Privates P7-Paket nur aus festgelegten Benutzerordnern und mit bekanntem Abdruck.
-//! Der Aufseher prüft die Prozessgruppe und die CPU-Grenze im Hintergrund.
+//! Bau und Gruppentest im Hintergrund, CPU-Abnahme vor dem nächsten gesicherten Start.
 mod gruppentest;
+mod nachweis;
 use super::start::melde;
 use depot_kern::abdruck::sha256_hex;
+use nachweis::Stand;
 use std::{
     fs,
     io::{self, Write as _},
@@ -103,7 +105,7 @@ fn bereitstellen(root: &Path, bytes: &[u8]) -> io::Result<String> {
     Ok(sha)
 }
 
-fn installieren(wurzel: &Path, root: &Path, temp: &Path, bytes: &[u8]) -> io::Result<String> {
+fn installieren(wurzel: &Path, root: &Path, temp: &Path, bytes: &[u8]) -> io::Result<()> {
     pruefe_paket(bytes)?;
     fs::write(temp.join("P7.zip"), bytes)?;
     let system = std::env::var_os("SystemRoot")
@@ -122,17 +124,57 @@ fn installieren(wurzel: &Path, root: &Path, temp: &Path, bytes: &[u8]) -> io::Re
         melde(wurzel, "P7: Testkopie nicht prüfbar. Modellbau gesperrt.");
     })?;
     super::worker_bauen(&quelle, wurzel)?;
-    melde(wurzel, "P7: Prüfe die CPU-Grenze.");
     let exe = quelle.join("target/release").join(EXE);
     let inhalt = lesen(&exe, 64 * 1024 * 1024)?;
-    let probe = crate::programmstand::programmbefehl(&exe, &quelle, &["cpu-abnahme"]).output()?;
-    if !probe.status.success() || !belegt(&probe.stdout) {
-        melde(wurzel, "P7: CPU-Prüfung nicht bestanden.");
+    let sha = bereitstellen(root, &inhalt)?;
+    nachweis::speichern(&sha, None)?;
+    melde(
+        wurzel,
+        "P7 gebaut und Gruppentest bestanden. CPU-Abnahme beim nächsten gesicherten Start.",
+    );
+    Ok(())
+}
+
+pub(super) fn cpu_vor_start(wurzel: &Path) -> io::Result<()> {
+    if !nachweis::ausstehend()? || super::gepruefter_baum(wurzel).is_none() {
+        return Ok(());
+    }
+    let Some(root) = basis() else { return Ok(()) };
+    let Some(zip) = archiv(&root) else {
+        return Ok(());
+    };
+    pruefe_paket(&lesen(&zip, 1024 * 1024)?)?;
+    let Stand::CpuOffen(sha) = nachweis::stand(&root)? else {
+        return Ok(());
+    };
+    melde(
+        wurzel,
+        "P7: Einmalige CPU-Abnahme vor dem Öffnen der Schaltwarte. Bitte Fenster offen lassen.",
+    );
+    let ort = root.join(&sha);
+    let exe = ort.join(EXE);
+    // Verhindert unter Windows Austausch und Schreiben während der Abnahme.
+    #[cfg(windows)]
+    let _schutz = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new().read(true).share_mode(1).open(&exe)?
+    };
+    if !nachweis::programm_passt(&root, &sha) {
+        return Err(io::Error::other("P7 vor der CPU-Abnahme verändert"));
+    }
+    let probe = crate::programmstand::programmbefehl(&exe, &ort, &["cpu-abnahme"]).output()?;
+    if !probe.status.success() || !belegt(&probe.stdout) || !nachweis::programm_passt(&root, &sha) {
         return Err(io::Error::other("CPU-Prüfung nicht bestanden"));
     }
-    let sha = bereitstellen(root, &inhalt)?;
-    fs::write(root.join(&sha).join("cpu-pruefung.json"), probe.stdout)?;
-    Ok(sha)
+    let neu = ort.join(crate::neues_token());
+    let mut datei = fs::File::create_new(&neu)?;
+    datei.write_all(&probe.stdout)?;
+    datei.sync_all()?;
+    drop(datei);
+    fs::rename(neu, ort.join(nachweis::BERICHT))?;
+    nachweis::speichern(&sha, Some(&probe.stdout))?;
+    melde(wurzel, "P7: CPU-Abnahme bestanden und gespeichert.");
+    Ok(())
 }
 
 fn belegt(bytes: &[u8]) -> bool {
@@ -165,14 +207,25 @@ pub(super) fn vorbereiten(wurzel: &Path) -> io::Result<Option<String>> {
     let Some(zip) = archiv(&root) else {
         return Ok(None);
     };
-    melde(
-        wurzel,
-        "P7: Prüfe und entpacke das private Paket im Hintergrund.",
-    );
+    melde(wurzel, "P7: Prüfe Paket und lokalen Nachweis.");
     let bytes = lesen(&zip, 1024 * 1024)?;
     pruefe_paket(&bytes).inspect_err(|_| {
         melde(wurzel, "P7: Paketabdruck weicht ab. Modellbau gesperrt.");
     })?;
+    match nachweis::stand(&root)? {
+        Stand::Geprueft(sha) => {
+            melde(wurzel, "P7: Geprüftes Programm wiederverwendet.");
+            return Ok(Some(sha));
+        }
+        Stand::CpuOffen(_) => {
+            melde(
+                wurzel,
+                "P7 bleibt bis zur erfolgreichen CPU-Abnahme gesperrt.",
+            );
+            return Ok(None);
+        }
+        Stand::Neu => {}
+    }
     fs::create_dir_all(&root)?;
     let temp = root.join(crate::neues_token().chars().take(20).collect::<String>());
     fs::create_dir(&temp)?;
@@ -180,7 +233,7 @@ pub(super) fn vorbereiten(wurzel: &Path) -> io::Result<Option<String>> {
     if fs::remove_dir_all(&temp).is_err() {
         eprintln!("[Neuro2026] Temporärer Bauordner blieb erhalten.");
     }
-    ergebnis.map(Some)
+    ergebnis.map(|()| None)
 }
 
 #[cfg(test)]
