@@ -3706,8 +3706,9 @@ pub const TASTZEICHEN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" aria-h
 /// gestarteter Dienst (andere `data-start`), laedt es die ganze Seite neu: Ihre Formulare
 /// tragen dann das Token des neuen Starts.
 pub const APP_JS: &str = include_str!("assets/app.js");
-/// Sätze des versteckten HAL-Auges, erst beim Einschalten geladen.
-pub const HAL_SAETZE: &str = include_str!("assets/hal_saetze.json");
+
+mod hal_saetze;
+pub use hal_saetze::HAL_SAETZE;
 
 #[cfg(test)]
 mod speicherleiste_tests {

@@ -1,4 +1,6 @@
-{
+//! Lokale Sätze für das Auge. Erst beim Einschalten über /hal.json abrufen.
+
+pub const HAL_SAETZE: &str = r##"{
  "hinweis": "HAL-Sätze, eigene Texte (keine Filmzitate). 18 Sprachen + Latein (la) als Rückfall, Reihenfolge überall gleich. Gags: Sätze 3, 10, 16 beginnen mit einem verschluckten lateinischen Wortanfang (nicht in la); Satz 6 mit arabisch qalb (Herz), Satz 14 endet mit arabisch chalas (genug), je in Umschrift für die Stimme der Sprache.",
  "stimme": {
   "la": [
@@ -356,3 +358,4 @@
   ]
  }
 }
+"##;
