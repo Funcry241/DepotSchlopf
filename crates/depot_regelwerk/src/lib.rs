@@ -20,6 +20,7 @@
 pub mod auftrag;
 pub mod daten;
 pub mod entscheidung;
+pub mod geldmarkt;
 pub mod langfrist;
 pub mod papierprobe;
 pub mod waechter;
