@@ -2,6 +2,7 @@
 //! Bau und Gruppentest im Hintergrund, CPU-Abnahme vor dem nächsten gesicherten Start.
 mod gruppentest;
 mod nachweis;
+use super::baufrist::Baufrist;
 use super::start::melde;
 use depot_kern::abdruck::sha256_hex;
 use nachweis::Stand;
@@ -105,7 +106,13 @@ fn bereitstellen(root: &Path, bytes: &[u8]) -> io::Result<String> {
     Ok(sha)
 }
 
-fn installieren(wurzel: &Path, root: &Path, temp: &Path, bytes: &[u8]) -> io::Result<()> {
+fn installieren(
+    wurzel: &Path,
+    root: &Path,
+    temp: &Path,
+    bytes: &[u8],
+    frist: &mut Baufrist,
+) -> io::Result<()> {
     pruefe_paket(bytes)?;
     fs::write(temp.join("P7.zip"), bytes)?;
     let system = std::env::var_os("SystemRoot")
@@ -113,8 +120,10 @@ fn installieren(wurzel: &Path, root: &Path, temp: &Path, bytes: &[u8]) -> io::Re
         .filter(|p| p.is_absolute())
         .ok_or_else(|| io::Error::other("Windows-Ordner fehlt"))?;
     let tar = system.join("System32/tar.exe");
-    if !crate::programmstand::programmbefehl(&tar, temp, &["-xf", "P7.zip"])
-        .status()?
+    if !frist
+        .ausfuehren(|| {
+            crate::programmstand::programmbefehl(&tar, temp, &["-xf", "P7.zip"]).spawn()
+        })?
         .success()
     {
         return Err(io::Error::other("Entpacken fehlgeschlagen"));
@@ -123,10 +132,12 @@ fn installieren(wurzel: &Path, root: &Path, temp: &Path, bytes: &[u8]) -> io::Re
     gruppentest::vorbereiten(&quelle).inspect_err(|_| {
         melde(wurzel, "P7: Testkopie nicht prüfbar. Modellbau gesperrt.");
     })?;
-    super::worker_bauen(&quelle, wurzel)?;
+    super::worker_bauen(&quelle, wurzel, frist)?;
     let exe = quelle.join("target/release").join(EXE);
     let inhalt = lesen(&exe, 64 * 1024 * 1024)?;
+    frist.pruefen()?;
     let sha = bereitstellen(root, &inhalt)?;
+    frist.pruefen()?;
     nachweis::speichern(&sha, None)?;
     melde(
         wurzel,
@@ -226,12 +237,40 @@ pub(super) fn vorbereiten(wurzel: &Path) -> io::Result<Option<String>> {
         }
         Stand::Neu => {}
     }
+    if super::baufrist::gesperrt(&root) {
+        melde(
+            wurzel,
+            "P7: Ende eines früheren Baus unklar. Siehe p7-abbruch-offen.txt im Neuro2026-Ordner.",
+        );
+        return Ok(None);
+    }
     fs::create_dir_all(&root)?;
     let temp = root.join(crate::neues_token().chars().take(20).collect::<String>());
     fs::create_dir(&temp)?;
-    let ergebnis = installieren(wurzel, &root, &temp, &bytes);
-    if fs::remove_dir_all(&temp).is_err() {
-        eprintln!("[Neuro2026] Temporärer Bauordner blieb erhalten.");
+    let mut frist = Baufrist::neu();
+    let ergebnis = installieren(wurzel, &root, &temp, &bytes, &mut frist);
+    if ergebnis
+        .as_ref()
+        .is_err_and(|e| e.kind() == io::ErrorKind::TimedOut)
+    {
+        melde(
+            wurzel,
+            "P7: Bauzeit von 15 Minuten überschritten. Modell bleibt gesperrt.",
+        );
+    }
+    if !frist.bereinigen {
+        if super::baufrist::sperren(&root).is_err() {
+            melde(
+                wurzel,
+                "P7: Bausperre nicht gespeichert. Vor dem nächsten Bau Windows neu starten.",
+            );
+        }
+        melde(
+            wurzel,
+            "P7: Ende des Prozessbaums nicht bestätigt. Bauordner bleibt erhalten.",
+        );
+    } else if fs::remove_dir_all(&temp).is_err() {
+        melde(wurzel, "P7: Temporärer Bauordner blieb erhalten.");
     }
     ergebnis.map(|()| None)
 }

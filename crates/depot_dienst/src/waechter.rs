@@ -174,6 +174,7 @@ pub fn prozess_sperre() -> Result<Option<std::fs::File>, String> {
     }
 }
 
+mod baufrist;
 pub(crate) mod neuro;
 pub mod start;
 
@@ -192,7 +193,11 @@ pub fn modellbindung(wurzel: &Path) -> Option<String> {
     }
 }
 
-fn worker_bauen(quelle: &Path, wurzel: &Path) -> std::io::Result<()> {
+fn worker_bauen(
+    quelle: &Path,
+    wurzel: &Path,
+    frist: &mut baufrist::Baufrist,
+) -> std::io::Result<()> {
     for schritt in ["test", "build"] {
         let (phase, fehler) = if schritt == "test" {
             (
@@ -222,7 +227,7 @@ fn worker_bauen(quelle: &Path, wurzel: &Path) -> std::io::Result<()> {
         if schritt == "test" {
             c.args(["--", "--test-threads=1"]);
         }
-        if !c.status().is_ok_and(|status| status.success()) {
+        if !frist.ausfuehren(|| c.spawn())?.success() {
             start::melde(wurzel, fehler);
             return Err(std::io::Error::other(fehler));
         }
