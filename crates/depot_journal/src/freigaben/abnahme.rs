@@ -406,10 +406,13 @@ mod tests {
         j.setze_topf(&topf)
             .and_then(|()| j.beobachte(tag, &start))
             .map_err(|e| format!("{e:?}"))?;
-        assert_eq!(anzeige_einsatz(&b), Some(Cent(100_000)));
+        // Windows sperrt die Datei auch gegen Lesen; dort gibt es solange keinen Betrag.
+        let gesperrt = (!cfg!(windows)).then_some(Cent(100_000));
+        assert_eq!(anzeige_einsatz(&b), gesperrt);
         j.beobachte(tag, "echt-wert-v1;100000")
             .map_err(|e| format!("{e:?}"))?;
         drop(j);
+        assert_eq!(anzeige_einsatz(&b), Some(Cent(100_000)));
         assert_eq!(anzeige_einsatz(&b), einsatz(&b));
         std::fs::remove_dir_all(daten).map_err(|e| e.to_string())
     }
