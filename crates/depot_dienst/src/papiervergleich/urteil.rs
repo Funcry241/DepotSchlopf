@@ -153,10 +153,24 @@ impl Paar {
             String::new()
         };
         format!(
-            "{name} · {text}{statistik} · e Vorteil {} / Nachteil {}",
+            "{name} · {text}{statistik} · e Vorteil {} / Nachteil {} · {}",
             dezimal(self.vorteil.e),
-            dezimal(self.nachteil.e)
+            dezimal(self.nachteil.e),
+            reichweite(&self.vorteil, &self.nachteil)
         )
+    }
+}
+
+// Zeigt, ob die Marke 20 bei gleichem Verlauf innerhalb der 125 Tage erreichbar ist.
+fn reichweite(vorteil: &Prozess, nachteil: &Prozess) -> String {
+    let tage = vorteil
+        .schritte_bis_stopp()
+        .into_iter()
+        .chain(nachteil.schritte_bis_stopp())
+        .min();
+    match tage {
+        Some(t) if t <= 9_999 => format!("e = 20 bei gleichem Verlauf nach etwa {t} Tagen"),
+        _ => "e = 20 bei gleichem Verlauf nicht in Sicht".into(),
     }
 }
 

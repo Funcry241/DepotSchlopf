@@ -1,6 +1,7 @@
 //! Rein lesende Auswertung prospektiver Papierpaare je Variante.
 //! Ein Lauf endet nach Rückfall. Neue Regeln brauchen einen neuen Lauf.
 //! Keine Verbindung zu Orderversand oder Einstellungen.
+pub mod ausschaltplan;
 pub mod folge;
 use depot_kern::{Boerse, Cent, Datum};
 use std::collections::VecDeque;
@@ -13,6 +14,7 @@ pub(crate) struct Prozess {
     pub(crate) e: i128,
     summe: i128,
     quadrate: i128,
+    schritte: i128,
 }
 
 impl Default for Prozess {
@@ -21,9 +23,13 @@ impl Default for Prozess {
             e: SKALA,
             summe: 0,
             quadrate: 0,
+            schritte: 0,
         }
     }
 }
+
+/// ln(20) in Milliardsteln.
+const LN_20: i128 = 2_995_732_274;
 
 impl Prozess {
     // Nur Informationen bis t-1. Keine Kappung der eingetretenen Rendite.
@@ -56,7 +62,41 @@ impl Prozess {
         self.e = self.e.checked_mul(faktor)?.checked_div(SKALA)?;
         self.summe = self.summe.checked_add(x)?;
         self.quadrate = self.quadrate.checked_add(x.checked_mul(x)?)?;
+        self.schritte = self.schritte.checked_add(1)?;
         Some(())
+    }
+
+    /// Nur Anzeige: Schritte ab Start, nach denen e bei gleichbleibendem Mittel und
+    /// Streuung etwa 20 erreicht. Näherung E[ln(1+λx)] ≈ λμ − λ²E[x²]/2 mit
+    /// demselben gekappten Einsatz wie oben. `None`: kein positives Wachstum.
+    pub(crate) fn schritte_bis_stopp(&self) -> Option<i128> {
+        if self.schritte < 2 || self.quadrate == 0 {
+            return None;
+        }
+        let mittel = self.summe.checked_div(self.schritte)?;
+        let quadrat = self.quadrate.checked_div(self.schritte)?;
+        let einsatz = self.einsatz()?;
+        let wachstum = einsatz
+            .checked_mul(mittel)?
+            .checked_div(SKALA)?
+            .checked_sub(
+                einsatz
+                    .checked_mul(einsatz)?
+                    .checked_mul(quadrat)?
+                    .checked_div(
+                        SKALA
+                            .checked_mul(SKALA)?
+                            .checked_mul(SKALA)?
+                            .checked_mul(2)?,
+                    )?,
+            )?;
+        if wachstum <= 0 {
+            return None;
+        }
+        LN_20
+            .checked_add(wachstum)?
+            .checked_sub(1)?
+            .checked_div(wachstum)
     }
 }
 
