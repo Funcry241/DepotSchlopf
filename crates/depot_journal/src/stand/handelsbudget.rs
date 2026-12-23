@@ -310,6 +310,16 @@ mod tests {
     use crate::{Art, FORMAT};
 
     #[test]
+    fn interne_toepfe_behalten_vier_prozent() -> Result<(), String> {
+        let mut stand = Stand::im_format(FORMAT);
+        for (id, name) in [(TopfId::A, "A"), (TopfId::B, "B")] {
+            stand.anwenden(Art::Topf, &format!("{name};500000;"))?;
+            assert_eq!(stand.handelsbudget_grenze(id), Some(20_000));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn papierkauf_und_anzeige_verwenden_den_erhoehten_gebuehrenrahmen() -> Result<(), String> {
         let mut stand = Stand::im_format(FORMAT);
         stand.anwenden(Art::IbkrPapierStart, "DU12345;100000")?;

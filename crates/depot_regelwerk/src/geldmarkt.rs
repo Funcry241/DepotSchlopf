@@ -5,7 +5,11 @@
 //! (ISIN, IBIS, EUR, conId) und die Aufnahme in die Kaufgrenzen (`echtkauf_passt`).
 //! Der mögliche Nutzen hängt vom freien Guthaben, der Verzinsung und den Kosten ab.
 //! Hält das Echtprofil 97 % EUNL, bleibt kaum Bargeld zum Parken.
-use depot_kern::{Cent, messlatte::ibkr::PLAN_ECHT as P};
+use crate::langfrist::stueckzahl;
+use depot_kern::{
+    Cent,
+    messlatte::ibkr::{PLAN_ECHT as P, VERKAUF_MAX},
+};
 
 /// Bleibt `false`, bis Otter die Freigabe erteilt.
 pub const AKTIV: bool = false;
@@ -35,7 +39,7 @@ pub struct Lage {
 fn reserve() -> Option<Cent> {
     P.gebuehrenpuffer
         .checked_add(P.ordergebuehr_max)?
-        .checked_add(P.ordergebuehr_max)
+        .checked_add(VERKAUF_MAX)
 }
 
 /// Erst den Bedarf decken, dann nur den Überschuss über der Reserve parken.
@@ -54,10 +58,7 @@ fn modell(l: &Lage) -> Option<Parken> {
         if l.bestand == 0 {
             return Some(Parken::Nichts("Kein Geldmarktbestand zum Auflösen."));
         }
-        let fehlt = l
-            .bedarf
-            .checked_sub(l.frei)?
-            .checked_add(P.ordergebuehr_max)?;
+        let fehlt = l.bedarf.checked_sub(l.frei)?.checked_add(VERKAUF_MAX)?;
         let stueck = u64::try_from(
             fehlt
                 .0
@@ -67,6 +68,10 @@ fn modell(l: &Lage) -> Option<Parken> {
         )
         .ok()?
         .min(l.bestand);
+        let stueck = stueckzahl(l.geld.mal_stueck(stueck)?, l.geld, VERKAUF_MAX)?;
+        if stueck == 0 {
+            return Some(Parken::Nichts("Verkaufsgebühr über der Grenze."));
+        }
         return Some(Parken::Verkauf {
             stueck,
             limit: l.geld,
@@ -76,7 +81,7 @@ fn modell(l: &Lage) -> Option<Parken> {
     if ueberschuss < P.mindestorder {
         return Some(Parken::Nichts("Überschuss unter der Mindestorder."));
     }
-    let stueck = u64::try_from(ueberschuss.0.checked_div(l.brief.0)?).ok()?;
+    let stueck = stueckzahl(ueberschuss, l.brief, P.ordergebuehr_max)?;
     let volumen = l.brief.mal_stueck(stueck)?;
     if volumen < P.mindestorder
         || volumen.anteil_bp_ab(i64::from(P.gebuehrenquote_max_bp))? < P.ordergebuehr_max
@@ -119,18 +124,24 @@ mod tests {
 
     #[test]
     fn parkt_nur_den_ueberschuss_ueber_der_reserve() -> Result<(), String> {
-        // 10.000 € frei, kein Bedarf: Reserve 300 € + 2 · 2,18 € → 9.695,64 € → 69 Stück zu 140 €.
+        // Bei 140 € je Stück begrenzt die Kaufgebühr die Stückzahl auf 27.
         assert_eq!(
             modell(&lage(1_000_000, 0, 0)),
             Some(Parken::Kauf {
-                stueck: 69,
+                stueck: 27,
                 limit: Cent(14_000)
             })
         );
         let rest = Cent(1_000_000)
-            .checked_sub(Cent(14_000).mal_stueck(69).ok_or("Rechnung")?)
+            .checked_sub(Cent(14_000).mal_stueck(27).ok_or("Rechnung")?)
             .ok_or("Rechnung")?;
-        assert!(rest >= PLAN_ECHT.gebuehrenpuffer);
+        let reserve = super::reserve().ok_or("Reserve")?;
+        assert_eq!(reserve, Cent(30_818));
+        assert!(rest >= reserve);
+        assert!(matches!(
+            modell(&lage(1_000_000, 900_000, 0)),
+            Some(Parken::Kauf { stueck: 4, .. })
+        ));
         Ok(())
     }
 
@@ -144,7 +155,7 @@ mod tests {
 
     #[test]
     fn bedarf_loest_genug_stuecke_auf() {
-        // 100.000 € fehlen plus 2,18 € → 715 Stück nötig, nur 69 gehalten → alle 69.
+        // 100.000 € fehlen plus 6 € → 715 Stück nötig, nur 69 gehalten → alle 69.
         assert_eq!(
             modell(&lage(10_000, 10_010_000, 69)),
             Some(Parken::Verkauf {
@@ -152,7 +163,7 @@ mod tests {
                 limit: Cent(13_990)
             })
         );
-        // 1.000 € fehlen plus 2,18 € → 1.002,18 € / 139,90 € → 8 Stück (aufgerundet).
+        // 1.000 € fehlen plus 6 € → 1.006 € / 139,90 € → 8 Stück (aufgerundet).
         assert_eq!(
             modell(&lage(10_000, 110_000, 69)),
             Some(Parken::Verkauf {
@@ -164,6 +175,34 @@ mod tests {
             modell(&lage(10_000, 110_000, 0)),
             Some(Parken::Nichts(_))
         ));
+    }
+
+    #[test]
+    fn gebuehren_bleiben_innerhalb_der_reserve() -> Result<(), String> {
+        let gebuehren = depot_kern::Grenzen::standard().gebuehren();
+        for l in [lage(1_000_000, 0, 0), lage(0, 10_000_000, 900)] {
+            let (n, preis, grenze) = match modell(&l) {
+                Some(Parken::Kauf { stueck, limit }) => (stueck, limit, PLAN_ECHT.ordergebuehr_max),
+                Some(Parken::Verkauf { stueck, limit }) => (stueck, limit, super::VERKAUF_MAX),
+                _ => return Err("Order erwartet".into()),
+            };
+            let kosten = |zahl| gebuehren.fuer(preis.mal_stueck(zahl)?);
+            assert!(kosten(n).is_some_and(|g| g <= grenze));
+            assert!(kosten(n.checked_add(1).ok_or("Stückzahl")?).is_some_and(|g| g > grenze));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn verkauf_deckt_sechs_euro_und_vermeidet_null_stueck() {
+        assert!(matches!(
+            modell(&lage(0, 13_500, 2)),
+            Some(Parken::Verkauf { stueck: 2, .. })
+        ));
+        let mut l = lage(0, 1, 1);
+        l.geld = Cent(1_150_001);
+        l.brief = l.geld;
+        assert!(matches!(modell(&l), Some(Parken::Nichts(_))));
     }
 
     #[test]

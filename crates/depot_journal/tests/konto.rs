@@ -60,25 +60,37 @@ fn topf(id: TopfId, stueck: u64) -> Result<Topf, String> {
 
 /// Ein genehmigter Verkauf aller Stueck eines Topfes zum Kurs 100 € mit Kennung `nr`.
 fn verkauf(nr: u64, stueck: u64) -> Result<GenehmigterAuftrag, String> {
+    verkauf_fuer(nr, stueck, wert()?)
+}
+
+fn verkauf_fuer(nr: u64, stueck: u64, isin: Isin) -> Result<GenehmigterAuftrag, String> {
+    let mut bestand = topf(TopfId::A, 0)?;
+    bestand.setze_bestand(isin.clone(), stueck);
     let tag = vorbedingung(Datum::neu(2026, 11, 2).ok_or(()), "Datum")?;
     let zeit = Zeitpunkt::neu(tag, 10, 0, 0).ok_or("Vorbedingung: Zeit")?;
     let kurs = vorbedingung(
         Kurs::neu(Cent(10_000), "EUR", tag, zeit, Herkunft::Simulation),
         "Kurs",
     )?;
-    let kurse = vorbedingung(Kurse::neu(zeit, vec![(wert()?, kurs)]), "Kurse")?;
+    let kurse = vorbedingung(Kurse::neu(zeit, vec![(isin, kurs)]), "Kurse")?;
     let mut vergabe = Kennungsvergabe::nach(nr.checked_sub(1).ok_or("Vorbedingung: nr")?);
-    let a = notbremse_auftraege(
-        &Grenzen::standard(),
-        &topf(TopfId::A, stueck)?,
-        &kurse,
-        &mut vergabe,
-    )
-    .ok_or("Vorbedingung: Notbremse")?;
+    let a = notbremse_auftraege(&Grenzen::standard(), &bestand, &kurse, &mut vergabe)
+        .ok_or("Vorbedingung: Notbremse")?;
     match a.as_slice() {
         [g] if g.auftrag().limit == Cent(LIMIT) => Ok(g.clone()),
         _ => Err("Vorbedingung: ein Auftrag zum Limit".into()),
     }
+}
+
+fn eunl() -> Result<Isin, String> {
+    vorbedingung(Isin::neu("IE00B4L5Y983"), "EUNL")
+}
+
+fn echtbestand(j: &mut Journal) -> Result<Topf, String> {
+    let mut t = topf(TopfId::A, 0)?;
+    vorbedingung(j.setze_topf(&t), "Eröffnung mit 1.000 Euro")?;
+    t.setze_bestand(eunl()?, 10);
+    Ok(t)
 }
 
 /// Ein eingerichtetes Journal mit Topf A (10 Stueck) und Topf B (leer).
@@ -107,10 +119,11 @@ fn echtversand_reserviert_atomar_und_sperrt_nach_neustart_ohne_brokerbeleg() -> 
     )?;
     vorbedingung(Journal::einrichten(&pfad), "Journaleinrichtung")?;
     let mut journal = oeffnen(&pfad)?;
-    vorbedingung(journal.setze_topf(&topf(TopfId::A, 10)?), "Topf")?;
-    let verkauf_eins = verkauf(1, 5)?;
+    let t = echtbestand(&mut journal)?;
+    vorbedingung(journal.setze_topf(&t), "Topf")?;
+    let verkauf_eins = verkauf_fuer(1, 5, eunl()?)?;
     let mut broker = Kontoauszug {
-        bestand: BTreeMap::from([(wert()?, 4)]),
+        bestand: BTreeMap::from([(eunl()?, 4)]),
         ..Kontoauszug::default()
     };
     let letzter_stand = journal.bestaetigt();
@@ -133,7 +146,7 @@ fn echtversand_reserviert_atomar_und_sperrt_nach_neustart_ohne_brokerbeleg() -> 
         |e| matches!(e, JournalFehler::Abgelehnt(grund) if grund.contains("Bestandsdeckung"))
     ));
     assert_eq!(journal.bestaetigt(), letzter_stand);
-    broker.bestand.insert(wert()?, 5);
+    broker.bestand.insert(eunl()?, 5);
     let absicht = vorbedingung(
         beginne(&mut journal, &broker, &verkauf_eins),
         "Versandabsicht",
@@ -158,7 +171,7 @@ fn echtversand_reserviert_atomar_und_sperrt_nach_neustart_ohne_brokerbeleg() -> 
     let mut journal = oeffnen(&pfad)?;
     assert_eq!(journal.echtversand_absicht(1), Some(absicht));
     let letzter_stand = journal.bestaetigt();
-    let verkauf_zwei = verkauf(2, 1)?;
+    let verkauf_zwei = verkauf_fuer(2, 1, eunl()?)?;
     for auftrag in [&verkauf_eins, &verkauf_zwei] {
         assert!(beginne(&mut journal, &broker, auftrag).is_err_and(
             |e| matches!(e, JournalFehler::Abgelehnt(grund) if grund.contains("abgleichen"))
@@ -1859,7 +1872,7 @@ fn echtabgleich_nach_neustart_ist_atomar_und_wiederholbar() -> Result<(), String
                     stueck: 3,
                     ..teil
                 });
-                order.auszug.bestand.insert(wert()?, 5);
+                order.auszug.bestand.insert(eunl()?, 5);
                 order.auszug.bargeld = Cent(149_900);
                 AuftragsZustand::Gefuellt
             }
@@ -1887,7 +1900,7 @@ fn echtabgleich_nach_neustart_ist_atomar_und_wiederholbar() -> Result<(), String
         vorbedingung(
             j.beginne_echtversand(
                 &bereich,
-                &verkauf(2, 1)?,
+                &verkauf_fuer(2, 1, eunl()?)?,
                 123,
                 &deckung,
                 spaeter,
@@ -1929,7 +1942,7 @@ fn teilauftrag_mit_bestand(weitere: Option<Isin>) -> Result<Teilauftrag, String>
     vorbedingung(bereich.belege_gatewaykontoart(zeit, Some("CASH")), "Cash")?;
     vorbedingung(Journal::einrichten(&pfad), "Journal")?;
     let mut j = oeffnen(&pfad)?;
-    let mut t = topf(TopfId::A, 10)?;
+    let mut t = echtbestand(&mut j)?;
     if let Some(isin) = weitere {
         t.setze_bestand(isin, 2);
     }
@@ -1945,13 +1958,20 @@ fn teilauftrag_mit_bestand(weitere: Option<Isin>) -> Result<Teilauftrag, String>
         nicht_verwendbar: Cent::NULL,
     };
     let absicht = vorbedingung(
-        j.beginne_echtversand(&bereich, &verkauf(1, 5)?, 123, &deckung, zeit, frist),
+        j.beginne_echtversand(
+            &bereich,
+            &verkauf_fuer(1, 5, eunl()?)?,
+            123,
+            &deckung,
+            zeit,
+            frist,
+        ),
         "Absicht",
     )?
     .in_absicht();
     drop(j);
     konto.offene.insert(1);
-    konto.bestand.insert(wert()?, 8);
+    konto.bestand.insert(eunl()?, 8);
     konto.bargeld = Cent(119_950);
     let teil = Ausfuehrungsnachweis {
         id: "eins".into(),
@@ -2038,15 +2058,15 @@ fn pruefe_teilauftrag(
 
 #[test]
 fn echtabgleich_prueft_auch_unbeteiligte_positionen() -> Result<(), String> {
-    let etf = vorbedingung(Isin::neu("IE00B4L5Y983"), "ETF")?;
-    let (b, mut order, _) = teilauftrag_mit_bestand(Some(etf.clone()))?;
+    let weitere = wert()?;
+    let (b, mut order, _) = teilauftrag_mit_bestand(Some(weitere.clone()))?;
     let pfad = b.daten().join("journal.txt");
     let mut j = oeffnen(&pfad)?;
     let vorher = j.bestaetigt();
     let mut fehlt = order.clone();
-    fehlt.auszug.bestand.remove(&etf);
+    fehlt.auszug.bestand.remove(&weitere);
     let mut falsch = order.clone();
-    falsch.auszug.bestand.insert(etf.clone(), 3);
+    falsch.auszug.bestand.insert(weitere.clone(), 3);
     let mut extra = order.clone();
     extra
         .auszug
@@ -2069,7 +2089,7 @@ fn echtabgleich_prueft_auch_unbeteiligte_positionen() -> Result<(), String> {
     let j = oeffnen(&pfad)?;
     let t = j.stand().toepfe().get(&TopfId::A).ok_or("Topf A")?;
     assert_eq!(
-        (t.stueck(&etf), t.stueck(&wert()?), t.bargeld()),
+        (t.stueck(&weitere), t.stueck(&eunl()?), t.bargeld()),
         (2, 8, Cent(119_950))
     );
     Ok(())
@@ -2126,7 +2146,7 @@ fn brokerkorrektur_nach_abschluss_sperrt_auch_nach_neustart() -> Result<(), Stri
         let start = Zeitpunkt::lies("2026-11-02T11:00:00Z").ok_or("Zeit")?;
         let bis = Zeitpunkt::lies("2026-11-02T11:00:15Z").ok_or("Frist")?;
         assert!(
-            j.beginne_echtversand(&b, &verkauf(2, 1)?, 123, &deckung, start, bis)
+            j.beginne_echtversand(&b, &verkauf_fuer(2, 1, eunl()?)?, 123, &deckung, start, bis)
                 .is_err()
         );
         assert_eq!(j.bestaetigt(), vorher);

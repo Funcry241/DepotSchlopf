@@ -2,4 +2,5 @@ klasse: Funktion
 zweck: Ausgeschaltete Geldmarkt-Option als isoliertes Rechenmodell prüfen.
 pfade:
 crates/depot_regelwerk/src/geldmarkt.rs
+crates/depot_regelwerk/src/langfrist.rs
 crates/depot_regelwerk/src/lib.rs

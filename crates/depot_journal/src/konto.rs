@@ -240,6 +240,14 @@ impl Brokerdeckung<'_> {
     }
 
     fn pruefe_kauf(&self, stand: &Stand, auftrag: &Auftrag) -> Option<()> {
+        let profil = match stand.startgeld_je_topf(TopfId::A) {
+            None => &LANGFRIST,
+            Some(_) => stand.echtprofil()?,
+        };
+        let maximum = |nr| match stand.startgeld_je_topf(TopfId::A) {
+            None => Some(LANGFRIST.ordergebuehr_max),
+            Some(_) => stand.echtgebuehr(nr, Richtung::Kauf),
+        };
         let abgerechnet = self.abgerechnet?;
         if abgerechnet < Cent::NULL
             || abgerechnet > self.auszug.bargeld
@@ -256,13 +264,13 @@ impl Brokerdeckung<'_> {
             .filter(|lage| lage.beleg.richtung == Richtung::Kauf)
             .try_fold(frei, |frei, lage| {
                 let volumen = lage.beleg.limit.mal_stueck(lage.offen_stueck())?;
-                frei.checked_sub(volumen.checked_add(LANGFRIST.ordergebuehr_max)?)
+                frei.checked_sub(volumen.checked_add(maximum(lage.beleg.nr)?)?)
             })?;
         let bedarf = auftrag
             .limit
             .mal_stueck(auftrag.stueck)?
-            .checked_add(LANGFRIST.ordergebuehr_max)?
-            .checked_add(LANGFRIST.gebuehrenpuffer)?;
+            .checked_add(maximum(auftrag.kennung.nr())?)?
+            .checked_add(profil.gebuehrenpuffer)?;
         (bedarf <= frei).then_some(())
     }
 }
