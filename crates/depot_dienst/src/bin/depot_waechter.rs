@@ -36,6 +36,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use depot_dienst::programmstand;
 use depot_dienst::rueckfall::{self, NEUSTART};
+use depot_dienst::waechter::start::melde;
 use depot_dienst::waechter::{Ausgang, FRIST, TAKT, begleite, programm_aus_bau};
 use depot_dienst::{finde_wurzel, http, oeffne_browser};
 
@@ -44,22 +45,23 @@ const NEUSTARTS_MAX: u32 = 20;
 
 /// Baut den Dienst und nennt seine Programmdatei. Der Waechter startet sie direkt, nicht ueber
 /// `cargo run`: So beendet er bei abgelaufener Frist wirklich den Dienst und nicht nur Cargo.
-fn baue(wurzel: &Path, bindung: Option<&str>) -> Option<PathBuf> {
+fn baue(wurzel: &Path) -> Option<PathBuf> {
     let mut bau = depot_dienst::waechter::baubefehl(wurzel);
-    if let Some(sha) = bindung {
-        bau.env("DEPOT_NEURO_WORKER_SHA256", sha);
-    }
+    bau.env_remove("DEPOT_NEURO_WORKER_SHA256");
+    melde(wurzel, "Baue Dienst und Hilfsprogramme mit Cargo.");
     let aus = bau.stderr(Stdio::inherit()).output();
     match aus {
         Ok(a) if a.status.success() => {
             let p = programm_aus_bau(&String::from_utf8_lossy(&a.stdout));
             if p.is_none() {
+                melde(wurzel, "Dienstdatei fehlt.");
                 eprintln!("[Wächter] FEHLER: Cargo nennt keine Programmdatei des Dienstes.");
             }
             p
         }
         Ok(_) => None,
         Err(e) => {
+            melde(wurzel, "Cargo nicht startbar.");
             eprintln!("[Wächter] FEHLER: cargo nicht startbar: {e}");
             None
         }
@@ -73,6 +75,7 @@ enum Quelle {
 }
 
 fn starte(wurzel: &Path, programm: &Path, ohne_browser: bool, quelle: &Quelle) -> Ausgang {
+    melde(wurzel, "Starte den Dienst.");
     let mut c = Command::new(programm);
     c.current_dir(wurzel);
     if ohne_browser {
@@ -93,6 +96,7 @@ fn starte(wurzel: &Path, programm: &Path, ohne_browser: bool, quelle: &Quelle) -
             Ausgang::Rueckfall(format!("Neuer Stand nicht startbar: {e}"))
         }
         Err(e) => {
+            melde(wurzel, "Dienstprozess konnte nicht starten.");
             eprintln!("[Wächter] FEHLER: Dienst nicht startbar: {e}");
             Ausgang::Ende(None)
         }
@@ -101,6 +105,7 @@ fn starte(wurzel: &Path, programm: &Path, ohne_browser: bool, quelle: &Quelle) -
 
 /// Setzt ein offenes Update zurueck. `true`: Es gab eins und es ist zurueckgesetzt.
 fn zuruecksetzen(wurzel: &Path, warum: &str) -> bool {
+    melde(wurzel, "Prüfe Rückfall nach fehlgeschlagenem Start.");
     match rueckfall::zuruecksetzen_mit_grund(wurzel, warum) {
         Ok(Some(m)) => {
             eprintln!("[Wächter] {warum}. {m}");
@@ -108,6 +113,7 @@ fn zuruecksetzen(wurzel: &Path, warum: &str) -> bool {
         }
         Ok(None) => false,
         Err(e) => {
+            melde(wurzel, "Rückfall fehlgeschlagen.");
             eprintln!("[Wächter] {warum}. Rückfall nicht möglich: {e}");
             false
         }
@@ -136,16 +142,23 @@ fn einzelner_waechter(ohne_browser: bool) -> Result<Option<std::fs::File>, Strin
     Ok(sperre)
 }
 
-fn main() -> ExitCode {
+fn startoption() -> Option<bool> {
     let mut ohne_browser = false;
     for a in std::env::args().skip(1) {
         if a == "--ohne-browser" {
             ohne_browser = true;
         } else {
             eprintln!("[Wächter] FEHLER: unbekannte Angabe {a:?}. Erlaubt: --ohne-browser");
-            return ExitCode::FAILURE;
+            return None;
         }
     }
+    Some(ohne_browser)
+}
+
+fn main() -> ExitCode {
+    let Some(mut ohne_browser) = startoption() else {
+        return ExitCode::FAILURE;
+    };
     let Some(wurzel) = finde_wurzel() else {
         eprintln!("[Wächter] FEHLER: Projektordner nicht gefunden. DepotSchlopf.cmd dort starten.");
         return ExitCode::FAILURE;
@@ -156,6 +169,7 @@ fn main() -> ExitCode {
         Ok(Some(sperre)) => sperre,
         Ok(None) => return ExitCode::SUCCESS,
         Err(e) => {
+            melde(&wurzel, "Wächtersperre nicht verfügbar.");
             eprintln!("[Wächter] FEHLER: {e}");
             return ExitCode::FAILURE;
         }
@@ -169,6 +183,7 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    melde(&wurzel, "Prüfe Programmstand. Protokoll in daten/start.log");
     let mut neustarts = 0_u32;
     loop {
         // Erst der gesicherte Stand: Er braucht kein Cargo.
@@ -193,6 +208,7 @@ fn main() -> ExitCode {
                         continue;
                     }
                     Ausgang::Ende(code) => {
+                        melde(&wurzel, "Dienst endete mit Fehler.");
                         eprintln!("[Wächter] Dienst endete mit Fehler ({code:?}).");
                         return ExitCode::FAILURE;
                     }
@@ -206,13 +222,13 @@ fn main() -> ExitCode {
         }
         // Der Baum vor dem Bau: Nur wenn er danach noch derselbe ist, wird gesichert.
         let baum = programmstand::sauberer_baum(&wurzel).ok();
-        let bindung = depot_dienst::waechter::modellbindung(&wurzel);
-        let gebaut = baue(&wurzel, bindung.as_deref()).or_else(|| {
+        let gebaut = baue(&wurzel).or_else(|| {
             zuruecksetzen(&wurzel, "Bau des neuen Stands gescheitert")
-                .then(|| baue(&wurzel, None))
+                .then(|| baue(&wurzel))
                 .flatten()
         });
         let Some(programm) = gebaut else {
+            melde(&wurzel, "Dienstbau fehlgeschlagen.");
             eprintln!("[Wächter] FEHLER: Dienst lässt sich nicht bauen.");
             return ExitCode::FAILURE;
         };
@@ -230,12 +246,14 @@ fn main() -> ExitCode {
                 println!("[Wächter] Update eingespielt, Dienst startet neu.");
             }
             Ausgang::Ende(code) => {
+                melde(&wurzel, "Dienst endete mit Fehler.");
                 eprintln!("[Wächter] Dienst endete mit Fehler ({code:?}).");
                 return ExitCode::FAILURE;
             }
         }
         neustarts = neustarts.saturating_add(1);
         if neustarts > NEUSTARTS_MAX {
+            melde(&wurzel, "Zu viele Neustarts.");
             eprintln!("[Wächter] FEHLER: zu viele Neustarts, gebe auf.");
             return ExitCode::FAILURE;
         }

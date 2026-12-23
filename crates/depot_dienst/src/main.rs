@@ -26,6 +26,7 @@ use std::time::Duration;
 mod quellenschatten;
 use depot_dienst::programmstand;
 use depot_dienst::rueckfall::{self, NEUSTART};
+use depot_dienst::waechter::start::melde;
 use depot_dienst::werkbank::{Dienst, cargo_starter};
 use depot_dienst::{
     System, Umwelt, behandle_am_desktop, finde_wurzel, http, jetzt, lagerechner, neues_token,
@@ -131,9 +132,13 @@ fn bestaetigen(d: &Arc<Dienst>) -> Option<thread::JoinHandle<()>> {
                     rueckfall::BESTAETIGUNG_WIEDERHOLEN_FUER,
                     rueckfall::BESTAETIGUNG_WIEDERHOLEN_ALLE,
                 ) {
-                    Ok(Some(_)) => None,
+                    Ok(Some(_)) => {
+                        melde(&d.wurzel, "Update bestätigt.");
+                        None
+                    }
                     Ok(None) => Some((false, "Kein Update offen.".into())),
                     Err(e) => {
+                        melde(&d.wurzel, "Update konnte nicht bestätigt werden.");
                         eprintln!("[Update] {e}");
                         if let Ok(Some(o)) = rueckfall::offen(&d.wurzel) {
                             let _ = depot_dienst::aktualisierung::vermerke(
@@ -250,6 +255,8 @@ fn sichern(d: &Arc<Dienst>, baum: String, probe: Option<thread::JoinHandle<()>>)
         z.programm_meldung = Some(m);
         // Auch bei einem Fehler bleibt der Leseabgleich möglich. Er prüft die Belege selbst.
         z.programmstand_wird_gesichert = false;
+        drop(z);
+        depot_dienst::waechter::modell_fuer_gesicherten_stand(&d.wurzel);
     });
 }
 
@@ -308,9 +315,8 @@ fn dienst_starten() -> ExitCode {
         eprintln!("[Dienst] FEHLER: Projektordner nicht gefunden. DepotSchlopf.cmd dort starten.");
         return ExitCode::FAILURE;
     };
-    if matches!(herkunft, Herkunft::Stand) {
-        depot_dienst::waechter::modell_fuer_gesicherten_stand(&wurzel);
-    }
+    let gesichert = matches!(herkunft, Herkunft::Stand);
+    melde(&wurzel, "Öffne die lokale Schaltwarte.");
     let lauscher = match TcpListener::bind((::std::net::Ipv4Addr::LOCALHOST, http::PORT)) {
         Ok(l) => l,
         Err(e) if e.kind() == ErrorKind::AddrInUse => {
@@ -321,6 +327,7 @@ fn dienst_starten() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(e) => {
+            melde(&wurzel, "Lokaler Port nicht verfügbar.");
             eprintln!(
                 "[Dienst] FEHLER: 127.0.0.1:{} nicht belegbar: {e}",
                 http::PORT
@@ -331,6 +338,7 @@ fn dienst_starten() -> ExitCode {
     if let Err(e) =
         depot_journal::papierabgleich::dienststart(&wurzel.join("daten"), &neues_token())
     {
+        melde(&wurzel, "Startgeneration für den Abgleich nicht gesichert.");
         eprintln!("[Dienst] Startgeneration für den Kontoabgleich nicht gesichert: {e}");
         return ExitCode::FAILURE;
     }
@@ -354,6 +362,11 @@ fn dienst_starten() -> ExitCode {
         sichern(&dienst, baum, probe);
     }
     starte_arbeiter(&dienst);
+    melde(&dienst.wurzel, "Schaltwarte bereit.");
+    if gesichert {
+        let d = Arc::clone(&dienst);
+        thread::spawn(move || depot_dienst::waechter::modell_fuer_gesicherten_stand(&d.wurzel));
+    }
     println!("[Dienst] Bereit. Fenster offen lassen; Schließen beendet den Dienst.");
     if !ohne_browser {
         oeffne_browser();

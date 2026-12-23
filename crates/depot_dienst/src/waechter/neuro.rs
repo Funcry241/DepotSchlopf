@@ -1,5 +1,7 @@
 //! Privates P7-Paket nur aus festgelegten Benutzerordnern und mit bekanntem Abdruck.
-//! Der Aufseher prüft die Prozessgruppe und die CPU-Grenze ohne laufenden Dienst.
+//! Der Aufseher prüft die Prozessgruppe und die CPU-Grenze im Hintergrund.
+mod gruppentest;
+use super::start::melde;
 use depot_kern::abdruck::sha256_hex;
 use std::{
     fs,
@@ -17,11 +19,21 @@ pub(crate) fn bindung() -> Option<&'static str> {
     option_env!("DEPOT_NEURO_WORKER_SHA256").or_else(|| SITZUNG.get().map(String::as_str))
 }
 
-pub(super) fn vorbereite_sitzung(wurzel: &Path) {
+pub(super) fn vorbereite_sitzung(wurzel: &Path, baum: &str) {
     if bindung().is_none()
         && let Some(sha) = super::modellbindung(wurzel)
     {
-        let _ = SITZUNG.set(sha);
+        if super::gepruefter_baum(wurzel).as_deref() == Some(baum)
+            && crate::neuroschlopf::einstellung(&wurzel.join("daten")) == Ok(true)
+            && SITZUNG.set(sha).is_ok()
+        {
+            melde(wurzel, "P7 geprüft und für diese Sitzung gebunden.");
+        } else {
+            melde(
+                wurzel,
+                "P7 nicht gebunden. Programmstand oder Einstellung geändert.",
+            );
+        }
     }
 }
 
@@ -91,7 +103,7 @@ fn bereitstellen(root: &Path, bytes: &[u8]) -> io::Result<String> {
     Ok(sha)
 }
 
-fn installieren(root: &Path, temp: &Path, bytes: &[u8]) -> io::Result<String> {
+fn installieren(wurzel: &Path, root: &Path, temp: &Path, bytes: &[u8]) -> io::Result<String> {
     pruefe_paket(bytes)?;
     fs::write(temp.join("P7.zip"), bytes)?;
     let system = std::env::var_os("SystemRoot")
@@ -106,11 +118,16 @@ fn installieren(root: &Path, temp: &Path, bytes: &[u8]) -> io::Result<String> {
         return Err(io::Error::other("Entpacken fehlgeschlagen"));
     }
     let quelle = temp.join("Neuro2026-P7");
-    super::worker_bauen(&quelle)?;
+    gruppentest::vorbereiten(&quelle).inspect_err(|_| {
+        melde(wurzel, "P7: Testkopie nicht prüfbar. Modellbau gesperrt.");
+    })?;
+    super::worker_bauen(&quelle, wurzel)?;
+    melde(wurzel, "P7: Prüfe die CPU-Grenze.");
     let exe = quelle.join("target/release").join(EXE);
     let inhalt = lesen(&exe, 64 * 1024 * 1024)?;
     let probe = crate::programmstand::programmbefehl(&exe, &quelle, &["cpu-abnahme"]).output()?;
     if !probe.status.success() || !belegt(&probe.stdout) {
+        melde(wurzel, "P7: CPU-Prüfung nicht bestanden.");
         return Err(io::Error::other("CPU-Prüfung nicht bestanden"));
     }
     let sha = bereitstellen(root, &inhalt)?;
@@ -148,15 +165,18 @@ pub(super) fn vorbereiten(wurzel: &Path) -> io::Result<Option<String>> {
     let Some(zip) = archiv(&root) else {
         return Ok(None);
     };
-    let bytes = lesen(&zip, 1024 * 1024)?;
-    pruefe_paket(&bytes)?;
-    println!(
-        "[Neuro2026] Privates P7-Paket erkannt. Bau, Gruppentest und CPU-Prüfung vor dem Dienststart."
+    melde(
+        wurzel,
+        "P7: Prüfe und entpacke das private Paket im Hintergrund.",
     );
+    let bytes = lesen(&zip, 1024 * 1024)?;
+    pruefe_paket(&bytes).inspect_err(|_| {
+        melde(wurzel, "P7: Paketabdruck weicht ab. Modellbau gesperrt.");
+    })?;
     fs::create_dir_all(&root)?;
     let temp = root.join(crate::neues_token().chars().take(20).collect::<String>());
     fs::create_dir(&temp)?;
-    let ergebnis = installieren(&root, &temp, &bytes);
+    let ergebnis = installieren(wurzel, &root, &temp, &bytes);
     if fs::remove_dir_all(&temp).is_err() {
         eprintln!("[Neuro2026] Temporärer Bauordner blieb erhalten.");
     }
