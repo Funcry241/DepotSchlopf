@@ -158,9 +158,10 @@ pub(super) fn cpu_vor_start(wurzel: &Path) -> io::Result<()> {
     let Stand::CpuOffen(sha) = nachweis::stand(&root)? else {
         return Ok(());
     };
+    nachweis::probe_beginnen(&sha)?;
     melde(
         wurzel,
-        "P7: Einmalige CPU-Abnahme vor dem Öffnen der Schaltwarte. Bitte Fenster offen lassen.",
+        "P7: CPU-Abnahme vor dem Öffnen der Schaltwarte. Zeitgrenze 330 Sekunden.",
     );
     let ort = root.join(&sha);
     let exe = ort.join(EXE);
@@ -173,19 +174,65 @@ pub(super) fn cpu_vor_start(wurzel: &Path) -> io::Result<()> {
     if !nachweis::programm_passt(&root, &sha) {
         return Err(io::Error::other("P7 vor der CPU-Abnahme verändert"));
     }
-    let probe = crate::programmstand::programmbefehl(&exe, &ort, &["cpu-abnahme"]).output()?;
-    if !probe.status.success() || !belegt(&probe.stdout) || !nachweis::programm_passt(&root, &sha) {
-        return Err(io::Error::other("CPU-Prüfung nicht bestanden"));
-    }
     let neu = ort.join(crate::neues_token());
-    let mut datei = fs::File::create_new(&neu)?;
-    datei.write_all(&probe.stdout)?;
-    datei.sync_all()?;
-    drop(datei);
+    let mut optionen = fs::OpenOptions::new();
+    optionen.read(true).write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        optionen.share_mode(0);
+    }
+    let datei = optionen.open(&neu)?;
+    let mut frist = Baufrist::cpu();
+    let ergebnis = cpu_bericht(datei, &mut frist, |ausgabe| {
+        crate::programmstand::programmbefehl(&exe, &ort, &["cpu-abnahme"])
+            .stdin(std::process::Stdio::null())
+            .stdout(ausgabe)
+            .stderr(std::process::Stdio::null())
+            .spawn()
+    });
+    let bericht = ergebnis.inspect_err(|e| {
+        if e.kind() == io::ErrorKind::TimedOut {
+            melde(wurzel, "P7: Zeitgrenze der CPU-Abnahme erreicht.");
+        }
+        if frist.bereinigen {
+            let _ = fs::remove_file(&neu);
+        } else {
+            let _ = super::baufrist::sperren(&root);
+            melde(
+                wurzel,
+                "P7: Ende der CPU-Prozesse unklar. Modell bleibt gesperrt.",
+            );
+        }
+    })?;
+    if !nachweis::programm_passt(&root, &sha) {
+        let _ = fs::remove_file(&neu);
+        return Err(io::Error::other("P7 während der CPU-Abnahme verändert"));
+    }
     fs::rename(neu, ort.join(nachweis::BERICHT))?;
-    nachweis::speichern(&sha, Some(&probe.stdout))?;
+    nachweis::speichern(&sha, Some(&bericht))?;
     melde(wurzel, "P7: CPU-Abnahme bestanden und gespeichert.");
     Ok(())
+}
+
+fn cpu_bericht(
+    mut datei: fs::File,
+    frist: &mut Baufrist,
+    start: impl FnOnce(fs::File) -> io::Result<std::process::Child>,
+) -> io::Result<Vec<u8>> {
+    use std::io::{Read as _, Seek as _};
+    let status = frist.ausfuehren(|| start(datei.try_clone()?))?;
+    if !status.success() {
+        return Err(io::Error::other("CPU-Prüfung fehlgeschlagen"));
+    }
+    datei.sync_all()?;
+    datei.rewind()?;
+    let mut bytes = Vec::new();
+    datei.take(1_048_577).read_to_end(&mut bytes)?;
+    if bytes.len() > 1_048_576 || !belegt(&bytes) {
+        return Err(io::Error::other("CPU-Bericht ungültig"));
+    }
+    Ok(bytes)
 }
 
 fn belegt(bytes: &[u8]) -> bool {
@@ -227,6 +274,13 @@ pub(super) fn vorbereiten(wurzel: &Path) -> io::Result<Option<String>> {
         Stand::Geprueft(sha) => {
             melde(wurzel, "P7: Geprüftes Programm wiederverwendet.");
             return Ok(Some(sha));
+        }
+        Stand::CpuGesperrt => {
+            melde(
+                wurzel,
+                "P7: CPU-Abnahme fehlgeschlagen oder abgebrochen. Keine automatische Wiederholung.",
+            );
+            return Ok(None);
         }
         Stand::CpuOffen(_) => {
             melde(
@@ -278,6 +332,47 @@ pub(super) fn vorbereiten(wurzel: &Path) -> io::Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn haengende_cpu_probe_bleibt_trotz_grosser_ausgabe_begrenzt() -> io::Result<()> {
+        let ort = std::env::temp_dir().join(crate::neues_token());
+        fs::create_dir(&ort)?;
+        let p = ort.join("probe");
+        let datei = fs::OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&p)?;
+        let mut frist = Baufrist::cpu();
+        frist.testdauer(std::time::Duration::from_secs(2));
+        let ergebnis = cpu_bericht(datei, &mut frist, |ausgabe| {
+            crate::programmstand::programmbefehl(
+                &std::env::current_exe()?,
+                &ort,
+                &[
+                    "--exact",
+                    "waechter::neuro::tests::pruefkind",
+                    "--nocapture",
+                ],
+            )
+            .env("DEPOT_P7_PROBEKIND", "ja")
+            .stdout(ausgabe)
+            .spawn()
+        });
+        assert!(ergebnis.is_err_and(|e| e.kind() == io::ErrorKind::TimedOut));
+        assert!(frist.bereinigen && fs::metadata(p)?.len() >= 131_072);
+        fs::remove_dir_all(ort)
+    }
+
+    #[test]
+    fn pruefkind() -> io::Result<()> {
+        if std::env::var("DEPOT_P7_PROBEKIND").as_deref() == Ok("ja") {
+            io::stdout().write_all(&vec![b'x'; 131_072])?;
+            io::stdout().flush()?;
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+        Ok(())
+    }
+
     #[test]
     fn kein_ersatz_durch_fremdes_paket_oder_programm() -> io::Result<()> {
         assert!(pruefe_paket(b"anderes Paket").is_err());

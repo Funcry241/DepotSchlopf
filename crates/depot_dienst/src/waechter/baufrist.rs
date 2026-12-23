@@ -18,16 +18,30 @@ impl Baufrist {
     pub(super) fn neu() -> Self {
         Self {
             beginn: Instant::now(),
-            dauer: Duration::from_mins(15),
+            dauer: Duration::from_secs(900),
             bereinigen: true,
         }
+    }
+
+    // Die CPU-Probe begrenzt sich intern auf 300 Sekunden. Kurzer Zuschlag
+    // für Start, Abschlussbericht und geordnetes Ende des Prozesses.
+    pub(super) fn cpu() -> Self {
+        Self {
+            dauer: Duration::from_secs(330),
+            ..Self::neu()
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn testdauer(&mut self, dauer: Duration) {
+        self.dauer = dauer;
     }
 
     pub(super) fn pruefen(&self) -> io::Result<()> {
         if self.beginn.elapsed() >= self.dauer {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "P7-Bauzeit überschritten",
+                "P7-Zeitgrenze überschritten",
             ));
         }
         Ok(())
