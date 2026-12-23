@@ -1,6 +1,7 @@
 //! Nur für v3. Die Reihenfolge gilt innerhalb eines abgeschlossenen Laufs.
-use super::{Belege, Datum, Depot, Kauf, Steuerbeleg};
+use super::{Belege, Datum, Depot, Kauf, Steuerbeleg, belege::forschung};
 use crate::schattenkandidaten::Kandidat;
+use depot_kern::{Universum, Zeitpunkt};
 use std::{cmp::Reverse, collections::BTreeSet};
 
 fn netto(k: &Kandidat) -> Option<i64> {
@@ -8,23 +9,53 @@ fn netto(k: &Kandidat) -> Option<i64> {
     a.erwartung_brutto_bp?.checked_sub(a.modellkosten_bp?)
 }
 
-pub(super) fn ordne(ideen: &mut Vec<Kandidat>) {
-    // Die Laufnummer ist die Journalposition. Auch negative belegte Werte
-    // stehen vor einer fehlenden Prognose. Bei völligem Gleichstand bleibt
-    // der erste Beleg mit seinem eigenen Limit und Zeitpunkt erhalten.
-    ideen.sort_by(|a, b| {
-        let rang = |k: &Kandidat| (k.tag, k.lauf, Reverse(k.ziel_bp), Reverse(netto(k)));
-        rang(a).cmp(&rang(b)).then_with(|| a.isin.cmp(&b.isin))
+pub(super) type Ziel = (Kandidat, Result<(Zeitpunkt, Kauf), &'static str>);
+
+// Der Rang gehört zur Beratung, nicht zum späteren Ausführungstag.
+// Ungültige Einzelbelege bleiben nur als Diagnose hinter den gültigen Zielen.
+pub(super) fn ordne(ideen: Vec<Kandidat>, universum: &Universum, archiv: bool) -> Vec<Ziel> {
+    let mut ziele: Vec<_> = ideen
+        .into_iter()
+        .map(|k| {
+            let ergebnis = forschung(&k, universum);
+            (k, ergebnis)
+        })
+        .collect();
+    if archiv {
+        return ziele;
+    }
+    ziele.sort_by(|(a, x), (b, y)| {
+        let rang = |k: &Kandidat, fehler: bool| {
+            (k.tag, k.lauf, fehler, Reverse(k.ziel_bp), Reverse(netto(k)))
+        };
+        rang(a, x.is_err())
+            .cmp(&rang(b, y.is_err()))
+            .then_with(|| a.isin.cmp(&b.isin))
     });
     let mut gesehen = BTreeSet::new();
-    ideen.retain(|k| gesehen.insert((k.tag, k.lauf, k.isin.clone())));
+    let mut lauf = None;
+    ziele.retain_mut(|(k, ergebnis)| {
+        if lauf != Some((k.tag, k.lauf)) {
+            lauf = Some((k.tag, k.lauf));
+            gesehen.clear();
+        }
+        if !gesehen.insert(k.isin.clone()) {
+            return false;
+        }
+        if let Ok((_, kauf)) = ergebnis {
+            kauf.verlaengert = gesehen.len() <= 3;
+        }
+        true
+    });
+    ziele
 }
 
 impl Depot {
     // Nur am ersten erreichbaren Schluss. Der anschließende Tageslauf
     // zählt den heutigen Tag ab, danach bleiben fünf weitere Handelstage.
     pub(super) fn bestaetige(&mut self, k: &Kauf) {
-        if let Some(p) = self.positionen.get_mut(&k.isin)
+        if k.verlaengert
+            && let Some(p) = self.positionen.get_mut(&k.isin)
             && !p.ausstieg
         {
             p.rest = k.dauer.saturating_add(1);
@@ -85,6 +116,12 @@ mod tests {
         })
     }
 
+    fn universum() -> Result<Universum, String> {
+        Ok(depot_kern::liste::als_universum(
+            &depot_kern::liste::beobachtungsliste()?,
+        ))
+    }
+
     #[test]
     fn netto_vor_isin_und_doppelte_ziele_nur_je_lauf() -> Result<(), String> {
         let mut a = idee(DTE, 500)?;
@@ -103,12 +140,128 @@ mod tests {
         let mut spaeter = a.clone();
         spaeter.lauf = Some(2);
         spaeter.ziel_bp = 4000;
-        let mut ziele = vec![a, spaeter.clone(), idee(MBG, 500)?, b.clone(), c.clone()];
-        ordne(&mut ziele);
+        let ideen = vec![a, spaeter.clone(), idee(MBG, 500)?, b.clone(), c.clone()];
+        let ziele: Vec<_> = ordne(ideen, &universum()?, false)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
         assert_eq!(ziele, vec![c, b, idee(MBG, 500)?, spaeter]);
         Ok(())
     }
 
+    #[test]
+    fn gueltiger_beleg_aus_zweitem_topf_und_drei_plaetze_je_lauf() -> Result<(), String> {
+        let mut defekt = idee(DTE, 4000)?;
+        defekt.limit = None;
+        let mut ersatz = idee(DTE, 800)?;
+        ersatz.topf = TopfId::B;
+        let mut spaeter = idee(SAP, 500)?;
+        spaeter.lauf = Some(2);
+        let mut fehlt = idee("DE0008404005", 4000)?;
+        fehlt.stueck = None;
+        let ziele = vec![
+            defekt,
+            fehlt,
+            idee(SIE, 3000)?,
+            idee(MBG, 700)?,
+            idee(SAP, 500)?,
+            ersatz.clone(),
+            spaeter,
+        ];
+        let u = universum()?;
+        let alt = ordne(ziele.clone(), &u, true);
+        assert_eq!(alt.len(), 7);
+        assert!(alt.first().is_some_and(|(_, r)| r.is_err()));
+        let neu = ordne(ziele, &u, false);
+        assert_eq!(neu.len(), 6);
+        assert_eq!(
+            neu.iter()
+                .find(|(k, _)| k.isin == ersatz.isin)
+                .map(|(k, _)| k),
+            Some(&ersatz)
+        );
+        let rang: Vec<_> = neu
+            .iter()
+            .filter_map(|(k, r)| Some((k.isin.als_str(), r.as_ref().ok()?.1.verlaengert)))
+            .collect();
+        assert_eq!(
+            rang,
+            [
+                (SIE, true),
+                (DTE, true),
+                (MBG, true),
+                (SAP, false),
+                (SAP, true)
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn vierzig_tage_siemens_rueckt_nach_ablauf_der_ersten_frist_nach() -> Result<(), String> {
+        let mut markt = Belege::default();
+        let mut v = Versuch::default();
+        let u = universum()?;
+        let mut t = tag(10)?;
+        let sap = idee(SAP, 500)?.isin;
+        let siemens = idee(SIE, 4000)?.isin;
+        for nr in 1..=40 {
+            while !depot_kern::Boerse::Xetra.handelstag(t) {
+                t = t.plus_tage(1).ok_or("Tag")?;
+            }
+            kurse(&mut markt, t, 10_000)?;
+            let mut ideen = vec![idee(DTE, 500)?, idee(MBG, 500)?, idee(SAP, 500)?];
+            if nr > 1 {
+                ideen.push(idee(SIE, 4000)?);
+            }
+            for k in &mut ideen {
+                k.tag = t;
+                k.lauf = Some(nr);
+                k.bereit_ab = Zeitpunkt::frankfurt(t, 10, 0, 0);
+            }
+            for (_, ergebnis) in ordne(ideen, &u, false) {
+                let (ab, kauf) = ergebnis?;
+                if kauf.verlaengert {
+                    markt.einplanen(ab, belege::auswahl("R3", kauf.isin.clone(), kauf.limit));
+                }
+                markt.einplanen(ab, kauf);
+            }
+            v.tag(&markt, t)?.ok_or("Vergleichstag")?;
+            for d in [&v.forschung, &v.mechanisch] {
+                assert_eq!(d.positionen.contains_key(&sap), nr <= 5);
+                // Fristverkauf am sechsten Schluss, Erlös ab Tag acht verfügbar.
+                assert_eq!(d.positionen.contains_key(&siemens), nr >= 8);
+            }
+            t = t.plus_tage(1).ok_or("Tag")?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn vierter_darf_freien_platz_fuellen_aber_nicht_verlaengern() -> Result<(), String> {
+        let mut markt = Belege::default();
+        let mut v = Versuch::default();
+        let u = universum()?;
+        let mut spitze = idee(SIE, 4000)?;
+        spitze.limit = Some(Cent(9000));
+        let sap = idee(SAP, 500)?.isin;
+        for d in [10, 11, 14, 15, 16, 17] {
+            let t = tag(d)?;
+            kurse(&mut markt, t, 10_000)?;
+            let ziele = vec![
+                spitze.clone(),
+                idee(DTE, 900)?,
+                idee(MBG, 700)?,
+                idee(SAP, 500)?,
+            ];
+            for (_, ergebnis) in ordne(ziele, &u, false) {
+                markt.kaeufe.entry(t).or_default().push(ergebnis?.1);
+            }
+            v.tag(&markt, t)?;
+            assert_eq!(v.forschung.positionen.contains_key(&sap), d < 17);
+        }
+        Ok(())
+    }
     fn kurse(m: &mut Belege, t: Datum, preis: i64) -> Result<(), String> {
         for id in [P.etf_isin, DTE, MBG, SAP, SIE] {
             m.preise.insert(
@@ -123,18 +276,18 @@ mod tests {
     fn acht_tage_siemens_vorn_ohne_umschlag() -> Result<(), String> {
         let mut m = Belege::default();
         let mut v = Versuch::default();
-        let mut ideen = vec![
+        let ideen = vec![
             idee(DTE, 500)?,
             idee(MBG, 500)?,
             idee(SAP, 500)?,
             idee(SIE, 4000)?,
         ];
-        ordne(&mut ideen);
+        let ideen = ordne(ideen, &universum()?, false);
         for d in [10, 11, 14, 15, 16, 17, 18, 21] {
             let t = tag(d)?;
             kurse(&mut m, t, 10_000)?;
             for reihe in ["R2", "R3"] {
-                for k in ideen.iter().take(if reihe == "R2" { 4 } else { 3 }) {
+                for (k, _) in ideen.iter().take(if reihe == "R2" { 4 } else { 3 }) {
                     m.kaeufe.entry(t).or_default().push(belege::auswahl(
                         reihe,
                         k.isin.clone(),

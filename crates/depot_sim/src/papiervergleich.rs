@@ -77,6 +77,7 @@ struct Kauf {
     limit: Cent,
     gewicht: i64,
     dauer: u16,
+    verlaengert: bool,
     stopp: Option<i64>,
 }
 
@@ -602,6 +603,7 @@ mod tests {
             limit: Cent(10_100),
             gewicht: 3_333,
             dauer: 2,
+            verlaengert: true,
             stopp: None,
         }
     }

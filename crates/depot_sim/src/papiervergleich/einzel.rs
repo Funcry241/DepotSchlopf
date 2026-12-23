@@ -8,7 +8,7 @@ use depot_kern::{
     liste::{als_universum, beobachtungsliste, boersen},
 };
 
-use super::{Belege, Depot, RECHNUNG, Wert, belege};
+use super::{Belege, Depot, RECHNUNG, Wert};
 use crate::schattenkandidaten::{Phase, beratungslaeufe, phasenbelege, vergleichsziele};
 
 #[derive(Debug)]
@@ -44,7 +44,7 @@ pub fn nachrechnen(
         .collect();
     let werte = beobachtungsliste().map_err(|_| "Beobachtungsliste fehlt")?;
     let universum = als_universum(&werte);
-    let mut ideen: Vec<_> = vergleichsziele(stand)
+    let ideen: Vec<_> = vergleichsziele(stand)
         .into_iter()
         .filter(|k| {
             k.topf == topf
@@ -52,9 +52,8 @@ pub fn nachrechnen(
                 && k.lauf.is_some_and(|l| phasen.contains(&(k.tag, l)))
         })
         .collect();
-    super::bestaetigung::ordne(&mut ideen);
-    for k in ideen {
-        if let Ok((bereit, kauf)) = belege::forschung(&k, &universum)
+    for (_, pruefung) in super::bestaetigung::ordne(ideen, &universum, false) {
+        if let Ok((bereit, kauf)) = pruefung
             && bereit <= jetzt
         {
             markt.einplanen(bereit, kauf);

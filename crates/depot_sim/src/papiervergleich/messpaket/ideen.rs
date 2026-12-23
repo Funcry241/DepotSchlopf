@@ -136,12 +136,11 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
     let u = als_universum(&beobachtungsliste().ok()?);
     let mut plan = BTreeMap::new();
     let (mut limit, mut platz, mut sonst, mut ausstehend) = (0usize, 0usize, 0usize, 0usize);
-    for k in belege::gemeinsame_ideen(stand, m.start)
-        .1
+    for (k, pruefung) in belege::gemeinsame_ideen(stand, m.start, &u)
         .into_iter()
-        .filter(|k| k.tag <= bis)
+        .filter(|(k, _)| k.tag <= bis)
     {
-        let Ok((ab, kauf)) = belege::forschung(&k, &u) else {
+        let Ok((ab, kauf)) = pruefung else {
             sonst = sonst.checked_add(1)?;
             continue;
         };

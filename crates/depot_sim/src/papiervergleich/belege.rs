@@ -22,6 +22,7 @@ pub(super) fn auswahl(reihe: &'static str, isin: Isin, limit: Cent) -> Kauf {
         gewicht: super::GEWICHT,
         limit,
         dauer: FRIST,
+        verlaengert: true,
         stopp: Some(Grenzen::standard().stopp_min_bp()),
     }
 }
@@ -157,9 +158,9 @@ impl Belege {
         universum: &Universum,
         archiv: bool,
     ) {
-        let (tage, ideen) = beschluesse(stand, start, archiv);
-        for k in ideen {
-            match forschung(&k, universum) {
+        let (tage, ideen) = beschluesse(stand, start, universum, archiv);
+        for (k, pruefung) in ideen {
+            match pruefung {
                 Ok((bereit, kauf)) if bereit <= jetzt => self.einplanen(bereit, kauf),
                 Ok(_) => (),
                 Err(grund) => self
@@ -196,11 +197,20 @@ impl Belege {
     }
 }
 
-pub(super) fn gemeinsame_ideen(stand: &Stand, start: Datum) -> (BTreeSet<Datum>, Vec<Kandidat>) {
-    beschluesse(stand, start, false)
+pub(super) fn gemeinsame_ideen(
+    stand: &Stand,
+    start: Datum,
+    universum: &Universum,
+) -> Vec<super::bestaetigung::Ziel> {
+    beschluesse(stand, start, universum, false).1
 }
 
-fn beschluesse(stand: &Stand, start: Datum, archiv: bool) -> (BTreeSet<Datum>, Vec<Kandidat>) {
+fn beschluesse(
+    stand: &Stand,
+    start: Datum,
+    universum: &Universum,
+    archiv: bool,
+) -> (BTreeSet<Datum>, Vec<super::bestaetigung::Ziel>) {
     let laeufe: BTreeSet<_> = beratungslaeufe(stand)
         .into_iter()
         .filter(|l| l.tag >= start)
@@ -216,7 +226,7 @@ fn beschluesse(stand: &Stand, start: Datum, archiv: bool) -> (BTreeSet<Datum>, V
     } else {
         vergleichsziele(stand)
     };
-    let mut ideen: Vec<_> = quelle
+    let ideen = quelle
         .into_iter()
         .filter(|k| {
             k.phase == Phase::Gemeinsam
@@ -225,9 +235,7 @@ fn beschluesse(stand: &Stand, start: Datum, archiv: bool) -> (BTreeSet<Datum>, V
         })
         .collect();
 
-    if !archiv {
-        super::bestaetigung::ordne(&mut ideen);
-    }
+    let ideen = super::bestaetigung::ordne(ideen, universum, archiv);
     (gemeinsam.iter().map(|t| t.0).collect(), ideen)
 }
 

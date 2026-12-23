@@ -129,15 +129,15 @@ pub fn vergleichen(
         markt: Belege::preisstand(stand, von, jetzt),
         bis,
     };
-    let (_, kandidaten) = belege::gemeinsame_ideen(stand, von);
+    let kandidaten = belege::gemeinsame_ideen(stand, von, &universum);
     let mut tage = BTreeMap::new();
     let mut zeilen = Vec::new();
-    for k in kandidaten.into_iter().filter(|k| k.tag <= bis) {
+    for (k, pruefung) in kandidaten.into_iter().filter(|(k, _)| k.tag <= bis) {
         let rang = tage
             .entry(k.tag)
             .or_insert_with(|| belege::rangdaten(stand, &universum, k.tag));
         let ergebnis = (|| -> Result<Vergleich, String> {
-            let (bereit, original) = belege::forschung(&k, &universum)?;
+            let (bereit, original) = pruefung?;
             let (wissen, kurse, spitze) = rang.as_ref().map_err(|e| *e)?;
             if bereit < *wissen || bereit > jetzt || wissen.frankfurt_tag() != Some(k.tag) {
                 return Err("Zeitfolge der Beratung offen".into());

@@ -41,14 +41,15 @@ fn laufkosten(stand: &Stand, lauf: &sk::Beratungslauf) -> Option<Cent> {
     belegt.then_some(summe)
 }
 
-fn blicke(stand: &Stand, von: Datum, bis: Datum) -> BTreeMap<Datum, Vec<Blick>> {
+fn blicke(stand: &Stand, von: Datum, bis: Datum) -> Option<BTreeMap<Datum, Vec<Blick>>> {
     let phasen: BTreeSet<_> = sk::phasenbelege(stand)
         .into_iter()
         .filter(|p| p.phase == Phase::Gemeinsam)
         .map(|p| (p.tag, p.lauf))
         .collect();
     let mut ideen = BTreeMap::new();
-    for k in super::belege::gemeinsame_ideen(stand, von).1 {
+    let u = depot_kern::liste::als_universum(&depot_kern::liste::beobachtungsliste().ok()?);
+    for (k, _) in super::belege::gemeinsame_ideen(stand, von, &u) {
         if let Some(l) = k.lauf {
             ideen.entry((k.tag, l)).or_insert_with(Vec::new).push(k);
         }
@@ -68,7 +69,7 @@ fn blicke(stand: &Stand, von: Datum, bis: Datum) -> BTreeMap<Datum, Vec<Blick>> 
             kosten: laufkosten(stand, &l),
         });
     }
-    tage
+    Some(tage)
 }
 
 #[derive(Default)]
@@ -315,7 +316,7 @@ pub(super) fn messen(stand: &Stand, m: &Messung, b: &Belege) -> Option<String> {
     let ende = m.tage.last()?;
     let mut s = Schatten::default();
     let basis = ende.halten.netto;
-    let mut tage = blicke(stand, m.start, m.tage.last()?.tag);
+    let mut tage = blicke(stand, m.start, ende.tag)?;
     let etf = Isin::neu(P.etf_isin).ok()?;
     let mut wochen = BTreeSet::new();
     let mut monate = BTreeSet::new();
