@@ -407,7 +407,7 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Option<Messung> {
         gelesen = true;
         if !echt {
             kosten = monat(d, s, heute, false).unwrap_or_default();
-            papier = crate::papiervergleich::html(&daten, s, jetzt);
+            papier = crate::papiervergleich::html(&daten, s, zeilen, jetzt);
         }
         let erster = Datum::neu(heute.jahr(), heute.monat(), 1)?;
         kosten.gebuehren = monatsgebuehren(s, erster, heute);
