@@ -31,7 +31,7 @@ use depot_regelwerk::{GenehmigterAuftrag, Kennungsvergabe};
 use sha2::{Digest, Sha256};
 
 use crate::auftrag::{Meldung, meldung_text};
-use crate::jahresrahmen::{JahresrahmenAenderung, KEIN_BELEG, rahmen_laden};
+use crate::jahresrahmen::{JahresrahmenAenderung, KEIN_BELEG, echtrahmen_laden};
 use crate::kasse::{
     AufrufErlaubnis, bereichsbeleg, grenzabdruck_fuer_auswahl, grenzabdruck_fuer_zweck,
 };
@@ -1338,6 +1338,34 @@ impl Journal {
         )
     }
 
+    fn pruefe_echtprofil(&self, order: &depot_regelwerk::Auftrag) -> Result<(), JournalFehler> {
+        use depot_kern::messlatte::ibkr::kaufprofil;
+        let fehler =
+            || JournalFehler::Abgelehnt("Echtprofil oder Gebührenrahmen passt nicht.".into());
+        let stand = self.stand();
+        let p = stand.echtprofil().ok_or_else(fehler)?;
+        let nr = order.kennung.nr();
+        if order.isin.als_str() != p.etf_isin {
+            return Err(fehler());
+        }
+        if order.richtung == depot_regelwerk::Richtung::Kauf {
+            let kauf = kaufprofil(p.startkapital, stand.erster_echtkauf(nr)).ok_or_else(fehler)?;
+            if !depot_regelwerk::kauf_passt(&kauf, &order.isin, order.limit, order.stueck) {
+                return Err(fehler());
+            }
+        } else {
+            let wert = order.limit.mal_stueck(order.stueck).ok_or_else(fehler)?;
+            let kosten = depot_kern::Grenzen::standard()
+                .gebuehren()
+                .fuer(wert)
+                .ok_or_else(fehler)?;
+            if kosten > stand.echtgebuehr(nr, order.richtung).ok_or_else(fehler)? {
+                return Err(JournalFehler::Abgelehnt("Verkauf überschreitet die Gebührengrenze. Kein Versand, auch bei Schutzverkauf. Bestand und Gebühren bei IBKR prüfen.".into()));
+            }
+        }
+        Ok(())
+    }
+
     /// Belegt Reservierung und Absicht in genau einem synchronisierten Eintrag.
     /// Eine begonnene und noch nicht eindeutig beantwortete Order sperrt jeden
     /// weiteren Versuch. Der Beleg erteilt keine Versandfreigabe.
@@ -1369,13 +1397,18 @@ impl Journal {
             ));
         }
         let auftragsdaten = auftrag.auftrag();
+        self.pruefe_echtprofil(auftragsdaten)?;
         deckung
             .pruefe(self.stand(), auftragsdaten)
             .ok_or_else(|| ablehnen("Geld- oder Bestandsdeckung beim Broker fehlt."))?;
         let tag = zeit
             .frankfurt_tag()
             .ok_or_else(|| ablehnen("Frankfurter Handelstag fehlt."))?;
-        let rahmen = rahmen_laden(bereich.basis(), KiKontobereich::Echt, bereich.konto(), tag)?;
+        let profil = self
+            .stand()
+            .echtprofil()
+            .ok_or_else(|| ablehnen("Echtprofil fehlt."))?;
+        let rahmen = echtrahmen_laden(bereich.basis(), bereich.konto(), tag, profil)?;
         let nach_auftrag = self
             .stand()
             .pruefe_langfrist_orderzahl(
@@ -1386,12 +1419,17 @@ impl Journal {
                 rahmen,
             )
             .map_err(JournalFehler::Abgelehnt)?;
-        if nach_auftrag.is_some_and(|zahl| {
-            depot_kern::messlatte::ibkr::LANGFRIST
-                .ordergebuehr_max
-                .mal_stueck(zahl)
+
+        let maximum = self
+            .stand()
+            .echtgebuehr(auftragsdaten.kennung.nr(), auftragsdaten.richtung)
+            .ok_or_else(|| ablehnen("Gebührengrenze fehlt."))?;
+        if nach_auftrag.is_some()
+            && self
+                .stand()
+                .gebuehren_mit_auftrag(tag, maximum)
                 .is_none_or(|gebuehren| gebuehren > rahmen.gebuehren)
-        }) {
+        {
             return Err(ablehnen("Jahresrahmen für Ordergebühren ausgeschöpft."));
         }
         self.pruefe_reservierung(&depot_kern::Grenzen::standard(), TopfId::A, auftrag, None)?;

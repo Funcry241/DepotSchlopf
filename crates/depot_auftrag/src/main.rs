@@ -119,7 +119,11 @@ fn echtlauf(nur_lesen: bool) -> ExitCode {
     match depot_auftrag::echtbroker::lauf(
         &wurzel.join("daten"),
         ziel.as_ref().map(abnahme::Ziel::stand),
-        &|| ziel.is_some() && neu() == ziel,
+        &|| {
+            ziel.as_ref().is_some_and(|alt| {
+                depot_sammler::jetzt().is_some_and(|zeit| abnahme::unveraendert(&wurzel, zeit, alt))
+            })
+        },
     ) {
         Ok(text) => {
             println!("[IBKR-Echt] {text}");

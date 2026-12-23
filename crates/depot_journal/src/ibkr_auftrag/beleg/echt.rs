@@ -1,7 +1,7 @@
 //! Ein vollständiger Brokerstand je Abgleich. Nur neue Ausführungen buchen.
 use super::{
-    Abgleich, Brokerorder, Cent, Eintrag, LANGFRIST, Meldung, Stand, TopfId, Z, Zeitpunkt,
-    korrektur_ids, zielzustand,
+    Abgleich, Brokerorder, Cent, Eintrag, Meldung, Stand, TopfId, Z, Zeitpunkt, korrektur_ids,
+    zielzustand,
 };
 use crate::{Ausfuehrung, JournalFehler, echtversand::Versandabsicht};
 
@@ -202,7 +202,11 @@ impl Echtbeleg {
             stueck = stueck.checked_add(b.stueck).ok_or("Mengenüberlauf")?;
             kosten = kosten.checked_add(b.gebuehr).ok_or("Gebührenüberlauf")?;
         }
-        if kosten > LANGFRIST.ordergebuehr_max {
+        if kosten
+            > stand
+                .echtgebuehr(a.nr, lage.beleg.richtung)
+                .ok_or("Echtprofil fehlt")?
+        {
             return Err("Gebühren über dem Auftragsrahmen".into());
         }
         zielzustand(a.status, stueck, lage.beleg.stueck)
@@ -271,7 +275,7 @@ impl Stand {
         if start.next().is_some()
             || hash != depot_kern::abdruck::sha256_hex(konto.as_bytes())
             || cent < 0
-            || self.startgeld_je_topf(TopfId::A) != Some(LANGFRIST.startkapital)
+            || self.echtprofil().is_none()
             || self.toepfe().len() != 1
         {
             return Err(fehler);
@@ -403,5 +407,106 @@ impl Stand {
                     .iter()
                     .all(|(&andere, alt)| (andere == nr) == (alt.daten.broker_id == broker_id))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Ausfuehrungsbeleg;
+    use super::*;
+    use crate::{Art, KontoStatus};
+    use depot_regelwerk::Richtung;
+
+    fn versand(nr: u64, richtung: &str) -> Result<(String, Echtbeleg), String> {
+        let zeit = Zeitpunkt::lies("2026-12-23T10:00:00Z").ok_or("Zeit")?;
+        let frist = Zeitpunkt::lies("2026-12-23T10:01:00Z").ok_or("Frist")?;
+        let absicht = Versandabsicht::neu("U12345", nr, zeit, frist, Some(123)).ok_or("Absicht")?;
+        let text = absicht.text(
+            "U12345",
+            &format!("{nr};A;IE00B4L5Y983;{richtung};100;9600;Umschichtung"),
+        );
+        let beleg = Echtbeleg {
+            referenz: absicht.referenz().into(),
+            kontrakt: 123,
+            angelegt: zeit,
+            referenzzeit: true,
+            daten: Abgleich {
+                nr,
+                broker_id: nr,
+                status: KontoStatus::Offen,
+                bargeld: Cent(615_800),
+                bestand: 40,
+                ausfuehrungen: std::collections::BTreeMap::new(),
+            },
+        };
+        Ok((text, beleg))
+    }
+
+    fn fuellung(zeit: Zeitpunkt, stueck: u64, cent: i64) -> Ausfuehrungsbeleg {
+        Ausfuehrungsbeleg {
+            platz: "IBIS".into(),
+            zeit,
+            stueck,
+            kurs: Cent(9600),
+            gebuehr: Cent(cent),
+        }
+    }
+
+    #[test]
+    fn nur_ein_nie_gesendeter_versuch_laesst_den_erstkauf_frei() -> Result<(), String> {
+        let (text, _) = versand(1, "Kauf")?;
+        let mut s = Stand::im_format(crate::FORMAT);
+        s.anwenden(Art::Topf, "A;1000000;")?;
+        s.anwenden(Art::EchtVersand, &text)?;
+        assert_eq!(s.echtgebuehr(2, Richtung::Kauf), Some(Cent(218)));
+        let mut unklar = s.clone();
+        unklar.melde(1, &Meldung::Unbekannt, None)?;
+        assert_eq!(unklar.echtgebuehr(2, Richtung::Kauf), Some(Cent(218)));
+        s.melde(1, &Meldung::NichtGesendet, None)?;
+        assert_eq!(s.echtgebuehr(2, Richtung::Kauf), Some(Cent(600)));
+        Ok(())
+    }
+
+    #[test]
+    fn teilfuellung_wiederanlauf_und_verkauf() -> Result<(), String> {
+        let (text, mut b) = versand(1, "Kauf")?;
+        b.daten
+            .ausfuehrungen
+            .insert("ABC".into(), fuellung(b.angelegt, 40, 200));
+        let erste = b.text();
+        let lesen = || -> Result<Stand, String> {
+            let mut s = Stand::im_format(crate::FORMAT);
+            s.anwenden(Art::Topf, "A;1000000;")?;
+            s.anwenden(Art::EchtVersand, &text)?;
+            s.anwenden(Art::EchtAbgleich, &erste)?;
+            Ok(s)
+        };
+        assert_eq!(lesen()?.echtgebuehr(1, Richtung::Kauf), Some(Cent(600)));
+        let mut s = lesen()?;
+        assert_eq!(s.echtgebuehr(2, Richtung::Kauf), Some(Cent(218)));
+        b.daten.status = KontoStatus::Gefuellt;
+        b.daten.bestand = 100;
+        b.daten.bargeld = Cent(39_399);
+        b.daten
+            .ausfuehrungen
+            .insert("DEF".into(), fuellung(b.angelegt, 60, 401));
+        assert_eq!(
+            b.pruefe(&s).err().as_deref(),
+            Some("Gebühren über dem Auftragsrahmen")
+        );
+        b.daten.bargeld = Cent(39_490);
+        b.daten
+            .ausfuehrungen
+            .insert("DEF".into(), fuellung(b.angelegt, 60, 310));
+        s.anwenden(Art::EchtAbgleich, &b.text())?;
+        let (verkauf, mut v) = versand(2, "Verkauf")?;
+        s.anwenden(Art::EchtVersand, &verkauf)?;
+        v.daten.status = KontoStatus::Gefuellt;
+        v.daten.bestand = 0;
+        v.daten.bargeld = Cent(998_980);
+        v.daten
+            .ausfuehrungen
+            .insert("GHI".into(), fuellung(v.angelegt, 100, 510));
+        s.anwenden(Art::EchtAbgleich, &v.text())
     }
 }

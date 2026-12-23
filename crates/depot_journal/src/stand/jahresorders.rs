@@ -36,30 +36,40 @@ impl Stand {
     }
 
     fn langfrist_orders_belegt(&self, tag: Datum) -> u64 {
-        let erstkauf = self.langfrist_erstkauf();
-        let belegt = self
-            .auftraege
-            .iter()
-            .filter(|lage| {
-                let beleg = &lage.beleg;
-                beleg.topf == TopfId::A
-                    && Some(beleg.nr) != erstkauf
-                    && lage.zustand != AuftragsZustand::Verworfen
-                    && !schutzverkauf(beleg.richtung, beleg.anlass)
-                    && self
-                        .ibkr_piloten
-                        .get(&beleg.nr)
-                        .and_then(crate::ibkr_auftrag::Pilotstand::versandjahr)
-                        .or_else(|| {
-                            lage.versand
-                                .and_then(Zeitpunkt::frankfurt_tag)
-                                .map(Datum::jahr)
-                        })
-                        .or_else(|| self.reservierungsjahr(beleg.nr))
-                        .is_none_or(|jahr| jahr == tag.jahr())
-            })
-            .count();
+        let belegt = self.anrechenbar(tag).count();
         u64::try_from(belegt).unwrap_or(u64::MAX)
+    }
+
+    fn anrechenbar(&self, tag: Datum) -> impl Iterator<Item = &crate::AuftragsLage> {
+        let erstkauf = self.langfrist_erstkauf();
+        self.auftraege.iter().filter(move |lage| {
+            let beleg = &lage.beleg;
+            beleg.topf == TopfId::A
+                && Some(beleg.nr) != erstkauf
+                && lage.zustand != AuftragsZustand::Verworfen
+                && !schutzverkauf(beleg.richtung, beleg.anlass)
+                && self
+                    .ibkr_piloten
+                    .get(&beleg.nr)
+                    .and_then(crate::ibkr_auftrag::Pilotstand::versandjahr)
+                    .or_else(|| {
+                        lage.versand
+                            .and_then(Zeitpunkt::frankfurt_tag)
+                            .map(Datum::jahr)
+                    })
+                    .or_else(|| self.reservierungsjahr(beleg.nr))
+                    .is_none_or(|jahr| jahr == tag.jahr())
+        })
+    }
+
+    pub(crate) fn gebuehren_mit_auftrag(
+        &self,
+        tag: Datum,
+        neu: depot_kern::Cent,
+    ) -> Option<depot_kern::Cent> {
+        self.anrechenbar(tag).try_fold(neu, |summe, lage| {
+            summe.checked_add(self.echtgebuehr(lage.beleg.nr, lage.beleg.richtung)?)
+        })
     }
 
     /// Die anrechenbare Zahl nach dem Auftrag. Erstkauf und Schutzverkauf
