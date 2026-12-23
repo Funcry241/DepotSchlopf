@@ -29,10 +29,14 @@ pub struct Jahresrahmen {
 
 impl Jahresrahmen {
     pub fn profil() -> Self {
+        Self::fuer_profil(&LANGFRIST)
+    }
+
+    pub fn fuer_profil(p: &depot_kern::messlatte::ibkr::Profil) -> Self {
         Self {
-            orders: u64::from(LANGFRIST.orders_je_jahr_max_ohne_erstkauf),
-            gebuehren: LANGFRIST.handelsbudget_jahr_ohne_erstkauf,
-            gesamtkosten: LANGFRIST.ki_und_gebuehrenbudget_jahr,
+            orders: u64::from(p.orders_je_jahr_max_ohne_erstkauf),
+            gebuehren: p.handelsbudget_jahr_ohne_erstkauf,
+            gesamtkosten: p.ki_und_gebuehrenbudget_jahr,
         }
     }
 
@@ -359,6 +363,28 @@ pub fn papierrahmen_laden(
         ));
     }
     rahmen_laden(daten, KiKontobereich::Papier, konto, tag)
+}
+
+pub(crate) fn echtrahmen_laden(
+    daten: &Path,
+    konto: &str,
+    tag: Datum,
+    profil: &depot_kern::messlatte::ibkr::Profil,
+) -> Result<Jahresrahmen, JournalFehler> {
+    let basis = Jahresrahmen::fuer_profil(profil);
+    let pfad = daten.join("journal.txt");
+    if !Journal::eingerichtet(&pfad)? {
+        return Ok(basis);
+    }
+    Journal::pruefe_lesend(&pfad, |s| {
+        s.jahresrahmen_beleg(JahresrahmenBezug {
+            bereich: KiKontobereich::Echt,
+            konto,
+            jahr: tag.jahr(),
+        })
+        .filter(|b| b.kapital == profil.startkapital)
+        .map_or(basis, |b| b.neu)
+    })
 }
 
 pub(crate) fn rahmen_laden(

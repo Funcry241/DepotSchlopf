@@ -194,7 +194,7 @@ fn echt_gateway_uebersicht(d: &Dienst, bereich: &Bereich<Echt>) -> String {
     };
     let token = maskiere(&d.token);
     let automatik = format!(
-        r#"<p>Bei aktiver Zeitplanung einmal beim Dienststart, an Xetra-Handelstagen ab 09:20 Uhr und nach Handelsschluss. Ein Start im jeweiligen Fenster zählt bereits. Für den späteren Handel prüft DepotSchlopf die öffentlichen Prüfbelege auf GitHub. Eine persönliche Freigabe über Aufgaben ist zusätzlich nötig. Beim ersten Abgleich richtet der Dienst das Echtjournal für 1.000 € ein, wenn das bestätigte Cash-Konto ausreichend gedeckt und frei von Positionen, Aufträgen und Ausführungen ist.</p><form method="post" action="/echt/leseabgleich"><input type="hidden" name="t" value="{token}"><button name="modus" value="{}">{}</button></form>"#,
+        r#"<p>Bei aktiver Zeitplanung einmal beim Dienststart, an Xetra-Handelstagen ab 09:20 Uhr und nach Handelsschluss. Ein Start im jeweiligen Fenster zählt bereits. Für den späteren Handel prüft DepotSchlopf die öffentlichen Prüfbelege auf GitHub. Eine persönliche Freigabe über Aufgaben ist zusätzlich nötig. Der normale Erstabgleich richtet 1.000 € ein. Für 10.000 € bei gestoppter Automatik den Sammler mit <code>ibkr echt profil 10000</code> aufrufen. Das bestätigte Cash-Konto muss vollständig gedeckt und frei von Positionen, Aufträgen und Ausführungen sein. Eine neue persönliche Signatur ist erforderlich.</p><form method="post" action="/echt/leseabgleich"><input type="hidden" name="t" value="{token}"><button name="modus" value="{}">{}</button></form>"#,
         plan.0, plan.1
     );
     let ergebnis = match bereich.letzte_gatewaykontoart() {

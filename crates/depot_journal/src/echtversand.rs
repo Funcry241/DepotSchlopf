@@ -204,9 +204,42 @@ impl crate::Stand {
         Some((letzter, self.echt_abgleiche.contains_key(&nr)))
     }
 
+    pub fn echtprofil(&self) -> Option<&'static depot_kern::messlatte::ibkr::Profil> {
+        depot_kern::messlatte::ibkr::echtprofil(self.startgeld_je_topf(depot_kern::TopfId::A)?)
+    }
+
+    /// Die erste Kaufkennung bleibt auch bei Storno, Teilfüllung und Neustart dieselbe.
+    pub fn erster_echtkauf(&self, nr: u64) -> bool {
+        self.auftraege()
+            .iter()
+            .find(|a| {
+                a.beleg.topf == depot_kern::TopfId::A
+                    && a.beleg.richtung == depot_regelwerk::Richtung::Kauf
+            })
+            .map_or_else(|| nr > self.letzte_kennung(), |a| a.beleg.nr == nr)
+    }
+
+    pub fn echtgebuehr(
+        &self,
+        nr: u64,
+        richtung: depot_regelwerk::Richtung,
+    ) -> Option<depot_kern::Cent> {
+        use depot_kern::messlatte::ibkr::{PLAN_ECHT, VERKAUF_MAX, kaufprofil};
+        let p = self.echtprofil()?;
+        match richtung {
+            depot_regelwerk::Richtung::Kauf => {
+                Some(kaufprofil(p.startkapital, self.erster_echtkauf(nr))?.ordergebuehr_max)
+            }
+            depot_regelwerk::Richtung::Verkauf if p == &PLAN_ECHT => Some(VERKAUF_MAX),
+            depot_regelwerk::Richtung::Verkauf => Some(p.ordergebuehr_max),
+        }
+    }
+
     /// Auch ein abgebrochener Versuch verbraucht für diesen Tag das Sendefenster.
     pub fn echtfenster_frei(&self, tag: depot_kern::Datum) -> bool {
-        use depot_kern::messlatte::ibkr::LANGFRIST;
+        let Some(profil) = self.echtprofil() else {
+            return false;
+        };
         let mut erster = None;
         let mut anzahl = 0_u64;
         for absicht in self.echt_absichten.values() {
@@ -222,6 +255,6 @@ impl crate::Stand {
             }
         }
         erster != Some((tag.jahr(), tag.monat()))
-            || anzahl < u64::from(LANGFRIST.orders_im_ersten_monat_max)
+            || anzahl < u64::from(profil.orders_im_ersten_monat_max)
     }
 }

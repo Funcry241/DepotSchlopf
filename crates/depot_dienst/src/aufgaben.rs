@@ -389,7 +389,7 @@ fn kontoaufgabe(d: &Dienst, schritt: crate::echtstand::Kontoschritt) -> Option<A
         Kontoschritt::Abgleichen => (
             "echt-abgleich",
             "Ersten Echtabgleich prüfen",
-            "Prüfe die Anmeldung am Echt-Gateway (Port 4001). Für den Start müssen mindestens 1.000 € vollständig abgerechnet und verfügbar sein. Bestände, Aufträge und Ausführungen müssen leer sein.",
+            "Prüfe die Anmeldung am Echt-Gateway (Port 4001). Der gewählte Einsatz muss vollständig abgerechnet und verfügbar sein. Bestände, Aufträge und Ausführungen müssen leer sein.",
             false,
         ),
     };
@@ -411,7 +411,7 @@ fn kontoaufgabe(d: &Dienst, schritt: crate::echtstand::Kontoschritt) -> Option<A
         )
     };
     let aktion = format!(
-        r#"<p>DepotSchlopf prüft Kontoart, Guthaben und Bestände. <strong>Keine Handelsfreigabe.</strong></p><details><summary>Umfang und Zeitpunkt</summary><p>{folge} DepotSchlopf prüft auch Aufträge und Ausführungen. Der erste erfolgreiche Abgleich richtet das Echtjournal für 1.000 € ein.</p></details><form method="post" action="{ziel}"><input type="hidden" name="t" value="{}"><input type="hidden" name="ziel" value="aufgaben"><input type="hidden" name="{name}" value="{wert}"><button type="submit">{text}</button></form>"#,
+        r#"<p>DepotSchlopf prüft Kontoart, Guthaben und Bestände. <strong>Keine Handelsfreigabe.</strong></p><details><summary>Umfang und Zeitpunkt</summary><p>{folge} DepotSchlopf prüft auch Aufträge und Ausführungen. Der normale Erstabgleich richtet 1.000 € ein. Für 10.000 € ist ein ausdrücklicher Profilwechsel nötig. Eine Einzahlung erhöht den Einsatz nicht.</p></details><form method="post" action="{ziel}"><input type="hidden" name="t" value="{}"><input type="hidden" name="ziel" value="aufgaben"><input type="hidden" name="{name}" value="{wert}"><button type="submit">{text}</button></form>"#,
         maskiere(&d.token),
     );
     Some(Aufgabe::neu(anker, titel, "Echtgeld", hinweis, aktion))

@@ -11,7 +11,7 @@ use depot_journal::{
     ibkr_auftrag::{Brokerausfall, Brokerorder, Kontrakt},
     konto::Brokerdeckung,
 };
-use depot_kern::{Cent, Datum, Rundung, TopfId, Zeitpunkt, messlatte::ibkr::LANGFRIST};
+use depot_kern::{Cent, Datum, Rundung, TopfId, Zeitpunkt};
 use depot_regelwerk::{
     GenehmigterAuftrag,
     langfrist::{self, Entscheidung, Lage},
@@ -220,7 +220,7 @@ impl Echtbroker for Sender<'_> {
 }
 
 fn verlaufswerte(stand: &Stand, tag: Datum) -> Option<(Cent, Cent)> {
-    let mut letzter = LANGFRIST.startkapital;
+    let mut letzter = stand.echtprofil()?.startkapital;
     let mut hoch = letzter;
     for (datum, text) in stand.beobachtungen() {
         if let Some(wert) = text.strip_prefix("echt-wert-v1;") {
@@ -268,13 +268,20 @@ fn entscheidung(
         .and_then(|v| v.checked_add(bargeld))
         .ok_or(STOP)?;
     let mut j = Journal::oeffnen(&s.bereich.daten().join("journal.txt")).map_err(|_| STOP)?;
-    if j.stand().letzte_kennung() != letzte_kennung
+    if j.stand().echtprofil().map(|p| p.startkapital) != Some(sender.beleg.betrag)
+        || j.stand().letzte_kennung() != letzte_kennung
         || j.stand().beobachtungen() != s.stand.beobachtungen()
         || j.stand().offene_auftraege().next().is_some()
     {
         return Err(STOP);
     }
-    let (mut entscheidung, mut grund) = langfrist::mit_grund(&lage).ok_or(STOP)?;
+    let (mut entscheidung, mut grund) = langfrist::mit_einsatz(
+        &lage,
+        sender.beleg.betrag,
+        s.stand
+            .erster_echtkauf(letzte_kennung.checked_add(1).ok_or(STOP)?),
+    )
+    .ok_or(STOP)?;
     if !s.stand.echtfenster_frei(tag) && matches!(entscheidung, Entscheidung::Auftrag(_)) {
         entscheidung = Entscheidung::Halten;
         grund = "EUNL halten. Kein Auftrag erforderlich. Auftragsfenster ausgeschöpft.";
@@ -333,6 +340,9 @@ pub fn lauf(
         };
     }
     let beleg = freigabe.ok_or(STOP)?;
+    if sitzung.stand.echtprofil().map(|p| p.startkapital) != Some(beleg.betrag) {
+        return Err(STOP);
+    }
     let details = eunl_kontrakt(&sitzung.client, daten, &b)?;
     let (markt, kontrakt) = vorpruefung::echtkurse(&sitzung.client, details.paar())
         .map_err(|_| "Kein hinreichend frischer EUNL-Kurs im Xetra-Handel.")?;

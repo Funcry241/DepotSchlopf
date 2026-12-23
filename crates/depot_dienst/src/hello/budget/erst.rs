@@ -29,7 +29,7 @@ pub(super) struct Offen {
 
 fn ziel(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Result<Ziel, &'static str> {
     let ziel = abnahme::ziel(&d.wurzel, jetzt)?;
-    if !abnahme::journal_bereit(b) {
+    if !abnahme::journal_bereit(b) || abnahme::einsatz(b) != Some(ziel.stand().betrag) {
         return Err("Echtjournal fehlt oder ein Auftrag ist noch offen.");
     }
     let programm =
@@ -100,8 +100,9 @@ fn register(d: &Dienst, b: &Bereich<Echt>) -> Result<Schluesselregister, &'stati
 fn bindung(b: &Bereich<Echt>, ziel: &Ziel, r: &Schluesselregister) -> String {
     sha256_hex(
         format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             b.konto(),
+            ziel.stand().betrag.0,
             ziel.commit,
             ziel.build,
             ziel.festschreibung,
@@ -114,9 +115,24 @@ fn bindung(b: &Bereich<Echt>, ziel: &Ziel, r: &Schluesselregister) -> String {
     )
 }
 
+fn profiltext(betrag: depot_kern::Cent) -> Option<String> {
+    use depot_kern::messlatte::ibkr::{PLAN_ECHT, VERKAUF_MAX, echtprofil, kaufprofil};
+    let p = echtprofil(betrag)?;
+    let erster = kaufprofil(betrag, true)?.ordergebuehr_max;
+    let verkauf = if p == &PLAN_ECHT {
+        VERKAUF_MAX
+    } else {
+        p.ordergebuehr_max
+    };
+    Some(format!(
+        "<p>{betrag} Startkapital · bis zu 97 % abzüglich Kosten · {} Puffer. Gebühren je Auftrag einschließlich Teilfüllungen · erster Kauf höchstens {erster}, Folgekäufe {}, Verkauf {verkauf}.</p>",
+        p.gebuehrenpuffer, p.ordergebuehr_max
+    ))
+}
+
 pub(crate) fn bedienung(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> String {
     let mut text = format!(
-        "<p>Konto {} · 1.000 € Startkapital · nur EUNL (IE00B4L5Y983). Bis zu 97 % abzüglich Kosten, ganze Stücke, EUR-Tageslimits. Der Dienst kann nach deiner Bestätigung bei aktiver Zeitplanung selbstständig kaufen und verkaufen.</p>",
+        "<p>Konto {} · nur EUNL (IE00B4L5Y983). Ganze Stücke, EUR-Tageslimits. Die Automatik kann nach deiner Bestätigung kaufen. Die Notbremse sperrt neue Käufe. Sie verkauft nicht und begrenzt keine Verluste.</p>",
         maskiere(&crate::seiten::maskierte_kontonummer(b.konto()))
     );
     let ziel = match ziel(d, b, jetzt) {
@@ -130,6 +146,10 @@ pub(crate) fn bedienung(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> Stri
             return text;
         }
     };
+    let Some(profil) = profiltext(ziel.stand().betrag) else {
+        return "Versand gesperrt. Echtprofil fehlt.".into();
+    };
+    text.push_str(&profil);
     let _ = write!(
         text,
         "<p>Storno, Füllung und Abschlussabgleich belegt. Linux und Windows geprüft im Lauf {}. Vermerk zur Dachs-Prüfung {}.</p>",

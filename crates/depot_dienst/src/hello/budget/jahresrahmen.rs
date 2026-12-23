@@ -70,10 +70,12 @@ impl Ziel {
         let tag = jetzt.frankfurt_tag().ok_or(Fehler::NichtVerfuegbar)?;
         let daten = d.wurzel.join("daten");
         let (konto, kapital) = match bereich {
-            KiKontobereich::Echt => (
-                beleg::lade_bereich(d)?.konto().to_owned(),
-                depot_kern::messlatte::ibkr::LANGFRIST.startkapital,
-            ),
+            KiKontobereich::Echt => {
+                let b = beleg::lade_bereich(d)?;
+                let kapital =
+                    depot_journal::freigaben::abnahme::einsatz(&b).ok_or(Fehler::Stand)?;
+                (b.konto().to_owned(), kapital)
+            }
             KiKontobereich::Papier => {
                 let papier = Bereich::<Papier>::laden(&daten).map_err(|_| Fehler::Papierjournal)?;
                 let konto = papier.konto();

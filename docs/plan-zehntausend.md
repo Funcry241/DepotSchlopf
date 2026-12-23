@@ -15,20 +15,23 @@ R0 hält EUNL. R1 modelliert bis zu 97 Prozent EUNL mit Modellkosten. R2 und R3 
 - R2, R2-D und R2-M erneuern die Frist nur für die ersten drei verschiedenen gültigen Ziele der jeweiligen Beratung. Weitere Ziele können freie Plätze füllen. Sie verlängern keine Frist, auch wenn ein höher platziertes Limit verfehlt wird. Die Ideenbilanz verwendet dieselbe Rangfolge und Fristregel wie R2. R3 erneuert sie bei erneuter Platzierung unter den ersten drei. Es zählen fünf weitere Börsentage ab dem ersten erreichbaren Schluss. Ein neues Kauflimit begrenzt nur den Einstieg. Ohne Bestätigung läuft die Frist weiter. Ein ausgelöster Schutzstopp bleibt bindend. Am Verkaufsschluss ist kein Rückkauf möglich.
 - R1 verwendet die 97-Prozent-Grenze. R2-E übernimmt die neue Reihenfolge und die beiden Kernkäufe. Seine eigenen Ausstiegspläne gelten weiter. Die Einzelproben und die Renditefenster der Ideenbilanz bleiben zeitlich fest.
 
-## E · Inaktiver Entwurf
+## E · Separates Echtprofil für 10.000 Euro
 
-Die Änderungen an `messlatte.rs` und `festschreibung.txt` ändern den Geldabdruck. Nach dem Merge braucht main eine neue technische v2-Abnahme. Eine bisherige YubiKey-Erstfreigabe gilt dann nicht weiter. Diese technische Abnahme ist unabhängig von der Version des Papiervergleichs.
+Prüfstand vor R30. Die Festschreibung ändert den Geldabdruck. Nach einem Merge braucht main eine neue technische v2-Abnahme. Die persönliche Freigabe am Sicherheitsschlüssel bindet den Betrag ausdrücklich. Der Versand verlangt denselben Betrag im Echtjournal. 1.000 Euro bleiben ein eigenes Profil. Andere Beträge sperren den Versand.
 
-PLAN_ECHT sieht ein EUR-Cash-Konto mit einer Position vor. Höchstens 97 Prozent EUNL und 300 Euro Puffer. Mindestorder 220 Euro, Umschichtung ab fünf Prozent. Nach dem Erstkauf höchstens 24 Orders und 40 Euro Handelskosten im Jahr. KI höchstens 1,50 Euro monatlich und 18 Euro jährlich. Gesamtgrenze 65 Euro im Jahr.
+Nur EUNL, höchstens 97 Prozent einschließlich Kosten, mindestens 300 Euro Puffer. Ganze Stücke, mindestens 220 Euro je Order. Nach dem Erstkauf höchstens 24 reguläre Orders und 40 Euro Gebühren pro Jahr. Papiervergleich und IBKR-Papierprobe laufen unverändert weiter. Die internen Papiertöpfe behalten je 400 Basispunkte.
 
-Für 9.700 Euro ergeben sich im Modell 5,10 Euro. Die geltenden 2,18 Euro reichen dafür nicht. 6,00 Euro sind ein **nicht freigegebener Vorschlag** für genau einen ersten EUNL-Kauf einschließlich aller Teilfüllungen. Kein Aufteilen. Jede Folgeorder bleibt bei höchstens 2,18 Euro. Die Modellrechnung kann keinen Auftrag versenden.
+Für 9.700 Euro ergeben sich im Modell 5,10 Euro. Vorgeschlagen sind 6,00 Euro für die erste Kaufkennung über alle Teilfüllungen hinweg, 2,18 Euro für jede weitere Kaufkennung und gesondert 6,00 Euro je Verkauf. Ein Neustart erneuert keine Grenze. Die Reserve für den ersten Kauf geht vom möglichen Anlagebetrag ab. Eine höhere gemeldete Gebühr stoppt den Abgleich. Eine bereits ausgeführte Order lässt sich dadurch nicht zurücknehmen.
 
-- Ohne Echtjournal und mit nachgewiesener Orderfreiheit wäre ein direkter Erststart mit 10.000 Euro möglich, sobald eine eigene persönliche Freigabe und ein passender Abgleich vorliegen.
-- Bei 1.000 Euro im Echtjournal ohne Order braucht es eine neue Bindung und eine gesondert geprüfte Migration. Das alte Journal bleibt erhalten. Fester Überschuss gehört weiterhin nicht zum Einsatz.
-- Mit bestehenden Orders oder unklarer Historie ist der Wechsel gesperrt. Eine spätere Aufstockung nach Handelsbeginn setzt mindestens zwölf Echtmonate und eine neue Entscheidung voraus.
-- Die IBKR-Papierprobe mit 1.000 Euro belegt nur den technischen Ablauf. Vor Aktivierung müssen verfügbare und abgerechnete Mittel, Bestand, offene Orders, Kontrakt, Kosten und Reserven für die volle Größe erneut geprüft werden.
+### Einmaliger Wechsel nach Freigabe
 
-## Prüfliste für eine spätere Aktivierung
+Die Leseautomatik vor der Einzahlung ausschalten. Beim normalen Abgleich führt ein unerwartet höherer Saldo im orderfreien Altprofil weiterhin zum Halt. Die Einzahlung erhöht den Einsatz nie. Bestehende Sperren bleiben wirksam. Abweichungen vor einem Wechsel klären.
+
+Die ausdrückliche Auswahl erfolgt mit `cargo run -p depot_sammler -- ibkr echt profil 10000`. Der Abruf verlangt übereinstimmende Brokerstände, mindestens 10.000 Euro abgerechnet und verfügbar, keine Position, Order oder gemeldete Ausführung. Ein alter Stand muss eindeutig orderfrei sein. Journal und Vermerk werden in `daten/echt/profilwechsel-10000` archiviert und geprüft. Ein abgebrochener Wechsel erfordert Prüfung vor jeder Wiederholung. Überschuss bleibt außerhalb des Einsatzes. Erst nach erneutem Abgleich, eingeschalteter Leseautomatik und neuer persönlicher Freigabe kommt ein Versand infrage.
+
+Die Automatik erzeugt keine Verkäufe. Die Notbremse sperrt neue Käufe und garantiert keine Verlustgrenze. Ein eigener Verkauf erfolgt direkt bei IBKR nach Anhalten der Automatik und Klärung offener Aufträge. Der Fremdverkauf hat keine zugehörige Versandabsicht. Der Abgleich sperrt bei Abweichung, bis der Bestand geklärt ist.
+
+## Historische Prüfliste vor dem Umbau
 
 1. Einsatz und Profilversion aus dem Journal und der signierten Erstfreigabe abgleichen. Nur neue Eröffnungen dürfen einen neuen Standard erhalten. In depot_journal insbesondere `bereich.rs:353`, `freigaben/abnahme.rs:40`, `freigaben/erstfreigabe.rs`, `stand.rs:1121` sowie Topf A und Überschuss in `ibkr_neustart.rs:154,199,312` prüfen. Alte Papier- und Echtjournale müssen wieder einlesbar bleiben.
 2. Startgeld und Wiederanlauf in `ibkr_auftrag.rs:1478` und `ibkr_auftrag/beleg/echt.rs:274` prüfen. Die Erstorder anhand ihrer dauerhaften Kennung bis zur letzten Teilfüllung verfolgen. Vorprüfung, Gebührenreserve, Versand und kumulierte Kosten in `ibkr_auftrag/beleg.rs:220` und `ibkr_auftrag/beleg/echt.rs:205` müssen dieselbe Grenze verwenden. Ein Neustart erneuert keine Erstorder.

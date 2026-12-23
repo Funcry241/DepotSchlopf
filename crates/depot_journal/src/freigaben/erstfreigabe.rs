@@ -123,7 +123,7 @@ fn bindungsdaten(bereich: &Bereich<Echt>, stand: Stand<'_>) -> Option<String> {
         || ![stand.build, stand.abnahme, stand.festschreibung]
             .iter()
             .all(|wert| hex(wert, 64))
-        || stand.betrag <= Cent::NULL
+        || depot_kern::messlatte::ibkr::echtprofil(stand.betrag).is_none()
     {
         return None;
     }
@@ -382,6 +382,10 @@ mod tests {
             },
             Stand {
                 festschreibung: &anders,
+                ..stand
+            },
+            Stand {
+                betrag: Cent(1_000_000),
                 ..stand
             },
             Stand {
