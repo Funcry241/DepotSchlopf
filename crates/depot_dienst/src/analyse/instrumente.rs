@@ -646,7 +646,7 @@ fn rundinstrument(s: &mut String, winkel: &str, offen: bool, depot: bool) {
 <text x="100" y="163" font-size="11" letter-spacing="1.5">{unten}</text></g>
 <g fill="none" stroke="#303630">
 <path d="M34 142H62M138 142H166"/>
-<g transform="translate(38 97) scale(0.24)" color="#303630">{werkzeichen}</g>
+<g class="logo-zeichen" transform="translate(38 97) scale(0.24)" color="#303630">{werkzeichen}</g>
 <path d="M56 71A57.5 57.5 0 0 1 144 71" stroke="#888e88" stroke-width="7"/>
 <path d="M56 71A57.5 57.5 0 0 1 144 71" stroke="#d7dad3" stroke-width="3"/>
 <path d="M50.2 66.2A65 65 0 0 1 149.8 66.2" stroke-width="1.3"/>"##,

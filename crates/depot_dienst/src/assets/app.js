@@ -315,9 +315,12 @@ let pflanzenSchalten = null;
   besuchsbericht();
 
   // Versteckte, rein lokale Anzeige. Verbindungswarnungen gehen immer vor.
+  // Auge und Logo pulsieren im selben Takt; beim Einschalten spricht HAL einen Satz.
   function auge(feld) {
     if (!feld?.addEventListener) { return; }
     var klicks = 0, anfang = 0, ton = null, aktiv = false, sperre = false;
+    var wurzel = document.documentElement, basis = null, runde = 0, beutelstand = {};
+    var saetze = null, stimme = null, warten = null;
     function klang() {
       if (document.hidden || !window.AudioContext) { return; }
       try {
@@ -334,6 +337,80 @@ let pflanzenSchalten = null;
         o.start(t); o.stop(t+.66);
       } catch (_) { /* Ton ist optional. */ }
     }
+    // Neu eingesetzte Teile übernehmen den Takt des Einschaltens.
+    function takt(event) {
+      if (event && !/^hal(puls|glut)$/.test(event.animationName)) { return; }
+      if (basis === null || !document.getAnimations) { return; }
+      for (var a of document.getAnimations()) {
+        if (/^hal(puls|glut)$/.test(a.animationName) && a.startTime !== basis) { a.startTime = basis; }
+      }
+    }
+    function sprache(liste) {
+      var nav = window.navigator || {};
+      for (var l of nav.languages || [nav.language]) {
+        var h = String(l || "").toLowerCase().split("-")[0];
+        if (h === "no" || h === "nn") { h = "nb"; }
+        if (liste[h]) { return h; }
+      }
+      return "la";
+    }
+    // Mischbeutel: jeder Satz einmal, nie derselbe zweimal hintereinander.
+    function naechster(sp, n) {
+      var schluessel = "depot.hal.beutel." + sp, stand = beutelstand[sp];
+      if (!stand) { try { stand = JSON.parse(window.localStorage.getItem(schluessel)); } catch (_) {} }
+      stand = stand || {};
+      var beutel = Array.isArray(stand.b) ? stand.b.filter(i => Number.isInteger(i) && i >= 0 && i < n) : [];
+      if (!beutel.length) {
+        beutel = Array.from({length:n}, (_, i) => i);
+        for (var i = n - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); [beutel[i], beutel[j]] = [beutel[j], beutel[i]]; }
+        if (n > 1 && beutel[0] === stand.z) { beutel.push(beutel.shift()); }
+      }
+      var satz = beutel.shift();
+      beutelstand[sp] = {b:beutel, z:satz};
+      try { window.localStorage.setItem(schluessel, JSON.stringify(beutelstand[sp])); } catch (_) {}
+      return satz;
+    }
+    function waehleStimme(kandidaten) {
+      var alle = window.speechSynthesis.getVoices().filter(v => v.localService);
+      for (var k of kandidaten) {
+        var passend = alle.filter(v => new RegExp("^" + k + "([-_]|$)", "i").test(v.lang));
+        if (passend.length) { return passend.find(v => /stefan|conrad|david|mark|george|guy|\bmale\b|männlich/i.test(v.name)) || passend[0]; }
+      }
+      return null;
+    }
+    function verstummen() {
+      runde++;
+      if (warten) { clearTimeout(warten); warten = null; }
+      if (stimme) { stimme = null; try { window.speechSynthesis.cancel(); } catch (_) {} }
+      feld.removeAttribute?.("data-spricht");
+    }
+    // Die Sätze werden erst beim ersten Einschalten geladen.
+    function sprechen() {
+      var nummer = runde;
+      function bereit() {
+        return nummer === runde && aktiv && !sperre && !document.hidden && feld.dataset.zustand === "gut";
+      }
+      if (!bereit() || !window.speechSynthesis || !window.SpeechSynthesisUtterance || !window.fetch) { return; }
+      saetze = saetze || window.fetch("/hal.json").then(a => a.ok ? a.json() : null).catch(() => null);
+      saetze.then(daten => {
+        if (!daten?.saetze) { saetze = null; return; }
+        if (!bereit()) { return; }
+        var sp = sprache(daten.saetze), liste = daten.saetze[sp];
+        var v = waehleStimme(daten.stimme?.[sp] || [sp]);
+        if (!v || !liste?.length) { return; }
+        // Erst brummt das Auge, dann spricht es.
+        warten = setTimeout(() => {
+          warten = null;
+          if (!bereit() || window.speechSynthesis.speaking || window.speechSynthesis.pending) { return; }
+          var text = new window.SpeechSynthesisUtterance(liste[naechster(sp, liste.length)]);
+          text.voice = v; text.lang = v.lang; text.pitch = .3; text.rate = .85;
+          text.onstart = () => { if (stimme === text) { feld.setAttribute("data-spricht", ""); } };
+          text.onend = text.onerror = () => { if (stimme === text) { stimme = null; feld.removeAttribute?.("data-spricht"); takt(); } };
+          stimme = text;
+          try { window.speechSynthesis.speak(text); } catch (_) { text.onerror(); }
+        }, 700);
+      }).catch(() => { /* Stimme ist optional. */ });
+    }
     function druck() {
       if (feld.dataset.zustand !== "gut") { return; }
       var zeit = Date.now();
@@ -343,14 +420,31 @@ let pflanzenSchalten = null;
       aktiv = !aktiv;
       feld.toggleAttribute("data-auge", aktiv);
       feld.setAttribute("aria-pressed", String(aktiv));
-      if (aktiv) { klang(); }
-      else { ton?.close().catch(() => {}); ton = null; }
+      wurzel?.toggleAttribute("data-hal", aktiv);
+      if (aktiv) {
+        basis = document.timeline?.currentTime ?? null;
+        // Nur neu gestartete Animationen synchronisieren, keine DOM-Überwachung.
+        document.addEventListener?.("animationstart", takt);
+        window.requestAnimationFrame?.(() => takt());
+        klang(); sprechen();
+      } else {
+        document.removeEventListener?.("animationstart", takt); basis = null;
+        verstummen();
+        ton?.close().catch(() => {}); ton = null;
+      }
     }
     feld.addEventListener("click", druck);
     feld.addEventListener("keydown", e => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!e.repeat) { druck(); } }
     });
+    document.addEventListener?.("visibilitychange", () => {
+      if (aktiv && document.hidden) {
+        verstummen();
+        ton?.close().catch(() => {}); ton = null;
+      }
+    });
     return function(gesperrt) {
+      if (aktiv && gesperrt && !sperre) { verstummen(); }
       if (aktiv && gesperrt && !sperre && feld.dataset.zustand === "gut") { klang(); }
       sperre = gesperrt;
     };
