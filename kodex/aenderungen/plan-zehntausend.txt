@@ -20,3 +20,4 @@ crates/depot_sim/src/schattenkandidaten.rs
 docs/messpaket-p1.md
 docs/plan-zehntausend.md
 kodex/festschreibung.txt
+kodex/freigaben/plan-zehntausend.txt
