@@ -14,15 +14,31 @@ pub(crate) fn zeile(
     jetzt: Zeitpunkt,
     ende: Option<Datum>,
 ) -> String {
-    let ergebnis =
-        fenster(archiv, jetzt, ende).and_then(|(von, bis)| rechne(stand, zeilen, von, bis));
+    let fenster = fenster(archiv, jetzt, ende);
+    let ergebnis = fenster.and_then(|(von, bis)| rechne(stand, zeilen, von, bis));
     match ergebnis {
         Ok(text) => format!("{TITEL} · {text}"),
+        Err(_)
+            if let Ok((von, bis)) = fenster
+                && let Some(tag) = fehlender_abschluss(stand, von, bis) =>
+        {
+            format!("{TITEL} · offen · Abschluss vom {} fehlt.", datum_text(tag))
+        }
         Err(e) => format!(
             "{TITEL} · offen · {}",
             e.trim().trim_start_matches("Nettovorsprung offen. ")
         ),
     }
+}
+
+fn fehlender_abschluss(stand: &Stand, mut tag: Datum, bis: Datum) -> Option<Datum> {
+    while tag <= bis {
+        if depot_kern::liste::handelstag(tag) && stand.schlussbeleg(tag).is_none() {
+            return Some(tag);
+        }
+        tag = tag.plus_tage(1)?;
+    }
+    None
 }
 
 fn fenster(
@@ -56,6 +72,34 @@ fn fenster(
     Ok((von, bis))
 }
 
+fn eckwerte(
+    punkte: impl Iterator<Item = (Datum, Option<Cent>, bool)>,
+    von: Datum,
+    bis: Datum,
+) -> Result<(Cent, Cent, u64), &'static str> {
+    let (mut start, mut ende, mut tage) = (None, None, 0_u64);
+    for (tag, wert, ersatz) in punkte {
+        if tag == von || tag == bis {
+            if ersatz {
+                return Err("Ersatzkurs am Anfang oder Ende.");
+            }
+            if tag == von {
+                start = wert;
+            } else {
+                ende = wert;
+            }
+        }
+        if tag > von && tag <= bis && Boerse::Xetra.handelstag(tag) {
+            tage = tage.checked_add(1).ok_or(FEHLER)?;
+        }
+    }
+    Ok((
+        start.ok_or("Startwert fehlt.")?,
+        ende.ok_or("Letzter Xetra-Abschluss fehlt.")?,
+        tage,
+    ))
+}
+
 fn rechne(
     stand: &Stand,
     zeilen: &[(Art, String)],
@@ -64,18 +108,13 @@ fn rechne(
 ) -> Result<String, &'static str> {
     let liste = depot_kern::liste::beobachtungsliste().map_err(|_| "Beobachtungsliste fehlt.")?;
     let punkte = depotverlauf(stand, &liste);
-    let mut tage = 0_u64;
-    for p in punkte.iter().filter(|p| (von..=bis).contains(&p.tag)) {
-        if p.gesamt.is_none() || !p.ersatz.is_empty() {
-            return Err("Lücken oder Ersatzkurse im Depotverlauf.");
-        }
-        if p.tag > von && Boerse::Xetra.handelstag(p.tag) {
-            tage = tage.checked_add(1).ok_or(FEHLER)?;
-        }
-    }
-    let wert = |tag| punkte.iter().find(|p| p.tag == tag)?.gesamt;
-    let start = wert(von).ok_or("Startwert fehlt.")?;
-    let ende = wert(bis).ok_or("Letzter Xetra-Abschluss fehlt.")?;
+    let (start, ende, tage) = eckwerte(
+        punkte
+            .iter()
+            .map(|p| (p.tag, p.gesamt, !p.ersatz.is_empty())),
+        von,
+        bis,
+    )?;
     let kosten = stand
         .ki()
         .kosten_im_bereich(zeilen, von, bis, Some(KiKontobereich::Papier))
@@ -144,6 +183,26 @@ fn jahresquote(kosten: Cent, start: Cent, tage: u64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nur_die_beiden_eckwerte_brauchen_echte_kurse() -> Result<(), String> {
+        let von = Datum::lies("2026-12-18").ok_or("Tag")?;
+        let mo = Datum::lies("2026-12-21").ok_or("Tag")?;
+        let di = Datum::lies("2026-12-22").ok_or("Tag")?;
+        let bis = Datum::lies("2026-12-23").ok_or("Tag")?;
+        let punkte = [
+            (von, Some(Cent(100)), false),
+            (mo, Some(Cent(90)), true),
+            (di, None, false),
+            (bis, Some(Cent(110)), false),
+        ];
+        let werte = |a, b| eckwerte(punkte.into_iter(), a, b);
+        assert_eq!(werte(von, bis), Ok((Cent(100), Cent(110), 3)));
+        for (a, b) in [(von, mo), (von, di), (mo, bis), (di, bis)] {
+            assert!(werte(a, b).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn abschlussgrenzen_und_stoppmeldung() -> Result<(), String> {
