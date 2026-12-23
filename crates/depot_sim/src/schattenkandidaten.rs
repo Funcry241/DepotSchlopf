@@ -22,6 +22,7 @@ pub use kaufthese::Kaufthese;
 
 /// Eigener, versionierter Beleg für die simulierte Nachrechnung. Er ist keine Order.
 pub const BELEG: &str = "Schattenkandidat";
+const BESTAND: &str = "Vergleichsziel";
 const BERATUNG: &str = "Schattenberatung";
 const PHASE: &str = "Schattenphase";
 const SIGNAL: &str = "Schattensignal";
@@ -257,6 +258,44 @@ pub fn kandidaten(stand: &Stand) -> Vec<Kandidat> {
         .collect()
 }
 
+/// Positive Ziele ohne Zukauf sind nur für den neuen Vergleich bestimmt.
+/// Die echten Kandidaten und das Lernen behalten ihre bisherige Bedeutung.
+pub(crate) fn vergleichsziele(stand: &Stand) -> Vec<Kandidat> {
+    let Some(ab) = crate::papiervergleich::auftragswechsel(stand) else {
+        return kandidaten(stand);
+    };
+    stand
+        .begruendungen()
+        .iter()
+        .filter(|(tag, wer, _)| wer == BELEG || (wer == BESTAND && *tag >= ab))
+        .filter_map(|(tag, _, text)| Kandidat::lies(*tag, text))
+        .map(|mut k| {
+            if k.tag >= ab {
+                let g = Grenzen::standard();
+                k.stueck = k.limit.and_then(|limit| {
+                    let kapital = crate::papiervergleich::START;
+                    let ziel =
+                        Preis::aus_cent(kapital.anteil_bp_ab(crate::papiervergleich::GEWICHT)?)?;
+                    modell_stueck(&g, ziel, kapital, limit)
+                });
+                let erwartung = k.kaufkalkulation.and_then(|a| a.erwartung_brutto_bp);
+                k.kaufkalkulation = Some(Kaufkalkulation {
+                    erwartung_brutto_bp: erwartung,
+                    modellkosten_bp: (|| {
+                        let volumen = k.limit?.mal_stueck(k.stueck?)?;
+                        crate::kostenhuerde::gesamt_bp(
+                            volumen,
+                            g.gebuehren().fuer(volumen)?,
+                            Some(boerse_von(&k.isin)?),
+                        )
+                    })(),
+                });
+            }
+            k
+        })
+        .collect()
+}
+
 pub fn kaufthesen(stand: &Stand) -> BTreeMap<Kandidatenkennung, Kaufthese> {
     let mut thesen = BTreeMap::new();
     for (tag, _, text) in stand
@@ -388,7 +427,8 @@ pub(crate) fn belege_erstmeinung(
         return Ok(());
     }
     let belege: Vec<_> = zuletzt
-        .take_while(|(tag, wer, _)| *tag == datum && wer == BELEG)
+        .take_while(|(tag, wer, _)| *tag == datum && (wer == BELEG || wer == BESTAND))
+        .filter(|(_, wer, _)| wer == BELEG)
         .filter_map(|(_, _, text)| Kandidat::lies(datum, text))
         .filter(|k| k.lauf == Some(lauf) && k.topf == topf && k.phase == Phase::Erstmeinung)
         .filter_map(|k| {
@@ -642,8 +682,9 @@ fn belege_kaeufe(
             let gesamt = Preis::aus_cent(topfwert?.mal_bp(ziel_bp, Rundung::Ab)?)?;
             gesamt.checked_sub(kurs.mal_stueck_exakt(topf.stueck(isin))?)
         })();
-        // Ein bestätigter Bestand ohne Erhöhung ist kein neues Kaufziel.
-        if ziel.is_some_and(|ziel| ziel <= Preis::NULL) {
+        let gehalten = ziel.is_some_and(|ziel| ziel <= Preis::NULL);
+        if gehalten && (phase != Phase::Gemeinsam && phase != Phase::Erstmeinung || lauf.is_none())
+        {
             continue;
         }
         let abstand = vorschlag
@@ -657,7 +698,9 @@ fn belege_kaeufe(
         let limit = kurs
             .and_then(|kurs| kurs.mal_bp(BP_GANZ.checked_add(abstand)?, Rundung::Ab))
             .filter(|limit| *limit > Cent::NULL);
-        let stueck = if z.universum.handelbar(isin, grenzen) {
+        let stueck = if gehalten {
+            None
+        } else if z.universum.handelbar(isin, grenzen) {
             ziel.zip(frei)
                 .zip(limit)
                 .and_then(|((ziel, frei), limit)| modell_stueck(grenzen, ziel, frei, limit))
@@ -701,8 +744,12 @@ fn belege_kaeufe(
             bereit_ab,
             kaufkalkulation,
         };
-        j.begruende(z.tag.datum, BELEG, &kandidat.text())
-            .map_err(journal)?;
+        j.begruende(
+            z.tag.datum,
+            if gehalten { BESTAND } else { BELEG },
+            &kandidat.text(),
+        )
+        .map_err(journal)?;
     }
     Ok(())
 }
@@ -796,21 +843,19 @@ mod tests {
             beende(&mut j, tag.datum, lauf).map_err(|e| format!("{e:?}"))?;
             let wiederholung = beginne(&mut j, &zyklus).map_err(|e| format!("{e:?}"))?;
             assert_ne!(lauf, wiederholung);
+            let mut gehalten = topf.clone();
+            gehalten.setze_bestand(telekom.clone(), 150);
+            let mut ziel = vorschlag.clone();
+            ziel.zielgewichte_bp = BTreeMap::from([(telekom.clone(), 3500)]);
+            j.begruende(tag.datum, "Papiertag", crate::papiervergleich::WECHSEL)
+                .map_err(fehler)?;
+            belege(&mut j, &zyklus, Phase::Gemeinsam, &gehalten, Some(&ziel))
+                .map_err(|e| format!("{e:?}"))?;
+            beende(&mut j, tag.datum, wiederholung).map_err(|e| format!("{e:?}"))?;
             drop(j);
             let j = Journal::oeffnen(&pfad).map_err(fehler)?;
             pruefe_kaufkalkulation(j.stand(), &telekom, &ohne_kurs, lauf, bereit)?;
-            let phasen = phasenbelege(j.stand());
-            assert_eq!(phasen.len(), 3);
-            assert!(
-                phasen
-                    .iter()
-                    .any(|p| p.phase == Phase::Gemeinsam && Some(p.lauf) == lauf)
-            );
-            let abgeschlossen = beratungslaeufe(j.stand());
-            assert_eq!(abgeschlossen.len(), 1);
-            assert_eq!(abgeschlossen.first().map(|l| l.lauf), lauf);
-            assert!(j.stand().auftraege().is_empty());
-            assert!(j.stand().ki().buchungen().is_empty());
+            pruefe_bestand(j.stand(), &telekom, lauf, wiederholung);
             Ok(())
         };
         let ergebnis = test();
@@ -818,6 +863,34 @@ mod tests {
         ergebnis
     }
 
+    fn pruefe_bestand(
+        stand: &Stand,
+        telekom: &Isin,
+        lauf: Option<usize>,
+        wiederholung: Option<usize>,
+    ) {
+        let phasen = phasenbelege(stand);
+        assert_eq!(phasen.len(), 4);
+        assert!(!kandidaten(stand).iter().any(|k| k.lauf == wiederholung));
+        let ideen = vergleichsziele(stand)
+            .into_iter()
+            .filter(|k| k.phase == Phase::Gemeinsam)
+            .collect::<Vec<_>>();
+        assert_eq!(ideen.len(), 1);
+        assert!(ideen.iter().any(|k| &k.isin == telekom
+            && k.stueck.is_some_and(|n| n > 0)
+            && k.kaufkalkulation.and_then(|a| a.modellkosten_bp).is_some()));
+        assert!(
+            phasen
+                .iter()
+                .any(|p| p.phase == Phase::Gemeinsam && Some(p.lauf) == lauf)
+        );
+        let abgeschlossen = beratungslaeufe(stand);
+        assert_eq!(abgeschlossen.len(), 2);
+        assert_eq!(abgeschlossen.first().map(|l| l.lauf), lauf);
+        assert!(stand.auftraege().is_empty());
+        assert!(stand.ki().buchungen().is_empty());
+    }
     fn pruefe_kaufkalkulation(
         stand: &Stand,
         telekom: &Isin,

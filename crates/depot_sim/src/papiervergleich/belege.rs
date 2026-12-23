@@ -9,7 +9,7 @@ use depot_kern::{
 };
 
 use super::{Kauf, RECHNUNG};
-use crate::schattenkandidaten::{Kandidat, Phase, beratungslaeufe, kandidaten, phasenbelege};
+use crate::schattenkandidaten::{Kandidat, Phase, beratungslaeufe, phasenbelege, vergleichsziele};
 
 // Beide Auswahlverfahren erhalten dieselbe Größe und Frist. Die individuelle
 // Stückzahl im 10.000-Euro-Papierdepot ist nicht auf den Versuch übertragbar.
@@ -19,9 +19,10 @@ pub(super) fn auswahl(reihe: &'static str, isin: Isin, limit: Cent) -> Kauf {
     Kauf {
         reihe,
         isin,
-        gewicht: 3_333,
+        gewicht: super::GEWICHT,
         limit,
         dauer: FRIST,
+        verlaengert: true,
         stopp: Some(Grenzen::standard().stopp_min_bp()),
     }
 }
@@ -62,11 +63,16 @@ impl Belege {
         b
     }
 
-    pub fn neu(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Self {
+    pub(super) fn fuer_versuch(
+        stand: &Stand,
+        start: Datum,
+        jetzt: Zeitpunkt,
+        archiv: bool,
+    ) -> Self {
         let mut b = Self::preisstand(stand, start, jetzt);
         b.kosten_erfassen(stand, start, None);
         match beobachtungsliste() {
-            Ok(werte) => b.vorschlaege(stand, start, jetzt, &als_universum(&werte)),
+            Ok(werte) => b.vorschlaege(stand, start, jetzt, &als_universum(&werte), archiv),
             Err(_) => {
                 b.luecken.insert(start, "Beobachtungsliste fehlt".into());
             }
@@ -150,10 +156,11 @@ impl Belege {
         start: Datum,
         jetzt: Zeitpunkt,
         universum: &Universum,
+        archiv: bool,
     ) {
-        let (tage, ideen) = gemeinsame_ideen(stand, start);
-        for k in ideen {
-            match forschung(&k, universum) {
+        let (tage, ideen) = beschluesse(stand, start, universum, archiv);
+        for (k, pruefung) in ideen {
+            match pruefung {
                 Ok((bereit, kauf)) if bereit <= jetzt => self.einplanen(bereit, kauf),
                 Ok(_) => (),
                 Err(grund) => self
@@ -190,7 +197,20 @@ impl Belege {
     }
 }
 
-pub(super) fn gemeinsame_ideen(stand: &Stand, start: Datum) -> (BTreeSet<Datum>, Vec<Kandidat>) {
+pub(super) fn gemeinsame_ideen(
+    stand: &Stand,
+    start: Datum,
+    universum: &Universum,
+) -> Vec<super::bestaetigung::Ziel> {
+    beschluesse(stand, start, universum, false).1
+}
+
+fn beschluesse(
+    stand: &Stand,
+    start: Datum,
+    universum: &Universum,
+    archiv: bool,
+) -> (BTreeSet<Datum>, Vec<super::bestaetigung::Ziel>) {
     let laeufe: BTreeSet<_> = beratungslaeufe(stand)
         .into_iter()
         .filter(|l| l.tag >= start)
@@ -201,7 +221,12 @@ pub(super) fn gemeinsame_ideen(stand: &Stand, start: Datum) -> (BTreeSet<Datum>,
         .filter(|p| p.phase == Phase::Gemeinsam && laeufe.contains(&(p.tag, p.lauf)))
         .map(|p| (p.tag, p.lauf, p.topf))
         .collect();
-    let ideen = kandidaten(stand)
+    let quelle = if archiv {
+        crate::schattenkandidaten::kandidaten(stand)
+    } else {
+        vergleichsziele(stand)
+    };
+    let ideen = quelle
         .into_iter()
         .filter(|k| {
             k.phase == Phase::Gemeinsam
@@ -210,6 +235,7 @@ pub(super) fn gemeinsame_ideen(stand: &Stand, start: Datum) -> (BTreeSet<Datum>,
         })
         .collect();
 
+    let ideen = super::bestaetigung::ordne(ideen, universum, archiv);
     (gemeinsam.iter().map(|t| t.0).collect(), ideen)
 }
 
@@ -389,7 +415,7 @@ mod tests {
             kurse(&mut j, folge, false)?;
             let bis = Zeitpunkt::frankfurt(folge, 23, 0, 0).ok_or("Zeit")?;
             pruefe_einzel(j.stand(), tag, folge, bis)?;
-            let b = Belege::neu(j.stand(), tag, bis);
+            let b = Belege::fuer_versuch(j.stand(), tag, bis, false);
             assert!(b.ohne_rang.is_empty(), "{:?}", b.gruende);
             assert!(!b.kaeufe.contains_key(&tag));
             let kaeufe = b.kaeufe.get(&folge).ok_or("Keine Käufe")?;

@@ -72,7 +72,7 @@ pub(super) fn anhaengen(s: &mut String, stand: &Stand, von: Datum, bis: Datum, j
 
 fn schreibe(s: &mut String, ideen: Vec<Idee>) {
     s.push_str("\n### Was bewirken Limit, Zeitpunkt und Titelauswahl?\n\n\
-        Jede Zeile beginnt einzeln mit 1.000 € und 33,33 % Kaufziel. Stückzahl und Kostenhürde gelten am Limit. \
+        Jede Zeile beginnt einzeln mit 10.000 € und 33,33 % Kaufziel. Stückzahl und Kostenhürde gelten am Limit. \
         Die Hürde in Basispunkten (bp) enthält beide Ordergebühren und den Modellspread bei gleichem Volumen. Die Erwartung vor Kosten stammt aus dem ursprünglichen Plan. Erreicht sie höchstens die Kostenhürde, zeigt die Einzelprobe auch das Ergebnis beim Auslassen des Kaufs. \
         Ergebnis nach Handelskosten bis zum fünften folgenden Börsenschluss mit demselben Schutzstopp. \
         Die KI-Kosten gehören einmalig ins laufende Depot. Die Einzelproben dürfen nicht addiert werden und ändern das Urteil nicht.\n\n\

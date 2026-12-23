@@ -1,15 +1,15 @@
 //! Rein lokale Nebenrechnung. Keine Aufträge, keine Speicherung.
 use super::{
     BTreeMap, Belege, Bilanz, Cent, Datum, Depot, Grenzen, Isin, Messung, Rundung, START, Stand,
-    XETRA, kosten, offen,
+    XETRA, kosten, offen, plan,
 };
 use crate::{
     positionskauf::{Ausstiegsplan, Kursziel},
     schattenkandidaten::{self as sk, Kandidat, Phase},
 };
 use depot_journal::{KiZweck, ki_einstellungen::KiKontobereich};
-use depot_kern::{Preis, liste::papierorder_schluss, messlatte::ibkr::PAPIER_LANGFRIST as P};
-use depot_regelwerk::langfrist::{self, Entscheidung, Lage};
+use depot_kern::{Preis, liste::papierorder_schluss, messlatte::ibkr::PLAN_PAPIER as P};
+use depot_regelwerk::langfrist::Lage;
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -41,14 +41,15 @@ fn laufkosten(stand: &Stand, lauf: &sk::Beratungslauf) -> Option<Cent> {
     belegt.then_some(summe)
 }
 
-fn blicke(stand: &Stand, von: Datum, bis: Datum) -> BTreeMap<Datum, Vec<Blick>> {
+fn blicke(stand: &Stand, von: Datum, bis: Datum) -> Option<BTreeMap<Datum, Vec<Blick>>> {
     let phasen: BTreeSet<_> = sk::phasenbelege(stand)
         .into_iter()
         .filter(|p| p.phase == Phase::Gemeinsam)
         .map(|p| (p.tag, p.lauf))
         .collect();
     let mut ideen = BTreeMap::new();
-    for k in super::belege::gemeinsame_ideen(stand, von).1 {
+    let u = depot_kern::liste::als_universum(&depot_kern::liste::beobachtungsliste().ok()?);
+    for (k, _) in super::belege::gemeinsame_ideen(stand, von, &u) {
         if let Some(l) = k.lauf {
             ideen.entry((k.tag, l)).or_insert_with(Vec::new).push(k);
         }
@@ -68,7 +69,7 @@ fn blicke(stand: &Stand, von: Datum, bis: Datum) -> BTreeMap<Datum, Vec<Blick>> 
             kosten: laufkosten(stand, &l),
         });
     }
-    tage
+    Some(tage)
 }
 
 #[derive(Default)]
@@ -76,11 +77,34 @@ struct Zaehler {
     erst: u8,
     jahr: BTreeMap<u16, u8>,
     abgelehnt: usize,
+    erster: Option<Datum>,
+    letzter: Option<Datum>,
+    im_monat: u8,
 }
 impl Zaehler {
     fn frei(&self, tag: Datum) -> u8 {
         P.orders_je_jahr_max_ohne_erstkauf
             .saturating_sub(self.jahr.get(&tag.jahr()).copied().unwrap_or_default())
+    }
+    fn kauf_im_plan(&mut self, tag: Datum, erst: bool, reserve: u8) -> bool {
+        let startmonat = self
+            .erster
+            .is_none_or(|d| (d.jahr(), d.monat()) == (tag.jahr(), tag.monat()));
+        if self.letzter == Some(tag)
+            || (startmonat && self.im_monat >= P.orders_im_ersten_monat_max)
+        {
+            self.abgelehnt = self.abgelehnt.saturating_add(1);
+            return false;
+        }
+        if !self.kauf(tag, erst, reserve) {
+            return false;
+        }
+        self.erster.get_or_insert(tag);
+        self.letzter = Some(tag);
+        if startmonat {
+            self.im_monat = self.im_monat.saturating_add(1);
+        }
+        true
     }
     fn kauf(&mut self, tag: Datum, erst: bool, reserve: u8) -> bool {
         let start = erst && self.erst < P.erstkauforders_max;
@@ -147,6 +171,7 @@ impl Schatten {
     }
 
     fn kern(&mut self, b: &Belege, tag: Datum, id: &Isin) -> Option<bool> {
+        let kapital = START;
         let d = &mut self.depot;
         let kurs = b.schluss(id, tag).ok()?;
         let g = Grenzen::standard();
@@ -164,13 +189,12 @@ impl Schatten {
             hochstand: d.hoch,
             letzte_kennung: 0,
         };
-        let max = START
+        let max = kapital
             .min(d.vortag)
             .anteil_bp_ab(i64::from(P.etf_anteil_max_bp))?;
-        let n = match langfrist::entscheide(&lage)? {
-            Entscheidung::Halt => return Some(false),
-            Entscheidung::Halten => return Some(true),
-            Entscheidung::Auftrag(a) => a.auftrag().stueck,
+        let n = match plan::papierkern(&lage, max)? {
+            plan::Kern::Stueck(n) => n,
+            plan::Kern::Halt => return Some(false),
         };
         let platz = max.checked_sub(brief.mal_stueck(bestand)?)?.max(Cent::NULL);
         let n = n.min(u64::try_from(platz.0.checked_div(brief.0)?).ok()?);
@@ -179,7 +203,9 @@ impl Schatten {
             .saturating_sub(u8::from(bestand > 0));
         if (bestand > 0 || d.positionen.len() < usize::from(P.positionen_max))
             && brief.mal_stueck(n)? >= P.mindestorder
-            && self.orders.kauf(tag, self.bilanz.kauf == 0, reserve)
+            && self
+                .orders
+                .kauf_im_plan(tag, self.bilanz.kauf == 0, reserve)
         {
             d.kaufe(tag, id, brief, n, 0, None)?;
         }
@@ -187,6 +213,7 @@ impl Schatten {
     }
 
     fn aktie(&mut self, markt: &Belege, tag: Datum, idee: &Kandidat) -> Option<()> {
+        let kapital = START;
         let depot = &mut self.depot;
         if !erlaubt(&idee.isin)
             || depot.positionen.contains_key(&idee.isin)
@@ -201,11 +228,12 @@ impl Schatten {
         if brief > limit {
             return Some(());
         }
-        let max = START
+        let max = kapital
             .min(depot.vortag)
             .anteil_bp_ab(i64::from(P.aktienanteil_max_bp))?;
         let rest = max.checked_sub(aktienwert(depot, markt, tag)?)?;
-        let frei = depot.frei(tag)?.checked_sub(P.gebuehrenpuffer)?;
+        let puffer = P.gebuehrenpuffer;
+        let frei = depot.frei(tag)?.checked_sub(puffer)?;
         if frei < P.mindestorder || rest < P.mindestorder {
             return Some(());
         }
@@ -217,7 +245,10 @@ impl Schatten {
         let reserve = u8::try_from(depot.positionen.keys().filter(|i| erlaubt(i)).count())
             .ok()?
             .checked_add(1)?;
-        if !self.orders.kauf(tag, self.bilanz.kauf == 0, reserve) {
+        if !self
+            .orders
+            .kauf_im_plan(tag, self.bilanz.kauf == 0, reserve)
+        {
             return Some(());
         }
         depot.kaufe(
@@ -283,9 +314,10 @@ fn variante(abstand: Cent, handel: Cent, ki: Cent, n: usize) -> Option<String> {
 
 pub(super) fn messen(stand: &Stand, m: &Messung, b: &Belege) -> Option<String> {
     let ende = m.tage.last()?;
-    let mut tage = blicke(stand, m.start, ende.tag);
-    let etf = Isin::neu(P.etf_isin).ok()?;
     let mut s = Schatten::default();
+    let basis = ende.halten.netto;
+    let mut tage = blicke(stand, m.start, ende.tag)?;
+    let etf = Isin::neu(P.etf_isin).ok()?;
     let mut wochen = BTreeSet::new();
     let mut monate = BTreeSet::new();
     let mut ki = Some(Cent::NULL);
@@ -324,7 +356,7 @@ pub(super) fn messen(stand: &Stand, m: &Messung, b: &Belege) -> Option<String> {
     let budget = P
         .ki_budget_monat_gemeinsam
         .mal_stueck(u64::try_from(monate.len()).ok()?)?;
-    let abstand = s.depot.vortag.checked_sub(ende.halten.netto)?;
+    let abstand = s.depot.vortag.checked_sub(basis)?;
     let rechnung = |c| variante(abstand, s.bilanz.summe()?, c, m.tage.len());
     let orders = s.bilanz.kauf.checked_add(s.bilanz.verkauf)?;
     Some(format!(
@@ -343,6 +375,18 @@ pub(super) fn messen(stand: &Stand, m: &Messung, b: &Belege) -> Option<String> {
 mod tests {
     use super::*;
     use depot_kern::TopfId;
+    #[test]
+    fn neuer_plan_begrenzt_den_ersten_monat() -> Result<(), String> {
+        let d = Datum::neu(2026, 12, 1).ok_or("Tag")?;
+        let mut z = Zaehler::default();
+        assert!(z.kauf_im_plan(d, true, 0));
+        assert!(!z.kauf_im_plan(d, true, 0));
+        assert!(z.kauf_im_plan(d.plus_tage(1).ok_or("Tag")?, false, 0));
+        assert!(!z.kauf_im_plan(d.plus_tage(2).ok_or("Tag")?, false, 0));
+        assert!(z.kauf_im_plan(d.plus_tage(35).ok_or("Tag")?, false, 0));
+        Ok(())
+    }
+
     #[test]
     fn budget_und_erstkauf() -> Result<(), String> {
         let d = Datum::neu(2026, 12, 18).ok_or("Datum")?;
@@ -423,11 +467,11 @@ mod tests {
         let netto = |ki| variante(Cent(500), Cent(200), Cent(ki), 250).unwrap_or_default();
         assert_eq!(
             netto(10),
-            "4,90 € gegen R0 · KI 0,10 € · Kosten 2,10 € · 0,21 % p.a."
+            "4,90 € gegen R0 · KI 0,10 € · Kosten 2,10 € · 0,03 % p.a."
         );
         assert_eq!(
             netto(150),
-            "3,50 € gegen R0 · KI 1,50 € · Kosten 3,50 € · 0,35 % p.a."
+            "3,50 € gegen R0 · KI 1,50 € · Kosten 3,50 € · 0,04 % p.a."
         );
         Ok(())
     }

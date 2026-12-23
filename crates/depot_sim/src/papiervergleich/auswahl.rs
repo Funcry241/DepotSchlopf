@@ -129,15 +129,15 @@ pub fn vergleichen(
         markt: Belege::preisstand(stand, von, jetzt),
         bis,
     };
-    let (_, kandidaten) = belege::gemeinsame_ideen(stand, von);
+    let kandidaten = belege::gemeinsame_ideen(stand, von, &universum);
     let mut tage = BTreeMap::new();
     let mut zeilen = Vec::new();
-    for k in kandidaten.into_iter().filter(|k| k.tag <= bis) {
+    for (k, pruefung) in kandidaten.into_iter().filter(|(k, _)| k.tag <= bis) {
         let rang = tage
             .entry(k.tag)
             .or_insert_with(|| belege::rangdaten(stand, &universum, k.tag));
         let ergebnis = (|| -> Result<Vergleich, String> {
-            let (bereit, original) = belege::forschung(&k, &universum)?;
+            let (bereit, original) = pruefung?;
             let (wissen, kurse, spitze) = rang.as_ref().map_err(|e| *e)?;
             if bereit < *wissen || bereit > jetzt || wissen.frankfurt_tag() != Some(k.tag) {
                 return Err("Zeitfolge der Beratung offen".into());
@@ -213,13 +213,13 @@ mod tests {
         let jetzt = zeit(10, 12)?;
         let option = |wer, limit| f.probe(&belege::auswahl(wer, isin.clone(), Cent(limit)), jetzt);
         let idee = option("R2", 10_150)?;
-        assert_eq!(idee.stueck, 3);
-        // Brief 101,21 €, Geld 101,09 €, drei Stück und zweimal 1,50 € Gebühr.
+        assert_eq!(idee.stueck, 32);
+        // Brief 101,21 €, Geld 101,09 €, 32 Stück und zweimal 1,87 € Gebühr.
         assert_eq!(
             idee.ausgang,
             Ausgang::Verkauft {
                 tag: tag(17)?,
-                netto: Cent(-336)
+                netto: Cent(-758)
             }
         );
         let standard = option("R2", 10_100)?;
@@ -238,10 +238,10 @@ mod tests {
         let spaet = f.probe(&k, Boerse::Xetra.schluss(tag(10)?).ok_or(RECHNUNG)?)?;
         assert_eq!(frueh.einstieg, tag(10)?);
         assert_eq!(spaet.einstieg, tag(11)?);
-        assert_eq!(spaet.stueck, 12);
-        assert_eq!(spaet.kosten_bp, Some(101));
+        assert_eq!(spaet.stueck, 121);
+        assert_eq!(spaet.kosten_bp, Some(22));
         let mut teuer = k;
-        teuer.limit = Cent(40_000);
+        teuer.limit = Cent(400_000);
         let ausgelassen = f.probe(&teuer, zeit(10, 10)?)?;
         assert_eq!((ausgelassen.stueck, ausgelassen.kosten_bp), (0, None));
         assert!(matches!(ausgelassen.ausgang, Ausgang::Bar(_)));
@@ -267,7 +267,7 @@ mod tests {
             f.probe(&k, jetzt)?.ausgang,
             Ausgang::Verkauft {
                 tag: tag(14)?,
-                netto: Cent(-330)
+                netto: Cent(-711)
             }
         );
         Ok(())

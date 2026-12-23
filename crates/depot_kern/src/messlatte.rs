@@ -298,6 +298,66 @@ pub mod ibkr {
         erstkauforders_max: 1,
         ..PAPIER_LANGFRIST
     };
+    /// Ausschließlich für neue Modellrechnungen. Bestehende Belege bleiben an LANGFRIST gebunden.
+    pub const PLAN_PAPIER: Profil = Profil {
+        startkapital: Cent(1_000_000),
+        langfrist: Cent(1_000_000),
+        gebuehrenpuffer: Cent(30_000),
+        handelsbudget_jahr_ohne_erstkauf_bp: 40,
+        ki_und_gebuehrenbudget_jahr_bp: 65,
+        ..PAPIER_LANGFRIST
+    };
+
+    /// Inaktives Zielprofil. Keine Übernahme einer früheren Erstfreigabe.
+    pub const PLAN_ECHT: Profil = Profil {
+        startkapital: PLAN_PAPIER.startkapital,
+        langfrist: PLAN_PAPIER.langfrist,
+        gebuehrenpuffer: PLAN_PAPIER.gebuehrenpuffer,
+        handelsbudget_jahr_ohne_erstkauf_bp: PLAN_PAPIER.handelsbudget_jahr_ohne_erstkauf_bp,
+        ki_und_gebuehrenbudget_jahr_bp: PLAN_PAPIER.ki_und_gebuehrenbudget_jahr_bp,
+        ..LANGFRIST
+    };
+    /// Technische Vorprüfung ohne Verbindung zu Journal, Freigabe oder Versand.
+    #[derive(Debug, Clone, Copy)]
+    pub struct Entwurf {
+        pub erstkauf_gebuehr_vorgeschlagen: Cent,
+        pub erstkauf_freigegeben: bool,
+    }
+
+    pub const ENTWURF: Entwurf = Entwurf {
+        erstkauf_gebuehr_vorgeschlagen: Cent(600),
+        erstkauf_freigegeben: false,
+    };
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Vorbereitung {
+        Neu,
+        NeueBindungNoetig,
+        Gesperrt,
+    }
+
+    /// Unbelegte Historie, ausstehende Aufträge und frühere Orders sperren den Übergang.
+    pub fn vorbereiten(journal: Option<Cent>, orderfrei_belegt: bool) -> Vorbereitung {
+        match journal {
+            None if orderfrei_belegt => Vorbereitung::Neu,
+            Some(betrag) if orderfrei_belegt && betrag == LANGFRIST.startkapital => {
+                Vorbereitung::NeueBindungNoetig
+            }
+            _ => Vorbereitung::Gesperrt,
+        }
+    }
+
+    impl Entwurf {
+        /// Reine Was-wäre-wenn-Rechnung für dieselbe kumulierte Gebühr aller Teilfüllungen.
+        pub fn modell_passt(&self, isin: &str, bisherige_orders: u64, gebuehr: Cent) -> bool {
+            let maximum = if bisherige_orders == 0 {
+                self.erstkauf_gebuehr_vorgeschlagen
+            } else {
+                PLAN_ECHT.ordergebuehr_max
+            };
+            isin == PLAN_ECHT.etf_isin && gebuehr >= Cent::NULL && gebuehr <= maximum
+        }
+    }
 }
 
 #[cfg(test)]
@@ -400,4 +460,62 @@ mod tests {
             Ergebnis::Verfehlt
         );
     }
+}
+
+#[test]
+fn plan_ist_getrennt_und_erhoeht_keine_kostengrenze() {
+    use ibkr::{LANGFRIST, PLAN_ECHT, PLAN_PAPIER};
+    assert_eq!(LANGFRIST.startkapital, Cent(100_000));
+    assert_ne!(LANGFRIST, PLAN_ECHT);
+    assert_eq!(PLAN_ECHT.etf_anteil_max_bp, 9700);
+    assert!(PLAN_ECHT.aktien_isins.is_empty());
+    assert_eq!(PLAN_ECHT.aktienanteil_max_bp, 0);
+    assert_eq!(PLAN_ECHT.positionen_max, 1);
+    assert_eq!(PLAN_ECHT.erstkauforders_max, 1);
+    for p in [PLAN_PAPIER, PLAN_ECHT] {
+        assert_eq!(p.startkapital, Cent(1_000_000));
+        assert_eq!(p.langfrist, p.startkapital);
+        assert_eq!(p.schutz, LANGFRIST.schutz);
+        assert_eq!(p.echtgeldkriterien, LANGFRIST.echtgeldkriterien);
+        assert!(!p.margin_erlaubt && p.echtgeldkriterien.separate_echtgeldfreigabe);
+        assert_eq!(p.ordergebuehr_max, Cent(218));
+        assert_eq!(p.ki_budget_monat_gemeinsam, Cent(150));
+        assert_eq!(
+            p.startkapital
+                .anteil_bp_ab(i64::from(p.handelsbudget_jahr_ohne_erstkauf_bp)),
+            Some(Cent(4000))
+        );
+        assert_eq!(
+            p.startkapital
+                .anteil_bp_ab(i64::from(p.ki_und_gebuehrenbudget_jahr_bp)),
+            Some(Cent(6500))
+        );
+    }
+}
+
+#[test]
+fn entwurf_ist_keine_freigabe() {
+    use ibkr::{ENTWURF, PLAN_ECHT, Vorbereitung, vorbereiten};
+    let plan = ENTWURF;
+    assert!(!plan.erstkauf_freigegeben);
+    let id = PLAN_ECHT.etf_isin;
+    assert!(plan.modell_passt(id, 0, Cent(600)));
+    assert!(!plan.modell_passt(id, 0, Cent(601)));
+    assert!(!plan.modell_passt("DE0005557508", 0, Cent(100)));
+    assert!(plan.modell_passt(id, 1, Cent(218)));
+    assert!(!plan.modell_passt(id, 1, Cent(219)));
+    assert!(!plan.modell_passt(id, 2, Cent(600)));
+    assert_eq!(vorbereiten(None, true), Vorbereitung::Neu);
+    assert_eq!(
+        vorbereiten(Some(Cent(100_000)), true),
+        Vorbereitung::NeueBindungNoetig
+    );
+    assert_eq!(
+        vorbereiten(Some(Cent(100_000)), false),
+        Vorbereitung::Gesperrt
+    );
+    assert_eq!(
+        vorbereiten(Some(Cent(200_000)), true),
+        Vorbereitung::Gesperrt
+    );
 }

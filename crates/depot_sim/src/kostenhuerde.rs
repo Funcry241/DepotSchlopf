@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use depot_kern::messlatte::ibkr::LANGFRIST;
+use depot_kern::messlatte::ibkr::PLAN_PAPIER as PROFIL;
 use depot_kern::{BP_GANZ, Boerse, Cent, Grenzen, Isin, Kurse, Preis, Rundung, Topf, Vorschlag};
 
 /// Modellabschlag je Seite nach P33. Ein am Markt beobachteter Spread ist nicht verfügbar.
@@ -73,6 +73,11 @@ pub fn abstimmung(kurse: &Kurse, toepfe: &[(&Topf, Option<&Vorschlag>)]) -> Stri
                 continue;
             };
             if kaufziel <= Preis::NULL {
+                let profil = papierprofil(isin, *gewicht, kurs);
+                let _ = writeln!(
+                    text,
+                    "{name} {isin} · Papier: bereits gehalten · 10.000-€-Papierprofil v3: {profil}"
+                );
                 continue;
             }
             let papier = depot_kern::liste::boerse_von(isin).and_then(|boerse| {
@@ -81,10 +86,10 @@ pub fn abstimmung(kurse: &Kurse, toepfe: &[(&Topf, Option<&Vorschlag>)]) -> Stri
                 })
             });
             let papier = papier.as_deref().unwrap_or("Kostenhürde offen");
-            let ibkr = ibkr_startprofil(isin, *gewicht, kurs);
+            let ibkr = papierprofil(isin, *gewicht, kurs);
             let _ = writeln!(
                 text,
-                "{name} {isin} · Papier: {papier} · 1.000-€-IBKR-Startprofil: {ibkr}"
+                "{name} {isin} · Papier: {papier} · 10.000-€-Papierprofil v3: {ibkr}"
             );
         }
         if vorschlag.park.is_some() {
@@ -95,28 +100,28 @@ pub fn abstimmung(kurse: &Kurse, toepfe: &[(&Topf, Option<&Vorschlag>)]) -> Stri
         }
     }
     if !text.is_empty() {
-        text.insert_str(0, "\nVom Programm berechnete Kaufkosten. Die Kostenhürde gilt ab dem genannten Kurs und enthält Gebühren und Modellspread für beide Seiten. Das IBKR-Startprofil rechnet ohne Bestand:\n");
+        text.insert_str(0, "\nVom Programm berechnete Kaufkosten. Die Kostenhürde gilt ab dem genannten Kurs und enthält Gebühren und Modellspread für beide Seiten. Das Papierprofil v3 rechnet ohne Bestand mit Modellgebühren:\n");
         text.truncate(text.trim_end().len());
     }
     text
 }
 
-fn ibkr_startprofil(isin: &Isin, gewicht: i64, kurs: Preis) -> String {
+fn papierprofil(isin: &Isin, gewicht: i64, kurs: Preis) -> String {
     let isin = isin.als_str();
-    let hoechstgewicht = if isin == LANGFRIST.etf_isin {
-        LANGFRIST.etf_anteil_max_bp
-    } else if LANGFRIST.aktien_isins.contains(&isin) {
-        LANGFRIST.aktienanteil_max_bp
+    let hoechstgewicht = if isin == PROFIL.etf_isin {
+        PROFIL.etf_anteil_max_bp
+    } else if PROFIL.aktien_isins.contains(&isin) {
+        PROFIL.aktienanteil_max_bp
     } else {
         return "Wert außerhalb des Startprofils".into();
     };
-    LANGFRIST
+    PROFIL
         .startkapital
         .anteil_bp_ab(gewicht.min(i64::from(hoechstgewicht)))
         .and_then(Preis::aus_cent)
         .and_then(|ziel| {
-            modell(kurs, ziel, Boerse::Xetra, LANGFRIST.mindestorder, |_| {
-                Some(LANGFRIST.ordergebuehr_max)
+            modell(kurs, ziel, Boerse::Xetra, PROFIL.mindestorder, |wert| {
+                Grenzen::standard().gebuehren().fuer(wert)
             })
         })
         .unwrap_or_else(|| "Kostenhürde offen".into())
@@ -178,19 +183,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ibkr_startprofil_rechnet_ganze_stuecke_und_beide_gebuehren() -> Result<(), String> {
+    fn papierprofil_rechnet_ganze_stuecke_und_beide_gebuehren() -> Result<(), String> {
         let etf = Isin::neu("IE00B4L5Y983").map_err(|e| format!("{e:?}"))?;
         let niedriger_kurs = Preis::lies_euro("26.34").ok_or("Kurs")?;
-        let hoher_kurs = Preis::lies_euro("580.00").ok_or("Kurs")?;
-        let kauf = ibkr_startprofil(&etf, 3_000, niedriger_kurs);
-        assert!(kauf.contains("11 Stück bei 26,34 € Kurs"), "{kauf}");
+        let hoher_kurs = Preis::lies_euro("5800.00").ok_or("Kurs")?;
+        let kauf = papierprofil(&etf, 3_000, niedriger_kurs);
+        assert!(kauf.contains("113 Stück bei 26,34 € Kurs"), "{kauf}");
+        assert!(kauf.contains("Gebühren hin und zurück 3,48 €"), "{kauf}");
+        let kein_stueck = papierprofil(&etf, 3_000, hoher_kurs);
         assert!(
-            kauf.contains("1,67 % (Schlusskurs 26,78 €, Gebühren hin und zurück 4,36 €)"),
-            "{kauf}"
-        );
-        let kein_stueck = ibkr_startprofil(&etf, 3_000, hoher_kurs);
-        assert!(
-            kein_stueck.contains("kein ganzes Stück im Zielbudget von 300,00 €"),
+            kein_stueck.contains("kein ganzes Stück im Zielbudget von 3.000,00 €"),
             "{kein_stueck}"
         );
         Ok(())

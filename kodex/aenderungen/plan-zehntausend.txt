@@ -1,0 +1,23 @@
+klasse: FestschreibungAenderung
+zweck: Papiervergleich v3 mit 10.000 Euro ab dem neuen Papiertag und inaktives Echtgeldprofil vorbereiten
+pfade:
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_dienst/src/papiervergleich/auswahl.rs
+crates/depot_dienst/src/papiervergleich/urteil.rs
+crates/depot_dienst/src/papiervergleich/wechsel.rs
+crates/depot_kern/src/messlatte.rs
+crates/depot_sim/src/kostenhuerde.rs
+crates/depot_sim/src/papiervergleich.rs
+crates/depot_sim/src/papiervergleich/auswahl.rs
+crates/depot_sim/src/papiervergleich/belege.rs
+crates/depot_sim/src/papiervergleich/bestaetigung.rs
+crates/depot_sim/src/papiervergleich/einzel.rs
+crates/depot_sim/src/papiervergleich/messpaket.rs
+crates/depot_sim/src/papiervergleich/messpaket/echtprofil.rs
+crates/depot_sim/src/papiervergleich/messpaket/ideen.rs
+crates/depot_sim/src/papiervergleich/messpaket/plan.rs
+crates/depot_sim/src/schattenkandidaten.rs
+docs/messpaket-p1.md
+docs/plan-zehntausend.md
+kodex/festschreibung.txt
+kodex/freigaben/plan-zehntausend.txt

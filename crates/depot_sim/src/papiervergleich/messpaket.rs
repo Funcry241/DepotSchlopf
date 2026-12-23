@@ -1,4 +1,4 @@
-//! P1 liest ausschließlich den abgeschlossenen Teil der v2-Messung.
+//! P1 liest ausschließlich den abgeschlossenen Teil der v3-Messung.
 use super::{Belege, Depot, Messung, START, Steuerbeleg, Wert, XETRA, belege};
 use depot_journal::Stand;
 use depot_kern::{Cent, Datum, Grenzen, Isin, Rundung, Zeitpunkt, liste::boerse_von};
@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 mod echtprofil;
 mod ideen;
+pub(super) mod plan;
 
 fn prozent(bp: i128) -> String {
     let z = bp.unsigned_abs();
@@ -209,7 +210,7 @@ fn belegte_kosten_und_luecken() -> Result<(), String> {
     assert_eq!((bilanz.gebuehr, bilanz.spread), (Cent(300), Cent(30)));
     assert_eq!(
         kosten(bilanz.summe().ok_or("Kosten")?, 2).as_deref(),
-        Some("3,30 € · 41,25 % p.a.")
+        Some("3,30 € · 4,13 % p.a.")
     );
     let mut fehlt = kauf.clone();
     fehlt.steuerbelege.clear();

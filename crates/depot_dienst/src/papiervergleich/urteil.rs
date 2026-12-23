@@ -431,7 +431,7 @@ mod tests {
                 );
                 spaeter.tag = spaeter.tag.plus_tage(1).ok_or("Folgetag fehlt")?;
                 spaeter.ki = Cent(123);
-                spaeter.forschung.nach_verkauf = Some(Cent(103_000));
+                spaeter.forschung.nach_verkauf = Some(Cent(1_003_000));
                 m.tage.push(spaeter);
                 assert_eq!(fest, auswertung(&m));
             }
@@ -448,10 +448,10 @@ mod tests {
         let mut zaehler = [0_u32; 3];
         // 1/125 oder 124/125, danach im zweiten Fall 1/25, 1/25 und 23/25.
         for (gewicht, tag1, etf, rang) in [
-            (25, 800, 800, 800),
-            (124, 100_800, 2_016_000, 21_000),
-            (124, 100_800, 21_000, 2_016_000),
-            (2852, 100_800, 21_000, 21_000),
+            (25, 8_000, 8_000, 8_000),
+            (124, 1_008_000, 20_160_000, 210_000),
+            (124, 1_008_000, 210_000, 20_160_000),
+            (2852, 1_008_000, 210_000, 210_000),
         ] {
             let mut m = probe(0, 2).ok_or("Probe")?;
             for (t, (a, b)) in m.tage.iter_mut().zip([(tag1, tag1), (etf, rang)]) {
@@ -479,7 +479,7 @@ mod tests {
         assert_eq!(logarithmus(Cent(0)), None);
         assert_eq!(logarithmus(Cent(1)), Some(0));
         assert_eq!(logarithmus(Cent(2)), Some(693_147_181));
-        assert_eq!(logarithmus(START), Some(11_512_925_465));
+        assert_eq!(logarithmus(Cent(100_000)), Some(11_512_925_465));
         let d: Vec<_> = (0_i128..125)
             .map(|i| i.rem_euclid(11).saturating_sub(4).saturating_mul(1_000_000))
             .collect();
@@ -600,11 +600,11 @@ mod tests {
     fn verkaufsprobe_verwendet_denselben_stichtag_wie_das_urteil() -> Result<(), String> {
         let mut m = probe(3_000_000, N).ok_or("Probe")?;
         let t = m.tage.last_mut().ok_or("Prüftag fehlt")?;
-        t.forschung.nach_verkauf = Some(Cent(99_912));
+        t.forschung.nach_verkauf = Some(Cent(999_912));
         t.regel.nach_verkauf = None;
         let mut spaeter = t.clone();
         spaeter.tag = spaeter.tag.plus_tage(1).ok_or("Folgetag fehlt")?;
-        spaeter.forschung.nach_verkauf = Some(Cent(105_000));
+        spaeter.forschung.nach_verkauf = Some(Cent(1_005_000));
         let vorher = urteil(&m);
         assert!(vorher.starts_with("Seit Start bei Modellverkauf"));
         assert!(
