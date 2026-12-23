@@ -388,7 +388,7 @@ fn dienst_starten() -> ExitCode {
         Herkunft::Stand => {
             let d = Arc::clone(&dienst);
             Some(thread::spawn(move || {
-                depot_dienst::waechter::modell_fuer_gesicherten_stand(&d.wurzel)
+                depot_dienst::waechter::modell_fuer_gesicherten_stand(&d.wurzel);
             }))
         }
         Herkunft::Unbekannt => None,
