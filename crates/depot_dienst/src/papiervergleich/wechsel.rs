@@ -82,22 +82,30 @@ fn vorher(
 pub(super) fn archiv(
     daten: &Path,
     stand: &Stand,
+    zeilen: &[(depot_journal::Art, String)],
     jetzt: Zeitpunkt,
     zeitraum: Option<(Datum, Datum)>,
 ) -> String {
-    [
-        (ALT, V1, "V1"),
-        (ZWEI, "DepotSchlopf-Papiervergleich-v2", "V2"),
-    ]
-    .into_iter()
-    .map(|(pfad, kennung, version)| {
-        abschnitt(
-            vorher(daten, stand, jetzt, pfad, kennung),
-            version,
-            zeitraum,
-        )
-    })
-    .collect()
+    let zwei = vorher(daten, stand, jetzt, ZWEI, "DepotSchlopf-Papiervergleich-v2");
+    let zeile = crate::analyse::papierdepot::zeile(
+        stand,
+        zeilen,
+        zwei.as_deref().map_err(|_| BRUCH),
+        jetzt,
+        zeitraum.map(|(_, bis)| bis),
+    );
+    let mut aus = if zeitraum.is_some() {
+        format!("{zeile}\n\n")
+    } else {
+        format!("<p>{}</p>", depot_lage::html::maskiere(&zeile))
+    };
+    aus.push_str(&abschnitt(
+        vorher(daten, stand, jetzt, ALT, V1),
+        "V1",
+        zeitraum,
+    ));
+    aus.push_str(&abschnitt(zwei, "V2", zeitraum));
+    aus
 }
 fn abschnitt(
     alt: Result<String, &'static str>,

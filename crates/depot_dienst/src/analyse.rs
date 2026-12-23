@@ -36,6 +36,7 @@ pub(crate) mod massstab;
 mod nachher;
 mod nachrichten;
 mod orders;
+pub(crate) mod papierdepot;
 mod pruefbericht;
 mod schutz;
 
@@ -944,7 +945,14 @@ fn journalpaket(
                     jetzt,
                 )
                 + &ki_kosten::bericht(stand, eintraege, zeitraum, &historie.depotwerte, &belege)
-                + &crate::papiervergleich::bericht(daten, stand, jetzt, zeitraum.von, zeitraum.bis)
+                + &crate::papiervergleich::bericht(
+                    daten,
+                    stand,
+                    eintraege,
+                    jetzt,
+                    zeitraum.von,
+                    zeitraum.bis,
+                )
                 + &nachher.bericht
                 + &historische_kursberichte(stand, jetzt, zeitraum)
                 + &langfrist::bericht(daten, stand, eintraege, zeitraum.von..=zeitraum.bis, jetzt);
