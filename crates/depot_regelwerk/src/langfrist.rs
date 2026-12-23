@@ -38,7 +38,7 @@ pub fn mit_grund(l: &Lage) -> Option<(Entscheidung, &'static str)> {
 }
 
 // Auch bei sehr kleinem Stückpreis nur logarithmisch viele Gebührenprüfungen.
-fn stueckzahl(budget: Cent, brief: Cent, maximum: Cent) -> Option<u64> {
+pub(crate) fn stueckzahl(budget: Cent, brief: Cent, maximum: Cent) -> Option<u64> {
     let gebuehren = Grenzen::standard().gebuehren();
     let mut oben = u64::try_from(budget.0.checked_div(brief.0)?).ok()?;
     let mut unten = 0_u64;
