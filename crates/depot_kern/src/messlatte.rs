@@ -308,7 +308,7 @@ pub mod ibkr {
         ..PAPIER_LANGFRIST
     };
 
-    /// Inaktives Zielprofil. Keine Übernahme einer früheren Erstfreigabe.
+    /// Echtprofil nur mit passendem Journal und eigener Betragsfreigabe.
     pub const PLAN_ECHT: Profil = Profil {
         startkapital: PLAN_PAPIER.startkapital,
         langfrist: PLAN_PAPIER.langfrist,
@@ -317,6 +317,32 @@ pub mod ibkr {
         ki_und_gebuehrenbudget_jahr_bp: PLAN_PAPIER.ki_und_gebuehrenbudget_jahr_bp,
         ..LANGFRIST
     };
+    pub const ERSTKAUF_MAX: Cent = Cent(600);
+    pub const VERKAUF_MAX: Cent = Cent(600);
+
+    pub fn echtprofil(betrag: Cent) -> Option<&'static Profil> {
+        [&LANGFRIST, &PLAN_ECHT]
+            .into_iter()
+            .find(|p| p.startkapital == betrag)
+    }
+
+    pub fn kaufprofil(betrag: Cent, erster: bool) -> Option<Profil> {
+        let mut p = *echtprofil(betrag)?;
+        if erster && betrag == PLAN_ECHT.startkapital {
+            p.ordergebuehr_max = ERSTKAUF_MAX;
+        }
+        Some(p)
+    }
+
+    #[test]
+    fn nur_genau_passende_betraege() {
+        assert_eq!(echtprofil(Cent(100_000)), Some(&LANGFRIST));
+        assert_eq!(echtprofil(Cent(1_000_000)), Some(&PLAN_ECHT));
+        for wert in [0, 100_001, 999_999, 1_000_001] {
+            assert!(echtprofil(Cent(wert)).is_none());
+        }
+    }
+
     /// Technische Vorprüfung ohne Verbindung zu Journal, Freigabe oder Versand.
     #[derive(Debug, Clone, Copy)]
     pub struct Entwurf {
@@ -325,7 +351,7 @@ pub mod ibkr {
     }
 
     pub const ENTWURF: Entwurf = Entwurf {
-        erstkauf_gebuehr_vorgeschlagen: Cent(600),
+        erstkauf_gebuehr_vorgeschlagen: ERSTKAUF_MAX,
         erstkauf_freigegeben: false,
     };
 

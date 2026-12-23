@@ -118,7 +118,8 @@ fn startzustand(
     beginn: Zeitpunkt,
 ) -> Result<(Bereich<Echt>, String), Fehler> {
     if vor.auftrag.ist_papierprobe()
-        || vor.auftrag.auftrag().isin.als_str() != depot_kern::messlatte::ibkr::LANGFRIST.etf_isin
+        || depot_kern::messlatte::ibkr::echtprofil(vor.stand.betrag)
+            .is_none_or(|p| vor.auftrag.auftrag().isin.als_str() != p.etf_isin)
     {
         return Err(Fehler::Vorpruefung);
     }
@@ -167,6 +168,15 @@ fn pruefe_vor_reservierung(
     }
     depot_journal::bereichshalt::pruefe(vor.daten, bereich.daten())
         .map_err(|_| Fehler::Freigabe)?;
+    let order = vor.auftrag.auftrag();
+    if order.richtung == depot_regelwerk::Richtung::Kauf {
+        let erster = journal.stand().erster_echtkauf(order.kennung.nr());
+        let profil = depot_kern::messlatte::ibkr::kaufprofil(vor.stand.betrag, erster)
+            .ok_or(Fehler::Vorpruefung)?;
+        if !depot_regelwerk::kauf_passt(&profil, &order.isin, order.limit, order.stueck) {
+            return Err(Fehler::Vorpruefung);
+        }
+    }
     let zwingend = vor.auftrag.beleg().anlass.zwingend();
     let konto = match broker.lies_stand(bereich, vor.auftrag) {
         Ok(konto) => konto,
@@ -180,7 +190,7 @@ fn pruefe_vor_reservierung(
         || journal
             .stand()
             .startgeld_je_topf(TopfId::A)
-            .is_none_or(|geld| geld > vor.stand.betrag)
+            .is_none_or(|geld| geld != vor.stand.betrag)
     {
         return Err(Fehler::Vorpruefung);
     }
@@ -474,11 +484,7 @@ pub fn auftragslauf<B: Echtbroker>(
         .flatten()
         .ok_or(Fehler::Vorpruefung)?;
     let order = vor.auftrag.auftrag();
-    if order.richtung == depot_regelwerk::Richtung::Kauf
-        && !depot_regelwerk::echtkauf_passt(&order.isin, order.limit, order.stueck)
-    {
-        return Err(Fehler::Vorpruefung);
-    }
+    // Die verbindliche Profilprüfung erfolgt unter der Journalsperre vor der Reservierung.
     let nr = order.kennung.nr();
     let gesendet = match versuche(vor, broker, uhr) {
         Ok(a) => a,

@@ -194,7 +194,7 @@ fn lauf(verkauf: Option<(Preis, Cent, f64)>, spaete_gebuehr: bool) -> io::Result
     testfreigabe(&daten.0, &bereich, vor.stand, zeit)?;
     if kauf {
         let aktie = Isin::neu("DE0007164600").map_err(testfehler)?;
-        let fremd = super::kauf(&aktie, zeit, &topf)?;
+        let fremd = super::fremdkauf(&aktie, zeit, &topf)?;
         let vorher = fs::read(&pfad)?;
         assert!(matches!(
             echtversand::versuche(

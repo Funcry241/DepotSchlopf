@@ -389,7 +389,7 @@ fn kontoaufgabe(d: &Dienst, schritt: crate::echtstand::Kontoschritt) -> Option<A
         Kontoschritt::Abgleichen => (
             "echt-abgleich",
             "Ersten Echtabgleich prüfen",
-            "Prüfe die Anmeldung am Echt-Gateway (Port 4001). Für den Start müssen mindestens 1.000 € vollständig abgerechnet und verfügbar sein. Bestände, Aufträge und Ausführungen müssen leer sein.",
+            "Prüfe die Anmeldung am Echt-Gateway (Port 4001). Der gewählte Einsatz muss vollständig abgerechnet und verfügbar sein. Bestände, Aufträge und Ausführungen müssen leer sein.",
             false,
         ),
     };
@@ -411,7 +411,7 @@ fn kontoaufgabe(d: &Dienst, schritt: crate::echtstand::Kontoschritt) -> Option<A
         )
     };
     let aktion = format!(
-        r#"<p>DepotSchlopf prüft Kontoart, Guthaben und Bestände. <strong>Keine Handelsfreigabe.</strong></p><details><summary>Umfang und Zeitpunkt</summary><p>{folge} DepotSchlopf prüft auch Aufträge und Ausführungen. Der erste erfolgreiche Abgleich richtet das Echtjournal für 1.000 € ein.</p></details><form method="post" action="{ziel}"><input type="hidden" name="t" value="{}"><input type="hidden" name="ziel" value="aufgaben"><input type="hidden" name="{name}" value="{wert}"><button type="submit">{text}</button></form>"#,
+        r#"<p>DepotSchlopf prüft Kontoart, Guthaben und Bestände. <strong>Keine Handelsfreigabe.</strong></p><details><summary>Umfang und Zeitpunkt</summary><p>{folge} DepotSchlopf prüft auch Aufträge und Ausführungen. Der normale Erstabgleich richtet 1.000 € ein. Für 10.000 € ist ein ausdrücklicher Profilwechsel nötig. Eine Einzahlung erhöht den Einsatz nicht.</p></details><form method="post" action="{ziel}"><input type="hidden" name="t" value="{}"><input type="hidden" name="ziel" value="aufgaben"><input type="hidden" name="{name}" value="{wert}"><button type="submit">{text}</button></form>"#,
         maskiere(&d.token),
     );
     Some(Aufgabe::neu(anker, titel, "Echtgeld", hinweis, aktion))
@@ -473,6 +473,22 @@ fn budgetaufgabe(paket: KiBudgetPaket, bestaetigt: bool) -> Aufgabe {
     .als(stand)
 }
 
+fn wechselaufgabe(
+    d: &Dienst,
+    b: &depot_journal::bereich::Bereich<depot_journal::bereich::Echt>,
+) -> Option<Aufgabe> {
+    let stand = b.wechselvorschau()?;
+    let aktion = if b.leseautomatik().ok()? {
+        r#"<a class="aktion" href="/echt/einrichtung#echt-gateway">Leseautomatik vor dem Wechsel ausschalten</a>"#.to_owned()
+    } else {
+        format!(
+            r#"<form method="post" action="/echt/profilwechsel"><input type="hidden" name="t" value="{}"><input type="hidden" name="stand" value="{stand}"><label><input type="checkbox" name="einsatz" value="10000" required> 1.000-€-Journal archivieren und mit 10.000 € neu eröffnen</label> <button type="submit">10.000 € prüfen und einrichten</button></form>"#,
+            maskiere(&d.token)
+        )
+    };
+    Some(Aufgabe::neu("echtprofil","Auf 10.000 € wechseln","Echtgeld","Nur vor der ersten Order. Mindestens 10.000 € müssen abgerechnet und verfügbar sein. Keine Handelsfreigabe. Danach ist eine neue persönliche Signatur nötig.",aktion).als(StandDerAufgabe::Jederzeit))
+}
+
 fn echt(
     d: &Dienst,
     aufgaben: &mut Vec<Aufgabe>,
@@ -493,7 +509,8 @@ fn echt(
             )
             .als(StandDerAufgabe::Jederzeit),
         ),
-        Ok(Some(_)) => {
+        Ok(Some(b)) => {
+            aufgaben.extend(wechselaufgabe(d, &b));
             if status.fehler {
                 hinweise.push(
                     "Echtgeld · Prüfe Kontostand, Uhrzeit und Nachweise unter Weg zum Echtgeld.",
@@ -1219,6 +1236,50 @@ mod tests {
         stand.hinweise.push("Anbieterprotokoll");
         let fehler = kurzliste(&stand, 3);
         assert!(!fehler.contains("Alles erledigt") && fehler.contains(LESEFEHLER));
+    }
+
+    #[test]
+    fn profilwechsel_nur_bei_lesepause_mit_bestaetigung() -> Result<(), String> {
+        use depot_journal::bereich::{Bereich, Echt};
+        use depot_kern::{Cent, Topf, TopfId};
+        let wurzel = std::env::temp_dir().join(crate::neues_token());
+        let b = Bereich::<Echt>::einrichten(&wurzel.join("daten"), "U61723")
+            .map_err(|e| e.to_string())?;
+        let jetzt = Zeitpunkt::lies("2026-12-21T11:20:00Z").ok_or("Zeit")?;
+        b.belege_gatewaykontoart(jetzt, Some("CASH"))
+            .map_err(|e| e.to_string())?;
+        let d = Dienst::neu(
+            wurzel.clone(),
+            "test".into(),
+            Box::new(|_, _| std::process::Command::new("unbenutzt")),
+            crate::lagerechner(std::sync::Arc::new(crate::System)),
+        );
+        let pfad = b.daten().join("journal.txt");
+        let topf = Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?;
+        let start = format!(
+            "echt-start-v1;{};0",
+            depot_kern::abdruck::sha256_hex(b.konto().as_bytes())
+        );
+        let tag = jetzt.frankfurt_tag().ok_or("Tag")?;
+        Journal::einrichten(&pfad)
+            .and_then(|()| Journal::oeffnen(&pfad))
+            .and_then(|mut j| {
+                j.setze_topf(&topf)?;
+                j.beobachte(tag, &start)
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        b.setze_leseautomatik(true).map_err(|e| e.to_string())?;
+        assert!(
+            !wechselaufgabe(&d, &b)
+                .ok_or("Hinweis")?
+                .aktion
+                .contains("<form")
+        );
+        b.setze_leseautomatik(false).map_err(|e| e.to_string())?;
+        let aktion = wechselaufgabe(&d, &b).ok_or("Aufgabe")?.aktion;
+        assert!(aktion.contains("/echt/profilwechsel") && aktion.contains("required"));
+        assert!(aktion.contains(&b.wechselstand().ok_or("Stand")?));
+        std::fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
     }
 
     #[test]

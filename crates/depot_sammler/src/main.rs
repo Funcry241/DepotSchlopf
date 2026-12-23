@@ -751,6 +751,10 @@ fn main() -> ExitCode {
         ["termine"] => termine(&wurzel, &journal),
         ["estr-index"] => estr_index(),
         ["nachrichten"] => nachrichten(&wurzel, &journal),
+        ["ibkr", "echt", "profil", "10000"] => ibkr::echtabgleich::profilwechsel(&wurzel, None),
+        ["ibkr", "echt", "abgleichen", "profil", "10000", alt] => {
+            ibkr::echtabgleich::profilwechsel(&wurzel, Some(alt))
+        }
         ["ibkr", "echt", "abgleichen"] => ibkr::echtabgleich::ausfuehren(&wurzel),
         ["ibkr", "echt", "prüfen" | "pruefen"] => ibkr::identitaet::ausfuehren(&wurzel),
         ["ibkr", "papier"] => ibkr::zeige_papier(&wurzel),

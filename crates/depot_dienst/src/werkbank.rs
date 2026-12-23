@@ -1389,6 +1389,18 @@ impl Dienst {
         von_hand_einreihen(&mut z, art, jetzt)
     }
 
+    pub(crate) fn echtprofil_wechseln(&self, stand: String) -> Result<(), &'static str> {
+        if self.update_offen() {
+            return Err("Erst das Update abschließen.");
+        }
+        einreihen(
+            &mut self.sperre(),
+            Art::IbkrEchtAbgleich,
+            Anlass::Hand,
+            Some(vec!["profil".into(), "10000".into(), stand]),
+        )
+    }
+
     pub(crate) fn ibkr_neustart(&self, abdruck: &str) -> Result<(), &'static str> {
         einreihen(
             &mut self.sperre(),

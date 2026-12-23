@@ -37,11 +37,23 @@ pub use waechter::{WaechterBefund, notbremse_auftraege, waechter};
 
 /// D14/D15. Puffer und Ordergebühr gehen dem ETF-Einsatz vor.
 pub fn echtkauf_passt(isin: &depot_kern::Isin, limit: depot_kern::Cent, stueck: u64) -> bool {
-    use depot_kern::messlatte::ibkr::LANGFRIST as p;
+    kauf_passt(&depot_kern::messlatte::ibkr::LANGFRIST, isin, limit, stueck)
+}
+
+pub fn kauf_passt(
+    p: &depot_kern::messlatte::ibkr::Profil,
+    isin: &depot_kern::Isin,
+    limit: depot_kern::Cent,
+    stueck: u64,
+) -> bool {
     isin.als_str() == p.etf_isin
         && limit.0 > 0
         && limit.mal_stueck(stueck).is_some_and(|wert| {
             wert >= p.mindestorder
+                && depot_kern::Grenzen::standard()
+                    .gebuehren()
+                    .fuer(wert)
+                    .is_some_and(|g| g <= p.ordergebuehr_max)
                 && wert
                     .anteil_bp_ab(i64::from(p.gebuehrenquote_max_bp))
                     .is_some_and(|max| max >= p.ordergebuehr_max)

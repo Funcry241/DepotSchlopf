@@ -4,6 +4,7 @@
 
 mod gatewaybeleg;
 mod lernbericht;
+mod profilwechsel;
 pub use gatewaybeleg::{GatewayKontoart, KONTOART_FEHLT, KONTOART_UNLESBAR};
 
 use std::fmt;
@@ -350,7 +351,7 @@ impl Bereich<Echt> {
             || !stand.geld.is_some_and(|geld| {
                 aktiv.geldabdruck(stand.commit).as_deref() == Some(geld.abdruck)
             })
-            || stand.betrag != depot_kern::messlatte::ibkr::LANGFRIST.startkapital
+            || depot_kern::messlatte::ibkr::echtprofil(stand.betrag).is_none()
             || !crate::freigaben::erstfreigabe::pruefe_gespeichert(&self.basis, stand, jetzt)
         {
             return Err(BereichFehler::Echtfreigabe);

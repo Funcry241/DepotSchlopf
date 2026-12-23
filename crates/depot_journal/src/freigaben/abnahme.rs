@@ -9,7 +9,7 @@ use crate::{
     ibkr_auftrag::Praxisprobe,
     papierabgleich, programmbeleg,
 };
-use depot_kern::{Zeitpunkt, abdruck::sha256_hex, messlatte::ibkr::LANGFRIST};
+use depot_kern::{Cent, Zeitpunkt, abdruck::sha256_hex};
 use std::path::Path;
 
 const PRAXIS: &str = "Storno, vollständige Füllung und anschließender Papierabgleich sind noch nicht gemeinsam belegt.";
@@ -21,6 +21,7 @@ const DATEI: &str = "echt-abnahme-v1.txt";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ziel {
+    betrag: Cent,
     pub commit: String,
     pub build: String,
     pub festschreibung: String,
@@ -37,7 +38,7 @@ impl Ziel {
             build: &self.build,
             abnahme: &self.abnahme,
             festschreibung: &self.festschreibung,
-            betrag: LANGFRIST.startkapital,
+            betrag: self.betrag,
             geld: Some(erstfreigabe::Geld {
                 abdruck: &self.geldabdruck,
                 voraussetzungen: &self.voraussetzungen,
@@ -123,7 +124,7 @@ impl Papieranzeige {
         commit: &str,
         build: &str,
     ) -> Option<bool> {
-        let z = pruefgegenstand(wurzel, jetzt, |_| Ok(self.0.clone())).ok()?;
+        let z = pruefgegenstand(wurzel, jetzt, anzeige_einsatz, |_| Ok(self.0.clone())).ok()?;
         if z.commit != commit || z.build != build {
             return None;
         }
@@ -286,15 +287,44 @@ fn nachweis(b: &Bereich<Echt>, jetzt: Zeitpunkt, baum: &str) -> Option<(String, 
     Some(((*commit).to_owned(), lauf, kommentar))
 }
 
-/// Kann auch während einer Reservierung aufgerufen werden. Der Echtjournalstand
-/// wird dort unter der schon gehaltenen exklusiven Sperre separat geprüft.
+/// Beim Versand wird das Journal schon exklusiv gehalten. Die Reservierung
+/// prüft den hier erneut gebundenen Betrag unter genau dieser Sperre.
+pub fn unveraendert(wurzel: &Path, jetzt: Zeitpunkt, alt: &Ziel) -> bool {
+    pruefgegenstand(wurzel, jetzt, |_| Some(alt.betrag), praxis).as_ref() == Ok(alt)
+}
+
+/// Nur für die Anzeige. Eine laufende Änderung liefert keinen bestätigten Betrag.
+fn anzeige_einsatz(b: &Bereich<Echt>) -> Option<Cent> {
+    Journal::pruefe_im_hintergrund(
+        &b.daten().join("journal.txt"),
+        48 * 1024 * 1024,
+        &mut || Ok(()),
+        |stand, _, _, _, _| {
+            stand.echte_reserve(b.konto()).ok()??;
+            Some(stand.echtprofil()?.startkapital)
+        },
+    )
+    .ok()
+    .flatten()
+}
+
+pub fn einsatz(b: &Bereich<Echt>) -> Option<Cent> {
+    Journal::pruefe_lesend_begrenzt(&b.daten().join("journal.txt"), 48 * 1024 * 1024, |stand| {
+        stand.echte_reserve(b.konto()).ok()??;
+        Some(stand.echtprofil()?.startkapital)
+    })
+    .ok()
+    .flatten()
+}
+
 pub fn ziel(wurzel: &Path, jetzt: Zeitpunkt) -> Result<Ziel, &'static str> {
-    pruefgegenstand(wurzel, jetzt, praxis)
+    pruefgegenstand(wurzel, jetzt, einsatz, praxis)
 }
 
 fn pruefgegenstand(
     wurzel: &Path,
     jetzt: Zeitpunkt,
+    gebunden: impl FnOnce(&Bereich<Echt>) -> Option<Cent>,
     papier: impl FnOnce(&Path) -> Result<String, &'static str>,
 ) -> Result<Ziel, &'static str> {
     let daten = wurzel.join("daten");
@@ -336,7 +366,9 @@ fn pruefgegenstand(
         )
         .as_bytes(),
     );
+    let betrag = gebunden(&b).ok_or("Echtjournal oder Startbetrag nicht bestätigt.")?;
     Ok(Ziel {
+        betrag,
         commit,
         build: sha256_hex(aktiv.als_text().as_bytes()),
         abnahme,
@@ -359,6 +391,32 @@ pub fn journal_bereit(b: &Bereich<Echt>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn status_liest_waehrend_eines_exklusiven_laufs() -> Result<(), String> {
+        let daten = std::env::temp_dir().join(format!("abnahme-anzeige-{}", std::process::id()));
+        let b = Bereich::<Echt>::einrichten(&daten, "U12345").map_err(|e| e.to_string())?;
+        let pfad = b.daten().join("journal.txt");
+        let topf = depot_kern::Topf::neu(depot_kern::TopfId::A, Cent(100_000))
+            .map_err(|e| format!("{e:?}"))?;
+        let start = format!("echt-start-v1;{};0", sha256_hex(b.konto().as_bytes()));
+        let tag = depot_kern::Datum::lies("2026-12-23").ok_or("Tag")?;
+        let mut j = Journal::einrichten(&pfad)
+            .and_then(|()| Journal::oeffnen(&pfad))
+            .map_err(|e| format!("{e:?}"))?;
+        j.setze_topf(&topf)
+            .and_then(|()| j.beobachte(tag, &start))
+            .map_err(|e| format!("{e:?}"))?;
+        // Windows sperrt die Datei auch gegen Lesen; dort gibt es solange keinen Betrag.
+        let gesperrt = (!cfg!(windows)).then_some(Cent(100_000));
+        assert_eq!(anzeige_einsatz(&b), gesperrt);
+        j.beobachte(tag, "echt-wert-v1;100000")
+            .map_err(|e| format!("{e:?}"))?;
+        drop(j);
+        assert_eq!(anzeige_einsatz(&b), Some(Cent(100_000)));
+        assert_eq!(anzeige_einsatz(&b), einsatz(&b));
+        std::fs::remove_dir_all(daten).map_err(|e| e.to_string())
+    }
+
     #[test]
     fn abnahme_bindet_baum_und_konto_ohne_altersgrenze() -> Result<(), String> {
         let daten = std::env::temp_dir().join(format!("abnahme-test-{}", std::process::id()));
