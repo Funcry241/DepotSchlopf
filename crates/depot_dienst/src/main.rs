@@ -287,10 +287,9 @@ fn kontingente_aufraeumen(wurzel: &std::path::Path) {
     }
 }
 
-fn dienst_starten() -> ExitCode {
+fn startargumente(mut args: impl Iterator<Item = String>) -> Option<(bool, Herkunft)> {
     let mut ohne_browser = false;
     let mut herkunft = Herkunft::Unbekannt;
-    let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--ohne-browser" => ohne_browser = true,
@@ -298,7 +297,7 @@ fn dienst_starten() -> ExitCode {
             "--baum" => {
                 let Some(b) = args.next() else {
                     eprintln!("[Dienst] FEHLER: --baum ohne Baum");
-                    return ExitCode::FAILURE;
+                    return None;
                 };
                 herkunft = Herkunft::Gebaut(b);
             }
@@ -307,10 +306,17 @@ fn dienst_starten() -> ExitCode {
                     "[Dienst] FEHLER: unbekannte Angabe {a:?}. Erlaubt: --ohne-browser, \
                      --stand, --baum <baum>"
                 );
-                return ExitCode::FAILURE;
+                return None;
             }
         }
     }
+    Some((ohne_browser, herkunft))
+}
+
+fn dienst_starten() -> ExitCode {
+    let Some((ohne_browser, herkunft)) = startargumente(std::env::args().skip(1)) else {
+        return ExitCode::FAILURE;
+    };
     let Some(wurzel) = finde_wurzel() else {
         eprintln!("[Dienst] FEHLER: Projektordner nicht gefunden. DepotSchlopf.cmd dort starten.");
         return ExitCode::FAILURE;
