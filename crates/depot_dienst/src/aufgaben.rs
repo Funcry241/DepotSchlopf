@@ -479,7 +479,7 @@ fn wechselaufgabe(
 ) -> Option<Aufgabe> {
     let stand = b.wechselvorschau()?;
     let aktion = if b.leseautomatik().ok()? {
-        r##"<a class="aktion" href="/echt/einrichtung#echt-gateway">Leseautomatik vor dem Wechsel ausschalten</a>"##.to_owned()
+        r#"<a class="aktion" href="/echt/einrichtung#echt-gateway">Leseautomatik vor dem Wechsel ausschalten</a>"#.to_owned()
     } else {
         format!(
             r#"<form method="post" action="/echt/profilwechsel"><input type="hidden" name="t" value="{}"><input type="hidden" name="stand" value="{stand}"><label><input type="checkbox" name="einsatz" value="10000" required> 1.000-€-Journal archivieren und mit 10.000 € neu eröffnen</label> <button type="submit">10.000 € prüfen und einrichten</button></form>"#,

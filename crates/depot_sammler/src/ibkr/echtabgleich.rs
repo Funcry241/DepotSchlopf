@@ -305,21 +305,27 @@ fn beginne_abgleich(b: &Bereich<Echt>, zeit: Zeitpunkt) -> Result<(), String> {
     depot_journal::freigaben::abnahme::vermerke(b, zeit, None)
 }
 
+#[derive(Clone, Copy)]
 enum Abruf<'a> {
     Abgleich,
     Wechsel(Option<&'a str>),
 }
 
-fn pruefe(wurzel: &Path, abruf: Abruf<'_>) -> Result<(), String> {
-    let daten = wurzel.join("daten");
-    let b = Bereich::<Echt>::laden(&daten)
+fn lade_bereich(daten: &Path, modus: Abruf<'_>) -> Result<Bereich<Echt>, String> {
+    let b = Bereich::<Echt>::laden(daten)
         .map_err(|e| e.to_string())?
         .ok_or("Echtgeld ist nicht eingerichtet.")?;
-    if let Abruf::Wechsel(Some(alt)) = &abruf
-        && b.wechselstand().as_deref() != Some(*alt)
+    if let Abruf::Wechsel(Some(alt)) = modus
+        && b.wechselstand().as_deref() != Some(alt)
     {
         return Err("Profilwechsel veraltet. Aufgaben erneut öffnen.".into());
     }
+    Ok(b)
+}
+
+fn pruefe(wurzel: &Path, modus: Abruf<'_>) -> Result<(), String> {
+    let daten = wurzel.join("daten");
+    let b = lade_bereich(&daten, modus)?;
     beginne_abgleich(
         &b,
         crate::jetzt()
@@ -398,7 +404,7 @@ fn pruefe(wurzel: &Path, abruf: Abruf<'_>) -> Result<(), String> {
     })?;
     ergaenze(&mut vorher, &nachher, erster, zweiter)?;
     let fuellungen = belege(b.konto(), antwort?, versatz, ende)?;
-    if let Abruf::Wechsel(alt) = abruf {
+    if let Abruf::Wechsel(alt) = modus {
         profil_vorbereiten(&b, &vorher, &fuellungen, tag, alt)?;
     } else if neu {
         bereichshalt::pruefe(&daten, b.daten())?;

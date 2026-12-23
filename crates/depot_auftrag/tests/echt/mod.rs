@@ -6,8 +6,13 @@ use depot_journal::bereich::{Bereich, Echt};
 use depot_journal::freigaben::erstfreigabe::{self, Nachweis, Stand};
 use depot_journal::ibkr_auftrag::Brokerausfall;
 use depot_journal::{AuftragsZustand, Journal, Kontoauszug};
-use depot_kern::{Cent, Grenzen, Herkunft, Isin, Kurs, Kurse, Preis, Topf, TopfId, Zeitpunkt};
-use depot_regelwerk::{GenehmigterAuftrag, Kennungsvergabe, notbremse_auftraege};
+use depot_kern::{
+    BeraterId, Cent, Grenzen, Herkunft, Instrument, InstrumentArt, Isin, Kurs, Kurse, Preis, Topf,
+    TopfId, Universum, Vorschlag, Zeitpunkt,
+};
+use depot_regelwerk::{
+    Eingabe, GenehmigterAuftrag, Kennungsvergabe, entscheide, notbremse_auftraege,
+};
 use ibapi::contracts::Contract;
 use ibapi::orders::Order;
 use ibapi::{Client, IncomingMessages, OutgoingMessages};
@@ -231,6 +236,44 @@ fn verkauf(
     )
     .and_then(|auftraege| auftraege.into_iter().next())
     .ok_or_else(|| io::Error::other("Testverkauf"))
+}
+
+fn fremdkauf(isin: &Isin, zeit: Zeitpunkt, topf: &Topf) -> io::Result<GenehmigterAuftrag> {
+    kauf_mit_kursen(isin, topf, &testkurse(isin, zeit)?)
+}
+
+fn kauf_mit_kursen(isin: &Isin, topf: &Topf, kurse: &Kurse) -> io::Result<GenehmigterAuftrag> {
+    let universum = Universum::neu(vec![Instrument {
+        isin: isin.clone(),
+        name: "Testwert".into(),
+        art: InstrumentArt::Aktie,
+    }]);
+    let vorschlag = Vorschlag {
+        berater: BeraterId::Dachs,
+        zielgewichte_bp: BTreeMap::from([(isin.clone(), 2500)]),
+        begruendung: BTreeMap::from([(isin.clone(), "Test".into())]),
+        erwartung_bp: BTreeMap::new(),
+        limit_bp: BTreeMap::new(),
+        stopp_bp: BTreeMap::new(),
+        belege: BTreeMap::new(),
+        park: None,
+    };
+    entscheide(
+        &Eingabe {
+            grenzen: &Grenzen::standard(),
+            universum: &universum,
+            topf,
+            kurse,
+            vorschlag: Some(&vorschlag),
+            halt: false,
+            vor_valuta: &[],
+        },
+        &mut Kennungsvergabe::nach(0),
+    )
+    .kaeufe
+    .into_iter()
+    .next()
+    .ok_or_else(|| io::Error::other("Testkauf"))
 }
 
 fn kauf(topf: &Topf) -> io::Result<GenehmigterAuftrag> {

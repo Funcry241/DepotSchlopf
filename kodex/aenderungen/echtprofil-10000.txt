@@ -4,6 +4,7 @@ pfade:
 crates/depot_auftrag/src/echtbroker.rs
 crates/depot_auftrag/src/echtversand.rs
 crates/depot_auftrag/src/main.rs
+crates/depot_auftrag/tests/echt/auftragslauf.rs
 crates/depot_auftrag/tests/echt/mod.rs
 crates/depot_dienst/src/aufgaben.rs
 crates/depot_dienst/src/bereichsweb.rs
