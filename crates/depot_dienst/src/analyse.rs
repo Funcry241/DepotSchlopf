@@ -991,36 +991,41 @@ fn journalpaket(
     ) {
         Ok(paket) => Ok(paket),
         Err(JournalFehler::Belegt) => Err(JournalFehler::Belegt),
-        Err(_) => {
-            luecken.push_str(
-                "- Journalstand nicht bestätigt. Order-, Depot- und Kostenzahlen fehlen.\n",
-            );
-            let (ki, gespraechsbelege) = ki(daten, zeitraum, None, luecken);
-            Ok(Journalpaket {
-                neuroeingaben: "{\"status\":\"Journalstand nicht bestätigt\"}\n".into(),
-                neuropaare: "{\"status\":\"Journalstand nicht bestätigt\"}\n".into(),
-                ereignisfolge: "{\"status\":\"Journalstand nicht bestätigt\"}\n".into(),
-                pruefbericht: pruefbericht::bericht(
-                    None,
-                    zeitraum,
-                    betrieb.ablauf.ampel(),
-                    betrieb.fehler.ampel(false),
-                    "Rot (Journal fehlt)",
-                ),
-                massstab: None,
-                betrieb: betrieb.ablauf.bericht(None)
-                    + &betrieb
-                        .fehler
-                        .bericht(None, zeitraum, &gespraechsbelege.gemini_netzfehler),
-                kurz: "Depotstand nicht verfügbar: Journal-Kette nicht bestätigt.\n".into(),
-                depotdetails: String::new(),
-                orders: "Unverifiziert: Journal-Kette nicht bestätigt.\n".into(),
-                ausfuehrungen: ausfuehrungen_csv(None, &[], zeitraum),
-                ki,
-                historie: historie::bericht(zeitraum, None, luecken),
-                journal: journal::Auszug::default(),
-            })
-        }
+        Err(_) => Ok(paket_ohne_journal(daten, zeitraum, betrieb, luecken)),
+    }
+}
+
+fn paket_ohne_journal(
+    daten: &Path,
+    zeitraum: Zeitraum,
+    betrieb: &Betrieb,
+    luecken: &mut String,
+) -> Journalpaket {
+    luecken.push_str("- Journalstand nicht bestätigt. Order-, Depot- und Kostenzahlen fehlen.\n");
+    let (ki, gespraechsbelege) = ki(daten, zeitraum, None, luecken);
+    Journalpaket {
+        neuroeingaben: "{\"status\":\"Journalstand nicht bestätigt\"}\n".into(),
+        neuropaare: "{\"status\":\"Journalstand nicht bestätigt\"}\n".into(),
+        ereignisfolge: "{\"status\":\"Journalstand nicht bestätigt\"}\n".into(),
+        pruefbericht: pruefbericht::bericht(
+            None,
+            zeitraum,
+            betrieb.ablauf.ampel(),
+            betrieb.fehler.ampel(false),
+            "Rot (Journal fehlt)",
+        ),
+        massstab: None,
+        betrieb: betrieb.ablauf.bericht(None)
+            + &betrieb
+                .fehler
+                .bericht(None, zeitraum, &gespraechsbelege.gemini_netzfehler),
+        kurz: "Depotstand nicht verfügbar: Journal-Kette nicht bestätigt.\n".into(),
+        depotdetails: String::new(),
+        orders: "Unverifiziert: Journal-Kette nicht bestätigt.\n".into(),
+        ausfuehrungen: ausfuehrungen_csv(None, &[], zeitraum),
+        ki,
+        historie: historie::bericht(zeitraum, None, luecken),
+        journal: journal::Auszug::default(),
     }
 }
 
