@@ -175,22 +175,34 @@ pub fn prozess_sperre() -> Result<Option<std::fs::File>, String> {
 }
 
 pub(crate) mod neuro;
+pub mod start;
 
 /// Bindung nur aus dem geprüften Paket oder aus diesem bereits gebundenen Wächter.
 pub fn modellbindung(wurzel: &Path) -> Option<String> {
     match neuro::vorbereiten(wurzel) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!(
-                "[Neuro2026] Vorbereitung fehlgeschlagen: {e}. Dienst startet ohne neuen Modellprozess."
+            start::melde(
+                wurzel,
+                "P7-Vorbereitung fehlgeschlagen. Kein neuer Modellprozess.",
             );
+            eprintln!("[Neuro2026] Vorbereitung fehlgeschlagen: {e}. Der Dienst läuft weiter.");
             None
         }
     }
 }
 
-fn worker_bauen(quelle: &Path) -> std::io::Result<()> {
+fn worker_bauen(quelle: &Path, wurzel: &Path) -> std::io::Result<()> {
     for schritt in ["test", "build"] {
+        let (phase, fehler) = if schritt == "test" {
+            (
+                "P7: Testbau und Windows-Gruppentest laufen.",
+                "P7: Testbau oder Gruppentest fehlgeschlagen.",
+            )
+        } else {
+            ("P7: Baue Modellprogramm.", "P7: Modellbau fehlgeschlagen.")
+        };
+        start::melde(wurzel, phase);
         let mut c = std::process::Command::new("cargo");
         c.current_dir(quelle)
             .env("CARGO_TARGET_DIR", quelle.join("target"))
@@ -210,10 +222,9 @@ fn worker_bauen(quelle: &Path) -> std::io::Result<()> {
         if schritt == "test" {
             c.args(["--", "--test-threads=1"]);
         }
-        if !c.status()?.success() {
-            return Err(std::io::Error::other(
-                "Modellbau oder Gruppentest fehlgeschlagen",
-            ));
+        if !c.status().is_ok_and(|status| status.success()) {
+            start::melde(wurzel, fehler);
+            return Err(std::io::Error::other(fehler));
         }
     }
     Ok(())
@@ -221,10 +232,22 @@ fn worker_bauen(quelle: &Path) -> std::io::Result<()> {
 
 /// Der gesicherte Dienst bleibt unverändert. Die Bindung gilt nur für diesen Prozess.
 pub fn modell_fuer_gesicherten_stand(wurzel: &Path) {
-    if cfg!(windows)
-        && !crate::rueckfall::offen_pfad(wurzel).exists()
-        && crate::programmstand::startklar(wurzel).is_ok()
-    {
-        neuro::vorbereite_sitzung(wurzel);
+    if !cfg!(windows) || neuro::bindung().is_some() {
+        return;
     }
+    let Some(baum) = gepruefter_baum(wurzel) else {
+        start::melde(
+            wurzel,
+            "P7 wartet auf einen gesicherten, bestätigten Programmstand.",
+        );
+        return;
+    };
+    neuro::vorbereite_sitzung(wurzel, &baum);
+}
+
+fn gepruefter_baum(wurzel: &Path) -> Option<String> {
+    if crate::rueckfall::offen_pfad(wurzel).try_exists().ok()? {
+        return None;
+    }
+    Some(crate::programmstand::startklar(wurzel).ok()?.baum)
 }

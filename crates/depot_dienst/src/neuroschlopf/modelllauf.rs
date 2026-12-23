@@ -24,10 +24,17 @@ fn bereit(s: &Lernstand) -> bool {
 pub(super) struct Plan {
     letzter: Option<Instant>,
     offen: bool,
+    wartet_auf_bindung: bool,
 }
 impl Plan {
+    fn merke(&mut self, neu: bool, gebunden: bool) {
+        self.offen |= neu || (gebunden && self.wartet_auf_bindung);
+        self.wartet_auf_bindung = !gebunden && (neu || self.wartet_auf_bindung);
+    }
+
     pub(super) fn pruefen(&mut self, d: &Dienst, daten: &Path, jetzt: Zeitpunkt, neu: bool) {
-        self.offen |= neu;
+        let gebunden = crate::waechter::neuro::bindung().is_some();
+        self.merke(neu, gebunden);
         if self.offen && faellig(self.letzter) && frei(d, daten) {
             self.offen = false;
             nach_vergleich(d, daten, jetzt, &mut self.letzter);
@@ -46,7 +53,7 @@ fn nach_vergleich(d: &Dienst, daten: &Path, jetzt: Zeitpunkt, letzter: &mut Opti
     if crate::waechter::neuro::bindung().is_none() {
         melden(
             d,
-            "Kein Modellprogramm gebunden. Geprüftes P7-Paket im Downloadordner ablegen und DepotSchlopf neu starten.",
+            "P7 noch nicht gebunden. Fortschritt und Fehler in daten/start.log.",
         );
         return;
     }
@@ -197,5 +204,20 @@ mod tests {
         s.prueffaelle = 0;
         assert!(!bereit(&s));
         Ok(())
+    }
+    #[test]
+    fn spaete_bindung_holt_nur_einen_offenen_vergleich_nach() {
+        let mut plan = Plan::default();
+        plan.merke(false, true);
+        assert!(!plan.offen);
+        plan.merke(true, false);
+        plan.offen = false;
+        plan.merke(false, false);
+        assert!(!plan.offen);
+        plan.merke(false, true);
+        assert!(plan.offen);
+        plan.offen = false;
+        plan.merke(false, true);
+        assert!(!plan.offen);
     }
 }
