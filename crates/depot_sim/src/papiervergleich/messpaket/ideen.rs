@@ -158,16 +158,22 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
     let mut fenster = [(5, Fenster::default()), (20, Fenster::default())];
     let mut tag = m.start;
     let mut gekauft = 0usize;
+    let mut gehalten = 0usize;
     for t in &m.tage {
         while tag <= t.tag {
+            let ziele = plan.remove(&tag).unwrap_or_default();
+            for (k, _) in &ziele {
+                depot.bestaetige(k);
+            }
             depot.ausstiege(b, tag, "R2", &mut Vec::new()).ok()?;
-            for (k, c) in plan.remove(&tag).unwrap_or_default() {
+            for (k, c) in ziele {
                 let vorher = depot.positionen.len();
-                let grund = depot.vorschlag(b, tag, &k).ok()?;
+                let grund = depot.vorschlag_v3(b, tag, &k).ok()?;
                 if depot.positionen.len() == vorher {
                     let feld = match grund.as_str() {
                         "Limit verfehlt" => &mut limit,
-                        "drei Positionen belegt" | "bereits gehalten" => &mut platz,
+                        "drei Positionen belegt" => &mut platz,
+                        "bereits gehalten" => &mut gehalten,
                         _ => &mut sonst,
                     };
                     *feld = feld.checked_add(1)?;
@@ -187,7 +193,7 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
         }
     }
     let mut z = vec![format!(
-        "R2-Ideen gegen EUNL · {gekauft} gekauft · Limit verfehlt {limit} · Platz belegt {platz} · sonstige Ausfälle {sonst} · Einstieg offen {ausstehend}"
+        "R2-Ideen gegen EUNL · {gekauft} gekauft · bereits gehalten {gehalten} · Limit verfehlt {limit} · Platz belegt {platz} · sonstige Ausfälle {sonst} · Einstieg offen {ausstehend}"
     )];
     z.push("Band erst ab 20 getrennten Einstiegstagen ohne überlappende Zeiträume. Netto nur mit belegten Modellkosten.".into());
     for (n, f) in fenster {

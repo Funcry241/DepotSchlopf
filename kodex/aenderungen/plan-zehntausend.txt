@@ -10,9 +10,11 @@ crates/depot_sim/src/kostenhuerde.rs
 crates/depot_sim/src/papiervergleich.rs
 crates/depot_sim/src/papiervergleich/auswahl.rs
 crates/depot_sim/src/papiervergleich/belege.rs
+crates/depot_sim/src/papiervergleich/bestaetigung.rs
 crates/depot_sim/src/papiervergleich/einzel.rs
 crates/depot_sim/src/papiervergleich/messpaket.rs
 crates/depot_sim/src/papiervergleich/messpaket/echtprofil.rs
+crates/depot_sim/src/papiervergleich/messpaket/ideen.rs
 crates/depot_sim/src/papiervergleich/messpaket/plan.rs
 crates/depot_sim/src/schattenkandidaten.rs
 docs/messpaket-p1.md

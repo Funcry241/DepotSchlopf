@@ -62,11 +62,16 @@ impl Belege {
         b
     }
 
-    pub fn neu(stand: &Stand, start: Datum, jetzt: Zeitpunkt) -> Self {
+    pub(super) fn fuer_versuch(
+        stand: &Stand,
+        start: Datum,
+        jetzt: Zeitpunkt,
+        archiv: bool,
+    ) -> Self {
         let mut b = Self::preisstand(stand, start, jetzt);
         b.kosten_erfassen(stand, start, None);
         match beobachtungsliste() {
-            Ok(werte) => b.vorschlaege(stand, start, jetzt, &als_universum(&werte)),
+            Ok(werte) => b.vorschlaege(stand, start, jetzt, &als_universum(&werte), archiv),
             Err(_) => {
                 b.luecken.insert(start, "Beobachtungsliste fehlt".into());
             }
@@ -150,8 +155,9 @@ impl Belege {
         start: Datum,
         jetzt: Zeitpunkt,
         universum: &Universum,
+        archiv: bool,
     ) {
-        let (tage, ideen) = gemeinsame_ideen(stand, start);
+        let (tage, ideen) = beschluesse(stand, start, archiv);
         for k in ideen {
             match forschung(&k, universum) {
                 Ok((bereit, kauf)) if bereit <= jetzt => self.einplanen(bereit, kauf),
@@ -191,6 +197,10 @@ impl Belege {
 }
 
 pub(super) fn gemeinsame_ideen(stand: &Stand, start: Datum) -> (BTreeSet<Datum>, Vec<Kandidat>) {
+    beschluesse(stand, start, false)
+}
+
+fn beschluesse(stand: &Stand, start: Datum, archiv: bool) -> (BTreeSet<Datum>, Vec<Kandidat>) {
     let laeufe: BTreeSet<_> = beratungslaeufe(stand)
         .into_iter()
         .filter(|l| l.tag >= start)
@@ -201,7 +211,12 @@ pub(super) fn gemeinsame_ideen(stand: &Stand, start: Datum) -> (BTreeSet<Datum>,
         .filter(|p| p.phase == Phase::Gemeinsam && laeufe.contains(&(p.tag, p.lauf)))
         .map(|p| (p.tag, p.lauf, p.topf))
         .collect();
-    let ideen = vergleichsziele(stand)
+    let quelle = if archiv {
+        crate::schattenkandidaten::kandidaten(stand)
+    } else {
+        vergleichsziele(stand)
+    };
+    let mut ideen: Vec<_> = quelle
         .into_iter()
         .filter(|k| {
             k.phase == Phase::Gemeinsam
@@ -210,6 +225,9 @@ pub(super) fn gemeinsame_ideen(stand: &Stand, start: Datum) -> (BTreeSet<Datum>,
         })
         .collect();
 
+    if !archiv {
+        super::bestaetigung::ordne(&mut ideen);
+    }
     (gemeinsam.iter().map(|t| t.0).collect(), ideen)
 }
 
@@ -389,7 +407,7 @@ mod tests {
             kurse(&mut j, folge, false)?;
             let bis = Zeitpunkt::frankfurt(folge, 23, 0, 0).ok_or("Zeit")?;
             pruefe_einzel(j.stand(), tag, folge, bis)?;
-            let b = Belege::neu(j.stand(), tag, bis);
+            let b = Belege::fuer_versuch(j.stand(), tag, bis, false);
             assert!(b.ohne_rang.is_empty(), "{:?}", b.gruende);
             assert!(!b.kaeufe.contains_key(&tag));
             let kaeufe = b.kaeufe.get(&folge).ok_or("Keine Käufe")?;

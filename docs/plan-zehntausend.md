@@ -8,7 +8,16 @@ Nur v3 liefert das laufende Urteil. Es gelten weiterhin 125 Xetra-Tage, Newey-We
 
 R0 hält EUNL. R1 modelliert bis zu 97 Prozent EUNL mit Modellkosten. R2 und R3 beginnen mit je 10.000 Euro und verwenden weiterhin je 33,33 Prozent pro Platz. R2-E ist eine Nebenrechnung ohne Urteil. Der EUNL-Kern von bis zu 6.000 Euro benötigt bei höchstens 2,18 Euro je Order zwei Käufe von höchstens 3.860 Euro an verschiedenen Tagen. Damit sind bei Aufbau im selben Startmonat beide Käufe dieses Monats verbraucht. Aktien nur aus der Liste der zehn Profilwerte, zusammen höchstens 30 Prozent beim Kauf. Einzelheiten stehen in [Messpaket P1](messpaket-p1.md).
 
+### Was sich am Stichtag gegenüber v2 ändert
+
+- Kapital, Stückelung, Kostenhürde in der KI-Frage und Modellkosten je Idee wechseln gemeinsam.
+- Auch gehaltene Ziele ohne Zukauf zählen. Pro Beratung entscheidet zuerst das höchste Zielgewicht, dann die höchste erwartete Rendite nach Modellkosten, zuletzt die ISIN. Fehlende Nettoerwartungen stehen bei gleichem Gewicht hinten. Pro ISIN gilt der bestplatzierte Beleg mit seinem eigenen Limit, Zeitpunkt und Plan. Die beiden Erstmeinungen werden getrennt ausgewertet.
+- R2 und die Einzelreihen erneuern die Frist bei gültiger Bestätigung. R3 erneuert sie bei erneuter Platzierung unter den ersten drei. Es zählen fünf weitere Börsentage ab dem ersten erreichbaren Schluss. Ein neues Kauflimit begrenzt nur den Einstieg. Ohne Bestätigung läuft die Frist weiter. Ein ausgelöster Schutzstopp bleibt bindend. Am Verkaufsschluss ist kein Rückkauf möglich.
+- R1 verwendet die 97-Prozent-Grenze. R2-E übernimmt die neue Reihenfolge und die beiden Kernkäufe. Seine eigenen Ausstiegspläne gelten weiter. Die Einzelproben und die Renditefenster der Ideenbilanz bleiben zeitlich fest.
+
 ## E · Inaktiver Entwurf
+
+Die Änderungen an `messlatte.rs` und `festschreibung.txt` ändern den Geldabdruck. Nach dem Merge braucht main eine neue technische v2-Abnahme. Eine bisherige YubiKey-Erstfreigabe gilt dann nicht weiter. Diese technische Abnahme ist unabhängig von der Version des Papiervergleichs.
 
 PLAN_ECHT sieht ein EUR-Cash-Konto mit einer Position vor. Höchstens 97 Prozent EUNL und 300 Euro Puffer. Mindestorder 220 Euro, Umschichtung ab fünf Prozent. Nach dem Erstkauf höchstens 24 Orders und 40 Euro Handelskosten im Jahr. KI höchstens 1,50 Euro monatlich und 18 Euro jährlich. Gesamtgrenze 65 Euro im Jahr.
 

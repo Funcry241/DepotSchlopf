@@ -44,11 +44,17 @@ pub fn nachrechnen(
         .collect();
     let werte = beobachtungsliste().map_err(|_| "Beobachtungsliste fehlt")?;
     let universum = als_universum(&werte);
-    for k in vergleichsziele(stand) {
-        if k.topf == topf
-            && k.phase == Phase::Erstmeinung
-            && k.lauf.is_some_and(|l| phasen.contains(&(k.tag, l)))
-            && let Ok((bereit, kauf)) = belege::forschung(&k, &universum)
+    let mut ideen: Vec<_> = vergleichsziele(stand)
+        .into_iter()
+        .filter(|k| {
+            k.topf == topf
+                && k.phase == Phase::Erstmeinung
+                && k.lauf.is_some_and(|l| phasen.contains(&(k.tag, l)))
+        })
+        .collect();
+    super::bestaetigung::ordne(&mut ideen);
+    for k in ideen {
+        if let Ok((bereit, kauf)) = belege::forschung(&k, &universum)
             && bereit <= jetzt
         {
             markt.einplanen(bereit, kauf);
@@ -63,9 +69,12 @@ pub fn nachrechnen(
     loop {
         ki = ki.checked_add(markt.kosten(tag)?).ok_or(RECHNUNG)?;
         // Auch bei einer Lücke bleiben bereits ausgelöste Käufe, Stopps und Fristen gültig.
+        for k in markt.kaeufe.get(&tag).into_iter().flatten() {
+            depot.bestaetige(k);
+        }
         depot.ausstiege(&markt, tag, "R2", &mut Vec::new())?;
         for kauf in markt.kaeufe.get(&tag).into_iter().flatten() {
-            depot.vorschlag(&markt, tag, kauf)?;
+            depot.vorschlag_v3(&markt, tag, kauf)?;
         }
         if plaetze.iter().any(|b| b.handelstag(tag)) && !tage.contains(&tag) {
             luecken.push(tag);

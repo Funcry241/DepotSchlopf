@@ -11,6 +11,7 @@ use depot_regelwerk::langfrist::{self, Entscheidung, Lage};
 
 pub mod auswahl;
 mod belege;
+mod bestaetigung;
 pub mod einzel;
 pub mod messpaket;
 use belege::Belege;
@@ -361,6 +362,15 @@ impl Versuch {
 
     fn tag(&mut self, markt: &Belege, tag: Datum) -> Result<Option<Tag>, String> {
         self.ki = self.ki.checked_add(markt.kosten(tag)?).ok_or(RECHNUNG)?;
+        if !self.archiv {
+            for k in markt.kaeufe.get(&tag).into_iter().flatten() {
+                if k.reihe == "R2" {
+                    self.forschung.bestaetige(k);
+                } else {
+                    self.mechanisch.bestaetige(k);
+                }
+            }
+        }
         self.forschung
             .ausstiege(markt, tag, "R2", &mut self.gruende)?;
         self.mechanisch
@@ -375,7 +385,11 @@ impl Versuch {
             } else {
                 &mut self.mechanisch
             };
-            let grund = depot.vorschlag(markt, tag, k)?;
+            let grund = if self.archiv {
+                depot.vorschlag(markt, tag, k)?
+            } else {
+                depot.vorschlag_v3(markt, tag, k)?
+            };
             self.gruende.push(format!("{} {} {grund}", k.reihe, k.isin));
         }
         if !XETRA.handelstag(tag) {
@@ -416,7 +430,7 @@ fn rechnen(stand: &Stand, start: Datum, jetzt: Zeitpunkt, mut versuch: Versuch) 
     let Some(heute) = jetzt.frankfurt_tag() else {
         return aus;
     };
-    let markt = Belege::neu(stand, start, jetzt);
+    let markt = Belege::fuer_versuch(stand, start, jetzt, versuch.archiv);
     let boersen = depot_kern::liste::boersen();
     let mut tag = start;
     while tag <= heute {
@@ -505,7 +519,7 @@ mod tests {
             }
             j.rechne_ki_ab(&r).map_err(fehler)?;
         }
-        let markt = Belege::neu(j.stand(), tag, jetzt);
+        let markt = Belege::fuer_versuch(j.stand(), tag, jetzt, false);
         assert_eq!(markt.kosten(tag)?, soll);
         assert_eq!(papierkosten(j.stand(), tag, tag), Some(soll));
         assert_eq!(
