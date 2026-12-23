@@ -76,17 +76,24 @@ fn bediene(
     let _ = strom.flush();
 }
 
-fn starte_arbeiter(dienst: &Arc<Dienst>) {
+fn starte_arbeiter(dienst: &Arc<Dienst>, vorbereitung: Option<thread::JoinHandle<()>>) {
     let d = Arc::clone(dienst);
-    thread::spawn(move || arbeiter(&d));
+    thread::spawn(move || arbeiter(&d, vorbereitung.as_ref()));
     let d = Arc::clone(dienst);
     thread::spawn(move || depot_dienst::starte_neuroschlopf(&d));
+}
+
+/// Das Ende des Fadens schließt auch das Warten auf Cargo und die Bereinigung ein.
+/// Bei jedem Takt erneut prüfen, ohne die Dienstsperre zu halten.
+fn neustart_moeglich(bereit: bool, vorbereitung: Option<&thread::JoinHandle<()>>) -> bool {
+    bereit && vorbereitung.is_none_or(thread::JoinHandle::is_finished)
 }
 
 /// Der Arbeiter: jede Sekunde ein Schritt; ein gestarteter Auftrag wird in eigenem Faden verfolgt.
 /// Nach einem eingespielten Update endet der Dienst, sobald nichts mehr laeuft oder wartet, mit
 /// `NEUSTART`; der Waechter startet dann den neuen Stand.
-fn arbeiter(d: &Arc<Dienst>) {
+fn arbeiter(d: &Arc<Dienst>, vorbereitung: Option<&thread::JoinHandle<()>>) {
+    let mut gemeldet = false;
     loop {
         if let Some(t) = jetzt()
             && let Some((nr, kind)) = d.schritt(t)
@@ -94,11 +101,19 @@ fn arbeiter(d: &Arc<Dienst>) {
             let d2 = Arc::clone(d);
             thread::spawn(move || d2.verfolge(nr, kind, jetzt));
         }
-        if d.neustart_bereit() {
+        let bereit = d.neustart_bereit();
+        if neustart_moeglich(bereit, vorbereitung) {
             println!("[Dienst] Update eingespielt: Neustart.");
             // Die Seite soll den Hinweis noch einmal abholen koennen.
             thread::sleep(Duration::from_secs(3));
             std::process::exit(i32::from(NEUSTART));
+        }
+        if bereit && !gemeldet {
+            melde(
+                &d.wurzel,
+                "Neustart wartet auf die Vorbereitung und das Aufräumen.",
+            );
+            gemeldet = true;
         }
         thread::sleep(Duration::from_secs(1));
     }
@@ -216,7 +231,11 @@ fn starter_fuer(
 }
 
 /// Sichert nach `BESTAETIGEN_NACH` die gebauten Programme als Stand fuer den naechsten Start.
-fn sichern(d: &Arc<Dienst>, baum: String, probe: Option<thread::JoinHandle<()>>) {
+fn sichern(
+    d: &Arc<Dienst>,
+    baum: String,
+    probe: Option<thread::JoinHandle<()>>,
+) -> thread::JoinHandle<()> {
     // Noch vor dem Start des Arbeiters, einschließlich der Update-Probezeit.
     d.sperre().programmstand_wird_gesichert = true;
     let d = Arc::clone(d);
@@ -257,7 +276,7 @@ fn sichern(d: &Arc<Dienst>, baum: String, probe: Option<thread::JoinHandle<()>>)
         z.programmstand_wird_gesichert = false;
         drop(z);
         depot_dienst::waechter::modell_fuer_gesicherten_stand(&d.wurzel);
-    });
+    })
 }
 
 fn main() -> ExitCode {
@@ -321,7 +340,6 @@ fn dienst_starten() -> ExitCode {
         eprintln!("[Dienst] FEHLER: Projektordner nicht gefunden. DepotSchlopf.cmd dort starten.");
         return ExitCode::FAILURE;
     };
-    let gesichert = matches!(herkunft, Herkunft::Stand);
     melde(&wurzel, "Öffne die lokale Schaltwarte.");
     let lauscher = match TcpListener::bind((::std::net::Ipv4Addr::LOCALHOST, http::PORT)) {
         Ok(l) => l,
@@ -364,15 +382,18 @@ fn dienst_starten() -> ExitCode {
     let dienst = Arc::new(dienst);
     dienst.sperre().programm_meldung = Some(meldung);
     let probe = bestaetigen(&dienst);
-    if let Herkunft::Gebaut(baum) = herkunft {
-        sichern(&dienst, baum, probe);
-    }
-    starte_arbeiter(&dienst);
     melde(&dienst.wurzel, "Schaltwarte bereit.");
-    if gesichert {
-        let d = Arc::clone(&dienst);
-        thread::spawn(move || depot_dienst::waechter::modell_fuer_gesicherten_stand(&d.wurzel));
-    }
+    let vorbereitung = match herkunft {
+        Herkunft::Gebaut(baum) => Some(sichern(&dienst, baum, probe)),
+        Herkunft::Stand => {
+            let d = Arc::clone(&dienst);
+            Some(thread::spawn(move || {
+                depot_dienst::waechter::modell_fuer_gesicherten_stand(&d.wurzel)
+            }))
+        }
+        Herkunft::Unbekannt => None,
+    };
+    starte_arbeiter(&dienst, vorbereitung);
     println!("[Dienst] Bereit. Fenster offen lassen; Schließen beendet den Dienst.");
     if !ohne_browser {
         oeffne_browser();
@@ -479,4 +500,32 @@ fn neuro_textprobe() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+#[test]
+fn neustart_wartet_auch_auf_das_aufraeumen() -> std::io::Result<()> {
+    use std::sync::mpsc::channel;
+    let (weiter, schritt) = channel();
+    let (phase, stand) = channel();
+    let bau = thread::spawn(move || {
+        for name in ["Bau", "Aufräumen"] {
+            if phase.send(name).is_err() || schritt.recv().is_err() {
+                return;
+            }
+        }
+    });
+    for name in ["Bau", "Aufräumen"] {
+        assert_eq!(stand.recv().map_err(std::io::Error::other)?, name);
+        assert!(!neustart_moeglich(true, Some(&bau)));
+        weiter.send(()).map_err(std::io::Error::other)?;
+    }
+    let bis = std::time::Instant::now();
+    while !bau.is_finished() && bis.elapsed() < Duration::from_secs(5) {
+        thread::yield_now();
+    }
+    assert!(neustart_moeglich(true, Some(&bau)));
+    assert!(!neustart_moeglich(false, Some(&bau)));
+    assert!(neustart_moeglich(true, None));
+    bau.join()
+        .map_err(|_| std::io::Error::other("Baufaden abgebrochen"))
 }
