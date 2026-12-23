@@ -1360,7 +1360,7 @@ impl Journal {
                 .fuer(wert)
                 .ok_or_else(fehler)?;
             if kosten > stand.echtgebuehr(nr, order.richtung).ok_or_else(fehler)? {
-                return Err(fehler());
+                return Err(JournalFehler::Abgelehnt("Verkauf überschreitet die Gebührengrenze. Kein Versand, auch bei Schutzverkauf. Bestand und Gebühren bei IBKR prüfen.".into()));
             }
         }
         Ok(())

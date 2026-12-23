@@ -6,13 +6,8 @@ use depot_journal::bereich::{Bereich, Echt};
 use depot_journal::freigaben::erstfreigabe::{self, Nachweis, Stand};
 use depot_journal::ibkr_auftrag::Brokerausfall;
 use depot_journal::{AuftragsZustand, Journal, Kontoauszug};
-use depot_kern::{
-    BeraterId, Cent, Grenzen, Herkunft, Instrument, InstrumentArt, Isin, Kurs, Kurse, Preis, Topf,
-    TopfId, Universum, Vorschlag, Zeitpunkt,
-};
-use depot_regelwerk::{
-    Eingabe, GenehmigterAuftrag, Kennungsvergabe, entscheide, notbremse_auftraege,
-};
+use depot_kern::{Cent, Grenzen, Herkunft, Isin, Kurs, Kurse, Preis, Topf, TopfId, Zeitpunkt};
+use depot_regelwerk::{GenehmigterAuftrag, Kennungsvergabe, notbremse_auftraege};
 use ibapi::contracts::Contract;
 use ibapi::orders::Order;
 use ibapi::{Client, IncomingMessages, OutgoingMessages};
@@ -238,42 +233,23 @@ fn verkauf(
     .ok_or_else(|| io::Error::other("Testverkauf"))
 }
 
-fn kauf(isin: &Isin, zeit: Zeitpunkt, topf: &Topf) -> io::Result<GenehmigterAuftrag> {
-    kauf_mit_kursen(isin, topf, &testkurse(isin, zeit)?)
-}
-
-fn kauf_mit_kursen(isin: &Isin, topf: &Topf, kurse: &Kurse) -> io::Result<GenehmigterAuftrag> {
-    let universum = Universum::neu(vec![Instrument {
-        isin: isin.clone(),
-        name: "Testwert".into(),
-        art: InstrumentArt::Aktie,
-    }]);
-    let vorschlag = Vorschlag {
-        berater: BeraterId::Dachs,
-        zielgewichte_bp: BTreeMap::from([(isin.clone(), 2500)]),
-        begruendung: BTreeMap::from([(isin.clone(), "Test".into())]),
-        erwartung_bp: BTreeMap::new(),
-        limit_bp: BTreeMap::new(),
-        stopp_bp: BTreeMap::new(),
-        belege: BTreeMap::new(),
-        park: None,
+fn kauf(topf: &Topf) -> io::Result<GenehmigterAuftrag> {
+    use depot_regelwerk::langfrist::{Entscheidung, Lage, entscheide};
+    let geld = topf.bargeld();
+    let lage = Lage {
+        geld: Cent(10_000),
+        brief: Cent(10_000),
+        bestand: 0,
+        bargeld: geld,
+        frei: geld,
+        tagesstart: geld,
+        hochstand: geld,
+        letzte_kennung: 0,
     };
-    entscheide(
-        &Eingabe {
-            grenzen: &Grenzen::standard(),
-            universum: &universum,
-            topf,
-            kurse,
-            vorschlag: Some(&vorschlag),
-            halt: false,
-            vor_valuta: &[],
-        },
-        &mut Kennungsvergabe::nach(0),
-    )
-    .kaeufe
-    .into_iter()
-    .next()
-    .ok_or_else(|| io::Error::other("Testkauf"))
+    match entscheide(&lage) {
+        Some(Entscheidung::Auftrag(a)) => Ok(a),
+        _ => Err(io::Error::other("EUNL-Testkauf fehlt")),
+    }
 }
 
 #[test]
@@ -318,7 +294,7 @@ fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() ->
         echtversand::versuche(vor, &mut broker, jetzt),
         Err(Fehler::Journal(_))
     ));
-    let kauf = kauf(&isin, zeit, &starttopf)?;
+    let kauf = kauf(&starttopf)?;
     let verkaufskurs = broker.preis;
     broker.preis =
         Preis::aus_cent(kauf.auftrag().limit).ok_or_else(|| io::Error::other("Testkaufkurs"))?;
@@ -676,7 +652,7 @@ fn pruefe_fremdstand(
             ..vor.stand
         },
         Stand {
-            betrag: Cent(99_999),
+            betrag: Cent(1_000_000),
             ..vor.stand
         },
     ] {
@@ -685,6 +661,21 @@ fn pruefe_fremdstand(
             Err(Fehler::Freigabe)
         ));
     }
+    let falsch = Stand {
+        betrag: Cent(99_999),
+        ..vor.stand
+    };
+    assert!(matches!(
+        echtversand::versuche(
+            Vorbereitung {
+                stand: falsch,
+                ..vor
+            },
+            broker,
+            || Some(zeit)
+        ),
+        Err(Fehler::Vorpruefung)
+    ));
     let bereich = Bereich::<Echt>::laden(vor.daten)
         .map_err(io::Error::other)?
         .ok_or_else(|| io::Error::other("Testkonto"))?;
@@ -785,7 +776,7 @@ fn zweiter_abruf_mit_fuenfzig_euro_weniger_stoppt_kauf() -> io::Result<()> {
     let isin = Isin::neu("IE00B4L5Y983").map_err(|e| io::Error::other(format!("{e:?}")))?;
     let topf =
         Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| io::Error::other(format!("{e:?}")))?;
-    let auftrag = kauf(&isin, zeit, &topf)?;
+    let auftrag = kauf(&topf)?;
     let pfad = bereich.daten().join("journal.txt");
     Journal::einrichten(&pfad)
         .and_then(|()| Journal::oeffnen(&pfad)?.setze_topf(&topf))
@@ -880,7 +871,7 @@ fn pruefe_stopp(stopp: Stopp) -> io::Result<()> {
     let isin = Isin::neu("IE00B4L5Y983").map_err(|e| io::Error::other(format!("{e:?}")))?;
     let topf =
         Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| io::Error::other(format!("{e:?}")))?;
-    let auftrag = kauf(&isin, zeit, &topf)?;
+    let auftrag = kauf(&topf)?;
     let pfad = bereich.daten().join("journal.txt");
     Journal::einrichten(&pfad)
         .and_then(|()| Journal::oeffnen(&pfad)?.setze_topf(&topf))

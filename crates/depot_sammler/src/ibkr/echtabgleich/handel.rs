@@ -99,14 +99,7 @@ pub fn handelssaldo(
     nach_ablehnung: bool,
 ) -> Result<(Kontoauszug, Cent), &'static str> {
     let (ist, fuellungen, ende) = lese(client, daten, b)?;
-    vergleiche(
-        stand,
-        b.konto(),
-        &ist,
-        &fuellungen,
-        ende.frankfurt_tag().ok_or(DATEN)?,
-    )
-    .map_err(|_| DATEN)?;
+    pruefe_handelsstand(stand, b.konto(), &ist, &fuellungen, ende)?;
     if nach_ablehnung {
         // Nur ein Versandfenster am Tag. Auch fremde oder nicht zuordenbare
         // Echos schließen die automatische Entwarnung aus.
@@ -123,6 +116,23 @@ pub fn handelssaldo(
         .and_then(|(a, v)| a.min(v).checked_sub(reserve))
         .ok_or(DATEN)?;
     Ok((kontostand(&ist, id, reserve)?, frei.max(Cent::NULL)))
+}
+
+pub(super) fn pruefe_handelsstand(
+    stand: &Stand,
+    konto: &str,
+    ist: &Auszug,
+    fuellungen: &[Fuellung],
+    ende: Zeitpunkt,
+) -> Result<(), &'static str> {
+    vergleiche(
+        stand,
+        konto,
+        ist,
+        fuellungen,
+        ende.frankfurt_tag().ok_or(DATEN)?,
+    )
+    .map_err(|_| DATEN)
 }
 
 fn treffer(

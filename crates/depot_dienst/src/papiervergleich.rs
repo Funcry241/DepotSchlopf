@@ -319,8 +319,13 @@ pub(super) fn kurz(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Option<(Str
     urteil::kurz(&lesen(daten, stand, jetzt).ok()?.fest)
 }
 
-pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
-    let archiv = wechsel::archiv(daten, stand, jetzt, None);
+pub(super) fn html(
+    daten: &Path,
+    stand: &Stand,
+    zeilen: &[(depot_journal::Art, String)],
+    jetzt: Zeitpunkt,
+) -> String {
+    let archiv = wechsel::archiv(daten, stand, zeilen, jetzt, None);
     let Tagesstand {
         fest: m,
         vorlaeufig,
@@ -403,12 +408,19 @@ pub(super) fn html(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> String {
 pub(super) fn bericht(
     daten: &Path,
     stand: &Stand,
+    zeilen: &[(depot_journal::Art, String)],
     jetzt: Zeitpunkt,
     von: Datum,
     bis: Datum,
 ) -> String {
     let mut s = String::from("\n## Papiervergleich v3 mit 10.000 €\n\n");
-    s.push_str(&wechsel::archiv(daten, stand, jetzt, Some((von, bis))));
+    s.push_str(&wechsel::archiv(
+        daten,
+        stand,
+        zeilen,
+        jetzt,
+        Some((von, bis)),
+    ));
     let Tagesstand {
         fest: mut m,
         vorlaeufig,
@@ -597,8 +609,8 @@ mod tests {
             assert_eq!(m.start, tag(21)?);
             assert_eq!(m.tage.len(), 1);
             assert_eq!(fs::read_to_string(&alt).map_err(|e| e.to_string())?, v1);
-            assert!(html(ort, j.stand(), jetzt).contains("Auftrag geändert"));
-            let export = bericht(ort, j.stand(), jetzt, tag(18)?, tag(18)?);
+            assert!(html(ort, j.stand(), j.eintraege(), jetzt).contains("Auftrag geändert"));
+            let export = bericht(ort, j.stand(), j.eintraege(), jetzt, tag(18)?, tag(18)?);
             assert!(export.contains("2026-12-18") && !export.contains("2026-12-21"));
             fs::write(ort.join(DATEI), kopf(tag(22)?)).map_err(|e| e.to_string())?;
             assert!(matches!(lesen(ort, j.stand(), jetzt), Err(BRUCH)));
@@ -687,7 +699,7 @@ mod tests {
             let m = lesen(ort, j.stand(), jetzt)?.fest;
             assert_eq!(m.tage.len(), 1);
             assert_eq!(m.offen.map(|(t, _)| t), Some(tag(24)?));
-            let export = bericht(ort, j.stand(), jetzt, tag(23)?, tag(28)?);
+            let export = bericht(ort, j.stand(), j.eintraege(), jetzt, tag(23)?, tag(28)?);
             assert!(export.contains("1/125 Handelstage"));
             assert!(export.contains("OFFEN am 2026-12-24"));
             assert!(!export.contains("| 2026-12-28 |"));
@@ -742,8 +754,8 @@ mod tests {
                 vorher
             );
             for s in [
-                html(ort, j.stand(), abend),
-                bericht(ort, j.stand(), abend, tag(18)?, tag(18)?),
+                html(ort, j.stand(), j.eintraege(), abend),
+                bericht(ort, j.stand(), j.eintraege(), abend, tag(18)?, tag(18)?),
             ] {
                 assert!(
                     s.contains("Vorläufig") && s.contains("9.999,99 €") && s.contains("0,01 €")
@@ -776,21 +788,27 @@ mod tests {
             let montag = tag(21)?;
             let samstag = zeit(19, 9)?;
             ergaenze(ort, j.stand(), samstag)?;
-            let vorher = bericht(ort, j.stand(), samstag, freitag, freitag);
+            let vorher = bericht(ort, j.stand(), j.eintraege(), samstag, freitag, freitag);
             assert!(vorher.contains("1/125 Handelstage"));
             let abend = zeit(21, 19)?;
             ergaenze(ort, j.stand(), abend)?;
             // Auch ein offener Montag gehört nicht in den Freitagsbericht.
-            assert_eq!(bericht(ort, j.stand(), abend, freitag, freitag), vorher);
+            assert_eq!(
+                bericht(ort, j.stand(), j.eintraege(), abend, freitag, freitag),
+                vorher
+            );
             beleg(j, 21, 12_100)?;
             let dienstag = zeit(22, 9)?;
             ergaenze(ort, j.stand(), dienstag)?;
-            assert_eq!(bericht(ort, j.stand(), dienstag, freitag, freitag), vorher);
+            assert_eq!(
+                bericht(ort, j.stand(), j.eintraege(), dienstag, freitag, freitag),
+                vorher
+            );
             // Der Tabellenanfang darf den festen Versuchsbeginn nicht verschieben.
-            let ab_montag = bericht(ort, j.stand(), dienstag, montag, montag);
+            let ab_montag = bericht(ort, j.stand(), j.eintraege(), dienstag, montag, montag);
             assert!(ab_montag.contains("2/125 Handelstage"));
             assert!(!ab_montag.contains(&format!("| {freitag} |")));
-            let davor = bericht(ort, j.stand(), dienstag, tag(17)?, tag(17)?);
+            let davor = bericht(ort, j.stand(), j.eintraege(), dienstag, tag(17)?, tag(17)?);
             assert!(davor.contains("noch nicht begonnen"));
             assert!(!davor.contains("/125 Handelstage"));
             Ok(())
@@ -824,8 +842,8 @@ mod tests {
             let davor = tage.pop().ok_or("Vortag")?;
             let jetzt = Zeitpunkt::frankfurt(datum, 9, 0, 0).ok_or("Zeit")?;
             ergaenze(ort, j.stand(), jetzt)?;
-            let alt = bericht(ort, j.stand(), jetzt, start, davor);
-            let ganz = bericht(ort, j.stand(), jetzt, start, prueftag);
+            let alt = bericht(ort, j.stand(), j.eintraege(), jetzt, start, davor);
+            let ganz = bericht(ort, j.stand(), j.eintraege(), jetzt, start, prueftag);
             assert!(ganz.contains("125/125 Handelstage"));
             assert!(!ganz.contains("Hauptprüfung offen"));
             assert!(alt.contains("124/125 Handelstage"));
@@ -920,6 +938,7 @@ mod tests {
             // Das Journal hält eine exklusive Dateisperre. Vor dem unabhängigen
             // Bytevergleich den Stand übernehmen und den Journalzugriff beenden.
             let stand = j.stand().clone();
+            let zeilen = j.eintraege().to_vec();
             drop(j);
             let vorher = fs::read(&pfad).map_err(|e| e.to_string())?;
             let abend = zeit(21, 19)?;
@@ -928,15 +947,15 @@ mod tests {
             let zwischenstand = lesen(&ort, &stand, abend)?;
             assert_eq!(zwischenstand.fest.tage.len(), 1);
             assert_eq!(zwischenstand.vorlaeufig.map(|t| t.tag), Some(tag(21)?));
-            let alt = bericht(&ort, &stand, abend, tag(18)?, tag(18)?);
+            let alt = bericht(&ort, &stand, &zeilen, abend, tag(18)?, tag(18)?);
             assert!(!alt.contains("Vorläufig") && !alt.contains("10.072,78 €"));
             let jetzt = zeit(22, 9)?;
             ergaenze(&ort, &stand, jetzt)?;
             let folge = inhalt()?;
             assert!(folge.starts_with(&erster));
             assert_eq!(folge.lines().count(), 4);
-            let anzeige = html(&ort, &stand, jetzt);
-            let export = bericht(&ort, &stand, jetzt, tag(18)?, tag(21)?);
+            let anzeige = html(&ort, &stand, &zeilen, jetzt);
+            let export = bericht(&ort, &stand, &zeilen, jetzt, tag(18)?, tag(21)?);
             assert_eq!(anzeige.matches("nach Steuern (Schätzung)").count(), 4);
             assert_eq!(export.matches("nach Steuern (Schätzung)").count(), 8);
             assert!(!export.contains("DEPOTSCHLOPF_FREIBETRAG"));
@@ -1032,8 +1051,8 @@ mod tests {
             assert!(abend.fest.tage.is_empty());
             assert_eq!(abend.vorlaeufig.map(|t| t.ki), Some(aufwand.kosten()));
             for ansicht in [
-                html(ort, j.stand(), jetzt),
-                bericht(ort, j.stand(), jetzt, tag, tag),
+                html(ort, j.stand(), j.eintraege(), jetzt),
+                bericht(ort, j.stand(), j.eintraege(), jetzt, tag, tag),
             ] {
                 assert!(ansicht.contains("Vorläufig"));
                 assert!(ansicht.contains("Noch kein vollständiger Vergleichstag"));
@@ -1055,12 +1074,66 @@ mod tests {
             let kosten = kosten.ok_or("Kostenvergleich fehlt")?;
             assert!(kosten.contains("KI-Kosten 0,00 €") && kosten.contains("gleich hohe"));
             for zeile in [text, kosten] {
-                assert!(html(ort, j.stand(), jetzt).contains(&zeile));
-                assert!(bericht(ort, j.stand(), jetzt, tag, tag).contains(&zeile));
+                assert!(html(ort, j.stand(), j.eintraege(), jetzt).contains(&zeile));
+                assert!(bericht(ort, j.stand(), j.eintraege(), jetzt, tag, tag).contains(&zeile));
             }
             Ok(())
         })
     }
+    #[test]
+    fn papierdepot_ab_v2_bleibt_im_kurzen_export_vollstaendig() -> Result<(), String> {
+        use depot_kern::{BeraterId, Topf, TopfId};
+        mit_journal("papierdepot-v2", |ort, j| {
+            let fehler = |e| format!("{e:?}");
+            for id in [TopfId::A, TopfId::B] {
+                let topf = Topf::neu(id, Cent(500_000)).map_err(|e| format!("{e:?}"))?;
+                j.setze_topf(&topf).map_err(fehler)?;
+            }
+            j.begruende(
+                tag(18)?,
+                "Papiertag",
+                "Auftrag geändert · EUNL nach allen Kosten (V2).",
+            )
+            .map_err(fehler)?;
+            beleg(j, 18, 12_000)?;
+            let mut ki = Cent::NULL;
+            for wer in [BeraterId::Maus, BeraterId::Dachs] {
+                let a = j
+                    .reserviere_fuer(wer, tag(21)?, 1, depot_journal::KiZweck::Erstmeinung)
+                    .map_err(|e| format!("{e:?}"))?
+                    .abrechnung(110, 40)
+                    .ok_or("Kosten")?;
+                j.rechne_ki_ab(&a).map_err(fehler)?;
+                ki = ki.checked_add(a.kosten()).ok_or("Summe")?;
+            }
+            beleg(j, 21, 12_100)?;
+            let z = zeit(22, 9)?;
+            let alt = ort.join("papier/vergleich-v2.tsv");
+            fs::create_dir_all(ort.join("papier")).map_err(|e| e.to_string())?;
+            let gold = text_fuer(
+                &archiv_messen(j.stand(), tag(18)?, z),
+                "DepotSchlopf-Papiervergleich-v2",
+                ARCHIV_START,
+            )?;
+            fs::write(&alt, &gold).map_err(|e| e.to_string())?;
+            let netto = Cent(-8300).checked_sub(ki).ok_or("Abstand")?;
+            for aus in [
+                html(ort, j.stand(), j.eintraege(), z),
+                bericht(ort, j.stand(), j.eintraege(), z, tag(21)?, tag(21)?),
+            ] {
+                assert!(
+                    aus.contains(&format!("Start {} · Nettoabstand {netto}", Cent(1_000_000))),
+                    "{aus}"
+                );
+                assert!(aus.contains(&format!("KI-Kosten {ki} (")));
+                assert!(aus.contains("Ordergebühren 0,00 € (0,00 % p.a.)"));
+            }
+            assert_eq!(fs::read(&alt).map_err(|e| e.to_string())?, gold.as_bytes());
+            assert!(!ort.join(DATEI).exists());
+            Ok(())
+        })
+    }
+
     #[test]
     fn p1_gold() -> Result<(), String> {
         mit_journal("p1-gold", |ort, j| {
@@ -1098,7 +1171,7 @@ mod tests {
             fs::write(&alt, gold).map_err(|e| e.to_string())?;
             assert!(ergaenze(ort, j.stand(), z).is_err());
             assert!(!ort.join(DATEI).exists());
-            assert!(html(ort, j.stand(), z).contains("99802"));
+            assert!(html(ort, j.stand(), j.eintraege(), z).contains("99802"));
             j.begruende(tag(22)?, "Papiertag", WECHSEL)
                 .map_err(|e| format!("{e:?}"))?;
             beleg(j, 22, 12000)?;
@@ -1117,8 +1190,8 @@ mod tests {
             let vor = text(&m)?;
             ergaenze(ort, j.stand(), z)?;
             for ausgabe in [
-                html(ort, j.stand(), z),
-                bericht(ort, j.stand(), z, tag(18)?, tag(23)?),
+                html(ort, j.stand(), j.eintraege(), z),
+                bericht(ort, j.stand(), j.eintraege(), z, tag(18)?, tag(23)?),
             ] {
                 assert!(ausgabe.contains("99802") && ausgabe.contains("V2"));
                 assert!(ausgabe.contains("R2-E · Echtprofil-Takt · Orders 2"));
@@ -1130,7 +1203,7 @@ mod tests {
                 vor.as_bytes()
             );
             fs::write(&alt, gold.replace("99802", "99803")).map_err(|e| e.to_string())?;
-            assert!(html(ort, j.stand(), z).contains("nicht prüfbar"));
+            assert!(html(ort, j.stand(), j.eintraege(), z).contains("nicht prüfbar"));
             Ok(())
         })
     }
@@ -1184,7 +1257,7 @@ mod tests {
             }
             let z = zeit(24, 9)?;
             ergaenze(ort, j.stand(), z)?;
-            let s = bericht(ort, j.stand(), z, tag(21)?, tag(23)?);
+            let s = bericht(ort, j.stand(), j.eintraege(), z, tag(21)?, tag(23)?);
             let zeile = s.lines().find(|l| l.contains("R2-E")).ok_or("R2-E fehlt")?;
             assert!(
                 zeile.contains("gemeinsame Beschlüsse 1")

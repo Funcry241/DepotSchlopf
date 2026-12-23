@@ -124,7 +124,7 @@ impl Papieranzeige {
         commit: &str,
         build: &str,
     ) -> Option<bool> {
-        let z = pruefgegenstand(wurzel, jetzt, None, |_| Ok(self.0.clone())).ok()?;
+        let z = pruefgegenstand(wurzel, jetzt, anzeige_einsatz, |_| Ok(self.0.clone())).ok()?;
         if z.commit != commit || z.build != build {
             return None;
         }
@@ -290,7 +290,22 @@ fn nachweis(b: &Bereich<Echt>, jetzt: Zeitpunkt, baum: &str) -> Option<(String, 
 /// Beim Versand wird das Journal schon exklusiv gehalten. Die Reservierung
 /// prüft den hier erneut gebundenen Betrag unter genau dieser Sperre.
 pub fn unveraendert(wurzel: &Path, jetzt: Zeitpunkt, alt: &Ziel) -> bool {
-    pruefgegenstand(wurzel, jetzt, Some(alt.betrag), praxis).as_ref() == Ok(alt)
+    pruefgegenstand(wurzel, jetzt, |_| Some(alt.betrag), praxis).as_ref() == Ok(alt)
+}
+
+/// Nur für die Anzeige. Eine laufende Änderung liefert keinen bestätigten Betrag.
+fn anzeige_einsatz(b: &Bereich<Echt>) -> Option<Cent> {
+    Journal::pruefe_im_hintergrund(
+        &b.daten().join("journal.txt"),
+        48 * 1024 * 1024,
+        &mut || Ok(()),
+        |stand, _, _, _, _| {
+            stand.echte_reserve(b.konto()).ok()??;
+            Some(stand.echtprofil()?.startkapital)
+        },
+    )
+    .ok()
+    .flatten()
 }
 
 pub fn einsatz(b: &Bereich<Echt>) -> Option<Cent> {
@@ -303,13 +318,13 @@ pub fn einsatz(b: &Bereich<Echt>) -> Option<Cent> {
 }
 
 pub fn ziel(wurzel: &Path, jetzt: Zeitpunkt) -> Result<Ziel, &'static str> {
-    pruefgegenstand(wurzel, jetzt, None, praxis)
+    pruefgegenstand(wurzel, jetzt, einsatz, praxis)
 }
 
 fn pruefgegenstand(
     wurzel: &Path,
     jetzt: Zeitpunkt,
-    gebunden: Option<Cent>,
+    gebunden: impl FnOnce(&Bereich<Echt>) -> Option<Cent>,
     papier: impl FnOnce(&Path) -> Result<String, &'static str>,
 ) -> Result<Ziel, &'static str> {
     let daten = wurzel.join("daten");
@@ -351,10 +366,7 @@ fn pruefgegenstand(
         )
         .as_bytes(),
     );
-    let betrag = match gebunden {
-        Some(betrag) => betrag,
-        None => einsatz(&b).ok_or("Echtjournal oder Startbetrag nicht bestätigt.")?,
-    };
+    let betrag = gebunden(&b).ok_or("Echtjournal oder Startbetrag nicht bestätigt.")?;
     Ok(Ziel {
         betrag,
         commit,
@@ -379,6 +391,29 @@ pub fn journal_bereit(b: &Bereich<Echt>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn status_liest_waehrend_eines_exklusiven_laufs() -> Result<(), String> {
+        let daten = std::env::temp_dir().join(format!("abnahme-anzeige-{}", std::process::id()));
+        let b = Bereich::<Echt>::einrichten(&daten, "U12345").map_err(|e| e.to_string())?;
+        let pfad = b.daten().join("journal.txt");
+        let topf = depot_kern::Topf::neu(depot_kern::TopfId::A, Cent(100_000))
+            .map_err(|e| format!("{e:?}"))?;
+        let start = format!("echt-start-v1;{};0", sha256_hex(b.konto().as_bytes()));
+        let tag = depot_kern::Datum::lies("2026-12-23").ok_or("Tag")?;
+        let mut j = Journal::einrichten(&pfad)
+            .and_then(|()| Journal::oeffnen(&pfad))
+            .map_err(|e| format!("{e:?}"))?;
+        j.setze_topf(&topf)
+            .and_then(|()| j.beobachte(tag, &start))
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(anzeige_einsatz(&b), Some(Cent(100_000)));
+        j.beobachte(tag, "echt-wert-v1;100000")
+            .map_err(|e| format!("{e:?}"))?;
+        drop(j);
+        assert_eq!(anzeige_einsatz(&b), einsatz(&b));
+        std::fs::remove_dir_all(daten).map_err(|e| e.to_string())
+    }
+
     #[test]
     fn abnahme_bindet_baum_und_konto_ohne_altersgrenze() -> Result<(), String> {
         let daten = std::env::temp_dir().join(format!("abnahme-test-{}", std::process::id()));

@@ -208,12 +208,13 @@ impl crate::Stand {
         depot_kern::messlatte::ibkr::echtprofil(self.startgeld_je_topf(depot_kern::TopfId::A)?)
     }
 
-    /// Die erste Kaufkennung bleibt auch bei Storno, Teilfüllung und Neustart dieselbe.
+    /// Nur ein nachweislich ungesendeter Versuch entfällt. Die erste Kaufkennung bleibt auch bei Storno, Teilfüllung und Neustart dieselbe.
     pub fn erster_echtkauf(&self, nr: u64) -> bool {
         self.auftraege()
             .iter()
             .find(|a| {
-                a.beleg.topf == depot_kern::TopfId::A
+                a.zustand != crate::AuftragsZustand::Verworfen
+                    && a.beleg.topf == depot_kern::TopfId::A
                     && a.beleg.richtung == depot_regelwerk::Richtung::Kauf
             })
             .map_or_else(|| nr > self.letzte_kennung(), |a| a.beleg.nr == nr)

@@ -633,6 +633,21 @@ fn echt_erhoehung_beeinflusst_den_papierrest_nicht() -> Result<(), String> {
     let (_wurzel, echt, dienst, schluessel) = jahresrahmen_testumgebung()?;
     belege_papierkapital(&dienst)?;
     let zeit = Zeitpunkt::lies("2026-12-31T22:59:00Z").ok_or("Testzeit")?;
+    let pfad = echt.daten().join("journal.txt");
+    let topf = depot_kern::Topf::neu(depot_kern::TopfId::A, Cent(100_000))
+        .map_err(|e| format!("{e:?}"))?;
+    let start = format!(
+        "echt-start-v1;{};0",
+        depot_kern::abdruck::sha256_hex(echt.konto().as_bytes())
+    );
+    let tag = zeit.frankfurt_tag().ok_or("Tag")?;
+    Journal::einrichten(&pfad)
+        .and_then(|()| Journal::oeffnen(&pfad))
+        .and_then(|mut j| {
+            j.setze_topf(&topf)?;
+            j.beobachte(tag, &start)
+        })
+        .map_err(|e| format!("{e:?}"))?;
     let depotstand = crate::ibkr_abgleich::papierdepot_stand(&dienst, PAPIER_KONTO, zeit)
         .map_err(|e| format!("{e:?}"))?;
     let echt_vorschau = json_antwort(

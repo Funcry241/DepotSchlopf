@@ -213,6 +213,12 @@ fn vergleiche(
         .checked_sub(reserve)
         .ok_or(Befund::Abweichung)?;
     if stand.echtprofil() == Some(&depot_kern::messlatte::ibkr::LANGFRIST)
+        && stand.echte_reserve(konto).ok().flatten().is_some()
+        && stand.letzte_kennung() == 0
+        && stand.toepfe().get(&depot_kern::TopfId::A).is_some_and(|t| {
+            t.positionen().is_empty()
+                && t.bargeld() == depot_kern::messlatte::ibkr::LANGFRIST.startkapital
+        })
         && stand.auftraege().is_empty()
         && ist.orders.is_empty()
         && ist.positionen.is_empty()
@@ -295,16 +301,29 @@ fn gateway_versatz(client: &Client) -> Result<i64, String> {
     ))
 }
 
-fn pruefe(wurzel: &Path, wechsel: bool) -> Result<(), String> {
+fn beginne_abgleich(b: &Bereich<Echt>, zeit: Zeitpunkt) -> Result<(), String> {
+    depot_journal::freigaben::abnahme::vermerke(b, zeit, None)
+}
+
+enum Abruf<'a> {
+    Abgleich,
+    Wechsel(Option<&'a str>),
+}
+
+fn pruefe(wurzel: &Path, abruf: Abruf<'_>) -> Result<(), String> {
     let daten = wurzel.join("daten");
     let b = Bereich::<Echt>::laden(&daten)
         .map_err(|e| e.to_string())?
         .ok_or("Echtgeld ist nicht eingerichtet.")?;
-    depot_journal::freigaben::abnahme::vermerke(
+    if let Abruf::Wechsel(Some(alt)) = &abruf
+        && b.wechselstand().as_deref() != Some(*alt)
+    {
+        return Err("Profilwechsel veraltet. Aufgaben erneut öffnen.".into());
+    }
+    beginne_abgleich(
         &b,
         crate::jetzt()
             .ok_or_else(|| sitzung("E00 · Systemzeit fehlt. Uhrzeit und Zeitzone prüfen."))?,
-        None,
     )?;
     let pfad = b.daten().join("journal.txt");
     let neu = !Journal::eingerichtet(&pfad).map_err(|_| "Echtjournal nicht lesbar.")?;
@@ -379,8 +398,8 @@ fn pruefe(wurzel: &Path, wechsel: bool) -> Result<(), String> {
     })?;
     ergaenze(&mut vorher, &nachher, erster, zweiter)?;
     let fuellungen = belege(b.konto(), antwort?, versatz, ende)?;
-    if wechsel {
-        profil_vorbereiten(&b, &vorher, &fuellungen, tag)?;
+    if let Abruf::Wechsel(alt) = abruf {
+        profil_vorbereiten(&b, &vorher, &fuellungen, tag, alt)?;
     } else if neu {
         bereichshalt::pruefe(&daten, b.daten())?;
         initialisiere(&b, &vorher, &fuellungen, tag)?;
@@ -401,6 +420,7 @@ fn profil_vorbereiten(
     ist: &Auszug,
     fuellungen: &[Fuellung],
     tag: depot_kern::Datum,
+    alt: Option<&str>,
 ) -> Result<(), String> {
     let s = &ist.salden;
     if !ist.orders.is_empty()
@@ -412,11 +432,11 @@ fn profil_vorbereiten(
     {
         return Err("Für das neue Profil müssen mindestens 10.000 € vollständig abgerechnet und verfügbar sein. Bestände, Aufträge und Ausführungen müssen leer sein.".into());
     }
-    b.profil_zehntausend(s.gesamt, tag)
+    b.profil_zehntausend(s.gesamt, tag, alt)
 }
 
-pub fn profilwechsel(wurzel: &Path) -> ExitCode {
-    match pruefe(wurzel, true) {
+pub fn profilwechsel(wurzel: &Path, alt: Option<&str>) -> ExitCode {
+    match pruefe(wurzel, Abruf::Wechsel(alt)) {
         Ok(()) => {
             println!(
                 "[IBKR-Echt] 10.000 € abgeglichen. Keine Handelsfreigabe. Neue persönliche Signatur erforderlich."
@@ -480,8 +500,7 @@ fn auswerten(
         Ok(()) => Ok(()),
         Err(Befund::Offen(grund)) => Err(grund.into()),
         Err(Befund::MehrBargeld) => {
-            bereichshalt::setzen(b.daten())?;
-            Err("Echtgeld angehalten. Mehr Bargeld als im bisherigen Startbeleg. Keine automatische Aufstockung. Einzahlung und Profil prüfen.".into())
+            Err("Mehr Bargeld als im Startbeleg. Kein Versand. Leseautomatik ausschalten und Profil unter Aufgaben prüfen.".into())
         }
         Err(Befund::Abweichung) => {
             bereichshalt::setzen(b.daten())?;
@@ -491,7 +510,7 @@ fn auswerten(
 }
 
 pub fn ausfuehren(wurzel: &Path) -> ExitCode {
-    match pruefe(wurzel, false) {
+    match pruefe(wurzel, Abruf::Abgleich) {
         Ok(()) => {
             println!(
                 "[IBKR-Echt] Bargeld, Bestände und gemeldete Ausführungen stimmen überein. Bestehende Sperren bleiben erhalten."
@@ -599,6 +618,25 @@ mod tests {
         Ok(())
     }
 
+    fn pruefe_einzahlung(b: &Bereich<Echt>, neu: &Auszug, zeit: Zeitpunkt) -> Result<(), String> {
+        let tag = zeit.frankfurt_tag().ok_or("Tag")?;
+        b.setze_leseautomatik(true).map_err(|e| e.to_string())?;
+        let baum = "a".repeat(40);
+        depot_journal::freigaben::abnahme::vermerke(b, zeit, Some((&baum, &baum, 12, 17)))?;
+        let pfad = b.daten().join("echt-abnahme-v1.txt");
+        let text = || std::fs::read_to_string(&pfad).map_err(|e| e.to_string());
+        assert_ne!(text()?, "offen\n");
+        beginne_abgleich(b, zeit)?;
+        assert!(auswerten(b, neu, &[], tag).is_err_and(|e| e.contains("Kein Versand")));
+        assert_eq!(text()?, "offen\n");
+        assert!(!bereichshalt::ist_bereichshalt(
+            b.daten().parent().ok_or("Basis")?,
+            b.daten()
+        )?);
+        assert!(profil_vorbereiten(b, neu, &[], tag, None).is_err());
+        b.setze_leseautomatik(false).map_err(|e| e.to_string())
+    }
+
     #[test]
     fn einzahlung_aendert_keinen_einsatz_wechsel_archiviert() -> Result<(), String> {
         let basis =
@@ -628,17 +666,22 @@ mod tests {
                 s.startgeld_je_topf(depot_kern::TopfId::A),
                 Some(Cent(100_000))
             );
+            assert!(handel::pruefe_handelsstand(s, b.konto(), &neu, &[], zeit).is_err());
             assert!(matches!(
                 vergleiche(s, b.konto(), &neu, &[], tag),
                 Err(Befund::MehrBargeld)
             ));
         })
         .map_err(|e| format!("{e:?}"))?;
-        assert!(profil_vorbereiten(&b, &alt, &[], tag).is_err());
+        pruefe_einzahlung(&b, &neu, zeit)?;
+        assert!(profil_vorbereiten(&b, &alt, &[], tag, None).is_err());
         neu.positionen.insert(123, 1);
-        assert!(profil_vorbereiten(&b, &neu, &[], tag).is_err());
+        assert!(profil_vorbereiten(&b, &neu, &[], tag, None).is_err());
         neu.positionen.clear();
-        profil_vorbereiten(&b, &neu, &[], tag)?;
+        let bestaetigt = b.wechselstand().ok_or("Kein Wechselangebot")?;
+        assert!(profil_vorbereiten(&b, &neu, &[], tag, Some("veraltet")).is_err());
+        profil_vorbereiten(&b, &neu, &[], tag, Some(&bestaetigt))?;
+        assert!(b.wechselstand().is_none());
         assert_eq!(
             std::fs::read(b.daten().join("profilwechsel-10000/journal.txt"))
                 .map_err(|e| e.to_string())?,
@@ -652,7 +695,7 @@ mod tests {
             assert_eq!(s.echte_reserve(b.konto()), Ok(Some(Cent(20_000))));
         })
         .map_err(|e| format!("{e:?}"))?;
-        assert!(profil_vorbereiten(&b, &neu, &[], tag).is_err());
+        assert!(profil_vorbereiten(&b, &neu, &[], tag, None).is_err());
         std::fs::remove_dir_all(basis).map_err(|e| e.to_string())
     }
 

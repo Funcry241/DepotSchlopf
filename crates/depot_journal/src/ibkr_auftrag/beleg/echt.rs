@@ -453,6 +453,21 @@ mod tests {
     }
 
     #[test]
+    fn nur_ein_nie_gesendeter_versuch_laesst_den_erstkauf_frei() -> Result<(), String> {
+        let (text, _) = versand(1, "Kauf")?;
+        let mut s = Stand::im_format(crate::FORMAT);
+        s.anwenden(Art::Topf, "A;1000000;")?;
+        s.anwenden(Art::EchtVersand, &text)?;
+        assert_eq!(s.echtgebuehr(2, Richtung::Kauf), Some(Cent(218)));
+        let mut unklar = s.clone();
+        unklar.melde(1, &Meldung::Unbekannt, None)?;
+        assert_eq!(unklar.echtgebuehr(2, Richtung::Kauf), Some(Cent(218)));
+        s.melde(1, &Meldung::NichtGesendet, None)?;
+        assert_eq!(s.echtgebuehr(2, Richtung::Kauf), Some(Cent(600)));
+        Ok(())
+    }
+
+    #[test]
     fn teilfuellung_wiederanlauf_und_verkauf() -> Result<(), String> {
         let (text, mut b) = versand(1, "Kauf")?;
         b.daten

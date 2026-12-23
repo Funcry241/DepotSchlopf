@@ -53,8 +53,36 @@ fn archivieren(archiv: &Path, original: &str) -> Result<(), String> {
 }
 
 impl Bereich<Echt> {
+    /// Nur eine Vorschau. Die bestätigte Fassung wird beim Tausch erneut geprüft.
+    pub fn wechselstand(&self) -> Option<String> {
+        if self.leseautomatik() != Ok(false) {
+            return None;
+        }
+        self.wechselvorschau()
+    }
+
+    pub fn wechselvorschau(&self) -> Option<String> {
+        if self.daten().join("profilwechsel-10000").try_exists().ok()? {
+            return None;
+        }
+        self.pruefe_kontosperre().ok()?;
+        Journal::pruefe_im_hintergrund(
+            &self.daten().join("journal.txt"),
+            48 * 1024 * 1024,
+            &mut || Ok(()),
+            |s, zeilen, bytes, _, _| orderfrei(s, zeilen, self.konto()).then(|| sha256_hex(bytes)),
+        )
+        .ok()
+        .flatten()
+    }
+
     /// Kein Kontoabruf und keine Order. Der Sammler liefert den geprüften Gesamtsaldo.
-    pub fn profil_zehntausend(&self, gesamt: Cent, tag: Datum) -> Result<(), String> {
+    pub fn profil_zehntausend(
+        &self,
+        gesamt: Cent,
+        tag: Datum,
+        bestaetigt: Option<&str>,
+    ) -> Result<(), String> {
         let _gemeinsam = bereichshalt::sperren(self.basis())?;
         let _bereich = bereichshalt::sperren(self.daten())?;
         let _bindung = einrichtung_sperren(self.daten()).map_err(|_| FEHLER)?;
@@ -77,9 +105,15 @@ impl Bereich<Echt> {
             self.neustart(&archiv, gesamt, tag, neu)
         };
         if neu {
+            if bestaetigt.is_some() {
+                return Err(FEHLER.into());
+            }
             return wechsel(None);
         }
         Journal::pruefe_lesend_mit_eintraegen(&pfad, 48 * 1024 * 1024, |s, zeilen, original| {
+            if bestaetigt.is_some_and(|alt| alt != sha256_hex(original.as_bytes())) {
+                return Err(FEHLER.into());
+            }
             if vorbereiten(
                 s.startgeld_je_topf(TopfId::A),
                 orderfrei(s, zeilen, self.konto()),

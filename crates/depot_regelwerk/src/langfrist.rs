@@ -147,6 +147,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn verkaufsgrenze_gilt_auch_bei_kursgewinn() {
+        let gebuehren = Grenzen::standard().gebuehren();
+        let maximum = depot_kern::messlatte::ibkr::VERKAUF_MAX;
+        assert_eq!(gebuehren.fuer(Cent(1_150_000)), Some(maximum));
+        assert!(gebuehren.fuer(Cent(1_150_001)).is_some_and(|g| g > maximum));
+    }
+
+    #[test]
     fn teilfuellung_und_folgeauftrag() {
         let kapital = Cent(1_000_000);
         let mut lage = Lage {

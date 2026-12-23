@@ -124,8 +124,13 @@ fn profiltext(betrag: depot_kern::Cent) -> Option<String> {
     } else {
         p.ordergebuehr_max
     };
+    let grenze = if p == &PLAN_ECHT {
+        " Die Verkaufsgebühr reicht im Modell bis 11.500 € Orderwert. Darüber bleibt auch ein Schutzverkauf gesperrt."
+    } else {
+        ""
+    };
     Some(format!(
-        "<p>{betrag} Startkapital · bis zu 97 % abzüglich Kosten · {} Puffer. Gebühren je Auftrag einschließlich Teilfüllungen · erster Kauf höchstens {erster}, Folgekäufe {}, Verkauf {verkauf}.</p>",
+        "<p>{betrag} Startkapital · bis zu 97 % abzüglich Kosten · {} Puffer. Gebühren je Auftrag einschließlich Teilfüllungen · erster Kauf höchstens {erster}, Folgekäufe {}, Verkauf {verkauf}.{grenze}</p>",
         p.gebuehrenpuffer, p.ordergebuehr_max
     ))
 }

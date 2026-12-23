@@ -194,7 +194,7 @@ fn echt_gateway_uebersicht(d: &Dienst, bereich: &Bereich<Echt>) -> String {
     };
     let token = maskiere(&d.token);
     let automatik = format!(
-        r#"<p>Bei aktiver Zeitplanung einmal beim Dienststart, an Xetra-Handelstagen ab 09:20 Uhr und nach Handelsschluss. Ein Start im jeweiligen Fenster zählt bereits. Für den späteren Handel prüft DepotSchlopf die öffentlichen Prüfbelege auf GitHub. Eine persönliche Freigabe über Aufgaben ist zusätzlich nötig. Der normale Erstabgleich richtet 1.000 € ein. Für 10.000 € bei gestoppter Automatik den Sammler mit <code>ibkr echt profil 10000</code> aufrufen. Das bestätigte Cash-Konto muss vollständig gedeckt und frei von Positionen, Aufträgen und Ausführungen sein. Eine neue persönliche Signatur ist erforderlich.</p><form method="post" action="/echt/leseabgleich"><input type="hidden" name="t" value="{token}"><button name="modus" value="{}">{}</button></form>"#,
+        r#"<p>Bei aktiver Zeitplanung einmal beim Dienststart, an Xetra-Handelstagen ab 09:20 Uhr und nach Handelsschluss. Ein Start im jeweiligen Fenster zählt bereits. Für den späteren Handel prüft DepotSchlopf die öffentlichen Prüfbelege auf GitHub. Eine persönliche Freigabe über Aufgaben ist zusätzlich nötig. Der normale Erstabgleich richtet 1.000 € ein. Für 10.000 € die Leseautomatik ausschalten und unter <a href="/aufgaben#echtprofil">Aufgaben</a> den Wechsel bestätigen. Das bestätigte Cash-Konto muss vollständig gedeckt und frei von Positionen, Aufträgen und Ausführungen sein. Eine neue persönliche Signatur ist erforderlich.</p><form method="post" action="/echt/leseabgleich"><input type="hidden" name="t" value="{token}"><button name="modus" value="{}">{}</button></form>"#,
         plan.0, plan.1
     );
     let ergebnis = match bereich.letzte_gatewaykontoart() {
@@ -230,6 +230,25 @@ pub(super) fn echt_pruefen(
     match d.von_hand(art, jetzt) {
         Ok(()) if aufgaben => http::umleitung("/aufgaben#echtweg"),
         Ok(()) => http::umleitung("/echt/einrichtung#echt-gateway"),
+        Err(grund) => fehler(409, grund),
+    }
+}
+
+fn profilwechsel(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
+    if f.len() != 3 || http::feld(f, "einsatz") != Some("10000") {
+        return fehler(400, "Bestätige den Wechsel auf 10.000 €.");
+    }
+    let Ok(Some(b)) = Bereich::<Echt>::laden(&d.wurzel.join("daten")) else {
+        return fehler(409, "Kein bestätigtes Echtkonto.");
+    };
+    let Some(stand) = b
+        .wechselstand()
+        .filter(|s| http::feld(f, "stand") == Some(s.as_str()))
+    else {
+        return fehler(409, "Stand geändert. Öffne deine Aufgaben erneut.");
+    };
+    match d.echtprofil_wechseln(stand) {
+        Ok(()) => http::umleitung("/aufgaben?m=auftrag#echtweg"),
         Err(grund) => fehler(409, grund),
     }
 }
@@ -414,6 +433,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                 Err((status, grund)) => return fehler(status, grund),
             };
             let ergebnis = match a.pfad.as_str() {
+                "/echt/profilwechsel" => return profilwechsel(d, &f),
                 "/echt/leseabgleich" => return leseplan(d, &f, jetzt),
                 EINRICHTUNG => {
                     let konto = http::feld(&f, "konto").unwrap_or_default();
