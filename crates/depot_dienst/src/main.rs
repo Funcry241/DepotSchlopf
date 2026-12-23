@@ -340,6 +340,9 @@ fn dienst_starten() -> ExitCode {
         eprintln!("[Dienst] FEHLER: Projektordner nicht gefunden. DepotSchlopf.cmd dort starten.");
         return ExitCode::FAILURE;
     };
+    if matches!(herkunft, Herkunft::Stand) {
+        depot_dienst::waechter::offene_cpu_probe(&wurzel);
+    }
     melde(&wurzel, "Öffne die lokale Schaltwarte.");
     let lauscher = match TcpListener::bind((::std::net::Ipv4Addr::LOCALHOST, http::PORT)) {
         Ok(l) => l,

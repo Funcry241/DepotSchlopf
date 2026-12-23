@@ -1,8 +1,11 @@
 //! Privates P7-Paket nur aus festgelegten Benutzerordnern und mit bekanntem Abdruck.
-//! Der Aufseher prüft die Prozessgruppe und die CPU-Grenze im Hintergrund.
+//! Bau und Gruppentest im Hintergrund, CPU-Abnahme vor dem nächsten gesicherten Start.
 mod gruppentest;
+mod nachweis;
+use super::baufrist::Baufrist;
 use super::start::melde;
 use depot_kern::abdruck::sha256_hex;
+use nachweis::Stand;
 use std::{
     fs,
     io::{self, Write as _},
@@ -103,7 +106,13 @@ fn bereitstellen(root: &Path, bytes: &[u8]) -> io::Result<String> {
     Ok(sha)
 }
 
-fn installieren(wurzel: &Path, root: &Path, temp: &Path, bytes: &[u8]) -> io::Result<String> {
+fn installieren(
+    wurzel: &Path,
+    root: &Path,
+    temp: &Path,
+    bytes: &[u8],
+    frist: &mut Baufrist,
+) -> io::Result<()> {
     pruefe_paket(bytes)?;
     fs::write(temp.join("P7.zip"), bytes)?;
     let system = std::env::var_os("SystemRoot")
@@ -111,8 +120,10 @@ fn installieren(wurzel: &Path, root: &Path, temp: &Path, bytes: &[u8]) -> io::Re
         .filter(|p| p.is_absolute())
         .ok_or_else(|| io::Error::other("Windows-Ordner fehlt"))?;
     let tar = system.join("System32/tar.exe");
-    if !crate::programmstand::programmbefehl(&tar, temp, &["-xf", "P7.zip"])
-        .status()?
+    if !frist
+        .ausfuehren(|| {
+            crate::programmstand::programmbefehl(&tar, temp, &["-xf", "P7.zip"]).spawn()
+        })?
         .success()
     {
         return Err(io::Error::other("Entpacken fehlgeschlagen"));
@@ -121,18 +132,107 @@ fn installieren(wurzel: &Path, root: &Path, temp: &Path, bytes: &[u8]) -> io::Re
     gruppentest::vorbereiten(&quelle).inspect_err(|_| {
         melde(wurzel, "P7: Testkopie nicht prüfbar. Modellbau gesperrt.");
     })?;
-    super::worker_bauen(&quelle, wurzel)?;
-    melde(wurzel, "P7: Prüfe die CPU-Grenze.");
+    super::worker_bauen(&quelle, wurzel, frist)?;
     let exe = quelle.join("target/release").join(EXE);
     let inhalt = lesen(&exe, 64 * 1024 * 1024)?;
-    let probe = crate::programmstand::programmbefehl(&exe, &quelle, &["cpu-abnahme"]).output()?;
-    if !probe.status.success() || !belegt(&probe.stdout) {
-        melde(wurzel, "P7: CPU-Prüfung nicht bestanden.");
-        return Err(io::Error::other("CPU-Prüfung nicht bestanden"));
-    }
+    frist.pruefen()?;
     let sha = bereitstellen(root, &inhalt)?;
-    fs::write(root.join(&sha).join("cpu-pruefung.json"), probe.stdout)?;
-    Ok(sha)
+    frist.pruefen()?;
+    nachweis::speichern(&sha, None)?;
+    melde(
+        wurzel,
+        "P7 gebaut und Gruppentest bestanden. CPU-Abnahme beim nächsten gesicherten Start.",
+    );
+    Ok(())
+}
+
+pub(super) fn cpu_vor_start(wurzel: &Path) -> io::Result<()> {
+    if !nachweis::ausstehend()? || super::gepruefter_baum(wurzel).is_none() {
+        return Ok(());
+    }
+    let Some(root) = basis() else { return Ok(()) };
+    let Some(zip) = archiv(&root) else {
+        return Ok(());
+    };
+    pruefe_paket(&lesen(&zip, 1024 * 1024)?)?;
+    let Stand::CpuOffen(sha) = nachweis::stand(&root)? else {
+        return Ok(());
+    };
+    nachweis::probe_beginnen(&sha)?;
+    melde(
+        wurzel,
+        "P7: CPU-Abnahme vor dem Öffnen der Schaltwarte. Zeitgrenze 330 Sekunden.",
+    );
+    let ort = root.join(&sha);
+    let exe = ort.join(EXE);
+    // Verhindert unter Windows Austausch und Schreiben während der Abnahme.
+    #[cfg(windows)]
+    let _schutz = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new().read(true).share_mode(1).open(&exe)?
+    };
+    if !nachweis::programm_passt(&root, &sha) {
+        return Err(io::Error::other("P7 vor der CPU-Abnahme verändert"));
+    }
+    let neu = ort.join(crate::neues_token());
+    let mut optionen = fs::OpenOptions::new();
+    optionen.read(true).write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        optionen.share_mode(0);
+    }
+    let datei = optionen.open(&neu)?;
+    let mut frist = Baufrist::cpu();
+    let ergebnis = cpu_bericht(datei, &mut frist, |ausgabe| {
+        crate::programmstand::programmbefehl(&exe, &ort, &["cpu-abnahme"])
+            .stdin(std::process::Stdio::null())
+            .stdout(ausgabe)
+            .stderr(std::process::Stdio::null())
+            .spawn()
+    });
+    let bericht = ergebnis.inspect_err(|e| {
+        if e.kind() == io::ErrorKind::TimedOut {
+            melde(wurzel, "P7: Zeitgrenze der CPU-Abnahme erreicht.");
+        }
+        if frist.bereinigen {
+            let _ = fs::remove_file(&neu);
+        } else {
+            let _ = super::baufrist::sperren(&root);
+            melde(
+                wurzel,
+                "P7: Ende der CPU-Prozesse unklar. Modell bleibt gesperrt.",
+            );
+        }
+    })?;
+    if !nachweis::programm_passt(&root, &sha) {
+        let _ = fs::remove_file(&neu);
+        return Err(io::Error::other("P7 während der CPU-Abnahme verändert"));
+    }
+    fs::rename(neu, ort.join(nachweis::BERICHT))?;
+    nachweis::speichern(&sha, Some(&bericht))?;
+    melde(wurzel, "P7: CPU-Abnahme bestanden und gespeichert.");
+    Ok(())
+}
+
+fn cpu_bericht(
+    mut datei: fs::File,
+    frist: &mut Baufrist,
+    start: impl FnOnce(fs::File) -> io::Result<std::process::Child>,
+) -> io::Result<Vec<u8>> {
+    use std::io::{Read as _, Seek as _};
+    let status = frist.ausfuehren(|| start(datei.try_clone()?))?;
+    if !status.success() {
+        return Err(io::Error::other("CPU-Prüfung fehlgeschlagen"));
+    }
+    datei.sync_all()?;
+    datei.rewind()?;
+    let mut bytes = Vec::new();
+    datei.take(1_048_577).read_to_end(&mut bytes)?;
+    if bytes.len() > 1_048_576 || !belegt(&bytes) {
+        return Err(io::Error::other("CPU-Bericht ungültig"));
+    }
+    Ok(bytes)
 }
 
 fn belegt(bytes: &[u8]) -> bool {
@@ -165,27 +265,114 @@ pub(super) fn vorbereiten(wurzel: &Path) -> io::Result<Option<String>> {
     let Some(zip) = archiv(&root) else {
         return Ok(None);
     };
-    melde(
-        wurzel,
-        "P7: Prüfe und entpacke das private Paket im Hintergrund.",
-    );
+    melde(wurzel, "P7: Prüfe Paket und lokalen Nachweis.");
     let bytes = lesen(&zip, 1024 * 1024)?;
     pruefe_paket(&bytes).inspect_err(|_| {
         melde(wurzel, "P7: Paketabdruck weicht ab. Modellbau gesperrt.");
     })?;
+    match nachweis::stand(&root)? {
+        Stand::Geprueft(sha) => {
+            melde(wurzel, "P7: Geprüftes Programm wiederverwendet.");
+            return Ok(Some(sha));
+        }
+        Stand::CpuGesperrt => {
+            melde(
+                wurzel,
+                "P7: CPU-Abnahme fehlgeschlagen oder abgebrochen. Keine automatische Wiederholung.",
+            );
+            return Ok(None);
+        }
+        Stand::CpuOffen(_) => {
+            melde(
+                wurzel,
+                "P7 bleibt bis zur erfolgreichen CPU-Abnahme gesperrt.",
+            );
+            return Ok(None);
+        }
+        Stand::Neu => {}
+    }
+    if super::baufrist::gesperrt(&root) {
+        melde(
+            wurzel,
+            "P7: Ende eines früheren Baus unklar. Siehe p7-abbruch-offen.txt im Neuro2026-Ordner.",
+        );
+        return Ok(None);
+    }
     fs::create_dir_all(&root)?;
     let temp = root.join(crate::neues_token().chars().take(20).collect::<String>());
     fs::create_dir(&temp)?;
-    let ergebnis = installieren(wurzel, &root, &temp, &bytes);
-    if fs::remove_dir_all(&temp).is_err() {
-        eprintln!("[Neuro2026] Temporärer Bauordner blieb erhalten.");
+    let mut frist = Baufrist::neu();
+    let ergebnis = installieren(wurzel, &root, &temp, &bytes, &mut frist);
+    if ergebnis
+        .as_ref()
+        .is_err_and(|e| e.kind() == io::ErrorKind::TimedOut)
+    {
+        melde(
+            wurzel,
+            "P7: Bauzeit von 15 Minuten überschritten. Modell bleibt gesperrt.",
+        );
     }
-    ergebnis.map(Some)
+    if !frist.bereinigen {
+        if super::baufrist::sperren(&root).is_err() {
+            melde(
+                wurzel,
+                "P7: Bausperre nicht gespeichert. Vor dem nächsten Bau Windows neu starten.",
+            );
+        }
+        melde(
+            wurzel,
+            "P7: Ende des Prozessbaums nicht bestätigt. Bauordner bleibt erhalten.",
+        );
+    } else if fs::remove_dir_all(&temp).is_err() {
+        melde(wurzel, "P7: Temporärer Bauordner blieb erhalten.");
+    }
+    ergebnis.map(|()| None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn haengende_cpu_probe_bleibt_trotz_grosser_ausgabe_begrenzt() -> io::Result<()> {
+        let ort = std::env::temp_dir().join(crate::neues_token());
+        fs::create_dir(&ort)?;
+        let p = ort.join("probe");
+        let datei = fs::OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&p)?;
+        let mut frist = Baufrist::cpu();
+        frist.testdauer(std::time::Duration::from_secs(2));
+        let ergebnis = cpu_bericht(datei, &mut frist, |ausgabe| {
+            crate::programmstand::programmbefehl(
+                &std::env::current_exe()?,
+                &ort,
+                &[
+                    "--exact",
+                    "waechter::neuro::tests::pruefkind",
+                    "--nocapture",
+                ],
+            )
+            .env("DEPOT_P7_PROBEKIND", "ja")
+            .stdout(ausgabe)
+            .spawn()
+        });
+        assert!(ergebnis.is_err_and(|e| e.kind() == io::ErrorKind::TimedOut));
+        assert!(frist.bereinigen && fs::metadata(p)?.len() >= 131_072);
+        fs::remove_dir_all(ort)
+    }
+
+    #[test]
+    fn pruefkind() -> io::Result<()> {
+        if std::env::var("DEPOT_P7_PROBEKIND").as_deref() == Ok("ja") {
+            io::stdout().write_all(&vec![b'x'; 131_072])?;
+            io::stdout().flush()?;
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+        Ok(())
+    }
+
     #[test]
     fn kein_ersatz_durch_fremdes_paket_oder_programm() -> io::Result<()> {
         assert!(pruefe_paket(b"anderes Paket").is_err());

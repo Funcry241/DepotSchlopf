@@ -174,6 +174,7 @@ pub fn prozess_sperre() -> Result<Option<std::fs::File>, String> {
     }
 }
 
+mod baufrist;
 pub(crate) mod neuro;
 pub mod start;
 
@@ -192,7 +193,11 @@ pub fn modellbindung(wurzel: &Path) -> Option<String> {
     }
 }
 
-fn worker_bauen(quelle: &Path, wurzel: &Path) -> std::io::Result<()> {
+fn worker_bauen(
+    quelle: &Path,
+    wurzel: &Path,
+    frist: &mut baufrist::Baufrist,
+) -> std::io::Result<()> {
     for schritt in ["test", "build"] {
         let (phase, fehler) = if schritt == "test" {
             (
@@ -222,7 +227,7 @@ fn worker_bauen(quelle: &Path, wurzel: &Path) -> std::io::Result<()> {
         if schritt == "test" {
             c.args(["--", "--test-threads=1"]);
         }
-        if !c.status().is_ok_and(|status| status.success()) {
+        if !frist.ausfuehren(|| c.spawn())?.success() {
             start::melde(wurzel, fehler);
             return Err(std::io::Error::other(fehler));
         }
@@ -250,4 +255,20 @@ fn gepruefter_baum(wurzel: &Path) -> Option<String> {
         return None;
     }
     Some(crate::programmstand::startklar(wurzel).ok()?.baum)
+}
+
+/// P7 beansprucht während der CPU-Abnahme selbst den Dienstport.
+/// Nur eine bereits getestete, noch nicht abgenommene Fassung braucht diesen Schritt.
+pub fn offene_cpu_probe(wurzel: &Path) {
+    if cfg!(windows)
+        && neuro::bindung().is_none()
+        && crate::neuroschlopf::einstellung(&wurzel.join("daten")) == Ok(true)
+        && let Err(e) = neuro::cpu_vor_start(wurzel)
+    {
+        start::melde(
+            wurzel,
+            "P7: CPU-Abnahme nicht bestätigt. Dienst startet ohne neues Modell.",
+        );
+        eprintln!("[Neuro2026] {e}");
+    }
 }
