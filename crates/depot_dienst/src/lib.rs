@@ -23,6 +23,7 @@ pub mod aktualisierung;
 mod analyse;
 mod anzeige;
 mod aufgaben;
+pub mod ausschaltplan;
 pub mod autostart;
 mod belegpruefung;
 mod belegurteile;

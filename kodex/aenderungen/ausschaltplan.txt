@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: Reichweite der Prüfmarke anzeigen und einen getrennten Ausschaltplan ohne Anbindung prüfen.
+pfade:
+crates/depot_dienst/src/ausschaltplan.rs
+crates/depot_dienst/src/bewaehrungstor/folge.rs
+crates/depot_dienst/src/bewaehrungstor/tests.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/papiervergleich/urteil.rs
