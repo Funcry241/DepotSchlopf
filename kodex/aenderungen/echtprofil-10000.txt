@@ -32,3 +32,4 @@ crates/depot_sammler/src/ibkr/echtabgleich/handel.rs
 crates/depot_sammler/src/main.rs
 docs/plan-zehntausend.md
 kodex/festschreibung.txt
+kodex/freigaben/echtprofil-10000.txt
