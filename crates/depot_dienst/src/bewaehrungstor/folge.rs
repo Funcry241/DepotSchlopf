@@ -1,6 +1,6 @@
 //! Wiederanlauf aus vorab festgehaltenen Paaren, ohne historische Neuberechnung.
 //! Der Aufrufer verwahrt den letzten bestätigten Abdruck getrennt von der Folge.
-use super::{Abschluss, Tor, Verfahren, Wechsel};
+use super::{Abschluss, Phase, Prozess, SKALA, STOPP, Tor, Verfahren, Wechsel};
 use depot_kern::{
     Cent, Datum,
     abdruck::{Sha256Abdruck, sha256_hex},
@@ -98,6 +98,82 @@ impl Folge {
             return Err("Regeln oder Tagesfolge geändert");
         }
         Ok(folge)
+    }
+}
+
+// Anzeige außerhalb der für den Wiederanlauf gebundenen Regeldatei.
+// Die vorhandene Tageszahl der jeweiligen Phase genügt.
+const LN_20: i128 = 2_995_732_274;
+impl Prozess {
+    /// Nur Anzeige: Schritte ab Start, nach denen e bei gleichbleibendem Mittel und
+    /// Streuung etwa 20 erreicht. Näherung E[ln(1+λx)] ≈ λμ − λ²E[x²]/2 mit
+    /// demselben gekappten Einsatz wie oben. `None`: kein positives Wachstum.
+    pub(crate) fn schritte_bis_stopp(&self, schritte: i128) -> Option<i128> {
+        if schritte < 2 || self.quadrate == 0 {
+            return None;
+        }
+        let mittel = self.summe.checked_div(schritte)?;
+        let quadrat = self.quadrate.checked_div(schritte)?;
+        let einsatz = self.einsatz()?;
+        let wachstum = einsatz
+            .checked_mul(mittel)?
+            .checked_div(SKALA)?
+            .checked_sub(
+                einsatz
+                    .checked_mul(einsatz)?
+                    .checked_mul(quadrat)?
+                    .checked_div(
+                        SKALA
+                            .checked_mul(SKALA)?
+                            .checked_mul(SKALA)?
+                            .checked_mul(2)?,
+                    )?,
+            )?;
+        if wachstum <= 0 {
+            return None;
+        }
+        LN_20
+            .checked_add(wachstum)?
+            .checked_sub(1)?
+            .checked_div(wachstum)
+    }
+    pub(crate) fn reichweite(&self, schritte: i128) -> String {
+        if self.e >= STOPP {
+            return "e = 20 erreicht".into();
+        }
+        if schritte < 2 {
+            return "e = 20 · zu wenige Tage".into();
+        }
+        match self.schritte_bis_stopp(schritte) {
+            Some(t) if t > schritte && t <= 9999 => {
+                format!("e = 20 bei gleichem Verlauf etwa an Tag {t}")
+            }
+            _ => "e = 20 bei gleichem Verlauf nicht in Sicht".into(),
+        }
+    }
+}
+
+impl Tor {
+    /// Nur die Marke 20. Fallzahl, Rang und Zahl der Varianten gelten zusätzlich.
+    pub fn reichweite(&self) -> String {
+        if self.phase == Phase::Zurueck {
+            return "Rückfall abgeschlossen".into();
+        }
+        let text = self.prozess.reichweite(i128::from(self.tage));
+        if self.phase == Phase::Uebernommen {
+            return format!("Rückfall · {text}");
+        }
+        if self.varianten > 1 {
+            let marke = u64::from(self.varianten).saturating_mul(20);
+            return format!("{text} · Übernahme frühestens bei e = {marke}");
+        }
+        text
+    }
+}
+
+impl Folge {
+    pub fn reichweite(&self) -> String {
+        self.tor.reichweite()
     }
 }
 

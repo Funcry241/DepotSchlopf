@@ -153,11 +153,35 @@ impl Paar {
             String::new()
         };
         format!(
-            "{name} · {text}{statistik} · e Vorteil {} / Nachteil {}",
+            "{name} · {text}{statistik} · e Vorteil {} / Nachteil {} · {}",
             dezimal(self.vorteil.e),
-            dezimal(self.nachteil.e)
+            dezimal(self.nachteil.e),
+            reichweite(&self.vorteil, &self.nachteil, self.differenzen.len())
         )
     }
+}
+
+// Die Marke 20 ist nur in Richtung Nachteil ein Risikostopp.
+fn reichweite(vorteil: &Prozess, nachteil: &Prozess, n: usize) -> String {
+    let tage = i128::try_from(n).unwrap_or(i128::MAX);
+    if nachteil.e >= STOPP {
+        return "Nachteil · e = 20 erreicht".into();
+    }
+    if vorteil.e >= STOPP {
+        return "Vorteil · e = 20 erreicht".into();
+    }
+    if tage < 2 {
+        return "e = 20 · zu wenige Tage".into();
+    }
+    [("Vorteil", vorteil), ("Nachteil", nachteil)]
+        .into_iter()
+        .filter_map(|(name, p)| Some((p.schritte_bis_stopp(tage)?, name)))
+        .filter(|(t, _)| *t > tage && *t <= 9999)
+        .min()
+        .map_or_else(
+            || "e = 20 bei gleichem Verlauf nicht in Sicht".into(),
+            |(t, name)| format!("{name} · e = 20 bei gleichem Verlauf etwa an Tag {t}"),
+        )
 }
 
 fn dezimal(e: i128) -> String {
@@ -573,6 +597,24 @@ mod tests {
             prozess.fortsetzen(wert, 100_000).ok_or("Erster Tag")?;
             assert_eq!(prozess.einsatz(), Some(erwartet));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn reichweite_trennt_beide_richtungen() -> Result<(), String> {
+        let mut plus = Prozess::default();
+        let mut minus = Prozess::default();
+        assert!(reichweite(&plus, &minus, 0).contains("zu wenige Tage"));
+        for _ in 0..10 {
+            plus.fortsetzen(101, 100).ok_or("Plus")?;
+            minus.fortsetzen(100, 101).ok_or("Minus")?;
+        }
+        let text = reichweite(&plus, &minus, 10);
+        assert!(text.starts_with("Vorteil") && text.ends_with("Tag 302"));
+        assert!(reichweite(&minus, &plus, 10).starts_with("Nachteil"));
+        assert!(reichweite(&minus, &minus, 10).contains("nicht in Sicht"));
+        minus.e = STOPP;
+        assert_eq!(reichweite(&plus, &minus, 10), "Nachteil · e = 20 erreicht");
         Ok(())
     }
 
