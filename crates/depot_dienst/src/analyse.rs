@@ -39,6 +39,7 @@ mod orders;
 pub(crate) mod papierdepot;
 mod pruefbericht;
 mod schutz;
+mod verkaufsbestand;
 
 pub(crate) use ibkr_belege::echt_exportieren;
 
@@ -981,7 +982,8 @@ fn journalpaket(
                         .bericht(Some(eintraege), zeitraum, &belege.gemini_netzfehler),
                 kurz,
                 depotdetails,
-                orders: orders::bericht(stand, eintraege, &buch, zeitraum),
+                orders: orders::bericht(stand, eintraege, &buch, zeitraum)
+                    + &verkaufsbestand::bericht(stand, eintraege, zeitraum, jetzt),
                 ausfuehrungen: ausfuehrungen_csv(Some(stand), &buch, zeitraum),
                 ki,
                 historie,
