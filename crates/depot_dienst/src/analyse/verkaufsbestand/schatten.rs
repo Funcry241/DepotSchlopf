@@ -71,7 +71,7 @@ fn papier(stand: &Stand, fristen: &BTreeMap<u64, &'static str>, zeit: Zeitraum) 
 }
 
 fn r2(m: &Messung) -> Faelle {
-    let mut bestand = BTreeMap::<&Isin, u64>::new();
+    let mut bestand = BTreeMap::<&Isin, Option<u64>>::new();
     let mut faelle = Faelle::default();
     for t in &m.tage {
         let mut gruende = t
@@ -82,10 +82,11 @@ fn r2(m: &Messung) -> Faelle {
             match beleg {
                 Steuerbeleg::Fondsschluss(..) => {}
                 Steuerbeleg::Kauf(_, id, n, ..) => {
-                    bestand.insert(id, *n);
+                    let menge = bestand.entry(id).or_insert(Some(0));
+                    *menge = menge.and_then(|alt| alt.checked_add(*n));
                 }
                 Steuerbeleg::Verkauf(tag, id, netto) => {
-                    let n = bestand.remove(id);
+                    let n = bestand.remove(id).flatten();
                     let grund = gruende.next();
                     let art = match (grund, n) {
                         (Some(s), Some(n)) if s.starts_with(&format!("R2 {id} Frist −{n} zu ")) => {
@@ -94,7 +95,10 @@ fn r2(m: &Messung) -> Faelle {
                         (Some(s), Some(n)) if s.starts_with(&format!("R2 {id} Stopp −{n} zu ")) => {
                             "Stopp"
                         }
-                        _ => "Grund unklar",
+                        _ => {
+                            faelle.unklar = faelle.unklar.saturating_add(1);
+                            continue;
+                        }
                     };
                     faelle.erfasse(
                         "R2",
@@ -136,7 +140,8 @@ struct Bilanz {
     bar: Vec<i64>,
     etf: Vec<i64>,
     offen: usize,
-    luecke: usize,
+    bar_luecken: usize,
+    etf_luecken: usize,
     tage: BTreeSet<Datum>,
     bloecke: BTreeMap<Datum, Datum>,
 }
@@ -148,6 +153,8 @@ impl Bilanz {
             Fenster::Fertig { bis, bar, eunl, .. } => {
                 if let Some(bp) = bar.in_bp_von(v.netto) {
                     self.bar.push(bp);
+                } else {
+                    self.bar_luecken = self.bar_luecken.saturating_add(1);
                 }
                 if let Some(bp) = eunl.and_then(|c| c.in_bp_von(v.netto)) {
                     self.etf.push(bp);
@@ -157,10 +164,13 @@ impl Bilanz {
                         .and_modify(|start| *start = (*start).max(v.tag))
                         .or_insert(v.tag);
                 } else {
-                    self.luecke = self.luecke.saturating_add(1);
+                    self.etf_luecken = self.etf_luecken.saturating_add(1);
                 }
             }
-            Fenster::Luecke => self.luecke = self.luecke.saturating_add(1),
+            Fenster::Luecke => {
+                self.bar_luecken = self.bar_luecken.saturating_add(1);
+                self.etf_luecken = self.etf_luecken.saturating_add(1);
+            }
         }
     }
 
@@ -184,20 +194,21 @@ impl Bilanz {
             )
         };
         format!(
-            "+{h} · EUNL {} (n={}, {} Tage, {bloecke} getrennte Fenster) · Bar {} (n={}) · offen {} · Lücken {}",
+            "+{h} · EUNL {} (n={}, {} Tage, {bloecke} getrennte Fenster) · Bar {} (n={}) · offen {} · Lücken EUNL {} / Bar {}",
             paar(&mut self.etf),
             self.etf.len(),
             self.tage.len(),
             paar(&mut self.bar),
             self.bar.len(),
             self.offen,
-            self.luecke
+            self.etf_luecken,
+            self.bar_luecken
         )
     }
 }
 
 const METHODE: &str = "Verkaufswert = Verkauf mit EUNL oder Bargeld minus Weiterhalten. Positiv spricht für den Verkauf. Median / um je 5 % getrimmtes Mittel in % des Erlöses nach Gebühren. Hauptfenster 20 Handelstage. Nur beschreibend, überlappende Fälle sind abhängig.";
-const DETAILS: &str = "EUNL zum Xetra-Schluss am Papier-Valutatag, ganze Stücke plus Restgeld. Beide Anlagen zum Zielschluss liquidiert, mit Modellspread und Gebühren, vor Steuern. Bereits angefallene KI-Kosten sind beiden Alternativen gemeinsam. Kein Ersatzkurs. Lücken zählen fehlende EUNL-Vergleiche einschließlich nicht finanzierbarer Käufe. Getrennte Fenster überschneiden sich zeitlich nicht.";
+const DETAILS: &str = "EUNL zum Xetra-Schluss am Papier-Valutatag, ganze Stücke plus Restgeld. Beide Anlagen zum Zielschluss liquidiert, mit Modellspread und Gebühren, vor Steuern. Bereits angefallene KI-Kosten sind beiden Alternativen gemeinsam. Kein Ersatzkurs. Lücken zählen je Vergleich getrennt. Nicht finanzierbare EUNL-Käufe betreffen nur EUNL. Getrennte Fenster überschneiden sich zeitlich nicht.";
 
 fn detail(f: Fenster, schutz: bool) -> String {
     match f {
@@ -426,8 +437,39 @@ mod tests {
         }
         b.zaehle(&v, Fenster::Offen);
         b.zaehle(&v, Fenster::Luecke);
-        assert_eq!((b.etf.len(), b.tage.len(), b.offen, b.luecke), (2, 1, 1, 1));
+        assert_eq!(
+            (b.etf.len(), b.tage.len(), b.offen, b.etf_luecken),
+            (2, 1, 1, 1)
+        );
         assert_eq!(b.bloecke.len(), 1);
+        assert_eq!(b.bar_luecken, 1);
+        b.zaehle(
+            &v,
+            Fenster::Fertig {
+                bis,
+                bar: Cent(i64::MAX),
+                eunl: Some(Cent(100)),
+                vermiedener_verlust: None,
+            },
+        );
+        assert_eq!(
+            (b.bar.len(), b.etf.len(), b.bar_luecken, b.etf_luecken),
+            (2, 3, 2, 1)
+        );
+        assert!(b.zeile(20).contains("Lücken EUNL 1 / Bar 2"));
+        b.zaehle(
+            &v,
+            Fenster::Fertig {
+                bis,
+                bar: Cent(50),
+                eunl: None,
+                vermiedener_verlust: None,
+            },
+        );
+        assert_eq!(
+            (b.bar.len(), b.etf.len(), b.bar_luecken, b.etf_luecken),
+            (3, 3, 2, 2)
+        );
         Ok(())
     }
 
@@ -479,6 +521,17 @@ mod tests {
         assert!(html(&stand, &[], jetzt, Some(&m)).contains("R2 seit Beginn von v3"));
         assert!(forschung(&stand, &m, tag, tag, jetzt).contains("| R2 | DE0007164600 | Frist |"));
         assert_eq!(m.tage, vorher);
+        let mut m = m;
+        let kauf = |n| Steuerbeleg::Kauf(start, id.clone(), n, Cent(20_000), Cent(150));
+        let belege = &mut m.tage.first_mut().ok_or("Tag")?.forschung.steuerbelege;
+        *belege = vec![kauf(1), kauf(3)];
+        assert_eq!(r2(&m).daten.first().ok_or("Zukauf")?.stueck, 4);
+        for n in [2, u64::MAX] {
+            m.tage.first_mut().ok_or("Tag")?.forschung.steuerbelege =
+                vec![kauf(n), kauf(3), kauf(4)];
+            let f = r2(&m);
+            assert!(f.daten.is_empty() && f.unklar == 1);
+        }
         Ok(())
     }
 }

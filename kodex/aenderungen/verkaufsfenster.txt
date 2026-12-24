@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: R2-Stückzahlen absichern und Lücken je Verkaufsvergleich getrennt anzeigen.
+pfade:
+crates/depot_dienst/src/analyse/verkaufsbestand/schatten.rs
