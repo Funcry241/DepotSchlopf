@@ -1,4 +1,5 @@
 //! Paarweise Auswertung eines vorab festgelegten Rangsignals.
+mod haltedauer;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -504,6 +505,7 @@ pub(super) fn bericht(
     korb: &[Isin],
     werte: Option<&[Wert]>,
 ) {
+    haltedauer::bericht(text, historie, jetzt);
     text.push_str("\n## Paarweise Kurs-Rückschau zum Ausstieg\n\n");
     let Some(werte) = werte else {
         text.push_str("Die Beobachtungsliste ist nicht lesbar.\n");
