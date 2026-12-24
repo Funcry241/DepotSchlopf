@@ -57,6 +57,17 @@ impl Ruhe {
         }
     }
 
+    // Jeder Beratungstag zählt einmal, unabhängig von Alternative und Frist.
+    fn ki_summe(&self, kosten: &Belege) -> Option<Cent> {
+        self.tage.keys().try_fold(Cent::NULL, |summe, &tag| {
+            let betrag = kosten.kosten(tag).ok()?;
+            if betrag < Cent::NULL {
+                return None;
+            }
+            summe.checked_add(betrag)
+        })
+    }
+
     pub(super) fn zeilen(
         &self,
         stand: &Stand,
@@ -74,18 +85,19 @@ impl Ruhe {
         if self.tage.is_empty() {
             return z;
         }
-        z.push("Positive Werte sprechen für Bargeld. Vergleich mit dem freien Betrag ab dem nächsten Xetra-Schluss, nach Spread und Gebühren der Alternative und KI-Tageskosten auf der Bargeldseite. Einzelne Zeiträume können sich überschneiden. Hauptfrist 20 Tage.".into());
+        z.push("Positive Werte sprechen für Bargeld. Vergleich mit dem freien Betrag ab dem nächsten Xetra-Schluss, einschließlich Spread und Gebühren der Alternative. Einzelne Zeiträume können sich überschneiden. Hauptfrist 20 Tage.".into());
         let mut kosten = Belege::default();
         kosten.kosten_erfassen(stand, start, None);
+        let summe = self
+            .ki_summe(&kosten)
+            .map_or_else(|| "offen".into(), |c| c.to_string());
+        z.push(format!("KI-Kosten dieser Beratungstage · {summe} · Für beide Seiten gleich und daher im Ruhewert ausgelassen."));
         let mut still = Gruppe::default();
         let mut versucht = Gruppe::default();
         for (&tag, &(geld, auftrag)) in &self.tage {
             let gruppe = if auftrag { &mut versucht } else { &mut still };
             gruppe.tage = gruppe.tage.saturating_add(1);
             let Some(ab) = zieltag(etf, tag, 1).filter(|d| *d <= bis) else {
-                continue;
-            };
-            let Ok(ki) = kosten.kosten(tag) else {
                 continue;
             };
             let rang = belege::rangdaten(stand, u, tag)
@@ -103,7 +115,6 @@ impl Ruhe {
                         ab,
                         ende,
                         geld,
-                        ki,
                     };
                     fall.erfasse(b, etf, &mut paar.etf);
                     if let Some(id) = &rang {
@@ -123,15 +134,14 @@ struct Fall {
     ab: Datum,
     ende: Datum,
     geld: Cent,
-    ki: Cent,
 }
 impl Fall {
     fn wert(&self, b: &Belege, id: &Isin) -> Option<i128> {
-        if self.ki < Cent::NULL || self.ab <= self.tag {
+        if self.ab <= self.tag {
             return None;
         }
         let netto = einstieg::ertrag(b, id, self.ab, self.ende, self.geld, None)?;
-        let vorteil = Cent::NULL.checked_sub(self.ki)?.checked_sub(netto)?;
+        let vorteil = Cent::NULL.checked_sub(netto)?;
         i128::from(vorteil.0)
             .checked_mul(10_000)?
             .checked_div_euclid(i128::from(self.geld.0))
