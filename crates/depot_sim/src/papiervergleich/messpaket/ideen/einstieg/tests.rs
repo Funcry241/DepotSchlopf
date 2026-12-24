@@ -103,3 +103,34 @@ fn sechzig_tage_und_centgenauer_beleg() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn unklarer_kauf_bewahrt_den_anderen_und_seinen_kostenanteil() -> Result<(), String> {
+    use depot_kern::liste::{als_universum, beobachtungsliste};
+    let (kauf, etf, b, ende) = reihe()?;
+    let u = als_universum(&beobachtungsliste().map_err(|_| "Liste")?);
+    let mut proben = Proben::default();
+    let zeilen = |proben: &Proben| proben.zeilen(&Stand::default(), kauf.tag, ende, &b, &u, &etf);
+    proben.merke(kauf.tag, kauf.ab, kauf.tag, &etf, None);
+    assert_eq!(
+        zeilen(&proben),
+        ["Auswahl und Einstieg · nicht zuordenbare R2-Käufe · 1"]
+    );
+    let beleg = Steuerbeleg::Kauf(kauf.tag, kauf.id.clone(), 10, Cent(100_050), Cent(150));
+    proben.merke(kauf.tag, kauf.ab, kauf.tag, &kauf.id, Some(&beleg));
+    let bericht = zeilen(&proben);
+    assert!(
+        bericht
+            .iter()
+            .any(|s| s.contains("nicht zuordenbare R2-Käufe · 1"))
+    );
+    assert!(
+        bericht
+            .iter()
+            .any(|s| s.starts_with("20 Börsentage") && s.contains("1 von 1"))
+    );
+    let gruppe = proben.tage.get(&kauf.tag).ok_or("Tag")?;
+    let nr = gruppe.iter().position(Option::is_some).ok_or("Kauf")?;
+    assert_eq!(anteil(Cent(101), gruppe.len(), nr), Some(Cent(50)));
+    Ok(())
+}

@@ -18,8 +18,8 @@ struct Kauf {
 
 #[derive(Default)]
 pub(super) struct Proben {
-    tage: BTreeMap<Datum, Vec<Kauf>>,
-    fehler: bool,
+    // Leere Plätze bewahren den Kostenteiler und die Reihenfolge der Centreste.
+    tage: BTreeMap<Datum, Vec<Option<Kauf>>>,
 }
 
 impl Proben {
@@ -31,23 +31,24 @@ impl Proben {
         id: &Isin,
         beleg: Option<&Steuerbeleg>,
     ) {
-        if let Some(Steuerbeleg::Kauf(t, i, n, wert, geb)) = beleg
+        let kauf = if let Some(Steuerbeleg::Kauf(t, i, n, wert, geb)) = beleg
             && t == &tag
             && i == id
             && *n > 0
             && let Some(einsatz) = wert.checked_add(*geb)
             && einsatz > Cent::NULL
         {
-            self.tage.entry(rat).or_default().push(Kauf {
+            Some(Kauf {
                 ab,
                 tag,
                 id: id.clone(),
                 stueck: *n,
                 einsatz,
-            });
+            })
         } else {
-            self.fehler = true;
-        }
+            None
+        };
+        self.tage.entry(rat).or_default().push(kauf);
     }
 
     pub(super) fn zeilen(
@@ -59,8 +60,14 @@ impl Proben {
         u: &Universum,
         etf: &Isin,
     ) -> Vec<String> {
-        if self.fehler || self.tage.is_empty() {
+        if self.tage.is_empty() {
             return vec!["Auswahl und Einstieg · noch keine eindeutig belegte Kaufserie".into()];
+        }
+        let gesamt = self.tage.values().flatten().flatten().count();
+        let unklar = self.tage.values().flatten().filter(|k| k.is_none()).count();
+        let hinweis = format!("Auswahl und Einstieg · nicht zuordenbare R2-Käufe · {unklar}");
+        if gesamt == 0 {
+            return vec![hinweis];
         }
         let mut kosten = Belege::default();
         kosten.kosten_erfassen(stand, start, None);
@@ -73,6 +80,7 @@ impl Proben {
             let rang = belege::rangdaten(stand, u, rat).ok();
             let betrag = kosten.kosten(rat).ok();
             for (nr, k) in kaeufe.iter().enumerate() {
+                let Some(k) = k else { continue };
                 let spitze = rang.as_ref().and_then(|(wissen, _, liste)| {
                     if *wissen > k.ab || wissen.frankfurt_tag() != Some(rat) {
                         return None;
@@ -87,9 +95,11 @@ impl Proben {
                 }
             }
         }
-        let gesamt = self.tage.values().map(Vec::len).sum::<usize>();
         let mut z = vec!["Gemeinsame R2-Käufe · Ø Vorsprung je Einstiegstag · 20 Tage maßgeblich. Gleicher Einsatz samt Gebühr, ganze Stücke, Rest bar. Schlusskurse mit Spread und Gebühren, ohne vorzeitigen Ausstieg.".into(),
         "Auswahl abzüglich der auf Käufe verteilten KI-Kosten des Beratungstags. Für R3 zählt nur der damalige Spitzenwert. Beim Zeitvergleich bleibt die Beratung gleich. Gezählt werden vollständige Paare je Vergleich. Die Zeiträume können sich überschneiden.".into()];
+        if unklar > 0 {
+            z.push(hinweis);
+        }
         for (n, g) in fristen {
             let mut zeile = format!(
                 "{n} Börsentage · Auswahl gegen EUNL {} · gegen R3-Spitze {}",
