@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Unklare R2-Käufe einzeln ausweisen und die Kostenanteile beibehalten.
+pfade:
+crates/depot_sim/src/papiervergleich/messpaket/ideen/einstieg.rs
+crates/depot_sim/src/papiervergleich/messpaket/ideen/einstieg/tests.rs
