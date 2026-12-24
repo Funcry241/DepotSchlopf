@@ -352,7 +352,7 @@ let pflanzenSchalten = null;
         if (h === "no" || h === "nn") { h = "nb"; }
         if (liste[h]) { return h; }
       }
-      return "la";
+      return "de";
     }
     // Mischbeutel: jeder Satz einmal, nie derselbe zweimal hintereinander.
     function naechster(sp, n) {
