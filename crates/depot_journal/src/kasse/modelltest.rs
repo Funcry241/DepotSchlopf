@@ -57,6 +57,7 @@ pub fn freigegeben(w: Modellwahl, belegt: &[Modellwahl]) -> bool {
 pub struct Angebot {
     pub wahlen: Vec<Modellwahl>,
     pub maximum: Cent,
+    /// Öffentlich berechenbar. Erkennt veraltete Angebote. Herkunft und Formular-Token prüft der Dienst separat.
     pub kennung: String,
 }
 
@@ -80,7 +81,7 @@ pub fn angebot(
 ) -> Option<Angebot> {
     let mut wahlen = Vec::new();
     let mut maximum = Cent::NULL;
-    let mut text = format!("{tag}:{nr}");
+    let mut text = format!("{tag}:{nr}:{}", einzel.is_some());
     for w in offen(belegt) {
         let preis = KiDeckel::fuer_modell(w.modell()).hoechstkosten()?;
         if einzel.map_or(preis <= GUENSTIG, |ziel| w == ziel) {
@@ -106,11 +107,35 @@ pub fn angebot(
     })
 }
 
+/// Im Paket pro Frankfurter Tag nur ein Versuch je Kombination. Eine Wiederholung
+/// braucht einen eigenen Einzelklick. Der Nachweis für die Modellwahl bleibt getrennt.
+pub fn sammelangebot(ki: &KiStand, tag: Datum, belegt: &[Modellwahl]) -> Option<Angebot> {
+    let vorlage = depot_kern::abdruck::sha256_hex(SYSTEM.as_bytes());
+    let mut auslassen = belegt.to_vec();
+    for (nr, b) in ki.buchungen().iter().enumerate() {
+        if b.datum == tag
+            && ki.buchungsbereich(nr) == Some(KiKontobereich::Papier)
+            && matches!(ki.buchungsbeleg(nr), Some((KiZweck::Simulation, _)))
+            // Nach einem Abbruch zwischen Reservierung und Beleg ist der Versand unklar.
+            && ki.aufruf(nr).is_none_or(|a| a.vorlage == vorlage)
+            && let Some(w) = ki.modellwahl(nr)
+        {
+            auslassen.push(w);
+        }
+    }
+    angebot(&auslassen, ki.buchungen().len(), tag, None)
+}
+
 pub fn bestaetigt(ki: &KiStand, tag: Datum, kennung: &str) -> Option<Angebot> {
     let belegt = nachweise(ki);
     let nr = ki.buchungen().len();
-    let mut moeglich = std::iter::once(None).chain(offen(&belegt).map(Some));
-    moeglich.find_map(|ziel| angebot(&belegt, nr, tag, ziel).filter(|a| a.kennung == kennung))
+    sammelangebot(ki, tag, &belegt)
+        .filter(|a| a.kennung == kennung)
+        .or_else(|| {
+            offen(&belegt).find_map(|ziel| {
+                angebot(&belegt, nr, tag, Some(ziel)).filter(|a| a.kennung == kennung)
+            })
+        })
 }
 
 /// Vor dem ersten Versand alle Höchstbeträge durchspielen. Jede echte Reservierung
@@ -218,6 +243,12 @@ mod tests {
             super::super::naechste_fuer(&ki, tag, 1, zweck, w).map_err(|g| format!("{g:?}"))?;
         ki.speichere_buchung(b, zweck, Some(w), KiKontobereich::Papier);
         assert!(bestaetigt(&ki, tag, &plan.kennung).is_none());
+        assert!(
+            !sammelangebot(&ki, tag, &[])
+                .ok_or("Offene Reservierung")?
+                .wahlen
+                .contains(&w)
+        );
         ki.aufrufe.insert(
             0,
             KiAufruf {
@@ -244,6 +275,38 @@ mod tests {
         ki.bereiche.fill(KiKontobereich::Papier);
         ki.aufrufe.get_mut(&0).ok_or("Aufruf")?.ergebnis = KiAufrufErgebnis::Abgelehnt;
         assert!(nachweise(&ki).is_empty());
+        // Eine normale Simulation mit anderer Vorlage bleibt ohne Einfluss.
+        assert_eq!(
+            sammelangebot(&ki, tag, &[]).ok_or("Alle")?.wahlen,
+            plan.wahlen
+        );
+        ki.aufrufe.get_mut(&0).ok_or("Aufruf")?.vorlage =
+            depot_kern::abdruck::sha256_hex(SYSTEM.as_bytes());
+        let paket = sammelangebot(&ki, tag, &[]).ok_or("Paket")?;
+        assert_eq!(paket.wahlen, rest.wahlen);
+        assert_eq!(paket.maximum, Cent(20));
+        assert!(bestaetigt(&ki, tag, &paket.kennung).is_some());
+        assert!(
+            bestaetigt(
+                &ki,
+                tag,
+                &angebot(&[], 1, tag, None).ok_or("Veraltet")?.kennung
+            )
+            .is_none()
+        );
+        let einzel = angebot(&[], 1, tag, Some(w)).ok_or("Einzeltest")?;
+        assert_eq!(
+            bestaetigt(&ki, tag, &einzel.kennung)
+                .ok_or("Wiederholung")?
+                .wahlen,
+            [w]
+        );
+        assert_eq!(
+            sammelangebot(&ki, tag.plus_tage(1).ok_or("Tag")?, &[])
+                .ok_or("Folgetag")?
+                .wahlen,
+            plan.wahlen
+        );
         Ok(())
     }
 }

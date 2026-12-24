@@ -37,6 +37,7 @@ type Schaetzung = Option<(AufrufkostenSchaetzung, bool)>;
 #[derive(Default)]
 struct Schaubild {
     probe: Option<(usize, Datum)>,
+    paket: Option<modelltest::Angebot>,
     belegt: Vec<Modellwahl>,
     dachs: Schaetzung,
     maus: Schaetzung,
@@ -161,9 +162,11 @@ fn auswerten(stand: &KiStand, e: KiEinstellungen, tag: Option<Datum>) -> Schaubi
             &[KiZweck::Neurofrage],
         )
     };
+    let belegt = nachweise(stand);
     Schaubild {
+        paket: tag.and_then(|t| modelltest::sammelangebot(stand, t, &belegt)),
         probe: tag.map(|t| (stand.buchungen().len(), t)),
-        belegt: nachweise(stand),
+        belegt,
         dachs: schaetzung(stand, "anthropic", e.dachs.auswahl),
         maus: schaetzung(stand, "openai", e.maus.auswahl),
         neuro: NeuroKosten {
@@ -285,17 +288,14 @@ fn testknopf(a: &Schaubild, m: Modell, t: depot_kern::modelle::Denktiefe) -> Str
 }
 
 fn testformular(s: &mut String, a: &Schaubild, token: &str) {
-    let Some((nr, tag)) = a.probe else {
-        return;
-    };
-    if modelltest::offen(&a.belegt).next().is_none() {
+    if a.probe.is_none() || modelltest::offen(&a.belegt).next().is_none() {
         return;
     }
     let _ = write!(
         s,
         r#"<form id="modelltest" method="post" action="/papier/modelltest"><input type="hidden" name="t" value="{token}">"#
     );
-    if let Some(plan) = modelltest::angebot(&a.belegt, nr, tag, None) {
+    if let Some(plan) = &a.paket {
         let _ = write!(
             s,
             r#"<p>Offene Kombinationen bis {} je Test · {} Aufrufe · zusammen höchstens {} aus dem Papierbudget</p><button type="submit" name="probe" value="{}">Alle günstigen Kombinationen prüfen</button>"#,
@@ -305,7 +305,7 @@ fn testformular(s: &mut String, a: &Schaubild, token: &str) {
             plan.kennung
         );
     }
-    s.push_str("<p>Die Tests verbrauchen API-Guthaben. Es gelten die gespeicherten Grenzen. Ergebnisse im Verlauf. Danach Seite neu öffnen und Modell wählen.</p></form>");
+    s.push_str("<p>Tests verbrauchen API-Guthaben und können die Aufrufe für NeuroSchlopf begrenzen. Das Paket überspringt heute bereits getestete Kombinationen. Einzeltests bleiben möglich.</p></form>");
 }
 
 fn beraterzeile(
@@ -850,6 +850,7 @@ mod modellbelege {
         assert!(html.is_empty());
         let tag = Datum::neu(2026, 12, 22).ok_or("Tag")?;
         a.probe = Some((0, tag));
+        a.paket = modelltest::sammelangebot(&KiStand::default(), tag, &a.belegt);
         testformular(&mut html, &a, "test");
         assert!(html.contains("11 Aufrufe · zusammen höchstens 0,22 €"));
         assert!(html.contains("Alle günstigen Kombinationen prüfen"));
@@ -863,6 +864,7 @@ mod modellbelege {
         a.belegt = modelltest::angebot(&[], 0, tag, None)
             .ok_or("Paket")?
             .wahlen;
+        a.paket = modelltest::sammelangebot(&KiStand::default(), tag, &a.belegt);
         html.clear();
         testformular(&mut html, &a, "test");
         assert!(!html.contains("Alle günstigen"));

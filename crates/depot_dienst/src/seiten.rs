@@ -421,7 +421,7 @@ pub fn meldung(abfrage: &str) -> Option<(&'static str, &'static str)> {
         "splitverdacht_entwarnt" => ("gut", "Geprüfter Fehlalarm im Journal belegt."),
         "modelltest" => (
             "gut",
-            "Modelltest eingereiht. Ergebnis im Verlauf. Öffne danach die KI-Einstellungen erneut.",
+            "Modelltest eingereiht. Ergebnis im Verlauf. Öffne danach das KI-Profil erneut.",
         ),
         "ki_einstellungen_gespeichert" => ("gut", "KI-Einstellungen gespeichert."),
         "gatewayprogramm_gesetzt" => (

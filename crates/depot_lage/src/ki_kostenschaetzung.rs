@@ -105,6 +105,8 @@ mod tests {
     }
 
     fn testjournal(pfad: &Path) -> Result<Journal, String> {
+        let probe =
+            depot_kern::abdruck::sha256_hex(depot_journal::kasse::modelltest::SYSTEM.as_bytes());
         let bytes = inhalt_fuer(&[
             (Art::KiGrenzen, &"0".repeat(64)),
             (Art::Ki, "Maus;2026-11-20;1;25"),
@@ -126,6 +128,21 @@ mod tests {
             (Art::KiAbrechnung, "5;99;7"),
             (Art::Ki, "Maus;2026-11-20;7;99"),
             (Art::KiAbrechnung, "6;99;9"),
+            (
+                Art::Ki,
+                &format!("Maus;2026-11-20;8;99;simulation;{}", "0".repeat(64)),
+            ),
+            (
+                Art::KiAufruf,
+                &aufruf(7, "modell-a", true).replace(&"a".repeat(64), &probe),
+            ),
+            (Art::KiAbrechnung, "7;99;1"),
+            (
+                Art::Ki,
+                &format!("Maus;2026-11-20;9;99;simulation;{}", "0".repeat(64)),
+            ),
+            (Art::KiAufruf, &aufruf(8, "modell-a", true)),
+            (Art::KiAbrechnung, "8;99;4"),
         ]);
         fs::write(pfad, &bytes).map_err(|e| e.to_string())?;
         let vermerk = vermerk_fuer(&bytes, 0).ok_or("Vermerk fehlt")?;
@@ -141,11 +158,27 @@ mod tests {
             let journal = testjournal(&ordner.join("journal.txt"))?;
             let ki = journal.stand().ki();
             let berater = BeraterId::Maus;
+            // Die technische Probe bleibt gebucht. Nur die normale Simulation zählt zur Prognose.
+            assert_eq!(ki.buchungsbeleg(7), Some((KiZweck::Simulation, true)));
+            assert_eq!(
+                schaetze(
+                    ki,
+                    berater,
+                    "openai",
+                    "modell-a",
+                    None,
+                    &[KiZweck::Simulation]
+                ),
+                Some(AufrufkostenSchaetzung {
+                    anzahl: 1,
+                    gesamt: Cent(4)
+                })
+            );
             assert_eq!(
                 schaetze(ki, berater, "openai", "modell-a", None, &[]),
                 Some(AufrufkostenSchaetzung {
-                    anzahl: 2,
-                    gesamt: Cent(5),
+                    anzahl: 3,
+                    gesamt: Cent(9),
                 })
             );
             assert_eq!(
