@@ -205,7 +205,7 @@ pub(super) fn gemeinsame_ideen(
     beschluesse(stand, start, universum, false).1
 }
 
-fn beschluesse(
+pub(super) fn beschluesse(
     stand: &Stand,
     start: Datum,
     universum: &Universum,

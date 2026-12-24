@@ -3,6 +3,7 @@ use depot_journal::aufloesung::zieltag;
 use depot_kern::liste::{als_universum, beobachtungsliste};
 
 mod einstieg;
+mod ruhe;
 
 #[derive(Default)]
 struct Stichprobe(BTreeMap<Datum, Vec<i128>>);
@@ -144,15 +145,18 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
     let u = als_universum(&beobachtungsliste().ok()?);
     let mut plan = BTreeMap::new();
     let (mut limit, mut platz, mut sonst, mut ausstehend) = (0usize, 0usize, 0usize, 0usize);
-    for (k, pruefung) in belege::gemeinsame_ideen(stand, m.start, &u)
-        .into_iter()
-        .filter(|(k, _)| k.tag <= bis)
-    {
+    let (beratung, ideen) = belege::beschluesse(stand, m.start, &u, false);
+    let mut ruhe = ruhe::Ruhe::default();
+    for (k, pruefung) in ideen.into_iter().filter(|(k, _)| k.tag <= bis) {
         let Ok((ab, kauf)) = pruefung else {
+            ruhe.vertage(k.tag);
             sonst = sonst.checked_add(1)?;
             continue;
         };
         let d = super::super::auswahl::einstieg(&kauf, ab).ok()?;
+        if d > k.tag {
+            ruhe.vertage(k.tag);
+        }
         if d > bis {
             ausstehend = ausstehend.checked_add(1)?;
             continue;
@@ -173,6 +177,8 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
     for t in &m.tage {
         while tag <= t.tag {
             let ziele = plan.remove(&tag).unwrap_or_default();
+            let davor = gekauft;
+            let versucht = !ziele.is_empty();
             for (k, ..) in &ziele {
                 depot.bestaetige(k);
             }
@@ -198,6 +204,11 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
                     }
                 }
             }
+            if beratung.contains(&tag) && gekauft != davor {
+                ruhe.gekauft(tag);
+            } else if beratung.contains(&tag) {
+                ruhe.merke(tag, &depot, b, versucht);
+            }
             tag = tag.plus_tage(1)?;
         }
         if depot.bewerten(b, t.tag, t.ki).ok()? != t.forschung {
@@ -216,6 +227,7 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
         ));
     }
     z.extend(proben.zeilen(stand, m.start, bis, b, &u, &etf));
+    z.extend(ruhe.zeilen(stand, m.start, bis, b, &u, &etf));
     Some(z)
 }
 
