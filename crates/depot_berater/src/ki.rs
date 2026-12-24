@@ -176,6 +176,35 @@ impl<N: Netz> KiBerater<N> {
         Ok(self)
     }
 
+    /// Technische Papierprobe ohne Depotdaten und ohne Auswertung als Empfehlung.
+    pub fn modelltest(&mut self, erlaubnis: AufrufErlaubnis) {
+        if !self.simulation
+            || erlaubnis.ist_echt()
+            || erlaubnis.zweck() != KiZweck::Simulation
+            || erlaubnis.modellwahl() != self.einstellung.auswahl
+            || erlaubnis.buchung().berater != self.wer
+        {
+            // Der Wächter greift vor dem Versand. Nur dieser sichere Fall kostet null.
+            let _ = self.ohne_kosten(&erlaubnis, &mut None, "Modelltest nicht gesendet".into());
+            self.aufruf = Some(self.aufruf_belegen(
+                &erlaubnis,
+                depot_journal::kasse::modelltest::SYSTEM,
+                &Spur::default(),
+                false,
+            ));
+            return;
+        }
+        let _ = self.fragen(
+            &erlaubnis,
+            depot_journal::kasse::modelltest::SYSTEM,
+            "Antworte mit OK.",
+            KiZweck::Simulation,
+            None,
+        );
+        // Die Reservierung berechtigt zu genau einem Versand.
+        drop(erlaubnis);
+    }
+
     /// Eine gebuchte, lesende Bewertung eines konkreten Paars aus Depotthese und Beleg.
     pub fn neurofrage(
         &mut self,
@@ -1800,4 +1829,54 @@ impl<N: Netz> Berater for KiBerater<N> {
             },
         }
     }
+}
+
+#[test]
+fn modelltest_ohne_simulationsmodus_bucht_null_ohne_versand() -> Result<(), String> {
+    struct Testnetz(bool);
+    impl Netz for Testnetz {
+        fn sende(
+            &mut self,
+            _: &str,
+            _: &[(&str, &str)],
+            _: &[u8],
+        ) -> Result<crate::netz::Rueckmeldung, NetzFehler> {
+            self.0 = true;
+            Err(NetzFehler::NichtGesendet(String::new()))
+        }
+    }
+    let daten = std::env::temp_dir().join(format!("depot-modelltest-{}", std::process::id()));
+    std::fs::create_dir(&daten).map_err(|e| e.to_string())?;
+    let ergebnis = (|| -> Result<(), String> {
+        let pfad = daten.join("journal.txt");
+        depot_journal::Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        let mut j = depot_journal::Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        let tag = depot_kern::Datum::neu(2026, 12, 22).ok_or("Tag")?;
+        let wer = BeraterId::Maus;
+        let erlaubnis = j
+            .reserviere_fuer(wer, tag, 1, KiZweck::Simulation)
+            .map_err(|e| format!("{e:?}"))?;
+        let mut b = KiBerater::neu(
+            wer,
+            None,
+            Testnetz(false),
+            Universum::neu(Vec::new()),
+            daten.join("ki.halt"),
+        );
+        b.modelltest(erlaubnis);
+        let beleg = b.aufruf().ok_or("Beleg fehlt")?;
+        let abrechnung = b.abrechnung().ok_or("Abrechnung fehlt")?;
+        assert!(!b.netz().0);
+        assert_eq!(beleg.ergebnis, KiAufrufErgebnis::NichtGesendet);
+        assert_eq!(abrechnung.kosten(), Cent::NULL);
+        j.belege_ki_aufruf(&beleg).map_err(|e| format!("{e:?}"))?;
+        j.rechne_ki_ab(&abrechnung).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(
+            j.stand().ki().buchungsbeleg(0),
+            Some((KiZweck::Simulation, true))
+        );
+        Ok(())
+    })();
+    std::fs::remove_dir_all(daten).map_err(|e| e.to_string())?;
+    ergebnis
 }

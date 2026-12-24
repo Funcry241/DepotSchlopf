@@ -419,6 +419,10 @@ pub fn meldung(abfrage: &str) -> Option<(&'static str, &'static str)> {
     Some(match code {
         "split_gebucht" => ("gut", "Split in Journal und Papierkonto gebucht."),
         "splitverdacht_entwarnt" => ("gut", "Geprüfter Fehlalarm im Journal belegt."),
+        "modelltest" => (
+            "gut",
+            "Modelltest eingereiht. Ergebnis im Verlauf. Öffne danach das KI-Profil erneut.",
+        ),
         "ki_einstellungen_gespeichert" => ("gut", "KI-Einstellungen gespeichert."),
         "gatewayprogramm_gesetzt" => (
             "gut",

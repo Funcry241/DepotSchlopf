@@ -1,4 +1,5 @@
 use depot_journal::bereich::{Bereich, Echt};
+use depot_journal::kasse::modelltest::{self, bisher, freigegeben, nachweise};
 use depot_journal::ki_einstellungen::{KiBudgetAufteilung, KiBudgetPaket, KiBudgetStand};
 use depot_journal::{Journal, KiStand, KiZweck, ki_einstellungen};
 use depot_kern::gemini::TAGESGRENZE;
@@ -35,6 +36,8 @@ type Schaetzung = Option<(AufrufkostenSchaetzung, bool)>;
 
 #[derive(Default)]
 struct Schaubild {
+    probe: Option<(usize, Datum)>,
+    paket: Option<modelltest::Angebot>,
     belegt: Vec<Modellwahl>,
     dachs: Schaetzung,
     maus: Schaetzung,
@@ -63,49 +66,6 @@ impl NeuroKosten {
             }
         }
     }
-}
-
-fn bisher(modell: Modell) -> bool {
-    matches!(
-        modell,
-        Modell::Sonnet55 | Modell::Opus55 | Modell::Terra61 | Modell::Sol62
-    )
-}
-
-// Keine neue Auswahl auf Basis von Listenpreis, Reservierung oder abgelehnter Anfrage.
-fn nachweise(stand: &KiStand) -> Vec<Modellwahl> {
-    let mut belegt = Vec::new();
-    for (nr, b) in stand.buchungen().iter().enumerate() {
-        let Some(w) = stand.modellwahl(nr) else {
-            continue;
-        };
-        let m = w.modell();
-        let anbieter = match b.berater {
-            BeraterId::Maus => "openai",
-            BeraterId::Dachs => "anthropic",
-        };
-        if !bisher(m)
-            && !belegt.contains(&w)
-            && m.berater() == b.berater
-            && stand.buchungsbereich(nr) == Some(ki_einstellungen::KiKontobereich::Papier)
-            && matches!(stand.buchungsbeleg(nr), Some((_, true)))
-            && stand.aufruf(nr).is_some_and(|a| {
-                a.ergebnis == depot_journal::KiAufrufErgebnis::Beantwortet
-                    && a.antwort.is_some()
-                    && a.anbieter == anbieter
-                    && m.passt_meldung(&a.modell)
-                    && a.token_ein.is_some_and(|n| n > 0)
-                    && a.token_aus.is_some_and(|n| n > 0)
-            })
-        {
-            belegt.push(w);
-        }
-    }
-    belegt
-}
-
-fn freigegeben(w: Modellwahl, belegt: &[Modellwahl]) -> bool {
-    bisher(w.modell()) || belegt.contains(&w)
 }
 
 pub(crate) fn speichern(d: &Dienst, formular: &[(String, String)]) -> Vec<u8> {
@@ -142,10 +102,12 @@ pub(crate) fn speichern(d: &Dienst, formular: &[(String, String)]) -> Vec<u8> {
     if zustand.neustart || zustand.auftrag_stand(crate::Art::Update).is_some() || d.update_offen() {
         return seiten::fehler(409, "Speichere die KI-Einstellungen nach dem Update.");
     }
-    if zustand.auftrag_stand(crate::Art::Simulation).is_some() {
+    if zustand.auftrag_stand(crate::Art::Simulation).is_some()
+        || zustand.auftrag_stand(crate::Art::Modelltest).is_some()
+    {
         return seiten::fehler(
             409,
-            "Speichere die KI-Einstellungen nach der laufenden Simulation.",
+            "Speichere die KI-Einstellungen nach der Simulation oder dem Modelltest.",
         );
     }
     let daten = d.wurzel.join("daten");
@@ -200,8 +162,11 @@ fn auswerten(stand: &KiStand, e: KiEinstellungen, tag: Option<Datum>) -> Schaubi
             &[KiZweck::Neurofrage],
         )
     };
+    let belegt = nachweise(stand);
     Schaubild {
-        belegt: nachweise(stand),
+        paket: tag.and_then(|t| modelltest::sammelangebot(stand, t, &belegt)),
+        probe: tag.map(|t| (stand.buchungen().len(), t)),
+        belegt,
         dachs: schaetzung(stand, "anthropic", e.dachs.auswahl),
         maus: schaetzung(stand, "openai", e.maus.auswahl),
         neuro: NeuroKosten {
@@ -277,13 +242,80 @@ fn kostendaten(s: &mut String, modus: &str, maximum: usize, kosten: impl Fn(u64)
     s.push_str("]\"");
 }
 
+pub(crate) fn modelltest_starten(
+    d: &Dienst,
+    f: &[(String, String)],
+    jetzt: depot_kern::Zeitpunkt,
+) -> Vec<u8> {
+    let (Some(id), Some(tag)) = (feld(f, "probe"), jetzt.frankfurt_tag()) else {
+        return seiten::fehler(400, "Modelltest erneut auswählen.");
+    };
+    if f.len() != 2 || id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return seiten::fehler(400, "Ungültiger Modelltest.");
+    }
+    if !Journal::pruefe_lesend(&d.wurzel.join("daten/journal.txt"), |s| {
+        s.seit_abschluss() == 0 && modelltest::bestaetigt(s.ki(), tag, id).is_some()
+    })
+    .unwrap_or(false)
+    {
+        return seiten::fehler(
+            409,
+            "Stand geändert oder Journal belegt. Öffne die KI-Einstellungen erneut.",
+        );
+    }
+    if let Err(grund) = d.modelltest_von_hand(jetzt, id) {
+        return seiten::fehler(409, grund);
+    }
+    umleitung("/papier/einrichtung?m=modelltest#ki-einstellungen")
+}
+
+fn testknopf(a: &Schaubild, m: Modell, t: depot_kern::modelle::Denktiefe) -> String {
+    let w = Modellwahl::neu(m.berater(), m, t);
+    let Some(plan) = a
+        .probe
+        .and_then(|(nr, tag)| modelltest::angebot(&a.belegt, nr, tag, Some(w?)))
+    else {
+        return t.name().to_owned();
+    };
+    format!(
+        r#"<button type="submit" form="modelltest" name="probe" value="{}" aria-label="{} {} testen, höchstens {}">{} testen</button>"#,
+        plan.kennung,
+        m.name(),
+        t.name(),
+        plan.maximum,
+        t.name()
+    )
+}
+
+fn testformular(s: &mut String, a: &Schaubild, token: &str) {
+    if a.probe.is_none() || modelltest::offen(&a.belegt).next().is_none() {
+        return;
+    }
+    let _ = write!(
+        s,
+        r#"<form id="modelltest" method="post" action="/papier/modelltest"><input type="hidden" name="t" value="{token}">"#
+    );
+    if let Some(plan) = &a.paket {
+        let _ = write!(
+            s,
+            r#"<p>Offene Kombinationen bis {} je Test · {} Aufrufe · zusammen höchstens {} aus dem Papierbudget</p><button type="submit" name="probe" value="{}">Alle günstigen Kombinationen prüfen</button>"#,
+            modelltest::GUENSTIG,
+            plan.wahlen.len(),
+            plan.maximum,
+            plan.kennung
+        );
+    }
+    s.push_str("<p>Tests verbrauchen API-Guthaben und können die Aufrufe für NeuroSchlopf begrenzen. Das Paket überspringt heute bereits getestete Kombinationen. Einzeltests bleiben möglich.</p></form>");
+}
+
 fn beraterzeile(
     s: &mut String,
     wer: BeraterId,
     p: BeraterEinstellung,
     schaetzung: Option<(AufrufkostenSchaetzung, bool)>,
-    belegt: &[Modellwahl],
+    auswertung: &Schaubild,
 ) {
+    let belegt = &auswertung.belegt;
     let (name, kurz) = match wer {
         BeraterId::Dachs => ("Dachs", "dachs"),
         BeraterId::Maus => ("Maus", "maus"),
@@ -305,14 +337,14 @@ fn beraterzeile(
             .stufen()
             .iter()
             .filter(|&&t| !erlaubt(t))
-            .map(|t| t.name())
+            .map(|&t| testknopf(auswertung, modell, t))
             .collect();
         if !gesperrt.is_empty() {
             let _ = write!(
                 katalog,
-                "<li>{} · bis {grenze} je Standardaufruf · {}</li>",
+                "<li>{} · bis {grenze} je Test · {}</li>",
                 modell.name(),
-                gesperrt.join(", ")
+                gesperrt.join(" ")
             );
         }
         if gesperrt.len() == modell.stufen().len() {
@@ -344,7 +376,7 @@ fn beraterzeile(
     if !katalog.is_empty() {
         let _ = write!(
             s,
-            "<details><summary>Weitere Modelle und Denktiefen</summary><p>Für diese Kombinationen fehlt noch eine beantwortete und abgerechnete Anfrage im Papierkonto. Sie bleiben gesperrt.</p><ul>{katalog}</ul></details>"
+            "<details><summary>Weitere Modelle und Denktiefen</summary><p>Ein Klick startet einen kostenpflichtigen Test im Papierbudget. Nach Antwort und Abrechnung wird die Kombination wählbar.</p><ul>{katalog}</ul></details>"
         );
     }
     if let Some((wert, vorlaeufig)) = schaetzung {
@@ -467,14 +499,14 @@ pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String 
         BeraterId::Dachs,
         e.dachs,
         auswertung.dachs,
-        &auswertung.belegt,
+        &auswertung,
     );
     beraterzeile(
         &mut s,
         BeraterId::Maus,
         e.maus,
         auswertung.maus,
-        &auswertung.belegt,
+        &auswertung,
     );
     let gemini = gemini::budget(&daten, tag);
     let gratis = |_| Some(Cent::NULL);
@@ -497,8 +529,10 @@ pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String 
          Der Kostenschutz begrenzt Ausgaben zusätzlich. \
          Gemini kann im Gratis-Projekt weitere Anfragen ablehnen.</p>\
          <button type=\"submit\" data-speichern-hervorheben>KI-Einstellungen speichern</button>\
-         <p data-speicherstand role=\"status\"></p></form></section>",
+         <p data-speicherstand role=\"status\"></p></form>",
     );
+    testformular(&mut s, &auswertung, &token);
+    s.push_str("</section>");
     s
 }
 
@@ -808,6 +842,37 @@ mod tests {
 #[cfg(test)]
 mod modellbelege {
     use super::*;
+    #[test]
+    fn testformular_zeigt_kosten_und_laesst_die_auswahl_unberuehrt() -> Result<(), String> {
+        let mut html = String::new();
+        let mut a = Schaubild::default();
+        testformular(&mut html, &a, "test");
+        assert!(html.is_empty());
+        let tag = Datum::neu(2026, 12, 22).ok_or("Tag")?;
+        a.probe = Some((0, tag));
+        a.paket = modelltest::sammelangebot(&KiStand::default(), tag, &a.belegt);
+        testformular(&mut html, &a, "test");
+        assert!(html.contains("11 Aufrufe · zusammen höchstens 0,22 €"));
+        assert!(html.contains("Alle günstigen Kombinationen prüfen"));
+        assert!(html.contains(r#"action="/papier/modelltest""#));
+        let w = modelltest::offen(&[])
+            .find(|w| w.modell() == Modell::Luna6)
+            .ok_or("Luna")?;
+        let knopf = testknopf(&a, w.modell(), w.denktiefe());
+        assert!(knopf.contains(r#"form="modelltest" name="probe""#));
+        assert!(knopf.contains("höchstens 0,02 €"));
+        a.belegt = modelltest::angebot(&[], 0, tag, None)
+            .ok_or("Paket")?
+            .wahlen;
+        a.paket = modelltest::sammelangebot(&KiStand::default(), tag, &a.belegt);
+        html.clear();
+        testformular(&mut html, &a, "test");
+        assert!(!html.contains("Alle günstigen"));
+        assert!(html.contains(r#"id="modelltest""#));
+        assert!(!testknopf(&a, w.modell(), w.denktiefe()).contains("<button"));
+        Ok(())
+    }
+
     #[test]
     fn belege_gelten_nur_fuer_genau_eine_kombination() -> Result<(), String> {
         use depot_kern::modelle::Denktiefe;

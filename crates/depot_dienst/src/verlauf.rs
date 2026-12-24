@@ -115,7 +115,7 @@ fn lies_zeile(z: &str) -> Option<Zeile> {
     let mut zeile = Zeile {
         kennung: kennung.to_string(),
         art: Art::aus_kurz(art).or_else(|| {
-            [Art::Gemini, Art::PapierAusgelassen]
+            [Art::Gemini, Art::PapierAusgelassen, Art::Modelltest]
                 .into_iter()
                 .find(|a| a.kurz() == art)
         })?,
@@ -385,4 +385,48 @@ pub fn vermerke(wurzel: &Path, zeile: &str) -> Result<(), String> {
             f.sync_all()
         })
         .map_err(|e| format!("{}: {e}", p.display()))
+}
+
+#[test]
+fn modelltest_bleibt_im_verlauf_ohne_allgemeinen_startweg() -> Result<(), String> {
+    let art = Art::Modelltest;
+    assert_eq!(Art::aus_kurz(art.kurz()), None);
+    let start = Zeitpunkt::aus_sekunden(1_790_000_000).ok_or("Start")?;
+    let mut a = Auftrag {
+        nr: 1,
+        kennung: "1790000000-1".into(),
+        art,
+        anlass: Anlass::Hand,
+        start,
+        ende: None,
+        erfolg: None,
+        protokoll: Vec::new(),
+        hinweis: None,
+        frueher: Frueher::Nein,
+        update_pause: None,
+        kursbeleg: None,
+    };
+    let anfang = start_zeile(&a);
+    assert_eq!(lies_zeile(&anfang).ok_or("Startzeile")?.art, art);
+    let offen = lies(&format!("{anfang}\n"));
+    assert_eq!(offen.unlesbar, 0);
+    assert_eq!(
+        offen.auftraege.first().ok_or("Lauf")?.frueher,
+        Frueher::Unterbrochen
+    );
+    a.ende = Zeitpunkt::aus_sekunden(1_790_000_001);
+    for erfolg in [true, false] {
+        a.erfolg = Some(erfolg);
+        let ende = ende_zeile(&a);
+        assert_eq!(lies_zeile(&ende).ok_or("Endzeile")?.art, art);
+        let geladen = lies(&format!("{anfang}\n{ende}\n"));
+        assert_eq!(geladen.unlesbar, 0);
+        assert_eq!(geladen.auftraege.len(), 1);
+        let lauf = geladen.auftraege.first().ok_or("Verlauf")?;
+        assert_eq!(
+            (lauf.art, lauf.frueher, lauf.erfolg, lauf.ende),
+            (art, Frueher::Beendet, Some(erfolg), a.ende)
+        );
+    }
+    Ok(())
 }
