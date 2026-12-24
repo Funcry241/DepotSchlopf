@@ -121,7 +121,7 @@ impl Proben {
 
 // Je Datum gleiches Gewicht. Für gemischte Börsenkalender gilt die
 // Xetra-Prüfung auf getrennte Fenster nicht, daher hier kein Band.
-fn vergleich(probe: &Stichprobe, gesamt: usize) -> String {
+pub(super) fn vergleich(probe: &Stichprobe, gesamt: usize) -> String {
     let n = probe.0.values().map(Vec::len).sum::<usize>();
     let Some((mittel, _)) = probe.tagesmittel() else {
         return format!("offen (0 von {gesamt})");
@@ -191,7 +191,7 @@ impl Gruppe {
     }
 }
 
-fn ertrag(
+pub(super) fn ertrag(
     markt: &Belege,
     id: &Isin,
     start: Datum,
