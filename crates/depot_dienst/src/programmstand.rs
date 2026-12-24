@@ -343,6 +343,7 @@ pub fn starter(stand: &Stand) -> Starter {
             | Art::Papierdiagnose
             | Art::Vorbereiten
             | Art::Wochenrueckschau
+            | Art::Modelltest
             | Art::Simulation
             | Art::Gemini
             | Art::NeuroFrage

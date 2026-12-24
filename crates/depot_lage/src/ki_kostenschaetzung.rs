@@ -41,6 +41,8 @@ pub fn schaetze(
 ) -> Option<AufrufkostenSchaetzung> {
     let mut anzahl = 0_usize;
     let mut gesamt = Cent::NULL;
+    let probe =
+        depot_kern::abdruck::sha256_hex(depot_journal::kasse::modelltest::SYSTEM.as_bytes());
     for (nr, buchung) in stand.buchungen().iter().enumerate() {
         if buchung.berater != berater {
             continue;
@@ -56,7 +58,8 @@ pub fn schaetze(
             continue;
         }
         if stand.aufruf(nr).is_some_and(|a| {
-            a.anbieter == anbieter
+            !(zweck == KiZweck::Simulation && a.vorlage == probe)
+                && a.anbieter == anbieter
                 && wahl.map_or_else(
                     || a.modell == modell,
                     |wahl| {

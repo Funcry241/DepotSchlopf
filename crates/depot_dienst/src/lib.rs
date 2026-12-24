@@ -1032,6 +1032,9 @@ fn post(
         "/gemini" => gemini::speichern(d, &f),
         "/pflanzenbewuchs" => ruhegarten::speichern(d, &f),
         "/sec-kontakt" => sec_kontakt::speichern(d, &f),
+        "/modelltest" if a.pfad == "/papier/modelltest" => {
+            ki_einstellungen::modelltest_starten(d, &f, jetzt)
+        }
         "/ki-einstellungen" => ki_einstellungen::speichern(d, &f),
         "/ibkr-abgleich" => ibkr_abgleich::speichern(d, &f, jetzt),
         "/ibkr-papierjournal-neustart" => ibkr_abgleich::neustart_bestaetigen(d, &f),

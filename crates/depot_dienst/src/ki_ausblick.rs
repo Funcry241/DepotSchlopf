@@ -395,7 +395,7 @@ fn schluesselgrund(z: &Zustand, tag: Option<Datum>, wer: Wer) -> Option<&'static
 fn beraterauftrag(art: Art) -> bool {
     matches!(
         art,
-        Art::Papier | Art::Vorbereiten | Art::Simulation | Art::Wochenrueckschau
+        Art::Papier | Art::Vorbereiten | Art::Simulation | Art::Modelltest | Art::Wochenrueckschau
     )
 }
 

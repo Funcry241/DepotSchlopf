@@ -23,6 +23,8 @@ use crate::ki_einstellungen::{KiBudgetPaket, KiKontobereich};
 use crate::neurofrage::{NeuroAuftragId, NeuroErgebnis, NeuroRunde, NeuroSperre, NeuroVersuch};
 use crate::stand::{datum_text, lies_abschluss, lies_datum};
 
+pub mod modelltest;
+
 mod siegel {
     /// Nur in `depot_journal` erzeugbar.
     #[derive(Debug, PartialEq, Eq)]

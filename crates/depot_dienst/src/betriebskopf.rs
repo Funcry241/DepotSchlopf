@@ -125,6 +125,7 @@ fn lauf(art: Art) -> &'static str {
         Art::LokaleKi => "Die lokale KI untersucht Papierbelege.",
         Art::Vorbereiten => "DepotSchlopf bereitet den nächsten Handelstag vor.",
         Art::Wochenrueckschau => "DepotSchlopf schaut mit den Beratern auf die Woche zurück.",
+        Art::Modelltest => "DepotSchlopf prüft die gewählten KI-Kombinationen im Papierbereich.",
         Art::Simulation => "DepotSchlopf probiert eine Entscheidung mit den Beratern durch.",
         Art::Papier => "DepotSchlopf berechnet den Handelstag im Papierdepot.",
         Art::Papierdiagnose => "DepotSchlopf prüft den Stand des Papierhandels.",

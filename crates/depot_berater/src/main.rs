@@ -17,6 +17,7 @@
     clippy::cast_sign_loss
 )]
 
+mod modelltest;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -217,6 +218,17 @@ fn main() -> ExitCode {
         && befehl == "lokale-ki"
     {
         return lokal::lauf(&wurzel.join("daten"), rest);
+    }
+    if let [befehl, id] = args.as_slice()
+        && befehl == "modelltest"
+    {
+        return match modelltest::lauf(&wurzel.join("daten"), id) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(grund) => {
+                eprintln!("Modelltest beendet: {grund}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if let [befehl, pfad] = args.as_slice()
         && matches!(befehl.as_str(), "neurofrage" | "neurofrage-abrechnen")

@@ -176,6 +176,27 @@ impl<N: Netz> KiBerater<N> {
         Ok(self)
     }
 
+    /// Technische Papierprobe ohne Depotdaten und ohne Auswertung als Empfehlung.
+    pub fn modelltest(&mut self, erlaubnis: AufrufErlaubnis) {
+        if !self.simulation
+            || erlaubnis.ist_echt()
+            || erlaubnis.zweck() != KiZweck::Simulation
+            || erlaubnis.modellwahl() != self.einstellung.auswahl
+            || erlaubnis.buchung().berater != self.wer
+        {
+            return;
+        }
+        let _ = self.fragen(
+            &erlaubnis,
+            depot_journal::kasse::modelltest::SYSTEM,
+            "Antworte mit OK.",
+            KiZweck::Simulation,
+            None,
+        );
+        // Die Reservierung berechtigt zu genau einem Versand.
+        drop(erlaubnis);
+    }
+
     /// Eine gebuchte, lesende Bewertung eines konkreten Paars aus Depotthese und Beleg.
     pub fn neurofrage(
         &mut self,

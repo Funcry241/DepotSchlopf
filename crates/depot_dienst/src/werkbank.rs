@@ -58,6 +58,7 @@ pub enum Art {
     Vorbereiten,
     Wochenrueckschau,
     Simulation,
+    Modelltest,
     Papier,
     Papierdiagnose,
     Sicherung,
@@ -128,6 +129,7 @@ impl Art {
             Art::LokaleKi => "Lokale KI analysiert Papierbelege",
             Art::Vorbereiten => "Nächsten Handelstag vorbereiten",
             Art::Wochenrueckschau => "KI-Wochenrückschau",
+            Art::Modelltest => "KI-Modelle prüfen",
             Art::Simulation => "KI-Simulation starten",
             Art::Papier => "Papiertag",
             Art::Papierdiagnose => "Papierhandel prüfen",
@@ -167,6 +169,7 @@ impl Art {
             Art::LokaleKi => "lokale-ki",
             Art::Vorbereiten => "vorbereiten",
             Art::Wochenrueckschau => "wochenrueckschau",
+            Art::Modelltest => "modelltest",
             Art::Simulation => "simulation",
             Art::Papier => "papier",
             Art::Papierdiagnose => "papierdiagnose",
@@ -210,6 +213,7 @@ impl Art {
             Art::LokaleKi => &["lokale-ki"],
             Art::Vorbereiten => &["vorbereiten"],
             Art::Wochenrueckschau => &["wochenrueckschau"],
+            Art::Modelltest => &["modelltest"],
             Art::Simulation => &["simulation"],
             Art::Papier => &["papier"],
             Art::Papierdiagnose => &["papierdiagnose"],
@@ -883,7 +887,9 @@ pub fn cargo_starter() -> Starter {
             | Art::IbkrNeustart
             | Art::IbkrGeldbewegung
             | Art::EstrIndex => ("depot_sammler", art.argumente()),
-            Art::Papier | Art::Papierdiagnose => ("depot_berater", art.argumente()),
+            Art::Papier | Art::Modelltest | Art::Papierdiagnose => {
+                ("depot_berater", art.argumente())
+            }
             _ => ("depot_lauf", art.argumente()),
         };
         c.current_dir(wurzel)
@@ -1451,6 +1457,28 @@ impl Dienst {
         })
         .map_err(|e| format!("Das Journal ist für die Budgetprüfung nicht verfügbar ({e:?})."))??;
         Ok(kosten)
+    }
+
+    pub(crate) fn modelltest_von_hand(
+        &self,
+        jetzt: Zeitpunkt,
+        id: &str,
+    ) -> Result<(), &'static str> {
+        let mut z = self.sperre();
+        if z.simulation_belegt()
+            || self.update_offen()
+            || wartezeit_nach_lauf(&z, Art::Modelltest, jetzt).is_some()
+        {
+            return Err(
+                "Modelltest noch nicht möglich. Warte den aktuellen Lauf oder das Update ab.",
+            );
+        }
+        einreihen(
+            &mut z,
+            Art::Modelltest,
+            Anlass::Hand,
+            Some(vec![id.to_owned()]),
+        )
     }
 
     pub(crate) fn simulation_von_hand(
@@ -2526,7 +2554,11 @@ impl Dienst {
         };
         if matches!(
             a.art,
-            Art::Papier | Art::Vorbereiten | Art::Simulation | Art::Wochenrueckschau
+            Art::Papier
+                | Art::Vorbereiten
+                | Art::Simulation
+                | Art::Modelltest
+                | Art::Wochenrueckschau
         ) && let Some((wer, wartet)) = depot_kern::hinweis::lies_berater_anfrage(&zeile)
         {
             if let Some(t) = zeit {
@@ -2599,7 +2631,10 @@ fn einreihen(
     if art == Art::IbkrGeldbewegung && zusatzargumente.is_none() {
         return Err("Trage zuerst den IBKR-Beleg der Geldbewegung ein.");
     }
-    if art == Art::Simulation && z.simulation_belegt() {
+    if art == Art::Modelltest && zusatzargumente.is_none() {
+        return Err("Bestätige zuerst die Kosten des Modelltests.");
+    }
+    if matches!(art, Art::Simulation | Art::Modelltest) && z.simulation_belegt() {
         return Err("simulation_belegt");
     }
     // Kein Auftrag darf zwischen dem Vorrücken und der Datenprüfung des neuen Dienstes laufen.
