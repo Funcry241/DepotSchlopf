@@ -2022,6 +2022,20 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  box-shadow:inset 1px 1px 2px #fff5,0 1px 2px #0009
 }
 @media(forced-colors:active){#herz[data-auge][data-zustand=gut] svg{visibility:visible}#herz[data-auge]::before{display:none}}
+/* HAL: Auge und Logo pulsieren gemeinsam. Nur Deckkraft und Schein ändern sich, höchstens fünf Bildwechsel je Sekunde.
+   Solange HAL spricht, leuchtet das Auge ruhig hell. */
+@keyframes halpuls{0%,100%{opacity:.85}50%{opacity:.08}}
+@keyframes halglut{0%,100%{filter:drop-shadow(0 0 4px #ff2a18e6)}50%{filter:drop-shadow(0 0 4px #ff2a1810)}}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none){
+ #herz[data-auge][data-zustand=gut]::after{
+  content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle,#fff6d0 4%,#ff5a2ecc 16%,#ff201000 42%);
+  box-shadow:0 0 6px #ff2a1888;opacity:0;
+  animation:halpuls 4s steps(20) infinite
+ }
+ #herz[data-auge][data-spricht][data-zustand=gut]::after{animation:none;opacity:.85}
+ :root[data-hal] .nav-logo svg,:root[data-hal] .logo-zeichen{animation:halglut 4s steps(20) infinite}
+}
 /* Die reservierte Standzeile bildet zugleich den oberen Innenabstand. */
 .kopfrahmen .instrumente{--abstand:1rem;row-gap:4px;padding-block:0 var(--abstand)}
 .kopfrahmen .instrumente[data-teil]::before{
