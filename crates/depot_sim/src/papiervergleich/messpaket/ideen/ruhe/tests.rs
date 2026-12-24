@@ -23,7 +23,6 @@ fn fall() -> Result<(Fall, Isin, Belege), String> {
             ab,
             ende,
             geld: Cent(100_200),
-            ki: Cent(100),
         },
         id,
         markt,
@@ -52,13 +51,13 @@ fn dreissig_prozent_erst_ab_valuta_und_nur_einmal_je_tag() -> Result<(), String>
 #[test]
 fn gebuehren_einmal_und_richtung_des_ruhewerts() -> Result<(), String> {
     let (fall, id, mut markt) = fall()?;
-    // Zehn Stück, 300 Cent Gebühren und 100 Cent Spread erspart, 100 Cent KI bezahlt.
-    assert_eq!(fall.wert(&markt, &id), Some(29));
+    // Zehn Stück, 300 Cent Gebühren und 100 Cent Spread erspart. Die Beratung ist auf beiden Seiten gleich.
+    assert_eq!(fall.wert(&markt, &id), Some(39));
     markt.preise.insert(
         (fall.ende, id.clone()),
         Preis::aus_cent(Cent(11_000)).ok_or("Preis")?,
     );
-    assert_eq!(fall.wert(&markt, &id), Some(-968));
+    assert_eq!(fall.wert(&markt, &id), Some(-958));
     markt.preise.insert(
         (fall.ende, id.clone()),
         Preis::aus_cent(Cent(9_000)).ok_or("Preis")?,
@@ -92,6 +91,13 @@ fn keine_vorwegnahme_kein_ersatzrang_und_getrennte_versuche() -> Result<(), Stri
             .any(|s| s.contains("20 Xetra-Tage · gegen EUNL offen"))
     );
     let fertig = anzeige(fall.ende);
+    assert_eq!(
+        fertig
+            .iter()
+            .filter(|s| s.starts_with("KI-Kosten dieser Beratungstage"))
+            .count(),
+        1
+    );
     assert!(
         fertig
             .iter()
@@ -100,5 +106,28 @@ fn keine_vorwegnahme_kein_ersatzrang_und_getrennte_versuche() -> Result<(), Stri
                 && s.contains("R3-Spitze offen"))
     );
     assert!(!fertig.iter().any(|s| s.starts_with("Ohne Kaufziel")));
+    Ok(())
+}
+
+#[test]
+fn beratung_je_tag_einmal_und_ohne_einfluss_auf_den_ruhewert() -> Result<(), String> {
+    let (fall, id, mut markt) = fall()?;
+    let mut ruhe = Ruhe::default();
+    let depot = Depot::default();
+    ruhe.merke(fall.tag, &depot, &markt, false);
+    ruhe.merke(fall.tag, &depot, &markt, false);
+    ruhe.merke(fall.ab, &depot, &markt, true);
+    markt.kosten.insert(fall.ende, Some(Cent(900)));
+    markt.kosten.insert(fall.ab, Some(Cent(37)));
+    for betrag in [Cent::NULL, Cent(100), Cent(999)] {
+        markt.kosten.insert(fall.tag, Some(betrag));
+        assert_eq!(ruhe.ki_summe(&markt), betrag.checked_add(Cent(37)));
+        assert_eq!(fall.wert(&markt, &id), Some(39));
+    }
+    markt.kosten.insert(fall.tag, None);
+    assert_eq!(ruhe.ki_summe(&markt), None);
+    assert_eq!(fall.wert(&markt, &id), Some(39));
+    markt.kosten.insert(fall.tag, Some(Cent(i64::MAX)));
+    assert_eq!(ruhe.ki_summe(&markt), None);
     Ok(())
 }
