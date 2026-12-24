@@ -196,7 +196,7 @@ impl Bilanz {
     }
 }
 
-const METHODE: &str = "Verkaufswert = Verkauf mit EUNL oder Bargeld minus Weiterhalten. Positiv spricht für den Verkauf. Median / um je 5 % getrimmtes Mittel in % des Nettoerlöses. Hauptfenster 20 Handelstage. Nur beschreibend, überlappende Fälle sind abhängig.";
+const METHODE: &str = "Verkaufswert = Verkauf mit EUNL oder Bargeld minus Weiterhalten. Positiv spricht für den Verkauf. Median / um je 5 % getrimmtes Mittel in % des Erlöses nach Gebühren. Hauptfenster 20 Handelstage. Nur beschreibend, überlappende Fälle sind abhängig.";
 const DETAILS: &str = "EUNL zum Xetra-Schluss am Papier-Valutatag, ganze Stücke plus Restgeld. Beide Anlagen zum Zielschluss liquidiert, mit Modellspread und Gebühren, vor Steuern. Bereits angefallene KI-Kosten sind beiden Alternativen gemeinsam. Kein Ersatzkurs. Lücken zählen fehlende EUNL-Vergleiche einschließlich nicht finanzierbarer Käufe. Getrennte Fenster überschneiden sich zeitlich nicht.";
 
 fn detail(f: Fenster, schutz: bool) -> String {
@@ -274,7 +274,7 @@ fn export(stand: &Stand, jetzt: Zeitpunkt, faelle: &Faelle, von: Datum, name: &s
         kurz.replace('\n', "\n\n")
     );
     if !tabelle.is_empty() {
-        s.push_str("Je Fenster in Euro, EUNL / Bar jeweils gegen Halten. Schutz zeigt den durch Bargeld vermiedenen größten Verlust zum Tagesschluss ab Verkauf.\n\n| Tag | Reihe | ISIN | Grund | Nettoerlös | +5 | +20 | +60 |\n|---|---|---|---|---|---|---|---|\n");
+        s.push_str("Je Fenster in Euro, EUNL / Bar jeweils gegen Halten. Schutz zeigt den durch Bargeld vermiedenen größten Verlust zum Tagesschluss ab Verkauf.\n\n| Tag | Reihe | ISIN | Grund | Erlös nach Gebühren | +5 | +20 | +60 |\n|---|---|---|---|---|---|---|---|\n");
         s.push_str(&tabelle);
     }
     s
