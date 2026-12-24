@@ -3707,6 +3707,9 @@ pub const TASTZEICHEN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" aria-h
 /// tragen dann das Token des neuen Starts.
 pub const APP_JS: &str = include_str!("assets/app.js");
 
+mod hal_saetze;
+pub use hal_saetze::HAL_SAETZE;
+
 #[cfg(test)]
 mod speicherleiste_tests {
     use super::{Betriebsprofil, Profilkopf, STIL_DIENST};
