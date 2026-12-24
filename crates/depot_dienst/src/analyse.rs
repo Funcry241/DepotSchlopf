@@ -39,7 +39,7 @@ mod orders;
 pub(crate) mod papierdepot;
 mod pruefbericht;
 mod schutz;
-mod verkaufsbestand;
+pub(crate) mod verkaufsbestand;
 
 pub(crate) use ibkr_belege::echt_exportieren;
 

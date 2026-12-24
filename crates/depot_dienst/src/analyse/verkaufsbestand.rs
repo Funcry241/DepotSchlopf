@@ -8,6 +8,8 @@ use depot_lage::ausfuehrung::{Anlass, Richtung};
 
 use super::Zeitraum;
 
+pub(crate) mod schatten;
+
 const FRIST: &str = "Frist · Votum unklar";
 const KI: &str = "Frist · KI-Ziel null";
 const FEHLT: &str = "Frist · ohne Verlängerung und ohne Nullziel";
@@ -164,19 +166,23 @@ fn datum(a: &AuftragsLage) -> Option<(Datum, bool)> {
     })
 }
 
-pub(super) fn bericht(
-    stand: &Stand,
-    eintraege: &[(Art, String)],
-    zeit: Zeitraum,
-    jetzt: Zeitpunkt,
-) -> String {
+fn zuordnung(stand: &Stand, eintraege: &[(Art, String)]) -> BTreeMap<u64, &'static str> {
     let auftraege = stand
         .auftraege()
         .iter()
         .filter(|a| a.beleg.anlass == Anlass::FristOhneBegruendung && !a.ausfuehrungen.is_empty())
         .map(|a| (a.beleg.nr, (a.beleg.topf, &a.beleg.isin)))
         .collect();
-    let fristen = fristgruende(eintraege, &auftraege);
+    fristgruende(eintraege, &auftraege)
+}
+
+pub(super) fn bericht(
+    stand: &Stand,
+    eintraege: &[(Art, String)],
+    zeit: Zeitraum,
+    jetzt: Zeitpunkt,
+) -> String {
+    let fristen = zuordnung(stand, eintraege);
     let kurse = stand
         .kurse()
         .iter()
@@ -191,6 +197,7 @@ pub(super) fn bericht(
         })
         .count();
     zaehle(stand.auftraege(), &fristen, weiter, zeit, jetzt, &kurse)
+        + &schatten::papierbericht(stand, eintraege, &fristen, zeit, jetzt)
 }
 
 fn zaehle(

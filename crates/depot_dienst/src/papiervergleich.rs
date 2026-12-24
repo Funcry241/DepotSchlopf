@@ -7,6 +7,7 @@ use std::{
     path::Path,
 };
 
+use crate::analyse::verkaufsbestand::schatten;
 use depot_journal::Stand;
 use depot_kern::{Boerse, Cent, Datum, Zeitpunkt};
 use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
@@ -331,7 +332,12 @@ pub(super) fn html(
         vorlaeufig,
     } = match lesen(daten, stand, jetzt) {
         Ok(m) => m,
-        Err(e) => return format!("{archiv}<p>Papiervergleich offen · {e}</p>"),
+        Err(e) => {
+            return format!(
+                "{archiv}<p>Papiervergleich offen · {e}</p>{}",
+                schatten::html(stand, zeilen, jetzt, None)
+            );
+        }
     };
     let status = depot_lage::html::maskiere(&standtext(&m));
     let mut s = format!(
@@ -386,6 +392,7 @@ pub(super) fn html(
     for zeile in trennschaerfe::zeilen(&m) {
         let _ = write!(s, "<p>{}</p>", depot_lage::html::maskiere(&zeile));
     }
+    s.push_str(&schatten::html(stand, zeilen, jetzt, Some(&m)));
     s.push_str("<details><summary>Kosten, Kaufideen und Echtprofil-Takt</summary>");
     for zeile in depot_lage::papiervergleich::messpaket::zeilen(stand, &m, jetzt) {
         let _ = write!(s, "<p>{}</p>", depot_lage::html::maskiere(&zeile));
@@ -497,6 +504,7 @@ pub(super) fn bericht(
             t.gruende.join(" · ")
         );
     }
+    s.push_str(&schatten::forschung(stand, &m, von, bis, jetzt));
     if let Some(letzter) = m.tage.last() {
         auswahl::anhaengen(&mut s, stand, von.max(m.start), bis.min(letzter.tag), jetzt);
     }

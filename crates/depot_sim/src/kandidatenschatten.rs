@@ -16,6 +16,7 @@ pub mod positionen;
 pub mod quellen;
 pub mod quellengewinn;
 pub mod selbstlernen;
+pub mod verkauf;
 use crate::schattenkandidaten::{
     Kandidat, Kaufthese, Phase, beratungslaeufe, kandidaten, kaufthesen, kaufthesen_gefragt,
     modell_stueck, phasenbelege, signale,
