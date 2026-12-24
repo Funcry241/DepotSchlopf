@@ -1628,16 +1628,17 @@ test('Auge nur auf grünem Herz nach drei Klicks, auch per Tastatur abschaltbar'
   assert.equal(attribute['data-auge'],false);
   assert.equal(geschlossen,1);
 });
-test('HAL-Sätze: 18 Sprachen und Latein, je 16 verschiedene in gleicher Reihenfolge',()=>{
+test('HAL-Sätze: 18 Sprachen ohne lateinische Versprecher, je 16 verschiedene in gleicher Reihenfolge',()=>{
   const daten=JSON.parse(hal);
   const sprachen=Object.keys(daten.saetze);
-  assert.equal(sprachen.length,19);
-  assert.ok(sprachen.includes('la'));
+  assert.equal(sprachen.length,18);
+  assert.ok(!sprachen.includes('la'));
   for(const s of sprachen){
     assert.equal(daten.saetze[s].length,16,s);
     assert.equal(new Set(daten.saetze[s]).size,16,s);
+    for(const i of [2,9,15])assert.ok(!daten.saetze[s][i].includes("…"),s);
   }
-  assert.deepEqual(daten.stimme.la,['la','it']);
+  assert.equal(daten.stimme.la,undefined);
 });
 test('HAL spricht erst nach dem Einschalten, in der Browsersprache, ohne Wiederholung',async()=>{
   const events={}, attribute={}, wurzel={}, speicher=new Map(), gesprochen=[];
@@ -1676,10 +1677,11 @@ test('HAL spricht erst nach dem Einschalten, in der Browsersprache, ohne Wiederh
   }
   for(let i=1;i<32;i++)assert.notEqual(gesprochen[i].text,gesprochen[i-1].text);
   for(const s of satzliste)assert.equal(gesprochen.filter(t=>t.text===s).length,2,s);
-  window.navigator.languages=['ko-KR'];
-  window.speechSynthesis.getVoices=()=>[{lang:'it-IT',name:'Elsa',localService:true}];
+  window.navigator.languages=['la','ko-KR'];
+  window.speechSynthesis.getVoices=()=>[{lang:'de-DE',name:'Stefan',localService:true}];
   await umschalten();
-  assert.ok(JSON.parse(hal).saetze.la.includes(gesprochen.at(-1).text));
+  assert.equal(gesprochen.length,33);
+  assert.ok(satzliste.includes(gesprochen.at(-1).text));
 });
 test('HAL synchronisiert neue Logos und bleibt bei Sperre, Abbruch oder fehlender lokaler Stimme stumm',async()=>{
   const events={}, anzeigen={}, attribute={}, timer=new Map(), gesprochen=[];

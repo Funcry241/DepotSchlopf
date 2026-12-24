@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Lateinische Satzanfänge und Ersatzsprache aus der lokalen Begrüßung entfernen.
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/seiten/hal_saetze.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs
