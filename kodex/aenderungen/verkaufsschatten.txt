@@ -1,0 +1,10 @@
+klasse: Funktion
+zweck: Papierverkäufe und R2 lesend mit Weiterhalten, Bargeld und EUNL vergleichen.
+pfade:
+crates/depot_dienst/src/analyse.rs
+crates/depot_dienst/src/analyse/verkaufsbestand.rs
+crates/depot_dienst/src/analyse/verkaufsbestand/schatten.rs
+crates/depot_dienst/src/analyse/verkaufsbestand/schatten/folgekauf.rs
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_sim/src/kandidatenschatten.rs
+crates/depot_sim/src/kandidatenschatten/verkauf.rs
