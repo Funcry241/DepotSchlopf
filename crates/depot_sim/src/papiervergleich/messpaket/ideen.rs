@@ -2,6 +2,8 @@ use super::{BTreeMap, Belege, Datum, Depot, Isin, Messung, Stand, belege, offen,
 use depot_journal::aufloesung::zieltag;
 use depot_kern::liste::{als_universum, beobachtungsliste};
 
+mod einstieg;
+
 #[derive(Default)]
 struct Stichprobe(BTreeMap<Datum, Vec<i128>>);
 
@@ -28,7 +30,7 @@ impl Stichprobe {
         }
         true
     }
-    fn daten(&self, horizont: u8) -> Option<(i128, Option<i128>)> {
+    fn tagesmittel(&self) -> Option<(i128, Vec<i128>)> {
         // Hundertstel Basispunkte, gleiches Gewicht je Einstiegstag.
         let tage = self
             .0
@@ -48,6 +50,12 @@ impl Stichprobe {
             .copied()
             .try_fold(0i128, i128::checked_add)?
             .checked_div_euclid(n)?;
+        Some((mittel, tage))
+    }
+
+    fn daten(&self, horizont: u8) -> Option<(i128, Option<i128>)> {
+        let (mittel, tage) = self.tagesmittel()?;
+        let n = i128::try_from(tage.len()).ok()?;
         if n < 20 || !self.getrennt(horizont) {
             return Some((mittel, None));
         }
@@ -149,11 +157,15 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
             ausstehend = ausstehend.checked_add(1)?;
             continue;
         }
-        plan.entry(d)
-            .or_insert_with(Vec::new)
-            .push((kauf, k.kaufkalkulation.and_then(|k| k.modellkosten_bp)));
+        plan.entry(d).or_insert_with(Vec::new).push((
+            kauf,
+            k.kaufkalkulation.and_then(|k| k.modellkosten_bp),
+            k.tag,
+            ab,
+        ));
     }
     let mut depot = Depot::default();
+    let mut proben = einstieg::Proben::default();
     let mut fenster = [(5, Fenster::default()), (20, Fenster::default())];
     let mut tag = m.start;
     let mut gekauft = 0usize;
@@ -161,11 +173,11 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
     for t in &m.tage {
         while tag <= t.tag {
             let ziele = plan.remove(&tag).unwrap_or_default();
-            for (k, _) in &ziele {
+            for (k, ..) in &ziele {
                 depot.bestaetige(k);
             }
             depot.ausstiege(b, tag, "R2", &mut Vec::new()).ok()?;
-            for (k, c) in ziele {
+            for (k, c, rat, ab) in ziele {
                 let vorher = depot.positionen.len();
                 let grund = depot.vorschlag_v3(b, tag, &k).ok()?;
                 if depot.positionen.len() == vorher {
@@ -179,6 +191,7 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
                     continue;
                 }
                 gekauft = gekauft.checked_add(1)?;
+                proben.merke(rat, ab, tag, &k.isin, depot.steuerbelege.last());
                 for (n, f) in &mut fenster {
                     if let Some(bp) = rendite(b, &k.isin, &etf, tag, bis, *n) {
                         f.erfasse(tag, bp, c);
@@ -202,6 +215,7 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
             offen(f.netto.text(n))
         ));
     }
+    z.extend(proben.zeilen(stand, m.start, bis, b, &u, &etf));
     Some(z)
 }
 

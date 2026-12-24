@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: R2-Käufe gegen EUNL, die damalige R3-Spitze und einen späteren Einstieg vergleichen.
+pfade:
+crates/depot_sim/src/papiervergleich/messpaket/ideen.rs
+crates/depot_sim/src/papiervergleich/messpaket/ideen/einstieg.rs
+crates/depot_sim/src/papiervergleich/messpaket/ideen/einstieg/tests.rs
