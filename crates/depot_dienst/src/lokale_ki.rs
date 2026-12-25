@@ -540,6 +540,7 @@ mod tests {
     fn probedienst(wurzel: &Path, modus: &'static str) -> Dienst {
         let start: crate::werkbank::Starter = Box::new(move |_, ort| {
             let mut c = Command::new("sh");
+            c.env("MODELLPROBE", "modellpruefen");
             c.env("ORT", ort).env("MODUS", modus).args([
                 "-c",
                 r#"
@@ -552,7 +553,7 @@ mod tests {
                     laufzeit) printf '%s' '{"laufzeit":"v1.2.3","rueckfall":""}' ;;
                     versionsprobe|aktivieren) printf '%s' '{}' ;;
                     modellholen) printf '%s' '{}' ;;
-                    modellpruefen) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M","digest":"500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"}' ;;
+                    "$MODELLPROBE") printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M","digest":"500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"}' ;;
                     server) cat >/dev/null ;;
                     status) printf '%s' '{"entladen":true}' ;;
                     weiter|analyse|sparsam)

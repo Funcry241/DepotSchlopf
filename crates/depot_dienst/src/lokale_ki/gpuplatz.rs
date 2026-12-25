@@ -555,7 +555,7 @@ mod tests {
     #[test]
     fn transfer_erst_nach_schliessen_ohne_lokalen_rueckfall() -> Result<(), &'static str> {
         let (mut g, _, rahmen) = gpu(KLEIN, &[JA])?;
-        assert_eq!(g.transfer("klein", || Err("zu frueh")), Err("leitung"));
+        assert_eq!(g.transfer("klein", || Err("zu früh")), Err("leitung"));
         g.besitzer(Some(42))?;
         let ablauf = g.transfer("klein", || {
             let mut arten = Vec::new();
