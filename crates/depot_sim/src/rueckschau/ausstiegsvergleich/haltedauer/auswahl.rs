@@ -1,6 +1,7 @@
 //! B6.2/B6.3. Historische Xetra-Signale ohne Zugriff auf den nächsten Schluss.
-use super::super::{Schluss, kursrendite};
+use super::super::Schluss;
 use super::{BP_GANZ, Cent, Datum, Historie, Isin, PLATZ, Verlauf};
+use depot_kern::{Preis, dividenden::Buch};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 
@@ -13,20 +14,41 @@ const MAX_KURSE: usize = 251;
 #[derive(Default)]
 struct Spur {
     folge: VecDeque<Schluss>,
+    roh: VecDeque<Preis>,
+    summe: Preis,
 }
 
 impl Spur {
-    fn anhaengen(&mut self, h: &Historie, id: &Isin, vorher: Option<Datum>, tag: Datum) {
+    fn anhaengen(
+        &mut self,
+        h: &Historie,
+        id: &Isin,
+        vorher: Option<Datum>,
+        tag: Datum,
+        zuschlag: Option<Preis>,
+    ) {
         // Nur zusammenhängende Abschnitte. Bei einem Schnitt darf der neue
         // Schluss eine neue Reihe beginnen, der alte Abschnitt endet dort.
-        if vorher.is_none_or(|d| h.fenster(id, &[d, tag]).is_none()) {
-            self.folge.clear();
+        if zuschlag.is_none() || vorher.is_none_or(|d| h.fenster(id, &[d, tag]).is_none()) {
+            *self = Self::default();
         }
-        if let Some(kurs) = h.kurse.get(id).and_then(|kurse| kurse.get(&tag)) {
+        if let Some(mut kurs) = h.kurse.get(id).and_then(|kurse| kurse.get(&tag)).copied() {
+            let Some(summe) = zuschlag.and_then(|z| self.summe.checked_add(z)) else {
+                *self = Self::default();
+                return;
+            };
+            let Some(wert) = kurs.preis.checked_add(summe) else {
+                *self = Self::default();
+                return;
+            };
+            self.summe = summe;
             if self.folge.len() >= MAX_KURSE {
                 self.folge.pop_front();
+                self.roh.pop_front();
             }
-            self.folge.push_back(*kurs);
+            self.roh.push_back(kurs.preis);
+            kurs.preis = wert;
+            self.folge.push_back(kurs);
         }
     }
 
@@ -35,7 +57,14 @@ impl Spur {
         let rang = |von: usize, bis: usize| {
             let start = kurse.len().checked_sub(von.checked_add(1)?)?;
             let ende = kurse.len().checked_sub(bis)?;
-            kursrendite(kurse.get(start..ende)?)
+            // Kurs plus aufgelaufene Ansprüche. Im Zähler fallen Ansprüche
+            // vor dem Start heraus. Nenner ist der damalige unbereinigte Kurs.
+            let fenster = kurse.get(start..ende)?;
+            fenster
+                .last()?
+                .preis
+                .checked_sub(fenster.first()?.preis)?
+                .in_bp_von(*self.roh.get(start)?)
         };
         Signal {
             staerke: [rang(20, 0), rang(140, 20), rang(250, 20)],
@@ -192,10 +221,15 @@ impl Bericht {
         tag: Datum,
         ids: &[Isin],
         etf: &Isin,
+        buch: Option<&Buch>,
     ) -> Signale {
         let mut lies = |id: &Isin| {
             let spur = self.spuren.entry(id.clone()).or_default();
-            spur.anhaengen(h, id, self.vorher, tag);
+            let zuschlag = match buch {
+                Some(b) if id != etf => b.0.get(id).and_then(|r| r.am(tag)),
+                _ => Some(Preis::NULL),
+            };
+            spur.anhaengen(h, id, self.vorher, tag, zuschlag);
             spur.signal()
         };
         let daten = ids.iter().map(&mut lies).collect::<Vec<_>>();
@@ -255,8 +289,12 @@ pub(super) struct Signale {
 }
 
 impl Bericht {
-    pub(super) fn schreiben(&self, text: &mut String, anzahl: usize) {
-        text.push_str("\n## Momentum-Auswahl und Trendfilter\n\nJe Xetra-Tag gewinnt der höchste Kurszuwachs bis zum Vorabend oder zum angegebenen Abstand davor. Gleichstand in Basispunkten entscheidet die kleinere ISIN. Alle zehn heutigen Papieraktien müssen für den Rang vorliegen. Diese feste Liste kann das Ergebnis verzerren.\n\nWie im Fristvergleich je 3.000 € mit Limit, Gebühren und Spread. Ausgebliebene Käufe bleiben in bar, auch bei EUNL. Kein Nachrücken. Aktien ohne Dividenden gegen den thesaurierenden EUNL. Die Liste ist das Mittel aller zehn Einzelversuche an vollständig belegten Tagen.\n\nJeder Filter erlaubt den Kauf nur über dem eigenen Durchschnitt der letzten 200 Schlüsse einschließlich Vorabend. Sonst bleibt der Platz in bar. Wirkung gegen dieselbe Auswahl ohne Filter nur an Tagen mit bekanntem Signal.\n\nMittlerer Vorsprung in Basispunkten je Platz nach 5, 20 und 60 Xetra-Tagen. Schwerpunkt 20 Tage. Überlappende Fenster ohne Wiederanlage und ohne Depoturteil.\n");
+    pub(super) fn schreiben(&self, text: &mut String, anzahl: usize, mit: bool) {
+        if mit {
+            text.push_str("\n### Momentum und Trend mit Dividenden\n\nRang nach Kursänderung plus Ansprüchen im jeweiligen Fenster. Trend am Kurs zuzüglich aufgelaufener Ansprüche. Unveränderte Kaufpreise, Kosten und Fristen. Nur vollständig belegte Ranglisten, kein Nachrücken.\n");
+        } else {
+            text.push_str("\n## Momentum-Auswahl und Trendfilter\n\nJe Xetra-Tag gewinnt der höchste Kurszuwachs bis zum Vorabend oder zum angegebenen Abstand davor. Gleichstand in Basispunkten entscheidet die kleinere ISIN. Alle zehn heutigen Papieraktien müssen für den Rang vorliegen. Diese feste Liste kann das Ergebnis verzerren.\n\nWie im Fristvergleich je 3.000 € mit Limit, Gebühren und Spread. Ausgebliebene Käufe bleiben in bar, auch bei EUNL. Kein Nachrücken. Aktien ohne Dividenden gegen den thesaurierenden EUNL. Die Liste ist das Mittel aller zehn Einzelversuche an vollständig belegten Tagen.\n\nJeder Filter erlaubt den Kauf nur über dem eigenen Durchschnitt der letzten 200 Schlüsse einschließlich Vorabend. Sonst bleibt der Platz in bar. Wirkung gegen dieselbe Auswahl ohne Filter nur an Tagen mit bekanntem Signal.\n\nMittlerer Vorsprung in Basispunkten je Platz nach 5, 20 und 60 Xetra-Tagen. Schwerpunkt 20 Tage. Überlappende Fenster ohne Wiederanlage und ohne Depoturteil.\n");
+        }
         let _ = writeln!(
             text,
             "Noch keine 60 Folgetage für {} Einstiege.",

@@ -25,6 +25,7 @@
 
 pub mod ciss;
 pub mod diagnose;
+pub mod dividenden;
 pub mod ergebnisse;
 pub mod ezb;
 pub mod fed;

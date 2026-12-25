@@ -895,9 +895,19 @@ struct Betrieb {
     fehler: fehler::Belege,
 }
 
-fn historische_kursberichte(stand: &Stand, jetzt: Zeitpunkt, zeitraum: Zeitraum) -> String {
-    depot_lage::rueckschau::bericht(stand, jetzt)
-        + &depot_lage::rueckschau::schattenkontenbericht(stand, jetzt, zeitraum.von, zeitraum.bis)
+mod dividenden;
+
+fn historische_kursberichte(
+    daten: &Path,
+    stand: &Stand,
+    jetzt: Zeitpunkt,
+    zeitraum: Zeitraum,
+) -> String {
+    depot_lage::rueckschau::bericht_mit_dividenden(
+        stand,
+        jetzt,
+        Some(&dividenden::laden(daten, jetzt)),
+    ) + &depot_lage::rueckschau::schattenkontenbericht(stand, jetzt, zeitraum.von, zeitraum.bis)
         + &depot_lage::rueckschau::rotationsbericht(
             stand.kurse(),
             jetzt,
@@ -955,7 +965,7 @@ fn journalpaket(
                     zeitraum.bis,
                 )
                 + &nachher.bericht
-                + &historische_kursberichte(stand, jetzt, zeitraum)
+                + &historische_kursberichte(daten, stand, jetzt, zeitraum)
                 + &langfrist::bericht(daten, stand, eintraege, zeitraum.von..=zeitraum.bis, jetzt);
             Journalpaket {
                 neuroeingaben: depot_lage::belegauswahl_neuro::eingaben(

@@ -298,6 +298,14 @@ pub fn schattenkontenbericht(stand: &Stand, jetzt: Zeitpunkt, von: Datum, bis: D
 
 /// Separater Exportabschnitt, unabhängig vom Zeitraum der echten Tage.
 pub fn bericht(stand: &Stand, jetzt: Zeitpunkt) -> String {
+    bericht_mit_dividenden(stand, jetzt, None)
+}
+
+pub fn bericht_mit_dividenden(
+    stand: &Stand,
+    jetzt: Zeitpunkt,
+    buch: Option<&depot_kern::dividenden::Buch>,
+) -> String {
     let werte: Vec<_> = VERGLEICH_ISIN
         .into_iter()
         .filter_map(|isin| Isin::neu(isin).ok())
@@ -348,6 +356,9 @@ pub fn bericht(stand: &Stand, jetzt: Zeitpunkt) -> String {
         &werte,
         beobachtungsliste.as_deref(),
     );
+    if let Some(b) = buch {
+        ausstiegsvergleich::haltedauer::gesamtertrag(&mut text, &historie, jetzt, b);
+    }
     ranggruppen::bericht(
         &mut text,
         &historie,

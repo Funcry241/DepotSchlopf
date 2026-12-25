@@ -4,6 +4,7 @@ use super::{
     BP_GANZ, Boerse, Cent, Datum, Grenzen, Historie, Isin, Rundung, Zeitpunkt, handelstage_ab,
     kaufbetrag, stuecke, verkauf,
 };
+use depot_kern::dividenden::{Buch, Reihe};
 use depot_kern::messlatte::ibkr::PLAN_PAPIER;
 use std::fmt::Write as _;
 
@@ -18,7 +19,14 @@ enum Verlauf {
     Fertig([Cent; 3]),
 }
 
-fn weg(h: &Historie, id: &Isin, tage: &[Datum], jetzt: Zeitpunkt, g: &Grenzen) -> Option<Verlauf> {
+fn weg(
+    h: &Historie,
+    id: &Isin,
+    tage: &[Datum],
+    jetzt: Zeitpunkt,
+    g: &Grenzen,
+    reihe: Option<&Reihe>,
+) -> Option<Verlauf> {
     let anfang = h.fenster(id, tage.get(..2)?)?;
     let limit = anfang
         .first()?
@@ -34,8 +42,17 @@ fn weg(h: &Historie, id: &Isin, tage: &[Datum], jetzt: Zeitpunkt, g: &Grenzen) -
         return Some(Verlauf::Offen);
     }
     let kurse = h.fenster(id, tage.get(1..=61)?)?;
-    let ertrag =
-        |frist: usize| verkauf(X, kurse.get(frist)?.preis, anzahl, g)?.checked_sub(aufwand);
+    let ertrag = |frist: usize| {
+        let netto = verkauf(X, kurse.get(frist)?.preis, anzahl, g)?.checked_sub(aufwand)?;
+        let Some(r) = reihe else {
+            return Some(netto);
+        };
+        let anspruch = r.anspruch(*tage.get(1)?, *tage.get(frist.checked_add(1)?)?, anzahl)?;
+        // Vermögenswert am Verkaufstag, keine Verfügung über offene Forderungen.
+        netto
+            .checked_add(anspruch.bezahlt)?
+            .checked_add(anspruch.ausstehend)
+    };
     Some(Verlauf::Fertig([ertrag(5)?, ertrag(20)?, ertrag(60)?]))
 }
 
@@ -108,6 +125,10 @@ impl Bilanz {
 }
 
 fn messen(h: &Historie, jetzt: Zeitpunkt) -> Option<Bilanz> {
+    auswerten(h, jetzt, None)
+}
+
+fn auswerten(h: &Historie, jetzt: Zeitpunkt, buch: Option<&Buch>) -> Option<Bilanz> {
     let etf = Isin::neu(PLAN_PAPIER.etf_isin).ok()?;
     let aktien = PLAN_PAPIER
         .aktien_isins
@@ -128,12 +149,25 @@ fn messen(h: &Historie, jetzt: Zeitpunkt) -> Option<Bilanz> {
     tage.extend(kalender.take(60));
     let mut wege = Vec::with_capacity(aktien.len());
     for fenster in tage.windows(62) {
-        let signale = bilanz.auswahl.signale(h, *fenster.first()?, &aktien, &etf);
+        let signale = bilanz
+            .auswahl
+            .signale(h, *fenster.first()?, &aktien, &etf, buch);
         let tag = *fenster.get(1)?;
         if tag.jahr() < 2015 {
             continue;
         }
-        let pfad = |id| weg(h, id, fenster, jetzt, &g).unwrap_or(Verlauf::Luecke);
+        let pfad = |id: &Isin| {
+            let reihe = match buch {
+                Some(b) if id != &etf => {
+                    let Some(r) = b.0.get(id) else {
+                        return Verlauf::Luecke;
+                    };
+                    Some(r)
+                }
+                _ => None,
+            };
+            weg(h, id, fenster, jetzt, &g, reihe).unwrap_or(Verlauf::Luecke)
+        };
         let bezug = pfad(&etf);
         wege.clear();
         for id in &aktien {
@@ -162,7 +196,50 @@ pub(super) fn bericht(text: &mut String, h: &Historie, jetzt: Zeitpunkt) {
     if b.auswahl_fehler {
         text.push_str("Auswahl offen.\n");
     } else {
-        b.auswahl.schreiben(text, PLAN_PAPIER.aktien_isins.len());
+        b.auswahl
+            .schreiben(text, PLAN_PAPIER.aktien_isins.len(), false);
+    }
+}
+
+pub(in crate::rueckschau) fn gesamtertrag(
+    text: &mut String,
+    h: &Historie,
+    jetzt: Zeitpunkt,
+    buch: &Buch,
+) {
+    text.push_str("\n## B6.4 · Gesamtertrag mit Bruttodividenden gegen EUNL\n\n");
+    let mut fehlt = 0usize;
+    for isin in PLAN_PAPIER.aktien_isins.iter().copied() {
+        let daten = Isin::neu(isin)
+            .ok()
+            .and_then(|id| buch.0.get(&id))
+            .and_then(|r| Some((r.beginn()?, r.abruf.frankfurt_tag()?)));
+        if let Some((von, bis)) = daten {
+            let _ = writeln!(text, "- {isin} · erster Ex-Tag {von} · Abruf {bis}");
+        } else {
+            fehlt = fehlt.saturating_add(1);
+            let _ = writeln!(text, "- {isin} · Beleg offen");
+        }
+    }
+    if fehlt > 0 {
+        text.push_str(
+            "\nGesamtvergleich offen. Dividenden für die vollständige Papierliste nachladen.\n",
+        );
+        return;
+    }
+    text.push_str("\nAlpha Vantage · Xetra in EUR. Der kompakte Kursabruf liefert etwa 100 Handelstage. Ältere Dividenden allein schließen keine Kurslücken. Anspruch ab Ex-Tag nur bei früherem Kauf, auch bei Verkauf am Ex-Tag. Erst ab Zahltag verfügbar, sonst Forderung. Keine Wiederanlage oder Steuern. EUNL unverändert. Zeiten vor dem ersten Beleg, volle fehlende Kalenderjahre und Zeiten nach Abruf bleiben offen. Einzelne fehlende Ausschüttungen sind nicht sicher erkennbar. Heutige feste Liste und überlappende Fenster, kein Depoturteil.\n\n");
+    let Some(b) = auswerten(h, jetzt, Some(buch)) else {
+        text.push_str("Gesamtvergleich offen.\n");
+        return;
+    };
+    if b.zeilen(text).is_none() {
+        text.push_str("Fristvergleich offen.\n");
+    }
+    if b.auswahl_fehler {
+        text.push_str("Auswahl offen.\n");
+    } else {
+        b.auswahl
+            .schreiben(text, PLAN_PAPIER.aktien_isins.len(), true);
     }
 }
 
@@ -198,7 +275,7 @@ mod tests {
         let g = Grenzen::standard();
         // 29 Stück, 290 Cent Spread und 171 + 170 Cent Gebühren.
         assert_eq!(
-            weg(&h, &id, &tage, jetzt, &g),
+            weg(&h, &id, &tage, jetzt, &g, None),
             Some(Verlauf::Fertig([Cent(-631); 3]))
         );
         h.kurse
@@ -237,14 +314,17 @@ mod tests {
         let (mut h, tage, id, jetzt) = vorlage()?;
         let g = Grenzen::standard();
         h.schnitt(&id, *tage.get(36).ok_or("Tag")?);
-        assert_eq!(weg(&h, &id, &tage, jetzt, &g), None);
+        assert_eq!(weg(&h, &id, &tage, jetzt, &g, None), None);
         h.kurse
             .get_mut(&id)
             .ok_or("Aktie")?
             .get_mut(tage.get(1).ok_or("Tag")?)
             .ok_or("Kurs")?
             .preis = Preis::aus_cent(Cent(10_200)).ok_or("Preis")?;
-        assert_eq!(weg(&h, &id, &tage, jetzt, &g), Some(Verlauf::KeinKauf));
+        assert_eq!(
+            weg(&h, &id, &tage, jetzt, &g, None),
+            Some(Verlauf::KeinKauf)
+        );
         Ok(())
     }
 }
