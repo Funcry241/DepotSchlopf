@@ -56,12 +56,18 @@ impl Historie {
     }
 
     fn nimm_schluss(&mut self, beleg: &KursBeleg, jetzt: Zeitpunkt) {
+        if let Some(boerse) = boerse_von(beleg.isin()) {
+            self.schluss_an(beleg, jetzt, boerse);
+        }
+    }
+
+    fn schluss_an(&mut self, beleg: &KursBeleg, jetzt: Zeitpunkt, boerse: Boerse) {
         let kurs = beleg.kurs();
         let datum = kurs.handelstag();
         if beleg.abruf() > jetzt
             || kurs.herkunft() != Herkunft::Quelle
-            || !boerse_von(beleg.isin())
-                .is_some_and(|b| b.handelstag(datum) && b.schluss(datum) == Some(kurs.zeitpunkt()))
+            || !boerse.handelstag(datum)
+            || boerse.schluss(datum) != Some(kurs.zeitpunkt())
         {
             return;
         }

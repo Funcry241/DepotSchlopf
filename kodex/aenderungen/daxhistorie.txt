@@ -1,0 +1,12 @@
+klasse: Funktion
+zweck: Historische DAX-Auswahl nach Eintrittstag auswerten und Beleglücken je Mitgliedschaft erfassen.
+pfade:
+crates/depot_sim/src/rueckschau.rs
+crates/depot_sim/src/rueckschau/ausstiegsvergleich.rs
+crates/depot_sim/src/rueckschau/ausstiegsvergleich/haltedauer.rs
+crates/depot_sim/src/rueckschau/ausstiegsvergleich/haltedauer/auswahl.rs
+crates/depot_sim/src/rueckschau/ausstiegsvergleich/haltedauer/dax.rs
+crates/depot_sim/src/rueckschau/ausstiegsvergleich/haltedauer/dax/bestand.rs
+crates/depot_sim/src/rueckschau/ausstiegsvergleich/haltedauer/dax/luecken.rs
+crates/depot_sim/src/rueckschau/ausstiegsvergleich/haltedauer/dax/tests.rs
+docs/daxhistorie.md
