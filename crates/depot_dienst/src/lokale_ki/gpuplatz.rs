@@ -17,16 +17,19 @@ pub(super) struct Gpu {
     modell: Cell<u64>,
     offen: Cell<bool>,
     besitzer_ok: Cell<bool>,
+    ohne_dienst: bool,
+    zeit_ok: Cell<bool>,
     nachweis: Cell<Option<Duration>>,
     pause: Cell<Duration>,
 }
 
-fn grund(a: Absage) -> &'static str {
+fn grund(a: Absage, abgelehnt: &'static str, getrennt: &'static str) -> &'static str {
     match a {
         Absage::Pause(_) => "rechenzeit",
         Absage::Vorrang => "gpuvorrang",
         Absage::Belegt => "gpu",
-        Absage::Fehlt | Absage::Verloren | Absage::Ungueltig => "leitung",
+        Absage::Fehlt | Absage::Verloren => getrennt,
+        Absage::Ungueltig => abgelehnt,
     }
 }
 
@@ -34,6 +37,7 @@ impl Gpu {
     /// Modellklasse und Gerätekennung der zugesagten Karte.
     pub fn anfragen(&mut self) -> Result<Option<(&'static str, String)>, &'static str> {
         let Some(heim) = std::env::var_os("LOCALAPPDATA") else {
+            self.ohne_dienst = true;
             return Ok(None);
         };
         self.uebernehmen(Platz::anfragen(heim.as_ref(), &[GROSS_MIB, KLEIN_MIB]))
@@ -45,8 +49,11 @@ impl Gpu {
     ) -> Result<Option<(&'static str, String)>, &'static str> {
         let platz = match antwort {
             Ok(p) => p,
-            Err(Absage::Fehlt) => return Ok(None),
-            Err(e) => return Err(grund(e)),
+            Err(Absage::Fehlt) => {
+                self.ohne_dienst = true;
+                return Ok(None);
+            }
+            Err(e) => return Err(grund(e, "leitungsplatz", "leitungsplatzzeit")),
         };
         let (klasse, digest) = if platz.wahl == 0 {
             ("gross", LOKAL_GROSS.1)
@@ -78,7 +85,9 @@ impl Gpu {
                 // Ein zweiter Startversuch beginnt mit einem neuen Prozess.
                 self.offen.set(false);
                 self.besitzer_ok.set(false);
-                p.besitzer(pid.ok_or("installation")?).map_err(grund)?;
+                self.zeit_ok.set(false);
+                p.besitzer(pid.ok_or("installation")?)
+                    .map_err(|e| grund(e, "leitungspid", "leitungspidzeit"))?;
                 self.besitzer_ok.set(true);
                 Ok(())
             }
@@ -94,7 +103,8 @@ impl Gpu {
         if let Some(p) = self.platz.borrow_mut().as_mut()
             && self.offen.replace(false)
         {
-            p.fertig().map_err(grund)?;
+            p.fertig()
+                .map_err(|e| grund(e, "leitungsende", "leitungsendezeit"))?;
         }
         Ok(())
     }
@@ -109,6 +119,18 @@ impl Gpu {
                 " GPUSchlopf · anfragen, besitzer, rechnen, fertig bestätigt · Ollama-Antwort · {} ms gemessen.",
                 d.as_millis()
             ),
+            None if self.ohne_dienst => {
+                " GPUSchlopf nicht erreichbar · lokaler Betrieb ohne Zusage.".into()
+            }
+            None if self.zeit_ok.get() => {
+                " GPUSchlopf · Rechenzeit zugesagt, keine quittierte Analyse.".into()
+            }
+            None if self.besitzer_ok.get() => {
+                " GPUSchlopf · Ollama angemeldet, noch keine Rechenzusage.".into()
+            }
+            None if self.platz.borrow().is_some() => {
+                " GPUSchlopf · Speicher zugesagt, Ollama nicht angemeldet.".into()
+            }
             None => String::new(),
         }
     }
@@ -140,17 +162,21 @@ impl Gpu {
         let Some(p) = platz.as_mut() else {
             return rechnen(rest);
         };
+        if !self.besitzer_ok.get() {
+            return Err("leitungspid");
+        }
         let minimum = rest.min(MINDESTENS);
         let zeit = p.rechnen(self.modell.get(), rest, minimum).map_err(|e| {
             if let Absage::Pause(d) = e {
                 self.pause.set(self.pause.get().max(d));
             }
-            grund(e)
+            grund(e, "leitungszeit", "leitungswarte")
         })?;
         if zeit.is_zero() || zeit > rest || zeit < minimum {
             let _ = p.fertig();
-            return Err("leitung");
+            return Err("leitungszeit");
         }
+        self.zeit_ok.set(true);
         self.offen.set(true);
         let ergebnis = rechnen(zeit);
         // Bei Frist oder Abbruch kann Ollama noch rechnen. Dann bleibt der Schritt offen.
@@ -160,12 +186,12 @@ impl Gpu {
         ) {
             self.offen.set(false);
             // Eine Modellpflege, ein Abbruch oder eine verlorene Quittung ist kein Beleg.
-            if let Ok(dauer) = p.fertig()
-                && analyse
-                && ergebnis.is_ok()
-                && self.besitzer_ok.get()
-            {
-                self.nachweis.set(Some(dauer));
+            let quittung = p.fertig();
+            if ergebnis.is_ok() {
+                let dauer = quittung.map_err(|e| grund(e, "leitungsende", "leitungsendezeit"))?;
+                if analyse {
+                    self.nachweis.set(Some(dauer));
+                }
             }
         }
         ergebnis
@@ -238,7 +264,7 @@ mod tests {
         let aus = g.schritt(Duration::from_secs(92), |_| Err::<(), _>("nie gestartet"));
         assert_eq!(aus, Err("rechenzeit"));
         assert_eq!(g.pause(), Duration::from_secs(9));
-        assert!(g.beleg().is_empty());
+        assert!(!g.beleg().contains("fertig bestätigt"));
         let arten: Vec<_> = rahmen
             .try_iter()
             .filter_map(|b| b.first().copied())
@@ -251,6 +277,7 @@ mod tests {
     fn fehlender_dienst_aendert_nichts_und_belegte_karte_wartet() -> Result<(), &'static str> {
         let mut g = Gpu::default();
         assert_eq!(g.uebernehmen(Err(Absage::Fehlt)), Ok(None));
+        assert!(g.beleg().contains("ohne Zusage"));
         assert_eq!(g.vorab(|| 1), None);
         g.besitzer(None)?;
         assert_eq!(g.schritt(Duration::MAX, Ok), Ok(Duration::MAX));
@@ -258,7 +285,7 @@ mod tests {
         // Der Dienst fällt mitten im Lauf aus.
         let (g, _, _) = gpu(KLEIN, &[JA])?;
         g.besitzer(Some(42))?;
-        assert_eq!(g.schritt(Duration::MAX, Ok), Err("leitung"));
+        assert_eq!(g.schritt(Duration::MAX, Ok), Err("leitungswarte"));
         Ok(())
     }
 
@@ -270,16 +297,36 @@ mod tests {
         g.besitzer(Some(42))?;
         let rest = Duration::from_secs(270);
         g.schritt(rest, Ok)?;
-        assert!(g.beleg().is_empty());
+        assert!(!g.beleg().contains("fertig bestätigt"));
         assert_eq!(g.analyse(rest, Ok)?, Duration::from_secs(40));
         assert!(g.beleg().contains("1234 ms"));
         let (g, _, _) = gpu(KLEIN, &[JA, zeit])?;
         g.besitzer(Some(42))?;
-        g.analyse(rest, Ok)?;
-        assert!(g.beleg().is_empty());
+        assert_eq!(g.analyse(rest, Ok), Err("leitungsendezeit"));
+        assert!(g.beleg().contains("keine quittierte Analyse"));
         let g = Gpu::default();
         g.analyse(rest, Ok)?;
-        assert!(g.beleg().is_empty());
+        assert!(!g.beleg().contains("fertig bestätigt"));
+        Ok(())
+    }
+
+    #[test]
+    fn anmeldung_unterscheidet_ablehnung_und_abbruch() -> Result<(), &'static str> {
+        for (antworten, fehler) in [(vec![[1; 8]], "leitungspid"), (vec![], "leitungspidzeit")] {
+            let (g, _, rahmen) = gpu(KLEIN, &antworten)?;
+            assert_eq!(g.besitzer(Some(42)), Err(fehler));
+            assert_eq!(g.schritt(Duration::from_secs(92), Ok), Err("leitungspid"));
+            assert!(g.beleg().contains("Speicher zugesagt"));
+            assert!(super::super::fehlertext(fehler).contains("Anmeldung des Ollama-Prozesses"));
+            assert_eq!(
+                rahmen
+                    .try_iter()
+                    .filter_map(|b| b.first().copied())
+                    .collect::<Vec<_>>(),
+                [0, 10, 11]
+            );
+            assert!(!g.beleg().contains("fertig bestätigt"));
+        }
         Ok(())
     }
 
@@ -287,12 +334,12 @@ mod tests {
     fn falsche_auswahl_und_zeit_abweisen() -> Result<(), &'static str> {
         let mut falsch = KLEIN;
         falsch[3] = 2;
-        assert_eq!(gpu(falsch, &[]).err(), Some("leitung"));
+        assert_eq!(gpu(falsch, &[]).err(), Some("leitungsplatz"));
         for ms in [0, 29_999, 92_001] {
             let (g, _, _) = gpu(KLEIN, &[JA, [0, ms, 0, 0, 0, 0, 0, 0], JA])?;
             g.besitzer(Some(42))?;
-            assert_eq!(g.analyse(Duration::from_secs(92), Ok), Err("leitung"));
-            assert!(g.beleg().is_empty());
+            assert_eq!(g.analyse(Duration::from_secs(92), Ok), Err("leitungszeit"));
+            assert!(!g.beleg().contains("fertig bestätigt"));
         }
         Ok(())
     }

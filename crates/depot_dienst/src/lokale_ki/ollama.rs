@@ -182,6 +182,7 @@ impl Server {
         start: &LokaleKiStart,
         tag: &str,
         flag: &AtomicBool,
+        gpu: &Gpu,
     ) -> Result<LokaleKiStart, &'static str> {
         if flag.load(Ordering::Acquire) {
             return Err("abbruch");
@@ -251,6 +252,8 @@ impl Server {
                 }
             }
         }
+        // Die gemeldete PID sofort zuordnen, noch vor der ersten Versionsprobe.
+        gpu.besitzer(aktiv.pid)?;
         while frist.elapsed() < Duration::from_secs(25) && !flag.load(Ordering::Acquire) {
             if self
                 .0
@@ -285,7 +288,7 @@ impl Server {
             .and_then(Json::text)
             .filter(|v| !v.is_empty() && *v != zuerst);
         let mut versuch = Self::probiere(start, zuerst, klasse, flag, gpu, uhr);
-        if matches!(versuch, Err(e) if !matches!(e, "abbruch" | "platz" | "port" | "integritaet"))
+        if matches!(versuch, Err(e) if laufzeitwechsel(e))
             && let Some(fallback) = fallback
             && !flag.load(Ordering::Acquire)
         {
@@ -303,8 +306,7 @@ impl Server {
         uhr: &mut super::download::Uhr,
     ) -> Result<(Self, LokaleKiStart, Modell), &'static str> {
         let mut server = Self::default();
-        let aktiv = server.starten(start, tag, flag)?;
-        gpu.besitzer(aktiv.pid)?;
+        let aktiv = server.starten(start, tag, flag, gpu)?;
         // Bei Fehlern darf die Kurzprobe keinen zweiten Download innerhalb der Zusage starten.
         let modus = if let Some(ergebnis) = gpu.vorab(|| uhr.holen(&aktiv, Some(klasse), flag)) {
             ergebnis?;
@@ -371,4 +373,31 @@ impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.stoppe_kind();
     }
+}
+
+// Eine andere Ollama-Version kann weder eine GPU-Absage noch ein Leitungsproblem beheben.
+fn laufzeitwechsel(grund: &str) -> bool {
+    !grund.starts_with("leitung")
+        && !matches!(
+            grund,
+            "abbruch" | "platz" | "port" | "integritaet" | "gpu" | "gpuvorrang" | "rechenzeit"
+        )
+}
+
+#[test]
+fn gpu_absage_bleibt_beim_ersten_startversuch_erhalten() {
+    for fehler in [
+        "leitungspid",
+        "leitungspidzeit",
+        "leitungszeit",
+        "leitungsendezeit",
+        "gpu",
+        "gpuvorrang",
+        "rechenzeit",
+        "integritaet",
+        "abbruch",
+    ] {
+        assert!(!laufzeitwechsel(fehler));
+    }
+    assert!(laufzeitwechsel("installation"));
 }

@@ -116,6 +116,24 @@ fn fehlertext(code: &str) -> &'static str {
         "gpuvorrang" => {
             "Ein eiliger Auftrag braucht die GPU. Offene Belege folgen im nächsten Lauf."
         }
+        "leitungsplatz" => "GPUSchlopf · Platzanfrage · abgelehnt oder Antwort ungültig.",
+        "leitungsplatzzeit" => {
+            "GPUSchlopf · Platzanfrage · keine rechtzeitige Antwort oder Verbindung unterbrochen."
+        }
+        "leitungspid" => {
+            "GPUSchlopf · Anmeldung des Ollama-Prozesses · abgelehnt oder Antwort ungültig."
+        }
+        "leitungspidzeit" => {
+            "GPUSchlopf · Anmeldung des Ollama-Prozesses · keine rechtzeitige Antwort oder Verbindung unterbrochen."
+        }
+        "leitungszeit" => "GPUSchlopf · Rechenzeitanfrage · abgelehnt oder Antwort ungültig.",
+        "leitungswarte" => {
+            "GPUSchlopf · Rechenzeitanfrage · keine rechtzeitige Antwort oder Verbindung unterbrochen."
+        }
+        "leitungsende" => "GPUSchlopf · Freigabe · abgelehnt oder Antwort ungültig.",
+        "leitungsendezeit" => {
+            "GPUSchlopf · Freigabe · keine rechtzeitige Antwort oder Verbindung unterbrochen."
+        }
         "leitung" => "Verbindung zu GPUSchlopf verloren. Offene Belege folgen im nächsten Lauf.",
         "gpu" => "GPU belegt. DepotSchlopf versucht es später erneut.",
         "belegt" => "Das gewählte Modell ist bereits in Ollama geladen. DepotSchlopf wartet.",
@@ -468,6 +486,14 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         "gpu",
         "rechenzeit",
         "gpuvorrang",
+        "leitungsplatz",
+        "leitungsplatzzeit",
+        "leitungspid",
+        "leitungspidzeit",
+        "leitungszeit",
+        "leitungswarte",
+        "leitungsende",
+        "leitungsendezeit",
         "leitung",
         "laden",
         "modell",
