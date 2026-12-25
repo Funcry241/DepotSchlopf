@@ -13,12 +13,15 @@ use super::{
     fehlertext, fortschritt, ollama, speicher,
 };
 
-// Einschließlich Vorbereitung. Reserve für Status, Entladen und Serverende.
+// Ohne gesondert begrenzte Downloads und Installation. Reserve für Status, Entladen und Serverende.
 const LAUFFENSTER: Duration = Duration::from_secs(270);
 const FRIST: Duration = LAUFFENSTER.saturating_sub(Duration::from_secs(50));
 // Eine laufende Anfrage darf noch bis zu 92 Sekunden benötigen.
-const PAKETSTART_BIS: Duration = FRIST.saturating_sub(Duration::from_secs(92));
+const ANFRAGE: Duration = Duration::from_secs(92);
+const PAKETSTART_BIS: Duration = FRIST.saturating_sub(ANFRAGE);
 const SPARSAM_PAKET: usize = 3;
+pub(super) const GROSS_MIB: u64 = 20_480;
+pub(super) const KLEIN_MIB: u64 = 7_168;
 
 pub(super) struct Auftrag {
     pub a: Zustand,
@@ -29,6 +32,7 @@ pub(super) struct Auftrag {
     pub alias: String,
     pub gross: bool,
     pub quelle: String,
+    pub gpu: super::gpuplatz::Gpu,
     pub abend: Option<Datum>,
     pub zeit: Zeitpunkt,
     pub abbruch: Arc<AtomicBool>,
@@ -39,6 +43,32 @@ struct Verlauf {
     erfolgreich: usize,
     sparsam: bool,
     grund: &'static str,
+}
+
+// Nur derselbe Server und dasselbe warme Modell. Zwei zügige, gültige
+// Antworten mit mindestens vergleichbarer Eingabe, dazu Reserve für Streuung.
+#[derive(Default)]
+struct Tempo {
+    zuletzt: Option<(usize, usize, Instant)>,
+    davor: Option<(usize, usize, Instant)>,
+}
+impl Tempo {
+    fn fenster(&self, n: usize, bytes: usize) -> Duration {
+        if [self.davor, self.zuletzt].into_iter().all(|probe| {
+            probe.is_some_and(|(anzahl, umfang, ende)| {
+                n <= anzahl && bytes <= umfang && ende.elapsed() < Duration::from_secs(40)
+            })
+        }) {
+            Duration::from_secs(20)
+        } else {
+            ANFRAGE
+        }
+    }
+    fn messen(&mut self, n: usize, bytes: usize, zeit: Duration, weiter: bool) {
+        self.davor = self.zuletzt;
+        self.zuletzt =
+            (weiter && zeit <= Duration::from_secs(12)).then(|| (n, bytes, Instant::now()));
+    }
 }
 
 impl Auftrag {
@@ -59,6 +89,8 @@ impl Auftrag {
         &self,
         paket: &[Beleg],
         letzter: bool,
+        tempo: &mut Tempo,
+        eingabe: &str,
         sparsam: bool,
     ) -> Result<Ergebnis, &'static str> {
         let modus = if sparsam {
@@ -68,19 +100,63 @@ impl Auftrag {
         } else {
             "weiter"
         };
-        let j = ollama::aufrufen(
-            &self.start,
-            modus,
-            Some(&self.alias),
-            Some(&belege::eingabe(paket)),
-            Some(&self.abbruch),
-        )?;
-        self.ladezeit(&j);
-        let text = j.feld("antwort").and_then(Json::text).ok_or("format")?;
-        belege::ergebnis(text, paket).ok_or("format")
+        let rest = if !sparsam && self.gpu.verwaltet() {
+            tempo.fenster(paket.len(), eingabe.len())
+        } else {
+            ANFRAGE
+        };
+        let start = Instant::now();
+        let ergebnis = self.rechnen(modus, eingabe, rest).and_then(|j| {
+            self.ladezeit(&j);
+            let text = j.feld("antwort").and_then(Json::text).ok_or("format")?;
+            belege::ergebnis(text, paket).ok_or("format")
+        });
+        tempo.messen(
+            paket.len(),
+            eingabe.len(),
+            start.elapsed(),
+            modus == "weiter" && ergebnis.is_ok(),
+        );
+        ergebnis
     }
 
-    fn vorbereiten(&mut self) -> Result<ollama::Server, &'static str> {
+    /// Einziger Weg zu einer Modellberechnung nach der Vorbereitung.
+    pub(super) fn rechnen(
+        &self,
+        modus: &str,
+        eingabe: &str,
+        rest: Duration,
+    ) -> Result<Json, &'static str> {
+        if self.gpu.offen() {
+            // Der vorige Schritt brach ab. Erst die Entladung belegt seinen Stillstand.
+            self.versuch_vorbereiten()?;
+        }
+        self.gpu.analyse(rest, |rest| {
+            let antwort = ollama::aufrufen_bis(
+                &self.start,
+                modus,
+                Some(&self.alias),
+                Some(eingabe),
+                Some(&self.abbruch),
+                rest,
+            )?;
+            if antwort
+                .feld("antwort")
+                .and_then(Json::text)
+                .is_none_or(|t| t.trim().is_empty())
+            {
+                return Err("format");
+            }
+            Ok(antwort)
+        })
+    }
+
+    /// GPUSchlopf vergibt Karte und Speicher. Ohne den Dienst wie bisher über nvidia-smi.
+    fn klasse(&mut self) -> Result<&'static str, &'static str> {
+        if let Some((klasse, karte)) = self.gpu.anfragen()? {
+            self.start.p40 = Some(karte);
+            return Ok(klasse);
+        }
         let gpu = ollama::aufrufen(&self.start, "gpu", None, None, Some(&self.abbruch))?;
         if gpu.doppelte_felder() {
             return Err("gpu");
@@ -89,9 +165,21 @@ impl Auftrag {
             None | Some(Json::Null) => None,
             Some(v) => Some(v.text().ok_or("gpu")?.to_owned()),
         };
-        let start = &self.start;
         let platz = gpu.feld("frei_mib").and_then(Json::anzahl).ok_or("gpu")?;
-        let klasse = modellklasse(platz).ok_or("gpu")?;
+        modellklasse(platz).ok_or("gpu")
+    }
+
+    fn vorbereiten(
+        &mut self,
+        uhr: &mut super::download::Uhr,
+    ) -> Result<ollama::Server, &'static str> {
+        // Während der Installation bleibt der GPU-Platz frei.
+        let versionen = uhr.holen(&self.start, None, &self.abbruch)?;
+        if self.abbruch.load(Ordering::Acquire) {
+            return Err("abbruch");
+        }
+        let klasse = self.klasse()?;
+        let start = &self.start;
         self.schritt("Ollama und Modell vorbereiten");
         let (
             server,
@@ -101,7 +189,7 @@ impl Auftrag {
                 quelle,
                 gross,
             },
-        ) = ollama::Server::vorbereiten(start, klasse, &self.abbruch)?;
+        ) = ollama::Server::vorbereiten(start, klasse, &self.abbruch, &self.gpu, &versionen, uhr)?;
         if !aufraeumen(&aktiver_start, &self.daten) {
             return Err("entladung");
         }
@@ -145,6 +233,7 @@ impl Auftrag {
 
     fn analysieren(&self, start: Instant, v: &mut Verlauf) {
         let mut breite = if v.sparsam { SPARSAM_PAKET } else { JE_PAKET };
+        let mut tempo = Tempo::default();
         let mut transport_wiederholt = false;
         for index in 0..PAKETE {
             if v.bearbeitet == self.vorlage.offen.len() {
@@ -161,13 +250,13 @@ impl Auftrag {
             let Some(offen) = self.vorlage.offen.get(v.bearbeitet..) else {
                 return;
             };
-            let n = breitengrenze(offen, breite, v.sparsam);
+            let (n, eingabe) = breitengrenze(offen, breite, v.sparsam);
             let Some(paket) = offen.get(..n).filter(|p| !p.is_empty()) else {
                 return;
             };
             self.schritt("Belegpaket auswerten");
             let beginn = Instant::now();
-            let antwort = self.auswerten(paket, n == offen.len(), v.sparsam);
+            let antwort = self.auswerten(paket, n == offen.len(), &mut tempo, &eingabe, v.sparsam);
             match antwort {
                 Err("speicher") if !v.sparsam => {
                     v.sparsam = true;
@@ -220,6 +309,7 @@ impl Auftrag {
         if !aufraeumen(&self.start, &self.daten) {
             return Err("entladung");
         }
+        self.gpu.entladen()?;
         if self.abbruch.load(Ordering::Acquire) {
             return Err("abbruch");
         }
@@ -228,7 +318,7 @@ impl Auftrag {
 
     pub fn laufen(mut self) {
         let seit = Instant::now();
-        let (fertig, waechter) = zeitwache(Arc::clone(&self.abbruch), FRIST);
+        let mut uhr = super::download::Uhr::neu(&self.a, Arc::clone(&self.abbruch), FRIST);
         let mut v = Verlauf {
             bearbeitet: 0,
             erfolgreich: 0,
@@ -248,16 +338,15 @@ impl Auftrag {
             (true, muster_fehler)
         } else {
             self.schritt("Grafikspeicher prüfen");
-            self.bewacht(seit, &mut v)
+            self.bewacht(&mut uhr, &mut v)
         };
-        drop(fertig);
-        if waechter.join().unwrap_or(false) && v.grund != "abbau" {
+        if uhr.beendet() && v.grund != "abbau" {
             v.grund = "laufgrenze";
         }
         self.abschliessen(seit, &v, entladen, verschoben, muster_fehler);
     }
 
-    fn bewacht(&mut self, seit: Instant, v: &mut Verlauf) -> (bool, bool) {
+    fn bewacht(&mut self, uhr: &mut super::download::Uhr, v: &mut Verlauf) -> (bool, bool) {
         let wache = super::kuehlung::wache(
             self.start.clone(),
             Arc::clone(&self.a),
@@ -270,7 +359,7 @@ impl Auftrag {
                 return (true, true);
             }
         };
-        let (entladen, verschoben) = self.modelllauf(seit, v);
+        let (entladen, verschoben) = self.modelllauf(uhr, v);
         drop(fertig);
         let fehler = thread.join().is_err();
         let grund = self
@@ -288,9 +377,10 @@ impl Auftrag {
         (entladen, verschoben)
     }
 
-    fn modelllauf(&mut self, seit: Instant, v: &mut Verlauf) -> (bool, bool) {
-        match self.vorbereiten() {
+    fn modelllauf(&mut self, uhr: &mut super::download::Uhr, v: &mut Verlauf) -> (bool, bool) {
+        match self.vorbereiten(uhr) {
             Ok(server) => {
+                let seit = uhr.start;
                 if !v.sparsam
                     && self.abend.is_some()
                     && self.gross
@@ -300,7 +390,10 @@ impl Auftrag {
                     let _ = super::lernprobe::abends(self, seit, s4_bis(seit.elapsed()));
                 }
                 self.analysieren(seit, v);
-                if matches!(v.grund, "fertig" | "grenze" | "zeitfenster") {
+                if matches!(
+                    v.grund,
+                    "fertig" | "grenze" | "zeitfenster" | "rechenzeit" | "gpuvorrang"
+                ) {
                     self.schritt("Modell entladen");
                 }
                 // Bei Abbruch während eines Entladeversuchs den eigenen Server
@@ -345,7 +438,21 @@ impl Auftrag {
         let mut pause_gesichert = false;
         if let Some(mut steuerung) = Steuerung::laden(&self.daten) {
             // Auch nach Fehler, Abbruch oder Umschalten bleibt die Reservierung gültig.
-            steuerung.sperre_bis = steuerung.sperre_bis.max(self.steuerung.sperre_bis);
+            steuerung.sperre_bis = naechste_pruefung(
+                steuerung.sperre_bis,
+                self.steuerung.sperre_bis,
+                grund,
+                dauer,
+            );
+            let pause = self.gpu.pause();
+            if !pause.is_zero() {
+                let sekunden = dauer.saturating_add(pause).as_millis().div_ceil(1000);
+                let bis = self
+                    .zeit
+                    .sekunden()
+                    .saturating_add(i64::try_from(sekunden).unwrap_or(i64::MAX));
+                steuerung.sperre_bis = steuerung.sperre_bis.max(bis);
+            }
             steuerung.sparsam = v.sparsam;
             if !verschoben {
                 steuerung.abend = self.abend.or(steuerung.abend);
@@ -367,7 +474,12 @@ impl Auftrag {
         } else {
             " Die neue Sperrfrist konnte nicht gespeichert werden."
         };
-        if v.erfolgreich > 0 && matches!(grund, "fertig" | "zeitfenster" | "grenze") {
+        if v.erfolgreich > 0
+            && matches!(
+                grund,
+                "fertig" | "zeitfenster" | "grenze" | "rechenzeit" | "gpuvorrang"
+            )
+        {
             fortschritt::sichern(&self.daten, self.zeit, v.erfolgreich, rest, dauer);
         }
         let hinweis = if muster_fehler {
@@ -375,8 +487,9 @@ impl Auftrag {
         } else {
             ""
         };
+        let beleg = self.gpu.beleg();
         let text = format!(
-            "{} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{fehler}{hinweis}",
+            "{} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{fehler}{hinweis}{beleg}",
             fehlertext(grund),
             a.schritt,
             v.erfolgreich,
@@ -417,54 +530,41 @@ fn pakettempo_und_abendbudget() {
     assert_eq!(anpassen(3, 3, s(10), true), 3);
     assert_eq!(anpassen(1, 1, s(60), false), 1);
 }
-fn zeitwache(
-    stop: Arc<AtomicBool>,
-    frist: Duration,
-) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<bool>) {
-    let (fertig, ende) = std::sync::mpsc::channel();
-    let waechter = std::thread::spawn(move || {
-        matches!(
-            ende.recv_timeout(frist),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-        ) && !stop.swap(true, Ordering::AcqRel)
-    });
-    (fertig, waechter)
-}
-
-#[cfg(test)]
-#[test]
-fn zeitwache_unterscheidet_frist_und_regulaeres_ende() {
-    let stop = Arc::new(AtomicBool::new(false));
-    let (fertig, wache) = zeitwache(Arc::clone(&stop), FRIST);
-    drop(fertig);
-    assert!(matches!(wache.join(), Ok(false)));
-    assert!(!stop.load(Ordering::Acquire));
-    let (_offen, wache) = zeitwache(Arc::clone(&stop), Duration::ZERO);
-    assert!(matches!(wache.join(), Ok(true)));
-    assert!(stop.load(Ordering::Acquire));
-}
-
 fn modellklasse(frei_mib: u64) -> Option<&'static str> {
     match frei_mib {
-        20_480.. => Some("gross"),
-        7_168.. => Some("klein"),
+        GROSS_MIB.. => Some("gross"),
+        KLEIN_MIB.. => Some("klein"),
         _ => None,
     }
 }
 
-fn breitengrenze(offen: &[Beleg], breite: usize, sparsam: bool) -> usize {
+fn breitengrenze(offen: &[Beleg], breite: usize, sparsam: bool) -> (usize, String) {
     let grenze = if sparsam { 2800 } else { 5800 };
     let mut n = offen.len().min(breite);
-    while n > 1
-        && offen
-            .get(..n)
-            .is_some_and(|p| belege::eingabe(p).len() > grenze)
-    {
+    loop {
+        let eingabe = belege::eingabe(offen.get(..n).unwrap_or_default());
+        if n <= 1 || eingabe.len() <= grenze {
+            return (n, eingabe);
+        }
         n = n.saturating_sub(1);
     }
-    n
 }
 
+#[test]
+fn kurz_nur_nach_zwei_passenden_warmen_paketen() {
+    let mut t = Tempo::default();
+    let s = Duration::from_secs;
+    t.messen(8, 900, s(10), true);
+    assert_eq!(t.fenster(8, 900), ANFRAGE);
+    t.messen(8, 1000, s(12), true);
+    assert_eq!(t.fenster(8, 900), s(20));
+    assert_eq!(t.fenster(9, 900), ANFRAGE);
+    assert_eq!(t.fenster(8, 901), ANFRAGE);
+    t.messen(8, 1000, s(13), true);
+    assert_eq!(t.fenster(1, 100), ANFRAGE);
+    t.messen(8, 1000, s(1), false);
+    assert_eq!(t.fenster(1, 100), ANFRAGE);
+}
 #[cfg(test)]
 #[test]
 fn gpu_grenzen_verhindern_start_bei_knappem_vram() {
@@ -472,4 +572,23 @@ fn gpu_grenzen_verhindern_start_bei_knappem_vram() {
     assert_eq!(modellklasse(19_000), Some("klein"));
     assert_eq!(modellklasse(7168), Some("klein"));
     assert_eq!(modellklasse(7167), None);
+}
+
+// Nur die eigene Reservierung nach einem Transportfehler abkürzen.
+// Spätere Sperren, insbesondere vom GPU-Dienst, haben Vorrang.
+fn naechste_pruefung(aktuell: i64, reserviert: i64, grund: &str, dauer: Duration) -> i64 {
+    if aktuell == reserviert && matches!(grund, "laden" | "downloadfrist") {
+        let start = reserviert.saturating_sub(super::STARTABSTAND);
+        return start
+            .saturating_add(i64::try_from(dauer.as_secs()).unwrap_or(i64::MAX))
+            .saturating_add(300);
+    }
+    aktuell.max(reserviert)
+}
+#[test]
+fn nur_downloadfehler_verkuerzen_eigene_pause() {
+    let d = Duration::from_secs(220);
+    assert_eq!(naechste_pruefung(1800, 1800, "laden", d), 520);
+    assert_eq!(naechste_pruefung(1900, 1800, "laden", d), 1900);
+    assert_eq!(naechste_pruefung(1800, 1800, "kuehlpause", d), 1800);
 }

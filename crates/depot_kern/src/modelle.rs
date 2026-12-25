@@ -3,6 +3,15 @@ use crate::BeraterId;
 
 pub const MODELL_DACHS: &str = "claude-sonnet-5-5";
 pub const MODELL_MAUS: &str = "gpt-6.1-terra";
+/// Lokale Ollama-Modelle, je Name und SHA-256.
+pub const LOKAL_GROSS: (&str, &str) = (
+    "qwen3.6:27b-q4_K_M",
+    "3a40c32f1450b8380412898385b0e00df5d6d2d801dd192ca1acb7e735cd050e",
+);
+pub const LOKAL_KLEIN: (&str, &str) = (
+    "qwen3:8b-q4_K_M",
+    "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41",
+);
 pub const MAX_BERATER_AUFRUFE: usize = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
