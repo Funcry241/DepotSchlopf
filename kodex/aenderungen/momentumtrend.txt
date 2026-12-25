@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Historische Momentum-Auswahl und Trendfilter mit identischen Einstiegen gegen EUNL prüfen.
+pfade:
+crates/depot_sim/src/rueckschau/ausstiegsvergleich/haltedauer.rs
+crates/depot_sim/src/rueckschau/ausstiegsvergleich/haltedauer/auswahl.rs
+crates/depot_sim/src/rueckschau/ausstiegsvergleich/haltedauer/auswahl/tests.rs
