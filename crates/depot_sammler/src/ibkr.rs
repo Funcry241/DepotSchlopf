@@ -5,6 +5,7 @@ mod ausfuehrungen;
 mod basiswaehrung;
 mod diagnose;
 pub mod echtabgleich;
+pub mod historie;
 pub mod identitaet;
 pub mod kursprobe;
 mod pilotbelege;

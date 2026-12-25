@@ -1,0 +1,10 @@
+klasse: Funktion
+zweck: Historische Xetra-Belege getrennt importieren und Datenverfügbarkeit am Papier-Gateway prüfen.
+pfade:
+crates/depot_kern/src/historie.rs
+crates/depot_kern/src/lib.rs
+crates/depot_sammler/src/historienimport.rs
+crates/depot_sammler/src/ibkr.rs
+crates/depot_sammler/src/ibkr/historie.rs
+crates/depot_sammler/src/main.rs
+docs/historienimport.md
