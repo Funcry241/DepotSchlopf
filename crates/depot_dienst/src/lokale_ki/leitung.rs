@@ -247,7 +247,7 @@ fn gleiche_datei_gleiche_nummer() {
 }
 
 #[test]
-fn offene_leitung_prueft_gruss_auswahl_und_pause() {
+fn offene_leitung_prueft_gruss_auswahl_und_pause() -> Result<(), Absage> {
     struct Probe(std::io::Cursor<Vec<u8>>);
     impl Read for Probe {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -276,19 +276,20 @@ fn offene_leitung_prueft_gruss_auswahl_und_pause() {
             .collect();
         Platz::ueber(Probe(std::io::Cursor::new(daten)), &[20480, 7168], 0, 0, 0)
     };
-    assert_eq!(test(3, 0, 20480).unwrap_err(), Absage::Ungueltig);
-    assert_eq!(test(4, 2, 7168).unwrap_err(), Absage::Ungueltig);
-    assert_eq!(test(4, 1, 20480).unwrap_err(), Absage::Ungueltig);
+    assert_eq!(test(3, 0, 20480).err(), Some(Absage::Ungueltig));
+    assert_eq!(test(4, 2, 7168).err(), Some(Absage::Ungueltig));
+    assert_eq!(test(4, 1, 20480).err(), Some(Absage::Ungueltig));
     assert_eq!(
-        Platz::ueber(Probe(std::io::Cursor::new(vec![])), &[1], 0, 0, 0).unwrap_err(),
-        Absage::Verloren
+        Platz::ueber(Probe(std::io::Cursor::new(vec![])), &[1], 0, 0, 0).err(),
+        Some(Absage::Verloren)
     );
-    let mut p = test(4, 1, 7168).unwrap();
-    p.besitzer(2).unwrap();
+    let mut p = test(4, 1, 7168)?;
+    p.besitzer(2)?;
     assert_eq!(
         p.rechnen(9, Duration::from_secs(92), Duration::from_secs(30)),
         Err(Absage::Pause(Duration::from_secs(75)))
     );
+    Ok(())
 }
 
 #[cfg(test)]
