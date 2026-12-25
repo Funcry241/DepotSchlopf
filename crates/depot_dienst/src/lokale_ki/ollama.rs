@@ -39,6 +39,34 @@ pub(super) fn aufrufen_bis(
     abbruch: Option<&AtomicBool>,
     rest: Duration,
 ) -> Result<Json, &'static str> {
+    ausfuehren(start, modus, modell, eingabe, abbruch, rest, None)
+}
+pub(super) fn holen(
+    start: &LokaleKiStart,
+    modus: &str,
+    klasse: Option<&str>,
+    flag: &AtomicBool,
+    a: &super::Zustand,
+) -> Result<Json, &'static str> {
+    ausfuehren(
+        start,
+        modus,
+        klasse,
+        None,
+        Some(flag),
+        Duration::MAX,
+        Some(a),
+    )
+}
+fn ausfuehren(
+    start: &LokaleKiStart,
+    modus: &str,
+    modell: Option<&str>,
+    eingabe: Option<&str>,
+    abbruch: Option<&AtomicBool>,
+    rest: Duration,
+    anzeige: Option<&super::Zustand>,
+) -> Result<Json, &'static str> {
     let seit = Instant::now();
     if rest.is_zero() {
         return Err("frist");
@@ -59,17 +87,27 @@ pub(super) fn aufrufen_bis(
         let _ = kind.wait();
         return Err("programm");
     }
+    let fortschritt = anzeige.and_then(|a| {
+        kind.stderr.take().map(|pipe| {
+            let a = std::sync::Arc::clone(a);
+            std::thread::spawn(move || super::download::lesen(pipe, &a))
+        })
+    });
     let aus = warten(
         &mut kind,
         abbruch,
         match modus {
             "laufzeit" => Duration::from_secs(32 * 60),
-            "modellpflege" | "modellholen" => Duration::from_secs(63 * 60),
+            "modellpflege" | "modellholen" | "modellpruefen" => Duration::from_secs(63 * 60),
             "temperatur" | "status" | "entladen" | "versionsprobe" => Duration::from_secs(5),
             _ => Duration::from_secs(92),
         }
         .min(rest.saturating_sub(seit.elapsed())),
-    )?;
+    );
+    if let Some(f) = fortschritt {
+        let _ = f.join();
+    }
+    let aus = aus?;
     if aus.len() > 160_000 {
         return Err("programm");
     }
@@ -235,8 +273,9 @@ impl Server {
         klasse: &str,
         flag: &AtomicBool,
         gpu: &Gpu,
+        versionen: &Json,
+        uhr: &mut super::download::Uhr,
     ) -> Result<(Self, LokaleKiStart, Modell), &'static str> {
-        let versionen = aufrufen(start, "laufzeit", None, None, Some(flag))?;
         let zuerst = versionen
             .feld("laufzeit")
             .and_then(Json::text)
@@ -245,12 +284,12 @@ impl Server {
             .feld("rueckfall")
             .and_then(Json::text)
             .filter(|v| !v.is_empty() && *v != zuerst);
-        let mut versuch = Self::probiere(start, zuerst, klasse, flag, gpu);
+        let mut versuch = Self::probiere(start, zuerst, klasse, flag, gpu, uhr);
         if matches!(versuch, Err(e) if !matches!(e, "abbruch" | "platz" | "port" | "integritaet"))
             && let Some(fallback) = fallback
             && !flag.load(Ordering::Acquire)
         {
-            versuch = Self::probiere(start, fallback, klasse, flag, gpu);
+            versuch = Self::probiere(start, fallback, klasse, flag, gpu, uhr);
         }
         versuch
     }
@@ -261,20 +300,24 @@ impl Server {
         klasse: &str,
         flag: &AtomicBool,
         gpu: &Gpu,
+        uhr: &mut super::download::Uhr,
     ) -> Result<(Self, LokaleKiStart, Modell), &'static str> {
         let mut server = Self::default();
         let aktiv = server.starten(start, tag, flag)?;
         gpu.besitzer(aktiv.pid)?;
-        // Ein Download darf lange dauern und rechnet nicht. Scheitert er, entscheidet
-        // die Pflege wie bisher über den Rückfall auf das vorige Modell.
-        if gpu.vorab(|| aufrufen(&aktiv, "modellholen", Some(klasse), None, Some(flag)))
-            == Some(Err("abbruch"))
-        {
+        // Bei Fehlern darf die Kurzprobe keinen zweiten Download innerhalb der Zusage starten.
+        let modus = if let Some(ergebnis) = gpu.vorab(|| uhr.holen(&aktiv, Some(klasse), flag)) {
+            ergebnis?;
+            "modellpruefen"
+        } else {
+            "modellpflege"
+        };
+        if flag.load(Ordering::Acquire) {
             return Err("abbruch");
         }
         // Nach einem Versions- oder Modellwechsel rechnet die Pflege eine Kurzprobe.
         let modell = gpu.schritt(Duration::MAX, |rest| {
-            aufrufen_bis(&aktiv, "modellpflege", Some(klasse), None, Some(flag), rest)
+            aufrufen_bis(&aktiv, modus, Some(klasse), None, Some(flag), rest)
         })?;
         let alias = modell.feld("modell").and_then(Json::text).ok_or("modell")?;
         let quelle = modell.feld("quelle").and_then(Json::text).ok_or("modell")?;

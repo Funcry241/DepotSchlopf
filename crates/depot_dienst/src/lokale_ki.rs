@@ -2,6 +2,7 @@
 
 mod auftrag;
 mod belege;
+mod download;
 mod fortschritt;
 mod gpuplatz;
 mod kuehlung;
@@ -38,6 +39,7 @@ const FEHLER: &str = "Die lokale Analyse konnte nicht abgeschlossen werden.";
 #[derive(Debug, Default)]
 pub(crate) struct Anzeige {
     gpu: kuehlung::Anzeige,
+    transfer: Option<download::Transfer>,
     vorrang: bool,
     schritt: &'static str,
     geprueft: Option<Zeitpunkt>,
@@ -323,6 +325,9 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
         match a.betrieb {
             Betrieb::Analysiert => {
                 let _ = write!(html, "<p>Lokale Analyse läuft · {}</p>", a.schritt);
+                if let Some(t) = &a.transfer {
+                    let _ = write!(html, "<p>{}</p>", t.text());
+                }
             }
             Betrieb::Abbruch => html.push_str("<p>Lokale Analyse wird beendet.</p>"),
             Betrieb::Ruhe if plan.an => {
@@ -379,7 +384,7 @@ fn lokalstatus(p: &Steuerung) -> String {
         "Bei offenen Belegen alle 30 Minuten rund um die Uhr"
     };
     format!(
-        "<p><strong>Lokale KI ist {status}.</strong> {takt} · bis zu ca. 4 Min. 30 Sek. je Lauf · nur Papiergeld</p>"
+        "<p><strong>Lokale KI ist {status}.</strong> {takt} · bis zu ca. 4 Min. 30 Sek. je Lauf zuzüglich Installation und Downloads · nur Papiergeld</p>"
     )
 }
 
@@ -416,7 +421,9 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         None => "Einstellung unlesbar",
         Some(p) if !p.an => "aus",
         Some(p) if p.nur_abends => "ein, nach Börsenschluss",
-        Some(_) => "ein, alle 30 Minuten bei Bedarf · bis zu ca. 4 Min. 30 Sek. je Lauf",
+        Some(_) => {
+            "ein, alle 30 Minuten bei Bedarf · bis zu ca. 4 Min. 30 Sek. je Lauf zuzüglich Installation und Downloads"
+        }
     };
     let (betrieb, zeit, messung) = {
         let a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);

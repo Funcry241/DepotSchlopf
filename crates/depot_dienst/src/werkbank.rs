@@ -759,7 +759,11 @@ impl LokaleKiStart {
         c.arg(modus)
             .args(argument)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(if matches!(modus, "laufzeit" | "modellholen") {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdin(if pipe { Stdio::piped() } else { Stdio::null() })
             .spawn()
     }

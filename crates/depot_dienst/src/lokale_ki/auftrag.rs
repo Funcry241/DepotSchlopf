@@ -13,7 +13,7 @@ use super::{
     fehlertext, fortschritt, ollama, speicher,
 };
 
-// Einschließlich Vorbereitung. Reserve für Status, Entladen und Serverende.
+// Ohne gesondert begrenzte Downloads und Installation. Reserve für Status, Entladen und Serverende.
 const LAUFFENSTER: Duration = Duration::from_secs(270);
 const FRIST: Duration = LAUFFENSTER.saturating_sub(Duration::from_secs(50));
 // Eine laufende Anfrage darf noch bis zu 92 Sekunden benötigen.
@@ -127,7 +127,15 @@ impl Auftrag {
         modellklasse(platz).ok_or("gpu")
     }
 
-    fn vorbereiten(&mut self) -> Result<ollama::Server, &'static str> {
+    fn vorbereiten(
+        &mut self,
+        uhr: &mut super::download::Uhr,
+    ) -> Result<ollama::Server, &'static str> {
+        // Während der Installation bleibt der GPU-Platz frei.
+        let versionen = uhr.holen(&self.start, None, &self.abbruch)?;
+        if self.abbruch.load(Ordering::Acquire) {
+            return Err("abbruch");
+        }
         let klasse = self.klasse()?;
         let start = &self.start;
         self.schritt("Ollama und Modell vorbereiten");
@@ -139,7 +147,7 @@ impl Auftrag {
                 quelle,
                 gross,
             },
-        ) = ollama::Server::vorbereiten(start, klasse, &self.abbruch, &self.gpu)?;
+        ) = ollama::Server::vorbereiten(start, klasse, &self.abbruch, &self.gpu, &versionen, uhr)?;
         if !aufraeumen(&aktiver_start, &self.daten) {
             return Err("entladung");
         }
@@ -267,7 +275,7 @@ impl Auftrag {
 
     pub fn laufen(mut self) {
         let seit = Instant::now();
-        let (fertig, waechter) = zeitwache(Arc::clone(&self.abbruch), FRIST);
+        let mut uhr = super::download::Uhr::neu(&self.a, Arc::clone(&self.abbruch), FRIST);
         let mut v = Verlauf {
             bearbeitet: 0,
             erfolgreich: 0,
@@ -287,16 +295,15 @@ impl Auftrag {
             (true, muster_fehler)
         } else {
             self.schritt("Grafikspeicher prüfen");
-            self.bewacht(seit, &mut v)
+            self.bewacht(&mut uhr, &mut v)
         };
-        drop(fertig);
-        if waechter.join().unwrap_or(false) && v.grund != "abbau" {
+        if uhr.beendet() && v.grund != "abbau" {
             v.grund = "laufgrenze";
         }
         self.abschliessen(seit, &v, entladen, verschoben, muster_fehler);
     }
 
-    fn bewacht(&mut self, seit: Instant, v: &mut Verlauf) -> (bool, bool) {
+    fn bewacht(&mut self, uhr: &mut super::download::Uhr, v: &mut Verlauf) -> (bool, bool) {
         let wache = super::kuehlung::wache(
             self.start.clone(),
             Arc::clone(&self.a),
@@ -309,7 +316,7 @@ impl Auftrag {
                 return (true, true);
             }
         };
-        let (entladen, verschoben) = self.modelllauf(seit, v);
+        let (entladen, verschoben) = self.modelllauf(uhr, v);
         drop(fertig);
         let fehler = thread.join().is_err();
         let grund = self
@@ -327,9 +334,10 @@ impl Auftrag {
         (entladen, verschoben)
     }
 
-    fn modelllauf(&mut self, seit: Instant, v: &mut Verlauf) -> (bool, bool) {
-        match self.vorbereiten() {
+    fn modelllauf(&mut self, uhr: &mut super::download::Uhr, v: &mut Verlauf) -> (bool, bool) {
+        match self.vorbereiten(uhr) {
             Ok(server) => {
+                let seit = uhr.start;
                 if !v.sparsam
                     && self.abend.is_some()
                     && self.gross
@@ -387,7 +395,12 @@ impl Auftrag {
         let mut pause_gesichert = false;
         if let Some(mut steuerung) = Steuerung::laden(&self.daten) {
             // Auch nach Fehler, Abbruch oder Umschalten bleibt die Reservierung gültig.
-            steuerung.sperre_bis = steuerung.sperre_bis.max(self.steuerung.sperre_bis);
+            steuerung.sperre_bis = naechste_pruefung(
+                steuerung.sperre_bis,
+                self.steuerung.sperre_bis,
+                grund,
+                dauer,
+            );
             let pause = self.gpu.pause();
             if !pause.is_zero() {
                 let sekunden = dauer.saturating_add(pause).as_millis().div_ceil(1000);
@@ -474,33 +487,6 @@ fn pakettempo_und_abendbudget() {
     assert_eq!(anpassen(3, 3, s(10), true), 3);
     assert_eq!(anpassen(1, 1, s(60), false), 1);
 }
-fn zeitwache(
-    stop: Arc<AtomicBool>,
-    frist: Duration,
-) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<bool>) {
-    let (fertig, ende) = std::sync::mpsc::channel();
-    let waechter = std::thread::spawn(move || {
-        matches!(
-            ende.recv_timeout(frist),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-        ) && !stop.swap(true, Ordering::AcqRel)
-    });
-    (fertig, waechter)
-}
-
-#[cfg(test)]
-#[test]
-fn zeitwache_unterscheidet_frist_und_regulaeres_ende() {
-    let stop = Arc::new(AtomicBool::new(false));
-    let (fertig, wache) = zeitwache(Arc::clone(&stop), FRIST);
-    drop(fertig);
-    assert!(matches!(wache.join(), Ok(false)));
-    assert!(!stop.load(Ordering::Acquire));
-    let (_offen, wache) = zeitwache(Arc::clone(&stop), Duration::ZERO);
-    assert!(matches!(wache.join(), Ok(true)));
-    assert!(stop.load(Ordering::Acquire));
-}
-
 fn modellklasse(frei_mib: u64) -> Option<&'static str> {
     match frei_mib {
         GROSS_MIB.. => Some("gross"),
@@ -529,4 +515,23 @@ fn gpu_grenzen_verhindern_start_bei_knappem_vram() {
     assert_eq!(modellklasse(19_000), Some("klein"));
     assert_eq!(modellklasse(7168), Some("klein"));
     assert_eq!(modellklasse(7167), None);
+}
+
+// Nur die eigene Reservierung nach einem Transportfehler abkürzen.
+// Spätere Sperren, insbesondere vom GPU-Dienst, haben Vorrang.
+fn naechste_pruefung(aktuell: i64, reserviert: i64, grund: &str, dauer: Duration) -> i64 {
+    if aktuell == reserviert && matches!(grund, "laden" | "downloadfrist") {
+        let start = reserviert.saturating_sub(super::STARTABSTAND);
+        return start
+            .saturating_add(i64::try_from(dauer.as_secs()).unwrap_or(i64::MAX))
+            .saturating_add(300);
+    }
+    aktuell.max(reserviert)
+}
+#[test]
+fn nur_downloadfehler_verkuerzen_eigene_pause() {
+    let d = Duration::from_secs(220);
+    assert_eq!(naechste_pruefung(1800, 1800, "laden", d), 520);
+    assert_eq!(naechste_pruefung(1900, 1800, "laden", d), 1900);
+    assert_eq!(naechste_pruefung(1800, 1800, "kuehlpause", d), 1800);
 }
