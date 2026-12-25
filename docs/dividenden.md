@@ -8,9 +8,9 @@ Im Projektordner am besten vor dem ersten Alpha-Vantage-Abruf des Tages ausführ
 cargo run --locked -p depot_sammler -- dividenden
 ```
 
-Der Sammler nutzt das vorhandene Windows-Geheimnis für Alpha Vantage und die zehn Xetra-Symbole des Papierprofils. Der Lauf benötigt zehn Abrufe mit 15 Sekunden Abstand. Er lässt im gemeinsamen Tageskontingent Platz für einen vollständigen Xetra-Lauf und den Ergebniskalender. Bei aktiver Kurssperre, unzureichendem Kontingent oder nicht verwertbarer Antwort hält er an. Die Verfügbarkeit von [DIVIDENDS](https://www.alphavantage.co/documentation/#dividends) hängt von Symbol und Zugang ab.
+Der Sammler nutzt das vorhandene Windows-Geheimnis für Alpha Vantage und die zehn Xetra-Symbole des Papierprofils. Bei 20 möglichen Tagesabrufen und 14 reservierten Plätzen bleiben höchstens sechs Abrufe mit 15 Sekunden Abstand. Fehlende oder beschädigte Reihen zuerst, danach die älteste. Vor jedem Versuch wird die Reserve unter Sperre erneut geprüft. Er lässt im gemeinsamen Tageskontingent Platz für einen vollständigen Xetra-Lauf und den Ergebniskalender. Bei aktiver Kurssperre, unzureichendem Kontingent oder nicht verwertbarer Antwort hält er an. Die Verfügbarkeit von [DIVIDENDS](https://www.alphavantage.co/documentation/#dividends) hängt von Symbol und Zugang ab.
 
-Anschließend den Analyseexport öffnen. Der Abschnitt B6.4 führt je ISIN den ersten erfassten Ex-Tag und den Abruf auf. Jeder erneute Lauf aktualisiert die Historie. Kein Abruf beim Export, keine automatische Wiederholung. Lokale Rohbelege liegen unter `daten/b64-<ISIN>-<Sekunden>.json`. Pro Aktie zählt der jüngste Abruf bis zum Exportzeitpunkt. Ist er beschädigt, bleibt die Reihe offen. Die Rohdateien bleiben lokal.
+Anschließend den Analyseexport öffnen. Der Abschnitt B6.4 führt je ISIN den ersten erfassten Ex-Tag und den Abruf auf. Weitere Läufe an Folgetagen vervollständigen die Historie. Eine Antwort mit Zugangsdaten wird vor der Ablage verworfen und der Lauf beendet. Dieser isolierte Abruf erzeugt keine Handelskurse und hebt keine Sperren auf. Kein Abruf beim Export, keine automatische Wiederholung. Lokale Rohbelege liegen unter `daten/b64-<ISIN>-<Sekunden>.json`. Pro Aktie zählt der jüngste Abruf bis zum Exportzeitpunkt. Ist er beschädigt, bleibt die Reihe offen. Die Rohdateien bleiben lokal.
 
 ## Auswertung
 
