@@ -1,6 +1,7 @@
 klasse: Funktion
 zweck: Lokale Papieranalysen über GPUSchlopf mit zugesagtem Speicher und Rechenzeit je Schritt ausführen, ohne den Dienst wie bisher
 pfade:
+crates/depot_berater/src/lokal.rs
 crates/depot_berater/src/lokal/verwaltung.rs
 crates/depot_dienst/src/lokale_ki.rs
 crates/depot_dienst/src/lokale_ki/auftrag.rs

@@ -8,7 +8,7 @@ use depot_kern::modelle::{LOKAL_GROSS, LOKAL_KLEIN};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
-/// Rechenzeit, die GPUSchlopf einem Modell je zehn Minuten gibt.
+/// Obergrenze eines einzelnen Schritts. Wie viel davon gewährt wird, entscheidet der Dienst.
 const HOECHSTENS: Duration = Duration::from_secs(180);
 /// Darunter lohnt kein Schritt, weil das Modell womöglich erst laden muss.
 const MINDESTENS: Duration = Duration::from_secs(30);
@@ -73,6 +73,12 @@ impl Gpu {
                 p.besitzer(pid.ok_or("installation")?).map_err(grund)
             }
         }
+    }
+
+    /// Arbeit ohne Rechenzeit, die nur mit GPUSchlopf getrennt vom Schritt läuft.
+    pub fn vorab<T>(&self, arbeit: impl FnOnce() -> T) -> Option<T> {
+        let mit_dienst = self.platz.borrow().is_some();
+        mit_dienst.then(arbeit)
     }
 
     pub fn offen(&self) -> bool {
@@ -171,6 +177,7 @@ mod tests {
             Some(("klein", "GPU-12345678-1234-1234-0000-000000000007".into()))
         );
         g.besitzer(Some(42))?;
+        assert_eq!(g.vorab(|| 1), Some(1));
         let zeit = g.schritt(Duration::from_secs(92), Ok)?;
         assert_eq!((zeit, g.offen()), (Duration::from_secs(40), false));
         let aus: Result<(), _> = g.schritt(Duration::from_secs(92), |_| Err("frist"));
@@ -192,6 +199,7 @@ mod tests {
         let mut g = Gpu::default();
         assert_eq!(g.uebernehmen(Err(Absage::Fehlt)), Ok(None));
         g.besitzer(None)?;
+        assert_eq!(g.vorab(|| 1), None);
         assert_eq!(g.schritt(Duration::MAX, Ok), Ok(Duration::MAX));
         assert_eq!(gpu([2, 0, 0, 0, 0, 0, 0, 0], &[]).err(), Some("gpu"));
         // Der Dienst fällt mitten im Lauf aus.
