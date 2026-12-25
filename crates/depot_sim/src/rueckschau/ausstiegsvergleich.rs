@@ -1,5 +1,5 @@
 //! Paarweise Auswertung eines vorab festgelegten Rangsignals.
-mod haltedauer;
+pub(super) mod haltedauer;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
