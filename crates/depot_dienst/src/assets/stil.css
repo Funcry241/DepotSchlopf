@@ -1957,7 +1957,20 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 #sec-kontakt[open]{padding:10px}
 #sec-kontakt form{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
 #sec-kontakt form+form{margin-top:8px}
-#sec-kontakt-wert{flex:1 1 24rem;min-width:0}
+#sec-kontakt form[data-aenderungen]{align-items:flex-end}
+#sec-kontakt label{display:grid;gap:4px;flex:1 1 18rem;min-width:0;margin:0}
+#sec-kontakt label input{width:100%;min-width:0;background:var(--grund);color:var(--text);border:1px solid var(--linie);padding:4px 8px;font:inherit}
+#quellen .glas{vertical-align:middle;margin-right:6px}
+#quellen p,#sec-kontakt p,#ki-einstellungen>p,.neuro-fragen p{max-inline-size:none;max-width:none;overflow-wrap:anywhere}
+.ki-budgets td{width:45%;white-space:normal}
+.neuro-fragen .ki-dialog{grid-template-columns:repeat(auto-fit,minmax(min(100%,28rem),1fr))}
+.neuro-fragen .ki-dialog>*{min-width:0;overflow-wrap:anywhere}
+.neuro-fragen>article{border-top:1px solid var(--linie);margin-top:12px}
+.neuro-fragen :is(p,h4){margin-block:8px}
+@media(max-width:680px){
+ #sec-kontakt form[data-aenderungen]>*{flex-basis:100%}
+ .ki-budgets td{width:auto;min-width:8rem}
+}
 #sec-kontakt :is(input,button){box-sizing:border-box;min-height:2.875rem;max-width:100%;margin:0}
 
 /* Die Gesprächszeilen bestimmen die Scrollhöhe, auch bei mehrzeiligen Titeln. */

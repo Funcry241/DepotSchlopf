@@ -63,6 +63,7 @@ mod lagezeile;
 pub mod programmstand;
 pub mod protokoll;
 mod prueftag;
+mod quellenbelege;
 pub mod rueckfall;
 mod ruhegarten;
 pub mod schluessel;
@@ -594,6 +595,11 @@ fn einrichtungsseite(
             String::new()
         },
         pflanzen: ruhegarten::formular(d),
+        quellenbelege: if papier {
+            String::new()
+        } else {
+            quellenbelege::anzeige(d, jetzt)
+        },
         sec_kontakt: sec_kontakt::formular(d, &a.abfrage),
         entwurf: formular(a.abfrage.as_bytes())
             .map(|f| seiten::Entwurf::aus_formular(&f))
@@ -761,7 +767,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
         "/neuroschlopf" => {
             let ki =
                 zeitstrahl_ki::Aufrufe::lesen(&d.gespraechscache, &d.wurzel.join("daten"), tag);
-            neuroschlopf::seite(d, &ki, jetzt)
+            neuroschlopf::seite(d, &ki, jetzt, &a.abfrage)
         }
         "/neuroschlopf/lernlauf" => neuro2026::seite(d, jetzt),
         "/neuroschlopf/lernlauf.json" => neuro2026::daten(),
@@ -802,6 +808,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
                 &d.start,
                 &d.sperre(),
                 depot_lage::abrufkontingent::stand(&d.wurzel.join("daten"), jetzt).ok(),
+                tag,
             )
             .as_bytes(),
         ),
@@ -1106,7 +1113,7 @@ fn auftrag_bestaetigen(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
         Some(Art::Papier) => (Art::Papier, None, "/papier/"),
         Some(Art::Simulation) => {
             if d.sperre().simulation_belegt() {
-                return http::umleitung("/papier/?m=simulation_belegt#ki-simulation");
+                return http::umleitung("/neuroschlopf?m=simulation_belegt#ki-simulation");
             }
             (Art::Simulation, None, "/papier/")
         }
@@ -1238,7 +1245,7 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
             } else {
                 "simulation_bestaetigen"
             };
-            return http::umleitung(&format!("/einrichtung?m={m}#ki-simulation"));
+            return http::umleitung(&format!("/neuroschlopf?m={m}#ki-simulation"));
         }
         Art::Papier if !bestaetigt => "/papier/?m=papier_bestaetigen",
         Art::Papierdiagnose => {

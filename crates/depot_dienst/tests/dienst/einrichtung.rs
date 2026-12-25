@@ -144,7 +144,7 @@ fn sec_kontakt_lokal_eintragen_und_ausschalten() -> Result<(), String> {
         text(&behandle(&d, &umw, &anfrage, t))
     };
     let kontakt = "Probe Vorname probe-sec@example.invalid";
-    let eingabe = "Probe+Vorname+probe-sec%40example.invalid";
+    let eingabe = "Probe+Vorname&sec_mail=probe-sec%40example.invalid";
     let seite = get(&d, "/einrichtung", t);
     let (_, details) = some(
         seite.split_once("<details id=\"sec-kontakt\">"),
@@ -152,13 +152,15 @@ fn sec_kontakt_lokal_eintragen_und_ausschalten() -> Result<(), String> {
     )?;
     let (details, _) = some(details.split_once("</details>"), "Ende der SEC-Details")?;
     assert!(details.contains("<summary>SEC: Kontakt eintragen</summary>"));
-    assert!(details.contains("type=\"password\" name=\"kontakt\""));
+    assert!(details.contains("type=\"text\" name=\"sec_name\""));
+    assert!(details.contains("type=\"email\" name=\"sec_mail\""));
+    assert!(!details.contains("type=\"password\""));
     assert!(!details.contains("class=\"halt\""));
 
-    let falsch = poste(&format!("t=veraltet&kontakt={eingabe}"));
+    let falsch = poste(&format!("t=veraltet&sec_name={eingabe}"));
     assert!(falsch.starts_with("HTTP/1.1 403 "));
     assert!(!pfad.exists());
-    let gespeichert = poste(&format!("t={TOKEN}&kontakt={eingabe}"));
+    let gespeichert = poste(&format!("t={TOKEN}&sec_name={eingabe}"));
     assert!(gespeichert.contains("Location: /einrichtung?m=sec_kontakt#sec-kontakt"));
     assert!(!gespeichert.contains(kontakt));
     assert_eq!(
@@ -177,12 +179,15 @@ fn sec_kontakt_lokal_eintragen_und_ausschalten() -> Result<(), String> {
     for ungueltig in [
         format!("{eingabe}%0D%0A"),
         format!("{eingabe}%09"),
+        format!("{eingabe}+zusatz"),
+        "Name&sec_mail=ungültig".into(),
+        "x%40y.de&sec_mail=a%40b.de".into(),
         "Nur+Name".into(),
         "probe-sec%40example.invalid".into(),
         "a".repeat(201),
         String::new(),
     ] {
-        let antwort = poste(&format!("t={TOKEN}&kontakt={ungueltig}"));
+        let antwort = poste(&format!("t={TOKEN}&sec_name={ungueltig}"));
         assert!(antwort.starts_with("HTTP/1.1 400 "));
         assert_eq!(
             fs::read_to_string(&pfad).map_err(|e| e.to_string())?,
@@ -1454,7 +1459,8 @@ fn ki_profile_halten_echtgeld_ohne_freigabe_bei_null() -> Result<(), String> {
     );
     let echt = get(&d, "/echt/einrichtung", t);
     let (_, profil) = some(echt.split_once("id=\"ki-einstellungen\""), "Echtgeldprofil")?;
-    assert!(profil.contains("Monatsbudget in diesem Bereich · Dachs 0,00 € · Maus 0,00 €"));
+    assert!(profil.contains("ohne KI-Beratung"));
+    assert_eq!(profil.matches("<td><strong>0,00 €</strong>").count(), 2);
     assert!(profil.contains("href=\"/echt/ki-budget\""));
     assert_eq!(profil.matches("<td>0</td>").count(), 2);
     assert!(profil.contains("Windows Hello"));
@@ -1475,7 +1481,8 @@ fn ki_profile_halten_echtgeld_ohne_freigabe_bei_null() -> Result<(), String> {
     );
     assert!(!daten.join("echt/ki-einstellungen.txt").exists());
     let papier = get(&d, "/papier/einrichtung", t);
-    assert!(papier.contains("Monatsbudget in diesem Bereich · Dachs 20,00 € · Maus 20,00 €"));
+    assert!(papier.contains("Monatsbudget je KI"));
+    assert_eq!(papier.matches("<td><strong>20,00 €</strong>").count(), 2);
     assert!(papier.contains("href=\"/echt/ki-budget\""));
     assert!(papier.contains("action=\"/papier/ki-einstellungen\""));
     assert!(papier.contains("value=\"claude-opus-5-5:high\" selected"));

@@ -381,7 +381,7 @@ pub(super) fn echt(d: &Dienst, a: &Anfrage, jetzt: depot_kern::Zeitpunkt) -> Vec
                     "{}<details><summary>Technische Details</summary><p>{}</p></details>{}",
                     crate::echtstand::betriebsstand::generalprobe(d, jetzt),
                     crate::hello::testlink(),
-                    crate::ki_einstellungen::echt_einrichtung(d),
+                    crate::ki_einstellungen::echt_einrichtung(d, jetzt.frankfurt_tag()),
                 )
             } else {
                 String::new()

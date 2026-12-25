@@ -1,0 +1,15 @@
+klasse: Funktion
+zweck: Quellenbelege, SEC-Kontakt und beide KI-Budgets verständlich darstellen und Simulation und Vergleich unter NeuroSchlopf bündeln.
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/bereichsweb.rs
+crates/depot_dienst/src/ki_einstellungen.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/neuroauftraege.rs
+crates/depot_dienst/src/neuroschlopf.rs
+crates/depot_dienst/src/quellenbelege.rs
+crates/depot_dienst/src/sec_kontakt.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/verlauf.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_dienst/tests/dienst/einrichtung.rs

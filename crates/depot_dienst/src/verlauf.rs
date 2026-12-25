@@ -163,6 +163,9 @@ pub struct Geladen {
 pub(crate) struct ZeitstrahlVerlauf {
     tag: Option<Datum>,
     auftraege: Vec<Auftrag>,
+    // Je Abrufart nur der letzte Versuch und Erfolg, ohne Protokolltexte.
+    pub(crate) quellen: Vec<Auftrag>,
+    pub(crate) sec_geprueft: Option<Zeitpunkt>,
 }
 
 impl ZeitstrahlVerlauf {
@@ -172,6 +175,31 @@ impl ZeitstrahlVerlauf {
     }
 
     pub(crate) fn merke(&mut self, a: &Auftrag) {
+        if a.art == Art::Termine
+            && a.protokoll.iter().any(|zeile| {
+                zeile
+                    .strip_prefix("[Sammler] SEC: ")
+                    .and_then(|rest| rest.split_once(" neue Meldungen, "))
+                    .and_then(|(_, rest)| rest.split_once(" Antworten geprüft. Rohablage: "))
+                    .is_some_and(|(anzahl, _)| anzahl.parse::<usize>().is_ok_and(|n| n > 0))
+            })
+        {
+            self.sec_geprueft = self.sec_geprueft.max(a.ende);
+        }
+        if matches!(
+            a.art,
+            Art::Kurse | Art::KurseVon(_) | Art::Nachrichten | Art::Termine
+        ) {
+            let gleich = |b: &Auftrag| b.art == a.art && b.erfolg == a.erfolg;
+            if !self.quellen.iter().any(|b| gleich(b) && b.start > a.start) {
+                self.quellen.retain(|b| !gleich(b));
+                self.quellen.push(Auftrag {
+                    protokoll: Vec::new(),
+                    hinweis: None,
+                    ..a.clone()
+                });
+            }
+        }
         if a.anlass != Anlass::Zeitplan
             || !matches!(
                 a.art,
@@ -339,7 +367,9 @@ pub(crate) fn laden_mit_zeitstrahl(wurzel: &Path) -> Result<(Geladen, Zeitstrahl
     let mut position = 0_usize;
     g.auftraege.retain(|a| {
         position = position.saturating_add(1);
-        position <= VERLAUF || grenze.zip(tag(a)).is_none_or(|(von, tag)| tag >= von)
+        position <= VERLAUF
+            || zeitstrahl.quellen.iter().any(|q| q.kennung == a.kennung)
+            || grenze.zip(tag(a)).is_none_or(|(von, tag)| tag >= von)
     });
     let mut neu = String::new();
     for a in g.auftraege.iter().rev() {
