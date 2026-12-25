@@ -110,7 +110,17 @@ fn unklarer_kauf_bewahrt_den_anderen_und_seinen_kostenanteil() -> Result<(), Str
     let (kauf, etf, b, ende) = reihe()?;
     let u = als_universum(&beobachtungsliste().map_err(|_| "Liste")?);
     let mut proben = Proben::default();
-    let zeilen = |proben: &Proben| proben.zeilen(&Stand::default(), kauf.tag, ende, &b, &u, &etf);
+    let mut tafel = super::super::Tafel::default();
+    let mut zeilen = |proben: &Proben| {
+        proben.zeilen(
+            &Stand::default(),
+            (kauf.tag, ende),
+            &b,
+            &u,
+            &etf,
+            &mut tafel,
+        )
+    };
     proben.merke(kauf.tag, kauf.ab, kauf.tag, &etf, None);
     assert_eq!(
         zeilen(&proben),
@@ -119,6 +129,9 @@ fn unklarer_kauf_bewahrt_den_anderen_und_seinen_kostenanteil() -> Result<(), Str
     let beleg = Steuerbeleg::Kauf(kauf.tag, kauf.id.clone(), 10, Cent(100_050), Cent(150));
     proben.merke(kauf.tag, kauf.ab, kauf.tag, &kauf.id, Some(&beleg));
     let bericht = zeilen(&proben);
+    let [wahl, zeit, ..] = tafel.zeilen();
+    assert_eq!((wahl.faelle, zeit.faelle), (1, 1));
+    assert_eq!(zeit.ergebnis, "+9,97 %");
     assert!(
         bericht
             .iter()

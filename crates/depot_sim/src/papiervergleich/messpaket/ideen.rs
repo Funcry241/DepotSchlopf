@@ -4,9 +4,11 @@ use depot_kern::liste::{als_universum, beobachtungsliste};
 
 mod einstieg;
 mod ruhe;
+mod tafel;
+pub use tafel::{Tafel, Zeile};
 
-#[derive(Default)]
-struct Stichprobe(BTreeMap<Datum, Vec<i128>>);
+#[derive(Debug, Default)]
+struct Stichprobe(BTreeMap<Datum, Vec<i128>>, BTreeMap<Datum, Datum>);
 
 impl Stichprobe {
     fn getrennt(&self, n: u8) -> bool {
@@ -60,16 +62,18 @@ impl Stichprobe {
         if n < 20 || !self.getrennt(horizont) {
             return Some((mittel, None));
         }
+        Some((mittel, Some(Self::radius(&tage, mittel)?)))
+    }
+
+    fn radius(tage: &[i128], mittel: i128) -> Option<i128> {
+        let n = i128::try_from(tage.len()).ok()?;
         let q = tage.iter().try_fold(0i128, |s, v| {
             s.checked_add(v.checked_sub(mittel)?.checked_pow(2)?)
         })?;
         let var = q
             .checked_mul(210 * 210)?
             .checked_div(n.checked_mul(n.checked_sub(1)?)?)?;
-        Some((
-            mittel,
-            Some(var.checked_isqrt()?.checked_add(99)?.checked_div(100)?),
-        ))
+        var.checked_isqrt()?.checked_add(99)?.checked_div(100)
     }
 
     fn text(&self, horizont: u8) -> Option<String> {
@@ -139,7 +143,12 @@ fn rendite(
 
 // Gleiche Reihenfolge und Platzprüfung wie R2. Einzelproben allein würden
 // mehrere gleichzeitige Ideen fälschlich alle mit vollem Bargeld ausstatten.
-pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<String>> {
+pub(super) fn bilanz(
+    stand: &Stand,
+    m: &Messung,
+    b: &Belege,
+    tafel: &mut Tafel,
+) -> Option<Vec<String>> {
     let bis = m.tage.last()?.tag;
     let etf = Isin::neu(super::super::P.etf_isin).ok()?;
     let u = als_universum(&beobachtungsliste().ok()?);
@@ -226,8 +235,8 @@ pub(super) fn bilanz(stand: &Stand, m: &Messung, b: &Belege) -> Option<Vec<Strin
             offen(f.netto.text(n))
         ));
     }
-    z.extend(proben.zeilen(stand, m.start, bis, b, &u, &etf));
-    z.extend(ruhe.zeilen(stand, m.start, bis, b, &u, &etf));
+    z.extend(proben.zeilen(stand, (m.start, bis), b, &u, &etf, tafel));
+    z.extend(ruhe.zeilen(stand, (m.start, bis), b, &u, &etf, tafel));
     Some(z)
 }
 
