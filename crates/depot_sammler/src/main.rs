@@ -30,6 +30,7 @@ use depot_journal::{
 use depot_kern::kursbefund::{Befund, KENNUNG};
 use depot_kern::{Boerse, Datum, Grenzen, Preis, Zeitpunkt, hinweis};
 use depot_sammler::kontingent::KontingentNetz;
+mod historienimport;
 mod kursausgang;
 use depot_sammler::termine::sammle_termine_geschuetzt;
 use depot_sammler::{
@@ -753,7 +754,6 @@ fn main() -> ExitCode {
                 }
             }
         }
-        ["dividenden"] => ExitCode::FAILURE,
         ["kurse", "diagnose"] => kursdiagnose(&wurzel),
         ["kurse", "xetra"] => kurse(&wurzel, &journal, Some(Boerse::Xetra)),
         ["kurse", "nyse"] => kurse(&wurzel, &journal, Some(Boerse::Nyse)),
@@ -767,6 +767,11 @@ fn main() -> ExitCode {
         }
         ["ibkr", "echt", "abgleichen"] => ibkr::echtabgleich::ausfuehren(&wurzel),
         ["ibkr", "echt", "prüfen" | "pruefen"] => ibkr::identitaet::ausfuehren(&wurzel),
+        ["historie", "importieren", isin] => historienimport::start(&wurzel.join("daten"), isin),
+        ["ibkr", "papier", "historie", isin] if !gesperrt(&wurzel) => {
+            ibkr::historie::start(&wurzel, isin)
+        }
+        ["dividenden"] | ["ibkr", "papier", "historie", _] => ExitCode::FAILURE,
         ["ibkr", "papier"] => ibkr::zeige_papier(&wurzel),
         ["ibkr", "papier", "prüfen" | "pruefen"] => ibkr::pruefe_papier(&wurzel),
         ["ibkr", "papier", "kursprobe", "--schutz", isin] => {

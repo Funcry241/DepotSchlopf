@@ -30,6 +30,7 @@ pub mod geld;
 pub mod gemini;
 pub mod grenzen;
 pub mod hinweis;
+pub mod historie;
 pub mod ibkr_papier;
 pub mod instrument;
 pub mod json;
