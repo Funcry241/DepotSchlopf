@@ -756,8 +756,13 @@ impl LokaleKiStart {
         {
             c.env("DEPOTSCHLOPF_P40", id);
         }
-        c.arg(modus)
-            .args(argument)
+        if modus == "transferserver" {
+            // Der reine Download startet keine Modellberechnung und sieht keine CUDA-Karte.
+            c.env("CUDA_VISIBLE_DEVICES", "-1").arg("server");
+        } else {
+            c.arg(modus);
+        }
+        c.args(argument)
             .stdout(Stdio::piped())
             .stderr(if matches!(modus, "laufzeit" | "modellholen") {
                 Stdio::piped()

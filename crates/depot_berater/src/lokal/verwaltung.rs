@@ -226,7 +226,11 @@ fn vorgabe(klasse: &str) -> Result<(&'static str, &'static str), &'static str> {
 }
 
 /// Lädt ein fehlendes Modell nur auf die Platte. Belegt keine Rechenzeit auf der Karte.
-pub(super) fn modell_holen(daten: &Path, klasse: &str) -> Result<String, &'static str> {
+pub(super) fn modell_holen(
+    daten: &Path,
+    klasse: &str,
+    nur_pruefen: bool,
+) -> Result<String, &'static str> {
     let (quelle, digest) = vorgabe(klasse)?;
     let bestand = lesen(daten, "aktives-modell");
     if let Some(m) = bestand.as_deref().and_then(Modellstand::lies)
@@ -240,6 +244,14 @@ pub(super) fn modell_holen(daten: &Path, klasse: &str) -> Result<String, &'stati
             return Ok(antwort(m.alias, quelle, digest));
         }
         return Ok("{}".into());
+    }
+    if nur_pruefen {
+        return Ok(if lokaler_digest(quelle)?.as_deref() == Some(digest) {
+            "{}"
+        } else {
+            r#"{"transfer":true}"#
+        }
+        .into());
     }
     if let Err(fehler) = herunterladen(daten, quelle, digest) {
         // Nur eine bereits verifizierte, passende Reserve darf die Kurzprobe erreichen.

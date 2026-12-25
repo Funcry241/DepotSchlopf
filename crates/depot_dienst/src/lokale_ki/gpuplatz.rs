@@ -71,6 +71,7 @@ pub(super) struct Gpu {
     offen: Cell<bool>,
     besitzer_ok: Cell<bool>,
     ohne_dienst: bool,
+    transfer: bool,
     zeit_ok: Cell<bool>,
     nachweis: Cell<Option<Duration>>,
     pause: Cell<Duration>,
@@ -89,35 +90,82 @@ fn grund(a: Absage, abgelehnt: &'static str, getrennt: &'static str) -> &'static
 impl Gpu {
     /// Modellklasse und Gerätekennung der zugesagten Karte.
     pub fn anfragen(&mut self) -> Result<Option<(&'static str, String)>, &'static str> {
-        let Some(heim) = std::env::var_os("LOCALAPPDATA") else {
-            self.ohne_dienst = true;
-            return Ok(None);
-        };
+        self.reservieren(None)
+    }
+
+    fn reservieren(
+        &mut self,
+        klasse: Option<&str>,
+    ) -> Result<Option<(&'static str, String)>, &'static str> {
         let start = Instant::now();
-        let ziel = kennung(LOKAL_GROSS.1).ok_or("modell")?;
-        let platz = Platz::anfragen_fuer(heim.as_ref(), &[GROSS_MIB, KLEIN_MIB], ziel, PROJEKT);
-        self.log.platz.set(start.elapsed());
-        self.uebernehmen(platz)
+        let (groessen, digest): (&[u64], _) = match klasse {
+            None => (&[GROSS_MIB, KLEIN_MIB], LOKAL_GROSS.1),
+            Some("gross") => (&[GROSS_MIB], LOKAL_GROSS.1),
+            Some("klein") => (&[KLEIN_MIB], LOKAL_KLEIN.1),
+            _ => return Err("modell"),
+        };
+        let ziel = kennung(digest).ok_or("modell")?;
+        let platz = std::env::var_os("LOCALAPPDATA")
+            .ok_or(Absage::Fehlt)
+            .and_then(|heim| Platz::anfragen_fuer(heim.as_ref(), groessen, ziel, PROJEKT));
+        self.log
+            .platz
+            .set(self.log.platz.get().saturating_add(start.elapsed()));
+        self.uebernehmen(platz, klasse)
+    }
+
+    pub fn transfer_begonnen(&self) -> bool {
+        self.transfer
+    }
+    pub fn transfer(
+        &mut self,
+        klasse: &str,
+        holen: impl FnOnce() -> Result<(), &'static str>,
+    ) -> Result<String, &'static str> {
+        if self.transfer
+            || self.offen()
+            || !self.besitzer_ok.get()
+            || self.platz.get_mut().is_none()
+        {
+            return Err("leitung");
+        }
+        // Der Aufseher ist bereits beendet. Durch Schließen der Leitung geht
+        // der Platz zurück, sobald GPUSchlopf keine Runner mehr im Job sieht.
+        self.besitzer_ok.set(false);
+        self.transfer = true;
+        self.platz.get_mut().take();
+        self.log.phase.set("Server beendet");
+        holen()?;
+        let (_, karte) = self.reservieren(Some(klasse))?.ok_or("leitung")?;
+        Ok(karte)
+    }
+
+    fn pause_merken(&self, a: Absage) {
+        if let Absage::Pause(d) = a {
+            self.pause.set(self.pause.get().max(d));
+        }
     }
 
     fn uebernehmen(
         &mut self,
         antwort: Result<Platz, Absage>,
+        fest: Option<&str>,
     ) -> Result<Option<(&'static str, String)>, &'static str> {
         let platz = match antwort {
             Ok(p) => p,
-            Err(Absage::Fehlt) => {
+            Err(Absage::Fehlt) if fest.is_none() => {
                 self.ohne_dienst = true;
                 return Ok(None);
             }
             Err(e) => {
+                self.pause_merken(e);
                 let code = grund(e, "leitungsplatz", "leitungsplatzzeit");
                 self.log.fehler.set(Some(("anfragen", code)));
                 return Err(code);
             }
         };
         self.log.phase.set("anfragen");
-        let (klasse, digest) = if platz.wahl == 0 {
+        let (klasse, digest) = if platz.wahl == 0 && fest != Some("klein") {
             ("gross", LOKAL_GROSS.1)
         } else {
             ("klein", LOKAL_KLEIN.1)
@@ -134,14 +182,9 @@ impl Gpu {
         Ok(())
     }
 
-    /// Arbeit ohne Rechenzeit, die nur mit GPUSchlopf getrennt vom Schritt läuft.
-    pub fn vorab<T>(&self, arbeit: impl FnOnce() -> T) -> Option<T> {
-        let mit_dienst = self.platz.borrow().is_some();
-        mit_dienst.then(arbeit)
-    }
-
     pub fn besitzer(&self, pid: Option<u32>) -> Result<(), &'static str> {
         match self.platz.borrow_mut().as_mut() {
+            None if self.transfer => Err("leitung"),
             None => Ok(()),
             Some(p) => {
                 // Ein zweiter Startversuch beginnt mit einem neuen Prozess.
@@ -247,7 +290,11 @@ impl Gpu {
     ) -> Result<T, &'static str> {
         let mut platz = self.platz.borrow_mut();
         let Some(p) = platz.as_mut() else {
-            return rechnen(rest);
+            return if self.transfer {
+                Err("leitung")
+            } else {
+                rechnen(rest)
+            };
         };
         if !self.besitzer_ok.get() {
             return Err("leitungspid");
@@ -258,9 +305,7 @@ impl Gpu {
         let minimum = rest.min(MINDESTENS);
         let zeit = self.log.messen("rechnen", &self.log.zeit, || {
             p.rechnen(self.modell.get(), rest, minimum).map_err(|e| {
-                if let Absage::Pause(d) = e {
-                    self.pause.set(self.pause.get().max(d));
-                }
+                self.pause_merken(e);
                 grund(e, "leitungszeit", "leitungswarte")
             })
         })?;
@@ -327,13 +372,16 @@ mod tests {
         let mut skript = vec![[0, 4, 0, 0, 0, 0, 0, 0], platz];
         skript.extend(weitere);
         let mut g = Gpu::default();
-        let zusage = g.uebernehmen(Platz::ueber(
-            Attrappe(skript.into_iter(), senden),
-            &[GROSS_MIB, KLEIN_MIB],
-            0,
-            0,
-            0,
-        ))?;
+        let zusage = g.uebernehmen(
+            Platz::ueber(
+                Attrappe(skript.into_iter(), senden),
+                &[GROSS_MIB, KLEIN_MIB],
+                0,
+                0,
+                0,
+            ),
+            None,
+        )?;
         Ok((g, zusage, rahmen))
     }
     const JA: [u64; 8] = [0; 8];
@@ -351,7 +399,7 @@ mod tests {
             Some(("klein", "GPU-12345678-1234-1234-0000-000000000007".into()))
         );
         g.besitzer(Some(42))?;
-        assert_eq!(g.vorab(|| 1), Some(1));
+        assert!(g.verwaltet());
         let zeit = g.schritt(Duration::from_secs(92), Ok)?;
         assert_eq!((zeit, g.offen()), (Duration::from_secs(40), false));
         let aus: Result<(), _> = g.schritt(Duration::from_secs(92), |_| Err("frist"));
@@ -373,9 +421,9 @@ mod tests {
     #[test]
     fn fehlender_dienst_aendert_nichts_und_belegte_karte_wartet() -> Result<(), &'static str> {
         let mut g = Gpu::default();
-        assert_eq!(g.uebernehmen(Err(Absage::Fehlt)), Ok(None));
+        assert_eq!(g.uebernehmen(Err(Absage::Fehlt), None), Ok(None));
         assert!(g.beleg().contains("ohne Zusage"));
-        assert_eq!(g.vorab(|| 1), None);
+        assert!(!g.verwaltet());
         g.besitzer(None)?;
         assert_eq!(g.schritt(Duration::MAX, Ok), Ok(Duration::MAX));
         assert_eq!(gpu([2, 0, 0, 0, 0, 0, 0, 0], &[]).err(), Some("gpu"));
@@ -485,6 +533,45 @@ mod tests {
             assert_eq!(g.analyse(Duration::from_secs(92), Ok), Err("leitungszeit"));
             assert!(!g.beleg().contains("fertig bestätigt"));
         }
+        Ok(())
+    }
+    #[test]
+    fn platzpause_und_verlust_nach_transfer() {
+        let mut g = Gpu::default();
+        for sek in [60, 5] {
+            assert_eq!(
+                g.uebernehmen(Err(Absage::Pause(Duration::from_secs(sek))), Some("klein")),
+                Err("rechenzeit")
+            );
+        }
+        assert_eq!(g.pause(), Duration::from_secs(60));
+        assert_eq!(
+            g.uebernehmen(Err(Absage::Fehlt), Some("klein")),
+            Err("leitungsplatzzeit")
+        );
+        assert!(!g.ohne_dienst);
+    }
+
+    #[test]
+    fn transfer_erst_nach_schliessen_ohne_lokalen_rueckfall() -> Result<(), &'static str> {
+        let (mut g, _, rahmen) = gpu(KLEIN, &[JA])?;
+        assert_eq!(g.transfer("klein", || Err("zu frueh")), Err("leitung"));
+        g.besitzer(Some(42))?;
+        let ablauf = g.transfer("klein", || {
+            let mut arten = Vec::new();
+            loop {
+                match rahmen.recv_timeout(Duration::from_secs(3)) {
+                    Ok(b) => arten.push(b.first().copied().ok_or("rahmen")?),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(_) => return Err("Leitung belegt"),
+                }
+            }
+            assert_eq!(arten, [0, 10, 11]);
+            Err("downloadfrist")
+        });
+        assert_eq!(ablauf, Err("downloadfrist"));
+        assert_eq!(g.analyse(Duration::from_secs(92), Ok), Err("leitung"));
+        assert_eq!(g.besitzer(Some(42)), Err("leitung"));
         Ok(())
     }
 }

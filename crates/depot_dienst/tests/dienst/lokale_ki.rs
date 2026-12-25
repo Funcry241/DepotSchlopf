@@ -99,7 +99,8 @@ fn angenommener_lauf(
                             printf '%s' '{"fehler":"offline"}'
                         fi ;;
                     aktivieren) printf '%s' "$2" > "$PROBE_ORT/version-aktiv"; printf '%s' '{}' ;;
-                    modellpflege) case "$PROBE_MODUS" in
+                    modellholen) printf '%s' '{}' ;;
+                    modellpruefen) case "$PROBE_MODUS" in
                         portfrist|listenfrist|kopierfrist|downloadfrist|probefrist)
                             printf '{"fehler":"%s"}' "$PROBE_MODUS" ;;
                         *) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M","digest":"500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"}' ;;

@@ -209,7 +209,7 @@ impl Server {
         start: &LokaleKiStart,
         tag: &str,
         flag: &AtomicBool,
-        gpu: &Gpu,
+        gpu: Option<&Gpu>,
     ) -> Result<LokaleKiStart, &'static str> {
         if flag.load(Ordering::Acquire) {
             return Err("abbruch");
@@ -221,7 +221,15 @@ impl Server {
         drop(port);
         self.0 = Some(
             start
-                .starten("server", Some(tag), true)
+                .starten(
+                    if gpu.is_some() {
+                        "server"
+                    } else {
+                        "transferserver"
+                    },
+                    Some(tag),
+                    true,
+                )
                 .map_err(|_| "installation")?,
         );
         let frist = Instant::now();
@@ -280,7 +288,9 @@ impl Server {
             }
         }
         // Die gemeldete PID sofort zuordnen, noch vor der ersten Versionsprobe.
-        gpu.besitzer(aktiv.pid)?;
+        if let Some(gpu) = gpu {
+            gpu.besitzer(aktiv.pid)?;
+        }
         while frist.elapsed() < Duration::from_secs(25) && !flag.load(Ordering::Acquire) {
             if self
                 .0
@@ -299,10 +309,10 @@ impl Server {
     }
 
     pub fn vorbereiten(
-        start: &LokaleKiStart,
+        start: &mut LokaleKiStart,
         klasse: &str,
         flag: &AtomicBool,
-        gpu: &Gpu,
+        gpu: &mut Gpu,
         versionen: &Json,
         uhr: &mut super::download::Uhr,
     ) -> Result<(Self, LokaleKiStart, Modell), &'static str> {
@@ -318,6 +328,7 @@ impl Server {
         let mut versuch = server.probiere(start, zuerst, klasse, flag, gpu, uhr);
         if matches!(versuch, Err(e) if laufzeitwechsel(e))
             && !gpu.offen()
+            && !gpu.transfer_begonnen()
             && let Some(fallback) = fallback
             && !flag.load(Ordering::Acquire)
         {
@@ -332,33 +343,53 @@ impl Server {
 
     fn probiere(
         &mut self,
-        start: &LokaleKiStart,
+        start: &mut LokaleKiStart,
         tag: &str,
         klasse: &str,
         flag: &AtomicBool,
-        gpu: &Gpu,
+        gpu: &mut Gpu,
         uhr: &mut super::download::Uhr,
     ) -> Result<(LokaleKiStart, Modell), &'static str> {
-        let aktiv = self.starten(start, tag, flag, gpu)?;
-        // Bei Fehlern darf die Kurzprobe keinen zweiten Download innerhalb der Zusage starten.
-        let bestand = gpu
-            .vorab(|| uhr.holen(&aktiv, Some(klasse), flag))
-            .transpose()?;
+        let mut aktiv = self.starten(start, tag, flag, Some(gpu))?;
+        let bestand = if gpu.verwaltet() {
+            // Unter einer Zusage sind nur lokale Bestandsabfragen erlaubt.
+            let lokal = aufrufen(&aktiv, "modellbestand", Some(klasse), None, Some(flag))?;
+            if lokal.feld("transfer").and_then(Json::wahr) == Some(true) {
+                self.stoppe_kind()?;
+                let karte = gpu.transfer(klasse, || {
+                    let transfer = self.starten(start, tag, flag, None)?;
+                    let aus = uhr.holen(&transfer, Some(klasse), flag);
+                    self.stoppe_kind()?;
+                    aus?;
+                    if flag.load(Ordering::Acquire) {
+                        return Err("abbruch");
+                    }
+                    Ok(())
+                })?;
+                start.p40 = Some(karte);
+                aktiv = self.starten(start, tag, flag, Some(gpu))?;
+            }
+            lokal
+        } else {
+            // Auch ohne Dienst zählt der separat begrenzte Transfer nicht zur Analyse.
+            uhr.holen(&aktiv, Some(klasse), flag)?
+        };
         if flag.load(Ordering::Acquire) {
             return Err("abbruch");
         }
-        let modell = match bestand {
-            Some(m) if m.feld("modell").is_some() => m,
-            andere => {
-                let modus = if andere.is_some() {
-                    "modellpruefen"
-                } else {
-                    "modellpflege"
-                };
-                gpu.schritt(Duration::MAX, |rest| {
-                    aufrufen_bis(&aktiv, modus, Some(klasse), None, Some(flag), rest)
-                })?
-            }
+        let modell = if bestand.feld("modell").is_some() {
+            bestand
+        } else {
+            gpu.schritt(Duration::MAX, |rest| {
+                aufrufen_bis(
+                    &aktiv,
+                    "modellpruefen",
+                    Some(klasse),
+                    None,
+                    Some(flag),
+                    rest,
+                )
+            })?
         };
         let alias = modell.feld("modell").and_then(Json::text).ok_or("modell")?;
         let quelle = modell.feld("quelle").and_then(Json::text).ok_or("modell")?;

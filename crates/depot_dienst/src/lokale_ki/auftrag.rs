@@ -89,7 +89,7 @@ impl Auftrag {
         &self,
         paket: &[Beleg],
         letzter: bool,
-        tempo: &mut Tempo,
+        rest: Duration,
         eingabe: &str,
         sparsam: bool,
     ) -> Result<Ergebnis, &'static str> {
@@ -100,24 +100,11 @@ impl Auftrag {
         } else {
             "weiter"
         };
-        let rest = if !sparsam && self.gpu.verwaltet() {
-            tempo.fenster(paket.len(), eingabe.len())
-        } else {
-            ANFRAGE
-        };
-        let start = Instant::now();
-        let ergebnis = self.rechnen(modus, eingabe, rest).and_then(|j| {
+        self.rechnen(modus, eingabe, rest).and_then(|j| {
             self.ladezeit(&j);
             let text = j.feld("antwort").and_then(Json::text).ok_or("format")?;
             belege::ergebnis(text, paket).ok_or("format")
-        });
-        tempo.messen(
-            paket.len(),
-            eingabe.len(),
-            start.elapsed(),
-            modus == "weiter" && ergebnis.is_ok(),
-        );
-        ergebnis
+        })
     }
 
     /// Einziger Weg zu einer Modellberechnung nach der Vorbereitung.
@@ -179,8 +166,8 @@ impl Auftrag {
             return Err("abbruch");
         }
         let klasse = self.klasse()?;
-        let start = &self.start;
         self.schritt("Ollama und Modell vorbereiten");
+        let start = &mut self.start;
         let (
             server,
             aktiver_start,
@@ -189,7 +176,14 @@ impl Auftrag {
                 quelle,
                 gross,
             },
-        ) = ollama::Server::vorbereiten(start, klasse, &self.abbruch, &self.gpu, &versionen, uhr)?;
+        ) = ollama::Server::vorbereiten(
+            start,
+            klasse,
+            &self.abbruch,
+            &mut self.gpu,
+            &versionen,
+            uhr,
+        )?;
         if !aufraeumen(&aktiver_start, &self.daten) {
             return Err("entladung");
         }
@@ -256,7 +250,29 @@ impl Auftrag {
             };
             self.schritt("Belegpaket auswerten");
             let beginn = Instant::now();
-            let antwort = self.auswerten(paket, n == offen.len(), &mut tempo, &eingabe, v.sparsam);
+            let letzter = n == offen.len();
+            let rest = if !v.sparsam && self.gpu.verwaltet() {
+                tempo.fenster(n, eingabe.len())
+            } else {
+                ANFRAGE
+            };
+            let antwort = paketversuch(
+                rest,
+                start,
+                &self.abbruch,
+                |frist| self.auswerten(paket, letzter, frist, &eingabe, v.sparsam),
+                || {
+                    tempo = Tempo::default();
+                    transport_wiederholt = true;
+                    self.versuch_vorbereiten()
+                },
+            );
+            tempo.messen(
+                n,
+                eingabe.len(),
+                beginn.elapsed(),
+                !letzter && !v.sparsam && antwort.is_ok(),
+            );
             match antwort {
                 Err("speicher") if !v.sparsam => {
                     v.sparsam = true;
@@ -501,6 +517,107 @@ impl Auftrag {
             &format!("{} · {text}", depot_lage::zeit_text(self.zeit)),
         );
     }
+}
+
+// Genau ein zweiter Versuch mit demselben Paket. Die bestehende Sperre für
+// Transportwiederholungen schließt danach einen dritten Versuch aus.
+fn paketversuch<T>(
+    rest: Duration,
+    start: Instant,
+    stop: &AtomicBool,
+    mut auswerten: impl FnMut(Duration) -> Result<T, &'static str>,
+    entladen: impl FnOnce() -> Result<(), &'static str>,
+) -> Result<T, &'static str> {
+    let bereit = || {
+        if stop.load(Ordering::Acquire) {
+            Err("abbruch")
+        } else if start.elapsed() >= PAKETSTART_BIS {
+            Err("zeitfenster")
+        } else {
+            Ok(())
+        }
+    };
+    bereit()?;
+    match auswerten(rest) {
+        Err("frist") if rest < ANFRAGE => {
+            bereit()?;
+            entladen()?;
+            bereit()?;
+            auswerten(ANFRAGE)
+        }
+        ergebnis => ergebnis,
+    }
+}
+
+#[test]
+fn kurzfrist_wiederholt_nur_nach_bestaetigtem_ende() {
+    let stop = AtomicBool::new(false);
+    let kurz = Duration::from_secs(20);
+    for ende in [Ok(()), Err("leitungsendezeit"), Err("entladung")] {
+        let mut zeiten = Vec::new();
+        let ergebnis = paketversuch(
+            kurz,
+            Instant::now(),
+            &stop,
+            |d| {
+                zeiten.push(d);
+                Err::<(), _>("frist")
+            },
+            || ende,
+        );
+        assert_eq!(ergebnis, ende.and(Err("frist")));
+        assert_eq!(
+            zeiten,
+            if ende.is_ok() {
+                vec![kurz, ANFRAGE]
+            } else {
+                vec![kurz]
+            }
+        );
+    }
+    assert_eq!(
+        paketversuch(
+            ANFRAGE,
+            Instant::now(),
+            &stop,
+            |_| Err::<(), _>("frist"),
+            || Err("entladung")
+        ),
+        Err("frist")
+    );
+    assert_eq!(
+        paketversuch(
+            kurz,
+            Instant::now(),
+            &stop,
+            |_| Err::<(), _>("rechenzeit"),
+            || Err("entladung")
+        ),
+        Err("rechenzeit")
+    );
+    assert_eq!(
+        paketversuch(
+            kurz,
+            Instant::now(),
+            &stop,
+            |d| if d == kurz { Err("frist") } else { Ok(()) },
+            || Ok(())
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        paketversuch(
+            kurz,
+            Instant::now(),
+            &stop,
+            |_| Err::<(), _>("frist"),
+            || {
+                stop.store(true, Ordering::Release);
+                Ok(())
+            }
+        ),
+        Err("abbruch")
+    );
 }
 
 fn s4_bis(bisher: Duration) -> Duration {

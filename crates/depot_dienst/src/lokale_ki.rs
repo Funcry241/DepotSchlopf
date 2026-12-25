@@ -551,7 +551,8 @@ mod tests {
                     gpu) echo gpu >> "$ORT/starts"; printf '%s' '{"frei_mib":19000}' ;;
                     laufzeit) printf '%s' '{"laufzeit":"v1.2.3","rueckfall":""}' ;;
                     versionsprobe|aktivieren) printf '%s' '{}' ;;
-                    modellpflege) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M","digest":"500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"}' ;;
+                    modellholen) printf '%s' '{}' ;;
+                    modellpruefen) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M","digest":"500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"}' ;;
                     server) cat >/dev/null ;;
                     status) printf '%s' '{"entladen":true}' ;;
                     weiter|analyse|sparsam)
