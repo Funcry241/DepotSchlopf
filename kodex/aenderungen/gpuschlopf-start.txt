@@ -3,3 +3,4 @@ zweck: Genau einen Startort zulassen, der GPUSchlopf bei Bedarf startet und bei 
 pfade:
 crates/depot_kodex/src/quellscan.rs
 kodex/festschreibung.txt
+kodex/freigaben/gpuschlopf-start.txt
