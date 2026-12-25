@@ -228,7 +228,7 @@ pub(in crate::rueckschau) fn gesamtertrag(
         );
         return;
     }
-    text.push_str("\nAlpha Vantage · Xetra in EUR. Anspruch ab Ex-Tag nur bei früherem Kauf, auch bei Verkauf am Ex-Tag. Erst ab Zahltag verfügbar, sonst Forderung. Keine Wiederanlage oder Steuern. EUNL unverändert. Zeiten vor dem ersten Beleg, volle fehlende Kalenderjahre und Zeiten nach Abruf bleiben offen. Einzelne fehlende Ausschüttungen sind nicht sicher erkennbar. Heutige feste Liste und überlappende Fenster, kein Depoturteil.\n\n");
+    text.push_str("\nAlpha Vantage · Xetra in EUR. Der kompakte Kursabruf liefert etwa 100 Handelstage. Ältere Dividenden allein schließen keine Kurslücken. Anspruch ab Ex-Tag nur bei früherem Kauf, auch bei Verkauf am Ex-Tag. Erst ab Zahltag verfügbar, sonst Forderung. Keine Wiederanlage oder Steuern. EUNL unverändert. Zeiten vor dem ersten Beleg, volle fehlende Kalenderjahre und Zeiten nach Abruf bleiben offen. Einzelne fehlende Ausschüttungen sind nicht sicher erkennbar. Heutige feste Liste und überlappende Fenster, kein Depoturteil.\n\n");
     let Some(b) = auswerten(h, jetzt, Some(buch)) else {
         text.push_str("Gesamtvergleich offen.\n");
         return;

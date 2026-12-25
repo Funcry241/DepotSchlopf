@@ -7,7 +7,7 @@ use depot_kern::{Cent, Datum, Isin, Zeitpunkt};
 use depot_lage::{
     ausfuehrung::Richtung,
     kandidatenschatten::verkauf::{Fenster, TAGE, Verkauf, auswertung},
-    papiervergleich::{Messung, Steuerbeleg},
+    papiervergleich::{Messung, Steuerbeleg, messpaket::Tafel},
 };
 
 use super::{Zeitraum, datum, grund, topf, zuordnung};
@@ -229,7 +229,13 @@ fn detail(f: Fenster, schutz: bool) -> String {
     }
 }
 
-fn zeilen(stand: &Stand, jetzt: Zeitpunkt, faelle: &Faelle, ab: Option<Datum>) -> (String, String) {
+fn zeilen(
+    stand: &Stand,
+    jetzt: Zeitpunkt,
+    faelle: &Faelle,
+    ab: Option<Datum>,
+    mut tafel: Option<(&mut Tafel, Datum)>,
+) -> (String, String) {
     let mut gesamt = TAGE.map(|_| Bilanz::default());
     let mut gruppen = BTreeMap::<_, Bilanz>::new();
     let mut tabelle = String::new();
@@ -247,6 +253,17 @@ fn zeilen(stand: &Stand, jetzt: Zeitpunkt, faelle: &Faelle, ab: Option<Datum>) -
         for ((h, bilanz), wert) in TAGE.into_iter().zip(&mut gesamt).zip(werte) {
             bilanz.zaehle(v, wert);
             if h == 20 {
+                if let Some((t, grenze)) = tafel.as_mut()
+                    && let Fenster::Fertig {
+                        bis,
+                        eunl: Some(delta),
+                        ..
+                    } = wert
+                    && bis <= *grenze
+                    && let Some(bp) = delta.in_bp_von(v.netto)
+                {
+                    t.verkauf(v.tag, bis, bp);
+                }
                 gruppen.entry(art).or_default().zaehle(v, wert);
             }
             if lang {
@@ -278,8 +295,15 @@ fn zeilen(stand: &Stand, jetzt: Zeitpunkt, faelle: &Faelle, ab: Option<Datum>) -
     (kurz, tabelle)
 }
 
-fn export(stand: &Stand, jetzt: Zeitpunkt, faelle: &Faelle, von: Datum, name: &str) -> String {
-    let (kurz, tabelle) = zeilen(stand, jetzt, faelle, Some(von));
+fn export(
+    stand: &Stand,
+    jetzt: Zeitpunkt,
+    faelle: &Faelle,
+    von: Datum,
+    name: &str,
+    tafel: Option<(&mut Tafel, Datum)>,
+) -> String {
+    let (kurz, tabelle) = zeilen(stand, jetzt, faelle, Some(von), tafel);
     let mut s = format!(
         "\n## B1 · {name}\n\n{METHODE}\n\n{DETAILS}\n\n{}\n",
         kurz.replace('\n', "\n\n")
@@ -304,6 +328,7 @@ pub(super) fn papierbericht(
         &papier(stand, fristen, zeit),
         zeit.von,
         "Papierverkäufe im Zeitraum, Kursstand beim Export",
+        None,
     ) + &folgekauf::bericht(stand, eintraege, zeit)
 }
 
@@ -313,6 +338,7 @@ pub(crate) fn forschung(
     von: Datum,
     bis: Datum,
     jetzt: Zeitpunkt,
+    tafel: &mut Tafel,
 ) -> String {
     let Some(ende) = Zeitpunkt::frankfurt(bis, 23, 59, 59) else {
         return String::new();
@@ -323,6 +349,7 @@ pub(crate) fn forschung(
         &r2(m),
         von,
         "R2 seit v3 bis Berichtsende · Einzelverkäufe im Zeitraum",
+        m.tage.last().map(|t| (tafel, t.tag)),
     )
 }
 
@@ -330,7 +357,7 @@ pub(crate) fn html(
     stand: &Stand,
     eintraege: &[(Art, String)],
     jetzt: Zeitpunkt,
-    m: Option<&Messung>,
+    m: Option<(&Messung, &mut Tafel)>,
 ) -> String {
     let Some(bis) = jetzt.frankfurt_tag() else {
         return String::new();
@@ -344,16 +371,20 @@ pub(crate) fn html(
     let faelle = papier(stand, &zuordnung(stand, eintraege), Zeitraum { von, bis });
     let mut s =
         format!("<details><summary>Verkauf oder Weiterhalten? · B1</summary><p>{METHODE}</p>");
-    let mut abschnitt = |name: &str, f: &Faelle| {
-        let (kurz, _) = zeilen(stand, jetzt, f, None);
+    let mut abschnitt = |name: &str, f: &Faelle, tafel: Option<(&mut Tafel, Datum)>| {
+        let (kurz, _) = zeilen(stand, jetzt, f, None, tafel);
         let _ = write!(s, "<h5>{name}</h5>");
         for t in kurz.lines() {
             let _ = write!(s, "<p>{}</p>", depot_lage::html::maskiere(t));
         }
     };
-    abschnitt("Papierdepot seit Beginn", &faelle);
-    if let Some(m) = m {
-        abschnitt("R2 seit Beginn von v3", &r2(m));
+    abschnitt("Papierdepot seit Beginn", &faelle, None);
+    if let Some((m, t)) = m {
+        abschnitt(
+            "R2 seit Beginn von v3",
+            &r2(m),
+            m.tage.last().map(|tag| (t, tag.tag)),
+        );
     }
     let _ = write!(s, "<p>{DETAILS}</p></details>");
     s
@@ -518,8 +549,14 @@ mod tests {
         assert_eq!((v.tag, v.stueck, v.netto), (tag, 4, Cent(39_850)));
         let jetzt = Zeitpunkt::frankfurt(tag, 20, 0, 0).ok_or("Uhr")?;
         let stand = Stand::default();
-        assert!(html(&stand, &[], jetzt, Some(&m)).contains("R2 seit Beginn von v3"));
-        assert!(forschung(&stand, &m, tag, tag, jetzt).contains("| R2 | DE0007164600 | Frist |"));
+        assert!(
+            html(&stand, &[], jetzt, Some((&m, &mut Tafel::default())))
+                .contains("R2 seit Beginn von v3")
+        );
+        assert!(
+            forschung(&stand, &m, tag, tag, jetzt, &mut Tafel::default())
+                .contains("| R2 | DE0007164600 | Frist |")
+        );
         assert_eq!(m.tage, vorher);
         let mut m = m;
         let kauf = |n| Steuerbeleg::Kauf(start, id.clone(), n, Cent(20_000), Cent(150));

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 mod echtprofil;
 mod ideen;
+pub use ideen::{Tafel, Zeile};
 pub(super) mod plan;
 
 fn prozent(bp: i128) -> String {
@@ -129,8 +130,13 @@ fn offen(s: Option<String>) -> String {
 }
 
 pub fn zeilen(stand: &Stand, messung: &Messung, jetzt: Zeitpunkt) -> Vec<String> {
+    mit_tafel(stand, messung, jetzt).0
+}
+
+pub fn mit_tafel(stand: &Stand, messung: &Messung, jetzt: Zeitpunkt) -> (Vec<String>, Tafel) {
+    let mut tafel = Tafel::default();
     let Some(t) = messung.tage.last() else {
-        return vec!["Kosten, Ideen und R2-E · offen".into()];
+        return (vec!["Kosten, Ideen und R2-E · offen".into()], tafel);
     };
     let markt = Belege::preisstand(stand, messung.start, jetzt);
     let anzahl = messung.tage.len();
@@ -174,14 +180,14 @@ pub fn zeilen(stand: &Stand, messung: &Messung, jetzt: Zeitpunkt) -> Vec<String>
         ),
     ];
     zeilen.extend(
-        ideen::bilanz(stand, messung, &markt)
+        ideen::bilanz(stand, messung, &markt, &mut tafel)
             .unwrap_or_else(|| vec!["Ideen-Bilanz · offen".into()]),
     );
     zeilen.push(format!(
         "R2-E · Echtprofil-Takt · {}",
         offen(echtprofil::messen(stand, messung, &markt))
     ));
-    zeilen
+    (zeilen, tafel)
 }
 
 #[test]

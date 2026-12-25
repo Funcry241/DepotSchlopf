@@ -12,7 +12,7 @@ fn kalender(bis: &str) -> Result<Kalender, String> {
 #[test]
 fn alle_tage_genau_dreissig_oder_vierzig_und_keine_fortschreibung() -> Result<(), String> {
     let k = kalender("2027-01-15")?;
-    assert_eq!((k.alle.len(), k.liste.len()), (61, 67));
+    assert_eq!((k.alle.len(), k.liste.len()), (62, 68));
     let ende = tag(GEPRUEFT)?;
     assert!(k.tage.last().is_some_and(|d| *d <= ende));
     assert!(mitglieder(&k.liste, tag("2026-12-28")?).is_none());
@@ -37,7 +37,10 @@ fn wirksamkeit_rueckkehr_und_umtausch() -> Result<(), String> {
         ("2020-08-21", "DE0007472060", "DE000A2E4K43"),
         ("2020-08-24", "DE000A2E4K43", "DE0007472060"),
         ("2023-02-27", "DE000CBK1001", "IE00BZ12WP82"),
-        ("2026-01-13", "NL0015002SN0", "NL0015002CX3"),
+        ("2026-08-12", "DE0005785604", "DE000FRE5EN2"),
+        ("2026-08-13", "DE000FRE5EN2", "DE0005785604"),
+        ("2026-01-07", "NL0015002CX3", "NL0015002SN0"),
+        ("2026-01-08", "NL0015002SN0", "NL0015002CX3"),
         ("2026-06-22", "DE0006070006", "DE000PAH0038"),
     ] {
         let ids = mitglieder(&k.liste, tag(datum)?).ok_or("Liste")?;

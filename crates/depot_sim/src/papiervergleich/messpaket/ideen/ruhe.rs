@@ -71,11 +71,11 @@ impl Ruhe {
     pub(super) fn zeilen(
         &self,
         stand: &Stand,
-        start: Datum,
-        bis: Datum,
+        (start, bis): (Datum, Datum),
         b: &Belege,
         u: &Universum,
         etf: &Isin,
+        tafel: &mut super::Tafel,
     ) -> Vec<String> {
         let mut z = vec![format!(
             "Ruhewert · {} Beratungstage ohne Kauf mit mindestens 30 % verfügbarem Bargeld · Davon unabhängig offen wegen späterer Ausführung oder fehlender Belege · {}.",
@@ -125,6 +125,11 @@ impl Ruhe {
         }
         still.zeige("Ohne Kaufziel", &mut z);
         versucht.zeige("Kaufziel ohne Ausführung", &mut z);
+        for (n, paar) in still.fristen {
+            if n == 20 {
+                tafel.ruhe = paar.etf;
+            }
+        }
         z
     }
 }
@@ -148,7 +153,7 @@ impl Fall {
     }
     fn erfasse(&self, b: &Belege, id: &Isin, probe: &mut Stichprobe) {
         if let Some(bp) = self.wert(b, id) {
-            probe.0.entry(self.tag).or_default().push(bp);
+            probe.paar(self.tag, self.ende, bp);
         }
     }
 }
