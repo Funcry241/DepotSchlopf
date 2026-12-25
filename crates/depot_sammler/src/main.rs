@@ -754,7 +754,6 @@ fn main() -> ExitCode {
                 }
             }
         }
-        ["dividenden"] => ExitCode::FAILURE,
         ["kurse", "diagnose"] => kursdiagnose(&wurzel),
         ["kurse", "xetra"] => kurse(&wurzel, &journal, Some(Boerse::Xetra)),
         ["kurse", "nyse"] => kurse(&wurzel, &journal, Some(Boerse::Nyse)),
@@ -772,7 +771,7 @@ fn main() -> ExitCode {
         ["ibkr", "papier", "historie", isin] if !gesperrt(&wurzel) => {
             ibkr::historie::start(&wurzel, isin)
         }
-        ["ibkr", "papier", "historie", _] => ExitCode::FAILURE,
+        ["dividenden"] | ["ibkr", "papier", "historie", _] => ExitCode::FAILURE,
         ["ibkr", "papier"] => ibkr::zeige_papier(&wurzel),
         ["ibkr", "papier", "prüfen" | "pruefen"] => ibkr::pruefe_papier(&wurzel),
         ["ibkr", "papier", "kursprobe", "--schutz", isin] => {

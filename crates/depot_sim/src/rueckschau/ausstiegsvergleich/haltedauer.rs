@@ -1,5 +1,6 @@
 //! B6: ein gemeinsamer Einstieg für alle drei Fristen, mit separater Auswertung der Auswahl.
 mod auswahl;
+pub(in crate::rueckschau) mod dax;
 use super::{
     BP_GANZ, Boerse, Cent, Datum, Grenzen, Historie, Isin, Rundung, Zeitpunkt, handelstage_ab,
     kaufbetrag, stuecke, verkauf,

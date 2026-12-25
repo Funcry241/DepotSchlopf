@@ -82,6 +82,7 @@ fn trend(kurse: &[Schluss]) -> Option<bool> {
     Some(heute.checked_mul(i128::try_from(TREND).ok()?)? > summe)
 }
 
+#[derive(Clone)]
 struct Signal {
     staerke: [Option<i64>; 3],
     trend: Option<bool>,
@@ -288,6 +289,26 @@ pub(super) struct Signale {
     markt: Option<bool>,
 }
 
+impl Signale {
+    // Alle Gattungen werden schon vor dem Eintritt beobachtet. Erst für
+    // den Kauf wird exakt die an diesem Tag gültige Teilmenge gereiht.
+    pub(super) fn teilmenge(&self, alle: &[Isin], aktiv: &[Isin]) -> Option<Self> {
+        let daten = aktiv
+            .iter()
+            .map(|id| self.daten.get(alle.binary_search(id).ok()?).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            wahl: [0, 1, 2].map(|r| spitze(aktiv, &daten, r)),
+            daten,
+            markt: self.markt,
+        })
+    }
+
+    pub(super) fn hat_rang(&self) -> bool {
+        self.wahl.iter().any(Option::is_some)
+    }
+}
+
 impl Bericht {
     pub(super) fn schreiben(&self, text: &mut String, anzahl: usize, mit: bool) {
         if mit {
@@ -295,6 +316,12 @@ impl Bericht {
         } else {
             text.push_str("\n## Momentum-Auswahl und Trendfilter\n\nJe Xetra-Tag gewinnt der höchste Kurszuwachs bis zum Vorabend oder zum angegebenen Abstand davor. Gleichstand in Basispunkten entscheidet die kleinere ISIN. Alle zehn heutigen Papieraktien müssen für den Rang vorliegen. Diese feste Liste kann das Ergebnis verzerren.\n\nWie im Fristvergleich je 3.000 € mit Limit, Gebühren und Spread. Ausgebliebene Käufe bleiben in bar, auch bei EUNL. Kein Nachrücken. Aktien ohne Dividenden gegen den thesaurierenden EUNL. Die Liste ist das Mittel aller zehn Einzelversuche an vollständig belegten Tagen.\n\nJeder Filter erlaubt den Kauf nur über dem eigenen Durchschnitt der letzten 200 Schlüsse einschließlich Vorabend. Sonst bleibt der Platz in bar. Wirkung gegen dieselbe Auswahl ohne Filter nur an Tagen mit bekanntem Signal.\n\nMittlerer Vorsprung in Basispunkten je Platz nach 5, 20 und 60 Xetra-Tagen. Schwerpunkt 20 Tage. Überlappende Fenster ohne Wiederanlage und ohne Depoturteil.\n");
         }
+        self.tabellen(text, anzahl);
+    }
+    pub(super) fn hat_ergebnis(&self) -> bool {
+        self.reihen.iter().any(|r| r.gegen_etf.n > 0)
+    }
+    pub(super) fn tabellen(&self, text: &mut String, anzahl: usize) {
         let _ = writeln!(
             text,
             "Noch keine 60 Folgetage für {} Einstiege.",
