@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 pub(super) fn anzeige(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let pfad = d.wurzel.join("daten/journal.txt");
-    let belege = Journal::pruefe_lesend_begrenzt(&pfad, 32 * 1024 * 1024, |stand| {
+    let belege = Journal::pruefe_lesend(&pfad, |stand| {
         let mut kurse = BTreeMap::new();
         for k in stand.kurse() {
             let eintrag = kurse

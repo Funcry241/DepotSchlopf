@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Quellenbelege auch bei großen Journalen anzeigen, Dividendenabruf erklären und KI-Budgetdetails einklappbar machen.
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/ki_einstellungen.rs
+crates/depot_dienst/src/quellenbelege.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_dienst/tests/dienst/einrichtung.rs

@@ -2981,7 +2981,7 @@ pub(crate) fn quellen_teil(
     }
     let _ = write!(
         s,
-        "</tbody></table></div><p class=\"leise\">Der Status gilt für den Auftrag. Einzelne Quellen können ausfallen oder übersprungen werden. €STR wird nur für den Export abgerufen. Dividenden werden von Hand erfasst.</p><details id=\"quellen-manuell\">\
+        "</tbody></table></div><p class=\"leise\">Der Status gilt für den Auftrag. Einzelne Quellen können ausfallen oder übersprungen werden. €STR wird nur für den Export abgerufen. Den Dividendenabruf startest du per Befehl.</p><details id=\"quellen-manuell\">\
          <summary id=\"quellen-manuell-knopf\">Verbindungstest · Daten manuell abrufen</summary>\
          <p>Jeder Test ruft echte Daten ab und speichert das Ergebnis im Journal. \
          Die Kursquellen brauchen Schlüssel. Termine und Schlagzeilen sind ohne Schlüssel abrufbar. \

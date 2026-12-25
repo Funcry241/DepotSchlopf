@@ -515,7 +515,7 @@ fn manuelle_abrufe_stehen_nur_in_der_geschlossenen_quellenklappe() -> Result<(),
             "SEC-Meldungen",
             "New CISS",
             "€STR",
-            "Dividenden",
+            "Den Dividendenabruf startest du per Befehl.",
             "Nächster Plantermin",
         ] {
             assert!(stand.contains(quelle));
