@@ -216,12 +216,30 @@ fn lokaler_digest(name: &str) -> Result<Option<String>, &'static str> {
         .map(str::to_owned))
 }
 
+fn vorgabe(klasse: &str) -> Result<(&'static str, &'static str), &'static str> {
+    match klasse {
+        "gross" => Ok(GROSS),
+        "klein" => Ok(KLEIN),
+        _ => Err("modell"),
+    }
+}
+
+/// Lädt ein fehlendes Modell nur auf die Platte. Belegt keine Rechenzeit auf der Karte.
+pub(super) fn modell_holen(daten: &Path, klasse: &str) -> Result<String, &'static str> {
+    let (quelle, digest) = vorgabe(klasse)?;
+    let bestand = lesen(daten, "aktives-modell");
+    if let Some(m) = bestand.as_deref().and_then(Modellstand::lies)
+        && m.digest == digest
+        && lokaler_digest(m.alias)?.as_deref() == Some(digest)
+    {
+        return Ok("{}".into());
+    }
+    herunterladen(daten, quelle, digest)?;
+    Ok("{}".into())
+}
+
 pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str> {
-    let (quelle, digest) = match klasse {
-        "gross" => GROSS,
-        "klein" => KLEIN,
-        _ => return Err("modell"),
-    };
+    let (quelle, digest) = vorgabe(klasse)?;
     let bestand = lesen(daten, "aktives-modell");
     // Eine fehlgeschlagene Abfrage belegt kein fehlendes Modell.
     let alt = match bestand.as_deref().and_then(Modellstand::lies) {
@@ -272,8 +290,7 @@ fn antwort(alias: &str, quelle: &str, digest: &str) -> String {
     )
 }
 
-fn modell_bereitstellen(daten: &Path, kandidat: &Modellstand<'_>) -> Result<(), &'static str> {
-    let (quelle, ziel, digest) = (kandidat.quelle, kandidat.alias, kandidat.digest);
+fn herunterladen(daten: &Path, quelle: &str, digest: &str) -> Result<(), &'static str> {
     if lokaler_digest(quelle)?.as_deref() != Some(digest) {
         if lesen(daten, "modell-abgelehnt").as_deref() == Some(digest) {
             return Err("integritaet");
@@ -297,6 +314,12 @@ fn modell_bereitstellen(daten: &Path, kandidat: &Modellstand<'_>) -> Result<(), 
             return Err("integritaet");
         }
     }
+    Ok(())
+}
+
+fn modell_bereitstellen(daten: &Path, kandidat: &Modellstand<'_>) -> Result<(), &'static str> {
+    let (quelle, ziel, digest) = (kandidat.quelle, kandidat.alias, kandidat.digest);
+    herunterladen(daten, quelle, digest)?;
     let copy = format!(
         r#"{{"source":{},"destination":{}}}"#,
         zitiere(quelle),

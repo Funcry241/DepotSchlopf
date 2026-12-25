@@ -65,6 +65,12 @@ impl Gpu {
         Ok(())
     }
 
+    /// Arbeit ohne Rechenzeit, die nur mit GPUSchlopf getrennt vom Schritt läuft.
+    pub fn vorab<T>(&self, arbeit: impl FnOnce() -> T) -> Option<T> {
+        let mit_dienst = self.platz.borrow().is_some();
+        mit_dienst.then(arbeit)
+    }
+
     pub fn besitzer(&self, pid: Option<u32>) -> Result<(), &'static str> {
         match self.platz.borrow_mut().as_mut() {
             None => Ok(()),
@@ -222,6 +228,7 @@ mod tests {
             Some(("klein", "GPU-12345678-1234-1234-0000-000000000007".into()))
         );
         g.besitzer(Some(42))?;
+        assert_eq!(g.vorab(|| 1), Some(1));
         let zeit = g.schritt(Duration::from_secs(92), Ok)?;
         assert_eq!((zeit, g.offen()), (Duration::from_secs(40), false));
         let aus: Result<(), _> = g.schritt(Duration::from_secs(92), |_| Err("frist"));
@@ -244,6 +251,7 @@ mod tests {
     fn fehlender_dienst_aendert_nichts_und_belegte_karte_wartet() -> Result<(), &'static str> {
         let mut g = Gpu::default();
         assert_eq!(g.uebernehmen(Err(Absage::Fehlt)), Ok(None));
+        assert_eq!(g.vorab(|| 1), None);
         g.besitzer(None)?;
         assert_eq!(g.schritt(Duration::MAX, Ok), Ok(Duration::MAX));
         assert_eq!(gpu([2, 0, 0, 0, 0, 0, 0, 0], &[]).err(), Some("gpu"));

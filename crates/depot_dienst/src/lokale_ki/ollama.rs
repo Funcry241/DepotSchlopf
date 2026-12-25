@@ -64,7 +64,7 @@ pub(super) fn aufrufen_bis(
         abbruch,
         match modus {
             "laufzeit" => Duration::from_secs(32 * 60),
-            "modellpflege" => Duration::from_secs(63 * 60),
+            "modellpflege" | "modellholen" => Duration::from_secs(63 * 60),
             "temperatur" | "status" | "entladen" | "versionsprobe" => Duration::from_secs(5),
             _ => Duration::from_secs(92),
         }
@@ -265,6 +265,13 @@ impl Server {
         let mut server = Self::default();
         let aktiv = server.starten(start, tag, flag)?;
         gpu.besitzer(aktiv.pid)?;
+        // Ein Download darf lange dauern und rechnet nicht. Scheitert er, entscheidet
+        // die Pflege wie bisher über den Rückfall auf das vorige Modell.
+        if gpu.vorab(|| aufrufen(&aktiv, "modellholen", Some(klasse), None, Some(flag)))
+            == Some(Err("abbruch"))
+        {
+            return Err("abbruch");
+        }
         // Nach einem Versions- oder Modellwechsel rechnet die Pflege eine Kurzprobe.
         let modell = gpu.schritt(Duration::MAX, |rest| {
             aufrufen_bis(&aktiv, "modellpflege", Some(klasse), None, Some(flag), rest)
