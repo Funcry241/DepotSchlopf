@@ -3,7 +3,9 @@
 mod auftrag;
 mod belege;
 mod fortschritt;
+mod gpuplatz;
 mod kuehlung;
+mod leitung;
 mod lernprobe;
 mod muster;
 mod ollama;
@@ -106,6 +108,13 @@ fn fehlertext(code: &str) -> &'static str {
         "temperatur" => {
             "Temperatur nicht verlässlich lesbar. Lokale KI pausiert bis zur nächsten Prüfung."
         }
+        "rechenzeit" => {
+            "Rechenzeit des Modells ist aufgebraucht. Offene Belege folgen im nächsten Lauf."
+        }
+        "gpuvorrang" => {
+            "Ein eiliger Auftrag braucht die GPU. Offene Belege folgen im nächsten Lauf."
+        }
+        "leitung" => "Verbindung zu GPUSchlopf verloren. Offene Belege folgen im nächsten Lauf.",
         "gpu" => "GPU belegt. DepotSchlopf versucht es später erneut.",
         "belegt" => "Das gewählte Modell ist bereits in Ollama geladen. DepotSchlopf wartet.",
         "entladung" => "Das Entladen eines vorigen Laufs ist noch nicht bestätigt.",
@@ -190,6 +199,7 @@ fn beginnen(
         alias: String::new(),
         gross: false,
         quelle: String::new(),
+        gpu: gpuplatz::Gpu::default(),
         abend,
         zeit: jetzt,
         abbruch: Arc::clone(&a.abbruch),
@@ -449,6 +459,9 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         "kuehlpause",
         "temperatur",
         "gpu",
+        "rechenzeit",
+        "gpuvorrang",
+        "leitung",
         "laden",
         "modell",
         "port",
@@ -501,7 +514,7 @@ mod tests {
                     gpu) echo gpu >> "$ORT/starts"; printf '%s' '{"frei_mib":19000}' ;;
                     laufzeit) printf '%s' '{"laufzeit":"v1.2.3","rueckfall":""}' ;;
                     versionsprobe|aktivieren) printf '%s' '{}' ;;
-                    modellpflege) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
+                    modellpflege) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M","digest":"500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"}' ;;
                     server) cat >/dev/null ;;
                     status) printf '%s' '{"entladen":true}' ;;
                     weiter|analyse|sparsam)

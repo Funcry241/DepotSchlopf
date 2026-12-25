@@ -17,8 +17,11 @@ use super::{
 const LAUFFENSTER: Duration = Duration::from_secs(270);
 const FRIST: Duration = LAUFFENSTER.saturating_sub(Duration::from_secs(50));
 // Eine laufende Anfrage darf noch bis zu 92 Sekunden benötigen.
-const PAKETSTART_BIS: Duration = FRIST.saturating_sub(Duration::from_secs(92));
+const ANFRAGE: Duration = Duration::from_secs(92);
+const PAKETSTART_BIS: Duration = FRIST.saturating_sub(ANFRAGE);
 const SPARSAM_PAKET: usize = 3;
+pub(super) const GROSS_MIB: u64 = 20_480;
+pub(super) const KLEIN_MIB: u64 = 7_168;
 
 pub(super) struct Auftrag {
     pub a: Zustand,
@@ -29,6 +32,7 @@ pub(super) struct Auftrag {
     pub alias: String,
     pub gross: bool,
     pub quelle: String,
+    pub gpu: super::gpuplatz::Gpu,
     pub abend: Option<Datum>,
     pub zeit: Zeitpunkt,
     pub abbruch: Arc<AtomicBool>,
@@ -68,19 +72,41 @@ impl Auftrag {
         } else {
             "weiter"
         };
-        let j = ollama::aufrufen(
-            &self.start,
-            modus,
-            Some(&self.alias),
-            Some(&belege::eingabe(paket)),
-            Some(&self.abbruch),
-        )?;
+        let j = self.rechnen(modus, &belege::eingabe(paket), ANFRAGE)?;
         self.ladezeit(&j);
         let text = j.feld("antwort").and_then(Json::text).ok_or("format")?;
         belege::ergebnis(text, paket).ok_or("format")
     }
 
-    fn vorbereiten(&mut self) -> Result<ollama::Server, &'static str> {
+    /// Einziger Weg zu einer Modellberechnung nach der Vorbereitung.
+    pub(super) fn rechnen(
+        &self,
+        modus: &str,
+        eingabe: &str,
+        rest: Duration,
+    ) -> Result<Json, &'static str> {
+        if self.gpu.offen() {
+            // Der vorige Schritt brach ab. Erst die Entladung belegt seinen Stillstand.
+            self.versuch_vorbereiten()?;
+        }
+        self.gpu.schritt(rest, |rest| {
+            ollama::aufrufen_bis(
+                &self.start,
+                modus,
+                Some(&self.alias),
+                Some(eingabe),
+                Some(&self.abbruch),
+                rest,
+            )
+        })
+    }
+
+    /// GPUSchlopf vergibt Karte und Speicher. Ohne den Dienst wie bisher über nvidia-smi.
+    fn klasse(&mut self) -> Result<&'static str, &'static str> {
+        if let Some((klasse, karte)) = self.gpu.anfragen()? {
+            self.start.p40 = Some(karte);
+            return Ok(klasse);
+        }
         let gpu = ollama::aufrufen(&self.start, "gpu", None, None, Some(&self.abbruch))?;
         if gpu.doppelte_felder() {
             return Err("gpu");
@@ -89,9 +115,13 @@ impl Auftrag {
             None | Some(Json::Null) => None,
             Some(v) => Some(v.text().ok_or("gpu")?.to_owned()),
         };
-        let start = &self.start;
         let platz = gpu.feld("frei_mib").and_then(Json::anzahl).ok_or("gpu")?;
-        let klasse = modellklasse(platz).ok_or("gpu")?;
+        modellklasse(platz).ok_or("gpu")
+    }
+
+    fn vorbereiten(&mut self) -> Result<ollama::Server, &'static str> {
+        let klasse = self.klasse()?;
+        let start = &self.start;
         self.schritt("Ollama und Modell vorbereiten");
         let (
             server,
@@ -101,7 +131,7 @@ impl Auftrag {
                 quelle,
                 gross,
             },
-        ) = ollama::Server::vorbereiten(start, klasse, &self.abbruch)?;
+        ) = ollama::Server::vorbereiten(start, klasse, &self.abbruch, &self.gpu)?;
         if !aufraeumen(&aktiver_start, &self.daten) {
             return Err("entladung");
         }
@@ -220,6 +250,7 @@ impl Auftrag {
         if !aufraeumen(&self.start, &self.daten) {
             return Err("entladung");
         }
+        self.gpu.entladen()?;
         if self.abbruch.load(Ordering::Acquire) {
             return Err("abbruch");
         }
@@ -300,7 +331,10 @@ impl Auftrag {
                     let _ = super::lernprobe::abends(self, seit, s4_bis(seit.elapsed()));
                 }
                 self.analysieren(seit, v);
-                if matches!(v.grund, "fertig" | "grenze" | "zeitfenster") {
+                if matches!(
+                    v.grund,
+                    "fertig" | "grenze" | "zeitfenster" | "rechenzeit" | "gpuvorrang"
+                ) {
                     self.schritt("Modell entladen");
                 }
                 // Bei Abbruch während eines Entladeversuchs den eigenen Server
@@ -367,7 +401,12 @@ impl Auftrag {
         } else {
             " Die neue Sperrfrist konnte nicht gespeichert werden."
         };
-        if v.erfolgreich > 0 && matches!(grund, "fertig" | "zeitfenster" | "grenze") {
+        if v.erfolgreich > 0
+            && matches!(
+                grund,
+                "fertig" | "zeitfenster" | "grenze" | "rechenzeit" | "gpuvorrang"
+            )
+        {
             fortschritt::sichern(&self.daten, self.zeit, v.erfolgreich, rest, dauer);
         }
         let hinweis = if muster_fehler {
@@ -446,8 +485,8 @@ fn zeitwache_unterscheidet_frist_und_regulaeres_ende() {
 
 fn modellklasse(frei_mib: u64) -> Option<&'static str> {
     match frei_mib {
-        20_480.. => Some("gross"),
-        7_168.. => Some("klein"),
+        GROSS_MIB.. => Some("gross"),
+        KLEIN_MIB.. => Some("klein"),
         _ => None,
     }
 }

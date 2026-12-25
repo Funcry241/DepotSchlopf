@@ -102,7 +102,7 @@ fn angenommener_lauf(
                     modellpflege) case "$PROBE_MODUS" in
                         portfrist|listenfrist|kopierfrist|downloadfrist|probefrist)
                             printf '{"fehler":"%s"}' "$PROBE_MODUS" ;;
-                        *) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
+                        *) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M","digest":"500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"}' ;;
                         esac ;;
                     server)
                         [ "$DEPOTSCHLOPF_P40" = GPU-12345678-1234-1234-1234-123456789abc ] || exit 2
