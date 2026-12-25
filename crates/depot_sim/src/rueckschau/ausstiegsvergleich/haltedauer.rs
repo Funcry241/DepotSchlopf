@@ -1,4 +1,5 @@
-//! B6: ein gemeinsamer Einstieg für alle drei Fristen, ohne Rang- oder Trendfilter.
+//! B6: ein gemeinsamer Einstieg für alle drei Fristen, mit separater Auswertung der Auswahl.
+mod auswahl;
 use super::{
     BP_GANZ, Boerse, Cent, Datum, Grenzen, Historie, Isin, Rundung, Zeitpunkt, handelstage_ab,
     kaufbetrag, stuecke, verkauf,
@@ -40,6 +41,8 @@ fn weg(h: &Historie, id: &Isin, tage: &[Datum], jetzt: Zeitpunkt, g: &Grenzen) -
 
 #[derive(Default)]
 struct Bilanz {
+    auswahl: auswahl::Bericht,
+    auswahl_fehler: bool,
     offen: usize,
     luecken: usize,
     ohne: usize,
@@ -123,15 +126,25 @@ fn messen(h: &Historie, jetzt: Zeitpunkt) -> Option<Bilanz> {
         tage.push(kalender.next()?);
     }
     tage.extend(kalender.take(60));
+    let mut wege = Vec::with_capacity(aktien.len());
     for fenster in tage.windows(62) {
+        let signale = bilanz.auswahl.signale(h, *fenster.first()?, &aktien, &etf);
         let tag = *fenster.get(1)?;
         if tag.jahr() < 2015 {
             continue;
         }
         let pfad = |id| weg(h, id, fenster, jetzt, &g).unwrap_or(Verlauf::Luecke);
         let bezug = pfad(&etf);
+        wege.clear();
         for id in &aktien {
-            bilanz.paar(tag, pfad(id), bezug)?;
+            let weg = pfad(id);
+            bilanz.paar(tag, weg, bezug)?;
+            wege.push(weg);
+        }
+        if X.schluss(*fenster.last()?).is_none_or(|t| t > jetzt) {
+            bilanz.auswahl.offen();
+        } else if bilanz.auswahl.tag(tag, &signale, &wege, bezug).is_none() {
+            bilanz.auswahl_fehler = true;
         }
     }
     Some(bilanz)
@@ -139,8 +152,17 @@ fn messen(h: &Historie, jetzt: Zeitpunkt) -> Option<Bilanz> {
 
 pub(super) fn bericht(text: &mut String, h: &Historie, jetzt: Zeitpunkt) {
     text.push_str("\n## Haltedauer ab Kauf gegen EUNL\n\nAb 2015 täglich je Papieraktie und EUNL getrennt mit 3.000 € am Xetra-Schluss, Limit vom Vortag. Ganze Stücke, Rest in bar, Gebühren und Spread auf beiden Seiten. Reine Kurse ohne Dividenden und Steuern. Nur gemeinsame Einstiege mit vollständigen 60 Folgetagen zählen für alle Fristen. Die Abstände zwischen Fristen zeigen die Änderung des Vorsprungs.\n\nHeutige feste Liste mit möglicher Auswahlverzerrung. Die Fenster überlappen sich. Einzelvergleiche ohne Wiederanlage und ohne Depoturteil.\n\n");
-    if messen(h, jetzt).and_then(|b| b.zeilen(text)).is_none() {
+    let Some(b) = messen(h, jetzt) else {
+        text.push_str("Fristvergleich und Auswahl offen.\n");
+        return;
+    };
+    if b.zeilen(text).is_none() {
         text.push_str("Fristvergleich offen.\n");
+    }
+    if b.auswahl_fehler {
+        text.push_str("Auswahl offen.\n");
+    } else {
+        b.auswahl.schreiben(text, PLAN_PAPIER.aktien_isins.len());
     }
 }
 
