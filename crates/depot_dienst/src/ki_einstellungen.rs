@@ -597,7 +597,8 @@ fn monatsstand(
     let offen = belegt.checked_sub(gebucht)?;
     let frei = limit.checked_sub(belegt)?;
     Some(format!(
-        "Gebucht {gebucht} · reserviert {offen} · frei {frei}"
+        "<details><summary><strong>{frei} frei</strong></summary>\
+         Budget {limit}<br>Gebucht {gebucht}<br>Reserviert {offen}</details>"
     ))
 }
 
@@ -611,8 +612,8 @@ fn budget_tabelle(paket: KiBudgetPaket, stand: Option<(&KiStand, Datum)>) -> Str
             let limit = paket.fuer_bereich(wer, bereich);
             let info = stand
                 .and_then(|(ki, tag)| monatsstand(ki, tag, wer, bereich, limit))
-                .unwrap_or_else(|| "Verbrauch nicht belegt".into());
-            let _ = write!(s, "<td><strong>{limit}</strong><br>{info}</td>");
+                .unwrap_or_else(|| format!("Budget {limit}<br>Verbrauch nicht belegt"));
+            let _ = write!(s, "<td>{info}</td>");
         }
         s.push_str("</tr>");
     }
@@ -839,6 +840,28 @@ fn budget_schluesselverwaltung(s: &mut String, schluessel: &[BudgetSchluesselZei
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn budget_zeigt_frei_nur_mit_monatsstand() -> Result<(), String> {
+        let paket = KiBudgetPaket::default();
+        let tag = Datum::lies("2026-12-01").ok_or("Datum fehlt")?;
+        let tabelle = budget_tabelle(paket, Some((&KiStand::default(), tag)));
+        assert_eq!(tabelle.matches("<details><summary>").count(), 4);
+        assert_eq!(
+            tabelle.matches(" frei</strong></summary>Budget ").count(),
+            4
+        );
+        assert_eq!(
+            tabelle
+                .matches("Gebucht 0,00 €<br>Reserviert 0,00 €")
+                .count(),
+            4
+        );
+        let offen = budget_tabelle(paket, None);
+        assert_eq!(offen.matches("Verbrauch nicht belegt").count(), 4);
+        assert!(!offen.contains(" frei"));
+        Ok(())
+    }
 
     #[test]
     fn budget_und_verwaltung_zeigen_die_aktiven_schluessel_zur_auswahl() {
