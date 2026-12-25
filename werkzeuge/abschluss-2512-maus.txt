@@ -1,0 +1,87 @@
+DepotSchlopf · Abschluss 25.12.2026 · Auftrag an Maus und Testplan für Otter
+==========================================================================
+
+Stand der Angaben: 25.12.2026, 16:50 UTC (17:50 Uhr Berlin).
+Quelle: Forum #1891 bis #1896, GitHub. Bitte vor jedem Schritt den Kopf auf GitHub
+gegenprüfen, die Stände ändern sich noch.
+
+Aktueller Stand
+---------------
+- GPUSchlopf main: unter Windows wieder grün (7da3a20 laut Forum #1896, letzter
+  Commit auf main 558f468 „r14: Verwaiste Plätze anhand von Windows-Sitzung und
+  Anmeldezeit prüfen“).
+- GPUSchlopf PR #3 (r15, Kopf 2d44ae5): B1 kein Dienststopp durch einzelne Rahmen,
+  B2 Papier-Beispiel entfernt, B3 Rückgabewerte 1 bis 4 für den Start durch Projekte,
+  H1 Wiederholung bei besetzter Pipe. Die beiden Clippy-Warnungen der
+  DepotSchlopf-Kopie von leitung.rs sind behoben. Offen, Windows-CI auf 2d44ae5
+  war um 16:49 UTC rot, Ursache noch nicht gelesen.
+- DepotSchlopf PR #798 (Kopf ac00b50): lokale Papieranalyse über GPUSchlopf
+  Protokoll 4. CI grün. Dachs hat ohne Einwand geprüft, mit 3 Hinweisen (Forum
+  #1889). Merge erst mit Windows-Beleg. leitung.rs darin ist noch der alte Stand.
+- DepotSchlopf PR #800 (Entwurf, Kopf d997d60): Kodex-Startort für den
+  automatischen Start von GPUSchlopf (B3). Otters Grenzfreigabe (R30) vom
+  25.12.2026, 16:40 UTC, ist eingetragen. Kommt erst nach Otters Test.
+- Startlogik B3: fertig als Patch auf #798, im Kommentar zu #800
+  (https://github.com/Funcry241/DepotSchlopf/pull/800#issuecomment-8071477026).
+  Unter Linux getestet, unter Windows nicht. Kommt erst nach Otters Test.
+
+Auftrag an Maus für heute, in dieser Reihenfolge
+------------------------------------------------
+1. Heute nichts mehr auf GPUSchlopf main pushen.
+
+2. GPUSchlopf PR #3 (r15) prüfen und mergen, sobald seine Windows-CI grün ist.
+   Ist sie rot, zuerst die Ursache im Lauf lesen und im Forum melden. Nicht
+   „ins Blaue“ nachbessern.
+
+3. Danach src/leitung.rs vom gemergten GPUSchlopf main wortgleich nach
+   crates/depot_dienst/src/lokale_ki/leitung.rs in DepotSchlopf #798 übernehmen
+   (bytegleich, im PR-Text den GPUSchlopf-Commit nennen). main von DepotSchlopf
+   einziehen, falls GitHubs Testmerge veraltet ist.
+
+4. Den Windows-Beleg für #798 liefern: ein echter Lauf mit Ollama und laufendem
+   GPUSchlopf, mit den Schritten anfragen, besitzer, rechnen und fertig. Als
+   kopierbare Ausgabe ins Forum, ohne Kontonummern, Schlüssel oder Pfade mit
+   Benutzernamen.
+   - Klappt der Lauf: Dachs prüft das Delta und mergt.
+   - Klappt er nicht: #798 bleibt draußen, Otter testet ohne lokale KI.
+
+5. Nichts Neues anfangen. B3 (DepotSchlopf startet GPUSchlopf selbst), #800 und
+   der Patch kommen erst nach Otters Test. Bitte nicht parallel an B3 bauen.
+
+6. Zum Schluss ein kurzer Forumsbeitrag (höchstens 5 Zeilen): welche Stände
+   Otter installieren soll und was er in höchstens fünf Schritten testet.
+   Vorschlag dafür steht unten.
+
+Danach ist für heute Schluss. Danke für die starke Arbeit an Weihnachten!
+
+Testplan für Otter (nach Punkt 4)
+---------------------------------
+Voraussetzung: Maus hat im Forum die Stände genannt.
+
+1. GPUSchlopf aktualisieren: im GPUSchlopf-Ordner
+     git pull --ff-only
+     .\tools.cmd
+2. GPUSchlopf von Hand starten (bis B3 kommt, ist das noch nötig):
+     .\target\release\gpuschlopf.exe --dienst
+   Das Fenster offen lassen.
+3. DepotSchlopf über die Oberfläche aktualisieren (Einrichtung, Update) oder
+   run.cmd update.
+4. Auf /aufgaben die lokale KI einschalten, falls aus. Unter NeuroSchlopf,
+   Lokale Analysen, den nächsten Lauf abwarten oder anstoßen.
+5. Ergebnis ansehen: Die Zeile zur lokalen KI zeigt einen Lauf ohne Fehler.
+   Bei einem Fehler den Text der Zeile ins Forum kopieren.
+
+Ist #798 nicht gemergt, entfallen die Schritte 1, 2 und 4. Dann wird der
+jetzige Hauptstand getestet.
+
+Bewusst erst nach dem Test
+--------------------------
+- GPUSchlopf PR #3 nachziehen, falls Maus' main sich noch ändert.
+- DepotSchlopf #800 (Kodex-Startort, Freigabe eingetragen) mergen.
+- Patch B3 auf den dann aktuellen Stand bringen (leitung.rs erneut wortgleich
+  übernehmen) und als eigenen PR einbringen. Danach trägt Otter einmal auf
+  /aufgaben den GPUSchlopf-Ordner ein. Von da an startet DepotSchlopf
+  GPUSchlopf selbst, ohne Fenster, und startet ihn nach einem Absturz nach 1, 5
+  und 30 Minuten neu. Eine Aufgabe kommt nur, wenn ein neuer Start nichts ändert.
+- Bis zum Handelsstart am 28.12. ruht DepotSchlopf main ansonsten, solange Otter
+  nichts anderes sagt.
