@@ -233,6 +233,12 @@ pub(super) fn modell_holen(daten: &Path, klasse: &str) -> Result<String, &'stati
         && m.digest == digest
         && lokaler_digest(m.alias)?.as_deref() == Some(digest)
     {
+        // Gleiche Prüfungen wie in modell(). Nur eine neue Laufzeit benötigt
+        // eine Kurzprobe und damit eine eigene Rechenzusage.
+        let tag = std::env::var("DEPOTSCHLOPF_OLLAMA_VERSION").map_err(|_| "installation")?;
+        if bekannte_laufzeit(daten, AKTUELL).as_deref() == Some(tag.as_str()) {
+            return Ok(antwort(m.alias, quelle, digest));
+        }
         return Ok("{}".into());
     }
     if let Err(fehler) = herunterladen(daten, quelle, digest) {

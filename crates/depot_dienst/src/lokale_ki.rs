@@ -6,6 +6,10 @@ mod download;
 mod fortschritt;
 mod gpuplatz;
 mod kuehlung;
+#[expect(
+    dead_code,
+    reason = "Unveränderte GPUSchlopf-Leitung, DepotSchlopf nutzt anfragen_fuer statt der anonymen Kurzform"
+)]
 mod leitung;
 mod lernprobe;
 mod muster;

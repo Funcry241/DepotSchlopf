@@ -141,35 +141,62 @@ fn warten(
     frist: Duration,
 ) -> Result<Vec<u8>, &'static str> {
     let stdout = kind.stdout.take().ok_or("programm")?;
-    let lesen = std::thread::spawn(move || {
+    let (fertig, ende) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
         let mut bytes = Vec::new();
-        stdout.take(160_001).read_to_end(&mut bytes).map(|_| bytes)
+        let ergebnis = stdout.take(160_001).read_to_end(&mut bytes).map(|_| bytes);
+        let _ = fertig.send(ergebnis);
     });
     let start = Instant::now();
-    let erfolg = loop {
+    let mut gelesen = None;
+    let mut pause = Duration::from_millis(1);
+    let mut beendet = false;
+    loop {
         let abbrechen = abbruch.is_some_and(|flag| flag.load(Ordering::Acquire));
         if abbrechen || start.elapsed() >= frist {
-            let _ = kind.kill();
-            let _ = kind.wait();
-            return Err(if abbrechen { "abbruch" } else { "frist" });
-        }
-        match kind.try_wait() {
-            Ok(Some(s)) => break s.success(),
-            Ok(None) => std::thread::sleep(Duration::from_millis(40)),
-            Err(_) => {
+            if !beendet {
                 let _ = kind.kill();
                 let _ = kind.wait();
-                break false;
+            }
+            return Err(if abbrechen { "abbruch" } else { "frist" });
+        }
+        if !beendet {
+            match kind.try_wait() {
+                Ok(Some(s)) if s.success() => beendet = true,
+                Ok(Some(_)) => return Err("programm"),
+                Ok(None) => (),
+                Err(_) => {
+                    let _ = kind.kill();
+                    let _ = kind.wait();
+                    return Err("programm");
+                }
             }
         }
-    };
-    if erfolg {
-        lesen
-            .join()
-            .map_err(|_| "programm")?
-            .map_err(|_| "programm")
-    } else {
-        Err("programm")
+        // EOF und ein erfolgreicher Prozessabschluss sind beide erforderlich.
+        // Auch bei geerbter offener Pipe gilt die ursprüngliche Zeitgrenze.
+        let rest = frist
+            .saturating_sub(start.elapsed())
+            .min(Duration::from_millis(40));
+        if let Some(bytes) = gelesen.take() {
+            if beendet {
+                return Ok(bytes);
+            }
+            gelesen = Some(bytes);
+            std::thread::sleep(rest.min(pause));
+            pause = pause.saturating_mul(2).min(Duration::from_millis(40));
+        } else {
+            match ende.recv_timeout(rest) {
+                Ok(Ok(bytes)) => gelesen = Some(bytes),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (),
+                _ => {
+                    if !beendet {
+                        let _ = kind.kill();
+                        let _ = kind.wait();
+                    }
+                    return Err("programm");
+                }
+            }
+        }
     }
 }
 
@@ -287,47 +314,58 @@ impl Server {
             .feld("rueckfall")
             .and_then(Json::text)
             .filter(|v| !v.is_empty() && *v != zuerst);
-        let mut versuch = Self::probiere(start, zuerst, klasse, flag, gpu, uhr);
+        let mut server = Self::default();
+        let mut versuch = server.probiere(start, zuerst, klasse, flag, gpu, uhr);
         if matches!(versuch, Err(e) if laufzeitwechsel(e))
+            && !gpu.offen()
             && let Some(fallback) = fallback
             && !flag.load(Ordering::Acquire)
         {
-            versuch = Self::probiere(start, fallback, klasse, flag, gpu, uhr);
+            // Der Aufseher muss den alten Prozessbaum zuerst erfolgreich beenden.
+            // Bei unklarer Buchung darf auch kein Ersatzprozess gestartet werden.
+            server.stoppe_kind()?;
+            versuch = server.probiere(start, fallback, klasse, flag, gpu, uhr);
         }
-        versuch
+        let (aktiv, modell) = versuch?;
+        Ok((server, aktiv, modell))
     }
 
     fn probiere(
+        &mut self,
         start: &LokaleKiStart,
         tag: &str,
         klasse: &str,
         flag: &AtomicBool,
         gpu: &Gpu,
         uhr: &mut super::download::Uhr,
-    ) -> Result<(Self, LokaleKiStart, Modell), &'static str> {
-        let mut server = Self::default();
-        let aktiv = server.starten(start, tag, flag, gpu)?;
+    ) -> Result<(LokaleKiStart, Modell), &'static str> {
+        let aktiv = self.starten(start, tag, flag, gpu)?;
         // Bei Fehlern darf die Kurzprobe keinen zweiten Download innerhalb der Zusage starten.
-        let modus = if let Some(ergebnis) = gpu.vorab(|| uhr.holen(&aktiv, Some(klasse), flag)) {
-            ergebnis?;
-            "modellpruefen"
-        } else {
-            "modellpflege"
-        };
+        let bestand = gpu
+            .vorab(|| uhr.holen(&aktiv, Some(klasse), flag))
+            .transpose()?;
         if flag.load(Ordering::Acquire) {
             return Err("abbruch");
         }
-        // Nach einem Versions- oder Modellwechsel rechnet die Pflege eine Kurzprobe.
-        let modell = gpu.schritt(Duration::MAX, |rest| {
-            aufrufen_bis(&aktiv, modus, Some(klasse), None, Some(flag), rest)
-        })?;
+        let modell = match bestand {
+            Some(m) if m.feld("modell").is_some() => m,
+            andere => {
+                let modus = if andere.is_some() {
+                    "modellpruefen"
+                } else {
+                    "modellpflege"
+                };
+                gpu.schritt(Duration::MAX, |rest| {
+                    aufrufen_bis(&aktiv, modus, Some(klasse), None, Some(flag), rest)
+                })?
+            }
+        };
         let alias = modell.feld("modell").and_then(Json::text).ok_or("modell")?;
         let quelle = modell.feld("quelle").and_then(Json::text).ok_or("modell")?;
         let digest = modell.feld("digest").and_then(Json::text).ok_or("modell")?;
         gpu.modell(digest)?;
         aufrufen(start, "aktivieren", Some(tag), None, Some(flag))?;
         Ok((
-            server,
             aktiv,
             Modell {
                 alias: alias.to_owned(),
@@ -380,13 +418,23 @@ fn laufzeitwechsel(grund: &str) -> bool {
     !grund.starts_with("leitung")
         && !matches!(
             grund,
-            "abbruch" | "platz" | "port" | "integritaet" | "gpu" | "gpuvorrang" | "rechenzeit"
+            "abbruch"
+                | "platz"
+                | "port"
+                | "integritaet"
+                | "gpu"
+                | "gpuvorrang"
+                | "rechenzeit"
+                | "abbau"
+                | "downloadfrist"
         )
 }
 
 #[test]
 fn gpu_absage_bleibt_beim_ersten_startversuch_erhalten() {
     for fehler in [
+        "abbau",
+        "downloadfrist",
         "leitungspid",
         "leitungspidzeit",
         "leitungszeit",
@@ -400,4 +448,31 @@ fn gpu_absage_bleibt_beim_ersten_startversuch_erhalten() {
         assert!(!laufzeitwechsel(fehler));
     }
     assert!(laufzeitwechsel("installation"));
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn ausgabe_ersetzt_keinen_exitstatus() -> std::io::Result<()> {
+        for (skript, erwartet) in [
+            ("printf ok; exit 1", "programm"),
+            ("exec 1>&-; exec sleep 1", "frist"),
+            ("sleep 1 & exit 0", "frist"),
+        ] {
+            let mut kind = std::process::Command::new("sh")
+                .args(["-c", skript])
+                .stdout(std::process::Stdio::piped())
+                .spawn()?;
+            let frist = if erwartet == "frist" {
+                Duration::from_millis(100)
+            } else {
+                Duration::from_secs(5)
+            };
+            assert_eq!(warten(&mut kind, None, frist), Err(erwartet));
+        }
+        Ok(())
+    }
 }

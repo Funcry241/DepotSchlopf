@@ -45,6 +45,32 @@ struct Verlauf {
     grund: &'static str,
 }
 
+// Nur derselbe Server und dasselbe warme Modell. Zwei zügige, gültige
+// Antworten mit mindestens vergleichbarer Eingabe, dazu Reserve für Streuung.
+#[derive(Default)]
+struct Tempo {
+    zuletzt: Option<(usize, usize, Instant)>,
+    davor: Option<(usize, usize, Instant)>,
+}
+impl Tempo {
+    fn fenster(&self, n: usize, bytes: usize) -> Duration {
+        if [self.davor, self.zuletzt].into_iter().all(|probe| {
+            probe.is_some_and(|(anzahl, umfang, ende)| {
+                n <= anzahl && bytes <= umfang && ende.elapsed() < Duration::from_secs(40)
+            })
+        }) {
+            Duration::from_secs(20)
+        } else {
+            ANFRAGE
+        }
+    }
+    fn messen(&mut self, n: usize, bytes: usize, zeit: Duration, weiter: bool) {
+        self.davor = self.zuletzt;
+        self.zuletzt =
+            (weiter && zeit <= Duration::from_secs(12)).then(|| (n, bytes, Instant::now()));
+    }
+}
+
 impl Auftrag {
     fn schritt(&self, name: &'static str) {
         let mut a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
@@ -63,6 +89,8 @@ impl Auftrag {
         &self,
         paket: &[Beleg],
         letzter: bool,
+        tempo: &mut Tempo,
+        eingabe: &str,
         sparsam: bool,
     ) -> Result<Ergebnis, &'static str> {
         let modus = if sparsam {
@@ -72,10 +100,24 @@ impl Auftrag {
         } else {
             "weiter"
         };
-        let j = self.rechnen(modus, &belege::eingabe(paket), ANFRAGE)?;
-        self.ladezeit(&j);
-        let text = j.feld("antwort").and_then(Json::text).ok_or("format")?;
-        belege::ergebnis(text, paket).ok_or("format")
+        let rest = if !sparsam && self.gpu.verwaltet() {
+            tempo.fenster(paket.len(), eingabe.len())
+        } else {
+            ANFRAGE
+        };
+        let start = Instant::now();
+        let ergebnis = self.rechnen(modus, eingabe, rest).and_then(|j| {
+            self.ladezeit(&j);
+            let text = j.feld("antwort").and_then(Json::text).ok_or("format")?;
+            belege::ergebnis(text, paket).ok_or("format")
+        });
+        tempo.messen(
+            paket.len(),
+            eingabe.len(),
+            start.elapsed(),
+            modus == "weiter" && ergebnis.is_ok(),
+        );
+        ergebnis
     }
 
     /// Einziger Weg zu einer Modellberechnung nach der Vorbereitung.
@@ -191,6 +233,7 @@ impl Auftrag {
 
     fn analysieren(&self, start: Instant, v: &mut Verlauf) {
         let mut breite = if v.sparsam { SPARSAM_PAKET } else { JE_PAKET };
+        let mut tempo = Tempo::default();
         let mut transport_wiederholt = false;
         for index in 0..PAKETE {
             if v.bearbeitet == self.vorlage.offen.len() {
@@ -207,13 +250,13 @@ impl Auftrag {
             let Some(offen) = self.vorlage.offen.get(v.bearbeitet..) else {
                 return;
             };
-            let n = breitengrenze(offen, breite, v.sparsam);
+            let (n, eingabe) = breitengrenze(offen, breite, v.sparsam);
             let Some(paket) = offen.get(..n).filter(|p| !p.is_empty()) else {
                 return;
             };
             self.schritt("Belegpaket auswerten");
             let beginn = Instant::now();
-            let antwort = self.auswerten(paket, n == offen.len(), v.sparsam);
+            let antwort = self.auswerten(paket, n == offen.len(), &mut tempo, &eingabe, v.sparsam);
             match antwort {
                 Err("speicher") if !v.sparsam => {
                     v.sparsam = true;
@@ -495,19 +538,33 @@ fn modellklasse(frei_mib: u64) -> Option<&'static str> {
     }
 }
 
-fn breitengrenze(offen: &[Beleg], breite: usize, sparsam: bool) -> usize {
+fn breitengrenze(offen: &[Beleg], breite: usize, sparsam: bool) -> (usize, String) {
     let grenze = if sparsam { 2800 } else { 5800 };
     let mut n = offen.len().min(breite);
-    while n > 1
-        && offen
-            .get(..n)
-            .is_some_and(|p| belege::eingabe(p).len() > grenze)
-    {
+    loop {
+        let eingabe = belege::eingabe(offen.get(..n).unwrap_or_default());
+        if n <= 1 || eingabe.len() <= grenze {
+            return (n, eingabe);
+        }
         n = n.saturating_sub(1);
     }
-    n
 }
 
+#[test]
+fn kurz_nur_nach_zwei_passenden_warmen_paketen() {
+    let mut t = Tempo::default();
+    let s = Duration::from_secs;
+    t.messen(8, 900, s(10), true);
+    assert_eq!(t.fenster(8, 900), ANFRAGE);
+    t.messen(8, 1000, s(12), true);
+    assert_eq!(t.fenster(8, 900), s(20));
+    assert_eq!(t.fenster(9, 900), ANFRAGE);
+    assert_eq!(t.fenster(8, 901), ANFRAGE);
+    t.messen(8, 1000, s(13), true);
+    assert_eq!(t.fenster(1, 100), ANFRAGE);
+    t.messen(8, 1000, s(1), false);
+    assert_eq!(t.fenster(1, 100), ANFRAGE);
+}
 #[cfg(test)]
 #[test]
 fn gpu_grenzen_verhindern_start_bei_knappem_vram() {

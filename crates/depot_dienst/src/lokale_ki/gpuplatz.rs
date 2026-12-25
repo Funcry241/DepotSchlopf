@@ -6,13 +6,66 @@ use super::{
 };
 use depot_kern::modelle::{LOKAL_GROSS, LOKAL_KLEIN};
 use std::cell::{Cell, RefCell};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Darunter lohnt kein Schritt, weil das Modell womöglich erst laden muss.
 const MINDESTENS: Duration = Duration::from_secs(30);
 
+// Unabhängig vom Windows-Prozess: dieselbe Warteschlangenkennung bei jedem Lauf.
+const PROJEKT: u64 = u64::from_be_bytes(*b"DepotSch");
+
+#[derive(Debug, Default)]
+struct Protokoll {
+    platz: Cell<Duration>,
+    pid: Cell<Duration>,
+    zeit: Cell<Duration>,
+    ende: Cell<Duration>,
+    antwort: Cell<Duration>,
+    anzahl: Cell<usize>,
+    phase: Cell<&'static str>,
+    fehler: Cell<Option<(&'static str, &'static str)>>,
+}
+impl Protokoll {
+    fn messen<T>(
+        &self,
+        phase: &'static str,
+        dauer: &Cell<Duration>,
+        arbeit: impl FnOnce() -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
+        if let Some((_, grund)) = self.fehler.get() {
+            return Err(grund);
+        }
+        let start = Instant::now();
+        let ergebnis = arbeit();
+        dauer.set(dauer.get().saturating_add(start.elapsed()));
+        match &ergebnis {
+            Ok(_) => self.phase.set(phase),
+            Err(e) => self.fehler.set(Some((phase, e))),
+        }
+        ergebnis
+    }
+    fn text(&self) -> String {
+        let phase = self.phase.get();
+        let phase = if phase.is_empty() { "keine" } else { phase };
+        let fehler = self
+            .fehler
+            .get()
+            .map(|(p, g)| format!(" Erster Fehler {p} ({g})."))
+            .unwrap_or_default();
+        format!(
+            " Zuletzt bestätigt {phase}.{fehler} Summen in µs · anfragen {} · besitzer {} · rechnen {} · fertig {} · Modellantworten {} in {} µs.",
+            self.platz.get().as_micros(),
+            self.pid.get().as_micros(),
+            self.zeit.get().as_micros(),
+            self.ende.get().as_micros(),
+            self.anzahl.get(),
+            self.antwort.get().as_micros()
+        )
+    }
+}
 #[derive(Debug, Default)]
 pub(super) struct Gpu {
+    log: Protokoll,
     platz: RefCell<Option<Platz>>,
     modell: Cell<u64>,
     offen: Cell<bool>,
@@ -40,7 +93,11 @@ impl Gpu {
             self.ohne_dienst = true;
             return Ok(None);
         };
-        self.uebernehmen(Platz::anfragen(heim.as_ref(), &[GROSS_MIB, KLEIN_MIB]))
+        let start = Instant::now();
+        let ziel = kennung(LOKAL_GROSS.1).ok_or("modell")?;
+        let platz = Platz::anfragen_fuer(heim.as_ref(), &[GROSS_MIB, KLEIN_MIB], ziel, PROJEKT);
+        self.log.platz.set(start.elapsed());
+        self.uebernehmen(platz)
     }
 
     fn uebernehmen(
@@ -53,8 +110,13 @@ impl Gpu {
                 self.ohne_dienst = true;
                 return Ok(None);
             }
-            Err(e) => return Err(grund(e, "leitungsplatz", "leitungsplatzzeit")),
+            Err(e) => {
+                let code = grund(e, "leitungsplatz", "leitungsplatzzeit");
+                self.log.fehler.set(Some(("anfragen", code)));
+                return Err(code);
+            }
         };
+        self.log.phase.set("anfragen");
         let (klasse, digest) = if platz.wahl == 0 {
             ("gross", LOKAL_GROSS.1)
         } else {
@@ -86,14 +148,19 @@ impl Gpu {
                 self.offen.set(false);
                 self.besitzer_ok.set(false);
                 self.zeit_ok.set(false);
-                p.besitzer(pid.ok_or("installation")?)
-                    .map_err(|e| grund(e, "leitungspid", "leitungspidzeit"))?;
+                self.log.messen("besitzer", &self.log.pid, || {
+                    p.besitzer(pid.ok_or("installation")?)
+                        .map_err(|e| grund(e, "leitungspid", "leitungspidzeit"))
+                })?;
                 self.besitzer_ok.set(true);
                 Ok(())
             }
         }
     }
 
+    pub fn verwaltet(&self) -> bool {
+        self.platz.borrow().is_some()
+    }
     pub fn offen(&self) -> bool {
         self.offen.get()
     }
@@ -103,10 +170,16 @@ impl Gpu {
         if let Some(p) = self.platz.borrow_mut().as_mut()
             && self.offen.replace(false)
         {
-            p.fertig()
-                .map_err(|e| grund(e, "leitungsende", "leitungsendezeit"))?;
+            self.quittung(p)?;
         }
         Ok(())
+    }
+
+    fn quittung(&self, p: &mut Platz) -> Result<Duration, &'static str> {
+        self.log.messen("fertig", &self.log.ende, || {
+            p.fertig()
+                .map_err(|e| grund(e, "leitungsende", "leitungsendezeit"))
+        })
     }
 
     pub fn pause(&self) -> Duration {
@@ -114,13 +187,23 @@ impl Gpu {
     }
 
     pub fn beleg(&self) -> String {
-        match self.nachweis.get() {
+        let mut text = match self
+            .nachweis
+            .get()
+            .filter(|_| self.log.fehler.get().is_none() && !self.offen.get())
+        {
             Some(d) => format!(
                 " GPUSchlopf · anfragen, besitzer, rechnen, fertig bestätigt · Ollama-Antwort · {} ms gemessen.",
                 d.as_millis()
             ),
             None if self.ohne_dienst => {
-                " GPUSchlopf nicht erreichbar · lokaler Betrieb ohne Zusage.".into()
+                format!(
+                    " GPUSchlopf nicht erreichbar · lokaler Betrieb ohne Zusage. Anfrage {} µs.",
+                    self.log.platz.get().as_micros()
+                )
+            }
+            None if self.nachweis.get().is_some() => {
+                " GPUSchlopf · frühere Analyse bestätigt, Folgeschritt unvollständig.".into()
             }
             None if self.zeit_ok.get() => {
                 " GPUSchlopf · Rechenzeit zugesagt, keine quittierte Analyse.".into()
@@ -132,7 +215,11 @@ impl Gpu {
                 " GPUSchlopf · Speicher zugesagt, Ollama nicht angemeldet.".into()
             }
             None => String::new(),
+        };
+        if !self.log.phase.get().is_empty() || self.log.fehler.get().is_some() {
+            text.push_str(&self.log.text());
         }
+        text
     }
 
     pub fn analyse<T>(
@@ -165,20 +252,33 @@ impl Gpu {
         if !self.besitzer_ok.get() {
             return Err("leitungspid");
         }
+        if self.offen.get() {
+            return Err("leitung");
+        }
         let minimum = rest.min(MINDESTENS);
-        let zeit = p.rechnen(self.modell.get(), rest, minimum).map_err(|e| {
-            if let Absage::Pause(d) = e {
-                self.pause.set(self.pause.get().max(d));
-            }
-            grund(e, "leitungszeit", "leitungswarte")
+        let zeit = self.log.messen("rechnen", &self.log.zeit, || {
+            p.rechnen(self.modell.get(), rest, minimum).map_err(|e| {
+                if let Absage::Pause(d) = e {
+                    self.pause.set(self.pause.get().max(d));
+                }
+                grund(e, "leitungszeit", "leitungswarte")
+            })
         })?;
         if zeit.is_zero() || zeit > rest || zeit < minimum {
-            let _ = p.fertig();
+            let _ = self.quittung(p);
+            self.log.fehler.set(Some(("rechnen", "leitungszeit")));
             return Err("leitungszeit");
         }
         self.zeit_ok.set(true);
         self.offen.set(true);
+        let start = Instant::now();
         let ergebnis = rechnen(zeit);
+        if analyse && ergebnis.is_ok() {
+            self.log.anzahl.set(self.log.anzahl.get().saturating_add(1));
+            self.log
+                .antwort
+                .set(self.log.antwort.get().saturating_add(start.elapsed()));
+        }
         // Bei Frist oder Abbruch kann Ollama noch rechnen. Dann bleibt der Schritt offen.
         if matches!(
             ergebnis,
@@ -186,12 +286,9 @@ impl Gpu {
         ) {
             self.offen.set(false);
             // Eine Modellpflege, ein Abbruch oder eine verlorene Quittung ist kein Beleg.
-            let quittung = p.fertig();
-            if ergebnis.is_ok() {
-                let dauer = quittung.map_err(|e| grund(e, "leitungsende", "leitungsendezeit"))?;
-                if analyse {
-                    self.nachweis.set(Some(dauer));
-                }
+            let dauer = self.quittung(p)?;
+            if analyse && ergebnis.is_ok() {
+                self.nachweis.set(Some(dauer));
             }
         }
         ergebnis
@@ -327,6 +424,53 @@ mod tests {
             );
             assert!(!g.beleg().contains("fertig bestätigt"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn kurze_zusage_nutzt_tatsaechliches_modell_und_keine_doppelte_buchung()
+    -> Result<(), &'static str> {
+        let kurz = [0, 20_000, 0, 0, 0, 0, 0, 0];
+        let (g, _, rahmen) = gpu(KLEIN, &[JA, kurz, JA, kurz])?;
+        g.besitzer(Some(42))?;
+        let d = Duration::from_secs(20);
+        assert_eq!(g.analyse(d, Ok), Ok(d));
+        assert!(g.beleg().contains("fertig bestätigt"));
+        assert_eq!(g.analyse(d, Ok), Err("leitungsendezeit"));
+        assert_eq!(g.analyse(d, Ok), Err("leitungsendezeit"));
+        let text = g.beleg();
+        assert!(text.contains("Modellantworten 2") && text.contains("Erster Fehler fertig"));
+        assert!(!text.contains("fertig bestätigt"));
+        let mut arten = Vec::new();
+        for r in rahmen.try_iter() {
+            let op = r.first().copied().ok_or("rahmen")?;
+            arten.push(op);
+            if op == 12 {
+                let wort = |a, b| {
+                    r.get(a..b)
+                        .and_then(|v| v.try_into().ok())
+                        .map(u64::from_le_bytes)
+                };
+                assert_eq!(wort(8, 16), kennung(LOKAL_KLEIN.1));
+                assert_eq!(wort(16, 24), Some(20_000));
+                assert_eq!(wort(24, 32), Some(20_000));
+            }
+        }
+        assert_eq!(arten, [0, 10, 11, 12, 13, 12, 13]);
+        Ok(())
+    }
+
+    #[test]
+    fn keine_wiederholung_nach_verlorener_freigabe_bei_formatfehler() -> Result<(), &'static str> {
+        let (g, _, rahmen) = gpu(KLEIN, &[JA, [0, 40_000, 0, 0, 0, 0, 0, 0]])?;
+        g.besitzer(Some(42))?;
+        let d = Duration::from_secs(92);
+        assert_eq!(
+            g.analyse(d, |_| Err::<(), _>("format")),
+            Err("leitungsendezeit")
+        );
+        assert_eq!(g.analyse(d, Ok), Err("leitungsendezeit"));
+        assert_eq!(rahmen.try_iter().count(), 5);
         Ok(())
     }
 
