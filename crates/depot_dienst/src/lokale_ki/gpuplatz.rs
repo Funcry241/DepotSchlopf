@@ -8,8 +8,6 @@ use depot_kern::modelle::{LOKAL_GROSS, LOKAL_KLEIN};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
-/// Rechenzeit, die GPUSchlopf einem Modell je zehn Minuten gibt.
-const HOECHSTENS: Duration = Duration::from_secs(180);
 /// Darunter lohnt kein Schritt, weil das Modell womöglich erst laden muss.
 const MINDESTENS: Duration = Duration::from_secs(30);
 
@@ -18,6 +16,9 @@ pub(super) struct Gpu {
     platz: RefCell<Option<Platz>>,
     modell: Cell<u64>,
     offen: Cell<bool>,
+    besitzer_ok: Cell<bool>,
+    nachweis: Cell<Option<Duration>>,
+    pause: Cell<Duration>,
 }
 
 fn grund(a: Absage) -> &'static str {
@@ -70,7 +71,10 @@ impl Gpu {
             Some(p) => {
                 // Ein zweiter Startversuch beginnt mit einem neuen Prozess.
                 self.offen.set(false);
-                p.besitzer(pid.ok_or("installation")?).map_err(grund)
+                self.besitzer_ok.set(false);
+                p.besitzer(pid.ok_or("installation")?).map_err(grund)?;
+                self.besitzer_ok.set(true);
+                Ok(())
             }
         }
     }
@@ -89,20 +93,58 @@ impl Gpu {
         Ok(())
     }
 
+    pub fn pause(&self) -> Duration {
+        self.pause.get()
+    }
+
+    pub fn beleg(&self) -> String {
+        match self.nachweis.get() {
+            Some(d) => format!(
+                " GPUSchlopf · anfragen, besitzer, rechnen, fertig bestätigt · Ollama-Antwort · {} ms gemessen.",
+                d.as_millis()
+            ),
+            None => String::new(),
+        }
+    }
+
+    pub fn analyse<T>(
+        &self,
+        rest: Duration,
+        rechnen: impl FnOnce(Duration) -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
+        self.ausfuehren(rest, true, rechnen)
+    }
+
     /// Führt einen Schritt höchstens für die gewährte Zeit aus.
     pub fn schritt<T>(
         &self,
         rest: Duration,
         rechnen: impl FnOnce(Duration) -> Result<T, &'static str>,
     ) -> Result<T, &'static str> {
+        self.ausfuehren(rest, false, rechnen)
+    }
+
+    fn ausfuehren<T>(
+        &self,
+        rest: Duration,
+        analyse: bool,
+        rechnen: impl FnOnce(Duration) -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
         let mut platz = self.platz.borrow_mut();
         let Some(p) = platz.as_mut() else {
             return rechnen(rest);
         };
-        let wunsch = rest.min(HOECHSTENS);
-        let zeit = p
-            .rechnen(self.modell.get(), wunsch, wunsch.min(MINDESTENS))
-            .map_err(grund)?;
+        let minimum = rest.min(MINDESTENS);
+        let zeit = p.rechnen(self.modell.get(), rest, minimum).map_err(|e| {
+            if let Absage::Pause(d) = e {
+                self.pause.set(self.pause.get().max(d));
+            }
+            grund(e)
+        })?;
+        if zeit.is_zero() || zeit > rest || zeit < minimum {
+            let _ = p.fertig();
+            return Err("leitung");
+        }
         self.offen.set(true);
         let ergebnis = rechnen(zeit);
         // Bei Frist oder Abbruch kann Ollama noch rechnen. Dann bleibt der Schritt offen.
@@ -111,8 +153,14 @@ impl Gpu {
             Ok(_) | Err("format" | "kontext" | "speicher" | "modell")
         ) {
             self.offen.set(false);
-            // Das Ergebnis liegt vor. Einen Ausfall meldet erst der nächste Schritt.
-            let _ = p.fertig();
+            // Eine Modellpflege, ein Abbruch oder eine verlorene Quittung ist kein Beleg.
+            if let Ok(dauer) = p.fertig()
+                && analyse
+                && ergebnis.is_ok()
+                && self.besitzer_ok.get()
+            {
+                self.nachweis.set(Some(dauer));
+            }
         }
         ergebnis
     }
@@ -153,6 +201,9 @@ mod tests {
         let zusage = g.uebernehmen(Platz::ueber(
             Attrappe(skript.into_iter(), senden),
             &[GROSS_MIB, KLEIN_MIB],
+            0,
+            0,
+            0,
         ))?;
         Ok((g, zusage, rahmen))
     }
@@ -179,6 +230,8 @@ mod tests {
         assert!(!g.offen());
         let aus = g.schritt(Duration::from_secs(92), |_| Err::<(), _>("nie gestartet"));
         assert_eq!(aus, Err("rechenzeit"));
+        assert_eq!(g.pause(), Duration::from_secs(9));
+        assert!(g.beleg().is_empty());
         let arten: Vec<_> = rahmen
             .try_iter()
             .filter_map(|b| b.first().copied())
@@ -198,6 +251,41 @@ mod tests {
         let (g, _, _) = gpu(KLEIN, &[JA])?;
         g.besitzer(Some(42))?;
         assert_eq!(g.schritt(Duration::MAX, Ok), Err("leitung"));
+        Ok(())
+    }
+
+    #[test]
+    fn nur_quittierte_analyse_belegt_den_lauf() -> Result<(), &'static str> {
+        let zeit = [0, 40_000, 0, 0, 0, 0, 0, 0];
+        let quittung = [0, 1234, 0, 0, 0, 0, 0, 0];
+        let (g, _, _) = gpu(KLEIN, &[JA, zeit, quittung, zeit, quittung])?;
+        g.besitzer(Some(42))?;
+        let rest = Duration::from_secs(270);
+        g.schritt(rest, Ok)?;
+        assert!(g.beleg().is_empty());
+        assert_eq!(g.analyse(rest, Ok)?, Duration::from_secs(40));
+        assert!(g.beleg().contains("1234 ms"));
+        let (g, _, _) = gpu(KLEIN, &[JA, zeit])?;
+        g.besitzer(Some(42))?;
+        g.analyse(rest, Ok)?;
+        assert!(g.beleg().is_empty());
+        let g = Gpu::default();
+        g.analyse(rest, Ok)?;
+        assert!(g.beleg().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn falsche_auswahl_und_zeit_abweisen() -> Result<(), &'static str> {
+        let mut falsch = KLEIN;
+        falsch[3] = 2;
+        assert_eq!(gpu(falsch, &[]).err(), Some("leitung"));
+        for ms in [0, 29_999, 92_001] {
+            let (g, _, _) = gpu(KLEIN, &[JA, [0, ms, 0, 0, 0, 0, 0, 0], JA])?;
+            g.besitzer(Some(42))?;
+            assert_eq!(g.analyse(Duration::from_secs(92), Ok), Err("leitung"));
+            assert!(g.beleg().is_empty());
+        }
         Ok(())
     }
 }

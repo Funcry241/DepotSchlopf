@@ -299,10 +299,9 @@ fn besetzte_leitung_kurz_wiederholen() {
     let ok = oeffnen(|| {
         n += 1;
         if n < 3 {
-            Err(besetzt())
-        } else {
-            Ok(n)
+            return Err(besetzt());
         }
+        Ok(n)
     });
     assert_eq!(ok, Some(3));
     // Dauerhaft besetzt oder ein anderer Fehler: kein Dienst.

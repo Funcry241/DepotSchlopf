@@ -89,15 +89,23 @@ impl Auftrag {
             // Der vorige Schritt brach ab. Erst die Entladung belegt seinen Stillstand.
             self.versuch_vorbereiten()?;
         }
-        self.gpu.schritt(rest, |rest| {
-            ollama::aufrufen_bis(
+        self.gpu.analyse(rest, |rest| {
+            let antwort = ollama::aufrufen_bis(
                 &self.start,
                 modus,
                 Some(&self.alias),
                 Some(eingabe),
                 Some(&self.abbruch),
                 rest,
-            )
+            )?;
+            if antwort
+                .feld("antwort")
+                .and_then(Json::text)
+                .is_none_or(|t| t.trim().is_empty())
+            {
+                return Err("format");
+            }
+            Ok(antwort)
         })
     }
 
@@ -380,6 +388,15 @@ impl Auftrag {
         if let Some(mut steuerung) = Steuerung::laden(&self.daten) {
             // Auch nach Fehler, Abbruch oder Umschalten bleibt die Reservierung gültig.
             steuerung.sperre_bis = steuerung.sperre_bis.max(self.steuerung.sperre_bis);
+            let pause = self.gpu.pause();
+            if !pause.is_zero() {
+                let sekunden = dauer.saturating_add(pause).as_millis().div_ceil(1000);
+                let bis = self
+                    .zeit
+                    .sekunden()
+                    .saturating_add(i64::try_from(sekunden).unwrap_or(i64::MAX));
+                steuerung.sperre_bis = steuerung.sperre_bis.max(bis);
+            }
             steuerung.sparsam = v.sparsam;
             if !verschoben {
                 steuerung.abend = self.abend.or(steuerung.abend);
@@ -414,8 +431,9 @@ impl Auftrag {
         } else {
             ""
         };
+        let beleg = self.gpu.beleg();
         let text = format!(
-            "{} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{fehler}{hinweis}",
+            "{} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{fehler}{hinweis}{beleg}",
             fehlertext(grund),
             a.schritt,
             v.erfolgreich,
