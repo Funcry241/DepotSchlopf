@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use depot_kern::json::{self, Json};
 
+use super::gpuplatz::Gpu;
 use crate::werkbank::LokaleKiStart;
 
 pub(super) fn befehl(
@@ -233,6 +234,7 @@ impl Server {
         start: &LokaleKiStart,
         klasse: &str,
         flag: &AtomicBool,
+        gpu: &Gpu,
     ) -> Result<(Self, LokaleKiStart, Modell), &'static str> {
         let versionen = aufrufen(start, "laufzeit", None, None, Some(flag))?;
         let zuerst = versionen
@@ -243,12 +245,12 @@ impl Server {
             .feld("rueckfall")
             .and_then(Json::text)
             .filter(|v| !v.is_empty() && *v != zuerst);
-        let mut versuch = Self::probiere(start, zuerst, klasse, flag);
+        let mut versuch = Self::probiere(start, zuerst, klasse, flag, gpu);
         if matches!(versuch, Err(e) if !matches!(e, "abbruch" | "platz" | "port" | "integritaet"))
             && let Some(fallback) = fallback
             && !flag.load(Ordering::Acquire)
         {
-            versuch = Self::probiere(start, fallback, klasse, flag);
+            versuch = Self::probiere(start, fallback, klasse, flag, gpu);
         }
         versuch
     }
@@ -258,12 +260,19 @@ impl Server {
         tag: &str,
         klasse: &str,
         flag: &AtomicBool,
+        gpu: &Gpu,
     ) -> Result<(Self, LokaleKiStart, Modell), &'static str> {
         let mut server = Self::default();
         let aktiv = server.starten(start, tag, flag)?;
-        let modell = aufrufen(&aktiv, "modellpflege", Some(klasse), None, Some(flag))?;
+        gpu.besitzer(aktiv.pid)?;
+        // Nach einem Versions- oder Modellwechsel rechnet die Pflege eine Kurzprobe.
+        let modell = gpu.schritt(Duration::MAX, |rest| {
+            aufrufen_bis(&aktiv, "modellpflege", Some(klasse), None, Some(flag), rest)
+        })?;
         let alias = modell.feld("modell").and_then(Json::text).ok_or("modell")?;
         let quelle = modell.feld("quelle").and_then(Json::text).ok_or("modell")?;
+        let digest = modell.feld("digest").and_then(Json::text).ok_or("modell")?;
+        gpu.modell(digest)?;
         aufrufen(start, "aktivieren", Some(tag), None, Some(flag))?;
         Ok((
             server,

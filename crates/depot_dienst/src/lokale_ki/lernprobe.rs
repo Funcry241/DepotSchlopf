@@ -109,7 +109,7 @@ pub(super) fn abends(a: &Auftrag, seit: Instant, bis: std::time::Duration) -> Op
     }
     let e = erstfrage(&a.daten, tag, ab)?;
     let lage = e.frage.as_deref()?;
-    let lokal = |modus, eingabe: Option<&str>| {
+    let lokal = |modus| {
         if seit.elapsed() >= bis || a.abbruch.load(Ordering::Acquire) || aktiv(&a.daten) != Some(ab)
         {
             return None;
@@ -118,13 +118,13 @@ pub(super) fn abends(a: &Auftrag, seit: Instant, bis: std::time::Duration) -> Op
             &a.start,
             modus,
             Some(&a.alias),
-            eingabe,
+            None,
             Some(&a.abbruch),
             bis.saturating_sub(seit.elapsed()),
         )
         .ok()
     };
-    let modell = lokal("lernmodell", None)?;
+    let modell = lokal("lernmodell")?;
     let id = modell.feld("digest")?.text()?;
     if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -146,7 +146,12 @@ pub(super) fn abends(a: &Auftrag, seit: Instant, bis: std::time::Duration) -> Op
             zitiere(kern),
             zitiere(daten)
         );
-        let j = lokal("lernfrage", Some(&eingabe))?;
+        if seit.elapsed() >= bis || aktiv(&a.daten) != Some(ab) {
+            return None;
+        }
+        let j = a
+            .rechnen("lernfrage", &eingabe, bis.saturating_sub(seit.elapsed()))
+            .ok()?;
         a.ladezeit(&j);
         let aus = auswahl(j.feld("antwort")?.text()?, daten)?;
         Some((j.feld("digest")?.text()?.to_owned(), aus))

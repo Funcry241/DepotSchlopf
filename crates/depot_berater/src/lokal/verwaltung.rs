@@ -3,20 +3,13 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use depot_kern::json::{self, Json, zitiere};
+use depot_kern::modelle::{LOKAL_GROSS as GROSS, LOKAL_KLEIN as KLEIN};
 
 #[cfg(any(windows, test))]
 mod windows;
 
 const AKTUELL: &str = "laufzeit";
 const VORHER: &str = "vorige-laufzeit";
-const GROSS: (&str, &str) = (
-    "qwen3.6:27b-q4_K_M",
-    "3a40c32f1450b8380412898385b0e00df5d6d2d801dd192ca1acb7e735cd050e",
-);
-const KLEIN: (&str, &str) = (
-    "qwen3:8b-q4_K_M",
-    "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41",
-);
 const ALIAS_A: &str = "depotschlopf-analyse:a";
 const ALIAS_B: &str = "depotschlopf-analyse:b";
 
@@ -242,7 +235,7 @@ pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str>
         if bekannte_laufzeit(daten, AKTUELL).as_deref() != Some(tag.as_str()) {
             kurzprobe(modell.alias)?;
         }
-        return Ok(antwort(modell.alias, quelle));
+        return Ok(antwort(modell.alias, quelle, digest));
     }
     let kandidat = Modellstand {
         alias: if alt.as_ref().is_some_and(|m| m.alias == ALIAS_A) {
@@ -255,13 +248,13 @@ pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str>
         quelle,
     };
     match modell_bereitstellen(daten, &kandidat) {
-        Ok(()) => Ok(antwort(kandidat.alias, quelle)),
+        Ok(()) => Ok(antwort(kandidat.alias, quelle, digest)),
         Err(fehler) => {
             if let Some(modell) = alt
                 && (klasse == "gross" || modell.klasse == "klein")
             {
                 kurzprobe(modell.alias)?;
-                Ok(antwort(modell.alias, modell.quelle))
+                Ok(antwort(modell.alias, modell.quelle, modell.digest))
             } else {
                 Err(fehler)
             }
@@ -269,12 +262,13 @@ pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str>
     }
 }
 
-fn antwort(alias: &str, quelle: &str) -> String {
+fn antwort(alias: &str, quelle: &str, digest: &str) -> String {
     format!(
-        r#"{{"modell":{},"quelle":{},"gross":{}}}"#,
+        r#"{{"modell":{},"quelle":{},"gross":{},"digest":{}}}"#,
         zitiere(alias),
         zitiere(quelle),
-        quelle == GROSS.0
+        quelle == GROSS.0,
+        zitiere(digest)
     )
 }
 
