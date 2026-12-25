@@ -559,6 +559,16 @@ fn gemeinsamer_zusatz(
     html
 }
 
+fn abgelehnte_updates(d: &Dienst) -> Result<Vec<String>, String> {
+    werkbank::lies_falls_da(&rueckfall::abgelehnt_pfad(&d.wurzel)).map(|t| {
+        t.unwrap_or_default()
+            .lines()
+            .map(|z| rueckfall::kurz(z.trim()).to_string())
+            .filter(|z| !z.is_empty())
+            .collect()
+    })
+}
+
 fn einrichtungsseite(
     d: &Dienst,
     u: &dyn Umwelt,
@@ -612,13 +622,7 @@ fn einrichtungsseite(
         },
         wurzel: d.wurzel.display().to_string(),
         grenzen: grenzwerte(),
-        abgelehnt: werkbank::lies_falls_da(&rueckfall::abgelehnt_pfad(&d.wurzel)).map(|t| {
-            t.unwrap_or_default()
-                .lines()
-                .map(|z| rueckfall::kurz(z.trim()).to_string())
-                .filter(|z| !z.is_empty())
-                .collect()
-        }),
+        abgelehnt: abgelehnte_updates(d),
     };
     let gemini_schluessel = u.schluessel(Wer::Gemini);
     let gemini_stand = if gemini_schluessel == Hinterlegt::Unbekannt {
