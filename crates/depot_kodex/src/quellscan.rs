@@ -1199,13 +1199,11 @@ mod start_tests {
         assert!(pruefe_starts(super::GPU_START, start).is_empty());
         assert!(pruefe_starts(super::GPU_START, "Command::new(exe);").is_empty());
         assert!(!pruefe_starts("depot_dienst/src/lokale_ki/gpuplatz.rs", start).is_empty());
-        assert!(!pruefe_starts(super::GPU_START, "Command::new(exe); Command::new(exe);").is_empty());
         assert!(
-            !pruefe_starts(
-                super::GPU_START,
-                &format!("{start}Command::new(\"git\");")
-            )
-            .is_empty()
+            !pruefe_starts(super::GPU_START, "Command::new(exe); Command::new(exe);").is_empty()
+        );
+        assert!(
+            !pruefe_starts(super::GPU_START, &format!("{start}Command::new(\"git\");")).is_empty()
         );
     }
 
