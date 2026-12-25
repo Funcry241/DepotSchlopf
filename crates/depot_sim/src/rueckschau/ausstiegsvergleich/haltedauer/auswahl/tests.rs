@@ -13,12 +13,15 @@ fn kurs(tag: Datum, wert: i64) -> Result<Schluss, String> {
 fn rangfenster_und_strenger_trend() -> Result<(), String> {
     let tag = Datum::neu(2020, 1, 2).ok_or("Tag")?;
     let mut spur = Spur {
+        roh: VecDeque::from(vec![kurs(tag, 10_000)?.preis; 251]),
+        summe: Preis::NULL,
         folge: VecDeque::from(vec![kurs(tag, 10_000)?; 251]),
     };
     assert_eq!(spur.signal().trend, Some(false));
     *spur.folge.get_mut(0).ok_or("Jahr")? = kurs(tag, 8_000)?;
     *spur.folge.get_mut(110).ok_or("Lang")? = kurs(tag, 12_500)?;
     *spur.folge.back_mut().ok_or("Ende")? = kurs(tag, 11_000)?;
+    spur.roh = spur.folge.iter().map(|k| k.preis).collect();
     let signal = spur.signal();
     assert_eq!(signal.staerke, [Some(1000), Some(-2000), Some(2500)]);
     assert_eq!(signal.trend, Some(true));
@@ -56,11 +59,11 @@ fn vorabend_entscheidet_bei_gleichstand_und_schnitt() -> Result<(), String> {
     let mut b = Bericht::default();
     let mut wahl = [None; 3];
     for &tag in vorher {
-        wahl = b.signale(&h, tag, &ids, &etf).wahl;
+        wahl = b.signale(&h, tag, &ids, &etf, None).wahl;
     }
     assert_eq!(wahl, [Some(1), None, None]);
     h.schnitt(id, heute);
-    assert_eq!(b.signale(&h, heute, &ids, &etf).wahl, [None; 3]);
+    assert_eq!(b.signale(&h, heute, &ids, &etf, None).wahl, [None; 3]);
     Ok(())
 }
 
@@ -123,11 +126,107 @@ fn xetra_fristen_und_kosten_im_bericht() -> Result<(), String> {
     assert!(!b.auswahl_fehler);
     assert_eq!(b.auswahl.offen, 60);
     let mut text = String::new();
-    b.auswahl.schreiben(&mut text, 10);
+    b.auswahl.schreiben(&mut text, 10, false);
     for n in [231, 111, 1] {
         assert!(text.contains(&format!("| Auswahl gegen EUNL | {n} | +0 | +0 | +0 |")));
     }
     // Bei gleichem Kurs spart der Filter 631 Cent auf 300.000 Cent.
     assert!(text.contains("| Wirkung des Aktienfilters | 1 | +21 | +21 | +21 |"));
+    Ok(())
+}
+
+#[test]
+fn dividenden_abschlag_ist_kein_verlust_und_keine_doppelte_gutschrift() -> Result<(), String> {
+    use depot_kern::dividenden::{Reihe, aktien};
+    let werte = aktien().ok_or("Aktien")?;
+    let w = werte.first().ok_or("Erste Aktie")?;
+    let tage: Vec<_> = handelstage_ab(X, Datum::neu(2020, 1, 1).ok_or("Tag")?)
+        .take(201)
+        .collect();
+    let (&ex, vorher) = tage.split_last().ok_or("Ex")?;
+    let anfang = *vorher.first().ok_or("Start")?;
+    let jetzt = X.schluss(ex).ok_or("Schluss")?;
+    let roh = format!(
+        r#"{{"symbol":"{}","data":[{{"ex_dividend_date":"{anfang}","amount":"2","payment_date":null}},{{"ex_dividend_date":"{ex}","amount":"5","payment_date":null}}]}}"#,
+        w.kuerzel
+    );
+    let r = Reihe::lesen(w, jetzt, &roh).ok_or("Reihe")?;
+    let mut h = Historie::default();
+    let mut spur = Spur::default();
+    let mut vortag = None;
+    for &tag in &tage {
+        let c = if tag == ex {
+            9500
+        } else if tag == anfang {
+            9900
+        } else {
+            10_000
+        };
+        h.kurse
+            .entry(w.isin.clone())
+            .or_default()
+            .insert(tag, kurs(tag, c)?);
+        spur.anhaengen(&h, &w.isin, vortag, tag, r.am(tag));
+        vortag = Some(tag);
+    }
+    let signal = spur.signal();
+    assert_eq!(signal.staerke.first(), Some(&Some(0)));
+    assert_eq!(signal.trend, Some(false));
+    let fenster = tage.get(139..).ok_or("Fenster")?;
+    let grenzen = depot_kern::Grenzen::standard();
+    let ertrag = |reihe| super::super::weg(&h, &w.isin, fenster, jetzt, &grenzen, reihe);
+    let (Some(Verlauf::Fertig([kurz, mittel, lang])), Some(Verlauf::Fertig(mit))) =
+        (ertrag(None), ertrag(Some(&r)))
+    else {
+        return Err("Einstieg".into());
+    };
+    assert_eq!(
+        mit,
+        [
+            kurz,
+            mittel,
+            lang.checked_add(Cent(14_500)).ok_or("Anspruch")?
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn dividenden_export_nur_mit_kompletter_liste_und_unveraenderter_kursreihe() -> Result<(), String> {
+    use depot_kern::dividenden::{Reihe, aktien};
+    let werte = aktien().ok_or("Aktien")?;
+    let tage: Vec<_> = handelstage_ab(X, Datum::neu(2020, 1, 1).ok_or("Tag")?)
+        .take(312)
+        .collect();
+    let start = tage.first().ok_or("Start")?;
+    let ende = tage.last().ok_or("Ende")?;
+    let jetzt = X.schluss(*ende).ok_or("Zeit")?;
+    let mut h = Historie::default();
+    let mut buch = Buch::default();
+    let etf = Isin::neu(PLAN_PAPIER.etf_isin).map_err(|e| format!("{e:?}"))?;
+    for id in werte.iter().map(|w| &w.isin).chain([&etf]) {
+        let preise = h.kurse.entry(id.clone()).or_default();
+        for &tag in &tage {
+            preise.insert(tag, kurs(tag, 10_000)?);
+        }
+    }
+    let mut text = String::new();
+    super::super::gesamtertrag(&mut text, &h, jetzt, &buch);
+    assert!(text.contains("Gesamtvergleich offen"));
+    for w in werte {
+        let roh = format!(
+            r#"{{"symbol":"{}","data":[{{"ex_dividend_date":"{start}","amount":"2","payment_date":null}},{{"ex_dividend_date":"{ende}","amount":"1","payment_date":null}}]}}"#,
+            w.kuerzel
+        );
+        let r = Reihe::lesen(&w, jetzt, &roh).ok_or("Reihe")?;
+        buch.0.insert(w.isin, r);
+    }
+    text.clear();
+    super::super::gesamtertrag(&mut text, &h, jetzt, &buch);
+    // Ein reifer 12−1-Einstieg. Am letzten Tag 29 EUR auf 3.000 EUR.
+    assert!(text.contains("| Auswahl gegen EUNL | 1 | +0 | +0 | +96 |"));
+    text.clear();
+    super::super::bericht(&mut text, &h, jetzt);
+    assert!(text.contains("| Auswahl gegen EUNL | 1 | +0 | +0 | +0 |"));
     Ok(())
 }

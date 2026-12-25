@@ -745,6 +745,16 @@ fn main() -> ExitCode {
         .as_slice()
     {
         [] | ["kurse"] => kurse(&wurzel, &journal, None),
+        ["dividenden"] if !gesperrt(&wurzel) => {
+            match depot_sammler::dividenden::laden(&wurzel.join("daten"), PAUSE) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("[Sammler] Dividenden offen · {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        ["dividenden"] => ExitCode::FAILURE,
         ["kurse", "diagnose"] => kursdiagnose(&wurzel),
         ["kurse", "xetra"] => kurse(&wurzel, &journal, Some(Boerse::Xetra)),
         ["kurse", "nyse"] => kurse(&wurzel, &journal, Some(Boerse::Nyse)),
