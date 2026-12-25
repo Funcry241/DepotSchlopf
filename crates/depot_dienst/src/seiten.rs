@@ -168,7 +168,7 @@ pub(crate) fn auftrag_bestaetigen(
             Ok(kosten) => kosten,
             Err(grund) => {
                 return format!(
-                    "<section><h2>KI-Simulation</h2><p role=\"status\">{}</p><a href=\"/einrichtung#ki-simulation\">Zurück zur KI-Simulation</a></section>",
+                    "<section><h2>KI-Simulation</h2><p role=\"status\">{}</p><a href=\"/neuroschlopf#ki-simulation\">Zurück zur KI-Simulation</a></section>",
                     maskiere(grund)
                 );
             }
@@ -181,7 +181,7 @@ pub(crate) fn auftrag_bestaetigen(
         (
             "KI-Simulation",
             "<p>Dachs und Maus beraten anhand der letzten belegten Kurse. Dabei entstehen keine Orders.</p>".to_owned(),
-            "/einrichtung#ki-simulation",
+            "/neuroschlopf#ki-simulation",
             "Ja, simulieren",
             "Nein, Budget behalten",
             format!("Ich erlaube eine KI-Reservierung bis {kosten} für diesen Lauf."),
@@ -592,7 +592,7 @@ pub fn meldungs_aktion(abfrage: &str) -> (&'static str, &'static str) {
             "/papier/#taetigkeit",
             "Laufende und wartende Aufträge ansehen",
         ),
-        "simulation_bestaetigen" => ("/einrichtung#ki-simulation", "Zur KI-Simulation"),
+        "simulation_bestaetigen" => ("/neuroschlopf#ki-simulation", "Zur KI-Simulation"),
         "updatesuche_eingereiht" => ("#update", "Updatesuche ansehen"),
         "schluessel" | "schluessel_protokoll" | "schluessel_ungueltig" | "schluessel_fehler" => {
             ("/einrichtung#schluessel", "Zugangsdaten prüfen")
@@ -2473,7 +2473,7 @@ pub(crate) fn live_mit_ki(
     s
 }
 
-fn simulationswerkzeug(token: &str, z: &Zustand) -> String {
+pub(crate) fn simulationswerkzeug(token: &str, z: &Zustand) -> String {
     let mut s = String::new();
     s.push_str("<details id=\"ki-simulation\"><summary>KI-Simulation</summary>");
     s.push_str(&auftrag_knopf(
@@ -2483,7 +2483,7 @@ fn simulationswerkzeug(token: &str, z: &Zustand) -> String {
         Art::Simulation.name(),
         false,
     ));
-    s.push_str("<p class=\"leise\">Verbraucht echtes KI-Budget. Keine Orders. Die Erstmeinungen können Szenarien für drei und sechs Monate enthalten. Das kann mehr Token kosten. Die Auswertung steht unter NeuroSchlopf.</p>");
+    s.push_str("<p class=\"leise\">Verbraucht echtes KI-Budget. Keine Orders. Die Erstmeinungen können Szenarien für drei und sechs Monate enthalten. Das kann mehr Token kosten.</p>");
     if let Some(lauf) = z
         .laufend
         .iter()
@@ -2579,6 +2579,7 @@ impl Entwurf {
 /// Was die Einrichtung ueber Gespeichertes weiss.
 #[derive(Clone, Debug)]
 pub struct Einrichtung {
+    pub quellenbelege: String,
     /// Stand je Schluessel aus Anmeldeverwaltung und Anbieterprotokoll.
     /// Versuche heute und in den letzten 24 Stunden.
     pub alpha_kontingent: Option<(usize, usize)>,
@@ -2813,11 +2814,106 @@ fn kurssperre_teil(token: &str, z: &Zustand, e: &Einrichtung, s: &mut String) {
     );
 }
 
+fn abrufplan(z: &Zustand, art: Art, heute: Option<Datum>) -> String {
+    if z.automatik_fehler().is_some() {
+        return "Zeitplan angehalten".into();
+    }
+    if !z.zeitplan.an {
+        return "Zeitplan aus".into();
+    }
+    if art == Art::Nachrichten {
+        return if z.zeitplan.nachrichten_an {
+            format!("Täglich {ZEITFENSTER} · mindestens 90 Minuten Abstand")
+        } else {
+            "Separater Zeitplan aus".into()
+        };
+    }
+    let Some(mut tag) = heute else {
+        return "Datum unklar".into();
+    };
+    for _ in 0..8 {
+        if let Some((u, lauf, _)) = geplante_abrufe(z.zeitplan, &z.erledigt, tag, &z.boersen)
+            .into_iter()
+            .find(|(_, lauf, fertig)| !*fertig && passt_zum_auftrag(art, *lauf))
+        {
+            let ort = if let Art::KurseVon(b) = lauf {
+                format!("{} · ", b.name())
+            } else {
+                String::new()
+            };
+            return format!("{ort}{} ab {}", datum_text(tag), uhrzeit_text(u));
+        }
+        let Some(morgen) = crate::zeitplan::tag_danach(tag) else {
+            break;
+        };
+        tag = morgen;
+    }
+    "Kein Termin in den nächsten acht Tagen".into()
+}
+
+fn abrufstand(s: &mut String, z: &Zustand, art: Art) {
+    let aktuell = aktueller_auftrag(z, art);
+    let laeufe = || {
+        z.verlauf
+            .iter()
+            .chain(&z.zeitstrahl_verlauf.quellen)
+            .filter(|a| passt_zum_auftrag(art, a.art))
+    };
+    let letzter = laeufe().max_by_key(|a| a.start);
+    let licht = match (aktuell, letzter.and_then(|a| a.erfolg)) {
+        (Some((_, status)), _) if status.starts_with("läuft") => "lauf",
+        (Some(_), _) => "blau",
+        (_, Some(true)) => "gut",
+        (_, Some(false)) => "bernstein",
+        _ => "aus",
+    };
+    let _ = write!(
+        s,
+        "<span class=\"glas {licht}\" aria-hidden=\"true\"></span>"
+    );
+    if let Some((lauf, status)) = aktuell {
+        let _ = write!(s, "<strong>{} · {status}</strong>", maskiere(lauf.name()));
+    }
+    if let Some(a) = letzter {
+        if aktuell.is_some() {
+            s.push_str("<br>Zuletzt ");
+        }
+        match a.art {
+            Art::KurseVon(boerse) => {
+                let _ = write!(s, "{} · ", maskiere(boerse.name()));
+            }
+            Art::Kurse => s.push_str("Alle Börsen · "),
+            _ => {}
+        }
+        let (klasse, text) = ergebnis(a, z);
+        let _ = write!(
+            s,
+            "<span class=\"{klasse}\">{text}</span> {}",
+            maskiere(&zeit_text(a.ende.unwrap_or(a.start)))
+        );
+        if a.erfolg != Some(true)
+            && let Some(ok) = laeufe()
+                .filter(|b| b.erfolg == Some(true))
+                .max_by_key(|b| b.start)
+        {
+            let _ = write!(
+                s,
+                "<br>Letzter Erfolg · {} · {}",
+                maskiere(ok.art.name()),
+                maskiere(&zeit_text(ok.ende.unwrap_or(ok.start)))
+            );
+        }
+    } else if aktuell.is_none() {
+        s.push_str("<span class=\"leise\">Kein abgeschlossener Auftrag belegt</span>");
+    }
+}
+
 pub(crate) fn quellen_teil(
     token: &str,
     start: &str,
     z: &Zustand,
     alpha: Option<(usize, usize)>,
+    heute: Option<Datum>,
 ) -> String {
     let mut s = marke(start);
     let _ = write!(
@@ -2826,7 +2922,7 @@ pub(crate) fn quellen_teil(
          <a id=\"quellen-protokolle\" href=\"/papier/#taetigkeit\">Abrufprotokolle</a></div>\
          <p>Der <a id=\"quellen-zeitplan\" href=\"/papier/einrichtung#zeitplan\">Zeitplan</a> ist {}.</p>\
          <div class=\"breit\"><table class=\"quellen-tabelle\">\
-         <thead><tr><th>Quelle</th><th>Abrufstand</th></tr></thead><tbody>",
+         <thead><tr><th>Quelle</th><th>Auftragsstand</th><th>Nächster Plantermin</th></tr></thead><tbody>",
         z.automatik_status()
     );
     let mut knoepfe = String::new();
@@ -2834,44 +2930,38 @@ pub(crate) fn quellen_teil(
         (
             Art::Kurse,
             "Schlusskurse",
-            "Alpha Vantage (Xetra), Tiingo und EZB (US-Börsen)",
+            "Alpha Vantage (Xetra) · Tiingo (USA) · EZB (Wechselkurse)",
         ),
-        (Art::Termine, "Termine", "EZB und Fed"),
+        (
+            Art::Termine,
+            "Termine",
+            "EZB und Fed · US-Quartalstermine (Alpha Vantage) · SEC-Meldungen (optional) · EZB New CISS",
+        ),
         (
             Art::Nachrichten,
             "Schlagzeilen und Ad-hoc-Meldungen",
-            "tagesschau, BBC World und FinanzNachrichten.de",
+            "tagesschau, BBC World und FinanzNachrichten.de · auch beim Kurslauf",
         ),
     ] {
         let _ = write!(
             s,
             "<tr><td><strong>{name}</strong><br><span class=\"leise\">{anbieter}</span></td><td>"
         );
-        let aktuell = aktueller_auftrag(z, art);
-        if let Some((lauf, status)) = aktuell {
-            let _ = write!(s, "<strong>{} · {status}</strong>", maskiere(lauf.name()));
-        }
-        if let Some(a) = z.verlauf.iter().find(|a| passt_zum_auftrag(art, a.art)) {
-            if aktuell.is_some() {
-                s.push_str("<br>Zuletzt ");
-            }
-            match a.art {
-                Art::KurseVon(boerse) => {
-                    let _ = write!(s, "{} · ", maskiere(boerse.name()));
-                }
-                Art::Kurse => s.push_str("Alle Börsen · "),
-                _ => {}
-            }
-            let (klasse, text) = ergebnis(a, z);
+        abrufstand(&mut s, z, art);
+        if art == Art::Termine
+            && let Some(t) = z.zeitstrahl_verlauf.sec_geprueft
+        {
             let _ = write!(
                 s,
-                "<span class=\"{klasse}\">{text}</span> {}",
-                maskiere(&zeit_text(a.start))
+                "<br>SEC-Antworten geprüft · Lauf beendet {}",
+                zeit_text(t)
             );
-        } else if aktuell.is_none() {
-            s.push_str("<span class=\"leise\">Kein Abruf im Verlauf</span>");
         }
-        s.push_str("</td></tr>");
+        let _ = write!(
+            s,
+            "</td><td>{}</td></tr>",
+            maskiere(&abrufplan(z, art, heute))
+        );
         knoepfe.push_str(&auftrag_knopf(token, z, art, art.name(), false));
         if art == Art::Kurse {
             let kontingent = alpha.map_or_else(
@@ -2885,13 +2975,13 @@ pub(crate) fn quellen_teil(
             );
             let _ = write!(
                 s,
-                "<tr><td colspan=\"2\" class=\"leise\">{kontingent}</td></tr>"
+                "<tr><td colspan=\"3\" class=\"leise\">{kontingent}</td></tr>"
             );
         }
     }
     let _ = write!(
         s,
-        "</tbody></table></div><details id=\"quellen-manuell\">\
+        "</tbody></table></div><p class=\"leise\">Der Status gilt für den Auftrag. Einzelne Quellen können ausfallen oder übersprungen werden. €STR wird nur für den Export abgerufen. Dividenden werden von Hand erfasst.</p><details id=\"quellen-manuell\">\
          <summary id=\"quellen-manuell-knopf\">Verbindungstest · Daten manuell abrufen</summary>\
          <p>Jeder Test ruft echte Daten ab und speichert das Ergebnis im Journal. \
          Die Kursquellen brauchen Schlüssel. Termine und Schlagzeilen sind ohne Schlüssel abrufbar. \
@@ -3634,6 +3724,7 @@ pub(crate) fn gemeinsame_einrichtung(
         <div data-teil="/teil/aufgabenliste">{aufgaben}</div>
         <p class="lesefehler">Aufgaben nicht lesbar · Verbindung wird geprüft.</p></div></section>"##
     );
+    let quellentag = update.jetzt.and_then(Zeitpunkt::frankfurt_tag);
     update_teil(token, start, z, e, &mut s, update);
     if !matches!(&e.ki_halt, Ok(None)) {
         kostenschutz_teil(token, e, &mut s);
@@ -3642,8 +3733,9 @@ pub(crate) fn gemeinsame_einrichtung(
     let _ = write!(
         s,
         "<div data-teil=\"/teil/quellen\">{}</div>",
-        quellen_teil(token, start, z, e.alpha_kontingent)
+        quellen_teil(token, start, z, e.alpha_kontingent, quellentag)
     );
+    s.push_str(&e.quellenbelege);
     s.push_str(&e.sec_kontakt);
     schluessel_teil(token, e, &mut s);
     s.push_str("<section id=\"selten\" class=\"einstellungsgruppe\" aria-labelledby=\"selten-titel\"><h2 id=\"selten-titel\">Windows-Start und Werkzeuge</h2>");
@@ -3658,7 +3750,6 @@ pub(crate) fn gemeinsame_einrichtung(
         s.push_str("<div id=\"kurssperre\"></div>");
     }
     s.push_str("</section>");
-    s.push_str(&simulationswerkzeug(token, z));
     s.push_str(zusatz);
     let _ = write!(
         s,
@@ -3741,7 +3832,7 @@ mod speicherleiste_tests {
                 None,
                 "Ja, simulieren",
                 "Nein, Budget behalten",
-                "/einrichtung#ki-simulation",
+                "/neuroschlopf#ki-simulation",
             ),
             (
                 Art::Update,

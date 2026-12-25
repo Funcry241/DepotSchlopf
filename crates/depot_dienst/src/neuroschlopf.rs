@@ -595,6 +595,7 @@ pub(crate) fn seite(
     d: &Dienst,
     aufrufe: &crate::zeitstrahl_ki::Aufrufe,
     jetzt: depot_kern::Zeitpunkt,
+    abfrage: &str,
 ) -> Vec<u8> {
     let tag = jetzt.frankfurt_tag();
     let daten = d.wurzel.join("daten");
@@ -668,6 +669,7 @@ pub(crate) fn seite(
         html.push_str("</details>");
     }
     drop(anzeige);
+    html.push_str(&crate::seiten::simulationswerkzeug(&d.token, &d.sperre()));
     html.push_str(&crate::neuroauftraege::anzeige(d, &daten));
     html.push_str(
         "<p><a href=\"/neuroschlopf/belegpruefung\">Blindbewertung</a> · historische Thesen und Belege von Hand bewerten</p>",
@@ -676,7 +678,7 @@ pub(crate) fn seite(
     let seite = crate::seiten::rahmen(
         "/neuroschlopf",
         None,
-        None,
+        crate::seiten::meldung(abfrage),
         &html,
         d.version.as_deref(),
         (
@@ -1896,6 +1898,7 @@ mod tests {
                 &dienst,
                 &crate::zeitstrahl_ki::Aufrufe::default(),
                 jetzt,
+                "",
             ))
             .map_err(|e| e.to_string())?;
             assert!(html.starts_with("HTTP/1.1 200 "));

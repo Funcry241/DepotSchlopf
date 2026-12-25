@@ -506,8 +506,20 @@ fn manuelle_abrufe_stehen_nur_in_der_geschlossenen_quellenklappe() -> Result<(),
             "geschlossene Klappe",
         )?;
         let (manuell, rest) = some(klappe.split_once("</details>"), "Klappenende")?;
-        assert_eq!(stand.matches("Kein Abruf im Verlauf").count(), 3);
+        assert_eq!(
+            stand.matches("Kein abgeschlossener Auftrag belegt").count(),
+            3
+        );
         assert!(stand.contains("Alpha-Vantage-Anfragen"));
+        for quelle in [
+            "SEC-Meldungen",
+            "New CISS",
+            "€STR",
+            "Dividenden",
+            "Nächster Plantermin",
+        ] {
+            assert!(stand.contains(quelle));
+        }
         assert!(stand.contains("href=\"/papier/#taetigkeit\""));
         assert!(!stand.contains("<form") && !rest.contains("<form"));
         let (hinweise, _) = some(manuell.split_once("<form"), "erstes Formular")?;
@@ -536,7 +548,7 @@ fn quellenbereich_zeigt_den_tatsaechlichen_abruf_und_sein_ergebnis() -> Result<(
     assert!(get(&d, "/teil/journal", t).contains("data-start="));
     let quellen = || get(&d, "/teil/quellen", t);
     assert!(quellen().contains("data-start="));
-    assert!(quellen().contains("Kein Abruf im Verlauf"));
+    assert!(quellen().contains("Kein abgeschlossener Auftrag belegt"));
     let sichtbar = |text: &str| {
         quellen()
             .split_once("<details")
@@ -545,7 +557,12 @@ fn quellenbereich_zeigt_den_tatsaechlichen_abruf_und_sein_ergebnis() -> Result<(
     let xetra = Art::KurseVon(Boerse::Xetra);
     d.einreihen(xetra, Anlass::Hand)?;
     assert!(sichtbar("Kurse Xetra abrufen · wartet"));
-    assert_eq!(quellen().matches("Kein Abruf im Verlauf").count(), 2);
+    assert_eq!(
+        quellen()
+            .matches("Kein abgeschlossener Auftrag belegt")
+            .count(),
+        2
+    );
     assert!(!quellen().contains("name=\"art\" value=\"kurse\""));
     let (nr, kind) = some(d.schritt(t), "Kursabruf")?;
     assert!(sichtbar("Kurse Xetra abrufen · läuft"));
@@ -553,6 +570,29 @@ fn quellenbereich_zeigt_den_tatsaechlichen_abruf_und_sein_ergebnis() -> Result<(
     assert!(sichtbar("Xetra · <span class=\"gut\">erfolgreich</span>"));
     assert!(!quellen().contains("Kurse Xetra abrufen · läuft"));
     assert!(quellen().contains("name=\"art\" value=\"kurse\""));
+    Ok(())
+}
+
+#[test]
+fn quellen_behalten_erfolg_ausserhalb_der_letzten_zwanzig_auftraege() -> Result<(), String> {
+    let wurzel = ordner()?;
+    fs::create_dir_all(wurzel.join("daten")).map_err(|e| e.to_string())?;
+    let mut text =
+        String::from("verlauf-v1;ende;1700000000-1;termine;hand;1700000000;1700000001;ok\n");
+    for nr in 2..=25 {
+        use std::fmt::Write as _;
+        let _ = writeln!(
+            text,
+            "verlauf-v1;ende;1790000000-{nr};termine;hand;1790000000;1790000001;fehler"
+        );
+    }
+    fs::write(depot_dienst::verlauf::pfad(&wurzel), text).map_err(|e| e.to_string())?;
+    for _ in 0..2 {
+        let d = dienst(wurzel.clone(), true);
+        let html = get(&d, "/teil/quellen", donnerstag(12, 0)?);
+        assert!(html.contains("fehlgeschlagen"));
+        assert!(html.contains("Letzter Erfolg · Termine abrufen"));
+    }
     Ok(())
 }
 
@@ -1902,7 +1942,8 @@ fn simulation_verlangt_kostenbestaetigung_und_reiht_doppelklick_nur_einmal_ein()
         .ok_or("Sonntag")?;
     let live = get(&d, "/papier/", t);
     assert!(!live.contains("/bestaetigen?art=simulation"));
-    let werkzeuge = get(&d, "/einrichtung", t);
+    assert!(!get(&d, "/einrichtung", t).contains("/bestaetigen?art=simulation"));
+    let werkzeuge = get(&d, "/neuroschlopf", t);
     assert!(werkzeuge.contains("/bestaetigen?art=simulation"));
     assert!(werkzeuge.contains("aktion simulation-start"));
     assert!(werkzeuge.contains("Verbraucht echtes KI-Budget"));
@@ -1931,7 +1972,7 @@ fn simulation_verlangt_kostenbestaetigung_und_reiht_doppelklick_nur_einmal_ein()
     );
     d.von_hand(Art::Termine, t)?;
     let live = get(&d, "/papier/", t);
-    assert!(get(&d, "/einrichtung", t).contains("KI-Simulation starten · Dienst belegt"));
+    assert!(get(&d, "/neuroschlopf", t).contains("KI-Simulation starten · Dienst belegt"));
     assert!(!live.contains("/bestaetigen?art=simulation"));
     assert!(get(&d, "/bestaetigen?art=simulation", t).contains("m=simulation_belegt"));
     assert!(text(&behandle(&d, &Attrappe::default(), &mit, t)).contains("m=simulation_belegt"));

@@ -33,34 +33,44 @@ pub(crate) fn formular(d: &Dienst, abfrage: &str) -> String {
     };
     format!(
         "<details id=\"sec-kontakt\"{offen}><summary>{titel}</summary>\
-         <p class=\"leise\">Optional. Die SEC erhält den Kontakt bei jedem Abruf. Ohne Kontakt bleibt der Abruf aus.</p>\
-         <form method=\"post\" action=\"/sec-kontakt\" data-aenderungen>\
+         <p class=\"leise\">Optional. Für öffentliche Unternehmensmeldungen erhält die SEC bei jedem Abruf deinen Namen und deine E-Mail-Adresse. Kein Benutzerkonto oder Kennwort nötig. Ohne Kontakt bleibt der Abruf aus.</p>\
+         <form method=\"post\" action=\"/sec-kontakt\" data-aenderungen autocomplete=\"off\">\
          <input type=\"hidden\" name=\"t\" value=\"{token}\">\
-         <label for=\"sec-kontakt-wert\">Name und E-Mail für SEC-Abrufe</label>\
-         <input id=\"sec-kontakt-wert\" type=\"password\" name=\"kontakt\" maxlength=\"200\" autocomplete=\"new-password\" required>\
+         <label>Name oder Organisation<input type=\"text\" name=\"sec_name\" placeholder=\"Erika Muster\" maxlength=\"200\" required></label>\
+         <label>E-Mail-Adresse<input type=\"email\" name=\"sec_mail\" placeholder=\"erika@example.org\" maxlength=\"200\" required></label>\
          <button type=\"submit\">Kontakt speichern</button></form>{deaktivieren}</details>"
     )
 }
 
 pub(crate) fn speichern(d: &Dienst, formular: &[(String, String)]) -> Vec<u8> {
-    let kontakt = match (feld(formular, "aktion"), feld(formular, "kontakt")) {
-        (None, Some(kontakt)) => {
-            let kontakt = kontakt.trim_matches(' ');
-            if !sec_kontakt_gueltig(kontakt) {
+    let kontakt = match (
+        feld(formular, "aktion"),
+        feld(formular, "sec_name"),
+        feld(formular, "sec_mail"),
+    ) {
+        (None, Some(name), Some(mail)) => {
+            let name = name.trim_matches(' ');
+            let mail = mail.trim_matches(' ');
+            let zeile = format!("{name} {mail}");
+            if name.contains('@')
+                || mail.contains(['<', '>'])
+                || mail.chars().any(char::is_whitespace)
+                || !sec_kontakt_gueltig(&zeile)
+            {
                 return crate::seiten::fehler(
                     400,
-                    "Gib Name und E-Mail für SEC in einer Zeile mit höchstens 200 Zeichen ein.",
+                    "Prüfe Name und E-Mail-Adresse. Zusammen sind höchstens 200 Zeichen einschließlich Leerzeichen möglich.",
                 );
             }
-            kontakt
+            zeile
         }
-        (Some("aus"), None) => "",
+        (Some("aus"), None, None) => String::new(),
         _ => return crate::seiten::fehler(400, "Unbekannte Aktion für den SEC-Kontakt."),
     };
 
     let _zustand = d.sperre();
     let pfad = d.wurzel.join("daten").join(DATEI_SEC_KONTAKT);
-    if schreibe_ganz(&pfad, kontakt).is_err() {
+    if schreibe_ganz(&pfad, &kontakt).is_err() {
         let _ = std::fs::remove_file(pfad.with_extension("neu"));
         return crate::seiten::fehler(409, "Der SEC-Kontakt konnte nicht gespeichert werden.");
     }

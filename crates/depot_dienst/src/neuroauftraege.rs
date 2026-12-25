@@ -555,10 +555,23 @@ pub(crate) fn arbeite(d: &Dienst) {
     }
 }
 
-fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand) {
+fn gleiche_frage(a: &NeuroFrage, b: &NeuroFrage) -> bool {
+    a.wer != b.wer
+        && *b
+            == NeuroFrage {
+                wer: b.wer,
+                ..a.clone()
+            }
+}
+
+fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand, paar: Option<&NeuroFrage>) {
     let f = &a.frage;
     let urheber = crate::gespraeche::name(kurz(f.thesen_wer));
-    let antwortet = crate::gespraeche::name(kurz(f.wer));
+    let antwortet = if paar.is_some() {
+        "Dachs und Maus"
+    } else {
+        crate::gespraeche::name(kurz(f.wer))
+    };
     let runde = if f.id.runde() == NeuroRunde::Erstfrage {
         if f.ist_vorpruefung() {
             "Vorprüfung"
@@ -594,7 +607,40 @@ fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand) {
     if let Some(nachfrage) = &f.nachfrage {
         let _ = write!(html, "<p>{}</p>", maskiere(nachfrage));
     }
-    anzeige_antwort(html, f, ki);
+    if let Some(b) = paar {
+        let urteil = |frage: &NeuroFrage| {
+            ki.neurofragen()
+                .iter()
+                .find(|v| v.id == frage.id && v.wer == frage.wer)
+                .and_then(|v| ki.neuroergebnis(v.buchung))
+                .and_then(|e| e.urteil.as_ref())
+                .map(|u| u.wert)
+        };
+        if let (Some(x), Some(y)) = (urteil(f), urteil(b))
+            && x == y
+        {
+            let _ = write!(
+                html,
+                "<p><strong>Dachs und Maus stimmen überein</strong> · {}</p>",
+                bewertungstext(x)
+            );
+        }
+        let mut paar = [f, b];
+        paar.sort_by_key(|frage| frage.wer);
+        html.push_str("<div class=\"ki-dialog\">");
+        for frage in paar {
+            let _ = write!(
+                html,
+                "<div><strong>{}</strong>",
+                crate::gespraeche::name(kurz(frage.wer))
+            );
+            anzeige_antwort(html, frage, ki);
+            html.push_str("</div>");
+        }
+        html.push_str("</div>");
+    } else {
+        anzeige_antwort(html, f, ki);
+    }
     html.push_str("</article>");
 }
 
@@ -700,11 +746,11 @@ fn anzeige_vorpruefung(
             html.push_str("<h4>Vorprüfung mit unterschiedlichen Eingaben</h4>");
         }
         for auftrag in erste {
-            anzeige_fall(html, auftrag, ki);
+            anzeige_fall(html, auftrag, ki, None);
         }
     }
     for auftrag in rueckfragen {
-        anzeige_fall(html, auftrag, ki);
+        anzeige_fall(html, auftrag, ki, None);
     }
     html.push_str("</section>");
 }
@@ -712,17 +758,38 @@ fn anzeige_vorpruefung(
 fn anzeige_auftraege(html: &mut String, auftraege: &[Auftrag], ki: &KiStand) {
     let bewertet = crate::prueftag::vorbewertungen(ki);
     let mut gesehen = BTreeSet::new();
+    let mut fragen: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for a in auftraege {
+        let f = &a.frage;
+        if !f.ist_vorpruefung() && f.id.runde() == NeuroRunde::Erstfrage {
+            fragen.entry(f.id.fall()).or_default().push(f);
+        }
+    }
+    let mut paare = BTreeSet::new();
     let mut gesamt = 0_usize;
     for a in auftraege
         .iter()
         .filter(|a| !a.frage.ist_vorpruefung() || gesehen.insert(a.frage.id.fall()))
     {
+        let f = &a.frage;
+        let paar = if !f.ist_vorpruefung()
+            && f.id.runde() == NeuroRunde::Erstfrage
+            && let Some([eins, zwei]) = fragen.get(f.id.fall()).map(Vec::as_slice)
+            && gleiche_frage(eins, zwei)
+        {
+            if !paare.insert(f.id.fall()) {
+                continue;
+            }
+            Some(*zwei)
+        } else {
+            None
+        };
         gesamt = gesamt.saturating_add(1);
         if gesamt > BEFUNDE_MAX {
             continue;
         }
         if !a.frage.ist_vorpruefung() {
-            anzeige_fall(html, a, ki);
+            anzeige_fall(html, a, ki, paar);
             continue;
         }
         let id = a.frage.id.fall();
@@ -741,7 +808,7 @@ fn anzeige_auftraege(html: &mut String, auftraege: &[Auftrag], ki: &KiStand) {
 
 pub(crate) fn anzeige(d: &Dienst, daten: &Path) -> String {
     let mut html = String::from(
-        "<section><h3>Externe Fragen von NeuroSchlopf</h3><div class=\"ki-dialog\">\
+        "<section class=\"neuro-fragen\"><h3>Externe Fragen von NeuroSchlopf</h3><div class=\"ki-dialog\">\
         <div>Der lokale Vergleich und die Blindbewertung kosten 0 €. \
         Eine Frage an Maus oder Dachs kann API-Kosten verursachen.</div>",
     );
@@ -837,6 +904,21 @@ mod tests {
         auftraege.truncate(BEFUNDE_MAX.saturating_mul(2));
         anzeige_auftraege(&mut html, &auftraege, &KiStand::default());
         assert!(!html.contains("Befunden angezeigt"));
+        auftraege.truncate(2);
+        for a in &mut auftraege {
+            a.frage.bisher_zeile = Some(2);
+            a.frage.bisher = Some("Altbeleg".into());
+        }
+        html.clear();
+        anzeige_auftraege(&mut html, &auftraege, &KiStand::default());
+        assert_eq!(html.matches("Altbeleg").count(), 1);
+        assert_eq!(html.matches("Keine Übermittlung belegt").count(), 2);
+        assert!(!html.contains("stimmen überein"));
+        auftraege.first_mut().ok_or("Frage fehlt")?.frage.jetzt = "Anderer Beleg".into();
+        html.clear();
+        anzeige_auftraege(&mut html, &auftraege, &KiStand::default());
+        assert_eq!(html.matches("Altbeleg").count(), 2);
+        assert!(html.contains("Anderer Beleg"));
         Ok(())
     }
 

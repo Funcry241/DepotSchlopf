@@ -1,6 +1,6 @@
 use depot_journal::bereich::{Bereich, Echt};
 use depot_journal::kasse::modelltest::{self, bisher, freigegeben, nachweise};
-use depot_journal::ki_einstellungen::{KiBudgetAufteilung, KiBudgetPaket, KiBudgetStand};
+use depot_journal::ki_einstellungen::{KiBudgetAufteilung, KiBudgetPaket, KiKontobereich};
 use depot_journal::{Journal, KiStand, KiZweck, ki_einstellungen};
 use depot_kern::gemini::TAGESGRENZE;
 use depot_kern::json::zitiere;
@@ -460,7 +460,7 @@ pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String 
     let daten = d.wurzel.join("daten");
     let gespeichert = ki_einstellungen::lesen(&daten);
     let mut s = String::from("<section id=\"ki-einstellungen\"><h2>KI-Profil Papiergeld</h2>");
-    budget_uebersicht(d, &mut s, KiBudgetAufteilung::papier);
+    let budget = budget_uebersicht(d, &mut s, tag, KiKontobereich::Papier);
     s.push_str(
         "<p>Die Schätzung geht von voller Nutzung aus. \
          Ein Monat zählt 30 Kalendertage, ein Jahr 365. Bei beiden Empfängern rechnet NeuroSchlopf mit abwechselnden Aufrufen.</p>",
@@ -484,6 +484,23 @@ pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String 
     } else {
         Schaubild::default()
     };
+    if let Some(paket) = budget {
+        for (wer, name, profil, wert) in [
+            (BeraterId::Dachs, "Dachs", e.dachs, auswertung.dachs),
+            (BeraterId::Maus, "Maus", e.maus, auswertung.maus),
+        ] {
+            let limit = paket.fuer(wer).papier();
+            if let Some(monat) = wert.and_then(|(w, _)| {
+                w.fuer_aufrufe(u64::try_from(profil.max_aufrufe).ok()?.checked_mul(30)?)
+            }) && monat > limit
+            {
+                let _ = write!(
+                    s,
+                    "<p class=\"halt\">{name} · Bei voller Nutzung der gespeicherten Einstellungen wären es etwa {monat} im Monat. Das Papierbudget begrenzt die Ausgaben auf {limit}.</p>"
+                );
+            }
+        }
+    }
     let token = maskiere(&d.token);
     let _ = write!(
         s,
@@ -536,10 +553,10 @@ pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String 
     s
 }
 
-pub(crate) fn echt_einrichtung(d: &Dienst) -> String {
+pub(crate) fn echt_einrichtung(d: &Dienst, tag: Option<Datum>) -> String {
     let e = ki_einstellungen::echt_profil();
     let mut s = String::from("<section id=\"ki-einstellungen\"><h2>KI-Profil Echtgeld</h2>");
-    budget_uebersicht(d, &mut s, KiBudgetAufteilung::echt);
+    let _ = budget_uebersicht(d, &mut s, tag, KiKontobereich::Echt);
     s.push_str(
         "<p>Bestätige Änderungen am Monatsbudget mit Windows Hello oder einem registrierten FIDO2-Sicherheitsschlüssel.</p>\
          <table><thead><tr><th scope=\"col\">KI</th><th scope=\"col\">Modell und Denktiefe</th>\
@@ -558,24 +575,88 @@ pub(crate) fn echt_einrichtung(d: &Dienst) -> String {
     s
 }
 
-fn budget_uebersicht(d: &Dienst, s: &mut String, anteil: fn(KiBudgetAufteilung) -> Cent) {
-    let daten = d.wurzel.join("daten");
-    let Ok(KiBudgetStand { paket, .. }) = ki_einstellungen::budget_laden(&daten) else {
-        s.push_str("<p class=\"halt\">Die gespeicherte Budgetaufteilung ist nicht verfügbar.</p>");
-        return;
-    };
-    let dachs = anteil(paket.fuer(BeraterId::Dachs));
-    let maus = anteil(paket.fuer(BeraterId::Maus));
-    let _ = write!(
-        s,
-        "<p>Monatsbudget in diesem Bereich · Dachs {dachs} · Maus {maus}</p>"
+fn monatsstand(
+    ki: &KiStand,
+    tag: Datum,
+    wer: BeraterId,
+    bereich: KiKontobereich,
+    limit: Cent,
+) -> Option<String> {
+    let belegt = ki.bereich_monatskosten(wer, tag, bereich).ok()?;
+    let mut gebucht = Cent::NULL;
+    for (nr, b) in ki.buchungen().iter().enumerate() {
+        if b.berater == wer
+            && b.datum.jahr() == tag.jahr()
+            && b.datum.monat() == tag.monat()
+            && ki.buchungsbereich(nr)? == bereich
+            && ki.buchungsbeleg(nr)?.1
+        {
+            gebucht = gebucht.checked_add(b.reserviert)?;
+        }
+    }
+    let offen = belegt.checked_sub(gebucht)?;
+    let frei = limit.checked_sub(belegt)?;
+    Some(format!(
+        "Gebucht {gebucht} · reserviert {offen} · frei {frei}"
+    ))
+}
+
+fn budget_tabelle(paket: KiBudgetPaket, stand: Option<(&KiStand, Datum)>) -> String {
+    let mut s = String::from(
+        "<div class=\"breit\"><table class=\"ki-budgets\"><caption>Monatsbudget je KI</caption><thead><tr><th scope=\"col\">KI</th><th scope=\"col\">Papiergeld</th><th scope=\"col\">Echtgeld</th></tr></thead><tbody>",
     );
+    for (wer, name, _) in BUDGET_BERATER {
+        let _ = write!(s, "<tr><th scope=\"row\">{name}</th>");
+        for bereich in [KiKontobereich::Papier, KiKontobereich::Echt] {
+            let limit = paket.fuer_bereich(wer, bereich);
+            let info = stand
+                .and_then(|(ki, tag)| monatsstand(ki, tag, wer, bereich, limit))
+                .unwrap_or_else(|| "Verbrauch nicht belegt".into());
+            let _ = write!(s, "<td><strong>{limit}</strong><br>{info}</td>");
+        }
+        s.push_str("</tr>");
+    }
+    s.push_str("</tbody></table></div>");
+    s
+}
+
+fn budget_uebersicht(
+    d: &Dienst,
+    s: &mut String,
+    tag: Option<Datum>,
+    bereich: KiKontobereich,
+) -> Option<KiBudgetPaket> {
+    let daten = d.wurzel.join("daten");
+    let pfad = daten.join("journal.txt");
+    let datenstand = if matches!(Journal::eingerichtet(&pfad), Ok(false)) {
+        ki_einstellungen::budget_laden(&daten)
+            .ok()
+            .map(|b| (b.paket, budget_tabelle(b.paket, None)))
+    } else {
+        Journal::pruefe_lesend(&pfad, |stand| {
+            let paket = ki_einstellungen::budget_laden_mit_stand(&daten, stand)
+                .ok()?
+                .paket;
+            Some((paket, budget_tabelle(paket, tag.map(|t| (stand.ki(), t)))))
+        })
+        .ok()
+        .flatten()
+    };
+    let Some((paket, tabelle)) = datenstand else {
+        s.push_str("<p class=\"halt\">Die gespeicherte Budgetaufteilung ist nicht verfügbar.</p>");
+        return None;
+    };
+    s.push_str(&tabelle);
+    s.push_str("<p>Das Monatsbudget jeder KI wird zwischen den beiden Bereichen aufgeteilt. Im aktuellen Echtgeldprofil gelten die EUNL-Regeln ohne KI-Beratung. Eine Budgetänderung aktiviert keine Aufrufe.</p>");
     if matches!(Bereich::<Echt>::laden(&daten), Ok(Some(_))) {
         let _ = write!(
             s,
             "<p><a href=\"{BUDGET_SEITE}\">KI-Budgets aufteilen</a></p>"
         );
+    } else if bereich == KiKontobereich::Papier {
+        s.push_str("<p>Die Aufteilung ist nach Einrichtung des Echtgeldkontos verfügbar.</p>");
     }
+    Some(paket)
 }
 
 pub(crate) struct BudgetSchluesselZeile {
