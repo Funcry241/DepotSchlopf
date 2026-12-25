@@ -14,6 +14,7 @@ use depot_lage::papiervergleich::{Messung, START, Tag, Wert, messen};
 
 mod auswahl;
 mod steuer;
+mod tafel;
 mod trennschaerfe;
 mod urteil;
 mod wechsel;
@@ -392,9 +393,12 @@ pub(super) fn html(
     for zeile in trennschaerfe::zeilen(&m) {
         let _ = write!(s, "<p>{}</p>", depot_lage::html::maskiere(&zeile));
     }
-    s.push_str(&schatten::html(stand, zeilen, jetzt, Some(&m)));
+    let (details, mut t) = depot_lage::papiervergleich::messpaket::mit_tafel(stand, &m, jetzt);
+    let verkauf = schatten::html(stand, zeilen, jetzt, Some((&m, &mut t)));
+    tafel::html(&mut s, &t);
+    s.push_str(&verkauf);
     s.push_str("<details><summary>Kosten, Kaufideen und Echtprofil-Takt</summary>");
-    for zeile in depot_lage::papiervergleich::messpaket::zeilen(stand, &m, jetzt) {
+    for zeile in details {
         let _ = write!(s, "<p>{}</p>", depot_lage::html::maskiere(&zeile));
     }
     s.push_str("</details>");
@@ -455,13 +459,10 @@ pub(super) fn bericht(
     let _ = writeln!(s, "Start {} · {}\n\n{MODELL}\n", m.start, standtext(&m));
     let (urteil, kosten) = urteil::auswertung(&m);
     let _ = writeln!(s, "{urteil}\n");
-    for zeile in
-        trennschaerfe::zeilen(&m)
-            .into_iter()
-            .chain(depot_lage::papiervergleich::messpaket::zeilen(
-                stand, &m, jetzt,
-            ))
-    {
+    let (details, mut t) = depot_lage::papiervergleich::messpaket::mit_tafel(stand, &m, jetzt);
+    let verkauf = schatten::forschung(stand, &m, von, bis, jetzt, &mut t);
+    tafel::bericht(&mut s, &t);
+    for zeile in trennschaerfe::zeilen(&m).into_iter().chain(details) {
         let _ = writeln!(s, "- {zeile}");
     }
     s.push('\n');
@@ -504,7 +505,7 @@ pub(super) fn bericht(
             t.gruende.join(" · ")
         );
     }
-    s.push_str(&schatten::forschung(stand, &m, von, bis, jetzt));
+    s.push_str(&verkauf);
     if let Some(letzter) = m.tage.last() {
         auswahl::anhaengen(&mut s, stand, von.max(m.start), bis.min(letzter.tag), jetzt);
     }
@@ -1204,6 +1205,7 @@ mod tests {
                 assert!(ausgabe.contains("99802") && ausgabe.contains("V2"));
                 assert!(ausgabe.contains("R2-E · Echtprofil-Takt · Orders 2"));
                 assert!(ausgabe.contains("noch zu wenige Tage"));
+                assert!(ausgabe.contains("Kaufzeitpunkt") && ausgabe.contains("noch zu früh"));
             }
             assert_eq!(fs::read(&alt).map_err(|e| e.to_string())?, gold.as_bytes());
             assert_eq!(

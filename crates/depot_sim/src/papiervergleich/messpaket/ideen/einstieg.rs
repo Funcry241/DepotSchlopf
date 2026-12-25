@@ -54,11 +54,11 @@ impl Proben {
     pub(super) fn zeilen(
         &self,
         stand: &Stand,
-        start: Datum,
-        bis: Datum,
+        (start, bis): (Datum, Datum),
         markt: &Belege,
         u: &Universum,
         etf: &Isin,
+        tafel: &mut super::Tafel,
     ) -> Vec<String> {
         if self.tage.is_empty() {
             return vec!["Auswahl und Einstieg · noch keine eindeutig belegte Kaufserie".into()];
@@ -114,6 +114,10 @@ impl Proben {
                 );
             }
             z.push(zeile);
+            if n == 20 {
+                tafel.wahl = g.etf;
+                tafel.zeit = g.zeit;
+            }
         }
         z
     }
@@ -180,13 +184,13 @@ impl Gruppe {
                 && papierorder_schluss(id, k.ab).and_then(Zeitpunkt::frankfurt_tag) == Some(k.tag)
                 && let Some(bp) = paar(id, k.tag, kosten)
             {
-                probe.0.entry(k.tag).or_default().push(bp);
+                probe.paar(k.tag, ende, bp);
             }
         }
         if let Some(spaet) = zieltag(&k.id, k.tag, 5).filter(|d| *d < ende)
             && let Some(bp) = paar(&k.id, spaet, Cent::NULL)
         {
-            self.zeit.0.entry(k.tag).or_default().push(bp);
+            self.zeit.paar(k.tag, ende, bp);
         }
     }
 }

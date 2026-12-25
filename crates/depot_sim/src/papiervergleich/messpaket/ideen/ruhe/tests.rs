@@ -83,7 +83,17 @@ fn keine_vorwegnahme_kein_ersatzrang_und_getrennte_versuche() -> Result<(), Stri
     let u = als_universum(&beobachtungsliste().map_err(|_| "Liste")?);
     let mut versuch = Ruhe::default();
     versuch.merke(fall.tag, &depot, &markt, true);
-    let anzeige = |bis| versuch.zeilen(&Stand::default(), fall.tag, bis, &markt, &u, &id);
+    let mut tafel = super::super::Tafel::default();
+    let mut anzeige = |bis| {
+        versuch.zeilen(
+            &Stand::default(),
+            (fall.tag, bis),
+            &markt,
+            &u,
+            &id,
+            &mut tafel,
+        )
+    };
     let frueh = anzeige(fall.ab);
     assert!(
         frueh
@@ -91,6 +101,19 @@ fn keine_vorwegnahme_kein_ersatzrang_und_getrennte_versuche() -> Result<(), Stri
             .any(|s| s.contains("20 Xetra-Tage · gegen EUNL offen"))
     );
     let fertig = anzeige(fall.ende);
+    let [.., still] = tafel.zeilen();
+    assert_eq!(still.faelle, 0);
+    ruhe.merke(fall.tag, &depot, &markt, false);
+    ruhe.zeilen(
+        &Stand::default(),
+        (fall.tag, fall.ende),
+        &markt,
+        &u,
+        &id,
+        &mut tafel,
+    );
+    let [.., still] = tafel.zeilen();
+    assert_eq!(still.faelle, 1);
     assert_eq!(
         fertig
             .iter()
