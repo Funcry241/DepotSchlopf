@@ -374,9 +374,12 @@ fn bind_lokal(t: &[Token], i: usize) -> bool {
 }
 
 const OLLAMA_START: &str = "depot_berater/src/lokal/prozess.rs";
+/// Einziger Ort, der GPUSchlopf startet und bei fehlender EXE einmal mit Cargo baut.
+const GPU_START: &str = "depot_dienst/src/lokale_ki/gpustart.rs";
 
 const START_MODULE: &[&str] = &[
     OLLAMA_START,
+    GPU_START,
     "depot_kodex/src/git.rs",
     "depot_kodex/src/main.rs",
     "depot_kodex/src/testlauf.rs",
@@ -396,11 +399,16 @@ const START_MODULE: &[&str] = &[
     "depot_dienst/src/bin/depot_waechter.rs",
 ];
 
-const DYNAMISCHE_STARTS: [(&str, usize, &str); 8] = [
+const DYNAMISCHE_STARTS: [(&str, usize, &str); 9] = [
     (
         OLLAMA_START,
         1,
         "geprüftes Ollama oder fest benanntes Windows-Werkzeug",
+    ),
+    (
+        GPU_START,
+        1,
+        "gpuschlopf.exe im eingestellten GPUSchlopf-Ordner",
     ),
     (
         "depot_kodex/src/testlauf.rs",
@@ -517,6 +525,11 @@ fn pruefe_starts(anzeige: &str, t: &[Token]) -> Vec<String> {
     if pfad == PAPIER_START && starts != 1 {
         return vec![format!(
             "{anzeige}: {starts} Programmstarts, erlaubt ist genau der Start der Auftragsstelle"
+        )];
+    }
+    if pfad == GPU_START && starts > 2 {
+        return vec![format!(
+            "{anzeige}: {starts} Programmstarts, erlaubt sind GPUSchlopf und der Bau mit Cargo"
         )];
     }
     let erlaubt = DYNAMISCHE_STARTS
@@ -1175,6 +1188,22 @@ mod start_tests {
             !pruefe_starts(
                 "depot_dienst/src/hinweis.rs",
                 "Command::new(pfad); Command::new(pfad);"
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn gpuschlopf_start_und_bau() {
+        let start = "Command::new(exe); Command::new(\"cargo\");";
+        assert!(pruefe_starts(super::GPU_START, start).is_empty());
+        assert!(pruefe_starts(super::GPU_START, "Command::new(exe);").is_empty());
+        assert!(!pruefe_starts("depot_dienst/src/lokale_ki/gpuplatz.rs", start).is_empty());
+        assert!(!pruefe_starts(super::GPU_START, "Command::new(exe); Command::new(exe);").is_empty());
+        assert!(
+            !pruefe_starts(
+                super::GPU_START,
+                &format!("{start}Command::new(\"git\");")
             )
             .is_empty()
         );

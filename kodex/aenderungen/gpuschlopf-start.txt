@@ -1,0 +1,5 @@
+klasse: KodexAenderung
+zweck: Genau einen Startort zulassen, der GPUSchlopf bei Bedarf startet und bei fehlender EXE einmal mit Cargo baut
+pfade:
+crates/depot_kodex/src/quellscan.rs
+kodex/festschreibung.txt
