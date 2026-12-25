@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, Read as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 use std::time::Duration;
 
@@ -94,7 +94,24 @@ fn speichere_download(
         .open(pfad)
         .map_err(|e| schreibfehler(e.kind()))?;
     let ergebnis = (|| {
-        let geschrieben = io::copy(&mut reader, &mut f).map_err(|e| schreibfehler(e.kind()))?;
+        let mut stand = super::transfer::Stand::default();
+        let anfang = erwartetes_ende.saturating_sub(laenge);
+        stand.melden(anfang, erwartetes_ende);
+        let mut geschrieben = 0u64;
+        let mut block = vec![0; 128 * 1024];
+        loop {
+            let n = reader.read(&mut block).map_err(|_| "laden")?;
+            if n == 0 {
+                break;
+            }
+            geschrieben = geschrieben.saturating_add(u64::try_from(n).map_err(|_| "laden")?);
+            if geschrieben > laenge {
+                return Err("laden");
+            }
+            f.write_all(block.get(..n).ok_or("laden")?)
+                .map_err(|e| schreibfehler(e.kind()))?;
+            stand.melden(anfang.saturating_add(geschrieben), erwartetes_ende);
+        }
         if geschrieben != laenge {
             return Err("laden");
         }

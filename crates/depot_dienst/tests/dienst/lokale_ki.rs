@@ -91,7 +91,7 @@ fn angenommener_lauf(
                 case "$1" in
                     laufzeit) printf '%s' '{"laufzeit":"v1.2.3","rueckfall":"v1.2.2"}' ;;
                     versionsprobe)
-                        if [ "$PROBE_MODUS:$2" = "rueckfall:v1.2.3" ]; then
+                        if [ "$PROBE_MODUS:$2" = "rueckfall:v1.2.3" ] || [ "$PROBE_MODUS:$2" = "restprozess:v1.2.3" ]; then
                             printf '%s' '{"fehler":"installation"}'
                         elif [ -f "$PROBE_ORT/server-bereit" ]; then
                             printf '%s' '{}'
@@ -102,7 +102,7 @@ fn angenommener_lauf(
                     modellpflege) case "$PROBE_MODUS" in
                         portfrist|listenfrist|kopierfrist|downloadfrist|probefrist)
                             printf '{"fehler":"%s"}' "$PROBE_MODUS" ;;
-                        *) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
+                        *) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M","digest":"500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"}' ;;
                         esac ;;
                     server)
                         [ "$DEPOTSCHLOPF_P40" = GPU-12345678-1234-1234-1234-123456789abc ] || exit 2
@@ -110,7 +110,8 @@ fn angenommener_lauf(
                         : > "$PROBE_ORT/server-gestartet"
                         : > "$PROBE_ORT/server-bereit"
                         cat >/dev/null
-                        rm "$PROBE_ORT/server-bereit" ;;
+                        rm "$PROBE_ORT/server-bereit"
+                        if [ "$PROBE_MODUS" = restprozess ]; then exit 1; fi ;;
                     temperatur)
                         test ! -f "$PROBE_ORT/kalt" || PROBE_MODUS=normal
                         case "$PROBE_MODUS" in
@@ -362,5 +363,15 @@ fn lokale_ki_stoppt_beim_rechnen_und_holt_nach_abkuehlung_nach() -> Result<(), S
     post(&d, donnerstag(10, 30)?, "aktion=starten");
     assert!(warten(&wurzel)?.contains("1 Belege ausgewertet"));
     assert!(!get(&d, TEIL, donnerstag(10, 31)?).contains("Kühlpause"));
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn keine_ersatzversion_bei_unbestaetigtem_prozessende() -> Result<(), String> {
+    let (_, _, wurzel) = angenommener_lauf("restprozess", &["Meldung"])?;
+    let ausgang = warten(&wurzel)?;
+    assert!(ausgang.contains("nicht innerhalb der Frist beendet") && ausgang.contains("1 offen"));
+    assert!(!wurzel.join("version-aktiv").exists());
     Ok(())
 }

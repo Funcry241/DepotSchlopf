@@ -2,8 +2,15 @@
 
 mod auftrag;
 mod belege;
+mod download;
 mod fortschritt;
+mod gpuplatz;
 mod kuehlung;
+#[expect(
+    dead_code,
+    reason = "Unveränderte GPUSchlopf-Leitung, DepotSchlopf nutzt anfragen_fuer statt der anonymen Kurzform"
+)]
+mod leitung;
 mod lernprobe;
 mod muster;
 mod ollama;
@@ -36,6 +43,7 @@ const FEHLER: &str = "Die lokale Analyse konnte nicht abgeschlossen werden.";
 #[derive(Debug, Default)]
 pub(crate) struct Anzeige {
     gpu: kuehlung::Anzeige,
+    transfer: Option<download::Transfer>,
     vorrang: bool,
     schritt: &'static str,
     geprueft: Option<Zeitpunkt>,
@@ -106,6 +114,31 @@ fn fehlertext(code: &str) -> &'static str {
         "temperatur" => {
             "Temperatur nicht verlässlich lesbar. Lokale KI pausiert bis zur nächsten Prüfung."
         }
+        "rechenzeit" => {
+            "Rechenzeit des Modells ist aufgebraucht. Offene Belege folgen im nächsten Lauf."
+        }
+        "gpuvorrang" => {
+            "Ein eiliger Auftrag braucht die GPU. Offene Belege folgen im nächsten Lauf."
+        }
+        "leitungsplatz" => "GPUSchlopf · Platzanfrage · abgelehnt oder Antwort ungültig.",
+        "leitungsplatzzeit" => {
+            "GPUSchlopf · Platzanfrage · keine rechtzeitige Antwort oder Verbindung unterbrochen."
+        }
+        "leitungspid" => {
+            "GPUSchlopf · Anmeldung des Ollama-Prozesses · abgelehnt oder Antwort ungültig."
+        }
+        "leitungspidzeit" => {
+            "GPUSchlopf · Anmeldung des Ollama-Prozesses · keine rechtzeitige Antwort oder Verbindung unterbrochen."
+        }
+        "leitungszeit" => "GPUSchlopf · Rechenzeitanfrage · abgelehnt oder Antwort ungültig.",
+        "leitungswarte" => {
+            "GPUSchlopf · Rechenzeitanfrage · keine rechtzeitige Antwort oder Verbindung unterbrochen."
+        }
+        "leitungsende" => "GPUSchlopf · Freigabe · abgelehnt oder Antwort ungültig.",
+        "leitungsendezeit" => {
+            "GPUSchlopf · Freigabe · keine rechtzeitige Antwort oder Verbindung unterbrochen."
+        }
+        "leitung" => "Verbindung zu GPUSchlopf verloren. Offene Belege folgen im nächsten Lauf.",
         "gpu" => "GPU belegt. DepotSchlopf versucht es später erneut.",
         "belegt" => "Das gewählte Modell ist bereits in Ollama geladen. DepotSchlopf wartet.",
         "entladung" => "Das Entladen eines vorigen Laufs ist noch nicht bestätigt.",
@@ -190,6 +223,7 @@ fn beginnen(
         alias: String::new(),
         gross: false,
         quelle: String::new(),
+        gpu: gpuplatz::Gpu::default(),
         abend,
         zeit: jetzt,
         abbruch: Arc::clone(&a.abbruch),
@@ -313,6 +347,9 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
         match a.betrieb {
             Betrieb::Analysiert => {
                 let _ = write!(html, "<p>Lokale Analyse läuft · {}</p>", a.schritt);
+                if let Some(t) = &a.transfer {
+                    let _ = write!(html, "<p>{}</p>", t.text());
+                }
             }
             Betrieb::Abbruch => html.push_str("<p>Lokale Analyse wird beendet.</p>"),
             Betrieb::Ruhe if plan.an => {
@@ -369,7 +406,7 @@ fn lokalstatus(p: &Steuerung) -> String {
         "Bei offenen Belegen alle 30 Minuten rund um die Uhr"
     };
     format!(
-        "<p><strong>Lokale KI ist {status}.</strong> {takt} · bis zu ca. 4 Min. 30 Sek. je Lauf · nur Papiergeld</p>"
+        "<p><strong>Lokale KI ist {status}.</strong> {takt} · bis zu ca. 4 Min. 30 Sek. je Lauf zuzüglich Installation und Downloads · nur Papiergeld</p>"
     )
 }
 
@@ -406,7 +443,9 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         None => "Einstellung unlesbar",
         Some(p) if !p.an => "aus",
         Some(p) if p.nur_abends => "ein, nach Börsenschluss",
-        Some(_) => "ein, alle 30 Minuten bei Bedarf · bis zu ca. 4 Min. 30 Sek. je Lauf",
+        Some(_) => {
+            "ein, alle 30 Minuten bei Bedarf · bis zu ca. 4 Min. 30 Sek. je Lauf zuzüglich Installation und Downloads"
+        }
     };
     let (betrieb, zeit, messung) = {
         let a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
@@ -449,6 +488,17 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         "kuehlpause",
         "temperatur",
         "gpu",
+        "rechenzeit",
+        "gpuvorrang",
+        "leitungsplatz",
+        "leitungsplatzzeit",
+        "leitungspid",
+        "leitungspidzeit",
+        "leitungszeit",
+        "leitungswarte",
+        "leitungsende",
+        "leitungsendezeit",
+        "leitung",
         "laden",
         "modell",
         "port",
@@ -501,7 +551,7 @@ mod tests {
                     gpu) echo gpu >> "$ORT/starts"; printf '%s' '{"frei_mib":19000}' ;;
                     laufzeit) printf '%s' '{"laufzeit":"v1.2.3","rueckfall":""}' ;;
                     versionsprobe|aktivieren) printf '%s' '{}' ;;
-                    modellpflege) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
+                    modellpflege) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M","digest":"500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"}' ;;
                     server) cat >/dev/null ;;
                     status) printf '%s' '{"entladen":true}' ;;
                     weiter|analyse|sparsam)

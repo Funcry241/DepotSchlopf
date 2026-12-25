@@ -3,20 +3,14 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use depot_kern::json::{self, Json, zitiere};
+use depot_kern::modelle::{LOKAL_GROSS as GROSS, LOKAL_KLEIN as KLEIN};
 
+mod transfer;
 #[cfg(any(windows, test))]
 mod windows;
 
 const AKTUELL: &str = "laufzeit";
 const VORHER: &str = "vorige-laufzeit";
-const GROSS: (&str, &str) = (
-    "qwen3.6:27b-q4_K_M",
-    "3a40c32f1450b8380412898385b0e00df5d6d2d801dd192ca1acb7e735cd050e",
-);
-const KLEIN: (&str, &str) = (
-    "qwen3:8b-q4_K_M",
-    "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41",
-);
 const ALIAS_A: &str = "depotschlopf-analyse:a";
 const ALIAS_B: &str = "depotschlopf-analyse:b";
 
@@ -223,12 +217,44 @@ fn lokaler_digest(name: &str) -> Result<Option<String>, &'static str> {
         .map(str::to_owned))
 }
 
-pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str> {
-    let (quelle, digest) = match klasse {
-        "gross" => GROSS,
-        "klein" => KLEIN,
-        _ => return Err("modell"),
-    };
+fn vorgabe(klasse: &str) -> Result<(&'static str, &'static str), &'static str> {
+    match klasse {
+        "gross" => Ok(GROSS),
+        "klein" => Ok(KLEIN),
+        _ => Err("modell"),
+    }
+}
+
+/// Lädt ein fehlendes Modell nur auf die Platte. Belegt keine Rechenzeit auf der Karte.
+pub(super) fn modell_holen(daten: &Path, klasse: &str) -> Result<String, &'static str> {
+    let (quelle, digest) = vorgabe(klasse)?;
+    let bestand = lesen(daten, "aktives-modell");
+    if let Some(m) = bestand.as_deref().and_then(Modellstand::lies)
+        && m.digest == digest
+        && lokaler_digest(m.alias)?.as_deref() == Some(digest)
+    {
+        // Gleiche Prüfungen wie in modell(). Nur eine neue Laufzeit benötigt
+        // eine Kurzprobe und damit eine eigene Rechenzusage.
+        let tag = std::env::var("DEPOTSCHLOPF_OLLAMA_VERSION").map_err(|_| "installation")?;
+        if bekannte_laufzeit(daten, AKTUELL).as_deref() == Some(tag.as_str()) {
+            return Ok(antwort(m.alias, quelle, digest));
+        }
+        return Ok("{}".into());
+    }
+    if let Err(fehler) = herunterladen(daten, quelle, digest) {
+        // Nur eine bereits verifizierte, passende Reserve darf die Kurzprobe erreichen.
+        if !matches!(bestand.as_deref().and_then(Modellstand::lies), Some(m)
+            if (klasse == "gross" || m.klasse == "klein")
+                && lokaler_digest(m.alias)?.as_deref() == Some(m.digest))
+        {
+            return Err(fehler);
+        }
+    }
+    Ok("{}".into())
+}
+
+pub(super) fn modell(daten: &Path, klasse: &str, vorab: bool) -> Result<String, &'static str> {
+    let (quelle, digest) = vorgabe(klasse)?;
     let bestand = lesen(daten, "aktives-modell");
     // Eine fehlgeschlagene Abfrage belegt kein fehlendes Modell.
     let alt = match bestand.as_deref().and_then(Modellstand::lies) {
@@ -242,7 +268,7 @@ pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str>
         if bekannte_laufzeit(daten, AKTUELL).as_deref() != Some(tag.as_str()) {
             kurzprobe(modell.alias)?;
         }
-        return Ok(antwort(modell.alias, quelle));
+        return Ok(antwort(modell.alias, quelle, digest));
     }
     let kandidat = Modellstand {
         alias: if alt.as_ref().is_some_and(|m| m.alias == ALIAS_A) {
@@ -254,14 +280,14 @@ pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str>
         klasse,
         quelle,
     };
-    match modell_bereitstellen(daten, &kandidat) {
-        Ok(()) => Ok(antwort(kandidat.alias, quelle)),
+    match modell_bereitstellen(daten, &kandidat, vorab) {
+        Ok(()) => Ok(antwort(kandidat.alias, quelle, digest)),
         Err(fehler) => {
             if let Some(modell) = alt
                 && (klasse == "gross" || modell.klasse == "klein")
             {
                 kurzprobe(modell.alias)?;
-                Ok(antwort(modell.alias, modell.quelle))
+                Ok(antwort(modell.alias, modell.quelle, modell.digest))
             } else {
                 Err(fehler)
             }
@@ -269,39 +295,55 @@ pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str>
     }
 }
 
-fn antwort(alias: &str, quelle: &str) -> String {
+fn antwort(alias: &str, quelle: &str, digest: &str) -> String {
     format!(
-        r#"{{"modell":{},"quelle":{},"gross":{}}}"#,
+        r#"{{"modell":{},"quelle":{},"gross":{},"digest":{}}}"#,
         zitiere(alias),
         zitiere(quelle),
-        quelle == GROSS.0
+        quelle == GROSS.0,
+        zitiere(digest)
     )
 }
 
-fn modell_bereitstellen(daten: &Path, kandidat: &Modellstand<'_>) -> Result<(), &'static str> {
-    let (quelle, ziel, digest) = (kandidat.quelle, kandidat.alias, kandidat.digest);
+fn herunterladen(daten: &Path, quelle: &str, digest: &str) -> Result<(), &'static str> {
     if lokaler_digest(quelle)?.as_deref() != Some(digest) {
         if lesen(daten, "modell-abgelehnt").as_deref() == Some(digest) {
             return Err("integritaet");
         }
         let payload = format!(
-            r#"{{"model":{},"stream":false,"insecure":false}}"#,
+            r#"{{"model":{},"stream":true,"insecure":false}}"#,
             zitiere(quelle)
         );
-        let pull = super::lesen(
-            super::agent(std::time::Duration::from_secs(60 * 60))
-                .post(modell_url("/api/pull")?)
-                .header("Content-Type", "application/json")
-                .send(payload),
-        )
-        .map_err(|e| bei_frist(e, "downloadfrist"))?;
-        if pull.feld("status").and_then(Json::text) != Some("success") {
+        let r = super::agent(std::time::Duration::from_secs(60 * 60))
+            .post(modell_url("/api/pull")?)
+            .header("Content-Type", "application/json")
+            .send(payload)
+            .map_err(|e| bei_frist(super::fehler(&e), "downloadfrist"))?;
+        if r.status().as_u16() != 200 {
+            super::lesen(Ok(r))?;
             return Err("modell");
         }
+        transfer::modell(r.into_body().into_reader())?;
         if lokaler_digest(quelle)?.as_deref() != Some(digest) {
             let _ = speichern(daten, "modell-abgelehnt", digest);
             return Err("integritaet");
         }
+    }
+    Ok(())
+}
+
+fn modell_bereitstellen(
+    daten: &Path,
+    kandidat: &Modellstand<'_>,
+    vorab: bool,
+) -> Result<(), &'static str> {
+    let (quelle, ziel, digest) = (kandidat.quelle, kandidat.alias, kandidat.digest);
+    if vorab {
+        if lokaler_digest(quelle)?.as_deref() != Some(digest) {
+            return Err("modell");
+        }
+    } else {
+        herunterladen(daten, quelle, digest)?;
     }
     let copy = format!(
         r#"{{"source":{},"destination":{}}}"#,
