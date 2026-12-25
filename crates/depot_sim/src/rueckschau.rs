@@ -367,6 +367,9 @@ pub fn bericht_mit_dividenden(
         beobachtungsliste.as_deref(),
     );
     aufwaertsdruck::bericht(&mut text, stand, &historie, jetzt, &werte);
+    if let Some(b) = buch {
+        ausstiegsvergleich::haltedauer::dax::bericht(&mut text, stand, historie, jetzt, b);
+    }
     text
 }
 
