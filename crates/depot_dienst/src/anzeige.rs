@@ -256,6 +256,7 @@ pub(crate) fn takt_text(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let depot = crate::depot_version(d)
         .map(|v| v.to_string())
         .unwrap_or_default();
+    let (farbe, gpu) = d.tentakel.wert();
     let pflanzen = crate::ruhegarten::aktiv(d);
     let bereit = !d.update_offen();
     let update = {
@@ -275,7 +276,7 @@ pub(crate) fn takt_text(d: &Dienst, jetzt: Zeitpunkt) -> String {
         s = lesen(d, jetzt);
     }
     format!(
-        r#"<i data-start="{}" data-bereit="{}" data-update-laeuft="{}" data-version="{}-{}-{}" data-depot="{depot}" data-pflanzen="{}"></i>"#,
+        r#"<i data-start="{}" data-bereit="{}" data-update-laeuft="{}" data-version="{}-{}-{}" data-depot="{depot}" data-gpu="{farbe}|{gpu}" data-pflanzen="{}"></i>"#,
         d.start,
         if bereit { "ja" } else { "nein" },
         if update { "ja" } else { "nein" },

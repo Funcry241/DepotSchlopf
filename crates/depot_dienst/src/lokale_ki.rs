@@ -10,6 +10,7 @@ mod muster;
 mod ollama;
 mod speicher;
 mod takt;
+pub(crate) mod tentakel;
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -71,6 +72,10 @@ type Zustand = Arc<Mutex<Anzeige>>;
 
 fn fehlertext(code: &str) -> &'static str {
     match code {
+        "tentakel" => {
+            "GPUSchlopf nicht verfügbar oder Auftrag ungeklärt. TENTAKEL in den Einstellungen prüfen."
+        }
+        "gpuwarte" => "Keine weitere GPU-Zusage. Offene Belege folgen im nächsten Lauf.",
         "startfrist" => {
             "Zeitgrenze bei der Vorbereitung der lokalen KI erreicht. Die Belege bleiben vorgemerkt."
         }
@@ -216,6 +221,8 @@ fn manuell(d: &Dienst, a: &mut Anzeige, jetzt: Zeitpunkt) {
 }
 
 pub(crate) fn arbeite(dienst: &Dienst) {
+    let gpu = Arc::clone(&dienst.tentakel);
+    std::thread::spawn(move || gpu.pruefen());
     let seit = Instant::now();
     let mut zuletzt = Duration::ZERO;
     loop {
@@ -238,6 +245,15 @@ pub(crate) fn route(
     aufgaben: bool,
 ) -> Vec<u8> {
     match crate::geprueftes_formular(d, anfrage) {
+        Ok(f)
+            if !aufgaben
+                && matches!(
+                    feld(&f, "aktion"),
+                    Some("gpu-an" | "gpu-aus" | "gpu-status")
+                ) =>
+        {
+            d.tentakel.schalten(feld(&f, "aktion").unwrap_or_default())
+        }
         Ok(f) => post(d, &f, jetzt, aufgaben),
         Err((status, grund)) => crate::seiten::gemeinsamer_fehler(status, grund),
     }
@@ -298,7 +314,7 @@ pub(crate) fn abschnitt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
 
 pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     let daten = dienst.wurzel.join("daten");
-    let mut html = String::new();
+    let mut html = dienst.tentakel.lampe();
     if let Some(plan) = Steuerung::laden(&daten) {
         html.push_str(&lokalstatus(&plan));
         if let Some(tag) = jetzt.frankfurt_tag() {
@@ -400,7 +416,7 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
     };
     format!(
         "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button> <button name=\"aktion\" value=\"{s4}\">{titel_s4}</button></form><p>S4 vergleicht ab der nächsten Papier-Erstfrage drei Lerntexte im lokalen Abendlauf. Nur mit laufender lokaler KI und großem Modell. Bei Zeitmangel bleibt der Tag offen. Keine Orders.</p>",
-        lokalstatus(&plan)
+        format_args!("{}{}", dienst.tentakel.lampe(), lokalstatus(&plan))
     )
 }
 
@@ -526,6 +542,10 @@ mod tests {
             ]);
             c
         });
+        assert!(
+            crate::werkbank::schreibe_ganz(&wurzel.join("daten/lokale-ki/tentakel-v1"), "aus")
+                .is_ok()
+        );
         Dienst::neu(
             wurzel.into(),
             "lokal".into(),

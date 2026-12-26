@@ -550,6 +550,7 @@ fn gemeinsamer_zusatz(
 ) -> String {
     let mut html = gemini::einrichtung(d, gemini_stand, tag, &a.abfrage);
     html.push_str(&aufgaben::app_einrichtung(d));
+    html.push_str(&d.tentakel.formular(&d.token));
     html.push_str(&sicherung::formular(
         &d.token,
         &sicherung::ziel(&d.wurzel),

@@ -1028,6 +1028,17 @@ let pflanzenSchalten = null;
       if (t.indexOf('data-update-laeuft="ja"') !== -1 && updateErwartetSeit === null) {
         updateErwartetSeit = Date.now();
       }
+      const gpu = /data-gpu="(grau|gut|bernstein|blau|rot)\|([^"]+)"/.exec(t);
+      if (gpu) {
+        document.querySelectorAll(".tentakel").forEach(feld => {
+          const licht = feld.querySelector(".glas");
+          const text = feld.querySelector("span");
+          if (licht && text && text.textContent !== gpu[2]) {
+            licht.className = "glas " + gpu[1];
+            text.textContent = gpu[2];
+          }
+        });
+      }
       pflanzenSchalten?.(t.includes('data-pflanzen="an"'));
       var bereit = t.indexOf('data-bereit="nein"') === -1;
       if (!bereit) {

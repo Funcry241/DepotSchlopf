@@ -699,6 +699,7 @@ pub struct Dienst {
     pub(crate) hello_budget: Mutex<crate::hello::BudgetFreigabe>,
     update_dialog: Mutex<Option<(String, Child)>>,
     pub(crate) neuro: Mutex<crate::neuroschlopf::Anzeige>,
+    pub(crate) tentakel: std::sync::Arc<crate::lokale_ki::tentakel::Steuerung>,
     pub(crate) lokale_ki: std::sync::Arc<Mutex<crate::lokale_ki::Anzeige>>,
     protokoll_schutz: Mutex<crate::protokoll::Schutz>,
     starter: std::sync::Arc<Starter>,
@@ -726,6 +727,7 @@ impl Hinweise {
 
 #[derive(Clone)]
 pub(crate) struct LokaleKiStart {
+    pub(crate) tentakel: std::sync::Arc<crate::lokale_ki::tentakel::Steuerung>,
     pub(crate) p40: Option<String>,
     start: std::sync::Arc<Starter>,
     wurzel: std::path::PathBuf,
@@ -772,6 +774,7 @@ impl LokaleKiStart {
 impl Dienst {
     pub(crate) fn lokale_ki_starter(&self) -> LokaleKiStart {
         LokaleKiStart {
+            tentakel: std::sync::Arc::clone(&self.tentakel),
             p40: None,
             start: std::sync::Arc::clone(&self.starter),
             wurzel: self.wurzel.clone(),
@@ -1139,6 +1142,7 @@ impl Dienst {
             .find(|a| a.art == Art::UpdatePruefen)
             .map(|a| a.start);
         Dienst {
+            tentakel: crate::lokale_ki::tentakel::Steuerung::laden(&wurzel),
             hinweise: Hinweise::laden(&wurzel),
             chronik_schluessel: crate::analyse::chronik::schluessel(&wurzel),
             wurzel,

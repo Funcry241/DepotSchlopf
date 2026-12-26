@@ -125,6 +125,12 @@ impl Auftrag {
             return Err("abbruch");
         }
         let klasse = self.klasse()?;
+        let mib = if klasse == "gross" {
+            GROSS_MIB
+        } else {
+            KLEIN_MIB
+        };
+        self.start.tentakel.reservieren(mib, &mut self.start.p40)?;
         let start = &self.start;
         self.schritt("Ollama und Modell vorbereiten");
         let (
@@ -137,9 +143,13 @@ impl Auftrag {
             },
         ) = ollama::Server::vorbereiten(start, klasse, &self.abbruch, &versionen, uhr)?;
         if !aufraeumen(&aktiver_start, &self.daten) {
+            server.stoppen()?;
             return Err("entladung");
         }
-        speicher::modell_notieren(&self.daten, &alias).map_err(|_| "ablage")?;
+        if speicher::modell_notieren(&self.daten, &alias).is_err() {
+            server.stoppen()?;
+            return Err("ablage");
+        }
         self.start = aktiver_start;
         self.gross = klasse == "gross" && gross;
         self.alias = alias;
@@ -304,6 +314,15 @@ impl Auftrag {
             }
         };
         let (entladen, verschoben) = self.modelllauf(uhr, v);
+        if self
+            .start
+            .tentakel
+            .beenden(v.grund != "abbau", v.erfolgreich > 0)
+            .is_err()
+            && v.grund != "abbau"
+        {
+            v.grund = "tentakel";
+        }
         drop(fertig);
         let fehler = thread.join().is_err();
         let grund = self
