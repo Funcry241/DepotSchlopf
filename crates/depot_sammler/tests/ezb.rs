@@ -1010,3 +1010,19 @@ fn mehrdeutig_im_lauf_nichts_belegt() -> Result<(), String> {
     assert_eq!(fs::read(&datei).map_err(|e| e.to_string())?, neu.as_bytes());
     Ok(())
 }
+
+#[test]
+fn spanischer_name_erhaelt_die_gesamte_terminliste() -> Result<(), String> {
+    let eintraege = "<dt>06/04/2027</dt><dd>Banco de Espa&ntilde;a<br></dd>\n\
+                     <dt>07/04/2027</dt><dd>Banco de España<br></dd>";
+    let termine = lies_ezb_termine(&seite(eintraege)).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(termine.len(), 2);
+    assert!(termine.iter().all(|t| t.titel() == "Banco de España"));
+    for ungueltig in ["&ntilde", "&amp;ntilde;", "&unbekannt;", "<i>ñ</i>"] {
+        assert_eq!(
+            lies_ezb_termine(&seite(&eintraege.replace("&ntilde;", ungueltig))),
+            Err(EzbFehler::Text(1))
+        );
+    }
+    Ok(())
+}

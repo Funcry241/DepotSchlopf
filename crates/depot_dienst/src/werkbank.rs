@@ -2304,7 +2304,13 @@ impl Dienst {
                 && z.verlauf
                     .iter()
                     .filter(|a| a.art == Art::Nachrichten)
-                    .all(|a| jetzt.sekunden_seit(a.start).is_some_and(|s| s >= 5400))
+                    // Die Sperre je Feed beginnt erst beim Netzversuch, nach dem
+                    // Auftragsstart. Ab Laufende sind alle drei Fristen abgedeckt.
+                    .all(|a| {
+                        jetzt
+                            .sekunden_seit(a.ende.unwrap_or(a.start).max(a.start))
+                            .is_some_and(|s| s >= 5_400)
+                    })
             {
                 let _ = einreihen(z, Art::Nachrichten, Anlass::Zeitplan, None);
             }

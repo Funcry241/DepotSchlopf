@@ -322,13 +322,14 @@ fn journal_lehnt_umwege_doppelte_reservierung_und_falsche_mitwirkung_ab() -> Res
 }
 
 #[test]
-fn kurze_journalsperre_beim_start_wird_ohne_neue_reservierung_abgewartet() -> Result<(), String> {
+fn journalsperre_ueber_eine_sekunde_beim_start_wird_ohne_neue_reservierung_abgewartet()
+-> Result<(), String> {
     let ort = Ort::neu()?;
     let mut j = ort.journal()?;
     let t = zeit(7)?;
     nachricht(&mut j, t, t, "Ereignis")?;
     let freigabe = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(150));
+        std::thread::sleep(std::time::Duration::from_millis(1300));
         drop(j);
     });
     let (mut dachs, mut maus, fragen) = modelle()?;
