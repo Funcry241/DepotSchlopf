@@ -283,8 +283,7 @@ pub(super) fn lauf(daten: &Path, args: &[String]) -> std::process::ExitCode {
     let ergebnis = match args {
         [modus] if modus == "laufzeit" => verwaltung::runtime(daten),
         [modus, klasse] if modus == "modellholen" => verwaltung::modell_holen(daten, klasse),
-        [modus, klasse] if modus == "modellpflege" => verwaltung::modell(daten, klasse, false),
-        [modus, klasse] if modus == "modellpruefen" => verwaltung::modell(daten, klasse, true),
+        [modus, klasse] if modus == "modellpruefen" => verwaltung::modell(daten, klasse),
         [modus, tag] if modus == "aktivieren" => verwaltung::aktivieren(daten, tag),
         [modus, tag] if modus == "versionsprobe" && verwaltung::version(tag).is_some() => {
             versionsprobe(tag)

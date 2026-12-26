@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use depot_kern::json::{self, Json};
 
-use super::gpuplatz::Gpu;
 use crate::werkbank::LokaleKiStart;
 
 pub(super) fn befehl(
@@ -98,7 +97,7 @@ fn ausfuehren(
         abbruch,
         match modus {
             "laufzeit" => Duration::from_secs(32 * 60),
-            "modellpflege" | "modellholen" | "modellpruefen" => Duration::from_secs(63 * 60),
+            "modellholen" | "modellpruefen" => Duration::from_secs(63 * 60),
             "temperatur" | "status" | "entladen" | "versionsprobe" => Duration::from_secs(5),
             _ => Duration::from_secs(92),
         }
@@ -209,7 +208,6 @@ impl Server {
         start: &LokaleKiStart,
         tag: &str,
         flag: &AtomicBool,
-        gpu: &Gpu,
     ) -> Result<LokaleKiStart, &'static str> {
         if flag.load(Ordering::Acquire) {
             return Err("abbruch");
@@ -279,8 +277,6 @@ impl Server {
                 }
             }
         }
-        // Die gemeldete PID sofort zuordnen, noch vor der ersten Versionsprobe.
-        gpu.besitzer(aktiv.pid)?;
         while frist.elapsed() < Duration::from_secs(25) && !flag.load(Ordering::Acquire) {
             if self
                 .0
@@ -302,7 +298,6 @@ impl Server {
         start: &LokaleKiStart,
         klasse: &str,
         flag: &AtomicBool,
-        gpu: &Gpu,
         versionen: &Json,
         uhr: &mut super::download::Uhr,
     ) -> Result<(Self, LokaleKiStart, Modell), &'static str> {
@@ -315,16 +310,14 @@ impl Server {
             .and_then(Json::text)
             .filter(|v| !v.is_empty() && *v != zuerst);
         let mut server = Self::default();
-        let mut versuch = server.probiere(start, zuerst, klasse, flag, gpu, uhr);
+        let mut versuch = server.probiere(start, zuerst, klasse, flag, uhr);
         if matches!(versuch, Err(e) if laufzeitwechsel(e))
-            && !gpu.offen()
             && let Some(fallback) = fallback
             && !flag.load(Ordering::Acquire)
         {
             // Der Aufseher muss den alten Prozessbaum zuerst erfolgreich beenden.
-            // Bei unklarer Buchung darf auch kein Ersatzprozess gestartet werden.
             server.stoppe_kind()?;
-            versuch = server.probiere(start, fallback, klasse, flag, gpu, uhr);
+            versuch = server.probiere(start, fallback, klasse, flag, uhr);
         }
         let (aktiv, modell) = versuch?;
         Ok((server, aktiv, modell))
@@ -336,34 +329,21 @@ impl Server {
         tag: &str,
         klasse: &str,
         flag: &AtomicBool,
-        gpu: &Gpu,
         uhr: &mut super::download::Uhr,
     ) -> Result<(LokaleKiStart, Modell), &'static str> {
-        let aktiv = self.starten(start, tag, flag, gpu)?;
-        // Bei Fehlern darf die Kurzprobe keinen zweiten Download innerhalb der Zusage starten.
-        let bestand = gpu
-            .vorab(|| uhr.holen(&aktiv, Some(klasse), flag))
-            .transpose()?;
+        let aktiv = self.starten(start, tag, flag)?;
+        // Der Transfer hat eine eigene Frist und zählt nicht zum Analysefenster.
+        let bestand = uhr.holen(&aktiv, Some(klasse), flag)?;
         if flag.load(Ordering::Acquire) {
             return Err("abbruch");
         }
-        let modell = match bestand {
-            Some(m) if m.feld("modell").is_some() => m,
-            andere => {
-                let modus = if andere.is_some() {
-                    "modellpruefen"
-                } else {
-                    "modellpflege"
-                };
-                gpu.schritt(Duration::MAX, |rest| {
-                    aufrufen_bis(&aktiv, modus, Some(klasse), None, Some(flag), rest)
-                })?
-            }
+        let modell = if bestand.feld("modell").is_some() {
+            bestand
+        } else {
+            aufrufen(&aktiv, "modellpruefen", Some(klasse), None, Some(flag))?
         };
         let alias = modell.feld("modell").and_then(Json::text).ok_or("modell")?;
         let quelle = modell.feld("quelle").and_then(Json::text).ok_or("modell")?;
-        let digest = modell.feld("digest").and_then(Json::text).ok_or("modell")?;
-        gpu.modell(digest)?;
         aufrufen(start, "aktivieren", Some(tag), None, Some(flag))?;
         Ok((
             aktiv,
@@ -413,38 +393,16 @@ impl Drop for Server {
     }
 }
 
-// Eine andere Ollama-Version kann weder eine GPU-Absage noch ein Leitungsproblem beheben.
 fn laufzeitwechsel(grund: &str) -> bool {
-    !grund.starts_with("leitung")
-        && !matches!(
-            grund,
-            "abbruch"
-                | "platz"
-                | "port"
-                | "integritaet"
-                | "gpu"
-                | "gpuvorrang"
-                | "rechenzeit"
-                | "abbau"
-                | "downloadfrist"
-        )
+    !matches!(
+        grund,
+        "abbruch" | "platz" | "port" | "integritaet" | "gpu" | "abbau" | "downloadfrist"
+    )
 }
 
 #[test]
-fn gpu_absage_bleibt_beim_ersten_startversuch_erhalten() {
-    for fehler in [
-        "abbau",
-        "downloadfrist",
-        "leitungspid",
-        "leitungspidzeit",
-        "leitungszeit",
-        "leitungsendezeit",
-        "gpu",
-        "gpuvorrang",
-        "rechenzeit",
-        "integritaet",
-        "abbruch",
-    ] {
+fn kein_laufzeitwechsel_bei_eindeutigem_grund() {
+    for fehler in ["abbau", "downloadfrist", "gpu", "integritaet", "abbruch"] {
         assert!(!laufzeitwechsel(fehler));
     }
     assert!(laufzeitwechsel("installation"));
@@ -452,8 +410,27 @@ fn gpu_absage_bleibt_beim_ersten_startversuch_erhalten() {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn fremder_port_bleibt_unberuehrt() -> std::io::Result<()> {
+        let fremd = std::net::TcpListener::bind((::std::net::Ipv4Addr::LOCALHOST, 11435))?;
+        let start = crate::werkbank::Dienst::neu(
+            std::env::temp_dir().join(crate::neues_token()),
+            "lokal".into(),
+            Box::new(|_, _| std::process::Command::new("darf-nicht-starten")),
+            crate::lagerechner(std::sync::Arc::new(crate::System)),
+        )
+        .lokale_ki_starter();
+        let mut server = Server::default();
+        let ergebnis = server.starten(&start, "v1.2.3", &AtomicBool::new(false));
+        assert_eq!(ergebnis.err(), Some("port"));
+        assert!(server.0.is_none());
+        // Der fremde Dienst hält den Port weiter.
+        assert!(std::net::TcpListener::bind((::std::net::Ipv4Addr::LOCALHOST, 11435)).is_err());
+        drop(fremd);
+        Ok(())
+    }
     #[cfg(unix)]
     #[test]
     fn ausgabe_ersetzt_keinen_exitstatus() -> std::io::Result<()> {

@@ -225,7 +225,7 @@ fn vorgabe(klasse: &str) -> Result<(&'static str, &'static str), &'static str> {
     }
 }
 
-/// Lädt ein fehlendes Modell nur auf die Platte. Belegt keine Rechenzeit auf der Karte.
+/// Lädt ein fehlendes Modell nur auf die Platte. Rechnet nicht auf der Karte.
 pub(super) fn modell_holen(daten: &Path, klasse: &str) -> Result<String, &'static str> {
     let (quelle, digest) = vorgabe(klasse)?;
     let bestand = lesen(daten, "aktives-modell");
@@ -234,10 +234,10 @@ pub(super) fn modell_holen(daten: &Path, klasse: &str) -> Result<String, &'stati
         && lokaler_digest(m.alias)?.as_deref() == Some(digest)
     {
         // Gleiche Prüfungen wie in modell(). Nur eine neue Laufzeit benötigt
-        // eine Kurzprobe und damit eine eigene Rechenzusage.
+        // noch eine Kurzprobe im Analysefenster.
         let tag = std::env::var("DEPOTSCHLOPF_OLLAMA_VERSION").map_err(|_| "installation")?;
         if bekannte_laufzeit(daten, AKTUELL).as_deref() == Some(tag.as_str()) {
-            return Ok(antwort(m.alias, quelle, digest));
+            return Ok(antwort(m.alias, quelle));
         }
         return Ok("{}".into());
     }
@@ -253,7 +253,8 @@ pub(super) fn modell_holen(daten: &Path, klasse: &str) -> Result<String, &'stati
     Ok("{}".into())
 }
 
-pub(super) fn modell(daten: &Path, klasse: &str, vorab: bool) -> Result<String, &'static str> {
+/// Prüft und aktiviert ein bereits geladenes Modell. Lädt selbst nichts herunter.
+pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str> {
     let (quelle, digest) = vorgabe(klasse)?;
     let bestand = lesen(daten, "aktives-modell");
     // Eine fehlgeschlagene Abfrage belegt kein fehlendes Modell.
@@ -268,7 +269,7 @@ pub(super) fn modell(daten: &Path, klasse: &str, vorab: bool) -> Result<String, 
         if bekannte_laufzeit(daten, AKTUELL).as_deref() != Some(tag.as_str()) {
             kurzprobe(modell.alias)?;
         }
-        return Ok(antwort(modell.alias, quelle, digest));
+        return Ok(antwort(modell.alias, quelle));
     }
     let kandidat = Modellstand {
         alias: if alt.as_ref().is_some_and(|m| m.alias == ALIAS_A) {
@@ -280,14 +281,14 @@ pub(super) fn modell(daten: &Path, klasse: &str, vorab: bool) -> Result<String, 
         klasse,
         quelle,
     };
-    match modell_bereitstellen(daten, &kandidat, vorab) {
-        Ok(()) => Ok(antwort(kandidat.alias, quelle, digest)),
+    match modell_bereitstellen(daten, &kandidat) {
+        Ok(()) => Ok(antwort(kandidat.alias, quelle)),
         Err(fehler) => {
             if let Some(modell) = alt
                 && (klasse == "gross" || modell.klasse == "klein")
             {
                 kurzprobe(modell.alias)?;
-                Ok(antwort(modell.alias, modell.quelle, modell.digest))
+                Ok(antwort(modell.alias, modell.quelle))
             } else {
                 Err(fehler)
             }
@@ -295,13 +296,12 @@ pub(super) fn modell(daten: &Path, klasse: &str, vorab: bool) -> Result<String, 
     }
 }
 
-fn antwort(alias: &str, quelle: &str, digest: &str) -> String {
+fn antwort(alias: &str, quelle: &str) -> String {
     format!(
-        r#"{{"modell":{},"quelle":{},"gross":{},"digest":{}}}"#,
+        r#"{{"modell":{},"quelle":{},"gross":{}}}"#,
         zitiere(alias),
         zitiere(quelle),
-        quelle == GROSS.0,
-        zitiere(digest)
+        quelle == GROSS.0
     )
 }
 
@@ -332,18 +332,10 @@ fn herunterladen(daten: &Path, quelle: &str, digest: &str) -> Result<(), &'stati
     Ok(())
 }
 
-fn modell_bereitstellen(
-    daten: &Path,
-    kandidat: &Modellstand<'_>,
-    vorab: bool,
-) -> Result<(), &'static str> {
+fn modell_bereitstellen(daten: &Path, kandidat: &Modellstand<'_>) -> Result<(), &'static str> {
     let (quelle, ziel, digest) = (kandidat.quelle, kandidat.alias, kandidat.digest);
-    if vorab {
-        if lokaler_digest(quelle)?.as_deref() != Some(digest) {
-            return Err("modell");
-        }
-    } else {
-        herunterladen(daten, quelle, digest)?;
+    if lokaler_digest(quelle)?.as_deref() != Some(digest) {
+        return Err("modell");
     }
     let copy = format!(
         r#"{{"source":{},"destination":{}}}"#,

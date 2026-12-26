@@ -99,10 +99,15 @@ fn angenommener_lauf(
                             printf '%s' '{"fehler":"offline"}'
                         fi ;;
                     aktivieren) printf '%s' "$2" > "$PROBE_ORT/version-aktiv"; printf '%s' '{}' ;;
-                    modellpflege) case "$PROBE_MODUS" in
-                        portfrist|listenfrist|kopierfrist|downloadfrist|probefrist)
+                    modellholen) case "$PROBE_MODUS" in
+                        downloadfrist|integritaet|port) printf '{"fehler":"%s"}' "$PROBE_MODUS" ;;
+                        ladehitze) : > "$PROBE_ORT/rechnet"; exec sleep 45 ;;
+                        ladeabbruch) : > "$PROBE_ORT/laufend"; exec sleep 45 ;;
+                        *) printf '%s' '{}' ;; esac ;;
+                    modellpruefen) case "$PROBE_MODUS" in
+                        portfrist|listenfrist|kopierfrist|probefrist)
                             printf '{"fehler":"%s"}' "$PROBE_MODUS" ;;
-                        *) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M","digest":"500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"}' ;;
+                        *) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
                         esac ;;
                     server)
                         [ "$DEPOTSCHLOPF_P40" = GPU-12345678-1234-1234-1234-123456789abc ] || exit 2
@@ -315,6 +320,8 @@ fn lokale_ki_meldet_vorbereitungsschritt_und_bewahrt_belege() -> Result<(), Stri
         ("kopierfrist", "Modellkopie"),
         ("downloadfrist", "Herunterladen des Modells"),
         ("probefrist", "Test des Modells"),
+        ("integritaet", "Die Prüfsumme der lokalen KI stimmt nicht."),
+        ("port", "Port 11435 ist durch einen anderen Prozess belegt."),
     ] {
         let (_, _, wurzel) = angenommener_lauf(code, &["Meldung"])?;
         let text = warten(&wurzel)?;
@@ -363,6 +370,36 @@ fn lokale_ki_stoppt_beim_rechnen_und_holt_nach_abkuehlung_nach() -> Result<(), S
     post(&d, donnerstag(10, 30)?, "aktion=starten");
     assert!(warten(&wurzel)?.contains("1 Belege ausgewertet"));
     assert!(!get(&d, TEIL, donnerstag(10, 31)?).contains("Kühlpause"));
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn abbruch_und_hitze_stoppen_auch_den_modelltransfer() -> Result<(), String> {
+    let (_, _, wurzel) = angenommener_lauf("ladehitze", &["Meldung"])?;
+    let ausgang = warten(&wurzel)?;
+    assert!(
+        ausgang.contains("Kühlpause") && ausgang.contains("1 offen"),
+        "{ausgang}"
+    );
+    assert!(!wurzel.join("server-bereit").exists());
+
+    let (d, zeit, wurzel) = angenommener_lauf("ladeabbruch", &["Meldung"])?;
+    let start = std::time::Instant::now();
+    while !wurzel.join("laufend").exists() {
+        if start.elapsed() >= std::time::Duration::from_secs(8) {
+            return Err(get(&d, TEIL, zeit));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    post(&d, zeit, "aktion=aus");
+    let ausgang = warten(&wurzel)?;
+    assert!(
+        ausgang.contains("abgebrochen") && ausgang.contains("1 offen"),
+        "{ausgang}"
+    );
+    assert!(!wurzel.join("server-bereit").exists());
+    assert!(!wurzel.join("version-aktiv").exists());
     Ok(())
 }
 
