@@ -608,6 +608,7 @@ pub(super) fn antwort(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt, mit_takt: boo
             "profil=echt" => echt(&mut html, &daten, d, jetzt),
             _ => gemeinsame_lampen(&mut html, d, &daten, jetzt),
         }
+        html.push_str(&d.tentakel.lampe());
         html
     }) else {
         return crate::http::antwort(409, crate::HTML, b"Stand wird erneuert");

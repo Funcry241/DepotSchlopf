@@ -73,6 +73,10 @@ fn ausfuehren(
     if abbruch.is_some_and(|a| a.load(Ordering::Acquire)) {
         return Err("abbruch");
     }
+    let fenster = start.tentakel.fenster(modus)?;
+    if abbruch.is_some_and(|a| a.load(Ordering::Acquire)) || seit.elapsed() >= rest {
+        return Err("abbruch");
+    }
     let mut kind = start
         .starten(modus, modell, eingabe.is_some())
         .map_err(|_| "programm")?;
@@ -86,6 +90,14 @@ fn ausfuehren(
         let _ = kind.wait();
         return Err("programm");
     }
+    if let Some(bis) = fenster
+        && start.tentakel.gestartet(bis).is_err()
+    {
+        let _ = kind.kill();
+        let _ = kind.wait();
+        return Err("tentakel");
+    }
+    let rest = fenster.map_or(rest, |bis| rest.min(bis.saturating_duration_since(seit)));
     let fortschritt = anzeige.and_then(|a| {
         kind.stderr.take().map(|pipe| {
             let a = std::sync::Arc::clone(a);
@@ -106,11 +118,25 @@ fn ausfuehren(
     if let Some(f) = fortschritt {
         let _ = f.join();
     }
-    let aus = aus?;
+    let aus = aus.map_err(|e| if fenster.is_some() { "tentakel" } else { e })?;
+    let j = antwort_lesen(&aus);
+    if let Some(bis) = fenster {
+        // Bei verlorenem Modellkontakt ist der Rechenstillstand nicht belegt.
+        if matches!(
+            j,
+            Err("frist" | "offline" | "ollama" | "probefrist" | "programm" | "format")
+        ) {
+            return Err("tentakel");
+        }
+        start.tentakel.fertig(bis)?;
+    }
+    j
+}
+fn antwort_lesen(aus: &[u8]) -> Result<Json, &'static str> {
     if aus.len() > 160_000 {
         return Err("programm");
     }
-    let j = json::lies(std::str::from_utf8(&aus).map_err(|_| "format")?).map_err(|_| "format")?;
+    let j = json::lies(std::str::from_utf8(aus).map_err(|_| "format")?).map_err(|_| "format")?;
     match j.feld("fehler").and_then(Json::text) {
         Some("frist") => Err("frist"),
         Some("portfrist") => Err("portfrist"),
@@ -277,6 +303,7 @@ impl Server {
                 }
             }
         }
+        aktiv.tentakel.anmelden(aktiv.pid)?;
         while frist.elapsed() < Duration::from_secs(25) && !flag.load(Ordering::Acquire) {
             if self
                 .0
@@ -318,6 +345,9 @@ impl Server {
             // Der Aufseher muss den alten Prozessbaum zuerst erfolgreich beenden.
             server.stoppe_kind()?;
             versuch = server.probiere(start, fallback, klasse, flag, uhr);
+        }
+        if versuch.is_err() {
+            server.stoppe_kind()?;
         }
         let (aktiv, modell) = versuch?;
         Ok((server, aktiv, modell))

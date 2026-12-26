@@ -228,6 +228,9 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 
 .statuspanel{--panel-schrift:#efe6d3;--panel-leise:#d3cab8;--panel-fokus:#ffda8b;padding:0;margin:16px 0 0;border:none;background:none}
 .statuspanel-lampen,.gatewaypaar,.einsatz{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:8px;list-style:none;padding:0;margin:0}
+.tentakel{display:flex;align-items:center;gap:.6em;min-width:0;height:32px;white-space:nowrap;font-size:.875rem}
+.tentakel>span{overflow:hidden;text-overflow:ellipsis}
+.tentakel .glas.grau{filter:grayscale(1);opacity:.55}
 .statuspanel-gruppe,.statuslampe{min-width:0}
 .statuslampe,.gatewaypaar>div,#mehr .kopffigur{
   border:2px solid #141614;border-radius:3px;

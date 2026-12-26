@@ -1,0 +1,184 @@
+//! Ein Besitzer für Reservierung, Prozessbindung und alle Rechenschritte.
+use super::{FEHLER, Leitung, Licht, Resultat, Steuerung, WARTEN, nummer};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+pub(crate) struct Lauf {
+    c: u64,
+    a: u64,
+    leitung: Leitung,
+    n: u64,
+    pub(super) stopp: bool,
+    offen: bool,
+    wechsel: u64,
+}
+impl Steuerung {
+    pub(crate) fn reservieren(&self, mib: u64, ziel: &mut Option<String>) -> Resultat<()> {
+        let mut slot = self.arbeit.lock().map_err(|_| FEHLER)?;
+        if slot.is_some() || self.klaeren().is_err() {
+            self.zeige(Licht::Offen);
+            return Err(FEHLER);
+        }
+        if !self.aktiv() {
+            return Ok(());
+        }
+        self.zeige(Licht::Warten);
+        let wechsel = self.generation.load(Ordering::Acquire);
+        let c = self.client()?;
+        let a = nummer()?;
+        let mut leitung = (self.verbinden)(false).inspect_err(|_| self.zeige(Licht::Fehler))?;
+        if !self.aktiv() || wechsel != self.generation.load(Ordering::Acquire) {
+            self.zeige(Licht::Aus);
+            return Err(WARTEN);
+        }
+        self.sichern("gpu-offen", &format!("{c} {a} {} 3", leitung.sitzung))?;
+        self.zeige(Licht::Offen);
+        let antwort = leitung.ruf([21, c, a, 0x4445_504f_0000_0000 | mib, mib, 0, 0, 0])?;
+        if matches!(antwort, [2 | 4, 0, 0, 0, 0, 0, 0, 0]) {
+            self.klaeren()?;
+            self.zeige(Licht::Warten);
+            return Err(WARTEN);
+        }
+        let id = karte(antwort, mib)?;
+        *slot = Some(Lauf {
+            c,
+            a,
+            leitung,
+            n: 0,
+            stopp: false,
+            offen: false,
+            wechsel,
+        });
+        if ziel.as_ref().is_some_and(|s| !s.eq_ignore_ascii_case(&id)) || !self.aktiv() {
+            return Err(FEHLER);
+        }
+        *ziel = Some(id);
+        self.zeige(Licht::Warten);
+        Ok(())
+    }
+    pub(crate) fn anmelden(&self, pid: Option<u32>) -> Resultat<()> {
+        let mut slot = self.arbeit.lock().map_err(|_| FEHLER)?;
+        let Some(l) = slot.as_mut() else {
+            return Ok(());
+        };
+        let pid = u64::from(pid.filter(|p| *p > 0).ok_or(FEHLER)?);
+        if !matches!(
+            l.leitung.ruf([22, l.c, l.a, pid, 0, 0, 0, 0])?,
+            [0, 1..=u64::MAX, 0, 0, 0, 0, 0, 0]
+        ) {
+            return Err(FEHLER);
+        }
+        Ok(())
+    }
+    pub(crate) fn fenster(&self, modus: &str) -> Resultat<Option<Instant>> {
+        if !matches!(
+            modus,
+            "modellpruefen" | "analyse" | "weiter" | "sparsam" | "lernfrage"
+        ) {
+            return Ok(None);
+        }
+        let mut slot = self.arbeit.lock().map_err(|_| FEHLER)?;
+        let Some(l) = slot.as_mut() else {
+            return Ok(None);
+        };
+        if l.offen
+            || l.stopp
+            || !self.aktiv()
+            || l.wechsel != self.generation.load(Ordering::Acquire)
+        {
+            return Err(WARTEN);
+        }
+        l.stopp = true;
+        let n = l.n.checked_add(1).ok_or(FEHLER)?;
+        let seit = Instant::now();
+        let wunsch = if modus == "modellpruefen" {
+            180_000
+        } else {
+            96_000
+        };
+        // 92 Sekunden bestehende Analysefrist plus Reserve für Leitung und Abbau.
+        let minimum = 96_000;
+        let dauer = match l.leitung.ruf([23, l.c, l.a, n, wunsch, minimum, 0, 0])? {
+            [0, d, _, 0, 0, 0, 0, 0] if (minimum..=wunsch).contains(&d) => d,
+            [2 | 4, 0, 0, 0, 0, 0, 0, 0] | [3, _, 0, 0, 0, 0, 0, 0] => return Err(WARTEN),
+            _ => return Err(FEHLER),
+        };
+        if !self.aktiv() || l.wechsel != self.generation.load(Ordering::Acquire) {
+            return Err(WARTEN);
+        }
+        l.n = n;
+        l.offen = true;
+        l.stopp = false;
+        Ok(Some(
+            seit.checked_add(Duration::from_millis(dauer.saturating_sub(1000)))
+                .ok_or(FEHLER)?,
+        ))
+    }
+    pub(crate) fn gestartet(&self, bis: Instant) -> Resultat<()> {
+        let mut slot = self.arbeit.lock().map_err(|_| FEHLER)?;
+        let l = slot.as_mut().ok_or(FEHLER)?;
+        if l.leitung.bis(
+            [24, l.c, l.a, l.n, 0, 0, 0, 0],
+            bis.saturating_duration_since(Instant::now()),
+        )? != [0; 8]
+            || Instant::now() >= bis
+        {
+            return Err(FEHLER);
+        }
+        self.zeige(Licht::Lauf(bis));
+        Ok(())
+    }
+    pub(crate) fn fertig(&self, bis: Instant) -> Resultat<()> {
+        let mut slot = self.arbeit.lock().map_err(|_| FEHLER)?;
+        let l = slot.as_mut().ok_or(FEHLER)?;
+        if Instant::now() >= bis
+            || !matches!(
+                l.leitung.ruf([25, l.c, l.a, l.n, 0, 0, 0, 0])?,
+                [0, _, 0, 0, 0, 0, 0, 0]
+            )
+        {
+            return Err(FEHLER);
+        }
+        l.offen = false;
+        self.zeige(Licht::Warten);
+        Ok(())
+    }
+    pub(crate) fn beenden(&self, sicher: bool, gespeichert: bool) -> Resultat<()> {
+        let mut slot = self.arbeit.lock().map_err(|_| FEHLER)?;
+        let Some(mut l) = slot.take() else {
+            return Ok(());
+        };
+        self.zeige(Licht::Offen);
+        if !sicher {
+            return Err(FEHLER);
+        }
+        let ende = if gespeichert { 2 } else { 0 };
+        let s = l.leitung.sitzung;
+        self.sichern("gpu-offen", &format!("{} {} {s} {ende}", l.c, l.a))?;
+        let antwort = l.leitung.ruf([26, l.c, l.a, ende, s, 0, 0, 0]);
+        drop(l);
+        if antwort? != [0; 8] {
+            return Err(FEHLER);
+        }
+        self.klaeren()?;
+
+        Ok(())
+    }
+}
+pub(super) fn karte(s: super::Satz, mib: u64) -> Resultat<String> {
+    let [0, 1..=u64::MAX, m, 0, h, t, frei, 0] = s else {
+        return Err(FEHLER);
+    };
+    if m != mib || frei < m || h | t == 0 {
+        return Err(FEHLER);
+    }
+    let id = format!("{h:016x}{t:016x}");
+    let mut uuid = String::from("GPU-");
+    for (n, c) in id.chars().enumerate() {
+        if matches!(n, 8 | 12 | 16 | 20) {
+            uuid.push('-');
+        }
+        uuid.push(c);
+    }
+    Ok(uuid)
+}

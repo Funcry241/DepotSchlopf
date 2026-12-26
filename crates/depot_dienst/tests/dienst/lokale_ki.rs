@@ -49,7 +49,7 @@ fn warten(wurzel: &Path) -> Result<String, String> {
 
 #[cfg(not(windows))]
 fn post(d: &Dienst, zeit: Zeitpunkt, f: &str) {
-    let pfad = if f == "aktion=starten" {
+    let pfad = if matches!(f, "aktion=starten" | "aktion=gpu-aus") {
         AKTION
     } else {
         AUFGABEN_AKTION
@@ -158,7 +158,7 @@ fn angenommener_lauf(
         c
     });
     let d = Dienst::neu(wurzel.clone(), TOKEN.into(), starter, leeres_lagebild());
-    post(&d, zeit, "aktion=an");
+    lokal_ohne_gpu_dienst(&d, zeit);
     assert!(!get(&d, "/aufgaben", zeit).contains("Lokales KI-Modell einrichten"));
     assert!(!get(&d, TEIL, zeit).contains("Modell speichern"));
     post(&d, zeit, "aktion=starten");
@@ -412,5 +412,38 @@ fn keine_ersatzversion_bei_unbestaetigtem_prozessende() -> Result<(), String> {
     assert!(ausgang.contains("Ob noch ein eigenes Modell aktiv ist, ist nicht bestätigt."));
     assert!(!ausgang.contains("Kein eigenes Modell"), "{ausgang}");
     assert!(!wurzel.join("version-aktiv").exists());
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn lokal_ohne_gpu_dienst(d: &Dienst, zeit: Zeitpunkt) {
+    post(d, zeit, "aktion=gpu-aus");
+    post(d, zeit, "aktion=an");
+}
+
+#[test]
+fn tentakel_nur_mit_token_und_aus_bleibt_gespeichert() -> Result<(), String> {
+    let pfad = ordner()?;
+    let neu = || {
+        Dienst::neu(
+            pfad.clone(),
+            TOKEN.into(),
+            Box::new(|_, _| Command::new("unbenutzt")),
+            leeres_lagebild(),
+        )
+    };
+    let d = neu();
+    let zeit = donnerstag(10, 0)?;
+    let aus = |token: &str| {
+        let a = formular_post(AKTION, &format!("t={token}&aktion=gpu-aus"));
+        text(&behandle(&d, &Attrappe::default(), &a, zeit))
+    };
+    assert!(get(&d, "/einrichtung", zeit).contains("TENTAKEL Ausschalten"));
+    assert!(!aus("fremd").starts_with("HTTP/1.1 303"));
+    assert!(get(&d, "/einrichtung", zeit).contains("TENTAKEL Ausschalten"));
+    assert!(aus(TOKEN).contains("/einrichtung#tentakel"));
+    let neu = neu();
+    assert!(get(&neu, "/einrichtung", zeit).contains("TENTAKEL Einschalten"));
+    assert!(get(&neu, TEIL, zeit).contains("glas grau"));
     Ok(())
 }
