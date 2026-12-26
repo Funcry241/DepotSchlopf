@@ -1,0 +1,13 @@
+klasse: DokuOnly
+zweck: TENTAKEL P9 mit GPUSchlopf r19 als isolierte Laborvorbereitung und Vergleich zweier Warteverfahren dokumentieren
+pfade:
+docs/neuroschlopf/tentakel-p9/Differenzen.csv
+docs/neuroschlopf/tentakel-p9/Labor.log
+docs/neuroschlopf/tentakel-p9/README.md
+docs/neuroschlopf/tentakel-p9/Tests.txt
+docs/neuroschlopf/tentakel-p9/Vergleich.csv
+docs/neuroschlopf/tentakel-p9/auswertung.py
+docs/neuroschlopf/tentakel-p9/entscheidung.py
+docs/neuroschlopf/tentakel-p9/labor.py
+docs/neuroschlopf/tentakel-p9/platz.py
+docs/neuroschlopf/tentakel-p9/vergleich19.rs
