@@ -396,7 +396,10 @@ impl Auftrag {
         if rest == 0 && grund == "fertig" && !muster_fehler {
             a.leer = self.vorlage.stand;
         }
-        let modell = if entladen {
+        let modell = if grund == "abbau" {
+            // Ohne bestätigtes Prozessende ist der Zustand des Modells unbekannt.
+            "Ob noch ein eigenes Modell aktiv ist, ist nicht bestätigt."
+        } else if entladen {
             "Kein eigenes Modell aus diesem Lauf aktiv."
         } else {
             "Entladen noch nicht bestätigt. DepotSchlopf prüft erneut."

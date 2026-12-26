@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Bei unbestätigtem Prozessende keinen freien Modellzustand melden und den Rückfall auf das Reservemodell belegen
+pfade:
+crates/depot_berater/tests/reservemodell.rs
+crates/depot_dienst/src/lokale_ki/auftrag.rs
+crates/depot_dienst/tests/dienst/lokale_ki.rs
