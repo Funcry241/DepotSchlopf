@@ -26,7 +26,7 @@ r20 aebca3c23cf5a7d195999a0bfaa5e3333cb8564a, Linux Release für den Vergleich, 
 
 Labor.log enthält Variante 0 fest oder 1 gestaffelt, Runde, MiB je Modell, Pakete B, erste Zusage für B, Gesamtzeit, Modellladungen, Platzanfragen A und B, längste Lücke von B zwischen zwei Belegungen und Zeit bis B fertig ist. Zeiten im Log in Mikrosekunden, in den CSV-Dateien in Millisekunden. Bei nur einer Belegung ist die Lücke 0. Differenzen.csv vergleicht dieselbe Runde mit der festen Referenz.
 
-platz.py und entscheidung.py sind eigenständige Entscheidungsmodelle ohne produktive Persistenz. Die Intervallwerte sind Laborparameter. Der Rust-Test vergleich20.rs misst die Staffelung separat. Er prüft die Paketanzahlen und vollständige Freigabe. labor.py arbeitet auf einer temporären Kopie des entpackten r19-Quellordners. Im Verzeichnis docs/neuroschlopf/tentakel-p9 in einer separaten Arbeitskopie mit Python ab 3.10, Rust und Cargo ausführen. Für reine Neuauswertung den vierten Befehl auslassen.
+platz.py und entscheidung.py sind eigenständige Entscheidungsmodelle ohne produktive Persistenz. Die Intervallwerte sind Laborparameter. Der Rust-Test vergleich20.rs misst die Staffelung separat. Er prüft die Paketanzahlen und vollständige Freigabe. labor.py arbeitet auf einer temporären Kopie des entpackten r20-Quellordners. Im Verzeichnis docs/neuroschlopf/tentakel-p9 in einer separaten Arbeitskopie mit Python ab 3.10, Rust und Cargo ausführen. Für reine Neuauswertung den vierten Befehl auslassen.
 
     python entscheidung.py
     python platz.py
