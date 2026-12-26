@@ -1,4 +1,4 @@
-fn client20(
+fn client21(
     core: Shared,
     c: u64,
     size: u64,
@@ -92,7 +92,7 @@ fn client20(
     )
 }
 #[test]
-fn vergleich20() {
+fn vergleich21() {
     for n in 0..20 {
         for i in 0..6 {
             let k = (i + n) % 6;
@@ -106,10 +106,10 @@ fn vergleich20() {
             let (tx, rx) = mpsc::channel();
             let second = thread::spawn(move || {
                 rx.recv().unwrap();
-                client20(b, 2, size, 2, count, 0, None)
+                client21(b, 2, size, 2, count, 0, None)
             });
             let start = Instant::now();
-            let first = thread::spawn(move || client20(a, 1, size, 2, 6, modus, Some(tx)));
+            let first = thread::spawn(move || client21(a, 1, size, 2, 6, modus, Some(tx)));
             let u = first.join().unwrap();
             let v = second.join().unwrap();
             let time = start.elapsed().as_micros();

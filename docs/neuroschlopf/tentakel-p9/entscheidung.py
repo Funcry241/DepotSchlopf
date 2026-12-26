@@ -18,6 +18,7 @@ class Stand:
     rest_ms:int=220000
     max_paket_ms:int=92000
     bereits_begonnen:bool=False
+    adapter_ok:bool=True
     antwort:int|None=None
     fenster_ms:int=0
     seit_anfrage_ms:int=0
@@ -26,6 +27,8 @@ class Stand:
     ziel_ms:int|None=None
 
 def naechster(s):
+    if not s.adapter_ok:
+        return 'kontrolliert stoppen' if s.aktiv else 'sperren und gezielt abgleichen'
     if s.aktiv:
         if not (s.gesund and s.frist_ok and s.geklaert and s.start_bestaetigt):
             return 'kontrolliert stoppen'
@@ -57,6 +60,9 @@ def ausgang(anzahl_gesicherter_ergebnisse,abbruch=False):
 if __name__=='__main__':
     s=Stand()
     tests=[
+    ('sperren und gezielt abgleichen',dict(adapter_ok=False,antwort=0,fenster_ms=93000)),
+    ('sperren und gezielt abgleichen',dict(adapter_ok=False,antwort=2)),
+    ('kontrolliert stoppen',dict(adapter_ok=False,aktiv=True)),
     ('bisheriger lokaler Weg',dict(an=False,offen=False)),
     ('sperren und gezielt abgleichen',dict(an=False,geklaert=False)),
     ('sperren und gezielt abgleichen',dict(gesichert=False)),

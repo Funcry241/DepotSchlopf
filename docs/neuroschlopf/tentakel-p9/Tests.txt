@@ -5,89 +5,97 @@
    Compiling nvml-wrapper-sys v0.9.1
    Compiling interprocess v2.4.11
    Compiling memmap2 v0.9.12
-   Compiling gpuschlopf v0.20.0
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.64s
-     Running unittests src/lib.rs (target/debug/build/gpuschlopf/13911af5c01afdba/out/gpuschlopf-13911af5c01afdba)
+   Compiling gpuschlopf v0.21.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.76s
+     Running unittests src/lib.rs (target/debug/build/gpuschlopf/c113b53e78b80b92/out/gpuschlopf-c113b53e78b80b92)
 
-running 65 tests
+running 73 tests
 test boot::sitzungsnachweis ... ok
 test budget::abgebrochener_nachtrag ... ok
 test budget::warme_verkuerzung_und_wiederanlauf ... ok
-test budget::gleitend_und_neustart ... ok
 test konsistente_felder ... ok
+test budget::gleitend_und_neustart ... ok
 test learn::stapel_getrennt ... ok
 test ledger::messwerte_lenken_auswahl ... ok
 test ledger::journal_neustart_ohne_wiederbelebung ... ok
-test ledger::platz::tests::dauerlast_und_wechsel_nach_300_s ... ok
-test ledger::platz::tests::groesse_und_karte ... ok
-test ledger::platz::tests::eiliger_auftrag_geht_vor ... ok
-test ledger::platz::tests::unvollstaendige_letzte_buchung_und_kompaktierung ... ok
-test ledger::platz::tests::absturz_haelt_speicher_und_zeit_bis_zum_prozessende ... ok
 test ledger::platz::tests::ein_server_nur_einmal ... ok
+test ledger::platz::tests::eiliger_auftrag_geht_vor ... ok
+test ledger::platz::tests::dauerlast_und_wechsel_nach_300_s ... ok
+test ledger::platz::tests::dienstausfall_schenkt_keine_zeit ... ok
+test ledger::platz::tests::absturz_haelt_speicher_und_zeit_bis_zum_prozessende ... ok
 test ledger::platz::tests::warm_sofort_wieder_nutzbar_bis_zu_hitze_oder_platzbedarf ... ok
 test ledger::platz::tests::reihenfolge_und_rueckgabe ... ok
 test ledger::platz::tests::nur_tatsaechliche_zeit_zaehlt ... ok
-test ledger::platz::tests::dienstausfall_schenkt_keine_zeit ... ok
-test ledger::platz::tests::nur_belegter_sitzungswechsel_raeumt_verwaisten_platz ... ok
-test ledger::platz::tests::wartende_bleiben_in_reihenfolge_und_eilige_gehen_vor ... ok
-test ledger::ueberziehen_und_externer_prozess ... ok
+test ledger::tentakel::tests::legacy_and_compact_steps ... ok
+test ledger::platz::tests::unvollstaendige_letzte_buchung_und_kompaktierung ... ok
 test ledger::tests::absturz_und_neustart ... ok
 test ledger::verwaiste_zusage_ohne_sperrdatei ... ok
+test ledger::ueberziehen_und_externer_prozess ... ok
+test ledger::platz::tests::wartende_bleiben_in_reihenfolge_und_eilige_gehen_vor ... ok
+test ledger::platz::tests::zwei_projekte_teilen_modellzeit_ueber_karten ... ok
 test leitung::gleiche_datei_gleiche_nummer ... ok
 test plan::kartenbilanz_ohne_erfundene_nullwerte ... ok
 test plan::spaete_anfrage_haelt_karte_nicht_fuenf_minuten_frei ... ok
 test sensor_blockiert_keine_buchung ... ok
-test tentakel::tests::corrupt_journal_fails_closed ... ok
 test leitung::offene_leitung_prueft_gruss_auswahl_und_pause ... ok
-test ledger::platz::tests::zwei_projekte_teilen_modellzeit_ueber_karten ... ok
-test tentakel::tests::delayed_outcome_does_not_release_next_job ... ok
 test tentakel::tests::cancel_and_empty_result_are_different ... ok
-test tentakel::tests::invalid_operation_no_side_effect ... ok
+test tentakel::tests::corrupt_journal_fails_closed ... ok
 test tentakel::tests::abrupt_exit_after_grant ... ok
-test tentakel::tests::legacy_and_read_only_share_state ... ok
-test tentakel::tests::malformed_status_and_version ... ok
-test tentakel::tests::malformed_status_closes_reader ... ok
-test tentakel::tests::neue_schrittnummer_vor_zusage_dauerhaft ... ok
-test tentakel::tests::offline_and_hot ... ok
+test tentakel::tests::delayed_outcome_does_not_release_next_job ... ok
+test ledger::tentakel::tests::checksum_all_lanes ... ok
+test tentakel::tests::inconsistent_status_never_ready ... ok
 test plan::tests::interaktiv_und_buendel ... ok
+test ledger::platz::tests::groesse_und_karte ... ok
+test tentakel::tests::invalid_operation_no_side_effect ... ok
+test tentakel::tests::invalid_tail_never_advances_marker ... ok
+test ledger::platz::tests::nur_belegter_sitzungswechsel_raeumt_verwaisten_platz ... ok
+test tentakel::tests::live_truncation_cannot_reduce_marker ... ok
+test tentakel::tests::lost_ack_before_window_and_restart ... ok
+test tentakel::tests::malformed_status_and_version ... ok
+test tentakel::tests::legacy_and_read_only_share_state ... ok
+test tentakel::tests::invalid_grants_quarantine_wire ... ok
+test tentakel::tests::malformed_status_closes_reader ... ok
+test tentakel::tests::missing_marker_blocks_replay ... ok
+test tentakel::tests::offline_and_hot ... ok
 test tentakel::tests::p9_choose_only_measured_card ... ok
 test tentakel::tests::p9_duplicate_identity_no_grant ... ok
-test tentakel::tests::lost_ack_before_window_and_restart ... ok
+test tentakel::tests::full_wire_concurrency ... ok
 test tentakel::tests::own_window_and_multiple_steps ... ok
-test tentakel::tests::p9_lost_sensor_during_work_allows_cleanup ... ok
 test tentakel::tests::p9_no_temperature_status ... ok
-test tentakel::tests::p9_other_card_cannot_mask_loss ... ok
-test tentakel::tests::p9_same_pci_changed_uuid ... ok
+test tentakel::tests::neue_schrittnummer_vor_zusage_dauerhaft ... ok
+test tentakel::tests::p9_lost_sensor_during_work_allows_cleanup ... ok
 test tentakel::tests::p9_no_temperature_step ... ok
+test tentakel::tests::p9_other_card_cannot_mask_loss ... ok
 test tentakel::tests::p9_temp_threshold_and_moved_device ... ok
 test tentakel::tests::reject_downgrade_and_wrong_mode ... ok
-test tentakel::tests::replace_model_only_after_exit_between_steps ... ok
+test tentakel::tests::p9_same_pci_changed_uuid ... ok
 test tentakel::tests::unknown_is_not_rejection ... ok
-test tentakel::tests::whole_record_loss_detected ... ok
-test tentakel::tests::p9_wire_recheck_even_with_warm_cache ... ok
-test tentakel::tests::full_wire_concurrency ... ok
-test version_begrenzt_aufrufe ... ok
+test tentakel::tests::valid_tail_is_retained_and_sealed ... ok
 test tentakel::tests::restart_during_work_no_double_start ... ok
+test tentakel::tests::whole_record_loss_detected ... ok
+test version_begrenzt_aufrufe ... ok
+test tentakel::tests::replace_model_only_after_exit_between_steps ... ok
 test vorabmessung_ersetzt_keine_frische_abfrage ... ok
 test tentakel::tests::wiederanlauf_in_jeder_schrittphase ... ok
+test tentakel::tests::p9_wire_recheck_even_with_warm_cache ... ok
 test ledger::fehlerhafte_rahmen_halten_den_dienst_nicht_an ... ok
 test tentakel::tests::full_wire_lifecycle ... ok
-test tentakel::tests::invalid_version_and_timeout_quarantine ... ok
 test ledger::platz::tests::stunde::stundenvergleich ... ok
+test tentakel::tests::invalid_version_and_timeout_quarantine ... ok
 test leitung::besetzte_leitung_kurz_wiederholen ... ok
 
-test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+test result: ok. 73 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
 
-     Running unittests src/main.rs (target/debug/build/gpuschlopf/f1aa84baf0f53ba0/out/gpuschlopf-f1aa84baf0f53ba0)
+     Running unittests src/main.rs (target/debug/build/gpuschlopf/28b930ade0387381/out/gpuschlopf-28b930ade0387381)
 
 running 8 tests
-test messwerte::tests::milliwatt ... ok
 test buch::tests::konkurrierende_auftraege ... ok
 test hardware::tests::topology ... ok
 test messwerte::tests::fehlend_ist_nicht_null ... ok
-test tests::cache_grenze ... ok
+test messwerte::tests::milliwatt ... ok
 test messwerte::tests::speicher_und_sensoren ... ok
 test nv::geraetekennung ... ok
+test tests::cache_grenze ... ok
 test tests::zeitformat ... ok
 
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
