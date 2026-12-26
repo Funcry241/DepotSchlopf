@@ -1,4 +1,4 @@
-fn client19(
+fn client20(
     core: Shared,
     c: u64,
     size: u64,
@@ -16,6 +16,8 @@ fn client19(
     let mut pause = 10;
     let mut last = 0;
     let mut maxgap = 0;
+    // Eine reine Statusleitung je Client beim ersten Abgleich aufbauen.
+    let mut reader = None;
     while done < total {
         assert!(t.elapsed() < Duration::from_secs(5));
         attempts += 1;
@@ -61,7 +63,21 @@ fn client19(
         assert_eq!(l.aufruf([26, c, job, 2, l.sitzung, 0, 0, 0]).unwrap()[0], 0);
         drop(m);
         let until = Instant::now() + FRIST;
-        while l.status_v1(c, Some(job)).unwrap().ressourcen_frei != Some(true) {
+        let status = reader.get_or_insert_with(|| {
+            let (x, y) = pipes();
+            let service = core.clone();
+            thread::spawn(move || peer(y, 90000 + c, 77, service).unwrap());
+            Statusleitung(Leitung::open(READ_ONLY, || Ok(x)).unwrap())
+        });
+        assert_eq!(l.generation, status.generation());
+        assert_ne!(l.sitzung, status.0.sitzung);
+        loop {
+            let r = status.status_v1(c, Some(job)).unwrap();
+            assert_eq!(r.auftragsstatus, Some("abgeschlossen"));
+            assert_eq!(r.ergebnis_verfuegbar, Some(true));
+            if r.ressourcen_frei == Some(true) {
+                break;
+            }
             assert!(Instant::now() < until);
             thread::sleep(Duration::from_millis(2));
         }
@@ -76,7 +92,7 @@ fn client19(
     )
 }
 #[test]
-fn vergleich19() {
+fn vergleich20() {
     for n in 0..20 {
         for i in 0..6 {
             let k = (i + n) % 6;
@@ -90,10 +106,10 @@ fn vergleich19() {
             let (tx, rx) = mpsc::channel();
             let second = thread::spawn(move || {
                 rx.recv().unwrap();
-                client19(b, 2, size, 2, count, 0, None)
+                client20(b, 2, size, 2, count, 0, None)
             });
             let start = Instant::now();
-            let first = thread::spawn(move || client19(a, 1, size, 2, 6, modus, Some(tx)));
+            let first = thread::spawn(move || client20(a, 1, size, 2, 6, modus, Some(tx)));
             let u = first.join().unwrap();
             let v = second.join().unwrap();
             let time = start.elapsed().as_micros();

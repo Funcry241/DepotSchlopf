@@ -1,4 +1,4 @@
-"""Entscheidungen für TENTAKEL 1.0.0 r19. Keine I/O und keine eigene Warteschleife."""
+"""Entscheidungen für TENTAKEL 1.1.0 r20. Keine I/O und keine eigene Warteschleife."""
 from dataclasses import dataclass,replace
 from entscheidung import Stand,naechster
 
