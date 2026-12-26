@@ -409,6 +409,8 @@ fn keine_ersatzversion_bei_unbestaetigtem_prozessende() -> Result<(), String> {
     let (_, _, wurzel) = angenommener_lauf("restprozess", &["Meldung"])?;
     let ausgang = warten(&wurzel)?;
     assert!(ausgang.contains("nicht innerhalb der Frist beendet") && ausgang.contains("1 offen"));
+    assert!(ausgang.contains("Ob noch ein eigenes Modell aktiv ist, ist nicht bestätigt."));
+    assert!(!ausgang.contains("Kein eigenes Modell"), "{ausgang}");
     assert!(!wurzel.join("version-aktiv").exists());
     Ok(())
 }
