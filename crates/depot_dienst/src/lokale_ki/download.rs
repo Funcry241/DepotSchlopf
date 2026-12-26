@@ -160,6 +160,39 @@ mod tests {
         assert!(!stop.load(Ordering::Acquire));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn langer_modelltransfer_laesst_genau_die_restzeit() {
+        let d = crate::werkbank::Dienst::neu(
+            std::env::temp_dir().join(crate::neues_token()),
+            "lokal".into(),
+            Box::new(|_, _| {
+                let mut c = std::process::Command::new("sh");
+                c.args(["-c", "sleep 1.5; printf '%s' '{}'", "probe"]);
+                c
+            }),
+            crate::lagerechner(Arc::new(crate::System)),
+        );
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut u = Uhr::neu(
+            &Zustand::default(),
+            Arc::clone(&stop),
+            Duration::from_secs(1),
+        );
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(
+            u.holen(&d.lokale_ki_starter(), Some("klein"), &stop)
+                .is_ok()
+        );
+        // Der Transfer dauert länger als die ganze Frist und zählt trotzdem nicht mit.
+        assert!(!stop.load(Ordering::Acquire));
+        assert!(u.start.elapsed() >= Duration::from_millis(400));
+        // Danach gilt nur der Rest, keine neue volle Frist.
+        std::thread::sleep(Duration::from_millis(800));
+        assert!(stop.load(Ordering::Acquire));
+        assert!(u.beendet());
+    }
+
     #[test]
     fn transfer_ohne_erfundene_restzeit() {
         assert!(Transfer::lesen("Transfer 5 4 1").is_none());
