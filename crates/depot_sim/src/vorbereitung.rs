@@ -184,27 +184,7 @@ pub fn vorbereiten<'a>(
     ))
 }
 
-fn oeffnen(pfad: &Path) -> Result<Journal, String> {
-    for versuch in 0..10 {
-        match Journal::oeffnen(pfad) {
-            Ok(j) => return Ok(j),
-            Err(depot_journal::JournalFehler::Belegt) if versuch < 9 => {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            Err(e) => return Err(format!("{e:?}")),
-        }
-    }
-    Err("Journal weiterhin belegt".into())
-}
-
-pub fn lauf<'a>(
-    wurzel: &Path,
-    zeit: Zeitpunkt,
-    universum: &Universum,
-    dachs: &'a mut (dyn Berater + 'a),
-    maus: &'a mut (dyn Berater + 'a),
-    uhr: impl FnMut() -> Option<Zeitpunkt>,
-) -> Result<String, String> {
+fn pruefe_sperren(wurzel: &Path) -> Result<(), String> {
     if wurzel
         .join("daten/update_offen.txt")
         .try_exists()
@@ -219,6 +199,20 @@ pub fn lauf<'a>(
             "Quellensperre aktiv: {grund}. Keine Vorbereitung, bis die Quelle geprüft ist."
         ));
     }
-    let mut j = oeffnen(&wurzel.join("daten/journal.txt"))?;
+    Ok(())
+}
+
+pub fn lauf<'a>(
+    wurzel: &Path,
+    zeit: Zeitpunkt,
+    universum: &Universum,
+    dachs: &'a mut (dyn Berater + 'a),
+    maus: &'a mut (dyn Berater + 'a),
+    uhr: impl FnMut() -> Option<Zeitpunkt>,
+) -> Result<String, String> {
+    pruefe_sperren(wurzel)?;
+    let mut j = Journal::oeffnen_fuer_ereignisse(&wurzel.join("daten/journal.txt"))
+        .map_err(|e| format!("{e:?}"))?;
+    pruefe_sperren(wurzel)?;
     vorbereiten(&mut j, zeit, universum, dachs, maus, uhr)
 }

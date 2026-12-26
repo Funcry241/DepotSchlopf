@@ -445,7 +445,7 @@ fn rss_intraday_ist_opt_in_spart_abrufe_und_uebersteht_neustart() -> Result<(), 
         Some(Art::Nachrichten)
     );
     d.verfolge(nr, kind, || {
-        Datum::neu(2026, 11, 7).and_then(|d| Zeitpunkt::frankfurt(d, 12, 0, 0))
+        Datum::neu(2026, 11, 7).and_then(|d| Zeitpunkt::frankfurt(d, 12, 0, 14))
     });
     assert!(d.schritt(t).is_none());
     drop(d);
@@ -454,8 +454,16 @@ fn rss_intraday_ist_opt_in_spart_abrufe_und_uebersteht_neustart() -> Result<(), 
         neu.schritt(t).is_none(),
         "Neustart setzt die Pause nicht zurueck"
     );
-    let spaeter = some(
+    let zu_frueh = some(
         Datum::neu(2026, 11, 7).and_then(|d| Zeitpunkt::frankfurt(d, 13, 30, 0)),
+        "90 Minuten seit Start",
+    )?;
+    assert!(
+        neu.schritt(zu_frueh).is_none(),
+        "Der letzte Feed wäre noch gesperrt"
+    );
+    let spaeter = some(
+        Datum::neu(2026, 11, 7).and_then(|d| Zeitpunkt::frankfurt(d, 13, 30, 14)),
         "spaeter",
     )?;
     let (_, mut kind) = some(neu.schritt(spaeter), "RSS nach 90 Minuten")?;
@@ -486,21 +494,29 @@ fn vorbereitungsautomatik_folgt_erfolgreichen_nachrichten_und_bleibt_nach_neusta
     assert!(einrichtung.contains("Diese Vorbereitung nutzt KI-Budget."));
     assert!(!einrichtung.contains("keine zusätzlichen KI-Aufrufe"));
     let spaeter = Zeitpunkt::frankfurt(t.datum().ok_or("Datum")?, 13, 30, 0).ok_or("Zeit")?;
+    let naechster_abruf =
+        Zeitpunkt::frankfurt(t.datum().ok_or("Datum")?, 15, 0, 0).ok_or("Zeit")?;
     for (jetzt, erwartet) in [
         (t, Art::Nachrichten),
         (spaeter, Art::Vorbereiten),
-        (spaeter, Art::Nachrichten),
+        (naechster_abruf, Art::Nachrichten),
     ] {
         let (nr, kind) = d.schritt(jetzt).ok_or("Auftrag fehlt")?;
         assert_eq!(d.sperre().laufend.as_ref().map(|a| a.art), Some(erwartet));
-        d.verfolge(nr, kind, || {
-            Datum::neu(2026, 11, 7).and_then(|d| Zeitpunkt::frankfurt(d, 13, 30, 0))
-        });
+        if jetzt == naechster_abruf {
+            d.verfolge(nr, kind, || {
+                Datum::neu(2026, 11, 7).and_then(|d| Zeitpunkt::frankfurt(d, 15, 0, 0))
+            });
+        } else {
+            d.verfolge(nr, kind, || {
+                Datum::neu(2026, 11, 7).and_then(|d| Zeitpunkt::frankfurt(d, 13, 30, 0))
+            });
+        }
     }
     drop(d);
     let neu = dienst(wurzel, true);
     assert!(
-        neu.schritt(spaeter).is_none(),
+        neu.schritt(naechster_abruf).is_none(),
         "Weitere Schlagzeilen lösen keine zweite Vorbereitung aus"
     );
     Ok(())

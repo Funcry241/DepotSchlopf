@@ -325,3 +325,34 @@ fn ferner_zukunftsbeleg_erklaert_die_pause_ohne_netzabruf() -> Result<(), String
     assert_eq!(j.bestaetigt(), vorher);
     Ok(())
 }
+
+#[test]
+fn kurze_lesesperre_vor_rss_wiederholt_keinen_netzabruf() -> Result<(), String> {
+    let p = ordner()?;
+    let pfad = p.join("journal.txt");
+    let leser = fs::File::open(&pfad).map_err(|e| e.to_string())?;
+    leser.try_lock_shared().map_err(|e| e.to_string())?;
+    assert!(matches!(
+        Journal::oeffnen(&pfad),
+        Err(depot_journal::JournalFehler::Belegt)
+    ));
+    let freigabe = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        drop(leser);
+    });
+    let mut j = Journal::oeffnen_fuer_ereignisse(&pfad).map_err(|e| format!("{e:?}"))?;
+    freigabe.join().map_err(|_| "Freigabe-Thread")?;
+    let mut n = netz(&normal("tagesschau"), &normal("bbc-world"));
+    let b = sammle_nachrichten(
+        &mut j,
+        &mut n,
+        &Zugang::default(),
+        &mut || um(14, 0).ok(),
+        &p.join("roh"),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(b.neu, 2);
+    assert_eq!(n.adressen.len(), QUELLEN.len());
+    drop(j);
+    fs::remove_dir_all(p).map_err(|e| e.to_string())
+}

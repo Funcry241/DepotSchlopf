@@ -472,7 +472,7 @@ fn nachrichten(wurzel: &Path, journal_pfad: &Path) -> ExitCode {
         );
     }
     let (schluessel, _) = zugang_laden(&[], Schluessel::aus_anmeldeverwaltung);
-    let mut journal = match Journal::oeffnen(journal_pfad) {
+    let mut journal = match Journal::oeffnen_fuer_ereignisse(journal_pfad) {
         Ok(j) => j,
         Err(e) => {
             eprintln!(
@@ -490,7 +490,7 @@ fn nachrichten(wurzel: &Path, journal_pfad: &Path) -> ExitCode {
 }
 
 fn termine(wurzel: &Path, journal_pfad: &Path) -> ExitCode {
-    let mut journal = match Journal::oeffnen(journal_pfad) {
+    let mut journal = match Journal::oeffnen_fuer_ereignisse(journal_pfad) {
         Ok(j) => j,
         Err(e) => {
             eprintln!(

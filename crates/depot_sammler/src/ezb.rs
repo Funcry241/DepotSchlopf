@@ -283,9 +283,10 @@ fn lies_datum(text: &str) -> Option<Datum> {
     Datum::neu(jahr, monat, tag)
 }
 
-/// Text mit genau einem abschliessenden `<br>`, sonst ohne Auszeichnung und ohne Entitaet.
+/// Die EZB schreibt etwa „Banco de España“ mit der HTML-Referenz für ñ.
+/// Nur diese Referenz auflösen. Unbekannte Entitäten und Auszeichnung bleiben Fehler.
 fn lies_text(dd: &str) -> Option<String> {
-    let text = dd.trim_end().strip_suffix("<br>")?;
+    let text = dd.trim_end().strip_suffix("<br>")?.replace("&ntilde;", "ñ");
     if text.contains('<') || text.contains('>') || text.contains('&') {
         return None;
     }

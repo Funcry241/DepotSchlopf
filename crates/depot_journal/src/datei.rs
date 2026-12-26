@@ -800,6 +800,23 @@ impl Journal {
         Ok(pruefe(&stand, &eintraege, &inhalt, merke, schritt))
     }
 
+    /// Wartet bei der Ereignissammlung und Vorbereitung bis zu fünf Sekunden
+    /// auf eine freie Datei. Nur das Öffnen wird wiederholt, nie der Auftrag.
+    ///
+    /// # Errors
+    /// Dauerhafte Belegung und alle übrigen Fehler wie bei `oeffnen`.
+    pub fn oeffnen_fuer_ereignisse(pfad: &Path) -> Result<Journal, JournalFehler> {
+        for _ in 0..50 {
+            match Self::oeffnen(pfad) {
+                Err(JournalFehler::Belegt) => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                ergebnis => return ergebnis,
+            }
+        }
+        Self::oeffnen(pfad)
+    }
+
     /// Oeffnet exklusiv, prueft die ganze Kette gegen den Vermerk, behandelt einen vermerkten
     /// Anhang und rechnet den Stand nach. Jede Unstimmigkeit ist Halt.
     ///
