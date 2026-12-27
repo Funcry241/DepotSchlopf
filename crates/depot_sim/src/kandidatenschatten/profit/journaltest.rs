@@ -51,7 +51,10 @@ fn versuch(pfad: &std::path::Path) -> Result<(), String> {
         let beleg = KursBeleg::neu("test", ab, b"Kurs", isin.clone(), kurs)?;
         j.belege_kurs(&beleg).map_err(fehler)?;
     }
+    // Windows sperrt auch lesende Zweitzugriffe während der Journalbesitzzeit.
+    drop(j);
     let vorher = fs::read(pfad).map_err(|e| e.to_string())?;
+    let j = Journal::oeffnen(pfad).map_err(fehler)?;
     let rang = Rangprobe::from([((tag, isin), (true, false))]);
     let probe = |t| {
         bericht(j.stand(), tag, tag, jetzt, rang.clone(), |_| {
@@ -67,9 +70,10 @@ fn versuch(pfad: &std::path::Path) -> Result<(), String> {
     assert!(text.contains("Gemeinsam +5 gegen Gemeinsam · +0 Cent"));
     assert!(!probe(jetzt).contains("Mit Qwen gegen"));
     assert_eq!(text, probe(zeit));
-    assert_eq!(vorher, fs::read(pfad).map_err(|e| e.to_string())?);
     assert!(j.stand().auftraege().is_empty());
     assert_eq!(j.stand().ki().buchungen().len(), 2);
+    drop(j);
+    assert_eq!(vorher, fs::read(pfad).map_err(|e| e.to_string())?);
     Ok(())
 }
 
