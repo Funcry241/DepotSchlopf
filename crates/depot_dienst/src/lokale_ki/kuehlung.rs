@@ -95,6 +95,25 @@ pub(super) struct Anzeige {
     pub grund: Option<&'static str>,
 }
 impl Anzeige {
+    // Die Wache misst alle drei Sekunden. Eine überfällige Messung
+    // darf keinen neuen Schritt freigeben, auch bei einer warmen Karte.
+    pub(super) fn startbereit(&self) -> Result<(), &'static str> {
+        if self.karten.is_empty()
+            || self
+                .zeit
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(6))
+        {
+            return Err("temperatur");
+        }
+        if self
+            .karten
+            .iter()
+            .any(|k| k.stopp.saturating_sub(k.zuletzt.grad) < 10)
+        {
+            return Err("gpureserve");
+        }
+        Ok(())
+    }
     fn erfassen(&mut self, daten: &Json) -> Option<bool> {
         self.um(daten, std::time::Instant::now())
     }
@@ -188,6 +207,20 @@ mod tests {
         ))
         .ok()?;
         a.erfassen(&j)
+    }
+    #[test]
+    fn folgeschritt_braucht_frische_startreserve() {
+        let mut a = Anzeige::default();
+        assert_eq!(a.startbereit(), Err("temperatur"));
+        assert_eq!(messen(&mut a, 60), Some(true));
+        assert_eq!(a.startbereit(), Ok(()));
+        for grad in [61, 69] {
+            assert_eq!(messen(&mut a, grad), Some(true));
+            assert_eq!(a.startbereit(), Err("gpureserve"));
+        }
+        assert_eq!(messen(&mut a, 60), Some(true));
+        a.zeit = std::time::Instant::now().checked_sub(Duration::from_secs(7));
+        assert_eq!(a.startbereit(), Err("temperatur"));
     }
     #[test]
     fn startreserve_und_stoppgrenze() {

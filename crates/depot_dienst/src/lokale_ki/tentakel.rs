@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 type Resultat<T> = Result<T, &'static str>;
 const FEHLER: &str = "tentakel";
-const WARTEN: &str = "gpuwarte";
+const WARTEN: &str = "gpuwechsel";
 
 #[derive(Clone, Copy)]
 enum Licht {
@@ -31,11 +31,6 @@ impl Licht {
         match self {
             Self::Aus => ("grau", "Aus"),
             Self::Bereit(bis) if jetzt < bis => ("gut", "Bereit"),
-            Self::Bereit(bis)
-                if jetzt.saturating_duration_since(bis) >= Duration::from_secs(30) =>
-            {
-                ("rot", "Status abgelaufen")
-            }
             Self::Bereit(_) => ("bernstein", "Status veraltet"),
             Self::Warten => ("bernstein", "Wartet"),
             Self::Lauf(bis) if jetzt < bis => ("blau", "Rechnet"),
@@ -132,12 +127,6 @@ impl Steuerung {
                 self.generation.fetch_add(1, Ordering::AcqRel);
             }
             self.an.store(an, Ordering::Release);
-            if !an
-                && let Ok(mut a) = self.arbeit.try_lock()
-                && let Some(l) = a.as_mut()
-            {
-                l.stopp = true;
-            }
         }
         self.pruefen();
         crate::http::umleitung("/einrichtung#tentakel")

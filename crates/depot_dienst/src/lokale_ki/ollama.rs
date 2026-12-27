@@ -73,7 +73,14 @@ fn ausfuehren(
     if abbruch.is_some_and(|a| a.load(Ordering::Acquire)) {
         return Err("abbruch");
     }
-    let fenster = start.tentakel.fenster(modus)?;
+    let fenster = start.tentakel.fenster(modus, || {
+        start
+            .messung
+            .lock()
+            .map_err(|_| "temperatur")?
+            .gpu
+            .startbereit()
+    })?;
     if abbruch.is_some_and(|a| a.load(Ordering::Acquire)) || seit.elapsed() >= rest {
         return Err("abbruch");
     }
@@ -118,7 +125,11 @@ fn ausfuehren(
     if let Some(f) = fortschritt {
         let _ = f.join();
     }
-    let aus = aus.map_err(|e| if fenster.is_some() { "tentakel" } else { e })?;
+    let aus = aus.map_err(|e| match (fenster, e) {
+        (Some(bis), "frist") if Instant::now() >= bis => "gpufrist",
+        (Some(_), _) => "tentakel",
+        _ => e,
+    })?;
     let j = antwort_lesen(&aus);
     if let Some(bis) = fenster {
         // Bei verlorenem Modellkontakt ist der Rechenstillstand nicht belegt.

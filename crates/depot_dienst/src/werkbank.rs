@@ -727,6 +727,7 @@ impl Hinweise {
 
 #[derive(Clone)]
 pub(crate) struct LokaleKiStart {
+    pub(crate) messung: std::sync::Arc<Mutex<crate::lokale_ki::Anzeige>>,
     pub(crate) tentakel: std::sync::Arc<crate::lokale_ki::tentakel::Steuerung>,
     pub(crate) p40: Option<String>,
     start: std::sync::Arc<Starter>,
@@ -774,6 +775,7 @@ impl LokaleKiStart {
 impl Dienst {
     pub(crate) fn lokale_ki_starter(&self) -> LokaleKiStart {
         LokaleKiStart {
+            messung: std::sync::Arc::clone(&self.lokale_ki),
             tentakel: std::sync::Arc::clone(&self.tentakel),
             p40: None,
             start: std::sync::Arc::clone(&self.starter),

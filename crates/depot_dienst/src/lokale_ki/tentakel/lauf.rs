@@ -8,9 +8,22 @@ pub(crate) struct Lauf {
     a: u64,
     leitung: Leitung,
     n: u64,
-    pub(super) stopp: bool,
+    stopp: Option<&'static str>,
     offen: bool,
     wechsel: u64,
+}
+// Bis einschließlich 20 s begrenzt r21 auch den Wunsch auf 20 s.
+// Darüber kann der Dienst das ganze verfügbare Restfenster gewähren.
+const MINIMUM_MS: u64 = 21_000;
+
+pub(super) fn dauer(antwort: super::Satz, wunsch: u64) -> Resultat<u64> {
+    match antwort {
+        [0, d, _, 0, 0, 0, 0, 0] if (MINIMUM_MS..=wunsch).contains(&d) => Ok(d),
+        [2, 0, 0, 0, 0, 0, 0, 0] => Err("gpubelegt"),
+        [3, _, 0, 0, 0, 0, 0, 0] => Err("gpubudget"),
+        [4, 0, 0, 0, 0, 0, 0, 0] => Err("gpuvorrang"),
+        _ => Err(FEHLER),
+    }
 }
 impl Steuerung {
     pub(crate) fn reservieren(&self, mib: u64, ziel: &mut Option<String>) -> Resultat<()> {
@@ -37,7 +50,11 @@ impl Steuerung {
         if matches!(antwort, [2 | 4, 0, 0, 0, 0, 0, 0, 0]) {
             self.klaeren()?;
             self.zeige(Licht::Warten);
-            return Err(WARTEN);
+            return Err(if antwort.first() == Some(&2) {
+                "gpubelegt"
+            } else {
+                "gpuvorrang"
+            });
         }
         let id = karte(antwort, mib)?;
         *slot = Some(Lauf {
@@ -45,7 +62,7 @@ impl Steuerung {
             a,
             leitung,
             n: 0,
-            stopp: false,
+            stopp: None,
             offen: false,
             wechsel,
         });
@@ -70,7 +87,11 @@ impl Steuerung {
         }
         Ok(())
     }
-    pub(crate) fn fenster(&self, modus: &str) -> Resultat<Option<Instant>> {
+    pub(crate) fn fenster(
+        &self,
+        modus: &str,
+        startbereit: impl Fn() -> Resultat<()>,
+    ) -> Resultat<Option<Instant>> {
         if !matches!(
             modus,
             "modellpruefen" | "analyse" | "weiter" | "sparsam" | "lernfrage"
@@ -81,14 +102,17 @@ impl Steuerung {
         let Some(l) = slot.as_mut() else {
             return Ok(None);
         };
-        if l.offen
-            || l.stopp
-            || !self.aktiv()
-            || l.wechsel != self.generation.load(Ordering::Acquire)
-        {
+        if l.offen {
+            return Err(FEHLER);
+        }
+        if !self.aktiv() || l.wechsel != self.generation.load(Ordering::Acquire) {
             return Err(WARTEN);
         }
-        l.stopp = true;
+        if let Some(grund) = l.stopp {
+            return Err(grund);
+        }
+        startbereit().inspect_err(|grund| l.stopp = Some(*grund))?;
+        l.stopp = Some(FEHLER);
         let n = l.n.checked_add(1).ok_or(FEHLER)?;
         let seit = Instant::now();
         let wunsch = if modus == "modellpruefen" {
@@ -96,19 +120,15 @@ impl Steuerung {
         } else {
             96_000
         };
-        // 92 Sekunden bestehende Analysefrist plus Reserve für Leitung und Abbau.
-        let minimum = 96_000;
-        let dauer = match l.leitung.ruf([23, l.c, l.a, n, wunsch, minimum, 0, 0])? {
-            [0, d, _, 0, 0, 0, 0, 0] if (minimum..=wunsch).contains(&d) => d,
-            [2 | 4, 0, 0, 0, 0, 0, 0, 0] | [3, _, 0, 0, 0, 0, 0, 0] => return Err(WARTEN),
-            _ => return Err(FEHLER),
-        };
+        let antwort = l.leitung.ruf([23, l.c, l.a, n, wunsch, MINIMUM_MS, 0, 0])?;
+        let dauer = dauer(antwort, wunsch).inspect_err(|grund| l.stopp = Some(*grund))?;
+        startbereit().inspect_err(|grund| l.stopp = Some(*grund))?;
         if !self.aktiv() || l.wechsel != self.generation.load(Ordering::Acquire) {
             return Err(WARTEN);
         }
         l.n = n;
         l.offen = true;
-        l.stopp = false;
+        l.stopp = None;
         Ok(Some(
             seit.checked_add(Duration::from_millis(dauer.saturating_sub(1000)))
                 .ok_or(FEHLER)?,
