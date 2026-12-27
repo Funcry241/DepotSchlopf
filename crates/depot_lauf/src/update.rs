@@ -415,7 +415,7 @@ impl LockAenderung {
             let _ = writeln!(text, "{bezug}");
         }
         text.push_str(
-            "\nJa: Ich gebe die Abhängigkeiten für genau diesen Stand frei. Anschließend kann ich das Update einspielen.\n             Nein: Der bisherige Stand läuft weiter. Das Angebot bleibt verfügbar.\n             Es gibt keine Frist.\n",
+            "\nJa: Ich gebe die Abhängigkeiten für genau diesen Stand frei. Der Dienst kann dieses Update danach automatisch prüfen, installieren und neu starten.\n             Nein: Der bisherige Stand läuft weiter. Das Angebot bleibt verfügbar.\n             Es gibt keine Frist.\n",
         );
         text
     }
@@ -502,7 +502,7 @@ fn freigabe_erfragen(
         return Ok(());
     }
     match bestaetigen(&format!(
-        "DepotSchlopf bittet um Freigabe für ein Update mit {} neuen oder geänderten Paketversionen.\n\n         Stand: {}\nDie vollständige Liste steht zum Kopieren unter Einrichtung → Update.\n\n         Ja: Abhängigkeiten für diesen Stand freigeben. Du kannst das Update anschließend einspielen.\n         Nein: Dein bisheriger Stand läuft weiter.\n\nNimm dir die Zeit, die du brauchst. Es gibt keine Frist.",
+        "DepotSchlopf bittet um Freigabe für ein Update mit {} neuen oder geänderten Paketversionen.\n\n         Stand: {}\nDie vollständige Liste steht zum Kopieren unter Einrichtung → Update.\n\n         Ja: Abhängigkeiten für diesen Stand freigeben. Der Dienst kann dieses Update danach automatisch prüfen, installieren und neu starten.\n         Nein: Dein bisheriger Stand läuft weiter.\n\nNimm dir die Zeit, die du brauchst. Es gibt keine Frist.",
         a.pakete.len(),
         k.neu
     )) {

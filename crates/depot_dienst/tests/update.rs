@@ -334,12 +334,179 @@ fn automatische_updatesuche_wartet_auf_auftraege_und_vermerkt_den_abstand() -> R
         Some(Anlass::Hintergrund)
     );
     assert!(get(&d, "/teil/update-hinweis")?.contains("Neue Version verfügbar"));
-    assert!(d.schritt(spaeter(3599)?).is_none());
+    assert!(
+        d.schritt(spaeter(599)?).is_none(),
+        "Unbekannter Dienststand"
+    );
 
     let neu = automatisch();
     assert!(get(&neu, "/teil/update-hinweis")?.contains("Neue Version verfügbar"));
-    assert!(neu.schritt(spaeter(3599)?).is_none());
-    assert_eq!(lauf_ab(&neu, spaeter(3600)?)?, Art::UpdatePruefen);
+    assert!(neu.schritt(spaeter(599)?).is_none());
+    assert_eq!(lauf_ab(&neu, spaeter(600)?)?, Art::UpdatePruefen);
+    Ok(())
+}
+
+fn automatik(wurzel: &Path, starter: Starter) -> Arc<Dienst> {
+    let mut d = Dienst::neu(wurzel.to_owned(), TOKEN.into(), starter, leeres_lagebild())
+        .mit_automatischer_updatesuche();
+    d.version = Some(UPDATE_ALT.into());
+    Arc::new(d)
+}
+
+fn nach_minuten(minuten: i64) -> Result<Zeitpunkt, String> {
+    some(
+        Zeitpunkt::aus_sekunden(
+            mittag()?
+                .sekunden()
+                .saturating_add(minuten.saturating_mul(60)),
+        ),
+        "späterer Prüfzeitpunkt",
+    )
+}
+
+#[test]
+fn automatische_installation_nur_im_leerlauf_gebunden_an_fund_und_neustart() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let d = automatik(&wurzel, echo_starter());
+    let t = mittag()?;
+    assert!(d.schritt(t).is_none());
+    assert!(d.schritt_mit_startstatus(t, false).is_none());
+    assert_eq!(lauf_ab(&d, t)?, Art::UpdatePruefen);
+    assert!(get(&d, "/teil/update")?.contains("automatische Installation wartet auf Leerlauf"));
+    assert!(!get(&d, "/teil/aufgaben")?.contains("Neue Version prüfen"));
+    d.einreihen(Art::Termine, Anlass::Hand)?;
+    assert_eq!(lauf_ab(&d, t)?, Art::Termine);
+    d.sperre().programmstand_wird_gesichert = true;
+    assert!(d.schritt(t).is_none());
+    d.sperre().programmstand_wird_gesichert = false;
+    assert!(d.schritt_mit_startstatus(t, false).is_none());
+    assert!(!wurzel.join("daten/update_versuch.txt").exists());
+    let (nr, kind) = some(d.schritt(t), "automatische Installation")?;
+    {
+        let z = d.sperre();
+        let a = some(z.laufend.as_ref(), "Installation")?;
+        assert_eq!((a.art, a.anlass), (Art::Update, Anlass::Hintergrund));
+    }
+    let dialog = post(&d, "/papierdialog-test", "")?;
+    assert!(dialog.starts_with("HTTP/1.1 409") && dialog.contains("nach Abschluss des Updates"));
+    assert!(d.einreihen(Art::Termine, Anlass::Hand).is_err());
+    assert!(d.schritt(t).is_none());
+    assert_eq!(
+        fs::read_to_string(wurzel.join("daten/update_versuch.txt"))
+            .map_err(|e| e.to_string())?
+            .trim(),
+        UPDATE_SHA
+    );
+    offen_schreiben(&wurzel, UPDATE_ALT, UPDATE_SHA)?;
+    d.verfolge(nr, kind, || mittag().ok());
+    assert!(d.neustart_bereit());
+    assert!(d.schritt(nach_minuten(10)?).is_none());
+    let z = d.sperre();
+    let a = some(z.verlauf.front(), "Update-Lauf")?;
+    assert!(a.protokoll.iter().any(|zeile| zeile.contains(UPDATE_SHA)));
+    assert_eq!(
+        some(z.update_ergebnisse.last(), "Probe")?.phase,
+        depot_dienst::aktualisierung::Phase::Probe
+    );
+    Ok(())
+}
+
+#[test]
+fn automatische_installation_wartet_auf_passende_paketfreigabe() -> Result<(), String> {
+    let wurzel = ordner()?;
+    fs::write(
+        wurzel.join("daten/update_angebot.txt"),
+        format!("update-angebot-v1;{UPDATE_ALT};{UPDATE_SHA};{UPDATE_LOCK}\nTestpaket\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    let d = automatik(&wurzel, echo_starter());
+    let t = mittag()?;
+    assert!(d.schritt(t).is_none());
+    assert_eq!(lauf_ab(&d, t)?, Art::UpdatePruefen);
+    assert!(d.schritt(t).is_none());
+    assert!(!wurzel.join("daten/update_abhaengigkeiten.txt").exists());
+    assert!(get(&d, "/teil/update")?.contains("Softwarepakete prüfen und freigeben"));
+    for (sha, abdruck) in [(UPDATE_ALT, UPDATE_LOCK), (UPDATE_SHA, &"d".repeat(64))] {
+        fs::write(
+            wurzel.join("daten/update_abhaengigkeiten.txt"),
+            format!("update-lock-v1;{sha};{abdruck}\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        assert!(d.schritt(t).is_none());
+    }
+    assert!(!wurzel.join("daten/update_versuch.txt").exists());
+    fs::write(
+        wurzel.join("daten/update_abhaengigkeiten.txt"),
+        format!("update-lock-v1;{UPDATE_SHA};{UPDATE_LOCK}\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    assert_eq!(lauf_ab(&d, t)?, Art::Update);
+    Ok(())
+}
+
+#[test]
+fn automatische_installation_wiederholt_fehler_auch_nach_neustart_nicht() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let standard = echo_starter();
+    let d = automatik(
+        &wurzel,
+        Box::new(move |art, pfad| {
+            if art == Art::Update {
+                Command::new(pfad.join("fehlt"))
+            } else {
+                standard(art, pfad)
+            }
+        }),
+    );
+    let t = mittag()?;
+    assert!(d.schritt(t).is_none());
+    assert_eq!(lauf_ab(&d, t)?, Art::UpdatePruefen);
+    assert!(d.schritt(t).is_none());
+    assert!(
+        get(&d, "/teil/update")?.contains("keinen weiteren automatischen Installationsversuch")
+    );
+    assert!(get(&d, "/teil/update")?.contains("data-stand=\"fehler\""));
+    assert!(d.schritt(t).is_none());
+    let neu = automatik(&wurzel, echo_starter());
+    assert!(neu.schritt(t).is_none());
+    assert!(neu.schritt(t).is_none());
+    assert_eq!(lauf_ab(&neu, nach_minuten(10)?)?, Art::UpdatePruefen);
+    assert!(neu.schritt(nach_minuten(10)?).is_none());
+    let neuer = "d".repeat(40);
+    fs::write(
+        wurzel.join("daten/update_angebot.txt"),
+        format!("update-angebot-v1;{UPDATE_ALT};{neuer};-\nNeue Fassung\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    assert_eq!(lauf_ab(&neu, nach_minuten(20)?)?, Art::UpdatePruefen);
+    assert_eq!(lauf_ab(&neu, nach_minuten(20)?)?, Art::Update);
+    Ok(())
+}
+
+#[test]
+fn automatische_installation_verwirft_falsche_basis_rueckfall_und_unlesbare_vermerke()
+-> Result<(), String> {
+    for datei in [
+        "update_angebot.txt",
+        "update_abgelehnt.txt",
+        "update_versuch.txt",
+    ] {
+        let wurzel = ordner()?;
+        let text = match datei {
+            "update_angebot.txt" => format!(
+                "update-angebot-v1;{};{UPDATE_SHA};-\nTest\n",
+                "d".repeat(40)
+            ),
+            "update_abgelehnt.txt" => format!("{UPDATE_SHA}\n"),
+            _ => "unvollständig".into(),
+        };
+        fs::write(wurzel.join("daten").join(datei), text).map_err(|e| e.to_string())?;
+        let d = automatik(&wurzel, echo_starter());
+        let t = mittag()?;
+        assert!(d.schritt(t).is_none());
+        assert_eq!(lauf_ab(&d, t)?, Art::UpdatePruefen);
+        assert!(d.schritt(t).is_none(), "{datei}");
+    }
     Ok(())
 }
 
@@ -363,10 +530,7 @@ fn automatische_updatesuche_haelt_ein_angebot_bei_ausfall_sichtbar() -> Result<(
         c.args(["-c", "echo 'FEHLER: Netzwerk nicht erreichbar'; exit 1"]);
         c
     });
-    let d = Arc::new(
-        Dienst::neu(wurzel, TOKEN.into(), starter, leeres_lagebild())
-            .mit_automatischer_updatesuche(),
-    );
+    let d = automatik(&wurzel, starter);
     let t = mittag()?;
     assert!(d.schritt(t).is_none());
     let (nr, kind) = some(d.schritt(t), "Automatische Suche")?;
@@ -473,7 +637,11 @@ fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> 
     assert!(html.contains("Text kopieren") && html.contains("foo-59 1.2.3"));
     assert!(html.contains("action=\"/update-freigabe\""));
     assert!(!html.contains("<dt>Ja") && !html.contains("<dt>Nein"));
-    assert!(html.contains("Die Installation bestätigst du danach separat."));
+    assert!(
+        html.contains(
+            "Nach deiner Freigabe kann der Dienst diese Version automatisch installieren"
+        )
+    );
     assert!(html.contains(">Softwarepakete prüfen und freigeben</button>"));
     assert!(get(&d, "/teil/kopf")?.contains("Update-Freigabe wartet auf deine Entscheidung."));
     assert!(!html.contains("Update installieren"));

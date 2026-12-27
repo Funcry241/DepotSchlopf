@@ -5,6 +5,55 @@ use std::path::Path;
 
 use crate::rueckfall::ist_commit;
 
+/// Ein gespeichertes Angebot allein startet keine Installation. Nur die Suche
+/// des laufenden Dienstes darf einen Kandidaten für die Automatik bestimmen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Automatik {
+    Aus,
+    Suchen,
+    Bereit,
+    Versucht,
+    Unklar,
+}
+
+const VERSUCH: &str = "daten/update_versuch.txt";
+
+impl Automatik {
+    pub(crate) fn nach_suche(wurzel: &Path, neu: &str) -> Self {
+        let Ok(abgelehnt) =
+            crate::werkbank::lies_falls_da(&crate::rueckfall::abgelehnt_pfad(wurzel))
+        else {
+            return Self::Unklar;
+        };
+        if abgelehnt.is_some_and(|text| text.lines().any(|z| z.trim() == neu)) {
+            return Self::Versucht;
+        }
+        match crate::werkbank::lies_falls_da(&wurzel.join(VERSUCH)) {
+            Ok(None) => Self::Bereit,
+            Ok(Some(sha)) if ist_commit(sha.trim_end()) => {
+                if sha.trim_end() == neu {
+                    Self::Versucht
+                } else {
+                    Self::Bereit
+                }
+            }
+            _ => Self::Unklar,
+        }
+    }
+
+    /// Vor dem Start synchron schreiben. Ein Absturz, ein fehlgeschlagenes
+    /// Gate oder ein Rückfall darf keine Installationsschleife auslösen.
+    pub(crate) fn merke_versuch(wurzel: &Path, neu: &str) -> Self {
+        if ist_commit(neu)
+            && crate::werkbank::schreibe_ganz(&wurzel.join(VERSUCH), &format!("{neu}\n")).is_ok()
+        {
+            Self::Versucht
+        } else {
+            Self::Unklar
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Angebot {
     pub alt: String,

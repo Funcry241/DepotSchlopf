@@ -20,6 +20,7 @@ use depot_lage::{Betrieb, BudgetStatus, Lagebild, SchluesselStand, TagStand, ort
 
 use crate::aktualisierung::Ergebnis;
 use crate::hinweis::Gedaechtnis;
+use crate::update_angebot::{Automatik, Freigabe};
 use crate::verlauf::ZeitstrahlVerlauf;
 use crate::zeitplan::{AbrufAusgang, Erledigt, Zeitplan, faellig_mit_bestand};
 
@@ -392,6 +393,7 @@ pub struct Zustand {
     pub update_meldung: Option<(bool, String)>,
     pub update_ergebnisse: Vec<crate::aktualisierung::Ergebnis>,
     update_angebot: Option<crate::update_angebot::Angebot>,
+    pub(crate) updateautomatik: Automatik,
     letzte_updatesuche: Option<Zeitpunkt>,
     /// Woher die Programme kommen und ob der Stand fuer einen Start ohne Cargo gesichert ist;
     /// `true` heisst Fehler.
@@ -610,7 +612,7 @@ impl Zustand {
             }
             (_, Some(f)) => Betrieb::EingriffNoetig(vec![f]),
             (Betrieb::Bereit, None) if !self.zeitplan.an => Betrieb::Pausiert(vec![
-                "Zeitplan aus: Es läuft nur, was von Hand gestartet wird. Einschalten unter \
+                "Zeitplan aus. Die Updateprüfung bleibt aktiv. Einschalten unter \
                  Einrichtung."
                     .into(),
             ]),
@@ -700,11 +702,11 @@ pub struct Dienst {
     pub(crate) hello_budget: Mutex<crate::hello::BudgetFreigabe>,
     update_dialog: Mutex<Option<(String, Child)>>,
     pub(crate) neuro: Mutex<crate::neuroschlopf::Anzeige>,
+    pub(crate) neuro_lauf: Mutex<()>,
     pub(crate) tentakel: std::sync::Arc<crate::lokale_ki::tentakel::Steuerung>,
     pub(crate) lokale_ki: std::sync::Arc<Mutex<crate::lokale_ki::Anzeige>>,
     protokoll_schutz: Mutex<crate::protokoll::Schutz>,
     starter: std::sync::Arc<Starter>,
-    automatische_updatesuche: bool,
     lagerechner: Lagerechner,
     hinweise: Hinweise,
 }
@@ -1180,6 +1182,7 @@ impl Dienst {
                 update_meldung,
                 update_ergebnisse,
                 update_angebot,
+                updateautomatik: Automatik::Aus,
                 letzte_updatesuche,
                 programm_meldung: None,
                 programmstand_wird_gesichert: false,
@@ -1202,10 +1205,10 @@ impl Dienst {
             hello_budget: Mutex::default(),
             update_dialog: Mutex::new(None),
             neuro: Mutex::default(),
+            neuro_lauf: Mutex::new(()),
             lokale_ki: std::sync::Arc::default(),
             protokoll_schutz: Mutex::new(protokoll_schutz),
             starter: std::sync::Arc::new(starter),
-            automatische_updatesuche: false,
             lagerechner,
         }
     }
@@ -1565,7 +1568,6 @@ impl Dienst {
     }
 
     pub(crate) fn update_freigabe(&self, z: &Zustand) -> crate::update_angebot::Freigabe {
-        use crate::update_angebot::Freigabe;
         let Some(angebot) = z
             .update_angebot()
             .filter(|a| a.passt(self.version.as_deref()))
@@ -1597,7 +1599,6 @@ impl Dienst {
         sha: &str,
         abdruck: &str,
     ) -> Result<(), &'static str> {
-        use crate::update_angebot::Freigabe;
         let z = self.sperre();
         let angebot = z
             .update_angebot()
@@ -1689,25 +1690,111 @@ impl Dienst {
         Ok(())
     }
 
-    /// Prüft im laufenden Dienst auch ohne manuelle Anforderung auf neue Versionen.
+    /// Hintergrundsuche und Installation einer passenden, freigegebenen Version.
     #[must_use]
     pub fn mit_automatischer_updatesuche(mut self) -> Self {
-        self.automatische_updatesuche = true;
+        self.zustand
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .updateautomatik = Automatik::Suchen;
         self
     }
 
     fn updatesuche_einreihen(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
-        const ABSTAND_SEKUNDEN: i64 = 3600;
-        if self.automatische_updatesuche
-            && z.lage.is_some()
-            && !z.update_wartet_auf_ruhe()
-            && !z.neustart
-            && z.verlauf_fehler.is_none()
-            && z.letzte_updatesuche
-                .and_then(|letzte| jetzt.sekunden_seit(letzte))
-                .is_none_or(|sekunden| sekunden >= ABSTAND_SEKUNDEN)
+        const ABSTAND_SEKUNDEN: i64 = 10 * 60;
+        if z.updateautomatik == Automatik::Aus
+            || z.lage.is_none()
+            || z.update_wartet_auf_ruhe()
+            || z.neustart
+            || z.programmstand_wird_gesichert
+            || z.verlauf_fehler.is_some()
+            || z.verlauf_vermerkfehler.is_some()
         {
+            return;
+        }
+        let faellig = z
+            .letzte_updatesuche
+            .and_then(|letzte| jetzt.sekunden_seit(letzte))
+            .is_none_or(|sekunden| sekunden >= ABSTAND_SEKUNDEN);
+        if !faellig && z.updateautomatik != Automatik::Bereit {
+            return;
+        }
+        // Der Arbeiter hält die Werkbank. Keine andere Sperre abwarten.
+        // Insbesondere nicht zwischen Modellstart und Auftragsbeginn treten.
+        if !self.lokale_ki.try_lock().is_ok_and(|a| !a.aktiv())
+            || self.neuro_lauf.try_lock().is_err()
+            || !crate::desktopdialog::frei(self)
+            || self.papierdialog.try_lock().is_err()
+            || !self.update_dialog.try_lock().is_ok_and(|mut dialog| {
+                dialog
+                    .as_mut()
+                    .is_none_or(|(_, kind)| matches!(kind.try_wait(), Ok(Some(_))))
+            })
+        {
+            return;
+        }
+        if faellig {
             let _ = einreihen(z, Art::UpdatePruefen, Anlass::Hintergrund, None);
+            return;
+        }
+        let Some(angebot) = z
+            .update_angebot()
+            .filter(|a| Some(&a.alt) == self.version.as_ref())
+        else {
+            return;
+        };
+        if self.update_freigabe(z) == Freigabe::Erteilt {
+            let sha = angebot.neu.clone();
+            let _ = einreihen(z, Art::Update, Anlass::Hintergrund, Some(vec![sha]));
+        }
+    }
+
+    fn update_start_vermerken(
+        &self,
+        z: &mut Zustand,
+        a: &WartenderAuftrag,
+        jetzt: Zeitpunkt,
+    ) -> Option<()> {
+        if a.art == Art::UpdatePruefen {
+            z.letzte_updatesuche = Some(jetzt);
+            if z.updateautomatik != Automatik::Aus {
+                z.updateautomatik = Automatik::Suchen;
+            }
+        }
+        if a.art == Art::Update && z.updateautomatik != Automatik::Aus {
+            let sha = a.zusatzargumente.as_ref().and_then(|args| args.first());
+            z.updateautomatik = sha.map_or(Automatik::Unklar, |neu| {
+                Automatik::merke_versuch(&self.wurzel, neu)
+            });
+            if a.anlass == Anlass::Hintergrund && z.updateautomatik != Automatik::Versucht {
+                z.update_meldung = Some((
+                    true,
+                    "Automatisches Update nicht gestartet. Der Installationsversuch konnte nicht gespeichert werden.".into(),
+                ));
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    fn update_angebot_erneuern(&self, z: &mut Zustand, a: &Auftrag) {
+        if !matches!(a.art, Art::Update | Art::UpdatePruefen) {
+            return;
+        }
+        if a.art == Art::Update && a.erfolg == Some(true) {
+            z.update_angebot = None;
+            return;
+        }
+        z.update_angebot = crate::update_angebot::Angebot::laden(&self.wurzel);
+        if z.updateautomatik != Automatik::Aus
+            && a.art == Art::UpdatePruefen
+            && a.anlass == Anlass::Hintergrund
+            && a.erfolg == Some(true)
+            && let Some(angebot) = z
+                .update_angebot()
+                .filter(|a| Some(&a.alt) == self.version.as_ref())
+        {
+            z.updateautomatik = Automatik::nach_suche(&self.wurzel, &angebot.neu);
         }
     }
 
@@ -1715,14 +1802,28 @@ impl Dienst {
     /// Lagebild auffrischen. Gibt einen gestarteten Prozess zurueck; `verfolge` liest ihn aus.
     /// Nur der eine Arbeiter ruft `schritt`: So startet kein Auftrag, waehrend das Lagebild liest.
     pub fn schritt(&self, jetzt: Zeitpunkt) -> Option<(u64, Laufprozess)> {
+        self.schritt_mit_startstatus(jetzt, true)
+    }
+
+    /// Die optionale Modellvorbereitung kann noch bauen und aufräumen.
+    /// Bis zu ihrem Ende laufen die Fachaufträge ohne automatische Updates.
+    pub fn schritt_mit_startstatus(
+        &self,
+        jetzt: Zeitpunkt,
+        vorbereitet: bool,
+    ) -> Option<(u64, Laufprozess)> {
         let mut z = self.sperre();
         (!self.update_offen()).then_some(())?;
         self.vermerke_ausgelassen(&mut z, jetzt);
-        self.zeitplaene_pruefen(&mut z, jetzt);
+        self.zeitplaene_pruefen(&mut z, jetzt, vorbereitet);
         if z.neuro_abschnitt == Some(NeuroAbschnitt::Journal) {
             return None;
         }
         if let Some(wartend) = z.naechster_auftrag(&self.wurzel, jetzt) {
+            if !self.start_erlaubt(&z, wartend.art, wartend.anlass, jetzt) {
+                return None;
+            }
+            self.update_start_vermerken(&mut z, &wartend, jetzt)?;
             let WartenderAuftrag {
                 art,
                 anlass,
@@ -1730,12 +1831,6 @@ impl Dienst {
                 gemini_vorrang,
                 update_nr,
             } = wartend;
-            if !self.start_erlaubt(&z, art, anlass, jetzt) {
-                return None;
-            }
-            if art == Art::UpdatePruefen {
-                z.letzte_updatesuche = Some(jetzt);
-            }
             let nr = update_nr.unwrap_or_else(|| z.vergib_nr());
             let mut auftrag = Auftrag {
                 nr,
@@ -2212,13 +2307,15 @@ impl Dienst {
         b.leseautomatik() == Ok(true)
     }
 
-    fn zeitplaene_pruefen(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
+    fn zeitplaene_pruefen(&self, z: &mut Zustand, jetzt: Zeitpunkt, vorbereitet: bool) {
         self.zeitplan_pruefen(z, jetzt);
         self.ibkr_zeitplan_pruefen(z, jetzt);
         self.echt_leseplan(z, jetzt);
         self.handelsplan(z, jetzt);
         self.gemini_wiederholung_einreihen(z, jetzt);
-        self.updatesuche_einreihen(z, jetzt);
+        if vorbereitet {
+            self.updatesuche_einreihen(z, jetzt);
+        }
     }
 
     fn gemini_wiederholung_einreihen(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
@@ -2454,12 +2551,7 @@ impl Dienst {
                 ))
             };
         }
-        if matches!(a.art, Art::Update | Art::UpdatePruefen) {
-            z.update_angebot = crate::update_angebot::Angebot::laden(&self.wurzel);
-            if eingespielt || (a.art == Art::Update && erfolg) {
-                z.update_angebot = None;
-            }
-        }
+        self.update_angebot_erneuern(&mut z, &a);
         self.protokoll_beenden(&mut z, &mut a);
         ende_vermerken(&self.wurzel, &mut z, &a);
         ablegen(&mut z, a);

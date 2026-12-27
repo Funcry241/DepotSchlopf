@@ -638,6 +638,8 @@ fn einrichtung(
         && z.auftrag_stand(Art::Update).is_none()
         && !z.update_wartet_auf_ruhe()
         && freigabe != crate::update_angebot::Freigabe::Wartet
+        && !(z.updateautomatik == crate::update_angebot::Automatik::Bereit
+            && freigabe == crate::update_angebot::Freigabe::Erteilt)
         && let Some(angebot) = z.update_angebot().filter(|a| a.passt(d.version.as_deref()))
     {
         let mut formular = String::new();
