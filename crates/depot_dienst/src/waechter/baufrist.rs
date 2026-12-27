@@ -143,8 +143,12 @@ pub(super) fn sperren(root: &std::path::Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::{self, File};
+    use std::fs::{self, File, TryLockError};
+    use std::io::{Read, Write};
     use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+
+    const BEREIT: &[u8] = b"P7-gesperrt";
 
     #[test]
     fn unsicherer_abbruch_sperrt_nur_den_neubau() -> io::Result<()> {
@@ -159,10 +163,14 @@ mod tests {
 
     fn testprozess() -> io::Result<Command> {
         let mut c = Command::new(std::env::current_exe()?);
-        c.args(["--exact", "waechter::baufrist::tests::baukind"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        c.args([
+            "--exact",
+            "waechter::baufrist::tests::baukind",
+            "--nocapture",
+        ])
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit());
         Ok(c)
     }
 
@@ -177,37 +185,93 @@ mod tests {
         } else {
             let datei = File::create_new("sperre")?;
             datei.lock()?;
-            fs::write("bereit", b"ja")?;
-            thread::sleep(Duration::from_secs(30));
+            // Unter Windows erbt der Enkel die Pipe vom Baukind.
+            io::stderr().write_all(BEREIT)?;
+            // Bis zum Abbruch blockieren. Endet der Testprozess selbst, schließt
+            // das Betriebssystem dessen Schreibende und lässt den Helfer auslaufen.
+            let mut byte = [0];
+            let _ = io::stdin().read(&mut byte)?;
+            fs::write("selbst_beendet", b"ja")?;
             drop(datei);
         }
         Ok(())
+    }
+
+    // Auf belasteten Windows-Rechnern müssen zwei Testprozesse anlaufen.
+    // Erst die tatsächlich gehaltene Sperre macht den Abbruchtest aussagekräftig.
+    fn warte_auf_sperre(kind: &mut Child, ort: &std::path::Path) -> io::Result<File> {
+        let mut signal = kind
+            .stderr
+            .take()
+            .ok_or_else(|| io::Error::other("Pipe für Bereitschaft fehlt"))?;
+        let (sender, empfang) = mpsc::channel();
+        // Blockierend lesen. Nur die Ausfallsicherung hat eine Zeitgrenze.
+        thread::Builder::new().spawn(move || {
+            let mut meldung = [0; BEREIT.len()];
+            let gelesen = signal.read_exact(&mut meldung).map(|()| meldung);
+            let _ = sender.send(gelesen);
+        })?;
+        let meldung = empfang
+            .recv_timeout(Duration::from_secs(60))
+            .map_err(|e| io::Error::other(format!("Bereitschaft des Baukindes fehlt: {e}")))?
+            .map_err(|e| io::Error::other(format!("Baukind vor Bereitschaft beendet: {e}")))?;
+        if meldung != BEREIT {
+            return Err(io::Error::other("Ungültiges Bereitschaftssignal"));
+        }
+        let datei = File::open(ort.join("sperre"))?;
+        match datei.try_lock() {
+            Err(TryLockError::WouldBlock) => Ok(datei),
+            Err(TryLockError::Error(e)) => Err(e),
+            Ok(()) => Err(io::Error::other("Bereitschaft ohne gehaltene Sperre")),
+        }
     }
 
     #[test]
     fn frist_beendet_bau_und_unter_windows_auch_den_enkel() -> io::Result<()> {
         let ort = std::env::temp_dir().join(crate::neues_token());
         fs::create_dir(&ort)?;
-        let mut frist = Baufrist::neu();
-        frist.dauer = Duration::from_millis(500);
-        let ergebnis = frist.ausfuehren(|| {
-            let mut kind = testprozess()?
-                .current_dir(&ort)
-                .env("DEPOT_P7_FRISTTEST", "bau")
-                .spawn()?;
-            let seit = Instant::now();
-            while !ort.join("bereit").exists() && seit.elapsed() < Duration::from_secs(10) {
-                if kind.try_wait()?.is_some() {
-                    break;
+        let mut kind = testprozess()?
+            .current_dir(&ort)
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .env("DEPOT_P7_FRISTTEST", "bau")
+            .spawn()?;
+        // Nicht mit dem Child freigeben. Ein überlebender Enkel muss die
+        // Sperre auch nach der Rückkehr aus ausfuehren noch halten.
+        let _offen = kind
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("Pipe für Baukind fehlt"))?;
+        let datei = match warte_auf_sperre(&mut kind, &ort) {
+            Ok(datei) => datei,
+            Err(e) => {
+                if abbrechen(&mut kind) {
+                    let _ = fs::remove_dir_all(&ort);
                 }
-                thread::sleep(Duration::from_millis(10));
+                return Err(e);
             }
-            Ok(kind)
+        };
+        let mut frist = Baufrist::neu();
+        frist.testdauer(Duration::from_millis(500));
+        let mut bereit = Some(kind);
+        let ergebnis = frist.ausfuehren(|| {
+            bereit
+                .take()
+                .ok_or_else(|| io::Error::other("Baukind zweimal angefordert"))
         });
+        if let Some(mut kind) = bereit {
+            abbrechen(&mut kind);
+            return Err(io::Error::other(
+                "Frist vor Übergabe des Baukindes abgelaufen",
+            ));
+        }
         assert!(ergebnis.is_err_and(|e| e.kind() == io::ErrorKind::TimedOut));
-        assert!(frist.bereinigen && ort.join("bereit").exists());
-        let datei = File::open(ort.join("sperre"))?;
+        assert!(frist.bereinigen, "Abbruch des Prozessbaums nicht bestätigt");
         datei.try_lock().map_err(io::Error::from)?;
+        assert!(
+            !ort.join("selbst_beendet").try_exists()?,
+            "Sperre nur durch reguläres Ende frei"
+        );
         drop(datei);
         fs::remove_dir_all(ort)
     }

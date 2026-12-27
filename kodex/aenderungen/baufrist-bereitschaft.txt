@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Im Baufristtest Prozessbereitschaft und Abbruch trennen sowie die Dateisperre vor und nach dem Abbruch nachweisen
+pfade:
+crates/depot_dienst/src/waechter/baufrist.rs
