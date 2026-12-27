@@ -444,6 +444,208 @@ fn automatische_installation_wartet_auf_passende_paketfreigabe() -> Result<(), S
     Ok(())
 }
 
+fn hintergrundlauf(
+    d: &Arc<Dienst>,
+    art: Art,
+    uhr: fn() -> Option<Zeitpunkt>,
+) -> Result<(), String> {
+    let t = some(uhr(), "Startzeit")?;
+    let (nr, kind) = some(d.schritt(t), "Hintergrundauftrag")?;
+    d.verfolge(nr, kind, uhr);
+    let z = d.sperre();
+    let a = some(z.verlauf.front(), "Update-Verlauf")?;
+    assert_eq!((a.art, a.anlass, a.start), (art, Anlass::Hintergrund, t));
+    assert_eq!(a.erfolg, Some(true));
+    Ok(())
+}
+
+#[test]
+fn automatische_installation_wartet_bis_nach_dem_letzten_boersenschluss() -> Result<(), String> {
+    use depot_dienst::zeitplan::{Abruf, AbrufAusgang, Erledigt, Zeitplan};
+    use depot_kern::Boerse;
+
+    fn zeit(h: u8, m: u8, s: u8) -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 5)?, h, m, s)
+    }
+
+    let tag = some(Datum::neu(2026, 11, 5), "Handelstag")?;
+    assert!(Boerse::Xetra.handelstag(tag) && Boerse::Nyse.handelstag(tag));
+    assert_eq!(Boerse::Xetra.schluss(tag), zeit(17, 35, 0));
+    assert_eq!(Boerse::Nyse.schluss(tag), zeit(22, 0, 0));
+
+    // Der Dienst liest den eingeschalteten Plan samt abgeschlossenen Morgenaufträgen.
+    // Weder anstehende Abrufe noch ein ausgelassener Papiertag dürfen das Update sperren.
+    let plan = Zeitplan {
+        an: true,
+        ..Zeitplan::default()
+    };
+    let abruf = Abruf {
+        anker: some(zeit(7, 30, 0), "Kursabruf")?,
+        versuche: 1,
+        abbruch_wiederholt: false,
+        ausgang: AbrufAusgang::Ok,
+    };
+    let erledigt = Erledigt {
+        termine: Some(tag),
+        kurse: Some(tag),
+        kurse_nyse: Some(tag),
+        papier: Some(tag),
+        xetra_abruf: Some(abruf),
+        nyse_abruf: Some(Abruf {
+            anker: some(zeit(7, 35, 0), "Zweiter Kursabruf")?,
+            ..abruf
+        }),
+    };
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    for (datei, inhalt) in [
+        ("zeitplan.txt", plan.als_text()),
+        ("dienst_erledigt.txt", erledigt.als_text()),
+        (
+            "update_angebot.txt",
+            format!("update-angebot-v1;{UPDATE_ALT};{UPDATE_SHA};{UPDATE_LOCK}\nTestpaket\n"),
+        ),
+        (
+            "update_abhaengigkeiten.txt",
+            format!("update-lock-v1;{UPDATE_SHA};{UPDATE_LOCK}\n"),
+        ),
+    ] {
+        fs::write(daten.join(datei), inhalt).map_err(|e| e.to_string())?;
+    }
+    let d = automatik(&wurzel, echo_starter());
+    assert_eq!(d.sperre().zeitplan, plan);
+    assert_eq!(d.sperre().erledigt, erledigt);
+    let wartet = |t| -> Result<(), String> {
+        assert!(d.schritt(some(t, "Handelszeit")?).is_none());
+        let z = d.sperre();
+        assert!(z.warteschlange.is_empty() && z.laufend.is_none());
+        assert!(z.auftrag_stand(Art::Gemini).is_none());
+        assert!(!daten.join("update_versuch.txt").exists());
+        Ok(())
+    };
+    assert!(d.schritt(mittag()?).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, || zeit(12, 0, 0))?;
+    wartet(zeit(12, 0, 1))?;
+    wartet(zeit(12, 9, 59))?;
+    hintergrundlauf(&d, Art::UpdatePruefen, || zeit(12, 10, 0))?;
+    wartet(zeit(12, 10, 1))?;
+    hintergrundlauf(&d, Art::UpdatePruefen, || zeit(21, 59, 58))?;
+    wartet(zeit(21, 59, 59))?;
+    wartet(zeit(22, 0, 0))?;
+    hintergrundlauf(&d, Art::Update, || zeit(22, 0, 1))?;
+    let frist = some(
+        Datum::neu(2026, 11, 6).and_then(|d| Zeitpunkt::frankfurt(d, 6, 50, 0)),
+        "Frist am Folgetag",
+    )?;
+    let protokoll = some(d.sperre().verlauf.front(), "Update")?
+        .protokoll
+        .join(" ");
+    assert!(
+        protokoll.contains(&frist.sekunden().to_string()),
+        "{protokoll}"
+    );
+    assert_eq!(
+        fs::read_to_string(daten.join("update_versuch.txt"))
+            .map_err(|e| e.to_string())?
+            .trim(),
+        UPDATE_SHA
+    );
+    Ok(())
+}
+
+#[test]
+fn vertagte_installation_bleibt_nach_neustart_und_neuer_suche_moeglich() -> Result<(), String> {
+    use depot_dienst::zeitplan::Zeitplan;
+    fn zeit(h: u8, m: u8, s: u8) -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 5)?, h, m, s)
+    }
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let plan = Zeitplan {
+        an: true,
+        ..Zeitplan::default()
+    };
+    fs::write(daten.join("zeitplan.txt"), plan.als_text()).map_err(|e| e.to_string())?;
+    let d = automatik(&wurzel, update_mit_code(14));
+    let start = some(zeit(6, 19, 59), "Start")?;
+    assert!(d.schritt(start).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, || zeit(6, 19, 59))?;
+    let (nr, kind) = some(d.schritt(start), "Installation")?;
+    assert!(daten.join("update_versuch.txt").exists());
+    let frueher = Zeitplan {
+        termine: (7, 0),
+        ..plan
+    };
+    assert!(d.setze_zeitplan(frueher).is_err());
+    d.verfolge(nr, kind, || zeit(6, 50, 0));
+    assert!(!d.neustart_bereit());
+    assert!(!daten.join("update_versuch.txt").exists());
+    assert!(!rueckfall::offen_pfad(&wurzel).exists());
+    assert!(daten.join("update_angebot.txt").exists());
+    let html = get(&d, "/teil/update")?;
+    assert!(
+        html.contains("Update vertagt") && !html.contains("Update fehlgeschlagen"),
+        "{html}"
+    );
+    d.setze_zeitplan(frueher).map_err(|e| format!("{e:?}"))?;
+    drop(d);
+    let neu = automatik(&wurzel, echo_starter());
+    assert!(get(&neu, "/teil/update")?.contains("Update vertagt"));
+    let t = some(zeit(6, 50, 1), "Handelsfenster")?;
+    assert!(neu.schritt(t).is_none());
+    hintergrundlauf(&neu, Art::UpdatePruefen, || zeit(6, 50, 1))?;
+    assert!(neu.schritt(t).is_none());
+    assert!(!daten.join("update_versuch.txt").exists());
+    // Ausschalten bleibt möglich. Erst die frische Suche erlaubt denselben Stand.
+    neu.setze_zeitplan(Zeitplan {
+        an: false,
+        ..frueher
+    })
+    .map_err(|e| format!("{e:?}"))?;
+    let (nr, kind) = some(neu.schritt(t), "neuer Versuch")?;
+    assert_eq!(
+        some(neu.sperre().laufend.as_ref(), "Installation")?.art,
+        Art::Update
+    );
+    neu.verfolge(nr, kind, || zeit(6, 50, 1));
+    Ok(())
+}
+
+#[test]
+fn unklarer_echtauftrag_stoppt_nur_die_automatische_installation() -> Result<(), String> {
+    fn samstag(m: u8) -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 7)?, 12, m, 0)
+    }
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let echt = daten.join("echt");
+    fs::create_dir(&echt).map_err(|e| e.to_string())?;
+    fs::write(echt.join("umgebung.txt"), "echt\nU12345\n").map_err(|e| e.to_string())?;
+    // Ein unvollständiges Testjournal kann keinen Abschluss nachweisen.
+    let journal = echt.join("journal.txt");
+    fs::write(&journal, "unvollständig").map_err(|e| e.to_string())?;
+    let d = automatik(&wurzel, echo_starter());
+    d.sperre().zeitplan.an = true;
+    let zeit = |m| some(samstag(m), "Prüfzeit");
+    assert!(d.schritt(zeit(0)?).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, || samstag(0))?;
+    assert!(d.schritt(zeit(1)?).is_none());
+    let hinweis = get_um(&d, "/teil/update", zeit(1)?);
+    assert!(
+        hinweis.contains("Ein Echtgeldauftrag ist noch offen"),
+        "{hinweis}"
+    );
+    assert!(!daten.join("update_versuch.txt").exists());
+    let leer = depot_journal::inhalt_fuer(&[]);
+    let vermerk = some(depot_journal::vermerk_fuer(&leer, 0), "Vermerk")?;
+    fs::write(&journal, leer).map_err(|e| e.to_string())?;
+    fs::write(journal.with_extension("vermerk"), vermerk).map_err(|e| e.to_string())?;
+    assert!(d.schritt(zeit(9)?).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, || samstag(10))?;
+    hintergrundlauf(&d, Art::Update, || samstag(11))?;
+    Ok(())
+}
+
 #[test]
 fn automatische_installation_wiederholt_fehler_auch_nach_neustart_nicht() -> Result<(), String> {
     let wurzel = ordner()?;
@@ -700,35 +902,40 @@ fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> 
     Ok(())
 }
 
+fn update_mit_code(code: i32) -> Starter {
+    let standard = echo_starter();
+    Box::new(move |art, wurzel| {
+        if art != Art::Update {
+            return standard(art, wurzel);
+        }
+        #[cfg(windows)]
+        let mut c = Command::new("cmd");
+        #[cfg(windows)]
+        c.args([
+            "/C",
+            &format!("echo [Update] Testlauf& exit /b {code}& rem"),
+        ]);
+        #[cfg(not(windows))]
+        let mut c = Command::new("sh");
+        #[cfg(not(windows))]
+        c.args(["-c", &format!("printf '[Update] Testlauf\\n'; exit {code}")]);
+        c
+    })
+}
+
 #[test]
 fn neutrale_updateabschluesse_bleiben_im_verlauf_lesbar() -> Result<(), String> {
     let t = mittag()?;
     for (code, klasse, titel) in [
         (10, "offen", "Freigabe abgelaufen"),
         (13, "leise", "Freigabe fehlt noch"),
+        (14, "leise", "Update vertagt"),
         (11, "leise", "Update abgelehnt"),
         (12, "offen", "Update-Stand geändert"),
         (1, "halt", "Update fehlgeschlagen"),
     ] {
         let wurzel = ordner()?;
-        let standard = echo_starter();
-        let starter: Starter = Box::new(move |art, wurzel| {
-            if art != Art::Update {
-                return standard(art, wurzel);
-            }
-            #[cfg(windows)]
-            let mut c = Command::new("cmd");
-            #[cfg(windows)]
-            c.args([
-                "/C",
-                &format!("echo [Update] Testlauf& exit /b {code}& rem"),
-            ]);
-            #[cfg(not(windows))]
-            let mut c = Command::new("sh");
-            #[cfg(not(windows))]
-            c.args(["-c", &format!("printf '[Update] Testlauf\\n'; exit {code}")]);
-            c
-        });
+        let starter = update_mit_code(code);
         let d = Arc::new(Dienst::neu(
             wurzel.clone(),
             TOKEN.into(),

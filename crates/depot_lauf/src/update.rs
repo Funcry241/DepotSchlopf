@@ -553,6 +553,7 @@ fn freigabe_starten(wurzel: &Path, alt: &str, neu: &str, abdruck: &str) -> Resul
 enum EinspielFehler {
     Technik(String),
     FreigabeFehlt,
+    Vertagt,
 }
 
 impl From<String> for EinspielFehler {
@@ -565,6 +566,7 @@ impl std::fmt::Display for EinspielFehler {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Technik(text) => text,
+            Self::Vertagt => "Update vertagt. Die Frist vor dem ersten Auftrag ist erreicht. Der alte Stand bleibt.",
             Self::FreigabeFehlt => "Freigabe fehlt noch. Öffne Einrichtung → Update.",
         })
     }
@@ -644,26 +646,46 @@ fn pruefe_datenkopie(wurzel: &Path, kopie: &abbild::Abbild, probe: &Path) -> Res
     Ok(())
 }
 
+// Absolute UTC-Zeit wie im Dienst. Auch die im Ruhezustand verbrachte
+// Zeit zählt. Ohne aktiven Plan und bei manueller Installation gilt keine Frist.
+fn pruefe_frist(bis: Option<u64>, uhr: impl FnOnce() -> Option<u64>) -> Result<(), EinspielFehler> {
+    if let Some(grenze) = bis {
+        let jetzt = uhr()
+            .ok_or_else(|| "Die Uhr ist nicht lesbar. Update nicht eingespielt.".to_owned())?;
+        if jetzt >= grenze {
+            return Err(EinspielFehler::Vertagt);
+        }
+    }
+    Ok(())
+}
+
 fn einspielen_mit_datenprobe(
     wurzel: &Path,
     k: &Kandidat,
     ablage: &Path,
+    frist: impl Fn() -> Result<(), EinspielFehler>,
     pruefe: impl FnOnce(&Path) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<(), EinspielFehler> {
+    frist()?;
     let daten = wurzel.join("daten");
     let journal = crate::updatedaten::journal_sperren(&daten, std::thread::sleep)?;
+    frist()?;
     let stand = crate::updatedaten::lesen(&daten)?;
     let probe = crate::updatedaten::Probe::neu(ablage)?;
     crate::updatedaten::kopiere(&stand, &probe.0)?;
+    frist()?;
     pruefe(&probe.0)?;
+    frist()?;
     crate::updatedaten::sichern(&daten, &stand, &k.alt)
         .map_err(|e| format!("Datensicherung fehlgeschlagen. Update nicht eingespielt: {e}"))?;
     if crate::updatedaten::lesen(&daten)? != stand {
         return Err(
-            "Papierdaten haben sich während der Prüfung geändert. Update nicht eingespielt.".into(),
+            "Papierdaten haben sich während der Prüfung geändert. Update nicht eingespielt."
+                .to_owned()
+                .into(),
         );
     }
-    let ergebnis = einspielen(wurzel, k);
+    let ergebnis = einspielen(wurzel, k, frist);
     if let Some(f) = journal {
         let _ = f.unlock();
     }
@@ -671,24 +693,35 @@ fn einspielen_mit_datenprobe(
 }
 
 /// Spielt einen geprueften Stand vorwaerts ein.
-fn einspielen(wurzel: &Path, k: &Kandidat) -> Result<(), String> {
+fn einspielen(
+    wurzel: &Path,
+    k: &Kandidat,
+    frist: impl FnOnce() -> Result<(), EinspielFehler>,
+) -> Result<(), EinspielFehler> {
     // Waehrend des Gates kann sich der Projektordner geaendert haben.
     vorbedingungen(wurzel)?;
     let jetzt = git(wurzel, &["rev-parse", "--verify", "HEAD^{commit}"])?;
     if jetzt != k.alt {
-        return Err("Der Projektordner hat sich während der Prüfung bewegt. Kein Update.".into());
+        return Err(
+            "Der Projektordner hat sich während der Prüfung bewegt. Kein Update."
+                .to_owned()
+                .into(),
+        );
     }
+    // Letzter sicherer Abbruchpunkt. Danach muss der Wächter den Wechsel
+    // bestätigen oder zurücksetzen können, auch wenn die Frist verstreicht.
+    frist()?;
     offen_schreiben(wurzel, &offen_text(&k.alt, &k.neu))?;
     if let Err(e) = git(wurzel, &["merge", "--ff-only", "--quiet", &k.neu]) {
         // Nichts eingespielt: Die Markierung darf keinen Rueckfall ausloesen.
         let weg = fs::remove_file(offen_pfad(wurzel));
-        return Err(match weg {
+        return Err(EinspielFehler::Technik(match weg {
             Ok(()) => format!("Vorrücken gescheitert, alter Stand bleibt: {e}"),
             Err(w) => format!(
                 "Vorrücken gescheitert, alter Stand bleibt: {e}. daten/update_offen.txt bitte \
                  löschen: {w}"
             ),
-        });
+        }));
     }
     Ok(())
 }
@@ -710,10 +743,17 @@ pub fn lauf(wurzel: &Path, optionen: &[String]) -> ExitCode {
             }
         };
     }
-    let (nur_pruefen, erwartet) = match optionen {
-        [] => (false, None),
-        [o] if matches!(o.as_str(), "pruefen" | "prüfen") => (true, None),
-        [sha] if ist_commit(sha) => (false, Some(sha)),
+    let (nur_pruefen, erwartet, bis) = match optionen {
+        [] => (false, None, None),
+        [o] if matches!(o.as_str(), "pruefen" | "prüfen") => (true, None, None),
+        [sha] if ist_commit(sha) => (false, Some(sha), None),
+        [sha, option, zeit] if ist_commit(sha) && option == "--vor" => {
+            let Ok(grenze) = zeit.parse::<u64>() else {
+                eprintln!("[Update] Ungültige Frist. Update nicht eingespielt.");
+                return ExitCode::from(2);
+            };
+            (false, Some(sha), Some(grenze))
+        }
         _ => {
             eprintln!("[Update] FEHLER: erlaubt sind nur `update` und `update prüfen`.");
             return ExitCode::from(2);
@@ -752,12 +792,26 @@ pub fn lauf(wurzel: &Path, optionen: &[String]) -> ExitCode {
         println!("[Update] Kandidat: {}", k.neu);
         return ExitCode::SUCCESS;
     }
-    einspielen_oder_melden(wurzel, &k)
+    let frist = || {
+        pruefe_frist(bis, || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs())
+        })
+    };
+    einspielen_oder_melden(wurzel, &k, frist, || pruefe_kopie(wurzel, &k))
 }
 
-fn einspielen_oder_melden(wurzel: &Path, k: &Kandidat) -> ExitCode {
+fn einspielen_oder_melden(
+    wurzel: &Path,
+    k: &Kandidat,
+    frist: impl Fn() -> Result<(), EinspielFehler>,
+    pruefung: impl FnOnce() -> Result<abbild::Abbild, EinspielFehler>,
+) -> ExitCode {
     let daten = wurzel.join("daten");
     let ergebnis = (|| {
+        frist()?;
         let _sperren = sperren_zum_einspielen(&daten)?;
         if git(wurzel, &["rev-parse", "--verify", "HEAD^{commit}"])? != k.alt {
             return Err(
@@ -766,8 +820,9 @@ fn einspielen_oder_melden(wurzel: &Path, k: &Kandidat) -> ExitCode {
                     .into(),
             );
         }
-        pruefe_kopie(wurzel, k).and_then(|kopie| {
-            einspielen_mit_datenprobe(wurzel, k, &abbild::ablage(wurzel), |probe| {
+        frist()?;
+        pruefung().and_then(|kopie| {
+            einspielen_mit_datenprobe(wurzel, k, &abbild::ablage(wurzel), frist, |probe| {
                 pruefe_datenkopie(wurzel, &kopie, probe)
             })?;
             vermerke_geprueft(wurzel, &kopie.baum);
@@ -786,6 +841,10 @@ fn einspielen_oder_melden(wurzel: &Path, k: &Kandidat) -> ExitCode {
                 kurz(&k.neu)
             );
             ExitCode::SUCCESS
+        }
+        Err(e @ EinspielFehler::Vertagt) => {
+            println!("[Update] {e}");
+            ExitCode::from(14)
         }
         Err(e @ EinspielFehler::FreigabeFehlt) => {
             if let Err(fehler) = vermerke_angebot(wurzel, Some(k)) {
@@ -1356,7 +1415,7 @@ mod tests {
             assert_eq!(g(&a.projekt, &["rev-parse", "HEAD"])?, alt);
             assert!(!offen_pfad(&a.projekt).exists());
         }
-        einspielen(&a.projekt, &k)?;
+        einspielen(&a.projekt, &k, || Ok(())).map_err(|e| e.to_string())?;
         assert_eq!(g(&a.projekt, &["rev-parse", "HEAD"])?, neu);
         assert_eq!(
             fs::read_to_string(offen_pfad(&a.projekt)).map_err(|e| e.to_string())?,
@@ -1407,6 +1466,78 @@ mod tests {
     }
 
     #[test]
+    fn langsame_pruefung_vertagt_vor_journalsperre_und_behaelt_das_angebot() -> Result<(), String> {
+        let a = aufbau()?;
+        let neu = neuer_stand(&a, "zwei\n")?;
+        let k = hole(&a.projekt)?.ok_or("Update erwartet")?;
+        vermerke_angebot(&a.projekt, Some(&k))?;
+        let angebot = || fs::read(angebot_pfad(&a.projekt)).map_err(|e| e.to_string());
+        let original = angebot()?;
+        let daten = a.projekt.join("daten");
+        // Würde der Updater das Journal anfassen, käme ein technischer Fehler.
+        fs::create_dir(daten.join("journal.txt")).map_err(|e| e.to_string())?;
+        for ende in [100, 101, 86_500] {
+            let zeit = std::cell::Cell::new(99);
+            let frist = || pruefe_frist(Some(100), || Some(zeit.get()));
+            let code = einspielen_oder_melden(&a.projekt, &k, frist, || {
+                zeit.set(ende);
+                Ok(abbild::Abbild {
+                    baum: String::new(),
+                    dateien: Vec::new(),
+                    kopie: a.andere.clone(),
+                })
+            });
+            assert_eq!(zeit.get(), ende);
+            assert_eq!(code, ExitCode::from(14));
+            assert_eq!(g(&a.projekt, &["rev-parse", "HEAD"])?, k.alt);
+            assert!(!offen_pfad(&a.projekt).exists());
+            assert!(!daten.join("sicherung").exists());
+            assert_eq!(angebot()?, original);
+        }
+        assert_eq!(
+            lauf(&a.projekt, &[neu.clone(), "--vor".into(), "0".into()]),
+            ExitCode::from(14)
+        );
+        assert_eq!(
+            lauf(&a.projekt, &[neu, "--vor".into(), "kaputt".into()]),
+            ExitCode::from(2)
+        );
+        assert_eq!(angebot()?, original);
+        assert!(pruefe_frist(None, || None).is_ok());
+        assert!(matches!(
+            pruefe_frist(Some(1), || None),
+            Err(EinspielFehler::Technik(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn frist_auch_nach_datenprobe_und_unmittelbar_vor_dem_wechsel() -> Result<(), String> {
+        let a = aufbau()?;
+        let _ = neuer_stand(&a, "zwei\n")?;
+        let k = hole(&a.projekt)?.ok_or("Update erwartet")?;
+        let zeit = std::cell::Cell::new(99);
+        let frist = || pruefe_frist(Some(100), || Some(zeit.get()));
+        let e = einspielen_mit_datenprobe(&a.projekt, &k, &a.projekt, frist, |_| {
+            zeit.set(100);
+            Ok(())
+        });
+        assert!(matches!(e, Err(EinspielFehler::Vertagt)));
+        assert!(!a.projekt.join("daten/sicherung").exists());
+        assert!(matches!(
+            einspielen(&a.projekt, &k, frist),
+            Err(EinspielFehler::Vertagt)
+        ));
+        assert_eq!(g(&a.projekt, &["rev-parse", "HEAD"])?, k.alt);
+        assert!(!offen_pfad(&a.projekt).exists());
+        zeit.set(99);
+        einspielen(&a.projekt, &k, frist).map_err(|e| e.to_string())?;
+        assert_eq!(g(&a.projekt, &["rev-parse", "HEAD"])?, k.neu);
+        assert!(offen_pfad(&a.projekt).exists());
+        Ok(())
+    }
+
+    #[test]
     fn update_rueckt_nur_nach_datenprobe_und_gepruefter_sicherung_vor() -> Result<(), String> {
         let a = aufbau()?;
         let neu = neuer_stand(&a, "zwei\n")?;
@@ -1421,22 +1552,29 @@ mod tests {
             assert_eq!(bytes, b"Original");
             Ok(())
         };
-        let e = einspielen_mit_datenprobe(&a.projekt, &k, &a.projekt, |_| {
-            Err("unlesbarer Freigabebeleg".into())
-        });
-        assert_eq!(e, Err("unlesbarer Freigabebeleg".into()));
+        let e = einspielen_mit_datenprobe(
+            &a.projekt,
+            &k,
+            &a.projekt,
+            || Ok(()),
+            |_| Err("unlesbarer Freigabebeleg".into()),
+        );
+        assert!(
+            matches!(e, Err(EinspielFehler::Technik(text)) if text == "unlesbarer Freigabebeleg")
+        );
         assert!(!offen_pfad(&a.projekt).exists());
         assert!(!sicherung.exists());
         assert_eq!(g(&a.projekt, &["rev-parse", "HEAD"])?, k.alt);
 
         schreibe(&sicherung, b"blockiert")?;
-        let e = einspielen_mit_datenprobe(&a.projekt, &k, &a.projekt, pruefe);
-        assert!(e.is_err_and(|e| e.contains("Datensicherung fehlgeschlagen")));
+        let e = einspielen_mit_datenprobe(&a.projekt, &k, &a.projekt, || Ok(()), pruefe);
+        assert!(e.is_err_and(|e| e.to_string().contains("Datensicherung fehlgeschlagen")));
         assert!(!offen_pfad(&a.projekt).exists());
         assert_eq!(g(&a.projekt, &["rev-parse", "HEAD"])?, k.alt);
 
         fs::remove_file(&sicherung).map_err(|e| e.to_string())?;
-        einspielen_mit_datenprobe(&a.projekt, &k, &a.projekt, pruefe)?;
+        einspielen_mit_datenprobe(&a.projekt, &k, &a.projekt, || Ok(()), pruefe)
+            .map_err(|e| e.to_string())?;
         let mut ordner = fs::read_dir(sicherung).map_err(|e| e.to_string())?;
         let backup = ordner
             .next()

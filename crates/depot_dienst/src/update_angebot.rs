@@ -12,6 +12,7 @@ pub(crate) enum Automatik {
     Aus,
     Suchen,
     Bereit,
+    HandelsauftragOffen,
     Versucht,
     Unklar,
 }
@@ -38,6 +39,20 @@ impl Automatik {
                 }
             }
             _ => Self::Unklar,
+        }
+    }
+
+    /// Nur der ausdrücklich vor dem Versionswechsel vertagte Lauf darf
+    /// seinen eigenen Vermerk zurücknehmen. Eine neue Suche ist Pflicht.
+    pub(crate) fn vertagen(wurzel: &Path, neu: &str) -> Self {
+        let pfad = wurzel.join(VERSUCH);
+        if ist_commit(neu)
+            && fs::read_to_string(&pfad).is_ok_and(|text| text == format!("{neu}\n"))
+            && fs::remove_file(pfad).is_ok()
+        {
+            Self::Suchen
+        } else {
+            Self::Unklar
         }
     }
 

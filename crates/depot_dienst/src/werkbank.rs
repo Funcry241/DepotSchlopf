@@ -287,6 +287,7 @@ pub enum UpdatePause {
     FreigabeAbgelehnt,
     StandGeaendert,
     FreigabeFehlt,
+    Vertagt,
 }
 
 impl UpdatePause {
@@ -297,6 +298,7 @@ impl UpdatePause {
             Some(11) => Some(Self::FreigabeAbgelehnt),
             Some(12) => Some(Self::StandGeaendert),
             Some(13) => Some(Self::FreigabeFehlt),
+            Some(14) => Some(Self::Vertagt),
             _ => None,
         }
     }
@@ -307,6 +309,7 @@ impl UpdatePause {
             Self::FreigabeAbgelehnt => ("leise", "Update abgelehnt"),
             Self::StandGeaendert => ("offen", "Update-Stand geändert"),
             Self::FreigabeFehlt => ("leise", "Freigabe fehlt noch"),
+            Self::Vertagt => ("leise", "Update vertagt"),
         }
     }
 
@@ -317,6 +320,7 @@ impl UpdatePause {
             Self::FreigabeAbgelehnt,
             Self::StandGeaendert,
             Self::FreigabeFehlt,
+            Self::Vertagt,
         ]
         .into_iter()
         .find(|pause| pause.ergebnis().1 == text)
@@ -431,6 +435,8 @@ pub enum ZeitplanAbgelehnt {
     StandGeaendert,
     /// Eine neue Version ist noch nicht bestätigt.
     UpdateOffen,
+    /// Ein laufendes automatisches Update verwendet den bisherigen Plan.
+    UpdateLaeuft,
     /// Einschalten erst, wenn die Einrichtung vollstaendig ist: was fehlt.
     Einrichtung(Vec<String>),
     /// Das Lagebild ist noch nicht berechnet; gleich noch einmal.
@@ -1675,6 +1681,16 @@ impl Dienst {
     ) -> Result<(), ZeitplanAbgelehnt> {
         let mut z = self.sperre();
         let plan = aenderung(z.zeitplan)?;
+        // Die mitgegebene Frist bleibt bis zum Abschluss gültig. Ausschalten
+        // ist jederzeit möglich, Einschalten oder Vorziehen erst danach.
+        if plan.an
+            && plan != z.zeitplan
+            && z.laufend
+                .as_ref()
+                .is_some_and(|a| a.art == Art::Update && a.anlass == Anlass::Hintergrund)
+        {
+            return Err(ZeitplanAbgelehnt::UpdateLaeuft);
+        }
         if plan.vorbereitung.aktiv() && !z.zeitplan.vorbereitung.aktiv() && self.update_offen() {
             return Err(ZeitplanAbgelehnt::UpdateOffen);
         }
@@ -1739,6 +1755,11 @@ impl Dienst {
             let _ = einreihen(z, Art::UpdatePruefen, Anlass::Hintergrund, None);
             return;
         }
+        // Nur die automatische Installation sperren. Während des Handels
+        // weiter suchen, ohne das Angebot als Installationsversuch zu zählen.
+        if z.automatik_fehler().is_some() {
+            return;
+        }
         let Some(angebot) = z
             .update_angebot()
             .filter(|a| Some(&a.alt) == self.version.as_ref())
@@ -1746,9 +1767,38 @@ impl Dienst {
             return;
         };
         if self.update_freigabe(z) == Freigabe::Erteilt {
-            let sha = angebot.neu.clone();
-            let _ = einreihen(z, Art::Update, Anlass::Hintergrund, Some(vec![sha]));
+            let mut argumente = vec![angebot.neu.clone()];
+            if z.zeitplan.an {
+                let Some(frist) = self.installationsfrist(z, jetzt) else {
+                    return;
+                };
+                argumente.extend(["--vor".into(), frist.sekunden().to_string()]);
+            }
+            // Zwischen zwei Wiederanläufen kann die Werkbank bereits wieder
+            // frei sein, obwohl der Brokerauftrag noch nicht abgeschlossen ist.
+            // Nur unmittelbar vor dem Einspielen lesen. Bei Unklarheit erst
+            // nach der nächsten Suche erneut prüfen, nicht bei jedem Schritt.
+            if z.zeitplan.an && !self.handelsauftraege_abgeschlossen() {
+                z.updateautomatik = Automatik::HandelsauftragOffen;
+                return;
+            }
+            let _ = einreihen(z, Art::Update, Anlass::Hintergrund, Some(argumente));
         }
+    }
+
+    fn handelsauftraege_abgeschlossen(&self) -> bool {
+        use depot_journal::bereich::{Bereich, Echt};
+        match Bereich::<Echt>::laden(&self.wurzel.join("daten")) {
+            Ok(None) => true,
+            Ok(Some(bereich)) => depot_journal::echtversand::offene_absichten(&bereich)
+                .is_ok_and(|offen| offen.is_empty()),
+            Err(_) => false,
+        }
+    }
+
+    fn installationsfrist(&self, z: &Zustand, jetzt: Zeitpunkt) -> Option<Zeitpunkt> {
+        let abgleich = crate::ibkr_abgleich::abgleichszeiten(self, jetzt.frankfurt_tag()?).ok()?;
+        crate::zeitplan::installationsfrist(&z.zeitplan, &z.boersen, jetzt, &abgleich)
     }
 
     fn update_start_vermerken(
@@ -1786,6 +1836,13 @@ impl Dienst {
         if a.art == Art::Update && a.erfolg == Some(true) {
             z.update_angebot = None;
             return;
+        }
+        if a.update_pause == Some(UpdatePause::Vertagt)
+            && a.anlass == Anlass::Hintergrund
+            && z.updateautomatik == Automatik::Versucht
+            && let Some(angebot) = z.update_angebot()
+        {
+            z.updateautomatik = Automatik::vertagen(&self.wurzel, &angebot.neu);
         }
         z.update_angebot = crate::update_angebot::Angebot::laden(&self.wurzel);
         if z.updateautomatik != Automatik::Aus
