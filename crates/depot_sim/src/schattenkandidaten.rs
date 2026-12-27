@@ -856,11 +856,25 @@ mod tests {
             let j = Journal::oeffnen(&pfad).map_err(fehler)?;
             pruefe_kaufkalkulation(j.stand(), &telekom, &ohne_kurs, lauf, bereit)?;
             pruefe_bestand(j.stand(), &telekom, lauf, wiederholung);
+            pruefe_blind(j.stand(), bereit)?;
             Ok(())
         };
         let ergebnis = test();
         fs::remove_dir_all(ordner).map_err(|e| e.to_string())?;
         ergebnis
+    }
+
+    fn pruefe_blind(stand: &Stand, bereit: Zeitpunkt) -> Result<(), String> {
+        let faelle = crate::kandidatenschatten::qwen::faelle(stand, bereit);
+        let fall = faelle
+            .iter()
+            .find(|f| f.art == "Kaufidee" && f.vergleich.contains("Veto"))
+            .ok_or("Veto fehlt")?;
+        assert!(!fall.blind.contains("Veto"));
+        assert!(!fall.blind.contains("Maus"));
+        assert!(!fall.blind.contains("Dachs"));
+        assert!(faelle.iter().all(|f| f.art != "Ohne Kaufziel"));
+        Ok(())
     }
 
     fn pruefe_bestand(

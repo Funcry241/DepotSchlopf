@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 type Tage = BTreeMap<Datum, Vec<(i64, i64)>>;
 type Gruppen = BTreeMap<(&'static str, &'static str, u8), Tage>;
-fn mittel(werte: &[i64]) -> Option<i64> {
+pub(super) fn mittel(werte: &[i64]) -> Option<i64> {
     let summe = werte
         .iter()
         .try_fold(0i128, |s, x| s.checked_add(i128::from(*x)))?;
@@ -17,7 +17,7 @@ fn mittel(werte: &[i64]) -> Option<i64> {
 }
 
 // Zirkuläre Blöcke von fünf bzw. zwanzig Beobachtungstagen. Feste Saat für dieselben Belege.
-fn intervall(werte: &[i64], horizont: u8) -> Option<(i64, i64)> {
+pub(super) fn intervall(werte: &[i64], horizont: u8) -> Option<(i64, i64)> {
     let n = werte.len();
     let breite = usize::from(horizont.max(5));
     if n < breite.checked_mul(4)? {

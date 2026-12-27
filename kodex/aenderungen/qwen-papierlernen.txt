@@ -1,0 +1,14 @@
+klasse: Funktion
+zweck: Qwen prüft Papierentscheidungen und entgangene Kaufgelegenheiten
+pfade:
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/lokale_ki/auftrag.rs
+crates/depot_dienst/src/lokale_ki/papierlernen.rs
+crates/depot_dienst/src/lokale_ki/takt.rs
+crates/depot_sim/src/kandidatenschatten.rs
+crates/depot_sim/src/kandidatenschatten/entscheidungen.rs
+crates/depot_sim/src/kandidatenschatten/positionen.rs
+crates/depot_sim/src/kandidatenschatten/qwen.rs
+crates/depot_sim/src/kandidatenschatten/verkauf.rs
+crates/depot_sim/src/schattenkandidaten.rs
+docs/qwen-papierlernen.md

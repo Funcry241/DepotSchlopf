@@ -8,6 +8,7 @@ mod kuehlung;
 mod lernprobe;
 mod muster;
 mod ollama;
+mod papierlernen;
 mod speicher;
 mod takt;
 mod tempo;
@@ -64,6 +65,7 @@ enum Betrieb {
 
 #[derive(Debug)]
 struct Vorschau {
+    lernfrage: Option<papierlernen::Frage>,
     muster: Option<usize>,
     offen: Vec<Beleg>,
     stand: Option<takt::Datenstand>,
@@ -373,6 +375,7 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
         );
     }
     muster::anzeigen(&daten, &mut html);
+    papierlernen::anzeigen(&daten, &mut html);
     fortschritt::anzeigen(&daten, &mut html);
     let berichte = speicher::letzte(&daten, PAKETE);
     if berichte.is_empty() {

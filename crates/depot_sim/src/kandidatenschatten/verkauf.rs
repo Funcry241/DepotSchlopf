@@ -59,7 +59,7 @@ fn haltewert(m: &Markt<'_>, v: &Verkauf, tag: Datum) -> Option<Cent> {
     erloes(&m.g, geld, v.stueck)
 }
 
-fn fenster(m: &Markt<'_>, v: &Verkauf, tage: u8) -> Option<Fenster> {
+pub(super) fn fenster(m: &Markt<'_>, v: &Verkauf, tage: u8) -> Option<Fenster> {
     let platz = boerse_von(&v.isin)?;
     if !platz.handelstag(v.tag) || v.stueck == 0 || v.netto <= Cent::NULL {
         return None;
