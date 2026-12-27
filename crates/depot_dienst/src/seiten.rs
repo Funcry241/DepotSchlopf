@@ -3283,7 +3283,7 @@ pub(crate) fn update_aktionen(
     if z.updateautomatik != crate::update_angebot::Automatik::Aus {
         s.push_str("<p class=\"leise\">Automatische Suche alle 10 Minuten im Leerlauf. ");
         if update.version.is_some() {
-            s.push_str("Der Dienst installiert geprüfte Updates im Leerlauf außerhalb des Handelsfensters und startet danach neu.");
+            s.push_str("Der Dienst installiert geprüfte Updates im Leerlauf und startet danach neu. Bei aktivem Zeitplan beginnt die Installation erst nach Handel und Nachlauf oder an einem freien Tag.");
         } else {
             s.push_str(
                 "Der laufende Programmstand ist unbekannt. Die automatische Installation ist aus.",
@@ -3559,7 +3559,7 @@ fn update_knopfleiste(
             s.push_str(if z.automatik_fehler().is_some() {
                 "<p class=\"kopf offen\">Automatische Installation angehalten. Bitte den Zeitplan und die Laufvermerke prüfen.</p>"
             } else if z.zeitplan.an {
-                "<p class=\"kopf offen\">Die automatische Installation wartet auf Leerlauf außerhalb des Handelsfensters.</p>"
+                "<p class=\"kopf offen\">Die automatische Installation wartet auf Leerlauf. Bei aktivem Zeitplan beginnt sie erst nach Handel und Nachlauf oder an einem freien Tag.</p>"
             } else {
                 "<p class=\"kopf offen\">Die automatische Installation wartet auf Leerlauf.</p>"
             });

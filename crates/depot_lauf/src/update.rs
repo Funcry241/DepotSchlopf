@@ -20,7 +20,7 @@ use std::process::ExitCode;
 
 use crate::abbild;
 
-mod update_dialog;
+pub(crate) mod update_dialog;
 use update_dialog::Freigabe;
 
 /// Der einzige Zweig, dem das Update folgt.
@@ -582,10 +582,21 @@ fn pruefe_lock(wurzel: &Path, k: &Kandidat) -> Result<(), EinspielFehler> {
 }
 
 /// Prueft den neuen Stand in seiner Kopie mit dem ganzen Gate.
-fn pruefe_kopie(wurzel: &Path, k: &Kandidat) -> Result<abbild::Abbild, EinspielFehler> {
+fn pruefe_kopie(
+    wurzel: &Path,
+    k: &Kandidat,
+    frist: &impl Fn() -> Result<(), EinspielFehler>,
+) -> Result<abbild::Abbild, EinspielFehler> {
     pruefe_baumpfade(wurzel, &k.neu)?;
     pruefe_lock(wurzel, k)?;
     let ablage = abbild::ablage(wurzel);
+    let sperre = ablage.join(abbild::ABBRUCH_OFFEN);
+    if sperre.try_exists().unwrap_or(true) {
+        return Err(EinspielFehler::Technik(format!(
+            "Prüfprozess unbestätigt. Bitte nach einem Rechnerneustart den Vermerk {} prüfen und entfernen.",
+            sperre.display()
+        )));
+    }
     println!("[Update] Kopie von {} anlegen", kurz(&k.neu));
     let abbild = abbild::festhalten_commit(wurzel, &ablage, "update", &k.neu)?;
     let basis = format!("{}^1", k.neu);
@@ -594,11 +605,13 @@ fn pruefe_kopie(wurzel: &Path, k: &Kandidat) -> Result<abbild::Abbild, EinspielF
         "[Update] Gate im Prüfordner: cargo run --locked -p depot_kodex -- {}",
         args.join(" ")
     );
-    let status = abbild::cargo_befehl(&abbild.kopie, &ablage.join("bau-update"))
+    let mut befehl = abbild::cargo_befehl(&abbild.kopie, &ablage.join("bau-update"));
+    befehl
         .args(["run", "--locked", "--quiet", "-p", "depot_kodex", "--"])
-        .args(&args)
-        .status()
-        .map_err(|e| format!("cargo nicht startbar: {e}"))?;
+        .args(&args);
+    let status =
+        abbild::prueflauf(&mut befehl, || frist().is_err())?.ok_or(EinspielFehler::Vertagt)?;
+    frist()?;
     if !status.success() {
         return Err(EinspielFehler::Technik(
             "Das Gate hat den neuen Stand abgelehnt. Der alte Stand bleibt.".into(),
@@ -616,8 +629,14 @@ fn pruefe_kopie(wurzel: &Path, k: &Kandidat) -> Result<abbild::Abbild, EinspielF
     Ok(abbild)
 }
 
-fn pruefe_datenkopie(wurzel: &Path, kopie: &abbild::Abbild, probe: &Path) -> Result<(), String> {
-    let aus = abbild::cargo_befehl(&kopie.kopie, &abbild::ablage(wurzel).join("bau-update"))
+fn pruefe_datenkopie(
+    wurzel: &Path,
+    kopie: &abbild::Abbild,
+    probe: &Path,
+    frist: &impl Fn() -> Result<(), EinspielFehler>,
+) -> Result<(), EinspielFehler> {
+    let mut befehl = abbild::cargo_befehl(&kopie.kopie, &abbild::ablage(wurzel).join("bau-update"));
+    befehl
         .args([
             "run",
             "--locked",
@@ -627,21 +646,16 @@ fn pruefe_datenkopie(wurzel: &Path, kopie: &abbild::Abbild, probe: &Path) -> Res
             "--",
             "--update-datenprobe",
         ])
-        .arg(probe)
-        .output()
-        .map_err(|e| format!("Datenprobe konnte nicht starten: {e}"))?;
-    if !aus.status.success() {
-        return Err(format!(
-            "Der neue Stand kann deine Papierdaten nicht prüfen. Update nicht eingespielt: {}",
-            String::from_utf8_lossy(&aus.stderr).trim()
-        ));
+        .arg(probe);
+    let status =
+        abbild::prueflauf(&mut befehl, || frist().is_err())?.ok_or(EinspielFehler::Vertagt)?;
+    frist()?;
+    if !status.success() {
+        return Err(EinspielFehler::Technik("Der neue Stand kann deine Papierdaten nicht prüfen. Update nicht eingespielt. Einzelheiten im Protokoll.".into()));
     }
     let probleme = abbild::vergleiche(wurzel, kopie);
     if !probleme.is_empty() {
-        return Err(format!(
-            "Prüfkopie wurde verändert: {}",
-            probleme.join("\n")
-        ));
+        return Err(format!("Prüfkopie wurde verändert: {}", probleme.join("\n")).into());
     }
     Ok(())
 }
@@ -664,7 +678,7 @@ fn einspielen_mit_datenprobe(
     k: &Kandidat,
     ablage: &Path,
     frist: impl Fn() -> Result<(), EinspielFehler>,
-    pruefe: impl FnOnce(&Path) -> Result<(), String>,
+    pruefe: impl FnOnce(&Path) -> Result<(), EinspielFehler>,
 ) -> Result<(), EinspielFehler> {
     frist()?;
     let daten = wurzel.join("daten");
@@ -800,7 +814,7 @@ pub fn lauf(wurzel: &Path, optionen: &[String]) -> ExitCode {
                 .map(|d| d.as_secs())
         })
     };
-    einspielen_oder_melden(wurzel, &k, frist, || pruefe_kopie(wurzel, &k))
+    einspielen_oder_melden(wurzel, &k, frist, || pruefe_kopie(wurzel, &k, &frist))
 }
 
 fn einspielen_oder_melden(
@@ -822,8 +836,8 @@ fn einspielen_oder_melden(
         }
         frist()?;
         pruefung().and_then(|kopie| {
-            einspielen_mit_datenprobe(wurzel, k, &abbild::ablage(wurzel), frist, |probe| {
-                pruefe_datenkopie(wurzel, &kopie, probe)
+            einspielen_mit_datenprobe(wurzel, k, &abbild::ablage(wurzel), &frist, |probe| {
+                pruefe_datenkopie(wurzel, &kopie, probe, &frist)
             })?;
             vermerke_geprueft(wurzel, &kopie.baum);
             Ok(())
@@ -1066,7 +1080,7 @@ mod tests {
 
     fn manifest_abgelehnt(pfad: &str, inhalt: &str) -> Result<(), String> {
         let (a, k) = manifest_stand(pfad, inhalt)?;
-        let fehler = pruefe_kopie(&a.andere, &k)
+        let fehler = pruefe_kopie(&a.andere, &k, &|| Ok(()))
             .err()
             .ok_or("Manifest hätte abgelehnt werden müssen")?;
         assert!(fehler.to_string().contains(pfad), "{fehler}");
@@ -1144,7 +1158,7 @@ mod tests {
     fn lock_ohne_freigabe_baut_nicht() -> Result<(), String> {
         let (a, k) = lock_stand(LOCK_NEU)?;
         assert!(matches!(
-            pruefe_kopie(&a.andere, &k),
+            pruefe_kopie(&a.andere, &k, &|| Ok(())),
             Err(EinspielFehler::FreigabeFehlt)
         ));
         assert!(!abbild::ablage(&a.andere).join("bau-update").exists());
@@ -1275,7 +1289,7 @@ mod tests {
                 datum: String::new(),
                 staende: Vec::new(),
             };
-            let fehler = pruefe_kopie(&a.andere, &k)
+            let fehler = pruefe_kopie(&a.andere, &k, &|| Ok(()))
                 .err()
                 .ok_or("Update hätte abgelehnt werden müssen")?;
             assert!(fehler.to_string().contains(pfad), "{fehler}");
@@ -1557,7 +1571,7 @@ mod tests {
             &k,
             &a.projekt,
             || Ok(()),
-            |_| Err("unlesbarer Freigabebeleg".into()),
+            |_| Err(EinspielFehler::Technik("unlesbarer Freigabebeleg".into())),
         );
         assert!(
             matches!(e, Err(EinspielFehler::Technik(text)) if text == "unlesbarer Freigabebeleg")

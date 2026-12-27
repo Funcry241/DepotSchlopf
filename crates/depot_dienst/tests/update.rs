@@ -460,6 +460,32 @@ fn hintergrundlauf(
 }
 
 #[test]
+fn automatische_installation_bleibt_am_handelsmorgen_aus() -> Result<(), String> {
+    fn zeit(m: u8, s: u8) -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 5)?, 6, m, s)
+    }
+
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let d = automatik(&wurzel, echo_starter());
+    d.sperre().zeitplan.an = true;
+    assert!(d.schritt(some(zeit(9, 58), "Start")?).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, || zeit(9, 58))?;
+    assert!(daten.join("update_angebot.txt").exists());
+    assert!(d.schritt(some(zeit(9, 59), "Angebot")?).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, || zeit(19, 58))?;
+    assert!(d.schritt(some(zeit(19, 59), "Vor dem Vorlauf")?).is_none());
+    assert!(d.sperre().warteschlange.is_empty());
+    assert!(!daten.join("update_versuch.txt").exists());
+    // Eine ausdrückliche Bestätigung von Hand bleibt möglich.
+    assert!(bestaetige_update(&d)?.contains("m=update#update"));
+    let z = d.sperre();
+    let auftrag = some(z.warteschlange.front(), "Bestätigte Installation")?;
+    assert_eq!((auftrag.art, auftrag.anlass), (Art::Update, Anlass::Hand));
+    Ok(())
+}
+
+#[test]
 fn automatische_installation_wartet_bis_nach_dem_letzten_boersenschluss() -> Result<(), String> {
     use depot_dienst::zeitplan::{Abruf, AbrufAusgang, Erledigt, Zeitplan};
     use depot_kern::Boerse;
@@ -554,10 +580,55 @@ fn automatische_installation_wartet_bis_nach_dem_letzten_boersenschluss() -> Res
 }
 
 #[test]
-fn vertagte_installation_bleibt_nach_neustart_und_neuer_suche_moeglich() -> Result<(), String> {
+fn zeitplan_waehrend_der_installation_nur_ausschaltbar() -> Result<(), String> {
+    use depot_dienst::werkbank::ZeitplanAbgelehnt;
     use depot_dienst::zeitplan::Zeitplan;
-    fn zeit(h: u8, m: u8, s: u8) -> Option<Zeitpunkt> {
-        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 5)?, h, m, s)
+    fn sonntag() -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 8)?, 23, 0, 0)
+    }
+
+    let d = automatik(&ordner()?, echo_starter());
+    let plan = Zeitplan {
+        an: true,
+        ..Zeitplan::default()
+    };
+    d.sperre().zeitplan = plan;
+    let t = some(sonntag(), "Sonntagabend")?;
+    assert!(d.schritt(t).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, sonntag)?;
+    let (nr, kind) = some(d.schritt(t), "Installation")?;
+    let aus = Zeitplan { an: false, ..plan };
+    d.setze_zeitplan(aus).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(d.setze_zeitplan(plan), Err(ZeitplanAbgelehnt::UpdateLaeuft));
+    assert_eq!(d.sperre().zeitplan, aus);
+    d.verfolge(nr, kind, sonntag);
+    let frist = some(
+        Datum::neu(2026, 11, 9).and_then(|d| Zeitpunkt::frankfurt(d, 6, 50, 0)),
+        "Frist am Montag",
+    )?;
+    let z = d.sperre();
+    let a = some(z.verlauf.front(), "Update")?;
+    assert_eq!(
+        (a.art, a.anlass, a.erfolg),
+        (Art::Update, Anlass::Hintergrund, Some(true))
+    );
+    assert!(
+        a.protokoll
+            .join(" ")
+            .contains(&frist.sekunden().to_string())
+    );
+    Ok(())
+}
+
+#[test]
+fn vertagte_installation_bleibt_nach_neustart_und_neuer_suche_moeglich() -> Result<(), String> {
+    use depot_dienst::werkbank::ZeitplanAbgelehnt;
+    use depot_dienst::zeitplan::Zeitplan;
+    fn sonntag() -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 8)?, 23, 59, 59)
+    }
+    fn montag(s: u8) -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 9)?, 6, 50, s)
     }
     let wurzel = ordner()?;
     let daten = wurzel.join("daten");
@@ -567,22 +638,29 @@ fn vertagte_installation_bleibt_nach_neustart_und_neuer_suche_moeglich() -> Resu
     };
     fs::write(daten.join("zeitplan.txt"), plan.als_text()).map_err(|e| e.to_string())?;
     let d = automatik(&wurzel, update_mit_code(14));
-    let start = some(zeit(6, 19, 59), "Start")?;
+    let start = some(sonntag(), "Start")?;
     assert!(d.schritt(start).is_none());
-    hintergrundlauf(&d, Art::UpdatePruefen, || zeit(6, 19, 59))?;
+    hintergrundlauf(&d, Art::UpdatePruefen, sonntag)?;
     let (nr, kind) = some(d.schritt(start), "Installation")?;
     assert!(daten.join("update_versuch.txt").exists());
     let frueher = Zeitplan {
         termine: (7, 0),
         ..plan
     };
-    assert!(d.setze_zeitplan(frueher).is_err());
-    d.verfolge(nr, kind, || zeit(6, 50, 0));
+    assert_eq!(
+        d.setze_zeitplan(frueher),
+        Err(ZeitplanAbgelehnt::UpdateLaeuft)
+    );
+    d.verfolge(nr, kind, || montag(0));
+    assert_eq!(
+        some(d.sperre().verlauf.front(), "Vertagung")?.ende,
+        montag(0)
+    );
     assert!(!d.neustart_bereit());
     assert!(!daten.join("update_versuch.txt").exists());
     assert!(!rueckfall::offen_pfad(&wurzel).exists());
     assert!(daten.join("update_angebot.txt").exists());
-    let html = get(&d, "/teil/update")?;
+    let html = get_um(&d, "/teil/update", some(montag(0), "Frist")?);
     assert!(
         html.contains("Update vertagt") && !html.contains("Update fehlgeschlagen"),
         "{html}"
@@ -590,10 +668,10 @@ fn vertagte_installation_bleibt_nach_neustart_und_neuer_suche_moeglich() -> Resu
     d.setze_zeitplan(frueher).map_err(|e| format!("{e:?}"))?;
     drop(d);
     let neu = automatik(&wurzel, echo_starter());
-    assert!(get(&neu, "/teil/update")?.contains("Update vertagt"));
-    let t = some(zeit(6, 50, 1), "Handelsfenster")?;
+    let t = some(montag(1), "Handelsfenster")?;
+    assert!(get_um(&neu, "/teil/update", t).contains("Update vertagt"));
     assert!(neu.schritt(t).is_none());
-    hintergrundlauf(&neu, Art::UpdatePruefen, || zeit(6, 50, 1))?;
+    hintergrundlauf(&neu, Art::UpdatePruefen, || montag(1))?;
     assert!(neu.schritt(t).is_none());
     assert!(!daten.join("update_versuch.txt").exists());
     // Ausschalten bleibt möglich. Erst die frische Suche erlaubt denselben Stand.
@@ -607,7 +685,12 @@ fn vertagte_installation_bleibt_nach_neustart_und_neuer_suche_moeglich() -> Resu
         some(neu.sperre().laufend.as_ref(), "Installation")?.art,
         Art::Update
     );
-    neu.verfolge(nr, kind, || zeit(6, 50, 1));
+    assert_eq!(
+        neu.setze_zeitplan(frueher),
+        Err(ZeitplanAbgelehnt::UpdateLaeuft)
+    );
+    assert!(!neu.sperre().zeitplan.an);
+    neu.verfolge(nr, kind, || montag(1));
     Ok(())
 }
 
