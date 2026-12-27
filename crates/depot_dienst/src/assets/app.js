@@ -865,11 +865,24 @@ let pflanzenSchalten = null;
   var auftragsfeld = document.querySelector(".meldung.updateauftrag");
   var auftragsNr = new URL(window.location.href).searchParams.get("update_nr");
   var auftragsStand = "";
+  // Außerhalb des erneuerten Teilstücks bleiben Meldung und Quittierung erhalten.
+  var updateTitel = window.HTMLElement && document.querySelector("#update > h2");
+  var updatePlatz = null;
+  if (updateTitel && auftragsfeld) {
+    var verweis = auftragsfeld.nextElementSibling;
+    updatePlatz = document.createElement("div");
+    updatePlatz.className = "update-stand";
+    updateTitel.after(updatePlatz);
+    updatePlatz.append(auftragsfeld);
+    if (verweis?.matches(".meldungs-aktion")) { updatePlatz.append(verweis); }
+  }
   function auftragSchliessen() {
     var ziel = new URL(window.location.href);
     ziel.searchParams.delete("update_nr");
     ziel.searchParams.delete("m");
     window.history.replaceState(window.history.state, "", ziel.pathname + ziel.search + ziel.hash);
+    // Auch nach Zeilenumbruch oder Zoom beim Schließen keinen Platz entziehen.
+    if (updatePlatz) { updatePlatz.style.minHeight = updatePlatz.getBoundingClientRect().height + "px"; }
     var aktion = auftragsfeld.nextElementSibling;
     if (aktion?.matches(".meldungs-aktion")) { aktion.remove(); }
     auftragsfeld.remove();
@@ -1071,6 +1084,12 @@ let pflanzenSchalten = null;
           besuchMerken();
           // Derselbe Anker kann bei replace() eine Navigation im selben Dokument sein.
           if (ziel === window.location.pathname + window.location.search + window.location.hash) {
+            if (updateTitel && window.location.hash === "#update") {
+              // Nur die Position im aktuellen Verlaufseintrag, keine Formularwerte.
+              try {
+                history.replaceState({...history.state, updateOben: updateTitel.parentElement.getBoundingClientRect().top}, "");
+              } catch (_) {}
+            }
             window.location.reload();
           } else {
             window.location.replace(ziel);
@@ -1651,7 +1670,10 @@ let pflanzenSchalten = null;
       sichtbar = r.top >= ausschnitt.top && r.bottom <= ausschnitt.bottom;
     }
     var weg = r ? Math.abs(r.top + r.height / 2 - (oben + unten) / 2) : 0;
-    if (!sichtbar) {
+    if (id === "update" && updateTitel && r) {
+      // Der Verlauf kann wachsen. Die Bedienung bleibt an der Oberkante.
+      if (Math.abs(r.top - oben) > 1) { ziel.scrollIntoView({block:"start", inline:"nearest"}); }
+    } else if (!sichtbar) {
       ziel.scrollIntoView({block:r && r.height < unten-oben ? "center" : "start", inline:"nearest"});
     }
     if (r && !ziel.closest(schutz) && !ziel.querySelector("#not-halt")) {
@@ -1708,13 +1730,48 @@ let pflanzenSchalten = null;
       }
     } catch (_) {}
   }
-  if (aufklappen(true,false) && mitTakt) {
+  // Erst nach dem nativen Ankersprung messen. Bei eigener Bedienung nie nachziehen.
+  function bisZurBedienung() {
     var sprung = new AbortController();
-    var abbrechen = function () { sprung.abort(); budgetNachStart = null; };
     ["wheel", "pointerdown", "touchstart", "keydown", "hashchange", "pagehide"].forEach(function (art) {
-      window.addEventListener(art, abbrechen, {capture:true, passive:true, signal:sprung.signal});
+      window.addEventListener(art, () => sprung.abort(), {capture:true, passive:true, signal:sprung.signal});
     });
-    budgetNachStart = function () { abbrechen(); aufklappen(true,true); };
+    return sprung;
+  }
+  var bestaetigung = window.HTMLElement &&
+    document.querySelector('form[action="/ausfuehren"] input[name="art"][value="update"]');
+  var updateZurueck = updateTitel && window.location.hash === "#update" && Number.isFinite(history.state?.updateOben);
+  if (updateZurueck || (bestaetigung && !window.location.hash)) {
+    var einstieg = bisZurBedienung();
+    if (updateZurueck) {
+      var {updateOben, ...rest} = history.state;
+      history.replaceState(rest, "");
+    }
+    window.addEventListener("pageshow", function () {
+      if (updateZurueck) {
+        einstieg.abort();
+        window.scrollBy(0, updateTitel.parentElement.getBoundingClientRect().top - updateOben);
+        return;
+      }
+      var zeile = bestaetigung.form.querySelector(".aktionszeile");
+      if (!zeile) { einstieg.abort(); return; }
+      function zeigen() {
+        if (zeile.getBoundingClientRect().bottom > innerHeight) {
+          zeile.scrollIntoView({block:"nearest", inline:"nearest"});
+        }
+      }
+      zeigen();
+      // Auch ein verspäteter Verbindungshinweis darf die Bestätigung nicht verdrängen.
+      if (window.ResizeObserver) {
+        var beobachter = new ResizeObserver(zeigen);
+        beobachter.observe(document.body);
+        einstieg.signal.addEventListener("abort", () => beobachter.disconnect());
+      }
+    }, {once:true,signal:einstieg.signal});
+  } else if (aufklappen(true,false) && mitTakt) {
+    var sprung = bisZurBedienung();
+    sprung.signal.addEventListener("abort", () => { budgetNachStart = null; });
+    budgetNachStart = function () { sprung.abort(); aufklappen(true,true); };
   }
   // Nur feste Namen und Messwerte. Keine Texte, Konten, URLs oder freien DOM-Kennungen.
   function zappelSchreiber() {

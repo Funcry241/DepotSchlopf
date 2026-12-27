@@ -3552,6 +3552,54 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       document.title=document.querySelector('.sprungfehler')?.textContent==='Ziel nicht gefunden'?'Geprüft':'Fehlendes Ziel';
     },1750);
     </script>`);
+    // Die ausgelieferte Navigation im kleinen Fenster, ohne Dienst und ohne Auftragsversand.
+    for(const fall of ['bestaetigen','abschluss','neustart']){
+      const probe=path.join(tmp,fall+'.html');
+      const ziel=require('node:url').pathToFileURL(probe);
+      if(fall!=='bestaetigen')ziel.hash='update';
+      if(fall==='abschluss')ziel.search='?m=update&update_nr=42';
+      fs.writeFileSync(probe,`<!doctype html><meta charset="utf-8"><title>Start</title>
+      <style>${css}body{margin:0}section{padding:10px}</style>
+      <div hidden id="getrennt"></div><main><header style="height:110vh"></header>
+      ${fall==='bestaetigen'?`<section><form action="/ausfuehren" method="post">
+        <input type="hidden" name="art" value="update"><label><input type="checkbox" required>Neustart</label>
+        <div class="aktionszeile"><button>Ja, Update installieren</button></div></form></section>`:
+        `<section role="status" class="meldung updateauftrag"></section>
+        <p class="meldungs-aktion"><a href="#verlauf">Auftrag und Ergebnis ansehen</a></p>
+        <div id="teil"><section style="height:45vh"></section>
+        <section id="update"><h2>Update</h2><div data-teil="/teil/update">
+        <i hidden data-update-nr="42" data-stand="fertig"></i>
+        <button>Nach Update suchen</button></div></section></div>`}
+      <div style="height:150vh"></div></main><script>
+      window.fetch=()=>new Promise(()=>{});window.EventSource=undefined;
+      const fall='${fall}';
+      if(fall==='neustart')history.replaceState({updateOben:-80,probe:1},'');
+      </script><script>${script}</script><script>
+      window.addEventListener('pageshow',()=>{
+        const rect=s=>document.querySelector(s).getBoundingClientRect();
+        const sichtbar=s=>rect(s).top>=0 && rect(s).bottom<=innerHeight+1;
+        if(fall==='neustart'){
+          if(Math.abs(rect('#update').top+80)<=1 && history.state.probe===1 &&
+             !('updateOben' in history.state))document.title='Geprüft';
+        }else if(fall==='bestaetigen'){
+          if(sichtbar('label') && sichtbar('button') && !document.querySelector('input[type=checkbox]').checked)
+            document.title='Geprüft';
+        }else if(sichtbar('#update .updateauftrag') && sichtbar('button')){
+          const vorher=rect('button').top, y=scrollY;
+          setTimeout(()=>{
+            if(!document.querySelector('.updateauftrag,.meldungs-aktion') &&
+              Math.abs(rect('button').top-vorher)<=1 && Math.abs(scrollY-y)<=1)document.title='Geprüft';
+          },5100);
+        }
+      });
+      </script>`);
+      const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
+        '--user-data-dir='+path.join(tmp,'profil-'+fall),'--window-size=390,540',
+        '--virtual-time-budget='+(fall==='abschluss'?5500:500),'--dump-dom',ziel.href],
+        {encoding:'utf8',timeout:45000,maxBuffer:4000000});
+      assert.equal(r.status,0,String(r.error||r.stderr).slice(-600));
+      assert.equal(r.stdout.match(/<title>([^<]*)<[/]title>/)?.[1],'Geprüft','Update: '+fall);
+    }
     for(const breite of [600,1280]){
       const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
         '--user-data-dir='+path.join(tmp,'licht'+breite),'--window-size='+breite+',960',
