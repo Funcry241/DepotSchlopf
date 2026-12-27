@@ -604,18 +604,18 @@ pub(crate) fn tag_danach(d: Datum) -> Option<Datum> {
     depot_kern::Zeitpunkt::aus_sekunden(z.sekunden().checked_add(86_400)?)?.datum()
 }
 
-/// Ein freier Augenblick zwischen Aufträgen ist noch kein Installationsfenster.
-/// Die Sollzeiten bleiben auch dann maßgeblich, wenn die Morgenläufe erledigt sind.
-/// Bei aktivem Plan gibt es nur dann eine Frist, wenn jetzt gestartet
-/// werden darf. Die Frist gehört zum nächsten Auftrag, auch über Nacht,
-/// am Wochenende und bei einem Wechsel der Frankfurter Sommerzeit.
+/// Bei aktivem Plan an Handelstagen erst nach dem letzten Schluss oder
+/// späteren Termin starten. An freien Tagen gilt wie am Abend der Vorlauf
+/// zum nächsten Handelstag. Dessen erster Auftrag bestimmt auch die Frist
+/// für eine laufende Prüfung über Nacht und bei einer Zeitumstellung.
 pub(crate) fn installationsfrist(
     plan: &Zeitplan,
     boersen: &[Boerse],
     jetzt: Zeitpunkt,
     abgleich: &crate::ibkr_abgleich::Abgleichszeiten,
 ) -> Option<Zeitpunkt> {
-    let mut tag = jetzt.frankfurt_tag()?;
+    let heute = jetzt.frankfurt_tag()?;
+    let mut tag = heute;
     let vorlauf = Zeitpunkt::aus_sekunden(jetzt.sekunden().checked_add(3600)?)?;
     if abgleich.nachlauf.is_some_and(|t| jetzt <= t) {
         return None;
@@ -640,8 +640,11 @@ pub(crate) fn installationsfrist(
                 letzter = letzter.max(termin);
             }
         }
-        let start = Zeitpunkt::frankfurt(tag, erster.0, erster.1, 0)?;
-        if vorlauf < start {
+        if tag != heute {
+            let start = Zeitpunkt::frankfurt(tag, erster.0, erster.1, 0)?;
+            if vorlauf >= start {
+                return None;
+            }
             return Zeitpunkt::aus_sekunden(start.sekunden().checked_sub(30 * 60)?);
         }
         // Der erste Schluss beendet nur den Morgenlauf. Auch spätere
@@ -721,7 +724,7 @@ mod tests {
     }
 
     #[test]
-    fn updatefenster_folgt_dem_ersten_auftrag_und_dem_letzten_schluss() -> Result<(), String> {
+    fn updatefenster_am_handelstag_erst_nach_schluss_und_spaettermin() -> Result<(), String> {
         let tag = donnerstag()?;
         let frei = |plan: Zeitplan, h, m, s| {
             let t = Zeitpunkt::frankfurt(tag, h, m, s)?;
@@ -731,7 +734,8 @@ mod tests {
             an: true,
             ..Zeitplan::default()
         };
-        assert_eq!(frei(plan, 6, 19, 59), Some(true));
+        assert_eq!(frei(plan, 0, 0, 0), Some(false));
+        assert_eq!(frei(plan, 6, 19, 59), Some(false));
         assert_eq!(frei(plan, 6, 20, 0), Some(false));
         assert_eq!(frei(plan, 17, 36, 0), Some(false));
         assert_eq!(frei(plan, 22, 0, 0), Some(false));
@@ -741,8 +745,14 @@ mod tests {
             kurse: (7, 5),
             ..plan
         };
-        assert_eq!(frei(kurse_zuerst, 6, 4, 59), Some(true));
+        assert_eq!(frei(kurse_zuerst, 6, 4, 59), Some(false));
         assert_eq!(frei(kurse_zuerst, 6, 5, 0), Some(false));
+        let spaet = Zeitplan {
+            termine: (22, 30),
+            ..plan
+        };
+        assert_eq!(frei(spaet, 22, 30, 0), Some(false));
+        assert_eq!(frei(spaet, 22, 30, 1), Some(true));
         Ok(())
     }
 
@@ -805,6 +815,25 @@ mod tests {
     }
 
     #[test]
+    fn feiertag_und_wochenende_teilen_die_frist_am_montag() -> Result<(), String> {
+        let plan = Zeitplan {
+            an: true,
+            ..Zeitplan::default()
+        };
+        let montag = Datum::neu(2026, 12, 28).ok_or("Montag")?;
+        let frist = Zeitpunkt::frankfurt(montag, 6, 50, 0).ok_or("Frist")?;
+        for tag in [25, 26, 27] {
+            let frei = Datum::neu(2026, 12, tag).ok_or("Freier Tag")?;
+            let t = Zeitpunkt::frankfurt(frei, 6, 0, 0).ok_or("Uhrzeit")?;
+            assert_eq!(
+                installationsfrist(&plan, &Boerse::ALLE, t, &Abgleichszeiten::default()),
+                Some(frist)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn updatefenster_schuetzt_ibkr_termin_und_nachlauf() -> Result<(), String> {
         let tag = donnerstag()?;
         let plan = Zeitplan {
@@ -823,6 +852,7 @@ mod tests {
         assert_eq!(frei(17, 45, (18, 0), None), Some(false));
         let nachlauf = Zeitpunkt::frankfurt(tag, 18, 15, 0);
         assert_eq!(frei(18, 10, (18, 0), nachlauf), Some(false));
+        assert_eq!(frei(18, 15, (18, 0), nachlauf), Some(false));
         assert_eq!(frei(18, 16, (18, 0), nachlauf), Some(true));
         Ok(())
     }
