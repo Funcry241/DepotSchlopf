@@ -1450,8 +1450,11 @@ fn waechter_baut_stets_ausserhalb_des_urspruenglichen_bauordners() -> Result<(),
         "Baucache bleibt über Programmstände wiederverwendbar"
     );
     assert!(neu.starts_with(w.join("target")));
-    assert_ne!(neu.join("debug"), w.join("target/debug"));
+    assert_ne!(neu.join("strict"), w.join("target/strict"));
     let c = waechter::baubefehl(&w);
+    let args: Vec<_> = c.get_args().collect();
+    assert!(args.contains(&std::ffi::OsStr::new("--locked")));
+    assert!(args.windows(2).any(|paar| paar == ["--profile", "strict"]));
     assert_eq!(
         c.get_envs()
             .find(|(k, _)| *k == "CARGO_TARGET_DIR")
@@ -1461,20 +1464,25 @@ fn waechter_baut_stets_ausserhalb_des_urspruenglichen_bauordners() -> Result<(),
     Ok(())
 }
 
-#[cfg(windows)]
 #[test]
-fn windows_laufender_waechter_stub() {
+fn laufender_waechter_stub() {
     if std::env::var_os("DEPOT_WAECHTER_STUB").is_some() {
         std::thread::sleep(std::time::Duration::from_secs(30));
     }
 }
 
-/// Ein echtes laufendes Windows-EXE belegt target/debug, während der Produktionsbefehl
-/// dieselben fünf Programmziele in einem kleinen Testprojekt ohne Abhängigkeiten neu baut.
-#[cfg(windows)]
+/// Auch unter Windows muss das laufende Programm unangetastet bleiben.
+/// Der Produktionsbefehl baut alle fünf Ziele mit dem echten Betriebsprofil.
 #[test]
-fn windows_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String> {
+fn optimierter_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String> {
     let w = ordner()?;
+    let profil = include_str!("../../../Cargo.toml")
+        .split_once("[profile.strict]")
+        .ok_or("Betriebsprofil fehlt")?
+        .1
+        .split("\n[")
+        .next()
+        .ok_or("Betriebsprofil leer")?;
     let pakete = [
         "depot_dienst",
         "depot_sammler",
@@ -1483,7 +1491,7 @@ fn windows_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String> {
     ];
     fs::write(
         w.join("Cargo.toml"),
-        format!("[workspace]\nmembers = {pakete:?}\nresolver = \"2\"\n"),
+        format!("[workspace]\nmembers = {pakete:?}\nresolver = \"2\"\n[profile.strict]{profil}\n"),
     )
     .map_err(|e| e.to_string())?;
     for name in pakete {
@@ -1501,13 +1509,25 @@ fn windows_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
         }
     }
-    let alt = w.join("target/debug/depot_waechter.exe");
+    let lock = Command::new("cargo")
+        .current_dir(&w)
+        .args(["generate-lockfile", "--offline"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    assert!(
+        lock.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lock.stderr)
+    );
+    let vorher = fs::read(w.join("Cargo.lock")).map_err(|e| e.to_string())?;
+    let endung = std::env::consts::EXE_SUFFIX;
+    let alt = w.join(format!("target/debug/depot_waechter{endung}"));
     fs::create_dir_all(w.join("target/debug")).map_err(|e| e.to_string())?;
     fs::copy(std::env::current_exe().map_err(|e| e.to_string())?, &alt)
         .map_err(|e| e.to_string())?;
     let bytes = fs::read(&alt).map_err(|e| e.to_string())?;
     let mut kind = Command::new(&alt)
-        .args(["--exact", "windows_laufender_waechter_stub"])
+        .args(["--exact", "laufender_waechter_stub"])
         .env("DEPOT_WAECHTER_STUB", "ja")
         .stdout(std::process::Stdio::null())
         .spawn()
@@ -1524,7 +1544,16 @@ fn windows_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String> {
         String::from_utf8_lossy(&aus.stderr)
     );
     assert_eq!(fs::read(&alt).map_err(|e| e.to_string())?, bytes);
-    assert!(waechter::programm_aus_bau(&String::from_utf8_lossy(&aus.stdout)).is_some());
+    assert_eq!(
+        fs::read(w.join("Cargo.lock")).map_err(|e| e.to_string())?,
+        vorher
+    );
+    let ziel = waechter::bau_ordner(&w).join("strict");
+    let meldungen = String::from_utf8_lossy(&aus.stdout);
+    assert_eq!(
+        waechter::programm_aus_bau(&meldungen),
+        Some(ziel.join(format!("depot_dienst{endung}")))
+    );
     for name in [
         "depot_dienst",
         "depot_waechter",
@@ -1532,12 +1561,10 @@ fn windows_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String> {
         "depot_berater",
         "depot_auftrag",
     ] {
-        assert!(
-            waechter::bau_ordner(&w)
-                .join("debug")
-                .join(format!("{name}.exe"))
-                .is_file()
-        );
+        assert!(ziel.join(format!("{name}{endung}")).is_file());
+        assert!(meldungen.lines().any(|zeile| {
+            zeile.contains(&format!("\"name\":\"{name}\"")) && zeile.contains("\"opt_level\":\"3\"")
+        }));
     }
     Ok(())
 }
