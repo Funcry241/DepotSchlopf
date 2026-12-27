@@ -606,22 +606,27 @@ pub(crate) fn tag_danach(d: Datum) -> Option<Datum> {
 
 /// Ein freier Augenblick zwischen Aufträgen ist noch kein Installationsfenster.
 /// Die Sollzeiten bleiben auch dann maßgeblich, wenn die Morgenläufe erledigt sind.
-/// Bei unklarer Uhrzeit wird keine automatische Installation freigegeben.
-pub(crate) fn ausserhalb_handelsfenster(
+/// Bei aktivem Plan gibt es nur dann eine Frist, wenn jetzt gestartet
+/// werden darf. Die Frist gehört zum nächsten Auftrag, auch über Nacht,
+/// am Wochenende und bei einem Wechsel der Frankfurter Sommerzeit.
+pub(crate) fn installationsfrist(
     plan: &Zeitplan,
     boersen: &[Boerse],
     jetzt: Zeitpunkt,
     abgleich: &crate::ibkr_abgleich::Abgleichszeiten,
-) -> Option<bool> {
-    let heute = jetzt.frankfurt_tag()?;
+) -> Option<Zeitpunkt> {
+    let mut tag = jetzt.frankfurt_tag()?;
     let vorlauf = Zeitpunkt::aus_sekunden(jetzt.sekunden().checked_add(3600)?)?;
-    let bis = vorlauf.frankfurt_tag()?;
-    // Ein früher Montagstermin kann bereits am Sonntagabend sperren.
-    for tag in std::iter::once(heute).chain((bis != heute).then_some(bis)) {
+    if abgleich.nachlauf.is_some_and(|t| jetzt <= t) {
+        return None;
+    }
+    // Gleicher Suchhorizont wie naechster_fuer. Kein sicherer Termin, kein Start.
+    for _ in 0..8 {
         let mut auftraege = geplante_abrufe(*plan, &Erledigt::default(), tag, boersen)
             .into_iter()
             .map(|(zeit, _, _)| zeit);
         let Some(mut erster) = auftraege.next() else {
+            tag = tag_danach(tag)?;
             continue;
         };
         let mut letzter = auftraege.next_back().unwrap_or(erster);
@@ -635,8 +640,9 @@ pub(crate) fn ausserhalb_handelsfenster(
                 letzter = letzter.max(termin);
             }
         }
-        if vorlauf < Zeitpunkt::frankfurt(tag, erster.0, erster.1, 0)? {
-            continue;
+        let start = Zeitpunkt::frankfurt(tag, erster.0, erster.1, 0)?;
+        if vorlauf < start {
+            return Zeitpunkt::aus_sekunden(start.sekunden().checked_sub(30 * 60)?);
         }
         // Der erste Schluss beendet nur den Morgenlauf. Auch spätere
         // Handelsplätze, verkürzte Tage und der Abgleich zählen hier.
@@ -644,11 +650,12 @@ pub(crate) fn ausserhalb_handelsfenster(
         for b in boersen.iter().filter(|b| b.handelstag(tag)) {
             ende = ende.max(b.schluss(tag)?);
         }
-        if jetzt <= ende || abgleich.nachlauf.is_some_and(|t| jetzt <= t) {
-            return Some(false);
+        if jetzt <= ende {
+            return None;
         }
+        tag = tag_danach(tag)?;
     }
-    Some(true)
+    None
 }
 
 /// Der naechste geplante Lauf ab jetzt: Art, Tag und Uhrzeit. `None`, wenn der Zeitplan aus ist.
@@ -718,7 +725,7 @@ mod tests {
         let tag = donnerstag()?;
         let frei = |plan: Zeitplan, h, m, s| {
             let t = Zeitpunkt::frankfurt(tag, h, m, s)?;
-            ausserhalb_handelsfenster(&plan, &Boerse::ALLE, t, &Abgleichszeiten::default())
+            Some(installationsfrist(&plan, &Boerse::ALLE, t, &Abgleichszeiten::default()).is_some())
         };
         let plan = Zeitplan {
             an: true,
@@ -740,6 +747,44 @@ mod tests {
     }
 
     #[test]
+    fn frist_folgt_dem_naechsten_auftrag_auch_nach_der_zeitumstellung() -> Result<(), String> {
+        let plan = Zeitplan {
+            an: true,
+            ..Zeitplan::default()
+        };
+        let vorher = Zeitpunkt::frankfurt(Datum::neu(2026, 10, 23).ok_or("Freitag")?, 23, 0, 0)
+            .ok_or("Start")?;
+        let montag = Datum::neu(2026, 10, 26).ok_or("Montag")?;
+        let frist = |plan, abgleich| installationsfrist(&plan, &Boerse::ALLE, vorher, &abgleich);
+        assert_eq!(
+            frist(plan, Abgleichszeiten::default()),
+            Zeitpunkt::frankfurt(montag, 6, 50, 0)
+        );
+        assert_eq!(
+            frist(
+                plan,
+                Abgleichszeiten {
+                    termin: Some((6, 15)),
+                    nachlauf: None
+                }
+            ),
+            Zeitpunkt::frankfurt(montag, 5, 45, 0)
+        );
+        assert_eq!(
+            frist(
+                Zeitplan {
+                    termine: (0, 15),
+                    ..plan
+                },
+                Abgleichszeiten::default()
+            ),
+            Zeitpunkt::frankfurt(Datum::neu(2026, 10, 25).ok_or("Sonntag")?, 23, 45, 0)
+        );
+        assert!(installationsfrist(&plan, &[], vorher, &Abgleichszeiten::default()).is_none());
+        Ok(())
+    }
+
+    #[test]
     fn updatefenster_beachtet_feiertag_kurzhandel_und_vortag() {
         let frei = |tag, h, m, termine| {
             let t = Zeitpunkt::frankfurt(Datum::neu(2026, 11, tag)?, h, m, 0)?;
@@ -748,7 +793,7 @@ mod tests {
                 termine,
                 ..Zeitplan::default()
             };
-            ausserhalb_handelsfenster(&plan, &Boerse::ALLE, t, &Abgleichszeiten::default())
+            Some(installationsfrist(&plan, &Boerse::ALLE, t, &Abgleichszeiten::default()).is_some())
         };
         // Thanksgiving, verkürzter Freitag, Wochenende, sehr früher Montag.
         assert_eq!(frei(26, 17, 36, (7, 20)), Some(true));
@@ -772,7 +817,7 @@ mod tests {
                 termin: Some(termin),
                 nachlauf,
             };
-            ausserhalb_handelsfenster(&plan, &[Boerse::Xetra], t, &zeiten)
+            Some(installationsfrist(&plan, &[Boerse::Xetra], t, &zeiten).is_some())
         };
         assert_eq!(frei(5, 0, (6, 0), None), Some(false));
         assert_eq!(frei(17, 45, (18, 0), None), Some(false));

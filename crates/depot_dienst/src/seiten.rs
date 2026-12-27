@@ -360,6 +360,10 @@ fn einstellungs_meldung(code: &str) -> Option<(&'static str, &'static str)> {
             "offen",
             "Zeitplan unverändert. Bitte lade die Einrichtung neu und wähle die gewünschte Aktion.",
         ),
+        "zeitplan_update" => (
+            "offen",
+            "Zeitplan unverändert. Bitte nach dem automatischen Update erneut speichern. Ausschalten bleibt möglich.",
+        ),
         "zeitplan_stand_geaendert" => (
             "offen",
             "Der gespeicherte Zeitplan hat sich inzwischen geändert. Deine Eingaben stehen als Entwurf im Formular. Prüfe den aktuellen Stand, bevor du erneut speicherst.",
@@ -583,6 +587,7 @@ pub fn meldungs_aktion(abfrage: &str) -> (&'static str, &'static str) {
         }
         "zeitplan_ungueltig"
         | "zeitplan_kursfenster"
+        | "zeitplan_update"
         | "zeitplan_stand_geaendert"
         | "zeitplan_fehler"
         | "vorbereitung_quellen" => ("#zeitplan", "Zeitplan und Eingaben ansehen"),
@@ -3365,6 +3370,13 @@ fn suchstand(s: &mut String, z: &Zustand) {
             s,
             "<p class=\"kopf {klasse}\"><strong>{titel}</strong>. Dein bisheriger Stand läuft weiter.</p>"
         );
+        if pause == crate::werkbank::UpdatePause::Vertagt {
+            if z.updateautomatik == crate::update_angebot::Automatik::Unklar {
+                s.push_str("<p class=\"halt\">Automatik angehalten. Bitte den Vermerk zum Installationsversuch prüfen.</p>");
+            } else {
+                s.push_str("<p>Die Frist vor dem ersten Auftrag ist erreicht. Die Automatik prüft das Angebot bei der nächsten Suche erneut.</p>");
+            }
+        }
     } else if let Some(a) = z
         .letzter_update_lauf()
         .filter(|a| a.art == Art::UpdatePruefen)
