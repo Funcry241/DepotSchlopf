@@ -51,14 +51,24 @@ fn client(programm: WindowsProgramm) -> Option<Command> {
 
 #[cfg(any(windows, test))]
 fn beenden(kind: &mut std::process::Child) -> Result<(), &'static str> {
-    use std::time::{Duration, Instant};
+    // Zwischen Prüfung und kill kann der Prozess bereits beendet sein.
+    if kind.kill().is_err() && !matches!(kind.try_wait(), Ok(Some(_))) {
+        return Err("abbau");
+    }
+    warte_auf_ende(kind, std::time::Duration::from_secs(3))
+}
 
-    kind.kill().map_err(|_| "abbau")?;
+#[cfg(any(windows, test))]
+fn warte_auf_ende(
+    kind: &mut std::process::Child,
+    frist: std::time::Duration,
+) -> Result<(), &'static str> {
+    use std::time::{Duration, Instant};
     let seit = Instant::now();
     loop {
         match kind.try_wait() {
             Ok(Some(_)) => return Ok(()),
-            Ok(None) if seit.elapsed() < Duration::from_secs(3) => {
+            Ok(None) if seit.elapsed() < frist => {
                 std::thread::sleep(Duration::from_millis(40));
             }
             _ => return Err("abbau"),
@@ -67,22 +77,33 @@ fn beenden(kind: &mut std::process::Child) -> Result<(), &'static str> {
 }
 
 #[cfg(any(windows, test))]
+fn baum_abschliessen(
+    kind: &mut std::process::Child,
+    baumauftrag: bool,
+    frist: std::time::Duration,
+) -> Result<(), &'static str> {
+    if baumauftrag && warte_auf_ende(kind, frist).is_ok() {
+        return Ok(());
+    }
+    // Nur ein erfolgreicher Baumauftrag deckt auch die Runner ab.
+    // Der Ersatzstopp am eigenen Handle allein bestätigt nur den Server.
+    beenden(kind)?;
+    if baumauftrag { Ok(()) } else { Err("abbau") }
+}
+
+#[cfg(any(windows, test))]
 fn ollama_beenden(kind: &mut std::process::Child) -> Result<(), &'static str> {
     #[cfg(windows)]
     {
-        if let Some(mut c) = client(WindowsProgramm::Taskkill)
-            && matches!(kind.try_wait(), Ok(None))
-            && begrenzt(
-                c.args(["/pid", &kind.id().to_string(), "/t", "/f"]),
-                std::time::Duration::from_secs(3),
-            )
-            .is_ok()
-            && matches!(kind.try_wait(), Ok(Some(_)))
-        {
-            return Ok(());
-        }
-        let _ = beenden(kind);
-        Err("abbau")
+        let baumauftrag = client(WindowsProgramm::Taskkill).is_some_and(|mut c| {
+            matches!(kind.try_wait(), Ok(None))
+                && begrenzt(
+                    c.args(["/pid", &kind.id().to_string(), "/t", "/f"]),
+                    std::time::Duration::from_secs(3),
+                )
+                .is_ok()
+        });
+        baum_abschliessen(kind, baumauftrag, std::time::Duration::from_secs(1))
     }
     #[cfg(not(windows))]
     beenden(kind)
@@ -118,7 +139,8 @@ fn beaufsichtigen(
         }
     }
     if matches!(kind.try_wait(), Ok(Some(_))) {
-        return Ok(());
+        // Ein unerwartet verschwundener Server belegt unter Windows kein Baumende.
+        return if cfg!(windows) { Err("abbau") } else { Ok(()) };
     }
     ollama_beenden(&mut kind)
 }
@@ -340,6 +362,51 @@ mod tests {
         assert_eq!(port_besitz(wildcard, 42), Err("port"));
         assert_eq!(port_besitz(verbunden, 42), Err("offline"));
         assert_eq!(port_besitz(&format!("{eigen}\n{fremd}"), 42), Err("port"));
+    }
+
+    #[test]
+    fn probe_server() {
+        if let Ok(ms) = std::env::var("DEPOT_TEST_SERVER_MS")
+            && let Ok(ms) = ms.parse::<u64>()
+        {
+            std::thread::sleep(std::time::Duration::from_millis(ms.min(10000)));
+        }
+    }
+
+    fn server_kind(ms: u64) -> std::io::Result<std::process::Child> {
+        Command::new(std::env::current_exe()?)
+            .args(["--exact", "lokal::prozess::tests::probe_server"])
+            .env("DEPOT_TEST_SERVER_MS", ms.to_string())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+    }
+
+    #[test]
+    fn verzoegertes_ende_ohne_ersatzstopp() -> Result<(), String> {
+        let mut kind = server_kind(100).map_err(|e| e.to_string())?;
+        baum_abschliessen(&mut kind, true, std::time::Duration::from_secs(3))?;
+        assert!(matches!(kind.try_wait(), Ok(Some(s)) if s.success()));
+        Ok(())
+    }
+
+    #[test]
+    fn ersatzstopp_braucht_baumauftrag() -> Result<(), String> {
+        for baum in [true, false] {
+            let mut kind = server_kind(10000).map_err(|e| e.to_string())?;
+            let ergebnis = baum_abschliessen(&mut kind, baum, std::time::Duration::ZERO);
+            assert!(matches!(kind.try_wait(), Ok(Some(s)) if !s.success()));
+            assert_eq!(ergebnis, if baum { Ok(()) } else { Err("abbau") });
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_beendet_eigenen_probeserver() -> Result<(), String> {
+        let mut kind = server_kind(10000).map_err(|e| e.to_string())?;
+        ollama_beenden(&mut kind)?;
+        assert!(matches!(kind.try_wait(), Ok(Some(_))));
+        Ok(())
     }
 
     #[cfg(unix)]

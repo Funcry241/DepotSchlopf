@@ -42,6 +42,7 @@ struct Verlauf {
     erfolgreich: usize,
     sparsam: bool,
     grund: &'static str,
+    vor_abbau: Option<&'static str>,
 }
 
 impl Auftrag {
@@ -278,6 +279,7 @@ impl Auftrag {
             erfolgreich: 0,
             sparsam: self.steuerung.sparsam,
             grund: "fertig",
+            vor_abbau: None,
         };
         let muster_fehler = self.vorlage.muster.is_some_and(|n| {
             self.schritt("Langzeitmuster prüfen");
@@ -362,6 +364,9 @@ impl Auftrag {
                     !self.abbruch.load(Ordering::Acquire) && aufraeumen(&self.start, &self.daten);
                 let beendet = server.stoppen();
                 if beendet.is_err() {
+                    if !matches!(v.grund, "fertig" | "grenze" | "zeitfenster" | "abbau") {
+                        v.vor_abbau = Some(v.grund);
+                    }
                     v.grund = "abbau";
                 }
                 (entladen || beendet.is_ok(), false)
@@ -383,12 +388,11 @@ impl Auftrag {
     ) {
         let mut a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
         let dauer = start.elapsed();
-        let grund = if !entladen {
+        let grund = if v.grund == "abbau" {
+            "abbau"
+        } else if !entladen {
             "entladung"
-        } else if matches!(
-            v.grund,
-            "laufgrenze" | "abbau" | "temperatur" | "kuehlpause"
-        ) {
+        } else if matches!(v.grund, "laufgrenze" | "temperatur" | "kuehlpause") {
             v.grund
         } else if self.abbruch.load(Ordering::Acquire) {
             if a.vorrang { "vorrang" } else { "abbruch" }
@@ -417,7 +421,11 @@ impl Auftrag {
         }
         let modell = if grund == "abbau" {
             // Ohne bestätigtes Prozessende ist der Zustand des Modells unbekannt.
-            "Ob noch ein eigenes Modell aktiv ist, ist nicht bestätigt."
+            if entladen {
+                "Das Ende des Ollama-Prozessbaums ist nicht bestätigt."
+            } else {
+                "Entladen und Ende des Ollama-Prozessbaums sind nicht bestätigt."
+            }
         } else if entladen {
             "Kein eigenes Modell aus diesem Lauf aktiv."
         } else {
@@ -436,8 +444,11 @@ impl Auftrag {
         } else {
             ""
         };
+        let ursache = v
+            .vor_abbau
+            .map_or_else(String::new, |code| format!("{} ", fehlertext(code)));
         let text = format!(
-            "{} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{fehler}{hinweis}",
+            "{ursache}{} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{fehler}{hinweis}",
             fehlertext(grund),
             a.schritt,
             v.erfolgreich,

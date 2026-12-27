@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Ollama-Prozessende begrenzt abwarten, Ersatzstopp absichern und Analysefehler beim Abbau erhalten
+pfade:
+crates/depot_berater/src/lokal/prozess.rs
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/lokale_ki/auftrag.rs
+crates/depot_dienst/tests/dienst/lokale_ki.rs

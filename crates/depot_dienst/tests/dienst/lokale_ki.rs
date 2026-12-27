@@ -116,7 +116,7 @@ fn angenommener_lauf(
                         : > "$PROBE_ORT/server-bereit"
                         cat >/dev/null
                         rm "$PROBE_ORT/server-bereit"
-                        if [ "$PROBE_MODUS" = restprozess ]; then exit 1; fi ;;
+                        case "$PROBE_MODUS" in restprozess|stopp|beides) exit 1 ;; esac ;;
                     temperatur)
                         test ! -f "$PROBE_ORT/kalt" || PROBE_MODUS=normal
                         case "$PROBE_MODUS" in
@@ -147,10 +147,10 @@ fn angenommener_lauf(
                                     : > "$PROBE_ORT/klein"; printf '%s' '{"fehler":"kontext"}'
                                 fi ;;
                             einzel:analyse) printf '%s' '{"fehler":"kontext"}' ;;
-                            timeout:analyse) printf '%s' '{"fehler":"frist"}' ;;
+                            stopp:analyse|beides:analyse|timeout:analyse) printf '%s' '{"fehler":"frist"}' ;;
                             *) antwort ;;
                         esac ;;
-                    status) printf '%s' '{"entladen":true}' ;;
+                    status) [ "$PROBE_MODUS" != beides ] || exit 1; printf '%s' '{"entladen":true}' ;;
                     *) exit 2 ;;
                 esac
             "#, "lokale-ki"]);
@@ -405,11 +405,32 @@ fn abbruch_und_hitze_stoppen_auch_den_modelltransfer() -> Result<(), String> {
 
 #[cfg(not(windows))]
 #[test]
+fn analysefehler_bleibt_bei_fehlendem_prozessende_sichtbar() -> Result<(), String> {
+    for modus in ["stopp", "beides"] {
+        let (_d, _, wurzel) = angenommener_lauf(modus, &["Meldung"])?;
+        let text = warten(&wurzel)?;
+        assert!(
+            text.contains("Zeitgrenze beim Bearbeiten eines Pakets erreicht."),
+            "{text}"
+        );
+        assert!(text.contains("Ollama-Prozessbaums"), "{text}");
+        assert_eq!(text.contains("Entladen und Ende"), modus == "beides");
+        assert!(!text.contains("vorigen Laufs") && !text.contains("Kein eigenes Modell"));
+        assert!(text.contains("0 Belege ausgewertet") && text.contains("1 offen"));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
 fn keine_ersatzversion_bei_unbestaetigtem_prozessende() -> Result<(), String> {
     let (_, _, wurzel) = angenommener_lauf("restprozess", &["Meldung"])?;
     let ausgang = warten(&wurzel)?;
-    assert!(ausgang.contains("nicht innerhalb der Frist beendet") && ausgang.contains("1 offen"));
-    assert!(ausgang.contains("Ob noch ein eigenes Modell aktiv ist, ist nicht bestätigt."));
+    assert!(
+        ausgang.contains("Aufseher hat den Abschluss nicht bestätigt")
+            && ausgang.contains("1 offen")
+    );
+    assert!(ausgang.contains("Das Ende des Ollama-Prozessbaums ist nicht bestätigt."));
     assert!(!ausgang.contains("Kein eigenes Modell"), "{ausgang}");
     assert!(!wurzel.join("version-aktiv").exists());
     Ok(())

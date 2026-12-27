@@ -101,7 +101,7 @@ fn fehlertext(code: &str) -> &'static str {
         "installation" => "Ollama ist nicht gestartet oder fehlt am Windows-Installationspfad.",
         "port" => "Port 11435 ist durch einen anderen Prozess belegt.",
         "platz" => "Für die lokale KI fehlt freier Speicherplatz auf dem Laufwerk.",
-        "abbau" => "Die lokale KI konnte nicht innerhalb der Frist beendet werden.",
+        "abbau" => "Der Ollama-Aufseher hat den Abschluss nicht bestätigt.",
         "laden" => "Die lokale KI konnte nicht vollständig heruntergeladen werden.",
         "portfrist" => {
             "Zeitgrenze bei der Prüfung des lokalen Ollama-Ports erreicht. Belege bleiben offen."
