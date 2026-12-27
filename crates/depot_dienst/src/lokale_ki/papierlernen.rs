@@ -223,6 +223,11 @@ impl Probe {
     }
 }
 
+pub(crate) fn widerspruch(daten: &Path, f: &Fall) -> Option<(Zeitpunkt, bool)> {
+    let u = Frage::neu(f, None).lesen(daten)?;
+    Some((u.zeit, u.code == "widerspruch"))
+}
+
 pub(super) fn plan(daten: &Path, s: &Stand, jetzt: Zeitpunkt) -> Option<Frage> {
     let bis = jetzt.frankfurt_tag()?;
     let faelle = qwen::faelle(s, jetzt);

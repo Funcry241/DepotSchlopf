@@ -13,6 +13,7 @@ pub mod entscheidungen;
 pub mod firmenbezug;
 pub mod marktphase;
 pub mod positionen;
+pub mod profit;
 pub mod quellen;
 pub mod quellengewinn;
 pub mod qwen;

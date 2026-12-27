@@ -1,0 +1,43 @@
+# Profitabilität im Papierjournal
+
+Unter Aufgaben den Analyseexport öffnen. In PRUEFBERICHT.md nach „Profitabilität P1 bis P10“ suchen. Um Ergebnisse nach 20 Handelstagen zu sehen, einen früheren Beratungszeitraum auswählen. Die Entscheidungen stammen aus diesem Zeitraum. Danach belegte Kurse bis zur Exportzeit dienen der Bewertung. P10 zeigt den übergreifenden Stand. Der Export erteilt keine Freigabe und schreibt keine Orders, Lernregeln oder Journalbuchungen. Er startet weder ein Modell noch eine kostenpflichtige Anfrage.
+
+## P3 · Was hätte länger halten gebracht?
+
+Der Bericht ordnet belegte Einzelkäufe und vollständige Verkäufe über die gesamte Vorgeschichte je Topf und ISIN einander zu. Kursbrüche, mehrdeutige Einstandspreise und Teilverkäufe bleiben offen. Zu jedem Verkauf erscheinen Anlass, realisiertes Ergebnis und Barerlös im Vergleich zum Halten über 5, 20 und 60 Handelstage. Ein positives Vorzeichen bei „Bar gegen Halten“ bedeutet, dass der tatsächliche Verkauf besser war.
+
+Nur bei Fristablauf ohne neue Begründung wird die Frist um fünf Handelstage ab der Ausführung verschoben. Der am Kauf belegte Schutzabstand bestimmt den Stopp. Berührt ein Schlusskurs diesen Stopp, wird zum folgenden Schluss mit Verkaufslimit, Spread und Gebühren gerechnet. Ein unterschrittenes Limit führt zu einem offenen Vergleich. Der tiefste zwischenzeitliche Liquidationswert wird als Differenz zum tatsächlichen Nettoerlös gezeigt. Bei der Fristprobe bedeutet ein positives Vorzeichen einen Vorteil für die Verlängerung.
+
+Die Hauptbetrachtung nach 20 Handelstagen lässt beide Erlöse unverzinst liegen. Mögliche Kapitalbindung durch Folgekäufe bis zur späteren Valuta sperrt diese Aussage. Die getrennte Folgekaufprobe führt für jeden Erlös eine eigene Kasse. Sie übernimmt nur vollständig aus dem jeweiligen Erlös finanzierbare spätere Käufe desselben Topfes zum belegten Ausführungspreis einschließlich Gebühr. Jeder Erlös ist erst nach zwei Xetra-Tagen verfügbar. Verdrängte Kaufnummern stehen im Bericht. Am Ende werden verbliebene Positionen modellhaft verkauft. Uneindeutige Nachkäufe, Tauschketten oder fehlende Belege können die Probe offenlassen. Sie bildet keinen neuen Beratungsverlauf nach. Andere Bestände und Guthaben sind ausgeschlossen.
+
+## P4, P7 und P2 · Alternativen mit demselben Kapital
+
+Je Xetra-Tag zählt der erste abgeschlossene Beratungslauf. Jede Variante beginnt unabhängig mit 1.000 oder 10.000 Euro. Die Alternativen konkurrieren um denselben Einsatz. Weder ihre Ergebnisse noch diejenigen überlappender Tage dürfen zusammengezählt werden. Die Modelle sind unabhängige 20-Tage-Vergleiche mit festem Horizont. Das laufende V3-Depot bleibt für den fortgeschriebenen Kontoverlauf zuständig.
+
+- P4 stellt bei leerem Aktienprofil einen vorher bestimmten Kauf des stärksten Titels auf einem Drittel des Kapitals dem Abwarten gegenüber. Für eine leere Erstmeinung im Profil gibt es zusätzlich die Gegenprobe mit einem Drittel des letzten belegten Topf-Bargelds nach Abzug vorliegender Kaufbindungen und noch nicht verfügbarer Erlöse. Bereits gehaltene Titel und ausgeschöpfte Plätze schließen diese Probe aus. Spätere Käufe sind als möglicher Konflikt ausgewiesen. Dies belegt weder eine persönliche Ablehnung noch eine Orderberechtigung.
+- P7 vergleicht drei gleich große Plätze mit Gewichten umgekehrt proportional zur Summe absoluter täglicher Kursbewegungen in Basispunkten, mindestens eins. Je Titel gelten höchstens 40 Prozent. Überschüsse bleiben bar. Die Quotenreferenz verwendet EUNL mit dem eingesetzten Betrag der jeweiligen Variante, abgerundet auf ganze Stücke. Bei fehlender Stückelbarkeit bleibt der Vergleich offen. Der gleichgewichtete Zehnerkorb ist eine theoretische Referenz außerhalb der regulären Vier-Titel-Grenze.
+- P2 beginnt zum ersten Xetra-Schluss des folgenden Handelstags. Gemeinsame Ziele werden alternativ nach einem, drei und fünf weiteren Handelstagen mit unveränderten Limits und denselben Stückzahlregeln versucht. Alle Varianten enden am 20. Handelstag nach dem ersten Modelltermin. Ein verfehltes Limit bindet kein Geld. Unvollständige Kurswege und Kapitalmaßnahmen im Haltefenster erzeugen keine Nullrendite.
+
+## P1, P5, P6 und P9 · Was wirkt nach Kosten?
+
+Das gemeinsame Universum umfasst die zehn Xetra-Aktien aus der festen Vergleichsliste. US-Werte und ETF-Ziele der Beratung werden separat als außerhalb gezählt. Die P3-Verkäufe sind davon unabhängig. Alle simulierten Käufe verlangen ganze Stücke, Mindestvolumen, Deckung zum Limit und Gebühren. Kursgewinne sind vor Steuern, ohne Dividenden und ohne Verzinsung. Die 5T-Spalte zeigt den früheren Ausstieg mit demselben Enddatum für alle Einstiegsvarianten. Der Bericht misst den größten Rückgang vom bisherigen Höchststand in Cent auf Basis täglicher modellierter Verkaufswerte und die Handelstage bis zur Erholung. Bei noch offenem 20T-Fenster erscheint nur der Plan.
+
+P1 verwendet die letzten 21 lückenlosen vor dem Wissensstichtag belegten Xetra-Schlüsse. Die drei stärksten oder schwächsten Titel werden anhand der 20-Tage-Änderung ausgewählt. Bei Gleichstand entscheidet die ISIN. Mechanische Limits liegen ein Prozent über dem Vortag. Der heutige feste Korb begrenzt die Aussagekraft historischer Ergebnisse.
+
+P5 setzt für die Erstmeinungen von Dachs und Maus und für gemeinsame positive Ziele jeweils 33,33 Prozent je Titel an. Wiederholte identische Ziele werden einmal gezählt. Unterschiedliche Limits für denselben Titel, mehr als drei Ziele oder fehlende Phasen lassen die jeweilige Variante offen. Der Vergleich isoliert die Auswahl unter standardisierten Bedingungen. Er bewertet keine vollständige alleinige Depotführung.
+
+Qwen darf im Vergleich ein gemeinsames Ziel nur bei gespeichertem Widerspruch auslassen. Dafür müssen alle zugeordneten Blindurteile ab Bereitstellung und vor dem ersten ursprünglich erreichbaren Schluss vorliegen. Die Frage und der gespeicherte Beleg werden wie im bisherigen Qwen-Bericht verbunden. Bei mehreren Vorschlägen für denselben Titel genügt ein Widerspruch. Das bisherige Qwen-Verfahren bleibt unabhängig.
+
+Neuro2026 wird ausdrücklich rückblickend geprüft. Der lokale Modellbericht enthält nur einen Ausschnitt früherer Ranggruppen. Je Tag und Titel muss genau eine passende Gruppe im Ausschnitt vorliegen. Die Gegenprobe behält ein gemeinsames Ziel, wenn unter den ersten drei Belegen mindestens einer mit Wertbezug vorkommt. Sie rechnet einmal mit Grundrang und einmal mit Modellrang. Diese nachträgliche Auswertung hat keinen Einfluss auf P10.
+
+P6 verwendet nur vor dem Wissensstichtag belegte und bis dahin abgerufene Nachrichten seit dem vorigen Xetra-Schluss. Identische Texte derselben Quelle werden einmal berücksichtigt. Je Titel zählt höchstens ein Treffer über alle Quellen. Bestätigter Firmenbezug filtert die drei stärksten Werte ohne Nachrücken. Ohne belegte Nachrichten bleibt der Vergleich offen. Eine teilweise ausgefallene Quelle kann die Auswahl noch verzerren. Firmenbezug bewertet keine positive oder negative Tonlage.
+
+P9 zieht abgerechnete Erstmeinungen beim jeweiligen Einzelvergleich und zusätzlich Zweitmeinungen und Abstimmungen beim gemeinsamen Lauf ab. Ungeklärte einschlägige Buchungen lassen das Ergebnis offen. Spread steckt bereits im Ausführungskurs. Die Gebühren erfassen Kauf und Verkauf. Gemini, Strom und weitere nicht journalisierte Ausgaben bleiben unbeziffert. Deshalb belegt ein positiver Wert keine vollständige betriebliche Rentabilität.
+
+## P8 und P10 · Prüfung auf neuen Daten
+
+P8 gruppiert den Unterschied zu EUNL nach der schon vor der Entscheidung bekannten 20-Tage-Marktphase. Innerhalb von ±1 Prozent gilt der Markt als seitwärts. Ohne Kursvorgeschichte bleibt die Phase unbekannt. Die separate CISS-Auswertung bleibt unverändert.
+
+P10 ist eine zusätzliche, beschreibende Vorprüfung für eine einzige Variante. Ab dem V3-Wechsel und frühestens am 28.12.2026 zählt der erste abgeschlossene Xetra-Beratungstag, danach jeweils der erste nach Ende des letzten Fensters. Nach acht Fenstern folgen 45 Kalendertage Abstand und acht weitere Fenster. Lücken im Ergebnis werden auf ihrem Platz gezählt. Fehlende Beratungstage sind keine Beobachtungen. Die Termine und die Regel sind unabhängig vom Gewinner.
+
+Je Gruppe muss die gemeinsame Auswahl bei 10.000 Euro im Mittel EUNL und die mechanische Stärke schlagen und nach nochmaligem Abzug der Ordergebühren positiv bleiben. Diese Forschungsannahme ist ein Hinweis für eine unabhängige Gegenprüfung, kein statistischer Beweis. Bei geänderten Belegen wird neu gerechnet. Das bestehende V3-Haupturteil, alle Risikostopps und die persönliche Entscheidung über eine Handelsfreigabe bleiben unberührt.

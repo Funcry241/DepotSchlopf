@@ -9,6 +9,7 @@ mod lernprobe;
 mod muster;
 mod ollama;
 mod papierlernen;
+pub(crate) use papierlernen::widerspruch;
 mod speicher;
 mod takt;
 mod tempo;

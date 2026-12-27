@@ -897,6 +897,32 @@ struct Betrieb {
 
 mod dividenden;
 
+fn rangprobe(daten: &Path) -> depot_lage::kandidatenschatten::profit::Rangprobe {
+    let mut rang = BTreeMap::new();
+    let mut mehrfach = std::collections::BTreeSet::new();
+    if let Ok(Some(bericht)) = crate::neuromodell::ansicht(daten) {
+        for gruppe in bericht.gruppen {
+            let (Some(tag), Ok(isin)) = (Datum::lies(&gruppe.tag), Isin::neu(&gruppe.isin)) else {
+                continue;
+            };
+            if gruppe.belege.is_empty() {
+                continue;
+            }
+            let mut treffer = (false, false);
+            for b in gruppe.belege {
+                let [bezug, ..] = b.merkmale;
+                treffer.0 |= bezug > 0 && (1..=3).contains(&b.grundrang);
+                treffer.1 |= bezug > 0 && (1..=3).contains(&b.modellrang);
+            }
+            if rang.insert((tag, isin.clone()), treffer).is_some() {
+                mehrfach.insert((tag, isin));
+            }
+        }
+    }
+    rang.retain(|key, _| !mehrfach.contains(key));
+    rang
+}
+
 fn historische_kursberichte(
     daten: &Path,
     stand: &Stand,
@@ -966,6 +992,14 @@ fn journalpaket(
                 )
                 + &nachher.bericht
                 + &historische_kursberichte(daten, stand, jetzt, zeitraum)
+                + &depot_lage::kandidatenschatten::profit::bericht(
+                    stand,
+                    zeitraum.von,
+                    zeitraum.bis,
+                    jetzt,
+                    rangprobe(daten),
+                    |f| crate::lokale_ki::widerspruch(daten, f),
+                )
                 + &langfrist::bericht(daten, stand, eintraege, zeitraum.von..=zeitraum.bis, jetzt);
             Journalpaket {
                 neuroeingaben: depot_lage::belegauswahl_neuro::eingaben(
@@ -1253,6 +1287,8 @@ mod tests {
         let text = probe();
         fs::remove_dir_all(&wurzel).map_err(|e| e.to_string())?;
         let text = text?;
+        assert!(text.contains("## Profitabilität P1 bis P10"));
+        assert!(text.contains("### P10 · Feste Papierprobe"));
         assert!(text.contains("## Historische Signalprüfung nach Rangfünfteln"));
         assert!(text.contains("### Weltmodell im Papierbetrieb"));
         assert!(text.contains("### Langfristszenarien der KI-Simulation"));
