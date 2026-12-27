@@ -2071,7 +2071,13 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  .lagezeile>p>span{grid-column:span 1}
 }
 @container(max-width:38rem){main .lagezeile>p>a{width:100%}}
+.lagezeile[data-teil$="=beide"]>p>span{line-height:1.35}
 @container(max-width:38rem){.lagezeile[data-teil$="=beide"]>p>span{min-block-size:2lh}}
+/* In der schmalen Ansicht und am Anfang der Zweispaltenansicht braucht
+   die gemeinsame Bilanz mit „noch offen“ bis zu drei Zeilen. */
+@container (max-width:23rem) or ((min-width:38.01rem) and (max-width:46rem)){
+ .lagezeile[data-teil$="=beide"]>p>span{min-block-size:3lh}
+}
 /* Matt lackiertes Messfeld. Die Walzen und der Skalenradius bleiben unverändert. */
 .kopfrahmen .instrumente{margin-block-start:0;background:var(--lack),#a6b3a8}
 .instrumente :is(.zaehlwerk,.vumeter){padding-block:8px;background:var(--lack),#b7c1b6}

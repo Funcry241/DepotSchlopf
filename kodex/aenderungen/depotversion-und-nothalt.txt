@@ -1,8 +1,9 @@
 klasse: Funktion
-zweck: Papierdepot nur bei passendem Journalabdruck bestätigen und im Browser Platz für Not-Halt und Beleg lassen
+zweck: Papierdepot an Journalabdruck binden, Not-Halt erreichbar und Bilanz beim Textwechsel ruhig halten
 pfade:
 crates/depot_dienst/src/anzeige.rs
 crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
 crates/depot_dienst/src/lib.rs
 crates/depot_dienst/src/werkbank.rs
 crates/depot_dienst/tests/dienst/depot.rs

@@ -3573,11 +3573,12 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       }
       hinweis.textContent=vorher;
       const y=()=>document.querySelector('.betriebszeile').getBoundingClientRect().top;
+      const offen='Papiergeld seit Start noch offen · Echtgeld seit Start noch offen';
       for(const breite of [320,390,480,576,610,660,740,800,1024,1440]){
         lage.style.width=breite+'px';
         link.textContent=original;
         const start=y();
-        hinweis.textContent='Papiergeld seit Start noch offen · Echtgeld seit Start noch offen';
+        hinweis.textContent=offen;
         if(Math.abs(y()-start)>1){document.title='Bilanz springt bei '+breite+' px';return false;}
         hinweis.textContent=vorher;
         for(const text of ['Daten werden aktualisiert','Offene Aufgaben ansehen','Aufgaben unvollständig · prüfen','1 Aufgabe für dich','12 Aufgaben für dich',original]){
@@ -3589,6 +3590,18 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
           }
         }
       }
+      // Breite Schrift auch ohne installierte Windows-Schriften nachstellen.
+      hinweis.style.letterSpacing='0.2em';
+      for(const breite of [320,610,660]){
+        lage.style.width=breite+'px';
+        const start=y();
+        hinweis.textContent=offen;
+        if(Math.abs(y()-start)>1 || hinweis.scrollWidth>hinweis.clientWidth+1){
+          document.title='Breite Bilanz springt bei '+breite+' px um '+(y()-start)+' px';return false;
+        }
+        hinweis.textContent=vorher;
+      }
+      hinweis.style.removeProperty('letter-spacing');
       lage.style.removeProperty('width');
       return true;
     }
