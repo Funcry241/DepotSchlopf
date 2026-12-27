@@ -398,10 +398,14 @@ impl Server {
         ))
     }
     pub fn stoppen(mut self) -> Result<(), &'static str> {
-        self.stoppe_kind()
+        self.stoppe_kind_detail()
     }
 
     fn stoppe_kind(&mut self) -> Result<(), &'static str> {
+        self.stoppe_kind_detail().map_err(|_| "abbau")
+    }
+
+    fn stoppe_kind_detail(&mut self) -> Result<(), &'static str> {
         let Some(mut kind) = self.0.take() else {
             return Ok(());
         };
@@ -413,7 +417,13 @@ impl Server {
                     return if status.success() {
                         Ok(())
                     } else {
-                        Err("abbau")
+                        Err(match status.code() {
+                            Some(41) => " Der Server endete vor dem Stopp.",
+                            Some(42) => {
+                                " Windows hat das Beenden des Prozessbaums nicht bestätigt."
+                            }
+                            _ => " Der Aufseher endete mit Fehler.",
+                        })
                     };
                 }
                 Ok(None) if start.elapsed() < Duration::from_secs(10) => {
@@ -423,7 +433,7 @@ impl Server {
                     let _ = kind.kill();
                     // Nach Schließen der Pipe räumt der Aufseher sein eigenes Kind auf.
                     let _ = kind.try_wait();
-                    return Err("abbau");
+                    return Err(" Die Wartezeit auf den Aufseher endete ohne Bestätigung.");
                 }
             }
         }
