@@ -180,7 +180,7 @@ fn spalte(
     } else {
         ("papier", "Papiergeld", "Internes Papierdepot")
     };
-    let werte = kurz.map_or(r#"<dl class="depotwerte"><div><dt>Depotwert</dt><dd>OFFEN</dd></div><div><dt>Bargeld</dt><dd>OFFEN</dd></div><div><dt>Gewinn/Verlust seit Start</dt><dd>OFFEN</dd></div></dl><p class="letzter-auftrag"><strong>Letzter Auftrag</strong> OFFEN</p>"#, |k| k.html.as_str());
+    let werte = kurz.map_or(r#"<dl class="depotwerte"><div><dt>Depotwert</dt><dd>OFFEN</dd></div><div><dt>Bargeld</dt><dd>OFFEN</dd></div><div><dt>Gewinn/Verlust seit Start</dt><dd>OFFEN</dd></div></dl><p class="leise">Depotstand nicht verfügbar</p><p class="letzter-auftrag"><strong>Letzter Auftrag</strong> OFFEN</p>"#, |k| k.html.as_str());
     let vergleich = if kurz.is_some() {
         instrumente::messung(d, jetzt, ist_echt)
     } else {

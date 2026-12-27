@@ -9,7 +9,7 @@ use crate::{Umwelt, http, seiten};
 #[cfg(windows)]
 pub(super) mod windows;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Anmeldung {
     Offen,
     Noetig,
@@ -18,7 +18,11 @@ pub(crate) enum Anmeldung {
 
 pub(crate) fn anmeldung(d: &Dienst, jetzt: Zeitpunkt) -> Anmeldung {
     let konto = crate::ibkr_papier::konto(d);
-    anmeldehinweis(d, konto.as_deref(), jetzt).map_or(Anmeldung::Offen, |(status, _)| status)
+    anmeldung_fuer(d, konto.as_deref(), jetzt)
+}
+
+pub(super) fn anmeldung_fuer(d: &Dienst, konto: Option<&str>, jetzt: Zeitpunkt) -> Anmeldung {
+    anmeldehinweis(d, konto, jetzt).map_or(Anmeldung::Offen, |(status, _)| status)
 }
 
 // Einmal lesen, damit Aufgaben und Lesbarkeit denselben Beleg beschreiben.

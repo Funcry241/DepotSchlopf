@@ -2,8 +2,9 @@
 //! Keine frei wählbaren Routen, kein Formularversand, kein Zustand je Browser.
 use crate::{Dienst, Umwelt, Zeitpunkt, http};
 use depot_kern::{abdruck::sha256_hex, json::zitiere};
+use std::fmt::Write as _;
 
-fn lese(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, url: &str) -> Option<String> {
+fn lese(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, url: &str) -> Option<Vec<u8>> {
     let (pfad, abfrage) = url.split_once('?').unwrap_or((url, ""));
     let a = http::Anfrage {
         methode: "GET".into(),
@@ -12,8 +13,8 @@ fn lese(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, url: &str) -> Option<Strin
         kopf: vec![("X-Anzeigetakt".into(), "1".into())],
         rumpf: vec![],
     };
-    let antwort = match url {
-        "/teil/gemeinsam" => crate::gemeinsam::get(d, u, &a, jetzt)?,
+    match url {
+        "/teil/gemeinsam" => crate::gemeinsam::get(d, u, &a, jetzt),
         "/teil/statuspanel?profil=papier"
         | "/teil/statuspanel?profil=echt"
         | "/teil/statuspanel?profil=gemeinsam"
@@ -26,7 +27,7 @@ fn lese(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, url: &str) -> Option<Strin
         | "/teil/lage?seite=ki"
         | "/teil/lage?seite=neuro"
         | "/teil/lage?seite=einrichtung"
-        | "/teil/klappe" => crate::front::get(d, u, &a, jetzt, pfad)?,
+        | "/teil/klappe" => crate::front::get(d, u, &a, jetzt, pfad),
         "/teil/live"
         | "/teil/kopf"
         | "/teil/kopf?ansicht=live"
@@ -36,11 +37,14 @@ fn lese(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, url: &str) -> Option<Strin
         | "/teil/neuroschlopf-lokal"
         | "/teil/neuroschlopf-aktivitaet"
         | "/teil/sicherung"
-        | "/teil/journal" => crate::get(d, u, &a, jetzt, pfad),
-        _ => return None,
-    };
-    let (kopf, text) = std::str::from_utf8(&antwort).ok()?.split_once("\r\n\r\n")?;
-    kopf.starts_with("HTTP/1.1 200 ").then(|| text.to_owned())
+        | "/teil/journal" => Some(crate::get(d, u, &a, jetzt, pfad)),
+        _ => None,
+    }
+}
+
+fn inhalt(antwort: &[u8]) -> Option<&str> {
+    let (kopf, text) = std::str::from_utf8(antwort).ok()?.split_once("\r\n\r\n")?;
+    kopf.starts_with("HTTP/1.1 200 ").then_some(text)
 }
 
 pub(super) fn antwort(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, a: &http::Anfrage) -> Vec<u8> {
@@ -56,16 +60,20 @@ pub(super) fn antwort(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, a: &http::An
             return http::text(400, "Teilstand ungültig");
         }
     }
-    let mut liste = Vec::new();
+    let mut json = String::from("{");
     for (url, alt) in felder {
-        let Some(text) = lese(d, u, jetzt, url) else {
+        let teil = lese(d, u, jetzt, url);
+        let Some(text) = teil.as_deref().and_then(inhalt) else {
             return http::text(409, "Teilstand fehlt");
         };
         let neu = sha256_hex(text.as_bytes());
         if neu != alt {
-            liste.push(format!(r#"{}:["{neu}",{}]"#, zitiere(url), zitiere(&text)));
+            if json.len() > 1 {
+                json.push(',');
+            }
+            let _ = write!(json, r#"{}:["{neu}",{}]"#, zitiere(url), zitiere(text));
         }
     }
-    let json = format!("{{{}}}", liste.join(","));
+    json.push('}');
     http::antwort(200, "application/json; charset=utf-8", json.as_bytes())
 }
