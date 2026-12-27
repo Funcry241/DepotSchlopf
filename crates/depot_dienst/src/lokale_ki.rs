@@ -10,6 +10,7 @@ mod muster;
 mod ollama;
 mod speicher;
 mod takt;
+mod tempo;
 pub(crate) mod tentakel;
 
 use std::fmt::Write as _;
@@ -398,7 +399,7 @@ fn lokalstatus(p: &Steuerung) -> String {
     let takt = if p.nur_abends {
         "Einmal nach Börsenschluss"
     } else {
-        "Bei offenen Belegen alle 30 Minuten rund um die Uhr"
+        "Bei offenen Belegen alle 30 Minuten, mit TENTAKEL je nach Kühlung frühestens nach 10 Minuten"
     };
     format!(
         "<p><strong>Lokale KI ist {status}.</strong> {takt} · bis zu ca. 4 Min. 30 Sek. je Lauf zuzüglich Installation und Downloads · nur Papiergeld</p>"
@@ -421,7 +422,7 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
         ("s4-an", "S4 einschalten")
     };
     let (modus, wechsel) = if plan.nur_abends {
-        ("takt", "Alle 30 Minuten prüfen")
+        ("takt", "Bei offenen Belegen regelmäßig prüfen")
     } else {
         ("abend", "Nur abends prüfen")
     };
@@ -439,7 +440,7 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         Some(p) if !p.an => "aus",
         Some(p) if p.nur_abends => "ein, nach Börsenschluss",
         Some(_) => {
-            "ein, alle 30 Minuten bei Bedarf · bis zu ca. 4 Min. 30 Sek. je Lauf zuzüglich Installation und Downloads"
+            "ein, alle 30 Minuten bei Bedarf, mit TENTAKEL frühestens nach 10 Minuten · bis zu ca. 4 Min. 30 Sek. je Lauf zuzüglich Installation und Downloads"
         }
     };
     let (betrieb, zeit, messung) = {

@@ -10,12 +10,12 @@ use depot_kern::{Datum, Zeitpunkt, json::Json};
 use super::{
     Betrieb, JE_PAKET, LokaleKiStart, PAKETE, Steuerung, Vorschau, Zustand, aufraeumen,
     belege::{self, Beleg, Ergebnis},
-    fehlertext, fortschritt, ollama, speicher,
+    fehlertext, fortschritt, ollama, speicher, tempo,
 };
 
 // Ohne gesondert begrenzte Downloads und Installation. Reserve für Status, Entladen und Serverende.
 const LAUFFENSTER: Duration = Duration::from_secs(270);
-const FRIST: Duration = LAUFFENSTER.saturating_sub(Duration::from_secs(50));
+pub(super) const FRIST: Duration = LAUFFENSTER.saturating_sub(Duration::from_secs(50));
 // Eine laufende Anfrage darf noch bis zu 92 Sekunden benötigen.
 const ANFRAGE: Duration = Duration::from_secs(92);
 const PAKETSTART_BIS: Duration = FRIST.saturating_sub(ANFRAGE);
@@ -43,6 +43,8 @@ struct Verlauf {
     sparsam: bool,
     grund: &'static str,
     vor_abbau: Option<&'static str>,
+    gpu_pause: Option<Duration>,
+    kurz_belege: usize,
 }
 
 impl Auftrag {
@@ -62,18 +64,15 @@ impl Auftrag {
     fn auswerten(
         &self,
         paket: &[Beleg],
-        letzter: bool,
+        modus: &str,
         eingabe: &str,
-        sparsam: bool,
     ) -> Result<Ergebnis, &'static str> {
-        let modus = if sparsam {
-            "sparsam"
-        } else if letzter {
-            "analyse"
+        let frist = if modus == "kurz" {
+            tempo::KURZ
         } else {
-            "weiter"
+            ANFRAGE
         };
-        let j = self.rechnen(modus, eingabe, ANFRAGE)?;
+        let j = self.rechnen(modus, eingabe, frist)?;
         self.ladezeit(&j);
         let text = j.feld("antwort").and_then(Json::text).ok_or("format")?;
         belege::ergebnis(text, paket).ok_or("format")
@@ -191,6 +190,7 @@ impl Auftrag {
     fn analysieren(&self, start: Instant, v: &mut Verlauf) {
         let mut breite = if v.sparsam { SPARSAM_PAKET } else { JE_PAKET };
         let mut transport_wiederholt = false;
+        let mut folge = tempo::Folge::default();
         for index in 0..PAKETE {
             if v.bearbeitet == self.vorlage.offen.len() {
                 return;
@@ -199,20 +199,29 @@ impl Auftrag {
                 v.grund = "abbruch";
                 return;
             }
-            if start.elapsed() >= PAKETSTART_BIS {
-                v.grund = "zeitfenster";
-                return;
-            }
             let Some(offen) = self.vorlage.offen.get(v.bearbeitet..) else {
                 return;
             };
-            let (n, eingabe) = breitengrenze(offen, breite, v.sparsam);
-            let Some(paket) = offen.get(..n).filter(|p| !p.is_empty()) else {
+            let Some((modus, paket, eingabe)) =
+                paketwahl(offen, breite, v.sparsam, start.elapsed(), &folge, || {
+                    self.start.tentakel.folge_moeglich()
+                })
+            else {
+                v.grund = "zeitfenster";
                 return;
             };
             self.schritt("Belegpaket auswerten");
             let beginn = Instant::now();
-            let antwort = self.auswerten(paket, n == offen.len(), &eingabe, v.sparsam);
+            let n = paket.len();
+            let kurz = modus == "kurz";
+            let antwort = self.auswerten(paket, modus, &eingabe);
+            if let Err(grund) = antwort {
+                if kurz {
+                    v.grund = grund;
+                    return;
+                }
+                folge = tempo::Folge::default();
+            }
             match antwort {
                 Err("speicher") if !v.sparsam => {
                     v.sparsam = true;
@@ -246,6 +255,12 @@ impl Auftrag {
                     transport_wiederholt = false;
                     v.bearbeitet = v.bearbeitet.saturating_add(n);
                     if erfolg {
+                        if kurz {
+                            v.kurz_belege = v.kurz_belege.saturating_add(n);
+                        }
+                        if v.erfolgreich > 0 && matches!(modus, "weiter" | "kurz") {
+                            folge.merken(n, eingabe.len(), beginn.elapsed());
+                        }
                         breite = anpassen(breite, n, beginn.elapsed(), v.sparsam);
                         v.erfolgreich = v.erfolgreich.saturating_add(n);
                     }
@@ -280,6 +295,8 @@ impl Auftrag {
             sparsam: self.steuerung.sparsam,
             grund: "fertig",
             vor_abbau: None,
+            gpu_pause: None,
+            kurz_belege: 0,
         };
         let muster_fehler = self.vorlage.muster.is_some_and(|n| {
             self.schritt("Langzeitmuster prüfen");
@@ -316,14 +333,14 @@ impl Auftrag {
             }
         };
         let (entladen, verschoben) = self.modelllauf(uhr, v);
-        if self
+        match self
             .start
             .tentakel
             .beenden(v.grund != "abbau", v.erfolgreich > 0)
-            .is_err()
-            && v.grund != "abbau"
         {
-            v.grund = "tentakel";
+            Ok(pause) => v.gpu_pause = pause,
+            Err(_) if v.grund != "abbau" => v.grund = "tentakel",
+            Err(_) => {}
         }
         drop(fertig);
         let fehler = thread.join().is_err();
@@ -401,12 +418,25 @@ impl Auftrag {
         };
         let mut pause_gesichert = false;
         if let Some(mut steuerung) = Steuerung::laden(&self.daten) {
-            // Auch nach Fehler, Abbruch oder Umschalten bleibt die Reservierung gültig.
+            let abstand = if steuerung == self.steuerung
+                && steuerung.an
+                && !steuerung.nur_abends
+                && v.bearbeitet < self.vorlage.offen.len()
+                && entladen
+                && !verschoben
+                && let Some(pause) = v.gpu_pause
+                && let Some(reserve) = a.gpu.laufreserve()
+            {
+                tempo::abstand(grund, v.erfolgreich, reserve, dauer, pause)
+            } else {
+                None
+            };
             steuerung.sperre_bis = naechste_pruefung(
                 steuerung.sperre_bis,
                 self.steuerung.sperre_bis,
                 grund,
                 dauer,
+                abstand,
             );
             steuerung.sparsam = v.sparsam;
             if !verschoben {
@@ -448,8 +478,13 @@ impl Auftrag {
         let ursache = v
             .vor_abbau
             .map_or_else(String::new, |code| format!("{} ", fehlertext(code)));
+        let zusatz = if v.kurz_belege > 0 {
+            format!(" In kurzen GPU-Fenstern ausgewertet · {}.", v.kurz_belege)
+        } else {
+            String::new()
+        };
         let text = format!(
-            "{ursache}{} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{fehler}{hinweis}",
+            "{ursache}{} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{zusatz}{fehler}{hinweis}",
             fehlertext(grund),
             a.schritt,
             v.erfolgreich,
@@ -498,16 +533,72 @@ fn modellklasse(frei_mib: u64) -> Option<&'static str> {
     }
 }
 
-fn breitengrenze(offen: &[Beleg], breite: usize, sparsam: bool) -> (usize, String) {
-    let grenze = if sparsam { 2800 } else { 5800 };
-    let mut n = offen.len().min(breite);
-    loop {
-        let eingabe = belege::eingabe(offen.get(..n).unwrap_or_default());
-        if n <= 1 || eingabe.len() <= grenze {
-            return (n, eingabe);
+fn paketwahl<'a>(
+    offen: &'a [Beleg],
+    breite: usize,
+    sparsam: bool,
+    laufzeit: Duration,
+    folge: &tempo::Folge,
+    aktiv: impl FnOnce() -> bool,
+) -> Option<(&'static str, &'a [Beleg], String)> {
+    let kurz = laufzeit >= PAKETSTART_BIS;
+    let (limit, bytes) = if kurz {
+        if sparsam || !aktiv() {
+            return None;
         }
-        n = n.saturating_sub(1);
+        folge.kurz(laufzeit)?
+    } else {
+        (breite, usize::MAX)
+    };
+    let grenze = bytes.min(if sparsam { 2800 } else { 5800 });
+    for n in (1..=offen.len().min(limit)).rev() {
+        let paket = offen.get(..n)?;
+        let eingabe = belege::eingabe(paket);
+        if eingabe.len() > grenze && (kurz || n > 1) {
+            continue;
+        }
+        let modus = if kurz {
+            "kurz"
+        } else if sparsam {
+            "sparsam"
+        } else if n == offen.len() {
+            "analyse"
+        } else {
+            "weiter"
+        };
+        return Some((modus, paket, eingabe));
     }
+    None
+}
+
+#[cfg(test)]
+#[test]
+fn paketwahl_haelt_kurze_fenster_vom_kaltstart_fern() -> Result<(), &'static str> {
+    let belege = vec![
+        Beleg {
+            id: "test".into(),
+            tag: Datum::lies("2026-12-27").ok_or("Tag")?,
+            text: "Probe".into(),
+            neuigkeit: Some("neu"),
+        };
+        10
+    ];
+    let mut folge = tempo::Folge::default();
+    let wahl = |f: &tempo::Folge, t, sparsam, aktiv| {
+        paketwahl(&belege, 10, sparsam, Duration::from_secs(t), f, || aktiv)
+            .map(|(modus, p, _)| (modus, p.len()))
+    };
+    assert_eq!(wahl(&folge, 127, false, true), Some(("analyse", 10)));
+    assert_eq!(wahl(&folge, 128, false, true), None);
+    let bytes = belege::eingabe(belege.get(..2).ok_or("Belege")?).len();
+    for _ in 0..2 {
+        folge.merken(5, bytes, Duration::from_secs(8));
+    }
+    assert_eq!(wahl(&folge, 128, false, true), Some(("kurz", 2)));
+    assert_eq!(wahl(&folge, 128, true, true), None);
+    assert_eq!(wahl(&folge, 128, false, false), None);
+    assert_eq!(wahl(&folge, 200, false, true), None);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -519,9 +610,22 @@ fn gpu_grenzen_verhindern_start_bei_knappem_vram() {
     assert_eq!(modellklasse(7167), None);
 }
 
-// Nur die eigene Reservierung nach einem Transportfehler abkürzen.
+// Nur die unveränderte eigene Reservierung neu planen.
 // Spätere Sperren haben Vorrang.
-fn naechste_pruefung(aktuell: i64, reserviert: i64, grund: &str, dauer: Duration) -> i64 {
+fn naechste_pruefung(
+    aktuell: i64,
+    reserviert: i64,
+    grund: &str,
+    dauer: Duration,
+    abstand: Option<i64>,
+) -> i64 {
+    if aktuell == reserviert
+        && let Some(s) = abstand
+    {
+        return reserviert
+            .saturating_sub(super::STARTABSTAND)
+            .saturating_add(s);
+    }
     if aktuell == reserviert && matches!(grund, "laden" | "downloadfrist") {
         let start = reserviert.saturating_sub(super::STARTABSTAND);
         return start
@@ -531,9 +635,12 @@ fn naechste_pruefung(aktuell: i64, reserviert: i64, grund: &str, dauer: Duration
     aktuell.max(reserviert)
 }
 #[test]
-fn nur_downloadfehler_verkuerzen_eigene_pause() {
+fn nur_eigene_pause_neu_planen() {
     let d = Duration::from_secs(220);
-    assert_eq!(naechste_pruefung(1800, 1800, "laden", d), 520);
-    assert_eq!(naechste_pruefung(1900, 1800, "laden", d), 1900);
-    assert_eq!(naechste_pruefung(1800, 1800, "kuehlpause", d), 1800);
+    assert_eq!(naechste_pruefung(1800, 1800, "vorrang", d, Some(600)), 600);
+    assert_eq!(naechste_pruefung(1900, 1800, "vorrang", d, Some(600)), 1900);
+    assert_eq!(naechste_pruefung(1800, 1800, "vorrang", d, None), 1800);
+    assert_eq!(naechste_pruefung(1800, 1800, "laden", d, None), 520);
+    assert_eq!(naechste_pruefung(1900, 1800, "laden", d, None), 1900);
+    assert_eq!(naechste_pruefung(1800, 1800, "kuehlpause", d, None), 1800);
 }

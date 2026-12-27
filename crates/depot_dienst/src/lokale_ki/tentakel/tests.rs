@@ -46,8 +46,10 @@ impl Write for Probe {
                     }
                     [22, _, _, 77, 0, 0, 0, 0] => [0, 7, 0, 0, 0, 0, 0, 0],
                     [23, _, _, 1, 96_000, 21_000, 0, 0] => [0, 90_000, 125_000, 0, 0, 0, 0, 0],
-                    [24, _, _, 1, 0, 0, 0, 0] | [26, _, _, 2, 8, 0, 0, 0] => [0; 8],
-                    [25, _, _, 1, 0, 0, 0, 0] => [0, 8, 0, 0, 0, 0, 0, 0],
+                    [23, _, _, 2, 20_000, 20_000, 0, 0] => [0, 20_000, 0, 0, 0, 0, 0, 0],
+                    [23, _, _, 2, 96_000, 21_000, 0, 0] => [3, 540_000, 0, 0, 0, 0, 0, 0],
+                    [24, _, _, 1 | 2, 0, 0, 0, 0] | [26, _, _, 2, 8, 0, 0, 0] => [0; 8],
+                    [25, _, _, 1 | 2, 0, 0, 0, 0] => [0, 8, 0, 0, 0, 0, 0, 0],
                     _ => return Err(io::Error::other("Felder")),
                 }
             }
@@ -58,12 +60,15 @@ impl Write for Probe {
     }
 }
 fn verbindung(status: bool, falsch: bool) -> Resultat<Leitung> {
+    mit_folge(status, falsch, vec![21, 22, 23, 24, 25, 26])
+}
+fn mit_folge(status: bool, falsch: bool, folge: Vec<u64>) -> Resultat<Leitung> {
     Leitung::oeffnen(status, move || {
         Some(Probe {
             status,
             falsch,
             plan: None,
-            folge: vec![21, 22, 23, 24, 25, 26].into_iter(),
+            folge: folge.into_iter(),
             antwort: io::Cursor::default(),
         })
     })
@@ -298,4 +303,43 @@ fn abschluss_braucht_bestaetigung_und_passendes_nachlesen() -> Resultat<()> {
     assert_eq!(neu.lesen("gpu-offen")?, None);
     PLAN.with_borrow(|p| assert!(p.is_empty()));
     std::fs::remove_dir_all(ort).map_err(|_| FEHLER)
+}
+
+#[test]
+fn kurze_folge_nur_mit_zusage_und_budgetpause_nach_abschluss() -> Resultat<()> {
+    for kurz in [true, false] {
+        let ort = std::env::temp_dir().join(crate::neues_token());
+        let mut t = probe(&ort)?;
+        assert!(!t.folge_moeglich());
+        assert_eq!(t.fenster("kurz", || Ok(())), Err(WARTEN));
+        t.verbinden = if kurz {
+            |s| mit_folge(s, false, vec![21, 22, 23, 24, 25, 23, 24, 25, 26])
+        } else {
+            |s| mit_folge(s, false, vec![21, 22, 23, 24, 25, 23, 26])
+        };
+        t.reservieren(7168, &mut None)?;
+        t.anmelden(Some(77))?;
+        let bis = t.fenster("weiter", || Ok(()))?.ok_or(FEHLER)?;
+        t.gestartet(bis)?;
+        assert!(!t.folge_moeglich());
+        t.fertig(bis)?;
+        assert!(t.folge_moeglich());
+        if kurz {
+            let bis = t.fenster("kurz", || Ok(()))?.ok_or(FEHLER)?;
+            assert!(bis.saturating_duration_since(Instant::now()) <= Duration::from_secs(19));
+            t.gestartet(bis)?;
+            t.fertig(bis)?;
+            assert_eq!(t.beenden(true, true)?, Some(Duration::ZERO));
+        } else {
+            assert_eq!(t.fenster("weiter", || Ok(())), Err("gpubudget"));
+            assert!(!t.folge_moeglich());
+            assert_eq!(t.beenden(true, true)?, Some(Duration::from_secs(540)));
+        }
+        assert!(!t.folge_moeglich());
+        std::fs::remove_dir_all(ort).map_err(|_| FEHLER)?;
+    }
+    for ms in [19_999, 20_001] {
+        assert_eq!(lauf::dauer([0, ms, 0, 0, 0, 0, 0, 0], 20_000), Err(FEHLER));
+    }
+    Ok(())
 }

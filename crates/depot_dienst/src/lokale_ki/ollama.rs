@@ -84,6 +84,8 @@ fn ausfuehren(
     if abbruch.is_some_and(|a| a.load(Ordering::Acquire)) || seit.elapsed() >= rest {
         return Err("abbruch");
     }
+    // Kurze Folgepakete benutzen dieselbe bereits geladene Modellinstanz.
+    let modus = if modus == "kurz" { "weiter" } else { modus };
     let mut kind = start
         .starten(modus, modell, eingabe.is_some())
         .map_err(|_| "programm")?;
