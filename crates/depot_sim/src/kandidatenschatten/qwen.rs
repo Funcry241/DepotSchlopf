@@ -187,7 +187,13 @@ fn vorgeschichte(m: &Markt<'_>, isin: &Isin, tag: Datum) -> String {
     format!("Frühere Schlusskurse in Cent, jüngster zuerst {preise:?}.")
 }
 
-fn ideen(s: &Stand, m: &Markt<'_>, faelle: &mut Vec<Fall>) {
+pub(super) fn ideen(
+    s: &Stand,
+    m: &Markt<'_>,
+    faelle: &mut Vec<Fall>,
+    mut pruefe: impl FnMut(&crate::schattenkandidaten::Kandidat, &Fall),
+    nur_kauf: bool,
+) {
     let laeufe = BTreeSet::from_iter(beratungslaeufe(s).into_iter().map(|l| (l.tag, l.lauf)));
     let phasen = BTreeSet::from_iter(
         phasenbelege(s)
@@ -259,7 +265,13 @@ fn ideen(s: &Stand, m: &Markt<'_>, faelle: &mut Vec<Fall>) {
                 }
             }
         }
-        faelle.push(f);
+        pruefe(k, &f);
+        if !nur_kauf {
+            faelle.push(f);
+        }
+    }
+    if nur_kauf {
+        return;
     }
     let mut koerbe = BTreeMap::new();
     for (tag, nr, topf, phase) in phasen {
@@ -398,7 +410,7 @@ pub fn faelle(s: &Stand, jetzt: Zeitpunkt) -> Vec<Fall> {
     };
     let m = markt(s, bis, jetzt);
     let mut faelle = Vec::new();
-    ideen(s, &m, &mut faelle);
+    ideen(s, &m, &mut faelle, |_, _| {}, false);
     if let Some(von) = s.begruendungen().iter().map(|b| b.0).min() {
         for z in positionen::auswertung(s, von, bis, jetzt) {
             let t = z.these;
