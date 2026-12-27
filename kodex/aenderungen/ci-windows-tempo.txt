@@ -1,0 +1,9 @@
+klasse: KodexAenderung
+zweck: Windows-Prüfungen beschleunigen: längste Testprogramme zuerst, Virenscanner-Ausnahme für Runner-Ordner, Update-Filter erkennt Änderungsnotizen
+pfade:
+.github/scripts/test_windows_update.py
+.github/scripts/windows_update.py
+.github/workflows/kodex.yml
+crates/depot_kodex/src/testlauf.rs
+kodex/festschreibung.txt
+kodex/freigaben/ci-windows-tempo.txt
