@@ -1563,7 +1563,9 @@ fn optimierter_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String>
     ] {
         assert!(ziel.join(format!("{name}{endung}")).is_file());
         assert!(meldungen.lines().any(|zeile| {
-            zeile.contains(&format!("\"name\":\"{name}\"")) && zeile.contains("\"opt_level\":\"3\"")
+            zeile.contains(&format!("\"name\":\"{name}\""))
+                && zeile.contains("\"opt_level\":\"3\"")
+                && zeile.contains("\"overflow_checks\":true")
         }));
     }
     Ok(())
