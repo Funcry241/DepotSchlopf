@@ -5,6 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -192,7 +193,7 @@ fn test_befehl(
     befehl
 }
 
-fn fuehre_aus(programm: &Testprogramm, bibliotheken: &OsStr, threads: usize) -> bool {
+fn fuehre_aus(programm: &Testprogramm, bibliotheken: &OsStr, threads: usize) -> (bool, u128) {
     let start = Instant::now();
     let ergebnis = (|| {
         let umgebung = Testumgebung::neu()?;
@@ -233,7 +234,37 @@ fn fuehre_aus(programm: &Testprogramm, bibliotheken: &OsStr, threads: usize) -> 
     })();
     let (ausgabe, exit) = ergebnis.unwrap_or_else(|e: String| (e, -1));
     bericht(&programm.name, start, &ausgabe, exit);
-    exit == 0
+    (exit == 0, start.elapsed().as_millis())
+}
+
+/// Merkt sich die Laufzeiten im Bauordner. Fehlt die Datei, gilt die Ersatzordnung.
+const DAUERN: &str = "kodex-testdauern.txt";
+
+fn lies_dauern(text: &str) -> BTreeMap<String, u128> {
+    text.lines()
+        .filter_map(|z| z.split_once('\t'))
+        .filter_map(|(ms, name)| Some((name.to_owned(), ms.parse().ok()?)))
+        .collect()
+}
+
+fn schreibe_dauern(dauern: &BTreeMap<String, u128>) -> String {
+    dauern.iter().fold(String::new(), |mut text, (name, ms)| {
+        let _ = writeln!(text, "{ms}\t{name}");
+        text
+    })
+}
+
+/// Längste zuerst, damit kein langes Programm allein am Ende läuft. Unbekannte
+/// Programme können lang sein und starten vorn, Integrationstests vor Unit-Tests.
+/// Die Reihenfolge ändert nur den Zeitpunkt, jedes Programm läuft weiterhin.
+fn ordne(programme: &mut [Testprogramm], dauern: &BTreeMap<String, u128>) {
+    programme.sort_by_key(|p| {
+        (
+            std::cmp::Reverse(dauern.get(&p.name).copied().unwrap_or(u128::MAX)),
+            !p.name.contains("/tests/"),
+            p.name.clone(),
+        )
+    });
 }
 
 fn dokumentationstests() -> Result<bool, String> {
@@ -277,7 +308,10 @@ pub(super) fn parallel(wurzel: &Path) -> Result<bool, String> {
     let bauordner =
         std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| wurzel.join("target"), PathBuf::from);
     let ziel = bauordner.canonicalize().map_err(|e| e.to_string())?;
-    let bau = testbau(&meldungen, wurzel, &ziel)?;
+    let mut bau = testbau(&meldungen, wurzel, &ziel)?;
+    let dauerdatei = bauordner.join(DAUERN);
+    let alt = lies_dauern(&std::fs::read_to_string(&dauerdatei).unwrap_or_default());
+    ordne(&mut bau.programme, &alt);
     let bibliotheken = bibliothekspfad(&bau, &bauordner)?;
     let cpus = std::thread::available_parallelism().map_or(1, usize::from);
     let arbeiter = cpus.min(4).min(bau.programme.len());
@@ -287,6 +321,7 @@ pub(super) fn parallel(wurzel: &Path) -> Result<bool, String> {
         bau.programme.len()
     );
     let naechstes = AtomicUsize::new(0);
+    let gemessen = Mutex::new(BTreeMap::new());
     let binaries_ok = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..arbeiter)
             .map(|_| {
@@ -295,7 +330,11 @@ pub(super) fn parallel(wurzel: &Path) -> Result<bool, String> {
                     while let Some(programm) =
                         bau.programme.get(naechstes.fetch_add(1, Ordering::Relaxed))
                     {
-                        ok = fuehre_aus(programm, &bibliotheken, threads) && ok;
+                        let (erfolg, ms) = fuehre_aus(programm, &bibliotheken, threads);
+                        if let Ok(mut g) = gemessen.lock() {
+                            g.insert(programm.name.clone(), ms);
+                        }
+                        ok = erfolg && ok;
                     }
                     ok
                 })
@@ -307,6 +346,10 @@ pub(super) fn parallel(wurzel: &Path) -> Result<bool, String> {
         }
         alle_ok
     });
+    // Nur eine Planungshilfe für den nächsten Lauf; ein Schreibfehler ändert kein Ergebnis.
+    if let Ok(g) = gemessen.into_inner() {
+        let _ = std::fs::write(&dauerdatei, schreibe_dauern(&g));
+    }
     let docs_ok = dokumentationstests()?;
     println!(
         "[Kodex] cargo {} · Dauer: {} ms",
@@ -371,6 +414,50 @@ mod tests {
         assert_eq!(bau.programme.len(), 1);
         assert_eq!(bau.programme.first().map(|p| &p.binary), Some(&binary));
         Ok(())
+    }
+
+    fn programm(name: &str) -> Testprogramm {
+        Testprogramm {
+            binary: PathBuf::from(name),
+            paket: PathBuf::new(),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn laengste_und_unbekannte_testprogramme_starten_zuerst() {
+        let mut programme: Vec<_> = [
+            "a/src/lib.rs",
+            "a/tests/kurz.rs",
+            "b/src/lib.rs",
+            "a/tests/lang.rs",
+            "c/tests/neu.rs",
+            "c/src/neu.rs",
+        ]
+        .into_iter()
+        .map(programm)
+        .collect();
+        let dauern = lies_dauern(&schreibe_dauern(&BTreeMap::from([
+            ("a/src/lib.rs".to_owned(), 5),
+            ("a/tests/kurz.rs".to_owned(), 1),
+            ("b/src/lib.rs".to_owned(), 900),
+            ("a/tests/lang.rs".to_owned(), 40),
+        ])));
+        assert_eq!(dauern.len(), 4);
+        ordne(&mut programme, &dauern);
+        let namen: Vec<_> = programme.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            namen,
+            [
+                "c/tests/neu.rs",
+                "c/src/neu.rs",
+                "b/src/lib.rs",
+                "a/tests/lang.rs",
+                "a/src/lib.rs",
+                "a/tests/kurz.rs"
+            ]
+        );
+        assert!(lies_dauern("kaputt\nx\ty\n").is_empty());
     }
 
     #[test]
