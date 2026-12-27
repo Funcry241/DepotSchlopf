@@ -95,6 +95,17 @@ pub(super) struct Anzeige {
     pub grund: Option<&'static str>,
 }
 impl Anzeige {
+    pub(super) fn laufreserve(&self) -> Option<u64> {
+        self.startbereit().ok()?;
+        if self.grund.is_some() {
+            return None;
+        }
+        self.karten
+            .iter()
+            .map(|k| k.stopp.saturating_sub(k.spitze.grad))
+            .min()
+    }
+
     // Die Wache misst alle drei Sekunden. Eine überfällige Messung
     // darf keinen neuen Schritt freigeben, auch bei einer warmen Karte.
     pub(super) fn startbereit(&self) -> Result<(), &'static str> {
@@ -207,6 +218,22 @@ mod tests {
         ))
         .ok()?;
         a.erfassen(&j)
+    }
+    #[test]
+    fn laufreserve_nutzt_alle_spitzen_und_frische_werte() -> Result<(), &'static str> {
+        let mut a = Anzeige::default();
+        assert_eq!(a.laufreserve(), None);
+        for grad in [48, 51, 35] {
+            let j = depot_kern::json::lies(&format!(
+                r#"{{"karten":[{{"grad":40,"stopp":70}},{{"grad":{grad},"stopp":68}}]}}"#
+            ))
+            .map_err(|_| "JSON")?;
+            assert_eq!(a.erfassen(&j), Some(true));
+        }
+        assert_eq!(a.laufreserve(), Some(17));
+        a.zeit = std::time::Instant::now().checked_sub(Duration::from_secs(7));
+        assert_eq!(a.laufreserve(), None);
+        Ok(())
     }
     #[test]
     fn folgeschritt_braucht_frische_startreserve() {

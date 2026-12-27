@@ -11,14 +11,24 @@ pub(crate) struct Lauf {
     stopp: Option<&'static str>,
     offen: bool,
     wechsel: u64,
+    pause: Duration,
 }
 // Bis einschließlich 20 s begrenzt r21 auch den Wunsch auf 20 s.
 // Darüber kann der Dienst das ganze verfügbare Restfenster gewähren.
 const MINIMUM_MS: u64 = 21_000;
+const KURZ_MS: u64 = 20_000;
+
+fn minimum(wunsch: u64) -> u64 {
+    if wunsch == KURZ_MS {
+        KURZ_MS
+    } else {
+        MINIMUM_MS
+    }
+}
 
 pub(super) fn dauer(antwort: super::Satz, wunsch: u64) -> Resultat<u64> {
     match antwort {
-        [0, d, _, 0, 0, 0, 0, 0] if (MINIMUM_MS..=wunsch).contains(&d) => Ok(d),
+        [0, d, _, 0, 0, 0, 0, 0] if (minimum(wunsch)..=wunsch).contains(&d) => Ok(d),
         [2, 0, 0, 0, 0, 0, 0, 0] => Err("gpubelegt"),
         [3, _, 0, 0, 0, 0, 0, 0] => Err("gpubudget"),
         [4, 0, 0, 0, 0, 0, 0, 0] => Err("gpuvorrang"),
@@ -26,6 +36,18 @@ pub(super) fn dauer(antwort: super::Satz, wunsch: u64) -> Resultat<u64> {
     }
 }
 impl Steuerung {
+    pub(crate) fn folge_moeglich(&self) -> bool {
+        self.aktiv()
+            && self.arbeit.try_lock().is_ok_and(|slot| {
+                slot.as_ref().is_some_and(|l| {
+                    l.n > 0
+                        && !l.offen
+                        && l.stopp.is_none()
+                        && l.wechsel == self.generation.load(Ordering::Acquire)
+                })
+            })
+    }
+
     pub(crate) fn reservieren(&self, mib: u64, ziel: &mut Option<String>) -> Resultat<()> {
         let mut slot = self.arbeit.lock().map_err(|_| FEHLER)?;
         if slot.is_some() || self.klaeren().is_err() {
@@ -65,6 +87,7 @@ impl Steuerung {
             stopp: None,
             offen: false,
             wechsel,
+            pause: Duration::ZERO,
         });
         if ziel.as_ref().is_some_and(|s| !s.eq_ignore_ascii_case(&id)) || !self.aktiv() {
             return Err(FEHLER);
@@ -94,13 +117,17 @@ impl Steuerung {
     ) -> Resultat<Option<Instant>> {
         if !matches!(
             modus,
-            "modellpruefen" | "analyse" | "weiter" | "sparsam" | "lernfrage"
+            "modellpruefen" | "analyse" | "kurz" | "weiter" | "sparsam" | "lernfrage"
         ) {
             return Ok(None);
         }
         let mut slot = self.arbeit.lock().map_err(|_| FEHLER)?;
         let Some(l) = slot.as_mut() else {
-            return Ok(None);
+            return if modus == "kurz" {
+                Err(WARTEN)
+            } else {
+                Ok(None)
+            };
         };
         if l.offen {
             return Err(FEHLER);
@@ -115,12 +142,18 @@ impl Steuerung {
         l.stopp = Some(FEHLER);
         let n = l.n.checked_add(1).ok_or(FEHLER)?;
         let seit = Instant::now();
-        let wunsch = if modus == "modellpruefen" {
-            180_000
-        } else {
-            96_000
+        let wunsch = match modus {
+            "modellpruefen" => 180_000,
+            "kurz" if l.n > 0 => KURZ_MS,
+            "kurz" => return Err(FEHLER),
+            _ => 96_000,
         };
-        let antwort = l.leitung.ruf([23, l.c, l.a, n, wunsch, MINIMUM_MS, 0, 0])?;
+        let antwort = l
+            .leitung
+            .ruf([23, l.c, l.a, n, wunsch, minimum(wunsch), 0, 0])?;
+        if let [3, ms, 0, 0, 0, 0, 0, 0] = antwort {
+            l.pause = Duration::from_millis(ms);
+        }
         let dauer = dauer(antwort, wunsch).inspect_err(|grund| l.stopp = Some(*grund))?;
         startbereit().inspect_err(|grund| l.stopp = Some(*grund))?;
         if !self.aktiv() || l.wechsel != self.generation.load(Ordering::Acquire) {
@@ -163,10 +196,10 @@ impl Steuerung {
         self.zeige(Licht::Warten);
         Ok(())
     }
-    pub(crate) fn beenden(&self, sicher: bool, gespeichert: bool) -> Resultat<()> {
+    pub(crate) fn beenden(&self, sicher: bool, gespeichert: bool) -> Resultat<Option<Duration>> {
         let mut slot = self.arbeit.lock().map_err(|_| FEHLER)?;
         let Some(mut l) = slot.take() else {
-            return Ok(());
+            return Ok(None);
         };
         self.zeige(Licht::Offen);
         if !sicher {
@@ -176,13 +209,16 @@ impl Steuerung {
         let s = l.leitung.sitzung;
         self.sichern("gpu-offen", &format!("{} {} {s} {ende}", l.c, l.a))?;
         let antwort = l.leitung.ruf([26, l.c, l.a, ende, s, 0, 0, 0]);
+        let wechsel = l.wechsel;
+        let pause = l.pause;
         drop(l);
         if antwort? != [0; 8] {
             return Err(FEHLER);
         }
-        self.klaeren()?;
-
-        Ok(())
+        if !self.klaeren()? {
+            return Err(FEHLER);
+        }
+        Ok((self.aktiv() && wechsel == self.generation.load(Ordering::Acquire)).then_some(pause))
     }
 }
 pub(super) fn karte(s: super::Satz, mib: u64) -> Resultat<String> {

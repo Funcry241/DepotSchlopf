@@ -1,0 +1,112 @@
+//! Nur bestätigte TENTAKEL-Läufe dürfen den regulären Startabstand verkürzen.
+use std::time::{Duration, Instant};
+
+pub(super) const KURZ: Duration = Duration::from_secs(20);
+
+// Die beiden letzten erfolgreich gespeicherten Pakete müssen mit Reserve
+// in das kurze Fenster passen. Ein Fehler oder Modellwechsel löscht die Probe.
+#[derive(Default)]
+pub(super) struct Folge {
+    vorher: Option<(usize, usize)>,
+    grenze: Option<(usize, usize, Instant)>,
+}
+
+impl Folge {
+    pub fn merken(&mut self, n: usize, bytes: usize, dauer: Duration) {
+        if dauer > Duration::from_secs(12) {
+            *self = Self::default();
+            return;
+        }
+        self.grenze = self
+            .vorher
+            .replace((n, bytes))
+            .map(|(alt, laenge)| (n.min(alt).min(3), bytes.min(laenge), Instant::now()));
+    }
+
+    pub fn kurz(&self, laufzeit: Duration) -> Option<(usize, usize)> {
+        let (n, bytes, seit) = self.grenze?;
+        (seit.elapsed() < Duration::from_secs(5)
+            && laufzeit.saturating_add(KURZ) < super::auftrag::FRIST)
+            .then_some((n, bytes))
+    }
+}
+
+// Abstand ab Start, mindestens fünf Minuten Ruhe nach Abschluss.
+// Eine längere vom Dienst gemeldete Budgetpause hat Vorrang.
+pub(super) fn abstand(
+    grund: &str,
+    gespeichert: usize,
+    reserve: u64,
+    dauer: Duration,
+    pause: Duration,
+) -> Option<i64> {
+    // Ein unplausibler Dienstwert darf keine dauerhafte Sperre schreiben.
+    if pause > Duration::from_secs(780) {
+        return None;
+    }
+    let minuten: i64 = match (grund, reserve) {
+        ("vorrang" | "gpubudget", 15..) => 10,
+        ("fertig" | "zeitfenster" | "grenze", 20..) if gespeichert > 0 => 10,
+        ("fertig" | "zeitfenster" | "grenze", 15..) if gespeichert > 0 => 15,
+        _ => return None,
+    };
+    let ruhe = pause.max(Duration::from_secs(300));
+    let bis = dauer.saturating_add(ruhe).as_millis().div_ceil(1000);
+    Some(minuten.saturating_mul(60).max(i64::try_from(bis).ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn nur_zwei_schnelle_warme_pakete_mit_restzeit() -> Result<(), &'static str> {
+        let s = Duration::from_secs;
+        let mut f = Folge::default();
+        assert_eq!(f.kurz(s(130)), None);
+        f.merken(10, 2500, s(12));
+        assert_eq!(f.kurz(s(130)), None);
+        f.merken(6, 3000, s(10));
+        assert_eq!(f.kurz(s(199)), Some((3, 2500)));
+        assert_eq!(f.kurz(s(200)), None);
+        f.merken(1, 200, s(13));
+        assert_eq!(f.kurz(s(145)), None);
+        f.merken(1, 100, s(1));
+        assert_eq!(f.kurz(s(150)), None);
+        f.merken(5, 2000, s(8));
+        assert_eq!(f.kurz(s(160)), Some((1, 100)));
+        f.grenze = Some((1, 100, Instant::now().checked_sub(s(6)).ok_or("Zeit")?));
+        assert_eq!(f.kurz(s(170)), None);
+        Ok(())
+    }
+
+    #[test]
+    fn startabstand_nach_spitze_und_abschluss() {
+        let s = Duration::from_secs;
+        let takt = |grund, n, reserve| abstand(grund, n, reserve, s(170), s(0));
+        assert_eq!(takt("zeitfenster", 5, 20), Some(600));
+        assert_eq!(takt("grenze", 5, 19), Some(900));
+        assert_eq!(takt("zeitfenster", 5, 15), Some(900));
+        assert_eq!(takt("zeitfenster", 5, 14), None);
+        assert_eq!(takt("zeitfenster", 0, 30), None);
+        assert_eq!(takt("vorrang", 0, 15), Some(600));
+        assert_eq!(abstand("gpubudget", 0, 25, s(90), Duration::MAX), None);
+        assert_eq!(
+            abstand("gpubudget", 0, 25, s(120), Duration::from_millis(560_001)),
+            Some(681)
+        );
+        assert_eq!(abstand("vorrang", 0, 25, s(500), s(0)), Some(800));
+        for grund in [
+            "abbau",
+            "abbruch",
+            "tentakel",
+            "gpuwechsel",
+            "temperatur",
+            "kuehlpause",
+            "gpufrist",
+            "gpuvorrang",
+            "ablage",
+        ] {
+            assert_eq!(takt(grund, 20, 30), None, "{grund}");
+        }
+    }
+}
