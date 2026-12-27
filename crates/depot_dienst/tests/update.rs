@@ -1936,6 +1936,31 @@ function kanalpaar(response,url='/teil/live') {
     u==='/teil/takt'?reply(health()+'<i data-version="1-1-1"></i>'):response()});
   return {b,quellen};
 }
+test('TENTAKEL wechselt per Ereignis ohne Panelabruf und behält die offene Klappe',async()=>{
+  const {b,quellen}=kanalpaar(()=>reply(health()),'/teil/statuspanel?profil=papier');
+  await b.advance(0);
+  const wert={},glas={},kurz={};
+  const lampe={open:true,querySelector:s=>s==='.statuslampe-wert'?wert:null};
+  const klein={querySelector:s=>s==='.glas'?glas:s==='span'?kurz:null};
+  const id=b.document.getElementById,alle=b.document.querySelectorAll;
+  b.document.getElementById=n=>n==='statuslampe-tentakel'?lampe:id(n);
+  b.document.querySelectorAll=s=>s==='.tentakel'?[klein]:alle(s);
+  const anzahl=b.requests.length;
+  for(const [farbe,text,klasse] of [
+    ['gut','Bereit','gut'],['grau','Zuletzt bereit','neutral'],
+    ['bernstein','Wartet auf GPU','wartet'],['blau','Rechnet','blau'],
+    ['rot','Auftrag ungeklärt','fehler'],['rot','Nicht verfügbar','fehler'],
+    ['bernstein','Schließt ab','wartet'],['grau','Aus','neutral']]){
+    quellen[0].onmessage({data:health()+'<i data-version="1-1-1" data-gpu="'+farbe+'|'+text+'"></i>'});
+    await b.advance(0);
+    assert.equal(lampe.className,'statuslampe statuslampe--'+klasse);
+    assert.equal(wert.textContent,text);
+    assert.equal(glas.className,'glas '+farbe);
+    assert.equal(kurz.textContent,text);
+    assert.equal(lampe.open,true);
+    assert.equal(b.requests.length,anzahl);
+  }
+});
 test('Ereignisse bündeln, alte Seiten verwerfen, bei Abbruch wieder abfragen',async()=>{
   let nr=0;
   const {b,quellen}=kanalpaar(()=>reply(health()+String(++nr)));
@@ -2888,7 +2913,7 @@ test('Echtstand und Aufgaben verbergen bei fehlendem Abruf die vorherige Entwarn
 test('Statuslampen verwerfen unbestätigte Antworten und wiederholen den Abruf bei gleicher Version',async()=>{
   for(const [index,profil] of ['papier','echt','gemeinsam'].entries()){
     const url='/teil/statuspanel?profil='+profil;
-    const ids=profil==='gemeinsam'?['papier','echt','nothalt']:['broker','abgleich','halt','kaeufe','freigabe'];
+    const ids=profil==='gemeinsam'?['papier','echt','nothalt','tentakel']:['broker','abgleich','halt','kaeufe','freigabe','tentakel'];
     const panel=wert=>'<div class="statuspanel-lampen">'+ids.map(id=>
       '<div class="statuspanel-gruppe"><details id="statuslampe-'+id+'" class="statuslampe statuslampe--wartet">'+
       '<summary id="statuslampe-'+id+'-schalter"><span class="statuslampe-wert">'+wert+'</span></summary>'+
@@ -3324,6 +3349,24 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       }
       return true;
     }
+    function instrumenteStabil(feld){
+      const namen=['Broker','Abgleich','Halt','Käufe','Freigabe','TENTAKEL'];
+      feld.innerHTML='<section class="statuspanel"><div class="signal" data-signalart=""><button>Signalton</button></div>'+
+        '<div class="statuspanel-lampen">'+namen.map(name=>'<div class="statuspanel-gruppe"><details class="statuslampe" id="statuslampe-'+name.toLowerCase()+'">'+
+          '<summary><span class="statuslampe-name">'+name+'</span><span class="statuslampe-wert">Bereit</span></summary></details></div>').join('')+
+        '</div></section><button>Weiter</button>';
+      const lampen=feld.querySelectorAll('.statuslampe');
+      const messen=()=>feld.lastElementChild.getBoundingClientRect().top;
+      const start=messen();
+      for(const wert of ['Zuletzt bereit','Wartet auf GPU','Auftrag ungeklärt','Bereit']){
+        lampen[5].querySelector('.statuslampe-wert').textContent=wert;
+        if(Math.abs(messen()-start)>1 || feld.scrollWidth>feld.clientWidth+1 ||
+          (feld.clientWidth>=1200 && lampen[0].offsetTop!==lampen[5].offsetTop)){
+          document.title='TENTAKEL bei '+feld.style.width;return false;
+        }
+      }
+      return true;
+    }
     function anzeigenStabil(){
       const feld=document.createElement('div');
       feld.style.cssText='position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;container-type:inline-size';
@@ -3357,7 +3400,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       try{
         for(const breite of [320,390,576,740,1024,1440]){
           feld.style.width=breite+'px';
-          if(!aufgabenStabil(feld) || !aufgabenseiteStabil(feld))return false;
+          if(!aufgabenStabil(feld) || !aufgabenseiteStabil(feld) || !instrumenteStabil(feld))return false;
           for(const [name,html,kurz,lang] of faelle){
             feld.innerHTML=html+'<button type="button">Weiter</button>';
             const text=feld.querySelector('[data-text]');

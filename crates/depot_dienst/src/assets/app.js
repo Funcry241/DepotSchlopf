@@ -1016,6 +1016,26 @@ let pflanzenSchalten = null;
       if (!laeuft) { planeTakt(0); }
     };
   }
+  // TENTAKEL meldet sich auch ohne neue Version des Statuspanels.
+  function zeigeTentakel(t) {
+    const gpu = /data-gpu="(grau|gut|bernstein|blau|rot)\|([^"]+)"/.exec(t);
+    if (!gpu) { return; }
+    const [, farbe, wert] = gpu;
+    const lampe = document.getElementById("statuslampe-tentakel");
+    const anzeige = lampe?.querySelector(".statuslampe-wert");
+    if (anzeige) {
+      const licht = {grau:"neutral", gut:"gut", bernstein:"wartet", blau:"blau", rot:"fehler"};
+      const klasse = "statuslampe statuslampe--" + licht[farbe];
+      if (lampe.className !== klasse) { lampe.className = klasse; }
+      if (anzeige.textContent !== wert) { anzeige.textContent = wert; }
+    }
+    document.querySelectorAll(".tentakel").forEach(feld => {
+      const licht = feld.querySelector(".glas");
+      const text = feld.querySelector("span");
+      if (licht && licht.className !== "glas " + farbe) { licht.className = "glas " + farbe; }
+      if (text && text.textContent !== wert) { text.textContent = wert; }
+    });
+  }
   async function verbindung() {
     var g = generation;
     var fehler = false;
@@ -1040,17 +1060,6 @@ let pflanzenSchalten = null;
       // Ältere Rückfallstände kennen nur data-start; sie bleiben erreichbar.
       if (t.indexOf('data-update-laeuft="ja"') !== -1 && updateErwartetSeit === null) {
         updateErwartetSeit = Date.now();
-      }
-      const gpu = /data-gpu="(grau|gut|bernstein|blau|rot)\|([^"]+)"/.exec(t);
-      if (gpu) {
-        document.querySelectorAll(".tentakel").forEach(feld => {
-          const licht = feld.querySelector(".glas");
-          const text = feld.querySelector("span");
-          if (licht && text && text.textContent !== gpu[2]) {
-            licht.className = "glas " + gpu[1];
-            text.textContent = gpu[2];
-          }
-        });
       }
       pflanzenSchalten?.(t.includes('data-pflanzen="an"'));
       var bereit = t.indexOf('data-bereit="nein"') === -1;
@@ -1098,6 +1107,7 @@ let pflanzenSchalten = null;
         }
       } else {
         start = neu;
+        zeigeTentakel(t);
         if (!banner.hidden) { banner.hidden = true; }
         if (mitTakt) {
           var v = /data-version="([0-9]+)-([0-9]+)-([0-9]+)"/.exec(t);

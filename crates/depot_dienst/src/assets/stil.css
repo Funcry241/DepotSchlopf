@@ -227,7 +227,16 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 }
 
 .statuspanel{--panel-schrift:#efe6d3;--panel-leise:#d3cab8;--panel-fokus:#ffda8b;padding:0;margin:16px 0 0;border:none;background:none}
-.statuspanel-lampen,.gatewaypaar,.einsatz{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:8px;list-style:none;padding:0;margin:0}
+.statuspanel-lampen,.gatewaypaar,.einsatz{display:grid;gap:8px;list-style:none;padding:0;margin:0}
+.gatewaypaar,.einsatz{grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr))}
+/* Ganze Reihen mit sechs Bereichs- oder vier gemeinsamen Instrumenten. */
+.statuspanel-lampen{grid-template-columns:repeat(2,minmax(0,1fr))}
+.statuspanel-lampen:not(:has(details[open],.statusklappe)) .statuspanel-gruppe{display:grid}
+@container(min-width:39rem){.statuspanel-lampen:has(#statuslampe-broker){grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container(min-width:49rem){.statuspanel-lampen:has(#statuslampe-nothalt){grid-template-columns:repeat(4,minmax(0,1fr))}}
+@container(min-width:69rem){.statuspanel-lampen:has(#statuslampe-broker){grid-template-columns:repeat(6,minmax(0,1fr))}}
+@container(max-width:27rem){.statuspanel-lampen{grid-column:1/-1}}
+@container(max-width:18rem){.statuspanel-lampen{grid-template-columns:minmax(0,1fr)}}
 .tentakel{display:flex;align-items:center;gap:.6em;min-width:0;height:32px;white-space:nowrap;font-size:.875rem}
 .tentakel>span{overflow:hidden;text-overflow:ellipsis}
 .tentakel .glas.grau{filter:grayscale(1);opacity:.55}
@@ -262,7 +271,7 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 }
 .statuspanel .statuslampe > summary {
   position:relative;display:grid;justify-items:center;align-content:start;gap:4px;
-  padding:10px 16px;text-align:center;line-height:1.26;
+  padding:10px 8px;text-align:center;line-height:1.26;
 }
 .statuslampe-lichter{display:flex;gap:12px;margin:0 0 3px}
 .statuslampe-licht--gut{--rest:#46d36b1a}

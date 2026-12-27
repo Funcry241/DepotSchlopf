@@ -40,6 +40,18 @@ fn statuspanel_steht_vor_dem_menue_und_laesst_den_bereich_getrennt() -> Result<(
         let teil = get(&d, &teilpfad, zeit);
         assert!(teil.starts_with("HTTP/1.1 200"), "{teilpfad}");
         let gemeinsam = profil == "gemeinsam";
+        assert_eq!(
+            teil.matches(r#"class="statuspanel-gruppe""#).count(),
+            if gemeinsam { 4 } else { 6 }
+        );
+        assert_eq!(teil.matches(r#"id="statuslampe-tentakel""#).count(), 1);
+        let (_, letzte) = some(
+            teil.rsplit_once(r#"<div class="statuspanel-gruppe">"#),
+            "Instrument",
+        )?;
+        assert!(letzte.starts_with(r#"<details id="statuslampe-tentakel""#));
+        assert!(letzte.contains(r#"href="/einrichtung#tentakel""#));
+        assert!(!teil.contains(r#"class="tentakel""#));
         for id in [
             "statuslampe-papier",
             "statuslampe-echt",

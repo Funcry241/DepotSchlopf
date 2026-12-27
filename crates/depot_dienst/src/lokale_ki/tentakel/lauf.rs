@@ -93,7 +93,7 @@ impl Steuerung {
             return Err(FEHLER);
         }
         *ziel = Some(id);
-        self.zeige(Licht::Warten);
+        self.zeige(Licht::Reserviert);
         Ok(())
     }
     pub(crate) fn anmelden(&self, pid: Option<u32>) -> Resultat<()> {
@@ -193,7 +193,7 @@ impl Steuerung {
             return Err(FEHLER);
         }
         l.offen = false;
-        self.zeige(Licht::Warten);
+        self.zeige(Licht::Reserviert);
         Ok(())
     }
     pub(crate) fn beenden(&self, sicher: bool, gespeichert: bool) -> Resultat<Option<Duration>> {

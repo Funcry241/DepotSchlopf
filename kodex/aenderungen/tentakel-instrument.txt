@@ -1,0 +1,12 @@
+klasse: Funktion
+zweck: TENTAKEL als gemeinsames Instrument anzeigen und die letzte GPU-Bereitschaft neutral von Warnungen unterscheiden
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/lokale_ki/tentakel.rs
+crates/depot_dienst/src/lokale_ki/tentakel/lauf.rs
+crates/depot_dienst/src/lokale_ki/tentakel/tests.rs
+crates/depot_dienst/src/statuspanel.rs
+crates/depot_dienst/tests/dienst/bereichshalt.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs
