@@ -143,7 +143,7 @@ pub(super) fn sperren(root: &std::path::Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::{self, File};
+    use std::fs::{self, File, TryLockError};
     use std::process::{Command, Stdio};
 
     #[test]
@@ -159,10 +159,14 @@ mod tests {
 
     fn testprozess() -> io::Result<Command> {
         let mut c = Command::new(std::env::current_exe()?);
-        c.args(["--exact", "waechter::baufrist::tests::baukind"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        c.args([
+            "--exact",
+            "waechter::baufrist::tests::baukind",
+            "--nocapture",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit());
         Ok(c)
     }
 
@@ -179,35 +183,73 @@ mod tests {
             datei.lock()?;
             fs::write("bereit", b"ja")?;
             thread::sleep(Duration::from_secs(30));
+            fs::write("selbst_beendet", b"ja")?;
             drop(datei);
         }
         Ok(())
+    }
+
+    // Auf belasteten Windows-Rechnern müssen zwei Testprozesse anlaufen.
+    // Erst die tatsächlich gehaltene Sperre macht den Abbruchtest aussagekräftig.
+    fn warte_auf_sperre(kind: &mut Child, ort: &std::path::Path) -> io::Result<File> {
+        let seit = Instant::now();
+        while !ort.join("bereit").try_exists()? {
+            if let Some(status) = kind.try_wait()? {
+                return Err(io::Error::other(format!(
+                    "Baukind vor Bereitschaft beendet: {status}"
+                )));
+            }
+            if seit.elapsed() >= Duration::from_secs(60) {
+                return Err(io::Error::other("Baukind nach 60 s noch nicht bereit"));
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let datei = File::open(ort.join("sperre"))?;
+        match datei.try_lock() {
+            Err(TryLockError::WouldBlock) => Ok(datei),
+            Err(TryLockError::Error(e)) => Err(e),
+            Ok(()) => Err(io::Error::other("Bereitschaft ohne gehaltene Sperre")),
+        }
     }
 
     #[test]
     fn frist_beendet_bau_und_unter_windows_auch_den_enkel() -> io::Result<()> {
         let ort = std::env::temp_dir().join(crate::neues_token());
         fs::create_dir(&ort)?;
-        let mut frist = Baufrist::neu();
-        frist.dauer = Duration::from_millis(500);
-        let ergebnis = frist.ausfuehren(|| {
-            let mut kind = testprozess()?
-                .current_dir(&ort)
-                .env("DEPOT_P7_FRISTTEST", "bau")
-                .spawn()?;
-            let seit = Instant::now();
-            while !ort.join("bereit").exists() && seit.elapsed() < Duration::from_secs(10) {
-                if kind.try_wait()?.is_some() {
-                    break;
+        let mut kind = testprozess()?
+            .current_dir(&ort)
+            .env("DEPOT_P7_FRISTTEST", "bau")
+            .spawn()?;
+        let datei = match warte_auf_sperre(&mut kind, &ort) {
+            Ok(datei) => datei,
+            Err(e) => {
+                if abbrechen(&mut kind) {
+                    let _ = fs::remove_dir_all(&ort);
                 }
-                thread::sleep(Duration::from_millis(10));
+                return Err(e);
             }
-            Ok(kind)
+        };
+        let mut frist = Baufrist::neu();
+        frist.testdauer(Duration::from_millis(500));
+        let mut bereit = Some(kind);
+        let ergebnis = frist.ausfuehren(|| {
+            bereit
+                .take()
+                .ok_or_else(|| io::Error::other("Baukind zweimal angefordert"))
         });
+        if let Some(mut kind) = bereit {
+            abbrechen(&mut kind);
+            return Err(io::Error::other(
+                "Frist vor Übergabe des Baukindes abgelaufen",
+            ));
+        }
         assert!(ergebnis.is_err_and(|e| e.kind() == io::ErrorKind::TimedOut));
-        assert!(frist.bereinigen && ort.join("bereit").exists());
-        let datei = File::open(ort.join("sperre"))?;
+        assert!(frist.bereinigen, "Abbruch des Prozessbaums nicht bestätigt");
         datei.try_lock().map_err(io::Error::from)?;
+        assert!(
+            !ort.join("selbst_beendet").try_exists()?,
+            "Sperre nur durch reguläres Ende frei"
+        );
         drop(datei);
         fs::remove_dir_all(ort)
     }
