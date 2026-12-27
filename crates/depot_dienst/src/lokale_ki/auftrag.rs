@@ -42,6 +42,7 @@ struct Verlauf {
     erfolgreich: usize,
     sparsam: bool,
     grund: &'static str,
+    diagnose: &'static str,
     vor_abbau: Option<&'static str>,
     gpu_pause: Option<Duration>,
     kurz_belege: usize,
@@ -143,11 +144,11 @@ impl Auftrag {
             },
         ) = ollama::Server::vorbereiten(start, klasse, &self.abbruch, &versionen, uhr)?;
         if !aufraeumen(&aktiver_start, &self.daten) {
-            server.stoppen()?;
+            server.stoppen().map_err(|_| "abbau")?;
             return Err("entladung");
         }
         if speicher::modell_notieren(&self.daten, &alias).is_err() {
-            server.stoppen()?;
+            server.stoppen().map_err(|_| "abbau")?;
             return Err("ablage");
         }
         self.start = aktiver_start;
@@ -294,6 +295,7 @@ impl Auftrag {
             erfolgreich: 0,
             sparsam: self.steuerung.sparsam,
             grund: "fertig",
+            diagnose: "",
             vor_abbau: None,
             gpu_pause: None,
             kurz_belege: 0,
@@ -380,7 +382,8 @@ impl Auftrag {
                 let entladen =
                     !self.abbruch.load(Ordering::Acquire) && aufraeumen(&self.start, &self.daten);
                 let beendet = server.stoppen();
-                if beendet.is_err() {
+                if let Err(code) = beendet {
+                    v.diagnose = code;
                     if !matches!(v.grund, "fertig" | "grenze" | "zeitfenster" | "abbau") {
                         v.vor_abbau = Some(v.grund);
                     }
@@ -483,8 +486,9 @@ impl Auftrag {
         } else {
             String::new()
         };
+        let diagnose = v.diagnose;
         let text = format!(
-            "{ursache}{} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{zusatz}{fehler}{hinweis}",
+            "{ursache}{}{diagnose} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{zusatz}{fehler}{hinweis}",
             fehlertext(grund),
             a.schritt,
             v.erfolgreich,

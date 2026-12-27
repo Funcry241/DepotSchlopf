@@ -276,7 +276,11 @@ pub(super) fn lauf(daten: &Path, args: &[String]) -> std::process::ExitCode {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(code) => {
                 let _ = writeln!(std::io::stdout().lock(), "{{\"fehler\":\"{code}\"}}");
-                std::process::ExitCode::FAILURE
+                match code {
+                    "offline" => std::process::ExitCode::from(41),
+                    "abbau" => std::process::ExitCode::from(42),
+                    _ => std::process::ExitCode::FAILURE,
+                }
             }
         };
     }

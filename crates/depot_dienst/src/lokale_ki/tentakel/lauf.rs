@@ -203,7 +203,14 @@ impl Steuerung {
         };
         self.zeige(Licht::Offen);
         if !sicher {
-            return Err(FEHLER);
+            // Der Aufseher hat keinen Erfolg bestätigt. Zuerst die Arbeitspipe
+            // schließen. Nur die unabhängige Dienstwache darf den Baum freigeben.
+            let marker = format!("{} {} {} 3", l.c, l.a, l.leitung.sitzung);
+            drop(l);
+            if self.lesen("gpu-offen")?.as_ref() != Some(&marker) || !self.klaeren()? {
+                return Err(FEHLER);
+            }
+            return Ok(None);
         }
         let ende = if gespeichert { 2 } else { 0 };
         let s = l.leitung.sitzung;

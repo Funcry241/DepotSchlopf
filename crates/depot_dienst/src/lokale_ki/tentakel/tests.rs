@@ -343,3 +343,40 @@ fn kurze_folge_nur_mit_zusage_und_budgetpause_nach_abschluss() -> Resultat<()> {
     }
     Ok(())
 }
+
+#[test]
+fn ohne_aufseher_sofort_nur_bestaetigten_abbruch_nachmelden() -> Resultat<()> {
+    for bestaetigt in [false, true] {
+        let ort = std::env::temp_dir().join(crate::neues_token());
+        let mut t = probe(&ort)?;
+        t.reservieren(7168, &mut None)?;
+        t.anmelden(Some(77))?;
+        let marker = t.lesen("gpu-offen")?.ok_or(FEHLER)?;
+        let ids = marker
+            .split_whitespace()
+            .map(str::parse::<u64>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| FEHLER)?;
+        let &[c, a, s, 3] = ids.as_slice() else {
+            return Err(FEHLER);
+        };
+        let status = [20, c, a, 0, 0, 0, 0, 0];
+        PLAN.with_borrow_mut(|p| {
+            if bestaetigt {
+                p.extend([
+                    (status, OFFEN),
+                    ([26, c, a, 0, s, 0, 0, 0], [0; 8]),
+                    (status, FREI),
+                ]);
+            } else {
+                p.push_back((status, [0, 4, 6, 5000, 6, 0, 2, 2]));
+            }
+        });
+        t.verbinden = geplant;
+        assert_eq!(t.beenden(false, true).is_ok(), bestaetigt);
+        assert_eq!(t.lesen("gpu-offen")?, (!bestaetigt).then_some(marker));
+        PLAN.with_borrow(|p| assert!(p.is_empty()));
+        std::fs::remove_dir_all(ort).map_err(|_| FEHLER)?;
+    }
+    Ok(())
+}
