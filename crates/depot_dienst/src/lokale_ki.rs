@@ -75,7 +75,18 @@ fn fehlertext(code: &str) -> &'static str {
         "tentakel" => {
             "GPUSchlopf nicht verfügbar oder Auftrag ungeklärt. TENTAKEL in den Einstellungen prüfen."
         }
-        "gpuwarte" => "Keine weitere GPU-Zusage. Offene Belege folgen im nächsten Lauf.",
+        "gpuwechsel" => "TENTAKEL umgeschaltet. Kein weiterer Rechenschritt in diesem Lauf.",
+        "gpubelegt" => "GPU oder Modell belegt. Offene Belege folgen im nächsten Lauf.",
+        "gpubudget" => {
+            "GPUSchlopf meldet eine Budgetpause. Für den nächsten Schritt steht zu wenig Rechenzeit zur Verfügung."
+        }
+        "gpuvorrang" => "GPUSchlopf sperrt den Schritt wegen Vorrang, Kühlung oder Gerätezustand.",
+        "gpufrist" => {
+            "Das GPU-Zeitfenster endete vor der Antwort. Offene Belege bleiben vorgemerkt."
+        }
+        "gpureserve" => {
+            "Temperaturreserve zu klein. Erst bei höchstens 60 °C und ausreichender Reserve startet der nächste Schritt."
+        }
         "startfrist" => {
             "Zeitgrenze bei der Vorbereitung der lokalen KI erreicht. Die Belege bleiben vorgemerkt."
         }
