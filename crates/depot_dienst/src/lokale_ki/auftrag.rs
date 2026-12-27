@@ -191,6 +191,7 @@ impl Auftrag {
         let mut breite = if v.sparsam { SPARSAM_PAKET } else { JE_PAKET };
         let mut transport_wiederholt = false;
         let mut folge = tempo::Folge::default();
+        let mut lernfrage = self.vorlage.lernfrage.as_ref();
         for index in 0..PAKETE {
             if v.bearbeitet == self.vorlage.offen.len() {
                 return;
@@ -263,6 +264,16 @@ impl Auftrag {
                         }
                         breite = anpassen(breite, n, beginn.elapsed(), v.sparsam);
                         v.erfolgreich = v.erfolgreich.saturating_add(n);
+                        if !v.sparsam
+                            && self.gross
+                            && !kurz
+                            && let Some(frage) = lernfrage.take()
+                            && start.elapsed().saturating_add(Duration::from_secs(30))
+                                < PAKETSTART_BIS
+                        {
+                            self.schritt("Papierentscheidungen prüfen");
+                            let _ = super::papierlernen::fragen(self, frage, Instant::now());
+                        }
                     }
                 }
                 Err(e) => {
@@ -446,7 +457,7 @@ impl Auftrag {
         }
         a.betrieb = Betrieb::Ruhe;
         let rest = self.vorlage.offen.len().saturating_sub(v.bearbeitet);
-        if rest == 0 && grund == "fertig" && !muster_fehler {
+        if rest == 0 && grund == "fertig" && !muster_fehler && self.vorlage.lernfrage.is_none() {
             a.leer = self.vorlage.stand;
         }
         let modell = if grund == "abbau" {

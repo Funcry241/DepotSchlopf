@@ -1,0 +1,29 @@
+# Qwen und die Papierentscheidungen
+
+Unter NeuroSchlopf im Bereich „Lokale Analysen“ zeigt „Papierentscheidungen · Qwen und entgangene Käufe“ den Stand der letzten Journalprüfung. Der lokale Vollbericht liegt in `daten/lokale-ki/papierlernen.txt`. Bei wenigen Entscheidungen bleiben Ergebnisse offen. Das Programm ändert weder Handelsregeln noch Beratertexte oder Freigaben.
+
+## Erfassung und Blindprüfung (Q1 und Q2)
+
+Die Auswertung liest abgeschlossene Beratungsläufe aus dem Papierjournal. Sie trennt Erstmeinungen, dokumentierte Abstimmung, Positionsvorschläge und tatsächliche Papierorders. Die Auftragsnummer, der Anlass, der Status und die gefüllte Menge gehören zur Order. Mehrtägige Füllungen erhalten keine einzige erfundene Ausführungszeit. Ein Topf kennzeichnet die Zuordnung und beweist keine alleinige Urheberschaft.
+
+Nur zu dokumentierten Vorschlägen entsteht eine Blindfrage. Sie enthält die ursprünglichen Annahmen, soweit belegt, sowie bis zu fünf frühere Schlusskurse, die bereits vor dem Entscheidungstag vorlagen. Die Kaufthese kann Auslöser, Widerlegung, Quelle und Erwartungen über fünf und 60 Handelstage enthalten. Ein Haltebeleg ohne Begründung bleibt entsprechend schwach. Keine nachträgliche Ergänzung aus dem Ausgang der Entscheidung. Die Software übermittelt keine gesonderten Angaben zu Berater, Datum, ISIN, späterem Veto, Füllung oder Ergebnis. Freitext kann Namen enthalten und das Modell kann historische Ereignisse kennen. Deshalb zählen rückwirkende Urteile ausschließlich zur Erkundung.
+
+Ein regulärer Lauf mit großem Modell kann nach dem ersten erfolgreich gespeicherten Standardpaket eine Frage stellen. Es müssen noch mehr als 30 Sekunden bis zur letzten regulären Paketstartzeit bleiben. Die Frage hat höchstens 30 Sekunden einschließlich Modellprüfung. Der vorhandene Rechenweg beachtet TENTAKEL, Temperatur und Abbruch. Kein eigener Modellstart, kein zusätzlicher externer KI-Aufruf. Bei dauerhaft kurzen Fenstern oder ohne neue Belege können Fragen offen bleiben. Der nächste Journalabruf berücksichtigt gespeicherte Antworten. Die Dateien `q-*.txt` enthalten Zeit, Modellabdruck, geprüften Code und eine an Fall und Frage gebundene Prüfsumme. Sie dienen zur Erkennung von Beschädigungen und sind kein manipulationssicheres Archiv.
+
+## Alternativen und Rückblick (Q3 und Q4)
+
+* Kaufideen und übermittelte Kauforders an Xetra werden ab dem ersten erreichbaren Schluss und mit 1, 3 oder 5 Handelstagen Verzögerung modelliert. Alle Varianten enden am 20. Handelstag nach dem ersten möglichen Einstieg. Stückzahl und Limit bleiben fest. Das Budget umfasst den Kauf zum Limit einschließlich Gebühr. Restgeld bleibt bar. Der Vergleich mit EUNL verwendet dasselbe Budget ab dem ersten möglichen Einstieg. 100 Basispunkte entsprechen einem Prozentpunkt.
+* Positionsvorschläge werden nach 5, 20 und 60 Handelstagen gegen die Gegenentscheidung geprüft. Für ausgeführte Verkäufe vergleicht der Bericht den Nettoerlös in bar und die EUNL-Wiederanlage ab Valuta mit dem Halten der verkauften Stücke. Die Beträge stehen in Cent. Für ausgeführte Käufe wird das Ergebnis gegen Bargeld auf Basis des bezahlten Betrags ausgewiesen.
+* Eine verfallene ungefüllte Kauforder bekommt zusätzlich eine Modellrechnung ohne Limit. Ein Veto setzt eine dokumentierte Gegenphase voraus. Der Vergleich weist entgangene Gewinne und vermiedene Verluste gleichberechtigt aus. Diese Sichtweisen dürfen nicht zu einem Portfoliogewinn addiert werden.
+* Bei einer belegten Erstmeinung ohne positives Ziel wird jeder Xetra-Wert der festen Vergleichsliste einzeln mit hypothetischen 1.000 Euro ab dem nächsten Handelstag geprüft. Die 1.000 Euro gelten auch für die limitfreie Gegenprobe. Der Korbmittelwert setzt vollständige Ergebnisse voraus. Die Rechnung beschreibt das Marktangebot. Sie beweist weder einen bewusst abgelehnten Kauf noch verfügbare Liquidität oder die Zulässigkeit des Kaufs.
+* Modellgeschäfte berücksichtigen Spread und Gebühren. Fehlende Kurse, noch offene Fristen und nicht berechenbare Kapitalwechsel ergeben keinen Nullertrag. Kursergebnisse sind keine steuerliche Gesamtrendite. Erst nach einem bewertbaren 20-Tage-Vergleich kann Qwen das Blindurteil und die Modellrechnung gemeinsam einordnen. Ein Fehlercode bleibt eine Hypothese.
+
+## Wirksamkeit (Q5 bis Q8)
+
+Die vorhandene L1-Auswertung trennt Maus, Dachs, Abstimmung und Veto. L1 verwendet den EUNL-Kurs als Referenz. Die separaten Einstiegsvarianten modellieren auch beim ETF Handelskosten. Abgerechnete KI-Kosten und offene Reservierungen stehen je Berater für das gesamte Papierjournal separat im Bericht. Die beiden verglichenen Entscheidungsvarianten nutzen dieselbe bereits bezahlte Beratung. Lokaler Stromverbrauch ist nicht eingepreist.
+
+Für jeden Urteilstyp zählt der Mittelwert je Entscheidungstag. Die explorativen 95-Prozent-Intervalle beruhen auf 1.000 Blockstichproben zu 20 Beobachtungstagen. Sie liefern keine automatischen Regeln.
+
+Eine einzige vorab festgelegte Frage steuert den Papierhinweis. Hätte der Verzicht auf gemeinsam vorgeschlagene Käufe bei einem vor dem ersten erreichbaren Schluss protokollierten Widerspruch gegenüber dem unveränderten Kauf nach 20 Tagen geholfen? Bei allen anderen rechtzeitigen Urteilen beträgt die Differenz null. Verspätete oder fehlende Urteile und nicht bewertbare Käufe sind ausgeschlossen. Das Ergebnis gilt nur für die bewertbare Teilmenge. Ein Modellwechsel in dieser Stichprobe sperrt den Hinweis.
+
+Die ersten 80 bewertbaren Tage bilden die Entwicklungsgruppe. Nach 45 Kalendertagen Abstand folgen die ersten 80 weiteren Tage als Prüfgruppe. Beide Gruppen brauchen jeweils mindestens 20 Tage mit einer Differenz und eine positive untere Intervallgrenze. Diese bewusst gewählten Forschungsschwellen sind keine Gewinnzusage. Nur dann erscheint ein fest formulierter Prüfhinweis für die Papierberatung im Bericht. Es gibt keinen Rückkanal in die Ordererzeugung.

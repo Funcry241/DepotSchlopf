@@ -26,8 +26,8 @@ pub struct Positionsthese {
     pub topf: TopfId,
     pub isin: Isin,
     pub richtung: Richtung,
-    lauf: usize,
-    stueck: u64,
+    pub(super) lauf: usize,
+    pub(super) stueck: u64,
     bereit: Zeitpunkt,
 }
 

@@ -51,6 +51,7 @@ pub(super) fn vorschau(daten: &Path, jetzt: Zeitpunkt) -> Result<Vorschau, &'sta
                 Datenstand::neu(abdruck, jetzt)
             };
             Vorschau {
+                lernfrage: super::papierlernen::plan(daten, stand, jetzt),
                 muster: super::muster::offen(daten, stand, jetzt),
                 offen: belege::offen(stand, jetzt, &erledigt),
                 stand: stand_bekannt,

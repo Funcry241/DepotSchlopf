@@ -15,6 +15,7 @@ pub mod marktphase;
 pub mod positionen;
 pub mod quellen;
 pub mod quellengewinn;
+pub mod qwen;
 pub mod selbstlernen;
 pub mod verkauf;
 use crate::schattenkandidaten::{
