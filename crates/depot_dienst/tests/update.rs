@@ -1562,11 +1562,16 @@ fn optimierter_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String>
         "depot_auftrag",
     ] {
         assert!(ziel.join(format!("{name}{endung}")).is_file());
-        assert!(meldungen.lines().any(|zeile| {
-            zeile.contains(&format!("\"name\":\"{name}\""))
-                && zeile.contains("\"opt_level\":\"3\"")
-                && zeile.contains("\"overflow_checks\":true")
-        }));
+        // Mehrere Bibliotheken heißen genauso wie das zugehörige Programm.
+        assert!(
+            meldungen.lines().any(|zeile| {
+                zeile.contains("\"kind\":[\"bin\"]")
+                    && zeile.contains(&format!("\"name\":\"{name}\""))
+                    && zeile.contains("\"opt_level\":\"3\"")
+                    && zeile.contains("\"overflow_checks\":true")
+            }),
+            "Optimierung oder Überlaufprüfung fehlt bei {name}"
+        );
     }
     Ok(())
 }
