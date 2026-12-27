@@ -564,28 +564,49 @@ fn gleiche_frage(a: &NeuroFrage, b: &NeuroFrage) -> bool {
             }
 }
 
-fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand, paar: Option<&NeuroFrage>) {
-    let f = &a.frage;
-    let urheber = crate::gespraeche::name(kurz(f.thesen_wer));
-    let antwortet = if paar.is_some() {
+fn anzeige_frage(html: &mut String, f: &NeuroFrage, beide: bool) {
+    let empfaenger = if beide {
         "Dachs und Maus"
     } else {
         crate::gespraeche::name(kurz(f.wer))
     };
-    let runde = if f.id.runde() == NeuroRunde::Erstfrage {
-        if f.ist_vorpruefung() {
-            "Vorprüfung"
-        } else {
-            "Frage"
-        }
+    // Den Prüfauftrag sinngemäß zeigen. Nur bei historischen Belegen ist
+    // „kein Bezug“ eine eigene Antwortmöglichkeit.
+    let (art, frage) = if f.ist_vorpruefung() {
+        (
+            "Vorprüfung",
+            "Stärkt oder schwächt dieser Beleg die These, lässt er sie offen oder hat er keinen Bezug dazu?",
+        )
     } else {
-        "Rückfrage"
+        (
+            "Neuer Beleg",
+            "Stärkt oder schwächt der neue Beleg die These oder lässt er sie offen?",
+        )
     };
+    if let Some(nachfrage) = &f.nachfrage {
+        let _ = write!(
+            html,
+            "<h4>NeuroSchlopf · Rückfrage an {empfaenger} · {art} · {}</h4><p>{}</p>",
+            f.isin,
+            maskiere(nachfrage)
+        );
+    } else {
+        let _ = write!(
+            html,
+            "<h4>Frage von NeuroSchlopf an {empfaenger} · {art} · {}</h4><p>{frage}</p>",
+            f.isin
+        );
+    }
+}
+
+fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand, paar: Option<&NeuroFrage>) {
+    let f = &a.frage;
+    let urheber = crate::gespraeche::name(kurz(f.thesen_wer));
+    html.push_str("<article>");
+    anzeige_frage(html, f, paar.is_some());
     let _ = write!(
         html,
-        "<article><h4>{runde} an {antwortet} · {}</h4>\
-         <p>These von {urheber} vom {}. {}</p>",
-        f.isin,
+        "<p><strong>Ursprüngliche These von {urheber} vom {}</strong> · {}</p>",
         datum_text(f.these_vom),
         maskiere(&f.these),
     );
@@ -604,9 +625,6 @@ fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand, paar: Option<&Neur
         maskiere(&f.quelle),
         maskiere(&f.jetzt)
     );
-    if let Some(nachfrage) = &f.nachfrage {
-        let _ = write!(html, "<p>{}</p>", maskiere(nachfrage));
-    }
     if let Some(b) = paar {
         let urteil = |frage: &NeuroFrage| {
             ki.neurofragen()
@@ -614,6 +632,7 @@ fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand, paar: Option<&Neur
                 .find(|v| v.id == frage.id && v.wer == frage.wer)
                 .and_then(|v| ki.neuroergebnis(v.buchung))
                 .and_then(|e| e.urteil.as_ref())
+                .filter(|u| u.nachfrage.is_none())
                 .map(|u| u.wert)
         };
         if let (Some(x), Some(y)) = (urteil(f), urteil(b))
@@ -629,11 +648,7 @@ fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand, paar: Option<&Neur
         paar.sort_by_key(|frage| frage.wer);
         html.push_str("<div class=\"ki-dialog\">");
         for frage in paar {
-            let _ = write!(
-                html,
-                "<div><strong>{}</strong>",
-                crate::gespraeche::name(kurz(frage.wer))
-            );
+            html.push_str("<div>");
             anzeige_antwort(html, frage, ki);
             html.push_str("</div>");
         }
@@ -649,32 +664,40 @@ fn anzeige_antwort(html: &mut String, f: &NeuroFrage, ki: &KiStand) {
         .neurofragen()
         .iter()
         .find(|v| v.id == f.id && v.wer == f.wer);
-    match versuch.and_then(|v| ki.neuroergebnis(v.buchung)) {
-        Some(e) => {
-            if let Some(urteil) = &e.urteil {
-                let bewertung = bewertungstext(urteil.wert);
-                let typ = if f.ist_vorpruefung() {
-                    "Einzelbewertung"
-                } else {
-                    "KI-Bewertung"
-                };
-                let _ = write!(
-                    html,
-                    "<p><strong>{typ} · {bewertung}</strong> · {}</p>",
-                    maskiere(&urteil.begruendung)
-                );
-            } else if let Some(grund) = &e.fehler {
-                let _ = write!(
-                    html,
-                    "<p>Keine verwertbare Bewertung · {}</p>",
-                    maskiere(grund)
-                );
-            }
+    let name = crate::gespraeche::name(kurz(f.wer));
+    let ergebnis = versuch.and_then(|v| ki.neuroergebnis(v.buchung));
+    if let Some(urteil) = ergebnis.and_then(|e| e.urteil.as_ref()) {
+        let typ = if urteil.nachfrage.is_some() {
+            "Vorläufige Antwort"
+        } else {
+            "Antwort"
+        };
+        let _ = write!(
+            html,
+            "<strong>{typ} von {name} · {}</strong><p>{}</p>",
+            bewertungstext(urteil.wert),
+            maskiere(&urteil.begruendung)
+        );
+        if let Some(text) = &urteil.nachfrage {
+            let _ = write!(
+                html,
+                "<p><strong>{name} fragt nach</strong> · {}</p>",
+                maskiere(text)
+            );
         }
-        None if versuch.is_some() => {
-            html.push_str("<p>Aufruf reserviert · Urteil noch nicht im Journal belegt.</p>");
-        }
-        None => html.push_str("<p>Keine Übermittlung belegt.</p>"),
+        return;
+    }
+    let _ = write!(html, "<strong>Status für {name}</strong>");
+    if let Some(grund) = ergebnis.and_then(|e| e.fehler.as_deref()) {
+        let _ = write!(
+            html,
+            "<p>Keine verwertbare Bewertung · {}</p>",
+            maskiere(grund)
+        );
+    } else if versuch.is_some() {
+        html.push_str("<p>Aufruf reserviert · Urteil noch nicht im Journal belegt.</p>");
+    } else {
+        html.push_str("<p>Keine Übermittlung belegt.</p>");
     }
 }
 
@@ -712,14 +735,13 @@ fn anzeige_vorpruefung(
     {
         let f = &a.frage;
         let urheber = crate::gespraeche::name(kurz(f.thesen_wer));
+        anzeige_frage(html, f, !weitere.is_empty());
         let _ = write!(
             html,
-            "<h4>Vorprüfung · {}</h4>\
-             <div class=\"ki-dialog\">\
-             <details open><summary>These von {urheber} vom {}</summary><p>{}</p></details>\
+            "<div class=\"ki-dialog\">\
+             <details open><summary>Ursprüngliche These von {urheber} vom {}</summary><p>{}</p></details>\
              <details open><summary>Historischer Beleg · J{} · {}</summary><p>{}</p></details>\
              </div>",
-            f.isin,
             datum_text(f.these_vom),
             maskiere(&f.these),
             f.beleg_zeile,
@@ -735,8 +757,7 @@ fn anzeige_vorpruefung(
         }
         html.push_str("<div class=\"ki-dialog\">");
         for auftrag in erste {
-            let name = crate::gespraeche::name(kurz(auftrag.frage.wer));
-            let _ = write!(html, "<article><strong>{name}</strong>");
+            html.push_str("<article>");
             anzeige_antwort(html, &auftrag.frage, ki);
             html.push_str("</article>");
         }
@@ -889,7 +910,10 @@ mod tests {
         let mut html = String::new();
         anzeige_auftraege(&mut html, &auftraege, &KiStand::default());
         assert_eq!(
-            html.matches("<h4>Vorprüfung · DE0007164600</h4>").count(),
+            html.matches(
+                "<h4>Frage von NeuroSchlopf an Dachs und Maus · Vorprüfung · DE0007164600</h4>"
+            )
+            .count(),
             BEFUNDE_MAX
         );
         assert_eq!(

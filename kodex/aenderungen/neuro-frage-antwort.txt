@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: In NeuroSchlopf Fragesteller, Empfänger, Prüfauftrag und zugehörige Antworten oder offene Zustände direkt zuordnen
+pfade:
+crates/depot_dienst/src/neuroauftraege.rs
+crates/depot_dienst/tests/dienst/belegpruefung.rs
