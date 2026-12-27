@@ -1,4 +1,4 @@
-//! Nur die letzten drei produktiven Papierläufe. Keine Hochrechnung aus Fehlern.
+//! Die letzten drei Papierläufe mit gespeicherten Auswertungen, unabhängig vom Laufabschluss.
 use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
@@ -52,26 +52,32 @@ pub(super) fn trend(werte: &[(Zeitpunkt, u64, u64, u64)]) -> String {
         werte.len()
     )
 }
+// Hundertstel pro Laufminute, ohne Gleitkomma. Die Leseprüfung schließt 0 ms aus.
+pub(super) fn rate(n: u64, ms: u64) -> String {
+    let ms = u128::from(ms);
+    let wert = u128::from(n)
+        .saturating_mul(6_000_000)
+        .saturating_add(ms / 2)
+        .checked_div(ms)
+        .unwrap_or_default();
+    if wert == 0 {
+        return "unter 0,01".into();
+    }
+    format!("{},{:02}", wert / 100, wert % 100)
+}
+
 pub(super) fn anzeigen(daten: &Path, html: &mut String) {
     let werte = lesen(daten);
-    let Some(&(zeit, n, rest, _)) = werte.first() else {
+    let Some(&(zeit, n, rest, ms)) = werte.first() else {
         return;
     };
     let (summe, dauer) = werte.iter().fold((0_u64, 0_u64), |(s, d), &(_, k, _, ms)| {
         (s.saturating_add(k), d.saturating_add(ms))
     });
-    let rate = summe
-        .saturating_mul(60_000)
-        .checked_div(dauer)
-        .unwrap_or_default();
-    let rate = if rate == 0 {
-        "unter 1".into()
-    } else {
-        rate.to_string()
-    };
+    let rate = rate(n, ms);
     let _ = write!(
         html,
-        "<p>Letzter Erfolg · {} · {n} ausgewertet · damals {rest} offen · {rate} Belege je Laufminute.",
+        "<p>Letzte Belegauswertung · {} · {n} Belege ausgewertet · {rate} Belege je Laufminute · damals {rest} offen.",
         depot_lage::zeit_text(zeit)
     );
     if werte.len() == 3 && rest > 0 {
@@ -81,7 +87,7 @@ pub(super) fn anzeigen(daten: &Path, html: &mut String) {
             .div_ceil(summe.saturating_mul(60_000));
         let _ = write!(
             html,
-            " Für diesen Rückstand geschätzt {laeufe} weitere Läufe · etwa {minuten} Minuten Arbeitszeit ohne Pausen und neue Meldungen."
+            " Schätzung aus 3 produktiven Läufen · {laeufe} weitere Läufe · etwa {minuten} Minuten Arbeitszeit ohne Pausen, Leerläufe und neue Meldungen."
         );
     }
     let _ = write!(html, " {}</p>", trend(&werte));
@@ -98,8 +104,34 @@ fn schaetzung_erst_nach_drei_laeufen() -> Result<(), String> {
         let mut html = String::new();
         anzeigen(&daten, &mut html);
         assert_eq!(html.contains("Rückstand unverändert"), i >= 2);
-        assert!(html.contains("10 Belege je Laufminute"));
+        assert!(html.contains("10,00 Belege je Laufminute"));
         assert_eq!(html.contains("3 weitere Läufe · etwa 3 Minuten"), i >= 3);
     }
+    std::fs::remove_dir_all(daten).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+#[test]
+fn letzte_rate_und_schaetzung_haben_getrennte_bezuege() -> Result<(), String> {
+    let daten = std::env::temp_dir().join(crate::neues_token());
+    std::fs::create_dir_all(ordner(&daten)).map_err(|e| e.to_string())?;
+    std::fs::write(
+        ordner(&daten).join("durchsatz.txt"),
+        "2 2 1680 139330\n1 2 1682 60000\n",
+    )
+    .map_err(|e| e.to_string())?;
+    let zeit = Zeitpunkt::aus_sekunden(3).ok_or("Zeit")?;
+    sichern(&daten, zeit, 20, 1678, Duration::from_millis(154_810));
+    let mut html = String::new();
+    anzeigen(&daten, &mut html);
+    assert!(
+        html.contains("20 Belege ausgewertet · 7,75 Belege je Laufminute"),
+        "{html}"
+    );
+    assert!(
+        html.contains("210 weitere Läufe · etwa 413 Minuten"),
+        "{html}"
+    );
+    assert_eq!(rate(2, 139_330), "0,86");
     std::fs::remove_dir_all(daten).map_err(|e| e.to_string())
 }

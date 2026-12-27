@@ -367,7 +367,7 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     if let Some(text) = speicher::ausgang(&daten) {
         let _ = write!(
             html,
-            "<p>Letzter Lauf · {}</p>",
+            "<p>Technischer Laufabschluss · {}</p>",
             maskiere(&depot_kern::geheimnis::maskiere(&text))
         );
     }
@@ -464,7 +464,8 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
     {
         let _ = writeln!(
             s,
-            "Letzter produktiver Lauf · {t} · {n} Belege ausgewertet · damals {rest} offen · {ms} ms"
+            "Letzte Belegauswertung · {t} · {n} Belege ausgewertet · {} Belege je Laufminute · damals {rest} offen · {ms} ms",
+            fortschritt::rate(*n, *ms)
         );
         if werte.len() > 1 && werte.iter().all(|w| w.0 <= jetzt) {
             let _ = writeln!(s, "{}", fortschritt::trend(&werte));
@@ -473,7 +474,16 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         s.push_str("Produktiver Lauf nicht belegt.\n");
     }
     let ausgang = speicher::ausgang(&daten).unwrap_or_default();
+    // Nur bekannte Meldungen exportieren. Ein Abbaufehler kann zusätzlich
+    // zum ursprünglichen Analysefehler vorliegen.
     let grund = [
+        "tentakel",
+        "gpuwechsel",
+        "gpubelegt",
+        "gpubudget",
+        "gpuvorrang",
+        "gpufrist",
+        "gpureserve",
         "fertig",
         "zeitfenster",
         "grenze",
@@ -496,7 +506,6 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         "kontext",
         "platz",
         "entladung",
-        "abbau",
         "laufgrenze",
         "startfrist",
         "downloadfrist",
@@ -507,9 +516,19 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
     ]
     .into_iter()
     .map(fehlertext)
-    .find(|t| ausgang.contains(t))
-    .unwrap_or("Nicht belegt");
-    let _ = writeln!(s, "Letzter Ausgang · {grund}");
+    .find(|t| ausgang.contains(t));
+    let abbau = fehlertext("abbau");
+    let abbau = ausgang.contains(abbau).then_some(abbau);
+    let _ = writeln!(
+        s,
+        "Technischer Laufabschluss · {}",
+        grund.or(abbau).unwrap_or("Nicht belegt")
+    );
+    if grund.is_some()
+        && let Some(text) = abbau
+    {
+        let _ = writeln!(s, "{text}");
+    }
     s
 }
 
@@ -752,7 +771,7 @@ mod tests {
         assert!(html.contains("bis zu ca. 4 Min. 30 Sek. je Lauf"));
         assert!(html.contains("0 offen. Laufzeit"));
         assert!(html.contains("Letzte Prüfung"));
-        assert!(html.contains("Letzter Erfolg"));
+        assert!(html.contains("Letzte Belegauswertung"));
         fs::remove_dir_all(&wurzel).map_err(|e| e.to_string())?;
         Ok(())
     }

@@ -436,7 +436,8 @@ impl Auftrag {
         } else {
             " Die neue Sperrfrist konnte nicht gespeichert werden."
         };
-        if v.erfolgreich > 0 && matches!(grund, "fertig" | "zeitfenster" | "grenze") {
+        // Nur dauerhaft gespeicherte Auswertungen zählen, auch bei späterem Abbruch.
+        if v.erfolgreich > 0 {
             fortschritt::sichern(&self.daten, self.zeit, v.erfolgreich, rest, dauer);
         }
         let hinweis = if muster_fehler {
