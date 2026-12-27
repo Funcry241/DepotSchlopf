@@ -47,6 +47,10 @@ const FREIGABE: Platz = Platz {
     id: "freigabe",
     name: "Freigabe",
 };
+const TENTAKEL: Platz = Platz {
+    id: "tentakel",
+    name: "TENTAKEL",
+};
 const PAPIER: Platz = Platz {
     id: "papier",
     name: "Papiergeld",
@@ -192,6 +196,8 @@ fn signal(s: &mut String, lampen: &[Lampe]) {
     s.push_str("</div></div>");
 }
 
+// Nur die Bereichslampen werden zwischengespeichert. TENTAKEL schließt
+// das Raster in antwort() mit dem eigenen, kurz gültigen Befund ab.
 fn lampen(s: &mut String, lampe: impl AsRef<[Lampe]>, angebot: Option<&Haltangebot>) {
     signal(s, lampe.as_ref());
     s.push_str("<div class=\"statuspanel-lampen\">");
@@ -204,7 +210,23 @@ fn lampen(s: &mut String, lampe: impl AsRef<[Lampe]>, angebot: Option<&Haltangeb
         }
         s.push_str("</div>");
     }
-    s.push_str("</div>");
+}
+
+fn tentakel(farbe: &str, wert: &'static str) -> Lampe {
+    let licht = match farbe {
+        "gut" => Licht::Gut,
+        "blau" => Licht::Blau,
+        "bernstein" => Licht::Wartet,
+        "rot" => Licht::Fehler,
+        _ => Licht::Neutral,
+    };
+    Lampe::neu(
+        TENTAKEL,
+        licht,
+        wert,
+        "GPUSchlopf koordiniert die GPU der lokalen KI für Papiergeld und Echtgeld.",
+    )
+    .link("/einrichtung#tentakel", "Zur Statusprüfung")
 }
 
 pub(crate) fn rahmen(profil: Option<Betriebsprofil>) -> String {
@@ -601,18 +623,21 @@ pub(super) fn antwort(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt, mit_takt: boo
         "profil=gemeinsam" => |s| &mut s.gemeinsam,
         _ => return seiten::Seitenbereich::Gemeinsam.fehler(404, "Statusbereich unbekannt"),
     };
-    let Some(html) = crate::anzeige::baustein(d, jetzt, feld, mit_takt, || {
+    let Some(mut html) = crate::anzeige::baustein(d, jetzt, feld, mit_takt, || {
         let mut html = seiten::marke(&d.start);
         match abfrage {
             "profil=papier" => papier(&mut html, d, jetzt, &daten),
             "profil=echt" => echt(&mut html, &daten, d, jetzt),
             _ => gemeinsame_lampen(&mut html, d, &daten, jetzt),
         }
-        html.push_str(&d.tentakel.lampe());
         html
     }) else {
         return crate::http::antwort(409, crate::HTML, b"Stand wird erneuert");
     };
+    let (farbe, wert) = d.tentakel.wert();
+    html.push_str(r#"<div class="statuspanel-gruppe">"#);
+    tentakel(farbe, wert).schreibe(&mut html);
+    html.push_str("</div></div>");
     crate::http::antwort(200, crate::HTML, html.as_bytes())
 }
 

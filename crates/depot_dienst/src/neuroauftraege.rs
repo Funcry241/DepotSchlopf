@@ -302,7 +302,7 @@ impl Auftrag {
     }
 
     fn abgerechnet(&self) -> PathBuf {
-        self.pfad.with_extension("abgerechnet.txt")
+        abrechnungsmarke(&self.pfad)
     }
 
     fn rueckfrage(&self) -> Option<NeuroFrage> {
@@ -318,7 +318,42 @@ impl Auftrag {
     }
 }
 
-fn auftraege(daten: &Path) -> Vec<Auftrag> {
+fn abrechnungsmarke(pfad: &Path) -> PathBuf {
+    pfad.with_extension("abgerechnet.txt")
+}
+
+fn aktive_einstellungen(daten: &Path) -> Option<KiEinstellungen> {
+    let e = ki_einstellungen::lesen(daten).ok()?;
+    (!e.neuro_berater().is_empty() && matches!(crate::neuroschlopf::einstellung(daten), Ok(true)))
+        .then_some(e)
+}
+
+#[derive(Clone, Copy)]
+enum Suche {
+    Alle,
+    NurAbrechnung,
+}
+
+impl Suche {
+    fn fuer_arbeiter(daten: &Path) -> Self {
+        if aktive_einstellungen(daten).is_some() {
+            Self::Alle
+        } else {
+            Self::NurAbrechnung
+        }
+    }
+
+    fn vor_versand(self, daten: &Path) -> Option<KiEinstellungen> {
+        // Nach der Suche erneut prüfen. Eine Teilliste bleibt auch bei
+        // zwischenzeitlichem Einschalten für Versand und Planung gesperrt.
+        match self {
+            Self::Alle => aktive_einstellungen(daten),
+            Self::NurAbrechnung => None,
+        }
+    }
+}
+
+fn auftraege(daten: &Path, suche: Suche) -> Vec<Auftrag> {
     let mut auftraege: Vec<_> = fs::read_dir(sammlung(daten))
         .into_iter()
         .flatten()
@@ -330,14 +365,23 @@ fn auftraege(daten: &Path) -> Vec<Auftrag> {
                 return None;
             }
             let pfad = datei.path();
+            let ergebnis = ergebnis_pfad(&pfad);
+            if matches!(suche, Suche::NurAbrechnung)
+                && (abrechnungsmarke(&pfad).exists() || matches!(ergebnis.try_exists(), Ok(false)))
+            {
+                return None;
+            }
             let frage = NeuroFrage::lies(&lese(&pfad, NACHRICHT_MAX)?)?;
             if datei.file_name() != dateiname(&frage).as_str() {
                 return None;
             }
-            let antwort = lese(&ergebnis_pfad(&pfad), 8_000)
+            let antwort = lese(&ergebnis, 8_000)
                 .as_deref()
                 .and_then(NeuroErgebnis::lies)
                 .filter(|e| e.id == frage.id && e.wer == frage.wer);
+            if matches!(suche, Suche::NurAbrechnung) && antwort.is_none() {
+                return None;
+            }
             let textprobe = frage.ist_vorpruefung() && textprobe_marke(daten, &frage).is_file();
             Some(Auftrag {
                 pfad,
@@ -466,7 +510,8 @@ pub(crate) fn arbeite(d: &Dienst) {
         let Some(tag) = crate::jetzt().and_then(depot_kern::Zeitpunkt::frankfurt_tag) else {
             continue;
         };
-        let auftraege = auftraege(&daten);
+        let suche = Suche::fuer_arbeiter(&daten);
+        let auftraege = auftraege(&daten, suche);
         letzter_versuch.retain(|_, zeit| zeit.elapsed() < Duration::from_secs(30));
         if let Some(a) = auftraege.iter().find(|a| {
             a.antwort.is_some()
@@ -482,16 +527,10 @@ pub(crate) fn arbeite(d: &Dienst) {
             }
             continue;
         }
-        let Ok(e) = ki_einstellungen::lesen(&daten) else {
+        let Some(e) = suche.vor_versand(&daten) else {
             d.sperre().neuro_fragenstand = None;
             continue;
         };
-        if e.neuro_berater().is_empty()
-            || !matches!(crate::neuroschlopf::einstellung(&daten), Ok(true))
-        {
-            d.sperre().neuro_fragenstand = None;
-            continue;
-        }
         let merke = |stand| {
             d.sperre().neuro_fragenstand = Some(Fragenvorschau {
                 tag,
@@ -564,28 +603,49 @@ fn gleiche_frage(a: &NeuroFrage, b: &NeuroFrage) -> bool {
             }
 }
 
-fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand, paar: Option<&NeuroFrage>) {
-    let f = &a.frage;
-    let urheber = crate::gespraeche::name(kurz(f.thesen_wer));
-    let antwortet = if paar.is_some() {
+fn anzeige_frage(html: &mut String, f: &NeuroFrage, beide: bool) {
+    let empfaenger = if beide {
         "Dachs und Maus"
     } else {
         crate::gespraeche::name(kurz(f.wer))
     };
-    let runde = if f.id.runde() == NeuroRunde::Erstfrage {
-        if f.ist_vorpruefung() {
-            "Vorprüfung"
-        } else {
-            "Frage"
-        }
+    // Den Prüfauftrag sinngemäß zeigen. Nur bei historischen Belegen ist
+    // „kein Bezug“ eine eigene Antwortmöglichkeit.
+    let (art, frage) = if f.ist_vorpruefung() {
+        (
+            "Vorprüfung",
+            "Stärkt oder schwächt dieser Beleg die These, lässt er sie offen oder hat er keinen Bezug dazu?",
+        )
     } else {
-        "Rückfrage"
+        (
+            "Neuer Beleg",
+            "Stärkt oder schwächt der neue Beleg die These oder lässt er sie offen?",
+        )
     };
+    if let Some(nachfrage) = &f.nachfrage {
+        let _ = write!(
+            html,
+            "<h4>NeuroSchlopf · Rückfrage an {empfaenger} · {art} · {}</h4><p>{}</p>",
+            f.isin,
+            maskiere(nachfrage)
+        );
+    } else {
+        let _ = write!(
+            html,
+            "<h4>Frage von NeuroSchlopf an {empfaenger} · {art} · {}</h4><p>{frage}</p>",
+            f.isin
+        );
+    }
+}
+
+fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand, paar: Option<&NeuroFrage>) {
+    let f = &a.frage;
+    let urheber = crate::gespraeche::name(kurz(f.thesen_wer));
+    html.push_str("<article>");
+    anzeige_frage(html, f, paar.is_some());
     let _ = write!(
         html,
-        "<article><h4>{runde} an {antwortet} · {}</h4>\
-         <p>These von {urheber} vom {}. {}</p>",
-        f.isin,
+        "<p><strong>Ursprüngliche These von {urheber} vom {}</strong> · {}</p>",
         datum_text(f.these_vom),
         maskiere(&f.these),
     );
@@ -604,9 +664,6 @@ fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand, paar: Option<&Neur
         maskiere(&f.quelle),
         maskiere(&f.jetzt)
     );
-    if let Some(nachfrage) = &f.nachfrage {
-        let _ = write!(html, "<p>{}</p>", maskiere(nachfrage));
-    }
     if let Some(b) = paar {
         let urteil = |frage: &NeuroFrage| {
             ki.neurofragen()
@@ -614,6 +671,7 @@ fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand, paar: Option<&Neur
                 .find(|v| v.id == frage.id && v.wer == frage.wer)
                 .and_then(|v| ki.neuroergebnis(v.buchung))
                 .and_then(|e| e.urteil.as_ref())
+                .filter(|u| u.nachfrage.is_none())
                 .map(|u| u.wert)
         };
         if let (Some(x), Some(y)) = (urteil(f), urteil(b))
@@ -629,11 +687,7 @@ fn anzeige_fall(html: &mut String, a: &Auftrag, ki: &KiStand, paar: Option<&Neur
         paar.sort_by_key(|frage| frage.wer);
         html.push_str("<div class=\"ki-dialog\">");
         for frage in paar {
-            let _ = write!(
-                html,
-                "<div><strong>{}</strong>",
-                crate::gespraeche::name(kurz(frage.wer))
-            );
+            html.push_str("<div>");
             anzeige_antwort(html, frage, ki);
             html.push_str("</div>");
         }
@@ -649,32 +703,40 @@ fn anzeige_antwort(html: &mut String, f: &NeuroFrage, ki: &KiStand) {
         .neurofragen()
         .iter()
         .find(|v| v.id == f.id && v.wer == f.wer);
-    match versuch.and_then(|v| ki.neuroergebnis(v.buchung)) {
-        Some(e) => {
-            if let Some(urteil) = &e.urteil {
-                let bewertung = bewertungstext(urteil.wert);
-                let typ = if f.ist_vorpruefung() {
-                    "Einzelbewertung"
-                } else {
-                    "KI-Bewertung"
-                };
-                let _ = write!(
-                    html,
-                    "<p><strong>{typ} · {bewertung}</strong> · {}</p>",
-                    maskiere(&urteil.begruendung)
-                );
-            } else if let Some(grund) = &e.fehler {
-                let _ = write!(
-                    html,
-                    "<p>Keine verwertbare Bewertung · {}</p>",
-                    maskiere(grund)
-                );
-            }
+    let name = crate::gespraeche::name(kurz(f.wer));
+    let ergebnis = versuch.and_then(|v| ki.neuroergebnis(v.buchung));
+    if let Some(urteil) = ergebnis.and_then(|e| e.urteil.as_ref()) {
+        let typ = if urteil.nachfrage.is_some() {
+            "Vorläufige Antwort"
+        } else {
+            "Antwort"
+        };
+        let _ = write!(
+            html,
+            "<strong>{typ} von {name} · {}</strong><p>{}</p>",
+            bewertungstext(urteil.wert),
+            maskiere(&urteil.begruendung)
+        );
+        if let Some(text) = &urteil.nachfrage {
+            let _ = write!(
+                html,
+                "<p><strong>{name} fragt nach</strong> · {}</p>",
+                maskiere(text)
+            );
         }
-        None if versuch.is_some() => {
-            html.push_str("<p>Aufruf reserviert · Urteil noch nicht im Journal belegt.</p>");
-        }
-        None => html.push_str("<p>Keine Übermittlung belegt.</p>"),
+        return;
+    }
+    let _ = write!(html, "<strong>Status für {name}</strong>");
+    if let Some(grund) = ergebnis.and_then(|e| e.fehler.as_deref()) {
+        let _ = write!(
+            html,
+            "<p>Keine verwertbare Bewertung · {}</p>",
+            maskiere(grund)
+        );
+    } else if versuch.is_some() {
+        html.push_str("<p>Aufruf reserviert · Urteil noch nicht im Journal belegt.</p>");
+    } else {
+        html.push_str("<p>Keine Übermittlung belegt.</p>");
     }
 }
 
@@ -712,14 +774,13 @@ fn anzeige_vorpruefung(
     {
         let f = &a.frage;
         let urheber = crate::gespraeche::name(kurz(f.thesen_wer));
+        anzeige_frage(html, f, !weitere.is_empty());
         let _ = write!(
             html,
-            "<h4>Vorprüfung · {}</h4>\
-             <div class=\"ki-dialog\">\
-             <details open><summary>These von {urheber} vom {}</summary><p>{}</p></details>\
+            "<div class=\"ki-dialog\">\
+             <details open><summary>Ursprüngliche These von {urheber} vom {}</summary><p>{}</p></details>\
              <details open><summary>Historischer Beleg · J{} · {}</summary><p>{}</p></details>\
              </div>",
-            f.isin,
             datum_text(f.these_vom),
             maskiere(&f.these),
             f.beleg_zeile,
@@ -735,8 +796,7 @@ fn anzeige_vorpruefung(
         }
         html.push_str("<div class=\"ki-dialog\">");
         for auftrag in erste {
-            let name = crate::gespraeche::name(kurz(auftrag.frage.wer));
-            let _ = write!(html, "<article><strong>{name}</strong>");
+            html.push_str("<article>");
             anzeige_antwort(html, &auftrag.frage, ki);
             html.push_str("</article>");
         }
@@ -829,7 +889,7 @@ pub(crate) fn anzeige(d: &Dienst, daten: &Path) -> String {
             crate::gespraeche::name(kurz(wer))
         );
     }
-    let auftraege = auftraege(daten);
+    let auftraege = auftraege(daten, Suche::Alle);
     if auftraege.is_empty() {
         html.push_str("<p>Für diesen Journalstand ist noch keine externe Frage belegt.</p>");
     } else if Journal::pruefe_im_hintergrund(
@@ -853,43 +913,104 @@ mod tests {
     use super::*;
     use depot_kern::modelle::NeuroEmpfaenger;
 
+    fn beispiel(nr: usize, wer: BeraterId) -> Result<NeuroFrage, String> {
+        let tag = Datum::lies("2026-11-20").ok_or("Datum fehlt")?;
+        Ok(NeuroFrage {
+            id: NeuroAuftragId::neu(&format!("{nr:064x}"), NeuroRunde::Erstfrage)
+                .ok_or("Fallkennung fehlt")?,
+            wer,
+            thesen_wer: BeraterId::Dachs,
+            these_vom: tag,
+            these_gueltig_bis: tag,
+            isin: depot_kern::Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?,
+            these: "Beispielthese".into(),
+            bisher_zeile: None,
+            beleg_zeile: 1,
+            quelle: "Testquelle".into(),
+            bisher: None,
+            jetzt: "Beispielbeleg".into(),
+            bekannt: depot_kern::Zeitpunkt::frankfurt(tag, 9, 0, 0).ok_or("Zeit fehlt")?,
+            nachfrage: None,
+        })
+    }
+
+    #[test]
+    fn in_ruhe_nur_belegte_offene_abrechnungen_in_bisheriger_reihenfolge()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let daten = std::env::temp_dir().join(format!("neuro-ruhe-{}", crate::neues_token()));
+        fs::create_dir_all(sammlung(&daten))?;
+        for nr in 1..=6 {
+            let frage = beispiel(nr, BeraterId::Dachs)?;
+            let pfad = sammlung(&daten).join(dateiname(&frage));
+            fs::write(&pfad, frage.text())?;
+            if nr == 1 {
+                continue;
+            }
+            let mut antwort = NeuroErgebnis::neu(
+                frage.id,
+                frage.wer,
+                nr,
+                Err("Keine Antwort".into()),
+                None,
+                None,
+            );
+            match nr {
+                2 => fs::write(pfad.with_extension("abgerechnet.txt"), "ja\n")?,
+                3 => antwort.wer = BeraterId::Maus,
+                4 => antwort.id = beispiel(1, BeraterId::Dachs)?.id,
+                _ => {}
+            }
+            fs::write(ergebnis_pfad(&pfad), antwort.text())?;
+        }
+        let ruhe = Suche::fuer_arbeiter(&daten);
+        let offen = auftraege(&daten, ruhe);
+        let buchungen: Vec<_> = offen
+            .iter()
+            .filter_map(|a| Some(a.antwort.as_ref()?.buchung))
+            .collect();
+        assert_eq!(offen.len(), 2);
+        assert_eq!(buchungen, [5, 6]);
+        assert_eq!(auftraege(&daten, Suche::Alle).len(), 6);
+
+        let profil = ki_einstellungen::pfad(&daten);
+        let aktiv = KiEinstellungen {
+            neuro_empfaenger: NeuroEmpfaenger::Dachs,
+            ..KiEinstellungen::default()
+        };
+        fs::write(&profil, ki_einstellungen::als_text(aktiv))?;
+        assert!(matches!(Suche::fuer_arbeiter(&daten), Suche::NurAbrechnung));
+        fs::write(daten.join("neuroschlopf.txt"), "an\n")?;
+        assert!(ruhe.vor_versand(&daten).is_none());
+        let voll = Suche::fuer_arbeiter(&daten);
+        assert_eq!(voll.vor_versand(&daten), Some(aktiv));
+        assert_eq!(auftraege(&daten, voll).len(), 6);
+        fs::write(&profil, "ungueltig")?;
+        assert!(voll.vor_versand(&daten).is_none());
+        assert_eq!(auftraege(&daten, Suche::fuer_arbeiter(&daten)).len(), 2);
+        fs::remove_dir_all(daten)?;
+        Ok(())
+    }
+
     #[test]
     fn befundgrenze_zaehlt_vorpruefungen_beider_kis_als_ein_paar() -> Result<(), String> {
-        let tag = Datum::lies("2026-11-20").ok_or("Datum fehlt")?;
-        let bekannt = depot_kern::Zeitpunkt::frankfurt(tag, 9, 0, 0).ok_or("Zeit fehlt")?;
-        let isin = depot_kern::Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;
         let mut auftraege = Vec::new();
         for nr in 1..=BEFUNDE_MAX.saturating_add(2) {
-            let id = NeuroAuftragId::neu(&format!("{nr:064x}"), NeuroRunde::Erstfrage)
-                .ok_or("Fallkennung fehlt")?;
             for wer in NeuroEmpfaenger::Beide.berater() {
                 auftraege.push(Auftrag {
                     pfad: PathBuf::new(),
                     antwort: None,
                     textprobe: false,
-                    frage: NeuroFrage {
-                        id: id.clone(),
-                        wer: *wer,
-                        thesen_wer: BeraterId::Dachs,
-                        these_vom: tag,
-                        these_gueltig_bis: tag,
-                        isin: isin.clone(),
-                        these: "Beispielthese".into(),
-                        bisher_zeile: None,
-                        beleg_zeile: 1,
-                        quelle: "Testquelle".into(),
-                        bisher: None,
-                        jetzt: "Beispielbeleg".into(),
-                        bekannt,
-                        nachfrage: None,
-                    },
+                    frage: beispiel(nr, *wer)?,
                 });
             }
         }
         let mut html = String::new();
         anzeige_auftraege(&mut html, &auftraege, &KiStand::default());
         assert_eq!(
-            html.matches("<h4>Vorprüfung · DE0007164600</h4>").count(),
+            html.matches(
+                "<h4>Frage von NeuroSchlopf an Dachs und Maus · Vorprüfung · DE0007164600</h4>"
+            )
+            .count(),
             BEFUNDE_MAX
         );
         assert_eq!(

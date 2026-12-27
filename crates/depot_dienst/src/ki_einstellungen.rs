@@ -456,6 +456,27 @@ fn neurozeile(s: &mut String, e: KiEinstellungen, neuro: &NeuroKosten) {
     s.push_str("</tr>");
 }
 
+// Die Budgettabelle hat das Journal gerade gelesen. Für die Vorschau
+// denselben bestätigten Stand ohne neue Dateisperre verwenden, solange
+// Vermerk, Dateizeit, Länge, Prüffrist und Leselimit noch passen.
+fn vorschau(d: &Dienst, e: KiEinstellungen, tag: Option<Datum>) -> Schaubild {
+    const GRENZE: u64 = 32 * 1024 * 1024;
+    let pfad = d.wurzel.join("daten/journal.txt");
+    {
+        let cache = d
+            .depot_lesecache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Ok(stand) = cache.anzeige_bei_sperre(&pfad, GRENZE) {
+            return auswerten(stand.ki(), e, tag);
+        }
+    }
+    Journal::pruefe_im_hintergrund(&pfad, GRENZE, &mut || Ok(()), |stand, _, _, _, _| {
+        auswerten(stand.ki(), e, tag)
+    })
+    .unwrap_or_default()
+}
+
 pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String {
     let daten = d.wurzel.join("daten");
     let gespeichert = ki_einstellungen::lesen(&daten);
@@ -474,13 +495,7 @@ pub(crate) fn einrichtung(d: &Dienst, tag: Option<depot_kern::Datum>) -> String 
     }
     let e = gespeichert.as_ref().copied().unwrap_or_default();
     let auswertung = if gespeichert.is_ok() {
-        Journal::pruefe_im_hintergrund(
-            &daten.join("journal.txt"),
-            32 * 1024 * 1024,
-            &mut || Ok(()),
-            |stand, _, _, _, _| auswerten(stand.ki(), e, tag),
-        )
-        .unwrap_or_default()
+        vorschau(d, e, tag)
     } else {
         Schaubild::default()
     };
@@ -634,7 +649,7 @@ fn budget_uebersicht(
             .ok()
             .map(|b| (b.paket, budget_tabelle(b.paket, None)))
     } else {
-        Journal::pruefe_lesend(&pfad, |stand| {
+        crate::anzeige::journal_lesend(d, |stand| {
             let paket = ki_einstellungen::budget_laden_mit_stand(&daten, stand)
                 .ok()?
                 .paket;

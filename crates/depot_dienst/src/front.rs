@@ -143,14 +143,18 @@ pub(super) fn einsetzen(
         maskiere(&d.token),
         crate::seiten::TASTZEICHEN
     );
-    let front = werte(d, u, jetzt);
-    let lage = seite
+    let ansicht = seite
         .split_once("<!--LAGE-")
         .and_then(|(_, rest)| rest.split_once("-->"))
-        .and_then(|(name, _)| {
-            crate::lagezeile::html(d, u, jetzt, name)
-                .map(|html| (format!("<!--LAGE-{name}-->"), html))
-        });
+        .map(|(name, _)| name);
+    let (front, zeile) = kopf_aus_speicher(d, jetzt, ansicht).unwrap_or_else(|| {
+        let front = werte(d, u, jetzt);
+        let zeile = ansicht.and_then(|name| crate::lagezeile::html(d, u, jetzt, name));
+        (front, zeile)
+    });
+    let lage = ansicht
+        .zip(zeile)
+        .map(|(name, html)| (format!("<!--LAGE-{name}-->"), html));
     let messung = ["papier", "echt"].into_iter().find_map(|art| {
         let marke = format!("<!--MESSUNG-{art}-->");
         seite.contains(&marke).then(|| {
@@ -172,6 +176,25 @@ pub(super) fn einsetzen(
         lage.as_ref(),
     );
     crate::http::antwort(status, crate::HTML, html.as_bytes())
+}
+
+// Beim Seitenwechsel die Quellen für beide Zeilen nur einmal prüfen. Nur einen
+// vollständigen Stand übernehmen und vor allen weiteren Zugriffen entsperren.
+fn kopf_aus_speicher(
+    d: &Dienst,
+    jetzt: Zeitpunkt,
+    ansicht: Option<&str>,
+) -> Option<(String, Option<String>)> {
+    let s = crate::anzeige::lesen(d, jetzt);
+    let aufgaben = s.aufgaben.clone()?;
+    let zustand = s.front.clone()?;
+    let lage = s.lage.clone()?;
+    let echt = s.echtstand.clone()?;
+    drop(s);
+    let front = mit_lampe(d, &zustand, &aufgaben.lampe(d, jetzt));
+    let zeile = ansicht
+        .and_then(|name| crate::lagezeile::aus_stand(d, jetzt, name, &lage, &echt, &aufgaben));
+    Some((front, zeile))
 }
 
 // Reihenfolge aus rahmen_mit_kopf. Nur in der Vorlage suchen und den
@@ -259,12 +282,16 @@ fn betriebsart(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> &'static str {
 }
 
 pub(super) fn werte(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
-    let lampe = crate::aufgaben::lampe(d, u, jetzt);
+    let lampe = crate::aufgaben::lesen(d, u, jetzt).lampe(d, jetzt);
     let zustand=crate::anzeige::baustein(d,jetzt,|s|&mut s.front,true,||{
         let p=betriebsart(d,jetzt,false);
         let e=betriebsart(d,jetzt,true);
         format!(r#"<div class="betriebspaar"><a href="/papier/" data-zustand="{p}">Papiergeld <b>{p}</b></a><a href="/echt/" data-zustand="{e}">Echtgeld <b>{e}</b></a></div>"#)
     }).unwrap_or_else(||"Stand ungeklärt".to_owned());
+    mit_lampe(d, &zustand, &lampe)
+}
+
+fn mit_lampe(d: &Dienst, zustand: &str, lampe: &str) -> String {
     // Nur der gemeinsame Not-Halt drückt den Pilz. Ein Bereichshalt kann
     // dieselbe Beschriftung „HALT“ tragen, ohne den Taster zu verriegeln.
     format!("{}{zustand}{lampe}", halt(d))

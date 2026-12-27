@@ -274,7 +274,7 @@ fn papier(
         aufgaben.push(Aufgabe::neu("papier-geldbewegung", "Geldbewegung eintragen", "Papiergeld",
             "Der Abgleich hat eine Bargeldabweichung belegt. Trage Betrag und Datum der Bewegung ein.", formular));
     }
-    if let Some(angebot) = depot_lage::papier_freigabe_angebot(&d.wurzel)
+    if let Some(angebot) = crate::anzeige::papierangebot(d)
         && !crate::desktopdialog::offen(d, "papierfreigabe")
     {
         aufgaben.push(Aufgabe::neu(
@@ -840,23 +840,27 @@ fn lage(n: usize, hinweise: &[&str]) -> (&'static str, String) {
     }
 }
 
-pub(super) fn lagehinweis(
+pub(super) fn lesen(
     d: &Dienst,
     u: &dyn crate::Umwelt,
     jetzt: Zeitpunkt,
-) -> (&'static str, String) {
-    let a = stand(d, u, jetzt);
-    lage(anzahl(&a.liste), &a.hinweise)
+) -> std::sync::Arc<Aufgabenstand> {
+    stand(d, u, jetzt)
 }
 
-pub(super) fn lampe(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
-    let liste = stand(d, u, jetzt);
-    bedienplatte(
-        &liste.liste,
-        &liste.hinweise,
-        &zentrale::lesen(d, jetzt),
-        liste.kennung(),
-    )
+impl Aufgabenstand {
+    pub(super) fn lagehinweis(&self) -> (&'static str, String) {
+        lage(anzahl(&self.liste), &self.hinweise)
+    }
+
+    pub(super) fn lampe(&self, d: &Dienst, jetzt: Zeitpunkt) -> String {
+        bedienplatte(
+            &self.liste,
+            &self.hinweise,
+            &zentrale::lesen(d, jetzt),
+            self.kennung(),
+        )
+    }
 }
 
 fn rang(anker: &str) -> u8 {

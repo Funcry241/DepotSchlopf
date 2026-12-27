@@ -72,8 +72,9 @@ pub(crate) fn einrichtung(
     let daten = d.wurzel.join("daten");
     let budget = budget(&daten, tag);
     let letzter_lauf = tag
-        .and_then(|tag| gespraeche::lesen(&daten, tag).ok())
-        .and_then(|(eintraege, _)| eintraege.into_iter().rev().find(|e| e.wer == DIENST))
+        .and_then(|tag| d.gespraechstage.lesen(&daten, tag).ok())
+        .as_ref()
+        .and_then(|(eintraege, _)| eintraege.iter().rev().find(|e| e.wer == DIENST))
         .map_or_else(String::new, |e| {
             let ergebnis = e
                 .fehler
