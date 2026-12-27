@@ -95,7 +95,7 @@ $null = $besitzer.Handle
 $leser = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::ASCII)
 $script:antwort = $null
 $anzeige = [Windows.Forms.NotifyIcon]::new()
-$menue = [Windows.Forms.ContextMenuStrip]::new()
+$kontext = [Windows.Forms.ContextMenuStrip]::new()
 $takt = [Windows.Forms.Timer]::new()
 $bild = [Drawing.Bitmap]::new(32,32)
 $stift = [Drawing.Graphics]::FromImage($bild)
@@ -103,7 +103,7 @@ $grund = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(15,44,67))
 $akzent = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(52,228,190))
 $rand = [Drawing.Pen]::new([Drawing.Color]::FromArgb(214,245,249),2)
 $symbol = $null
-function Oeffnen([string]$ziel) {
+function Start-Seite([string]$ziel) {
     try {
         $info = [Diagnostics.ProcessStartInfo]::new($ziel)
         $info.UseShellExecute = $true
@@ -134,20 +134,20 @@ try {
     $symbol = [Drawing.Icon]::FromHandle($bild.GetHicon())
     $anzeige.Icon = $symbol
     $anzeige.Text = 'DepotSchlopf · Schaltwarte'
-    $anzeige.ContextMenuStrip = $menue
-    $kopf = $menue.Items.Add('DepotSchlopf')
+    $anzeige.ContextMenuStrip = $kontext
+    $kopf = $kontext.Items.Add('DepotSchlopf')
     $kopf.Enabled = $false
-    $null = $menue.Items.Add('-')
-    $seite = $menue.Items.Add('Schaltwarte öffnen')
-    $optionen = $menue.Items.Add('Einstellungen')
+    $null = $kontext.Items.Add('-')
+    $seite = $kontext.Items.Add('Schaltwarte öffnen')
+    $optionen = $kontext.Items.Add('Einstellungen')
     $auto = $optionen.DropDownItems.Add('Mit Windows starten')
-    $protokoll = $menue.Items.Add('Startprotokoll')
-    $null = $menue.Items.Add('-')
-    $ende = $menue.Items.Add('Kontrolliert beenden')
+    $protokoll = $kontext.Items.Add('Startprotokoll')
+    $null = $kontext.Items.Add('-')
+    $ende = $kontext.Items.Add('Kontrolliert beenden')
     $script:wartet = ''
-    $seite.Add_Click({ Oeffnen 'http://127.0.0.1:47410/' })
+    $seite.Add_Click({ Start-Seite 'http://127.0.0.1:47410/' })
     $einrichten = $optionen.DropDownItems.Add('Einrichtung öffnen')
-    $einrichten.Add_Click({ Oeffnen 'http://127.0.0.1:47410/einrichtung' })
+    $einrichten.Add_Click({ Start-Seite 'http://127.0.0.1:47410/einrichtung' })
     $protokoll.Add_Click({
         $datei = [IO.Path]::Combine([Environment]::CurrentDirectory, 'daten', 'start.log')
         if ([IO.File]::Exists($datei)) {
@@ -156,7 +156,7 @@ try {
             catch { $null = [Windows.Forms.MessageBox]::Show('Bitte daten\start.log im Projektordner öffnen.', 'DepotSchlopf') }
         } else { $null = [Windows.Forms.MessageBox]::Show('Noch kein Startprotokoll verfügbar.', 'DepotSchlopf') }
     })
-    $menue.Add_Opening({ Senden 'STATUS' })
+    $kontext.Add_Opening({ Senden 'STATUS' })
     $auto.Add_Click({
         if ($auto.Checked) {
             if ([Windows.Forms.MessageBox]::Show('Autostart ausschalten und DepotSchlopf künftig von Hand starten?', 'DepotSchlopf', 'YesNo', 'Question', 'Button2') -eq 'Yes') {
@@ -170,7 +170,7 @@ try {
         }
     })
     $anzeige.Add_MouseClick({
-        if ($_.Button -eq [Windows.Forms.MouseButtons]::Left) { Oeffnen 'http://127.0.0.1:47410/' }
+        if ($_.Button -eq [Windows.Forms.MouseButtons]::Left) { Start-Seite 'http://127.0.0.1:47410/' }
     })
     $takt.Add_Tick({
         if ($besitzer.HasExited) { [Windows.Forms.Application]::ExitThread(); return }
@@ -190,7 +190,7 @@ try {
         } elseif ($wert -eq 'PRUEFEN') {
             $auto.Checked = $false
             $auto.Text = 'Autostart in der Einrichtung prüfen'
-            if ($anlass -ne 'STATUS') { Oeffnen 'http://127.0.0.1:47410/einrichtung#autostart' }
+            if ($anlass -ne 'STATUS') { Start-Seite 'http://127.0.0.1:47410/einrichtung#autostart' }
         } else {
             Senden 'STATUS'
             $text = 'Es läuft oder wartet noch ein Auftrag, eine Prüfung oder ein Dialog. Bitte nach Abschluss erneut versuchen.'
@@ -206,7 +206,7 @@ try {
     $takt.Dispose()
     $anzeige.Visible = $false
     $anzeige.Dispose()
-    $menue.Dispose()
+    $kontext.Dispose()
     if ($symbol) { $symbol.Dispose() }
     $rand.Dispose()
     $akzent.Dispose()
