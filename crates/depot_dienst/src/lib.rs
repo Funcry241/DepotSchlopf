@@ -580,9 +580,13 @@ fn einrichtungsseite(
     let papier = a.pfad.starts_with("/papier/");
     // Erst ausserhalb der Sperre nachsehen, was gespeichert ist.
     let datei = werkbank::lies_falls_da(&d.wurzel.join("daten").join("zeitplan.txt"));
-    let (protokoll, _) = anbieterprotokoll(&d.wurzel.join("daten"));
-    let gespeichert = seiten::Einrichtung {
-        schluessel: schluessel::ALLE
+    // Die Schlüsselzeilen gehören nur zur gemeinsamen Einrichtung.
+    // Auf der Papierseite benötigt der Seitenkopf seinen eigenen Aufgabenstand.
+    let (schluessel, zusatz) = if papier {
+        (Vec::new(), papierzusatz(d, a, jetzt))
+    } else {
+        let (protokoll, _) = anbieterprotokoll(&d.wurzel.join("daten"));
+        let schluessel = schluessel::ALLE
             .into_iter()
             .map(|w| {
                 (
@@ -590,11 +594,24 @@ fn einrichtungsseite(
                     schluessel_stand(u.schluessel(w), &protokoll, w.protokoll()),
                 )
             })
-            .collect(),
+            .collect();
+        let gemini_schluessel = u.schluessel(Wer::Gemini);
+        let gemini_stand = if gemini_schluessel == Hinterlegt::Unbekannt {
+            depot_lage::SchluesselStand::Unbekannt
+        } else {
+            schluessel_stand(gemini_schluessel, &protokoll, Wer::Gemini.protokoll())
+        };
+        (
+            schluessel,
+            gemeinsamer_zusatz(d, a, jetzt, tag, gemini_stand),
+        )
+    };
+    let gespeichert = seiten::Einrichtung {
+        schluessel,
         ki_halt: werkbank::lies_falls_da(&kostenschutz::pfad(&d.wurzel)),
         kurse_halt: werkbank::lies_falls_da(&kostenschutz::kurse_pfad(&d.wurzel)),
         papier_freigabe: if papier {
-            depot_lage::papier_freigabe_angebot(&d.wurzel)
+            anzeige::papierangebot(d)
         } else {
             None
         },
@@ -624,17 +641,6 @@ fn einrichtungsseite(
         wurzel: d.wurzel.display().to_string(),
         grenzen: grenzwerte(),
         abgelehnt: abgelehnte_updates(d),
-    };
-    let gemini_schluessel = u.schluessel(Wer::Gemini);
-    let gemini_stand = if gemini_schluessel == Hinterlegt::Unbekannt {
-        depot_lage::SchluesselStand::Unbekannt
-    } else {
-        schluessel_stand(gemini_schluessel, &protokoll, Wer::Gemini.protokoll())
-    };
-    let zusatz = if papier {
-        papierzusatz(d, a, jetzt)
-    } else {
-        gemeinsamer_zusatz(d, a, jetzt, tag, gemini_stand)
     };
     let aufgaben = (!papier).then(|| aufgaben::uebersicht(d, u, jetzt));
     let installation = aufgaben.as_ref().and_then(|_| d.installation());
@@ -876,7 +882,7 @@ fn gespraechsseite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt) -> Vec<u8> {
     let abfrage = formular(a.abfrage.as_bytes()).unwrap_or_default();
     let mut inhalt = String::from(analyse::LINK);
     inhalt.push_str(&gespraeche::inhalt(
-        &d.wurzel.join("daten"),
+        d,
         heute,
         feld(&abfrage, "tag").unwrap_or_default(),
         feld(&abfrage, "wer").unwrap_or_default(),

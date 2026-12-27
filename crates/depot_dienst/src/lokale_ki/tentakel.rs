@@ -19,8 +19,10 @@ const WARTEN: &str = "gpuwechsel";
 #[derive(Clone, Copy)]
 enum Licht {
     Aus,
+    Ungeprueft,
     Bereit(Instant),
     Warten,
+    Reserviert,
     Lauf(Instant),
     Ende,
     Fehler,
@@ -30,9 +32,11 @@ impl Licht {
     fn wert(self, jetzt: Instant) -> (&'static str, &'static str) {
         match self {
             Self::Aus => ("grau", "Aus"),
+            Self::Ungeprueft => ("grau", "Noch ungeprüft"),
             Self::Bereit(bis) if jetzt < bis => ("gut", "Bereit"),
-            Self::Bereit(_) => ("bernstein", "Status veraltet"),
-            Self::Warten => ("bernstein", "Wartet"),
+            Self::Bereit(_) => ("grau", "Zuletzt bereit"),
+            Self::Warten => ("bernstein", "Wartet auf GPU"),
+            Self::Reserviert => ("grau", "GPU reserviert"),
             Self::Lauf(bis) if jetzt < bis => ("blau", "Rechnet"),
             Self::Ende => ("bernstein", "Schließt ab"),
             Self::Offen | Self::Lauf(_) => ("rot", "Auftrag ungeklärt"),
@@ -65,7 +69,7 @@ impl Steuerung {
         let licht = if !matches!(speicher::datei(&ort.join("gpu-offen"), 128), Ok(None)) {
             Licht::Offen
         } else if an {
-            Licht::Warten
+            Licht::Ungeprueft
         } else {
             Licht::Aus
         };

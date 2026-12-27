@@ -121,6 +121,18 @@ fn satz(
 pub(super) fn html(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, seite: &str) -> Option<String> {
     let lage = lesen(d, jetzt);
     let echt = crate::echtstand::lesen(d, jetzt);
+    let aufgaben = crate::aufgaben::lesen(d, u, jetzt);
+    aus_stand(d, jetzt, seite, &lage, &echt, &aufgaben)
+}
+
+pub(super) fn aus_stand(
+    d: &Dienst,
+    jetzt: Zeitpunkt,
+    seite: &str,
+    lage: &Lage,
+    echt: &crate::echtstand::Stand,
+    aufgaben: &crate::aufgaben::Aufgabenstand,
+) -> Option<String> {
     let (papierstand, echtstand) = (lage.papier.as_ref(), echt.kurz.as_ref());
     let text = maskiere(&satz(d, jetzt, seite, papierstand, echtstand)?);
     let papier = depot(papierstand, "papier", "Papiergeld");
@@ -129,7 +141,7 @@ pub(super) fn html(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, seite: &str) ->
         .vergleich
         .as_ref()
         .map_or(("–", "–"), |(v, m)| (v.as_str(), m.as_str()));
-    let (art, aufgaben) = crate::aufgaben::lagehinweis(d, u, jetzt);
+    let (art, aufgaben) = aufgaben.lagehinweis();
     Some(format!(
         r#"{echt}{papier}<a class="lage-papier" href="/#papier-weltvergleich"><span>Papier-Zwilling · gegen EUNL</span><strong>{vorsprung}</strong><small>Nach KI-Kosten · {probe}</small></a><p><span>{text}</span><a data-aufgabenstatus="{art}" href="/aufgaben">{aufgaben}</a></p>"#
     ))

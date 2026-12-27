@@ -210,6 +210,7 @@ fn gespraech_zeigt_journalbeleg_und_liefert_nur_gepruefte_rohtexte() -> Result<(
         "<code title=\"{vorlage}\">{}</code>",
         vorlage.get(..8).unwrap_or_default()
     )));
+    pruefe_belegwechsel(&d, &pfad, zeit)?;
     let rohtext_url = "/papier/gespraeche/rohtext";
     assert!(html.contains(&format!("{rohtext_url}?nr={nr}&amp;art=frage")));
     assert!(html.contains(">Originalfrage</a>"));
@@ -230,6 +231,16 @@ fn gespraech_zeigt_journalbeleg_und_liefert_nur_gepruefte_rohtexte() -> Result<(
     pruefe_rohtext(&lese("antwort"), antwort);
     fs::write(frage_pfad, "Abweichender Inhalt").map_err(|e| e.to_string())?;
     assert!(lese("frage").starts_with("HTTP/1.1 404"));
+    Ok(())
+}
+
+fn pruefe_belegwechsel(d: &Dienst, pfad: &Path, zeit: Zeitpunkt) -> Result<(), String> {
+    let gesperrt = depot_journal::Journal::oeffnen(pfad).map_err(|e| format!("{e:?}"))?;
+    let ohne_beleg = get(d, "/papier/gespraeche", zeit);
+    assert!(ohne_beleg.contains("Protokollmodell") && !ohne_beleg.contains("Journalmodell"));
+    drop(gesperrt);
+    assert!(get(d, "/papier/gespraeche?wer=dachs", zeit).contains("Journalmodell"));
+    assert!(!get(d, "/papier/gespraeche?wer=maus", zeit).contains("Journalmodell"));
     Ok(())
 }
 
@@ -948,5 +959,47 @@ fn otter_wird_bei_einem_auftrag_wach_und_ruht_danach() -> Result<(), String> {
     assert!(pose("wach"));
     d.verfolge(nr, kind, || donnerstag(12, 1).ok());
     assert!(pose("ruht"));
+    Ok(())
+}
+
+#[test]
+fn einrichtung_und_gespraeche_lesen_denselben_tag_in_eigener_reihenfolge()
+-> Result<(), Box<dyn std::error::Error>> {
+    use depot_lage::gespraeche::{Gespraech, anhaengen};
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let d = dienst(wurzel, true);
+    let zeit = donnerstag(17, 50)?;
+    let mut eintrag = Gespraech::gemini_vorlauf(zeit, "erster");
+    eintrag.fehler = Some("Fehler eins".into());
+    anhaengen(&daten, &eintrag)?;
+    let einrichtung = || get(&d, "/einrichtung", zeit);
+    let gespraeche = || get(&d, "/papier/gespraeche?wer=gemini", zeit);
+    assert!(einrichtung().contains("Fehler eins"));
+    assert!(gespraeche().contains("Nicht gefragt (1)"));
+
+    // Der letzte Dateieintrag ist absichtlich der frühere Zeitpunkt.
+    eintrag.zeit = donnerstag(16, 5)?;
+    eintrag.fehler = Some("<Fehler zwei>".into());
+    anhaengen(&daten, &eintrag)?;
+    let html = gespraeche();
+    assert!(html.contains("Nicht gefragt (2)"));
+    let neu = einrichtung();
+    assert!(neu.contains("&lt;Fehler zwei&gt;") && !neu.contains("Fehler eins"));
+    assert_eq!(html, gespraeche());
+    eintrag.fehler = Some("Schlüssel fehlt (nicht anzeigen)".into());
+    anhaengen(&daten, &eintrag)?;
+    let neu = einrichtung();
+    assert!(
+        neu.contains("Bei diesem Lauf fehlte der Schlüssel.") && !neu.contains("nicht anzeigen")
+    );
+    let pfad = daten.join("gespraeche/2026-11-05.jsonl");
+    fs::remove_file(&pfad)?;
+    fs::create_dir(&pfad)?;
+    assert!(!einrichtung().contains("Letzter Lauf heute"));
+    assert!(gespraeche().contains("Gesprächsdatei nicht lesbar"));
+    fs::remove_dir(&pfad)?;
+    assert!(!einrichtung().contains("Letzter Lauf heute"));
+    assert!(gespraeche().contains("Keine Gespräche für die Auswahl"));
     Ok(())
 }

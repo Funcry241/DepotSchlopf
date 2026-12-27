@@ -1318,7 +1318,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "5b51814415d2845f7728da42d8e7bb5d517898d4926183e637d3ca572445d270"
+        "78283ef501a3ef8643eb9ae69659f530e508f57564c36cc6a801e1aa06822a50"
     );
     Ok(())
 }
@@ -2009,7 +2009,26 @@ fn teilstand_liefert_nur_geaenderte_lesefelder() -> Result<(), String> {
     assert!(gleich.ends_with("\r\n\r\n{}"));
     let neu = laden(&format!("/teil/gemeinsam:{hash},/teil/live:"));
     assert!(neu.contains("\"/teil/live\":[") && !neu.contains("\"/teil/gemeinsam\":["));
+    for seite in [
+        "papier",
+        "echt",
+        "beide",
+        "aufgaben",
+        "ki",
+        "neuro",
+        "einrichtung",
+    ] {
+        let url = format!("/teil/lage?seite={seite}");
+        let direkt = get(&d, &url, t);
+        let (_, html) = direkt.split_once("\r\n\r\n").ok_or("Lagezeile")?;
+        assert!(html.contains("lage-papier"));
+        let hash = depot_kern::abdruck::sha256_hex(html.as_bytes());
+        assert!(laden(&format!("{url}:{hash}")).ends_with("\r\n\r\n{}"));
+        assert!(laden(&format!("{url}:")).contains(&depot_kern::json::zitiere(html)));
+    }
     for feld in [
+        "/teil/lage?seite=fremd:",
+        "/teil/lage?seite=echt&zusatz=1:",
         "/not-halt:",
         "/teil/staende:",
         "/teil/live:,/teil/live:",
@@ -2100,5 +2119,45 @@ fn erster_gescheiterter_echtabgleich_ist_auch_ohne_abschluss_rot() -> Result<(),
         danach.contains(r#"id="statuslampe-abgleich" class="statuslampe statuslampe--fehler""#)
     );
     assert!(danach.contains("Gescheitert"));
+    Ok(())
+}
+
+#[test]
+fn seitenwechsel_haelt_kopf_lage_und_nothalt_auf_demselben_stand() -> Result<(), String> {
+    let d = dienst(ordner()?, true);
+    let t = donnerstag(12, 0)?;
+    let teil = |url: &str| {
+        let antwort = get(&d, url, t);
+        assert!(antwort.starts_with("HTTP/1.1 200"), "{url}");
+        antwort
+            .split_once("\r\n\r\n")
+            .map(|(_, inhalt)| inhalt.to_owned())
+            .ok_or("Teilantwort fehlt")
+    };
+    for halt in ["frei", "gesetzt"] {
+        if halt == "gesetzt" {
+            depot_journal::bereichshalt::nothalt(&d.wurzel.join("daten"))?;
+        }
+        for (ziel, ansicht) in [
+            ("/depot", "beide"),
+            ("/gespraeche", "ki"),
+            ("/einrichtung", "einrichtung"),
+            ("/", "beide"),
+            ("/papier/depot", "papier"),
+            ("/papier/gespraeche", "ki"),
+            ("/papier/einrichtung", "einrichtung"),
+            ("/echt/depot", "echt"),
+            ("/echt/gespraeche", "ki"),
+            ("/echt/einrichtung", "einrichtung"),
+        ] {
+            let seite = get(&d, ziel, t);
+            let front = teil("/teil/front")?;
+            let lage = teil(&format!("/teil/lage?seite={ansicht}"))?;
+            assert!(front.contains(&format!(r#"data-nothalt="{halt}""#)));
+            assert!(seite.contains(&front), "Kopf {ziel} bei {halt}");
+            assert!(seite.contains(&lage), "Lage {ziel} bei {halt}");
+            assert!(seite.contains("Cache-Control: no-store"));
+        }
+    }
     Ok(())
 }

@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use depot_journal::neurofrage::{NeuroFrage, NeuroRunde, NeuroUrteil, NeuroVersuch};
 use depot_journal::{Journal, KiAufruf, KiStand};
@@ -676,7 +677,7 @@ fn filter(
     if gemini_an {
         namen.insert("gemini", name("gemini"));
     }
-    for e in tage.iter().flat_map(|t| &t.eintraege) {
+    for e in tage.iter().flat_map(|t| t.eintraege.iter()) {
         namen.insert(&e.wer, name(&e.wer));
     }
     let _ = write!(
@@ -710,17 +711,16 @@ fn filter(
 
 struct Tag {
     datum: Datum,
-    eintraege: Vec<Gespraech>,
+    eintraege: Arc<[Gespraech]>,
     fehler: usize,
     lesefehler: bool,
 }
 
-fn tag_lesen(daten: &Path, datum: Datum) -> Tag {
-    let (mut eintraege, fehler, lesefehler) = match gespraeche::lesen(daten, datum) {
+fn tag_lesen(d: &crate::Dienst, daten: &Path, datum: Datum) -> Tag {
+    let (eintraege, fehler, lesefehler) = match d.gespraechstage.lesen(daten, datum) {
         Ok((e, f)) => (e, f, false),
-        Err(_) => (Vec::new(), 0, true),
+        Err(_) => (Arc::from([]), 0, true),
     };
-    eintraege.sort_by_key(|e| std::cmp::Reverse(e.zeit));
     Tag {
         datum,
         eintraege,
@@ -830,11 +830,13 @@ fn tagesstand<'a>(
     }
     let mut ausgelassen = Vec::new();
     let vorher = aufrufe.len();
-    for e in tag
+    let mut auswahl: Vec<_> = tag
         .eintraege
         .iter()
         .filter(|e| (wer.is_empty() || wer == e.wer) && (lauf.is_empty() || lauf == e.lauf))
-    {
+        .collect();
+    auswahl.sort_by_key(|e| std::cmp::Reverse(e.zeit));
+    for e in auswahl {
         if e.ergebnis == "uebersprungen" {
             ausgelassen.push(e);
         } else {
@@ -863,7 +865,7 @@ fn tagesstand<'a>(
 }
 
 pub(crate) fn inhalt(
-    daten: &Path,
+    d: &crate::Dienst,
     heute: Option<Datum>,
     datum: &str,
     wer: &str,
@@ -878,22 +880,15 @@ pub(crate) fn inhalt(
         s.push_str("<p>Das gewählte Datum ist ungültig.</p></section>");
         return s;
     }
-    let tage: Vec<_> = if let Some(d) = einzel {
-        vec![tag_lesen(daten, d)]
+    let daten = d.wurzel.join("daten");
+    let daten = daten.as_path();
+    let tage: Vec<_> = if let Some(tag) = einzel {
+        vec![tag_lesen(d, daten, tag)]
     } else {
         (0_i64..7)
             .filter_map(|n| heute?.plus_tage(n.saturating_neg()))
-            .map(|d| tag_lesen(daten, d))
+            .map(|tag| tag_lesen(d, daten, tag))
             .collect()
-    };
-    let ki = if tage
-        .iter()
-        .flat_map(|tag| &tag.eintraege)
-        .any(|e| e.buchung.is_some())
-    {
-        Journal::pruefe_lesend(&daten.join("journal.txt"), |stand| stand.ki().clone()).ok()
-    } else {
-        None
     };
     filter(
         &mut s,
@@ -903,15 +898,6 @@ pub(crate) fn inhalt(
         &tage,
         gespraeche::gemini_aktiv(daten),
     );
-    let belege = Belege {
-        daten,
-        ki: ki.as_ref(),
-        neurofragen: ki
-            .iter()
-            .flat_map(KiStand::neurofragen)
-            .map(|v| (v.buchung, v))
-            .collect(),
-    };
     let mut aufrufe = Vec::new();
     let mut hinweise = String::new();
     for tag in &tage {
@@ -927,6 +913,22 @@ pub(crate) fn inhalt(
     if aufrufe.is_empty() && hinweise.is_empty() {
         s.push_str("<p>Keine Gespräche für die Auswahl.</p>");
     }
+    // Erst die tatsächlich sichtbaren Aufrufe auswählen. Ohne Buchung
+    // werden weder das Journal noch die Zuordnung zu Neurofragen benötigt.
+    let ki = if aufrufe.iter().any(|e| e.buchung.is_some()) {
+        crate::anzeige::journal_lesend(d, |stand| stand.ki().clone()).ok()
+    } else {
+        None
+    };
+    let belege = Belege {
+        daten,
+        ki: ki.as_ref(),
+        neurofragen: ki
+            .iter()
+            .flat_map(KiStand::neurofragen)
+            .map(|v| (v.buchung, v))
+            .collect(),
+    };
     aufrufe_nach_lauf(&mut s, aufrufe, &belege);
     s.push_str(&hinweise);
     s.push_str("</section>");
@@ -945,7 +947,7 @@ mod tests {
             datum,
             fehler: 0,
             lesefehler: false,
-            eintraege: vec![Gespraech {
+            eintraege: Arc::from([Gespraech {
                 zeit,
                 lauf: "probe".into(),
                 wer: "dachs".into(),
@@ -964,7 +966,7 @@ mod tests {
                 frage: None,
                 antwort: None,
                 fehler: None,
-            }],
+            }]),
         };
         let belege = Belege {
             daten: Path::new(""),
@@ -985,12 +987,12 @@ mod tests {
             ..eintrag.clone()
         };
         let tag = Tag {
-            eintraege: vec![
+            eintraege: Arc::from([
                 eintrag.clone(),
                 eintrag.clone(),
                 ausgelassen.clone(),
                 ausgelassen,
-            ],
+            ]),
             ..tag
         };
         let mut html = String::new();

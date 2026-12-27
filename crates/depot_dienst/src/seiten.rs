@@ -3048,16 +3048,62 @@ fn einrichtungsziel(z: &Zustand) -> Option<(&'static str, &'static str)> {
     })
 }
 
+fn zeitplan_felder(p: &Zeitplan, ent: &Entwurf, s: &mut String) {
+    let haken = |b: bool| if b { " checked" } else { "" };
+    let kurse_hinweis = if crate::zeitplan::morgenplan(p) {
+        "Im Morgenlauf gilt der letzte abgeschlossene Handelstag je Börse."
+    } else {
+        "Kursabruf und Papiertag sind angehalten. Speichere eine Kursabrufzeit zwischen 07:00 und 08:30."
+    };
+    let _ = write!(
+        s,
+        "<div class=\"zeitplan-gruppen\">\
+         <fieldset><legend>Daten für Übersicht und Papiergeld</legend>\
+         <div class=\"formularfelder\">\
+         <label>Termine abrufen um <input type=\"time\" name=\"termine\" value=\"{}\" aria-describedby=\"zeitplan-uhrzeit\" required></label>\
+         <label>Schlusskurse um <input type=\"time\" name=\"kurse\" value=\"{}\" aria-describedby=\"zeitplan-uhrzeit zeitplan-kurse\" required></label></div>\
+         <p id=\"zeitplan-uhrzeit\" class=\"leise\">Handelstage · Frankfurter Zeit (24 Stunden) · Kursabruf 07:00–08:30 Uhr.</p>\
+         <p id=\"zeitplan-kurse\" class=\"leise\">{kurse_hinweis}</p>\
+         <div class=\"zeitplan-wahl\">\
+         <label><input type=\"checkbox\" name=\"nachrichten_an\" value=\"ja\"{} aria-describedby=\"zeitplan-schlagzeilen\"> \
+         Zusätzliche Schlagzeilen kostenlos abrufen</label>\
+         <p id=\"zeitplan-schlagzeilen\" class=\"leise\">Täglich {ZEITFENSTER}, frühestens alle 90 Minuten.</p>\
+         </div></fieldset>\
+         <fieldset><legend>Nur Papiergeld</legend>\
+         <div class=\"zeitplan-wahl\">\
+         <label><input type=\"checkbox\" name=\"papier_danach\" value=\"ja\"{} aria-describedby=\"zeitplan-papiertag\"> \
+         Papiertag nach dem letzten Kursabruf starten</label>\
+         <p id=\"zeitplan-papiertag\" class=\"leise\">Heute muss mindestens ein Kursabruf gelingen. Für jede Börse mit Depotbestand ist ein erfolgreicher Abruf nötig.</p></div>\
+         <div class=\"zeitplan-wahl\">\
+         <label><input type=\"checkbox\" name=\"vorbereitung_an\" value=\"ja\"{} aria-describedby=\"zeitplan-vorbereitung\"> \
+         An börsenfreien Tagen den nächsten Handelstag vorbereiten</label>\
+         <p id=\"zeitplan-vorbereitung\">Erst nach bestätigtem Update und erfolgreichem Schlagzeilenabruf. \
+         <strong>Diese Vorbereitung nutzt KI-Budget.</strong></p>\
+         </div></fieldset></div>\
+         <div class=\"zeitplan-wahl zeitplan-dienst\">\
+         <label><input type=\"checkbox\" name=\"hinweis_an\" value=\"ja\"{} aria-describedby=\"zeitplan-windows\"> \
+         Windows-Hinweise für den Dienst</label>\
+         <p id=\"zeitplan-windows\" class=\"leise\">Bei „Eingriff nötig“, Kurssperre oder ausgefallenem Papiertag. Auch bei ausgeschaltetem Zeitplan.</p></div>",
+        uhrzeit_text(ent.termine.unwrap_or(p.termine)),
+        uhrzeit_text(ent.kurse.unwrap_or(p.kurse)),
+        haken(ent.nachrichten_an.unwrap_or(p.nachrichten_an)),
+        haken(ent.papier_danach.unwrap_or(p.papier_danach)),
+        haken(ent.vorbereitung_an.unwrap_or(p.vorbereitung.aktiv())),
+        haken(ent.hinweis_an.unwrap_or(p.hinweis.aktiv()))
+    );
+}
+
 fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String) {
     let p: &Zeitplan = &zustand.zeitplan;
     let fehler = zustand.automatik_fehler();
     let gespeichert = match (e.zeitplan_gespeichert, fehler) {
         (_, Some(f)) => format!("<p class=\"halt\">{}</p>", maskiere(f)),
-        (Some(true), None) => "<p>Einstellungen gespeichert.</p>".into(),
+        (Some(true), None) => {
+            "<p class=\"zeitplan-gespeichert\">Einstellungen gespeichert.</p>".into()
+        }
         (Some(false), None) => "<p class=\"offen\">Datei weicht vom laufenden Stand ab.</p>".into(),
         (None, None) => "<p>Es gelten die voreingestellten Uhrzeiten.</p>".into(),
     };
-    let haken = |b: bool| if b { " checked" } else { "" };
     let ent = &e.entwurf;
     let entwurf_hinweis = if ent.leer() {
         String::new()
@@ -3075,18 +3121,18 @@ fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String
     let token = maskiere(token);
     let schalter = if p.an {
         format!(
-            "<form method=\"post\" action=\"/zeitplan\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><input type=\"hidden\" name=\"aktion\" value=\"aus\"><button type=\"submit\">Zeitplan ausschalten</button></form>"
+            "<form method=\"post\" action=\"/zeitplan\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><input type=\"hidden\" name=\"aktion\" value=\"aus\"><button type=\"submit\" aria-describedby=\"zeitplan-bereiche\">Zeitplan ausschalten</button></form>"
         )
     } else if gesperrt.is_empty() {
-        "<p>Automatische Läufe sind aus. Prüfe die Einstellungen und wähle unten <b>Speichern und Zeitplan einschalten</b>.</p>".into()
+        "<p>Zum Starten wähle unten <b>Speichern und Zeitplan einschalten</b>.</p>".into()
     } else {
-        "<p>Automatische Läufe sind aus. Du kannst die Einstellungen schon speichern. Zum Einschalten erledige zuerst die Punkte oben.</p>".into()
+        "<p>Du kannst die Einstellungen schon speichern.</p>".into()
     };
     let einschalten = if p.an {
         String::new()
     } else {
         format!(
-            "<button class=\"primaer\" type=\"submit\" name=\"aktion\" value=\"speichern_an\"{gesperrt}>Speichern und Zeitplan einschalten</button>"
+            "<button class=\"primaer\" type=\"submit\" aria-describedby=\"zeitplan-bereiche zeitplan-echt\" name=\"aktion\" value=\"speichern_an\"{gesperrt}>Speichern und Zeitplan einschalten</button>"
         )
     };
     let entwurf = if ent.leer() { "nein" } else { "ja" };
@@ -3095,56 +3141,36 @@ fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String
     } else {
         (
             "Nur speichern · Zeitplan bleibt aus",
-            "Mit „Nur speichern“ bleiben automatische Läufe ausgeschaltet.",
+            "„Nur speichern“ lässt die Automatik aus.",
         )
-    };
-    let kurse_hinweis = if crate::zeitplan::morgenplan(p) {
-        "Im Morgenlauf gilt der letzte abgeschlossene Handelstag je Börse."
-    } else {
-        "Kursabruf und Papiertag sind angehalten. Speichere eine Kursabrufzeit zwischen 07:00 und 08:30."
     };
     let _ = write!(
         s,
-        "<section id=\"zeitplan\"><h2>Zeitplan</h2>\
-         <p>Automatik · <b>{betrieb}</b></p>{gespeichert}{voraussetzung}\
-         {schalter}\
-         <h3>Uhrzeiten und automatische Läufe</h3>\
-         <p>Automatische Läufe brauchen einen eingeschalteten Zeitplan.</p>\
-         {entwurf_hinweis}\
+        "<section id=\"zeitplan\"><div class=\"zeitplan-kopf\"><h2>Zeitplan</h2>\
+         <p id=\"zeitplan-bereiche\">Hauptschalter für Papiergeld und Echtgeld · <b>{betrieb}</b></p>\
+         {gespeichert}{schalter}</div>\
+         <p id=\"zeitplan-echt\"><strong>Echtgeld</strong> · Der automatische IBKR-Abgleich hat eigene Zeiten und muss separat eingeschaltet sein. \
+         Neue Aufträge erfordern deine Handelsfreigabe.</p>\
+         {voraussetzung}{entwurf_hinweis}\
          <form id=\"zeitplan-formular\" method=\"post\" action=\"/zeitplan\" data-aenderungen data-entwurf=\"{entwurf}\">\
          <input type=\"hidden\" name=\"t\" value=\"{token}\">\
-         <input type=\"hidden\" name=\"planstand\" value=\"{stand}\">\
-         <div class=\"formularfelder\">\
-         <label>Termine abrufen um <input type=\"time\" name=\"termine\" value=\"{}\" aria-describedby=\"zeitplan-uhrzeit\" required></label>\
-         <label>Kursabruf um <input type=\"time\" name=\"kurse\" value=\"{}\" aria-describedby=\"zeitplan-uhrzeit\" required></label></div>\
-         <p id=\"zeitplan-uhrzeit\" class=\"leise\">Frankfurter Zeit · 24 Stunden · nur an Handelstagen der jeweiligen Börse</p>\
-         <p class=\"leise\">{kurse_hinweis}</p>\
-         <label><input type=\"checkbox\" name=\"papier_danach\" value=\"ja\"{}> \
-         Papiertag nach dem letzten Kursabruf starten, wenn heute ein Abruf erfolgreich war</label>\
-         <label><input type=\"checkbox\" name=\"nachrichten_an\" value=\"ja\"{} aria-describedby=\"zeitplan-schlagzeilen\"> \
-         Kostenlos Schlagzeilen abrufen</label>\
-         <p id=\"zeitplan-schlagzeilen\" class=\"leise\">Täglich {ZEITFENSTER}, frühestens alle 90 Minuten.</p>\
-         <label><input type=\"checkbox\" name=\"vorbereitung_an\" value=\"ja\"{} aria-describedby=\"zeitplan-vorbereitung\"> \
-         An börsenfreien Tagen den nächsten Handelstag vorbereiten</label>\
-         <p id=\"zeitplan-vorbereitung\">Erst nach bestätigtem Update und erfolgreichem Schlagzeilenabruf. Diese Vorbereitung nutzt KI-Budget.</p>\
-         <label><input type=\"checkbox\" name=\"hinweis_an\" value=\"ja\"{}> \
-         Windows-Hinweis bei Eingriff oder ausgefallenem Papiertag (auch bei ausgeschaltetem Zeitplan)</label>\
-         <details id=\"zeitplan-erklaerung\"><summary>Wie laufen Kursabruf, Vorbereitung und Windows-Hinweise ab?</summary>\
-         <p>Für den Kursabruf ist bei beiden Börsen 07:30 Uhr Frankfurter Zeit voreingestellt.</p>\
+         <input type=\"hidden\" name=\"planstand\" value=\"{stand}\">"
+    );
+    zeitplan_felder(p, ent, s);
+    let _ = write!(
+        s,
+        "<details id=\"zeitplan-erklaerung\"><summary>Details zu Zeitplan, Kursen und Hinweisen</summary>\
+         <p>Beim Ausschalten entfallen wartende automatische Aufträge. Laufende Aufträge laufen zu Ende.</p>\
+         <p>Die Uhrzeiten oben steuern keine IBKR-Abgleiche. Für den Kursabruf ist bei beiden Börsen 07:30 Uhr Frankfurter Zeit voreingestellt.</p>\
          <p>Schlagzeilen sind für das Weltmodell empfohlen. Wenn du auch die Vorbereitung einschaltest, \
          kann ein erfolgreicher Abruf sie an börsenfreien Tagen auslösen. {VORBEREITUNG_HAEUFIGKEIT} Möglich {ZEITFENSTER}.</p>\
          <p>Auch ohne KI-Budget wird der Quellenstand belegt. Für KI-Aufrufe gelten der Tagesrahmen und die Rücklage für Erstmeinungen. \
          An Handelstagen werden die Hypothesen in den regulären Aufrufen neu geprüft.</p>\
          <p>Windows zeigt bei einem neuen Grund für „Eingriff nötig“ oder einem ausgefallenen Papiertag eine Sprechblase im Infobereich. Der Hinweis löst keine Aktion aus.</p></details>\
-         <div class=\"speicher-aktionen\"><p data-speicherstand role=\"status\">Änderungen werden erst durch Speichern wirksam.</p>\
-         <button type=\"submit\" name=\"aktion\" value=\"speichern\" data-speichern-hervorheben>{speicher_text}</button> {einschalten}\
-         <p>{speicher_hinweis} Du kannst die Einrichtung jederzeit später fortsetzen.</p></div></form></section>",
-        uhrzeit_text(ent.termine.unwrap_or(p.termine)),
-        uhrzeit_text(ent.kurse.unwrap_or(p.kurse)),
-        haken(ent.papier_danach.unwrap_or(p.papier_danach)),
-        haken(ent.nachrichten_an.unwrap_or(p.nachrichten_an)),
-        haken(ent.vorbereitung_an.unwrap_or(p.vorbereitung.aktiv())),
-        haken(ent.hinweis_an.unwrap_or(p.hinweis.aktiv()))
+         <div class=\"speicher-aktionen\"><div class=\"zeitplan-tasten\">\
+         <button type=\"submit\" name=\"aktion\" value=\"speichern\" data-speichern-hervorheben>{speicher_text}</button>{einschalten}</div>\
+         <div><p data-speicherstand role=\"status\">Änderungen werden erst durch Speichern wirksam.</p>\
+         <p class=\"leise\">{speicher_hinweis}</p></div></div></form></section>"
     );
 }
 

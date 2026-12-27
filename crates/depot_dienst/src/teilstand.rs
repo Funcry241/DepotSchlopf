@@ -19,6 +19,13 @@ fn lese(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, url: &str) -> Option<Strin
         | "/teil/statuspanel?profil=gemeinsam"
         | "/teil/instrumente?profil=echt"
         | "/teil/instrumente?profil=papier"
+        | "/teil/lage?seite=papier"
+        | "/teil/lage?seite=echt"
+        | "/teil/lage?seite=beide"
+        | "/teil/lage?seite=aufgaben"
+        | "/teil/lage?seite=ki"
+        | "/teil/lage?seite=neuro"
+        | "/teil/lage?seite=einrichtung"
         | "/teil/klappe" => crate::front::get(d, u, &a, jetzt, pfad)?,
         "/teil/live"
         | "/teil/kopf"

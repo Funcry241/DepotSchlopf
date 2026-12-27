@@ -1910,6 +1910,59 @@ test('Updateauftrag folgt dem Teilabruf und behält die Nummer beim Neustart',as
   await b.advance(5000);
   assert.deepEqual(b.navigations,['/einrichtung?update_nr=42&m=update#update']);
 });
+test('Beim Seitenwechsel liefert der Kanal den ersten Takt ohne zusätzlichen Abruf',async()=>{
+  for (const pfad of ['/','/einrichtung','/gespraeche','/depot','/papier/gespraeche','/papier/depot','/echt/depot']) {
+    let kanal;
+    class Quelle { constructor(){kanal=this;} close(){this.zu=true;} }
+    const b=browser({href:'http://127.0.0.1:47410'+pfad,EventSource:Quelle,erststand:'1-1-1',takt:true});
+    await b.advance(0);
+    assert.ok(kanal);
+    kanal.onmessage({data:health()+'<i data-version="1-1-1"></i>'});
+    await b.advance(600);
+    assert.equal(b.herz.getAttribute('data-zustand'),'gut');
+    assert.equal(b.requests.length,0,pfad);
+    b.events.pagehide();
+    assert.ok(kanal.zu);
+  }
+});
+test('Stummer, fehlender oder abgebrochener Erstkanal fällt auf einen einzelnen Takt zurück',async()=>{
+  for (const art of ['stumm','fehlt','abbruch','fehler']) {
+    let kanal;
+    class Quelle {
+      constructor(){if(art==='fehler')throw Error('kein Kanal');kanal=this;}
+      close(){this.zu=true;}
+    }
+    const b=browser({href:'http://127.0.0.1:47410/depot',EventSource:art==='fehlt'?undefined:Quelle,
+      erststand:'1-1-1',takt:true,response:()=>reply(health()+'<i data-version="1-1-1"></i>')});
+    if (art==='abbruch')kanal.onerror();
+    if (art==='stumm') {
+      await b.advance(499);
+      assert.equal(b.requests.length,0);
+    }
+    await b.advance(art==='stumm'?1:0);
+    assert.deepEqual(b.requests.map(r=>r.url),['/teil/takt'],art);
+    assert.equal(b.herz.getAttribute('data-zustand'),'gut');
+    if(kanal){
+      assert.ok(kanal.zu);
+      kanal.onmessage({data:health('veraltet')});
+      await b.advance(500);
+      assert.deepEqual(b.navigations,[]);
+      assert.equal(b.requests.length,1);
+    }
+  }
+});
+test('Änderung während des Seitenaufbaus schon mit dem ersten Ereignis übernehmen',async()=>{
+  let kanal;
+  class Quelle { constructor(){kanal=this;} close(){} }
+  const urls=['/teil/live','/teil/kopf','/teil/journal'];
+  const b=browser({href:'http://127.0.0.1:47410/papier/',EventSource:Quelle,erststand:'1-1-1',
+    takt:true,parts:3,urls,response:()=>reply(JSON.stringify({'/teil/journal':['b'.repeat(64),'neu']}))});
+  kanal.onmessage({data:health()+'<i data-version="1-1-2"></i>'});
+  await b.advance(0);
+  assert.deepEqual(b.requests.map(r=>r.url),['/teil/staende']);
+  assert.deepEqual(b.elements.map(e=>e.html),['alt','alt','neu']);
+  assert.equal(b.requests[0].options.headers['X-Teile'],urls.map(u=>u+':'+ 'a'.repeat(64)).join(','));
+});
 test('Erststand spart Teilabrufe und beim nächsten Takt kommt nur die Änderung',async()=>{
   let kanal;
   class Quelle { constructor(){kanal=this;} close(){} }
@@ -1936,6 +1989,31 @@ function kanalpaar(response,url='/teil/live') {
     u==='/teil/takt'?reply(health()+'<i data-version="1-1-1"></i>'):response()});
   return {b,quellen};
 }
+test('TENTAKEL wechselt per Ereignis ohne Panelabruf und behält die offene Klappe',async()=>{
+  const {b,quellen}=kanalpaar(()=>reply(health()),'/teil/statuspanel?profil=papier');
+  await b.advance(0);
+  const wert={},glas={},kurz={};
+  const lampe={open:true,querySelector:s=>s==='.statuslampe-wert'?wert:null};
+  const klein={querySelector:s=>s==='.glas'?glas:s==='span'?kurz:null};
+  const id=b.document.getElementById,alle=b.document.querySelectorAll;
+  b.document.getElementById=n=>n==='statuslampe-tentakel'?lampe:id(n);
+  b.document.querySelectorAll=s=>s==='.tentakel'?[klein]:alle(s);
+  const anzahl=b.requests.length;
+  for(const [farbe,text,klasse] of [
+    ['gut','Bereit','gut'],['grau','Zuletzt bereit','neutral'],
+    ['bernstein','Wartet auf GPU','wartet'],['blau','Rechnet','blau'],
+    ['rot','Auftrag ungeklärt','fehler'],['rot','Nicht verfügbar','fehler'],
+    ['bernstein','Schließt ab','wartet'],['grau','Aus','neutral']]){
+    quellen[0].onmessage({data:health()+'<i data-version="1-1-1" data-gpu="'+farbe+'|'+text+'"></i>'});
+    await b.advance(0);
+    assert.equal(lampe.className,'statuslampe statuslampe--'+klasse);
+    assert.equal(wert.textContent,text);
+    assert.equal(glas.className,'glas '+farbe);
+    assert.equal(kurz.textContent,text);
+    assert.equal(lampe.open,true);
+    assert.equal(b.requests.length,anzahl);
+  }
+});
 test('Ereignisse bündeln, alte Seiten verwerfen, bei Abbruch wieder abfragen',async()=>{
   let nr=0;
   const {b,quellen}=kanalpaar(()=>reply(health()+String(++nr)));
@@ -2157,6 +2235,19 @@ test('Ändern und Zurücksetzen zeigen genau den Speicherbedarf; Verlassen warnt
   assert.equal(f.button.textContent,'Speichern');
   assert.ok(!f.knopfKlassen.has('primaer'));
   const bleibt=ereignis();b.events.beforeunload(bleibt);assert.ok(!bleibt.verhindert);
+});
+test('Zeitplan trennt Nur speichern und Einschalten auch während der Eingabe',()=>{
+  const f=formular();
+  f.id='zeitplan-formular';
+  f.button.textContent='Nur speichern · Zeitplan bleibt aus';
+  const b=browser({forms:[f]});
+  for(const [wert,neu] of [['08:05',true],['17:45',false]]){
+    f.input.value=wert;
+    b.docEvents.input({target:Object.assign(f.input,{closest:()=>f})});
+    assert.equal(f.button.textContent,'Nur speichern · Zeitplan bleibt aus');
+    assert.equal(f.knopfKlassen.has('primaer'),neu);
+    assert.equal(f.status.textContent,neu?'Noch nicht gespeichert.':'Keine Änderungen.');
+  }
 });
 test('Ein automatisch gefülltes Feld allein blockiert keinen Seitenwechsel',()=>{
   const f=formular({type:'password',value:'automatisch',defaultValue:'',autofill:true});
@@ -2888,7 +2979,7 @@ test('Echtstand und Aufgaben verbergen bei fehlendem Abruf die vorherige Entwarn
 test('Statuslampen verwerfen unbestätigte Antworten und wiederholen den Abruf bei gleicher Version',async()=>{
   for(const [index,profil] of ['papier','echt','gemeinsam'].entries()){
     const url='/teil/statuspanel?profil='+profil;
-    const ids=profil==='gemeinsam'?['papier','echt','nothalt']:['broker','abgleich','halt','kaeufe','freigabe'];
+    const ids=profil==='gemeinsam'?['papier','echt','nothalt','tentakel']:['broker','abgleich','halt','kaeufe','freigabe','tentakel'];
     const panel=wert=>'<div class="statuspanel-lampen">'+ids.map(id=>
       '<div class="statuspanel-gruppe"><details id="statuslampe-'+id+'" class="statuslampe statuslampe--wartet">'+
       '<summary id="statuslampe-'+id+'-schalter"><span class="statuslampe-wert">'+wert+'</span></summary>'+
@@ -2957,6 +3048,61 @@ function ausschnittVon(beginn, ende) {
   assert.ok(von>=0 && bis>von);
   return script.slice(von,bis);
 }
+test('Lage und Kopf teilen den Abruf, gleicher Stand erzeugt keine neue Anfrage',async()=>{
+  let kanal;
+  class Quelle {constructor(){kanal=this;} close(){}}
+  const lage='/teil/lage?seite=papier', kopf='/teil/kopf';
+  const inhalt='<a class="lage-papier">Bestand</a>', hash='b'.repeat(64);
+  let runde=0;
+  const b=browser({takt:true,EventSource:Quelle,erststand:'1-1-1',parts:2,urls:[lage,kopf],
+    response:u=>u==='/teil/takt'?reply(health()+'<i data-version="1-1-1"></i>'):
+      reply(JSON.stringify(++runde===1?{[lage]:[hash,inhalt]}:{}))});
+  await b.advance(0);
+  for(const n of [2,2,3]){
+    kanal.onmessage({data:health()+'<i data-version="1-1-'+n+'"></i>'});
+    await b.advance(0);
+  }
+  assert.deepEqual(b.requests.map(r=>r.url),['/teil/takt','/teil/staende','/teil/staende']);
+  assert.ok(b.requests[2].options.headers['X-Teile'].includes(lage+':'+hash));
+  assert.equal(b.elements[0].html,inhalt);
+  assert.equal(b.elements[1].html,'alt');
+});
+test('Sammelabruf bleibt auch mit Lagezeile auf zwölf Felder begrenzt',async()=>{
+  const header=[];
+  const ctx={lade:async(_,h)=>{header.push(h);return '{}';}};
+  vm.runInNewContext(ausschnittVon('var sammlung = null;', 'var teile = Array.from'),ctx);
+  await Promise.all(Array.from({length:13},(_,i)=>ctx.sammle('/teil/'+i,'')));
+  assert.deepEqual(header.map(h=>h.split(',').length),[12,1]);
+  assert.equal(new Set(header.join(',').split(',')).size,13);
+});
+test('Zuletzt gültige Werte nur bei Lücken und einmal je Bereich suchen',()=>{
+  const ctx={document:{createElement:()=>({})}};
+  vm.runInNewContext(ausschnittVon('function messwerteBehalten(', 'function teilErneuern('),ctx);
+  let lesen=0;
+  const dt=(textContent,wert)=>({textContent,nextElementSibling:{textContent:wert,dataset:{},matches:()=>false,append(){}}});
+  const alt={dataset:{ablesung:'10:00'},querySelector:s=>s==='#blick-papier .depotwerte'?
+    {querySelectorAll:()=>{lesen++;return [dt('A','11'),dt('A','22'),dt('B','33')];}}:null};
+  const werte=[dt('A','123'),dt('B','456')];
+  const neu={querySelectorAll:()=>[],querySelector:s=>s==='#blick-papier .depotwerte'?
+    {querySelectorAll:()=>werte}:null};
+  ctx.messwerteBehalten(alt,neu);
+  assert.equal(lesen,0);
+  werte[0].nextElementSibling.textContent='OFFEN';
+  werte[1].nextElementSibling.textContent='–';
+  ctx.messwerteBehalten(alt,neu);
+  assert.equal(lesen,1);
+  assert.deepEqual(werte.map(x=>x.nextElementSibling.textContent),['11','33']);
+  assert.equal(werte[0].nextElementSibling.dataset.fruehererWert,'10:00');
+});
+test('Mehrere gleichzeitige Kopfänderungen werden gemeinsam gezeichnet',async()=>{
+  let zahl=0;
+  const ctx={kopfaussagen:()=>zahl++,pausiert:false,neuladen:false};
+  vm.runInNewContext(ausschnittVon('var kopfGeplant = false;', '  kopfaussagen();\n  var marke'),ctx);
+  ctx.kopfVormerken();ctx.kopfVormerken();await Promise.resolve();
+  assert.equal(zahl,1);
+  ctx.kopfVormerken();ctx.pausiert=true;await Promise.resolve();
+  assert.equal(zahl,1);
+});
 test('Gleiche Teilbäume brauchen keinen Schlüsselvergleich',()=>{
   const umgebung={};
   vm.runInNewContext(ausschnittVon('function passt(', 'function teilErneuern('),umgebung);
@@ -3324,6 +3470,24 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       }
       return true;
     }
+    function instrumenteStabil(feld){
+      const namen=['Broker','Abgleich','Halt','Käufe','Freigabe','TENTAKEL'];
+      feld.innerHTML='<section class="statuspanel"><div class="signal" data-signalart=""><button>Signalton</button></div>'+
+        '<div class="statuspanel-lampen">'+namen.map(name=>'<div class="statuspanel-gruppe"><details class="statuslampe" id="statuslampe-'+name.toLowerCase()+'">'+
+          '<summary><span class="statuslampe-name">'+name+'</span><span class="statuslampe-wert">Bereit</span></summary></details></div>').join('')+
+        '</div></section><button>Weiter</button>';
+      const lampen=feld.querySelectorAll('.statuslampe');
+      const messen=()=>feld.lastElementChild.getBoundingClientRect().top;
+      const start=messen();
+      for(const wert of ['Zuletzt bereit','Wartet auf GPU','Auftrag ungeklärt','Bereit']){
+        lampen[5].querySelector('.statuslampe-wert').textContent=wert;
+        if(Math.abs(messen()-start)>1 || feld.scrollWidth>feld.clientWidth+1 ||
+          (feld.clientWidth>=1200 && lampen[0].offsetTop!==lampen[5].offsetTop)){
+          document.title='TENTAKEL bei '+feld.style.width;return false;
+        }
+      }
+      return true;
+    }
     function anzeigenStabil(){
       const feld=document.createElement('div');
       feld.style.cssText='position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;container-type:inline-size';
@@ -3357,7 +3521,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       try{
         for(const breite of [320,390,576,740,1024,1440]){
           feld.style.width=breite+'px';
-          if(!aufgabenStabil(feld) || !aufgabenseiteStabil(feld))return false;
+          if(!aufgabenStabil(feld) || !aufgabenseiteStabil(feld) || !instrumenteStabil(feld))return false;
           for(const [name,html,kurz,lang] of faelle){
             feld.innerHTML=html+'<button type="button">Weiter</button>';
             const text=feld.querySelector('[data-text]');
@@ -3472,6 +3636,11 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     <div id="teil"><section><h2><a href="/echt/">Echtgeld</a></h2></section></div>
     <a href='#probe'>Zum Ziel</a><a href='#fehlt'>Fehlt</a><a href='#not-halt'>Halt</a>
     <a href='#sec-kontakt'>Kontakt</a>
+    <details class="gespraechsliste" open><summary>Gespräche</summary><aside>
+      <a href="#gespraech-0">Erstes</a><a href="#gespraech-1">Zweites</a>
+    </aside></details>
+    <div class="unterhaltungen"><div class="ki-lauf" id="gespraech-0">Eins</div>
+      <div class="ki-lauf" id="gespraech-1">Zwei</div></div>
     <details id="sec-kontakt"><summary>SEC: Kontakt eintragen</summary><p>Optional</p>
     <form><label for="sec-kontakt-wert">Name und E-Mail für SEC-Abrufe</label>
     <input id="sec-kontakt-wert" type="password"><button>Kontakt speichern</button></form></details>
@@ -3549,7 +3718,15 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       if(!zeilen.includes('.kopfrahmen') || zeilen.includes('Privater'))throw Error(document.title='Messung');
       fach.querySelector('button').click();
       if(fach.querySelector('pre').textContent.includes('.kopfrahmen'))throw Error(document.title='Löschen');
-      document.title=document.querySelector('.sprungfehler')?.textContent==='Ziel nicht gefunden'?'Geprüft':'Fehlendes Ziel';
+      if(document.querySelector('.sprungfehler')?.textContent!=='Ziel nicht gefunden')throw Error(document.title='Fehlendes Ziel');
+      const [eins,zwei]=document.querySelectorAll('.gespraechsliste a');
+      const sichtbar=link=>document.querySelector(link.hash).getClientRects().length>0;
+      if(!sichtbar(eins)||sichtbar(zwei)||!eins.hasAttribute('aria-current'))throw Error(document.title='Erstes Gespräch');
+      window.addEventListener('hashchange',()=>{
+        if(!sichtbar(eins)&&sichtbar(zwei)&&!eins.hasAttribute('aria-current')&&
+           zwei.getAttribute('aria-current')==='location')document.title='Geprüft';
+      },{once:true});
+      zwei.click();
     },1750);
     </script>`);
     // Die ausgelieferte Navigation im kleinen Fenster, ohne Dienst und ohne Auftragsversand.

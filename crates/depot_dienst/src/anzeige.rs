@@ -9,6 +9,33 @@ use std::sync::{MutexGuard, PoisonError};
 
 pub(crate) const BUDGET_BELEGT: &str = "Das gemeinsame Journal ist gerade belegt. Budget und Schlüsselstatus werden beim nächsten Abruf geprüft.";
 
+/// Die früheren direkten Lesungen der Seiten behalten ihre Sperrsemantik.
+/// Auch ein warmer Cache liefert bei einem exklusiven Schreiber kein Ergebnis.
+/// Im Rückruf keine Dienstsperren nehmen.
+pub(super) fn journal_lesend<T>(
+    d: &Dienst,
+    auslesen: impl FnOnce(&depot_journal::Stand) -> T,
+) -> Result<T, depot_journal::JournalFehler> {
+    let mut cache = d
+        .depot_lesecache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let (stand, _) = cache.lesen(&d.wurzel.join("daten/journal.txt"), u64::MAX)?;
+    Ok(auslesen(stand))
+}
+
+/// Nur ein sicher negatives Ergebnis spart das exklusive Öffnen. Das Angebot
+/// selbst und sein Abdruck kommen weiterhin aus der vollständigen Prüfung.
+pub(super) fn papierangebot(d: &Dienst) -> Option<depot_lage::PapierFreigabeAngebot> {
+    if matches!(
+        journal_lesend(d, depot_journal::Stand::papier_freigabe_bargeld),
+        Ok(None)
+    ) {
+        return None;
+    }
+    depot_lage::papier_freigabe_angebot(&d.wurzel)
+}
+
 /// Nur für die Anzeige. Eine exklusive Sperre erlaubt weder eine Buchung
 /// noch die ungeprüfte Übernahme eines früheren Standes.
 pub(crate) fn gemeinsames_journal<T>(

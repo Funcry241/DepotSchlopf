@@ -1,7 +1,9 @@
 //! Lokale Gesprächsansicht. Das Protokoll ist von Journal und Abrechnung getrennt.
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use depot_kern::json::{self, Json, zitiere};
@@ -319,13 +321,78 @@ fn oeffnen(daten: &Path, tag: Datum) -> io::Result<Option<File>> {
     }
 }
 
-pub fn lesen(daten: &Path, tag: Datum) -> io::Result<(Vec<Gespraech>, usize)> {
-    let Some(handle) = oeffnen(daten, tag)? else {
-        return Ok((Vec::new(), 0));
-    };
+fn tagesdatei(daten: &Path, tag: Datum) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    handle.take(MAX_DATEI).read_to_end(&mut bytes)?;
-    Ok(aus_bytes(&bytes, tag))
+    if let Some(handle) = oeffnen(daten, tag)? {
+        handle.take(MAX_DATEI).read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
+}
+
+pub fn lesen(daten: &Path, tag: Datum) -> io::Result<(Vec<Gespraech>, usize)> {
+    Ok(aus_bytes(&tagesdatei(daten, tag)?, tag))
+}
+
+/// Nur die Gesprächsanzeige eines Dienstes. Keine Buchungs- oder Journalbelege.
+/// Vor jeder Wiederverwendung den tatsächlichen Dateiinhalt prüfen, auch bei
+/// unverändertem Zeitstempel und gleicher Länge.
+#[derive(Default)]
+pub struct Anzeigecache {
+    tage: Mutex<BTreeMap<Datum, Tagesstand>>,
+}
+
+struct Tagesstand {
+    abdruck: String,
+    groesse: usize,
+    eintraege: Arc<[Gespraech]>,
+    fehler: usize,
+}
+
+impl std::fmt::Debug for Anzeigecache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Anzeigecache").finish_non_exhaustive()
+    }
+}
+
+impl Anzeigecache {
+    /// Dateireihenfolge für „Letzter Lauf heute“ erhalten. Lesefehler dürfen
+    /// niemals ein früheres Ergebnis liefern. Keine Sperre beim Lesen oder Parsen.
+    pub fn lesen(&self, daten: &Path, tag: Datum) -> io::Result<(Arc<[Gespraech]>, usize)> {
+        let speicher = || self.tage.lock().unwrap_or_else(PoisonError::into_inner);
+        let bytes = match tagesdatei(daten, tag) {
+            Ok(b) if !b.is_empty() => b,
+            leer => {
+                speicher().remove(&tag);
+                return leer.map(|_| (Arc::from([]), 0));
+            }
+        };
+        let abdruck = depot_kern::abdruck::sha256_hex(&bytes);
+        if let Some(alt) = speicher().get(&tag)
+            && alt.abdruck == abdruck
+        {
+            return Ok((Arc::clone(&alt.eintraege), alt.fehler));
+        }
+        let (mut eintraege, fehler) = aus_bytes(&bytes, tag);
+        for e in &mut eintraege {
+            e.system = None;
+        }
+        let eintraege: Arc<[Gespraech]> = eintraege.into();
+        let mut tage = speicher();
+        tage.insert(
+            tag,
+            Tagesstand {
+                abdruck,
+                groesse: bytes.len(),
+                eintraege: Arc::clone(&eintraege),
+                fehler,
+            },
+        );
+        // Höchstens die sieben neuesten Tage und insgesamt 8 MiB Quelldaten.
+        while tage.len() > 7 || tage.values().map(|t| t.groesse).sum::<usize>() > 8 * 1024 * 1024 {
+            tage.pop_first();
+        }
+        Ok((eintraege, fehler))
+    }
 }
 
 /// Liest eine ganze Tagesdatei aus einem über mehrere Tage geteilten Budget.
@@ -495,6 +562,81 @@ pub fn gemini_aufrufe(daten: &Path, tag: Datum) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anzeigecache_prueft_auch_bei_gleicher_laenge_und_dateizeit_den_inhalt() -> io::Result<()> {
+        let daten = std::env::temp_dir().join(format!("gespraechstag_{}", std::process::id()));
+        fs::create_dir_all(ordner(&daten))?;
+        let cache = Anzeigecache::default();
+        let zeit =
+            Zeitpunkt::lies("2026-11-10T10:00:00Z").ok_or_else(|| io::Error::other("Zeit"))?;
+        let tag = zeit
+            .frankfurt_tag()
+            .ok_or_else(|| io::Error::other("Tag"))?;
+        let pfad = datei(&daten, tag);
+        let mut eintrag = Gespraech::gemini_vorlauf(zeit, "lauf-A");
+        eintrag.system = Some("Nicht für die Anzeige".into());
+        let zeile = format!("{}\n", eintrag.zeile());
+        fs::write(&pfad, &zeile)?;
+        let dateizeit = fs::metadata(&pfad)?.modified()?;
+        let (alt, _) = cache.lesen(&daten, tag)?;
+        assert_eq!(alt.len(), 1);
+        assert!(alt.iter().all(|e| e.system.is_none()));
+        assert!(lesen(&daten, tag)?.0.iter().all(|e| e.system.is_some()));
+        assert!(Arc::ptr_eq(&alt, &cache.lesen(&daten, tag)?.0));
+
+        fs::write(&pfad, zeile.replace("lauf-A", "lauf-B"))?;
+        File::options()
+            .write(true)
+            .open(&pfad)?
+            .set_modified(dateizeit)?;
+        let (neu, _) = cache.lesen(&daten, tag)?;
+        assert_eq!(neu.first().map(|e| e.lauf.as_str()), Some("lauf-B"));
+        assert_eq!(alt.first().map(|e| e.lauf.as_str()), Some("lauf-A"));
+        fs::write(&pfad, format!("{zeile}kaputt\n{}", eintrag.zeile()))?;
+        let (teil, fehler) = cache.lesen(&daten, tag)?;
+        assert_eq!((teil.len(), fehler), (1, 1));
+        assert_eq!(cache.lesen(&daten, tag)?.1, 1);
+        OpenOptions::new()
+            .append(true)
+            .open(&pfad)?
+            .write_all(b"\n")?;
+        assert_eq!(cache.lesen(&daten, tag)?.0.len(), 2);
+
+        fs::remove_file(&pfad)?;
+        fs::create_dir(&pfad)?;
+        assert!(cache.lesen(&daten, tag).is_err());
+        fs::remove_dir(&pfad)?;
+        assert!(cache.lesen(&daten, tag)?.0.is_empty());
+        fs::remove_dir_all(daten)
+    }
+
+    #[test]
+    fn anzeigecache_begrenzt_tage_und_quellbytes() -> io::Result<()> {
+        let daten = std::env::temp_dir().join(format!("gespraechsgrenze_{}", std::process::id()));
+        fs::create_dir_all(ordner(&daten))?;
+        let cache = Anzeigecache::default();
+        let heute = Datum::lies("2026-11-10").ok_or_else(|| io::Error::other("Datum"))?;
+        for tage in -7..=0 {
+            let tag = heute
+                .plus_tage(tage)
+                .ok_or_else(|| io::Error::other("Datum"))?;
+            fs::write(datei(&daten, tag), b"defekt\n")?;
+            assert_eq!(cache.lesen(&daten, tag)?.1, 1);
+        }
+        let anzahl = || {
+            cache
+                .tage
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len()
+        };
+        assert_eq!(anzahl(), 7);
+        File::create(datei(&daten, heute))?.set_len(MAX_DATEI)?;
+        assert!(cache.lesen(&daten, heute)?.0.is_empty());
+        assert_eq!(anzahl(), 1);
+        fs::remove_dir_all(daten)
+    }
 
     #[test]
     fn tagesdateien_teilen_sich_das_lesebudget() -> io::Result<()> {

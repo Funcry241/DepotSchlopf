@@ -3,15 +3,12 @@ use std::fmt::Write as _;
 
 use depot_journal::{Journal, splitverdacht};
 use depot_kern::Zeitpunkt;
-use depot_lage::{Zugang, html::maskiere, mit_journal};
+use depot_lage::html::maskiere;
 
 use crate::{http, seiten, werkbank::Dienst};
 
 pub(super) fn formular(dienst: &Dienst) -> String {
-    mit_journal(&dienst.wurzel.join("daten"), |zugang| {
-        let Zugang::Offen(stand) = zugang else {
-            return String::new();
-        };
+    crate::anzeige::journal_lesend(dienst, |stand| {
         let offen = splitverdacht::aktiv(stand, None);
         if offen.is_empty() {
             return String::new();
@@ -48,6 +45,7 @@ pub(super) fn formular(dienst: &Dienst) -> String {
         html.push_str("</section>");
         html
     })
+    .unwrap_or_default()
 }
 
 pub(super) fn aktion(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt) -> Vec<u8> {

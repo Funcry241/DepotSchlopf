@@ -1,15 +1,13 @@
 //! Journalstand einmal beim Seitenaufbau, außerhalb der Dienstsperre.
 //! Unveränderte Daten können bei neueren Abrufen ohne neuen Beleg bleiben.
 use crate::werkbank::Dienst;
-use depot_journal::Journal;
 use depot_kern::{Datum, Zeitpunkt};
 use depot_lage::{datum_text, html::maskiere, zeit_text};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 pub(super) fn anzeige(d: &Dienst, jetzt: Zeitpunkt) -> String {
-    let pfad = d.wurzel.join("daten/journal.txt");
-    let belege = Journal::pruefe_lesend(&pfad, |stand| {
+    let belege = crate::anzeige::journal_lesend(d, |stand| {
         let mut kurse = BTreeMap::new();
         for k in stand.kurse() {
             let eintrag = kurse

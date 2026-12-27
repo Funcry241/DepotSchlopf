@@ -992,24 +992,23 @@ fn nur_klare_doppelbewertung_ausserhalb_der_stichprobe_entfaellt() -> Result<(),
             ..dachs.clone()
         }
     );
-    let sammlung = daten.join("neuroschlopf-fragen");
-    fs::create_dir(&sammlung).map_err(|e| e.to_string())?;
-    for (frage, empfaenger) in [(&erste, "maus"), (&dachs, "dachs")] {
-        let dateiname = format!("{}-{empfaenger}-erstfrage.frage.json", frage.id.fall());
-        fs::write(sammlung.join(dateiname), frage.text()).map_err(|e| e.to_string())?;
-    }
-
+    fs::create_dir(daten.join("neuroschlopf-fragen")).map_err(|e| e.to_string())?;
     let d = dienst(wurzel, true);
+    frage_speichern(&d, &erste)?;
+    frage_speichern(&d, &dachs)?;
     let urteil =
         |id: &NeuroAuftragId, wer, wert| belege_kiurteil(&pfad, tag, id.clone(), wer, wert, None);
     urteil(&erste.id, BeraterId::Maus, KeinBezug)?;
     let einzeln = get(&d, "/neuroschlopf", zeit);
-    assert!(einzeln.contains("Einzelbewertung · Kein Bezug zur These"));
+    assert!(einzeln.contains("Antwort von Maus · Kein Bezug zur These"));
+    assert!(einzeln.contains("Status für Dachs"));
+    assert!(!einzeln.contains("Antwort von Dachs"));
     assert!(!einzeln.contains("stimmen überein"));
     urteil(&erste.id, BeraterId::Dachs, KeinBezug)?;
-    assert!(
-        get(&d, "/neuroschlopf", zeit).contains("KI-Bewertung · Dachs und Maus stimmen überein")
-    );
+    let einig = externe_fragen(&d, zeit)?;
+    assert!(einig.contains("Dachs und Maus stimmen überein"));
+    assert!(einig.contains("Antwort von Dachs · Kein Bezug zur These"));
+    assert!(einig.contains("Antwort von Maus · Kein Bezug zur These"));
     urteil(&zweite.id, BeraterId::Maus, Staerkt)?;
     let rueckfrage = "Ist die Richtung des Hinweises klar?".to_owned();
     belege_kiurteil(
@@ -1168,7 +1167,9 @@ fn vorpruefung_vergleicht_einzelurteile_ohne_die_eingabe_zu_verdoppeln() -> Resu
     belege_kiurteil(&pfad, tag, id.clone(), Maus, NeuroUrteilswert::Offen, None)?;
     let einzeln = anzeige()?;
     assert_eq!(einzeln.matches("<article>").count(), 1);
-    assert!(einzeln.contains("Einzelbewertung · Lässt die These offen"));
+    assert!(einzeln.contains("Frage von NeuroSchlopf an Maus · Vorprüfung"));
+    assert!(!einzeln.contains("Frage von NeuroSchlopf an Dachs"));
+    assert!(einzeln.contains("Antwort von Maus · Lässt die These offen"));
     frage.wer = Dachs;
     frage_speichern(&d, &frage)?;
     assert!(anzeige()?.contains("Keine Übermittlung belegt."));
@@ -1182,6 +1183,13 @@ fn vorpruefung_vergleicht_einzelurteile_ohne_die_eingabe_zu_verdoppeln() -> Resu
     )?;
     let vorher = fs::read(&pfad).map_err(|e| e.to_string())?;
     let beide = anzeige()?;
+    let (kopf, antworten) = some(beide.split_once("<article>"), "Erste Antwort")?;
+    assert!(kopf.contains("Frage von NeuroSchlopf an Dachs und Maus · Vorprüfung"));
+    assert!(kopf.contains("Ursprüngliche These von Maus"));
+    assert_eq!(
+        kopf.matches("Stärkt oder schwächt dieser Beleg die These, lässt er sie offen oder hat er keinen Bezug dazu?").count(),
+        1
+    );
     assert_eq!(
         beide
             .matches("Die &lt;These&gt; bleibt beim Aufklappen vollständig lesbar.")
@@ -1192,15 +1200,19 @@ fn vorpruefung_vergleicht_einzelurteile_ohne_die_eingabe_zu_verdoppeln() -> Resu
     assert_eq!(beide.matches("Quelle &amp; Archiv").count(), 1);
     assert_eq!(beide.matches("Meldung &lt;Original&gt;").count(), 1);
     assert!(!beide.contains("stimmen überein"));
-    let (dachs, maus) = some(beide.split_once("</article>"), "Erstes Urteil")?;
-    assert!(dachs.contains(">Dachs<") && dachs.contains("Einzelbewertung · Kein Bezug zur These"));
-    assert!(maus.contains(">Maus<") && maus.contains("Einzelbewertung · Lässt die These offen"));
+    let (dachs, maus) = some(antworten.split_once("</article>"), "Erstes Urteil")?;
+    assert!(dachs.contains("Antwort von Dachs · Kein Bezug zur These"));
+    assert!(maus.contains("Antwort von Maus · Lässt die These offen"));
+    assert!(dachs.contains("Dieser KI-Text") && maus.contains("Dieser KI-Text"));
     assert_eq!(beide.matches("Dieser KI-Text").count(), 2);
 
     frage.quelle = "Andere Quelle".into();
     frage_speichern(&d, &frage)?;
     let abweichend = anzeige()?;
     assert!(abweichend.contains("Vorprüfung mit unterschiedlichen Eingaben"));
+    assert!(!abweichend.contains("Frage von NeuroSchlopf an Dachs und Maus"));
+    assert!(abweichend.contains("Frage von NeuroSchlopf an Dachs · Vorprüfung"));
+    assert!(abweichend.contains("Frage von NeuroSchlopf an Maus · Vorprüfung"));
     assert!(abweichend.contains("Andere Quelle") && abweichend.contains("Quelle &amp; Archiv"));
     assert_eq!(abweichend.matches("Historischer Beleg · J71").count(), 2);
     frage.id = some(
@@ -1210,7 +1222,7 @@ fn vorpruefung_vergleicht_einzelurteile_ohne_die_eingabe_zu_verdoppeln() -> Resu
     frage.nachfrage = Some("Welche <Quelle> ist gemeint?".into());
     frage_speichern(&d, &frage)?;
     let nachfrage = anzeige()?;
-    assert!(nachfrage.contains("Rückfrage an Dachs"));
+    assert!(nachfrage.contains("NeuroSchlopf · Rückfrage an Dachs"));
     assert_eq!(
         nachfrage
             .matches("Welche &lt;Quelle&gt; ist gemeint?")
@@ -1218,6 +1230,77 @@ fn vorpruefung_vergleicht_einzelurteile_ohne_die_eingabe_zu_verdoppeln() -> Resu
         1
     );
     assert_eq!(fs::read(&pfad).map_err(|e| e.to_string())?, vorher);
+    Ok(())
+}
+
+#[test]
+fn neuer_beleg_trennt_these_nachfrage_und_erneutes_urteil() -> Result<(), String> {
+    let (d, mut frage) = vorpruefung_fuer_anzeige()?;
+    frage.bisher_zeile = Some(70);
+    frage.bisher = Some("Erste Fassung".into());
+    frage.thesen_wer = BeraterId::Dachs;
+    frage_speichern(&d, &frage)?;
+    let pfad = d.wurzel.join("daten/journal.txt");
+    let nachfrage = "Was hat sich bei <Absatz> geändert?";
+    belege_kiurteil(
+        &pfad,
+        frage.these_vom,
+        frage.id.clone(),
+        frage.wer,
+        NeuroUrteilswert::Offen,
+        Some(nachfrage.into()),
+    )?;
+    let erste = externe_fragen(&d, frage.bekannt)?;
+    assert!(erste.contains("Frage von NeuroSchlopf an Maus · Neuer Beleg"));
+    assert!(
+        erste.contains("Stärkt oder schwächt der neue Beleg die These oder lässt er sie offen?")
+    );
+    assert!(!erste.contains("keinen Bezug"));
+    assert!(erste.contains("Ursprüngliche These von Dachs"));
+    assert!(erste.contains("Vorläufige Antwort von Maus · Lässt die These offen"));
+    assert!(erste.contains("Maus fragt nach</strong> · Was hat sich bei &lt;Absatz&gt; geändert?"));
+
+    let dachs = NeuroFrage {
+        wer: BeraterId::Dachs,
+        ..frage.clone()
+    };
+    frage_speichern(&d, &dachs)?;
+    belege_kiurteil(
+        &pfad,
+        dachs.these_vom,
+        dachs.id,
+        dachs.wer,
+        NeuroUrteilswert::Offen,
+        None,
+    )?;
+    let paar = externe_fragen(&d, frage.bekannt)?;
+    assert!(paar.contains("Frage von NeuroSchlopf an Dachs und Maus · Neuer Beleg"));
+    assert!(paar.contains("Antwort von Dachs · Lässt die These offen"));
+    assert!(!paar.contains("stimmen überein"));
+
+    frage.id = some(
+        NeuroAuftragId::neu(frage.id.fall(), NeuroRunde::Rueckfrage),
+        "Rückfrage",
+    )?;
+    frage.nachfrage = Some(nachfrage.into());
+    frage_speichern(&d, &frage)?;
+    belege_kiurteil(
+        &pfad,
+        frage.these_vom,
+        frage.id.clone(),
+        frage.wer,
+        NeuroUrteilswert::Staerkt,
+        None,
+    )?;
+    let danach = externe_fragen(&d, frage.bekannt)?;
+    assert!(!danach.contains("stimmen überein"));
+    let (_, zweite) = some(
+        danach.split_once("NeuroSchlopf · Rückfrage an Maus"),
+        "Rückfrage fehlt",
+    )?;
+    assert!(zweite.contains("Was hat sich bei &lt;Absatz&gt; geändert?"));
+    assert!(zweite.contains("Antwort von Maus · Stärkt die These"));
+    assert!(!zweite.contains("Vorläufige Antwort"));
     Ok(())
 }
 
@@ -1242,8 +1325,9 @@ fn vorpruefung_ordnet_reservierung_und_fehler_dem_richtigen_empfaenger_zu() -> R
     let pruefen = |status: &str| -> Result<(), String> {
         let html = externe_fragen(&d, frage.bekannt)?;
         let (dachs, maus) = some(html.split_once("</article>"), "Dachs und Maus")?;
-        assert!(dachs.contains(">Dachs<") && dachs.contains(status));
-        assert!(maus.contains(">Maus<") && maus.contains("Keine Übermittlung belegt."));
+        assert!(dachs.contains("Status für Dachs") && dachs.contains(status));
+        assert!(maus.contains("Status für Maus") && maus.contains("Keine Übermittlung belegt."));
+        assert!(!html.contains("Antwort von "));
         assert!(!maus.contains(status) && !html.contains("stimmen überein"));
         Ok(())
     };

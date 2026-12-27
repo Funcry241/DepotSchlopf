@@ -319,9 +319,22 @@ pub(crate) fn papierdepot_stand(
     if !Journal::eingerichtet(&pfad)? {
         return Ok(PapierdepotStand::ohne_journal(&daten, jetzt));
     }
-    let rahmen = jetzt
-        .frankfurt_tag()
-        .and_then(|tag| depot_journal::jahresrahmen::papierrahmen_laden(&daten, konto, tag).ok());
+    let rahmen = jetzt.frankfurt_tag().and_then(|tag| {
+        if depot_kern::ibkr_papier::kontonummer_gueltig(konto)
+            && matches!(Journal::eingerichtet(&daten.join(JOURNAL)), Ok(true))
+        {
+            crate::anzeige::journal_lesend(d, |s| {
+                s.jahresrahmen(
+                    depot_journal::ki_einstellungen::KiKontobereich::Papier,
+                    konto,
+                    tag,
+                )
+            })
+            .ok()
+        } else {
+            depot_journal::jahresrahmen::papierrahmen_laden(&daten, konto, tag).ok()
+        }
+    });
     let mut cache = d
         .papierabgleich_lesecache
         .lock()

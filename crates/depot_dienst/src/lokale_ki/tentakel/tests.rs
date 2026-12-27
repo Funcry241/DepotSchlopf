@@ -83,10 +83,12 @@ fn standard_an_schritt_aus_und_neustart() -> Resultat<()> {
     let ort = std::env::temp_dir().join(crate::neues_token());
     let t = probe(&ort)?;
     assert!(t.aktiv());
+    assert_eq!(t.wert(), ("grau", "Noch ungeprüft"));
     t.pruefen();
     assert_eq!(t.wert().0, "gut");
     let mut id = None;
     t.reservieren(7168, &mut id)?;
+    assert_eq!(t.wert(), ("grau", "GPU reserviert"));
     assert_eq!(
         id.as_deref(),
         Some("GPU-00000000-0000-0001-0000-000000000002")
@@ -129,14 +131,18 @@ fn falscher_gruss_und_abbruch() {
 }
 #[test]
 fn ablauf_und_freigabe() -> Resultat<()> {
-    let bis = Instant::now();
-    assert_eq!(Licht::Bereit(bis).wert(bis).0, "bernstein");
+    let vorher = Instant::now();
+    let bis = vorher.checked_add(Duration::from_millis(1)).ok_or(FEHLER)?;
+    assert_eq!(Licht::Bereit(bis).wert(vorher), ("gut", "Bereit"));
+    assert_eq!(Licht::Bereit(bis).wert(bis), ("grau", "Zuletzt bereit"));
     assert_eq!(
-        Licht::Bereit(bis)
-            .wert(bis.checked_add(Duration::from_secs(30)).ok_or(FEHLER)?)
-            .0,
-        "bernstein"
+        Licht::Bereit(bis).wert(bis.checked_add(Duration::from_secs(30)).ok_or(FEHLER)?),
+        ("grau", "Zuletzt bereit")
     );
+    assert_eq!(Licht::Warten.wert(bis), ("bernstein", "Wartet auf GPU"));
+    assert_eq!(Licht::Lauf(bis).wert(vorher), ("blau", "Rechnet"));
+    assert_eq!(Licht::Lauf(bis).wert(bis), ("rot", "Auftrag ungeklärt"));
+    assert_eq!(Licht::Fehler.wert(bis), ("rot", "Nicht verfügbar"));
     for falsch in [
         [0, 3, 7, 5000, 4, 0, 1, 1],
         [0, 1, 1, 5001, 4, 1, 1, 1],
@@ -146,6 +152,36 @@ fn ablauf_und_freigabe() -> Resultat<()> {
         assert!(!frei(falsch, 2));
     }
     Ok(())
+}
+
+#[test]
+fn statuspanel_liefert_auch_aus_dem_speicher_den_neuen_gpu_befund() -> Resultat<()> {
+    let ort = std::env::temp_dir().join(crate::neues_token());
+    std::fs::create_dir_all(ort.join("daten")).map_err(|_| FEHLER)?;
+    let d = crate::werkbank::Dienst::neu(
+        ort.clone(),
+        "test".into(),
+        crate::werkbank::cargo_starter(),
+        crate::lagerechner(Arc::new(crate::System)),
+    );
+    let zeit = depot_kern::Zeitpunkt::lies("2026-12-27T18:00:00Z").ok_or(FEHLER)?;
+    let version = crate::anzeige::version(&d, zeit);
+    for (licht, klasse, text) in [
+        (Licht::Warten, "wartet", "Wartet auf GPU"),
+        (Licht::Bereit(Instant::now()), "neutral", "Zuletzt bereit"),
+        (Licht::Offen, "fehler", "Auftrag ungeklärt"),
+    ] {
+        d.tentakel.zeige(licht);
+        let panel = crate::statuspanel::antwort(&d, "profil=papier", zeit, true);
+        let html = std::str::from_utf8(&panel).map_err(|_| FEHLER)?;
+        assert!(html.contains(&format!(
+            r#"id="statuslampe-tentakel" class="statuslampe statuslampe--{klasse}""#
+        )));
+        assert!(html.contains(&format!(r#"class="statuslampe-wert">{text}</span>"#)));
+        assert!(html.contains(r#"data-signalart="""#));
+        assert_eq!(crate::anzeige::version(&d, zeit), version);
+    }
+    std::fs::remove_dir_all(ort).map_err(|_| FEHLER)
 }
 
 #[test]

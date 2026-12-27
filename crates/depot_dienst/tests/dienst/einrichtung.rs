@@ -510,6 +510,42 @@ fn zeitplan_klappt_nur_erklaerungen_ein() -> Result<(), String> {
 }
 
 #[test]
+fn zeitplan_ordnet_abrufe_papierlauf_und_hinweise_den_bereichen_zu() -> Result<(), String> {
+    let d = dienst(ordner()?, true);
+    let zeit = donnerstag(6, 0)?;
+    let seite = get(&d, "/papier/einrichtung", zeit);
+    let (_, plan) = some(seite.split_once("<section id=\"zeitplan\">"), "Zeitplan")?;
+    let (plan, _) = some(plan.split_once("<details"), "sichtbarer Zeitplan")?;
+    let (kopf, felder) = some(plan.split_once("<fieldset>"), "Datenabrufe")?;
+    assert!(kopf.contains("Hauptschalter für Papiergeld und Echtgeld"));
+    assert!(kopf.contains("IBKR-Abgleich") && kopf.contains("Handelsfreigabe"));
+    let (daten, felder) = some(felder.split_once("</fieldset>"), "Datenende")?;
+    let (papier, dienst) = some(felder.split_once("</fieldset>"), "Papierende")?;
+    assert!(daten.contains("<legend>Daten für Übersicht und Papiergeld</legend>"));
+    assert!(papier.contains("<legend>Nur Papiergeld</legend>"));
+    for (gruppe, name, hilfe) in [
+        (daten, "termine", "zeitplan-uhrzeit"),
+        (daten, "kurse", "zeitplan-uhrzeit zeitplan-kurse"),
+        (daten, "nachrichten_an", "zeitplan-schlagzeilen"),
+        (papier, "papier_danach", "zeitplan-papiertag"),
+        (papier, "vorbereitung_an", "zeitplan-vorbereitung"),
+        (dienst, "hinweis_an", "zeitplan-windows"),
+    ] {
+        let feld = format!("name=\"{name}\"");
+        assert_eq!(plan.matches(&feld).count(), 1);
+        let (_, nach_name) = some(gruppe.split_once(&feld), name)?;
+        let (eingabe, _) = some(nach_name.split_once('>'), name)?;
+        assert!(eingabe.contains(&format!("aria-describedby=\"{hilfe}\"")));
+        for id in hilfe.split_whitespace() {
+            assert!(gruppe.contains(&format!("id=\"{id}\"")));
+        }
+    }
+    assert!(daten.contains("90 Minuten") && papier.contains("KI-Budget"));
+    assert!(dienst.contains("Auch bei ausgeschaltetem Zeitplan"));
+    Ok(())
+}
+
+#[test]
 fn zeitplan_ueber_die_seite_speichern_und_aktivieren() -> Result<(), String> {
     let wurzel = ordner()?;
     let d = dienst(wurzel.clone(), true);
@@ -636,6 +672,38 @@ fn papierbudget_fuehrt_zum_journal_und_zur_einzigen_grenztabelle() -> Result<(),
     assert!(einrichtung.contains("href=\"/papier/#papier-ki-budget\""));
     assert!(get(&d, "/papier/depot", zeit).contains("<h2>Internes Papierdepot</h2>"));
     assert!(!get(&d, "/echt/", zeit).contains("id=\"papier-ki-budget\""));
+    Ok(())
+}
+
+#[test]
+fn seitenwechsel_uebernimmt_neue_quellen_aber_keine_gesperrten_oder_defekten_belege()
+-> Result<(), String> {
+    use depot_journal::{Journal, NachrichtBeleg};
+    let d = depot_mit_positionen()?;
+    let t = donnerstag(17, 50)?;
+    let pfad = d.wurzel.join("daten/journal.txt");
+    let kurs = "Kurs · alphavantage";
+    let meldung = "Meldung · tagesschau";
+    let nicht_lesbar = "Das Journal ist gerade nicht lesbar.";
+    let vorher = get(&d, "/einrichtung", t);
+    assert!(vorher.contains(kurs) && !vorher.contains(meldung));
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let gesperrt = get(&d, "/einrichtung", t);
+    assert!(gesperrt.contains(nicht_lesbar) && !gesperrt.contains(kurs));
+    let beleg = NachrichtBeleg::neu("tagesschau", t, b"Test", t, "Schlagzeile")?;
+    journal
+        .belege_nachricht(&beleg)
+        .map_err(|e| format!("{e:?}"))?;
+    drop(journal);
+    let neu = get(&d, "/einrichtung", t);
+    assert!(neu.contains(kurs) && neu.contains(meldung));
+    let vermerk = pfad.with_extension("vermerk");
+    let gut = fs::read(&vermerk).map_err(|e| e.to_string())?;
+    fs::write(&vermerk, "defekt").map_err(|e| e.to_string())?;
+    let defekt = get(&d, "/einrichtung", t);
+    assert!(defekt.contains(nicht_lesbar) && !defekt.contains(meldung));
+    fs::write(vermerk, gut).map_err(|e| e.to_string())?;
+    assert!(get(&d, "/einrichtung", t).contains(meldung));
     Ok(())
 }
 

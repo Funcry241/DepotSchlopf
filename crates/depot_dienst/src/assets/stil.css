@@ -227,7 +227,16 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 }
 
 .statuspanel{--panel-schrift:#efe6d3;--panel-leise:#d3cab8;--panel-fokus:#ffda8b;padding:0;margin:16px 0 0;border:none;background:none}
-.statuspanel-lampen,.gatewaypaar,.einsatz{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:8px;list-style:none;padding:0;margin:0}
+.statuspanel-lampen,.gatewaypaar,.einsatz{display:grid;gap:8px;list-style:none;padding:0;margin:0}
+.gatewaypaar,.einsatz{grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr))}
+/* Ganze Reihen mit sechs Bereichs- oder vier gemeinsamen Instrumenten. */
+.statuspanel-lampen{grid-template-columns:repeat(2,minmax(0,1fr))}
+.statuspanel-lampen:not(:has(details[open],.statusklappe)) .statuspanel-gruppe{display:grid}
+@container(min-width:39rem){.statuspanel-lampen:has(#statuslampe-broker){grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container(min-width:49rem){.statuspanel-lampen:has(#statuslampe-nothalt){grid-template-columns:repeat(4,minmax(0,1fr))}}
+@container(min-width:69rem){.statuspanel-lampen:has(#statuslampe-broker){grid-template-columns:repeat(6,minmax(0,1fr))}}
+@container(max-width:27rem){.statuspanel-lampen{grid-column:1/-1}}
+@container(max-width:18rem){.statuspanel-lampen{grid-template-columns:minmax(0,1fr)}}
 .tentakel{display:flex;align-items:center;gap:.6em;min-width:0;height:32px;white-space:nowrap;font-size:.875rem}
 .tentakel>span{overflow:hidden;text-overflow:ellipsis}
 .tentakel .glas.grau{filter:grayscale(1);opacity:.55}
@@ -262,7 +271,7 @@ section.not-halt{margin-block:2rem;padding:1rem 1.25rem;border:2px solid var(--h
 }
 .statuspanel .statuslampe > summary {
   position:relative;display:grid;justify-items:center;align-content:start;gap:4px;
-  padding:10px 16px;text-align:center;line-height:1.26;
+  padding:10px 8px;text-align:center;line-height:1.26;
 }
 .statuslampe-lichter{display:flex;gap:12px;margin:0 0 3px}
 .statuslampe-licht--gut{--rest:#46d36b1a}
@@ -986,6 +995,40 @@ dialog{max-width:min(94vw,70rem)}
 main form[data-aenderungen]{display:flex;flex-wrap:wrap;align-items:end;gap:12px 16px}
 main form[data-aenderungen]>:is(h2,h3,div,p,table,fieldset,details){flex-basis:100%}
 main label{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
+/* Zusammengehörige Optionen bleiben auch bei schmaler Einrichtung beieinander. */
+.zeitplan-kopf,.zeitplan-tasten,#zeitplan-formular .speicher-aktionen,.zeitplan-dienst{
+ display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px
+}
+.zeitplan-kopf :is(h2,p,form),#zeitplan-formular :is(p,label,.formularfelder,.speicher-aktionen){margin:0}
+.zeitplan-kopf form{margin-inline-start:auto}
+#zeitplan:has(>form.ungespeichert) .zeitplan-gespeichert{visibility:hidden}
+#zeitplan-echt{margin:8px 0 12px;max-inline-size:none}
+#zeitplan-formular{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.zeitplan-gruppen{
+ display:grid;grid-template-columns:var(--raster);gap:10px 24px
+}
+.zeitplan-gruppen fieldset{margin:0;padding:0;border:0;border-top:1px solid var(--linie)}
+.zeitplan-gruppen legend{padding:0 10px 0 0;margin-bottom:6px;font-size:1.08rem;font-weight:700}
+#zeitplan-formular .formularfelder{margin-bottom:4px}
+#zeitplan-formular .formularfelder label{flex-direction:row;align-items:center}
+.zeitplan-gruppen div + .zeitplan-wahl,.zeitplan-gruppen p + .zeitplan-wahl{margin-top:10px}
+#zeitplan-formular .zeitplan-wahl label{
+ display:grid;grid-template-columns:1rem 1fr;align-items:baseline;gap:8px;font-weight:600;cursor:pointer
+}
+.zeitplan-wahl input{margin:0;width:1rem;height:1rem;align-self:start;margin-top:.18em}
+.zeitplan-gruppen .zeitplan-wahl p{padding-inline-start:calc(1rem + 8px)}
+#zeitplan-formular .zeitplan-dienst{border-top:1px solid var(--linie);padding-top:8px;gap:2px 12px}
+#zeitplan-windows{max-inline-size:none}
+#zeitplan-formular .speicher-aktionen{padding:8px 12px}
+#zeitplan-formular .speicher-aktionen>div:last-child{flex:1 1 24rem}
+.zeitplan-tasten{gap:6px 10px}
+#zeitplan-formular [data-speichern-hervorheben]{border-width:2px}
+#zeitplan-formular .formularfelder input{flex:0 1 auto;width:7.5rem}
+@media(max-width:700px){
+ .zeitplan-kopf form{margin-inline-start:0}
+ #zeitplan-formular .formularfelder label{width:100%;justify-content:space-between}
+ #zeitplan-formular .speicher-aktionen{position:static}
+}
 main :is(.breit,.ki-lauf,.aufgabe,.budget-karte){overflow-x:auto}
 main table{font-variant-numeric:tabular-nums}
 /* Ganze Wörter bestimmen die Mindestbreite. Auch lange Gebühren passen in die Karte. */
