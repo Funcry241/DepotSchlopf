@@ -148,14 +148,13 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
     {
         let z = d.sperre();
         (z.lage_veraltet, z.lage.is_some(), z.naechste_nr, z.neustart).hash(&mut p);
-        format!(
-            "{:?}{:?}{:?}",
+        (
             z.zeitplan,
-            z.berater_warten,
-            z.neuro_wartet()
+            &z.berater_warten,
+            z.neuro_wartet(),
+            &z.letzter_einsatz,
         )
-        .hash(&mut p);
-        format!("{:?}", z.letzter_einsatz).hash(&mut p);
+            .hash(&mut p);
         // Der Windows-Dialog kann ohne neuen Journal- oder Dateieintrag enden.
         if z.update_angebot().is_some_and(|a| a.abdruck.is_some()) {
             std::mem::discriminant(&d.update_freigabe(&z)).hash(&mut p);
@@ -203,9 +202,11 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
     depot_journal::freigaben::abnahme::anzeigequelle(&daten, jetzt).hash(&mut e);
     dateien(&daten, &mut p);
     if let Some(konto) = crate::ibkr_papier::konto(d) {
-        dateien(&daten.join("ibkr-papier").join(konto), &mut p);
+        // Auch gleich lange Kontonummern können dieselbe Dateiänderungszeit haben.
+        konto.hash(&mut p);
+        dateien(&daten.join("ibkr-papier").join(&konto), &mut p);
         // Wechsel der 900-s-Frische auch mitten in einer Minute erkennen.
-        format!("{:?}", crate::ib_gateway_start::anmeldung(d, jetzt)).hash(&mut p);
+        crate::ib_gateway_start::anmeldung_fuer(d, Some(&konto), jetzt).hash(&mut p);
     }
     let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
     let papier = s.papier.erneuern(p.finish());

@@ -2289,7 +2289,7 @@ function browser({auftrag=null,EventSource,erststand=null,takt=false,parts=0,res
         nodeName:'#text',nodeType:3,nodeValue:html,nextSibling:null
       }};}};
     },
-    activeElement:null,body:{hasAttribute:()=>takt,toggleAttribute(k,v){this[k]=v;}},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
+    activeElement:null,body:{hasAttribute(k){return k==='data-takt'?takt:!!this[k];},toggleAttribute(k,v){this[k]=v;}},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
     if(id==='update-hinweis')return hinweis;
     if(sprung && id===sprung.id)return sprung.ziel;
     if(sprung && id==='betriebsleiste')return sprung.leiste;
@@ -2447,6 +2447,75 @@ function kanalpaar(response,url='/teil/live') {
     u==='/teil/takt'?reply(health()+'<i data-version="1-1-1"></i>'):response()});
   return {b,quellen};
 }
+test('Papierdepot bestätigt erst den gemeldeten Stand und erholt sich beim gleichen Takt',async()=>{
+  const url='/teil/depot?zeitraum=1m';
+  const html=n=>'<span hidden data-depot-stand="'+n+'"></span>';
+  let kanal,antwort='';
+  class Quelle { constructor(){kanal=this;} close(){} }
+  const b=browser({href:'http://127.0.0.1:47410/papier/depot',EventSource:Quelle,erststand:'1-1-1',
+    takt:true,parts:1,urls:[url],response:()=>reply(antwort)});
+  const feld=b.elements[0];
+  feld.querySelector=s=>{
+    const stand=/data-depot-stand="(\d+)"/.exec(feld.html)?.[1];
+    return s==='[data-depot-stand]' && stand?{dataset:{depotStand:stand}}:null;
+  };
+  async function melden(n,betrieb=1){
+    kanal.onmessage({data:health()+'<i data-version="1-1-'+betrieb+'" data-depot="'+n+'"></i>'});
+    await b.advance(1000);
+  }
+  feld.innerHTML=html(1);
+  await melden(1);
+  assert.equal(b.requests.length,0);
+  const ablesung=feld.dataset.ablesung;
+  await melden(2,2);
+  assert.equal(b.requests[0].url,url+'&stand=1');
+  assert.equal(feld.innerHTML,html(1));
+  assert.equal(feld.dataset.ablesung,ablesung);
+  assert.equal(feld.dataset.lesepause,'');
+  assert.equal(b.document.body['data-ungeklaert'],false);
+  antwort=html(2);
+  await melden(2,2);
+  assert.equal(feld.innerHTML,html(2));
+  assert.equal(feld.dataset.lesepause,undefined);
+  assert.notEqual(feld.dataset.ablesung,ablesung);
+  await melden(2,2);
+  assert.equal(b.requests.length,2);
+  // Die Depotversion kann wechseln, während die übrige Anzeige unverändert bleibt.
+  await melden('',2);
+  assert.equal(feld.dataset.lesepause,'');
+  assert.equal(b.requests.length,2);
+  antwort=html(3);
+  await melden(3,2);
+  assert.equal(feld.innerHTML,html(3));
+  assert.equal(feld.dataset.lesepause,undefined);
+  antwort=html(4);
+  await melden(4,2);
+  assert.equal(feld.innerHTML,html(4));
+  await melden(5,2);
+  assert.equal(feld.dataset.lesepause,'');
+  assert.equal(feld.innerHTML,html(4));
+  antwort=html(99)+html(5);
+  await melden(5,2);
+  assert.equal(feld.dataset.lesepause,'');
+  assert.equal(feld.innerHTML,html(4));
+  antwort=html(5);
+  await melden(5,2);
+  assert.equal(feld.innerHTML,html(5));
+  assert.equal(feld.dataset.lesepause,undefined);
+});
+test('Papierdepot ohne bestätigten Erststand liest bereits beim ersten Ereignis nach',async()=>{
+  let kanal;
+  class Quelle { constructor(){kanal=this;} close(){} }
+  const html='<span hidden data-depot-stand="7"></span>';
+  const b=browser({href:'http://127.0.0.1:47410/papier/depot',EventSource:Quelle,erststand:'1-1-1',
+    takt:true,parts:1,urls:['/teil/depot?zeitraum=1m'],response:()=>reply(html)});
+  assert.equal(b.elements[0].dataset.ablesung,undefined);
+  assert.equal(b.elements[0].dataset.lesepause,'');
+  kanal.onmessage({data:health()+'<i data-version="1-1-1" data-depot="7"></i>'});
+  await b.advance(0);
+  assert.equal(b.elements[0].innerHTML,html);
+  assert.equal(b.elements[0].dataset.lesepause,undefined);
+});
 test('TENTAKEL wechselt per Ereignis ohne Panelabruf und behält die offene Klappe',async()=>{
   const {b,quellen}=kanalpaar(()=>reply(health()),'/teil/statuspanel?profil=papier');
   await b.advance(0);
@@ -3242,6 +3311,31 @@ test('Lagezeile übernimmt nur den übereinstimmenden Aufgabenstand und erholt s
   await b.advance(10000);
   assert.equal(pruefungen,5,'Kein erneutes Durchsuchen der Seite im Leerlauf');
 });
+test('Otter und Lagezeile wechseln gemeinsam, auch wenn nur die Aufgabenliste nachzieht',async()=>{
+  const tafel={dataset:{aufgabenbild:'1',faellig:'0'},querySelectorAll:()=>[]};
+  const liste={dataset:{aufgabenbild:'2'}},link={dataset:{}},feld={dataset:{}};
+  const otter={closest:()=>feld,nextElementSibling:{}};
+  let abrufe=0;
+  const b=browser({takt:true,parts:2,known:null,tafel,urls:['/teil/aufgabenliste','/teil/kopf'],
+    response:u=>u==='/teil/takt'?reply(health()+'<i data-version="1-1-1"></i>'):
+      u==='/teil/kopf'?reply('<span data-figuren data-otter="ruht" data-otter-satz="Keine Entscheidung offen."></span>'):
+      reply('<a id="aufgaben-alle">Aufgaben</a>'+(++abrufe))});
+  b.figuren.querySelector=s=>s==='[data-tier="otter"]'?otter:null;
+  const suche=b.document.querySelector;
+  b.document.querySelector=s=>s==='.lagezeile a[href="/aufgaben"]'?link:suche(s);
+  b.document.querySelectorAll=s=>s==='[data-aufgabenbild]'?[tafel,liste]:[];
+  await b.advance(0);
+  assert.equal(link.dataset.aufgabenstatus,'lesen');
+  assert.equal(otter.textContent,'Wird geprüft');
+  assert.equal(b.otter.textContent,'Der Aufgabenstand wird geprüft.');
+  liste.dataset.aufgabenbild='1';
+  await b.advance(2000);
+  assert.equal(link.dataset.aufgabenstatus,'frei');
+  assert.equal(otter.textContent,'Ruht');
+  assert.equal(b.otter.textContent,'Keine Entscheidung offen.');
+  assert.equal(b.requests.filter(r=>r.url==='/teil/kopf').length,1);
+  assert.equal(abrufe,2);
+});
 test('Gemischte Aufgaben laden nur die betroffenen Teilansichten nach',async()=>{
   const tafel={dataset:{aufgabenbild:'1',faellig:'0'},querySelectorAll:()=>[]};
   const b=browser({takt:true,parts:2,known:null,tafel,urls:['/teil/aufgabenliste','/teil/journal'],
@@ -3553,13 +3647,14 @@ test('Zuletzt gültige Werte nur bei Lücken und einmal je Bereich suchen',()=>{
   assert.equal(werte[0].nextElementSibling.dataset.fruehererWert,'10:00');
 });
 test('Mehrere gleichzeitige Kopfänderungen werden gemeinsam gezeichnet',async()=>{
-  let zahl=0;
-  const ctx={kopfaussagen:()=>zahl++,pausiert:false,neuladen:false};
-  vm.runInNewContext(ausschnittVon('var kopfGeplant = false;', '  kopfaussagen();\n  var marke'),ctx);
+  const folge=[];
+  const ctx={kopfGeplant:false,aufgabenAktualisieren:()=>folge.push('Aufgaben'),
+    kopfaussagen:()=>folge.push('Kopf'),pausiert:false,neuladen:false};
+  vm.runInNewContext(ausschnittVon('function kopfVormerken()', '  if (!kopfGeplant)'),ctx);
   ctx.kopfVormerken();ctx.kopfVormerken();await Promise.resolve();
-  assert.equal(zahl,1);
+  assert.deepEqual(folge,['Aufgaben','Kopf']);
   ctx.kopfVormerken();ctx.pausiert=true;await Promise.resolve();
-  assert.equal(zahl,1);
+  assert.deepEqual(folge,['Aufgaben','Kopf']);
 });
 test('Gleiche Teilbäume brauchen keinen Schlüsselvergleich',()=>{
   const umgebung={};
@@ -3767,7 +3862,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     <section id="not-halt"><form data-pilz><button type="submit"><span>${tastzeichen}</span>NOT-HALT</button><small>Beide Bereiche</small><output></output></form></section>
     <div class="instrumente" data-teil="/teil/instrumente?profil=papier"><i hidden data-start="probe"></i><details class="vumeter" id="weltvergleich"><summary><svg viewBox="0 0 200 200"><path class="nadel" d="M10 10L50 90"/></svg><b>3,00 €</b></summary></details><div class="zaehlwerk"><dl><div><dt>Gebühren</dt><dd><b>12,00 €</b></dd></div></dl></div></div>
     </div><nav><a href='#ende'>Einrichtung</a></nav></header>
-    <aside class="lagezeile" data-teil="/teil/lage?seite=papier"><a class="lage-papier" href="/papier/depot"><span>Depotwert</span><strong>120,00 €</strong><small>Heute</small></a><p><span>Papiergeld seit Start −145,42 € · Echtgeld seit Start 0,00 €</span><a href="/aufgaben">Für dich ist nichts offen</a></p></aside>
+    <aside class="lagezeile" data-teil="/teil/lage?seite=beide"><a class="lage-papier" href="/papier/depot"><span>Depotwert</span><strong>120,00 €</strong><small>Heute</small></a><p><span>Papiergeld seit Start −145,42 € · Echtgeld seit Start 0,00 €</span><a href="/aufgaben">Für dich ist nichts offen</a></p></aside>
     <div id="hauptseite" data-teil="/teil/gemeinsam"><i hidden data-start="probe"></i><div class="uebersicht"><div class="betriebszeile">Aktuell</div><section id="offene-aufgaben">Aufgaben</section></div></div>
     <div class="aufgabenliste"><div data-teil="/teil/aufgabenliste"><h3 id="aufgaben-alle">Deine Aufgaben</h3><div data-aufgabenbild="1" class="aufgabenbefund"><p class="erledigt">Alles erledigt</p></div></div><p class="lesefehler">Verbindung wird geprüft</p></div>
     <div data-teil="/teil/echt-gateway"><i hidden data-start="probe"></i><button id="konto">Echtkonto prüfen</button></div>
@@ -3832,10 +3927,13 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       }
       hinweis.textContent=vorher;
       const y=()=>document.querySelector('.betriebszeile').getBoundingClientRect().top;
-      for(const breite of [320,390,576,610,660,740,800,1024,1440]){
+      for(const breite of [320,390,480,576,610,660,740,800,1024,1440]){
         lage.style.width=breite+'px';
         link.textContent=original;
         const start=y();
+        hinweis.textContent='Papiergeld seit Start noch offen · Echtgeld seit Start noch offen';
+        if(Math.abs(y()-start)>1){document.title='Bilanz springt bei '+breite+' px';return false;}
+        hinweis.textContent=vorher;
         for(const text of ['Daten werden aktualisiert','Offene Aufgaben ansehen','Aufgaben unvollständig · prüfen','1 Aufgabe für dich','12 Aufgaben für dich',original]){
           link.textContent=text;
           if(Math.abs(y()-start)>1 || p.scrollWidth>p.clientWidth+1 ||
@@ -3946,6 +4044,64 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       }
       return true;
     }
+    ${ausschnittVon('function passt(alt, neu)', 'function lesemarke(')}
+    function monatswerteStabil(feld){
+      const zahl=gross=>'<b data-walzen="Mehrwert"><span><span>'+(gross?'−<i>1</i>.</span><span>':'')+
+        '<i>0</i><i>1</i><i>2</i>,<i>3</i><i>4</i> €</span></span></b>';
+      const monat=(luecke,gross,zeit)=>'<div class="instrumente" style="--rand:0px;--teilbreite:25%">'+
+        '<details class="vumeter"><summary>Vergleich</summary></details><div class="zaehlwerk">'+
+        '<small class="monatskopf"><span>Monat · '+zeit+'</span></small><dl>'+
+        ['KI gebucht','Ordergebühren','KI-Budget','Reserviert','Mehrwert','KI je Beschluss'].map(name=>
+          '<div><dt>'+name+'</dt><dd>'+(name!=='Mehrwert'?zahl(false):luecke?'<b>OFFEN</b>':
+            zahl(gross)+'<small class="messdatum">Stand 17.12.2026</small>')+'</dd></div>').join('')+
+        '</dl><div class="monatsinfo">'+(luecke?'<strong>KI-Budget ausgeschöpft</strong>':'')+
+        '<div class="monatshinweise" tabindex="0">'+(luecke?'<small>Reserviert · Kein offener KI-Betrag aus diesem Monat.</small>'.repeat(6):'')+
+        '<small>13 abgeschlossene Beschlüsse</small></div></div></div></div><button>Weiter</button>';
+      feld.dataset.ablesung='27.12.2026, 12:34:56';
+      feld.innerHTML=monat(false,false,'12/2026');
+      const messen=()=>feld.lastElementChild.getBoundingClientRect().top;
+      const start=messen();
+      for(const [luecke,gross] of [[true,false],[true,false],[false,true],[false,false]]){
+        teilErneuern(feld,monat(luecke,gross,'12/2026'));
+        const datum=feld.querySelector('dd .messdatum'),hinweise=feld.querySelector('.monatshinweise');
+        if(Math.abs(messen()-start)>1 || feld.querySelectorAll('dd .messdatum').length!==1 ||
+          datum.textContent!=='Stand 17.12.2026'+(luecke?' · Gelesen 27.12.2026, 12:34:56':'') ||
+          datum.getBoundingClientRect().top<datum.parentElement.getBoundingClientRect().bottom-1 ||
+          Array.from(feld.querySelectorAll('[data-walzen]>span')).some(e=>e.scrollWidth>e.clientWidth+1)){
+          document.title='Walzen oder Datum bei '+feld.style.width;return false;
+        }
+        hinweise.scrollTop=hinweise.scrollHeight;
+        if(hinweise.scrollTop+hinweise.clientHeight<hinweise.scrollHeight-1){
+          document.title='Monatshinweise nicht erreichbar';return false;
+        }
+      }
+      teilErneuern(feld,monat(true,false,'01/2027'));
+      if(feld.querySelector('dd .messdatum')){document.title='Wert aus dem Vormonat';return false;}
+      return true;
+    }
+    function depotwerteStabil(feld){
+      const depot=ok=>'<div class="uebersicht"><section id="blick-echt" class="depotblick echt">'+
+        '<div class="messwerte"><div><p class="quelle">Handelsbudget ohne Reserve'+
+        (ok?'<br><small>Echtjournal · kein offener Auftrag</small>':'')+'</p><dl class="depotwerte">'+
+        ['Depotwert','Bargeld','Gewinn/Verlust seit Start'].map((name,i)=>'<div><dt>'+name+'</dt><dd>'+
+          (ok?['1.000,00 €','987,65 €','−12,35 € (−1,23 %)'][i]:'OFFEN')+'</dd></div>').join('')+
+        (ok?'<div><dt>Ergebnis am 27.12.2026</dt><dd>−123,45 €</dd></div>':'')+
+        '</dl><p class="leise">'+(ok?'Nur Bargeld · kein Kurs erforderlich':'Depotstand nicht verfügbar')+
+        '</p><p class="letzter-auftrag">Letzter Auftrag</p></div></div></section></div>';
+      feld.dataset.ablesung='27.12.2026, 12:34:56';
+      feld.innerHTML=depot(true);
+      const messen=()=>feld.querySelector('.letzter-auftrag').getBoundingClientRect().top;
+      const start=messen();
+      for(const ok of [false,false,true]){
+        teilErneuern(feld,depot(ok));
+        const daten=feld.querySelectorAll('.depotwerte .messdatum');
+        if(Math.abs(messen()-start)>1 || daten.length!==(ok?0:3) ||
+           Array.from(daten).some(d=>d.getBoundingClientRect().top<d.parentElement.getBoundingClientRect().bottom-1)){
+          document.title='Depotwerte bei '+feld.style.width;return false;
+        }
+      }
+      return true;
+    }
     function anzeigenStabil(){
       const feld=document.createElement('div');
       feld.style.cssText='position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;container-type:inline-size';
@@ -3962,8 +4118,6 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
          'Kein Auftrag','Kauf · 2 × iShares Core MSCI World UCITS ETF · liegt beim Papiermakler'],
         ['Instrument','<details class="vumeter"><summary><b data-text></b><small>Vergleich mit EUNL</small></summary></details>',
          '0,00 %','Stand 17.12.2026 · Die Abschlussreihe ist lückenhaft.'],
-        ['Monat','<div class="zaehlwerk"><small data-text></small></div>',
-         'Abgerechnet','Monatsvergleich · KI-Abrechnung steht aus.'],
         ['Gateway','<div class="gatewaypaar"><div><small data-text></small></div></div>',
          'Bereit','Verbindung wird geprüft.'],
         ['Aufgaben','<div class="aufgabenliste"><div data-teil="/teil/aufgabenliste"><p data-text></p></div></div>',
@@ -3977,8 +4131,9 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
         ['Status','<p data-heute data-text></p>','Bereit','Heute · Der nächste Abgleich steht noch aus.']
       ];
       try{
-        for(const breite of [320,390,576,740,1024,1440]){
+        for(const breite of [320,390,480,576,740,1024,1440]){
           feld.style.width=breite+'px';
+          if(!monatswerteStabil(feld) || !depotwerteStabil(feld))return false;
           if(!aufgabenStabil(feld) || !aufgabenseiteStabil(feld) || !instrumenteStabil(feld))return false;
           for(const [name,html,kurz,lang] of faelle){
             feld.innerHTML=html+'<button type="button">Weiter</button>';

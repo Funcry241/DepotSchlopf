@@ -25,6 +25,16 @@ fn pruefe_rohtext(http: &str, text: &str) {
     assert!(http.ends_with(text));
 }
 
+fn pruefe_reihenfolge_bei_gleicher_sekunde(html: &str) -> Result<(), String> {
+    // Bei gleichem Zeitstempel entscheidet die Reihenfolge im Protokoll.
+    let (liste, faden) = some(html.split_once(r#"<div class="unterhaltungen">"#), "Faden")?;
+    assert!(liste.contains("<span>Erstmeinung</span>"));
+    let (_, nach_dachs) = some(faden.split_once("DepotSchlopf fragt Dachs"), "Dachs")?;
+    let (_, nach_gemini) = some(nach_dachs.split_once("DepotSchlopf fragt Gemini"), "Gemini")?;
+    assert!(nach_gemini.contains("DepotSchlopf fragt Maus"));
+    Ok(())
+}
+
 #[test]
 fn gespraeche_zeigt_alle_ki_rollen_filtert_und_maskiert() -> Result<(), String> {
     use depot_lage::gespraeche::{Gespraech, anhaengen};
@@ -99,6 +109,7 @@ fn gespraeche_zeigt_alle_ki_rollen_filtert_und_maskiert() -> Result<(), String> 
     assert_eq!(alles.matches("class=\"ki-lauf\"").count(), 1);
     assert!(alles.contains(r#"<details class="gespraechsliste" open>"#));
     assert!(alles.contains("<b>05.11.2026</b>"));
+    pruefe_reihenfolge_bei_gleicher_sekunde(&alles)?;
     assert!(alles.contains("<h3><strong>DepotSchlopf fragt Dachs</strong>"));
     assert!(!alles.contains("class=\"antwortpaar\""));
     nur_in_technik(&alles, &["Hauptmodell", "Zusatzmodell", "123-1"])?;
@@ -963,6 +974,31 @@ fn otter_wird_bei_einem_auftrag_wach_und_ruht_danach() -> Result<(), String> {
 }
 
 #[test]
+fn gleichzeitige_ki_laeufe_folgen_dem_protokoll_statt_der_kennung()
+-> Result<(), Box<dyn std::error::Error>> {
+    use depot_lage::gespraeche::{Gespraech, anhaengen};
+    let d = dienst(ordner()?, true);
+    let zeit = donnerstag(17, 50)?;
+    for (lauf, wer) in [("z", "dachs"), ("a", "maus")] {
+        let mut eintrag = Gespraech::gemini_vorlauf(zeit, lauf);
+        eintrag.wer = wer.into();
+        eintrag.ergebnis = "ok".into();
+        anhaengen(&d.wurzel.join("daten"), &eintrag)?;
+    }
+    let html = get(&d, "/papier/gespraeche", zeit);
+    let (liste, faden) = html
+        .split_once(r#"<div class="unterhaltungen">"#)
+        .ok_or("Faden")?;
+    let (_, danach) = liste.split_once("17:50 · Dachs").ok_or("Dachs fehlt")?;
+    assert!(danach.contains("17:50 · Maus"));
+    let (_, danach) = faden
+        .split_once("DepotSchlopf fragt Dachs")
+        .ok_or("Dachs fehlt")?;
+    assert!(danach.contains("DepotSchlopf fragt Maus"));
+    Ok(())
+}
+
+#[test]
 fn einrichtung_und_gespraeche_lesen_denselben_tag_in_eigener_reihenfolge()
 -> Result<(), Box<dyn std::error::Error>> {
     use depot_lage::gespraeche::{Gespraech, anhaengen};
@@ -1000,6 +1036,11 @@ fn einrichtung_und_gespraeche_lesen_denselben_tag_in_eigener_reihenfolge()
     assert!(gespraeche().contains("Gesprächsdatei nicht lesbar"));
     fs::remove_dir(&pfad)?;
     assert!(!einrichtung().contains("Letzter Lauf heute"));
-    assert!(gespraeche().contains("Keine Gespräche für die Auswahl"));
+    let leer = gespraeche();
+    assert!(leer.contains("Keine Gespräche für die Auswahl"));
+    assert!(leer.contains(r#"<option value="gemini" selected>Gemini</option>"#));
+    let fremd = get(&d, "/papier/gespraeche?wer=%3Cprobe%3E", zeit);
+    assert!(fremd.contains(r#"<option value="&lt;probe&gt;" selected>&lt;probe&gt;</option>"#));
+    assert!(!fremd.contains("<probe>"));
     Ok(())
 }

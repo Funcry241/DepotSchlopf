@@ -677,6 +677,10 @@ fn filter(
     if gemini_an {
         namen.insert("gemini", name("gemini"));
     }
+    // Auch ein Tag ohne Treffer bleibt auf die gewählte KI gefiltert.
+    if !wer.is_empty() {
+        namen.insert(wer, name(wer));
+    }
     for e in tage.iter().flat_map(|t| t.eintraege.iter()) {
         namen.insert(&e.wer, name(&e.wer));
     }
@@ -760,19 +764,21 @@ fn gespraechsliste(s: &mut String, laeufe: &[Vec<&Gespraech>]) {
     s.push_str("</aside></details>");
 }
 
-fn aufrufe_nach_lauf(s: &mut String, aufrufe: Vec<&Gespraech>, belege: &Belege<'_>) {
-    let mut laeufe = BTreeMap::<_, Vec<_>>::new();
-    for e in aufrufe.into_iter().rev() {
+fn aufrufe_nach_lauf(s: &mut String, mut aufrufe: Vec<&Gespraech>, belege: &Belege<'_>) {
+    // Bei gleicher Sekunde zählt die Protokollreihenfolge, auch zwischen Läufen.
+    aufrufe.sort_by_key(|e| e.zeit);
+    let mut gruppen = BTreeMap::new();
+    for (nr, e) in aufrufe.into_iter().enumerate() {
         let gruppe = belege
             .neurofrage(e)
             .map_or((false, e.lauf.as_str()), |v| (true, v.id.fall()));
-        laeufe.entry(gruppe).or_default().push(e);
+        let (_, lauf) = gruppen.entry(gruppe).or_insert_with(|| (nr, Vec::new()));
+        lauf.push(e);
     }
-    for eintraege in laeufe.values_mut() {
-        eintraege.sort_by_key(|e| e.zeit);
-    }
-    let mut laeufe: Vec<_> = laeufe.into_values().collect();
-    laeufe.sort_by_key(|eintraege| std::cmp::Reverse(eintraege.first().map(|e| e.zeit)));
+    let mut sortiert: Vec<_> = gruppen.into_values().collect();
+    sortiert
+        .sort_unstable_by_key(|(nr, lauf)| (std::cmp::Reverse(lauf.first().map(|e| e.zeit)), *nr));
+    let laeufe: Vec<_> = sortiert.into_iter().map(|(_, lauf)| lauf).collect();
     if laeufe.is_empty() {
         return;
     }

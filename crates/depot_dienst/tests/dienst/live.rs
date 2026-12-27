@@ -1318,7 +1318,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "78283ef501a3ef8643eb9ae69659f530e508f57564c36cc6a801e1aa06822a50"
+        "8314b3ffd925c28c84a45762603733cd63012f0eeeb2840ee5def33682e8d60d"
     );
     Ok(())
 }
@@ -1983,6 +1983,50 @@ fn erststand_und_dateien_sind_an_den_inhalt_gebunden() -> Result<(), String> {
 }
 
 #[test]
+fn anzeigetakt_erkennt_kontowechsel_bei_identischen_dateimetadaten()
+-> Result<(), Box<dyn std::error::Error>> {
+    let d = dienst(ordner()?, false);
+    let zeit = donnerstag(11, 0)?;
+    let pfad = d
+        .wurzel
+        .join("daten")
+        .join(depot_kern::ibkr_papier::KONTO_DATEI);
+    fs::write(&pfad, "DU12345")?;
+    let stand = fs::metadata(&pfad)?.modified()?;
+    let vorher = get(&d, "/teil/takt", zeit);
+    assert_eq!(vorher, get(&d, "/teil/takt", zeit));
+    fs::write(&pfad, "DU54321")?;
+    fs::File::options()
+        .write(true)
+        .open(&pfad)?
+        .set_modified(stand)?;
+    assert_ne!(vorher, get(&d, "/teil/takt", zeit));
+    Ok(())
+}
+
+#[test]
+fn anzeigetakt_erkennt_den_ablauf_des_papierabrufs_in_derselben_minute() -> Result<(), String> {
+    use depot_kern::{Cent, ibkr_papier::KONTO_DATEI};
+
+    let d = dienst(ordner()?, false);
+    let konto = "DU12345";
+    fs::write(d.wurzel.join("daten").join(KONTO_DATEI), konto).map_err(|e| e.to_string())?;
+    depot_journal::ibkr_abruf::vermerken(&d.wurzel, konto, Some((donnerstag(11, 0)?, Cent::NULL)))
+        .map_err(|e| e.to_string())?;
+    let grenze = donnerstag(11, 15)?;
+    let danach = some(
+        Zeitpunkt::aus_sekunden(grenze.sekunden().saturating_add(1)),
+        "901 s",
+    )?;
+    let frisch = get(&d, "/teil/takt", grenze);
+    assert_eq!(frisch, get(&d, "/teil/takt", grenze));
+    let alt = get(&d, "/teil/takt", danach);
+    assert_ne!(frisch, alt);
+    assert_eq!(alt, get(&d, "/teil/takt", danach));
+    Ok(())
+}
+
+#[test]
 fn teilstand_liefert_nur_geaenderte_lesefelder() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let t = donnerstag(12, 0)?;
@@ -2009,6 +2053,29 @@ fn teilstand_liefert_nur_geaenderte_lesefelder() -> Result<(), String> {
     assert!(gleich.ends_with("\r\n\r\n{}"));
     let neu = laden(&format!("/teil/gemeinsam:{hash},/teil/live:"));
     assert!(neu.contains("\"/teil/live\":[") && !neu.contains("\"/teil/gemeinsam\":["));
+    let feld = |url: &str| -> Result<String, String> {
+        let direkt = get(&d, url, t);
+        let (_, html) = direkt.split_once("\r\n\r\n").ok_or("Teilantwort")?;
+        let hash = depot_kern::abdruck::sha256_hex(html.as_bytes());
+        Ok(format!(
+            r#""{url}":["{hash}",{}]"#,
+            depot_kern::json::zitiere(html)
+        ))
+    };
+    let beide = laden(&format!(
+        "/teil/lage?seite=ki:,/teil/gemeinsam:{hash},/teil/lage?seite=echt:"
+    ));
+    let (_, json) = beide.split_once("\r\n\r\n").ok_or("Sammelantwort")?;
+    assert_eq!(
+        json,
+        format!(
+            "{{{},{}}}",
+            feld("/teil/lage?seite=echt")?,
+            feld("/teil/lage?seite=ki")?
+        )
+    );
+    let fehler = laden("/teil/live:,/unbekannt:");
+    assert!(fehler.starts_with("HTTP/1.1 409 ") && fehler.ends_with("\r\n\r\nTeilstand fehlt"));
     for seite in [
         "papier",
         "echt",
