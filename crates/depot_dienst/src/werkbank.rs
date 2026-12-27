@@ -1737,6 +1737,11 @@ impl Dienst {
             let _ = einreihen(z, Art::UpdatePruefen, Anlass::Hintergrund, None);
             return;
         }
+        // Nur die automatische Installation sperren. Während des Handels
+        // weiter suchen, ohne das Angebot als Installationsversuch zu zählen.
+        if !self.installationszeit(z, jetzt) {
+            return;
+        }
         let Some(angebot) = z
             .update_angebot()
             .filter(|a| Some(&a.alt) == self.version.as_ref())
@@ -1744,9 +1749,43 @@ impl Dienst {
             return;
         };
         if self.update_freigabe(z) == Freigabe::Erteilt {
+            // Zwischen zwei Wiederanläufen kann die Werkbank bereits wieder
+            // frei sein, obwohl der Brokerauftrag noch nicht abgeschlossen ist.
+            // Nur unmittelbar vor dem Einspielen lesen. Bei Unklarheit erst
+            // nach der nächsten Suche erneut prüfen, nicht bei jedem Schritt.
+            if z.zeitplan.an && !self.handelsauftraege_abgeschlossen() {
+                z.updateautomatik = Automatik::HandelsauftragOffen;
+                return;
+            }
             let sha = angebot.neu.clone();
             let _ = einreihen(z, Art::Update, Anlass::Hintergrund, Some(vec![sha]));
         }
+    }
+
+    fn handelsauftraege_abgeschlossen(&self) -> bool {
+        use depot_journal::bereich::{Bereich, Echt};
+        match Bereich::<Echt>::laden(&self.wurzel.join("daten")) {
+            Ok(None) => true,
+            Ok(Some(bereich)) => depot_journal::echtversand::offene_absichten(&bereich)
+                .is_ok_and(|offen| offen.is_empty()),
+            Err(_) => false,
+        }
+    }
+
+    fn installationszeit(&self, z: &Zustand, jetzt: Zeitpunkt) -> bool {
+        if z.automatik_fehler().is_some() {
+            return false;
+        }
+        if !z.zeitplan.an {
+            return true;
+        }
+        let Some(tag) = jetzt.frankfurt_tag() else {
+            return false;
+        };
+        crate::ibkr_abgleich::abgleichszeiten(self, tag).is_ok_and(|abgleich| {
+            crate::zeitplan::ausserhalb_handelsfenster(&z.zeitplan, &z.boersen, jetzt, &abgleich)
+                == Some(true)
+        })
     }
 
     fn update_start_vermerken(
