@@ -869,14 +869,36 @@ let pflanzenSchalten = null;
     timer.add(id);
     return id;
   }
+  // HTTP/1.1 hat im Browser oft nur sechs Plätze je Ziel. Neben einem
+  // Ereigniskanal höchstens vier laufende Leseabrufe über alle Fenster.
+  // Der Not-Halt und sein Beleg warten nie auf eine solche Sperre.
+  var sperren = null, leseplatz = 0;
+  if (/^https?:/.test(window.location.href)) {
+    try { sperren = navigator.locks; } catch (_) {}
+  }
   async function lade(url, staende) {
     var steuerung = new AbortController();
     anfragen.add(steuerung);
     var frist = setTimeout(function () { steuerung.abort(); }, 5000);
-    try {
+    var begonnen = false;
+    async function abrufen() {
+      begonnen = true;
       var r = await fetch(url, { cache: "no-store", headers:staende ? {"X-Anzeigetakt":"1","X-Teile":staende} : {"X-Anzeigetakt":"1"}, credentials: "same-origin", signal: steuerung.signal });
       if (!r.ok) { throw new Error(String(r.status)); }
       return await r.text();
+    }
+    try {
+      if (sperren && url !== "/teil/not-halt") {
+        var platz = (Math.floor(performance.timeOrigin || 0) + leseplatz++) % 4;
+        try { return await sperren.request("DepotSchlopf-Lesen-" + platz, { signal: steuerung.signal }, abrufen); }
+        catch (e) {
+          if (begonnen || steuerung.signal.aborted) { throw e; }
+          // Gesperrte Browserfunktion. Nur noch Einzelabrufe ohne Dauerkanal.
+          sperren = null;
+          schliesseKanal();
+        }
+      }
+      return await abrufen();
     } finally {
       clearTimeout(frist);
       anfragen.delete(steuerung);
@@ -1020,26 +1042,48 @@ let pflanzenSchalten = null;
     var alt = kanal;
     kanal = null;
     naechster = null;
-    if (alt) { alt.close(); }
+    if (alt) {
+      alt.quelle?.close();
+      alt.funk.close();
+      alt.warten.abort();
+      alt.freigeben?.();
+    }
   }
   function oeffneKanal() {
     if (!mitTakt || kanal || pausiert || neuladen || Date.now() < erneutAb ||
-        typeof EventSource !== "function") { return; }
-    var quelle;
-    try { quelle = new EventSource("/teil/ereignisse"); }
-    catch (_) { erneutAb = Date.now() + 15000; return; }
-    kanal = quelle;
-    quelle.onmessage = function (e) {
-      if (quelle !== kanal || pausiert || neuladen) { return; }
-      naechster = e.data;
-      if (!laeuft) { planeTakt(0); }
-    };
-    quelle.onerror = function () {
-      if (quelle !== kanal) { return; }
+        typeof EventSource !== "function" || !sperren || typeof BroadcastChannel !== "function") { return; }
+    // Ein sichtbares Fenster hält den Anschluss. Die anderen warten auf
+    // dieselbe Sperre und empfangen nur den Takt, keine Formulare oder Inhalte.
+    var name = "DepotSchlopf-Takt";
+    var neu = { warten: new AbortController() };
+    function ausfall() {
+      if (neu !== kanal) { return; }
       schliesseKanal();
       erneutAb = Date.now() + 15000;
       if (!laeuft) { planeTakt(0); }
-    };
+    }
+    function vormerken(e) {
+      if (neu !== kanal || pausiert || neuladen || typeof e.data !== "string") { return; }
+      naechster = e.data;
+      if (!laeuft) { planeTakt(0); }
+    }
+    try {
+      neu.funk = new BroadcastChannel(name);
+      kanal = neu;
+      neu.funk.onmessage = function (e) { if (!neu.quelle) { vormerken(e); } };
+      sperren.request(name, { signal: neu.warten.signal }, function () {
+        if (neu !== kanal || pausiert || neuladen) { return; }
+        try { neu.quelle = new EventSource("/teil/ereignisse"); }
+        catch (_) { ausfall(); return; }
+        neu.quelle.onmessage = function (e) {
+          if (neu !== kanal) { return; }
+          neu.funk.postMessage(e.data);
+          vormerken(e);
+        };
+        neu.quelle.onerror = ausfall;
+        return new Promise(function (freigeben) { neu.freigeben = freigeben; });
+      }).catch(ausfall);
+    } catch (_) { ausfall(); }
   }
   // TENTAKEL meldet sich auch ohne neue Version des Statuspanels.
   function zeigeTentakel(t) {
@@ -1069,7 +1113,9 @@ let pflanzenSchalten = null;
       var t = naechster;
       naechster = null;
       if (t === null) {
-        if (kanal) {
+        // Beim Beitritt kann das nächste Lebenszeichen noch ausstehen.
+        // Selbst nachfragen, aber bis zur Übernahme weiter mithören.
+        if (kanal?.quelle) {
           schliesseKanal();
           erneutAb = Date.now() + 15000;
         }

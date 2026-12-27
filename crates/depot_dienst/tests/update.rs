@@ -1787,7 +1787,7 @@ test('Pflanzenbewuchs aus verhindert den Atlasabruf und beendet laufende Abrufe'
 });
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({auftrag=null,EventSource,erststand=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,sprung=null}={}) {
+function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():{},timeOrigin=0,erststand=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,sprung=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const haltKlassen=new Set(), hinweis={}, beobachter=[];
   const pilz={classList:{toggle(name,an){if(an)haltKlassen.add(name);else haltKlassen.delete(name);}}};
@@ -1862,13 +1862,13 @@ function browser({auftrag=null,EventSource,erststand=null,takt=false,parts=0,res
     }
     return known?{getAttribute:()=>known}:null;
   },querySelectorAll:s=>s==='[data-teil]'?elements:s==='form[data-aenderungen]'?forms:[]};
-  vm.runInNewContext(script,{EventSource,document,IntersectionObserver,navigator:{credentials:budget?.credentials},URL,URLSearchParams,AbortController,Set,Date:{now:()=>now},
+  vm.runInNewContext(script,{EventSource,BroadcastChannel:verbund.BroadcastChannel,document,IntersectionObserver,navigator:{locks:verbund.locks,credentials:budget?.credentials},URL,URLSearchParams,AbortController,Set,Date:{now:()=>now},
     FormData:function(form){return Object.entries(form.elements).map(([name,field])=>[name,field.value]);},
     getComputedStyle:el=>({position:el.position}),
     window:{history:{replaceState:(_,t,u)=>navigations.push(u)},confirm,matchMedia:()=>({matches:bewegungReduziert}),addEventListener:(n,f)=>events[n]=f,
       isSecureContext:!!budget,PublicKeyCredential:budget?{}:null,
       location:{href,hash:new URL(href).hash,origin:new URL(href).origin,replace:u=>navigations.push(u),reload:()=>navigations.push(href)}},
-    performance:{now:()=>now},requestAnimationFrame:f=>plane(()=>f(now),100),
+    performance:{timeOrigin,now:()=>now},requestAnimationFrame:f=>plane(()=>f(now),100),
     setTimeout:plane,clearTimeout:id=>timers.delete(id),
     fetch:(url,options)=>{requests.push({url,options});return response(url,options)}
   });
@@ -1909,6 +1909,110 @@ test('Updateauftrag folgt dem Teilabruf und behält die Nummer beim Neustart',as
   neu=true;
   await b.advance(5000);
   assert.deepEqual(b.navigations,['/einrichtung?update_nr=42&m=update#update']);
+});
+function fensterverbund(){
+  const kanaele=new Set(), plaetze=new Map();
+  class BroadcastChannel {
+    constructor(name){this.name=name;kanaele.add(this);}
+    postMessage(data){
+      for(const k of kanaele)if(k!==this && k.name===this.name)k.onmessage?.({data});
+    }
+    close(){kanaele.delete(this);}
+  }
+  const locks={request(name,{signal},nutzen){
+    return new Promise((ok,fehler)=>{
+      const wartende=plaetze.get(name)||[];
+      plaetze.set(name,wartende);
+      async function dran(){
+        try{
+          if(signal?.aborted)throw signal.reason;
+          ok(await nutzen({name}));
+        }catch(e){fehler(e);}
+        finally{
+          wartende.shift();
+          if(wartende.length)wartende[0]();
+          else plaetze.delete(name);
+        }
+      }
+      wartende.push(dran);
+      if(wartende.length===1)void dran();
+    });
+  }};
+  return {BroadcastChannel,locks,kanaele,plaetze};
+}
+test('Sechs Ansichten teilen den Takt und lassen trotz stockender Teilabrufe Platz für Not-Halt und Beleg',async()=>{
+  const verbund=fensterverbund(),quellen=[],warten=[];
+  const href='http://127.0.0.1:47410/papier/';
+  const ausgabe={textContent:''},knopf={};
+  const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+  class Quelle {
+    constructor(){quellen.push(this);}
+    close(){this.zu=true;}
+    sende(n){this.onmessage({data:health()+'<i data-version="1-1-'+n+'"></i>'});}
+  }
+  const antwort=JSON.stringify({'/teil/live':['b'.repeat(64),'aktuell']});
+  let frei=false;
+  const seiten=Array.from({length:6},(_,timeOrigin)=>browser({
+    href,EventSource:Quelle,verbund,timeOrigin,takt:true,erststand:'1-1-1',parts:1,urls:['/teil/live'],
+    response:u=>{
+      if(u==='/not-halt')return {type:'opaqueredirect'};
+      if(u==='/teil/not-halt')return reply(health()+'<i data-nothalt="gesetzt"></i>');
+      assert.equal(u,'/teil/staende');
+      return frei?reply(antwort):new Promise(ok=>warten.push(()=>ok(reply(antwort))));
+    }
+  }));
+  const tick=()=>Promise.all(seiten.map(b=>b.advance(0)));
+  assert.equal(quellen.length,1);
+  quellen[0].sende(1);await tick();
+  assert.ok(seiten.every(b=>b.requests.length===0 && b.herz.getAttribute('data-zustand')==='gut'));
+  quellen[0].sende(2);await tick();
+  assert.equal(warten.length,4);
+  const letzte=seiten[5];
+  letzte.docEvents.submit(ereignis(form,knopf));
+  await new Promise(r=>setImmediate(r));
+  assert.deepEqual(letzte.requests.map(r=>r.url),['/not-halt','/teil/not-halt']);
+  assert.match(ausgabe.textContent,/^Halt bestätigt/);
+  frei=true;warten.forEach(f=>f());await new Promise(r=>setImmediate(r));
+  assert.ok(seiten.every(b=>b.elements[0].html==='aktuell'));
+  seiten[1].events.pagehide();
+  seiten[0].document.hidden=true;seiten[0].docEvents.visibilitychange();
+  await new Promise(r=>setImmediate(r));
+  assert.ok(quellen[0].zu);assert.equal(quellen.length,2);
+  quellen[0].onmessage({data:health('veraltet')});await tick();
+  assert.ok(seiten.every(b=>b.navigations.length===0));
+  quellen[1].onmessage({data:health('neu')});await tick();
+  assert.ok(seiten.slice(0,2).every(b=>b.navigations.length===0));
+  assert.ok(seiten.slice(2).every(b=>b.navigations.length===1));
+  for(const b of seiten)b.events.pagehide();
+  await new Promise(r=>setImmediate(r));
+  assert.ok(quellen[1].zu);assert.equal(verbund.kanaele.size,0);assert.equal(verbund.plaetze.size,0);
+});
+test('Bei ausbleibendem Rundruf fragt die zweite Ansicht selbst nach und bleibt am Takt',async()=>{
+  const verbund=fensterverbund(),quellen=[];
+  class Quelle {constructor(){quellen.push(this);} close(){}}
+  const seite=()=>browser({verbund,EventSource:Quelle,href:'http://127.0.0.1:47410/',erststand:'1-1-1',
+    takt:true,response:()=>reply(health()+'<i data-version="1-1-1"></i>')});
+  const a=seite();quellen[0].onmessage({data:health()+'<i data-version="1-1-1"></i>'});await a.advance(0);
+  const b=seite();await b.advance(500);
+  assert.deepEqual(b.requests.map(r=>r.url),['/teil/takt']);
+  quellen[0].onmessage({data:health('neu')});await b.advance(0);
+  assert.equal(b.navigations.length,1);
+  assert.equal(quellen.length,1);
+  a.events.pagehide();b.events.pagehide();
+});
+test('Ohne nutzbare Fensterabstimmung nur Einzelabrufe, keine dauernden Verbindungen',async()=>{
+  for(const verbund of [{},{locks:fensterverbund().locks},{BroadcastChannel:fensterverbund().BroadcastChannel},
+      {BroadcastChannel:fensterverbund().BroadcastChannel,locks:{request:()=>Promise.reject(Error('gesperrt'))}}]){
+    let anzahl=0;
+    class Quelle {constructor(){anzahl++;} close(){}}
+    const b=browser({verbund,EventSource:Quelle,href:'http://127.0.0.1:47410/',erststand:'1-1-1',
+      takt:true,response:()=>reply(health()+'<i data-version="1-1-1"></i>')});
+    await new Promise(r=>setImmediate(r));await b.advance(2000);
+    assert.equal(anzahl,0);
+    assert.deepEqual(b.requests.map(r=>r.url),['/teil/takt','/teil/takt']);
+    assert.equal(b.herz.getAttribute('data-zustand'),'gut');
+    b.events.pagehide();
+  }
 });
 test('Beim Seitenwechsel liefert der Kanal den ersten Takt ohne zusätzlichen Abruf',async()=>{
   for (const pfad of ['/','/einrichtung','/gespraeche','/depot','/papier/gespraeche','/papier/depot','/echt/depot']) {
