@@ -59,12 +59,7 @@ fn post(d: &Dienst, zeit: Zeitpunkt, f: &str) {
 }
 
 #[cfg(not(windows))]
-fn angenommener_lauf(
-    modus: &'static str,
-    titel: &[&str],
-) -> Result<(Dienst, Zeitpunkt, PathBuf), String> {
-    let wurzel = ordner()?;
-    let zeit = donnerstag(10, 0)?;
+fn testmeldungen(wurzel: &Path, zeit: Zeitpunkt, titel: &[&str]) -> Result<(), String> {
     let pfad = wurzel.join("daten/journal.txt");
     Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
     let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
@@ -79,7 +74,17 @@ fn angenommener_lauf(
         )?)
         .map_err(|e| format!("{e:?}"))?;
     }
-    drop(j);
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn angenommener_lauf(
+    modus: &'static str,
+    titel: &[&str],
+) -> Result<(Dienst, Zeitpunkt, PathBuf), String> {
+    let wurzel = ordner()?;
+    let zeit = donnerstag(10, 0)?;
+    testmeldungen(&wurzel, zeit, titel)?;
     let ort = wurzel.clone();
     let starter: Starter = Box::new(move |art, _| {
         let mut c = Command::new("sh");
@@ -116,7 +121,7 @@ fn angenommener_lauf(
                         : > "$PROBE_ORT/server-bereit"
                         cat >/dev/null
                         rm "$PROBE_ORT/server-bereit"
-                        case "$PROBE_MODUS" in restprozess|stopp|beides) exit 1 ;; esac ;;
+                        case "$PROBE_MODUS" in restprozess|stopp|beides|teilabschluss) exit 1 ;; esac ;;
                     temperatur)
                         test ! -f "$PROBE_ORT/kalt" || PROBE_MODUS=normal
                         case "$PROBE_MODUS" in
@@ -131,6 +136,14 @@ fn angenommener_lauf(
                     analyse|weiter|sparsam)
                         cat >/dev/null
                         case "$PROBE_MODUS:$1" in
+                            teilabschluss:*)
+                                printf '%s' '{"antwort":"{\"analyse\":[],\"meldungen\":['
+                                komma=''
+                                for nr in 1 2 3 4 5 6 7 8 9 10; do
+                                    printf '%s' "$komma" '{\"nr\":' "$nr" ',\"art\":\"markt\",\"isin\":null,\"richtung\":\"offen\"}'
+                                    komma=','
+                                done
+                                printf '%s' ']}"}' ;;
                             hitze:analyse)
                                 if [ -f "$PROBE_ORT/kalt" ]; then antwort; else
                                     : > "$PROBE_ORT/rechnet"; exec sleep 45
@@ -215,6 +228,7 @@ fn lokale_ki_teilt_bei_kontextgrenze_und_markiert_einzelgrenzen() -> Result<(), 
     assert!(warten(&wurzel)?.contains("2 Belege ausgewertet"));
     let (d, zeit, wurzel) = angenommener_lauf("einzel", &["Meldung"])?;
     assert!(warten(&wurzel)?.contains("0 Belege ausgewertet, 1 übersprungen"));
+    assert!(!wurzel.join("daten/lokale-ki/durchsatz.txt").exists());
     assert!(get(&d, TEIL, zeit).contains("Noch keine lokale Analyse verfügbar."));
     Ok(())
 }
@@ -240,6 +254,7 @@ fn lokale_ki_aus_beendet_lauf_und_bewahrt_fertiges_paket() -> Result<(), String>
         leeres_lagebild(),
     );
     assert!(get(&neu, "/aufgaben", zeit).contains("Lokale KI ist ausgeschaltet."));
+    assert!(get(&neu, TEIL, zeit).contains("Letzte Belegauswertung"));
     Ok(())
 }
 
@@ -405,9 +420,45 @@ fn abbruch_und_hitze_stoppen_auch_den_modelltransfer() -> Result<(), String> {
 
 #[cfg(not(windows))]
 #[test]
+fn zwanzig_gespeicherte_belege_trotz_abbaufehler() -> Result<(), String> {
+    let titel = (1..=20)
+        .map(|nr| format!("Unternehmen {nr} veröffentlicht Quartalsbericht"))
+        .collect::<Vec<_>>();
+    let titel = titel.iter().map(String::as_str).collect::<Vec<_>>();
+    let (d, zeit, wurzel) = angenommener_lauf("teilabschluss", &titel)?;
+    let text = warten(&wurzel)?;
+    assert!(
+        text.contains("20 Belege ausgewertet, 0 übersprungen. 0 offen."),
+        "{text}"
+    );
+    let statistik = wurzel.join("daten/lokale-ki/durchsatz.txt");
+    let eintrag = std::fs::read_to_string(&statistik).map_err(|e| e.to_string())?;
+    assert_eq!(eintrag.lines().count(), 1);
+    assert!(eintrag.starts_with(&format!("{} 20 0 ", zeit.sekunden())));
+    for pfad in [TEIL, "/aufgaben/betriebsstand.txt"] {
+        let s = get(&d, pfad, zeit);
+        assert!(
+            s.contains("Technischer Laufabschluss")
+                && s.contains("Aufseher hat den Abschluss nicht bestätigt"),
+            "{pfad}"
+        );
+        assert!(
+            s.contains("Letzte Belegauswertung") && s.contains("20 Belege ausgewertet · "),
+            "{pfad}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(statistik).map_err(|e| e.to_string())?,
+        eintrag
+    );
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
 fn analysefehler_bleibt_bei_fehlendem_prozessende_sichtbar() -> Result<(), String> {
     for modus in ["stopp", "beides"] {
-        let (_d, _, wurzel) = angenommener_lauf(modus, &["Meldung"])?;
+        let (dienst, zeit, wurzel) = angenommener_lauf(modus, &["Meldung"])?;
         let text = warten(&wurzel)?;
         assert!(
             text.contains("Zeitgrenze beim Bearbeiten eines Pakets erreicht."),
@@ -417,6 +468,10 @@ fn analysefehler_bleibt_bei_fehlendem_prozessende_sichtbar() -> Result<(), Strin
         assert_eq!(text.contains("Entladen und Ende"), modus == "beides");
         assert!(!text.contains("vorigen Laufs") && !text.contains("Kein eigenes Modell"));
         assert!(text.contains("0 Belege ausgewertet") && text.contains("1 offen"));
+        assert!(!wurzel.join("daten/lokale-ki/durchsatz.txt").exists());
+        let export = get(&dienst, "/aufgaben/betriebsstand.txt", zeit);
+        assert!(export.contains("Zeitgrenze beim Bearbeiten eines Pakets erreicht."));
+        assert!(export.contains("Aufseher hat den Abschluss nicht bestätigt"));
     }
     Ok(())
 }
