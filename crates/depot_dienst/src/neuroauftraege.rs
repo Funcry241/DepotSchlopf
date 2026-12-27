@@ -507,6 +507,12 @@ pub(crate) fn arbeite(d: &Dienst) {
     let mut cache = Lesecache::default();
     loop {
         thread::sleep(Duration::from_secs(3));
+        // Der externe Auftrag belegt die Werkbank nur für seinen Prozess.
+        // Auch die Planung und den abschließenden Vermerk zu Ende schreiben.
+        let _planung = d
+            .neuro_planung
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(tag) = crate::jetzt().and_then(depot_kern::Zeitpunkt::frankfurt_tag) else {
             continue;
         };

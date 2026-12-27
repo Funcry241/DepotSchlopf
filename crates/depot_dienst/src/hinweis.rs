@@ -209,30 +209,59 @@ Start-Sleep -Seconds 16
 $n.Dispose()
 ";
 
-/// Startet den Hinweis und wartet nicht darauf (ein eigener Faden räumt das Kind ab). Unter
-/// anderen Systemen: nichts.
+#[cfg(any(test, windows))]
+pub mod tray;
+
 #[cfg(windows)]
-pub fn zeige(titel: &str, text: &str) {
+fn powershell(skript: &str) -> std::io::Result<std::process::Command> {
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
     use std::process::Command;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let Some(systemroot) = std::env::var_os("SystemRoot") else {
-        return;
-    };
-    let Ok(mut kind) = Command::new(
+    let systemroot = std::env::var_os("SystemRoot").ok_or(std::io::ErrorKind::NotFound)?;
+    let mut befehl = Command::new(
         PathBuf::from(systemroot)
             .join("System32")
             .join("WindowsPowerShell")
             .join("v1.0")
             .join("powershell.exe"),
-    )
-    .creation_flags(CREATE_NO_WINDOW)
-    .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", SKRIPT])
-    .env("DEPOTSCHLOPF_HINWEIS_TITEL", titel)
-    .env("DEPOTSCHLOPF_HINWEIS_TEXT", text)
-    .spawn() else {
+    );
+    befehl.creation_flags(CREATE_NO_WINDOW).args([
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-STA",
+        "-Command",
+        skript,
+    ]);
+    Ok(befehl)
+}
+
+#[cfg(windows)]
+fn tray_prozess(wurzel: &Path, skript: &str) -> std::io::Result<std::process::Child> {
+    use std::process::Stdio;
+    powershell(skript)?
+        .current_dir(wurzel)
+        .env("DEPOTSCHLOPF_DIENST_PID", std::process::id().to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+}
+
+/// Startet den Hinweis und wartet nicht darauf (ein eigener Faden räumt das Kind ab). Unter
+/// anderen Systemen: nichts.
+#[cfg(windows)]
+pub fn zeige(titel: &str, text: &str) {
+    let Ok(mut befehl) = powershell(SKRIPT) else {
+        return;
+    };
+    let Ok(mut kind) = befehl
+        .env("DEPOTSCHLOPF_HINWEIS_TITEL", titel)
+        .env("DEPOTSCHLOPF_HINWEIS_TEXT", text)
+        .spawn()
+    else {
         return;
     };
     std::thread::spawn(move || {

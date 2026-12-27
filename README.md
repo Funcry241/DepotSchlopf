@@ -125,7 +125,18 @@ Im Fünf-Minuten-Takt beginnt nach drei Minuten Analyse kein weiteres Teilpaket.
 
 ### Oberfläche (Dienst auf 127.0.0.1)
 
-Doppelklick auf `DepotSchlopf.cmd` startet den Dienst und öffnet http://127.0.0.1:47410/. Läuft er schon, öffnet sich nur die Seite. Der Dienst lauscht nur auf diesem Rechner und schreibt selbst nie ins Journal; jede Arbeit ist ein eigener Lauf wie `run.cmd kurse`.
+### Windows-Start und Symbol neben der Uhr
+
+Nach dem ersten Wechsel auf diese Version den bisherigen Dienst im Leerlauf beenden und `DepotSchlopf.cmd` einmal aufrufen. Das bisherige schwarze Fenster eines schon laufenden Wächters bleibt bis zu diesem Neustart bestehen. Beim Doppelklick auf eine CMD kann Windows kurz eine Konsole anzeigen. Der Starter übergibt den Betrieb an den unsichtbaren Wächter und schließt die Startkonsole.
+
+Für weitere Starts ohne Aufblitzen gibt es `daten/DepotSchlopf.vbs`. Du kannst dir eine Verknüpfung darauf anlegen. Beim manuellen Start öffnet sich die Schaltwarte unter http://127.0.0.1:47410/. Beim Anmelden an Windows bleibt der Browser geschlossen. Ein zweiter Start öffnet nur die Schaltwarte. Der Dienst lauscht ausschließlich auf diesem Rechner. Er schreibt selbst nie ins Journal. Jede Arbeit ist ein eigener Lauf wie `run.cmd kurse`.
+
+- **Linksklick** öffnet die Schaltwarte. Falls Windows das Symbol ausblendet, öffne den Pfeil neben der Uhr.
+- **Rechtsklick → Einstellungen** öffnet ein Untermenü mit **Einrichtung öffnen** und **Mit Windows starten**. Beim ersten Tray-Start wird der Autostart für dieses Windows-Konto eingerichtet. Das Ausschalten erfordert eine Bestätigung und bleibt gespeichert. Ein alter eigener CMD-Eintrag für diesen Projektordner wird ersetzt. Bei einem anderen Projektpfad immer zuerst den Eintrag unter **Einrichtung → Autostart** prüfen.
+- **Startprotokoll** öffnet `daten/start.log`. Das Symbol meldet den laufenden Dienst. Die Schaltwarte zeigt, ob Handel möglich ist.
+- **Kontrolliert beenden** fragt nach und schließt den Dienst nur im Leerlauf. Während eines Auftrags, einer Sicherung, eines Dialogs, einer Updateprobe oder einer laufenden Modellvorbereitung bitte erst deren Abschluss abwarten. Nach einer Ablehnung ist ein neuer Klick nötig. Bis zum nächsten Dienststart ruhen geplante Aufgaben. Das Schließen des Browsers lässt den Dienst weiterlaufen.
+
+Vorausgesetzt werden Windows PowerShell, Windows Forms und für die VBS-Starter der Windows Script Host. Für die sichere Neuanlage der Starter wird ein Dateisystem mit harten Verknüpfungen benötigt, etwa NTFS. Bei gesperrtem Script Host bleibt der Einstieg über `DepotSchlopf.cmd`. Mit `DepotSchlopf.cmd --konsole` steht ein sichtbares Diagnosefenster zur Verfügung. Beim Update prüft der Wächter den Dienst weiter wie bisher. Das Symbol wird vom neuen Dienst erneut angelegt.
 
 Der Umschalter **Papiergeld | Echtgeld** öffnet den gewählten Bereich im selben Dienst. Das Papierdepot verwendet weiterhin `daten/` und den Papier-Gateway auf Port 4002. Unter `/echt/einrichtung` kannst du ein U-Konto lokal zuordnen. Erst dann entsteht der Bereich in `daten/echt/`. Mit `run.cmd ibkr echt prüfen` prüfst du auf Port 4001, ob am lokalen Gateway genau das zugeordnete Echtkonto angemeldet ist. Der Abruf liest nur die Kontokennung. Die Einrichtung erteilt keine Handelsfreigabe. Unter **Handel im Papierbereich** oder **Handel im Echtgeldbereich** kannst du neue Aufträge im gewählten Bereich stoppen. Der **Not-Halt** sperrt beide Bereiche, auch nach einem Neustart. Meldet einer der Gateways die Kontoart des anderen, verriegelt DepotSchlopf beide Bereiche und zeigt **Not-Halt: Kontoverwechslung**. Ein IBKR-Papierauftrag benötigt nach dem Dienststart einen frischen, vollständigen Abgleich des eigenen Papierkontos.
 
@@ -152,7 +163,7 @@ Unter **Deine Aufgaben** siehst du, ob du das IB Gateway anmelden musst, welche 
 - **Installation und Freigabe.** Nach einer erfolgreichen Hintergrundsuche prüft der Dienst den gefundenen Commit im Leerlauf und installiert ihn automatisch. Bei geänderten Abhängigkeiten musst du zuerst unter **Einrichtung → Update** die Paketliste für genau diesen Commit und den zugehörigen Stand von `Cargo.lock` im Windows-Dialog freigeben. Die Freigabe hat keine Frist. Die Automatik erteilt keine Handels-, Budget- oder Technikfreigaben. Der Updater prüft das Ziel erneut, führt das vollständige Gate in einer Kopie aus, sichert die Papierdaten und testet die Datenübernahme. Erst danach zieht er den Projektordner vorwärts. Der Wächter startet den Dienst neu und kehrt bei fehlender Bestätigung zum bisherigen Stand zurück.
 - **Bei Fehlern** bleibt der bisherige Stand bestehen. Der Dienst speichert vor dem Installationsstart das zuletzt versuchte Ziel in `daten/update_versuch.txt`. Er wiederholt diesen Versuch auch nach einem Neustart nicht automatisch. Eine neue Version wird wieder geprüft. Ein zurückgesetzter Commit bleibt gesperrt. Die manuelle Suche und Installation unter **Einrichtung → Update**, `run.cmd update pruefen` und `run.cmd update` bleiben verfügbar. Die manuelle Suche allein startet keine Installation.
 
-Wenn eine Updatesuche oder ein geplanter Lauf auf ein Update wartet, steht der Grund unter **Übersicht → Papiergeld** und unter **Einrichtung → Update**. Dauert der Neustart länger als drei Minuten, prüfe das schwarze DepotSchlopf-Fenster auf eine Fehlermeldung. Falls es geschlossen ist, starte einmal `DepotSchlopf.cmd` neu.
+Wenn eine Updatesuche oder ein geplanter Lauf auf ein Update wartet, steht der Grund unter **Übersicht → Papiergeld** und unter **Einrichtung → Update**. Dauert der Neustart länger als drei Minuten, prüfe das Startprotokoll per Rechtsklick auf das Symbol neben der Uhr. Fehlt es auch unter den ausgeblendeten Symbolen, öffne `daten/start.log` direkt im Projektordner.
 
 Diese beiden Befehle in PowerShell im DepotSchlopf-Ordner lesen den Stand:
 
@@ -161,7 +172,7 @@ git rev-parse --short HEAD
 Test-Path .\daten\update_offen.txt
 ```
 
-Der erste Befehl zeigt den Commit im Projektordner. Den Commit des laufenden Dienstes zeigt die Oberfläche unter **Einrichtung → Update**. Bei `True` liegt die Update-Markierung vor. DepotSchlopf verwaltet sie und bestätigt den neuen Stand oder setzt auf den bisherigen Stand zurück. Steht der zweite Befehl auf `False` und wartet die Suche weiter, prüfe den Status unter **Übersicht → Papiergeld** und die letzten relevanten Zeilen im DepotSchlopf-Fenster.
+Der erste Befehl zeigt den Commit im Projektordner. Den Commit des laufenden Dienstes zeigt die Oberfläche unter **Einrichtung → Update**. Bei `True` liegt die Update-Markierung vor. DepotSchlopf verwaltet sie und bestätigt den neuen Stand oder setzt auf den bisherigen Stand zurück. Steht der zweite Befehl auf `False` und wartet die Suche weiter, prüfe den Status unter **Übersicht → Papiergeld** und die letzten relevanten Zeilen in `daten/start.log`.
 
 Schutz gegen fremde Webseiten: Jede Anfrage braucht `Host` 127.0.0.1 oder localhost mit dem eigenen Port, jede Änderung zusätzlich die eigene Herkunft und den Zufallswert dieses Dienststarts. Antworten verbieten Einbetten und fremde Skripte.
 

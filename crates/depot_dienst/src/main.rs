@@ -18,8 +18,8 @@
 use std::io::{ErrorKind, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
 use std::thread;
 use std::time::Duration;
 
@@ -41,6 +41,7 @@ fn bediene(
     u: &Arc<dyn Umwelt>,
     mut strom: TcpStream,
     kanal: &http::ereignisse::Kanal,
+    zugriffe: &RwLock<()>,
 ) {
     let _ = strom.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = strom.set_write_timeout(Some(Duration::from_secs(10)));
@@ -50,6 +51,13 @@ fn bediene(
         }
         Ok(anfrage) => match jetzt() {
             Some(t) => {
+                // Ein bereits angenommener Schreibzugriff wird vollständig
+                // behandelt, bevor das Tray den Dienst beenden darf.
+                let _schreiben = (anfrage.methode == "POST").then(|| {
+                    zugriffe
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                });
                 let antwort = behandle_am_desktop(d, u, &anfrage, t);
                 if anfrage.methode == "POST" && !antwort.starts_with(b"HTTP/1.1 403") {
                     kanal.wecken();
@@ -76,9 +84,9 @@ fn bediene(
     let _ = strom.flush();
 }
 
-fn starte_arbeiter(dienst: &Arc<Dienst>, vorbereitung: Option<thread::JoinHandle<()>>) {
+fn starte_arbeiter(dienst: &Arc<Dienst>, vorbereitung: Option<Arc<thread::JoinHandle<()>>>) {
     let d = Arc::clone(dienst);
-    thread::spawn(move || arbeiter(&d, vorbereitung.as_ref()));
+    thread::spawn(move || arbeiter(&d, vorbereitung.as_deref()));
     let d = Arc::clone(dienst);
     thread::spawn(move || depot_dienst::starte_neuroschlopf(&d));
 }
@@ -335,6 +343,54 @@ fn startargumente(mut args: impl Iterator<Item = String>) -> Option<(bool, Herku
     Some((ohne_browser, herkunft))
 }
 
+/// Schließen und die Annahme eines Schreibauftrags schließen sich aus.
+/// Der Dienst selbst entscheidet, ohne neue HTTP-Funktion und ohne Kill.
+#[cfg(any(windows, test))]
+fn tray_ende(
+    zugriffe: &RwLock<()>,
+    vorbereitung: Option<&thread::JoinHandle<()>>,
+    pruefen: impl FnOnce() -> Option<&'static str>,
+) -> &'static str {
+    if !neustart_moeglich(true, vorbereitung) {
+        return "START";
+    }
+    let Ok(_stillstand) = zugriffe.try_write() else {
+        return "BELEGT";
+    };
+    pruefen().unwrap_or("BELEGT")
+}
+
+#[cfg(windows)]
+fn symbol(
+    d: &Arc<Dienst>,
+    vorbereitung: Option<Arc<thread::JoinHandle<()>>>,
+    zugriffe: Arc<RwLock<()>>,
+) {
+    let wurzel = d.wurzel.clone();
+    if let Err(grund) = depot_dienst::autostart::vorbereiten(&wurzel) {
+        melde(
+            &wurzel,
+            "Autostart unverändert. Bitte unter Einrichtung prüfen.",
+        );
+        eprintln!("[Dienst] Autostart: {grund}");
+    }
+    if depot_dienst::autostart::handstart(&wurzel).is_err() {
+        melde(&wurzel, "Der Starter unter daten ist nicht verfügbar.");
+    }
+    let dienst = Arc::clone(d);
+    depot_dienst::hinweis::tray::starten(wurzel, move || {
+        tray_ende(&zugriffe, vorbereitung.as_deref(), || {
+            dienst.bei_tray_leerlauf(|| {
+                melde(
+                    &dienst.wurzel,
+                    "Kontrolliert über das Windows-Symbol beendet.",
+                );
+                std::process::exit(0)
+            })
+        })
+    });
+}
+
 fn dienst_starten() -> ExitCode {
     let Some((ohne_browser, herkunft)) = startargumente(std::env::args().skip(1)) else {
         return ExitCode::FAILURE;
@@ -399,8 +455,14 @@ fn dienst_starten() -> ExitCode {
         }
         Herkunft::Unbekannt => None,
     };
+    let zugriffe = Arc::new(RwLock::new(()));
+    let vorbereitung = vorbereitung.map(Arc::new);
+    #[cfg(windows)]
+    if std::env::var_os("DEPOTSCHLOPF_TRAY").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        symbol(&dienst, vorbereitung.clone(), Arc::clone(&zugriffe));
+    }
     starte_arbeiter(&dienst, vorbereitung);
-    println!("[Dienst] Bereit. Fenster offen lassen; Schließen beendet den Dienst.");
+    println!("[Dienst] Bereit. Schaltwarte auf http://127.0.0.1:47410/");
     if !ohne_browser {
         oeffne_browser();
     }
@@ -417,8 +479,9 @@ fn dienst_starten() -> ExitCode {
         }
         let (d, u, o) = (Arc::clone(&dienst), Arc::clone(&umwelt), Arc::clone(&offen));
         let meldungen = kanal.clone();
+        let sperre = Arc::clone(&zugriffe);
         thread::spawn(move || {
-            bediene(&d, &u, s, &meldungen);
+            bediene(&d, &u, s, &meldungen, &sperre);
             o.fetch_sub(1, Ordering::SeqCst);
         });
     }
@@ -534,4 +597,27 @@ fn neustart_wartet_auch_auf_das_aufraeumen() -> std::io::Result<()> {
     assert!(neustart_moeglich(true, None));
     bau.join()
         .map_err(|_| std::io::Error::other("Baufaden abgebrochen"))
+}
+
+#[test]
+fn tray_beenden_und_schreiben_sind_gegenseitig_gesperrt() -> Result<(), &'static str> {
+    let tor = RwLock::new(());
+    let aktiv = tor.read().map_err(|_| "Lesesperre")?;
+    assert_eq!(tray_ende(&tor, None, || Some("ENDE")), "BELEGT");
+    drop(aktiv);
+    assert_eq!(tray_ende(&tor, None, || None), "BELEGT");
+    assert_eq!(
+        tray_ende(&tor, None, || {
+            assert!(tor.try_read().is_err());
+            Some("ENDE")
+        }),
+        "ENDE"
+    );
+    let (los, warte) = std::sync::mpsc::channel();
+    let bau = thread::spawn(move || {
+        let _ = warte.recv();
+    });
+    assert_eq!(tray_ende(&tor, Some(&bau), || Some("ENDE")), "START");
+    los.send(()).map_err(|_| "Vorbereitung")?;
+    bau.join().map_err(|_| "Baufaden")
 }

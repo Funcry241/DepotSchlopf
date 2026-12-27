@@ -889,6 +889,12 @@ fn knoepfe_auf_der_einrichtung_und_marke_des_starts() -> Result<(), String> {
     let seite = get(&d, "/einrichtung")?;
     let (vor_quellen, _) = some(seite.split_once("id=\"quellen\""), "Datenquellen")?;
     assert!(vor_quellen.contains("id=\"update\""));
+    assert!(seite.contains("ohne Browser- oder Konsolenfenster"));
+    assert!(seite.contains("Linksklick auf das Symbol neben der Uhr öffnet die Schaltwarte"));
+    assert!(seite.contains("Einstellungen → Mit Windows starten"));
+    assert!(seite.contains("„Startprotokoll“ und „Kontrolliert beenden“"));
+    assert!(seite.contains("Startprotokoll (daten/start.log) über das Symbol neben der Uhr"));
+    assert!(!seite.contains("schwarze Fenster"));
     assert!(seite.contains("name=\"art\" value=\"update_pruefen\""));
     assert!(!seite.contains("/bestaetigen?art=update"));
     let marke = format!("data-start=\"{}\"", d.start);
@@ -1360,7 +1366,9 @@ fn update_frist_zeigt_betroffene_commits_und_abhilfe() -> Result<(), String> {
     let html = get(&d, "/teil/update")?;
     assert!(html.contains("Der Start der neuen Version konnte nicht bestätigt werden."));
     assert!(html.contains("Offenes Update: aaaaaaa → bbbbbbb."));
-    assert!(html.contains("starte DepotSchlopf.cmd einmal neu"));
+    assert!(html.contains("Rechtsklick auf das Symbol neben der Uhr"));
+    assert!(html.contains("Startprotokoll (daten/start.log)"));
+    assert!(html.contains("Fehlt das Symbol auch im Überlauf, starte DepotSchlopf.cmd erneut"));
     Ok(())
 }
 
@@ -1413,7 +1421,7 @@ fn fremde_update_markierung_verlangt_eine_pruefung_von_hand() -> Result<(), Stri
     fs::write(rueckfall::offen_pfad(&wurzel), "unlesbarer Stand").map_err(|e| e.to_string())?;
     let html = get(&d, "/teil/live")?;
     assert!(html.contains("Prüfe die Update-Markierung von Hand."));
-    assert!(!html.contains("starte DepotSchlopf.cmd einmal neu"));
+    assert!(!html.contains("DepotSchlopf.cmd"));
     Ok(())
 }
 
@@ -3026,7 +3034,9 @@ test('neuer Dienst in Probe wird erst nach Bestätigung geladen',async()=>{
   assert.equal(b.banner.hasAttribute('data-update-wartet'),true);
   await b.advance(2000);
   assert.equal(b.banner.hasAttribute('data-update-wartet'),false);
-  assert.match(b.banner.textContent,/starte DepotSchlopf.cmd erneut/);
+  assert.match(b.banner.textContent,/Rechtsklick auf das Symbol neben der Uhr/);
+  assert.ok(b.banner.textContent.includes('Startprotokoll (daten/start.log)'));
+  assert.ok(b.banner.textContent.includes('Fehlt das Symbol auch im Überlauf, starte DepotSchlopf.cmd erneut'));
   assert.equal(b.herz.attribute['aria-label'],'Neustart noch nicht bestätigt');
   assert.deepEqual(b.navigations,[]);
   bereit=true;await b.advance(4000);assert.deepEqual(b.navigations,['/einrichtung#update']);
@@ -3039,7 +3049,8 @@ test('Abbruch beim bestätigten Update bleibt bis zur Frist neutral',async()=>{
   assert.match(b.banner.textContent,/nichts tun/);
   await b.advance(121000);
   assert.equal(b.banner.hasAttribute('data-update-wartet'),false);
-  assert.match(b.banner.textContent,/starte DepotSchlopf.cmd erneut/);
+  assert.ok(b.banner.textContent.includes('Startprotokoll (daten/start.log)'));
+  assert.ok(b.banner.textContent.includes('Fehlt das Symbol auch im Überlauf, starte DepotSchlopf.cmd erneut'));
   offline=false;await b.advance(5000);
   assert.deepEqual(b.navigations,['/einrichtung#update']);
 });
@@ -3051,6 +3062,8 @@ test('Nach einem beendeten Update bleibt ein späterer Abbruch eine normale Stö
   offline=true;await b.advance(2000);
   assert.equal(b.banner.hasAttribute('data-update-wartet'),false);
   assert.match(b.banner.textContent,/Verbindung zu DepotSchlopf unterbrochen/);
+  assert.ok(b.banner.textContent.includes('Startprotokoll (daten/start.log) über das Symbol neben der Uhr'));
+  assert.ok(!b.banner.textContent.includes('DepotSchlopf.cmd'));
 });
 test('Verbindungsabbruch während einer Updatesuche zeigt keine Update-Wartezeit',async()=>{
   const b=browser({

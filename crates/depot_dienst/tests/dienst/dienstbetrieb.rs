@@ -106,9 +106,29 @@ fn meldungen_spiegeln_keine_eingabe() -> Result<(), String> {
 #[test]
 fn autostart_nur_mit_harmlosem_pfad() -> Result<(), String> {
     let gut = autostart::inhalt(Path::new("C:\\Test\\Neu"))?;
-    assert!(gut.contains("\"C:\\Test\\Neu\\DepotSchlopf.cmd\" --ohne-browser"));
-    for boese in ["C:\\a%PATH%", "C:\\a\"&calc", "C:\\a!x!", "C:\\a\r\nx", ""] {
+    assert!(gut.contains(
+        r#"shell.Run("""%SystemRoot%\System32\cmd.exe"" /d /v:off /s /c """"C:\Test\Neu\DepotSchlopf.cmd"" --ohne-browser""", 0, True)"#
+    ));
+    assert!(gut.contains("shell.Environment(\"Process\")"));
+    assert!(gut.contains("env(\"DEPOTSCHLOPF_TRAY\") = \"1\""));
+    assert!(gut.contains("If code <> 0 Then MsgBox"));
+    assert!(gut.contains(r"daten\start.log"));
+    for boese in [
+        "C:\\a%PATH%",
+        "C:\\a\"&calc",
+        "C:\\a!x!",
+        "C:\\a\r\nx",
+        "C:\\a^b",
+        "C:\\a&b",
+        "C:\\a|b",
+        "C:\\a\\..\\x",
+        "C:\\a:b",
+        "C:relativ",
+        "",
+        r"\\server\freigabe",
+    ] {
         assert!(autostart::inhalt(Path::new(boese)).is_err(), "{boese:?}");
+        assert!(autostart::startskript(Path::new(boese), true).is_err());
     }
     let d = dienst(ordner()?, true);
     let umw = Attrappe::default();

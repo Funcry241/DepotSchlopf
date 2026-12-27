@@ -386,7 +386,7 @@ fn einstellungs_meldung(code: &str) -> Option<(&'static str, &'static str)> {
         ),
         "autostart_an" => (
             "gut",
-            "Autostart eingerichtet. DepotSchlopf startet bei deiner nächsten Windows-Anmeldung.",
+            "Autostart eingerichtet. Bei deiner nächsten Windows-Anmeldung erscheint das DepotSchlopf-Symbol neben der Uhr.",
         ),
         "autostart_aus" => ("gut", "Autostart entfernt."),
         "autostart_bestaetigen" => (
@@ -1021,9 +1021,9 @@ fn rahmen_mit_kopf(
         "<!doctype html><html lang=\"de\"{profildaten}><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <title>{dokumenttitel}</title><link rel=\"preload\" as=\"script\" href=\"{skript}\"><link rel=\"stylesheet\" href=\"{stil}\"></head><body data-takt>\
-         <div id=\"getrennt\" class=\"banner\" hidden>Verbindung zum Dienst getrennt, etwa \
-         beim Neustart nach einem Update. Die Seite verbindet sich von selbst neu. Wenn du das schwarze \
-         Fenster geschlossen hast, starte DepotSchlopf.cmd erneut.</div>\
+         <div id=\"getrennt\" class=\"banner\" hidden>Verbindung zu DepotSchlopf unterbrochen. \
+         Die Seite verbindet sich automatisch neu. Prüfe bei Bedarf das Startprotokoll (daten/start.log) \
+         über das Symbol neben der Uhr.</div>\
          <p id=\"neuverbinden\" hidden><a id=\"neuverbinden-link\" class=\"aktion\" href=\"/einrichtung\">Einrichtung neu laden</a> · Prüfe deine Eingaben vorher. Beim Verlassen fragt dein Browser wegen ungespeicherter Änderungen nach.</p><main>\
          <div id=\"update-hinweis\" data-teil=\"/teil/update-hinweis\" role=\"status\" aria-live=\"polite\">{update}</div>\
          <header class=\"seitenkopf\"><div class=\"kopfrahmen\">\
@@ -1960,7 +1960,7 @@ impl UpdateSperre {
                 "Prüfe die Update-Markierung von Hand. DepotSchlopf wartet auf einen verlässlichen Update-Stand."
             }
             Self::BestaetigungFehlgeschlagen(_) => {
-                "Prüfe das schwarze DepotSchlopf-Fenster auf eine Fehlermeldung. Falls es geschlossen ist, starte DepotSchlopf.cmd einmal neu."
+                "Öffne per Rechtsklick auf das Symbol neben der Uhr das Startprotokoll (daten/start.log). Fehlt das Symbol auch im Überlauf, starte DepotSchlopf.cmd erneut."
             }
             _ => "Du musst nichts tun. Die Seite lädt sich nach dem Neustart von selbst neu.",
         };
@@ -3178,7 +3178,9 @@ fn autostart_teil(token: &str, e: &Einrichtung, s: &mut String) {
          Ja, ich starte DepotSchlopf künftig von Hand.</label> <p>Ohne Bestätigung startet DepotSchlopf weiter mit Windows.</p>";
     s.push_str(
         "<section id=\"autostart\"><h2>Autostart mit Windows</h2>\
-         <p>DepotSchlopf kann bei deiner Windows-Anmeldung starten. Der Browser bleibt geschlossen.</p>",
+         <p>Mit Autostart läuft DepotSchlopf ab der Windows-Anmeldung im Hintergrund, ohne Browser- oder Konsolenfenster. \
+         Ein Linksklick auf das Symbol neben der Uhr öffnet die Schaltwarte.</p>\
+         <p>Per Rechtsklick findest du „Einstellungen → Mit Windows starten“, „Startprotokoll“ und „Kontrolliert beenden“.</p>",
     );
     match &e.autostart {
         autostart::Stand::An => {
@@ -4046,7 +4048,12 @@ mod update_hinweis_tests {
         assert!(APP_JS.contains("var updateFrist = 180000"));
         assert!(APP_JS.contains("jetzt - updateWartetSeit < updateFrist"));
         assert!(APP_JS.contains("Du musst nichts tun"));
-        assert!(APP_JS.contains("starte DepotSchlopf.cmd erneut"));
+        assert!(APP_JS.contains("Rechtsklick auf das Symbol neben der Uhr"));
+        assert!(APP_JS.contains("Startprotokoll (daten/start.log)"));
+        assert!(
+            APP_JS.contains("Fehlt das Symbol auch im Überlauf, starte DepotSchlopf.cmd erneut")
+        );
+        assert!(!APP_JS.contains("DepotSchlopf-Fenster"));
         assert!(
             APP_JS.contains("if (andererStart || updateBestaetigt || (start && neu !== start))")
         );
