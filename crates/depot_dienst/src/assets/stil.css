@@ -2097,3 +2097,9 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 }
 @keyframes meldepuls{0%,100%{opacity:var(--maximum,1)}50%{opacity:.08}}
 @keyframes nachglut{from{opacity:1}to{opacity:0}}
+
+/* Einzeilige Auftragsstände und der Verweis teilen sich eine feste Mindesthöhe. */
+#update:target{scroll-margin-block-start:0}
+.update-stand{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;min-block-size:4rem}
+.update-stand>.meldung,.update-stand>.meldungs-aktion{margin:0}
+.update-stand>.meldung{flex:1 1 24rem;min-inline-size:0;overflow-wrap:anywhere}
