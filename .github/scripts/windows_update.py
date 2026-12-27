@@ -5,13 +5,20 @@ import os
 import subprocess
 
 
+def reine_aenderungsnotiz(pfad):
+    # Die Notiz je PR erklärt nur den Zweck. Freigaben und Festschreibung bleiben relevant.
+    return pfad == "kodex/aenderung.txt" or (
+        pfad.count("/") == 2 and fnmatchcase(pfad, "kodex/aenderungen/*.txt")
+    )
+
+
 def update_noetig(ereignis, pfade):
     if ereignis == "push":
         return True
     if ereignis != "pull_request":
         raise ValueError(f"Unbekanntes Ereignis: {ereignis}")
     return any(
-        pfad != "kodex/aenderung.txt"
+        not reine_aenderungsnotiz(pfad)
         and (
             pfad in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "run.cmd", "DepotSchlopf.cmd"}
             or (pfad.count("/") == 2 and fnmatchcase(pfad, "crates/*/Cargo.toml"))

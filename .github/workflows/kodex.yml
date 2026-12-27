@@ -352,6 +352,13 @@ jobs:
         run: |
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+      - name: Virenscanner für Bau- und Testordner auslassen
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $status = Get-MpComputerStatus -ErrorAction SilentlyContinue
+          "Echtzeitschutz: $($status.RealTimeProtectionEnabled), Modus: $($status.AMRunningMode)"
+          Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" -ErrorAction SilentlyContinue
       - name: Zeilenenden beim Checkout festlegen
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
@@ -412,6 +419,13 @@ jobs:
         run: |
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+      - name: Virenscanner für Bau- und Testordner auslassen
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $status = Get-MpComputerStatus -ErrorAction SilentlyContinue
+          "Echtzeitschutz: $($status.RealTimeProtectionEnabled), Modus: $($status.AMRunningMode)"
+          Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" -ErrorAction SilentlyContinue
       - name: Zeilenenden beim Checkout festlegen
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v5

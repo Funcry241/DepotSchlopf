@@ -11,6 +11,18 @@ class WindowsUpdateTest(unittest.TestCase):
         ))
         self.assertTrue(windows_gruen("success", "false", "success", "skipped"))
 
+    def test_aenderungsnotiz_je_pr_loest_kein_update_aus(self):
+        for pfade, erwartet in (
+            (["crates/depot_dienst/src/seiten.rs", "kodex/aenderungen/anzeige.txt"], False),
+            (["kodex/aenderungen/anzeige.txt"], False),
+            (["kodex/aenderungen/unter/anzeige.txt"], True),
+            (["kodex/aenderungen/anzeige.md"], True),
+            (["kodex/aenderungen/anzeige.txt", "kodex/freigaben/anzeige.txt"], True),
+            (["kodex/aenderungen/anzeige.txt", "kodex/festschreibung.txt"], True),
+        ):
+            with self.subTest(pfade=pfade):
+                self.assertEqual(update_noetig("pull_request", pfade), erwartet)
+
     def test_updater_pr_prueft_update(self):
         self.assertTrue(update_noetig("pull_request", ["crates/depot_lauf/src/update.rs"]))
         self.assertTrue(windows_gruen("success", "true", "success", "success"))
