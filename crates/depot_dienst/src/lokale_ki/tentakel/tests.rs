@@ -6,6 +6,7 @@ struct Probe {
     status: bool,
     folge: std::vec::IntoIter<u64>,
     falsch: bool,
+    plan: Option<(Satz, Satz)>,
 }
 impl Read for Probe {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -26,6 +27,13 @@ impl Write for Probe {
         let modus = u64::from(self.status);
         let antwort: Satz = match w.as_slice() {
             [0, 5, 1, 1, 0, m, 0, 0] if *m == modus => [0, 5, 4, 8, 1, 1, 0, modus],
+            _ if self.plan.is_some() => {
+                let (frage, antwort) = self.plan.take().ok_or_else(|| io::Error::other("Plan"))?;
+                if w != frage {
+                    return Err(io::Error::other("Auftrag"));
+                }
+                antwort
+            }
             [20, _, 0, 0, 0, 0, 0, 0] if self.status => [0, 1, 1, 5000, 0, 2, 2, 0],
             [20, _, _, 0, 0, 0, 0, 0] if self.status && self.folge.next() == Some(21) => {
                 [0, 3, 7, 5000, 4, 0, 1, 1]
@@ -54,6 +62,7 @@ fn verbindung(status: bool, falsch: bool) -> Resultat<Leitung> {
         Some(Probe {
             status,
             falsch,
+            plan: None,
             folge: vec![21, 22, 23, 24, 25, 26].into_iter(),
             antwort: io::Cursor::default(),
         })
@@ -178,5 +187,115 @@ fn temperaturwechsel_waehrend_zusage_sperrt_auch_folgeschritt() -> Resultat<()> 
     );
     assert_eq!(t.fenster("weiter", || Ok(())), Err("gpureserve"));
     assert_ne!(t.wert().0, "blau");
+    std::fs::remove_dir_all(ort).map_err(|_| FEHLER)
+}
+
+const STATUS: Satz = [20, 11, 22, 0, 0, 0, 0, 0];
+const ABBRUCH: Satz = [26, 11, 22, 0, 33, 0, 0, 0];
+const OFFEN: Satz = [0, 4, 6, 5000, 6, 1, 2, 2];
+const FREI: Satz = [0, 1, 1, 5000, 5, 1, 0, 2];
+thread_local! {
+    static PLAN: std::cell::RefCell<std::collections::VecDeque<(Satz, Satz)>> = const {
+        std::cell::RefCell::new(std::collections::VecDeque::new())
+    };
+}
+fn geplant(status: bool) -> Resultat<Leitung> {
+    let eintrag = PLAN.with_borrow_mut(std::collections::VecDeque::pop_front);
+    assert!(eintrag.is_some(), "Unerwartete Verbindung");
+    let (frage, antwort) = eintrag.ok_or(FEHLER)?;
+    assert_eq!(status, frage.first() == Some(&20));
+    Leitung::oeffnen(status, move || {
+        Some(Probe {
+            status,
+            falsch: false,
+            folge: Vec::new().into_iter(),
+            antwort: io::Cursor::default(),
+            plan: Some((frage, antwort)),
+        })
+    })
+}
+
+fn alt(ort: &Path, plan: &[(Satz, Satz)]) -> Resultat<Steuerung> {
+    PLAN.with_borrow_mut(|p| {
+        assert!(p.is_empty());
+        p.extend(plan);
+    });
+    let mut t = probe(ort)?;
+    t.verbinden = geplant;
+    Ok(t)
+}
+
+#[test]
+fn ungeklart_nur_als_abbruch_mit_originalsitzung() -> Resultat<()> {
+    let ort = std::env::temp_dir().join(crate::neues_token());
+    let t = probe(&ort)?;
+    t.sichern("gpu-client", "11")?;
+    t.sichern("gpu-offen", "11 22 33 3")?;
+    let neu = alt(&ort, &[(STATUS, OFFEN), (ABBRUCH, [0; 8]), (STATUS, FREI)])?;
+    neu.schalten("gpu-status");
+    assert_eq!(neu.wert().0, "gut");
+    assert_eq!(neu.lesen("gpu-offen")?, None);
+    assert_eq!(neu.klaeren(), Ok(false));
+    PLAN.with_borrow(|p| assert!(p.is_empty()));
+    std::fs::remove_dir_all(ort).map_err(|_| FEHLER)
+}
+
+#[test]
+fn ohne_prozessende_kein_abbruch_auch_wenn_aus() -> Resultat<()> {
+    let ort = std::env::temp_dir().join(crate::neues_token());
+    let t = probe(&ort)?;
+    t.sichern("tentakel-v1", "aus")?;
+    t.sichern("gpu-offen", "11 22 33 3")?;
+    alt(&ort, &[])?.pruefen();
+    assert_eq!(t.lesen("gpu-client")?, None);
+    t.sichern("gpu-client", "44")?;
+    alt(&ort, &[])?.pruefen();
+    t.sichern("gpu-client", "11")?;
+    for status in [
+        [0, 4, 6, 5000, 6, 0, 2, 2],
+        [0, 4, 6, 5000, 6, 2, 2, 0],
+        [0, 4, 6, 5000, 6, 1, 2, 0],
+        [0, 4, 6, 0, 6, 1, 2, 2],
+        [0, 2, 5, 5000, 3, 0, 0, 2],
+        [0, 1, 1, 5000, 4, 1, 1, 2],
+    ] {
+        let neu = alt(&ort, &[(STATUS, status)])?;
+        assert!(neu.reservieren(7168, &mut None).is_err());
+        assert_eq!(neu.wert().0, "rot");
+        assert_eq!(neu.lesen("gpu-offen")?.as_deref(), Some("11 22 33 3"));
+    }
+    PLAN.with_borrow(|p| assert!(p.is_empty()));
+    std::fs::remove_dir_all(ort).map_err(|_| FEHLER)
+}
+
+#[test]
+fn abschluss_braucht_bestaetigung_und_passendes_nachlesen() -> Resultat<()> {
+    let ort = std::env::temp_dir().join(crate::neues_token());
+    let t = probe(&ort)?;
+    t.sichern("gpu-client", "11")?;
+    t.sichern("gpu-offen", "11 22 33 3")?;
+    for nachher in [
+        None,
+        Some(OFFEN),
+        Some([0, 1, 1, 5000, 5, 1, 0, 3]),
+        Some([0, 1, 1, 5000, 1, 1, 0, 0]),
+        Some([0, 1, 1, 5000, 5, 0, 0, 2]),
+    ] {
+        let mut plan = vec![(STATUS, OFFEN)];
+        if let Some(status) = nachher {
+            plan.extend([(ABBRUCH, [0; 8]), (STATUS, status)]);
+        } else {
+            plan.push((ABBRUCH, [1; 8]));
+        }
+        let neu = alt(&ort, &plan)?;
+        neu.pruefen();
+        assert_eq!(neu.wert().0, "rot");
+        assert_eq!(neu.lesen("gpu-offen")?.as_deref(), Some("11 22 33 3"));
+    }
+    // Bereits verbuchter Abbruch nach verlorener Antwort: kein zweites 26.
+    let neu = alt(&ort, &[(STATUS, FREI)])?;
+    neu.pruefen();
+    assert_eq!(neu.lesen("gpu-offen")?, None);
+    PLAN.with_borrow(|p| assert!(p.is_empty()));
     std::fs::remove_dir_all(ort).map_err(|_| FEHLER)
 }

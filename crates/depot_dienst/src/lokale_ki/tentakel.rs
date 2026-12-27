@@ -194,17 +194,33 @@ impl Steuerung {
         else {
             return Err(FEHLER);
         };
-        if self.client()? != c {
+        if self.lesen("gpu-client")?.as_deref() != Some(&c.to_string()) {
             return Err(FEHLER);
         }
         let mut status = self.auskunft(c, a)?;
-        if matches!(status, [0, 4, 6, 1..=5000, 6, 1, 2, 1..=u64::MAX]) && ende <= 2 {
-            if (self.verbinden)(false)?.ruf([26, c, a, ende, sitzung, 0, 0, 0])? != [0; 8] {
+        let mut abschluss = ende;
+        if let [0, 4, 6, ms @ 1..=5000, 6, 1, 2, schritt @ 1..=u64::MAX] = status {
+            // Der Dienst hat den Prozessbaum dieses Auftrags freigegeben.
+            // Bei 3 fehlt der lokale Abschlussbeleg. Nur Abbruch nachmelden,
+            // mit der ursprünglichen Sitzung und ohne den Merker umzuschreiben.
+            let seit = Instant::now();
+            let mut leitung = (self.verbinden)(false)?;
+            if self.lesen("gpu-offen")?.as_ref() != Some(&s)
+                || seit.elapsed() >= Duration::from_millis(ms)
+            {
                 return Err(FEHLER);
             }
+            abschluss = if ende == 3 { 0 } else { ende };
+            if leitung.ruf([26, c, a, abschluss, sitzung, 0, 0, 0])? != [0; 8] {
+                return Err(FEHLER);
+            }
+            drop(leitung);
             status = self.auskunft(c, a)?;
+            if status.last() != Some(&schritt) {
+                return Err(FEHLER);
+            }
         }
-        if !frei(status, ende) {
+        if !frei(status, abschluss) || self.lesen("gpu-offen")?.as_ref() != Some(&s) {
             return Err(FEHLER);
         }
         std::fs::remove_file(self.ort.join("gpu-offen")).map_err(|_| FEHLER)?;
