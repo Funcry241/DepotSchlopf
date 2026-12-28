@@ -360,6 +360,10 @@ fn einstellungs_meldung(code: &str) -> Option<(&'static str, &'static str)> {
             "offen",
             "Zeitplan unverändert. Bitte lade die Einrichtung neu und wähle die gewünschte Aktion.",
         ),
+        "zeitplan_update" => (
+            "offen",
+            "Zeitplan unverändert. Bitte nach dem automatischen Update erneut speichern. Ausschalten bleibt möglich.",
+        ),
         "zeitplan_stand_geaendert" => (
             "offen",
             "Der gespeicherte Zeitplan hat sich inzwischen geändert. Deine Eingaben stehen als Entwurf im Formular. Prüfe den aktuellen Stand, bevor du erneut speicherst.",
@@ -583,6 +587,7 @@ pub fn meldungs_aktion(abfrage: &str) -> (&'static str, &'static str) {
         }
         "zeitplan_ungueltig"
         | "zeitplan_kursfenster"
+        | "zeitplan_update"
         | "zeitplan_stand_geaendert"
         | "zeitplan_fehler"
         | "vorbereitung_quellen" => ("#zeitplan", "Zeitplan und Eingaben ansehen"),
@@ -1708,7 +1713,7 @@ fn ergebnis(a: &Auftrag, z: &Zustand) -> (&'static str, &'static str) {
             return ("offen", "Einspielen beendet; Abschluss unbekannt");
         }
     }
-    if a.anlass == Anlass::Hintergrund && a.erfolg == Some(false) {
+    if a.art == Art::UpdatePruefen && a.anlass == Anlass::Hintergrund && a.erfolg == Some(false) {
         return ("leise", "Suche nicht abgeschlossen");
     }
     if a.frueher == Frueher::Unterbrochen {
@@ -1893,7 +1898,6 @@ fn letzter_fehler_hinweis(s: &mut String, z: &Zustand) {
     for (i, a) in z.verlauf.iter().enumerate() {
         if a.erfolg != Some(false)
             || a.art == Art::UpdatePruefen
-            || a.anlass == Anlass::Hintergrund
             || a.update_pause.is_some()
             || gemeldet.contains(&a.art)
             || z.verlauf
@@ -3274,6 +3278,17 @@ pub(crate) fn update_aktionen(
     let mut s = marke(start);
     update_staende(z, &mut s);
     s.push_str("<div class=\"updatefelder\"><div>");
+    if z.updateautomatik != crate::update_angebot::Automatik::Aus {
+        s.push_str("<p class=\"leise\">Automatische Suche alle 10 Minuten im Leerlauf. ");
+        if update.version.is_some() {
+            s.push_str("Der Dienst installiert geprüfte Updates im Leerlauf und startet danach neu. Bei aktivem Zeitplan beginnt die Installation erst nach Handel und Nachlauf oder an einem freien Tag.");
+        } else {
+            s.push_str(
+                "Der laufende Programmstand ist unbekannt. Die automatische Installation ist aus.",
+            );
+        }
+        s.push_str("</p>");
+    }
     let hinweis = update_hinweis(z, update.sperre, update.jetzt);
     s.push_str(&hinweis);
     if let Some((true, text)) = &z.programm_meldung {
@@ -3355,6 +3370,13 @@ fn suchstand(s: &mut String, z: &Zustand) {
             s,
             "<p class=\"kopf {klasse}\"><strong>{titel}</strong>. Dein bisheriger Stand läuft weiter.</p>"
         );
+        if pause == crate::werkbank::UpdatePause::Vertagt {
+            if z.updateautomatik == crate::update_angebot::Automatik::Unklar {
+                s.push_str("<p class=\"halt\">Automatik angehalten. Bitte den Vermerk zum Installationsversuch prüfen.</p>");
+            } else {
+                s.push_str("<p>Die Frist vor dem ersten Auftrag ist erreicht. Die Automatik prüft das Angebot bei der nächsten Suche erneut.</p>");
+            }
+        }
     } else if let Some(a) = z
         .letzter_update_lauf()
         .filter(|a| a.art == Art::UpdatePruefen)
@@ -3467,7 +3489,7 @@ fn update_knopfleiste(
     angebot: &crate::update_angebot::Angebot,
     freigabe: crate::update_angebot::Freigabe,
 ) {
-    use crate::update_angebot::Freigabe;
+    use crate::update_angebot::{Automatik, Freigabe};
     if letzte_update_pause(z).is_some() {
         suchstand(s, z);
         suchknopf(s, token, z, true);
@@ -3491,6 +3513,11 @@ fn update_knopfleiste(
         }
     }
     s.push_str("</p>");
+    match z.updateautomatik {
+        Automatik::Versucht => s.push_str("<p class=\"offen\">Für diese Version gibt es keinen weiteren automatischen Installationsversuch. Prüfe den Update-Verlauf.</p>"),
+        Automatik::Unklar => s.push_str("<p class=\"halt\">Automatische Installation angehalten. Prüfe die Dateien für Installationsversuche und Rückfälle.</p>"),
+        _ => {}
+    }
     if let Some(abdruck) = &angebot.abdruck
         && freigabe != Freigabe::Erteilt
     {
@@ -3506,7 +3533,7 @@ fn update_knopfleiste(
                 }
                 let _ = write!(
                     s,
-                    "<p>Prüfe die geänderten Softwarepakete im Windows-Dialog. Die Installation bestätigst du danach separat.</p>\
+                    "<p>Prüfe die geänderten Softwarepakete im Windows-Dialog. Nach deiner Freigabe kann der Dienst diese Version automatisch installieren und neu starten.</p>\
                      <form method=\"post\" action=\"/update-freigabe\">\
                      <input type=\"hidden\" name=\"t\" value=\"{}\">\
                      <input type=\"hidden\" name=\"sha\" value=\"{}\">\
@@ -3523,7 +3550,19 @@ fn update_knopfleiste(
         suchknopf(s, token, z, false);
         s.push_str("</details>");
     } else {
-        let installation = if z.update_wartet_auf_ruhe() {
+        let installation = if z.updateautomatik == Automatik::HandelsauftragOffen {
+            s.push_str("<p class=\"kopf offen\">Ein Echtgeldauftrag ist noch offen oder sein Stand ist unklar. Die automatische Installation wartet bis zur nächsten Prüfung.</p>");
+            String::new()
+        } else if z.updateautomatik == Automatik::Bereit {
+            s.push_str(if z.automatik_fehler().is_some() {
+                "<p class=\"kopf offen\">Automatische Installation angehalten. Bitte den Zeitplan und die Laufvermerke prüfen.</p>"
+            } else if z.zeitplan.an {
+                "<p class=\"kopf offen\">Die automatische Installation wartet auf Leerlauf. Bei aktivem Zeitplan beginnt sie erst nach Handel und Nachlauf oder an einem freien Tag.</p>"
+            } else {
+                "<p class=\"kopf offen\">Die automatische Installation wartet auf Leerlauf.</p>"
+            });
+            String::new()
+        } else if z.update_wartet_auf_ruhe() {
             s.push_str(
                 "<p class=\"kopf offen\">Eine neue Version ist verfügbar.</p>\
                         <p>Du kannst sie installieren, sobald kein anderer Auftrag mehr läuft oder wartet.</p>",

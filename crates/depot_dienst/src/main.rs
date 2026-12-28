@@ -96,7 +96,10 @@ fn arbeiter(d: &Arc<Dienst>, vorbereitung: Option<&thread::JoinHandle<()>>) {
     let mut gemeldet = false;
     loop {
         if let Some(t) = jetzt()
-            && let Some((nr, kind)) = d.schritt(t)
+            && let Some((nr, kind)) = d.schritt_mit_startstatus(
+                t,
+                vorbereitung.is_none_or(thread::JoinHandle::is_finished),
+            )
         {
             let d2 = Arc::clone(d);
             thread::spawn(move || d2.verfolge(nr, kind, jetzt));

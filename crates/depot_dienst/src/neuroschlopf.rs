@@ -1532,6 +1532,9 @@ pub(crate) fn arbeite(d: &Arc<Dienst>) {
     let mut geprueft = false;
     loop {
         thread::sleep(Duration::from_secs(2));
+        // Vor dem Leerlauftest reservieren und bis nach dem optionalen
+        // Modelllauf halten. Die Updateautomatik prüft dieselbe Sperre.
+        let _lauf = d.neuro_lauf.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(jetzt) = crate::jetzt().filter(|_| frei(d, &daten)) else {
             continue;
         };
