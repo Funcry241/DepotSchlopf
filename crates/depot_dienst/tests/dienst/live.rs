@@ -2012,9 +2012,9 @@ fn takt_folgt_dem_papierbeleg_statt_dateizeiten() -> Result<(), Box<dyn std::err
     let d = dienst(ordner()?, false);
     let zeit = donnerstag(11, 0)?;
     let konto = "DU12345";
-    let daten = d.wurzel.join("daten");
-    let kontopfad = daten.join(KONTO_DATEI);
-    let ordner = daten.join("ibkr-papier").join(konto);
+    let datenpfad = d.wurzel.join("daten");
+    let kontopfad = datenpfad.join(KONTO_DATEI);
+    let ordner = datenpfad.join("ibkr-papier").join(konto);
     let abruf = ordner.join("abrufstand.txt");
     fs::write(&kontopfad, konto)?;
     ibkr_abruf::vermerken(&d.wurzel, konto, Some((zeit, Cent(123))))?;
