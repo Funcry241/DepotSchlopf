@@ -73,7 +73,13 @@ fn ausfuehren(
     if abbruch.is_some_and(|a| a.load(Ordering::Acquire)) {
         return Err("abbruch");
     }
-    let fenster = start.tentakel.fenster(modus, || {
+    // Gleiche Reservierung und Temperaturprüfung wie beim letzten Sparpaket.
+    let fenstermodus = if modus == "sparfolge" {
+        "sparsam"
+    } else {
+        modus
+    };
+    let fenster = start.tentakel.fenster(fenstermodus, || {
         start
             .messung
             .lock()

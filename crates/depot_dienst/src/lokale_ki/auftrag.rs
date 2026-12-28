@@ -10,7 +10,7 @@ use depot_kern::{Datum, Zeitpunkt, json::Json};
 use super::{
     Betrieb, JE_PAKET, LokaleKiStart, PAKETE, Steuerung, Vorschau, Zustand, aufraeumen,
     belege::{self, Beleg, Ergebnis},
-    fehlertext, fortschritt, ollama, speicher, tempo,
+    bilanz, fehlertext, fortschritt, ollama, speicher, tempo,
 };
 
 // Ohne gesondert begrenzte Downloads und Installation. Reserve für Status, Entladen und Serverende.
@@ -46,6 +46,8 @@ struct Verlauf {
     vor_abbau: Option<&'static str>,
     gpu_pause: Option<Duration>,
     kurz_belege: usize,
+    breite: usize,
+    vorher_leer: bool,
 }
 
 impl Auftrag {
@@ -67,13 +69,15 @@ impl Auftrag {
         paket: &[Beleg],
         modus: &str,
         eingabe: &str,
+        start: Instant,
     ) -> Result<Ergebnis, &'static str> {
         let frist = if modus == "kurz" {
             tempo::KURZ
         } else {
             ANFRAGE
         };
-        let j = self.rechnen(modus, eingabe, frist)?;
+        let rest = FRIST.saturating_sub(start.elapsed());
+        let j = self.rechnen(modus, eingabe, frist.min(rest))?;
         self.ladezeit(&j);
         let text = j.feld("antwort").and_then(Json::text).ok_or("format")?;
         belege::ergebnis(text, paket).ok_or("format")
@@ -189,7 +193,11 @@ impl Auftrag {
     }
 
     fn analysieren(&self, start: Instant, v: &mut Verlauf) {
-        let mut breite = if v.sparsam { SPARSAM_PAKET } else { JE_PAKET };
+        let max = if v.sparsam { SPARSAM_PAKET } else { JE_PAKET };
+        let mut breite = v.breite.min(max);
+        if self.gross && self.vorlage.offen.len() > 5 {
+            breite = breite.min(5);
+        }
         let mut transport_wiederholt = false;
         let mut folge = tempo::Folge::default();
         let mut lernfrage = self.vorlage.lernfrage.as_ref();
@@ -216,38 +224,25 @@ impl Auftrag {
             let beginn = Instant::now();
             let n = paket.len();
             let kurz = modus == "kurz";
-            let antwort = self.auswerten(paket, modus, &eingabe);
-            if let Err(grund) = antwort {
+            v.breite = (n / 2).max(1);
+            let antwort = self.auswerten(paket, modus, &eingabe, start);
+            if let Err(fehler) = antwort {
                 if kurz {
-                    v.grund = grund;
+                    v.grund = fehler;
                     return;
                 }
                 folge = tempo::Folge::default();
-            }
-            match antwort {
-                Err("speicher") if !v.sparsam => {
-                    v.sparsam = true;
-                    breite = (n / 2).clamp(1, SPARSAM_PAKET);
-                    if let Err(e) = self.versuch_vorbereiten() {
+                match self.wiederholen(fehler, n, v, &mut transport_wiederholt) {
+                    Ok(Some(neu)) => {
+                        breite = neu;
+                        continue;
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
                         v.grund = e;
                         return;
                     }
-                    continue;
                 }
-                Err("kontext" | "format") if n > 1 => {
-                    breite = (n / 2).max(1);
-                    continue;
-                }
-                Err("frist" | "ollama" | "offline") if n > 1 && !transport_wiederholt => {
-                    if let Err(e) = self.versuch_vorbereiten() {
-                        v.grund = e;
-                        return;
-                    }
-                    breite = (n / 2).max(1);
-                    transport_wiederholt = true;
-                    continue;
-                }
-                _ => {}
             }
             if antwort.is_ok() {
                 self.schritt("Ergebnis sichern");
@@ -263,7 +258,11 @@ impl Auftrag {
                         if v.erfolgreich > 0 && matches!(modus, "weiter" | "kurz") {
                             folge.merken(n, eingabe.len(), beginn.elapsed());
                         }
+                        if matches!(modus, "weiter" | "kurz") {
+                            folge.bestaetigt(n, eingabe.len(), beginn.elapsed());
+                        }
                         breite = anpassen(breite, n, beginn.elapsed(), v.sparsam);
+                        v.breite = breite;
                         v.erfolgreich = v.erfolgreich.saturating_add(n);
                         if !v.sparsam
                             && self.gross
@@ -288,6 +287,30 @@ impl Auftrag {
         }
     }
 
+    fn wiederholen(
+        &self,
+        fehler: &str,
+        n: usize,
+        v: &mut Verlauf,
+        wiederholt: &mut bool,
+    ) -> Result<Option<usize>, &'static str> {
+        let kleiner = (n / 2).max(1);
+        match fehler {
+            "speicher" if !v.sparsam => {
+                v.sparsam = true;
+                self.versuch_vorbereiten()?;
+                Ok(Some(kleiner.min(SPARSAM_PAKET)))
+            }
+            "kontext" | "format" if n > 1 => Ok(Some(kleiner)),
+            "frist" | "ollama" | "offline" if n > 1 && !*wiederholt => {
+                self.versuch_vorbereiten()?;
+                *wiederholt = true;
+                Ok(Some(kleiner))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn versuch_vorbereiten(&self) -> Result<(), &'static str> {
         if !aufraeumen(&self.start, &self.daten) {
             return Err("entladung");
@@ -301,7 +324,10 @@ impl Auftrag {
     pub fn laufen(mut self) {
         let seit = Instant::now();
         let mut uhr = super::download::Uhr::neu(&self.a, Arc::clone(&self.abbruch), FRIST);
+        let (breite, vorher_leer) = bilanz::start(&self.daten, self.zeit, JE_PAKET);
         let mut v = Verlauf {
+            breite,
+            vorher_leer,
             bearbeitet: 0,
             erfolgreich: 0,
             sparsam: self.steuerung.sparsam,
@@ -409,6 +435,46 @@ impl Auftrag {
         }
     }
 
+    fn planen(
+        &self,
+        v: &Verlauf,
+        grund: &str,
+        dauer: Duration,
+        entladen: bool,
+        kuehlung: Option<u64>,
+        verschoben: bool,
+    ) -> bool {
+        let mut pause_gesichert = false;
+        if let Some(mut steuerung) = Steuerung::laden(&self.daten) {
+            let abstand = if steuerung == self.steuerung
+                && steuerung.an
+                && !steuerung.nur_abends
+                && v.bearbeitet < self.vorlage.offen.len()
+                && entladen
+                && !verschoben
+                && let Some(pause) = v.gpu_pause
+                && let Some(reserve) = kuehlung
+            {
+                tempo::abstand(grund, v.erfolgreich, reserve, dauer, pause, v.vorher_leer)
+            } else {
+                None
+            };
+            steuerung.sperre_bis = naechste_pruefung(
+                steuerung.sperre_bis,
+                self.steuerung.sperre_bis,
+                grund,
+                dauer,
+                abstand,
+            );
+            steuerung.sparsam = v.sparsam;
+            if !verschoben {
+                steuerung.abend = self.abend.or(steuerung.abend);
+            }
+            pause_gesichert = steuerung.speichern(&self.daten).is_ok();
+        }
+        pause_gesichert
+    }
+
     fn abschliessen(
         self,
         start: Instant,
@@ -430,34 +496,8 @@ impl Auftrag {
         } else {
             v.grund
         };
-        let mut pause_gesichert = false;
-        if let Some(mut steuerung) = Steuerung::laden(&self.daten) {
-            let abstand = if steuerung == self.steuerung
-                && steuerung.an
-                && !steuerung.nur_abends
-                && v.bearbeitet < self.vorlage.offen.len()
-                && entladen
-                && !verschoben
-                && let Some(pause) = v.gpu_pause
-                && let Some(reserve) = a.gpu.laufreserve()
-            {
-                tempo::abstand(grund, v.erfolgreich, reserve, dauer, pause)
-            } else {
-                None
-            };
-            steuerung.sperre_bis = naechste_pruefung(
-                steuerung.sperre_bis,
-                self.steuerung.sperre_bis,
-                grund,
-                dauer,
-                abstand,
-            );
-            steuerung.sparsam = v.sparsam;
-            if !verschoben {
-                steuerung.abend = self.abend.or(steuerung.abend);
-            }
-            pause_gesichert = steuerung.speichern(&self.daten).is_ok();
-        }
+        let pause_gesichert =
+            self.planen(v, grund, dauer, entladen, a.gpu.laufreserve(), verschoben);
         a.betrieb = Betrieb::Ruhe;
         let rest = self.vorlage.offen.len().saturating_sub(v.bearbeitet);
         if rest == 0 && grund == "fertig" && !muster_fehler && self.vorlage.lernfrage.is_none() {
@@ -480,6 +520,9 @@ impl Auftrag {
         } else {
             " Die neue Sperrfrist konnte nicht gespeichert werden."
         };
+        if !self.vorlage.offen.is_empty() {
+            bilanz::sichern(&self.daten, self.zeit, dauer, rest, v.erfolgreich, v.breite);
+        }
         // Nur dauerhaft gespeicherte Auswertungen zählen, auch bei späterem Abbruch.
         if v.erfolgreich > 0 {
             fortschritt::sichern(&self.daten, self.zeit, v.erfolgreich, rest, dauer);
@@ -556,24 +599,39 @@ fn paketwahl<'a>(
     folge: &tempo::Folge,
     aktiv: impl FnOnce() -> bool,
 ) -> Option<(&'static str, &'a [Beleg], String)> {
-    let kurz = laufzeit >= PAKETSTART_BIS;
-    let (limit, bytes) = if kurz {
+    let spaet = laufzeit >= PAKETSTART_BIS;
+    let (kurz, limit, bytes) = if spaet {
         if sparsam || !aktiv() {
             return None;
         }
-        folge.kurz(laufzeit)?
+        if let Some((n, bytes)) = folge.kurz(laufzeit) {
+            (true, n.min(breite), bytes)
+        } else {
+            let (n, bytes) = folge.restpaket(laufzeit)?;
+            (false, n.min(breite), bytes)
+        }
     } else {
-        (breite, usize::MAX)
+        (
+            false,
+            if sparsam {
+                breite.min(SPARSAM_PAKET)
+            } else {
+                breite
+            },
+            usize::MAX,
+        )
     };
     let grenze = bytes.min(if sparsam { 2800 } else { 5800 });
     for n in (1..=offen.len().min(limit)).rev() {
         let paket = offen.get(..n)?;
         let eingabe = belege::eingabe(paket);
-        if eingabe.len() > grenze && (kurz || n > 1) {
+        if eingabe.len() > grenze && (spaet || n > 1) {
             continue;
         }
         let modus = if kurz {
             "kurz"
+        } else if sparsam && n < offen.len() {
+            "sparfolge"
         } else if sparsam {
             "sparsam"
         } else if n == offen.len() {
@@ -613,6 +671,13 @@ fn paketwahl_haelt_kurze_fenster_vom_kaltstart_fern() -> Result<(), &'static str
     assert_eq!(wahl(&folge, 128, true, true), None);
     assert_eq!(wahl(&folge, 128, false, false), None);
     assert_eq!(wahl(&folge, 200, false, true), None);
+    let mut warm = tempo::Folge::default();
+    warm.bestaetigt(5, bytes, Duration::from_secs(40));
+    assert_eq!(wahl(&warm, 130, false, true), Some(("weiter", 2)));
+    assert_eq!(wahl(&warm, 130, false, false), None);
+    assert_eq!(wahl(&warm, 155, false, true), None);
+    assert_eq!(wahl(&warm, 130, true, true), None);
+    assert_eq!(wahl(&warm, 10, true, true), Some(("sparfolge", 3)));
     Ok(())
 }
 

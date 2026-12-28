@@ -213,7 +213,7 @@ fn analyse(modell: &str, weiter: bool, sparsam: bool) -> Result<String, &'static
     if !modellliste(&tags)?.contains(&modell) {
         return Err("modell");
     }
-    let keep_alive = if weiter && !sparsam { 45 } else { 0 };
+    let keep_alive = if weiter { 45 } else { 0 };
     let kontext = if sparsam { 2048 } else { 4096 };
     let payload = format!(
         "{{\"model\":{},\"stream\":false,\"think\":false,\"format\":\"json\",\"keep_alive\":{keep_alive},\"options\":{{\"num_ctx\":{kontext},\"num_predict\":1024,\"temperature\":0}},\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":{}}}]}}",
@@ -305,6 +305,9 @@ pub(super) fn lauf(daten: &Path, args: &[String]) -> std::process::ExitCode {
             analyse(modell, false, false)
         }
         [modus, modell] if modellname(modell) && modus == "weiter" => analyse(modell, true, false),
+        [modus, modell] if modellname(modell) && modus == "sparfolge" => {
+            analyse(modell, true, true)
+        }
         [modus, modell] if modellname(modell) && modus == "sparsam" => analyse(modell, false, true),
         _ => Err("format"),
     };

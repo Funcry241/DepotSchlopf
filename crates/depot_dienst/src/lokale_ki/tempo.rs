@@ -7,14 +7,35 @@ pub(super) const KURZ: Duration = Duration::from_secs(20);
 // in das kurze Fenster passen. Ein Fehler oder Modellwechsel löscht die Probe.
 #[derive(Default)]
 pub(super) struct Folge {
+    warm: Option<(usize, usize, Duration, Instant)>,
     vorher: Option<(usize, usize)>,
     grenze: Option<(usize, usize, Instant)>,
 }
 
 impl Folge {
+    // Auch ein langsameres Paket kann noch eine kleine Folge erlauben.
+    // Nur unmittelbar nach einer bestätigten Antwort mit geladenem Modell.
+    pub fn bestaetigt(&mut self, n: usize, bytes: usize, dauer: Duration) {
+        self.warm = Some((n, bytes, dauer, Instant::now()));
+    }
+
+    pub fn restpaket(&self, laufzeit: Duration) -> Option<(usize, usize)> {
+        let (n, bytes, dauer, seit) = self.warm?;
+        let bedarf = dauer
+            .saturating_add(dauer.checked_div(2)?)
+            .max(Duration::from_secs(30));
+        (seit.elapsed() < Duration::from_secs(5)
+            && laufzeit
+                .saturating_add(bedarf)
+                .saturating_add(Duration::from_secs(5))
+                < super::auftrag::FRIST)
+            .then_some(((n / 2).clamp(1, 3), bytes))
+    }
+
     pub fn merken(&mut self, n: usize, bytes: usize, dauer: Duration) {
         if dauer > Duration::from_secs(12) {
-            *self = Self::default();
+            self.grenze = None;
+            self.vorher = None;
             return;
         }
         self.grenze = self
@@ -39,12 +60,14 @@ pub(super) fn abstand(
     reserve: u64,
     dauer: Duration,
     pause: Duration,
+    vorher_leer: bool,
 ) -> Option<i64> {
     // Ein unplausibler Dienstwert darf keine dauerhafte Sperre schreiben.
     if pause > Duration::from_secs(780) {
         return None;
     }
     let minuten: i64 = match (grund, reserve) {
+        ("zeitfenster", 20..) if gespeichert == 0 && !vorher_leer => 15,
         ("vorrang" | "gpubudget", 15..) => 10,
         ("fertig" | "zeitfenster" | "grenze", 20..) if gespeichert > 0 => 10,
         ("fertig" | "zeitfenster" | "grenze", 15..) if gespeichert > 0 => 15,
@@ -82,19 +105,31 @@ mod tests {
     #[test]
     fn startabstand_nach_spitze_und_abschluss() {
         let s = Duration::from_secs;
-        let takt = |grund, n, reserve| abstand(grund, n, reserve, s(170), s(0));
+        let takt = |grund, n, reserve| abstand(grund, n, reserve, s(170), s(0), false);
         assert_eq!(takt("zeitfenster", 5, 20), Some(600));
         assert_eq!(takt("grenze", 5, 19), Some(900));
         assert_eq!(takt("zeitfenster", 5, 15), Some(900));
         assert_eq!(takt("zeitfenster", 5, 14), None);
-        assert_eq!(takt("zeitfenster", 0, 30), None);
+        assert_eq!(takt("zeitfenster", 0, 30), Some(900));
+        assert_eq!(takt("zeitfenster", 0, 19), None);
+        assert_eq!(abstand("zeitfenster", 0, 30, s(170), s(0), true), None);
         assert_eq!(takt("vorrang", 0, 15), Some(600));
-        assert_eq!(abstand("gpubudget", 0, 25, s(90), Duration::MAX), None);
         assert_eq!(
-            abstand("gpubudget", 0, 25, s(120), Duration::from_millis(560_001)),
+            abstand("gpubudget", 0, 25, s(90), Duration::MAX, false),
+            None
+        );
+        assert_eq!(
+            abstand(
+                "gpubudget",
+                0,
+                25,
+                s(120),
+                Duration::from_millis(560_001),
+                false
+            ),
             Some(681)
         );
-        assert_eq!(abstand("vorrang", 0, 25, s(500), s(0)), Some(800));
+        assert_eq!(abstand("vorrang", 0, 25, s(500), s(0), false), Some(800));
         for grund in [
             "abbau",
             "abbruch",
