@@ -155,8 +155,7 @@ pub(crate) fn prueflauf(
             Ok(Some(status)) => break Ok(Some(status)),
             Ok(None) if !abgelaufen() => std::thread::sleep(Duration::from_millis(200)),
             zustand => {
-                let bestaetigt = baum_beenden(&mut kind);
-                if !bestaetigt {
+                if let Err(grund) = baum_beenden(&mut kind) {
                     // Keinen zweiten Bau auf derselben möglicherweise belegten Kopie.
                     if let Some((_, Some(pfad))) =
                         befehl.get_envs().find(|(k, _)| *k == "CARGO_TARGET_DIR")
@@ -167,7 +166,9 @@ pub(crate) fn prueflauf(
                         let _ =
                             datei.write_all("Update-Prüfung nicht sicher beendet.\n".as_bytes());
                     }
-                    break Err("Ende der Update-Prüfung unklar. Vor dem nächsten Versuch den Rechner neu starten und den Abbruchvermerk prüfen.".into());
+                    break Err(format!(
+                        "Ende der Update-Prüfung unklar. {grund} Vor dem nächsten Versuch den Rechner neu starten und den Abbruchvermerk prüfen."
+                    ));
                 }
                 break zustand
                     .map(|_| None)
@@ -194,11 +195,11 @@ fn warte_begrenzt(kind: &mut std::process::Child) -> Option<std::process::ExitSt
     kind.try_wait().ok().flatten()
 }
 
-fn baum_beenden(kind: &mut std::process::Child) -> bool {
+fn baum_beenden(kind: &mut std::process::Child) -> Result<(), String> {
     // Ausschließlich die eigene laufende Prüfung. Die Nummer wird weder
     // gespeichert noch nach dem Abholen des Prozessendes erneut verwendet.
     if matches!(kind.try_wait(), Ok(Some(_))) {
-        return true;
+        return Ok(());
     }
     #[cfg(unix)]
     let stop = (kind.id() > 1).then(|| {
@@ -210,13 +211,25 @@ fn baum_beenden(kind: &mut std::process::Child) -> bool {
     let stop = crate::update::update_dialog::pruefbaum_stoppen(kind.id());
     #[cfg(not(any(unix, windows)))]
     let stop: Option<std::io::Result<std::process::Child>> = None;
-    let baum = stop.is_some_and(|hilfe| {
-        hilfe.is_ok_and(|mut h| warte_begrenzt(&mut h).is_some_and(|status| status.success()))
-    });
-    if !baum {
+    let baum = stop
+        .ok_or_else(|| "Abbruchwerkzeug nicht verfügbar.".to_owned())
+        .and_then(|hilfe| hilfe.map_err(|e| format!("Abbruchwerkzeug nicht startbar: {e}.")))
+        .and_then(|mut hilfe| {
+            let status = warte_begrenzt(&mut hilfe)
+                .ok_or_else(|| "Ende des Abbruchwerkzeugs nicht bestätigt.".to_owned())?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("Abbruchwerkzeug meldet {status}."))
+            }
+        });
+    if baum.is_err() {
         let _ = kind.kill();
     }
-    warte_begrenzt(kind).is_some() && baum
+    let ende = warte_begrenzt(kind);
+    baum?;
+    ende.map(|_| ())
+        .ok_or_else(|| "Ende des Prüfprozesses nicht bestätigt.".into())
 }
 
 /// Der festgehaltene Stand.
