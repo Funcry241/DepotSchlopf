@@ -1,0 +1,6 @@
+klasse: KodexAenderung
+zweck: Testordner pro Prozess fortlaufend vergeben, damit parallele Tests keine soeben entfernten Pfade wiederverwenden
+pfade:
+crates/depot_kodex/src/testumgebung.rs
+kodex/festschreibung.txt
+kodex/freigaben/testordner-fortlaufend.txt

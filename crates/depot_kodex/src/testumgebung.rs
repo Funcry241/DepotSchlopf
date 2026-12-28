@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub(super) struct Testumgebung {
     ordner: PathBuf,
@@ -11,7 +12,11 @@ pub(super) struct Testumgebung {
 
 impl Testumgebung {
     pub(super) fn neu() -> Result<Self, String> {
-        for nr in 0..100_u32 {
+        // Windows kann einen gerade entfernten Ordner noch gesperrt halten.
+        // Auch parallele Testprogramme erhalten daher fortlaufend neue Pfade.
+        static NAECHSTE_NUMMER: AtomicUsize = AtomicUsize::new(0);
+        for _ in 0..100 {
+            let nr = NAECHSTE_NUMMER.fetch_add(1, Ordering::Relaxed);
             let ordner = std::env::temp_dir().join(format!("ds-test-{}-{nr}", std::process::id()));
             match fs::create_dir(&ordner) {
                 Ok(()) => {
@@ -99,6 +104,16 @@ mod tests {
             fs::read_to_string(fremd).map_err(|e| e.to_string())?,
             "[core]\neol = crlf\n[url \"ssh://ungueltig.invalid/\"]\ninsteadOf = ../\n"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn entfernte_testordner_werden_im_selben_prozess_nicht_neu_vergeben() -> Result<(), String> {
+        let mut vergeben = std::collections::BTreeSet::new();
+        for _ in 0..128 {
+            let umgebung = Testumgebung::neu()?;
+            assert!(vergeben.insert(umgebung.ordner.clone()));
+        }
         Ok(())
     }
 
