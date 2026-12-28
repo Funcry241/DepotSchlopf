@@ -21,20 +21,31 @@ mod prozesse {
         Ok(c)
     }
 
+    fn bis_zur_freigabe() -> io::Result<()> {
+        // Auch bei fehlerhaftem Abbruch bleibt kein Dauerläufer zurück.
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(60)
+            && !std::path::Path::new("beenden").try_exists()?
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
     #[test]
     fn helfer() -> io::Result<()> {
         match std::env::var(ROLLE).as_deref() {
-            Ok("kind") => assert!(prozess("enkel")?.status()?.success()),
+            Ok("kind") => {
+                let status = prozess("enkel")?.status()?;
+                // taskkill /T beendet zuerst den Enkel. Das Kind muss bis zum
+                // eigenen Abbruch leben, sonst meldet taskkill ein fehlendes Ziel.
+                bis_zur_freigabe()?;
+                assert!(status.success());
+            }
             Ok("enkel") => {
                 let sperre = File::create_new("sperre")?;
                 sperre.lock()?;
-                // Auch bei fehlerhaftem Abbruch bleibt kein Dauerläufer zurück.
-                let start = Instant::now();
-                while start.elapsed() < Duration::from_secs(60)
-                    && !std::path::Path::new("beenden").try_exists()?
-                {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
+                bis_zur_freigabe()?;
                 File::create_new("selbst_beendet")?;
                 drop(sperre);
             }
