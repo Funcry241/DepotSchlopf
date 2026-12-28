@@ -1462,6 +1462,9 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
  background:var(--lack),#e6e5d7;color:var(--gravur);box-shadow:inset 0 1px 4px #151c184d,0 1px #fff3
 }
 .depotwerte div{display:flex;justify-content:space-between;align-items:baseline;gap:2px 8px;flex-wrap:wrap;padding-block:9px}
+/* Bei einer Ersatzschrift für − und € dürfen weder die gemeinsame Bilanz
+   noch das Tagesergebnis höher werden als ihre Platzhalter. */
+.lagezeile[data-teil$="=beide"]>p>span,.uebersicht .depotwerte{line-height:1.35}
 /* Die vierte Zeile ist dem belegten Tagesergebnis vorbehalten. Die
    Lesezeiten der drei übrigen Beträge stehen jeweils unter der Zahl. */
 .uebersicht .depotwerte:not(:has(div:nth-child(4)))::after{content:"";block-size:calc(1lh + 19px)}

@@ -3,6 +3,7 @@ zweck: Updates alle zehn Minuten im Leerlauf prüfen und freigegebene Stände be
 pfade:
 README.md
 crates/depot_dienst/src/analyse/fehler.rs
+crates/depot_dienst/src/assets/stil.css
 crates/depot_dienst/src/aufgaben.rs
 crates/depot_dienst/src/desktopdialog.rs
 crates/depot_dienst/src/ibkr_abgleich.rs
