@@ -582,6 +582,9 @@ fn laufabschluss(s: &mut String, ausgang: &str) {
     {
         let _ = writeln!(s, "{text}");
     }
+    if abbau.is_none() && ausgang.contains(auftrag::NACHWEIS) {
+        let _ = writeln!(s, "{}", auftrag::NACHWEIS.trim());
+    }
 }
 
 #[cfg(test)]

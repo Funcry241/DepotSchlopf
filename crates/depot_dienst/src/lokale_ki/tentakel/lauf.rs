@@ -8,6 +8,7 @@ pub(crate) struct Lauf {
     a: u64,
     leitung: Leitung,
     n: u64,
+    angemeldet: bool,
     stopp: Option<&'static str>,
     offen: bool,
     wechsel: u64,
@@ -84,6 +85,7 @@ impl Steuerung {
             a,
             leitung,
             n: 0,
+            angemeldet: false,
             stopp: None,
             offen: false,
             wechsel,
@@ -102,12 +104,14 @@ impl Steuerung {
             return Ok(());
         };
         let pid = u64::from(pid.filter(|p| *p > 0).ok_or(FEHLER)?);
+        l.angemeldet = false;
         if !matches!(
             l.leitung.ruf([22, l.c, l.a, pid, 0, 0, 0, 0])?,
             [0, 1..=u64::MAX, 0, 0, 0, 0, 0, 0]
         ) {
             return Err(FEHLER);
         }
+        l.angemeldet = true;
         Ok(())
     }
     pub(crate) fn fenster(
@@ -202,22 +206,35 @@ impl Steuerung {
             return Ok(None);
         };
         self.zeige(Licht::Offen);
+        let wechsel = l.wechsel;
+        let pause = l.pause;
         if !sicher {
             // Der Aufseher hat keinen Erfolg bestätigt. Zuerst die Arbeitspipe
             // schließen. Nur die unabhängige Dienstwache darf den Baum freigeben.
-            let marker = format!("{} {} {} 3", l.c, l.a, l.leitung.sitzung);
+            let lauf = super::Nachpruefung {
+                merker: format!("{} {} {} 3", l.c, l.a, l.leitung.sitzung),
+                generation: l.leitung.generation,
+                budgetschritt: (l.angemeldet
+                    && l.n > 0
+                    && !l.offen
+                    && l.stopp == Some("gpubudget"))
+                .then_some(l.n),
+            };
             drop(l);
-            if self.lesen("gpu-offen")?.as_ref() != Some(&marker) || !self.klaeren()? {
-                return Err(FEHLER);
-            }
-            return Ok(None);
+            let status = self.freigabe(Some(&lauf))?.ok_or(FEHLER)?;
+            // Ein nachgewiesener Abbruch ist kein erfolgreicher Abschluss.
+            // Nur die Wartezeit für die nächste Prüfung darf übernommen werden.
+            let frei = matches!(status, [0, 1, 1, _, 5, 1, 0, n] if Some(n) == lauf.budgetschritt);
+            return Ok((frei
+                && gespeichert
+                && self.aktiv()
+                && wechsel == self.generation.load(Ordering::Acquire))
+            .then_some(pause));
         }
         let ende = if gespeichert { 2 } else { 0 };
         let s = l.leitung.sitzung;
         self.sichern("gpu-offen", &format!("{} {} {s} {ende}", l.c, l.a))?;
         let antwort = l.leitung.ruf([26, l.c, l.a, ende, s, 0, 0, 0]);
-        let wechsel = l.wechsel;
-        let pause = l.pause;
         drop(l);
         if antwort? != [0; 8] {
             return Err(FEHLER);

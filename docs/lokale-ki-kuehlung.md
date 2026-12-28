@@ -24,6 +24,14 @@ Nur wenn TENTAKEL den Abschluss bestätigt, Belege offen bleiben und die Einstel
 
 Nach einer Unterbrechung durch eine Dienstaufgabe oder einer Budgetpause kann DepotSchlopf bei mindestens 15 °C Reserve auch ohne fertiges Paket nach frühestens zehn Minuten erneut prüfen. Ab dem Abschluss bleiben mindestens fünf Minuten Ruhe. Eine längere gemeldete Budgetpause und bestehende fremde Sperren haben Vorrang. Bei fehlender Messung, ungeklärtem Abschluss oder Kühlpause gibt es keine Beschleunigung.
 
+### Wenn Windows den Stopp von Ollama nicht bestätigt
+
+Nach einem fehlgeschlagenen Stoppversuch kann der Aufseher den Prozessbaum einmal erneut beenden, solange der eigene Server noch läuft. Beide Versuche teilen sich drei Sekunden. Das Ende des Servers allein belegt nicht, dass auch alle Unterprozesse beendet sind.
+
+Nach einer Budgetpause kann GPUSchlopf das Ende des registrierten Prozessbaums unabhängig bestätigen. Dazu müssen der Auftrag, die ursprüngliche Sitzung, die Dienstgeneration und der letzte abgeschlossene Rechenschritt zusammenpassen. DepotSchlopf meldet in diesem Fall nur einen Abbruch nach. Bereits gespeicherte Auswertungen bleiben erhalten.
+
+Wenn das Modell entladen wurde, Ergebnisse gespeichert sind und GPUSchlopf den Abbruch und die freien Ressourcen bei betriebsbereiter GPU bestätigt, gilt wieder die normale Planung für Budgetpausen. Die Schaltwarte zeigt die unabhängige Bestätigung im technischen Laufabschluss. Ohne diesen Nachweis oder bei einer Zeitüberschreitung des Aufsehers bleibt die längere Pause bestehen.
+
 ## Grenzen
 
 Die Werte sind Stichproben. Kurze Spitzen zwischen Messungen, blockierte Lüfter und die Temperatur anderer Komponenten lassen sich damit nicht zuverlässig erkennen. Der [NVIDIA-Treiber](https://docs.nvidia.com/deploy/nvidia-smi/index.html) meldet die vorgesehene Lüfterleistung in Prozent. DepotSchlopf verstellt weder Lüfter noch Leistungsgrenzen. Es übernimmt keine Gerätekennungen aus der Abfrage in den Betriebsstand. Hardware-Schutzfunktionen bleiben erforderlich.

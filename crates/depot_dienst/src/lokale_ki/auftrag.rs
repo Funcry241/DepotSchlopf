@@ -42,12 +42,33 @@ struct Verlauf {
     erfolgreich: usize,
     sparsam: bool,
     grund: &'static str,
-    diagnose: &'static str,
+    diagnose: Option<ollama::Stoppfehler>,
     vor_abbau: Option<&'static str>,
     gpu_pause: Option<Duration>,
     kurz_belege: usize,
     breite: usize,
     vorher_leer: bool,
+}
+
+pub(super) const NACHWEIS: &str = " GPUSchlopf hat das Ende des Ollama-Prozessbaums unabhängig bestätigt. Der GPU-Auftrag ist als Abbruch verbucht.";
+
+impl Verlauf {
+    fn freigabe(&mut self, entladen: bool, pause: Option<Duration>) {
+        if self.grund == "abbau" {
+            // Nur nach dem regulären Stoppversuch und mit unabhängigem
+            // Nachweis des eigenen Budgetschritts darf die frühere Prüfung greifen.
+            if self.diagnose != Some(ollama::Stoppfehler::Windows)
+                || !entladen
+                || self.vor_abbau != Some("gpubudget")
+                || pause.is_none()
+            {
+                return;
+            }
+            self.grund = "gpubudget";
+            self.vor_abbau = None;
+        }
+        self.gpu_pause = pause;
+    }
 }
 
 impl Auftrag {
@@ -347,7 +368,7 @@ impl Auftrag {
             erfolgreich: 0,
             sparsam: self.steuerung.sparsam,
             grund: "fertig",
-            diagnose: "",
+            diagnose: None,
             vor_abbau: None,
             gpu_pause: None,
             kurz_belege: 0,
@@ -393,7 +414,7 @@ impl Auftrag {
             .tentakel
             .beenden(v.grund != "abbau", v.erfolgreich > 0)
         {
-            Ok(pause) => v.gpu_pause = pause,
+            Ok(pause) => v.freigabe(entladen, pause),
             Err(_) if v.grund != "abbau" => v.grund = "tentakel",
             Err(_) => {}
         }
@@ -443,7 +464,7 @@ impl Auftrag {
                     !self.abbruch.load(Ordering::Acquire) && aufraeumen(&self.start, &self.daten);
                 let beendet = server.stoppen();
                 if let Err(code) = beendet {
-                    v.diagnose = code;
+                    v.diagnose = Some(code);
                     if !matches!(v.grund, "fertig" | "grenze" | "zeitfenster" | "abbau") {
                         v.vor_abbau = Some(v.grund);
                     }
@@ -581,7 +602,11 @@ impl Auftrag {
         } else {
             String::new()
         };
-        let diagnose = v.diagnose;
+        let diagnose = match v.diagnose {
+            Some(ollama::Stoppfehler::Windows) if v.gpu_pause.is_some() => NACHWEIS,
+            Some(fehler) => fehler.text(),
+            None => "",
+        };
         let text = format!(
             "{ursache}{}{diagnose} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{zusatz}{fehler}{hinweis}",
             fehlertext(grund),
@@ -810,5 +835,43 @@ fn letzte_auswertung_bleibt_nur_fuer_moegliche_papierfrage_warm() {
     assert_eq!(folgemodus("analyse", false, s(0)), "analyse");
     for modus in ["sparsam", "sparfolge", "weiter", "kurz"] {
         assert_eq!(folgemodus(modus, true, s(10)), modus);
+    }
+}
+
+#[test]
+fn nur_nachgewiesenes_baumende_erlaubt_den_budgettakt() {
+    use ollama::Stoppfehler::{Aufseher, Frist, Vorzeitig, Windows};
+    let s = Duration::from_secs;
+    for (fehler, entladen, vorher, pause, takt) in [
+        (Windows, true, "gpubudget", Some(s(420)), Some(600)),
+        (Windows, true, "gpubudget", Some(s(540)), Some(713)),
+        (Windows, true, "gpubudget", None, None),
+        (Windows, false, "gpubudget", Some(s(420)), None),
+        (Windows, true, "frist", Some(s(420)), None),
+        (Vorzeitig, true, "gpubudget", Some(s(420)), None),
+        (Aufseher, true, "gpubudget", Some(s(420)), None),
+        (Frist, true, "gpubudget", Some(s(420)), None),
+    ] {
+        let mut v = Verlauf {
+            bearbeitet: 5,
+            erfolgreich: 5,
+            sparsam: false,
+            grund: "abbau",
+            diagnose: Some(fehler),
+            vor_abbau: Some(vorher),
+            gpu_pause: None,
+            kurz_belege: 0,
+            breite: 5,
+            vorher_leer: false,
+        };
+        v.freigabe(entladen, pause);
+        let abstand = |reserve| {
+            v.gpu_pause
+                .and_then(|p| tempo::abstand(v.grund, v.erfolgreich, reserve, s(173), p, false))
+        };
+        assert_eq!(abstand(19), takt);
+        assert_eq!(abstand(14), None);
+        assert_eq!(v.grund == "abbau", takt.is_none());
+        assert_eq!(v.vor_abbau.is_some(), takt.is_none());
     }
 }

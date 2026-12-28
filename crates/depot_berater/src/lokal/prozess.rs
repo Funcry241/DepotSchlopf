@@ -92,18 +92,50 @@ fn baum_abschliessen(
 }
 
 #[cfg(any(windows, test))]
+fn baumauftrag(
+    kind: &mut std::process::Child,
+    frist: std::time::Duration,
+    mut stoppen: impl FnMut(&mut std::process::Child, std::time::Duration) -> Result<(), &'static str>,
+) -> bool {
+    use std::time::{Duration, Instant};
+    let seit = Instant::now();
+    let pause = Duration::from_millis(80);
+    for versuch in 0..2 {
+        // Ein Runner kann während taskkill /T verschwinden. Vor jedem
+        // Versuch muss das eigene Serverhandle die PID noch bestätigen.
+        if !matches!(kind.try_wait(), Ok(None)) {
+            return false;
+        }
+        let rest = frist.saturating_sub(seit.elapsed());
+        if rest.is_zero() {
+            return false;
+        }
+        match stoppen(kind, rest) {
+            Ok(()) => return seit.elapsed() < frist,
+            Err(grund)
+                if grund != "frist"
+                    && versuch == 0
+                    && frist.saturating_sub(seit.elapsed()) > pause =>
+            {
+                std::thread::sleep(pause);
+            }
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+#[cfg(any(windows, test))]
 fn ollama_beenden(kind: &mut std::process::Child) -> Result<(), &'static str> {
     #[cfg(windows)]
     {
-        let baumauftrag = client(WindowsProgramm::Taskkill).is_some_and(|mut c| {
-            matches!(kind.try_wait(), Ok(None))
-                && begrenzt(
-                    c.args(["/pid", &kind.id().to_string(), "/t", "/f"]),
-                    std::time::Duration::from_secs(3),
-                )
-                .is_ok()
+        let bestaetigt = client(WindowsProgramm::Taskkill).is_some_and(|mut c| {
+            c.args(["/pid", &kind.id().to_string(), "/t", "/f"]);
+            baumauftrag(kind, std::time::Duration::from_secs(3), |_, rest| {
+                begrenzt(&mut c, rest).map(|_| ())
+            })
         });
-        baum_abschliessen(kind, baumauftrag, std::time::Duration::from_secs(1))
+        baum_abschliessen(kind, bestaetigt, std::time::Duration::from_secs(1))
     }
     #[cfg(not(windows))]
     beenden(kind)
@@ -382,6 +414,58 @@ mod tests {
     }
 
     #[test]
+    fn baumstopp_hat_hoechstens_zwei_versuche_mit_gemeinsamer_frist() -> Result<(), String> {
+        use std::time::Duration;
+        let mut kind = server_kind(10000).map_err(|e| e.to_string())?;
+        let frist = Duration::from_secs(3);
+        for (zuerst, danach, anzahl, erfolg) in [
+            (Ok(()), Err("installation"), 1, true),
+            (Err("installation"), Ok(()), 2, true),
+            (Err("installation"), Err("installation"), 2, false),
+            (Err("frist"), Ok(()), 1, false),
+        ] {
+            let mut zeiten = Vec::new();
+            let bestaetigt = baumauftrag(&mut kind, frist, |_, rest| {
+                zeiten.push(rest);
+                if zeiten.len() == 1 { zuerst } else { danach }
+            });
+            assert_eq!(bestaetigt, erfolg);
+            assert_eq!(zeiten.len(), anzahl);
+            if let [a, b] = zeiten.as_slice() {
+                assert!(!b.is_zero() && b < a && *a <= frist);
+            }
+        }
+        let mut aufgerufen = false;
+        assert!(!baumauftrag(&mut kind, Duration::ZERO, |_, _| {
+            aufgerufen = true;
+            Ok(())
+        }));
+        assert!(!aufgerufen);
+        beenden(&mut kind)?;
+        Ok(())
+    }
+
+    #[test]
+    fn kein_weiterer_baumstopp_nach_ende_des_servers() -> Result<(), String> {
+        let mut kind = server_kind(10000).map_err(|e| e.to_string())?;
+        let mut aufrufe = Vec::new();
+        for _ in 0..2 {
+            assert!(!baumauftrag(
+                &mut kind,
+                std::time::Duration::from_secs(3),
+                |server, _| {
+                    aufrufe.push(server.id());
+                    beenden(server)?;
+                    Err("installation")
+                }
+            ));
+            assert!(matches!(kind.try_wait(), Ok(Some(_))));
+            assert_eq!(aufrufe, [kind.id()]);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn verzoegertes_ende_ohne_ersatzstopp() -> Result<(), String> {
         let mut kind = server_kind(100).map_err(|e| e.to_string())?;
         baum_abschliessen(&mut kind, true, std::time::Duration::from_secs(3))?;
@@ -406,6 +490,65 @@ mod tests {
         let mut kind = server_kind(10000).map_err(|e| e.to_string())?;
         ollama_beenden(&mut kind)?;
         assert!(matches!(kind.try_wait(), Ok(Some(_))));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn baumprobe(rolle: &str) -> std::io::Result<Command> {
+        let mut c = Command::new(std::env::current_exe()?);
+        c.args([
+            "--exact",
+            "lokal::prozess::tests::probe_mit_runner",
+            "--nocapture",
+        ])
+        .env("DEPOT_OLLAMA_BAUMPROBE", rolle)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null());
+        Ok(c)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn probe_mit_runner() -> std::io::Result<()> {
+        use std::io::Write as _;
+        match std::env::var("DEPOT_OLLAMA_BAUMPROBE").as_deref() {
+            Ok("server") => {
+                let _ = baumprobe("runner")?
+                    .stderr(std::process::Stdio::inherit())
+                    .status()?;
+                // Auch nach Ende des Runners muss taskkill den Server noch antreffen.
+            }
+            Ok("runner") => std::io::stderr().write_all(b"R")?,
+            _ => return Ok(()),
+        }
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_beendet_server_und_runner() -> std::io::Result<()> {
+        use std::io::Error;
+        use std::time::Duration;
+        let mut kind = baumprobe("server")?
+            .stderr(std::process::Stdio::piped())
+            .spawn()?;
+        let mut pipe = kind
+            .stderr
+            .take()
+            .ok_or_else(|| Error::other("Testpipe fehlt"))?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut byte = [0];
+            let _ = tx.send(pipe.read_exact(&mut byte).is_ok() && byte == *b"R");
+            // Nur wenn beide Prozesse enden, sind alle Schreibenden weg.
+            let _ = tx.send(matches!(pipe.read(&mut byte), Ok(0)));
+        });
+        let bereit = rx.recv_timeout(Duration::from_secs(20));
+        let stopp = ollama_beenden(&mut kind);
+        assert_eq!(bereit, Ok(true));
+        stopp.map_err(Error::other)?;
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3)), Ok(true));
         Ok(())
     }
 

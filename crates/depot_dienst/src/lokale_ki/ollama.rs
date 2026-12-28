@@ -252,6 +252,25 @@ fn warten(
 #[derive(Default)]
 pub(super) struct Server(Option<Child>);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Stoppfehler {
+    Vorzeitig,
+    Windows,
+    Aufseher,
+    Frist,
+}
+
+impl Stoppfehler {
+    pub(super) fn text(self) -> &'static str {
+        match self {
+            Self::Vorzeitig => " Der Server endete vor dem Stopp.",
+            Self::Windows => " Windows hat das Beenden des Prozessbaums nicht bestätigt.",
+            Self::Aufseher => " Der Aufseher endete mit Fehler.",
+            Self::Frist => " Die Wartezeit auf den Aufseher endete ohne Bestätigung.",
+        }
+    }
+}
+
 impl Server {
     fn starten(
         &mut self,
@@ -408,7 +427,7 @@ impl Server {
             },
         ))
     }
-    pub fn stoppen(mut self) -> Result<(), &'static str> {
+    pub fn stoppen(mut self) -> Result<(), Stoppfehler> {
         self.stoppe_kind_detail()
     }
 
@@ -416,7 +435,7 @@ impl Server {
         self.stoppe_kind_detail().map_err(|_| "abbau")
     }
 
-    fn stoppe_kind_detail(&mut self) -> Result<(), &'static str> {
+    fn stoppe_kind_detail(&mut self) -> Result<(), Stoppfehler> {
         let Some(mut kind) = self.0.take() else {
             return Ok(());
         };
@@ -429,11 +448,9 @@ impl Server {
                         Ok(())
                     } else {
                         Err(match status.code() {
-                            Some(41) => " Der Server endete vor dem Stopp.",
-                            Some(42) => {
-                                " Windows hat das Beenden des Prozessbaums nicht bestätigt."
-                            }
-                            _ => " Der Aufseher endete mit Fehler.",
+                            Some(41) => Stoppfehler::Vorzeitig,
+                            Some(42) => Stoppfehler::Windows,
+                            _ => Stoppfehler::Aufseher,
                         })
                     };
                 }
@@ -444,7 +461,7 @@ impl Server {
                     let _ = kind.kill();
                     // Nach Schließen der Pipe räumt der Aufseher sein eigenes Kind auf.
                     let _ = kind.try_wait();
-                    return Err(" Die Wartezeit auf den Aufseher endete ohne Bestätigung.");
+                    return Err(Stoppfehler::Frist);
                 }
             }
         }
