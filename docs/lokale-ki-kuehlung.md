@@ -28,9 +28,9 @@ Nach einer Unterbrechung durch eine Dienstaufgabe oder einer Budgetpause kann De
 
 Nach einem fehlgeschlagenen Stoppversuch kann der Aufseher den Prozessbaum einmal erneut beenden, solange der eigene Server noch läuft. Beide Versuche teilen sich drei Sekunden. Das Ende des Servers allein belegt nicht, dass auch alle Unterprozesse beendet sind.
 
-Nach einer Budgetpause kann GPUSchlopf das Ende des registrierten Prozessbaums unabhängig bestätigen. Dazu müssen der Auftrag, die ursprüngliche Sitzung, die Dienstgeneration und der letzte abgeschlossene Rechenschritt zusammenpassen. DepotSchlopf meldet in diesem Fall nur einen Abbruch nach. Bereits gespeicherte Auswertungen bleiben erhalten.
+Beim regulären Entladen und nach einer Budgetpause kann GPUSchlopf das Ende des registrierten Prozessbaums unabhängig bestätigen. Der Auftrag, die ursprüngliche Sitzung, die Dienstgeneration und der letzte abgeschlossene Rechenschritt müssen zusammenpassen. Die Arbeitsverbindung und die Prozessüberwachung können zeitversetzt schließen. DepotSchlopf fragt bei passenden Übergangsmeldungen innerhalb von drei Sekunden bis zu fünfmal nach. Erst wenn die Ressourcen des Auftrags nachweislich frei sind, meldet es einen Abbruch nach und prüft die Antwort. Gespeicherte Auswertungen bleiben erhalten.
 
-Wenn das Modell entladen wurde, Ergebnisse gespeichert sind und GPUSchlopf den Abbruch und die freien Ressourcen bei betriebsbereiter GPU bestätigt, gilt wieder die normale Planung für Budgetpausen. Die Schaltwarte zeigt die unabhängige Bestätigung im technischen Laufabschluss. Ohne diesen Nachweis oder bei einer Zeitüberschreitung des Aufsehers bleibt die längere Pause bestehen.
+Wenn das Modell entladen wurde, Ergebnisse gespeichert sind und GPUSchlopf den Abbruch und die freien Ressourcen bei betriebsbereiter GPU bestätigt, gilt wieder die Planung für den ursprünglichen Anlass. Beim regulären Entladen sind für zehn Minuten mindestens 20 °C Reserve notwendig. Die Schaltwarte zeigt die unabhängige Bestätigung im technischen Laufabschluss. Ohne diesen Nachweis oder bei einer Zeitüberschreitung des Aufsehers bleibt die längere Pause bestehen.
 
 ## Grenzen
 

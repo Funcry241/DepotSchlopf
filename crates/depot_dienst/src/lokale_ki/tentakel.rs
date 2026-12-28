@@ -20,7 +20,7 @@ const WARTEN: &str = "gpuwechsel";
 struct Nachpruefung {
     merker: String,
     generation: u64,
-    budgetschritt: Option<u64>,
+    letzter_schritt: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -221,11 +221,6 @@ impl Steuerung {
             return Err(FEHLER);
         }
         let mut status = self.auskunft(c, a, lauf)?;
-        if let Some(n) = lauf.and_then(|l| l.budgetschritt)
-            && status.last() != Some(&n)
-        {
-            return Err(FEHLER);
-        }
         let mut abschluss = ende;
         if let [0, 4, 6, ms @ 1..=5000, 6, 1, 2, schritt @ 1..=u64::MAX] = status {
             // Der Dienst hat den Prozessbaum dieses Auftrags freigegeben.
@@ -275,24 +270,41 @@ impl Steuerung {
         }
         let frage = [20, c, a, 0, 0, 0, 0, 0];
         let rest = || Duration::from_secs(3).saturating_sub(jetzt.elapsed());
-        let status = leitung.bis(frage, rest())?;
-        // Das Prozessende erreicht die Dienstwache unabhängig vom Abschluss.
-        // Die Statusleitung kann der schließenden Arbeitspipe zuvorkommen.
-        // Nur für den letzten eigenen Schritt eine ausstehende Freigabe nachlesen.
-        let im_abbau = matches!(status,
-            [0, 3, 4, 1..=5000, 2, 0, 0, n] | [0, 4, 6, 1..=5000, 6, 0, 2, n]
-                if lauf.and_then(|l| l.budgetschritt) == Some(n)
-        );
-        if a != 0
-            && (im_abbau
-                || matches!(
-                    status,
-                    [0, 3, 7, 1..=5000, 4, 0, 0 | 1, 1..=u64::MAX]
-                        | [0, 3, 7, 1..=5000, 5, 0, 0, _]
-                ))
-        {
-            std::thread::sleep(Duration::from_millis(40));
-            return leitung.bis(frage, rest());
+        let schritt = lauf.and_then(|l| l.letzter_schritt);
+        let mut lesen = || {
+            let status = leitung.bis(frage, rest())?;
+            if schritt.is_some_and(|n| status.last() != Some(&n)) {
+                return Err(FEHLER);
+            }
+            Ok(status)
+        };
+        let mut status = lesen()?;
+        // Arbeitspipe und Prozesswache schließen unabhängig. Nur den Übergang
+        // des eigenen Auftrags nachlesen, mit einer gemeinsamen Dreisekundenfrist.
+        for ms in [40, 80, 160, 320, 640] {
+            let wartet = match status {
+                [0, 3, 4, 1..=5000, 2, 0, 0, n] | [0, 4, 6, 1..=5000, 6, 0, 2, n] => {
+                    schritt == Some(n)
+                }
+                [0, 3, 7, 1..=5000, 4, 0, 0 | 1, 1..=u64::MAX] => lauf.is_none(),
+                [0, 3, 7, 1..=5000, 5, 0, 0, _] => true,
+                _ => false,
+            };
+            let pause = Duration::from_millis(ms);
+            if a == 0 || !wartet || rest() <= pause {
+                break;
+            }
+            std::thread::sleep(pause);
+            let [.., phase, _, ergebnis, n] = status;
+            status = lesen()?;
+            // Ein verbuchtes Ende darf nur noch seine Ressourcen freigeben.
+            let [.., neu, _, ausgang, nummer] = status;
+            if nummer != n
+                || (phase == 6 && neu == 2)
+                || (matches!(phase, 4 | 5) && (neu, ausgang) != (phase, ergebnis))
+            {
+                return Err(FEHLER);
+            }
         }
         Ok(status)
     }
