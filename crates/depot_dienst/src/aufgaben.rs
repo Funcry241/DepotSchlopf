@@ -17,6 +17,7 @@ pub(crate) use bild::{Journalwartezeiten, Rueckblick};
 mod zentrale;
 
 const APP_BELEG: &str = "Otter hat die Installation der ntfy-App bestätigt.";
+const UPDATE: &str = "update-entscheidung";
 
 fn app_installiert(stand: &Stand) -> bool {
     stand
@@ -163,12 +164,21 @@ fn aufgabenkarten(
     html.push_str(
         r#"</div><div class="aufgabengruppe" tabindex="0" role="region" aria-label="Nötige und erledigte Aufgaben">"#,
     );
+    let mut update = None;
     for stand in [Noetig, Erledigt] {
         for a in aufgaben.iter().filter(|a| a.stand == stand) {
-            a.zeigen(&mut html);
+            if a.anker == UPDATE {
+                update = Some(a);
+            } else {
+                a.zeigen(&mut html);
+            }
         }
     }
     html.push_str("</div>");
+    // Das Angebot darf mit der Änderungsliste wachsen, ohne Haltmeldungen zu verschieben.
+    if let Some(karte) = update {
+        karte.zeigen(&mut html);
+    }
     if aufgaben.iter().any(|a| a.stand == Jederzeit) {
         html.push_str("<details id=\"aufgaben-jederzeit\"><summary>Jederzeit</summary>");
         for a in aufgaben.iter().filter(|a| a.stand == Jederzeit) {
@@ -647,7 +657,7 @@ fn einrichtung(
         let mut formular = String::new();
         seiten::zeige_update_angebot(&mut formular, &d.token, &z, angebot, freigabe);
         aufgaben.push(Aufgabe::neu(
-            "update-entscheidung",
+            UPDATE,
             "Neue Version prüfen",
             "Gemeinsam",
             "",
@@ -873,7 +883,7 @@ fn rang(anker: &str) -> u8 {
         "papier-halt" | "papier-geldbewegung" | "echt-kontoart" => 1,
         "gateway" | "echt-gateway" => 2,
         "journal" | "papierkonto" => 3,
-        "update-entscheidung" => 5,
+        UPDATE => 5,
         _ => 4,
     }
 }
@@ -1005,7 +1015,7 @@ fn grund(a: &Aufgabe) -> &'static str {
         "gateway" if a.titel == "IB Gateway anmelden" => {
             "Der Papierabgleich wartet auf die Anmeldung."
         }
-        "update-entscheidung" => "Eine neue Version steht zur Entscheidung bereit.",
+        UPDATE => "Eine neue Version steht zur Entscheidung bereit.",
         "echt-schluessel" => "Für die Erstfreigabe ist ein externer Sicherheitsschlüssel nötig.",
         "echtgeld-ki-budget" => "Das KI-Budget benötigt deine persönliche Freigabe.",
         _ if crate::schluessel::Wer::aus_kurz(a.anker).is_some() => {

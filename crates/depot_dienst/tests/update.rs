@@ -2158,11 +2158,12 @@ fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
         Box::new(|_, wurzel| echo_starter()(Art::Termine, wurzel)),
         leeres_lagebild(),
     ));
-    let ausschnitt = || -> Result<String, String> {
-        let html = get(&d, "/teil/update")?;
+    let teil = |pfad: &str| -> Result<String, String> {
+        let html = get(&d, pfad)?;
         let (_, teil) = some(html.split_once("\r\n\r\n"), "Update-Abschnitt")?;
         Ok(depot_kern::json::zitiere(teil))
     };
+    let ausschnitt = || teil("/teil/update");
     suche_update(&d, mittag()?)?;
     let vorher = ausschnitt()?;
     d.einreihen(Art::UpdatePruefen, Anlass::Hand)?;
@@ -2180,6 +2181,7 @@ fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     suche_update(&d, mittag()?)?;
     let gefunden = ausschnitt()?;
+    let aufgaben = teil("/teil/aufgaben")?;
     fs::write(
         wurzel.join("daten/update_angebot.txt"),
         format!("update-angebot-v1;{UPDATE_ALT};{UPDATE_SHA};{UPDATE_LOCK}\nTestpaket\n"),
@@ -2187,8 +2189,10 @@ fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     suche_update(&d, mittag()?)?;
     let angebot = ausschnitt()?;
+    let pakete = teil("/teil/aufgaben")?;
     d.einreihen(Art::UpdatePruefen, Anlass::Hand)?;
     let gesperrt = ausschnitt()?;
+    let pruefung = teil("/teil/aufgaben")?;
     assert_eq!(lauf_ab(&d, mittag()?)?, Art::UpdatePruefen);
     let offen = depot_dienst::http::Anfrage {
         methode: "GET".into(),
@@ -2209,7 +2213,7 @@ fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
     let (inhalt, _) = some(mehr.split_once("</details><nav "), "Ende von Mehr")?;
     let mehrprobe = depot_kern::json::zitiere(inhalt);
     let code = format!(
-        "const mehrprobe = {mehrprobe};\nconst suchprobe = [{vorher},{wartet},{laeuft},{fertig},{angebot},{gesperrt},{gefunden}];\nconst grundstil = {};\nconst script = {};\nconst css = {};\nconst tastzeichen = {};\nconst hal = {};\n{}",
+        "const mehrprobe = {mehrprobe};\nconst suchprobe = [{vorher},{wartet},{laeuft},{fertig},{angebot},{gesperrt},{gefunden}];\nconst aufgabenprobe = [{aufgaben},{pakete},{pruefung}];\nconst grundstil = {};\nconst script = {};\nconst css = {};\nconst tastzeichen = {};\nconst hal = {};\n{}",
         depot_kern::json::zitiere(depot_lage::html::STIL),
         depot_kern::json::zitiere(depot_dienst::seiten::APP_JS),
         depot_kern::json::zitiere(include_str!("../src/assets/stil.css")),
@@ -4488,6 +4492,35 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       }
       return true;
     }
+    function updatekarteSichtbar(feld){
+      let oben;
+      for(const html of ${JSON.stringify(aufgabenprobe)}){
+        feld.innerHTML='<div data-teil="/teil/aufgaben">'+html+'</div>';
+        const gruppe=feld.querySelector('.aufgabengruppe'), karte=feld.querySelector('#update-entscheidung');
+        if(!karte?.open || gruppe.nextElementSibling!==karte || feld.querySelectorAll('#update-entscheidung').length!==1){
+          document.title='Genau ein Update unter der Aufgabenliste erwartet';return false;
+        }
+        const suche=karte.querySelector('.updatesuche button'), neu=karte.querySelector('.neuerungen');
+        const aktion=karte.querySelector('.aktionszeile a, form[action="/update-freigabe"] button, button.primaer:disabled');
+        const titel=neu.querySelector('li');
+        if(titel)titel.textContent='Langer Änderungstitel mit mehreren Zeilen zur Prüfung des Umbruchs. '.repeat(3);
+        const r=karte.getBoundingClientRect(), s=suche.getBoundingClientRect(), n=neu.getBoundingClientRect();
+        oben ??= s.top;
+        const jederzeit=feld.querySelector('#aufgaben-jederzeit'), y=jederzeit.getBoundingClientRect().top;
+        gruppe.replaceChildren();
+        if(!aktion || Math.abs(s.top-oben)>1 || Math.abs(suche.getBoundingClientRect().top-oben)>1 ||
+           Math.abs(jederzeit.getBoundingClientRect().top-y)>1 || karte.scrollHeight>karte.clientHeight+1 ||
+           karte.scrollWidth>karte.clientWidth+1 || feld.scrollWidth>feld.clientWidth+1 ||
+           [suche,aktion,neu].some(el=>{
+             const b=el.getBoundingClientRect();
+             return !b.height || b.top<r.top || b.bottom>r.bottom || b.left<r.left || b.right>r.right;
+           }) || (feld.clientWidth>=1024 && n.left<s.right) ||
+           (feld.clientWidth<=740 && n.top<aktion.getBoundingClientRect().bottom)){
+          document.title='Updatekarte verdeckt oder verschoben bei '+feld.style.width;return false;
+        }
+      }
+      return true;
+    }
     function aufgabenseiteStabil(feld){
       const namen=['Papierhandel','Echt-Gateway · 4001','Cash-Konto',
         'Technische Abnahme','Persönliche Freigabe','Echtgeldhandel'];
@@ -4653,7 +4686,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
         for(const breite of [320,390,480,576,740,1024,1440]){
           feld.style.width=breite+'px';
           if(!monatswerteStabil(feld) || !depotwerteStabil(feld))return false;
-          if(!aufgabenStabil(feld) || !aufgabenseiteStabil(feld) || !instrumenteStabil(feld))return false;
+          if(!aufgabenStabil(feld) || !aufgabenseiteStabil(feld) || !updatekarteSichtbar(feld) || !instrumenteStabil(feld))return false;
           for(const [name,html,kurz,lang] of faelle){
             feld.innerHTML=html+'<button type="button">Weiter</button>';
             const text=feld.querySelector('[data-text]');
