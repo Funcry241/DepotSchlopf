@@ -118,7 +118,7 @@ pub(crate) struct Speicher {
 
 // Auch außerhalb des Dienstes schreiben Sammler und Journal. Nur Metadaten der
 // Belegordner abfragen, nie Journalzeilen, Anhangspeicher oder Unterbäume durchlaufen.
-fn dateien(ordner: &Path, h: &mut DefaultHasher) {
+fn dateien(ordner: &Path, separat: &[&str], h: &mut DefaultHasher) {
     let eintraege = match std::fs::read_dir(ordner) {
         Ok(e) => e,
         Err(e) => {
@@ -129,7 +129,8 @@ fn dateien(ordner: &Path, h: &mut DefaultHasher) {
     let mut werte = Vec::new();
     for eintrag in eintraege.flatten() {
         let name = eintrag.file_name();
-        if name.to_string_lossy().ends_with(".lock") || name == "echt" {
+        let text = name.to_string_lossy();
+        if text.ends_with(".lock") || name == "echt" || separat.contains(&text.as_ref()) {
             continue;
         }
         if let Ok(m) = eintrag.metadata() {
@@ -138,6 +139,27 @@ fn dateien(ordner: &Path, h: &mut DefaultHasher) {
     }
     werte.sort_unstable();
     werte.hash(h);
+}
+
+// Konto und Abruf werden ohnehin gelesen. Eine nachlaufende Verzeichniszeit
+// darf keine zweite Version auslösen, ein neuer Betrag mit gleicher Zeit schon.
+fn papierquelle(d: &Dienst, daten: &Path, jetzt: Zeitpunkt, h: &mut DefaultHasher) {
+    use depot_kern::ibkr_papier::KONTO_DATEI;
+
+    let Some(konto) = crate::ibkr_papier::konto(d) else {
+        dateien(daten, &[], h);
+        return;
+    };
+    dateien(daten, &[KONTO_DATEI, "ibkr-papier"], h);
+    konto.hash(h);
+    let ordner = daten.join("ibkr-papier").join(&konto);
+    dateien(&ordner, &["abrufstand.txt"], h);
+    let abruf = depot_journal::ibkr_abruf::lesen(&d.wurzel, &konto).map_err(|e| e.kind());
+    abruf.hash(h);
+    if let Ok(Some(stand)) = abruf {
+        // Die Frische wechselt nach 900 Sekunden auch innerhalb derselben Minute.
+        crate::ib_gateway_start::einstufen(stand, jetzt).hash(h);
+    }
 }
 
 pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
@@ -198,16 +220,9 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
             .map_err(|x| x.kind())
             .hash(&mut e);
     }
-    dateien(&daten.join("echt"), &mut e);
+    dateien(&daten.join("echt"), &[], &mut e);
     depot_journal::freigaben::abnahme::anzeigequelle(&daten, jetzt).hash(&mut e);
-    dateien(&daten, &mut p);
-    if let Some(konto) = crate::ibkr_papier::konto(d) {
-        // Auch gleich lange Kontonummern können dieselbe Dateiänderungszeit haben.
-        konto.hash(&mut p);
-        dateien(&daten.join("ibkr-papier").join(&konto), &mut p);
-        // Wechsel der 900-s-Frische auch mitten in einer Minute erkennen.
-        crate::ib_gateway_start::anmeldung_fuer(d, Some(&konto), jetzt).hash(&mut p);
-    }
+    papierquelle(d, &daten, jetzt, &mut p);
     let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
     let papier = s.papier.erneuern(p.finish());
     let echt = s.echt.erneuern(e.finish());

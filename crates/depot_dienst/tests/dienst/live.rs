@@ -2005,6 +2005,43 @@ fn anzeigetakt_erkennt_kontowechsel_bei_identischen_dateimetadaten()
 }
 
 #[test]
+fn takt_folgt_dem_papierbeleg_statt_dateizeiten() -> Result<(), Box<dyn std::error::Error>> {
+    use depot_journal::ibkr_abruf;
+    use depot_kern::{Cent, ibkr_papier::KONTO_DATEI};
+
+    let d = dienst(ordner()?, false);
+    let zeit = donnerstag(11, 0)?;
+    let konto = "DU12345";
+    let datenpfad = d.wurzel.join("daten");
+    let kontopfad = datenpfad.join(KONTO_DATEI);
+    let ordner = datenpfad.join("ibkr-papier").join(konto);
+    let abruf = ordner.join("abrufstand.txt");
+    fs::write(&kontopfad, konto)?;
+    ibkr_abruf::vermerken(&d.wurzel, konto, Some((zeit, Cent(123))))?;
+    let vorher = get(&d, "/teil/takt", zeit);
+    let datum = std::time::UNIX_EPOCH;
+    for pfad in [&kontopfad, &abruf] {
+        let datei = fs::File::options().write(true).open(pfad)?;
+        datei.set_modified(datum)?;
+        drop(datei);
+        assert_eq!(vorher, get(&d, "/teil/takt", zeit));
+    }
+
+    // Gleiche Länge, gleiche Dateiänderungszeit und weiterhin frisch.
+    let laenge = fs::metadata(&abruf)?.len();
+    ibkr_abruf::vermerken(&d.wurzel, konto, Some((zeit, Cent(456))))?;
+    let datei = fs::File::options().write(true).open(&abruf)?;
+    datei.set_modified(datum)?;
+    drop(datei);
+    assert_eq!(fs::metadata(&abruf)?.len(), laenge);
+    assert_eq!(fs::metadata(&abruf)?.modified()?, datum);
+    let neu = get(&d, "/teil/takt", zeit);
+    assert_ne!(vorher, neu);
+    assert_eq!(neu, get(&d, "/teil/takt", zeit));
+    Ok(())
+}
+
+#[test]
 fn anzeigetakt_erkennt_den_ablauf_des_papierabrufs_in_derselben_minute() -> Result<(), String> {
     use depot_kern::{Cent, ibkr_papier::KONTO_DATEI};
 

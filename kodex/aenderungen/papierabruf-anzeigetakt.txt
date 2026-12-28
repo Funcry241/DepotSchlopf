@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Anzeigetakt für das Papierkonto an Abrufinhalt und Frische statt an Dateizeiten binden
+pfade:
+crates/depot_dienst/src/anzeige.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_journal/src/ibkr_abruf.rs
