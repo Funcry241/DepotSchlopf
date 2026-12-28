@@ -747,6 +747,7 @@ let pflanzenSchalten = null;
   }
   // Verschiedene HTTP-Antworten können eine Versionsgrenze überspannen.
   // Entwarnungen erst zeigen, wenn Aufgaben und Kopf zusammenpassen.
+  var kopfGeplant = false;
   function aufgabenAbgleichen() {
     var lampe = document.querySelector(".otterlampe");
     if (!lampe?.dataset?.aufgabenbild) { return false; }
@@ -754,7 +755,11 @@ let pflanzenSchalten = null;
       feld => feld.dataset.aufgabenbild !== lampe.dataset.aufgabenbild);
     var fehlt = document.querySelector('.aufgabenliste > [data-teil][hidden], [data-lesepause] #offene-aufgaben');
     var unklar = gemischt || !!fehlt;
-    document.body.toggleAttribute("data-aufgabenwechsel", unklar);
+    if (document.body.hasAttribute("data-aufgabenwechsel") !== unklar) {
+      document.body.toggleAttribute("data-aufgabenwechsel", unklar);
+      // Auch die Liste allein kann die Prüfung im Kopf auslösen oder beenden.
+      kopfVormerken();
+    }
     var link = document.querySelector('.lagezeile a[href="/aufgaben"]');
     var n = Number(lampe.dataset.faellig);
     if (link) {
@@ -817,6 +822,8 @@ let pflanzenSchalten = null;
           var auftraege = Array.from(tafel?.querySelectorAll("[data-meldung] span") || [], function (a) { return a.textContent; });
           if (auftraege.length) {
             satz = (blind || daten.getAttribute("data-otter") === "dran" ? satz + " " : "") + auftraege.join(" · ");
+          } else if (luecke && pose !== "dran") {
+            satz = "Der Aufgabenstand wird geprüft.";
           }
         } else {
           var einsatz = document.querySelector('[data-einsatz="' + wer + '"]');
@@ -833,16 +840,19 @@ let pflanzenSchalten = null;
     });
   }
   // Zeitgleich zurückgegebene Kopf- und Klappendaten vor dem Zeichnen zusammenführen.
-  var kopfGeplant = false;
   function kopfVormerken() {
     if (kopfGeplant) { return; }
     kopfGeplant = true;
     Promise.resolve().then(function () {
-      kopfGeplant = false;
-      if (!pausiert && !neuladen) { kopfaussagen(); }
+      try {
+        if (!pausiert && !neuladen) {
+          aufgabenAktualisieren();
+          kopfaussagen();
+        }
+      } finally { kopfGeplant = false; }
     });
   }
-  kopfaussagen();
+  if (!kopfGeplant) { kopfaussagen(); }
   var marke = document.querySelector("[data-start]");
   var start = marke ? marke.getAttribute("data-start") : null;
   var neuladen = false;
@@ -948,7 +958,7 @@ let pflanzenSchalten = null;
       banner.textContent = "Die neue Version startet gerade. Du musst nichts tun. Die Seite lädt sich von selbst neu.";
     } else {
       banner.removeAttribute("data-update-wartet");
-      banner.textContent = "Der erfolgreiche Neustart ist noch nicht bestätigt. Prüfe das DepotSchlopf-Fenster auf eine Fehlermeldung. Wenn es geschlossen ist, starte DepotSchlopf.cmd erneut.";
+      banner.textContent = "Neustart noch nicht bestätigt. Öffne per Rechtsklick auf das Symbol neben der Uhr das Startprotokoll (daten/start.log). Fehlt das Symbol auch im Überlauf, starte DepotSchlopf.cmd erneut.";
     }
     banner.hidden = false;
   }
@@ -1155,7 +1165,7 @@ let pflanzenSchalten = null;
       banner.removeAttribute("data-update-wartet");
       herzVerbindung = "halt";
       zeigeHerz();
-      banner.textContent = "Verbindung zu DepotSchlopf unterbrochen. Die Seite versucht es automatisch erneut. Lass das DepotSchlopf-Fenster offen.";
+      banner.textContent = "Verbindung zu DepotSchlopf unterbrochen. Die Seite verbindet sich automatisch neu. Prüfe bei Bedarf das Startprotokoll (daten/start.log) über das Symbol neben der Uhr.";
       banner.hidden = false;
     } finally {
       if (g === generation) {
@@ -1353,10 +1363,14 @@ let pflanzenSchalten = null;
           var kopie = vorheriges.cloneNode(true);
           if (!kopie.dataset.fruehererWert) {
             kopie.dataset.fruehererWert = vorher;
-            var zeittext = document.createElement("span");
-            zeittext.className = "messdatum";
-            zeittext.textContent = "Zuletzt gelesen " + vorher;
-            kopie.append(zeittext);
+            // Ein fachlicher Stand und die Lesezeit teilen sich ein Datumsfeld.
+            var zeittext = kopie.querySelector(".messdatum");
+            if (!zeittext) {
+              zeittext = document.createElement("span");
+              zeittext.className = "messdatum";
+              kopie.append(zeittext);
+            }
+            zeittext.append((zeittext.textContent ? " · Gelesen " : "Zuletzt gelesen ") + vorher);
           }
           fachwert.replaceWith(kopie);
         }
@@ -1481,6 +1495,13 @@ let pflanzenSchalten = null;
     var lage = url.startsWith("/teil/lage?");
     var aufgabenteil = front || uebersicht || liste || aufgaben;
     var messfeld = instrument || lage || uebersicht || depot;
+    function lesepause() {
+      if (ziel.dataset.lesepause === undefined) {
+        ziel.dataset.lesepause = "";
+        if (uebersicht) { aufgabenGeaendert(); }
+      }
+      letzteVersion = null;
+    }
     function bestaetigt() {
       if (!messfeld || !ziel.dataset) { return; }
       if (ziel.dataset.lesepause !== undefined) { delete ziel.dataset.lesepause; if (uebersicht) { aufgabenGeaendert(); } }
@@ -1489,10 +1510,15 @@ let pflanzenSchalten = null;
     }
     // Beim Aufbau große Depotabschnitte nur einmal in HTML umwandeln.
     var zuletzt = mitTakt ? ziel.innerHTML : null;
-    if (messfeld && (mitTakt ? zuletzt : ziel.innerHTML)?.trim()) { bestaetigt(); }
+    if (messfeld && (mitTakt ? zuletzt : ziel.innerHTML)?.trim()) {
+      if (depot && !ziel.querySelector("[data-depot-stand]")) { lesepause(); }
+      else { bestaetigt(); }
+    }
     var gruppe = erststand && /^\/teil\/(gemeinsam|live|kopf|update-hinweis|quellen|ibkr-depot|neuroschlopf-lokal|neuroschlopf-aktivitaet|sicherung|journal|instrumente|statuspanel|klappe)(\?|$)/.test(url);
     var abdruck = ziel.dataset?.abdruck || "";
-    var bereit = erststand && !fach && (!statuspanel || kennung(zuletzt)) && url !== "/teil/klappe"
+    // Das Papierdepot hat eine eigene Version. Bereits der erste Takt muss
+    // sie mit dem tatsächlich dargestellten Stand vergleichen.
+    var bereit = erststand && !depot && !fach && (!statuspanel || kennung(zuletzt)) && url !== "/teil/klappe"
       && (!front || haltstand(zuletzt)) && (!liste || zuletzt.includes('id="aufgaben-alle"'));
     var letzteVersion = bereit ? "0/0/0/" + erststand[statuspanel && url.endsWith("=papier") ? 0 : statuspanel && url.endsWith("=echt") ? 1 : 2] : null;
     return function hole(v) {
@@ -1501,6 +1527,10 @@ let pflanzenSchalten = null;
       var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
       var folge = standFolge;
       var version = v ? generation + "/" + folge + "/" + leseprobe + "/" + v[index] : null;
+      if (depot && v) {
+        if (!v.depot) { lesepause(); return true; }
+        version += "/" + v.depot;
+      }
       if (version && aufgabenteil && aufgabenProbe) { version += "/" + aufgabenProbe; }
       if (version && letzteVersion === version) { return true; }
       return aktualisieren(hole, v, folge, version);
@@ -1529,6 +1559,14 @@ let pflanzenSchalten = null;
         var t = daten ? daten[1] : await lade(abfrage);
         if (echtstand && nr !== abrufNr) { return true; }
         if (g !== generation || pausiert || neuladen) { return; }
+        // Bei belegtem Journal kann die Antwort leer sein. Nur die angeforderte
+        // Version bestätigt die Ablesung, sonst beim nächsten Takt nachlesen.
+        if (depot && v) {
+          var marken = t.match(/data-depot-stand="[^"]*"/g);
+          if (marken?.length !== 1 || marken[0] !== 'data-depot-stand="' + v.depot + '"') {
+            throw new Error("Depotstand nicht bestätigt");
+          }
+        }
         // Eine inzwischen bestätigte Betätigung löst einen neuen Abruf aus.
         if (front && folge !== standFolge) { return true; }
         if (liste) {
@@ -1621,8 +1659,7 @@ let pflanzenSchalten = null;
         fehler = true;
         if (liste && g === generation) { ziel.hidden = true; letzteVersion = null; aufgabenGeaendert(); }
         if (messfeld && g === generation && folge === standFolge && ziel.dataset) {
-          if (ziel.dataset.lesepause === undefined) { ziel.dataset.lesepause = ""; if (uebersicht) { aufgabenGeaendert(); } }
-          letzteVersion = null;
+          lesepause();
           // Reine Messfelder entwerten keine unabhängig geprüfte Not-Halt-Anzeige.
           if ((instrument || lage || uebersicht) && !andererStart && ziel.dataset.ablesung) { return true; }
         }

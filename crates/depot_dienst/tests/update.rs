@@ -334,12 +334,464 @@ fn automatische_updatesuche_wartet_auf_auftraege_und_vermerkt_den_abstand() -> R
         Some(Anlass::Hintergrund)
     );
     assert!(get(&d, "/teil/update-hinweis")?.contains("Neue Version verfügbar"));
-    assert!(d.schritt(spaeter(3599)?).is_none());
+    assert!(
+        d.schritt(spaeter(599)?).is_none(),
+        "Unbekannter Dienststand"
+    );
 
     let neu = automatisch();
     assert!(get(&neu, "/teil/update-hinweis")?.contains("Neue Version verfügbar"));
-    assert!(neu.schritt(spaeter(3599)?).is_none());
-    assert_eq!(lauf_ab(&neu, spaeter(3600)?)?, Art::UpdatePruefen);
+    assert!(neu.schritt(spaeter(599)?).is_none());
+    assert_eq!(lauf_ab(&neu, spaeter(600)?)?, Art::UpdatePruefen);
+    Ok(())
+}
+
+fn automatik(wurzel: &Path, starter: Starter) -> Arc<Dienst> {
+    let mut d = Dienst::neu(wurzel.to_owned(), TOKEN.into(), starter, leeres_lagebild())
+        .mit_automatischer_updatesuche();
+    d.version = Some(UPDATE_ALT.into());
+    Arc::new(d)
+}
+
+fn nach_minuten(minuten: i64) -> Result<Zeitpunkt, String> {
+    some(
+        Zeitpunkt::aus_sekunden(
+            mittag()?
+                .sekunden()
+                .saturating_add(minuten.saturating_mul(60)),
+        ),
+        "späterer Prüfzeitpunkt",
+    )
+}
+
+#[test]
+fn automatische_installation_nur_im_leerlauf_gebunden_an_fund_und_neustart() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let d = automatik(&wurzel, echo_starter());
+    let t = mittag()?;
+    assert!(d.schritt(t).is_none());
+    assert!(d.schritt_mit_startstatus(t, false).is_none());
+    assert_eq!(lauf_ab(&d, t)?, Art::UpdatePruefen);
+    assert!(get(&d, "/teil/update")?.contains("automatische Installation wartet auf Leerlauf"));
+    assert!(!get(&d, "/teil/aufgaben")?.contains("Neue Version prüfen"));
+    d.einreihen(Art::Termine, Anlass::Hand)?;
+    assert_eq!(lauf_ab(&d, t)?, Art::Termine);
+    d.sperre().programmstand_wird_gesichert = true;
+    assert!(d.schritt(t).is_none());
+    d.sperre().programmstand_wird_gesichert = false;
+    assert!(d.schritt_mit_startstatus(t, false).is_none());
+    assert!(!wurzel.join("daten/update_versuch.txt").exists());
+    let (nr, kind) = some(d.schritt(t), "automatische Installation")?;
+    {
+        let z = d.sperre();
+        let a = some(z.laufend.as_ref(), "Installation")?;
+        assert_eq!((a.art, a.anlass), (Art::Update, Anlass::Hintergrund));
+    }
+    let dialog = post(&d, "/papierdialog-test", "")?;
+    assert!(dialog.starts_with("HTTP/1.1 409") && dialog.contains("nach Abschluss des Updates"));
+    assert!(d.einreihen(Art::Termine, Anlass::Hand).is_err());
+    assert!(d.schritt(t).is_none());
+    assert_eq!(
+        fs::read_to_string(wurzel.join("daten/update_versuch.txt"))
+            .map_err(|e| e.to_string())?
+            .trim(),
+        UPDATE_SHA
+    );
+    offen_schreiben(&wurzel, UPDATE_ALT, UPDATE_SHA)?;
+    d.verfolge(nr, kind, || mittag().ok());
+    assert!(d.neustart_bereit());
+    assert!(d.schritt(nach_minuten(10)?).is_none());
+    let z = d.sperre();
+    let a = some(z.verlauf.front(), "Update-Lauf")?;
+    assert!(a.protokoll.iter().any(|zeile| zeile.contains(UPDATE_SHA)));
+    assert_eq!(
+        some(z.update_ergebnisse.last(), "Probe")?.phase,
+        depot_dienst::aktualisierung::Phase::Probe
+    );
+    Ok(())
+}
+
+#[test]
+fn automatische_installation_wartet_auf_passende_paketfreigabe() -> Result<(), String> {
+    let wurzel = ordner()?;
+    fs::write(
+        wurzel.join("daten/update_angebot.txt"),
+        format!("update-angebot-v1;{UPDATE_ALT};{UPDATE_SHA};{UPDATE_LOCK}\nTestpaket\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    let d = automatik(&wurzel, echo_starter());
+    let t = mittag()?;
+    assert!(d.schritt(t).is_none());
+    assert_eq!(lauf_ab(&d, t)?, Art::UpdatePruefen);
+    assert!(d.schritt(t).is_none());
+    assert!(!wurzel.join("daten/update_abhaengigkeiten.txt").exists());
+    assert!(get(&d, "/teil/update")?.contains("Softwarepakete prüfen und freigeben"));
+    for (sha, abdruck) in [(UPDATE_ALT, UPDATE_LOCK), (UPDATE_SHA, &"d".repeat(64))] {
+        fs::write(
+            wurzel.join("daten/update_abhaengigkeiten.txt"),
+            format!("update-lock-v1;{sha};{abdruck}\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        assert!(d.schritt(t).is_none());
+    }
+    assert!(!wurzel.join("daten/update_versuch.txt").exists());
+    fs::write(
+        wurzel.join("daten/update_abhaengigkeiten.txt"),
+        format!("update-lock-v1;{UPDATE_SHA};{UPDATE_LOCK}\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    assert_eq!(lauf_ab(&d, t)?, Art::Update);
+    Ok(())
+}
+
+fn hintergrundlauf(
+    d: &Arc<Dienst>,
+    art: Art,
+    uhr: fn() -> Option<Zeitpunkt>,
+) -> Result<(), String> {
+    let t = some(uhr(), "Startzeit")?;
+    let (nr, kind) = some(d.schritt(t), "Hintergrundauftrag")?;
+    d.verfolge(nr, kind, uhr);
+    let z = d.sperre();
+    let a = some(z.verlauf.front(), "Update-Verlauf")?;
+    assert_eq!((a.art, a.anlass, a.start), (art, Anlass::Hintergrund, t));
+    assert_eq!(a.erfolg, Some(true));
+    Ok(())
+}
+
+#[test]
+fn automatische_installation_bleibt_am_handelsmorgen_aus() -> Result<(), String> {
+    fn zeit(m: u8, s: u8) -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 5)?, 6, m, s)
+    }
+
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let d = automatik(&wurzel, echo_starter());
+    d.sperre().zeitplan.an = true;
+    assert!(d.schritt(some(zeit(9, 58), "Start")?).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, || zeit(9, 58))?;
+    assert!(daten.join("update_angebot.txt").exists());
+    assert!(d.schritt(some(zeit(9, 59), "Angebot")?).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, || zeit(19, 58))?;
+    assert!(d.schritt(some(zeit(19, 59), "Vor dem Vorlauf")?).is_none());
+    assert!(d.sperre().warteschlange.is_empty());
+    assert!(!daten.join("update_versuch.txt").exists());
+    // Eine ausdrückliche Bestätigung von Hand bleibt möglich.
+    assert!(bestaetige_update(&d)?.contains("m=update#update"));
+    let z = d.sperre();
+    let auftrag = some(z.warteschlange.front(), "Bestätigte Installation")?;
+    assert_eq!((auftrag.art, auftrag.anlass), (Art::Update, Anlass::Hand));
+    Ok(())
+}
+
+#[test]
+fn automatische_installation_wartet_bis_nach_dem_letzten_boersenschluss() -> Result<(), String> {
+    use depot_dienst::zeitplan::{Abruf, AbrufAusgang, Erledigt, Zeitplan};
+    use depot_kern::Boerse;
+
+    fn zeit(h: u8, m: u8, s: u8) -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 5)?, h, m, s)
+    }
+
+    let tag = some(Datum::neu(2026, 11, 5), "Handelstag")?;
+    assert!(Boerse::Xetra.handelstag(tag) && Boerse::Nyse.handelstag(tag));
+    assert_eq!(Boerse::Xetra.schluss(tag), zeit(17, 35, 0));
+    assert_eq!(Boerse::Nyse.schluss(tag), zeit(22, 0, 0));
+
+    // Der Dienst liest den eingeschalteten Plan samt abgeschlossenen Morgenaufträgen.
+    // Weder anstehende Abrufe noch ein ausgelassener Papiertag dürfen das Update sperren.
+    let plan = Zeitplan {
+        an: true,
+        ..Zeitplan::default()
+    };
+    let abruf = Abruf {
+        anker: some(zeit(7, 30, 0), "Kursabruf")?,
+        versuche: 1,
+        abbruch_wiederholt: false,
+        ausgang: AbrufAusgang::Ok,
+    };
+    let erledigt = Erledigt {
+        termine: Some(tag),
+        kurse: Some(tag),
+        kurse_nyse: Some(tag),
+        papier: Some(tag),
+        xetra_abruf: Some(abruf),
+        nyse_abruf: Some(Abruf {
+            anker: some(zeit(7, 35, 0), "Zweiter Kursabruf")?,
+            ..abruf
+        }),
+    };
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    for (datei, inhalt) in [
+        ("zeitplan.txt", plan.als_text()),
+        ("dienst_erledigt.txt", erledigt.als_text()),
+        (
+            "update_angebot.txt",
+            format!("update-angebot-v1;{UPDATE_ALT};{UPDATE_SHA};{UPDATE_LOCK}\nTestpaket\n"),
+        ),
+        (
+            "update_abhaengigkeiten.txt",
+            format!("update-lock-v1;{UPDATE_SHA};{UPDATE_LOCK}\n"),
+        ),
+    ] {
+        fs::write(daten.join(datei), inhalt).map_err(|e| e.to_string())?;
+    }
+    let d = automatik(&wurzel, echo_starter());
+    assert_eq!(d.sperre().zeitplan, plan);
+    assert_eq!(d.sperre().erledigt, erledigt);
+    let wartet = |t| -> Result<(), String> {
+        assert!(d.schritt(some(t, "Handelszeit")?).is_none());
+        let z = d.sperre();
+        assert!(z.warteschlange.is_empty() && z.laufend.is_none());
+        assert!(z.auftrag_stand(Art::Gemini).is_none());
+        assert!(!daten.join("update_versuch.txt").exists());
+        Ok(())
+    };
+    assert!(d.schritt(mittag()?).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, || zeit(12, 0, 0))?;
+    wartet(zeit(12, 0, 1))?;
+    wartet(zeit(12, 9, 59))?;
+    hintergrundlauf(&d, Art::UpdatePruefen, || zeit(12, 10, 0))?;
+    wartet(zeit(12, 10, 1))?;
+    hintergrundlauf(&d, Art::UpdatePruefen, || zeit(21, 59, 58))?;
+    wartet(zeit(21, 59, 59))?;
+    wartet(zeit(22, 0, 0))?;
+    hintergrundlauf(&d, Art::Update, || zeit(22, 0, 1))?;
+    let frist = some(
+        Datum::neu(2026, 11, 6).and_then(|d| Zeitpunkt::frankfurt(d, 6, 50, 0)),
+        "Frist am Folgetag",
+    )?;
+    let protokoll = some(d.sperre().verlauf.front(), "Update")?
+        .protokoll
+        .join(" ");
+    assert!(
+        protokoll.contains(&frist.sekunden().to_string()),
+        "{protokoll}"
+    );
+    assert_eq!(
+        fs::read_to_string(daten.join("update_versuch.txt"))
+            .map_err(|e| e.to_string())?
+            .trim(),
+        UPDATE_SHA
+    );
+    Ok(())
+}
+
+#[test]
+fn zeitplan_waehrend_der_installation_nur_ausschaltbar() -> Result<(), String> {
+    use depot_dienst::werkbank::ZeitplanAbgelehnt;
+    use depot_dienst::zeitplan::Zeitplan;
+    fn sonntag() -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 8)?, 23, 0, 0)
+    }
+
+    let d = automatik(&ordner()?, echo_starter());
+    let plan = Zeitplan {
+        an: true,
+        ..Zeitplan::default()
+    };
+    d.sperre().zeitplan = plan;
+    let t = some(sonntag(), "Sonntagabend")?;
+    assert!(d.schritt(t).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, sonntag)?;
+    let (nr, kind) = some(d.schritt(t), "Installation")?;
+    let aus = Zeitplan { an: false, ..plan };
+    d.setze_zeitplan(aus).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(d.setze_zeitplan(plan), Err(ZeitplanAbgelehnt::UpdateLaeuft));
+    assert_eq!(d.sperre().zeitplan, aus);
+    d.verfolge(nr, kind, sonntag);
+    let frist = some(
+        Datum::neu(2026, 11, 9).and_then(|d| Zeitpunkt::frankfurt(d, 6, 50, 0)),
+        "Frist am Montag",
+    )?;
+    let z = d.sperre();
+    let a = some(z.verlauf.front(), "Update")?;
+    assert_eq!(
+        (a.art, a.anlass, a.erfolg),
+        (Art::Update, Anlass::Hintergrund, Some(true))
+    );
+    assert!(
+        a.protokoll
+            .join(" ")
+            .contains(&frist.sekunden().to_string())
+    );
+    Ok(())
+}
+
+#[test]
+fn vertagte_installation_bleibt_nach_neustart_und_neuer_suche_moeglich() -> Result<(), String> {
+    use depot_dienst::werkbank::ZeitplanAbgelehnt;
+    use depot_dienst::zeitplan::Zeitplan;
+    fn sonntag() -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 8)?, 23, 59, 59)
+    }
+    fn montag(s: u8) -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 9)?, 6, 50, s)
+    }
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let plan = Zeitplan {
+        an: true,
+        ..Zeitplan::default()
+    };
+    fs::write(daten.join("zeitplan.txt"), plan.als_text()).map_err(|e| e.to_string())?;
+    let d = automatik(&wurzel, update_mit_code(14));
+    let start = some(sonntag(), "Start")?;
+    assert!(d.schritt(start).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, sonntag)?;
+    let (nr, kind) = some(d.schritt(start), "Installation")?;
+    assert!(daten.join("update_versuch.txt").exists());
+    let frueher = Zeitplan {
+        termine: (7, 0),
+        ..plan
+    };
+    assert_eq!(
+        d.setze_zeitplan(frueher),
+        Err(ZeitplanAbgelehnt::UpdateLaeuft)
+    );
+    d.verfolge(nr, kind, || montag(0));
+    assert_eq!(
+        some(d.sperre().verlauf.front(), "Vertagung")?.ende,
+        montag(0)
+    );
+    assert!(!d.neustart_bereit());
+    assert!(!daten.join("update_versuch.txt").exists());
+    assert!(!rueckfall::offen_pfad(&wurzel).exists());
+    assert!(daten.join("update_angebot.txt").exists());
+    let html = get_um(&d, "/teil/update", some(montag(0), "Frist")?);
+    assert!(
+        html.contains("Update vertagt") && !html.contains("Update fehlgeschlagen"),
+        "{html}"
+    );
+    d.setze_zeitplan(frueher).map_err(|e| format!("{e:?}"))?;
+    drop(d);
+    let neu = automatik(&wurzel, echo_starter());
+    let t = some(montag(1), "Handelsfenster")?;
+    assert!(get_um(&neu, "/teil/update", t).contains("Update vertagt"));
+    assert!(neu.schritt(t).is_none());
+    hintergrundlauf(&neu, Art::UpdatePruefen, || montag(1))?;
+    assert!(neu.schritt(t).is_none());
+    assert!(!daten.join("update_versuch.txt").exists());
+    // Ausschalten bleibt möglich. Erst die frische Suche erlaubt denselben Stand.
+    neu.setze_zeitplan(Zeitplan {
+        an: false,
+        ..frueher
+    })
+    .map_err(|e| format!("{e:?}"))?;
+    let (nr, kind) = some(neu.schritt(t), "neuer Versuch")?;
+    assert_eq!(
+        some(neu.sperre().laufend.as_ref(), "Installation")?.art,
+        Art::Update
+    );
+    assert_eq!(
+        neu.setze_zeitplan(frueher),
+        Err(ZeitplanAbgelehnt::UpdateLaeuft)
+    );
+    assert!(!neu.sperre().zeitplan.an);
+    neu.verfolge(nr, kind, || montag(1));
+    Ok(())
+}
+
+#[test]
+fn unklarer_echtauftrag_stoppt_nur_die_automatische_installation() -> Result<(), String> {
+    fn samstag(m: u8) -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 11, 7)?, 12, m, 0)
+    }
+    let wurzel = ordner()?;
+    let daten = wurzel.join("daten");
+    let echt = daten.join("echt");
+    fs::create_dir(&echt).map_err(|e| e.to_string())?;
+    fs::write(echt.join("umgebung.txt"), "echt\nU12345\n").map_err(|e| e.to_string())?;
+    // Ein unvollständiges Testjournal kann keinen Abschluss nachweisen.
+    let journal = echt.join("journal.txt");
+    fs::write(&journal, "unvollständig").map_err(|e| e.to_string())?;
+    let d = automatik(&wurzel, echo_starter());
+    d.sperre().zeitplan.an = true;
+    let zeit = |m| some(samstag(m), "Prüfzeit");
+    assert!(d.schritt(zeit(0)?).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, || samstag(0))?;
+    assert!(d.schritt(zeit(1)?).is_none());
+    let hinweis = get_um(&d, "/teil/update", zeit(1)?);
+    assert!(
+        hinweis.contains("Ein Echtgeldauftrag ist noch offen"),
+        "{hinweis}"
+    );
+    assert!(!daten.join("update_versuch.txt").exists());
+    let leer = depot_journal::inhalt_fuer(&[]);
+    let vermerk = some(depot_journal::vermerk_fuer(&leer, 0), "Vermerk")?;
+    fs::write(&journal, leer).map_err(|e| e.to_string())?;
+    fs::write(journal.with_extension("vermerk"), vermerk).map_err(|e| e.to_string())?;
+    assert!(d.schritt(zeit(9)?).is_none());
+    hintergrundlauf(&d, Art::UpdatePruefen, || samstag(10))?;
+    hintergrundlauf(&d, Art::Update, || samstag(11))?;
+    Ok(())
+}
+
+#[test]
+fn automatische_installation_wiederholt_fehler_auch_nach_neustart_nicht() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let standard = echo_starter();
+    let d = automatik(
+        &wurzel,
+        Box::new(move |art, pfad| {
+            if art == Art::Update {
+                Command::new(pfad.join("fehlt"))
+            } else {
+                standard(art, pfad)
+            }
+        }),
+    );
+    let t = mittag()?;
+    assert!(d.schritt(t).is_none());
+    assert_eq!(lauf_ab(&d, t)?, Art::UpdatePruefen);
+    assert!(d.schritt(t).is_none());
+    assert!(
+        get(&d, "/teil/update")?.contains("keinen weiteren automatischen Installationsversuch")
+    );
+    assert!(get(&d, "/teil/update")?.contains("data-stand=\"fehler\""));
+    assert!(d.schritt(t).is_none());
+    let neu = automatik(&wurzel, echo_starter());
+    assert!(neu.schritt(t).is_none());
+    assert!(neu.schritt(t).is_none());
+    assert_eq!(lauf_ab(&neu, nach_minuten(10)?)?, Art::UpdatePruefen);
+    assert!(neu.schritt(nach_minuten(10)?).is_none());
+    let neuer = "d".repeat(40);
+    fs::write(
+        wurzel.join("daten/update_angebot.txt"),
+        format!("update-angebot-v1;{UPDATE_ALT};{neuer};-\nNeue Fassung\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    assert_eq!(lauf_ab(&neu, nach_minuten(20)?)?, Art::UpdatePruefen);
+    assert_eq!(lauf_ab(&neu, nach_minuten(20)?)?, Art::Update);
+    Ok(())
+}
+
+#[test]
+fn automatische_installation_verwirft_falsche_basis_rueckfall_und_unlesbare_vermerke()
+-> Result<(), String> {
+    for datei in [
+        "update_angebot.txt",
+        "update_abgelehnt.txt",
+        "update_versuch.txt",
+    ] {
+        let wurzel = ordner()?;
+        let text = match datei {
+            "update_angebot.txt" => format!(
+                "update-angebot-v1;{};{UPDATE_SHA};-\nTest\n",
+                "d".repeat(40)
+            ),
+            "update_abgelehnt.txt" => format!("{UPDATE_SHA}\n"),
+            _ => "unvollständig".into(),
+        };
+        fs::write(wurzel.join("daten").join(datei), text).map_err(|e| e.to_string())?;
+        let d = automatik(&wurzel, echo_starter());
+        let t = mittag()?;
+        assert!(d.schritt(t).is_none());
+        assert_eq!(lauf_ab(&d, t)?, Art::UpdatePruefen);
+        assert!(d.schritt(t).is_none(), "{datei}");
+    }
     Ok(())
 }
 
@@ -363,10 +815,7 @@ fn automatische_updatesuche_haelt_ein_angebot_bei_ausfall_sichtbar() -> Result<(
         c.args(["-c", "echo 'FEHLER: Netzwerk nicht erreichbar'; exit 1"]);
         c
     });
-    let d = Arc::new(
-        Dienst::neu(wurzel, TOKEN.into(), starter, leeres_lagebild())
-            .mit_automatischer_updatesuche(),
-    );
+    let d = automatik(&wurzel, starter);
     let t = mittag()?;
     assert!(d.schritt(t).is_none());
     let (nr, kind) = some(d.schritt(t), "Automatische Suche")?;
@@ -473,7 +922,11 @@ fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> 
     assert!(html.contains("Text kopieren") && html.contains("foo-59 1.2.3"));
     assert!(html.contains("action=\"/update-freigabe\""));
     assert!(!html.contains("<dt>Ja") && !html.contains("<dt>Nein"));
-    assert!(html.contains("Die Installation bestätigst du danach separat."));
+    assert!(
+        html.contains(
+            "Nach deiner Freigabe kann der Dienst diese Version automatisch installieren"
+        )
+    );
     assert!(html.contains(">Softwarepakete prüfen und freigeben</button>"));
     assert!(get(&d, "/teil/kopf")?.contains("Update-Freigabe wartet auf deine Entscheidung."));
     assert!(!html.contains("Update installieren"));
@@ -532,35 +985,40 @@ fn lock_freigabe_bleibt_ueber_neustart_offen_und_bindet_commit_und_abdruck() -> 
     Ok(())
 }
 
+fn update_mit_code(code: i32) -> Starter {
+    let standard = echo_starter();
+    Box::new(move |art, wurzel| {
+        if art != Art::Update {
+            return standard(art, wurzel);
+        }
+        #[cfg(windows)]
+        let mut c = Command::new("cmd");
+        #[cfg(windows)]
+        c.args([
+            "/C",
+            &format!("echo [Update] Testlauf& exit /b {code}& rem"),
+        ]);
+        #[cfg(not(windows))]
+        let mut c = Command::new("sh");
+        #[cfg(not(windows))]
+        c.args(["-c", &format!("printf '[Update] Testlauf\\n'; exit {code}")]);
+        c
+    })
+}
+
 #[test]
 fn neutrale_updateabschluesse_bleiben_im_verlauf_lesbar() -> Result<(), String> {
     let t = mittag()?;
     for (code, klasse, titel) in [
         (10, "offen", "Freigabe abgelaufen"),
         (13, "leise", "Freigabe fehlt noch"),
+        (14, "leise", "Update vertagt"),
         (11, "leise", "Update abgelehnt"),
         (12, "offen", "Update-Stand geändert"),
         (1, "halt", "Update fehlgeschlagen"),
     ] {
         let wurzel = ordner()?;
-        let standard = echo_starter();
-        let starter: Starter = Box::new(move |art, wurzel| {
-            if art != Art::Update {
-                return standard(art, wurzel);
-            }
-            #[cfg(windows)]
-            let mut c = Command::new("cmd");
-            #[cfg(windows)]
-            c.args([
-                "/C",
-                &format!("echo [Update] Testlauf& exit /b {code}& rem"),
-            ]);
-            #[cfg(not(windows))]
-            let mut c = Command::new("sh");
-            #[cfg(not(windows))]
-            c.args(["-c", &format!("printf '[Update] Testlauf\\n'; exit {code}")]);
-            c
-        });
+        let starter = update_mit_code(code);
         let d = Arc::new(Dienst::neu(
             wurzel.clone(),
             TOKEN.into(),
@@ -721,6 +1179,12 @@ fn knoepfe_auf_der_einrichtung_und_marke_des_starts() -> Result<(), String> {
     let seite = get(&d, "/einrichtung")?;
     let (vor_quellen, _) = some(seite.split_once("id=\"quellen\""), "Datenquellen")?;
     assert!(vor_quellen.contains("id=\"update\""));
+    assert!(seite.contains("ohne Browser- oder Konsolenfenster"));
+    assert!(seite.contains("Linksklick auf das Symbol neben der Uhr öffnet die Schaltwarte"));
+    assert!(seite.contains("Einstellungen → Mit Windows starten"));
+    assert!(seite.contains("„Startprotokoll“ und „Kontrolliert beenden“"));
+    assert!(seite.contains("Startprotokoll (daten/start.log) über das Symbol neben der Uhr"));
+    assert!(!seite.contains("schwarze Fenster"));
     assert!(seite.contains("name=\"art\" value=\"update_pruefen\""));
     assert!(!seite.contains("/bestaetigen?art=update"));
     let marke = format!("data-start=\"{}\"", d.start);
@@ -1192,7 +1656,9 @@ fn update_frist_zeigt_betroffene_commits_und_abhilfe() -> Result<(), String> {
     let html = get(&d, "/teil/update")?;
     assert!(html.contains("Der Start der neuen Version konnte nicht bestätigt werden."));
     assert!(html.contains("Offenes Update: aaaaaaa → bbbbbbb."));
-    assert!(html.contains("starte DepotSchlopf.cmd einmal neu"));
+    assert!(html.contains("Rechtsklick auf das Symbol neben der Uhr"));
+    assert!(html.contains("Startprotokoll (daten/start.log)"));
+    assert!(html.contains("Fehlt das Symbol auch im Überlauf, starte DepotSchlopf.cmd erneut"));
     Ok(())
 }
 
@@ -1245,7 +1711,7 @@ fn fremde_update_markierung_verlangt_eine_pruefung_von_hand() -> Result<(), Stri
     fs::write(rueckfall::offen_pfad(&wurzel), "unlesbarer Stand").map_err(|e| e.to_string())?;
     let html = get(&d, "/teil/live")?;
     assert!(html.contains("Prüfe die Update-Markierung von Hand."));
-    assert!(!html.contains("starte DepotSchlopf.cmd einmal neu"));
+    assert!(!html.contains("DepotSchlopf.cmd"));
     Ok(())
 }
 
@@ -1865,7 +2331,7 @@ function browser({auftrag=null,EventSource,erststand=null,takt=false,parts=0,res
         nodeName:'#text',nodeType:3,nodeValue:html,nextSibling:null
       }};}};
     },
-    activeElement:null,body:{hasAttribute:()=>takt,toggleAttribute(k,v){this[k]=v;}},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
+    activeElement:null,body:{hasAttribute(k){return k==='data-takt'?takt:!!this[k];},toggleAttribute(k,v){this[k]=v;}},addEventListener:(n,f)=>docEvents[n]=f,getElementById:id=>{
     if(id==='update-hinweis')return hinweis;
     if(sprung && id===sprung.id)return sprung.ziel;
     if(sprung && id==='betriebsleiste')return sprung.leiste;
@@ -2023,6 +2489,75 @@ function kanalpaar(response,url='/teil/live') {
     u==='/teil/takt'?reply(health()+'<i data-version="1-1-1"></i>'):response()});
   return {b,quellen};
 }
+test('Papierdepot bestätigt erst den gemeldeten Stand und erholt sich beim gleichen Takt',async()=>{
+  const url='/teil/depot?zeitraum=1m';
+  const html=n=>'<span hidden data-depot-stand="'+n+'"></span>';
+  let kanal,antwort='';
+  class Quelle { constructor(){kanal=this;} close(){} }
+  const b=browser({href:'http://127.0.0.1:47410/papier/depot',EventSource:Quelle,erststand:'1-1-1',
+    takt:true,parts:1,urls:[url],response:()=>reply(antwort)});
+  const feld=b.elements[0];
+  feld.querySelector=s=>{
+    const stand=/data-depot-stand="(\d+)"/.exec(feld.html)?.[1];
+    return s==='[data-depot-stand]' && stand?{dataset:{depotStand:stand}}:null;
+  };
+  async function melden(n,betrieb=1){
+    kanal.onmessage({data:health()+'<i data-version="1-1-'+betrieb+'" data-depot="'+n+'"></i>'});
+    await b.advance(1000);
+  }
+  feld.innerHTML=html(1);
+  await melden(1);
+  assert.equal(b.requests.length,0);
+  const ablesung=feld.dataset.ablesung;
+  await melden(2,2);
+  assert.equal(b.requests[0].url,url+'&stand=1');
+  assert.equal(feld.innerHTML,html(1));
+  assert.equal(feld.dataset.ablesung,ablesung);
+  assert.equal(feld.dataset.lesepause,'');
+  assert.equal(b.document.body['data-ungeklaert'],false);
+  antwort=html(2);
+  await melden(2,2);
+  assert.equal(feld.innerHTML,html(2));
+  assert.equal(feld.dataset.lesepause,undefined);
+  assert.notEqual(feld.dataset.ablesung,ablesung);
+  await melden(2,2);
+  assert.equal(b.requests.length,2);
+  // Die Depotversion kann wechseln, während die übrige Anzeige unverändert bleibt.
+  await melden('',2);
+  assert.equal(feld.dataset.lesepause,'');
+  assert.equal(b.requests.length,2);
+  antwort=html(3);
+  await melden(3,2);
+  assert.equal(feld.innerHTML,html(3));
+  assert.equal(feld.dataset.lesepause,undefined);
+  antwort=html(4);
+  await melden(4,2);
+  assert.equal(feld.innerHTML,html(4));
+  await melden(5,2);
+  assert.equal(feld.dataset.lesepause,'');
+  assert.equal(feld.innerHTML,html(4));
+  antwort=html(99)+html(5);
+  await melden(5,2);
+  assert.equal(feld.dataset.lesepause,'');
+  assert.equal(feld.innerHTML,html(4));
+  antwort=html(5);
+  await melden(5,2);
+  assert.equal(feld.innerHTML,html(5));
+  assert.equal(feld.dataset.lesepause,undefined);
+});
+test('Papierdepot ohne bestätigten Erststand liest bereits beim ersten Ereignis nach',async()=>{
+  let kanal;
+  class Quelle { constructor(){kanal=this;} close(){} }
+  const html='<span hidden data-depot-stand="7"></span>';
+  const b=browser({href:'http://127.0.0.1:47410/papier/depot',EventSource:Quelle,erststand:'1-1-1',
+    takt:true,parts:1,urls:['/teil/depot?zeitraum=1m'],response:()=>reply(html)});
+  assert.equal(b.elements[0].dataset.ablesung,undefined);
+  assert.equal(b.elements[0].dataset.lesepause,'');
+  kanal.onmessage({data:health()+'<i data-version="1-1-1" data-depot="7"></i>'});
+  await b.advance(0);
+  assert.equal(b.elements[0].innerHTML,html);
+  assert.equal(b.elements[0].dataset.lesepause,undefined);
+});
 test('TENTAKEL wechselt per Ereignis ohne Panelabruf und behält die offene Klappe',async()=>{
   const {b,quellen}=kanalpaar(()=>reply(health()),'/teil/statuspanel?profil=papier');
   await b.advance(0);
@@ -2818,6 +3353,31 @@ test('Lagezeile übernimmt nur den übereinstimmenden Aufgabenstand und erholt s
   await b.advance(10000);
   assert.equal(pruefungen,5,'Kein erneutes Durchsuchen der Seite im Leerlauf');
 });
+test('Otter und Lagezeile wechseln gemeinsam, auch wenn nur die Aufgabenliste nachzieht',async()=>{
+  const tafel={dataset:{aufgabenbild:'1',faellig:'0'},querySelectorAll:()=>[]};
+  const liste={dataset:{aufgabenbild:'2'}},link={dataset:{}},feld={dataset:{}};
+  const otter={closest:()=>feld,nextElementSibling:{}};
+  let abrufe=0;
+  const b=browser({takt:true,parts:2,known:null,tafel,urls:['/teil/aufgabenliste','/teil/kopf'],
+    response:u=>u==='/teil/takt'?reply(health()+'<i data-version="1-1-1"></i>'):
+      u==='/teil/kopf'?reply('<span data-figuren data-otter="ruht" data-otter-satz="Keine Entscheidung offen."></span>'):
+      reply('<a id="aufgaben-alle">Aufgaben</a>'+(++abrufe))});
+  b.figuren.querySelector=s=>s==='[data-tier="otter"]'?otter:null;
+  const suche=b.document.querySelector;
+  b.document.querySelector=s=>s==='.lagezeile a[href="/aufgaben"]'?link:suche(s);
+  b.document.querySelectorAll=s=>s==='[data-aufgabenbild]'?[tafel,liste]:[];
+  await b.advance(0);
+  assert.equal(link.dataset.aufgabenstatus,'lesen');
+  assert.equal(otter.textContent,'Wird geprüft');
+  assert.equal(b.otter.textContent,'Der Aufgabenstand wird geprüft.');
+  liste.dataset.aufgabenbild='1';
+  await b.advance(2000);
+  assert.equal(link.dataset.aufgabenstatus,'frei');
+  assert.equal(otter.textContent,'Ruht');
+  assert.equal(b.otter.textContent,'Keine Entscheidung offen.');
+  assert.equal(b.requests.filter(r=>r.url==='/teil/kopf').length,1);
+  assert.equal(abrufe,2);
+});
 test('Gemischte Aufgaben laden nur die betroffenen Teilansichten nach',async()=>{
   const tafel={dataset:{aufgabenbild:'1',faellig:'0'},querySelectorAll:()=>[]};
   const b=browser({takt:true,parts:2,known:null,tafel,urls:['/teil/aufgabenliste','/teil/journal'],
@@ -2892,7 +3452,9 @@ test('neuer Dienst in Probe wird erst nach Bestätigung geladen',async()=>{
   assert.equal(b.banner.hasAttribute('data-update-wartet'),true);
   await b.advance(2000);
   assert.equal(b.banner.hasAttribute('data-update-wartet'),false);
-  assert.match(b.banner.textContent,/starte DepotSchlopf.cmd erneut/);
+  assert.match(b.banner.textContent,/Rechtsklick auf das Symbol neben der Uhr/);
+  assert.ok(b.banner.textContent.includes('Startprotokoll (daten/start.log)'));
+  assert.ok(b.banner.textContent.includes('Fehlt das Symbol auch im Überlauf, starte DepotSchlopf.cmd erneut'));
   assert.equal(b.herz.attribute['aria-label'],'Neustart noch nicht bestätigt');
   assert.deepEqual(b.navigations,[]);
   bereit=true;await b.advance(4000);assert.deepEqual(b.navigations,['/einrichtung#update']);
@@ -2905,7 +3467,8 @@ test('Abbruch beim bestätigten Update bleibt bis zur Frist neutral',async()=>{
   assert.match(b.banner.textContent,/nichts tun/);
   await b.advance(121000);
   assert.equal(b.banner.hasAttribute('data-update-wartet'),false);
-  assert.match(b.banner.textContent,/starte DepotSchlopf.cmd erneut/);
+  assert.ok(b.banner.textContent.includes('Startprotokoll (daten/start.log)'));
+  assert.ok(b.banner.textContent.includes('Fehlt das Symbol auch im Überlauf, starte DepotSchlopf.cmd erneut'));
   offline=false;await b.advance(5000);
   assert.deepEqual(b.navigations,['/einrichtung#update']);
 });
@@ -2917,6 +3480,8 @@ test('Nach einem beendeten Update bleibt ein späterer Abbruch eine normale Stö
   offline=true;await b.advance(2000);
   assert.equal(b.banner.hasAttribute('data-update-wartet'),false);
   assert.match(b.banner.textContent,/Verbindung zu DepotSchlopf unterbrochen/);
+  assert.ok(b.banner.textContent.includes('Startprotokoll (daten/start.log) über das Symbol neben der Uhr'));
+  assert.ok(!b.banner.textContent.includes('DepotSchlopf.cmd'));
 });
 test('Verbindungsabbruch während einer Updatesuche zeigt keine Update-Wartezeit',async()=>{
   const b=browser({
@@ -3129,13 +3694,14 @@ test('Zuletzt gültige Werte nur bei Lücken und einmal je Bereich suchen',()=>{
   assert.equal(werte[0].nextElementSibling.dataset.fruehererWert,'10:00');
 });
 test('Mehrere gleichzeitige Kopfänderungen werden gemeinsam gezeichnet',async()=>{
-  let zahl=0;
-  const ctx={kopfaussagen:()=>zahl++,pausiert:false,neuladen:false};
-  vm.runInNewContext(ausschnittVon('var kopfGeplant = false;', '  kopfaussagen();\n  var marke'),ctx);
+  const folge=[];
+  const ctx={kopfGeplant:false,aufgabenAktualisieren:()=>folge.push('Aufgaben'),
+    kopfaussagen:()=>folge.push('Kopf'),pausiert:false,neuladen:false};
+  vm.runInNewContext(ausschnittVon('function kopfVormerken()', '  if (!kopfGeplant)'),ctx);
   ctx.kopfVormerken();ctx.kopfVormerken();await Promise.resolve();
-  assert.equal(zahl,1);
+  assert.deepEqual(folge,['Aufgaben','Kopf']);
   ctx.kopfVormerken();ctx.pausiert=true;await Promise.resolve();
-  assert.equal(zahl,1);
+  assert.deepEqual(folge,['Aufgaben','Kopf']);
 });
 test('Gleiche Teilbäume brauchen keinen Schlüsselvergleich',()=>{
   const umgebung={};
@@ -3343,7 +3909,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     <section id="not-halt"><form data-pilz><button type="submit"><span>${tastzeichen}</span>NOT-HALT</button><small>Beide Bereiche</small><output></output></form></section>
     <div class="instrumente" data-teil="/teil/instrumente?profil=papier"><i hidden data-start="probe"></i><details class="vumeter" id="weltvergleich"><summary><svg viewBox="0 0 200 200"><path class="nadel" d="M10 10L50 90"/></svg><b>3,00 €</b></summary></details><div class="zaehlwerk"><dl><div><dt>Gebühren</dt><dd><b>12,00 €</b></dd></div></dl></div></div>
     </div><nav><a href='#ende'>Einrichtung</a></nav></header>
-    <aside class="lagezeile" data-teil="/teil/lage?seite=papier"><a class="lage-papier" href="/papier/depot"><span>Depotwert</span><strong>120,00 €</strong><small>Heute</small></a><p><span>Papiergeld seit Start −145,42 € · Echtgeld seit Start 0,00 €</span><a href="/aufgaben">Für dich ist nichts offen</a></p></aside>
+    <aside class="lagezeile" data-teil="/teil/lage?seite=beide"><a class="lage-papier" href="/papier/depot"><span>Depotwert</span><strong>120,00 €</strong><small>Heute</small></a><p><span>Papiergeld seit Start −145,42 € · Echtgeld seit Start 0,00 €</span><a href="/aufgaben">Für dich ist nichts offen</a></p></aside>
     <div id="hauptseite" data-teil="/teil/gemeinsam"><i hidden data-start="probe"></i><div class="uebersicht"><div class="betriebszeile">Aktuell</div><section id="offene-aufgaben">Aufgaben</section></div></div>
     <div class="aufgabenliste"><div data-teil="/teil/aufgabenliste"><h3 id="aufgaben-alle">Deine Aufgaben</h3><div data-aufgabenbild="1" class="aufgabenbefund"><p class="erledigt">Alles erledigt</p></div></div><p class="lesefehler">Verbindung wird geprüft</p></div>
     <div data-teil="/teil/echt-gateway"><i hidden data-start="probe"></i><button id="konto">Echtkonto prüfen</button></div>
@@ -3408,10 +3974,13 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       }
       hinweis.textContent=vorher;
       const y=()=>document.querySelector('.betriebszeile').getBoundingClientRect().top;
-      for(const breite of [320,390,576,610,660,740,800,1024,1440]){
+      for(const breite of [320,390,480,576,610,660,740,800,1024,1440]){
         lage.style.width=breite+'px';
         link.textContent=original;
         const start=y();
+        hinweis.textContent='Papiergeld seit Start noch offen · Echtgeld seit Start noch offen';
+        if(Math.abs(y()-start)>1){document.title='Bilanz springt bei '+breite+' px';return false;}
+        hinweis.textContent=vorher;
         for(const text of ['Daten werden aktualisiert','Offene Aufgaben ansehen','Aufgaben unvollständig · prüfen','1 Aufgabe für dich','12 Aufgaben für dich',original]){
           link.textContent=text;
           if(Math.abs(y()-start)>1 || p.scrollWidth>p.clientWidth+1 ||
@@ -3522,6 +4091,64 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       }
       return true;
     }
+    ${ausschnittVon('function passt(alt, neu)', 'function lesemarke(')}
+    function monatswerteStabil(feld){
+      const zahl=gross=>'<b data-walzen="Mehrwert"><span><span>'+(gross?'−<i>1</i>.</span><span>':'')+
+        '<i>0</i><i>1</i><i>2</i>,<i>3</i><i>4</i> €</span></span></b>';
+      const monat=(luecke,gross,zeit)=>'<div class="instrumente" style="--rand:0px;--teilbreite:25%">'+
+        '<details class="vumeter"><summary>Vergleich</summary></details><div class="zaehlwerk">'+
+        '<small class="monatskopf"><span>Monat · '+zeit+'</span></small><dl>'+
+        ['KI gebucht','Ordergebühren','KI-Budget','Reserviert','Mehrwert','KI je Beschluss'].map(name=>
+          '<div><dt>'+name+'</dt><dd>'+(name!=='Mehrwert'?zahl(false):luecke?'<b>OFFEN</b>':
+            zahl(gross)+'<small class="messdatum">Stand 17.12.2026</small>')+'</dd></div>').join('')+
+        '</dl><div class="monatsinfo">'+(luecke?'<strong>KI-Budget ausgeschöpft</strong>':'')+
+        '<div class="monatshinweise" tabindex="0">'+(luecke?'<small>Reserviert · Kein offener KI-Betrag aus diesem Monat.</small>'.repeat(6):'')+
+        '<small>13 abgeschlossene Beschlüsse</small></div></div></div></div><button>Weiter</button>';
+      feld.dataset.ablesung='27.12.2026, 12:34:56';
+      feld.innerHTML=monat(false,false,'12/2026');
+      const messen=()=>feld.lastElementChild.getBoundingClientRect().top;
+      const start=messen();
+      for(const [luecke,gross] of [[true,false],[true,false],[false,true],[false,false]]){
+        teilErneuern(feld,monat(luecke,gross,'12/2026'));
+        const datum=feld.querySelector('dd .messdatum'),hinweise=feld.querySelector('.monatshinweise');
+        if(Math.abs(messen()-start)>1 || feld.querySelectorAll('dd .messdatum').length!==1 ||
+          datum.textContent!=='Stand 17.12.2026'+(luecke?' · Gelesen 27.12.2026, 12:34:56':'') ||
+          datum.getBoundingClientRect().top<datum.parentElement.getBoundingClientRect().bottom-1 ||
+          Array.from(feld.querySelectorAll('[data-walzen]>span')).some(e=>e.scrollWidth>e.clientWidth+1)){
+          document.title='Walzen oder Datum bei '+feld.style.width;return false;
+        }
+        hinweise.scrollTop=hinweise.scrollHeight;
+        if(hinweise.scrollTop+hinweise.clientHeight<hinweise.scrollHeight-1){
+          document.title='Monatshinweise nicht erreichbar';return false;
+        }
+      }
+      teilErneuern(feld,monat(true,false,'01/2027'));
+      if(feld.querySelector('dd .messdatum')){document.title='Wert aus dem Vormonat';return false;}
+      return true;
+    }
+    function depotwerteStabil(feld){
+      const depot=ok=>'<div class="uebersicht"><section id="blick-echt" class="depotblick echt">'+
+        '<div class="messwerte"><div><p class="quelle">Handelsbudget ohne Reserve'+
+        (ok?'<br><small>Echtjournal · kein offener Auftrag</small>':'')+'</p><dl class="depotwerte">'+
+        ['Depotwert','Bargeld','Gewinn/Verlust seit Start'].map((name,i)=>'<div><dt>'+name+'</dt><dd>'+
+          (ok?['1.000,00 €','987,65 €','−12,35 € (−1,23 %)'][i]:'OFFEN')+'</dd></div>').join('')+
+        (ok?'<div><dt>Ergebnis am 27.12.2026</dt><dd>−123,45 €</dd></div>':'')+
+        '</dl><p class="leise">'+(ok?'Nur Bargeld · kein Kurs erforderlich':'Depotstand nicht verfügbar')+
+        '</p><p class="letzter-auftrag">Letzter Auftrag</p></div></div></section></div>';
+      feld.dataset.ablesung='27.12.2026, 12:34:56';
+      feld.innerHTML=depot(true);
+      const messen=()=>feld.querySelector('.letzter-auftrag').getBoundingClientRect().top;
+      const start=messen();
+      for(const ok of [false,false,true]){
+        teilErneuern(feld,depot(ok));
+        const daten=feld.querySelectorAll('.depotwerte .messdatum');
+        if(Math.abs(messen()-start)>1 || daten.length!==(ok?0:3) ||
+           Array.from(daten).some(d=>d.getBoundingClientRect().top<d.parentElement.getBoundingClientRect().bottom-1)){
+          document.title='Depotwerte bei '+feld.style.width;return false;
+        }
+      }
+      return true;
+    }
     function anzeigenStabil(){
       const feld=document.createElement('div');
       feld.style.cssText='position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;container-type:inline-size';
@@ -3538,8 +4165,6 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
          'Kein Auftrag','Kauf · 2 × iShares Core MSCI World UCITS ETF · liegt beim Papiermakler'],
         ['Instrument','<details class="vumeter"><summary><b data-text></b><small>Vergleich mit EUNL</small></summary></details>',
          '0,00 %','Stand 17.12.2026 · Die Abschlussreihe ist lückenhaft.'],
-        ['Monat','<div class="zaehlwerk"><small data-text></small></div>',
-         'Abgerechnet','Monatsvergleich · KI-Abrechnung steht aus.'],
         ['Gateway','<div class="gatewaypaar"><div><small data-text></small></div></div>',
          'Bereit','Verbindung wird geprüft.'],
         ['Aufgaben','<div class="aufgabenliste"><div data-teil="/teil/aufgabenliste"><p data-text></p></div></div>',
@@ -3553,8 +4178,9 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
         ['Status','<p data-heute data-text></p>','Bereit','Heute · Der nächste Abgleich steht noch aus.']
       ];
       try{
-        for(const breite of [320,390,576,740,1024,1440]){
+        for(const breite of [320,390,480,576,740,1024,1440]){
           feld.style.width=breite+'px';
+          if(!monatswerteStabil(feld) || !depotwerteStabil(feld))return false;
           if(!aufgabenStabil(feld) || !aufgabenseiteStabil(feld) || !instrumenteStabil(feld))return false;
           for(const [name,html,kurz,lang] of faelle){
             feld.innerHTML=html+'<button type="button">Weiter</button>';

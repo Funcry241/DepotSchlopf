@@ -110,6 +110,115 @@ pub fn cargo_befehl(dir: &Path, bau: &Path) -> Command {
     c
 }
 
+#[cfg(test)]
+mod fristtest;
+
+// Die Prüfkinder erhalten eine eigene Ausgabeleitung. Ein übrig gebliebener
+// Enkel kann so die Leseschleife des Dienstes nicht am Ende hindern.
+pub(crate) fn prueflauf(
+    befehl: &mut Command,
+    abgelaufen: impl Fn() -> bool,
+) -> Result<Option<std::process::ExitStatus>, String> {
+    use std::io;
+    use std::process::Stdio;
+    use std::time::Duration;
+    if abgelaufen() {
+        return Ok(None);
+    }
+    let (mut eingang, ausgang) = io::pipe().map_err(|e| e.to_string())?;
+    let (fertig, ende) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .spawn(move || {
+            let _ = io::copy(&mut eingang, &mut io::stderr());
+            let _ = fertig.send(());
+        })
+        .map_err(|e| format!("Protokoll der Prüfung nicht startbar: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        befehl.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        befehl.creation_flags(0x0800_0000);
+    }
+    let mut kind = befehl
+        .stdin(Stdio::null())
+        .stdout(ausgang.try_clone().map_err(|e| e.to_string())?)
+        .stderr(ausgang)
+        .spawn()
+        .map_err(|e| format!("Prüfung nicht startbar: {e}"))?;
+    befehl.stdout(Stdio::inherit()).stderr(Stdio::inherit());
+    let ergebnis = loop {
+        match kind.try_wait() {
+            Ok(Some(status)) => break Ok(Some(status)),
+            Ok(None) if !abgelaufen() => std::thread::sleep(Duration::from_millis(200)),
+            zustand => {
+                let bestaetigt = baum_beenden(&mut kind);
+                if !bestaetigt {
+                    // Keinen zweiten Bau auf derselben möglicherweise belegten Kopie.
+                    if let Some((_, Some(pfad))) =
+                        befehl.get_envs().find(|(k, _)| *k == "CARGO_TARGET_DIR")
+                        && let Some(ablage) = Path::new(pfad).parent()
+                        && let Ok(mut datei) = fs::File::create_new(ablage.join(ABBRUCH_OFFEN))
+                    {
+                        use std::io::Write;
+                        let _ =
+                            datei.write_all("Update-Prüfung nicht sicher beendet.\n".as_bytes());
+                    }
+                    break Err("Ende der Update-Prüfung unklar. Vor dem nächsten Versuch den Rechner neu starten und den Abbruchvermerk prüfen.".into());
+                }
+                break zustand
+                    .map(|_| None)
+                    .map_err(|e| format!("Prüfung nicht lesbar: {e}"));
+            }
+        }
+    };
+    let _ = ende.recv_timeout(Duration::from_secs(2));
+    ergebnis
+}
+
+pub(crate) const ABBRUCH_OFFEN: &str = "update-abbruch-offen.txt";
+
+fn warte_begrenzt(kind: &mut std::process::Child) -> Option<std::process::ExitStatus> {
+    let beginn = std::time::Instant::now();
+    while beginn.elapsed() < std::time::Duration::from_secs(10) {
+        match kind.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Err(_) => break,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
+    let _ = kind.kill();
+    kind.try_wait().ok().flatten()
+}
+
+fn baum_beenden(kind: &mut std::process::Child) -> bool {
+    // Ausschließlich die eigene laufende Prüfung. Die Nummer wird weder
+    // gespeichert noch nach dem Abholen des Prozessendes erneut verwendet.
+    if matches!(kind.try_wait(), Ok(Some(_))) {
+        return true;
+    }
+    #[cfg(unix)]
+    let stop = (kind.id() > 1).then(|| {
+        Command::new("/bin/kill")
+            .args(["-KILL", "--", &format!("-{}", kind.id())])
+            .spawn()
+    });
+    #[cfg(windows)]
+    let stop = crate::update::update_dialog::pruefbaum_stoppen(kind.id());
+    #[cfg(not(any(unix, windows)))]
+    let stop: Option<std::io::Result<std::process::Child>> = None;
+    let baum = stop.is_some_and(|hilfe| {
+        hilfe.is_ok_and(|mut h| warte_begrenzt(&mut h).is_some_and(|status| status.success()))
+    });
+    if !baum {
+        let _ = kind.kill();
+    }
+    warte_begrenzt(kind).is_some() && baum
+}
+
 /// Der festgehaltene Stand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Abbild {

@@ -240,7 +240,7 @@ fn windows_starter_startet_keinen_beschaedigten_waechter() -> Result<(), String>
     .map_err(|e| e.to_string())?;
     fs::write(
         wurzel.join("cargo.cmd"),
-        b"@echo off\r\necho rueckfall > daten\\cargo-aufgerufen.txt\r\nexit /b 0\r\n",
+        b"@echo off\r\necho rueckfall-%DEPOTSCHLOPF_TRAY%-%* > daten\\cargo-aufgerufen.txt\r\nexit /b 0\r\n",
     )
     .map_err(|e| e.to_string())?;
     git(&wurzel, &["add", "-A"])?;
@@ -252,14 +252,31 @@ fn windows_starter_startet_keinen_beschaedigten_waechter() -> Result<(), String>
     let aus = Command::new("cmd.exe")
         .args(["/D", "/C", "DepotSchlopf.cmd", "--ohne-browser"])
         .current_dir(&wurzel)
+        .env_remove("DEPOTSCHLOPF_TRAY")
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;
     assert!(aus.status.success(), "{aus:?}");
-    assert!(
-        wurzel.join("daten/cargo-aufgerufen.txt").is_file(),
-        "{aus:?}"
-    );
+    // Der Doppelklick übergibt an den unsichtbaren Prozess und kehrt zurück.
+    // Auf dessen Ergebnis warten, damit der erste Exitcode allein nie genügt.
+    let meldung = wurzel.join("daten/cargo-aufgerufen.txt");
+    let start = std::time::Instant::now();
+    loop {
+        if let Ok(text) = fs::read_to_string(&meldung)
+            && !text.trim().is_empty()
+        {
+            assert_eq!(
+                text.trim(),
+                "rueckfall-1-run --quiet -p depot_dienst --bin depot_waechter -- --ohne-browser"
+            );
+            break;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "{aus:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     Ok(())
 }
 

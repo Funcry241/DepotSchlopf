@@ -132,11 +132,10 @@ pub(super) fn automatisch(d: &Dienst, jetzt: Zeitpunkt) {
     let Ok(v) = vorschau(&daten, jetzt) else {
         return;
     };
-    if !frei(d) {
-        return;
-    }
     let mut a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
-    if a.aktiv() || Steuerung::laden(&daten).as_ref() != Some(&plan) {
+    // Unter der Anzeigesperre erneut prüfen. Eine inzwischen eingereihte
+    // Installation und der Start der lokalen Analyse schließen sich aus.
+    if a.aktiv() || !frei(d) || Steuerung::laden(&daten).as_ref() != Some(&plan) {
         return;
     }
     if v.offen.is_empty() && v.muster.is_none() {

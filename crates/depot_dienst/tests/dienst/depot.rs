@@ -269,6 +269,28 @@ fn depot_aktualisiert_nur_einen_geaenderten_stand() -> Result<(), String> {
 }
 
 #[test]
+fn depot_erkennt_boersenschluss_und_tageswechsel_auch_ohne_neue_buchung() -> Result<(), String> {
+    let d = dienst(ordner()?, true);
+    let freitag = some(Zeitpunkt::lies("2026-11-05T23:01:00Z"), "Freitag")?;
+    for (zeit, version) in [
+        (donnerstag(17, 0)?, 1),
+        (donnerstag(17, 20)?, 1),
+        (donnerstag(17, 34)?, 1),
+        (donnerstag(17, 35)?, 2),
+        (donnerstag(18, 30)?, 2),
+        (freitag, 3),
+    ] {
+        assert!(d.schritt(zeit).is_none());
+        let takt = get(&d, "/teil/takt", zeit);
+        assert!(
+            takt.contains(&format!(r#"data-depot="{version}""#)),
+            "{takt}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn depot_journal_kaputt() -> Result<(), String> {
     let wurzel = ordner()?;
     fs::write(wurzel.join("daten/journal.txt"), "kaputt\n").map_err(|e| e.to_string())?;

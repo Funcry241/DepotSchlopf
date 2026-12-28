@@ -106,11 +106,17 @@ fn anfrageziel(zeile: &str) -> Option<(&str, &str)> {
 
 fn lies_gepuffert(r: &mut impl Read, puffer: &mut Vec<u8>) -> Result<Anfrage, LeseFehler> {
     let mut stueck = [0_u8; 2048];
+    let mut suchstart = 0;
     let kopf_ende = loop {
-        if let Some(i) = finde(puffer, b"\r\n\r\n") {
-            break i;
+        if let Some(i) = finde(
+            puffer.get(suchstart..).ok_or(LeseFehler::Kaputt)?,
+            b"\r\n\r\n",
+        ) {
+            break suchstart.saturating_add(i);
         }
-        if puffer.len() > KOPF_MAX {
+        // Bis zu drei Bytes des Kopfendes können schon im bisherigen Stück stehen.
+        suchstart = puffer.len().saturating_sub(3);
+        if suchstart > KOPF_MAX {
             return Err(LeseFehler::ZuGross);
         }
         let n = r.read(&mut stueck).map_err(|_| LeseFehler::Abgebrochen)?;
