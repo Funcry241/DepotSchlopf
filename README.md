@@ -207,6 +207,8 @@ Die Oberfläche und neue Protokollmeldungen verwenden echte Umlaute. Alte Journa
 
 ### Gesicherter Programmstand
 
+Wenn der Wächter den Dienst, sich selbst, Sammler, Berater und Auftragsstelle neu baut, verwendet er das Profil `strict` mit Release-Optimierung und geprüften Ganzzahlüberläufen. Cargo muss dabei die Versionen aus `Cargo.lock` einhalten. Der erste optimierte Bau kann länger dauern. Er steht in `daten/start.log` unter `strict`. Bereits gesicherte Programme starten wie bisher direkt. Beim Wechsel kann der alte Wächter noch einmal mit dem bisherigen Profil bauen. Die Optimierung greift beim nächsten Neubau durch den neuen Wächter.
+
 Beim Start prüft DepotSchlopf den gesicherten Programmstand. Es vergleicht die SHA-256-Prüfsummen der Programmdateien mit `stand.txt` im selben Ordner und prüft den lokalen Beleg `daten/geprueft.txt`. Damit erkennt es beschädigte Dateien. Wer Schreibzugriff auf den Ordner hat, kann jedoch Programme und Prüfwerte zusammen austauschen. Die lokale Prüfung kann die Herkunft der Programme daher nicht bestätigen.
 
 ### Was gerade läuft und ob ein Update bereitliegt
