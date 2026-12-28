@@ -321,6 +321,22 @@ enum Anlass<'a> {
     Dienststart(&'a str),
 }
 
+impl Anlass<'_> {
+    fn basis_euro(self, befund: super::basiswaehrung::Befund) -> Result<bool, &'static str> {
+        // Der reguläre EUR-Auszug wird separat geprüft. Eine zusätzliche
+        // BASE-Wiederholung belegt weder die Währung noch eine Geldbewegung.
+        if matches!(self, Self::Regulaer(None) | Self::Dienststart(_))
+            && befund == super::basiswaehrung::Befund::BaseWiederholt
+        {
+            println!(
+                "[IBKR-Papier] Gleicher BASE-Saldo mehrfach gemeldet. Die Basiswährung bleibt unbestätigt."
+            );
+            return Ok(false);
+        }
+        befund.streng()
+    }
+}
+
 type Ausfuehrungsnachweis = Result<ausfuehrungen::Nachweis, ausfuehrungen::Fehler>;
 
 fn abgleich(wurzel: &Path, anlass: Anlass<'_>) -> Result<(), String> {
@@ -331,7 +347,7 @@ fn abgleich(wurzel: &Path, anlass: Anlass<'_>) -> Result<(), String> {
         |papier, wiederanlauf| {
             let (client, auszug, struktur) =
                 abruf_mit_beleg(wurzel, papier, false, true, wiederanlauf)?;
-            let eur = super::basiswaehrung::euro(&client, papier.konto())?;
+            let eur = anlass.basis_euro(super::basiswaehrung::abrufen(&client, papier.konto())?)?;
             Ok((client, auszug, struktur, eur))
         },
         ausfuehrungen::lesen,
