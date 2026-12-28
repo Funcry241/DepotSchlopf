@@ -760,7 +760,12 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>
         }
         html.push_str("</dd></div>");
     }
-    html.push_str("</dl>");
+    // Eine Budgetwarnung bleibt auch beim Blättern durch die Hinweise sichtbar.
+    html.push_str(r#"</dl><div class="monatsinfo">"#);
+    if let Some(hinweis) = budgethinweis(m) {
+        let _ = write!(html, "<strong>{hinweis}</strong>");
+    }
+    html.push_str(r#"<div class="monatshinweise" role="group" aria-label="Hinweise zu den Monatswerten" tabindex="0">"#);
     if m.ki == Some(Cent::NULL) {
         html.push_str("<small>KI gebucht · Bisher keine Kosten für Reservierungen dieses Monats verbucht.</small>");
     }
@@ -778,9 +783,6 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>
         Some(_) if m.ki.is_none() => html.push_str("<small>KI je Beschluss offen · KI-Buchungen fehlen.</small>"),
         Some(_) => {}
     }
-    if let Some(hinweis) = budgethinweis(m) {
-        let _ = write!(html, "<strong>{hinweis}</strong>");
-    }
     if let Some(n) = m.beschluesse {
         let _ = write!(
             html,
@@ -794,7 +796,7 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>
             depot_lage::html::maskiere(&grund(fehlt))
         );
     }
-    html.push_str("</div>");
+    html.push_str("</div></div></div>");
 }
 
 pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
@@ -868,6 +870,9 @@ mod tests {
     fn historischer_mehrwert_hat_datum_und_ursache() -> Result<(), String> {
         let tag = Datum::neu(2026, 12, 17).ok_or("Tag")?;
         let monat = Monat {
+            budget: Some(Cent(100)),
+            ki: Some(Cent(90)),
+            reserviert: Some(Cent::NULL),
             mehrwert: Some(Cent(1234)),
             mehrwert_vom: Some(tag),
             ..Monat::default()
@@ -877,6 +882,11 @@ mod tests {
         assert!(html.contains("Stand 17.12.2026"));
         assert!(html.contains("Monatsvergleich · Abschluss fehlt."));
         assert!(html.contains("12,34 €"));
+        let (vorher, hinweise) = html
+            .split_once(r#"<div class="monatshinweise""#)
+            .ok_or("Hinweise")?;
+        assert!(vorher.contains("<strong>Mindestens 80 % des KI-Budgets gebunden</strong>"));
+        assert!(hinweise.contains("Reserviert · Kein offener KI-Betrag"));
         Ok(())
     }
 

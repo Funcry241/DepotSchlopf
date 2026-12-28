@@ -2063,8 +2063,13 @@ impl Dienst {
                     .map(|budget| (budget.berater, (tag, budget.status.clone()))),
             );
         }
+        // Kursalter und Rückblick können auch ohne Buchung wechseln.
+        let zeitraum = |zeit: Zeitpunkt| {
+            zeit.frankfurt_tag()
+                .map(|tag| (tag, crate::analyse::letzter_boersenschluss(zeit, tag)))
+        };
         let depot_version = z.lage.as_ref().map_or(1, |alt| {
-            if alt.bild.depot == bild.depot {
+            if alt.bild.depot == bild.depot && zeitraum(alt.stand) == zeitraum(jetzt) {
                 alt.depot_version
             } else {
                 alt.depot_version.saturating_add(1)

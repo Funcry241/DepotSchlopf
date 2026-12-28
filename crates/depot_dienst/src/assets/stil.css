@@ -1208,8 +1208,15 @@ main .vumeter :is(th,td){white-space:normal;overflow-wrap:anywhere}
  container:zaehlwerk / inline-size;display:flex;flex-direction:column;justify-content:start;
  gap:10px;padding:12px 16px
 }
-.zaehlwerk>strong{color:#682317;font-size:.95rem}
-.zaehlwerk>small{color:#24302a;font-size:.855rem;font-weight:500}
+.zaehlwerk>small,.monatsinfo{color:#24302a;font-size:.855rem;font-weight:500}
+/* Nur der Hinweistext scrollt. Auch bei einer Warnung bleibt der Platz
+   unter den Walzen gleich und die nächste Taste an derselben Stelle. */
+.monatsinfo{display:flex;flex-direction:column;line-height:1.35;block-size:3lh}
+.monatsinfo>strong{color:#682317}
+.monatshinweise{overflow:auto;scrollbar-gutter:stable}
+.monatshinweise small{display:block;font:inherit}
+.monatshinweise:focus-visible{outline:2px solid #152f32;outline-offset:1px}
+@container zaehlwerk (max-width:33rem){.monatsinfo{block-size:4lh}}
 .zaehlwerk .monatskopf{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap}
 .monatskopf span:first-child{
  padding:3px 14px;border:1px solid #111915;border-radius:1px;background:#232c28;
@@ -1223,7 +1230,7 @@ main .vumeter :is(th,td){white-space:normal;overflow-wrap:anywhere}
 }
 .zaehlwerk dl>div{
  display:grid;align-content:center;justify-items:center;gap:7px;min-width:0;
- padding:9px 6px 12px;background:var(--lack),#b9c3b9;
+ padding:9px 6px 1.85rem;background:var(--lack),#b9c3b9;
  box-shadow:inset 0 1px #ffffff57,inset 1px 0 #ffffff45
 }
 .zaehlwerk dt{
@@ -1249,18 +1256,20 @@ main .vumeter :is(th,td){white-space:normal;overflow-wrap:anywhere}
  margin-right:1px;border-radius:1px
 }
 .zaehlwerk span:last-child>i:last-of-type{background:linear-gradient(#440a07,#a7211b 46%,#61100e)}
-@container zaehlwerk (min-width:42rem){
+@container zaehlwerk (min-width:46rem){
  .zaehlwerk dd{padding-inline:13px;min-width:11.5rem}
  .zaehlwerk b{font-size:1.35rem}
  .zaehlwerk i{min-width:.96em}
 }
 @container zaehlwerk (max-width:36rem){.zaehlwerk dt{font-size:.92rem;letter-spacing:.035em}}
 @container zaehlwerk (max-width:33rem){.zaehlwerk dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@container zaehlwerk (max-width:28rem){
- .zaehlwerk dl:has([data-walzen] span+span){grid-template-columns:minmax(0,1fr)}
+/* Eine vierte Vorkommastelle darf das Raster nicht von drei auf sechs Zeilen umstellen. */
+@container zaehlwerk (max-width:28rem) or ((min-width:33rem) and (max-width:39rem)){
+ .zaehlwerk dd{padding-inline:3px}
+ .zaehlwerk b{font-size:1rem}
+ .zaehlwerk i{min-width:.78em}
 }
 @container zaehlwerk (max-width:22rem){
- .zaehlwerk b{font-size:1.06rem}
  .zaehlwerk dt{font-size:.875rem;letter-spacing:0}
 }
 @container zaehlwerk (max-width:10rem){
@@ -1269,7 +1278,7 @@ main .vumeter :is(th,td){white-space:normal;overflow-wrap:anywhere}
  .zaehlwerk i{min-width:.76em}
  .monatskopf span:first-child{letter-spacing:.01em;text-align:center}
 }
-@container zaehlwerk (max-width:19rem){.zaehlwerk dl{grid-template-columns:minmax(0,1fr)}}
+@container zaehlwerk (max-width:21rem){.zaehlwerk dl{grid-template-columns:minmax(0,1fr)}}
 @container(max-width:40rem){.instrumente{grid-template-columns:minmax(0,1fr);gap:8px}}
 @media(max-width:740px){
  .instrumente{grid-template-columns:minmax(0,1fr);gap:8px;padding-block:10px}
@@ -1442,17 +1451,32 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
   border-top:1px solid #ffffff24;
 }
 .messwerte .quelle{
- margin-bottom:8px;font-size:.81rem;font-weight:600;letter-spacing:.03em;
+ margin-bottom:8px;min-block-size:2lh;font-size:.81rem;font-weight:600;letter-spacing:.03em;
  text-transform:uppercase;color:var(--farbton);text-shadow:0 -1px #0008
 }
 /* Betrag und Rendite seit Start erhalten bei Platzmangel in beiden Tafeln eine eigene Zeile. */
-@container(max-width:23em){.depotwerte div:nth-child(3) dt{flex-basis:100%}}
+@container(max-width:27em){.depotwerte div:nth-child(3) dt{flex-basis:100%}}
 .depotwerte{
  container-type:inline-size;display:grid;grid-template-columns:minmax(0,1fr);font-variant-numeric:tabular-nums;
  padding:2px 12px;border:2px solid #151c18;border-radius:1px;
  background:var(--lack),#e6e5d7;color:var(--gravur);box-shadow:inset 0 1px 4px #151c184d,0 1px #fff3
 }
 .depotwerte div{display:flex;justify-content:space-between;align-items:baseline;gap:2px 8px;flex-wrap:wrap;padding-block:9px}
+/* Bei einer Ersatzschrift für − und € dürfen weder die gemeinsame Bilanz
+   noch das Tagesergebnis höher werden als ihre Platzhalter. */
+.lagezeile[data-teil$="=beide"]>p>span,.uebersicht .depotwerte{line-height:1.35}
+/* Die vierte Zeile ist dem belegten Tagesergebnis vorbehalten. Die
+   Lesezeiten der drei übrigen Beträge stehen jeweils unter der Zahl. */
+.uebersicht .depotwerte:not(:has(div:nth-child(4)))::after{content:"";block-size:calc(1lh + 19px)}
+.uebersicht .depotwerte div:nth-child(-n+3){padding-block:4px 1.1rem}
+.uebersicht .depotwerte .messdatum{position:absolute;inset:auto 0 1px;line-height:1rem;text-align:right}
+@container(max-width:18rem){
+ .uebersicht .depotwerte div:nth-child(4) dt{flex-basis:100%}
+ .uebersicht .depotwerte:not(:has(div:nth-child(4)))::after{block-size:calc(2lh + 21px)}
+}
+@container(max-width:16rem){
+ .uebersicht .depotwerte div:nth-child(-n+3){padding-bottom:2.1rem}
+}
 .depotwerte div+div{border-top:1px solid #9a9f94}
 .depotwerte dt{overflow-wrap:anywhere}
 .depotwerte dd {font-weight:600;margin:0;margin-inline-start:auto;text-align:right}
@@ -1803,8 +1827,7 @@ main .lagezeile>p>a:is(:hover,:focus-visible){background:#354641}
 .gatewaypaar :is(p,small),.statuslampe-wert,.statuslampe-marke,
 [data-teil] :is([data-heute],[data-taetigkeit],.meldung,.lesefehler),
 .aufgabenliste [data-teil]>p,.aufgabenschritt>p,
-#offene-aufgaben>p,#ki-ausblick>p,#zeitstrahl>p,
-.zaehlwerk>small:not(.monatskopf){min-block-size:2lh}
+#offene-aufgaben>p,#ki-ausblick>p,#zeitstrahl>p{min-block-size:2lh}
 .uebersicht>.ereignistermin{min-block-size:calc(2lh + .9rem + 2px)}
 .messwerte .letzter-auftrag{min-block-size:calc(3lh + 3px)}
 .uebersicht .betriebszeile .datenquelle{min-block-size:1.5lh}
@@ -1818,13 +1841,12 @@ main .lagezeile>p>a:is(:hover,:focus-visible){background:#354641}
 }
 @media(max-width:34rem){
  .aufgabenliste [data-teil]>p,
- .aufgabenschritt>p,.zaehlwerk>small:not(.monatskopf){min-block-size:4lh}
+ .aufgabenschritt>p{min-block-size:4lh}
  .gatewaypaar small,
  [data-teil] :is([data-heute],[data-taetigkeit],.meldung,.lesefehler),
  #offene-aufgaben>p,#ki-ausblick>p,#zeitstrahl>p{min-block-size:3lh}
  .uebersicht>.ereignistermin{min-block-size:calc(3lh + .9rem + 2px)}
 }
-.uebersicht .depotwerte{min-block-size:11.5rem}
 .aufgabenliste{min-block-size:6.5rem}
 .vumeter>summary>b{min-inline-size:0;inline-size:100%;min-block-size:4lh;overflow-wrap:anywhere}
 .messdatum{display:block;color:#ffda8b;font-size:.8rem;line-height:1.25;font-weight:600;white-space:normal;text-align:center}
@@ -1832,7 +1854,6 @@ main .lagezeile>p>a:is(:hover,:focus-visible){background:#354641}
 .depotwerte .messdatum{color:#603900}
 .lagezeile .messdatum{font-size:.76rem;text-align:left;line-height:1.35rem}
 .lagezeile>a>small{min-block-size:1.5rem;line-height:1.35rem}
-.zaehlwerk dl>div{padding-bottom:1.85rem}
 .zaehlwerk dd .messdatum{
  position:absolute;inset:auto 2px 2px;max-block-size:1.65rem;overflow:auto;
  color:#5d3000;font-size:.74rem;line-height:1.1
@@ -1851,10 +1872,10 @@ main .lagezeile>p>a:is(:hover,:focus-visible){background:#354641}
 :is([data-lesepause],[data-ungeklaert] [data-ablesung])::before{
  content:"● Stand " attr(data-ablesung) " · Aktualisierung offen";color:#ffda8b;background:#382c15
 }
+[data-lesepause]:not([data-ablesung])::before{content:"● Aktualisierung offen"}
 :is([data-ungeklaert],[data-lesepause]) .uebersicht :is(.betriebszeile,.bereichsgrund,.letzter-auftrag,#offene-aufgaben,#ki-ausblick,#zeitstrahl,.ereignistermin),
 :is([data-ungeklaert],[data-lesepause]) .lagezeile p,.lagezeile[data-lesepause] p,
-:is([data-ungeklaert],[data-lesepause]) .zaehlwerk>strong,
-:is([data-ungeklaert],[data-lesepause]) .zaehlwerk>small:not(.monatskopf),
+:is([data-ungeklaert],[data-lesepause]) .zaehlwerk>.monatsinfo,
 :is([data-ungeklaert],[data-lesepause]) :is(.vumeter,.monatswerte)>:not(summary,.zaehlwerk),
 :is([data-ungeklaert],[data-lesepause]) [data-teil^="/teil/depot?"] form,
 [data-lesepause] form{visibility:hidden}
@@ -2053,13 +2074,13 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  .lagezeile>p>span{grid-column:span 1}
 }
 @container(max-width:38rem){main .lagezeile>p>a{width:100%}}
+@container(max-width:38rem){.lagezeile[data-teil$="=beide"]>p>span{min-block-size:2lh}}
 /* Matt lackiertes Messfeld. Die Walzen und der Skalenradius bleiben unverändert. */
 .kopfrahmen .instrumente{margin-block-start:0;background:var(--lack),#a6b3a8}
 .instrumente :is(.zaehlwerk,.vumeter){padding-block:8px;background:var(--lack),#b7c1b6}
 .instrumente .zaehlwerk{gap:5px}
-.instrumente .zaehlwerk>small:not(.monatskopf){min-block-size:0;line-height:1.32;margin:0}
 .instrumente .zaehlwerk dl{flex-grow:0}
-.instrumente .zaehlwerk dl>div{padding-block:6px;gap:4px;background:var(--lack),#bdc6b8}
+.instrumente .zaehlwerk dl>div{padding-top:6px;gap:4px;background:var(--lack),#bdc6b8}
 .instrumente .zaehlwerk dt{text-shadow:0 1px #fff9;letter-spacing:.065em}
 .instrumente .zaehlwerk dd{box-shadow:inset 0 2px 4px #000b,0 1px #faf8de,0 -1px #293128}
 .instrumente .vumeter>summary{gap:3px}

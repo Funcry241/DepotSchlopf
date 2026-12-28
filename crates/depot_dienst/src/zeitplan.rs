@@ -15,7 +15,7 @@ use depot_kern::{Boerse, Datum, Zeitpunkt};
 use crate::werkbank::Art;
 pub mod kursbeleg;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum VorbereitungsPlan {
     #[default]
     Aus,
@@ -31,7 +31,7 @@ impl VorbereitungsPlan {
 }
 
 /// Windows-Hinweis bei „Eingriff nötig“ (#122). Ab Werk an, weil er nur anzeigt.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum HinweisPlan {
     #[default]
     An,
@@ -47,7 +47,7 @@ impl HinweisPlan {
 }
 
 /// Der Zeitplan, wie er in `daten/zeitplan.txt` steht.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Zeitplan {
     pub an: bool,
     /// Stunde und Minute.

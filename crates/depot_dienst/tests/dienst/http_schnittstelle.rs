@@ -14,6 +14,46 @@ fn http_liest_genau_eine_anfrage() -> Result<(), String> {
 }
 
 #[test]
+fn http_erkennt_das_kopfende_auch_zwischen_lesestuecken() -> Result<(), String> {
+    use std::io::Read as _;
+
+    let roh =
+        b"POST /zeitplan?x=1 HTTP/1.1\r\nHost: 127.0.0.1:47410\r\nContent-Length: 3\r\n\r\na=b";
+    let ganz = http::lies(&mut roh.as_slice()).map_err(|e| format!("{e:?}"))?;
+    for grenze in 0..=roh.len() {
+        let (vor, nach) = roh.split_at(grenze);
+        assert_eq!(
+            http::lies(&mut vor.chain(nach)),
+            Ok(ganz.clone()),
+            "Trennung bei {grenze}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn http_kopfgrenze_ist_von_der_aufteilung_unabhaengig() {
+    use std::io::Read as _;
+
+    let mut kopf = b"GET / HTTP/1.1\r\nX: ".to_vec();
+    kopf.resize(http::KOPF_MAX, b'a');
+    for grenze in 0..=4 {
+        let (vor, nach) = b"\r\n\r\n".split_at(grenze);
+        let mut lesen = kopf.as_slice().chain(vor).chain(nach);
+        assert!(
+            http::lies(&mut lesen).is_ok(),
+            "Trennung nach {grenze} Bytes"
+        );
+        let mut zu_lang = kopf
+            .as_slice()
+            .chain(b"x".as_slice())
+            .chain(vor)
+            .chain(nach);
+        assert_eq!(http::lies(&mut zu_lang), Err(LeseFehler::ZuGross));
+    }
+}
+
+#[test]
 fn http_lehnt_unklare_anfragen_ab() {
     let faelle: [&[u8]; 6] = [
         b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",
