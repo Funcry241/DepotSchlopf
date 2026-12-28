@@ -1470,11 +1470,11 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 .uebersicht .depotwerte:not(:has(div:nth-child(4)))::after{content:"";block-size:calc(1lh + 19px)}
 .uebersicht .depotwerte div:nth-child(-n+3){padding-block:4px 1.1rem}
 .uebersicht .depotwerte .messdatum{position:absolute;inset:auto 0 1px;line-height:1rem;text-align:right}
-@container(max-width:18rem){
+@container(max-width:20rem){
  .uebersicht .depotwerte div:nth-child(4) dt{flex-basis:100%}
  .uebersicht .depotwerte:not(:has(div:nth-child(4)))::after{block-size:calc(2lh + 21px)}
 }
-@container(max-width:16rem){
+@container(max-width:18rem){
  .uebersicht .depotwerte div:nth-child(-n+3){padding-bottom:2.1rem}
 }
 .depotwerte div+div{border-top:1px solid #9a9f94}
@@ -2075,6 +2075,11 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 }
 @container(max-width:38rem){main .lagezeile>p>a{width:100%}}
 @container(max-width:38rem){.lagezeile[data-teil$="=beide"]>p>span{min-block-size:2lh}}
+/* In der schmalen Ansicht und am Anfang der Zweispaltenansicht braucht
+   die gemeinsame Bilanz mit „noch offen“ bis zu drei Zeilen. */
+@container (max-width:23rem) or ((min-width:38.01rem) and (max-width:46rem)){
+ .lagezeile[data-teil$="=beide"]>p>span{min-block-size:3lh}
+}
 /* Matt lackiertes Messfeld. Die Walzen und der Skalenradius bleiben unverändert. */
 .kopfrahmen .instrumente{margin-block-start:0;background:var(--lack),#a6b3a8}
 .instrumente :is(.zaehlwerk,.vumeter){padding-block:8px;background:var(--lack),#b7c1b6}

@@ -11,34 +11,53 @@ pub(super) enum Freigabe {
     NichtVerfuegbar,
 }
 
-#[cfg(windows)]
-fn powershell() -> Option<std::process::Command> {
-    use std::os::windows::process::CommandExt;
-    use std::path::PathBuf;
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy)]
+enum Werkzeug {
+    Dialog,
+    Pruefbaum(u32),
+}
+
+#[cfg(any(windows, test))]
+fn systembefehl(wurzel: &std::path::Path, werkzeug: Werkzeug) -> Option<std::process::Command> {
     use std::process::Command;
-    let system = PathBuf::from(std::env::var_os("SystemRoot")?);
-    if !system.is_absolute() {
+    if !wurzel.is_absolute() {
         return None;
     }
-    let mut befehl = Command::new(
-        system
-            .join("System32")
+    let system = wurzel.join("System32");
+    let programm = match werkzeug {
+        Werkzeug::Dialog => system
             .join("WindowsPowerShell")
             .join("v1.0")
             .join("powershell.exe"),
-    );
-    befehl.creation_flags(0x0800_0000);
+        Werkzeug::Pruefbaum(0) => return None,
+        Werkzeug::Pruefbaum(_) => system.join("taskkill.exe"),
+    };
+    let mut befehl = Command::new(programm);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        befehl.creation_flags(0x0800_0000);
+    }
+    if let Werkzeug::Pruefbaum(pid) = werkzeug {
+        // Keine zusätzliche Shell im Abbruchpfad. Das Zeitlimit gilt direkt
+        // dem Werkzeug, das den eigenen Prüfbaum beendet.
+        befehl
+            .current_dir(system)
+            .args(["/PID", &pid.to_string(), "/T", "/F"]);
+    }
     Some(befehl)
 }
 
 #[cfg(windows)]
+fn windowsbefehl(werkzeug: Werkzeug) -> Option<std::process::Command> {
+    let wurzel = std::env::var_os("SystemRoot")?;
+    systembefehl(std::path::Path::new(&wurzel), werkzeug)
+}
+
+#[cfg(windows)]
 pub(crate) fn pruefbaum_stoppen(pid: u32) -> Option<std::io::Result<std::process::Child>> {
-    // Nur eine Prozessnummer aus dem laufenden Kind. Keine Eingaben aus dem Projekt.
-    let mut befehl = powershell()?;
-    Some(befehl.args(["-NoProfile", "-NonInteractive", "-Command",
-        r#"$ErrorActionPreference='Stop'; & "$env:SystemRoot\System32\taskkill.exe" /PID $env:DEPOTSCHLOPF_PRUEFKIND /T /F; exit $LASTEXITCODE"#])
-        .env("DEPOTSCHLOPF_PRUEFKIND", pid.to_string())
-        .spawn())
+    Some(windowsbefehl(Werkzeug::Pruefbaum(pid))?.spawn())
 }
 
 #[cfg(windows)]
@@ -52,7 +71,7 @@ if ($wahl -eq [System.Windows.Forms.DialogResult]::Yes) { exit 0 }
 if ($wahl -eq [System.Windows.Forms.DialogResult]::No -or $wahl -eq [System.Windows.Forms.DialogResult]::Cancel) { exit 2 }
 exit 1
 ";
-    let Some(mut befehl) = powershell() else {
+    let Some(mut befehl) = windowsbefehl(Werkzeug::Dialog) else {
         return Freigabe::NichtVerfuegbar;
     };
     let status = befehl
@@ -69,4 +88,32 @@ exit 1
 #[cfg(not(windows))]
 pub(super) fn bestaetigen(_text: &str) -> Freigabe {
     Freigabe::NichtVerfuegbar
+}
+
+#[cfg(test)]
+#[test]
+fn abbruch_startet_das_systemwerkzeug_direkt() -> std::io::Result<()> {
+    let ort = std::env::current_dir()?.join("Windows mit Leerzeichen");
+    let system = ort.join("System32");
+    let stop = systembefehl(&ort, Werkzeug::Pruefbaum(12345))
+        .ok_or_else(|| std::io::Error::other("Abbruchbefehl fehlt"))?;
+    assert_eq!(stop.get_program(), system.join("taskkill.exe").as_os_str());
+    assert_eq!(stop.get_current_dir(), Some(system.as_path()));
+    assert_eq!(
+        stop.get_args().collect::<Vec<_>>(),
+        ["/PID", "12345", "/T", "/F"]
+    );
+    assert!(systembefehl(&ort, Werkzeug::Pruefbaum(0)).is_none());
+    assert!(systembefehl(std::path::Path::new("relativ"), Werkzeug::Pruefbaum(1)).is_none());
+    let dialog = systembefehl(&ort, Werkzeug::Dialog)
+        .ok_or_else(|| std::io::Error::other("Dialog fehlt"))?;
+    assert_eq!(
+        dialog.get_program(),
+        system
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe")
+            .as_os_str()
+    );
+    Ok(())
 }

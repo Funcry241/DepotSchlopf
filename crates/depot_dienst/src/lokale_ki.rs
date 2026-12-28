@@ -2,6 +2,7 @@
 
 mod auftrag;
 mod belege;
+mod bilanz;
 mod download;
 mod fortschritt;
 mod kuehlung;
@@ -377,7 +378,18 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     }
     muster::anzeigen(&daten, &mut html);
     papierlernen::anzeigen(&daten, &mut html);
-    fortschritt::anzeigen(&daten, &mut html);
+    if let Some(text) = bilanz::text(&daten, jetzt) {
+        let _ = write!(html, "<p>{}</p>", maskiere(&text));
+        let mut produktiv = String::new();
+        fortschritt::anzeigen(&daten, &mut produktiv);
+        if !produktiv.is_empty() {
+            html.push_str("<details id=\"produktive-laeufe\"><summary>Reine Arbeitszeit der produktiven Läufe</summary>");
+            html.push_str(&produktiv);
+            html.push_str("</details>");
+        }
+    } else {
+        fortschritt::anzeigen(&daten, &mut html);
+    }
     let berichte = speicher::letzte(&daten, PAKETE);
     if berichte.is_empty() {
         html.push_str("<p>Noch keine lokale Analyse verfügbar.</p>");
@@ -462,6 +474,9 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
     }
     if let Some(t) = zeit {
         let _ = writeln!(s, "Zuletzt geprüft · {t}");
+    }
+    if let Some(text) = bilanz::text(&daten, jetzt) {
+        let _ = writeln!(s, "{text}");
     }
     let werte = fortschritt::lesen(&daten);
     if let Some((t, n, rest, ms)) = werte.first()
@@ -563,7 +578,7 @@ mod tests {
                     modellp*) printf '%s' '{"modell":"depotschlopf-analyse:a","quelle":"qwen3:8b-q4_K_M"}' ;;
                     server) cat >/dev/null ;;
                     status) printf '%s' '{"entladen":true}' ;;
-                    weiter|analyse|sparsam)
+                    weiter|analyse|sparsam|sparfolge)
                         cat >> "$ORT/eingaben"
                         if [ "$MODUS" = speicher ]; then
                             printf '%s' '{"fehler":"speicher"}'

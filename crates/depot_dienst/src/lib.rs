@@ -713,35 +713,28 @@ fn einrichtungsrahmen(
     }
 }
 
-fn depot_version(d: &Dienst) -> Option<u64> {
-    let z = d.sperre();
-    if z.lage_veraltet || z.laufend.is_some() {
-        return None;
-    }
-    z.lage.as_ref().map(|lage| lage.depot_version)
-}
-
 fn depot_seite(d: &Dienst, a: &Anfrage, jetzt: Zeitpunkt, teil: bool) -> Vec<u8> {
     use depot_lage::depotverlauf::Zeitraum;
     let abfrage = formular(a.abfrage.as_bytes()).unwrap_or_default();
     let zeitraum = Zeitraum::aus_abfrage(feld(&abfrage, "zeitraum").unwrap_or_default());
-    let version = depot_version(d);
+    let version = d.depot_version();
     if teil
         && (version.is_none() || feld(&abfrage, "stand").and_then(|s| s.parse().ok()) == version)
     {
         return antwort(200, HTML, b"");
     }
     let (mut inhalt, lesbar) = depotseite::inhalt(d, jetzt, zeitraum);
-    if let Some(version) = version.filter(|_| lesbar) {
+    if let Some(version) = version.filter(|v| lesbar && d.depot_version() == Some(*v)) {
         use std::fmt::Write as _;
         let _ = write!(
             inhalt,
             "<span hidden data-depot-stand=\"{version}\"></span>"
         );
+    } else if teil {
+        return antwort(200, HTML, b"");
     }
     if teil {
-        let inhalt = if lesbar { inhalt.as_bytes() } else { b"" };
-        return antwort(200, HTML, inhalt);
+        return antwort(200, HTML, inhalt.as_bytes());
     }
     let url = format!("/teil/depot?zeitraum={}", zeitraum.als_abfrage());
     let inhalt = format!(

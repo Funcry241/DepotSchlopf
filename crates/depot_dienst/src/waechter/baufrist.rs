@@ -181,6 +181,10 @@ mod tests {
         };
         if cfg!(windows) && rolle == "bau" {
             let status = testprozess()?.env("DEPOT_P7_FRISTTEST", "enkel").status()?;
+            // Nach dem Ende des Enkels muss taskkill /T auch das Baukind
+            // selbst beenden. Im Fehlerfall gibt der Test die Pipe frei.
+            let mut byte = [0];
+            let _ = io::stdin().read(&mut byte)?;
             assert!(status.success());
         } else {
             let datei = File::create_new("sperre")?;
