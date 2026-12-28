@@ -3306,14 +3306,14 @@ pub(crate) fn update_aktionen(
                 s,
                 "<p>Update {status} · <a href=\"/papier/#taetigkeit\">Fortschritt ansehen</a></p>"
             );
-        } else if z.auftrag_stand(Art::UpdatePruefen).is_some() {
-            suchknopf(&mut s, token, z, true);
         } else if let Some(angebot) = z.update_angebot().filter(|a| a.passt(update.version)) {
             update_knopfleiste(&mut s, token, z, angebot, update.freigabe);
         } else {
+            s.push_str(r#"<div class="suchstand" role="status">"#);
             if hinweis.is_empty() || letzte_update_pause(z).is_some() {
                 suchstand(&mut s, z);
             }
+            s.push_str("</div>");
             suchknopf(&mut s, token, z, true);
         }
     }
@@ -3329,21 +3329,20 @@ pub(crate) fn update_aktionen(
         .last()
         .filter(|e| e.phase == crate::aktualisierung::Phase::Bestaetigt);
     let mut verlauf = z.verlauf.iter().filter(|a| update_auftrag(a)).peekable();
-    if verlauf.peek().is_some() || bestaetigt.is_some() {
-        s.push_str("<details id=\"update-verlauf\"><summary>Update-Verlauf</summary>");
-        if let Some(e) = bestaetigt {
-            let _ = write!(
-                s,
-                "<p>Update auf {} bestätigt.</p>",
-                maskiere(crate::rueckfall::kurz(&e.neu))
-            );
-        }
-        if verlauf.peek().is_some() {
-            verlaufstabelle(&mut s, verlauf, z, &Aufrufe::default());
-        }
-        s.push_str("</details>");
+    s.push_str("<details id=\"update-verlauf\"><summary>Update-Verlauf</summary>");
+    if let Some(e) = bestaetigt {
+        let _ = write!(
+            s,
+            "<p>Update auf {} bestätigt.</p>",
+            maskiere(crate::rueckfall::kurz(&e.neu))
+        );
     }
-    s.push_str("<details><summary>Technische Details</summary>");
+    if verlauf.peek().is_some() {
+        verlaufstabelle(&mut s, verlauf, z, &Aufrufe::default());
+    } else if bestaetigt.is_none() {
+        s.push_str("<p>Noch kein Eintrag im Update-Verlauf.</p>");
+    }
+    s.push_str("</details><details><summary>Technische Details</summary>");
     let version = update.version.map_or("unbekannt", crate::rueckfall::kurz);
     let _ = write!(
         s,
@@ -3357,16 +3356,29 @@ pub(crate) fn update_aktionen(
     s
 }
 
+fn suchaktion(token: &str, z: &Zustand, text: &str, primaer: bool) -> String {
+    let knopf = if let Some(status) = z.auftrag_stand(Art::UpdatePruefen) {
+        format!(
+            r#"<button type="button" disabled title="{text} · {status}">Suche {status}</button>"#
+        )
+    } else {
+        auftrag_knopf(token, z, Art::UpdatePruefen, text, primaer)
+    };
+    format!(r#"<div class="updatesuche" aria-live="polite">{knopf}</div>"#)
+}
+
 fn suchknopf(s: &mut String, token: &str, z: &Zustand, primaer: bool) {
     let _ = write!(
         s,
         "<div class=\"aktionszeile\">{}</div>",
-        auftrag_knopf(token, z, Art::UpdatePruefen, "Nach Update suchen", primaer)
+        suchaktion(token, z, "Nach Update suchen", primaer)
     );
 }
 
 fn suchstand(s: &mut String, z: &Zustand) {
-    if let Some(pause) = letzte_update_pause(z) {
+    if z.auftrag_stand(Art::UpdatePruefen).is_some() {
+        s.push_str(r#"<p class="kopf">Prüfung angefordert.</p>"#);
+    } else if let Some(pause) = letzte_update_pause(z) {
         let (klasse, titel) = pause.ergebnis();
         let _ = write!(
             s,
@@ -3484,6 +3496,25 @@ fn neuerungen(s: &mut String, angebot: &crate::update_angebot::Angebot) {
     s.push_str("</div>");
 }
 
+fn paketfreigabe_knopf(s: &mut String, token: &str, sha: &str, abdruck: &str, gesperrt: bool) {
+    s.push_str("<p>Prüfe die geänderten Softwarepakete im Windows-Dialog. Nach deiner Freigabe kann der Dienst diese Version automatisch installieren und neu starten.</p>");
+    if gesperrt {
+        s.push_str("<button class=\"primaer\" type=\"button\" disabled>Softwarepakete prüfen und freigeben</button>");
+        return;
+    }
+    let _ = write!(
+        s,
+        "<form method=\"post\" action=\"/update-freigabe\">\
+         <input type=\"hidden\" name=\"t\" value=\"{}\">\
+         <input type=\"hidden\" name=\"sha\" value=\"{}\">\
+         <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
+         <button class=\"primaer\" type=\"submit\">Softwarepakete prüfen und freigeben</button></form>",
+        maskiere(token),
+        maskiere(sha),
+        maskiere(abdruck)
+    );
+}
+
 fn update_knopfleiste(
     s: &mut String,
     token: &str,
@@ -3492,6 +3523,7 @@ fn update_knopfleiste(
     freigabe: crate::update_angebot::Freigabe,
 ) {
     use crate::update_angebot::{Automatik, Freigabe};
+    let suchbetrieb = z.auftrag_stand(Art::UpdatePruefen).is_some();
     if letzte_update_pause(z).is_some() {
         suchstand(s, z);
         suchknopf(s, token, z, true);
@@ -3533,18 +3565,7 @@ fn update_knopfleiste(
                 } else {
                     s.push_str("<p class=\"kopf offen\">Eine neue Version ist verfügbar.</p>");
                 }
-                let _ = write!(
-                    s,
-                    "<p>Prüfe die geänderten Softwarepakete im Windows-Dialog. Nach deiner Freigabe kann der Dienst diese Version automatisch installieren und neu starten.</p>\
-                     <form method=\"post\" action=\"/update-freigabe\">\
-                     <input type=\"hidden\" name=\"t\" value=\"{}\">\
-                     <input type=\"hidden\" name=\"sha\" value=\"{}\">\
-                     <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
-                     <button class=\"primaer\" type=\"submit\">Softwarepakete prüfen und freigeben</button></form>",
-                    maskiere(token),
-                    maskiere(&angebot.neu),
-                    maskiere(abdruck)
-                );
+                paketfreigabe_knopf(s, token, &angebot.neu, abdruck, suchbetrieb);
             }
             Freigabe::Erteilt => {}
         }
@@ -3564,18 +3585,26 @@ fn update_knopfleiste(
                 "<p class=\"kopf offen\">Die automatische Installation wartet auf Leerlauf.</p>"
             });
             String::new()
-        } else if z.update_wartet_auf_ruhe() {
+        } else if z.update_wartet_auf_ruhe() && !suchbetrieb {
             s.push_str(
                 "<p class=\"kopf offen\">Eine neue Version ist verfügbar.</p>\
                         <p>Du kannst sie installieren, sobald kein anderer Auftrag mehr läuft oder wartet.</p>",
             );
             "<button type=\"button\" disabled>Update installieren</button>".to_owned()
         } else {
-            s.push_str("<p class=\"kopf gut\">Die neue Version ist bereit zur Installation.</p>\
-                        <p>DepotSchlopf prüft, ob diese Version noch aktuell ist. Nur dann sichert es deine Papierdaten, installiert das Update und startet neu. Das dauert einige Minuten.</p>");
-            bestaetigungslink(Art::Update, "Update installieren", Some(&angebot.neu), true)
+            s.push_str(if suchbetrieb {
+                "<p class=\"kopf angebotsstand\">Erneute Prüfung angefordert.</p>"
+            } else {
+                "<p class=\"kopf gut angebotsstand\">Die neue Version ist bereit zur Installation.</p>"
+            });
+            s.push_str("<p>DepotSchlopf prüft, ob diese Version noch aktuell ist. Nur dann sichert es deine Papierdaten, installiert das Update und startet neu. Das dauert einige Minuten.</p>");
+            if suchbetrieb {
+                "<button type=\"button\" disabled>Update installieren</button>".to_owned()
+            } else {
+                bestaetigungslink(Art::Update, "Update installieren", Some(&angebot.neu), true)
+            }
         };
-        let suche = auftrag_knopf(token, z, Art::UpdatePruefen, "Erneut suchen", false);
+        let suche = suchaktion(token, z, "Erneut suchen", false);
         let _ = write!(
             s,
             r#"<div class="aktionszeile">{installation}{suche}</div>"#

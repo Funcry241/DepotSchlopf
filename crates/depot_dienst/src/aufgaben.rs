@@ -636,7 +636,8 @@ fn einrichtung(
     let freigabe = d.update_freigabe(&z);
     if sperre.is_none()
         && z.auftrag_stand(Art::Update).is_none()
-        && !z.update_wartet_auf_ruhe()
+        // Die Karte bleibt während der erneuten Suche mit gesperrten Aktionen stehen.
+        && (!z.update_wartet_auf_ruhe() || z.auftrag_stand(Art::UpdatePruefen).is_some())
         && freigabe != crate::update_angebot::Freigabe::Wartet
         && !(matches!(
             z.updateautomatik,

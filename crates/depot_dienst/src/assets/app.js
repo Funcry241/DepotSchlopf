@@ -240,6 +240,43 @@ let pflanzenSchalten = null;
       knopf.disabled = false;
     }
   }
+  // Nur suchen. Das Ergebnis kommt mit dem normalen Anzeigetakt, auch auf der Aufgabenseite.
+  var sucheSendet = false;
+  async function updateSuchen(form, knopf) {
+    if (sucheSendet || knopf.disabled) { return; }
+    var daten = new URLSearchParams(new FormData(form));
+    daten.set("antwort", "kurz");
+    var text = knopf.textContent;
+    // Die bisherige Freigabe schon vor der ersten Antwort aus der Bedienung nehmen.
+    var aktion = form.closest(".updatefelder, #update-entscheidung")
+      ?.querySelector('a[href^="/bestaetigen?art=update&"], form[action="/update-freigabe"]');
+    if (aktion) { aktion.inert = true; }
+    sucheSendet = true;
+    knopf.disabled = true;
+    knopf.setAttribute("aria-busy", "true");
+    knopf.textContent = "Wird gesendet …";
+    var steuerung = new AbortController();
+    var frist = setTimeout(() => steuerung.abort(), 6000);
+    var meldung = "Suche unbestätigt";
+    try {
+      var r = await fetch("/ausfuehren", {method:"POST", mode:"same-origin", credentials:"same-origin",
+        redirect:"error", body:daten, signal:steuerung.signal});
+      var antwort = await r.text();
+      if (r.ok && antwort === "eingereiht") { meldung = "Suche eingereiht"; }
+      if (r.status === 409 && antwort === "belegt") { meldung = "Nicht eingereiht"; }
+    } catch (_) { /* Bei unklarem Empfang nie selbst erneut senden. */ }
+    finally {
+      clearTimeout(frist);
+      sucheSendet = false;
+      knopf.removeAttribute("aria-busy");
+      knopf.textContent = meldung;
+      // Ein neuer Stand ersetzt den Knopf. Ohne Standwechsel wieder bedienbar machen.
+      setTimeout(function () {
+        if (aktion?.isConnected) { aktion.inert = false; }
+        if (knopf.isConnected) { knopf.textContent = text; knopf.disabled = false; }
+      }, 4000);
+    }
+  }
   // Doppelklicks: Ein abgesendetes Formular sperrt seinen Knopf. Der Dienst lehnt doppelte
   // Aufträge ohnehin ab; so sieht man sofort, dass der Klick angekommen ist.
   document.addEventListener("submit", function (e) {
@@ -257,6 +294,11 @@ let pflanzenSchalten = null;
     if (e.target.dataset.pilz !== undefined) { e.preventDefault(); void nothalt(e.target); return; }
     if (e.target.dataset.kiBudget !== undefined || e.target.dataset.jahresrahmenForm !== undefined) { return; }
     if (andererStart) { e.preventDefault(); return; }
+    if (e.target.elements?.art?.value === "update_pruefen" && e.target.matches('form[action="/ausfuehren"]')) {
+      e.preventDefault();
+      void updateSuchen(e.target, e.target.querySelector("button[type=submit]"));
+      return;
+    }
     if (e.target.dataset.estrImport !== undefined) {
       e.preventDefault();
       void estrImport(e.target, e.submitter || e.target.querySelector("button[type=submit]"));

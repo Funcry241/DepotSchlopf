@@ -293,7 +293,11 @@ fn updateangebot_trennt_erneute_suche_von_der_bestaetigten_version() -> Result<(
     assert!(d.sperre().warteschlange.is_empty());
     assert!(post_auftrag(&d, "update_pruefen")?.contains("m=updatesuche_eingereiht"));
     assert!(post_auftrag(&d, "update_pruefen")?.contains("m=updatesuche_belegt"));
-    assert!(!get(&d, "/teil/update")?.contains(&bestaetigung));
+    for pfad in ["/teil/update", "/teil/aufgaben"] {
+        let laufend = get(&d, pfad)?;
+        assert!(laufend.contains("Suche wartet") && !laufend.contains(&bestaetigung));
+        assert!(!laufend.contains("value=\"update_pruefen\""));
+    }
     assert_eq!(lauf_ab(&d, mittag()?)?, Art::UpdatePruefen);
     assert!(d.sperre().warteschlange.is_empty());
     assert!(!d.neustart_bereit());
@@ -878,6 +882,13 @@ fn vorschau_mit_und_ohne_paketfreigabe() -> Result<(), String> {
         assert_eq!(html.contains("Update installieren"), abdruck == "-");
         assert_eq!(html.contains("action=\"/update-freigabe\""), abdruck != "-");
         assert!(!html.contains("vorschau-v1"));
+        d.einreihen(Art::UpdatePruefen, Anlass::Hand)?;
+        for pfad in ["/teil/update", "/teil/aufgaben"] {
+            let wartet = get(&d, pfad)?;
+            assert!(wartet.contains("Suche wartet") && wartet.contains("Kurse &lt;neu&gt;"));
+            assert!(!wartet.contains("action=\"/update-freigabe\""));
+            assert!(!wartet.contains("href=\"/bestaetigen?art=update"));
+        }
     }
     Ok(())
 }
@@ -1093,6 +1104,21 @@ fn einrichtung_zeigt_update_und_sperrt_den_knopf_bis_alle_auftraege_fertig_sind(
     let html = get(&d, "/teil/update")?;
     assert!(html.contains(&format!("sha={UPDATE_SHA}\">Update installieren</a>")));
     assert!(get(&d, &ziel)?.contains("Ich erlaube den anschließenden Neustart."));
+    Ok(())
+}
+
+#[test]
+fn updatesuche_kurzantwort_ersetzt_nur_die_weiterleitung() -> Result<(), String> {
+    let d = dienst(ordner()?);
+    let suchen = || post(&d, "/ausfuehren", "art=update_pruefen&antwort=kurz");
+    let ok = suchen()?;
+    assert!(ok.starts_with("HTTP/1.1 200 ") && ok.ends_with("\r\n\r\neingereiht"));
+    let belegt = suchen()?;
+    assert!(belegt.starts_with("HTTP/1.1 409 ") && belegt.ends_with("\r\n\r\nbelegt"));
+    assert_eq!(d.sperre().warteschlange.len(), 1);
+    assert_eq!(lauf_ab(&d, mittag()?)?, Art::UpdatePruefen);
+    assert!(post_auftrag(&d, "update&antwort=kurz")?.contains("m=update_bestaetigen#update"));
+    assert!(d.sperre().warteschlange.is_empty());
     Ok(())
 }
 
@@ -2047,8 +2073,29 @@ fn optimierter_bau_beruehrt_den_laufenden_waechter_nicht() -> Result<(), String>
 #[test]
 fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
     let test = ordner()?.join("browser.cjs");
+    // Ausgelieferte Suchformulare und Statuszeilen vor, während und nach der Suche.
+    let d = Arc::new(Dienst::neu(
+        ordner()?,
+        TOKEN.into(),
+        Box::new(|_, wurzel| echo_starter()(Art::Termine, wurzel)),
+        leeres_lagebild(),
+    ));
+    let ausschnitt = || -> Result<String, String> {
+        let html = get(&d, "/teil/update")?;
+        let (_, teil) = some(html.split_once("\r\n\r\n"), "Update-Abschnitt")?;
+        Ok(depot_kern::json::zitiere(teil))
+    };
+    suche_update(&d, mittag()?)?;
+    let vorher = ausschnitt()?;
+    d.einreihen(Art::UpdatePruefen, Anlass::Hand)?;
+    let wartet = ausschnitt()?;
+    let (nr, kind) = some(d.schritt(mittag()?), "Updatesuche")?;
+    let laeuft = ausschnitt()?;
+    d.verfolge(nr, kind, || mittag().ok());
+    let fertig = ausschnitt()?;
     let code = format!(
-        "const script = {};\nconst css = {};\nconst tastzeichen = {};\nconst hal = {};\n{}",
+        "const suchprobe = [{vorher},{wartet},{laeuft},{fertig}];\nconst grundstil = {};\nconst script = {};\nconst css = {};\nconst tastzeichen = {};\nconst hal = {};\n{}",
+        depot_kern::json::zitiere(depot_lage::html::STIL),
         depot_kern::json::zitiere(depot_dienst::seiten::APP_JS),
         depot_kern::json::zitiere(include_str!("../src/assets/stil.css")),
         depot_kern::json::zitiere(depot_dienst::seiten::TASTZEICHEN),
@@ -3587,6 +3634,30 @@ test('Nach einem beendeten Update bleibt ein späterer Abbruch eine normale Stö
   assert.ok(b.banner.textContent.includes('Startprotokoll (daten/start.log) über das Symbol neben der Uhr'));
   assert.ok(!b.banner.textContent.includes('DepotSchlopf.cmd'));
 });
+test('Updatesuche meldet Ablehnung und Verbindungsfehler ohne Navigation oder Wiederholung',async()=>{
+  for(const belegt of [true,false]){
+    const b=browser({href:'http://127.0.0.1:47410/aufgaben#update-entscheidung',response:url=>{
+      if(url!=='/ausfuehren')return reply(health());
+      if(!belegt)throw Error('offline');
+      return {ok:false,status:409,text:async()=>'belegt'};
+    }});
+    const f=formular(), k=f.button;
+    Object.assign(k,{textContent:'Erneut suchen',isConnected:true,setAttribute(){},removeAttribute(){}});
+    f.matches=s=>s==='form[action="/ausfuehren"]';
+    const freigabe={isConnected:true};
+    f.closest=()=>({querySelector:()=>freigabe});
+    f.elements={t:{value:'probe'},art:{value:'update_pruefen'}};
+    const eins=ereignis(f,k),zwei=ereignis(f,k);
+    b.docEvents.submit(eins);b.docEvents.submit(zwei);
+    await b.advance(0);
+    assert.ok(eins.verhindert && zwei.verhindert && freigabe.inert);
+    assert.equal(k.textContent,belegt?'Nicht eingereiht':'Suche unbestätigt');
+    await b.advance(6500);
+    assert.equal(k.textContent,'Erneut suchen');assert.equal(k.disabled,false);assert.equal(freigabe.inert,false);
+    assert.equal(b.requests.filter(r=>r.url==='/ausfuehren').length,1);
+    assert.deepEqual(b.navigations,[]);
+  }
+});
 test('Verbindungsabbruch während einer Updatesuche zeigt keine Update-Wartezeit',async()=>{
   const b=browser({
     href:'http://127.0.0.1:47410/einrichtung?m=updatesuche_eingereiht#update',
@@ -4509,6 +4580,51 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       zwei.click();
     },1750);
     </script>`);
+    // Beim Suchen bleibt auch eine nur teilweise sichtbare Einrichtung an Ort und Stelle.
+    const suche=path.join(tmp,'suche.html');
+    fs.writeFileSync(suche,`<!doctype html><meta charset="utf-8"><title>Start</title>
+      <style>${grundstil}\n${css}</style><body data-takt><div id="getrennt" hidden></div>
+      <main><div style="height:130vh"></div><section id="update"><h2>Update</h2>
+      <div data-teil="/teil/update">${suchprobe[0]}</div></section>
+      <div style="height:150vh"></div></main><script>
+      const staende=${JSON.stringify(suchprobe)}, start=document.querySelector('[data-start]').dataset.start;
+      let phase=0, gesendet=0;
+      window.EventSource=undefined;
+      window.fetch=async (url,opt)=>{
+        if(url==='/ausfuehren'){
+          if(opt.method!=='POST' || opt.body.get('art')!=='update_pruefen' || !opt.body.get('t') ||
+             opt.body.get('antwort')!=='kurz' || opt.body.has('geprueft')) throw Error('Formular');
+          gesendet++;
+          return new Response('eingereiht');
+        }
+        return new Response(url==='/teil/takt'?'<i data-start="'+start+'" data-version="1-1-'+phase+'"></i>':staende[phase]);
+      };
+      </script><script>${script}</script><script>
+      const taste=()=>document.querySelector('.updatesuche button');
+      const ort=()=>{const r=taste().getBoundingClientRect();return [scrollY,r.x,r.y,r.width,r.height,
+        document.querySelector('#update-verlauf').getBoundingClientRect().top];};
+      setTimeout(()=>{
+        taste().scrollIntoView({block:'center'});
+        const vorher=ort(), url=location.href;
+        const pruefe=text=>{
+          if(gesendet!==1 || location.href!==url || !taste().textContent.includes(text) ||
+              ort().some((v,i)=>Math.abs(v-vorher[i])>1))throw Error(document.title='Sprung bei '+text);
+        };
+        taste().click();taste().click();
+        setTimeout(()=>{pruefe('eingereiht');phase=1;},100);
+        setTimeout(()=>{pruefe('wartet');phase=2;},2100);
+        setTimeout(()=>{pruefe('läuft');phase=3;},4100);
+        setTimeout(()=>{pruefe('Nach Update suchen');if(phase===3 && !taste().disabled)document.title='Geprüft';},6100);
+      },200);
+      </script>`);
+    for(const breite of [390,1344]){
+      const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
+        '--user-data-dir='+path.join(tmp,'suche'+breite),'--window-size='+breite+',666',
+        '--virtual-time-budget=7000','--dump-dom',require('node:url').pathToFileURL(suche).href],
+        {encoding:'utf8',timeout:45000,maxBuffer:4000000});
+      assert.equal(r.status,0,String(r.error||r.stderr).slice(-600));
+      assert.equal(r.stdout.match(/<title>([^<]*)<[/]title>/)?.[1],'Geprüft',breite+' px Updatesuche');
+    }
     // Die ausgelieferte Navigation im kleinen Fenster, ohne Dienst und ohne Auftragsversand.
     for(const fall of ['bestaetigen','abschluss','neustart']){
       const probe=path.join(tmp,fall+'.html');

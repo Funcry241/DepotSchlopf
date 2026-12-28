@@ -1278,13 +1278,12 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
                 "/einrichtung?m=auftrag_belegt#sicherung"
             }
         }
-        Art::UpdatePruefen => {
-            if d.von_hand(art, jetzt).is_ok() {
-                "/einrichtung?m=updatesuche_eingereiht#update"
-            } else {
-                "/einrichtung?m=updatesuche_belegt#update"
-            }
-        }
+        Art::UpdatePruefen => match (d.von_hand(art, jetzt).is_ok(), feld(f, "antwort")) {
+            (true, Some("kurz")) => return http::text(200, "eingereiht"),
+            (false, Some("kurz")) => return http::text(409, "belegt"),
+            (true, _) => "/einrichtung?m=updatesuche_eingereiht#update",
+            (false, _) => "/einrichtung?m=updatesuche_belegt#update",
+        },
         Art::IbkrPapier => return ibkr_papier::testen(d),
         Art::IbkrEchthandel | Art::IbkrEchtWiederanlauf | Art::IbkrPapierproben => {
             return seiten::fehler(400, "Nur im internen Zeitplan.");
