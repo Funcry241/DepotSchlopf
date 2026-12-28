@@ -249,14 +249,13 @@ fn geplant(status: bool) -> Resultat<Leitung> {
     let (frage, antwort) = eintrag.ok_or(FEHLER)?;
     assert_eq!(status, frage.first() == Some(&20));
     let mut plan = std::collections::VecDeque::from([(frage, antwort)]);
-    if matches!(
-        antwort,
-        [0, 4, 6, 5000, 6, 0, 2, 1] | [0, 3, 4, 5000, 2, 0, 0, 1]
-    ) {
-        plan.push_back(
-            PLAN.with_borrow_mut(std::collections::VecDeque::pop_front)
-                .ok_or(FEHLER)?,
-        );
+    if status {
+        // Aufeinanderfolgende Nachfragen zum selben Auftrag nutzen dieselbe Statusleitung.
+        PLAN.with_borrow_mut(|p| {
+            while let Some(paar) = p.pop_front_if(|(f, _)| *f == frage) {
+                plan.push_back(paar);
+            }
+        });
     }
     Leitung::oeffnen(status, move || {
         Some(Probe {
@@ -430,7 +429,7 @@ fn ohne_aufseher_sofort_nur_bestaetigten_abbruch_nachmelden() -> Resultat<()> {
     Ok(())
 }
 
-fn budgetlauf(ort: &Path) -> Resultat<(Steuerung, Satz, Satz)> {
+fn modelllauf(ort: &Path, budgetpause: bool) -> Resultat<(Steuerung, Satz, Satz)> {
     let mut t = probe(ort)?;
     t.verbinden = |s| mit_folge(s, false, vec![21, 22, 23, 24, 25, 23]);
     t.reservieren(7168, &mut None)?;
@@ -438,7 +437,9 @@ fn budgetlauf(ort: &Path) -> Resultat<(Steuerung, Satz, Satz)> {
     let bis = t.fenster("weiter", || Ok(()))?.ok_or(FEHLER)?;
     t.gestartet(bis)?;
     t.fertig(bis)?;
-    assert_eq!(t.fenster("weiter", || Ok(())), Err("gpubudget"));
+    if budgetpause {
+        assert_eq!(t.fenster("weiter", || Ok(())), Err("gpubudget"));
+    }
     let merker = t.lesen("gpu-offen")?.ok_or(FEHLER)?;
     let mut teile = merker.split_ascii_whitespace();
     let mut zahl = || {
@@ -471,7 +472,7 @@ fn budgetpause_nur_nach_freigabe_des_eigenen_beendeten_schritts() -> Resultat<()
         "merker",
     ] {
         let ort = std::env::temp_dir().join(crate::neues_token());
-        let (mut t, status, abbruch) = budgetlauf(&ort)?;
+        let (mut t, status, abbruch) = modelllauf(&ort, true)?;
         if fall == "wechsel" {
             t.verbinden = |s| {
                 let mut l = geplant(s)?;
@@ -518,4 +519,74 @@ fn budgetpause_nur_nach_freigabe_des_eigenen_beendeten_schritts() -> Resultat<()
         std::fs::remove_dir_all(ort).map_err(|_| FEHLER)?;
     }
     Ok(())
+}
+
+#[test]
+fn regulaeres_entladen_wartet_auf_arbeitsleitung_und_prozessbaum() -> Resultat<()> {
+    let wartet = [0, 3, 4, 5000, 2, 0, 0, 1];
+    let belegt = [0, 4, 6, 5000, 6, 0, 2, 1];
+    let baumende = [0, 4, 6, 5000, 6, 1, 2, 1];
+    let frei = [0, 1, 1, 5000, 5, 1, 0, 1];
+    for fall in [
+        "sofort",
+        "spaeter",
+        "belegt",
+        "schritt",
+        "ergebnis",
+        "widerspruch",
+        "ruecksprung",
+        "leer",
+    ] {
+        let ort = std::env::temp_dir().join(crate::neues_token());
+        let (t, status, abbruch) = modelllauf(&ort, false)?;
+        PLAN.with_borrow_mut(|plan| {
+            assert!(plan.is_empty());
+            match fall {
+                "belegt" => plan.extend([(status, belegt); 6]),
+                "schritt" => plan.push_back((status, OFFEN)),
+                "widerspruch" => {
+                    plan.extend([(status, [0, 3, 7, 5000, 4, 0, 1, 1]), (status, frei)]);
+                }
+                "ruecksprung" => plan.extend([(status, belegt), (status, wartet), (status, frei)]),
+                _ => {
+                    if fall == "spaeter" {
+                        plan.push_back((status, wartet));
+                        plan.extend([(status, belegt); 4]);
+                    }
+                    let ende = if fall == "ergebnis" {
+                        [0, 1, 1, 5000, 4, 1, 1, 1]
+                    } else {
+                        frei
+                    };
+                    plan.extend([(status, baumende), (abbruch, [0; 8]), (status, ende)]);
+                }
+            }
+        });
+        let ende = t.beenden(false, fall != "leer");
+        match fall {
+            "sofort" | "spaeter" => assert_eq!(ende, Ok(Some(Duration::ZERO)), "{fall}"),
+            "leer" => assert_eq!(ende, Ok(None)),
+            _ => assert_eq!(ende, Err(FEHLER), "{fall}"),
+        }
+        assert_eq!(t.lesen("gpu-offen")?.is_some(), ende.is_err(), "{fall}");
+        PLAN.with_borrow(|p| assert!(p.is_empty()));
+        std::fs::remove_dir_all(ort).map_err(|_| FEHLER)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn gespeichertes_ergebnis_wartet_nur_auf_passende_freigabe() -> Resultat<()> {
+    let ort = std::env::temp_dir().join(crate::neues_token());
+    let wartet = [0, 3, 7, 5000, 4, 0, 1, 2];
+    let frei = [0, 1, 1, 5000, 4, 1, 1, 2];
+    for ende in [FREI, [0, 1, 1, 5000, 4, 1, 1, 3], frei] {
+        let t = alt(&ort, &[(STATUS, wartet), (STATUS, wartet), (STATUS, ende)])?;
+        t.sichern("gpu-client", "11")?;
+        t.sichern("gpu-offen", "11 22 33 2")?;
+        assert_eq!(t.klaeren().is_ok(), ende == frei);
+        assert_eq!(t.lesen("gpu-offen")?.is_none(), ende == frei);
+        PLAN.with_borrow(|p| assert!(p.is_empty()));
+    }
+    std::fs::remove_dir_all(ort).map_err(|_| FEHLER)
 }

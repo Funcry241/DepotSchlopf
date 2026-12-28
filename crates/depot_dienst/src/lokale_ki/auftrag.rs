@@ -53,21 +53,40 @@ struct Verlauf {
 pub(super) const NACHWEIS: &str = " GPUSchlopf hat das Ende des Ollama-Prozessbaums unabhängig bestätigt. Der GPU-Auftrag ist als Abbruch verbucht.";
 
 impl Verlauf {
+    fn stoppfehler(&mut self, fehler: ollama::Stoppfehler) {
+        self.diagnose = Some(fehler);
+        self.vor_abbau = (self.grund != "abbau").then_some(self.grund);
+        self.grund = "abbau";
+    }
+
     fn freigabe(&mut self, entladen: bool, pause: Option<Duration>) {
         if self.grund == "abbau" {
-            // Nur nach dem regulären Stoppversuch und mit unabhängigem
-            // Nachweis des eigenen Budgetschritts darf die frühere Prüfung greifen.
+            // Nur bei unabhängig bestätigtem Abbruch gilt für die Terminplanung
+            // wieder der ursprüngliche Anlass mit seiner eigenen Kühlgrenze.
+            let Some(grund @ ("gpubudget" | "fertig" | "grenze" | "zeitfenster")) = self.vor_abbau
+            else {
+                return;
+            };
             if self.diagnose != Some(ollama::Stoppfehler::Windows)
                 || !entladen
-                || self.vor_abbau != Some("gpubudget")
+                || self.erfolgreich == 0
                 || pause.is_none()
             {
                 return;
             }
-            self.grund = "gpubudget";
+            self.grund = grund;
             self.vor_abbau = None;
         }
         self.gpu_pause = pause;
+    }
+
+    fn pause_fuer(&self, grund: &str) -> Option<Duration> {
+        // Später Vorrang darf einen nachgewiesenen Abbruch beim Entladen
+        // nicht auf die geringere Kühlreserve für Unterbrechungen umstellen.
+        if self.diagnose.is_some() && self.grund != grund {
+            return None;
+        }
+        self.gpu_pause
     }
 }
 
@@ -464,11 +483,7 @@ impl Auftrag {
                     !self.abbruch.load(Ordering::Acquire) && aufraeumen(&self.start, &self.daten);
                 let beendet = server.stoppen();
                 if let Err(code) = beendet {
-                    v.diagnose = Some(code);
-                    if !matches!(v.grund, "fertig" | "grenze" | "zeitfenster" | "abbau") {
-                        v.vor_abbau = Some(v.grund);
-                    }
-                    v.grund = "abbau";
+                    v.stoppfehler(code);
                 }
                 (entladen || beendet.is_ok(), false)
             }
@@ -496,7 +511,7 @@ impl Auftrag {
                 && v.bearbeitet < self.vorlage.offen.len()
                 && entladen
                 && !verschoben
-                && let Some(pause) = v.gpu_pause
+                && let Some(pause) = v.pause_fuer(grund)
                 && let Some(reserve) = kuehlung
             {
                 tempo::abstand(grund, v.erfolgreich, reserve, dauer, pause, v.vorher_leer)
@@ -596,6 +611,7 @@ impl Auftrag {
         };
         let ursache = v
             .vor_abbau
+            .filter(|code| !matches!(*code, "fertig" | "grenze" | "zeitfenster"))
             .map_or_else(String::new, |code| format!("{} ", fehlertext(code)));
         let zusatz = if v.kurz_belege > 0 {
             format!(" In kurzen GPU-Fenstern ausgewertet · {}.", v.kurz_belege)
@@ -839,12 +855,19 @@ fn letzte_auswertung_bleibt_nur_fuer_moegliche_papierfrage_warm() {
 }
 
 #[test]
-fn nur_nachgewiesenes_baumende_erlaubt_den_budgettakt() {
+fn nur_nachgewiesenes_baumende_erlaubt_fruehere_pruefung() {
     use ollama::Stoppfehler::{Aufseher, Frist, Vorzeitig, Windows};
     let s = Duration::from_secs;
     for (fehler, entladen, vorher, pause, takt) in [
         (Windows, true, "gpubudget", Some(s(420)), Some(600)),
         (Windows, true, "gpubudget", Some(s(540)), Some(713)),
+        (Windows, true, "zeitfenster", Some(s(0)), Some(900)),
+        (Windows, true, "grenze", Some(s(0)), Some(900)),
+        (Windows, true, "fertig", Some(s(0)), Some(900)),
+        (Windows, true, "zeitfenster", None, None),
+        (Windows, false, "zeitfenster", Some(s(0)), None),
+        (Frist, true, "zeitfenster", Some(s(0)), None),
+        (Windows, true, "temperatur", Some(s(0)), None),
         (Windows, true, "gpubudget", None, None),
         (Windows, false, "gpubudget", Some(s(420)), None),
         (Windows, true, "frist", Some(s(420)), None),
@@ -856,21 +879,27 @@ fn nur_nachgewiesenes_baumende_erlaubt_den_budgettakt() {
             bearbeitet: 5,
             erfolgreich: 5,
             sparsam: false,
-            grund: "abbau",
-            diagnose: Some(fehler),
-            vor_abbau: Some(vorher),
+            grund: vorher,
+            diagnose: None,
+            vor_abbau: None,
             gpu_pause: None,
             kurz_belege: 0,
             breite: 5,
             vorher_leer: false,
         };
+        v.stoppfehler(fehler);
         v.freigabe(entladen, pause);
         let abstand = |reserve| {
-            v.gpu_pause
+            v.pause_fuer(v.grund)
                 .and_then(|p| tempo::abstand(v.grund, v.erfolgreich, reserve, s(173), p, false))
         };
         assert_eq!(abstand(19), takt);
         assert_eq!(abstand(14), None);
+        if takt == Some(900) {
+            assert_eq!(abstand(20), Some(600));
+            assert_eq!(v.grund, vorher);
+            assert_eq!(v.pause_fuer("vorrang"), None);
+        }
         assert_eq!(v.grund == "abbau", takt.is_none());
         assert_eq!(v.vor_abbau.is_some(), takt.is_none());
     }

@@ -214,17 +214,18 @@ impl Steuerung {
             let lauf = super::Nachpruefung {
                 merker: format!("{} {} {} 3", l.c, l.a, l.leitung.sitzung),
                 generation: l.leitung.generation,
-                budgetschritt: (l.angemeldet
+                letzter_schritt: (l.angemeldet
                     && l.n > 0
                     && !l.offen
-                    && l.stopp == Some("gpubudget"))
+                    && matches!(l.stopp, None | Some("gpubudget")))
                 .then_some(l.n),
             };
             drop(l);
             let status = self.freigabe(Some(&lauf))?.ok_or(FEHLER)?;
             // Ein nachgewiesener Abbruch ist kein erfolgreicher Abschluss.
             // Nur die Wartezeit für die nächste Prüfung darf übernommen werden.
-            let frei = matches!(status, [0, 1, 1, _, 5, 1, 0, n] if Some(n) == lauf.budgetschritt);
+            let frei =
+                matches!(status, [0, 1, 1, _, 5, 1, 0, n] if Some(n) == lauf.letzter_schritt);
             return Ok((frei
                 && gespeichert
                 && self.aktiv()
