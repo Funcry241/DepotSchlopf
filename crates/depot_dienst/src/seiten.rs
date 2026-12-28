@@ -3465,9 +3465,12 @@ pub(crate) fn zeige_update_angebot(
     angebot: &crate::update_angebot::Angebot,
     freigabe: crate::update_angebot::Freigabe,
 ) {
+    s.push_str(r#"<div class="updatefelder"><div>"#);
     suchknopf(s, token, z, true);
-    neuerungen(s, angebot);
     installationsangebot(s, token, z, angebot, freigabe);
+    s.push_str("</div>");
+    neuerungen(s, angebot);
+    s.push_str("</div>");
 }
 
 fn installation_zeigen(s: &mut String, update: UpdateAnzeige<'_>) {

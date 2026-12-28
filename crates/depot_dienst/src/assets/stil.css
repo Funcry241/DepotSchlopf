@@ -1986,8 +1986,9 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 }
 #zappel-schreiber pre{white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;block-size:12rem;font-size:.86rem}
 
-/* Nur die ausführliche Aufgabenseite. Die Liste darf wechseln, ohne
-   „Jederzeit“ zu verschieben. Auch offene Anleitungen bleiben erreichbar. */
+/* Das Update wächst mit dem Inhalt. Wechsel in der übrigen Aufgabenliste
+   verschieben weder die Updatebedienung noch „Jederzeit“. */
+[data-teil="/teil/aufgaben"] #update-entscheidung{margin-block:1rem 0}
 [data-teil="/teil/aufgaben"] .echtweg{container-type:inline-size;margin-block:8px}
 [data-teil="/teil/aufgaben"] .echtweg>p{margin-block:6px}
 [data-teil="/teil/aufgaben"] .aufgabenbefund{block-size:3.5lh;align-content:safe center}
