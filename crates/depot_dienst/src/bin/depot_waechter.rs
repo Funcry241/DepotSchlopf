@@ -48,7 +48,10 @@ const NEUSTARTS_MAX: u32 = 20;
 fn baue(wurzel: &Path) -> Option<PathBuf> {
     let mut bau = depot_dienst::waechter::baubefehl(wurzel);
     bau.env_remove("DEPOT_NEURO_WORKER_SHA256");
-    melde(wurzel, "Baue Dienst und Hilfsprogramme mit Cargo.");
+    melde(
+        wurzel,
+        "Baue Dienst und Hilfsprogramme optimiert mit Überlaufprüfungen (strict).",
+    );
     let aus = bau.stderr(Stdio::inherit()).output();
     match aus {
         Ok(a) if a.status.success() => {

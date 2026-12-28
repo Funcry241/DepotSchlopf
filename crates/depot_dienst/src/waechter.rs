@@ -130,14 +130,17 @@ pub fn bau_ordner(wurzel: &Path) -> PathBuf {
     }
 }
 
-/// Genau dieser Befehl baut beim Erststart und nach einem Dienstwechsel. Der laufende
-/// Wächter kann noch in target/debug liegen und bleibt unangetastet.
+/// Der Betriebsstand nutzt das vorhandene Release-Profil mit Überlaufprüfungen.
+/// Der laufende Wächter kann noch in target/debug liegen und bleibt unangetastet.
 pub fn baubefehl(wurzel: &Path) -> std::process::Command {
     let mut c = std::process::Command::new("cargo");
     c.current_dir(wurzel)
         .env("CARGO_TARGET_DIR", bau_ordner(wurzel))
         .args([
             "build",
+            "--locked",
+            "--profile",
+            "strict",
             "--quiet",
             "-p",
             "depot_dienst",

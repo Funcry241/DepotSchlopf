@@ -86,6 +86,12 @@ impl Steuerung {
     fn aktiv(&self) -> bool {
         self.an.load(Ordering::Acquire)
     }
+    /// Auch die erste Statusprüfung kann noch einen GPU-Abschluss nachtragen.
+    pub(crate) fn bei_leerlauf<R>(&self, beenden: impl FnOnce() -> R) -> Option<R> {
+        let _wechsel = self.wechsel.try_lock().ok()?;
+        let arbeit = self.arbeit.try_lock().ok()?;
+        arbeit.is_none().then(beenden)
+    }
     fn zeige(&self, l: Licht) {
         *self.licht.lock().unwrap_or_else(PoisonError::into_inner) = l;
     }

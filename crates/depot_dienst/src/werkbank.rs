@@ -20,6 +20,7 @@ use depot_lage::{Betrieb, BudgetStatus, Lagebild, SchluesselStand, TagStand, ort
 
 use crate::aktualisierung::Ergebnis;
 use crate::hinweis::Gedaechtnis;
+use crate::update_angebot::{Automatik, Freigabe};
 use crate::verlauf::ZeitstrahlVerlauf;
 use crate::zeitplan::{AbrufAusgang, Erledigt, Zeitplan, faellig_mit_bestand};
 
@@ -286,6 +287,7 @@ pub enum UpdatePause {
     FreigabeAbgelehnt,
     StandGeaendert,
     FreigabeFehlt,
+    Vertagt,
 }
 
 impl UpdatePause {
@@ -296,6 +298,7 @@ impl UpdatePause {
             Some(11) => Some(Self::FreigabeAbgelehnt),
             Some(12) => Some(Self::StandGeaendert),
             Some(13) => Some(Self::FreigabeFehlt),
+            Some(14) => Some(Self::Vertagt),
             _ => None,
         }
     }
@@ -306,6 +309,7 @@ impl UpdatePause {
             Self::FreigabeAbgelehnt => ("leise", "Update abgelehnt"),
             Self::StandGeaendert => ("offen", "Update-Stand geändert"),
             Self::FreigabeFehlt => ("leise", "Freigabe fehlt noch"),
+            Self::Vertagt => ("leise", "Update vertagt"),
         }
     }
 
@@ -316,6 +320,7 @@ impl UpdatePause {
             Self::FreigabeAbgelehnt,
             Self::StandGeaendert,
             Self::FreigabeFehlt,
+            Self::Vertagt,
         ]
         .into_iter()
         .find(|pause| pause.ergebnis().1 == text)
@@ -413,6 +418,7 @@ pub struct Zustand {
     pub update_meldung: Option<(bool, String)>,
     pub update_ergebnisse: Vec<crate::aktualisierung::Ergebnis>,
     update_angebot: Option<crate::update_angebot::Angebot>,
+    pub(crate) updateautomatik: Automatik,
     letzte_updatesuche: Option<Zeitpunkt>,
     /// Woher die Programme kommen und ob der Stand fuer einen Start ohne Cargo gesichert ist;
     /// `true` heisst Fehler.
@@ -450,6 +456,8 @@ pub enum ZeitplanAbgelehnt {
     StandGeaendert,
     /// Eine neue Version ist noch nicht bestätigt.
     UpdateOffen,
+    /// Ein laufendes automatisches Update verwendet den bisherigen Plan.
+    UpdateLaeuft,
     /// Einschalten erst, wenn die Einrichtung vollstaendig ist: was fehlt.
     Einrichtung(Vec<String>),
     /// Das Lagebild ist noch nicht berechnet; gleich noch einmal.
@@ -631,7 +639,7 @@ impl Zustand {
             }
             (_, Some(f)) => Betrieb::EingriffNoetig(vec![f]),
             (Betrieb::Bereit, None) if !self.zeitplan.an => Betrieb::Pausiert(vec![
-                "Zeitplan aus: Es läuft nur, was von Hand gestartet wird. Einschalten unter \
+                "Zeitplan aus. Die Updateprüfung bleibt aktiv. Einschalten unter \
                  Einrichtung."
                     .into(),
             ]),
@@ -721,11 +729,12 @@ pub struct Dienst {
     pub(crate) hello_budget: Mutex<crate::hello::BudgetFreigabe>,
     update_dialog: Mutex<Option<(String, Child)>>,
     pub(crate) neuro: Mutex<crate::neuroschlopf::Anzeige>,
+    pub(crate) neuro_lauf: Mutex<()>,
+    pub(crate) neuro_planung: Mutex<()>,
     pub(crate) tentakel: std::sync::Arc<crate::lokale_ki::tentakel::Steuerung>,
     pub(crate) lokale_ki: std::sync::Arc<Mutex<crate::lokale_ki::Anzeige>>,
     protokoll_schutz: Mutex<crate::protokoll::Schutz>,
     starter: std::sync::Arc<Starter>,
-    automatische_updatesuche: bool,
     lagerechner: Lagerechner,
     hinweise: Hinweise,
 }
@@ -1202,6 +1211,7 @@ impl Dienst {
                 update_meldung,
                 update_ergebnisse,
                 update_angebot,
+                updateautomatik: Automatik::Aus,
                 letzte_updatesuche,
                 programm_meldung: None,
                 programmstand_wird_gesichert: false,
@@ -1224,10 +1234,11 @@ impl Dienst {
             hello_budget: Mutex::default(),
             update_dialog: Mutex::new(None),
             neuro: Mutex::default(),
+            neuro_lauf: Mutex::new(()),
+            neuro_planung: Mutex::new(()),
             lokale_ki: std::sync::Arc::default(),
             protokoll_schutz: Mutex::new(protokoll_schutz),
             starter: std::sync::Arc::new(starter),
-            automatische_updatesuche: false,
             lagerechner,
         }
     }
@@ -1587,7 +1598,6 @@ impl Dienst {
     }
 
     pub(crate) fn update_freigabe(&self, z: &Zustand) -> crate::update_angebot::Freigabe {
-        use crate::update_angebot::Freigabe;
         let Some(angebot) = z
             .update_angebot()
             .filter(|a| a.passt(self.version.as_deref()))
@@ -1619,7 +1629,6 @@ impl Dienst {
         sha: &str,
         abdruck: &str,
     ) -> Result<(), &'static str> {
-        use crate::update_angebot::Freigabe;
         let z = self.sperre();
         let angebot = z
             .update_angebot()
@@ -1694,6 +1703,16 @@ impl Dienst {
     ) -> Result<(), ZeitplanAbgelehnt> {
         let mut z = self.sperre();
         let plan = aenderung(z.zeitplan)?;
+        // Die mitgegebene Frist bleibt bis zum Abschluss gültig. Ausschalten
+        // ist jederzeit möglich, Einschalten oder Vorziehen erst danach.
+        if plan.an
+            && plan != z.zeitplan
+            && z.laufend
+                .as_ref()
+                .is_some_and(|a| a.art == Art::Update && a.anlass == Anlass::Hintergrund)
+        {
+            return Err(ZeitplanAbgelehnt::UpdateLaeuft);
+        }
         if plan.vorbereitung.aktiv() && !z.zeitplan.vorbereitung.aktiv() && self.update_offen() {
             return Err(ZeitplanAbgelehnt::UpdateOffen);
         }
@@ -1711,25 +1730,152 @@ impl Dienst {
         Ok(())
     }
 
-    /// Prüft im laufenden Dienst auch ohne manuelle Anforderung auf neue Versionen.
+    /// Hintergrundsuche und Installation einer passenden, freigegebenen Version.
     #[must_use]
     pub fn mit_automatischer_updatesuche(mut self) -> Self {
-        self.automatische_updatesuche = true;
+        self.zustand
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .updateautomatik = Automatik::Suchen;
         self
     }
 
     fn updatesuche_einreihen(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
-        const ABSTAND_SEKUNDEN: i64 = 3600;
-        if self.automatische_updatesuche
-            && z.lage.is_some()
-            && !z.update_wartet_auf_ruhe()
-            && !z.neustart
-            && z.verlauf_fehler.is_none()
-            && z.letzte_updatesuche
-                .and_then(|letzte| jetzt.sekunden_seit(letzte))
-                .is_none_or(|sekunden| sekunden >= ABSTAND_SEKUNDEN)
+        const ABSTAND_SEKUNDEN: i64 = 10 * 60;
+        if z.updateautomatik == Automatik::Aus
+            || z.lage.is_none()
+            || z.update_wartet_auf_ruhe()
+            || z.neustart
+            || z.programmstand_wird_gesichert
+            || z.verlauf_fehler.is_some()
+            || z.verlauf_vermerkfehler.is_some()
         {
+            return;
+        }
+        let faellig = z
+            .letzte_updatesuche
+            .and_then(|letzte| jetzt.sekunden_seit(letzte))
+            .is_none_or(|sekunden| sekunden >= ABSTAND_SEKUNDEN);
+        if !faellig && z.updateautomatik != Automatik::Bereit {
+            return;
+        }
+        // Der Arbeiter hält die Werkbank. Keine andere Sperre abwarten.
+        // Insbesondere nicht zwischen Modellstart und Auftragsbeginn treten.
+        if !self.lokale_ki.try_lock().is_ok_and(|a| !a.aktiv())
+            || self.neuro_lauf.try_lock().is_err()
+            || crate::desktopdialog::leerlauf(self).is_none()
+            || self.papierdialog.try_lock().is_err()
+            || !self.update_dialog.try_lock().is_ok_and(|mut dialog| {
+                dialog
+                    .as_mut()
+                    .is_none_or(|(_, kind)| matches!(kind.try_wait(), Ok(Some(_))))
+            })
+        {
+            return;
+        }
+        if faellig {
             let _ = einreihen(z, Art::UpdatePruefen, Anlass::Hintergrund, None);
+            return;
+        }
+        // Nur die automatische Installation sperren. Während des Handels
+        // weiter suchen, ohne das Angebot als Installationsversuch zu zählen.
+        if z.automatik_fehler().is_some() {
+            return;
+        }
+        let Some(angebot) = z
+            .update_angebot()
+            .filter(|a| Some(&a.alt) == self.version.as_ref())
+        else {
+            return;
+        };
+        if self.update_freigabe(z) == Freigabe::Erteilt {
+            let mut argumente = vec![angebot.neu.clone()];
+            if z.zeitplan.an {
+                let Some(frist) = self.installationsfrist(z, jetzt) else {
+                    return;
+                };
+                argumente.extend(["--vor".into(), frist.sekunden().to_string()]);
+            }
+            // Zwischen zwei Wiederanläufen kann die Werkbank bereits wieder
+            // frei sein, obwohl der Brokerauftrag noch nicht abgeschlossen ist.
+            // Nur unmittelbar vor dem Einspielen lesen. Bei Unklarheit erst
+            // nach der nächsten Suche erneut prüfen, nicht bei jedem Schritt.
+            if z.zeitplan.an && !self.handelsauftraege_abgeschlossen() {
+                z.updateautomatik = Automatik::HandelsauftragOffen;
+                return;
+            }
+            let _ = einreihen(z, Art::Update, Anlass::Hintergrund, Some(argumente));
+        }
+    }
+
+    fn handelsauftraege_abgeschlossen(&self) -> bool {
+        use depot_journal::bereich::{Bereich, Echt};
+        match Bereich::<Echt>::laden(&self.wurzel.join("daten")) {
+            Ok(None) => true,
+            Ok(Some(bereich)) => depot_journal::echtversand::offene_absichten(&bereich)
+                .is_ok_and(|offen| offen.is_empty()),
+            Err(_) => false,
+        }
+    }
+
+    fn installationsfrist(&self, z: &Zustand, jetzt: Zeitpunkt) -> Option<Zeitpunkt> {
+        let abgleich = crate::ibkr_abgleich::abgleichszeiten(self, jetzt.frankfurt_tag()?).ok()?;
+        crate::zeitplan::installationsfrist(&z.zeitplan, &z.boersen, jetzt, &abgleich)
+    }
+
+    fn update_start_vermerken(
+        &self,
+        z: &mut Zustand,
+        a: &WartenderAuftrag,
+        jetzt: Zeitpunkt,
+    ) -> Option<()> {
+        if a.art == Art::UpdatePruefen {
+            z.letzte_updatesuche = Some(jetzt);
+            if z.updateautomatik != Automatik::Aus {
+                z.updateautomatik = Automatik::Suchen;
+            }
+        }
+        if a.art == Art::Update && z.updateautomatik != Automatik::Aus {
+            let sha = a.zusatzargumente.as_ref().and_then(|args| args.first());
+            z.updateautomatik = sha.map_or(Automatik::Unklar, |neu| {
+                Automatik::merke_versuch(&self.wurzel, neu)
+            });
+            if a.anlass == Anlass::Hintergrund && z.updateautomatik != Automatik::Versucht {
+                z.update_meldung = Some((
+                    true,
+                    "Automatisches Update nicht gestartet. Der Installationsversuch konnte nicht gespeichert werden.".into(),
+                ));
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    fn update_angebot_erneuern(&self, z: &mut Zustand, a: &Auftrag) {
+        if !matches!(a.art, Art::Update | Art::UpdatePruefen) {
+            return;
+        }
+        if a.art == Art::Update && a.erfolg == Some(true) {
+            z.update_angebot = None;
+            return;
+        }
+        if a.update_pause == Some(UpdatePause::Vertagt)
+            && a.anlass == Anlass::Hintergrund
+            && z.updateautomatik == Automatik::Versucht
+            && let Some(angebot) = z.update_angebot()
+        {
+            z.updateautomatik = Automatik::vertagen(&self.wurzel, &angebot.neu);
+        }
+        z.update_angebot = crate::update_angebot::Angebot::laden(&self.wurzel);
+        if z.updateautomatik != Automatik::Aus
+            && a.art == Art::UpdatePruefen
+            && a.anlass == Anlass::Hintergrund
+            && a.erfolg == Some(true)
+            && let Some(angebot) = z
+                .update_angebot()
+                .filter(|a| Some(&a.alt) == self.version.as_ref())
+        {
+            z.updateautomatik = Automatik::nach_suche(&self.wurzel, &angebot.neu);
         }
     }
 
@@ -1737,14 +1883,28 @@ impl Dienst {
     /// Lagebild auffrischen. Gibt einen gestarteten Prozess zurueck; `verfolge` liest ihn aus.
     /// Nur der eine Arbeiter ruft `schritt`: So startet kein Auftrag, waehrend das Lagebild liest.
     pub fn schritt(&self, jetzt: Zeitpunkt) -> Option<(u64, Laufprozess)> {
+        self.schritt_mit_startstatus(jetzt, true)
+    }
+
+    /// Die optionale Modellvorbereitung kann noch bauen und aufräumen.
+    /// Bis zu ihrem Ende laufen die Fachaufträge ohne automatische Updates.
+    pub fn schritt_mit_startstatus(
+        &self,
+        jetzt: Zeitpunkt,
+        vorbereitet: bool,
+    ) -> Option<(u64, Laufprozess)> {
         let mut z = self.sperre();
         (!self.update_offen()).then_some(())?;
         self.vermerke_ausgelassen(&mut z, jetzt);
-        self.zeitplaene_pruefen(&mut z, jetzt);
+        self.zeitplaene_pruefen(&mut z, jetzt, vorbereitet);
         if z.neuro_abschnitt == Some(NeuroAbschnitt::Journal) {
             return None;
         }
         if let Some(wartend) = z.naechster_auftrag(&self.wurzel, jetzt) {
+            if !self.start_erlaubt(&z, wartend.art, wartend.anlass, jetzt) {
+                return None;
+            }
+            self.update_start_vermerken(&mut z, &wartend, jetzt)?;
             let WartenderAuftrag {
                 art,
                 anlass,
@@ -1752,12 +1912,6 @@ impl Dienst {
                 gemini_vorrang,
                 update_nr,
             } = wartend;
-            if !self.start_erlaubt(&z, art, anlass, jetzt) {
-                return None;
-            }
-            if art == Art::UpdatePruefen {
-                z.letzte_updatesuche = Some(jetzt);
-            }
             let nr = update_nr.unwrap_or_else(|| z.vergib_nr());
             let mut auftrag = Auftrag {
                 nr,
@@ -2261,13 +2415,15 @@ impl Dienst {
         b.leseautomatik() == Ok(true)
     }
 
-    fn zeitplaene_pruefen(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
+    fn zeitplaene_pruefen(&self, z: &mut Zustand, jetzt: Zeitpunkt, vorbereitet: bool) {
         self.zeitplan_pruefen(z, jetzt);
         self.ibkr_zeitplan_pruefen(z, jetzt);
         self.echt_leseplan(z, jetzt);
         self.handelsplan(z, jetzt);
         self.gemini_wiederholung_einreihen(z, jetzt);
-        self.updatesuche_einreihen(z, jetzt);
+        if vorbereitet {
+            self.updatesuche_einreihen(z, jetzt);
+        }
     }
 
     fn gemini_wiederholung_einreihen(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
@@ -2503,12 +2659,7 @@ impl Dienst {
                 ))
             };
         }
-        if matches!(a.art, Art::Update | Art::UpdatePruefen) {
-            z.update_angebot = crate::update_angebot::Angebot::laden(&self.wurzel);
-            if eingespielt || (a.art == Art::Update && erfolg) {
-                z.update_angebot = None;
-            }
-        }
+        self.update_angebot_erneuern(&mut z, &a);
         self.protokoll_beenden(&mut z, &mut a);
         ende_vermerken(&self.wurzel, &mut z, &a);
         ablegen(&mut z, a);
@@ -2604,6 +2755,51 @@ impl Dienst {
     pub fn neustart_bereit(&self) -> bool {
         let z = self.sperre();
         z.neustart && !z.update_wartet_auf_ruhe()
+    }
+
+    /// Führt den Beenden-Wunsch aus dem Infobereich nur im Leerlauf aus.
+    /// Alle Sperren bleiben bis einschließlich des Aufrufs erhalten. Der Aufrufer
+    /// schützt parallel den HTTP-Zugang und die Startvorbereitung. Die Funktion
+    /// `beenden` darf selbst keine Dienstsperren anfordern.
+    pub fn bei_tray_leerlauf<R>(&self, beenden: impl FnOnce() -> R) -> Option<R> {
+        // Hintergrundarbeiten nehmen einzelne Sperren in anderer Reihenfolge.
+        // Bei belegter oder vergifteter Sperre sofort ablehnen.
+        let z = self.zustand.try_lock().ok()?;
+        if z.neustart
+            || z.programmstand_wird_gesichert
+            || z.update_wartet_auf_ruhe()
+            || !z.berater_warten.is_empty()
+        {
+            return None;
+        }
+        let _planung = self.neuro_planung.try_lock().ok()?;
+        let _vergleich = self.neuro_lauf.try_lock().ok()?;
+        let neuro = self.neuro.try_lock().ok()?;
+        let lokal = self.lokale_ki.try_lock().ok()?;
+        if neuro.aktiv() || lokal.aktiv() {
+            return None;
+        }
+        let _desktop = crate::desktopdialog::leerlauf(self)?;
+        let _papier = self.papierdialog.try_lock().ok()?;
+        let _hello = self.hello_probe.try_lock().ok()?;
+        let _fido = self.fido2_probe.try_lock().ok()?;
+        let _budget = self.hello_budget.try_lock().ok()?;
+        let mut dialog = self.update_dialog.try_lock().ok()?;
+        if let Some((_, kind)) = dialog.as_mut() {
+            kind.try_wait().ok()??;
+        }
+        // Dieselbe Reihenfolge wie beim Einspielen über die Kommandozeile.
+        // Die offene Probe erst unter der Update-Sperre ausschließen.
+        let daten = self.wurzel.join("daten");
+        if !fs::symlink_metadata(&daten).ok()?.is_dir() {
+            return None;
+        }
+        let _update = tray_dateisperre(&daten.join("update.lock"))?;
+        let _sicherung = tray_dateisperre(&daten.join("sicherung.lock"))?;
+        if self.update_offen() {
+            return None;
+        }
+        self.tentakel.bei_leerlauf(beenden)
     }
 
     fn protokolliere(&self, nr: u64, zeile: &str, zeit: Option<Zeitpunkt>) {
@@ -2990,6 +3186,209 @@ fn zeitplan_auftrag_erlaubt(z: &Zustand, art: Art, jetzt: Zeitpunkt) -> bool {
         | Art::IbkrEchtAbgleich => true,
         Art::Vorbereiten => vorbereitung_faellig(z, jetzt),
         _ => false,
+    }
+}
+
+/// Auch vor dem ersten externen Lauf die Sperrdatei reservieren. Eine
+/// vorhandene Datei allein ist kein Zeichen für einen laufenden Auftrag.
+fn tray_dateisperre(pfad: &Path) -> Option<fs::File> {
+    match fs::symlink_metadata(pfad) {
+        Ok(m) if m.is_file() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    let datei = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(pfad)
+        .ok()?;
+    datei.try_lock().ok()?;
+    Some(datei)
+}
+
+#[cfg(test)]
+mod tray_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    const KIND: &str = "werkbank::tray_tests::dialogkind";
+    const WARTEN: &str = "DEPOTSCHLOPF_TEST_TRAY_DIALOG";
+
+    // Ein echtes Kind bleibt bis zur Freigabe offen, auch wenn der Rechner
+    // gerade langsam ist. Das Schließen der Pipe beendet es ohne Zeitannahmen.
+    #[test]
+    fn dialogkind() -> std::io::Result<()> {
+        if std::env::var_os(WARTEN).is_some() {
+            std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink())?;
+        }
+        Ok(())
+    }
+
+    fn dienst() -> Result<Arc<Dienst>, String> {
+        let wurzel = std::env::temp_dir().join(format!("depot-tray-{}", crate::neues_token()));
+        fs::create_dir_all(wurzel.join("daten")).map_err(|e| e.to_string())?;
+        let programm = std::env::current_exe().map_err(|e| e.to_string())?;
+        Ok(Arc::new(Dienst::neu(
+            wurzel,
+            String::new(),
+            Box::new(move |_, _| {
+                let mut kind = Command::new(&programm);
+                kind.args(["--exact", KIND]).env_remove(WARTEN);
+                kind
+            }),
+            crate::lagerechner(Arc::new(crate::System)),
+        )))
+    }
+
+    fn belegt(d: &Dienst) {
+        let mut aufgerufen = false;
+        assert!(d.bei_tray_leerlauf(|| aufgerufen = true).is_none());
+        assert!(!aufgerufen);
+    }
+
+    fn fertig(d: &Dienst) -> Result<(), String> {
+        assert_eq!(d.bei_tray_leerlauf(|| 42), Some(42));
+        fs::remove_dir_all(&d.wurzel).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn pruefung_sicherung_und_neustart_haben_vorrang() -> Result<(), String> {
+        let d = dienst()?;
+        d.sperre().programmstand_wird_gesichert = true;
+        belegt(&d);
+        d.sperre().programmstand_wird_gesichert = false;
+        d.sperre().neustart = true;
+        assert!(d.neustart_bereit());
+        belegt(&d);
+        d.sperre().neustart = false;
+        let offen = crate::rueckfall::offen_pfad(&d.wurzel);
+        fs::write(&offen, "noch unbestätigt").map_err(|e| e.to_string())?;
+        belegt(&d);
+        fs::remove_file(offen).map_err(|e| e.to_string())?;
+        for datei in ["update.lock", "sicherung.lock"] {
+            let pfad = d.wurzel.join("daten").join(datei);
+            let sperre = tray_dateisperre(&pfad).ok_or("Dateisperre fehlt")?;
+            belegt(&d);
+            drop(sperre);
+            assert_eq!(
+                d.bei_tray_leerlauf(|| tray_dateisperre(&pfad).is_none()),
+                Some(true)
+            );
+        }
+        fertig(&d)
+    }
+
+    #[test]
+    fn wartende_und_laufende_auftraege_samt_gemini_sperren_das_ende() -> Result<(), String> {
+        let d = dienst()?;
+        let uhr = || Zeitpunkt::aus_sekunden(1_800_000_000);
+        let t = uhr().ok_or("Zeitpunkt")?;
+        for art in [Art::Sicherung, Art::Gemini, Art::UpdatePruefen] {
+            d.einreihen(art, Anlass::Hand)?;
+            belegt(&d);
+            let (nr, kind) = d.schritt(t).ok_or("Auftrag nicht gestartet")?;
+            belegt(&d);
+            d.verfolge(nr, kind, uhr);
+        }
+        for abschnitt in [NeuroAbschnitt::Journal, NeuroAbschnitt::Extern] {
+            d.sperre().neuro_abschnitt = Some(abschnitt);
+            belegt(&d);
+        }
+        d.sperre().neuro_abschnitt = None;
+        fertig(&d)
+    }
+
+    #[test]
+    fn laufende_hintergrundarbeit_und_gesperrte_dialoge_geben_keinen_leerlauf() -> Result<(), String>
+    {
+        let d = dienst()?;
+        for sperre in [&d.neuro_planung, &d.neuro_lauf, &d.papierdialog] {
+            let _belegt = sperre.lock().map_err(|e| e.to_string())?;
+            belegt(&d);
+        }
+        {
+            let _lokal = d.lokale_ki.lock().map_err(|e| e.to_string())?;
+            belegt(&d);
+        }
+        {
+            let _desktop = d.desktopdialog.lock().map_err(|e| e.to_string())?;
+            belegt(&d);
+        }
+        {
+            let _hello = d.hello_budget.lock().map_err(|e| e.to_string())?;
+            belegt(&d);
+        }
+        d.tentakel
+            .bei_leerlauf(|| belegt(&d))
+            .ok_or("TENTAKEL belegt")?;
+        fertig(&d)
+    }
+
+    #[test]
+    fn windows_dialog_verhindert_das_ende_bis_zum_prozessabschluss() -> Result<(), String> {
+        let d = dienst()?;
+        let kind = (d.starter)(Art::Update, &d.wurzel)
+            .env(WARTEN, "ja")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        *d.update_dialog.lock().map_err(|e| e.to_string())? = Some(("test".into(), kind));
+        belegt(&d);
+        {
+            let mut dialog = d.update_dialog.lock().map_err(|e| e.to_string())?;
+            let (_, kind) = dialog.as_mut().ok_or("Dialog fehlt")?;
+            assert!(kind.wait().map_err(|e| e.to_string())?.success());
+        }
+        fertig(&d)
+    }
+
+    #[test]
+    fn waehrend_des_beendens_kann_kein_auftrag_eintreten() -> Result<(), String> {
+        let d = dienst()?;
+        let (start, los) = mpsc::channel();
+        let (meldung, stand) = mpsc::channel();
+        let neben = Arc::clone(&d);
+        let frist = Duration::from_secs(10);
+        let arbeiter = std::thread::spawn(move || {
+            los.recv_timeout(frist).map_err(|_| "Start fehlt")?;
+            let gesperrt = neben.zustand.try_lock().is_err()
+                && neben.neuro_planung.try_lock().is_err()
+                && neben.neuro_lauf.try_lock().is_err()
+                && neben.lokale_ki.try_lock().is_err()
+                && neben.desktopdialog.try_lock().is_err()
+                && neben.papierdialog.try_lock().is_err()
+                && neben.update_dialog.try_lock().is_err()
+                && neben.tentakel.bei_leerlauf(|| ()).is_none();
+            meldung.send(gesperrt).map_err(|_| "Empfänger fehlt")?;
+            neben.einreihen(Art::Termine, Anlass::Hand)
+        });
+        let status = d.bei_tray_leerlauf(|| {
+            start.send(()).map_err(|_| "Start nicht möglich")?;
+            stand.recv_timeout(frist).map_err(|_| "Keine Antwort")
+        });
+        arbeiter.join().map_err(|_| "Nebenfaden abgebrochen")??;
+        assert_eq!(status, Some(Ok(true)));
+        belegt(&d);
+        fs::remove_dir_all(&d.wurzel).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn vergiftete_werkbank_gilt_nicht_als_frei() -> Result<(), String> {
+        let d = dienst()?;
+        std::thread::scope(|s| {
+            let abbruch = s.spawn(|| {
+                let _sperre = d.sperre();
+                std::panic::resume_unwind(Box::new("Testabbruch"));
+            });
+            assert!(abbruch.join().is_err());
+        });
+        assert!(d.zustand.is_poisoned());
+        belegt(&d);
+        fs::remove_dir_all(&d.wurzel).map_err(|e| e.to_string())
     }
 }
 

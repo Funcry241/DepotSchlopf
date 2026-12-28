@@ -462,6 +462,29 @@ pub(crate) fn dienststart_noetig(d: &Dienst) -> Option<(String, Option<Zeitpunkt
     Some((abdruck, abruf))
 }
 
+/// Die Updatesperre benötigt auch bereits gestartete Termine. Der Blick auf
+/// den Plan darf weder einen Start vermerken noch den Nachlauf verbrauchen.
+#[derive(Default)]
+pub(crate) struct Abgleichszeiten {
+    pub termin: Option<(u8, u8)>,
+    pub nachlauf: Option<Zeitpunkt>,
+}
+
+pub(crate) fn abgleichszeiten(d: &Dienst, tag: Datum) -> Result<Abgleichszeiten, String> {
+    let Some((_, ordner)) = kontopfad(d) else {
+        return Ok(Abgleichszeiten::default());
+    };
+    let plan = zeitplan(&ordner)?;
+    if !plan.aktiv {
+        return Ok(Abgleichszeiten::default());
+    }
+    let nachlauf = lies_falls_da(&ordner.join(NACHLAUF))?.and_then(|text| nachlauf_ab(tag, &text));
+    Ok(Abgleichszeiten {
+        termin: Some(plan.uhrzeit),
+        nachlauf,
+    })
+}
+
 /// Der im eigenen Abgleichszeitplan vorgesehene Termin; Lesen merkt keinen Start vor.
 pub(crate) fn naechster_termin(d: &Dienst, heute: Datum) -> Option<(Datum, (u8, u8))> {
     let (_, ordner) = kontopfad(d)?;

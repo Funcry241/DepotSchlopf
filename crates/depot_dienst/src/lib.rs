@@ -1435,6 +1435,7 @@ fn zeitplan_aendern(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
         }
         Err(werkbank::ZeitplanAbgelehnt::StandGeaendert) => "zeitplan_stand_geaendert",
         Err(werkbank::ZeitplanAbgelehnt::Einrichtung(_)) => "zeitplan_einrichtung",
+        Err(werkbank::ZeitplanAbgelehnt::UpdateLaeuft) => "zeitplan_update",
         Err(werkbank::ZeitplanAbgelehnt::UpdateOffen) => "vorbereitung_update",
         Err(werkbank::ZeitplanAbgelehnt::LageFehlt) => "zeitplan_lage",
         Err(werkbank::ZeitplanAbgelehnt::Datei(_)) => "zeitplan_fehler",

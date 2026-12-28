@@ -16,6 +16,14 @@ pub(crate) struct Stand {
     antwort: Option<Antwort>,
 }
 
+pub(crate) fn leerlauf(d: &Dienst) -> Option<std::sync::MutexGuard<'_, Option<Stand>>> {
+    let stand = d.desktopdialog.try_lock().ok()?;
+    stand
+        .as_ref()
+        .is_none_or(|s| s.antwort.is_some())
+        .then_some(stand)
+}
+
 pub(crate) fn offen(d: &Dienst, anker: &str) -> bool {
     d.desktopdialog
         .lock()
@@ -100,6 +108,18 @@ impl Auftrag {
             };
             return Antwort::meldung(code);
         };
+        // Der Arbeiter prüft die Dialogsperre unter der Werkbanksperre.
+        // In Gegenrichtung erst nach Erwerb der Dialogsperre prüfen.
+        {
+            let z = d.sperre();
+            if z.neustart || z.auftrag_stand(werkbank::Art::Update).is_some() || d.update_offen() {
+                return Antwort::Fehler(
+                    409,
+                    "Der Windows-Dialog kann erst nach Abschluss des Updates geöffnet werden."
+                        .into(),
+                );
+            }
+        }
         match self {
             Self::Papier(gesehen) => papier(d, u, &gesehen),
             Self::Papierhalt(gesehen) => papierhalt_aufheben(d, u, &gesehen, zeit),
