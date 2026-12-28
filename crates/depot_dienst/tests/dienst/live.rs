@@ -1318,7 +1318,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "daf4e007cc5eed4c48d23254a58c8d34987b351fd7cf92d9816ac418946579db"
+        "05d5649fc8678509955766a241ecf3060862cf18a3c0c2ef733198b444b3c5fd"
     );
     Ok(())
 }
@@ -2263,5 +2263,49 @@ fn seitenwechsel_haelt_kopf_lage_und_nothalt_auf_demselben_stand() -> Result<(),
             assert!(seite.contains("Cache-Control: no-store"));
         }
     }
+    Ok(())
+}
+
+#[test]
+fn mehr_liefert_beide_teile_mit_dem_angezeigten_profil_aus() -> Result<(), String> {
+    let d = dienst(ordner()?, true);
+    let t = donnerstag(12, 0)?;
+    let offen = "eins=1; depotschlopf_mehr=auf; zwei=2";
+    let seite = |ziel, cookie, host| {
+        let a = anfrage("GET", ziel, &[("Host", host), ("Cookie", cookie)], "");
+        text(&behandle(&d, &Attrappe::default(), &a, t))
+    };
+    for (ziel, profil) in [
+        ("/einrichtung", "gemeinsam"),
+        ("/papier/?profil=echt", "papier"),
+        ("/echt/", "echt"),
+    ] {
+        let html = seite(ziel, offen, HOST);
+        assert!(html.starts_with("HTTP/1.1 200 "), "{ziel}");
+        let (_, nach) = some(html.split_once(r#"<details id="mehr" open>"#), ziel)?;
+        let (mehr, _) = some(nach.split_once("<nav "), "Hauptnavigation")?;
+        assert_eq!(mehr.matches(r#"class="gatewaypaar""#).count(), 1);
+        assert_eq!(mehr.matches(r#"id="statuslampe-tentakel""#).count(), 1);
+        for url in [
+            "/teil/klappe",
+            &format!("/teil/statuspanel?profil={profil}"),
+        ] {
+            let teil = get(&d, url, t);
+            let (_, inhalt) = some(teil.split_once("\r\n\r\n"), url)?;
+            assert!(
+                inhalt.contains("data-start=") && mehr.contains(inhalt),
+                "{ziel} {url}"
+            );
+        }
+        let zu = get(&d, ziel, t);
+        assert!(zu.contains(r#"<details id="mehr">"#));
+        assert!(!zu.contains(r#"class="gatewaypaar""#));
+        assert!(!zu.contains(r#"id="statuslampe-tentakel""#));
+    }
+    let fremd = seite("/", offen, "fremd.invalid");
+    assert!(fremd.starts_with("HTTP/1.1 403 ") && !fremd.contains(TOKEN));
+    let unpassend = "xdepotschlopf_mehr=auf; depotschlopf_mehr=aufgeklappt";
+    assert!(!seite("/", unpassend, HOST).contains(r#"class="gatewaypaar""#));
+    assert!(wartend(&d).is_empty());
     Ok(())
 }

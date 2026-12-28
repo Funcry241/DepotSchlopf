@@ -1034,7 +1034,7 @@ fn rahmen_mit_kopf(
          <header class=\"seitenkopf\"><div class=\"kopfrahmen\">\
          <div class=\"nav-kopf\"><{marken_tag} class=\"nav-marke\">{herz}<a class=\"nav-logo\" href=\"/\" aria-label=\"DepotSchlopf – Startseite\">{logo}</a></{marken_tag}><div class=\"nav-status\">{version}</div></div>\
          {profilwahl}<div class=\"frontwerte\" data-teil=\"/teil/front\"><!--WERTE--></div><!--STOPP-->{messung}</div>\
-         <details id=\"mehr\"><summary>Mehr</summary><div class=\"innen\">{figuren}<div data-teil=\"/teil/klappe\"></div></div>{statuspanel}{verlauf}</details>\
+         <details id=\"mehr\"><summary>Mehr</summary><div class=\"innen\">{figuren}<div data-teil=\"/teil/klappe\"><!--KLAPPE--></div></div>{statuspanel}{verlauf}</details>\
          <nav aria-label=\"Hauptnavigation\"><div class=\"nav-seiten\">{links}</div></nav></header><aside class=\"lagezeile\" aria-label=\"Auf einen Blick\" data-teil=\"/teil/lage?seite={ansicht}\"><!--LAGE-{ansicht}--></aside>",
         logo = crate::front::LOGO,
         verlauf = verlauf(profil),
@@ -1532,7 +1532,11 @@ fn zeitstrahl_planung(
             && !ki_auftraege(z, heute).any(|a| a.art == Art::Vorbereiten)
         {
             s.push_str("<p><b>Vorbereitung</b> · nach einem erfolgreichen Schlagzeilenabruf.");
-            zeitstrahl_ki::geplant(s, heute, live.ausblick.and_then(|a| a.einstellungen));
+            if z.zeitplan.vorbereitung == crate::zeitplan::VorbereitungsPlan::Lokal {
+                s.push_str(" Nur lokal, ohne kostenpflichtigen Ersatz.");
+            } else {
+                zeitstrahl_ki::geplant(s, heute, live.ausblick.and_then(|a| a.einstellungen));
+            }
             s.push_str("</p>");
         }
     }
@@ -2405,6 +2409,9 @@ fn vorbereitung_auf_live(token: &str, z: &Zustand, jetzt: Zeitpunkt) -> String {
     let stand = match z.automatik_status() {
         "angehalten" => "Automatische Vorbereitung pausiert: Zeitplan angehalten.",
         "aus" => "Automatische Vorbereitung pausiert.",
+        _ if z.zeitplan.vorbereitung == crate::zeitplan::VorbereitungsPlan::Lokal => {
+            "Automatische Vorbereitung nur lokal. Ergebnisse unter NeuroSchlopf → Lokale Analysen. Von Hand werden Dachs und Maus kostenpflichtig gefragt."
+        }
         _ if z.zeitplan.vorbereitung.aktiv() && z.zeitplan.nachrichten_an => {
             "Automatische Vorbereitung an börsenfreien Tagen ist eingeschaltet."
         }
@@ -2525,6 +2532,7 @@ pub struct Entwurf {
     pub papier_danach: Option<bool>,
     pub nachrichten_an: Option<bool>,
     pub vorbereitung_an: Option<bool>,
+    pub lokal: Option<bool>,
     pub hinweis_an: Option<bool>,
 }
 
@@ -2548,6 +2556,7 @@ impl Entwurf {
             papier_danach: haken("papier_danach"),
             nachrichten_an: haken("nachrichten_an"),
             vorbereitung_an: haken("vorbereitung_an"),
+            lokal: feld(f, "vorbereitung_art").map(|wert| wert != "extern"),
             hinweis_an: haken("hinweis_an"),
         }
     }
@@ -2557,6 +2566,13 @@ impl Entwurf {
         let mut q = String::from("&entwurf=ja");
         if self.vorbereitung_an == Some(true) {
             q.push_str("&vorbereitung_an=ja");
+        }
+        if let Some(lokal) = self.lokal {
+            q.push_str(if lokal {
+                "&vorbereitung_art=lokal"
+            } else {
+                "&vorbereitung_art=extern"
+            });
         }
         if self.hinweis_an == Some(true) {
             q.push_str("&hinweis_an=ja");
@@ -3053,6 +3069,9 @@ fn einrichtungsziel(z: &Zustand) -> Option<(&'static str, &'static str)> {
 }
 
 fn zeitplan_felder(p: &Zeitplan, ent: &Entwurf, s: &mut String) {
+    let lokal = ent
+        .lokal
+        .unwrap_or(p.vorbereitung != crate::zeitplan::VorbereitungsPlan::An);
     let haken = |b: bool| if b { " checked" } else { "" };
     let kurse_hinweis = if crate::zeitplan::morgenplan(p) {
         "Im Morgenlauf gilt der letzte abgeschlossene Handelstag je Börse."
@@ -3081,9 +3100,12 @@ fn zeitplan_felder(p: &Zeitplan, ent: &Entwurf, s: &mut String) {
          <div class=\"zeitplan-wahl\">\
          <label><input type=\"checkbox\" name=\"vorbereitung_an\" value=\"ja\"{} aria-describedby=\"zeitplan-vorbereitung\"> \
          An börsenfreien Tagen den nächsten Handelstag vorbereiten</label>\
-         <p id=\"zeitplan-vorbereitung\">Erst nach bestätigtem Update und erfolgreichem Schlagzeilenabruf. \
-         <strong>Diese Vorbereitung nutzt KI-Budget.</strong></p>\
-         </div></fieldset></div>\
+         <p id=\"zeitplan-vorbereitung\">Erst nach bestätigtem Update und erfolgreichem Schlagzeilenabruf.</p></div>\
+         <div class=\"formularfelder\"><label>Auswertung <select name=\"vorbereitung_art\" aria-describedby=\"vorbereitung-art\"><option value=\"lokal\"{}>Nur lokal vorbereiten</option>\
+         <option value=\"extern\"{}>Dachs und Maus fragen</option></select></label></div>\
+         <p id=\"vorbereitung-art\">Für die lokale Tagesnotiz in NeuroSchlopf muss die lokale KI laufen. Ohne freies Zeitfenster entfällt die Notiz. Es gibt keinen kostenpflichtigen Ersatz. \
+         <strong>Dachs und Maus · Diese Vorbereitung nutzt KI-Budget.</strong></p>\
+         </fieldset></div>\
          <div class=\"zeitplan-wahl zeitplan-dienst\">\
          <label><input type=\"checkbox\" name=\"hinweis_an\" value=\"ja\"{} aria-describedby=\"zeitplan-windows\"> \
          Windows-Hinweise für den Dienst</label>\
@@ -3093,6 +3115,8 @@ fn zeitplan_felder(p: &Zeitplan, ent: &Entwurf, s: &mut String) {
         haken(ent.nachrichten_an.unwrap_or(p.nachrichten_an)),
         haken(ent.papier_danach.unwrap_or(p.papier_danach)),
         haken(ent.vorbereitung_an.unwrap_or(p.vorbereitung.aktiv())),
+        if lokal { " selected" } else { "" },
+        if lokal { "" } else { " selected" },
         haken(ent.hinweis_an.unwrap_or(p.hinweis.aktiv()))
     );
 }
@@ -3167,9 +3191,9 @@ fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String
          <p>Beim Ausschalten entfallen wartende automatische Aufträge. Laufende Aufträge laufen zu Ende.</p>\
          <p>Die Uhrzeiten oben steuern keine IBKR-Abgleiche. Für den Kursabruf ist bei beiden Börsen 07:30 Uhr Frankfurter Zeit voreingestellt.</p>\
          <p>Schlagzeilen sind für das Weltmodell empfohlen. Wenn du auch die Vorbereitung einschaltest, \
-         kann ein erfolgreicher Abruf sie an börsenfreien Tagen auslösen. {VORBEREITUNG_HAEUFIGKEIT} Möglich {ZEITFENSTER}.</p>\
-         <p>Auch ohne KI-Budget wird der Quellenstand belegt. Für KI-Aufrufe gelten der Tagesrahmen und die Rücklage für Erstmeinungen. \
-         An Handelstagen werden die Hypothesen in den regulären Aufrufen neu geprüft.</p>\
+         kann ein erfolgreicher Abruf sie an börsenfreien Tagen auslösen. Möglich {ZEITFENSTER}.</p>\
+         <p>Die lokale Tagesnotiz bleibt von den Erstmeinungen getrennt. Sobald die lokale Anfrage begonnen hat, entfällt für diesen Tag die externe Automatik auch nach einem Wechsel.</p><p>Für Dachs und Maus gelten der Tagesrahmen und die Rücklage für Erstmeinungen. {VORBEREITUNG_HAEUFIGKEIT} \
+         An Handelstagen werden die externen Hypothesen in den regulären Aufrufen neu geprüft.</p>\
          <p>Windows zeigt bei einem neuen Grund für „Eingriff nötig“ oder einem ausgefallenen Papiertag eine Sprechblase im Infobereich. Der Hinweis löst keine Aktion aus.</p></details>\
          <div class=\"speicher-aktionen\"><div class=\"zeitplan-tasten\">\
          <button type=\"submit\" name=\"aktion\" value=\"speichern\" data-speichern-hervorheben>{speicher_text}</button>{einschalten}</div>\
@@ -3291,6 +3315,14 @@ pub(crate) fn update_aktionen(
         }
         s.push_str("</p>");
     }
+    // Oberhalb des Ergebnisses bleibt die Suche an derselben Stelle, auch
+    // wenn erstmals ein Angebot mit eigener Freigabe erscheint.
+    let angebot = z.update_angebot().filter(|a| a.passt(update.version));
+    let bedienbar = update.sperre.is_none() && !z.neustart;
+    let installation = z.auftrag_stand(Art::Update);
+    if bedienbar && installation.is_none() {
+        suchknopf(&mut s, token, z, angebot.is_some());
+    }
     let hinweis = update_hinweis(z, update.sperre, update.jetzt);
     s.push_str(&hinweis);
     if let Some((true, text)) = &z.programm_meldung {
@@ -3300,25 +3332,24 @@ pub(crate) fn update_aktionen(
             maskiere(text)
         );
     }
-    if update.sperre.is_none() && !z.neustart {
-        if let Some(status) = z.auftrag_stand(Art::Update) {
+    if bedienbar {
+        if let Some(status) = installation {
             let _ = write!(
                 s,
                 "<p>Update {status} · <a href=\"/papier/#taetigkeit\">Fortschritt ansehen</a></p>"
             );
-        } else if z.auftrag_stand(Art::UpdatePruefen).is_some() {
-            suchknopf(&mut s, token, z, true);
-        } else if let Some(angebot) = z.update_angebot().filter(|a| a.passt(update.version)) {
-            update_knopfleiste(&mut s, token, z, angebot, update.freigabe);
+        } else if let Some(angebot) = angebot {
+            installationsangebot(&mut s, token, z, angebot, update.freigabe);
         } else {
+            s.push_str(r#"<div class="suchstand" role="status">"#);
             if hinweis.is_empty() || letzte_update_pause(z).is_some() {
                 suchstand(&mut s, z);
             }
-            suchknopf(&mut s, token, z, true);
+            s.push_str("</div>");
         }
     }
     s.push_str("</div>");
-    if let Some(angebot) = z.update_angebot().filter(|a| a.passt(update.version)) {
+    if let Some(angebot) = angebot {
         neuerungen(&mut s, angebot);
     } else {
         installation_zeigen(&mut s, update);
@@ -3329,21 +3360,20 @@ pub(crate) fn update_aktionen(
         .last()
         .filter(|e| e.phase == crate::aktualisierung::Phase::Bestaetigt);
     let mut verlauf = z.verlauf.iter().filter(|a| update_auftrag(a)).peekable();
-    if verlauf.peek().is_some() || bestaetigt.is_some() {
-        s.push_str("<details id=\"update-verlauf\"><summary>Update-Verlauf</summary>");
-        if let Some(e) = bestaetigt {
-            let _ = write!(
-                s,
-                "<p>Update auf {} bestätigt.</p>",
-                maskiere(crate::rueckfall::kurz(&e.neu))
-            );
-        }
-        if verlauf.peek().is_some() {
-            verlaufstabelle(&mut s, verlauf, z, &Aufrufe::default());
-        }
-        s.push_str("</details>");
+    s.push_str("<details id=\"update-verlauf\"><summary>Update-Verlauf</summary>");
+    if let Some(e) = bestaetigt {
+        let _ = write!(
+            s,
+            "<p>Update auf {} bestätigt.</p>",
+            maskiere(crate::rueckfall::kurz(&e.neu))
+        );
     }
-    s.push_str("<details><summary>Technische Details</summary>");
+    if verlauf.peek().is_some() {
+        verlaufstabelle(&mut s, verlauf, z, &Aufrufe::default());
+    } else if bestaetigt.is_none() {
+        s.push_str("<p>Noch kein Eintrag im Update-Verlauf.</p>");
+    }
+    s.push_str("</details><details><summary>Technische Details</summary>");
     let version = update.version.map_or("unbekannt", crate::rueckfall::kurz);
     let _ = write!(
         s,
@@ -3357,16 +3387,30 @@ pub(crate) fn update_aktionen(
     s
 }
 
-fn suchknopf(s: &mut String, token: &str, z: &Zustand, primaer: bool) {
+fn suchknopf(s: &mut String, token: &str, z: &Zustand, angebot: bool) {
+    let erneut = angebot && letzte_update_pause(z).is_none();
+    let text = if erneut {
+        "Erneut suchen"
+    } else {
+        "Nach Update suchen"
+    };
+    let knopf = if let Some(status) = z.auftrag_stand(Art::UpdatePruefen) {
+        format!(
+            r#"<button type="button" disabled title="{text} · {status}">Suche {status}</button>"#
+        )
+    } else {
+        auftrag_knopf(token, z, Art::UpdatePruefen, text, !erneut)
+    };
     let _ = write!(
         s,
-        "<div class=\"aktionszeile\">{}</div>",
-        auftrag_knopf(token, z, Art::UpdatePruefen, "Nach Update suchen", primaer)
+        r#"<div id="updatesuche" class="updatesuche" tabindex="-1" aria-live="polite">{knopf}</div>"#
     );
 }
 
 fn suchstand(s: &mut String, z: &Zustand) {
-    if let Some(pause) = letzte_update_pause(z) {
+    if z.auftrag_stand(Art::UpdatePruefen).is_some() {
+        s.push_str(r#"<p class="kopf">Prüfung angefordert.</p>"#);
+    } else if let Some(pause) = letzte_update_pause(z) {
         let (klasse, titel) = pause.ergebnis();
         let _ = write!(
             s,
@@ -3421,8 +3465,9 @@ pub(crate) fn zeige_update_angebot(
     angebot: &crate::update_angebot::Angebot,
     freigabe: crate::update_angebot::Freigabe,
 ) {
+    suchknopf(s, token, z, true);
     neuerungen(s, angebot);
-    update_knopfleiste(s, token, z, angebot, freigabe);
+    installationsangebot(s, token, z, angebot, freigabe);
 }
 
 fn installation_zeigen(s: &mut String, update: UpdateAnzeige<'_>) {
@@ -3484,7 +3529,26 @@ fn neuerungen(s: &mut String, angebot: &crate::update_angebot::Angebot) {
     s.push_str("</div>");
 }
 
-fn update_knopfleiste(
+fn paketfreigabe_knopf(s: &mut String, token: &str, sha: &str, abdruck: &str, gesperrt: bool) {
+    s.push_str("<p>Prüfe die geänderten Softwarepakete im Windows-Dialog. Nach deiner Freigabe kann der Dienst diese Version automatisch installieren und neu starten.</p>");
+    if gesperrt {
+        s.push_str("<button class=\"primaer\" type=\"button\" disabled>Softwarepakete prüfen und freigeben</button>");
+        return;
+    }
+    let _ = write!(
+        s,
+        "<form method=\"post\" action=\"/update-freigabe\">\
+         <input type=\"hidden\" name=\"t\" value=\"{}\">\
+         <input type=\"hidden\" name=\"sha\" value=\"{}\">\
+         <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
+         <button class=\"primaer\" type=\"submit\">Softwarepakete prüfen und freigeben</button></form>",
+        maskiere(token),
+        maskiere(sha),
+        maskiere(abdruck)
+    );
+}
+
+fn installationsangebot(
     s: &mut String,
     token: &str,
     z: &Zustand,
@@ -3492,9 +3556,9 @@ fn update_knopfleiste(
     freigabe: crate::update_angebot::Freigabe,
 ) {
     use crate::update_angebot::{Automatik, Freigabe};
+    let suchbetrieb = z.auftrag_stand(Art::UpdatePruefen).is_some();
     if letzte_update_pause(z).is_some() {
         suchstand(s, z);
-        suchknopf(s, token, z, true);
         return;
     }
     let version = crate::rueckfall::kurz(&angebot.neu);
@@ -3533,24 +3597,10 @@ fn update_knopfleiste(
                 } else {
                     s.push_str("<p class=\"kopf offen\">Eine neue Version ist verfügbar.</p>");
                 }
-                let _ = write!(
-                    s,
-                    "<p>Prüfe die geänderten Softwarepakete im Windows-Dialog. Nach deiner Freigabe kann der Dienst diese Version automatisch installieren und neu starten.</p>\
-                     <form method=\"post\" action=\"/update-freigabe\">\
-                     <input type=\"hidden\" name=\"t\" value=\"{}\">\
-                     <input type=\"hidden\" name=\"sha\" value=\"{}\">\
-                     <input type=\"hidden\" name=\"abdruck\" value=\"{}\">\
-                     <button class=\"primaer\" type=\"submit\">Softwarepakete prüfen und freigeben</button></form>",
-                    maskiere(token),
-                    maskiere(&angebot.neu),
-                    maskiere(abdruck)
-                );
+                paketfreigabe_knopf(s, token, &angebot.neu, abdruck, suchbetrieb);
             }
             Freigabe::Erteilt => {}
         }
-        s.push_str("<details><summary>Erneut suchen</summary>");
-        suchknopf(s, token, z, false);
-        s.push_str("</details>");
     } else {
         let installation = if z.updateautomatik == Automatik::HandelsauftragOffen {
             s.push_str("<p class=\"kopf offen\">Ein Echtgeldauftrag ist noch offen oder sein Stand ist unklar. Die automatische Installation wartet bis zur nächsten Prüfung.</p>");
@@ -3564,22 +3614,28 @@ fn update_knopfleiste(
                 "<p class=\"kopf offen\">Die automatische Installation wartet auf Leerlauf.</p>"
             });
             String::new()
-        } else if z.update_wartet_auf_ruhe() {
+        } else if z.update_wartet_auf_ruhe() && !suchbetrieb {
             s.push_str(
                 "<p class=\"kopf offen\">Eine neue Version ist verfügbar.</p>\
                         <p>Du kannst sie installieren, sobald kein anderer Auftrag mehr läuft oder wartet.</p>",
             );
             "<button type=\"button\" disabled>Update installieren</button>".to_owned()
         } else {
-            s.push_str("<p class=\"kopf gut\">Die neue Version ist bereit zur Installation.</p>\
-                        <p>DepotSchlopf prüft, ob diese Version noch aktuell ist. Nur dann sichert es deine Papierdaten, installiert das Update und startet neu. Das dauert einige Minuten.</p>");
-            bestaetigungslink(Art::Update, "Update installieren", Some(&angebot.neu), true)
+            s.push_str(if suchbetrieb {
+                "<p class=\"kopf angebotsstand\">Erneute Prüfung angefordert.</p>"
+            } else {
+                "<p class=\"kopf gut angebotsstand\">Die neue Version ist bereit zur Installation.</p>"
+            });
+            s.push_str("<p>DepotSchlopf prüft, ob diese Version noch aktuell ist. Nur dann sichert es deine Papierdaten, installiert das Update und startet neu. Das dauert einige Minuten.</p>");
+            if suchbetrieb {
+                "<button type=\"button\" disabled>Update installieren</button>".to_owned()
+            } else {
+                bestaetigungslink(Art::Update, "Update installieren", Some(&angebot.neu), true)
+            }
         };
-        let suche = auftrag_knopf(token, z, Art::UpdatePruefen, "Erneut suchen", false);
-        let _ = write!(
-            s,
-            r#"<div class="aktionszeile">{installation}{suche}</div>"#
-        );
+        if !installation.is_empty() {
+            let _ = write!(s, r#"<div class="aktionszeile">{installation}</div>"#);
+        }
     }
     if angebot.abdruck.is_some() {
         let _ = write!(
@@ -3779,20 +3835,24 @@ pub(crate) fn gemeinsame_einrichtung(
     aufgaben: &str,
 ) -> String {
     // Frühere Lesezeichen zeigen nur den jeweils angesprungenen Verweis.
-    let mut s = format!(
+    let mut s = String::from(
         r##"<section><div class="einrichtungskopf"><h2>Gemeinsame Einrichtung</h2>
         <a id="ibkr-papier" href="#bereichswahl">Kontobereich oben wählen</a></div>
         <div class="einstellungsziele">
         <a id="journal" href="/papier/einrichtung#journal">Journal</a>
         <a id="zeitplan" href="/papier/einrichtung#zeitplan">Zeitplan</a>
         <a id="ki-einstellungen" href="/papier/einrichtung#ki-einstellungen">KI-Profil Papiergeld</a>
-        <a id="papierfreigabe" href="/papier/einrichtung#papierfreigabe">Papierfreigabe</a></div>
-        <div class="aufgabenliste" aria-live="polite" aria-atomic="true">
-        <div data-teil="/teil/aufgabenliste">{aufgaben}</div>
-        <p class="lesefehler">Aufgaben nicht lesbar · Verbindung wird geprüft.</p></div></section>"##
+        <a id="papierfreigabe" href="/papier/einrichtung#papierfreigabe">Papierfreigabe</a></div></section>"##,
     );
+    // Eine neu hinzukommende Aufgabe darf die laufende Updatesuche nicht verschieben.
     let quellentag = update.jetzt.and_then(Zeitpunkt::frankfurt_tag);
     update_teil(token, start, z, e, &mut s, update);
+    let _ = write!(
+        s,
+        r#"<section class="aufgabenliste" aria-live="polite" aria-atomic="true">
+        <div data-teil="/teil/aufgabenliste">{aufgaben}</div>
+        <p class="lesefehler">Aufgaben nicht lesbar · Verbindung wird geprüft.</p></section>"#
+    );
     if !matches!(&e.ki_halt, Ok(None)) {
         kostenschutz_teil(token, e, &mut s);
     }

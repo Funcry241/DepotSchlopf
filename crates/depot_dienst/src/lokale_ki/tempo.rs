@@ -3,6 +3,15 @@ use std::time::{Duration, Instant};
 
 pub(super) const KURZ: Duration = Duration::from_secs(20);
 
+// Ein Kaltstart darf ein zügiges Modell nicht auf Einzelbelege zurückwerfen.
+// Ein unplausibler Wert oder eine kurze Restzeit erlaubt kein schnelleres Wachstum.
+pub(super) fn warmzeit(gesamt: Duration, laden: Duration) -> Duration {
+    if gesamt < Duration::from_secs(45) || laden >= gesamt {
+        return gesamt;
+    }
+    gesamt.saturating_sub(laden).max(Duration::from_secs(16))
+}
+
 // Die beiden letzten erfolgreich gespeicherten Pakete müssen mit Reserve
 // in das kurze Fenster passen. Ein Fehler oder Modellwechsel löscht die Probe.
 #[derive(Default)]
@@ -13,6 +22,14 @@ pub(super) struct Folge {
 }
 
 impl Folge {
+    // Für GPU-Fenster immer die volle Dauer einschließlich Ladezeit ansetzen.
+    pub fn paket(&mut self, n: usize, bytes: usize, dauer: Duration, bisher: usize) {
+        if bisher > 0 {
+            self.merken(n, bytes, dauer);
+        }
+        self.bestaetigt(n, bytes, dauer);
+    }
+
     // Auch ein langsameres Paket kann noch eine kleine Folge erlauben.
     // Nur unmittelbar nach einer bestätigten Antwort mit geladenem Modell.
     pub fn bestaetigt(&mut self, n: usize, bytes: usize, dauer: Duration) {

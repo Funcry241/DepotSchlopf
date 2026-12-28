@@ -149,6 +149,7 @@ fn kosten(stand: &Stand, lauf: &Beratungslauf, solo: Option<TopfId>) -> Option<C
 
 #[derive(Default)]
 pub(super) struct Urteile {
+    pub sortierung: BTreeMap<usize, bool>,
     pub qwen: BTreeMap<(Datum, usize, TopfId, Isin), bool>,
     pub neuro: super::Rangprobe,
 }

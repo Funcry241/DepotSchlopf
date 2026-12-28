@@ -534,8 +534,8 @@ pub fn lauf(
     };
     let a = topf(TopfId::A)?;
     let b = topf(TopfId::B)?;
-    let positionen_a = crate::positionskauf::lies(j.stand(), &a);
-    let positionen_b = crate::positionskauf::lies(j.stand(), &b);
+    let positionen_a = crate::positionskauf::lies_bis(j.stand(), &a, Some(zeit));
+    let positionen_b = crate::positionskauf::lies_bis(j.stand(), &b, Some(zeit));
     let verlauf =
         crate::kursverlauf::fuer_lage(j.stand(), &kurslage.heute, universum, kurslage.handelstag);
     let (relative_staerke, relativ_kurz) = crate::relative_staerke::fuer_frage(

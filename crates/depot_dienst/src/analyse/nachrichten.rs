@@ -55,7 +55,7 @@ pub(super) fn vergleich(stand: &Stand, zeitraum: Zeitraum, jetzt: Zeitpunkt) -> 
 }
 
 // Nur der tatsächlich gespeicherte Frageninhalt belegt die Verwendung. HTTP 200 allein genügt nie.
-fn nutzung(frage: &str) -> Option<bool> {
+pub(super) fn nutzung(frage: &str) -> Option<bool> {
     let genutzt = frage
         .lines()
         .any(|z| z.starts_with("Vorsortierung von Gemini (optionale Zusatz-KI, ungeprüft)."));

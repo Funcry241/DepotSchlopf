@@ -1255,6 +1255,7 @@ fn frage(
         )?;
         if z.uhr.is_some() && verwertbar {
             fristverkaeufe = pruefe_fristen(j, tag, lage, &antwort)?;
+            belege_folgepruefung(j, z, lage, &antwort)?;
         }
         if let Some(v) = &antwort.vorschlag {
             belege_erstmeinungsziele(j, tag, wer, v)?;
@@ -1353,6 +1354,85 @@ fn pruefe_fristen(
         }
     }
     Ok(verkaeufe)
+}
+
+/// Die Auswertung hat keinen Einfluss auf die Verkaufsprüfung. Ein unlesbarer
+/// Folgeplan darf weder einen Auftrag auslösen noch eine Frist neu starten.
+fn belege_folgepruefung(
+    j: &mut Journal,
+    z: &Zyklus<'_>,
+    lage: &Lage<'_>,
+    antwort: &crate::Antwort,
+) -> Result<(), LaufFehler> {
+    use crate::positionskauf::{FOLGE, PRUEFUNG};
+    let tag = z.tag;
+    let mut antwortzeit = None;
+    for kauf in lage.positionskaeufe {
+        let Some(stand) = kauf.pruefstand(lage.datum) else {
+            continue;
+        };
+        let verkauf = antwort
+            .vorschlag
+            .as_ref()
+            .and_then(|v| v.zielgewichte_bp.get(&kauf.isin))
+            == Some(&0);
+        let grund = antwort
+            .halten
+            .get(&kauf.isin)
+            .filter(|g| !g.trim().is_empty());
+        let vermerk = if verkauf {
+            "Verkauf vorgeschlagen"
+        } else if let Some(grund) = grund {
+            let plan = lage
+                .kurse
+                .kurs(&kauf.isin)
+                .and_then(|preis| crate::Folgeplan::neu(lage.datum, preis, grund));
+            match plan {
+                None => "Haltebegründung ohne auswertbaren Folgeplan",
+                Some(neu)
+                    if kauf
+                        .folge
+                        .as_ref()
+                        .is_some_and(|alt| !neu.neu_gegenueber(alt)) =>
+                {
+                    "Halteanlass wiederholt, Plan unverändert"
+                }
+                Some(neu) => {
+                    let zeit = *antwortzeit.get_or_insert_with(|| {
+                        z.uhr.and_then(|uhr| uhr()).filter(|t| {
+                            t.frankfurt_tag() == Some(lage.datum) && *t >= lage.kurse.stand()
+                        })
+                    });
+                    if let Some(ab) = zeit {
+                        begruende(
+                            j,
+                            tag,
+                            FOLGE,
+                            &format!(
+                                "v2 {} {} {} {}",
+                                kauf.auftrag,
+                                ab.sekunden(),
+                                neu.bezug.cent_text(),
+                                neu.grund
+                            ),
+                        )?;
+                        "Neuer Folgeplan"
+                    } else {
+                        "Antwortzeit nicht belegt, Plan unverändert"
+                    }
+                }
+            }
+        } else {
+            "Keine Haltebegründung"
+        };
+        begruende(
+            j,
+            tag,
+            PRUEFUNG,
+            &format!("{stand} · {} · {vermerk}", kauf.isin),
+        )?;
+    }
+    Ok(())
 }
 
 fn belege_kursprognosen(
@@ -1580,6 +1660,35 @@ fn anlass_heute(
     Ok(Heute::Ruhetag(Some(kauf)))
 }
 
+fn kaufplaene(
+    j: &mut Journal,
+    z: &Zyklus<'_>,
+    topf: &Topf,
+) -> Result<Vec<crate::Positionskauf>, LaufFehler> {
+    let tag = z.tag;
+    let positionskaeufe = crate::positionskauf::lies_am(j.stand(), topf, tag.datum);
+    if z.uhr.is_some() {
+        for kauf in &positionskaeufe {
+            use crate::positionskauf::{TREFFER, trefferbeleg, trefferkennung};
+            if z.gesperrt.contains(&kauf.isin) {
+                continue;
+            }
+            let folge = kauf.folge.as_ref();
+            for (plan, datum) in [
+                (None, kauf.erster_treffer),
+                (folge.map(|p| p.tag), folge.and_then(|p| p.erster_treffer)),
+            ] {
+                let Some(datum) = datum else { continue };
+                let id = trefferkennung(kauf.auftrag, plan);
+                if trefferbeleg(j.stand().begruendungen(), &id, None).is_none() {
+                    begruende(j, tag, TREFFER, &format!("{id} {datum}"))?;
+                }
+            }
+        }
+    }
+    Ok(positionskaeufe)
+}
+
 fn frage_topf(
     j: &mut Journal,
     z: &Zyklus<'_>,
@@ -1595,7 +1704,7 @@ fn frage_topf(
         .cloned()
         .ok_or_else(|| halt(format!("{} fehlt im Journal", topf_name(id))))?;
     let t = topf_name(id);
-    let positionskaeufe = crate::positionskauf::lies(j.stand(), &topf);
+    let positionskaeufe = kaufplaene(j, z, &topf)?;
     let verlauf = crate::kursverlauf::fuer_lage(j.stand(), &tag.kurse, z.universum, tag.datum);
     let (relative_staerke, relativ_kurz) =
         crate::relative_staerke::fuer_frage(j.stand(), &tag.kurse, z.universum, tag.datum);
@@ -1739,7 +1848,7 @@ fn zweite_meinung(
     let id = topf.id();
     let zweiter = andere(id.berater());
     let t = topf_name(id);
-    let positionskaeufe = crate::positionskauf::lies(j.stand(), topf);
+    let positionskaeufe = crate::positionskauf::lies_am(j.stand(), topf, tag.datum);
     let verlauf = crate::kursverlauf::fuer_lage(j.stand(), &tag.kurse, z.universum, tag.datum);
     let (relative_staerke, relativ_kurz) =
         crate::relative_staerke::fuer_frage(j.stand(), &tag.kurse, z.universum, tag.datum);

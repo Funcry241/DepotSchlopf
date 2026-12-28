@@ -53,15 +53,9 @@ fn lernstand_html(html: &mut String, daten: &Path, heute: Datum) {
         stand.mit_bezug,
         stand.ohne_bezug,
     );
-    let hinweis = match (stand.mit_bezug, stand.ohne_bezug, stand.prueffaelle) {
-        (0, 0, _) => "Es fehlen KI-Übereinstimmungen mit und ohne Belegbezug.",
-        (0, _, _) => "Es fehlt eine KI-Übereinstimmung mit Belegbezug.",
-        (_, 0, _) => "Es fehlt eine KI-Übereinstimmung ohne Belegbezug.",
-        (_, _, 0) => {
-            "Es fehlen spätere Prüffälle mit drei vollen Handelstagen Abstand zum Training."
-        }
-        _ => "Die Fälle für den lokalen Modelllauf liegen vor.",
-    };
+    let hinweis = stand
+        .fehlt()
+        .unwrap_or("Die Fälle für den lokalen Modelllauf liegen vor.");
     let _ = write!(html, "<p>{hinweis}</p>");
     if stand.prueffaelle > 0 {
         let _ = write!(

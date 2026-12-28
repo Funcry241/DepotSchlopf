@@ -228,6 +228,10 @@ pub(crate) struct Anzeige {
 }
 
 impl Anzeige {
+    pub(crate) fn modellstand(&self) -> (bool, &str) {
+        (crate::waechter::neuro::bindung().is_some(), &self.modell)
+    }
+
     pub(crate) fn aktiv(&self) -> bool {
         matches!(self.status, Status::Berechnet)
     }
@@ -416,8 +420,8 @@ fn aktivitaet_html(d: &Dienst, anzeige: &Anzeige, ein: &Result<bool, String>) ->
         html,
         "<p class=\"leise\">CPU-Auslastung nicht gemessen · CPU-Budget des Belegvergleichs {CPU_PROZENT} %</p>"
     );
-    if !anzeige.modell.is_empty() {
-        let _ = write!(html, "<p>Neuro2026 · {}</p>", maskiere(&anzeige.modell));
+    if let Some(text) = modellmeldung(ein == &Ok(true), &anzeige.modell) {
+        let _ = write!(html, "<p>Neuro2026 · {}</p>", maskiere(text));
     }
     html
 }
@@ -1628,10 +1632,18 @@ pub(crate) fn arbeite(d: &Arc<Dienst>) {
     }
 }
 
+fn modellmeldung(ein: bool, letzte: &str) -> Option<&str> {
+    if !ein {
+        return None;
+    }
+    crate::waechter::neuro::hinweis().or_else(|| (!letzte.is_empty()).then_some(letzte))
+}
+
 /// Trennt die Bindung in dieser Sitzung vom zuletzt gespeicherten Rangvergleich.
 pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let daten = d.wurzel.join("daten");
-    let plan = match einstellung(&daten) {
+    let ein = einstellung(&daten);
+    let plan = match ein {
         Ok(true) => "ein",
         Ok(false) => "aus",
         Err(_) => "nicht lesbar",
@@ -1651,9 +1663,8 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
             Status::Fehler(_) => "fehlgeschlagen",
         };
         let _ = writeln!(s, "Belegvergleich · {phase}");
-        if !a.modell.is_empty() {
-            // modelllauf::melden enthält ausschließlich Programmtexte, Modellabdruck und CPU-Zahlen.
-            let _ = writeln!(s, "Sitzungsmeldung · {}", a.modell);
+        if let Some(text) = modellmeldung(ein == Ok(true), &a.modell) {
+            let _ = writeln!(s, "Sitzungsmeldung · {text}");
         }
     }
     if let Some(tag) = jetzt.frankfurt_tag()
@@ -1664,6 +1675,9 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
             "Trainingsfälle mit Bezug {} · ohne Bezug {} · spätere Prüffälle {} · bis {}",
             l.mit_bezug, l.ohne_bezug, l.prueffaelle, l.bis
         );
+        if let Some(grund) = l.fehlt() {
+            let _ = writeln!(s, "Training bis {} · {grund}", l.train_bis);
+        }
     } else {
         s.push_str("Trainingsstand nicht belegt.\n");
     }
@@ -2403,6 +2417,35 @@ mod tests {
         );
         assert!(fortgeschrieben);
         assert!(matches!(ergebnis, Err(JournalFehler::Belegt)));
+        Ok(())
+    }
+
+    #[test]
+    fn spaete_modellmeldung_aendert_den_anzeigetakt_einmal_ohne_dateiwechsel() -> Result<(), String>
+    {
+        let root = Testdaten::ordner()?;
+        let d = Dienst::neu(
+            root.0.clone(),
+            "testtoken".into(),
+            crate::werkbank::cargo_starter(),
+            crate::lagerechner(Arc::new(crate::System)),
+        );
+        let t = Zeitpunkt::lies("2026-11-12T16:00:00Z").ok_or("Testzeit")?;
+        let version = || crate::anzeige::version(&d, t);
+        d.neuro
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .status = Status::Fertig;
+        let vorher = version();
+        let meldung = || {
+            let mut anzeige = d.neuro.lock().unwrap_or_else(PoisonError::into_inner);
+            "Es fehlt eine KI-Übereinstimmung mit Belegbezug.".clone_into(&mut anzeige.modell);
+        };
+        meldung();
+        let nachher = version();
+        assert_ne!(vorher, nachher);
+        meldung();
+        assert_eq!(version(), nachher);
         Ok(())
     }
 

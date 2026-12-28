@@ -4,7 +4,7 @@ use depot_kern::{BeraterId, Kurs};
 use std::fs;
 
 fn versuch(pfad: &std::path::Path) -> Result<(), String> {
-    let (isin, tag, start, _, jetzt) = super::tests::basis()?;
+    let (isin, tag, _, _, jetzt) = super::tests::basis()?;
     let zeit = Zeitpunkt::frankfurt(tag, 8, 0, 0).ok_or("Zeit")?;
     let fehler = |e| format!("{e:?}");
     Journal::einrichten(pfad).map_err(fehler)?;
@@ -41,10 +41,16 @@ fn versuch(pfad: &std::path::Path) -> Result<(), String> {
         )
         .map_err(fehler)?;
     }
+    j.begruende(
+        tag,
+        "Nachrichtenentscheidung",
+        &format!("v1 1 A {isin} bar"),
+    )
+    .map_err(fehler)?;
     j.begruende(tag, "Schattenberatung", "v1 Ende 1 2")
         .map_err(fehler)?;
-    for d in 0..=20 {
-        let datum = zieltag(&isin, start, d).ok_or("Tag")?;
+    for d in 0..=21 {
+        let datum = zieltag(&isin, tag, d).ok_or("Tag")?;
         let ab = Boerse::Xetra.schluss(datum).ok_or("Schluss")?;
         let kurs = Kurs::neu(Cent(10_000), "EUR", datum, ab, Herkunft::Quelle)
             .map_err(|e| format!("{e:?}"))?;
@@ -62,6 +68,13 @@ fn versuch(pfad: &std::path::Path) -> Result<(), String> {
         })
     };
     let text = probe(zeit);
+    assert!(
+        text.contains("| A | angenommen | Alle Ideen | 1 | 0 |"),
+        "{text}"
+    );
+    assert!(text.contains("| A | angenommen | Meldung ohne Quelle bar | 1 | 0 |"));
+    assert!(text.contains("| 1000 | Mit Qwen | Gemeinsam | 1 | +330 |"));
+    assert!(text.contains("| 1000 | Dachs mit Gemini | EUNL | 0 | offen |"));
     assert!(
         text.contains("Mit Qwen gegen Gemeinsam · +330 Cent"),
         "{text}"

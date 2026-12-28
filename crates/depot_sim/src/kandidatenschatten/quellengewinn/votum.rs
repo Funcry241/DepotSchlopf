@@ -8,6 +8,7 @@ use depot_kern::{Datum, Isin, Topf, Vorschlag, abdruck::sha256_hex};
 use crate::Tag;
 use crate::lauf::{LaufFehler, journal};
 
+const ENTSCHEIDUNG: &str = "Nachrichtenentscheidung";
 const VORAB: &str = "Quellenvotum";
 const BINDUNG: &str = "Quellenbindung";
 
@@ -62,11 +63,23 @@ pub(crate) fn vorab(
     v: &Vorschlag,
     voten: Voten,
 ) -> Result<(), LaufFehler> {
-    if voten.is_empty()
-        || topf.id().berater() != v.berater
-        || super::am(j.stand(), tag.datum).is_none()
-    {
+    if topf.id().berater() != v.berater || super::am(j.stand(), tag.datum).is_none() {
         return Ok(());
+    }
+    if let Some(lauf) = crate::schattenkandidaten::laufkennung(j.stand(), tag.datum) {
+        for (isin, bp) in &v.zielgewichte_bp {
+            if *bp <= 0 || topf.stueck(isin) != 0 {
+                continue;
+            }
+            if let Some(art) = einfluss(j.stand(), tag, v, isin, voten.get(isin)) {
+                j.begruende(
+                    tag.datum,
+                    ENTSCHEIDUNG,
+                    &format!("v1 {lauf} {:?} {isin} {art}", topf.id()),
+                )
+                .map_err(journal)?;
+            }
+        }
     }
     for (isin, stimmen) in voten {
         if topf.stueck(&isin) != 0 || v.zielgewichte_bp.get(&isin).is_none_or(|bp| *bp <= 0) {
@@ -86,6 +99,72 @@ pub(crate) fn vorab(
         }
     }
     Ok(())
+}
+
+// Die Aussage gilt für die Erstidee. Spätere Änderungen und das tatsächliche
+// Kaufvotum bleiben getrennt. Nur vollständige Gegenproben gelten als "gleich".
+fn einfluss(
+    stand: &Stand,
+    tag: &Tag,
+    v: &Vorschlag,
+    isin: &Isin,
+    stimmen: Option<&BTreeMap<usize, Wahl>>,
+) -> Option<&'static str> {
+    let zeit = stand.wissensstichtag(tag.datum)?;
+    let meldungen = stand.nachrichten_bis_stichtag(tag.datum)?;
+    let quellen = v
+        .belege
+        .get(isin)?
+        .iter()
+        .map(|&nr| crate::schattenkandidaten::belegquelle(stand, tag, nr, zeit, meldungen));
+    let antworten = stimmen.and_then(|st| zuordnen(stand, tag, v, isin, st));
+    bedeutung(quellen, antworten.as_ref())
+}
+
+fn bedeutung<'a>(
+    quellen: impl Iterator<Item = Option<&'a str>>,
+    antworten: Option<&BTreeMap<String, Wahl>>,
+) -> Option<&'static str> {
+    let mut zitiert = false;
+    let mut gleich = true;
+    for quelle in quellen {
+        let Some(q) = quelle else {
+            gleich = false;
+            continue;
+        };
+        zitiert = true;
+        match antworten.and_then(|a| a.get(q)) {
+            Some(Wahl::Bar) => return Some("bar"),
+            Some(Wahl::Gleich) => (),
+            None => gleich = false,
+        }
+    }
+    zitiert.then_some(if gleich { "gleich" } else { "zitiert" })
+}
+
+pub(crate) fn wirkung(
+    stand: &Stand,
+) -> BTreeMap<crate::schattenkandidaten::Kandidatenkennung, &'static str> {
+    let mut aus = BTreeMap::new();
+    for (tag, _, text) in stand
+        .begruendungen()
+        .iter()
+        .filter(|(_, wer, _)| wer == ENTSCHEIDUNG)
+    {
+        let Some((kennung, art)) = crate::schattenkandidaten::lies_kaufkennung(*tag, text) else {
+            continue;
+        };
+        let eintrag = match art {
+            "bar" => "ohne Quelle bar",
+            "gleich" => "ohne Quelle gleich",
+            "zitiert" => "nur zitiert",
+            _ => continue,
+        };
+        aus.entry(kennung)
+            .and_modify(|wert| *wert = "unbelegt")
+            .or_insert(eintrag);
+    }
+    aus
 }
 
 fn zuordnen(
@@ -198,6 +277,18 @@ pub(super) fn lesen(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gleich_verlangt_alle_quellen_und_darf_keinen_ungeklaerten_beleg_uebergehen() {
+        let antworten =
+            BTreeMap::from([("a".to_owned(), Wahl::Gleich), ("b".to_owned(), Wahl::Bar)]);
+        let art = |belege: [Option<&str>; 2]| bedeutung(belege.into_iter(), Some(&antworten));
+        assert_eq!(art([Some("a"), Some("a")]), Some("gleich"));
+        assert_eq!(art([Some("a"), None]), Some("zitiert"));
+        assert_eq!(art([Some("a"), Some("c")]), Some("zitiert"));
+        assert_eq!(art([Some("a"), Some("b")]), Some("bar"));
+        assert_eq!(art([None, None]), None);
+    }
+
     #[test]
     fn quellengewinn_verlangt_eindeutiges_votum_vor_bindung_und_kauf() -> Result<(), &'static str> {
         let tag = Datum::neu(2026, 6, 1).ok_or("Tag")?;

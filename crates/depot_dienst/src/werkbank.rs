@@ -567,6 +567,17 @@ impl Zustand {
             || !self.warteschlange.is_empty()
     }
 
+    // Eine ausstehende Paketfreigabe bleibt auch während der Hintergrundsuche
+    // sichtbar. Bereits freigegebene Angebote brauchen dabei keine neue Aufgabe.
+    pub(crate) fn frei_oder_updatesuche(&self, freigabe: Freigabe) -> bool {
+        let suche = |art, anlass| {
+            art == Art::UpdatePruefen && (anlass == Anlass::Hand || freigabe != Freigabe::Erteilt)
+        };
+        self.neuro_abschnitt.is_none()
+            && self.aktive_auftraege().all(|a| suche(a.art, a.anlass))
+            && self.warteschlange.iter().all(|a| suche(a.art, a.anlass))
+    }
+
     fn naechster_auftrag(&mut self, wurzel: &Path, jetzt: Zeitpunkt) -> Option<WartenderAuftrag> {
         if self.laufend.is_none()
             && let Some(i) = self.warteschlange.iter().position(|a| {
@@ -1638,7 +1649,12 @@ impl Dienst {
                     && a.abdruck.as_deref() == Some(abdruck)
             })
             .ok_or("update_suche")?;
-        if self.update_offen() || z.auftrag_stand(Art::Update).is_some() {
+        // Auch ein altes Formular aus einem zweiten Tab darf während der Suche
+        // keinen Dialog für das bisherige Angebot öffnen.
+        if self.update_offen()
+            || z.auftrag_stand(Art::Update).is_some()
+            || z.auftrag_stand(Art::UpdatePruefen).is_some()
+        {
             return Err("update_belegt");
         }
         if matches!(
@@ -1713,7 +1729,10 @@ impl Dienst {
         {
             return Err(ZeitplanAbgelehnt::UpdateLaeuft);
         }
-        if plan.vorbereitung.aktiv() && !z.zeitplan.vorbereitung.aktiv() && self.update_offen() {
+        if plan.vorbereitung.aktiv()
+            && plan.vorbereitung != z.zeitplan.vorbereitung
+            && self.update_offen()
+        {
             return Err(ZeitplanAbgelehnt::UpdateOffen);
         }
         if plan.an && !z.zeitplan.an {
@@ -2336,7 +2355,7 @@ impl Dienst {
     }
 
     fn start_erlaubt(&self, z: &Zustand, art: Art, anlass: Anlass, jetzt: Zeitpunkt) -> bool {
-        if anlass == Anlass::Zeitplan && !zeitplan_auftrag_erlaubt(z, art, jetzt) {
+        if anlass == Anlass::Zeitplan && !zeitplan_auftrag_erlaubt(&self.wurzel, z, art, jetzt) {
             return false;
         }
         if matches!(art, Art::IbkrEchthandel | Art::IbkrEchtWiederanlauf) {
@@ -2500,7 +2519,10 @@ impl Dienst {
             a.gemini_vorrang = true;
         }
         let Some(art) = zeitplan_faellig(z, tag, (h, m)) else {
-            if z.laufend.is_none() && z.warteschlange.is_empty() && vorbereitung_faellig(z, jetzt) {
+            if z.laufend.is_none()
+                && z.warteschlange.is_empty()
+                && vorbereitung_faellig(&self.wurzel, z, jetzt)
+            {
                 let _ = einreihen(z, Art::Vorbereiten, Anlass::Zeitplan, None);
                 return;
             }
@@ -3067,7 +3089,13 @@ pub(crate) fn vorbereitung_offen(z: &Zustand, tag: Datum) -> bool {
             .any(|a| a.art == Art::Vorbereiten && ortszeit(a.start).is_some_and(|(t, ..)| t == tag))
 }
 
-fn vorbereitung_faellig(z: &Zustand, jetzt: Zeitpunkt) -> bool {
+fn vorbereitung_faellig(wurzel: &Path, z: &Zustand, jetzt: Zeitpunkt) -> bool {
+    z.zeitplan.vorbereitung == crate::zeitplan::VorbereitungsPlan::An
+        && vorbereitungsfenster(z, jetzt)
+        && crate::lokale_ki::nicht_begonnen(wurzel, jetzt)
+}
+
+pub(crate) fn vorbereitungsfenster(z: &Zustand, jetzt: Zeitpunkt) -> bool {
     let Some((tag, ..)) = ortszeit(jetzt) else {
         return false;
     };
@@ -3169,7 +3197,7 @@ fn echtabgleich_faellig(letzter: Option<Zeitpunkt>, jetzt: Zeitpunkt) -> bool {
     Zeitpunkt::frankfurt(tag, 9, 20, 0).is_some_and(|beginn| letzter < beginn && beginn <= jetzt)
 }
 
-fn zeitplan_auftrag_erlaubt(z: &Zustand, art: Art, jetzt: Zeitpunkt) -> bool {
+fn zeitplan_auftrag_erlaubt(wurzel: &Path, z: &Zustand, art: Art, jetzt: Zeitpunkt) -> bool {
     if !z.zeitplan.an || z.erledigt_fehler.is_some() || z.zeitplan_fehler.is_some() {
         return false;
     }
@@ -3184,7 +3212,7 @@ fn zeitplan_auftrag_erlaubt(z: &Zustand, art: Art, jetzt: Zeitpunkt) -> bool {
         | Art::IbkrEchthandel
         | Art::IbkrEchtWiederanlauf
         | Art::IbkrEchtAbgleich => true,
-        Art::Vorbereiten => vorbereitung_faellig(z, jetzt),
+        Art::Vorbereiten => vorbereitung_faellig(wurzel, z, jetzt),
         _ => false,
     }
 }

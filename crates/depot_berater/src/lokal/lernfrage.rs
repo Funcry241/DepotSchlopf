@@ -42,6 +42,23 @@ fn inhalt<'a>(eingabe: &'a Json, digest: &str) -> Option<(&'a str, &'a str)> {
     Some((kern, lage))
 }
 
+// Für die kurze Papierprüfung genügen der Kontext des Belegpakets und
+// eine Reserve für Chatvorlage und Antwort. S4 behält seinen großen Kontext.
+fn kontext(j: &Json, kern: &str, lage: &str) -> Result<u32, &'static str> {
+    let papier = j.feld("papierprobe").and_then(Json::wahr) == Some(true);
+    let bytes = kern.len().checked_add(lage.len()).ok_or("kontext")?;
+    // Die Tagesnotiz nennt stets ihren Betriebsmodus. Bei Überlänge keinen
+    // größeren Kontext anfordern, auch wenn der Dienst einen Fehler macht.
+    if let Some(sparsam) = j.feld("sparsam") {
+        return match (papier, sparsam.wahr()) {
+            (true, Some(true)) if bytes <= 1500 => Ok(2048),
+            (true, Some(false)) if bytes <= 3000 => Ok(4096),
+            _ => Err("kontext"),
+        };
+    }
+    Ok(if papier && bytes <= 3000 { 4096 } else { 32768 })
+}
+
 pub(super) fn frage(modell: &str) -> Result<String, &'static str> {
     let mut text = String::new();
     std::io::stdin()
@@ -54,8 +71,9 @@ pub(super) fn frage(modell: &str) -> Result<String, &'static str> {
     let eingabe = depot_kern::json::lies(&text).map_err(|_| "format")?;
     let vor = stand(modell)?;
     let (kern, lage) = inhalt(&eingabe, &vor).ok_or("format")?;
+    let kontext = kontext(&eingabe, kern, lage)?;
     let payload = format!(
-        r#"{{"model":{},"stream":false,"think":false,"format":"json","keep_alive":45,"options":{{"num_ctx":32768,"num_predict":64,"temperature":0,"seed":703}},"messages":[{{"role":"system","content":{}}},{{"role":"user","content":{}}}]}}"#,
+        r#"{{"model":{},"stream":false,"think":false,"format":"json","keep_alive":45,"options":{{"num_ctx":{kontext},"num_predict":64,"temperature":0,"seed":703}},"messages":[{{"role":"system","content":{}}},{{"role":"user","content":{}}}]}}"#,
         zitiere(modell),
         zitiere(kern),
         zitiere(lage)
@@ -85,6 +103,31 @@ pub(super) fn frage(modell: &str) -> Result<String, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn kurze_papierprobe_behaelt_paketkontext() -> Result<(), String> {
+        let j = depot_kern::json::lies(r#"{"papierprobe":true}"#)?;
+        assert_eq!(kontext(&j, "x", &"a".repeat(2999))?, 4096);
+        assert_eq!(kontext(&j, "x", &"ä".repeat(1500))?, 32768);
+        assert_eq!(kontext(&Json::Null, "x", "y")?, 32768);
+        Ok(())
+    }
+
+    #[test]
+    fn tagesnotiz_ueberschreitet_den_gewaehlten_kontext_nie() -> Result<(), String> {
+        let klein = depot_kern::json::lies(r#"{"papierprobe":true,"sparsam":true}"#)?;
+        let gross = depot_kern::json::lies(r#"{"papierprobe":true,"sparsam":false}"#)?;
+        let text = "ä".repeat(749);
+        assert_eq!(kontext(&klein, "ab", &text)?, 2048);
+        assert_eq!(kontext(&klein, "abc", &text), Err("kontext"));
+        assert_eq!(kontext(&gross, "abc", &text)?, 4096);
+        assert_eq!(kontext(&gross, "x", &"ä".repeat(1500)), Err("kontext"));
+        for falsch in [r#"{"papierprobe":true,"sparsam":1}"#, r#"{"sparsam":true}"#] {
+            let j = depot_kern::json::lies(falsch)?;
+            assert_eq!(kontext(&j, "x", "y"), Err("kontext"));
+        }
+        Ok(())
+    }
+
     #[test]
     fn gleicher_name_braucht_eindeutigen_lokalen_abdruck() -> Result<(), String> {
         let id = "a".repeat(64);

@@ -150,6 +150,10 @@ fn angenommener_lauf(
                                     : > "$PROBE_ORT/rechnet"; exec sleep 45
                                 fi ;;
                             ram:analyse|ramkaputt:analyse|ramkaputt:sparsam) printf '%s' '{"fehler":"speicher"}' ;;
+                            meldungsformat:analyse)
+                                if [ -f "$PROBE_ORT/klein" ]; then antwort; else
+                                    : > "$PROBE_ORT/klein"; printf '%s' '{"fehler":"meldungsformat"}'
+                                fi ;;
                             kontext:analyse)
                                 if [ -f "$PROBE_ORT/klein" ]; then antwort; else
                                     : > "$PROBE_ORT/klein"; printf '%s' '{"fehler":"kontext"}'
@@ -244,8 +248,15 @@ fn lokale_ki_haelt_bei_wiederholtem_speicherfehler_alle_belege_offen() -> Result
 #[cfg(not(windows))]
 #[test]
 fn lokale_ki_teilt_bei_kontextgrenze_und_markiert_einzelgrenzen() -> Result<(), String> {
-    let (_, _, wurzel) = angenommener_lauf("kontext", &["Erste Meldung", "Zweite Meldung"])?;
-    assert!(warten(&wurzel)?.contains("2 Belege ausgewertet"));
+    for grund in ["kontext", "meldungsformat"] {
+        let (_, _, wurzel) = angenommener_lauf(grund, &["Erste Meldung", "Zweite Meldung"])?;
+        assert!(warten(&wurzel)?.contains("2 Belege ausgewertet"));
+        let modi = std::fs::read_to_string(wurzel.join("paketmodi")).map_err(|e| e.to_string())?;
+        assert_eq!(
+            modi.lines().collect::<Vec<_>>(),
+            ["analyse", "weiter", "analyse"]
+        );
+    }
     let (d, zeit, wurzel) = angenommener_lauf("einzel", &["Meldung"])?;
     assert!(warten(&wurzel)?.contains("0 Belege ausgewertet, 1 übersprungen"));
     assert!(!wurzel.join("daten/lokale-ki/durchsatz.txt").exists());
@@ -388,6 +399,10 @@ fn lokale_ki_stoppt_beim_rechnen_und_holt_nach_abkuehlung_nach() -> Result<(), S
     let (d, zeit, wurzel) = angenommener_lauf("hitze", &["Meldung"])?;
     let ausgang = warten(&wurzel)?;
     assert!(ausgang.contains("Kühlpause") && ausgang.contains("1 offen"));
+    let bilanz = std::fs::read_to_string(wurzel.join("daten/lokale-ki/laufbilanz.txt"))
+        .map_err(|e| e.to_string())?;
+    // Die Kühlpause beim Einzelbeleg ist kein Messwert für die Paketgröße.
+    assert_eq!(bilanz.split_whitespace().nth(3), Some("10"));
     assert!(wurzel.join("rechnet").exists());
     assert!(!wurzel.join("server-bereit").exists());
     for pfad in [TEIL, "/aufgaben/betriebsstand.txt"] {
@@ -541,5 +556,31 @@ fn tentakel_nur_mit_token_und_aus_bleibt_gespeichert() -> Result<(), String> {
     let neu = neu();
     assert!(get(&neu, "/einrichtung", zeit).contains("TENTAKEL Einschalten"));
     assert!(get(&neu, TEIL, zeit).contains("glas grau"));
+    Ok(())
+}
+
+#[test]
+fn strompreis_ist_nur_eine_lokale_rechengroesse() -> Result<(), String> {
+    let wurzel = ordner()?;
+    let d = Dienst::neu(
+        wurzel.clone(),
+        TOKEN.into(),
+        Box::new(|_, _| Command::new("unbenutzt")),
+        leeres_lagebild(),
+    );
+    let zeit = donnerstag(10, 0)?;
+    let anfrage = |preis: &str| {
+        let a = formular_post(
+            "/aufgaben/lokale-ki",
+            &format!("t={TOKEN}&aktion=strompreis&strompreis={preis}"),
+        );
+        text(&behandle(&d, &Attrappe::default(), &a, zeit))
+    };
+    assert!(anfrage("33%2C75").starts_with("HTTP/1.1 303"));
+    assert!(get(&d, "/aufgaben", zeit).contains(r#"value="33,75""#));
+    assert!(anfrage("12.345").starts_with("HTTP/1.1 409"));
+    assert!(get(&d, "/aufgaben", zeit).contains(r#"value="33,75""#));
+    assert!(anfrage("").starts_with("HTTP/1.1 303"));
+    assert!(!wurzel.join("daten/lokale-ki/steuerung.json").exists());
     Ok(())
 }

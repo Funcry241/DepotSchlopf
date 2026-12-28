@@ -240,6 +240,44 @@ let pflanzenSchalten = null;
       knopf.disabled = false;
     }
   }
+  // Nur suchen. Das Ergebnis kommt mit dem normalen Anzeigetakt, auch auf der Aufgabenseite.
+  var suchauftrag = null;
+  async function updateSuchen(form, knopf) {
+    if (suchauftrag || !knopf || knopf.disabled) { return; }
+    var ziel = form.closest("[data-teil]");
+    var daten = new URLSearchParams(new FormData(form));
+    if (!ziel || daten.size !== 2 || !daten.get("t") || daten.get("art") !== "update_pruefen") { return; }
+    daten.set("antwort", "kurz");
+    var auftrag = {ziel:ziel, sendet:true};
+    suchauftrag = auftrag;
+    // Die bisherige Freigabe schon vor der ersten Antwort aus der Bedienung nehmen.
+    var aktion = form.closest(".updatefelder, #update-entscheidung")
+      ?.querySelector('a[href^="/bestaetigen?art=update&"], form[action="/update-freigabe"]');
+    if (aktion) { aktion.inert = true; }
+    if (document.activeElement === knopf) {
+      form.closest(".updatesuche")?.focus({preventScroll:true});
+    }
+    knopf.disabled = true;
+    knopf.setAttribute("aria-busy", "true");
+    knopf.textContent = "Wird gesendet …";
+    var steuerung = new AbortController();
+    var frist = setTimeout(() => steuerung.abort(), 6000);
+    var meldung = "Suche unbestätigt";
+    try {
+      var r = await fetch("/ausfuehren", {method:"POST", mode:"same-origin", credentials:"same-origin",
+        redirect:"error", body:daten, signal:steuerung.signal});
+      var antwort = await r.text();
+      if (r.ok && antwort === "eingereiht") { meldung = "Suche eingereiht"; }
+      if (r.status === 409 && antwort === "belegt") { meldung = "Nicht eingereiht"; }
+    } catch (_) { /* Bei unklarem Empfang nie selbst erneut senden. */ }
+    finally {
+      clearTimeout(frist);
+      auftrag.sendet = false;
+      knopf.removeAttribute("aria-busy");
+      knopf.textContent = meldung;
+      // Ausschließlich ein nach der Antwort gelesener Teil darf Aktionen wieder anbieten.
+    }
+  }
   // Doppelklicks: Ein abgesendetes Formular sperrt seinen Knopf. Der Dienst lehnt doppelte
   // Aufträge ohnehin ab; so sieht man sofort, dass der Klick angekommen ist.
   document.addEventListener("submit", function (e) {
@@ -257,6 +295,12 @@ let pflanzenSchalten = null;
     if (e.target.dataset.pilz !== undefined) { e.preventDefault(); void nothalt(e.target); return; }
     if (e.target.dataset.kiBudget !== undefined || e.target.dataset.jahresrahmenForm !== undefined) { return; }
     if (andererStart) { e.preventDefault(); return; }
+    if (e.target.matches?.('.updatesuche > form[action="/ausfuehren"]')) {
+      if (e.defaultPrevented) { return; }
+      e.preventDefault();
+      void updateSuchen(e.target, e.target.querySelector("button[type=submit]"));
+      return;
+    }
     if (e.target.dataset.estrImport !== undefined) {
       e.preventDefault();
       void estrImport(e.target, e.submitter || e.target.querySelector("button[type=submit]"));
@@ -1564,7 +1608,7 @@ let pflanzenSchalten = null;
     var abdruck = ziel.dataset?.abdruck || "";
     // Das Papierdepot hat eine eigene Version. Bereits der erste Takt muss
     // sie mit dem tatsächlich dargestellten Stand vergleichen.
-    var bereit = erststand && !depot && !fach && (!statuspanel || kennung(zuletzt)) && url !== "/teil/klappe"
+    var bereit = erststand && !depot && !fach && (!(statuspanel || url === "/teil/klappe") || kennung(zuletzt))
       && (!front || haltstand(zuletzt)) && (!liste || zuletzt.includes('id="aufgaben-alle"'));
     var letzteVersion = bereit ? "0/0/0/" + erststand[statuspanel && url.endsWith("=papier") ? 0 : statuspanel && url.endsWith("=echt") ? 1 : 2] : null;
     return function hole(v) {
@@ -1578,13 +1622,15 @@ let pflanzenSchalten = null;
         version += "/" + v.depot;
       }
       if (version && aufgabenteil && aufgabenProbe) { version += "/" + aufgabenProbe; }
-      if (version && letzteVersion === version) { return true; }
-      return aktualisieren(hole, v, folge, version);
+      var suche = suchauftrag?.ziel === ziel ? suchauftrag : null;
+      if (!suche && version && letzteVersion === version) { return true; }
+      return aktualisieren(hole, v, folge, version, suche);
     };
-    async function aktualisieren(hole, v, folge, version) {
+    async function aktualisieren(hole, v, folge, version, suche) {
       var g = generation;
       var fehler = false;
       try {
+        if (suche?.sendet) { return true; }
         var abfrage = url;
         if (depot) {
           var stand = ziel.querySelector("[data-depot-stand]");
@@ -1603,7 +1649,9 @@ let pflanzenSchalten = null;
           }
         }
         var t = daten ? daten[1] : await lade(abfrage);
-        if (echtstand && nr !== abrufNr) { return true; }
+        // Ein vor dem Klick gestarteter Abruf darf die gesperrten Knöpfe nicht ersetzen.
+        if (suchauftrag?.ziel === ziel && suche !== suchauftrag) { return true; }
+        if ((echtstand || aufgaben || url === "/teil/update") && nr !== abrufNr) { return true; }
         if (g !== generation || pausiert || neuladen) { return; }
         // Bei belegtem Journal kann die Antwort leer sein. Nur die angeforderte
         // Version bestätigt die Ablesung, sonst beim nächsten Takt nachlesen.
@@ -1620,6 +1668,9 @@ let pflanzenSchalten = null;
           if (ziel.hidden) { ziel.hidden = false; aufgabenGeaendert(); }
         }
         var neu = kennung(t);
+        if (suche && (!neu || neu !== start || !t.includes(aufgaben ? 'data-aufgabenbild="' : 'class="updatefelder"'))) {
+          throw new Error("Suchstand nicht bestätigt");
+        }
         if (mitTakt && (aufgaben || echtstand || uebersicht || statuspanel || front) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
         // Der zentrale Verbindungstest wartet auf die Bestätigung und lädt genau einmal neu.
         if (start && neu && neu !== start) { return false; }
@@ -1631,13 +1682,14 @@ let pflanzenSchalten = null;
         }
         var halt = front && mitTakt && haltstand(t);
         if (front && mitTakt && !halt) { throw new Error("Haltstand fehlt"); }
-        if ((!depot || t) && t !== zuletzt) {
+        // Selbst bei gleichem Ergebnis muss das lokal gesperrte Formular erneuert werden.
+        if ((!depot || t) && (suche || t !== zuletzt)) {
           var fokus = document.activeElement;
           if (aufgaben && ((fokus && ziel.contains(fokus) && fokus.matches("input, select, textarea, button"))
               || Array.from(ziel.querySelectorAll("form[data-aenderungen]")).some(istGeaendert))) { return true; }
           var geldbewegung = papierpruefungen && ziel.querySelector("form#geldbewegung");
           if (geldbewegung && (geldbewegung.contains(fokus) || istGeaendert(geldbewegung))) { return true; }
-          var fokusImTeil = (front || echtstand || liste || uebersicht || url.startsWith("/teil/instrumente") || papierpruefungen
+          var fokusImTeil = (front || echtstand || liste || uebersicht || fokus?.id === "updatesuche" || url.startsWith("/teil/instrumente") || papierpruefungen
             || url === "/teil/quellen" || url === "/teil/live" || statuspanel || fach) && fokus && ziel.contains(fokus);
           var fokusId = fokusImTeil ? fokus.id : "";
           var gatewayFokus = url === "/teil/echt-gateway" && fokusImTeil
@@ -1658,6 +1710,7 @@ let pflanzenSchalten = null;
             });
           });
           teilErneuern(ziel, t);
+          if (suche) { suchauftrag = null; }
           if (url === "/teil/update") { auftragZeigen(); }
           nachMessen?.();
           if (aufgabenteil || lage) { aufgabenGeaendert(); }
@@ -1754,9 +1807,25 @@ let pflanzenSchalten = null;
   }
   var mehr = mitTakt && document.querySelector("details#mehr");
   if (mehr && mehr.tagName === "DETAILS") {
-    try { mehr.open = localStorage.getItem("bedienklappe") === "auf"; } catch (_) {}
+    // Der Dienst braucht vor dem Seitenaufbau nur die Stellung, keine Kontodaten.
+    function klappeMerken(auf) {
+      try {
+        document.cookie = "depotschlopf_mehr=auf; Path=/; SameSite=Strict; Max-Age=" + (auf ? 31536000 : 0);
+      } catch (_) {}
+    }
+    // Die alte Einstellung gilt ab dem nächsten Seitenaufruf. Auch bei gesperrten
+    // Cookies oder einem Standwechsel niemals eine leere Klappe nachträglich öffnen.
+    try {
+      if (localStorage.getItem("bedienklappe") === "auf" && !mehr.open) { klappeMerken(true); }
+    } catch (_) {}
+    // Auch ein schon im HTML gesetztes open kann ein toggle auslösen.
+    // Der Erststand braucht dann keine zweite Abrufrunde.
+    var mehrZuletzt = mehr.open;
     mehr.addEventListener("toggle", function () {
+      if (mehr.open === mehrZuletzt) { return; }
+      mehrZuletzt = mehr.open;
       try { localStorage.setItem("bedienklappe", mehr.open ? "auf" : "zu"); } catch (_) {}
+      klappeMerken(mehr.open);
       if (mehr.open && !pausiert && !neuladen) { pause(); fortsetzen(); }
     });
     mehr.querySelectorAll("[data-lesefach]").forEach(function (fach) {

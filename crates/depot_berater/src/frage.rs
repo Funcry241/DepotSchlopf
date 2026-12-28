@@ -195,7 +195,7 @@ fn positionen_text(
                 );
             }
             if let Some(kauf) = lage.positionskaeufe.iter().find(|kauf| kauf.isin == *isin) {
-                ausstiegsplan_text(t, kauf, lage.datum, kurs);
+                ausstiegsplan_text(t, kauf, lage.datum);
                 let kauftag = kauf
                     .ausfuehrung
                     .kurszeit
@@ -232,12 +232,7 @@ fn positionen_text(
     }
 }
 
-fn ausstiegsplan_text(
-    t: &mut String,
-    kauf: &depot_sim::Positionskauf,
-    heute: depot_kern::Datum,
-    kurs: Option<Preis>,
-) {
+fn ausstiegsplan_text(t: &mut String, kauf: &depot_sim::Positionskauf, heute: depot_kern::Datum) {
     let Some(plan) = kauf.ausstiegsplan() else {
         return;
     };
@@ -246,16 +241,34 @@ fn ausstiegsplan_text(
         "  Ausstiegsplan beim Kauf: Ziel {}, Frist {} Handelstage.",
         plan.kursziel, plan.handelstage
     );
-    if kurs.is_some_and(|kurs| kauf.kursziel_erreicht(kurs)) {
+    if let Some(tag) = kauf.erster_treffer {
         let _ = writeln!(
             t,
-            "  Kursziel erreicht. Prüfe Gewinnmitnahme oder einen neuen Plan."
+            "  Kursziel erreicht. Erster belegter Schluss am {tag}. Auch bei Rückgang bleibt das ursprüngliche Ziel erfüllt."
+        );
+    }
+    if let Some(plan) = &kauf.folge {
+        let status = if let Some(tag) = plan.erster_treffer {
+            format!("Folgeziel am {tag} erreicht, erneut prüfen")
+        } else if plan.frist_abgelaufen(&kauf.isin, heute) {
+            "Folgefrist erreicht, erneut prüfen".to_owned()
+        } else {
+            "Folgeplan noch offen".to_owned()
+        };
+        let _ = writeln!(
+            t,
+            "  Getrennte Haltethese vom {}, Bezug {} EUR, Ziel {}, {} Handelstage, {status}. Früherer Beratertext {}",
+            plan.tag,
+            plan.bezug.euro_text(),
+            plan.ziel,
+            plan.tage,
+            zitiere(&plan.grund)
         );
     }
     if kauf.frist_abgelaufen(heute) {
         let _ = writeln!(
             t,
-            "  Die Frist ist erreicht. Ohne neue belegte Haltethese folgt der Ausstieg. Plane dann keinen Rückkauf und rechne weder mit dem Erlös noch mit einem freien Platz."
+            "  Die Frist ist erreicht. Ohne aktuelle Begründung im Feld «halten» wird der Verkauf geprüft. Plane dann keinen Rückkauf und rechne weder mit dem Erlös noch mit einem freien Platz."
         );
     }
 }
@@ -536,7 +549,7 @@ Bargeld. Für Käufe und Zukäufe enthält \"begruendung\" den Kurstreiber, den 
 die Positionsgröße und das Ausstiegskriterium. Beginne jede Kaufbegründung mit genau einer Anlassmarke und einem Leerzeichen: [Zahlen], [Notenbank], [Meldung], [Kursbewegung] oder [Sonstiges]. Verwende [Zahlen-Überraschung] statt [Zahlen], wenn für denselben Wert „Zahlen-Überraschung (Kaufanlass)“ belegt ist und du deshalb kaufen willst. Prüfe die Richtung und ob der Impuls nach Kosten noch trägt. Setze direkt danach den Plan im Format [Ausstieg +GEWINNbp HANDELSTAGE], zum Beispiel [Ausstieg +800bp 10]. Gib bei einem Kauf den erwarteten Kursgewinn zusätzlich als erwartung_bp im Ziel an (400 entspricht +4 %). Nenne bei jedem ausdrücklich genannten Ziel in \"belege\" die Nummern der Ereignisse oben, auf die sich deine Einschätzung stützt, zum Beispiel [2, 5]. Das gilt auch beim Halten und beim Abbau. Ohne passendes Ereignis lass das Feld weg. Begründe, warum er die Gebührenhürde für die geplante Kaufgröße übersteigt. Willst du Bargeld behalten oder sonst nichts ändern, setze \"ziele\": null. Nur wenn du den gesamten Bestand ausdrücklich verkaufen willst, setze \"ziele\": [] und nenne den Grund in \"verkaufsgrund\".\n\
 Ergänze bei Kaufideen für Xetra im jeweiligen Ziel eine separate \"kaufthese\": {{\"netto_eunl_5_bp\": 100, \"netto_eunl_60_bp\": 300, \"ausloeser\": \"beobachtbarer Anlass\", \"widerlegung\": \"beobachtbares Gegenzeichen\"}}. Gemeint ist die erwartete Rendite des Kaufs ab dem frühesten erreichbaren Börsenschluss nach Modellspread und Kauf- und Verkaufskosten, abzüglich der EUNL-Kursrendite über dieselben 5 bzw. 60 Handelstage. Schätze einen Verkauf zum Ende des jeweiligen Fensters. Beide Zahlen dürfen negativ sein. Nutze null bei fehlender Grundlage für einen Horizont und lass die Kaufthese weg, wenn beide Horizonte offen sind. Die Felder dienen der Auswertung.\n\
 Optional kannst du Bargeld parken, auch mit \"ziele\": null: \"parkwert\": {{\"isin\": \"ETF der Liste\", \"reserve_bp\": 1000, \"naechster_kauf_tage\": 5, \"begruendung\": \"...\"}}. Bargeld über der Reserve (Anteil am Topfwert) geht dann in diesen ETF, höchstens 40 % des Topfs; er zählt nicht gegen die Zahl der Werte. Das Regelwerk parkt nur, wenn naechster_kauf_tage mindestens 5 ist (frühester erwarteter anderer Kauf in Handelstagen), und erst ab 1.000 € Zukauf, weil sich die Gebühren sonst nicht lohnen. Hältst du einen Parkwert, nenne ihn bei jedem Vorschlag wieder als parkwert: Dann verkleinert das Regelwerk ihn zuerst, wenn andere Ziele das Bargeld brauchen. Ohne parkwert bleibt er wie jeder nicht genannte Wert unverändert.\n\
-Wenn du eine Position mit abgelaufener Frist weiter hältst, nenne die ISIN mit aktueller Begründung im Feld \"halten\": [{{\"isin\":\"…\",\"begruendung\":\"…\"}}]. Bei Verkauf setze ihr gewicht_bp auf 0. Für fällige Positionen ohne Haltebegründung wird ein Verkauf geprüft. Gib immer das Feld \"unter_mindesteinsatz\" an: den Grund, wenn dein Vorschlag den in der Frage genannten Mindesteinsatz unterschreitet, sonst null. Es gibt keine Nachfrage.\n\
+Prüfe nach Zieltreffer oder Fristablauf den Verkauf gegen Weiterhalten nach Kosten. Der Kaufplan bleibt Maßstab. Nenne zum Weiterhalten bei jeder fälligen Kaufposition die ISIN und einen aktuellen Grund in \"halten\". Lege nur bei neuem Anlass einen eigenen Folgeplan an, zum Beispiel \"halten\": [{{\"isin\":\"…\",\"begruendung\":\"[Neu +150bp 3] Neuer Anlass und Vorteil nach Kosten | Konkretes Gegenzeichen\"}}]. Ersetze die Beispielwerte durch Zusatzziel ab aktuellem Kurs und Prüffrist in Handelstagen. Bestätige einen laufenden Plan in eigenen Worten, ohne seine Frist zu verschieben. Setze zum Verkauf gewicht_bp auf 0. Für Positionen mit abgelaufener ursprünglicher Frist ohne Haltebegründung wird ein Verkauf geprüft. Gib immer das Feld \"unter_mindesteinsatz\" an: den Grund, wenn dein Vorschlag den in der Frage genannten Mindesteinsatz unterschreitet, sonst null. Es gibt keine Nachfrage.\n\
 Verwende \"halten\" auch vor Ablauf der Frist, wenn du eine Position bewusst unverändert halten möchtest und dafür einen aktuellen Grund hast. Ein ausgelassenes Ziel bleibt ein ausgelassenes Ziel.\n\
 Gib unabhängig von deinen Handelszielen das Feld \"kursprognosen\": [{{\"isin\": \"...\", \"richtung\": \"steigt\"}}] an. \n\
 Wähle bis zu drei verschiedene Kandidaten mit Schlusskurs in der Frage, auch wenn du Bargeld empfiehlst. \n\

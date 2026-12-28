@@ -198,14 +198,20 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
         )
             .hash(&mut p);
     }
-    if d.lokale_ki
+    // Die Bindung und das Ergebnis eines P7-Laufs können sich nach dem
+    // Journalvergleich ändern. Die Sperre vor der lokalen KI wieder freigeben.
+    let neuro_aktiv = {
+        let neuro = d.neuro.lock().unwrap_or_else(PoisonError::into_inner);
+        neuro.modellstand().hash(&mut p);
+        neuro.aktiv()
+    };
+    let lokal_aktiv = d
+        .lokale_ki
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .aktiv()
-        || d.neuro
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .aktiv()
+        .aktiv();
+    if neuro_aktiv
+        || lokal_aktiv
         || d.desktopdialog
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

@@ -635,8 +635,7 @@ fn einrichtung(
     let sperre = crate::update_sperre(d, &z);
     let freigabe = d.update_freigabe(&z);
     if sperre.is_none()
-        && z.auftrag_stand(Art::Update).is_none()
-        && !z.update_wartet_auf_ruhe()
+        && z.frei_oder_updatesuche(freigabe)
         && freigabe != crate::update_angebot::Freigabe::Wartet
         && !(matches!(
             z.updateautomatik,

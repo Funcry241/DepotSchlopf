@@ -70,7 +70,7 @@ impl Auftrag {
         modus: &str,
         eingabe: &str,
         start: Instant,
-    ) -> Result<Ergebnis, &'static str> {
+    ) -> Result<(Ergebnis, Duration), &'static str> {
         let frist = if modus == "kurz" {
             tempo::KURZ
         } else {
@@ -80,7 +80,13 @@ impl Auftrag {
         let j = self.rechnen(modus, eingabe, frist.min(rest))?;
         self.ladezeit(&j);
         let text = j.feld("antwort").and_then(Json::text).ok_or("format")?;
-        belege::ergebnis(text, paket).ok_or("format")
+        let daten = belege::ergebnis(text, paket).ok_or("format")?;
+        let laden = j
+            .feld("lade_ns")
+            .and_then(Json::anzahl)
+            .map(Duration::from_nanos)
+            .unwrap_or_default();
+        Ok((daten, laden))
     }
 
     /// Einziger Weg zu einer Modellberechnung nach der Vorbereitung.
@@ -200,7 +206,7 @@ impl Auftrag {
         }
         let mut transport_wiederholt = false;
         let mut folge = tempo::Folge::default();
-        let mut lernfrage = self.vorlage.lernfrage.as_ref();
+        let mut lernfrage = self.vorlage.lernfrage.as_ref().filter(|_| self.gross);
         for index in 0..PAKETE {
             if v.bearbeitet == self.vorlage.offen.len() {
                 return;
@@ -212,8 +218,9 @@ impl Auftrag {
             let Some(offen) = self.vorlage.offen.get(v.bearbeitet..) else {
                 return;
             };
+            let laufzeit = start.elapsed();
             let Some((modus, paket, eingabe)) =
-                paketwahl(offen, breite, v.sparsam, start.elapsed(), &folge, || {
+                paketwahl(offen, breite, v.sparsam, laufzeit, &folge, || {
                     self.start.tentakel.folge_moeglich()
                 })
             else {
@@ -224,8 +231,11 @@ impl Auftrag {
             let beginn = Instant::now();
             let n = paket.len();
             let kurz = modus == "kurz";
-            v.breite = (n / 2).max(1);
-            let antwort = self.auswerten(paket, modus, &eingabe, start);
+            let modus = folgemodus(modus, lernfrage.is_some(), laufzeit);
+            let (antwort, laden) = match self.auswerten(paket, modus, &eingabe, start) {
+                Ok((daten, ladung)) => (Ok(daten), ladung),
+                Err(e) => (Err(e), Duration::ZERO),
+            };
             if let Err(fehler) = antwort {
                 if kurz {
                     v.grund = fehler;
@@ -235,6 +245,12 @@ impl Auftrag {
                 match self.wiederholen(fehler, n, v, &mut transport_wiederholt) {
                     Ok(Some(neu)) => {
                         breite = neu;
+                        // Eine vorübergehende Störung misst keine Paketleistung.
+                        if laufzeit < PAKETSTART_BIS
+                            && matches!(fehler, "format" | "kontext" | "speicher")
+                        {
+                            v.breite = neu;
+                        }
                         continue;
                     }
                     Ok(None) => {}
@@ -255,24 +271,23 @@ impl Auftrag {
                         if kurz {
                             v.kurz_belege = v.kurz_belege.saturating_add(n);
                         }
-                        if v.erfolgreich > 0 && matches!(modus, "weiter" | "kurz") {
-                            folge.merken(n, eingabe.len(), beginn.elapsed());
-                        }
+                        let dauer = beginn.elapsed();
                         if matches!(modus, "weiter" | "kurz") {
-                            folge.bestaetigt(n, eingabe.len(), beginn.elapsed());
+                            folge.paket(n, eingabe.len(), dauer, v.erfolgreich);
                         }
-                        breite = anpassen(breite, n, beginn.elapsed(), v.sparsam);
-                        v.breite = breite;
+                        if laufzeit < PAKETSTART_BIS {
+                            let warm = tempo::warmzeit(dauer, laden);
+                            breite = anpassen(breite, n, warm, v.sparsam);
+                            v.breite = breite;
+                        }
                         v.erfolgreich = v.erfolgreich.saturating_add(n);
                         if !v.sparsam
-                            && self.gross
-                            && !kurz
+                            && zeit_fuer_frage(start.elapsed())
                             && let Some(frage) = lernfrage.take()
-                            && start.elapsed().saturating_add(Duration::from_secs(30))
-                                < PAKETSTART_BIS
                         {
                             self.schritt("Papierentscheidungen prüfen");
                             let _ = super::papierlernen::fragen(self, frage, Instant::now());
+                            folge = tempo::Folge::default();
                         }
                     }
                 }
@@ -346,12 +361,13 @@ impl Auftrag {
             }
             ergebnis.is_err()
         });
-        let (entladen, verschoben) = if self.vorlage.offen.is_empty() {
-            (true, muster_fehler)
-        } else {
-            self.schritt("Grafikspeicher prüfen");
-            self.bewacht(&mut uhr, &mut v)
-        };
+        let (entladen, verschoben) =
+            if self.vorlage.offen.is_empty() && self.vorlage.vorbereitung.is_none() {
+                (true, muster_fehler)
+            } else {
+                self.schritt("Grafikspeicher prüfen");
+                self.bewacht(&mut uhr, &mut v)
+            };
         if uhr.beendet() && v.grund != "abbau" {
             v.grund = "laufgrenze";
         }
@@ -402,6 +418,10 @@ impl Auftrag {
         match self.vorbereiten(uhr) {
             Ok(server) => {
                 let seit = uhr.start;
+                let vorbereitung_offen = self.vorlage.vorbereitung.as_ref().is_some_and(|frage| {
+                    self.schritt("Nächsten Handelstag lokal vorbereiten");
+                    super::vorbereitung::fragen(self, frage, seit).is_none()
+                });
                 if !v.sparsam
                     && self.abend.is_some()
                     && self.gross
@@ -411,6 +431,9 @@ impl Auftrag {
                     let _ = super::lernprobe::abends(self, seit, s4_bis(seit.elapsed()));
                 }
                 self.analysieren(seit, v);
+                if vorbereitung_offen && v.grund == "fertig" {
+                    v.grund = "vorbereitung";
+                }
                 if matches!(v.grund, "fertig" | "grenze" | "zeitfenster") {
                     self.schritt("Modell entladen");
                 }
@@ -520,8 +543,26 @@ impl Auftrag {
         } else {
             " Die neue Sperrfrist konnte nicht gespeichert werden."
         };
+        if !self.vorlage.offen.is_empty() || self.vorlage.vorbereitung.is_some() {
+            super::messung::erfassen(
+                &self.daten,
+                self.zeit,
+                dauer,
+                v.erfolgreich,
+                v.bearbeitet.saturating_sub(v.erfolgreich),
+                a.gpu.milliwh(),
+            );
+        }
         if !self.vorlage.offen.is_empty() {
-            bilanz::sichern(&self.daten, self.zeit, dauer, rest, v.erfolgreich, v.breite);
+            bilanz::sichern(
+                &self.daten,
+                self.zeit,
+                dauer,
+                rest,
+                v.erfolgreich,
+                v.breite,
+                v.bearbeitet.saturating_sub(v.erfolgreich),
+            );
         }
         // Nur dauerhaft gespeicherte Auswertungen zählen, auch bei späterem Abbruch.
         if v.erfolgreich > 0 {
@@ -561,11 +602,28 @@ fn s4_bis(bisher: Duration) -> Duration {
         .saturating_add(Duration::from_secs(90))
         .min(PAKETSTART_BIS)
 }
+fn zeit_fuer_frage(laufzeit: Duration) -> bool {
+    laufzeit.saturating_add(Duration::from_secs(30)) < PAKETSTART_BIS
+}
+
+// Bei kleinem Rückstand ist schon das erste Paket das letzte. Vor einer
+// anschließenden Papierprüfung das Modell nicht entladen und neu laden.
+fn folgemodus(modus: &'static str, frage: bool, laufzeit: Duration) -> &'static str {
+    if modus == "analyse" && frage && zeit_fuer_frage(laufzeit) {
+        "weiter"
+    } else {
+        modus
+    }
+}
+
 fn anpassen(breite: usize, n: usize, dauer: Duration, sparsam: bool) -> usize {
     let max = if sparsam { SPARSAM_PAKET } else { JE_PAKET };
-    if dauer >= Duration::from_secs(45) {
+    if n < breite {
+        // Ein durch Inhalt oder Restbestand begrenztes Paket ist kein Vollversuch.
+        breite
+    } else if dauer >= Duration::from_secs(45) {
         (n / 2).max(1)
-    } else if n == breite && dauer <= Duration::from_secs(15) {
+    } else if dauer <= Duration::from_secs(15) {
         breite.saturating_add(1).min(max)
     } else {
         breite
@@ -580,6 +638,7 @@ fn pakettempo_und_abendbudget() {
     assert_eq!(anpassen(10, 10, s(45), false), 5);
     assert_eq!(anpassen(5, 5, s(10), false), 6);
     assert_eq!(anpassen(5, 2, s(10), false), 5);
+    assert_eq!(anpassen(5, 2, s(50), false), 5);
     assert_eq!(anpassen(3, 3, s(10), true), 3);
     assert_eq!(anpassen(1, 1, s(60), false), 1);
 }
@@ -723,4 +782,33 @@ fn nur_eigene_pause_neu_planen() {
     assert_eq!(naechste_pruefung(1800, 1800, "laden", d, None), 520);
     assert_eq!(naechste_pruefung(1900, 1800, "laden", d, None), 1900);
     assert_eq!(naechste_pruefung(1800, 1800, "kuehlpause", d, None), 1800);
+}
+
+#[test]
+fn kaltstart_verkleinert_folgepaket_nur_bei_langsamer_auswertung() {
+    let naechstes = |sek, laden| {
+        anpassen(
+            5,
+            5,
+            tempo::warmzeit(Duration::from_secs(sek), Duration::from_secs(laden)),
+            false,
+        )
+    };
+    assert_eq!(naechstes(52, 23), 5);
+    assert_eq!(naechstes(52, 45), 5);
+    assert_eq!(naechstes(52, 7), 2);
+    assert_eq!(naechstes(52, 0), 2);
+    assert_eq!(naechstes(52, 53), 2);
+    assert_eq!(naechstes(15, 2), 6);
+}
+
+#[test]
+fn letzte_auswertung_bleibt_nur_fuer_moegliche_papierfrage_warm() {
+    let s = Duration::from_secs;
+    assert_eq!(folgemodus("analyse", true, s(97)), "weiter");
+    assert_eq!(folgemodus("analyse", true, s(98)), "analyse");
+    assert_eq!(folgemodus("analyse", false, s(0)), "analyse");
+    for modus in ["sparsam", "sparfolge", "weiter", "kurz"] {
+        assert_eq!(folgemodus(modus, true, s(10)), modus);
+    }
 }

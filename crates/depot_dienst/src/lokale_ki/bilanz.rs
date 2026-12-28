@@ -12,6 +12,7 @@ struct Lauf {
     offen: usize,
     gespeichert: usize,
     breite: usize,
+    uebersprungen: Option<usize>,
 }
 
 fn lesen(daten: &Path, jetzt: Zeitpunkt) -> Vec<Lauf> {
@@ -29,6 +30,10 @@ fn lesen(daten: &Path, jetzt: Zeitpunkt) -> Vec<Lauf> {
             break;
         };
         let Ok(ende) = i64::try_from(sek) else { break };
+        // Vier Felder sind ein Altstand ohne belegte Zahl der Auslassungen.
+        let Ok(uebersprungen) = teile.next().map(str::parse::<usize>).transpose() else {
+            break;
+        };
         if ende >= grenze || teile.next().is_some() || !(1..=super::JE_PAKET).contains(&breite) {
             break;
         }
@@ -37,6 +42,7 @@ fn lesen(daten: &Path, jetzt: Zeitpunkt) -> Vec<Lauf> {
             offen,
             gespeichert,
             breite,
+            uebersprungen,
         });
         grenze = ende;
     }
@@ -57,21 +63,26 @@ pub(super) fn sichern(
     offen: usize,
     gespeichert: usize,
     breite: usize,
+    uebersprungen: usize,
 ) {
     let ende = zeit
         .sekunden()
         .saturating_add(i64::try_from(dauer.as_secs()).unwrap_or_default());
-    let mut text = format!("{ende} {offen} {gespeichert} {breite}\n");
+    let mut text = format!("{ende} {offen} {gespeichert} {breite} {uebersprungen}\n");
     for l in lesen(daten, zeit)
         .into_iter()
         .filter(|l| l.ende < ende)
         .take(11)
     {
-        let _ = writeln!(
+        let _ = write!(
             text,
             "{} {} {} {}",
             l.ende, l.offen, l.gespeichert, l.breite
         );
+        if let Some(n) = l.uebersprungen {
+            let _ = write!(text, " {n}");
+        }
+        text.push('\n');
     }
     let _ = crate::werkbank::schreibe_ganz(&ordner(daten).join(DATEI), &text);
 }
@@ -108,7 +119,12 @@ pub(super) fn text(daten: &Path, jetzt: Zeitpunkt) -> Option<String> {
         rate / 100,
         rate % 100
     );
-    if neu.offen > 0 && neu.offen < alt.offen && werte.len() >= 3 && sek >= 600 {
+    // Der älteste Stand ist der Ausgangspunkt. Alle nachfolgenden Abnahmen
+    // müssen durch gespeicherte Auswertungen erklärbar sein.
+    let belegt = werte.windows(2).all(|paar| {
+        matches!(paar, [a, b] if a.uebersprungen == Some(0) && b.offen.saturating_sub(a.offen) <= a.gespeichert)
+    });
+    if neu.offen > 0 && neu.offen < alt.offen && werte.len() >= 3 && sek >= 600 && belegt {
         let minuten = (neu.offen as u128)
             .saturating_mul(sek)
             .div_ceil(delta.saturating_mul(60));
@@ -127,12 +143,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keine_restzeit_bei_auslassung_altstand_oder_unerklaertem_abbau() -> Result<(), String> {
+        let daten = std::env::temp_dir().join(crate::neues_token());
+        let jetzt = Zeitpunkt::aus_sekunden(4000).ok_or("Zeit")?;
+        for mitte in ["1900 95 5 2 1", "1900 95 5 2", "1900 95 4 2 0"] {
+            let pfad = ordner(&daten).join(DATEI);
+            crate::werkbank::schreibe_ganz(&pfad, &format!("{mitte}\n100 100 5 2\n"))?;
+            sichern(&daten, jetzt, Duration::ZERO, 90, 5, 3, 0);
+            let bericht = text(&daten, jetzt).ok_or("Bilanz")?;
+            assert!(
+                bericht.contains("100 → 90") && !bericht.contains("noch ca."),
+                "{bericht}"
+            );
+            assert_eq!(start(&daten, jetzt, 10), (3, false));
+        }
+        std::fs::remove_dir_all(daten).map_err(|e| e.to_string())
+    }
+
+    #[test]
     fn netto_mit_pause_leerlauf_und_zugang() -> Result<(), String> {
         let daten = std::env::temp_dir().join(crate::neues_token());
         let zeit = |s| Zeitpunkt::aus_sekunden(s).ok_or("Zeit");
         assert_eq!(start(&daten, zeit(100)?, 10), (10, false));
         for (t, offen, n) in [(100, 100, 5), (1900, 98, 4), (3700, 98, 0)] {
-            sichern(&daten, zeit(t)?, Duration::from_secs(60), offen, n, 2);
+            sichern(&daten, zeit(t)?, Duration::from_secs(60), offen, n, 2, 0);
         }
         let zuletzt = zeit(3760)?;
         let s = text(&daten, zuletzt).ok_or("Bilanz")?;
@@ -143,7 +177,7 @@ mod tests {
         assert!(s.contains("49 Std. 0 Min."));
         assert_eq!(start(&daten, zuletzt, 10), (2, true));
         assert_eq!(start(&daten, zeit(12000)?, 10), (10, false));
-        sichern(&daten, zeit(5500)?, Duration::ZERO, 103, 1, 4);
+        sichern(&daten, zeit(5500)?, Duration::ZERO, 103, 1, 4, 0);
         let s = text(&daten, zeit(5500)?).ok_or("Bilanz")?;
         assert!(s.contains("Zuwachs") && !s.contains("noch ca."));
         assert!(text(&daten, zeit(90)?).is_none());

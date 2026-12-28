@@ -4103,6 +4103,40 @@ fn pruefe_fristbeleg(j: &Journal, erwartet: bool, mit_idee: bool) {
     }
 }
 
+fn pruefe_haltethese(
+    j: &Journal,
+    isin: &Isin,
+    dienstag: Datum,
+    grund: Option<&str>,
+) -> Result<(), String> {
+    let erlaubt = grund.is_some_and(|g| g.starts_with("[Neu +150bp 3] Ausblick"));
+    if erlaubt {
+        let topf = some(j.stand().toepfe().get(&TopfId::A), "Topf A")?;
+        let kauf = some(
+            depot_sim::positionskaeufe(j.stand(), topf)
+                .into_iter()
+                .find(|k| &k.isin == isin),
+            "Kaufplan",
+        )?;
+        assert!(kauf.frist_abgelaufen(dienstag));
+        assert_eq!(kauf.folge.map(|p| (p.tag, p.tage)), Some((dienstag, 3)));
+    }
+    let belege = j.stand().begruendungen();
+    assert_eq!(belege.iter().any(|(_, wer, _)| wer == "Folgeplan"), erlaubt);
+    if let Some(grund) = grund {
+        assert!(belege.iter().any(
+            |(_, wer, text)| wer == "Haltefrist" && text.ends_with(&format!("weiter: {grund}"))
+        ));
+        assert_eq!(
+            belege.iter().any(|(_, wer, text)| wer == "Folgeprüfung"
+                && text.contains("ohne auswertbaren Folgeplan")),
+            !erlaubt
+        );
+        assert!(j.stand().offene_auftraege().next().is_none());
+    }
+    Ok(())
+}
+
 #[test]
 fn fristverkauf_nur_bei_faelligkeit_und_ohne_haltebegruendung() -> Result<(), String> {
     use depot_regelwerk::Anlass;
@@ -4110,7 +4144,20 @@ fn fristverkauf_nur_bei_faelligkeit_und_ohne_haltebegruendung() -> Result<(), St
     for (dauer, grund, erwartet, mit_idee) in [
         (1, None, true, false),
         (1, None, true, true),
+        (
+            1,
+            Some("[Neu +150bp 3] Ausblick laut Termin bestätigt | Absatz sinkt"),
+            false,
+            false,
+        ),
         (1, Some("Ausblick laut Termin bestätigt"), false, false),
+        (
+            1,
+            Some("[Neu +150bp 0] Ausblick | Absatz sinkt"),
+            false,
+            false,
+        ),
+        (1, Some("Ziel noch offen"), false, false),
         (2, None, false, false),
     ] {
         let ort = Ort::neu()?;
@@ -4183,19 +4230,192 @@ fn fristverkauf_nur_bei_faelligkeit_und_ohne_haltebegruendung() -> Result<(), St
             }
         }
         pruefe_fristbeleg(&j, erwartet, mit_idee);
+        pruefe_haltethese(&j, &isin, dienstag, grund)?;
         assert_eq!(
             maus.aufrufe,
             aufrufe_maus.saturating_add(1),
             "nur eigene Erstmeinung"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn gesperrter_schluss_wird_auch_am_folgetag_kein_zieltreffer() -> Result<(), String> {
+    let ort = Ort::neu()?;
+    let mut j = ort.oeffnen()?;
+    let isin = allianz()?;
+    let mut konto = konto(&ort, &j)?;
+    let montag = tag(16)?;
+    let (mut dachs, mut maus) = kaeufer(montag, &isin);
+    some(
+        dachs
+            .antworten
+            .get_mut(&montag)
+            .and_then(|a| a.vorschlag.as_mut()),
+        "Vorschlag",
+    )?
+    .begruendung
+    .insert(
+        isin.clone(),
+        "[Zahlen] [Ausstieg +150bp 5] Testthese".to_owned(),
+    );
+
+    // Am 18. ist der Sprung um 18 % gesperrt. Am 19. liegt derselbe
+    // Schluss als Vergleichskurs vor. Erst der 19. trifft das Ziel regulär.
+    for (heute, alt, neu_tag, kurs_alt, kurs_neu) in [
+        (16, 12, 13, 5000, 5000),
+        (17, 13, 16, 5000, 5000),
+        (18, 16, 17, 5000, 5900),
+        (19, 17, 18, 5900, 5050),
+        (20, 18, 19, 5050, 5100),
+    ] {
+        let datum = tag(heute)?;
+        let abruf = some(Zeitpunkt::frankfurt(datum, 7, 30, 0), "Abruf")?;
+        belege_sperrprobe(&mut j, &sap()?, &[(alt, 25_000), (neu_tag, 25_000)], abruf)?;
+        belege_sperrprobe(
+            &mut j,
+            &isin,
+            &[(alt, kurs_alt), (neu_tag, kurs_neu)],
+            abruf,
+        )?;
+        if heute != 16 {
+            dachs
+                .antworten
+                .insert(datum, fristantwort(datum, &isin, None, false)?);
+        }
+        vorbedingung(
+            papiertag(
+                &mut j,
+                datum,
+                &universum()?,
+                &start()?,
+                &mut dachs,
+                &mut maus,
+                &mut konto,
+            ),
+            "Papiertag",
+        )?;
+        let belege = j.stand().begruendungen();
+        if heute == 18 {
+            let sperre = format!("{}{isin} · ", depot_sim::ERSATZKURS);
+            assert!(belege.iter().any(|(t, wer, text)| *t == datum
+                && wer == depot_sim::AUSWAHL
+                && text.starts_with(&sperre)));
+        }
+        let treffer: Vec<_> = belege
+            .iter()
+            .filter(|(_, wer, _)| wer == "Kaufziel erreicht")
+            .collect();
+        assert_eq!(treffer.len(), usize::from(heute == 20));
+        if let Some((_, _, text)) = treffer.first() {
+            assert!(text.ends_with(&tag(19)?.to_string()));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn beide_zieltreffer_ueberstehen_rueckgang_und_neustart() -> Result<(), String> {
+    let ort = Ort::neu()?;
+    let mut j = ort.oeffnen()?;
+    let isin = allianz()?;
+    let mut konto = konto(&ort, &j)?;
+    let montag = tag(16)?;
+    let (mut dachs, mut maus) = kaeufer(montag, &isin);
+    some(
+        dachs
+            .antworten
+            .get_mut(&montag)
+            .and_then(|a| a.vorschlag.as_mut()),
+        "Vorschlag",
+    )?
+    .begruendung
+    .insert(
+        isin.clone(),
+        "[Zahlen] [Ausstieg +150bp 5] Testthese".to_owned(),
+    );
+
+    // Mittwochmorgen liegt der Dienstagsschluss vor. Der neue Plan darf erst
+    // den danach eintreffenden Mittwochsschluss als eigenen Treffer zählen.
+    let neu = "[Neu +100bp 3] Ausblick bestätigt | Aufträge sinken";
+    let wiederholt = "[Neu +200bp 8] Ausblick bestätigt! | Marge sinkt";
+    for (heute, alt, neu_tag, kurs_alt, kurs_neu, grund) in [
+        (16, 12, 13, 5000, 5000, None),
+        (17, 13, 16, 5000, 5000, None),
+        (18, 16, 17, 5000, 5100, Some(neu)),
+        (19, 17, 18, 5100, 5180, Some(wiederholt)),
+        (20, 18, 19, 5180, 5050, Some(wiederholt)),
+    ] {
+        let datum = tag(heute)?;
+        let abruf = some(Zeitpunkt::frankfurt(datum, 7, 30, 0), "Abruf")?;
+        belege_sperrprobe(&mut j, &sap()?, &[(alt, 25_000), (neu_tag, 25_000)], abruf)?;
+        belege_sperrprobe(
+            &mut j,
+            &isin,
+            &[(alt, kurs_alt), (neu_tag, kurs_neu)],
+            abruf,
+        )?;
+        if heute != 16 {
+            dachs
+                .antworten
+                .insert(datum, fristantwort(datum, &isin, grund, false)?);
+        }
+        vorbedingung(
+            papiertag(
+                &mut j,
+                datum,
+                &universum()?,
+                &start()?,
+                &mut dachs,
+                &mut maus,
+                &mut konto,
+            ),
+            "Papiertag",
+        )?;
+        let anzahl = j
+            .stand()
+            .begruendungen()
+            .iter()
+            .filter(|(_, wer, _)| wer == "Kaufziel erreicht")
+            .count();
         assert_eq!(
-            j.stand()
-                .begruendungen()
-                .iter()
-                .any(|(_, wer, text)| wer == "Haltefrist" && text.contains("weiter: Ausblick")),
-            grund.is_some()
+            anzahl,
+            match heute {
+                16 | 17 => 0,
+                18 => 1,
+                _ => 2,
+            }
         );
     }
+
+    drop(j);
+    let j = ort.oeffnen()?;
+    let topf = some(j.stand().toepfe().get(&TopfId::A), "Topf A")?;
+    let kauf = some(
+        depot_sim::positionskaeufe(j.stand(), topf)
+            .into_iter()
+            .find(|k| k.isin == isin),
+        "Kauf",
+    )?;
+    assert_eq!(kauf.erster_treffer, Some(tag(17)?));
+    assert!(!kauf.frist_abgelaufen(tag(20)?));
+    assert!(kauf.frist_abgelaufen(tag(23)?));
+    let plan = some(kauf.folge, "Folgeplan")?;
+    assert_eq!(
+        (plan.tag, plan.tage, plan.erster_treffer),
+        (tag(18)?, 3, Some(tag(18)?))
+    );
+    assert_eq!(plan.grund, neu);
+    assert_eq!(
+        j.stand()
+            .begruendungen()
+            .iter()
+            .filter(|(_, wer, _)| wer == "Folgeplan")
+            .count(),
+        1
+    );
+    assert!(j.stand().offene_auftraege().next().is_none());
     Ok(())
 }
 

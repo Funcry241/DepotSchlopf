@@ -4,6 +4,8 @@ mod bar;
 mod depot;
 mod folge;
 mod frist;
+mod ideen;
+mod nutzen;
 mod probe;
 use super::{
     BTreeMap, BTreeSet, Boerse, Cent, Datum, Herkunft, Isin, Markt, Phase, Preis, Rundung, Stand,
@@ -55,6 +57,7 @@ fn tabelle(fenster: &Fenster<'_, '_>, auswahl: &Auswahl, werte: &Ergebnisse, tex
         };
         let etf = werte
             .get("EUNL")
+            .filter(|etf| etf.anzahl > 0)
             .and_then(|reihe| ergebnis.netto.checked_sub(reihe.netto));
         let quote = if *name == "EUNL" {
             Some(0)
@@ -125,7 +128,7 @@ fn abrechnen(fenster: &Fenster<'_, '_>, auswahl: &Auswahl) -> Ergebnisse {
 }
 
 fn phasentext(phasen: &Phasen, text: &mut String) {
-    text.push_str("\n### P8 · EUNL-Marktphase vor der Entscheidung\n\nMittlerer Vorsprung gegen EUNL in Cent. Überlappende Fenster, keine unabhängigen Versuche. Fehlende Stressdaten werden nicht als Entwarnung gewertet.\n\n");
+    text.push_str("\n### P8 · EUNL-Marktphase vor der Entscheidung\n\nMittlerer Vorsprung gegen EUNL in Cent bei ausgeführtem ETF-Modellkauf. Überlappende Fenster, keine unabhängigen Versuche. Fehlende Stressdaten werden nicht als Entwarnung gewertet.\n\n");
     if phasen.is_empty() {
         text.push_str("Noch kein vollständiges Vergleichspaar.\n");
     }
@@ -187,6 +190,7 @@ fn tage(
     text: &mut String,
 ) {
     let mut phasen = Phasen::new();
+    let mut nutzen = nutzen::Bilanz::default();
     let mut probe = probe::Probe::default();
     let wechsel = crate::papiervergleich::auftragswechsel(stand);
     let verlauf = marktphase::Verlauf::neu(stand, marktstand.jetzt);
@@ -260,11 +264,12 @@ fn tage(
                 probe.merke(ende, Some(&werte));
             }
             if anzeigen {
+                nutzen.merke(stand, &lauf, urteile_map, euro, &werte);
                 tabelle(&fenster, &auswahl, &werte, text);
                 if euro == 1000 {
                     bar::bericht(stand, &fenster, &auswahl, text);
                 }
-                if let Some(reihe) = werte.get("EUNL") {
+                if let Some(reihe) = werte.get("EUNL").filter(|etf| etf.anzahl > 0) {
                     for (&name, ergebnis) in &werte {
                         if name != "EUNL" {
                             phasen
@@ -280,6 +285,7 @@ fn tage(
     if tage == 0 {
         text.push_str("\nKein abgeschlossener Xetra-Beratungslauf im Zeitraum.\n");
     }
+    nutzen.bericht(text);
     phasentext(&phasen, text);
     probe.bericht(text);
 }
@@ -293,12 +299,27 @@ pub fn bericht(
     neuro: Rangprobe,
     lesen: impl Fn(&qwen::Fall) -> Option<(Zeitpunkt, bool)>,
 ) -> String {
+    bericht_mit_sortierung(stand, BTreeMap::new(), von, bis, jetzt, neuro, lesen)
+}
+
+/// Sortierung je eindeutig belegter Erstfrage. Fehlende Zuordnungen bleiben offen.
+pub fn bericht_mit_sortierung(
+    stand: &Stand,
+    sortierung: BTreeMap<usize, bool>,
+    von: Datum,
+    bis: Datum,
+    jetzt: Zeitpunkt,
+    neuro: Rangprobe,
+    lesen: impl Fn(&qwen::Fall) -> Option<(Zeitpunkt, bool)>,
+) -> String {
     let mut text = String::from("\n## Profitabilität P1 bis P10 · reine Papierforschung\n");
     let marktstand = markt(stand, bis, jetzt);
     frist::bericht(stand, &marktstand, von, bis, &mut text);
+    ideen::bericht(stand, &marktstand, von, bis, &mut text);
     text.push_str("\n### P4, P7, P2 · Kapital, Warten und Einstieg\n\nJe Tag ein eigenständiges Modell, keine Addition über Tage. Erster abgeschlossener Lauf. Zehn Xetra-Aktien, feste Plätze mit ganzen Stücken und Restgeld. Kauf am Folgeschluss, Verzögerungen mit gleichem Endtermin. Limit verfehlt bedeutet Barhaltung. Die Quotenreferenz verwendet EUNL mit ähnlichem Einsatz ab dem ersten Einstiegstermin.\n\n### P1, P5, P6, P9 · Auswahl und Kosten\n\nErstmeinungen und gemeinsame Ziele im selben Profil. Festes Halten über 20 Handelstage. Stärke und Gegenbewegung wählen drei Titel nach 20 Tagen. Meldungen filtern die drei stärksten Titel nach bestätigtem Firmenbezug. Dienstkosten für Gemini, lokaler Strom, Steuern und Dividenden sind nicht enthalten. Modellspread im Preis. KI-Kosten nur für gebuchte Beratung im Lauf. Fehlende Varianten sind offen. Keine Renditeprognose.\n");
     let mut urteile_map = urteile(&marktstand, stand, lesen);
     urteile_map.neuro = neuro;
+    urteile_map.sortierung = sortierung;
     text.push_str("Neuro2026 ist rein rückblickend. Vergleich der ersten drei Belege mit Wertbezug je Rangliste bei gleicher Auswahl. Kein zeitgerechtes Signal.\n");
     if let Ok(etf) = Isin::neu(depot_kern::messlatte::ibkr::LANGFRIST.etf_isin) {
         tage(stand, &marktstand, von, bis, &etf, &urteile_map, &mut text);

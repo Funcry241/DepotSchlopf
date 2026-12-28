@@ -16,10 +16,6 @@ fn melden(d: &Dienst, text: &str) {
     );
 }
 
-fn bereit(s: &Lernstand) -> bool {
-    s.mit_bezug > 0 && s.ohne_bezug > 0 && s.prueffaelle > 0
-}
-
 #[derive(Default)]
 pub(super) struct Plan {
     letzter: Option<Instant>,
@@ -47,14 +43,7 @@ fn faellig(letzter: Option<Instant>) -> bool {
 }
 
 fn nach_vergleich(d: &Dienst, daten: &Path, jetzt: Zeitpunkt, letzter: &mut Option<Instant>) {
-    if !cfg!(windows) {
-        return;
-    }
-    if crate::waechter::neuro::bindung().is_none() {
-        melden(
-            d,
-            "P7 noch nicht gebunden. Fortschritt und Fehler in daten/start.log.",
-        );
+    if !cfg!(windows) || crate::waechter::neuro::bindung().is_none() {
         return;
     }
     if !faellig(*letzter) || !frei(d, daten) {
@@ -70,11 +59,8 @@ fn nach_vergleich(d: &Dienst, daten: &Path, jetzt: Zeitpunkt, letzter: &mut Opti
         );
         return;
     };
-    if !bereit(&s) {
-        melden(
-            d,
-            "Modellprogramm gebunden. Wartet auf beide Trainingsklassen und spätere Prüffälle.",
-        );
+    if let Some(grund) = s.fehlt() {
+        melden(d, grund);
         return;
     }
     let start = Instant::now();
@@ -198,11 +184,18 @@ mod tests {
             prueffaelle: 1,
             pruefurteile: 0,
         };
-        assert!(!bereit(&s));
+        assert!(s.fehlt().is_some_and(|x| x.contains("mit Belegbezug")));
         s.mit_bezug = 1;
-        assert!(bereit(&s));
+        assert!(s.fehlt().is_none());
+        s.ohne_bezug = 0;
+        assert!(s.fehlt().is_some_and(|x| x.contains("ohne Belegbezug")));
+        s.ohne_bezug = 1;
         s.prueffaelle = 0;
-        assert!(!bereit(&s));
+        assert!(s.fehlt().is_some_and(|x| x.contains("Handelstagen")));
+        s.prueffaelle = 5888;
+        assert!(s.fehlt().is_none());
+        s.prueffaelle = 5889;
+        assert!(s.fehlt().is_some_and(|x| x.contains("P7")));
         Ok(())
     }
     #[test]

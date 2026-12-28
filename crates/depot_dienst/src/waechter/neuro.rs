@@ -2,13 +2,13 @@
 //! Bau und Gruppentest im Hintergrund, CPU-Abnahme vor dem nächsten gesicherten Start.
 mod gruppentest;
 mod nachweis;
+mod paket;
 use super::baufrist::Baufrist;
-use super::start::melde;
 use depot_kern::abdruck::sha256_hex;
 use nachweis::Stand;
 use std::{
     fs,
-    io::{self, Write as _},
+    io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
 };
 
@@ -17,6 +17,28 @@ const SHA: &str = "a8410b24197c8c19d110f7e56b77db6468f912b3b7e8b9538559433b213cc
 const EXE: &str = "depot-neuro-worker.exe";
 
 static SITZUNG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+// Nur feste Meldungen der laufenden Sitzung, keine Pfade oder Prozessausgaben.
+static PHASE: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+pub(super) fn melde(wurzel: &Path, text: &'static str) {
+    *PHASE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(text);
+    super::start::melde(wurzel, text);
+}
+
+pub(crate) fn hinweis() -> Option<&'static str> {
+    if !cfg!(windows) || bindung().is_some() {
+        return None;
+    }
+    Some(
+        PHASE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or("P7 noch nicht vorbereitet. Gesicherten Dienststart prüfen."),
+    )
+}
 
 pub(crate) fn bindung() -> Option<&'static str> {
     option_env!("DEPOT_NEURO_WORKER_SHA256").or_else(|| SITZUNG.get().map(String::as_str))
@@ -60,24 +82,20 @@ pub(crate) fn programm(sha: &str) -> Option<PathBuf> {
     pfad.is_file().then_some(pfad)
 }
 
-fn archiv(root: &Path) -> Option<PathBuf> {
-    let pfad = root.join(PAKET);
-    if pfad.exists() {
-        return Some(pfad);
-    }
-    std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .map(|p| p.join("Downloads").join(PAKET))
-        .filter(|p| p.is_file())
-}
-
 fn lesen(p: &Path, max: u64) -> io::Result<Vec<u8>> {
     let m = fs::symlink_metadata(p)?;
     if !m.is_file() || m.len() > max {
         return Err(io::Error::other("Keine passende Datei"));
     }
-    fs::read(p)
+    let mut bytes = Vec::new();
+    fs::File::open(p)?
+        .take(max.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if u64::try_from(bytes.len()).is_ok_and(|n| n <= max) {
+        Ok(bytes)
+    } else {
+        Err(io::Error::other("Datei zu groß"))
+    }
 }
 
 fn pruefe_paket(bytes: &[u8]) -> io::Result<()> {
@@ -114,19 +132,28 @@ fn installieren(
     frist: &mut Baufrist,
 ) -> io::Result<()> {
     pruefe_paket(bytes)?;
-    fs::write(temp.join("P7.zip"), bytes)?;
+    fs::write(temp.join("P7.zip"), bytes).inspect_err(|_| {
+        melde(wurzel, "P7: Paket nicht im Bauordner speicherbar.");
+    })?;
     let system = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .ok_or_else(|| io::Error::other("Windows-Ordner fehlt"))?;
+        .ok_or_else(|| {
+            melde(wurzel, "P7: Windows-Ordner fehlt.");
+            io::Error::other("Windows-Ordner fehlt")
+        })?;
     let tar = system.join("System32/tar.exe");
-    if !frist
-        .ausfuehren(|| {
-            crate::programmstand::programmbefehl(&tar, temp, &["-xf", "P7.zip"]).spawn()
-        })?
-        .success()
+    let entpackt = frist.ausfuehren(|| {
+        crate::programmstand::programmbefehl(&tar, temp, &["-xf", "P7.zip"]).spawn()
+    });
+    if !entpackt
+        .as_ref()
+        .is_ok_and(std::process::ExitStatus::success)
     {
-        return Err(io::Error::other("Entpacken fehlgeschlagen"));
+        melde(wurzel, "P7: Entpacken mit Windows-tar fehlgeschlagen.");
+        return Err(entpackt
+            .err()
+            .unwrap_or_else(|| io::Error::other("Entpacken fehlgeschlagen")));
     }
     let quelle = temp.join("Neuro2026-P7");
     gruppentest::vorbereiten(&quelle).inspect_err(|_| {
@@ -134,11 +161,20 @@ fn installieren(
     })?;
     super::worker_bauen(&quelle, wurzel, frist)?;
     let exe = quelle.join("target/release").join(EXE);
-    let inhalt = lesen(&exe, 64 * 1024 * 1024)?;
+    let inhalt = lesen(&exe, 64 * 1024 * 1024).inspect_err(|_| {
+        melde(wurzel, "P7: Gebautes Modellprogramm nicht lesbar.");
+    })?;
     frist.pruefen()?;
-    let sha = bereitstellen(root, &inhalt)?;
+    let sha = bereitstellen(root, &inhalt).inspect_err(|_| {
+        melde(wurzel, "P7: Modellprogramm nicht sicher ablegbar.");
+    })?;
     frist.pruefen()?;
-    nachweis::speichern(&sha, None)?;
+    nachweis::speichern(&sha, None).inspect_err(|_| {
+        melde(
+            wurzel,
+            "P7: Windows-Prüfnachweis konnte nicht gespeichert werden.",
+        );
+    })?;
     melde(
         wurzel,
         "P7 gebaut und Gruppentest bestanden. CPU-Abnahme beim nächsten gesicherten Start.",
@@ -151,13 +187,21 @@ pub(super) fn cpu_vor_start(wurzel: &Path) -> io::Result<()> {
         return Ok(());
     }
     let Some(root) = basis() else { return Ok(()) };
-    let Some(zip) = archiv(&root) else {
+    if super::baufrist::gesperrt(&root) || paket::laden(wurzel, &root)?.is_none() {
         return Ok(());
-    };
-    pruefe_paket(&lesen(&zip, 1024 * 1024)?)?;
+    }
     let Stand::CpuOffen(sha) = nachweis::stand(&root)? else {
         return Ok(());
     };
+    // Ein belegter Dienstport ist kein gescheiterter CPU-Test. Erst der
+    // gestartete Prüfversuch benötigt die dauerhafte Wiederanlaufsperre.
+    if std::net::TcpListener::bind((::std::net::Ipv4Addr::LOCALHOST, crate::http::PORT)).is_err() {
+        melde(
+            wurzel,
+            "P7: CPU-Abnahme wartet auf einen freien Dienstport.",
+        );
+        return Ok(());
+    }
     nachweis::probe_beginnen(&sha)?;
     melde(
         wurzel,
@@ -220,7 +264,7 @@ fn cpu_bericht(
     frist: &mut Baufrist,
     start: impl FnOnce(fs::File) -> io::Result<std::process::Child>,
 ) -> io::Result<Vec<u8>> {
-    use std::io::{Read as _, Seek as _};
+    use std::io::Seek as _;
     let status = frist.ausfuehren(|| start(datei.try_clone()?))?;
     if !status.success() {
         return Err(io::Error::other("CPU-Prüfung fehlgeschlagen"));
@@ -261,16 +305,24 @@ pub(super) fn vorbereiten(wurzel: &Path) -> io::Result<Option<String>> {
     if crate::neuroschlopf::einstellung(&wurzel.join("daten")) != Ok(true) {
         return Ok(None);
     }
-    let Some(root) = basis() else { return Ok(None) };
-    let Some(zip) = archiv(&root) else {
+    let Some(root) = basis() else {
+        melde(wurzel, "P7: Privater Windows-Modellordner nicht verfügbar.");
+        return Ok(None);
+    };
+    if super::baufrist::gesperrt(&root) {
+        melde(
+            wurzel,
+            "P7: Ende eines früheren Baus unklar. Siehe p7-abbruch-offen.txt im Neuro2026-Ordner.",
+        );
+        return Ok(None);
+    }
+    let Some(bytes) = paket::laden(wurzel, &root)? else {
         return Ok(None);
     };
     melde(wurzel, "P7: Prüfe Paket und lokalen Nachweis.");
-    let bytes = lesen(&zip, 1024 * 1024)?;
-    pruefe_paket(&bytes).inspect_err(|_| {
-        melde(wurzel, "P7: Paketabdruck weicht ab. Modellbau gesperrt.");
-    })?;
-    match nachweis::stand(&root)? {
+    match nachweis::stand(&root).inspect_err(|_| {
+        melde(wurzel, "P7: Lokaler Windows-Prüfnachweis nicht lesbar.");
+    })? {
         Stand::Geprueft(sha) => {
             melde(wurzel, "P7: Geprüftes Programm wiederverwendet.");
             return Ok(Some(sha));
@@ -285,22 +337,16 @@ pub(super) fn vorbereiten(wurzel: &Path) -> io::Result<Option<String>> {
         Stand::CpuOffen(_) => {
             melde(
                 wurzel,
-                "P7 bleibt bis zur erfolgreichen CPU-Abnahme gesperrt.",
+                "P7: CPU-Abnahme beim nächsten gesicherten Neustart ausstehend.",
             );
             return Ok(None);
         }
         Stand::Neu => {}
     }
-    if super::baufrist::gesperrt(&root) {
-        melde(
-            wurzel,
-            "P7: Ende eines früheren Baus unklar. Siehe p7-abbruch-offen.txt im Neuro2026-Ordner.",
-        );
-        return Ok(None);
-    }
-    fs::create_dir_all(&root)?;
     let temp = root.join(crate::neues_token().chars().take(20).collect::<String>());
-    fs::create_dir(&temp)?;
+    fs::create_dir(&temp).inspect_err(|_| {
+        melde(wurzel, "P7: Temporärer Bauordner nicht verfügbar.");
+    })?;
     let mut frist = Baufrist::neu();
     let ergebnis = installieren(wurzel, &root, &temp, &bytes, &mut frist);
     if ergebnis
@@ -324,7 +370,7 @@ pub(super) fn vorbereiten(wurzel: &Path) -> io::Result<Option<String>> {
             "P7: Ende des Prozessbaums nicht bestätigt. Bauordner bleibt erhalten.",
         );
     } else if fs::remove_dir_all(&temp).is_err() {
-        melde(wurzel, "P7: Temporärer Bauordner blieb erhalten.");
+        super::start::melde(wurzel, "P7: Temporärer Bauordner blieb erhalten.");
     }
     ergebnis.map(|()| None)
 }

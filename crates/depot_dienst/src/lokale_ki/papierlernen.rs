@@ -1,4 +1,6 @@
 //! Ein lokaler Prüfschritt im laufenden Modellfenster, kein eigener Modellstart.
+mod vergleich;
+
 use super::{auftrag::Auftrag, maskiere, ollama, speicher};
 use crate::werkbank::schreibe_ganz;
 use depot_journal::Stand;
@@ -105,7 +107,7 @@ pub(super) fn fragen(a: &Auftrag, f: &Frage, start: Instant) -> Option<()> {
         return None;
     }
     let eingabe = format!(
-        r#"{{"digest":{},"kern":{},"lage":{}}}"#,
+        r#"{{"digest":{},"kern":{},"lage":{},"papierprobe":true}}"#,
         zitiere(id),
         zitiere(f.kern),
         zitiere(&f.lage)
@@ -117,7 +119,7 @@ pub(super) fn fragen(a: &Auftrag, f: &Frage, start: Instant) -> Option<()> {
     }
     let code = antwort(f.kern, j.feld("antwort")?.text()?)?;
     let zeit = crate::jetzt()?;
-    if zeit < a.zeit {
+    if zeit < a.zeit || rest()?.is_zero() || a.abbruch.load(Ordering::Acquire) {
         return None;
     }
     let inhalt = format!("{zeit} {id} {code}");
@@ -148,11 +150,7 @@ impl Probe {
             .entry(f.tag)
             .or_default()
             .push(wert);
-        if f.art != "Kaufidee"
-            || !f.quelle.starts_with("Abstimmung ")
-            || f.schluss.is_none_or(|ab| u.zeit >= ab)
-            || u.zeit.frankfurt_tag().is_none_or(|d| d < f.tag)
-        {
+        if !vergleich::gemeinsam(f) || !vergleich::vorab(f, u) {
             return;
         }
         self.wechsel |= self.modell.get_or_insert_with(|| u.modell.clone()) != &u.modell;
@@ -164,6 +162,11 @@ impl Probe {
         self.tage.entry(f.tag).or_default().push(delta);
     }
     fn bericht(&self, text: &mut String) {
+        if !self.muster.is_empty() {
+            text.push_str(
+                "Erkundung einschließlich später Urteile und Rückblicke, getrennt von Q7.\n",
+            );
+        }
         for (name, gruppe) in &self.muster {
             let werte: Vec<_> = gruppe.values().filter_map(|v| tagesmittel(v)).collect();
             let grenzen = qwen::intervall(&werte)
@@ -225,7 +228,7 @@ impl Probe {
 
 pub(crate) fn widerspruch(daten: &Path, f: &Fall) -> Option<(Zeitpunkt, bool)> {
     let u = Frage::neu(f, None).lesen(daten)?;
-    Some((u.zeit, u.code == "widerspruch"))
+    vergleich::vorab(f, &u).then_some((u.zeit, u.code == "widerspruch"))
 }
 
 pub(super) fn plan(daten: &Path, s: &Stand, jetzt: Zeitpunkt) -> Option<Frage> {
@@ -240,8 +243,9 @@ pub(super) fn plan(daten: &Path, s: &Stand, jetzt: Zeitpunkt) -> Option<Frage> {
     }
     let von = faelle.last()?.tag;
     let mut probe = Probe::default();
+    let mut bilanz = vergleich::Vergleich::default();
     let mut zeilen = String::new();
-    let mut naechste = None;
+    let mut auswahl = BTreeMap::new();
     let mut anzahl = 0usize;
     let mut offen = 0usize;
     for f in &faelle {
@@ -253,7 +257,9 @@ pub(super) fn plan(daten: &Path, s: &Stand, jetzt: Zeitpunkt) -> Option<Frage> {
         if !f.blind.is_empty() {
             let _ = write!(zeilen, " · {}", f.blind);
             let blind = Frage::neu(f, None);
-            let arbeit = if let Some(u) = blind.lesen(daten).filter(|u| u.zeit <= jetzt) {
+            let urteil = blind.lesen(daten).filter(|u| u.zeit <= jetzt);
+            bilanz.erfasse(f, urteil.as_ref());
+            let arbeit = if let Some(u) = urteil {
                 anzahl = anzahl.saturating_add(1);
                 probe.erfasse(f, &u);
                 let _ = write!(zeilen, " · blind {} am {}", u.code, u.zeit);
@@ -275,26 +281,31 @@ pub(super) fn plan(daten: &Path, s: &Stand, jetzt: Zeitpunkt) -> Option<Frage> {
                         }
                         None
                     } else {
-                        Some((2, nach))
+                        Some((3, nach))
                     }
                 })
             } else {
                 let prioritaet = match (
                     f.schluss.is_some_and(|ab| ab > jetzt),
-                    f.quelle.starts_with("Abstimmung "),
+                    vergleich::gemeinsam(f),
                 ) {
                     (true, true) => 0,
-                    (true, false) => 1,
-                    _ => 3,
+                    (true, false) if f.kauf.is_some() => 1,
+                    (true, false) => 2,
+                    _ => 4,
                 };
                 Some((prioritaet, blind))
             };
             if let Some((rang, frage)) = arbeit {
                 offen = offen.saturating_add(1);
-                if naechste.as_ref().is_none_or(|(r, _)| rang < *r)
+                // Pro Herkunft nur die beste offene Frage vormerken. Die Abdeckung
+                // beider Seiten steht erst nach dem letzten Journalfall fest.
+                let wer = f.kauf.as_ref().map(|k| k.herkunft);
+                let rang = (rang, f.schluss, f.id.as_str());
+                if auswahl.get(&wer).is_none_or(|(r, _)| rang < *r)
                     && !frage.pfad(daten).try_exists().unwrap_or(true)
                 {
-                    naechste = Some((rang, frage));
+                    auswahl.insert(wer, (rang, frage));
                 }
             }
         }
@@ -305,12 +316,16 @@ pub(super) fn plan(daten: &Path, s: &Stand, jetzt: Zeitpunkt) -> Option<Frage> {
         faelle.len(),
         qwen::kosten(s, bis)
     );
+    bilanz.bericht(&mut text);
     probe.bericht(&mut text);
     text.push_str("Modellwerte nach Gebühren und Spread. Kaufvarianten ab erstem erreichbarem Schluss bis Tag 20. Ohne Kaufziel nur feste Xetra-Vergleichswerte, keine Aussage über verfügbares Kapital.\n");
     text.push_str(&entscheidungen::bericht(s, von, bis));
     text.push_str(&zeilen);
     schreibe_ganz(&pfad, &text).ok()?;
-    naechste.map(|(_, f)| f)
+    auswahl
+        .into_iter()
+        .min_by_key(|(wer, (rang, _))| bilanz.rang(*wer, *rang))
+        .map(|(_, (_, frage))| frage)
 }
 
 pub(super) fn anzeigen(daten: &Path, html: &mut String) {
@@ -340,6 +355,12 @@ mod tests {
                 vergleich: "Verlust".into(),
                 schluss: Zeitpunkt::frankfurt(tag, 17, 30, 0),
                 vorteil: Some(-123),
+                kauf: Some(qwen::Kaufprobe {
+                    herkunft: qwen::Herkunft::Abstimmung,
+                    bereit_ab: Some(zeit),
+                    nach_5: None,
+                    nach_60: None,
+                }),
             },
             Urteil {
                 zeit,
@@ -354,6 +375,7 @@ mod tests {
         let blind = Frage::neu(&f, None);
         let nach = Frage::neu(&f, Some(&u));
         f.vergleich = "Gewinn".into();
+        f.kauf.as_mut().ok_or("Kaufdaten")?.nach_5 = Some((220, -60));
         assert_eq!(blind.lage, "These");
         assert_eq!(blind.id, Frage::neu(&f, None).id);
         assert_ne!(nach.id, Frage::neu(&f, Some(&u)).id);
@@ -406,6 +428,96 @@ mod tests {
         assert!(!text.contains("Hinweis für die Papierberatung"));
         Ok(())
     }
+
+    #[test]
+    fn frist_und_herkunft_werden_unabhaengig_vom_text_geprueft() -> Result<(), String> {
+        let (mut f, mut u) = fall()?;
+        let mut bilanz = vergleich::Vergleich::default();
+        let mut probe = Probe::default();
+        let ab = u.zeit;
+        u.zeit = Zeitpunkt::frankfurt(f.tag, 7, 59, 59).ok_or("Zeit")?;
+        probe.erfasse(&f, &u);
+        assert!(probe.tage.is_empty());
+        f.kauf.as_mut().ok_or("Kauf")?.herkunft =
+            qwen::Herkunft::Erstmeinung(depot_kern::TopfId::B);
+        bilanz.erfasse(&f, None);
+        bilanz.erfasse(&f, Some(&u));
+        u.zeit = f.schluss.ok_or("Schluss")?;
+        bilanz.erfasse(&f, Some(&u));
+        u.zeit = ab;
+        probe.erfasse(&f, &u);
+        assert!(probe.tage.is_empty());
+        f.vorteil = None;
+        bilanz.erfasse(&f, Some(&u));
+        let mut text = String::new();
+        bilanz.bericht(&mut text);
+        assert!(text.contains(
+            "Maus · 1 rechtzeitig · 1 verspätet · 1 ohne gültige Antwort · 1 zeitlich unklar"
+        ));
+        assert!(text.contains("auswertbare Paare 0 · Tage 0 · ohne Prüfung offen"));
+        assert!(!text.contains("Dachs"));
+        Ok(())
+    }
+
+    #[test]
+    fn gleiche_frist_bevorzugt_die_seltener_gepruefte_erstmeinung() -> Result<(), String> {
+        use depot_kern::TopfId;
+        let (mut f, mut u) = fall()?;
+        for (a, b) in [(TopfId::A, TopfId::B), (TopfId::B, TopfId::A)] {
+            let mut bilanz = vergleich::Vergleich::default();
+            let wer = qwen::Herkunft::Erstmeinung(a);
+            let andere = qwen::Herkunft::Erstmeinung(b);
+            f.kauf.as_mut().ok_or("Kauf")?.herkunft = wer;
+            let vorher = bilanz.rang(Some(wer), (1, f.schluss, "a"));
+            let ab = u.zeit;
+            u.zeit = f.schluss.ok_or("Schluss")?;
+            bilanz.erfasse(&f, Some(&u));
+            assert_eq!(vorher, bilanz.rang(Some(wer), (1, f.schluss, "a")));
+            u.zeit = ab;
+            bilanz.erfasse(&f, Some(&u));
+            let naechste = bilanz.rang(Some(andere), (1, f.schluss, "z"));
+            assert!(naechste < bilanz.rang(Some(wer), (1, f.schluss, "a")));
+            assert!(bilanz.rang(Some(qwen::Herkunft::Abstimmung), (0, f.schluss, "z")) < naechste);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn tagesgewicht_statt_fallgewicht_und_abweichung_zu_eunl() -> Result<(), String> {
+        let (mut f, mut u) = fall()?;
+        let mut bilanz = vergleich::Vergleich::default();
+        let kauf = f.kauf.as_mut().ok_or("Kauf")?;
+        kauf.herkunft = qwen::Herkunft::Erstmeinung(depot_kern::TopfId::A);
+        kauf.nach_5 = Some((80, 20));
+        kauf.nach_60 = Some((-70, -100));
+        f.vorteil = Some(-200);
+        bilanz.erfasse(&f, Some(&u));
+        f.kauf.as_mut().ok_or("Kauf")?.nach_5 = None;
+        f.vorteil = Some(120);
+        bilanz.erfasse(&f, Some(&u));
+        f.tag = f.tag.plus_tage(1).ok_or("Folgetag")?;
+        u.zeit = Zeitpunkt::frankfurt(f.tag, 8, 0, 0).ok_or("Zeit")?;
+        f.schluss = Zeitpunkt::frankfurt(f.tag, 17, 30, 0);
+        f.kauf.as_mut().ok_or("Kauf")?.bereit_ab = Some(u.zeit);
+        f.vorteil = Some(80);
+        u.code = "konsistent".into();
+        bilanz.erfasse(&f, Some(&u));
+        u.modell = "b".repeat(64);
+        bilanz.erfasse(&f, Some(&u));
+        let mut text = String::new();
+        bilanz.bericht(&mut text);
+        assert!(text.contains("auswertbare Paare 3 · Tage 2 · ohne Prüfung +20 bp · bei Widerspruch bar +40 bp · Differenz +20 bp"));
+        assert!(text.contains("Verluste vermieden 1 · Gewinne verpasst 1"));
+        assert!(text.contains(
+            "Dachs · 5 T · Fälle 1 · Tage 1 · Prognose +60 bp · Annahme Gleichstand +20 bp"
+        ));
+        assert!(text.contains(
+            "Dachs · 60 T · Fälle 4 · Tage 2 · Prognose +30 bp · Annahme Gleichstand +100 bp"
+        ));
+        assert_eq!(text.matches("Dachs · Modell").count(), 2);
+        Ok(())
+    }
+
     #[test]
     fn speicher_bindet_antwort_an_frage_und_zeit() -> Result<(), String> {
         let (f, u) = fall()?;
@@ -415,8 +527,102 @@ mod tests {
         let hash = sha256_hex(format!("{}|{inhalt}", frage.id).as_bytes());
         schreibe_ganz(&frage.pfad(&ort), &format!("{inhalt}|{hash}"))?;
         assert_eq!(frage.lesen(&ort).map(|x| x.zeit), Some(u.zeit));
+        assert_eq!(widerspruch(&ort, &f), Some((u.zeit, true)));
+        let mut verspaetet = f;
+        verspaetet.schluss = Some(u.zeit);
+        assert!(widerspruch(&ort, &verspaetet).is_none());
         schreibe_ganz(&frage.pfad(&ort), &format!("{inhalt}e|{hash}"))?;
         assert!(frage.lesen(&ort).is_none());
         std::fs::remove_dir_all(ort).map_err(|e| e.to_string())
+    }
+    #[test]
+    fn journal_bewertet_erstprognose_ohne_spaetere_kurse_preiszugeben() -> Result<(), String> {
+        use depot_journal::{Journal, KursBeleg, aufloesung::zieltag};
+        use depot_kern::{Boerse, Cent, Herkunft, Isin, Kurs};
+        use std::fs;
+
+        let ort = std::env::temp_dir().join(crate::neues_token());
+        fs::create_dir(&ort).map_err(|e| e.to_string())?;
+        let pfad = ort.join("journal.txt");
+        let fehler = |e| format!("{e:?}");
+        Journal::einrichten(&pfad).map_err(fehler)?;
+        let mut j = Journal::oeffnen(&pfad).map_err(fehler)?;
+        let tag = Datum::neu(2026, 10, 19).ok_or("Tag")?;
+        let zeit = Zeitpunkt::frankfurt(tag, 8, 0, 0).ok_or("Zeit")?;
+        let isin = Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;
+        let etf = Isin::neu(depot_kern::messlatte::ibkr::LANGFRIST.etf_isin)
+            .map_err(|e| format!("{e:?}"))?;
+        j.belege_wissensstichtag(tag, zeit).map_err(fehler)?;
+        j.begruende(tag, "Schattenberatung", "v1 Beginn 1 0")
+            .map_err(fehler)?;
+        for topf in ["A", "B"] {
+            j.begruende(tag, "Schattenphase", &format!("v1 1 {topf} Erstmeinung"))
+                .map_err(fehler)?;
+            j.begruende(
+                tag,
+                "Schattenkandidat",
+                &format!(
+                    "v2 1 {topf} Erstmeinung {isin} 3500 6 10100 - - - {}",
+                    zeit.sekunden()
+                ),
+            )
+            .map_err(fehler)?;
+        }
+        // Ein falscher Zeitstempel vom Sonntag darf selbst dann nicht zählen,
+        // wenn der erste erreichbare Schluss derselbe Montag ist.
+        let sonntag =
+            Zeitpunkt::frankfurt(tag.plus_tage(-1).ok_or("Vortag")?, 19, 0, 0).ok_or("Zeit")?;
+        j.begruende(
+            tag,
+            "Schattenkandidat",
+            &format!(
+                "v2 1 A Erstmeinung {isin} 3500 6 10100 - - - {}",
+                sonntag.sekunden()
+            ),
+        )
+        .map_err(fehler)?;
+        let these =
+            r#"{"netto_eunl_5_bp":80,"netto_eunl_60_bp":-10,"ausloeser":"A","widerlegung":"B"}"#;
+        j.begruende(tag, "Schattenkaufthese", &format!("v1 1 A {isin} {these}"))
+            .map_err(fehler)?;
+        j.begruende(tag, "Schattenkaufthesen gefragt", "v1 1 A")
+            .map_err(fehler)?;
+        j.begruende(tag, "Schattenberatung", "v1 Ende 1 0")
+            .map_err(fehler)?;
+        assert_eq!(
+            qwen::faelle(j.stand(), zeit)
+                .iter()
+                .filter(|f| f.kauf.is_some())
+                .count(),
+            2
+        );
+        let erste = plan(&ort, j.stand(), zeit).ok_or("Blindfrage")?;
+        assert!(!erste.lage.contains("Maus") && !erste.lage.contains("Dachs"));
+        let inhalt = format!("{} {} widerspruch", zeit, "a".repeat(64));
+        let hash = sha256_hex(format!("{}|{inhalt}", erste.id).as_bytes());
+        schreibe_ganz(&erste.pfad(&ort), &format!("{inhalt}|{hash}"))?;
+        let mut jetzt = zeit;
+        for d in [0, 5, 20] {
+            let datum = zieltag(&isin, tag, d).ok_or("Datum")?;
+            jetzt = Boerse::Xetra.schluss(datum).ok_or("Schluss")?;
+            for id in [&isin, &etf] {
+                let kurs = Kurs::neu(Cent(10_000), "EUR", datum, jetzt, Herkunft::Quelle)
+                    .map_err(|e| format!("{e:?}"))?;
+                let beleg = KursBeleg::neu("test", jetzt, b"Kurs", id.clone(), kurs)?;
+                j.belege_kurs(&beleg).map_err(fehler)?;
+            }
+        }
+        let _ = plan(&ort, j.stand(), jetzt);
+        let mut text = String::new();
+        anzeigen(&ort, &mut text);
+        assert!(text.contains("Dachs · 5 T · Fälle 1 · Tage 1"), "{text}");
+        assert!(!text.contains("Maus · 5 T") && !text.contains("Dachs · 60 T"));
+        assert!(
+            text.contains("Verluste vermieden 1 · Gewinne verpasst 0"),
+            "{text}"
+        );
+        assert!(j.stand().auftraege().is_empty() && j.stand().ki().buchungen().is_empty());
+        drop(j);
+        fs::remove_dir_all(ort).map_err(|e| e.to_string())
     }
 }

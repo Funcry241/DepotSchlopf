@@ -65,7 +65,8 @@ pub mod teilveto;
 pub mod topfgewichtung;
 pub mod vorschau;
 pub use positionskauf::{
-    Ausstiegsplan, KAUFTHESE, Kursziel, Positionskauf, kaufanlass, lies as positionskaeufe,
+    Ausstiegsplan, Folgeplan, KAUFTHESE, Kursziel, Positionskauf, kaufanlass,
+    lies as positionskaeufe,
 };
 pub mod vergleichsrechnung;
 pub mod vorbereitung;

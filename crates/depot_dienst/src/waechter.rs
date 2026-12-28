@@ -210,7 +210,7 @@ fn worker_bauen(
         } else {
             ("P7: Baue Modellprogramm.", "P7: Modellbau fehlgeschlagen.")
         };
-        start::melde(wurzel, phase);
+        neuro::melde(wurzel, phase);
         let mut c = std::process::Command::new("cargo");
         c.current_dir(quelle)
             .env("CARGO_TARGET_DIR", quelle.join("target"))
@@ -230,8 +230,11 @@ fn worker_bauen(
         if schritt == "test" {
             c.args(["--", "--test-threads=1"]);
         }
-        if !frist.ausfuehren(|| c.spawn())?.success() {
-            start::melde(wurzel, fehler);
+        let status = frist.ausfuehren(|| c.spawn()).inspect_err(|_| {
+            neuro::melde(wurzel, "P7: Cargo nicht ausführbar. Rust 1.98 prüfen.");
+        })?;
+        if !status.success() {
+            neuro::melde(wurzel, fehler);
             return Err(std::io::Error::other(fehler));
         }
     }
@@ -244,7 +247,7 @@ pub fn modell_fuer_gesicherten_stand(wurzel: &Path) {
         return;
     }
     let Some(baum) = gepruefter_baum(wurzel) else {
-        start::melde(
+        neuro::melde(
             wurzel,
             "P7 wartet auf einen gesicherten, bestätigten Programmstand.",
         );

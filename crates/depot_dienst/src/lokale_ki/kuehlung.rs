@@ -92,6 +92,8 @@ pub(super) struct Anzeige {
     karten: Vec<Karte>,
     zeit: Option<std::time::Instant>,
     pub lade_ns: Option<u64>,
+    intervalle: u64,
+    luecke: bool,
     pub grund: Option<&'static str>,
 }
 impl Anzeige {
@@ -145,9 +147,29 @@ impl Anzeige {
         for (karte, j) in neu.iter_mut().zip(liste) {
             frei &= karte.messen(j, ms)? >= if ms.is_none() { 10 } else { 1 };
         }
+        if let Some(dt) = ms {
+            self.intervalle = self.intervalle.saturating_add(1);
+            self.luecke |= dt > 6000;
+        }
         self.karten = neu;
         self.zeit = Some(jetzt);
         Some(frei)
+    }
+    // Nur vollständige Intervalle aller Karten zusammenrechnen. Die
+    // Einzeldarstellung bleibt auch bei lückenhaften Messungen verfügbar.
+    pub(super) fn milliwh(&self) -> Option<u64> {
+        if self.intervalle == 0
+            || self.luecke
+            || self.grund.is_some()
+            || self.zeit?.elapsed() > Duration::from_secs(6)
+        {
+            return None;
+        }
+        let summe = self
+            .karten
+            .iter()
+            .try_fold(0_u128, |s, k| s.checked_add(k.energie?))?;
+        u64::try_from(summe.checked_add(3600)? / 7200).ok()
     }
     pub fn text(&self) -> String {
         let mut s = String::new();
@@ -280,6 +302,32 @@ mod tests {
                 None
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn aufwand_nur_mit_vollstaendiger_leistungsmessung() -> Result<(), String> {
+        let mut a = Anzeige::default();
+        let t = std::time::Instant::now();
+        let j = depot_kern::json::lies(
+            r#"{"karten":[{"grad":44,"stopp":70,"watt":100},{"grad":56,"stopp":70,"watt":20}]}"#,
+        )?;
+        assert_eq!(a.um(&j, t), Some(true));
+        assert_eq!(a.milliwh(), None);
+        assert_eq!(
+            a.um(&j, t.checked_add(Duration::from_secs(3)).ok_or("Zeit")?),
+            Some(true)
+        );
+        assert_eq!(a.milliwh(), Some(100));
+        let frisch = a.zeit;
+        a.zeit = t.checked_sub(Duration::from_secs(7));
+        assert_eq!(a.milliwh(), None);
+        a.zeit = frisch;
+        assert_eq!(
+            a.um(&j, t.checked_add(Duration::from_secs(10)).ok_or("Zeit")?),
+            Some(true)
+        );
+        assert_eq!(a.milliwh(), None);
         Ok(())
     }
 

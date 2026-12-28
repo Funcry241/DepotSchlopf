@@ -7,6 +7,7 @@ mod download;
 mod fortschritt;
 mod kuehlung;
 mod lernprobe;
+mod messung;
 mod muster;
 mod ollama;
 mod papierlernen;
@@ -15,6 +16,8 @@ mod speicher;
 mod takt;
 mod tempo;
 pub(crate) mod tentakel;
+mod vorbereitung;
+pub(crate) use vorbereitung::nicht_begonnen;
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -67,6 +70,7 @@ enum Betrieb {
 
 #[derive(Debug)]
 struct Vorschau {
+    vorbereitung: Option<vorbereitung::Frage>,
     lernfrage: Option<papierlernen::Frage>,
     muster: Option<usize>,
     offen: Vec<Beleg>,
@@ -136,6 +140,7 @@ fn fehlertext(code: &str) -> &'static str {
             "Lokale Analyse konnte nicht gespeichert werden. Die offenen Belege bleiben vorgemerkt."
         }
         "fertig" => "Analyse beendet.",
+        "vorbereitung" => "Lokale Tagesnotiz fehlt. Kein kostenpflichtiger Ersatz.",
         "zeitfenster" => "Zeitfenster beendet. Offene Belege folgen im nächsten Lauf.",
         "grenze" => "Teilpaketgrenze erreicht. Der Rückstand bleibt vorgemerkt.",
         "modell" => "Das gewählte Modell ist bei Ollama nicht als lokales Modell verfügbar.",
@@ -282,6 +287,17 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     match feld(felder, "aktion") {
+        Some("strompreis") if aufgaben => {
+            if felder.len() != 3
+                || feld(felder, "strompreis")
+                    .is_none_or(|wert| messung::speichern(&daten, wert).is_err())
+            {
+                return crate::seiten::gemeinsamer_fehler(
+                    409,
+                    "Strompreis nicht gespeichert. Bitte Cent je kWh mit höchstens zwei Nachkommastellen eingeben.",
+                );
+            }
+        }
         Some(aktion @ ("s4-an" | "s4-aus")) if aufgaben => {
             if lernprobe::schalten(&daten, (aktion == "s4-an").then_some(jetzt)).is_err() {
                 return crate::seiten::gemeinsamer_fehler(
@@ -378,6 +394,10 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     }
     muster::anzeigen(&daten, &mut html);
     papierlernen::anzeigen(&daten, &mut html);
+    vorbereitung::anzeigen(&daten, jetzt, &mut html);
+    if let Some(text) = messung::bericht(&daten, jetzt) {
+        let _ = write!(html, "<p>{}</p>", maskiere(&text));
+    }
     if let Some(text) = bilanz::text(&daten, jetzt) {
         let _ = write!(html, "<p>{}</p>", maskiere(&text));
         let mut produktiv = String::new();
@@ -427,6 +447,7 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
         return "<p>Einstellungen nicht lesbar.</p>".into();
     };
     let token = maskiere(&dienst.token);
+    let kosten = messung::formular(&dienst.wurzel.join("daten"), &token);
     let (aktion, titel) = if plan.an {
         ("aus", "Lokale KI ausschalten")
     } else {
@@ -443,7 +464,7 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
         ("abend", "Nur abends prüfen")
     };
     format!(
-        "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button> <button name=\"aktion\" value=\"{s4}\">{titel_s4}</button></form><p>S4 vergleicht ab der nächsten Papier-Erstfrage drei Lerntexte im lokalen Abendlauf. Nur mit laufender lokaler KI und großem Modell. Bei Zeitmangel bleibt der Tag offen. Keine Orders.</p>",
+        "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button> <button name=\"aktion\" value=\"{s4}\">{titel_s4}</button></form><p>S4 vergleicht ab der nächsten Papier-Erstfrage drei Lerntexte im lokalen Abendlauf. Nur mit laufender lokaler KI und großem Modell. Bei Zeitmangel bleibt der Tag offen. Keine Orders.</p>{kosten}",
         format_args!("{}{}", dienst.tentakel.lampe(), lokalstatus(&plan))
     )
 }
@@ -478,6 +499,12 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
     if let Some(text) = bilanz::text(&daten, jetzt) {
         let _ = writeln!(s, "{text}");
     }
+    if let Some(text) = messung::bericht(&daten, jetzt) {
+        let _ = writeln!(s, "{text}");
+    }
+    if let Some(text) = vorbereitung::status(&daten, jetzt) {
+        let _ = writeln!(s, "{text}");
+    }
     let werte = fortschritt::lesen(&daten);
     if let Some((t, n, rest, ms)) = werte.first()
         && *t <= jetzt
@@ -494,6 +521,11 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         s.push_str("Produktiver Lauf nicht belegt.\n");
     }
     let ausgang = speicher::ausgang(&daten).unwrap_or_default();
+    laufabschluss(&mut s, &ausgang);
+    s
+}
+
+fn laufabschluss(s: &mut String, ausgang: &str) {
     // Nur bekannte Meldungen exportieren. Ein Abbaufehler kann zusätzlich
     // zum ursprünglichen Analysefehler vorliegen.
     let grund = [
@@ -504,6 +536,7 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
         "gpuvorrang",
         "gpufrist",
         "gpureserve",
+        "vorbereitung",
         "fertig",
         "zeitfenster",
         "grenze",
@@ -549,7 +582,6 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
     {
         let _ = writeln!(s, "{text}");
     }
-    s
 }
 
 #[cfg(test)]
@@ -959,4 +991,12 @@ mod tests {
         }
         Ok(())
     }
+}
+
+#[test]
+fn fehlende_tagesnotiz_im_laufabschluss() {
+    let mut text = String::new();
+    laufabschluss(&mut text, fehlertext("vorbereitung"));
+    assert!(text.contains("Lokale Tagesnotiz fehlt."));
+    assert!(!text.contains("Analyse beendet."));
 }
