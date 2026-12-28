@@ -147,6 +147,70 @@ fn wiederanlauf_abends_belegt_abgleich_und_ausfuehrungen_aus_derselben_sitzung()
 }
 
 #[test]
+fn gleiche_base_meldungen_lassen_abendabruf_zu_ohne_euronachweis() -> Result<(), String> {
+    use crate::ibkr::{AccountSummary, basiswaehrung};
+    use depot_journal::ibkr_kontobestaetigung::euro_belegt;
+
+    let test = Papierjournal::neu()?;
+    let zeit = Zeitpunkt::lies("2026-12-08T17:30:00Z").ok_or("Zeit fehlt")?;
+    let tag = zeit.frankfurt_tag().ok_or("Datum fehlt")?;
+    let saldo = |konto: &str, wert: &str| AccountSummary {
+        account: konto.into(),
+        tag: "CashBalance".into(),
+        currency: "BASE".into(),
+        value: wert.into(),
+    };
+    let doppelt =
+        basiswaehrung::befund(&[saldo(KONTO, "1000.00"), saldo("All", "1000.0000")], KONTO)?;
+    let lauf = |anlass: Anlass<'_>, basis, gesamt, abruf_ok: bool| {
+        let abgerufen = Cell::new(false);
+        let ergebnis = abgleich_mit_abruf(
+            &test.wurzel,
+            anlass,
+            || Some(zeit),
+            |_, _| Ok((73, auszug(gesamt), "Einzelkonto", anlass.basis_euro(basis)?)),
+            |sitzung, papier, datum| {
+                assert_eq!((*sitzung, papier.konto(), datum), (73, KONTO, tag));
+                abgerufen.set(true);
+                if !abruf_ok {
+                    return Err(ausfuehrungen::Fehler::Gateway);
+                }
+                Ok(ausfuehrungen::Nachweis {
+                    zeit,
+                    ids: BTreeSet::new(),
+                    geschaefte: Some((0, 0)),
+                })
+            },
+            |_| (),
+        );
+        assert!(abgerufen.get());
+        ergebnis
+    };
+    let regulaer = Anlass::Regulaer(None);
+    let mut cache = depot_journal::Lesecache::default();
+    lauf(
+        regulaer,
+        basiswaehrung::Befund::Euro,
+        LANGFRIST.startkapital,
+        true,
+    )?;
+    assert!(euro_belegt(&test.papier, tag, &mut cache));
+    lauf(regulaer, doppelt, LANGFRIST.startkapital, true)?;
+    assert!(!euro_belegt(&test.papier, tag, &mut cache));
+    let abdruck = wiederanlauf_abdruck(&test.papier)?;
+    assert!(!Anlass::Dienststart(&abdruck).basis_euro(doppelt)?);
+    let einzahlung = IbkrPapierGeldbewegung::neu(tag, Cent(500), "IBKR-123")?;
+    assert!(
+        Anlass::Regulaer(Some((KONTO, &einzahlung)))
+            .basis_euro(doppelt)
+            .is_err()
+    );
+    assert!(lauf(regulaer, doppelt, Cent::NULL, true).is_err());
+    assert!(lauf(regulaer, doppelt, LANGFRIST.startkapital, false).is_err());
+    Ok(())
+}
+
+#[test]
 fn wiederanlauf_meldet_zeitgrund_und_behaelt_journalcode_bei() -> Result<(), String> {
     let test = Papierjournal::neu()?;
     let abdruck = wiederanlauf_abdruck(&test.papier)?;

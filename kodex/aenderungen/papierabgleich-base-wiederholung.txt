@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Gleiche BASE-Wiederholungen beim Papierabgleich ohne EUR-Nachweis behandeln und strenge Prüfung vor Papierorder und Geldbewegung erhalten
+pfade:
+crates/depot_sammler/src/ibkr/abgleich.rs
+crates/depot_sammler/src/ibkr/abgleich/wiederanlauf_tests.rs
+crates/depot_sammler/src/ibkr/basiswaehrung.rs
+docs/ibkr-papierprobe.md

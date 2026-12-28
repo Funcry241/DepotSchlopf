@@ -6,8 +6,26 @@ use super::{
 };
 
 const FALSCH: &str = "Basiswährung des Papierkontos widerspricht EUR.";
+const BASE_MEHRFACH: &str = "Basissaldo als BASE mehrfach mit gleichem Betrag gemeldet.";
 
-fn auswerten(zeilen: &[AccountSummary], konto: &str) -> Result<bool, &'static str> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Befund {
+    Euro,
+    Offen,
+    BaseWiederholt,
+}
+
+impl Befund {
+    pub(super) fn streng(self) -> Result<bool, &'static str> {
+        match self {
+            Self::Euro => Ok(true),
+            Self::Offen => Ok(false),
+            Self::BaseWiederholt => Err(BASE_MEHRFACH),
+        }
+    }
+}
+
+pub(super) fn befund(zeilen: &[AccountSummary], konto: &str) -> Result<Befund, &'static str> {
     for z in zeilen {
         if z.account != konto && z.account != "All" {
             return Err("Basiswährung gehört zu einem anderen Konto.");
@@ -30,15 +48,19 @@ fn auswerten(zeilen: &[AccountSummary], konto: &str) -> Result<bool, &'static st
         .filter(|z| matches!(z.tag.as_str(), "CashBalance" | "$LEDGER-CashBalance"))
         .peekable();
     let Some(erste) = salden.next() else {
-        return Ok(false);
+        return Ok(Befund::Offen);
     };
     let wert = eurocent(&erste.value).ok_or_else(|| lesefehler(&erste.value))?;
     if salden.peek().is_none() {
-        return Ok(erste.currency == "EUR");
+        return Ok(if erste.currency == "EUR" {
+            Befund::Euro
+        } else {
+            Befund::Offen
+        });
     }
 
-    // Auch identische Mehrfachmeldungen bleiben ein Halt. Alle Zeilen
-    // prüfen, damit zwei gleiche Werte keinen späteren Widerspruch verdecken.
+    // Erst nach der letzten Zeile steht fest, ob alle BASE-Werte übereinstimmen.
+    // Der Betrag aus dieser Zusatzabfrage wird niemals als Bargeld verbucht.
     let mut fehlt = erste.currency.is_empty();
     let mut gemischt = false;
     let mut gleich = true;
@@ -55,8 +77,11 @@ fn auswerten(zeilen: &[AccountSummary], konto: &str) -> Result<bool, &'static st
         }
         (_, _, "EUR", true) => "Basissaldo in EUR mehrfach mit gleichem Betrag gemeldet.",
         (_, _, "EUR", false) => "Basissaldo in EUR mit widersprüchlichen Beträgen gemeldet.",
-        (_, _, _, true) => "Basissaldo als BASE mehrfach mit gleichem Betrag gemeldet.",
-        (_, _, _, false) => "Basissaldo als BASE mit widersprüchlichen Beträgen gemeldet.",
+        (false, false, "BASE", true) => return Ok(Befund::BaseWiederholt),
+        (false, false, "BASE", false) => {
+            "Basissaldo als BASE mit widersprüchlichen Beträgen gemeldet."
+        }
+        _ => FALSCH,
     })
 }
 
@@ -83,6 +108,10 @@ fn lesefehler(wert: &str) -> &'static str {
 }
 
 pub(super) fn euro(client: &Client, konto: &str) -> Result<bool, &'static str> {
+    abrufen(client, konto)?.streng()
+}
+
+pub(super) fn abrufen(client: &Client, konto: &str) -> Result<Befund, &'static str> {
     // Getrennte, rein lesende Anfrage nach Ende des normalen Summenabrufs.
     let antwort = client
         .account_summary(&AccountGroup("All".into()), &[AccountSummaryTags::LEDGER])
@@ -104,12 +133,17 @@ pub(super) fn euro(client: &Client, konto: &str) -> Result<bool, &'static str> {
     if !client.is_connected() {
         return Err("Papierverbindung während der Währungsprüfung beendet.");
     }
-    auswerten(&daten, konto)
+    befund(&daten, konto)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Die Vorversandprüfung muss alle bisherigen Ablehnungsgründe behalten.
+    fn auswerten(zeilen: &[AccountSummary], konto: &str) -> Result<bool, &'static str> {
+        befund(zeilen, konto)?.streng()
+    }
 
     #[test]
     fn nur_ein_eindeutiger_basissaldo_belegt_euro() {
@@ -210,6 +244,41 @@ mod tests {
             auswerten(&[eur(), eur(), zeile("USD", "1")], "DU12345"),
             Err(FALSCH)
         );
+    }
+
+    #[test]
+    fn nur_durchgehend_gleiche_base_salden_ergeben_einen_offenen_befund() {
+        let konto = "DU12345";
+        let mut erste = zeile("BASE", "1250.00");
+        erste.tag = "CashBalance".into();
+        let mut daten = vec![erste, zeile("BASE", "1250.0000"), zeile("BASE", "1250")];
+        assert_eq!(befund(&daten, konto), Ok(Befund::BaseWiederholt));
+        assert_eq!(auswerten(&daten, konto), Err(BASE_MEHRFACH));
+        let mut fremd = zeile("BASE", "1250");
+        fremd.account = "DU12346".into();
+        let mut falsch = zeile("BASE", "USD");
+        falsch.tag = "Currency".into();
+        let mut gesperrt = zeile("", "false");
+        gesperrt.tag = "AccountReady".into();
+        for zusatz in [
+            zeile("BASE", "1250.01"),
+            zeile("BASE", "1250.001"),
+            zeile("BASE", "NaN"),
+            zeile("EUR", "1250"),
+            zeile("", "1250"),
+            zeile("USD", "1250"),
+            fremd,
+            falsch,
+            gesperrt,
+        ] {
+            daten.push(zusatz);
+            assert!(befund(&daten, konto).is_err());
+            daten.reverse();
+            assert!(befund(&daten, konto).is_err());
+            daten.reverse();
+            daten.pop();
+        }
+        assert!(befund(&[zeile("EUR", "1250"), zeile("EUR", "1250")], konto).is_err());
     }
 
     #[test]
