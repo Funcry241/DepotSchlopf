@@ -296,9 +296,7 @@ pub(super) fn version(d: &Dienst, jetzt: Zeitpunkt) -> String {
 }
 
 pub(crate) fn takt_text(d: &Dienst, jetzt: Zeitpunkt) -> String {
-    let depot = crate::depot_version(d)
-        .map(|v| v.to_string())
-        .unwrap_or_default();
+    let depot = d.depot_version().map(|v| v.to_string()).unwrap_or_default();
     let (farbe, gpu) = d.tentakel.wert();
     let pflanzen = crate::ruhegarten::aktiv(d);
     let bereit = !d.update_offen();

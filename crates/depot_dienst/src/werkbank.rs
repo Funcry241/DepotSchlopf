@@ -335,6 +335,26 @@ pub struct Lage {
     pub bild: Lagebild,
 }
 
+/// Ein nicht eingerichtetes Depot ist ein gültiger Stand. Ein offener oder
+/// unlesbarer Vermerk dagegen liefert keine Bestätigung.
+#[derive(Debug, PartialEq, Eq)]
+enum Depotquelle {
+    OhneJournal,
+    Journal(u64, String),
+}
+
+impl Depotquelle {
+    fn lesen(wurzel: &Path) -> Option<Self> {
+        use depot_journal::Journal;
+        let pfad = wurzel.join("daten/journal.txt");
+        if !Journal::eingerichtet(&pfad).ok()? {
+            return Some(Self::OhneJournal);
+        }
+        let (laenge, kette) = Journal::hintergrund_abdruck(&pfad).ok()?;
+        Some(Self::Journal(laenge, kette))
+    }
+}
+
 /// Hoechstens so viele Zeilen Protokoll je Auftrag, so viele Zeichen je Zeile.
 pub const PROTOKOLL_ZEILEN: usize = 500;
 pub const ZEILE_ZEICHEN: usize = 400;
@@ -389,6 +409,7 @@ pub struct Zustand {
     pub erledigt_fehler: Option<String>,
     pub lage: Option<Lage>,
     pub lage_veraltet: bool,
+    depotquelle: Option<Depotquelle>,
     /// Letzte Budgetauskunft für den Live-Ausblick, auch bei vorübergehend belegtem Journal.
     pub(crate) letztes_ki_budget: BTreeMap<BeraterId, (Datum, BudgetStatus)>,
     /// Ein Update ist eingespielt: Der Dienst endet, sobald nichts mehr laeuft oder wartet.
@@ -1184,6 +1205,7 @@ impl Dienst {
                 erledigt_fehler,
                 lage: None,
                 lage_veraltet: true,
+                depotquelle: None,
                 letztes_ki_budget: BTreeMap::new(),
                 neustart: false,
                 update_meldung,
@@ -2053,8 +2075,26 @@ impl Dienst {
         ergebnis
     }
 
+    /// Auch ein externer Schreiber kann das Journal zwischen zwei Lagebildern
+    /// ändern. Vor der Dienstsperre nur den Vermerk prüfen, nie den Lesecache.
+    pub(crate) fn depot_version(&self) -> Option<u64> {
+        let quelle = Depotquelle::lesen(&self.wurzel)?;
+        let z = self.sperre();
+        if z.lage_veraltet || z.laufend.is_some() || z.depotquelle.as_ref() != Some(&quelle) {
+            return None;
+        }
+        z.lage.as_ref().map(|lage| lage.depot_version)
+    }
+
     fn lagebild_erneuern(&self, jetzt: Zeitpunkt) {
+        let vorher = Depotquelle::lesen(&self.wurzel);
         let bild = (self.lagerechner)(&self.wurzel, jetzt);
+        // Die Depotseite zeigt auch Orders außerhalb der 20 jüngsten im Lagebild.
+        // Bei einer Buchung während der Rechnung erst den nächsten Stand bestätigen.
+        let quelle = vorher.filter(|q| {
+            (*q == Depotquelle::OhneJournal || bild.depot.is_some())
+                && Depotquelle::lesen(&self.wurzel).as_ref() == Some(q)
+        });
         let mut z = self.sperre();
         if let Some(tag) = jetzt.frankfurt_tag() {
             z.letztes_ki_budget.extend(
@@ -2069,12 +2109,16 @@ impl Dienst {
                 .map(|tag| (tag, crate::analyse::letzter_boersenschluss(zeit, tag)))
         };
         let depot_version = z.lage.as_ref().map_or(1, |alt| {
-            if alt.bild.depot == bild.depot && zeitraum(alt.stand) == zeitraum(jetzt) {
+            if z.depotquelle == quelle
+                && alt.bild.depot == bild.depot
+                && zeitraum(alt.stand) == zeitraum(jetzt)
+            {
                 alt.depot_version
             } else {
                 alt.depot_version.saturating_add(1)
             }
         });
+        z.depotquelle = quelle;
         z.lage = Some(Lage {
             stand: jetzt,
             depot_version,

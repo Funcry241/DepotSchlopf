@@ -249,20 +249,11 @@ fn depot_aktualisiert_nur_einen_geaenderten_stand() -> Result<(), String> {
     assert!(html.contains("data-teil=\"/teil/depot?zeitraum=1m\""));
     assert!(!html.contains("data-depot-stand"));
 
-    let bild = leeres_lagebild()(&d.wurzel, zeit);
-    {
-        let mut z = d.sperre();
-        z.lage = Some(depot_dienst::werkbank::Lage {
-            stand: zeit,
-            depot_version: 2,
-            bild,
-        });
-        z.lage_veraltet = false;
-    }
-    let gleich = get(&d, "/teil/depot?zeitraum=1m&stand=2", zeit);
+    assert!(d.schritt(zeit).is_none());
+    let gleich = get(&d, "/teil/depot?zeitraum=1m&stand=1", zeit);
     assert!(gleich.ends_with("\r\n\r\n"), "{gleich}");
-    let neuer_stand = get(&d, "/teil/depot?zeitraum=1m&stand=1", zeit);
-    assert!(neuer_stand.contains("data-depot-stand=\"2\""));
+    let neuer_stand = get(&d, "/teil/depot?zeitraum=1m&stand=0", zeit);
+    assert!(neuer_stand.contains("data-depot-stand=\"1\""));
     assert!(neuer_stand.contains("Noch kein Depot"));
     assert!(!neuer_stand.contains("<nav"));
     Ok(())
@@ -287,6 +278,106 @@ fn depot_erkennt_boersenschluss_und_tageswechsel_auch_ohne_neue_buchung() -> Res
             "{takt}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn depot_erkennt_eine_aeltere_order_ausserhalb_des_lagebilds() -> Result<(), String> {
+    use depot_journal::Art::{Auftrag, Topf, Zustand};
+
+    let d = Dienst::neu(
+        ordner()?,
+        TOKEN.into(),
+        echo_starter(true),
+        depot_dienst::lagerechner(Arc::new(Attrappe::default())),
+    );
+    let auftraege = (1..=21)
+        .map(|nr| format!("{nr};A;DE0007164600;Kauf;1;10000;Umschichtung"))
+        .collect::<Vec<_>>();
+    let mut eintraege = vec![(Topf, "A;500000;")];
+    eintraege.extend(auftraege.iter().map(|text| (Auftrag, text.as_str())));
+    eintraege.push((Zustand, "1;gesendet"));
+    let schreibe = |zeilen: &[(depot_journal::Art, &str)]| -> Result<(), String> {
+        let journal = depot_journal::inhalt_fuer(zeilen);
+        let vermerk = some(depot_journal::vermerk_fuer(&journal, 0), "Journalvermerk")?;
+        fs::write(d.wurzel.join("daten/journal.txt"), journal).map_err(|e| e.to_string())?;
+        fs::write(d.wurzel.join("daten/journal.vermerk"), vermerk).map_err(|e| e.to_string())
+    };
+    let lage = || d.sperre().lage.as_ref().and_then(|l| l.bild.depot.clone());
+    schreibe(&eintraege)?;
+    let vor = donnerstag(12, 0)?;
+    assert!(d.schritt(vor).is_none());
+    let alt = some(lage(), "Depotlage")?;
+    assert_eq!(alt.auftraege.len(), 20);
+    assert!(alt.auftraege.iter().all(|a| a.nr != 1));
+    let seite = get(&d, "/papier/depot", vor);
+    assert!(seite.contains(r#"data-depot-stand="1""#));
+    assert!(seite.contains("<td>gesendet</td>"));
+
+    eintraege.push((Zustand, "1;angenommen"));
+    schreibe(&eintraege)?;
+    // Nach dem Schreiben, vor der nächsten Rechnung darf weder Takt noch Seite
+    // die alte Marke bestätigen.
+    assert!(get(&d, "/teil/takt", vor).contains(r#"data-depot="""#));
+    assert!(!get(&d, "/papier/depot", vor).contains("data-depot-stand"));
+    let nach = donnerstag(12, 1)?;
+    assert!(d.schritt(nach).is_none());
+    assert_eq!(lage(), Some(alt));
+    let teil = get(&d, "/teil/depot?stand=1", nach);
+    assert!(teil.contains("<td>liegt beim Papiermakler</td>"), "{teil}");
+    assert!(teil.contains(r#"data-depot-stand="2""#));
+    let spaeter = donnerstag(12, 2)?;
+    assert!(d.schritt(spaeter).is_none());
+    assert!(get(&d, "/teil/depot?stand=2", spaeter).ends_with("\r\n\r\n"));
+    Ok(())
+}
+
+#[test]
+fn depot_bestaetigt_nur_einen_stabilen_journalabdruck() -> Result<(), String> {
+    use depot_journal::Art::Topf;
+
+    let wurzel = ordner()?;
+    let pfad = wurzel.join("daten/journal.txt");
+    let vermerk = pfad.with_extension("vermerk");
+    let schreibe = |inhalt: &str, geplant| -> Result<(), String> {
+        let journal = depot_journal::inhalt_fuer(&[(Topf, inhalt)]);
+        let marke = some(depot_journal::vermerk_fuer(&journal, geplant), "Vermerk")?;
+        fs::write(&pfad, journal).map_err(|e| e.to_string())?;
+        fs::write(&vermerk, marke).map_err(|e| e.to_string())
+    };
+    schreibe("A;500000;", 0)?;
+    let d = Dienst::neu(
+        wurzel,
+        TOKEN.into(),
+        echo_starter(true),
+        depot_dienst::lagerechner(Arc::new(Attrappe::default())),
+    );
+    let pruefe = |minute, version: &str| -> Result<(), String> {
+        let zeit = donnerstag(12, minute)?;
+        assert!(d.schritt(zeit).is_none());
+        let takt = get(&d, "/teil/takt", zeit);
+        assert!(
+            takt.contains(&format!(r#"data-depot="{version}""#)),
+            "{takt}"
+        );
+        Ok(())
+    };
+    pruefe(0, "1")?;
+    // Dieselbe Länge, aber eine andere Kette.
+    schreibe("A;600000;", 0)?;
+    pruefe(0, "")?;
+    schreibe("A;500000;", 12)?;
+    pruefe(0, "")?;
+    fs::write(&vermerk, "kaputt").map_err(|e| e.to_string())?;
+    pruefe(0, "")?;
+    pruefe(1, "")?;
+    schreibe("A;500000;", 0)?;
+    pruefe(1, "")?;
+    pruefe(2, "3")?;
+    let schreiber = depot_journal::Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    pruefe(3, "")?;
+    drop(schreiber);
+    pruefe(4, "5")?;
     Ok(())
 }
 
