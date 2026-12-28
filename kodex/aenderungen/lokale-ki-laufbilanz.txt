@@ -1,0 +1,10 @@
+klasse: Funktion
+zweck: Lokale Papieranalysen mit angepassten Paketen, warmem Modell und Nettoabbau einschließlich Leerläufen
+pfade:
+crates/depot_berater/src/lokal.rs
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/lokale_ki/auftrag.rs
+crates/depot_dienst/src/lokale_ki/bilanz.rs
+crates/depot_dienst/src/lokale_ki/ollama.rs
+crates/depot_dienst/src/lokale_ki/tempo.rs
+crates/depot_dienst/tests/dienst/lokale_ki.rs

@@ -133,7 +133,8 @@ fn angenommener_lauf(
                                 printf '{"karten":[{"grad":%s,"stopp":70,"watt":147,"luefter":39}]}' "$grad" ;;
                         esac ;;
                     gpu) if [ "$PROBE_MODUS" = gpu ]; then printf '%s' '{"frei_mib":1024}'; else printf '%s' '{"frei_mib":19000,"p40":"GPU-12345678-1234-1234-1234-123456789abc"}'; fi ;;
-                    analyse|weiter|sparsam)
+                    analyse|weiter|sparsam|sparfolge)
+                        echo "$1" >> "$PROBE_ORT/paketmodi"
                         cat >/dev/null
                         case "$PROBE_MODUS:$1" in
                             teilabschluss:*)
@@ -197,6 +198,25 @@ fn lokale_ki_analysiert_eine_meldung_bewahrt_beleg_und_entlaedt() -> Result<(), 
     assert!(!wurzel.join("daten/lokale-ki/aktives-modell.txt").exists());
     assert!(wurzel.join("server-gestartet").exists());
     assert!(!wurzel.join("server-bereit").exists());
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn sparpakete_nutzen_dasselbe_modell_bis_zum_abschluss() -> Result<(), String> {
+    let (d, zeit, wurzel) = angenommener_lauf("ram", &["Erste Meldung", "Zweite Meldung"])?;
+    let ausgang = warten(&wurzel)?;
+    assert!(ausgang.contains("2 Belege ausgewertet"), "{ausgang}");
+    let modi = fs::read_to_string(wurzel.join("paketmodi")).map_err(|e| e.to_string())?;
+    assert_eq!(
+        modi.lines().collect::<Vec<_>>(),
+        ["analyse", "sparfolge", "sparsam"]
+    );
+    assert!(!wurzel.join("daten/lokale-ki/aktives-modell.txt").exists());
+    let spaeter = Zeitpunkt::aus_sekunden(zeit.sekunden().saturating_add(600)).ok_or("Zeit")?;
+    for pfad in [TEIL, "/aufgaben/betriebsstand.txt"] {
+        assert!(get(&d, pfad, spaeter).contains("Erster Lauf · 2 ausgewertet · 0 offen"));
+    }
     Ok(())
 }
 
