@@ -38,6 +38,7 @@ fn tausche(stream: &mut (impl Read + Write), satz: Satz) -> std::io::Result<Satz
 }
 
 pub(super) struct Leitung {
+    pub generation: u64,
     pub sitzung: u64,
     tx: Option<SyncSender<Satz>>,
     rx: Receiver<Satz>,
@@ -71,13 +72,15 @@ impl Leitung {
             })
             .map_err(|_| FEHLER)?;
         let mut l = Self {
+            generation: 0,
             sitzung: 0,
             tx: Some(tx),
             rx,
         };
         let m = u64::from(status);
         match l.ruf([0, 5, 1, 1, 0, m, 0, 0])? {
-            [0, 5, 1..=u64::MAX, s @ 1..=u64::MAX, 1, 1, 0, art] if art == m => {
+            [0, 5, g @ 1..=u64::MAX, s @ 1..=u64::MAX, 1, 1, 0, art] if art == m => {
+                l.generation = g;
                 l.sitzung = s;
                 Ok(l)
             }

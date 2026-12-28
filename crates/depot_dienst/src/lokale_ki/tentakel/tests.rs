@@ -6,7 +6,7 @@ struct Probe {
     status: bool,
     folge: std::vec::IntoIter<u64>,
     falsch: bool,
-    plan: Option<(Satz, Satz)>,
+    plan: std::collections::VecDeque<(Satz, Satz)>,
 }
 impl Read for Probe {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -27,8 +27,11 @@ impl Write for Probe {
         let modus = u64::from(self.status);
         let antwort: Satz = match w.as_slice() {
             [0, 5, 1, 1, 0, m, 0, 0] if *m == modus => [0, 5, 4, 8, 1, 1, 0, modus],
-            _ if self.plan.is_some() => {
-                let (frage, antwort) = self.plan.take().ok_or_else(|| io::Error::other("Plan"))?;
+            _ if !self.plan.is_empty() => {
+                let (frage, antwort) = self
+                    .plan
+                    .pop_front()
+                    .ok_or_else(|| io::Error::other("Plan"))?;
                 if w != frage {
                     return Err(io::Error::other("Auftrag"));
                 }
@@ -67,7 +70,7 @@ fn mit_folge(status: bool, falsch: bool, folge: Vec<u64>) -> Resultat<Leitung> {
         Some(Probe {
             status,
             falsch,
-            plan: None,
+            plan: std::collections::VecDeque::new(),
             folge: folge.into_iter(),
             antwort: io::Cursor::default(),
         })
@@ -245,13 +248,23 @@ fn geplant(status: bool) -> Resultat<Leitung> {
     assert!(eintrag.is_some(), "Unerwartete Verbindung");
     let (frage, antwort) = eintrag.ok_or(FEHLER)?;
     assert_eq!(status, frage.first() == Some(&20));
+    let mut plan = std::collections::VecDeque::from([(frage, antwort)]);
+    if matches!(
+        antwort,
+        [0, 4, 6, 5000, 6, 0, 2, 1] | [0, 3, 4, 5000, 2, 0, 0, 1]
+    ) {
+        plan.push_back(
+            PLAN.with_borrow_mut(std::collections::VecDeque::pop_front)
+                .ok_or(FEHLER)?,
+        );
+    }
     Leitung::oeffnen(status, move || {
         Some(Probe {
             status,
             falsch: false,
             folge: Vec::new().into_iter(),
             antwort: io::Cursor::default(),
-            plan: Some((frage, antwort)),
+            plan,
         })
     })
 }
@@ -411,6 +424,96 @@ fn ohne_aufseher_sofort_nur_bestaetigten_abbruch_nachmelden() -> Resultat<()> {
         t.verbinden = geplant;
         assert_eq!(t.beenden(false, true).is_ok(), bestaetigt);
         assert_eq!(t.lesen("gpu-offen")?, (!bestaetigt).then_some(marker));
+        PLAN.with_borrow(|p| assert!(p.is_empty()));
+        std::fs::remove_dir_all(ort).map_err(|_| FEHLER)?;
+    }
+    Ok(())
+}
+
+fn budgetlauf(ort: &Path) -> Resultat<(Steuerung, Satz, Satz)> {
+    let mut t = probe(ort)?;
+    t.verbinden = |s| mit_folge(s, false, vec![21, 22, 23, 24, 25, 23]);
+    t.reservieren(7168, &mut None)?;
+    t.anmelden(Some(77))?;
+    let bis = t.fenster("weiter", || Ok(()))?.ok_or(FEHLER)?;
+    t.gestartet(bis)?;
+    t.fertig(bis)?;
+    assert_eq!(t.fenster("weiter", || Ok(())), Err("gpubudget"));
+    let merker = t.lesen("gpu-offen")?.ok_or(FEHLER)?;
+    let mut teile = merker.split_ascii_whitespace();
+    let mut zahl = || {
+        teile
+            .next()
+            .ok_or(FEHLER)?
+            .parse::<u64>()
+            .map_err(|_| FEHLER)
+    };
+    let (c, a, s) = (zahl()?, zahl()?, zahl()?);
+    t.verbinden = geplant;
+    Ok((t, [20, c, a, 0, 0, 0, 0, 0], [26, c, a, 0, s, 0, 0, 0]))
+}
+
+#[test]
+fn budgetpause_nur_nach_freigabe_des_eigenen_beendeten_schritts() -> Resultat<()> {
+    let offen = [0, 4, 6, 5000, 6, 0, 2, 1];
+    let baumende = [0, 4, 6, 5000, 6, 1, 2, 1];
+    let frei = [0, 1, 1, 5000, 5, 1, 0, 1];
+    for fall in [
+        "sofort",
+        "spaeter",
+        "arbeitspipe",
+        "belegt",
+        "schritt",
+        "wechsel",
+        "aus",
+        "leer",
+        "nachlesen",
+        "merker",
+    ] {
+        let ort = std::env::temp_dir().join(crate::neues_token());
+        let (mut t, status, abbruch) = budgetlauf(&ort)?;
+        if fall == "wechsel" {
+            t.verbinden = |s| {
+                let mut l = geplant(s)?;
+                l.generation = 5;
+                Ok(l)
+            };
+        } else if fall == "aus" {
+            t.schalten("gpu-aus");
+            t.schalten("gpu-an");
+        } else if fall == "merker" {
+            t.sichern("gpu-offen", "11 22 33 3")?;
+        }
+        PLAN.with_borrow_mut(|plan| {
+            assert!(plan.is_empty());
+            match fall {
+                "merker" => {}
+                "belegt" => plan.extend([(status, offen), (status, offen)]),
+                "schritt" => plan.push_back((status, OFFEN)),
+                "wechsel" => plan.push_back((status, baumende)),
+                _ => {
+                    if fall == "spaeter" {
+                        plan.push_back((status, offen));
+                    } else if fall == "arbeitspipe" {
+                        plan.push_back((status, [0, 3, 4, 5000, 2, 0, 0, 1]));
+                    }
+                    plan.extend([
+                        (status, baumende),
+                        (abbruch, [0; 8]),
+                        (status, if fall == "nachlesen" { FREI } else { frei }),
+                    ]);
+                }
+            }
+        });
+        let ergebnis = t.beenden(false, fall != "leer");
+        match fall {
+            "sofort" | "spaeter" | "arbeitspipe" => {
+                assert_eq!(ergebnis, Ok(Some(Duration::from_secs(540))));
+            }
+            "aus" | "leer" => assert_eq!(ergebnis, Ok(None)),
+            _ => assert_eq!(ergebnis, Err(FEHLER), "{fall}"),
+        }
+        assert_eq!(t.lesen("gpu-offen")?.is_some(), ergebnis.is_err(), "{fall}");
         PLAN.with_borrow(|p| assert!(p.is_empty()));
         std::fs::remove_dir_all(ort).map_err(|_| FEHLER)?;
     }

@@ -16,6 +16,13 @@ type Resultat<T> = Result<T, &'static str>;
 const FEHLER: &str = "tentakel";
 const WARTEN: &str = "gpuwechsel";
 
+// Nur für die unmittelbare Nachprüfung nach dem Schließen der Arbeitsleitung.
+struct Nachpruefung {
+    merker: String,
+    generation: u64,
+    budgetschritt: Option<u64>,
+}
+
 #[derive(Clone, Copy)]
 enum Licht {
     Aus,
@@ -177,7 +184,7 @@ impl Steuerung {
             self.zeige(Licht::Aus);
             return;
         }
-        let status = self.client().and_then(|c| self.auskunft(c, 0));
+        let status = self.client().and_then(|c| self.auskunft(c, 0, None));
         self.zeige(match status {
             Ok([0, 1, 1, ms @ 1..=5000, 0, 2, 2, 0]) => Instant::now()
                 .checked_add(Duration::from_millis(ms))
@@ -187,9 +194,15 @@ impl Steuerung {
         });
     }
     fn klaeren(&self) -> Resultat<bool> {
+        self.freigabe(None).map(|status| status.is_some())
+    }
+    fn freigabe(&self, lauf: Option<&Nachpruefung>) -> Resultat<Option<Satz>> {
         let Some(s) = self.lesen("gpu-offen")? else {
-            return Ok(false);
+            return Ok(None);
         };
+        if lauf.is_some_and(|l| l.merker != s) {
+            return Err(FEHLER);
+        }
         let werte = s
             .split_ascii_whitespace()
             .map(str::parse::<u64>)
@@ -207,7 +220,12 @@ impl Steuerung {
         if self.lesen("gpu-client")?.as_deref() != Some(&c.to_string()) {
             return Err(FEHLER);
         }
-        let mut status = self.auskunft(c, a)?;
+        let mut status = self.auskunft(c, a, lauf)?;
+        if let Some(n) = lauf.and_then(|l| l.budgetschritt)
+            && status.last() != Some(&n)
+        {
+            return Err(FEHLER);
+        }
         let mut abschluss = ende;
         if let [0, 4, 6, ms @ 1..=5000, 6, 1, 2, schritt @ 1..=u64::MAX] = status {
             // Der Dienst hat den Prozessbaum dieses Auftrags freigegeben.
@@ -215,7 +233,8 @@ impl Steuerung {
             // mit der ursprünglichen Sitzung und ohne den Merker umzuschreiben.
             let seit = Instant::now();
             let mut leitung = (self.verbinden)(false)?;
-            if self.lesen("gpu-offen")?.as_ref() != Some(&s)
+            if lauf.is_some_and(|l| l.generation != leitung.generation)
+                || self.lesen("gpu-offen")?.as_ref() != Some(&s)
                 || seit.elapsed() >= Duration::from_millis(ms)
             {
                 return Err(FEHLER);
@@ -225,7 +244,7 @@ impl Steuerung {
                 return Err(FEHLER);
             }
             drop(leitung);
-            status = self.auskunft(c, a)?;
+            status = self.auskunft(c, a, lauf)?;
             if status.last() != Some(&schritt) {
                 return Err(FEHLER);
             }
@@ -246,21 +265,31 @@ impl Steuerung {
         } else {
             Licht::Aus
         });
-        Ok(true)
+        Ok(Some(status))
     }
-    fn auskunft(&self, c: u64, a: u64) -> Resultat<Satz> {
+    fn auskunft(&self, c: u64, a: u64, lauf: Option<&Nachpruefung>) -> Resultat<Satz> {
         let jetzt = Instant::now();
         let mut leitung = (self.verbinden)(true)?;
+        if lauf.is_some_and(|l| l.generation != leitung.generation) {
+            return Err(FEHLER);
+        }
         let frage = [20, c, a, 0, 0, 0, 0, 0];
         let rest = || Duration::from_secs(3).saturating_sub(jetzt.elapsed());
         let status = leitung.bis(frage, rest())?;
         // Das Prozessende erreicht die Dienstwache unabhängig vom Abschluss.
-        // Nur eine bestätigte, noch ausstehende Freigabe einmal nachlesen.
+        // Die Statusleitung kann der schließenden Arbeitspipe zuvorkommen.
+        // Nur für den letzten eigenen Schritt eine ausstehende Freigabe nachlesen.
+        let im_abbau = matches!(status,
+            [0, 3, 4, 1..=5000, 2, 0, 0, n] | [0, 4, 6, 1..=5000, 6, 0, 2, n]
+                if lauf.and_then(|l| l.budgetschritt) == Some(n)
+        );
         if a != 0
-            && matches!(
-                status,
-                [0, 3, 7, 1..=5000, 4, 0, 0 | 1, 1..=u64::MAX] | [0, 3, 7, 1..=5000, 5, 0, 0, _]
-            )
+            && (im_abbau
+                || matches!(
+                    status,
+                    [0, 3, 7, 1..=5000, 4, 0, 0 | 1, 1..=u64::MAX]
+                        | [0, 3, 7, 1..=5000, 5, 0, 0, _]
+                ))
         {
             std::thread::sleep(Duration::from_millis(40));
             return leitung.bis(frage, rest());
