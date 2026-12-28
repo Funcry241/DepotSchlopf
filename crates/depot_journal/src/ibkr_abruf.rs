@@ -16,13 +16,13 @@ pub const EXIT_WIEDERANLAUF_GATEWAY: u8 = 22;
 const FORMAT: &str = "ibkr-abruf-v1";
 
 /// Der Prozess- und Portbeleg beziehen sich auf denselben abgeschlossenen Abruf.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Gatewayfehler {
     PortVerweigert(Zeitpunkt),
     Geschlossen(Zeitpunkt),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Abrufstand {
     pub erfolg: Option<(Zeitpunkt, Cent)>,
     pub fehlgeschlagen: bool,
