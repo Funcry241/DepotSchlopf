@@ -236,7 +236,7 @@ pub(crate) fn rahmen(profil: Option<Betriebsprofil>) -> String {
         None => "gemeinsam",
     };
     let mut s = format!(
-        "<section id=\"statuspanel\" class=\"statuspanel\" data-teil=\"/teil/statuspanel?profil={wert}\" aria-label=\"Statusanzeige\">"
+        "<section id=\"statuspanel\" class=\"statuspanel\" data-teil=\"/teil/statuspanel?profil={wert}\" aria-label=\"Statusanzeige\"><!--STATUS-->"
     );
     s.push_str("</section>");
     s
@@ -615,15 +615,36 @@ fn gemeinsame_lampen(s: &mut String, d: &Dienst, daten: &Path, jetzt: Zeitpunkt)
     );
 }
 
+#[derive(Debug)]
+pub(super) enum Fehler {
+    ProfilUnbekannt,
+    Standwechsel,
+}
+
 pub(super) fn antwort(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt, mit_takt: bool) -> Vec<u8> {
+    match inhalt(d, abfrage, jetzt, mit_takt) {
+        Ok(html) => crate::http::antwort(200, crate::HTML, html.as_bytes()),
+        Err(Fehler::ProfilUnbekannt) => {
+            seiten::Seitenbereich::Gemeinsam.fehler(404, "Statusbereich unbekannt")
+        }
+        Err(Fehler::Standwechsel) => crate::http::antwort(409, crate::HTML, b"Stand wird erneuert"),
+    }
+}
+
+pub(super) fn inhalt(
+    d: &Dienst,
+    abfrage: &str,
+    jetzt: Zeitpunkt,
+    mit_takt: bool,
+) -> Result<String, Fehler> {
     let daten = d.wurzel.join("daten");
     let feld: fn(&mut crate::anzeige::Speicher) -> &mut Option<String> = match abfrage {
         "profil=papier" => |s| &mut s.papier.panel,
         "profil=echt" => |s| &mut s.echt.panel,
         "profil=gemeinsam" => |s| &mut s.gemeinsam,
-        _ => return seiten::Seitenbereich::Gemeinsam.fehler(404, "Statusbereich unbekannt"),
+        _ => return Err(Fehler::ProfilUnbekannt),
     };
-    let Some(mut html) = crate::anzeige::baustein(d, jetzt, feld, mit_takt, || {
+    let mut html = crate::anzeige::baustein(d, jetzt, feld, mit_takt, || {
         let mut html = seiten::marke(&d.start);
         match abfrage {
             "profil=papier" => papier(&mut html, d, jetzt, &daten),
@@ -631,14 +652,13 @@ pub(super) fn antwort(d: &Dienst, abfrage: &str, jetzt: Zeitpunkt, mit_takt: boo
             _ => gemeinsame_lampen(&mut html, d, &daten, jetzt),
         }
         html
-    }) else {
-        return crate::http::antwort(409, crate::HTML, b"Stand wird erneuert");
-    };
+    })
+    .ok_or(Fehler::Standwechsel)?;
     let (farbe, wert) = d.tentakel.wert();
     html.push_str(r#"<div class="statuspanel-gruppe">"#);
     tentakel(farbe, wert).schreibe(&mut html);
     html.push_str("</div></div>");
-    crate::http::antwort(200, crate::HTML, html.as_bytes())
+    Ok(html)
 }
 
 #[cfg(test)]

@@ -109,6 +109,7 @@ pub(super) fn einsetzen(
     jetzt: Zeitpunkt,
     antwort: Vec<u8>,
     stand: Option<&str>,
+    mehr_offen: bool,
 ) -> Vec<u8> {
     let Some((kopf, seite)) = std::str::from_utf8(&antwort)
         .ok()
@@ -164,6 +165,15 @@ pub(super) fn einsetzen(
             )
         })
     });
+    let mehr = if mehr_offen && status == 200 {
+        mehr_erststand(
+            seite,
+            |profil| crate::statuspanel::inhalt(d, profil, jetzt, true),
+            || klappe(d, u, jetzt),
+        )
+    } else {
+        None
+    };
     let meta = stand
         .filter(|_| status == 200)
         .map(|v| format!(r#"<meta name="erststand" content="{v}"></head>"#));
@@ -173,9 +183,23 @@ pub(super) fn einsetzen(
         &front,
         &stopp,
         messung.as_ref(),
+        mehr.as_ref(),
         lage.as_ref(),
     );
     crate::http::antwort(status, crate::HTML, html.as_bytes())
+}
+
+// Das Profil kommt aus der Seite. Bei Standwechsel bleibt Mehr für diese Seite
+// geschlossen. Der nächste Seitenaufruf versucht es mit derselben Einstellung erneut.
+fn mehr_erststand(
+    seite: &str,
+    panel: impl FnOnce(&str) -> Result<String, crate::statuspanel::Fehler>,
+    klappe: impl FnOnce() -> String,
+) -> Option<(String, String)> {
+    let (_, rest) = seite.split_once(r#"data-teil="/teil/statuspanel?"#)?;
+    let (profil, _) = rest.split_once('"')?;
+    let status = panel(profil).ok()?;
+    Some((klappe(), status))
 }
 
 // Beim Seitenwechsel die Quellen für beide Zeilen nur einmal prüfen. Nur einen
@@ -205,6 +229,7 @@ fn rahmen_fuellen(
     front: &str,
     stopp: &str,
     messung: Option<&(String, String)>,
+    mehr: Option<&(String, String)>,
     lage: Option<&(String, String)>,
 ) -> String {
     let mut html = String::with_capacity(
@@ -214,6 +239,7 @@ fn rahmen_fuellen(
             .saturating_add(stopp.len())
             .saturating_add(meta.map_or(0, str::len))
             .saturating_add(messung.map_or(0, |m| m.1.len()))
+            .saturating_add(mehr.map_or(0, |(k, p)| k.len().saturating_add(p.len())))
             .saturating_add(lage.map_or(0, |l| l.1.len())),
     );
     let mut rest = seite;
@@ -231,6 +257,14 @@ fn rahmen_fuellen(
     einfuegen("<!--STOPP-->", stopp);
     if let Some((marke, wert)) = messung {
         einfuegen(marke, wert);
+    }
+    if let Some((klappe, panel)) = mehr {
+        einfuegen(r#"<details id="mehr">"#, r#"<details id="mehr" open>"#);
+        einfuegen("<!--KLAPPE-->", klappe);
+        einfuegen("<!--STATUS-->", panel);
+    } else {
+        einfuegen("<!--KLAPPE-->", "");
+        einfuegen("<!--STATUS-->", "");
     }
     if let Some((marke, wert)) = lage {
         einfuegen(marke, wert);
@@ -489,6 +523,29 @@ mod tests {
 }
 
 #[test]
+fn mehr_bleibt_bei_standwechsel_geschlossen() {
+    let vorlage = r#"<details id="mehr"><!--KLAPPE--><section data-teil="/teil/statuspanel?profil=papier"><!--STATUS--></section></details>"#;
+    let mut gelesen = false;
+    let mehr = mehr_erststand(
+        vorlage,
+        |profil| {
+            assert_eq!(profil, "profil=papier");
+            Err(crate::statuspanel::Fehler::Standwechsel)
+        },
+        || {
+            gelesen = true;
+            "Gateway".into()
+        },
+    );
+    assert!(!gelesen);
+    let html = rahmen_fuellen(vorlage, None, "", "", None, mehr.as_ref(), None);
+    assert_eq!(
+        html,
+        r#"<details id="mehr"><section data-teil="/teil/statuspanel?profil=papier"></section></details>"#
+    );
+}
+
+#[test]
 fn kopf_ersetzt_nur_vorlagen_und_laesst_das_formular_am_platz() {
     let vorlage = "<head></head><!--WERTE--><!--STOPP--><!--MESSUNG-echt--><!--LAGE-echt--><main>Inhalt</main>";
     let stopp = "<button>NOT-HALT</button>";
@@ -498,6 +555,7 @@ fn kopf_ersetzt_nur_vorlagen_und_laesst_das_formular_am_platz() {
         "Werte",
         stopp,
         Some(&("<!--MESSUNG-echt-->".into(), "Zeiger".into())),
+        None,
         Some(&("<!--LAGE-echt-->".into(), "Lage".into())),
     );
     assert_eq!(
@@ -509,6 +567,7 @@ fn kopf_ersetzt_nur_vorlagen_und_laesst_das_formular_am_platz() {
         None,
         "<!--STOPP-->",
         stopp,
+        None,
         None,
         None,
     );

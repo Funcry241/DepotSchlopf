@@ -963,7 +963,12 @@ fn zeitplan_aus_formular(f: &[(String, String)]) -> Option<Zeitplan> {
         kurse: lies_uhrzeit(feld(f, "kurse")?)?,
         papier_danach: haken("papier_danach")?,
         nachrichten_an: haken("nachrichten_an")?,
-        vorbereitung: zeitplan::VorbereitungsPlan::aus_bool(haken("vorbereitung_an")?),
+        vorbereitung: match (haken("vorbereitung_an")?, feld(f, "vorbereitung_art")) {
+            (false, None | Some("lokal" | "extern")) => zeitplan::VorbereitungsPlan::Aus,
+            (true, Some("lokal")) => zeitplan::VorbereitungsPlan::Lokal,
+            (true, Some("extern")) => zeitplan::VorbereitungsPlan::An,
+            _ => return None,
+        },
         hinweis: zeitplan::HinweisPlan::aus_bool(haken("hinweis_an")?),
     })
 }
@@ -1278,13 +1283,12 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
                 "/einrichtung?m=auftrag_belegt#sicherung"
             }
         }
-        Art::UpdatePruefen => {
-            if d.von_hand(art, jetzt).is_ok() {
-                "/einrichtung?m=updatesuche_eingereiht#update"
-            } else {
-                "/einrichtung?m=updatesuche_belegt#update"
-            }
-        }
+        Art::UpdatePruefen => match (d.von_hand(art, jetzt).is_ok(), feld(f, "antwort")) {
+            (true, Some("kurz")) => return http::text(200, "eingereiht"),
+            (false, Some("kurz")) => return http::text(409, "belegt"),
+            (true, _) => "/einrichtung?m=updatesuche_eingereiht#update",
+            (false, _) => "/einrichtung?m=updatesuche_belegt#update",
+        },
         Art::IbkrPapier => return ibkr_papier::testen(d),
         Art::IbkrEchthandel | Art::IbkrEchtWiederanlauf | Art::IbkrPapierproben => {
             return seiten::fehler(400, "Nur im internen Zeitplan.");
@@ -1380,9 +1384,20 @@ fn update_freigabe_starten(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
 }
 
 fn zeitplan_aendern(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
+    // Auch die Aktion und die Haken müssen eindeutig sein. Bei Widerspruch
+    // keinen Entwurf mit einer willkürlich ausgewählten Auswertung anbieten.
+    let mut namen = std::collections::BTreeSet::new();
+    if f.iter().any(|(name, _)| !namen.insert(name)) {
+        return http::umleitung("/papier/einrichtung?m=zeitplan_ungueltig#zeitplan");
+    }
     let (meldung, entwurf, ergebnis) = match feld(f, "aktion") {
         Some(aktion @ ("speichern" | "speichern_an")) => {
             let entwurf = seiten::Entwurf::aus_formular(f).als_abfrage();
+            if feld(f, "vorbereitung_an") == Some("ja") && feld(f, "nachrichten_an").is_none() {
+                return http::umleitung(&format!(
+                    "/papier/einrichtung?m=vorbereitung_quellen{entwurf}#zeitplan"
+                ));
+            }
             let Some(plan) = zeitplan_aus_formular(f) else {
                 return http::umleitung(&format!(
                     "/papier/einrichtung?m=zeitplan_ungueltig{entwurf}#zeitplan"
@@ -1391,11 +1406,6 @@ fn zeitplan_aendern(d: &Dienst, f: &[(String, String)]) -> Vec<u8> {
             if !zeitplan::morgenplan(&plan) {
                 return http::umleitung(&format!(
                     "/papier/einrichtung?m=zeitplan_kursfenster{entwurf}#zeitplan"
-                ));
-            }
-            if plan.vorbereitung.aktiv() && !plan.nachrichten_an {
-                return http::umleitung(&format!(
-                    "/papier/einrichtung?m=vorbereitung_quellen{entwurf}#zeitplan"
                 ));
             }
             (
@@ -1480,7 +1490,13 @@ fn ausliefern(
         && !a.pfad.contains('.'))
     .then(|| anzeige::version(d, jetzt));
     let roh = behandle_anfrage(d, u, a, jetzt, hintergrund);
-    front::einsetzen(d, u, jetzt, roh, stand.as_deref())
+    let mehr_offen = stand.is_some()
+        && a.kopf("cookie").is_some_and(|werte| {
+            werte
+                .split(';')
+                .any(|wert| wert.trim() == "depotschlopf_mehr=auf")
+        });
+    front::einsetzen(d, u, jetzt, roh, stand.as_deref(), mehr_offen)
 }
 
 fn behandle_anfrage(

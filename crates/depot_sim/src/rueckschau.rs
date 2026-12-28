@@ -3,6 +3,7 @@
 
 mod aufwaertsdruck;
 mod ausstiegsvergleich;
+mod dauervergleich;
 mod ranggruppen;
 mod rotation;
 mod schattenkonten;
@@ -294,6 +295,21 @@ pub fn schattenkontenbericht(stand: &Stand, jetzt: Zeitpunkt, von: Datum, bis: D
         bis,
         jetzt,
     )
+}
+
+/// Der Vergleich ab Papierstart braucht auch die geprüften Journalzeilen,
+/// damit ein Kapitalwechsel nicht als Handelsergebnis erscheint.
+pub fn schattenkonten_mit_dauervergleich(
+    stand: &Stand,
+    eintraege: &[(depot_journal::Art, String)],
+    jetzt: Zeitpunkt,
+    von: Datum,
+    bis: Datum,
+) -> String {
+    let historie = ausstiegsvergleich::Historie::laden(stand, jetzt);
+    let mut text = schattenkonten::bericht(stand, &historie, von, bis, jetzt);
+    dauervergleich::bericht(stand, eintraege, &historie, bis, jetzt, &mut text);
+    text
 }
 
 /// Separater Exportabschnitt, unabhängig vom Zeitraum der echten Tage.

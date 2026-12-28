@@ -1753,6 +1753,14 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
 .updatefelder{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr));gap:1rem;margin-block:.6rem;align-items:start}
 .updatefelder>*{min-width:0;overflow-wrap:anywhere}
 .updatefelder p,.neuerungen h3,.neuerungen ul{margin-block:0 .5rem}
+.suchstand{display:flow-root;min-block-size:calc(2lh + 1.25rem)}
+.updatefelder>:first-child,#update-entscheidung{container:angebot / inline-size}
+@container angebot (max-width:26rem){.angebotsstand{min-block-size:2lh}}
+:is(.updatefelder,#update-entscheidung) [inert]{opacity:.65}
+.updatesuche{inline-size:min(100%,13rem);margin-block:0 .75rem}
+.updatesuche button{inline-size:100%;box-sizing:border-box;line-height:1.25}
+main .updatesuche button,:is(.updatefelder,#update-entscheidung) button.primaer:disabled{border-width:1px}
+:is(.updatefelder,#update-entscheidung) .aktionszeile>:is(button,a.aktion){border-width:1px;inline-size:min(100%,12rem);text-align:center;box-sizing:border-box}
 .neuerungen{border-inline-start:3px solid var(--linie);padding-inline-start:1rem}
 .neuerungen ul{padding-inline-start:1.2rem}
 .neuerungen li+li{margin-top:.35rem}

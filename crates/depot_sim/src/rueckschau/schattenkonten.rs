@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use depot_journal::{KiZweck, Stand};
+use depot_journal::{KiZweck, Stand, ki_einstellungen::KiKontobereich};
 use depot_kern::liste::papierorder_schluss;
 use depot_kern::{BP_GANZ, Boerse, Cent, Datum, Grenzen, Isin, Rundung, Zeitpunkt};
 
@@ -182,7 +182,9 @@ fn beratungskosten(stand: &Stand, zeitraum: Zeitraum) -> BTreeMap<Datum, Option<
     let ki = stand.ki();
     let mut tage = BTreeMap::new();
     for (nr, buchung) in ki.buchungen().iter().enumerate() {
-        if !(zeitraum.von..=zeitraum.bis).contains(&buchung.datum) {
+        if !(zeitraum.von..=zeitraum.bis).contains(&buchung.datum)
+            || ki.buchungsbereich(nr) != Some(KiKontobereich::Papier)
+        {
             continue;
         }
         let Some((KiZweck::Erstmeinung | KiZweck::Zweitmeinung | KiZweck::Abstimmung, abgerechnet)) =
@@ -374,7 +376,7 @@ pub(super) fn bericht(
         .filter(|b| matches!(b.befund, Befund::Luecke))
         .count();
     let mut text = format!(
-        "\n## Vier Schattenkonten\n\nModellrechnung mit je 5.000 € Startkapital im Exportfenster {von} bis {bis}. Bargeld bleibt unverzinst. Beide Aufwärtsdruck-Konten nutzen vorab protokollierte Signale, höchstens eine offene Position und bis zu 40 % des belegten Kontowerts pro Einstieg. Es gelten Standardlimit, ganze Stücke, Papiergebühren und Modellspread. Der Ausstieg erfolgt am fünften folgenden Börsentag. Fehlt der Ausstiegskurs, bleibt der Erlös offen. Weitere Käufe verwenden das belegte Restbargeld. Offene Positionen bewertet der Bericht am letzten vorgesehenen Schluss nach modellierten Verkaufskosten.\n\nDas Beratungskonto verlangt zusätzlich einen belegten gemeinsamen Kaufstand für denselben Wert am Signaltag und wartet dessen Bereitschaft ab. Es trägt einmal die Hälfte der gebuchten Erst- und Zweitmeinungs- sowie Abstimmungskosten des gesamten Exportfensters, insgesamt auf ganze Cent aufgerundet. Ohne Beratung fallen keine Kosten an. Offene Abrechnungen lassen den Endwert offen. EUNL hält ab dem ersten Xetra-Schluss im Fenster bis zum letzten vorgesehenen Schluss. Die fortgeschriebenen Journalstrategien Stärke, Zahlen und Korb laufen separat. Der Abschnitt EUNL und €STR zeigt zusätzlich verzinstes Bargeld.\n\nBörsentag-Belege: {}, davon {marktluecken} mit Marktlücke. Tage mit Aufwärtsdruck-Signal: {}. Fehlende Kurs- oder Kostenbelege können einen Endwert offenlassen.\n\n| Konto | Modell-Endwert | Netto | Käufe | Abgerechnete Beratungskosten |\n|---|---:|---:|---:|---:|\n",
+        "\n## Vier Schattenkonten\n\nModellrechnung mit je 5.000 € Startkapital im Exportfenster {von} bis {bis}. Bargeld bleibt unverzinst. Beide Aufwärtsdruck-Konten nutzen vorab protokollierte Signale, höchstens eine offene Position und bis zu 40 % des belegten Kontowerts pro Einstieg. Es gelten Standardlimit, ganze Stücke, Papiergebühren und Modellspread. Der Ausstieg erfolgt am fünften folgenden Börsentag. Fehlt der Ausstiegskurs, bleibt der Erlös offen. Weitere Käufe verwenden das belegte Restbargeld. Offene Positionen bewertet der Bericht am letzten vorgesehenen Schluss nach modellierten Verkaufskosten.\n\nDas Beratungskonto verlangt zusätzlich einen belegten gemeinsamen Kaufstand für denselben Wert am Signaltag und wartet dessen Bereitschaft ab. Es trägt einmal die Hälfte der gebuchten Erst- und Zweitmeinungs- sowie Abstimmungskosten im Papierbereich des gesamten Exportfensters, insgesamt auf ganze Cent aufgerundet. Ohne Beratung fallen keine Kosten an. Offene Abrechnungen lassen den Endwert offen. EUNL hält ab dem ersten Xetra-Schluss im Fenster bis zum letzten vorgesehenen Schluss. Die fortgeschriebenen Journalstrategien Stärke, Zahlen und Korb laufen separat. Der Abschnitt EUNL und €STR zeigt zusätzlich verzinstes Bargeld.\n\nBörsentag-Belege: {}, davon {marktluecken} mit Marktlücke. Tage mit Aufwärtsdruck-Signal: {}. Fehlende Kurs- oder Kostenbelege können einen Endwert offenlassen.\n\n| Konto | Modell-Endwert | Netto | Käufe | Abgerechnete Beratungskosten |\n|---|---:|---:|---:|---:|\n",
         befunde.len(),
         signaltage.len()
     );

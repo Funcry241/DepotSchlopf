@@ -684,3 +684,109 @@ fn sicherung_deaktiviert_start_bis_zur_wiederholung() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn lokale_vorbereitung_ersetzt_automatischen_beraterauftrag_auch_nach_neustart()
+-> Result<(), String> {
+    use depot_dienst::zeitplan::VorbereitungsPlan;
+    let wurzel = eingeschaltet(ordner()?)?;
+    let t = Datum::neu(2026, 11, 7)
+        .and_then(|d| Zeitpunkt::frankfurt(d, 12, 0, 0))
+        .ok_or("Samstag")?;
+    let d = dienst(wurzel.clone(), true);
+    let formular = |ziel: &str| {
+        formular_post(
+            "/zeitplan",
+            &format!(
+                "t={TOKEN}&aktion=speichern&termine=07%3A20&kurse=07%3A30&nachrichten_an=ja&vorbereitung_an=ja&vorbereitung_art={ziel}"
+            ),
+        )
+    };
+    let senden = |ziel| text(&behandle(&d, &Attrappe::default(), &formular(ziel), t));
+    assert!(senden("falsch").contains("m=zeitplan_ungueltig"));
+    assert!(senden("lokal").contains("m=zeitplan"));
+    let plan = d.sperre().zeitplan;
+    assert_eq!(plan.vorbereitung, VorbereitungsPlan::Lokal);
+    assert_eq!(Zeitplan::lies(&plan.als_text())?, plan);
+    assert!(Zeitplan::lies(&(plan.als_text() + "vorbereitung_an=ja\n")).is_err());
+    let seite = get(&d, "/papier/einrichtung", t);
+    assert!(seite.contains(r#"value="lokal" selected>Nur lokal vorbereiten"#));
+    let (nr, kind) = d.schritt(t).ok_or("Schlagzeilen")?;
+    assert_eq!(
+        d.sperre().laufend.as_ref().map(|a| a.art),
+        Some(Art::Nachrichten)
+    );
+    d.verfolge(nr, kind, || {
+        Datum::neu(2026, 11, 7).and_then(|d| Zeitpunkt::frankfurt(d, 12, 0, 0))
+    });
+    assert!(d.schritt(t).is_none());
+    drop(d);
+    let neu = dienst(wurzel.clone(), true);
+    assert_eq!(neu.sperre().zeitplan.vorbereitung, VorbereitungsPlan::Lokal);
+    assert!(neu.schritt(t).is_none());
+    // Auch ein bereits eingereihter externer Zeitplanauftrag verliert seine Gültigkeit.
+    neu.einreihen(Art::Vorbereiten, Anlass::Zeitplan)?;
+    assert!(neu.schritt(t).is_none());
+    assert!(neu.sperre().laufend.is_none());
+    // Ein Wechsel nach einer begonnenen lokalen Vorbereitung darf am selben Tag
+    // keinen automatischen kostenpflichtigen zweiten Versuch buchen.
+    depot_dienst::werkbank::schreibe_ganz(
+        &wurzel.join("daten/lokale-ki/vorbereitung-2026-11-07.txt"),
+        "offen",
+    )?;
+    let antwort = text(&behandle(
+        &neu,
+        &Attrappe::default(),
+        &formular("extern"),
+        t,
+    ));
+    assert!(antwort.contains("m=zeitplan"));
+    assert_eq!(neu.sperre().zeitplan.vorbereitung, VorbereitungsPlan::An);
+    assert!(neu.schritt(t).is_none());
+    neu.einreihen(Art::Vorbereiten, Anlass::Zeitplan)?;
+    assert!(neu.schritt(t).is_none());
+    assert!(neu.von_hand(Art::Vorbereiten, t).is_ok());
+    Ok(())
+}
+
+#[test]
+fn unklare_auswertung_veraendert_keinen_gespeicherten_zeitplan() -> Result<(), String> {
+    use depot_dienst::zeitplan::VorbereitungsPlan;
+    let wurzel = eingeschaltet(ordner()?)?;
+    let t = donnerstag(12, 0)?;
+    let d = dienst(wurzel.clone(), true);
+    let senden = |wahl: &str| {
+        let f = formular_post(
+            "/zeitplan",
+            &format!(
+                "t={TOKEN}&aktion=speichern&termine=07%3A20&kurse=07%3A30&nachrichten_an=ja&vorbereitung_an=ja{wahl}"
+            ),
+        );
+        text(&behandle(&d, &Attrappe::default(), &f, t))
+    };
+    for (wahl, erwartet) in [
+        ("extern", VorbereitungsPlan::An),
+        ("lokal", VorbereitungsPlan::Lokal),
+    ] {
+        assert!(senden(&format!("&vorbereitung_art={wahl}")).contains("m=zeitplan#"));
+        let plan = d.sperre().zeitplan;
+        assert_eq!(plan.vorbereitung, erwartet);
+        for falsch in [
+            "",
+            "&vorbereitung_art=",
+            "&vorbereitung_art=extern&vorbereitung_art=lokal",
+            "&vorbereitung_art=lokal&vorbereitung_art=extern",
+            "&vorbereitung_art=extern&vorbereitung_an=nein",
+            "&vorbereitung_art=extern&nachrichten_an=ja",
+            "&vorbereitung_art=extern&aktion=speichern_an",
+        ] {
+            assert!(senden(falsch).contains("m=zeitplan_ungueltig"));
+            assert_eq!(d.sperre().zeitplan, plan);
+            assert_eq!(
+                fs::read_to_string(wurzel.join("daten/zeitplan.txt")).map_err(|e| e.to_string())?,
+                plan.als_text()
+            );
+        }
+    }
+    Ok(())
+}

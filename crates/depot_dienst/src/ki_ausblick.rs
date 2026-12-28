@@ -426,7 +426,10 @@ fn berater_zeitplan(z: &Zustand, jetzt: Zeitpunkt) -> String {
                 datum_text(tag),
             );
         }
-        if (tag != heute || h < 23) && vorbereitung_offen(z, tag) {
+        if (tag != heute || h < 23)
+            && z.zeitplan.vorbereitung == crate::zeitplan::VorbereitungsPlan::An
+            && vorbereitung_offen(z, tag)
+        {
             return format!(
                 "Handelstag vorbereiten am {} · nach erfolgreichem Schlagzeilenabruf.",
                 datum_text(tag),

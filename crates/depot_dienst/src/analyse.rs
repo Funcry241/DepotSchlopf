@@ -926,6 +926,7 @@ fn rangprobe(daten: &Path) -> depot_lage::kandidatenschatten::profit::Rangprobe 
 fn historische_kursberichte(
     daten: &Path,
     stand: &Stand,
+    eintraege: &[(depot_journal::Art, String)],
     jetzt: Zeitpunkt,
     zeitraum: Zeitraum,
 ) -> String {
@@ -933,13 +934,13 @@ fn historische_kursberichte(
         stand,
         jetzt,
         Some(&dividenden::laden(daten, jetzt)),
-    ) + &depot_lage::rueckschau::schattenkontenbericht(stand, jetzt, zeitraum.von, zeitraum.bis)
-        + &depot_lage::rueckschau::rotationsbericht(
-            stand.kurse(),
-            jetzt,
-            zeitraum.von,
-            zeitraum.bis,
-        )
+    ) + &depot_lage::rueckschau::schattenkonten_mit_dauervergleich(
+        stand,
+        eintraege,
+        jetzt,
+        zeitraum.von,
+        zeitraum.bis,
+    ) + &depot_lage::rueckschau::rotationsbericht(stand.kurse(), jetzt, zeitraum.von, zeitraum.bis)
         + &depot_lage::ereignisfolge::weltmodell::bericht(stand, zeitraum.von, zeitraum.bis, jetzt)
 }
 
@@ -991,9 +992,10 @@ fn journalpaket(
                     zeitraum.bis,
                 )
                 + &nachher.bericht
-                + &historische_kursberichte(daten, stand, jetzt, zeitraum)
-                + &depot_lage::kandidatenschatten::profit::bericht(
+                + &historische_kursberichte(daten, stand, eintraege, jetzt, zeitraum)
+                + &depot_lage::kandidatenschatten::profit::bericht_mit_sortierung(
                     stand,
+                    belege.sortierung(stand),
                     zeitraum.von,
                     zeitraum.bis,
                     jetzt,

@@ -159,7 +159,7 @@ fn frage(
         Err(s) if budgetgrenze(&s) => return Ok(None),
         Err(s) => return Err(crate::lauf::halt(format!("Abstimmungsreservierung: {s:?}"))),
     };
-    let positionskaeufe = crate::positionskauf::lies(buch.stand(), &topf.topf);
+    let positionskaeufe = crate::positionskauf::lies_am(buch.stand(), &topf.topf, zyklus.tag.datum);
     let verlauf = crate::kursverlauf::fuer_lage(
         buch.stand(),
         &zyklus.tag.kurse,

@@ -45,6 +45,7 @@ impl Tokenbelege {
 }
 
 struct Aufruf {
+    sortiert: Option<bool>,
     zusatz: Option<usize>,
     tag: Datum,
     wer: BeraterId,
@@ -55,6 +56,23 @@ struct Aufruf {
 }
 
 impl Gespraechsbelege {
+    pub(super) fn sortierung(&self, stand: &Stand) -> BTreeMap<usize, bool> {
+        self.buchungen
+            .iter()
+            .filter_map(|(&nr, beleg)| {
+                let aufruf = beleg.as_ref()?;
+                let ki = stand.ki();
+                let b = ki.buchungen().get(nr)?;
+                (aufruf.wer == b.berater
+                    && aufruf.tag == b.datum
+                    && aufruf.zweck == "erstmeinung"
+                    && ki.buchungsbereich(nr)
+                        == Some(depot_journal::ki_einstellungen::KiKontobereich::Papier)
+                    && ki.buchungsbeleg(nr) == Some((depot_journal::KiZweck::Erstmeinung, true)))
+                .then_some((nr, aufruf.sortiert?))
+            })
+            .collect()
+    }
     pub(super) fn fehlender_tag(&mut self) {
         self.fehlende_tage = self.fehlende_tage.saturating_add(1);
     }
@@ -88,6 +106,11 @@ impl Gespraechsbelege {
                 .and_modify(|beleg| *beleg = None)
                 .or_insert_with(|| {
                     Some(Aufruf {
+                        sortiert: if e.rolle == "haupt" && e.ergebnis == "ok" {
+                            e.frage.as_deref().and_then(super::nachrichten::nutzung)
+                        } else {
+                            None
+                        },
                         zusatz: e.frage.as_deref().and_then(zusatzlaenge),
                         tag,
                         wer,
@@ -567,6 +590,36 @@ mod tests {
             "| Maus | 0,00 € | {betrag} (1) | 0 von 1 | – | – | – | – |"
         )));
         drop(journal);
+        std::fs::remove_dir_all(ordner).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    #[test]
+    fn sortierung_nur_bei_bezahlter_eindeutiger_erstfrage() -> Result<(), String> {
+        let ordner =
+            std::env::temp_dir().join(format!("depot-sortierung-{}", crate::neues_token()));
+        std::fs::create_dir(&ordner).map_err(|e| e.to_string())?;
+        let pfad = ordner.join("journal.txt");
+        let fehler = |e| format!("{e:?}");
+        Journal::einrichten(&pfad).map_err(fehler)?;
+        let mut j = Journal::oeffnen(&pfad).map_err(fehler)?;
+        let zeit = Zeitpunkt::lies("2026-12-01T10:00:00Z").ok_or("Zeit")?;
+        let tag = zeit.frankfurt_tag().ok_or("Tag")?;
+        let e = j
+            .reserviere_fuer(BeraterId::Maus, tag, 1, KiZweck::Erstmeinung)
+            .map_err(|x| format!("{x:?}"))?;
+        let nr = e.buchungsnummer();
+        let mut g = gespraech(zeit, nr);
+        g.frage = Some("Vorsortierung von Gemini (optionale Zusatz-KI, ungeprüft).".into());
+        let mut b = Gespraechsbelege::default();
+        b.erfasse(std::slice::from_ref(&g), 0);
+        assert!(b.sortierung(j.stand()).is_empty());
+        j.rechne_ki_ab(&e.abrechnung(12, 3).ok_or("Abrechnung")?)
+            .map_err(fehler)?;
+        assert_eq!(b.sortierung(j.stand()).get(&nr), Some(&true));
+        b.erfasse(&[g], 0);
+        assert!(b.sortierung(j.stand()).is_empty());
+        drop(j);
         std::fs::remove_dir_all(ordner).map_err(|e| e.to_string())?;
         Ok(())
     }

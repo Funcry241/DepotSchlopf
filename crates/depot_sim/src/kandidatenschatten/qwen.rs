@@ -9,6 +9,32 @@ use depot_journal::{AuftragsLage, aufloesung::zieltag};
 use depot_kern::{TopfId, abdruck::sha256_hex};
 use std::fmt::Write as _;
 
+/// Stammt aus der belegten Phase, unabhängig von der Beschriftung und vom Modelltext.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Herkunft {
+    Erstmeinung(TopfId),
+    Abstimmung,
+}
+
+impl Herkunft {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Erstmeinung(topf) => wer(topf),
+            Self::Abstimmung => "Abstimmung",
+        }
+    }
+}
+
+/// Nur für die Auswertung. Kein Teil der Anfrage und auch kein Teil ihres Schlüssels.
+#[derive(Debug)]
+pub struct Kaufprobe {
+    pub herkunft: Herkunft,
+    pub bereit_ab: Option<Zeitpunkt>,
+    /// Erwartete und erzielte Nettodifferenz zum EUNL-Kurs in Basispunkten.
+    pub nach_5: Option<(i64, i64)>,
+    pub nach_60: Option<(i64, i64)>,
+}
+
 #[derive(Debug)]
 pub struct Fall {
     pub id: String,
@@ -19,6 +45,7 @@ pub struct Fall {
     pub vergleich: String,
     pub schluss: Option<Zeitpunkt>,
     pub vorteil: Option<i64>,
+    pub kauf: Option<Kaufprobe>,
 }
 
 fn wer(t: TopfId) -> &'static str {
@@ -40,6 +67,7 @@ impl Fall {
             vergleich: String::new(),
             schluss: None,
             vorteil: None,
+            kauf: None,
         }
     }
 }
@@ -187,6 +215,34 @@ fn vorgeschichte(m: &Markt<'_>, isin: &Isin, tag: Datum) -> String {
     format!("Frühere Schlusskurse in Cent, jüngster zuerst {preise:?}.")
 }
 
+fn kaufprobe(
+    m: &Markt<'_>,
+    k: &crate::schattenkandidaten::Kandidat,
+    herkunft: Herkunft,
+    these: Option<&crate::schattenkandidaten::Kaufthese>,
+) -> Kaufprobe {
+    let prognose = |tage, erwartung: Option<i64>| {
+        let soll = erwartung?;
+        if k.phase != Phase::Erstmeinung {
+            return None;
+        }
+        let super::Thesenstand::Bewertet {
+            netto_gegen_eunl_bp,
+            ..
+        } = m.gegenrechnung(k, tage)?
+        else {
+            return None;
+        };
+        Some((soll, netto_gegen_eunl_bp))
+    };
+    Kaufprobe {
+        herkunft,
+        bereit_ab: k.bereit_ab,
+        nach_5: prognose(5, these.and_then(|t| t.netto_eunl_5_bp)),
+        nach_60: prognose(60, these.and_then(|t| t.netto_eunl_60_bp)),
+    }
+}
+
 pub(super) fn ideen(
     s: &Stand,
     m: &Markt<'_>,
@@ -202,29 +258,32 @@ pub(super) fn ideen(
             .map(|p| (p.tag, p.lauf, p.topf, p.phase)),
     );
     let thesen = kaufthesen(s);
+    let gefragt = (!nur_kauf).then(|| crate::schattenkandidaten::kaufthesen_gefragt(s));
     let quellen = crate::schattenkandidaten::kaufquellen(s);
-    let alle = kandidaten(s);
+    // Eine Bereitstellung vor dem Beratungstag darf auch den Vergleich
+    // über 5 und 60 Handelstage nicht in die Vergangenheit verschieben.
+    let mut alle = kandidaten(s);
+    alle.retain(|k| {
+        k.bereit_ab
+            .is_none_or(|ab| ab <= m.jetzt && ab.frankfurt_tag().is_some_and(|tag| tag >= k.tag))
+    });
     let index = BTreeSet::from_iter(
         alle.iter()
             .map(|k| (k.tag, k.lauf, k.topf, k.phase, &k.isin)),
     );
-    let mit_ziel: BTreeSet<_> = crate::schattenkandidaten::vergleichsziele(s)
-        .into_iter()
-        .filter(|k| k.phase == Phase::Erstmeinung)
-        .filter_map(|k| Some((k.tag, k.lauf?, k.topf)))
-        .collect();
     for k in &alle {
         let Some(nr) = k.lauf else { continue };
         let t = k.tag;
         let belegt = |phase| phasen.contains(&(t, nr, k.topf, phase));
-        if !belegt(k.phase) || k.bereit_ab.is_some_and(|a| a > m.jetzt) {
+        if !belegt(k.phase) {
             continue;
         }
-        let autor = match k.phase {
-            Phase::Erstmeinung => wer(k.topf),
-            Phase::Gemeinsam if belegt(Phase::Runde(1)) => "Abstimmung",
+        let herkunft = match k.phase {
+            Phase::Erstmeinung => Herkunft::Erstmeinung(k.topf),
+            Phase::Gemeinsam if belegt(Phase::Runde(1)) => Herkunft::Abstimmung,
             _ => continue,
         };
+        let autor = herkunft.name();
         let key = (t, nr, k.topf, k.isin.clone());
         let these = thesen.get(&key);
         let quelle = quellen.get(&key);
@@ -252,6 +311,10 @@ pub(super) fn ideen(
         ) {
             let _ = einstieg(m, &mut f, &k.isin, start, n, limit);
         }
+        let angefragt = gefragt
+            .as_ref()
+            .is_some_and(|g| g.contains(&(t, nr, k.topf)));
+        f.kauf = Some(kaufprobe(m, k, herkunft, these.filter(|_| angefragt)));
         if k.phase == Phase::Erstmeinung {
             for (phase, art) in [
                 (Phase::Zweitmeinung, "Veto"),
@@ -273,6 +336,20 @@ pub(super) fn ideen(
     if nur_kauf {
         return;
     }
+    ohne_kaufziel(s, m, faelle, phasen);
+}
+
+fn ohne_kaufziel(
+    s: &Stand,
+    m: &Markt<'_>,
+    faelle: &mut Vec<Fall>,
+    phasen: BTreeSet<(Datum, usize, TopfId, Phase)>,
+) {
+    let mit_ziel: BTreeSet<_> = crate::schattenkandidaten::vergleichsziele(s)
+        .into_iter()
+        .filter(|k| k.phase == Phase::Erstmeinung)
+        .filter_map(|k| Some((k.tag, k.lauf?, k.topf)))
+        .collect();
     let mut koerbe = BTreeMap::new();
     for (tag, nr, topf, phase) in phasen {
         if phase == Phase::Erstmeinung && !mit_ziel.contains(&(tag, nr, topf)) {

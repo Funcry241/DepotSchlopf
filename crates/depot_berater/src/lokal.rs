@@ -6,6 +6,7 @@ use std::time::Duration;
 use depot_kern::json::{self, Json, zitiere};
 
 mod lernfrage;
+mod meldungen;
 mod prozess;
 mod verwaltung;
 
@@ -213,13 +214,19 @@ fn analyse(modell: &str, weiter: bool, sparsam: bool) -> Result<String, &'static
     if !modellliste(&tags)?.contains(&modell) {
         return Err("modell");
     }
+    let paket = meldungen::paket(&eingabe);
+    let (aufgabe, daten) = paket
+        .as_ref()
+        .map_or((AUFGABE, eingabe.as_str()), |(text, _)| {
+            (meldungen::AUFGABE, text.as_str())
+        });
     let keep_alive = if weiter { 45 } else { 0 };
     let kontext = if sparsam { 2048 } else { 4096 };
     let payload = format!(
         "{{\"model\":{},\"stream\":false,\"think\":false,\"format\":\"json\",\"keep_alive\":{keep_alive},\"options\":{{\"num_ctx\":{kontext},\"num_predict\":1024,\"temperature\":0}},\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":{}}}]}}",
         zitiere(modell),
-        zitiere(AUFGABE),
-        zitiere(&eingabe)
+        zitiere(aufgabe),
+        zitiere(daten)
     );
     let antwort = lesen(
         agent(ANALYSE)
@@ -231,6 +238,15 @@ fn analyse(modell: &str, weiter: bool, sparsam: bool) -> Result<String, &'static
         return Err("kontext");
     }
     let inhalt = vollstaendige_antwort(&antwort).ok_or("format")?;
+    if let Some((_, n)) = paket {
+        // Nur eine bestätigte lokale Antwort darf als inhaltlicher Fehler
+        // gelten. Bei unklarem Prozessabschluss bleibt die GPU gesperrt.
+        if antwort.doppelte_felder() || antwort.feld("model").and_then(Json::text) != Some(modell) {
+            return Err("format");
+        }
+        let normal = meldungen::auspacken(inhalt, n).ok_or("meldungsformat")?;
+        return Ok(mit_ladezeit(&antwort, &normal, ""));
+    }
     Ok(mit_ladezeit(&antwort, inhalt, ""))
 }
 

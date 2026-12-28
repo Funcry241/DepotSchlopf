@@ -24,6 +24,10 @@ const VERSION: &str = "0.1.16";
 const BERICHT: &str = "neuro2026-beobachtung.json";
 const MAX_BYTES: usize = 4_000_000;
 const MAX_PAARE: usize = 8192;
+// P7 begrenzt die Rangliste und jede Anfrage unabhängig von der Größe des Berichts.
+const MAX_RANG: usize = 5888;
+const MAX_ANFRAGE: usize = 1_048_576;
+const RANG_ZU_GROSS: &str = "Mehr als 5.888 Prüffälle für P7. Kürzeren Prüfzeitraum wählen.";
 
 #[derive(Debug)]
 pub(crate) struct ModellBericht {
@@ -356,7 +360,7 @@ fn austausch(
         "{{\"format\":\"{FORMAT}\",\"schema\":\"{SCHEMA}\",\"op\":\"{op}\",\"rows\":[{}]}}",
         zeilen.join(",")
     );
-    if eingabe.len() > MAX_BYTES {
+    if eingabe.len() > MAX_ANFRAGE {
         return Err("Zu viele Neuro2026-Eingaben für einen Lauf.".into());
     }
     schreibe_ganz(&ordner.join(format!("{op}-eingabe.json")), &eingabe)?;
@@ -698,6 +702,9 @@ fn bericht_lauf(
     pruef: &[&Zeile],
     ordner: &Path,
 ) -> Result<Option<ModellLauf>, String> {
+    if pruef.len() > MAX_RANG {
+        return Err(RANG_ZU_GROSS.into());
+    }
     let train: Vec<_> = train
         .iter()
         .map(|(z, label)| format!("{{\"x\":{},\"stufe\":{label}}}", merkmale(z.merkmale)))
@@ -756,6 +763,21 @@ pub(super) struct Lernstand {
     pub ohne_bezug: usize,
     pub prueffaelle: usize,
     pub pruefurteile: usize,
+}
+
+impl Lernstand {
+    pub(crate) fn fehlt(&self) -> Option<&'static str> {
+        match (self.mit_bezug, self.ohne_bezug, self.prueffaelle) {
+            (0, 0, _) => Some("Es fehlen KI-Übereinstimmungen mit und ohne Belegbezug."),
+            (0, _, _) => Some("Es fehlt eine KI-Übereinstimmung mit Belegbezug."),
+            (_, 0, _) => Some("Es fehlt eine KI-Übereinstimmung ohne Belegbezug."),
+            (_, _, 0) => Some(
+                "Es fehlen spätere Prüffälle mit drei vollen Handelstagen Abstand zum Training.",
+            ),
+            (_, _, n) if n > MAX_RANG => Some(RANG_ZU_GROSS),
+            _ => None,
+        }
+    }
 }
 
 /// Prüft einen vorgeschlagenen Zeitraum anhand derselben Fälle wie der Modelllauf.

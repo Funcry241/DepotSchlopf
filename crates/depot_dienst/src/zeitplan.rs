@@ -20,10 +20,11 @@ pub enum VorbereitungsPlan {
     #[default]
     Aus,
     An,
+    Lokal,
 }
 impl VorbereitungsPlan {
     pub fn aktiv(self) -> bool {
-        self == Self::An
+        self != Self::Aus
     }
     pub fn aus_bool(an: bool) -> Self {
         if an { Self::An } else { Self::Aus }
@@ -133,8 +134,10 @@ impl Zeitplan {
         if self.nachrichten_an {
             text.push_str("nachrichten_an=ja\n");
         }
-        if self.vorbereitung.aktiv() {
-            text.push_str("vorbereitung_an=ja\n");
+        match self.vorbereitung {
+            VorbereitungsPlan::An => text.push_str("vorbereitung_an=ja\n"),
+            VorbereitungsPlan::Lokal => text.push_str("vorbereitung_lokal=ja\n"),
+            VorbereitungsPlan::Aus => {}
         }
         if !self.hinweis.aktiv() {
             text.push_str("hinweis_aus=ja\n");
@@ -164,17 +167,22 @@ impl Zeitplan {
         let kurse = lies_uhrzeit(&wert("kurse")?).ok_or("Zeitplan: kurse")?;
         let papier_danach = lies_ja_nein(&wert("papier_danach")?).ok_or("Zeitplan: papier")?;
         let mut nachrichten_an = false;
-        let mut vorbereitung_an = false;
+        let mut vorbereitung = VorbereitungsPlan::Aus;
         let mut hinweis_aus = false;
         for zeile in z {
             match zeile {
                 "nachrichten_an=ja" if !nachrichten_an => nachrichten_an = true,
-                "vorbereitung_an=ja" if !vorbereitung_an => vorbereitung_an = true,
+                "vorbereitung_an=ja" if !vorbereitung.aktiv() => {
+                    vorbereitung = VorbereitungsPlan::An;
+                }
+                "vorbereitung_lokal=ja" if !vorbereitung.aktiv() => {
+                    vorbereitung = VorbereitungsPlan::Lokal;
+                }
                 "hinweis_aus=ja" if !hinweis_aus => hinweis_aus = true,
                 _ => return Err("Zeitplan: Einstellung ungültig oder doppelt".into()),
             }
         }
-        if vorbereitung_an && !nachrichten_an {
+        if vorbereitung.aktiv() && !nachrichten_an {
             return Err("Vorbereitung braucht Schlagzeilen".into());
         }
         let plan = Zeitplan {
@@ -183,7 +191,7 @@ impl Zeitplan {
             kurse,
             papier_danach,
             nachrichten_an,
-            vorbereitung: VorbereitungsPlan::aus_bool(vorbereitung_an),
+            vorbereitung,
             hinweis: HinweisPlan::aus_bool(!hinweis_aus),
         };
         if plan.als_text() != text {

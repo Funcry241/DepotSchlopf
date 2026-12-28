@@ -89,6 +89,27 @@ pub use depot_sim::papierlauf::{
     papier_mindesteinsatz,
 };
 pub use depot_sim::vorbereitung::tag_jetzt as vorbereitungstag;
+
+/// Genau die für die Papier-Vorbereitung sichtbaren Quellen, ohne Beraterantworten.
+pub fn vorbereitungsbelege(
+    stand: &depot_journal::Stand,
+    jetzt: Zeitpunkt,
+) -> Option<(depot_kern::Datum, Vec<String>)> {
+    let tag = vorbereitungstag(jetzt)?;
+    if depot_kern::liste::handelstag(tag)
+        || stand
+            .vorbereitungen()
+            .iter()
+            .any(|v| v.zeit.frankfurt_tag() == Some(tag))
+    {
+        return None;
+    }
+    let fuer = depot_sim::vorbereitung::naechster_handelstag(tag)?;
+    let belege = depot_sim::vorbereitung::sichtbare_ereignisse(&depot_sim::weltbelege_am(
+        stand, fuer, jetzt,
+    ));
+    (!belege.is_empty()).then_some((fuer, belege))
+}
 pub use depot_sim::vorschau::{
     hoechstkosten as simulationskosten, hoechstkosten_fuer as simulationskosten_fuer,
     pruefe_budget as pruefe_simulationsbudget,

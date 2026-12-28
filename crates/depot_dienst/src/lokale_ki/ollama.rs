@@ -149,7 +149,9 @@ fn ausfuehren(
         }
         start.tentakel.fertig(bis)?;
     }
-    j
+    // Erst nach dem bestätigten Abschluss darf eine unbrauchbare
+    // Klassifikation die reguläre Paketverkleinerung auslösen.
+    j.map_err(|e| if e == "meldungsformat" { "format" } else { e })
 }
 fn antwort_lesen(aus: &[u8]) -> Result<Json, &'static str> {
     if aus.len() > 160_000 {
@@ -166,6 +168,9 @@ fn antwort_lesen(aus: &[u8]) -> Result<Json, &'static str> {
         Some("ollama") => Err("ollama"),
         Some("modell") => Err("modell"),
         Some("offline") => Err("offline"),
+        Some("meldungsformat") if matches!(&j, Json::Objekt(o) if o.len() == 1) => {
+            Err("meldungsformat")
+        }
         Some("kontext") => Err("kontext"),
         Some("speicher") => Err("speicher"),
         Some("installation") => Err("installation"),
@@ -469,6 +474,23 @@ fn kein_laufzeitwechsel_bei_eindeutigem_grund() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nur_eindeutiger_meldungsfehler_bestaetigt_die_modellantwort() {
+        let code = |aus: &[u8]| super::antwort_lesen(aus).err();
+        assert_eq!(
+            code(br#"{"fehler":"meldungsformat"}"#),
+            Some("meldungsformat")
+        );
+        for defekt in [
+            br#"{"fehler":"meldungsformat","fehler":"format"}"#.as_slice(),
+            br#"{"fehler":"meldungsformat","antwort":"x"}"#,
+            br#"{"fehler":"format"}"#,
+            b"{",
+        ] {
+            assert_eq!(code(defekt), Some("format"));
+        }
+    }
+
     use super::*;
     #[cfg(windows)]
     #[test]

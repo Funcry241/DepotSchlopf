@@ -136,7 +136,7 @@ fn schlusskurse(
     kurse
 }
 
-fn kapitaltage(stand: &Stand, jetzt: Zeitpunkt) -> BTreeMap<Isin, BTreeSet<Datum>> {
+pub(crate) fn kapitaltage(stand: &Stand, jetzt: Zeitpunkt) -> BTreeMap<Isin, BTreeSet<Datum>> {
     let mut tage = BTreeMap::<Isin, BTreeSet<Datum>>::new();
     for b in stand.kapitalmassnahmen() {
         tage.entry(b.massnahme.isin.clone())

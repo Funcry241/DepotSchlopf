@@ -546,6 +546,9 @@ fn gehalten_seit() -> Result<(), String> {
         let mut topf = lage.topf.clone();
         topf.setze_bestand(isin.clone(), 1);
         let kaufe = [depot_sim::Positionskauf {
+            auftrag: 1,
+            folge: None,
+            erster_treffer: boerse.bezugstag(bis),
             isin: isin.clone(),
             ausfuehrung: depot_journal::Ausfuehrung {
                 stueck: 1,
@@ -553,7 +556,7 @@ fn gehalten_seit() -> Result<(), String> {
                 gebuehr: Cent(150),
                 kurszeit: datum.and_then(|datum| boerse.schluss(datum)),
             },
-            these: None,
+            these: Some("[Zahlen] [Ausstieg +800bp 5] Neue Zahlen".into()),
         }];
         depot_berater::frage::vorschlag_frage(
             &Lage {
@@ -568,6 +571,8 @@ fn gehalten_seit() -> Result<(), String> {
         )
     })?;
     assert!(frage.contains("Gehalten seit 7 Handelstagen."), "{frage}");
+    assert!(frage.contains("Erster belegter Schluss am"));
+    assert!(frage.contains("Die Frist ist erreicht."));
     Ok(())
 }
 

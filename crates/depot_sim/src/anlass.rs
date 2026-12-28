@@ -110,6 +110,19 @@ pub(crate) fn anlass(stand: &Stand, universum: &Universum, lage: &Lage<'_>) -> O
     if let Some(grund) = ereignis(stand, universum, lage, wissen, letzte) {
         return Some(grund);
     }
+    if let Some(kauf) = lage.positionskaeufe.iter().find(|kauf| {
+        kauf.pruefstand(lage.datum).is_some_and(|id| {
+            !stand.begruendungen().iter().rev().any(|(tag, wer, text)| {
+                *tag <= lage.datum
+                    && wer == crate::positionskauf::PRUEFUNG
+                    && text
+                        .split_once(" · ")
+                        .is_some_and(|(kennung, _)| kennung == id)
+            })
+        })
+    }) {
+        return Some(format!("Ausstiegsplan für {} prüfen", kauf.isin));
+    }
     let frei = genug_freies_bargeld(lage);
     if let Some((isin, _)) = lage.verlauf.iter().find(|(isin, verlauf)| {
         let gehalten = lage.topf.stueck(isin) != 0;

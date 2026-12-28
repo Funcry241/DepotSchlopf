@@ -25,6 +25,7 @@ pub const BELEG: &str = "Schattenkandidat";
 const BESTAND: &str = "Vergleichsziel";
 const BERATUNG: &str = "Schattenberatung";
 const PHASE: &str = "Schattenphase";
+const WAHLZEIT: &str = "Schattenwahlzeit";
 const SIGNAL: &str = "Schattensignal";
 const KAUFTHESE: &str = "Schattenkaufthese";
 const KAUFTHESEN_GEFRAGT: &str = "Schattenkaufthesen gefragt";
@@ -355,7 +356,7 @@ fn lies_kaufthese(tag: Datum, text: &str) -> Option<(Kandidatenkennung, Kaufthes
     Some((kennung, these))
 }
 
-fn lies_kaufkennung(tag: Datum, text: &str) -> Option<(Kandidatenkennung, &str)> {
+pub(crate) fn lies_kaufkennung(tag: Datum, text: &str) -> Option<(Kandidatenkennung, &str)> {
     let mut felder = text.splitn(5, ' ');
     if felder.next()? != "v1" {
         return None;
@@ -498,6 +499,37 @@ pub fn beratungslaeufe(stand: &Stand) -> Vec<Beratungslauf> {
         }
     }
     ergebnis
+}
+
+/// Ein Zeitpunkt je gemeinsamer Entscheidung. Bei Altjournalen dienen dazu die
+/// zeitgleichen Kaufkandidaten des Topfes. Ein Widerspruch lässt die Zeit offen.
+pub(crate) fn wahlzeiten(
+    stand: &Stand,
+    alle: &[Kandidat],
+) -> BTreeMap<(Datum, usize, TopfId), Option<Zeitpunkt>> {
+    let eintraege = stand.begruendungen().iter().filter_map(|(tag, wer, text)| {
+        if wer != WAHLZEIT {
+            return None;
+        }
+        let (nr, rest) = text.strip_prefix("v1 ")?.split_once(' ')?;
+        let (topf, zeit) = rest.split_once(' ')?;
+        Some((
+            (*tag, nr.parse().ok()?, lies_topf(topf)?),
+            Zeitpunkt::aus_sekunden(zeit.parse().ok()?),
+        ))
+    });
+    let ideen = alle
+        .iter()
+        .filter(|k| k.phase == Phase::Gemeinsam)
+        .filter_map(|k| Some(((k.tag, k.lauf?, k.topf), k.bereit_ab)));
+    let mut zeiten = BTreeMap::new();
+    for (kennung, zeit) in eintraege.chain(ideen) {
+        let vor = zeiten.entry(kennung).or_insert(zeit);
+        if *vor != zeit {
+            *vor = None;
+        }
+    }
+    zeiten
 }
 
 pub fn phasenbelege(stand: &Stand) -> Vec<Phasenbeleg> {
@@ -648,8 +680,23 @@ pub(crate) fn belege(
         return Ok(());
     };
     let lauf = laufkennung(j.stand(), z.tag.datum);
+    let bereit_ab = if vorschlag.is_some() || phase == Phase::Gemeinsam {
+        uhr().filter(|zeit| *zeit >= z.tag.kurse.stand())
+    } else {
+        None
+    };
+    // Auch eine leere Zielliste hat eine Entscheidungszeit, aber keinen Kandidatenbeleg.
+    if phase == Phase::Gemeinsam
+        && let (Some(nr), Some(zeit)) = (lauf, bereit_ab)
+    {
+        j.begruende(
+            z.tag.datum,
+            WAHLZEIT,
+            &format!("v1 {nr} {} {}", topf_text(topf.id()), zeit.sekunden()),
+        )
+        .map_err(journal)?;
+    }
     if let Some(vorschlag) = vorschlag {
-        let bereit_ab = uhr().filter(|zeit| *zeit >= z.tag.kurse.stand());
         belege_kaeufe(j, z, phase, topf, vorschlag, bereit_ab, lauf)?;
     }
     if let Some(lauf) = lauf {
@@ -992,6 +1039,11 @@ mod tests {
     ) -> Result<(), String> {
         use crate::kandidatenschatten::{Auswahl, Thesenstand, kaufthesen_auswertung};
         let lauf = erster.lauf.ok_or("Beratung fehlt")?;
+        assert_eq!(
+            wahlzeiten(stand, &kandidaten(stand)).get(&(erster.tag, lauf, erster.topf)),
+            Some(&Some(bereit)),
+            "Ablehnung ohne gemeinsames Kaufziel behält die Entscheidungszeit"
+        );
         assert!(kaufthesen_gefragt(stand).contains(&(erster.tag, lauf, erster.topf)));
         let erwartet = test_these(&erster.isin).remove(&erster.isin);
         let belegt =

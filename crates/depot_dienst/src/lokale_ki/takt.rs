@@ -37,6 +37,10 @@ impl Datenstand {
 }
 
 pub(super) fn vorschau(daten: &Path, jetzt: Zeitpunkt) -> Result<Vorschau, &'static str> {
+    pruefen(daten, jetzt, false)
+}
+
+fn pruefen(daten: &Path, jetzt: Zeitpunkt, lokal: bool) -> Result<Vorschau, &'static str> {
     let erledigt = speicher::erledigt(daten).map_err(|_| "Die lokale Ablage ist nicht lesbar.")?;
     // Anders als Journal::oeffnen hält diese Prüfung keine exklusive Sperre
     // und schreibt selbst nach einem abgebrochenen Anhang nichts ins Journal.
@@ -51,6 +55,7 @@ pub(super) fn vorschau(daten: &Path, jetzt: Zeitpunkt) -> Result<Vorschau, &'sta
                 Datenstand::neu(abdruck, jetzt)
             };
             Vorschau {
+                vorbereitung: super::vorbereitung::plan(daten, stand, jetzt, lokal),
                 lernfrage: super::papierlernen::plan(daten, stand, jetzt),
                 muster: super::muster::offen(daten, stand, jetzt),
                 offen: belege::offen(stand, jetzt, &erledigt),
@@ -110,6 +115,11 @@ pub(super) fn automatisch(d: &Dienst, jetzt: Zeitpunkt) {
     if (plan.nur_abends && abend.is_none()) || !frei(d) {
         return;
     }
+    let lokal = {
+        let z = d.sperre();
+        z.zeitplan.vorbereitung == crate::zeitplan::VorbereitungsPlan::Lokal
+            && crate::werkbank::vorbereitungsfenster(&z, jetzt)
+    };
     {
         let mut a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
         if a.aktiv()
@@ -123,13 +133,16 @@ pub(super) fn automatisch(d: &Dienst, jetzt: Zeitpunkt) {
             return;
         };
         a.geprueft = Some(jetzt);
-        if a.leer.is_some() && a.leer == Datenstand::neu(abdruck, jetzt) {
+        if a.leer.is_some()
+            && a.leer == Datenstand::neu(abdruck, jetzt)
+            && (!lokal || !super::vorbereitung::nicht_begonnen(&d.wurzel, jetzt))
+        {
             return;
         }
         a.leer = None;
     }
     // Die Oberfläche und das Ausschalten bleiben auch bei großem Journal frei.
-    let Ok(v) = vorschau(&daten, jetzt) else {
+    let Ok(v) = pruefen(&daten, jetzt, lokal) else {
         return;
     };
     let mut a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
@@ -138,7 +151,7 @@ pub(super) fn automatisch(d: &Dienst, jetzt: Zeitpunkt) {
     if a.aktiv() || !frei(d) || Steuerung::laden(&daten).as_ref() != Some(&plan) {
         return;
     }
-    if v.offen.is_empty() && v.muster.is_none() {
+    if v.offen.is_empty() && v.muster.is_none() && v.vorbereitung.is_none() {
         a.leer = v.stand;
         return;
     }
