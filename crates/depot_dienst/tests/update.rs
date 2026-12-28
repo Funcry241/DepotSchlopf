@@ -3754,9 +3754,12 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       for(const ok of [false,false,true]){
         teilErneuern(feld,depot(ok));
         const daten=feld.querySelectorAll('.depotwerte .messdatum');
-        if(Math.abs(messen()-start)>1 || daten.length!==(ok?0:3) ||
-           Array.from(daten).some(d=>d.getBoundingClientRect().top<d.parentElement.getBoundingClientRect().bottom-1)){
-          document.title='Depotwerte bei '+feld.style.width;return false;
+        const sprung=messen()-start;
+        const ueberlappt=Array.from(daten).some(d=>
+          d.getBoundingClientRect().top<d.parentElement.getBoundingClientRect().bottom-1);
+        if(Math.abs(sprung)>1 || daten.length!==(ok?0:3) || ueberlappt){
+          document.title='Depotwerte bei '+feld.style.width+' · Sprung '+sprung+
+            ' px · Datumsfelder '+daten.length+' · Überlappung '+ueberlappt;return false;
         }
       }
       return true;

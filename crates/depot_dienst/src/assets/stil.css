@@ -1462,16 +1462,19 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--h
  background:var(--lack),#e6e5d7;color:var(--gravur);box-shadow:inset 0 1px 4px #151c184d,0 1px #fff3
 }
 .depotwerte div{display:flex;justify-content:space-between;align-items:baseline;gap:2px 8px;flex-wrap:wrap;padding-block:9px}
+/* Bei einer Ersatzschrift für − und € dürfen weder die gemeinsame Bilanz
+   noch das Tagesergebnis höher werden als ihre Platzhalter. */
+.lagezeile[data-teil$="=beide"]>p>span,.uebersicht .depotwerte{line-height:1.35}
 /* Die vierte Zeile ist dem belegten Tagesergebnis vorbehalten. Die
    Lesezeiten der drei übrigen Beträge stehen jeweils unter der Zahl. */
 .uebersicht .depotwerte:not(:has(div:nth-child(4)))::after{content:"";block-size:calc(1lh + 19px)}
 .uebersicht .depotwerte div:nth-child(-n+3){padding-block:4px 1.1rem}
 .uebersicht .depotwerte .messdatum{position:absolute;inset:auto 0 1px;line-height:1rem;text-align:right}
-@container(max-width:18rem){
+@container(max-width:20rem){
  .uebersicht .depotwerte div:nth-child(4) dt{flex-basis:100%}
  .uebersicht .depotwerte:not(:has(div:nth-child(4)))::after{block-size:calc(2lh + 21px)}
 }
-@container(max-width:16rem){
+@container(max-width:18rem){
  .uebersicht .depotwerte div:nth-child(-n+3){padding-bottom:2.1rem}
 }
 .depotwerte div+div{border-top:1px solid #9a9f94}
@@ -2071,7 +2074,6 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  .lagezeile>p>span{grid-column:span 1}
 }
 @container(max-width:38rem){main .lagezeile>p>a{width:100%}}
-.lagezeile[data-teil$="=beide"]>p>span{line-height:1.35}
 @container(max-width:38rem){.lagezeile[data-teil$="=beide"]>p>span{min-block-size:2lh}}
 /* In der schmalen Ansicht und am Anfang der Zweispaltenansicht braucht
    die gemeinsame Bilanz mit „noch offen“ bis zu drei Zeilen. */
