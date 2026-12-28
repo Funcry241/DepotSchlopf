@@ -16,10 +16,12 @@ pub(crate) struct Stand {
     antwort: Option<Antwort>,
 }
 
-pub(crate) fn frei(d: &Dienst) -> bool {
-    d.desktopdialog
-        .try_lock()
-        .is_ok_and(|stand| stand.as_ref().is_none_or(|s| s.antwort.is_some()))
+pub(crate) fn leerlauf(d: &Dienst) -> Option<std::sync::MutexGuard<'_, Option<Stand>>> {
+    let stand = d.desktopdialog.try_lock().ok()?;
+    stand
+        .as_ref()
+        .is_none_or(|s| s.antwort.is_some())
+        .then_some(stand)
 }
 
 pub(crate) fn offen(d: &Dienst, anker: &str) -> bool {

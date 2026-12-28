@@ -709,6 +709,7 @@ pub struct Dienst {
     update_dialog: Mutex<Option<(String, Child)>>,
     pub(crate) neuro: Mutex<crate::neuroschlopf::Anzeige>,
     pub(crate) neuro_lauf: Mutex<()>,
+    pub(crate) neuro_planung: Mutex<()>,
     pub(crate) tentakel: std::sync::Arc<crate::lokale_ki::tentakel::Steuerung>,
     pub(crate) lokale_ki: std::sync::Arc<Mutex<crate::lokale_ki::Anzeige>>,
     protokoll_schutz: Mutex<crate::protokoll::Schutz>,
@@ -1212,6 +1213,7 @@ impl Dienst {
             update_dialog: Mutex::new(None),
             neuro: Mutex::default(),
             neuro_lauf: Mutex::new(()),
+            neuro_planung: Mutex::new(()),
             lokale_ki: std::sync::Arc::default(),
             protokoll_schutz: Mutex::new(protokoll_schutz),
             starter: std::sync::Arc::new(starter),
@@ -1739,7 +1741,7 @@ impl Dienst {
         // Insbesondere nicht zwischen Modellstart und Auftragsbeginn treten.
         if !self.lokale_ki.try_lock().is_ok_and(|a| !a.aktiv())
             || self.neuro_lauf.try_lock().is_err()
-            || !crate::desktopdialog::frei(self)
+            || crate::desktopdialog::leerlauf(self).is_none()
             || self.papierdialog.try_lock().is_err()
             || !self.update_dialog.try_lock().is_ok_and(|mut dialog| {
                 dialog
@@ -2711,6 +2713,51 @@ impl Dienst {
         z.neustart && !z.update_wartet_auf_ruhe()
     }
 
+    /// Führt den Beenden-Wunsch aus dem Infobereich nur im Leerlauf aus.
+    /// Alle Sperren bleiben bis einschließlich des Aufrufs erhalten. Der Aufrufer
+    /// schützt parallel den HTTP-Zugang und die Startvorbereitung. Die Funktion
+    /// `beenden` darf selbst keine Dienstsperren anfordern.
+    pub fn bei_tray_leerlauf<R>(&self, beenden: impl FnOnce() -> R) -> Option<R> {
+        // Hintergrundarbeiten nehmen einzelne Sperren in anderer Reihenfolge.
+        // Bei belegter oder vergifteter Sperre sofort ablehnen.
+        let z = self.zustand.try_lock().ok()?;
+        if z.neustart
+            || z.programmstand_wird_gesichert
+            || z.update_wartet_auf_ruhe()
+            || !z.berater_warten.is_empty()
+        {
+            return None;
+        }
+        let _planung = self.neuro_planung.try_lock().ok()?;
+        let _vergleich = self.neuro_lauf.try_lock().ok()?;
+        let neuro = self.neuro.try_lock().ok()?;
+        let lokal = self.lokale_ki.try_lock().ok()?;
+        if neuro.aktiv() || lokal.aktiv() {
+            return None;
+        }
+        let _desktop = crate::desktopdialog::leerlauf(self)?;
+        let _papier = self.papierdialog.try_lock().ok()?;
+        let _hello = self.hello_probe.try_lock().ok()?;
+        let _fido = self.fido2_probe.try_lock().ok()?;
+        let _budget = self.hello_budget.try_lock().ok()?;
+        let mut dialog = self.update_dialog.try_lock().ok()?;
+        if let Some((_, kind)) = dialog.as_mut() {
+            kind.try_wait().ok()??;
+        }
+        // Dieselbe Reihenfolge wie beim Einspielen über die Kommandozeile.
+        // Die offene Probe erst unter der Update-Sperre ausschließen.
+        let daten = self.wurzel.join("daten");
+        if !fs::symlink_metadata(&daten).ok()?.is_dir() {
+            return None;
+        }
+        let _update = tray_dateisperre(&daten.join("update.lock"))?;
+        let _sicherung = tray_dateisperre(&daten.join("sicherung.lock"))?;
+        if self.update_offen() {
+            return None;
+        }
+        self.tentakel.bei_leerlauf(beenden)
+    }
+
     fn protokolliere(&self, nr: u64, zeile: &str, zeit: Option<Zeitpunkt>) {
         let maskiert = depot_kern::geheimnis::maskiere(zeile);
         let zeile = self.protokoll_bereinigen(&maskiert);
@@ -3095,6 +3142,209 @@ fn zeitplan_auftrag_erlaubt(z: &Zustand, art: Art, jetzt: Zeitpunkt) -> bool {
         | Art::IbkrEchtAbgleich => true,
         Art::Vorbereiten => vorbereitung_faellig(z, jetzt),
         _ => false,
+    }
+}
+
+/// Auch vor dem ersten externen Lauf die Sperrdatei reservieren. Eine
+/// vorhandene Datei allein ist kein Zeichen für einen laufenden Auftrag.
+fn tray_dateisperre(pfad: &Path) -> Option<fs::File> {
+    match fs::symlink_metadata(pfad) {
+        Ok(m) if m.is_file() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    let datei = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(pfad)
+        .ok()?;
+    datei.try_lock().ok()?;
+    Some(datei)
+}
+
+#[cfg(test)]
+mod tray_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    const KIND: &str = "werkbank::tray_tests::dialogkind";
+    const WARTEN: &str = "DEPOTSCHLOPF_TEST_TRAY_DIALOG";
+
+    // Ein echtes Kind bleibt bis zur Freigabe offen, auch wenn der Rechner
+    // gerade langsam ist. Das Schließen der Pipe beendet es ohne Zeitannahmen.
+    #[test]
+    fn dialogkind() -> std::io::Result<()> {
+        if std::env::var_os(WARTEN).is_some() {
+            std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink())?;
+        }
+        Ok(())
+    }
+
+    fn dienst() -> Result<Arc<Dienst>, String> {
+        let wurzel = std::env::temp_dir().join(format!("depot-tray-{}", crate::neues_token()));
+        fs::create_dir_all(wurzel.join("daten")).map_err(|e| e.to_string())?;
+        let programm = std::env::current_exe().map_err(|e| e.to_string())?;
+        Ok(Arc::new(Dienst::neu(
+            wurzel,
+            String::new(),
+            Box::new(move |_, _| {
+                let mut kind = Command::new(&programm);
+                kind.args(["--exact", KIND]).env_remove(WARTEN);
+                kind
+            }),
+            crate::lagerechner(Arc::new(crate::System)),
+        )))
+    }
+
+    fn belegt(d: &Dienst) {
+        let mut aufgerufen = false;
+        assert!(d.bei_tray_leerlauf(|| aufgerufen = true).is_none());
+        assert!(!aufgerufen);
+    }
+
+    fn fertig(d: &Dienst) -> Result<(), String> {
+        assert_eq!(d.bei_tray_leerlauf(|| 42), Some(42));
+        fs::remove_dir_all(&d.wurzel).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn pruefung_sicherung_und_neustart_haben_vorrang() -> Result<(), String> {
+        let d = dienst()?;
+        d.sperre().programmstand_wird_gesichert = true;
+        belegt(&d);
+        d.sperre().programmstand_wird_gesichert = false;
+        d.sperre().neustart = true;
+        assert!(d.neustart_bereit());
+        belegt(&d);
+        d.sperre().neustart = false;
+        let offen = crate::rueckfall::offen_pfad(&d.wurzel);
+        fs::write(&offen, "noch unbestätigt").map_err(|e| e.to_string())?;
+        belegt(&d);
+        fs::remove_file(offen).map_err(|e| e.to_string())?;
+        for datei in ["update.lock", "sicherung.lock"] {
+            let pfad = d.wurzel.join("daten").join(datei);
+            let sperre = tray_dateisperre(&pfad).ok_or("Dateisperre fehlt")?;
+            belegt(&d);
+            drop(sperre);
+            assert_eq!(
+                d.bei_tray_leerlauf(|| tray_dateisperre(&pfad).is_none()),
+                Some(true)
+            );
+        }
+        fertig(&d)
+    }
+
+    #[test]
+    fn wartende_und_laufende_auftraege_samt_gemini_sperren_das_ende() -> Result<(), String> {
+        let d = dienst()?;
+        let uhr = || Zeitpunkt::aus_sekunden(1_800_000_000);
+        let t = uhr().ok_or("Zeitpunkt")?;
+        for art in [Art::Sicherung, Art::Gemini, Art::UpdatePruefen] {
+            d.einreihen(art, Anlass::Hand)?;
+            belegt(&d);
+            let (nr, kind) = d.schritt(t).ok_or("Auftrag nicht gestartet")?;
+            belegt(&d);
+            d.verfolge(nr, kind, uhr);
+        }
+        for abschnitt in [NeuroAbschnitt::Journal, NeuroAbschnitt::Extern] {
+            d.sperre().neuro_abschnitt = Some(abschnitt);
+            belegt(&d);
+        }
+        d.sperre().neuro_abschnitt = None;
+        fertig(&d)
+    }
+
+    #[test]
+    fn laufende_hintergrundarbeit_und_gesperrte_dialoge_geben_keinen_leerlauf() -> Result<(), String>
+    {
+        let d = dienst()?;
+        for sperre in [&d.neuro_planung, &d.neuro_lauf, &d.papierdialog] {
+            let _belegt = sperre.lock().map_err(|e| e.to_string())?;
+            belegt(&d);
+        }
+        {
+            let _lokal = d.lokale_ki.lock().map_err(|e| e.to_string())?;
+            belegt(&d);
+        }
+        {
+            let _desktop = d.desktopdialog.lock().map_err(|e| e.to_string())?;
+            belegt(&d);
+        }
+        {
+            let _hello = d.hello_budget.lock().map_err(|e| e.to_string())?;
+            belegt(&d);
+        }
+        d.tentakel
+            .bei_leerlauf(|| belegt(&d))
+            .ok_or("TENTAKEL belegt")?;
+        fertig(&d)
+    }
+
+    #[test]
+    fn windows_dialog_verhindert_das_ende_bis_zum_prozessabschluss() -> Result<(), String> {
+        let d = dienst()?;
+        let kind = (d.starter)(Art::Update, &d.wurzel)
+            .env(WARTEN, "ja")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        *d.update_dialog.lock().map_err(|e| e.to_string())? = Some(("test".into(), kind));
+        belegt(&d);
+        {
+            let mut dialog = d.update_dialog.lock().map_err(|e| e.to_string())?;
+            let (_, kind) = dialog.as_mut().ok_or("Dialog fehlt")?;
+            assert!(kind.wait().map_err(|e| e.to_string())?.success());
+        }
+        fertig(&d)
+    }
+
+    #[test]
+    fn waehrend_des_beendens_kann_kein_auftrag_eintreten() -> Result<(), String> {
+        let d = dienst()?;
+        let (start, los) = mpsc::channel();
+        let (meldung, stand) = mpsc::channel();
+        let neben = Arc::clone(&d);
+        let frist = Duration::from_secs(10);
+        let arbeiter = std::thread::spawn(move || {
+            los.recv_timeout(frist).map_err(|_| "Start fehlt")?;
+            let gesperrt = neben.zustand.try_lock().is_err()
+                && neben.neuro_planung.try_lock().is_err()
+                && neben.neuro_lauf.try_lock().is_err()
+                && neben.lokale_ki.try_lock().is_err()
+                && neben.desktopdialog.try_lock().is_err()
+                && neben.papierdialog.try_lock().is_err()
+                && neben.update_dialog.try_lock().is_err()
+                && neben.tentakel.bei_leerlauf(|| ()).is_none();
+            meldung.send(gesperrt).map_err(|_| "Empfänger fehlt")?;
+            neben.einreihen(Art::Termine, Anlass::Hand)
+        });
+        let status = d.bei_tray_leerlauf(|| {
+            start.send(()).map_err(|_| "Start nicht möglich")?;
+            stand.recv_timeout(frist).map_err(|_| "Keine Antwort")
+        });
+        arbeiter.join().map_err(|_| "Nebenfaden abgebrochen")??;
+        assert_eq!(status, Some(Ok(true)));
+        belegt(&d);
+        fs::remove_dir_all(&d.wurzel).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn vergiftete_werkbank_gilt_nicht_als_frei() -> Result<(), String> {
+        let d = dienst()?;
+        std::thread::scope(|s| {
+            let abbruch = s.spawn(|| {
+                let _sperre = d.sperre();
+                std::panic::resume_unwind(Box::new("Testabbruch"));
+            });
+            assert!(abbruch.join().is_err());
+        });
+        assert!(d.zustand.is_poisoned());
+        belegt(&d);
+        fs::remove_dir_all(&d.wurzel).map_err(|e| e.to_string())
     }
 }
 

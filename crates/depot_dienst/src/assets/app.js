@@ -958,7 +958,7 @@ let pflanzenSchalten = null;
       banner.textContent = "Die neue Version startet gerade. Du musst nichts tun. Die Seite lädt sich von selbst neu.";
     } else {
       banner.removeAttribute("data-update-wartet");
-      banner.textContent = "Der erfolgreiche Neustart ist noch nicht bestätigt. Prüfe das DepotSchlopf-Fenster auf eine Fehlermeldung. Wenn es geschlossen ist, starte DepotSchlopf.cmd erneut.";
+      banner.textContent = "Neustart noch nicht bestätigt. Öffne per Rechtsklick auf das Symbol neben der Uhr das Startprotokoll (daten/start.log). Fehlt das Symbol auch im Überlauf, starte DepotSchlopf.cmd erneut.";
     }
     banner.hidden = false;
   }
@@ -1165,7 +1165,7 @@ let pflanzenSchalten = null;
       banner.removeAttribute("data-update-wartet");
       herzVerbindung = "halt";
       zeigeHerz();
-      banner.textContent = "Verbindung zu DepotSchlopf unterbrochen. Die Seite versucht es automatisch erneut. Lass das DepotSchlopf-Fenster offen.";
+      banner.textContent = "Verbindung zu DepotSchlopf unterbrochen. Die Seite verbindet sich automatisch neu. Prüfe bei Bedarf das Startprotokoll (daten/start.log) über das Symbol neben der Uhr.";
       banner.hidden = false;
     } finally {
       if (g === generation) {
