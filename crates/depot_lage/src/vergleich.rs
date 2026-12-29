@@ -54,7 +54,7 @@ pub struct VergleichLage {
     /// Abgeschlossene Papiertage.
     pub tage: usize,
     pub startgeld: Cent,
-    /// Dachs, Maus, Vergleich, Bargeld.
+    /// Dachs, Maus, Vergleich, Bargeld, EUNL.
     pub zeilen: Vec<VergleichZeile>,
     /// Vergleichswerte ohne Kurs am Einstiegstag, mit Namen.
     pub ohne: Vec<String>,
@@ -145,20 +145,23 @@ pub fn vergleich_bis(s: &Stand, werte: &[Wert], bis: Option<Datum>) -> Option<Ve
         .collect();
 
     let grenzen = Grenzen::standard();
-    let einstieg = kurse_start.as_ref().map(|k| {
-        let mit_kurs: Vec<(Isin, Option<Preis>)> = vergleich
-            .iter()
-            .map(|i| {
-                let preis = k
-                    .kurs(i)
-                    .zip(depot_kern::liste::boerse_von(i))
-                    .and_then(|(kurs, boerse)| grenzen.papierkurs(boerse, kurs, Rundung::Auf))
-                    .and_then(Preis::aus_cent);
-                (i.clone(), preis)
-            })
-            .collect();
-        kaufe_gleich(START_JE_TOPF, &mit_kurs, |v| grenzen.gebuehren().fuer(v))
-    });
+    let kaufen = |liste: &[Isin]| {
+        kurse_start.as_ref().map(|k| {
+            let mit_kurs: Vec<(Isin, Option<Preis>)> = liste
+                .iter()
+                .map(|i| {
+                    let preis = k
+                        .kurs(i)
+                        .zip(depot_kern::liste::boerse_von(i))
+                        .and_then(|(kurs, boerse)| grenzen.papierkurs(boerse, kurs, Rundung::Auf))
+                        .and_then(Preis::aus_cent);
+                    (i.clone(), preis)
+                })
+                .collect();
+            kaufe_gleich(START_JE_TOPF, &mit_kurs, |v| grenzen.gebuehren().fuer(v))
+        })
+    };
+    let einstieg = kaufen(&vergleich);
     let (wert, grund, ohne) = match (&einstieg, jetzt) {
         (Err(e), _) => (None, Some(format!("Einstieg: {e}")), Vec::new()),
         (Ok(None), _) => (None, Some("Einstieg nicht berechenbar".into()), Vec::new()),
@@ -205,6 +208,9 @@ pub fn vergleich_bis(s: &Stand, werte: &[Wert], bis: Option<Datum>) -> Option<Ve
         ki_kosten: None,
         grund: None,
     });
+    zeilen.push(eunl_zeile(*start, *bewertet, jetzt.ok(), |liste| {
+        kaufen(liste).ok().flatten()
+    }));
     Some(VergleichLage {
         start: *start,
         bewertet: *bewertet,
@@ -213,6 +219,31 @@ pub fn vergleich_bis(s: &Stand, werte: &[Wert], bis: Option<Datum>) -> Option<Ve
         zeilen,
         ohne,
     })
+}
+
+fn eunl_zeile(
+    start: Datum,
+    bewertet: Datum,
+    jetzt: Option<&Kurse>,
+    kaufen: impl FnOnce(&[Isin]) -> Option<Einstieg>,
+) -> VergleichZeile {
+    // Gleicher Einsatz, Spread, Gebühren und Schlussbewertung wie beim Korb.
+    let etf = Isin::neu(depot_kern::messlatte::ibkr::PLAN_PAPIER.etf_isin).ok();
+    let wert = etf.as_ref().and_then(|id| {
+        let kauf = kaufen(std::slice::from_ref(id))?;
+        let kurse = jetzt?;
+        bewerte(&kauf, |i| kurse.kurs(i))
+    });
+    VergleichZeile {
+        name: "EUNL kaufen und halten".into(),
+        wert,
+        rendite_bp: wert.and_then(|w| rendite_bp(START_JE_TOPF, w)),
+        nach_ki_bp: None,
+        ki_kosten: None,
+        grund: wert
+            .is_none()
+            .then(|| format!("EUNL vom {start} bis {bewertet} nicht bewertbar")),
+    }
 }
 
 /// Modellierter Wert bei Verkauf am Ende des Zeitraums, mit ganzen Stücken und Restbargeld.

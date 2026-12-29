@@ -1365,6 +1365,10 @@ fn vergleich_mit_abschlag() -> Result<(), String> {
     assert_eq!(zeile(2)?.wert, Some(Cent(501_830)));
     assert_eq!(zeile(2)?.rendite_bp, Some(36));
     assert_eq!(zeile(3)?.wert, Some(Cent(500_000)));
+    // 49 Stück zu 101,06 €, 2,75 € Kaufkosten und Bewertung zu 102 €.
+    assert_eq!(zeile(4)?.name, "EUNL kaufen und halten");
+    assert_eq!(zeile(4)?.wert, Some(Cent(504_331)));
+    assert_eq!(zeile(4)?.nach_ki_bp, None);
     assert!(v.ohne.is_empty());
     let s = html::seite(&l);
     assert!(s.contains("Vergleich seit Start"), "{s}");
@@ -1406,7 +1410,16 @@ fn altes_journal_mit_vorhandenem_bestand_bleibt_lesbar() -> Result<(), String> {
         "Historischer Vergleich",
     )?;
     assert!(vergleich.ohne.is_empty());
-    assert!(vergleich.zeilen.iter().all(|zeile| zeile.wert.is_some()));
+    let (etf, bisher) = vergleich.zeilen.split_last().ok_or("EUNL fehlt")?;
+    assert_eq!(bisher.len(), 4);
+    assert!(bisher.iter().all(|zeile| zeile.wert.is_some()));
+    assert_eq!(etf.name, "EUNL kaufen und halten");
+    assert_eq!(etf.wert, None);
+    assert!(
+        etf.grund
+            .as_deref()
+            .is_some_and(|g| g.contains("nicht bewertbar"))
+    );
     Ok(())
 }
 
