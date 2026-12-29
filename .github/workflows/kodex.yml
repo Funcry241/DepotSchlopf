@@ -248,11 +248,6 @@ jobs:
       fail-fast: false
       matrix:
         teil: [1, 2, 3, 4]
-    env:
-      # Teil i von 4: jeder Teil listet alle Fälle und führt seine Auswahl aus.
-      # Format und Clippy laufen im ersten Teil. Der Sammeljob zählt nach.
-      DEPOT_KODEX_TEIL: ${{ matrix.teil }}/4
-      DEPOT_KODEX_TEILBERICHT: ${{ runner.temp }}/kodex-teil.txt
     steps:
       - uses: actions/checkout@v5
         with:
@@ -264,6 +259,10 @@ jobs:
       - name: Gate und Assistenten-Export (wie run.cmd)
         env:
           BASIS: ${{ github.event.before }}
+          # Teil i von 4: jeder Teil listet alle Fälle und führt seine Auswahl aus.
+          # Format und Clippy laufen im ersten Teil. Der Sammeljob zählt nach.
+          DEPOT_KODEX_TEIL: ${{ matrix.teil }}/4
+          DEPOT_KODEX_TEILBERICHT: ${{ runner.temp }}/kodex-teil.txt
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             BASIS=$(python -B .github/scripts/kodex_nachweis.py basis)
@@ -380,11 +379,6 @@ jobs:
       fail-fast: false
       matrix:
         teil: [1, 2, 3, 4]
-    env:
-      # Teil i von 4: jeder Teil listet alle Fälle und führt seine Auswahl aus.
-      # Format und Clippy laufen im ersten Teil. Der Sammeljob zählt nach.
-      DEPOT_KODEX_TEIL: ${{ matrix.teil }}/4
-      DEPOT_KODEX_TEILBERICHT: ${{ runner.temp }}/kodex-teil.txt
     steps:
       - name: Temporäre Dateien im Arbeitsbereich des Runners ablegen
         shell: pwsh
@@ -424,6 +418,10 @@ jobs:
         shell: pwsh
         env:
           BASIS: ${{ github.event.before }}
+          # Teil i von 4: jeder Teil listet alle Fälle und führt seine Auswahl aus.
+          # Format und Clippy laufen im ersten Teil. Der Sammeljob zählt nach.
+          DEPOT_KODEX_TEIL: ${{ matrix.teil }}/4
+          DEPOT_KODEX_TEILBERICHT: ${{ runner.temp }}/kodex-teil.txt
         run: |
           if ($env:GITHUB_EVENT_NAME -eq "pull_request") {
             $env:BASIS = python -B .github/scripts/kodex_nachweis.py basis
