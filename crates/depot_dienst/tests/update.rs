@@ -2458,7 +2458,7 @@ test('Pflanzenbewuchs aus verhindert den Atlasabruf und beendet laufende Abrufe'
 });
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():{},timeOrigin=0,erststand=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,mehr=null,fach=null,sprung=null}={}) {
+function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():{},timeOrigin=0,erststand=null,erstinhalt=[],teilversionen=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,mehr=null,fach=null,sprung=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const haltKlassen=new Set(), hinweis={}, beobachter=[];
   const pilz={classList:{toggle(name,an){if(an)haltKlassen.add(name);else haltKlassen.delete(name);}}};
@@ -2472,7 +2472,7 @@ function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():
   const herz=element(),figuren=element(),dachs=element(),maus=element(),otter=element();
   const elements=Array.from({length:parts},(_,i)=>({
     dataset:erststand?{abdruck:'a'.repeat(64)}:{},
-    html:'alt',werte:[],fokuspunkte:new Map(),
+    html:erstinhalt[i]??'alt',werte:[],fokuspunkte:new Map(),
     appendChild(fragment){this.innerHTML=fragment.html;},
     get innerHTML(){return this.html;},
     set innerHTML(html){
@@ -2514,7 +2514,7 @@ function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():
   },querySelector:s=>{
     if(s==='.meldung.updateauftrag')return auftrag;
     if(s==='[data-update-nr="42"]')return auftrag;
-    if(s==='meta[name="erststand"]')return erststand?{content:erststand}:null;
+    if(s==='meta[name="erststand"]')return erststand?{content:erststand,dataset:{teilversionen}}:null;
     if(s==='.kopfrahmen > .frontwerte')return null;
     if(s==='#not-halt')return pilz;
     if(s==="[data-pilz] output")return haltausgabe;
@@ -2739,6 +2739,132 @@ test('Änderung während des Seitenaufbaus schon mit dem ersten Ereignis überne
   assert.deepEqual(b.requests.map(r=>r.url),['/teil/staende']);
   assert.deepEqual(b.elements.map(e=>e.html),['alt','alt','neu']);
   assert.equal(b.requests[0].options.headers['X-Teile'],urls.map(u=>u+':'+ 'a'.repeat(64)).join(','));
+});
+test('100 unveränderte Takte sparen Abrufe, eine Budgetänderung lädt nur Live',async()=>{
+  let kanal;
+  class Quelle {constructor(){kanal=this;}close(){}}
+  const teile=n=>'live:'+n+',lage:3,instrumente?profil=papier:5';
+  const urls=['/teil/live','/teil/lage?seite=papier','/teil/instrumente?profil=papier','/teil/kopf'];
+  const b=browser({href:'http://127.0.0.1:47410/papier/',EventSource:Quelle,erststand:'1-1-1',
+    teilversionen:teile('9007199254740992'),takt:true,parts:urls.length,urls,
+    response:()=>reply(JSON.stringify({'/teil/live':['b'.repeat(64),health()+'Budgetpause']}))});
+  const sende=async n=>{
+    kanal.onmessage({data:health()+'<i data-version="1-1-1" data-teilversionen="'+teile(n)+'"></i>'});
+    await b.advance(0);
+  };
+  for(let n=0;n<100;n++)await sende('9007199254740992');
+  assert.equal(b.requests.length,0);
+  await sende('9007199254740993');
+  await sende('9007199254740993');
+  assert.deepEqual(b.requests.map(r=>r.url),['/teil/staende']);
+  assert.equal(b.requests[0].options.headers['X-Teile'],'/teil/live:'+'a'.repeat(64));
+  assert.equal(b.requests[0].options.headers['X-Teilstart'],'alt');
+  assert.match(b.elements[0].html,/Budgetpause/);
+});
+test('Nur ein vorübergehend gesperrtes Instrument bei unveränderter Version nachlesen',async()=>{
+  let kanal,gesperrt=true;
+  class Quelle {constructor(){kanal=this;}close(){}}
+  const papier='/teil/instrumente?profil=papier', echt='/teil/instrumente?profil=echt';
+  const teile='instrumente?profil=papier:5,instrumente?profil=echt:2';
+  const offen=health()+'<details class="vumeter"></details>';
+  const pause=offen+'<!--INSTRUMENT-NACHLESEN-->', frei=offen+'<div class="zaehlwerk"></div>';
+  const b=browser({href:'http://127.0.0.1:47410/papier/',EventSource:Quelle,erststand:'1-1-1',erstinhalt:[pause,offen],
+    teilversionen:teile,takt:true,parts:2,urls:[papier,echt],
+    response:()=>reply(JSON.stringify({[papier]:[(gesperrt?'a':'b').repeat(64),gesperrt?pause:frei]}))});
+  const sende=async()=>{
+    kanal.onmessage({data:health()+'<i data-version="1-1-1" data-teilversionen="'+teile+'"></i>'});
+    await b.advance(0);
+  };
+  await sende();
+  assert.equal(b.elements[0].dataset.lesepause,'');
+  assert.equal(b.elements[0].dataset.ablesung,undefined);
+  assert.equal(b.document.body['data-ungeklaert'],false);
+  gesperrt=false;
+  await sende();
+  await sende();
+  assert.deepEqual(b.requests.map(r=>r.options.headers['X-Teile']),[papier+':',papier+':']);
+  assert.equal(b.elements[0].html,frei);
+  assert.equal(b.elements[0].dataset.lesepause,undefined);
+  assert.equal(b.elements[1].html,offen);
+});
+test('Quellwechsel während des Sammelabrufs lässt den Haltbeleg stehen und wird nachgelesen',async()=>{
+  let wechsel=true;
+  const ausgabe={textContent:'Halt bestätigt.'};
+  const {b,mehr,quellen}=klappenprobe(url=>{
+    if(url!=='/teil/staende')return reply(health());
+    if(wechsel)return {ok:false,status:409,json:async()=>({wechsel:true})};
+    return reply(JSON.stringify({
+      '/teil/statuspanel?profil=papier':['b'.repeat(64),health()+'aktuell'],
+      '/teil/klappe':['b'.repeat(64),health()+'aktuell']
+    }));
+  },ausgabe);
+  quellen[0].sende(1);
+  await b.advance(0);
+  mehr.schalten(true);
+  await b.advance(0);
+  quellen[0].sende(2);
+  await b.advance(0);
+  assert.equal(b.document.body['data-ungeklaert'],false);
+  assert.match(ausgabe.textContent,/^Halt bestätigt/);
+  wechsel=false;
+  quellen[0].sende(2);
+  await b.advance(0);
+  assert.match(b.elements[2].html,/aktuell/);
+  assert.match(ausgabe.textContent,/^Halt bestätigt/);
+});
+for(const zeit of ['Mehr nach Bestätigung','Mehr während Beleg','Live im Takt'])for(const neustart of [true,false]){
+  test('HTTP 409 · '+zeit+' · '+(neustart?'Dienstneustart':'Quellwechsel'),async()=>{
+    const wartet=zeit==='Mehr während Beleg';
+    const ausgabe={textContent:''},knopf={};
+    const bestaetigt=()=>reply(health()+'<i data-nothalt="gesetzt"></i>');
+    let belegen;
+    const {b,mehr,quellen}=klappenprobe(url=>{
+      if(url==='/not-halt')return {type:'opaqueredirect'};
+      if(url==='/teil/not-halt')return wartet?new Promise(ok=>{belegen=ok;}):bestaetigt();
+      if(url!=='/teil/staende')return reply(health());
+      return new Response(neustart?'Dienst neu gestartet':'{"wechsel":true}',{
+        status:409,headers:{'Content-Type':neustart?'text/plain; charset=utf-8':'application/json'}
+      });
+    },ausgabe);
+    const weiter=()=>new Promise(ok=>setImmediate(ok));
+    quellen[0].sende(1);
+    await b.advance(0);
+    const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+    b.docEvents.submit(ereignis(form,knopf));
+    await weiter();
+    assert.match(ausgabe.textContent,wartet?/^Halt unbestätigt$/:/^Halt bestätigt/);
+    if(zeit==='Live im Takt'){quellen[0].sende(2);}else{mehr.schalten(true);}
+    await b.advance(0);
+    await weiter();
+    assert.equal(b.document.body['data-ungeklaert'],neustart);
+    if(wartet){belegen(bestaetigt());await weiter();}
+    assert.match(ausgabe.textContent,neustart?/^Halt unbestätigt$/:/^Halt bestätigt/);
+    const abrufe=b.requests.filter(r=>r.url==='/teil/staende');
+    assert.equal(abrufe.length,1);
+    assert.equal(abrufe[0].options.headers['X-Teilstart'],'alt');
+    assert.deepEqual(abrufe[0].options.headers['X-Teile'].split(',').map(p=>p.split(':')[0]),
+      zeit==='Live im Takt'?['/teil/live']:['/teil/klappe','/teil/statuspanel?profil=papier']);
+    assert.equal(b.requests.filter(r=>r.url==='/not-halt').length,1);
+    assert.equal(b.requests.filter(r=>r.url==='/teil/not-halt').length,1);
+  });
+}
+test('Teilversionen übergehen keine fällige Prüfung nach einer Lesepause',async()=>{
+  let kanal;
+  class Quelle {constructor(){kanal=this;}close(){}}
+  const b=browser({href:'http://127.0.0.1:47410/papier/',EventSource:Quelle,erststand:'1-1-1',
+    teilversionen:'live:7',takt:true,parts:1,urls:['/teil/live'],
+    response:u=>u==='/teil/takt'?reply(health()+'<i data-version="1-1-1" data-teilversionen="live:7"></i>'):
+      reply(JSON.stringify({'/teil/live':['a'.repeat(64),health()]}))});
+  const sende=async()=>{
+    kanal.onmessage({data:health()+'<i data-version="1-1-1" data-teilversionen="live:7"></i>'});
+    await b.advance(0);
+  };
+  await sende();
+  b.document.hidden=true;b.docEvents.visibilitychange();
+  b.document.hidden=false;b.docEvents.visibilitychange();
+  await b.advance(0);
+  const anfrage=b.requests.find(r=>r.url==='/teil/staende');
+  assert.equal(anfrage?.options.headers['X-Teile'],'/teil/live:');
 });
 test('Erststand spart Teilabrufe und beim nächsten Takt kommt nur die Änderung',async()=>{
   let kanal;
@@ -4980,11 +5106,14 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
           !document.querySelector('.instrumente .vumeter').textContent.includes('3,00 €'))){
         document.title='Unvollständige Instrumente übernommen';return;
       }
-      if(n===5 && (!document.querySelector('.lagezeile .messdatum') ||
-          document.querySelector('.lagezeile strong').textContent!=='120,00 €')){
-        document.title='Historischer Depotwert fehlt';return;
+      if(n===5 || n===6){
+        const wert=document.querySelector('.lagezeile strong');
+        if(document.querySelector('.lagezeile .messdatum') || wert.dataset.fruehererWert!==undefined ||
+           wert.textContent!==(n===5?'–':'120,00 €')){
+          document.title=n===5?'Fehlender Depotwert ersetzt':'Aktueller Depotwert fehlt';return;
+        }
+        if(n===6){document.title='Stabil';return;}
       }
-      if(n===6){document.title=document.querySelector('.lagezeile .messdatum')?'Stand blieb alt':'Stabil';return;}
       phase++;
       setTimeout(()=>messen(phase),phase===4?5000:2000);
     }

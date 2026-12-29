@@ -10,6 +10,7 @@ pub(super) struct Lage {
     pub termin: Option<String>,
     vergleich: Option<(String, String)>,
     termine: bool,
+    pub(super) lesefehler: bool,
 }
 impl Lage {
     pub(super) fn zeitabhaengig(&self) -> bool {
@@ -26,21 +27,26 @@ pub(super) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> Arc<Lage> {
         true,
         || {
             let papier = crate::depotseite::papier_kurz(d, jetzt);
-            let (termin, vergleich, termine) =
-                crate::analyse::instrumente::journal(d, false, |s, _| {
-                    let termine = s.aktuelle_termine();
-                    (
-                        naechster(&termine, jetzt),
-                        crate::papiervergleich::kurz(&d.wurzel.join("daten"), s, jetzt),
-                        !termine.is_empty() || !s.toepfe().is_empty(),
-                    )
-                })
-                .unwrap_or((None, None, true));
+            let stand = crate::analyse::instrumente::journal(d, false, |s, _| {
+                let termine = s.aktuelle_termine();
+                (
+                    naechster(&termine, jetzt),
+                    crate::papiervergleich::kurz(&d.wurzel.join("daten"), s, jetzt),
+                    !termine.is_empty() || !s.toepfe().is_empty(),
+                )
+            });
+            let lesefehler = stand.is_none()
+                && d.wurzel
+                    .join("daten/journal.txt")
+                    .try_exists()
+                    .unwrap_or(true);
+            let (termin, vergleich, termine) = stand.unwrap_or((None, None, true));
             Arc::new(Lage {
                 papier,
                 termin,
                 vergleich,
                 termine,
+                lesefehler,
             })
         },
     )

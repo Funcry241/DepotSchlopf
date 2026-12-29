@@ -83,10 +83,42 @@ struct Lauf {
 pub(super) struct Stand {
     nummer: u64,
     letzte: Option<Lauf>,
+    sicherungsvermerk: Option<(u64, bool)>,
+    papier_belegt: Option<u64>,
+    echt_belegt: Option<u64>,
     aktiv: bool,
 }
 
+// Nur eine gescheiterte Ablesung vormerken. Ein warmer, geprüfter
+// Journalstand braucht auch bei einem laufenden Schreiber keine Nachprobe.
+pub(crate) fn journal_belegt(d: &Dienst, echt: bool) {
+    let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
+    let p = &mut s.pruefung;
+    if echt {
+        p.echt_belegt = Some(p.nummer);
+    } else {
+        p.papier_belegt = Some(p.nummer);
+    }
+}
+
+fn wieder_frei(d: &Dienst, name: &str) -> bool {
+    let pfad = d.wurzel.join(name);
+    match depot_journal::Journal::eingerichtet(&pfad) {
+        Ok(true) => std::fs::File::open(pfad).is_ok_and(|f| f.try_lock_shared().is_ok()),
+        _ => true, // Auch eine entfernte Datei verlangt eine neue Anzeige.
+    }
+}
+
 impl Speicher {
+    fn alle_quellen(&self) -> Option<Quellen> {
+        let (ki_budget, sicherung) = self.teile.zusatzquellen();
+        Some(Quellen {
+            ki_budget,
+            sicherung,
+            ..self.quellen?
+        })
+    }
+
     pub(crate) fn quellen_offen(&self) -> bool {
         self.quellen.is_none()
     }
@@ -200,9 +232,21 @@ fn mit_pruefer(
         }
         let vorher = s.pruefung.letzte.map(|p| p.nummer);
         s.pruefung.nummer = lauf.nummer;
+        let vermerk = s.pruefung.sicherungsvermerk;
+        let papier = s.pruefung.papier_belegt;
+        let echt = s.pruefung.echt_belegt;
         drop(s);
 
-        let neu = pruefe(d, jetzt);
+        let mut neu = pruefe(d, jetzt);
+        let papier_frei = papier.is_some() && wieder_frei(d, "daten/journal.txt");
+        let echt_frei = echt.is_some() && wieder_frei(d, "daten/echt/journal.txt");
+        // Die Standdatei gehört zum Papierordner. Die externe Sperre kann
+        // dagegen ohne Dateiänderung enden, etwa bei einem abgebrochenen Lauf.
+        let vermerkt = match vermerk {
+            Some((quelle, wert)) if quelle == neu.papier => wert,
+            _ => crate::sicherung::lies(&d.wurzel).lauf_vermerkt(),
+        };
+        neu.sicherung = vermerkt && crate::sicherung::Stand::sperre_belegt(&d.wurzel);
         let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
         s.zaehler.pruefungen.erfasse(grund);
         if leser == Leser::Verteiler {
@@ -217,7 +261,7 @@ fn mit_pruefer(
         {
             // Die Startnummer sagt nicht, wann die Quelle tatsächlich gelesen wurde.
             // Eine inzwischen beobachtete Änderung darf nicht verloren gehen.
-            let gleich = s.quellen == Some(neu);
+            let gleich = s.alle_quellen() == Some(neu);
             if p.nummer > lauf.nummer
                 && p.post == post
                 && p.zeit >= jetzt
@@ -244,6 +288,19 @@ fn mit_pruefer(
             fertig = Some(Instant::now());
             continue;
         }
+        // Eine inzwischen neu gemeldete Sperre bleibt vorgemerkt.
+        let papier_frei = papier_frei && s.pruefung.papier_belegt == papier;
+        let echt_frei = echt_frei && s.pruefung.echt_belegt == echt;
+        if papier_frei {
+            s.pruefung.papier_belegt = None;
+        }
+        if echt_frei {
+            s.pruefung.echt_belegt = None;
+        }
+        if papier_frei || echt_frei {
+            s.journal_nachlesen(papier_frei, echt_frei);
+        }
+        s.pruefung.sicherungsvermerk = Some((neu.papier, vermerkt));
         s.pruefung.letzte = Some(lauf);
         return aktualisieren(s, jetzt, neu, start);
     }
@@ -352,7 +409,7 @@ mod tests {
                         }
                     });
                     assert!(
-                        s.quellen == Some(neu),
+                        s.alle_quellen() == Some(neu),
                         "alte Quelle hat neuen Stand verdrängt"
                     );
                 });
@@ -361,7 +418,7 @@ mod tests {
                     assert!(gelesen.recv_timeout(Duration::from_secs(10)).is_ok());
                     neu
                 });
-                assert!(s.quellen == Some(neu));
+                assert!(s.alle_quellen() == Some(neu));
                 drop(s);
                 assert!(fertig.send(()).is_ok());
             });
@@ -436,6 +493,52 @@ mod tests {
     }
 
     #[test]
+    fn sperrende_erneuert_einmal_nur_die_betroffenen_lesefaecher() -> Result<(), String> {
+        use Baustein::{AuswertungEcht, AuswertungPapier, ChronikEcht, ChronikPapier, Uebersicht};
+        for echt in [false, true] {
+            pruefdienst(|d, jetzt| {
+                let daten = d.wurzel.join("daten");
+                let pfad = if echt {
+                    assert!(depot_journal::bereich::Bereich::<depot_journal::bereich::Echt>::einrichten(&daten, "U12345").is_ok());
+                    daten.join("echt/journal.txt")
+                } else {
+                    daten.join("journal.txt")
+                };
+                assert!(depot_journal::Journal::einrichten(&pfad).is_ok());
+                let sperre = depot_journal::Journal::oeffnen(&pfad);
+                assert!(sperre.is_ok());
+                let (chronik, auswertung, andere) = if echt {
+                    (ChronikEcht, AuswertungEcht, ChronikPapier)
+                } else {
+                    (ChronikPapier, AuswertungPapier, ChronikEcht)
+                };
+                let teile = [Uebersicht, chronik, auswertung, andere];
+                let versionen = || {
+                    let s = lesen(d, jetzt, None);
+                    teile.map(|b| s.version_fuer(b))
+                };
+                let vorher = versionen();
+                let profil = if echt { "profil=echt" } else { "profil=papier" };
+                let abruf = || crate::analyse::auswertung::html(d, jetzt, profil);
+                assert!(abruf().contains("Kein bestätigtes Journal"));
+                assert_eq!(versionen(), vorher);
+                drop(sperre);
+                let [a, b, c, unveraendert] = vorher;
+                let neu = [
+                    a.saturating_add(1),
+                    b.saturating_add(1),
+                    c.saturating_add(1),
+                    unveraendert,
+                ];
+                assert_eq!(versionen(), neu);
+                assert!(!abruf().contains("Kein bestätigtes Journal"));
+                assert_eq!(versionen(), neu);
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn spaet_gelesene_quelle_bleibt_nach_ueberholung_und_langer_pruefung_sichtbar()
     -> Result<(), String> {
         for langsam in [false, true] {
@@ -479,7 +582,7 @@ mod tests {
                 quellen(d, jetzt)
             });
             assert!(s.front.is_none());
-            assert!(s.quellen == Some(vorher));
+            assert!(s.alle_quellen() == Some(vorher));
             assert_eq!(s.zaehler.pruefungen.gesamt, 4);
         })
     }

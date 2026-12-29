@@ -111,7 +111,7 @@ pub(super) fn einsetzen(
     u: &dyn Umwelt,
     jetzt: Zeitpunkt,
     antwort: Vec<u8>,
-    stand: Option<&str>,
+    stand: Option<&(String, String)>,
     mehr_offen: bool,
 ) -> Vec<u8> {
     let Some((kopf, seite)) = std::str::from_utf8(&antwort)
@@ -177,9 +177,9 @@ pub(super) fn einsetzen(
     } else {
         None
     };
-    let meta = stand
-        .filter(|_| status == 200)
-        .map(|v| format!(r#"<meta name="erststand" content="{v}"></head>"#));
+    let meta = stand.filter(|_| status == 200).map(|(v, teile)| {
+        format!(r#"<meta name="erststand" content="{v}" data-teilversionen="{teile}"></head>"#)
+    });
     let html = rahmen_fuellen(
         seite,
         meta.as_deref(),

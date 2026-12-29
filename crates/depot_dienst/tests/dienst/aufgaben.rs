@@ -1108,3 +1108,93 @@ fn direkte_uebersicht_prueft_faelligen_hinweis_ohne_takt() -> Result<(), String>
     }
     Ok(())
 }
+
+#[test]
+fn direkter_echtabruf_prueft_fehler_auch_ohne_aufgabenbild() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = ordner()?;
+    let konto =
+        Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    // Nur die Uhr ändert sich. Weder ein Takt noch die Aufgabenliste gehen voraus.
+    let zeit = donnerstag(11, 0)?.sekunden().checked_add(3).ok_or("Zeit")?;
+    konto
+        .belege_gatewayidentitaet(
+            4001,
+            &["U61723".into()],
+            Zeitpunkt::aus_sekunden(zeit).ok_or("Zeit")?,
+        )
+        .map_err(|e| e.to_string())?;
+    let d = dienst(ort, false);
+    let u = Schluesselprobe::default();
+    let echt = |t| anzeigefeld(&d, &u, "/teil/echtstand", t);
+    let fehler = "Nachweise nicht sicher lesbar";
+    assert!(echt(0)?.contains(fehler));
+    assert!(echt(4)?.contains(fehler));
+    let vorher = u.lesungen.load(Ordering::SeqCst);
+    assert!(!echt(5)?.contains(fehler));
+    assert!(!echt(5)?.contains(fehler));
+    assert_eq!(u.lesungen.load(Ordering::SeqCst), vorher + 1);
+    assert!(
+        !anzeigefeld(&d, &u, "/teil/aufgabenliste", 5)?
+            .contains("Echtgeld · Prüfe Kontostand, Uhrzeit und Nachweise")
+    );
+    Ok(())
+}
+
+#[test]
+fn anhaltender_echtfehler_zaehlt_den_ersten_aufgabenaufbau_nicht_als_wechsel() -> Result<(), String>
+{
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = ordner()?;
+    let konto =
+        Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    let zeit = donnerstag(11, 0)?
+        .sekunden()
+        .checked_add(68)
+        .ok_or("Zeit")?;
+    konto
+        .belege_gatewayidentitaet(
+            4001,
+            &["U61723".into()],
+            Zeitpunkt::aus_sekunden(zeit).ok_or("Zeit")?,
+        )
+        .map_err(|e| e.to_string())?;
+    let d = dienst(ort, false);
+    let u = Schluesselprobe::default();
+    let echt = |t| anzeigefeld(&d, &u, "/teil/echtstand", t);
+    let fehler = "Nachweise nicht sicher lesbar";
+    assert!(echt(0)?.contains(fehler));
+    let alt = version(&d, &u, 0)?;
+    assert_eq!(version(&d, &u, 5)?, alt);
+    let minute = version(&d, &u, 60)?;
+    assert_ne!(minute, alt);
+    assert!(echt(60)?.contains(fehler));
+    assert_eq!(version(&d, &u, 65)?, minute);
+    assert!(echt(65)?.contains(fehler));
+    assert_ne!(version(&d, &u, 70)?, minute);
+    assert!(!echt(70)?.contains(fehler));
+    Ok(())
+}
+
+#[test]
+fn uebersicht_liefert_lage_nach_freigabe_ohne_journalaenderung() -> Result<(), String> {
+    use depot_journal::Journal;
+    use depot_kern::{Cent, Topf, TopfId};
+    let ort = ordner()?;
+    let pfad = ort.join("daten/journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let topf = Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?;
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    journal.setze_topf(&topf).map_err(|e| format!("{e:?}"))?;
+    drop(journal);
+    let vorher = fs::read(&pfad).map_err(|e| e.to_string())?;
+    let sperre = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let d = dienst(ort, false);
+    let u = Schluesselprobe::default();
+    let uebersicht = |t| anzeigefeld(&d, &u, "/teil/gemeinsam", t);
+    assert!(!uebersicht(0)?.contains("papier-bargeld"));
+    drop(sperre);
+    assert!(uebersicht(5)?.contains("papier-bargeld"));
+    assert_eq!(vorher, fs::read(&pfad).map_err(|e| e.to_string())?);
+    Ok(())
+}

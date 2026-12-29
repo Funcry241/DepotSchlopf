@@ -113,9 +113,14 @@ impl Stand {
     }
 
     pub fn laeuft(&self, wurzel: &Path) -> bool {
-        if self.ergebnis != "laeuft" {
-            return false;
-        }
+        self.lauf_vermerkt() && Self::sperre_belegt(wurzel)
+    }
+
+    pub(super) fn lauf_vermerkt(&self) -> bool {
+        self.ergebnis == "laeuft"
+    }
+
+    pub(super) fn sperre_belegt(wurzel: &Path) -> bool {
         let pfad = wurzel.join("daten/sicherung.lock");
         fs::symlink_metadata(&pfad).is_ok_and(|m| m.is_file())
             && File::open(pfad)

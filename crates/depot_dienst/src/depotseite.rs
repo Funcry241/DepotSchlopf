@@ -208,8 +208,10 @@ pub(crate) fn papier_kurz(d: &crate::Dienst, jetzt: Zeitpunkt) -> Option<Kurz> {
         .depot_lesecache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    depot_lage::mit_anzeigecache(&d.wurzel.join("daten"), &mut cache, |zugang, _| {
+    let mut belegt = false;
+    let kurz = depot_lage::mit_anzeigecache(&d.wurzel.join("daten"), &mut cache, |zugang, _| {
         let Zugang::Offen(s) = zugang else {
+            belegt = matches!(zugang, Zugang::Belegt);
             return None;
         };
         if s.toepfe().is_empty() {
@@ -228,7 +230,12 @@ pub(crate) fn papier_kurz(d: &crate::Dienst, jetzt: Zeitpunkt) -> Option<Kurz> {
             &auftrag,
             depot_lage::startgeld(s),
         ))
-    })
+    });
+    drop(cache);
+    if belegt {
+        crate::anzeige::pruefung::journal_belegt(d, false);
+    }
+    kurz
 }
 
 fn cash(d: &DepotLage, text: &mut String) -> Option<Cent> {

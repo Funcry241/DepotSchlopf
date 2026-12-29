@@ -186,7 +186,9 @@ pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<
         let alt = s.aufgaben.take();
         let bild = uebernehmen(&mut s, neu, jetzt);
         // Die Kurzkennung erfasst weder Formulare noch den befristeten Rückblick.
-        if echt_geaendert || alt.as_ref() != Some(&bild) {
+        // Nach dem Minutenwechsel kann nur der Echtstand gefüllt sein.
+        // Der erste Aufgabenaufbau gehört dann noch zur selben Version.
+        if echt_geaendert || alt.as_ref().is_some_and(|a| a != &bild) {
             s.uebersicht_erneuern();
         }
         return bild;
