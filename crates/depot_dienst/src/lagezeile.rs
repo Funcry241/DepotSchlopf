@@ -134,8 +134,8 @@ fn satz(
 
 pub(super) fn html(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, seite: &str) -> Option<String> {
     let lage = lesen(d, jetzt);
-    let echt = crate::echtstand::lesen(d, jetzt);
     let aufgaben = crate::aufgaben::lesen(d, u, jetzt);
+    let echt = crate::echtstand::lesen(d, jetzt);
     aus_stand(d, jetzt, seite, &lage, &echt, &aufgaben)
 }
 

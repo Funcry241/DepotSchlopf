@@ -1,5 +1,5 @@
 //! Ein geprüfter Stand für die angemeldeten Seiten. Außerhalb des Takts
-//! bleiben alle direkten Zugriffe frisch. Keine Sperre während der Quellprüfung.
+//! bleiben alle direkten Zugriffe frisch. Keine Anzeigesperre während der Quellprüfung.
 use super::{Dienst, Quellen, Speicher, Zeitpunkt, aktualisieren, quellen};
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
@@ -149,6 +149,7 @@ fn mit_pruefer(
 ) -> MutexGuard<'_, Speicher> {
     let start = Instant::now();
     let leser = LESER.get();
+    let mut takt = None;
     loop {
         let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
         let lauf = Lauf {
@@ -162,6 +163,21 @@ fn mit_pruefer(
             s.zaehler.uebernommen(start);
             return s;
         };
+        // Nur fällige Taktleser teilen die Arbeit. Nie mit gehaltener
+        // Anzeigesperre warten. Nach dem Warten auch POST und Frist neu prüfen.
+        if takt.is_none()
+            && fertig.is_none()
+            && (leser == Leser::Verteiler || (leser == Leser::Teil && s.pruefung.aktiv))
+        {
+            drop(s);
+            takt = Some(
+                d.anzeige_takt
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner),
+            );
+            continue;
+        }
+        let vorher = s.pruefung.letzte.map(|p| p.nummer);
         s.pruefung.nummer = lauf.nummer;
         drop(s);
 
@@ -172,17 +188,29 @@ fn mit_pruefer(
             s.pruefung.aktiv = true;
         }
         let post = d.anzeige_post.load(Ordering::Acquire);
-        // Alte Ergebnisse dürfen weder nach einer Bedienung noch nach einer
-        // schnelleren parallelen Prüfung einen neuen Stand überschreiben.
-        if s.pruefung
-            .letzte
-            .is_some_and(|p| p.nummer > lauf.nummer && p.post == post)
-        {
-            s.zaehler.uebernommen(start);
-            return s;
-        }
         if post != lauf.post {
             continue;
+        }
+        if let Some(p) = s.pruefung.letzte
+            && Some(p.nummer) != vorher
+        {
+            // Der zuerst gestartete Lauf kann die Änderung als Letzter
+            // gelesen haben. Bei widersprüchlichen Quellen erneut prüfen.
+            if p.nummer > lauf.nummer {
+                if p.post == post
+                    && p.zeit == jetzt
+                    && p.start.elapsed() < ABSTAND
+                    && fertig.is_none_or(|ende| p.start > ende)
+                    && !s.echtstand.as_ref().is_some_and(|e| e.veraltet(jetzt))
+                {
+                    s.zaehler.uebernommen(start);
+                    return s;
+                }
+                continue;
+            }
+            if s.quellen != Some(neu) {
+                continue;
+            }
         }
         s.pruefung.letzte = Some(lauf);
         return aktualisieren(s, jetzt, neu, start);
@@ -265,6 +293,114 @@ mod tests {
             kopf: vec![("X-Anzeigetakt".into(), "1".into())],
             rumpf: Vec::new(),
         }
+    }
+
+    #[test]
+    fn schon_veroeffentlichte_aenderung_bleibt_bei_ueberlappung_sichtbar() -> Result<(), String> {
+        pruefdienst(|d, jetzt| {
+            let alt = quellen(d, jetzt);
+            let neu = Quellen {
+                betrieb: !alt.betrieb,
+                ..alt
+            };
+            let (start, los) = std::sync::mpsc::channel();
+            let (hat_alt, gelesen) = std::sync::mpsc::channel();
+            let (fertig, weiter) = std::sync::mpsc::channel();
+            std::thread::scope(|gruppe| {
+                gruppe.spawn(move || {
+                    let erstmals = Cell::new(true);
+                    assert!(los.recv_timeout(Duration::from_secs(10)).is_ok());
+                    let s = mit_pruefer(d, jetzt, None, |_, _| {
+                        if erstmals.replace(false) {
+                            assert!(hat_alt.send(()).is_ok());
+                            assert!(weiter.recv_timeout(Duration::from_secs(10)).is_ok());
+                            alt
+                        } else {
+                            neu
+                        }
+                    });
+                    assert!(
+                        s.quellen == Some(neu),
+                        "alte Quelle hat neuen Stand verdrängt"
+                    );
+                });
+                let s = mit_pruefer(d, jetzt, None, |_, _| {
+                    assert!(start.send(()).is_ok());
+                    assert!(gelesen.recv_timeout(Duration::from_secs(10)).is_ok());
+                    neu
+                });
+                assert!(s.quellen == Some(neu));
+                drop(s);
+                assert!(fertig.send(()).is_ok());
+            });
+        })
+    }
+
+    #[test]
+    fn ueberholter_leser_nimmt_keinen_abgelaufenen_stand() -> Result<(), String> {
+        for zeitwechsel in [false, true] {
+            pruefdienst(|d, jetzt| {
+                let erstmals = Cell::new(true);
+                let vorher =
+                    Zeitpunkt::aus_sekunden(jetzt.sekunden().saturating_sub(1)).unwrap_or(jetzt);
+                let s = verteilen(|| {
+                    mit_pruefer(d, jetzt, None, |d, jetzt| {
+                        if erstmals.replace(false) {
+                            let mut parallel = im_takt(Leser::Direkt, || {
+                                lesen(d, if zeitwechsel { vorher } else { jetzt }, None)
+                            });
+                            if !zeitwechsel && let Some(lauf) = &mut parallel.pruefung.letzte {
+                                lauf.start = lauf.start.checked_sub(ABSTAND).unwrap_or(lauf.start);
+                            }
+                            parallel.front = Some("alt".into());
+                        }
+                        let mut neu = quellen(d, jetzt);
+                        neu.betrieb = !neu.betrieb;
+                        neu
+                    })
+                });
+                assert!(
+                    s.front.is_none(),
+                    "fremde Sekunde oder abgelaufene Halbsekunde übernommen"
+                );
+                assert_eq!(s.zaehler.pruefungen.gesamt, 3);
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sechs_leser_teilen_faellige_taktpruefung_auch_nach_post() -> Result<(), String> {
+        for post in [false, true] {
+            pruefdienst(|d, jetzt| {
+                let mut s = verteilen(|| lesen(d, jetzt, None));
+                if post {
+                    nach_post(d);
+                } else if let Some(lauf) = &mut s.pruefung.letzte {
+                    lauf.start = lauf.start.checked_sub(ABSTAND).unwrap_or(lauf.start);
+                }
+                drop(s);
+                let bereit = std::sync::Barrier::new(6);
+                std::thread::scope(|gruppe| {
+                    for _ in 0..6 {
+                        gruppe.spawn(|| {
+                            bereit.wait();
+                            let s = anfrage(&fragment(), || {
+                                mit_pruefer(d, jetzt, None, |d, zeit| {
+                                    std::thread::sleep(Duration::from_millis(20));
+                                    quellen(d, zeit)
+                                })
+                            });
+                            assert_eq!(s.bedienung(), u64::from(post));
+                        });
+                    }
+                });
+                let s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
+                assert_eq!(s.zaehler.pruefungen.gesamt, 2);
+                assert_eq!(s.zaehler.pruefungen.uebernommen, 5);
+            })?;
+        }
+        Ok(())
     }
 
     #[test]

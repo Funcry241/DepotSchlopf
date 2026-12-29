@@ -293,6 +293,23 @@ pub(super) fn zaehlertext(d: &Dienst) -> String {
     zaehler.text()
 }
 
+fn hinweis_faellig(s: &Speicher, fenster: i64) -> bool {
+    s.aufgaben.as_ref().is_some_and(|a| a.unvollstaendig())
+        && s.aufgaben_versuch.is_none_or(|vorher| vorher < fenster)
+}
+
+// Beim Direktaufruf fehlt der vorherige Takt. Vor dem Zugriff auf eine
+// abhängige Anzeige nur bei fälliger Nachprobe erneut die Quellen lesen.
+pub(super) fn vor_abruf(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) {
+    let faellig = {
+        let s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
+        s.aufgaben_faellig || hinweis_faellig(&s, jetzt.sekunden().div_euclid(5))
+    };
+    if faellig {
+        crate::aufgaben::lesen(d, u, jetzt);
+    }
+}
+
 pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
     pruefung::lesen(d, jetzt, None)
 }
@@ -310,8 +327,7 @@ fn aktualisieren(
     let in_arbeit = std::mem::take(&mut s.papier_nachlesen);
     // Auch nach Freigabe einer .lock-Datei ohne Nutzdatenänderung erneut prüfen.
     let fenster = jetzt.sekunden().div_euclid(5);
-    let nachlesen = s.aufgaben.as_ref().is_some_and(|a| a.unvollstaendig())
-        && s.aufgaben_versuch.is_none_or(|vorher| vorher < fenster);
+    let nachlesen = hinweis_faellig(&s, fenster);
     let abgelaufen = s.echtstand.as_ref().is_some_and(|a| a.veraltet(jetzt));
     s.zaehler
         .lesung(quellen, nachlesen, abgelaufen, in_arbeit, start);
