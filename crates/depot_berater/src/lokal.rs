@@ -284,6 +284,11 @@ fn versionsprobe(erwartet: &str) -> Result<String, &'static str> {
 }
 
 pub(super) fn lauf(daten: &Path, args: &[String]) -> std::process::ExitCode {
+    if let [modus, rest @ ..] = args
+        && modus == verwaltung::qwen4::BEFEHL
+    {
+        return verwaltung::qwen4::lauf(daten, rest);
+    }
     if let [modus, tag] = args
         && modus == "server"
     {
