@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use depot_kern::json::{self, Json, zitiere};
 use depot_kern::modelle::{LOKAL_GROSS as GROSS, LOKAL_KLEIN as KLEIN};
 
+pub(super) mod qwen4;
 mod transfer;
 #[cfg(any(windows, test))]
 mod windows;
@@ -30,16 +31,13 @@ impl<'a> Modellstand<'a> {
         let quelle = felder.next()?;
         (felder.next().is_none()
             && matches!(alias, ALIAS_A | ALIAS_B)
-            && matches!(klasse, "gross" | "klein")
-            && digest.len() == 64
-            && digest.bytes().all(|b| b.is_ascii_hexdigit())
-            && super::modellname(quelle))
-        .then_some(Self {
-            alias,
-            digest,
-            klasse,
-            quelle,
-        })
+            && vorgabe(klasse).ok()? == (quelle, digest))
+            .then_some(Self {
+                alias,
+                digest,
+                klasse,
+                quelle,
+            })
     }
 
     fn text(&self) -> String {
@@ -201,13 +199,25 @@ fn lokaler_digest(name: &str) -> Result<Option<String>, &'static str> {
     )
     .map_err(|e| bei_frist(e, "listenfrist"))?;
     let eintraege = j.feld("models").and_then(Json::liste).ok_or("format")?;
-    let eintrag = eintraege
+    if j.doppelte_felder() || eintraege.iter().any(Json::doppelte_felder) {
+        return Err("format");
+    }
+    let mut treffer = eintraege
         .iter()
-        .find(|e| e.feld("name").and_then(Json::text) == Some(name));
+        .filter(|e| e.feld("name").and_then(Json::text) == Some(name));
+    let eintrag = treffer.next();
+    if treffer.next().is_some()
+        || eintrag
+            .and_then(|e| e.feld("model"))
+            .is_some_and(|m| m.text() != Some(name))
+    {
+        return Err("format");
+    }
     Ok(eintrag
         .filter(|e| {
             !super::entfernt(e)
                 && e.feld("details")
+                    .filter(|d| !d.doppelte_felder())
                     .and_then(|d| d.feld("format"))
                     .and_then(Json::text)
                     == Some("gguf")
@@ -230,7 +240,7 @@ pub(super) fn modell_holen(daten: &Path, klasse: &str) -> Result<String, &'stati
     let (quelle, digest) = vorgabe(klasse)?;
     let bestand = lesen(daten, "aktives-modell");
     if let Some(m) = bestand.as_deref().and_then(Modellstand::lies)
-        && m.digest == digest
+        && m.klasse == klasse
         && lokaler_digest(m.alias)?.as_deref() == Some(digest)
     {
         // Gleiche Prüfungen wie in modell(). Nur eine neue Laufzeit benötigt
@@ -263,16 +273,18 @@ pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str>
         _ => None,
     };
     if let Some(modell) = &alt
-        && modell.digest == digest
+        && modell.klasse == klasse
     {
         let tag = std::env::var("DEPOTSCHLOPF_OLLAMA_VERSION").map_err(|_| "installation")?;
         if bekannte_laufzeit(daten, AKTUELL).as_deref() != Some(tag.as_str()) {
-            kurzprobe(modell.alias)?;
+            kurzprobe(modell)?;
         }
         return Ok(antwort(modell.alias, quelle));
     }
     let kandidat = Modellstand {
-        alias: if alt.as_ref().is_some_and(|m| m.alias == ALIAS_A) {
+        // Auch bei einem unbekannten Modell die bisherige Seite bis zur
+        // erfolgreichen Kurzprobe unangetastet lassen.
+        alias: if bestand.as_deref().and_then(|s| s.split(';').next()) == Some(ALIAS_A) {
             ALIAS_B
         } else {
             ALIAS_A
@@ -287,7 +299,7 @@ pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str>
             if let Some(modell) = alt
                 && (klasse == "gross" || modell.klasse == "klein")
             {
-                kurzprobe(modell.alias)?;
+                kurzprobe(&modell)?;
                 Ok(antwort(modell.alias, modell.quelle))
             } else {
                 Err(fehler)
@@ -350,15 +362,15 @@ fn modell_bereitstellen(daten: &Path, kandidat: &Modellstand<'_>) -> Result<(), 
     if r.status().as_u16() != 200 || lokaler_digest(ziel)?.as_deref() != Some(digest) {
         return Err("modell");
     }
-    kurzprobe(ziel)?;
+    kurzprobe(kandidat)?;
     speichern(daten, "aktives-modell", &kandidat.text()).map_err(|_| "installation")?;
     Ok(())
 }
 
-fn kurzprobe(modell: &str) -> Result<(), &'static str> {
+fn kurzprobe(modell: &Modellstand<'_>) -> Result<(), &'static str> {
     let probe = format!(
         "{{\"model\":{},\"stream\":false,\"think\":false,\"format\":\"json\",\"keep_alive\":0,\"options\":{{\"num_ctx\":2048,\"num_predict\":64}},\"messages\":[{{\"role\":\"user\",\"content\":\"Antworte nur mit {{\\\"bereit\\\":true}}.\"}}]}}",
-        zitiere(modell)
+        zitiere(modell.alias)
     );
     let j = super::lesen(
         super::agent(super::ANALYSE)
@@ -367,10 +379,17 @@ fn kurzprobe(modell: &str) -> Result<(), &'static str> {
             .send(probe),
     )
     .map_err(|e| bei_frist(e, "probefrist"))?;
+    if j.doppelte_felder()
+        || j.feld("message").is_some_and(Json::doppelte_felder)
+        || j.feld("model").and_then(Json::text) != Some(modell.alias)
+    {
+        return Err("modell");
+    }
     let bereit = super::vollstaendige_antwort(&j)
         .and_then(|t| json::lies(t).ok())
+        .filter(|inhalt| !inhalt.doppelte_felder())
         .and_then(|inhalt| inhalt.feld("bereit").and_then(Json::wahr));
-    if bereit != Some(true) {
+    if bereit != Some(true) || lokaler_digest(modell.alias)?.as_deref() != Some(modell.digest) {
         return Err("modell");
     }
     Ok(())
