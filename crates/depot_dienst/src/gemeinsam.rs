@@ -186,15 +186,15 @@ fn spalte(
     };
     let werte = kurz.map_or(r#"<dl class="depotwerte"><div><dt>Depotwert</dt><dd>OFFEN</dd></div><div><dt>Bargeld</dt><dd>OFFEN</dd></div><div><dt>Gewinn/Verlust seit Start</dt><dd>OFFEN</dd></div></dl><p class="leise">Depotstand nicht verfügbar</p><p class="letzter-auftrag"><strong>Letzter Auftrag</strong> OFFEN</p>"#, |k| k.html.as_str());
     let vergleich = if kurz.is_some() {
-        instrumente::messung(d, jetzt, ist_echt)
+        instrumente::messung(d, jetzt, ist_echt).uebersicht(profil, kurz)
     } else {
         instrumente::Messung::offen(if ist_echt {
             "Depotstand fehlt. Echtabgleich prüfen."
         } else {
             "Depotstand fehlt. Internes Papierjournal prüfen. Der IBKR-Abruf ist separat."
         })
-    }
-    .uebersicht(profil, kurz);
+        .uebersicht(profil, None)
+    };
     let grund = maskiere(&bericht.text);
     let hinweis = echt.map_or("", journalhinweis);
     let hilfe = if matches!(bericht.ziel, "/echt/" | "/papier/") {

@@ -74,7 +74,7 @@ pub(crate) struct Anzeigestand<B> {
     pub panel: Option<String>,
     pub auswertung: Option<String>,
     pub chronik: Option<String>,
-    pub instrumente: Option<crate::analyse::instrumente::Messung>,
+    pub instrumente: Option<std::sync::Arc<crate::analyse::instrumente::Messung>>,
     art: PhantomData<B>,
 }
 
