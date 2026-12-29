@@ -16,6 +16,12 @@ pub(crate) struct Stand {
     antwort: Option<Antwort>,
 }
 
+impl Stand {
+    pub(crate) fn anzeigestand(&self) -> (&str, &str, bool) {
+        (&self.kennung, self.anker, self.antwort.is_some())
+    }
+}
+
 pub(crate) fn leerlauf(d: &Dienst) -> Option<std::sync::MutexGuard<'_, Option<Stand>>> {
     let stand = d.desktopdialog.try_lock().ok()?;
     stand

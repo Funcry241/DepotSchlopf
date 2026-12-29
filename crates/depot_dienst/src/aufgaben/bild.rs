@@ -115,7 +115,7 @@ pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<
                 .filter(|a| a.rueckblick.is_none())
                 .and_then(|a| a.nur_schluessel);
             (
-                (s.betrieb, s.aufgaben_versuch),
+                (s.version_fuer(Baustein::Aufgaben), s.aufgaben_versuch),
                 nachlesen,
                 echtprobe,
                 vorher,
@@ -127,7 +127,7 @@ pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<
         // Schlüsselstände samt Anbieterprotokoll. Kein Formular neu erzeugen.
         if nachlesen && !echtprobe && vorher == Some(schluessel) {
             let s = lesen(d, jetzt);
-            if (s.betrieb, s.aufgaben_versuch) == version
+            if (s.version_fuer(Baustein::Aufgaben), s.aufgaben_versuch) == version
                 && let Some(a) = &s.aufgaben
             {
                 return Arc::clone(a);
@@ -150,7 +150,7 @@ pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<
             s.zaehler.berechnet(Baustein::Echtstand, echtdauer);
         }
         s.zaehler.berechnet(Baustein::Aufgaben, dauer);
-        if (s.betrieb, s.aufgaben_versuch) != version {
+        if (s.version_fuer(Baustein::Aufgaben), s.aufgaben_versuch) != version {
             continue;
         }
         if !nachlesen {
@@ -159,7 +159,7 @@ pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<
         let echt_geaendert = echtprobe && s.echtstand.as_ref() != Some(&echtstand);
         if echt_geaendert {
             s.echtstand = Some(echtstand);
-            s.echt_erneuern(false);
+            s.echt_erneuern();
         }
         let alt = s.aufgaben.take();
         let bild = uebernehmen(&mut s, neu, jetzt);

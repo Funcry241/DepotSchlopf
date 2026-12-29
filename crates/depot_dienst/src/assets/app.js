@@ -920,6 +920,62 @@ let pflanzenSchalten = null;
     timer.add(id);
     return id;
   }
+  // Nur sichtbare Kontaktalter und die Wartezeit der Sicherung laufen lokal.
+  // Das Freigeben des Knopfs bleibt beim nächsten Stand aus dem Dienst.
+  var zeitfelder = new Set(), zeitBeobachter, zeitTimer;
+  function zeitenAnzeigen() {
+    if (zeitTimer !== undefined) {
+      clearTimeout(zeitTimer);
+      timer.delete(zeitTimer);
+      zeitTimer = undefined;
+    }
+    if (pausiert || document.hidden || !zeitfelder.size) { return; }
+    var ms = Date.now(), jetzt = Math.floor(ms / 1000), naechsteZeit = Infinity;
+    for (var feld of zeitfelder) {
+      var wert = feld.dataset.zeit, zeit = Number(wert), text = "–";
+      if (/^-?[0-9]+$/.test(wert) && Number.isSafeInteger(zeit)) {
+        if (feld.dataset.zeitart === "rest" && zeit > jetzt) {
+          var rest = zeit - jetzt;
+          text = "Erneut sichern in " + rest + (rest === 1 ? " Sekunde." : " Sekunden.");
+          naechsteZeit = jetzt + 1;
+        } else if (feld.dataset.zeitart === "alter" && zeit <= jetzt) {
+          var alter = jetzt - zeit;
+          var schritt = alter < 3600 ? 60 : alter < 86400 ? 3600 : 86400;
+          var anzahl = Math.floor(alter / schritt);
+          text = alter < 60 ? "gerade eben" : "vor " + anzahl +
+            (schritt === 60 ? " min" : schritt === 3600 ? " h" : anzahl === 1 ? " Tag" : " Tagen");
+          naechsteZeit = Math.min(naechsteZeit, jetzt + schritt - alter % schritt);
+        }
+      }
+      textSetzen(feld, text);
+    }
+    if (Number.isFinite(naechsteZeit)) {
+      zeitTimer = planeAbruf(zeitenAnzeigen, naechsteZeit * 1000 - ms);
+    }
+  }
+  function zeitfelderEinlesen() {
+    zeitBeobachter?.disconnect();
+    zeitBeobachter = null;
+    zeitfelder.clear();
+    var felder = document.querySelectorAll("[data-zeitart]");
+    if (felder.length && typeof IntersectionObserver !== "undefined") {
+      var beobachter = new IntersectionObserver(function (eintraege) {
+        if (beobachter !== zeitBeobachter) { return; }
+        for (var eintrag of eintraege) {
+          if (eintrag.isIntersecting) { zeitfelder.add(eintrag.target); }
+          else { zeitfelder.delete(eintrag.target); }
+        }
+        zeitenAnzeigen();
+      });
+      zeitBeobachter = beobachter;
+      felder.forEach(function (feld) { beobachter.observe(feld); });
+    } else {
+      for (var feld of felder) {
+        if (!feld.closest("details:not([open]),[hidden]")) { zeitfelder.add(feld); }
+      }
+    }
+    zeitenAnzeigen();
+  }
   // HTTP/1.1 hat im Browser oft nur sechs Plätze je Ziel. Neben einem
   // Ereigniskanal höchstens vier laufende Leseabrufe über alle Fenster.
   // Der Not-Halt und sein Beleg warten nie auf eine solche Sperre.
@@ -1735,6 +1791,7 @@ let pflanzenSchalten = null;
             });
           });
           teilErneuern(ziel, t);
+          if (url === "/teil/klappe" || url === "/teil/sicherung") { zeitfelderEinlesen(); }
           if (suche) { suchauftrag = null; }
           if (url === "/teil/update") { auftragZeigen(); }
           nachMessen?.();
@@ -1854,6 +1911,7 @@ let pflanzenSchalten = null;
       mehrZuletzt = mehr.open;
       try { localStorage.setItem("bedienklappe", mehr.open ? "auf" : "zu"); } catch (_) {}
       klappeMerken(mehr.open);
+      if (typeof IntersectionObserver === "undefined") { zeitfelderEinlesen(); }
       if (mehr.open) { klappenTakt(); }
     });
     mehr.querySelectorAll("[data-lesefach]").forEach(function (fach) {
@@ -2122,6 +2180,7 @@ let pflanzenSchalten = null;
   }
   var nachMessen = window.ResizeObserver && window.requestAnimationFrame ? zappelSchreiber() : null;
   function starte() {
+    zeitfelderEinlesen();
     // Der Dienst schickt beim Anmelden sofort den aktuellen Takt. Bei einer
     // neuen Seite mit Erststand sparen wir so den vorgeschalteten Einzelabruf.
     // Nach einer Pause oder mitten im Update weiterhin direkt nachprüfen.

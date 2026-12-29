@@ -55,12 +55,23 @@ pub(crate) struct Anzeige {
 }
 
 impl Anzeige {
+    pub(crate) fn stand(&self) -> impl std::hash::Hash + '_ {
+        (
+            self.betrieb,
+            self.geprueft,
+            self.schritt,
+            self.vorrang,
+            self.transfer.as_ref().map(|t| (t.bytes, t.gesamt, t.rate)),
+            self.gpu.stand(),
+        )
+    }
+
     pub(crate) fn aktiv(&self) -> bool {
         self.betrieb != Betrieb::Ruhe
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Betrieb {
     #[default]
     Ruhe,

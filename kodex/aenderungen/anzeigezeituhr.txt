@@ -1,0 +1,21 @@
+klasse: Funktion
+zweck: Bausteine der Schaltwarte nach den jeweils benötigten Quellen erneuern. Kontaktalter und Wartezeit vor der nächsten Sicherung im Browser darstellen. Der Dienst entscheidet weiterhin über die Freigabe.
+pfade:
+crates/depot_dienst/src/analyse/chronik.rs
+crates/depot_dienst/src/anzeige.rs
+crates/depot_dienst/src/anzeige/versionen.rs
+crates/depot_dienst/src/anzeige/zaehler.rs
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/aufgaben/bild.rs
+crates/depot_dienst/src/desktopdialog.rs
+crates/depot_dienst/src/front.rs
+crates/depot_dienst/src/lagezeile.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/lokale_ki/kuehlung.rs
+crates/depot_dienst/src/neuroschlopf.rs
+crates/depot_dienst/src/sicherung.rs
+crates/depot_dienst/tests/dienst/ibkr_papier.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/dienst/update_leiste.rs
+crates/depot_dienst/tests/update.rs
