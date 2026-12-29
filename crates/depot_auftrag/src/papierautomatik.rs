@@ -59,10 +59,9 @@ pub fn automatische_probe(wurzel: &Path) -> Result<AuftragsZustand, Pilotfehler>
     let jetzt =
         depot_sammler::jetzt().ok_or(Pilotfehler::Vorpruefung("Systemzeit nicht verfügbar."))?;
     let mut schritt = "";
-    let (daten, kontrakt) =
-        vorpruefung::mit_befund(sitzung.client(), &b, &isin, jetzt, &mut schritt)
-            .map_err(|_| Pilotfehler::Vorpruefung(schritt))?;
-    let k = &daten.kontrakt;
+    let kurse = vorpruefung::vorschlagskurse(sitzung.client(), &b, &isin, jetzt, &mut schritt)
+        .map_err(|_| Pilotfehler::Vorpruefung(schritt))?;
+    let k = &kurse;
     let brief = k.brief.mal_stueck(1, Rundung::Auf).ok_or_else(fehler)?;
     let limit = match probe {
         Probe::Storno => *limitkorridor(k.letzter_kurs).ok_or_else(fehler)?.start(),
@@ -78,7 +77,8 @@ pub fn automatische_probe(wurzel: &Path) -> Result<AuftragsZustand, Pilotfehler>
         sitzung,
         probe,
         genehmigung: &auftrag,
-        kontrakt: Some(kontrakt),
+        leerstandsfehler: None,
+        kontrakt: None,
         offen: None,
     };
     let mut pilot = pilot;
@@ -90,6 +90,10 @@ pub fn automatische_probe(wurzel: &Path) -> Result<AuftragsZustand, Pilotfehler>
             pilot.starte_fuellprobe_mit_uhr(&mut broker, &auftrag, depot_sammler::jetzt)
         }
     }
+    .map_err(|fehler| match (fehler, broker.leerstandsfehler) {
+        (Pilotfehler::Vorpruefung(_), Some(grund)) => Pilotfehler::Vorpruefung(grund),
+        (fehler, _) => fehler,
+    })
 }
 
 #[cfg(test)]

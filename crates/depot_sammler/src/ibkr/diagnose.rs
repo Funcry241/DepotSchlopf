@@ -221,6 +221,7 @@ pub(super) fn abrechnung(client: &Client, konto: &str) {
 }
 
 struct Abrechnungsbefund {
+    summen: Vec<AccountSummary>,
     datiert_eur: Option<String>,
     datiert_basis: bool,
     eur_zeile: bool,
@@ -239,12 +240,21 @@ impl Abrechnungsbefund {
     }
 }
 
-pub(super) fn abgerechnetes_eur_bargeld(
+pub(super) fn abrechnung_mit_summen(
     client: &Client,
     konto: &str,
     tag: Datum,
-) -> Result<Option<Cent>, &'static str> {
-    Ok(abrechnung_abrufen(client, konto, false)?.eur_am_tag(tag))
+) -> Result<(Cent, super::Salden), &'static str> {
+    abrechnung_abrufen(client, konto, false)?.gegenprobe(konto, tag)
+}
+
+impl Abrechnungsbefund {
+    fn gegenprobe(&self, konto: &str, tag: Datum) -> Result<(Cent, super::Salden), &'static str> {
+        let betrag = self
+            .eur_am_tag(tag)
+            .ok_or("Kein datierter EUR-Abrechnungssaldo für heute.")?;
+        Ok((betrag, super::salden(&self.summen, konto)?))
+    }
 }
 
 fn abrechnung_abrufen(
@@ -298,6 +308,7 @@ fn abrechnung_lesen(
     diagnose_aktiv: bool,
     mut naechster: impl FnMut(Duration) -> Option<Result<SubscriptionItem<AccountUpdate>, ibapi::Error>>,
 ) -> Result<Abrechnungsbefund, &'static str> {
+    let mut summen = Vec::new();
     let mut datiert_eur = None;
     let mut datiert_basis = false;
     let mut eur_zeile = false;
@@ -316,18 +327,36 @@ fn abrechnung_lesen(
                 AccountUpdate::AccountValue(a) => a,
                 _ => return Ok(false),
             };
-            if a.key.eq_ignore_ascii_case("AccountReady") && a.value.eq_ignore_ascii_case("false") {
-                return Err("Gateway meldet Konto noch nicht bereit");
-            }
             let tag = a.key.strip_prefix("$LEDGER-").unwrap_or(&a.key);
-            if !matches!(
-                tag,
-                ABRECHNUNG_NACH_DATUM | AccountSummaryTags::SETTLED_CASH
-            ) {
+            let bereit = tag.eq_ignore_ascii_case("AccountReady");
+            if !bereit
+                && !matches!(
+                    tag,
+                    ABRECHNUNG_NACH_DATUM
+                        | AccountSummaryTags::SETTLED_CASH
+                        | "CashBalance"
+                        | AccountSummaryTags::TOTAL_CASH_VALUE
+                        | AccountSummaryTags::AVAILABLE_FUNDS
+                )
+            {
                 return Ok(false);
             }
             if a.account.as_deref() != Some(konto) {
                 return Err("Kontozuordnung der Antwort fehlt oder weicht ab");
+            }
+            if bereit {
+                if !a.value.eq_ignore_ascii_case("true") {
+                    return Err("Gateway meldet Konto noch nicht bereit");
+                }
+                return Ok(false);
+            }
+            if tag != ABRECHNUNG_NACH_DATUM {
+                summen.push(AccountSummary {
+                    account: konto.to_owned(),
+                    tag: tag.to_owned(),
+                    value: a.value.clone(),
+                    currency: a.currency.clone(),
+                });
             }
             match (tag, a.currency.as_str()) {
                 (ABRECHNUNG_NACH_DATUM, "EUR") => {
@@ -346,6 +375,7 @@ fn abrechnung_lesen(
     )?;
 
     Ok(Abrechnungsbefund {
+        summen,
         datiert_eur,
         datiert_basis,
         eur_zeile,
@@ -539,6 +569,46 @@ mod tests {
         assert!(abrechnungsbefund([fremd, AccountUpdate::End]).is_err());
         let nicht_bereit = kontowert("AccountReady", "", "DUR1234", "false");
         assert!(abrechnungsbefund([euro(), nicht_bereit, AccountUpdate::End]).is_err());
+    }
+
+    #[test]
+    fn gegenprobe_aus_demselben_kontoabo() -> Result<(), &'static str> {
+        let tag = Datum::neu(2026, 12, 10).ok_or("Testdatum ungültig")?;
+        let konto = "DUR1234";
+        let vorher = super::super::Salden {
+            gesamt: Cent(100_000),
+            abgerechnet: None,
+            verfuegbar: Some(Cent(95_000)),
+        };
+        let pruefe = |zusatz: Vec<AccountUpdate>| {
+            let zeilen = [
+                kontowert("CashBalance", "BASE", konto, "1000"),
+                kontowert("$LEDGER-CashBalance", "EUR", konto, "1000"),
+                kontowert(ABRECHNUNG_NACH_DATUM, "EUR", konto, "20261210:999.90"),
+                kontowert("TotalCashValue", "EUR", konto, "1000"),
+            ]
+            .into_iter()
+            .chain(zusatz)
+            .chain([AccountUpdate::End]);
+            let (betrag, danach) = abrechnungsbefund(zeilen)?.gegenprobe(konto, tag)?;
+            super::super::pruefe_datierten_saldo(&vorher, &danach, betrag)?;
+            Ok::<_, &'static str>(betrag)
+        };
+        let mittel = || kontowert("AvailableFunds", "EUR", konto, "950");
+        assert_eq!(pruefe(vec![mittel()])?, Cent(99_990));
+        assert!(pruefe(vec![]).is_err());
+        assert!(pruefe(vec![kontowert("AvailableFunds", "EUR", konto, "949.99")]).is_err());
+        for falsch in [
+            kontowert("AvailableFunds", "EUR", "All", "950"),
+            kontowert("CashBalance", "USD", konto, "1"),
+            kontowert("CashBalance", "EUR", konto, "1000"),
+            kontowert("SettledCash", "EUR", konto, "999.91"),
+            kontowert("TotalCashValue", "EUR", konto, "1001"),
+            kontowert("$LEDGER-AccountReady", "", konto, "false"),
+        ] {
+            assert!(pruefe(vec![mittel(), falsch]).is_err());
+        }
+        Ok(())
     }
 
     #[test]

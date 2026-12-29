@@ -16,6 +16,23 @@ pub(super) enum Befund {
 }
 
 impl Befund {
+    // Nur für die Papierprobe mit gesondert geprüftem EUR-Auszug.
+    // BASE ist auch bei identischen Wiederholungen kein Währungsnachweis.
+    pub(super) fn papierprobe(
+        self,
+        automatisch: impl FnOnce() -> Result<bool, &'static str>,
+    ) -> Result<(), &'static str> {
+        match self {
+            Self::Euro => Ok(()),
+            Self::Offen | Self::BaseWiederholt => {
+                if automatisch()? {
+                    return Err("Automatisch belegte Basiswährung nicht erneut bestätigt.");
+                }
+                Ok(())
+            }
+        }
+    }
+
     pub(super) fn streng(self) -> Result<bool, &'static str> {
         match self {
             Self::Euro => Ok(true),
@@ -107,10 +124,6 @@ fn lesefehler(wert: &str) -> &'static str {
     "Basissaldo liegt außerhalb des darstellbaren Centbereichs."
 }
 
-pub(super) fn euro(client: &Client, konto: &str) -> Result<bool, &'static str> {
-    abrufen(client, konto)?.streng()
-}
-
 pub(super) fn abrufen(client: &Client, konto: &str) -> Result<Befund, &'static str> {
     // Getrennte, rein lesende Anfrage nach Ende des normalen Summenabrufs.
     let antwort = client
@@ -140,7 +153,7 @@ pub(super) fn abrufen(client: &Client, konto: &str) -> Result<Befund, &'static s
 mod tests {
     use super::*;
 
-    // Die Vorversandprüfung muss alle bisherigen Ablehnungsgründe behalten.
+    // Geldbewegungen bleiben strikt.
     fn auswerten(zeilen: &[AccountSummary], konto: &str) -> Result<bool, &'static str> {
         befund(zeilen, konto)?.streng()
     }
@@ -244,6 +257,32 @@ mod tests {
             auswerten(&[eur(), eur(), zeile("USD", "1")], "DU12345"),
             Err(FALSCH)
         );
+    }
+
+    #[test]
+    fn gleiche_base_zeilen_ersetzen_keine_manuelle_eur_bestaetigung() -> Result<(), &'static str> {
+        let konto = "DU12345";
+        let a = zeile("BASE", "1250.00");
+        let mut b = zeile("BASE", "1250.0000");
+        b.account = "All".into();
+        let doppelt = befund(&[a, b], konto)?;
+        for basis in [befund(&[zeile("BASE", "1250")], konto)?, doppelt] {
+            assert_eq!(basis.papierprobe(|| Ok(false)), Ok(()));
+            assert_eq!(
+                basis.papierprobe(|| Ok(true)),
+                Err("Automatisch belegte Basiswährung nicht erneut bestätigt.")
+            );
+            assert_eq!(
+                basis.papierprobe(|| Err("Profil fehlt")),
+                Err("Profil fehlt")
+            );
+        }
+        assert_eq!(doppelt.streng(), Err(BASE_MEHRFACH));
+        assert_eq!(
+            befund(&[zeile("EUR", "1250")], konto)?.papierprobe(|| Ok(true)),
+            Ok(())
+        );
+        Ok(())
     }
 
     #[test]
