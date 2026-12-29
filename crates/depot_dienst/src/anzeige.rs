@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::{MutexGuard, PoisonError};
 use std::time::Instant;
 
+pub(crate) mod pruefung;
 mod versionen;
 mod zaehler;
 pub(crate) use zaehler::Baustein;
@@ -91,6 +92,7 @@ impl<B> Default for Anzeigestand<B> {
 }
 #[derive(Default)]
 pub(crate) struct Speicher {
+    pruefung: pruefung::Stand,
     pub(crate) zaehler: Zaehler,
     pub papier: Anzeigestand<Papier>,
     pub echt: Anzeigestand<Echt>,
@@ -309,10 +311,11 @@ pub(super) fn vor_abruf(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) {
 }
 
 pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
-    let start = Instant::now();
-    let quellen = quellen(d, jetzt);
-    let s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
-    aktualisieren(s, jetzt, quellen, start)
+    pruefung::lesen(d, jetzt, None)
+}
+
+pub(crate) fn abschluss(d: &Dienst, jetzt: Zeitpunkt, fertig: Instant) -> MutexGuard<'_, Speicher> {
+    pruefung::lesen(d, jetzt, Some(fertig))
 }
 
 fn aktualisieren(
@@ -363,14 +366,18 @@ pub(super) fn lesbarer_baustein<T: Clone>(
     for _ in 0..2 {
         let version = {
             let mut s = lesen(d, jetzt);
+            if s.quellen_offen() {
+                return None;
+            }
             if verwenden && let Some(inhalt) = feld(&mut s) {
                 return Some(inhalt.clone());
             }
-            s.version_fuer(typ)
+            (s.version_fuer(typ), s.bedienung())
         };
         let start = Instant::now();
         let ergebnis = berechnen();
-        let dauer = start.elapsed();
+        let fertig = Instant::now();
+        let dauer = fertig.saturating_duration_since(start);
         let Some(ergebnis) = ergebnis else {
             d.anzeige
                 .lock()
@@ -379,9 +386,12 @@ pub(super) fn lesbarer_baustein<T: Clone>(
                 .berechnet(typ, dauer);
             return None;
         };
-        let mut s = lesen(d, jetzt);
+        let mut s = abschluss(d, jetzt, fertig);
         s.zaehler.berechnet(typ, dauer);
-        if s.version_fuer(typ) == version {
+        if s.quellen_offen() {
+            return None;
+        }
+        if (s.version_fuer(typ), s.bedienung()) == version {
             *feld(&mut s) = Some(ergebnis.clone());
             return Some(ergebnis);
         }
@@ -428,7 +438,7 @@ pub(crate) fn takt_text(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> 
     {
         s.papier_nachlesen = true;
         drop(s);
-        s = lesen(d, jetzt);
+        s = abschluss(d, jetzt, Instant::now());
     }
     format!(
         r#"<i data-start="{}" data-bereit="{}" data-update-laeuft="{}" data-version="{}-{}-{}" data-depot="{depot}" data-gpu="{farbe}|{gpu}" data-pflanzen="{}"></i>"#,

@@ -1,6 +1,7 @@
 //! Ein gemeinsamer Ereigniskanal für sichtbare Seiten. Nur der Anzeigetakt
 //! geht über die Leitung. Die Inhalte beziehen die Seiten weiter getrennt.
 use super::{Anfrage, SICHERHEIT, host_erlaubt};
+use crate::anzeige::pruefung;
 use std::io::Write;
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -8,7 +9,6 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
 const PLAETZE: usize = 3;
-const PRUEFEN: Duration = Duration::from_millis(500);
 const LEBENSZEICHEN: Duration = Duration::from_secs(2);
 
 enum Impuls {
@@ -23,7 +23,7 @@ impl Kanal {
     pub fn starten(d: Arc<crate::werkbank::Dienst>, u: Arc<dyn crate::Umwelt>) -> Self {
         let (sender, empfang) = mpsc::sync_channel(PLAETZE);
         std::thread::spawn(move || {
-            verteile(&empfang, || {
+            verteile(&d, &empfang, || {
                 Some(crate::anzeige::takt_text(&d, u.as_ref(), crate::jetzt()?))
             });
         });
@@ -61,7 +61,11 @@ fn zugelassen(a: &Anfrage) -> bool {
         }
 }
 
-fn verteile(empfang: &Receiver<Impuls>, mut takt: impl FnMut() -> Option<String>) {
+fn verteile(
+    d: &crate::werkbank::Dienst,
+    empfang: &Receiver<Impuls>,
+    mut takt: impl FnMut() -> Option<String>,
+) {
     let mut seiten: Vec<(TcpStream, mpsc::Sender<()>)> = Vec::new();
     let mut zuletzt = String::new();
     let mut gesendet = Instant::now();
@@ -69,14 +73,18 @@ fn verteile(empfang: &Receiver<Impuls>, mut takt: impl FnMut() -> Option<String>
         // Ohne sichtbare Seite weder Zeitgeber noch Dateizugriff. Nach Bedienung
         // sofort prüfen, sonst auch Änderungen externer Schreiber erfassen.
         let impuls = if seiten.is_empty() {
+            pruefung::abmelden(d);
             empfang.recv().map_err(|_| RecvTimeoutError::Disconnected)
         } else {
-            empfang.recv_timeout(PRUEFEN)
+            empfang.recv_timeout(pruefung::wartezeit(d))
         };
         // Verlassene Seiten geben ihren Platz auch bei raschem Profilwechsel frei.
         seiten.retain(|(s, _)| matches!(s.peek(&mut [0]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
         match impuls {
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Disconnected) => {
+                pruefung::abmelden(d);
+                return;
+            }
             Ok(Impuls::Seite(mut strom, platz)) => {
                 if seiten.len() >= PLAETZE || strom.set_nonblocking(true).is_err() {
                     continue;
@@ -95,7 +103,7 @@ fn verteile(empfang: &Receiver<Impuls>, mut takt: impl FnMut() -> Option<String>
         if seiten.is_empty() {
             continue;
         }
-        let Some(text) = takt() else {
+        let Some(text) = pruefung::verteilen(&mut takt) else {
             seiten.clear();
             continue;
         };
