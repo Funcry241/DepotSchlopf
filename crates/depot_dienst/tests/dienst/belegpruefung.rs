@@ -1053,7 +1053,7 @@ fn nur_klare_doppelbewertung_ausserhalb_der_stichprobe_entfaellt() -> Result<(),
 #[test]
 fn nur_belegte_paare_und_gueltige_urteile_mit_token_werden_angenommen() -> Result<(), String> {
     // Die Anzeigeversion kann sich auch ohne neues Belegurteil ändern.
-    // Nur diesen Zähler ausnehmen, den übrigen Seiteninhalt vollständig vergleichen.
+    // Nur die Anzeigezähler ausnehmen, den übrigen Seiteninhalt vollständig vergleichen.
     fn belegseite(antwort: &str) -> Result<(&str, &str), String> {
         assert_eq!(status(antwort.as_bytes())?, 200);
         let (_, html) = antwort.split_once("\r\n\r\n").ok_or("HTTP-Kopf")?;
@@ -1063,6 +1063,14 @@ fn nur_belegte_paare_und_gueltige_urteile_mit_token_werden_angenommen() -> Resul
         let (stand, ende) = rest.split_once('"').ok_or("Erststand unvollständig")?;
         assert_eq!(stand.split('-').count(), 3);
         assert!(stand.split('-').all(|teil| teil.parse::<u64>().is_ok()));
+        let (teile, ende) = ende
+            .strip_prefix(r#" data-teilversionen=""#)
+            .and_then(|s| s.split_once('"'))
+            .ok_or("Teilversionen fehlen")?;
+        assert!(teile.split(',').all(|paar| {
+            paar.split_once(':')
+                .is_some_and(|(name, n)| !name.is_empty() && n.parse::<u64>().is_ok())
+        }));
         Ok((kopf, ende))
     }
 

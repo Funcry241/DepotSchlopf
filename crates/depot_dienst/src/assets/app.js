@@ -976,6 +976,7 @@ let pflanzenSchalten = null;
   if (/^https?:/.test(window.location.href)) {
     try { sperren = navigator.locks; } catch (_) {}
   }
+  var teilwechsel = Symbol("Teilstand gewechselt");
   async function lade(url, staende) {
     var steuerung = new AbortController();
     anfragen.add(steuerung);
@@ -983,7 +984,13 @@ let pflanzenSchalten = null;
     var begonnen = false;
     async function abrufen() {
       begonnen = true;
-      var r = await fetch(url, { cache: "no-store", headers:staende ? {"X-Anzeigetakt":"1","X-Teile":staende} : {"X-Anzeigetakt":"1"}, credentials: "same-origin", signal: steuerung.signal });
+      var headers = {"X-Anzeigetakt":"1"};
+      if (staende) {
+        headers["X-Teile"] = staende;
+        if (start) { headers["X-Teilstart"] = start; }
+      }
+      var r = await fetch(url, { cache: "no-store", headers, credentials: "same-origin", signal: steuerung.signal });
+      if (staende && r.status === 409 && (await r.json()).wechsel === true) { throw teilwechsel; }
       if (!r.ok) { throw new Error(String(r.status)); }
       return await r.text();
     }
@@ -1283,6 +1290,7 @@ let pflanzenSchalten = null;
         if (mitTakt) {
           var v = /data-version="([0-9]+)-([0-9]+)-([0-9]+)"/.exec(t);
           if (!v) { throw new Error("Anzeigestand fehlt"); }
+          v.teile = teilversionen(/data-teilversionen="([^"]+)"/.exec(t)?.[1]);
           v.depot = /data-depot="([0-9]+)"/.exec(t)?.[1];
           klappenStand = v;
           // Unveränderte oder geschlossene Teile brauchen kein eigenes Promise.
@@ -1296,7 +1304,10 @@ let pflanzenSchalten = null;
             aufgabenAktualisieren();
             // Nur die beteiligten Teile nachlesen. Depot und Protokolle bleiben unberührt.
             if (aufgabenGemischt) { aufgabenProbe += 1; }
-            pruefeAnzeige(ok.every(Boolean));
+            // Eine während des Aufbaus gewechselte Quelle wird beim nächsten
+            // Takt nachgelesen. Sie bestätigt oder entwertet keinen Haltbeleg.
+            if (!ok.every(Boolean)) { pruefeAnzeige(false); }
+            else if (!ok.includes(teilwechsel)) { pruefeAnzeige(true); }
             if (budgetNachStart) { budgetNachStart(); }
           }
         }
@@ -1611,7 +1622,25 @@ let pflanzenSchalten = null;
   window.addEventListener("storage", function (e) {
     if (e.key?.startsWith("chronik/")) { lesemarke(document.querySelector("[data-streifen]")); }
   });
-  var erststand = mitTakt && document.querySelector('meta[name="erststand"]')?.content?.split("-");
+  // Die drei Bereichszähler bleiben für ältere Dienste und nicht separat
+  // gezählte Teile gültig. Teilversionen nie als ungenaue JS-Zahlen lesen.
+  var letzteTabelle, letzteTeile;
+  function teilversionen(text) {
+    if (!text) { return null; }
+    if (text === letzteTabelle) { return letzteTeile; }
+    var tabelle = new Map();
+    for (var paar of text.split(",")) {
+      var m = /^([a-z-]+(?:[?]profil=[a-z]+)?):([0-9]+)$/.exec(paar);
+      if (!m || tabelle.has(m[1])) { return null; }
+      tabelle.set(m[1], "t" + m[2]);
+    }
+    letzteTabelle = text;
+    letzteTeile = tabelle;
+    return tabelle;
+  }
+  var meta = mitTakt && document.querySelector('meta[name="erststand"]');
+  var erststand = meta?.content?.split("-");
+  var ersteTeile = teilversionen(meta?.dataset?.teilversionen);
   var sammlung = null;
   function sammle(url, hash) {
     // Das Gegenstück im Dienst nimmt höchstens zwölf verschiedene Felder an.
@@ -1676,7 +1705,9 @@ let pflanzenSchalten = null;
     // sie mit dem tatsächlich dargestellten Stand vergleichen.
     var bereit = erststand && !depot && !fach && (!(statuspanel || url === "/teil/klappe") || kennung(zuletzt))
       && (!front || haltstand(zuletzt)) && (!liste || zuletzt.includes('id="aufgaben-alle"'));
-    var letzteVersion = bereit ? "0/0/0/" + erststand[statuspanel && url.endsWith("=papier") ? 0 : statuspanel && url.endsWith("=echt") ? 1 : 2] : null;
+    var name = lage ? "lage" : url.slice("/teil/".length);
+    var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
+    var letzteVersion = bereit ? "0/0/0/0/" + (ersteTeile?.get(name) || erststand[index - 1]) : null;
     var klappenFeld = mitTakt && (fach || statuspanel || url === "/teil/klappe");
     var laufend = null;
     if (klappenFeld) { klappenFelder.push({fach, hole}); }
@@ -1684,23 +1715,25 @@ let pflanzenSchalten = null;
     function hole(v) {
       if (fach && (!mehr?.open || !fach.open)) { return true; }
       if (mitTakt && (statuspanel || url === "/teil/klappe") && !mehr?.open) { return true; }
-      var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
       var folge = standFolge;
-      var version = v ? generation + "/" + folge + "/" + leseprobe + "/" + v[index] : null;
+      var probe = generation + "/" + folge + "/" + leseprobe + "/" + (aufgabenteil ? aufgabenProbe : 0) + "/";
+      var version = v ? probe + (v.teile?.get(name) || v[index]) : null;
       if (depot && v) {
         if (!v.depot) { lesepause(); return true; }
         version += "/" + v.depot;
       }
-      if (version && aufgabenteil && aufgabenProbe) { version += "/" + aufgabenProbe; }
       var suche = suchauftrag?.ziel === ziel ? suchauftrag : null;
       if (!suche && version && letzteVersion === version) { return true; }
       // Treffen Öffnung und Takt zusammen, teilen sie sich denselben Abruf.
       if (laufend && laufend.version === version) { return laufend.abruf; }
-      var abruf = aktualisieren(hole, v, folge, version, suche);
+      // Nach einer Pause, einer Gegenprobe oder einem gemischten Aufgabenstand
+      // braucht der Browser wieder die vollständige Ausgabe.
+      var neuLesen = v?.teile && (!letzteVersion?.startsWith(probe) || suche);
+      var abruf = aktualisieren(hole, v, folge, version, suche, neuLesen ? "" : abdruck);
       if (klappenFeld) { laufend = {version, abruf}; }
       return abruf;
     }
-    async function aktualisieren(hole, v, folge, version, suche) {
+    async function aktualisieren(hole, v, folge, version, suche, vorher) {
       var g = generation;
       var fehler = false;
       try {
@@ -1716,8 +1749,8 @@ let pflanzenSchalten = null;
         var nr = ++abrufNr;
         var daten;
         if ((gruppe || (erststand && lage)) && v) {
-          daten = (await sammle(url, abdruck))[url];
-          if (!daten && abdruck) {
+          daten = (await sammle(url, vorher))[url];
+          if (!daten && vorher) {
             if (g === generation && folge === standFolge && nr === abrufNr) { letzteVersion = version; bestaetigt(); }
             return true;
           }
@@ -1827,7 +1860,8 @@ let pflanzenSchalten = null;
         abdruck = daten ? daten[0] : "";
         letzteVersion = version;
         return true;
-      } catch (_) {
+      } catch (ursache) {
+        if (ursache === teilwechsel) { return teilwechsel; }
         if ((klappenFeld || echtstand) && nr !== abrufNr) { return true; }
         if ((front || klappenFeld) && folge !== standFolge) { return true; }
         fehler = true;

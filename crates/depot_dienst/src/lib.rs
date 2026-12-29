@@ -1503,7 +1503,7 @@ fn ausliefern(
                 .split(';')
                 .any(|wert| wert.trim() == "depotschlopf_mehr=auf")
         });
-    front::einsetzen(d, u, jetzt, roh, stand.as_deref(), mehr_offen)
+    front::einsetzen(d, u, jetzt, roh, stand.as_ref(), mehr_offen)
 }
 
 fn behandle_anfrage(

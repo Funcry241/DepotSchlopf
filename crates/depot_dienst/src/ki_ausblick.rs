@@ -1,6 +1,7 @@
 //! Lesende Vorschau der nächsten KI-Aufgaben auf Live.
 
 use std::fmt::Write as _;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use depot_journal::ki_einstellungen;
 use depot_kern::modelle::{BeraterEinstellung, KiEinstellungen, Modellwahl};
@@ -353,6 +354,82 @@ fn beraterstand(
     plan.into()
 }
 
+fn budgetstatus(h: &mut DefaultHasher, status: &BudgetStatus) {
+    std::mem::discriminant(status).hash(h);
+    if let BudgetStatus::KeineAufrufe(grund) | BudgetStatus::Gesperrt(grund) = status {
+        grund.hash(h);
+    }
+}
+
+// Dieselben Werte wie in den Budgetkarten des Lagebilds. Hier weder die
+// Eurobeträge formatieren noch das HTML für eine Versionsprüfung erzeugen.
+fn budgetkarten(
+    h: &mut DefaultHasher,
+    karten: &[depot_lage::KiBudget],
+    gemini: Option<depot_lage::GeminiBudget>,
+) {
+    karten.len().hash(h);
+    for b in karten {
+        budgetstatus(h, &b.status);
+        (
+            b.berater,
+            b.monat_verbraucht,
+            b.monat_abgerechnet,
+            b.monat_unbekannt,
+            b.monat_gebucht,
+            b.monat_grenze,
+            b.monat_aufrufe,
+            b.monat_aufrufe_max,
+            b.monat_rest,
+            b.handelstage_rest,
+        )
+            .hash(h);
+        (
+            b.heute_gebucht,
+            b.heute_aufrufe,
+            b.heute_aufrufe_max,
+            b.tagesrahmen,
+            b.jahr_gebucht,
+            b.jahr_grenze,
+            b.je_aufruf,
+        )
+            .hash(h);
+    }
+    gemini.map(|g| (g.an, g.aufrufe, g.limit)).hash(h);
+}
+
+pub(super) fn budgetquelle(z: &Zustand, tag: Option<Datum>) -> u64 {
+    let mut h = DefaultHasher::new();
+    // Live zeigt die Karten auch während eines Auftrags noch aus dem alten Bild.
+    if let Some(l) = &z.lage {
+        budgetkarten(&mut h, &l.bild.budget, l.bild.gemini_budget);
+        if l.bild.budget.is_empty() {
+            l.bild
+                .punkte
+                .iter()
+                .any(|p| p.abhilfe == Some(depot_lage::Abhilfe::JournalEinrichten))
+                .hash(&mut h);
+        }
+    }
+    // Nur der lange Ausblick enthält zusätzlich den zuletzt bestätigten Status.
+    let aktuell = lage(z, tag);
+    for wer in [BeraterId::Dachs, BeraterId::Maus] {
+        let jetzt = aktuell.is_some_and(|l| l.budget.iter().any(|b| b.berater == wer));
+        jetzt.hash(&mut h);
+        if !jetzt {
+            let zuletzt = z
+                .letztes_ki_budget
+                .get(&wer)
+                .filter(|(datum, _)| Some(*datum) == tag);
+            zuletzt.is_some().hash(&mut h);
+            if let Some((_, status)) = zuletzt {
+                budgetstatus(&mut h, status);
+            }
+        }
+    }
+    h.finish()
+}
+
 fn beraterbudget(z: &Zustand, tag: Option<Datum>, wer: BeraterId) -> Option<String> {
     let aktuell =
         lage(z, tag).and_then(|lage| depot_lage::betrieb::budget_status(&lage.budget, wer));
@@ -442,6 +519,47 @@ fn berater_zeitplan(z: &Zustand, jetzt: Zeitpunkt) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn budgetkarte_erkennt_andere_kosten_bei_gleichem_status() -> Result<(), String> {
+        use depot_journal::anbieter::{Eintrag, Ergebnis, Kosten, Wer as Anbieter};
+        use depot_kern::Cent;
+        use depot_lage::{GeminiBudget, ki_budget, mit_verbrauch};
+
+        let zeit = Zeitpunkt::lies("2026-11-25T08:00:00Z").ok_or("Zeit")?;
+        let tag = zeit.frankfurt_tag().ok_or("Tag")?;
+        let abrechnung = |cent| {
+            let mut eintrag = Eintrag::neu(zeit, Anbieter::Dachs, Ergebnis::Ok, Some(200));
+            eintrag.ist = Kosten::Betrag(Cent(cent));
+            mit_verbrauch(ki_budget(&[], BeraterId::Dachs, tag), &[eintrag], tag)
+        };
+        let quelle = |karte: &depot_lage::KiBudget, gemini| {
+            let mut h = DefaultHasher::new();
+            budgetkarten(&mut h, std::slice::from_ref(karte), gemini);
+            h.finish()
+        };
+        let alt = abrechnung(3);
+        let neu = abrechnung(7);
+        assert_eq!(alt.status, neu.status);
+        assert_eq!(alt.monat_abgerechnet, neu.monat_abgerechnet);
+        assert_eq!(
+            (alt.monat_verbraucht, neu.monat_verbraucht),
+            (Cent(3), Cent(7))
+        );
+        assert_ne!(quelle(&alt, None), quelle(&neu, None));
+        let gemini = |n| {
+            Some(GeminiBudget {
+                an: true,
+                aufrufe: Some(n),
+                limit: Some(20),
+            })
+        };
+        assert_ne!(quelle(&neu, gemini(1)), quelle(&neu, gemini(2)));
+        let mut mehr = neu.clone();
+        mehr.heute_aufrufe = mehr.heute_aufrufe.saturating_add(1);
+        assert_ne!(quelle(&neu, None), quelle(&mehr, None));
+        Ok(())
+    }
 
     #[test]
     fn gemini_anzeige_bewahrt_erfolg_und_neueren_fehler() -> Result<(), String> {

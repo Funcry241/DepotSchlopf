@@ -94,6 +94,7 @@ impl<B> Default for Anzeigestand<B> {
 pub(crate) struct Speicher {
     pruefung: pruefung::Stand,
     pub(crate) zaehler: Zaehler,
+    pub(super) teile: crate::teilstand::Abgleich,
     pub papier: Anzeigestand<Papier>,
     pub echt: Anzeigestand<Echt>,
     pub gemeinsam: Option<String>,
@@ -200,9 +201,11 @@ fn quellen(d: &Dienst, jetzt: Zeitpunkt) -> Quellen {
     let daten = d.wurzel.join("daten");
     let mut p = DefaultHasher::new();
     let zeitplan;
+    let ki_budget;
     {
         let z = d.sperre();
         zeitplan = z.zeitplan.an;
+        ki_budget = crate::ki_ausblick::budgetquelle(&z, jetzt.frankfurt_tag());
         crate::werkbank::wartezeit_nach_lauf(&z, Art::Sicherung, jetzt)
             .is_some()
             .hash(&mut p);
@@ -271,6 +274,7 @@ fn quellen(d: &Dienst, jetzt: Zeitpunkt) -> Quellen {
         minute: jetzt.sekunden().div_euclid(60),
         tag: jetzt.frankfurt_tag(),
         betrieb,
+        ki_budget,
         halt,
         echt: echt.finish(),
         freigaben: freigaben.finish(),
@@ -315,7 +319,14 @@ fn aktualisieren(
     let abgelaufen = s.echtstand.as_ref().is_some_and(|a| a.veraltet(jetzt));
     s.zaehler
         .lesung(quellen, nachlesen, abgelaufen, in_arbeit, start);
-    if s.aktualisiere(quellen, abgelaufen, in_arbeit) {
+    // Das Lagebild kann sich nach der Journaländerung separat aktualisieren.
+    // Nur die Live-Karten zeigen diese Budgetwerte.
+    s.teile.budget_aktualisieren(quellen.ki_budget);
+    let allgemein = Quellen {
+        ki_budget: 0,
+        ..quellen
+    };
+    if s.aktualisiere(allgemein, abgelaufen, in_arbeit) {
         s.aufgaben_versuch = Some(fenster);
         s.aufgaben_faellig = false;
     } else if nachlesen {
@@ -381,13 +392,16 @@ pub(super) fn takt(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Vec<u
     crate::http::antwort(200, crate::HTML, takt_text(d, u, jetzt).as_bytes())
 }
 
-pub(super) fn version(d: &Dienst, jetzt: Zeitpunkt) -> String {
+pub(super) fn version(d: &Dienst, jetzt: Zeitpunkt) -> (String, String) {
     let s = lesen(d, jetzt);
-    format!(
-        "{}-{}-{}",
-        s.papier.version,
-        s.echt.version,
-        s.version_gesamt()
+    (
+        format!(
+            "{}-{}-{}",
+            s.papier.version,
+            s.echt.version,
+            s.version_gesamt()
+        ),
+        crate::teilstand::versionen(&s),
     )
 }
 
@@ -419,13 +433,14 @@ pub(crate) fn takt_text(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> 
         s = abschluss(d, jetzt, Instant::now());
     }
     format!(
-        r#"<i data-start="{}" data-bereit="{}" data-update-laeuft="{}" data-version="{}-{}-{}" data-depot="{depot}" data-gpu="{farbe}|{gpu}" data-pflanzen="{}"></i>"#,
+        r#"<i data-start="{}" data-bereit="{}" data-update-laeuft="{}" data-version="{}-{}-{}" data-teilversionen="{}" data-depot="{depot}" data-gpu="{farbe}|{gpu}" data-pflanzen="{}"></i>"#,
         d.start,
         if bereit { "ja" } else { "nein" },
         if update { "ja" } else { "nein" },
         s.papier.version,
         s.echt.version,
         s.version_gesamt(),
+        crate::teilstand::versionen(&s),
         if pflanzen { "an" } else { "aus" }
     )
 }

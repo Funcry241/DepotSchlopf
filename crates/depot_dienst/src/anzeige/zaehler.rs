@@ -13,6 +13,7 @@ pub(super) struct Quellen {
     pub ki: u64,
     pub dialog: u64,
     pub betrieb: u64,
+    pub ki_budget: u64,
     pub halt: u64,
     pub echt: u64,
     pub freigaben: u64,
@@ -96,6 +97,7 @@ pub(crate) struct Zaehler {
     praxis: u64,
     abruf: u64,
     ki: u64,
+    ki_budget: u64,
     dialog: u64,
     betrieb: u64,
     halt: u64,
@@ -132,6 +134,7 @@ impl Zaehler {
                 (&mut self.praxis, alt.praxis != neu.praxis),
                 (&mut self.abruf, alt.abruf != neu.abruf),
                 (&mut self.ki, alt.ki != neu.ki),
+                (&mut self.ki_budget, alt.ki_budget != neu.ki_budget),
                 (&mut self.dialog, alt.dialog != neu.dialog),
                 (&mut self.betrieb, alt.betrieb != neu.betrieb),
                 (&mut self.halt, alt.halt != neu.halt),
@@ -172,7 +175,7 @@ impl Zaehler {
              Sekunden seit dem ersten lesen() {}\n\
              Erstaufbau {}\nVerwerfungen nach Erstaufbau {}\n\
              Mehrere Ursachen je Verwerfung sind möglich.\n\
-             Minute {}\nKalendertag {}\nStammjournal {}\nPapierpraxis {}\nPapierabruf {}\nKI {}\nDialog {}\nBetrieb {}\n\
+             Minute {}\nKalendertag {}\nStammjournal {}\nPapierpraxis {}\nPapierabruf {}\nKI {}\nBudgetkarten {}\nDialog {}\nBetrieb {}\n\
              Papierquelle {}\nEchtquelle {}\nNot-Halt {}\nFreigaben {}\n\
              Papier in Arbeit {}\nAufgaben nachlesen {}\nEchtstand abgelaufen {}\n\n\
              Bausteinberechnungen insgesamt {berechnungen}\n\
@@ -189,6 +192,7 @@ impl Zaehler {
             self.praxis,
             self.abruf,
             self.ki,
+            self.ki_budget,
             self.dialog,
             self.betrieb,
             self.papier,

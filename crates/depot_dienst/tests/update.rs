@@ -2458,7 +2458,7 @@ test('Pflanzenbewuchs aus verhindert den Atlasabruf und beendet laufende Abrufe'
 });
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():{},timeOrigin=0,erststand=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,mehr=null,fach=null,sprung=null}={}) {
+function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():{},timeOrigin=0,erststand=null,teilversionen=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,mehr=null,fach=null,sprung=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const haltKlassen=new Set(), hinweis={}, beobachter=[];
   const pilz={classList:{toggle(name,an){if(an)haltKlassen.add(name);else haltKlassen.delete(name);}}};
@@ -2514,7 +2514,7 @@ function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():
   },querySelector:s=>{
     if(s==='.meldung.updateauftrag')return auftrag;
     if(s==='[data-update-nr="42"]')return auftrag;
-    if(s==='meta[name="erststand"]')return erststand?{content:erststand}:null;
+    if(s==='meta[name="erststand"]')return erststand?{content:erststand,dataset:{teilversionen}}:null;
     if(s==='.kopfrahmen > .frontwerte')return null;
     if(s==='#not-halt')return pilz;
     if(s==="[data-pilz] output")return haltausgabe;
@@ -2739,6 +2739,70 @@ test('Änderung während des Seitenaufbaus schon mit dem ersten Ereignis überne
   assert.deepEqual(b.requests.map(r=>r.url),['/teil/staende']);
   assert.deepEqual(b.elements.map(e=>e.html),['alt','alt','neu']);
   assert.equal(b.requests[0].options.headers['X-Teile'],urls.map(u=>u+':'+ 'a'.repeat(64)).join(','));
+});
+test('100 unveränderte Takte sparen Abrufe, eine Budgetänderung lädt nur Live',async()=>{
+  let kanal;
+  class Quelle {constructor(){kanal=this;}close(){}}
+  const teile=n=>'live:'+n+',lage:3,instrumente?profil=papier:5';
+  const urls=['/teil/live','/teil/lage?seite=papier','/teil/instrumente?profil=papier','/teil/kopf'];
+  const b=browser({href:'http://127.0.0.1:47410/papier/',EventSource:Quelle,erststand:'1-1-1',
+    teilversionen:teile('9007199254740992'),takt:true,parts:urls.length,urls,
+    response:()=>reply(JSON.stringify({'/teil/live':['b'.repeat(64),health()+'Budgetpause']}))});
+  const sende=async n=>{
+    kanal.onmessage({data:health()+'<i data-version="1-1-1" data-teilversionen="'+teile(n)+'"></i>'});
+    await b.advance(0);
+  };
+  for(let n=0;n<100;n++)await sende('9007199254740992');
+  assert.equal(b.requests.length,0);
+  await sende('9007199254740993');
+  await sende('9007199254740993');
+  assert.deepEqual(b.requests.map(r=>r.url),['/teil/staende']);
+  assert.equal(b.requests[0].options.headers['X-Teile'],'/teil/live:'+'a'.repeat(64));
+  assert.equal(b.requests[0].options.headers['X-Teilstart'],'alt');
+  assert.match(b.elements[0].html,/Budgetpause/);
+});
+test('Quellwechsel während des Sammelabrufs lässt den Haltbeleg stehen und wird nachgelesen',async()=>{
+  let wechsel=true;
+  const ausgabe={textContent:'Halt bestätigt.'};
+  const {b,mehr,quellen}=klappenprobe(url=>{
+    if(url!=='/teil/staende')return reply(health());
+    if(wechsel)return {ok:false,status:409,json:async()=>({wechsel:true})};
+    return reply(JSON.stringify({
+      '/teil/statuspanel?profil=papier':['b'.repeat(64),health()+'aktuell'],
+      '/teil/klappe':['b'.repeat(64),health()+'aktuell']
+    }));
+  },ausgabe);
+  quellen[0].sende(1);
+  await b.advance(0);
+  mehr.schalten(true);
+  await b.advance(0);
+  quellen[0].sende(2);
+  await b.advance(0);
+  assert.equal(b.document.body['data-ungeklaert'],false);
+  assert.match(ausgabe.textContent,/^Halt bestätigt/);
+  wechsel=false;
+  quellen[0].sende(2);
+  await b.advance(0);
+  assert.match(b.elements[2].html,/aktuell/);
+  assert.match(ausgabe.textContent,/^Halt bestätigt/);
+});
+test('Teilversionen übergehen keine fällige Prüfung nach einer Lesepause',async()=>{
+  let kanal;
+  class Quelle {constructor(){kanal=this;}close(){}}
+  const b=browser({href:'http://127.0.0.1:47410/papier/',EventSource:Quelle,erststand:'1-1-1',
+    teilversionen:'live:7',takt:true,parts:1,urls:['/teil/live'],
+    response:u=>u==='/teil/takt'?reply(health()+'<i data-version="1-1-1" data-teilversionen="live:7"></i>'):
+      reply(JSON.stringify({'/teil/live':['a'.repeat(64),health()]}))});
+  const sende=async()=>{
+    kanal.onmessage({data:health()+'<i data-version="1-1-1" data-teilversionen="live:7"></i>'});
+    await b.advance(0);
+  };
+  await sende();
+  b.document.hidden=true;b.docEvents.visibilitychange();
+  b.document.hidden=false;b.docEvents.visibilitychange();
+  await b.advance(0);
+  const anfrage=b.requests.find(r=>r.url==='/teil/staende');
+  assert.equal(anfrage?.options.headers['X-Teile'],'/teil/live:');
 });
 test('Erststand spart Teilabrufe und beim nächsten Takt kommt nur die Änderung',async()=>{
   let kanal;
