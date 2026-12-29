@@ -3602,6 +3602,43 @@ function klappenprobe(response,haltausgabe){
     takt:true,parts:urls.length,urls,mehr,fach,haltausgabe,response});
   return {b,mehr,fach,quellen};
 }
+for(const takt of ['gleicher Start','HTTP 503','Verbindungsfehler','fremder Start'])
+test('Kanalverlust und Haltbeleg beim folgenden HTTP-Takt · '+takt,async()=>{
+  for(const bestaetigt of [false,true]){
+    let lesen;
+    const ausgabe={textContent:''},knopf={};
+    const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+    const {b,quellen}=klappenprobe(u=>{
+      if(u==='/not-halt')return {type:'opaqueredirect'};
+      if(u==='/teil/not-halt')return new Promise(ok=>{lesen=ok;});
+      if(u==='/teil/staende')return reply('{}');
+      assert.equal(u,'/teil/takt');
+      if(takt==='HTTP 503')return {ok:false,status:503};
+      if(takt==='Verbindungsfehler')throw Error('offline');
+      return reply(health(takt==='fremder Start'?'neu':'alt')+'<i data-version="1-1-1"></i>');
+    },ausgabe);
+    quellen[0].sende(1);
+    await b.advance(0);
+    b.docEvents.submit(ereignis(form,knopf));
+    const weiter=()=>new Promise(ok=>setImmediate(ok));
+    await weiter();
+    const beleg=()=>lesen(reply(health()+'<i data-nothalt="gesetzt"></i>'));
+    if(bestaetigt){beleg();await weiter();}
+    const vorher=ausgabe.textContent;
+    assert.equal(vorher.startsWith('Halt bestätigt'),bestaetigt);
+    quellen[0].onerror();
+    assert.equal(b.document.body['data-ungeklaert'],false);
+    assert.equal(ausgabe.textContent,vorher);
+    await b.advance(0);
+    const erwartet=takt==='gleicher Start'?vorher:'Halt unbestätigt';
+    assert.equal(ausgabe.textContent,erwartet);
+    if(!bestaetigt){beleg();await weiter();}
+    assert.deepEqual(b.requests.map(r=>r.url).filter(u=>u!=='/teil/staende'),
+      ['/not-halt','/teil/not-halt','/teil/takt']);
+    assert.equal(b.document.body['data-ungeklaert'],takt!=='gleicher Start');
+    assert.equal(ausgabe.textContent,erwartet);
+  }
+});
 for(const zeit of ['zu','während POST','während Beleg','nach Bestätigung','echte Pause']){
   test('NOT-HALT und Mehr: '+zeit,async()=>{
     let posten,lesen;
@@ -3649,6 +3686,56 @@ for(const zeit of ['zu','während POST','während Beleg','nach Bestätigung','ec
       .split(',').map(p=>p.split(':')[0]),['/teil/klappe','/teil/statuspanel?profil=papier']);
   });
 }
+test('NOT-HALT verwirft die laufende Gegenprobe sofort bei einer Unterbrechung',async()=>{
+  for(const art of ['Kanalfehler','Neustart','nicht bereit'])for(const zuerst of ['Beleg','Front']){
+    let kanal,beleg,front;
+    class Quelle { constructor(){kanal=this;} close(){} }
+    const ausgabe={textContent:''},knopf={};
+    const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+    const b=browser({href:'http://127.0.0.1:47410/papier/',takt:true,EventSource:Quelle,erststand:'1-1-1',
+      parts:1,urls:['/teil/front'],haltausgabe:ausgabe,response:u=>{
+      if(u==='/not-halt')return {type:'opaqueredirect'};
+      if(u==='/teil/not-halt')return new Promise(ok=>{beleg=ok;});
+      assert.equal(u,'/teil/front');
+      return new Promise(ok=>{front=ok;});
+    }});
+    const weiter=()=>new Promise(ok=>setImmediate(ok));
+    b.docEvents.submit(ereignis(form,knopf));
+    await weiter();
+    kanal.onmessage({data:health()+'<i data-version="1-1-2"></i>'});
+    await b.advance(0);
+    const antwort=async sende=>{sende(reply(health()+'<i data-nothalt="gesetzt"></i>'));await weiter();};
+    await antwort(zuerst==='Beleg'?beleg:front);
+    assert.equal(ausgabe.textContent,'Halt unbestätigt');
+    if(art==='Kanalfehler')kanal.onerror();
+    else kanal.onmessage({data:art==='Neustart'?health('neu'):health('alt',false)});
+    // Die zweite Antwort kann vor der Verarbeitung des neuen Takts eintreffen.
+    await antwort(zuerst==='Beleg'?front:beleg);
+    assert.equal(ausgabe.textContent,'Halt unbestätigt',art+' / '+zuerst);
+    assert.equal(b.requests.filter(r=>r.url==='/not-halt').length,1);
+  }
+});
+test('NOT-HALT behält die Bestätigung bei reinem Kanalverlust und verwirft sie bei fremder Chronik',async()=>{
+  const ausgabe={textContent:'Halt bestätigt.'};
+  const {b,mehr,fach,quellen}=klappenprobe(u=>{
+    if(u==='/teil/staende')return reply('{}');
+    return reply(u.startsWith('/teil/chronik?')?health('neu'):health()+'<i data-version="1-1-1"></i>');
+  },ausgabe);
+  quellen[0].sende(1);
+  await b.advance(0);
+  quellen[0].onerror();
+  assert.equal(ausgabe.textContent,'Halt bestätigt.');
+  assert.equal(b.document.body['data-ungeklaert'],false);
+  await b.advance(0);
+  assert.ok(b.requests.some(r=>r.url==='/teil/takt'));
+  assert.equal(ausgabe.textContent,'Halt bestätigt.');
+  mehr.schalten(true);
+  await b.advance(0);
+  fach.schalten(true);
+  await new Promise(ok=>setImmediate(ok));
+  assert.equal(ausgabe.textContent,'Halt unbestätigt');
+  assert.equal(b.document.body['data-ungeklaert'],true);
+});
 test('Mehr teilt den Abruf mit dem Takt und verwirft verspätete Antworten nach Ausfall',async()=>{
   let antwort;
   const {b,mehr,fach,quellen}=klappenprobe(u=>u==='/teil/staende'?reply('{}'):new Promise(ok=>{antwort=ok;}));
@@ -3702,7 +3789,7 @@ test('Frische Front berichtigt die Haltbestätigung auch bei unverändertem Inha
 test('Leere oder mehrdeutige Front entwertet die Bestätigung und wiederholt bei gleicher Version',async()=>{
   const aktiv='<i data-nothalt="gesetzt"></i>';
   const gueltig=health()+aktiv;
-  for(const kaputt of ['',aktiv,health('')+aktiv,health('fremd')+aktiv,health(),
+  for(const kaputt of ['',aktiv,health('')+aktiv,health('fremd')+aktiv,health(),gueltig+health(),gueltig+health('neu'),
       health()+'<i data-nothalt="anders"></i>',gueltig+'<i data-nothalt="frei"></i>']){
     const ausgabe={textContent:'Halt bestätigt.'};
     let abrufe=0;
@@ -3765,7 +3852,7 @@ for(const fall of ['beleg-spaet','front-spaet','post-spaet']){
   });
 }
 test('NOT-HALT verwirft den wartenden Beleg bei Pause, falscher Kennung oder neuer Betätigung',async()=>{
-  for(const fall of ['Pause','Startwechsel','neuer Klick','fremder Beleg']){
+  for(const fall of ['Pause','Startwechsel','neuer Klick','fremder Beleg','doppelte Kennung']){
     let beleg,front,takt=0,sendungen=0;
     const ausgabe={textContent:''},knopf={};
     const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
@@ -3782,7 +3869,8 @@ test('NOT-HALT verwirft den wartenden Beleg bei Pause, falscher Kennung oder neu
     b.docEvents.submit(ereignis(form,knopf));
     await weiter();
     await b.advance(2000);
-    beleg(gesetzt(fall==='fremder Beleg'?'neu':'alt'));
+    beleg(fall==='doppelte Kennung'?reply(health()+health('neu')+'<i data-nothalt="gesetzt"></i>'):
+      gesetzt(fall==='fremder Beleg'?'neu':'alt'));
     await weiter();
     assert.equal(ausgabe.textContent,'Halt unbestätigt');
     assert.equal(knopf.disabled,false);
