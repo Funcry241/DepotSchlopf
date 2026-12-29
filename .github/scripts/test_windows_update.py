@@ -1,7 +1,9 @@
 """Gegenproben zu #150 V5."""
+from os import environ
 import unittest
+from unittest.mock import patch
 
-from windows_update import update_noetig, windows_gruen
+from windows_update import main, update_noetig, windows_gruen, zusatzpruefung
 
 
 class WindowsUpdateTest(unittest.TestCase):
@@ -22,6 +24,52 @@ class WindowsUpdateTest(unittest.TestCase):
         ):
             with self.subTest(pfade=pfade):
                 self.assertEqual(update_noetig("pull_request", pfade), erwartet)
+
+    def test_zusatzpruefung_nur_fuer_belegbare_prs(self):
+        basis, kopf, merge, baum, anders = (z * 40 for z in "abcde")
+        normal = b"crates/depot_dienst/src/seiten.rs\0kodex/aenderungen/anzeige.txt\0"
+        pflicht = b"crates/depot_lauf/src/update.rs\0"
+        for fall, pfade, repo, ziel, versuch, entwurf, kopfbaum, erwartet in (
+            ("identisch", normal, 1, "main", "1", False, baum, "true"),
+            ("anderer Baum", normal, 1, "main", "1", False, anders, "false"),
+            ("Fork", normal, 2, "main", "1", False, baum, "false"),
+            ("anderes Ziel", normal, 1, "test", "1", False, baum, "false"),
+            ("Wiederholung", normal, 1, "main", "2", False, baum, "false"),
+            ("Entwurf", normal, 1, "main", "1", True, baum, "false"),
+            ("Pflicht bleibt", pflicht, 2, "main", "2", True, anders, "true"),
+        ):
+            ereignis = {"repository": {"id": 1}, "pull_request": {
+                "base": {"ref": ziel, "sha": basis}, "draft": entwurf,
+                "head": {"repo": {"id": repo}, "sha": kopf},
+            }}
+            env = {"GITHUB_EVENT_PATH": "probe", "GITHUB_SHA": merge,
+                   "GITHUB_RUN_ATTEMPT": versuch}
+            with (
+                self.subTest(fall=fall),
+                patch.dict(environ, env, clear=True),
+                patch("sys.argv", ["filter.py", "filter", "pull_request", basis, merge]),
+                patch("windows_update.subprocess.check_output", return_value=pfade),
+                patch("windows_update.ereignis_daten", return_value=ereignis),
+                patch("kodex_nachweis.befehl", return_value=f"{merge} {basis} {kopf}"),
+                patch("kodex_nachweis.git_baum", side_effect={
+                    merge: baum, kopf: kopfbaum, basis: anders,
+                }.__getitem__),
+                patch("builtins.print") as ausgabe,
+            ):
+                self.assertEqual(main(), 0)
+                ausgabe.assert_called_once_with("update=" + erwartet)
+
+    def test_unvollstaendige_daten_planen_keine_zusatzpruefung(self):
+        for pr in ({}, {"draft": False, "base": {"ref": "main"}, "head": {"repo": None}}):
+            with (
+                self.subTest(pr=pr),
+                patch.dict(environ, {"GITHUB_EVENT_PATH": "probe"}, clear=True),
+                patch("windows_update.ereignis_daten", return_value={
+                    "repository": {"id": 1}, "pull_request": pr,
+                }),
+                patch("builtins.print"),
+            ):
+                self.assertFalse(zusatzpruefung())
 
     def test_updater_pr_prueft_update(self):
         self.assertTrue(update_noetig("pull_request", ["crates/depot_lauf/src/update.rs"]))
