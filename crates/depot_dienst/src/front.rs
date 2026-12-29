@@ -81,7 +81,10 @@ pub(super) fn get(
         "/teil/chronik" => crate::analyse::chronik::html(d, u, jetzt, &a.abfrage),
         "/teil/instrumente" => crate::analyse::instrumente::html(d, jetzt, &a.abfrage),
         "/teil/echt-gateway" if a.pfad == pfad => crate::bereichsweb::gateway_teil(d),
-        "/teil/echtstand" if a.pfad == pfad => crate::echtstand::teil(d, jetzt),
+        "/teil/echtstand" if a.pfad == pfad => {
+            crate::anzeige::vor_abruf(d, u, jetzt);
+            crate::echtstand::teil(d, jetzt)
+        }
         "/teil/lage" => crate::lagezeile::html(d, u, jetzt, a.abfrage.strip_prefix("seite=")?)?,
         "/teil/front" => werte(d, u, jetzt),
         "/teil/klappe" => klappe(d, u, jetzt),
