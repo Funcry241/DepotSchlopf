@@ -1,29 +1,22 @@
 //! Summen für den Analyse-Export. Keine Einzelereignisse, keine eigene Abfrage der Quellen.
 use std::fmt::Write;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Quellen {
     pub minute: i64,
-    pub sekunde: Option<i64>,
+    pub tag: Option<depot_kern::Datum>,
+    pub zeitplan: bool,
+    pub journal: u64,
+    pub praxis: u64,
+    pub abruf: u64,
+    pub ki: u64,
+    pub dialog: u64,
     pub betrieb: u64,
     pub halt: u64,
     pub echt: u64,
     pub freigaben: u64,
     pub papier: u64,
-}
-
-impl Quellen {
-    // Gleiche Abhängigkeiten für die beiden flüchtigen Versionsschlüssel wie vor der Messung.
-    pub(super) fn schluessel(self) -> (u64, u64) {
-        let mut p = DefaultHasher::new();
-        (self.minute, self.sekunde, self.betrieb).hash(&mut p);
-        let mut e = p.clone();
-        self.papier.hash(&mut p);
-        (self.halt, self.echt, self.freigaben).hash(&mut e);
-        (p.finish(), e.finish())
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -44,7 +37,7 @@ pub(crate) enum Baustein {
     AuswertungEcht,
 }
 
-const ALLE: [Baustein; 14] = [
+pub(super) const ALLE: [Baustein; 14] = [
     Baustein::Lage,
     Baustein::Front,
     Baustein::Uebersicht,
@@ -97,7 +90,12 @@ pub(crate) struct Zaehler {
     lesen: Laufzeit,
     verworfen: u64,
     minute: u64,
-    sekunde: u64,
+    tag: u64,
+    journal: u64,
+    praxis: u64,
+    abruf: u64,
+    ki: u64,
+    dialog: u64,
     betrieb: u64,
     halt: u64,
     echt: u64,
@@ -123,7 +121,12 @@ impl Zaehler {
         if let Some(alt) = self.vorher.replace(neu) {
             for (zahl, wechsel) in [
                 (&mut self.minute, alt.minute != neu.minute),
-                (&mut self.sekunde, alt.sekunde != neu.sekunde),
+                (&mut self.tag, alt.tag != neu.tag),
+                (&mut self.journal, alt.journal != neu.journal),
+                (&mut self.praxis, alt.praxis != neu.praxis),
+                (&mut self.abruf, alt.abruf != neu.abruf),
+                (&mut self.ki, alt.ki != neu.ki),
+                (&mut self.dialog, alt.dialog != neu.dialog),
                 (&mut self.betrieb, alt.betrieb != neu.betrieb),
                 (&mut self.halt, alt.halt != neu.halt),
                 (&mut self.echt, alt.echt != neu.echt),
@@ -163,7 +166,7 @@ impl Zaehler {
              Sekunden seit dem ersten lesen() {}\n\
              Erstaufbau {}\nVerwerfungen nach Erstaufbau {}\n\
              Mehrere Ursachen je Verwerfung sind möglich.\n\
-             Minute {}\nAktive Sekunde (einschließlich Beginn und Ende) {}\nBetrieb {}\n\
+             Minute {}\nKalendertag {}\nStammjournal {}\nPapierpraxis {}\nPapierabruf {}\nKI {}\nDialog {}\nBetrieb {}\n\
              Papierquelle {}\nEchtquelle {}\nNot-Halt {}\nFreigaben {}\n\
              Papier in Arbeit {}\nAufgaben nachlesen {}\nEchtstand abgelaufen {}\n\n\
              Bausteinberechnungen insgesamt {berechnungen}\n\
@@ -175,7 +178,12 @@ impl Zaehler {
             u8::from(self.seit.is_some()),
             self.verworfen,
             self.minute,
-            self.sekunde,
+            self.tag,
+            self.journal,
+            self.praxis,
+            self.abruf,
+            self.ki,
+            self.dialog,
             self.betrieb,
             self.papier,
             self.echt,
@@ -275,7 +283,7 @@ mod tests {
         z.lesung(Quellen::default(), false, false, false, Instant::now());
         let neu = Quellen {
             minute: 1,
-            sekunde: Some(60),
+            ki: 1,
             papier: 1,
             ..Quellen::default()
         };
@@ -283,46 +291,10 @@ mod tests {
         z.verworfen();
         z.lesung(neu, false, false, false, Instant::now());
         assert_eq!((z.verworfen, z.aufgaben, z.abgelaufen), (1, 1, 1));
-        assert_eq!((z.minute, z.sekunde, z.papier), (1, 1, 1));
+        assert_eq!((z.minute, z.ki, z.papier), (1, 1, 1));
         assert_eq!((z.echt, z.freigaben, z.betrieb, z.halt), (0, 0, 0, 0));
         z.berechnet(Baustein::Aufgaben, Duration::from_micros(81));
         z.berechnet(Baustein::Aufgaben, Duration::from_micros(10));
         assert!(z.text().contains("Aufgaben\t2\t91\t81\n"));
-    }
-
-    #[test]
-    fn abhaengigkeiten_von_papier_und_echt_bleiben_getrennt() {
-        let basis = Quellen::default();
-        let (p, e) = basis.schluessel();
-        let papier = Quellen { papier: 1, ..basis }.schluessel();
-        assert_ne!(p, papier.0);
-        assert_eq!(e, papier.1);
-        for quelle in [
-            Quellen { halt: 1, ..basis },
-            Quellen { echt: 1, ..basis },
-            Quellen {
-                freigaben: 1,
-                ..basis
-            },
-        ] {
-            let neu = quelle.schluessel();
-            assert_eq!(p, neu.0);
-            assert_ne!(e, neu.1);
-        }
-        for quelle in [
-            Quellen { minute: 1, ..basis },
-            Quellen {
-                sekunde: Some(1),
-                ..basis
-            },
-            Quellen {
-                betrieb: 1,
-                ..basis
-            },
-        ] {
-            let neu = quelle.schluessel();
-            assert_ne!(p, neu.0);
-            assert_ne!(e, neu.1);
-        }
     }
 }

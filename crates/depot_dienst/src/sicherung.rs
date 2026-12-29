@@ -192,17 +192,27 @@ pub fn info(ziel: &str, status: &str) -> String {
     format!("<p>{text}</p>{status}")
 }
 
-pub(crate) fn abschnitt(ziel: &str, status: &str, hinweis: Option<&str>) -> String {
+#[derive(Clone, Copy)]
+pub(crate) enum Start {
+    Bereit,
+    Belegt,
+    WartenBis(i64),
+}
+
+pub(crate) fn abschnitt(ziel: &str, status: &str, start: Start) -> String {
     let info = info(ziel, status);
-    let (attribute, hinweis) = hinweis.map_or((" class=\"primaer\"", String::new()), |text| {
-        (
-            " disabled aria-describedby=\"sicherung-wartezeit\"",
-            format!(
-                "<span id=\"sicherung-wartezeit\" class=\"leise\">{}</span>",
-                maskiere(text)
-            ),
-        )
-    });
+    let hinweis = match start {
+        Start::Bereit => String::new(),
+        Start::Belegt => r#"<span id="sicherung-wartezeit" class="leise">Eine Sicherung ist bereits eingereiht oder läuft.</span>"#.to_owned(),
+        Start::WartenBis(zeit) => format!(
+            r#"<span id="sicherung-wartezeit" class="leise" data-zeit="{zeit}" data-zeitart="rest">–</span>"#
+        ),
+    };
+    let attribute = if matches!(start, Start::Bereit) {
+        r#" class="primaer""#
+    } else {
+        r#" disabled aria-describedby="sicherung-wartezeit""#
+    };
     format!(
         "<div role=\"status\">{info}</div><div class=\"sicherungszeile\">\
          <button{attribute} type=\"submit\" name=\"aktion\" value=\"starten\">Jetzt sichern</button>{hinweis}</div>"

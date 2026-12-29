@@ -228,8 +228,13 @@ pub(crate) struct Anzeige {
 }
 
 impl Anzeige {
-    pub(crate) fn modellstand(&self) -> (bool, &str) {
-        (crate::waechter::neuro::bindung().is_some(), &self.modell)
+    pub(crate) fn modellstand(&self) -> impl std::hash::Hash + '_ {
+        (
+            crate::waechter::neuro::bindung().is_some(),
+            &self.modell,
+            &self.status,
+            self.fertig.as_ref().map(|f| f.geprueft),
+        )
     }
 
     pub(crate) fn aktiv(&self) -> bool {
@@ -237,7 +242,7 @@ impl Anzeige {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Hash)]
 enum Status {
     #[default]
     Wartet,

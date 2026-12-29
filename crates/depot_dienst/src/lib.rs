@@ -319,6 +319,12 @@ pub fn starte_neuroschlopf(d: &std::sync::Arc<Dienst>) {
     neuroschlopf::arbeite(d);
 }
 
+fn updatefrist_abgelaufen(geaendert: Option<std::time::SystemTime>) -> bool {
+    geaendert
+        .and_then(|zeit| zeit.elapsed().ok())
+        .is_some_and(|dauer| dauer.as_secs() >= 180)
+}
+
 fn update_sperre(d: &Dienst, z: &werkbank::Zustand) -> Option<seiten::UpdateSperre> {
     use seiten::UpdateSperre;
 
@@ -330,13 +336,11 @@ fn update_sperre(d: &Dienst, z: &werkbank::Zustand) -> Option<seiten::UpdateSper
         Ok(None) if !d.update_offen() => return None,
         Ok(None) | Err(_) => return Some(UpdateSperre::NichtPruefbar),
     };
-    let frist_abgelaufen = rueckfall::offen_pfad(&d.wurzel)
+    let geaendert = rueckfall::offen_pfad(&d.wurzel)
         .metadata()
         .and_then(|datei| datei.modified())
-        .ok()
-        .and_then(|zeit| zeit.elapsed().ok())
-        .is_some_and(|dauer| dauer.as_secs() >= 180);
-    if frist_abgelaufen {
+        .ok();
+    if updatefrist_abgelaufen(geaendert) {
         return Some(UpdateSperre::BestaetigungFehlgeschlagen(offen));
     }
     if z.neustart || z.laufend.as_ref().is_some_and(|a| a.art == Art::Update) {
@@ -413,17 +417,16 @@ fn sicherungsinfo(d: &Dienst, jetzt: Zeitpunkt) -> String {
     } else {
         stand.html(jetzt, laeuft)
     };
-    let hinweis = if wartet || laeuft {
-        Some("Eine Sicherung ist bereits eingereiht oder läuft.".into())
+    let start = if wartet || laeuft {
+        sicherung::Start::Belegt
+    } else if let Some(rest) = werkbank::wartezeit_nach_lauf(&z, Art::Sicherung, jetzt) {
+        sicherung::Start::WartenBis(jetzt.sekunden().saturating_add(rest))
     } else {
-        werkbank::wartezeit_nach_lauf(&z, Art::Sicherung, jetzt).map(|sekunden| {
-            let einheit = if sekunden == 1 { "Sekunde" } else { "Sekunden" };
-            format!("Erneut sichern in {sekunden} {einheit}.")
-        })
+        sicherung::Start::Bereit
     };
     drop(z);
     let ziel = sicherung::ziel(&d.wurzel);
-    sicherung::abschnitt(&ziel, &status, hinweis.as_deref())
+    sicherung::abschnitt(&ziel, &status, start)
 }
 
 fn profilkopf(d: &Dienst) -> seiten::Profilkopf {

@@ -4077,6 +4077,73 @@ function ausschnittVon(beginn, ende) {
   assert.ok(von>=0 && bis>von);
   return script.slice(von,bis);
 }
+test('Kontaktalter und Sicherung teilen nur bei Sichtbarkeit einen Zeitgeber',()=>{
+  let ms=1000000000, id=0, meldung;
+  const timer=new Map(), feld=(zeitart,zeit)=>({dataset:{zeitart,zeit},textContent:'–'});
+  const start=ms/1000, kontakt=feld('alter',String(start-59)), frist=feld('rest',String(start+30));
+  const luecken=[undefined,'','kein Datum',String(start+1)].map(t=>feld('alter',t));
+  const document={hidden:false,querySelectorAll:s=>s==='[data-zeitart]'?[kontakt,frist,...luecken]:[]};
+  const uhr={document,Date:{now:()=>ms},pausiert:false,neuladen:false,
+    setTimeout(f,delay){timer.set(++id,{f,delay});assert.equal(timer.size,1);return id;},
+    clearTimeout(n){timer.delete(n);},
+    IntersectionObserver:class {
+      constructor(f){meldung=(sichtbar)=>f(document.querySelectorAll('[data-zeitart]').map(target=>
+        ({target,isIntersecting:sichtbar.includes(target)})));}
+      observe(){} disconnect(){}
+    }};
+  const weiter=sekunden=>{
+    const [n,{f}]=timer.entries().next().value;
+    timer.delete(n);ms+=sekunden*1000;f();
+  };
+  const wartezeit=()=>timer.values().next().value?.delay;
+  vm.runInNewContext(ausschnittVon('function textSetzen(', 'function kostenvorschau(')+
+    ausschnittVon('var timer = new Set()', '// HTTP/1.1'),uhr);
+  uhr.zeitfelderEinlesen();
+  assert.equal(timer.size,0);
+  meldung(luecken);
+  assert.ok(luecken.every(f=>f.textContent==='–'));
+  assert.equal(timer.size,0);
+  meldung([kontakt,frist]);
+  assert.equal(kontakt.textContent,'gerade eben');
+  assert.equal(frist.textContent,'Erneut sichern in 30 Sekunden.');
+  assert.equal(wartezeit(),1000);
+  weiter(1);
+  assert.equal(kontakt.textContent,'vor 1 min');
+  weiter(28);
+  assert.equal(frist.textContent,'Erneut sichern in 1 Sekunde.');
+  weiter(1);
+  assert.equal(frist.textContent,'–');
+  assert.equal(wartezeit(),31000);
+  meldung([]);
+  assert.equal(timer.size,0);
+  const alt=meldung;
+  uhr.zeitfelderEinlesen();
+  alt([kontakt]);
+  assert.equal(timer.size,0);
+  document.hidden=true;
+  meldung([kontakt]);
+  assert.equal(timer.size,0);
+  document.hidden=false;
+  for(const [alter,text] of [[180,'vor 3 min'],[3600,'vor 1 h'],[86400,'vor 1 Tag'],[172800,'vor 2 Tagen']]){
+    ms=(start-59+alter)*1000;
+    meldung([kontakt]);
+    assert.equal(kontakt.textContent,text);
+  }
+  meldung([frist]);
+  assert.equal(timer.size,0);
+  uhr.IntersectionObserver=undefined;
+  let zu=true;
+  kontakt.closest=()=>zu;
+  document.querySelectorAll=()=>[kontakt];
+  uhr.zeitfelderEinlesen();
+  assert.equal(timer.size,0);
+  zu=false;
+  uhr.zeitfelderEinlesen();
+  assert.equal(wartezeit(),86400000);
+  uhr.pausiert=true;
+  uhr.zeitenAnzeigen();
+  assert.equal(timer.size,0);
+});
 test('Lage und Kopf teilen den Abruf, gleicher Stand erzeugt keine neue Anfrage',async()=>{
   let kanal;
   class Quelle {constructor(){kanal=this;} close(){}}

@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::{MutexGuard, PoisonError};
 use std::time::Instant;
 
+mod versionen;
 mod zaehler;
 pub(crate) use zaehler::Baustein;
 use zaehler::{Quellen, Zaehler};
@@ -68,7 +69,6 @@ pub(crate) fn gemeinsames_journal<T>(
 }
 
 pub(crate) struct Anzeigestand<B> {
-    quelle: Option<u64>,
     version: u64,
     pub panel: Option<String>,
     pub auswertung: Option<String>,
@@ -80,7 +80,6 @@ pub(crate) struct Anzeigestand<B> {
 impl<B> Default for Anzeigestand<B> {
     fn default() -> Self {
         Self {
-            quelle: None,
             version: 0,
             panel: None,
             auswertung: None,
@@ -90,21 +89,6 @@ impl<B> Default for Anzeigestand<B> {
         }
     }
 }
-impl<B> Anzeigestand<B> {
-    fn erneuern(&mut self, quelle: u64) -> bool {
-        if self.quelle == Some(quelle) {
-            return false;
-        }
-        self.version = self.version.saturating_add(1);
-        self.quelle = Some(quelle);
-        self.panel = None;
-        self.auswertung = None;
-        self.chronik = None;
-        self.instrumente = None;
-        true
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct Speicher {
     pub(crate) zaehler: Zaehler,
@@ -116,7 +100,9 @@ pub(crate) struct Speicher {
     pub front: Option<String>,
     pub lage: Option<std::sync::Arc<crate::lagezeile::Lage>>,
     pub echtstand: Option<std::sync::Arc<crate::echtstand::Stand>>,
-    pub(super) betrieb: u64,
+    quellen: Option<Quellen>,
+    versionen: versionen::Versionen,
+    papier_nachlesen: bool,
     pub(crate) aufgaben_versuch: Option<i64>,
     pub(crate) aufgaben_faellig: bool,
     pub(crate) journalwartezeiten: crate::aufgaben::Journalwartezeiten,
@@ -125,10 +111,18 @@ pub(crate) struct Speicher {
 
 // Auch außerhalb des Dienstes schreiben Sammler und Journal. Nur Metadaten der
 // Belegordner abfragen, nie Journalzeilen, Anhangspeicher oder Unterbäume durchlaufen.
-fn dateien(ordner: &Path, separat: &[&str], h: &mut DefaultHasher) {
+fn dateien(
+    ordner: &Path,
+    separat: &[&str],
+    h: &mut DefaultHasher,
+    journal: Option<&mut DefaultHasher>,
+) {
     let eintraege = match std::fs::read_dir(ordner) {
         Ok(e) => e,
         Err(e) => {
+            if let Some(j) = journal {
+                e.kind().hash(j);
+            }
             e.kind().hash(h);
             return;
         }
@@ -141,43 +135,84 @@ fn dateien(ordner: &Path, separat: &[&str], h: &mut DefaultHasher) {
             continue;
         }
         if let Ok(m) = eintrag.metadata() {
-            werte.push((name, m.len(), m.modified().ok()));
+            let geaendert = m.modified().ok();
+            if name == "update_offen.txt" {
+                crate::updatefrist_abgelaufen(geaendert).hash(h);
+            }
+            werte.push((name, m.len(), geaendert));
         }
     }
     werte.sort_unstable();
+    if let Some(j) = journal {
+        werte.retain(|eintrag| {
+            let gemeinsam = eintrag.0 == "journal.txt" || eintrag.0 == "journal.vermerk";
+            if gemeinsam {
+                eintrag.hash(j);
+            }
+            !gemeinsam
+        });
+    }
     werte.hash(h);
 }
 
 // Konto und Abruf werden ohnehin gelesen. Eine nachlaufende Verzeichniszeit
 // darf keine zweite Version auslösen, ein neuer Betrag mit gleicher Zeit schon.
-fn papierquelle(d: &Dienst, daten: &Path, jetzt: Zeitpunkt, h: &mut DefaultHasher) {
+fn papierquelle(d: &Dienst, daten: &Path, jetzt: Zeitpunkt, q: &mut Quellen) {
     use depot_kern::ibkr_papier::KONTO_DATEI;
 
-    let Some(konto) = crate::ibkr_papier::konto(d) else {
-        dateien(daten, &[], h);
+    let mut papier = DefaultHasher::new();
+    let mut journal = DefaultHasher::new();
+    let konto = crate::ibkr_papier::konto(d);
+    let getrennt: &[&str] = if konto.is_some() {
+        &[
+            KONTO_DATEI,
+            "ibkr-papier",
+            "not-halt",
+            "not-halt-kontoverwechslung",
+        ]
+    } else {
+        &["not-halt", "not-halt-kontoverwechslung"]
+    };
+    dateien(daten, getrennt, &mut papier, Some(&mut journal));
+    q.journal = journal.finish();
+    q.papier = papier.finish();
+    let Some(konto) = konto else {
         return;
     };
-    dateien(daten, &[KONTO_DATEI, "ibkr-papier"], h);
-    konto.hash(h);
+    let mut praxis = DefaultHasher::new();
+    konto.hash(&mut praxis);
     let ordner = daten.join("ibkr-papier").join(&konto);
-    dateien(&ordner, &["abrufstand.txt"], h);
+    dateien(&ordner, &["abrufstand.txt"], &mut praxis, None);
+    q.praxis = praxis.finish();
+    let mut h = DefaultHasher::new();
     let abruf = depot_journal::ibkr_abruf::lesen(&d.wurzel, &konto).map_err(|e| e.kind());
-    abruf.hash(h);
+    abruf.hash(&mut h);
     if let Ok(Some(stand)) = abruf {
         // Die Frische wechselt nach 900 Sekunden auch innerhalb derselben Minute.
-        crate::ib_gateway_start::einstufen(stand, jetzt).hash(h);
+        crate::ib_gateway_start::einstufen(stand, jetzt).hash(&mut h);
     }
+    q.abruf = h.finish();
 }
 
 fn quellen(d: &Dienst, jetzt: Zeitpunkt) -> Quellen {
     let daten = d.wurzel.join("daten");
     let mut p = DefaultHasher::new();
-    let mut auftrag_aktiv = false;
+    let zeitplan;
     {
         let z = d.sperre();
+        zeitplan = z.zeitplan.an;
+        crate::werkbank::wartezeit_nach_lauf(&z, Art::Sicherung, jetzt)
+            .is_some()
+            .hash(&mut p);
         (z.lage_veraltet, z.lage.is_some(), z.naechste_nr, z.neustart).hash(&mut p);
         (
             z.zeitplan,
+            z.update_wartet_auf_ruhe(),
+            std::mem::discriminant(&z.updateautomatik),
+            &z.zeitplan_fehler,
+            z.automatik_fehler(),
+            &z.verlauf_vermerkfehler,
+            z.echt_lesefenster.is_some(),
             &z.berater_warten,
             z.neuro_wartet(),
             &z.letzter_einsatz,
@@ -188,7 +223,6 @@ fn quellen(d: &Dienst, jetzt: Zeitpunkt) -> Quellen {
             std::mem::discriminant(&d.update_freigabe(&z)).hash(&mut p);
         }
         for a in z.aktive_auftraege() {
-            auftrag_aktiv = true;
             (a.nr, a.protokoll.len(), a.protokoll.last(), &a.hinweis).hash(&mut p);
         }
         (
@@ -200,23 +234,24 @@ fn quellen(d: &Dienst, jetzt: Zeitpunkt) -> Quellen {
     }
     // Die Bindung und das Ergebnis eines P7-Laufs können sich nach dem
     // Journalvergleich ändern. Die Sperre vor der lokalen KI wieder freigeben.
-    let neuro_aktiv = {
-        let neuro = d.neuro.lock().unwrap_or_else(PoisonError::into_inner);
-        neuro.modellstand().hash(&mut p);
-        neuro.aktiv()
-    };
-    let lokal_aktiv = d
-        .lokale_ki
+    let mut ki = DefaultHasher::new();
+    d.neuro
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .aktiv();
-    let nebenlauf = neuro_aktiv
-        || lokal_aktiv
-        || d.desktopdialog
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some();
-    nebenlauf.hash(&mut p);
+        .modellstand()
+        .hash(&mut ki);
+    d.lokale_ki
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .stand()
+        .hash(&mut ki);
+    let mut dialog = DefaultHasher::new();
+    d.desktopdialog
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(crate::desktopdialog::Stand::anzeigestand)
+        .hash(&mut dialog);
     let betrieb = p.finish();
     let mut e = DefaultHasher::new();
     for name in ["not-halt", "not-halt-kontoverwechslung"] {
@@ -227,20 +262,23 @@ fn quellen(d: &Dienst, jetzt: Zeitpunkt) -> Quellen {
     }
     let halt = e.finish();
     let mut echt = DefaultHasher::new();
-    dateien(&daten.join("echt"), &[], &mut echt);
+    dateien(&daten.join("echt"), &[], &mut echt, None);
     let mut freigaben = DefaultHasher::new();
     depot_journal::freigaben::abnahme::anzeigequelle(&daten, jetzt).hash(&mut freigaben);
-    let mut papier = DefaultHasher::new();
-    papierquelle(d, &daten, jetzt, &mut papier);
-    Quellen {
+    let mut q = Quellen {
         minute: jetzt.sekunden().div_euclid(60),
-        sekunde: (auftrag_aktiv || nebenlauf).then_some(jetzt.sekunden()),
+        tag: jetzt.frankfurt_tag(),
         betrieb,
         halt,
         echt: echt.finish(),
         freigaben: freigaben.finish(),
-        papier: papier.finish(),
-    }
+        ki: ki.finish(),
+        dialog: dialog.finish(),
+        zeitplan,
+        ..Quellen::default()
+    };
+    papierquelle(d, &daten, jetzt, &mut q);
+    q
 }
 
 pub(super) fn zaehlertext(d: &Dienst) -> String {
@@ -256,11 +294,17 @@ pub(super) fn zaehlertext(d: &Dienst) -> String {
 pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
     let start = Instant::now();
     let quellen = quellen(d, jetzt);
-    let (p, e) = quellen.schluessel();
-    let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
-    let in_arbeit = s.papier.quelle.is_none() && s.papier.version != 0;
-    let papier = s.papier.erneuern(p);
-    let echt = s.echt.erneuern(e);
+    let s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
+    aktualisieren(s, jetzt, quellen, start)
+}
+
+fn aktualisieren(
+    mut s: MutexGuard<'_, Speicher>,
+    jetzt: Zeitpunkt,
+    quellen: Quellen,
+    start: Instant,
+) -> MutexGuard<'_, Speicher> {
+    let in_arbeit = std::mem::take(&mut s.papier_nachlesen);
     // Auch nach Freigabe einer .lock-Datei ohne Nutzdatenänderung erneut prüfen.
     let fenster = jetzt.sekunden().div_euclid(5);
     let nachlesen = s.aufgaben.as_ref().is_some_and(|a| a.unvollstaendig())
@@ -268,37 +312,14 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
     let abgelaufen = s.echtstand.as_ref().is_some_and(|a| a.veraltet(jetzt));
     s.zaehler
         .lesung(quellen, nachlesen, abgelaufen, in_arbeit, start);
-    if papier || echt || abgelaufen {
+    if s.aktualisiere(quellen, abgelaufen, in_arbeit) {
         s.aufgaben_versuch = Some(fenster);
         s.aufgaben_faellig = false;
-        s.aufgaben = None;
-        s.lage = None;
-        s.echtstand = None;
-        s.echt_erneuern(echt);
-        s.uebersicht_erneuern();
     } else if nachlesen {
         s.aufgaben_versuch = Some(fenster);
         s.aufgaben_faellig = true;
     }
     s
-}
-
-impl Speicher {
-    pub(crate) fn echt_erneuern(&mut self, bereits_gezaehlt: bool) {
-        if !bereits_gezaehlt {
-            self.echt.version = self.echt.version.saturating_add(1);
-        }
-        self.echt.panel = None;
-        self.echt.instrumente = None;
-        self.gemeinsam = None;
-        self.front = None;
-    }
-
-    pub(crate) fn uebersicht_erneuern(&mut self) {
-        self.zaehler.verworfen();
-        self.uebersicht = None;
-        self.betrieb = self.betrieb.saturating_add(1);
-    }
 }
 
 /// Aufwendige Berechnungen laufen ohne Anzeigesperre. Falls die Quelle währenddessen
@@ -329,7 +350,7 @@ pub(super) fn lesbarer_baustein<T: Clone>(
             if verwenden && let Some(inhalt) = feld(&mut s) {
                 return Some(inhalt.clone());
             }
-            s.betrieb
+            s.version_fuer(typ)
         };
         let start = Instant::now();
         let ergebnis = berechnen();
@@ -344,7 +365,7 @@ pub(super) fn lesbarer_baustein<T: Clone>(
         };
         let mut s = lesen(d, jetzt);
         s.zaehler.berechnet(typ, dauer);
-        if s.betrieb == version {
+        if s.version_fuer(typ) == version {
             *feld(&mut s) = Some(ergebnis.clone());
             return Some(ergebnis);
         }
@@ -358,7 +379,12 @@ pub(super) fn takt(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Vec<u
 
 pub(super) fn version(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let s = lesen(d, jetzt);
-    format!("{}-{}-{}", s.papier.version, s.echt.version, s.betrieb)
+    format!(
+        "{}-{}-{}",
+        s.papier.version,
+        s.echt.version,
+        s.version_gesamt()
+    )
 }
 
 pub(crate) fn takt_text(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
@@ -384,7 +410,7 @@ pub(crate) fn takt_text(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> 
         .as_ref()
         .is_some_and(|p| p.contains("in Arbeit"))
     {
-        s.papier.quelle = None;
+        s.papier_nachlesen = true;
         drop(s);
         s = lesen(d, jetzt);
     }
@@ -395,7 +421,7 @@ pub(crate) fn takt_text(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> 
         if update { "ja" } else { "nein" },
         s.papier.version,
         s.echt.version,
-        s.betrieb,
+        s.version_gesamt(),
         if pflanzen { "an" } else { "aus" }
     )
 }
