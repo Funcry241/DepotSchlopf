@@ -267,6 +267,12 @@ fn papierlog(s: &mut String, log: &str, id: &str) {
         Some("Papierverbindung vor Abschluss der Leerstandsprüfung beendet.") => {
             "Papierverbindung beendet"
         }
+        Some(
+            g @ ("Kein datierter EUR-Abrechnungssaldo für heute."
+            | "Verfügbare EUR-Mittel fehlen."
+            | "Kontosummen haben sich während des EUR-Abrechnungstests geändert."
+            | "Gateway meldet Konto noch nicht bereit"),
+        ) => g,
         Some("Papierkonto enthält Positionen.") => "Positionen vorhanden",
         Some("Papierkonto enthält offene Orders.") => "offene Orders vorhanden",
         Some("Papierkonto enthält Positionen und offene Orders.") => {
@@ -661,6 +667,17 @@ fn papierlauf_unterscheidet_basis_und_leerstand_ohne_freitext() {
         papierlog(&mut s, &log, "12-1");
         s
     };
+    for grund in [
+        "Kein datierter EUR-Abrechnungssaldo für heute.",
+        "Verfügbare EUR-Mittel fehlen.",
+        "Kontosummen haben sich während des EUR-Abrechnungstests geändert.",
+        "Gateway meldet Konto noch nicht bereit",
+    ] {
+        assert!(ausgabe(grund).contains(&format!("Papierlauf · {grund}\n")));
+        let fremd = ausgabe(&format!("{grund} DU12345 321.00"));
+        assert!(fremd.contains("nur im lokalen Papierprotokoll"));
+        assert!(!fremd.contains(grund) && !fremd.contains("DU12345") && !fremd.contains("321.00"));
+    }
     let doppelt = "Basissaldo als BASE mehrfach mit gleichem Betrag gemeldet.";
     for (grund, kurz) in [
         (doppelt, "gleicher BASE-Saldo mehrfach gemeldet"),
