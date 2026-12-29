@@ -18,7 +18,10 @@ pub(super) fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt) -> 
         "/" => Some(startseite(d, u, &a.abfrage, jetzt)),
         "/depot" => Some(auswahl(d, "/depot", "Depot", &a.abfrage)),
         "/gespraeche" => Some(auswahl(d, "/gespraeche", "KI-Gespräche", &a.abfrage)),
-        "/teil/gemeinsam" => Some(antwort(200, HTML, uebersicht(d, u, jetzt).as_bytes())),
+        "/teil/gemeinsam" => {
+            anzeige::vor_abruf(d, u, jetzt);
+            Some(antwort(200, HTML, uebersicht(d, u, jetzt).as_bytes()))
+        }
         _ => None,
     }
 }

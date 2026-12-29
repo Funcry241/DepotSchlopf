@@ -1075,9 +1075,36 @@ fn echtfehler_trotz_gleicher_schluessel_erneut_pruefen() -> Result<(), String> {
     let alt = version(&d, &u, 0)?;
     assert_eq!(version(&d, &u, 5)?, alt);
     assert!(liste(5)?.contains(hinweis));
+    // Auch ein einzelner Teilabruf ohne vorherigen Takt muss den neuen Stand liefern.
+    assert!(!anzeigefeld(&d, &u, "/teil/echtstand", 10)?.contains("Nachweise nicht sicher lesbar"));
     assert_ne!(version(&d, &u, 10)?, alt);
     let neu = liste(10)?;
     assert!(!neu.contains(hinweis) && neu.contains("Alpha Vantage · Prüfe den Schlüsselstatus"));
-    assert!(!anzeigefeld(&d, &u, "/teil/echtstand", 10)?.contains("Nachweise nicht sicher lesbar"));
+    Ok(())
+}
+
+#[test]
+fn direkte_uebersicht_prueft_faelligen_hinweis_ohne_takt() -> Result<(), String> {
+    let hinweis = "Alpha Vantage · Prüfe den Schlüsselstatus";
+    for ziel in ["/teil/gemeinsam", "/"] {
+        let d = dienst(ordner()?, false);
+        let mut u = Schluesselprobe {
+            unbekannt: true,
+            ..Schluesselprobe::default()
+        };
+        assert!(anzeigefeld(&d, &u, ziel, 0)?.contains(hinweis), "{ziel}");
+        let vorher = u.lesungen.load(Ordering::SeqCst);
+        u.unbekannt = false;
+        assert!(anzeigefeld(&d, &u, ziel, 4)?.contains(hinweis), "{ziel}");
+        assert_eq!(u.lesungen.load(Ordering::SeqCst), vorher, "{ziel}");
+        let neu = anzeigefeld(&d, &u, ziel, 5)?;
+        assert!(
+            !neu.contains(hinweis) && neu.contains("papierkonto"),
+            "{ziel}"
+        );
+        assert_eq!(u.lesungen.load(Ordering::SeqCst), vorher + 1, "{ziel}");
+        assert!(!anzeigefeld(&d, &u, ziel, 5)?.contains(hinweis), "{ziel}");
+        assert_eq!(u.lesungen.load(Ordering::SeqCst), vorher + 1, "{ziel}");
+    }
     Ok(())
 }
