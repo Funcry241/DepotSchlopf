@@ -1,6 +1,8 @@
 """Gegenprobe nur für isolierte Prüfmaschinen, niemals im Benutzerbetrieb starten."""
 import argparse
 import contextlib
+from datetime import datetime
+import json
 import os
 from pathlib import Path
 import socket
@@ -10,6 +12,77 @@ import tempfile
 from kodex_teile import nur_teillauf, ohne_teilauftrag
 
 ALT = "b40490952c6ad49db7cac18f56c27b97adcbcdb4"
+
+
+def phasen(zeilen, neu):
+    """Git-Zeitmarken des Alt-Updaters. Die inneren Cargo-Aufrufe erben die Spur nicht."""
+    baum = ["rev-parse", "--verify", neu + "^{tree}"]
+    reset = ["reset", "-q"]
+    offen = {}
+    aufrufe = []
+    for zeile in zeilen:
+        eintrag = json.loads(zeile)
+        sid = eintrag["sid"]
+        if "/" in sid:  # Git-Unterprozesse, etwa beim Holen des Updates
+            continue
+        if eintrag["event"] == "start":
+            # Der Alt-Updater ruft git -C <Ordner> <Befehl> auf.
+            if eintrag["argv"][1:2] != ["-C"]:
+                continue
+            args = eintrag["argv"][3:]
+            if args in (baum, reset) or args[:2] == ["cat-file", "blob"]:
+                offen[sid] = (args, eintrag["time"])
+        elif eintrag["event"] == "exit" and sid in offen:
+            args, start = offen.pop(sid)
+            if eintrag["code"] != 0:
+                raise ValueError
+            von, bis = (datetime.strptime(t, "%Y-%m-%dT%H:%M:%S.%fZ")
+                        for t in (start, eintrag["time"]))
+            if bis < von or (aufrufe and von < aufrufe[-1][2]):
+                raise ValueError
+            aufrufe.append((args, von, bis))
+
+    # b404909 liest dieselben Blobs beim Kopieren und bei beiden Nachvergleichen.
+    # Zwischen den Durchgängen liegen Gate bzw. Datenprobe samt Vor- und Nacharbeit.
+    befehle = [args for args, _, _ in aufrufe]
+    trennung = befehle.index(reset)
+    blobs = befehle[1:trennung]
+    if (offen or not blobs or any(len(b) != 3 or b[:2] != ["cat-file", "blob"] for b in blobs)
+            or befehle != [baum] + blobs + [reset] + blobs * 2):
+        raise ValueError
+    vergleiche = aufrufe[trennung + 1:]
+    erster, zweiter = vergleiche[:len(blobs)], vergleiche[len(blobs):]
+    grenzen = [aufrufe[0][1], aufrufe[trennung][2], erster[0][1], erster[-1][2],
+               zweiter[0][1], zweiter[-1][2]]
+    namen = ["Kopie", "Inneres Gate inkl. Nebenzeiten", "Nachvergleich nach Gate",
+             "Datenprobe inkl. Nebenzeiten", "Nachvergleich nach Datenprobe"]
+    return "\n".join(
+        f"[Gegenprobe] {name} | {von.isoformat(timespec='milliseconds')}Z bis "
+        f"{bis.isoformat(timespec='milliseconds')}Z | {(bis - von).total_seconds():.3f} s"
+        for name, von, bis in zip(namen, grenzen, grenzen[1:])
+    )
+
+
+@contextlib.contextmanager
+def phasenmessung(env, protokoll, neu):
+    spur = protokoll.with_name("git-zeiten.jsonl")
+    env["GIT_TRACE2_EVENT"] = spur.resolve().as_posix()
+    try:
+        yield
+    finally:
+        # Nur die Zusammenfassung ausgeben. Die Diagnose entscheidet nie über das Update.
+        try:
+            with spur.open(encoding="utf-8") as datei:
+                bericht = phasen(datei, neu)
+        except (OSError, ValueError, KeyError, TypeError):
+            bericht = "[Gegenprobe] Phasenmessung nicht verfügbar (Git-Zeitmarken fehlen oder widersprechen sich)."
+        with contextlib.suppress(OSError):
+            spur.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            with protokoll.open("a", encoding="utf-8") as log:
+                print(bericht, file=log)
+        with contextlib.suppress(OSError):
+            print(bericht, flush=True)
 
 
 def lauf(args, cwd, protokoll, env=None):
@@ -103,7 +176,7 @@ def pruefe(wurzel, arbeit, alt_bau, cache_treffer):
     update_env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="protocol.file.allow",
                       GIT_CONFIG_VALUE_0="always")
     print("[Gegenprobe] Halte Dienst-Port und Wächtersperre während des alten Updates.", flush=True)
-    with laufender_dienst() as pfad:
+    with phasenmessung(update_env, protokoll, neu), laufender_dienst() as pfad:
         lauf([str(altprogramm), "update", neu], projekt, protokoll, update_env)
         with pfad.open("r+b") as zweite:
             try:

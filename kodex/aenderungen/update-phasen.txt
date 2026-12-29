@@ -1,0 +1,7 @@
+klasse: KodexAenderung
+zweck: Zeitfenster der Update-Gegenprobe im Job und in gegenprobe.log sichtbar machen
+pfade:
+.github/scripts/pruefe_update_alt.py
+.github/scripts/test_update_phasen.py
+kodex/festschreibung.txt
+kodex/freigaben/update-phasen.txt
