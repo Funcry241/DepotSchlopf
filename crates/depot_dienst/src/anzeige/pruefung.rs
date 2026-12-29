@@ -87,6 +87,24 @@ pub(super) struct Stand {
 }
 
 impl Speicher {
+    pub(crate) fn quellen_offen(&self) -> bool {
+        self.quellen.is_none()
+    }
+
+    fn ungeklaert(&mut self, lauf: Lauf, start: Instant) {
+        // Kein Zwischenergebnis übernehmen. Auch bereits laufende Berechnungen
+        // müssen bei der Abschlussprüfung die neue Nummer sehen.
+        self.quellen = None;
+        self.aufgaben_faellig = false;
+        self.zaehler.ungeklaert(start);
+        self.alle_erneuern();
+        // Reguläre Taktpause, aber keine Wartezeit nach einer neuen Bedienung.
+        self.pruefung.letzte = Some(Lauf {
+            start: Instant::now(),
+            ..lauf
+        });
+    }
+
     pub(crate) fn bedienung(&self) -> u64 {
         self.pruefung.letzte.map_or(0, |p| p.post)
     }
@@ -120,7 +138,7 @@ fn grund(s: &Speicher, leser: Leser, lauf: Lauf, fertig: Option<Instant>) -> Opt
     } else {
         Grund::Ersatz
     };
-    let Some(alt) = alt else {
+    let Some(alt) = alt.filter(|_| !s.quellen_offen()) else {
         return Some(regulaer);
     };
     if !s.pruefung.aktiv || lauf.start.saturating_duration_since(alt.start) >= ABSTAND {
@@ -149,7 +167,7 @@ fn mit_pruefer(
 ) -> MutexGuard<'_, Speicher> {
     let start = Instant::now();
     let leser = LESER.get();
-    let mut langsam = false;
+    let mut wiederholt = false;
     let mut takt = None;
     loop {
         let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
@@ -179,7 +197,6 @@ fn mit_pruefer(
             continue;
         }
         let vorher = s.pruefung.letzte.map(|p| p.nummer);
-        let bekannt = s.quellen;
         s.pruefung.nummer = lauf.nummer;
         drop(s);
 
@@ -190,9 +207,7 @@ fn mit_pruefer(
             s.pruefung.aktiv = true;
         }
         let post = d.anzeige_post.load(Ordering::Acquire);
-        if post != lauf.post {
-            continue;
-        }
+        let mut unklar = post != lauf.post || lauf.start.elapsed() >= ABSTAND;
         if let Some(p) = s.pruefung.letzte
             && Some(p.nummer) != vorher
         {
@@ -205,20 +220,23 @@ fn mit_pruefer(
                 && p.start.elapsed() < ABSTAND
                 && fertig.is_none_or(|ende| p.start > ende)
                 && !s.echtstand.as_ref().is_some_and(|e| e.veraltet(jetzt))
-                && (gleich || bekannt.is_none_or(|alt| alt == neu))
+                && (gleich || (vorher.is_none() && !s.quellen_offen()))
             {
                 s.zaehler.uebernommen(start);
                 return s;
             }
             if !gleich || p.nummer > lauf.nummer || p.zeit > jetzt {
                 jetzt = jetzt.max(p.zeit);
-                fertig = Some(Instant::now());
-                continue;
+                unklar = true;
             }
         }
-        // Eine langsame Quelle einmal nachlesen, auch wenn sie dauerhaft langsam bleibt.
-        if !langsam && lauf.start.elapsed() >= ABSTAND {
-            langsam = true;
+        // Ein gemeinsamer zweiter Versuch für alle Konflikte, auch bei ständigem POST.
+        if unklar {
+            if wiederholt {
+                s.ungeklaert(lauf, start);
+                return s;
+            }
+            wiederholt = true;
             fertig = Some(Instant::now());
             continue;
         }
@@ -437,6 +455,63 @@ mod tests {
                 });
                 assert!(s.front.is_none(), "Änderung nach später Lesung verloren");
                 assert_eq!(s.zaehler.pruefungen.gesamt, if langsam { 3 } else { 4 });
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn zurueckgenommener_zwischenstand_bleibt_nicht_im_speicher() -> Result<(), String> {
+        pruefdienst(|d, jetzt| {
+            let vorher = quellen(d, jetzt);
+            drop(lesen(d, jetzt, None));
+            let erstmals = Cell::new(true);
+            let s = mit_pruefer(d, jetzt, None, |d, jetzt| {
+                if erstmals.replace(false) {
+                    d.sperre().neustart = true;
+                    lesen(d, jetzt, None).front = Some("nur kurz".into());
+                    d.sperre().neustart = false;
+                }
+                quellen(d, jetzt)
+            });
+            assert!(s.front.is_none());
+            assert!(s.quellen == Some(vorher));
+            assert_eq!(s.zaehler.pruefungen.gesamt, 4);
+        })
+    }
+
+    #[test]
+    fn nach_zwei_widerspruechen_bleibt_der_stand_offen_bis_zur_neuen_pruefung() -> Result<(), String>
+    {
+        for fall in 0..3 {
+            pruefdienst(|d, jetzt| {
+                let mut s = verteilen(|| lesen(d, jetzt, None));
+                s.front = Some("vorher".into());
+                let version = s.version_fuer(Baustein::Front);
+                drop(s);
+                let versuche = Cell::new(0);
+                let s = mit_pruefer(d, jetzt, None, |d, jetzt| {
+                    let n = versuche.get() + 1;
+                    versuche.set(n);
+                    assert!(n <= 2, "Quellprüfung wiederholt sich unbegrenzt");
+                    let mut neu = quellen(d, jetzt);
+                    match fall {
+                        0 => nach_post(d),
+                        1 => {
+                            drop(lesen(d, jetzt, None));
+                            neu.betrieb = !neu.betrieb;
+                        }
+                        _ => std::thread::sleep(ABSTAND),
+                    }
+                    neu
+                });
+                assert_eq!(versuche.get(), 2);
+                assert!(s.quellen.is_none() && s.front.is_none());
+                assert!(s.version_fuer(Baustein::Front) > version);
+                drop(s);
+                let s = anfrage(&fragment(), || lesen(d, jetzt, None));
+                assert!(s.quellen.is_some() && s.front.is_none());
+                assert_eq!(s.bedienung(), if fall == 0 { 2 } else { 0 });
             })?;
         }
         Ok(())

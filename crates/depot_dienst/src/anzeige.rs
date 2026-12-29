@@ -366,6 +366,9 @@ pub(super) fn lesbarer_baustein<T: Clone>(
     for _ in 0..2 {
         let version = {
             let mut s = lesen(d, jetzt);
+            if s.quellen_offen() {
+                return None;
+            }
             if verwenden && let Some(inhalt) = feld(&mut s) {
                 return Some(inhalt.clone());
             }
@@ -385,6 +388,9 @@ pub(super) fn lesbarer_baustein<T: Clone>(
         };
         let mut s = abschluss(d, jetzt, fertig);
         s.zaehler.berechnet(typ, dauer);
+        if s.quellen_offen() {
+            return None;
+        }
         if (s.version_fuer(typ), s.bedienung()) == version {
             *feld(&mut s) = Some(ergebnis.clone());
             return Some(ergebnis);

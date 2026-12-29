@@ -78,13 +78,17 @@ impl Speicher {
         self.wechsel();
     }
 
+    pub(super) fn alle_erneuern(&mut self) {
+        for teil in ALLE {
+            self.verwerfe(teil);
+        }
+        self.wechsel();
+    }
+
     pub(super) fn aktualisiere(&mut self, neu: Quellen, abgelaufen: bool, in_arbeit: bool) -> bool {
         use Baustein as B;
         let Some(alt) = self.quellen.replace(neu) else {
-            for teil in ALLE {
-                self.verwerfe(teil);
-            }
-            self.wechsel();
+            self.alle_erneuern();
             return true;
         };
         if alt == neu && !abgelaufen && !in_arbeit {

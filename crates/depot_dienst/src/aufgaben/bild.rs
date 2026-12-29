@@ -100,6 +100,9 @@ pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<
     for _ in 0..2 {
         let (version, nachlesen, echtprobe, vorher) = {
             let mut s = lesen(d, jetzt);
+            if s.quellen_offen() {
+                return wechselbild(&mut s, jetzt);
+            }
             // Ein Leser übernimmt die Nachprobe, die anderen sehen bis dahin
             // den offenen Hinweis. Ein älterer Abruf darf keine neuere Probe verdrängen.
             let nachlesen =
@@ -157,6 +160,9 @@ pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<
         let fertig = Instant::now();
         let dauer = fertig.saturating_duration_since(start);
         let mut s = abschluss(d, jetzt, fertig);
+        if s.quellen_offen() {
+            return wechselbild(&mut s, jetzt);
+        }
         if echtprobe {
             s.zaehler.berechnet(Baustein::Echtstand, echtdauer);
         }
