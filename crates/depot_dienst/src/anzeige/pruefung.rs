@@ -143,12 +143,13 @@ pub(super) fn lesen(
 
 fn mit_pruefer(
     d: &Dienst,
-    jetzt: Zeitpunkt,
-    fertig: Option<Instant>,
+    mut jetzt: Zeitpunkt,
+    mut fertig: Option<Instant>,
     pruefe: impl Fn(&Dienst, Zeitpunkt) -> Quellen,
 ) -> MutexGuard<'_, Speicher> {
     let start = Instant::now();
     let leser = LESER.get();
+    let mut langsam = false;
     let mut takt = None;
     loop {
         let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
@@ -178,6 +179,7 @@ fn mit_pruefer(
             continue;
         }
         let vorher = s.pruefung.letzte.map(|p| p.nummer);
+        let bekannt = s.quellen;
         s.pruefung.nummer = lauf.nummer;
         drop(s);
 
@@ -194,23 +196,31 @@ fn mit_pruefer(
         if let Some(p) = s.pruefung.letzte
             && Some(p.nummer) != vorher
         {
-            // Der zuerst gestartete Lauf kann die Änderung als Letzter
-            // gelesen haben. Bei widersprüchlichen Quellen erneut prüfen.
-            if p.nummer > lauf.nummer {
-                if p.post == post
-                    && p.zeit == jetzt
-                    && p.start.elapsed() < ABSTAND
-                    && fertig.is_none_or(|ende| p.start > ende)
-                    && !s.echtstand.as_ref().is_some_and(|e| e.veraltet(jetzt))
-                {
-                    s.zaehler.uebernommen(start);
-                    return s;
-                }
+            // Die Startnummer sagt nicht, wann die Quelle tatsächlich gelesen wurde.
+            // Eine inzwischen beobachtete Änderung darf nicht verloren gehen.
+            let gleich = s.quellen == Some(neu);
+            if p.nummer > lauf.nummer
+                && p.post == post
+                && p.zeit >= jetzt
+                && p.start.elapsed() < ABSTAND
+                && fertig.is_none_or(|ende| p.start > ende)
+                && !s.echtstand.as_ref().is_some_and(|e| e.veraltet(jetzt))
+                && (gleich || bekannt.is_none_or(|alt| alt == neu))
+            {
+                s.zaehler.uebernommen(start);
+                return s;
+            }
+            if !gleich || p.nummer > lauf.nummer || p.zeit > jetzt {
+                jetzt = jetzt.max(p.zeit);
+                fertig = Some(Instant::now());
                 continue;
             }
-            if s.quellen != Some(neu) {
-                continue;
-            }
+        }
+        // Eine langsame Quelle einmal nachlesen, auch wenn sie dauerhaft langsam bleibt.
+        if !langsam && lauf.start.elapsed() >= ABSTAND {
+            langsam = true;
+            fertig = Some(Instant::now());
+            continue;
         }
         s.pruefung.letzte = Some(lauf);
         return aktualisieren(s, jetzt, neu, start);
@@ -398,6 +408,35 @@ mod tests {
                 let s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
                 assert_eq!(s.zaehler.pruefungen.gesamt, 2);
                 assert_eq!(s.zaehler.pruefungen.uebernommen, 5);
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn spaet_gelesene_quelle_bleibt_nach_ueberholung_und_langer_pruefung_sichtbar()
+    -> Result<(), String> {
+        for langsam in [false, true] {
+            pruefdienst(|d, jetzt| {
+                let mut s = verteilen(|| lesen(d, jetzt, None));
+                s.front = Some("alt".into());
+                drop(s);
+                let erstmals = Cell::new(true);
+                let s = mit_pruefer(d, jetzt, None, |d, jetzt| {
+                    if erstmals.replace(false) {
+                        if langsam {
+                            let vorher = quellen(d, jetzt);
+                            d.sperre().neustart = true;
+                            std::thread::sleep(ABSTAND);
+                            return vorher;
+                        }
+                        drop(lesen(d, jetzt, None));
+                        d.sperre().neustart = true;
+                    }
+                    quellen(d, jetzt)
+                });
+                assert!(s.front.is_none(), "Änderung nach später Lesung verloren");
+                assert_eq!(s.zaehler.pruefungen.gesamt, if langsam { 3 } else { 4 });
             })?;
         }
         Ok(())
