@@ -466,7 +466,7 @@ fn dienst_starten() -> ExitCode {
     if !ohne_browser {
         oeffne_browser();
     }
-    let kanal = http::ereignisse::Kanal::starten(Arc::clone(&dienst));
+    let kanal = http::ereignisse::Kanal::starten(Arc::clone(&dienst), Arc::clone(&umwelt));
     let offen = Arc::new(AtomicUsize::new(0));
     for verbindung in lauscher.incoming() {
         let Ok(s) = verbindung else {

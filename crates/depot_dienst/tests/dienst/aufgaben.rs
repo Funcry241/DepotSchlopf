@@ -920,3 +920,164 @@ fn handelsgruende_ueberstehen_dienstneustart() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[derive(Default)]
+struct Schluesselprobe {
+    lesungen: AtomicU32,
+    unbekannt: bool,
+    tiingo_fehlt: bool,
+}
+
+impl Umwelt for Schluesselprobe {
+    fn schluessel(&self, wer: Wer) -> Hinterlegt {
+        if wer == Wer::Kursquelle {
+            self.lesungen.fetch_add(1, Ordering::SeqCst);
+            if self.unbekannt {
+                return Hinterlegt::Unbekannt;
+            }
+        }
+        if wer == Wer::KursquelleUs && self.tiingo_fehlt {
+            return Hinterlegt::Nein;
+        }
+        Hinterlegt::Ja
+    }
+
+    fn schluessel_ablegen(&self, _: Wer, _: &str) -> Result<(), String> {
+        Err("Nur Anzeige".into())
+    }
+
+    fn autostart(&self, _: &Path) -> autostart::Stand {
+        autostart::Stand::Aus
+    }
+
+    fn autostart_setzen(&self, _: &Path, _: bool) -> Result<(), String> {
+        Err("Nur Anzeige".into())
+    }
+}
+
+fn anzeigefeld(d: &Dienst, u: &dyn Umwelt, ziel: &str, sekunde: i64) -> Result<String, String> {
+    let zeit = donnerstag(11, 0)?
+        .sekunden()
+        .checked_add(sekunde)
+        .ok_or("Zeit")?;
+    let t = Zeitpunkt::aus_sekunden(zeit).ok_or("Sekunde")?;
+    let antwort = behandle(d, u, &anfrage("GET", ziel, &[("Host", HOST)], ""), t);
+    assert_eq!(status(&antwort)?, 200);
+    Ok(text(&antwort))
+}
+
+fn version(d: &Dienst, u: &dyn Umwelt, sekunde: i64) -> Result<String, String> {
+    let takt = anzeigefeld(d, u, "/teil/takt", sekunde)?;
+    let (_, rest) = takt.split_once("data-version=\"").ok_or("Version fehlt")?;
+    Ok(rest.split_once('"').ok_or("Versionsende")?.0.to_owned())
+}
+
+#[test]
+fn offener_hinweis_bleibt_eine_minute_ruhig_und_wird_weiter_geprueft() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let mut u = Schluesselprobe {
+        unbekannt: true,
+        ..Schluesselprobe::default()
+    };
+    let hinweis = "Alpha Vantage · Prüfe den Schlüsselstatus";
+    assert!(anzeigefeld(&d, &u, "/teil/gemeinsam", 0)?.contains(hinweis));
+    let mut vorher = version(&d, &u, 0)?;
+    let mut wechsel = 0_u32;
+    let start = u.lesungen.load(Ordering::SeqCst);
+    for sekunde in 1..=60 {
+        let jetzt = version(&d, &u, sekunde)?;
+        assert_eq!(version(&d, &u, sekunde)?, jetzt);
+        if jetzt != vorher {
+            wechsel = wechsel.saturating_add(1);
+            assert!(anzeigefeld(&d, &u, "/teil/gemeinsam", sekunde)?.contains(hinweis));
+            vorher = jetzt;
+        }
+    }
+    let proben = u.lesungen.load(Ordering::SeqCst).saturating_sub(start);
+    println!("Offener Hinweis · 60 s · {wechsel} Versionswechsel · {proben} Schlüsselprüfungen");
+    assert_eq!(wechsel, 1, "nur die Minutengrenze darf die Version ändern");
+    assert_eq!(
+        proben, 12,
+        "auch bei zwei Lesern nur eine Probe je fünf Sekunden"
+    );
+
+    // Die Umwelt kann sich ohne geänderten Datei- oder Journalstand erholen.
+    u.unbekannt = false;
+    assert_eq!(version(&d, &u, 64)?, vorher);
+    let neu = version(&d, &u, 65)?;
+    assert_ne!(neu, vorher);
+    assert_eq!(
+        neu.rsplit_once('-').map(|v| v.0),
+        vorher.rsplit_once('-').map(|v| v.0)
+    );
+    for ziel in [
+        "/teil/gemeinsam",
+        "/teil/front",
+        "/teil/aufgabenliste",
+        "/teil/aufgaben",
+    ] {
+        let bild = anzeigefeld(&d, &u, ziel, 65)?;
+        assert!(
+            !bild.contains(hinweis) && !bild.contains("Einzelne Aufgaben nicht lesbar"),
+            "{ziel}"
+        );
+        assert!(bild.contains("papierkonto"), "{ziel}");
+    }
+    let fertig = u.lesungen.load(Ordering::SeqCst);
+    assert_eq!(version(&d, &u, 70)?, neu);
+    assert_eq!(u.lesungen.load(Ordering::SeqCst), fertig);
+    Ok(())
+}
+
+#[test]
+fn anderer_schluessel_wechselt_bei_gleichem_hinweis() -> Result<(), String> {
+    let d = dienst(ordner()?, false);
+    let mut u = Schluesselprobe {
+        unbekannt: true,
+        ..Schluesselprobe::default()
+    };
+    let liste = |u: &Schluesselprobe, t| anzeigefeld(&d, u, "/teil/aufgabenliste", t);
+    let ziel = "href=\"/aufgaben#tiingo\"";
+    assert!(!liste(&u, 0)?.contains(ziel));
+    let alt = version(&d, &u, 0)?;
+    u.tiingo_fehlt = true;
+    assert_ne!(version(&d, &u, 5)?, alt);
+    let neu = liste(&u, 5)?;
+    assert!(neu.contains(ziel) && neu.contains("Alpha Vantage · Prüfe den Schlüsselstatus"));
+    u.tiingo_fehlt = false;
+    assert!(!liste(&u, 10)?.contains(ziel));
+    Ok(())
+}
+
+#[test]
+fn echtfehler_trotz_gleicher_schluessel_erneut_pruefen() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = ordner()?;
+    let daten = ort.join("daten");
+    let konto = Bereich::<Echt>::einrichten(&daten, "U61723").map_err(|e| e.to_string())?;
+    // Derselbe Gatewaybeleg liegt zuerst in der Zukunft. Seine Datei bleibt unverändert.
+    let zeit = donnerstag(11, 0)?.sekunden().checked_add(8).ok_or("Zeit")?;
+    konto
+        .belege_gatewayidentitaet(
+            4001,
+            &["U61723".into()],
+            Zeitpunkt::aus_sekunden(zeit).ok_or("Zeit")?,
+        )
+        .map_err(|e| e.to_string())?;
+    let d = dienst(ort, false);
+    let u = Schluesselprobe {
+        unbekannt: true,
+        ..Schluesselprobe::default()
+    };
+    let hinweis = "Echtgeld · Prüfe Kontostand, Uhrzeit und Nachweise";
+    let liste = |t| anzeigefeld(&d, &u, "/teil/aufgabenliste", t);
+    assert!(liste(0)?.contains(hinweis));
+    let alt = version(&d, &u, 0)?;
+    assert_eq!(version(&d, &u, 5)?, alt);
+    assert!(liste(5)?.contains(hinweis));
+    assert_ne!(version(&d, &u, 10)?, alt);
+    let neu = liste(10)?;
+    assert!(!neu.contains(hinweis) && neu.contains("Alpha Vantage · Prüfe den Schlüsselstatus"));
+    assert!(!anzeigefeld(&d, &u, "/teil/echtstand", 10)?.contains("Nachweise nicht sicher lesbar"));
+    Ok(())
+}

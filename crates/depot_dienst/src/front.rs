@@ -67,7 +67,7 @@ pub(super) fn get(
     pfad: &str,
 ) -> Option<Vec<u8>> {
     let inhalt = match pfad {
-        "/teil/takt" => return Some(crate::anzeige::takt(d, jetzt)),
+        "/teil/takt" => return Some(crate::anzeige::takt(d, u, jetzt)),
         "/teil/staende" => return Some(crate::teilstand::antwort(d, u, jetzt, a)),
         "/teil/statuspanel" => {
             return Some(crate::statuspanel::antwort(
@@ -210,6 +210,10 @@ fn kopf_aus_speicher(
     ansicht: Option<&str>,
 ) -> Option<(String, Option<String>)> {
     let s = crate::anzeige::lesen(d, jetzt);
+    // Auch beim direkten Seitenwechsel ohne offenen Ereigniskanal nachprüfen.
+    if s.aufgaben_faellig {
+        return None;
+    }
     let aufgaben = s.aufgaben.clone()?;
     let zustand = s.front.clone()?;
     let lage = s.lage.clone()?;
