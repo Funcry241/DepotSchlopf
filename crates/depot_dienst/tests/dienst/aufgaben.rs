@@ -1142,6 +1142,41 @@ fn direkter_echtabruf_prueft_fehler_auch_ohne_aufgabenbild() -> Result<(), Strin
 }
 
 #[test]
+fn anhaltender_echtfehler_zaehlt_den_ersten_aufgabenaufbau_nicht_als_wechsel() -> Result<(), String>
+{
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = ordner()?;
+    let konto =
+        Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    let zeit = donnerstag(11, 0)?
+        .sekunden()
+        .checked_add(68)
+        .ok_or("Zeit")?;
+    konto
+        .belege_gatewayidentitaet(
+            4001,
+            &["U61723".into()],
+            Zeitpunkt::aus_sekunden(zeit).ok_or("Zeit")?,
+        )
+        .map_err(|e| e.to_string())?;
+    let d = dienst(ort, false);
+    let u = Schluesselprobe::default();
+    let echt = |t| anzeigefeld(&d, &u, "/teil/echtstand", t);
+    let fehler = "Nachweise nicht sicher lesbar";
+    assert!(echt(0)?.contains(fehler));
+    let alt = version(&d, &u, 0)?;
+    assert_eq!(version(&d, &u, 5)?, alt);
+    let minute = version(&d, &u, 60)?;
+    assert_ne!(minute, alt);
+    assert!(echt(60)?.contains(fehler));
+    assert_eq!(version(&d, &u, 65)?, minute);
+    assert!(echt(65)?.contains(fehler));
+    assert_ne!(version(&d, &u, 70)?, minute);
+    assert!(!echt(70)?.contains(fehler));
+    Ok(())
+}
+
+#[test]
 fn uebersicht_liefert_lage_nach_freigabe_ohne_journalaenderung() -> Result<(), String> {
     use depot_journal::Journal;
     use depot_kern::{Cent, Topf, TopfId};
