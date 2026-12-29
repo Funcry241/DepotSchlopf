@@ -10,7 +10,11 @@ use depot_lage::{
     depotverlauf::{Tagespunkt, depotverlauf},
     schattenkandidaten::{Phase, beratungslaeufe, phasenbelege},
 };
-use std::{collections::BTreeSet, fmt::Write as _, sync::PoisonError};
+use std::{
+    collections::BTreeSet,
+    fmt::Write as _,
+    sync::{Arc, PoisonError},
+};
 
 #[derive(Default)]
 struct Lesesperren {
@@ -155,14 +159,20 @@ struct Vergleich {
     rechnung: String,
 }
 
+// Bei Echt liegt der lokale Beleg für genau diesen Vergleich nach der
+// Gegenprüfung schon vor. Bei Papier erst nach der Kurslückenprüfung lesen.
+enum Kostenbeleg<'a> {
+    Echt(depot_journal::KiKostenfenster),
+    Papier(&'a [(Art, String)]),
+    PapierVorKi(&'a [(Art, String)]),
+}
+
 fn vergleich(
     stand: &Stand,
-    zeilen: &[(Art, String)],
     werte: &[Tagespunkt],
     von: Datum,
     bis: Datum,
-    bereich: KiKontobereich,
-    vor_ki: bool,
+    beleg: Kostenbeleg<'_>,
 ) -> Result<Vergleich, &'static str> {
     if von >= bis {
         return Err("Zweiter Abschluss fehlt.");
@@ -176,14 +186,18 @@ fn vergleich(
     let wert = |tag| werte.iter().find(|w| w.tag == tag)?.gesamt;
     let start = wert(von).ok_or("Startwert fehlt.")?;
     let ende = wert(bis).ok_or("Letzter Xetra-Abschluss fehlt.")?;
-    let kosten = stand
-        .ki()
-        .kosten_im_bereich(zeilen, von, bis, Some(bereich))
-        .ok_or("KI-Kosten nicht vollständig belegt.")?;
+    let vor_ki = matches!(beleg, Kostenbeleg::PapierVorKi(_));
+    let kosten = match beleg {
+        Kostenbeleg::Echt(lokal) => lokal,
+        Kostenbeleg::Papier(zeilen) | Kostenbeleg::PapierVorKi(zeilen) => stand
+            .ki()
+            .kosten_im_bereich(zeilen, von, bis, Some(KiKontobereich::Papier))
+            .ok_or("KI-Kosten nicht vollständig belegt.")?,
+    };
     if kosten.kapitalwechsel {
         return Err("Kapital im Zeitraum geändert.");
     }
-    if vor_ki && bereich == KiKontobereich::Papier && kosten.offen_reserviert != Cent::NULL {
+    if vor_ki && kosten.offen_reserviert != Cent::NULL {
         // Reiner Kursvergleich. Keine Schätzung oder Buchung der offenen Kosten.
         let (geld, bp, etf) =
             super::ki_kosten::netto::vergleich(stand, [(von, start), (bis, ende)], Cent::NULL)?;
@@ -305,7 +319,6 @@ fn stichtag(tag: Datum, jetzt: Zeitpunkt) -> Option<Datum> {
     }
 }
 
-#[derive(Clone)]
 pub(crate) struct Messung {
     papier_rendite: Option<(i64, Option<Datum>)>,
     wert: Result<(Cent, i64), &'static str>,
@@ -439,11 +452,6 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Option<Messung> {
         let erster = Datum::neu(heute.jahr(), heute.monat(), 1)?;
         kosten.gebuehren = monatsgebuehren(s, erster, heute);
         kosten.beschluesse = Some(beschluesse(s, erster, heute));
-        let bereich = if echt {
-            KiKontobereich::Echt
-        } else {
-            KiKontobereich::Papier
-        };
         let liste = depot_kern::liste::beobachtungsliste().ok()?;
         let punkte = depotverlauf(s, &liste);
         let ende = stichtag(heute, jetzt)?;
@@ -452,7 +460,8 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Option<Messung> {
         // Echt-Abschlüsse können erst mit einem deckungsgleichen Kostenbeleg
         // verglichen werden. Keine Papierkosten, kein geschätzter Nullwert.
         let rechne = |von, ende| {
-            if echt {
+            let beleg = if echt {
+                let bereich = KiKontobereich::Echt;
                 #[cfg(test)]
                 spaet::haken(d);
                 let gemeinsam = journal_mit_sperre(d, false, &belegt, |k, z| {
@@ -469,8 +478,11 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Option<Messung> {
                 {
                     return Err("Echtgeld-Kosten noch nicht abgeglichen.");
                 }
-            }
-            vergleich(s, zeilen, &punkte, von, ende, bereich, false)
+                Kostenbeleg::Echt(lokal)
+            } else {
+                Kostenbeleg::Papier(zeilen)
+            };
+            vergleich(s, &punkte, von, ende, beleg)
         };
         let tage = punkte.iter().map(|p| p.tag);
         let monatsgrund = monatsvergleich(&mut kosten, heute, seit, ende, tage.clone(), rechne);
@@ -479,7 +491,7 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Option<Messung> {
             .and_then(|von| {
                 let netto = seit_start(von, ende, tage, rechne);
                 papieranzeige(netto, echt, || {
-                    vergleich(s, zeilen, &punkte, von, ende, bereich, true)
+                    vergleich(s, &punkte, von, ende, Kostenbeleg::PapierVorKi(zeilen))
                 })
             });
         if !echt && gesamt.is_err() && !s.toepfe().is_empty() {
@@ -850,7 +862,7 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
     )
 }
 
-pub(crate) fn messung(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
+pub(crate) fn messung(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Arc<Messung> {
     crate::anzeige::lesbarer_baustein(
         d,
         jetzt,
@@ -865,12 +877,14 @@ pub(crate) fn messung(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
             |s| &mut s.papier.instrumente
         },
         true,
-        || werte(d, jetzt, echt),
+        || werte(d, jetzt, echt).map(Arc::new),
     )
-    .unwrap_or_else(|| Messung {
-        // Das Ende einer Lesesperre ändert keine Nutzdaten und damit keine Teilversion.
-        details: "<!--INSTRUMENT-NACHLESEN-->".into(),
-        ..Messung::offen("Vergleichsdaten werden geprüft.")
+    .unwrap_or_else(|| {
+        Arc::new(Messung {
+            // Das Ende einer Lesesperre ändert keine Nutzdaten und damit keine Teilversion.
+            details: "<!--INSTRUMENT-NACHLESEN-->".into(),
+            ..Messung::offen("Vergleichsdaten werden geprüft.")
+        })
     })
 }
 
@@ -905,12 +919,62 @@ mod tests {
         let frei = html(&d, jetzt, "profil=papier");
         assert_eq!(crate::anzeige::lesen(&d, jetzt).version_fuer(teil), version);
         assert!(frei.contains("zaehlwerk") && !frei.contains("<!--INSTRUMENT-NACHLESEN-->"));
-        let leer = html(&d, jetzt, "profil=echt");
+        let vorher = messung(&d, jetzt, false);
+        assert!(Arc::ptr_eq(&vorher, &messung(&d, jetzt, false)));
+        let spaeter = Zeitpunkt::lies("2026-12-21T11:21:00Z").ok_or("Zeit")?;
+        assert!(!Arc::ptr_eq(&vorher, &messung(&d, spaeter, false)));
+        let leer = html(&d, spaeter, "profil=echt");
         assert!(!leer.contains("zaehlwerk") && !leer.contains("<!--INSTRUMENT-NACHLESEN-->"));
         let sperre = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
         assert!(journal(&d, false, |_, _| ()).is_some());
         drop(sperre);
         drop(d);
+        std::fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn kostenbeleg_des_echtvergleichs_bleibt_massgeblich() -> Result<(), String> {
+        use depot_journal::{Journal, KiKostenfenster, KursBeleg};
+        use depot_kern::{Herkunft, Isin, Kurs, Topf, TopfId, messlatte::ibkr::LANGFRIST};
+
+        let wurzel = std::env::temp_dir().join(crate::neues_token());
+        std::fs::create_dir(&wurzel).map_err(|e| e.to_string())?;
+        let pfad = wurzel.join("journal.txt");
+        let fehler = |e| format!("{e:?}");
+        Journal::einrichten(&pfad).map_err(fehler)?;
+        let mut j = Journal::oeffnen(&pfad).map_err(fehler)?;
+        let start = Cent(100_000);
+        let topf = Topf::neu(TopfId::A, start).map_err(|e| format!("{e:?}"))?;
+        j.setze_topf(&topf).map_err(fehler)?;
+        let von = Datum::neu(2026, 12, 21).ok_or("Start")?;
+        let bis = von.plus_tage(1).ok_or("Ende")?;
+        for tag in [von, bis] {
+            let schluss = Boerse::Xetra.schluss(tag).ok_or("Schluss")?;
+            let isin = Isin::neu(LANGFRIST.etf_isin).map_err(|e| format!("{e:?}"))?;
+            let kurs = Kurs::neu(Cent(12_000), "EUR", tag, schluss, Herkunft::Quelle)
+                .map_err(|e| format!("{e:?}"))?;
+            let beleg = KursBeleg::neu("alphavantage", schluss, b"Probe", isin, kurs)?;
+            j.belege_kurs(&beleg).map_err(fehler)?;
+            j.schliesse_ab(tag, start, &"a".repeat(64))
+                .map_err(fehler)?;
+        }
+        let liste = depot_kern::liste::beobachtungsliste().map_err(|e| format!("{e:?}"))?;
+        let punkte = depotverlauf(j.stand(), &liste);
+        let probe = |kapitalwechsel, offen_reserviert| {
+            let beleg = Kostenbeleg::Echt(KiKostenfenster {
+                kapitalwechsel,
+                abgerechnet: Cent(35),
+                offen_reserviert,
+            });
+            vergleich(j.stand(), &punkte, von, bis, beleg)
+        };
+        assert_eq!(probe(false, Cent::NULL)?.geld, Cent(-35));
+        assert_eq!(probe(false, Cent(1)).err(), Some(KI_OFFEN));
+        assert_eq!(
+            probe(true, Cent(1)).err(),
+            Some("Kapital im Zeitraum geändert.")
+        );
+        drop(j);
         std::fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
     }
 
