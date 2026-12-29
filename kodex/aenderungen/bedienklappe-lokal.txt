@@ -2,4 +2,5 @@ klasse: Funktion
 zweck: Mehr und Lesefächer lesen nur neu sichtbare Anzeigen nach. Der Ereigniskanal und der Beleg zum Not-Halt bleiben beim Öffnen erhalten.
 pfade:
 crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/tests/dienst/live.rs
 crates/depot_dienst/tests/update.rs
