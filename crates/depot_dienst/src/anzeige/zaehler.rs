@@ -188,7 +188,11 @@ impl Zaehler {
         self.lesen.zeile(&mut text);
         for typ in ALLE {
             if let Some(zeit) = self.laufzeiten.get(typ as usize) {
-                let _ = write!(text, "{typ:?}\t");
+                if matches!(typ, Baustein::Uebersicht) {
+                    text.push_str("Übersicht\t");
+                } else {
+                    let _ = write!(text, "{typ:?}\t");
+                }
                 zeit.zeile(&mut text);
             }
         }
@@ -256,7 +260,7 @@ mod tests {
             assert!(text.contains("lesen()\t6\t"));
             assert!(text.contains("Bausteinberechnungen insgesamt 3\n"));
             assert!(text.contains("Front\t2\t"));
-            assert!(text.contains("Uebersicht\t1\t"));
+            assert!(text.contains("Übersicht\t1\t"));
             assert!(text.contains("Erstaufbau 1\nVerwerfungen nach Erstaufbau 1\n"));
             assert!(text.contains("Minute 1\n"));
             assert!(text.contains("Papierquelle 0\nEchtquelle 0\n"));
