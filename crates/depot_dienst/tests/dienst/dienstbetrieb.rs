@@ -1702,6 +1702,7 @@ fn heute_exportieren_liefert_zip_ohne_schreibzugriff() -> Result<(), String> {
         "01_ueberblick.md",
         "03_journal.md",
         "ausfuehrungen.csv",
+        "anzeige-zaehler.txt",
         "MANIFEST.txt",
     ] {
         assert!(antwort.contains(datei));

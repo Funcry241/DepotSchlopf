@@ -15,6 +15,7 @@ pub(super) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> Arc<Lage> {
     crate::anzeige::baustein(
         d,
         jetzt,
+        crate::anzeige::Baustein::Lage,
         |s| &mut s.lage,
         true,
         || {

@@ -1125,6 +1125,7 @@ pub(crate) fn exportieren(
         Ok(schutz) => schutz,
         Err(grund) => return seiten::fehler(409, grund),
     };
+    let anzeige = crate::anzeige::zaehlertext(d);
     let mut luecken = String::new();
     let ablauf = ablauf::Ablauf::laden(d, zeitraum, jetzt, &mut luecken);
     let fehler = fehler::Belege::laden(&daten, &ablauf, zeitraum, &mut luecken);
@@ -1183,6 +1184,7 @@ pub(crate) fn exportieren(
         ("05_betrieb_und_fehler.md", betriebsbericht),
         ("06_konfiguration.md", konfiguration),
         ("07_version.md", programmstand(d.version.as_deref())),
+        ("anzeige-zaehler.txt", anzeige),
         ("ausfuehrungen.csv", ausfuehrungen),
         ("ibkr_papierbelege.csv", ibkr_belege),
         ("neuro2026_eingaben.jsonl", neuroeingaben),
@@ -1205,6 +1207,7 @@ fn liesmich_text(zeitraum: Zeitraum, kurz: &str, luecken: &str) -> String {
         "# DepotSchlopf · Analyse-Export {datum}\n\n## Aktueller Depotstand\n{kurz}\n\
          ## Datenbasis\nBereich Papiergeld. Das interne Papierdepot und das IBKR-Papierkonto haben getrennte Journale. Zeiten ohne Zeitzonenangabe stehen in Frankfurter Ortszeit. \
          Der IBKR-Belegindex nennt die Eröffnung und datierbare Einträge im Zeitraum. Depotstand und Konfiguration beziehen sich auf den Exportzeitpunkt.\n\
+         `anzeige-zaehler.txt` zählt die Anzeigen aller Bereiche seit Dienststart, unabhängig vom gewählten Zeitraum.\n\
          Rohdaten, Laufprotokolle und vollständige Prompts sind nie enthalten.\n\
          Alpha-Vantage- und Tiingo-Schlüssel ohne festes Präfix erkennt der Export am hinterlegten Wert.\n\
          ## Marktreaktionen nach Ereignissen\n\
@@ -1300,6 +1303,22 @@ mod tests {
         assert!(text.contains("#### KI-Kosten je abgeschlossener Beratung"));
         assert!(text.contains("| Dachs · Erstmeinung | Gemeinsamer Stand | 1 | 0 | 0 | 0 | 0 |"));
         Ok(())
+    }
+
+    #[test]
+    fn export_haelt_messwerte_als_getrennte_spalten_lesbar() {
+        let schutz = Schutz::default();
+        let schutz = schutz::Exportschutz::neu(&schutz, None);
+        let mut speicher = crate::anzeige::Speicher::default();
+        for _ in 0..108 {
+            speicher.zaehler.berechnet(
+                crate::anzeige::Baustein::Front,
+                std::time::Duration::from_millis(1),
+            );
+        }
+        // Mit Leerzeichen würden die drei Zahlen zusammen wie eine Kartennummer aussehen.
+        let (text, _) = schutz.text(&speicher.zaehler.text(), false);
+        assert!(text.contains("Front\t108\t108000\t1000\n"));
     }
 
     #[test]

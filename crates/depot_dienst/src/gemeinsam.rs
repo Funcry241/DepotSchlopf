@@ -147,6 +147,7 @@ fn uebersicht(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
     let inhalt = anzeige::baustein(
         d,
         jetzt,
+        crate::anzeige::Baustein::Uebersicht,
         |s| &mut s.uebersicht,
         true,
         || inhalt(d, u, jetzt),

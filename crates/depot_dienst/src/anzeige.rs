@@ -6,6 +6,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::{MutexGuard, PoisonError};
+use std::time::Instant;
+
+mod zaehler;
+pub(crate) use zaehler::Baustein;
+use zaehler::{Quellen, Zaehler};
 
 pub(crate) const BUDGET_BELEGT: &str = "Das gemeinsame Journal ist gerade belegt. Budget und Schlüsselstatus werden beim nächsten Abruf geprüft.";
 
@@ -102,6 +107,7 @@ impl<B> Anzeigestand<B> {
 
 #[derive(Default)]
 pub(crate) struct Speicher {
+    pub(crate) zaehler: Zaehler,
     pub papier: Anzeigestand<Papier>,
     pub echt: Anzeigestand<Echt>,
     pub gemeinsam: Option<String>,
@@ -162,11 +168,10 @@ fn papierquelle(d: &Dienst, daten: &Path, jetzt: Zeitpunkt, h: &mut DefaultHashe
     }
 }
 
-pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
+fn quellen(d: &Dienst, jetzt: Zeitpunkt) -> Quellen {
     let daten = d.wurzel.join("daten");
     let mut p = DefaultHasher::new();
-    // Bei Tages- und Minutengrenzen werden Zeitplan und relative Texte neu geprüft.
-    jetzt.sekunden().div_euclid(60).hash(&mut p);
+    let mut auftrag_aktiv = false;
     {
         let z = d.sperre();
         (z.lage_veraltet, z.lage.is_some(), z.naechste_nr, z.neustart).hash(&mut p);
@@ -182,14 +187,8 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
             std::mem::discriminant(&d.update_freigabe(&z)).hash(&mut p);
         }
         for a in z.aktive_auftraege() {
-            (
-                a.nr,
-                a.protokoll.len(),
-                a.protokoll.last(),
-                &a.hinweis,
-                jetzt.sekunden(),
-            )
-                .hash(&mut p);
+            auftrag_aktiv = true;
+            (a.nr, a.protokoll.len(), a.protokoll.last(), &a.hinweis).hash(&mut p);
         }
         (
             z.verlauf.front().map(|a| a.nr),
@@ -210,33 +209,65 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .aktiv();
-    if neuro_aktiv
+    let nebenlauf = neuro_aktiv
         || lokal_aktiv
         || d.desktopdialog
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
-    {
-        jetzt.sekunden().hash(&mut p);
-    }
-    let mut e = p.clone();
+            .is_some();
+    nebenlauf.hash(&mut p);
+    let betrieb = p.finish();
+    let mut e = DefaultHasher::new();
     for name in ["not-halt", "not-halt-kontoverwechslung"] {
         std::fs::symlink_metadata(daten.join(name))
             .map(|m| (m.len(), m.modified().ok()))
             .map_err(|x| x.kind())
             .hash(&mut e);
     }
-    dateien(&daten.join("echt"), &[], &mut e);
-    depot_journal::freigaben::abnahme::anzeigequelle(&daten, jetzt).hash(&mut e);
-    papierquelle(d, &daten, jetzt, &mut p);
+    let halt = e.finish();
+    let mut echt = DefaultHasher::new();
+    dateien(&daten.join("echt"), &[], &mut echt);
+    let mut freigaben = DefaultHasher::new();
+    depot_journal::freigaben::abnahme::anzeigequelle(&daten, jetzt).hash(&mut freigaben);
+    let mut papier = DefaultHasher::new();
+    papierquelle(d, &daten, jetzt, &mut papier);
+    Quellen {
+        minute: jetzt.sekunden().div_euclid(60),
+        sekunde: (auftrag_aktiv || nebenlauf).then_some(jetzt.sekunden()),
+        betrieb,
+        halt,
+        echt: echt.finish(),
+        freigaben: freigaben.finish(),
+        papier: papier.finish(),
+    }
+}
+
+pub(super) fn zaehlertext(d: &Dienst) -> String {
+    // Der Export selbst löst weder eine Quellenprüfung noch ein Verwerfen aus.
+    let zaehler = d
+        .anzeige
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .zaehler;
+    zaehler.text()
+}
+
+pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
+    let start = Instant::now();
+    let quellen = quellen(d, jetzt);
+    let (p, e) = quellen.schluessel();
     let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
-    let papier = s.papier.erneuern(p.finish());
-    let echt = s.echt.erneuern(e.finish());
+    let in_arbeit = s.papier.quelle.is_none() && s.papier.version != 0;
+    let papier = s.papier.erneuern(p);
+    let echt = s.echt.erneuern(e);
     // Auch nach Freigabe einer .lock-Datei ohne Nutzdatenänderung erneut prüfen.
     let nachlesen = s.aufgaben.as_ref().is_some_and(|a| a.unvollstaendig())
         && s.aufgaben_versuch != Some(jetzt.sekunden().div_euclid(5));
     let abgelaufen = s.echtstand.as_ref().is_some_and(|a| a.veraltet(jetzt));
+    s.zaehler
+        .lesung(quellen, nachlesen, abgelaufen, in_arbeit, start);
     if papier || echt || abgelaufen || nachlesen {
+        s.zaehler.verworfen();
         s.aufgaben_versuch = Some(jetzt.sekunden().div_euclid(5));
         if !echt {
             s.echt.version = s.echt.version.saturating_add(1);
@@ -259,17 +290,19 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
 pub(super) fn baustein<T: Clone>(
     d: &Dienst,
     jetzt: Zeitpunkt,
+    typ: Baustein,
     feld: fn(&mut Speicher) -> &mut Option<T>,
     verwenden: bool,
     berechnen: impl Fn() -> T,
 ) -> Option<T> {
-    lesbarer_baustein(d, jetzt, feld, verwenden, || Some(berechnen()))
+    lesbarer_baustein(d, jetzt, typ, feld, verwenden, || Some(berechnen()))
 }
 
 /// Eine vorübergehende Lesesperre darf keinen leeren Stand im Speicher hinterlassen.
 pub(super) fn lesbarer_baustein<T: Clone>(
     d: &Dienst,
     jetzt: Zeitpunkt,
+    typ: Baustein,
     feld: fn(&mut Speicher) -> &mut Option<T>,
     verwenden: bool,
     berechnen: impl Fn() -> Option<T>,
@@ -282,8 +315,19 @@ pub(super) fn lesbarer_baustein<T: Clone>(
             }
             s.betrieb
         };
-        let ergebnis = berechnen()?;
+        let start = Instant::now();
+        let ergebnis = berechnen();
+        let dauer = start.elapsed();
+        let Some(ergebnis) = ergebnis else {
+            d.anzeige
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .zaehler
+                .berechnet(typ, dauer);
+            return None;
+        };
         let mut s = lesen(d, jetzt);
+        s.zaehler.berechnet(typ, dauer);
         if s.betrieb == version {
             *feld(&mut s) = Some(ergebnis.clone());
             return Some(ergebnis);
