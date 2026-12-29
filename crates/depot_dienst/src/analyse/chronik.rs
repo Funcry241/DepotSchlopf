@@ -240,12 +240,11 @@ pub(crate) fn html(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, abfrage: &str) 
                 .map(|key| anker(key, echt, konto.as_deref().unwrap_or(""), z));
             streifen(s, z, echt, marke.as_deref(), bis.unwrap_or(z.len()))
         })
-        .unwrap_or_else(|| "OFFEN · Kein bestätigtes Journal verfügbar.".into())
     };
     let inhalt = if bis.is_some() {
         lesen()
     } else {
-        crate::anzeige::baustein(
+        crate::anzeige::lesbarer_baustein(
             d,
             jetzt,
             if echt {
@@ -261,8 +260,8 @@ pub(crate) fn html(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, abfrage: &str) 
             true,
             lesen,
         )
-        .unwrap_or_else(|| "Journal wird aktualisiert …".into())
-    };
+    }
+    .unwrap_or_else(|| "OFFEN · Kein bestätigtes Journal verfügbar.".into());
     let aufgaben = crate::aufgaben::fuer_chronik(d, u, jetzt, name);
     format!(
         r#"{}<div class="streifen"><b>{name} · Neueste zuerst</b>{aufgaben}{inhalt}</div>"#,

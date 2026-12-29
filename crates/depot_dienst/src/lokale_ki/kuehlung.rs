@@ -9,14 +9,14 @@ use std::sync::{
 };
 use std::time::Duration;
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, Hash)]
 struct Werte {
     grad: u64,
     watt: Option<u64>,
     luefter: Option<u64>,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Hash)]
 struct Karte {
     name: &'static str,
     zuletzt: Werte,
@@ -97,6 +97,10 @@ pub(super) struct Anzeige {
     pub grund: Option<&'static str>,
 }
 impl Anzeige {
+    pub(super) fn stand(&self) -> impl std::hash::Hash + '_ {
+        (&self.karten, self.lade_ns, self.luecke, self.grund)
+    }
+
     pub(super) fn laufreserve(&self) -> Option<u64> {
         self.startbereit().ok()?;
         if self.grund.is_some() {

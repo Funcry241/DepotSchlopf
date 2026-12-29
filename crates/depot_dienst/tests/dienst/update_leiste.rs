@@ -667,7 +667,11 @@ fn sicherung_deaktiviert_start_bis_zur_wiederholung() -> Result<(), String> {
         drop(zustand);
         let anfang = get(&d, "/einrichtung", ende);
         assert!(anfang.contains("disabled aria-describedby=\"sicherung-wartezeit\""));
-        assert!(anfang.contains("Erneut sichern in 30 Sekunden."));
+        let frist = format!(
+            r#"data-zeit="{}" data-zeitart="rest">–</span>"#,
+            ende.sekunden().saturating_add(30)
+        );
+        assert!(anfang.contains(&frist));
         let sekunden = |delta| {
             some(
                 Zeitpunkt::aus_sekunden(ende.sekunden().saturating_add(delta)),
@@ -675,7 +679,8 @@ fn sicherung_deaktiviert_start_bis_zur_wiederholung() -> Result<(), String> {
             )
         };
         let vorher = get(&d, "/teil/sicherung", sekunden(29)?);
-        assert!(vorher.contains("Erneut sichern in 1 Sekunde."));
+        assert!(vorher.contains(&frist));
+        assert_eq!(get(&d, "/teil/sicherung", ende), vorher);
         let danach = get(&d, "/teil/sicherung", sekunden(30)?);
         assert!(
             danach.contains("class=\"primaer\" type=\"submit\" name=\"aktion\" value=\"starten\"")

@@ -339,16 +339,12 @@ fn mit_lampe(d: &Dienst, zustand: &str, lampe: &str) -> String {
 }
 
 fn kontaktzeit(zeit: Option<Zeitpunkt>, jetzt: Zeitpunkt) -> Option<String> {
-    let t = zeit?;
-    let sekunden = jetzt.sekunden_seit(t)?;
-    let alter = match sekunden {
-        0..=59 => "gerade eben".to_owned(),
-        60..=3599 => format!("vor {} min", sekunden.div_euclid(60)),
-        3600..=86399 => format!("vor {} h", sekunden.div_euclid(3600)),
-        86_400..=172_799 => "vor 1 Tag".to_owned(),
-        _ => format!("vor {} Tagen", sekunden.div_euclid(86400)),
-    };
-    Some(format!("{} · {alter}", depot_lage::zeit_text(t)))
+    let t = zeit.filter(|t| *t <= jetzt)?;
+    Some(format!(
+        r#"{0} · <span data-zeit="{1}" data-zeitart="alter">–</span>"#,
+        depot_lage::zeit_text(t),
+        t.sekunden()
+    ))
 }
 
 fn papierkontakt(
@@ -503,7 +499,12 @@ mod tests {
         let feld = |s| echtkontakt(vor(s), jetzt, false, true);
         assert!(feld(900).contains("glas gut"));
         assert!(feld(901).contains("glas blau") && feld(901).contains("Aktuell nicht geprüft"));
-        assert!(feld(10800).contains("vor 3 h"));
+        let kontakt = vor(10800).ok_or("Kontaktzeit")?;
+        assert!(feld(10800).contains(&format!(
+            r#"data-zeit="{}" data-zeitart="alter">–</span>"#,
+            kontakt.sekunden()
+        )));
+        assert!(!feld(-1).contains("data-zeitart"));
         assert!(!feld(-1).contains("Kontakt bestätigt"));
         assert!(echtkontakt(vor(2), jetzt, true, true).contains("Echt-Gateway anmelden"));
         assert!(echtkontakt(None, jetzt, false, false).contains("glas aus"));
@@ -519,7 +520,12 @@ mod tests {
             gatewayfehler: None,
         };
         let feld = |s, aufgabe| papierkontakt(Some(s), jetzt, aufgabe, true);
-        assert!(feld(stand, false).contains("gerade eben"));
+        let frisch = feld(stand, false);
+        assert!(frisch.contains("glas gut") && frisch.contains("Abruf erfolgreich"));
+        assert!(frisch.contains(&format!(
+            r#"data-zeit="{}" data-zeitart="alter">–</span>"#,
+            jetzt.sekunden()
+        )));
         assert!(!feld(stand, true).contains("glas gut"));
         stand.fehlgeschlagen = true;
         let fehler = feld(stand, false);

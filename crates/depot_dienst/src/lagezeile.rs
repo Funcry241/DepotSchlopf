@@ -9,6 +9,12 @@ pub(super) struct Lage {
     pub papier: Option<Kurz>,
     pub termin: Option<String>,
     vergleich: Option<(String, String)>,
+    termine: bool,
+}
+impl Lage {
+    pub(super) fn zeitabhaengig(&self) -> bool {
+        self.papier.is_some() || self.termin.is_some() || self.termine || self.vergleich.is_some()
+    }
 }
 
 pub(super) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> Arc<Lage> {
@@ -20,28 +26,35 @@ pub(super) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> Arc<Lage> {
         true,
         || {
             let papier = crate::depotseite::papier_kurz(d, jetzt);
-            let (termin, vergleich) = crate::analyse::instrumente::journal(d, false, |s, _| {
-                (
-                    naechster(s, jetzt),
-                    crate::papiervergleich::kurz(&d.wurzel.join("daten"), s, jetzt),
-                )
-            })
-            .unwrap_or_default();
+            let (termin, vergleich, termine) =
+                crate::analyse::instrumente::journal(d, false, |s, _| {
+                    let termine = s.aktuelle_termine();
+                    (
+                        naechster(&termine, jetzt),
+                        crate::papiervergleich::kurz(&d.wurzel.join("daten"), s, jetzt),
+                        !termine.is_empty() || !s.toepfe().is_empty(),
+                    )
+                })
+                .unwrap_or((None, None, true));
             Arc::new(Lage {
                 papier,
                 termin,
                 vergleich,
+                termine,
             })
         },
     )
     .unwrap_or_default()
 }
 
-fn naechster(s: &depot_journal::Stand, jetzt: Zeitpunkt) -> Option<String> {
+fn naechster(
+    termine: &std::collections::BTreeMap<&str, &depot_journal::TerminBeleg>,
+    jetzt: Zeitpunkt,
+) -> Option<String> {
     let heute = jetzt.frankfurt_tag()?;
-    let t = s
-        .aktuelle_termine()
-        .into_values()
+    let t = termine
+        .values()
+        .copied()
         .filter(|b| b.abruf() <= jetzt)
         .map(depot_journal::TerminBeleg::termin)
         .filter_map(|t| {

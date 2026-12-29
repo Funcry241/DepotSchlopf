@@ -1253,7 +1253,12 @@ fn mehr_unterscheidet_papierabruf_pruefung_und_anmeldung() -> Result<(), String>
     );
     let frisch = papier(donnerstag(11, 15)?)?;
     assert!(frisch.contains("Abruf erfolgreich") && frisch.contains("glas gut"));
-    assert!(frisch.contains("11:00") && frisch.contains("vor 15 min"));
+    assert!(frisch.contains("11:00"));
+    assert!(frisch.contains(&format!(
+        r#"data-zeit="{}" data-zeitart="alter">–</span>"#,
+        zeit.sekunden()
+    )));
+    assert_eq!(papier(zeit)?, frisch);
     assert!(frisch.contains("API-Client getrennt"));
     let spaeter = some(
         zeit.sekunden()
