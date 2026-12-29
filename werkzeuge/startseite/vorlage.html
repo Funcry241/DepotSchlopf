@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vorlage Startseite „Kreislauf“</title>
+<link rel="stylesheet" href="startseite.css">
+<style>
+/* Nur für diese Vorschau, nicht übernehmen */
+:root{--schrift:"Bahnschrift","DIN 1451 Mittelschrift","IBM Plex Sans","Segoe UI",sans-serif;--schmal:"Bahnschrift SemiCondensed","DIN 1451 Engschrift","Barlow Condensed","Arial Narrow",var(--schrift);--papier-linie:#efa4a0;--echt-linie:#96cddd}
+body{margin:0;background:#151817;padding:16px;font-family:var(--schrift)}
+.vorschau{max-width:1440px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.rahmen{height:88px;border:2px dashed #59625e;border-radius:10px;color:#c3c9c2;display:grid;place-items:center;font:600 15px var(--schrift)}
+.schalter{display:flex;flex-wrap:wrap;gap:6px;font:14px var(--schrift);color:#c3c9c2}
+.schalter button{min-height:36px;padding:0 12px;border-radius:6px;border:1px solid #59625e;background:#262b29;color:#efe6d3;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="vorschau">
+<div class="schalter" aria-label="Nur Vorschau">Vorschau, nur zum Ansehen:
+<button data-z="ruhe" data-s="beobachten">Ruhe</button><button data-z="auftrag" data-s="handeln">Auftrag läuft</button><button data-z="otter" data-s="abwaegen">Wartet auf dich</button><button data-z="stoerung" data-s="beobachten">Störung</button><button data-z="halt" data-s="">Halt</button><button data-b="papier">Papier</button><button data-b="echt">Echt</button></div>
+<div class="rahmen">Bestehender Rahmen mit Kopf und Not-Halt · unverändert</div>
+
+<!-- ===== Ab hier: Inhalt von „/“ (Kreislauf). Platzhalter {…} füllt der Dienst. ===== -->
+<div class="s2" id="kreislauf" data-bereich="papier" data-zustand="ruhe" data-schritt="beobachten" data-teil="/teil/kreislauf">
+ <nav class="s2-wahl" aria-label="Bereich">
+  <a class="papier" href="/?bereich=papier" aria-current="page">Papier</a><a class="echt" href="/?bereich=echt">Echt</a>
+ </nav>
+ <div class="s2-band" role="status">
+  <span class="s2-lampe" aria-hidden="true"></span><span class="s2-zname">Ruhe</span>
+  <span class="s2-satz">DepotSchlopf wartet auf den nächsten Zeitpunkt.</span>
+  <span class="s2-bereich">Papiergeld</span>
+ </div>
+ <div class="s2-raster">
+  <section class="s2-instrument" aria-label="Vorsprung zu EUNL nach Kosten">
+   <span class="s2-typenschild">Vorsprung-Messer · EUNL</span>
+   <div class="s2-uhr" style="--s2-winkel:7deg">
+    <svg class="s2-ringbild" viewBox="0 0 560 560" aria-hidden="true">
+<circle class="s2-mulde" cx="280" cy="280" r="206"/>
+<path class="s2-seg" data-s="beobachten" d="M156.9 90.5A226 226 0 0 1 403.1 90.5"/><path class="s2-seg" data-s="abwaegen" d="M422.2 104.4A226 226 0 0 1 498.3 338.5"/><path class="s2-seg" data-s="handeln" d="M491.0 361.0A226 226 0 0 1 291.8 505.7"/><path class="s2-seg" data-s="wirkung" d="M268.2 505.7A226 226 0 0 1 69.0 361.0"/><path class="s2-seg" data-s="lernen" d="M61.7 338.5A226 226 0 0 1 137.8 104.4"/>
+</svg>
+    <div class="s2-lunette" aria-hidden="true"></div>
+    <div class="s2-blatt" aria-hidden="true"></div>
+    <svg class="s2-skala" viewBox="0 0 560 560" role="img" aria-label="Vorsprung zu EUNL nach Kosten, Skala minus 10 bis plus 10 Prozentpunkte">
+<path class="s2-striche" d="M189.6 224.2L171.2 208.7M189.5 209.5L179.6 199.6M197.7 201.9L188.7 191.2M206.6 195.1L198.6 183.7M216.0 189.1L209.0 177.0M230.1 193.1L220.0 171.3M236.2 179.7L231.4 166.6M246.9 176.4L243.2 162.8M257.8 173.9L255.3 160.2M268.8 172.5L267.6 158.5M280.0 182.0L280.0 158.0M291.2 172.5L292.4 158.5M302.2 173.9L304.7 160.2M313.1 176.4L316.8 162.8M323.8 179.7L328.6 166.6M329.9 193.1L340.0 171.3M344.0 189.1L351.0 177.0M353.4 195.1L361.4 183.7M362.3 201.9L371.3 191.2M370.5 209.5L380.4 199.6M370.4 224.2L388.8 208.7"/>
+<g class="s2-zahlen"><text x="157.4" y="202.2">−10</text><text x="212.4" y="160.0">−5</text><text x="280.0" y="145.0">0</text><text x="347.6" y="160.0">+5</text><text x="402.6" y="202.2">+10</text></g>
+<line class="s2-nadel" x1="280" y1="300" x2="280" y2="152"/>
+<circle class="s2-lager" cx="280" cy="300" r="9"/>
+</svg>
+    <div class="s2-glas" aria-hidden="true"></div>
+    <div class="s2-ablesung">
+     <span class="s2-zaehlwerk" aria-label="plus 1,4 Prozentpunkte"><i>+</i><b>1</b><i>,</i><b>4</b><i>Pp.</i></span>
+     <span class="s2-messname">Vorsprung zu EUNL<span class="s2-kosten"> · nach Kosten</span></span>
+     <span class="s2-stand">Stand 29.12. · 23/125 Handelstage</span>
+    </div>
+    <a class="s2-schritt" data-s="beobachten" href="#" style="left:50.00%;top:9.64%">Beobachten</a><a class="s2-schritt" data-s="abwaegen" href="#" style="left:88.38%;top:37.53%">Abwägen</a><a class="s2-schritt" data-s="handeln" href="#" style="left:73.72%;top:82.65%">Handeln</a><a class="s2-schritt" data-s="wirkung" href="#" style="left:26.28%;top:82.65%">Wirkung</a><a class="s2-schritt" data-s="lernen" href="#" style="left:11.62%;top:37.53%">Lernen</a>
+   </div>
+  </section>
+  <div class="s2-rechts">
+   <section class="s2-platte s2-jetzt">
+    <h2 class="s2-titel">Jetzt · Beobachten</h2>
+    <p class="s2-einsatz">DepotSchlopf wartet auf den nächsten Zeitpunkt. Nächster Lauf 17:45.</p>
+    <div class="s2-figuren">
+     <span class="s2-figur"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="15" cy="20" r="6" fill="#3b3f3c"/><circle cx="49" cy="20" r="6" fill="#3b3f3c"/><ellipse cx="32" cy="36" rx="22" ry="20" fill="#d9dbd6"/><path d="M17 26Q22 22 27 30L27 48Q22 50 18 44Z" fill="#232725"/><path d="M47 26Q42 22 37 30L37 48Q42 50 46 44Z" fill="#232725"/><circle cx="23" cy="37" r="2.6" fill="#f4f2ea"/><circle cx="41" cy="37" r="2.6" fill="#f4f2ea"/><ellipse cx="32" cy="50" rx="4.5" ry="3.2" fill="#151816"/></svg><span class="s2-blase">Letzter Beitrag von Dachs, gekürzt</span></span>
+     <span class="s2-figur"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="16" cy="20" r="12" fill="#a59fb6"/><circle cx="48" cy="20" r="12" fill="#a59fb6"/><circle cx="16" cy="20" r="7" fill="#e7b4c3"/><circle cx="48" cy="20" r="7" fill="#e7b4c3"/><circle cx="32" cy="38" r="18" fill="#bcb6c9"/><circle cx="25" cy="36" r="2.4" fill="#1b1a20"/><circle cx="39" cy="36" r="2.4" fill="#1b1a20"/><circle cx="32" cy="45" r="2.6" fill="#e58aa3"/></svg><span class="s2-blase">Letzter Beitrag von Maus, gekürzt</span></span>
+    </div>
+   </section>
+   <section class="s2-platte s2-zeit" aria-label="Zeitlinie">
+    <h2 class="s2-titel">Zeitlinie · seit Start</h2>
+    <div class="s2-legende"><span>— Vorsprung zu EUNL</span><span>- - Bargeld</span><span>Rechts nur Termine, keine Prognose</span></div>
+    <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+     <line class="s2-null" x1="0" y1="50" x2="1000" y2="50"/>
+     <path class="s2-bar" d="M0 50.0 L21 51.3 L43 52.6 L64 53.9 L86 55.2 L107 56.5 L128 57.8 L150 59.1 L171 60.4 L192 61.7 L214 63.0 L235 64.3 L257 65.6 L278 66.9 L299 68.2 L321 69.5 L342 70.8 L363 72.1 L385 73.4 L406 74.7 L428 76.0 L449 77.3 L470 78.6 L492 79.9 L513 81.2 L534 82.5 L556 83.8 L577 85.1 L599 86.4 L620 87.7"/>
+     <path class="s2-linie" d="M0 50.0 L21 48.0 L43 49.0 L64 46.0 L86 44.0 L107 45.0 L128 42.0 L150 43.0 L171 40.0 L192 38.0 L214 39.0 L235 36.0 L257 34.0 L278 35.0 L299 32.0 L321 30.0 L342 31.0 L363 28.0 L385 30.0 L406 27.0 L428 26.0 L449 28.0 L470 25.0 L492 24.0 L513 26.0 L534 23.0 L556 22.0 L577 24.0 L599 22.4 L620 22.0"/>
+     <line class="s2-jetztlinie" x1="620" y1="0" x2="620" y2="100"/>
+     <line class="s2-plan" x1="760" y1="10" x2="760" y2="100"/>
+     <line class="s2-plan" x1="900" y1="10" x2="900" y2="100"/>
+    </svg>
+    <div class="s2-legende"><span>jetzt</span><span>Nächster Börsentermin: Beispiel</span><span>Nächster Lauf: 17:45</span></div>
+   </section>
+   <section class="s2-platte s2-fuerdich" aria-label="Für dich">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="32" fill="#3a2a20"/><circle cx="16" cy="22" r="5" fill="#6d4329"/><circle cx="48" cy="22" r="5" fill="#6d4329"/><ellipse cx="32" cy="36" rx="20" ry="19" fill="#8c5c3c"/><ellipse cx="32" cy="45" rx="12" ry="8.5" fill="#e0bf98"/><circle cx="25" cy="33" r="2.4" fill="#1a120d"/><circle cx="39" cy="33" r="2.4" fill="#1a120d"/><ellipse cx="32" cy="41" rx="3.6" ry="2.6" fill="#24170f"/></svg>
+    <div><h2 class="s2-titel">Für dich</h2><div class="s2-aufgabe">Keine Entscheidung offen.</div></div>
+    <!-- nur bei offenem Otter-Schritt: --><a class="s2-knopf" href="/aufgaben" hidden>Ansehen</a>
+   </section>
+   <p class="s2-rueckweg"><a href="/einrichtung#startseite">Klassische Startseite</a></p>
+  </div>
+ </div>
+</div>
+<!-- ===== Ende Inhalt ===== -->
+<p style="color:#c3c9c2;font-size:13px">Alle Zahlen in dieser Vorlage sind Beispiele.</p>
+</div>
+<script>
+// Nur Vorschau. In DepotSchlopf setzt der Dienst data-zustand, data-schritt und data-bereich.
+const s=document.getElementById('kreislauf');
+const namen={ruhe:'Ruhe',auftrag:'Auftrag läuft',otter:'Wartet auf dich',stoerung:'Störung',halt:'Halt'};
+document.querySelectorAll('.schalter button').forEach(b=>b.addEventListener('click',()=>{
+ if(b.dataset.z){s.dataset.zustand=b.dataset.z;s.dataset.schritt=b.dataset.s;s.querySelector('.s2-zname').textContent=namen[b.dataset.z];
+  s.querySelector('.s2-knopf').hidden=b.dataset.z!=='otter';}
+ if(b.dataset.b){s.dataset.bereich=b.dataset.b;s.querySelector('.s2-bereich').textContent=b.dataset.b==='echt'?'Echtgeld':'Papiergeld';
+  s.querySelectorAll('.s2-wahl a').forEach(a=>a.toggleAttribute('aria-current',a.classList.contains(b.dataset.b)));}
+}));
+</script>
+</body>
+</html>
