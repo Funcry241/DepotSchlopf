@@ -1,6 +1,6 @@
 //! Gemeinsame Anzeige pro Version. Der Rückblick enthält weder Formulare noch Freigaben.
 use super::{Aufgabenstand, Dienst, Zeitpunkt, faellige, sammeln};
-use crate::anzeige::{Speicher, lesen};
+use crate::anzeige::{Baustein, Speicher, lesen};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -105,8 +105,11 @@ pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<
             }
             s.betrieb
         };
+        let start = Instant::now();
         let neu = sammeln(d, u, jetzt);
+        let dauer = start.elapsed();
         let mut s = lesen(d, jetzt);
+        s.zaehler.berechnet(Baustein::Aufgaben, dauer);
         if s.betrieb == version {
             return uebernehmen(&mut s, neu, jetzt);
         }

@@ -637,14 +637,16 @@ pub(super) fn inhalt(
     jetzt: Zeitpunkt,
     mit_takt: bool,
 ) -> Result<String, Fehler> {
+    use crate::anzeige::Baustein;
+    type Feld = fn(&mut crate::anzeige::Speicher) -> &mut Option<String>;
     let daten = d.wurzel.join("daten");
-    let feld: fn(&mut crate::anzeige::Speicher) -> &mut Option<String> = match abfrage {
-        "profil=papier" => |s| &mut s.papier.panel,
-        "profil=echt" => |s| &mut s.echt.panel,
-        "profil=gemeinsam" => |s| &mut s.gemeinsam,
+    let (typ, feld): (_, Feld) = match abfrage {
+        "profil=papier" => (Baustein::PanelPapier, |s| &mut s.papier.panel),
+        "profil=echt" => (Baustein::PanelEcht, |s| &mut s.echt.panel),
+        "profil=gemeinsam" => (Baustein::PanelGemeinsam, |s| &mut s.gemeinsam),
         _ => return Err(Fehler::ProfilUnbekannt),
     };
-    let mut html = crate::anzeige::baustein(d, jetzt, feld, mit_takt, || {
+    let mut html = crate::anzeige::baustein(d, jetzt, typ, feld, mit_takt, || {
         let mut html = seiten::marke(&d.start);
         match abfrage {
             "profil=papier" => papier(&mut html, d, jetzt, &daten),

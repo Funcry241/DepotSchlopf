@@ -826,6 +826,11 @@ pub(crate) fn messung(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
         d,
         jetzt,
         if echt {
+            crate::anzeige::Baustein::InstrumenteEcht
+        } else {
+            crate::anzeige::Baustein::InstrumentePapier
+        },
+        if echt {
             |s| &mut s.echt.instrumente
         } else {
             |s| &mut s.papier.instrumente

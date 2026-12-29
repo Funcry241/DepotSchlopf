@@ -249,6 +249,11 @@ pub(crate) fn html(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, abfrage: &str) 
             d,
             jetzt,
             if echt {
+                crate::anzeige::Baustein::ChronikEcht
+            } else {
+                crate::anzeige::Baustein::ChronikPapier
+            },
+            if echt {
                 |s| &mut s.echt.chronik
             } else {
                 |s| &mut s.papier.chronik

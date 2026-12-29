@@ -572,6 +572,11 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
         d,
         jetzt,
         if echt {
+            crate::anzeige::Baustein::AuswertungEcht
+        } else {
+            crate::anzeige::Baustein::AuswertungPapier
+        },
+        if echt {
             |s| &mut s.echt.auswertung
         } else {
             |s| &mut s.papier.auswertung
