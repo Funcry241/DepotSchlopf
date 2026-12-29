@@ -186,6 +186,14 @@ fn auftraege_starten_die_programme_des_stands() -> Result<(), String> {
         programm(Art::IbkrKursprobe),
         s.programm("depot_sammler").into_os_string()
     );
+    assert_eq!(
+        programm(Art::IbkrHistorienprobe),
+        s.programm("depot_sammler").into_os_string()
+    );
+    assert_eq!(
+        args(Art::IbkrHistorienprobe),
+        ["ibkr", "papier", "historienprobe"]
+    );
     assert_eq!(args(Art::IbkrKursprobe), ["ibkr", "papier", "kursprobe"]);
     assert_eq!(
         programm(Art::Papier),

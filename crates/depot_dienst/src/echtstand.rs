@@ -121,6 +121,7 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> Arc<Stand> {
     anzeige::baustein(
         d,
         jetzt,
+        crate::anzeige::Baustein::Echtstand,
         |s| &mut s.echtstand,
         true,
         || {

@@ -333,6 +333,7 @@ pub fn starter(stand: &Stand) -> Starter {
             | Art::IbkrEchtKontoart
             | Art::IbkrEchtAbgleich
             | Art::IbkrKursprobe
+            | Art::IbkrHistorienprobe
             | Art::IbkrJournal
             | Art::IbkrAbgleich
             | Art::IbkrNeustartVorschau

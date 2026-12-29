@@ -317,7 +317,7 @@ fn betriebsart(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> &'static str {
 
 pub(super) fn werte(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
     let lampe = crate::aufgaben::lesen(d, u, jetzt).lampe(d, jetzt);
-    let zustand=crate::anzeige::baustein(d,jetzt,|s|&mut s.front,true,||{
+    let zustand=crate::anzeige::baustein(d,jetzt,crate::anzeige::Baustein::Front,|s|&mut s.front,true,||{
         let p=betriebsart(d,jetzt,false);
         let e=betriebsart(d,jetzt,true);
         format!(r#"<div class="betriebspaar"><a href="/papier/" data-zustand="{p}">Papiergeld <b>{p}</b></a><a href="/echt/" data-zustand="{e}">Echtgeld <b>{e}</b></a></div>"#)

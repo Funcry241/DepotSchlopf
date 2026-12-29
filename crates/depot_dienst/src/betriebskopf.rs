@@ -113,6 +113,7 @@ fn lauf(art: Art) -> &'static str {
         Art::IbkrEchtAbgleich => {
             "DepotSchlopf vergleicht Bargeld, Positionen und Ausführungen mit dem Echt-Gateway."
         }
+        Art::IbkrHistorienprobe => "DepotSchlopf prüft alte Xetra-Kurse am Papier-Gateway.",
         Art::IbkrKursprobe => "DepotSchlopf prüft den verzögerten Kursabruf am Papier-Gateway.",
         Art::IbkrJournal => "DepotSchlopf richtet das Journal für das IBKR-Papierkonto ein.",
         Art::IbkrAbgleich => "DepotSchlopf gleicht das Papierkonto mit IBKR ab.",

@@ -46,6 +46,7 @@ pub enum Art {
     IbkrEchthandel,
     IbkrEchtWiederanlauf,
     IbkrKursprobe,
+    IbkrHistorienprobe,
     IbkrJournal,
     IbkrAbgleich,
     IbkrNeustartVorschau,
@@ -71,7 +72,7 @@ pub enum Art {
     Update,
 }
 
-const ALLE_ARTEN: [Art; 27] = [
+const ALLE_ARTEN: [Art; 28] = [
     Art::Einrichten,
     Art::Kurse,
     Art::Kursdiagnose,
@@ -86,6 +87,7 @@ const ALLE_ARTEN: [Art; 27] = [
     Art::IbkrEchthandel,
     Art::IbkrEchtWiederanlauf,
     Art::IbkrKursprobe,
+    Art::IbkrHistorienprobe,
     Art::IbkrJournal,
     Art::IbkrAbgleich,
     Art::IbkrNeustartVorschau,
@@ -119,6 +121,7 @@ impl Art {
             Art::IbkrPapierproben => "IBKR-Papierproben automatisch prüfen",
             Art::IbkrEchtAbgleich => "Echtgeld abgleichen",
             Art::IbkrKursprobe => "IBKR-Kursprobe",
+            Art::IbkrHistorienprobe => "IBKR-Historienprobe",
             Art::IbkrJournal => "IBKR-Papierjournal einrichten",
             Art::IbkrAbgleich => "IBKR-Papierjournal abgleichen",
             Art::IbkrNeustartVorschau => "IBKR-Startbestand prüfen",
@@ -159,6 +162,7 @@ impl Art {
             Art::IbkrPapierproben => "ibkr_papierproben",
             Art::IbkrEchtAbgleich => "ibkr_echt_abgleich",
             Art::IbkrKursprobe => "ibkr_kursprobe",
+            Art::IbkrHistorienprobe => "ibkr_historienprobe",
             Art::IbkrJournal => "ibkr_journal",
             Art::IbkrAbgleich => "ibkr_abgleich",
             Art::IbkrNeustartVorschau => "ibkr_neustart_vorschau",
@@ -203,6 +207,7 @@ impl Art {
             Art::IbkrPapierproben => &["ibkr", "papier", "probe", "automatik"],
             Art::IbkrEchtAbgleich => &["ibkr", "echt", "abgleichen"],
             Art::IbkrKursprobe => &["ibkr", "papier", "kursprobe"],
+            Art::IbkrHistorienprobe => &["ibkr", "papier", "historienprobe"],
             Art::IbkrJournal => &["ibkr", "journal-einrichten"],
             Art::IbkrAbgleich => &["ibkr", "abgleichen"],
             Art::IbkrNeustartVorschau => &["ibkr", "neustart-vorschau"],
@@ -932,6 +937,7 @@ pub fn cargo_starter() -> Starter {
             | Art::IbkrEchtKontoart
             | Art::IbkrEchtAbgleich
             | Art::IbkrKursprobe
+            | Art::IbkrHistorienprobe
             | Art::IbkrJournal
             | Art::IbkrAbgleich
             | Art::IbkrNeustartVorschau
@@ -2580,13 +2586,22 @@ impl Dienst {
         mut kanal: Option<(String, std::process::ChildStdin)>,
         uhr: fn() -> Option<Zeitpunkt>,
     ) -> Option<Result<(), &'static str>> {
-        let kursprobe = self
+        let art = self
             .sperre()
             .laufend
             .as_ref()
-            .is_some_and(|a| a.nr == nr && a.art == Art::IbkrKursprobe);
+            .filter(|a| a.nr == nr)
+            .map(|a| a.art);
         let leser = BufReader::new(ausgabe);
-        if kursprobe {
+        if art == Some(Art::IbkrHistorienprobe) {
+            crate::protokoll::zeilen(leser, |t| {
+                if let Some(zeile) = crate::ibkr_papier::historie::meldung(&t) {
+                    self.protokolliere(nr, &zeile, uhr());
+                }
+            });
+            return None;
+        }
+        if art == Some(Art::IbkrKursprobe) {
             return crate::ibkr_papier::kursprobe_antwort(leser);
         }
         crate::protokoll::zeilen(leser, |t| {
