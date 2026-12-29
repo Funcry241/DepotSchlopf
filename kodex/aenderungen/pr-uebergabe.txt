@@ -1,0 +1,6 @@
+klasse: DokuOnly
+zweck: Änderungen seit einer Vorprüfung nach dem Einziehen der Basis lokal nachvollziehen und Konfliktauflösungen für die unabhängige Prüfung sichtbar machen.
+pfade:
+docs/entwicklung/pr_uebergabe.md
+docs/entwicklung/pr_uebergabe.py
+docs/entwicklung/test_pr_uebergabe.py
