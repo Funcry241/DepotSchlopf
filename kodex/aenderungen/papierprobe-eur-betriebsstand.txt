@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Vier feste Abbruchgründe der EUR-Gegenprüfung im Betriebsstand des Papierlaufs anzeigen und unbekannte Protokolltexte weiterhin ausblenden
+pfade:
+crates/depot_dienst/src/echtstand/betriebsstand.rs
