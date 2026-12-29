@@ -1,0 +1,206 @@
+namespace depot
+
+// Zwei synthetische Kaufaufträge im 1.000-Euro-Profil. Beide passen einzeln.
+// Mit beiden Höchstgebühren und dem Puffer fehlt zusammen genau ein Cent.
+@derive(Copy, Eq, Hash, Show)
+enum Kennung { A, B }
+
+fn wert(k: Kennung) -> u64 {
+    match k { .A => 48282, .B => 48283 }
+}
+
+fn gedeckt(frei: u64, volumen: u64) -> bool {
+    let reserve: u64 = 3000 + 218
+    frei >= reserve && volumen <= frei - reserve
+}
+
+// Belegt bedeutet, dass nur der laufende Versuch die Prüfung fortsetzen kann.
+// Nach einem Neustart bleibt davon nur die dauerhafte Absicht übrig.
+@derive(Copy, Eq, Hash, Show)
+enum Phase { Frei, Belegt, Offen, Unklar }
+
+@derive(Copy, Eq, Show)
+enum Aktion {
+    Beginne(Kennung), NotHalt, Uebergabe, EinCentFehlt, Neustart,
+    AntwortVerloren, LeereAbfrage, AblehnungBelegt, KaufBelegt
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum Verstoss { Keiner, Doppelt, Halt, Ungeklaert, Budget, Deckung }
+
+@derive(Copy, Eq, Hash, Show)
+struct Stand {
+    phase: Phase = .Frei,
+    nr: Kennung = .A,
+    belegt_a: bool = false,
+    belegt_b: bool = false,
+    halt: bool = false,
+    frei: u64 = 100000,
+    // Beobachtung für die Prüfung, keine Erlaubnis zum Senden.
+    gesendet_a: u64 = 0,
+    gesendet_b: u64 = 0,
+    fehler: Verstoss = .Keiner,
+}
+
+// Jeder absichtlich eingebaute Fehler muss den passenden Befund liefern.
+@derive(Copy, Eq, Show)
+enum Variante {
+    Normal, KennungWiederverwenden, HaltNurAmAnfang, LeereAntwortGenuegt,
+    NachNeustartFrei, AndereKennung, HaltLoeschen, OhnePuffer, AlteDeckung, OhneGebuehr
+}
+
+@derive(Copy)
+struct Versand { variante: Variante }
+
+fn schritt(v: Variante, s: Stand, a: Aktion) -> Option<Stand> {
+    let n = s
+    match a {
+        .Beginne(k) if !s.halt => {
+            let ersatz = v is .AndereKennung && s.phase is .Offen && s.nr != k
+            if !(s.phase is .Frei) && !ersatz { return .None }
+            let bekannt = if k is .A { s.belegt_a } else { s.belegt_b }
+            if bekannt && !(v is .KennungWiederverwenden) { return .None }
+            let passt = if v is .OhnePuffer {
+                wert(k) + 218 <= s.frei
+            } else {
+                gedeckt(s.frei, wert(k))
+            }
+            if !passt { return .None }
+            n.nr = k
+            n.phase = .Belegt
+            if k is .A { n.belegt_a = true } else { n.belegt_b = true }
+        },
+        .NotHalt => { n.halt = true },
+        .Uebergabe | .EinCentFehlt if s.phase is .Belegt => {
+            let aktuell = if a is .EinCentFehlt { wert(s.nr) + 218 + 3000 - 1 } else { s.frei }
+            let stopp = s.halt && !(v is .HaltNurAmAnfang)
+            if stopp || (!gedeckt(aktuell, wert(s.nr)) && !(v is .AlteDeckung)) {
+                // Belegt nicht gesendet. Die Kennung bleibt verbraucht.
+                n.phase = .Frei
+            } else {
+                n.phase = .Offen
+                if s.nr is .A {
+                    n.gesendet_a = s.gesendet_a + 1
+                } else {
+                    n.gesendet_b = s.gesendet_b + 1
+                }
+            }
+        },
+        .Neustart if !(s.phase is .Frei) => {
+            if s.phase is .Belegt { n.phase = .Offen }
+            if v is .NachNeustartFrei { n.phase = .Frei }
+        },
+        .LeereAbfrage if s.phase is .Offen | .Unklar => {
+            if v is .LeereAntwortGenuegt { n.phase = .Frei }
+        },
+        .AntwortVerloren if s.phase is .Offen => {
+            n.phase = .Unklar
+            n.halt = true
+        },
+        .AblehnungBelegt | .KaufBelegt if s.phase is .Offen | .Unklar => {
+            if v is .HaltLoeschen && s.phase is .Unklar { n.halt = false }
+            if a is .KaufBelegt {
+                let gebuehr: u64 = if v is .OhneGebuehr { 0 } else { 218 }
+                n.frei = s.frei - wert(s.nr) - gebuehr
+            }
+            n.phase = .Frei
+        },
+        _ => return .None,
+    }
+    if n == s { .None } else { .Some(n) }
+}
+
+// Prüfe am Übergang, damit selbst eine nur kurz verletzte Sperre auffällt.
+fn beurteile(s: Stand, a: Aktion, n: Stand) -> Verstoss {
+    let gesendet = n.gesendet_a != s.gesendet_a || n.gesendet_b != s.gesendet_b
+    if n.gesendet_a > 1 || n.gesendet_b > 1 { return .Doppelt }
+    if s.halt && (!n.halt || gesendet) { return .Halt }
+    if a is .AntwortVerloren && !n.halt { return .Halt }
+    if a is .Neustart && s.phase is .Belegt && !(n.phase is .Offen) { return .Ungeklaert }
+    if s.phase is .Offen | .Unklar {
+        if gesendet || n.nr != s.nr || n.phase is .Belegt { return .Ungeklaert }
+        if n.phase is .Frei && !(a is .AblehnungBelegt | .KaufBelegt) { return .Ungeklaert }
+    }
+    if (n.phase is .Belegt || gesendet) && wert(n.nr) + 218 + 3000 > s.frei { return .Budget }
+    let abgang: u64 = if a is .KaufBelegt { wert(s.nr) + 218 } else { 0 }
+    if n.frei + abgang != s.frei { return .Budget }
+    if gesendet && a is .EinCentFehlt { return .Deckung }
+    .Keiner
+}
+
+impl verify.Model<Stand, Aktion> for Versand {
+    fn init(_m: Self, mut out: Vec<Stand>) { out.push(Stand {}) }
+
+    fn actions(_m: Self, s: Stand, mut out: Vec<Aktion>) {
+        for a in [Aktion.Beginne(.A), .Beginne(.B), .NotHalt, .Uebergabe, .EinCentFehlt,
+                  .Neustart, .AntwortVerloren, .LeereAbfrage, .AblehnungBelegt, .KaufBelegt] {
+            // Nur eine übergebene Order kann eine echte Brokerantwort haben.
+            // Nach einem Absturz zuvor bleibt auch ein leerer Abruf ergebnislos.
+            if a is .AntwortVerloren | .AblehnungBelegt | .KaufBelegt {
+                let aufrufe = if s.nr is .A { s.gesendet_a } else { s.gesendet_b }
+                if aufrufe == 0 { continue }
+            }
+            out.push(a)
+        }
+    }
+
+    fn step(m: Self, s: Stand, a: Aktion) -> Option<Stand> {
+        let .Some(n) = schritt(m.variante, s, a) else { return .None }
+        .Some(Stand { fehler: beurteile(s, a, n), ..n })
+    }
+
+    fn check(_m: Self, s: Stand, mut fehler: Vec<verify.FailureId>) {
+        if !(s.fehler is .Keiner) {
+            fehler.push(verify.FailureId.invariant("Versand", .Custom("${s.fehler}")))
+        }
+    }
+}
+
+test "Alle erreichbaren Versandfolgen" {
+    let modell = verify.spec<Versand, Stand, Aktion>(Versand { variante: .Normal })
+    let graph = modell.explore(.{ name: "Versand" })
+    assert graph.is_exhausted()
+    // Eine verschwundene Aktion oder ein unerreichbarer Ablauf soll auffallen.
+    assert graph.states_len() == 80
+    assert graph.generated_edges() == 127
+}
+
+fn gegenprobe(v: Variante, erwartet: Verstoss) needs { std.test.Asserts } {
+    let modell = verify.spec<Versand, Stand, Aktion>(Versand { variante: v })
+    let lauf = modell.try_explore(.{ name: "Versand" })
+    verify.breaks("$v", lauf.verdict, op: .Some("Versand"),
+                  kind: .Some(.Custom("$erwartet"))).assert_caught()
+    assert lauf.verdict is .Violated { witness: .Trace { steps, .. }, .. } && steps.len() > 0
+}
+
+test "Jede gelockerte Regel faellt auf" {
+    gegenprobe(.KennungWiederverwenden, .Doppelt)
+    gegenprobe(.HaltNurAmAnfang, .Halt)
+    gegenprobe(.NachNeustartFrei, .Ungeklaert)
+    gegenprobe(.LeereAntwortGenuegt, .Ungeklaert)
+    gegenprobe(.AndereKennung, .Ungeklaert)
+    gegenprobe(.HaltLoeschen, .Halt)
+    gegenprobe(.OhnePuffer, .Budget)
+    gegenprobe(.AlteDeckung, .Deckung)
+    gegenprobe(.OhneGebuehr, .Budget)
+}
+
+test "Grenze mit Gebuehr und Puffer in Cent" {
+    assert gedeckt(100000, 96782)
+    assert !gedeckt(100000, 96783)
+    assert !gedeckt(99999, 96782)
+    assert !gedeckt(0, 96782)
+}
+
+test "Nach belegter Ablehnung kann B senden" {
+    let stand = Stand {}
+    for a in [Aktion.Beginne(.A), .Uebergabe, .AblehnungBelegt, .Beginne(.B), .Uebergabe] {
+        let .Some(n) = schritt(.Normal, stand, a) else {
+            std.test.fail_msg("Unerwartete Sperre bei $a")
+            return
+        }
+        stand = n
+    }
+    assert stand.gesendet_a == 1 && stand.gesendet_b == 1
+    assert stand.frei == 100000 && !stand.halt
+}

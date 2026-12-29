@@ -1,0 +1,5 @@
+klasse: TestOnly
+zweck: Versand und Kaufbudget in Blood unabhängig modellieren und mit vorhandenen synthetischen Rust-Tests gegenprüfen
+pfade:
+docs/entwicklung/blood/
+docs/kaltstart.md

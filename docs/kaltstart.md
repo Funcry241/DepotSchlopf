@@ -89,6 +89,12 @@ Lege den automatischen Abgleich auf eine Zeit nach Xetra-Schluss, etwa 18:00 Uhr
 
 Der Analyse-Export zeigt EUNL und den verzinsten €STR-Vergleich zwischen dem ersten und letzten belegten Depotabschluss im gewählten Zeitraum. EUNL nutzt die vorhandenen Journal-Kursbelege. Öffne für €STR **Einrichtung → €STR für den Analyse-Export**. Lade dort die EZB-Indexreihe als CSV herunter, wähle die Datei aus und klicke auf **€STR-CSV importieren**. DepotSchlopf prüft die Indexreihe, speichert sie lokal und zeigt den verfügbaren Zeitraum. Für den Vergleich braucht der Export an beiden Stichtagen einen Indexstand.
 
+## Optionale Versandprüfung mit Blood
+
+Das [Versandmodell](entwicklung/blood/README.md) prüft Doppelversand, Halt,
+offene Brokerantworten und das Kaufbudget. Ein Aufruf führt das Modell und
+neun Rust-Gegenproben aus. Der normale Build und das Gate brauchen kein Blood.
+
 ## Unabhängige Prüfung mit wenig Kontext
 
 Die optionale [Prüfhilfe](entwicklung/pruefpaket.py) läuft im Projektstamm mit Python 3.10+
