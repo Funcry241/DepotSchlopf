@@ -67,6 +67,7 @@ enum StandDerAufgabe {
 }
 
 #[derive(PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Aufgabenstand {
     liste: Vec<Aufgabe>,
     nur_schluessel: Option<Anbieterstand>,

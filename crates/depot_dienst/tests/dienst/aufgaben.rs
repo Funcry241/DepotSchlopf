@@ -1075,9 +1075,91 @@ fn echtfehler_trotz_gleicher_schluessel_erneut_pruefen() -> Result<(), String> {
     let alt = version(&d, &u, 0)?;
     assert_eq!(version(&d, &u, 5)?, alt);
     assert!(liste(5)?.contains(hinweis));
+    // Auch ein einzelner Teilabruf ohne vorherigen Takt muss den neuen Stand liefern.
+    assert!(!anzeigefeld(&d, &u, "/teil/echtstand", 10)?.contains("Nachweise nicht sicher lesbar"));
     assert_ne!(version(&d, &u, 10)?, alt);
     let neu = liste(10)?;
     assert!(!neu.contains(hinweis) && neu.contains("Alpha Vantage · Prüfe den Schlüsselstatus"));
-    assert!(!anzeigefeld(&d, &u, "/teil/echtstand", 10)?.contains("Nachweise nicht sicher lesbar"));
+    Ok(())
+}
+
+#[test]
+fn direkte_uebersicht_prueft_faelligen_hinweis_ohne_takt() -> Result<(), String> {
+    let hinweis = "Alpha Vantage · Prüfe den Schlüsselstatus";
+    for ziel in ["/teil/gemeinsam", "/"] {
+        let d = dienst(ordner()?, false);
+        let mut u = Schluesselprobe {
+            unbekannt: true,
+            ..Schluesselprobe::default()
+        };
+        assert!(anzeigefeld(&d, &u, ziel, 0)?.contains(hinweis), "{ziel}");
+        let vorher = u.lesungen.load(Ordering::SeqCst);
+        u.unbekannt = false;
+        assert!(anzeigefeld(&d, &u, ziel, 4)?.contains(hinweis), "{ziel}");
+        assert_eq!(u.lesungen.load(Ordering::SeqCst), vorher, "{ziel}");
+        let neu = anzeigefeld(&d, &u, ziel, 5)?;
+        assert!(
+            !neu.contains(hinweis) && neu.contains("papierkonto"),
+            "{ziel}"
+        );
+        assert_eq!(u.lesungen.load(Ordering::SeqCst), vorher + 1, "{ziel}");
+        assert!(!anzeigefeld(&d, &u, ziel, 5)?.contains(hinweis), "{ziel}");
+        assert_eq!(u.lesungen.load(Ordering::SeqCst), vorher + 1, "{ziel}");
+    }
+    Ok(())
+}
+
+#[test]
+fn direkter_echtabruf_prueft_fehler_auch_ohne_aufgabenbild() -> Result<(), String> {
+    use depot_journal::bereich::{Bereich, Echt};
+    let ort = ordner()?;
+    let konto =
+        Bereich::<Echt>::einrichten(&ort.join("daten"), "U61723").map_err(|e| e.to_string())?;
+    // Nur die Uhr ändert sich. Weder ein Takt noch die Aufgabenliste gehen voraus.
+    let zeit = donnerstag(11, 0)?.sekunden().checked_add(3).ok_or("Zeit")?;
+    konto
+        .belege_gatewayidentitaet(
+            4001,
+            &["U61723".into()],
+            Zeitpunkt::aus_sekunden(zeit).ok_or("Zeit")?,
+        )
+        .map_err(|e| e.to_string())?;
+    let d = dienst(ort, false);
+    let u = Schluesselprobe::default();
+    let echt = |t| anzeigefeld(&d, &u, "/teil/echtstand", t);
+    let fehler = "Nachweise nicht sicher lesbar";
+    assert!(echt(0)?.contains(fehler));
+    assert!(echt(4)?.contains(fehler));
+    let vorher = u.lesungen.load(Ordering::SeqCst);
+    assert!(!echt(5)?.contains(fehler));
+    assert!(!echt(5)?.contains(fehler));
+    assert_eq!(u.lesungen.load(Ordering::SeqCst), vorher + 1);
+    assert!(
+        !anzeigefeld(&d, &u, "/teil/aufgabenliste", 5)?
+            .contains("Echtgeld · Prüfe Kontostand, Uhrzeit und Nachweise")
+    );
+    Ok(())
+}
+
+#[test]
+fn uebersicht_liefert_lage_nach_freigabe_ohne_journalaenderung() -> Result<(), String> {
+    use depot_journal::Journal;
+    use depot_kern::{Cent, Topf, TopfId};
+    let ort = ordner()?;
+    let pfad = ort.join("daten/journal.txt");
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let topf = Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?;
+    let mut journal = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    journal.setze_topf(&topf).map_err(|e| format!("{e:?}"))?;
+    drop(journal);
+    let vorher = fs::read(&pfad).map_err(|e| e.to_string())?;
+    let sperre = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+    let d = dienst(ort, false);
+    let u = Schluesselprobe::default();
+    let uebersicht = |t| anzeigefeld(&d, &u, "/teil/gemeinsam", t);
+    assert!(!uebersicht(0)?.contains("papier-bargeld"));
+    drop(sperre);
+    assert!(uebersicht(5)?.contains("papier-bargeld"));
+    assert_eq!(vorher, fs::read(&pfad).map_err(|e| e.to_string())?);
     Ok(())
 }

@@ -297,6 +297,25 @@ pub(super) fn zaehlertext(d: &Dienst) -> String {
     zaehler.text()
 }
 
+fn hinweis_faellig(s: &Speicher, fenster: i64) -> bool {
+    // Ein direkter Echtabruf kann den Fehler vor dem ersten Aufgabenbild sehen.
+    (s.aufgaben.as_ref().is_some_and(|a| a.unvollstaendig())
+        || s.echtstand.as_ref().is_some_and(|e| e.status.fehler))
+        && s.aufgaben_versuch.is_none_or(|vorher| vorher < fenster)
+}
+
+// Beim Direktaufruf fehlt der vorherige Takt. Vor dem Zugriff auf eine
+// abhängige Anzeige nur bei fälliger Nachprobe erneut die Quellen lesen.
+pub(super) fn vor_abruf(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) {
+    let faellig = {
+        let s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
+        s.aufgaben_faellig || hinweis_faellig(&s, jetzt.sekunden().div_euclid(5))
+    };
+    if faellig {
+        crate::aufgaben::lesen(d, u, jetzt);
+    }
+}
+
 pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
     pruefung::lesen(d, jetzt, None)
 }
@@ -314,8 +333,7 @@ fn aktualisieren(
     let in_arbeit = std::mem::take(&mut s.papier_nachlesen);
     // Auch nach Freigabe einer .lock-Datei ohne Nutzdatenänderung erneut prüfen.
     let fenster = jetzt.sekunden().div_euclid(5);
-    let nachlesen = s.aufgaben.as_ref().is_some_and(|a| a.unvollstaendig())
-        && s.aufgaben_versuch.is_none_or(|vorher| vorher < fenster);
+    let nachlesen = hinweis_faellig(&s, fenster);
     let abgelaufen = s.echtstand.as_ref().is_some_and(|a| a.veraltet(jetzt));
     s.zaehler
         .lesung(quellen, nachlesen, abgelaufen, in_arbeit, start);
@@ -362,6 +380,9 @@ pub(super) fn lesbarer_baustein<T: Clone>(
     for _ in 0..2 {
         let version = {
             let mut s = lesen(d, jetzt);
+            if s.quellen_offen() {
+                return None;
+            }
             if verwenden && let Some(inhalt) = feld(&mut s) {
                 return Some(inhalt.clone());
             }
@@ -381,6 +402,9 @@ pub(super) fn lesbarer_baustein<T: Clone>(
         };
         let mut s = abschluss(d, jetzt, fertig);
         s.zaehler.berechnet(typ, dauer);
+        if s.quellen_offen() {
+            return None;
+        }
         if (s.version_fuer(typ), s.bedienung()) == version {
             *feld(&mut s) = Some(ergebnis.clone());
             return Some(ergebnis);

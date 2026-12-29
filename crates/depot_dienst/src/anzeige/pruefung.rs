@@ -1,5 +1,5 @@
 //! Ein geprüfter Stand für die angemeldeten Seiten. Außerhalb des Takts
-//! bleiben alle direkten Zugriffe frisch. Keine Sperre während der Quellprüfung.
+//! bleiben alle direkten Zugriffe frisch. Keine Anzeigesperre während der Quellprüfung.
 use super::{Dienst, Quellen, Speicher, Zeitpunkt, aktualisieren, quellen};
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
@@ -84,10 +84,61 @@ pub(super) struct Stand {
     nummer: u64,
     letzte: Option<Lauf>,
     sicherungsvermerk: Option<(u64, bool)>,
+    papier_belegt: Option<u64>,
+    echt_belegt: Option<u64>,
     aktiv: bool,
 }
 
+// Nur eine gescheiterte Ablesung vormerken. Ein warmer, geprüfter
+// Journalstand braucht auch bei einem laufenden Schreiber keine Nachprobe.
+pub(crate) fn journal_belegt(d: &Dienst, echt: bool) {
+    let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
+    let p = &mut s.pruefung;
+    if echt {
+        p.echt_belegt = Some(p.nummer);
+    } else {
+        p.papier_belegt = Some(p.nummer);
+    }
+}
+
+fn wieder_frei(d: &Dienst, name: &str) -> bool {
+    let pfad = d.wurzel.join(name);
+    match depot_journal::Journal::eingerichtet(&pfad) {
+        Ok(true) => std::fs::File::open(pfad).is_ok_and(|f| f.try_lock_shared().is_ok()),
+        _ => true, // Auch eine entfernte Datei verlangt eine neue Anzeige.
+    }
+}
+
 impl Speicher {
+    fn alle_quellen(&self) -> Option<Quellen> {
+        let (ki_budget, sicherung) = self.teile.zusatzquellen();
+        Some(Quellen {
+            ki_budget,
+            sicherung,
+            ..self.quellen?
+        })
+    }
+
+    pub(crate) fn quellen_offen(&self) -> bool {
+        self.quellen.is_none()
+    }
+
+    fn ungeklaert(&mut self, lauf: Lauf, start: Instant) {
+        // Kein Zwischenergebnis übernehmen. Auch bereits laufende Berechnungen
+        // müssen bei der Abschlussprüfung die neue Nummer sehen.
+        self.quellen = None;
+        self.aufgaben_faellig = false;
+        self.zaehler.ungeklaert(start);
+        self.alle_erneuern();
+        // Reguläre Taktpause, aber keine Wartezeit nach einer neuen Bedienung.
+        // Die Nummer bezeichnet nur diesen eigenen Versuch, keinen zwischenzeitlich
+        // gestarteten Leser. Offene Quellen sind für die Übernahme ohnehin gesperrt.
+        self.pruefung.letzte = Some(Lauf {
+            start: Instant::now(),
+            ..lauf
+        });
+    }
+
     pub(crate) fn bedienung(&self) -> u64 {
         self.pruefung.letzte.map_or(0, |p| p.post)
     }
@@ -121,7 +172,7 @@ fn grund(s: &Speicher, leser: Leser, lauf: Lauf, fertig: Option<Instant>) -> Opt
     } else {
         Grund::Ersatz
     };
-    let Some(alt) = alt else {
+    let Some(alt) = alt.filter(|_| !s.quellen_offen()) else {
         return Some(regulaer);
     };
     if !s.pruefung.aktiv || lauf.start.saturating_duration_since(alt.start) >= ABSTAND {
@@ -144,12 +195,14 @@ pub(super) fn lesen(
 
 fn mit_pruefer(
     d: &Dienst,
-    jetzt: Zeitpunkt,
-    fertig: Option<Instant>,
+    mut jetzt: Zeitpunkt,
+    mut fertig: Option<Instant>,
     pruefe: impl Fn(&Dienst, Zeitpunkt) -> Quellen,
 ) -> MutexGuard<'_, Speicher> {
     let start = Instant::now();
     let leser = LESER.get();
+    let mut wiederholt = false;
+    let mut takt = None;
     loop {
         let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
         let lauf = Lauf {
@@ -163,11 +216,30 @@ fn mit_pruefer(
             s.zaehler.uebernommen(start);
             return s;
         };
+        // Nur fällige Taktleser teilen die Arbeit. Nie mit gehaltener
+        // Anzeigesperre warten. Nach dem Warten auch POST und Frist neu prüfen.
+        if takt.is_none()
+            && fertig.is_none()
+            && (leser == Leser::Verteiler || (leser == Leser::Teil && s.pruefung.aktiv))
+        {
+            drop(s);
+            takt = Some(
+                d.anzeige_takt
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner),
+            );
+            continue;
+        }
+        let vorher = s.pruefung.letzte.map(|p| p.nummer);
         s.pruefung.nummer = lauf.nummer;
         let vermerk = s.pruefung.sicherungsvermerk;
+        let papier = s.pruefung.papier_belegt;
+        let echt = s.pruefung.echt_belegt;
         drop(s);
 
         let mut neu = pruefe(d, jetzt);
+        let papier_frei = papier.is_some() && wieder_frei(d, "daten/journal.txt");
+        let echt_frei = echt.is_some() && wieder_frei(d, "daten/echt/journal.txt");
         // Die Standdatei gehört zum Papierordner. Die externe Sperre kann
         // dagegen ohne Dateiänderung enden, etwa bei einem abgebrochenen Lauf.
         let vermerkt = match vermerk {
@@ -181,17 +253,52 @@ fn mit_pruefer(
             s.pruefung.aktiv = true;
         }
         let post = d.anzeige_post.load(Ordering::Acquire);
-        // Alte Ergebnisse dürfen weder nach einer Bedienung noch nach einer
-        // schnelleren parallelen Prüfung einen neuen Stand überschreiben.
-        if s.pruefung
-            .letzte
-            .is_some_and(|p| p.nummer > lauf.nummer && p.post == post)
+        // Dauer allein rechtfertigt eine Nachprüfung, aber keinen offenen Stand.
+        // POST und widersprüchliche Beobachtungen gelten auch im zweiten Lauf.
+        let mut unklar = post != lauf.post || (!wiederholt && lauf.start.elapsed() >= ABSTAND);
+        if let Some(p) = s.pruefung.letzte
+            && Some(p.nummer) != vorher
         {
-            s.zaehler.uebernommen(start);
-            return s;
+            // Die Startnummer sagt nicht, wann die Quelle tatsächlich gelesen wurde.
+            // Eine inzwischen beobachtete Änderung darf nicht verloren gehen.
+            let gleich = s.alle_quellen() == Some(neu);
+            if p.nummer > lauf.nummer
+                && p.post == post
+                && p.zeit >= jetzt
+                && p.start.elapsed() < ABSTAND
+                && fertig.is_none_or(|ende| p.start > ende)
+                && !s.echtstand.as_ref().is_some_and(|e| e.veraltet(jetzt))
+                && (gleich || (vorher.is_none() && !s.quellen_offen()))
+            {
+                s.zaehler.uebernommen(start);
+                return s;
+            }
+            if !gleich || p.nummer > lauf.nummer || p.zeit > jetzt {
+                jetzt = jetzt.max(p.zeit);
+                unklar = true;
+            }
         }
-        if post != lauf.post {
+        // Ein gemeinsamer zweiter Versuch für alle Konflikte, auch bei ständigem POST.
+        if unklar {
+            if wiederholt {
+                s.ungeklaert(lauf, start);
+                return s;
+            }
+            wiederholt = true;
+            fertig = Some(Instant::now());
             continue;
+        }
+        // Eine inzwischen neu gemeldete Sperre bleibt vorgemerkt.
+        let papier_frei = papier_frei && s.pruefung.papier_belegt == papier;
+        let echt_frei = echt_frei && s.pruefung.echt_belegt == echt;
+        if papier_frei {
+            s.pruefung.papier_belegt = None;
+        }
+        if echt_frei {
+            s.pruefung.echt_belegt = None;
+        }
+        if papier_frei || echt_frei {
+            s.journal_nachlesen(papier_frei, echt_frei);
         }
         s.pruefung.sicherungsvermerk = Some((neu.papier, vermerkt));
         s.pruefung.letzte = Some(lauf);
@@ -275,6 +382,263 @@ mod tests {
             kopf: vec![("X-Anzeigetakt".into(), "1".into())],
             rumpf: Vec::new(),
         }
+    }
+
+    #[test]
+    fn schon_veroeffentlichte_aenderung_bleibt_bei_ueberlappung_sichtbar() -> Result<(), String> {
+        pruefdienst(|d, jetzt| {
+            let alt = quellen(d, jetzt);
+            let neu = Quellen {
+                betrieb: !alt.betrieb,
+                ..alt
+            };
+            let (start, los) = std::sync::mpsc::channel();
+            let (hat_alt, gelesen) = std::sync::mpsc::channel();
+            let (fertig, weiter) = std::sync::mpsc::channel();
+            std::thread::scope(|gruppe| {
+                gruppe.spawn(move || {
+                    let erstmals = Cell::new(true);
+                    assert!(los.recv_timeout(Duration::from_secs(10)).is_ok());
+                    let s = mit_pruefer(d, jetzt, None, |_, _| {
+                        if erstmals.replace(false) {
+                            assert!(hat_alt.send(()).is_ok());
+                            assert!(weiter.recv_timeout(Duration::from_secs(10)).is_ok());
+                            alt
+                        } else {
+                            neu
+                        }
+                    });
+                    assert!(
+                        s.quellen.is_some_and(|q| q.betrieb == neu.betrieb),
+                        "alte Quelle hat neuen Stand verdrängt"
+                    );
+                });
+                let s = mit_pruefer(d, jetzt, None, |_, _| {
+                    assert!(start.send(()).is_ok());
+                    assert!(gelesen.recv_timeout(Duration::from_secs(10)).is_ok());
+                    neu
+                });
+                assert!(s.quellen.is_some_and(|q| q.betrieb == neu.betrieb));
+                drop(s);
+                assert!(fertig.send(()).is_ok());
+            });
+        })
+    }
+
+    #[test]
+    fn ueberholter_leser_nimmt_keinen_abgelaufenen_stand() -> Result<(), String> {
+        for zeitwechsel in [false, true] {
+            pruefdienst(|d, jetzt| {
+                let erstmals = Cell::new(true);
+                let vorher =
+                    Zeitpunkt::aus_sekunden(jetzt.sekunden().saturating_sub(1)).unwrap_or(jetzt);
+                let s = verteilen(|| {
+                    mit_pruefer(d, jetzt, None, |d, jetzt| {
+                        if erstmals.replace(false) {
+                            let mut parallel = im_takt(Leser::Direkt, || {
+                                lesen(d, if zeitwechsel { vorher } else { jetzt }, None)
+                            });
+                            if !zeitwechsel && let Some(lauf) = &mut parallel.pruefung.letzte {
+                                lauf.start = lauf.start.checked_sub(ABSTAND).unwrap_or(lauf.start);
+                            }
+                            parallel.front = Some("alt".into());
+                        }
+                        let mut neu = quellen(d, jetzt);
+                        neu.betrieb = !neu.betrieb;
+                        neu
+                    })
+                });
+                assert!(
+                    s.front.is_none(),
+                    "fremde Sekunde oder abgelaufene Halbsekunde übernommen"
+                );
+                assert_eq!(s.zaehler.pruefungen.gesamt, 3);
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sechs_leser_teilen_faellige_taktpruefung_auch_nach_post() -> Result<(), String> {
+        for post in [false, true] {
+            pruefdienst(|d, jetzt| {
+                let mut s = verteilen(|| lesen(d, jetzt, None));
+                if post {
+                    nach_post(d);
+                } else if let Some(lauf) = &mut s.pruefung.letzte {
+                    lauf.start = lauf.start.checked_sub(ABSTAND).unwrap_or(lauf.start);
+                }
+                drop(s);
+                let bereit = std::sync::Barrier::new(6);
+                std::thread::scope(|gruppe| {
+                    for _ in 0..6 {
+                        gruppe.spawn(|| {
+                            bereit.wait();
+                            let s = anfrage(&fragment(), || {
+                                mit_pruefer(d, jetzt, None, |d, zeit| {
+                                    std::thread::sleep(Duration::from_millis(20));
+                                    quellen(d, zeit)
+                                })
+                            });
+                            assert_eq!(s.bedienung(), u64::from(post));
+                        });
+                    }
+                });
+                let s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
+                assert_eq!(s.zaehler.pruefungen.gesamt, 2);
+                assert_eq!(s.zaehler.pruefungen.uebernommen, 5);
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sperrende_erneuert_einmal_nur_die_betroffenen_lesefaecher() -> Result<(), String> {
+        use Baustein::{AuswertungEcht, AuswertungPapier, ChronikEcht, ChronikPapier, Uebersicht};
+        for echt in [false, true] {
+            pruefdienst(|d, jetzt| {
+                let daten = d.wurzel.join("daten");
+                let pfad = if echt {
+                    assert!(depot_journal::bereich::Bereich::<depot_journal::bereich::Echt>::einrichten(&daten, "U12345").is_ok());
+                    daten.join("echt/journal.txt")
+                } else {
+                    daten.join("journal.txt")
+                };
+                assert!(depot_journal::Journal::einrichten(&pfad).is_ok());
+                let sperre = depot_journal::Journal::oeffnen(&pfad);
+                assert!(sperre.is_ok());
+                let (chronik, auswertung, andere) = if echt {
+                    (ChronikEcht, AuswertungEcht, ChronikPapier)
+                } else {
+                    (ChronikPapier, AuswertungPapier, ChronikEcht)
+                };
+                let teile = [Uebersicht, chronik, auswertung, andere];
+                let versionen = || {
+                    let s = lesen(d, jetzt, None);
+                    teile.map(|b| s.version_fuer(b))
+                };
+                let vorher = versionen();
+                let profil = if echt { "profil=echt" } else { "profil=papier" };
+                let abruf = || crate::analyse::auswertung::html(d, jetzt, profil);
+                assert!(abruf().contains("Kein bestätigtes Journal"));
+                assert_eq!(versionen(), vorher);
+                drop(sperre);
+                let [a, b, c, unveraendert] = vorher;
+                let neu = [
+                    a.saturating_add(1),
+                    b.saturating_add(1),
+                    c.saturating_add(1),
+                    unveraendert,
+                ];
+                assert_eq!(versionen(), neu);
+                assert!(!abruf().contains("Kein bestätigtes Journal"));
+                assert_eq!(versionen(), neu);
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn spaet_gelesene_quelle_bleibt_nach_ueberholung_und_langer_pruefung_sichtbar()
+    -> Result<(), String> {
+        for langsam in [false, true] {
+            pruefdienst(|d, jetzt| {
+                let mut s = verteilen(|| lesen(d, jetzt, None));
+                s.front = Some("alt".into());
+                drop(s);
+                let erstmals = Cell::new(true);
+                let s = mit_pruefer(d, jetzt, None, |d, jetzt| {
+                    if erstmals.replace(false) {
+                        if langsam {
+                            let vorher = quellen(d, jetzt);
+                            d.sperre().neustart = true;
+                            std::thread::sleep(ABSTAND);
+                            return vorher;
+                        }
+                        drop(lesen(d, jetzt, None));
+                        d.sperre().neustart = true;
+                    }
+                    quellen(d, jetzt)
+                });
+                assert!(s.front.is_none(), "Änderung nach später Lesung verloren");
+                assert_eq!(s.zaehler.pruefungen.gesamt, if langsam { 3 } else { 4 });
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn zurueckgenommener_zwischenstand_bleibt_nicht_im_speicher() -> Result<(), String> {
+        pruefdienst(|d, jetzt| {
+            let vorher = quellen(d, jetzt);
+            drop(lesen(d, jetzt, None));
+            let erstmals = Cell::new(true);
+            let s = mit_pruefer(d, jetzt, None, |d, jetzt| {
+                if erstmals.replace(false) {
+                    d.sperre().neustart = true;
+                    lesen(d, jetzt, None).front = Some("nur kurz".into());
+                    d.sperre().neustart = false;
+                }
+                quellen(d, jetzt)
+            });
+            assert!(s.front.is_none());
+            assert!(s.alle_quellen() == Some(vorher));
+            assert_eq!(s.zaehler.pruefungen.gesamt, 4);
+        })
+    }
+
+    #[test]
+    fn nach_zwei_widerspruechen_bleibt_der_stand_offen_bis_zur_neuen_pruefung() -> Result<(), String>
+    {
+        for post in [false, true] {
+            pruefdienst(|d, jetzt| {
+                let mut s = verteilen(|| lesen(d, jetzt, None));
+                s.front = Some("vorher".into());
+                let version = s.version_fuer(Baustein::Front);
+                drop(s);
+                let versuche = Cell::new(0);
+                let s = mit_pruefer(d, jetzt, None, |d, jetzt| {
+                    let n = versuche.get() + 1;
+                    versuche.set(n);
+                    assert!(n <= 2, "Quellprüfung wiederholt sich unbegrenzt");
+                    let mut neu = quellen(d, jetzt);
+                    if post {
+                        nach_post(d);
+                    } else {
+                        drop(lesen(d, jetzt, None));
+                        neu.betrieb = !neu.betrieb;
+                    }
+                    neu
+                });
+                assert_eq!(versuche.get(), 2);
+                assert!(s.quellen.is_none() && s.front.is_none());
+                assert!(s.version_fuer(Baustein::Front) > version);
+                drop(s);
+                let s = anfrage(&fragment(), || lesen(d, jetzt, None));
+                assert!(s.quellen.is_some() && s.front.is_none());
+                assert_eq!(s.bedienung(), if post { 2 } else { 0 });
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn langsame_gleiche_quellen_erneuern_nur_einmal() -> Result<(), String> {
+        pruefdienst(|d, jetzt| {
+            let vorher = lesen(d, jetzt, None).version_gesamt();
+            d.sperre().neustart = true;
+            let versuche = Cell::new(0);
+            let s = mit_pruefer(d, jetzt, None, |d, jetzt| {
+                versuche.set(versuche.get() + 1);
+                std::thread::sleep(ABSTAND);
+                quellen(d, jetzt)
+            });
+            assert_eq!(versuche.get(), 2);
+            assert!(!s.quellen_offen());
+            assert_eq!(s.version_gesamt(), vorher + 1);
+            drop(s);
+            assert_eq!(lesen(d, jetzt, None).version_gesamt(), vorher + 1);
+        })
     }
 
     #[test]

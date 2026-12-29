@@ -12,18 +12,41 @@ use depot_lage::{
 };
 use std::{collections::BTreeSet, fmt::Write as _, sync::PoisonError};
 
+#[derive(Default)]
+struct Lesesperren {
+    papier: std::cell::Cell<bool>,
+    echt: std::cell::Cell<bool>,
+}
+
+impl Lesesperren {
+    // Beim Vergleich werden zwei Lesecaches ineinander gehalten. Erst nach
+    // Rückgabe aus der äußeren Lesung die Anzeigesperre nehmen.
+    fn vormerken(&self, d: &Dienst) -> bool {
+        if self.papier.get() {
+            crate::anzeige::pruefung::journal_belegt(d, false);
+        }
+        if self.echt.get() {
+            crate::anzeige::pruefung::journal_belegt(d, true);
+        }
+        self.papier.get() || self.echt.get()
+    }
+}
+
 pub(crate) fn journal<T>(
     d: &Dienst,
     echt: bool,
     f: impl FnOnce(&Stand, &[(Art, String)]) -> T,
 ) -> Option<T> {
-    journal_mit_sperre(d, echt, &mut false, f)
+    let belegt = Lesesperren::default();
+    let wert = journal_mit_sperre(d, echt, &belegt, f);
+    belegt.vormerken(d);
+    wert
 }
 
 fn journal_mit_sperre<T>(
     d: &Dienst,
     echt: bool,
-    belegt: &mut bool,
+    belegt: &Lesesperren,
     f: impl FnOnce(&Stand, &[(Art, String)]) -> T,
 ) -> Option<T> {
     let daten = d.wurzel.join("daten");
@@ -39,7 +62,11 @@ fn journal_mit_sperre<T>(
     let (stand, zeilen) = match leser.lese_anzeige(&pfad, limit) {
         Ok(daten) => daten,
         Err(depot_journal::JournalFehler::Belegt) => {
-            *belegt = true;
+            if echt {
+                belegt.echt.set(true);
+            } else {
+                belegt.papier.set(true);
+            }
             return None;
         }
         Err(_) => return None,
@@ -371,7 +398,7 @@ fn monatsvergleich(
     }
 }
 
-fn anfangskosten(d: &Dienst, echt: bool, heute: Datum, belegt: &mut bool) -> Monat {
+fn anfangskosten(d: &Dienst, echt: bool, heute: Datum, belegt: &Lesesperren) -> Monat {
     if !echt {
         return Monat::default();
     }
@@ -398,12 +425,12 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Option<Messung> {
     if echt && matches!(Bereich::<Echt>::laden(&daten), Ok(None)) {
         return Some(Messung::offen("Noch kein Echtkonto zugeordnet"));
     }
-    let mut belegt = false;
+    let belegt = Lesesperren::default();
     let mut papier_rendite = None;
-    let mut kosten = anfangskosten(d, echt, heute, &mut belegt);
+    let mut kosten = anfangskosten(d, echt, heute, &belegt);
     let mut papier = String::new();
     let mut gelesen = false;
-    let wert = journal_mit_sperre(d, echt, &mut belegt, |s, zeilen| {
+    let wert = journal_mit_sperre(d, echt, &belegt, |s, zeilen| {
         gelesen = true;
         if !echt {
             kosten = monat(d, s, heute, false).unwrap_or_default();
@@ -426,7 +453,9 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Option<Messung> {
         // verglichen werden. Keine Papierkosten, kein geschätzter Nullwert.
         let rechne = |von, ende| {
             if echt {
-                let gemeinsam = journal(d, false, |k, z| {
+                #[cfg(test)]
+                spaet::haken(d);
+                let gemeinsam = journal_mit_sperre(d, false, &belegt, |k, z| {
                     k.ki().kosten_im_bereich(z, von, ende, Some(bereich))
                 })
                 .flatten()
@@ -471,7 +500,7 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Option<Messung> {
         Some("Monatsdaten fehlen."),
         None,
     ));
-    if belegt {
+    if belegt.vormerken(d) {
         return None;
     }
     let (gesamt, monatsgrund, letzter_stand) = wert;
@@ -844,6 +873,9 @@ pub(crate) fn messung(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
         ..Messung::offen("Vergleichsdaten werden geprüft.")
     })
 }
+
+#[cfg(test)]
+mod spaet;
 
 #[cfg(test)]
 mod tests {

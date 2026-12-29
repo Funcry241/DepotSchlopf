@@ -113,6 +113,11 @@ pub(crate) struct Zaehler {
 }
 
 impl Zaehler {
+    pub(super) fn ungeklaert(&mut self, start: Instant) {
+        self.seit.get_or_insert(start);
+        self.lesen.erfasse(start.elapsed());
+    }
+
     pub(super) fn uebernommen(&mut self, start: Instant) {
         self.lesen.erfasse(start.elapsed());
         self.pruefungen.uebernommen();

@@ -17,6 +17,10 @@ pub(super) struct Abgleich {
 }
 
 impl Abgleich {
+    pub(super) fn zusatzquellen(&self) -> (u64, bool) {
+        (self.budgetquelle.unwrap_or_default(), self.sicherung)
+    }
+
     pub(super) fn aktualisieren(&mut self, quelle: u64, sicherung: bool) {
         if self.sicherung != sicherung {
             self.sicherung = sicherung;
@@ -143,8 +147,8 @@ fn bestaetigbar(s: &Speicher, url: &str) -> bool {
 }
 
 fn lage_vollstaendig(s: &Speicher) -> bool {
-    s.lage.is_some()
-        && s.echtstand.is_some()
+    s.lage.as_ref().is_some_and(|l| !l.lesefehler)
+        && s.echtstand.as_ref().is_some_and(|e| !e.status.fehler)
         && s.aufgaben.as_ref().is_some_and(|a| !a.unvollstaendig())
 }
 
@@ -225,6 +229,9 @@ fn mit_leser(
     let mut ausstehend = Vec::new();
     let vorher = {
         let s = anzeige::lesen(d, jetzt);
+        if s.quellen_offen() {
+            return standwechsel();
+        }
         let versionen = Versionen::aus(&s);
         for (&url, &alt) in &felder {
             let gleich = s.teile.bestaetigt.get(url).is_some_and(|(version, hash)| {
@@ -265,6 +272,9 @@ fn mit_leser(
     // Inhaltsabdruck einer neuen Teilversion zuschreiben.
     if !neu_gelesen.is_empty() {
         let mut s = anzeige::abschluss(d, jetzt, std::time::Instant::now());
+        if s.quellen_offen() {
+            return standwechsel();
+        }
         let nachher = Versionen::aus(&s);
         if felder
             .keys()
@@ -314,6 +324,38 @@ mod tests {
         );
         let jetzt = Zeitpunkt::lies("2026-12-21T11:20:00Z").ok_or("Zeit")?;
         Ok((d, jetzt, wurzel))
+    }
+
+    #[test]
+    fn gesperrte_lage_ist_keine_bestaetigte_teilversion() -> Result<(), String> {
+        use depot_journal::Journal;
+        let (d, jetzt, wurzel) = testdienst()?;
+        let pfad = wurzel.join("daten/journal.txt");
+        Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        let sperre = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        let lage = "/teil/lage?seite=papier";
+        let echt = crate::echtstand::lesen(&d, jetzt);
+        assert!(!echt.status.fehler);
+        assert!(crate::lagezeile::lesen(&d, jetzt).lesefehler);
+        {
+            // Alle anderen Bedingungen sind erfüllt. Ausschlaggebend ist nur der Lesefehler.
+            let mut s = anzeige::lesen(&d, jetzt);
+            s.aufgaben = Some(std::sync::Arc::default());
+            s.uebersicht = Some(String::new());
+            assert!(!bestaetigbar(&s, lage));
+            assert!(!bestaetigbar(&s, "/teil/gemeinsam"));
+        }
+        drop(sperre);
+        assert!(!crate::lagezeile::lesen(&d, jetzt).lesefehler);
+        {
+            let mut s = anzeige::lesen(&d, jetzt);
+            assert!(s.uebersicht.is_none());
+            assert!(bestaetigbar(&s, lage));
+            s.uebersicht = Some(String::new());
+            assert!(bestaetigbar(&s, "/teil/gemeinsam"));
+        }
+        drop(d);
+        std::fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
     }
 
     #[test]

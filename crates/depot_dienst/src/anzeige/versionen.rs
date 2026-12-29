@@ -72,19 +72,39 @@ impl Speicher {
         }
     }
 
+    // Nur die abhängigen Anzeigen erneuern. Die Instrumente lesen bei
+    // fehlender Bestätigung auch ohne neue Nummer selbst nach.
+    pub(super) fn journal_nachlesen(&mut self, papier: bool, echt: bool) {
+        use Baustein as B;
+        self.verwerfe(B::Uebersicht);
+        if papier {
+            self.verwerfe(B::Lage);
+            self.verwerfe(B::ChronikPapier);
+            self.verwerfe(B::AuswertungPapier);
+        }
+        if echt {
+            self.verwerfe(B::ChronikEcht);
+            self.verwerfe(B::AuswertungEcht);
+        }
+    }
+
     pub(crate) fn uebersicht_erneuern(&mut self) {
         self.zaehle(Baustein::Aufgaben);
         self.verwerfe(Baustein::Uebersicht);
         self.wechsel();
     }
 
+    pub(super) fn alle_erneuern(&mut self) {
+        for teil in ALLE {
+            self.verwerfe(teil);
+        }
+        self.wechsel();
+    }
+
     pub(super) fn aktualisiere(&mut self, neu: Quellen, abgelaufen: bool, in_arbeit: bool) -> bool {
         use Baustein as B;
         let Some(alt) = self.quellen.replace(neu) else {
-            for teil in ALLE {
-                self.verwerfe(teil);
-            }
-            self.wechsel();
+            self.alle_erneuern();
             return true;
         };
         if alt == neu && !abgelaufen && !in_arbeit {
