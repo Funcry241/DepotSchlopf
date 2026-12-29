@@ -8,6 +8,19 @@ import sys
 from pathlib import Path
 
 
+TEILVARIABLEN = ("DEPOT_KODEX_TEIL", "DEPOT_KODEX_TEILBERICHT")
+
+
+def ohne_teilauftrag(env):
+    """Vollprüfungen wie die Update-Gegenprobe laufen nie als einzelner Teil."""
+    return {k: v for k, v in env.items() if k.upper() not in TEILVARIABLEN}
+
+
+def nur_teillauf(protokoll):
+    """Ein Teil meldet sich im Protokoll; dann ist der Lauf keine Vollprüfung."""
+    return "[Kodex] Teil " in protokoll or "· im ersten Teil" in protokoll
+
+
 def lies(text):
     zeilen = text.splitlines()
     if not zeilen or not zeilen[0].startswith("T\t"):

@@ -2,7 +2,7 @@
 import hashlib
 import unittest
 
-from kodex_teile import pruefe
+from kodex_teile import nur_teillauf, ohne_teilauftrag, pruefe
 
 
 def bericht(nummer, von, listen, auswahl):
@@ -44,6 +44,13 @@ class KodexTeileTest(unittest.TestCase):
             with self.subTest(teile=teile):
                 with self.assertRaises(ValueError):
                     pruefe(teile, von)
+
+    def test_vollpruefung_ohne_teilauftrag(self):
+        env = {"PATH": "x", "DEPOT_KODEX_TEIL": "1/4", "depot_kodex_teilbericht": "y"}
+        self.assertEqual(ohne_teilauftrag(env), {"PATH": "x"})
+        self.assertTrue(nur_teillauf("[Kodex] Teil 2/4: Teilbericht x geschrieben."))
+        self.assertTrue(nur_teillauf("[Kodex] cargo fmt --all --check · im ersten Teil"))
+        self.assertFalse(nur_teillauf("[Kodex] Gate offen.\n"))
 
 
 if __name__ == "__main__":

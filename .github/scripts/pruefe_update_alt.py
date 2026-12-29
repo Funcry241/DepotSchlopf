@@ -7,6 +7,8 @@ import socket
 import subprocess
 import tempfile
 
+from kodex_teile import nur_teillauf, ohne_teilauftrag
+
 ALT = "b40490952c6ad49db7cac18f56c27b97adcbcdb4"
 
 
@@ -60,7 +62,8 @@ def laufender_dienst():
 
 
 def pruefe(wurzel, arbeit, alt_bau, cache_treffer):
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    # Die Gegenprobe ist eine Vollprüfung und nimmt nie einen Testteil an.
+    env = {k: v for k, v in ohne_teilauftrag(os.environ).items() if not k.upper().startswith("GIT_")}
     env.update(GIT_CONFIG_GLOBAL="NUL" if os.name == "nt" else "/dev/null",
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")
     protokoll = arbeit / "gegenprobe.log"
@@ -92,7 +95,7 @@ def pruefe(wurzel, arbeit, alt_bau, cache_treffer):
     xdg = arbeit / "nutzer"
     (xdg / "git").mkdir(parents=True)
     (xdg / "git/config").write_text('[protocol "file"]\nallow = never\n', encoding="utf-8")
-    update_env = dict(os.environ, XDG_CONFIG_HOME=str(xdg))
+    update_env = dict(ohne_teilauftrag(os.environ), XDG_CONFIG_HOME=str(xdg))
     for k in list(update_env):
         if k.upper().startswith("GIT_"):
             del update_env[k]
@@ -111,6 +114,8 @@ def pruefe(wurzel, arbeit, alt_bau, cache_treffer):
                 entsperren(zweite)
                 raise RuntimeError("Bestehende Wächtersperre wurde verloren.")
     text = protokoll.read_text(encoding="utf-8", errors="replace")
+    if nur_teillauf(text):
+        raise RuntimeError("Der alte Updater hat nur einen Testteil statt des ganzen Gates geprüft.")
     if "[Kodex] Gate offen." not in text or "Tests laufen mit eigenen temporären Dateien" not in text:
         raise RuntimeError("Der alte Updater hat das neue isolierte Gate nicht vollständig durchlaufen.")
     if git(["rev-parse", "HEAD"], projekt, env) != neu:
