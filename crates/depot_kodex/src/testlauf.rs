@@ -15,6 +15,99 @@ use crate::testumgebung::Testumgebung;
 
 const TESTS: &[&str] = &["test", "--workspace", "--no-fail-fast"];
 
+/// Ein Teil der Testfälle für einen von mehreren parallelen Prüfrechnern.
+/// Jeder Teil listet alle Fälle selbst und führt genau seine Auswahl aus. Ein
+/// Sammeljob zählt anhand der Teilberichte nach, dass jeder Fall genau einmal lief.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Teil {
+    pub(super) nummer: usize,
+    pub(super) von: usize,
+}
+
+pub(super) const TEIL: &str = "DEPOT_KODEX_TEIL";
+const TEILBERICHT: &str = "DEPOT_KODEX_TEILBERICHT";
+
+impl Teil {
+    /// Ohne Variable läuft alles wie bisher in einem Durchgang.
+    pub(super) fn aus_umgebung() -> Result<Option<Self>, String> {
+        std::env::var(TEIL).ok().map(|t| Self::lies(&t)).transpose()
+    }
+
+    fn lies(text: &str) -> Result<Self, String> {
+        let fehler = || format!("{TEIL} muss die Form i/n mit 1 ≤ i ≤ n ≤ 16 haben: {text:?}");
+        let (nummer, von) = text.split_once('/').ok_or_else(fehler)?;
+        let nummer: usize = nummer.parse().map_err(|_| fehler())?;
+        let von: usize = von.parse().map_err(|_| fehler())?;
+        if nummer == 0 || nummer > von || von > 16 {
+            return Err(fehler());
+        }
+        Ok(Self { nummer, von })
+    }
+
+    pub(super) fn erster(self) -> bool {
+        self.nummer == 1
+    }
+
+    /// Fester Versatz je Programm, damit einzelne lange Fälle nicht alle im ersten Teil landen.
+    fn gehoert(self, programm: &str, index: usize) -> bool {
+        let abdruck = depot_kern::abdruck::sha256_hex(programm.as_bytes());
+        let versatz = abdruck
+            .get(..8)
+            .and_then(|h| usize::from_str_radix(h, 16).ok())
+            .unwrap_or(0);
+        // Teil::lies garantiert von ≥ 1, die Reste sind also kleiner als von.
+        let platz = index
+            .checked_rem(self.von)
+            .zip(versatz.checked_rem(self.von))
+            .and_then(|(a, b)| a.checked_add(b))
+            .and_then(|summe| summe.checked_rem(self.von));
+        platz.is_some() && platz == self.nummer.checked_sub(1)
+    }
+}
+
+/// Die vollständige Testliste eines Programms und die Auswahl dieses Teils.
+struct Teilliste {
+    alle: Vec<String>,
+    auswahl: Vec<String>,
+}
+
+fn teilliste(programm: &str, liste: &str, teil: Option<Teil>) -> Teilliste {
+    let mut alle: Vec<String> = liste
+        .lines()
+        .filter_map(|z| {
+            z.strip_suffix(": test")
+                .or_else(|| z.strip_suffix(": benchmark"))
+        })
+        .map(str::to_owned)
+        .collect();
+    alle.sort();
+    let auswahl = alle
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| teil.is_none_or(|t| t.gehoert(programm, *i)))
+        .map(|(_, n)| n.clone())
+        .collect();
+    Teilliste { alle, auswahl }
+}
+
+fn listenabdruck(alle: &[String]) -> String {
+    depot_kern::abdruck::sha256_hex(alle.join("\n").as_bytes())
+}
+
+/// Ein Block je Programm: Gesamtzahl, Abdruck der vollständigen Liste und die
+/// in diesem Teil ausgeführten Fälle.
+fn berichtsblock(programm: &str, liste: &Teilliste) -> String {
+    let mut text = format!(
+        "N\t{programm}\t{}\t{}\n",
+        liste.alle.len(),
+        listenabdruck(&liste.alle)
+    );
+    for fall in &liste.auswahl {
+        let _ = writeln!(text, "A\t{programm}\t{fall}");
+    }
+    text
+}
+
 struct Testprogramm {
     binary: PathBuf,
     paket: PathBuf,
@@ -97,14 +190,7 @@ fn testbau(ausgabe: &str, wurzel: &Path, ziel: &Path) -> Result<Testbau, String>
     })
 }
 
-fn anzahl_aufgelistet(liste: &str) -> usize {
-    liste
-        .lines()
-        .filter(|z| z.ends_with(": test") || z.ends_with(": benchmark"))
-        .count()
-}
-
-fn anzahl_ausgefuehrt(ausgabe: &str) -> Option<usize> {
+fn anzahl_ausgefuehrt(ausgabe: &str, gefiltert_erwartet: usize) -> Option<usize> {
     let mut zeilen = ausgabe
         .lines()
         .filter_map(|z| z.strip_prefix("test result: "));
@@ -119,7 +205,7 @@ fn anzahl_ausgefuehrt(ausgabe: &str) -> Option<usize> {
     let ignoriert: usize = teile.next()?.strip_suffix(" ignored")?.parse().ok()?;
     let gemessen: usize = teile.next()?.strip_suffix(" measured")?.parse().ok()?;
     let gefiltert: usize = teile.next()?.strip_suffix(" filtered out")?.parse().ok()?;
-    (gefiltert == 0)
+    (gefiltert == gefiltert_erwartet)
         .then_some(bestanden)?
         .checked_add(fehler)?
         .checked_add(ignoriert)?
@@ -193,8 +279,14 @@ fn test_befehl(
     befehl
 }
 
-fn fuehre_aus(programm: &Testprogramm, bibliotheken: &OsStr, threads: usize) -> (bool, u128) {
+fn fuehre_aus(
+    programm: &Testprogramm,
+    bibliotheken: &OsStr,
+    threads: usize,
+    teil: Option<Teil>,
+) -> (bool, u128, String) {
     let start = Instant::now();
+    let mut block = String::new();
     let ergebnis = (|| {
         let umgebung = Testumgebung::neu()?;
         let mut befehl = test_befehl(programm, &umgebung, bibliotheken, threads);
@@ -208,13 +300,30 @@ fn fuehre_aus(programm: &Testprogramm, bibliotheken: &OsStr, threads: usize) -> 
                 String::from_utf8_lossy(&liste.stderr)
             ));
         }
-        let erwartet = anzahl_aufgelistet(&String::from_utf8_lossy(&liste.stdout));
-        let ausgabe = test_befehl(programm, &umgebung, bibliotheken, threads)
-            .output()
-            .map_err(|e| e.to_string())?;
+        let liste = teilliste(
+            &programm.name,
+            &String::from_utf8_lossy(&liste.stdout),
+            teil,
+        );
+        block = berichtsblock(&programm.name, &liste);
+        let erwartet = liste.auswahl.len();
+        if teil.is_some() && erwartet == 0 {
+            return Ok((
+                format!(
+                    "[Kodex] Kein Fall in diesem Teil, {} in anderen.",
+                    liste.alle.len()
+                ),
+                0,
+            ));
+        }
+        let mut lauf = test_befehl(programm, &umgebung, bibliotheken, threads);
+        if teil.is_some() {
+            lauf.arg("--exact").args(&liste.auswahl);
+        }
+        let ausgabe = lauf.output().map_err(|e| e.to_string())?;
         let stdout = String::from_utf8_lossy(&ausgabe.stdout);
         let stderr = String::from_utf8_lossy(&ausgabe.stderr);
-        let gezählt = anzahl_ausgefuehrt(&stdout);
+        let gezählt = anzahl_ausgefuehrt(&stdout, liste.alle.len().saturating_sub(erwartet));
         let exit = code(&ausgabe);
         let mut inhalt = format!("{stdout}{stderr}");
         if gezählt != Some(erwartet) {
@@ -234,7 +343,7 @@ fn fuehre_aus(programm: &Testprogramm, bibliotheken: &OsStr, threads: usize) -> 
     })();
     let (ausgabe, exit) = ergebnis.unwrap_or_else(|e: String| (e, -1));
     bericht(&programm.name, start, &ausgabe, exit);
-    (exit == 0, start.elapsed().as_millis())
+    (exit == 0, start.elapsed().as_millis(), block)
 }
 
 /// Merkt sich die Laufzeiten im Bauordner. Fehlt die Datei, gilt die Ersatzordnung.
@@ -288,7 +397,7 @@ fn dokumentationstests() -> Result<bool, String> {
     Ok(exit == 0)
 }
 
-pub(super) fn parallel(wurzel: &Path) -> Result<bool, String> {
+pub(super) fn parallel(wurzel: &Path, teil: Option<Teil>) -> Result<bool, String> {
     let start = Instant::now();
     let mut cargo = Command::new("cargo");
     let umgebung = Testumgebung::neu()?;
@@ -322,6 +431,7 @@ pub(super) fn parallel(wurzel: &Path) -> Result<bool, String> {
     );
     let naechstes = AtomicUsize::new(0);
     let gemessen = Mutex::new(BTreeMap::new());
+    let bloecke = Mutex::new(BTreeMap::new());
     let binaries_ok = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..arbeiter)
             .map(|_| {
@@ -330,9 +440,13 @@ pub(super) fn parallel(wurzel: &Path) -> Result<bool, String> {
                     while let Some(programm) =
                         bau.programme.get(naechstes.fetch_add(1, Ordering::Relaxed))
                     {
-                        let (erfolg, ms) = fuehre_aus(programm, &bibliotheken, threads);
+                        let (erfolg, ms, block) =
+                            fuehre_aus(programm, &bibliotheken, threads, teil);
                         if let Ok(mut g) = gemessen.lock() {
                             g.insert(programm.name.clone(), ms);
+                        }
+                        if let Ok(mut b) = bloecke.lock() {
+                            b.insert(programm.name.clone(), block);
                         }
                         ok = erfolg && ok;
                     }
@@ -350,13 +464,51 @@ pub(super) fn parallel(wurzel: &Path) -> Result<bool, String> {
     if let Ok(g) = gemessen.into_inner() {
         let _ = std::fs::write(&dauerdatei, schreibe_dauern(&g));
     }
-    let docs_ok = dokumentationstests()?;
+    let bericht_ok = match teil {
+        Some(t) => schreibe_teilbericht(t, &bau.programme, bloecke.into_inner().ok())?,
+        None => true,
+    };
+    // Die Dokumentationstests laufen nur einmal, im ersten Teil.
+    let docs_ok = if teil.is_none_or(Teil::erster) {
+        dokumentationstests()?
+    } else {
+        true
+    };
     println!(
         "[Kodex] cargo {} · Dauer: {} ms",
         TESTS.join(" "),
         start.elapsed().as_millis()
     );
-    Ok(binaries_ok && docs_ok)
+    Ok(binaries_ok && docs_ok && bericht_ok)
+}
+
+/// Fehlt ein Programmblock oder lässt sich der Bericht nicht schreiben, ist der Teil rot.
+fn schreibe_teilbericht(
+    teil: Teil,
+    programme: &[Testprogramm],
+    bloecke: Option<BTreeMap<String, String>>,
+) -> Result<bool, String> {
+    let ziel = std::env::var_os(TEILBERICHT)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| format!("{TEILBERICHT} fehlt oder ist kein absoluter Pfad"))?;
+    let bloecke = bloecke.ok_or("Teilbericht nicht lesbar")?;
+    let mut text = format!("T\t{}/{}\n", teil.nummer, teil.von);
+    for programm in programme {
+        let Some(block) = bloecke.get(&programm.name).filter(|b| !b.is_empty()) else {
+            eprintln!("[Kodex] Teilbericht ohne Testliste für {}", programm.name);
+            return Ok(false);
+        };
+        text.push_str(block);
+    }
+    std::fs::write(&ziel, text).map_err(|e| format!("Teilbericht {}: {e}", ziel.display()))?;
+    println!(
+        "[Kodex] Teil {}/{}: Teilbericht {} geschrieben. Die Nachzählung über alle Teile macht der Sammeljob.",
+        teil.nummer,
+        teil.von,
+        ziel.display()
+    );
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -462,10 +614,11 @@ mod tests {
 
     #[test]
     fn testanzahl_zaehlt_ignorierte_und_fehler() {
-        assert_eq!(anzahl_aufgelistet("a: test\nb: test\n"), 2);
+        assert_eq!(teilliste("p", "a: test\nb: test\n", None).auswahl.len(), 2);
         assert_eq!(
             anzahl_ausgefuehrt(
-                "test result: FAILED. 2 passed; 3 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.40s"
+                "test result: FAILED. 2 passed; 3 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.40s",
+                0
             ),
             Some(9)
         );
@@ -473,12 +626,72 @@ mod tests {
 
     #[test]
     fn abbruch_oder_gefiltertes_programm_lehnt_ab() {
-        assert_eq!(anzahl_ausgefuehrt("Absturz\n"), None);
-        assert_eq!(
-            anzahl_ausgefuehrt(
-                "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s"
-            ),
-            None
-        );
+        assert_eq!(anzahl_ausgefuehrt("Absturz\n", 0), None);
+        let gefiltert = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s";
+        assert_eq!(anzahl_ausgefuehrt(gefiltert, 0), None);
+        assert_eq!(anzahl_ausgefuehrt(gefiltert, 2), None);
+        assert_eq!(anzahl_ausgefuehrt(gefiltert, 1), Some(1));
+    }
+
+    #[test]
+    fn teile_decken_jeden_fall_genau_einmal_ab() -> Result<(), String> {
+        let liste = (0..37).fold(String::new(), |mut text, i| {
+            let _ = writeln!(text, "modul::fall_{i:02}: test");
+            text
+        });
+        let liste = format!("{liste}modul::messung: benchmark\nkein eintrag\n");
+        let alle = teilliste("crates/a/tests/x.rs", &liste, None).alle;
+        assert_eq!(alle.len(), 38);
+        for von in 1..=5 {
+            let mut gesehen = Vec::new();
+            for nummer in 1..=von {
+                let teil = Teil::lies(&format!("{nummer}/{von}"))?;
+                let t = teilliste("crates/a/tests/x.rs", &liste, Some(teil));
+                assert_eq!(t.alle, alle);
+                assert!(t.auswahl.len().abs_diff(alle.len() / von) <= 1);
+                gesehen.extend(t.auswahl);
+            }
+            gesehen.sort();
+            assert_eq!(gesehen, alle, "Teilung in {von}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn einzelne_faelle_verteilen_sich_auf_die_teile() -> Result<(), String> {
+        let mut je_teil = [0_usize; 4];
+        for p in 0..40 {
+            let name = format!("crates/p{p}/tests/lang.rs");
+            for nummer in 1..=4 {
+                let t = teilliste(
+                    &name,
+                    "ein::fall: test\n",
+                    Some(Teil::lies(&format!("{nummer}/4"))?),
+                );
+                if let (Some(zaehler), 1) = (je_teil.get_mut(nummer - 1), t.auswahl.len()) {
+                    *zaehler += 1;
+                }
+            }
+        }
+        assert_eq!(je_teil.iter().sum::<usize>(), 40);
+        assert!(je_teil.iter().all(|n| *n >= 4), "{je_teil:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn teilangabe_wird_streng_gelesen() {
+        for falsch in ["", "1", "0/4", "5/4", "1/17", "a/4", "1/4/2", " 1/4"] {
+            assert!(Teil::lies(falsch).is_err(), "{falsch:?}");
+        }
+        assert_eq!(Teil::lies("4/4"), Ok(Teil { nummer: 4, von: 4 }));
+    }
+
+    #[test]
+    fn berichtsblock_nennt_liste_und_auswahl() -> Result<(), String> {
+        let t = teilliste("p", "b: test\na: test\n", Some(Teil::lies("1/1")?));
+        let block = berichtsblock("p", &t);
+        let abdruck = depot_kern::abdruck::sha256_hex(b"a\nb");
+        assert_eq!(block, format!("N\tp\t2\t{abdruck}\nA\tp\ta\nA\tp\tb\n"));
+        Ok(())
     }
 }
