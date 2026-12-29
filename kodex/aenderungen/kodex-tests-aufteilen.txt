@@ -1,0 +1,11 @@
+klasse: KodexAenderung
+zweck: Kodex-Tests auf vier parallele GitHub-Rechner je Betriebssystem aufteilen und im Sammeljob jeden Testfall genau einmal nachzählen
+pfade:
+.github/scripts/kodex_teile.py
+.github/scripts/pruefe_update_alt.py
+.github/scripts/test_kodex_teile.py
+.github/workflows/kodex.yml
+crates/depot_kodex/src/main.rs
+crates/depot_kodex/src/testlauf.rs
+kodex/festschreibung.txt
+kodex/freigaben/kodex-tests-aufteilen.txt
