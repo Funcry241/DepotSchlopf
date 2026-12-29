@@ -226,7 +226,9 @@ fn dividenden_export_nur_mit_kompletter_liste_und_unveraenderter_kursreihe() -> 
     // Ein reifer 12−1-Einstieg. Am letzten Tag 29 EUR auf 3.000 EUR.
     assert!(text.contains("| Auswahl gegen EUNL | 1 | +0 | +0 | +96 |"));
     text.clear();
-    super::super::bericht(&mut text, &h, jetzt);
+    // Der einzige reife 12−1-Einstieg braucht alle Kurse vor der Grenze.
+    let grenze = *tage.get(251).ok_or("Grenze")?;
+    super::super::bericht(&mut text, &h, jetzt, Some(grenze));
     assert!(text.contains("| Auswahl gegen EUNL | 1 | +0 | +0 | +0 |"));
     Ok(())
 }

@@ -456,13 +456,32 @@ struct Messung {
     fehlende_raenge: usize,
 }
 
-fn messe(historie: &Historie, korb: &[Isin], werte: &[Wert], jetzt: Zeitpunkt) -> Messung {
-    let tage: Vec<_> = historie.signaltage.iter().copied().collect();
+fn messe(
+    historie: &Historie,
+    korb: &[Isin],
+    werte: &[Wert],
+    jetzt: Zeitpunkt,
+    ab: Option<Datum>,
+) -> Messung {
+    let tage: Vec<_> = historie
+        .signaltage()
+        .take_while(|d| Some(*d) <= jetzt.datum())
+        .collect();
     let grenzen = Grenzen::standard();
     let mut bilanzen = POSITION_BUDGETS.map(|budget| (budget, Bilanz::default()));
     let mut unvollstaendig = 0_usize;
     let mut titel_luecken = 0_usize;
     for fenster in tage.windows(BLICK_ZURUECK + 1) {
+        // Das letzte Signal vor der Grenze kann bereits zum neuen Abschnitt gehören.
+        if ab.is_some_and(|von| {
+            fenster.last().is_some_and(|tag| {
+                Boerse::ALLE
+                    .into_iter()
+                    .all(|b| handelstage_ab(b, *tag).next().is_some_and(|d| d < von))
+            })
+        }) {
+            continue;
+        }
         if !fenster
             .iter()
             .zip(fenster.iter().skip(1))
@@ -484,6 +503,12 @@ fn messe(historie: &Historie, korb: &[Isin], werte: &[Wert], jetzt: Zeitpunkt) -
             let haltetage: Vec<_> = handelstage_ab(kandidat.wert.boerse, signal)
                 .take(HALTETAGE + 1)
                 .collect();
+            let Some(&einstieg) = haltetage.first() else {
+                continue;
+            };
+            if ab.is_some_and(|von| einstieg < von) || Some(einstieg) > jetzt.datum() {
+                continue;
+            }
             let fenster = Fenster {
                 historie,
                 korb,
@@ -511,25 +536,52 @@ pub(super) fn bericht(
     korb: &[Isin],
     werte: Option<&[Wert]>,
 ) {
-    haltedauer::bericht(text, historie, jetzt);
+    let Some(grenze) = Datum::neu(2026, 1, 1) else {
+        return;
+    };
+    let Some(ende) = Datum::neu(2025, 12, 31).and_then(|d| Zeitpunkt::neu(d, 23, 59, 59)) else {
+        return;
+    };
+    text.push_str("\n## Entwicklung bis Ende 2025\n\nDie nachträgliche Trennung richtet sich nach dem Einstiegstag. Am Jahresende unreife Fenster bleiben offen.\n");
+    abschnitt(text, historie, jetzt.min(ende), korb, werte, None);
+    if jetzt > ende {
+        text.push_str("\n## Prüfung ab 2026\n\nFrühere Kurse und Brüche bleiben als Vorlauf erhalten. Keine Rückrechnung von KI-Entscheidungen.\n");
+        abschnitt(text, historie, jetzt, korb, werte, Some(grenze));
+    }
+}
+
+fn abschnitt(
+    text: &mut String,
+    historie: &Historie,
+    jetzt: Zeitpunkt,
+    korb: &[Isin],
+    werte: Option<&[Wert]>,
+    ab: Option<Datum>,
+) {
+    haltedauer::bericht(text, historie, jetzt, ab);
     text.push_str("\n## Paarweise Kurs-Rückschau zum Ausstieg\n\n");
     let Some(werte) = werte else {
         text.push_str("Die Beobachtungsliste ist nicht lesbar.\n");
         return;
     };
-    let messung = messe(historie, korb, werte, jetzt);
+    let messung = messe(historie, korb, werte, jetzt, ab);
     text.push_str(concat!(
         "Kursmodell ohne KI-Aufrufe, KI-Kosten und Nachrichtensignale. Es nutzt alle brauchbaren Abschnitte der gespeicherten Quellkurse, einschließlich später nachgeladener Historie. Das Modell setzt Schlusskurse ab Börsenschluss voraus.\n\n",
         "Die zwei stärksten belegbaren Werte der aktuellen Beobachtungsliste kommen nach 20 gemeinsamen Handelstagen für einen Kauf infrage, wenn sie den festen Vergleichskorb schlagen. Der Einstieg erfolgt am nächsten Schluss des jeweiligen Börsenplatzes mit 1 % Kauflimit ab Bezugskurs. Das Modell verwendet ganze Stücke, die Mindestorder sowie Gebühren und Spread des Papierhandels. Alle drei Varianten nutzen dieselbe Füllung. Die feste Variante verkauft am fünften Handelstag nach dem Kauf. Die Stoppvariante reagiert bei −3 % ab Füllpreis. Die Ziel-und-Stopp-Variante reagiert bei +2 % oder −3 %. In beiden Fällen erfolgt der Verkauf am nächsten Börsenschluss, spätestens am fünften Handelstag. Der Ausführungskurs kann von der Schwelle abweichen. Der Erlös bleibt bis zum Fensterende in Bargeld. Der Nettounterschied zwischen Ziel und Stopp und dem alleinigen Stopp misst den Einfluss der Gewinnschwelle von +2 %.\n\n",
         "Die Nettobeträge sind Durchschnittswerte je vollständigem Einstieg. Bargeld bleibt unverzinst und hat 0 € Netto. Der Korb teilt dasselbe Einsatzbudget gleich auf die Vergleichswerte desselben Börsenplatzes auf und bewertet zum fünften Schluss mit denselben Handelskosten. Zu kleine Anteile bleiben Bargeld. Bei 300 € Einsatzbudget liegt jeder Anteil des aktuellen Korbs unter der Mindestorder von 100 €. Dieser Korb bleibt vollständig in Bargeld. Der maximale Rückgang gilt innerhalb eines einzelnen Fensters. Die Zeitfenster können überlappen.\n\n"
     ));
-    if let Some((von, bis)) = historie.signaltage.first().zip(historie.signaltage.last()) {
+    let tage = historie
+        .signaltage
+        .iter()
+        .copied()
+        .filter(|d| ab.is_none_or(|von| *d >= von) && Some(*d) <= jetzt.datum());
+    if let Some((von, bis)) = tage.clone().next().zip(tage.clone().next_back()) {
         let _ = writeln!(text, "Gemeinsame Quellkurstage vom {von} bis {bis}.");
     }
     let _ = writeln!(
         text,
         "{} gemeinsame Kurstage. {} Rangfenster mit fehlenden Kursen oder Unterbrechungen im Korb. {} fehlende Wertränge in den übrigen Fenstern.\n",
-        historie.signaltage.len(),
+        tage.count(),
         messung.fehlende_fenster,
         messung.fehlende_raenge
     );
@@ -733,7 +785,7 @@ mod tests {
         let jetzt = Datum::neu(2026, 6, 1)
             .and_then(|d| Zeitpunkt::neu(d, 23, 0, 0))
             .ok_or("Zeit")?;
-        let messung = messe(&historie, &korb, &werte, jetzt);
+        let messung = messe(&historie, &korb, &werte, jetzt, None);
         assert_eq!(messung.fehlende_fenster, 20);
         assert_eq!(messung.fehlende_raenge, 0);
         assert!(

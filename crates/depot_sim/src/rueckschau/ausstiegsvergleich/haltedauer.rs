@@ -125,11 +125,17 @@ impl Bilanz {
     }
 }
 
+#[cfg(test)]
 fn messen(h: &Historie, jetzt: Zeitpunkt) -> Option<Bilanz> {
-    auswerten(h, jetzt, None)
+    auswerten(h, jetzt, None, None)
 }
 
-fn auswerten(h: &Historie, jetzt: Zeitpunkt, buch: Option<&Buch>) -> Option<Bilanz> {
+fn auswerten(
+    h: &Historie,
+    jetzt: Zeitpunkt,
+    buch: Option<&Buch>,
+    ab: Option<Datum>,
+) -> Option<Bilanz> {
     let etf = Isin::neu(PLAN_PAPIER.etf_isin).ok()?;
     let aktien = PLAN_PAPIER
         .aktien_isins
@@ -154,7 +160,7 @@ fn auswerten(h: &Historie, jetzt: Zeitpunkt, buch: Option<&Buch>) -> Option<Bila
             .auswahl
             .signale(h, *fenster.first()?, &aktien, &etf, buch);
         let tag = *fenster.get(1)?;
-        if tag.jahr() < 2015 {
+        if tag.jahr() < 2015 || ab.is_some_and(|von| tag < von) {
             continue;
         }
         let pfad = |id: &Isin| {
@@ -185,9 +191,9 @@ fn auswerten(h: &Historie, jetzt: Zeitpunkt, buch: Option<&Buch>) -> Option<Bila
     Some(bilanz)
 }
 
-pub(super) fn bericht(text: &mut String, h: &Historie, jetzt: Zeitpunkt) {
-    text.push_str("\n## Haltedauer ab Kauf gegen EUNL\n\nAb 2015 täglich je Papieraktie und EUNL getrennt mit 3.000 € am Xetra-Schluss, Limit vom Vortag. Ganze Stücke, Rest in bar, Gebühren und Spread auf beiden Seiten. Reine Kurse ohne Dividenden und Steuern. Nur gemeinsame Einstiege mit vollständigen 60 Folgetagen zählen für alle Fristen. Die Abstände zwischen Fristen zeigen die Änderung des Vorsprungs.\n\nHeutige feste Liste mit möglicher Auswahlverzerrung. Die Fenster überlappen sich. Einzelvergleiche ohne Wiederanlage und ohne Depoturteil.\n\n");
-    let Some(b) = messen(h, jetzt) else {
+pub(super) fn bericht(text: &mut String, h: &Historie, jetzt: Zeitpunkt, ab: Option<Datum>) {
+    text.push_str("\n## Haltedauer ab Kauf gegen EUNL\n\nIm jeweiligen Abschnitt täglich je Papieraktie und EUNL getrennt mit 3.000 € am Xetra-Schluss, Limit vom Vortag. Ganze Stücke, Rest in bar, Gebühren und Spread auf beiden Seiten. Reine Kurse ohne Dividenden und Steuern. Nur gemeinsame Einstiege mit vollständigen 60 Folgetagen zählen für alle Fristen. Die Abstände zwischen Fristen zeigen die Änderung des Vorsprungs.\n\nHeutige feste Liste mit möglicher Auswahlverzerrung. Die Fenster überlappen sich. Einzelvergleiche ohne Wiederanlage und ohne Depoturteil.\n\n");
+    let Some(b) = auswerten(h, jetzt, None, ab) else {
         text.push_str("Fristvergleich und Auswahl offen.\n");
         return;
     };
@@ -229,7 +235,7 @@ pub(in crate::rueckschau) fn gesamtertrag(
         return;
     }
     text.push_str("\nAlpha Vantage · Xetra in EUR. Der kompakte Kursabruf liefert etwa 100 Handelstage. Ältere Dividenden allein schließen keine Kurslücken. Anspruch ab Ex-Tag nur bei früherem Kauf, auch bei Verkauf am Ex-Tag. Erst ab Zahltag verfügbar, sonst Forderung. Keine Wiederanlage oder Steuern. EUNL unverändert. Zeiten vor dem ersten Beleg, volle fehlende Kalenderjahre und Zeiten nach Abruf bleiben offen. Einzelne fehlende Ausschüttungen sind nicht sicher erkennbar. Heutige feste Liste und überlappende Fenster, kein Depoturteil.\n\n");
-    let Some(b) = auswerten(h, jetzt, Some(buch)) else {
+    let Some(b) = auswerten(h, jetzt, Some(buch), None) else {
         text.push_str("Gesamtvergleich offen.\n");
         return;
     };
@@ -289,7 +295,7 @@ mod tests {
         assert_eq!((b.paare, b.tage), (1, 1));
         assert_eq!(b.summe, [0, 28_956, 0]);
         let mut text = String::new();
-        bericht(&mut text, &h, jetzt);
+        bericht(&mut text, &h, jetzt, None);
         assert!(text.contains("20 Tage · +965 bp"));
         assert!(text.contains("60 gegenüber 20 Tagen · -966 bp"));
         Ok(())

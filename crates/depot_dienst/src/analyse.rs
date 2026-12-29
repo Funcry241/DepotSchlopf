@@ -971,7 +971,7 @@ fn journalpaket(
                 nachher.ampel(),
             ) + &leistung::bericht(stand, zeitraum, &historie.depotwerte)
                 + &depot_lage::lernbilanz::bericht(stand, zeitraum.von, zeitraum.bis)
-                + &kursgrundlage::bericht(stand, zeitraum)
+                + &kursgrundlage::bericht(daten, stand, zeitraum)
                 + &ciss::bericht(daten, stand, zeitraum, jetzt)
                 + &nachrichten::vergleich(stand, zeitraum, jetzt)
                 + &leerlauf::bericht(stand, &buch, zeitraum, jetzt, &volumen)
