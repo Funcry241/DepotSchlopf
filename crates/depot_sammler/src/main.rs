@@ -768,10 +768,15 @@ fn main() -> ExitCode {
         ["ibkr", "echt", "abgleichen"] => ibkr::echtabgleich::ausfuehren(&wurzel),
         ["ibkr", "echt", "prüfen" | "pruefen"] => ibkr::identitaet::ausfuehren(&wurzel),
         ["historie", "importieren", isin] => historienimport::start(&wurzel.join("daten"), isin),
+        ["ibkr", "papier", "historienprobe"] if !gesperrt(&wurzel) => {
+            ibkr::historie::schaltwarte::start(&wurzel)
+        }
         ["ibkr", "papier", "historie", isin] if !gesperrt(&wurzel) => {
             ibkr::historie::start(&wurzel, isin)
         }
-        ["dividenden"] | ["ibkr", "papier", "historie", _] => ExitCode::FAILURE,
+        ["dividenden"]
+        | ["ibkr", "papier", "historienprobe"]
+        | ["ibkr", "papier", "historie", _] => ExitCode::FAILURE,
         ["ibkr", "papier"] => ibkr::zeige_papier(&wurzel),
         ["ibkr", "papier", "prüfen" | "pruefen"] => ibkr::pruefe_papier(&wurzel),
         ["ibkr", "papier", "kursprobe", "--schutz", isin] => {

@@ -1360,3 +1360,50 @@ fn papierprofil_braucht_aktuellen_eurobeleg_und_rechte_ohne_tarifhaken() -> Resu
     assert!(beleg.contains(";tiered-annahme;"));
     Ok(())
 }
+
+#[test]
+fn historienprobe_nur_manuell_in_der_ruhezeit() -> Result<(), String> {
+    let starter: Starter = Box::new(|art, _| {
+        assert_eq!(art, Art::IbkrHistorienprobe);
+        #[cfg(windows)]
+        let mut c = Command::new("cmd");
+        #[cfg(windows)]
+        c.args(["/C", "echo [Historie] EUNL 2014 5&echo DUR1234567&echo [Historie] Adidas 2014 ibkr-162&exit /b 1"]);
+        #[cfg(not(windows))]
+        let mut c = Command::new("sh");
+        #[cfg(not(windows))]
+        c.args(["-c", "echo '[Historie] EUNL 2014 5'; echo DUR1234567; echo '[Historie] Adidas 2014 ibkr-162'; exit 1"]);
+        c
+    });
+    let d = Arc::new(Dienst::neu(
+        ordner()?,
+        TOKEN.into(),
+        starter,
+        leeres_lagebild(),
+    ));
+    let tags = donnerstag(12, 0)?;
+    let nachts = donnerstag(22, 30)?;
+    let post =
+        |ziel, felder: &str, t| behandle(&d, &Attrappe::default(), &formular_post(ziel, felder), t);
+    let probe = format!("t={TOKEN}&art=ibkr_historienprobe");
+    assert!(text(&post("/ausfuehren", &probe, nachts)).contains("ibkr=format"));
+    let konto = format!("t={TOKEN}&konto=DUR1234567");
+    assert!(text(&post("/ibkr-papier", &konto, tags)).contains("ibkr=gespeichert"));
+    assert_eq!(status(&post("/ausfuehren", &probe, tags))?, 409);
+    assert_eq!(status(&post("/echt/ausfuehren", &probe, nachts))?, 404);
+    assert_eq!(
+        status(&post("/ausfuehren", &format!("{probe}&isin=FREMD"), nachts))?,
+        400
+    );
+    assert!(wartend(&d).is_empty());
+    assert!(get(&d, "/papier/einrichtung", nachts).contains("ibkr_historienprobe"));
+    assert!(text(&post("/ausfuehren", &probe, nachts)).contains("#ibkr-historienprobe"));
+    assert_eq!(wartend(&d), [(Art::IbkrHistorienprobe, Anlass::Hand)]);
+    let (nr, kind) = some(d.schritt(nachts), "Historienprobe")?;
+    d.verfolge(nr, kind, || donnerstag(22, 31).ok());
+    let sicht = get(&d, "/teil/papierpruefungen", nachts);
+    assert!(sicht.contains("Januar 2014 · 5 Tageskurse"));
+    assert!(sicht.contains("nicht verfügbar (IBKR 162)"));
+    assert!(!sicht.contains("DUR1234567"));
+    Ok(())
+}

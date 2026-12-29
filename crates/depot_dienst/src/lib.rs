@@ -1296,6 +1296,7 @@ fn auftrag_einreihen(d: &Dienst, f: &[(String, String)], jetzt: Zeitpunkt) -> Ve
         Art::IbkrEchtKontoart | Art::IbkrEchtAbgleich => {
             return bereichsweb::echt_pruefen(d, f, jetzt, art);
         }
+        Art::IbkrHistorienprobe => return ibkr_papier::historie::starten(d, jetzt, f.len()),
         Art::IbkrKursprobe if f.len() == 2 => return ibkr_papier::kursprobe_starten(d),
         Art::IbkrKursprobe => return seiten::fehler(400, "Die Kursprobe erwartet keine Eingaben."),
         Art::IbkrNeustartVorschau if d.update_offen() || d.von_hand(art, jetzt).is_err() => {
