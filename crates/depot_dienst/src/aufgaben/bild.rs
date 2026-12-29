@@ -98,21 +98,76 @@ fn uebernehmen(s: &mut Speicher, mut neu: Aufgabenstand, jetzt: Zeitpunkt) -> Ar
 
 pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<Aufgabenstand> {
     for _ in 0..2 {
-        let version = {
-            let s = lesen(d, jetzt);
-            if let Some(a) = &s.aufgaben {
+        let (version, nachlesen, echtprobe, vorher) = {
+            let mut s = lesen(d, jetzt);
+            // Ein Leser übernimmt die Nachprobe, die anderen sehen bis dahin
+            // den offenen Hinweis. Ein älterer Abruf darf keine neuere Probe verdrängen.
+            let nachlesen =
+                s.aufgaben_faellig && s.aufgaben_versuch == Some(jetzt.sekunden().div_euclid(5));
+            if !nachlesen && let Some(a) = &s.aufgaben {
                 return Arc::clone(a);
             }
-            s.betrieb
+            s.aufgaben_faellig = false;
+            let echtprobe = nachlesen && s.echtstand.as_ref().is_some_and(|e| e.status.fehler);
+            let vorher = s
+                .aufgaben
+                .as_ref()
+                .filter(|a| a.rueckblick.is_none())
+                .and_then(|a| a.nur_schluessel);
+            (
+                (s.betrieb, s.aufgaben_versuch),
+                nachlesen,
+                echtprobe,
+                vorher,
+            )
         };
         let start = Instant::now();
-        let neu = sammeln(d, u, jetzt);
+        let schluessel = super::Anbieterstand::lesen(d, u);
+        // Nur bei reinen Schlüsselhinweisen reichen die vier aktuellen
+        // Schlüsselstände samt Anbieterprotokoll. Kein Formular neu erzeugen.
+        if nachlesen && !echtprobe && vorher == Some(schluessel) {
+            let s = lesen(d, jetzt);
+            if (s.betrieb, s.aufgaben_versuch) == version
+                && let Some(a) = &s.aufgaben
+            {
+                return Arc::clone(a);
+            }
+            continue;
+        }
+        // Ein gesperrtes Echtjournal kann ohne geänderte Nutzdaten wieder
+        // lesbar werden. Nur dann muss auch dessen Fehlerstand neu geprüft werden.
+        let echtstart = Instant::now();
+        let echtstand = if echtprobe {
+            crate::echtstand::aus_quelle(d, jetzt)
+        } else {
+            crate::echtstand::lesen(d, jetzt)
+        };
+        let echtdauer = echtstart.elapsed();
+        let neu = sammeln(d, schluessel, jetzt, &echtstand);
         let dauer = start.elapsed();
         let mut s = lesen(d, jetzt);
+        if echtprobe {
+            s.zaehler.berechnet(Baustein::Echtstand, echtdauer);
+        }
         s.zaehler.berechnet(Baustein::Aufgaben, dauer);
-        if s.betrieb == version {
+        if (s.betrieb, s.aufgaben_versuch) != version {
+            continue;
+        }
+        if !nachlesen {
             return uebernehmen(&mut s, neu, jetzt);
         }
+        let echt_geaendert = echtprobe && s.echtstand.as_ref() != Some(&echtstand);
+        if echt_geaendert {
+            s.echtstand = Some(echtstand);
+            s.echt_erneuern(false);
+        }
+        let alt = s.aufgaben.take();
+        let bild = uebernehmen(&mut s, neu, jetzt);
+        // Die Kurzkennung erfasst weder Formulare noch den befristeten Rückblick.
+        if echt_geaendert || alt.as_ref() != Some(&bild) {
+            s.uebersicht_erneuern();
+        }
+        return bild;
     }
     // Kein leeres Fehlerbild in eine neuere, noch ungeprüfte Version schreiben.
     wechselbild(&mut lesen(d, jetzt), jetzt)
@@ -125,6 +180,7 @@ fn wechselbild(s: &mut Speicher, jetzt: Zeitpunkt) -> Arc<Aufgabenstand> {
     let mut wechsel = Aufgabenstand {
         liste: Vec::new(),
         weg: String::new(),
+        nur_schluessel: None,
         rueckblick: None,
         hinweise: vec![super::WECHSEL],
     };
@@ -142,6 +198,7 @@ mod tests {
             liste,
             hinweise,
             weg: String::new(),
+            nur_schluessel: None,
             rueckblick: None,
         }
     }

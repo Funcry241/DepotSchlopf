@@ -30,7 +30,7 @@ pub(crate) enum Freigabe {
     Gueltig,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Anzeige {
     pub kopf: &'static str,
     pub grund: &'static str,
@@ -61,6 +61,7 @@ impl Anzeige {
     }
 }
 
+#[derive(PartialEq, Eq)]
 pub(crate) struct Stand {
     pub status: Anzeige,
     pub weg: String,
@@ -124,15 +125,17 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> Arc<Stand> {
         crate::anzeige::Baustein::Echtstand,
         |s| &mut s.echtstand,
         true,
-        || {
-            Arc::new(match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
-                Ok(Some(b)) => auswerten(d, &b, jetzt).0,
-                Ok(None) => Stand::leer(false),
-                Err(_) => Stand::leer(true),
-            })
-        },
+        || aus_quelle(d, jetzt),
     )
     .unwrap_or_else(|| Arc::new(Stand::leer(true)))
+}
+
+pub(crate) fn aus_quelle(d: &Dienst, jetzt: Zeitpunkt) -> Arc<Stand> {
+    Arc::new(match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
+        Ok(Some(b)) => auswerten(d, &b, jetzt).0,
+        Ok(None) => Stand::leer(false),
+        Err(_) => Stand::leer(true),
+    })
 }
 
 #[derive(PartialEq, Eq)]

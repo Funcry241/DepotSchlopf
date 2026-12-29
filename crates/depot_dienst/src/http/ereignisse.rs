@@ -20,11 +20,11 @@ enum Impuls {
 pub struct Kanal(SyncSender<Impuls>);
 
 impl Kanal {
-    pub fn starten(d: Arc<crate::werkbank::Dienst>) -> Self {
+    pub fn starten(d: Arc<crate::werkbank::Dienst>, u: Arc<dyn crate::Umwelt>) -> Self {
         let (sender, empfang) = mpsc::sync_channel(PLAETZE);
         std::thread::spawn(move || {
             verteile(&empfang, || {
-                Some(crate::anzeige::takt_text(&d, crate::jetzt()?))
+                Some(crate::anzeige::takt_text(&d, u.as_ref(), crate::jetzt()?))
             });
         });
         Self(sender)

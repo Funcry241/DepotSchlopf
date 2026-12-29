@@ -117,7 +117,8 @@ pub(crate) struct Speicher {
     pub lage: Option<std::sync::Arc<crate::lagezeile::Lage>>,
     pub echtstand: Option<std::sync::Arc<crate::echtstand::Stand>>,
     pub(super) betrieb: u64,
-    aufgaben_versuch: Option<i64>,
+    pub(crate) aufgaben_versuch: Option<i64>,
+    pub(crate) aufgaben_faellig: bool,
     pub(crate) journalwartezeiten: crate::aufgaben::Journalwartezeiten,
     pub letzte_aufgaben: Option<crate::aufgaben::Rueckblick>,
 }
@@ -252,6 +253,23 @@ pub(super) fn zaehlertext(d: &Dienst) -> String {
     zaehler.text()
 }
 
+fn hinweis_faellig(s: &Speicher, fenster: i64) -> bool {
+    s.aufgaben.as_ref().is_some_and(|a| a.unvollstaendig())
+        && s.aufgaben_versuch.is_none_or(|vorher| vorher < fenster)
+}
+
+// Beim Direktaufruf fehlt der vorherige Takt. Vor dem Zugriff auf eine
+// abhängige Anzeige nur bei fälliger Nachprobe erneut die Quellen lesen.
+pub(super) fn vor_abruf(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) {
+    let faellig = {
+        let s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
+        s.aufgaben_faellig || hinweis_faellig(&s, jetzt.sekunden().div_euclid(5))
+    };
+    if faellig {
+        crate::aufgaben::lesen(d, u, jetzt);
+    }
+}
+
 pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
     let start = Instant::now();
     let quellen = quellen(d, jetzt);
@@ -261,28 +279,42 @@ pub(crate) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> MutexGuard<'_, Speicher> {
     let papier = s.papier.erneuern(p);
     let echt = s.echt.erneuern(e);
     // Auch nach Freigabe einer .lock-Datei ohne Nutzdatenänderung erneut prüfen.
-    let nachlesen = s.aufgaben.as_ref().is_some_and(|a| a.unvollstaendig())
-        && s.aufgaben_versuch != Some(jetzt.sekunden().div_euclid(5));
+    let fenster = jetzt.sekunden().div_euclid(5);
+    let nachlesen = hinweis_faellig(&s, fenster);
     let abgelaufen = s.echtstand.as_ref().is_some_and(|a| a.veraltet(jetzt));
     s.zaehler
         .lesung(quellen, nachlesen, abgelaufen, in_arbeit, start);
-    if papier || echt || abgelaufen || nachlesen {
-        s.zaehler.verworfen();
-        s.aufgaben_versuch = Some(jetzt.sekunden().div_euclid(5));
-        if !echt {
-            s.echt.version = s.echt.version.saturating_add(1);
-        }
-        s.echtstand = None;
-        s.echt.panel = None;
-        s.echt.instrumente = None;
-        s.gemeinsam = None;
-        s.uebersicht = None;
+    if papier || echt || abgelaufen {
+        s.aufgaben_versuch = Some(fenster);
+        s.aufgaben_faellig = false;
         s.aufgaben = None;
-        s.front = None;
         s.lage = None;
-        s.betrieb = s.betrieb.saturating_add(1);
+        s.echtstand = None;
+        s.echt_erneuern(echt);
+        s.uebersicht_erneuern();
+    } else if nachlesen {
+        s.aufgaben_versuch = Some(fenster);
+        s.aufgaben_faellig = true;
     }
     s
+}
+
+impl Speicher {
+    pub(crate) fn echt_erneuern(&mut self, bereits_gezaehlt: bool) {
+        if !bereits_gezaehlt {
+            self.echt.version = self.echt.version.saturating_add(1);
+        }
+        self.echt.panel = None;
+        self.echt.instrumente = None;
+        self.gemeinsam = None;
+        self.front = None;
+    }
+
+    pub(crate) fn uebersicht_erneuern(&mut self) {
+        self.zaehler.verworfen();
+        self.uebersicht = None;
+        self.betrieb = self.betrieb.saturating_add(1);
+    }
 }
 
 /// Aufwendige Berechnungen laufen ohne Anzeigesperre. Falls die Quelle währenddessen
@@ -336,8 +368,8 @@ pub(super) fn lesbarer_baustein<T: Clone>(
     None
 }
 
-pub(super) fn takt(d: &Dienst, jetzt: Zeitpunkt) -> Vec<u8> {
-    crate::http::antwort(200, crate::HTML, takt_text(d, jetzt).as_bytes())
+pub(super) fn takt(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Vec<u8> {
+    crate::http::antwort(200, crate::HTML, takt_text(d, u, jetzt).as_bytes())
 }
 
 pub(super) fn version(d: &Dienst, jetzt: Zeitpunkt) -> String {
@@ -345,7 +377,7 @@ pub(super) fn version(d: &Dienst, jetzt: Zeitpunkt) -> String {
     format!("{}-{}-{}", s.papier.version, s.echt.version, s.betrieb)
 }
 
-pub(crate) fn takt_text(d: &Dienst, jetzt: Zeitpunkt) -> String {
+pub(crate) fn takt_text(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
     let depot = d.depot_version().map(|v| v.to_string()).unwrap_or_default();
     let (farbe, gpu) = d.tentakel.wert();
     let pflanzen = crate::ruhegarten::aktiv(d);
@@ -355,6 +387,12 @@ pub(crate) fn takt_text(d: &Dienst, jetzt: Zeitpunkt) -> String {
         z.auftrag_stand(Art::Update).is_some() || z.neustart
     };
     let mut s = lesen(d, jetzt);
+    // Auch ohne Seitenwechsel aufgelöste Lesesperren sichtbar machen.
+    if s.aufgaben_faellig {
+        drop(s);
+        crate::aufgaben::lesen(d, u, jetzt);
+        s = lesen(d, jetzt);
+    }
     // Während einer Schreibsperre später neu lesen. Im Leerlauf keine eigene
     // Lesesperre auf das Journal setzen, die einen Schreiber abweisen könnte.
     if s.papier

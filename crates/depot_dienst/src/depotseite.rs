@@ -123,7 +123,7 @@ pub(crate) fn echt_kurz(
     kurz(&lage, jetzt, "echt", auftrag, startgeld)
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct Kurz {
     pub html: String,
     pub gesamt: Option<Cent>,

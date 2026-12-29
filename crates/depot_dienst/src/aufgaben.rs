@@ -66,13 +66,16 @@ enum StandDerAufgabe {
     Jederzeit,
 }
 
+#[derive(PartialEq, Eq)]
 pub(crate) struct Aufgabenstand {
     liste: Vec<Aufgabe>,
+    nur_schluessel: Option<Anbieterstand>,
     weg: String,
     rueckblick: Option<String>,
     hinweise: Vec<&'static str>,
 }
 
+#[derive(PartialEq, Eq)]
 struct Aufgabe {
     anker: &'static str,
     titel: String,
@@ -569,25 +572,41 @@ fn echt(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Anbieterstand {
+    staende: [depot_lage::SchluesselStand; crate::schluessel::ALLE.len()],
+    protokollfehler: bool,
+}
+
+impl Anbieterstand {
+    fn lesen(d: &Dienst, u: &dyn crate::Umwelt) -> Self {
+        let (protokoll, fehler) = crate::anbieterprotokoll(&d.wurzel.join("daten"));
+        Self {
+            staende: crate::schluessel::ALLE
+                .map(|wer| crate::schluessel_stand(u.schluessel(wer), &protokoll, wer.protokoll())),
+            protokollfehler: fehler != 0,
+        }
+    }
+}
+
 fn einrichtung(
     d: &Dienst,
-    u: &dyn crate::Umwelt,
+    schluessel: Anbieterstand,
     aufgaben: &mut Vec<Aufgabe>,
     hinweise: &mut Vec<&'static str>,
-) {
+) -> Option<Anbieterstand> {
     use crate::werkbank::Art;
     use depot_lage::SchluesselStand;
     let daten = d.wurzel.join("daten");
     let journal = Journal::eingerichtet(&daten.join("journal.txt"));
-    let (protokoll, fehler) = crate::anbieterprotokoll(&daten);
     if journal.is_err() {
         hinweise.push("Papiergeld · Prüfe das lokale Papierjournal und den zugehörigen Vermerk.");
     }
-    if fehler != 0 {
+    if schluessel.protokollfehler {
         hinweise.push("Anbieterprotokoll · Prüfe die Einträge in anbieter.txt.");
     }
-    for wer in crate::schluessel::ALLE {
-        let stand = crate::schluessel_stand(u.schluessel(wer), &protokoll, wer.protokoll());
+    let ohne_andere_hinweise = hinweise.is_empty();
+    for (wer, stand) in crate::schluessel::ALLE.into_iter().zip(schluessel.staende) {
         if stand == SchluesselStand::Unbekannt {
             hinweise.push(match wer {
                 crate::schluessel::Wer::Kursquelle => {
@@ -664,9 +683,15 @@ fn einrichtung(
             formular,
         ));
     }
+    (ohne_andere_hinweise && !hinweise.is_empty()).then_some(schluessel)
 }
 
-fn sammeln(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Aufgabenstand {
+fn sammeln(
+    d: &Dienst,
+    schluessel: Anbieterstand,
+    jetzt: Zeitpunkt,
+    echtstand: &crate::echtstand::Stand,
+) -> Aufgabenstand {
     let mut aufgaben = Vec::new();
     aufgaben.push(
         Aufgabe::neu(
@@ -703,10 +728,10 @@ fn sammeln(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Aufgabenstand
     }
     // Bei einem Lesefehler alle übrigen Quellen trotzdem auswerten.
     papier(d, jetzt, &mut aufgaben, &mut hinweise);
-    let echtstand = crate::echtstand::lesen(d, jetzt);
     echt(d, &mut aufgaben, echtstand.status, &mut hinweise);
-    einrichtung(d, u, &mut aufgaben, &mut hinweise);
+    let nur_schluessel = einrichtung(d, schluessel, &mut aufgaben, &mut hinweise);
     Aufgabenstand {
+        nur_schluessel,
         liste: aufgaben,
         weg: echtstand.weg.clone(),
         rueckblick: None,
@@ -1160,6 +1185,7 @@ mod tests {
                 liste: vec![budgetaufgabe(paket, bestaetigt)],
                 hinweise: Vec::new(),
                 weg: String::new(),
+                nur_schluessel: None,
                 rueckblick: None,
             };
             let ziel = "href=\"/aufgaben#echtgeld-ki-budget\"";
@@ -1184,6 +1210,7 @@ mod tests {
                 liste: vec![erstaufgabe(freigabe)],
                 hinweise: Vec::new(),
                 weg: String::new(),
+                nur_schluessel: None,
                 rueckblick: None,
             };
             let lampe = tafel(&stand.liste, &[]);
@@ -1242,6 +1269,7 @@ mod tests {
             ],
             hinweise: Vec::new(),
             weg: String::new(),
+            nur_schluessel: None,
             rueckblick: None,
         };
         let kurz = kurzliste(&stand, 3);

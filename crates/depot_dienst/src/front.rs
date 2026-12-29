@@ -67,7 +67,7 @@ pub(super) fn get(
     pfad: &str,
 ) -> Option<Vec<u8>> {
     let inhalt = match pfad {
-        "/teil/takt" => return Some(crate::anzeige::takt(d, jetzt)),
+        "/teil/takt" => return Some(crate::anzeige::takt(d, u, jetzt)),
         "/teil/staende" => return Some(crate::teilstand::antwort(d, u, jetzt, a)),
         "/teil/statuspanel" => {
             return Some(crate::statuspanel::antwort(
@@ -81,7 +81,10 @@ pub(super) fn get(
         "/teil/chronik" => crate::analyse::chronik::html(d, u, jetzt, &a.abfrage),
         "/teil/instrumente" => crate::analyse::instrumente::html(d, jetzt, &a.abfrage),
         "/teil/echt-gateway" if a.pfad == pfad => crate::bereichsweb::gateway_teil(d),
-        "/teil/echtstand" if a.pfad == pfad => crate::echtstand::teil(d, jetzt),
+        "/teil/echtstand" if a.pfad == pfad => {
+            crate::anzeige::vor_abruf(d, u, jetzt);
+            crate::echtstand::teil(d, jetzt)
+        }
         "/teil/lage" => crate::lagezeile::html(d, u, jetzt, a.abfrage.strip_prefix("seite=")?)?,
         "/teil/front" => werte(d, u, jetzt),
         "/teil/klappe" => klappe(d, u, jetzt),
@@ -210,6 +213,10 @@ fn kopf_aus_speicher(
     ansicht: Option<&str>,
 ) -> Option<(String, Option<String>)> {
     let s = crate::anzeige::lesen(d, jetzt);
+    // Auch beim direkten Seitenwechsel ohne offenen Ereigniskanal nachprüfen.
+    if s.aufgaben_faellig {
+        return None;
+    }
     let aufgaben = s.aufgaben.clone()?;
     let zustand = s.front.clone()?;
     let lage = s.lage.clone()?;
