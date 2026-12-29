@@ -1,6 +1,6 @@
 //! Gemeinsame Anzeige pro Version. Der Rückblick enthält weder Formulare noch Freigaben.
 use super::{Aufgabenstand, Dienst, Zeitpunkt, faellige, sammeln};
-use crate::anzeige::{Baustein, Speicher, lesen};
+use crate::anzeige::{Baustein, Speicher, abschluss, lesen};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -115,7 +115,11 @@ pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<
                 .filter(|a| a.rueckblick.is_none())
                 .and_then(|a| a.nur_schluessel);
             (
-                (s.version_fuer(Baustein::Aufgaben), s.aufgaben_versuch),
+                (
+                    s.version_fuer(Baustein::Aufgaben),
+                    s.aufgaben_versuch,
+                    s.bedienung(),
+                ),
                 nachlesen,
                 echtprobe,
                 vorher,
@@ -126,8 +130,14 @@ pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<
         // Nur bei reinen Schlüsselhinweisen reichen die vier aktuellen
         // Schlüsselstände samt Anbieterprotokoll. Kein Formular neu erzeugen.
         if nachlesen && !echtprobe && vorher == Some(schluessel) {
+            // Es wird nichts neu gespeichert. Hier genügt der geprüfte Takt,
+            // sofern seitdem weder Bedienung noch Versionswechsel stattfand.
             let s = lesen(d, jetzt);
-            if (s.version_fuer(Baustein::Aufgaben), s.aufgaben_versuch) == version
+            if (
+                s.version_fuer(Baustein::Aufgaben),
+                s.aufgaben_versuch,
+                s.bedienung(),
+            ) == version
                 && let Some(a) = &s.aufgaben
             {
                 return Arc::clone(a);
@@ -144,13 +154,19 @@ pub(super) fn stand(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> Arc<
         };
         let echtdauer = echtstart.elapsed();
         let neu = sammeln(d, schluessel, jetzt, &echtstand);
-        let dauer = start.elapsed();
-        let mut s = lesen(d, jetzt);
+        let fertig = Instant::now();
+        let dauer = fertig.saturating_duration_since(start);
+        let mut s = abschluss(d, jetzt, fertig);
         if echtprobe {
             s.zaehler.berechnet(Baustein::Echtstand, echtdauer);
         }
         s.zaehler.berechnet(Baustein::Aufgaben, dauer);
-        if (s.version_fuer(Baustein::Aufgaben), s.aufgaben_versuch) != version {
+        if (
+            s.version_fuer(Baustein::Aufgaben),
+            s.aufgaben_versuch,
+            s.bedienung(),
+        ) != version
+        {
             continue;
         }
         if !nachlesen {

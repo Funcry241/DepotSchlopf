@@ -1493,7 +1493,10 @@ fn ausliefern(
         && !a.pfad.contains("/teil/")
         && !a.pfad.contains('.'))
     .then(|| anzeige::version(d, jetzt));
-    let roh = behandle_anfrage(d, u, a, jetzt, hintergrund);
+    let roh = anzeige::pruefung::anfrage(a, || behandle_anfrage(d, u, a, jetzt, hintergrund));
+    if a.methode == "POST" && !roh.starts_with(b"HTTP/1.1 403") {
+        anzeige::pruefung::nach_post(d);
+    }
     let mehr_offen = stand.is_some()
         && a.kopf("cookie").is_some_and(|werte| {
             werte

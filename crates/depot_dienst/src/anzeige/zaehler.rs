@@ -85,6 +85,7 @@ impl Laufzeit {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Zaehler {
+    pub(super) pruefungen: super::pruefung::Statistik,
     seit: Option<Instant>,
     vorher: Option<Quellen>,
     lesen: Laufzeit,
@@ -108,6 +109,11 @@ pub(crate) struct Zaehler {
 }
 
 impl Zaehler {
+    pub(super) fn uebernommen(&mut self, start: Instant) {
+        self.lesen.erfasse(start.elapsed());
+        self.pruefungen.uebernommen();
+    }
+
     pub(super) fn lesung(
         &mut self,
         neu: Quellen,
@@ -208,6 +214,7 @@ impl Zaehler {
             "Bausteine zählen alle Berechnungsversuche einschließlich verworfener Ergebnisse.\n\
             Laufzeiten in Mikrosekunden können sich bei verschachtelten Aufrufen überschneiden.\n",
         );
+        text.push_str(&self.pruefungen.text());
         text
     }
 }
