@@ -99,6 +99,8 @@ impl Speicher {
         self.zaehler.ungeklaert(start);
         self.alle_erneuern();
         // Reguläre Taktpause, aber keine Wartezeit nach einer neuen Bedienung.
+        // Die Nummer bezeichnet nur diesen eigenen Versuch, keinen zwischenzeitlich
+        // gestarteten Leser. Offene Quellen sind für die Übernahme ohnehin gesperrt.
         self.pruefung.letzte = Some(Lauf {
             start: Instant::now(),
             ..lauf
@@ -207,7 +209,9 @@ fn mit_pruefer(
             s.pruefung.aktiv = true;
         }
         let post = d.anzeige_post.load(Ordering::Acquire);
-        let mut unklar = post != lauf.post || lauf.start.elapsed() >= ABSTAND;
+        // Dauer allein rechtfertigt eine Nachprüfung, aber keinen offenen Stand.
+        // POST und widersprüchliche Beobachtungen gelten auch im zweiten Lauf.
+        let mut unklar = post != lauf.post || (!wiederholt && lauf.start.elapsed() >= ABSTAND);
         if let Some(p) = s.pruefung.letzte
             && Some(p.nummer) != vorher
         {
@@ -483,7 +487,7 @@ mod tests {
     #[test]
     fn nach_zwei_widerspruechen_bleibt_der_stand_offen_bis_zur_neuen_pruefung() -> Result<(), String>
     {
-        for fall in 0..3 {
+        for post in [false, true] {
             pruefdienst(|d, jetzt| {
                 let mut s = verteilen(|| lesen(d, jetzt, None));
                 s.front = Some("vorher".into());
@@ -495,13 +499,11 @@ mod tests {
                     versuche.set(n);
                     assert!(n <= 2, "Quellprüfung wiederholt sich unbegrenzt");
                     let mut neu = quellen(d, jetzt);
-                    match fall {
-                        0 => nach_post(d),
-                        1 => {
-                            drop(lesen(d, jetzt, None));
-                            neu.betrieb = !neu.betrieb;
-                        }
-                        _ => std::thread::sleep(ABSTAND),
+                    if post {
+                        nach_post(d);
+                    } else {
+                        drop(lesen(d, jetzt, None));
+                        neu.betrieb = !neu.betrieb;
                     }
                     neu
                 });
@@ -511,10 +513,29 @@ mod tests {
                 drop(s);
                 let s = anfrage(&fragment(), || lesen(d, jetzt, None));
                 assert!(s.quellen.is_some() && s.front.is_none());
-                assert_eq!(s.bedienung(), if fall == 0 { 2 } else { 0 });
+                assert_eq!(s.bedienung(), if post { 2 } else { 0 });
             })?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn langsame_gleiche_quellen_erneuern_nur_einmal() -> Result<(), String> {
+        pruefdienst(|d, jetzt| {
+            let vorher = lesen(d, jetzt, None).version_gesamt();
+            d.sperre().neustart = true;
+            let versuche = Cell::new(0);
+            let s = mit_pruefer(d, jetzt, None, |d, jetzt| {
+                versuche.set(versuche.get() + 1);
+                std::thread::sleep(ABSTAND);
+                quellen(d, jetzt)
+            });
+            assert_eq!(versuche.get(), 2);
+            assert!(!s.quellen_offen());
+            assert_eq!(s.version_gesamt(), vorher + 1);
+            drop(s);
+            assert_eq!(lesen(d, jetzt, None).version_gesamt(), vorher + 1);
+        })
     }
 
     #[test]
