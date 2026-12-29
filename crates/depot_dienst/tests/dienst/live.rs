@@ -552,7 +552,8 @@ fn pilz_folgt_dem_bestaetigten_not_halt_auch_bei_geschlossener_klappe() -> Resul
             let html = get(&d, pfad, t);
             assert_eq!(html.matches(&kennzeichen).count(), 1, "{pfad} {stand}");
             if pfad.starts_with("/teil/") {
-                assert_eq!(html.matches("data-start=").count(), 1);
+                assert_eq!(html.matches("data-start=").count(), 1, "{pfad} {stand}");
+                assert!(html.contains(&format!(r#"data-start="{}""#, d.start)));
             } else {
                 assert_eq!(html.matches(r#"action="/not-halt""#).count(), 1);
                 assert!(html.contains("Zum Lösen: Halt aufheben"));
@@ -1318,7 +1319,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "3dcba18ea2cf08d1ecd31e1ac1640f28426e49062a312331020af1f2fc9f4331"
+        "2e6573b39743bc8fc2167a456f93a98ac17a764726e4cb2c1aaae7149d600f49"
     );
     Ok(())
 }

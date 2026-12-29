@@ -194,6 +194,7 @@ let pflanzenSchalten = null;
     textSetzen(status, fehler);
   }
   function haltstand(html) {
+    if (html.match(/data-start="[^"]*"/g)?.length !== 1) { return null; }
     var marken = html.match(/data-nothalt="[^"]*"/g);
     if (marken?.length !== 1) { return null; }
     return /data-nothalt="(gesetzt|frei|offen)"/.exec(marken[0])?.[1];
@@ -1177,12 +1178,16 @@ let pflanzenSchalten = null;
     var neu = { warten: new AbortController() };
     function ausfall() {
       if (neu !== kanal) { return; }
+      // Nur die laufende Gegenprobe verwerfen. Der HTTP-Takt prüft den Dienststart.
+      haltLeseprobe = null;
       schliesseKanal();
       erneutAb = Date.now() + 15000;
       if (!laeuft) { planeTakt(0); }
     }
     function vormerken(e) {
       if (neu !== kanal || pausiert || neuladen || typeof e.data !== "string") { return; }
+      // Der alte Beleg darf die bereits gemeldete Unterbrechung nicht überholen.
+      if ((start && kennung(e.data) !== start) || e.data.includes('data-bereit="nein"')) { unsicher(true); }
       naechster = e.data;
       if (!laeuft) { planeTakt(0); }
     }
@@ -1796,7 +1801,11 @@ let pflanzenSchalten = null;
         }
         if (mitTakt && (aufgaben || echtstand || uebersicht || statuspanel || front) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
         // Der zentrale Verbindungstest wartet auf die Bestätigung und lädt genau einmal neu.
-        if (start && neu && neu !== start) { return false; }
+        if (start && neu && neu !== start) {
+          // Ein direkt geöffneter Teil läuft auch außerhalb der gemeinsamen Taktprüfung.
+          if (klappenFeld) { unsicher(true); }
+          return false;
+        }
         // Eine vorübergehende Sperre ist kein bestätigter Leerstand.
         if (mitTakt && neu && instrumentGesperrt(t)) { lesepause(); return true; }
         if (mitTakt && ((uebersicht && !t.includes('class="uebersicht"')) ||
