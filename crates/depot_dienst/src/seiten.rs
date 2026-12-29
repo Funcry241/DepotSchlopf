@@ -541,6 +541,10 @@ fn auftrags_meldung(code: &str) -> Option<(&'static str, &'static str)> {
             "gut",
             "Updatesuche eingereiht. Das Ergebnis erscheint im Abschnitt Update.",
         ),
+        "update_echt_offen" => (
+            "offen",
+            "Update nicht gestartet. Ein Echtgeldauftrag ist noch offen oder sein Stand ist unklar. Prüfe den Echtgeldabgleich.",
+        ),
         "update_belegt" => (
             "offen",
             "Update nicht eingereiht: Es geht nur, wenn kein anderer Auftrag läuft oder wartet.",
@@ -3605,17 +3609,21 @@ fn installationsangebot(
             Freigabe::Erteilt => {}
         }
     } else {
-        let installation = if z.updateautomatik == Automatik::HandelsauftragOffen {
-            s.push_str("<p class=\"kopf offen\">Ein Echtgeldauftrag ist noch offen oder sein Stand ist unklar. Die automatische Installation wartet bis zur nächsten Prüfung.</p>");
-            String::new()
-        } else if z.updateautomatik == Automatik::Bereit {
-            s.push_str(if z.automatik_fehler().is_some() {
-                "<p class=\"kopf offen\">Automatische Installation angehalten. Bitte den Zeitplan und die Laufvermerke prüfen.</p>"
-            } else if z.zeitplan.an {
-                "<p class=\"kopf offen\">Die automatische Installation wartet auf Leerlauf. Bei aktivem Zeitplan beginnt sie erst nach Handel und Nachlauf oder an einem freien Tag.</p>"
+        let bereit = z.updateautomatik == Automatik::Bereit;
+        let angehalten = bereit && z.automatik_fehler().is_some();
+        if bereit && !angehalten {
+            s.push_str(if z.zeitplan.an {
+                "<p class=\"kopf offen\">Die automatische Installation wartet auf Leerlauf. Bei aktivem Zeitplan beginnt sie erst nach Handel und Nachlauf oder an einem freien Tag.</p>\
+                <p>Installierst du jetzt, startet der Dienst neu. Geplante Läufe können sich verschieben.</p>"
             } else {
                 "<p class=\"kopf offen\">Die automatische Installation wartet auf Leerlauf.</p>"
             });
+        }
+        let installation = if angehalten {
+            s.push_str("<p class=\"kopf offen\">Automatische Installation angehalten. Bitte den Zeitplan und die Laufvermerke prüfen.</p>");
+            String::new()
+        } else if z.updateautomatik == Automatik::HandelsauftragOffen {
+            s.push_str("<p class=\"kopf offen\">Ein Echtgeldauftrag ist noch offen oder sein Stand ist unklar. Die automatische Installation wartet bis zur nächsten Prüfung.</p>");
             String::new()
         } else if z.update_wartet_auf_ruhe() && !suchbetrieb {
             s.push_str(
@@ -3624,11 +3632,11 @@ fn installationsangebot(
             );
             "<button type=\"button\" disabled>Update installieren</button>".to_owned()
         } else {
-            s.push_str(if suchbetrieb {
-                "<p class=\"kopf angebotsstand\">Erneute Prüfung angefordert.</p>"
-            } else {
-                "<p class=\"kopf gut angebotsstand\">Die neue Version ist bereit zur Installation.</p>"
-            });
+            if suchbetrieb {
+                s.push_str("<p class=\"kopf angebotsstand\">Erneute Prüfung angefordert.</p>");
+            } else if !bereit {
+                s.push_str("<p class=\"kopf gut angebotsstand\">Die neue Version ist bereit zur Installation.</p>");
+            }
             s.push_str("<p>DepotSchlopf prüft, ob diese Version noch aktuell ist. Nur dann sichert es deine Papierdaten, installiert das Update und startet neu. Das dauert einige Minuten.</p>");
             if suchbetrieb {
                 "<button type=\"button\" disabled>Update installieren</button>".to_owned()

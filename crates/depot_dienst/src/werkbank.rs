@@ -1692,6 +1692,12 @@ impl Dienst {
         if self.update_freigabe(&z) != crate::update_angebot::Freigabe::Erteilt {
             return Err("update_freigabe_fehlt");
         }
+        if z.update_wartet_auf_ruhe() || z.programmstand_wird_gesichert {
+            return Err("update_belegt");
+        }
+        if !self.handelsauftraege_abgeschlossen() {
+            return Err("update_echt_offen");
+        }
         let nr = z.naechste_nr;
         einreihen(
             &mut z,
