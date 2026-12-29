@@ -527,6 +527,9 @@ fn automatische_installation_bleibt_am_handelsmorgen_aus() -> Result<(), String>
     assert!(d.sperre().warteschlange.is_empty());
     assert!(!daten.join("update_versuch.txt").exists());
     // Eine ausdrückliche Bestätigung von Hand bleibt möglich.
+    let html = get(&d, "/teil/update")?;
+    assert!(html.contains("Bei aktivem Zeitplan"));
+    assert!(html.contains(&format!("sha={UPDATE_SHA}\">Update installieren</a>")));
     assert!(bestaetige_update(&d)?.contains("m=update#update"));
     let z = d.sperre();
     let auftrag = some(z.warteschlange.front(), "Bestätigte Installation")?;
@@ -744,7 +747,7 @@ fn vertagte_installation_bleibt_nach_neustart_und_neuer_suche_moeglich() -> Resu
 }
 
 #[test]
-fn unklarer_echtauftrag_stoppt_nur_die_automatische_installation() -> Result<(), String> {
+fn unklarer_echtauftrag_stoppt_automatische_und_manuelle_installation() -> Result<(), String> {
     fn samstag(m: u8) -> Option<Zeitpunkt> {
         Zeitpunkt::frankfurt(Datum::neu(2026, 11, 7)?, 12, m, 0)
     }
@@ -761,6 +764,8 @@ fn unklarer_echtauftrag_stoppt_nur_die_automatische_installation() -> Result<(),
     let zeit = |m| some(samstag(m), "Prüfzeit");
     assert!(d.schritt(zeit(0)?).is_none());
     hintergrundlauf(&d, Art::UpdatePruefen, || samstag(0))?;
+    assert!(bestaetige_update(&d)?.contains("m=update_echt_offen"));
+    assert!(d.sperre().warteschlange.is_empty());
     assert!(d.schritt(zeit(1)?).is_none());
     let hinweis = get_um(&d, "/teil/update", zeit(1)?);
     assert!(

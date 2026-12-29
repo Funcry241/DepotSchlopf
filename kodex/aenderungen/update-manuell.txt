@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Bestätigte manuelle Installation bei wartender Updateautomatik anbieten und vor dem Einreihen offene oder unklare Echtaufträge sperren
+pfade:
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/update.rs
