@@ -409,7 +409,7 @@ mod tests {
                         }
                     });
                     assert!(
-                        s.quellen.is_some_and(|q| q.betrieb == neu.betrieb),
+                        s.alle_quellen() == Some(neu),
                         "alte Quelle hat neuen Stand verdrängt"
                     );
                 });
@@ -418,7 +418,7 @@ mod tests {
                     assert!(gelesen.recv_timeout(Duration::from_secs(10)).is_ok());
                     neu
                 });
-                assert!(s.quellen.is_some_and(|q| q.betrieb == neu.betrieb));
+                assert!(s.alle_quellen() == Some(neu));
                 drop(s);
                 assert!(fertig.send(()).is_ok());
             });
