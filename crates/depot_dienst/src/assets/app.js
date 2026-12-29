@@ -209,11 +209,20 @@ let pflanzenSchalten = null;
   }
   // Nur eine nach dem Belegabruf gestartete Front kann diesen Beleg überholen.
   var haltLeseprobe = null;
+  function haltBestaetigen(probe) {
+    // Kommt der Beleg zuerst, wartet er auf die bereits gestartete Front.
+    if (probe !== haltLeseprobe || probe.folge !== standFolge || probe.wartet || !probe.beleg) { return; }
+    haltLeseprobe = null;
+    zeigeHalt("gesetzt");
+    probe.beleg.textContent = "Halt bestätigt. Bereits gesendete Aufträge bleiben im Abgleich.";
+    standFolge += 1;
+  }
   async function nothalt(form) {
     var ausgabe = form.querySelector("output");
     var knopf = form.querySelector("button");
     if (knopf.disabled) { return; }
     knopf.disabled = true;
+    haltLeseprobe = null;
     ausgabe.textContent = "Halt unbestätigt";
     var a = new AbortController();
     var frist = setTimeout(function () { a.abort(); }, 6000);
@@ -224,18 +233,16 @@ let pflanzenSchalten = null;
         body:new URLSearchParams(new FormData(form)), signal:a.signal});
       if (!(r.type === "opaqueredirect" || r.ok)) { return; }
       if (folge !== standFolge || pausiert || neuladen || andererStart || herzVerbindung) { return; }
-      probe = { wartet: false };
+      probe = { folge, wartet: false, beleg: null };
       haltLeseprobe = probe;
       var t = await lade("/teil/not-halt");
-      if (folge !== standFolge || haltLeseprobe !== probe || probe.wartet) { return; }
       if (start && kennung(t) === start && haltstand(t) === "gesetzt") {
-        zeigeHalt("gesetzt");
-        ausgabe.textContent = "Halt bestätigt. Bereits gesendete Aufträge bleiben im Abgleich.";
-        standFolge += 1;
+        probe.beleg = ausgabe;
+        haltBestaetigen(probe);
       }
     } catch (_) { /* Keine Bestätigung ohne Rückmeldung. */ }
     finally {
-      if (probe && haltLeseprobe === probe) { haltLeseprobe = null; }
+      if (probe && haltLeseprobe === probe && !probe.beleg) { haltLeseprobe = null; }
       clearTimeout(frist);
       knopf.disabled = false;
     }
@@ -1070,7 +1077,7 @@ let pflanzenSchalten = null;
     var halt = document.querySelector("[data-pilz] output");
     if (istEs && halt?.textContent?.startsWith("Halt bestätigt")) { halt.textContent = "Halt unbestätigt"; }
     document.body.toggleAttribute("data-ungeklaert", istEs);
-    if (istEs) { standFolge += 1; zentrale?.schliessen(); }
+    if (istEs) { haltLeseprobe = null; standFolge += 1; zentrale?.schliessen(); }
     else if (zentrale) { meldetafel(0); }
   }
   // Nur eine Aktualisierung gleichzeitig. Bei mehreren Meldungen reicht der
@@ -1762,7 +1769,7 @@ let pflanzenSchalten = null;
         }
         // Auch bei unverändertem HTML kann inzwischen der Taster betätigt worden sein.
         if (gegenprobe && gegenprobe === haltLeseprobe) {
-          if (halt === "gesetzt") { gegenprobe.wartet = false; }
+          if (halt === "gesetzt") { gegenprobe.wartet = false; haltBestaetigen(gegenprobe); }
           else { haltLeseprobe = null; }
         }
         if (halt) { zeigeHalt(halt); }
