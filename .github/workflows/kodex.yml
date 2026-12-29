@@ -225,6 +225,7 @@ jobs:
           python -B .github/scripts/test_kodex_tor.py .github/workflows/kodex.yml
           python -B .github/scripts/test_windows_update.py
           python -B .github/scripts/test_kodex_nachweis.py
+          python -B .github/scripts/test_kodex_teile.py
       - name: Windows-Update-Gegenprobe einplanen
         id: filter
         env:
@@ -242,6 +243,16 @@ jobs:
     if: ${{ !cancelled() && needs.kodex-tor.outputs.start == 'true' && needs.kodex-nachweis.outputs.wiederverwendet != 'ja' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      # Jeder Teil meldet sein Ergebnis, auch wenn ein anderer rot ist (wie --no-fail-fast).
+      fail-fast: false
+      matrix:
+        teil: [1, 2, 3, 4]
+    env:
+      # Teil i von 4: jeder Teil listet alle Fälle und führt seine Auswahl aus.
+      # Format und Clippy laufen im ersten Teil. Der Sammeljob zählt nach.
+      DEPOT_KODEX_TEIL: ${{ matrix.teil }}/4
+      DEPOT_KODEX_TEILBERICHT: ${{ runner.temp }}/kodex-teil.txt
     steps:
       - uses: actions/checkout@v5
         with:
@@ -258,8 +269,15 @@ jobs:
             BASIS=$(python -B .github/scripts/kodex_nachweis.py basis)
           fi
           cargo run --locked -p depot_lauf -- alles --basis "$BASIS"
+      - name: Teilbericht für die Nachzählung bereitstellen
+        uses: actions/upload-artifact@v6
+        with:
+          name: kodex-teil-linux-${{ matrix.teil }}
+          path: ${{ runner.temp }}/kodex-teil.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Assistenten-Export bereitstellen
-        if: always()
+        if: ${{ always() && matrix.teil == 1 }}
         uses: actions/upload-artifact@v6
         with:
           name: assistant_export_latest
@@ -332,6 +350,17 @@ jobs:
       - name: Identischen grünen PR-Lauf übernehmen
         if: needs.kodex-nachweis.outputs.wiederverwendet == 'ja'
         run: echo "Linux-Prüfungen aus vollständig grünem PR-Lauf übernommen."
+      - uses: actions/checkout@v5
+        if: needs.kodex-nachweis.outputs.wiederverwendet != 'ja'
+      - name: Teilberichte laden
+        if: needs.kodex-nachweis.outputs.wiederverwendet != 'ja'
+        uses: actions/download-artifact@v7
+        with:
+          pattern: kodex-teil-linux-*
+          path: ${{ runner.temp }}/kodex-teile
+      - name: Alle Testfälle über die Teile nachzählen
+        if: needs.kodex-nachweis.outputs.wiederverwendet != 'ja'
+        run: python -B .github/scripts/kodex_teile.py "$RUNNER_TEMP/kodex-teile" 4
       - name: Beide Linux-Prüfungen bestätigen
         if: needs.kodex-nachweis.outputs.wiederverwendet != 'ja'
         env:
@@ -346,6 +375,16 @@ jobs:
     if: ${{ !cancelled() && needs.kodex-tor.outputs.start == 'true' && needs.kodex-nachweis.outputs.wiederverwendet != 'ja' }}
     runs-on: windows-latest
     timeout-minutes: 40
+    strategy:
+      # Jeder Teil meldet sein Ergebnis, auch wenn ein anderer rot ist (wie --no-fail-fast).
+      fail-fast: false
+      matrix:
+        teil: [1, 2, 3, 4]
+    env:
+      # Teil i von 4: jeder Teil listet alle Fälle und führt seine Auswahl aus.
+      # Format und Clippy laufen im ersten Teil. Der Sammeljob zählt nach.
+      DEPOT_KODEX_TEIL: ${{ matrix.teil }}/4
+      DEPOT_KODEX_TEILBERICHT: ${{ runner.temp }}/kodex-teil.txt
     steps:
       - name: Temporäre Dateien im Arbeitsbereich des Runners ablegen
         shell: pwsh
@@ -393,14 +432,21 @@ jobs:
           cargo run --locked -p depot_lauf -- alles --basis "$env:BASIS"
           exit $LASTEXITCODE
       - name: Geprüften Bauordner für Folgeläufe speichern
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bauordner.outputs.pfad != '' && steps.gate-baucache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && matrix.teil == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bauordner.outputs.pfad != '' && steps.gate-baucache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ steps.bauordner.outputs.pfad }}
           key: kodex-bau-v1-gate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+      - name: Teilbericht für die Nachzählung bereitstellen
+        uses: actions/upload-artifact@v6
+        with:
+          name: kodex-teil-windows-${{ matrix.teil }}
+          path: ${{ runner.temp }}/kodex-teil.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Windows-Assistenten-Export bereitstellen
-        if: always()
+        if: ${{ always() && matrix.teil == 1 }}
         uses: actions/upload-artifact@v6
         with:
           name: assistant_export_windows
@@ -513,6 +559,15 @@ jobs:
         run: echo "Windows-Prüfungen aus vollständig grünem PR-Lauf übernommen."
       - uses: actions/checkout@v5
         if: needs.kodex-nachweis.outputs.wiederverwendet != 'ja'
+      - name: Teilberichte laden
+        if: needs.kodex-nachweis.outputs.wiederverwendet != 'ja'
+        uses: actions/download-artifact@v7
+        with:
+          pattern: kodex-teil-windows-*
+          path: ${{ runner.temp }}/kodex-teile
+      - name: Alle Testfälle über die Teile nachzählen
+        if: needs.kodex-nachweis.outputs.wiederverwendet != 'ja'
+        run: python -B .github/scripts/kodex_teile.py "$RUNNER_TEMP/kodex-teile" 4
       - name: Beide Windows-Prüfungen bestätigen
         if: needs.kodex-nachweis.outputs.wiederverwendet != 'ja'
         env:

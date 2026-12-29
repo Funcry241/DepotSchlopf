@@ -20,8 +20,15 @@ use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 fn cargo(wurzel: &std::path::Path, args: &[&str]) -> bool {
-    if cfg!(windows) && args.first() == Some(&"test") {
-        return testlauf::parallel(wurzel).unwrap_or_else(|e| {
+    let teil = match testlauf::Teil::aus_umgebung() {
+        Ok(teil) => teil,
+        Err(e) => {
+            eprintln!("[Kodex] {e}");
+            return false;
+        }
+    };
+    if (cfg!(windows) || teil.is_some()) && args.first() == Some(&"test") {
+        return testlauf::parallel(wurzel, teil).unwrap_or_else(|e| {
             eprintln!("[Kodex] Paralleler Testlauf fehlgeschlagen: {e}");
             false
         });
@@ -148,26 +155,44 @@ fn main() -> ExitCode {
     }
     println!("[Kodex] Struktur, Festschreibung, Quellscan, Essenz: in Ordnung");
 
-    if voll {
-        let schritte: [&[&str]; 3] = [
-            &["fmt", "--all", "--check"],
-            &[
-                "clippy",
-                "--workspace",
-                "--all-targets",
-                "--",
-                "-D",
-                "warnings",
-            ],
-            &["test", "--workspace", "--no-fail-fast"],
-        ];
-        for s in schritte {
-            if !cargo(&wurzel, s) {
-                eprintln!("[Kodex] ABGELEHNT: cargo {} fehlgeschlagen", s.join(" "));
-                return ExitCode::FAILURE;
-            }
-        }
+    if voll && !voller_lauf(&wurzel) {
+        return ExitCode::FAILURE;
     }
     println!("[Kodex] Gate offen.");
     ExitCode::SUCCESS
+}
+
+/// Format, Clippy und Tests. Bei aufgeteilten Tests prüft nur der erste Teil Format und Clippy.
+fn voller_lauf(wurzel: &std::path::Path) -> bool {
+    let schritte: [&[&str]; 3] = [
+        &["fmt", "--all", "--check"],
+        &[
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+        &["test", "--workspace", "--no-fail-fast"],
+    ];
+    // Bei aufgeteilten Tests prüft nur der erste Teil Format und Clippy.
+    let teil = match testlauf::Teil::aus_umgebung() {
+        Ok(teil) => teil,
+        Err(e) => {
+            eprintln!("[Kodex] ABGELEHNT: {e}");
+            return false;
+        }
+    };
+    for s in schritte {
+        if s.first() != Some(&"test") && teil.is_some_and(|t| !t.erster()) {
+            println!("[Kodex] cargo {} · im ersten Teil", s.join(" "));
+            continue;
+        }
+        if !cargo(wurzel, s) {
+            eprintln!("[Kodex] ABGELEHNT: cargo {} fehlgeschlagen", s.join(" "));
+            return false;
+        }
+    }
+    true
 }
