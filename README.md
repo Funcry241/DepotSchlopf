@@ -115,6 +115,8 @@ Fehlt ein Schlüssel, wird dieser Berater nicht gefragt. Die KI-Kosten sind auf 
 
 ### Lokale KI im Papierbetrieb
 
+[Qwen 4 vorab prüfen](docs/qwen4-vorbereitung.md) liest Modellwahl, Ollama-Version und freien Grafikspeicher aus. Die aktive Modellwahl bleibt erhalten.
+
 Unter **Deine Aufgaben → Jederzeit → Lokale KI** kannst du die lokale Analyse ausschalten, auf den Abend beschränken und optional den Strompreis in Cent je kWh hinterlegen. Ein gespeichertes Aus bleibt erhalten. Aufträge und Updates haben Vorrang.
 
 Für die Tagesnotiz unter **Papiergeld → Einrichtung → Zeitplan** die Schlagzeilen und die Vorbereitung für börsenfreie Tage einschalten, „Nur lokal vorbereiten“ wählen und den Zeitplan aktivieren. Vorhandene externe Pläne behalten ihre Einstellung. Die lokale Notiz nennt einen Beleg, eine mögliche Wirkung und eine Gegenprobe. Ein fehlender oder fehlerhafter Versuch löst keine bezahlte Ersatzfrage aus.

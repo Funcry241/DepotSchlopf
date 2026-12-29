@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Qwen 4 ohne Modellstart vorprüfen und den Rückfall auf eindeutig bestätigte lokale Modellstände begrenzen
+pfade:
+README.md
+crates/depot_berater/src/lokal.rs
+crates/depot_berater/src/lokal/verwaltung.rs
+crates/depot_berater/src/lokal/verwaltung/qwen4.rs
+crates/depot_berater/tests/reservemodell.rs
+docs/qwen4-vorbereitung.md
