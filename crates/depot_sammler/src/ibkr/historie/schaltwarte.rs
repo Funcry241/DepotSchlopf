@@ -20,7 +20,7 @@ use std::{
 };
 
 fn frei() -> bool {
-    depot_sammler::jetzt().is_some_and(historienruhe)
+    crate::jetzt().is_some_and(historienruhe)
 }
 
 fn fehler(e: &Error) -> String {
@@ -83,11 +83,14 @@ fn wert(client: &Client, name: &str, isin: &str) -> bool {
         let alt = s.spawn(|| {
             let antwort = woche(client, &c, true);
             let ok = antwort.is_ok();
-            println!("[Historie] {name} 2014 {}", antwort.unwrap_or_else(|e| e));
+            println!(
+                "[Historie] {name} 2014 {}",
+                antwort.unwrap_or_else(std::convert::identity)
+            );
             ok
         });
         s.spawn(|| {
-            let aktuell = woche(client, &c, false).unwrap_or_else(|e| e);
+            let aktuell = woche(client, &c, false).unwrap_or_else(std::convert::identity);
             println!("[Historie] {name} Woche {aktuell}");
         });
         if frei() {
