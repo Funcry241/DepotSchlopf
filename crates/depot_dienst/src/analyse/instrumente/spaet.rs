@@ -75,7 +75,7 @@ fn spaete_sperre_im_kostenvergleich_erneut_lesen_bei_gleicher_teilversion() -> R
         Dienst::neu(
             wurzel.clone(),
             "test".into(),
-            Box::new(|_, _| std::process::Command::new("unbenutzt")),
+            Box::new(|_, _| unreachable!("Die Anzeige startet keinen Auftrag")),
             crate::lagerechner(std::sync::Arc::new(crate::System)),
         )
     };
