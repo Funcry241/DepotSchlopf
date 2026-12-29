@@ -2458,7 +2458,7 @@ test('Pflanzenbewuchs aus verhindert den Atlasabruf und beendet laufende Abrufe'
 });
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():{},timeOrigin=0,erststand=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,sprung=null}={}) {
+function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():{},timeOrigin=0,erststand=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,mehr=null,fach=null,sprung=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const haltKlassen=new Set(), hinweis={}, beobachter=[];
   const pilz={classList:{toggle(name,an){if(an)haltKlassen.add(name);else haltKlassen.delete(name);}}};
@@ -2489,6 +2489,7 @@ function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():
         });
     },
     getAttribute:()=>urls[i],
+    closest:s=>s==='[data-lesefach]'&&urls[i]?.startsWith('/teil/chronik?')?fach:null,
     contains(e){return [...this.fokuspunkte.values()].includes(e);},
     querySelector(s){return s==='form#geldbewegung' && urls[i]==='/teil/papierpruefungen'?geldbewegung:null;},
     querySelectorAll(s){return s==='[data-wert][data-schluessel]'?this.werte:[];}
@@ -2519,6 +2520,7 @@ function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():
     if(s==="[data-pilz] output")return haltausgabe;
     if(s===".otterlampe")return tafel;
     if(sprung && s===".live-kopf")return sprung.kopf;
+    if(s==="details#mehr" && mehr)return mehr;
     if(s==="details#mehr")return sprung?{tagName:'DETAILS',addEventListener(){},querySelectorAll:()=>[]}:{open:true};
     if(s==='form[data-erstfreigabe]')return budget?.erstfreigabe??null;
     if(s==='[data-blindentscheidung]')return blind?{}:null;
@@ -3458,6 +3460,93 @@ test('NOT-HALT sendet einmal trotz offener Eingabe und wartet auf Dienstbeleg',a
     assert.equal(ausgabe.textContent.startsWith('Halt bestätigt'),wert==='gesetzt');
     assert.equal(f.input.value,'Entwurf');assert.deepEqual(b.navigations,[]);
   }
+});
+function klappenprobe(response,haltausgabe){
+  const teil=()=>({tagName:'DETAILS',open:false,addEventListener(n,f){this[n]=f;},
+    schalten(auf){this.open=auf;this.toggle();}});
+  const fach=teil(),mehr=teil(),quellen=[];
+  mehr.querySelectorAll=s=>s==='[data-lesefach]'?[fach]:[];
+  class Quelle {
+    constructor(){quellen.push(this);}
+    close(){this.zu=true;}
+    sende(n){this.onmessage({data:health()+'<i data-version="1-1-'+n+'"></i>'});}
+  }
+  const urls=['/teil/live','/teil/klappe','/teil/statuspanel?profil=papier','/teil/chronik?profil=papier'];
+  const b=browser({href:'http://127.0.0.1:47410/papier/',EventSource:Quelle,erststand:'1-1-1',
+    takt:true,parts:urls.length,urls,mehr,fach,haltausgabe,response});
+  return {b,mehr,fach,quellen};
+}
+for(const zeit of ['zu','während POST','während Beleg','nach Bestätigung','echte Pause']){
+  test('NOT-HALT und Mehr: '+zeit,async()=>{
+    let posten,lesen;
+    const ausgabe={textContent:''},knopf={};
+    const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+    const {b,mehr,fach,quellen}=klappenprobe(u=>{
+      if(u==='/not-halt')return new Promise(ok=>{posten=ok;});
+      if(u==='/teil/not-halt')return new Promise(ok=>{lesen=ok;});
+      return reply(u==='/teil/staende'?'{}':health());
+    },ausgabe);
+    quellen[0].sende(1);
+    await b.advance(0);
+    const oeffnen=async wann=>{
+      if(zeit!==wann)return;
+      mehr.schalten(true);
+      await b.advance(0);
+      fach.schalten(true);
+      await b.advance(0);
+    };
+    b.docEvents.submit(ereignis(form,knopf));
+    await oeffnen('während POST');
+    posten({type:'opaqueredirect'});
+    await new Promise(ok=>setImmediate(ok));
+    await oeffnen('während Beleg');
+    assert.equal(ausgabe.textContent,'Halt unbestätigt');
+    assert.equal(typeof lesen,'function');
+    const pause=zeit==='echte Pause';
+    if(pause)b.events.pagehide();
+    lesen(reply(health()+'<i data-nothalt="gesetzt"></i>'));
+    await new Promise(ok=>setImmediate(ok));
+    await oeffnen('nach Bestätigung');
+    assert.match(ausgabe.textContent,pause?/^Halt unbestätigt$/:/^Halt bestätigt/);
+    assert.equal(knopf.disabled,false);
+    const belege=b.requests.filter(r=>r.url==='/teil/not-halt');
+    assert.equal(belege.length,1);
+    assert.equal(belege[0].options.signal.aborted,pause);
+    assert.equal(b.requests.filter(r=>r.url==='/not-halt').length,1);
+    assert.equal(b.document.body['data-ungeklaert'],pause);
+    assert.equal(quellen.length,1);
+    assert.equal(!!quellen[0].zu,pause);
+    if(pause)return;
+    assert.deepEqual(b.requests.filter(r=>!r.url.includes('not-halt')).map(r=>r.url),
+      zeit==='zu'?[]:['/teil/staende','/teil/chronik?profil=papier']);
+    if(zeit!=='zu')assert.deepEqual(b.requests.find(r=>r.url==='/teil/staende').options.headers['X-Teile']
+      .split(',').map(p=>p.split(':')[0]),['/teil/klappe','/teil/statuspanel?profil=papier']);
+  });
+}
+test('Mehr teilt den Abruf mit dem Takt und verwirft verspätete Antworten nach Ausfall',async()=>{
+  let antwort;
+  const {b,mehr,fach,quellen}=klappenprobe(u=>u==='/teil/staende'?reply('{}'):new Promise(ok=>{antwort=ok;}));
+  quellen[0].sende(1);
+  await b.advance(0);
+  mehr.schalten(true);
+  fach.schalten(true);
+  await new Promise(ok=>setImmediate(ok));
+  quellen[0].sende(1);
+  await b.advance(0);
+  assert.equal(b.requests.length,2);
+  antwort(reply('Erster Stand'));
+  await new Promise(ok=>setImmediate(ok));
+  assert.equal(b.elements[3].innerHTML,'Erster Stand');
+  fach.schalten(false);
+  quellen[0].sende(2);
+  await b.advance(0);
+  fach.schalten(true);
+  quellen[0].onmessage({data:health('alt',false)});
+  await b.advance(0);
+  assert.equal(b.document.body['data-ungeklaert'],true);
+  antwort(reply('Zu spät'));
+  await new Promise(ok=>setImmediate(ok));
+  assert.equal(b.elements[3].innerHTML,'Erster Stand');
 });
 test('Frische Front berichtigt die Haltbestätigung auch bei unverändertem Inhalt',async()=>{
   for(const vorher of ['gesetzt','frei','offen'])for(const aktuell of ['frei','offen']){
