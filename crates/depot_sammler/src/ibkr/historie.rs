@@ -24,13 +24,9 @@ fn kontrakt(details: &[ContractDetails], id: &Isin) -> Option<Contract> {
     })
 }
 
-fn probe(wurzel: &Path, id: &Isin) -> Result<String, &'static str> {
-    let papier = papierbereich(wurzel)?;
-    if papier.port() != 4002 {
-        return Err("Papier-Port stimmt nicht");
-    }
-    let client = verbinde(&papier, false)?;
-    konten_pruefen(&client, &papier, false)?;
+pub mod schaltwarte;
+
+fn kontrakt_suchen(client: &ibapi::Client, id: &Isin) -> Result<Contract, &'static str> {
     let suche = Contract {
         security_type: SecurityType::Stock,
         exchange: "IBIS".into(),
@@ -44,8 +40,17 @@ fn probe(wurzel: &Path, id: &Isin) -> Result<String, &'static str> {
         .subscribe()
         .and_then(|abo| abo.collect_to_end_within(FRIST))
         .map_err(|_| "Kontraktsuche offen")?;
-    let c = kontrakt(&details, id)
-        .ok_or("Kein eindeutiger Xetra-Kontrakt mit bestätigter ISIN und EUR")?;
+    kontrakt(&details, id).ok_or("Kein eindeutiger Xetra-Kontrakt mit bestätigter ISIN und EUR")
+}
+
+fn probe(wurzel: &Path, id: &Isin) -> Result<String, &'static str> {
+    let papier = papierbereich(wurzel)?;
+    if papier.port() != 4002 {
+        return Err("Papier-Port stimmt nicht");
+    }
+    let client = verbinde(&papier, false)?;
+    konten_pruefen(&client, &papier, false)?;
+    let c = kontrakt_suchen(&client, id)?;
     let anfang = client
         .head_timestamp(&c, WhatToShow::Trades, TradingHours::Regular)
         .map_err(|_| "Historienbeginn offen. Marktdatenrechte oder Datenbestand prüfen")?;

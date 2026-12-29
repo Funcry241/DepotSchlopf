@@ -89,3 +89,44 @@ pub fn kontonummer_gueltig(konto: &str) -> bool {
             !nr.is_empty() && nr.len() <= 20 && nr.bytes().all(|b| b.is_ascii_digit())
         })
 }
+
+/// Konservatives Ruhefenster in Frankfurt, mit Reserve für den 60-Sekunden-Abbruch.
+/// Werktags auch an Feiertagen gesperrt, damit keine Feiertagsannahme den Start erlaubt.
+pub fn historienruhe(jetzt: crate::Zeitpunkt) -> bool {
+    let Some((tag, stunde, minute, _, _)) = jetzt.in_frankfurt() else {
+        return false;
+    };
+    match tag.wochentag() {
+        Some(6 | 7) => true,
+        Some(1..=5) => (stunde, minute) < (7, 59) || stunde >= 22,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod historientests {
+    use super::*;
+    #[test]
+    fn ruhe_mit_anlaufreserve() -> Result<(), &'static str> {
+        for monat in [1, 7] {
+            let tag = crate::Datum::neu(2026, monat, 6).ok_or("Tag")?;
+            for (h, m, erlaubt) in [
+                (7, 58, true),
+                (7, 59, false),
+                (8, 0, false),
+                (21, 59, false),
+                (22, 0, true),
+            ] {
+                assert_eq!(
+                    historienruhe(crate::Zeitpunkt::frankfurt(tag, h, m, 0).ok_or("Zeit")?),
+                    erlaubt
+                );
+            }
+        }
+        let sa = crate::Datum::neu(2026, 1, 10).ok_or("Samstag")?;
+        assert!(historienruhe(
+            crate::Zeitpunkt::frankfurt(sa, 12, 0, 0).ok_or("Zeit")?
+        ));
+        Ok(())
+    }
+}

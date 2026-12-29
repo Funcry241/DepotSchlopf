@@ -1,0 +1,16 @@
+klasse: Funktion
+zweck: Xetra-Stichproben für EUNL und Adidas außerhalb der Handelszeit am Papier-Gateway lesen
+pfade:
+crates/depot_dienst/src/betriebskopf.rs
+crates/depot_dienst/src/ibkr_papier.rs
+crates/depot_dienst/src/ibkr_papier/historie.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/programmstand.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/dienst/ibkr_papier.rs
+crates/depot_dienst/tests/programmstand.rs
+crates/depot_kern/src/ibkr_papier.rs
+crates/depot_sammler/src/ibkr/historie.rs
+crates/depot_sammler/src/ibkr/historie/schaltwarte.rs
+crates/depot_sammler/src/main.rs
+docs/historienimport.md

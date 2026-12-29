@@ -1,5 +1,7 @@
 //! Einrichtung und lesender Verbindungstest für das lokale IBKR Gateway.
 
+pub(crate) mod historie;
+
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -289,6 +291,7 @@ pub(crate) fn speichern(d: &Dienst, wert: &str, aufgaben: bool) -> Vec<u8> {
         || [
             Art::IbkrPapier,
             Art::IbkrKursprobe,
+            Art::IbkrHistorienprobe,
             Art::IbkrJournal,
             Art::IbkrAbgleich,
             Art::IbkrNeustartVorschau,
@@ -466,6 +469,7 @@ pub(crate) fn pruefungen(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let simulation = crate::seiten::papierdiagnose_teil(&d.token, &d.sperre());
     let abruf = status(d);
     let kursprobe = kursprobe_status(d);
+    let historie = historie::status(d, jetzt);
     let (abgleich, hilfe, nachweise) = crate::ibkr_abgleich::pruefungsstand(d, jetzt);
     format!(
         "<details id=\"papierpruefung-werkzeuge\"><summary>Technische Details · Papierprüfungen</summary><div class=\"papierpruefungen-tabelle\"><table aria-label=\"Papierprüfungen\" role=\"table\">\
@@ -479,6 +483,9 @@ pub(crate) fn pruefungen(d: &Dienst, jetzt: Zeitpunkt) -> String {
          <tr id=\"ibkr-kursprobe\" role=\"row\"><th id=\"ibkr-gateway-details\" scope=\"row\" role=\"rowheader\">IBKR-Kursprobe</th>\
          <td role=\"cell\">Prüft am Papier-Gateway, ob für einen eingerichteten Xetra-Wert ein aktueller verzögerter Kurs mit Handelszeit ankommt.</td>\
          <td role=\"cell\">{kursprobe}</td></tr>\
+         <tr id=\"ibkr-historienprobe\" role=\"row\"><th scope=\"row\" role=\"rowheader\">Xetra-Historie</th>\
+         <td role=\"cell\">EUNL und Adidas am Papier-Gateway. Je eine Woche im Januar 2014 und heute zum Vergleich. Nur lesend, ohne Abo-Abschluss oder Import. Eine Stichprobe belegt keine lückenlose Historie.</td>\
+         <td role=\"cell\">{historie}</td></tr>\
          <tr id=\"ibkr-abgleich\" role=\"row\"><th scope=\"row\" role=\"rowheader\">IBKR-Journalabgleich</th>\
          <td role=\"cell\">Vergleicht Bargeld, Positionen und offene Orders mit dem Journal.</td><td role=\"cell\">{abgleich}</td></tr>\
          </tbody></table></div></details>{hilfe}{nachweise}"

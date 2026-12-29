@@ -35,3 +35,13 @@ cargo run --locked -p depot_sammler -- historie importieren DE000A1EWWW0
 ```
 
 Ablage als `daten/b66-<ISIN>-<Unixsekunden>.csv`. Die Veröffentlichung über einen zusätzlichen Dateilink erfordert ein Dateisystem mit Hardlinks, etwa NTFS. Kein Überschreiben. Der Import ist eine lokale Archivierung. Die Anbindung an die historische DAX-Auswertung folgt auf Grundlage von #793 und #794. Die zehn regulären Papieraktien und EUNL behalten ihre bisherigen Quellen.
+
+## Schaltwarte · Historie prüfen
+
+Unter Papiergeld → Einrichtung → Technische Details · Papierprüfungen prüft **Historie prüfen** einmalig EUNL und Adidas. Das Papier-Gateway muss auf Port 4002 laufen und genau das eingerichtete Papierkonto melden. Keine freie ISIN-Eingabe, kein Automatismus, keine Bestellung eines Abos, keine Orders und keine Übernahme ins Journal. Die reguläre Kurssperre gilt. Bei einem falschen Konto bricht diese Leseprobe ohne Änderung ab.
+
+Als vorsichtige Sperrzeit gilt Montag bis Freitag 07:59 bis vor 22:00 Uhr in Frankfurt, auch an Feiertagen. Die Minute vor 08:00 Uhr deckt die Laufzeitgrenze von 60 Sekunden ab. Der Sammler prüft das Zeitfenster nach dem Warten erneut.
+
+Je Wert werden Xetra-Tageskurse vom 6. bis 12. Januar 2014, die jüngsten sieben Kalendertage und der gemeldete Historienbeginn unabhängig abgefragt. „Nicht verfügbar“ gilt nur für die jeweilige Abfrage. Ein IBKR-Code steht dabei, soweit die Schnittstelle ihn liefert. Ein offener Beginn widerlegt keine erfolgreiche Wochenprobe. Auch ein Treffer zeigt weder eine vollständige Reihe noch die Gebühren deines Kontos.
+
+Vor einem künftigen Import die Preisbasis an Splits mit einer unabhängigen zweiten Quelle abgleichen. Keine potenziell splitbereinigten TRADES-Reihen als unbereinigte CSV importieren. Fehlende ausgeschiedene DAX-Mitglieder können die Rückschau verzerren. Diese Auswahlverzerrung und die Abdeckung sind bei einer späteren Auswertung ausdrücklich auszuweisen.
