@@ -9,6 +9,7 @@ use depot_kern::json::{self, Json};
 use super::super::{agent, prozess};
 use super::{AKTUELL, GROSS, KLEIN, Modellstand, bekannte_laufzeit, lesen, version};
 
+pub(in crate::lokal) const BEFEHL: &str = "qwen4-vorpruefung";
 const TAG: &str = "35b-a3b-q4_K_M";
 // Nur zum Erkennen eines geänderten Katalogeintrags. Keine Freigabe per Kurz-ID.
 const KATALOG: &str = "2590105c1e3f";
@@ -19,7 +20,7 @@ pub(in crate::lokal) fn lauf(daten: &Path, args: &[String]) -> ExitCode {
         [] => false,
         [option] if option == "--manifest" => true,
         _ => {
-            eprintln!("Aufruf: lokale-ki qwen4-vorpruefung [--manifest]");
+            eprintln!("Aufruf: lokale-ki {BEFEHL} [--manifest]");
             return ExitCode::FAILURE;
         }
     };
