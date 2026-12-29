@@ -1,0 +1,8 @@
+klasse: KodexAenderung
+zweck: Windows-Update bei geeigneten PRs parallel prüfen, damit main bei identischem Baum und identischer Basis den vollständigen Nachweis übernehmen kann.
+pfade:
+.github/scripts/kodex_nachweis.py
+.github/scripts/test_windows_update.py
+.github/scripts/windows_update.py
+kodex/festschreibung.txt
+kodex/freigaben/ci-pr-nachweis.txt

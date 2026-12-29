@@ -113,8 +113,8 @@ def pr_basis(geprueft, kopf, basis):
     return eltern[1]
 
 
-def belege_pr():
-    ereignis = ereignis_daten()
+def pr_belegname(ereignis):
+    """Prüft die Voraussetzungen, ohne einen Nachweis zu schreiben."""
     pr = ereignis["pull_request"]
     repository = ereignis["repository"]["id"]
     if pr["base"]["ref"] != "main" or pr["head"]["repo"]["id"] != repository:
@@ -128,7 +128,13 @@ def belege_pr():
     # Nur der mit GitHubs API unabhängig überprüfbare Fall bekommt einen Beleg.
     if git_baum(kopf) != baum:
         return
-    belegname = name(baum, git_baum(basis))
+    return name(baum, git_baum(basis))
+
+
+def belege_pr():
+    belegname = pr_belegname(ereignis_daten())
+    if not belegname:
+        return
     Path(os.environ["RUNNER_TEMP"], "kodex-nachweis.txt").write_text(
         f"{belegname}\n", encoding="utf-8"
     )
