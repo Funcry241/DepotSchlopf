@@ -2458,7 +2458,7 @@ test('Pflanzenbewuchs aus verhindert den Atlasabruf und beendet laufende Abrufe'
 });
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():{},timeOrigin=0,erststand=null,teilversionen=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,mehr=null,fach=null,sprung=null}={}) {
+function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():{},timeOrigin=0,erststand=null,erstinhalt=[],teilversionen=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,mehr=null,fach=null,sprung=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const haltKlassen=new Set(), hinweis={}, beobachter=[];
   const pilz={classList:{toggle(name,an){if(an)haltKlassen.add(name);else haltKlassen.delete(name);}}};
@@ -2472,7 +2472,7 @@ function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():
   const herz=element(),figuren=element(),dachs=element(),maus=element(),otter=element();
   const elements=Array.from({length:parts},(_,i)=>({
     dataset:erststand?{abdruck:'a'.repeat(64)}:{},
-    html:'alt',werte:[],fokuspunkte:new Map(),
+    html:erstinhalt[i]??'alt',werte:[],fokuspunkte:new Map(),
     appendChild(fragment){this.innerHTML=fragment.html;},
     get innerHTML(){return this.html;},
     set innerHTML(html){
@@ -2760,6 +2760,32 @@ test('100 unveränderte Takte sparen Abrufe, eine Budgetänderung lädt nur Live
   assert.equal(b.requests[0].options.headers['X-Teile'],'/teil/live:'+'a'.repeat(64));
   assert.equal(b.requests[0].options.headers['X-Teilstart'],'alt');
   assert.match(b.elements[0].html,/Budgetpause/);
+});
+test('Nur ein vorübergehend gesperrtes Instrument bei unveränderter Version nachlesen',async()=>{
+  let kanal,gesperrt=true;
+  class Quelle {constructor(){kanal=this;}close(){}}
+  const papier='/teil/instrumente?profil=papier', echt='/teil/instrumente?profil=echt';
+  const teile='instrumente?profil=papier:5,instrumente?profil=echt:2';
+  const offen=health()+'<details class="vumeter"></details>';
+  const pause=offen+'<!--INSTRUMENT-NACHLESEN-->', frei=offen+'<div class="zaehlwerk"></div>';
+  const b=browser({href:'http://127.0.0.1:47410/papier/',EventSource:Quelle,erststand:'1-1-1',erstinhalt:[pause,offen],
+    teilversionen:teile,takt:true,parts:2,urls:[papier,echt],
+    response:()=>reply(JSON.stringify({[papier]:[(gesperrt?'a':'b').repeat(64),gesperrt?pause:frei]}))});
+  const sende=async()=>{
+    kanal.onmessage({data:health()+'<i data-version="1-1-1" data-teilversionen="'+teile+'"></i>'});
+    await b.advance(0);
+  };
+  await sende();
+  assert.equal(b.elements[0].dataset.lesepause,'');
+  assert.equal(b.elements[0].dataset.ablesung,undefined);
+  assert.equal(b.document.body['data-ungeklaert'],false);
+  gesperrt=false;
+  await sende();
+  await sende();
+  assert.deepEqual(b.requests.map(r=>r.options.headers['X-Teile']),[papier+':',papier+':']);
+  assert.equal(b.elements[0].html,frei);
+  assert.equal(b.elements[0].dataset.lesepause,undefined);
+  assert.equal(b.elements[1].html,offen);
 });
 test('Quellwechsel während des Sammelabrufs lässt den Haltbeleg stehen und wird nachgelesen',async()=>{
   let wechsel=true;

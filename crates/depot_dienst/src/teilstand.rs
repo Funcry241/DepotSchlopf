@@ -12,10 +12,16 @@ pub(super) struct Abgleich {
     bestaetigt: BTreeMap<String, ((u64, u64), String)>,
     budgetquelle: Option<u64>,
     budgetversion: u64,
+    sicherung: bool,
+    sicherungsversion: u64,
 }
 
 impl Abgleich {
-    pub(super) fn budget_aktualisieren(&mut self, quelle: u64) {
+    pub(super) fn aktualisieren(&mut self, quelle: u64, sicherung: bool) {
+        if self.sicherung != sicherung {
+            self.sicherung = sicherung;
+            self.sicherungsversion = self.sicherungsversion.saturating_add(1);
+        }
         if self.budgetquelle != Some(quelle) {
             self.budgetquelle = Some(quelle);
             self.budgetversion = self.budgetversion.saturating_add(1);
@@ -28,7 +34,7 @@ impl Abgleich {
 struct Versionen {
     gesamt: u64,
     bedienung: u64,
-    teile: [(&'static str, u64); 16],
+    teile: [(&'static str, u64); 17],
 }
 
 impl Versionen {
@@ -38,11 +44,13 @@ impl Versionen {
         let v = |typ| s.version_fuer(typ);
         let aufgaben = v(Aufgaben);
         let echt = v(Echtstand);
+        let sicherung = gesamt.saturating_add(s.teile.sicherungsversion);
         Self {
             gesamt,
             bedienung: s.bedienung(),
             teile: [
-                ("live", gesamt.saturating_add(s.teile.budgetversion)),
+                ("live", sicherung.saturating_add(s.teile.budgetversion)),
+                ("sicherung", sicherung),
                 ("front", v(Front).saturating_add(aufgaben)),
                 (
                     "lage",
@@ -183,6 +191,10 @@ fn inhalt(antwort: &[u8]) -> Option<&str> {
     kopf.starts_with("HTTP/1.1 200 ").then_some(text)
 }
 
+fn standwechsel() -> Vec<u8> {
+    http::antwort(409, "application/json", br#"{"wechsel":true}"#)
+}
+
 pub(super) fn antwort(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, a: &http::Anfrage) -> Vec<u8> {
     mit_leser(d, jetzt, a, |url| lese(d, u, jetzt, url))
 }
@@ -229,6 +241,15 @@ fn mit_leser(
     for (url, alt) in ausstehend {
         let teil = lesen(url);
         let Some(text) = teil.as_deref().and_then(inhalt) else {
+            // Nur das Statuspanel meldet mit 409 einen Standwechsel schon
+            // beim Aufbau. Wie beim Abschluss den ganzen Abruf wiederholen.
+            if url.starts_with("/teil/statuspanel?")
+                && teil
+                    .as_deref()
+                    .is_some_and(|a| a.starts_with(b"HTTP/1.1 409 "))
+            {
+                return standwechsel();
+            }
             return http::text(409, "Teilstand fehlt");
         };
         let neu = sha256_hex(text.as_bytes());
@@ -249,7 +270,7 @@ fn mit_leser(
             .keys()
             .any(|url| vorher.fuer(url) != nachher.fuer(url))
         {
-            return http::antwort(409, "application/json", br#"{"wechsel":true}"#);
+            return standwechsel();
         }
         for (url, hash) in neu_gelesen {
             let version = vorher.fuer(url);
@@ -282,8 +303,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn hundert_warme_sammelabrufe_bauen_nichts_und_budgetwechsel_nur_live() -> Result<(), String> {
+    fn testdienst() -> Result<(Dienst, Zeitpunkt, std::path::PathBuf), String> {
         let wurzel = std::env::temp_dir().join(crate::neues_token());
         std::fs::create_dir_all(wurzel.join("daten")).map_err(|e| e.to_string())?;
         let d = Dienst::neu(
@@ -293,6 +313,79 @@ mod tests {
             crate::lagerechner(std::sync::Arc::new(crate::System)),
         );
         let jetzt = Zeitpunkt::lies("2026-12-21T11:20:00Z").ok_or("Zeit")?;
+        Ok((d, jetzt, wurzel))
+    }
+
+    #[test]
+    fn panelwechsel_verwirft_sammelabruf_ohne_lesefehler() -> Result<(), String> {
+        let (d, jetzt, wurzel) = testdienst()?;
+        let laden = |teil: &str, status| {
+            let a = anfrage(&d.start, &format!("/teil/journal:,{teil}:"));
+            mit_leser(&d, jetzt, &a, |url| {
+                if url == teil {
+                    Some(http::antwort(status, crate::HTML, b"Stand wird erneuert"))
+                } else {
+                    Some(http::antwort(200, crate::HTML, b"Journal"))
+                }
+            })
+        };
+        for profil in ["papier", "echt", "gemeinsam"] {
+            let panel = format!("/teil/statuspanel?profil={profil}");
+            assert_eq!(
+                laden(&panel, 409),
+                http::antwort(409, "application/json", br#"{"wechsel":true}"#)
+            );
+            assert_eq!(laden(&panel, 404), http::text(409, "Teilstand fehlt"));
+        }
+        assert_eq!(laden("/teil/live", 409), http::text(409, "Teilstand fehlt"));
+        assert!(anzeige::lesen(&d, jetzt).teile.bestaetigt.is_empty());
+        drop(d);
+        std::fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn externe_sicherung_endet_ohne_neue_standdatei() -> Result<(), String> {
+        let (d, jetzt, wurzel) = testdienst()?;
+        let daten = wurzel.join("daten");
+        std::fs::write(daten.join("sicherung_ziel.txt"), "test").map_err(|e| e.to_string())?;
+        std::fs::write(
+            daten.join("sicherung_stand.txt"),
+            "sicherung-stand-v1\nergebnis=laeuft\n",
+        )
+        .map_err(|e| e.to_string())?;
+        let sperre =
+            std::fs::File::create(daten.join("sicherung.lock")).map_err(|e| e.to_string())?;
+        sperre.try_lock().map_err(|e| e.to_string())?;
+        let vorher = anzeige::version(&d, jetzt);
+        let html = crate::live_inhalt(&d, jetzt);
+        assert!(html.contains("Sicherung läuft"));
+        let warm = anfrage(
+            &d.start,
+            &format!("/teil/live:{}", sha256_hex(html.as_bytes())),
+        );
+        let lesen = || antwort(&d, &crate::System, jetzt, &warm);
+        assert!(lesen().ends_with(b"\r\n\r\n{}"));
+        assert!(lesen().ends_with(b"\r\n\r\n{}"));
+        drop(sperre);
+        let nachher = anzeige::version(&d, jetzt);
+        assert!(inhalt(&lesen()).is_some_and(|t| t.contains("letzter Versuch abgebrochen")));
+        assert_eq!(vorher.0, nachher.0);
+        let geaendert: Vec<_> = vorher
+            .1
+            .split(',')
+            .zip(nachher.1.split(','))
+            .filter(|(alt, neu)| alt != neu)
+            .filter_map(|(alt, _)| alt.split_once(':').map(|(name, _)| name))
+            .collect();
+        assert_eq!(geaendert, ["live", "sicherung"]);
+        assert_eq!(nachher, anzeige::version(&d, jetzt));
+        drop(d);
+        std::fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn hundert_warme_sammelabrufe_bauen_nichts_und_budgetwechsel_nur_live() -> Result<(), String> {
+        let (d, jetzt, wurzel) = testdienst()?;
         let tag = jetzt.frankfurt_tag().ok_or("Tag")?;
         let aufbauten = Cell::new(0_u32);
         let laden = |a: &http::Anfrage| {

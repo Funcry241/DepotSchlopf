@@ -83,6 +83,7 @@ struct Lauf {
 pub(super) struct Stand {
     nummer: u64,
     letzte: Option<Lauf>,
+    sicherungsvermerk: Option<(u64, bool)>,
     aktiv: bool,
 }
 
@@ -163,9 +164,17 @@ fn mit_pruefer(
             return s;
         };
         s.pruefung.nummer = lauf.nummer;
+        let vermerk = s.pruefung.sicherungsvermerk;
         drop(s);
 
-        let neu = pruefe(d, jetzt);
+        let mut neu = pruefe(d, jetzt);
+        // Die Standdatei gehört zum Papierordner. Die externe Sperre kann
+        // dagegen ohne Dateiänderung enden, etwa bei einem abgebrochenen Lauf.
+        let vermerkt = match vermerk {
+            Some((quelle, wert)) if quelle == neu.papier => wert,
+            _ => crate::sicherung::lies(&d.wurzel).lauf_vermerkt(),
+        };
+        neu.sicherung = vermerkt && crate::sicherung::Stand::sperre_belegt(&d.wurzel);
         let mut s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
         s.zaehler.pruefungen.erfasse(grund);
         if leser == Leser::Verteiler {
@@ -184,6 +193,7 @@ fn mit_pruefer(
         if post != lauf.post {
             continue;
         }
+        s.pruefung.sicherungsvermerk = Some((neu.papier, vermerkt));
         s.pruefung.letzte = Some(lauf);
         return aktualisieren(s, jetzt, neu, start);
     }

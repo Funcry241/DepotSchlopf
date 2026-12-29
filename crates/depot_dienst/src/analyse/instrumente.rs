@@ -838,7 +838,11 @@ pub(crate) fn messung(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Messung {
         true,
         || werte(d, jetzt, echt),
     )
-    .unwrap_or_else(|| Messung::offen("Vergleichsdaten werden geprüft."))
+    .unwrap_or_else(|| Messung {
+        // Das Ende einer Lesesperre ändert keine Nutzdaten und damit keine Teilversion.
+        details: "<!--INSTRUMENT-NACHLESEN-->".into(),
+        ..Messung::offen("Vergleichsdaten werden geprüft.")
+    })
 }
 
 #[cfg(test)]
@@ -862,8 +866,15 @@ mod tests {
         let sperre = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
         let text = html(&d, jetzt, "profil=papier");
         assert!(!text.contains("zaehlwerk") && !text.contains("Monatsdaten fehlen"));
+        assert!(text.contains("<!--INSTRUMENT-NACHLESEN-->"));
+        let teil = crate::anzeige::Baustein::InstrumentePapier;
+        let version = crate::anzeige::lesen(&d, jetzt).version_fuer(teil);
         drop(sperre);
-        assert!(html(&d, jetzt, "profil=papier").contains("zaehlwerk"));
+        let frei = html(&d, jetzt, "profil=papier");
+        assert_eq!(crate::anzeige::lesen(&d, jetzt).version_fuer(teil), version);
+        assert!(frei.contains("zaehlwerk") && !frei.contains("<!--INSTRUMENT-NACHLESEN-->"));
+        let leer = html(&d, jetzt, "profil=echt");
+        assert!(!leer.contains("zaehlwerk") && !leer.contains("<!--INSTRUMENT-NACHLESEN-->"));
         let sperre = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
         assert!(journal(&d, false, |_, _| ()).is_some());
         drop(sperre);

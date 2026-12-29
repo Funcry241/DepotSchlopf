@@ -1680,6 +1680,9 @@ let pflanzenSchalten = null;
     var lage = url.startsWith("/teil/lage?");
     var aufgabenteil = front || uebersicht || liste || aufgaben;
     var messfeld = instrument || lage || uebersicht || depot;
+    function instrumentGesperrt(t) {
+      return instrument && t.includes("<!--INSTRUMENT-NACHLESEN-->");
+    }
     function lesepause() {
       if (ziel.dataset.lesepause === undefined) {
         ziel.dataset.lesepause = "";
@@ -1696,14 +1699,14 @@ let pflanzenSchalten = null;
     // Beim Aufbau große Depotabschnitte nur einmal in HTML umwandeln.
     var zuletzt = mitTakt ? ziel.innerHTML : null;
     if (messfeld && (mitTakt ? zuletzt : ziel.innerHTML)?.trim()) {
-      if (depot && !ziel.querySelector("[data-depot-stand]")) { lesepause(); }
+      if ((depot && !ziel.querySelector("[data-depot-stand]")) || (mitTakt && instrumentGesperrt(zuletzt))) { lesepause(); }
       else { bestaetigt(); }
     }
     var gruppe = erststand && /^\/teil\/(gemeinsam|live|kopf|update-hinweis|quellen|ibkr-depot|neuroschlopf-lokal|neuroschlopf-aktivitaet|sicherung|journal|instrumente|statuspanel|klappe)(\?|$)/.test(url);
     var abdruck = ziel.dataset?.abdruck || "";
     // Das Papierdepot hat eine eigene Version. Bereits der erste Takt muss
     // sie mit dem tatsächlich dargestellten Stand vergleichen.
-    var bereit = erststand && !depot && !fach && (!(statuspanel || url === "/teil/klappe") || kennung(zuletzt))
+    var bereit = erststand && !depot && !fach && ziel.dataset?.lesepause === undefined && (!(statuspanel || url === "/teil/klappe") || kennung(zuletzt))
       && (!front || haltstand(zuletzt)) && (!liste || zuletzt.includes('id="aufgaben-alle"'));
     var name = lage ? "lage" : url.slice("/teil/".length);
     var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
@@ -1781,6 +1784,8 @@ let pflanzenSchalten = null;
         if (mitTakt && (aufgaben || echtstand || uebersicht || statuspanel || front) && !neu) { throw new Error("Unbestätigter Anzeigestand"); }
         // Der zentrale Verbindungstest wartet auf die Bestätigung und lädt genau einmal neu.
         if (start && neu && neu !== start) { return false; }
+        // Eine vorübergehende Sperre ist kein bestätigter Leerstand.
+        if (mitTakt && neu && instrumentGesperrt(t)) { lesepause(); return true; }
         if (mitTakt && ((uebersicht && !t.includes('class="uebersicht"')) ||
             (instrument && (!neu || !t.includes('class="vumeter"') ||
              (!t.includes('class="zaehlwerk"') && ziel.querySelector(".zaehlwerk")))) ||

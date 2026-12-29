@@ -319,11 +319,12 @@ fn aktualisieren(
     let abgelaufen = s.echtstand.as_ref().is_some_and(|a| a.veraltet(jetzt));
     s.zaehler
         .lesung(quellen, nachlesen, abgelaufen, in_arbeit, start);
-    // Das Lagebild kann sich nach der Journaländerung separat aktualisieren.
-    // Nur die Live-Karten zeigen diese Budgetwerte.
-    s.teile.budget_aktualisieren(quellen.ki_budget);
+    // Änderungen der Budgetkarten und der externen Sicherung betreffen
+    // ausschließlich Live und den jeweiligen Sicherungsabschnitt.
+    s.teile.aktualisieren(quellen.ki_budget, quellen.sicherung);
     let allgemein = Quellen {
         ki_budget: 0,
+        sicherung: false,
         ..quellen
     };
     if s.aktualisiere(allgemein, abgelaufen, in_arbeit) {
