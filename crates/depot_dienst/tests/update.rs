@@ -3598,7 +3598,7 @@ test('Leere oder mehrdeutige Front entwertet die Bestätigung und wiederholt bei
 for(const fall of ['beleg-spaet','front-spaet','post-spaet']){
   test('NOT-HALT berücksichtigt die Startreihenfolge der Abrufe: '+fall,async()=>{
     const postSpaet=fall==='post-spaet';
-    for(const stand of (postSpaet?['abbruch','neustart','wechsel']:['frei','offen','fehler'])){
+    for(const stand of (postSpaet?['abbruch','neustart','wechsel']:['gesetzt','frei','offen','fehler'])){
       let posten,lesen,front,takt=0;
       const ausgabe={textContent:''},knopf={};
       const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
@@ -3623,15 +3623,52 @@ for(const fall of ['beleg-spaet','front-spaet','post-spaet']){
       if(postSpaet){posten({type:'opaqueredirect'});await weiter();}
       else if(fall==='beleg-spaet'){antwort();await weiter();}
       if(!postSpaet)assert.equal(typeof lesen,'function');
-      if(lesen){lesen(reply(health()+'<i data-nothalt="gesetzt"></i>'));await weiter();}
-      if(fall==='front-spaet'){antwort();await weiter();}
       assert.doesNotMatch(ausgabe.textContent,/^Halt bestätigt/,stand);
+      if(lesen){lesen(reply(health()+'<i data-nothalt="gesetzt"></i>'));await weiter();}
+      if(fall==='front-spaet'){
+        assert.doesNotMatch(ausgabe.textContent,/^Halt bestätigt/,stand);
+        antwort();await weiter();
+      }
+      if(stand==='gesetzt')assert.match(ausgabe.textContent,/^Halt bestätigt/,stand);
+      else assert.doesNotMatch(ausgabe.textContent,/^Halt bestätigt/,stand);
+      if(!postSpaet)assert.equal(b.requests.filter(r=>r.url==='/teil/not-halt').length,1);
       assert.equal(knopf.disabled,false);
       assert.equal(b.requests.filter(r=>r.url==='/not-halt').length,1);
       if(stand==='fehler')assert.equal(b.document.body['data-ungeklaert'],true);
     }
   });
 }
+test('NOT-HALT verwirft den wartenden Beleg bei Pause, falscher Kennung oder neuer Betätigung',async()=>{
+  for(const fall of ['Pause','Startwechsel','neuer Klick','fremder Beleg']){
+    let beleg,front,takt=0,sendungen=0;
+    const ausgabe={textContent:''},knopf={};
+    const form={dataset:{pilz:''},elements:{t:{value:'Probe'}},querySelector:k=>k==='button'?knopf:ausgabe};
+    const gesetzt=start=>reply(health(start)+'<i data-nothalt="gesetzt"></i>');
+    const b=browser({takt:true,parts:1,urls:['/teil/front'],haltausgabe:ausgabe,response:u=>{
+      if(u==='/not-halt')return ++sendungen===1?{type:'opaqueredirect'}:{ok:false,status:503};
+      if(u==='/teil/not-halt')return new Promise(r=>{beleg=r;});
+      if(u==='/teil/takt')return reply(health()+'<i data-version="1-1-'+(++takt)+'"></i>');
+      if(takt===2)return new Promise(r=>{front=r;});
+      return reply(health()+'<i data-nothalt="frei"></i>');
+    }});
+    const weiter=()=>new Promise(r=>setImmediate(r));
+    await b.advance(0);
+    b.docEvents.submit(ereignis(form,knopf));
+    await weiter();
+    await b.advance(2000);
+    beleg(gesetzt(fall==='fremder Beleg'?'neu':'alt'));
+    await weiter();
+    assert.equal(ausgabe.textContent,'Halt unbestätigt');
+    assert.equal(knopf.disabled,false);
+    if(fall==='Pause')b.events.pagehide();
+    if(fall==='neuer Klick')b.docEvents.submit(ereignis(form,knopf));
+    front(gesetzt(fall==='Startwechsel'?'neu':'alt'));
+    await weiter();
+    assert.equal(ausgabe.textContent,'Halt unbestätigt',fall);
+    assert.equal(sendungen,fall==='neuer Klick'?2:1,fall);
+    assert.equal(b.requests.filter(r=>r.url==='/teil/not-halt').length,1);
+  }
+});
 test('Eine schon laufende Frontanfrage lässt eine jüngere Haltbestätigung stehen',async()=>{
   for(const spaet of ['frei','offen','fehler']){
     let abschliessen;
