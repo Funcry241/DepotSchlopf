@@ -255,6 +255,23 @@ fn papierlog(s: &mut String, log: &str, id: &str) {
         Some("SMART, Limitorder oder Handelsgruppe nicht bestätigt.") => "Handelsmerkmale unklar",
         Some("Verzögerte Kurse nicht vollständig belegt.") => "Kursbeleg unvollständig",
         Some("Papierkonto oder Leerstand nicht bestätigt.") => "Papierkonto oder Leerstand unklar",
+        Some("Basissaldo als BASE mehrfach mit gleichem Betrag gemeldet.") => {
+            "gleicher BASE-Saldo mehrfach gemeldet"
+        }
+        Some("Basissaldo als BASE mit widersprüchlichen Beträgen gemeldet.") => {
+            "widersprüchliche BASE-Salden"
+        }
+        Some("Automatisch belegte Basiswährung nicht erneut bestätigt.") => {
+            "EUR-Basis nicht erneut bestätigt"
+        }
+        Some("Papierverbindung vor Abschluss der Leerstandsprüfung beendet.") => {
+            "Papierverbindung beendet"
+        }
+        Some("Papierkonto enthält Positionen.") => "Positionen vorhanden",
+        Some("Papierkonto enthält offene Orders.") => "offene Orders vorhanden",
+        Some("Papierkonto enthält Positionen und offene Orders.") => {
+            "Positionen und offene Orders vorhanden"
+        }
         Some("Zeit, Kursalter oder verfügbares Guthaben nicht bestätigt.") => {
             "Zeit, Kursalter oder Guthaben unklar"
         }
@@ -628,4 +645,58 @@ fn papierlauf_nur_zugeordnet_und_ohne_rohdaten() {
     s.clear();
     papierlog(&mut s, &format!("{log} DU12345"), "12-1");
     assert!(!s.contains("DU12345") && !s.contains("EUNL"));
+}
+
+#[cfg(test)]
+#[test]
+fn papierlauf_unterscheidet_basis_und_leerstand_ohne_freitext() {
+    let t = "[2026-12-08T09:00:00Z]";
+    let kopf = format!(
+        "{t} Lauf 12-1 · IBKR-Papierproben automatisch prüfen · Version {}",
+        "a".repeat(40)
+    );
+    let ausgabe = |grund: &str| {
+        let mut s = String::new();
+        let log = format!("{kopf}\n{t} [IBKR-Papier] {grund}\n{t} Lauf abgebrochen.");
+        papierlog(&mut s, &log, "12-1");
+        s
+    };
+    let doppelt = "Basissaldo als BASE mehrfach mit gleichem Betrag gemeldet.";
+    for (grund, kurz) in [
+        (doppelt, "gleicher BASE-Saldo mehrfach gemeldet"),
+        (
+            "Basissaldo als BASE mit widersprüchlichen Beträgen gemeldet.",
+            "widersprüchliche BASE-Salden",
+        ),
+        (
+            "Automatisch belegte Basiswährung nicht erneut bestätigt.",
+            "EUR-Basis nicht erneut bestätigt",
+        ),
+        (
+            "Papierverbindung vor Abschluss der Leerstandsprüfung beendet.",
+            "Papierverbindung beendet",
+        ),
+        ("Papierkonto enthält Positionen.", "Positionen vorhanden"),
+        (
+            "Papierkonto enthält offene Orders.",
+            "offene Orders vorhanden",
+        ),
+        (
+            "Papierkonto enthält Positionen und offene Orders.",
+            "Positionen und offene Orders vorhanden",
+        ),
+        (
+            "Papierkonto oder Leerstand nicht bestätigt.",
+            "Papierkonto oder Leerstand unklar",
+        ),
+    ] {
+        assert!(ausgabe(grund).contains(&format!("Papierlauf · {kurz}\n")));
+    }
+    let unbekannt = ausgabe(&format!("{doppelt} DU12345 321.00"));
+    assert!(unbekannt.contains("nur im lokalen Papierprotokoll"));
+    assert!(
+        !unbekannt.contains("BASE")
+            && !unbekannt.contains("DU12345")
+            && !unbekannt.contains("321.00")
+    );
 }

@@ -286,23 +286,57 @@ fn boersenbefund(platz: &str) -> &'static str {
     }
 }
 
-pub(crate) fn vorpruefen(
-    client: &Client,
-    papier: &Bereich<Papier>,
-    isin: &Isin,
-    jetzt: Zeitpunkt,
-) -> Result<(Vorpruefung, Contract), Brokerausfall> {
-    let mut schritt = "";
-    mit_befund(client, papier, isin, jetzt, &mut schritt)
-}
-
-pub(crate) fn mit_befund(
+// Für den Vorschlag reichen Kurse und Bestand. Nur die Auftragsstelle erhält
+// einen vollständigen Nachweis, mit frischen Kursen in derselben Sitzung.
+pub(crate) fn vorschlagskurse(
     client: &Client,
     papier: &Bereich<Papier>,
     isin: &Isin,
     jetzt: Zeitpunkt,
     schritt: &mut &'static str,
+) -> Result<Kontrakt, Brokerausfall> {
+    let (kurse, _, ()) = markt_mit_pruefung(client, papier, isin, jetzt, schritt, |_| {
+        leerstand(client, papier, None).map(|_| ())
+    })?;
+    Ok(kurse)
+}
+
+pub(crate) fn vorpruefen(
+    client: &Client,
+    papier: &Bereich<Papier>,
+    isin: &Isin,
+    jetzt: Zeitpunkt,
+    befund: &mut Option<&'static str>,
 ) -> Result<(Vorpruefung, Contract), Brokerausfall> {
+    let (kontrakt, vertrag, nachweis) =
+        markt_mit_pruefung(client, papier, isin, jetzt, &mut "", |tag| {
+            leerstand(client, papier, Some(tag)).inspect_err(|grund| *befund = Some(*grund))
+        })?;
+    let (auszug, abgerechnet, verfuegbar) = nachweis.ok_or(DATEN)?;
+    Ok((
+        Vorpruefung {
+            konto: papier.konto().into(),
+            papier: true,
+            waehrung: LANGFRIST.waehrung.into(),
+            tarif: LANGFRIST.tarif.into(),
+            aktien_etf_rechte: true,
+            auszug,
+            abgerechnet: Some(abgerechnet),
+            verfuegbar: Some(verfuegbar),
+            kontrakt,
+        },
+        vertrag,
+    ))
+}
+
+fn markt_mit_pruefung<T>(
+    client: &Client,
+    papier: &Bereich<Papier>,
+    isin: &Isin,
+    jetzt: Zeitpunkt,
+    schritt: &mut &'static str,
+    pruefen: impl FnOnce(Datum) -> Result<T, &'static str>,
+) -> Result<(Kontrakt, Contract, T), Brokerausfall> {
     *schritt = "Kontobestätigung, Papierkonto oder Gateway-Zeit nicht belegt.";
     let tag = jetzt.frankfurt_tag().ok_or(DATEN)?;
     let profil = ibkr_kontobestaetigung::lesen(papier).map_err(|_| DATEN)?;
@@ -333,8 +367,11 @@ pub(crate) fn mit_befund(
     kontrakt.exchange = "SMART".into();
     *schritt = "Verzögerte Kurse nicht vollständig belegt.";
     let kurse = verzoegerte_kurse(client, &kontrakt)?;
-    *schritt = "Papierkonto oder Leerstand nicht bestätigt.";
-    let (auszug, abgerechnet, verfuegbar) = leerstand(client, papier, tag).map_err(|_| DATEN)?;
+    // Der Sammler liefert feste Diagnosemeldungen ohne Kontodaten oder Broker-Freitext.
+    let befund = pruefen(tag).map_err(|grund| {
+        *schritt = grund;
+        DATEN
+    })?;
     *schritt = "Zeit, Kursalter oder verfügbares Guthaben nicht bestätigt.";
     let gateway_ende = gateway_uhr(client)?;
     if !client.is_connected()
@@ -342,8 +379,6 @@ pub(crate) fn mit_befund(
         || gateway_beginn.frankfurt_tag() != Some(tag)
         || gateway_ende.frankfurt_tag() != Some(tag)
         || !frisch(kurse.handelszeit, gateway_ende)
-        || abgerechnet.is_none()
-        || verfuegbar.is_none()
     {
         return Err(DATEN);
     }
@@ -351,30 +386,21 @@ pub(crate) fn mit_befund(
     sitzungszeit(paar, gateway_ende).ok_or(DATEN)?;
     sitzungszeit(paar, kurse.handelszeit).ok_or(DATEN)?;
     Ok((
-        Vorpruefung {
-            konto: papier.konto().into(),
-            papier: true,
-            waehrung: LANGFRIST.waehrung.into(),
-            tarif: LANGFRIST.tarif.into(),
-            aktien_etf_rechte: true,
-            auszug,
-            abgerechnet,
-            verfuegbar,
-            kontrakt: Kontrakt {
-                id: u64::try_from(kontrakt.contract_id).map_err(|_| DATEN)?,
-                isin: isin.clone(),
-                waehrung: kontrakt.currency.0.clone(),
-                routing: LANGFRIST.routing.into(),
-                fortlaufender_handel: true,
-                letzter_kurs: kurse.letzter,
-                vortagesschluss: kurse.schluss,
-                geld: kurse.geld,
-                brief: kurse.brief,
-                // Tick 88 nennt die Handelszeit des letzten Kurses, keine eigene Zeit je Quote.
-                abruf: kurse.handelszeit,
-            },
+        Kontrakt {
+            id: u64::try_from(kontrakt.contract_id).map_err(|_| DATEN)?,
+            isin: isin.clone(),
+            waehrung: kontrakt.currency.0.clone(),
+            routing: LANGFRIST.routing.into(),
+            fortlaufender_handel: true,
+            letzter_kurs: kurse.letzter,
+            vortagesschluss: kurse.schluss,
+            geld: kurse.geld,
+            brief: kurse.brief,
+            // Tick 88 nennt die Handelszeit des letzten Kurses, keine eigene Zeit je Quote.
+            abruf: kurse.handelszeit,
         },
         kontrakt,
+        befund,
     ))
 }
 

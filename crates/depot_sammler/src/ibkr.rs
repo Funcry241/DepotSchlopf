@@ -462,48 +462,67 @@ fn auszug_nach_kontopruefung(
     ))
 }
 
-/// Frischer EUR-Kontoauszug vor der ersten Sendung oder nach erfolgreichem Storno.
+type Geldnachweis = (Kontoauszug, Cent, Cent);
+
+/// Ohne Stichtag nur den Leerstand für den Vorschlag prüfen. Ausschließlich
+/// die vollständige Prüfung am Handelstag liefert einen Geldnachweis.
 pub fn leerstand(
     client: &Client,
     papier: &Bereich<Papier>,
-    tag: Datum,
-) -> Result<(Kontoauszug, Option<Cent>, Option<Cent>), &'static str> {
+    stichtag: Option<Datum>,
+) -> Result<Option<Geldnachweis>, &'static str> {
     pilotstand::exakt_papierkonto(client, papier)?;
     let konto = papier.konto();
-    let (salden, _) = summen_lesen(client, konto, false, false)?;
-    if !basiswaehrung::euro(client, konto)?
-        && depot_journal::ibkr_kontobestaetigung::automatische_basis(papier)
-            .map_err(|_| "Papierprofil unlesbar.")?
-    {
-        return Err("Automatisch belegte Basiswährung nicht erneut bestätigt.");
-    }
-    let abgerechnet = match salden.abgerechnet {
-        None if salden.verfuegbar.is_some() => {
-            let datiert = diagnose::abgerechnetes_eur_bargeld(client, konto, tag)?;
-            if let Some(betrag) = datiert {
-                let (danach, _) = summen_lesen(client, konto, false, false)?;
-                pruefe_datierten_saldo(&salden, &danach, betrag)?;
-            }
-            datiert
-        }
-        wert => wert,
-    };
+    let nachweis = stichtag
+        .map(|tag| geldnachweis(client, papier, tag))
+        .transpose()?;
     let positionen = positionen_lesen(client, konto, false)?;
     let orders = orders_lesen(client, konto, false)?;
     pilotstand::exakt_papierkonto(client, papier)?;
-    if !client.is_connected() || !positionen.is_empty() || !orders.is_empty() {
-        return Err(
-            "Für die Papierprobe fehlt ein verbundener Kontostand ohne Bestand und Orders.",
-        );
-    }
+    pruefe_leerstand(client.is_connected(), positionen.len(), orders.len())?;
+    Ok(nachweis)
+}
+
+fn geldnachweis(
+    client: &Client,
+    papier: &Bereich<Papier>,
+    tag: Datum,
+) -> Result<Geldnachweis, &'static str> {
+    let konto = papier.konto();
+    let (salden, _) = summen_lesen(client, konto, false, false)?;
+    basiswaehrung::abrufen(client, konto)?.papierprobe(|| {
+        depot_journal::ibkr_kontobestaetigung::automatische_basis(papier)
+            .map_err(|_| "Papierprofil unlesbar.")
+    })?;
+    let verfuegbar = salden.verfuegbar.ok_or("Verfügbare EUR-Mittel fehlen.")?;
+    let abgerechnet = match salden.abgerechnet {
+        None => {
+            // Das Konto-Abo liefert zugleich den Gegenbeleg. Kein drittes Summenabo.
+            let (betrag, danach) = diagnose::abrechnung_mit_summen(client, konto, tag)?;
+            pilotstand::exakt_papierkonto(client, papier)?;
+            pruefe_datierten_saldo(&salden, &danach, betrag)?;
+            betrag
+        }
+        Some(wert) => wert,
+    };
     Ok((
         Kontoauszug {
             bargeld: salden.gesamt,
             ..Kontoauszug::default()
         },
         abgerechnet,
-        salden.verfuegbar,
+        verfuegbar,
     ))
+}
+
+fn pruefe_leerstand(verbunden: bool, positionen: usize, orders: usize) -> Result<(), &'static str> {
+    match (verbunden, positionen, orders) {
+        (false, _, _) => Err("Papierverbindung vor Abschluss der Leerstandsprüfung beendet."),
+        (true, 0, 0) => Ok(()),
+        (true, _, 0) => Err("Papierkonto enthält Positionen."),
+        (true, 0, _) => Err("Papierkonto enthält offene Orders."),
+        (true, _, _) => Err("Papierkonto enthält Positionen und offene Orders."),
+    }
 }
 
 fn pruefe_datierten_saldo(
@@ -715,6 +734,26 @@ pub fn zeige_papier(wurzel: &Path) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leerstand_nur_verbunden_und_ohne_positionen_oder_orders() {
+        for (positionen, orders, erwartet) in [
+            (0, 0, Ok(())),
+            (2, 0, Err("Papierkonto enthält Positionen.")),
+            (0, 1, Err("Papierkonto enthält offene Orders.")),
+            (
+                1,
+                2,
+                Err("Papierkonto enthält Positionen und offene Orders."),
+            ),
+        ] {
+            assert_eq!(pruefe_leerstand(true, positionen, orders), erwartet);
+            assert_eq!(
+                pruefe_leerstand(false, positionen, orders),
+                Err("Papierverbindung vor Abschluss der Leerstandsprüfung beendet.")
+            );
+        }
+    }
 
     #[test]
     fn gateway_portbeleg_nur_fuer_die_initial_verweigerte_verbindung() {

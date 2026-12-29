@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Papierprobe auf zwei Summenanfragen begrenzen, im Konto-Abo gegenprüfen, gleiche BASE-Wiederholungen bei der Papierprobe nur mit manuell bestätigter EUR-Basis wie eine einzelne BASE-Zeile behandeln und Abbruchgründe sichtbar machen
+pfade:
+crates/depot_auftrag/src/lib.rs
+crates/depot_auftrag/src/papierautomatik.rs
+crates/depot_auftrag/src/vorpruefung.rs
+crates/depot_dienst/src/echtstand/betriebsstand.rs
+crates/depot_sammler/src/ibkr.rs
+crates/depot_sammler/src/ibkr/basiswaehrung.rs
+crates/depot_sammler/src/ibkr/diagnose.rs
+docs/ibkr-papierprobe.md

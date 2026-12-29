@@ -78,6 +78,7 @@ struct Broker<'a> {
     sitzung: Versand,
     probe: Probe,
     genehmigung: &'a GenehmigterAuftrag,
+    leerstandsfehler: Option<&'static str>,
     kontrakt: Option<Contract>,
     offen: Option<(Pilotabfrage, StornoKennung)>,
 }
@@ -88,8 +89,13 @@ impl Papierbroker for Broker<'_> {
             return Err(Brokerausfall::Unvollstaendig);
         }
         let jetzt = depot_sammler::jetzt().ok_or(Brokerausfall::Unvollstaendig)?;
-        let (nachweis, kontrakt) =
-            vorpruefung::vorpruefen(self.sitzung.client(), self.bereich, isin, jetzt)?;
+        let (nachweis, kontrakt) = vorpruefung::vorpruefen(
+            self.sitzung.client(),
+            self.bereich,
+            isin,
+            jetzt,
+            &mut self.leerstandsfehler,
+        )?;
         self.probe
             .pruefe_limit(self.genehmigung.auftrag().limit, &nachweis.kontrakt)?;
         self.kontrakt = Some(kontrakt);
@@ -296,6 +302,7 @@ pub fn starten(
         sitzung,
         probe,
         genehmigung,
+        leerstandsfehler: None,
         kontrakt: None,
         offen: None,
     };
