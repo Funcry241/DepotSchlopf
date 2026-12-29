@@ -1228,6 +1228,7 @@ let pflanzenSchalten = null;
           var v = /data-version="([0-9]+)-([0-9]+)-([0-9]+)"/.exec(t);
           if (!v) { throw new Error("Anzeigestand fehlt"); }
           v.depot = /data-depot="([0-9]+)"/.exec(t)?.[1];
+          klappenStand = v;
           // Unveränderte oder geschlossene Teile brauchen kein eigenes Promise.
           var offenTeile = [];
           for (var hole of teile) {
@@ -1569,6 +1570,15 @@ let pflanzenSchalten = null;
     sammlung.felder.set(url, hash);
     return sammlung.antwort;
   }
+  // Öffnen ist kein Verbindungswechsel. Vor dem ersten Stand oder bei einem
+  // anstehenden Ereignis liest der reguläre Takt die sichtbaren Felder mit.
+  var klappenStand = null, klappenFelder = [];
+  function klappenTakt(fach) {
+    if (!klappenStand || pausiert || neuladen || verbindungUnsicher || naechster !== null) { return; }
+    for (var feld of klappenFelder) {
+      if (!fach || feld.fach === fach) { feld.hole(klappenStand); }
+    }
+  }
   var teile = Array.from(document.querySelectorAll("[data-teil]")).map(function (ziel) {
     var url = ziel.getAttribute("data-teil");
     var depot = url.startsWith("/teil/depot?");
@@ -1611,7 +1621,11 @@ let pflanzenSchalten = null;
     var bereit = erststand && !depot && !fach && (!(statuspanel || url === "/teil/klappe") || kennung(zuletzt))
       && (!front || haltstand(zuletzt)) && (!liste || zuletzt.includes('id="aufgaben-alle"'));
     var letzteVersion = bereit ? "0/0/0/" + erststand[statuspanel && url.endsWith("=papier") ? 0 : statuspanel && url.endsWith("=echt") ? 1 : 2] : null;
-    return function hole(v) {
+    var klappenFeld = mitTakt && (fach || statuspanel || url === "/teil/klappe");
+    var laufend = null;
+    if (klappenFeld) { klappenFelder.push({fach, hole}); }
+    return hole;
+    function hole(v) {
       if (fach && (!mehr?.open || !fach.open)) { return true; }
       if (mitTakt && (statuspanel || url === "/teil/klappe") && !mehr?.open) { return true; }
       var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
@@ -1624,8 +1638,12 @@ let pflanzenSchalten = null;
       if (version && aufgabenteil && aufgabenProbe) { version += "/" + aufgabenProbe; }
       var suche = suchauftrag?.ziel === ziel ? suchauftrag : null;
       if (!suche && version && letzteVersion === version) { return true; }
-      return aktualisieren(hole, v, folge, version, suche);
-    };
+      // Treffen Öffnung und Takt zusammen, teilen sie sich denselben Abruf.
+      if (laufend && laufend.version === version) { return laufend.abruf; }
+      var abruf = aktualisieren(hole, v, folge, version, suche);
+      if (klappenFeld) { laufend = {version, abruf}; }
+      return abruf;
+    }
     async function aktualisieren(hole, v, folge, version, suche) {
       var g = generation;
       var fehler = false;
@@ -1651,7 +1669,7 @@ let pflanzenSchalten = null;
         var t = daten ? daten[1] : await lade(abfrage);
         // Ein vor dem Klick gestarteter Abruf darf die gesperrten Knöpfe nicht ersetzen.
         if (suchauftrag?.ziel === ziel && suche !== suchauftrag) { return true; }
-        if ((echtstand || aufgaben || url === "/teil/update") && nr !== abrufNr) { return true; }
+        if ((klappenFeld || echtstand || aufgaben || url === "/teil/update") && nr !== abrufNr) { return true; }
         if (g !== generation || pausiert || neuladen) { return; }
         // Bei belegtem Journal kann die Antwort leer sein. Nur die angeforderte
         // Version bestätigt die Ablesung, sonst beim nächsten Takt nachlesen.
@@ -1662,7 +1680,7 @@ let pflanzenSchalten = null;
           }
         }
         // Eine inzwischen bestätigte Betätigung löst einen neuen Abruf aus.
-        if (front && folge !== standFolge) { return true; }
+        if ((front || klappenFeld) && folge !== standFolge) { return true; }
         if (liste) {
           if (!t.includes('id="aufgaben-alle"')) { throw new Error("Aufgaben nicht lesbar"); }
           if (ziel.hidden) { ziel.hidden = false; aufgabenGeaendert(); }
@@ -1753,8 +1771,8 @@ let pflanzenSchalten = null;
         letzteVersion = version;
         return true;
       } catch (_) {
-        if (echtstand && nr !== abrufNr) { return true; }
-        if (front && folge !== standFolge) { return true; }
+        if ((klappenFeld || echtstand) && nr !== abrufNr) { return true; }
+        if ((front || klappenFeld) && folge !== standFolge) { return true; }
         fehler = true;
         if (liste && g === generation) { ziel.hidden = true; letzteVersion = null; aufgabenGeaendert(); }
         if (messfeld && g === generation && folge === standFolge && ziel.dataset) {
@@ -1764,7 +1782,10 @@ let pflanzenSchalten = null;
         }
         return !aufgaben && !echtstand && !uebersicht && !statuspanel && !url.startsWith("/teil/front") && !url.startsWith("/teil/instrumente");
       }
-      finally { if (!mitTakt && g === generation) { planeAbruf(hole, fehler || aufgaben ? 5000 : 2000); } }
+      finally {
+        if (klappenFeld && nr === abrufNr) { laufend = null; }
+        if (!mitTakt && g === generation) { planeAbruf(hole, fehler || aufgaben ? 5000 : 2000); }
+      }
     }
   });
   function konsolenSetzen(klappen, protokolle) {
@@ -1826,11 +1847,11 @@ let pflanzenSchalten = null;
       mehrZuletzt = mehr.open;
       try { localStorage.setItem("bedienklappe", mehr.open ? "auf" : "zu"); } catch (_) {}
       klappeMerken(mehr.open);
-      if (mehr.open && !pausiert && !neuladen) { pause(); fortsetzen(); }
+      if (mehr.open) { klappenTakt(); }
     });
     mehr.querySelectorAll("[data-lesefach]").forEach(function (fach) {
       fach.addEventListener("toggle", function () {
-        if (fach.open && mehr.open && !pausiert && !neuladen) { pause(); fortsetzen(); }
+        if (fach.open && mehr.open) { klappenTakt(fach); }
       });
     });
   }
@@ -2109,6 +2130,7 @@ let pflanzenSchalten = null;
     if (pausiert) { return; }
     unsicher(true);
     pausiert = true;
+    klappenStand = null;
     schliesseKanal();
     laeuft = false;
     generation += 1;
