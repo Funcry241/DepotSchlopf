@@ -117,7 +117,9 @@ impl Art {
             Art::IbkrPapier => "IBKR-Papierabruf testen",
             Art::IbkrEchtKontoart => "Echtgeld-Kontoart prüfen",
             Art::IbkrEchthandel => "EUNL im Echtgeldkonto prüfen und handeln",
-            Art::IbkrEchtWiederanlauf => "Offenen Echtauftrag lesend abgleichen",
+            Art::IbkrEchtWiederanlauf => {
+                "Echtauftrag abgleichen und bei Halt eigenen Kaufrest stornieren"
+            }
             Art::IbkrPapierproben => "IBKR-Papierproben automatisch prüfen",
             Art::IbkrEchtAbgleich => "Echtgeld abgleichen",
             Art::IbkrKursprobe => "IBKR-Kursprobe",
@@ -203,7 +205,7 @@ impl Art {
             Art::IbkrPapier => &["ibkr", "papier", "pruefen"],
             Art::IbkrEchtKontoart => &["ibkr", "echt", "pruefen"],
             Art::IbkrEchthandel => &["ibkr", "echt", "automatik"],
-            Art::IbkrEchtWiederanlauf => &["ibkr", "echt", "wiederanlauf"],
+            Art::IbkrEchtWiederanlauf => &["ibkr", "echt", "schutzabgleich"],
             Art::IbkrPapierproben => &["ibkr", "papier", "probe", "automatik"],
             Art::IbkrEchtAbgleich => &["ibkr", "echt", "abgleichen"],
             Art::IbkrKursprobe => &["ibkr", "papier", "kursprobe"],

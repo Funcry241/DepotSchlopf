@@ -34,6 +34,7 @@ pub fn eunl_kontrakt(
 
 fn lese(
     client: &Client,
+    auftragsabgleich: bool,
     daten: &Path,
     b: &Bereich<Echt>,
 ) -> Result<(Auszug, Vec<Fuellung>, Zeitpunkt), &'static str> {
@@ -64,7 +65,11 @@ fn lese(
             .offset()
             .whole_seconds(),
     );
-    let fuellungen = belege(b.konto(), antwort, versatz, ende)?;
+    let fuellungen = if auftragsabgleich {
+        super::ausfuehrungen(b.konto(), antwort, versatz, ende)?
+    } else {
+        belege(b.konto(), antwort, versatz, ende)?
+    };
     Ok((nachher, fuellungen, ende))
 }
 
@@ -98,7 +103,7 @@ pub fn handelssaldo(
     id: i32,
     nach_ablehnung: bool,
 ) -> Result<(Kontoauszug, Cent), &'static str> {
-    let (ist, fuellungen, ende) = lese(client, daten, b)?;
+    let (ist, fuellungen, ende) = lese(client, false, daten, b)?;
     pruefe_handelsstand(stand, b.konto(), &ist, &fuellungen, ende)?;
     if nach_ablehnung {
         // Nur ein Versandfenster am Tag. Auch fremde oder nicht zuordenbare
@@ -169,10 +174,19 @@ fn treffer(
         || o.order.perm_id <= 0
         || offen.iter().chain(erledigt).any(|meldung| match meldung {
             Orders::OrderData(d) => {
-                d.order.perm_id == o.order.perm_id && d.order.order_ref != referenz
+                (d.order.perm_id == o.order.perm_id
+                    || (o.order_id > 0
+                        && d.order_id == o.order_id
+                        && d.order.client_id == o.order.client_id))
+                    && d.order.order_ref != referenz
             }
             Orders::OrderStatus(s) => {
-                s.perm_id == o.order.perm_id && s.status != o.order_state.status
+                let gleiche_api =
+                    o.order_id > 0 && s.order_id == o.order_id && s.client_id == o.order.client_id;
+                (gleiche_api && s.perm_id != o.order.perm_id)
+                    || (s.perm_id == o.order.perm_id
+                        && (s.status != o.order_state.status
+                            || (status == KontoStatus::Offen && !gleiche_api)))
             }
         })
     {
@@ -202,15 +216,27 @@ fn pruefe_orders(
     }
 }
 
-/// Liefert das ungekürzte Echo zur separaten Feldprüfung und den Kontobeleg.
-pub fn orderstand(
-    client: &Client,
-    daten: &Path,
-    b: &Bereich<Echt>,
-    a: &Versandabsicht,
-    auftrag: &AuftragsBeleg,
-    stand: &Stand,
-) -> Result<(OrderData, Brokerorder), &'static str> {
+/// Stabile Kontosicht vor dem Abruf der Gebühren. Ein fehlender
+/// Provisionsbericht darf den Schutz eines offenen Kaufrests nicht verhindern.
+pub struct Orderblick<'a> {
+    client: &'a Client,
+    daten: &'a Path,
+    b: &'a Bereich<Echt>,
+    a: &'a Versandabsicht,
+    auftrag: &'a AuftragsBeleg,
+    stand: &'a Stand,
+    pub echo: OrderData,
+    pub zustand: KontoStatus,
+}
+
+pub fn orderstand<'a>(
+    client: &'a Client,
+    daten: &'a Path,
+    b: &'a Bereich<Echt>,
+    a: &'a Versandabsicht,
+    auftrag: &'a AuftragsBeleg,
+    stand: &'a Stand,
+) -> Result<Orderblick<'a>, &'static str> {
     if auftrag.isin != isin()? || auftrag.nr != a.nr() {
         return Err(DATEN);
     }
@@ -218,58 +244,108 @@ pub fn orderstand(
     let (echo, zustand) = treffer(&offen, &erledigt, a.referenz())?;
     let id = echo.contract.contract_id;
     let kontrakt = u64::try_from(id).map_err(|_| DATEN)?;
-    let broker_id = u64::try_from(echo.order.perm_id).map_err(|_| DATEN)?;
     if echo.order.account != b.konto() || Some(kontrakt) != a.kontrakt() {
         return Err(DATEN);
     }
-    let (ist, alle, _) = lese(client, daten, b)?;
-    let mut auszug = kontostand(&ist, id, stand.echte_reserve(b.konto())?.ok_or(DATEN)?)?;
-    pruefe_orders(&ist.orders, zustand, &echo, auftrag.stueck)?;
-    if zustand == KontoStatus::Offen {
-        auszug.offene.insert(a.nr());
+    Ok(Orderblick {
+        client,
+        daten,
+        b,
+        a,
+        auftrag,
+        stand,
+        echo,
+        zustand,
+    })
+}
+
+impl std::fmt::Debug for Orderblick<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Orderblick").finish_non_exhaustive()
     }
-    let mut ausfuehrungen = Vec::new();
-    for f in alle {
-        if f.broker_id == broker_id || f.referenz == a.referenz() {
-            if f.broker_id != broker_id
-                || f.referenz != a.referenz()
-                || f.kontrakt != kontrakt
-                || f.richtung != auftrag.richtung
-            {
-                return Err(DATEN);
-            }
-            ausfuehrungen.push(f.beleg);
-        } else if !stand.echtfuellung_passt(
-            b.konto(),
-            &f.referenz,
-            f.broker_id,
-            f.kontrakt,
-            f.richtung,
-            &f.beleg,
-        ) {
+}
+impl Orderblick<'_> {
+    pub fn konto_pruefen(&self) -> Result<(), &'static str> {
+        identitaet::pruefe_cash_in_sitzung(self.client, self.daten, self.b).map_err(|_| SITZUNG)
+    }
+    pub fn schutzsaldo(&self) -> Result<Kontoauszug, &'static str> {
+        let konto = self.b.konto();
+        let vorher = auszug(self.client, konto)?;
+        let ist = auszug(self.client, konto)?;
+        if vorher != ist {
             return Err(DATEN);
         }
+        pruefe_orders(&ist.orders, self.zustand, &self.echo, self.auftrag.stueck)?;
+        kontostand(
+            &ist,
+            self.echo.contract.contract_id,
+            self.stand.echte_reserve(konto)?.ok_or(DATEN)?,
+        )
     }
-    let order = Brokerorder {
-        konto: echo.order.account.clone(),
-        kontrakt,
-        referenz: echo.order.order_ref.clone(),
-        broker_id,
-        // IBKR gibt die an die lokale Anlagezeit gebundene Referenz zurück.
-        // Keine erfundene Brokerzeit aus Abruf, Füllung oder Abschluss.
-        angelegt: None,
-        richtung: auftrag.richtung,
-        stueck: auftrag.stueck,
-        limit: auftrag.limit,
-        orderart: echo.order.order_type.clone(),
-        gueltigkeit: "DAY".into(),
-        waehrung: echo.contract.currency.0.clone(),
-        zustand,
-        korrektur: false,
-        ausfuehrungen,
-        auszug,
-    };
-    Ok((echo, order))
+
+    pub fn beleg(self) -> Result<Brokerorder, &'static str> {
+        let Self {
+            client,
+            daten,
+            b,
+            a,
+            auftrag,
+            stand,
+            echo,
+            zustand,
+        } = self;
+        let id = echo.contract.contract_id;
+        let kontrakt = u64::try_from(id).map_err(|_| DATEN)?;
+        let broker_id = u64::try_from(echo.order.perm_id).map_err(|_| DATEN)?;
+        let (ist, alle, _) = lese(client, true, daten, b)?;
+        let mut auszug = kontostand(&ist, id, stand.echte_reserve(b.konto())?.ok_or(DATEN)?)?;
+        pruefe_orders(&ist.orders, zustand, &echo, auftrag.stueck)?;
+        if zustand == KontoStatus::Offen {
+            auszug.offene.insert(a.nr());
+        }
+        let mut ausfuehrungen = Vec::new();
+        for f in alle {
+            if f.broker_id == broker_id || f.referenz == a.referenz() {
+                if f.broker_id != broker_id
+                    || f.referenz != a.referenz()
+                    || f.kontrakt != kontrakt
+                    || f.richtung != auftrag.richtung
+                {
+                    return Err(DATEN);
+                }
+                ausfuehrungen.push(f.beleg);
+            } else if !stand.echtfuellung_passt(
+                b.konto(),
+                &f.referenz,
+                f.broker_id,
+                f.kontrakt,
+                f.richtung,
+                &f.beleg,
+            ) {
+                return Err(DATEN);
+            }
+        }
+        let order = Brokerorder {
+            konto: echo.order.account.clone(),
+            kontrakt,
+            referenz: echo.order.order_ref.clone(),
+            broker_id,
+            // IBKR gibt die an die lokale Anlagezeit gebundene Referenz zurück.
+            // Keine erfundene Brokerzeit aus Abruf, Füllung oder Abschluss.
+            angelegt: None,
+            richtung: auftrag.richtung,
+            stueck: auftrag.stueck,
+            limit: auftrag.limit,
+            orderart: echo.order.order_type.clone(),
+            gueltigkeit: "DAY".into(),
+            waehrung: echo.contract.currency.0.clone(),
+            zustand,
+            korrektur: false,
+            ausfuehrungen,
+            auszug,
+        };
+        Ok(order)
+    }
 }
 
 #[cfg(test)]

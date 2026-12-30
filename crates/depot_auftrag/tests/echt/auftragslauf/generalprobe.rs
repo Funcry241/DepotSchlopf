@@ -254,7 +254,7 @@ fn wiederherstellen(referenz: &str) -> io::Result<()> {
     };
     let lesen = |o: &Brokerorder| echtversand::wiederanlauf(&b, |_, _| Ok(o.clone()));
     assert!(lesen(&order).is_err());
-    assert_eq!(fs::read(&pfad)?, vorher);
+    assert_ne!(fs::read(&pfad)?, vorher);
     for f in &mut order.ausfuehrungen {
         f.gebuehr = Some(Cent(50));
     }
@@ -375,5 +375,140 @@ fn pruefe_belegstoerung(ziel: &str, aendere: impl Fn(&str) -> String) -> io::Res
     );
     assert!(broker.gesendet.is_none());
     assert_eq!(Some(fs::read_to_string(&pfad)?), gestoert);
+    Ok(())
+}
+
+fn absicht_ohne_netz(b: &Bereich<Echt>) -> io::Result<(Zeitpunkt, String)> {
+    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| testfehler("Zeit"))?;
+    let frist = Zeitpunkt::lies("2026-11-02T10:01:00Z").ok_or_else(|| testfehler("Frist"))?;
+    anlegen(b, zeit)?;
+    let kauf = erster_kauf()?;
+    let pfad = b.daten().join("journal.txt");
+    let absicht = Journal::oeffnen(&pfad)
+        .map_err(testfehler)?
+        .beginne_echtversand(
+            b,
+            &kauf,
+            123,
+            &depot_journal::konto::Brokerdeckung {
+                auszug: &Kontoauszug {
+                    bargeld: Cent(100_000),
+                    ..Kontoauszug::default()
+                },
+                abgerechnet: Some(Cent(100_000)),
+                nicht_verwendbar: Cent::NULL,
+            },
+            zeit,
+            frist,
+        )
+        .map_err(testfehler)?
+        .in_absicht();
+    Ok((zeit, absicht.referenz().into()))
+}
+
+#[test]
+fn gegenfuellung_nach_abbruch_provision_und_endbeleg() -> io::Result<()> {
+    for gebuehr in [168, 169] {
+        let daten = Testdaten::neu()?;
+        let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+        let (zeit, referenz) = absicht_ohne_netz(&b)?;
+        let pfad = b.daten().join("journal.txt");
+        let isin = erster_kauf()?.auftrag().isin.clone();
+        let fuellung = |id: &str, stueck, gebuehr| Ausfuehrungsnachweis {
+            id: id.into(),
+            platz: "IBIS".into(),
+            zeit,
+            stueck,
+            kurs: LIMIT,
+            gebuehr,
+        };
+        let mut order = Brokerorder {
+            konto: KONTO.into(),
+            kontrakt: 123,
+            referenz,
+            broker_id: 4711,
+            angelegt: None,
+            richtung: Richtung::Kauf,
+            stueck: 10,
+            limit: LIMIT,
+            orderart: "LMT".into(),
+            gueltigkeit: "DAY".into(),
+            waehrung: "EUR".into(),
+            zustand: KontoStatus::Offen,
+            korrektur: false,
+            ausfuehrungen: vec![fuellung("ABC", 4, Some(Cent(50)))],
+            auszug: Kontoauszug {
+                bargeld: Cent(61_550),
+                bestand: BTreeMap::from([(isin.clone(), 4)]),
+                offene: [1].into(),
+                ..Kontoauszug::default()
+            },
+        };
+        let lesen = |o: &Brokerorder| echtversand::wiederanlauf(&b, |_, _| Ok(o.clone()));
+        assert_eq!(
+            lesen(&order).map_err(testfehler)?,
+            Some(AuftragsZustand::Teilgefuellt)
+        );
+        if gebuehr == 168 {
+            bereichshalt::setzen(b.daten()).map_err(testfehler)?;
+        }
+        assert!(echtversand::wiederanlauf(&b, |_, _| Err(Brokerausfall::KeineAntwort)).is_err());
+        pruefe_stand(&pfad, 6, zeit)?;
+        order.ausfuehrungen.push(fuellung("DEF", 2, None));
+        order.auszug.bestand.insert(isin.clone(), 6);
+        order.auszug.bargeld = Cent(42_350);
+        assert!(lesen(&order).is_err());
+        let offen = fs::read(&pfad)?;
+        assert!(String::from_utf8_lossy(&offen).contains(";DEF;"));
+        assert!(lesen(&order).is_err());
+        assert_eq!(offen, fs::read(&pfad)?);
+        pruefe_stand(&pfad, 6, zeit)?;
+        order
+            .ausfuehrungen
+            .last_mut()
+            .ok_or_else(|| testfehler("DEF"))?
+            .gebuehr = Some(Cent(gebuehr));
+        let netto = Cent(
+            42_350_i64
+                .checked_sub(gebuehr)
+                .ok_or_else(|| testfehler("Kosten"))?,
+        );
+        order.auszug.bargeld = netto;
+        assert_eq!(
+            lesen(&order).map_err(testfehler)?,
+            Some(AuftragsZustand::Teilgefuellt)
+        );
+        assert!(bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
+        let pruefe = |rest| pruefe_gegenfuellung(&pfad, &isin, rest, netto);
+        pruefe(4)?;
+        order.zustand = KontoStatus::Storniert;
+        order.auszug.offene.clear();
+        assert_eq!(
+            lesen(&order).map_err(testfehler)?,
+            Some(AuftragsZustand::Storniert)
+        );
+        assert_eq!(lesen(&order).map_err(testfehler)?, None);
+        pruefe(0)?;
+    }
+    Ok(())
+}
+
+fn pruefe_gegenfuellung(pfad: &Path, isin: &Isin, rest: u64, netto: Cent) -> io::Result<()> {
+    let j = Journal::oeffnen(pfad).map_err(testfehler)?;
+    let lage = j.stand().auftrag(1).ok_or_else(|| testfehler("Lage"))?;
+    let topf = j
+        .stand()
+        .toepfe()
+        .get(&TopfId::A)
+        .ok_or_else(|| testfehler("Topf"))?;
+    assert_eq!(
+        (
+            lage.gefuellt(),
+            lage.offen_stueck(),
+            lage.ausfuehrungen.len()
+        ),
+        (6, rest, 2)
+    );
+    assert_eq!((topf.stueck(isin), topf.bargeld()), (6, netto));
     Ok(())
 }

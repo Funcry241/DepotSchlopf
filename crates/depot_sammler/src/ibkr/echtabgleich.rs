@@ -88,6 +88,19 @@ fn belege(
     versatz: i64,
     ende: Zeitpunkt,
 ) -> Result<Vec<Fuellung>, &'static str> {
+    let daten = ausfuehrungen(konto, antwort, versatz, ende)?;
+    if daten.iter().any(|f| f.beleg.gebuehr.is_none()) {
+        return Err(DATEN);
+    }
+    Ok(daten)
+}
+
+fn ausfuehrungen(
+    konto: &str,
+    antwort: Vec<Executions>,
+    versatz: i64,
+    ende: Zeitpunkt,
+) -> Result<Vec<Fuellung>, &'static str> {
     let mut daten = BTreeMap::new();
     let mut kosten = BTreeMap::new();
     for zeile in antwort {
@@ -149,7 +162,7 @@ fn belege(
         }
     }
     for (id, f) in &mut daten {
-        f.beleg.gebuehr = Some(kosten.remove(id).ok_or(DATEN)?);
+        f.beleg.gebuehr = kosten.remove(id);
     }
     if !kosten.is_empty() {
         return Err(DATEN);
@@ -612,6 +625,8 @@ mod tests {
             assert_eq!(f.beleg.stueck, 2);
         }
         let kauf = || order(ExecutionSide::Bought);
+        let offen = ausfuehrungen("U61723", vec![kauf()], 0, ende)?;
+        assert!(matches!(offen.as_slice(),[f] if f.beleg.gebuehr.is_none() && f.beleg.stueck==2));
         for zeilen in [
             vec![kauf()],
             vec![gebuehr(0.25)],

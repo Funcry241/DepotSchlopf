@@ -74,6 +74,15 @@ pub(super) fn echtpflicht(text: &str) -> bool {
     text.ends_with(";echt\n")
 }
 
+pub(super) fn beginnen(ziel: &Path, beginn: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut f = File::create_new(ziel).map_err(|_| "Halt konnte nicht beginnen.")?;
+    f.write_all(beginn.as_bytes())
+        .and_then(|()| f.sync_all())
+        .map_err(|_| "Halt unvollständig.")?;
+    crate::datei::verzeichnis_sync(ziel)
+}
+
 pub(super) fn neu(daten: &Path, name: &str) -> Result<u64, String> {
     neu_mit_einrichtung(daten, name, false)
 }
@@ -93,7 +102,14 @@ pub(super) fn neu_mit_einrichtung(
             ));
     // Auch nach einem Abbruch bleibt eine bereits belegte Verpflichtung für Echt erhalten.
     let zusatz = if echt { ";echt" } else { "" };
-    schreiben(&ziel, &format!("halt-wird-gesetzt-v1{zusatz}\n"))?;
+    // Bereits der erste Verzeichniseintrag sperrt. Auch ein Fehler beim
+    // Anlegen der atomaren Zwischendatei darf keinen freien Bereich hinterlassen.
+    let beginn = format!("halt-wird-gesetzt-v1{zusatz}\n");
+    if ist_gesetzt(&ziel)? {
+        schreiben(&ziel, &beginn)?;
+    } else {
+        beginnen(&ziel, &beginn)?;
+    }
     let nr = naechste(daten)?;
     schreiben(&ziel, &format!("halt-v1;{name};{nr}{zusatz}\n"))?;
     Ok(nr)

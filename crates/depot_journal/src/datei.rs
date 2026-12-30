@@ -1511,6 +1511,7 @@ impl Journal {
                 "Echtkonto passt nicht zum Journal".into(),
             ));
         }
+        self.sichere_kostenlage(bereich, nr, &order)?;
         let beleg = match crate::ibkr_auftrag::Echtbeleg::neu(self.stand(), nr, order) {
             Err(fehler @ JournalFehler::Halt(_)) => {
                 let _sperre =
@@ -1525,6 +1526,74 @@ impl Journal {
             return Ok(());
         }
         self.schreibe_eintrag(Art::EchtAbgleich, &beleg.text())
+    }
+
+    // Kaufgrenze und gebundene Brokerwirklichkeit unterscheiden. Bei fehlender
+    // Provision zuerst die Ausführungs-ID sichern. Das ist noch keine Buchung.
+    fn sichere_kostenlage(
+        &mut self,
+        bereich: &crate::bereich::Bereich<crate::bereich::Echt>,
+        nr: u64,
+        order: &crate::ibkr_auftrag::Brokerorder,
+    ) -> Result<(), JournalFehler> {
+        use crate::ibkr_auftrag::Echtbeleg;
+        use JournalFehler::{Abgelehnt, Halt};
+        if order.richtung != depot_regelwerk::Richtung::Kauf {
+            return Ok(());
+        }
+        Echtbeleg::pruefe_bindung(self.stand(), nr, order).map_err(Abgelehnt)?;
+        let tag = self
+            .echtversand_absicht(nr)
+            .and_then(|a| a.zeit().frankfurt_tag())
+            .ok_or_else(|| Abgelehnt("Versandtag fehlt".into()))?;
+        let offen = format!("echt-fuellung-v1;{nr};");
+        let mut spuren = Vec::new();
+        let mut kosten = Some(depot_kern::Cent::NULL);
+        for f in &order.ausfuehrungen {
+            if !depot_kern::ibkr_papier::ausfuehrungs_id_gueltig(&f.id)
+                || f.platz.contains(';')
+                || f.stueck == 0
+                || f.kurs <= depot_kern::Cent::NULL
+                || f.kurs > order.limit
+            {
+                return Err(Abgelehnt("Ausführungsdaten ungültig".into()));
+            }
+            spuren.push(format!(
+                "{offen}{};{};{};{};{};{}",
+                order.broker_id, f.id, f.platz, f.zeit, f.stueck, f.kurs.0
+            ));
+            kosten = kosten.and_then(|k| k.checked_add(f.gebuehr?));
+        }
+        if self
+            .stand()
+            .beobachtungen()
+            .iter()
+            .any(|(_, text)| text.starts_with(&offen) && !spuren.contains(text))
+        {
+            crate::bereichshalt::setzen(bereich.daten()).map_err(Halt)?;
+            return Err(Halt("Früher belegte Füllung fehlt oder weicht ab.".into()));
+        }
+        let Some(summe) = kosten else {
+            for text in spuren {
+                if !self.stand().beobachtungen().iter().any(|(_, t)| t == &text) {
+                    self.beobachte(tag, &text)?;
+                }
+            }
+            return Err(Abgelehnt("Ausführung vorgemerkt. Provision offen.".into()));
+        };
+        let maximum = self
+            .stand()
+            .echtgebuehr(nr, order.richtung)
+            .ok_or_else(|| Abgelehnt("Gebührenrahmen fehlt".into()))?;
+        if summe > maximum {
+            crate::bereichshalt::setzen(bereich.daten()).map_err(Halt)?;
+            let beleg = Echtbeleg::neu(self.stand(), nr, order.clone())?;
+            let text = beleg.kostenhalt();
+            if !self.stand().beobachtungen().iter().any(|(_, t)| t == &text) {
+                self.beobachte(tag, &text)?;
+            }
+        }
+        Ok(())
     }
 
     /// Historische Referenz für den lesenden Abgleich, auch nach einem Neustart.

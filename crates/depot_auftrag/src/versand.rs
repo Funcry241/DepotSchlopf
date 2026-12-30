@@ -677,6 +677,36 @@ pub(super) fn verbindungsbruch(code: i32) -> bool {
     )
 }
 
+/// Nur der eigene Client und eine aktuelle positive API-ID. Die Antwort
+/// ist niemals ein Buchungsbeleg, auch nicht bei einer Stornobestätigung.
+pub(super) fn kaufrest(client: &Client, echo: &OrderData) -> Result<(), Brokerausfall> {
+    let id = stornoziel(echo, client.client_id())?;
+    if !client.is_connected() {
+        return Err(Brokerausfall::KeineAntwort);
+    }
+    let abo = client
+        .cancel_order(id, "")
+        .map_err(|_| Brokerausfall::KeineAntwort)?;
+    let _antwort = abo.next_timeout(FRIST);
+    Ok(())
+}
+
+pub(super) fn stornoziel(echo: &OrderData, client_id: i32) -> Result<i32, Brokerausfall> {
+    pruefe_echtorder(&echo.order)?;
+    if echo.order_id <= 0
+        || echo.order.client_id != client_id
+        || client_id != CLIENT_ID
+        || echo.order.perm_id <= 0
+        || !matches!(
+            echo.order_state.status,
+            OrderStatusKind::PreSubmitted | OrderStatusKind::Submitted
+        )
+    {
+        return Err(Brokerausfall::Unvollstaendig);
+    }
+    Ok(echo.order_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
