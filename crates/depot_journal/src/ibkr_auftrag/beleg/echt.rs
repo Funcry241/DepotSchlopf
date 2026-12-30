@@ -15,6 +15,21 @@ pub(crate) struct Echtbeleg {
 }
 
 impl Echtbeleg {
+    // Eine fehlende Gebühr ist noch kein Widerspruch. Alle schon
+    // bekannten Angaben der früheren Ausführungen müssen aber passen.
+    pub(crate) fn widerspricht(&self, order: &Brokerorder) -> bool {
+        self.daten.ausfuehrungen.iter().any(|(id, alt)| {
+            !order.ausfuehrungen.iter().any(|f| {
+                &f.id == id
+                    && f.platz == alt.platz
+                    && f.zeit == alt.zeit
+                    && f.stueck == alt.stueck
+                    && f.kurs == alt.kurs
+                    && f.gebuehr.is_none_or(|g| g == alt.gebuehr)
+            })
+        })
+    }
+
     pub(crate) fn pruefe_bindung(
         stand: &Stand,
         nr: u64,

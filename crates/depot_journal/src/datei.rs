@@ -1554,12 +1554,13 @@ impl Journal {
             .echtversand_absicht(nr)
             .and_then(|a| a.zeit().frankfurt_tag())
             .ok_or_else(|| Abgelehnt("Versandtag fehlt".into()))?;
-        let offen = format!("echt-fuellung-v1;{nr};");
+        let einzeln = format!("echt-fuellung-v1;{nr};");
+        let gemeinsam = format!("echt-fuellungen-v2;{nr};");
         let mut spuren = Vec::new();
         let mut kosten = Some(depot_kern::Cent::NULL);
         for f in &order.ausfuehrungen {
             if !depot_kern::ibkr_papier::ausfuehrungs_id_gueltig(&f.id)
-                || f.platz.contains(';')
+                || f.platz.contains([';', '|'])
                 || f.stueck == 0
                 || f.kurs <= depot_kern::Cent::NULL
                 || f.kurs > order.limit
@@ -1567,25 +1568,40 @@ impl Journal {
                 return Err(Abgelehnt("Ausführungsdaten ungültig".into()));
             }
             spuren.push(format!(
-                "{offen}{};{};{};{};{};{}",
+                "{};{};{};{};{};{}",
                 order.broker_id, f.id, f.platz, f.zeit, f.stueck, f.kurs.0
             ));
             kosten = kosten.and_then(|k| k.checked_add(f.gebuehr?));
         }
-        if self
-            .stand()
-            .beobachtungen()
-            .iter()
-            .any(|(_, text)| text.starts_with(&offen) && !spuren.contains(text))
-        {
+        if self.stand().beobachtungen().iter().any(|(_, text)| {
+            let fehlt = |spur: &str| !spuren.iter().any(|s| s == spur);
+            text.strip_prefix(&einzeln).is_some_and(fehlt)
+                || text
+                    .strip_prefix(&gemeinsam)
+                    .is_some_and(|gruppe| gruppe.split('|').any(fehlt))
+        }) {
             crate::bereichshalt::setzen(bereich.daten()).map_err(Halt)?;
             return Err(Halt("Früher belegte Füllung fehlt oder weicht ab.".into()));
         }
         let Some(summe) = kosten else {
-            for text in spuren {
-                if !self.stand().beobachtungen().iter().any(|(_, t)| t == &text) {
-                    self.beobachte(tag, &text)?;
-                }
+            let korrektur = order.korrektur
+                || self
+                    .stand()
+                    .echt_abgleiche
+                    .get(&nr)
+                    .is_some_and(|alt| alt.widerspricht(order));
+            if korrektur {
+                crate::bereichshalt::setzen(bereich.daten()).map_err(Halt)?;
+            }
+            // Ein Journalabschluss für den ganzen Abruf. Auch bei umgekehrter
+            // Lieferreihenfolge darf kein abweichender Teilstand entstehen.
+            spuren.sort_unstable();
+            let text = format!("{gemeinsam}{}", spuren.join("|"));
+            if !self.stand().beobachtungen().iter().any(|(_, t)| t == &text) {
+                self.beobachte(tag, &text)?;
+            }
+            if korrektur {
+                return Err(Halt("Brokerkorrektur bei offener Provision.".into()));
             }
             return Err(Abgelehnt("Ausführung vorgemerkt. Provision offen.".into()));
         };
