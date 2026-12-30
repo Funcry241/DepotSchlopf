@@ -1,5 +1,6 @@
 //! Beobachtung außerhalb des Handelsjournals. Rohstand am Tag selbst festhalten,
 //! Nettostand erst nach Frankfurter Tageswechsel mit allen Papierbuchungen.
+mod abend;
 pub(super) mod lieferung;
 use super::{Art, Boerse, Cent, Datum, Folge, Phase, Stand, Verfahren, WEGE, beginn, rechnung};
 use depot_kern::{Zeitpunkt, abdruck::sha256_hex};
@@ -103,7 +104,8 @@ impl Lauf<'_> {
             {
                 return Err(BRUCH);
             }
-            let felder: Vec<_> = plan.split_ascii_whitespace().skip(2).collect();
+            let (kern, _) = abend::trenne(&plan, self.art)?;
+            let felder: Vec<_> = kern.split_ascii_whitespace().skip(2).collect();
             let start = beginn(tag, self.art, &felder).ok_or(BRUCH)?;
             if self.art == Verfahren::Lernteil && start.varianten < 2 {
                 return Err(BRUCH);
@@ -125,6 +127,7 @@ impl Lauf<'_> {
         if zeit >= Zeitpunkt::frankfurt(tag, 9, 0, 0).ok_or(BRUCH)? || tag > self.bis {
             return Err(BRUCH);
         }
+        let (plan, option) = abend::trenne(plan, self.art)?;
         let start = beginn(
             tag,
             self.art,
@@ -158,6 +161,9 @@ impl Lauf<'_> {
                         versionen: start.versionen,
                         kapital: werte,
                     };
+                    if let Some(art) = option {
+                        abend::plan(&lieferung, art, zeit, self.jetzt)?;
+                    }
                     if heute && self.jetzt < Boerse::Xetra.schluss(datum) {
                         lieferung.bindung(self.jetzt)?;
                         break;
@@ -306,7 +312,7 @@ fn anstehend(pfad: &Path, tag: Datum, jetzt: Zeitpunkt) -> bool {
         return false;
     }
     if Zeitpunkt::frankfurt(tag, 9, 0, 0).is_some_and(|t| jetzt < t) {
-        return hat(tag, "plan") && !hat(tag, "fix");
+        return !hat(tag, "fix") && (hat(tag, "plan") || abend::vorhanden(pfad, tag));
     }
     Boerse::Xetra.schluss(tag).is_some_and(|t| jetzt >= t)
         && (starttag(pfad, tag) || (hat(tag, "fix") && hat(tag, "alt") && hat(tag, "neu")))

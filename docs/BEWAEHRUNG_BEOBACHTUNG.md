@@ -41,3 +41,11 @@ Die Datei `.netto` enthält Datum, Start- oder Nettozeile einschließlich Folgea
 ## Beweisgrenzen
 
 Die lokalen Abdrücke prüfen Konsistenz. Gegen vollständigen Austausch des Ordners braucht es eine getrennte Verwahrung der bestätigten Abdrücke. Der Schreiber kann weder die Herkunft der Eingabedaten noch die Unabhängigkeit der Fallauflösung allein anhand von Kennungen belegen. Im Bestand fehlen die vorab getrennt geführten Variantenbestände, vollständige Ausführungs- und Kostenbelege sowie deren unabhängige Bestätigung. Ohne diese Daten bleibt der Befund offen. Keine Rückrechnung aus späteren Kursen oder V3. Auch ein belegter Vorteil einer Variante im Paarvergleich würde für sich allein keinen Vorsprung gegenüber EUNL nachweisen.
+
+## S4 · Vorab gebundene Auswahl aus der lokalen Abendprobe
+
+Optional kann ausschließlich bei S4 an die Startzeile ein Leerzeichen und `S4-v1:Termine:Modellabdruck` oder `S4-v1:Gewinnwarnungen:Modellabdruck` angehängt werden. Der Modellabdruck umfasst 64 kleine Hexzeichen. Der Start bindet damit vor dem ersten Vergleich einen der beiden Herausforderer und das Modell. Die Zahl der geprüften Alternativen bleibt mindestens zwei. Es wird kein Lauf eingerichtet und keine Abendprobe ausgelöst.
+
+Vor 9 Uhr am nächsten Xetra-Tag vergleicht der Dienst die vorhandenen Dateien `lokale-ki/s4-Datum.start` und `lokale-ki/s4-Datum.txt` des unmittelbar vorherigen Xetra-Tags. Er verlangt dieselbe Fragebindung, das vorgegebene Modell, eine Frage nach Laufbeginn vor Xetra-Schluss und alle drei Auswahlen. Die Abenddatei enthält keine unabhängige Empfangszeit. Die Bindung belegt nur, dass die Auswahl am Folgetag vor der Eröffnung vorlag. Ohne diese Bindung wird später nichts nachgetragen.
+
+Die Fallkennung ist der SHA-256-Abdruck der vollständigen Ergebniszeile ohne Zeilenende. Die beiden Planabdrücke beziehen sich auf `Fallkennung|Bestand|Auswahl` und `Fallkennung|Lernteil|Auswahl` mit der jeweiligen ISIN oder `kein-kauf`. Der Leser prüft die Originale beim Wiederanlauf erneut. Fehlen sie in einer Teilsicherung, bleibt die Auswertung offen. Eine Wahl allein liefert keine Stückzahl, Füllung, Gebühr oder Tagesrendite. Auch bei zweimaligem Verzicht werden keine Bestände, Kosten oder Erträge erfunden. Ohne beide separaten Bewertungsbelege entsteht kein Nettopaar.
