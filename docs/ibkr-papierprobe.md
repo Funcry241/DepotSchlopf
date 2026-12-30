@@ -48,3 +48,9 @@ Fehlt beim regulären Papierabgleich die dauerhafte Broker-ID des aktuellen Vers
 Ist das Sendeecho samt dauerhafter Broker-ID bereits eindeutig bestätigt, bleibt die ID auch bei einem anschließenden fehlgeschlagenen Abruf im Journal erhalten. Der fehlende Abgleich bleibt ein Halt. Eine bereits vor dieser Änderung fehlende ID kann nur aus einem tatsächlichen Brokerbeleg wiedergewonnen werden. Ein fehlender oder veralteter Abruf darf nicht als Nachweis eines Stornos oder einer Nichtausführung gelten. Die lesende Wiederaufnahme muss die Zeitgrenzen einhalten. Bei einem älteren Versuch sind zunächst die zugehörigen Brokerbelege aus dem Client Portal zu sichern.
 
 Anschließend den kontoweiten Abschlussabgleich und die Brokerbelege sichern. Die brokerseitige Valuta und die kontoweite Sicht sind Teil des C2-Praxisnachweises. Eine geschätzte Valuta zählt dafür nicht.
+
+### Vortagsabgleich ohne Verlaufsbeleg (Otter #2074, Dachs #2079)
+
+Nur beim ungeklärten ersten Papierkauf (LMT/DAY) aus einem früheren Frankfurter Tag prüft Client 357 lesend den heutigen Stand. Beide Bestands- und Orderabrufe müssen leer sein. EUR-Bargeld und Nettowert müssen dem Journal inklusive Überschuss centgenau entsprechen. Eine lokale Geldbewegung ab Versuchstag sperrt. Bei Abweichung bleibt der Halt. Im Client Portal den täglichen Papierkontoauszug für den Versuchstag unter Trades prüfen. Keine Wiederholung des Altauftrags.
+
+Der Journaleintrag ibkr-vortag-unbelegt verwirft ausschließlich die lokale Reservierung. Der Verlauf bleibt unbelegt, auch nach Neustart. Keine erfundene Broker-ID, kein C2-Beleg, keine Praxisanrechnung. Erst nach neuem vollständigem Abgleich kann der normale Probenweg eine eigene Nummer und Referenz erhalten.
