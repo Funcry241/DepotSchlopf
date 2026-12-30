@@ -521,6 +521,14 @@ mod tests {
                 let profil = if echt { "profil=echt" } else { "profil=papier" };
                 let abruf = || crate::analyse::auswertung::html(d, jetzt, profil);
                 assert!(abruf().contains("Kein bestätigtes Journal"));
+                {
+                    let s = d.anzeige.lock().unwrap_or_else(PoisonError::into_inner);
+                    assert!(if echt {
+                        s.echt.auswertung.is_none()
+                    } else {
+                        s.papier.auswertung.is_none()
+                    });
+                }
                 assert_eq!(versionen(), vorher);
                 drop(sperre);
                 let [a, b, c, unveraendert] = vorher;
