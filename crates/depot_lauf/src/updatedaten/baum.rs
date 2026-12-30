@@ -5,7 +5,9 @@ use std::fs::{self, File, Metadata};
 use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
-const ORDNER: [&str; 4] = ["echt", "gespraeche", "lokale-ki", "ibkr-papier"];
+const ZUSAETZE: [&str; 4] = ["ibkr-papier", "gespraeche", "lokale-ki", "roh/ki"];
+pub(crate) const TEIL: &str = "TEILSICHERUNG.txt";
+pub(crate) const AENDERUNG: &str = "Daten während der Sicherung verändert. Sicherung abgebrochen. Nach Ende des Schreibvorgangs erneut sichern.";
 const DATEI: u64 = 128 * 1024 * 1024;
 const GESAMT: u64 = 512 * 1024 * 1024;
 const MAX_EINTRAEGE: usize = 50_000;
@@ -90,15 +92,52 @@ fn datei(pfad: &Path, limit: u64) -> Result<Vec<u8>, String> {
     if meta.len() > limit {
         return Err("Größengrenze der Sicherung überschritten".into());
     }
+    lesen(pfad, &meta)
+}
+
+fn unveraendert(pfad: &Path, vorher: &Metadata) -> Result<(), String> {
+    let nachher = fs::symlink_metadata(pfad).map_err(|_| AENDERUNG)?;
+    if link(&nachher)
+        || vorher.file_type() != nachher.file_type()
+        || vorher.len() != nachher.len()
+        || vorher.modified().ok() != nachher.modified().ok()
+    {
+        return Err(AENDERUNG.into());
+    }
+    Ok(())
+}
+
+fn lesen(pfad: &Path, meta: &Metadata) -> Result<Vec<u8>, String> {
     let f = File::open(pfad).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     f.take(meta.len().saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() as u64 != meta.len() {
-        return Err("Datei während der Sicherung verändert".into());
+        return Err(AENDERUNG.into());
     }
+    unveraendert(pfad, meta)?;
     Ok(bytes)
+}
+
+pub(super) enum Fehler {
+    Grenze(&'static str),
+    Abbruch(String),
+}
+
+impl From<String> for Fehler {
+    fn from(text: String) -> Self {
+        Self::Abbruch(text)
+    }
+}
+
+impl Fehler {
+    pub fn text(self) -> String {
+        match self {
+            Self::Grenze(grund) => grund.to_string(),
+            Self::Abbruch(text) => text,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -110,17 +149,23 @@ pub(super) struct Auswahl {
 
 impl Auswahl {
     pub fn aufnehmen(&mut self, pfad: &Path, name: String, tiefe: usize) -> Result<(), String> {
+        self.sammeln(pfad, name, tiefe).map_err(Fehler::text)
+    }
+
+    fn sammeln(&mut self, pfad: &Path, name: String, tiefe: usize) -> Result<(), Fehler> {
         self.eintraege = self.eintraege.saturating_add(1);
         if tiefe > 16 || self.eintraege > MAX_EINTRAEGE {
-            return Err("Zu viele oder zu tief verschachtelte Sicherungseinträge".into());
+            return Err(Fehler::Grenze(
+                "Zu viele oder zu tief verschachtelte Sicherungseinträge",
+            ));
         }
         let m = fs::symlink_metadata(pfad).map_err(|e| e.to_string())?;
         if link(&m) {
-            return Err("Verknüpfung in Sicherungsdaten".into());
+            return Err(Fehler::Abbruch("Verknüpfung in Sicherungsdaten".into()));
         }
         if m.is_dir() {
             if tiefe == 0 {
-                return Err("Verzeichnis statt Sicherungsdatei".into());
+                return Err(Fehler::Abbruch("Verzeichnis statt Sicherungsdatei".into()));
             }
             // Erst sperren, dann Journal und Vermerk gemeinsam einlesen. Nicht auf den Broker warten.
             let _journal = if bereich(&name) {
@@ -133,29 +178,67 @@ impl Auswahl {
                 let t = e
                     .file_name()
                     .into_string()
-                    .map_err(|_| "Dateiname nicht darstellbar")?;
+                    .map_err(|_| "Dateiname nicht darstellbar".to_owned())?;
                 teil(&t)?;
-                self.aufnehmen(&e.path(), format!("{name}/{t}"), tiefe.saturating_add(1))?;
+                self.sammeln(&e.path(), format!("{name}/{t}"), tiefe.saturating_add(1))?;
             }
+            unveraendert(pfad, &m)?;
         } else {
-            let bytes = datei(pfad, DATEI.min(GESAMT.saturating_sub(self.bytes)))?;
+            if !m.is_file() {
+                return Err(Fehler::Abbruch("Keine reguläre Sicherungsdatei".into()));
+            }
+            if m.len() > DATEI {
+                return Err(Fehler::Grenze("Größengrenze 128 MiB je Datei"));
+            }
+            if m.len() > GESAMT.saturating_sub(self.bytes) {
+                return Err(Fehler::Grenze("Größengrenze 512 MiB insgesamt"));
+            }
+            let bytes = lesen(pfad, &m)?;
             self.bytes = self.bytes.saturating_add(bytes.len() as u64);
             self.stand.insert(name, bytes);
         }
         Ok(())
     }
 
-    pub fn ergaenze(&mut self, daten: &Path) -> Result<(), String> {
-        for name in ORDNER {
+    pub fn ergaenze(
+        &mut self,
+        daten: &Path,
+        mut ausnahmen: Option<&mut Vec<String>>,
+    ) -> Result<(), String> {
+        let echt = daten.join("echt");
+        if verzeichnis(&echt)? {
+            self.aufnehmen(&echt, "echt".into(), 1)?;
+        }
+        for name in ZUSAETZE {
+            if name == "roh/ki" && !verzeichnis(&daten.join("roh"))? {
+                continue;
+            }
             let pfad = daten.join(name);
-            if verzeichnis(&pfad)? {
-                self.aufnehmen(&pfad, name.into(), 1)?;
+            if !verzeichnis(&pfad)? {
+                continue;
+            }
+            match (self.zusatz(&pfad, name), ausnahmen.as_mut()) {
+                (Ok(()), _) => (),
+                (Err(Fehler::Grenze(grund)), Some(liste)) => {
+                    liste.push(format!("{name}/ ({grund})"));
+                }
+                (Err(fehler), _) => return Err(fehler.text()),
             }
         }
-        let roh = daten.join("roh");
-        if verzeichnis(&roh)? && verzeichnis(&roh.join("ki"))? {
-            self.aufnehmen(&roh.join("ki"), "roh/ki".into(), 2)?;
-        }
+        Ok(())
+    }
+
+    // Pro Ordner erst bei Erfolg übernehmen. Der nächste darf den Rest vollständig nutzen.
+    fn zusatz(&mut self, pfad: &Path, name: &str) -> Result<(), Fehler> {
+        let mut neu = Self {
+            bytes: self.bytes,
+            eintraege: self.eintraege,
+            ..Self::default()
+        };
+        neu.sammeln(pfad, name.into(), name.split('/').count())?;
+        self.stand.append(&mut neu.stand);
+        self.bytes = neu.bytes;
+        self.eintraege = neu.eintraege;
         Ok(())
     }
 }
@@ -172,10 +255,34 @@ pub(crate) fn abdruck(stand: &Datenstand) -> Vec<u8> {
     format!("{:x}\n", hash.finalize()).into_bytes()
 }
 
+pub(crate) fn teilhinweis(quelle: &Path, stand: &mut Datenstand) -> Result<Option<String>, String> {
+    let pfad = quelle.join(TEIL);
+    let im_teilordner = quelle
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|n| n == "DepotSchlopf-Teil");
+    match fs::symlink_metadata(&pfad) {
+        Err(e) if e.kind() == ErrorKind::NotFound && !im_teilordner => Ok(None),
+        Ok(_) => {
+            let bytes = datei(&pfad, 2048)?;
+            let hinweis = std::str::from_utf8(&bytes)
+                .map_err(|_| "Ungültiger Teilhinweis")?
+                .to_owned();
+            stand.insert(TEIL.into(), bytes);
+            Ok(Some(hinweis))
+        }
+        _ => Err("Teilsicherung ohne lesbaren Auslassungsbeleg".into()),
+    }
+}
+
 pub(crate) fn pruefen(quelle: &Path, stand: &Datenstand) -> Result<(), String> {
     let pfad = quelle.join(PRUEFSUMME);
     match fs::symlink_metadata(&pfad) {
-        Err(e) if e.kind() == ErrorKind::NotFound && !stand.keys().any(|k| k.contains('/')) => {
+        Err(e)
+            if e.kind() == ErrorKind::NotFound
+                && !stand.contains_key(TEIL)
+                && !stand.keys().any(|k| k.contains('/')) =>
+        {
             println!(
                 "[Sicherungsprobe] Flacher Altbestand ohne Gesamtprüfsumme. Vollständigkeit nicht belegt."
             );
@@ -218,5 +325,41 @@ mod tests {
                 .is_err_and(|e| e.contains("tief"))
         );
         assert!(auswahl.stand.is_empty());
+    }
+
+    #[test]
+    fn zusatz_passt_exakt_oder_entfaellt_ganz() -> std::io::Result<()> {
+        let basis = std::env::temp_dir().join(format!("zusatz-{}", std::process::id()));
+        fs::create_dir(&basis)?;
+        let a = basis.join("gespraeche");
+        fs::create_dir(&a)?;
+        fs::write(a.join("eins"), b"1")?;
+        fs::write(a.join("zwei"), b"2")?;
+        for (bytes, eintraege, passt) in [
+            (GESAMT - 2, MAX_EINTRAEGE - 3, true),
+            (GESAMT - 1, 0, false),
+            (0, MAX_EINTRAEGE - 2, false),
+        ] {
+            let mut wahl = Auswahl {
+                bytes,
+                eintraege,
+                ..Auswahl::default()
+            };
+            let mut fehlt = Vec::new();
+            wahl.ergaenze(&basis, Some(&mut fehlt))
+                .map_err(std::io::Error::other)?;
+            assert_eq!(fehlt.is_empty(), passt);
+            assert_eq!(wahl.stand.len(), if passt { 2 } else { 0 });
+            assert_eq!(wahl.bytes, if passt { GESAMT } else { bytes });
+            assert_eq!(
+                wahl.eintraege,
+                if passt { MAX_EINTRAEGE } else { eintraege }
+            );
+        }
+        let datei = a.join("eins");
+        let vorher = fs::metadata(&datei)?;
+        fs::write(&datei, b"12")?;
+        assert_eq!(lesen(&datei, &vorher), Err(AENDERUNG.into()));
+        fs::remove_dir_all(basis)
     }
 }
