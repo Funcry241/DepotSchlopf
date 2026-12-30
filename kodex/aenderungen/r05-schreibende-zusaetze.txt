@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Kern bei parallelen Änderungen der Gespräche und lokalen KI sichern und betroffene Ordner ausweisen
+pfade:
+crates/depot_lauf/src/sicherung.rs
+crates/depot_lauf/src/updatedaten/baum.rs
+docs/befunde/sicherung.md

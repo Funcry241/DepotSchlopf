@@ -33,7 +33,13 @@ Die Zeit des letzten vollständigen Erfolgs bleibt unverändert. `TEILSICHERUNG.
 Sicherung und Probe melden einen Fehlerstatus, selbst wenn die enthaltenen Dateien die Prüfung bestehen.
 Eine solche Kopie dient nur zur Bergung. Fehlende Daten separat klären und eine vollständige Sicherung nachholen.
 
-Bei erkannter Änderung während des Lesens bricht der Versuch ab. Die Anzeige zählt wiederholte
+Ändert sich beim Lesen eine Datei oder ein Verzeichnis unter `gespraeche/` oder `lokale-ki/`,
+entfällt der betroffene Ordner vollständig. Das gilt auch bei erkannten Windows-Dateisperren in diesen Ordnern.
+Die Meldung und `TEILSICHERUNG.txt` nennen jeden ausgelassenen Ordner mit Grund. Nach Schreibende erneut sichern.
+Ein laufender Dienst erlaubt keine Garantie für einen gemeinsamen Zeitpunkt aller Dateien.
+
+Bei erkannten Änderungen im Kern oder in den übrigen Ordnern sowie bei der Rücksicherungsprobe
+bricht der Versuch ab. Die Anzeige zählt wiederholte
 Schreibabbrüche in Folge. Beende bei einem belegten Journal den laufenden Vorgang regulär und sichere erneut.
 Für eine ruhende Kopie aller Dateien beende den Dienst vor der manuellen Sicherung.
 
