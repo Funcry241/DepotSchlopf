@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: R10 · S4-Vergleichsplan vor Xetra-Start aus vorhandener Abendprobe binden
+pfade:
+crates/depot_dienst/src/analyse/beobachtung/schreiber.rs
+crates/depot_dienst/src/analyse/beobachtung/schreiber/abend.rs
+docs/BEWAEHRUNG_BEOBACHTUNG.md
