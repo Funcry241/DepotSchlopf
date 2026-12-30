@@ -1233,3 +1233,68 @@ fn pruefe_planabbruch(vorgebucht: bool) -> io::Result<()> {
     }
     Ok(())
 }
+
+/// Ausfallmaus #2267: Die Spur steht vor dem Halt. Ein Abbruch zwischen Spur und
+/// Halt (nachgestellt durch Entfernen des noch nicht geschriebenen Halts) lässt
+/// einen älteren Stornobeleg nur für ABC nicht abschließen.
+#[test]
+fn spur_vor_halt_bei_gebuehrenueberschreitung() -> io::Result<()> {
+    for fuellungen in [[ABC, ("DEF", 2, Some(169))], [("DEF", 2, Some(169)), ABC]] {
+        let daten = Testdaten::neu()?;
+        let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+        let (zeit, isin, mut order) = vier_stueck(&b)?;
+        let mit = |f: &[(&str, u64, Option<i64>)]| -> Vec<Ausfuehrungsnachweis> {
+            f.iter()
+                .map(|&(id, stueck, g)| Ausfuehrungsnachweis {
+                    id: id.into(),
+                    platz: "IBIS".into(),
+                    zeit,
+                    stueck,
+                    kurs: LIMIT,
+                    gebuehr: g.map(Cent),
+                })
+                .collect()
+        };
+        order.ausfuehrungen = mit(&fuellungen);
+        order.auszug.bargeld = Cent(42_181);
+        order.auszug.bestand.insert(isin.clone(), 6);
+        order.zustand = KontoStatus::Storniert;
+        order.auszug.offene.clear();
+        let pfad = b.daten().join("journal.txt");
+        let vorher = fs::read(&pfad)?;
+        assert!(echtversand::wiederanlauf(&b, |_, _| Ok(order.clone())).is_ok());
+        // Nachgestellter Abbruch nach der Spur, vor dem Halt: Journal bis
+        // einschließlich Spur, kein Halt, keine Buchung.
+        let ganz = fs::read(&pfad)?;
+        let spur = ganz
+            .windows(22)
+            .rposition(|w| w == b"echt-fuellungen-v3;1;4")
+            .ok_or_else(|| testfehler("Spur"))?;
+        let ende = ganz
+            .get(spur..)
+            .unwrap_or_default()
+            .iter()
+            .position(|&c| c == b'\n')
+            .and_then(|i| spur.checked_add(i)?.checked_add(1))
+            .ok_or_else(|| testfehler("Zeilenende"))?;
+        let teil = ganz.get(..ende).ok_or_else(|| testfehler("Teil"))?;
+        assert!(teil.len() > vorher.len());
+        fs::write(&pfad, teil)?;
+        let v = depot_journal::vermerk_fuer(teil, 0).ok_or_else(|| testfehler("Vermerk"))?;
+        fs::write(pfad.with_extension("vermerk"), v)?;
+        fs::remove_file(b.daten().join("bereich.halt"))?;
+        assert!(!bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
+        let mut alt = order.clone();
+        alt.ausfuehrungen = mit(&[ABC]);
+        alt.auszug.bargeld = Cent(61_550);
+        alt.auszug.bestand.insert(isin, 4);
+        for _ in 0..2 {
+            assert!(echtversand::wiederanlauf(&b, |_, _| Ok(alt.clone())).is_err());
+            assert!(bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
+        }
+        let j = Journal::oeffnen(&pfad).map_err(testfehler)?;
+        let lage = j.stand().auftrag(1).ok_or_else(|| testfehler("Lage"))?;
+        assert_eq!((lage.gefuellt(), lage.offen_stueck()), (4, 6));
+    }
+    Ok(())
+}

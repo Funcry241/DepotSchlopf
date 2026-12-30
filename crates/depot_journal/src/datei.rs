@@ -1605,13 +1605,10 @@ impl Journal {
             }
         };
         let sperren = lage.widerspruch || lage.bekannt > maximum;
-        if sperren {
-            let _lock = crate::bereichshalt::sperren(bereich.daten()).map_err(Halt)?;
-            crate::bereichshalt::setze_unter_sperre(bereich.daten()).map_err(Halt)?;
-        }
-        // Jeden gesehenen Abruf vor der Buchung belegen, auch bei vollständiger
-        // Provision. Verwirft der Kontovergleich danach die Buchung, sperrt ein
-        // späteres Fehlen oder Ändern dieser Füllungen (#2243, #2247).
+        // Jeden gesehenen Abruf vor der Buchung und vor einem Halt belegen, auch
+        // bei vollständiger Provision. Verwirft der Kontovergleich danach die
+        // Buchung oder bricht der Lauf nach dem Halt ab, sperrt ein späteres
+        // Fehlen oder Ändern dieser Füllungen (#2243, #2247, #2267).
         // Gebuchte Werte prüft weiterhin Echtbeleg.
         if !self
             .stand()
@@ -1620,10 +1617,12 @@ impl Journal {
             .any(|(_, t)| t == &lage.text)
             && let Err(fehler) = self.beobachte(tag, &lage.text)
         {
-            if !sperren {
-                crate::bereichshalt::setzen(bereich.daten()).map_err(Halt)?;
-            }
+            crate::bereichshalt::setzen(bereich.daten()).map_err(Halt)?;
             return Err(fehler);
+        }
+        if sperren {
+            let _lock = crate::bereichshalt::sperren(bereich.daten()).map_err(Halt)?;
+            crate::bereichshalt::setze_unter_sperre(bereich.daten()).map_err(Halt)?;
         }
         if lage.strittig {
             return Err(Halt(
