@@ -28,7 +28,7 @@ pub enum Fenster {
 
 pub const TAGE: [u8; 3] = [5, 20, 60];
 
-fn wiederanlage(g: &Grenzen, bar: Cent, brief: Cent, geld: Cent) -> Option<Cent> {
+pub(super) fn wiederanlage(g: &Grenzen, bar: Cent, brief: Cent, geld: Cent) -> Option<Cent> {
     let n = modell_stueck(g, Preis::aus_cent(bar)?, bar, brief)?;
     if n == 0 {
         return None;

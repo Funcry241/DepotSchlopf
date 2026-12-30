@@ -2,8 +2,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use depot_journal::{Art, AuftragsLage, Stand};
-use depot_kern::{Cent, Datum, Isin, Zeitpunkt};
+#[cfg(test)]
+use depot_journal::AuftragsLage;
+use depot_journal::{Art, Stand};
+#[cfg(test)]
+use depot_kern::Cent;
+use depot_kern::{Datum, Isin, Zeitpunkt};
 use depot_lage::{
     ausfuehrung::Richtung,
     kandidatenschatten::verkauf::{Fenster, TAGE, Verkauf, auswertung},
@@ -33,21 +37,7 @@ impl Faelle {
     }
 }
 
-fn ausgefuehrt(a: &AuftragsLage, tag: Datum) -> Option<Verkauf> {
-    let (stueck, netto) = a
-        .ausfuehrungen
-        .iter()
-        .try_fold((0_u64, Cent::NULL), |(n, bar), f| {
-            let betrag = f.kurs.mal_stueck(f.stueck)?.checked_sub(f.gebuehr)?;
-            Some((n.checked_add(f.stueck)?, bar.checked_add(betrag)?))
-        })?;
-    Some(Verkauf {
-        tag,
-        isin: a.beleg.isin.clone(),
-        stueck,
-        netto,
-    })
-}
+use depot_lage::kandidatenschatten::fallbuch::ausgefuehrt;
 
 fn papier(stand: &Stand, fristen: &BTreeMap<u64, &'static str>, zeit: Zeitraum) -> Faelle {
     let mut faelle = Faelle::default();

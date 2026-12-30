@@ -1,6 +1,7 @@
 //! Paarweiser Vergleich mit identischem, vorab belegtem Budget pro Idee.
 use super::*;
-use crate::schattenkandidaten::{Kandidat, kandidaten, kaufquellen};
+use crate::kandidatenschatten::fallbuch::kandidaten;
+use crate::schattenkandidaten::{Kandidat, kaufquellen};
 
 type Kursindex<'a> = BTreeMap<(&'a Isin, Datum), Vec<(usize, &'a depot_journal::KursBeleg)>>;
 

@@ -57,10 +57,26 @@ fn versuch(pfad: &std::path::Path) -> Result<(), String> {
         let beleg = KursBeleg::neu("test", ab, b"Kurs", isin.clone(), kurs)?;
         j.belege_kurs(&beleg).map_err(fehler)?;
     }
+    let fallbuch =
+        |j: &Journal| super::super::fallbuch::bericht(j.stand(), j.eintraege(), tag, tag, jetzt);
+    let buch = fallbuch(&j);
+    assert_eq!(buch.matches("| Kauf |").count(), 1, "{buch}");
+    assert!(buch.contains("5T | 20T | 60T"));
+    j.begruende(
+        tag,
+        "Schattenkandidat",
+        &format!(
+            "v2 1 A Gemeinsam {isin} 3500 7 10100 - - - {}",
+            zeit.sekunden()
+        ),
+    )
+    .map_err(fehler)?;
+    assert_eq!(buch, fallbuch(&j));
     // Windows sperrt auch lesende Zweitzugriffe während der Journalbesitzzeit.
     drop(j);
     let vorher = fs::read(pfad).map_err(|e| e.to_string())?;
     let j = Journal::oeffnen(pfad).map_err(fehler)?;
+    assert_eq!(buch, fallbuch(&j));
     let rang = Rangprobe::from([((tag, isin), (true, false))]);
     let probe = |t| {
         bericht(j.stand(), tag, tag, jetzt, rang.clone(), |_| {
@@ -95,6 +111,55 @@ fn export_bucht_nie_und_trennt_rueckblick_von_rechtzeitigem_widerspruch() -> Res
     let ort = std::env::temp_dir().join(format!("depot-profit-{}", std::process::id()));
     fs::create_dir(&ort).map_err(|e| e.to_string())?;
     let probe = versuch(&ort.join("journal.txt"));
+    fs::remove_dir_all(ort).map_err(|e| e.to_string())?;
+    probe
+}
+
+#[test]
+fn fallbuch_trennt_vier_wahlen_und_fasst_doppelte_belege_zusammen() -> Result<(), String> {
+    let ort = std::env::temp_dir().join(format!("depot-fallbuch-{}", std::process::id()));
+    fs::create_dir(&ort).map_err(|e| e.to_string())?;
+    let probe = (|| {
+        let pfad = ort.join("journal.txt");
+        let (isin, tag, _, _, jetzt) = super::tests::basis()?;
+        let zeit = Zeitpunkt::frankfurt(tag, 8, 0, 0).ok_or("Zeit")?.sekunden();
+        let fehler = |e| format!("{e:?}");
+        Journal::einrichten(&pfad).map_err(fehler)?;
+        let mut j = Journal::oeffnen(&pfad).map_err(fehler)?;
+        j.begruende(tag, "Schattenberatung", "v1 Beginn 1 0")
+            .map_err(fehler)?;
+        for (topf, phase, wahl) in [
+            ("A", "Gemeinsam", "halten"),
+            ("B", "Erstmeinung", "verkaufen"),
+        ] {
+            j.begruende(tag, "Schattenphase", &format!("v1 1 {topf} Gemeinsam"))
+                .map_err(fehler)?;
+            j.begruende(tag, "Schattenwahlzeit", &format!("v1 1 {topf} {zeit}"))
+                .map_err(fehler)?;
+            for _ in 0..2 {
+                j.begruende(
+                    tag,
+                    "Schattenkandidat",
+                    &format!("v2 1 {topf} {phase} {isin} 3500 6 10100 - - - {zeit}"),
+                )
+                .map_err(fehler)?;
+                j.begruende(
+                    tag,
+                    "Schattenpositionsvorschlag",
+                    &format!("v1 1 {topf} DE0007236101 {wahl} 5 {zeit}"),
+                )
+                .map_err(fehler)?;
+            }
+        }
+        j.begruende(tag, "Schattenberatung", "v1 Ende 1 0")
+            .map_err(fehler)?;
+        let buch = super::super::fallbuch::bericht(j.stand(), j.eintraege(), tag, tag, jetzt);
+        for art in ["Kauf", "Verkauf", "Halten", "Verzicht"] {
+            assert_eq!(buch.matches(&format!("| {art} |")).count(), 1, "{buch}");
+        }
+        assert_eq!(buch.matches("| – | offen |").count(), 4);
+        Ok(())
+    })();
     fs::remove_dir_all(ort).map_err(|e| e.to_string())?;
     probe
 }
