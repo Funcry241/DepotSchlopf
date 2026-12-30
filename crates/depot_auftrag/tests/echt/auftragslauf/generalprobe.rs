@@ -704,3 +704,197 @@ fn einzelne_vormerkung_aus_v1_sperrt_weiter_den_alten_storno() -> io::Result<()>
     assert!(bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
     pruefe_stand(&pfad, 6, zeit)
 }
+
+/// Gebührenfolge ABC 4 + DEF 2 Stück. Jeder Schritt ist ein eigener
+/// Wiederanlauf, liest also das Journal neu von der Platte (Neustart).
+/// Der letzte Schritt meldet die Order storniert. Ergebnis: Halt nach jedem
+/// Schritt und das gebuchte Bargeld am Ende.
+fn gebuehrenfolge(
+    vorgebucht: Option<i64>,
+    schritte: &[(Option<i64>, Option<i64>)],
+    umgekehrt: bool,
+) -> io::Result<(Vec<bool>, Cent)> {
+    let daten = Testdaten::neu()?;
+    let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let (zeit, referenz) = absicht_ohne_netz(&b)?;
+    let isin = erster_kauf()?.auftrag().isin.clone();
+    let f = |id: &str, stueck, gebuehr: Option<i64>| Ausfuehrungsnachweis {
+        id: id.into(),
+        platz: "IBIS".into(),
+        zeit,
+        stueck,
+        kurs: LIMIT,
+        gebuehr: gebuehr.map(Cent),
+    };
+    let mut order = Brokerorder {
+        konto: KONTO.into(),
+        kontrakt: 123,
+        referenz,
+        broker_id: 4711,
+        angelegt: None,
+        richtung: Richtung::Kauf,
+        stueck: 10,
+        limit: LIMIT,
+        orderart: "LMT".into(),
+        gueltigkeit: "DAY".into(),
+        waehrung: "EUR".into(),
+        zustand: KontoStatus::Offen,
+        korrektur: false,
+        ausfuehrungen: Vec::new(),
+        auszug: Kontoauszug {
+            offene: [1].into(),
+            ..Kontoauszug::default()
+        },
+    };
+    let lesen = |o: &Brokerorder| echtversand::wiederanlauf(&b, |_, _| Ok(o.clone()));
+    let halt = || bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler);
+    if let Some(g) = vorgebucht {
+        order.ausfuehrungen = vec![f("ABC", 4, Some(g))];
+        order.auszug.bargeld = Cent(61_600_i64.saturating_sub(g));
+        order.auszug.bestand = BTreeMap::from([(isin.clone(), 4)]);
+        assert_eq!(
+            lesen(&order).map_err(testfehler)?,
+            Some(AuftragsZustand::Teilgefuellt)
+        );
+    }
+    let mut halte = Vec::new();
+    for (i, &(abc, def)) in schritte.iter().enumerate() {
+        order.ausfuehrungen = vec![f("ABC", 4, abc), f("DEF", 2, def)];
+        if umgekehrt {
+            order.ausfuehrungen.reverse();
+        }
+        let bekannt = abc.unwrap_or(0).saturating_add(def.unwrap_or(0));
+        order.auszug.bargeld = Cent(42_400_i64.saturating_sub(bekannt));
+        order.auszug.bestand = BTreeMap::from([(isin.clone(), 6)]);
+        if i == schritte.len().saturating_sub(1) {
+            order.zustand = KontoStatus::Storniert;
+            order.auszug.offene.clear();
+        }
+        let _ = lesen(&order);
+        halte.push(halt()?);
+    }
+    let j = Journal::oeffnen(&b.daten().join("journal.txt")).map_err(testfehler)?;
+    let bar = j
+        .stand()
+        .toepfe()
+        .get(&TopfId::A)
+        .map(Topf::bargeld)
+        .unwrap_or_default();
+    Ok((halte, bar))
+}
+
+type Folge<'a> = (Option<i64>, &'a [(Option<i64>, Option<i64>)], &'a [bool]);
+
+/// E1 (#2223, #2222, #2220): eine bekannte Gebühr geht vor der ersten Buchung
+/// nicht verloren. Jede Folge in beiden ID-Reihenfolgen.
+#[test]
+fn bekannte_gebuehr_bleibt_vor_der_ersten_buchung_belegt() -> io::Result<()> {
+    type Folge = (
+        Option<i64>,
+        &'static [(Option<i64>, Option<i64>)],
+        &'static [bool],
+    );
+    let faelle: [(&str, Folge); 11] = [
+        // Fehler ohne Korrektur: 219 ist sofort über 2,18 €.
+        (
+            "219 dann 50/167",
+            (
+                None,
+                &[(Some(219), None), (Some(50), Some(167))],
+                &[true, true],
+            ),
+        ),
+        (
+            "51 dann 50/167",
+            (
+                None,
+                &[(Some(51), None), (Some(50), Some(167))],
+                &[false, true],
+            ),
+        ),
+        (
+            "50 dann 51/167",
+            (
+                None,
+                &[(Some(50), None), (Some(51), Some(167))],
+                &[false, true],
+            ),
+        ),
+        (
+            "0 dann 50/167",
+            (
+                None,
+                &[(Some(0), None), (Some(50), Some(167))],
+                &[false, true],
+            ),
+        ),
+        (
+            "50, offen/168, 51/167",
+            (
+                None,
+                &[(Some(50), None), (None, Some(168)), (Some(51), Some(167))],
+                &[false, false, true],
+            ),
+        ),
+        // Kontrollen.
+        (
+            "219 unverändert",
+            (
+                None,
+                &[(Some(219), None), (Some(219), Some(1))],
+                &[true, true],
+            ),
+        ),
+        (
+            "50 Nachlieferung",
+            (
+                None,
+                &[(Some(50), None), (Some(50), Some(167))],
+                &[false, false],
+            ),
+        ),
+        (
+            "beide offen",
+            (
+                None,
+                &[(None, None), (Some(50), Some(167))],
+                &[false, false],
+            ),
+        ),
+        // ABC 50 schon gebucht.
+        (
+            "gebucht 50, offen/169",
+            (
+                Some(50),
+                &[(None, Some(169)), (Some(50), Some(169))],
+                &[true, true],
+            ),
+        ),
+        (
+            "gebucht 50, offen/167",
+            (
+                Some(50),
+                &[(None, Some(167)), (Some(50), Some(167))],
+                &[false, false],
+            ),
+        ),
+        (
+            "gebucht 50, 51/167",
+            (Some(50), &[(Some(51), Some(167))], &[true]),
+        ),
+    ];
+    pruefe_gebuehrenfaelle(&faelle)
+}
+
+fn pruefe_gebuehrenfaelle(faelle: &[(&str, Folge<'_>)]) -> io::Result<()> {
+    for &(name, (vor, schritte, soll)) in faelle {
+        for umgekehrt in [false, true] {
+            let (halte, bar) = gebuehrenfolge(vor, schritte, umgekehrt)?;
+            assert_eq!(halte, soll, "{name}, umgekehrt {umgekehrt}");
+            if soll.last() == Some(&false) {
+                assert_eq!(bar, Cent(42_183), "{name}, umgekehrt {umgekehrt}");
+            }
+        }
+    }
+    Ok(())
+}
