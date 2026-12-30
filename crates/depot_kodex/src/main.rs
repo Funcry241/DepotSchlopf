@@ -27,7 +27,10 @@ fn cargo(wurzel: &std::path::Path, args: &[&str]) -> bool {
             return false;
         }
     };
-    if (cfg!(windows) || teil.is_some()) && args.first() == Some(&"test") {
+    // Auch im vollständigen Linux-Gate mehrere Testprogramme nebeneinander.
+    // Ohne Teilauftrag läuft jedes Programm ungefiltert, dazu alle Dokumentationstests.
+    if (cfg!(any(windows, target_os = "linux")) || teil.is_some()) && args.first() == Some(&"test")
+    {
         return testlauf::parallel(wurzel, teil).unwrap_or_else(|e| {
             eprintln!("[Kodex] Paralleler Testlauf fehlgeschlagen: {e}");
             false

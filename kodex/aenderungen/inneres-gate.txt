@@ -1,0 +1,7 @@
+klasse: KodexAenderung
+zweck: Vollständigen Linux-Testlauf wie unter Windows begrenzt parallel ausführen und die lange Compiler-Gegenprobe zuerst einplanen
+pfade:
+crates/depot_kodex/src/main.rs
+crates/depot_kodex/src/testlauf.rs
+kodex/festschreibung.txt
+kodex/freigaben/inneres-gate.txt
