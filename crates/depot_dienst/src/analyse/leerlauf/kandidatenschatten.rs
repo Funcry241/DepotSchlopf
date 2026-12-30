@@ -145,7 +145,7 @@ pub(super) fn bericht(
     ));
     rollen::bericht(text, stand, &zeilen, zeitraum);
     kosten::bericht(text, stand, zeitraum);
-    let positionen = depot_lage::kandidatenschatten::positionen::auswertung(
+    let positionen = depot_lage::kandidatenschatten::positionen::im_fallbuch(
         stand,
         zeitraum.von,
         zeitraum.bis,

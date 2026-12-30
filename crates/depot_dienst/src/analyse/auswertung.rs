@@ -440,7 +440,7 @@ fn chancen(
 fn gegenrechnung(s: &mut String, stand: &Stand, ex: &ExTage, zeit: Zeitraum, jetzt: Zeitpunkt) {
     s.push_str("<h3>Gegenrechnung im Papiermodell</h3><p>Vorschläge mit Modellgebühren und Kursabschlag. Positive Werte begünstigen die genannte Variante. Tag 20 zeigt nur das Ergebnis.</p>");
     let mut vorhanden = false;
-    for z in positionen::auswertung(stand, zeit.von, zeit.bis, jetzt)
+    for z in positionen::im_fallbuch(stand, zeit.von, zeit.bis, jetzt)
         .iter()
         .rev()
         .take(15)
@@ -471,7 +471,7 @@ fn gegenrechnung(s: &mut String, stand: &Stand, ex: &ExTage, zeit: Zeitraum, jet
         );
         vorhanden = true;
     }
-    let mut kaeufe = kandidatenschatten::kaufthesen_auswertung(stand, zeit.von, zeit.bis, jetzt);
+    let mut kaeufe = kandidatenschatten::kaufthesen_im_fallbuch(stand, zeit.von, zeit.bis, jetzt);
     kaeufe.sort_by_key(|z| z.kandidat.tag);
     if let Some(heute) = jetzt.frankfurt_tag() {
         chancen(s, &kaeufe, ex, heute);

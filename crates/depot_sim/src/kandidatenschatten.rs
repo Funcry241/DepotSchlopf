@@ -10,6 +10,7 @@ pub use crate::kalibrierung;
 use crate::positionskauf::Kursziel;
 pub mod dialog;
 pub mod entscheidungen;
+pub mod fallbuch;
 pub mod firmenbezug;
 pub mod marktphase;
 pub mod positionen;
@@ -482,6 +483,26 @@ pub fn kaufthesen_auswertung(
     bis: Datum,
     jetzt: Zeitpunkt,
 ) -> Vec<KaufthesenZeile> {
+    kaufthesen_mit(stand, von, bis, jetzt, kandidaten(stand))
+}
+
+/// Nur für den Analyseexport. Der laufende Betrieb liest weiterhin alle Originalbelege.
+pub fn kaufthesen_im_fallbuch(
+    stand: &Stand,
+    von: Datum,
+    bis: Datum,
+    jetzt: Zeitpunkt,
+) -> Vec<KaufthesenZeile> {
+    kaufthesen_mit(stand, von, bis, jetzt, fallbuch::kandidaten(stand))
+}
+
+fn kaufthesen_mit(
+    stand: &Stand,
+    von: Datum,
+    bis: Datum,
+    jetzt: Zeitpunkt,
+    alle: Vec<Kandidat>,
+) -> Vec<KaufthesenZeile> {
     let mut thesen = kaufthesen(stand);
     let gefragt = kaufthesen_gefragt(stand);
     let laeufe: BTreeSet<_> = beratungslaeufe(stand)
@@ -494,7 +515,6 @@ pub fn kaufthesen_auswertung(
         .filter(|p| p.phase == Phase::Gemeinsam)
         .map(|p| (p.tag, p.lauf, p.topf))
         .collect();
-    let alle = kandidaten(stand);
     let ausgewaehlt: BTreeSet<_> = alle
         .iter()
         .filter(|k| k.phase == Phase::Gemeinsam)

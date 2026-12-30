@@ -1,7 +1,7 @@
 //! Rein lesende Gegenrechnung. Innerhalb eines Tages zählen alle bewertbaren Ideen zusammen einmal.
 use super::{
-    Datum, Markt, Phase, Stand, Thesenstand, Zeitpunkt, beratungslaeufe, kandidaten, markt,
-    phasenbelege, positionen,
+    Datum, Markt, Phase, Stand, Thesenstand, Zeitpunkt, beratungslaeufe, markt, phasenbelege,
+    positionen,
 };
 use depot_kern::{Boerse, Isin, TopfId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,19 +62,25 @@ fn nichtkauf(ertrag: i64, bar: i64) -> Option<(i64, i64)> {
     Some((ertrag.checked_sub(bar)?, bar.checked_neg()?))
 }
 
-fn ideen(s: &Stand, von: Datum, bis: Datum, m: &Markt<'_>, g: &mut Gruppen) {
+fn ideen(
+    s: &Stand,
+    von: Datum,
+    bis: Datum,
+    m: &Markt<'_>,
+    g: &mut Gruppen,
+    alle: &[super::Kandidat],
+) {
     let laeufe = BTreeSet::from_iter(beratungslaeufe(s).into_iter().map(|l| (l.tag, l.lauf)));
     let phasen = BTreeSet::from_iter(
         phasenbelege(s)
             .into_iter()
             .map(|p| (p.tag, p.lauf, p.topf, p.phase)),
     );
-    let alle = kandidaten(s);
     let vorhanden = BTreeSet::from_iter(
         alle.iter()
             .map(|k| (k.tag, k.lauf, k.topf, k.phase, &k.isin)),
     );
-    for k in &alle {
+    for k in alle {
         let Some(nr) = k.lauf else { continue };
         let belegt = |phase| phasen.contains(&(k.tag, nr, k.topf, phase));
         if !(von..=bis).contains(&k.tag) || !laeufe.contains(&(k.tag, nr)) || !belegt(k.phase) {
@@ -128,13 +134,37 @@ fn ideen(s: &Stand, von: Datum, bis: Datum, m: &Markt<'_>, g: &mut Gruppen) {
 }
 
 pub fn bericht(s: &Stand, von: Datum, bis: Datum) -> String {
+    ausgabe(
+        s,
+        von,
+        bis,
+        &crate::schattenkandidaten::kandidaten(s),
+        positionen::auswertung,
+    )
+}
+pub fn im_fallbuch(s: &Stand, von: Datum, bis: Datum) -> String {
+    ausgabe(
+        s,
+        von,
+        bis,
+        &super::fallbuch::kandidaten(s),
+        positionen::im_fallbuch,
+    )
+}
+fn ausgabe(
+    s: &Stand,
+    von: Datum,
+    bis: Datum,
+    alle: &[super::Kandidat],
+    bestand: fn(&Stand, Datum, Datum, Zeitpunkt) -> Vec<positionen::Positionszeile>,
+) -> String {
     let Some(zeit) = Zeitpunkt::frankfurt(bis, 23, 59, 59) else {
         return String::new();
     };
     let m = markt(s, bis, zeit);
     let mut g = Gruppen::new();
-    ideen(s, von, bis, &m, &mut g);
-    for z in positionen::auswertung(s, von, bis, zeit) {
+    ideen(s, von, bis, &m, &mut g, alle);
+    for z in bestand(s, von, bis, zeit) {
         let t = z.these;
         if t.richtung != positionen::Richtung::Verkaufen
             || depot_kern::liste::boerse_von(&t.isin) != Some(Boerse::Xetra)

@@ -170,7 +170,16 @@ impl Kurse<'_> {
     }
 
     pub(super) fn stoerung(&self, isin: &Isin, z: Zeitraum) -> bool {
-        self.kapitalmassnahme(isin, z, None) || self.splitverdacht(isin, z, None)
+        self.kapitalmassnahme(isin, z, None)
+            || self.splitverdacht(isin, z, None)
+            || self.dividenden.get(isin).is_some_and(|tage| {
+                tage.range((
+                    std::ops::Bound::Excluded(z.von),
+                    std::ops::Bound::Included(z.bis),
+                ))
+                .next()
+                .is_some()
+            })
     }
 
     fn vergleich(&self, wert: (Preis, Preis), ab: Zeitpunkt, z: Zeitraum) -> Option<i64> {
