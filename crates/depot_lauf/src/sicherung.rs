@@ -10,6 +10,8 @@ use crate::updatedaten::{
     baum, journal_sperren_fuer, lies_sicherung, sichern_nach, sicherung_sperren,
 };
 
+#[cfg(test)]
+static PROBEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const KOPF: &str = "sicherung-stand-v1";
 const STANDDATEI: &str = "sicherung_stand.txt";
 const JOURNAL_PAUSEN: usize = 8;
@@ -23,6 +25,7 @@ struct Stand {
     dateien: String,
     gleicher_datentraeger: String,
     fehler: String,
+    schreibabbrueche: u32,
 }
 
 impl Stand {
@@ -43,6 +46,10 @@ impl Stand {
                 "dateien" => &mut stand.dateien,
                 "gleicher_datentraeger" => &mut stand.gleicher_datentraeger,
                 "fehler" => &mut stand.fehler,
+                "schreibabbrueche" => {
+                    stand.schreibabbrueche = wert.parse().unwrap_or_default();
+                    continue;
+                }
                 _ => continue,
             };
             wert.clone_into(feld);
@@ -50,15 +57,32 @@ impl Stand {
         stand
     }
 
+    fn abbruch(&mut self, grund: &str) {
+        self.schreibabbrueche = if grund == baum::AENDERUNG {
+            self.schreibabbrueche.saturating_add(1)
+        } else {
+            0
+        };
+        self.fehler = if self.schreibabbrueche > 1 {
+            format!(
+                "{} Schreibabbrüche in Folge. {grund}",
+                self.schreibabbrueche
+            )
+        } else {
+            grund.lines().next().unwrap_or_default().into()
+        };
+    }
+
     fn schreibe(&self, daten: &Path, ergebnis: &str) -> Result<(), String> {
         let text = format!(
-            "{KOPF}\nauto_start={}\nstart={}\nergebnis={ergebnis}\nerfolg={}\ndateien={}\ngleicher_datentraeger={}\nfehler={}\n",
+            "{KOPF}\nauto_start={}\nstart={}\nergebnis={ergebnis}\nerfolg={}\ndateien={}\ngleicher_datentraeger={}\nfehler={}\nschreibabbrueche={}\n",
             self.auto_start,
             self.start,
             self.erfolg,
             self.dateien,
             self.gleicher_datentraeger,
             self.fehler,
+            self.schreibabbrueche,
         );
         let tmp = daten.join("sicherung_stand.txt.tmp");
         match fs::remove_file(&tmp) {
@@ -164,18 +188,35 @@ fn sichere_mit_sperre(
         let (ziel, gleich) = zielordner(wurzel, Path::new(text))?;
         let commit = crate::abbild::git_text(wurzel, &["rev-parse", "HEAD"])?;
         let journal = journal_sperren_fuer(daten, "Sicherung", warten)?;
-        let mut inhalt = lies_sicherung(daten)?;
+        let mut fehlt = Vec::new();
+        let mut inhalt = crate::updatedaten::sicherungsdaten(daten, Some(&mut fehlt))?;
         if inhalt.is_empty() {
             return Err("Keine Laufzeitdaten für die Sicherung vorhanden".into());
         }
         drop(journal);
         let anzahl = inhalt.len();
+        let teil = (!fehlt.is_empty()).then(|| format!("Ausgelassen: {}", fehlt.join(", ")));
+        let ordner = if let Some(text) = &teil {
+            if !inhalt.contains_key("journal.txt") || !inhalt.contains_key("journal.vermerk") {
+                return Err("Teilsicherung abgebrochen. Hauptjournal oder Vermerk fehlt.".into());
+            }
+            inhalt.insert(baum::TEIL.into(), text.as_bytes().to_vec());
+            "DepotSchlopf-Teil"
+        } else {
+            "DepotSchlopf"
+        };
         inhalt.insert(baum::PRUEFSUMME.into(), baum::abdruck(&inhalt));
-        let name = sichern_nach(&ziel.join("DepotSchlopf"), &inhalt, &commit, 30)?;
-        Ok((name, anzahl, gleich))
+        let name = sichern_nach(&ziel.join(ordner), &inhalt, &commit, 30)?;
+        Ok((name, anzahl, gleich, teil))
     })();
     match ergebnis {
-        Ok((name, dateien, gleich)) => {
+        Ok((name, dateien, gleich, teil)) => {
+            stand.schreibabbrueche = 0;
+            if let Some(text) = teil {
+                stand.fehler = format!("{dateien} Dateien in DepotSchlopf-Teil/{name}. {text}");
+                stand.schreibe(daten, "teil")?;
+                return Err(format!("Nur Teilsicherung. {}", stand.fehler));
+            }
             stand.erfolg = zeit;
             stand.dateien = dateien.to_string();
             stand.gleicher_datentraeger = if gleich { "ja" } else { "nein" }.into();
@@ -187,10 +228,7 @@ fn sichere_mit_sperre(
             Ok(())
         }
         Err(e) => {
-            e.lines()
-                .next()
-                .unwrap_or_default()
-                .clone_into(&mut stand.fehler);
+            stand.abbruch(&e);
             stand.schreibe(daten, "fehler")?;
             Err(e)
         }
@@ -228,15 +266,25 @@ fn mit_probekopie(
             "Wähle einen fertigen Sicherungsordner mit einem Namen, der mit utc- beginnt.".into(),
         );
     }
-    let stand = lies_sicherung(quelle)?;
+    let mut stand = lies_sicherung(quelle)?;
     if !stand.contains_key("journal.txt") || !stand.contains_key("journal.vermerk") {
         return Err("Sicherung unvollständig: Journal oder Bestätigungsvermerk fehlt.".into());
     }
+    let teil = baum::teilhinweis(quelle, &mut stand)?;
     baum::pruefen(quelle, &stand)?;
+    stand.remove(baum::TEIL);
     let probe = crate::updatedaten::Probe::neu(&std::env::temp_dir())?;
     crate::updatedaten::kopiere(&stand, &probe.0)?;
     baum::bereiche_pruefen(&probe.0, &stand)?;
     pruefe(&probe.0)?;
+    println!(
+        "[Sicherungsprobe] Nach einer Rücksicherung vor dem ersten Echtversand das Echt-Budget und den Jahresrahmen erneut bestätigen. Die Probe erteilt keine Freigabe."
+    );
+    if let Some(text) = teil {
+        return Err(format!(
+            "Teilsicherung in Kopie geprüft, keine vollständige Wiederherstellung. {text}"
+        ));
+    }
     println!(
         "[Sicherungsprobe] {} Dateien übernommen. Journal und Papierkonto erfolgreich geprüft.",
         stand.len()
@@ -370,6 +418,7 @@ mod tests {
 
     #[test]
     fn prueft_aus_einer_isolierten_kopie_ohne_sicherungsquelle_zu_aendern() -> Result<(), String> {
+        let _schutz = PROBEN.lock().map_err(|e| e.to_string())?;
         let ort = Ort::neu()?;
         let daten = ort.projekt().join("daten");
         let inhalt: [(&str, &[u8]); 14] = [
@@ -802,6 +851,95 @@ mod status_tests {
             return Err(e.to_string());
         }
         assert!(zielordner(&ort.projekt(), &link).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn teilsicherung_bewahrt_kern_und_letzten_vollstand() -> Result<(), String> {
+        let _schutz = PROBEN.lock().map_err(|e| e.to_string())?;
+        let ort = Ort::neu()?;
+        let daten = ort.projekt().join("daten");
+        for name in ["echt", "gespraeche", "lokale-ki"] {
+            fs::create_dir(daten.join(name)).map_err(|e| e.to_string())?;
+        }
+        depot_journal::Journal::einrichten(&daten.join("echt/journal.txt"))
+            .map_err(|e| format!("{e:?}"))?;
+        for name in [
+            "journal.vermerk",
+            "papierkonto.txt",
+            "gespraeche/klein",
+            "lokale-ki/beleg",
+        ] {
+            fs::write(daten.join(name), name).map_err(|e| e.to_string())?;
+        }
+        sichern(&ort.projekt(), false)?;
+        let erfolg = Stand::lies(&daten).erfolg;
+        let kopie = |name: &str| -> Result<PathBuf, String> {
+            Ok(fs::read_dir(ort.0.join("ziel").join(name))
+                .map_err(|e| e.to_string())?
+                .next()
+                .ok_or("Kopie fehlt")?
+                .map_err(|e| e.to_string())?
+                .path())
+        };
+        let voll = kopie("DepotSchlopf")?;
+        fs::write(daten.join("journal.txt"), b"Neu").map_err(|e| e.to_string())?;
+        fs::File::create(daten.join("gespraeche/gross"))
+            .and_then(|f| f.set_len(128 * 1024 * 1024 + 1))
+            .map_err(|e| e.to_string())?;
+        assert!(sichern(&ort.projekt(), false).is_err_and(|e| e.contains("gespraeche/")));
+        assert_eq!(Stand::lies(&daten).erfolg, erfolg);
+        assert!(
+            fs::read_to_string(daten.join(STANDDATEI))
+                .map_err(|e| e.to_string())?
+                .contains("ergebnis=teil")
+        );
+        assert_eq!(
+            fs::read(voll.join("journal.txt")).map_err(|e| e.to_string())?,
+            b"Journal"
+        );
+        let teil = kopie("DepotSchlopf-Teil")?;
+        let ergebnis = mit_probekopie(&teil, |probe| {
+            assert!(!probe.join("gespraeche").exists() && !probe.join(baum::TEIL).exists());
+            for name in [
+                "journal.txt",
+                "journal.vermerk",
+                "papierkonto.txt",
+                "echt/journal.txt",
+                "echt/journal.vermerk",
+                "lokale-ki/beleg",
+            ] {
+                assert_eq!(
+                    fs::read(probe.join(name)).map_err(|e| e.to_string())?,
+                    fs::read(daten.join(name)).map_err(|e| e.to_string())?
+                );
+            }
+            Ok(())
+        });
+        assert!(ergebnis.is_err_and(|e| e.contains("Teilsicherung in Kopie geprüft")));
+        fs::write(teil.join(baum::TEIL), "anders").map_err(|e| e.to_string())?;
+        assert!(mit_probekopie(&teil, |_| Ok(())).is_err_and(|e| e.contains("Gesamtprüfsumme")));
+        fs::remove_file(teil.join(baum::TEIL)).map_err(|e| e.to_string())?;
+        assert!(mit_probekopie(&teil, |_| Ok(())).is_err_and(|e| e.contains("Auslassungsbeleg")));
+        Ok(())
+    }
+
+    #[test]
+    fn wiederholte_schreibabbrueche_bleiben_sichtbar() -> Result<(), String> {
+        let ort = Ort::neu()?;
+        let daten = ort.projekt().join("daten");
+        for _ in 0..2 {
+            let mut stand = Stand::lies(&daten);
+            stand.abbruch(baum::AENDERUNG);
+            stand.schreibe(&daten, "fehler")?;
+        }
+        assert!(
+            fs::read_to_string(daten.join(STANDDATEI))
+                .map_err(|e| e.to_string())?
+                .contains("2 Schreibabbrüche in Folge")
+        );
+        sichern(&ort.projekt(), false)?;
+        assert_eq!(Stand::lies(&daten).schreibabbrueche, 0);
         Ok(())
     }
 }

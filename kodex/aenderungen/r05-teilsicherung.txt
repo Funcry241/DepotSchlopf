@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: Kern bei übergroßen Zusatzordnern separat sichern und Auslassungen sowie Schreibabbrüche anzeigen
+pfade:
+crates/depot_dienst/src/sicherung.rs
+crates/depot_lauf/src/sicherung.rs
+crates/depot_lauf/src/updatedaten.rs
+crates/depot_lauf/src/updatedaten/baum.rs
+docs/befunde/sicherung.md

@@ -114,6 +114,7 @@ pub enum Art {
     Ausstiegsabgleich,
     /// Versand und vollständiger Abgleich des einmaligen IBKR-Papier-Kaufs.
     IbkrPilot,
+    IbkrVortag,
     /// `konto;gesamt-cent`: Broker-Startbestand und Anlage des festen Langfristtopfs.
     IbkrPapierStart,
     /// `konto;datum;cent;referenz`: externe EUR-Geldbewegung außerhalb des Handelsbudgets.
@@ -176,6 +177,7 @@ impl Art {
             Art::Zustand => "zustand",
             Art::Ausstiegsabgleich => "ausstiegsabgleich",
             Art::IbkrPilot => "ibkr-pilot",
+            Art::IbkrVortag => "ibkr-vortag-unbelegt",
             Art::IbkrPapierStart => "ibkr-papier-start",
             Art::IbkrPapierGeldbewegung => "ibkr-papier-geldbewegung",
             Art::Stopp => "stopp",
@@ -217,6 +219,7 @@ impl Art {
             Art::Zustand,
             Art::Ausstiegsabgleich,
             Art::IbkrPilot,
+            Art::IbkrVortag,
             Art::IbkrPapierStart,
             Art::IbkrPapierGeldbewegung,
             Art::Stopp,
@@ -313,6 +316,7 @@ pub struct Stand {
     /// freiwilliger Verkauf gesperrt ist (#311 H1a).
     valuta_sperren: BTreeMap<(TopfId, Isin), Datum>,
     auftraege: Vec<AuftragsLage>,
+    pub(crate) vortage: u64,
     ausstiegsreserven: BTreeMap<u64, Ausstiegsreserve>,
     handelsbudget: Handelsbudget,
     pub(crate) echt_absichten: BTreeMap<u64, crate::echtversand::Versandabsicht>,
@@ -648,6 +652,24 @@ impl Stand {
     }
 
     /// Der Auftrag mit dieser Kennung.
+    pub(crate) fn vortag_schliessen(&mut self, nr: u64) -> Result<(), String> {
+        let lage = self
+            .auftraege
+            .last_mut()
+            .filter(|l| {
+                l.beleg.nr == nr
+                    && l.ausfuehrungen.is_empty()
+                    && matches!(
+                        l.zustand,
+                        crate::AuftragsZustand::Unbekannt | crate::AuftragsZustand::Gesendet
+                    )
+            })
+            .ok_or("Kein ungeklärter Versand")?;
+        // Nur die lokale Reservierung verwerfen. Der Versandbeleg bleibt unverändert.
+        lage.zustand = crate::AuftragsZustand::Verworfen;
+        self.vortage = nr;
+        Ok(())
+    }
     pub fn auftrag(&self, nr: u64) -> Option<&AuftragsLage> {
         self.auftraege.iter().find(|l| l.beleg.nr == nr)
     }
@@ -1034,6 +1056,7 @@ impl Stand {
             Art::Zustand | Art::Stopp => self.belege_meldung(art, inhalt)?,
             Art::Ausstiegsabgleich => return self.belege_ausstiegsabgleich(inhalt),
             Art::EchtAbgleich => crate::ibkr_auftrag::echt_anwenden(self, inhalt)?,
+            Art::IbkrVortag => crate::ibkr_auftrag::weg_v::anwenden(self, inhalt)?,
             Art::IbkrPilot => crate::ibkr_auftrag::anwenden(self, inhalt)?,
             Art::IbkrPapierStart => self.belege_ibkr_papier_start(inhalt)?,
             Art::IbkrPapierGeldbewegung => return self.belege_ibkr_papier_geldbewegung(inhalt),
