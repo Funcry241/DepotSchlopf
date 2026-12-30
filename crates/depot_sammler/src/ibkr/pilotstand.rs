@@ -476,11 +476,12 @@ fn gateway_beleg(
     abfrage: &Pilotabfrage,
     isin: &Isin,
     storno: Option<&StornoKennung>,
+    client_id: i32,
 ) -> Result<Brokerorder, &'static str> {
     abrufzeit(abfrage)?;
     let (client, hinweise) = Client::builder()
         .address(format!("127.0.0.1:{}", papier.port()))
-        .client_id(super::CLIENT_ID)
+        .client_id(client_id)
         .max_reconnect_attempts(0)
         .connect_with_notice_stream()
         .map_err(|e| {
@@ -676,13 +677,69 @@ fn pilotfehler(fehler: &Pilotfehler) -> &'static str {
     }
 }
 
+/// Nur nach einem bereits fehlgeschlagenen vollständigen Papierabgleich aufrufen.
+/// Der eigene Kontolock verhindert eine konkurrierende Sendesitzung.
+pub(super) fn fehlende_kennung_abgleichen(
+    wurzel: &Path,
+    papier: &Bereich<Papier>,
+) -> Result<(), &'static str> {
+    fehlende_kennung_mit_abruf(wurzel, papier, |papier, abfrage, isin, storno| {
+        gateway_beleg(
+            papier,
+            abfrage,
+            isin,
+            storno,
+            depot_kern::ibkr_papier::AUFTRAGS_CLIENT_ID,
+        )
+    })
+}
+
+pub(super) fn fehlende_kennung_mit_abruf(
+    wurzel: &Path,
+    papier: &Bereich<Papier>,
+    abruf: impl FnOnce(
+        &Bereich<Papier>,
+        &Pilotabfrage,
+        &Isin,
+        Option<&StornoKennung>,
+    ) -> Result<Brokerorder, &'static str>,
+) -> Result<(), &'static str> {
+    if super::papierbereich(wurzel)? != *papier {
+        return Err(GEAENDERT);
+    }
+    let konto = papier.konto();
+    let mut pilot = Papierpilot::oeffnen(wurzel, konto).map_err(|e| pilotfehler(&e))?;
+    let beleg = Abgleichsauftrag::aus_stand(pilot.stand(), konto)?;
+    if beleg.abfrage.broker_id.is_some() {
+        return Err(GEAENDERT);
+    }
+    let order = abruf(papier, &beleg.abfrage, &beleg.isin, beleg.storno.as_ref())?;
+    if super::papierbereich(wurzel)? != *papier {
+        return Err(GEAENDERT);
+    }
+    // Nur vollständige, frisch gelesene Brokerbelege übernehmen; keine Order senden
+    // und keinen Halt aufheben. Der reguläre Kontoabgleich muss erneut gelingen.
+    match &beleg.storno {
+        Some(kennung) => pilot.bestaetige_storno_wiederanlauf(papier, order, kennung),
+        None => pilot.bestaetige_wiederanlauf(papier, order),
+    }
+    .map_err(|e| pilotfehler(&e))?;
+    Ok(())
+}
+
 pub fn abgleichen(wurzel: &Path) -> ExitCode {
     let ergebnis = (|| {
         let papier = super::papierbereich(wurzel)?;
         let konto = papier.konto();
         let pfad = super::abgleich::ordner(wurzel, konto).join("journal.txt");
         let beleg = Abgleichsauftrag::lesen(&pfad, konto)?;
-        let order = gateway_beleg(&papier, &beleg.abfrage, &beleg.isin, beleg.storno.as_ref())?;
+        let order = gateway_beleg(
+            &papier,
+            &beleg.abfrage,
+            &beleg.isin,
+            beleg.storno.as_ref(),
+            super::CLIENT_ID,
+        )?;
         if super::papierbereich(wurzel)? != papier
             || Abgleichsauftrag::lesen(&pfad, konto)? != beleg
         {
