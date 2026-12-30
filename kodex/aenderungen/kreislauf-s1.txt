@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Kreislauf S1 mit festen Zuständen und Schritten pro Bereich ohne Änderung der Bedienung
+pfade:
+crates/depot_dienst/src/kreislauf.rs
+crates/depot_dienst/src/lib.rs
