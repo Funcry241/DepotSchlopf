@@ -25,6 +25,22 @@ fn verlust(wert: Cent, basis: Cent, grenze: i64) -> Option<bool> {
     Some(wert <= basis.checked_sub(basis.anteil_bp_auf(grenze)?)?)
 }
 
+/// Dieselben Grenzen für den Erstentscheid und für einen offenen Kaufrest.
+pub fn verlusthalt(
+    wert: Cent,
+    start: Cent,
+    hoch: Cent,
+    schutz: &depot_kern::messlatte::ibkr::Schutz,
+) -> Option<bool> {
+    if start <= Cent::NULL || hoch < start {
+        return None;
+    }
+    Some(
+        verlust(wert, start, i64::from(schutz.halt_tagesverlust_bp))?
+            || verlust(wert, hoch, i64::from(schutz.notbremse_hochstand_bp))?,
+    )
+}
+
 /// Das Ziel begrenzt Erst- und Nachkäufe. Kursgewinne darüber lösen keinen Verkauf aus.
 /// Beide Verlustgrenzen sperren neue Orders. Ein Verkauf bei Notbremse erfordert
 /// eine eigene Bestätigung.
@@ -67,13 +83,7 @@ pub fn mit_einsatz(l: &Lage, betrag: Cent, erster: bool) -> Option<(Entscheidung
     }
     let bestand = l.geld.mal_stueck(l.bestand)?;
     let wert = l.bargeld.checked_add(bestand)?;
-    if verlust(wert, l.tagesstart, i64::from(p.schutz.halt_tagesverlust_bp))?
-        || verlust(
-            wert,
-            l.hochstand,
-            i64::from(p.schutz.notbremse_hochstand_bp),
-        )?
-    {
+    if verlusthalt(wert, l.tagesstart, l.hochstand, &p.schutz)? {
         return Some((Entscheidung::Halt, "Verlustgrenze erreicht."));
     }
     let isin = Isin::neu(p.etf_isin).ok()?;

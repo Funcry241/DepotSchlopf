@@ -69,7 +69,7 @@ fn gemeinsame_seiten_waehlen_kein_konto_und_trennen_die_kontobereiche() -> Resul
     );
     let vorher = dateien(&wurzel)?;
 
-    let live = get(&d, "/?profil=echtgeld", zeit);
+    let live = get(&d, "/?profil=echtgeld&startseite=klassisch", zeit);
     assert!(live.starts_with("HTTP/1.1 200 "));
     assert!(live.contains("Gemeinsam"));
     assert!(!live.contains("data-betriebsprofil=\"papiergeld\""));
@@ -611,7 +611,7 @@ fn auftrag_laeuft_mit_protokoll_und_eindeutiger_kennung() -> Result<(), String> 
 fn zeitstrahl_zeigt_leerstand_nur_ohne_eintraege() -> Result<(), String> {
     let d = dienst(ordner()?, false);
     let t = donnerstag(7, 19)?;
-    for pfad in ["/", "/teil/live"] {
+    for pfad in ["/?startseite=klassisch", "/teil/live"] {
         let html = get(&d, pfad, t);
         assert!(html.contains(r#"<h2>Zeitstrahl</h2><p class="leise">Keine Einträge.</p>"#));
     }
@@ -1319,7 +1319,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "2e6573b39743bc8fc2167a456f93a98ac17a764726e4cb2c1aaae7149d600f49"
+        "c04aa9c8fc0d99a01ca8f128a74010d74a244915582c7aa3a9b0bb278f0a7cc5"
     );
     Ok(())
 }
@@ -1753,7 +1753,7 @@ fn uebersicht_bleibt_auch_ohne_handel_lesbar_und_ohne_vorauswahl() -> Result<(),
     let d = dienst(ordner()?, true);
     let zeit = donnerstag(12, 0)?;
     let vorher = dateien(&d.wurzel)?;
-    let start = get(&d, "/", zeit);
+    let start = get(&d, "/?startseite=klassisch", zeit);
     let teil = get(&d, "/teil/gemeinsam", zeit);
     let (_, fragment) = some(teil.split_once("\r\n\r\n"), "Inhalt")?;
     assert!(start.contains(fragment));
@@ -1817,7 +1817,7 @@ fn uebersicht_zeigt_die_betraege_des_internen_papierdepots() -> Result<(), Strin
     }
     assert!(papier.contains("Noch kein Auftrag"));
     let order = depot_mit_order()?;
-    let html = get(&order, "/", t);
+    let html = get(&order, "/?startseite=klassisch", t);
     assert!(html.contains("Kauf · 10 ×") && html.contains("liegt beim Papiermakler"));
     assert!(html.contains("Vergleich mit EUNL"));
     Ok(())
@@ -2081,7 +2081,7 @@ fn teilstand_liefert_nur_geaenderte_lesefelder() -> Result<(), String> {
             t,
         ))
     };
-    let s = get(&d, "/", t);
+    let s = get(&d, "/?startseite=klassisch", t);
     let hash = s
         .split_once(r#"id="hauptseite" data-abdruck=""#)
         .and_then(|(_, s)| s.split_once('"'))
@@ -2307,6 +2307,26 @@ fn mehr_liefert_beide_teile_mit_dem_angezeigten_profil_aus() -> Result<(), Strin
     assert!(fremd.starts_with("HTTP/1.1 403 ") && !fremd.contains(TOKEN));
     let unpassend = "xdepotschlopf_mehr=auf; depotschlopf_mehr=aufgeklappt";
     assert!(!seite("/", unpassend, HOST).contains(r#"class="gatewaypaar""#));
+    assert!(wartend(&d).is_empty());
+    Ok(())
+}
+
+#[test]
+fn kreislauf_getrennt_mit_klassischem_rueckweg() -> Result<(), String> {
+    let d = dienst(ordner()?, true);
+    let t = donnerstag(12, 0)?;
+    let vorher = dateien(&d.wurzel)?;
+    for (weg, profil) in [("/", "papier"), ("/?bereich=echt", "echt")] {
+        let seite = get(&d, weg, t);
+        assert_eq!(seite.matches(r#"action="/not-halt""#).count(), 1);
+        assert!(seite.contains(&format!(r#"id="kreislauf" data-bereich="{profil}""#)));
+        let teil = get(&d, &format!("/teil/kreislauf?bereich={profil}"), t);
+        let (_, fragment) = some(teil.split_once("\r\n\r\n"), "Teil")?;
+        assert!(seite.contains(fragment));
+        assert!(!fragment.contains("23/125") && !fragment.contains("17:45."));
+    }
+    assert!(get(&d, "/?startseite=klassisch", t).contains("blick-papier"));
+    assert_eq!(vorher, dateien(&d.wurzel)?);
     assert!(wartend(&d).is_empty());
     Ok(())
 }

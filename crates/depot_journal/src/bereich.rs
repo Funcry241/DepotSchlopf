@@ -332,6 +332,22 @@ impl Bereich<Echt> {
         })
     }
 
+    /// Nur zur Risikominderung einer bereits gebundenen Order. Ein Halt
+    /// darf die Schutzaktion nicht selbst sperren. Keine Versandfreigabe.
+    pub fn pruefe_schutzlauf(&self) -> Result<(), BereichFehler> {
+        crate::programmbeleg::laufender_auftragsbaum(&self.basis)
+            .map_err(|_| BereichFehler::Programmstand)?;
+        if Self::laden(&self.basis)?.as_ref() != Some(self)
+            || self.port() != 4001
+            || !self.leseautomatik()?
+            || crate::bereichshalt::ist_kontoverwechslung(&self.basis)
+                .map_err(|_| BereichFehler::Halt)?
+        {
+            return Err(BereichFehler::Echtfreigabe);
+        }
+        Ok(())
+    }
+
     /// Nur die aktive Auftragsstelle darf mit gültigem Eigentümerbeleg senden.
     pub fn pruefe_echtlauf(
         &self,

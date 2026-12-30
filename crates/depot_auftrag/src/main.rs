@@ -139,6 +139,21 @@ fn echtlauf(nur_lesen: bool) -> ExitCode {
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
+    if args == ["ibkr", "echt", "schutzabgleich"] {
+        let Ok(wurzel) = std::env::current_dir() else {
+            return ExitCode::FAILURE;
+        };
+        return match depot_auftrag::echtbroker::schutzabgleich(&wurzel.join("daten")) {
+            Ok(text) => {
+                println!("[IBKR-Echt] {text}");
+                ExitCode::SUCCESS
+            }
+            Err(text) => {
+                eprintln!("[IBKR-Echt] {text}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args == ["ibkr", "echt", "automatik"] || args == ["ibkr", "echt", "wiederanlauf"] {
         return echtlauf(args.last() == Some(&"wiederanlauf"));
     }

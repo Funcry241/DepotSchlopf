@@ -8,6 +8,7 @@ use std::sync::Arc;
 pub(super) struct Lage {
     pub papier: Option<Kurz>,
     pub termin: Option<String>,
+    pub verlauf: Vec<i64>,
     vergleich: Option<(String, String)>,
     termine: bool,
     pub(super) lesefehler: bool,
@@ -44,7 +45,11 @@ pub(super) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> Arc<Lage> {
             Arc::new(Lage {
                 papier,
                 termin,
-                vergleich,
+                verlauf: vergleich
+                    .as_ref()
+                    .map(|a| a.verlauf.clone())
+                    .unwrap_or_default(),
+                vergleich: vergleich.map(|a| a.kurz),
                 termine,
                 lesefehler,
             })

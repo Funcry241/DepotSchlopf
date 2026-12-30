@@ -24,7 +24,8 @@ use std::path::Path;
 
 const DATEN: Brokerausfall = Brokerausfall::Unvollstaendig;
 const STOP: &str = "Echtgeld gesperrt. Abgleich, Programmstand und Freigabe prüfen.";
-const OFFEN: &str = "Auftrag ungeklärt. Nur lesender Abgleich möglich.";
+const OFFEN: &str = "Auftrag ungeklärt. Rest und Gebühren bleiben gesperrt. Brokerstand prüfen.";
+mod schutz;
 
 struct Sitzung<'a> {
     client: Client,
@@ -51,7 +52,7 @@ impl Sitzung<'_> {
         a: &Versandabsicht,
         auftrag: &AuftragsBeleg,
     ) -> Result<Brokerorder, Brokerausfall> {
-        let (echo, beleg) = orderstand(
+        let blick = orderstand(
             &self.client,
             self.daten,
             self.bereich,
@@ -60,6 +61,7 @@ impl Sitzung<'_> {
             &self.stand,
         )
         .map_err(|_| DATEN)?;
+        let echo = &blick.echo;
         let erwartet = versand::limitorder(
             self.bereich.konto(),
             a.referenz(),
@@ -67,14 +69,18 @@ impl Sitzung<'_> {
             auftrag.limit,
             auftrag.stueck,
         )?;
-        if !versand::handelskontrakt(&echo.contract)
-            || versand::pruefe_orderdaten(&echo, &echo.contract, &erwartet)?
-                != Some(beleg.broker_id)
-            || self.broker_id.is_some_and(|id| id != beleg.broker_id)
-        {
+        let id = schutz::identitaet(
+            echo,
+            &erwartet,
+            self.broker_id,
+            self.stand.echt_broker_id(a.nr()),
+        )?;
+        self.gesund()?;
+        let beleg = blick.beleg().map_err(|_| DATEN)?;
+        self.gesund()?;
+        if beleg.broker_id != id {
             return Err(DATEN);
         }
-        self.gesund()?;
         Ok(beleg)
     }
 
@@ -211,22 +217,36 @@ impl Echtbroker for Sender<'_> {
     }
 }
 
-fn verlaufswerte(stand: &Stand, tag: Datum) -> Option<(Cent, Cent)> {
+fn verlaufswerte(stand: &Stand, tag: Datum) -> Option<(Cent, Cent, bool)> {
     let mut letzter = stand.echtprofil()?.startkapital;
     let mut hoch = letzter;
+    let mut vortag = None;
+    let mut start = letzter;
+    let mut halt = false;
     for (datum, text) in stand.beobachtungen() {
         if let Some(wert) = text.strip_prefix("echt-wert-v1;") {
             let wert = Cent(wert.parse().ok()?);
             if *datum > tag || wert <= Cent::NULL {
                 return None;
             }
-            if *datum < tag {
-                letzter = wert;
+            if vortag.is_some_and(|d| d > *datum) {
+                return None;
             }
+            if vortag != Some(*datum) {
+                start = letzter;
+                vortag = Some(*datum);
+            }
+            // Auch alte Journale aus dem Fenster zwischen Beobachtung und Halt.
+            halt |= langfrist::verlusthalt(wert, start, hoch, &stand.echtprofil()?.schutz)?;
+            letzter = wert;
             hoch = hoch.max(wert);
         }
     }
-    Some((letzter, hoch))
+    Some((
+        if vortag == Some(tag) { start } else { letzter },
+        hoch,
+        halt,
+    ))
 }
 
 fn entscheidung(
@@ -243,7 +263,7 @@ fn entscheidung(
     let geld = sender.markt.geld.mal_stueck(1, Rundung::Ab).ok_or(STOP)?;
     let brief = sender.markt.brief.mal_stueck(1, Rundung::Auf).ok_or(STOP)?;
     let bargeld = sender.auszug.bargeld;
-    let (tagesstart, hochstand) = verlaufswerte(&s.stand, tag).ok_or(STOP)?;
+    let (tagesstart, hochstand, _) = verlaufswerte(&s.stand, tag).ok_or(STOP)?;
     let letzte_kennung = s.stand.letzte_kennung();
     let lage = Lage {
         geld,
@@ -267,6 +287,9 @@ fn entscheidung(
     {
         return Err(STOP);
     }
+    if schutz::wert(&mut j, s.bereich.daten(), tag, wert)? {
+        return Ok((Entscheidung::Halt, "Verlustgrenze erreicht."));
+    }
     let (mut entscheidung, mut grund) = langfrist::mit_einsatz(
         &lage,
         sender.beleg.betrag,
@@ -278,10 +301,6 @@ fn entscheidung(
         entscheidung = Entscheidung::Halten;
         grund = "EUNL halten. Kein Auftrag erforderlich. Auftragsfenster ausgeschöpft.";
     }
-    let text = format!("echt-wert-v1;{}", wert.0);
-    if j.stand().beobachtungen().last() != Some(&(tag, text.clone())) {
-        j.beobachte(tag, &text).map_err(|_| STOP)?;
-    }
     Ok((entscheidung, grund))
 }
 
@@ -291,6 +310,20 @@ pub fn lauf(
     daten: &Path,
     freigabe: Option<erstfreigabe::Stand<'_>>,
     pruefung: &dyn Fn() -> bool,
+) -> Result<&'static str, &'static str> {
+    ausfuehren(daten, freigabe, pruefung, freigabe.is_some())
+}
+
+/// Dienstpfad für bestehende Absichten. Ohne offene Order kein Übergang in den Kaufpfad.
+pub fn schutzabgleich(daten: &Path) -> Result<&'static str, &'static str> {
+    ausfuehren(daten, None, &|| false, true)
+}
+
+fn ausfuehren(
+    daten: &Path,
+    freigabe: Option<erstfreigabe::Stand<'_>>,
+    pruefung: &dyn Fn() -> bool,
+    schutzlauf: bool,
 ) -> Result<&'static str, &'static str> {
     let b = Bereich::<Echt>::laden(daten)
         .map_err(|_| STOP)?
@@ -326,16 +359,34 @@ pub fn lauf(
         broker_id: None,
     };
     if offen {
-        return match echtversand::wiederanlauf(&b, |a, l| sitzung.lese_order(a, l)) {
+        return match echtversand::wiederanlauf(&b, |a, l| {
+            if schutzlauf {
+                sitzung.schuetzen(a, l)?;
+            }
+            sitzung.lese_order(a, l)
+        }) {
             Ok(Some(z)) if !z.offen() => Ok("Auftrag nach Wiederanlauf abgeglichen."),
             _ => Err(OFFEN),
         };
     }
-    let beleg = freigabe.ok_or(STOP)?;
+    neuauftrag(sitzung, freigabe.ok_or(STOP)?, pruefung, jetzt)
+}
+
+fn neuauftrag(
+    sitzung: Sitzung<'_>,
+    beleg: erstfreigabe::Stand<'_>,
+    pruefung: &dyn Fn() -> bool,
+    jetzt: Zeitpunkt,
+) -> Result<&'static str, &'static str> {
+    let daten = sitzung.daten;
+    let b = sitzung.bereich;
+    if !schutz::profil(sitzung.stand.echtprofil().ok_or(STOP)?) {
+        return Err(STOP);
+    }
     if sitzung.stand.echtprofil().map(|p| p.startkapital) != Some(beleg.betrag) {
         return Err(STOP);
     }
-    let details = eunl_kontrakt(&sitzung.client, daten, &b)?;
+    let details = eunl_kontrakt(&sitzung.client, daten, b)?;
     let (markt, kontrakt) = vorpruefung::echtkurse(&sitzung.client, details.paar())
         .map_err(|_| "Kein hinreichend frischer EUNL-Kurs im Xetra-Handel.")?;
     let (auszug, frei) = sitzung.saldo(&kontrakt, false).map_err(|_| STOP)?;
@@ -354,8 +405,8 @@ pub fn lauf(
     let (wahl, grund) = entscheidung(&sender, tag)?;
     let auftrag = match wahl {
         Entscheidung::Halt => {
-            depot_journal::bereichshalt::setzen(b.daten()).map_err(|_| STOP)?;
-            return Err("Verlustgrenze erreicht. Echtgeld angehalten.");
+            // wert() hat vor der Beobachtung bereits dauerhaft gesperrt.
+            return Err("Echtgeld angehalten. Verlustgrenzen und Sperrstatus prüfen.");
         }
         Entscheidung::Halten => return Ok(grund),
         Entscheidung::Auftrag(a) => a,
@@ -372,6 +423,7 @@ pub fn lauf(
         frist,
     };
     match echtversand::auftragslauf(vor, &mut sender, depot_sammler::jetzt, |s, a, l| {
+        s.sitzung.schuetzen(a, l)?;
         s.sitzung.lese_order(a, l)
     }) {
         Ok(Ausgang::Abgeglichen(z)) if !z.offen() => Ok("EUNL-Auftrag abgeglichen."),
