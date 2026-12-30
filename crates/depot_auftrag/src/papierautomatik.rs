@@ -6,12 +6,19 @@ use depot_journal::{
     ibkr_auftrag::{Papierpilot, Papierschritt, Pilotfehler, limitkorridor},
 };
 use depot_kern::{Cent, Isin, Rundung, messlatte::ibkr::LANGFRIST};
-use depot_regelwerk::{GenehmigterAuftrag, papierprobe::genehmige_papierprobe};
+use depot_regelwerk::{GenehmigterAuftrag, papierprobe::papierprobe_nach_vortag};
 use std::path::Path;
 
-fn vorschlag(probe: Probe, isin: &Isin, limit: Cent, brief: Cent) -> Option<GenehmigterAuftrag> {
+fn vorschlag(
+    vortage: u64,
+    probe: Probe,
+    isin: &Isin,
+    limit: Cent,
+    brief: Cent,
+) -> Option<GenehmigterAuftrag> {
     let maximum = u64::try_from(LANGFRIST.startkapital.0.checked_div(brief.0)?).ok()?;
-    let fuellung = (1..=maximum).find_map(|n| genehmige_papierprobe(isin, n, brief, 1))?;
+    let fuellung =
+        (1..=maximum).find_map(|n| papierprobe_nach_vortag(isin, n, brief, 1, vortage))?;
     if probe == Probe::Fuellung {
         return (brief == limit).then_some(fuellung);
     }
@@ -21,7 +28,7 @@ fn vorschlag(probe: Probe, isin: &Isin, limit: Cent, brief: Cent) -> Option<Gene
         .0
         .checked_add(limit.0.checked_sub(1)?)?
         .checked_div(limit.0)?;
-    genehmige_papierprobe(isin, u64::try_from(anzahl).ok()?, limit, 0)
+    papierprobe_nach_vortag(isin, u64::try_from(anzahl).ok()?, limit, 0, vortage)
 }
 
 pub fn automatische_probe(wurzel: &Path) -> Result<AuftragsZustand, Pilotfehler> {
@@ -71,7 +78,8 @@ pub fn automatische_probe(wurzel: &Path) -> Result<AuftragsZustand, Pilotfehler>
     Probe::Fuellung
         .pruefe_limit(brief, k)
         .map_err(|_| fehler())?;
-    let auftrag = vorschlag(probe, &isin, limit, brief).ok_or_else(fehler)?;
+    let auftrag =
+        vorschlag(stand.vortage_unbelegt(), probe, &isin, limit, brief).ok_or_else(fehler)?;
     let mut broker = super::Broker {
         bereich: &b,
         sitzung,
@@ -103,12 +111,13 @@ mod tests {
     #[test]
     fn beide_proben_versiegelt_mit_kleinerem_zweitvolumen() -> Result<(), String> {
         let isin = Isin::neu(LANGFRIST.etf_isin).map_err(|e| format!("{e:?}"))?;
-        let a = vorschlag(Probe::Storno, &isin, Cent(12_800), Cent(12_940)).ok_or("Storno")?;
-        let b = vorschlag(Probe::Fuellung, &isin, Cent(12_940), Cent(12_940)).ok_or("Füllung")?;
+        let a = vorschlag(0, Probe::Storno, &isin, Cent(12_800), Cent(12_940)).ok_or("Storno")?;
+        let b =
+            vorschlag(0, Probe::Fuellung, &isin, Cent(12_940), Cent(12_940)).ok_or("Füllung")?;
         assert!(a.ist_papierprobe() && b.ist_papierprobe());
         assert_eq!((a.auftrag().stueck, b.auftrag().stueck), (3, 2));
         assert_eq!((a.auftrag().kennung.nr(), b.auftrag().kennung.nr()), (1, 2));
-        assert!(vorschlag(Probe::Storno, &isin, Cent(59_000), Cent(60_000)).is_none());
+        assert!(vorschlag(0, Probe::Storno, &isin, Cent(59_000), Cent(60_000)).is_none());
         Ok(())
     }
 }

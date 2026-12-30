@@ -3171,3 +3171,35 @@ fn pruefe_geldbeleg(
 }
 
 mod verkaufsabschluss;
+
+#[test]
+fn weg_v_ist_nie_storno_und_bleibt_nach_neustart_unbelegt() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let b = t.papierbereich()?;
+    let mut fake = t.broker();
+    let mut p = t.oeffnen()?;
+    assert!(matches!(
+        p.starten(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::KeineAntwort))
+    ));
+    let a = p.stand().pilotabfrage(KONTO)?.ok_or("Versuch fehlt")?;
+    let morgen = Zeitpunkt::aus_sekunden(t.zeit.sekunden().saturating_add(86_400)).ok_or("Zeit")?;
+    assert!(p.belege_vortag(&b, &a, t.zeit, START).is_err());
+    assert!(p.belege_vortag(&b, &a, morgen, Cent(99999)).is_err());
+    vorbedingung(p.belege_vortag(&b, &a, morgen, START))?;
+    assert!(p.belege_vortag(&b, &a, morgen, START).is_err());
+    drop(p);
+    let p = t.oeffnen()?;
+    assert_eq!(p.stand().vortage_unbelegt(), 1);
+    assert_eq!(p.stand().pilotabfrage(KONTO)?, None);
+    assert_eq!(
+        p.stand().ibkr_praxisproben(KONTO),
+        (Praxisprobe::Offen, Praxisprobe::Offen)
+    );
+    assert_eq!(
+        p.stand().papierschritt(KONTO),
+        Some(depot_journal::ibkr_auftrag::Papierschritt::Storno)
+    );
+    assert_eq!(fake.sendungen, 1);
+    Ok(())
+}

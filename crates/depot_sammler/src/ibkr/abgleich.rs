@@ -385,9 +385,10 @@ fn abgleich_mit_kennungsnachfrage(
 
     let ergebnis = abgleich();
     if matches!(anlass, Anlass::Regulaer(Some(_)))
-        || !ergebnis
-            .as_ref()
-            .is_err_and(|grund| grund == PILOTKENNUNG_FEHLT)
+        || !ergebnis.as_ref().is_err_and(|grund| {
+            grund == PILOTKENNUNG_FEHLT
+                || grund == "Pilotauftrag muss vor dem Kontoabgleich geklärt werden."
+        })
     {
         return ergebnis;
     }

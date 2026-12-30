@@ -92,29 +92,52 @@ fn datei(pfad: &Path, limit: u64) -> Result<Vec<u8>, String> {
     if meta.len() > limit {
         return Err("Größengrenze der Sicherung überschritten".into());
     }
-    lesen(pfad, &meta)
+    lesen(pfad, &meta).map_err(Fehler::text)
 }
 
-fn unveraendert(pfad: &Path, vorher: &Metadata) -> Result<(), String> {
-    let nachher = fs::symlink_metadata(pfad).map_err(|_| AENDERUNG)?;
-    if link(&nachher)
-        || vorher.file_type() != nachher.file_type()
+// Zwischen Auflisten, Öffnen und Nachkontrolle kann der Schreiber eine Datei ersetzen.
+fn lesefehler(e: &std::io::Error) -> Fehler {
+    if e.kind() == ErrorKind::NotFound {
+        return Fehler::Geaendert;
+    }
+    #[cfg(windows)]
+    if matches!(e.raw_os_error(), Some(32 | 33)) {
+        // ERROR_SHARING_VIOLATION bzw. ERROR_LOCK_VIOLATION
+        return Fehler::Belegt;
+    }
+    Fehler::Abbruch(e.to_string())
+}
+
+fn unveraendert(pfad: &Path, vorher: &Metadata) -> Result<(), Fehler> {
+    let nachher = fs::symlink_metadata(pfad).map_err(|e| lesefehler(&e))?;
+    if link(&nachher) {
+        return Err(Fehler::Abbruch("Verknüpfung in Sicherungsdaten".into()));
+    }
+    if vorher.file_type() != nachher.file_type()
         || vorher.len() != nachher.len()
         || vorher.modified().ok() != nachher.modified().ok()
     {
-        return Err(AENDERUNG.into());
+        return Err(Fehler::Geaendert);
     }
     Ok(())
 }
 
-fn lesen(pfad: &Path, meta: &Metadata) -> Result<Vec<u8>, String> {
-    let f = File::open(pfad).map_err(|e| e.to_string())?;
+#[cfg(test)]
+std::thread_local! {
+    // Reproduzierbare Änderung zwischen den beiden Metadatenabfragen ohne Zeitrennen.
+    pub(crate) static VOR_LESEN: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
+}
+
+fn lesen(pfad: &Path, meta: &Metadata) -> Result<Vec<u8>, Fehler> {
+    #[cfg(test)]
+    VOR_LESEN.with(|aktion| aktion.get()(pfad));
+    let f = File::open(pfad).map_err(|e| lesefehler(&e))?;
     let mut bytes = Vec::new();
     f.take(meta.len().saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| lesefehler(&e))?;
     if bytes.len() as u64 != meta.len() {
-        return Err(AENDERUNG.into());
+        return Err(Fehler::Geaendert);
     }
     unveraendert(pfad, meta)?;
     Ok(bytes)
@@ -122,6 +145,9 @@ fn lesen(pfad: &Path, meta: &Metadata) -> Result<Vec<u8>, String> {
 
 pub(super) enum Fehler {
     Grenze(&'static str),
+    Geaendert,
+    #[cfg(windows)]
+    Belegt,
     Abbruch(String),
 }
 
@@ -135,6 +161,9 @@ impl Fehler {
     pub fn text(self) -> String {
         match self {
             Self::Grenze(grund) => grund.to_string(),
+            Self::Geaendert => AENDERUNG.into(),
+            #[cfg(windows)]
+            Self::Belegt => "Sicherungsdaten gesperrt. Erneut sichern.".into(),
             Self::Abbruch(text) => text,
         }
     }
@@ -159,7 +188,7 @@ impl Auswahl {
                 "Zu viele oder zu tief verschachtelte Sicherungseinträge",
             ));
         }
-        let m = fs::symlink_metadata(pfad).map_err(|e| e.to_string())?;
+        let m = fs::symlink_metadata(pfad).map_err(|e| lesefehler(&e))?;
         if link(&m) {
             return Err(Fehler::Abbruch("Verknüpfung in Sicherungsdaten".into()));
         }
@@ -173,8 +202,8 @@ impl Auswahl {
             } else {
                 None
             };
-            for e in fs::read_dir(pfad).map_err(|e| e.to_string())? {
-                let e = e.map_err(|e| e.to_string())?;
+            for e in fs::read_dir(pfad).map_err(|e| lesefehler(&e))? {
+                let e = e.map_err(|e| lesefehler(&e))?;
                 let t = e
                     .file_name()
                     .into_string()
@@ -221,6 +250,18 @@ impl Auswahl {
                 (Ok(()), _) => (),
                 (Err(Fehler::Grenze(grund)), Some(liste)) => {
                     liste.push(format!("{name}/ ({grund})"));
+                }
+                // Nur beim Erstellen, nie bei der Probe. Bereichsjournale bleiben streng.
+                (Err(Fehler::Geaendert), Some(liste))
+                    if matches!(name, "gespraeche" | "lokale-ki") =>
+                {
+                    liste.push(format!("{name}/ (während der Sicherung verändert)"));
+                }
+                #[cfg(windows)]
+                (Err(Fehler::Belegt), Some(liste))
+                    if matches!(name, "gespraeche" | "lokale-ki") =>
+                {
+                    liste.push(format!("{name}/ (während der Sicherung gesperrt)"));
                 }
                 (Err(fehler), _) => return Err(fehler.text()),
             }
@@ -359,7 +400,7 @@ mod tests {
         let datei = a.join("eins");
         let vorher = fs::metadata(&datei)?;
         fs::write(&datei, b"12")?;
-        assert_eq!(lesen(&datei, &vorher), Err(AENDERUNG.into()));
+        assert!(matches!(lesen(&datei, &vorher), Err(Fehler::Geaendert)));
         fs::remove_dir_all(basis)
     }
 }

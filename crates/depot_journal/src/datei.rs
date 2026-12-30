@@ -1019,6 +1019,7 @@ impl Journal {
             | Art::Zustand
             | Art::Stopp
             | Art::IbkrPilot
+            | Art::IbkrVortag
             | Art::Ausstiegsabgleich => Err(JournalFehler::Abgelehnt(
                 "Auftragszustände entstehen nur über melde und gleiche_ab".into(),
             )),
@@ -1092,6 +1093,9 @@ impl Journal {
         Ok(())
     }
 
+    pub(crate) fn schreibe_vortag(&mut self, inhalt: &str) -> Result<(), JournalFehler> {
+        self.schreibe_eintrag(Art::IbkrVortag, inhalt)
+    }
     pub(crate) fn schreibe_ibkr_pilot(&mut self, inhalt: &str) -> Result<(), JournalFehler> {
         self.schreibe_eintrag(Art::IbkrPilot, inhalt)
     }
