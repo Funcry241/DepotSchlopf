@@ -317,8 +317,12 @@ fn einzelzeile(stand: &Stand, start: Datum, t: &Tag, jetzt: Zeitpunkt) -> String
     )
 }
 
-pub(super) fn kurz(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Option<(String, String)> {
-    urteil::kurz(&lesen(daten, stand, jetzt).ok()?.fest)
+pub(super) struct Anzeige {
+    pub kurz: (String, String),
+    pub verlauf: Vec<i64>,
+}
+pub(super) fn kurz(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Option<Anzeige> {
+    urteil::mit_verlauf(&lesen(daten, stand, jetzt).ok()?.fest)
 }
 
 pub(super) fn html(

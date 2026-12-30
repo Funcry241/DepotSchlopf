@@ -198,7 +198,7 @@ fn beitrag(
         )
 }
 
-fn erster_satz(text: &str) -> String {
+pub(crate) fn erster_satz(text: &str) -> String {
     let text = text.trim();
     let ende = text.char_indices().find_map(|(i, c)| {
         let danach = i.saturating_add(c.len_utf8());
