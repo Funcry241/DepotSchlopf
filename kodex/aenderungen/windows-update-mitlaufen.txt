@@ -1,0 +1,11 @@
+klasse: KodexAenderung
+zweck: Die Windows-Update-Gegenprobe ist für einen PR nur noch Pflicht, wenn er Update-relevante Pfade ändert. Bei übrigen PRs läuft sie als eigener Job mit, damit main den PR-Lauf übernehmen kann; kodex-windows wartet nicht mehr darauf.
+pfade:
+.github/scripts/kodex_nachweis.py
+.github/scripts/test_kodex_nachweis.py
+.github/scripts/test_kodex_tor.py
+.github/scripts/test_windows_update.py
+.github/scripts/windows_update.py
+.github/workflows/kodex.yml
+kodex/festschreibung.txt
+kodex/freigaben/windows-update-mitlaufen.txt
