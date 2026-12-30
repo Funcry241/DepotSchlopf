@@ -154,6 +154,9 @@ pub struct Suche<'a> {
     pub broker_id: Option<u64>,
 }
 
+/// Der belegte Versandversuch hat noch keine dauerhafte Broker-ID.
+pub const PILOTKENNUNG_FEHLT: &str = "Dauerhafte Broker-ID des Pilotauftrags ist nicht belegt.";
+
 /// Im Journal bestätigte Identität einer IBKR-Papierorder.
 #[derive(Clone, Copy, Debug)]
 pub struct Pilotauftragskennung<'a> {
@@ -273,7 +276,7 @@ impl Stand {
             return Err("Pilotjournal gehört zu einem anderen Papierkonto.");
         }
         let Some((broker_id, _)) = pilot.broker else {
-            return Err("Dauerhafte Broker-ID des Pilotauftrags ist nicht belegt.");
+            return Err(PILOTKENNUNG_FEHLT);
         };
         let Some(abgleich) = pilot.abgleich.as_ref() else {
             return Err("Pilotauftrag muss vor dem Kontoabgleich geklärt werden.");

@@ -20,7 +20,7 @@ use ibapi::subscriptions::SubscriptionItem;
 use super::Probe;
 
 const PAPIER_PORT: u16 = 4002;
-const CLIENT_ID: i32 = 357;
+const CLIENT_ID: i32 = depot_kern::ibkr_papier::AUFTRAGS_CLIENT_ID;
 const FRIST: Duration = Duration::from_secs(15);
 
 #[derive(Debug)]

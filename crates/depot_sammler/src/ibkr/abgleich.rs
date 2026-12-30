@@ -340,19 +340,64 @@ impl Anlass<'_> {
 type Ausfuehrungsnachweis = Result<ausfuehrungen::Nachweis, ausfuehrungen::Fehler>;
 
 fn abgleich(wurzel: &Path, anlass: Anlass<'_>) -> Result<(), String> {
-    abgleich_mit_abruf(
-        wurzel,
+    let papier = papierbereich(wurzel)?;
+    abgleich_mit_kennungsnachfrage(
         anlass,
-        crate::jetzt,
-        |papier, wiederanlauf| {
-            let (client, auszug, struktur) =
-                abruf_mit_beleg(wurzel, papier, false, true, wiederanlauf)?;
-            let eur = anlass.basis_euro(super::basiswaehrung::abrufen(&client, papier.konto())?)?;
-            Ok((client, auszug, struktur, eur))
+        || {
+            if papierbereich(wurzel)? != papier {
+                return Err("Papierkonto hat sich geändert.".into());
+            }
+            abgleich_mit_abruf(
+                wurzel,
+                anlass,
+                crate::jetzt,
+                |aktuell, wiederanlauf| {
+                    if aktuell != &papier {
+                        return Err("Papierkonto hat sich geändert.");
+                    }
+                    let (client, auszug, struktur) =
+                        abruf_mit_beleg(wurzel, aktuell, false, true, wiederanlauf)?;
+                    let eur = anlass
+                        .basis_euro(super::basiswaehrung::abrufen(&client, aktuell.konto())?)?;
+                    Ok((client, auszug, struktur, eur))
+                },
+                ausfuehrungen::lesen,
+                |zeile| eprintln!("{zeile}"),
+            )
         },
-        ausfuehrungen::lesen,
-        |zeile| eprintln!("{zeile}"),
+        || {
+            if let Anlass::Dienststart(abdruck) = anlass {
+                pruefe_wiederanlauf(&papier, abdruck)?;
+            }
+            depot_journal::bereichshalt::pruefe(papier.daten(), papier.daten())?;
+            super::pilotstand::fehlende_kennung_abgleichen(wurzel, &papier)?;
+            Ok(())
+        },
     )
+}
+
+fn abgleich_mit_kennungsnachfrage(
+    anlass: Anlass<'_>,
+    abgleich: impl Fn() -> Result<(), String>,
+    nachfrage: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    use depot_journal::ibkr_auftrag::PILOTKENNUNG_FEHLT;
+
+    let ergebnis = abgleich();
+    if matches!(anlass, Anlass::Regulaer(Some(_)))
+        || !ergebnis
+            .as_ref()
+            .is_err_and(|grund| grund == PILOTKENNUNG_FEHLT)
+    {
+        return ergebnis;
+    }
+    // Der erste vollständige Abgleich hat den alten Erfolg bereits entwertet.
+    // Eine fehlende Kennung wird höchstens einmal nachgefragt, dann folgt ein neuer Vollabruf.
+    if let Err(grund) = nachfrage() {
+        eprintln!("[IBKR-Papier] Kennungsnachfrage fehlgeschlagen: {grund}");
+        return ergebnis;
+    }
+    abgleich()
 }
 
 fn pruefe_wiederanlauf(papier: &Bereich<Papier>, abdruck: &str) -> Result<(), String> {
