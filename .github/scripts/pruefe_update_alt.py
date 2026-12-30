@@ -5,6 +5,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import tempfile
@@ -91,6 +92,45 @@ def phasenmessung(env, protokoll, neu):
                 print(bericht, file=log)
         with contextlib.suppress(Exception):
             print(bericht, flush=True)
+
+
+def innen(text):
+    """Nur strukturierte Zeitangaben ausgeben. Parallele Einzelzeiten überlappen."""
+    def einmal(muster):
+        treffer = re.findall(r"^\[Kodex\] " + muster + "$", text, re.MULTILINE)
+        if len(treffer) != 1:
+            raise ValueError
+        return treffer[0]
+
+    def cargo(befehl):
+        return int(einmal("cargo " + re.escape(befehl) + r" · Dauer: ([0-9]{1,9}) ms"))
+
+    fmt = cargo("fmt --all --check")
+    clippy = cargo("clippy --workspace --all-targets -- -D warnings")
+    tests = cargo("test --workspace --no-fail-fast")
+    docs = int(einmal(r"Testprogramm Doc-tests · Exit 0 · ([0-9]{1,9}) ms"))
+    messung = einmal(r"Vollmessung Bau ([0-9]{1,9}) ms Programme ([0-9]{1,9}) ms "
+                     r"Vorzeiten ([0-9]{1,5})/([0-9]{1,5}) gespeichert (true|false)")
+    bau, lauf, bekannt, anzahl = map(int, messung[:4])
+    gespeichert = "ja" if messung[4] == "true" else "nein"
+    programme = re.findall(
+        r"^\[Kodex\] Testprogramm (crates/[a-zA-Z0-9_/-]{1,160}\.rs) · Exit 0 · ([0-9]{1,9}) ms$",
+        text, re.MULTILINE)
+    zeiten = {name: int(ms) for name, ms in programme}
+    rest = tests - bau - lauf - docs
+    if (not anzahl or len(zeiten) != anzahl or len(programme) != anzahl or bekannt > anzahl
+            or rest < 0 or max(zeiten.values()) > lauf):
+        raise ValueError
+    top = sorted(zeiten, key=zeiten.get, reverse=True)[:5]
+    return "\n".join([
+        f"[Gegenprobe] fmt {fmt} ms | Clippy {clippy} ms | cargo test {tests} ms "
+        f"| zusammen {fmt + clippy + tests} ms",
+        f"[Gegenprobe] In cargo test: Bau inkl. Start {bau} ms | Programme parallel {lauf} ms "
+        f"| Doc-tests {docs} ms | Rest {rest} ms",
+        f"[Gegenprobe] Vorzeiten {bekannt}/{anzahl} | neue Zeiten gespeichert: {gespeichert}",
+        "[Gegenprobe] Längste Programme (überlappend): "
+        + ", ".join(f"{name} {zeiten[name]} ms" for name in top),
+    ])
 
 
 def lauf(args, cwd, protokoll, env=None):
@@ -195,6 +235,13 @@ def pruefe(wurzel, arbeit, alt_bau, cache_treffer):
                 entsperren(zweite)
                 raise RuntimeError("Bestehende Wächtersperre wurde verloren.")
     text = protokoll.read_text(encoding="utf-8", errors="replace")
+    # Diagnose bleibt vom Prüfergebnis getrennt. Keine Rohdaten ins Jobprotokoll.
+    with contextlib.suppress(Exception):
+        try:
+            bericht = innen(text)
+        except Exception:
+            bericht = "[Gegenprobe] Innere Zeitmessung nicht verfügbar."
+        print(bericht, flush=True)
     if nur_teillauf(text):
         raise RuntimeError("Der alte Updater hat nur einen Testteil statt des ganzen Gates geprüft.")
     if "[Kodex] Gate offen." not in text or "Tests laufen mit eigenen temporären Dateien" not in text:
