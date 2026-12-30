@@ -179,9 +179,7 @@ pub(crate) fn abbruchpunkt() {
     });
 }
 
-#[test]
-fn abbruch_bis_zum_schutzbrief() -> io::Result<()> {
-    use crate::{Journal, bereichshalt};
+fn schutzauftrag() -> io::Result<depot_regelwerk::GenehmigterAuftrag> {
     use depot_kern::Cent;
     use depot_regelwerk::langfrist::{Entscheidung, Lage, entscheide};
     let Some(Entscheidung::Auftrag(kauf)) = entscheide(&Lage {
@@ -196,6 +194,43 @@ fn abbruch_bis_zum_schutzbrief() -> io::Result<()> {
     }) else {
         return Err(io::Error::other("Kauf"));
     };
+    Ok(kauf)
+}
+
+#[test]
+fn blockierter_postausgang_verliert_den_halt_nach_neustart_nicht() -> io::Result<()> {
+    use crate::{Journal, bereichshalt};
+    let basis = stamm("gesperrter-postausgang")?;
+    let dir = basis.join("echt");
+    fs::create_dir(&dir)?;
+    let pfad = dir.join("journal.txt");
+    let hindernis = dir.join("postausgang");
+    Journal::einrichten(&pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    fs::write(&hindernis, "belegt")?;
+    let oeffnen = || Journal::oeffnen(&pfad).map_err(|e| io::Error::other(format!("{e:?}")));
+    let melde = || {
+        oeffnen()?
+            .schutz_ungewiss(Meldebereich::Echt, datum()?, &schutzauftrag()?)
+            .map_err(|e| io::Error::other(format!("{e:?}")))
+    };
+    assert!(melde()?.contains("Handy-Hinweis konnte nicht gespeichert werden"));
+    fs::remove_file(hindernis)?;
+    drop(oeffnen()?);
+    assert!(bereichshalt::ist_bereichshalt(&basis, &dir).map_err(io::Error::other)?);
+    assert!(!melde()?.contains("Handy-Hinweis konnte nicht gespeichert werden"));
+    assert!(
+        dir.join("postausgang/2026-12-07_schutz-ungewiss.json")
+            .is_file()
+    );
+    assert!(bereichshalt::pruefe(&basis, &dir).is_err());
+    fs::remove_dir_all(basis)?;
+    Ok(())
+}
+
+#[test]
+fn abbruch_bis_zum_schutzbrief() -> io::Result<()> {
+    use crate::{Journal, bereichshalt};
+    let kauf = schutzauftrag()?;
     // 3 Schritte Erstmarker, je 3 für Generation und Halt, Übergang,
     // 3 für den Brief, 7 für Journal samt Vermerken, Abschluss und Kontrolllauf.
     for n in 1..=22 {
