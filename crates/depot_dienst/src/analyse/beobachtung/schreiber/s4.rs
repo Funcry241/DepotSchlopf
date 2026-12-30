@@ -211,7 +211,7 @@ pub(super) fn paar(
     if !fenster(tag, bis) || jetzt.is_some_and(|z| z < bis) {
         return Err(BRUCH);
     }
-    let mut belege = bestand::Belege::new();
+    let mut belege = bestand::Belege::default();
     let a = bestand.arm(
         t,
         wahl.0,
@@ -240,7 +240,13 @@ pub(super) fn paar(
     let zeile = format!("{bis} {}{hash} {fall} - {} {}", t.kopf, links, rechts);
     // create_new + vollständiger Sollvergleich. Bei Abbruch keine Teilzeile
     // ergänzen. Ein Leser rekonstruiert beide Seiten zum gespeicherten Zeitpunkt.
-    binde(&roh, &zeile, !vorhanden)?;
+    if !vorhanden && !belege.originale.is_empty() {
+        let ordner = t.pfad.ancestors().nth(3).ok_or(BRUCH)?;
+        let name = format!("papier/bewaehrung/S4/{tag}.roh");
+        depot_journal::lernstand::binde(ordner, &name, tag, &zeile, &belege.originale)
+            .map_err(|_| BRUCH)?;
+    }
+    binde(&roh, &zeile, !vorhanden && belege.originale.is_empty())?;
     bestand.alt = a.position;
     bestand.neu = b.position;
     Ok(zeile)

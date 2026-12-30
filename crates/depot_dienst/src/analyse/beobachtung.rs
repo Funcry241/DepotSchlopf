@@ -174,7 +174,11 @@ pub(crate) fn bericht(
         "\n## R10 · Beobachtung bis {bis}\n\n{anzahl} eindeutige Beratungswahlen aus R08 seit Journalbeginn. Nur belegte tägliche Nettopaare zählen. Keine Freigabe, keine Umschaltung. Rückfallprobe ab dem zehnten Folgetag bei Gegenbeleg.\n\n"
     );
     for (name, verfahren, minimum) in WEGE {
-        let befund = schreiber::lesen(daten, stand, eintraege, bis, name, verfahren)
+        let befund = depot_journal::lernstand::pruefe(daten, name)
+            .and_then(|()| {
+                schreiber::lesen(daten, stand, eintraege, bis, name, verfahren)
+                    .map_err(str::to_owned)
+            })
             .unwrap_or_else(|grund| format!("offen · {grund}"));
         let _ = writeln!(text, "- {name} · {minimum} · {befund}");
     }

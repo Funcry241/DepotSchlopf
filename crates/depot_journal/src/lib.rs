@@ -73,6 +73,7 @@ pub mod kapitalmassnahme;
 pub mod konto;
 pub mod kursbeleg;
 pub mod kurssperre;
+pub mod lernstand;
 pub mod nachrichtbeleg;
 pub mod neurofrage;
 pub mod papierabgleich;

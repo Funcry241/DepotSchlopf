@@ -164,3 +164,47 @@ fn beide_arme_mit_demselben_anspruch_und_neustart() -> Test {
     p.pruefe("99805 99805")?;
     p.ende()
 }
+
+#[test]
+fn beide_abrufe_einmal_binden_und_keinen_ersetzen() -> Test {
+    use depot_journal::lernstand::{self, DATEI};
+    let mut p = mit_alt(SAP, SAP)?;
+    let a = quelle(&p, zeit(p.mo, 18, 0)?, "1.00")?;
+    let b = quelle(&p, zeit(p.mo, 18, 1)?, "1.00")?;
+    drop(p.j);
+    p.j = Journal::oeffnen(&p.basis.join("journal.txt")).map_err(io)?;
+    p.tick(p.mo, 18, 5)?;
+    p.pruefe("99805 99805")?;
+    let soll = fs::read_to_string(p.basis.join(DATEI)).map_err(io)?;
+    assert_eq!(soll.matches("b64-").count(), 2);
+    for pfad in [&a, &b] {
+        assert!(soll.contains(pfad.file_name().and_then(|s| s.to_str()).ok_or("Datei")?));
+    }
+    quelle(&p, zeit(p.mo, 18, 6)?, "1.00")?;
+    lernstand::pruefe(&p.basis, "S4")?;
+    fs::remove_file(&a).map_err(io)?;
+    assert!(lernstand::pruefe(&p.basis, "S4").is_err());
+    assert!(!p.lesbar());
+    fs::copy(&b, &a).map_err(io)?;
+    assert!(p.lesbar());
+    quelle(&p, zeit(p.mo, 18, 1)?, "2.00")?;
+    assert!(lernstand::pruefe(&p.basis, "S4").is_err());
+    assert!(!p.lesbar());
+    p.ende()
+}
+
+#[test]
+fn morgenabruf_gehoert_zum_ex_tag() -> Test {
+    let p = bereit(SAP)?;
+    let a = quelle(&p, zeit(p.di, 8, 0)?, "1.00")?;
+    let text = fs::read_to_string(&a).map_err(io)?;
+    fs::write(&a, format!("{text}{}", " ".repeat(140_000))).map_err(io)?;
+    p.tick(p.di, 8, 5)?;
+    p.pruefe("100000 99805")?;
+    let soll = fs::read_to_string(p.basis.join(depot_journal::lernstand::DATEI)).map_err(io)?;
+    assert!(
+        soll.lines()
+            .any(|s| s.starts_with("b64-") && s.ends_with(&p.mo.to_string()))
+    );
+    p.ende()
+}

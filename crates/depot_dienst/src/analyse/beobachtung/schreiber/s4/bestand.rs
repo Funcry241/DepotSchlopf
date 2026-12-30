@@ -45,9 +45,18 @@ pub(super) fn pruefe(t: &Tag<'_>, id: &Isin, bis: Zeitpunkt) -> Ergebnis<()> {
 
 const OFFEN: &str = "S4-Dividendenbeleg offen";
 
-pub(super) type Belege = std::collections::BTreeMap<Isin, (depot_kern::Preis, String)>;
+#[derive(Default)]
+pub(super) struct Belege {
+    werte: std::collections::BTreeMap<Isin, (depot_kern::Preis, String)>,
+    pub originale: Vec<(String, depot_kern::Datum, String)>,
+}
 
-fn dividende(t: &Tag<'_>, id: &Isin, bis: Zeitpunkt) -> Ergebnis<(depot_kern::Preis, String)> {
+fn dividende(
+    t: &Tag<'_>,
+    id: &Isin,
+    bis: Zeitpunkt,
+    originale: &mut Vec<(String, depot_kern::Datum, String)>,
+) -> Ergebnis<(depot_kern::Preis, String)> {
     let ordner = t.pfad.ancestors().nth(3).ok_or(BRUCH)?;
     let vor = Boerse::Xetra.bezugstag(t.datum).ok_or(BRUCH)?;
     let ende = Boerse::Xetra.schluss(t.datum).ok_or(BRUCH)?;
@@ -64,6 +73,10 @@ fn dividende(t: &Tag<'_>, id: &Isin, bis: Zeitpunkt) -> Ergebnis<(depot_kern::Pr
         if &isin != id || ab < ende || ab > bis {
             continue;
         }
+        let pfad = format!("b64-{isin}-{}.json", ab.sekunden());
+        if datei.file_name() != std::ffi::OsStr::new(&pfad) {
+            return Err(OFFEN);
+        }
         let text = textdatei(&datei.path())?.ok_or(OFFEN)?;
         let reihe = Reihe::lesen(&wert, ab, &text).ok_or(OFFEN)?;
         if !reihe.gedeckt(vor, t.datum) {
@@ -75,6 +88,7 @@ fn dividende(t: &Tag<'_>, id: &Isin, bis: Zeitpunkt) -> Ergebnis<(depot_kern::Pr
         }
         zahlung = Some(je);
         belege.push(format!("{ab}:{}", sha256_hex(text.as_bytes())));
+        originale.push((pfad, t.datum, text));
     }
     belege.sort_unstable();
     let betrag = zahlung.ok_or(OFFEN)?;
@@ -93,9 +107,11 @@ pub(super) fn weiter(
     pruefe(t, &id, bis)?;
     let (p, quelle) = schluss(t, &alt.id, bis)?;
     // Ein einziger Datensatz pro ISIN und Stichtag, auch bei parallelem Abruf.
-    let (je, beleg) = match belege.entry(id.clone()) {
+    let (je, beleg) = match belege.werte.entry(id.clone()) {
         std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-        std::collections::btree_map::Entry::Vacant(e) => e.insert(dividende(t, &id, bis)?),
+        std::collections::btree_map::Entry::Vacant(e) => {
+            e.insert(dividende(t, &id, bis, &mut belege.originale)?)
+        }
     };
     let div = je.mal_stueck(alt.anzahl, Rundung::Ab).ok_or(BRUCH)?;
     let wert = p.mal_stueck(alt.anzahl, Rundung::Ab).ok_or(BRUCH)?;

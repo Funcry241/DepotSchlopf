@@ -147,6 +147,8 @@ pub(super) struct Auswahl {
     eintraege: usize,
 }
 
+pub(crate) mod dividenden;
+
 impl Auswahl {
     pub fn aufnehmen(&mut self, pfad: &Path, name: String, tiefe: usize) -> Result<(), String> {
         self.sammeln(pfad, name, tiefe).map_err(Fehler::text)
@@ -225,7 +227,7 @@ impl Auswahl {
                 (Err(fehler), _) => return Err(fehler.text()),
             }
         }
-        Ok(())
+        self.dividenden(daten, ausnahmen)
     }
 
     // Pro Ordner erst bei Erfolg übernehmen. Der nächste darf den Rest vollständig nutzen.

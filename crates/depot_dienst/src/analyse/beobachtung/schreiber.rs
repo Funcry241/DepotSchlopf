@@ -9,8 +9,8 @@ use super::{Art, Boerse, Cent, Datum, Folge, Phase, Stand, Verfahren, WEGE, begi
 use depot_kern::{Zeitpunkt, abdruck::sha256_hex};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, OpenOptions},
-    io::{Read, Write},
+    fs,
+    io::Read,
     path::Path,
 };
 
@@ -36,14 +36,44 @@ fn lies(pfad: &Path) -> Ergebnis<String> {
 
 // Eine vorhandene, auch nur teilweise geschriebene Zeile niemals ersetzen.
 fn binde(pfad: &Path, wert: &str, schreiben: bool) -> Ergebnis<()> {
+    binde_mit(pfad, wert, schreiben, &[])
+}
+
+fn binde_mit(
+    pfad: &Path,
+    wert: &str,
+    schreiben: bool,
+    quellen: &[(String, Datum, String)],
+) -> Ergebnis<()> {
     if schreiben && !pfad.try_exists().map_err(|_| FEHLER)? {
-        let mut datei = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(pfad)
-            .map_err(|_| FEHLER)?;
-        writeln!(datei, "{wert}")
-            .and_then(|()| datei.sync_all())
+        let ordner = pfad.parent().ok_or(FEHLER)?;
+        let daten = ordner
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .ok_or(FEHLER)?;
+        let name = ordner.file_name().and_then(|n| n.to_str()).ok_or(FEHLER)?;
+        let beleg = pfad.file_name().and_then(|n| n.to_str()).ok_or(FEHLER)?;
+        let tag = if beleg == "start.fix" {
+            wert.split_ascii_whitespace().nth(2)
+        } else {
+            beleg.split_once('.').map(|x| x.0)
+        }
+        .and_then(Datum::lies)
+        .ok_or(FEHLER)?;
+        let basis = format!("papier/bewaehrung/{name}/");
+        let originale: Vec<_> = quellen
+            .iter()
+            .map(|(n, d, t)| {
+                let pfad = if n.starts_with("lokale-ki/") {
+                    n.clone()
+                } else {
+                    format!("{basis}{n}")
+                };
+                (pfad, *d, format!("{t}\n"))
+            })
+            .collect();
+        depot_journal::lernstand::binde(daten, &format!("{basis}{beleg}"), tag, wert, &originale)
             .map_err(|_| FEHLER)?;
     }
     if lies(pfad)? != wert {
@@ -117,7 +147,12 @@ impl Lauf<'_> {
                 return Err(BRUCH);
             }
             Folge::neu(start).ok_or(BRUCH)?;
-            binde(&fix, &format!("{zeit} {plan}"), true)?;
+            binde_mit(
+                &fix,
+                &format!("{zeit} {plan}"),
+                true,
+                &[("start.in".into(), tag, plan)],
+            )?;
         }
         lies(&fix)
     }
@@ -299,7 +334,10 @@ impl Schreiber {
         let mut tage = None;
         for (name, art, _) in WEGE {
             let pfad = ordner.join(name);
-            if pfad.is_dir() && anstehend(&pfad, bis, jetzt) {
+            if pfad.is_dir()
+                && anstehend(&pfad, bis, jetzt)
+                && depot_journal::lernstand::pruefe(daten, name).is_ok()
+            {
                 let lauf = Lauf {
                     stand,
                     tage: tage.get_or_insert_with(|| schluss(eintraege, bis)),

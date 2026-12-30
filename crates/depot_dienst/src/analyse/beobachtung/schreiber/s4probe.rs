@@ -336,3 +336,53 @@ fn bestand_ohne_kapitalmassnahmenbeleg_bleibt_offen() -> Test {
     p.ende()
 }
 mod folgetag;
+
+#[test]
+fn soll_bleibt_bei_verlust_und_neustart_erhalten() -> Test {
+    let mut p = Probe::neu(BAR, BAR)?;
+    p.start()?;
+    let soll = p.basis.join(depot_journal::lernstand::DATEI);
+    let vorher = fs::read_to_string(&soll).map_err(io)?;
+    assert!(vorher.contains("S4 2026-01-12 "));
+    assert!(vorher.contains("lokale-ki/s4-2026-01-09.txt"));
+    assert!(!vorher.contains("kein-kauf"));
+    fs::remove_file(&p.quelle).map_err(io)?;
+    fs::remove_file(p.quelle.with_extension("start")).map_err(io)?;
+    fs::remove_file(p.datei("fix")).map_err(io)?;
+    p.tick(p.mo, 8, 50)?;
+    p.tick(p.di, 8, 0)?;
+    assert!(!p.datei("fix").exists());
+    assert!(!p.datei("netto").exists());
+    assert_eq!(fs::read_to_string(&soll).map_err(io)?, vorher);
+    let bericht = super::super::bericht(&p.basis, p.j.stand(), p.j.eintraege(), p.mo);
+    assert!(bericht.contains("S4") && bericht.contains("lokale-ki/s4-2026-01-09.start"));
+    depot_journal::lernstand::pruefe(&p.basis, "S2")?;
+    p.ende()
+}
+
+#[test]
+fn identischer_fremdplan_darf_quellen_nicht_ersetzen() -> Test {
+    let mut p = Probe::neu(BAR, SAP)?;
+    p.tick(p.fr, 8, 0)?;
+    p.j.schliesse_ab(p.fr, Cent(100_000), &p.j.bestaetigt().1)
+        .map_err(io)?;
+    p.tick(p.fr, 19, 0)?;
+    let soll = p.basis.join(depot_journal::lernstand::DATEI);
+    let vorher = fs::read(&soll).map_err(io)?;
+    p.tick(p.mo, 8, 20)?;
+    let plan = fs::read(p.datei("plan")).map_err(io)?;
+    assert!(p.datei("fix").exists());
+    // Nur den inhaltsgleichen Plan vorfinden, ohne dessen Bindung und ohne Fixierung.
+    fs::remove_file(p.datei("fix")).map_err(io)?;
+    fs::write(&soll, &vorher).map_err(io)?;
+    p.tick(p.mo, 8, 30)?;
+    assert!(!p.datei("fix").exists());
+    assert_eq!(fs::read(&soll).map_err(io)?, vorher);
+    assert_eq!(fs::read(p.datei("plan")).map_err(io)?, plan);
+    fs::remove_file(p.datei("plan")).map_err(io)?;
+    p.tick(p.mo, 8, 40)?;
+    assert!(p.datei("fix").exists());
+    let neu = fs::read_to_string(&soll).map_err(io)?;
+    assert_eq!(neu.matches("lokale-ki/s4-").count(), 2);
+    p.ende()
+}
