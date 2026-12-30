@@ -19,6 +19,7 @@ pub(super) fn regel(plan: &str) -> Ergebnis<&'static str> {
 }
 
 pub(super) struct Paar {
+    pub div: (Cent, Cent),
     regel: &'static str,
     alt: Option<Position>,
     neu: Option<Position>,
@@ -26,6 +27,7 @@ pub(super) struct Paar {
 impl Paar {
     pub fn neu(plan: &str, aktiv: bool) -> Ergebnis<Self> {
         Ok(Self {
+            div: (Cent::NULL, Cent::NULL),
             regel: if aktiv { regel(plan)? } else { REGEL },
             alt: None,
             neu: None,
@@ -183,7 +185,7 @@ fn kauf(t: &Tag<'_>, wahl: &str, bis: Zeitpunkt, kapital: Cent, ertrag: Cent) ->
 pub(super) fn paar(
     t: &Tag<'_>,
     jetzt: Option<Zeitpunkt>,
-    wahl: (&str, &str),
+    plan: &super::abend::Plan,
     bestand: &mut Paar,
 ) -> Ergebnis<String> {
     let tag = t.datum;
@@ -193,7 +195,7 @@ pub(super) fn paar(
             return Err("S4-Einzelbeleg statt gemeinsamem Abschluss");
         }
     }
-    let fix = t.bindung(jetzt)?;
+    let fix = t.bindung(jetzt, Some(plan))?;
     let fall = fix.split_ascii_whitespace().next_back().ok_or(BRUCH)?;
     let roh = datei("roh");
     let vorhanden = roh.try_exists().map_err(|_| BRUCH)?;
@@ -212,22 +214,32 @@ pub(super) fn paar(
         return Err(BRUCH);
     }
     let mut belege = bestand::Belege::default();
-    let a = bestand.arm(
-        t,
-        wahl.0,
-        bis,
-        t.kapital.0,
-        bestand.alt.as_ref(),
-        &mut belege,
-    )?;
-    let b = bestand.arm(
-        t,
-        wahl.1,
-        bis,
-        t.kapital.1,
-        bestand.neu.as_ref(),
-        &mut belege,
-    )?;
+    let arm = |wahl: Option<&str>,
+               kapital: Cent,
+               pos: Option<&Position>,
+               belege: &mut bestand::Belege| {
+        if let Some(w) = wahl {
+            return bestand.arm(t, w, bis, kapital, pos, belege);
+        }
+        // Ausfall ohne Handelsentscheidung. Nur unveränderte Stücke bewerten.
+        match pos {
+            Some(p) if bestand.regel == FORT => bestand::weiter(t, &p.id, bis, kapital, p, belege),
+            Some(_) => Err("S4-Bestand ohne Dividenden- und Splitnachweis"),
+            None => Ok(Arm {
+                beleg: format!("Ausfall|Bar|{}", kapital.0),
+                bewegung: Cent::NULL,
+                spread: Cent::NULL,
+                gebuehr: Cent::NULL,
+                position: None,
+            }),
+        }
+    };
+    let (links, rechts, fall) = match plan {
+        super::abend::Plan::Vergleich(alt, neu) => (Some(alt.as_str()), Some(neu.as_str()), fall),
+        super::abend::Plan::Ausfall(_) => (None, None, "-"),
+    };
+    let a = arm(links, t.kapital.0, bestand.alt.as_ref(), &mut belege)?;
+    let b = arm(rechts, t.kapital.1, bestand.neu.as_ref(), &mut belege)?;
     let (links, rechts) = (a.daten(), b.daten());
     let regel = bestand.regel;
     let hash = sha256_hex(
@@ -247,6 +259,17 @@ pub(super) fn paar(
             .map_err(|_| BRUCH)?;
     }
     binde(&roh, &zeile, !vorhanden && belege.originale.is_empty())?;
+    if matches!(plan, super::abend::Plan::Ausfall(_)) {
+        let div = |vor: &Option<Position>, nach: &Option<Position>| match (vor, nach) {
+            (Some(alt), Some(neu)) => neu.ertrag.checked_sub(alt.ertrag).ok_or(BRUCH),
+            (None, None) => Ok(Cent::NULL),
+            _ => Err(BRUCH),
+        };
+        bestand.div = (
+            div(&bestand.alt, &a.position)?,
+            div(&bestand.neu, &b.position)?,
+        );
+    }
     bestand.alt = a.position;
     bestand.neu = b.position;
     Ok(zeile)

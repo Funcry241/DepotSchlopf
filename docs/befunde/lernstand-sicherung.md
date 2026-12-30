@@ -33,12 +33,53 @@ nachgewiesenen Stand in einer getrennten Kopie prüfen. Keine Zeilen nachtragen
 und keine Sperr- oder Zwischendateien zur Freigabe löschen. Einen erkannten
 Abbruch zuerst klären. Der technische Kopiererfolg bleibt davon unabhängig.
 
-Eine begonnene Abendprobe ohne Ergebnis bleibt in der Sicherungsanzeige
+Eine begonnene Abendprobe ohne Endbeleg bleibt in der Sicherungsanzeige
 unvollständig. Sie darf am selben Tag nicht erneut starten. Der nächste
 Tag bleibt möglich, sofern kein bereits gebundener Beleg fehlt. Pläne ohne
 Sollbindung werden nicht nachgetragen. Beim Wechsel von einem Altbestand
 ohne nachweisbare Bindungen bleiben die alten Läufe offen. Für die weitere
 Bewährung ist dann ein neuer Lauf erforderlich.
+
+## Abgebrochene S4-Abendprobe
+
+Der gebundene Start sperrt einen zweiten Versuch. Nach dem Start darf es
+genau einen Endbeleg geben. Die reguläre Datei endet auf `.txt`. Bei einem
+kontrollierten Abbruch entsteht stattdessen `lokale-ki/s4-<Tag>.ausfall`
+mit Kennung `S4-ausfall|v1`, Probetag, SHA-256 der Startdatei und Grund.
+Die Prüfung läuft unter der Schreibsperre. Beide Dateien zusammen, ein
+ungebundener Ausfall oder der Verlust eines gebundenen Ergebnisses lassen
+die Folge offen. Die externe Sicherung prüft die Partner erneut.
+
+Der Tagesplan wird vor 9 Uhr fixiert. Eine Ausnahme gilt nach einem Absturz.
+Ist am nächsten Xetra-Tag beim ersten Takt ab 9 Uhr vor Börsenschluss nur
+der nachweislich gebundene Start vorhanden, darf der Schreiber einmal
+`unvollendet` festhalten. Ergebnis, Teilzeile, bereits gebundenes Ende oder
+angefangener Tagesplan schließen diese Ableitung aus. Ein liegen gebliebener
+vorläufiger Sollbestand wird nie überschrieben. Nach Ende dieses Fensters
+gibt es keine rückwirkende Ergänzung.
+
+Die bisherige Kette wird bis zum letzten gebundenen Abschluss nur gelesen
+und geprüft. Der Schreiber rekonstruiert daraus beide Bestände und das Tor.
+Er bewertet unveränderte Stückzahlen mit Kursen, Kosten und Dividenden.
+Ohne Belege bleibt die Folge offen. S4-v2 kann wie bisher keinen Bestand
+ohne Dividendenbeleg fortführen. Erst im Tagesabschluss stehen beide
+Nettowerte und die beiden Dividendenbeträge in Cent fest. Die Zeile ergänzt
+den Ausfallbeleg um `alt`, `neu`, `div_alt` und `div_neu`. Der Bericht nennt
+den ausgefallenen Vergleichstag und den Grund.
+
+Ein Ausfall zählt weder als Tagespaar noch als Fall. Im Schatten bleiben
+Testwert und Statistik stehen. Der Folgetag beginnt mit den bewerteten
+Nettowerten. Nach Übernahme kann der Verlust einen Rückfall vormerken.
+Die Sperrfrist zählt nur reguläre Tage. Am Ausfalltag gibt es keinen Wechsel.
+Der dritte Ausfall in Folge oder der sechste innerhalb von 60 Xetra-Tagen
+meldet eine Störung und lässt die Folge offen.
+
+Mit `cargo test --locked -p depot_dienst --lib -- abbruch ausfall` lassen
+sich unter anderem der Übergang vom 9. über den 12. zum 13. Januar 2026,
+der Neustart, der Verlust des Abbruchbelegs und die Rückfallfrist prüfen.
+Beim Bestandsfall mit neun Aktien ergeben zwei Euro Kursverlust und ein Euro
+Dividende je Aktie 98 905 Cent aus zuvor 99 805 Cent. Die Gegenprobe entfernt
+anschließend den Dividendenbeleg. Das Urteil darf dann nicht mehr lesbar sein.
 
 ## Dividenden und S4-v3
 

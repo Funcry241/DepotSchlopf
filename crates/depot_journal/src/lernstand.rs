@@ -1,5 +1,6 @@
 //! Erwartete Originale außerhalb beider optionaler Sicherungsgruppen.
 //! Nur beim Binden fortschreiben. Eine Sicherung darf ihr Soll nie selbst erfinden.
+pub mod ausfall;
 pub mod b64;
 mod schreiben;
 use depot_kern::{Datum, abdruck::sha256_hex};
@@ -21,7 +22,7 @@ fn zuordnung(pfad: &str) -> Option<(&str, &str, &str)> {
     }
     if let Some(rest) = pfad.strip_prefix("lokale-ki/s4-") {
         let (tag, ende) = rest.split_once('.')?;
-        if matches!(ende, "start" | "txt") && Datum::lies(tag)?.to_string() == tag {
+        if matches!(ende, "start" | "txt" | "ausfall") && Datum::lies(tag)?.to_string() == tag {
             return Some(("S4", tag, ende));
         }
         return None;
@@ -109,24 +110,39 @@ fn partner(pfad: &str) -> Option<String> {
         "alt" => "neu",
         "neu" => "alt",
         "start" => "txt",
-        "txt" => "start",
+        "txt" | "ausfall" => "start",
         _ => return None,
     };
     Some(format!("{}.{gegen}", pfad.rsplit_once('.')?.0))
 }
 
 fn vergleich(stand: &BTreeMap<String, Vec<u8>>) -> Result<String, String> {
+    let soll = stand.get(DATEI).map(|b| laden(b)).transpose()?;
+    if let Some(liste) = &soll {
+        for pfad in liste.keys() {
+            if matches!(zuordnung(pfad), Some(("S4", _, "ausfall"))) && !stand.contains_key(pfad) {
+                return Err(format!("fehlt {pfad}"));
+            }
+        }
+    }
     for pfad in stand.keys() {
+        if let Some(("S4", tag, "start")) = zuordnung(pfad)
+            && stand.contains_key(&format!("lokale-ki/s4-{tag}.ausfall"))
+        {
+            if stand.contains_key(&format!("lokale-ki/s4-{tag}.txt")) {
+                return Err(format!("Ergebnis und Ausfall {tag}"));
+            }
+            continue;
+        }
         if let Some(paar) = partner(pfad)
             && !stand.contains_key(&paar)
         {
             return Err(format!("fehlt {paar}"));
         }
     }
-    let Some(bytes) = stand.get(DATEI) else {
+    let Some(liste) = soll else {
         return Ok("unbekannt (kein Soll)".into());
     };
-    let liste = laden(bytes)?;
     for pfad in stand.keys() {
         if let Some(("S4", tag, "plan")) = zuordnung(pfad)
             && !liste.contains_key(pfad)
@@ -186,7 +202,12 @@ fn abendquellen(liste: &Liste, start: &[u8]) -> Result<(), String> {
     for (name, (tag, _)) in liste {
         if matches!(zuordnung(name), Some(("S4", _, "plan"))) {
             let vor = depot_kern::Boerse::Xetra.bezugstag(*tag).ok_or(FEHLER)?;
-            for ende in ["txt", "start"] {
+            let ende = if liste.contains_key(&format!("lokale-ki/s4-{vor}.ausfall")) {
+                "ausfall"
+            } else {
+                "txt"
+            };
+            for ende in [ende, "start"] {
                 let pfad = format!("lokale-ki/s4-{vor}.{ende}");
                 if !liste.contains_key(&pfad) {
                     return Err(format!("kein Soll für {pfad}"));

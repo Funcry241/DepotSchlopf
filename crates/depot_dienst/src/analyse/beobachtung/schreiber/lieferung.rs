@@ -59,16 +59,30 @@ fn bewerte<'a>(
 }
 
 impl Tag<'_> {
-    pub fn bindung(&self, jetzt: Option<Zeitpunkt>) -> Ergebnis<String> {
+    pub(super) fn bindung(
+        &self,
+        jetzt: Option<Zeitpunkt>,
+        wahl: Option<&super::abend::Plan>,
+    ) -> Ergebnis<String> {
         let tag = self.datum;
         let grenze = Zeitpunkt::frankfurt(tag, 9, 0, 0).ok_or(BRUCH)?;
         let fix = self.pfad.join(format!("{tag}.fix"));
         let praefix = format!("{}{} {} ", self.kopf, self.versionen.0, self.versionen.1);
-        if let Some(t) = jetzt.filter(|t| t.frankfurt_tag() == Some(tag) && *t < grenze)
+        let erlaubt = |t: Zeitpunkt, plan: &str| {
+            t.frankfurt_tag() == Some(tag)
+                && plan.starts_with(&praefix)
+                && (t < grenze
+                    || (matches!(wahl,Some(super::abend::Plan::Ausfall(beleg)) if beleg.ends_with("|grund=unvollendet"))
+                        && plan
+                            .strip_prefix(&praefix)
+                            .is_some_and(|s| s.starts_with("Ausfall-unvollendet "))
+                        && Boerse::Xetra.schluss(tag).is_some_and(|s| t < s)))
+        };
+        if let Some(t) = jetzt.filter(|t| t.frankfurt_tag() == Some(tag))
             && !fix.try_exists().map_err(|_| BRUCH)?
         {
             let plan = lies(&self.pfad.join(format!("{tag}.plan")))?;
-            if !plan.starts_with(&praefix) {
+            if !erlaubt(t, &plan) {
                 return Err(BRUCH);
             }
             binde_mit(
@@ -81,7 +95,7 @@ impl Tag<'_> {
         let text = lies(&fix)?;
         let (zeit, plan) = text.split_once(' ').ok_or(BRUCH)?;
         let t = Zeitpunkt::lies(zeit).ok_or(BRUCH)?;
-        if t.frankfurt_tag() != Some(tag) || t >= grenze || !plan.starts_with(&praefix) {
+        if !erlaubt(t, plan) {
             return Err(BRUCH);
         }
         Ok(text)
@@ -93,7 +107,7 @@ impl Tag<'_> {
         quellen: &mut BTreeSet<String>,
     ) -> Ergebnis<String> {
         let tag = self.datum;
-        let fix = self.bindung(jetzt)?;
+        let fix = self.bindung(jetzt, None)?;
         let felder: Vec<_> = fix.split_ascii_whitespace().skip(6).collect();
         let [alt, neu, ids] = felder.as_slice() else {
             return Err(BRUCH);

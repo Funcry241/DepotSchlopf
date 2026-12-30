@@ -22,6 +22,7 @@ pub struct Start {
 #[derive(Debug)]
 pub struct Folge {
     tor: Tor,
+    ausfaelle: std::collections::VecDeque<bool>,
     abdruck: String,
 }
 
@@ -61,7 +62,11 @@ impl Folge {
         );
         hash.abschnitt(&start.regeln);
         let abdruck = hash.abschliessen();
-        Some(Self { tor, abdruck })
+        Some(Self {
+            tor,
+            abdruck,
+            ausfaelle: std::collections::VecDeque::new(),
+        })
     }
 
     pub fn abdruck(&self) -> &str {
@@ -70,6 +75,7 @@ impl Folge {
 
     pub fn buche(&mut self, tag: Abschluss) -> Result<Option<Wechsel>, &'static str> {
         let wechsel = self.tor.buche(tag)?;
+        self.merke(false);
         let rang = tag
             .rang
             .map_or_else(|| "-".to_owned(), |(alt, neu)| format!("{alt}:{neu}"));
@@ -82,6 +88,80 @@ impl Folge {
             .as_bytes(),
         );
         Ok(wechsel)
+    }
+
+    fn merke(&mut self, ausfall: bool) {
+        if self.tor.verfahren == Verfahren::Lernteil {
+            self.ausfaelle.push_back(ausfall);
+            if self.ausfaelle.len() >= 60 {
+                self.ausfaelle.pop_front();
+            }
+        }
+    }
+
+    pub(crate) fn ausfall_erlaubt(&self) -> Result<(), &'static str> {
+        if self.ausfaelle.iter().rev().take_while(|x| **x).count() >= 2
+            || self.ausfaelle.iter().filter(|x| **x).count() >= 5
+        {
+            return Err(
+                "S4-Störung · mehr als zwei Ausfälle in Folge oder fünf in 60 Handelstagen",
+            );
+        }
+        Ok(())
+    }
+
+    /// Die Ausfallrendite zählt nur für den Rückfallschutz. Der erste
+    /// Gegenbeleg bleibt bis zum nächsten zulässigen regulären Tag vorgemerkt.
+    pub(crate) fn ausfall(&mut self, a: Abschluss, quelle: &str) -> Result<(), &'static str> {
+        self.ausfall_erlaubt()?;
+        let t = &mut self.tor;
+        if t.verfahren != Verfahren::Lernteil
+            || a.faelle != 0
+            || a.rang.is_some()
+            || !depot_kern::Boerse::Xetra.handelstag(a.tag)
+            || depot_kern::Boerse::Xetra.bezugstag(a.tag) != Some(t.stand.0)
+            || a.alt.0 <= 0
+            || a.neu.0 <= 0
+            || t.phase == Phase::Zurueck
+        {
+            return Err("Ungültiger S4-Ausfall");
+        }
+        if t.phase == Phase::Uebernommen && t.rueckfall.is_none() {
+            let alt = i128::from(a.alt.0)
+                .checked_mul(i128::from(t.stand.2.0))
+                .ok_or("Rückfallgrenze")?;
+            let neu = i128::from(a.neu.0)
+                .checked_mul(i128::from(t.stand.1.0))
+                .ok_or("Rückfallgrenze")?;
+            let mut prozess = t.prozess.clone();
+            prozess
+                .fortsetzen(alt, neu)
+                .ok_or("S4-Rückfall nicht prüfbar")?;
+            if prozess.e >= STOPP {
+                t.rueckfall = Some(Wechsel {
+                    tag: a.tag,
+                    verfahren: t.verfahren,
+                    lauf: t.lauf,
+                    varianten: t.varianten,
+                    vorher: t.versionen.1,
+                    nachher: t.versionen.0,
+                    e_nano: prozess.e,
+                    faelle: t.faelle,
+                    phase: Phase::Zurueck,
+                });
+            }
+            t.prozess = prozess;
+        }
+        t.stand = (a.tag, a.alt, a.neu);
+        self.merke(true);
+        self.abdruck = sha256_hex(
+            format!(
+                "{}|S4-Ausfall-v1|{}|{}|{}|{quelle}",
+                self.abdruck, a.tag, a.alt.0, a.neu.0
+            )
+            .as_bytes(),
+        );
+        Ok(())
     }
 
     /// Kein erneutes Veröffentlichen alter Wechsel beim Wiederanlauf.
@@ -237,4 +317,125 @@ mod tests {
         assert_eq!(folge.abdruck(), neu.abdruck());
         Ok(())
     }
+}
+
+#[test]
+fn ausfall_ohne_positive_evidenz_mit_rueckfallschutz() -> Result<(), String> {
+    let tag = Datum::neu(2026, 1, 5).ok_or("Tag")?;
+    let mut folge = Folge::neu(Start {
+        lauf: 1,
+        varianten: 2,
+        verfahren: Verfahren::Lernteil,
+        versionen: (1, 2),
+        tag,
+        kapital: Cent(100),
+        regeln: [1; 32],
+    })
+    .ok_or("Start")?;
+    let ausfall = Abschluss {
+        tag: tag.plus_tage(1).ok_or("Tag")?,
+        alt: Cent(100),
+        neu: Cent(10000),
+        faelle: 0,
+        rang: None,
+    };
+    folge.tor.faelle = 60;
+    let vorher = folge.abdruck().to_owned();
+    assert!(
+        folge
+            .ausfall(
+                Abschluss {
+                    faelle: 1,
+                    ..ausfall
+                },
+                "x"
+            )
+            .is_err()
+    );
+    assert_eq!(folge.abdruck(), vorher);
+    folge.ausfall(ausfall, "x")?;
+    assert_ne!(folge.abdruck(), vorher);
+    assert_eq!(
+        (
+            folge.tor.tage,
+            folge.tor.faelle,
+            folge.tor.prozess.e,
+            folge.tor.prozess.summe,
+            folge.tor.prozess.quadrate
+        ),
+        (0, 60, SKALA, 0, 0)
+    );
+    assert_eq!(folge.tor.phase, Phase::Schatten);
+    assert!(folge.ausfall(ausfall, "x").is_err());
+    // Ein unveränderter Folgetag darf keinen aufgestauten Gewinn verbuchen.
+    let normal = Abschluss {
+        tag: tag.plus_tage(2).ok_or("Tag")?,
+        faelle: 1,
+        ..ausfall
+    };
+    assert_eq!(folge.buche(normal)?, None);
+    assert_eq!(folge.tor.prozess.e, SKALA);
+    folge.tor.phase = Phase::Uebernommen;
+    folge.tor.tage = 9;
+    let verlust = Abschluss {
+        tag: tag.plus_tage(3).ok_or("Tag")?,
+        neu: Cent(100),
+        ..ausfall
+    };
+    folge.ausfall(verlust, "y")?;
+    assert_eq!(folge.tor.tage, 9);
+    assert!(folge.tor.rueckfall.is_some());
+    let frist = Abschluss {
+        tag: tag.plus_tage(4).ok_or("Tag")?,
+        ..verlust
+    };
+    assert_eq!(folge.buche(frist)?.ok_or("Rückfall")?.phase, Phase::Zurueck);
+    Ok(())
+}
+
+#[test]
+fn ausfallgrenzen_zaehlen_handelstage() -> Result<(), String> {
+    for fehler in [3, 60, 61] {
+        let mut tag = Datum::neu(2026, 1, 5).ok_or("Tag")?;
+        let mut folge = Folge::neu(Start {
+            lauf: 1,
+            varianten: 2,
+            verfahren: Verfahren::Lernteil,
+            versionen: (1, 2),
+            tag,
+            kapital: Cent(100),
+            regeln: [1; 32],
+        })
+        .ok_or("Start")?;
+        for nr in 1..=fehler {
+            loop {
+                tag = tag.plus_tage(1).ok_or("Tag")?;
+                if depot_kern::Boerse::Xetra.handelstag(tag) {
+                    break;
+                }
+            }
+            let a = Abschluss {
+                tag,
+                alt: Cent(100),
+                neu: Cent(100),
+                faelle: 0,
+                rang: None,
+            };
+            if nr == fehler {
+                let vorher = folge.abdruck().to_owned();
+                let ergebnis = folge.ausfall(a, "Ende");
+                if fehler == 61 {
+                    ergebnis?;
+                } else {
+                    assert!(ergebnis.is_err_and(|e| e.contains("Störung")));
+                    assert_eq!(folge.abdruck(), vorher);
+                }
+            } else if fehler == 3 || matches!(nr, 1 | 3 | 5 | 7 | 9) {
+                folge.ausfall(a, "Test")?;
+            } else {
+                folge.buche(a)?;
+            }
+        }
+    }
+    Ok(())
 }

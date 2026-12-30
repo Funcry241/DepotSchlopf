@@ -9,9 +9,12 @@ crates/depot_dienst/src/analyse/beobachtung/schreiber/s4.rs
 crates/depot_dienst/src/analyse/beobachtung/schreiber/s4/bestand.rs
 crates/depot_dienst/src/analyse/beobachtung/schreiber/s4probe.rs
 crates/depot_dienst/src/analyse/beobachtung/schreiber/s4probe/folgetag.rs
+crates/depot_dienst/src/analyse/beobachtung/schreiber/s4probe/folgetag/abbruch.rs
+crates/depot_dienst/src/bewaehrungstor/folge.rs
 crates/depot_dienst/src/lokale_ki/lernprobe.rs
 crates/depot_dienst/src/sicherung.rs
 crates/depot_journal/src/lernstand.rs
+crates/depot_journal/src/lernstand/ausfall.rs
 crates/depot_journal/src/lernstand/b64.rs
 crates/depot_journal/src/lernstand/schreiben.rs
 crates/depot_journal/src/lib.rs

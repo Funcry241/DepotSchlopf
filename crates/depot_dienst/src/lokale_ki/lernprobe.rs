@@ -50,8 +50,19 @@ pub(super) fn status(daten: &Path, tag: Datum) -> &'static str {
         return "S4 ausgeschaltet";
     }
     let dir = speicher::ordner(daten);
-    if dir.join(format!("s4-{tag}.txt")).is_file() {
-        return "S4 heute vollständig gespeichert";
+    let ende = dir.join(format!("s4-{tag}.txt"));
+    if ende.with_extension("ausfall").is_file() {
+        return if ende.is_file() {
+            "S4 widersprüchlich, Ergebnis und Ausfall"
+        } else {
+            "S4 heute abgebrochen, kein Vergleich"
+        };
+    }
+    if ende.is_file() {
+        return match speicher::datei(&ende, 1024).ok().flatten() {
+            Some(s) if s.starts_with("S4-v1|") => "S4 heute vollständig gespeichert",
+            _ => "S4 heute unlesbar oder unvollständig",
+        };
     }
     if dir.join(format!("s4-{tag}.start")).is_file() {
         return "S4 heute begonnen, noch kein vollständiges Ergebnis";
@@ -101,7 +112,12 @@ pub(super) fn abends(a: &Auftrag, seit: Instant, bis: std::time::Duration) -> Op
     let ab = aktiv(&a.daten)?;
     let dir = speicher::ordner(&a.daten);
     let sperre = dir.join(format!("s4-{tag}.start"));
-    if tag != a.zeit.frankfurt_tag()? || sperre.try_exists().ok()? || seit.elapsed() >= bis {
+    if tag != a.zeit.frankfurt_tag()?
+        || sperre.try_exists().ok()?
+        || sperre.with_extension("txt").try_exists().ok()?
+        || sperre.with_extension("ausfall").try_exists().ok()?
+        || seit.elapsed() >= bis
+    {
         return None;
     }
     depot_journal::lernstand::pruefe(&a.daten, "S4").ok()?;
@@ -130,6 +146,7 @@ pub(super) fn abends(a: &Auftrag, seit: Instant, bis: std::time::Duration) -> Op
     let frage = Tagesfrage::einfrieren(e.zeit, e.system.as_deref()?, SCHUTZ, lage, id)?;
     let fest = frage.abdruck();
     let mut gestartet = false;
+    let mut grund = "abbruch";
     let vergleich = frage.abends(&fest, crate::jetzt, |digest, kern, daten| {
         if kern.len().checked_add(daten.len())? > 30_000 {
             return None;
@@ -151,25 +168,30 @@ pub(super) fn abends(a: &Auftrag, seit: Instant, bis: std::time::Duration) -> Op
             .rechnen("lernfrage", &eingabe, bis.saturating_sub(seit.elapsed()))
             .ok()?;
         a.ladezeit(&j);
+        grund = "auswahl_leer";
         let aus = auswahl(j.feld("antwort")?.text()?, daten)?;
-        Some((j.feld("digest")?.text()?.to_owned(), aus))
-    })?;
-    if seit.elapsed() >= bis || a.abbruch.load(Ordering::Acquire) || aktiv(&a.daten) != Some(ab) {
+        let digest = j.feld("digest")?.text()?;
+        grund = if digest == id { "abbruch" } else { "modell" };
+        Some((digest.to_owned(), aus))
+    });
+    if !gestartet {
         return None;
     }
-    let [(_, amt), (_, termine), (_, warnung)] = vergleich;
-    let zeile = format!(
-        "S4-v1|{tag}|{}|{}|{}|{id}|{fest}|{amt}|{termine}|{warnung}\n",
-        e.zeit, e.wer, e.buchung?
-    );
-    depot_journal::lernstand::binde(
-        &a.daten,
-        &format!("lokale-ki/s4-{tag}.txt"),
-        tag,
-        zeile.trim_end(),
-        &[],
-    )
-    .ok()
+    let kopf = format!("{tag}|{}|{}|{}|{id}|{fest}", e.zeit, e.wer, e.buchung?);
+    if seit.elapsed() >= bis {
+        grund = "zeit";
+    } else if a.abbruch.load(Ordering::Acquire) || aktiv(&a.daten) != Some(ab) {
+        grund = "abbruch";
+    } else if let Some([(_, amt), (_, termine), (_, warnung)]) = vergleich {
+        let zeile = format!("S4-v1|{kopf}|{amt}|{termine}|{warnung}");
+        return ergebnis(&a.daten, tag, &zeile);
+    }
+    depot_journal::lernstand::ausfall::vormerken(&a.daten, tag, grund).ok()?;
+    None
+}
+
+fn ergebnis(daten: &Path, tag: Datum, zeile: &str) -> Option<()> {
+    depot_journal::lernstand::binde(daten, &format!("lokale-ki/s4-{tag}.txt"), tag, zeile, &[]).ok()
 }
 
 #[cfg(test)]
@@ -241,9 +263,13 @@ mod tests {
         let tag = zeit.frankfurt_tag().ok_or("Tag")?;
         assert!(status(&dir, tag).contains("noch keine"));
         let p = speicher::ordner(&dir).join(format!("s4-{tag}.start"));
-        assert!(vormerken(&p, "eins").is_some());
+        assert!(vormerken(&p, &"a".repeat(64)).is_some());
         assert!(vormerken(&p, "zwei").is_none());
         assert!(status(&dir, tag).contains("begonnen"));
+        depot_journal::lernstand::ausfall::vormerken(&dir, tag, "zeit")?;
+        assert!(status(&dir, tag).contains("abgebrochen"));
+        assert!(ergebnis(&dir, tag, "Ergebnis").is_none());
+        depot_journal::lernstand::pruefe(&dir, "S4")?;
         schalten(&dir, None)?;
         assert_eq!(aktiv(&dir), None);
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())

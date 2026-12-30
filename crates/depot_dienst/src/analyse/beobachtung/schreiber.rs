@@ -197,9 +197,18 @@ impl Lauf<'_> {
         let mut vorher = tag;
         let mut beendet = false;
         let mut kette = sha256_hex(text.as_bytes());
+        let letzter = if option.is_some() && self.jetzt.is_some() {
+            depot_journal::lernstand::ausfall::letzter_abschluss(
+                self.pfad.ancestors().nth(3).ok_or(BRUCH)?,
+            )
+            .map_err(|_| BRUCH)?
+        } else {
+            None
+        };
         while datum <= self.bis {
             if Boerse::Xetra.handelstag(datum) {
-                let heute = self.jetzt.is_some_and(|t| t.frankfurt_tag() == Some(datum));
+                let jetzt = self.jetzt.filter(|_| Some(datum) > letzter);
+                let heute = jetzt.is_some_and(|t| t.frankfurt_tag() == Some(datum));
                 let (zeile, basis, ki) = if datum == tag {
                     (plan.to_owned(), text.clone(), Cent::NULL)
                 } else {
@@ -213,17 +222,19 @@ impl Lauf<'_> {
                         kapital: werte,
                     };
                     let wahl = option
-                        .map(|art| abend::plan(&lieferung, art, zeit, self.jetzt))
+                        .map(|art| {
+                            abend::plan(&lieferung, art, zeit, jetzt, folge.ausfall_erlaubt())
+                        })
                         .transpose()?;
-                    if heute && self.jetzt < Boerse::Xetra.schluss(datum) {
-                        lieferung.bindung(self.jetzt)?;
+                    if heute && jetzt < Boerse::Xetra.schluss(datum) {
+                        lieferung.bindung(jetzt, wahl.as_ref())?;
                         break;
                     }
-                    let roh = if let Some((alt, neu)) = wahl {
-                        s4::paar(&lieferung, self.jetzt, (&alt, &neu), &mut bestand)?
+                    let roh = if let Some(plan) = &wahl {
+                        s4::paar(&lieferung, jetzt, plan, &mut bestand)?
                     } else {
-                        let soll = lieferung.liefere(self.jetzt, &mut quellen)?;
-                        eingang(self.pfad, datum, self.jetzt, &soll)?
+                        let soll = lieferung.liefere(jetzt, &mut quellen)?;
+                        eingang(self.pfad, datum, jetzt, &soll)?
                     };
                     if heute {
                         break;
@@ -238,23 +249,15 @@ impl Lauf<'_> {
                         .ok_or("Kosten, Fälle oder Rang offen")?;
                     bestand.deckung(paar.alt, paar.neu)?;
                     werte = (paar.alt, paar.neu);
-                    let rang = paar
-                        .rang
-                        .map_or_else(|| "-".into(), |(a, b)| format!("{a}:{b}"));
-                    let zeile =
-                        format!("Netto {} {} {} {rang}", paar.alt.0, paar.neu.0, paar.faelle);
-                    let wechsel = folge.buche(paar)?;
-                    if wechsel.is_some_and(|w| w.phase == Phase::Zurueck) {
-                        // Der Rückfall schließt diesen Lauf ab. Keine neuen Paare anhängen.
-                        beendet = true;
-                    }
+                    let (zeile, rueckfall) = netto(&mut folge, paar, wahl.as_ref(), bestand.div)?;
+                    beendet = rueckfall;
                     (zeile, roh, ki)
                 };
                 let beleg = self.tage.get(&datum).ok_or("Papierabschluss fehlt")?;
                 let satz = format!("{zeile} {}", folge.abdruck());
                 kette = sha256_hex(format!("{kette}|{beleg}|{basis}|{}|{satz}", ki.0).as_bytes());
                 let pfad = self.pfad.join(format!("{datum}.netto"));
-                let darf = self.jetzt.is_some_and(|t| {
+                let darf = jetzt.is_some_and(|t| {
                     t.frankfurt_tag()
                         .is_some_and(|d| d == datum || Boerse::Xetra.bezugstag(d) == Some(datum))
                 });
@@ -273,6 +276,31 @@ impl Lauf<'_> {
         }
         Ok(aus)
     }
+}
+
+fn netto(
+    folge: &mut Folge,
+    paar: super::Abschluss,
+    wahl: Option<&abend::Plan>,
+    div: (Cent, Cent),
+) -> Ergebnis<(String, bool)> {
+    let (zeile, wechsel) = if let Some(abend::Plan::Ausfall(quelle)) = wahl {
+        let satz = format!(
+            "{quelle}|alt={}|neu={}|div_alt={}|div_neu={}",
+            paar.alt.0, paar.neu.0, div.0.0, div.1.0
+        );
+        folge.ausfall(paar, &satz)?;
+        (satz, None)
+    } else {
+        let rang = paar
+            .rang
+            .map_or_else(|| "-".into(), |(a, b)| format!("{a}:{b}"));
+        (
+            format!("Netto {} {} {} {rang}", paar.alt.0, paar.neu.0, paar.faelle),
+            folge.buche(paar)?,
+        )
+    };
+    Ok((zeile, wechsel.is_some_and(|w| w.phase == Phase::Zurueck)))
 }
 
 pub(super) fn lesen(
@@ -304,7 +332,7 @@ pub(super) fn lesen(
         name,
         art,
     };
-    super::auswerten(&lauf.folge()?, bis, name, art)
+    super::werte_folge(&lauf.folge()?, bis, name, art, true)
 }
 
 #[derive(Default)]
@@ -378,6 +406,9 @@ fn anstehend(pfad: &Path, tag: Datum, jetzt: Zeitpunkt) -> bool {
     }
     if !Boerse::Xetra.handelstag(tag) || hat(tag, "roh") || hat(tag, "netto") {
         return false;
+    }
+    if !hat(tag, "fix") && abend::nachholen(pfad, tag, jetzt) {
+        return true;
     }
     if Zeitpunkt::frankfurt(tag, 9, 0, 0).is_some_and(|t| jetzt < t) {
         return !hat(tag, "fix") && (hat(tag, "plan") || abend::vorhanden(pfad, tag));

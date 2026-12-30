@@ -71,6 +71,34 @@ fn auswerten(
     name: &str,
     verfahren: Verfahren,
 ) -> Result<String, &'static str> {
+    werte_folge(eintraege, bis, name, verfahren, false)
+}
+
+// Nur intern aus geprüften Dateien erzeugte Zeilen erreichen diesen Zweig.
+fn ausfallwert(tag: Datum, satz: &str) -> Option<(Abschluss, &str)> {
+    let teile: Vec<_> = satz.split('|').collect();
+    let ["S4-ausfall", "v1", _, _, grund, alt, neu, _, _] = teile.as_slice() else {
+        return None;
+    };
+    Some((
+        Abschluss {
+            tag,
+            alt: Cent(alt.strip_prefix("alt=")?.parse().ok()?),
+            neu: Cent(neu.strip_prefix("neu=")?.parse().ok()?),
+            faelle: 0,
+            rang: None,
+        },
+        grund.strip_prefix("grund=")?,
+    ))
+}
+
+fn werte_folge(
+    eintraege: &[(Art, String)],
+    bis: Datum,
+    name: &str,
+    verfahren: Verfahren,
+    aus_dateien: bool,
+) -> Result<String, &'static str> {
     let quelle = format!("Bewaehrung-{name}");
     let mut start = None;
     let mut serie = None;
@@ -99,11 +127,8 @@ fn auswerten(
         if *art != Art::Abschluss {
             continue;
         }
-        let tag = wert
-            .split(';')
-            .next()
-            .and_then(Datum::lies)
-            .ok_or("Abschlusstag fehlt")?;
+        let tag = wert.split(';').next().and_then(Datum::lies);
+        let tag = tag.ok_or("Abschlusstag fehlt")?;
         if tag > bis {
             break;
         }
@@ -128,9 +153,23 @@ fn auswerten(
             start = Some(plan);
             continue;
         }
-        let beleg = paar(tag, &felder).ok_or("Nettopaar ungültig")?;
         let folge = serie.as_mut().ok_or("Start fehlt")?;
-        if let Some(w) = folge.buche(beleg)? {
+        let entscheidung = if aus_dateien
+            && name == "S4"
+            && let Some((a, grund)) = ausfallwert(tag, daten)
+        {
+            folge.ausfall(a, daten)?;
+            let _ = write!(wechsel, " · Vergleichstag ausgefallen {tag} · {grund}");
+            None
+        } else {
+            let beleg = paar(tag, &felder).ok_or("Nettopaar ungültig")?;
+            zahl = zahl
+                .checked_add(u64::from(beleg.faelle))
+                .ok_or("Fallzahl zu groß")?;
+            tage = tage.saturating_add(1);
+            folge.buche(beleg)?
+        };
+        if let Some(w) = entscheidung {
             beendet = w.phase == Phase::Zurueck;
             let art = if beendet {
                 "Rückfall"
@@ -142,10 +181,6 @@ fn auswerten(
         if folge.abdruck() != abdruck {
             return Err("Tagesabdruck abweichend");
         }
-        zahl = zahl
-            .checked_add(u64::from(beleg.faelle))
-            .ok_or("Fallzahl zu groß")?;
-        tage = tage.saturating_add(1);
     }
     if vorgemerkt.is_some() {
         return Err("Tagesabschluss ausstehend");
@@ -153,8 +188,10 @@ fn auswerten(
     let plan = start.ok_or("kein belegter Start")?;
     let folge = serie.ok_or("Start fehlt")?;
     let marke = u64::from(plan.varianten).saturating_mul(20);
+    let paare = if tage == 1 { "Tagespaar" } else { "Tagespaare" };
+    let faelle = if zahl == 1 { "Fall" } else { "Fälle" };
     Ok(format!(
-        "Lauf {} · {} → {} · {} Tagespaare · {zahl} Fälle · e-Schwelle {marke}{wechsel} · {}",
+        "Lauf {} · {} → {} · {} {paare} · {zahl} {faelle} · e-Schwelle {marke}{wechsel} · {}",
         plan.lauf,
         plan.versionen.0,
         plan.versionen.1,

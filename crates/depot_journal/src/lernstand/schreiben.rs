@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-fn lesen(p: &Path, max: usize) -> Result<Vec<u8>, String> {
+pub(super) fn lesen(p: &Path, max: usize) -> Result<Vec<u8>, String> {
     kein_link_im_pfad(p).map_err(|_| FEHLER)?;
     let m = fs::symlink_metadata(p).map_err(|_| FEHLER)?;
     if !m.is_file() || m.len() > max as u64 {
@@ -25,7 +25,7 @@ fn lesen(p: &Path, max: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn bestand(daten: &Path) -> Result<Liste, String> {
+pub(super) fn bestand(daten: &Path) -> Result<Liste, String> {
     let p = daten.join(DATEI);
     kein_link_im_pfad(&p).map_err(|_| FEHLER)?;
     if !p.try_exists().map_err(|_| FEHLER)? {
@@ -44,6 +44,9 @@ fn kontrolliere(daten: &Path, weg: &str, liste: &Liste) -> Result<(), String> {
         if zuordnung(pfad).is_some_and(|x| x.0 == weg) {
             let bytes = lesen(&daten.join(pfad), super::b64::grenze(pfad))
                 .map_err(|_| format!("fehlt oder unlesbar {pfad}"))?;
+            if let Some(("S4", _, ende @ ("txt" | "ausfall"))) = zuordnung(pfad) {
+                super::ausfall::eindeutig(daten, liste, ende, liste.get(pfad).ok_or(FEHLER)?.0)?;
+            }
             if pfad == "papier/bewaehrung/S4/start.fix" {
                 super::abendquellen(liste, &bytes)?;
             }
@@ -132,7 +135,21 @@ pub fn binde(
             return Err("S4-Abendplan ohne vorherige Bindung".into());
         }
     }
+    if matches!(ende, "ausfall" | "txt") {
+        super::ausfall::eindeutig(daten, &liste, ende, tag)?;
+        if ende == "ausfall" {
+            let hash = &liste
+                .get(&format!("lokale-ki/s4-{tag}.start"))
+                .ok_or(FEHLER)?
+                .1;
+            super::ausfall::grund(wert, tag, hash).ok_or(FEHLER)?;
+        }
+    }
     for (name, datum, inhalt) in quellen {
+        // Ein Abbruch darf niemals beim Einlesen eines fremden Plans nachgebunden werden.
+        if matches!(zuordnung(name), Some(("S4", _, "ausfall"))) && !liste.contains_key(name) {
+            return Err(FEHLER.into());
+        }
         if zuordnung(name).is_none_or(|x| x.0 != weg)
             || lesen(&daten.join(name), super::b64::grenze(name))? != inhalt.as_bytes()
         {
