@@ -1,0 +1,7 @@
+klasse: KodexAenderung
+zweck: Laufzeiten von Vollprüfung und jeder Teilprüfung getrennt planen und die eigenen Windows-Teilzeiten wiederverwenden
+pfade:
+.github/workflows/kodex.yml
+crates/depot_kodex/src/testlauf.rs
+kodex/festschreibung.txt
+kodex/freigaben/laufzeiten.txt

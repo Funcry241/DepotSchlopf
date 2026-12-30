@@ -414,6 +414,16 @@ jobs:
           path: ${{ steps.bauordner.outputs.pfad }}
           key: kodex-bau-v1-gate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
           restore-keys: kodex-bau-v1-gate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+      - name: Eigene Testzeiten laden
+        # Teil 1 speichert seine Datei bereits im gemeinsamen Bauordner.
+        id: teilzeiten
+        if: ${{ matrix.teil != 1 && steps.bauordner.outputs.pfad != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ${{ steps.bauordner.outputs.pfad }}/kodex-testdauern-${{ matrix.teil }}-von-4.txt
+          key: kodex-zeiten-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.teil }}-von-4-${{ github.sha }}
+          restore-keys: kodex-zeiten-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.teil }}-von-4-
       - name: Gate und Assistenten-Export unter Windows
         shell: pwsh
         env:
@@ -436,6 +446,13 @@ jobs:
         with:
           path: ${{ steps.bauordner.outputs.pfad }}
           key: kodex-bau-v1-gate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+      - name: Eigene Testzeiten speichern
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.teilzeiten.outputs.cache-hit != 'true' && matrix.teil != 1 && steps.bauordner.outputs.pfad != '' }}
+        continue-on-error: true
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ${{ steps.bauordner.outputs.pfad }}/kodex-testdauern-${{ matrix.teil }}-von-4.txt
+          key: kodex-zeiten-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.teil }}-von-4-${{ github.sha }}
       - name: Teilbericht für die Nachzählung bereitstellen
         uses: actions/upload-artifact@v6
         with:

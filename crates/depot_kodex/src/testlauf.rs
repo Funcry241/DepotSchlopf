@@ -346,8 +346,14 @@ fn fuehre_aus(
     (exit == 0, start.elapsed().as_millis(), block)
 }
 
-/// Merkt sich die Laufzeiten im Bauordner. Fehlt die Datei, gilt die Ersatzordnung.
-const DAUERN: &str = "kodex-testdauern.txt";
+/// Die alte gemeinsame Datei kann beliebige Teilzeiten enthalten. Auch der
+/// Volllauf beginnt deshalb mit einem neuen Namen.
+fn dauerdatei(bauordner: &Path, teil: Option<Teil>) -> PathBuf {
+    match teil {
+        None => bauordner.join("kodex-testdauern-voll.txt"),
+        Some(t) => bauordner.join(format!("kodex-testdauern-{}-von-{}.txt", t.nummer, t.von)),
+    }
+}
 
 fn lies_dauern(text: &str) -> BTreeMap<String, u128> {
     text.lines()
@@ -365,13 +371,13 @@ fn schreibe_dauern(dauern: &BTreeMap<String, u128>) -> String {
 
 /// Längste zuerst, damit kein langes Programm allein am Ende läuft. Unbekannte
 /// Programme können lang sein und starten vorn, Integrationstests vor Unit-Tests.
-/// Die Compiler-Gegenprobe baut eine eigene Prüfkopie. Sie startet zuerst, auch
-/// wenn der Bauordner die kurze Zeit eines anderen Testteils ohne diesen Fall enthält.
+/// Nur ohne eigenen Messwert bekommt die lange Compiler-Gegenprobe Vorrang.
 /// Die Reihenfolge ändert nur den Zeitpunkt, jedes Programm läuft weiterhin.
 fn ordne(programme: &mut [Testprogramm], dauern: &BTreeMap<String, u128>) {
     programme.sort_by_key(|p| {
         (
-            p.name != "crates/depot_kodex/tests/befunde_compiler.rs",
+            dauern.contains_key(&p.name)
+                || p.name != "crates/depot_kodex/tests/befunde_compiler.rs",
             std::cmp::Reverse(dauern.get(&p.name).copied().unwrap_or(u128::MAX)),
             !p.name.contains("/tests/"),
             p.name.clone(),
@@ -421,7 +427,7 @@ pub(super) fn parallel(wurzel: &Path, teil: Option<Teil>) -> Result<bool, String
         std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| wurzel.join("target"), PathBuf::from);
     let ziel = bauordner.canonicalize().map_err(|e| e.to_string())?;
     let mut bau = testbau(&meldungen, wurzel, &ziel)?;
-    let dauerdatei = bauordner.join(DAUERN);
+    let dauerdatei = dauerdatei(&bauordner, teil);
     let alt = lies_dauern(&std::fs::read_to_string(&dauerdatei).unwrap_or_default());
     ordne(&mut bau.programme, &alt);
     let bibliotheken = bibliothekspfad(&bau, &bauordner)?;
@@ -616,18 +622,36 @@ mod tests {
     }
 
     #[test]
-    fn compilerprobe_startet_auch_nach_einem_teil_ohne_diesen_fall_zuerst() {
+    fn volllauf_und_jede_teilung_haben_eigene_zeiten() -> Result<(), String> {
+        let bau = Path::new("bau");
+        let mut pfade = BTreeSet::from([bau.join("kodex-testdauern.txt"), dauerdatei(bau, None)]);
+        assert_eq!(pfade.len(), 2);
+        for von in 1..=16 {
+            for nummer in 1..=von {
+                let t = Teil::lies(&format!("{nummer}/{von}"))?;
+                let pfad = dauerdatei(bau, Some(t));
+                assert_eq!(
+                    pfad,
+                    bau.join(format!("kodex-testdauern-{nummer}-von-{von}.txt"))
+                );
+                assert!(pfade.insert(pfad));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn compilerprobe_nur_ohne_eigene_messung_bevorzugen() {
         let sonde = "crates/depot_kodex/tests/befunde_compiler.rs";
         let lang = "a/tests/lang.rs";
-        let neu = "b/tests/neu.rs";
-        for zeiten in [
-            BTreeMap::new(),
-            BTreeMap::from([(sonde.to_owned(), 16), (lang.to_owned(), 900)]),
-        ] {
-            let mut programme = [programm(lang), programm(neu), programm(sonde)];
-            ordne(&mut programme, &zeiten);
-            assert_eq!(programme.first().map(|p| p.name.as_str()), Some(sonde));
-        }
+        let mut programme = [programm(lang), programm(sonde)];
+        ordne(&mut programme, &BTreeMap::new());
+        assert_eq!(programme.first().map(|p| p.name.as_str()), Some(sonde));
+        ordne(
+            &mut programme,
+            &BTreeMap::from([(sonde.to_owned(), 16), (lang.to_owned(), 900)]),
+        );
+        assert_eq!(programme.first().map(|p| p.name.as_str()), Some(lang));
     }
 
     #[test]
