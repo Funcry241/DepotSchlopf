@@ -210,6 +210,11 @@ fn lies_auswahl(
 
 pub fn kopiere(stand: &Datenstand, ziel: &Path) -> Result<(), String> {
     for (name, original) in stand {
+        if name.starts_with("papier/bewaehrung/") && name.ends_with('/') && original.is_empty() {
+            let ordner = baum::zielpfad(ziel, name.trim_end_matches('/'))?;
+            privat_anlegen(&ordner).map_err(|e| format!("Leeren Ordner kopieren: {e}"))?;
+            continue;
+        }
         let pfad = baum::zielpfad(ziel, name)?;
         OpenOptions::new()
             .write(true)
