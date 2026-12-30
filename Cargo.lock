@@ -278,9 +278,7 @@ version = "0.1.0"
 dependencies = [
  "depot_export",
  "depot_journal",
- "depot_kern",
  "depot_kodex",
- "depot_regelwerk",
  "sha2",
 ]
 

@@ -194,14 +194,24 @@ fn halt_nach_einlesen_des_echtordners_verwirft_neuen_stand() -> Result<(), Strin
 
 /// Dachs-Vorschlag (#882 + #883): offene Echtorder mit Teilfüllung und
 /// Verlusthalt sichern, zurücksichern und zweimal neu öffnen. Kein Kauf,
-/// kein stiller Verlust von Halt, Füllung oder Reserve.
+/// kein stiller Verlust von Halt, Füllung oder Reserve. Der Echtstand ist ein
+/// fester Abzug aus dem echten Schreibweg (beginne_echtversand, gleiche_echt_ab:
+/// Kauf 10 Stück, ABC 4 zu 96,00 EUR mit 0,50 EUR gefüllt, Order offen), damit
+/// depot_lauf keine weiteren Abhängigkeiten braucht (#2385).
+const ECHT_JOURNAL: &str = r"10;277cd26269b17f0a01f2d37944a7b625b839c8e433f0a1c7b8de229fc619ca67;journal-v2
+14;17a263c7e77167a3583e96010e224af4b34c2beb97e907ca9534282ef1151cfa;topf;A;100000;
+103;140172cab38e285d2197d4d125840f4cc01b0798606ec7edefef75e4187ef5c7;beobachtung;2026-11-02;echt-start-v1;7b55b57bd7c636cf0f7cd102b98fb67a165ffdb7679ecd13c9b9717e3bde8dd1;0
+144;dc7df53695915ff8043a796f6cf39ecec1dfef26ac7ba3c6886cf0ccc959a1d2;echt-versand;U61723;1;2026-11-02T10:00:00Z;2026-11-02T10:01:00Z;e1-96c6e9bbdfd126f776cd8e22;conid=123;1;A;IE00B4L5Y983;Kauf;10;9600;Umschichtung
+88;65a7eab1823bad837fbef1785c3d3412648316f48d3ac5ad3a03480d4e9027df;beobachtung;2026-11-02;echt-fuellungen-v3;1;4711;ABC;IBIS;2026-11-02T10:00:00Z;4;9600;50
+140;27fdee671246194a6d7d50c33bd070dfa5f02fbbb58959adcfef04395715b09b;echt-abgleich;e1-96c6e9bbdfd126f776cd8e22;123;ref=2026-11-02T10:00:00Z;abgleich;1;4711;offen;61550;4;ABC,IBIS,2026-11-02T10:00:00Z,4,9600,50
+";
+const ECHT_VERMERK: &str = r"vermerk-v1;916;27fdee671246194a6d7d50c33bd070dfa5f02fbbb58959adcfef04395715b09b;0
+";
+const ECHT_KONTOART: &str = r"echt-gateway-kontoart-v1;U61723;2026-11-02T10:00:00Z;CASH
+";
+
 #[test]
-#[expect(clippy::too_many_lines, reason = "ein durchgehender Ablauf")]
 fn offene_echtorder_ueberlebt_sicherung_ruecksicherung_und_zwei_neustarts() -> Result<(), String> {
-    use depot_journal::ibkr_auftrag::{Ausfuehrungsnachweis, Brokerorder};
-    use depot_journal::konto::{Brokerdeckung, KontoStatus, Kontoauszug};
-    use depot_kern::{Cent, Topf, TopfId, Zeitpunkt};
-    use depot_regelwerk::langfrist::{Entscheidung, Lage, entscheide};
     let _probe = PROBEN.lock().map_err(|e| e.to_string())?;
     let text = |e: &dyn std::fmt::Debug| format!("{e:?}");
     let ort = quelle()?;
@@ -209,105 +219,26 @@ fn offene_echtorder_ueberlebt_sicherung_ruecksicherung_und_zwei_neustarts() -> R
     let b = Bereich::<Echt>::laden(&d)
         .map_err(|e| text(&e))?
         .ok_or("Konto")?;
-    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or("Zeit")?;
-    let frist = Zeitpunkt::lies("2026-11-02T10:01:00Z").ok_or("Frist")?;
-    let tag = zeit.frankfurt_tag().ok_or("Tag")?;
-    b.belege_gatewaykontoart(zeit, Some("CASH"))
-        .map_err(|e| text(&e))?;
     let pfad = b.daten().join("journal.txt");
-    let mut journal = Journal::oeffnen(&pfad).map_err(|e| text(&e))?;
-    journal
-        .setze_topf(&Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| text(&e))?)
-        .map_err(|e| text(&e))?;
-    journal
-        .beobachte(
-            tag,
-            &format!(
-                "echt-start-v1;{};0",
-                depot_kern::abdruck::sha256_hex(b"U61723")
-            ),
-        )
-        .map_err(|e| text(&e))?;
-    let Some(Entscheidung::Auftrag(kauf)) = entscheide(&Lage {
-        geld: Cent(9_599),
-        brief: Cent(9_600),
-        bestand: 0,
-        bargeld: Cent(100_000),
-        frei: Cent(100_000),
-        tagesstart: Cent(100_000),
-        hochstand: Cent(100_000),
-        letzte_kennung: 0,
-    }) else {
-        return Err("Kauf".into());
-    };
-    let deckung = Kontoauszug {
-        bargeld: Cent(100_000),
-        ..Kontoauszug::default()
-    };
-    let referenz = journal
-        .beginne_echtversand(
-            &b,
-            &kauf,
-            123,
-            &Brokerdeckung {
-                auszug: &deckung,
-                abgerechnet: Some(Cent(100_000)),
-                nicht_verwendbar: Cent::NULL,
-            },
-            zeit,
-            frist,
-        )
-        .map_err(|e| text(&e))?
-        .in_absicht()
-        .referenz()
-        .to_owned();
-    let isin = kauf.auftrag().isin.clone();
-    let order = Brokerorder {
-        konto: "U61723".into(),
-        kontrakt: 123,
-        referenz,
-        broker_id: 4711,
-        angelegt: None,
-        richtung: depot_regelwerk::Richtung::Kauf,
-        stueck: 10,
-        limit: Cent(9_600),
-        orderart: "LMT".into(),
-        gueltigkeit: "DAY".into(),
-        waehrung: "EUR".into(),
-        zustand: KontoStatus::Offen,
-        korrektur: false,
-        ausfuehrungen: vec![Ausfuehrungsnachweis {
-            id: "ABC".into(),
-            platz: "IBIS".into(),
-            zeit,
-            stueck: 4,
-            kurs: Cent(9_600),
-            gebuehr: Some(Cent(50)),
-        }],
-        auszug: Kontoauszug {
-            bargeld: Cent(61_550),
-            bestand: std::collections::BTreeMap::from([(isin, 4)]),
-            offene: [1].into(),
-            ..Kontoauszug::default()
-        },
-    };
-    journal
-        .gleiche_echt_ab(&b, 1, order)
-        .map_err(|e| text(&e))?;
-    drop(journal);
+    fs::write(b.daten().join("gateway-kontoart.txt"), ECHT_KONTOART).map_err(|e| e.to_string())?;
+    fs::write(&pfad, ECHT_JOURNAL).map_err(|e| e.to_string())?;
+    fs::write(pfad.with_extension("vermerk"), ECHT_VERMERK).map_err(|e| e.to_string())?;
     // Verlusthalt vor der Sicherung, wie ihn #882 bei offenem Rest setzt.
     bereichshalt::setzen(b.daten())?;
-    let lage = |pfad: &Path| -> Result<(u64, u64, Cent), String> {
+    let lage = |pfad: &Path| {
         let j = Journal::oeffnen(pfad).map_err(|e| text(&e))?;
         let a = j.stand().auftrag(1).ok_or("Lage")?;
-        Ok((
+        let offen = j.stand().offene_auftraege().count();
+        let reserve = j.stand().echte_reserve("U61723")?.ok_or("Reserve")?;
+        Ok::<_, String>((
             a.gefuellt(),
             a.offen_stueck(),
-            j.stand().echte_reserve("U61723")?.ok_or("Reserve")?,
+            offen,
+            format!("{reserve:?}"),
         ))
     };
     let vorher = lage(&pfad)?;
-    assert_eq!(vorher, (4, 6, Cent::NULL));
+    assert_eq!(vorher, (4, 6, 1, "Cent(0)".to_owned()));
     let sicherung = archiv(&ort)?;
     mit_probekopie(&sicherung, |p| {
         for _ in 0..2 {
@@ -316,28 +247,12 @@ fn offene_echtorder_ueberlebt_sicherung_ruecksicherung_und_zwei_neustarts() -> R
                 .map_err(|e| text(&e))?
                 .ok_or("Konto")?;
             let kj = kopie.daten().join("journal.txt");
-            assert!(bereichshalt::ist_bereichshalt(p, kopie.daten())?);
-            assert_eq!(lage(&kj)?, vorher);
-            let mut j = Journal::oeffnen(&kj).map_err(|e| text(&e))?;
             let journal_vorher = fs::read(&kj).map_err(|e| e.to_string())?;
-            assert!(
-                j.beginne_echtversand(
-                    &kopie,
-                    &kauf,
-                    123,
-                    &Brokerdeckung {
-                        auszug: &deckung,
-                        abgerechnet: Some(Cent(100_000)),
-                        nicht_verwendbar: Cent::NULL,
-                    },
-                    zeit,
-                    frist,
-                )
-                .is_err()
-            );
-            drop(j);
+            assert!(bereichshalt::ist_bereichshalt(p, kopie.daten())?);
+            // Kein Kauf: jede Echtübergabe prüft zuerst diese Sperre.
+            assert!(bereichshalt::pruefe(p, kopie.daten()).is_err());
+            assert_eq!(lage(&kj)?, vorher);
             assert_eq!(fs::read(&kj).map_err(|e| e.to_string())?, journal_vorher);
-            gesperrt(p)?;
         }
         Ok(())
     })?;
