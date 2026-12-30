@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::updatedaten::{journal_sperren_fuer, lies_sicherung, sichern_nach, sicherung_sperren};
+use crate::updatedaten::{
+    baum, journal_sperren_fuer, lies_sicherung, sichern_nach, sicherung_sperren,
+};
 
 const KOPF: &str = "sicherung-stand-v1";
 const STANDDATEI: &str = "sicherung_stand.txt";
@@ -84,7 +86,7 @@ fn zielordner(wurzel: &Path, ziel: &Path) -> Result<(PathBuf, bool), String> {
         return Err("Zielordner muss ein absoluter Pfad sein".into());
     }
     let meta = match fs::symlink_metadata(ziel) {
-        Ok(m) if m.is_dir() => m,
+        Ok(m) if m.is_dir() && !baum::link(&m) => m,
         Ok(_) => return Err("Zielordner ist kein reguläres Verzeichnis".into()),
         Err(e) if e.kind() == ErrorKind::NotFound => return Err("Zielordner fehlt".into()),
         Err(e) => return Err(format!("Zielordner: {e}")),
@@ -161,13 +163,16 @@ fn sichere_mit_sperre(
         }
         let (ziel, gleich) = zielordner(wurzel, Path::new(text))?;
         let commit = crate::abbild::git_text(wurzel, &["rev-parse", "HEAD"])?;
-        let _journal = journal_sperren_fuer(daten, "Sicherung", warten)?;
-        let inhalt = lies_sicherung(daten)?;
+        let journal = journal_sperren_fuer(daten, "Sicherung", warten)?;
+        let mut inhalt = lies_sicherung(daten)?;
         if inhalt.is_empty() {
             return Err("Keine Laufzeitdaten für die Sicherung vorhanden".into());
         }
+        drop(journal);
+        let anzahl = inhalt.len();
+        inhalt.insert(baum::PRUEFSUMME.into(), baum::abdruck(&inhalt));
         let name = sichern_nach(&ziel.join("DepotSchlopf"), &inhalt, &commit, 30)?;
-        Ok((name, inhalt.len(), gleich))
+        Ok((name, anzahl, gleich))
     })();
     match ergebnis {
         Ok((name, dateien, gleich)) => {
@@ -227,8 +232,10 @@ fn mit_probekopie(
     if !stand.contains_key("journal.txt") || !stand.contains_key("journal.vermerk") {
         return Err("Sicherung unvollständig: Journal oder Bestätigungsvermerk fehlt.".into());
     }
+    baum::pruefen(quelle, &stand)?;
     let probe = crate::updatedaten::Probe::neu(&std::env::temp_dir())?;
     crate::updatedaten::kopiere(&stand, &probe.0)?;
+    baum::bereiche_pruefen(&probe.0, &stand)?;
     pruefe(&probe.0)?;
     println!(
         "[Sicherungsprobe] {} Dateien übernommen. Journal und Papierkonto erfolgreich geprüft.",
@@ -357,7 +364,7 @@ mod tests {
                 fs::read(ort.projekt().join("daten").join(datei)).map_err(|e| e.to_string())?
             );
         }
-        assert_eq!(fs::read_dir(kopie).map_err(|e| e.to_string())?.count(), 2);
+        assert_eq!(fs::read_dir(kopie).map_err(|e| e.to_string())?.count(), 3);
         Ok(())
     }
 
@@ -365,16 +372,36 @@ mod tests {
     fn prueft_aus_einer_isolierten_kopie_ohne_sicherungsquelle_zu_aendern() -> Result<(), String> {
         let ort = Ort::neu()?;
         let daten = ort.projekt().join("daten");
-        let inhalt: [(&str, &[u8]); 5] = [
+        let inhalt: [(&str, &[u8]); 14] = [
             ("journal.txt", b"Journal"),
             ("journal.vermerk", b"Vermerk"),
             ("papierkonto.txt", b"Papierkonto"),
             ("zeitplan.txt", b"Zeitplan"),
             ("dienst_erledigt.txt", b"erledigt-v4"),
+            ("neuroschlopf.txt", b"aus\n"),
+            ("neuro2026-beobachtung.json", b"{}"),
+            ("schlopfmodell.json", b"{}"),
+            ("echt/register.bin", &[0, 255, 42]),
+            ("gespraeche/2026-12-28.jsonl", b"{}\n"),
+            ("lokale-ki/muster/these-7/ergebnis.txt", b"Vorhersage"),
+            ("lokale-ki/paket-1.json", b"{}"),
+            ("roh/ki/vorlage/beleg.txt", b"Original"),
+            ("ibkr-papier/probe/beleg.txt", b"Nachweis"),
         ];
         for (datei, bytes) in inhalt {
+            fs::create_dir_all(daten.join(datei).parent().ok_or("Pfad")?)
+                .map_err(|e| e.to_string())?;
             fs::write(daten.join(datei), bytes).map_err(|e| e.to_string())?;
         }
+        depot_journal::Journal::einrichten(&daten.join("echt/journal.txt"))
+            .map_err(|e| format!("{e:?}"))?;
+        fs::write(daten.join("roh/privat"), b"Privat").map_err(|e| e.to_string())?;
+        let original = lies_sicherung(&daten)?;
+        assert!(
+            !crate::updatedaten::lesen(&daten)?
+                .keys()
+                .any(|k| k.contains('/'))
+        );
         sichern(&ort.projekt(), false)?;
         let quelle = fs::read_dir(ort.0.join("ziel/DepotSchlopf"))
             .map_err(|e| e.to_string())?
@@ -385,12 +412,16 @@ mod tests {
         let mut kopie = None;
         mit_probekopie(&quelle, |pfad| {
             assert_ne!(pfad, quelle);
+            assert_eq!(lies_sicherung(pfad)?, original);
+            assert!(!pfad.join("roh/privat").exists());
+            assert!(!pfad.join(baum::PRUEFSUMME).exists());
             for (datei, bytes) in inhalt {
                 assert_eq!(
                     fs::read(pfad.join(datei)).map_err(|e| e.to_string())?,
                     bytes
                 );
             }
+            fs::remove_file(pfad.join("echt/register.bin")).map_err(|e| e.to_string())?;
             fs::write(pfad.join("papierkonto.txt"), b"Probe").map_err(|e| e.to_string())?;
             kopie = Some(pfad.to_path_buf());
             Ok(())
@@ -406,8 +437,55 @@ mod tests {
                 bytes
             );
         }
+        assert_eq!(lies_sicherung(&quelle)?, original);
+        let muster = quelle.join("lokale-ki/muster/these-7/ergebnis.txt");
+        fs::write(&muster, b"Manipuliert").map_err(|e| e.to_string())?;
+        assert!(mit_probekopie(&quelle, |_| Ok(())).is_err());
+        fs::remove_file(muster).map_err(|e| e.to_string())?;
+        assert!(mit_probekopie(&quelle, |_| Ok(())).is_err());
+        fs::remove_file(quelle.join(baum::PRUEFSUMME)).map_err(|e| e.to_string())?;
+        assert!(mit_probekopie(&quelle, |_| Ok(())).is_err());
         fs::remove_file(quelle.join("journal.vermerk")).map_err(|e| e.to_string())?;
         assert!(mit_probekopie(&quelle, |_| Ok(())).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn sperrt_auch_das_echtjournal_und_begrenzt_grosse_dateien() -> Result<(), String> {
+        let ort = Ort::neu()?;
+        let echt = ort.projekt().join("daten/echt");
+        fs::create_dir(&echt).map_err(|e| e.to_string())?;
+        let journal = fs::File::create(echt.join("journal.txt")).map_err(|e| e.to_string())?;
+        journal.lock().map_err(|e| e.to_string())?;
+        assert!(sichern(&ort.projekt(), false).is_err());
+        journal.unlock().map_err(|e| e.to_string())?;
+        drop(journal);
+        fs::File::create(echt.join("gross"))
+            .and_then(|f| f.set_len(128 * 1024 * 1024 + 1))
+            .map_err(|e| e.to_string())?;
+        assert!(sichern(&ort.projekt(), false).is_err_and(|e| e.contains("Größengrenze")));
+        assert!(!ort.0.join("ziel/DepotSchlopf").exists());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keine_verknuepfungen_in_quelle_oder_ziel() -> Result<(), String> {
+        use std::os::unix::fs::symlink;
+        let ort = Ort::neu()?;
+        let daten = ort.projekt().join("daten");
+        let ziel = ort.0.join("ziel");
+        fs::create_dir(daten.join("lokale-ki")).map_err(|e| e.to_string())?;
+        symlink(&ziel, daten.join("lokale-ki/muster")).map_err(|e| e.to_string())?;
+        assert!(lies_sicherung(&daten).is_err());
+        let stand =
+            crate::updatedaten::Datenstand::from([("lokale-ki/muster/ausbruch".into(), vec![1])]);
+        assert!(crate::updatedaten::kopiere(&stand, &daten).is_err());
+        assert!(!ziel.join("ausbruch").exists());
+        fs::remove_file(daten.join("lokale-ki/muster")).map_err(|e| e.to_string())?;
+        fs::hard_link(daten.join("journal.txt"), daten.join("lokale-ki/link"))
+            .map_err(|e| e.to_string())?;
+        assert!(lies_sicherung(&daten).is_err());
         Ok(())
     }
 

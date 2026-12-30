@@ -239,7 +239,7 @@ pub fn formular(token: &str, ziel: &str, info: &str) -> String {
         <div data-teil=\"/teil/sicherung\">{info}</div>\
         <button type=\"submit\" name=\"aktion\" value=\"speichern\" data-speichern-hervorheben>Ziel speichern</button></form>\
         <details><summary>Hinweis zu Cloud-Ordnern</summary>\
-        <p>Ein Cloud-Ordner wie OneDrive lädt das Papierdepot und seine Belege hoch. Das Journal enthält keine Schlüssel.</p>\
+        <p>Ein Cloud-Ordner wie OneDrive überträgt auch Echtgeldbelege, Freigaberegister, KI-Gespräche und lokale Analysen. Wähle für vertrauliche Daten einen geschützten, nicht synchronisierten Datenträger.</p>\
         </details></section>",
         maskiere(ziel),
     )
@@ -249,6 +249,19 @@ pub fn formular(token: &str, ziel: &str, info: &str) -> String {
 mod tests {
     use super::*;
     use depot_kern::Datum;
+
+    #[test]
+    fn cloud_hinweis_nennt_den_sicherungsumfang() {
+        let html = formular("test", "", "");
+        for hinweis in [
+            "Echtgeldbelege",
+            "Freigaberegister",
+            "KI-Gespräche",
+            "lokale Analysen",
+        ] {
+            assert!(html.contains(hinweis));
+        }
+    }
 
     fn zeit(h: u8, m: u8) -> Result<Zeitpunkt, String> {
         Datum::neu(2026, 11, 13)
