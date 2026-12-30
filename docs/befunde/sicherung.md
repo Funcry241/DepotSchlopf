@@ -64,3 +64,25 @@ Für eine ruhende Kopie aller Dateien beende den Dienst vor der manuellen Sicher
    **Nach jeder Rücksicherung vor dem ersten Echtversand das Echt-Budget und den Jahresrahmen erneut bestätigen.**
    Die Probe setzt alte Belege nicht automatisch zurück. Bei Unklarheit keine Freigabe erteilen.
 4. Erst danach mit `DepotSchlopf.cmd` starten und die Journalprüfung beachten.
+
+## Echtgeld nach einer Rücksicherung
+
+Ein fehlerfrei kopierter Stand kann älter als eine Ausführung, eine Gebührenkorrektur, ein Halt
+oder ein Storno sein. Offene Orders können während der Sperre weiterlaufen. Prüfe sie sofort
+unabhängig im Gateway. Die Sperre führt selbst keinen Storno aus.
+
+* Die externe Sicherung übernimmt gemeinsame Haltbelege mit Zählern und Zwischenständen.
+  Vor der Veröffentlichung prüft sie Konto, Echtjournal, Vermerk und Haltgenerationen und liest
+  die Schutzdateien erneut. Ein erkannter Wechsel verwirft den Versuch. Änderungen nach dem
+  letzten Lesen und vollständig fehlende Ereignisse lassen sich so nicht ausschließen.
+* Nur die Kopie erhält `echt/ruecksicherung.halt` und bei Bedarf den E3-Halt. Leseplan,
+  Schalter, Abnahme, Erstfreigaben und ausstehende JSON-Meldungen liegen unter `echt/ruhend/`.
+  Versandbelege bleiben am ursprünglichen Ort. Keine alten Meldungen ungeprüft erneut zustellen.
+  Die Sperre bleibt über Neustarts erhalten. Die Schaltwarte bleibt für die Klärung erreichbar.
+* Alte Echtarchive ohne Sperre nur getrennt zur Bergung verwenden. Keine ältere Programmversion
+  zur Fortschreibung verwenden. Sie kann neuere Vormerkungen übersehen. Ein eingerichteter
+  Echtbestand ohne vollständiges Journalpaar verhindert eine Vollmeldung.
+* Vor einer neuen Freigabe Programmstand, Kontozuordnung, Bestände, offene und beendete Orders,
+  Ausführungen, Gebühren, Stornobelege, Haltverlauf und Meldungen unabhängig abgleichen.
+  Lokale Dateien allein belegen keine Aktualität. Die Sicherung bietet keine Entsperrung.
+  Sperrdateien und Belegordner weder entfernen noch über einen laufenden Bestand kopieren.
