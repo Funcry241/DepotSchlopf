@@ -344,3 +344,11 @@ fn restcent_nur_einmal() {
     );
     assert_eq!(anteil(Cent(1), 0, 0), None);
 }
+
+/// Ausgangsmenge fürs Bewährungstor. Auflösungen und Paarzahlen bleiben getrennt.
+pub fn beratungswahlen(stand: &Stand, bis: Datum) -> usize {
+    faelle(stand)
+        .into_iter()
+        .filter(|((tag, ..), fall)| *tag <= bis && fall.art() != "Widerspruch")
+        .count()
+}
