@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Echtgeldverkäufe vor der Reservierung und am IBKR-Ausgang sperren, solange Frist und Einzelbestätigung fehlen
+pfade:
+crates/depot_auftrag/src/echtbroker.rs
+crates/depot_auftrag/src/versand.rs
