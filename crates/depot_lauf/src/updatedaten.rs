@@ -139,10 +139,17 @@ pub fn journal_sperren_fuer(
 }
 
 pub fn lesen(daten: &Path) -> Result<Datenstand, String> {
-    lies_auswahl(daten, &[])
+    lies_auswahl(daten, &[], None)
 }
 
 pub fn lies_sicherung(daten: &Path) -> Result<Datenstand, String> {
+    sicherungsdaten(daten, None)
+}
+
+pub fn sicherungsdaten(
+    daten: &Path,
+    ausnahmen: Option<&mut Vec<String>>,
+) -> Result<Datenstand, String> {
     lies_auswahl(
         daten,
         &[
@@ -157,10 +164,15 @@ pub fn lies_sicherung(daten: &Path) -> Result<Datenstand, String> {
             "schlopfmodell.json",
             "neuro2026-beobachtung.json",
         ],
+        ausnahmen,
     )
 }
 
-fn lies_auswahl(daten: &Path, weitere: &[&str]) -> Result<Datenstand, String> {
+fn lies_auswahl(
+    daten: &Path,
+    weitere: &[&str],
+    ausnahmen: Option<&mut Vec<String>>,
+) -> Result<Datenstand, String> {
     let mut auswahl = baum::Auswahl::default();
     if !verzeichnis(daten)? {
         return Ok(auswahl.stand);
@@ -191,7 +203,7 @@ fn lies_auswahl(daten: &Path, weitere: &[&str]) -> Result<Datenstand, String> {
         }
     }
     if !weitere.is_empty() {
-        auswahl.ergaenze(daten)?;
+        auswahl.ergaenze(daten, ausnahmen)?;
     }
     Ok(auswahl.stand)
 }

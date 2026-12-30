@@ -22,7 +22,19 @@ Die interne Updateprobe verwendet weiterhin ihre eigene kleinere Auswahl.
 Die Sicherung bricht bei Verzeichnisumleitungen, symbolischen Links und nicht regulären Dateien ab.
 Unter Unix werden auch Dateien mit mehreren harten Links abgewiesen.
 Es gelten 128 MiB je Datei, 512 MiB insgesamt, 50.000 Einträge und höchstens 16 Pfadebenen für die zusätzlichen Ordner.
-Bei Überschreitung bleibt die vorherige Sicherung bestehen. Beende bei einem belegten Journal den laufenden Vorgang regulär und sichere erneut.
+Die Stammdateien mit Hauptjournal und Papierkonto sowie `echt/` haben Vorrang. Überschreitet bereits dieser Kern
+eine Grenze, bricht die Sicherung ab. Der letzte vollständige Stand bleibt erhalten.
+Danach kommen `ibkr-papier/`, `gespraeche/`, `lokale-ki/` und `roh/ki/` an die Reihe. Passt ein Ordner nicht mehr,
+entfällt er ganz. Die Sicherung versucht die übrigen Ordner weiterhin.
+
+**Nur Teilsicherung** bedeutet, dass der neue Stand unter `<Ziel>/DepotSchlopf-Teil` liegt.
+Dort bleiben separat bis zu 30 Stände erhalten. Die Anzeige nennt die ausgelassenen Ordner mit Grund.
+Die Zeit des letzten vollständigen Erfolgs bleibt unverändert. `TEILSICHERUNG.txt` gehört zur Gesamtprüfsumme.
+Sicherung und Probe melden einen Fehlerstatus, selbst wenn die enthaltenen Dateien die Prüfung bestehen.
+Eine solche Kopie dient nur zur Bergung. Fehlende Daten separat klären und eine vollständige Sicherung nachholen.
+
+Bei erkannter Änderung während des Lesens bricht der Versuch ab. Die Anzeige zählt wiederholte
+Schreibabbrüche in Folge. Beende bei einem belegten Journal den laufenden Vorgang regulär und sichere erneut.
 Für eine ruhende Kopie aller Dateien beende den Dienst vor der manuellen Sicherung.
 
 ## Wiederherstellung an einer Kopie prüfen
@@ -42,5 +54,7 @@ Für eine ruhende Kopie aller Dateien beende den Dienst vor der manuellen Sicher
    `sicherung.sha256` bleibt beim Sicherungssatz. Vor einem Start Zeitplan, offene Aufträge und seit der Sicherung
    bereits erfolgte Läufe mit dem aktuellen Stand abgleichen. Keinen Auftrag erneut versenden.
 3. Ein älteres Hello- oder YubiKey-Register kann veraltete Zähler enthalten. Vor einer Freigabe den aktuellen
-   Registerstand und die Budgetbelege unabhängig prüfen. Bei Unklarheit keine Freigabe erteilen.
+   Registerstand und die Budgetbelege unabhängig prüfen. Spätere Senkungen können im alten Journal fehlen.
+   **Nach jeder Rücksicherung vor dem ersten Echtversand das Echt-Budget und den Jahresrahmen erneut bestätigen.**
+   Die Probe setzt alte Belege nicht automatisch zurück. Bei Unklarheit keine Freigabe erteilen.
 4. Erst danach mit `DepotSchlopf.cmd` starten und die Journalprüfung beachten.
