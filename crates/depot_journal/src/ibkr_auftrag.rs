@@ -464,6 +464,13 @@ pub trait Papiersender {
         self.sende(order).map(Box::new).map(Fuellversuch::Abgleich)
     }
 
+    /// Bereits vollständig an den versiegelten Auftrag gebundenes Broker-Echo.
+    /// Kann auch dann vorliegen, wenn der anschließende Konto- oder Ausführungsabruf scheitert.
+    /// Eine bloße API-Order-ID oder ein unvollständiges Echo genügt nicht.
+    fn belegtes_sendeecho(&self) -> Option<&StornoKennung> {
+        None
+    }
+
     /// Aktiver API-Client mit Unterstützung für den eigenen Einzelstorno in dieser Sitzung.
     fn storno_client(&self) -> Option<i32> {
         None
@@ -735,6 +742,9 @@ impl Papierpilot {
         let zustand = match (probe, storno_client) {
             (Probe::Storno, Some(client)) => {
                 let meldung = sitzung.sende(&siegel);
+                if meldung.is_err() {
+                    self.sichere_sendeecho(sitzung)?;
+                }
                 self.storno_in_sitzung(&bereich, sitzung, meldung, client)
             }
             (Probe::Fuellung, storno_client) => {
@@ -743,6 +753,9 @@ impl Papierpilot {
             _ => {
                 let meldung = sitzung.sende(&siegel);
                 drop(generation);
+                if meldung.is_err() {
+                    self.sichere_sendeecho(sitzung)?;
+                }
                 return self.verarbeite(meldung.map(Some));
             }
         };
@@ -769,10 +782,51 @@ impl Papierpilot {
             ),
             Ok(Fuellversuch::Abgleich(order)) => self.verarbeite(Ok(Some(*order))),
             Err(Brokerausfall::FuellprobeUngeklaert) => {
-                self.fuellprobe_halt(Haltgrund::FuellprobeStornoUnbestaetigt)
+                let grund = Haltgrund::FuellprobeStornoUnbestaetigt;
+                // Der Bereichshalt hat Vorrang, auch wenn der Kennungsbeleg scheitert.
+                let _sperre =
+                    crate::bereichshalt::sperren(&self.daten).map_err(Pilotfehler::Bereichshalt)?;
+                self.setze_fuellprobe_halt_unter_sperre(grund)?;
+                self.sichere_sendeecho(sitzung)?;
+                Err(Pilotfehler::Halt(grund))
             }
-            Err(fehler) => self.verarbeite(Err(fehler)),
+            Err(fehler) => {
+                self.sichere_sendeecho(sitzung)?;
+                self.verarbeite(Err(fehler))
+            }
         }
+    }
+
+    fn sichere_sendeecho(&mut self, sitzung: &dyn Papiersender) -> Result<(), Pilotfehler> {
+        let Some(kennung) = sitzung.belegtes_sendeecho() else {
+            return Ok(());
+        };
+        let pilot = self.pilot()?;
+        let nr = pilot.versand.nr;
+        if !kennung.passt_zu(
+            &pilot.versand.konto,
+            &pilot.versand.referenz,
+            kennung.broker_id,
+        ) || sitzung.storno_client() != Some(kennung.client_id)
+            || self.stand().ibkr_id_belegt(nr, kennung.broker_id)
+        {
+            // Keine Identität aus einem fremden oder widersprüchlichen Echo übernehmen.
+            return self.halte(Haltgrund::Widerspruch).map(|_| ());
+        }
+        if let Some((id, _)) = pilot.broker {
+            return if id == kennung.broker_id {
+                Ok(())
+            } else {
+                self.halte(Haltgrund::Widerspruch).map(|_| ())
+            };
+        }
+        // Nur die Kennung belegen. Ohne vollständigen Abgleich bleibt der Auftrag gesperrt.
+        self.belege(&Eintrag::Kennung {
+            nr,
+            broker_id: kennung.broker_id,
+            angelegt: None,
+        })?;
+        Ok(())
     }
 
     fn storno_in_sitzung(

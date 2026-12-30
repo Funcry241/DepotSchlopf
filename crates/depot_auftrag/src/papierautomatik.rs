@@ -80,6 +80,7 @@ pub fn automatische_probe(wurzel: &Path) -> Result<AuftragsZustand, Pilotfehler>
         leerstandsfehler: None,
         kontrakt: None,
         offen: None,
+        sendeecho: None,
     };
     let mut pilot = pilot;
     match probe {

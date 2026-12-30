@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: Haltgeneration und Rückblickfrist in Teilversionen berücksichtigen sowie Auswertungen nach Lesesperre erneut lesen
+pfade:
+crates/depot_dienst/src/analyse/auswertung.rs
+crates/depot_dienst/src/anzeige.rs
+crates/depot_dienst/src/anzeige/pruefung.rs
+crates/depot_dienst/src/anzeige/versionen.rs
+crates/depot_dienst/src/aufgaben/bild.rs
