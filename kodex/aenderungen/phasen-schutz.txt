@@ -1,0 +1,7 @@
+klasse: KodexAenderung
+zweck: Unerwartete Diagnosefehler der Phasenmessung vom Ergebnis der Update-Gegenprobe trennen
+pfade:
+.github/scripts/pruefe_update_alt.py
+.github/scripts/test_update_phasen.py
+kodex/festschreibung.txt
+kodex/freigaben/phasen-schutz.txt
