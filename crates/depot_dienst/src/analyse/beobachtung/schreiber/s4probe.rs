@@ -335,3 +335,4 @@ fn bestand_ohne_kapitalmassnahmenbeleg_bleibt_offen() -> Test {
     p.offen();
     p.ende()
 }
+mod folgetag;

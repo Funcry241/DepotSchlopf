@@ -1,16 +1,64 @@
 //! Ein gemeinsamer S4-Rohbeleg. Keine unabhängigen Schreibzeitpunkte für die Arme.
+mod bestand;
 use super::{
     BRUCH, Boerse, Cent, Datum, Ergebnis, Zeitpunkt, binde, lieferung::Tag, lies, sha256_hex,
 };
+use bestand::Position;
 use depot_kern::{Grenzen, Isin, Preis, Rundung, liste::boerse_von};
 
 pub(super) const REGEL: &str = "S4-Xetra-v2|Schluss|Brief|Modellgebuehr|Vollinvest|Barstart|vor09";
 
-pub(super) fn regel(plan: &str) -> Ergebnis<()> {
-    if plan.split_ascii_whitespace().next_back() != Some(sha256_hex(REGEL.as_bytes()).as_str()) {
-        return Err("S4-Regelabdruck weicht ab");
+pub(super) const FORT: &str = "S4-Xetra-v3|Schluss|Brief/Geld|Modellgebuehr|Vollinvest|HaltenBeiNull|ExBruttoOhneWiederanlage|vor09";
+
+pub(super) fn regel(plan: &str) -> Ergebnis<&'static str> {
+    let hash = plan.split_ascii_whitespace().next_back().ok_or(BRUCH)?;
+    [REGEL, FORT]
+        .into_iter()
+        .find(|r| sha256_hex(r.as_bytes()) == hash)
+        .ok_or("S4-Regelabdruck weicht ab")
+}
+
+pub(super) struct Paar {
+    regel: &'static str,
+    alt: Option<Position>,
+    neu: Option<Position>,
+}
+impl Paar {
+    pub fn neu(plan: &str, aktiv: bool) -> Ergebnis<Self> {
+        Ok(Self {
+            regel: if aktiv { regel(plan)? } else { REGEL },
+            alt: None,
+            neu: None,
+        })
     }
-    Ok(())
+    pub fn deckung(&self, alt: Cent, neu: Cent) -> Ergebnis<()> {
+        if self.regel == FORT {
+            for (pos, k) in [(&self.alt, alt), (&self.neu, neu)] {
+                if let Some(p) = pos {
+                    p.bar(k)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    fn arm(
+        &self,
+        t: &Tag<'_>,
+        wahl: &str,
+        bis: Zeitpunkt,
+        k: Cent,
+        pos: Option<&Position>,
+        belege: &mut bestand::Belege,
+    ) -> Ergebnis<Arm> {
+        if self.regel == FORT && wahl != "kein-kauf" && pos.is_none_or(|p| p.id != wahl) {
+            bestand::pruefe(t, &Isin::neu(wahl).map_err(|_| BRUCH)?, bis)?;
+        }
+        match pos {
+            Some(p) if self.regel == FORT => bestand::weiter(t, wahl, bis, k, p, belege),
+            Some(_) => Err("S4-Bestand ohne Dividenden- und Splitnachweis"),
+            None => kauf(t, wahl, bis, k, Cent::NULL),
+        }
+    }
 }
 
 pub(super) fn fenster(tag: Datum, zeit: Zeitpunkt) -> bool {
@@ -62,16 +110,28 @@ fn schluss(t: &Tag<'_>, wahl: &str, bis: Zeitpunkt) -> Ergebnis<(Preis, String)>
 
 struct Arm {
     beleg: String,
-    daten: String,
-    position: bool,
+    bewegung: Cent,
+    spread: Cent,
+    gebuehr: Cent,
+    position: Option<Position>,
 }
 
-fn bewerte(t: &Tag<'_>, wahl: &str, bis: Zeitpunkt, kapital: Cent) -> Ergebnis<Arm> {
+impl Arm {
+    fn daten(&self) -> String {
+        format!(
+            "{}:0:{}:{}:0:0:0:0",
+            self.bewegung.0, self.spread.0, self.gebuehr.0
+        )
+    }
+}
+fn kauf(t: &Tag<'_>, wahl: &str, bis: Zeitpunkt, kapital: Cent, ertrag: Cent) -> Ergebnis<Arm> {
     if wahl == "kein-kauf" {
         return Ok(Arm {
             beleg: format!("Bar|{}", kapital.0),
-            daten: "0:0:0:0:0:0:0:0".into(),
-            position: false,
+            bewegung: Cent::NULL,
+            spread: Cent::NULL,
+            gebuehr: Cent::NULL,
+            position: None,
         });
     }
     let (p, quelle) = schluss(t, wahl, bis)?;
@@ -108,8 +168,15 @@ fn bewerte(t: &Tag<'_>, wahl: &str, bis: Zeitpunkt, kapital: Cent) -> Ergebnis<A
             "{wahl}|{quelle}|{}|{unten}|{}|{}",
             kapital.0, kauf.0, wert.0
         ),
-        daten: format!("0:0:{}:{}:0:0:0:0", spread.0, gebuehr.0),
-        position: true,
+        bewegung: Cent::NULL,
+        spread,
+        gebuehr,
+        position: Some(Position {
+            id: wahl.to_owned(),
+            anzahl: unten,
+            wert,
+            ertrag,
+        }),
     })
 }
 
@@ -117,11 +184,8 @@ pub(super) fn paar(
     t: &Tag<'_>,
     jetzt: Option<Zeitpunkt>,
     wahl: (&str, &str),
-    bestand: &mut bool,
+    bestand: &mut Paar,
 ) -> Ergebnis<String> {
-    if *bestand {
-        return Err("S4-Bestand ohne Dividenden- und Splitnachweis");
-    }
     let tag = t.datum;
     let datei = |ende: &str| t.pfad.join(format!("{tag}.{ende}"));
     for ende in ["alt", "neu", "in"] {
@@ -147,19 +211,37 @@ pub(super) fn paar(
     if !fenster(tag, bis) || jetzt.is_some_and(|z| z < bis) {
         return Err(BRUCH);
     }
-    let a = bewerte(t, wahl.0, bis, t.kapital.0)?;
-    let b = bewerte(t, wahl.1, bis, t.kapital.1)?;
+    let mut belege = bestand::Belege::new();
+    let a = bestand.arm(
+        t,
+        wahl.0,
+        bis,
+        t.kapital.0,
+        bestand.alt.as_ref(),
+        &mut belege,
+    )?;
+    let b = bestand.arm(
+        t,
+        wahl.1,
+        bis,
+        t.kapital.1,
+        bestand.neu.as_ref(),
+        &mut belege,
+    )?;
+    let (links, rechts) = (a.daten(), b.daten());
+    let regel = bestand.regel;
     let hash = sha256_hex(
         format!(
-            "{REGEL}|{fix}|{bis}|{}|{}|{}|{}",
-            a.beleg, a.daten, b.beleg, b.daten
+            "{regel}|{fix}|{bis}|{}|{}|{}|{}",
+            a.beleg, links, b.beleg, rechts
         )
         .as_bytes(),
     );
-    let zeile = format!("{bis} {}{hash} {fall} - {} {}", t.kopf, a.daten, b.daten);
+    let zeile = format!("{bis} {}{hash} {fall} - {} {}", t.kopf, links, rechts);
     // create_new + vollständiger Sollvergleich. Bei Abbruch keine Teilzeile
     // ergänzen. Ein Leser rekonstruiert beide Seiten zum gespeicherten Zeitpunkt.
     binde(&roh, &zeile, !vorhanden)?;
-    *bestand = a.position || b.position;
+    bestand.alt = a.position;
+    bestand.neu = b.position;
     Ok(zeile)
 }

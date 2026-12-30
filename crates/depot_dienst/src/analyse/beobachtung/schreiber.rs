@@ -143,7 +143,7 @@ impl Lauf<'_> {
     fn folge(&self) -> Ergebnis<Vec<(Art, String)>> {
         let text = self.start()?;
         let (zeit, tag, plan, option) = self.vorgabe(&text)?;
-        let mut bestand = false;
+        let mut bestand = s4::Paar::neu(plan, option.is_some())?;
         let start = beginn(
             tag,
             self.art,
@@ -201,6 +201,7 @@ impl Lauf<'_> {
                         .ok_or("KI-Kosten offen")?;
                     let paar = rechnung::abschluss(datum, self.art, werte, ki, daten, &mut faelle)
                         .ok_or("Kosten, Fälle oder Rang offen")?;
+                    bestand.deckung(paar.alt, paar.neu)?;
                     werte = (paar.alt, paar.neu);
                     let rang = paar
                         .rang

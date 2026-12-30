@@ -2,7 +2,7 @@
 use super::{BTreeMap, Isin, Path, Zeitpunkt, fs, textdatei};
 use depot_kern::dividenden::{Buch, Reihe, aktien};
 
-fn name(name: &str) -> Option<(Isin, Zeitpunkt)> {
+pub(super) fn name(name: &str) -> Option<(Isin, Zeitpunkt)> {
     let (isin, zeit) = name
         .strip_prefix("b64-")?
         .strip_suffix(".json")?
