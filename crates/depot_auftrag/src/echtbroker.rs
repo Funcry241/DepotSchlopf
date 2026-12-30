@@ -131,23 +131,15 @@ impl Echtbroker for Sender<'_> {
         b: &Bereich<Echt>,
         auftrag: &GenehmigterAuftrag,
     ) -> Result<Brokerstand, Brokerausfall> {
-        if b != self.sitzung.bereich
+        // Vor Reservierung und Versandabsicht sperren. Die Erstfreigabe ersetzt
+        // weder 24 Stunden ab Auslösung noch Otters einzelne Verkaufsbestätigung.
+        if auftrag.auftrag().richtung != depot_regelwerk::Richtung::Kauf
+            || auftrag.beleg().anlass.zwingend()
+            || b != self.sitzung.bereich
             || auftrag.auftrag().isin != self.markt.isin
             || u64::try_from(self.kontrakt.contract_id).ok() != Some(self.markt.id)
         {
             return Err(DATEN);
-        }
-        if auftrag.beleg().anlass.zwingend() {
-            // Der reguläre Langfristlauf genehmigt nur Umschichtungen. Für einen separat
-            // genehmigten Zwangsausstieg exakt denselben Vertrag neu abfragen.
-            let s = &self.sitzung;
-            let details = eunl_kontrakt(&s.client, s.daten, s.bereich).map_err(|_| DATEN)?;
-            let (markt, kontrakt) = vorpruefung::echtkurse(&s.client, details.paar())?;
-            if kontrakt.contract_id != self.kontrakt.contract_id || markt.isin != self.markt.isin {
-                return Err(DATEN);
-            }
-            self.markt = markt;
-            self.kontrakt = kontrakt;
         }
         self.pruefe()?;
         Ok(Brokerstand {

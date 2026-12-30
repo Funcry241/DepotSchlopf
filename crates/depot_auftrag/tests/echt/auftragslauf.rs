@@ -151,6 +151,58 @@ fn testauftrag(
     Ok((topf, auftrag))
 }
 
+#[test]
+fn erstfreigabe_erlaubt_keinen_echtverkauf() -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let bereich = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let zeit = Zeitpunkt::lies("2026-11-02T10:00:00Z").ok_or_else(|| testfehler("Zeit"))?;
+    let frist = Zeitpunkt::lies("2026-11-02T10:00:15Z").ok_or_else(|| testfehler("Frist"))?;
+    let isin = Isin::neu("IE00B4L5Y983").map_err(testfehler)?;
+    let pfad = bereich.daten().join("journal.txt");
+    let (topf, auftrag) = testauftrag(false, &pfad, zeit, &isin)?;
+    bereich
+        .belege_gatewaykontoart(zeit, Some("CASH"))
+        .map_err(testfehler)?;
+    let vor = Vorbereitung {
+        daten: &daten.0,
+        stand: teststand(),
+        auftrag: &auftrag,
+        frist,
+    };
+    testfreigabe(&daten.0, &bereich, vor.stand, zeit)?;
+    let mut broker = testbroker(zeit, isin, auftrag.auftrag().limit)?;
+    broker.stand.bargeld = topf.bargeld();
+    broker.stand.bestand = topf.positionen().clone();
+    let vorher = fs::read(&pfad)?;
+    assert!(matches!(
+        auftragslauf(
+            vor,
+            &mut broker,
+            || Some(zeit),
+            |_, _, _| Err(Brokerausfall::KeineAntwort)
+        ),
+        Err(Fehler::Freigabe)
+    ));
+    assert_eq!(broker.aufrufe, 0);
+    assert!(broker.gesendet.is_none());
+    assert_eq!(vorher, fs::read(&pfad)?);
+    Ok(())
+}
+
+fn broker_fuer_altprobe(
+    zeit: Zeitpunkt,
+    isin: &Isin,
+    limit: Cent,
+    verkaufspreis: Option<Preis>,
+) -> io::Result<Testbroker> {
+    let mut broker = testbroker(zeit, isin.clone(), limit)?;
+    if let Some(preis) = verkaufspreis {
+        broker.historische_verkaufsprobe = true;
+        broker.preis = preis;
+    }
+    Ok(broker)
+}
+
 fn lauf(verkauf: Option<(Preis, Cent, f64)>, spaete_gebuehr: bool) -> io::Result<()> {
     let kauf = verkauf.is_none();
     let daten = Testdaten::neu()?;
@@ -170,10 +222,7 @@ fn lauf(verkauf: Option<(Preis, Cent, f64)>, spaete_gebuehr: bool) -> io::Result
         frist,
     };
     let order = auftrag.auftrag();
-    let mut broker = testbroker(zeit, isin.clone(), order.limit)?;
-    if let Some((preis, _, _)) = verkauf {
-        broker.preis = preis;
-    }
+    let mut broker = broker_fuer_altprobe(zeit, &isin, order.limit, verkauf.map(|v| v.0))?;
     broker.stand = Kontoauszug {
         bargeld: topf.bargeld(),
         bestand: topf.positionen().clone(),
@@ -380,6 +429,7 @@ fn befund_2_w4_kein_echtversand_mit_abgelaufenem_tick() -> io::Result<()> {
         })
         .ok_or_else(|| testfehler("Kurszeit"))?;
         let mut broker = testbroker(tick, isin.clone(), auftrag.auftrag().limit)?;
+        broker.historische_verkaufsprobe = true;
         broker.stand = Kontoauszug {
             bargeld: topf.bargeld(),
             bestand: topf.positionen().clone(),
