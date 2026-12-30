@@ -418,9 +418,7 @@ fn fehlende_kennung_wird_nur_aus_vollstaendigem_abruf_uebernommen() -> Result<()
             },
         })
     };
-    assert!(
-        fehlende_kennung_mit_abruf(&test.0, &papier, |_, _, _, _| Err("Mehrdeutig")).is_err()
-    );
+    assert!(fehlende_kennung_mit_abruf(&test.0, &papier, |_, _, _, _| Err("Mehrdeutig")).is_err());
     assert_eq!(vorbedingung(fs::read(test.pfad()))?, vor);
     assert!(
         fehlende_kennung_mit_abruf(&test.0, &papier, |p, a, i, s| {
