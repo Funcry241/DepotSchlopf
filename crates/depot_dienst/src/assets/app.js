@@ -2,6 +2,15 @@
 let pflanzenSchalten = null;
 (function () {
   // Änderungen bleiben im Formular; insbesondere kein Schlüssel in Browser-Speichern.
+  try {
+    if (location.pathname === "/") {
+      const wahl = new URLSearchParams(location.search).get("startseite");
+      if (wahl === "klassisch" || wahl === "kreislauf") localStorage.setItem("depot.startseite", wahl);
+      else if (!location.search && localStorage.getItem("depot.startseite") === "klassisch") {
+        location.replace("/?startseite=klassisch"); return;
+      }
+    }
+  } catch (_) {}
   var gehtWeg = false;
   var andererStart = false;
   var bearbeitet = new WeakSet();
@@ -1720,13 +1729,13 @@ let pflanzenSchalten = null;
       if ((depot && !ziel.querySelector("[data-depot-stand]")) || (mitTakt && instrumentGesperrt(zuletzt))) { lesepause(); }
       else { bestaetigt(); }
     }
-    var gruppe = erststand && /^\/teil\/(gemeinsam|live|kopf|update-hinweis|quellen|ibkr-depot|neuroschlopf-lokal|neuroschlopf-aktivitaet|sicherung|journal|instrumente|statuspanel|klappe)(\?|$)/.test(url);
+    var gruppe = erststand && /^\/teil\/(gemeinsam|kreislauf|live|kopf|update-hinweis|quellen|ibkr-depot|neuroschlopf-lokal|neuroschlopf-aktivitaet|sicherung|journal|instrumente|statuspanel|klappe)(\?|$)/.test(url);
     var abdruck = ziel.dataset?.abdruck || "";
     // Das Papierdepot hat eine eigene Version. Bereits der erste Takt muss
     // sie mit dem tatsächlich dargestellten Stand vergleichen.
     var bereit = erststand && !depot && !fach && ziel.dataset?.lesepause === undefined && (!(statuspanel || url === "/teil/klappe") || kennung(zuletzt))
       && (!front || haltstand(zuletzt)) && (!liste || zuletzt.includes('id="aufgaben-alle"'));
-    var name = lage ? "lage" : url.slice("/teil/".length);
+    var name = url.startsWith("/teil/kreislauf?") ? "gemeinsam" : lage ? "lage" : url.slice("/teil/".length);
     var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
     var letzteVersion = bereit ? "0/0/0/0/" + (ersteTeile?.get(name) || erststand[index - 1]) : null;
     var klappenFeld = mitTakt && (fach || statuspanel || url === "/teil/klappe");
