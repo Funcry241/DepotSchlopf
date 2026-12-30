@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: Eindeutig gebundenes Papier-Sendeecho bei anschließendem Abgleichfehler dauerhaft belegen ohne Handelssperre oder Abgleichanforderungen aufzuheben
+pfade:
+crates/depot_auftrag/src/lib.rs
+crates/depot_auftrag/src/papierautomatik.rs
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/tests/ibkr_auftrag.rs
+docs/ibkr-papierprobe.md

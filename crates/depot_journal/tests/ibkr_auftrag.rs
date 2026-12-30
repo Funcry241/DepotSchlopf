@@ -264,6 +264,8 @@ impl Testfall {
             versandvermerk: None,
             schicken: Err(Brokerausfall::KeineAntwort),
             fuelloeffnung: None,
+            sendeecho: None,
+            sendeecho_abweichung: None,
             storno_client: Some(API_CLIENT),
             storno_antwort: None,
             storno_abweichung: None,
@@ -374,6 +376,8 @@ struct Fake {
     versandvermerk: Option<(String, Vec<u8>)>,
     schicken: Result<Brokerorder, Brokerausfall>,
     fuelloeffnung: Option<(u64, bool)>,
+    sendeecho: Option<StornoKennung>,
+    sendeecho_abweichung: Option<fn(&mut StornoKennung)>,
     storno_client: Option<i32>,
     storno_antwort: Option<Result<Option<Brokerorder>, Brokerausfall>>,
     storno_abweichung: Option<fn(&mut StornoKennung)>,
@@ -490,6 +494,17 @@ impl Papiersender for Fake {
     fn sende(&mut self, order: &EuroTageslimit<'_>) -> Result<Brokerorder, Brokerausfall> {
         self.sendungen = self.sendungen.saturating_add(1);
         self.referenz = order.referenz().into();
+        self.sendeecho = self.sendeecho_abweichung.map(|abweichung| {
+            let mut kennung = StornoKennung {
+                konto: order.konto().into(),
+                referenz: order.referenz().into(),
+                broker_id: ID,
+                api_order_id: API_ORDER,
+                client_id: API_CLIENT,
+            };
+            abweichung(&mut kennung);
+            kennung
+        });
         // Der Pilot sperrt die Journaldatei weiterhin exklusiv. Der separat synchronisierte
         // Vermerk bindet den bestätigten Stand genau zum Zeitpunkt des simulierten Versands.
         self.versandvermerk = fs::read(self.pfad.with_extension("vermerk"))
@@ -518,6 +533,10 @@ impl Papiersender for Fake {
             },
             teilgefuellt,
         })
+    }
+
+    fn belegtes_sendeecho(&self) -> Option<&StornoKennung> {
+        self.sendeecho.as_ref()
     }
 
     fn storno_client(&self) -> Option<i32> {
@@ -1277,6 +1296,94 @@ fn c2_stornoantwort_braucht_alle_fuenf_orderkennungen() -> Result<(), String> {
             Z::Angenommen
         );
         assert_eq!((fake.sendungen, fake.stornos), (1, 1));
+    }
+    Ok(())
+}
+
+#[test]
+fn sendeecho_bleibt_bei_fehlendem_abgleich_dauerhaft_und_sperrt() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    fake.sendeecho_abweichung = Some(|_| {});
+    fake.schicken = Err(Brokerausfall::Unvollstaendig);
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit),
+        Err(Pilotfehler::Halt(Haltgrund::Unvollstaendig))
+    ));
+    drop(pilot);
+
+    let mut pilot = t.oeffnen()?;
+    let abfrage = pilot
+        .stand()
+        .pilotabfrage(KONTO)?
+        .ok_or("Versuch fehlt")?;
+    assert_eq!(abfrage.broker_id, Some(ID));
+    assert_eq!(abfrage.referenz, fake.referenz);
+    assert!(pilot.stand().pilotauftragskennung(KONTO).is_err());
+    assert!(
+        pilot
+            .starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit)
+            .is_err()
+    );
+    assert_eq!((fake.sendungen, fake.stornos), (1, 0));
+    Ok(())
+}
+
+#[test]
+fn fuellprobe_belegt_kennung_trotz_abbruch_und_bereichshalt() -> Result<(), String> {
+    let t = Testfall::mit_papierkonto()?;
+    let mut fake = t.broker();
+    let (zweite, zeit) = offene_fuellprobe(&t, &mut fake)?;
+    fake.sendeecho_abweichung = Some(|k| k.broker_id = FUELL_ID);
+    fake.schicken = Err(Brokerausfall::FuellprobeUngeklaert);
+    let mut pilot = t.oeffnen()?;
+    assert!(matches!(
+        pilot.starte_fuellprobe(&mut fake, &zweite, zeit),
+        Err(Pilotfehler::Halt(Haltgrund::FuellprobeStornoUnbestaetigt))
+    ));
+    drop(pilot);
+
+    let pilot = t.oeffnen()?;
+    let abfrage = pilot
+        .stand()
+        .pilotabfrage(KONTO)?
+        .ok_or("Versuch fehlt")?;
+    assert_eq!(abfrage.broker_id, Some(FUELL_ID));
+    assert!(pilot.stand().pilotauftragskennung(KONTO).is_err());
+    let daten = t.wurzel.join("daten");
+    assert!(depot_journal::bereichshalt::pruefe(&daten, &daten).is_err());
+    assert_eq!((fake.sendungen, fake.stornos), (2, 1));
+    Ok(())
+}
+
+#[test]
+fn fremdes_oder_ungueltiges_sendeecho_bleibt_unbelegt() -> Result<(), String> {
+    let faelle: [fn(&mut StornoKennung); 5] = [
+        |k| k.konto = "DU54321".into(),
+        |k| k.referenz = "fremd".into(),
+        |k| k.broker_id = 0,
+        |k| k.api_order_id = 0,
+        |k| k.client_id = 0,
+    ];
+    for abweichung in faelle {
+        let t = Testfall::mit_papierkonto()?;
+        let mut fake = t.broker();
+        fake.sendeecho_abweichung = Some(abweichung);
+        let mut pilot = t.oeffnen()?;
+        assert!(matches!(
+            pilot.starte_stornoprobe(&mut fake, &t.genehmigung, t.zeit),
+            Err(Pilotfehler::Halt(Haltgrund::Widerspruch))
+        ));
+        drop(pilot);
+        let pilot = t.oeffnen()?;
+        let abfrage = pilot
+            .stand()
+            .pilotabfrage(KONTO)?
+            .ok_or("Versuch fehlt")?;
+        assert_eq!(abfrage.broker_id, None);
+        assert!(pilot.stand().pilotauftragskennung(KONTO).is_err());
+        assert_eq!((fake.sendungen, fake.stornos), (1, 0));
     }
     Ok(())
 }

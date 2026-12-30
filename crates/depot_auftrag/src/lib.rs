@@ -81,6 +81,7 @@ struct Broker<'a> {
     leerstandsfehler: Option<&'static str>,
     kontrakt: Option<Contract>,
     offen: Option<(Pilotabfrage, StornoKennung)>,
+    sendeecho: Option<StornoKennung>,
 }
 
 impl Papierbroker for Broker<'_> {
@@ -123,7 +124,9 @@ impl Papiersender for Broker<'_> {
             .kontrakt
             .as_ref()
             .ok_or(Brokerausfall::Unvollstaendig)?;
+        self.sendeecho = None;
         let wire = self.sitzung.platziere(auftrag, kontrakt, self.probe)?;
+        self.sendeecho = Some(wire.kennung.clone());
         let abfrage = abfrage_fuer_wire(auftrag, &wire);
         let order = self.abgleichen(&abfrage, &wire, false)?;
         if order.zustand == KontoStatus::Offen {
@@ -143,10 +146,12 @@ impl Papiersender for Broker<'_> {
             .kontrakt
             .as_ref()
             .ok_or(Brokerausfall::Unvollstaendig)?;
+        self.sendeecho = None;
         let wire = self
             .sitzung
             .platziere(auftrag, kontrakt, self.probe)
             .map_err(|_| Brokerausfall::FuellprobeUngeklaert)?;
+        self.sendeecho = Some(wire.kennung.clone());
         let abfrage = abfrage_fuer_wire(auftrag, &wire);
         if matches!(
             wire.zustand,
@@ -164,6 +169,10 @@ impl Papiersender for Broker<'_> {
             .map(Box::new)
             .map(Fuellversuch::Abgleich)
             .map_err(|_| Brokerausfall::FuellprobeUngeklaert)
+    }
+
+    fn belegtes_sendeecho(&self) -> Option<&StornoKennung> {
+        self.sendeecho.as_ref()
     }
 
     fn storno_client(&self) -> Option<i32> {
@@ -305,6 +314,7 @@ pub fn starten(
         leerstandsfehler: None,
         kontrakt: None,
         offen: None,
+        sendeecho: None,
     };
     match probe {
         Probe::Storno => {
