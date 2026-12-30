@@ -40,6 +40,31 @@ pub(crate) struct Rueckblick {
     text: String,
 }
 
+impl Rueckblick {
+    fn gueltig(&self, jetzt: Zeitpunkt) -> bool {
+        jetzt
+            .sekunden_seit(self.zeit)
+            .is_some_and(|s| (0..=120).contains(&s))
+    }
+}
+
+impl Speicher {
+    pub(crate) fn rueckblick_abgelaufen(&mut self, jetzt: Zeitpunkt) -> bool {
+        if self
+            .letzte_aufgaben
+            .as_ref()
+            .is_some_and(|r| !r.gueltig(jetzt))
+        {
+            self.letzte_aufgaben = None;
+            self.aufgaben
+                .as_ref()
+                .is_some_and(|a| a.rueckblick.is_some())
+        } else {
+            false
+        }
+    }
+}
+
 impl Aufgabenstand {
     pub(super) fn kennung(&self) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -65,9 +90,7 @@ impl Aufgabenstand {
             };
             *alt = Some(Rueckblick { zeit: jetzt, text });
         } else if let Some(letzter) = alt.as_ref()
-            && jetzt
-                .sekunden_seit(letzter.zeit)
-                .is_some_and(|s| (0..=120).contains(&s))
+            && letzter.gueltig(jetzt)
         {
             self.rueckblick = Some(format!(
                 "Letzter vollständiger Stand vom {} · {}",
@@ -311,6 +334,24 @@ mod tests {
         let lampe = tafel(&c.liste, &c.hinweise);
         assert!(lampe.contains("lesefehler") && lampe.contains("echt-versand"));
         assert!(!lampe.contains("Keine fällige Aufgabe"));
+        Ok(())
+    }
+
+    #[test]
+    fn warmer_rueckblick_endet_exakt_nach_120_sekunden() -> Result<(), String> {
+        let jetzt =
+            |sek| Zeitpunkt::aus_sekunden(1_800_000_000_i64.saturating_add(sek)).ok_or("Zeitpunkt");
+        let mut s = Speicher::default();
+        uebernehmen(&mut s, probe(vec![], vec![]), jetzt(0)?);
+        s.aufgaben = None;
+        let bild = uebernehmen(&mut s, probe(vec![], vec![BELEGT]), jetzt(120)?);
+        assert!(bild.rueckblick.is_some());
+        assert!(!s.rueckblick_abgelaufen(jetzt(120)?));
+        assert!(s.rueckblick_abgelaufen(jetzt(121)?));
+        assert!(!s.rueckblick_abgelaufen(jetzt(121)?));
+        s.aufgaben = None;
+        let bild = uebernehmen(&mut s, probe(vec![], vec![BELEGT]), jetzt(121)?);
+        assert!(bild.rueckblick.is_none());
         Ok(())
     }
 

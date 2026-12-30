@@ -568,7 +568,7 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
         "profil=echt" => true,
         _ => return "Bereich ungeklärt".into(),
     };
-    let s = crate::anzeige::baustein(
+    let s = crate::anzeige::lesbarer_baustein(
         d,
         jetzt,
         if echt {
@@ -586,13 +586,13 @@ pub(crate) fn html(d: &Dienst, jetzt: Zeitpunkt, abfrage: &str) -> String {
             journal(d, echt, |s, z| {
                 anzeigen(s, z, jetzt, echt, &d.wurzel.join("daten"))
             })
-            .unwrap_or_else(|| "OFFEN · Kein bestätigtes Journal verfügbar.".into())
         },
     );
     format!(
         "{}{}",
         crate::seiten::marke(&d.start),
-        s.as_deref().unwrap_or("OFFEN")
+        s.as_deref()
+            .unwrap_or("OFFEN · Kein bestätigtes Journal verfügbar.")
     )
 }
 
