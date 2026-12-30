@@ -93,6 +93,22 @@ class Nachweis(unittest.TestCase):
         self.windows_update["steps"][0]["conclusion"] = "skipped"
         self.assertIsNone(self.finde())
 
+    def test_mitlaufende_gegenprobe_traegt_den_nachweis(self):
+        pflicht = {**self.windows_update, "conclusion": "skipped", "steps": []}
+        self.windows_update["name"] = "kodex-windows-update-zusatz"
+        self.jobs["jobs"] = [pflicht, self.windows_update]
+        self.assertEqual(self.finde(), 42)
+
+    def test_mitlaufende_gegenprobe_rot_traegt_keinen_nachweis(self):
+        pflicht = {**self.windows_update, "conclusion": "skipped", "steps": []}
+        self.windows_update.update(name="kodex-windows-update-zusatz", conclusion="failure")
+        self.jobs["jobs"] = [pflicht, self.windows_update]
+        self.assertIsNone(self.finde())
+
+    def test_fremder_jobname_traegt_keinen_nachweis(self):
+        self.windows_update["name"] = "kodex-windows-update-probe"
+        self.assertIsNone(self.finde())
+
     def test_pr_basis_entspricht_dem_ersten_elterncommit_und_dem_ereignis(self):
         with patch("kodex_nachweis.befehl", return_value=f"{BAUM} {BASIS} {KOPF}"):
             self.assertEqual(pr_basis(BAUM, KOPF, BASIS), BASIS)

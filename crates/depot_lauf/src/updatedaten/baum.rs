@@ -1,4 +1,5 @@
 //! Nur die externe Sicherung darf die zusätzlichen Laufzeitordner betreten.
+mod papier;
 use super::{Datenstand, journal_sperren_fuer, privat_anlegen, verzeichnis};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, Metadata};
@@ -40,6 +41,7 @@ fn bereich(name: &str) -> bool {
 }
 
 pub(crate) fn bereiche_pruefen(kopie: &Path, stand: &Datenstand) -> Result<(), String> {
+    papier::pruefe(kopie, stand)?;
     for name in stand.keys() {
         let Some((ordner, datei)) = name.rsplit_once('/') else {
             continue;
@@ -146,8 +148,8 @@ fn lesen(pfad: &Path, meta: &Metadata) -> Result<Vec<u8>, Fehler> {
 pub(super) enum Fehler {
     Grenze(&'static str),
     Geaendert,
-    #[cfg(windows)]
     Belegt,
+    Papier(&'static str),
     Abbruch(String),
 }
 
@@ -162,7 +164,7 @@ impl Fehler {
         match self {
             Self::Grenze(grund) => grund.to_string(),
             Self::Geaendert => AENDERUNG.into(),
-            #[cfg(windows)]
+            Self::Papier(grund) => grund.into(),
             Self::Belegt => "Sicherungsdaten gesperrt. Erneut sichern.".into(),
             Self::Abbruch(text) => text,
         }
@@ -202,6 +204,7 @@ impl Auswahl {
             } else {
                 None
             };
+            let vorher = self.stand.len();
             for e in fs::read_dir(pfad).map_err(|e| lesefehler(&e))? {
                 let e = e.map_err(|e| lesefehler(&e))?;
                 let t = e
@@ -212,6 +215,12 @@ impl Auswahl {
                 self.sammeln(&e.path(), format!("{name}/{t}"), tiefe.saturating_add(1))?;
             }
             unveraendert(pfad, &m)?;
+            // Leere Beobachtungsordner sind fachlich von fehlenden Ordnern verschieden.
+            if self.stand.len() == vorher
+                && (name == "papier/bewaehrung" || name.starts_with("papier/bewaehrung/"))
+            {
+                self.stand.insert(format!("{name}/"), Vec::new());
+            }
         } else {
             if !m.is_file() {
                 return Err(Fehler::Abbruch("Keine reguläre Sicherungsdatei".into()));
@@ -223,6 +232,7 @@ impl Auswahl {
                 return Err(Fehler::Grenze("Größengrenze 512 MiB insgesamt"));
             }
             let bytes = lesen(pfad, &m)?;
+            papier::format_pruefen(&name, &bytes)?;
             self.bytes = self.bytes.saturating_add(bytes.len() as u64);
             self.stand.insert(name, bytes);
         }
@@ -238,6 +248,7 @@ impl Auswahl {
         if verzeichnis(&echt)? {
             self.aufnehmen(&echt, "echt".into(), 1)?;
         }
+        self.papier(daten, ausnahmen.as_deref_mut())?;
         for name in ZUSAETZE {
             if name == "roh/ki" && !verzeichnis(&daten.join("roh"))? {
                 continue;

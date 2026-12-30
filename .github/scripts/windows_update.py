@@ -69,9 +69,12 @@ def main():
                 ["git", "diff", "--name-only", "--no-renames", "-z", f"{args.basis}...{args.head}", "--"]
             )
             pfade = [os.fsdecode(pfad) for pfad in diff.split(b"\0") if pfad]
+        noetig = update_noetig(args.ereignis, pfade)
         # Nur mit erfolgreicher Gegenprobe kann main den ganzen PR-Lauf übernehmen.
-        noetig = update_noetig(args.ereignis, pfade) or zusatzpruefung()
+        # Ohne Update-relevanten Pfad läuft sie dafür nur mit; der PR wartet nicht.
+        zusatz = not noetig and zusatzpruefung()
         print("update=" + ("true" if noetig else "false"))
+        print("zusatz=" + ("true" if zusatz else "false"))
         return 0
 
     filter_ergebnis = os.environ["FILTER"]
