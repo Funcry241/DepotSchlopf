@@ -898,3 +898,86 @@ fn pruefe_gebuehrenfaelle(faelle: &[(&str, Folge<'_>)]) -> io::Result<()> {
     }
     Ok(())
 }
+
+/// Nachstellung zu Echtgeldprüfmaus Punkt 1 (Kommentar 8230352966, Forum #2223).
+/// Abbruch vor dem Anhang der ersten Vormerkung heißt für das Journal: der erste
+/// Abruf hat nie stattgefunden. Danach meldet der Broker die Order storniert,
+/// einmal mit einem in sich stimmigen alten Stand (nur ABC, 4 Stück) und einmal
+/// mit dem echten Stand nach der DEF-Füllung (6 Stück), dessen Ausführungsliste
+/// DEF noch nicht oder schon mit offener Provision enthält.
+/// Ausgabe je Fall: gebucht?, Halt, gefüllt, offener Rest, Topfbargeld, Stück, offene Absichten.
+fn reserve_nach_abbruch(fall: &str) -> io::Result<String> {
+    let daten = Testdaten::neu()?;
+    let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let (zeit, referenz) = absicht_ohne_netz(&b)?;
+    let isin = erster_kauf()?.auftrag().isin.clone();
+    let f = |id: &str, stueck, gebuehr: Option<i64>| Ausfuehrungsnachweis {
+        id: id.into(),
+        platz: "IBIS".into(),
+        zeit,
+        stueck,
+        kurs: LIMIT,
+        gebuehr: gebuehr.map(Cent),
+    };
+    let abc = f("ABC", 4, Some(50));
+    let (ausfuehrungen, bargeld, stueck) = match fall {
+        // Stimmig alter Stand: nur ABC, Konto passt dazu.
+        "alt" => (vec![abc], 61_550, 4),
+        // Echter Kontostand, Ausführungsliste noch ohne DEF.
+        "echt-ohne-def" => (vec![abc], 42_350, 6),
+        // Echter Kontostand, DEF da, Provision offen.
+        "echt-def-offen" => (vec![abc, f("DEF", 2, None)], 42_350, 6),
+        // Echter Kontostand, alles vollständig.
+        "echt-voll" => (vec![abc, f("DEF", 2, Some(167))], 42_183, 6),
+        _ => return Err(testfehler("Fall")),
+    };
+    let order = Brokerorder {
+        konto: KONTO.into(),
+        kontrakt: 123,
+        referenz,
+        broker_id: 4711,
+        angelegt: None,
+        richtung: Richtung::Kauf,
+        stueck: 10,
+        limit: LIMIT,
+        orderart: "LMT".into(),
+        gueltigkeit: "DAY".into(),
+        waehrung: "EUR".into(),
+        zustand: KontoStatus::Storniert,
+        korrektur: false,
+        ausfuehrungen,
+        auszug: Kontoauszug {
+            bargeld: Cent(bargeld),
+            bestand: BTreeMap::from([(isin.clone(), stueck)]),
+            ..Kontoauszug::default()
+        },
+    };
+    let r = echtversand::wiederanlauf(&b, |_, _| Ok(order.clone()));
+    let halt = bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?;
+    let j = Journal::oeffnen(&b.daten().join("journal.txt")).map_err(testfehler)?;
+    let lage = j.stand().auftrag(1).ok_or_else(|| testfehler("Lage"))?;
+    let topf = j
+        .stand()
+        .toepfe()
+        .get(&TopfId::A)
+        .ok_or_else(|| testfehler("Topf"))?;
+    let text = format!(
+        "{fall}: gebucht {}, Halt {halt}, gefüllt {}, Rest {}, Bargeld {}, Stück {}",
+        r.is_ok(),
+        lage.gefuellt(),
+        lage.offen_stueck(),
+        topf.bargeld().0,
+        topf.stueck(&isin),
+    );
+    drop(j);
+    let offen = offene_absichten(&b).map_err(testfehler)?.len();
+    Ok(format!("{text}, offene Absichten {offen}"))
+}
+
+#[test]
+fn reserve_nach_abbruch_vor_der_vormerkung() -> io::Result<()> {
+    for fall in ["alt", "echt-ohne-def", "echt-def-offen", "echt-voll"] {
+        eprintln!("{}", reserve_nach_abbruch(fall)?);
+    }
+    Ok(())
+}
