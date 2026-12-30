@@ -100,16 +100,17 @@ fn quellstand(wurzel: &Path, abbild: Option<&Abbild>) -> Result<Vec<(String, Vec
         return Ok(Vec::new());
     }
     let abbild = abbild.ok_or("Git-Index nicht lesbar: kein Abbild vor der Prüfung")?;
-    abbild
+    let auftraege = abbild
         .dateien
         .iter()
         .filter(|(pfad, _)| !geheim_oder_erzeugt(pfad))
-        .map(|(pfad, blob)| {
-            let inhalt = depot_kodex::git::blob(wurzel, blob)
-                .map_err(|e| format!("{pfad} (Index): nicht lesbar: {e}"))?;
-            Ok((pfad.clone(), inhalt))
-        })
-        .collect()
+        .map(|(p, b)| (p.as_str(), b.as_str(), ()));
+    let mut aus = Vec::new();
+    crate::abbild::lies_blobs(wurzel, auftraege, |pfad, inhalt, ()| {
+        aus.push((pfad.to_owned(), inhalt));
+        Ok(())
+    })?;
+    Ok(aus)
 }
 
 /// Eine Datei des Quellstands; `None`, wenn es sie dort nicht gibt.
@@ -1081,6 +1082,49 @@ mod tests {
             matches!(&erg, Err(e) if e.contains("config.toml")),
             "{erg:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn buendel_entspricht_einzelabruf_in_kopie_vergleich_und_export() -> Result<(), String> {
+        let r = sauberes_repo(b"anfang\n")?;
+        let daten = [0, 255, 13, 10, 0].repeat(30000);
+        for name in ["ä gleich.bin", "gleich.bin", ".env"] {
+            schreib(&r, name, &daten)?;
+        }
+        schreib(&r, "leer", b"")?;
+        git_muss(&r, &["add", "-f", "."])?;
+        let mut a = crate::abbild::festhalten(&r)?.ok_or("kein Abbild")?;
+        schreib(&r, "gleich.bin", b"anderer Index")?;
+        git_muss(&r, &["add", "gleich.bin"])?;
+        let mut soll = Vec::new();
+        assert_eq!(a.dateien.len(), 5);
+        for (pfad, id) in &a.dateien {
+            let bytes = depot_kodex::git::blob(&r, id)?;
+            assert_eq!(
+                fs::read(a.kopie.join(pfad)).map_err(|e| e.to_string())?,
+                bytes
+            );
+            if pfad != ".env" {
+                soll.push((pfad.clone(), bytes));
+            }
+        }
+        assert_eq!(quellstand(&r, Some(&a))?, soll);
+        assert!(crate::abbild::vergleiche(&r, &a).is_empty());
+        schreib(&a.kopie, "leer", b"x")?;
+        assert_eq!(
+            crate::abbild::vergleiche(&r, &a),
+            ["leer: während des Gates geändert"]
+        );
+        a.dateien.push(("fehlt".into(), "f".repeat(40)));
+        assert!(quellstand(&r, Some(&a)).is_err());
+        assert!(
+            crate::abbild::vergleiche(&r, &a)
+                .iter()
+                .any(|e| e.contains("fehlt (Index)"))
+        );
+        aufraeumen(&r);
+        let _ = fs::remove_dir_all(r);
         Ok(())
     }
 }
