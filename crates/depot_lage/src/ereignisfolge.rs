@@ -87,7 +87,7 @@ pub struct Messung {
     pub wert_bp: i64,
     pub eunl_bp: i64,
     pub ueberschuss_bp: i64,
-    /// Ab dieser Abrufzeit lagen alle vier verwendeten Kursbelege vor.
+    /// Ab dieser Abrufzeit lagen die Kurs- und Dividendenbelege vor.
     pub belegt_ab: Zeitpunkt,
 }
 
@@ -96,6 +96,7 @@ pub enum Ergebnis {
     Ausstehend,
     KursFehlt(Vec<Kursstelle>),
     Kapitalmassnahme,
+    DividendeOffen,
     Splitverdacht,
     NichtBerechenbar,
     Aufgeloest(Messung),
@@ -520,6 +521,10 @@ fn terminbasis<'a, E>(
 /// Bekannter Dividendenstichtag aus einem strukturierten Kapitalbeleg.
 /// Der Stichtag allein belegt keine Gutschrift auf dem Konto.
 pub fn ex_tag(beleg: &NachrichtBeleg) -> Option<(Isin, Datum)> {
+    dividende(beleg).map(|(isin, tag, _)| (isin, tag))
+}
+
+fn dividende(beleg: &NachrichtBeleg) -> Option<(Isin, Datum, Preis)> {
     if beleg.quelle() != depot_kern::tiingo::QUELLE_KAPITAL {
         return None;
     }
@@ -544,10 +549,13 @@ pub fn ex_tag(beleg: &NachrichtBeleg) -> Option<(Isin, Datum)> {
     if beleg.zeit().datum() != Some(tag) || preis.fein() <= 0 {
         return None;
     }
-    Some((Isin::neu(isin).ok()?, tag))
+    Some((Isin::neu(isin).ok()?, tag, preis))
 }
 
+type Ausschuettungen = BTreeMap<Isin, BTreeMap<Datum, Vec<(Zeitpunkt, Option<Preis>)>>>;
+
 struct Kurse<'a> {
+    dividenden: Ausschuettungen,
     belege: BTreeMap<&'a Isin, BTreeMap<Datum, &'a KursBeleg>>,
     kapitaltage: BTreeMap<Isin, BTreeMap<Datum, Option<Zeitpunkt>>>,
     splitverdachte: BTreeMap<Isin, (Datum, Zeitpunkt)>,
@@ -561,9 +569,15 @@ impl<'a> Kurse<'a> {
         schritt: &mut (impl FnMut() -> Result<(), E> + ?Sized),
     ) -> Result<Self, E> {
         let mut belege = BTreeMap::<_, BTreeMap<_, _>>::new();
+        let mut wechsel = BTreeMap::new();
         for beleg in stand.kurse().iter().take_while(|b| b.abruf() <= jetzt) {
             schritt()?;
             if ist_quellen_schlusskurs(beleg) {
+                if let Some(rate) = beleg.usd_je_eur() {
+                    wechsel
+                        .entry((beleg.isin(), beleg.kurs().handelstag(), beleg.roh()))
+                        .or_insert((beleg.abruf(), rate));
+                }
                 // Behalte den ersten belegten Schluss auch dann, wenn später Korrekturen eintreffen.
                 belege
                     .entry(beleg.isin())
@@ -572,6 +586,7 @@ impl<'a> Kurse<'a> {
                     .or_insert(beleg);
             }
         }
+        let mut dividenden = Ausschuettungen::new();
         let mut kapitaltage = BTreeMap::<_, BTreeMap<_, Option<Zeitpunkt>>>::new();
         for b in stand.kapitalmassnahmen() {
             schritt()?;
@@ -589,13 +604,25 @@ impl<'a> Kurse<'a> {
             .take_while(|b| b.abruf() <= jetzt)
         {
             schritt()?;
-            if let Some((isin, tag)) =
-                depot_journal::kapitalmassnahme::tiingo_split(b).or_else(|| ex_tag(b))
-            {
+            if let Some((isin, tag)) = depot_journal::kapitalmassnahme::tiingo_split(b) {
                 let bekannt = kapitaltage.entry(isin).or_default().entry(tag).or_default();
                 if bekannt.is_none_or(|vorher| b.abruf() < vorher) {
                     *bekannt = Some(b.abruf());
                 }
+            } else if let Some((isin, tag, usd)) = dividende(b) {
+                // Nur der belegte Ex-Tag derselben Rohantwort, nie ein späterer Tageskurs.
+                let fx = wechsel.get(&(&isin, tag, b.roh())).filter(|(zeit, _)| {
+                    *zeit <= b.abruf() && Boerse::Nyse.schluss(tag) == Some(b.zeit())
+                });
+                let euro =
+                    fx.and_then(|(_, rate)| depot_kern::Devisen::mit_referenzkurs(usd, *rate));
+                let ab = b.abruf();
+                dividenden
+                    .entry(isin)
+                    .or_default()
+                    .entry(tag)
+                    .or_default()
+                    .push((ab, euro));
             }
         }
         let splitverdachte = depot_journal::splitverdacht::aktiv(stand, Some(jetzt))
@@ -603,6 +630,7 @@ impl<'a> Kurse<'a> {
             .filter_map(|(isin, b)| Some((isin, (b.zeit().datum()?, b.abruf()))))
             .collect();
         Ok(Self {
+            dividenden,
             belege,
             kapitaltage,
             splitverdachte,
@@ -627,6 +655,40 @@ impl<'a> Kurse<'a> {
         })
     }
 
+    // Brutto je Aktie ohne Wiederanlage. Am Startschluss ist der Abschlag bereits im Preis.
+    fn endwert(
+        &self,
+        isin: &Isin,
+        z: Zeitraum,
+        vor: Option<Zeitpunkt>,
+    ) -> Option<(Preis, Zeitpunkt)> {
+        let ende = self.kurs(isin, z.bis)?;
+        let mut wert = ende.kurs().preis();
+        let mut ab = ende.abruf();
+        if let Some(tage) = self.dividenden.get(isin) {
+            for (_, belege) in tage.range((Excluded(z.von), Included(z.bis))) {
+                let mut einmal = None;
+                for &(zeit, betrag) in belege {
+                    if vor.is_some_and(|t| zeit >= t) {
+                        continue;
+                    }
+                    let euro = betrag?;
+                    if einmal.is_some_and(|p| p != euro) {
+                        return None;
+                    }
+                    if einmal.is_none() {
+                        einmal = Some(euro);
+                        ab = ab.max(zeit);
+                    }
+                }
+                if let Some(euro) = einmal {
+                    wert = wert.checked_add(euro)?;
+                }
+            }
+        }
+        Some((wert, ab))
+    }
+
     fn vor_rendite(&self, isin: &Isin, z: Zeitraum, anker: Zeitpunkt) -> Option<i64> {
         if self.kapitalmassnahme(isin, z, Some(anker)) || self.splitverdacht(isin, z, Some(anker)) {
             return None;
@@ -636,7 +698,7 @@ impl<'a> Kurse<'a> {
         if start.abruf() >= anker || ende.abruf() >= anker {
             return None;
         }
-        normierung::rendite(start.kurs().preis(), ende.kurs().preis())
+        normierung::rendite(start.kurs().preis(), self.endwert(isin, z, Some(anker))?.0)
     }
 
     fn vorfenster(&self, wert: &Isin, eunl: &Isin, anker: Zeitpunkt) -> Vorfenster {
@@ -728,7 +790,7 @@ impl<'a> Kurse<'a> {
             self.kurs(eunl, e.von),
             self.kurs(eunl, e.bis),
         ];
-        let [Some(w0), Some(w1), Some(e0), Some(e1)] = kurse else {
+        let [Some(w0), Some(_), Some(e0), Some(_)] = kurse else {
             return (
                 Ergebnis::KursFehlt(
                     [
@@ -745,10 +807,13 @@ impl<'a> Kurse<'a> {
                 None,
             );
         };
+        let Some((w1, e1)) = self.endwert(wert, w, None).zip(self.endwert(eunl, e, None)) else {
+            return (Ergebnis::DividendeOffen, None);
+        };
         let ergebnis =
             messung(w0, w1, e0, e1).map_or(Ergebnis::NichtBerechenbar, Ergebnis::Aufgeloest);
-        let normiert = normierung::rendite(w0.kurs().preis(), w1.kurs().preis())
-            .zip(normierung::rendite(e0.kurs().preis(), e1.kurs().preis()))
+        let normiert = normierung::rendite(w0.kurs().preis(), w1.0)
+            .zip(normierung::rendite(e0.kurs().preis(), e1.0))
             .and_then(|(w, e)| {
                 let (ar, z_millionstel) = normierung::abnormal(vor, w, e, handelstage);
                 ar.map(|ar_millionstel| Abnormal {
@@ -809,13 +874,18 @@ fn fenster(isin: &Isin, anker: Zeitpunkt, start: Datum, tage: u8) -> Option<Zeit
     Some(Zeitraum { von, bis: start })
 }
 
-fn messung(w0: &KursBeleg, w1: &KursBeleg, e0: &KursBeleg, e1: &KursBeleg) -> Option<Messung> {
-    let [a, b, c, d] = [w0, w1, e0, e1].map(|beleg| beleg.kurs().preis());
+fn messung(
+    w0: &KursBeleg,
+    w1: (Preis, Zeitpunkt),
+    e0: &KursBeleg,
+    e1: (Preis, Zeitpunkt),
+) -> Option<Messung> {
+    let [a, b, c, d] = [w0.kurs().preis(), w1.0, e0.kurs().preis(), e1.0];
     Some(Messung {
         wert_bp: b.checked_sub(a)?.in_bp_von(a)?,
         eunl_bp: d.checked_sub(c)?.in_bp_von(c)?,
         ueberschuss_bp: abstand_bp(a, b, c, d)?,
-        belegt_ab: w0.abruf().max(w1.abruf()).max(e0.abruf()).max(e1.abruf()),
+        belegt_ab: w0.abruf().max(w1.1).max(e0.abruf()).max(e1.1),
     })
 }
 

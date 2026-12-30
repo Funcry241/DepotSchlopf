@@ -589,7 +589,7 @@ fn ex_tag_erkennt_das_sammlerformat_und_fruehere_belege() -> Test {
 }
 
 #[test]
-fn dividendenstichtag_sperrt_nur_betroffene_fenster() -> Test {
+fn dividende_ohne_ex_tag_devisenkurs_bleibt_offen() -> Test {
     let ort = Ort::neu()?;
     let mut journal = ort.journal()?;
     let abruf = "2026-11-23T12:00:00Z";
@@ -618,7 +618,7 @@ fn dividendenstichtag_sperrt_nur_betroffene_fenster() -> Test {
     let b = bericht(&journal, "2026-12-01T22:00:00Z")?;
     let z = eine_zeile(&b)?;
     assert_eq!(ueberschuss(folge(z, 1)?)?, 200);
-    assert!(matches!(folge(z, 5)?.ergebnis, Ergebnis::Kapitalmassnahme));
+    assert!(matches!(folge(z, 5)?.ergebnis, Ergebnis::DividendeOffen));
     assert!(matches!(folge(z, 20)?.ergebnis, Ergebnis::Ausstehend));
     Ok(())
 }
@@ -1351,4 +1351,66 @@ mod langfrist {
         assert_eq!(gefiltert, Bilanz::default());
         Ok(())
     }
+}
+
+#[test]
+fn dividende_ex_tag_in_euro_und_split_bleibt_gesperrt() -> Test {
+    let ort = Ort::neu()?;
+    let mut journal = ort.journal()?;
+    let abruf = "2026-11-23T12:00:00Z";
+    meldung(
+        &mut journal,
+        TAGESSCHAU,
+        abruf,
+        abruf,
+        "NVIDIA veröffentlicht neue Pläne",
+    )?;
+    for id in [EUNL, NVDA] {
+        kurs(&mut journal, id, "2026-11-23", "100")?;
+    }
+    kurs(&mut journal, EUNL, "2026-11-24", "100")?;
+    let tag = datum("2026-11-24")?;
+    let zeitpunkt = schluss(NVDA, tag)?;
+    let preis = Preis::lies_euro("92").ok_or("Schluss")?;
+    let schlusskurs = Kurs::exakt(preis, "EUR", tag, zeitpunkt, Herkunft::Quelle)
+        .map_err(|e| format!("{e:?}"))?;
+    let text = "Tiingo: NVIDIA (US67066G1040) · Dividende 10 USD, ex 2026-11-24";
+    let fx = depot_kern::Devisen::lies_ezb(r#"<gesmes:Envelope xmlns:gesmes="x" xmlns="y"><Cube><Cube time="2026-11-24"><Cube currency="USD" rate="1.25"/></Cube></Cube></gesmes:Envelope>"#).map_err(|e|format!("{e:?}"))?;
+    let beleg = KursBeleg::neu(
+        liste::QUELLE_US,
+        zeitpunkt,
+        text.as_bytes(),
+        isin(NVDA)?,
+        schlusskurs,
+    )?
+    .mit_eroeffnung(preis, &fx)
+    .ok_or("Eröffnung")?;
+    journal.belege_kurs(&beleg).map_err(|e| format!("{e:?}"))?;
+    let bekannt = "2026-11-25T06:00:00Z";
+    meldung(
+        &mut journal,
+        depot_kern::tiingo::QUELLE_KAPITAL,
+        "2026-11-24T21:00:00Z",
+        bekannt,
+        text,
+    )?;
+    let vorher = bericht(&journal, "2026-11-24T22:00:00Z")?;
+    assert_eq!(ueberschuss(folge(eine_zeile(&vorher)?, 1)?)?, -800);
+    let danach = bericht(&journal, bekannt)?;
+    let f = folge(eine_zeile(&danach)?, 1)?;
+    assert_eq!(ueberschuss(f)?, 0);
+    assert!(matches!(&f.ergebnis,Ergebnis::Aufgeloest(m) if m.belegt_ab==zeit(bekannt)?));
+    meldung(
+        &mut journal,
+        depot_kern::tiingo::QUELLE_KAPITAL,
+        "2026-11-24T21:00:00Z",
+        "2026-11-25T06:01:00Z",
+        "Tiingo: NVIDIA (US67066G1040) · Split-Faktor 2 am 2026-11-24",
+    )?;
+    let split = bericht(&journal, "2026-11-25T06:02:00Z")?;
+    assert!(matches!(
+        folge(eine_zeile(&split)?, 1)?.ergebnis,
+        Ergebnis::Kapitalmassnahme
+    ));
+    Ok(())
 }
