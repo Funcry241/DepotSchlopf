@@ -193,7 +193,7 @@ impl Kandidat {
         }
     }
 
-    fn lies(tag: Datum, text: &str) -> Option<Self> {
+    pub(crate) fn lies(tag: Datum, text: &str) -> Option<Self> {
         let mut felder = text.split_ascii_whitespace();
         let version = felder.next()?;
         let lauf = match version {
@@ -455,7 +455,7 @@ pub(crate) fn belege_erstmeinung(
     )
     .map_err(journal)
 }
-fn lies_lauf(text: &str) -> Option<(&str, usize, usize)> {
+pub(crate) fn lies_lauf(text: &str) -> Option<(&str, usize, usize)> {
     let mut felder = text.split_ascii_whitespace();
     let ("v1", art, lauf, buchung, None) = (
         felder.next()?,

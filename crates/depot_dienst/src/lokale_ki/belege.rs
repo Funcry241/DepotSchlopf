@@ -276,6 +276,76 @@ pub(super) fn ergebnis(text: &str, belege: &[Beleg]) -> Option<Ergebnis> {
     })
 }
 
+#[test]
+fn lokale_frage_bleibt_wie_vor_dem_fallbuch() -> Result<(), String> {
+    use depot_journal::Journal;
+    let lauf = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let ort = std::env::temp_dir().join(format!("lokal-e1-{}-{lauf}", std::process::id()));
+    std::fs::create_dir(&ort).map_err(|e| e.to_string())?;
+    let probe = (|| {
+        let pfad = ort.join("journal.txt");
+        let fehler = |e| format!("{e:?}");
+        Journal::einrichten(&pfad).map_err(fehler)?;
+        let mut j = Journal::oeffnen(&pfad).map_err(fehler)?;
+        let tag = Datum::neu(2026, 10, 19).ok_or("Tag")?;
+        let zeit = Zeitpunkt::frankfurt(tag, 8, 0, 0).ok_or("Zeit")?;
+        let bereit = zeit.sekunden();
+        let frage = |j: &Journal| eingabe(&offen(j.stand(), zeit, &BTreeSet::new()));
+        j.belege_wissensstichtag(tag, zeit).map_err(fehler)?;
+        j.begruende(tag, "Schattenberatung", "v1 Beginn 1 0")
+            .map_err(fehler)?;
+        j.begruende(tag, "Schattenkaufthesen gefragt", "v1 1 A")
+            .map_err(fehler)?;
+        j.begruende(
+            tag,
+            "Schattenkandidat",
+            &format!("v2 1 A Erstmeinung DE0007164600 3500 6 10100 - - - {bereit}"),
+        )
+        .map_err(fehler)?;
+        for art in ["halten", "verkaufen"] {
+            j.begruende(
+                tag,
+                "Schattenpositionsvorschlag",
+                &format!("v1 1 A DE0007236101 {art} 5 {bereit}"),
+            )
+            .map_err(fehler)?;
+        }
+        j.begruende(tag, "Schattenberatung", "v1 Ende 1 0")
+            .map_err(fehler)?;
+        // Referenz der lokalen Eingabe auf main 73bf0a5.
+        let mut erwartet = vec![
+            beleg(tag, "Kaufidee DE0007164600 · Auswahl unbelegt · Modell nach 5 Tagen Prognose fehlt · nach 60 Tagen Prognose fehlt".into(), None),
+            beleg(tag, "Halten DE0007236101 · Modell nach 5 Tagen offen · nach 60 Tagen offen".into(), None),
+            beleg(tag, "Komplettverkauf DE0007236101 · Modell nach 5 Tagen offen · nach 60 Tagen offen".into(), None),
+        ];
+        assert_eq!(frage(&j), eingabe(&erwartet), "Widerspruch");
+        j.begruende(
+            tag,
+            "Schattenpositionsvorschlag",
+            &format!("v1 1 B DE0008404005 halten 5 {bereit}"),
+        )
+        .map_err(fehler)?;
+        erwartet.insert(
+            2,
+            beleg(
+                tag,
+                "Halten DE0008404005 · Modell nach 5 Tagen offen · nach 60 Tagen offen".into(),
+                None,
+            ),
+        );
+        assert_eq!(frage(&j), eingabe(&erwartet), "Nachtrag");
+        j.begruende(tag, "Schattenberatung", "v1 Beginn 1 0")
+            .map_err(fehler)?;
+        assert_eq!(frage(&j), eingabe(&erwartet), "Doppelbeginn");
+        Ok(())
+    })();
+    std::fs::remove_dir_all(ort).map_err(|e| e.to_string())?;
+    probe
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

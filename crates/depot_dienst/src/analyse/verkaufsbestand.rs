@@ -157,14 +157,7 @@ fn fenster(
     }
 }
 
-fn datum(a: &AuftragsLage) -> Option<(Datum, bool)> {
-    let mut tage = a.ausfuehrungen.iter().map(|f| f.kurszeit?.frankfurt_tag());
-    let erster = tage.next()??;
-    tage.try_fold((erster, true), |(letzter, gleich), tag| {
-        let tag = tag?;
-        Some((letzter.max(tag), gleich && erster == tag))
-    })
-}
+use depot_lage::kandidatenschatten::fallbuch::datum;
 
 fn zuordnung(stand: &Stand, eintraege: &[(Art, String)]) -> BTreeMap<u64, &'static str> {
     let auftraege = stand

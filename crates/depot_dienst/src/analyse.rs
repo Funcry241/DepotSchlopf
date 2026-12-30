@@ -970,6 +970,13 @@ fn journalpaket(
                 betrieb.fehler.ampel(true),
                 nachher.ampel(),
             ) + &leistung::bericht(stand, zeitraum, &historie.depotwerte)
+                + &depot_lage::kandidatenschatten::fallbuch::bericht(
+                    stand,
+                    eintraege,
+                    zeitraum.von,
+                    zeitraum.bis,
+                    jetzt,
+                )
                 + &depot_lage::lernbilanz::bericht(stand, zeitraum.von, zeitraum.bis)
                 + &kursgrundlage::bericht(daten, stand, zeitraum)
                 + &ciss::bericht(daten, stand, zeitraum, jetzt)
