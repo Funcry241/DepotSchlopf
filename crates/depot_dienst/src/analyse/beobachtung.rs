@@ -1,4 +1,6 @@
 //! Rein lesende Tagesfolge aus dem bestätigten Papierjournal. Kein Wechsel wird ausgeführt.
+mod rechnung;
+pub(crate) mod schreiber;
 use crate::bewaehrungstor::{
     Abschluss, Phase, Verfahren,
     folge::{Folge, Start},
@@ -161,18 +163,26 @@ fn auswerten(
     ))
 }
 
-pub(crate) fn bericht(stand: &Stand, eintraege: &[(Art, String)], bis: Datum) -> String {
+pub(crate) fn bericht(
+    daten: &std::path::Path,
+    stand: &Stand,
+    eintraege: &[(Art, String)],
+    bis: Datum,
+) -> String {
     let anzahl = depot_lage::kandidatenschatten::fallbuch::beratungswahlen(stand, bis);
     let mut text = format!(
         "\n## R10 · Beobachtung bis {bis}\n\n{anzahl} eindeutige Beratungswahlen aus R08 seit Journalbeginn. Nur belegte tägliche Nettopaare zählen. Keine Freigabe, keine Umschaltung. Rückfallprobe ab dem zehnten Folgetag bei Gegenbeleg.\n\n"
     );
     for (name, verfahren, minimum) in WEGE {
-        let stand = auswerten(eintraege, bis, name, verfahren)
+        let befund = schreiber::lesen(daten, stand, eintraege, bis, name, verfahren)
             .unwrap_or_else(|grund| format!("offen · {grund}"));
-        let _ = writeln!(text, "- {name} · {minimum} · {stand}");
+        let _ = writeln!(text, "- {name} · {minimum} · {befund}");
     }
     text
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod paarprobe;

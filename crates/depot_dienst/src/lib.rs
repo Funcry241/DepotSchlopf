@@ -230,6 +230,7 @@ impl Umwelt for System {
 pub fn lagerechner(umwelt: std::sync::Arc<dyn Umwelt>) -> Lagerechner {
     let lesecache = std::sync::Mutex::new(depot_journal::Lesecache::default());
     let vergleich = std::sync::Mutex::new(papiervergleich::Schreiber::default());
+    let paare = std::sync::Mutex::new(analyse::beobachtung::schreiber::Schreiber::default());
     Box::new(move |wurzel: &Path, jetzt: Zeitpunkt| {
         let daten = wurzel.join("daten");
         let sperren = sperrdateien(&daten);
@@ -267,6 +268,10 @@ pub fn lagerechner(umwelt: std::sync::Arc<dyn Umwelt>) -> Lagerechner {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .aktualisiere(&daten, stand, eintraege.len(), jetzt);
+                paare
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .aktualisiere(&daten, stand, eintraege, jetzt);
                 bild.wiederanlauf =
                     depot_lage::wiederanlauf::Diagnose::lies(&daten, stand, eintraege);
             }

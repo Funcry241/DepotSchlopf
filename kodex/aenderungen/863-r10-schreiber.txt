@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: R10 · Tägliche Nettopaare für S1 bis S4 getrennt festhalten
+pfade:
+crates/depot_dienst/src/analyse.rs
+crates/depot_dienst/src/analyse/beobachtung.rs
+crates/depot_dienst/src/analyse/beobachtung/paarprobe.rs
+crates/depot_dienst/src/analyse/beobachtung/rechnung.rs
+crates/depot_dienst/src/analyse/beobachtung/schreiber.rs
+crates/depot_dienst/src/analyse/beobachtung/schreiber/lieferung.rs
+crates/depot_dienst/src/lib.rs
+docs/BEWAEHRUNG_BEOBACHTUNG.md
