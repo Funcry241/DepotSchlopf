@@ -523,3 +523,96 @@ fn beide_profile_haben_eigene_tageslimits_und_echt_eroeffnet_keinen_papiertag() 
     drop(journal);
     fs::remove_dir_all(daten).map_err(|e| e.to_string())
 }
+
+#[test]
+fn echttakt_gilt_ueber_berater_zwecke_und_neustart() -> Result<(), String> {
+    use depot_kern::messlatte::ibkr::{LANGFRIST, PLAN_ECHT};
+    assert_eq!(LANGFRIST.ki_takt.ki_anfragen_pro_tag_max, 1);
+    assert_eq!(PLAN_ECHT.ki_takt, LANGFRIST.ki_takt);
+    let pfad = journalpfad("echttakt")?;
+    let daten = pfad.parent().ok_or("Journalordner")?;
+    Bereich::<Echt>::einrichten(daten, KONTO).map_err(|e| e.to_string())?;
+    Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+    let oeffnen = || Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"));
+    let mut j = oeffnen()?;
+    let tag = Datum::neu(2026, 11, 26).ok_or("Datum")?;
+    let anteil = KiBudgetAufteilung::neu(Cent(1_000), Cent(1_000)).ok_or("Anteil")?;
+    speichere(
+        &mut j,
+        daten,
+        tag,
+        KiBudgetPaket {
+            dachs: anteil,
+            maus: anteil,
+        },
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let echt = KiKontobereich::Echt;
+    let zweck = KiZweck::Erstmeinung;
+    let aus = Some(crate::ki_einstellungen::echt_profil().dachs);
+    assert_eq!(
+        j.pruefe_ki_im_bereich(echt, BERATER, tag, 1, zweck, aus),
+        Err(Sperre::TagVoll)
+    );
+    let erste = j
+        .reserviere_ki_im_bereich(echt, BERATER, tag, 1, zweck, None)
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        j.pruefe_ki_im_bereich(echt, BERATER, tag, 1, zweck, None),
+        Err(Sperre::TagVoll)
+    );
+    drop(j);
+    let mut j = oeffnen()?;
+    let vorher = j.bestaetigt();
+    let zwei = Some(BeraterEinstellung {
+        max_aufrufe: 2,
+        ..BeraterEinstellung::standard(BERATER)
+    });
+    for (wer, art, wahl) in [
+        (BERATER, zweck, None),
+        (BERATER, zweck, zwei),
+        (BeraterId::Maus, zweck, None),
+        (BeraterId::Maus, KiZweck::Simulation, None),
+        (BERATER, KiZweck::Vorbereitung, None),
+    ] {
+        assert_eq!(
+            j.pruefe_ki_im_bereich(echt, wer, tag, 1, art, wahl),
+            Err(Sperre::TagVoll)
+        );
+        assert_eq!(
+            j.reserviere_ki_im_bereich(echt, wer, tag, 1, art, wahl)
+                .err(),
+            Some(Sperre::TagVoll)
+        );
+    }
+    assert_eq!(j.bestaetigt(), vorher);
+    let nr = erste.buchungsnummer();
+    j.belege_ki_aufruf(&crate::KiAufruf {
+        nr,
+        anbieter: "Probe".into(),
+        modell: "Probe".into(),
+        vorlage: "a".repeat(64),
+        frage: Some("b".repeat(64)),
+        antwort: Some("c".repeat(64)),
+        token_ein: Some(10),
+        token_aus: Some(2000),
+        ergebnis: crate::KiAufrufErgebnis::Ausgabelimit,
+    })
+    .map_err(|e| format!("{e:?}"))?;
+    j.rechne_ki_ab(&erste.abrechnung(10, 2000).ok_or("Abrechnung")?)
+        .map_err(|e| format!("{e:?}"))?;
+    drop(j);
+    let mut j = oeffnen()?;
+    assert_eq!(
+        j.reserviere_ki_wiederholung(nr, None).err(),
+        Some(Sperre::TagVoll)
+    );
+    assert_eq!(j.stand().ki().buchungen().len(), 1);
+    j.reserviere(BERATER, tag, 1)
+        .map_err(|e| format!("{e:?}"))?;
+    let morgen = tag.plus_tage(1).ok_or("Folgetag")?;
+    j.reserviere_ki_im_bereich(echt, BeraterId::Maus, morgen, 2, zweck, None)
+        .map_err(|e| format!("{e:?}"))?;
+    drop(j);
+    fs::remove_dir_all(daten).map_err(|e| e.to_string())
+}
