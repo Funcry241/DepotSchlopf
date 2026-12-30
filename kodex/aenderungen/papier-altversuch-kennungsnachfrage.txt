@@ -1,0 +1,10 @@
+klasse: Funktion
+zweck: Fehlende dauerhafte Broker-ID des aktuellen Papier-Versandversuchs nach einem gescheiterten Vollabgleich automatisch lesend nachfragen und vollständigen Papierabgleich wiederholen
+pfade:
+crates/depot_auftrag/src/versand.rs
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_kern/src/ibkr_papier.rs
+crates/depot_sammler/src/ibkr/abgleich.rs
+crates/depot_sammler/src/ibkr/abgleich/pilot_tests.rs
+crates/depot_sammler/src/ibkr/pilotstand.rs
+docs/ibkr-papierprobe.md

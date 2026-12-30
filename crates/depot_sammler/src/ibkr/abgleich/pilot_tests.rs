@@ -369,6 +369,130 @@ fn unbekannter_versand_bleibt_auch_mit_passender_referenz_offen() -> Result<(), 
 }
 
 #[test]
+fn fehlende_kennung_wird_nur_aus_vollstaendigem_abruf_uebernommen() -> Result<(), String> {
+    use super::super::pilotstand::fehlende_kennung_mit_abruf;
+
+    let (zeit, isin) = zeit_und_isin()?;
+    let genehmigung = genehmigung(&isin, zeit)?;
+    let test = Testjournal::papierpilot()?;
+    let papier = vorbedingung(papierbereich(&test.0))?;
+    let mut broker = Probebroker {
+        zeit,
+        referenz: String::new(),
+        bestaetigung_fehlt: true,
+    };
+    let mut pilot = vorbedingung(Papierpilot::oeffnen(&test.0, KONTO))?;
+    assert!(pilot.starten(&mut broker, &genehmigung, zeit).is_err());
+    drop(pilot);
+
+    let vor = vorbedingung(fs::read(test.pfad()))?;
+    let nachfrage = |papier: &Bereich<Papier>,
+                     abfrage: &depot_journal::ibkr_auftrag::Pilotabfrage,
+                     gelesen: &Isin,
+                     storno: Option<&depot_journal::ibkr_auftrag::StornoKennung>|
+     -> Result<Brokerorder, &'static str> {
+        assert_eq!(papier.konto(), KONTO);
+        assert_eq!(gelesen, &isin);
+        assert_eq!(abfrage.referenz, broker.referenz);
+        assert_eq!(abfrage.broker_id, None);
+        assert!(storno.is_none());
+        Ok(Brokerorder {
+            konto: KONTO.into(),
+            kontrakt: abfrage.kontrakt,
+            referenz: abfrage.referenz.clone(),
+            broker_id: u64::try_from(BROKER_ID).map_err(|_| "Broker-ID")?,
+            angelegt: Some(zeit),
+            richtung: Richtung::Kauf,
+            stueck: abfrage.stueck,
+            limit: abfrage.limit,
+            orderart: "LMT".into(),
+            gueltigkeit: "DAY".into(),
+            waehrung: "EUR".into(),
+            zustand: KontoStatus::Offen,
+            korrektur: false,
+            ausfuehrungen: Vec::new(),
+            auszug: Kontoauszug {
+                bargeld: START,
+                offene: BTreeSet::from([abfrage.nr]),
+                ..Kontoauszug::default()
+            },
+        })
+    };
+    assert!(fehlende_kennung_mit_abruf(&test.0, &papier, |_, _, _, _| Err("Mehrdeutig")).is_err());
+    assert_eq!(vorbedingung(fs::read(test.pfad()))?, vor);
+    assert!(
+        fehlende_kennung_mit_abruf(&test.0, &papier, |p, a, i, s| {
+            let mut fremd = nachfrage(p, a, i, s)?;
+            fremd.referenz.push('x');
+            Ok(fremd)
+        })
+        .is_err()
+    );
+    assert_eq!(vorbedingung(fs::read(test.pfad()))?, vor);
+    fehlende_kennung_mit_abruf(&test.0, &papier, nachfrage)?;
+    let journal = test.oeffnen()?;
+    let kennung = journal
+        .stand()
+        .pilotauftragskennung(KONTO)?
+        .ok_or("Kennung fehlt")?;
+    assert_eq!(
+        kennung.broker_id,
+        u64::try_from(BROKER_ID).map_err(|_| "Broker-ID")?
+    );
+    drop(journal);
+    let nach = vorbedingung(fs::read(test.pfad()))?;
+    let aufgerufen = std::cell::Cell::new(false);
+    assert!(
+        fehlende_kennung_mit_abruf(&test.0, &papier, |_, _, _, _| {
+            aufgerufen.set(true);
+            Err("Nicht erwartet")
+        })
+        .is_err()
+    );
+    assert!(!aufgerufen.get());
+    assert_eq!(vorbedingung(fs::read(test.pfad()))?, nach);
+    Ok(())
+}
+
+#[test]
+fn kennungsnachfrage_wiederholt_vollabgleich_nur_einmal() {
+    use depot_journal::ibkr_auftrag::PILOTKENNUNG_FEHLT;
+    let laeufe = std::cell::Cell::new(0_u32);
+    let nachfragen = std::cell::Cell::new(0_u32);
+    assert_eq!(
+        abgleich_mit_kennungsnachfrage(
+            Anlass::Dienststart("Generation"),
+            || {
+                laeufe.set(laeufe.get().saturating_add(1));
+                Err(PILOTKENNUNG_FEHLT.into())
+            },
+            || {
+                nachfragen.set(nachfragen.get().saturating_add(1));
+                Ok(())
+            }
+        ),
+        Err(PILOTKENNUNG_FEHLT.into())
+    );
+    assert_eq!((laeufe.get(), nachfragen.get()), (2, 1));
+    laeufe.set(0);
+    assert_eq!(
+        abgleich_mit_kennungsnachfrage(
+            Anlass::Regulaer(None),
+            || {
+                laeufe.set(laeufe.get().saturating_add(1));
+                Err("Anderer Halt".into())
+            },
+            || {
+                nachfragen.set(nachfragen.get().saturating_add(1));
+                Ok(())
+            }
+        ),
+        Err("Anderer Halt".into())
+    );
+    assert_eq!((laeufe.get(), nachfragen.get()), (1, 1));
+}
+
+#[test]
 fn bisherige_numerische_referenz_bleibt_fuer_andere_auftraege_gueltig() -> Result<(), String> {
     let (zeit, isin) = zeit_und_isin()?;
     let genehmigung = genehmigung(&isin, zeit)?;
