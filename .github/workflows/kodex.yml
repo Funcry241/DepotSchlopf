@@ -216,6 +216,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       update: ${{ steps.filter.outputs.update }}
+      zusatz: ${{ steps.filter.outputs.zusatz }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -470,11 +471,12 @@ jobs:
           retention-days: 30
 
   kodex-windows-update:
+    # Pflicht nur bei Update-relevanten Pfaden und auf main; kodex-windows wartet darauf.
     needs: [kodex-tor, windows-update-filter]
     if: ${{ !cancelled() && needs.kodex-tor.outputs.start == 'true' && needs.windows-update-filter.result == 'success' && needs.windows-update-filter.outputs.update == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 40
-    steps:
+    steps: &windows-update-schritte
       - name: Temporäre Dateien im Arbeitsbereich des Runners ablegen
         shell: pwsh
         run: |
@@ -555,6 +557,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  kodex-windows-update-zusatz:
+    # Dieselbe Gegenprobe läuft bei übrigen PRs nur mit, damit main den PR-Lauf
+    # übernehmen kann. kodex-windows wartet nicht darauf; ohne grünen Lauf prüft main selbst.
+    needs: [kodex-tor, windows-update-filter]
+    if: ${{ !cancelled() && needs.kodex-tor.outputs.start == 'true' && needs.windows-update-filter.result == 'success' && needs.windows-update-filter.outputs.zusatz == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps: *windows-update-schritte
+
   kodex-windows:
     # Der bisherige Windows-Check bleibt das gemeinsame Ergebnis beider Prüfungen.
     needs: [kodex-tor, kodex-nachweis, windows-update-filter, kodex-windows-gate, kodex-windows-update]
@@ -593,8 +604,8 @@ jobs:
         run: python -B .github/scripts/windows_update.py sammelcheck
 
   kodex-pr-nachweis:
-    needs: [kodex, kodex-windows, kodex-windows-update]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.kodex.result == 'success' && needs.kodex-windows.result == 'success' && needs.kodex-windows-update.result == 'success' }}
+    needs: [kodex, kodex-windows, kodex-windows-update, kodex-windows-update-zusatz]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.kodex.result == 'success' && needs.kodex-windows.result == 'success' && (needs.kodex-windows-update.result == 'success' || needs.kodex-windows-update-zusatz.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
