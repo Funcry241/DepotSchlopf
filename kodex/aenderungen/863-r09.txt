@@ -1,0 +1,4 @@
+klasse: DokuOnly
+zweck: R09 · V3-Hauptmessung und Folgeregeln für den Satelliten festhalten
+pfade:
+docs/MATHEMATIK.md
