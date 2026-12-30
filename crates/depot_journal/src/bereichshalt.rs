@@ -138,6 +138,11 @@ pub fn pruefe(daten: &Path, bereichsdaten: &Path) -> Result<(), String> {
         return Err("Der Handel in diesem Bereich ist angehalten.".into());
     }
     if bereichsdaten == daten.join("echt") {
+        if crate::bereich::Bereich::<crate::bereich::Echt>::ruecksicherung_offen(daten)
+            .map_err(|_| "Rücksicherungsstatus nicht lesbar.")?
+        {
+            return Err("Echtgeld nach Rücksicherung gesperrt. Aktuellen Stand abgleichen.".into());
+        }
         if ist_gesetzt(&bereichsdaten.join(aufheben::E3_HALT))? {
             return Err("Echtgeld bleibt gesperrt.".into());
         }
@@ -152,6 +157,33 @@ pub fn pruefe(daten: &Path, bereichsdaten: &Path) -> Result<(), String> {
                 return Err(grund);
             }
         }
+    }
+    Ok(())
+}
+
+/// Reine Archivprüfung. Eine begonnene Sperre ist kein Freibeleg.
+/// Gemeinsame Zähler können nach weiteren Ereignissen höher als der Marker sein.
+pub fn pruefe_sicherung(daten: &Path) -> Result<(), String> {
+    let stand = speicher::hoechste(daten)?;
+    for name in [BEIDE, VERWECHSLUNG, BEREICH] {
+        if let Some(text) = speicher::lesen(&daten.join(name))?
+            && let Some(nr) = speicher::generation(name, &text)?
+            && stand.is_none_or(|s| nr > s)
+        {
+            return Err("Gemeinsamer Halt und Generation widersprechen sich.".into());
+        }
+    }
+    let echt = daten.join("echt");
+    let zaehler = speicher::hoechste(&echt)?;
+    let marker = speicher::lesen(&echt.join(BEREICH))?;
+    if let Some(text) = marker {
+        if let Some(nr) = speicher::generation(BEREICH, &text)?
+            && zaehler != Some(nr)
+        {
+            return Err("Echthalt und Generation widersprechen sich.".into());
+        }
+    } else if zaehler.is_some() {
+        return Err("Echthalt fehlt trotz vorhandener Generation.".into());
     }
     Ok(())
 }
