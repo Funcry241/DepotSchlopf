@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use depot_journal::Stand;
 use depot_kern::Zeitpunkt;
 use depot_lage::kandidatenschatten::quellen::{Quellengewicht, gewichte};
-use depot_lage::kandidatenschatten::{Auswahl, Thesenstand, kaufthesen_auswertung};
+use depot_lage::kandidatenschatten::{Auswahl, Thesenstand, kaufthesen_im_fallbuch};
 
 use super::{Zeitraum, prozent};
 
@@ -33,7 +33,7 @@ pub(super) fn bericht(
     buch: &[super::OrderZeile],
     positionen: &[depot_lage::kandidatenschatten::positionen::Positionszeile],
 ) {
-    let zeilen = kaufthesen_auswertung(stand, zeitraum.von, zeitraum.bis, jetzt);
+    let zeilen = kaufthesen_im_fallbuch(stand, zeitraum.von, zeitraum.bis, jetzt);
     super::chancen::bericht(text, stand, buch, jetzt, &zeilen, positionen);
     if zeilen.is_empty() {
         return;

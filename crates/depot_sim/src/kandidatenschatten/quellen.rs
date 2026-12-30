@@ -1,11 +1,12 @@
 //! Vorschlagsgewichte im Schatten aus auswertbaren Papierentscheidungen.
+use crate::kandidatenschatten::fallbuch::kandidaten;
 
 use std::collections::BTreeMap;
 
 use depot_journal::Stand;
 use depot_kern::{Datum, Isin};
 
-use crate::schattenkandidaten::{Phase, kandidaten, kaufquellen};
+use crate::schattenkandidaten::{Phase, kaufquellen};
 
 use super::{Auswahl, KaufthesenZeile, Thesenstand};
 

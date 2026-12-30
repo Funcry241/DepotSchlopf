@@ -20,7 +20,7 @@ pub enum Richtung {
     Verkaufen,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Positionsthese {
     pub tag: Datum,
     pub topf: TopfId,
@@ -106,7 +106,7 @@ pub(crate) fn belege(
     Ok(())
 }
 
-fn lies(tag: Datum, text: &str) -> Option<Positionsthese> {
+pub(super) fn lies(tag: Datum, text: &str) -> Option<Positionsthese> {
     let mut felder = text.split_whitespace();
     if felder.next()? != "v1" {
         return None;
@@ -194,13 +194,29 @@ pub fn auswertung(stand: &Stand, von: Datum, bis: Datum, jetzt: Zeitpunkt) -> Ve
         .into_iter()
         .map(|l| (l.tag, l.lauf))
         .collect();
-    let markt = markt(stand, bis, jetzt);
-    stand
+    let thesen = stand
         .begruendungen()
         .iter()
         .filter(|(tag, wer, _)| wer == BELEG && (von..=bis).contains(tag))
         .filter_map(|(tag, _, text)| lies(*tag, text))
-        .filter(|t| t.bereit <= jetzt && laeufe.contains(&(t.tag, t.lauf)))
+        .filter(|t| t.bereit <= jetzt && laeufe.contains(&(t.tag, t.lauf)));
+    zeilen(stand, bis, jetzt, thesen)
+}
+
+pub fn im_fallbuch(stand: &Stand, von: Datum, bis: Datum, jetzt: Zeitpunkt) -> Vec<Positionszeile> {
+    let thesen = super::fallbuch::positionen(stand)
+        .filter(|t| t.bereit <= jetzt && (von..=bis).contains(&t.tag));
+    zeilen(stand, bis, jetzt, thesen)
+}
+
+fn zeilen(
+    stand: &Stand,
+    bis: Datum,
+    jetzt: Zeitpunkt,
+    thesen: impl Iterator<Item = Positionsthese>,
+) -> Vec<Positionszeile> {
+    let markt = markt(stand, bis, jetzt);
+    thesen
         .map(|these| Positionszeile {
             kurz: positionsstand(&markt, &these, 5).unwrap_or(Positionsstand::NichtBewertbar),
             mittel: positionsstand(&markt, &these, 20).unwrap_or(Positionsstand::NichtBewertbar),

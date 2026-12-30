@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: R06 · Bardividenden am Ex-Tag in der Ereignisfolge berücksichtigen
+pfade:
+crates/depot_dienst/src/analyse/ereignisfolge.rs
+crates/depot_journal/src/kursbeleg.rs
+crates/depot_lage/src/ereignisfolge.rs
+crates/depot_lage/src/ereignisfolge/weltmodell.rs
+crates/depot_lage/tests/ereignisfolge.rs

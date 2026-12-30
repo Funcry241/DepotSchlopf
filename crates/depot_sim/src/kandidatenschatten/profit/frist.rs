@@ -106,38 +106,47 @@ pub(super) fn bericht(
     text.push_str("\n### P3 · Frist fünf Börsentage verlängern\n\nJe Verkauf in Cent. Netto nach Gebühren. Nur eindeutige Einzelkäufe mit vollständigem Verkauf. Schutzstopp zum nächsten Schluss, bei Limitlücke offen. 20T ist der Haupttermin. Folgekäufe bis Valuta sperren das Urteil.\n\n");
     let mut lose = BTreeMap::new();
     let mut zahl = 0usize;
+    let mut gesehen = std::collections::BTreeSet::new();
     for (beleg, fuellung) in stand.ausfuehrungsfolge() {
-        let key = (beleg.topf, &beleg.isin);
-        let Some(zeit) = fuellung.kurszeit.filter(|datum| *datum <= marktstand.jetzt) else {
-            lose.insert(key, None);
+        let Some(a) = stand.auftrag(beleg.nr) else {
             continue;
         };
-        let Some(tag) = zeit.frankfurt_tag() else {
+        let key = (beleg.topf, &beleg.isin);
+        if !gesehen.insert(beleg.nr) {
+            continue;
+        }
+        let Some((tag, gleich)) = super::super::fallbuch::datum(a) else {
+            lose.insert(key, None);
             continue;
         };
         if tag > bis {
             continue;
         }
-        let wert = fuellung.kurs.mal_stueck(fuellung.stueck);
+        let wert = super::super::fallbuch::ausgefuehrt(a, tag).filter(|_| {
+            gleich
+                && !a.zustand.offen()
+                && a.ausfuehrungen
+                    .iter()
+                    .all(|f| f.kurszeit.is_some_and(|t| t <= marktstand.jetzt))
+        });
         if beleg.richtung == Richtung::Kauf {
             let stopp = beleg
                 .stopp_bp
+                .filter(|_| a.ausfuehrungen.iter().all(|f| f.kurs == fuellung.kurs))
                 .and_then(|bp| fuellung.kurs.anteil_bp_auf(10_000_i64.checked_sub(bp)?));
-            let los = wert
-                .and_then(|werte| werte.checked_add(fuellung.gebuehr))
-                .map(|einsatz| Los {
-                    tag,
-                    stueck: fuellung.stueck,
-                    stopp,
-                    einsatz,
-                });
+            let los = wert.map(|v| Los {
+                tag,
+                stueck: v.stueck,
+                stopp,
+                einsatz: v.netto,
+            });
             lose.entry(key)
                 .and_modify(|lauf| *lauf = None)
                 .or_insert(los);
             continue;
         }
         let los = lose.remove(&key).flatten().filter(|lauf| {
-            lauf.stueck == fuellung.stueck
+            wert.as_ref().is_some_and(|v| lauf.stueck == v.stueck)
                 && tag >= lauf.tag
                 && marktstand
                     .kapitalwechsel(&beleg.isin, lauf.tag, tag)
@@ -155,9 +164,7 @@ pub(super) fn bericht(
             "- {tag} #{} {} {:?} · ",
             beleg.nr, beleg.isin, beleg.anlass
         );
-        if let Some((lauf, netto)) =
-            los.zip(wert.and_then(|werte| werte.checked_sub(fuellung.gebuehr)))
-        {
+        if let Some((lauf, netto)) = los.zip(wert.map(|v| v.netto)) {
             let _ = write!(
                 text,
                 "realisiert {:+} Cent",
@@ -166,7 +173,7 @@ pub(super) fn bericht(
             let v = super::super::verkauf::Verkauf {
                 tag,
                 isin: beleg.isin.clone(),
-                stueck: fuellung.stueck,
+                stueck: lauf.stueck,
                 netto,
             };
             for abstand in [5, 20, 60] {

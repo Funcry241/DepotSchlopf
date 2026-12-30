@@ -1,10 +1,11 @@
 //! Papierforschung. Die Blindfrage wird getrennt von jedem späteren Befund gebaut.
 use super::{
     BTreeMap, BTreeSet, Boerse, Cent, Datum, Isin, Markt, Phase, Preis, Rundung, Stand, Zeitpunkt,
-    beratungslaeufe, boerse_von, entscheidungen, erloes, kandidaten, kaufpreis, kaufthesen, markt,
+    beratungslaeufe, boerse_von, entscheidungen, erloes, kaufpreis, kaufthesen, markt,
     modell_stueck, papierorder_schluss, phasenbelege, positionen, verkauf,
 };
 use crate::ausfuehrung::Richtung;
+use crate::schattenkandidaten::kandidaten;
 use depot_journal::{AuftragsLage, aufloesung::zieltag};
 use depot_kern::{TopfId, abdruck::sha256_hex};
 use std::fmt::Write as _;
