@@ -82,6 +82,7 @@ fn titel(art: Art) -> Option<&'static str> {
         Art::Topf => "Bestand erfasst",
         Art::TopfUmbuchung => "Betrag umgebucht",
         Art::Ausstiegsabgleich => "Ausstieg abgeglichen",
+        Art::IbkrVortag => "Papier-Vortagsversuch abgeschlossen, Verlauf unbelegt",
         Art::IbkrPilot => "IBKR-Probekauf abgeglichen",
         Art::EchtVersand => "Echtgeldversand begonnen",
         Art::EchtAbgleich => "Echtkonto abgeglichen",

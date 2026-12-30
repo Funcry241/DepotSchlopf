@@ -1,0 +1,17 @@
+klasse: Funktion
+zweck: Ungeklärten Papier-Erstversuch vom Vortag ohne Verlaufsbehauptung nur bei übereinstimmendem Konto lesend abschließen gemäß Otter #2074 und Dachs #2079
+pfade:
+crates/depot_auftrag/src/papierautomatik.rs
+crates/depot_dienst/src/analyse/chronik.rs
+crates/depot_dienst/src/analyse/journal.rs
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/src/ibkr_auftrag/beleg.rs
+crates/depot_journal/src/ibkr_auftrag/weg_v.rs
+crates/depot_journal/src/stand.rs
+crates/depot_journal/tests/ibkr_auftrag.rs
+crates/depot_regelwerk/src/papierprobe.rs
+crates/depot_sammler/src/ibkr/abgleich.rs
+crates/depot_sammler/src/ibkr/pilotstand.rs
+crates/depot_sammler/src/ibkr/pilotstand/weg_v.rs
+docs/ibkr-papierprobe.md
