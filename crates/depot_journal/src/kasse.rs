@@ -398,6 +398,9 @@ impl KiStand {
         buchung: &Buchung,
         paket: KiBudgetPaket,
     ) -> Result<(), Sperre> {
+        if bereich == KiKontobereich::Echt {
+            self.pruefe_echtjahr(buchung)?;
+        }
         let kosten = self
             .bereich_monatskosten(buchung.berater, buchung.datum, bereich)?
             .checked_add(buchung.reserviert)
@@ -1068,5 +1071,75 @@ fn pruefe_zusatzreserve(
     if frei < morgen || jahr_frei < morgen {
         return Err(depot_ki::Sperre::ErstmeinungReserviert);
     }
+    Ok(())
+}
+
+impl KiStand {
+    // Abrechnung ersetzt im selben Journalplatz die volle Reservierung durch den Istbetrag.
+    // Den ursprünglichen Buchungstag auch über den Jahreswechsel beibehalten.
+    fn pruefe_echtjahr(&self, neu: &Buchung) -> Result<(), Sperre> {
+        if self.buchungen.len() != self.bereiche.len() || neu.reserviert < Cent::NULL {
+            return Err(Sperre::Rechenfehler);
+        }
+        let gesamt = self
+            .buchungen
+            .iter()
+            .zip(&self.bereiche)
+            .filter(|(b, ziel)| {
+                **ziel == KiKontobereich::Echt && b.datum.jahr() == neu.datum.jahr()
+            })
+            .try_fold(neu.reserviert, |sum, (b, _)| {
+                if b.reserviert < Cent::NULL {
+                    return None;
+                }
+                sum.checked_add(b.reserviert)
+            })
+            .ok_or(Sperre::Rechenfehler)?;
+        if gesamt > depot_kern::messlatte::ibkr::LANGFRIST.ki_budget_jahr_gemeinsam {
+            return Err(Sperre::JahresbudgetErschoepft);
+        }
+        Ok(())
+    }
+}
+#[test]
+fn echtjahr_ueber_beide_berater_mit_offener_reserve_und_istbetrag() -> Result<(), String> {
+    let tag = Datum::neu(2026, 1, 1).ok_or("Tag")?;
+    let neu = Buchung {
+        berater: BeraterId::Maus,
+        datum: Datum::neu(2026, 12, 31).ok_or("Tag")?,
+        zyklus: 1,
+        reserviert: Cent(10),
+    };
+    let mut k = KiStand::default();
+    for (bereich, datum, wert) in [
+        (KiKontobereich::Papier, tag, 2000),
+        (
+            KiKontobereich::Echt,
+            Datum::neu(2025, 12, 31).ok_or("Tag")?,
+            1800,
+        ),
+        (KiKontobereich::Echt, tag, 1790),
+    ] {
+        k.bereiche.push(bereich);
+        k.buchungen.push(Buchung {
+            berater: BeraterId::Dachs,
+            datum,
+            zyklus: 1,
+            reserviert: Cent(wert),
+        });
+    }
+    assert_eq!(k.pruefe_echtjahr(&neu), Ok(()));
+    let mehr = Buchung {
+        reserviert: Cent(11),
+        ..neu
+    };
+    assert_eq!(
+        k.pruefe_echtjahr(&mehr),
+        Err(Sperre::JahresbudgetErschoepft)
+    );
+    k.buchungen.last_mut().ok_or("Reserve")?.reserviert = Cent(1789);
+    assert_eq!(k.pruefe_echtjahr(&mehr), Ok(()));
+    k.bereiche.pop();
+    assert_eq!(k.pruefe_echtjahr(&mehr), Err(Sperre::Rechenfehler));
     Ok(())
 }
