@@ -547,6 +547,24 @@ impl KiStand {
         if einstellung.auswahl.modell().berater() != berater {
             return Err(Sperre::Rechenfehler);
         }
+        // Beide Echtprofile teilen den Langfrist-Takt. Jede Reservierung zählt
+        // bereichsweit, auch nach Abrechnung, Modellwechsel oder Neustart.
+        if bereich == KiKontobereich::Echt {
+            let takt = depot_kern::messlatte::ibkr::LANGFRIST.ki_takt;
+            let limit = usize::from(takt.ki_anfragen_pro_tag_max).min(einstellung.max_aufrufe);
+            let belegt = self
+                .buchungen
+                .iter()
+                .zip(&self.bereiche)
+                .filter(|(b, ziel)| **ziel == bereich && b.datum == datum)
+                .take(limit)
+                .count();
+            return if belegt >= limit {
+                Err(Sperre::TagVoll)
+            } else {
+                Ok(())
+            };
+        }
         if zweck == KiZweck::Simulation
             || einstellung.max_aufrufe >= depot_kern::modelle::MAX_BERATER_AUFRUFE
         {

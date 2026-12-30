@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Den gemeinsamen Langfrist-Tageshöchstwert bei jeder neuen Echt-KI-Reservierung aus dem Journal prüfen
+pfade:
+crates/depot_journal/src/datei/ki_bereichsprobe.rs
+crates/depot_journal/src/kasse.rs

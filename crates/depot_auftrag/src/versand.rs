@@ -20,7 +20,7 @@ use ibapi::subscriptions::SubscriptionItem;
 use super::Probe;
 
 const PAPIER_PORT: u16 = 4002;
-const CLIENT_ID: i32 = 357;
+const CLIENT_ID: i32 = depot_kern::ibkr_papier::AUFTRAGS_CLIENT_ID;
 const FRIST: Duration = Duration::from_secs(15);
 
 #[derive(Debug)]
@@ -94,17 +94,9 @@ pub(super) enum Platzierung {
     Abgelehnt,
 }
 
-pub(super) fn echt_senden(
-    client: &Client,
-    kon: &Contract,
-    order: &Order,
-    schutz: depot_journal::bereich::Versandschutz,
-    gegenprobe: impl FnOnce() -> Result<(), Brokerausfall>,
-) -> Result<Platzierung, Brokerausfall> {
-    let id = client.next_order_id();
-    if id <= 0
-        || !client.is_connected()
-        || !handelskontrakt(kon)
+// Am IBKR-Ausgang nur Käufe zulassen, unabhängig von der vorherigen Regelprüfung.
+fn pruefe_echtorder(order: &Order) -> Result<(), Brokerausfall> {
+    if order.action != Action::Buy
         || !order.transmit
         || order.what_if
         || order.outside_rth
@@ -112,6 +104,21 @@ pub(super) fn echt_senden(
         || order.order_type != "LMT"
         || order.tif != TimeInForce::Day
     {
+        return Err(Brokerausfall::Unvollstaendig);
+    }
+    Ok(())
+}
+
+pub(super) fn echt_senden(
+    client: &Client,
+    kon: &Contract,
+    order: &Order,
+    schutz: depot_journal::bereich::Versandschutz,
+    gegenprobe: impl FnOnce() -> Result<(), Brokerausfall>,
+) -> Result<Platzierung, Brokerausfall> {
+    pruefe_echtorder(order)?;
+    let id = client.next_order_id();
+    if id <= 0 || !client.is_connected() || !handelskontrakt(kon) {
         return Err(Brokerausfall::Unvollstaendig);
     }
     let beginn = Instant::now();
@@ -693,6 +700,20 @@ mod tests {
             status: OrderStatusKind::Cancelled,
             ..OrderStatus::default()
         }
+    }
+
+    #[test]
+    fn echtversand_sperrt_alle_verkaufsarten() -> Result<(), Brokerausfall> {
+        let mut order = limitorder("U61723", "test", Richtung::Kauf, Cent(900), 2)?;
+        pruefe_echtorder(&order)?;
+        for aktion in [Action::Sell, Action::SellShort, Action::SellLong] {
+            order.action = aktion;
+            assert!(matches!(
+                pruefe_echtorder(&order),
+                Err(Brokerausfall::Unvollstaendig)
+            ));
+        }
+        Ok(())
     }
 
     #[test]

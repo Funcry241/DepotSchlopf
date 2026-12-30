@@ -1,8 +1,26 @@
 # Mathematik in DepotSchlopf
 
-**Stand: 10. Dezember 2026.** Diese Seite beschreibt, wo DepotSchlopf Mathematik einsetzt, welche Rolle sie dort hat und wo ihre Grenzen liegen. Sie ändert keine Formel, Grenze oder Festschreibung. Maßgeblich bleiben Code, Tests und `kodex/festschreibung.txt`.
+**Grundlagen vom 10. Dezember 2026, ergänzt am 30. Dezember 2026.** Diese Seite beschreibt, wo DepotSchlopf Mathematik einsetzt, welche Rolle sie dort hat und wo ihre Grenzen liegen. Sie ändert keine Formel, Grenze oder Festschreibung. Maßgeblich bleiben Code, Tests und `kodex/festschreibung.txt`.
 
 DepotSchlopf benutzt Mathematik nicht, um Kurse vorherzusagen. Sie sichert, dass Geld, Budget, Aufträge und Journal unter allen Abläufen das tun, was die Regeln sagen, und sie misst ehrlich, ob die Beobachtungen der Berater etwas taugen.
+
+## V3 und die Entscheidung über den Satelliten
+
+Festgelegt am 30. Dezember 2026 für [#863](https://github.com/Funcry241/DepotSchlopf/issues/863), R09 und [#780](https://github.com/Funcry241/DepotSchlopf/issues/780), G4. Die Festlegung erfolgt nach dem V3-Startvermerk und vor dem Haupturteil. Sie gilt für die Auswertung dieses einen Versuchs. Die laufende Rechnung, ihre Stopps und die Kostengrenzen bleiben unverändert.
+
+**Die einzige wirtschaftliche Hauptzahl ist der Nettovorsprung von R2 gegenüber R0 in Euro am 125. vollständigen Xetra-Tag.** R2 folgt den gemeinsamen KI-Entscheidungen, R0 kauft und hält EUNL. Beide beginnen mit 10.000 Euro am festgeschriebenen V3-Start. Restgeld zählt mit. Keine V2-Tage, keine nachträgliche Wahl des Starttags oder der besten Variante. Reine US-Handelstage brauchen einen Abschluss und erhöhen den Zähler nicht.
+
+Für jede Reihe zählt der Schlusswert nach Spread und Gebühren einschließlich der zugeordneten KI-Kosten. Bereits im Kurs oder im Journal abgezogene Kosten werden genau einmal berücksichtigt. Weitere tatsächlich angefallene, eindeutig zurechenbare Kosten sind getrennt nachzuweisen und vom jeweiligen Reihenwert abzuziehen. Fehlt für relevante Kosten ein Betrag oder die Zuordnung, bleibt der Vollkostenbefund offen. Ein ungenutztes Budget ist kein Aufwand. Für jeden tatsächlich reservierten KI-Aufruf mit unklarer Abrechnung zählt vorsorglich der volle reservierte Höchstbetrag. Ist er bereits abgezogen, erfolgt kein zweiter Abzug. Bei endgültiger Abrechnung ersetzt der belegte Ist-Betrag den vorläufigen Ansatz. Eine nachweislich kostenfrei aufgehobene Reservierung zählt mit null. Fehlt der Höchstbetrag oder die eindeutige Zuordnung zur Reihe, bleibt der Vollkostenbefund offen. Modellwerte vor Steuern, die gesonderte Steuerschätzung und die Liquidationsprobe getrennt zeigen.
+
+Der [bestehende Test](../crates/depot_dienst/src/papiervergleich/urteil.rs) prüft einmalig die täglichen Differenzen der logarithmischen Wachstumsraten mit Newey-West-Standardfehler, Lag 5, einseitig t > 1,75. Ein positiver Eurobetrag allein reicht nicht. R3 bleibt die vorgeschriebene mechanische Gegenprobe des laufenden V3-Urteils. Ein Widerspruch zu R3 verhindert eine positive Empfehlung. Ein Vorteil gegen R3 ersetzt niemals den Vergleich mit R0. Eine unvollständige oder abweichende Kostenbasis des Tests darf keinen Vollkostenbeleg liefern.
+
+| Befund | Folge für die nächste Entscheidung |
+|---|---|
+| Positiv | Nur bei positivem Vollkostenvorsprung und bestandenem V3-Urteil den Satelliten Otter zur gesonderten Entscheidung vorlegen. |
+| Unklar | Bei positivem Bruttovorsprung unter der Kosten- oder Evidenzhürde bleibt der Satellit im Papierbetrieb. Dort günstige Modelle prüfen. Bei fehlenden Daten, ausstehendem Urteil oder vorzeitigem Risikostopp zunächst die Lücke bzw. den Abbruch dokumentieren. |
+| Negativ | Ist der vollständige Vorsprung schon vor Kosten kleiner oder gleich null, als Folgeschritt bezahlte KI nur als Wächter im Echtprofil-Takt und lokale Modelle für Papier vorsehen. |
+
+Für die Zuordnung zuerst Vollständigkeit und Abbruch prüfen, dann den Bruttovorsprung aus dem [Messpaket](../crates/depot_sim/src/papiervergleich/messpaket.rs) und erst danach den positiven Befund. Ein abgebrochener Versuch bekommt kein nachträgliches 125-Tage-Urteil. Frühhinweise sind widerruflich. B-, P-, S- und L-Auswertungen sind erkundend. Sie erklären mögliche Ursachen, dürfen weder addiert noch als Ersatztest verwendet werden. Alle Folgen sind Entscheidungsvorlagen. Kein Befund ändert selbst Modell, Kostenlimit, Auftrag oder Echtgeldfreigabe.
 
 ## Wie die Aussagen zu lesen sind
 
