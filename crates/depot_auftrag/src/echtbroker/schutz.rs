@@ -85,10 +85,17 @@ fn restpruefung(
     if !halt()? {
         return Ok(());
     }
+    bei_halt(p, || storno(journal))
+}
+
+fn bei_halt(
+    p: &Profil,
+    storno: impl FnOnce() -> Result<(), Brokerausfall>,
+) -> Result<(), Brokerausfall> {
     if !p.schutz.notbremse_storniert_kauforders {
         return Err(DATEN);
     }
-    storno(journal)
+    storno()
 }
 
 impl Sitzung<'_> {
@@ -260,6 +267,21 @@ mod tests {
         contracts::Contract,
         orders::{OrderState, OrderStatusKind},
     };
+
+    #[test]
+    fn halt_ohne_profilrecht_ruft_keinen_storno_auf() {
+        for mut p in [LANGFRIST, PLAN_ECHT] {
+            for erlaubt in [false, true] {
+                p.schutz.notbremse_storniert_kauforders = erlaubt;
+                let mut aufgerufen = false;
+                let ergebnis = bei_halt(&p, || {
+                    aufgerufen = true;
+                    Ok(())
+                });
+                assert_eq!((aufgerufen, ergebnis.is_ok()), (erlaubt, erlaubt));
+            }
+        }
+    }
 
     #[test]
     fn profilgrenzen_wirken_oder_sperren() {

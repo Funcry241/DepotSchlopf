@@ -15,6 +15,10 @@ pub(crate) struct Echtbeleg {
 }
 
 impl Echtbeleg {
+    pub(crate) fn gebuehr(&self, id: &str) -> Option<Cent> {
+        self.daten.ausfuehrungen.get(id).map(|f| f.gebuehr)
+    }
+
     // Eine fehlende Gebühr ist noch kein Widerspruch. Alle schon
     // bekannten Angaben der früheren Ausführungen müssen aber passen.
     pub(crate) fn widerspricht(&self, order: &Brokerorder) -> bool {

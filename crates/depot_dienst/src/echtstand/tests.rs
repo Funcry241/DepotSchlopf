@@ -389,3 +389,26 @@ fn papieralarm_hat_vorrang_vor_laufendem_vorgang() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn offener_kauf_zeigt_restschutz_und_abschaltung_auch_bei_halt() -> Result<(), String> {
+    let t = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeit")?;
+    for journal in [Journalstand::Offen, Journalstand::Ungeklaert] {
+        for halt in [true, false] {
+            let mut b = bereit(t);
+            b.journal = journal;
+            b.gateway.halt = halt;
+            let grund = |b: &Belege| b.betrieb(Freigabe::Wartet, t).grund;
+            assert!(grund(&b).contains("Kaufrest stornieren"));
+            for plan in [Zeitplan::Aus, Zeitplan::Fehler, Zeitplan::An] {
+                b.plan = plan;
+                if b.plan == Zeitplan::An {
+                    b.gateway.lesen = Some(false);
+                }
+                assert!(grund(&b).contains("Restschutz nicht gesichert"));
+                assert!(grund(&b).contains("IBKR"));
+            }
+        }
+    }
+    Ok(())
+}

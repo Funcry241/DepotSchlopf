@@ -564,7 +564,7 @@ fn pruefe_korrektur(
     Ok(())
 }
 
-fn vier_stueck(b: &Bereich<Echt>) -> io::Result<(Zeitpunkt, Isin, Brokerorder)> {
+fn vor_buchung(b: &Bereich<Echt>) -> io::Result<(Zeitpunkt, Isin, Brokerorder)> {
     let (zeit, referenz) = absicht_ohne_netz(b)?;
 
     let isin = erster_kauf()?.auftrag().isin.clone();
@@ -598,6 +598,11 @@ fn vier_stueck(b: &Bereich<Echt>) -> io::Result<(Zeitpunkt, Isin, Brokerorder)> 
             ..Kontoauszug::default()
         },
     };
+    Ok((zeit, isin, order))
+}
+
+fn vier_stueck(b: &Bereich<Echt>) -> io::Result<(Zeitpunkt, Isin, Brokerorder)> {
+    let (zeit, isin, order) = vor_buchung(b)?;
     let lesen = |o: &Brokerorder| echtversand::wiederanlauf(b, |_, _| Ok(o.clone()));
     assert_eq!(
         lesen(&order).map_err(testfehler)?,
@@ -703,4 +708,289 @@ fn einzelne_vormerkung_aus_v1_sperrt_weiter_den_alten_storno() -> io::Result<()>
     assert!(echtversand::wiederanlauf(&b, |_, _| Ok(alt)).is_err());
     assert!(bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
     pruefe_stand(&pfad, 6, zeit)
+}
+
+fn gebuehren(order: &mut Brokerorder, abc: Option<i64>, def: Option<i64>) -> io::Result<()> {
+    for f in &mut order.ausfuehrungen {
+        f.gebuehr = match f.id.as_str() {
+            "ABC" => abc,
+            "DEF" => def,
+            _ => return Err(testfehler("ID")),
+        }
+        .map(Cent);
+    }
+    order.auszug.bargeld = Cent(
+        42_400_i64
+            .checked_sub(abc.unwrap_or_default())
+            .and_then(|v| v.checked_sub(def.unwrap_or_default()))
+            .ok_or_else(|| testfehler("Saldo"))?,
+    );
+    Ok(())
+}
+
+fn erste_provision(alt: i64, neu: i64) -> io::Result<()> {
+    for drehen in [false, true] {
+        let daten = Testdaten::neu()?;
+        let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+        let (zeit, isin, mut order) = vor_buchung(&b)?;
+        gegenfuellung(&mut order, &isin, zeit);
+        let pfad = b.daten().join("journal.txt");
+        let lesen = |o: &Brokerorder| echtversand::wiederanlauf(&b, |_, _| Ok(o.clone()));
+        let halt = || bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler);
+        gebuehren(&mut order, Some(alt), None)?;
+        if drehen {
+            order.ausfuehrungen.reverse();
+        }
+        assert!(lesen(&order).is_err());
+        assert_eq!(halt()?, alt > 218);
+        let offen = fs::read(&pfad)?;
+        order.ausfuehrungen.reverse();
+        assert!(lesen(&order).is_err());
+        assert_eq!(fs::read(&pfad)?, offen);
+        // Später fehlt auch die erste Provision. Kein Vergessen, keine Nullbuchung.
+        gebuehren(&mut order, None, None)?;
+        assert!(lesen(&order).is_err());
+        assert_eq!(halt()?, alt > 218);
+        gebuehren(&mut order, Some(neu), Some(167))?;
+        order.zustand = KontoStatus::Storniert;
+        order.auszug.offene.clear();
+        if alt != neu {
+            assert!(lesen(&order).is_err());
+            assert!(halt()?);
+            let nachher = fs::read(&pfad)?;
+            assert!(nachher.starts_with(&offen));
+            assert!(nachher.len() > offen.len());
+            assert!(lesen(&order).is_err());
+            assert_eq!(fs::read(&pfad)?, nachher);
+            let j = Journal::oeffnen(&pfad).map_err(testfehler)?;
+            let a = j.stand().auftrag(1).ok_or_else(|| testfehler("Auftrag"))?;
+            assert_eq!((a.gefuellt(), a.offen_stueck()), (0, 10));
+            continue;
+        }
+        assert_eq!(
+            lesen(&order).map_err(testfehler)?,
+            Some(AuftragsZustand::Storniert)
+        );
+        assert_eq!(lesen(&order).map_err(testfehler)?, None);
+        pruefe_gegenfuellung(&pfad, &isin, 0, order.auszug.bargeld)?;
+        assert_eq!(halt()?, alt > 218 || alt != neu || neu > 51);
+    }
+    Ok(())
+}
+
+#[test]
+fn bekannte_ueberschreitung_sperrt_vor_erstbuchung_und_bleibt() -> io::Result<()> {
+    erste_provision(219, 50)?;
+    erste_provision(219, 219)
+}
+
+#[test]
+fn vorgemerkter_cent_widerspruch_in_beide_richtungen_sperrt() -> io::Result<()> {
+    erste_provision(50, 51)?;
+    erste_provision(51, 50)
+}
+
+#[test]
+fn bestaetigte_null_ist_keine_fehlende_provision() -> io::Result<()> {
+    erste_provision(0, 0)?;
+    erste_provision(0, 1)?;
+    erste_provision(1, 0)
+}
+
+#[test]
+fn nachlieferung_ohne_widerspruch_bleibt_frei() -> io::Result<()> {
+    erste_provision(50, 50)?;
+    erste_provision(51, 51)
+}
+
+#[test]
+fn wechselnde_luecken_addieren_nur_bekannte_gebuehren_je_id() -> io::Result<()> {
+    for def in [168, 169] {
+        let daten = Testdaten::neu()?;
+        let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+        let (zeit, isin, mut order) = vor_buchung(&b)?;
+        gegenfuellung(&mut order, &isin, zeit);
+        let lesen = |o: &Brokerorder| echtversand::wiederanlauf(&b, |_, _| Ok(o.clone()));
+        let halt = || bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler);
+        gebuehren(&mut order, Some(50), None)?;
+        assert!(lesen(&order).is_err());
+        assert!(!halt()?);
+        gebuehren(&mut order, None, Some(def))?;
+        assert!(lesen(&order).is_err());
+        assert_eq!(halt()?, def == 169);
+        // Gleiche Summe (218) verdeckt bei DEF=168 zwei Änderungen.
+        gebuehren(&mut order, Some(51), Some(167))?;
+        order.zustand = KontoStatus::Storniert;
+        order.auszug.offene.clear();
+        assert!(lesen(&order).is_err());
+        assert!(halt()?);
+        let j = Journal::oeffnen(&b.daten().join("journal.txt")).map_err(testfehler)?;
+        let a = j.stand().auftrag(1).ok_or_else(|| testfehler("Auftrag"))?;
+        assert_eq!((a.gefuellt(), a.offen_stueck()), (0, 10));
+    }
+    Ok(())
+}
+
+#[test]
+fn gemeinsame_vormerkung_v2_ohne_gebuehr_ist_keine_null() -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let (zeit, isin, mut order) = vor_buchung(&b)?;
+    gegenfuellung(&mut order, &isin, zeit);
+    let pfad = b.daten().join("journal.txt");
+    Journal::oeffnen(&pfad)
+        .map_err(testfehler)?
+        .beobachte(
+            zeit.frankfurt_tag().ok_or_else(|| testfehler("Tag"))?,
+            &format!(
+                "echt-fuellungen-v2;1;4711;ABC;IBIS;{zeit};4;9600|4711;DEF;IBIS;{zeit};2;9600"
+            ),
+        )
+        .map_err(testfehler)?;
+    gebuehren(&mut order, Some(50), Some(167))?;
+    order.zustand = KontoStatus::Storniert;
+    order.auszug.offene.clear();
+    echtversand::wiederanlauf(&b, |_, _| Ok(order)).map_err(testfehler)?;
+    assert!(!bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
+    pruefe_gegenfuellung(&pfad, &isin, 0, Cent(42_183))
+}
+
+// Reale Vermerkstruktur, reproduzierbare Schnitte vor und nach einem
+// Teilanhang. Der Test liest ausschließlich die eigene synthetische Kopie.
+#[test]
+fn abgebrochener_anhang_darf_alten_storno_nicht_freigeben() -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let (zeit, isin, mut alt) = vier_stueck(&b)?;
+    let pfad = b.daten().join("journal.txt");
+    let vermerk = b.daten().join("journal.vermerk");
+    let vorher = fs::read(&pfad)?;
+    let mut neu = alt.clone();
+    gegenfuellung(&mut neu, &isin, zeit);
+    assert!(echtversand::wiederanlauf(&b, |_, _| Ok(neu.clone())).is_err());
+    let nachher = fs::read(&pfad)?;
+    let laenge = nachher
+        .len()
+        .checked_sub(vorher.len())
+        .ok_or_else(|| testfehler("Anhang"))?;
+    let plan = depot_journal::vermerk_fuer(&vorher, u64::try_from(laenge).map_err(testfehler)?)
+        .ok_or_else(|| testfehler("Plan"))?;
+    alt.zustand = KontoStatus::Storniert;
+    alt.auszug.offene.clear();
+    for ende in vorher.len()..nachher.len() {
+        let schnitt = nachher.get(..ende).ok_or_else(|| testfehler("Schnitt"))?;
+        fs::write(&pfad, schnitt)?;
+        fs::write(&vermerk, &plan)?;
+        for _ in 0..2 {
+            // Parallel gestartete Kindprozesse können die Dateisperre kurz
+            // erben. Belegt gilt ausdrücklich nicht als bestandene Haltprobe.
+            let mut ergebnis = Journal::oeffnen(&pfad);
+            for _ in 0..50 {
+                if !matches!(&ergebnis, Err(depot_journal::JournalFehler::Belegt)) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                ergebnis = Journal::oeffnen(&pfad);
+            }
+            assert!(
+                matches!(
+                    &ergebnis,
+                    Err(depot_journal::JournalFehler::Halt(grund)) if grund.contains("Unvollständiger Anhang")
+                ),
+                "Schnitt {ende} von {}..{} {:?}",
+                vorher.len(),
+                nachher.len(),
+                ergebnis.err()
+            );
+            assert!(echtversand::wiederanlauf(&b, |_, _| Ok(alt.clone())).is_err());
+            assert_eq!(fs::read(&pfad)?, schnitt);
+            assert_eq!(fs::read_to_string(&vermerk)?, plan);
+        }
+    }
+    fs::write(&pfad, nachher)?;
+    drop(Journal::oeffnen(&pfad).map_err(testfehler)?);
+    assert!(echtversand::wiederanlauf(&b, |_, _| Ok(alt)).is_err());
+    pruefe_stand(&pfad, 6, zeit)
+}
+
+#[test]
+fn alter_storno_passt_nicht_zum_brokerbestand_von_sechs_stueck() -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let (zeit, isin, mut alt) = vier_stueck(&b)?;
+    alt.zustand = KontoStatus::Storniert;
+    alt.auszug.offene.clear();
+    alt.auszug.bestand.insert(isin, 6);
+    alt.auszug.bargeld = Cent(42_350);
+    assert!(echtversand::wiederanlauf(&b, |_, _| Ok(alt)).is_err());
+    pruefe_stand(&b.daten().join("journal.txt"), 6, zeit)
+}
+
+#[test]
+fn gebuchte_provision_zaehlt_bei_spaeterer_luecke_weiter() -> io::Result<()> {
+    for def in [168, 169] {
+        let daten = Testdaten::neu()?;
+        let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+        let (zeit, isin, mut order) = vier_stueck(&b)?;
+        gegenfuellung(&mut order, &isin, zeit);
+        gebuehren(&mut order, None, Some(def))?;
+        order.auszug.bargeld = Cent(42_350 - def);
+        for _ in 0..2 {
+            assert!(echtversand::wiederanlauf(&b, |_, _| Ok(order.clone())).is_err());
+            assert_eq!(
+                bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?,
+                def == 169
+            );
+            pruefe_stand(&b.daten().join("journal.txt"), 6, zeit)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn man_darf_zehn_stueck_nach_abbruch_nicht_mit_sechs_abschliessen() -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let (zeit, isin, mut sechs) = vier_stueck(&b)?;
+    gegenfuellung(&mut sechs, &isin, zeit);
+    gebuehren(&mut sechs, Some(50), Some(168))?;
+    sechs.zustand = KontoStatus::Storniert;
+    sechs.auszug.offene.clear();
+    let mut voll = sechs.clone();
+    voll.ausfuehrungen
+        .last_mut()
+        .ok_or_else(|| testfehler("DEF"))?
+        .stueck = 6;
+    voll.auszug.bestand.insert(isin, 10);
+    voll.auszug.bargeld = Cent(3782);
+    voll.zustand = KontoStatus::Gefuellt;
+    let pfad = b.daten().join("journal.txt");
+    let vorher = fs::read(&pfad)?;
+    echtversand::wiederanlauf(&b, |_, _| Ok(voll)).map_err(testfehler)?;
+    let ganz = fs::read(&pfad)?;
+    let laenge = ganz
+        .len()
+        .checked_sub(vorher.len())
+        .ok_or_else(|| testfehler("Länge"))?;
+    let plan = depot_journal::vermerk_fuer(&vorher, u64::try_from(laenge).map_err(testfehler)?)
+        .ok_or_else(|| testfehler("Plan"))?;
+    fs::write(&pfad, &vorher)?;
+    fs::write(pfad.with_extension("vermerk"), plan)?;
+    for _ in 0..2 {
+        assert!(matches!(
+            Journal::oeffnen(&pfad),
+            Err(depot_journal::JournalFehler::Halt(_))
+        ));
+        assert!(echtversand::wiederanlauf(&b, |_, _| Ok(sechs.clone())).is_err());
+        assert_eq!(fs::read(&pfad)?, vorher);
+    }
+    fs::write(&pfad, ganz)?;
+    let j = Journal::oeffnen(&pfad).map_err(testfehler)?;
+    assert_eq!(
+        j.stand()
+            .auftrag(1)
+            .map(depot_journal::AuftragsLage::gefuellt),
+        Some(10)
+    );
+    Ok(())
 }

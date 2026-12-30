@@ -1837,7 +1837,7 @@ impl Dienst {
             // frei sein, obwohl der Brokerauftrag noch nicht abgeschlossen ist.
             // Nur unmittelbar vor dem Einspielen lesen. Bei Unklarheit erst
             // nach der nächsten Suche erneut prüfen, nicht bei jedem Schritt.
-            if z.zeitplan.an && !self.handelsauftraege_abgeschlossen() {
+            if !self.handelsauftraege_abgeschlossen() {
                 z.updateautomatik = Automatik::HandelsauftragOffen;
                 return;
             }
@@ -2416,10 +2416,17 @@ impl Dienst {
     }
 
     fn handelsplan(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
+        Self::plane_handelsblick(z, jetzt, || self.handelsart(jetzt));
+    }
+
+    fn plane_handelsblick(z: &mut Zustand, jetzt: Zeitpunkt, art: impl FnOnce() -> Option<Art>) {
         if !z.zeitplan.an
             || z.neustart
             || z.laufend.is_some()
-            || !z.warteschlange.is_empty()
+            || z.programmstand_wird_gesichert
+            || z.warteschlange
+                .iter()
+                .any(|a| matches!(a.art, Art::Update | Art::IbkrEchtWiederanlauf))
             || z.automatik_fehler().is_some()
             || z.verlauf_vermerkfehler.is_some()
             || z.letzter_handelsblick
@@ -2429,7 +2436,21 @@ impl Dienst {
             return;
         }
         z.letzter_handelsblick = Some(jetzt);
-        if let Some(art) = self.handelsart(jetzt) {
+        if let Some(art) = art() {
+            if art == Art::IbkrEchtWiederanlauf {
+                // Keine laufende Arbeit unterbrechen. Eine schon offene
+                // Verpflichtung geht beim nächsten freien Platz vor.
+                if einreihen(z, art, Anlass::Zeitplan, None).is_ok() {
+                    z.warteschlange.rotate_right(1);
+                } else {
+                    z.letzter_handelsblick = None;
+                }
+                return;
+            }
+            if !z.warteschlange.is_empty() {
+                z.letzter_handelsblick = None;
+                return;
+            }
             if art == Art::IbkrEchthandel
                 && z.verlauf
                     .iter()
@@ -2671,6 +2692,11 @@ impl Dienst {
             a.update_pause = UpdatePause::aus_exitcode(code);
         }
         let ende = a.ende;
+        // Nach einem eventuell gesendeten Kauf unmittelbar den Journalstand
+        // prüfen. Die 900-Sekunden-Grenze für Neukäufe bleibt unverändert.
+        if a.art == Art::IbkrEchthandel {
+            z.letzter_handelsblick = None;
+        }
         if a.art == Art::IbkrPapierproben && erfolg && z.zeitplan.an {
             let _ = einreihen(&mut z, Art::IbkrAbgleich, Anlass::Zeitplan, None);
         }
@@ -3296,6 +3322,39 @@ mod tray_tests {
             }),
             crate::lagerechner(Arc::new(crate::System)),
         )))
+    }
+
+    #[test]
+    fn offener_rest_hat_vorrang_ohne_neukauf_oder_uebergehen_der_abschaltung() -> Result<(), String>
+    {
+        let d = dienst()?;
+        let t = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeit")?;
+        let mut z = d.sperre();
+        z.zeitplan.an = false;
+        einreihen(&mut z, Art::IbkrEchtAbgleich, Anlass::Dienststart, None)?;
+        let schutz = || Some(Art::IbkrEchtWiederanlauf);
+        Dienst::plane_handelsblick(&mut z, t, schutz);
+        assert_eq!(z.warteschlange.len(), 1);
+        z.zeitplan.an = true;
+        z.programmstand_wird_gesichert = true;
+        Dienst::plane_handelsblick(&mut z, t, schutz);
+        assert_eq!(z.warteschlange.len(), 1);
+        z.programmstand_wird_gesichert = false;
+        Dienst::plane_handelsblick(&mut z, t, || Some(Art::IbkrEchthandel));
+        assert_eq!(z.warteschlange.len(), 1);
+        Dienst::plane_handelsblick(&mut z, t, schutz);
+        Dienst::plane_handelsblick(&mut z, t, schutz);
+        assert_eq!(z.warteschlange.len(), 2);
+        let auftrag = z.warteschlange.pop_front().ok_or("Schutzlauf")?;
+        assert_eq!(auftrag.art, Art::IbkrEchtWiederanlauf);
+        z.zeitplan.an = false;
+        assert!(!d.start_erlaubt(&z, auftrag.art, auftrag.anlass, t));
+        assert_eq!(
+            z.warteschlange.pop_front().map(|a| a.art),
+            Some(Art::IbkrEchtAbgleich)
+        );
+        drop(z);
+        fertig(&d)
     }
 
     fn belegt(d: &Dienst) {

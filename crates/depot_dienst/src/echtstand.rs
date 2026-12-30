@@ -282,11 +282,7 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> (Stand, Belege)
         r#"<div class="echtstatus"><p><strong>{}</strong> {titel}</p>
         <a href="/aufgaben#echtweg">Weg zum Echtgeld</a> · <a href="/aufgaben/erstfreigabe">Nachweise und Freigabe</a>
         {zahlen}{}{verlauf}</div>"#,
-        if status.ungeklaert() {
-            "Bis zur Klärung ist nur ein lesender Abgleich möglich.".to_owned()
-        } else {
-            maskiere(status.grund)
-        },
+        maskiere(status.grund),
         bericht.html
     );
     let stand = Stand {
@@ -315,22 +311,41 @@ impl Belege {
         pruefen()
     }
 
+    fn restschutz(&self, ungeklaert: bool) -> (&'static str, &'static str) {
+        let kopf = if ungeklaert || self.gateway.halt || self.fehler {
+            "HALT"
+        } else {
+            "WARTET"
+        };
+        let aktiv = !self.fehler && self.plan == Zeitplan::An && self.gateway.lesen == Some(true);
+        let grund = match (ungeklaert, aktiv) {
+            (true, false) => {
+                "Versand ungeklärt. Keine Order erneut aufgeben. Restschutz nicht gesichert. Sofort bei IBKR prüfen."
+            }
+            (false, false) => {
+                "Auftrag offen. Restschutz nicht gesichert. Sofort bei IBKR prüfen. Keine Order erneut aufgeben."
+            }
+            (true, true) => {
+                "Versand ungeklärt. Keine Order erneut aufgeben. Der Dienst kann den eigenen Kaufrest stornieren. Status bei IBKR prüfen."
+            }
+            (false, true) => {
+                "Auftrag offen. Der manuelle Abgleich liest nur. Bei Halt kann der Dienst den eigenen Kaufrest stornieren. Status bei IBKR prüfen."
+            }
+        };
+        (kopf, grund)
+    }
+
     fn betrieb(&self, freigabe: Freigabe, jetzt: Zeitpunkt) -> Anzeige {
         let ungeklaert = self.journal == Journalstand::Ungeklaert;
         let offen = ungeklaert || self.journal == Journalstand::Offen;
-        let (kopf, grund) = if ungeklaert {
-            ("HALT", "Versand ungeklärt. Keine Order erneut aufgeben.")
+        let (kopf, grund) = if offen {
+            self.restschutz(ungeklaert)
         } else if self.gateway.halt {
             ("HALT", "Echtgeld angehalten. Neue Aufträge sind gesperrt.")
         } else if self.fehler {
             (
                 "OFFEN",
                 "Nachweise nicht sicher lesbar. Keine Order erneut aufgeben.",
-            )
-        } else if offen {
-            (
-                "WARTET",
-                "Auftrag offen. Bis zum Abschluss ist nur ein lesender Abgleich möglich.",
             )
         } else if self.lauf == Dienstlauf::Vorgemerkt {
             (
@@ -461,7 +476,7 @@ impl Belege {
         let journal = match self.journal {
             Journalstand::Fehlt => "Erster Abgleich fehlt",
             Journalstand::Unlesbar => "Nicht lesbar",
-            Journalstand::Offen => "Auftrag offen · nur lesender Abgleich",
+            Journalstand::Offen => "Auftrag offen · Rest und Ausführungen bei IBKR prüfen",
             Journalstand::Ungeklaert => "Versand ungeklärt · keine Order erneut aufgeben",
             Journalstand::Abgeschlossen => "Kein offener Auftrag im Journal",
         };
