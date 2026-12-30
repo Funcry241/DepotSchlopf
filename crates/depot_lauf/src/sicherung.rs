@@ -1,5 +1,9 @@
 //! Geprüfte Sicherung der freigegebenen Laufzeitdateien auf ein vorhandenes Ziel.
 
+mod schutz;
+#[cfg(test)]
+mod schutztests;
+
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
@@ -194,7 +198,9 @@ fn sichere_mit_sperre(
             return Err("Keine Laufzeitdaten für die Sicherung vorhanden".into());
         }
         drop(journal);
-        let anzahl = inhalt.len();
+        let erwartet = baum::schutzabdruck(&inhalt);
+        schutz::verriegeln(&mut inhalt)?;
+        let anzahl = inhalt.keys().filter(|k| !k.ends_with('/')).count();
         let teil = (!fehlt.is_empty()).then(|| format!("Ausgelassen: {}", fehlt.join(", ")));
         let ordner = if let Some(text) = &teil {
             if !inhalt.contains_key("journal.txt") || !inhalt.contains_key("journal.vermerk") {
@@ -206,7 +212,9 @@ fn sichere_mit_sperre(
             "DepotSchlopf"
         };
         inhalt.insert(baum::PRUEFSUMME.into(), baum::abdruck(&inhalt));
-        let name = sichern_nach(&ziel.join(ordner), &inhalt, &commit, 30)?;
+        let name = sichern_nach(&ziel.join(ordner), &inhalt, &commit, 30, |kopie| {
+            schutz::vor_veroeffentlichung(daten, kopie, &inhalt, &erwartet)
+        })?;
         Ok((name, anzahl, gleich, teil))
     })();
     match ergebnis {
@@ -275,7 +283,13 @@ fn mit_probekopie(
     stand.remove(baum::TEIL);
     let probe = crate::updatedaten::Probe::neu(&std::env::temp_dir())?;
     crate::updatedaten::kopiere(&stand, &probe.0)?;
+    schutz::pruefen(&probe.0, &stand)?;
     baum::bereiche_pruefen(&probe.0, &stand)?;
+    if stand.contains_key(baum::SPERRE) {
+        println!(
+            "[Sicherungsprobe] Echt bleibt gesperrt. Offene Orders im Gateway prüfen. Vollabgleich, Meldungen, Programmstand und neue Freigabe erforderlich."
+        );
+    }
     pruefe(&probe.0)?;
     println!(
         "[Sicherungsprobe] Nach einer Rücksicherung vor dem ersten Echtversand das Echt-Budget und den Jahresrahmen erneut bestätigen. Die Probe erteilt keine Freigabe."
@@ -287,7 +301,7 @@ fn mit_probekopie(
     }
     println!(
         "[Sicherungsprobe] {} Dateien übernommen. Journal und Papierkonto erfolgreich geprüft.",
-        stand.len()
+        stand.keys().filter(|k| !k.ends_with('/')).count()
     );
     for (datei, titel) in [
         ("zeitplan.txt", "Zeitplan"),
@@ -442,10 +456,15 @@ mod tests {
                 .map_err(|e| e.to_string())?;
             fs::write(daten.join(datei), bytes).map_err(|e| e.to_string())?;
         }
+        depot_journal::bereich::Bereich::<depot_journal::bereich::Echt>::einrichten(
+            &daten, "U61723",
+        )
+        .map_err(|e| e.to_string())?;
         depot_journal::Journal::einrichten(&daten.join("echt/journal.txt"))
             .map_err(|e| format!("{e:?}"))?;
         fs::write(daten.join("roh/privat"), b"Privat").map_err(|e| e.to_string())?;
-        let original = lies_sicherung(&daten)?;
+        let mut original = lies_sicherung(&daten)?;
+        schutz::verriegeln(&mut original)?;
         assert!(
             !crate::updatedaten::lesen(&daten)?
                 .keys()
@@ -862,6 +881,10 @@ mod status_tests {
         for name in ["echt", "gespraeche", "lokale-ki"] {
             fs::create_dir(daten.join(name)).map_err(|e| e.to_string())?;
         }
+        depot_journal::bereich::Bereich::<depot_journal::bereich::Echt>::einrichten(
+            &daten, "U61723",
+        )
+        .map_err(|e| e.to_string())?;
         depot_journal::Journal::einrichten(&daten.join("echt/journal.txt"))
             .map_err(|e| format!("{e:?}"))?;
         for name in [
@@ -960,6 +983,12 @@ mod status_tests {
             fs::create_dir_all(p.parent().ok_or("Pfad")?).map_err(|e| e.to_string())?;
             fs::write(&p, name).map_err(|e| e.to_string())?;
         }
+        depot_journal::bereich::Bereich::<depot_journal::bereich::Echt>::einrichten(
+            &daten, "U61723",
+        )
+        .map_err(|e| e.to_string())?;
+        depot_journal::Journal::einrichten(&daten.join("echt/journal.txt"))
+            .map_err(|e| format!("{e:?}"))?;
         sichern(&ort.projekt(), false)?;
         let erfolg = Stand::lies(&daten).erfolg;
         fs::write(daten.join("journal.txt"), b"Neu").map_err(|e| e.to_string())?;
@@ -1066,3 +1095,6 @@ mod status_tests {
         sichern(&ort.projekt(), false)
     }
 }
+
+#[cfg(test)]
+mod papier_tests;

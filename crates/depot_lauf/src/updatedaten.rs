@@ -186,6 +186,7 @@ fn lies_auswahl(
         let klein = name.to_ascii_lowercase();
         if !DATEIEN.contains(&klein.as_str())
             && !weitere.contains(&klein.as_str())
+            && (weitere.is_empty() || !baum::schutzdatei(&klein))
             && !klein.starts_with("kassenbuch")
         {
             continue;
@@ -210,6 +211,11 @@ fn lies_auswahl(
 
 pub fn kopiere(stand: &Datenstand, ziel: &Path) -> Result<(), String> {
     for (name, original) in stand {
+        if name.starts_with("papier/bewaehrung/") && name.ends_with('/') && original.is_empty() {
+            let ordner = baum::zielpfad(ziel, name.trim_end_matches('/'))?;
+            privat_anlegen(&ordner).map_err(|e| format!("Leeren Ordner kopieren: {e}"))?;
+            continue;
+        }
         let pfad = baum::zielpfad(ziel, name)?;
         OpenOptions::new()
             .write(true)
@@ -262,7 +268,13 @@ pub fn sichern(daten: &Path, stand: &Datenstand, alt: &str) -> Result<(), String
     if stand.is_empty() {
         return Ok(());
     }
-    let name = sichern_nach(&daten.join("sicherung"), stand, alt, MAX_SICHERUNGEN)?;
+    let name = sichern_nach(
+        &daten.join("sicherung"),
+        stand,
+        alt,
+        MAX_SICHERUNGEN,
+        |_| Ok(()),
+    )?;
     println!("[Update] Geprüfte Sicherung: daten/sicherung/{name}");
     Ok(())
 }
@@ -272,6 +284,7 @@ pub fn sichern_nach(
     stand: &Datenstand,
     commit: &str,
     max: usize,
+    pruefen: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<String, String> {
     if !crate::update::ist_commit(commit) {
         return Err("Ungültiger Commit für Sicherung".into());
@@ -307,6 +320,7 @@ pub fn sichern_nach(
     let staging = wurzel.join(format!("{name}.tmp"));
     privat_anlegen(&staging).map_err(|e| format!("Sicherungsordner: {e}"))?;
     if let Err(e) = kopiere(stand, &staging).and_then(|()| {
+        pruefen(&staging)?;
         crate::dateiersatz::ersetze(&staging, &ziel).map_err(|e| format!("Sicherung ablegen: {e}"))
     }) {
         let _ = fs::remove_dir_all(&staging);

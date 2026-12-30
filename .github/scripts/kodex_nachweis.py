@@ -49,21 +49,24 @@ def form_treffer(beleg, lauf, repo_id):
     )
 
 
+# Pflicht- oder mitlaufende Gegenprobe: beide führen dieselben Schritte aus.
+UPDATE_JOBS = ("kodex-windows-update", "kodex-windows-update-zusatz")
+
+
 def windows_update_bestanden(jobs):
     """Ein übersprungener Job oder Prüfschritt trägt keinen Nachweis."""
-    for job in jobs:
-        if (
-            job.get("name") == "kodex-windows-update"
-            and job.get("status") == "completed"
-            and job.get("conclusion") == "success"
-        ):
-            return any(
-                schritt.get("name") == "Alter Updater bei laufendem Dienst"
-                and schritt.get("status") == "completed"
-                and schritt.get("conclusion") == "success"
-                for schritt in job.get("steps", [])
-            )
-    return False
+    return any(
+        job.get("name") in UPDATE_JOBS
+        and job.get("status") == "completed"
+        and job.get("conclusion") == "success"
+        and any(
+            schritt.get("name") == "Alter Updater bei laufendem Dienst"
+            and schritt.get("status") == "completed"
+            and schritt.get("conclusion") == "success"
+            for schritt in job.get("steps", [])
+        )
+        for job in jobs
+    )
 
 
 def finde_lauf(api, repo, repo_id, baum, basis):

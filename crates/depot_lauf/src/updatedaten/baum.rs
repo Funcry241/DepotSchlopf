@@ -1,4 +1,5 @@
 //! Nur die externe Sicherung darf die zusätzlichen Laufzeitordner betreten.
+mod papier;
 use super::{Datenstand, journal_sperren_fuer, privat_anlegen, verzeichnis};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, Metadata};
@@ -10,6 +11,12 @@ pub(crate) const TEIL: &str = "TEILSICHERUNG.txt";
 pub(crate) const AENDERUNG: &str = "Daten während der Sicherung verändert. Sicherung abgebrochen. Nach Ende des Schreibvorgangs erneut sichern.";
 const DATEI: u64 = 128 * 1024 * 1024;
 const GESAMT: u64 = 512 * 1024 * 1024;
+pub(crate) const E3: &str = "echt/wiederanlauf-e3.halt";
+pub(crate) const SPERRE: &str = "echt/ruecksicherung.halt";
+pub(crate) const HINWEIS: &[u8] =
+    "Rücksicherung-v1: Vollabgleich und erneute Freigabe erforderlich.\n".as_bytes();
+pub(crate) const E3_TEXT: &[u8] = b"E3-Freigabe erforderlich\n";
+
 const MAX_EINTRAEGE: usize = 50_000;
 pub(crate) const PRUEFSUMME: &str = "sicherung.sha256";
 
@@ -40,6 +47,7 @@ fn bereich(name: &str) -> bool {
 }
 
 pub(crate) fn bereiche_pruefen(kopie: &Path, stand: &Datenstand) -> Result<(), String> {
+    papier::pruefe(kopie, stand)?;
     for name in stand.keys() {
         let Some((ordner, datei)) = name.rsplit_once('/') else {
             continue;
@@ -146,8 +154,8 @@ fn lesen(pfad: &Path, meta: &Metadata) -> Result<Vec<u8>, Fehler> {
 pub(super) enum Fehler {
     Grenze(&'static str),
     Geaendert,
-    #[cfg(windows)]
     Belegt,
+    Papier(&'static str),
     Abbruch(String),
 }
 
@@ -162,7 +170,7 @@ impl Fehler {
         match self {
             Self::Grenze(grund) => grund.to_string(),
             Self::Geaendert => AENDERUNG.into(),
-            #[cfg(windows)]
+            Self::Papier(grund) => grund.into(),
             Self::Belegt => "Sicherungsdaten gesperrt. Erneut sichern.".into(),
             Self::Abbruch(text) => text,
         }
@@ -202,6 +210,7 @@ impl Auswahl {
             } else {
                 None
             };
+            let vorher = self.stand.len();
             for e in fs::read_dir(pfad).map_err(|e| lesefehler(&e))? {
                 let e = e.map_err(|e| lesefehler(&e))?;
                 let t = e
@@ -212,6 +221,12 @@ impl Auswahl {
                 self.sammeln(&e.path(), format!("{name}/{t}"), tiefe.saturating_add(1))?;
             }
             unveraendert(pfad, &m)?;
+            // Leere Beobachtungsordner sind fachlich von fehlenden Ordnern verschieden.
+            if self.stand.len() == vorher
+                && (name == "papier/bewaehrung" || name.starts_with("papier/bewaehrung/"))
+            {
+                self.stand.insert(format!("{name}/"), Vec::new());
+            }
         } else {
             if !m.is_file() {
                 return Err(Fehler::Abbruch("Keine reguläre Sicherungsdatei".into()));
@@ -223,6 +238,7 @@ impl Auswahl {
                 return Err(Fehler::Grenze("Größengrenze 512 MiB insgesamt"));
             }
             let bytes = lesen(pfad, &m)?;
+            papier::format_pruefen(&name, &bytes)?;
             self.bytes = self.bytes.saturating_add(bytes.len() as u64);
             self.stand.insert(name, bytes);
         }
@@ -237,7 +253,21 @@ impl Auswahl {
         let echt = daten.join("echt");
         if verzeichnis(&echt)? {
             self.aufnehmen(&echt, "echt".into(), 1)?;
+            if ausnahmen.is_some() && self.stand.contains_key("echt/journal.txt") {
+                // Schutzdateien und maximal zwei neue Ordner vor den Zusätzen einplanen.
+                for (name, inhalt) in [(E3, E3_TEXT), (SPERRE, HINWEIS)] {
+                    if !self.stand.contains_key(name) {
+                        self.bytes = self.bytes.saturating_add(inhalt.len() as u64);
+                        self.eintraege = self.eintraege.saturating_add(1);
+                    }
+                }
+                self.eintraege = self.eintraege.saturating_add(2);
+                if self.bytes > GESAMT || self.eintraege > MAX_EINTRAEGE {
+                    return Err("Kein Platz für die Rücksicherungssperre".into());
+                }
+            }
         }
+        self.papier(daten, ausnahmen.as_deref_mut())?;
         for name in ZUSAETZE {
             if name == "roh/ki" && !verzeichnis(&daten.join("roh"))? {
                 continue;
@@ -335,6 +365,51 @@ pub(crate) fn pruefen(quelle: &Path, stand: &Datenstand) -> Result<(), String> {
                 .into(),
         ),
     }
+}
+
+// Nur externe Sicherungen. Die interne Updateprobe hat eine eigene Auswahl.
+pub(super) fn schutzdatei(name: &str) -> bool {
+    matches!(
+        name.strip_suffix(".tmp").unwrap_or(name),
+        "not-halt"
+            | "not-halt-kontoverwechslung"
+            | "bereich.halt"
+            | "halt-generation.txt"
+            | "haltprobe-papier.txt"
+            | "haltprobe-echt.txt"
+            | "abgleich-nach-halt.txt"
+    )
+}
+
+pub(crate) fn schutzabdruck(stand: &Datenstand) -> Vec<u8> {
+    let mut hash = Sha256::new();
+    for (name, bytes) in stand {
+        if name.starts_with("echt/") || schutzdatei(&name.to_ascii_lowercase()) {
+            for feld in [name.as_bytes(), bytes] {
+                hash.update((feld.len() as u64).to_le_bytes());
+                hash.update(feld);
+            }
+        }
+    }
+    hash.finalize().to_vec()
+}
+
+// Nach dem Schreiben der Zielkopie erneut prüfen, ohne die Haltverwaltung zu blockieren.
+pub(crate) fn schutzstand(daten: &Path) -> Result<Vec<u8>, String> {
+    let mut wahl = Auswahl::default();
+    let echt = daten.join("echt");
+    if verzeichnis(&echt)? {
+        wahl.aufnehmen(&echt, "echt".into(), 1)?;
+    }
+    for e in fs::read_dir(daten).map_err(|e| e.to_string())? {
+        let e = e.map_err(|e| e.to_string())?;
+        if let Ok(name) = e.file_name().into_string()
+            && schutzdatei(&name.to_ascii_lowercase())
+        {
+            wahl.aufnehmen(&e.path(), name, 0)?;
+        }
+    }
+    Ok(schutzabdruck(&wahl.stand))
 }
 
 #[cfg(test)]

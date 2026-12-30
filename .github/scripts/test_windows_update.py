@@ -29,14 +29,16 @@ class WindowsUpdateTest(unittest.TestCase):
         basis, kopf, merge, baum, anders = (z * 40 for z in "abcde")
         normal = b"crates/depot_dienst/src/seiten.rs\0kodex/aenderungen/anzeige.txt\0"
         pflicht = b"crates/depot_lauf/src/update.rs\0"
-        for fall, pfade, repo, ziel, versuch, entwurf, kopfbaum, erwartet in (
-            ("identisch", normal, 1, "main", "1", False, baum, "true"),
-            ("anderer Baum", normal, 1, "main", "1", False, anders, "false"),
-            ("Fork", normal, 2, "main", "1", False, baum, "false"),
-            ("anderes Ziel", normal, 1, "test", "1", False, baum, "false"),
-            ("Wiederholung", normal, 1, "main", "2", False, baum, "false"),
-            ("Entwurf", normal, 1, "main", "1", True, baum, "false"),
-            ("Pflicht bleibt", pflicht, 2, "main", "2", True, anders, "true"),
+        # Die Zusatzprüfung läuft nur mit; Pflicht bleibt allein der Pfadfilter.
+        for fall, pfade, repo, ziel, versuch, entwurf, kopfbaum, erwartet, zusatz in (
+            ("identisch", normal, 1, "main", "1", False, baum, "false", "true"),
+            ("anderer Baum", normal, 1, "main", "1", False, anders, "false", "false"),
+            ("Fork", normal, 2, "main", "1", False, baum, "false", "false"),
+            ("anderes Ziel", normal, 1, "test", "1", False, baum, "false", "false"),
+            ("Wiederholung", normal, 1, "main", "2", False, baum, "false", "false"),
+            ("Entwurf", normal, 1, "main", "1", True, baum, "false", "false"),
+            ("Pflicht bleibt", pflicht, 2, "main", "2", True, anders, "true", "false"),
+            ("Pflicht ersetzt Zusatz", pflicht, 1, "main", "1", False, baum, "true", "false"),
         ):
             ereignis = {"repository": {"id": 1}, "pull_request": {
                 "base": {"ref": ziel, "sha": basis}, "draft": entwurf,
@@ -57,7 +59,10 @@ class WindowsUpdateTest(unittest.TestCase):
                 patch("builtins.print") as ausgabe,
             ):
                 self.assertEqual(main(), 0)
-                ausgabe.assert_called_once_with("update=" + erwartet)
+                self.assertEqual(
+                    [aufruf.args for aufruf in ausgabe.call_args_list],
+                    [("update=" + erwartet,), ("zusatz=" + zusatz,)],
+                )
 
     def test_unvollstaendige_daten_planen_keine_zusatzpruefung(self):
         for pr in ({}, {"draft": False, "base": {"ref": "main"}, "head": {"repo": None}}):

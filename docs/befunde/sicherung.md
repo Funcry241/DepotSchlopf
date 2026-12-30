@@ -24,7 +24,7 @@ Unter Unix werden auch Dateien mit mehreren harten Links abgewiesen.
 Es gelten 128 MiB je Datei, 512 MiB insgesamt, 50.000 Einträge und höchstens 16 Pfadebenen für die zusätzlichen Ordner.
 Die Stammdateien mit Hauptjournal und Papierkonto sowie `echt/` haben Vorrang. Überschreitet bereits dieser Kern
 eine Grenze, bricht die Sicherung ab. Der letzte vollständige Stand bleibt erhalten.
-Danach kommen `ibkr-papier/`, `gespraeche/`, `lokale-ki/` und `roh/ki/` an die Reihe. Passt ein Ordner nicht mehr,
+Danach folgen die unten genannten Papierdaten, dann `ibkr-papier/`, `gespraeche/`, `lokale-ki/` und `roh/ki/`. Passt ein Ordner nicht mehr,
 entfällt er ganz. Die Sicherung versucht die übrigen Ordner weiterhin.
 
 **Nur Teilsicherung** bedeutet, dass der neue Stand unter `<Ziel>/DepotSchlopf-Teil` liegt.
@@ -38,10 +38,39 @@ entfällt der betroffene Ordner vollständig. Das gilt auch bei erkannten Window
 Die Meldung und `TEILSICHERUNG.txt` nennen jeden ausgelassenen Ordner mit Grund. Nach Schreibende erneut sichern.
 Ein laufender Dienst erlaubt keine Garantie für einen gemeinsamen Zeitpunkt aller Dateien.
 
-Bei erkannten Änderungen im Kern oder in den übrigen Ordnern sowie bei der Rücksicherungsprobe
+Bei erkannten Änderungen im Kern, in `ibkr-papier/`, in `roh/ki/` sowie bei der Rücksicherungsprobe
 bricht der Versuch ab. Die Anzeige zählt wiederholte
 Schreibabbrüche in Folge. Beende bei einem belegten Journal den laufenden Vorgang regulär und sichere erneut.
 Für eine ruhende Kopie aller Dateien beende den Dienst vor der manuellen Sicherung.
+
+## Lernhistorie des Papierdepots
+
+Unter `papier/` gehören folgende Daten zur externen Sicherung, soweit sie vorhanden sind.
+
+- `vergleich-v3.tsv` sowie die unveränderten Archive `vergleich-v1.tsv` und `vergleich-v2.tsv`
+- `bewaehrung/` einschließlich leerer Verfahrensordner, `start.in`, `start.fix` und allen Tagesdateien (`.plan`, `.fix`, `.alt`, `.neu`, `.in`, `.roh`, `.netto`)
+- Das EZB-Vergleichsjournal `ezb-ciss.txt` zusammen mit `ezb-ciss.vermerk`
+
+Lege keine fremden Daten in `bewaehrung/` ab. Der gesamte Ordner wird unverschlüsselt kopiert.
+Andere Dateien direkt unter `papier/` bleiben außen vor. Die Vergleichsdateien und das EZB-Journal
+werden mit einer gemeinsamen Lesesperre je Datei gelesen. Bei einer Sperre, einer erkannten Änderung,
+einem erkannten Formatfehler oder einer Größenüberschreitung wird die betroffene Vergleichsdatei,
+der gesamte Bewährungsordner oder das EZB-Journal samt Vermerk ausgelassen und der Teilstand gekennzeichnet.
+Für die TSV-Dateien gelten 16 MiB, für einzelne Beobachtungszeilen 128 KiB und für das EZB-Journal 4 MiB.
+
+Die V3-Lesesperre gilt nur beim Einlesen und Prüfen dieser Datei. Sie endet vor dem Lesen der
+Bewährungsordner und vor dem Schreiben ins Sicherungsziel. Ihre Dauer hängt von Dateigröße und
+Datenträger ab. Trifft der reguläre V3-Schreiber auf die Sperre, bleibt sein Versuch offen.
+Beim nächsten geeigneten Lagelauf mit offenem Journal versucht er es erneut. Er hängt nur den
+durch das Journal belegten Rest an, wenn der bisherige Inhalt exakt zum Anfang der Berechnung passt.
+Das ist keine Reparatur einer fehlenden Bewährungsfolge. Die Sicherungsprobe ruft den Schreiber nie auf.
+
+Die Probe kontrolliert Kopierintegrität, grundlegendes Dateiformat und EZB-Journal. Sie bewertet keine
+Messungen und kann schon vor der Sicherung fehlende Tage nicht aus einer Prüfsumme ableiten.
+Fehlt V3 oder fehlt ein bestätigter Start, meldet sie das auch bei alten Sicherungen.
+Vor dem Dienststart mit dem zuletzt belegten Stand abgleichen. Der reguläre Vergleich kann beim Start
+Daten aus dem Journal ergänzen. Bei ungeklärten Lücken den Dienst nicht auf der Kopie starten.
+Keine Tage, Starts oder Nettowerte nachtragen. Fehlende Folgen bleiben offen.
 
 ## Wiederherstellung an einer Kopie prüfen
 
@@ -64,3 +93,25 @@ Für eine ruhende Kopie aller Dateien beende den Dienst vor der manuellen Sicher
    **Nach jeder Rücksicherung vor dem ersten Echtversand das Echt-Budget und den Jahresrahmen erneut bestätigen.**
    Die Probe setzt alte Belege nicht automatisch zurück. Bei Unklarheit keine Freigabe erteilen.
 4. Erst danach mit `DepotSchlopf.cmd` starten und die Journalprüfung beachten.
+
+## Echtgeld nach einer Rücksicherung
+
+Ein fehlerfrei kopierter Stand kann älter als eine Ausführung, eine Gebührenkorrektur, ein Halt
+oder ein Storno sein. Offene Orders können während der Sperre weiterlaufen. Prüfe sie sofort
+unabhängig im Gateway. Die Sperre führt selbst keinen Storno aus.
+
+* Die externe Sicherung übernimmt gemeinsame Haltbelege mit Zählern und Zwischenständen.
+  Vor der Veröffentlichung prüft sie Konto, Echtjournal, Vermerk und Haltgenerationen und liest
+  die Schutzdateien erneut. Ein erkannter Wechsel verwirft den Versuch. Änderungen nach dem
+  letzten Lesen und vollständig fehlende Ereignisse lassen sich so nicht ausschließen.
+* Nur die Kopie erhält `echt/ruecksicherung.halt` und bei Bedarf den E3-Halt. Leseplan,
+  Schalter, Abnahme, Erstfreigaben und ausstehende JSON-Meldungen liegen unter `echt/ruhend/`.
+  Versandbelege bleiben am ursprünglichen Ort. Keine alten Meldungen ungeprüft erneut zustellen.
+  Die Sperre bleibt über Neustarts erhalten. Die Schaltwarte bleibt für die Klärung erreichbar.
+* Alte Echtarchive ohne Sperre nur getrennt zur Bergung verwenden. Keine ältere Programmversion
+  zur Fortschreibung verwenden. Sie kann neuere Vormerkungen übersehen. Ein eingerichteter
+  Echtbestand ohne vollständiges Journalpaar verhindert eine Vollmeldung.
+* Vor einer neuen Freigabe Programmstand, Kontozuordnung, Bestände, offene und beendete Orders,
+  Ausführungen, Gebühren, Stornobelege, Haltverlauf und Meldungen unabhängig abgleichen.
+  Lokale Dateien allein belegen keine Aktualität. Die Sicherung bietet keine Entsperrung.
+  Sperrdateien und Belegordner weder entfernen noch über einen laufenden Bestand kopieren.
