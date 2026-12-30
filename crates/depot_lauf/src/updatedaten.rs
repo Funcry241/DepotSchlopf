@@ -1,5 +1,7 @@
 //! Unveränderte Laufzeitdaten für Update-Probe und Sicherung.
 
+pub(crate) mod baum;
+
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -19,7 +21,7 @@ pub type Datenstand = BTreeMap<String, Vec<u8>>;
 
 fn verzeichnis(pfad: &Path) -> Result<bool, String> {
     match fs::symlink_metadata(pfad) {
-        Ok(m) if m.is_dir() => Ok(true),
+        Ok(m) if m.is_dir() && !baum::link(&m) => Ok(true),
         Ok(_) => Err(format!("{} ist kein reguläres Verzeichnis", pfad.display())),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("{}: {e}", pfad.display())),
@@ -137,10 +139,17 @@ pub fn journal_sperren_fuer(
 }
 
 pub fn lesen(daten: &Path) -> Result<Datenstand, String> {
-    lies_auswahl(daten, &[])
+    lies_auswahl(daten, &[], None)
 }
 
 pub fn lies_sicherung(daten: &Path) -> Result<Datenstand, String> {
+    sicherungsdaten(daten, None)
+}
+
+pub fn sicherungsdaten(
+    daten: &Path,
+    ausnahmen: Option<&mut Vec<String>>,
+) -> Result<Datenstand, String> {
     lies_auswahl(
         daten,
         &[
@@ -151,14 +160,22 @@ pub fn lies_sicherung(daten: &Path) -> Result<Datenstand, String> {
             "gemini.txt",
             "ki-einstellungen.txt",
             "neuro2026-belegurteile.tsv",
+            "neuroschlopf.txt",
+            "schlopfmodell.json",
+            "neuro2026-beobachtung.json",
         ],
+        ausnahmen,
     )
 }
 
-fn lies_auswahl(daten: &Path, weitere: &[&str]) -> Result<Datenstand, String> {
-    let mut stand = Datenstand::new();
+fn lies_auswahl(
+    daten: &Path,
+    weitere: &[&str],
+    ausnahmen: Option<&mut Vec<String>>,
+) -> Result<Datenstand, String> {
+    let mut auswahl = baum::Auswahl::default();
     if !verzeichnis(daten)? {
-        return Ok(stand);
+        return Ok(auswahl.stand);
     }
     for eintrag in fs::read_dir(daten).map_err(|e| format!("Datenordner: {e}"))? {
         let eintrag = eintrag.map_err(|e| format!("Datenordner: {e}"))?;
@@ -173,19 +190,27 @@ fn lies_auswahl(daten: &Path, weitere: &[&str]) -> Result<Datenstand, String> {
         {
             continue;
         }
-        let typ = eintrag.file_type().map_err(|e| format!("{name}: {e}"))?;
-        if !typ.is_file() {
-            return Err(format!("Datendatei {name} ist keine reguläre Datei"));
+        if weitere.is_empty() {
+            if !eintrag.file_type().map_err(|e| e.to_string())?.is_file() {
+                return Err(format!("Datendatei {name} ist keine reguläre Datei"));
+            }
+            auswahl.stand.insert(
+                name.into(),
+                fs::read(eintrag.path()).map_err(|e| format!("Datendatei {name}: {e}"))?,
+            );
+        } else {
+            auswahl.aufnehmen(&eintrag.path(), name.into(), 0)?;
         }
-        let bytes = fs::read(eintrag.path()).map_err(|e| format!("Datendatei {name}: {e}"))?;
-        stand.insert(name.into(), bytes);
     }
-    Ok(stand)
+    if !weitere.is_empty() {
+        auswahl.ergaenze(daten, ausnahmen)?;
+    }
+    Ok(auswahl.stand)
 }
 
 pub fn kopiere(stand: &Datenstand, ziel: &Path) -> Result<(), String> {
     for (name, original) in stand {
-        let pfad = ziel.join(name);
+        let pfad = baum::zielpfad(ziel, name)?;
         OpenOptions::new()
             .write(true)
             .create_new(true)

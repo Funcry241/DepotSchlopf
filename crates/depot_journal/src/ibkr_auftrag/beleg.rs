@@ -602,7 +602,8 @@ fn belege_versand(stand: &mut Stand, versand: Versand) -> Result<(), String> {
     let lage = stand.auftrag(nr).ok_or("Pilotauftrag fehlt")?;
     stand.ibkr_papier_ueberschuss(&versand.konto)?;
     let bereit = match versand.probe {
-        Probe::Kauf | Probe::Storno => stand.ibkr_piloten.is_empty(),
+        Probe::Kauf => stand.ibkr_piloten.is_empty(),
+        Probe::Storno => stand.letzter_ibkr_pilot().is_none(),
         Probe::Fuellung => {
             stornoprobe_zustand_belegt(stand)
                 && zweites_volumen_passt(stand, lage.beleg.limit, lage.beleg.stueck)
@@ -611,7 +612,7 @@ fn belege_versand(stand: &mut Stand, versand: Versand) -> Result<(), String> {
     if !bereit
         || !ausgangskonto(stand)
         || u64::try_from(stand.auftraege().len()).ok() != Some(nr)
-        || nr != versand.probe.nr()
+        || nr != stand.vortage.saturating_add(versand.probe.nr())
         || stand.ibkr_piloten.values().any(|pilot| {
             pilot.versand.konto != versand.konto
                 || pilot.versand.referenz == versand.referenz
