@@ -1,0 +1,20 @@
+#[test]
+fn neuro_durchlauf()->Test{
+ let root=PathBuf::from(std::env::var("PROBE").unwrap());
+ if !root.join("in").exists(){
+ let mut p=Probe::neu(SIE,SAP)?;
+ p.start()?;p.kurs(SIE,5000,zeit(p.mo,17,35)?)?;p.kurs(SAP,10000,zeit(p.mo,18,0)?)?;p.tick(p.mo,18,0)?;p.pruefe("99793 99805")?;
+ let urteil=lesen(&p.basis,p.j.stand(),p.j.eintraege(),p.mo,"S4",Verfahren::Lernteil)?;
+ fs::write(root.join("urteil"),urteil).map_err(io)?;
+ drop(p.j);fs::rename(p.basis,root.join("in")).map_err(io)?;
+ }else{
+ let d=root.join("out");
+ let j=Journal::oeffnen(&d.join("journal.txt")).map_err(io)?;
+ let mo=Datum::neu(2026,1,12).unwrap();
+ depot_journal::lernstand::pruefe(&d,"S4")?;
+ let urteil=lesen(&d,j.stand(),j.eintraege(),mo,"S4",Verfahren::Lernteil)?;
+ assert_eq!(urteil,fs::read_to_string(root.join("urteil")).map_err(io)?);
+ println!("S4 nach Neustart: {urteil}");
+ }
+ Ok(())
+}

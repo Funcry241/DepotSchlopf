@@ -1,0 +1,19 @@
+#[test]
+fn neuro_archiv()->Result<(),String>{
+let root=PathBuf::from(std::env::var("PROBE").unwrap());
+if root.join("vor").exists(){baum::dividenden::PROBE.set(Some(1_768_323_900));}
+let ort=Ort::neu()?;
+let d=ort.projekt().join("daten");
+let stand=lies_sicherung(&root.join("in"))?;
+fs::remove_file(d.join("journal.txt")).map_err(io)?;
+crate::updatedaten::kopiere(&stand,&d)?;
+sichern(&ort.projekt(),false)?;
+let a=archiv(&ort,"DepotSchlopf")?;
+println!("Stand {}",Stand::lies(&d).lernstand);
+assert!(Stand::lies(&d).lernstand.starts_with("vollständig"));
+mit_probekopie(&a,|p|{
+ let geladen=lies_sicherung(p)?;
+ assert_eq!(stand,geladen);
+ fs::create_dir(root.join("out")).map_err(io)?;
+ crate::updatedaten::kopiere(&geladen,&root.join("out"))
+}

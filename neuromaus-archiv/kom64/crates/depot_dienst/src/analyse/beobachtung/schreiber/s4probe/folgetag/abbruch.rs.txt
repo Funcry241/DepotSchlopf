@@ -1,0 +1,51 @@
+#[test]
+fn neuro_durchlauf()->Test{
+ let root=std::path::PathBuf::from(std::env::var("PROBE").unwrap());
+ if !root.join("in").exists(){
+    use depot_kern::Cent;
+    let mut p = Probe::neu(BAR, SAP)?;
+    let start = p.weg.join("start.in");
+    let text = fs::read_to_string(&start).map_err(io)?;
+    fs::write(
+        &start,
+        text.replace(
+            &sha256_hex(s4::REGEL.as_bytes()),
+            &sha256_hex(s4::FORT.as_bytes()),
+        ),
+    )
+    .map_err(io)?;
+    p.start()?;
+    p.kurs(SAP, 10000, zeit(p.mo, 18, 0)?)?;
+    p.tick(p.mo, 18, 0)?;
+    abbruch(&p, p.mo)?;
+    p.tick(p.di, 8, 0)?;
+    p.j.schliesse_ab(p.di, Cent(100_000), &p.j.bestaetigt().1)
+        .map_err(io)?;
+    p.mo = p.di;
+    p.di = p.mo.plus_tage(1).ok_or("Tag")?;
+    p.tick(p.mo, 18, 0)?;
+    p.offen();
+    p.kurs(SAP, 9800, zeit(p.mo, 18, 1)?)?;
+    p.tick(p.mo, 18, 5)?;
+    p.offen();
+    let _beleg = quelle(&p, zeit(p.mo, 18, 6)?, "1.00")?;
+    p.tick(p.mo, 18, 10)?;
+    p.tick(p.di, 8, 45)?;
+    // Neun Stück, je zwei Euro Kursverlust und ein Euro Dividende.
+    assert!(lies(&p.datei("netto"))?.contains("|alt=100000|neu=98905|div_alt=0|div_neu=900"));
+    assert!(bericht(&p)?.contains("1 Tagespaar · 1 Fall"));
+
+ fs::write(root.join("urteil"),bericht(&p)?).map_err(io)?;
+ drop(p.j);fs::rename(p.basis,root.join("in")).map_err(io)?;
+ }else{
+ let d=root.join("out");
+ let j=Journal::oeffnen(&d.join("journal.txt")).map_err(io)?;
+ let mo=Datum::neu(2026,1,13).unwrap();
+ depot_journal::lernstand::pruefe(&d,"S4")?;
+ let urteil=lesen(&d,j.stand(),j.eintraege(),mo,"S4",Verfahren::Lernteil)?;
+ assert_eq!(urteil,fs::read_to_string(root.join("urteil")).map_err(io)?);
+ assert!(fs::read_to_string(d.join("papier/bewaehrung/S4/2026-01-13.netto")).map_err(io)?.contains("|alt=100000|neu=98905|div_alt=0|div_neu=900"));
+ println!("S4 nach Neustart: {urteil}");
+ }
+ Ok(())
+}
