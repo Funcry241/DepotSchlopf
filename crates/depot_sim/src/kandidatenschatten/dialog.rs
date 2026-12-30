@@ -1,7 +1,6 @@
 //! Auswertung nur abgeschlossener Beratungen, nie aus aktuellen Anbietertexten.
 use super::{
-    Datum, Isin, Phase, Stand, Thesenstand, Zeitpunkt, beratungslaeufe, kandidaten, markt,
-    phasenbelege,
+    Datum, Isin, Phase, Stand, Thesenstand, Zeitpunkt, beratungslaeufe, markt, phasenbelege,
 };
 use crate::abstimmung::dialog::KENNUNG;
 use depot_kern::TopfId;
@@ -32,7 +31,13 @@ fn aufgeloest(stand: Option<Thesenstand>, bis: Datum) -> Option<Ergebnis> {
     }
 }
 
-fn faelle(s: &Stand, von: Datum, bis: Datum, jetzt: Zeitpunkt) -> BTreeMap<Fall, Phasen> {
+fn faelle(
+    s: &Stand,
+    von: Datum,
+    bis: Datum,
+    jetzt: Zeitpunkt,
+    ideen: Vec<super::Kandidat>,
+) -> BTreeMap<Fall, Phasen> {
     let laeufe: BTreeSet<_> = beratungslaeufe(s)
         .into_iter()
         .map(|l| (l.tag, l.lauf))
@@ -43,7 +48,7 @@ fn faelle(s: &Stand, von: Datum, bis: Datum, jetzt: Zeitpunkt) -> BTreeMap<Fall,
         .collect();
     let mut aus = BTreeMap::<Fall, Phasen>::new();
     let markt = markt(s, bis, jetzt);
-    for k in kandidaten(s) {
+    for k in ideen {
         let Some(nr) = k.lauf else { continue };
         if !belegt.contains(&(k.tag, nr, k.topf, Phase::Runde(1)))
             || !(von..=bis).contains(&k.tag)
@@ -115,7 +120,7 @@ pub fn bericht(s: &Stand, von: Datum, bis: Datum) -> String {
     let Some(zeit) = Zeitpunkt::frankfurt(bis, 23, 59, 59) else {
         return String::new();
     };
-    let daten = faelle(s, von, bis, zeit);
+    let daten = faelle(s, von, bis, zeit, super::fallbuch::kandidaten(s));
     let mut text = String::from(
         "\n## Wertdialog je Topf\n\nJe Zeile Lauf, Topf, Runde, ISIN. Xetra-Kaufmodell nach Spread und Gebühren, ohne KI-Kosten. Ergebnisse in bp gegen EUNL / Nichtkauf. Fehlende Kaufdaten bleiben offen.\n\n",
     );
@@ -181,7 +186,7 @@ pub(crate) fn rueckblick(
     if werte.is_empty() {
         return String::new();
     }
-    let daten = faelle(s, von, bis, zeit);
+    let daten = faelle(s, von, bis, zeit, crate::schattenkandidaten::kandidaten(s));
     zusammenfassung(&daten, werte)
 }
 
@@ -219,6 +224,91 @@ fn zusammenfassung(daten: &BTreeMap<Fall, Phasen>, werte: &BTreeSet<Isin>) -> St
         let _ = write!(aus, " {topf:?} {art} {n} Σ{netto}");
     }
     aus
+}
+
+#[test]
+fn rueckblick_der_ki_bleibt_wie_vor_dem_fallbuch() -> Result<(), String> {
+    use depot_journal::{Journal, KursBeleg};
+    use depot_kern::{Boerse, Cent, Grenzen, Herkunft, Kurs};
+    let lauf = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let ort = std::env::temp_dir().join(format!("dialog-e1-{}-{lauf}", std::process::id()));
+    std::fs::create_dir(&ort).map_err(|e| e.to_string())?;
+    let probe = (|| {
+        let pfad = ort.join("journal.txt");
+        let fehler = |e| format!("{e:?}");
+        Journal::einrichten(&pfad).map_err(fehler)?;
+        let mut j = Journal::oeffnen(&pfad).map_err(fehler)?;
+        let tag = Datum::neu(2026, 10, 19).ok_or("Tag")?;
+        let isin = Isin::neu("DE0007164600").map_err(|e| format!("{e:?}"))?;
+        let etf = Isin::neu("IE00B4L5Y983").map_err(|e| format!("{e:?}"))?;
+        let bereit = Zeitpunkt::frankfurt(tag, 8, 0, 0).ok_or("Zeit")?.sekunden();
+        let heute = tag.plus_tage(20).ok_or("Datum")?;
+        let zeit = Zeitpunkt::frankfurt(heute, 12, 0, 0).ok_or("Uhr")?;
+        let betrag = Cent(101_000);
+        let geb = Grenzen::standard()
+            .gebuehren()
+            .fuer(betrag)
+            .ok_or("Gebühr")?;
+        let bp =
+            crate::kostenhuerde::gesamt_bp(betrag, geb, Some(Boerse::Xetra)).ok_or("Kosten")?;
+        for n in 0..=7 {
+            let datum = depot_journal::aufloesung::zieltag(&isin, tag, n).ok_or("Tag")?;
+            let ab = Boerse::Xetra.schluss(datum).ok_or("Schluss")?;
+            for id in [&isin, &etf] {
+                let kurs = Kurs::neu(Cent(10_000), "EUR", datum, ab, Herkunft::Quelle)
+                    .map_err(|e| format!("{e:?}"))?;
+                j.belege_kurs(&KursBeleg::neu("test", ab, b"Kurs", id.clone(), kurs)?)
+                    .map_err(fehler)?;
+            }
+        }
+        let idee =
+            |phase: &str| format!("v3 1 A {phase} {isin} 3500 10 10100 - - - {bereit} 200 {bp}");
+        let frage =
+            |j: &Journal| rueckblick(j.stand(), heute, zeit, &BTreeSet::from([isin.clone()]));
+        j.begruende(tag, "Schattenberatung", "v1 Beginn 1 0")
+            .map_err(fehler)?;
+        for phase in ["Erstmeinung", "Runde-1", "Gemeinsam"] {
+            j.begruende(tag, "Schattenphase", &format!("v1 1 A {phase}"))
+                .map_err(fehler)?;
+        }
+        j.begruende(tag, "Schattenkandidat", &idee("Erstmeinung"))
+            .map_err(fehler)?;
+        for gewicht in [3500, 3600] {
+            j.begruende(
+                tag,
+                "Schattenkandidat",
+                &idee("Runde-1").replace("3500", &gewicht.to_string()),
+            )
+            .map_err(fehler)?;
+        }
+        j.begruende(tag, "Schattenberatung", "v1 Ende 1 0")
+            .map_err(fehler)?;
+        assert_eq!(
+            frage(&j),
+            "L1 Daten, 5T bp/EUNL, Erst/gemeinsam: 2026-10-19/A/DE0007164600:-39/0 A abgelehnt 1 Σ-39",
+            "Widerspruch"
+        );
+        j.begruende(tag, "Schattenkandidat", &idee("Gemeinsam"))
+            .map_err(fehler)?;
+        assert_eq!(
+            frage(&j),
+            "L1 Daten, 5T bp/EUNL, Erst/gemeinsam: 2026-10-19/A/DE0007164600:-39/-39 A übernommen 1 Σ-39",
+            "Nachtrag"
+        );
+        j.begruende(tag, "Schattenberatung", "v1 Beginn 1 0")
+            .map_err(fehler)?;
+        assert_eq!(
+            frage(&j),
+            "L1 Daten, 5T bp/EUNL, Erst/gemeinsam: 2026-10-19/A/DE0007164600:-39/-39 A übernommen 1 Σ-39",
+            "Doppelbeginn"
+        );
+        Ok(())
+    })();
+    std::fs::remove_dir_all(ort).map_err(|e| e.to_string())?;
+    probe
 }
 
 #[cfg(test)]

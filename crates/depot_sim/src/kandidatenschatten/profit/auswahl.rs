@@ -114,7 +114,11 @@ fn nachrichten(stand: &Stand, tag: Datum, bis: Zeitpunkt) -> Option<BTreeSet<Isi
     vorhanden.then_some(werte)
 }
 
-fn kosten(stand: &Stand, lauf: &Beratungslauf, solo: Option<TopfId>) -> Option<Cent> {
+pub(in crate::kandidatenschatten) fn kosten(
+    stand: &Stand,
+    lauf: &Beratungslauf,
+    solo: Option<TopfId>,
+) -> Option<Cent> {
     let ki = stand.ki();
     let mut summe = Cent::NULL;
     let mut erst = BTreeSet::new();

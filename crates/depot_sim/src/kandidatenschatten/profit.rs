@@ -1,5 +1,5 @@
 //! Lesende Profitabilitätsanalyse auf abgeschlossenen Papierberatungen.
-mod auswahl;
+pub(super) mod auswahl;
 mod bar;
 mod depot;
 mod folge;
