@@ -58,6 +58,13 @@ einem erkannten Formatfehler oder einer Größenüberschreitung wird die betroff
 der gesamte Bewährungsordner oder das EZB-Journal samt Vermerk ausgelassen und der Teilstand gekennzeichnet.
 Für die TSV-Dateien gelten 16 MiB, für einzelne Beobachtungszeilen 128 KiB und für das EZB-Journal 4 MiB.
 
+Die V3-Lesesperre gilt nur beim Einlesen und Prüfen dieser Datei. Sie endet vor dem Lesen der
+Bewährungsordner und vor dem Schreiben ins Sicherungsziel. Ihre Dauer hängt von Dateigröße und
+Datenträger ab. Trifft der reguläre V3-Schreiber auf die Sperre, bleibt sein Versuch offen.
+Beim nächsten geeigneten Lagelauf mit offenem Journal versucht er es erneut. Er hängt nur den
+durch das Journal belegten Rest an, wenn der bisherige Inhalt exakt zum Anfang der Berechnung passt.
+Das ist keine Reparatur einer fehlenden Bewährungsfolge. Die Sicherungsprobe ruft den Schreiber nie auf.
+
 Die Probe kontrolliert Kopierintegrität, grundlegendes Dateiformat und EZB-Journal. Sie bewertet keine
 Messungen und kann schon vor der Sicherung fehlende Tage nicht aus einer Prüfsumme ableiten.
 Fehlt V3 oder fehlt ein bestätigter Start, meldet sie das auch bei alten Sicherungen.
