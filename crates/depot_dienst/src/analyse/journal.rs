@@ -61,7 +61,9 @@ pub(super) fn datum(
         }
         Art::Kurs | Art::Termin => frankfurt(zeit(2)?),
         Art::Nachricht => frankfurt(zeit(1)?),
-        Art::RssAbruf => frankfurt(Zeitpunkt::aus_sekunden(feld(1)?.parse().ok()?)?),
+        Art::IbkrVortag | Art::RssAbruf => {
+            frankfurt(Zeitpunkt::aus_sekunden(feld(1)?.parse().ok()?)?)
+        }
         Art::PapierFreigabe => frankfurt(zeit(4)?),
         Art::Vorbereitung => {
             let obj = json::lies(text).ok()?;
