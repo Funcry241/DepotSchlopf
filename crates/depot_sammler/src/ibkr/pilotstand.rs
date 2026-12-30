@@ -1,5 +1,7 @@
 //! Lesender Gateway-Status und Journalabgleich für den belegten Papier-Probeversuch.
 
+mod weg_v;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
@@ -683,6 +685,21 @@ pub(super) fn fehlende_kennung_abgleichen(
     wurzel: &Path,
     papier: &Bereich<Papier>,
 ) -> Result<(), &'static str> {
+    if super::papierbereich(wurzel)? != *papier {
+        return Err(GEAENDERT);
+    }
+    {
+        let mut pilot =
+            Papierpilot::oeffnen(wurzel, papier.konto()).map_err(|e| pilotfehler(&e))?;
+        let a = Abgleichsauftrag::aus_stand(pilot.stand(), papier.konto())?.abfrage;
+        if a.versuch.frankfurt_tag().ok_or(ZEITFENSTER)?
+            < crate::jetzt()
+                .and_then(Zeitpunkt::frankfurt_tag)
+                .ok_or(ZEITFENSTER)?
+        {
+            return weg_v::abgleichen(&mut pilot, papier, &a);
+        }
+    }
     fehlende_kennung_mit_abruf(wurzel, papier, |papier, abfrage, isin, storno| {
         gateway_beleg(
             papier,

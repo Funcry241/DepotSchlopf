@@ -38,6 +38,21 @@ pub fn genehmige_papierprobe(
     if letzte_kennung > 1 {
         return None;
     }
+    papierprobe_nach_vortag(isin, stueck, limit, letzte_kennung, 0)
+}
+
+/// Die Probennummer bleibt auf zwei Schritte begrenzt. Der Pilot prüft den Versatz am Journal.
+pub fn papierprobe_nach_vortag(
+    isin: &Isin,
+    stueck: u64,
+    limit: Cent,
+    schritt: u64,
+    vortage: u64,
+) -> Option<GenehmigterAuftrag> {
+    if schritt > 1 {
+        return None;
+    }
+    let letzte_kennung = vortage.checked_add(schritt)?;
     kaufvolumen_passt(isin, limit, stueck)?;
     let kennung = Kennungsvergabe::nach(letzte_kennung)
         .vergib(1)?

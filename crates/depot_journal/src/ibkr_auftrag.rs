@@ -2,6 +2,7 @@
 //! Das Papierjournal belegt jeden Versuch mit dauerhafter Order-ID und Ausführungen.
 
 mod beleg;
+pub(crate) mod weg_v;
 pub(crate) use beleg::{
     anwenden,
     echt::{Echtbeleg, anwenden as echt_anwenden},
@@ -194,7 +195,10 @@ pub enum Praxisprobe {
 
 impl Stand {
     fn letzter_ibkr_pilot(&self) -> Option<&Pilotstand> {
-        self.ibkr_piloten.last_key_value().map(|(_, pilot)| pilot)
+        self.ibkr_piloten
+            .last_key_value()
+            .filter(|(nr, _)| **nr > self.vortage)
+            .map(|(_, pilot)| pilot)
     }
 
     /// Lokale Journalbelege für Storno- und Füllprobe des angegebenen Papierkontos.
@@ -204,7 +208,7 @@ impl Stand {
             FuellungVollstaendigLesendBelegt, Journalbeleg, Offen, StornoAusgefuehrt,
         };
 
-        let storno = match self.ibkr_piloten.get(&1) {
+        let storno = match self.ibkr_piloten.get(&(self.vortage.saturating_add(1))) {
             Some(pilot) if pilot.versand.konto == konto && storno_belegt(self, pilot) => {
                 Journalbeleg
             }
@@ -218,7 +222,7 @@ impl Stand {
         };
         let Some(pilot) = self
             .ibkr_piloten
-            .get(&2)
+            .get(&(self.vortage.saturating_add(2)))
             .filter(|pilot| pilot.versand.konto == konto && pilot.versand.probe == Probe::Fuellung)
         else {
             return (storno, Offen);
@@ -236,9 +240,11 @@ impl Stand {
         } else if storno == Journalbeleg
             && pilot.broker.is_some()
             && pilot.abgleich.is_some()
-            && self.auftrag(2).is_some_and(|lage| {
-                lage.zustand == AuftragsZustand::Gefuellt && !lage.ausfuehrungen.is_empty()
-            })
+            && self
+                .auftrag(self.vortage.saturating_add(2))
+                .is_some_and(|lage| {
+                    lage.zustand == AuftragsZustand::Gefuellt && !lage.ausfuehrungen.is_empty()
+                })
         {
             Journalbeleg
         } else if pilot.storno_bestaetigt
@@ -247,7 +253,7 @@ impl Stand {
                 .as_ref()
                 .is_some_and(Abgleich::storno_ohne_fuellung)
             && self
-                .auftrag(2)
+                .auftrag(self.vortage.saturating_add(2))
                 .is_some_and(|lage| lage.zustand == AuftragsZustand::Storniert)
         {
             FuellungNichtGefuellt
@@ -1206,8 +1212,8 @@ impl Papierpilot {
             return Err(kein_auftrag);
         };
         let nr = lage.beleg.nr;
-        let probe_bereit = match nr {
-            1 => stand.ibkr_piloten.is_empty(),
+        let probe_bereit = match nr.saturating_sub(stand.vortage) {
+            1 => stand.letzter_ibkr_pilot().is_none(),
             2 => stornoprobe_zustand_belegt(stand),
             _ => false,
         };
@@ -1413,15 +1419,27 @@ pub(crate) fn pruefe_journalart(stand: &Stand, art: Art, inhalt: &str) -> Result
         | Art::NotbremseFreigabe
         | Art::PapierFreigabe
         | Art::Jahresrahmen => true,
-        Art::Auftrag => !match stand.letzte_kennung() {
-            0 => stand.ibkr_piloten.is_empty() && inhalt.starts_with("1;"),
-            1 => stornoprobe_zustand_belegt(stand) && inhalt.starts_with("2;"),
+        Art::Auftrag => !match stand.letzte_kennung().saturating_sub(stand.vortage) {
+            0 => {
+                stand.letzter_ibkr_pilot().is_none()
+                    && inhalt.starts_with(&format!("{};", stand.vortage.saturating_add(1)))
+            }
+            1 => {
+                stornoprobe_zustand_belegt(stand)
+                    && inhalt.starts_with(&format!("{};", stand.vortage.saturating_add(2)))
+            }
             _ => false,
         },
         // Nach einem Abbruch vor dem Versandbeleg darf der Wiederanlauf die Reservierung lösen.
-        Art::Zustand => !match stand.letzte_kennung() {
-            1 => stand.ibkr_piloten.is_empty() && inhalt == "1;verworfen",
-            2 => stornoprobe_zustand_belegt(stand) && inhalt == "2;verworfen",
+        Art::Zustand => !match stand.letzte_kennung().saturating_sub(stand.vortage) {
+            1 => {
+                stand.letzter_ibkr_pilot().is_none()
+                    && inhalt == format!("{};verworfen", stand.vortage.saturating_add(1))
+            }
+            2 => {
+                stornoprobe_zustand_belegt(stand)
+                    && inhalt == format!("{};verworfen", stand.vortage.saturating_add(2))
+            }
             _ => false,
         },
         _ => false,
@@ -1478,13 +1496,13 @@ fn stornozustand_belegt(stand: &Stand, pilot: &Pilotstand) -> bool {
             .as_ref()
             .is_some_and(Abgleich::storno_ohne_fuellung)
         && stand
-            .auftrag(1)
+            .auftrag(stand.vortage.saturating_add(1))
             .is_some_and(|lage| lage.zustand == AuftragsZustand::Storniert)
 }
 
 fn zweites_volumen_passt(stand: &Stand, limit: Cent, stueck: u64) -> bool {
     stand
-        .auftrag(1)
+        .auftrag(stand.vortage.saturating_add(1))
         .and_then(|lage| lage.beleg.limit.mal_stueck(lage.beleg.stueck))
         .zip(limit.mal_stueck(stueck))
         .is_some_and(|(erstes, zweites)| zweites <= erstes)
@@ -1498,9 +1516,12 @@ fn pruefe_start(
 ) -> Result<(), Pilotfehler> {
     let auftrag = genehmigung.auftrag();
     let bereit = match probe {
-        Probe::Kauf | Probe::Storno => stand.auftraege().is_empty() && stand.letzte_kennung() == 0,
+        Probe::Kauf | Probe::Storno => {
+            stand.letzte_kennung() == stand.vortage
+                && (stand.vortage == 0 || probe == Probe::Storno)
+        }
         Probe::Fuellung => {
-            stand.letzte_kennung() == 1
+            stand.letzte_kennung() == stand.vortage.saturating_add(1)
                 && stand
                     .letzter_ibkr_pilot()
                     .is_some_and(|p| storno_belegt(stand, p) && jetzt >= p.versand.zeit)
@@ -1512,7 +1533,7 @@ fn pruefe_start(
             "Das Langfrist-Papierjournal erlaubt diese Probe nicht",
         ));
     }
-    if auftrag.kennung.nr() != probe.nr()
+    if auftrag.kennung.nr() != stand.vortage.saturating_add(probe.nr())
         || auftrag.richtung != Richtung::Kauf
         || (probe == Probe::Kauf && genehmigung.ist_papierprobe())
         || genehmigung.beleg().anlass.zwingend()
@@ -1709,7 +1730,7 @@ impl Stand {
     pub fn papierschritt(&self, konto: &str) -> Option<Papierschritt> {
         if let Some(lage) = self.offene_auftraege().next() {
             if lage.zustand == AuftragsZustand::Reserviert
-                && matches!(lage.beleg.nr, 1 | 2)
+                && matches!(lage.beleg.nr.saturating_sub(self.vortage), 1 | 2)
                 && ausgangskonto(self)
             {
                 return Some(Papierschritt::NurLesen);
@@ -1723,8 +1744,13 @@ impl Stand {
         if !ausgangskonto(self) {
             return None;
         }
-        match (self.letzte_kennung(), self.ibkr_praxisproben(konto)) {
-            (0, (Praxisprobe::Offen, Praxisprobe::Offen)) if self.auftraege().is_empty() => {
+        match (
+            self.letzte_kennung().checked_sub(self.vortage)?,
+            self.ibkr_praxisproben(konto),
+        ) {
+            (0, (Praxisprobe::Offen, Praxisprobe::Offen))
+                if self.letzter_ibkr_pilot().is_none() =>
+            {
                 Some(Papierschritt::Storno)
             }
             (1, (Praxisprobe::Journalbeleg, Praxisprobe::Offen)) => Some(Papierschritt::Fuellung),
