@@ -1086,7 +1086,7 @@ fn echtfehler_trotz_gleicher_schluessel_erneut_pruefen() -> Result<(), String> {
 #[test]
 fn direkte_uebersicht_prueft_faelligen_hinweis_ohne_takt() -> Result<(), String> {
     let hinweis = "Alpha Vantage · Prüfe den Schlüsselstatus";
-    for ziel in ["/teil/gemeinsam", "/"] {
+    for ziel in ["/teil/gemeinsam", "/?startseite=klassisch"] {
         let d = dienst(ordner()?, false);
         let mut u = Schluesselprobe {
             unbekannt: true,

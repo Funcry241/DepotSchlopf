@@ -1,5 +1,6 @@
 //! Gemeinsamer Einstieg ohne vorausgewähltes Handelskonto.
 
+mod kreis;
 use depot_journal::bereich::{Bereich, Echt};
 use depot_journal::bereichshalt;
 use depot_kern::Zeitpunkt;
@@ -15,7 +16,18 @@ use crate::{
 
 pub(super) fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt) -> Option<Vec<u8>> {
     match a.pfad.as_str() {
-        "/" => Some(startseite(d, u, &a.abfrage, jetzt)),
+        "/" if a.abfrage.split('&').any(|p| p == "startseite=klassisch") => {
+            Some(startseite(d, u, &a.abfrage, jetzt))
+        }
+        "/" => Some(kreis::seite(d, u, &a.abfrage, jetzt)),
+        "/teil/kreislauf" if matches!(a.abfrage.as_str(), "bereich=papier" | "bereich=echt") => {
+            anzeige::vor_abruf(d, u, jetzt);
+            Some(antwort(
+                200,
+                HTML,
+                kreis::teil(d, u, jetzt, a.abfrage == "bereich=echt").as_bytes(),
+            ))
+        }
         "/depot" => Some(auswahl(d, "/depot", "Depot", &a.abfrage)),
         "/gespraeche" => Some(auswahl(d, "/gespraeche", "KI-Gespräche", &a.abfrage)),
         "/teil/gemeinsam" => {

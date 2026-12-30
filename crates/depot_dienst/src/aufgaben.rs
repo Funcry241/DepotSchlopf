@@ -131,6 +131,24 @@ impl Aufgabe {
     }
 }
 
+pub(crate) fn kreisaufgabe(
+    d: &Dienst,
+    u: &dyn crate::Umwelt,
+    jetzt: Zeitpunkt,
+    bereich: &str,
+) -> Option<String> {
+    let s = stand(d, u, jetzt);
+    if s.unvollstaendig() {
+        return Some("Aufgabenstand ungeklärt".to_owned());
+    }
+    s.liste
+        .iter()
+        .find(|a| {
+            a.stand == StandDerAufgabe::Noetig
+                && (a.bereich == bereich || !matches!(a.bereich, "Papiergeld" | "Echtgeld"))
+        })
+        .map(|a| a.titel.clone())
+}
 fn anzahl(aufgaben: &[Aufgabe]) -> usize {
     aufgaben
         .iter()
