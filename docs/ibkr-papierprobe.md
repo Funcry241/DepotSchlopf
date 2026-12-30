@@ -43,4 +43,6 @@ Liegt der verzögerte Briefkurs außerhalb des festgeschriebenen Korridors um de
 
 Bei Teilfüllung storniert dieselbe Sitzung die eindeutig zugeordnete Restmenge einmalig. Danach folgt Halt. Fehlt die Bestätigung, prüfe die möglicherweise offene Restorder im IBKR Client Portal. Fehlt schon die eindeutige Auftragsidentität, folgen Halt und lesender Abgleich. Ausführungen werden mit den zugeordneten Euro-Gebühren gebucht.
 
+Fehlt beim regulären Papierabgleich die dauerhafte Broker-ID des aktuellen Versandversuchs, fragt der Dienst nach dem fehlgeschlagenen Vollabgleich einmal automatisch lesend nach. Er bindet Konto, Referenz, Kontrakt, Stückzahl, Limit und Orderart an die bestehende Journalreservierung, prüft die vollständige Ordersicht und Ausführungen und übernimmt nur den vollständigen Brokerbeleg. Danach ist ein neuer vollständiger Papierabgleich nötig. Bei fehlender oder mehrdeutiger Antwort, einem veralteten Versuch oder nicht nachgewiesenem Storno bleibt die Sperre. Es wird keine Order gesendet oder storniert. Der Geldbewegungsabgleich führt diese Nachsuche nicht aus.
+
 Anschließend den kontoweiten Abschlussabgleich und die Brokerbelege sichern. Die brokerseitige Valuta und die kontoweite Sicht sind Teil des C2-Praxisnachweises. Eine geschätzte Valuta zählt dafür nicht.
