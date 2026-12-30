@@ -15,7 +15,30 @@ pub(crate) struct Echtbeleg {
 }
 
 impl Echtbeleg {
-    fn pruefe_bindung(stand: &Stand, nr: u64, order: &Brokerorder) -> Result<(), String> {
+    pub(crate) fn gebuehr(&self, id: &str) -> Option<Cent> {
+        self.daten.ausfuehrungen.get(id).map(|f| f.gebuehr)
+    }
+
+    // Eine fehlende Gebühr ist noch kein Widerspruch. Alle schon
+    // bekannten Angaben der früheren Ausführungen müssen aber passen.
+    pub(crate) fn widerspricht(&self, order: &Brokerorder) -> bool {
+        self.daten.ausfuehrungen.iter().any(|(id, alt)| {
+            !order.ausfuehrungen.iter().any(|f| {
+                &f.id == id
+                    && f.platz == alt.platz
+                    && f.zeit == alt.zeit
+                    && f.stueck == alt.stueck
+                    && f.kurs == alt.kurs
+                    && f.gebuehr.is_none_or(|g| g == alt.gebuehr)
+            })
+        })
+    }
+
+    pub(crate) fn pruefe_bindung(
+        stand: &Stand,
+        nr: u64,
+        order: &Brokerorder,
+    ) -> Result<(), String> {
         let absicht = stand
             .echt_absichten
             .get(&nr)
@@ -34,9 +57,8 @@ impl Echtbeleg {
             || absicht.kontrakt() != Some(order.kontrakt)
             || order.broker_id == 0
             || stand
-                .echt_abgleiche
-                .get(&nr)
-                .is_some_and(|alt| alt.daten.broker_id != order.broker_id)
+                .echt_broker_id(nr)
+                .is_some_and(|alt| alt != order.broker_id)
             || order.richtung != soll.richtung
             || order.stueck != soll.stueck
             || order.limit != soll.limit
@@ -124,6 +146,10 @@ impl Echtbeleg {
         })
     }
 
+    pub(crate) fn kostenhalt(&self) -> String {
+        format!("echt-kostenhalt-v1;{}", self.text())
+    }
+
     pub(crate) fn text(&self) -> String {
         format!(
             "{};{};{}{};{}",
@@ -206,6 +232,11 @@ impl Echtbeleg {
             > stand
                 .echtgebuehr(a.nr, lage.beleg.richtung)
                 .ok_or("Echtprofil fehlt")?
+            && !(lage.beleg.richtung == depot_regelwerk::Richtung::Kauf
+                && stand
+                    .beobachtungen()
+                    .iter()
+                    .any(|(_, t)| t == &self.kostenhalt()))
         {
             return Err("Gebühren über dem Auftragsrahmen".into());
         }
@@ -260,6 +291,19 @@ pub(crate) fn anwenden(stand: &mut Stand, text: &str) -> Result<(), String> {
 }
 
 impl Stand {
+    /// Dauerhafte Identität aus dem letzten gebuchten Zwischenstand.
+    pub fn echt_broker_id(&self, nr: u64) -> Option<u64> {
+        let bekannt = self.echt_abgleiche.get(&nr).map(|b| b.daten.broker_id);
+        let prefix = format!("echt-reststorno-v1;{nr};");
+        self.beobachtungen()
+            .iter()
+            .filter_map(|(_, text)| text.strip_prefix(&prefix))
+            .fold(bekannt, |alt, text| {
+                let id = text.parse::<u64>().unwrap_or_default();
+                Some(if alt.is_some_and(|b| b != id) { 0 } else { id })
+            })
+    }
+
     /// Ein beim Start bezifferter Überschuss gehört nie zum Handelsbudget.
     pub fn echte_reserve(&self, konto: &str) -> Result<Option<Cent>, &'static str> {
         let fehler = "Startbeleg des Echtjournals passt nicht zum Konto.";

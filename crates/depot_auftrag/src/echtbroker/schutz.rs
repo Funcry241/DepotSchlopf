@@ -1,0 +1,494 @@
+//! Ein Reststorno ist keine Ausführungsmeldung. Der normale Abgleich liest
+//! danach neu, auch wenn zwischen Abruf und Storno noch Stücke gefüllt wurden.
+use super::{DATEN, STOP, Sitzung, verlaufswerte};
+use crate::{versand, vorpruefung};
+use depot_journal::{
+    AuftragsBeleg, Journal, KontoStatus, bereichshalt, echtversand::Versandabsicht,
+    ibkr_auftrag::Brokerausfall,
+};
+use depot_kern::{Cent, Datum, Rundung, messlatte::ibkr::Profil};
+use depot_regelwerk::{Richtung, langfrist};
+use ibapi::orders::{Order, OrderData};
+use std::path::Path;
+
+pub(super) fn identitaet(
+    echo: &OrderData,
+    soll: &Order,
+    gesendet: Option<u64>,
+    gebucht: Option<u64>,
+) -> Result<u64, Brokerausfall> {
+    let id = versand::pruefe_orderdaten(echo, &echo.contract, soll)?.ok_or(DATEN)?;
+    if !versand::handelskontrakt(&echo.contract)
+        || gesendet.is_some_and(|p| p != id)
+        || gebucht.is_some_and(|p| p != id)
+    {
+        return Err(DATEN);
+    }
+    Ok(id)
+}
+
+// Kein stiller Wechsel auf einen unimplementierten Verkaufs- oder Brokerstopp.
+pub(super) fn profil(p: &Profil) -> bool {
+    !p.margin_erlaubt
+        && p.verkaufserloes_nur_nach_gutschrift
+        && p.schutz.notbremse_storniert_kauforders
+        && p.schutz.notbremse_verkauf_nur_nach_bestaetigung
+        && !p.schutz.schutzstopp_beim_broker
+}
+
+pub(super) fn wert(
+    journal: &mut Journal,
+    pfad: &Path,
+    tag: Datum,
+    wert: Cent,
+) -> Result<bool, &'static str> {
+    let p = journal.stand().echtprofil().ok_or(STOP)?;
+    let halt = bereichshalt::wertpruefung(pfad, || {
+        let (start, hoch, alt) = verlaufswerte(journal.stand(), tag).ok_or(STOP)?;
+        if alt || langfrist::verlusthalt(wert, start, hoch, &p.schutz).ok_or(STOP)? {
+            return Ok(true);
+        }
+        let text = format!("echt-wert-v1;{}", wert.0);
+        if journal.stand().beobachtungen().last() != Some(&(tag, text.clone())) {
+            journal.beobachte(tag, &text).map_err(|_| STOP)?;
+        }
+        Ok(false)
+    })
+    .map_err(|_| STOP)?;
+    if halt {
+        let text = format!("echt-verlustpruefung-gesperrt-v1;{}", wert.0);
+        if journal.stand().beobachtungen().last() != Some(&(tag, text.clone())) {
+            journal.beobachte(tag, &text).map_err(|_| STOP)?;
+        }
+    }
+    Ok(halt)
+}
+
+fn restpruefung(
+    journal: &mut Journal,
+    pfad: &Path,
+    bewertung: Option<Result<(Datum, Cent), Brokerausfall>>,
+    halt: impl Fn() -> Result<bool, Brokerausfall>,
+    storno: impl FnOnce(&mut Journal) -> Result<(), Brokerausfall>,
+) -> Result<(), Brokerausfall> {
+    let p = journal.stand().echtprofil().ok_or(DATEN)?;
+    if !halt()? {
+        let gesichert = match bewertung.ok_or(DATEN)? {
+            Ok((tag, w)) => wert(journal, pfad, tag, w).is_ok(),
+            // Keine belastbare Bewertung eines offenen Kaufs.
+            Err(_) => bereichshalt::setzen(pfad).is_ok(),
+        };
+        if !gesichert && !halt()? {
+            return Err(DATEN);
+        }
+    }
+    if !halt()? {
+        return Ok(());
+    }
+    bei_halt(p, || storno(journal))
+}
+
+fn bei_halt(
+    p: &Profil,
+    storno: impl FnOnce() -> Result<(), Brokerausfall>,
+) -> Result<(), Brokerausfall> {
+    if !p.schutz.notbremse_storniert_kauforders {
+        return Err(DATEN);
+    }
+    storno()
+}
+
+impl Sitzung<'_> {
+    fn halt(&self) -> Result<bool, Brokerausfall> {
+        Ok(bereichshalt::nothalt_aktiv(self.daten).map_err(|_| DATEN)?
+            || bereichshalt::ist_bereichshalt(self.daten, self.bereich.daten())
+                .map_err(|_| DATEN)?)
+    }
+
+    pub(super) fn schuetzen(
+        &self,
+        absicht: &Versandabsicht,
+        auftrag: &AuftragsBeleg,
+    ) -> Result<(), Brokerausfall> {
+        let ergebnis = self.pruefe_rest(absicht, auftrag);
+        if ergebnis.is_err() && !self.halt()? {
+            bereichshalt::setzen(self.bereich.daten()).map_err(|_| DATEN)?;
+        }
+        ergebnis
+    }
+
+    fn pruefe_rest(
+        &self,
+        absicht: &Versandabsicht,
+        auftrag: &AuftragsBeleg,
+    ) -> Result<(), Brokerausfall> {
+        let bereich = self.bereich;
+        if auftrag.richtung != Richtung::Kauf {
+            return Ok(());
+        }
+        let blick = super::orderstand(
+            &self.client,
+            self.daten,
+            bereich,
+            absicht,
+            auftrag,
+            &self.stand,
+        )
+        .map_err(|_| DATEN)?;
+        if blick.zustand != KontoStatus::Offen {
+            return Ok(());
+        }
+        let soll = versand::limitorder(
+            bereich.konto(),
+            absicht.referenz(),
+            auftrag.richtung,
+            auftrag.limit,
+            auftrag.stueck,
+        )?;
+        let id = identitaet(
+            &blick.echo,
+            &soll,
+            self.broker_id,
+            self.stand.echt_broker_id(absicht.nr()),
+        )?;
+        let pruefung = || -> Result<(Datum, Cent), Brokerausfall> {
+            let details =
+                super::eunl_kontrakt(&self.client, self.daten, bereich).map_err(|_| DATEN)?;
+            let (markt, _) = vorpruefung::echtkurse(&self.client, details.paar())?;
+            if Some(markt.id) != absicht.kontrakt() || markt.isin != auftrag.isin {
+                return Err(DATEN);
+            }
+            let saldo = blick.schutzsaldo().map_err(|_| DATEN)?;
+            let jetzt = depot_sammler::jetzt().ok_or(DATEN)?;
+            if !markt.markt_passt(jetzt) {
+                return Err(DATEN);
+            }
+            let stueck = saldo
+                .bestand
+                .get(&auftrag.isin)
+                .copied()
+                .unwrap_or_default();
+            let geld = markt.geld.mal_stueck(1, Rundung::Ab).ok_or(DATEN)?;
+            let wert = geld
+                .mal_stueck(stueck)
+                .and_then(|v| v.checked_add(saldo.bargeld))
+                .ok_or(DATEN)?;
+            Ok((jetzt.frankfurt_tag().ok_or(DATEN)?, wert))
+        };
+        let bewertung = if self.halt()? { None } else { Some(pruefung()) };
+        let mut journal =
+            Journal::oeffnen(&bereich.daten().join("journal.txt")).map_err(|_| DATEN)?;
+        if journal.echtversand_absicht(absicht.nr()).as_ref() != Some(absicht)
+            || journal
+                .stand()
+                .auftrag(absicht.nr())
+                .is_none_or(|o| &o.beleg != auftrag || !o.zustand.beim_broker())
+            || journal
+                .stand()
+                .echt_broker_id(absicht.nr())
+                .is_some_and(|alt| alt != id)
+        {
+            return Err(DATEN);
+        }
+        restpruefung(
+            &mut journal,
+            bereich.daten(),
+            bewertung,
+            || self.halt(),
+            |journal| {
+                let api_id = versand::stornoziel(&blick.echo, self.client.client_id())?;
+                self.storno(absicht, auftrag, journal, &soll, (id, api_id))
+            },
+        )
+    }
+
+    fn storno(
+        &self,
+        absicht: &Versandabsicht,
+        auftrag: &AuftragsBeleg,
+        journal: &mut Journal,
+        soll: &Order,
+        (id, api_id): (u64, i32),
+    ) -> Result<(), Brokerausfall> {
+        let bereich = self.bereich;
+        bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
+        let neu = super::orderstand(
+            &self.client,
+            self.daten,
+            bereich,
+            absicht,
+            auftrag,
+            journal.stand(),
+        )
+        .map_err(|_| DATEN)?;
+        let ziel = zweitblick(neu.zustand, || {
+            if versand::stornoziel(&neu.echo, self.client.client_id())? != api_id {
+                return Err(DATEN);
+            }
+            neu.konto_pruefen().map_err(|_| DATEN)?;
+            self.gesund()?;
+            bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
+            identitaet(
+                &neu.echo,
+                soll,
+                Some(id),
+                journal.stand().echt_broker_id(absicht.nr()),
+            )?;
+            if !self.halt()? {
+                return Err(DATEN);
+            }
+            Ok(neu.echo)
+        })?;
+        let Some(echo) = ziel else {
+            return Ok(());
+        };
+        let tag = absicht.zeit().frankfurt_tag().ok_or(DATEN)?;
+        mit_stornovermerk(journal, tag, absicht.nr(), id, |_| {
+            // Zwischen dem letzten Abruf und dem Versand liegt eine
+            // synchrone Journaloperation. Die Berechtigung erneut prüfen.
+            bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
+            self.gesund()?;
+            if !self.halt()? {
+                return Err(DATEN);
+            }
+            versand::kaufrest(&self.client, &echo)?;
+            self.gesund()
+        })
+    }
+}
+
+fn zweitblick(
+    zustand: KontoStatus,
+    pruefen: impl FnOnce() -> Result<OrderData, Brokerausfall>,
+) -> Result<Option<OrderData>, Brokerausfall> {
+    if zustand != KontoStatus::Offen {
+        return Ok(None);
+    }
+    pruefen().map(Some)
+}
+
+fn mit_stornovermerk(
+    journal: &mut Journal,
+    tag: Datum,
+    nr: u64,
+    id: u64,
+    senden: impl FnOnce(&Journal) -> Result<(), Brokerausfall>,
+) -> Result<(), Brokerausfall> {
+    let pin = format!("echt-reststorno-v1;{nr};{id}");
+    if !journal
+        .stand()
+        .beobachtungen()
+        .iter()
+        .any(|(_, t)| t == &pin)
+    {
+        journal.beobachte(tag, &pin).map_err(|_| DATEN)?;
+    }
+    senden(journal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use depot_kern::{
+        Topf, TopfId,
+        messlatte::ibkr::{LANGFRIST, PLAN_ECHT},
+    };
+    use ibapi::{
+        contracts::Contract,
+        orders::{OrderState, OrderStatusKind},
+    };
+
+    #[test]
+    fn halt_ohne_profilrecht_ruft_keinen_storno_auf() {
+        for mut p in [LANGFRIST, PLAN_ECHT] {
+            for erlaubt in [false, true] {
+                p.schutz.notbremse_storniert_kauforders = erlaubt;
+                let mut aufgerufen = false;
+                let ergebnis = bei_halt(&p, || {
+                    aufgerufen = true;
+                    Ok(())
+                });
+                assert_eq!((aufgerufen, ergebnis.is_ok()), (erlaubt, erlaubt));
+            }
+        }
+    }
+
+    #[test]
+    fn profilgrenzen_wirken_oder_sperren() {
+        for p in [LANGFRIST, PLAN_ECHT] {
+            assert!(profil(&p));
+            for aendern in [
+                (|q: &mut Profil| q.margin_erlaubt = true) as fn(&mut Profil),
+                |q| q.verkaufserloes_nur_nach_gutschrift = false,
+                |q| q.schutz.notbremse_storniert_kauforders = false,
+                |q| q.schutz.notbremse_verkauf_nur_nach_bestaetigung = false,
+                |q| q.schutz.schutzstopp_beim_broker = true,
+            ] {
+                let mut neu = p;
+                aendern(&mut neu);
+                assert!(!profil(&neu));
+            }
+            let mut s = p.schutz;
+            let halt = |s: &depot_kern::messlatte::ibkr::Schutz| {
+                langfrist::verlusthalt(Cent(95_000), Cent(100_000), Cent(100_000), s)
+            };
+            assert_eq!(halt(&s), Some(true));
+            s.halt_tagesverlust_bp = 501;
+            assert_eq!(halt(&s), Some(false));
+            let hoch = |s: &depot_kern::messlatte::ibkr::Schutz| {
+                langfrist::verlusthalt(Cent(80_000), Cent(80_000), Cent(100_000), s)
+            };
+            assert_eq!(hoch(&s), Some(true));
+            s.notbremse_hochstand_bp = 2001;
+            assert_eq!(hoch(&s), Some(false));
+        }
+    }
+
+    #[test]
+    fn verlust_bleibt_trotz_erholung_und_neustart() -> Result<(), String> {
+        pruefe_verlust(&["alt", "fehler", "abbruch"])
+    }
+
+    #[test]
+    fn offener_rest_storno_erst_nach_halt_und_abbruch_bleibt_gesperrt() -> Result<(), String> {
+        pruefe_verlust(&["neu"])
+    }
+
+    fn pruefe_stornovermerk(j: &Journal) {
+        let n = j
+            .stand()
+            .beobachtungen()
+            .iter()
+            .filter(|(_, t)| t == "echt-reststorno-v1;1;4711")
+            .count();
+        assert_eq!(n, 1);
+    }
+
+    fn pruefe_verlust(faelle: &[&str]) -> Result<(), String> {
+        let tag = Datum::lies("2026-11-02").ok_or("Tag")?;
+        for &fall in faelle {
+            let dir = std::env::temp_dir().join(format!("verlust-{}-{fall}", std::process::id()));
+            std::fs::create_dir(&dir).map_err(|e| format!("{e:?}"))?;
+            let pfad = dir.join("journal.txt");
+            Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+            let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+            j.setze_topf(&Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?)
+                .map_err(|e| format!("{e:?}"))?;
+            assert!(!wert(&mut j, &dir, tag, Cent(100_000))?);
+            match fall {
+                "alt" => j
+                    .beobachte(tag, "echt-wert-v1;94000")
+                    .map_err(|e| format!("{e:?}"))?,
+                "neu" => {
+                    let halt = || bereichshalt::ist_bereichshalt(&dir, &dir).map_err(|_| DATEN);
+                    let mut storniert = false;
+                    restpruefung(&mut j, &dir, Some(Ok((tag, Cent(99_000)))), halt, |_| {
+                        Err(DATEN)
+                    })
+                    .map_err(|_| "Storno ohne Halt")?;
+                    let abbruch = restpruefung(
+                        &mut j,
+                        &dir,
+                        Some(Ok((tag, Cent(94_000)))),
+                        halt,
+                        |journal| {
+                            assert!(halt()?);
+                            mit_stornovermerk(journal, tag, 1, 4711, |j| {
+                                pruefe_stornovermerk(j);
+                                assert!(!storniert);
+                                storniert = true;
+                                Err(Brokerausfall::KeineAntwort)
+                            })
+                        },
+                    );
+                    assert!(storniert && matches!(abbruch, Err(Brokerausfall::KeineAntwort)));
+                }
+                "fehler" => {
+                    assert!(bereichshalt::wertpruefung(&dir, || Err("Schreibfehler")).is_err());
+                }
+                _ => {
+                    std::fs::create_dir(dir.join("halt-generation.txt.tmp"))
+                        .map_err(|e| format!("{e:?}"))?;
+                    assert!(wert(&mut j, &dir, tag, Cent(94_000)).is_err());
+                }
+            }
+            drop(j);
+            let mut neu = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+            if fall == "neu" {
+                pruefe_stornovermerk(&neu);
+            }
+            assert!(wert(
+                &mut neu,
+                &dir,
+                tag.plus_tage(1).ok_or("Tag")?,
+                Cent(94_400)
+            )?);
+            assert!(bereichshalt::ist_bereichshalt(&dir, &dir)?);
+            drop(neu);
+            std::fs::remove_dir_all(dir).map_err(|e| format!("{e:?}"))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn nur_eigener_offener_kaufrest() -> Result<(), Brokerausfall> {
+        let soll = versand::limitorder("U61723", "test", Richtung::Kauf, Cent(9600), 10)?;
+        let mut echo = OrderData {
+            order_id: 42,
+            contract: Contract::stock("EUNL").build(),
+            order: Order {
+                perm_id: 4711,
+                client_id: 357,
+                ..soll.clone()
+            },
+            order_state: OrderState {
+                status: OrderStatusKind::Submitted,
+                ..OrderState::default()
+            },
+        };
+        echo.contract.contract_id = 123;
+        echo.contract.currency = "EUR".into();
+        echo.contract.exchange = "SMART".into();
+        let ziel = |e: &OrderData| {
+            identitaet(e, &soll, Some(4711), Some(4711))?;
+            versand::stornoziel(e, 357)
+        };
+        assert_eq!(ziel(&echo)?, 42);
+        let pruefen = || {
+            ziel(&echo)?;
+            Ok(echo.clone())
+        };
+        let offen = zweitblick(KontoStatus::Offen, pruefen)?.ok_or(DATEN)?;
+        assert_eq!(offen.order_id, 42);
+        // Füllung zwischen den Abrufen. Auch ein vormals stimmiges
+        // Echo darf jetzt weder geprüft noch zum Versand gereicht werden.
+        for ende in [
+            KontoStatus::Gefuellt,
+            KontoStatus::Storniert,
+            KontoStatus::Verfallen,
+            KontoStatus::Abgelehnt,
+        ] {
+            assert!(zweitblick(ende, || Err(DATEN))?.is_none());
+        }
+        for aendern in [
+            (|e: &mut OrderData| e.order.account.push('x')) as fn(&mut OrderData),
+            |e| e.order.order_ref.push('x'),
+            |e| e.order.perm_id = 4712,
+            |e| e.order.client_id = 358,
+            |e| e.order_id = 0,
+            |e| e.order.action = ibapi::orders::Action::Sell,
+            |e| e.order_state.status = OrderStatusKind::Filled,
+        ] {
+            let mut fremd = echo.clone();
+            aendern(&mut fremd);
+            assert!(
+                zweitblick(KontoStatus::Offen, || {
+                    ziel(&fremd)?;
+                    Ok(fremd)
+                })
+                .is_err()
+            );
+        }
+        Ok(())
+    }
+}

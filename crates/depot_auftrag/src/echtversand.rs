@@ -441,7 +441,8 @@ pub fn gleiche_lesend_ab(
     Ok(id)
 }
 
-/// Ausschließlich lesende Abfrage nach Neustart oder Versandabbruch.
+/// Bucht nur den abgerufenen Beleg. Die Auftragsstelle kann vor dem
+/// erneuten Abruf im Schutzlauf den eigenen offenen Kaufrest stornieren.
 /// Ohne eindeutige Antwort bleibt die Reservierung unverändert. Kein zweiter
 /// Versand und keine Aufhebung eines bereits gesetzten Bereichshalts.
 pub fn wiederanlauf(
@@ -473,7 +474,7 @@ pub fn wiederanlauf(
 }
 
 /// Ausgang nach dem einzigen Versandversuch. Ohne vollständigen Brokerbeleg
-/// darf der Dienst nur noch lesend abgleichen, auch nach einem Neustart.
+/// bleiben nur Schutzstorno und Abgleich, auch nach einem Neustart.
 #[derive(Debug)]
 pub enum Ausgang {
     Abgeglichen(depot_journal::AuftragsZustand),

@@ -2230,3 +2230,64 @@ fn offene_order_verdeckt_weder_gebuehrenkorrektur_noch_revision() -> Result<(), 
 }
 
 mod kurzfristschutz;
+
+#[test]
+fn erster_schreibfehler_verliert_keinen_halt() -> Result<(), String> {
+    use depot_journal::bereichshalt;
+    for name in ["not-halt", "not-halt-kontoverwechslung", "bereich.halt"] {
+        let pfad = neuer_pfad()?;
+        let dir = pfad.parent().ok_or("Basis")?;
+        let tmp = dir.join(format!("{name}.tmp"));
+        vorbedingung(fs::create_dir(&tmp), "Hindernis")?;
+        match name {
+            "not-halt" => assert!(bereichshalt::nothalt(dir).is_err()),
+            "bereich.halt" => assert!(bereichshalt::setzen(dir).is_err()),
+            _ => {
+                assert!(bereichshalt::pruefe_gatewaykonten(dir, 4002, &["U61723".into()]).is_err());
+            }
+        }
+        vorbedingung(fs::remove_dir(&tmp), "Hindernis entfernt")?;
+        assert!(bereichshalt::pruefe(dir, dir).is_err());
+        let alt = neuer_pfad()?;
+        let basis = alt.parent().ok_or("Basis")?;
+        vorbedingung(
+            fs::write(basis.join(format!("{name}.tmp")), "halt-wird-gesetzt-v1\n"),
+            "Abbruch",
+        )?;
+        assert!(bereichshalt::pruefe(basis, basis).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn provisionskorrektur_bleibt_trotz_haltdateifehler_gesperrt() -> Result<(), String> {
+    let (b, mut order, mut teil) = teilauftrag()?;
+    let pfad = b.daten().join("journal.txt");
+    let mut j = oeffnen(&pfad)?;
+    vorbedingung(j.gleiche_echt_ab(&b, 1, order.clone()), "Teil")?;
+    let tmp = b.daten().join("bereich.halt.tmp");
+    vorbedingung(fs::create_dir(&tmp), "Hindernis")?;
+    let mut korrektur = order.clone();
+    teil.gebuehr = Some(Cent(51));
+    korrektur.ausfuehrungen = vec![teil];
+    korrektur.auszug.bargeld = Cent(119_949);
+    assert!(matches!(
+        j.gleiche_echt_ab(&b, 1, korrektur),
+        Err(JournalFehler::Halt(_))
+    ));
+    drop(j);
+    vorbedingung(fs::remove_dir(tmp), "Hindernis entfernt")?;
+    let mut neu = oeffnen(&pfad)?;
+    order.zustand = KontoStatus::Storniert;
+    order.auszug.offene.clear();
+    vorbedingung(neu.gleiche_echt_ab(&b, 1, order), "Ende")?;
+    assert_eq!(
+        neu.stand().auftrag(1).ok_or("Auftrag")?.ausfuehrungen.len(),
+        1
+    );
+    assert!(depot_journal::bereichshalt::ist_bereichshalt(
+        b.daten().parent().ok_or("Basis")?,
+        b.daten()
+    )?);
+    Ok(())
+}
