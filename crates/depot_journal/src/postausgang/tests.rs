@@ -164,3 +164,114 @@ fn schutzhalt_bei_abweichenden_grenzen_meldet_den_richtigen_grund() -> io::Resul
     assert!(Schutzgrund::fuer(&beleg).hinweis().contains("Kurs"));
     Ok(())
 }
+
+thread_local! {
+    static REST: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+// Nur im isolierten Testthread. Ein anderer Abbruchgrund lässt den Test scheitern.
+struct Abbruch;
+pub(crate) fn abbruchpunkt() {
+    REST.with(|rest| match rest.get() {
+        0 => (),
+        1 => std::panic::resume_unwind(Box::new(Abbruch)),
+        n => rest.set(n.saturating_sub(1)),
+    });
+}
+
+#[test]
+fn abbruch_bis_zum_schutzbrief() -> io::Result<()> {
+    use crate::{Journal, bereichshalt};
+    use depot_kern::Cent;
+    use depot_regelwerk::langfrist::{Entscheidung, Lage, entscheide};
+    let Some(Entscheidung::Auftrag(kauf)) = entscheide(&Lage {
+        geld: Cent(9_599),
+        brief: Cent(9_600),
+        bestand: 0,
+        bargeld: Cent(100_000),
+        frei: Cent(100_000),
+        tagesstart: Cent(100_000),
+        hochstand: Cent(100_000),
+        letzte_kennung: 0,
+    }) else {
+        return Err(io::Error::other("Kauf"));
+    };
+    // 3 Schritte Erstmarker, je 3 für Generation und Halt, Übergang,
+    // 3 für den Brief, 7 für Journal samt Vermerken, Abschluss und Kontrolllauf.
+    for n in 1..=22 {
+        let basis = stamm(&format!("abbruch-{n}"))?;
+        let dir = basis.join("echt");
+        fs::create_dir(&dir)?;
+        let pfad = dir.join("journal.txt");
+        Journal::einrichten(&pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;
+        bereichshalt::pruefe(&basis, &dir).map_err(io::Error::other)?;
+        let ergebnis = std::thread::scope(|scope| {
+            scope
+                .spawn(|| -> io::Result<()> {
+                    let mut j =
+                        Journal::oeffnen(&pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;
+                    REST.set(n);
+                    j.schutz_ungewiss(Meldebereich::Echt, datum()?, &kauf)
+                        .map_err(|e| io::Error::other(format!("{e:?}")))?;
+                    Ok(())
+                })
+                .join()
+        });
+        match ergebnis {
+            Err(grund) if grund.is::<Abbruch>() => assert!(n <= 21),
+            Err(grund) => std::panic::resume_unwind(grund),
+            Ok(resultat) => {
+                resultat?;
+                assert_eq!(n, 22);
+            }
+        }
+        assert!(
+            bereichshalt::ist_bereichshalt(&basis, &dir).map_err(io::Error::other)?,
+            "Schritt {n}"
+        );
+        assert!(bereichshalt::pruefe(&basis, &dir).is_err());
+        let brief = dir.join("postausgang/2026-12-07_schutz-ungewiss.json");
+        assert_eq!(brief.exists(), n >= 13, "Schritt {n}");
+        if brief.exists() {
+            assert!(fs::read_to_string(brief)?.contains("Echt"));
+        }
+        fs::remove_dir_all(basis)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn nothalt_und_kontoverwechslung_sperren_ab_dem_ersten_marker() -> io::Result<()> {
+    use crate::bereichshalt;
+    for verwechselt in [false, true] {
+        for n in 1..=9 {
+            let basis = stamm(&format!("halt-{verwechselt}-{n}"))?;
+            bereichshalt::pruefe(&basis, &basis).map_err(io::Error::other)?;
+            let ergebnis = std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        REST.set(n);
+                        if verwechselt {
+                            bereichshalt::pruefe_gatewaykonten(&basis, 4002, &["U61723".into()])
+                        } else {
+                            bereichshalt::nothalt(&basis)
+                        }
+                    })
+                    .join()
+            });
+            assert!(
+                matches!(ergebnis, Err(grund) if grund.is::<Abbruch>()),
+                "Schritt {n}"
+            );
+            assert!(bereichshalt::pruefe(&basis, &basis).is_err());
+            let aktiv = if verwechselt {
+                bereichshalt::ist_kontoverwechslung(&basis)
+            } else {
+                bereichshalt::nothalt_aktiv(&basis)
+            };
+            assert!(aktiv.map_err(io::Error::other)?);
+            fs::remove_dir_all(basis)?;
+        }
+    }
+    Ok(())
+}

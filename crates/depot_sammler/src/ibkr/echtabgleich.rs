@@ -572,6 +572,39 @@ mod tests {
         })
     }
     #[test]
+    fn fehlende_provision_verwirft_keine_der_beiden_fuellungen() -> Result<(), &'static str> {
+        let ende = Zeitpunkt::lies("2026-12-07T12:02:00Z").ok_or("Zeit")?;
+        for spaet in [false, true] {
+            let kauf = || order(ExecutionSide::Bought);
+            let Executions::ExecutionData(mut zweite) = kauf() else {
+                return Err("Kauf");
+            };
+            zweite.execution.execution_id = "test.2.01".into();
+            let mut antwort = vec![kauf(), gebuehr(0.50), Executions::ExecutionData(zweite)];
+            if spaet {
+                let Executions::CommissionReport(mut g) = gebuehr(1.69) else {
+                    return Err("Gebühr");
+                };
+                g.execution_id = "test.2.01".into();
+                antwort.push(Executions::CommissionReport(g));
+            }
+            let daten = ausfuehrungen("U61723", antwort, 0, ende)?;
+            let [a, b] = daten.as_slice() else {
+                return Err("Beide Füllungen erwartet");
+            };
+            assert_eq!(
+                (a.beleg.id.as_str(), a.beleg.gebuehr),
+                ("test.1.01", Some(Cent(50)))
+            );
+            assert_eq!(
+                (b.beleg.id.as_str(), b.beleg.gebuehr),
+                ("test.2.01", spaet.then_some(Cent(169)))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn zeitdiagnose_trennt_tag_und_ruecksprung() -> Result<(), String> {
         let start = Zeitpunkt::lies("2026-12-18T22:59:59Z").ok_or("Start")?;
         let ende = Zeitpunkt::lies("2026-12-18T23:00:00Z").ok_or("Ende")?;

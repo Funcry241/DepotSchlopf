@@ -294,8 +294,17 @@ mod tests {
 
     #[test]
     fn verlust_bleibt_trotz_erholung_und_neustart() -> Result<(), String> {
+        pruefe_verlust(&["alt", "fehler", "abbruch"])
+    }
+
+    #[test]
+    fn offener_rest_storno_erst_nach_halt_und_abbruch_bleibt_gesperrt() -> Result<(), String> {
+        pruefe_verlust(&["neu"])
+    }
+
+    fn pruefe_verlust(faelle: &[&str]) -> Result<(), String> {
         let tag = Datum::lies("2026-11-02").ok_or("Tag")?;
-        for fall in ["alt", "neu", "fehler", "abbruch"] {
+        for &fall in faelle {
             let dir = std::env::temp_dir().join(format!("verlust-{}-{fall}", std::process::id()));
             std::fs::create_dir(&dir).map_err(|e| format!("{e:?}"))?;
             let pfad = dir.join("journal.txt");

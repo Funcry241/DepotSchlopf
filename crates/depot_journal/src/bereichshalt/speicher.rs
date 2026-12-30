@@ -77,9 +77,13 @@ pub(super) fn echtpflicht(text: &str) -> bool {
 pub(super) fn beginnen(ziel: &Path, beginn: &str) -> Result<(), String> {
     use std::io::Write;
     let mut f = File::create_new(ziel).map_err(|_| "Halt konnte nicht beginnen.")?;
+    #[cfg(test)]
+    crate::postausgang::tests::abbruchpunkt();
     f.write_all(beginn.as_bytes())
         .and_then(|()| f.sync_all())
         .map_err(|_| "Halt unvollständig.")?;
+    #[cfg(test)]
+    crate::postausgang::tests::abbruchpunkt();
     crate::datei::verzeichnis_sync(ziel)
 }
 
@@ -110,6 +114,8 @@ pub(super) fn neu_mit_einrichtung(
     } else {
         beginnen(&ziel, &beginn)?;
     }
+    #[cfg(test)]
+    crate::postausgang::tests::abbruchpunkt();
     let nr = naechste(daten)?;
     schreiben(&ziel, &format!("halt-v1;{name};{nr}{zusatz}\n"))?;
     Ok(nr)

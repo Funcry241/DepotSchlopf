@@ -295,12 +295,18 @@ pub(crate) fn schreibe_atomar(ziel: &Path, inhalt: &[u8]) -> Result<(), String> 
         .create_new(true)
         .open(&tmp)
         .map_err(|e| format!("{}: Zwischendatei: {e}", tmp.display()))?;
+    #[cfg(test)]
+    crate::postausgang::tests::abbruchpunkt();
     f.write_all(inhalt)
         .and_then(|()| sync(&f, "Zwischendatei"))
         .map_err(|e| format!("{}: schreiben: {e}", tmp.display()))?;
+    #[cfg(test)]
+    crate::postausgang::tests::abbruchpunkt();
     drop(f);
     crate::dateiersatz::ersetze(&tmp, ziel)
         .map_err(|e| format!("{}: umbenennen: {e}", ziel.display()))?;
+    #[cfg(test)]
+    crate::postausgang::tests::abbruchpunkt();
     verzeichnis_sync(ziel)
 }
 
@@ -1128,6 +1134,8 @@ impl Journal {
             .and_then(|_| self.datei.write_all(z.as_bytes()))
             .and_then(|()| sync(&self.datei, "Journal"))
             .map_err(|e| format!("schreiben: {e}"))?;
+        #[cfg(test)]
+        crate::postausgang::tests::abbruchpunkt();
         let laenge = self.laenge.checked_add(n).ok_or("Länge zu groß")?;
         let fertig = Vermerk {
             laenge,
@@ -1632,6 +1640,8 @@ impl Journal {
             grund.hinweis()
         );
         let sperre = crate::bereichshalt::setzen(ordner);
+        #[cfg(test)]
+        crate::postausgang::tests::abbruchpunkt();
         if crate::postausgang::schutz_ungewiss(stamm, bereich, tag, grund).is_err() {
             text.push_str(" Handy-Hinweis konnte nicht gespeichert werden.");
         }
@@ -1639,6 +1649,8 @@ impl Journal {
             text.push_str(" Bereichshalt konnte nicht gespeichert werden.");
         }
         self.begruende(tag, "Schutzkurs", &text)?;
+        #[cfg(test)]
+        crate::postausgang::tests::abbruchpunkt();
         sperre.map_err(JournalFehler::Halt)?;
         Ok(text)
     }
