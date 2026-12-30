@@ -1123,10 +1123,36 @@ fn zaehler(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt) -> String {
     }
 }
 
+// Nur gemeinsam mit dem datierten Beleg ändern. Hundertstel Basispunkte sind
+// ein exakter Quotient, keine vorab gerundete Bildschirmzahl.
+fn etf_zeile(vorteil: Option<(i64, i64)>) -> String {
+    let ergebnis = match vorteil {
+        Some((zaehler, nenner)) if nenner > 0 => {
+            let urteil = if i128::from(zaehler) >= i128::from(nenner).saturating_mul(800) {
+                "Wechselvorschlag prüfen · gesonderte Freigabe nötig"
+            } else {
+                "EUNL bleibt"
+            };
+            format!("{urteil} · Nettovorteil {zaehler}/{nenner} Hundertstel Basispunkte p. a.")
+        }
+        _ => "ETF-Vergleich offen · Nettovorteil noch unbelegt".to_owned(),
+    };
+    format!(
+        r#"<p class="leise">Echtgeld · {ergebnis} · <a href="https://github.com/Funcry241/DepotSchlopf/blob/main/docs/etf-beleg.md" rel="noreferrer">Beleg zum ETF-Vergleich</a></p>"#
+    )
+}
+#[test]
+fn etf_schwelle_vor_rundung() {
+    assert!(etf_zeile(None).contains("offen"));
+    assert!(etf_zeile(Some((79999, 100))).contains("EUNL bleibt"));
+    assert!(etf_zeile(Some((800, 1))).contains("Wechselvorschlag"));
+    assert!(etf_zeile(Some((800, 0))).contains("offen"));
+}
 fn seite(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
     let analyse = crate::analyse::formular(d, crate::heute(jetzt));
+    let etf = etf_zeile(None);
     let export = format!(
-        r#"<section id="exporte"><h2>Exporte für Maus und Dachs</h2>
+        r#"{etf}<section id="exporte"><h2>Exporte für Maus und Dachs</h2>
     <div class="exportwahl"><a class="aktion" href="/aufgaben/betriebsstand.txt" download="DepotSchlopf-Betriebsstand.txt">Betriebsstand exportieren</a>{analyse}</div>
     <small>TXT · Stand, Abgleiche und lokale KI ohne Kontonummern. ZIP · Analyse des Papierhandels. Beide Dateien bleiben bei dir.</small></section>"#
     );

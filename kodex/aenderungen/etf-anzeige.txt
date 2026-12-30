@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Offenen ETF-Vergleich vor Echtfreigabe auf der Aufgabenseite mit Beleg und exakter Vorschlagsschwelle zeigen
+pfade:
+crates/depot_dienst/src/aufgaben.rs
+docs/etf-beleg.md
