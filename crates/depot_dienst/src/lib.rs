@@ -59,6 +59,7 @@ mod otter;
 mod papierdialog;
 mod papiervergleich;
 pub use papierdialog::DialogErgebnis;
+pub mod kreislauf;
 mod lagezeile;
 pub mod programmstand;
 pub mod protokoll;
