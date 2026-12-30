@@ -118,6 +118,7 @@ fn testfreigabe(
 }
 
 struct Testbroker {
+    historische_verkaufsprobe: bool,
     kontrakt: Contract,
     client: Option<Client>,
     stand: Kontoauszug,
@@ -129,6 +130,14 @@ struct Testbroker {
 }
 
 impl Echtbroker for Testbroker {
+    // Nur für die bisherigen Loopback-Proben von Schutzkurs, Abbruch und Abgleich.
+    fn pruefe_richtung(&self, richtung: depot_regelwerk::Richtung) -> Result<(), Fehler> {
+        if self.historische_verkaufsprobe {
+            return Ok(());
+        }
+        echtversand::pruefe_echtrichtung(richtung)
+    }
+
     fn lies_stand(
         &mut self,
         _: &Bereich<Echt>,
@@ -333,6 +342,7 @@ fn signierter_versuch_sendet_einmal_an_loopback_und_verriegelt_nach_abbruch() ->
     ));
     testfreigabe(&daten.0, &bereich, stand, zeit)?;
     pruefe_fremdstand(vor, &mut broker, zeit)?;
+    broker.historische_verkaufsprobe = true;
     assert!(matches!(
         echtversand::versuche(vor, &mut broker, jetzt),
         Err(Fehler::Journal(_))
@@ -796,6 +806,7 @@ fn testbroker(zeit: Zeitpunkt, isin: Isin, limit: Cent) -> io::Result<Testbroker
     kontrakt.contract_id = 123;
     kontrakt.currency.0 = "EUR".into();
     Ok(Testbroker {
+        historische_verkaufsprobe: false,
         kontrakt,
         client: None,
         zeit,

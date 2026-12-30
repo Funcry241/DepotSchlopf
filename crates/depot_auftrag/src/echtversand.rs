@@ -85,8 +85,20 @@ pub enum Sendeantwort {
     },
 }
 
+/// Keine Verkaufsfreigabe durch die allgemeine Erstfreigabe.
+pub fn pruefe_echtrichtung(richtung: depot_regelwerk::Richtung) -> Result<(), Fehler> {
+    match richtung {
+        depot_regelwerk::Richtung::Kauf => Ok(()),
+        depot_regelwerk::Richtung::Verkauf => Err(Fehler::Freigabe),
+    }
+}
+
 /// Einmalig geöffnete Sitzung für Vorprüfung, frischen Cash-Abruf und Versand.
 pub trait Echtbroker {
+    fn pruefe_richtung(&self, richtung: depot_regelwerk::Richtung) -> Result<(), Fehler> {
+        pruefe_echtrichtung(richtung)
+    }
+
     fn lies_stand(
         &mut self,
         bereich: &Bereich<Echt>,
@@ -169,6 +181,7 @@ fn pruefe_vor_reservierung(
     depot_journal::bereichshalt::pruefe(vor.daten, bereich.daten())
         .map_err(|_| Fehler::Freigabe)?;
     let order = vor.auftrag.auftrag();
+    broker.pruefe_richtung(order.richtung)?;
     if order.richtung == depot_regelwerk::Richtung::Kauf {
         let erster = journal.stand().erster_echtkauf(order.kennung.nr());
         let profil = depot_kern::messlatte::ibkr::kaufprofil(vor.stand.betrag, erster)
