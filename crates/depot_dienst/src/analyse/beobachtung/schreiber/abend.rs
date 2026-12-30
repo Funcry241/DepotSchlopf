@@ -45,7 +45,7 @@ pub(super) fn plan(
     option: &str,
     start: Zeitpunkt,
     jetzt: Option<Zeitpunkt>,
-) -> Ergebnis<()> {
+) -> Ergebnis<(String, String)> {
     let tag = t.datum;
     let (teil, modell) = option.split_once(':').ok_or(BRUCH)?;
     let pfad = quelle(t.pfad, tag).ok_or(BRUCH)?;
@@ -106,7 +106,7 @@ pub(super) fn plan(
             return Err(BRUCH);
         }
     }
-    Ok(())
+    Ok(((*amt).to_owned(), (*neu).to_owned()))
 }
 
 #[cfg(test)]
@@ -150,7 +150,7 @@ mod tests {
         let fest = sha256_hex(b"Frage");
         let start = format!(
             "S4 {tag} Start 1 2 4 5 100 {} S4-v1:Termine:{modell}\n",
-            sha256_hex(b"Regeln")
+            sha256_hex(super::super::s4::REGEL.as_bytes())
         );
         std::fs::write(weg.join("start.in"), start).map_err(io)?;
         let buch = [(Art::Abschluss, format!("{tag};100;abschluss"))];
