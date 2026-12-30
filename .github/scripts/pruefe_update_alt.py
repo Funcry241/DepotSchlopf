@@ -65,23 +65,31 @@ def phasen(zeilen, neu):
 
 @contextlib.contextmanager
 def phasenmessung(env, protokoll, neu):
-    spur = protokoll.with_name("git-zeiten.jsonl")
-    env["GIT_TRACE2_EVENT"] = spur.resolve().as_posix()
+    # Nur die optionale Diagnose abfangen. Der Prüfaufruf selbst bleibt außerhalb
+    # aller except-Blöcke, Abbrüche wie KeyboardInterrupt bleiben sichtbar.
+    spur = None
+    with contextlib.suppress(Exception):
+        ziel = protokoll.with_name("git-zeiten.jsonl")
+        env["GIT_TRACE2_EVENT"] = ziel.resolve().as_posix()
+        spur = ziel
     try:
         yield
     finally:
-        # Nur die Zusammenfassung ausgeben. Die Diagnose entscheidet nie über das Update.
-        try:
-            with spur.open(encoding="utf-8") as datei:
-                bericht = phasen(datei, neu)
-        except (OSError, ValueError, KeyError, TypeError):
-            bericht = "[Gegenprobe] Phasenmessung nicht verfügbar (Git-Zeitmarken fehlen oder widersprechen sich)."
-        with contextlib.suppress(OSError):
-            spur.unlink(missing_ok=True)
-        with contextlib.suppress(OSError):
+        bericht = "[Gegenprobe] Phasenmessung nicht verfügbar."
+        if spur is not None:
+            try:
+                with spur.open(encoding="utf-8") as datei:
+                    bericht = phasen(datei, neu)
+            except Exception:
+                # Keine Rohdaten oder Fehlermeldungen aus der Git-Spur veröffentlichen.
+                pass
+            finally:
+                with contextlib.suppress(Exception):
+                    spur.unlink(missing_ok=True)
+        with contextlib.suppress(Exception):
             with protokoll.open("a", encoding="utf-8") as log:
                 print(bericht, file=log)
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(Exception):
             print(bericht, flush=True)
 
 

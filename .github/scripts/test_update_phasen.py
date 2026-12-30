@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from pruefe_update_alt import phasen, phasenmessung
 
@@ -58,4 +59,52 @@ class UpdatePhasenTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Prüffehler"):
                 with phasenmessung({}, Path(ordner) / "gegenprobe.log", "neu"):
                     raise RuntimeError("Prüffehler")
+            self.assertIn("nicht verfügbar", job.getvalue())
+
+    def test_defekte_auswertung_aendert_das_pruefergebnis_nicht(self):
+        for fehler in (None, RuntimeError("Update fehlgeschlagen")):
+            with self.subTest(fehler=fehler), tempfile.TemporaryDirectory() as ordner:
+                log = Path(ordner) / "gegenprobe.log"
+                env = {}
+                with contextlib.redirect_stdout(StringIO()) as job, \
+                        patch("pruefe_update_alt.phasen", side_effect=IndexError("privat")) as auswertung:
+                    with self.assertRaises(RuntimeError) if fehler else contextlib.nullcontext() as ergebnis:
+                        with phasenmessung(env, log, "neu"):
+                            datei = Path(env["GIT_TRACE2_EVENT"])
+                            datei.touch()
+                            if fehler:
+                                raise fehler
+                    if fehler:
+                        self.assertIs(ergebnis.exception, fehler)
+                auswertung.assert_called_once()
+                self.assertFalse(datei.exists())
+                self.assertIn("nicht verfügbar", job.getvalue())
+                self.assertNotIn("privat", job.getvalue())
+                self.assertEqual(log.read_text(encoding="utf-8"), job.getvalue())
+
+    def test_defekte_ausgabe_verdeckt_keinen_prueffehler(self):
+        with tempfile.TemporaryDirectory() as ordner, contextlib.redirect_stdout(StringIO()) as job:
+            job.close()
+            with self.assertRaisesRegex(RuntimeError, "Prüffehler"):
+                with phasenmessung({}, Path(ordner) / "gegenprobe.log", "neu"):
+                    raise RuntimeError("Prüffehler")
+
+    def test_abbruch_der_auswertung_bleibt_sichtbar(self):
+        with tempfile.TemporaryDirectory() as ordner, \
+                patch("pruefe_update_alt.phasen", side_effect=KeyboardInterrupt):
+            env = {}
+            with self.assertRaises(KeyboardInterrupt):
+                with phasenmessung(env, Path(ordner) / "gegenprobe.log", "neu"):
+                    Path(env["GIT_TRACE2_EVENT"]).touch()
+            self.assertFalse(Path(env["GIT_TRACE2_EVENT"]).exists())
+
+    def test_defekte_vorbereitung_laesst_pruefung_genau_einmal_laufen(self):
+        with tempfile.TemporaryDirectory() as ordner, contextlib.redirect_stdout(StringIO()) as job:
+            env = {}
+            aufrufe = []
+            with patch.object(Path, "resolve", side_effect=RuntimeError("privat")):
+                with phasenmessung(env, Path(ordner) / "gegenprobe.log", "neu"):
+                    aufrufe.append(1)
+            self.assertEqual(aufrufe, [1])
+            self.assertNotIn("GIT_TRACE2_EVENT", env)
             self.assertIn("nicht verfügbar", job.getvalue())
