@@ -2,10 +2,14 @@
 use crate::werkbank::Art;
 
 #[derive(Debug, Default)]
-pub struct Lage {
+pub struct Signale {
     pub halt: bool,
     pub stoerung: bool,
     pub aufgabe: bool,
+}
+#[derive(Debug, Default)]
+pub struct Lage {
+    pub signale: Signale,
     pub lauf: Option<Art>,
     pub eingerichtet: bool,
     pub berater_warten: bool,
@@ -14,12 +18,12 @@ pub struct Lage {
 
 impl Lage {
     pub fn anzeige(&self) -> (&'static str, &'static str) {
-        if self.halt {
+        if self.signale.halt {
             return ("halt", "");
         }
-        let zustand = if self.stoerung {
+        let zustand = if self.signale.stoerung {
             "stoerung"
-        } else if self.aufgabe {
+        } else if self.signale.aufgabe {
             "otter"
         } else if self.lauf.is_some() {
             "auftrag"
@@ -62,6 +66,8 @@ impl Lage {
                     | Art::IbkrGeldbewegung,
                 ) => "handeln",
                 Some(Art::Wochenrueckschau | Art::NeuroAbrechnung) => "lernen",
+                None if self.abschluss_heute => "wirkung",
+                None if zustand == "ruhe" => "beobachten",
                 Some(
                     Art::Einrichten
                     | Art::Sicherung
@@ -72,10 +78,8 @@ impl Lage {
                     | Art::IbkrNeustartVorschau
                     | Art::PapierAusgelassen
                     | Art::Papierdiagnose,
-                ) => "",
-                None if self.abschluss_heute => "wirkung",
-                None if zustand == "ruhe" => "beobachten",
-                None => "",
+                )
+                | None => "",
             }
         };
         (zustand, schritt)
@@ -87,9 +91,11 @@ mod tests {
     #[test]
     fn halt_schlaegt_alle_befunde_und_bleibt_im_bereich() {
         let papier = Lage {
-            halt: true,
-            stoerung: true,
-            aufgabe: true,
+            signale: Signale {
+                halt: true,
+                stoerung: true,
+                aufgabe: true,
+            },
             lauf: Some(Art::Papier),
             berater_warten: true,
             ..Lage::default()
@@ -119,9 +125,9 @@ mod tests {
             assert_eq!(z.anzeige(), ("auftrag", schritt));
         }
         z.berater_warten = true;
-        z.aufgabe = true;
+        z.signale.aufgabe = true;
         assert_eq!(z.anzeige(), ("otter", "abwaegen"));
-        z.stoerung = true;
+        z.signale.stoerung = true;
         assert_eq!(z.anzeige(), ("stoerung", "abwaegen"));
     }
 }
