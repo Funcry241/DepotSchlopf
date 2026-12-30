@@ -1837,7 +1837,7 @@ impl Dienst {
             // frei sein, obwohl der Brokerauftrag noch nicht abgeschlossen ist.
             // Nur unmittelbar vor dem Einspielen lesen. Bei Unklarheit erst
             // nach der nächsten Suche erneut prüfen, nicht bei jedem Schritt.
-            if z.zeitplan.an && !self.handelsauftraege_abgeschlossen() {
+            if !self.handelsauftraege_abgeschlossen() {
                 z.updateautomatik = Automatik::HandelsauftragOffen;
                 return;
             }
@@ -1933,11 +1933,11 @@ impl Dienst {
         let mut z = self.sperre();
         (!self.update_offen()).then_some(())?;
         self.vermerke_ausgelassen(&mut z, jetzt);
-        self.zeitplaene_pruefen(&mut z, jetzt, vorbereitet);
+        let schutz = self.zeitplaene_pruefen(&mut z, jetzt, vorbereitet);
         if z.neuro_abschnitt == Some(NeuroAbschnitt::Journal) {
             return None;
         }
-        if let Some(wartend) = z.naechster_auftrag(&self.wurzel, jetzt) {
+        if let Some(wartend) = schutz.or_else(|| z.naechster_auftrag(&self.wurzel, jetzt)) {
             if !self.start_erlaubt(&z, wartend.art, wartend.anlass, jetzt) {
                 return None;
             }
@@ -2415,33 +2415,61 @@ impl Dienst {
         crate::hello::handelsbereit(self, jetzt).then_some(Art::IbkrEchthandel)
     }
 
-    fn handelsplan(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
+    fn handelsplan(&self, z: &mut Zustand, jetzt: Zeitpunkt) -> Option<WartenderAuftrag> {
+        Self::plane_handelsblick(z, jetzt, || self.handelsart(jetzt))
+    }
+
+    fn plane_handelsblick(
+        z: &mut Zustand,
+        jetzt: Zeitpunkt,
+        art: impl FnOnce() -> Option<Art>,
+    ) -> Option<WartenderAuftrag> {
         if !z.zeitplan.an
             || z.neustart
             || z.laufend.is_some()
-            || !z.warteschlange.is_empty()
+            || z.neuro_abschnitt == Some(NeuroAbschnitt::Journal)
+            || z.programmstand_wird_gesichert
+            || z.warteschlange
+                .iter()
+                .any(|a| matches!(a.art, Art::Update | Art::IbkrEchtWiederanlauf))
             || z.automatik_fehler().is_some()
             || z.verlauf_vermerkfehler.is_some()
             || z.letzter_handelsblick
                 .and_then(|t| jetzt.sekunden_seit(t))
                 .is_some_and(|s| s < 60)
         {
-            return;
+            return None;
         }
         z.letzter_handelsblick = Some(jetzt);
-        if let Some(art) = self.handelsart(jetzt) {
-            if art == Art::IbkrEchthandel
-                && z.verlauf
-                    .iter()
-                    .find(|a| a.art == art)
-                    .and_then(|a| a.ende)
-                    .and_then(|ende| jetzt.sekunden_seit(ende))
-                    .is_some_and(|s| s < 900)
-            {
-                return;
-            }
-            let _ = einreihen(z, art, Anlass::Zeitplan, None);
+        let art = art()?;
+        if art == Art::IbkrEchtWiederanlauf {
+            // Der freie Arbeiter übernimmt den Schutzlauf direkt. Selbst
+            // bei vier Wartenden bleibt die ganze Schlange unverändert.
+            // start_erlaubt prüft die aktuelle Berechtigung vor dem Start.
+            return Some(WartenderAuftrag {
+                update_nr: None,
+                art,
+                anlass: Anlass::Zeitplan,
+                zusatzargumente: None,
+                gemini_vorrang: false,
+            });
         }
+        if !z.warteschlange.is_empty() {
+            z.letzter_handelsblick = None;
+            return None;
+        }
+        if art == Art::IbkrEchthandel
+            && z.verlauf
+                .iter()
+                .find(|a| a.art == art)
+                .and_then(|a| a.ende)
+                .and_then(|ende| jetzt.sekunden_seit(ende))
+                .is_some_and(|s| s < 900)
+        {
+            return None;
+        }
+        let _ = einreihen(z, art, Anlass::Zeitplan, None);
+        None
     }
 
     fn echt_lesen_erlaubt(&self) -> bool {
@@ -2452,15 +2480,23 @@ impl Dienst {
         b.leseautomatik() == Ok(true)
     }
 
-    fn zeitplaene_pruefen(&self, z: &mut Zustand, jetzt: Zeitpunkt, vorbereitet: bool) {
+    fn zeitplaene_pruefen(
+        &self,
+        z: &mut Zustand,
+        jetzt: Zeitpunkt,
+        vorbereitet: bool,
+    ) -> Option<WartenderAuftrag> {
         self.zeitplan_pruefen(z, jetzt);
         self.ibkr_zeitplan_pruefen(z, jetzt);
         self.echt_leseplan(z, jetzt);
-        self.handelsplan(z, jetzt);
+        if let Some(schutz) = self.handelsplan(z, jetzt) {
+            return Some(schutz);
+        }
         self.gemini_wiederholung_einreihen(z, jetzt);
         if vorbereitet {
             self.updatesuche_einreihen(z, jetzt);
         }
+        None
     }
 
     fn gemini_wiederholung_einreihen(&self, z: &mut Zustand, jetzt: Zeitpunkt) {
@@ -2671,6 +2707,11 @@ impl Dienst {
             a.update_pause = UpdatePause::aus_exitcode(code);
         }
         let ende = a.ende;
+        // Nach einem eventuell gesendeten Kauf unmittelbar den Journalstand
+        // prüfen. Die 900-Sekunden-Grenze für Neukäufe bleibt unverändert.
+        if a.art == Art::IbkrEchthandel {
+            z.letzter_handelsblick = None;
+        }
         if a.art == Art::IbkrPapierproben && erfolg && z.zeitplan.an {
             let _ = einreihen(&mut z, Art::IbkrAbgleich, Anlass::Zeitplan, None);
         }
@@ -3296,6 +3337,68 @@ mod tray_tests {
             }),
             crate::lagerechner(Arc::new(crate::System)),
         )))
+    }
+
+    #[test]
+    fn offener_rest_hat_vorrang_ohne_neukauf_oder_uebergehen_der_abschaltung() -> Result<(), String>
+    {
+        let d = dienst()?;
+        let t = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeit")?;
+        let mut z = d.sperre();
+        z.zeitplan.an = false;
+        einreihen(&mut z, Art::IbkrEchtAbgleich, Anlass::Dienststart, None)?;
+        let schutz = || Some(Art::IbkrEchtWiederanlauf);
+        assert!(Dienst::plane_handelsblick(&mut z, t, schutz).is_none());
+        z.zeitplan.an = true;
+        z.programmstand_wird_gesichert = true;
+        assert!(Dienst::plane_handelsblick(&mut z, t, schutz).is_none());
+        z.programmstand_wird_gesichert = false;
+        assert!(Dienst::plane_handelsblick(&mut z, t, || Some(Art::IbkrEchthandel)).is_none());
+        assert_eq!(z.warteschlange.len(), 1);
+        let auftrag = Dienst::plane_handelsblick(&mut z, t, schutz).ok_or("Schutzlauf")?;
+        assert_eq!(auftrag.art, Art::IbkrEchtWiederanlauf);
+        assert!(Dienst::plane_handelsblick(&mut z, t, schutz).is_none());
+        z.zeitplan.an = false;
+        assert!(!d.start_erlaubt(&z, auftrag.art, auftrag.anlass, t));
+        assert_eq!(
+            z.warteschlange.pop_front().map(|a| a.art),
+            Some(Art::IbkrEchtAbgleich)
+        );
+        drop(z);
+        fertig(&d)
+    }
+
+    #[test]
+    fn volle_schlange_bleibt_beim_sofortigen_restschutz_unveraendert() -> Result<(), String> {
+        let d = dienst()?;
+        let t = Zeitpunkt::lies("2026-12-17T10:00:00Z").ok_or("Zeit")?;
+        let mut z = d.sperre();
+        z.zeitplan.an = true;
+        let warten = [
+            Art::IbkrEchtAbgleich,
+            Art::Nachrichten,
+            Art::Papier,
+            Art::Termine,
+        ];
+        for art in warten {
+            einreihen(&mut z, art, Anlass::Hand, None)?;
+        }
+        assert_eq!(z.warteschlange.len(), WARTEN_MAX);
+        let schutz = || Some(Art::IbkrEchtWiederanlauf);
+        z.neuro_abschnitt = Some(NeuroAbschnitt::Journal);
+        assert!(Dienst::plane_handelsblick(&mut z, t, schutz).is_none());
+        z.neuro_abschnitt = None;
+        let naechster = Dienst::plane_handelsblick(&mut z, t, schutz)
+            .or_else(|| z.naechster_auftrag(&d.wurzel, t))
+            .ok_or("Schutzlauf")?;
+        assert_eq!(naechster.art, Art::IbkrEchtWiederanlauf);
+        assert_eq!(naechster.anlass, Anlass::Zeitplan);
+        assert!(z.warteschlange.iter().map(|a| a.art).eq(warten));
+        for art in warten {
+            assert_eq!(z.naechster_auftrag(&d.wurzel, t).map(|a| a.art), Some(art));
+        }
+        drop(z);
+        fertig(&d)
     }
 
     fn belegt(d: &Dienst) {

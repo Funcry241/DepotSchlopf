@@ -85,10 +85,17 @@ fn restpruefung(
     if !halt()? {
         return Ok(());
     }
+    bei_halt(p, || storno(journal))
+}
+
+fn bei_halt(
+    p: &Profil,
+    storno: impl FnOnce() -> Result<(), Brokerausfall>,
+) -> Result<(), Brokerausfall> {
     if !p.schutz.notbremse_storniert_kauforders {
         return Err(DATEN);
     }
-    storno(journal)
+    storno()
 }
 
 impl Sitzung<'_> {
@@ -214,39 +221,69 @@ impl Sitzung<'_> {
             journal.stand(),
         )
         .map_err(|_| DATEN)?;
-        if neu.zustand != KontoStatus::Offen {
+        let ziel = zweitblick(neu.zustand, || {
+            if versand::stornoziel(&neu.echo, self.client.client_id())? != api_id {
+                return Err(DATEN);
+            }
+            neu.konto_pruefen().map_err(|_| DATEN)?;
+            self.gesund()?;
+            bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
+            identitaet(
+                &neu.echo,
+                soll,
+                Some(id),
+                journal.stand().echt_broker_id(absicht.nr()),
+            )?;
+            if !self.halt()? {
+                return Err(DATEN);
+            }
+            Ok(neu.echo)
+        })?;
+        let Some(echo) = ziel else {
             return Ok(());
-        }
-        if versand::stornoziel(&neu.echo, self.client.client_id())? != api_id {
-            return Err(DATEN);
-        }
-        neu.konto_pruefen().map_err(|_| DATEN)?;
-        self.gesund()?;
-        bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
-        identitaet(
-            &neu.echo,
-            soll,
-            Some(id),
-            journal.stand().echt_broker_id(absicht.nr()),
-        )?;
-        if !self.halt()? {
-            return Err(DATEN);
-        }
-        let echo = neu.echo;
-        let pin = format!("echt-reststorno-v1;{};{id}", absicht.nr());
-        if !journal
-            .stand()
-            .beobachtungen()
-            .iter()
-            .any(|(_, t)| t == &pin)
-        {
-            journal
-                .beobachte(absicht.zeit().frankfurt_tag().ok_or(DATEN)?, &pin)
-                .map_err(|_| DATEN)?;
-        }
-        versand::kaufrest(&self.client, &echo)?;
-        self.gesund()
+        };
+        let tag = absicht.zeit().frankfurt_tag().ok_or(DATEN)?;
+        mit_stornovermerk(journal, tag, absicht.nr(), id, || {
+            // Zwischen dem letzten Abruf und dem Versand liegt eine
+            // synchrone Journaloperation. Die Berechtigung erneut prüfen.
+            bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
+            self.gesund()?;
+            if !self.halt()? {
+                return Err(DATEN);
+            }
+            versand::kaufrest(&self.client, &echo)?;
+            self.gesund()
+        })
     }
+}
+
+fn zweitblick(
+    zustand: KontoStatus,
+    pruefen: impl FnOnce() -> Result<OrderData, Brokerausfall>,
+) -> Result<Option<OrderData>, Brokerausfall> {
+    if zustand != KontoStatus::Offen {
+        return Ok(None);
+    }
+    pruefen().map(Some)
+}
+
+fn mit_stornovermerk(
+    journal: &mut Journal,
+    tag: Datum,
+    nr: u64,
+    id: u64,
+    senden: impl FnOnce() -> Result<(), Brokerausfall>,
+) -> Result<(), Brokerausfall> {
+    let pin = format!("echt-reststorno-v1;{nr};{id}");
+    if !journal
+        .stand()
+        .beobachtungen()
+        .iter()
+        .any(|(_, t)| t == &pin)
+    {
+        journal.beobachte(tag, &pin).map_err(|_| DATEN)?;
+    }
+    senden()
 }
 
 #[cfg(test)]
@@ -260,6 +297,21 @@ mod tests {
         contracts::Contract,
         orders::{OrderState, OrderStatusKind},
     };
+
+    #[test]
+    fn halt_ohne_profilrecht_ruft_keinen_storno_auf() {
+        for mut p in [LANGFRIST, PLAN_ECHT] {
+            for erlaubt in [false, true] {
+                p.schutz.notbremse_storniert_kauforders = erlaubt;
+                let mut aufgerufen = false;
+                let ergebnis = bei_halt(&p, || {
+                    aufgerufen = true;
+                    Ok(())
+                });
+                assert_eq!((aufgerufen, ergebnis.is_ok()), (erlaubt, erlaubt));
+            }
+        }
+    }
 
     #[test]
     fn profilgrenzen_wirken_oder_sperren() {
@@ -324,12 +376,22 @@ mod tests {
                         Err(DATEN)
                     })
                     .map_err(|_| "Storno ohne Halt")?;
-                    let abbruch =
-                        restpruefung(&mut j, &dir, Some(Ok((tag, Cent(94_000)))), halt, |_| {
-                            storniert = true;
+                    let abbruch = restpruefung(
+                        &mut j,
+                        &dir,
+                        Some(Ok((tag, Cent(94_000)))),
+                        halt,
+                        |journal| {
                             assert!(halt()?);
-                            Err(Brokerausfall::KeineAntwort)
-                        });
+                            mit_stornovermerk(journal, tag, 1, 4711, || {
+                                let inhalt = std::fs::read_to_string(&pfad).map_err(|_| DATEN)?;
+                                assert_eq!(inhalt.matches("echt-reststorno-v1;1;4711").count(), 1);
+                                assert!(!storniert);
+                                storniert = true;
+                                Err(Brokerausfall::KeineAntwort)
+                            })
+                        },
+                    );
                     assert!(storniert && matches!(abbruch, Err(Brokerausfall::KeineAntwort)));
                 }
                 "fehler" => {
@@ -380,6 +442,22 @@ mod tests {
             versand::stornoziel(e, 357)
         };
         assert_eq!(ziel(&echo)?, 42);
+        let pruefen = || {
+            ziel(&echo)?;
+            Ok(echo.clone())
+        };
+        let offen = zweitblick(KontoStatus::Offen, pruefen)?.ok_or(DATEN)?;
+        assert_eq!(offen.order_id, 42);
+        // Füllung zwischen den Abrufen. Auch ein vormals stimmiges
+        // Echo darf jetzt weder geprüft noch zum Versand gereicht werden.
+        for ende in [
+            KontoStatus::Gefuellt,
+            KontoStatus::Storniert,
+            KontoStatus::Verfallen,
+            KontoStatus::Abgelehnt,
+        ] {
+            assert!(zweitblick(ende, || Err(DATEN))?.is_none());
+        }
         for aendern in [
             (|e: &mut OrderData| e.order.account.push('x')) as fn(&mut OrderData),
             |e| e.order.order_ref.push('x'),
@@ -391,7 +469,13 @@ mod tests {
         ] {
             let mut fremd = echo.clone();
             aendern(&mut fremd);
-            assert!(ziel(&fremd).is_err());
+            assert!(
+                zweitblick(KontoStatus::Offen, || {
+                    ziel(&fremd)?;
+                    Ok(fremd)
+                })
+                .is_err()
+            );
         }
         Ok(())
     }

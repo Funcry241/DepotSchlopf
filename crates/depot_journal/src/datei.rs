@@ -310,6 +310,25 @@ pub(crate) fn schreibe_atomar(ziel: &Path, inhalt: &[u8]) -> Result<(), String> 
     verzeichnis_sync(ziel)
 }
 
+/// Liegt neben einem abgeschlossenen Vermerk noch eine Zwischendatei, war ein
+/// Schreibvorgang begonnen. Nur ein reiner Abschlussvermerk (geplant 0) ist harmlos.
+fn unterbrochener_plan(vermerk: &Path) -> Result<bool, JournalFehler> {
+    let mut name = vermerk.as_os_str().to_owned();
+    name.push(".tmp");
+    let tmp = PathBuf::from(name);
+    if !datei_da(&tmp)? {
+        return Ok(false);
+    }
+    let mut text = String::new();
+    let gelesen = File::open(&tmp)
+        .and_then(|f| f.take(4097).read_to_string(&mut text))
+        .ok()
+        .filter(|n| *n <= 4096);
+    Ok(gelesen
+        .and_then(|_| Vermerk::lies(&text))
+        .is_none_or(|plan| plan.geplant != 0))
+}
+
 fn vermerk_pfad(pfad: &Path) -> PathBuf {
     pfad.with_extension("vermerk")
 }
@@ -897,6 +916,20 @@ impl Journal {
 
         // Erst den ganzen Stand pruefen, dann schreiben.
         let (eintraege, stand) = nachrechnen(&zeilen)?;
+        // Ein fehlender Teil kann eine neue Füllung oder einen Gebührenkonflikt
+        // enthalten. Plan und Originalbytes für die Klärung unverändert lassen.
+        // Ein Abbruch kann auch vor dem Umbenennen des Plans liegen. Dann zeigt
+        // nur die synchronisierte Zwischendatei, dass ein Anhang begonnen hat.
+        let plan_unterbrochen = v.geplant == 0 && unterbrochener_plan(&vermerk)?;
+        if (rest_laenge < v.geplant || plan_unterbrochen)
+            && stand
+                .offene_auftraege()
+                .any(|a| a.zustand.beim_broker() && stand.echt_absichten.contains_key(&a.beleg.nr))
+        {
+            return Err(halt(
+                "Unvollständiger Anhang bei offener Echtorder. Brokerbelege und Journal prüfen.",
+            ));
+        }
         if abschneiden {
             sichere(&quarantaene_pfad(pfad, v.laenge, rest), rest)?;
             datei
@@ -1499,7 +1532,8 @@ impl Journal {
     /// Übernimmt nur eine vollständige, zur gespeicherten Absicht passende Brokersicht.
     ///
     /// # Errors
-    /// Widersprüche, fehlende Gebühren oder falsche Konten ändern das Journal nicht.
+    /// Falsche Konten werden abgewiesen. Unvollständige Füllungen und
+    /// Gebührenwidersprüche bleiben als Beobachtung erhalten.
     /// Bei einer gebundenen Brokerkorrektur bleibt der Echtgeldbereich angehalten.
     pub fn gleiche_echt_ab(
         &mut self,
@@ -1554,91 +1588,51 @@ impl Journal {
             .echtversand_absicht(nr)
             .and_then(|a| a.zeit().frankfurt_tag())
             .ok_or_else(|| Abgelehnt("Versandtag fehlt".into()))?;
-        let gemeinsam = format!("echt-fuellungen-v2;{nr};");
         let maximum = self
             .stand()
             .echtgebuehr(nr, order.richtung)
             .ok_or_else(|| Abgelehnt("Gebührenrahmen fehlt".into()))?;
-        // Je Ausführung die Kerndaten und die zuletzt bekannte Gebühr.
-        let gebucht = self.stand().echt_abgleiche.get(&nr);
-        let mut spuren: Vec<(String, Option<depot_kern::Cent>)> = Vec::new();
-        let mut kosten = Some(depot_kern::Cent::NULL);
-        for f in &order.ausfuehrungen {
-            if !depot_kern::ibkr_papier::ausfuehrungs_id_gueltig(&f.id)
-                || f.platz.contains([';', '|'])
-                || f.stueck == 0
-                || f.kurs <= depot_kern::Cent::NULL
-                || f.kurs > order.limit
-            {
-                return Err(Abgelehnt("Ausführungsdaten ungültig".into()));
+        let lage = match Kostenlage::ermittle(self.stand(), nr, order) {
+            Ok(lage) => lage,
+            Err(grund) => {
+                crate::bereichshalt::setzen(bereich.daten()).map_err(Halt)?;
+                return Err(Halt(grund.into()));
             }
-            spuren.push((
-                format!(
-                    "{};{};{};{};{};{}",
-                    order.broker_id, f.id, f.platz, f.zeit, f.stueck, f.kurs.0
-                ),
-                // Eine schon gebuchte Gebühr zählt zur bekannten Teilsumme.
-                f.gebuehr.or_else(|| gebucht.and_then(|g| g.gebuehr(&f.id))),
-            ));
-            kosten = kosten.and_then(|k| k.checked_add(f.gebuehr?));
+        };
+        let sperren = lage.widerspruch || lage.bekannt > maximum;
+        if sperren {
+            let _lock = crate::bereichshalt::sperren(bereich.daten()).map_err(Halt)?;
+            crate::bereichshalt::setze_unter_sperre(bereich.daten()).map_err(Halt)?;
         }
-        let frueher = fruehere_vormerkungen(self.stand(), nr);
-        if frueher
+        // Jeden gesehenen Abruf vor der Buchung belegen, auch bei vollständiger
+        // Provision. Verwirft der Kontovergleich danach die Buchung, sperrt ein
+        // späteres Fehlen oder Ändern dieser Füllungen (#2243, #2247).
+        // Gebuchte Werte prüft weiterhin Echtbeleg.
+        if !self
+            .stand()
+            .beobachtungen()
             .iter()
-            .any(|(kern, _)| !spuren.iter().any(|(s, _)| s == kern))
+            .any(|(_, t)| t == &lage.text)
+            && let Err(fehler) = self.beobachte(tag, &lage.text)
         {
-            crate::bereichshalt::setzen(bereich.daten()).map_err(Halt)?;
-            return Err(Halt("Früher belegte Füllung fehlt oder weicht ab.".into()));
-        }
-        // Eine einmal bekannte Gebühr darf weder verschwinden noch sich ändern.
-        let bekannt = |kern: &str| gebuehr_bekannt(&frueher, kern);
-        let gebuehr_widerspruch = spuren
-            .iter()
-            .any(|(kern, neu)| gebuehr_widerspricht(&frueher, kern, *neu));
-        let teilsumme = cent_summe(spuren.iter().filter_map(|(k, n)| n.or_else(|| bekannt(k))))
-            .ok_or_else(|| Abgelehnt("Gebühr zu groß".into()))?;
-        let Some(summe) = kosten else {
-            let korrektur = order.korrektur
-                || gebuehr_widerspruch
-                || self
-                    .stand()
-                    .echt_abgleiche
-                    .get(&nr)
-                    .is_some_and(|alt| alt.widerspricht(order));
-            let ueber = teilsumme > maximum;
-            if korrektur || ueber {
+            if !sperren {
                 crate::bereichshalt::setzen(bereich.daten()).map_err(Halt)?;
             }
-            // Ein Journalabschluss für den ganzen Abruf. Auch bei umgekehrter
-            // Lieferreihenfolge darf kein abweichender Teilstand entstehen.
-            let mut texte: Vec<String> = spuren
-                .iter()
-                .map(|(kern, g)| {
-                    let g = g.or_else(|| bekannt(kern));
-                    format!("{kern};g={}", g.map_or("-".into(), |c| c.0.to_string()))
-                })
-                .collect();
-            texte.sort_unstable();
-            let text = format!("{gemeinsam}{}", texte.join("|"));
-            if !self.stand().beobachtungen().iter().any(|(_, t)| t == &text) {
-                self.beobachte(tag, &text)?;
-            }
-            if korrektur {
-                return Err(Halt("Brokerkorrektur bei offener Provision.".into()));
-            }
-            if ueber {
-                return Err(Halt("Bekannte Gebühren überschreiten den Rahmen.".into()));
-            }
-            return Err(Abgelehnt("Ausführung vorgemerkt. Provision offen.".into()));
-        };
-        // Widerspruch zu vorgemerkten Gebühren oder eine schon vorgemerkte
-        // Überschreitung: unter Halt buchen, wie bei der ersten Überschreitung.
-        let vorgemerkt = spuren.iter().filter_map(|(kern, _)| bekannt(kern));
-        if gebuehr_widerspruch || cent_summe(vorgemerkt).is_none_or(|s| s > maximum) {
-            crate::bereichshalt::setzen(bereich.daten()).map_err(Halt)?;
+            return Err(fehler);
         }
-        if summe > maximum {
-            crate::bereichshalt::setzen(bereich.daten()).map_err(Halt)?;
+        if lage.strittig {
+            return Err(Halt(
+                "Vorgemerkte Provision widersprüchlich. Klärung erforderlich.".into(),
+            ));
+        }
+        if lage.unvollstaendig {
+            return Err(if sperren {
+                Halt("Provision offen und Kostenklärung erforderlich.".into())
+            } else {
+                Abgelehnt("Ausführung vorgemerkt. Provision offen.".into())
+            });
+        }
+        if lage.bekannt > maximum {
             let beleg = Echtbeleg::neu(self.stand(), nr, order.clone())?;
             let text = beleg.kostenhalt();
             if !self.stand().beobachtungen().iter().any(|(_, t)| t == &text) {
@@ -2370,50 +2364,102 @@ impl Journal {
     }
 }
 
-/// Frühere Vormerkungen eines Auftrags: Kerndaten und Gebühr je Ausführung.
-/// Altformat v1 und v2 ohne `;g=` gilt als Gebühr unbekannt.
-fn fruehere_vormerkungen(stand: &Stand, nr: u64) -> Vec<(String, Option<depot_kern::Cent>)> {
-    let einzeln = format!("echt-fuellung-v1;{nr};");
-    let gemeinsam = format!("echt-fuellungen-v2;{nr};");
-    let teile = |t: &str| match t.rsplit_once(";g=") {
-        Some((kern, g)) => (kern.to_owned(), g.parse().ok().map(depot_kern::Cent)),
-        None => (t.to_owned(), None),
-    };
-    let mut frueher = Vec::new();
-    for (_, text) in stand.beobachtungen() {
-        if let Some(t) = text.strip_prefix(&einzeln) {
-            frueher.push(teile(t));
-        } else if let Some(gruppe) = text.strip_prefix(&gemeinsam) {
-            frueher.extend(gruppe.split('|').map(teile));
+// V1 und V2 belegen nur die Ausführungen. In V3 ist „?“ unbekannt,
+// „0“ dagegen ein bestätigter Betrag. Kein Nachtrag ersetzt den Originalbeleg.
+struct Kostenlage {
+    text: String,
+    bekannt: Cent,
+    unvollstaendig: bool,
+    widerspruch: bool,
+    strittig: bool,
+}
+
+impl Kostenlage {
+    fn ermittle(
+        stand: &Stand,
+        nr: u64,
+        order: &crate::ibkr_auftrag::Brokerorder,
+    ) -> Result<Self, &'static str> {
+        use std::collections::{BTreeMap, BTreeSet};
+        let alt = stand.echt_abgleiche.get(&nr);
+        let mut widerspruch = order.korrektur || alt.is_some_and(|a| a.widerspricht(order));
+        let mut strittig = false;
+        let mut ids = BTreeSet::new();
+        let mut betraege = BTreeMap::new();
+        let mut spuren = Vec::new();
+        let mut unvollstaendig = false;
+        for f in &order.ausfuehrungen {
+            if !depot_kern::ibkr_papier::ausfuehrungs_id_gueltig(&f.id)
+                || !ids.insert(&f.id)
+                || f.platz.contains([';', '|'])
+                || f.platz.is_empty()
+                || f.stueck == 0
+                || f.kurs <= Cent::NULL
+                || f.kurs > order.limit
+                || f.gebuehr.is_some_and(|g| g < Cent::NULL)
+            {
+                return Err("Ausführungsdaten ungültig oder doppelt.");
+            }
+            let spur = format!(
+                "{};{};{};{};{};{}",
+                order.broker_id, f.id, f.platz, f.zeit, f.stueck, f.kurs.0
+            );
+            let betrag = f
+                .gebuehr
+                .map_or_else(|| "?".to_owned(), |g| g.0.to_string());
+            spuren.push(format!("{spur};{betrag}"));
+            unvollstaendig |= f.gebuehr.is_none();
+            let gebucht = alt.and_then(|a| a.gebuehr(&f.id));
+            betraege.insert(spur, (f.gebuehr.or(gebucht), gebucht.is_some()));
         }
+        let einzeln = format!("echt-fuellung-v1;{nr};");
+        let gemeinsam = format!("echt-fuellungen-v2;{nr};");
+        let prefix = format!("echt-fuellungen-v3;{nr};");
+        let fehlt = "Früher belegte Füllung fehlt oder weicht ab.";
+        for (_, text) in stand.beobachtungen() {
+            if let Some(gruppe) = text.strip_prefix(&prefix) {
+                for eintrag in gruppe.split('|') {
+                    let (spur, wert) = eintrag.rsplit_once(';').ok_or(fehlt)?;
+                    let (betrag, gebucht) = betraege.get_mut(spur).ok_or(fehlt)?;
+                    if wert != "?" {
+                        let cent = wert
+                            .parse::<i64>()
+                            .ok()
+                            .filter(|v| *v >= 0)
+                            .map(Cent)
+                            .ok_or("Ungültige vorgemerkte Gebühr.")?;
+                        if *betrag.get_or_insert(cent) != cent {
+                            widerspruch = true;
+                            // Für gebuchte IDs bleibt der unveränderte Originalbeleg
+                            // maßgeblich. Vor Erstbuchung fehlt diese Entscheidung.
+                            strittig |= !*gebucht;
+                        }
+                    }
+                }
+            } else if text
+                .strip_prefix(&einzeln)
+                .is_some_and(|s| !betraege.contains_key(s))
+                || text
+                    .strip_prefix(&gemeinsam)
+                    .is_some_and(|g| g.split('|').any(|s| !betraege.contains_key(s)))
+            {
+                return Err(fehlt);
+            }
+        }
+        // Bekannte Teilsumme je ID, auch bei wechselnden Lücken. Ein früherer
+        // Betrag darf niemals die fehlende Provision für eine Buchung ersetzen.
+        let bekannt = betraege
+            .values()
+            .filter_map(|(g, _)| *g)
+            .try_fold(Cent::NULL, Cent::checked_add)
+            .ok_or("Gebührenüberlauf.")?;
+        spuren.sort_unstable();
+        Ok(Self {
+            text: format!("{prefix}{}", spuren.join("|")),
+            bekannt,
+            unvollstaendig,
+            widerspruch,
+            strittig,
+        })
     }
-    frueher
-}
-
-fn gebuehr_bekannt(
-    frueher: &[(String, Option<depot_kern::Cent>)],
-    kern: &str,
-) -> Option<depot_kern::Cent> {
-    frueher
-        .iter()
-        .filter(|(k, _)| k == kern)
-        .find_map(|(_, g)| *g)
-}
-
-/// Zwei verschiedene vorgemerkte Werte oder ein neuer Wert, der davon abweicht.
-fn gebuehr_widerspricht(
-    frueher: &[(String, Option<depot_kern::Cent>)],
-    kern: &str,
-    neu: Option<depot_kern::Cent>,
-) -> bool {
-    let mut alt = frueher
-        .iter()
-        .filter(|(k, _)| k == kern)
-        .filter_map(|(_, g)| *g);
-    alt.next()
-        .is_some_and(|a| alt.any(|b| b != a) || neu.is_some_and(|n| n != a))
-}
-
-fn cent_summe(mut werte: impl Iterator<Item = Cent>) -> Option<Cent> {
-    werte.try_fold(Cent::NULL, Cent::checked_add)
 }

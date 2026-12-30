@@ -3153,7 +3153,7 @@ fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String
     let token = maskiere(token);
     let schalter = if p.an {
         format!(
-            "<form method=\"post\" action=\"/zeitplan\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><input type=\"hidden\" name=\"aktion\" value=\"aus\"><button type=\"submit\" aria-describedby=\"zeitplan-bereiche\">Zeitplan ausschalten</button></form>"
+            "<form method=\"post\" action=\"/zeitplan\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><input type=\"hidden\" name=\"aktion\" value=\"aus\"><button type=\"submit\" aria-describedby=\"zeitplan-bereiche zeitplan-echt\">Zeitplan ausschalten</button></form>"
         )
     } else if gesperrt.is_empty() {
         "<p>Zum Starten wähle unten <b>Speichern und Zeitplan einschalten</b>.</p>".into()
@@ -3182,7 +3182,7 @@ fn zeitplan_teil(token: &str, zustand: &Zustand, e: &Einrichtung, s: &mut String
          <p id=\"zeitplan-bereiche\">Hauptschalter für Papiergeld und Echtgeld · <b>{betrieb}</b></p>\
          {gespeichert}{schalter}</div>\
          <p id=\"zeitplan-echt\"><strong>Echtgeld</strong> · Der automatische IBKR-Abgleich hat eigene Zeiten und muss separat eingeschaltet sein. \
-         Neue Aufträge erfordern deine Handelsfreigabe.</p>\
+         Neue Aufträge erfordern deine Handelsfreigabe. Beim Ausschalten entfällt die automatische Prüfung offener Kaufreste. Prüfe offene Aufträge direkt bei IBKR.</p>\
          {voraussetzung}{entwurf_hinweis}\
          <form id=\"zeitplan-formular\" method=\"post\" action=\"/zeitplan\" data-aenderungen data-entwurf=\"{entwurf}\">\
          <input type=\"hidden\" name=\"t\" value=\"{token}\">\
