@@ -194,7 +194,7 @@ fn sichere_mit_sperre(
             return Err("Keine Laufzeitdaten für die Sicherung vorhanden".into());
         }
         drop(journal);
-        let anzahl = inhalt.len();
+        let anzahl = inhalt.keys().filter(|k| !k.ends_with('/')).count();
         let teil = (!fehlt.is_empty()).then(|| format!("Ausgelassen: {}", fehlt.join(", ")));
         let ordner = if let Some(text) = &teil {
             if !inhalt.contains_key("journal.txt") || !inhalt.contains_key("journal.vermerk") {
@@ -287,7 +287,7 @@ fn mit_probekopie(
     }
     println!(
         "[Sicherungsprobe] {} Dateien übernommen. Journal und Papierkonto erfolgreich geprüft.",
-        stand.len()
+        stand.keys().filter(|k| !k.ends_with('/')).count()
     );
     for (datei, titel) in [
         ("zeitplan.txt", "Zeitplan"),
@@ -1066,3 +1066,6 @@ mod status_tests {
         sichern(&ort.projekt(), false)
     }
 }
+
+#[cfg(test)]
+mod papier_tests;
