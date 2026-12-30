@@ -310,6 +310,41 @@ pub(crate) fn schreibe_atomar(ziel: &Path, inhalt: &[u8]) -> Result<(), String> 
     verzeichnis_sync(ziel)
 }
 
+// Bei einer offenen Echtorder kann der fehlende Teil eine Füllung oder
+// einen Gebührenkonflikt belegen. Vor jeder Reparatur und vor dem lesenden
+// Wiederanlauf prüfen, solange das Journal gesperrt ist.
+fn pruefe_echtanhang(
+    stand: &Stand,
+    vermerk: &Path,
+    v: &Vermerk,
+    rest: u64,
+) -> Result<(), JournalFehler> {
+    if !stand
+        .offene_auftraege()
+        .any(|a| a.zustand.beim_broker() && stand.echt_absichten.contains_key(&a.beleg.nr))
+    {
+        return Ok(());
+    }
+    if rest < v.geplant {
+        return Err(halt(
+            "Unvollständiger Anhang bei offener Echtorder. Brokerbelege und Journal prüfen.",
+        ));
+    }
+    if v.geplant == 0 {
+        // Vor dem ersten Umbenennen ist allein die Zwischendatei sichtbar.
+        // Nur ein zum bestätigten Stand passender Abschluss ist harmlos.
+        let mut name = vermerk.as_os_str().to_owned();
+        name.push(".tmp");
+        let tmp = PathBuf::from(name);
+        if datei_da(&tmp)? && lies_vermerk(&tmp)? != *v {
+            return Err(halt(
+                "Unvollständiger Anhang bei offener Echtorder. Temporären Plan und Brokerbelege prüfen.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn vermerk_pfad(pfad: &Path) -> PathBuf {
     pfad.with_extension("vermerk")
 }
@@ -576,6 +611,7 @@ impl Lesecache {
             }
             _ => lesestand_voll(&mut datei, pfad, vermerk, geaendert)?,
         };
+        pruefe_echtanhang(&neu.stand, &vermerk_pfad(pfad), &neu.vermerk, 0)?;
         let _ = datei.unlock();
         let stand = self.stand.insert(neu);
         Ok((&stand.stand, &stand.eintraege))
@@ -734,6 +770,7 @@ impl Journal {
             return Err(halt("Journal weicht vom bestätigten Stand ab"));
         }
         let (eintraege, stand) = nachrechnen(&zeilen)?;
+        pruefe_echtanhang(&stand, &vermerk_pfad(pfad), &vermerk, 0)?;
         let original = std::str::from_utf8(&inhalt).map_err(|_| halt("Journal ist kein UTF-8"))?;
         let ergebnis = pruefe(&stand, &eintraege, original);
         let _ = datei.unlock();
@@ -897,17 +934,7 @@ impl Journal {
 
         // Erst den ganzen Stand pruefen, dann schreiben.
         let (eintraege, stand) = nachrechnen(&zeilen)?;
-        // Ein fehlender Teil kann eine neue Füllung oder einen Gebührenkonflikt
-        // enthalten. Plan und Originalbytes für die Klärung unverändert lassen.
-        if rest_laenge < v.geplant
-            && stand
-                .offene_auftraege()
-                .any(|a| a.zustand.beim_broker() && stand.echt_absichten.contains_key(&a.beleg.nr))
-        {
-            return Err(halt(
-                "Unvollständiger Anhang bei offener Echtorder. Brokerbelege und Journal prüfen.",
-            ));
-        }
+        pruefe_echtanhang(&stand, &vermerk, &v, rest_laenge)?;
         if abschneiden {
             sichere(&quarantaene_pfad(pfad, v.laenge, rest), rest)?;
             datei
@@ -1582,14 +1609,15 @@ impl Journal {
             let _lock = crate::bereichshalt::sperren(bereich.daten()).map_err(Halt)?;
             crate::bereichshalt::setze_unter_sperre(bereich.daten()).map_err(Halt)?;
         }
-        // Auch bei Korrektur den neuen Rohbeleg erhalten. Gebuchte Werte
-        // werden weiterhin ausschließlich durch Echtbeleg geprüft.
-        if (lage.unvollstaendig || lage.widerspruch)
-            && !self
-                .stand()
-                .beobachtungen()
-                .iter()
-                .any(|(_, t)| t == &lage.text)
+        // Jeden gesehenen Abruf vor der Buchung belegen, auch bei vollständiger
+        // Provision. Verwirft der Kontovergleich danach die Buchung, sperrt ein
+        // späteres Fehlen oder Ändern dieser Füllungen (#2243, #2247).
+        // Gebuchte Werte prüft weiterhin Echtbeleg.
+        if !self
+            .stand()
+            .beobachtungen()
+            .iter()
+            .any(|(_, t)| t == &lage.text)
             && let Err(fehler) = self.beobachte(tag, &lage.text)
         {
             if !sperren {
@@ -2395,6 +2423,11 @@ impl Kostenlage {
         let fehlt = "Früher belegte Füllung fehlt oder weicht ab.";
         for (_, text) in stand.beobachtungen() {
             if let Some(gruppe) = text.strip_prefix(&prefix) {
+                // Ein früherer Abruf ohne Füllung enthält noch keine ID.
+                // Ein späterer leerer Abruf muss alle älteren Spuren prüfen.
+                if gruppe.is_empty() {
+                    continue;
+                }
                 for eintrag in gruppe.split('|') {
                     let (spur, wert) = eintrag.rsplit_once(';').ok_or(fehlt)?;
                     let (betrag, gebucht) = betraege.get_mut(spur).ok_or(fehlt)?;

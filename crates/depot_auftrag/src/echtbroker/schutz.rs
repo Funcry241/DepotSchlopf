@@ -243,7 +243,7 @@ impl Sitzung<'_> {
             return Ok(());
         };
         let tag = absicht.zeit().frankfurt_tag().ok_or(DATEN)?;
-        mit_stornovermerk(journal, tag, absicht.nr(), id, || {
+        mit_stornovermerk(journal, tag, absicht.nr(), id, |_| {
             // Zwischen dem letzten Abruf und dem Versand liegt eine
             // synchrone Journaloperation. Die Berechtigung erneut prüfen.
             bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
@@ -272,7 +272,7 @@ fn mit_stornovermerk(
     tag: Datum,
     nr: u64,
     id: u64,
-    senden: impl FnOnce() -> Result<(), Brokerausfall>,
+    senden: impl FnOnce(&Journal) -> Result<(), Brokerausfall>,
 ) -> Result<(), Brokerausfall> {
     let pin = format!("echt-reststorno-v1;{nr};{id}");
     if !journal
@@ -283,7 +283,7 @@ fn mit_stornovermerk(
     {
         journal.beobachte(tag, &pin).map_err(|_| DATEN)?;
     }
-    senden()
+    senden(journal)
 }
 
 #[cfg(test)]
@@ -354,6 +354,16 @@ mod tests {
         pruefe_verlust(&["neu"])
     }
 
+    fn pruefe_stornovermerk(j: &Journal) {
+        let n = j
+            .stand()
+            .beobachtungen()
+            .iter()
+            .filter(|(_, t)| t == "echt-reststorno-v1;1;4711")
+            .count();
+        assert_eq!(n, 1);
+    }
+
     fn pruefe_verlust(faelle: &[&str]) -> Result<(), String> {
         let tag = Datum::lies("2026-11-02").ok_or("Tag")?;
         for &fall in faelle {
@@ -383,9 +393,8 @@ mod tests {
                         halt,
                         |journal| {
                             assert!(halt()?);
-                            mit_stornovermerk(journal, tag, 1, 4711, || {
-                                let inhalt = std::fs::read_to_string(&pfad).map_err(|_| DATEN)?;
-                                assert_eq!(inhalt.matches("echt-reststorno-v1;1;4711").count(), 1);
+                            mit_stornovermerk(journal, tag, 1, 4711, |j| {
+                                pruefe_stornovermerk(j);
                                 assert!(!storniert);
                                 storniert = true;
                                 Err(Brokerausfall::KeineAntwort)
@@ -405,6 +414,9 @@ mod tests {
             }
             drop(j);
             let mut neu = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+            if fall == "neu" {
+                pruefe_stornovermerk(&neu);
+            }
             assert!(wert(
                 &mut neu,
                 &dir,
