@@ -13,7 +13,7 @@ const GESAMT: u64 = 512 * 1024 * 1024;
 pub(crate) const E3: &str = "echt/wiederanlauf-e3.halt";
 pub(crate) const SPERRE: &str = "echt/ruecksicherung.halt";
 pub(crate) const HINWEIS: &[u8] =
-    b"Ruecksicherung-v1: Vollabgleich und erneute Freigabe erforderlich.\n";
+    "Rücksicherung-v1: Vollabgleich und erneute Freigabe erforderlich.\n".as_bytes();
 pub(crate) const E3_TEXT: &[u8] = b"E3-Freigabe erforderlich\n";
 
 const MAX_EINTRAEGE: usize = 50_000;
