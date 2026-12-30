@@ -365,10 +365,13 @@ fn schreibe_dauern(dauern: &BTreeMap<String, u128>) -> String {
 
 /// Längste zuerst, damit kein langes Programm allein am Ende läuft. Unbekannte
 /// Programme können lang sein und starten vorn, Integrationstests vor Unit-Tests.
+/// Die Compiler-Gegenprobe baut eine eigene Prüfkopie. Sie startet zuerst, auch
+/// wenn der Bauordner die kurze Zeit eines anderen Testteils ohne diesen Fall enthält.
 /// Die Reihenfolge ändert nur den Zeitpunkt, jedes Programm läuft weiterhin.
 fn ordne(programme: &mut [Testprogramm], dauern: &BTreeMap<String, u128>) {
     programme.sort_by_key(|p| {
         (
+            p.name != "crates/depot_kodex/tests/befunde_compiler.rs",
             std::cmp::Reverse(dauern.get(&p.name).copied().unwrap_or(u128::MAX)),
             !p.name.contains("/tests/"),
             p.name.clone(),
@@ -610,6 +613,28 @@ mod tests {
             ]
         );
         assert!(lies_dauern("kaputt\nx\ty\n").is_empty());
+    }
+
+    #[test]
+    fn compilerprobe_startet_auch_nach_einem_teil_ohne_diesen_fall_zuerst() {
+        let sonde = "crates/depot_kodex/tests/befunde_compiler.rs";
+        let lang = "a/tests/lang.rs";
+        let neu = "b/tests/neu.rs";
+        for zeiten in [
+            BTreeMap::new(),
+            BTreeMap::from([(sonde.to_owned(), 16), (lang.to_owned(), 900)]),
+        ] {
+            let mut programme = [programm(lang), programm(neu), programm(sonde)];
+            ordne(&mut programme, &zeiten);
+            assert_eq!(programme.first().map(|p| p.name.as_str()), Some(sonde));
+        }
+    }
+
+    #[test]
+    fn volllauf_waehlt_alle_faelle_ohne_teilfilter() {
+        let liste = teilliste("a/tests/x.rs", "b: test\na: test\nc: benchmark\n", None);
+        assert_eq!(liste.alle, ["a", "b", "c"]);
+        assert_eq!(liste.auswahl, liste.alle);
     }
 
     #[test]
