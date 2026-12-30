@@ -131,7 +131,7 @@ impl Stand {
         let alter = self.erfolg.and_then(|e| jetzt.sekunden_seit(e));
         let offen = self.fremd
             || self.gleicher_datentraeger
-            || matches!(self.ergebnis.as_str(), "fehler" | "laeuft")
+            || matches!(self.ergebnis.as_str(), "fehler" | "laeuft" | "teil")
             || alter.is_none_or(|s| s >= 259_200);
         let erfolg = match (self.erfolg, self.dateien) {
             (Some(zeit), Some(n)) => {
@@ -143,6 +143,7 @@ impl Stand {
             _ if self.fremd => " · Standdatei hat ein unbekanntes Format",
             _ if laeuft => " · Sicherung läuft",
             "laeuft" => " · letzter Versuch abgebrochen",
+            "teil" => " · nur Teilsicherung",
             "fehler" => " · letzter Versuch fehlgeschlagen (siehe Protokoll)",
             _ => "",
         };
@@ -150,7 +151,9 @@ impl Stand {
             "laeuft" if !laeuft => self.start.map_or_else(String::new, |start| {
                 format!(" ({})", depot_lage::zeit_text(start))
             }),
-            "fehler" if !self.fehler.is_empty() => format!(" · {}", maskiere(&self.fehler)),
+            "fehler" | "teil" if !self.fehler.is_empty() => {
+                format!(" · {}", maskiere(&self.fehler))
+            }
             _ => String::new(),
         };
         let datentraeger = if self.gleicher_datentraeger {
@@ -160,7 +163,7 @@ impl Stand {
         };
         let klasse = if offen { "offen" } else { "gut" };
         format!(
-            "<p class=\"{klasse}\">Letzte Sicherung: {}{hinweis}{detail}{datentraeger}</p>",
+            "<p class=\"{klasse}\">Letzte vollständige Sicherung: {}{hinweis}{detail}{datentraeger}</p>",
             maskiere(&erfolg)
         )
     }
@@ -365,6 +368,27 @@ mod tests {
             ..Stand::default()
         };
         assert!(stand.html(jetzt, false).contains("class=\"offen\""));
+        Ok(())
+    }
+
+    #[test]
+    fn teil_ist_auch_nach_frischem_erfolg_offen() -> Result<(), String> {
+        let stand = Stand {
+            ergebnis: "teil".into(),
+            erfolg: Some(zeit(23, 39)?),
+            dateien: Some(5),
+            fehler: "Ausgelassen: gespraeche/".into(),
+            ..Stand::default()
+        };
+        let html = stand.html(zeit(23, 40)?, false);
+        for text in [
+            "offen",
+            "Letzte vollständige Sicherung",
+            "nur Teilsicherung",
+            "Ausgelassen: gespraeche/",
+        ] {
+            assert!(html.contains(text));
+        }
         Ok(())
     }
 }
