@@ -1,0 +1,6 @@
+klasse: KodexAenderung
+zweck: Den getrennten Bauordner der Compiler-Gegenprobe unter dem absoluten Cargo-Ziel erhalten. Jeder Verstoß wird in jeder neuen Prüfkopie weiter für jedes Produktivziel mit Clippy geprüft.
+pfade:
+crates/depot_kodex/tests/befunde_compiler.rs
+kodex/festschreibung.txt
+kodex/freigaben/sondenbau.txt
