@@ -172,9 +172,14 @@ fn papierquelle(d: &Dienst, daten: &Path, jetzt: Zeitpunkt, q: &mut Quellen) {
             "ibkr-papier",
             "not-halt",
             "not-halt-kontoverwechslung",
+            "halt-generation.txt",
         ]
     } else {
-        &["not-halt", "not-halt-kontoverwechslung"]
+        &[
+            "not-halt",
+            "not-halt-kontoverwechslung",
+            "halt-generation.txt",
+        ]
     };
     dateien(daten, getrennt, &mut papier, Some(&mut journal));
     q.journal = journal.finish();
@@ -259,7 +264,7 @@ fn quellen(d: &Dienst, jetzt: Zeitpunkt) -> Quellen {
         .hash(&mut dialog);
     let betrieb = p.finish();
     let mut e = DefaultHasher::new();
-    for name in ["not-halt", "not-halt-kontoverwechslung"] {
+    for name in ["not-halt", "not-halt-kontoverwechslung", "halt-generation.txt"] {
         std::fs::symlink_metadata(daten.join(name))
             .map(|m| (m.len(), m.modified().ok()))
             .map_err(|x| x.kind())
@@ -345,7 +350,8 @@ fn aktualisieren(
         sicherung: false,
         ..quellen
     };
-    if s.aktualisiere(allgemein, abgelaufen, in_arbeit) {
+    let rueckblick_abgelaufen = s.rueckblick_abgelaufen(jetzt);
+    if s.aktualisiere(allgemein, abgelaufen, in_arbeit, rueckblick_abgelaufen) {
         s.aufgaben_versuch = Some(fenster);
         s.aufgaben_faellig = false;
     } else if nachlesen {

@@ -101,13 +101,19 @@ impl Speicher {
         self.wechsel();
     }
 
-    pub(super) fn aktualisiere(&mut self, neu: Quellen, abgelaufen: bool, in_arbeit: bool) -> bool {
+    pub(super) fn aktualisiere(
+        &mut self,
+        neu: Quellen,
+        abgelaufen: bool,
+        in_arbeit: bool,
+        rueckblick_abgelaufen: bool,
+    ) -> bool {
         use Baustein as B;
         let Some(alt) = self.quellen.replace(neu) else {
             self.alle_erneuern();
             return true;
         };
-        if alt == neu && !abgelaufen && !in_arbeit {
+        if alt == neu && !abgelaufen && !in_arbeit && !rueckblick_abgelaufen {
             return false;
         }
         let minute = alt.minute != neu.minute;
@@ -135,7 +141,8 @@ impl Speicher {
             || (gebunden && (minute || praxis || betrieb || dateien || journal || in_arbeit));
         let uhr_lage = self.lage.as_ref().is_none_or(|l| l.zeitabhaengig());
         let front = echtstand || papier || halt || betrieb || (minute && neu.zeitplan);
-        let aufgaben = front || minute || alt.ki != neu.ki || alt.dialog != neu.dialog;
+        let aufgaben =
+            front || minute || alt.ki != neu.ki || alt.dialog != neu.dialog || rueckblick_abgelaufen;
         for teil in ALLE {
             let betroffen = match teil {
                 B::Lage => vollpruefung || dateien || journal || tag || (minute && uhr_lage),
@@ -277,6 +284,54 @@ mod tests {
     }
 
     #[test]
+    fn haltgeneration_ist_eigene_haltquelle() -> Result<(), String> {
+        use Baustein as B;
+        let d = testdienst()?;
+        let jetzt = Zeitpunkt::lies("2026-12-21T11:20:00Z").ok_or("Zeit")?;
+        let versionen = || {
+            let s = lesen(&d, jetzt);
+            [
+                B::Front,
+                B::Echtstand,
+                B::Aufgaben,
+                B::Uebersicht,
+                B::PanelGemeinsam,
+                B::PanelPapier,
+                B::PanelEcht,
+                B::InstrumentePapier,
+                B::InstrumenteEcht,
+            ]
+            .map(|b| s.version_fuer(b))
+        };
+        let vorher = versionen();
+        std::fs::write(d.wurzel.join("daten/halt-generation.txt"), "42\n")
+            .map_err(|e| e.to_string())?;
+        let neu = versionen();
+        for (i, (a, b)) in vorher.into_iter().zip(neu).enumerate() {
+            assert_eq!(b, a.saturating_add(u64::from(i < 7)));
+        }
+        assert_eq!(versionen(), neu);
+        std::fs::remove_dir_all(&d.wurzel).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn rueckblick_und_quellenwechsel_verwerfen_aufgaben_nur_einmal() {
+        use Baustein as B;
+        for minute in [0, 1] {
+            let basis = Quellen::default();
+            let mut s = Speicher::default();
+            s.aktualisiere(basis, false, false, false);
+            s.uebersicht = Some("Alter Rückblick".into());
+            let neu = Quellen { minute, ..basis };
+            assert!(s.aktualisiere(neu, false, false, true));
+            assert_eq!(s.version_fuer(B::Aufgaben), 2);
+            assert_eq!(s.version_fuer(B::Uebersicht), 2);
+            assert!(s.uebersicht.is_none());
+            assert!(!s.aktualisiere(neu, false, false, false));
+        }
+    }
+
+    #[test]
     fn freigabe_frist_und_halt_erneuern_abhaengige_staende() {
         use Baustein as B;
         let basis = Quellen::default();
@@ -293,8 +348,8 @@ mod tests {
             (basis, true),
         ] {
             let mut s = Speicher::default();
-            s.aktualisiere(basis, false, false);
-            assert!(s.aktualisiere(quelle, frist, false));
+            s.aktualisiere(basis, false, false, false);
+            assert!(s.aktualisiere(quelle, frist, false, false));
             for b in [
                 B::Echtstand,
                 B::Front,
