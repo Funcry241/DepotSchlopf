@@ -2,6 +2,9 @@
 //! Nettostand erst nach Frankfurter Tageswechsel mit allen Papierbuchungen.
 mod abend;
 pub(super) mod lieferung;
+mod s4;
+#[cfg(test)]
+mod s4probe;
 use super::{Art, Boerse, Cent, Datum, Folge, Phase, Stand, Verfahren, WEGE, beginn, rechnung};
 use depot_kern::{Zeitpunkt, abdruck::sha256_hex};
 use std::{
@@ -104,7 +107,10 @@ impl Lauf<'_> {
             {
                 return Err(BRUCH);
             }
-            let (kern, _) = abend::trenne(&plan, self.art)?;
+            let (kern, option) = abend::trenne(&plan, self.art)?;
+            if option.is_some() {
+                s4::regel(kern)?;
+            }
             let felder: Vec<_> = kern.split_ascii_whitespace().skip(2).collect();
             let start = beginn(tag, self.art, &felder).ok_or(BRUCH)?;
             if self.art == Verfahren::Lernteil && start.varianten < 2 {
@@ -116,8 +122,7 @@ impl Lauf<'_> {
         lies(&fix)
     }
 
-    fn folge(&self) -> Ergebnis<Vec<(Art, String)>> {
-        let text = self.start()?;
+    fn vorgabe<'a>(&self, text: &'a str) -> Ergebnis<(Zeitpunkt, Datum, &'a str, Option<&'a str>)> {
         let (zeit, rest) = text.split_once(' ').ok_or(BRUCH)?;
         let zeit = Zeitpunkt::lies(zeit).ok_or(BRUCH)?;
         let tag = zeit.frankfurt_tag().ok_or(BRUCH)?;
@@ -128,6 +133,17 @@ impl Lauf<'_> {
             return Err(BRUCH);
         }
         let (plan, option) = abend::trenne(plan, self.art)?;
+        if option.is_some() {
+            s4::regel(plan)?;
+            binde(&self.pfad.join("start.in"), rest, false)?;
+        }
+        Ok((zeit, tag, plan, option))
+    }
+
+    fn folge(&self) -> Ergebnis<Vec<(Art, String)>> {
+        let text = self.start()?;
+        let (zeit, tag, plan, option) = self.vorgabe(&text)?;
+        let mut bestand = false;
         let start = beginn(
             tag,
             self.art,
@@ -161,15 +177,19 @@ impl Lauf<'_> {
                         versionen: start.versionen,
                         kapital: werte,
                     };
-                    if let Some(art) = option {
-                        abend::plan(&lieferung, art, zeit, self.jetzt)?;
-                    }
+                    let wahl = option
+                        .map(|art| abend::plan(&lieferung, art, zeit, self.jetzt))
+                        .transpose()?;
                     if heute && self.jetzt < Boerse::Xetra.schluss(datum) {
                         lieferung.bindung(self.jetzt)?;
                         break;
                     }
-                    let soll = lieferung.liefere(self.jetzt, &mut quellen)?;
-                    let roh = eingang(self.pfad, datum, self.jetzt, &soll)?;
+                    let roh = if let Some((alt, neu)) = wahl {
+                        s4::paar(&lieferung, self.jetzt, (&alt, &neu), &mut bestand)?
+                    } else {
+                        let soll = lieferung.liefere(self.jetzt, &mut quellen)?;
+                        eingang(self.pfad, datum, self.jetzt, &soll)?
+                    };
                     if heute {
                         break;
                     }
@@ -302,6 +322,15 @@ fn anstehend(pfad: &Path, tag: Datum, jetzt: Zeitpunkt) -> bool {
             && Zeitpunkt::frankfurt(tag, 9, 0, 0).is_some_and(|t| jetzt < t);
     }
     let hat = |d: Datum, endung: &str| pfad.join(format!("{d}.{endung}")).is_file();
+    if pfad.ends_with("S4")
+        && lies(&pfad.join("start.fix")).is_ok_and(|s| s.contains(" S4-v1:"))
+        && [Some(tag), Boerse::Xetra.bezugstag(tag)]
+            .into_iter()
+            .flatten()
+            .any(|d| hat(d, "fix") && !hat(d, "roh") && !hat(d, "netto") && s4::fenster(d, jetzt))
+    {
+        return true;
+    }
     if Boerse::Xetra
         .bezugstag(tag)
         .is_some_and(|d| !hat(d, "netto") && (hat(d, "roh") || starttag(pfad, d)))

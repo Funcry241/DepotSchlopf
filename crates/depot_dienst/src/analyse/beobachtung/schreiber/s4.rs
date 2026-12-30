@@ -1,0 +1,165 @@
+//! Ein gemeinsamer S4-Rohbeleg. Keine unabhängigen Schreibzeitpunkte für die Arme.
+use super::{
+    BRUCH, Boerse, Cent, Datum, Ergebnis, Zeitpunkt, binde, lieferung::Tag, lies, sha256_hex,
+};
+use depot_kern::{Grenzen, Isin, Preis, Rundung, liste::boerse_von};
+
+pub(super) const REGEL: &str = "S4-Xetra-v2|Schluss|Brief|Modellgebuehr|Vollinvest|Barstart|vor09";
+
+pub(super) fn regel(plan: &str) -> Ergebnis<()> {
+    if plan.split_ascii_whitespace().next_back() != Some(sha256_hex(REGEL.as_bytes()).as_str()) {
+        return Err("S4-Regelabdruck weicht ab");
+    }
+    Ok(())
+}
+
+pub(super) fn fenster(tag: Datum, zeit: Zeitpunkt) -> bool {
+    let Some(d) = zeit.frankfurt_tag() else {
+        return false;
+    };
+    if d == tag {
+        return Boerse::Xetra.schluss(tag).is_some_and(|s| zeit >= s);
+    }
+    Boerse::Xetra.handelstag(d)
+        && Boerse::Xetra.bezugstag(d) == Some(tag)
+        && Zeitpunkt::frankfurt(d, 9, 0, 0).is_some_and(|s| zeit < s)
+}
+
+fn schluss(t: &Tag<'_>, wahl: &str, bis: Zeitpunkt) -> Ergebnis<(Preis, String)> {
+    let id = Isin::neu(wahl).map_err(|_| BRUCH)?;
+    if boerse_von(&id) != Some(Boerse::Xetra) {
+        return Err("S4 braucht einen Xetra-Wert");
+    }
+    let mut kurs = None;
+    let mut beleg = None;
+    // Auch nach der Bindung alle Belege auf Widerspruch prüfen. Ein späterer
+    // gleicher Kurs darf den ursprünglichen Nachweis nicht ersetzen.
+    for b in t.stand.kurse().iter().filter(|b| {
+        b.isin() == &id
+            && b.kurs().handelstag() == t.datum
+            && depot_lage::handelsvergleich::ist_quellen_schlusskurs(b)
+    }) {
+        let p = b.kurs().preis();
+        if kurs.is_some_and(|alt| alt != p) {
+            return Err("S4-Schlusskurs widersprüchlich");
+        }
+        kurs = Some(p);
+        if b.abruf() <= bis && beleg.is_none() {
+            beleg = Some(format!(
+                "{}|{}|{}|{}",
+                b.quelle(),
+                b.abruf(),
+                b.roh(),
+                p.fein()
+            ));
+        }
+    }
+    Ok((
+        kurs.ok_or("S4-Schlusskurs fehlt")?,
+        beleg.ok_or("S4-Abruf fehlt zum Stichtag")?,
+    ))
+}
+
+struct Arm {
+    beleg: String,
+    daten: String,
+    position: bool,
+}
+
+fn bewerte(t: &Tag<'_>, wahl: &str, bis: Zeitpunkt, kapital: Cent) -> Ergebnis<Arm> {
+    if wahl == "kein-kauf" {
+        return Ok(Arm {
+            beleg: format!("Bar|{}", kapital.0),
+            daten: "0:0:0:0:0:0:0:0".into(),
+            position: false,
+        });
+    }
+    let (p, quelle) = schluss(t, wahl, bis)?;
+    let grenzen = Grenzen::standard();
+    let brief = grenzen
+        .papierkurs(Boerse::Xetra, p, Rundung::Auf)
+        .filter(|c| c.0 > 0)
+        .ok_or(BRUCH)?;
+    // Größte bezahlbare ganze Stückzahl einschließlich Modellgebühr.
+    let mut unten = 0_u64;
+    let mut oben =
+        u64::try_from(kapital.0.checked_div(brief.0).ok_or(BRUCH)?).map_err(|_| BRUCH)?;
+    while unten < oben {
+        let n = unten
+            .checked_add(oben.saturating_sub(unten).div_ceil(2))
+            .ok_or(BRUCH)?;
+        let kauf = brief.mal_stueck(n).ok_or(BRUCH)?;
+        let kosten = grenzen.gebuehren().fuer(kauf).ok_or(BRUCH)?;
+        if kauf.checked_add(kosten).is_some_and(|s| s <= kapital) {
+            unten = n;
+        } else {
+            oben = n.saturating_sub(1);
+        }
+    }
+    if unten == 0 {
+        return Err("S4-Kauf nicht belegbar");
+    }
+    let kauf = brief.mal_stueck(unten).ok_or(BRUCH)?;
+    let gebuehr = grenzen.gebuehren().fuer(kauf).ok_or(BRUCH)?;
+    let wert = p.mal_stueck(unten, Rundung::Ab).ok_or(BRUCH)?;
+    let spread = kauf.checked_sub(wert).filter(|c| c.0 >= 0).ok_or(BRUCH)?;
+    Ok(Arm {
+        beleg: format!(
+            "{wahl}|{quelle}|{}|{unten}|{}|{}",
+            kapital.0, kauf.0, wert.0
+        ),
+        daten: format!("0:0:{}:{}:0:0:0:0", spread.0, gebuehr.0),
+        position: true,
+    })
+}
+
+pub(super) fn paar(
+    t: &Tag<'_>,
+    jetzt: Option<Zeitpunkt>,
+    wahl: (&str, &str),
+    bestand: &mut bool,
+) -> Ergebnis<String> {
+    if *bestand {
+        return Err("S4-Bestand ohne Dividenden- und Splitnachweis");
+    }
+    let tag = t.datum;
+    let datei = |ende: &str| t.pfad.join(format!("{tag}.{ende}"));
+    for ende in ["alt", "neu", "in"] {
+        if datei(ende).try_exists().map_err(|_| BRUCH)? {
+            return Err("S4-Einzelbeleg statt gemeinsamem Abschluss");
+        }
+    }
+    let fix = t.bindung(jetzt)?;
+    let fall = fix.split_ascii_whitespace().next_back().ok_or(BRUCH)?;
+    let roh = datei("roh");
+    let vorhanden = roh.try_exists().map_err(|_| BRUCH)?;
+    let bis = if vorhanden {
+        lies(&roh)?
+            .split_once(' ')
+            .and_then(|(z, _)| Zeitpunkt::lies(z))
+            .ok_or(BRUCH)?
+    } else {
+        if datei("netto").try_exists().map_err(|_| BRUCH)? {
+            return Err(BRUCH);
+        }
+        jetzt.ok_or(BRUCH)?
+    };
+    if !fenster(tag, bis) || jetzt.is_some_and(|z| z < bis) {
+        return Err(BRUCH);
+    }
+    let a = bewerte(t, wahl.0, bis, t.kapital.0)?;
+    let b = bewerte(t, wahl.1, bis, t.kapital.1)?;
+    let hash = sha256_hex(
+        format!(
+            "{REGEL}|{fix}|{bis}|{}|{}|{}|{}",
+            a.beleg, a.daten, b.beleg, b.daten
+        )
+        .as_bytes(),
+    );
+    let zeile = format!("{bis} {}{hash} {fall} - {} {}", t.kopf, a.daten, b.daten);
+    // create_new + vollständiger Sollvergleich. Bei Abbruch keine Teilzeile
+    // ergänzen. Ein Leser rekonstruiert beide Seiten zum gespeicherten Zeitpunkt.
+    binde(&roh, &zeile, !vorhanden)?;
+    *bestand = a.position || b.position;
+    Ok(zeile)
+}
