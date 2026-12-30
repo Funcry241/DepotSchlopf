@@ -113,6 +113,12 @@ impl KursBeleg {
         Some(self)
     }
 
+    /// Tageskurs aus dem gespeicherten Tiingo-Beleg. Alte Belege ohne Kurs bleiben offen.
+    pub fn usd_je_eur(&self) -> Option<Preis> {
+        (self.quelle == depot_kern::liste::QUELLE_US)
+            .then_some(self.eroeffnung.as_ref()?.usd_je_eur)?
+    }
+
     /// Eröffnung stets in EUR, bei fehlender Umrechnung bleibt sie offen.
     pub fn eroeffnung(&self) -> Option<(Boerse, Zeitpunkt, Preis)> {
         let platz = Boerse::ALLE

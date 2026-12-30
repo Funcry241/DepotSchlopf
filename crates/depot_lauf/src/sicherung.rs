@@ -194,7 +194,7 @@ fn sichere_mit_sperre(
             return Err("Keine Laufzeitdaten für die Sicherung vorhanden".into());
         }
         drop(journal);
-        let anzahl = inhalt.len();
+        let anzahl = inhalt.keys().filter(|k| !k.ends_with('/')).count();
         let teil = (!fehlt.is_empty()).then(|| format!("Ausgelassen: {}", fehlt.join(", ")));
         let ordner = if let Some(text) = &teil {
             if !inhalt.contains_key("journal.txt") || !inhalt.contains_key("journal.vermerk") {
@@ -287,7 +287,7 @@ fn mit_probekopie(
     }
     println!(
         "[Sicherungsprobe] {} Dateien übernommen. Journal und Papierkonto erfolgreich geprüft.",
-        stand.len()
+        stand.keys().filter(|k| !k.ends_with('/')).count()
     );
     for (datei, titel) in [
         ("zeitplan.txt", "Zeitplan"),
@@ -942,4 +942,130 @@ mod status_tests {
         assert_eq!(Stand::lies(&daten).schreibabbrueche, 0);
         Ok(())
     }
+
+    #[test]
+    fn schreibende_zusaetze_lassen_kern_und_vollstand_unberuehrt() -> Result<(), String> {
+        let ort = Ort::neu()?;
+        let daten = ort.projekt().join("daten");
+        for name in [
+            "journal.vermerk",
+            "papierkonto.txt",
+            "echt/register",
+            "gespraeche/alt",
+            "gespraeche/anhang",
+            "lokale-ki/paket/wechsel",
+            "roh/ki/ruhig",
+        ] {
+            let p = daten.join(name);
+            fs::create_dir_all(p.parent().ok_or("Pfad")?).map_err(|e| e.to_string())?;
+            fs::write(&p, name).map_err(|e| e.to_string())?;
+        }
+        sichern(&ort.projekt(), false)?;
+        let erfolg = Stand::lies(&daten).erfolg;
+        fs::write(daten.join("journal.txt"), b"Neu").map_err(|e| e.to_string())?;
+        baum::VOR_LESEN.with(|f| {
+            f.set(|p| {
+                if p.ends_with("anhang") {
+                    assert!(fs::write(p, b"veraendert").is_ok());
+                } else if p.ends_with("wechsel") {
+                    assert!(fs::remove_file(p).is_ok());
+                }
+            });
+        });
+        let ergebnis = sichern(&ort.projekt(), false);
+        baum::VOR_LESEN.with(|f| f.set(|_| {}));
+        assert!(ergebnis.is_err_and(|e| e.contains("Nur Teilsicherung")));
+        let stand = fs::read_to_string(daten.join(STANDDATEI)).map_err(|e| e.to_string())?;
+        assert!(stand.contains("ergebnis=teil"));
+        assert_eq!(Stand::lies(&daten).erfolg, erfolg);
+        let ordner = |name: &str| -> Result<PathBuf, String> {
+            Ok(fs::read_dir(ort.0.join("ziel").join(name))
+                .map_err(|e| e.to_string())?
+                .next()
+                .ok_or("Kopie fehlt")?
+                .map_err(|e| e.to_string())?
+                .path())
+        };
+        let teil = ordner("DepotSchlopf-Teil")?;
+        let voll = ordner("DepotSchlopf")?;
+        let hinweis = fs::read_to_string(teil.join(baum::TEIL)).map_err(|e| e.to_string())?;
+        assert!(stand.contains(&hinweis));
+        for name in ["gespraeche", "lokale-ki"] {
+            assert!(hinweis.contains(&format!("{name}/ (während der Sicherung verändert)")));
+            assert!(!teil.join(name).exists() && voll.join(name).exists());
+        }
+        for name in [
+            "journal.txt",
+            "journal.vermerk",
+            "papierkonto.txt",
+            "echt/register",
+            "roh/ki/ruhig",
+        ] {
+            assert_eq!(
+                fs::read(teil.join(name)).map_err(|e| e.to_string())?,
+                fs::read(daten.join(name)).map_err(|e| e.to_string())?
+            );
+        }
+        assert_eq!(
+            fs::read(voll.join("journal.txt")).map_err(|e| e.to_string())?,
+            b"Journal"
+        );
+        sichern(&ort.projekt(), false)
+    }
+
+    #[test]
+    fn kern_und_probe_bleiben_bei_aenderung_streng() -> Result<(), String> {
+        let ort = Ort::neu()?;
+        let daten = ort.projekt().join("daten");
+        fs::write(daten.join("papierkonto.txt"), b"vorher").map_err(|e| e.to_string())?;
+        fs::create_dir(daten.join("gespraeche")).map_err(|e| e.to_string())?;
+        fs::write(daten.join("gespraeche/aktiv"), b"alt").map_err(|e| e.to_string())?;
+        baum::VOR_LESEN.with(|f| {
+            f.set(|p| {
+                if p.ends_with("aktiv") {
+                    assert!(fs::remove_file(p).is_ok());
+                }
+            });
+        });
+        assert!(lies_sicherung(&daten).is_err_and(|e| e == baum::AENDERUNG));
+        baum::VOR_LESEN.with(|f| {
+            f.set(|p| {
+                if p.ends_with("papierkonto.txt") {
+                    assert!(fs::write(p, b"neu").is_ok());
+                }
+            });
+        });
+        let ergebnis = sichern(&ort.projekt(), false);
+        baum::VOR_LESEN.with(|f| f.set(|_| {}));
+        assert!(ergebnis.is_err_and(|e| e == baum::AENDERUNG));
+        assert!(!ort.0.join("ziel/DepotSchlopf-Teil").exists());
+        assert!(!ort.0.join("ziel/DepotSchlopf").exists());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_exklusive_datei_laesst_nur_den_zusatz_aus() -> Result<(), String> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let ort = Ort::neu()?;
+        let daten = ort.projekt().join("daten");
+        fs::write(daten.join("journal.vermerk"), b"Vermerk").map_err(|e| e.to_string())?;
+        fs::create_dir(daten.join("lokale-ki")).map_err(|e| e.to_string())?;
+        let pfad = daten.join("lokale-ki/aktiv");
+        fs::write(&pfad, b"Paket").map_err(|e| e.to_string())?;
+        let sperre = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(pfad)
+            .map_err(|e| e.to_string())?;
+        let ergebnis = sichern(&ort.projekt(), false);
+        drop(sperre);
+        assert!(ergebnis.is_err_and(|e| e.contains("Nur Teilsicherung")
+            && e.contains("lokale-ki/")
+            && e.contains("gesperrt")));
+        sichern(&ort.projekt(), false)
+    }
 }
+
+#[cfg(test)]
+mod papier_tests;

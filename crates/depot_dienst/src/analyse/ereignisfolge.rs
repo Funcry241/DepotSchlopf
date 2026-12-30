@@ -70,6 +70,7 @@ fn folge_json(aus: &mut String, folge: &Folge) {
             aus.push(']');
             "kurs_fehlt"
         }
+        Ergebnis::DividendeOffen => "dividende_offen",
         Ergebnis::Kapitalmassnahme => "kapitalmassnahme",
         Ergebnis::Splitverdacht => "splitverdacht",
         Ergebnis::NichtBerechenbar => "nicht_berechenbar",

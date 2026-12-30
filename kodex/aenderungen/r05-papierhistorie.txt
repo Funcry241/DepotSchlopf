@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Vorhandene Papiervergleiche und Bewährungsbelege sichern und unverändert in einer Kopie prüfen
+pfade:
+crates/depot_lauf/src/sicherung.rs
+crates/depot_lauf/src/sicherung/papier_tests.rs
+crates/depot_lauf/src/updatedaten.rs
+crates/depot_lauf/src/updatedaten/baum.rs
+crates/depot_lauf/src/updatedaten/baum/papier.rs
+docs/befunde/sicherung.md

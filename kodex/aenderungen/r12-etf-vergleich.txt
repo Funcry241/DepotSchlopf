@@ -1,0 +1,4 @@
+klasse: DokuOnly
+zweck: ETF-Kostenvergleich vor dem ersten Echtkauf mit Nettoschwelle und gesonderter ISIN-Freigabe festhalten
+pfade:
+docs/ibkr-erstfreigabe.md

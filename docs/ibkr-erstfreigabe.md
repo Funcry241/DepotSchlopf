@@ -8,7 +8,20 @@ Unter **Deine Aufgaben → Weg zum Echtgeld** zeigt DepotSchlopf den nächsten S
 
 1. Melde dich im Echtgeld-Gateway auf Port 4001 an. Wähle bei aktivem Zeitplan **Echtkonto prüfen und automatisch abgleichen**. Damit erlaubst du die regelmäßigen Kontoabrufe. Bei ausgeschaltetem Zeitplan steht ein einmaliger Abgleich zur Verfügung. Er lässt beide Zeitpläne unverändert.
 2. Während der Prüfung brauchst du nichts zu tun. Der Abgleich vergleicht Kontoart, Guthaben, Bestände, Aufträge und Ausführungen. Ein Klick auf eine Statusanzeige öffnet nur die zugehörige Ansicht.
-3. Sobald die Nachweise und ein externer Sicherheitsschlüssel vorliegen, führt die Otter-Lampe zum Freigabedialog. Kontrolliere Konto, Betrag und Grenzen vor der Bestätigung. Der Kontoabgleich allein gibt keinen Handel frei.
+3. Vor dem ersten Echtkauf erstellen Maus und Dachs den [ETF-Kostenvergleich](#etf-kostenvergleich). Für Otter ist auf `/aufgaben` eine Ergebniszeile mit Link zum Beleg vorgesehen.
+4. Sobald die Nachweise und ein externer Sicherheitsschlüssel vorliegen, führt die Otter-Lampe zum Freigabedialog. Kontrolliere Konto, Betrag und Grenzen vor der Bestätigung. Der Kontoabgleich allein gibt keinen Handel frei.
+
+## ETF-Kostenvergleich
+
+Maus und Dachs recherchieren und dokumentieren vor der persönlichen Erstfreigabe zwei bis drei MSCI-World-ETFs einschließlich EUNL (IE00B4L5Y983). Sie legen den Beleg mit Datum, Quellen und geplantem Anlagevolumen im Repository ab. Für jede ISIN erfassen sie TER, Tracking-Differenz über dieselben drei Jahre, Xetra-Spread für das geplante Volumen zum vergleichbaren Zeitpunkt, Fondsgröße, Replikationsart und das Ergebnis der lesenden IBKR-Kontraktprüfung.
+
+Maus berechnet den jährlichen Nettovorteil gegenüber EUNL für denselben Index und dieselbe Währung. Dachs prüft den Rechenweg unabhängig. Die Tracking-Differenz entspricht hier der Fondsrendite abzüglich Indexrendite. Bereits darin enthaltene Kosten wie die TER zählen nur einmal. Unterschiede bei Spread und Ordergebühren verteilen beide über die im Beleg angegebene Haltedauer.
+
+**Ab 8 Basispunkten (0,08 Prozentpunkten) Nettovorteil pro Jahr dürfen Maus und Dachs einen Wechsel vorschlagen.** Genau 8 Basispunkte erfüllen die Schwelle. Maßgeblich ist der ungerundete Wert. Jeder Wechsel braucht Otters gesonderte Freigabe für die konkrete ISIN-Änderung (R30). Unter der Schwelle bleibt EUNL ohne zusätzliche Entscheidung. Der Papiervergleich v3 bleibt bei EUNL.
+
+Für `/aufgaben` ist nur eine Zeile mit Ergebnis, jährlichem Nettovorteil der besten Alternative und Link zum Beleg vorgesehen. Fehlen vergleichbare Daten, melden Maus und Dachs „ETF-Vergleich offen“ und klären die Lücke vor dem ersten Echtkauf. Die Anleitung allein sperrt den Versand nicht technisch.
+
+## Kontrakt und Kontoart
 
 Nach erfolgreichem Echtabgleich fragt der Sammler in derselben Sitzung die EUNL-Kontraktdetails ab. Die Meldung **EUNL-Kontrakt** im Tätigkeitsprotokoll ist eine Auskunft ohne Order. „Offen“ lässt den Kontoabgleich bestehen. Papierprobe und Echtgeldversand prüfen den Kontrakt in ihrer eigenen Sitzung erneut.
 
