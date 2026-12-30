@@ -781,8 +781,8 @@ impl Papierpilot {
             Err(Brokerausfall::FuellprobeUngeklaert) => {
                 let grund = Haltgrund::FuellprobeStornoUnbestaetigt;
                 // Der Bereichshalt hat Vorrang, auch wenn der Kennungsbeleg scheitert.
-                let _sperre = crate::bereichshalt::sperren(&self.daten)
-                    .map_err(Pilotfehler::Bereichshalt)?;
+                let _sperre =
+                    crate::bereichshalt::sperren(&self.daten).map_err(Pilotfehler::Bereichshalt)?;
                 self.setze_fuellprobe_halt_unter_sperre(grund)?;
                 self.sichere_sendeecho(sitzung)?;
                 Err(Pilotfehler::Halt(grund))

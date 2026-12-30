@@ -1314,10 +1314,7 @@ fn sendeecho_bleibt_bei_fehlendem_abgleich_dauerhaft_und_sperrt() -> Result<(), 
     drop(pilot);
 
     let mut pilot = t.oeffnen()?;
-    let abfrage = pilot
-        .stand()
-        .pilotabfrage(KONTO)?
-        .ok_or("Versuch fehlt")?;
+    let abfrage = pilot.stand().pilotabfrage(KONTO)?.ok_or("Versuch fehlt")?;
     assert_eq!(abfrage.broker_id, Some(ID));
     assert_eq!(abfrage.referenz, fake.referenz);
     assert!(pilot.stand().pilotauftragskennung(KONTO).is_err());
@@ -1345,10 +1342,7 @@ fn fuellprobe_belegt_kennung_trotz_abbruch_und_bereichshalt() -> Result<(), Stri
     drop(pilot);
 
     let pilot = t.oeffnen()?;
-    let abfrage = pilot
-        .stand()
-        .pilotabfrage(KONTO)?
-        .ok_or("Versuch fehlt")?;
+    let abfrage = pilot.stand().pilotabfrage(KONTO)?.ok_or("Versuch fehlt")?;
     assert_eq!(abfrage.broker_id, Some(FUELL_ID));
     assert!(pilot.stand().pilotauftragskennung(KONTO).is_err());
     let daten = t.wurzel.join("daten");
@@ -1377,10 +1371,7 @@ fn fremdes_oder_ungueltiges_sendeecho_bleibt_unbelegt() -> Result<(), String> {
         ));
         drop(pilot);
         let pilot = t.oeffnen()?;
-        let abfrage = pilot
-            .stand()
-            .pilotabfrage(KONTO)?
-            .ok_or("Versuch fehlt")?;
+        let abfrage = pilot.stand().pilotabfrage(KONTO)?.ok_or("Versuch fehlt")?;
         assert_eq!(abfrage.broker_id, None);
         assert!(pilot.stand().pilotauftragskennung(KONTO).is_err());
         assert_eq!((fake.sendungen, fake.stornos), (1, 0));
