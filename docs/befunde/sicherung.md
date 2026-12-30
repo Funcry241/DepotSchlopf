@@ -24,7 +24,7 @@ Unter Unix werden auch Dateien mit mehreren harten Links abgewiesen.
 Es gelten 128 MiB je Datei, 512 MiB insgesamt, 50.000 Einträge und höchstens 16 Pfadebenen für die zusätzlichen Ordner.
 Die Stammdateien mit Hauptjournal und Papierkonto sowie `echt/` haben Vorrang. Überschreitet bereits dieser Kern
 eine Grenze, bricht die Sicherung ab. Der letzte vollständige Stand bleibt erhalten.
-Danach kommen `ibkr-papier/`, `gespraeche/`, `lokale-ki/` und `roh/ki/` an die Reihe. Passt ein Ordner nicht mehr,
+Danach folgen die unten genannten Papierdaten, dann `ibkr-papier/`, `gespraeche/`, `lokale-ki/` und `roh/ki/`. Passt ein Ordner nicht mehr,
 entfällt er ganz. Die Sicherung versucht die übrigen Ordner weiterhin.
 
 **Nur Teilsicherung** bedeutet, dass der neue Stand unter `<Ziel>/DepotSchlopf-Teil` liegt.
@@ -38,10 +38,32 @@ entfällt der betroffene Ordner vollständig. Das gilt auch bei erkannten Window
 Die Meldung und `TEILSICHERUNG.txt` nennen jeden ausgelassenen Ordner mit Grund. Nach Schreibende erneut sichern.
 Ein laufender Dienst erlaubt keine Garantie für einen gemeinsamen Zeitpunkt aller Dateien.
 
-Bei erkannten Änderungen im Kern oder in den übrigen Ordnern sowie bei der Rücksicherungsprobe
+Bei erkannten Änderungen im Kern, in `ibkr-papier/`, in `roh/ki/` sowie bei der Rücksicherungsprobe
 bricht der Versuch ab. Die Anzeige zählt wiederholte
 Schreibabbrüche in Folge. Beende bei einem belegten Journal den laufenden Vorgang regulär und sichere erneut.
 Für eine ruhende Kopie aller Dateien beende den Dienst vor der manuellen Sicherung.
+
+## Lernhistorie des Papierdepots
+
+Unter `papier/` gehören folgende Daten zur externen Sicherung, soweit sie vorhanden sind.
+
+- `vergleich-v3.tsv` sowie die unveränderten Archive `vergleich-v1.tsv` und `vergleich-v2.tsv`
+- `bewaehrung/` einschließlich leerer Verfahrensordner, `start.in`, `start.fix` und allen Tagesdateien (`.plan`, `.fix`, `.alt`, `.neu`, `.in`, `.roh`, `.netto`)
+- Das EZB-Vergleichsjournal `ezb-ciss.txt` zusammen mit `ezb-ciss.vermerk`
+
+Lege keine fremden Daten in `bewaehrung/` ab. Der gesamte Ordner wird unverschlüsselt kopiert.
+Andere Dateien direkt unter `papier/` bleiben außen vor. Die Vergleichsdateien und das EZB-Journal
+werden mit einer gemeinsamen Lesesperre je Datei gelesen. Bei einer Sperre, einer erkannten Änderung,
+einem erkannten Formatfehler oder einer Größenüberschreitung wird die betroffene Vergleichsdatei,
+der gesamte Bewährungsordner oder das EZB-Journal samt Vermerk ausgelassen und der Teilstand gekennzeichnet.
+Für die TSV-Dateien gelten 16 MiB, für einzelne Beobachtungszeilen 128 KiB und für das EZB-Journal 4 MiB.
+
+Die Probe kontrolliert Kopierintegrität, grundlegendes Dateiformat und EZB-Journal. Sie bewertet keine
+Messungen und kann schon vor der Sicherung fehlende Tage nicht aus einer Prüfsumme ableiten.
+Fehlt V3 oder fehlt ein bestätigter Start, meldet sie das auch bei alten Sicherungen.
+Vor dem Dienststart mit dem zuletzt belegten Stand abgleichen. Der reguläre Vergleich kann beim Start
+Daten aus dem Journal ergänzen. Bei ungeklärten Lücken den Dienst nicht auf der Kopie starten.
+Keine Tage, Starts oder Nettowerte nachtragen. Fehlende Folgen bleiben offen.
 
 ## Wiederherstellung an einer Kopie prüfen
 
