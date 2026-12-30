@@ -1,4 +1,6 @@
 //! Geprüfte Sicherung der freigegebenen Laufzeitdateien auf ein vorhandenes Ziel.
+#[cfg(test)]
+mod lernprobe;
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write as _};
@@ -25,6 +27,7 @@ struct Stand {
     dateien: String,
     gleicher_datentraeger: String,
     fehler: String,
+    lernstand: String,
     schreibabbrueche: u32,
 }
 
@@ -46,6 +49,7 @@ impl Stand {
                 "dateien" => &mut stand.dateien,
                 "gleicher_datentraeger" => &mut stand.gleicher_datentraeger,
                 "fehler" => &mut stand.fehler,
+                "lernstand" => &mut stand.lernstand,
                 "schreibabbrueche" => {
                     stand.schreibabbrueche = wert.parse().unwrap_or_default();
                     continue;
@@ -75,13 +79,14 @@ impl Stand {
 
     fn schreibe(&self, daten: &Path, ergebnis: &str) -> Result<(), String> {
         let text = format!(
-            "{KOPF}\nauto_start={}\nstart={}\nergebnis={ergebnis}\nerfolg={}\ndateien={}\ngleicher_datentraeger={}\nfehler={}\nschreibabbrueche={}\n",
+            "{KOPF}\nauto_start={}\nstart={}\nergebnis={ergebnis}\nerfolg={}\ndateien={}\ngleicher_datentraeger={}\nfehler={}\nlernstand={}\nschreibabbrueche={}\n",
             self.auto_start,
             self.start,
             self.erfolg,
             self.dateien,
             self.gleicher_datentraeger,
             self.fehler,
+            self.lernstand,
             self.schreibabbrueche,
         );
         let tmp = daten.join("sicherung_stand.txt.tmp");
@@ -177,6 +182,7 @@ fn sichere_mit_sperre(
     }
     stand.start = format!("{zeit};{anlass}");
     stand.fehler.clear();
+    stand.lernstand.clear();
     stand.schreibe(daten, "laeuft")?;
     let ergebnis = (|| -> Result<_, String> {
         let text = fs::read_to_string(daten.join("sicherung_ziel.txt"))
@@ -196,21 +202,27 @@ fn sichere_mit_sperre(
         drop(journal);
         let anzahl = inhalt.len();
         let teil = (!fehlt.is_empty()).then(|| format!("Ausgelassen: {}", fehlt.join(", ")));
+        let lernen = depot_journal::lernstand::sicherungsanzeige(daten, &inhalt);
         let ordner = if let Some(text) = &teil {
             if !inhalt.contains_key("journal.txt") || !inhalt.contains_key("journal.vermerk") {
                 return Err("Teilsicherung abgebrochen. Hauptjournal oder Vermerk fehlt.".into());
             }
-            inhalt.insert(baum::TEIL.into(), text.as_bytes().to_vec());
+            inhalt.insert(
+                baum::TEIL.into(),
+                format!("{text}\nlernstand={lernen}").into_bytes(),
+            );
             "DepotSchlopf-Teil"
         } else {
             "DepotSchlopf"
         };
         inhalt.insert(baum::PRUEFSUMME.into(), baum::abdruck(&inhalt));
         let name = sichern_nach(&ziel.join(ordner), &inhalt, &commit, 30)?;
-        Ok((name, anzahl, gleich, teil))
+        Ok((name, anzahl, gleich, teil, lernen))
     })();
     match ergebnis {
-        Ok((name, dateien, gleich, teil)) => {
+        Ok((name, dateien, gleich, teil, lernen)) => {
+            println!("Lernstand: {lernen}");
+            stand.lernstand = lernen;
             stand.schreibabbrueche = 0;
             if let Some(text) = teil {
                 stand.fehler = format!("{dateien} Dateien in DepotSchlopf-Teil/{name}. {text}");
@@ -277,6 +289,8 @@ fn mit_probekopie(
     crate::updatedaten::kopiere(&stand, &probe.0)?;
     baum::bereiche_pruefen(&probe.0, &stand)?;
     pruefe(&probe.0)?;
+    let lernen = depot_journal::lernstand::sicherungsanzeige(&probe.0, &stand);
+    println!("[Sicherungsprobe] Lernstand: {lernen}");
     println!(
         "[Sicherungsprobe] Nach einer Rücksicherung vor dem ersten Echtversand das Echt-Budget und den Jahresrahmen erneut bestätigen. Die Probe erteilt keine Freigabe."
     );
@@ -299,6 +313,9 @@ fn mit_probekopie(
             "fehlt in der Sicherung"
         };
         println!("[Sicherungsprobe] {titel}: {stand}.");
+    }
+    if lernen.starts_with("unvollständig") {
+        return Err(format!("Lernstand {lernen}"));
     }
     if stand.contains_key("zeitplan.txt") && !stand.contains_key("dienst_erledigt.txt") {
         println!(

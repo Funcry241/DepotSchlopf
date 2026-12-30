@@ -335,3 +335,26 @@ fn bestand_ohne_kapitalmassnahmenbeleg_bleibt_offen() -> Test {
     p.offen();
     p.ende()
 }
+
+#[test]
+fn soll_bleibt_bei_verlust_und_neustart_erhalten() -> Test {
+    let mut p = Probe::neu(BAR, BAR)?;
+    p.start()?;
+    let soll = p.basis.join(depot_journal::lernstand::DATEI);
+    let vorher = fs::read_to_string(&soll).map_err(io)?;
+    assert!(vorher.contains("S4 2026-01-12 "));
+    assert!(vorher.contains("lokale-ki/s4-2026-01-09.txt"));
+    assert!(!vorher.contains("kein-kauf"));
+    fs::remove_file(&p.quelle).map_err(io)?;
+    fs::remove_file(p.quelle.with_extension("start")).map_err(io)?;
+    fs::remove_file(p.datei("fix")).map_err(io)?;
+    p.tick(p.mo, 8, 50)?;
+    p.tick(p.di, 8, 0)?;
+    assert!(!p.datei("fix").exists());
+    assert!(!p.datei("netto").exists());
+    assert_eq!(fs::read_to_string(&soll).map_err(io)?, vorher);
+    let bericht = super::super::bericht(&p.basis, p.j.stand(), p.j.eintraege(), p.mo);
+    assert!(bericht.contains("S4") && bericht.contains("lokale-ki/s4-2026-01-09.start"));
+    depot_journal::lernstand::pruefe(&p.basis, "S2")?;
+    p.ende()
+}

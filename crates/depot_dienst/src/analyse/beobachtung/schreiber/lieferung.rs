@@ -1,7 +1,7 @@
 //! Aus zwei getrennten Bewertungen eine Tageszeile bilden. Keine Ableitung
 //! eines Arms aus dem anderen und keine Übernahme fertiger Differenzen.
 use super::{
-    BRUCH, Boerse, Cent, Datum, Ergebnis, Path, Zeitpunkt, binde, lies, rechnung, sha256_hex,
+    BRUCH, Boerse, Cent, Datum, Ergebnis, Path, Zeitpunkt, binde_mit, lies, rechnung, sha256_hex,
 };
 use std::collections::BTreeSet;
 
@@ -71,7 +71,12 @@ impl Tag<'_> {
             if !plan.starts_with(&praefix) {
                 return Err(BRUCH);
             }
-            binde(&fix, &format!("{t} {plan}"), true)?;
+            binde_mit(
+                &fix,
+                &format!("{t} {plan}"),
+                true,
+                &[(format!("{tag}.plan"), tag, plan)],
+            )?;
         }
         let text = lies(&fix)?;
         let (zeit, plan) = text.split_once(' ').ok_or(BRUCH)?;
@@ -126,7 +131,15 @@ impl Tag<'_> {
         let zeile = format!("{}{quelle} {ids} {rang} {} {}", self.kopf, a.daten, b.daten);
         let ende = Boerse::Xetra.schluss(tag).ok_or(BRUCH)?;
         let aktiv = jetzt.is_some_and(|t| t.frankfurt_tag() == Some(tag) && t >= ende);
-        binde(&self.pfad.join(format!("{tag}.in")), &zeile, aktiv)?;
+        binde_mit(
+            &self.pfad.join(format!("{tag}.in")),
+            &zeile,
+            aktiv,
+            &[
+                (format!("{tag}.alt"), tag, alttext),
+                (format!("{tag}.neu"), tag, neutext),
+            ],
+        )?;
         Ok(zeile)
     }
 }

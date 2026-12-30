@@ -1,7 +1,8 @@
 //! Nur die bereits gespeicherte lokale Dreierprobe des letzten Xetra-Tags.
 //! Der Plan bezeichnet eine Wahl, niemals eine Ausführung oder einen Gewinn.
 use super::{
-    BRUCH, Boerse, Datum, Ergebnis, Path, Verfahren, Zeitpunkt, binde, lies, rechnung, sha256_hex,
+    BRUCH, Boerse, Datum, Ergebnis, Path, Verfahren, Zeitpunkt, binde_mit, lies, rechnung,
+    sha256_hex,
 };
 use depot_kern::{Isin, liste::boerse_von};
 
@@ -98,7 +99,15 @@ pub(super) fn plan(
     );
     let grenze = Zeitpunkt::frankfurt(tag, 9, 0, 0).ok_or(BRUCH)?;
     let darf = jetzt.is_some_and(|z| z.frankfurt_tag() == Some(tag) && z < grenze);
-    binde(&t.pfad.join(format!("{tag}.plan")), &zeile, darf)?;
+    binde_mit(
+        &t.pfad.join(format!("{tag}.plan")),
+        &zeile,
+        darf,
+        &[
+            (format!("lokale-ki/s4-{vor}.txt"), vor, original.clone()),
+            (format!("lokale-ki/s4-{vor}.start"), vor, (*fest).to_owned()),
+        ],
+    )?;
     let fix = t.pfad.join(format!("{tag}.fix"));
     if !darf || fix.try_exists().map_err(|_| BRUCH)? {
         let fix = lies(&fix)?;

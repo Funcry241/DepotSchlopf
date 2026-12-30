@@ -63,6 +63,7 @@ pub struct Stand {
     gleicher_datentraeger: bool,
     fremd: bool,
     fehler: String,
+    lernstand: String,
     start: Option<Zeitpunkt>,
 }
 
@@ -92,6 +93,7 @@ pub fn lies(wurzel: &Path) -> Stand {
             "erfolg" => stand.erfolg = zeit(wert),
             "start" => stand.start = wert.split_once(';').and_then(|(z, _)| zeit(z)),
             "fehler" => wert.clone_into(&mut stand.fehler),
+            "lernstand" => wert.clone_into(&mut stand.lernstand),
             "ergebnis" => wert.clone_into(&mut stand.ergebnis),
             "dateien" => stand.dateien = wert.parse().ok(),
             "gleicher_datentraeger" => stand.gleicher_datentraeger = wert == "ja",
@@ -161,10 +163,24 @@ impl Stand {
         } else {
             ""
         };
+        let lernstand = if laeuft || self.fremd || !matches!(self.ergebnis.as_str(), "teil" | "ok")
+        {
+            "unbekannt (kein abgeschlossener Versuch)"
+        } else if self.lernstand.is_empty() {
+            "unbekannt (kein Soll)"
+        } else {
+            self.lernstand.as_str()
+        };
+        let lernklasse = if lernstand.starts_with("vollständig · ") {
+            "gut"
+        } else {
+            "offen"
+        };
         let klasse = if offen { "offen" } else { "gut" };
         format!(
-            "<p class=\"{klasse}\">Letzte vollständige Sicherung: {}{hinweis}{detail}{datentraeger}</p>",
-            maskiere(&erfolg)
+            "<p class=\"{klasse}\">Technisch · Letzte vollständige Sicherung: {}{hinweis}{detail}{datentraeger}</p><p class=\"{lernklasse}\">Lernstand: {}</p>",
+            maskiere(&erfolg),
+            maskiere(lernstand)
         )
     }
 }
@@ -389,6 +405,31 @@ mod tests {
         ] {
             assert!(html.contains(text));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn lernstand_unabhaengig_vom_kopiererfolg() -> Result<(), String> {
+        let mut stand = Stand {
+            ergebnis: "ok".into(),
+            erfolg: Some(zeit(23, 39)?),
+            dateien: Some(4),
+            ..Stand::default()
+        };
+        let jetzt = zeit(23, 40)?;
+        assert!(stand.html(jetzt, false).contains("unbekannt (kein Soll)"));
+        stand.lernstand = "unvollständig · fehlt <Beleg>".into();
+        let html = stand.html(jetzt, false);
+        assert!(html.contains("class=\"gut\">Technisch"));
+        assert!(html.contains("class=\"offen\">Lernstand: unvollständig"));
+        assert!(!html.contains("<Beleg>"));
+        stand.lernstand = "vollständig · S4 bis 2026-01-12".into();
+        assert!(
+            stand
+                .html(jetzt, false)
+                .contains("class=\"gut\">Lernstand: vollständig")
+        );
+        assert!(!stand.html(jetzt, true).contains("S4 bis"));
         Ok(())
     }
 }

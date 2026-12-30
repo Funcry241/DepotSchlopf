@@ -163,6 +163,7 @@ pub fn sicherungsdaten(
             "neuroschlopf.txt",
             "schlopfmodell.json",
             "neuro2026-beobachtung.json",
+            depot_journal::lernstand::DATEI,
         ],
         ausnahmen,
     )
