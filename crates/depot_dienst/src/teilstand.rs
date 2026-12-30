@@ -95,7 +95,9 @@ impl Versionen {
 
     fn fuer(&self, url: &str) -> (u64, u64) {
         let name = url.strip_prefix("/teil/").unwrap_or(url);
-        let name = if name.starts_with("lage?") {
+        let name = if name.starts_with("kreislauf?") {
+            "gemeinsam"
+        } else if name.starts_with("lage?") {
             "lage"
         } else {
             name
@@ -126,6 +128,12 @@ fn bestaetigbar(s: &Speicher, url: &str) -> bool {
     match url {
         "/teil/instrumente?profil=papier" => s.papier.instrumente.is_some(),
         "/teil/instrumente?profil=echt" => s.echt.instrumente.is_some(),
+        "/teil/kreislauf?bereich=papier" => {
+            s.papier.instrumente.is_some() && lage_vollstaendig(s) && s.aufgaben.is_some()
+        }
+        "/teil/kreislauf?bereich=echt" => {
+            s.echt.instrumente.is_some() && s.echtstand.is_some() && s.aufgaben.is_some()
+        }
         "/teil/gemeinsam" => {
             s.uebersicht.is_some()
                 && lage_vollstaendig(s)
@@ -162,7 +170,9 @@ fn lese(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt, url: &str) -> Option<Vec<u
         rumpf: vec![],
     };
     match url {
-        "/teil/gemeinsam" => crate::gemeinsam::get(d, u, &a, jetzt),
+        "/teil/kreislauf?bereich=papier" | "/teil/kreislauf?bereich=echt" | "/teil/gemeinsam" => {
+            crate::gemeinsam::get(d, u, &a, jetzt)
+        }
         "/teil/statuspanel?profil=papier"
         | "/teil/statuspanel?profil=echt"
         | "/teil/statuspanel?profil=gemeinsam"
