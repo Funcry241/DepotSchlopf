@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Gemeinsames Echt-Jahresbudget vor Reservierung mit offenen Beträgen und abgerechneten Istwerten aus dem Kassenjournal prüfen
+pfade:
+crates/depot_journal/src/kasse.rs
