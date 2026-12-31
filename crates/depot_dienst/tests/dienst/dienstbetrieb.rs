@@ -2064,18 +2064,27 @@ fn dienst_verfolgt_isolierte_auftragsprobe_bis_zum_abschluss() -> Result<(), Str
     let starter: Starter = Box::new(|art, _| {
         assert_eq!(art, Art::Simulation);
         let mut cmd = Command::new(option_env!("CARGO").unwrap_or("cargo"));
-        cmd.current_dir(env!("CARGO_MANIFEST_DIR")).args([
-            "test",
-            "--offline",
-            "--locked",
-            "-p",
-            "depot_auftrag",
-            "--test",
-            "loopback",
-            "--",
-            "echt::",
-            "--nocapture",
-        ]);
+        // Der Kodex führt loopback parallel aus. Ein Neubau durch das innere
+        // Cargo darf dessen Programmdatei auch beim Selbststart nicht ersetzen.
+        let ziel = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .filter(|pfad| pfad.is_absolute())
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"))
+            .join("auftragsprobe");
+        cmd.env("CARGO_TARGET_DIR", ziel)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args([
+                "test",
+                "--offline",
+                "--locked",
+                "-p",
+                "depot_auftrag",
+                "--test",
+                "loopback",
+                "--",
+                "echt::",
+                "--nocapture",
+            ]);
         cmd
     });
     let d = Arc::new(Dienst::neu(
