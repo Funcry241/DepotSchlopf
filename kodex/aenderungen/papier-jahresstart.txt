@@ -1,0 +1,4 @@
+klasse: TestOnly
+zweck: Papierstart nach dem Jahreswechsel mit getrennten Börsenschlüssen, Neustart und Abrechnung prüfen
+pfade:
+crates/depot_sim/tests/papiertag.rs
