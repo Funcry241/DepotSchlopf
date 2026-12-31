@@ -4,6 +4,8 @@ Unter Windows liegt der Bauordner je Projekt unter
 `%LOCALAPPDATA%\DepotSchlopf\depotschlopf-<Kennung>\bau-update`.
 Die Prüfkopie bleibt in TEMP. Der Updater prüft Abbruchvermerke an beiden
 Orten. Alte Bauordner in TEMP werden weder kopiert noch gelöscht.
+Der erste Windows-Bau am neuen Ort ist ein vollständiger Neubau.
+Plane dafür Zeit und Platz ein. Die Frist vor dem ersten Auftrag gilt weiter.
 Auf anderen Systemen bleibt die temporäre Ablage erhalten. Vor dem
 vollständigen Gate prüft er `bau-update` sowie die Unterziele
 `kodex-sonde` und `auftragsprobe`. Zwei Befunde lösen einen Wechsel aus.
@@ -40,7 +42,9 @@ diesen Versuch auslösen. Abbruch, Signal und Fristablauf erlauben ihn nicht.
 Ein vorhandener Ersatz wird nie durch ein drittes Ziel ergänzt.
 Das volle Gate läuft höchstens einmal. Bei unveränderter Kopie kann der Updater
 das technisch intakte Ersatzziel auch nach einer regulären Ablehnung
-(Exitcode 1) für spätere Updates bestätigen. Der aktuelle Stand bleibt
+(Exitcode 1) für spätere Updates bestätigen. Das gilt auch bei erneutem
+Code 101 nach Vorbaufehler 101. Ein Quellfehler ist vor dem Neubau nicht
+allein am Code vom Verlust einer generierten Datei zu unterscheiden. Der aktuelle Stand bleibt
 abgelehnt. Die Statusdatei bestätigt ausschließlich den Bauordner.
 Nur nach bestandenem Gate folgt die Datenprobe im selben Ziel.
 Sicherung, Freigaben, Frist, Git-Wechsel und Rückfall bleiben unverändert.

@@ -262,6 +262,29 @@ mod tests {
     }
 
     #[test]
+    fn quellfehler_sperrt_den_folgelauf_nicht() -> io::Result<()> {
+        for (intakt, gleich) in [(true, true), (true, false), (false, true)] {
+            let p = Probe::neu()?;
+            p.cargo()?;
+            let neu = Bau::waehlen(&p.0)?
+                .vorbau(&p.0, |_| Ok(false), |_| Ok(u64::MAX))
+                .map_err(|e| io::Error::other(format!("{e:?}")))?;
+            let ziel = neu.ziel.clone();
+            fs::create_dir(&ziel)?;
+            if intakt {
+                fs::write(ziel.join("CACHEDIR.TAG"), TAG)?;
+            }
+            assert_eq!(neu.nach_ablehnung(Some(101), || gleich).is_ok(), intakt);
+            if intakt && gleich {
+                assert_eq!(Bau::waehlen(&p.0)?.ziel, ziel);
+            } else {
+                assert!(Bau::waehlen(&p.0).is_err());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn zwei_fehlende_ausgaben_aber_keine_verwechslung_mit_exe() -> io::Result<()> {
         let p = Probe::neu()?;
         p.cargo()?;
@@ -361,7 +384,12 @@ mod tests {
 
     #[test]
     fn abbruch_signal_oder_geaenderte_kopie_bestaetigen_nichts() -> io::Result<()> {
-        for (code, unveraendert) in [(Some(14), true), (None, true), (Some(1), false)] {
+        for (code, unveraendert) in [
+            (Some(101), true),
+            (Some(14), true),
+            (None, true),
+            (Some(1), false),
+        ] {
             let p = defekt()?;
             let bau = Bau::mit_platz(&p.0, |_| Ok(u64::MAX))?;
             fs::create_dir(&bau.ziel)?;

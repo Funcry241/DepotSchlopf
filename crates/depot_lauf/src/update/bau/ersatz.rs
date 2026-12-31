@@ -15,6 +15,7 @@ const GIB: u64 = 1 << 30;
 pub(in crate::update) struct Bau {
     pub(in crate::update) ziel: PathBuf,
     reservierung: Option<File>,
+    vorbau_101: bool,
 }
 
 impl Bau {
@@ -52,6 +53,7 @@ impl Bau {
             return Ok(Self {
                 ziel: neu,
                 reservierung: None,
+                vorbau_101: false,
             });
         }
         let mut sperren = Vec::new();
@@ -61,6 +63,7 @@ impl Bau {
             return Ok(Self {
                 ziel: alt,
                 reservierung: None,
+                vorbau_101: false,
             });
         };
         println!("[Update] Bauordner: {grund}");
@@ -82,6 +85,7 @@ impl Bau {
         let bau = Self {
             ziel: neu,
             reservierung: Some(beleg),
+            vorbau_101: baufehler,
         };
         bau.vor_start()?;
         println!("[Update] Bauordner: bau-update isoliert. Einmaliger Neubau in bau-update-neu.");
@@ -131,7 +135,10 @@ impl Bau {
         code: Option<i32>,
         unveraendert: impl FnOnce() -> bool,
     ) -> io::Result<()> {
-        if self.reservierung.is_some() && code == Some(1) && unveraendert() {
+        // Ein Quellfehler kann auch den frischen Bau scheitern lassen.
+        // Nur den intakten Ordner bestätigen, niemals den Kandidaten.
+        let wieder_101 = self.vorbau_101 && code == Some(101);
+        if self.reservierung.is_some() && (code == Some(1) || wieder_101) && unveraendert() {
             self.nach_gate(false)?;
         }
         Ok(())
