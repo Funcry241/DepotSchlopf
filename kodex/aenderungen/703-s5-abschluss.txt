@@ -1,0 +1,6 @@
+klasse: Funktion
+zweck: Lokale S5-Abschlüsse je Fingerabdruck berücksichtigen und erneute Störungen nach dem bestätigten Zeitpunkt separat zählen
+pfade:
+crates/depot_dienst/src/analyse/fehler.rs
+crates/depot_dienst/src/analyse/fehler/befunde.rs
+docs/S5-ABSCHLUSS.md
