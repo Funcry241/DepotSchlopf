@@ -233,24 +233,29 @@ fn starter_fuer(
             }
             Err(e) => (
                 cargo_starter(),
-                (true, format!("Programmstand nicht verwendbar ({e}); Aufträge über Cargo.")),
+                (
+                    true,
+                    format!("Programmstand nicht verwendbar ({e}); Aufträge über Cargo."),
+                ),
                 None,
             ),
         },
-        Herkunft::Gebaut(baum) => (
-            cargo_starter(),
-            (
-                false,
-                "Mit Cargo gebaut. Läuft der Dienst gleich eine Weile, wird dieser Stand für den nächsten Start gesichert."
-                    .into(),
-            ),
-            programmstand::commit_fuer_baum(wurzel, baum),
-        ),
+        Herkunft::Gebaut(baum) => {
+            let version = programmstand::commit_fuer_baum(wurzel, baum);
+            let meldung = if version.is_some() {
+                (false, "Mit Cargo gebaut. Läuft der Dienst gleich eine Weile, wird dieser Stand für den nächsten Start gesichert.".into())
+            } else {
+                programmstand::neustart_meldung(wurzel, None, baum)
+            };
+            (cargo_starter(), meldung, version)
+        }
         Herkunft::Unbekannt => (
             cargo_starter(),
             (
                 true,
-                "Ohne Wächter gestartet: Kein Programmstand für einen Start ohne Cargo.".into(),
+                programmstand::fehlender_baunachweis(
+                    std::env::var(programmstand::BAUGRUND).ok().as_deref(),
+                ),
             ),
             None,
         ),
