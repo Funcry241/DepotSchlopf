@@ -876,6 +876,26 @@ fn vollstaendig_bereit_nur_mit_fertiger_einrichtung() -> Result<(), String> {
     belege_alle(&mut j, 5)?;
     let l = lagebild(&mit_kis(Zugang::Offen(j.stand()))?);
     assert_eq!(l.betrieb, Betrieb::Bereit, "{:?}", l.punkte);
+    let mut u = mit_kis(Zugang::Offen(j.stand()))?;
+    u.anbieter = vec![
+        Eintrag::neu(abends(3)?, Wer::Maus, Ergebnis::Ok, None),
+        Eintrag::neu(abends(4)?, Wer::Maus, Ergebnis::Netz, None),
+        Eintrag::neu(abends(5)?, Wer::Dachs, Ergebnis::Ok, None),
+    ];
+    let bild = lagebild(&u);
+    assert_eq!(bild.betrieb.titel(), "Eingeschränkt");
+    assert_eq!(bild.betrieb.klasse(), "offen");
+    let grund = some(bild.betrieb.gruende().first(), "Netzfehler")?;
+    assert!(grund.contains(Wer::Maus.anzeigename()) && grund.contains("nicht erreichbar"));
+    assert!(grund.contains(&depot_lage::zeit_text(abends(4)?)));
+    assert!(
+        bild.ki_kontakte
+            .iter()
+            .any(|k| k.contains(Wer::Dachs.anzeigename()) && k.contains("Antwort erhalten"))
+    );
+    u.anbieter
+        .push(Eintrag::neu(abends(5)?, Wer::Maus, Ergebnis::Ok, None));
+    assert_eq!(lagebild(&u).betrieb, Betrieb::Bereit);
     let mut ohne_quelle = mit_kis(Zugang::Offen(j.stand()))?;
     ohne_quelle.kursquelle = Hinterlegt::Nein;
     assert!(matches!(

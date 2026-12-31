@@ -2127,6 +2127,13 @@ fn gesamtstatus_teil(z: &Zustand, einrichtung: bool) -> String {
         "<section id=\"betrieb\">{kopf}<div class=\"kopf {klasse}\">{}</div><p>Automatik: Zeitplan {automatik}</p>",
         maskiere(titel)
     );
+    if einrichtung && let Some(lage) = &z.lage {
+        for kontakt in &lage.bild.ki_kontakte {
+            if !b.gruende().contains(kontakt) {
+                let _ = write!(s, "<p>{}</p>", maskiere(kontakt));
+            }
+        }
+    }
     let mut gruende = String::new();
     for g in b.gruende() {
         if let Some((_, status)) = journal.as_ref().filter(|(grund, _)| grund == g) {

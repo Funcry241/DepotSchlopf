@@ -831,6 +831,37 @@ fn einrichtungsstand_verweist_bei_offenen_punkten_auf_aufgaben() -> Result<(), S
 }
 
 #[test]
+fn papier_einrichtung_zeigt_letzten_ki_ausfall() -> Result<(), String> {
+    let d = Dienst::neu(
+        ordner()?,
+        TOKEN.into(),
+        echo_starter(true),
+        lagebild_mit_schluesseln(true),
+    );
+    let t = donnerstag(12, 0)?;
+    assert!(d.schritt(t).is_none());
+    let fehler = "Maus (GPT): nicht erreichbar (12:00).".to_owned();
+    {
+        let mut z = d.sperre();
+        z.zeitplan.an = true;
+        let bild = &mut some(z.lage.as_mut(), "Lage")?.bild;
+        bild.ki_kontakte = vec![
+            fehler.clone(),
+            "Dachs (Claude): Antwort erhalten (11:59).".into(),
+        ];
+        bild.betrieb = depot_lage::Betrieb::Eingeschraenkt(vec![fehler.clone()]);
+    }
+    let html = get(&d, "/papier/einrichtung", t);
+    assert!(html.contains(">Eingeschränkt<") && !html.contains("Papierbetrieb bereit"));
+    assert!(html.contains(&format!("<b>Heute</b> · {fehler}")));
+    let abschnitt = some(html.split_once("<section id=\"betrieb\">"), "Betrieb")?.1;
+    let abschnitt = some(abschnitt.split_once("</section>"), "Ende")?.0;
+    assert_eq!(abschnitt.matches(&fehler).count(), 1);
+    assert!(abschnitt.contains("Antwort erhalten (11:59)"));
+    Ok(())
+}
+
+#[test]
 fn gesamtstatus_ergaenzt_den_zeitplan() -> Result<(), String> {
     let mit = |als_bereit| {
         Ok::<_, String>(Arc::new(Dienst::neu(

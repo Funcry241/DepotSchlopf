@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: Letzten KI-Aufruf anzeigen und bei Netzfehler keine volle Bereitschaft melden
+pfade:
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/einrichtung.rs
+crates/depot_lage/src/betrieb.rs
+crates/depot_lage/src/lib.rs
+crates/depot_lage/tests/lage.rs
