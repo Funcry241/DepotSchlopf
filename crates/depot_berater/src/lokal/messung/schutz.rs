@@ -4,6 +4,10 @@ use super::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
+fn zeitfenster(dauer: Duration, stunde: u8) -> bool {
+    (1..5).contains(&stunde) && dauer < Duration::from_secs(1500)
+}
+
 pub(super) fn jetzt() -> Ergebnis<Zeitpunkt> {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -84,9 +88,8 @@ impl<'a> Wache<'a> {
         Ok(w)
     }
     pub(super) fn pruefen(&self, pid: Option<u32>) -> Ergebnis<bool> {
-        if self.seit.elapsed() >= Duration::from_secs(155)
-            || !matches!(jetzt()?.in_frankfurt(), Some((_, 1..=4, _, _, _)))
-        {
+        let (_, stunde, _, _, _) = jetzt()?.in_frankfurt().ok_or("Uhr")?;
+        if !zeitfenster(self.seit.elapsed(), stunde) {
             return Err("Zeitfenster");
         }
         if self
@@ -194,6 +197,16 @@ fn ports(tabelle: &str, pid: Option<u32>) -> Ergebnis<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn budget_fuer_vier_laeufe_bleibt_in_der_nacht() {
+        // 40 Antworten zu 5 s, 40 zu 7,5 s und zweimal 60 s Vorbereitung.
+        let dauer = Duration::from_secs(620);
+        assert!(zeitfenster(dauer, 1));
+        assert!(zeitfenster(Duration::from_secs(1499), 4));
+        assert!(!zeitfenster(Duration::from_secs(1500), 2));
+        assert!(!zeitfenster(dauer, 5));
+        assert!(!zeitfenster(Duration::ZERO, 0));
+    }
     #[test]
     fn schreiber_und_pause_sperren_die_messung() -> std::io::Result<()> {
         let dir = std::env::temp_dir().join(format!("qwen4-probe-{}", std::process::id()));

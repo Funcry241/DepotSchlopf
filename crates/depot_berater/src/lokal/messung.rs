@@ -23,47 +23,75 @@ fn stichprobe(daten: &Path, jetzt: Zeitpunkt) -> Ergebnis<Vec<(&'static str, Str
         u64::MAX,
         &mut || Ok(()),
         |stand, _, _, _, _| {
-            let mut fragen: Vec<_> = depot_sim::kandidatenschatten::qwen::faelle(stand, jetzt)
+            let blind = depot_sim::kandidatenschatten::qwen::faelle(stand, jetzt)
                 .into_iter()
                 .rev()
-                .filter(|f| !f.blind.trim().is_empty())
-                .take(10)
-                .map(|f| (BLIND, f.blind))
-                .collect();
-            if fragen.is_empty() {
-                return fragen;
-            }
-            for n in stand.nachrichten().iter().rev().filter(|n| {
-                n.abruf() <= jetzt
-                    && n.zeit() <= jetzt
-                    && matches!(
-                        n.quelle(),
-                        "tagesschau" | "bbc-world" | "finanznachrichten-adhoc"
-                    )
-            }) {
-                let titel: String = depot_kern::geheimnis::maskiere(n.text())
-                    .split_whitespace()
-                    .filter(|w| !w.contains("://"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .chars()
-                    .take(240)
-                    .collect();
-                if !titel.is_empty() && !fragen.iter().any(|(_, t)| *t == titel) {
-                    fragen.push((TITEL, titel));
-                }
-                if fragen.len() == N {
-                    break;
-                }
-            }
-            fragen
+                .map(|f| f.blind);
+            let titel = stand
+                .nachrichten()
+                .iter()
+                .rev()
+                .filter(|n| {
+                    n.abruf() <= jetzt
+                        && n.zeit() <= jetzt
+                        && matches!(
+                            n.quelle(),
+                            "tagesschau" | "bbc-world" | "finanznachrichten-adhoc"
+                        )
+                })
+                .map(depot_journal::NachrichtBeleg::text);
+            auswahl(blind, titel)
         },
     )
     .map_err(|_| "Papierjournal nicht lesbar")?;
-    if fragen.len() != N {
-        return Err("20 Belege einschließlich Blindfragen erforderlich");
+    let blind = fragen.iter().filter(|(art, _)| *art == BLIND).count();
+    println!(
+        "Stichprobe · {blind} Blindfragen · {} Meldungen",
+        fragen.len().saturating_sub(blind)
+    );
+    if blind == 0 || fragen.len() != N {
+        return Err("Mindestens eine Blindfrage und insgesamt 20 Eingaben erforderlich");
     }
     Ok(fragen)
+}
+
+fn auswahl<'a>(
+    blind: impl Iterator<Item = String>,
+    titel: impl Iterator<Item = &'a str>,
+) -> Vec<(&'static str, String)> {
+    let mut fragen: Vec<_> = blind
+        .filter(|t| !t.trim().is_empty())
+        .take(10)
+        .map(|t| (BLIND, t))
+        .collect();
+    for text in titel {
+        let titel: String = depot_kern::geheimnis::maskiere(text)
+            .split_whitespace()
+            .filter(|w| !w.contains("://"))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(240)
+            .collect();
+        if !titel.is_empty() && !fragen.iter().any(|(_, t)| *t == titel) {
+            fragen.push((TITEL, titel));
+        }
+        if fragen.len() == N {
+            break;
+        }
+    }
+    fragen
+}
+
+#[test]
+fn eine_blindfrage_reicht_mit_neunzehn_titeln() {
+    let titel: Vec<_> = (0..19).map(|i| format!("Meldung {i}")).collect();
+    let meldungen = || titel.iter().map(String::as_str);
+    let blind = || std::iter::once("These".to_owned());
+    assert_eq!(auswahl(blind(), meldungen()).len(), N);
+    assert_eq!(auswahl(blind(), meldungen().take(18)).len(), 19);
+    assert_eq!(auswahl(blind(), meldungen().chain(meldungen())).len(), N);
+    assert_eq!(auswahl(std::iter::empty(), meldungen()).len(), 19);
 }
 
 pub(super) fn lauf(daten: &Path, args: &[String]) -> ExitCode {
@@ -115,7 +143,7 @@ fn ausfuehren(daten: &Path, args: &[String]) -> Ergebnis<()> {
     let fragen = stichprobe(daten, schutz::jetzt()?)?;
     let hash = depot_kern::abdruck::sha256_hex(format!("{fragen:?}").as_bytes());
     let mut bericht = format!(
-        "Stichprobe {hash} · 20 Belege davon {} blind\n",
+        "Windows · Manuelle Messung, kein Nachweis für den produktiven Dienst. Vor Freigabe auf der Zielhardware nicht real erprobt.\nStichprobe {hash} · 20 Belege davon {} blind\n",
         fragen.iter().filter(|(art, _)| *art == BLIND).count()
     );
     let _sperre = schutz::pause(&ordner)?;
