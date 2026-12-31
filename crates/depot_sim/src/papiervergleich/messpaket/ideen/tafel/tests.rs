@@ -55,3 +55,20 @@ fn grenze_und_unsicherheit_getrennt_pruefen() -> Result<(), String> {
     assert_eq!(ruhe.einordnung, "nicht eindeutig");
     Ok(())
 }
+
+#[test]
+fn b5_gemeinsamer_schluss_zaehlt_nicht_als_getrenntes_fenster() -> Result<(), String> {
+    let mut t = Tafel::default();
+    for n in 0_i64..20 {
+        let start = n.saturating_mul(28);
+        let ende = tag(start.saturating_add(28))?;
+        for bp in [100, 200, 300] {
+            t.wahl.paar(tag(start)?, ende, bp);
+        }
+    }
+    // 60 Paare, aber nur zehn Fenster ohne gemeinsamen Schluss.
+    let [wahl, ..] = t.zeilen();
+    assert_eq!((wahl.faelle, wahl.ergebnis.as_str()), (60, "+2,00 %"));
+    assert_eq!(wahl.einordnung, "noch zu früh");
+    Ok(())
+}
