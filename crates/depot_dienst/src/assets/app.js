@@ -2183,7 +2183,7 @@ let pflanzenSchalten = null;
         gruppen[0].push("+"+(zeit-anfang)+" ms · "+bereiche[n]+
           (teileNamen[t] ? " · "+teileNamen[t] : "")+" · Δy "+y+" · Δh "+h+" · "+b+" px · "+hinweise.join(" · "));
       }
-      return gruppen.map(g => g.join("\n")).join("\n\n") || "Keine Verschiebung ab 4 px aufgezeichnet.";
+      return gruppen.map(g => g.join("\n")).join("\n\n") || "Keine Verschiebung ab 4 px in den beobachteten Bereichen. Beim Not-Halt messen wir den Einbauplatz.";
     }
     function anzeigen() {
       if (!fach?.open) { return; }
