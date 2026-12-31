@@ -501,7 +501,10 @@ jobs:
         shell: pwsh
         if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
-        run: ./.github/scripts/kodex_baucache.ps1 -Art update
+        run: |
+          # UTC-Tag einmal festhalten, auch wenn die Prüfung über Mitternacht läuft.
+          "tag=$([DateTime]::UtcNow.ToString('yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture))" >> $env:GITHUB_OUTPUT
+          ./.github/scripts/kodex_baucache.ps1 -Art update
       - name: Bauordner aus Cache laden
         id: gate-baucache
         if: ${{ steps.bauordner.outputs.pfad != '' }}
@@ -509,7 +512,7 @@ jobs:
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ steps.bauordner.outputs.pfad }}
-          key: kodex-bau-v1-update-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          key: kodex-bau-v1-update-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-tag-${{ steps.bauordner.outputs.tag }}
           restore-keys: kodex-bau-v1-update-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
       - name: Cache-Schlüssel für alten Updater bestimmen
         id: alt
@@ -536,12 +539,12 @@ jobs:
           python .github/scripts/pruefe_update_alt.py --isolierte-pruefmaschine --arbeit "$env:RUNNER_TEMP/depot-update-alt" --alt-bau "$env:RUNNER_TEMP/update-alt-bau" @optionen
           exit $LASTEXITCODE
       - name: Geprüften Bauordner für Folgeläufe speichern
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bauordner.outputs.pfad != '' && steps.gate-baucache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bauordner.outputs.pfad != '' && steps.gate-baucache.outputs.cache-primary-key != '' && steps.gate-baucache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ steps.bauordner.outputs.pfad }}
-          key: kodex-bau-v1-update-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          key: ${{ steps.gate-baucache.outputs.cache-primary-key }}
       - name: Geprüften alten Updater für Folgeläufe speichern
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4

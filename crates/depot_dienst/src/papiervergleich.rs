@@ -60,6 +60,34 @@ fn text_fuer(m: &Messung, kennung: &str, kapital: Cent) -> Result<String, &'stat
     Ok(s)
 }
 
+fn mit_stichtag(m: &Messung, stand: &Stand) -> Result<String, &'static str> {
+    let mut protokoll = text(m)?;
+    let Some((tag, _, _)) = stand
+        .begruendungen()
+        .iter()
+        .find(|(_, wer, _)| wer == "EUNL-Quote")
+    else {
+        return Ok(protokoll);
+    };
+    if let Some(t) = m.tage.iter().find(|t| t.tag >= *tag) {
+        let zeile = format!("\n{}\t", t.tag);
+        // Eine bereits geschriebene Tageszeile bleibt unverändert, auch
+        // wenn die erste Quote erst nach dem Abschluss ins Journal kommt.
+        let beginn = protokoll
+            .find(&zeile)
+            .ok_or(BRUCH)?
+            .checked_add(1)
+            .ok_or(BRUCH)?;
+        let laenge = protokoll
+            .get(beginn..)
+            .and_then(|rest| rest.find('\n'))
+            .ok_or(BRUCH)?;
+        let pos = beginn.checked_add(laenge).ok_or(BRUCH)?;
+        protokoll.insert_str(pos, &format!("\n# {tag}\tEUNL-Quote in der Papierberatung"));
+    }
+    Ok(protokoll)
+}
+
 fn lies(protokoll: &File) -> Result<String, &'static str> {
     if protokoll.metadata().map_err(|_| FEHLER)?.len() > 16 * 1024 * 1024 {
         return Err(FEHLER);
@@ -142,7 +170,7 @@ fn schreibe_rest(
     } else {
         wechsel::pruefe(wechsel, &alt)?
     };
-    let neu = text(&tagesstand(stand, start, jetzt)?.fest)?;
+    let neu = mit_stichtag(&tagesstand(stand, start, jetzt)?.fest, stand)?;
     let rest = neu.strip_prefix(&alt).ok_or(BRUCH)?;
     if !rest.is_empty() {
         protokoll
@@ -189,7 +217,7 @@ fn lesen(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Result<Tagesstand, &'
     })?;
     let alt = lies(&protokoll)?;
     let m = tagesstand(stand, wechsel::pruefe(wechsel, &alt)?, jetzt)?;
-    if text(&m.fest)? != alt {
+    if mit_stichtag(&m.fest, stand)? != alt {
         return Err(BRUCH);
     }
     Ok(m)
@@ -595,6 +623,73 @@ mod tests {
         })();
         fs::remove_dir_all(ort).map_err(|e| e.to_string())?;
         pruefung
+    }
+
+    #[test]
+    fn spaete_quote_haengt_stichtag_einmal_an() -> Result<(), String> {
+        mit_journal("spaete-quote", |ort, j| {
+            j.begruende(tag(21)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 21, 12_200)?;
+            let jetzt = zeit(22, 9)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let lies = || fs::read_to_string(ort.join(DATEI)).map_err(|e| e.to_string());
+            let alt = lies()?;
+            j.begruende(tag(21)?, "EUNL-Quote", "A 7000 Trend | Rückgang")
+                .map_err(|e| format!("{e:?}"))?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            assert_eq!(
+                lies()?,
+                format!("{alt}# 2026-12-21\tEUNL-Quote in der Papierberatung\n")
+            );
+            assert_eq!(lesen(ort, j.stand(), jetzt)?.fest.tage.len(), 1);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn v3_markiert_nur_die_erste_ki_quote_nicht_den_statistikhinweis() -> Result<(), String> {
+        mit_journal("v3-hinweis", |ort, j| {
+            let lies = || fs::read_to_string(ort.join(DATEI)).map_err(|e| e.to_string());
+            j.begruende(tag(21)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
+            j.begruende(
+                tag(21)?,
+                "EUNL-Rückfall",
+                "A 0 e ≥ 20 am 2026-12-18. Hinweis an beide KIs, keine feste Quote",
+            )
+            .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 21, 12_200)?;
+            ergaenze(ort, j.stand(), zeit(22, 9)?)?;
+            let vorher = lies()?;
+            assert!(!vorher.contains("EUNL-Quote"));
+
+            j.begruende(tag(22)?, "EUNL-Quote", "A 7000 Trend | Rückgang")
+                .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 22, 12_300)?;
+            ergaenze(ort, j.stand(), zeit(22, 19)?)?;
+            assert_eq!(lies()?, vorher);
+            ergaenze(ort, j.stand(), zeit(23, 9)?)?;
+            let erste = lies()?;
+            assert!(erste.starts_with(&vorher));
+            assert!(erste.ends_with("# 2026-12-22\tEUNL-Quote in der Papierberatung\n"));
+
+            j.begruende(tag(23)?, "EUNL-Quote", "A 3000 Rückgang | Trend")
+                .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 23, 12_100)?;
+            let jetzt = zeit(24, 9)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let danach = lies()?;
+            assert!(danach.starts_with(&erste));
+            assert_eq!(
+                danach.matches("EUNL-Quote in der Papierberatung").count(),
+                1
+            );
+            assert_eq!(lesen(ort, j.stand(), jetzt)?.fest.tage.len(), 3);
+            Ok(())
+        })
     }
 
     #[test]
