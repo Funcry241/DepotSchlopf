@@ -64,6 +64,15 @@ pub(super) fn wert(
     Ok(halt)
 }
 
+/// Nur eine Lesestörung wird wiederholt, ein belegter Widerspruch hält.
+fn kontraktausfall(fehler: &str) -> Brokerausfall {
+    if depot_sammler::ibkr::echtabgleich::ist_stoerung(fehler) {
+        Brokerausfall::KeineAntwort
+    } else {
+        Brokerausfall::Unvollstaendig
+    }
+}
+
 fn fehlender_kurs(e: Brokerausfall) -> bool {
     matches!(
         e,
@@ -251,8 +260,8 @@ impl Sitzung<'_> {
         )?;
         let pruefung = || -> Result<(Datum, Cent), Brokerausfall> {
             let (stueck, bargeld) = saldo.ok_or(Brokerausfall::KeineAntwort)?;
-            let details = super::eunl_kontrakt(&self.client, self.daten, bereich)
-                .map_err(|_| Brokerausfall::KeineAntwort)?;
+            let details =
+                super::eunl_kontrakt(&self.client, self.daten, bereich).map_err(kontraktausfall)?;
             if u64::try_from(details.paar().0.contract.contract_id).ok() != absicht.kontrakt() {
                 return Err(DATEN);
             }

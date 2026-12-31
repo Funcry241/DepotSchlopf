@@ -246,7 +246,23 @@ fn identischer_kontrakt(antwort: &ContractDetails, id: i32, isin: &Isin) -> bool
         && gemeldete_isins(antwort).all(|kennung| kennung == isin.als_str())
 }
 
+/// Der Abruf selbst scheiterte. Alles andere ist eine belegte Abweichung.
+pub const KONTRAKT_LESEN: &str = "Gateway-Kontrakt konnte nicht gelesen werden.";
+
+enum Kontraktfehler {
+    Stoerung,
+    Widerspruch,
+}
+
 fn kontraktdetails_lesen(client: &Client, id: i32, isin: &Isin) -> Result<ContractDetails, Befund> {
+    kontraktdetails_abrufen(client, id, isin).map_err(|_| Befund::Kontrakt)
+}
+
+fn kontraktdetails_abrufen(
+    client: &Client,
+    id: i32,
+    isin: &Isin,
+) -> Result<ContractDetails, Kontraktfehler> {
     let suche = Contract {
         contract_id: id,
         security_type: SecurityType::Stock,
@@ -259,11 +275,11 @@ fn kontraktdetails_lesen(client: &Client, id: i32, isin: &Isin) -> Result<Contra
         .contract_details_stream(&suche)
         .subscribe()
         .and_then(|abo| abo.collect_to_end_within(super::FRIST))
-        .map_err(|_| Befund::Kontrakt)?;
+        .map_err(|_| Kontraktfehler::Stoerung)?;
     let mut antworten = antworten.into_iter();
-    let antwort = antworten.next().ok_or(Befund::Kontrakt)?;
+    let antwort = antworten.next().ok_or(Kontraktfehler::Stoerung)?;
     if antworten.next().is_some() || !identischer_kontrakt(&antwort, id, isin) {
-        return Err(Befund::Kontrakt);
+        return Err(Kontraktfehler::Widerspruch);
     }
     Ok(antwort)
 }
@@ -300,8 +316,10 @@ pub fn pruefe_kontrakt(
     if treffer.next().is_some() || boerse_von(isin) != Some(Boerse::Xetra) {
         return Err("Kontraktzuordnung ist ungültig.");
     }
-    let smart = kontraktdetails_lesen(client, id, isin)
-        .map_err(|_| "Gateway-Kontrakt nicht eindeutig belegt.")?;
+    let smart = kontraktdetails_abrufen(client, id, isin).map_err(|f| match f {
+        Kontraktfehler::Stoerung => KONTRAKT_LESEN,
+        Kontraktfehler::Widerspruch => "Gateway-Kontrakt nicht eindeutig belegt.",
+    })?;
     let direkt = if smart.contract.primary_exchange.0 == "AEB" {
         Some(xetra::nachweis(&smart, isin, |suche| {
             client

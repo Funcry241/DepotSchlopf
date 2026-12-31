@@ -197,6 +197,9 @@ fn statuswiderspruch(
     })
 }
 
+pub const OFFENE_LESEN: &str = "Offene Orders wurden nicht vollständig gelesen.";
+pub const ERLEDIGTE_LESEN: &str = "Abgeschlossene Orders wurden nicht vollständig gelesen.";
+
 pub(super) fn orderlisten(client: &Client) -> Result<(Vec<Orders>, Vec<Orders>), &'static str> {
     Ok((offene_orders(client)?, erledigte_orders(client)?))
 }
@@ -205,14 +208,14 @@ pub(super) fn offene_orders(client: &Client) -> Result<Vec<Orders>, &'static str
     client
         .all_open_orders()
         .and_then(|sub| sub.collect_to_end_within(super::FRIST))
-        .map_err(|_| "Offene Orders wurden nicht vollständig gelesen.")
+        .map_err(|_| OFFENE_LESEN)
 }
 
 pub(super) fn erledigte_orders(client: &Client) -> Result<Vec<Orders>, &'static str> {
     client
         .completed_orders(true)
         .and_then(|sub| sub.collect_to_end_within(super::FRIST))
-        .map_err(|_| "Abgeschlossene Orders wurden nicht vollständig gelesen.")
+        .map_err(|_| ERLEDIGTE_LESEN)
 }
 
 fn status_lesen(

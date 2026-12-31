@@ -25,6 +25,12 @@ use ibapi::accounts::{AccountSummary, AccountSummaryResult, AccountSummaryTags, 
 use ibapi::orders::{Action, Orders};
 use ibapi::subscriptions::SubscriptionItem;
 
+/// Echte Störungen beim Lesen. Alles andere an einem Auszug ist ein Befund.
+pub const LESEN_GATEWAY: &str = "Gateway meldet einen Fehler beim Lesen.";
+pub const LESEN_FRIST: &str = "Gateway-Auszug unvollständig oder Frist abgelaufen.";
+pub const SUMMEN_ANFRAGE: &str = "Kontosummen konnten nicht angefragt werden.";
+pub const POSITIONEN_ANFRAGE: &str = "Positionen konnten nicht angefragt werden.";
+
 const CLIENT_ID: i32 = 356;
 const FRIST: Duration = Duration::from_secs(15);
 const GATEWAY_NICHT_BEREIT: &str =
@@ -123,9 +129,9 @@ fn lese_bis<T>(
             }
             Some(Err(e)) => {
                 diagnose::fehler(diagnose_aktiv, &e);
-                return Err("Gateway meldet einen Fehler beim Lesen.");
+                return Err(LESEN_GATEWAY);
             }
-            None => return Err("Gateway-Auszug unvollständig oder Frist abgelaufen."),
+            None => return Err(LESEN_FRIST),
         }
     }
 }
@@ -265,7 +271,7 @@ fn summen_lesen(
         .account_summary(&AccountGroup("All".into()), &tags)
         .map_err(|e| {
             diagnose::fehler(diagnose_aktiv, &e);
-            "Kontosummen konnten nicht angefragt werden."
+            SUMMEN_ANFRAGE
         })?;
     let mut summen = Vec::new();
     let gelesen = lese_bis(
@@ -332,7 +338,7 @@ fn positionen_lesen(
 ) -> Result<BTreeMap<i32, u64>, &'static str> {
     let meldungen = client.positions().map_err(|e| {
         diagnose::fehler(diagnose_aktiv, &e);
-        "Positionen konnten nicht angefragt werden."
+        POSITIONEN_ANFRAGE
     })?;
     let mut positionen = BTreeMap::new();
     lese_bis(

@@ -14,6 +14,30 @@ use ibapi::{
 };
 use std::path::Path;
 
+/// Nur eine echte Störung beim Lesen darf wiederholt werden. Jeder andere
+/// Fehler an einem Abruf ist ein belegter Widerspruch und führt zum Halt.
+pub fn ist_stoerung(fehler: &str) -> bool {
+    [
+        SITZUNG,
+        crate::ibkr::LESEN_GATEWAY,
+        crate::ibkr::LESEN_FRIST,
+        crate::ibkr::SUMMEN_ANFRAGE,
+        crate::ibkr::POSITIONEN_ANFRAGE,
+        pilotstand::OFFENE_LESEN,
+        pilotstand::ERLEDIGTE_LESEN,
+        kursprobe::KONTRAKT_LESEN,
+    ]
+    .contains(&fehler)
+}
+
+fn ausfall(fehler: &str) -> Brokerausfall {
+    if ist_stoerung(fehler) {
+        Brokerausfall::KeineAntwort
+    } else {
+        Brokerausfall::Unvollstaendig
+    }
+}
+
 fn isin() -> Result<Isin, &'static str> {
     Isin::neu(LANGFRIST.etf_isin).map_err(|_| DATEN)
 }
@@ -258,13 +282,19 @@ fn orderfund(
     erledigt: impl FnOnce() -> Result<Vec<Orders>, &'static str>,
     referenz: &str,
     bekannt: Option<u64>,
+    soll: (&str, Option<u64>),
 ) -> Result<(OrderData, KontoStatus), Brokerausfall> {
     let offen = offen.map_err(|_| Brokerausfall::KeineAntwort)?;
     // Erst die vollständige erste Liste prüfen. Ein späterer Timeout
     // darf einen bereits belegten Widerspruch nicht verdecken.
     let aktiv = pruefe_referenz(&offen, referenz, bekannt)?;
     if aktiv {
-        treffer(&offen, &[], referenz).map_err(|_| Brokerausfall::Unvollstaendig)?;
+        let (echo, _) =
+            treffer(&offen, &[], referenz).map_err(|_| Brokerausfall::Unvollstaendig)?;
+        let kontrakt = u64::try_from(echo.contract.contract_id).ok();
+        if echo.order.account != soll.0 || kontrakt.is_none() || kontrakt != soll.1 {
+            return Err(Brokerausfall::Unvollstaendig);
+        }
     }
     let erledigt = erledigt().map_err(|_| Brokerausfall::KeineAntwort)?;
     let beendet = pruefe_referenz(&erledigt, referenz, bekannt)?;
@@ -295,6 +325,7 @@ pub fn orderstand<'a>(
         || pilotstand::erledigte_orders(client),
         a.referenz(),
         bekannt.or(gesendet),
+        (b.konto(), a.kontrakt()),
     )?;
     let id = echo.contract.contract_id;
     let kontrakt = u64::try_from(id).map_err(|_| Brokerausfall::Unvollstaendig)?;
@@ -325,10 +356,9 @@ fn schutzauszug(client: &Client, konto: &str) -> Result<Auszug, Brokerausfall> {
     use crate::ibkr::{positionen_lesen, summen_lesen};
     Ok(Auszug {
         salden: summen_lesen(client, konto, false, false)
-            .map_err(|_| Brokerausfall::KeineAntwort)?
+            .map_err(ausfall)?
             .0,
-        positionen: positionen_lesen(client, konto, false)
-            .map_err(|_| Brokerausfall::KeineAntwort)?,
+        positionen: positionen_lesen(client, konto, false).map_err(ausfall)?,
         orders: schutzorders(pilotstand::offene_orders(client), konto)?,
     })
 }
@@ -346,6 +376,17 @@ fn schutzpaar(
         // Timeout oder einer zwischenzeitlichen Ausführung ein Widerspruch.
         if ist.orders.iter().any(|o| {
             (o.dauerhafte_id == echo.order.perm_id) != (o.referenz == echo.order.order_ref)
+        }) {
+            return Err(Brokerausfall::Unvollstaendig);
+        }
+        // Dasselbe gilt für Kontrakt, Richtung und Menge der eigenen Order.
+        let richtung = crate::ibkr::orderrichtung(echo.order.action)
+            .map_err(|_| Brokerausfall::Unvollstaendig)?;
+        if ist.orders.iter().any(|o| {
+            (o.dauerhafte_id == echo.order.perm_id || o.referenz == echo.order.order_ref)
+                && (o.kontrakt != echo.contract.contract_id
+                    || o.richtung != richtung
+                    || o.stueck != stueck)
         }) {
             return Err(Brokerausfall::Unvollstaendig);
         }
@@ -483,13 +524,19 @@ mod tests {
             (vec![], vec![fremd(OrderStatusKind::Filled)]),
         ] {
             assert!(matches!(
-                orderfund(Ok(offen), || Ok(erledigt), "A", Some(4711)),
+                orderfund(
+                    Ok(offen),
+                    || Ok(erledigt),
+                    "A",
+                    Some(4711),
+                    ("U1", Some(123))
+                ),
                 Err(Brokerausfall::Unvollstaendig)
             ));
         }
         for offen in [Err("Timeout"), Ok(vec![])] {
             assert!(matches!(
-                orderfund(offen, || Ok(vec![]), "A", Some(4711)),
+                orderfund(offen, || Ok(vec![]), "A", Some(4711), ("U1", Some(123))),
                 Err(Brokerausfall::KeineAntwort)
             ));
         }
@@ -540,10 +587,121 @@ mod tests {
                 },
                 "A",
                 Some(4711),
+                ("U1", Some(123)),
             );
             assert_eq!(befund.err(), Some(erwartet));
             assert_eq!(abgerufen, referenz == "A");
         }
+    }
+
+    #[test]
+    fn offener_treffer_mit_falschem_konto_oder_kontrakt_sperrt_trotz_timeout() {
+        for (konto, kontrakt, erwartet) in [
+            ("U1", Some(123), Brokerausfall::KeineAntwort),
+            ("U2", Some(123), Brokerausfall::Unvollstaendig),
+            ("U1", Some(124), Brokerausfall::Unvollstaendig),
+            ("U1", None, Brokerausfall::Unvollstaendig),
+        ] {
+            let befund = orderfund(
+                Ok(vec![roh("A")]),
+                || Err("Timeout"),
+                "A",
+                Some(4711),
+                (konto, kontrakt),
+            );
+            assert_eq!(befund.err(), Some(erwartet));
+        }
+    }
+
+    #[test]
+    fn nur_eine_lesestoerung_wird_wiederholt() {
+        use crate::ibkr::{AccountSummary, AccountSummaryTags, salden};
+        for fehler in [
+            crate::ibkr::LESEN_GATEWAY,
+            crate::ibkr::LESEN_FRIST,
+            crate::ibkr::SUMMEN_ANFRAGE,
+            crate::ibkr::POSITIONEN_ANFRAGE,
+            pilotstand::OFFENE_LESEN,
+            pilotstand::ERLEDIGTE_LESEN,
+            kursprobe::KONTRAKT_LESEN,
+            SITZUNG,
+        ] {
+            assert_eq!(ausfall(fehler), Brokerausfall::KeineAntwort);
+        }
+        let zeile = |konto: &str, tag: &str, wert: &str| AccountSummary {
+            account: konto.into(),
+            currency: "EUR".into(),
+            tag: tag.into(),
+            value: wert.into(),
+        };
+        let cash = |konto: &str| zeile(konto, "CashBalance", "10.00");
+        let gesamt = AccountSummaryTags::TOTAL_CASH_VALUE;
+        for zeilen in [
+            vec![cash("U1"), zeile("U2", gesamt, "10.00")],
+            vec![
+                cash("U1"),
+                zeile("U1", gesamt, "10.00"),
+                zeile("U1", gesamt, "11.00"),
+            ],
+        ] {
+            let befund = salden(&zeilen, "U1");
+            assert!(befund.is_err());
+            assert_eq!(
+                ausfall(befund.err().unwrap_or("")),
+                Brokerausfall::Unvollstaendig
+            );
+        }
+        assert_eq!(
+            ausfall("Position für einen Kontrakt mehrfach gemeldet."),
+            Brokerausfall::Unvollstaendig
+        );
+        assert_eq!(
+            ausfall("Gateway-Kontrakt nicht eindeutig belegt."),
+            Brokerausfall::Unvollstaendig
+        );
+    }
+
+    #[test]
+    fn schutzpaar_haelt_bei_falschem_kontrakt_richtung_oder_menge_schon_vor_dem_zweiten_abruf()
+    -> Result<(), &'static str> {
+        let (mut o, zustand) = treffer(&[echo("A", OrderStatusKind::Submitted)], &[], "A")?;
+        o.order.perm_id = 4711;
+        o.contract.contract_id = 123;
+        o.order.action = ibapi::orders::Action::Buy;
+        for (kontrakt, richtung, stueck) in
+            [(124, "Kauf", 10), (123, "Verkauf", 10), (123, "Kauf", 9)]
+        {
+            let mut abrufe = 0;
+            let befund = schutzpaar(
+                || {
+                    abrufe += 1;
+                    if abrufe > 1 {
+                        return Err(Brokerausfall::KeineAntwort);
+                    }
+                    Ok(Auszug {
+                        salden: crate::ibkr::Salden {
+                            gesamt: Cent(5000),
+                            abgerechnet: None,
+                            verfuegbar: None,
+                        },
+                        positionen: std::collections::BTreeMap::from([(123, 4)]),
+                        orders: vec![OffeneOrder {
+                            dauerhafte_id: 4711,
+                            referenz: "A".into(),
+                            kontrakt,
+                            richtung,
+                            stueck,
+                        }],
+                    })
+                },
+                zustand,
+                &o,
+                10,
+                Cent(0),
+            );
+            assert!(matches!(befund, Err(Brokerausfall::Unvollstaendig)));
+        }
+        Ok(())
     }
 
     #[test]

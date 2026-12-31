@@ -13,7 +13,7 @@ use depot_journal::{
 };
 use depot_kern::{Cent, Zeitpunkt};
 use depot_regelwerk::Richtung;
-pub use handel::{eunl_kontrakt, handelssaldo, orderstand};
+pub use handel::{eunl_kontrakt, handelssaldo, ist_stoerung, orderstand};
 use ibapi::{
     Client,
     orders::{ExecutionFilter, ExecutionSide, Executions},
