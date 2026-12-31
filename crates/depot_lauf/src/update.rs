@@ -591,14 +591,22 @@ fn pruefe_kopie(
     pruefe_baumpfade(wurzel, &k.neu)?;
     pruefe_lock(wurzel, k)?;
     let ablage = abbild::ablage(wurzel);
-    let sperre = ablage.join(abbild::ABBRUCH_OFFEN);
-    if sperre.try_exists().unwrap_or(true) {
-        return Err(EinspielFehler::Technik(format!(
-            "Prüfprozess unbestätigt. Bitte nach einem Rechnerneustart den Vermerk {} prüfen und entfernen.",
-            sperre.display()
-        )));
+    let bauablage = bau::bauablage(
+        &ablage,
+        std::env::var_os("LOCALAPPDATA").as_deref().map(Path::new),
+    )
+    .map_err(bau::meldung)?;
+    for ort in [&ablage, &bauablage] {
+        bau::pfad(ort).map_err(bau::meldung)?;
+        let sperre = ort.join(abbild::ABBRUCH_OFFEN);
+        if sperre.try_exists().unwrap_or(true) {
+            return Err(EinspielFehler::Technik(format!(
+                "Prüfprozess unbestätigt. Bitte nach einem Rechnerneustart den Vermerk {} prüfen und entfernen.",
+                sperre.display()
+            )));
+        }
     }
-    bau::pfad(&ablage).map_err(bau::meldung)?;
+    fs::create_dir_all(&bauablage).map_err(bau::meldung)?;
     println!("[Update] Kopie von {} anlegen", kurz(&k.neu));
     let abbild = abbild::festhalten_commit(wurzel, &ablage, "update", &k.neu)?;
     let basis = format!("{}^1", k.neu);
@@ -608,7 +616,28 @@ fn pruefe_kopie(
         args.join(" ")
     );
     frist()?;
-    let bau = bau::Bau::waehlen(&ablage).map_err(bau::meldung)?;
+    let bau = bau::Bau::waehlen(&bauablage).map_err(bau::meldung)?;
+    let bau = bau.vorbau(
+        &bauablage,
+        |ziel| {
+            frist()?;
+            let mut cmd = abbild::cargo_befehl(&abbild.kopie, ziel);
+            cmd.args(["build", "--locked", "--quiet", "-p", "depot_kodex"]);
+            let status =
+                abbild::prueflauf(&mut cmd, || frist().is_err())?.ok_or(EinspielFehler::Vertagt)?;
+            frist()?;
+            if status.success() {
+                return Ok(true);
+            }
+            if status.code() != Some(101) || !abbild::vergleiche(wurzel, &abbild).is_empty() {
+                return Err(EinspielFehler::Technik(
+                    "Vorbau abgebrochen oder Prüfkopie verändert.".into(),
+                ));
+            }
+            Ok(false)
+        },
+        update_dialog::frei,
+    )?;
     frist()?;
     bau.vor_start().map_err(bau::meldung)?;
     let mut befehl = abbild::cargo_befehl(&abbild.kopie, &bau.ziel);

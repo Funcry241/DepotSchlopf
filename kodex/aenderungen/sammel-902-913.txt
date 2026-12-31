@@ -1,0 +1,11 @@
+klasse: Funktion
+zweck: Layoutbewegungen lokal mit Eingaben und Bausteinwechseln gruppieren und zum Kopieren anbieten. Erfolgreichen Chrome-Zweitstart trotz abgefangener Testausgabe in der GitHub-Laufzusammenfassung nennen. Windows-Bauziel dauerhaft ablegen und nach Cargo-Baufehler einmal frisch bauen, ohne das Gate zu wiederholen. Papierstart nach dem Jahreswechsel mit getrennten Börsenschlüssen, Neustart und Abrechnung prüfen.
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/tests/update.rs
+crates/depot_lauf/src/update.rs
+crates/depot_lauf/src/update/bau.rs
+crates/depot_lauf/src/update/bau/ersatz.rs
+crates/depot_sim/tests/papiertag.rs
+docs/update-bauordner.md
