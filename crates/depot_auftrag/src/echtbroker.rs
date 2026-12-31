@@ -26,6 +26,7 @@ const DATEN: Brokerausfall = Brokerausfall::Unvollstaendig;
 const STOP: &str = "Echtgeld gesperrt. Abgleich, Programmstand und Freigabe prüfen.";
 const OFFEN: &str = "Auftrag ungeklärt. Rest und Gebühren bleiben gesperrt. Brokerstand prüfen.";
 mod schutz;
+pub use schutz::bestandspruefung;
 
 struct Sitzung<'a> {
     client: Client,

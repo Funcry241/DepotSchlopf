@@ -2480,3 +2480,4 @@ impl Kostenlage {
 }
 
 mod schutzbestand;
+pub use schutzbestand::Schutzbefund;

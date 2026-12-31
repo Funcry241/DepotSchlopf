@@ -1488,3 +1488,61 @@ fn schutzabriss_im_prozess_bleibt_erkennbar() -> io::Result<()> {
     assert!(echtversand::wiederanlauf(&b, |_, _| Ok(alt)).is_err());
     Ok(())
 }
+
+#[test]
+fn schutzbestand_sechs_vier_vier_storniert_trotz_halt() -> io::Result<()> {
+    for nothalt in [false, true] {
+        let daten = Testdaten::neu()?;
+        let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+        let (_, _, mut alt) = vier_stueck(&b)?;
+        let pfad = b.daten().join("journal.txt");
+        let mut versuche = 0;
+        for n in [6, 4, 4] {
+            if n == 4 && nothalt && versuche == 0 {
+                bereichshalt::nothalt(&daten.0).map_err(testfehler)?;
+            }
+            let mut j = Journal::oeffnen(&pfad).map_err(testfehler)?;
+            let a = j
+                .echtversand_absicht(1)
+                .ok_or_else(|| testfehler("Absicht"))?;
+            let ergebnis = depot_auftrag::echtbroker::bestandspruefung(
+                &mut j,
+                &b,
+                &a,
+                4711,
+                || Some((n, n)),
+                |_| {
+                    assert!(matches!(
+                        bereichshalt::ist_bereichshalt(&daten.0, b.daten()),
+                        Ok(true)
+                    ));
+                    versuche += 1;
+                    if versuche == 1 {
+                        Err(Brokerausfall::KeineAntwort)
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+            if n == 6 {
+                assert_eq!(ergebnis, Ok(Some(6)));
+                assert_eq!(versuche, 0);
+            } else if versuche == 1 {
+                assert_eq!(ergebnis, Err(Brokerausfall::KeineAntwort));
+            } else {
+                assert_eq!(ergebnis, Err(Brokerausfall::Unvollstaendig));
+            }
+        }
+        assert_eq!(versuche, 2);
+        alt.zustand = KontoStatus::Storniert;
+        alt.auszug.offene.clear();
+        assert!(echtversand::wiederanlauf(&b, |_, _| Ok(alt)).is_err());
+        assert_eq!(offene_absichten(&b).map_err(testfehler)?.len(), 1);
+        assert!(bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
+        assert_eq!(
+            bereichshalt::nothalt_aktiv(&daten.0).map_err(testfehler)?,
+            nothalt
+        );
+    }
+    Ok(())
+}

@@ -1,0 +1,4 @@
+klasse: DokuOnly
+zweck: Bestehende V3-Hauptprüfung und Folgevorschläge aus #546 und #780 zusammenführen
+pfade:
+docs/befunde/v3-hauptvergleich.md

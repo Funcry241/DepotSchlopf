@@ -96,6 +96,36 @@ fn restpruefung(
     bei_stornorecht(p, || storno(journal))
 }
 
+/// Ein Bestandswiderspruch sperrt die Abrechnung auch nach erfolgreichem
+/// Stornoversuch. Der Aufrufer prüft vor dem Versand Order und Konto erneut.
+pub fn bestandspruefung<T>(
+    journal: &mut Journal,
+    bereich: &super::Bereich<super::Echt>,
+    absicht: &Versandabsicht,
+    id: u64,
+    lesen: impl FnOnce() -> Option<(u64, T)>,
+    storno: impl FnOnce(&mut Journal) -> Result<(), Brokerausfall>,
+) -> Result<Option<T>, Brokerausfall> {
+    use depot_journal::datei::Schutzbefund;
+    match journal
+        .schutzbefund(bereich, absicht, id, lesen)
+        .map_err(|_| DATEN)?
+    {
+        Schutzbefund::Abruf(wert) => Ok(wert),
+        Schutzbefund::Widerspruch => {
+            let pfad = bereich.daten();
+            restpruefung(
+                journal,
+                pfad,
+                None,
+                || bereichshalt::ist_bereichshalt(pfad, pfad).map_err(|_| DATEN),
+                storno,
+            )?;
+            Err(DATEN)
+        }
+    }
+}
+
 fn abriss_storno(
     journal: &mut Journal,
     pfad: &Path,
@@ -183,13 +213,12 @@ impl Sitzung<'_> {
         }
         let mut journal =
             Journal::oeffnen(&bereich.daten().join("journal.txt")).map_err(|_| DATEN)?;
+        let stand = journal.stand();
         if journal.echtversand_absicht(absicht.nr()).as_ref() != Some(absicht)
-            || journal
-                .stand()
+            || stand
                 .auftrag(absicht.nr())
                 .is_none_or(|o| &o.beleg != auftrag || !o.zustand.beim_broker())
-            || journal
-                .stand()
+            || stand
                 .echt_broker_id(absicht.nr())
                 .is_some_and(|alt| alt != id)
         {
@@ -206,8 +235,12 @@ impl Sitzung<'_> {
         if journal.schutzabriss(absicht, id).map_err(|_| DATEN)? {
             return abriss_storno(&mut journal, bereich.daten(), |j| stornieren(j, false));
         }
-        let saldo = journal
-            .schutzbestand(bereich, absicht, id, || {
+        let saldo = bestandspruefung(
+            &mut journal,
+            bereich,
+            absicht,
+            id,
+            || {
                 let saldo = blick.schutzsaldo().ok()?;
                 let n = saldo
                     .bestand
@@ -215,8 +248,9 @@ impl Sitzung<'_> {
                     .copied()
                     .unwrap_or_default();
                 Some((n, (n, saldo.bargeld)))
-            })
-            .map_err(|_| DATEN)?;
+            },
+            |j| stornieren(j, false),
+        )?;
         let pruefung = || -> Result<(Datum, Cent), Brokerausfall> {
             let (stueck, bargeld) = saldo.ok_or(Brokerausfall::KeineAntwort)?;
             let details = super::eunl_kontrakt(&self.client, self.daten, bereich)

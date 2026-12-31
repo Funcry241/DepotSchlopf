@@ -10,6 +10,14 @@ use crate::{
 use depot_kern::TopfId;
 use std::{fs, io::Write};
 
+/// Nur ein vollständig protokollierter Bestandswiderspruch mit gesetztem
+/// Halt darf zum Reststorno führen. Journalfehler bleiben davon getrennt.
+#[derive(Debug)]
+pub enum Schutzbefund<T> {
+    Abruf(Option<T>),
+    Widerspruch,
+}
+
 #[derive(Default)]
 struct Schutzstand {
     hoch: Option<u64>,
@@ -118,6 +126,20 @@ impl Journal {
         id: u64,
         lesen: impl FnOnce() -> Option<(u64, T)>,
     ) -> Result<Option<T>, JournalFehler> {
+        match self.schutzbefund(b, a, id, lesen)? {
+            Schutzbefund::Abruf(wert) => Ok(wert),
+            Schutzbefund::Widerspruch => Err(unklar()),
+        }
+    }
+
+    /// Die Auftragsstelle muss beim Widerspruch den Haltpfad durchlaufen.
+    pub fn schutzbefund<T>(
+        &mut self,
+        b: &Bereich<Echt>,
+        a: &Versandabsicht,
+        id: u64,
+        lesen: impl FnOnce() -> Option<(u64, T)>,
+    ) -> Result<Schutzbefund<T>, JournalFehler> {
         let nr = a.nr();
         if self.pfad != b.daten().join("journal.txt")
             || id == 0
@@ -160,15 +182,18 @@ impl Journal {
         let widerspruch = paar
             .as_ref()
             .is_some_and(|(n, _)| *n < hoch || *n > maximum);
-        if widerspruch {
+        if widerspruch
+            && !crate::bereichshalt::ist_bereichshalt(b.daten(), b.daten())
+                .map_err(JournalFehler::Halt)?
+        {
             crate::bereichshalt::setzen(b.daten()).map_err(JournalFehler::Halt)?;
         }
         fs::remove_file(&marker).map_err(|_| unklar())?;
         super::verzeichnis_sync(&marker).map_err(JournalFehler::Halt)?;
         if widerspruch {
-            return Err(unklar());
+            return Ok(Schutzbefund::Widerspruch);
         }
-        Ok(paar.map(|(_, daten)| daten))
+        Ok(Schutzbefund::Abruf(paar.map(|(_, daten)| daten)))
     }
 
     pub(super) fn pruefe_schutzbestand(
