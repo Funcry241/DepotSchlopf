@@ -1,0 +1,6 @@
+klasse: KodexAenderung
+zweck: Nur auf dem Messzweig das volle Windows-Gate mit temporären Testdaten auf NTFS und Dev Drive je dreimal vergleichen. Alle Pflichtprüfungen bleiben unverändert.
+pfade:
+.github/workflows/devdrive-messung.yml
+kodex/festschreibung.txt
+kodex/freigaben/devdrive-messung.txt

@@ -1,0 +1,87 @@
+name: Dev-Drive-Messung (Wegwerf, kein Merge)
+
+# Nur der Messzweig. Keine PR-Nachweise und keine gemeinsamen Caches.
+on:
+  push:
+    branches: [gitmaus/devdrive-messung]  # nur auf dem Messzweig der Gitmaus
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: gate (${{ matrix.laufwerk }} ${{ matrix.runde }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        laufwerk: [ntfs, devdrive]
+        runde: [1, 2, 3]
+    steps:
+      - name: Zeilenenden beim Checkout festlegen
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rust-Werkzeugkette aus rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Temporäre Testdaten vorbereiten
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "START_MS=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())" >> $env:GITHUB_ENV
+          "Image $env:ImageOS $env:ImageVersion"
+          if ("${{ matrix.laufwerk }}" -eq "devdrive") {
+            if (Get-PSDrive R -ErrorAction SilentlyContinue) { throw 'R: belegt' }
+            $vhd = Join-Path $env:RUNNER_TEMP 'gitmaus.vhdx'
+            @"
+          create vdisk file="$vhd" maximum=65536 type=expandable
+          select vdisk file="$vhd"
+          attach vdisk
+          create partition primary
+          assign letter=R
+          "@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\dd.txt"
+            diskpart /s "$env:RUNNER_TEMP\dd.txt" | Out-Host
+            if ($LASTEXITCODE) { throw 'diskpart' }
+            $disk = Get-DiskImage -ImagePath $vhd | Get-Disk
+            if ($null -eq $disk -or (Get-Partition -DriveLetter R).DiskNumber -ne $disk.Number) { throw 'VHD-Zuordnung' }
+            Format-Volume -DriveLetter R -DevDrive -Confirm:$false -Force -ErrorAction Stop | Out-Host
+            fsutil devdrv query R: | Out-Host
+            if ($LASTEXITCODE) { throw 'devdrv' }
+            $ziel = "R:\temp"
+          } else {
+            $ziel = "$env:RUNNER_TEMP\temp"
+          }
+          New-Item -ItemType Directory -Force $ziel | Out-Null
+          $fs = (Get-Volume -DriveLetter ($ziel.Substring(0,1))).FileSystem
+          "Dateisystem $fs"
+          py -3.13 -B -c "import os,sys; print(sys.version); sys.exit(int(os.path.isdevdrive(sys.argv[1]) != (sys.argv[2]=='devdrive')))" $ziel "${{ matrix.laufwerk }}"
+          if ($LASTEXITCODE) { throw 'Dev-Drive-Status falsch oder unbekannt' }
+          if ($fs -ne (@{ntfs='NTFS';devdrive='ReFS'}['${{ matrix.laufwerk }}'])) { throw 'Dateisystem' }
+          "TEMP=$ziel" >> $env:GITHUB_ENV
+          "TMP=$ziel" >> $env:GITHUB_ENV
+          "Ziel: $ziel"
+      - name: Volles Gate (wie im Updater, ohne Teilauftrag)
+        shell: pwsh
+        run: |
+          $start = Get-Date
+          cargo run -q -p depot_kodex -- --voll --basis HEAD^ 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\gate.log"
+          $code = $LASTEXITCODE
+          $dauer = [int]((Get-Date) - $start).TotalSeconds
+          $brutto = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$env:START_MS
+          "MESSUNG inkl_einrichtung_ms=$brutto laufwerk=${{ matrix.laufwerk }} runde=${{ matrix.runde }} exit=$code gesamt_s=$dauer"
+          exit $code
+      - name: Messwerte zusammenfassen
+        if: always()
+        shell: pwsh
+        run: |
+          $log = Get-Content "$env:RUNNER_TEMP\gate.log" -ErrorAction SilentlyContinue
+          $log | Select-String -Pattern 'Dauer:|Vollmessung|Testprogramme,|Gate offen|test result' | ForEach-Object { $_.Line }
+          $prog = $log | Select-String -Pattern 'Testprogramm (.+?) · Exit (\d+) · (\d+) ms' | ForEach-Object { $_.Matches[0] }
+          "Programme: $($prog.Count), nicht Exit 0: $(($prog | Where-Object { $_.Groups[2].Value -ne '0' }).Count)"
+          $prog | Sort-Object { [int]$_.Groups[3].Value } -Descending | Select-Object -First 8 | ForEach-Object { "LANG $($_.Groups[1].Value) $($_.Groups[3].Value) ms" }
+          $faelle = ($log | Select-String -Pattern 'test result: ok\. (\d+) passed' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Sum).Sum
+          "FAELLE bestanden=$faelle"
+          if (!$prog.Count -or !$faelle) { throw 'Unvollständige Messung' }
