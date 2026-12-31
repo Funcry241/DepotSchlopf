@@ -272,6 +272,34 @@ struct Teilkosten {
     spuren: BTreeMap<String, (String, u64, Option<Cent>)>,
 }
 impl Teilkosten {
+    fn provision(
+        &mut self,
+        stand: &crate::Stand,
+        wert: Option<(&str, Cent)>,
+        neu: &mut Vec<String>,
+    ) -> Result<(), JournalFehler> {
+        let Some((id, g)) = wert else { return Ok(()) };
+        if g < Cent::NULL
+            || stand
+                .echt_abgleiche
+                .values()
+                .any(|alt| alt.gebuehr(id).is_some_and(|gebucht| gebucht != g))
+        {
+            return Err(unklar());
+        }
+        if let Some((spur, _, betrag)) = self.spuren.get_mut(id) {
+            match betrag {
+                Some(alt) if *alt != g => return Err(unklar()),
+                None => {
+                    *betrag = Some(g);
+                    neu.push(format!("{spur};{}", g.0));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     fn summen(
         &self,
         stand: &crate::Stand,
@@ -367,7 +395,8 @@ impl Journal {
         broker: u64,
         teil: &[Ausfuehrungsnachweis],
         ende: bool,
-    ) -> Result<(), JournalFehler> {
+        provision: Option<(&str, Cent)>,
+    ) -> Result<bool, JournalFehler> {
         let nr = a.nr();
         let stand = self.stand();
         let soll = &stand.auftrag(nr).ok_or_else(unklar)?.beleg;
@@ -428,6 +457,7 @@ impl Journal {
                 ));
             }
         }
+        kosten.provision(stand, provision, &mut neu)?;
         if ende && kosten.spuren.keys().any(|id| !ids.contains(id.as_str())) {
             return Err(unklar());
         }
@@ -435,14 +465,59 @@ impl Journal {
             return Err(unklar());
         }
         let (menge, summe) = kosten.summen(stand, nr, broker)?;
-        let konflikt = menge > soll.stueck || summe > maximum;
+        let zu_viel = menge > soll.stueck;
         if !neu.is_empty() {
             neu.sort_unstable();
             self.beobachte(tag, &format!("echt-fuellungen-v3;{nr};{}", neu.join("|")))?;
         }
-        if konflikt {
+        // Überschrittene Kosten sperren sofort. Ein widerspruchsfreier
+        // Vollbeleg muss weiterhin die Kostenbuchung unter Halt erreichen.
+        if summe > maximum {
+            let pfad = self.pfad.parent().ok_or_else(unklar)?;
+            if !crate::bereichshalt::ist_bereichshalt(pfad, pfad).map_err(JournalFehler::Halt)? {
+                crate::bereichshalt::setzen(pfad).map_err(JournalFehler::Halt)?;
+            }
+        }
+        if zu_viel {
             return Err(unklar());
         }
-        Ok(())
+        Ok(summe > maximum)
+    }
+}
+
+impl crate::Stand {
+    /// Eine noch nicht gebuchte ID kann bereits im Bestand oder in einer
+    /// Kostenbeobachtung stehen. Widersprechende Quellen sperren vor dem Abruf.
+    pub fn schutzkennung(&self, a: &Versandabsicht) -> Result<Option<u64>, Brokerausfall> {
+        let fehler = Brokerausfall::Unvollstaendig;
+        let nr = a.nr();
+        let mut bekannt = self.echt_broker_id(nr);
+        let bestand = format!("echt-bestand-v1;{};", a.referenz());
+        let spuren = [
+            format!("echt-fuellung-v1;{nr};"),
+            format!("echt-fuellungen-v2;{nr};"),
+            format!("echt-fuellungen-v3;{nr};"),
+        ];
+        for (_, text) in self.beobachtungen() {
+            let treffer = text
+                .strip_prefix(&bestand)
+                .or_else(|| spuren.iter().find_map(|p| text.strip_prefix(p)));
+            if let Some(gruppe) = treffer.filter(|g| !g.is_empty()) {
+                for teil in gruppe.split('|') {
+                    let id = teil
+                        .split_once(';')
+                        .and_then(|(id, _)| id.parse::<u64>().ok())
+                        .filter(|id| *id > 0)
+                        .ok_or(fehler)?;
+                    if *bekannt.get_or_insert(id) != id {
+                        return Err(fehler);
+                    }
+                }
+            }
+        }
+        if bekannt == Some(0) {
+            return Err(fehler);
+        }
+        Ok(bekannt)
     }
 }

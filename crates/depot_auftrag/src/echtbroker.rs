@@ -82,20 +82,25 @@ impl Sitzung<'_> {
         let id = kennung(&blick.echo)?;
         let mut journal = self.schutzjournal(a, auftrag, id)?;
         let grenzen = journal.schutzgrenzen(a, id).map_err(|_| DATEN)?;
-        let beleg = blick.beleg(
-            grenzen,
-            |teil, ende| {
-                journal
-                    .schutzfuellungen(self.bereich.konto(), a, id, teil, ende)
-                    .map_err(|_| DATEN)
-            },
-            passt,
-        )?;
+        let mut kostenhalt = false;
+        let beleg = blick
+            .beleg(
+                grenzen,
+                |teil, ende, provision| {
+                    kostenhalt |= journal
+                        .schutzfuellungen(self.bereich.konto(), a, id, teil, ende, provision)
+                        .map_err(|_| DATEN)?;
+                    Ok(())
+                },
+                passt,
+            )
+            .map_err(|e| if kostenhalt { DATEN } else { e })?;
         drop(journal);
         if beleg.broker_id != id {
             return Err(DATEN);
         }
-        self.gesund()?;
+        self.gesund()
+            .map_err(|e| if kostenhalt { DATEN } else { e })?;
         Ok(beleg)
     }
 

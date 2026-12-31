@@ -340,7 +340,7 @@ pub fn orderstand<'a>(
     if auftrag.isin != isin().map_err(|_| Brokerausfall::Unvollstaendig)? || auftrag.nr != a.nr() {
         return Err(Brokerausfall::Unvollstaendig);
     }
-    let bekannt = stand.echt_broker_id(a.nr());
+    let bekannt = stand.schutzkennung(a)?;
     if bekannt.is_some() && gesendet.is_some() && bekannt != gesendet {
         return Err(Brokerausfall::Unvollstaendig);
     }
@@ -601,6 +601,7 @@ impl Orderblick<'_> {
         mut sichern: impl FnMut(
             &[depot_journal::ibkr_auftrag::Ausfuehrungsnachweis],
             bool,
+            Option<(&str, Cent)>,
         ) -> Result<(), Brokerausfall>,
     ) -> Result<Vec<Fuellung>, Brokerausfall> {
         let client = self.client;
@@ -617,11 +618,18 @@ impl Orderblick<'_> {
             |teil| {
                 let daten =
                     super::fuellstand(konto, teil, versatz, None, false).map_err(|_| KONFLIKT)?;
-                sichern(&self.zuordnen(daten, false)?, false)
+                let provision = match teil.last() {
+                    Some(ibapi::orders::Executions::CommissionReport(g)) => Some((
+                        g.execution_id.as_str(),
+                        crate::ibkr::eurocent(&g.commission.to_string()).ok_or(KONFLIKT)?,
+                    )),
+                    _ => None,
+                };
+                sichern(&self.zuordnen(daten, false)?, false, provision)
             },
         )?;
         let alle = super::fuellstand(konto, &antwort, versatz, None, true).map_err(|_| KONFLIKT)?;
-        sichern(&self.zuordnen(alle, false)?, true)?;
+        sichern(&self.zuordnen(alle, false)?, true, None)?;
         super::fuellstand(konto, &antwort, versatz, None, true).map_err(|_| KONFLIKT)
     }
 
@@ -631,6 +639,7 @@ impl Orderblick<'_> {
         sichern: impl FnMut(
             &[depot_journal::ibkr_auftrag::Ausfuehrungsnachweis],
             bool,
+            Option<(&str, Cent)>,
         ) -> Result<(), Brokerausfall>,
         pruefen: impl Fn(&OrderData) -> Result<(), Brokerausfall>,
     ) -> Result<Brokerorder, Brokerausfall> {

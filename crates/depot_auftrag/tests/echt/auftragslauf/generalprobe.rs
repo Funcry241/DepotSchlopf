@@ -1262,7 +1262,26 @@ fn spur_vor_halt_bei_gebuehrenueberschreitung() -> io::Result<()> {
         order.auszug.offene.clear();
         let pfad = b.daten().join("journal.txt");
         let vorher = fs::read(&pfad)?;
+        {
+            let mut journal = Journal::oeffnen(&pfad).map_err(testfehler)?;
+            let absicht = journal
+                .echtversand_absicht(1)
+                .ok_or_else(|| testfehler("Absicht"))?;
+            for ende in [false, true] {
+                assert!(
+                    journal
+                        .schutzfuellungen(KONTO, &absicht, 4711, &order.ausfuehrungen, ende, None)
+                        .map_err(testfehler)?
+                );
+                assert!(bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
+                assert_eq!(
+                    journal.stand().auftrag(1).map(|lage| lage.gefuellt()),
+                    Some(4)
+                );
+            }
+        }
         assert!(echtversand::wiederanlauf(&b, |_, _| Ok(order.clone())).is_ok());
+        assert!(fs::read_to_string(&pfad)?.contains("echt-kostenhalt-v1;"));
         // Nachgestellter Abbruch nach der Spur, vor dem Halt: Journal bis
         // einschließlich Spur, kein Halt, keine Buchung.
         let ganz = fs::read(&pfad)?;
@@ -1629,11 +1648,11 @@ fn teilausfuehrung_vor_abriss() -> io::Result<()> {
             }
             2 => {
                 fuellung.zeit =
-                    Zeitpunkt::lies("2026-11-02T09:59:59Z").ok_or_else(|| testfehler("Zeit"))?
+                    Zeitpunkt::lies("2026-11-02T09:59:59Z").ok_or_else(|| testfehler("Zeit"))?;
             }
             3 => {
                 fuellung.zeit =
-                    Zeitpunkt::lies("2026-11-03T10:00:00Z").ok_or_else(|| testfehler("Zeit"))?
+                    Zeitpunkt::lies("2026-11-03T10:00:00Z").ok_or_else(|| testfehler("Zeit"))?;
             }
             4 => fuellung.kurs = Cent(9601),
             5 => fuellung.gebuehr = Some(Cent(9999)),
@@ -1647,9 +1666,14 @@ fn teilausfuehrung_vor_abriss() -> io::Result<()> {
         }
         teil.push(fuellung);
         let befund = journal
-            .schutzfuellungen(KONTO, &absicht, 4711, &teil, false)
-            .map_err(|_| Brokerausfall::Unvollstaendig)
-            .and(Err::<(), _>(Brokerausfall::KeineAntwort));
+            .schutzfuellungen(KONTO, &absicht, 4711, &teil, false, None)
+            .map_or(Err::<(), _>(Brokerausfall::Unvollstaendig), |halt| {
+                if halt {
+                    Err(Brokerausfall::Unvollstaendig)
+                } else {
+                    Err(Brokerausfall::KeineAntwort)
+                }
+            });
         assert_eq!(
             befund,
             Err(if fall < 8 {
@@ -1692,5 +1716,56 @@ fn gebuchte_fuellung_ohne_provision_bleibt_gebunden() -> io::Result<()> {
     assert!(passt(&fuellung));
     fuellung.stueck = 3;
     assert!(!passt(&fuellung));
+    Ok(())
+}
+
+#[test]
+fn provision_vor_ausfuehrung_und_abriss() -> io::Result<()> {
+    for gebucht in [false, true] {
+        let daten = Testdaten::neu()?;
+        let bereich = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+        let (_, _, order) = if gebucht {
+            vier_stueck(&bereich)?
+        } else {
+            vor_buchung(&bereich)?
+        };
+        let pfad = bereich.daten().join("journal.txt");
+        let mut journal = Journal::oeffnen(&pfad).map_err(testfehler)?;
+        let absicht = journal
+            .echtversand_absicht(1)
+            .ok_or_else(|| testfehler("Absicht"))?;
+        if !gebucht {
+            journal
+                .schutzfuellungen(KONTO, &absicht, 4711, &order.ausfuehrungen, false, None)
+                .map_err(testfehler)?;
+        }
+        drop(journal);
+        let mut journal = Journal::oeffnen(&pfad).map_err(testfehler)?;
+        assert_eq!(journal.stand().schutzkennung(&absicht), Ok(Some(4711)));
+        for (id, wert, konflikt) in [("ABC", 50, false), ("DEF", 51, false), ("ABC", 51, true)] {
+            let befund =
+                journal.schutzfuellungen(KONTO, &absicht, 4711, &[], false, Some((id, Cent(wert))));
+            assert_eq!(befund.is_err(), konflikt);
+        }
+    }
+    Ok(())
+}
+#[test]
+fn bestand_bindet_broker_vor_erster_buchung() -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let bereich = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    vor_buchung(&bereich)?;
+    let pfad = bereich.daten().join("journal.txt");
+    let mut journal = Journal::oeffnen(&pfad).map_err(testfehler)?;
+    let absicht = journal
+        .echtversand_absicht(1)
+        .ok_or_else(|| testfehler("Absicht"))?;
+    assert_eq!(journal.stand().schutzkennung(&absicht), Ok(None));
+    journal
+        .schutzbestand(&bereich, &absicht, 4711, || Some((0, ())))
+        .map_err(testfehler)?;
+    drop(journal);
+    let journal = Journal::oeffnen(&pfad).map_err(testfehler)?;
+    assert_eq!(journal.stand().schutzkennung(&absicht), Ok(Some(4711)));
     Ok(())
 }
