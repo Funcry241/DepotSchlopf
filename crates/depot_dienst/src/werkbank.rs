@@ -591,6 +591,31 @@ impl Zustand {
         self.laufend.iter().chain(self.gemini_laufend.iter())
     }
 
+    fn tray_ruhe(&self) -> Result<(), String> {
+        if self.neustart {
+            return Err("Ein Neustart steht an.".into());
+        }
+        if self.programmstand_wird_gesichert {
+            return Err("Die Sicherung des Programmstands läuft.".into());
+        }
+        if self.neuro_abschnitt.is_some() {
+            return Err("Ein Neuro-Arbeitsschritt läuft.".into());
+        }
+        if let Some(a) = self.aktive_auftraege().next() {
+            return Err(format!("Auftrag Nr. {} läuft · {}.", a.nr, a.art.name()));
+        }
+        if let Some(a) = self.warteschlange.front() {
+            return Err(format!(
+                "In der Warteschlange der Werkbank steht „{}“.",
+                a.art.name()
+            ));
+        }
+        if !self.berater_warten.is_empty() {
+            return Err("Die Warteschlange der Berater ist noch nicht leer.".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn update_wartet_auf_ruhe(&self) -> bool {
         self.neuro_abschnitt.is_some()
             || self.aktive_auftraege().next().is_some()
@@ -2896,6 +2921,11 @@ impl Dienst {
     /// schützt parallel den HTTP-Zugang und die Startvorbereitung. Die Funktion
     /// `beenden` darf selbst keine Dienstsperren anfordern.
     pub fn bei_tray_leerlauf<R>(&self, beenden: impl FnOnce() -> R) -> Option<R> {
+        self.tray_pruefung(beenden).ok()
+    }
+
+    /// Meldet den ersten Hinderungsgrund unter denselben Sperren wie beim Beenden.
+    pub fn tray_pruefung<R>(&self, beenden: impl FnOnce() -> R) -> Result<R, String> {
         self.bei_leerlauf(false, beenden)
     }
 
@@ -2905,57 +2935,102 @@ impl Dienst {
         if self.zustand.try_lock().ok()?.update_beobachtung != UpdateBeobachtung::Wechsel {
             return None;
         }
-        self.bei_leerlauf(true, beenden)
+        self.bei_leerlauf(true, beenden).ok()
     }
 
-    fn bei_leerlauf<R>(&self, wechsel: bool, beenden: impl FnOnce() -> R) -> Option<R> {
+    fn bei_leerlauf<R>(&self, wechsel: bool, beenden: impl FnOnce() -> R) -> Result<R, String> {
         // Hintergrundarbeiten nehmen einzelne Sperren in anderer Reihenfolge.
         // Bei belegter oder vergifteter Sperre sofort ablehnen.
-        let z = self.zustand.try_lock().ok()?;
-        if z.neustart
-            || z.programmstand_wird_gesichert
-            || z.update_wartet_auf_ruhe()
-            || !z.berater_warten.is_empty()
-        {
-            return None;
+        let z = self
+            .zustand
+            .try_lock()
+            .map_err(|_| "Die Werkbank ist gesperrt oder nicht prüfbar.")?;
+        z.tray_ruhe()?;
+        let _planung = self
+            .neuro_planung
+            .try_lock()
+            .map_err(|_| "Sperre für Neuro-Planung nicht verfügbar.")?;
+        let _vergleich = self
+            .neuro_lauf
+            .try_lock()
+            .map_err(|_| "Sperre für Neuro-Vergleich nicht verfügbar.")?;
+        let neuro = self
+            .neuro
+            .try_lock()
+            .map_err(|_| "Sperre für Neuro-Zustand nicht verfügbar.")?;
+        let lokal = self
+            .lokale_ki
+            .try_lock()
+            .map_err(|_| "Sperre für lokale KI nicht verfügbar.")?;
+        if neuro.aktiv() {
+            return Err("Eine Neuro-Analyse läuft.".into());
         }
-        let _planung = self.neuro_planung.try_lock().ok()?;
-        let _vergleich = self.neuro_lauf.try_lock().ok()?;
-        let neuro = self.neuro.try_lock().ok()?;
-        let lokal = self.lokale_ki.try_lock().ok()?;
-        if neuro.aktiv() || lokal.aktiv() {
-            return None;
+        if lokal.aktiv() {
+            return Err("Eine lokale KI-Analyse läuft.".into());
         }
-        let _desktop = crate::desktopdialog::leerlauf(self)?;
-        let _papier = self.papierdialog.try_lock().ok()?;
-        let _hello = self.hello_probe.try_lock().ok()?;
-        let _fido = self.fido2_probe.try_lock().ok()?;
-        let _budget = self.hello_budget.try_lock().ok()?;
-        let mut dialog = self.update_dialog.try_lock().ok()?;
+        let _desktop = crate::desktopdialog::leerlauf(self)
+            .ok_or("Bitte den Desktopdialog prüfen. Er ist offen oder gesperrt.")?;
+        let _papier = self
+            .papierdialog
+            .try_lock()
+            .map_err(|_| "Sperre für Papierdialog nicht verfügbar.")?;
+        let _hello = self
+            .hello_probe
+            .try_lock()
+            .map_err(|_| "Sperre für Windows-Hello-Prüfung nicht verfügbar.")?;
+        let _fido = self
+            .fido2_probe
+            .try_lock()
+            .map_err(|_| "Sperre für FIDO2-Prüfung nicht verfügbar.")?;
+        let _budget = self
+            .hello_budget
+            .try_lock()
+            .map_err(|_| "Sperre für Windows-Hello-Budget nicht verfügbar.")?;
+        let mut dialog = self
+            .update_dialog
+            .try_lock()
+            .map_err(|_| "Sperre für Update-Dialog nicht verfügbar.")?;
         if let Some((_, kind)) = dialog.as_mut() {
-            kind.try_wait().ok()??;
+            kind.try_wait()
+                .map_err(|_| "Der Update-Dialog ist nicht prüfbar.")?
+                .ok_or("Der Update-Dialog ist offen. Bitte dort antworten.")?;
         }
         // Dieselbe Reihenfolge wie beim Einspielen über die Kommandozeile.
         // Die offene Probe erst unter der Update-Sperre ausschließen.
         let daten = self.wurzel.join("daten");
-        if !fs::symlink_metadata(&daten).ok()?.is_dir() {
-            return None;
+        if !fs::symlink_metadata(&daten)
+            .map_err(|_| "Der Datenordner ist nicht zugänglich.")?
+            .is_dir()
+        {
+            return Err("Der Datenordner ist kein regulärer Ordner.".into());
         }
-        let _update = tray_dateisperre(&daten.join("update.lock"))?;
-        let _sicherung = tray_dateisperre(&daten.join("sicherung.lock"))?;
+        let _update = tray_dateisperre(&daten.join("update.lock"))
+            .ok_or("Dateisperre update.lock nicht verfügbar. Bitte die Datei bestehen lassen.")?;
+        let _sicherung = tray_dateisperre(&daten.join("sicherung.lock")).ok_or(
+            "Dateisperre sicherung.lock nicht verfügbar. Bitte die Datei bestehen lassen.",
+        )?;
         if wechsel {
             // Der Vermerk liegt bereits vor dem Fast-forward. Erst nach Freigabe
             // beider Sperren und auf dem richtigen Ziel an den Wächter übergeben.
-            let offen = crate::rueckfall::offen(&self.wurzel).ok()??;
+            let offen = crate::rueckfall::offen(&self.wurzel)
+                .ok()
+                .flatten()
+                .ok_or("Update-Beleg fehlt.")?;
             if self.version.as_ref().is_some_and(|v| v != &offen.vorher)
-                || crate::rueckfall::kopf(&self.wurzel).ok()? != offen.neu
+                || crate::rueckfall::kopf(&self.wurzel).map_err(|_| "Git-Stand fehlt.")?
+                    != offen.neu
             {
-                return None;
+                return Err("Update-Ziel stimmt nicht überein.".into());
             }
         } else if self.update_offen() {
-            return None;
+            return Err(
+                "Die Update-Probe ist offen oder nicht prüfbar. Bitte den Update-Stand prüfen."
+                    .into(),
+            );
         }
-        self.tentakel.bei_leerlauf(beenden)
+        self.tentakel
+            .bei_leerlauf(beenden)
+            .ok_or_else(|| "Die GPU-Anbindung arbeitet noch oder ist gesperrt.".into())
     }
 
     fn protokolliere(&self, nr: u64, zeile: &str, zeit: Option<Zeitpunkt>) {
@@ -3516,6 +3591,7 @@ mod tray_tests {
             let pfad = d.wurzel.join("daten").join(datei);
             let sperre = tray_dateisperre(&pfad).ok_or("Dateisperre fehlt")?;
             belegt(&d);
+            assert!(d.tray_pruefung(|| ()).is_err_and(|e| e.contains(datei)));
             drop(sperre);
             assert_eq!(
                 d.bei_tray_leerlauf(|| tray_dateisperre(&pfad).is_none()),
@@ -3533,8 +3609,16 @@ mod tray_tests {
         for art in [Art::Sicherung, Art::Gemini, Art::UpdatePruefen] {
             d.einreihen(art, Anlass::Hand)?;
             belegt(&d);
+            assert!(
+                d.tray_pruefung(|| ())
+                    .is_err_and(|e| e.contains("Warteschlange") && e.contains(art.name()))
+            );
             let (nr, kind) = d.schritt(t).ok_or("Auftrag nicht gestartet")?;
             belegt(&d);
+            assert!(
+                d.tray_pruefung(|| ())
+                    .is_err_and(|e| e.contains(&format!("Nr. {nr} ")) && e.contains(art.name()))
+            );
             d.verfolge(nr, kind, uhr);
         }
         for abschnitt in [NeuroAbschnitt::Journal, NeuroAbschnitt::Extern] {

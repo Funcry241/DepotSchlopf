@@ -365,15 +365,15 @@ fn startargumente(mut args: impl Iterator<Item = String>) -> Option<(bool, Herku
 fn tray_ende(
     zugriffe: &RwLock<()>,
     vorbereitung: Option<&thread::JoinHandle<()>>,
-    pruefen: impl FnOnce() -> Option<&'static str>,
-) -> &'static str {
+    pruefen: impl FnOnce() -> Result<String, String>,
+) -> String {
     if !neustart_moeglich(true, vorbereitung) {
-        return "START";
+        return "Der Programmstand wird noch vorbereitet.".into();
     }
     let Ok(_stillstand) = zugriffe.try_write() else {
-        return "BELEGT";
+        return "Der Schreibzugang ist gesperrt. Bitte laufende Eingaben abschließen.".into();
     };
-    pruefen().unwrap_or("BELEGT")
+    pruefen().unwrap_or_else(std::convert::identity)
 }
 
 #[cfg(windows)]
@@ -396,7 +396,7 @@ fn symbol(
     let dienst = Arc::clone(d);
     depot_dienst::hinweis::tray::starten(wurzel, move || {
         tray_ende(&zugriffe, vorbereitung.as_deref(), || {
-            dienst.bei_tray_leerlauf(|| {
+            dienst.tray_pruefung(|| {
                 melde(
                     &dienst.wurzel,
                     "Kontrolliert über das Windows-Symbol beendet.",
@@ -645,13 +645,13 @@ fn neustart_wartet_auch_auf_das_aufraeumen() -> std::io::Result<()> {
 fn tray_beenden_und_schreiben_sind_gegenseitig_gesperrt() -> Result<(), &'static str> {
     let tor = RwLock::new(());
     let aktiv = tor.read().map_err(|_| "Lesesperre")?;
-    assert_eq!(tray_ende(&tor, None, || Some("ENDE")), "BELEGT");
+    assert!(tray_ende(&tor, None, || Ok("ENDE".into())).contains("Schreibzugang"));
     drop(aktiv);
-    assert_eq!(tray_ende(&tor, None, || None), "BELEGT");
+    assert_eq!(tray_ende(&tor, None, || Err("Dialog".into())), "Dialog");
     assert_eq!(
         tray_ende(&tor, None, || {
             assert!(tor.try_read().is_err());
-            Some("ENDE")
+            Ok("ENDE".into())
         }),
         "ENDE"
     );
@@ -659,7 +659,10 @@ fn tray_beenden_und_schreiben_sind_gegenseitig_gesperrt() -> Result<(), &'static
     let bau = thread::spawn(move || {
         let _ = warte.recv();
     });
-    assert_eq!(tray_ende(&tor, Some(&bau), || Some("ENDE")), "START");
+    assert_eq!(
+        tray_ende(&tor, Some(&bau), || Ok("ENDE".into())),
+        "Der Programmstand wird noch vorbereitet."
+    );
     los.send(()).map_err(|_| "Vorbereitung")?;
     bau.join().map_err(|_| "Baufaden")
 }
