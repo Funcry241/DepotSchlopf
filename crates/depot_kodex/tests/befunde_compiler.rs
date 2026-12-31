@@ -251,7 +251,14 @@ fn gegenprobe_g01_b(x: u8) -> u8 {
 #[test]
 fn befund_1_g01_compiler_lehnt_ausnahme_in_jedem_target_ab() -> Result<(), String> {
     let baum = Baum::neu()?;
-    let ziel = workspace().join("target/kodex-sonde");
+    // Beim Update wird die Prüfkopie jedes Mal neu angelegt. Den eigenen
+    // Bauordner der Sonde neben den anderen Cargo-Profilen erhalten.
+    // Relative Pfade wären im temporären Test-Repository mehrdeutig.
+    let ziel = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|pfad| pfad.is_absolute())
+        .unwrap_or_else(|| workspace().join("target"))
+        .join("kodex-sonde");
     let targets = produktiv_targets(&baum.pfad)?;
     // Der Kodex muss genau dieselben Wurzeln kennen wie Cargo, sonst prueft er etwas anderes,
     // als gebaut wird.
