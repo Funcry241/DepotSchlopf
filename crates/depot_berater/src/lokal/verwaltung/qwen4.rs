@@ -44,7 +44,7 @@ pub(in crate::lokal) fn lauf(daten: &Path, args: &[String]) -> ExitCode {
     println!("{}", speicher(&prozess::gpu()));
     println!("Offen bleiben Speicherbedarf und Laufzeit unter GPUSchlopf.");
     if online {
-        match abrufen() {
+        match abrufen(false) {
             Ok((digest, bytes)) => {
                 println!("Manifest-SHA-256  {digest}");
                 println!("Summe der Paketbestandteile  {bytes} Byte");
@@ -80,7 +80,7 @@ fn speicher(messung: &str) -> String {
     format!("{name} · {mib} MiB frei · Paketgröße ist kein gemessener VRAM-Bedarf")
 }
 
-fn abrufen() -> Result<(String, u64), &'static str> {
+pub(in crate::lokal) fn abrufen(kopf_pflicht: bool) -> Result<(String, u64), &'static str> {
     let url = format!("https://registry.ollama.ai/v2/library/qwen4/manifests/{TAG}");
     let antwort = agent(Duration::from_secs(12))
         .get(url)
@@ -90,6 +90,16 @@ fn abrufen() -> Result<(String, u64), &'static str> {
         )
         .call()
         .map_err(|_| "Ollama-Registry nicht erreichbar")?;
+    pruefen(antwort, kopf_pflicht)
+}
+
+fn pruefen(
+    antwort: ureq::http::Response<ureq::Body>,
+    kopf_pflicht: bool,
+) -> Result<(String, u64), &'static str> {
+    if kopf_pflicht && !antwort.headers().contains_key("Docker-Content-Digest") {
+        return Err("Docker-Content-Digest fehlt");
+    }
     auswerten(antwort)
 }
 
@@ -152,6 +162,23 @@ mod tests {
         format!(
             r#"{{"schemaVersion":2,"config":{{"digest":"sha256:{hash}","size":20}},"layers":[{{"mediaType":"application/vnd.ollama.image.model","digest":"sha256:{hash}","size":37000000000}}]}}"#
         )
+    }
+
+    #[test]
+    fn download_erfordert_genau_einen_abdruck() -> Result<(), ureq::http::Error> {
+        let text = muster();
+        let kopf = format!("sha256:{}", sha256_hex(text.as_bytes()));
+        assert!(pruefen(Response::new(Body::builder().data(text.clone())), true).is_err());
+        let doppelt = Response::builder()
+            .header("Docker-Content-Digest", &kopf)
+            .header("Docker-Content-Digest", &kopf)
+            .body(Body::builder().data(text.clone()))?;
+        assert!(pruefen(doppelt, true).is_err());
+        let korrekt = Response::builder()
+            .header("Docker-Content-Digest", &kopf)
+            .body(Body::builder().data(text))?;
+        assert!(pruefen(korrekt, true).is_ok());
+        Ok(())
     }
 
     #[test]

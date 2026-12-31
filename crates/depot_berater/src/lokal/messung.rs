@@ -9,6 +9,7 @@ use std::{
     process::ExitCode,
     time::{Duration, Instant, SystemTime},
 };
+pub(super) mod download;
 mod probe;
 mod schutz;
 type Ergebnis<T> = Result<T, &'static str>;

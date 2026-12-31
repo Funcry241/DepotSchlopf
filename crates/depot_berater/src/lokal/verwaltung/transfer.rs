@@ -35,7 +35,7 @@ impl Stand {
 
 // Ollama meldet pro Schicht einen eigenen Gesamtumfang. Nur ein abschließendes
 // success zählt. Der Aufrufer prüft anschließend nochmals den Modell-Digest.
-pub(super) fn modell(quelle: impl Read) -> Result<(), &'static str> {
+pub(in crate::lokal) fn modell(quelle: impl Read) -> Result<(), &'static str> {
     let mut r = BufReader::new(quelle);
     let mut zeile = String::new();
     let mut stand = Stand::default();

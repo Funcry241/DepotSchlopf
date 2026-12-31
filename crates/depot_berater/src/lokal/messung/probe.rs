@@ -20,7 +20,7 @@ fn liste(j: &Json) -> Ergebnis<&[Json]> {
         .filter(|_| !j.doppelte_felder())
         .ok_or("Modellliste")
 }
-fn bestaetigt(j: &Json, (name, sha): (&str, &str)) -> Ergebnis<()> {
+pub(super) fn bestaetigt(j: &Json, (name, sha): (&str, &str)) -> Ergebnis<()> {
     let mut treffer = liste(j)?
         .iter()
         .filter(|m| m.feld("name").and_then(Json::text) == Some(name));
