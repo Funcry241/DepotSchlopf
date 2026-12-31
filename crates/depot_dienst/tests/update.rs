@@ -1434,6 +1434,64 @@ fn zwei_staende() -> Result<(PathBuf, String, String), String> {
 }
 
 #[test]
+fn manuelles_update_uebergibt_nur_den_fertigen_wechsel_an_den_waechter() -> Result<(), String> {
+    let (w, alt, neu) = zwei_staende()?;
+    // Wie beim manuellen Update mit einer unversionierten Diagnosedatei
+    // ist der Commit des alten Dienstes unbekannt.
+    let d = dienst(w.clone());
+    assert!(d.startprobe()?.is_none());
+    let t = mittag()?;
+    let wechsel = || d.bei_updatewechsel(|| rueckfall::NEUSTART);
+    assert_eq!(wechsel(), None);
+    fs::write(rueckfall::offen_pfad(&w), "kaputt").map_err(|e| e.to_string())?;
+    assert!(d.schritt(t).is_none());
+    assert_eq!(wechsel(), None);
+    offen_schreiben(&w, &neu, &alt)?;
+    assert_eq!(wechsel(), None, "HEAD ist nicht das Ziel");
+    offen_schreiben(&w, &alt, &neu)?;
+    assert!(d.einreihen(Art::Kurse, Anlass::Hand).is_err());
+    for name in ["update.lock", "sicherung.lock"] {
+        let datei = fs::File::create(w.join("daten").join(name)).map_err(|e| e.to_string())?;
+        datei.try_lock().map_err(|e| e.to_string())?;
+        assert_eq!(wechsel(), None, "{name}");
+    }
+    assert!(d.bei_tray_leerlauf(|| ()).is_none());
+    assert_eq!(wechsel(), Some(3));
+    let probe = dienst(w.clone());
+    assert!(probe.startprobe()?.is_some());
+    assert!(probe.schritt(t).is_none());
+    assert!(probe.bei_updatewechsel(|| ()).is_none());
+    assert_eq!(rueckfall::bestaetige(&w)?.ok_or("Vermerk fehlt")?.neu, neu);
+    assert!(!rueckfall::offen_pfad(&w).exists());
+    Ok(())
+}
+
+#[test]
+fn warteschlange_und_wechsel_schliessen_einander_aus() -> Result<(), String> {
+    let w = ordner()?;
+    let d = dienst(w.clone());
+    assert!(d.startprobe()?.is_none());
+    let pfad = w.join("daten/warteschlange.lock");
+    let datei = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(pfad)
+        .map_err(|e| e.to_string())?;
+    datei.try_lock().map_err(|e| e.to_string())?;
+    assert!(d.einreihen(Art::Termine, Anlass::Hand).is_err());
+    datei.unlock().map_err(|e| e.to_string())?;
+    d.einreihen(Art::Termine, Anlass::Hand)?;
+    d.einreihen(Art::Kurse, Anlass::Hand)?;
+    assert!(datei.try_lock().is_err());
+    assert_eq!(lauf_ab(&d, mittag()?)?, Art::Termine);
+    assert!(datei.try_lock().is_err());
+    assert_eq!(lauf_ab(&d, mittag()?)?, Art::Kurse);
+    datei.try_lock().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[test]
 fn rueckfall_setzt_auf_den_alten_stand_zurueck_und_lehnt_den_neuen_ab() -> Result<(), String> {
     let (w, vorher, neu) = zwei_staende()?;
     // Eine lokale, nicht verfolgte Datei bleibt.

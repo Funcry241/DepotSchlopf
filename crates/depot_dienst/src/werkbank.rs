@@ -375,6 +375,7 @@ pub const LAGE_SEKUNDEN: i64 = 5;
 /// Ein Auftrag in der Warteschlange. Ein Update trägt den bereits bestätigten Commit.
 #[derive(Debug)]
 pub struct WartenderAuftrag {
+    _schutz: Option<fs::File>,
     pub art: Art,
     pub anlass: Anlass,
     zusatzargumente: Option<Vec<String>>,
@@ -386,6 +387,26 @@ pub struct WartenderAuftrag {
 enum NeuroAbschnitt {
     Journal,
     Extern,
+}
+
+// Ein schon beim Start vorhandener Vermerk gehört zur eigenen Probezeit.
+// Erst nach einem freien Takt kann ein Vermerk einen neuen Wechsel anzeigen.
+#[derive(Debug, PartialEq, Eq)]
+enum UpdateBeobachtung {
+    Probe,
+    Frei,
+    Wechsel,
+}
+
+impl UpdateBeobachtung {
+    fn frei(&mut self, offen: bool) -> bool {
+        if !offen {
+            *self = Self::Frei;
+        } else if *self == Self::Frei {
+            *self = Self::Wechsel;
+        }
+        !offen
+    }
 }
 
 /// Der veraenderliche Zustand.
@@ -421,6 +442,8 @@ pub struct Zustand {
     pub(crate) letztes_ki_budget: BTreeMap<BeraterId, (Datum, BudgetStatus)>,
     /// Ein Update ist eingespielt: Der Dienst endet, sobald nichts mehr laeuft oder wartet.
     pub neustart: bool,
+    daten: PathBuf,
+    update_beobachtung: UpdateBeobachtung,
     /// Stand des letzten Updates fuer die Seite; `true` heisst Fehler.
     pub update_meldung: Option<(bool, String)>,
     pub update_ergebnisse: Vec<crate::aktualisierung::Ergebnis>,
@@ -1099,6 +1122,13 @@ fn lade_protokoll(wurzel: &Path, a: &mut Auftrag, schutz: &crate::protokoll::Sch
     }
 }
 
+fn letzte_updatesuche(verlauf: &VecDeque<Auftrag>) -> Option<Zeitpunkt> {
+    verlauf
+        .iter()
+        .find(|a| a.art == Art::UpdatePruefen)
+        .map(|a| a.start)
+}
+
 fn lade_verlauf(
     wurzel: &Path,
     protokoll_schutz: &crate::protokoll::Schutz,
@@ -1191,10 +1221,8 @@ impl Dienst {
             update_meldung = Some((true, "Für das letzte Update liegt keine bestätigte Aktivierung vor. Details stehen im Update-Verlauf der Einrichtung.".into()));
         }
         let update_angebot = crate::update_angebot::Angebot::laden(&wurzel);
-        let letzte_updatesuche = verlauf
-            .iter()
-            .find(|a| a.art == Art::UpdatePruefen)
-            .map(|a| a.start);
+        let letzte_updatesuche = letzte_updatesuche(&verlauf);
+        let daten = wurzel.join("daten");
         Dienst {
             tentakel: crate::lokale_ki::tentakel::Steuerung::laden(&wurzel),
             hinweise: Hinweise::laden(&wurzel),
@@ -1229,6 +1257,8 @@ impl Dienst {
                 depotquelle: None,
                 letztes_ki_budget: BTreeMap::new(),
                 neustart: false,
+                daten,
+                update_beobachtung: UpdateBeobachtung::Probe,
                 update_meldung,
                 update_ergebnisse,
                 update_angebot,
@@ -1313,6 +1343,16 @@ impl Dienst {
 
     pub fn sperre(&self) -> MutexGuard<'_, Zustand> {
         self.zustand.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Die erste Prüfung gehört zum Start. Eine spätere Markierung darf
+    /// der laufende Dienst keinesfalls selbst bestätigen.
+    pub fn startprobe(&self) -> Result<Option<crate::rueckfall::Offen>, String> {
+        let offen = crate::rueckfall::offen(&self.wurzel)?;
+        if offen.is_none() {
+            self.sperre().update_beobachtung = UpdateBeobachtung::Frei;
+        }
+        Ok(offen)
     }
 
     pub(crate) fn update_offen(&self) -> bool {
@@ -1931,7 +1971,9 @@ impl Dienst {
         vorbereitet: bool,
     ) -> Option<(u64, Laufprozess)> {
         let mut z = self.sperre();
-        (!self.update_offen()).then_some(())?;
+        z.update_beobachtung
+            .frei(self.update_offen())
+            .then_some(())?;
         self.vermerke_ausgelassen(&mut z, jetzt);
         let schutz = self.zeitplaene_pruefen(&mut z, jetzt, vorbereitet);
         if z.neuro_abschnitt == Some(NeuroAbschnitt::Journal) {
@@ -1943,6 +1985,7 @@ impl Dienst {
             }
             self.update_start_vermerken(&mut z, &wartend, jetzt)?;
             let WartenderAuftrag {
+                _schutz,
                 art,
                 anlass,
                 zusatzargumente,
@@ -2447,6 +2490,7 @@ impl Dienst {
             // bei vier Wartenden bleibt die ganze Schlange unverändert.
             // start_erlaubt prüft die aktuelle Berechtigung vor dem Start.
             return Some(WartenderAuftrag {
+                _schutz: None,
                 update_nr: None,
                 art,
                 anlass: Anlass::Zeitplan,
@@ -2852,6 +2896,19 @@ impl Dienst {
     /// schützt parallel den HTTP-Zugang und die Startvorbereitung. Die Funktion
     /// `beenden` darf selbst keine Dienstsperren anfordern.
     pub fn bei_tray_leerlauf<R>(&self, beenden: impl FnOnce() -> R) -> Option<R> {
+        self.bei_leerlauf(false, beenden)
+    }
+
+    /// Die Kommandozeile hat keinen Werkbank-Auftrag, der den Neustart meldet.
+    /// Der Aufrufer hält wie beim Tray die Schreibzugriffe bis zum Ende an.
+    pub fn bei_updatewechsel<R>(&self, beenden: impl FnOnce() -> R) -> Option<R> {
+        if self.zustand.try_lock().ok()?.update_beobachtung != UpdateBeobachtung::Wechsel {
+            return None;
+        }
+        self.bei_leerlauf(true, beenden)
+    }
+
+    fn bei_leerlauf<R>(&self, wechsel: bool, beenden: impl FnOnce() -> R) -> Option<R> {
         // Hintergrundarbeiten nehmen einzelne Sperren in anderer Reihenfolge.
         // Bei belegter oder vergifteter Sperre sofort ablehnen.
         let z = self.zustand.try_lock().ok()?;
@@ -2886,7 +2943,16 @@ impl Dienst {
         }
         let _update = tray_dateisperre(&daten.join("update.lock"))?;
         let _sicherung = tray_dateisperre(&daten.join("sicherung.lock"))?;
-        if self.update_offen() {
+        if wechsel {
+            // Der Vermerk liegt bereits vor dem Fast-forward. Erst nach Freigabe
+            // beider Sperren und auf dem richtigen Ziel an den Wächter übergeben.
+            let offen = crate::rueckfall::offen(&self.wurzel).ok()??;
+            if self.version.as_ref().is_some_and(|v| v != &offen.vorher)
+                || crate::rueckfall::kopf(&self.wurzel).ok()? != offen.neu
+            {
+                return None;
+            }
+        } else if self.update_offen() {
             return None;
         }
         self.tentakel.bei_leerlauf(beenden)
@@ -3006,10 +3072,26 @@ fn einreihen(
     if z.warteschlange.len() >= WARTEN_MAX {
         return Err("zu viele wartende Aufträge");
     }
+    // Unter der gemeinsamen Sperre erneut prüfen: Der externe Updater nimmt
+    // sie exklusiv, bevor er den Vermerk schreibt. Die Entnahme gibt sie frei.
+    let schutz =
+        sperrdatei(&z.daten.join("warteschlange.lock")).ok_or("Warteschlange nicht absicherbar")?;
+    schutz
+        .try_lock_shared()
+        .map_err(|_| "Versionswechsel läuft")?;
+    if z.update_beobachtung != UpdateBeobachtung::Probe
+        && z.daten
+            .join("update_offen.txt")
+            .try_exists()
+            .unwrap_or(true)
+    {
+        return Err("Update wartet auf Bestätigung");
+    }
     // Nur das Update bekommt seine Nummer schon bei Annahme. Der Browser
     // verfolgt damit denselben Auftrag über Warteschlange und Neustart hinweg.
     let update_nr = (art == Art::Update).then(|| z.vergib_nr());
     z.warteschlange.push_back(WartenderAuftrag {
+        _schutz: Some(schutz),
         update_nr,
         art,
         anlass,
@@ -3288,20 +3370,24 @@ fn zeitplan_auftrag_erlaubt(wurzel: &Path, z: &Zustand, art: Art, jetzt: Zeitpun
 /// Auch vor dem ersten externen Lauf die Sperrdatei reservieren. Eine
 /// vorhandene Datei allein ist kein Zeichen für einen laufenden Auftrag.
 fn tray_dateisperre(pfad: &Path) -> Option<fs::File> {
+    let datei = sperrdatei(pfad)?;
+    datei.try_lock().ok()?;
+    Some(datei)
+}
+
+fn sperrdatei(pfad: &Path) -> Option<fs::File> {
     match fs::symlink_metadata(pfad) {
         Ok(m) if m.is_file() => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         _ => return None,
     }
-    let datei = OpenOptions::new()
+    OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(pfad)
-        .ok()?;
-    datei.try_lock().ok()?;
-    Some(datei)
+        .ok()
 }
 
 #[cfg(test)]

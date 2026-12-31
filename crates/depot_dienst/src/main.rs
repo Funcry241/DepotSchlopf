@@ -84,9 +84,13 @@ fn bediene(
     let _ = strom.flush();
 }
 
-fn starte_arbeiter(dienst: &Arc<Dienst>, vorbereitung: Option<Arc<thread::JoinHandle<()>>>) {
+fn starte_arbeiter(
+    dienst: &Arc<Dienst>,
+    zugriffe: Arc<RwLock<()>>,
+    vorbereitung: Option<Arc<thread::JoinHandle<()>>>,
+) {
     let d = Arc::clone(dienst);
-    thread::spawn(move || arbeiter(&d, vorbereitung.as_deref()));
+    thread::spawn(move || arbeiter(&d, &zugriffe, vorbereitung.as_deref()));
     let d = Arc::clone(dienst);
     thread::spawn(move || depot_dienst::starte_neuroschlopf(&d));
 }
@@ -100,7 +104,7 @@ fn neustart_moeglich(bereit: bool, vorbereitung: Option<&thread::JoinHandle<()>>
 /// Der Arbeiter: jede Sekunde ein Schritt; ein gestarteter Auftrag wird in eigenem Faden verfolgt.
 /// Nach einem eingespielten Update endet der Dienst, sobald nichts mehr laeuft oder wartet, mit
 /// `NEUSTART`; der Waechter startet dann den neuen Stand.
-fn arbeiter(d: &Arc<Dienst>, vorbereitung: Option<&thread::JoinHandle<()>>) {
+fn arbeiter(d: &Arc<Dienst>, zugriffe: &RwLock<()>, vorbereitung: Option<&thread::JoinHandle<()>>) {
     let mut gemeldet = false;
     loop {
         if let Some(t) = jetzt()
@@ -119,6 +123,18 @@ fn arbeiter(d: &Arc<Dienst>, vorbereitung: Option<&thread::JoinHandle<()>>) {
             thread::sleep(Duration::from_secs(3));
             std::process::exit(i32::from(NEUSTART));
         }
+        if !bereit
+            && neustart_moeglich(true, vorbereitung)
+            && let Ok(_stillstand) = zugriffe.try_write()
+        {
+            d.bei_updatewechsel(|| {
+                melde(
+                    &d.wurzel,
+                    "Manuelles Update eingespielt. Übergabe an den Wächter.",
+                );
+                std::process::exit(i32::from(NEUSTART));
+            });
+        }
         if bereit && !gemeldet {
             melde(
                 &d.wurzel,
@@ -132,7 +148,7 @@ fn arbeiter(d: &Arc<Dienst>, vorbereitung: Option<&thread::JoinHandle<()>>) {
 
 /// Ein offenes Update gilt als bestaetigt, wenn dieser Dienst eine Weile laeuft.
 fn bestaetigen(d: &Arc<Dienst>) -> Option<thread::JoinHandle<()>> {
-    match rueckfall::offen(&d.wurzel) {
+    match d.startprobe() {
         Ok(None) => {}
         Ok(Some(o)) => {
             if let Ok(e) = depot_dienst::aktualisierung::vermerke(
@@ -487,7 +503,7 @@ fn dienst_starten() -> ExitCode {
     if std::env::var_os("DEPOTSCHLOPF_TRAY").as_deref() == Some(std::ffi::OsStr::new("1")) {
         symbol(&dienst, vorbereitung.clone(), Arc::clone(&zugriffe));
     }
-    starte_arbeiter(&dienst, vorbereitung);
+    starte_arbeiter(&dienst, Arc::clone(&zugriffe), vorbereitung);
     println!("[Dienst] Bereit. Schaltwarte auf http://127.0.0.1:47410/");
     if !ohne_browser {
         oeffne_browser();

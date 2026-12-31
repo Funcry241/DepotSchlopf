@@ -722,6 +722,24 @@ fn einspielen(
                 .into(),
         );
     }
+    // Sobald der Vermerk liegt, darf der alte Dienst keine wartenden Aufträge
+    // mehr starten. Die Schlange muss bis zum Ende des Git-Wechsels leer bleiben.
+    let pfad = wurzel.join("daten/warteschlange.lock");
+    if fs::symlink_metadata(&pfad).is_ok_and(|m| !m.is_file()) {
+        return Err("Warteschlangensperre ist keine reguläre Datei."
+            .to_owned()
+            .into());
+    }
+    let schlange = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(pfad)
+        .map_err(|e| format!("Warteschlangensperre: {e}"))?;
+    schlange.try_lock().map_err(|e| {
+        format!("Warteschlange belegt oder nicht prüfbar. Bitte später erneut versuchen: {e}")
+    })?;
     // Letzter sicherer Abbruchpunkt. Danach muss der Wächter den Wechsel
     // bestätigen oder zurücksetzen können, auch wenn die Frist verstreicht.
     frist()?;
@@ -1408,6 +1426,23 @@ mod tests {
         let a = aufbau()?;
         vorbedingungen(&a.projekt)?;
         assert!(hole(&a.projekt)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn wartende_auftraege_verhindern_das_vorruecken() -> Result<(), String> {
+        let a = aufbau()?;
+        neuer_stand(&a, "zwei\n")?;
+        let k = hole(&a.projekt)?.ok_or("Update erwartet")?;
+        let sperre =
+            File::create(a.projekt.join("daten/warteschlange.lock")).map_err(|e| e.to_string())?;
+        sperre.try_lock_shared().map_err(|e| e.to_string())?;
+        assert!(einspielen(&a.projekt, &k, || Ok(())).is_err());
+        assert!(!offen_pfad(&a.projekt).exists());
+        assert_eq!(g(&a.projekt, &["rev-parse", "HEAD"])?, k.alt);
+        drop(sperre);
+        einspielen(&a.projekt, &k, || Ok(())).map_err(|e| e.to_string())?;
+        assert_eq!(g(&a.projekt, &["rev-parse", "HEAD"])?, k.neu);
         Ok(())
     }
 
