@@ -97,6 +97,17 @@ impl Bau {
         Ok(())
     }
 
+    pub(in crate::update) fn nach_ablehnung(
+        self,
+        code: Option<i32>,
+        unveraendert: impl FnOnce() -> bool,
+    ) -> io::Result<()> {
+        if self.reservierung.is_some() && code == Some(1) && unveraendert() {
+            self.nach_gate(false)?;
+        }
+        Ok(())
+    }
+
     pub(in crate::update) fn nach_gate(self, bestanden: bool) -> io::Result<PathBuf> {
         if let Some(mut f) = self.reservierung {
             Self::kontrolle(&self.ziel)?;

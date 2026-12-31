@@ -305,8 +305,25 @@ mod tests {
             if intakt {
                 fs::write(ziel.join("CACHEDIR.TAG"), TAG)?;
             }
-            assert_eq!(bau.nach_gate(false).is_ok(), intakt);
+            assert_eq!(bau.nach_ablehnung(Some(1), || true).is_ok(), intakt);
             assert_eq!(Bau::waehlen(&p.0).is_ok(), intakt);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn abbruch_signal_oder_geaenderte_kopie_bestaetigen_nichts() -> io::Result<()> {
+        for (code, unveraendert) in [(Some(14), true), (None, true), (Some(1), false)] {
+            let p = defekt()?;
+            let bau = Bau::mit_platz(&p.0, |_| Ok(u64::MAX))?;
+            fs::create_dir(&bau.ziel)?;
+            fs::write(bau.ziel.join("CACHEDIR.TAG"), TAG)?;
+            bau.nach_ablehnung(code, || unveraendert)?;
+            assert!(fs::read(p.0.join("bau-update-neu.status"))?.is_empty());
+            let e = Bau::waehlen(&p.0)
+                .err()
+                .ok_or_else(|| io::Error::other("Ersatz ungeprüft übernommen"))?;
+            assert!(meldung(e).contains("Prüfe den Ersatzordner"));
         }
         Ok(())
     }

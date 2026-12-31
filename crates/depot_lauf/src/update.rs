@@ -621,10 +621,9 @@ fn pruefe_kopie(
     if !status.success() {
         // Nur den Bauordner für künftige Updates bestätigen. Der aktuelle
         // Kandidat bleibt abgelehnt. Kein zweiter Aufruf des Gates.
-        if status.code() == Some(1)
-            && abbild::vergleiche(wurzel, &abbild).is_empty()
-            && let Err(e) = bau.nach_gate(false)
-        {
+        if let Err(e) = bau.nach_ablehnung(status.code(), || {
+            abbild::vergleiche(wurzel, &abbild).is_empty()
+        }) {
             eprintln!("[Update] {}", bau::meldung(e));
         }
         return Err(EinspielFehler::Technik(
