@@ -1,5 +1,6 @@
 use std::io;
 use std::net::SocketAddr;
+use std::sync::mpsc::Sender;
 
 use depot_journal::bereich::{Bereich, Papier};
 use depot_journal::ibkr_auftrag::{
@@ -25,6 +26,7 @@ const DAUERHAFTE_ID: u64 = 4_711;
 
 struct Testsender {
     client: Client,
+    beginn_abruf: Sender<()>,
     api_order_id: i32,
     abruf: Zeitpunkt,
     platzierte_order: Option<Brokerorder>,
@@ -79,6 +81,9 @@ impl Papiersender for Testsender {
     fn identitaet(&mut self) -> Result<(u16, Vec<String>), Brokerausfall> {
         // Der Loopback-Testbroker nutzt einen freien Port. Für die Journalprüfung
         // modelliert der Adapter den konfigurierten Papierport mit dem gemeldeten Konto.
+        self.beginn_abruf
+            .send(())
+            .map_err(|_| Brokerausfall::KeineAntwort)?;
         self.client
             .managed_accounts()
             .map(|konten| (4002, konten))
@@ -169,7 +174,11 @@ fn pruefe_dauerhaften_storno(
     Ok(())
 }
 
-fn mit_journal(adresse: SocketAddr, probe: &Vorbereitung) -> Result<(), String> {
+fn mit_journal(
+    adresse: SocketAddr,
+    beginn_abruf: Sender<()>,
+    probe: &Vorbereitung,
+) -> Result<(), String> {
     let daten = probe.wurzel.join("daten");
     let pfad = daten.join("ibkr-papier").join(KONTO).join("journal.txt");
     let bereich = Bereich::<Papier>::laden(&daten).map_err(|e| format!("{e:?}"))?;
@@ -178,6 +187,7 @@ fn mit_journal(adresse: SocketAddr, probe: &Vorbereitung) -> Result<(), String> 
     assert_eq!(api_order_id, i32::from(ORDER));
     let mut sender = Testsender {
         client,
+        beginn_abruf,
         api_order_id,
         abruf: probe.zeit,
         platzierte_order: None,
@@ -265,5 +275,7 @@ fn mit_journal(adresse: SocketAddr, probe: &Vorbereitung) -> Result<(), String> 
 fn c2_transportabbruch_laesst_spaetes_storno_und_erneuten_versand_gesperrt() -> io::Result<()> {
     let probe = Vorbereitung::neu(KONTO).map_err(io::Error::other)?;
     // Das Journal prüft das Konto dreimal vor der Order und einmal vor dem Storno.
-    pruefe_stornoabbruch(4, move |adresse| mit_journal(adresse, &probe))
+    pruefe_stornoabbruch(4, move |adresse, beginn| {
+        mit_journal(adresse, beginn, &probe)
+    })
 }

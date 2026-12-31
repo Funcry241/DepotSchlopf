@@ -1,0 +1,5 @@
+klasse: TestOnly
+zweck: Die TCP-Lesefrist der Stornoprobe erst mit dem jeweiligen Kontoabruf beginnen lassen
+pfade:
+crates/depot_sammler/tests/ibkr_storno_journal/mod.rs
+crates/depot_sammler/tests/ibkr_storno_transport.rs
