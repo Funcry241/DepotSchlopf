@@ -4914,15 +4914,31 @@ test('Firefox hält Mehr, Lagezeile und Suchknopf bei 1257 und 1392 Pixeln ruhig
     }
   }finally{await ff.close();}
 });
-function chromeAusgabe(starte,melde,linux,diagnose){
+// Rust fängt die Node-Ausgabe bei grünen Tests ab. Nur feste Prüfnamen und
+// Fehlerklassen in die GitHub-Zusammenfassung übernehmen, keine Prozessausgabe.
+function chromeZweitstart(ziel,name,sandbox,melde){
+  if(!ziel)return;
+  const probe=/^(?:suche[0-9]+|licht[0-9]+|profil(?:[0-9]+|-(?:bestaetigen|abschluss|neustart)))$/.test(name)?name:'Layout';
+  const grund=sandbox?'SIGABRT, keine nutzbare Sandbox':'SIGABRT';
+  try{
+    require('node:fs').appendFileSync(ziel,
+      '\n- **Chrome erst im zweiten Versuch gestartet** · '+probe+' · erster Start abgebrochen ('+grund+').\n');
+  }catch{melde('Chrome-Zweitstart konnte nicht in die GitHub-Zusammenfassung geschrieben werden.');}
+}
+function chromeAusgabe(starte,melde,linux,diagnose,zweitstart){
+  let sandbox=false;
   for(let versuch=1;versuch<=2;versuch++){
     const r=starte(versuch);
-    if(!r.error && r.status===0)return r.stdout;
+    if(!r.error && r.status===0){
+      if(versuch===2)zweitstart?.(sandbox);
+      return r.stdout;
+    }
     // Die Ursache steht meist vor dem Stacktrace. Ein DOM, eine Zeitüberschreitung
     // oder ein regulärer Fehlercode dürfen niemals durch Wiederholen grün werden.
     const log=String(r.stderr||'');
     let hinweis;
     if(linux && sandboxFehler(log)){
+      sandbox=true;
       hinweis='Keine nutzbare Chrome-Sandbox (No usable sandbox!). Layoutprüfung nicht gestartet.';
       try{hinweis+=' '+diagnose();}catch{hinweis+=' Diagnose nicht verfügbar.';}
     }
@@ -4946,6 +4962,32 @@ test('Chrome wiederholt nur einen Linux-Abbruch ohne DOM und ohne Prozessfehler'
     assert.throws(()=>chromeAusgabe(n=>n===1?r:ok,()=>{},linux),/Chrome 1/);
   }
   assert.throws(()=>chromeAusgabe(()=>abbruch,()=>{},true),/Chrome 2/);
+});
+test('GitHub zeigt nur echte Chrome-Zweitstarts und behält bisherige Hinweise',()=>{
+  const fs=require('node:fs'),path=require('node:path');
+  const tmp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'chrome-bericht-'));
+  try{
+    const ziel=path.join(tmp,'bericht.md');
+    fs.writeFileSync(ziel,'Vorhanden\n');
+    const abbruch={status:null,signal:'SIGABRT',stderr:'No usable sandbox! privat',stdout:''};
+    const ok={status:0,stdout:'DOM'};
+    const pruefe=starte=>chromeAusgabe(starte,()=>{},true,()=> 'privat',
+      sandbox=>chromeZweitstart(ziel,'suche390',sandbox,assert.fail));
+    assert.equal(pruefe(()=>ok),'DOM');
+    assert.throws(()=>pruefe(()=>abbruch),/Chrome 2/);
+    assert.equal(fs.readFileSync(ziel,'utf8'),'Vorhanden\n');
+    assert.equal(pruefe(n=>n===1?abbruch:ok),'DOM');
+    const text=fs.readFileSync(ziel,'utf8');
+    assert.ok(text.startsWith('Vorhanden\n'));
+    assert.equal(text.match(/zweiten Versuch/g)?.length,1);
+    assert.match(text,/suche390.*SIGABRT.*Sandbox/);
+    assert.doesNotMatch(text,/privat/);
+    chromeZweitstart(ziel,'privat',false,assert.fail);
+    assert.match(fs.readFileSync(ziel,'utf8').trim().split('\n').pop(),/Layout.*\(SIGABRT\)/);
+    const hinweise=[];
+    chromeZweitstart(tmp,'suche390',false,m=>hinweise.push(m));
+    assert.equal(hinweise.length,1);
+  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
 test('Chrome trennt fehlende Messwerte von null und schützt fremde Inhalte',()=>{
   const text=chromeStand('Chrome 151.0.2.3 privat',p=>{
@@ -4985,7 +5027,8 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
   function pruefeChrome(name,fenster,zeit,url){
     const linux=process.platform==='linux';
     return chromeAusgabe(()=>chromeStart(chrome,tmp,name,fenster,zeit,url),
-      meldung=>t.diagnostic(name+' '+meldung),linux,()=>chromeStand(chrome.version));
+      meldung=>t.diagnostic(name+' '+meldung),linux,()=>chromeStand(chrome.version),
+      sandbox=>chromeZweitstart(process.env.GITHUB_STEP_SUMMARY,name,sandbox,m=>t.diagnostic(m)));
   }
   try{
     const datei=path.join(tmp,'probe.html');

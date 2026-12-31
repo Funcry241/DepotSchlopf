@@ -1,0 +1,4 @@
+klasse: TestOnly
+zweck: Erfolgreichen Chrome-Zweitstart trotz abgefangener Testausgabe in der GitHub-Laufzusammenfassung nennen.
+pfade:
+crates/depot_dienst/tests/update.rs
