@@ -690,12 +690,62 @@ fn berate_toepfe(
     gestoppt: &BTreeSet<TopfId>,
     b: &mut Beteiligte<'_, '_, '_>,
 ) -> Result<[TopfAntwort; 2], LaufFehler> {
+    use crate::kernanlage::quote;
     let lauf = schattenkandidaten::beginne(j, z)?;
+    let lokal = z.uhr.is_some() && b.konto.lokale_kernanlage();
+    let kontext = |id, zweit| {
+        lokal
+            .then(|| quote::frage(j.stand(), z, id, zweit))
+            .flatten()
+    };
+    let (a, bfrage, az, bz) = (
+        kontext(TopfId::A, false),
+        kontext(TopfId::B, false),
+        kontext(TopfId::A, true),
+        kontext(TopfId::B, true),
+    );
+    let (frage_a, frage_b) = (a.is_some(), bfrage.is_some());
+    b.maus.quotenfrage(bfrage);
     let topf_b = frage_topf(j, z, TopfId::B, b.maus, gestoppt)?;
+    let eigen_b = b
+        .maus
+        .quotenantwort()
+        .filter(|_| topf_b.erstmeinung == Erstmeinung::Verwertbar);
+    b.dachs.quotenfrage(a);
     let topf_a = frage_topf(j, z, TopfId::A, b.dachs, gestoppt)?;
+    let eigen_a = b
+        .dachs
+        .quotenantwort()
+        .filter(|_| topf_a.erstmeinung == Erstmeinung::Verwertbar);
     let erste = [topf_a.clone(), topf_b.clone()];
+    b.dachs.quotenfrage(bz);
     let topf_b = zweite_meinung(j, z, topf_b, b.dachs)?;
+    let zweit_b = b.dachs.quotenantwort();
+    b.maus.quotenfrage(az);
     let topf_a = zweite_meinung(j, z, topf_a, b.maus)?;
+    let zweit_a = b.maus.quotenantwort();
+    if frage_a && topf_a.erstmeinung != Erstmeinung::Ruhetag {
+        quote::buche(
+            j,
+            z,
+            TopfId::A,
+            quote::Wahl {
+                eigene: eigen_a,
+                andere: zweit_a,
+            },
+        )?;
+    }
+    if frage_b && topf_b.erstmeinung != Erstmeinung::Ruhetag {
+        quote::buche(
+            j,
+            z,
+            TopfId::B,
+            quote::Wahl {
+                eigene: eigen_b,
+                andere: zweit_b,
+            },
+        )?;
+    }
     let mut antworten = crate::abstimmung::berate(j, z, erste, [topf_a, topf_b], b.dachs, b.maus)?;
     if b.dachs.kostensperre() || b.maus.kostensperre() {
         for antwort in &mut antworten {
@@ -2038,7 +2088,9 @@ fn mindesteinsatz(
         return Ok(());
     };
     // Nur den zum eigenen Vorschlag gehörenden Grund verwenden, ohne weitere KI-Anfrage.
-    let grund = berater.mindesteinsatz_begruendung(z.tag.datum);
+    let grund = berater
+        .mindesteinsatz_begruendung(z.tag.datum)
+        .or_else(|| crate::kernanlage::quote::grund(j.stand(), topf.id(), z.tag.datum));
     let beraten_bp = crate::mindesteinsatz::zielanteil(topf, eingabe.kurse, eingabe.vorschlag);
     let status = if eigener_einsatz_bp >= minimum_bp && beraten_bp < minimum_bp {
         let anteile =
@@ -2158,11 +2210,9 @@ fn topf_zyklus(
         pruefe_kosten_des_rests(j, z, t, v, &mut ent, None)?;
     }
     let kern_erlaubt = z.uhr.is_some() && konto.lokale_kernanlage();
-    let kernplan = if kern_erlaubt
-        && antwort.kernanlage_erlaubnis != KernanlageErlaubnis::Gesperrt
-        && z.gesperrt.is_empty()
-    {
-        plane_kernfolge(j, &eingabe, &ent, frei, &antwort, konto.tausch_moeglich())
+    let kernplan = if kern_erlaubt {
+        let flags = (konto.tausch_moeglich(), berater.kostensperre());
+        papierplan(j, z, &eingabe, frei, &antwort, flags)?
     } else {
         None
     };
@@ -2210,88 +2260,32 @@ fn topf_zyklus(
     fuehre_plan_aus(j, z, &antwort, &ent, auftragsziele, konto, kern.as_ref())
 }
 
-fn plane_kernfolge(
+type Kernplan = (depot_regelwerk::Entscheidung, Option<Vorschlag>, Isin);
+fn papierplan(
     j: &Journal,
+    z: &Zyklus<'_>,
     eingabe: &Eingabe<'_>,
-    ent: &depot_regelwerk::Entscheidung,
     frei: Cent,
     antwort: &TopfAntwort,
-    tausch: bool,
-) -> Option<(depot_regelwerk::Entscheidung, Option<Vorschlag>, Isin)> {
-    let platztausch = crate::kernanlage::freizugebender_platz(j.stand(), eingabe, ent)
-        .filter(|_| tausch)
-        .and_then(|isin| {
-            let mut plan = depot_regelwerk::entscheidung::entscheide_platztausch(
-                eingabe,
-                &mut j.kennungsvergabe(),
-                frei,
-                antwort.ersatzkauf,
-                antwort.wiederholung.as_ref(),
-                (&isin, crate::kernanlage::LIMIT_BP),
-            );
-            if antwort.teilveto_freigabe
-                && let Some(v) = eingabe.vorschlag
-            {
-                plan.kaeufe.retain(|kauf| {
-                    grund_gegen_teilvetokauf(eingabe.grenzen, v, kauf.auftrag()).is_none()
-                });
-            }
-            (gleicher_schluss(&plan) && crate::kernanlage::platz_geraeumt(eingabe, &plan, &isin))
-                .then_some((plan, eingabe.vorschlag.cloned(), isin))
-        });
-    platztausch.or_else(|| {
-        (antwort.kernanlage_erlaubnis == KernanlageErlaubnis::Frei
-            && antwort.wiederholung.is_none()
-            && !antwort.ersatzkauf)
-            .then(|| plane_kernanlage(j, eingabe, ent, frei, antwort.teilveto_freigabe))
-            .flatten()
-            .map(|(plan, ziele, isin)| (plan, Some(ziele), isin))
-    })
-}
-
-fn plane_kernanlage(
-    j: &Journal,
-    eingabe: &Eingabe<'_>,
-    basis: &depot_regelwerk::Entscheidung,
-    frei: Cent,
-    teilveto_freigabe: bool,
-) -> Option<(depot_regelwerk::Entscheidung, Vorschlag, Isin)> {
-    let (isin, ziele) =
-        crate::kernanlage::vorschlag(j.stand(), eingabe, basis, frei, |ziele, probe| {
-            let mit_verkauf = Eingabe {
-                vorschlag: Some(ziele),
-                ..*eingabe
-            };
-            let mut plan = plane_topf(j, &mit_verkauf, probe, false, false);
-            if teilveto_freigabe {
-                plan.kaeufe.retain(|kauf| {
-                    grund_gegen_teilvetokauf(eingabe.grenzen, ziele, kauf.auftrag()).is_none()
-                });
-            }
-            plan
-        })?;
-    let plan = plane_topf(
-        j,
-        &Eingabe {
-            vorschlag: Some(&ziele),
-            ..*eingabe
-        },
-        frei,
-        false,
-        true,
-    );
-    let kernkauf = plan.kaeufe.iter().any(|order| order.auftrag().isin == isin);
-    let kernverkauf = plan
-        .verkaeufe
-        .iter()
-        .any(|order| order.auftrag().isin == isin);
-    let ki_kauf = plan.kaeufe.iter().any(|order| {
-        let a = order.auftrag();
-        a.isin != isin
-            && (!teilveto_freigabe
-                || grund_gegen_teilvetokauf(eingabe.grenzen, &ziele, a).is_none())
-    });
-    (kernkauf || (kernverkauf && ki_kauf)).then_some((plan, ziele, isin))
+    (tausch, kostensperre): (bool, bool),
+) -> Result<Option<Kernplan>, LaufFehler> {
+    use crate::kernanlage::quote;
+    // Auch vor der ersten Beratung und am Ruhetag gilt ohne gültige Wahl der Bestand.
+    let erlaubt = z.gesperrt.is_empty()
+        && antwort.kernanlage_erlaubnis == KernanlageErlaubnis::Frei
+        && !antwort.ersatzkauf
+        && !kostensperre
+        && antwort.erstmeinung == Erstmeinung::Verwertbar;
+    let regel = (antwort.ersatzkauf, antwort.wiederholung.as_ref());
+    let plan = quote::plan(j, eingabe, z.tag.datum, frei, tausch, erlaubt, regel);
+    // Ohne EUNL-Kurs und ohne EUNL-Bestand gibt es nichts zu halten: der Regelplan gilt.
+    let ohne_kern = depot_kern::Isin::neu(crate::kernanlage::EUNL)
+        .is_ok_and(|isin| eingabe.topf.stueck(&isin) == 0 && eingabe.kurse.kurs(&isin).is_none());
+    match plan {
+        Some(p) => Ok(Some(p)),
+        None if ohne_kern => Ok(None),
+        None => Err(halt("EUNL-Kern nicht bewertbar")),
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -2474,7 +2468,7 @@ fn plane_topf(
 
 /// Kaufen und Verkaufen alle Aufträge an derselben Börse, also zum selben Schluss? Sonst
 /// lohnt kein Tausch: Der Kauf käme vor dem Erlös (#311 H1b).
-fn gleicher_schluss(ent: &depot_regelwerk::Entscheidung) -> bool {
+pub(crate) fn gleicher_schluss(ent: &depot_regelwerk::Entscheidung) -> bool {
     let mut boersen = ent
         .verkaeufe
         .iter()
@@ -3121,6 +3115,28 @@ mod tests {
         Ok(())
     }
 
+    fn ruhetagskurse(
+        datum: depot_kern::Datum,
+        zeit: Zeitpunkt,
+    ) -> Result<(Universum, Kurse), LaufFehler> {
+        let isin = Isin::neu(crate::kernanlage::EUNL).map_err(|e| halt(format!("{e:?}")))?;
+        let kurs = depot_kern::Kurs::neu(
+            Cent(10_000),
+            "EUR",
+            datum,
+            zeit,
+            depot_kern::Herkunft::Simulation,
+        )
+        .map_err(|e| halt(format!("{e:?}")))?;
+        let universum = Universum::neu(vec![depot_kern::Instrument {
+            isin: isin.clone(),
+            name: "EUNL".into(),
+            art: depot_kern::InstrumentArt::EtfPhysischUcits,
+        }]);
+        let kurse = Kurse::neu(zeit, vec![(isin, kurs)]).map_err(|e| halt(format!("{e:?}")))?;
+        Ok((universum, kurse))
+    }
+
     #[test]
     fn ruhetag_spart_aufrufe_und_handstart_fragt() -> Result<(), LaufFehler> {
         struct Probe(Option<String>);
@@ -3156,13 +3172,14 @@ mod tests {
         let datum = depot_kern::Datum::neu(2030, 1, 10).ok_or_else(|| halt("Datum"))?;
         let gestern = datum.plus_tage(-1).ok_or_else(|| halt("Vortag"))?;
         let zeit = Zeitpunkt::neu(datum, 12, 0, 0).ok_or_else(|| halt("Zeit"))?;
-        let kurse = Kurse::neu(zeit, vec![]).map_err(|e| halt(format!("{e:?}")))?;
+        // Genug Bargeld und handelbarer EUNL dürfen am Ruhetag keinen Kauf auslösen.
+        let (universum, kurse) = ruhetagskurse(datum, zeit)?;
         let tag = Tag {
             datum,
             kurse,
             ereignisse: Vec::new(),
         };
-        let topf = Topf::neu(TopfId::A, Cent(50_000)).map_err(|e| halt(format!("{e:?}")))?;
+        let topf = Topf::neu(TopfId::A, Cent(500_000)).map_err(|e| halt(format!("{e:?}")))?;
         j.setze_topf(&topf).map_err(journal)?;
         j.reserviere(BeraterId::Dachs, gestern, 1)
             .map_err(|e| halt(format!("{e:?}")))?;
@@ -3172,7 +3189,7 @@ mod tests {
             ausstiegsreserve: Modellreserve::Aus,
             anlass_pruefen: true,
             grenzen: &grenzen,
-            universum: &Universum::neu(vec![]),
+            universum: &universum,
             tag: &tag,
             vortag: &tag.kurse,
             nr: 2,
@@ -3189,6 +3206,7 @@ mod tests {
         let mut konto =
             crate::papier::Papierkonto::eroeffne(&[topf]).ok_or_else(|| halt("Papierkonto"))?;
         topf_zyklus(&mut j, &z, antwort, &mut konto, &mut probe, 3_000)?;
+        assert!(j.stand().auftraege().is_empty(), "Kein Kauf am Ruhetag");
         assert_eq!(j.stand().ki().buchungen().len(), 1);
         assert!(
             j.stand()

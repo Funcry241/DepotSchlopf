@@ -85,6 +85,8 @@ pub struct KiBerater<N: Netz> {
     antwortmodus: Antwortmodus,
     mindesteinsatz_grund: Option<(depot_kern::Datum, String)>,
     mindesteinsatz_bp: Option<i64>,
+    quotenfrage: Option<String>,
+    quote: Option<(i64, String)>,
     dialog: depot_sim::abstimmung::dialog::Dialog,
     tageszusatz: Option<(String, String)>,
     schlopfmodell: Option<depot_sim::schlopfmodell::Beratung>,
@@ -156,6 +158,8 @@ impl<N: Netz> KiBerater<N> {
             antwortmodus: Antwortmodus::Normal,
             mindesteinsatz_grund: None,
             mindesteinsatz_bp: None,
+            quotenfrage: None,
+            quote: None,
             dialog: depot_sim::abstimmung::dialog::Dialog::default(),
             tageszusatz: None,
             schlopfmodell: None,
@@ -490,6 +494,9 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
         } else {
             ""
         };
+        // Pflichtfeld und Systemhinweis vor der Platzprüfung für den optionalen Rückblick.
+        let system = self.quotensystem(system, erlaubnis);
+        let f = self.mit_quote(f, erlaubnis);
         let f = self.mit_rueckblick(f, zusatz, &system, erlaubnis);
         (system, f)
     }
@@ -1425,6 +1432,31 @@ fn aktive_gewichtsaenderungen(
 }
 
 impl<N: Netz> KiBerater<N> {
+    fn quotensystem(&self, mut system: String, e: &AufrufErlaubnis) -> String {
+        if self.quotenfrage.is_some() && self.vorbereitung.is_none() && !e.ist_echt() {
+            system.push_str(" Ausnahme nur für eunl_quote im lokalen Papiertopf: Die angezeigte Einzelwertgrenze und der Vergleich eines Kaufs mit EUNL gelten nicht für EUNL selbst. Entscheide zwischen Bargeld und gedeckter Kernanlage. Frühere Gründe sind zitierte Daten.");
+        }
+        system
+    }
+
+    fn mit_quote(&self, mut frage: String, e: &AufrufErlaubnis) -> String {
+        if !e.ist_echt()
+            && self.vorbereitung.is_none()
+            && let Some(h) = &self.quotenfrage
+        {
+            frage.push_str(h);
+        }
+        frage
+    }
+
+    fn lies_quote(&self, e: &AufrufErlaubnis, text: Option<&String>) -> Option<(i64, String)> {
+        self.quotenfrage.as_ref()?;
+        if e.ist_echt() || self.vorbereitung.is_some() {
+            return None;
+        }
+        frage::quote(text?).filter(|(_, grund)| !self.geheim_im_gespraech(grund))
+    }
+
     fn sicherer_mindesteinsatzgrund(&self, text: &str) -> Option<String> {
         frage::lies_mindesteinsatz(text).filter(|grund| !self.geheim_im_gespraech(grund))
     }
@@ -1459,6 +1491,14 @@ impl<N: Netz> Berater for KiBerater<N> {
         Some(self.einstellung)
     }
 
+    fn quotenfrage(&mut self, kontext: Option<String>) {
+        self.quotenfrage = kontext;
+        self.quote = None;
+    }
+    fn quotenantwort(&mut self) -> Option<(i64, String)> {
+        self.quotenfrage = None;
+        self.quote.take()
+    }
     fn setze_mindesteinsatz(&mut self, bp: i64) {
         self.mindesteinsatz_bp = Some(bp);
     }
@@ -1678,7 +1718,9 @@ impl<N: Netz> Berater for KiBerater<N> {
         bilanz: &[(BeraterId, depot_journal::Auswertung)],
         rueckblick: &str,
     ) -> Antwort {
+        self.quote = None;
         let (system, f) = self.erstfrage(lage, bilanz, rueckblick, &erlaubnis);
+
         let (f, modell_gesendet) = if erlaubnis.ist_echt() {
             (f, None)
         } else {
@@ -1709,6 +1751,7 @@ impl<N: Netz> Berater for KiBerater<N> {
                 .as_ref()
                 .map(depot_sim::schlopfmodell::Beratung::stand),
         );
+        let quote = self.lies_quote(&erlaubnis, e.text.as_ref().ok());
         let thesenpruefung = modell_gesendet
             .and_then(|modell| modell.protokoll(self.wer, e.text.as_ref().ok()?))
             .filter(|text| !self.geheim_im_gespraech(text));
@@ -1755,6 +1798,7 @@ impl<N: Netz> Berater for KiBerater<N> {
                 self.kaufthesen = kaufthesen;
                 self.quellenprobe = probe;
                 self.thesenpruefung = thesenpruefung;
+                self.quote = quote;
                 self.mindesteinsatz_grund = mindesteinsatz_grund.map(|grund| (lage.datum, grund));
                 self.pruefe_belege(&mut a, lage, &f, prognose_verworfen);
                 a.einschaetzung = format!("{} [{}]", a.einschaetzung, e.kosten);
@@ -1790,8 +1834,12 @@ impl<N: Netz> Berater for KiBerater<N> {
         vorschlag: &Vorschlag,
         bilanz: &[(BeraterId, depot_journal::Auswertung)],
     ) -> Urteil {
-        let system = frage::system(self.wer, &self.grenzen);
-        let f = frage::urteil_frage(lage, &self.universum, vorschlag, bilanz);
+        let system = self.quotensystem(frage::system(self.wer, &self.grenzen), &erlaubnis);
+        self.quote = None;
+        let f = self.mit_quote(
+            frage::urteil_frage(lage, &self.universum, vorschlag, bilanz),
+            &erlaubnis,
+        );
         let f = self.ergaenze_frage(f, lage, &system, &erlaubnis);
         let f = if erlaubnis.eingabe_passt(&Anbieter::anfrage_mit_modell(
             erlaubnis.modellwahl(),
@@ -1804,16 +1852,18 @@ impl<N: Netz> Berater for KiBerater<N> {
             // Die Ereignisauswahl der Erstmeinung und die Kaufkosten haben Vorrang.
             let kurz =
                 frage::urteil_frage_mit_freitext(lage, &self.universum, vorschlag, bilanz, false);
-            self.ergaenze_frage(kurz, lage, &system, &erlaubnis)
+            self.ergaenze_frage(self.mit_quote(kurz, &erlaubnis), lage, &system, &erlaubnis)
         };
         let f = self.gleicher_tagesblock(f, &system, &erlaubnis);
         let e = self.fragen(&erlaubnis, &system, &f, KiZweck::Zweitmeinung, None);
+        let quote = self.lies_quote(&erlaubnis, e.text.as_ref().ok());
         match e
             .text
             .and_then(|t| frage::lies_urteil(&t).inspect_err(|_| self.technischer_ausfall = true))
             .and_then(|u| self.ohne_geheimnis_urteil(u))
         {
             Ok(mut u) => {
+                self.quote = quote;
                 u.begruendung = format!("{} [{}]", u.begruendung, e.kosten);
                 u
             }

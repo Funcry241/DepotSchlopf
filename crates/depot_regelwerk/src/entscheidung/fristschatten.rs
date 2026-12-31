@@ -45,7 +45,7 @@ pub fn vergleiche(e: &Eingabe<'_>, frei: Cent, faellig: &BTreeSet<Isin>) -> Opti
     let mut v = e.vorschlag?.clone();
     v.park = None;
     v.zielgewichte_bp.retain(|i, _| !faellig.contains(i));
-    let ziele = match pruefe_vorschlag(e, &v, &mut vergleich.befunde) {
+    let ziele = match pruefe_vorschlag(e, &v, Kaufbudget::Bargeld, &mut vergleich.befunde) {
         Ok(z) => z,
         Err(grund) => {
             vergleich.befunde.push(Befund::VorschlagVerworfen(grund));
