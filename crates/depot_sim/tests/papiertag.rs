@@ -3,8 +3,7 @@
 //! ihren Erfolg ausdruecklich und endet sonst mit „Vorbedingung …“.
 
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::OnceLock;
 
 use depot_journal::{Art, Journal, KursBeleg, NachrichtBeleg};
 use depot_kern::{
@@ -74,7 +73,8 @@ fn sec_zaehlt_nur_in_der_auswahl_fuer_die_hauptfrage() -> Result<(), String> {
     Ok(())
 }
 
-static ZAEHLER: AtomicU32 = AtomicU32::new(0);
+mod hilfe;
+use hilfe::{Ort, Vorlage};
 
 fn vorbedingung<T, E: std::fmt::Debug>(r: Result<T, E>, was: &str) -> Result<T, String> {
     r.map_err(|e| format!("Vorbedingung {was}: {e:?}"))
@@ -82,39 +82,6 @@ fn vorbedingung<T, E: std::fmt::Debug>(r: Result<T, E>, was: &str) -> Result<T, 
 
 fn some<T>(o: Option<T>, was: &str) -> Result<T, String> {
     o.ok_or_else(|| format!("Vorbedingung {was}"))
-}
-
-struct Ort {
-    dir: PathBuf,
-    journal: PathBuf,
-    konto: PathBuf,
-}
-
-impl Ort {
-    fn neu() -> Result<Ort, String> {
-        let n = ZAEHLER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("depot_papier_{}_{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        vorbedingung(fs::create_dir_all(&dir), "Testverzeichnis")?;
-        let journal = dir.join("journal.txt");
-        vorbedingung(Journal::einrichten(&journal), "Einrichtung")?;
-        let konto = dir.join("papierkonto.txt");
-        Ok(Ort {
-            dir,
-            journal,
-            konto,
-        })
-    }
-
-    fn oeffnen(&self) -> Result<Journal, String> {
-        vorbedingung(Journal::oeffnen(&self.journal), "Journal oeffnen")
-    }
-}
-
-impl Drop for Ort {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-    }
 }
 
 fn tag(t: u8) -> Result<Datum, String> {
@@ -3626,7 +3593,52 @@ struct Stoppprobe {
     nr: u64,
 }
 
+struct PapierVorlage {
+    dateien: Vorlage,
+    auszug: depot_journal::Kontoauszug,
+}
+
+impl PapierVorlage {
+    fn lesen(ort: &Ort, j: Journal, k: &Papierdatei) -> Result<Self, String> {
+        assert_eq!(depot_sim::Broker::stoerung(k), None);
+        Ok(Self {
+            dateien: Vorlage::lesen(ort, j)?,
+            auszug: depot_journal::Konto::auszug(k),
+        })
+    }
+
+    fn kopie(&self) -> Result<(Ort, Journal, Papierdatei), String> {
+        let (ort, j) = self.dateien.kopie()?;
+        let k = konto(&ort, &j)?;
+        assert_eq!(depot_journal::Konto::auszug(&k), self.auszug);
+        Ok((ort, j, k))
+    }
+}
+
+struct StoppVorlage {
+    papier: PapierVorlage,
+    gehalten: u64,
+    nr: u64,
+}
+
 fn stoppprobe() -> Result<Stoppprobe, String> {
+    static MITTWOCH: OnceLock<Result<StoppVorlage, String>> = OnceLock::new();
+    let probe = MITTWOCH
+        .get_or_init(stopp_bis_mittwoch)
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let (ort, j, k) = probe.papier.kopie()?;
+    Ok(Stoppprobe {
+        _ort: ort,
+        j,
+        k,
+        isin: sap()?,
+        gehalten: probe.gehalten,
+        nr: probe.nr,
+    })
+}
+
+fn stopp_bis_mittwoch() -> Result<StoppVorlage, String> {
     use depot_regelwerk::Anlass;
 
     let ort = Ort::neu()?;
@@ -3711,11 +3723,8 @@ fn stoppprobe() -> Result<Stoppprobe, String> {
     assert_eq!(order.beleg.stueck, gehalten);
     assert_eq!(order.versand, Some(morgen(mittwoch)?));
     let nr = order.beleg.nr;
-    Ok(Stoppprobe {
-        _ort: ort,
-        j,
-        k,
-        isin,
+    Ok(StoppVorlage {
+        papier: PapierVorlage::lesen(&ort, j, &k)?,
         gehalten,
         nr,
     })
@@ -4137,64 +4146,79 @@ fn pruefe_haltethese(
     Ok(())
 }
 
+fn fristkauf(dauer: u8) -> Result<(PapierVorlage, Drehbuch, Drehbuch), String> {
+    let ort = Ort::neu()?;
+    let mut j = ort.oeffnen()?;
+    let isin = allianz()?;
+    let mut konto = konto(&ort, &j)?;
+    let montag = tag(16)?;
+    let dienstag = tag(17)?;
+    let (mut dachs, mut maus) = kaeufer(montag, &isin);
+    let these = format!("[Zahlen] [Ausstieg +800bp {dauer}] Testthese");
+    some(
+        dachs
+            .antworten
+            .get_mut(&montag)
+            .and_then(|a| a.vorschlag.as_mut()),
+        "Kaufvorschlag",
+    )?
+    .begruendung
+    .insert(isin.clone(), these);
+    let abruf = some(Zeitpunkt::frankfurt(montag, 7, 30, 0), "Abruf")?;
+    belege_sperrprobe(&mut j, &sap()?, &[(12, 25_000), (13, 25_000)], abruf)?;
+    belege_sperrprobe(&mut j, &isin, &[(12, 5_000), (13, 5_000)], abruf)?;
+    vorbedingung(
+        papiertag(
+            &mut j,
+            montag,
+            &universum()?,
+            &start()?,
+            &mut dachs,
+            &mut maus,
+            &mut konto,
+        ),
+        "Kaufauftrag",
+    )?;
+    let abruf = some(Zeitpunkt::frankfurt(dienstag, 7, 30, 0), "Abruf")?;
+    belege_sperrprobe(&mut j, &sap()?, &[(13, 25_000), (16, 25_000)], abruf)?;
+    belege_sperrprobe(&mut j, &isin, &[(13, 5_000), (16, 5_000)], abruf)?;
+    Ok((PapierVorlage::lesen(&ort, j, &konto)?, dachs, maus))
+}
+
 #[test]
 fn fristverkauf_nur_bei_faelligkeit_und_ohne_haltebegruendung() -> Result<(), String> {
     use depot_regelwerk::Anlass;
     let mut referenz = None;
-    for (dauer, grund, erwartet, mit_idee) in [
-        (1, None, true, false),
-        (1, None, true, true),
+    let eintag = fristkauf(1)?;
+    let zweitage = fristkauf(2)?;
+    let isin = allianz()?;
+    let dienstag = tag(17)?;
+    for ((papier, dachs, maus), grund, erwartet, mit_idee) in [
+        (&eintag, None, true, false),
+        (&eintag, None, true, true),
         (
-            1,
+            &eintag,
             Some("[Neu +150bp 3] Ausblick laut Termin bestätigt | Absatz sinkt"),
             false,
             false,
         ),
-        (1, Some("Ausblick laut Termin bestätigt"), false, false),
         (
-            1,
+            &eintag,
+            Some("Ausblick laut Termin bestätigt"),
+            false,
+            false,
+        ),
+        (
+            &eintag,
             Some("[Neu +150bp 0] Ausblick | Absatz sinkt"),
             false,
             false,
         ),
-        (1, Some("Ziel noch offen"), false, false),
-        (2, None, false, false),
+        (&eintag, Some("Ziel noch offen"), false, false),
+        (&zweitage, None, false, false),
     ] {
-        let ort = Ort::neu()?;
-        let mut j = ort.oeffnen()?;
-        let isin = allianz()?;
-        let mut konto = konto(&ort, &j)?;
-        let montag = tag(16)?;
-        let dienstag = tag(17)?;
-        let (mut dachs, mut maus) = kaeufer(montag, &isin);
-        let these = format!("[Zahlen] [Ausstieg +800bp {dauer}] Testthese");
-        some(
-            dachs
-                .antworten
-                .get_mut(&montag)
-                .and_then(|a| a.vorschlag.as_mut()),
-            "Kaufvorschlag",
-        )?
-        .begruendung
-        .insert(isin.clone(), these);
-        let abruf = some(Zeitpunkt::frankfurt(montag, 7, 30, 0), "Abruf")?;
-        belege_sperrprobe(&mut j, &sap()?, &[(12, 25_000), (13, 25_000)], abruf)?;
-        belege_sperrprobe(&mut j, &isin, &[(12, 5_000), (13, 5_000)], abruf)?;
-        vorbedingung(
-            papiertag(
-                &mut j,
-                montag,
-                &universum()?,
-                &start()?,
-                &mut dachs,
-                &mut maus,
-                &mut konto,
-            ),
-            "Kaufauftrag",
-        )?;
-        let abruf = some(Zeitpunkt::frankfurt(dienstag, 7, 30, 0), "Abruf")?;
-        belege_sperrprobe(&mut j, &sap()?, &[(13, 25_000), (16, 25_000)], abruf)?;
-        belege_sperrprobe(&mut j, &isin, &[(13, 5_000), (16, 5_000)], abruf)?;
+        let (_ort, mut j, mut konto) = papier.kopie()?;
+        let (mut dachs, mut maus) = (dachs.clone(), maus.clone());
         dachs
             .antworten
             .insert(dienstag, fristantwort(dienstag, &isin, grund, mit_idee)?);

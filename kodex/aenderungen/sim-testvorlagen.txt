@@ -1,0 +1,6 @@
+klasse: TestOnly
+zweck: Gleiche Vorbereitung der Abstimmungs-, Stopp- und Fristproben einmal schreiben und je Fall in eigenen Dateien prüfen
+pfade:
+crates/depot_sim/tests/hilfe/mod.rs
+crates/depot_sim/tests/invarianten.rs
+crates/depot_sim/tests/papiertag.rs
