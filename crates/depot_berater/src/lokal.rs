@@ -285,6 +285,11 @@ fn versionsprobe(erwartet: &str) -> Result<String, &'static str> {
 }
 
 pub(super) fn lauf(daten: &Path, args: &[String]) -> std::process::ExitCode {
+    if let [modus, rest @ ..] = args
+        && modus == "qwen4-download"
+    {
+        return messung::download::lauf(daten, rest);
+    }
     if let Some((modus, rest)) = args.split_first()
         && modus == "qwen4-messung"
     {

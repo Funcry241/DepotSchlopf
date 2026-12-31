@@ -6,7 +6,7 @@ use depot_kern::json::{self, Json, zitiere};
 use depot_kern::modelle::{LOKAL_GROSS as GROSS, LOKAL_KLEIN as KLEIN};
 
 pub(super) mod qwen4;
-mod transfer;
+pub(super) mod transfer;
 #[cfg(any(windows, test))]
 mod windows;
 

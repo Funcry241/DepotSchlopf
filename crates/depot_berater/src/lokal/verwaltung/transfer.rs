@@ -35,7 +35,7 @@ impl Stand {
 
 // Ollama meldet pro Schicht einen eigenen Gesamtumfang. Nur ein abschließendes
 // success zählt. Der Aufrufer prüft anschließend nochmals den Modell-Digest.
-pub(super) fn modell(quelle: impl Read) -> Result<(), &'static str> {
+pub(in crate::lokal) fn modell(quelle: impl Read) -> Result<(), &'static str> {
     let mut r = BufReader::new(quelle);
     let mut zeile = String::new();
     let mut stand = Stand::default();
@@ -73,6 +73,11 @@ pub(super) fn modell(quelle: impl Read) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn abgerissener_datenstrom_ohne_erfolg() {
+        let text = b"{\"status\":\"pulling\"}\n{\"status\":\"succ";
+        assert_eq!(modell(text.as_slice()), Err("format"));
+    }
     #[test]
     fn fortschritt_ist_keine_quittung() {
         let teil = r#"{"status":"pulling","completed":8,"total":8}"#;
