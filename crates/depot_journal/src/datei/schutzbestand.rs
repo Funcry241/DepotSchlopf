@@ -2,12 +2,14 @@
 //! Auftragsnummer und Versandzeit. Der Journalgriff bleibt während des Paars
 //! exklusiv. Ein abgerissener Abruf darf nicht durch einen alten Beleg verschwinden.
 use super::{Journal, JournalFehler};
+use crate::ibkr_auftrag::Ausfuehrungsnachweis;
 use crate::{
     bereich::{Bereich, Echt},
     echtversand::Versandabsicht,
     ibkr_auftrag::{Brokerausfall, Brokerorder},
 };
-use depot_kern::TopfId;
+use depot_kern::{Cent, TopfId};
+use std::collections::{BTreeMap, BTreeSet};
 use std::{fs, io::Write};
 
 /// Nur ein vollständig protokollierter Bestandswiderspruch mit gesetztem
@@ -257,6 +259,188 @@ impl Journal {
             )
             .ok_or_else(unklar)?;
         if ist < hoch || ist > maximum || belegt != ist {
+            return Err(unklar());
+        }
+        Ok(())
+    }
+}
+
+// Ein Streampräfix ist kein Kontoauszug. Die belegten IDs und Kosten
+// bleiben trotzdem im bestehenden V3-Format gebunden, auch bei Abriss.
+#[derive(Default)]
+struct Teilkosten {
+    spuren: BTreeMap<String, (String, u64, Option<Cent>)>,
+}
+impl Teilkosten {
+    fn summen(
+        &self,
+        stand: &crate::Stand,
+        nr: u64,
+        broker: u64,
+    ) -> Result<(u64, Cent), JournalFehler> {
+        let mut alle: BTreeSet<_> = self.spuren.keys().map(String::as_str).collect();
+
+        let mut menge = 0u64;
+        let mut summe = Cent::NULL;
+        for (id, n, g) in stand.gebuchte_teile(nr) {
+            alle.insert(id);
+            if !self.spuren.contains_key(id) {
+                menge = menge.checked_add(n).ok_or_else(unklar)?;
+            }
+            if self.spuren.get(id).is_none_or(|(_, _, geb)| geb.is_none()) {
+                summe = summe.checked_add(g).ok_or_else(unklar)?;
+            }
+        }
+        if !stand.pruefe_teilids(nr, broker, &alle, false) {
+            return Err(unklar());
+        }
+        for (_, n, g) in self.spuren.values() {
+            menge = menge.checked_add(*n).ok_or_else(unklar)?;
+            summe = summe
+                .checked_add(g.unwrap_or(Cent::NULL))
+                .ok_or_else(unklar)?;
+        }
+        Ok((menge, summe))
+    }
+
+    fn merke(
+        &mut self,
+        spur: &str,
+        gebuehr: Option<Cent>,
+        broker: u64,
+    ) -> Result<(), JournalFehler> {
+        let mut teile = spur.split(';');
+        if teile.next().and_then(|v| v.parse::<u64>().ok()) != Some(broker) {
+            return Err(unklar());
+        }
+        let id = teile.next().ok_or_else(unklar)?;
+        let n = teile
+            .nth(2)
+            .and_then(|v| v.parse::<u64>().ok())
+            .ok_or_else(unklar)?;
+        let (alt, _, betrag) = self
+            .spuren
+            .entry(id.to_owned())
+            .or_insert_with(|| (spur.to_owned(), n, None));
+        if alt.as_str() != spur {
+            return Err(unklar());
+        }
+        if let Some(g) = gebuehr
+            && (g < Cent::NULL || *betrag.get_or_insert(g) != g)
+        {
+            return Err(unklar());
+        }
+        Ok(())
+    }
+
+    fn bisher(stand: &crate::Stand, nr: u64, broker: u64) -> Result<Self, JournalFehler> {
+        let mut kosten = Self::default();
+        let v1 = format!("echt-fuellung-v1;{nr};");
+        let v2 = format!("echt-fuellungen-v2;{nr};");
+        let v3 = format!("echt-fuellungen-v3;{nr};");
+        for (_, t) in stand.beobachtungen() {
+            if let Some(liste) = t.strip_prefix(&v3).filter(|s| !s.is_empty()) {
+                for zeile in liste.split('|') {
+                    let (spur, g) = zeile.rsplit_once(';').ok_or_else(unklar)?;
+                    let betrag = if g == "?" {
+                        None
+                    } else {
+                        Some(Cent(g.parse().map_err(|_| unklar())?))
+                    };
+                    kosten.merke(spur, betrag, broker)?;
+                }
+            } else if let Some(liste) = t.strip_prefix(&v1).or_else(|| t.strip_prefix(&v2)) {
+                for spur in liste.split('|') {
+                    kosten.merke(spur, None, broker)?;
+                }
+            }
+        }
+        Ok(kosten)
+    }
+}
+
+impl Journal {
+    pub fn schutzfuellungen(
+        &mut self,
+        konto: &str,
+        a: &Versandabsicht,
+        broker: u64,
+        teil: &[Ausfuehrungsnachweis],
+        ende: bool,
+    ) -> Result<(), JournalFehler> {
+        let nr = a.nr();
+        let stand = self.stand();
+        let soll = &stand.auftrag(nr).ok_or_else(unklar)?.beleg;
+        let tag = a.zeit().frankfurt_tag().ok_or_else(unklar)?;
+        if Versandabsicht::neu(konto, nr, a.zeit(), a.frist(), a.kontrakt()).as_ref() != Some(a)
+            || broker == 0
+            || self.echtversand_absicht(nr).as_ref() != Some(a)
+            || soll.richtung != depot_regelwerk::Richtung::Kauf
+        {
+            return Err(unklar());
+        }
+        let maximum = stand.echtgebuehr(nr, soll.richtung).ok_or_else(unklar)?;
+        let mut kosten = Teilkosten::bisher(stand, nr, broker)?;
+        let mut ids = BTreeSet::new();
+        let mut neu = Vec::new();
+        for f in teil {
+            if !depot_kern::ibkr_papier::ausfuehrungs_id_gueltig(&f.id)
+                || !ids.insert(f.id.as_str())
+                || f.platz.contains([';', '|'])
+                || f.platz.is_empty()
+                || f.stueck == 0
+                || f.kurs <= Cent::NULL
+                || f.kurs > soll.limit
+                || f.zeit < a.zeit()
+                || f.zeit.frankfurt_tag() != Some(tag)
+            {
+                return Err(unklar());
+            }
+            let spur = format!(
+                "{broker};{};{};{};{};{}",
+                f.id, f.platz, f.zeit, f.stueck, f.kurs.0
+            );
+            if stand
+                .echt_abgleiche
+                .get(&nr)
+                .and_then(|b| b.gebuehr(&f.id))
+                .is_some()
+                && !stand.echtteil_passt(
+                    konto,
+                    a.referenz(),
+                    broker,
+                    a.kontrakt().ok_or_else(unklar)?,
+                    soll.richtung,
+                    f,
+                )
+            {
+                return Err(unklar());
+            }
+            let alt = kosten.spuren.get(&f.id);
+            let aenderung =
+                alt.is_none() || (alt.is_some_and(|(_, _, g)| g.is_none()) && f.gebuehr.is_some());
+            kosten.merke(&spur, f.gebuehr, broker)?;
+            if aenderung {
+                neu.push(format!(
+                    "{spur};{}",
+                    f.gebuehr
+                        .map_or_else(|| "?".to_string(), |g| g.0.to_string())
+                ));
+            }
+        }
+        if ende && kosten.spuren.keys().any(|id| !ids.contains(id.as_str())) {
+            return Err(unklar());
+        }
+        if ende && !stand.pruefe_teilids(nr, broker, &ids, true) {
+            return Err(unklar());
+        }
+        let (menge, summe) = kosten.summen(stand, nr, broker)?;
+        let konflikt = menge > soll.stueck || summe > maximum;
+        if !neu.is_empty() {
+            neu.sort_unstable();
+            self.beobachte(tag, &format!("echt-fuellungen-v3;{nr};{}", neu.join("|")))?;
+        }
+        if konflikt {
             return Err(unklar());
         }
         Ok(())

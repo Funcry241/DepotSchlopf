@@ -25,7 +25,7 @@ use depot_journal::{Kontoauszug, ibkr_auftrag::Brokerausfall};
 fn schutzliste<T>(
     mut lesen: impl FnMut(Duration) -> Option<Result<SubscriptionItem<T>, ibapi::Error>>,
     ende: impl FnOnce(Duration) -> Result<Vec<T>, ibapi::Error>,
-    pruefen: impl Fn(&[T]) -> Result<(), Brokerausfall>,
+    mut pruefen: impl FnMut(&[T]) -> Result<(), Brokerausfall>,
 ) -> Result<Vec<T>, Brokerausfall> {
     let start = Instant::now();
     let mut liste = Vec::new();

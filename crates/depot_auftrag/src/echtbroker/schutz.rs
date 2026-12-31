@@ -162,6 +162,12 @@ fn sichere_halt<T>(
     ergebnis
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Kennung {
+    pub id: u64,
+    pub api: (i32, i32),
+}
+
 impl Sitzung<'_> {
     fn halt(&self) -> Result<bool, Brokerausfall> {
         Ok(bereichshalt::nothalt_aktiv(self.daten).map_err(|_| DATEN)?
@@ -173,22 +179,27 @@ impl Sitzung<'_> {
         &self,
         a: &Versandabsicht,
         auftrag: &AuftragsBeleg,
+        erste: Option<Kennung>,
     ) -> Result<super::Brokerorder, Brokerausfall> {
-        sichere_halt(self.bereich.daten(), self.orderbeleg(a, auftrag), || {
-            self.halt()
-        })
+        sichere_halt(
+            self.bereich.daten(),
+            self.orderbeleg(a, auftrag, erste),
+            || self.halt(),
+        )
     }
 
     pub(super) fn schuetzen(
         &self,
         absicht: &Versandabsicht,
         auftrag: &AuftragsBeleg,
-    ) -> Result<(), Brokerausfall> {
+    ) -> Result<Option<Kennung>, Brokerausfall> {
+        let mut erste = None;
         sichere_halt(
             self.bereich.daten(),
-            self.pruefe_rest(absicht, auftrag),
+            self.pruefe_rest(absicht, auftrag, &mut erste),
             || self.halt(),
-        )
+        )?;
+        Ok(erste)
     }
 
     pub(super) fn schutzjournal(
@@ -246,6 +257,7 @@ impl Sitzung<'_> {
         &self,
         absicht: &Versandabsicht,
         auftrag: &AuftragsBeleg,
+        erste: &mut Option<Kennung>,
     ) -> Result<(), Brokerausfall> {
         let bereich = self.bereich;
         if auftrag.richtung != Richtung::Kauf {
@@ -268,9 +280,13 @@ impl Sitzung<'_> {
             absicht,
             auftrag,
             &self.stand,
-            (self.broker_id, passt),
+            (self.broker_id, None, passt),
         )?;
         let id = kennung(&blick.echo)?;
+        *erste = Some(Kennung {
+            id,
+            api: (blick.echo.order.client_id, blick.echo.order_id),
+        });
         if blick.zustand != KontoStatus::Offen {
             return Ok(());
         }
@@ -352,7 +368,7 @@ impl Sitzung<'_> {
             absicht,
             auftrag,
             journal.stand(),
-            (Some(id), |o| {
+            (Some(id), Some((self.client.client_id(), api_id)), |o| {
                 identitaet(
                     o,
                     soll,

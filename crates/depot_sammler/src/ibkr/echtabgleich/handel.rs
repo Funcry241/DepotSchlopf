@@ -66,7 +66,7 @@ fn lese(
             .offset()
             .whole_seconds(),
     );
-    let fuellungen = belege(b.konto(), antwort, versatz, ende)?;
+    let fuellungen = belege(b.konto(), &antwort, versatz, ende)?;
     Ok((nachher, fuellungen, ende))
 }
 
@@ -298,6 +298,32 @@ fn bindung(o: &OrderData, konto: &str, kontrakt: Option<u64>) -> Result<(), Brok
     Ok(())
 }
 
+// Die Identität bleibt über Abrufe bestehen. Der Zustand darf wechseln.
+fn folgekennung(
+    teil: &[Orders],
+    id: Option<u64>,
+    api: Option<(i32, i32)>,
+) -> Result<(), Brokerausfall> {
+    let (Some(id), Some((client, order))) = (id, api) else {
+        return Ok(());
+    };
+    if order <= 0 {
+        return Ok(());
+    }
+    let (cid, oid, perm) = match teil.last() {
+        Some(Orders::OrderStatus(s)) => (s.client_id, s.order_id, s.perm_id),
+        Some(Orders::OrderData(o)) => (o.order.client_id, o.order_id, o.order.perm_id),
+        None => return Ok(()),
+    };
+    let gleich = u64::try_from(perm) == Ok(id);
+    if (cid == client && oid == order && !gleich)
+        || (gleich && oid > 0 && (oid != order || cid != client))
+    {
+        return Err(KONFLIKT);
+    }
+    Ok(())
+}
+
 pub fn orderstand<'a>(
     client: &'a Client,
     daten: &'a Path,
@@ -305,8 +331,9 @@ pub fn orderstand<'a>(
     a: &'a Versandabsicht,
     auftrag: &'a AuftragsBeleg,
     stand: &'a Stand,
-    (gesendet, identisch): (
+    (gesendet, api, identisch): (
         Option<u64>,
+        Option<(i32, i32)>,
         impl Fn(&OrderData) -> Result<(), Brokerausfall>,
     ),
 ) -> Result<Orderblick<'a>, Brokerausfall> {
@@ -332,7 +359,10 @@ pub fn orderstand<'a>(
     let liste = schutzliste(
         |rest| offen.next_timeout(rest),
         |rest| offen.collect_to_end_within(rest),
-        |teil| pruefe_liste(teil, true, a.referenz(), id, &pruefen).map(|_| ()),
+        |teil| {
+            folgekennung(teil, id, api)?;
+            pruefe_liste(teil, true, a.referenz(), id, &pruefen).map(|_| ())
+        },
     )?;
     drop(offen);
     let (echo, zustand) = orderfund(
@@ -343,6 +373,7 @@ pub fn orderstand<'a>(
                 |rest| abo.next_timeout(rest),
                 |rest| abo.collect_to_end_within(rest),
                 |teil| {
+                    folgekennung(teil, id, api)?;
                     let fertig = pruefe_liste(teil, false, a.referenz(), id, &pruefen)?;
                     if fertig || pruefe_referenz(erste, a.referenz(), id)? {
                         treffer(erste, teil, a.referenz()).map_err(|_| KONFLIKT)?;
@@ -541,26 +572,37 @@ impl Orderblick<'_> {
         vollstaendig: bool,
     ) -> Result<Vec<depot_journal::ibkr_auftrag::Ausfuehrungsnachweis>, Brokerausfall> {
         let mut eigene = Vec::new();
+        let mut fehlt = false;
         for f in alle {
             if eigene_fuellung(&f, &self.echo, self.auftrag.richtung)? {
                 eigene.push(f.beleg);
-            } else if (vollstaendig || f.beleg.gebuehr.is_some())
-                && !self.stand.echtfuellung_passt(
-                    self.b.konto(),
-                    &f.referenz,
-                    f.broker_id,
-                    f.kontrakt,
-                    f.richtung,
-                    &f.beleg,
-                )
-            {
+            } else if !self.stand.echtteil_passt(
+                self.b.konto(),
+                &f.referenz,
+                f.broker_id,
+                f.kontrakt,
+                f.richtung,
+                &f.beleg,
+            ) {
                 return Err(KONFLIKT);
+            } else {
+                fehlt |= f.beleg.gebuehr.is_none();
             }
+        }
+        if vollstaendig && fehlt {
+            return Err(AUSFALL);
         }
         Ok(eigene)
     }
 
-    fn ausfuehrungsbelege(&self, versatz: i64) -> Result<Vec<Fuellung>, Brokerausfall> {
+    fn ausfuehrungsbelege(
+        &self,
+        versatz: i64,
+        mut sichern: impl FnMut(
+            &[depot_journal::ibkr_auftrag::Ausfuehrungsnachweis],
+            bool,
+        ) -> Result<(), Brokerausfall>,
+    ) -> Result<Vec<Fuellung>, Brokerausfall> {
         let client = self.client;
         let konto = self.b.konto();
         let abo = client
@@ -575,15 +617,21 @@ impl Orderblick<'_> {
             |teil| {
                 let daten =
                     super::fuellstand(konto, teil, versatz, None, false).map_err(|_| KONFLIKT)?;
-                self.zuordnen(daten, false).map(|_| ())
+                sichern(&self.zuordnen(daten, false)?, false)
             },
         )?;
+        let alle = super::fuellstand(konto, &antwort, versatz, None, true).map_err(|_| KONFLIKT)?;
+        sichern(&self.zuordnen(alle, false)?, true)?;
         super::fuellstand(konto, &antwort, versatz, None, true).map_err(|_| KONFLIKT)
     }
 
     pub fn beleg(
         self,
         grenzen: std::ops::RangeInclusive<u64>,
+        sichern: impl FnMut(
+            &[depot_journal::ibkr_auftrag::Ausfuehrungsnachweis],
+            bool,
+        ) -> Result<(), Brokerausfall>,
         pruefen: impl Fn(&OrderData) -> Result<(), Brokerausfall>,
     ) -> Result<Brokerorder, Brokerausfall> {
         let client = self.client;
@@ -615,7 +663,7 @@ impl Orderblick<'_> {
             )
         };
         let vorher = lesen()?;
-        let alle = self.ausfuehrungsbelege(versatz)?;
+        let alle = self.ausfuehrungsbelege(versatz, sichern)?;
         let letzte = alle.iter().map(|f| f.beleg.zeit).max();
         let ausfuehrungen = self.zuordnen(alle, true)?;
         let ist = lesen()?;
@@ -816,6 +864,43 @@ mod tests {
             },
         );
         assert_eq!(r.err(), Some(KONFLIKT));
+    }
+    #[test]
+    fn folgeabruf_bindet_auch_status_vor_orderdaten() {
+        for perm_id in [4711, 4712] {
+            for status in [OrderStatusKind::Submitted, OrderStatusKind::Filled] {
+                let mut daten = [Ok(ibapi::subscriptions::SubscriptionItem::Data(
+                    Orders::OrderStatus(ibapi::orders::OrderStatus {
+                        order_id: 17,
+                        client_id: 357,
+                        perm_id,
+                        status,
+                        ..ibapi::orders::OrderStatus::default()
+                    }),
+                ))]
+                .into_iter();
+                let r = schutzliste(
+                    |_| daten.next(),
+                    |_| Err(ibapi::Error::Timeout),
+                    |teil| folgekennung(teil, Some(4711), Some((357, 17))),
+                );
+                assert_eq!(
+                    r.err(),
+                    Some(if perm_id == 4711 { AUSFALL } else { KONFLIKT })
+                );
+            }
+        }
+    }
+    #[test]
+    fn wechsel_gefuellt_bleibt_an_erste_kennung_gebunden() {
+        for perm_id in [4711, 4712] {
+            let mut o = echo("A", OrderStatusKind::Filled);
+            if let Orders::OrderData(d) = &mut o {
+                d.order.perm_id = perm_id;
+            }
+            let r = orderfund(Ok(vec![]), |_| Ok(vec![o]), "A", Some(4711), |_| Ok(()));
+            assert_eq!(r.err(), (perm_id != 4711).then_some(KONFLIKT));
+        }
     }
     #[test]
     fn status_ohne_orderdaten_vor_timeout() -> Result<(), &'static str> {

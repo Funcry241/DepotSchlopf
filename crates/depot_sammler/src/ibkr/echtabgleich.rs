@@ -84,7 +84,7 @@ struct Fuellung {
 
 fn belege(
     konto: &str,
-    antwort: Vec<Executions>,
+    antwort: &[Executions],
     versatz: i64,
     ende: Zeitpunkt,
 ) -> Result<Vec<Fuellung>, &'static str> {
@@ -97,11 +97,11 @@ fn belege(
 
 fn ausfuehrungen(
     konto: &str,
-    antwort: Vec<Executions>,
+    antwort: &[Executions],
     versatz: i64,
     ende: Zeitpunkt,
 ) -> Result<Vec<Fuellung>, &'static str> {
-    fuellstand(konto, &antwort, versatz, Some(ende), true)
+    fuellstand(konto, antwort, versatz, Some(ende), true)
 }
 
 // Vor Streamende dürfen Gebühren noch auf die passende Ausführung warten.
@@ -428,7 +428,7 @@ fn pruefe(wurzel: &Path, modus: Abruf<'_>) -> Result<(), String> {
         sitzung("E19 · Zweiter Kontoauszug unvollständig. Gateway und API-Rechte prüfen.")
     })?;
     ergaenze(&mut vorher, &nachher, erster, zweiter)?;
-    let fuellungen = belege(b.konto(), antwort?, versatz, ende)?;
+    let fuellungen = belege(b.konto(), &antwort?, versatz, ende)?;
     if let Abruf::Wechsel(alt) = modus {
         profil_vorbereiten(&b, &vorher, &fuellungen, tag, alt)?;
     } else if neu {
@@ -600,7 +600,7 @@ mod tests {
                 g.execution_id = "test.2.01".into();
                 antwort.push(Executions::CommissionReport(g));
             }
-            let daten = ausfuehrungen("U61723", antwort, 0, ende)?;
+            let daten = ausfuehrungen("U61723", &antwort, 0, ende)?;
             let [a, b] = daten.as_slice() else {
                 return Err("Beide Füllungen erwartet");
             };
@@ -660,7 +660,7 @@ mod tests {
             (ExecutionSide::Bought, Richtung::Kauf),
             (ExecutionSide::Sold, Richtung::Verkauf),
         ] {
-            let d = belege("U61723", vec![gebuehr(0.25), order(seite)], 0, ende)?;
+            let d = belege("U61723", &[gebuehr(0.25), order(seite)], 0, ende)?;
             let [f] = d.as_slice() else {
                 return Err("Anzahl");
             };
@@ -670,7 +670,7 @@ mod tests {
             assert_eq!(f.beleg.stueck, 2);
         }
         let kauf = || order(ExecutionSide::Bought);
-        let offen = ausfuehrungen("U61723", vec![kauf()], 0, ende)?;
+        let offen = ausfuehrungen("U61723", &[kauf()], 0, ende)?;
         assert!(matches!(offen.as_slice(),[f] if f.beleg.gebuehr.is_none() && f.beleg.stueck==2));
         for zeilen in [
             vec![kauf()],
@@ -678,9 +678,9 @@ mod tests {
             vec![kauf(), kauf(), gebuehr(0.25)],
             vec![kauf(), gebuehr(0.25), gebuehr(0.26)],
         ] {
-            assert!(belege("U61723", zeilen, 0, ende).is_err());
+            assert!(belege("U61723", &zeilen, 0, ende).is_err());
         }
-        assert!(belege("U99999", vec![kauf(), gebuehr(0.25)], 0, ende).is_err());
+        assert!(belege("U99999", &[kauf(), gebuehr(0.25)], 0, ende).is_err());
         Ok(())
     }
 

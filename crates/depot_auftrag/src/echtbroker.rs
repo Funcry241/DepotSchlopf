@@ -52,6 +52,7 @@ impl Sitzung<'_> {
         &self,
         a: &Versandabsicht,
         auftrag: &AuftragsBeleg,
+        erste: Option<schutz::Kennung>,
     ) -> Result<Brokerorder, Brokerausfall> {
         let erwartet = versand::limitorder(
             self.bereich.konto(),
@@ -72,12 +73,24 @@ impl Sitzung<'_> {
             a,
             auftrag,
             &self.stand,
-            (self.broker_id, passt),
+            (
+                erste.map(|k| k.id).or(self.broker_id),
+                erste.map(|k| k.api),
+                passt,
+            ),
         )?;
         let id = kennung(&blick.echo)?;
-        let journal = self.schutzjournal(a, auftrag, id)?;
+        let mut journal = self.schutzjournal(a, auftrag, id)?;
         let grenzen = journal.schutzgrenzen(a, id).map_err(|_| DATEN)?;
-        let beleg = blick.beleg(grenzen, passt)?;
+        let beleg = blick.beleg(
+            grenzen,
+            |teil, ende| {
+                journal
+                    .schutzfuellungen(self.bereich.konto(), a, id, teil, ende)
+                    .map_err(|_| DATEN)
+            },
+            passt,
+        )?;
         drop(journal);
         if beleg.broker_id != id {
             return Err(DATEN);
@@ -365,10 +378,12 @@ fn ausfuehren(
     };
     if offen {
         return match echtversand::wiederanlauf(&b, |a, l| {
-            if schutzlauf {
-                sitzung.schuetzen(a, l)?;
-            }
-            sitzung.lese_order(a, l)
+            let erste = if schutzlauf {
+                sitzung.schuetzen(a, l)?
+            } else {
+                None
+            };
+            sitzung.lese_order(a, l, erste)
         }) {
             Ok(Some(z)) if !z.offen() => Ok("Auftrag nach Wiederanlauf abgeglichen."),
             Ok(Some(_)) if schutzlauf => {
@@ -431,8 +446,8 @@ fn neuauftrag(
         frist,
     };
     match echtversand::auftragslauf(vor, &mut sender, depot_sammler::jetzt, |s, a, l| {
-        s.sitzung.schuetzen(a, l)?;
-        s.sitzung.lese_order(a, l)
+        let erste = s.sitzung.schuetzen(a, l)?;
+        s.sitzung.lese_order(a, l, erste)
     }) {
         Ok(Ausgang::Abgeglichen(z)) if !z.offen() => Ok("EUNL-Auftrag abgeglichen."),
         Ok(_) | Err(Fehler::Unklar(_)) => Err(OFFEN),

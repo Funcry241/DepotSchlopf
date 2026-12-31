@@ -1597,3 +1597,97 @@ fn schutzsaldo_konflikt_sperrt_ohne_storno_auch_nach_neustart() -> io::Result<()
     }
     Ok(())
 }
+
+#[test]
+fn teilausfuehrung_vor_abriss() -> io::Result<()> {
+    for fall in 0..10 {
+        let daten = Testdaten::neu()?;
+        let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+        let (_, _, order) = if fall >= 6 {
+            vier_stueck(&b)?
+        } else {
+            vor_buchung(&b)?
+        };
+        let mut j = Journal::oeffnen(&b.daten().join("journal.txt")).map_err(testfehler)?;
+        let a = j
+            .echtversand_absicht(1)
+            .ok_or_else(|| testfehler("Absicht"))?;
+        let mut f = order
+            .ausfuehrungen
+            .first()
+            .ok_or_else(|| testfehler("Füllung"))?
+            .clone();
+        let mut teil = Vec::new();
+        match fall {
+            0 => f.stueck = 11,
+            1 => {
+                f.stueck = 6;
+                teil.push(f.clone());
+                f.id = "DEF".into();
+                f.stueck = 5;
+            }
+            2 => {
+                f.zeit =
+                    Zeitpunkt::lies("2026-11-02T09:59:59Z").ok_or_else(|| testfehler("Zeit"))?
+            }
+            3 => {
+                f.zeit =
+                    Zeitpunkt::lies("2026-11-03T10:00:00Z").ok_or_else(|| testfehler("Zeit"))?
+            }
+            4 => f.kurs = Cent(9601),
+            5 => f.gebuehr = Some(Cent(9999)),
+            6 => {
+                f.stueck = 3;
+                f.gebuehr = None;
+            }
+            7 => f.gebuehr = Some(Cent(51)),
+            8 => f.gebuehr = None,
+            _ => {}
+        }
+        teil.push(f);
+        let r = j
+            .schutzfuellungen(KONTO, &a, 4711, &teil, false)
+            .map_err(|_| Brokerausfall::Unvollstaendig)
+            .and(Err::<(), _>(Brokerausfall::KeineAntwort));
+        assert_eq!(
+            r,
+            Err(if fall < 8 {
+                Brokerausfall::Unvollstaendig
+            } else {
+                Brokerausfall::KeineAntwort
+            }),
+            "Fall {fall}"
+        );
+        if fall == 5 {
+            assert!(
+                j.stand()
+                    .beobachtungen()
+                    .iter()
+                    .any(|(_, t)| t.contains(";ABC;") && t.ends_with(";9999"))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn gebuchte_fuellung_ohne_provision_bleibt_gebunden() -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let (_, _, order) = vier_stueck(&b)?;
+    let j = Journal::oeffnen(&b.daten().join("journal.txt")).map_err(testfehler)?;
+    let mut f = order
+        .ausfuehrungen
+        .first()
+        .ok_or_else(|| testfehler("Füllung"))?
+        .clone();
+    f.gebuehr = None;
+    let passt = |f| {
+        j.stand()
+            .echtteil_passt(KONTO, &order.referenz, 4711, 123, Richtung::Kauf, f)
+    };
+    assert!(passt(&f));
+    f.stueck = 3;
+    assert!(!passt(&f));
+    Ok(())
+}
