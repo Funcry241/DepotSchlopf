@@ -1,0 +1,81 @@
+name: Dev-Drive-Messung (Wegwerf, kein Merge)
+
+# Vorlage von Dachs für Gitmaus. Nur Messung: volles Gate unter Windows einmal auf dem Runner-Temp (NTFS, D:)
+# und einmal auf einem Dev Drive (ReFS). Kein Cache, kein Artefakt, kein Status für PRs.
+on:
+  push:
+    branches: [gitmaus/devdrive-messung]  # nur auf dem Messzweig der Gitmaus
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: gate (${{ matrix.laufwerk }} ${{ matrix.runde }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        laufwerk: [ntfs, devdrive]
+        runde: [1, 2, 3]
+    steps:
+      - name: Zeilenenden beim Checkout festlegen
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Rust-Werkzeugkette aus rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Laufwerk für Bau und Tests vorbereiten
+        shell: pwsh
+        run: |
+          $status = Get-MpComputerStatus -ErrorAction SilentlyContinue
+          "Echtzeitschutz: $($status.RealTimeProtectionEnabled)"
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          if ("${{ matrix.laufwerk }}" -eq "devdrive") {
+            $vhd = "D:\devdrive.vhdx"
+            @"
+          create vdisk file=$vhd maximum=40960 type=expandable
+          select vdisk file=$vhd
+          attach vdisk
+          create partition primary
+          assign letter=R
+          "@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\dd.txt"
+            diskpart /s "$env:RUNNER_TEMP\dd.txt" | Out-Host
+            try {
+              Format-Volume -DriveLetter R -DevDrive -FileSystem ReFS -Confirm:$false -Force | Out-Host
+              "Format: DevDrive ReFS"
+            } catch {
+              "DevDrive nicht verfügbar ($($_.Exception.Message)), ReFS ohne DevDrive"
+              Format-Volume -DriveLetter R -FileSystem ReFS -Confirm:$false -Force | Out-Host
+            }
+            fsutil devdrv query R: | Out-Host
+            $ziel = "R:\temp"
+          } else {
+            $ziel = "$env:RUNNER_TEMP\temp"
+          }
+          New-Item -ItemType Directory -Force $ziel | Out-Null
+          "TEMP=$ziel" >> $env:GITHUB_ENV
+          "TMP=$ziel" >> $env:GITHUB_ENV
+          "Ziel: $ziel"
+      - name: Volles Gate (wie im Updater, ohne Teilauftrag)
+        shell: pwsh
+        run: |
+          $start = Get-Date
+          cargo run -q -p depot_kodex -- --voll --basis HEAD 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\gate.log"
+          $code = $LASTEXITCODE
+          $dauer = [int]((Get-Date) - $start).TotalSeconds
+          "MESSUNG laufwerk=${{ matrix.laufwerk }} runde=${{ matrix.runde }} exit=$code gesamt_s=$dauer"
+          exit $code
+      - name: Messwerte zusammenfassen
+        if: always()
+        shell: pwsh
+        run: |
+          $log = Get-Content "$env:RUNNER_TEMP\gate.log" -ErrorAction SilentlyContinue
+          $log | Select-String -Pattern 'Dauer:|Vollmessung|Testprogramme,|Gate offen|test result' | ForEach-Object { $_.Line }
+          $prog = $log | Select-String -Pattern 'Testprogramm (\S+) · Exit (\d+) · (\d+) ms' | ForEach-Object { $_.Matches[0] }
+          "Programme: $($prog.Count), nicht Exit 0: $(($prog | Where-Object { $_.Groups[2].Value -ne '0' }).Count)"
+          $prog | Sort-Object { [int]$_.Groups[3].Value } -Descending | Select-Object -First 8 | ForEach-Object { "LANG $($_.Groups[1].Value) $($_.Groups[3].Value) ms" }
+          $faelle = ($log | Select-String -Pattern 'test result: ok\. (\d+) passed' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Sum).Sum
+          "FAELLE bestanden=$faelle"
