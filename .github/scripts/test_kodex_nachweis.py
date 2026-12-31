@@ -93,15 +93,10 @@ class Nachweis(unittest.TestCase):
         self.windows_update["steps"][0]["conclusion"] = "skipped"
         self.assertIsNone(self.finde())
 
-    def test_mitlaufende_gegenprobe_traegt_den_nachweis(self):
+    def test_frueherer_zusatzjob_traegt_keinen_nachweis(self):
+        # Der Job kodex-windows-update-zusatz existiert nicht mehr und zählt nicht.
         pflicht = {**self.windows_update, "conclusion": "skipped", "steps": []}
         self.windows_update["name"] = "kodex-windows-update-zusatz"
-        self.jobs["jobs"] = [pflicht, self.windows_update]
-        self.assertEqual(self.finde(), 42)
-
-    def test_mitlaufende_gegenprobe_rot_traegt_keinen_nachweis(self):
-        pflicht = {**self.windows_update, "conclusion": "skipped", "steps": []}
-        self.windows_update.update(name="kodex-windows-update-zusatz", conclusion="failure")
         self.jobs["jobs"] = [pflicht, self.windows_update]
         self.assertIsNone(self.finde())
 

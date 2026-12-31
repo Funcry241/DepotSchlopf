@@ -49,8 +49,7 @@ def form_treffer(beleg, lauf, repo_id):
     )
 
 
-# Pflicht- oder mitlaufende Gegenprobe: beide führen dieselben Schritte aus.
-UPDATE_JOBS = ("kodex-windows-update", "kodex-windows-update-zusatz")
+UPDATE_JOBS = ("kodex-windows-update",)
 
 
 def windows_update_bestanden(jobs):

@@ -1355,6 +1355,11 @@ mod langfrist {
 
 #[test]
 fn dividende_ex_tag_in_euro_und_split_bleibt_gesperrt() -> Test {
+    dividende_mit_referenz(true)?;
+    dividende_mit_referenz(false)
+}
+
+fn dividende_mit_referenz(mit_open: bool) -> Test {
     let ort = Ort::neu()?;
     let mut journal = ort.journal()?;
     let abruf = "2026-11-23T12:00:00Z";
@@ -1382,9 +1387,12 @@ fn dividende_ex_tag_in_euro_und_split_bleibt_gesperrt() -> Test {
         text.as_bytes(),
         isin(NVDA)?,
         schlusskurs,
-    )?
-    .mit_eroeffnung(preis, &fx)
-    .ok_or("Eröffnung")?;
+    )?;
+    let beleg = if mit_open {
+        beleg.mit_eroeffnung(preis, &fx).ok_or("Eröffnung")?
+    } else {
+        beleg.mit_ezb_ohne_eroeffnung(&fx)
+    };
     journal.belege_kurs(&beleg).map_err(|e| format!("{e:?}"))?;
     let bekannt = "2026-11-25T06:00:00Z";
     meldung(

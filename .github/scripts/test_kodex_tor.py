@@ -119,10 +119,6 @@ def check_job_dependencies(workflow):
             "needs.windows-update-filter.result == 'success' && "
             "needs.windows-update-filter.outputs.update == 'true'"
         ),
-        "kodex-windows-update-zusatz": (
-            "needs.windows-update-filter.result == 'success' && "
-            "needs.windows-update-filter.outputs.zusatz == 'true'"
-        ),
     }
     for name, further_condition in filters.items():
         job = jobs[name]
@@ -142,7 +138,7 @@ def check_job_dependencies(workflow):
             process = subprocess.run(["bash", "-c", commands], capture_output=True, text=True,
                                      env={**os.environ, "TOR": state, "TOR_START": start, "TOR_GRUND": "Test"})
             assert process.returncode == expected, (name, state, start, process.stdout, process.stderr)
-    print("Sechs Folgejobs brauchen die Startfreigabe. Beide Pflichtchecks bleiben bei Sperre rot.")
+    print("Fünf Folgejobs brauchen die Startfreigabe. Beide Pflichtchecks bleiben bei Sperre rot.")
 
 
 def main():

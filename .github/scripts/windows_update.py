@@ -3,9 +3,7 @@ import argparse
 from fnmatch import fnmatchcase
 import os
 import subprocess
-import sys
 
-from kodex_nachweis import ereignis_daten, pr_belegname
 
 
 def reine_aenderungsnotiz(pfad):
@@ -29,19 +27,6 @@ def update_noetig(ereignis, pfade):
         )
         for pfad in pfade
     )
-
-
-def zusatzpruefung():
-    """Eine zusätzliche Gegenprobe lohnt nur für einen möglichen PR-Nachweis."""
-    if not os.environ.get("GITHUB_EVENT_PATH"):
-        return False
-    try:
-        ereignis = ereignis_daten()
-        return ereignis["pull_request"]["draft"] is False and pr_belegname(ereignis) is not None
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as fehler:
-        # Nur die Zusatzprüfung entfällt. Basisprüfung und Pflichtpfade stehen davor.
-        print(f"Kein PR-Nachweis planbar ({type(fehler).__name__}).", file=sys.stderr)
-        return False
 
 
 def windows_gruen(filter_ergebnis, noetig, gate, update):
@@ -69,12 +54,9 @@ def main():
                 ["git", "diff", "--name-only", "--no-renames", "-z", f"{args.basis}...{args.head}", "--"]
             )
             pfade = [os.fsdecode(pfad) for pfad in diff.split(b"\0") if pfad]
+        # Ohne Update-relevanten Pfad prüft main nach dem Merge selbst (Otter 31.12.2026).
         noetig = update_noetig(args.ereignis, pfade)
-        # Nur mit erfolgreicher Gegenprobe kann main den ganzen PR-Lauf übernehmen.
-        # Ohne Update-relevanten Pfad läuft sie dafür nur mit; der PR wartet nicht.
-        zusatz = not noetig and zusatzpruefung()
         print("update=" + ("true" if noetig else "false"))
-        print("zusatz=" + ("true" if zusatz else "false"))
         return 0
 
     filter_ergebnis = os.environ["FILTER"]

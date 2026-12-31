@@ -12,13 +12,16 @@ import tempfile
 
 from kodex_teile import nur_teillauf, ohne_teilauftrag
 
-ALT = "b40490952c6ad49db7cac18f56c27b97adcbcdb4"
+# Ältester abzusichernder Stand: Otters installierter Stand vom 31.12.2026 (#2643).
+# DepotSchlopf läuft nur auf diesem einen PC (Otter, 31.12.2026 17:17 UTC).
+ALT = "1b315cd73c54ffb60acb5a1babb355889ee8c4fe"
 
 
 def phasen(zeilen, neu):
     """Git-Zeitmarken des Alt-Updaters. Die inneren Cargo-Aufrufe erben die Spur nicht."""
     baum = ["rev-parse", "--verify", neu + "^{tree}"]
     reset = ["reset", "-q"]
+    stapel = ["cat-file", "--batch"]
     offen = {}
     aufrufe = []
     for zeile in zeilen:
@@ -31,7 +34,7 @@ def phasen(zeilen, neu):
             if eintrag["argv"][1:2] != ["-C"]:
                 continue
             args = eintrag["argv"][3:]
-            if args in (baum, reset) or args[:2] == ["cat-file", "blob"]:
+            if args in (baum, reset, stapel):
                 offen[sid] = (args, eintrag["time"])
         elif eintrag["event"] == "exit" and sid in offen:
             args, start = offen.pop(sid)
@@ -43,18 +46,12 @@ def phasen(zeilen, neu):
                 raise ValueError
             aufrufe.append((args, von, bis))
 
-    # b404909 liest dieselben Blobs beim Kopieren und bei beiden Nachvergleichen.
-    # Zwischen den Durchgängen liegen Gate bzw. Datenprobe samt Vor- und Nacharbeit.
-    befehle = [args for args, _, _ in aufrufe]
-    trennung = befehle.index(reset)
-    blobs = befehle[1:trennung]
-    if (offen or not blobs or any(len(b) != 3 or b[:2] != ["cat-file", "blob"] for b in blobs)
-            or befehle != [baum] + blobs + [reset] + blobs * 2):
+    # Seit #856 liest der Alt-Updater alle Blobs eines Durchgangs mit einem
+    # `cat-file --batch`: Kopie, Nachvergleich nach dem Gate, Nachvergleich nach der Datenprobe.
+    if offen or [args for args, _, _ in aufrufe] != [baum, stapel, reset, stapel, stapel]:
         raise ValueError
-    vergleiche = aufrufe[trennung + 1:]
-    erster, zweiter = vergleiche[:len(blobs)], vergleiche[len(blobs):]
-    grenzen = [aufrufe[0][1], aufrufe[trennung][2], erster[0][1], erster[-1][2],
-               zweiter[0][1], zweiter[-1][2]]
+    _, kopie, zurueck, erster, zweiter = aufrufe
+    grenzen = [aufrufe[0][1], zurueck[2], erster[1], erster[2], zweiter[1], zweiter[2]]
     namen = ["Kopie", "Inneres Gate inkl. Nebenzeiten", "Nachvergleich nach Gate",
              "Datenprobe inkl. Nebenzeiten", "Nachvergleich nach Datenprobe"]
     return "\n".join(
