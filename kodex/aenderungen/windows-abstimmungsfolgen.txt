@@ -1,0 +1,4 @@
+klasse: TestOnly
+zweck: Unter Windows die Abstimmungsfolgen mit einem Arbeiter messen. Alle Fälle und die Gegenprobe mit einem und vier Arbeitern bleiben erhalten.
+pfade:
+crates/depot_sim/tests/invarianten.rs

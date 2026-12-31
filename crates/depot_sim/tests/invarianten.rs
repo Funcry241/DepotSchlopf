@@ -454,7 +454,10 @@ fn abstimmung_fuehrt_nur_aus_was_beide_zuletzt_tragen() -> Result<(), String> {
             folgen.push(f);
         }
     }
-    let offen = pruefe_abstimmungsfolgen(&folgen, 4, pruefe)?;
+    // Unter Windows laufen bereits mehrere Testprogramme mit eigenen Journalen parallel.
+    // Die 220 Folgen hier nacheinander prüfen, die Parallelitätsgegenprobe bleibt separat.
+    let arbeiter = if cfg!(windows) { 1 } else { 4 };
+    let offen = pruefe_abstimmungsfolgen(&folgen, arbeiter, pruefe)?;
     if offen.is_empty() {
         Ok(())
     } else {
