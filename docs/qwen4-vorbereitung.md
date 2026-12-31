@@ -31,7 +31,7 @@ Die Vorprüfung endet vor diesem Versuch. Ein späterer Wechsel braucht einen ge
 
 ## Einmalige Nachtmessung mit Papierbelegen
 
-Unter Windows meldet `cargo run --locked -p depot_berater -- lokale-ki qwen4-messung` zunächst den freien Platz auf dem Datenlaufwerk. Vor einem **separaten** Download von rund 37 GB müssen mindestens 45 GB frei sein und Otter muss ihn einmalig bestätigen. Das Werkzeug hat keinen Downloadpfad. Die Messung setzt beide vollständigen lokalen GGUF-Modellstände unter `daten/lokal/qwen4-messung/modelle` voraus. Für die Kopie von Qwen 3.6 zusätzlich Platz einplanen. Keine Verknüpfungen auf die Dienstablage verwenden.
+Unter Windows meldet `cargo run --locked -p depot_berater -- lokale-ki qwen4-messung` zunächst den freien Platz auf dem Datenlaufwerk. Vor einem **separaten** Download von rund 37 GB müssen mindestens 45 GB frei sein und Otter muss ihn einmalig bestätigen. Die Messung selbst lädt nichts herunter. Die Messung setzt beide vollständigen lokalen GGUF-Modellstände unter `daten/lokal/qwen4-messung/modelle` voraus. Für die Kopie von Qwen 3.6 zusätzlich Platz einplanen. Keine Verknüpfungen auf die Dienstablage verwenden.
 
 Bei ruhendem Dienst und ruhender GPU zwischen 01 und 05 Uhr Frankfurter Zeit den unabhängig bestätigten vollständigen Abdruck einsetzen.
 
@@ -46,3 +46,19 @@ Zum Abbrechen die Datei `daten/lokale-ki/qwen4-abbruch` anlegen. Ein aktiver Die
 Nur ein vollständiger Durchlauf erzeugt einen neuen Bericht unter `daten/lokale-ki/qwen4-<Zeit>.txt`. Er enthält keine Belegtexte. Qwen 4 muss kalt und warm jeweils mindestens gleich viele gültige Antworten wie Qwen 3.6 liefern und darf pro Beleg höchstens die 1,5-fache Zeit benötigen. Nach dem Beenden von Qwen 4 muss ein falscher Modellabdruck abgewiesen werden, der Start eines absichtlich fehlenden Testmodells lokal mit HTTP 404 scheitern und die erste Antwort des geprüften Qwen 3.6 gültig sein. Diese isolierte Rückfallprobe verändert keine produktiven Aliasnamen. Ohne Nachweis lautet das Ergebnis „verwerfen“. Auch ein bestandener Versuch aktiviert kein Modell.
 
 Die Zeitprobe verwendet simulierte Zeiten für 80 Aufrufe und zwei Vorbereitungen. Die tatsächliche Laufdauer, der Windows-Prozessschutz und die P40 mit CPU-Auslagerung sind noch nicht auf der Zielhardware erprobt. Das Zeitlimit des Dienstes bleibt unverändert.
+
+## Einmaliger Download vor der Nachtmessung
+
+Erst mit der Vorprüfung `qwen4-vorpruefung --manifest` den vollständigen SHA-256 ermitteln und unabhängig bestätigen. Nur mit Otters einmaliger Freigabe für das Testmodell ausführen. Die Platzprüfung gilt für Qwen 4 allein.
+
+```text
+cargo run --locked -p depot_berater -- lokale-ki qwen4-download --freigabe <SHA256>
+```
+
+Der Befehl läuft unter Windows im selben Nachtfenster mit ruhendem Dienst und denselben Abbruchprüfungen. Für den Transfer ohne Modellstart gelten höchstens drei Stunden bis spätestens 05 Uhr. Beim ersten Abruf müssen mindestens 45 GB frei sein. Manifestbytes, Docker-Content-Digest und bestätigter Abdruck müssen übereinstimmen. Der eigene Ollama-Server lädt ausschließlich den festgelegten Kandidaten in den Ordner `daten/lokal/qwen4-messung/eingang`. Erst nach bestätigtem lokalen Abdruck und Serverende wird daraus `modelle`. Ein vorhandenes Ziel verhindert einen erneuten Abruf.
+
+Bei einem Abbruch denselben Befehl mit demselben vollständigen SHA-256 ohne Präfix erneut ausführen. Die Datei `eingang.sha256` neben dem Eingang bindet ihn an das bestätigte Manifest. Auch die Registry muss weiterhin denselben Abdruck liefern. Bei einem fehlenden oder abweichenden Vermerk, fremden Paketbestandteilen, Verknüpfungen oder einem parallelen Abruf stoppt der Befehl. Es gibt keine automatische Wiederholung oder Bereinigung.
+
+Für die Fortsetzung müssen freier Platz und vorhandene Paketdaten zusammen mindestens 45 GB ergeben. Zusätzlich müssen für die fehlenden Daten und 5 GB Reserve genügend Bytes frei sein. Manifest und Teilvermerke zählen nicht zu den Paketdaten. Ollama erhält denselben Eingangsordner und kann dort Teilstücke wiederverwenden. Sind Manifest und alle Bestandteile vollständig, entfällt der erneute Pull. Die lokale Modellprüfung bleibt verpflichtend.
+
+Anschließend die geprüfte lokale Kopie von Qwen 3.6 in derselben Testablage wie oben beschrieben bereitstellen. Der Befehl lädt keine weiteren Modelle, startet keine Messung und ändert die produktive Auswahl nicht.
