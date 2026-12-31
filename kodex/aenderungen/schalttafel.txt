@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Obere Schalttafel mit klar getrennten Anzeigen und drei Schalterstellungen gestalten. Der Einbauplatz des Not-Halts bleibt beim Scrollen erhalten.
+pfade:
+crates/depot_dienst/src/assets/stil.css
