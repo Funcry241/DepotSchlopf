@@ -424,6 +424,15 @@ jobs:
           path: ${{ steps.bauordner.outputs.pfad }}/kodex-testdauern-${{ matrix.teil }}-von-4.txt
           key: kodex-zeiten-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.teil }}-von-4-${{ github.sha }}
           restore-keys: kodex-zeiten-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.teil }}-von-4-
+      # G01 läuft bei der Viererteilung in Teil 3. Nur Teil 1 speichert den gemeinsamen Bauordner.
+      - name: Bauordner der Compilerprobe laden
+        id: sonde
+        if: ${{ matrix.teil == 3 && steps.bauordner.outputs.sonde != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ${{ steps.bauordner.outputs.sonde }}
+          key: kodex-sonde-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Gate und Assistenten-Export unter Windows
         shell: pwsh
         env:
@@ -446,6 +455,13 @@ jobs:
         with:
           path: ${{ steps.bauordner.outputs.pfad }}
           key: kodex-bau-v1-gate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+      - name: Geprüften Bauordner der Compilerprobe speichern
+        if: ${{ success() && matrix.teil == 3 && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bauordner.outputs.sonde != '' && steps.sonde.outputs.cache-primary-key != '' && steps.sonde.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ${{ steps.bauordner.outputs.sonde }}
+          key: ${{ steps.sonde.outputs.cache-primary-key }}
       - name: Eigene Testzeiten speichern
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.teilzeiten.outputs.cache-hit != 'true' && matrix.teil != 1 && steps.bauordner.outputs.pfad != '' }}
         continue-on-error: true
