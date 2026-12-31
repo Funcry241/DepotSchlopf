@@ -378,16 +378,23 @@ fn orders_lesen(
     konto: &str,
     diagnose_aktiv: bool,
 ) -> Result<Vec<OffeneOrder>, &'static str> {
-    let mut orders = Vec::new();
-    let mut ids = BTreeSet::new();
-    for meldung in client
+    let meldungen = client
         .all_open_orders()
         .and_then(|sub| sub.collect_to_end_within(FRIST))
         .map_err(|e| {
             diagnose::fehler(diagnose_aktiv, &e);
             "Offene Orders wurden nicht vollständig gelesen."
-        })?
-    {
+        })?;
+    orders_aus_meldungen(meldungen, konto)
+}
+
+fn orders_aus_meldungen(
+    meldungen: Vec<Orders>,
+    konto: &str,
+) -> Result<Vec<OffeneOrder>, &'static str> {
+    let mut orders = Vec::new();
+    let mut ids = BTreeSet::new();
+    for meldung in meldungen {
         let Orders::OrderData(o) = meldung else {
             continue;
         };

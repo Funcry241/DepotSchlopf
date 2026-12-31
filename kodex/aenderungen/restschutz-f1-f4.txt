@@ -13,7 +13,9 @@ crates/depot_dienst/tests/programmstand.rs
 crates/depot_journal/src/datei.rs
 crates/depot_journal/src/datei/schutzbestand.rs
 crates/depot_kern/src/messlatte.rs
+crates/depot_sammler/src/ibkr.rs
 crates/depot_sammler/src/ibkr/echtabgleich/handel.rs
+crates/depot_sammler/src/ibkr/pilotstand.rs
 docs/ibkr-erstfreigabe.md
 kodex/festschreibung.txt
 kodex/freigaben/restschutz-f1-f4.txt

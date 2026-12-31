@@ -229,14 +229,13 @@ pub struct Orderblick<'a> {
     pub zustand: KontoStatus,
 }
 
-fn orderfund(
-    listen: Result<(Vec<Orders>, Vec<Orders>), &'static str>,
+fn pruefe_referenz(
+    liste: &[Orders],
     referenz: &str,
     bekannt: Option<u64>,
-) -> Result<(OrderData, KontoStatus), Brokerausfall> {
-    let (offen, erledigt) = listen.map_err(|_| Brokerausfall::KeineAntwort)?;
+) -> Result<bool, Brokerausfall> {
     let mut gefunden = false;
-    for meldung in offen.iter().chain(&erledigt) {
+    for meldung in liste {
         let Orders::OrderData(o) = meldung else {
             continue;
         };
@@ -246,9 +245,30 @@ fn orderfund(
         {
             return Err(Brokerausfall::Unvollstaendig);
         }
+        if passt && gefunden {
+            return Err(Brokerausfall::Unvollstaendig);
+        }
         gefunden |= passt;
     }
-    if !gefunden {
+    Ok(gefunden)
+}
+
+fn orderfund(
+    offen: Result<Vec<Orders>, &'static str>,
+    erledigt: impl FnOnce() -> Result<Vec<Orders>, &'static str>,
+    referenz: &str,
+    bekannt: Option<u64>,
+) -> Result<(OrderData, KontoStatus), Brokerausfall> {
+    let offen = offen.map_err(|_| Brokerausfall::KeineAntwort)?;
+    // Erst die vollständige erste Liste prüfen. Ein späterer Timeout
+    // darf einen bereits belegten Widerspruch nicht verdecken.
+    let aktiv = pruefe_referenz(&offen, referenz, bekannt)?;
+    if aktiv {
+        treffer(&offen, &[], referenz).map_err(|_| Brokerausfall::Unvollstaendig)?;
+    }
+    let erledigt = erledigt().map_err(|_| Brokerausfall::KeineAntwort)?;
+    let beendet = pruefe_referenz(&erledigt, referenz, bekannt)?;
+    if !aktiv && !beendet {
         return Err(Brokerausfall::KeineAntwort);
     }
     treffer(&offen, &erledigt, referenz).map_err(|_| Brokerausfall::Unvollstaendig)
@@ -271,7 +291,8 @@ pub fn orderstand<'a>(
         return Err(Brokerausfall::Unvollstaendig);
     }
     let (echo, zustand) = orderfund(
-        pilotstand::orderlisten(client),
+        pilotstand::offene_orders(client),
+        || pilotstand::erledigte_orders(client),
         a.referenz(),
         bekannt.or(gesendet),
     )?;
@@ -292,15 +313,35 @@ pub fn orderstand<'a>(
     })
 }
 
+fn schutzorders(
+    meldungen: Result<Vec<Orders>, &'static str>,
+    konto: &str,
+) -> Result<Vec<OffeneOrder>, Brokerausfall> {
+    let roh = meldungen.map_err(|_| Brokerausfall::KeineAntwort)?;
+    crate::ibkr::orders_aus_meldungen(roh, konto).map_err(|_| Brokerausfall::Unvollstaendig)
+}
+
+fn schutzauszug(client: &Client, konto: &str) -> Result<Auszug, Brokerausfall> {
+    use crate::ibkr::{positionen_lesen, summen_lesen};
+    Ok(Auszug {
+        salden: summen_lesen(client, konto, false, false)
+            .map_err(|_| Brokerausfall::KeineAntwort)?
+            .0,
+        positionen: positionen_lesen(client, konto, false)
+            .map_err(|_| Brokerausfall::KeineAntwort)?,
+        orders: schutzorders(pilotstand::offene_orders(client), konto)?,
+    })
+}
+
 fn schutzpaar(
-    mut lesen: impl FnMut() -> Result<Auszug, &'static str>,
+    mut lesen: impl FnMut() -> Result<Auszug, Brokerausfall>,
     zustand: KontoStatus,
     echo: &OrderData,
     stueck: u64,
     reserve: Cent,
 ) -> Result<Kontoauszug, Brokerausfall> {
     let mut abruf = || {
-        let ist = lesen().map_err(|_| Brokerausfall::KeineAntwort)?;
+        let ist = lesen()?;
         // Ein positiver Identitätskonflikt bleibt auch bei einem späteren
         // Timeout oder einer zwischenzeitlichen Ausführung ein Widerspruch.
         if ist.orders.iter().any(|o| {
@@ -337,7 +378,7 @@ impl Orderblick<'_> {
             .flatten()
             .ok_or(Brokerausfall::Unvollstaendig)?;
         schutzpaar(
-            || auszug(self.client, konto),
+            || schutzauszug(self.client, konto),
             self.zustand,
             &self.echo,
             self.auftrag.stueck,
@@ -437,20 +478,71 @@ mod tests {
             }
             order
         };
-        for listen in [
-            Ok((vec![fremd(OrderStatusKind::Submitted)], vec![])),
-            Ok((vec![], vec![fremd(OrderStatusKind::Filled)])),
+        for (offen, erledigt) in [
+            (vec![fremd(OrderStatusKind::Submitted)], vec![]),
+            (vec![], vec![fremd(OrderStatusKind::Filled)]),
         ] {
             assert!(matches!(
-                orderfund(listen, "A", Some(4711)),
+                orderfund(Ok(offen), || Ok(erledigt), "A", Some(4711)),
                 Err(Brokerausfall::Unvollstaendig)
             ));
         }
-        for listen in [Err("Timeout"), Ok((vec![], vec![]))] {
+        for offen in [Err("Timeout"), Ok(vec![])] {
             assert!(matches!(
-                orderfund(listen, "A", Some(4711)),
+                orderfund(offen, || Ok(vec![]), "A", Some(4711)),
                 Err(Brokerausfall::KeineAntwort)
             ));
+        }
+    }
+
+    fn roh(referenz: &str) -> Orders {
+        let mut order = echo(referenz, OrderStatusKind::Submitted);
+        if let Orders::OrderData(o) = &mut order {
+            o.order.perm_id = 4711;
+            o.order.account = "U1".into();
+            o.order.total_quantity = 10.0;
+            o.order.action = ibapi::orders::Action::Buy;
+            o.contract.contract_id = 123;
+            o.contract.currency = "EUR".into();
+        }
+        order
+    }
+
+    #[test]
+    fn schutzabruf_doppelte_id_mit_zwei_referenzen_sperrt() {
+        for r in ["A", "B"] {
+            assert!(schutzorders(Ok(vec![roh(r)]), "U1").is_ok());
+        }
+        for (a, b) in [("A", "B"), ("B", "A")] {
+            assert!(matches!(
+                schutzorders(Ok(vec![roh(a), roh(b)]), "U1"),
+                Err(Brokerausfall::Unvollstaendig)
+            ));
+        }
+        assert!(matches!(
+            schutzorders(Err("Timeout"), "U1"),
+            Err(Brokerausfall::KeineAntwort)
+        ));
+    }
+
+    #[test]
+    fn offene_fremdreferenz_bleibt_trotz_timeout_der_erledigten_gesperrt() {
+        for (referenz, erwartet) in [
+            ("A", Brokerausfall::KeineAntwort),
+            ("B", Brokerausfall::Unvollstaendig),
+        ] {
+            let mut abgerufen = false;
+            let befund = orderfund(
+                Ok(vec![roh(referenz)]),
+                || {
+                    abgerufen = true;
+                    Err("Timeout")
+                },
+                "A",
+                Some(4711),
+            );
+            assert_eq!(befund.err(), Some(erwartet));
+            assert_eq!(abgerufen, referenz == "A");
         }
     }
 
@@ -483,7 +575,13 @@ mod tests {
         ));
         assert!(schutzpaar(|| auszug("A"), zustand, &o, 10, Cent(0)).is_ok());
         assert!(matches!(
-            schutzpaar(|| Err("Timeout"), zustand, &o, 10, Cent(0)),
+            schutzpaar(
+                || Err(Brokerausfall::KeineAntwort),
+                zustand,
+                &o,
+                10,
+                Cent(0)
+            ),
             Err(Brokerausfall::KeineAntwort)
         ));
         Ok(())
