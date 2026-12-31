@@ -5005,3 +5005,126 @@ fn weltprognose_am_montagmorgen_behaelt_freitagskurs_und_entscheidungsdatum() ->
     );
     Ok(())
 }
+
+fn jahreskurse(
+    j: &mut Journal,
+    liste: &Universum,
+    abruf: Zeitpunkt,
+    xetra: Datum,
+    nyse: Datum,
+) -> Result<(), String> {
+    use depot_kern::Boerse;
+    for wert in liste.instrumente() {
+        let isin = &wert.isin;
+        let b = some(depot_kern::liste::boerse_von(isin), "Börse")?;
+        let (quelle, bezug) = match b {
+            Boerse::Xetra => ("alphavantage", xetra),
+            Boerse::Nyse => ("tiingo", nyse),
+        };
+        for datum in [some(b.bezugstag(bezug), "Vergleich")?, bezug] {
+            let zeit = some(b.schluss(datum), "Schluss")?;
+            let kurs = vorbedingung(
+                Kurs::neu(Cent(23_010), "EUR", datum, zeit, Herkunft::Quelle),
+                "Kurs",
+            )?;
+            let beleg = vorbedingung(
+                KursBeleg::neu(quelle, abruf, b"Jahresprobe", isin.clone(), kurs),
+                "Beleg",
+            )?;
+            vorbedingung(j.belege_kurs(&beleg), "Kurs speichern")?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn erster_montag_2027_nutzt_je_boerse_den_letzten_schluss() -> Result<(), String> {
+    use depot_kern::Boerse;
+    let ort = Ort::neu()?;
+    let sap = sap()?;
+    let jpm = vorbedingung(Isin::neu("US46625H1005"), "JPM")?;
+    let mut werte = universum()?.instrumente().to_vec();
+    werte.push(Instrument {
+        isin: jpm.clone(),
+        name: "JPM".into(),
+        art: InstrumentArt::Aktie,
+    });
+    let liste = Universum::neu(werte);
+    let montag = some(Datum::lies("2027-01-04"), "Montag")?;
+    let mittwoch = some(Datum::lies("2026-12-30"), "Xetra")?;
+    let silvester = some(Datum::lies("2026-12-31"), "NYSE")?;
+    let mut j = ort.oeffnen()?;
+    let mut k = konto(&ort, &j)?;
+    let stumm = |j: &mut Journal, k: &mut Papierdatei, tag| {
+        vorbedingung(
+            papiertag(j, tag, &liste, &start()?, &mut Stumm, &mut Stumm, k),
+            "Papiertag",
+        )
+    };
+    for tag in [silvester, montag] {
+        let abruf = some(Zeitpunkt::frankfurt(tag, 7, 30, 0), "Morgen")?;
+        jahreskurse(
+            &mut j,
+            &liste,
+            abruf,
+            mittwoch,
+            if tag == montag { silvester } else { mittwoch },
+        )?;
+        let (mut dachs, mut maus) = if tag == montag {
+            kaeufer(tag, &sap)
+        } else {
+            (Drehbuch::default(), Drehbuch::default())
+        };
+        let aus = vorbedingung(
+            papiertag(
+                &mut j,
+                tag,
+                &liste,
+                &start()?,
+                &mut dachs,
+                &mut maus,
+                &mut k,
+            ),
+            "Papiertag",
+        )?;
+        assert!(matches!(aus, Ausgang::Abgeschlossen { datum, .. } if datum == tag));
+        if tag == montag {
+            assert!(dachs.aufrufe > 0 && maus.aufrufe > 0);
+        }
+        drop((j, k));
+        j = ort.oeffnen()?;
+        k = konto(&ort, &j)?;
+    }
+    let replay = vorbedingung(
+        depot_sim::papiertag_wiederabspielen(j.stand(), &liste, montag),
+        "Wiederholung",
+    )?;
+    assert_eq!(
+        replay.kurse.eintrag(&sap).map(Kurs::handelstag),
+        Some(mittwoch)
+    );
+    assert_eq!(
+        replay.kurse.eintrag(&jpm).map(Kurs::handelstag),
+        Some(silvester)
+    );
+    let order = some(j.stand().offene_auftraege().next(), "Montagsorder")?;
+    let nr = order.beleg.nr;
+    assert_eq!(order.versand, Zeitpunkt::frankfurt(montag, 7, 30, 0));
+    assert_eq!(order.frist, Boerse::Xetra.schluss(montag));
+    assert!(order.ausfuehrungen.is_empty());
+    let erneut = stumm(&mut j, &mut k, montag)?;
+    assert_eq!(erneut, Ausgang::SchonAbgeschlossen(montag));
+    assert_eq!(j.stand().offene_auftraege().count(), 1);
+    let dienstag = some(Datum::lies("2027-01-05"), "Dienstag")?;
+    let abruf = some(Zeitpunkt::frankfurt(dienstag, 7, 30, 0), "Folgetag")?;
+    jahreskurse(&mut j, &liste, abruf, montag, montag)?;
+    stumm(&mut j, &mut k, dienstag)?;
+    let order = some(j.stand().auftrag(nr), "Erledigte Order")?;
+    assert_eq!(order.ausfuehrungen.len(), 1);
+    assert_eq!(
+        order.ausfuehrungen.first().and_then(|a| a.kurszeit),
+        Boerse::Xetra.schluss(montag)
+    );
+    assert!(vorbedingung(j.gleiche_ab(&k), "Abgleich")?.is_empty());
+    Ok(())
+}

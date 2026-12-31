@@ -1,6 +1,5 @@
 //! Logische Isolation: der alte Baum wird weder bewegt noch bereinigt.
-//! Beide Ziele bleiben direkte Geschwister der Prüfkopie, damit auch beim
-//! Abbruch des Ersatzbaus ABBRUCH_OFFEN an derselben Stelle greift.
+//! Beide Ziele teilen sich einen Abbruchvermerk im Elternordner.
 use super::{kennung, metadaten, pfad, schaden, stopp, vorhanden};
 use crate::update::update_dialog::frei;
 use std::fs::{self, File};
@@ -16,6 +15,7 @@ const GIB: u64 = 1 << 30;
 pub(in crate::update) struct Bau {
     pub(in crate::update) ziel: PathBuf,
     reservierung: Option<File>,
+    vorbau_101: bool,
 }
 
 impl Bau {
@@ -27,11 +27,22 @@ impl Bau {
         ablage: &Path,
         platz: impl FnOnce(&Path) -> io::Result<u64>,
     ) -> io::Result<Self> {
+        Self::auswahl(ablage, platz, false)
+    }
+
+    fn auswahl(
+        ablage: &Path,
+        platz: impl FnOnce(&Path) -> io::Result<u64>,
+        baufehler: bool,
+    ) -> io::Result<Self> {
         pfad(ablage)?;
         let alt = ablage.join("bau-update");
         let neu = ablage.join(ERSATZ);
         let status = ablage.join(BELEG);
         if vorhanden(&status, false)? || vorhanden(&neu, true)? {
+            if baufehler {
+                return Err(stopp("Ersatz bereits vorhanden. Kein weiterer Neubau."));
+            }
             if !vorhanden(&status, false)? || !bestaetigt(&status)? {
                 return Err(stopp(
                     "Neubau unterbrochen oder unbestätigt. Prüfe den Ersatzordner.",
@@ -42,24 +53,28 @@ impl Bau {
             return Ok(Self {
                 ziel: neu,
                 reservierung: None,
+                vorbau_101: false,
             });
         }
         let mut sperren = Vec::new();
-        let Some(grund) = schaden(&alt, &mut sperren)? else {
+        let Some(grund) =
+            schaden(&alt, &mut sperren)?.or(baufehler.then_some("Cargo-Bau fehlgeschlagen"))
+        else {
             return Ok(Self {
                 ziel: alt,
                 reservierung: None,
+                vorbau_101: false,
             });
         };
         println!("[Update] Bauordner: {grund}");
         // Nur im Schadensfall den ganzen Altbaum ausmessen.
         let bedarf = groesse(&alt)?.max(6 * GIB).saturating_add(2 * GIB);
         let verfuegbar =
-            platz(ablage).map_err(|_| stopp("Freier Platz unbekannt. Prüfe das TEMP-Laufwerk."))?;
+            platz(ablage).map_err(|_| stopp("Freier Platz unbekannt. Prüfe das Baulaufwerk."))?;
         if verfuegbar < bedarf {
             println!("[Update] Bauordner: frei {verfuegbar}, benötigt {bedarf} Bytes.");
             return Err(stopp(
-                "Zu wenig Platz für den Neubau. Schaffe Platz auf dem TEMP-Laufwerk.",
+                "Zu wenig Platz für den Neubau. Schaffe Platz auf dem Baulaufwerk.",
             ));
         }
         // Exklusive Reservierung unter der Updatesperre. Cargo muss das
@@ -70,10 +85,28 @@ impl Bau {
         let bau = Self {
             ziel: neu,
             reservierung: Some(beleg),
+            vorbau_101: baufehler,
         };
         bau.vor_start()?;
         println!("[Update] Bauordner: bau-update isoliert. Einmaliger Neubau in bau-update-neu.");
         Ok(bau)
+    }
+
+    // Nur ein bereits vorhandenes Primärziel kann Altlasten enthalten.
+    // Bei Fehlern im Gate selbst wird diese Funktion nie aufgerufen.
+    pub(in crate::update) fn vorbau(
+        self,
+        ablage: &Path,
+        bauen: impl FnOnce(&Path) -> Result<bool, super::super::EinspielFehler>,
+        platz: impl FnOnce(&Path) -> io::Result<u64>,
+    ) -> Result<Self, super::super::EinspielFehler> {
+        if self.ziel != ablage.join("bau-update")
+            || !vorhanden(&self.ziel, true).map_err(super::meldung)?
+            || bauen(&self.ziel)?
+        {
+            return Ok(self);
+        }
+        Self::auswahl(ablage, platz, true).map_err(|e| super::meldung(e).into())
     }
 
     pub(in crate::update) fn vor_start(&self) -> io::Result<()> {
@@ -102,7 +135,10 @@ impl Bau {
         code: Option<i32>,
         unveraendert: impl FnOnce() -> bool,
     ) -> io::Result<()> {
-        if self.reservierung.is_some() && code == Some(1) && unveraendert() {
+        // Ein Quellfehler kann auch den frischen Bau scheitern lassen.
+        // Nur den intakten Ordner bestätigen, niemals den Kandidaten.
+        let wieder_101 = self.vorbau_101 && code == Some(101);
+        if self.reservierung.is_some() && (code == Some(1) || wieder_101) && unveraendert() {
             self.nach_gate(false)?;
         }
         Ok(())
