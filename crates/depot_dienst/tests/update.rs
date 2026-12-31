@@ -5389,12 +5389,22 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     links[1].click();
     const kopf=document.querySelector('.kopfrahmen');
     kopf.style.paddingBottom='100px';kopf.textContent='Privater Testinhalt';messung();
+    window.requestAnimationFrame(()=>{
+      kopf.style.paddingBottom='78px';messung();
+    });
     setTimeout(()=>{
       const fach=document.getElementById('zappel-schreiber');
       fach.open=true;
       fach.dispatchEvent(new Event('toggle'));
       const zeilen=fach.querySelector('pre').textContent;
       if(!zeilen.includes('.kopfrahmen') || zeilen.includes('Privater'))throw Error(document.title='Messung');
+      if(!zeilen.includes('Δh -22') || !zeilen.includes(' ms · .kopfrahmen'))
+        throw Error(document.title='Schneller Rücksprung');
+      const kopie=Array.from(fach.querySelectorAll('button')).find(b=>b.textContent==='Zappel-Analyse kopieren');
+      let kopiert;
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:t=>{kopiert=t}}});
+      kopie.click();
+      if(!kopiert?.endsWith(zeilen) || kopiert.includes('Privater'))throw Error(document.title='Zappel-Kopie');
       fach.querySelector('button').click();
       if(fach.querySelector('pre').textContent.includes('.kopfrahmen'))throw Error(document.title='Löschen');
       if(document.querySelector('.sprungfehler')?.textContent!=='Ziel nicht gefunden')throw Error(document.title='Fehlendes Ziel');

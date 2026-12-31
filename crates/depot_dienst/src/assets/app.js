@@ -1856,7 +1856,7 @@ let pflanzenSchalten = null;
           if (url === "/teil/klappe" || url === "/teil/sicherung") { zeitfelderEinlesen(); }
           if (suche) { suchauftrag = null; }
           if (url === "/teil/update") { auftragZeigen(); }
-          nachMessen?.();
+          nachMessen?.(url);
           if (aufgabenteil || lage) { aufgabenGeaendert(); }
           if (fach) { lesemarke(ziel.querySelector("[data-streifen]")); }
           if (front) { meldetafel(0); }
@@ -2136,28 +2136,58 @@ let pflanzenSchalten = null;
     var bereiche = [".kopfrahmen",".lagezeile",".uebersicht",".frontwerte",".instrumente",
       "#betriebsleiste","#teil","#update-hinweis",".aufgabenliste","#not-halt"];
     var teileNamen = ["front","lage","instrumente","kopf","gemeinsam","update-hinweis","live",
-      "aufgabenliste","aufgaben","echt-gateway","echtstand","depot","statuspanel","klappe"];
-    var letzter = new Map(), vorher = new Map(), beobachtet = new Set();
-    var lokal = true, daten = [], geplant = false, fach, liste;
+      "aufgabenliste","aufgaben","echt-gateway","echtstand","depot","statuspanel","klappe",
+      "kreislauf","update","sicherung","papierpruefungen","quellen","sonstige"];
+    var vorher = new Map(), beobachtet = new Set();
+    var lokal = true, daten = [], geplant = false, fach, liste, kopie;
+    // Nur feste Kennungen. Weder Ziele noch Tastencodes oder Suchparameter aufzeichnen.
+    var anlaesse = ["Eingabe","Scrollen","Aufklappen","Zuklappen","Bereichswechsel","Fenstergröße"];
+    var seit = [], erneuert = [], neu = [], schreibtermin;
+    function maske(zeiten, jetzt) {
+      return zeiten.reduce((m,t,i) => jetzt-t <= 500 ? m | (1 << i) : m, 0);
+    }
+    function teilnummer(url) {
+      var pfad = url?.split("?")[0];
+      return teileNamen.findIndex(name => pfad === "/teil/"+name);
+    }
+    function aktuell(a) {
+      return a[0] > Date.now()-86400000 && a[0] <= Date.now();
+    }
     function lesen() {
       try {
         var alt = JSON.parse(localStorage.getItem(key) || "[]");
         if (lokal && Array.isArray(alt)) {
-          daten = alt.slice(-80).filter(a => Array.isArray(a) && a.length === 6 &&
-            a.every(Number.isSafeInteger) && a[0] > Date.now()-86400000 && bereiche[a[1]]);
+          daten = alt.slice(-80).filter(a => Array.isArray(a) && (a.length === 6 || a.length === 9) &&
+            a.every(Number.isSafeInteger) && aktuell(a) && bereiche[a[1]]);
         }
       } catch (_) { lokal = false; }
     }
     function speichern() {
       try { localStorage.setItem(key,JSON.stringify(daten)); } catch (_) { lokal = false; }
     }
+    function analyse() {
+      var gruppen = [], anfang;
+      for (var [zeit,n,t,y,h,b,kontext,teile,art] of daten.filter(aktuell)) {
+        if (!gruppen.length || zeit < anfang || zeit-anfang > 1000) {
+          anfang = zeit;
+          gruppen.unshift([new Date(zeit).toLocaleTimeString("de-DE")+"."+String(zeit%1000).padStart(3,"0")]);
+        }
+        var hinweise = anlaesse.filter((_,i) => kontext & (1 << i));
+        if (kontext === undefined) { hinweise.push("Altbestand"); }
+        else if (!(kontext & 1)) { hinweise.unshift("⚠ ohne erkannte Eingabe"); }
+        if (art & 1) { hinweise.push("Not-Halt wechselt die Position"); }
+        if (art & 2) { hinweise.push("Browser: Unterelement"); }
+        if (art & 4) { hinweise.push("Browser: Bereich"); }
+        if (art & 8) { hinweise.push("Browser meldet Eingabe"); }
+        if (teile) { hinweise.push("erneuert: "+teileNamen.filter((_,i) => teile & (1 << i)).join(", ")); }
+        gruppen[0].push("+"+(zeit-anfang)+" ms · "+bereiche[n]+
+          (teileNamen[t] ? " · "+teileNamen[t] : "")+" · Δy "+y+" · Δh "+h+" · "+b+" px · "+hinweise.join(" · "));
+      }
+      return gruppen.map(g => g.join("\n")).join("\n\n") || "Keine Verschiebung ab 4 px aufgezeichnet.";
+    }
     function anzeigen() {
       if (!fach?.open) { return; }
-      liste.textContent = (lokal ? "" : "Speicherung nur bis zum Seitenwechsel.\n") +
-        (daten.slice().reverse().map(([zeit,n,t,y,h,b]) =>
-          new Date(zeit).toLocaleTimeString("de-DE")+" · "+bereiche[n]+
-          (teileNamen[t] ? " · "+teileNamen[t] : "")+" · Δy "+y+" · Δh "+h+" · "+b+" px"
-        ).join("\n") || "Keine Verschiebung ab 4 px aufgezeichnet.");
+      liste.textContent = (lokal ? "" : "Speicherung nur bis zum Seitenwechsel.\n") + analyse();
     }
     function einbauen() {
       var ort = document.getElementById("taetigkeit");
@@ -2168,28 +2198,53 @@ let pflanzenSchalten = null;
         var titel = document.createElement("summary");
         titel.textContent = "Zappel-Schreiber · Verschiebungen ab 4 px";
         var text = document.createElement("p");
-        text.textContent = "Die letzten 80 Messungen dieses Browsers innerhalb von 24 Stunden. Position (Δy), Höhe (Δh) und Fensterbreite in Pixeln.";
+        text.textContent = "Die letzten 80 Messungen dieses Browsers innerhalb von 24 Stunden. Position (Δy), Höhe (Δh) und Fensterbreite in Pixeln. Gruppen bis 1 s. Ereignisse der letzten 500 ms sind Hinweise, keine Ursachenbelege.";
         liste = document.createElement("pre");
         var loeschen = document.createElement("button");
         loeschen.type = "button";
         loeschen.textContent = "Messungen löschen";
-        loeschen.onclick = function () { daten = []; speichern(); anzeigen(); };
-        fach.append(titel,text,liste,loeschen);
-        fach.addEventListener("toggle", function () { lesen(); anzeigen(); });
+        loeschen.onclick = function () {
+          neu = []; daten = []; speichern(); anzeigen(); meldung.textContent = "";
+        };
+        kopie = document.createElement("button");
+        kopie.type = "button";
+        kopie.textContent = "Zappel-Analyse kopieren";
+        var meldung = document.createElement("span");
+        meldung.setAttribute("role","status");
+        kopie.onclick = async function () {
+          abschliessen();
+          lesen();
+          try {
+            await navigator.clipboard.writeText(text.textContent+"\n"+analyse());
+            meldung.textContent = " Kopiert.";
+          } catch (_) {
+            anzeigen();
+            window.getSelection()?.selectAllChildren(liste);
+            meldung.textContent = " Bitte markierten Text manuell kopieren.";
+          }
+        };
+        fach.append(titel,text,liste,loeschen,kopie,meldung);
+        fach.addEventListener("toggle", function () { abschliessen(); lesen(); anzeigen(); });
       }
       ort.append(fach);
     }
-    function notiere(el,n,y,h) {
+    function notiere(el,n,y,h,art) {
       y = Math.round(y); h = Math.round(h);
       if (Math.max(Math.abs(y),Math.abs(h)) < 4 || document.hidden) { return; }
-      var zeit = Date.now();
-      if (zeit - (letzter.get(n) || 0) < 250) { return; }
-      letzter.set(n,zeit);
-      var teil = el.closest("[data-teil]")?.dataset.teil.split("?")[0];
-      var t = teileNamen.findIndex(name => teil === "/teil/"+name);
+      var jetzt = performance.now();
+      neu.push([Date.now(),n,teilnummer(el.closest("[data-teil]")?.dataset.teil),y,h,innerWidth,
+        maske(seit,jetzt) | (art & 8 ? 1 : 0),maske(erneuert,jetzt),art]);
+      // Schreibzugriffe bündeln, niemals die Gegenbewegung herausfiltern.
+      if (neu.length > 80) { neu.shift(); }
+      if (!schreibtermin) { schreibtermin = setTimeout(abschliessen,200); }
+    }
+    function abschliessen() {
+      clearTimeout(schreibtermin);
+      schreibtermin = null;
+      if (!neu.length) { return; }
       lesen();
-      daten.push([zeit,n,t,y,h,innerWidth]);
-      daten = daten.slice(-80);
+      daten = daten.concat(neu).filter(aktuell).sort((a,b) => a[0]-b[0]).slice(-80);
+      neu = [];
       speichern();
       anzeigen();
     }
@@ -2197,21 +2252,22 @@ let pflanzenSchalten = null;
       geplant = false;
       if (document.hidden) { return; }
       einbauen();
-      var neu = new Set();
+      var sichtbar = new Set();
       bereiche.forEach(function (name,n) {
         var el = document.querySelector(name);
         if (!el) { vorher.delete(n); return; }
-        neu.add(el);
+        sichtbar.add(el);
         if (!beobachtet.has(el)) { groesse.observe(el); }
         var r = el.getBoundingClientRect();
         var pos = getComputedStyle(el).position;
         var y = pos === "fixed" || pos === "sticky" ? 0 : r.top + scrollY;
         var alt = vorher.get(n);
-        if (alt) { notiere(el,n,y-alt.y,r.height-alt.h); }
-        vorher.set(n,{y:y,h:r.height});
+        var abgesetzt = name === "#not-halt" && el.matches(".abgesetzt, .banner:not([hidden]) ~ main #not-halt");
+        if (alt) { notiere(el,n,y-alt.y,r.height-alt.h,alt.abgesetzt !== abgesetzt ? 1 : 0); }
+        vorher.set(n,{y:y,h:r.height,abgesetzt:abgesetzt});
       });
-      beobachtet.forEach(el => { if (!neu.has(el)) { groesse.unobserve(el); } });
-      beobachtet = neu;
+      beobachtet.forEach(el => { if (!sichtbar.has(el)) { groesse.unobserve(el); } });
+      beobachtet = sichtbar;
       nachZeichnen();
     }
     function plane() {
@@ -2221,25 +2277,44 @@ let pflanzenSchalten = null;
     lesen();
     if (lokal) { speichern(); }
     messen();
-    document.addEventListener("visibilitychange", plane);
-    window.addEventListener("resize",plane);
-    window.addEventListener("storage",function (e) { if (e.key === key) { lesen(); anzeigen(); } });
+    window.addEventListener("pagehide",abschliessen);
+    document.addEventListener("visibilitychange",function () {
+      if (document.hidden) { abschliessen(); } else { plane(); }
+    });
+    function merke(i) { seit[i] = performance.now(); }
+    for (var typ of ["pointerdown","click","keydown","wheel","touchmove"]) {
+      window.addEventListener(typ,function (e) {
+        if (e.isTrusted) { merke(0); }
+      },{capture:true,passive:true});
+    }
+    window.addEventListener("scroll",function () { merke(1); },{passive:true});
+    document.addEventListener("toggle",function (e) {
+      if (e.target.tagName === "DETAILS") { merke(e.target.open ? 2 : 3); }
+    },true);
+    window.addEventListener("hashchange",function () { merke(4); });
+    window.addEventListener("resize",function () { merke(5); plane(); });
+    window.addEventListener("storage",function (e) { if (e.key === key) { if (e.newValue === "[]" || !e.newValue) { neu = []; } lesen(); anzeigen(); } });
     if (window.PerformanceObserver?.supportedEntryTypes?.includes("layout-shift")) {
       new PerformanceObserver(function (liste) {
         if (document.hidden) { return; }
         liste.getEntries().forEach(function (eintrag) {
-          if (eintrag.hadRecentInput) { return; }
           for (var quelle of eintrag.sources || []) {
-            var n = bereiche.findIndex(name => quelle.node?.closest?.(name));
+            var ort = quelle.node?.closest?.(bereiche.join(","));
+            var n = ort ? bereiche.findIndex(name => ort.matches(name)) : -1;
             if (n >= 0) {
               var a = quelle.previousRect, b = quelle.currentRect;
-              notiere(quelle.node,n,b.y-a.y,b.height-a.height);
+              notiere(quelle.node,n,b.y-a.y,b.height-a.height,
+                (ort === quelle.node ? 4 : 2) | (eintrag.hadRecentInput ? 8 : 0));
             }
           }
         });
       }).observe({type:"layout-shift"});
     }
-    return plane;
+    return function (url) {
+      var i = teilnummer(url);
+      erneuert[i < 0 ? teileNamen.length-1 : i] = performance.now();
+      plane();
+    };
   }
   var nachMessen = window.ResizeObserver && window.requestAnimationFrame ? zappelSchreiber() : null;
   function starte() {
