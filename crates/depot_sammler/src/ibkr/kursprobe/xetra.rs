@@ -24,11 +24,10 @@ fn merkmale(d: &ContractDetails, isin: &Isin, platz: &str) -> bool {
         && d.agg_group >= 0
 }
 
-pub(super) fn nachweis(
+pub(super) fn handelsplatz(
     smart: &ContractDetails,
     isin: &Isin,
-    lesen: impl FnOnce(&Contract) -> Result<Vec<ContractDetails>, ()>,
-) -> Result<ContractDetails, &'static str> {
+) -> Result<&'static str, &'static str> {
     if isin.als_str() != LANGFRIST.etf_isin
         || smart.contract.exchange.0 != "SMART"
         || !merkmale(smart, isin, "SMART")
@@ -41,6 +40,33 @@ pub(super) fn nachweis(
         .into_iter()
         .find(|p| smart.valid_exchanges.iter().any(|v| v == p))
         .ok_or("EUNL · AEB · Kein Xetra-Handelsplatz gemeldet.")?;
+    Ok(platz)
+}
+
+pub(super) fn direktbeleg(
+    direkt: &ContractDetails,
+    smart: &ContractDetails,
+    isin: &Isin,
+    platz: &str,
+) -> Result<(), &'static str> {
+    if direkt.contract.exchange.0 != platz {
+        return Err("EUNL · AEB · Xetra-Handelsplatz nicht eindeutig zurückgemeldet.");
+    }
+    if direkt.contract.contract_id != smart.contract.contract_id {
+        return Err("EUNL · AEB · Xetra meldet eine andere conId.");
+    }
+    if !merkmale(direkt, isin, platz) || direkt.agg_group != smart.agg_group {
+        return Err(OFFEN);
+    }
+    Ok(())
+}
+
+pub(super) fn nachweis(
+    smart: &ContractDetails,
+    isin: &Isin,
+    lesen: impl FnOnce(&Contract) -> Result<Vec<ContractDetails>, ()>,
+) -> Result<ContractDetails, &'static str> {
+    let platz = handelsplatz(smart, isin)?;
     let anfrage = Contract {
         exchange: platz.into(),
         currency: "EUR".into(),
@@ -54,15 +80,7 @@ pub(super) fn nachweis(
     if antworten.next().is_some() {
         return Err(MEHRDEUTIG);
     }
-    if direkt.contract.exchange.0 != platz {
-        return Err("EUNL · AEB · Xetra-Handelsplatz nicht eindeutig zurückgemeldet.");
-    }
-    if direkt.contract.contract_id != smart.contract.contract_id {
-        return Err("EUNL · AEB · Xetra meldet eine andere conId.");
-    }
-    if !merkmale(&direkt, isin, platz) || direkt.agg_group != smart.agg_group {
-        return Err(OFFEN);
-    }
+    direktbeleg(&direkt, smart, isin, platz)?;
     Ok(direkt)
 }
 
@@ -90,6 +108,43 @@ mod tests {
             agg_group: 2,
             ..ContractDetails::default()
         }
+    }
+
+    #[test]
+    fn widerspruch_vor_xetra_streamende() -> Result<(), &'static str> {
+        use super::super::{AUSFALL, KONFLIKT, handelsmerkmale, schutzliste};
+        let isin = Isin::neu(LANGFRIST.etf_isin).map_err(|_| "ISIN")?;
+        let mut smart = antwort("SMART");
+        smart.valid_exchanges.push("IBIS2".into());
+        for fall in 0..5 {
+            let direkt = fall < 3;
+            let mut d = if direkt {
+                antwort("IBIS2")
+            } else {
+                smart.clone()
+            };
+            match fall {
+                0 => d.agg_group = 5,
+                1 => d.contract.primary_exchange = "LSE".into(),
+                3 => d.order_types.clear(),
+                _ => {}
+            }
+            let mut daten = [Ok(ibapi::subscriptions::SubscriptionItem::Data(d))].into_iter();
+            let befund = schutzliste(
+                |_| daten.next(),
+                |_| Err(ibapi::Error::Timeout),
+                |teil| handelsmerkmale(teil, &isin, direkt.then_some((&smart, "IBIS2"))),
+            );
+            assert_eq!(
+                befund.err(),
+                Some(if matches!(fall, 2 | 4) {
+                    AUSFALL
+                } else {
+                    KONFLIKT
+                })
+            );
+        }
+        Ok(())
     }
 
     #[test]

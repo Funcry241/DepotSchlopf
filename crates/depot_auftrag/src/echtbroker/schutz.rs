@@ -151,11 +151,11 @@ fn bei_stornorecht(
     storno()
 }
 
-fn sichere_halt(
+fn sichere_halt<T>(
     pfad: &Path,
-    ergebnis: Result<(), Brokerausfall>,
+    ergebnis: Result<T, Brokerausfall>,
     halt: impl FnOnce() -> Result<bool, Brokerausfall>,
-) -> Result<(), Brokerausfall> {
+) -> Result<T, Brokerausfall> {
     if matches!(ergebnis, Err(Brokerausfall::Unvollstaendig)) && !halt()? {
         bereichshalt::setzen(pfad).map_err(|_| DATEN)?;
     }
@@ -167,6 +167,16 @@ impl Sitzung<'_> {
         Ok(bereichshalt::nothalt_aktiv(self.daten).map_err(|_| DATEN)?
             || bereichshalt::ist_bereichshalt(self.daten, self.bereich.daten())
                 .map_err(|_| DATEN)?)
+    }
+
+    pub(super) fn lese_order(
+        &self,
+        a: &Versandabsicht,
+        auftrag: &AuftragsBeleg,
+    ) -> Result<super::Brokerorder, Brokerausfall> {
+        sichere_halt(self.bereich.daten(), self.orderbeleg(a, auftrag), || {
+            self.halt()
+        })
     }
 
     pub(super) fn schuetzen(
@@ -181,7 +191,7 @@ impl Sitzung<'_> {
         )
     }
 
-    fn schutzjournal(
+    pub(super) fn schutzjournal(
         &self,
         absicht: &Versandabsicht,
         auftrag: &AuftragsBeleg,
@@ -660,6 +670,19 @@ mod tests {
             assert_eq!(halt(), Ok(erwartet == DATEN));
         }
         drop(j);
+        std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn abschluss_sichert_halt_auch_ohne_orderbeleg() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("abschluss-halt-{}", std::process::id()));
+        std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        let halt = || bereichshalt::ist_bereichshalt(&dir, &dir).map_err(|_| DATEN);
+        for e in [Brokerausfall::KeineAntwort, DATEN] {
+            let result = sichere_halt::<super::super::Brokerorder>(&dir, Err(e), halt);
+            assert_eq!(result.err(), Some(e));
+            assert_eq!(halt(), Ok(e == DATEN));
+        }
         std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
     }
 

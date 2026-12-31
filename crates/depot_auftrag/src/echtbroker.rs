@@ -48,7 +48,7 @@ impl Sitzung<'_> {
         Ok(())
     }
 
-    fn lese_order(
+    fn orderbeleg(
         &self,
         a: &Versandabsicht,
         auftrag: &AuftragsBeleg,
@@ -60,6 +60,11 @@ impl Sitzung<'_> {
             auftrag.limit,
             auftrag.stueck,
         )?;
+        let gebucht = self.stand.echt_broker_id(a.nr());
+        let kennung = |o: &ibapi::orders::OrderData| {
+            schutz::identitaet(o, &erwartet, self.broker_id, gebucht)
+        };
+        let passt = |o: &ibapi::orders::OrderData| kennung(o).map(|_| ());
         let blick = orderstand(
             &self.client,
             self.daten,
@@ -67,30 +72,17 @@ impl Sitzung<'_> {
             a,
             auftrag,
             &self.stand,
-            (self.broker_id, |o| {
-                schutz::identitaet(
-                    o,
-                    &erwartet,
-                    self.broker_id,
-                    self.stand.echt_broker_id(a.nr()),
-                )
-                .map(|_| ())
-            }),
-        )
-        .map_err(|_| DATEN)?;
-        let echo = &blick.echo;
-        let id = schutz::identitaet(
-            echo,
-            &erwartet,
-            self.broker_id,
-            self.stand.echt_broker_id(a.nr()),
+            (self.broker_id, passt),
         )?;
-        self.gesund()?;
-        let beleg = blick.beleg().map_err(|_| DATEN)?;
-        self.gesund()?;
+        let id = kennung(&blick.echo)?;
+        let journal = self.schutzjournal(a, auftrag, id)?;
+        let grenzen = journal.schutzgrenzen(a, id).map_err(|_| DATEN)?;
+        let beleg = blick.beleg(grenzen, passt)?;
+        drop(journal);
         if beleg.broker_id != id {
             return Err(DATEN);
         }
+        self.gesund()?;
         Ok(beleg)
     }
 

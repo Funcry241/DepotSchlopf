@@ -36,7 +36,6 @@ pub fn eunl_kontrakt(
 
 fn lese(
     client: &Client,
-    auftragsabgleich: bool,
     daten: &Path,
     b: &Bereich<Echt>,
 ) -> Result<(Auszug, Vec<Fuellung>, Zeitpunkt), &'static str> {
@@ -67,11 +66,7 @@ fn lese(
             .offset()
             .whole_seconds(),
     );
-    let fuellungen = if auftragsabgleich {
-        super::ausfuehrungen(b.konto(), antwort, versatz, ende)?
-    } else {
-        belege(b.konto(), antwort, versatz, ende)?
-    };
+    let fuellungen = belege(b.konto(), antwort, versatz, ende)?;
     Ok((nachher, fuellungen, ende))
 }
 
@@ -105,7 +100,7 @@ pub fn handelssaldo(
     id: i32,
     nach_ablehnung: bool,
 ) -> Result<(Kontoauszug, Cent), &'static str> {
-    let (ist, fuellungen, ende) = lese(client, false, daten, b)?;
+    let (ist, fuellungen, ende) = lese(client, daten, b)?;
     pruefe_handelsstand(stand, b.konto(), &ist, &fuellungen, ende)?;
     if nach_ablehnung {
         // Nur ein Versandfenster am Tag. Auch fremde oder nicht zuordenbare
@@ -140,6 +135,14 @@ pub(super) fn pruefe_handelsstand(
         ende.frankfurt_tag().ok_or(DATEN)?,
     )
     .map_err(|_| DATEN)
+}
+
+fn statuskonflikt(s: &ibapi::orders::OrderStatus, o: &OrderData, status: KontoStatus) -> bool {
+    let gleiche_api =
+        o.order_id > 0 && s.order_id == o.order_id && s.client_id == o.order.client_id;
+    (gleiche_api && s.perm_id != o.order.perm_id)
+        || (s.perm_id == o.order.perm_id
+            && (s.status != o.order_state.status || (status == KontoStatus::Offen && !gleiche_api)))
 }
 
 fn treffer(
@@ -182,14 +185,7 @@ fn treffer(
                         && d.order.client_id == o.order.client_id))
                     && d.order.order_ref != referenz
             }
-            Orders::OrderStatus(s) => {
-                let gleiche_api =
-                    o.order_id > 0 && s.order_id == o.order_id && s.client_id == o.order.client_id;
-                (gleiche_api && s.perm_id != o.order.perm_id)
-                    || (s.perm_id == o.order.perm_id
-                        && (s.status != o.order_state.status
-                            || (status == KontoStatus::Offen && !gleiche_api)))
-            }
+            Orders::OrderStatus(s) => statuskonflikt(s, &o, status),
         })
     {
         return Err(DATEN);
@@ -379,10 +375,38 @@ fn schutzorders(
     crate::ibkr::orders_aus_meldungen(roh, konto).map_err(|_| Brokerausfall::Unvollstaendig)
 }
 
+fn pruefe_status(
+    teil: &[Orders],
+    echo: &OrderData,
+    zustand: KontoStatus,
+) -> Result<(), Brokerausfall> {
+    if let Some(Orders::OrderStatus(s)) = teil.last()
+        && statuskonflikt(s, echo, zustand)
+    {
+        return Err(KONFLIKT);
+    }
+    Ok(())
+}
+
+fn wachsender_bestand(
+    mut grenzen: impl FnMut(u64) -> Result<(), Brokerausfall>,
+) -> impl FnMut(u64) -> Result<(), Brokerausfall> {
+    let mut hoch = 0;
+    move |n| {
+        if n < hoch {
+            return Err(KONFLIKT);
+        }
+        grenzen(n)?;
+        hoch = n;
+        Ok(())
+    }
+}
+
 fn schutzauszug(
     client: &Client,
     konto: &str,
     echo: &OrderData,
+    zustand: KontoStatus,
     reserve: Cent,
     grenzen: &mut impl FnMut(u64) -> Result<(), Brokerausfall>,
     pruefen: &impl Fn(&OrderData) -> Result<(), Brokerausfall>,
@@ -394,7 +418,11 @@ fn schutzauszug(
         |rest| abo.next_timeout(rest),
         |rest| abo.collect_to_end_within(rest),
         |teil| {
+            pruefe_status(teil, echo, zustand)?;
             if let Some(Orders::OrderData(o)) = teil.last() {
+                if zustand != KontoStatus::Offen {
+                    return Err(KONFLIKT);
+                }
                 if o.order.perm_id != echo.order.perm_id
                     || o.order.order_ref != echo.order.order_ref
                     || o.contract.contract_id != echo.contract.contract_id
@@ -477,7 +505,7 @@ impl Orderblick<'_> {
     }
     pub fn schutzsaldo(
         &self,
-        mut grenzen: impl FnMut(u64) -> Result<(), Brokerausfall>,
+        grenzen: impl FnMut(u64) -> Result<(), Brokerausfall>,
         pruefen: impl Fn(&OrderData) -> Result<(), Brokerausfall>,
     ) -> Result<Kontoauszug, Brokerausfall> {
         let konto = self.b.konto();
@@ -487,12 +515,14 @@ impl Orderblick<'_> {
             .ok()
             .flatten()
             .ok_or(Brokerausfall::Unvollstaendig)?;
+        let mut grenzen = wachsender_bestand(grenzen);
         schutzpaar(
             || {
                 schutzauszug(
                     self.client,
                     konto,
                     &self.echo,
+                    self.zustand,
                     reserve,
                     &mut grenzen,
                     &pruefen,
@@ -505,47 +535,119 @@ impl Orderblick<'_> {
         )
     }
 
-    pub fn beleg(self) -> Result<Brokerorder, &'static str> {
+    fn zuordnen(
+        &self,
+        alle: Vec<Fuellung>,
+        vollstaendig: bool,
+    ) -> Result<Vec<depot_journal::ibkr_auftrag::Ausfuehrungsnachweis>, Brokerausfall> {
+        let mut eigene = Vec::new();
+        for f in alle {
+            if eigene_fuellung(&f, &self.echo, self.auftrag.richtung)? {
+                eigene.push(f.beleg);
+            } else if (vollstaendig || f.beleg.gebuehr.is_some())
+                && !self.stand.echtfuellung_passt(
+                    self.b.konto(),
+                    &f.referenz,
+                    f.broker_id,
+                    f.kontrakt,
+                    f.richtung,
+                    &f.beleg,
+                )
+            {
+                return Err(KONFLIKT);
+            }
+        }
+        Ok(eigene)
+    }
+
+    fn ausfuehrungsbelege(&self, versatz: i64) -> Result<Vec<Fuellung>, Brokerausfall> {
+        let client = self.client;
+        let konto = self.b.konto();
+        let abo = client
+            .executions(ExecutionFilter {
+                account_code: konto.into(),
+                ..ExecutionFilter::default()
+            })
+            .map_err(|_| AUSFALL)?;
+        let antwort = schutzliste(
+            |rest| abo.next_timeout(rest),
+            |rest| abo.collect_to_end_within(rest),
+            |teil| {
+                let daten =
+                    super::fuellstand(konto, teil, versatz, None, false).map_err(|_| KONFLIKT)?;
+                self.zuordnen(daten, false).map(|_| ())
+            },
+        )?;
+        super::fuellstand(konto, &antwort, versatz, None, true).map_err(|_| KONFLIKT)
+    }
+
+    pub fn beleg(
+        self,
+        grenzen: std::ops::RangeInclusive<u64>,
+        pruefen: impl Fn(&OrderData) -> Result<(), Brokerausfall>,
+    ) -> Result<Brokerorder, Brokerausfall> {
+        let client = self.client;
+        let konto = self.b.konto();
+        let reserve = self
+            .stand
+            .echte_reserve(konto)
+            .map_err(|_| KONFLIKT)?
+            .ok_or(KONFLIKT)?;
+        self.konto_pruefen()?;
+        let zeit = gateway_uhr(client).map_err(|_| AUSFALL)?;
+        let versatz = super::gateway_versatz(client).map_err(|_| AUSFALL)?;
+        let mut bestand = wachsender_bestand(|n| {
+            if grenzen.contains(&n) {
+                Ok(())
+            } else {
+                Err(KONFLIKT)
+            }
+        });
+        let mut lesen = || {
+            schutzauszug(
+                client,
+                konto,
+                &self.echo,
+                self.zustand,
+                reserve,
+                &mut bestand,
+                &pruefen,
+            )
+        };
+        let vorher = lesen()?;
+        let alle = self.ausfuehrungsbelege(versatz)?;
+        let letzte = alle.iter().map(|f| f.beleg.zeit).max();
+        let ausfuehrungen = self.zuordnen(alle, true)?;
+        let ist = lesen()?;
+        let ende = gateway_uhr(client).map_err(|_| AUSFALL)?;
+        if ende < zeit || letzte.is_some_and(|t| t > ende) {
+            return Err(KONFLIKT);
+        }
+
+        if vorher != ist
+            || zeit.frankfurt_tag() != ende.frankfurt_tag()
+            || ende.frankfurt_tag() != crate::jetzt().and_then(Zeitpunkt::frankfurt_tag)
+            || !client.is_connected()
+        {
+            return Err(AUSFALL);
+        }
         let Self {
-            client,
-            daten,
-            b,
-            a,
-            auftrag,
-            stand,
             echo,
             zustand,
+            a,
+            auftrag,
+            ..
         } = self;
         let id = echo.contract.contract_id;
-        let kontrakt = u64::try_from(id).map_err(|_| DATEN)?;
-        let broker_id = u64::try_from(echo.order.perm_id).map_err(|_| DATEN)?;
-        let (ist, alle, _) = lese(client, true, daten, b)?;
-        let mut auszug = kontostand(&ist, id, stand.echte_reserve(b.konto())?.ok_or(DATEN)?)?;
-        pruefe_orders(&ist.orders, zustand, &echo, auftrag.stueck)?;
+        let kontrakt = u64::try_from(id).map_err(|_| KONFLIKT)?;
+        let broker_id = u64::try_from(echo.order.perm_id).map_err(|_| KONFLIKT)?;
+        let mut auszug = kontostand(&ist, id, reserve).map_err(|_| KONFLIKT)?;
+        if zustand == KontoStatus::Offen && ist.orders.is_empty() {
+            return Err(AUSFALL);
+        }
+        pruefe_orders(&ist.orders, zustand, &echo, auftrag.stueck).map_err(|_| KONFLIKT)?;
         if zustand == KontoStatus::Offen {
             auszug.offene.insert(a.nr());
-        }
-        let mut ausfuehrungen = Vec::new();
-        for f in alle {
-            if f.broker_id == broker_id || f.referenz == a.referenz() {
-                if f.broker_id != broker_id
-                    || f.referenz != a.referenz()
-                    || f.kontrakt != kontrakt
-                    || f.richtung != auftrag.richtung
-                {
-                    return Err(DATEN);
-                }
-                ausfuehrungen.push(f.beleg);
-            } else if !stand.echtfuellung_passt(
-                b.konto(),
-                &f.referenz,
-                f.broker_id,
-                f.kontrakt,
-                f.richtung,
-                &f.beleg,
-            ) {
-                return Err(DATEN);
-            }
         }
         let order = Brokerorder {
             konto: echo.order.account.clone(),
@@ -568,6 +670,22 @@ impl Orderblick<'_> {
         };
         Ok(order)
     }
+}
+
+fn eigene_fuellung(
+    f: &Fuellung,
+    echo: &OrderData,
+    richtung: depot_regelwerk::Richtung,
+) -> Result<bool, Brokerausfall> {
+    let gleich = u64::try_from(echo.order.perm_id) == Ok(f.broker_id);
+    if gleich != (f.referenz == echo.order.order_ref)
+        || (gleich
+            && (u64::try_from(echo.contract.contract_id) != Ok(f.kontrakt)
+                || f.richtung != richtung))
+    {
+        return Err(KONFLIKT);
+    }
+    Ok(gleich)
 }
 
 #[cfg(test)]
@@ -698,6 +816,89 @@ mod tests {
             },
         );
         assert_eq!(r.err(), Some(KONFLIKT));
+    }
+    #[test]
+    fn status_ohne_orderdaten_vor_timeout() -> Result<(), &'static str> {
+        let Orders::OrderData(mut o) = roh("A") else {
+            return Err("Echo");
+        };
+        o.order_id = 17;
+        o.order.client_id = 357;
+        for perm_id in [4711, 4712] {
+            let mut daten = [Ok(ibapi::subscriptions::SubscriptionItem::Data(
+                Orders::OrderStatus(ibapi::orders::OrderStatus {
+                    order_id: 17,
+                    client_id: 357,
+                    perm_id,
+                    status: OrderStatusKind::Submitted,
+                    ..ibapi::orders::OrderStatus::default()
+                }),
+            ))]
+            .into_iter();
+            let r = schutzliste(
+                |_| daten.next(),
+                |_| Err(ibapi::Error::Timeout),
+                |teil| pruefe_status(teil, &o, KontoStatus::Offen),
+            );
+            assert_eq!(
+                r.err(),
+                Some(if perm_id == 4711 { AUSFALL } else { KONFLIKT })
+            );
+        }
+        Ok(())
+    }
+    #[test]
+    fn bestand_vor_zweitem_orderabruf() {
+        for n in [4, 6, 7] {
+            let mut pruefe = wachsender_bestand(|n| if n <= 10 { Ok(()) } else { Err(KONFLIKT) });
+            let r = pruefe(6)
+                .and_then(|()| pruefe(n))
+                .and(Err::<(), _>(AUSFALL));
+            assert_eq!(r, Err(if n < 6 { KONFLIKT } else { AUSFALL }));
+        }
+    }
+    #[test]
+    fn ausfuehrung_vor_abriss() -> Result<(), &'static str> {
+        use ibapi::orders::{ExecutionData, ExecutionSide, Executions};
+        let Orders::OrderData(o) = roh("A") else {
+            return Err("Echo");
+        };
+        for referenz in ["A", "B"] {
+            let mut d = ExecutionData::default();
+            d.contract.currency = "EUR".into();
+            d.contract.contract_id = 123;
+            let e = &mut d.execution;
+            e.account_number = "U1".into();
+            e.execution_id = "test.1.01".into();
+            e.order_reference = referenz.into();
+            e.perm_id = 4711;
+            e.time = "20261207-12:01:00".into();
+            e.exchange = "IBIS".into();
+            e.side = ExecutionSide::Bought;
+            e.shares = 2.0;
+            e.price = 110.25;
+            let mut daten = [Ok(ibapi::subscriptions::SubscriptionItem::Data(
+                Executions::ExecutionData(d),
+            ))]
+            .into_iter();
+            let r = schutzliste(
+                |_| daten.next(),
+                |_| Err(ibapi::Error::Timeout),
+                |teil| {
+                    for f in super::super::fuellstand("U1", teil, 0, None, false)
+                        .map_err(|_| KONFLIKT)?
+                    {
+                        eigene_fuellung(&f, &o, depot_regelwerk::Richtung::Kauf)?;
+                    }
+                    Ok(())
+                },
+            );
+            assert_eq!(
+                r.err(),
+                Some(if referenz == "A" { AUSFALL } else { KONFLIKT })
+            );
+        }
+        Ok(())
     }
     #[test]
     fn schutzsaldo_stabil_falsche_referenz_ist_kein_abrufausfall() -> Result<(), &'static str> {

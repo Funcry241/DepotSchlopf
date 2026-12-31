@@ -297,6 +297,33 @@ fn schutzkennung(teil: &[ContractDetails], id: i32, isin: &Isin) -> Result<(), B
     }
 }
 
+fn handelsmerkmale(
+    teil: &[ContractDetails],
+    isin: &Isin,
+    direkt: Option<(&ContractDetails, &str)>,
+) -> Result<(), Brokerausfall> {
+    let [d] = teil else { return Err(KONFLIKT) };
+    if let Some((smart, platz)) = direkt {
+        return xetra::direktbeleg(d, smart, isin, platz).map_err(|_| KONFLIKT);
+    }
+    let k = &d.contract;
+    if !k.combo_legs.is_empty()
+        || k.delta_neutral_contract.is_some()
+        || !d.valid_exchanges.iter().any(|v| v == "SMART")
+        || !d.order_types.iter().any(|t| t == "LMT")
+        || d.agg_group < 0
+    {
+        return Err(KONFLIKT);
+    }
+    match k.primary_exchange.0.as_str() {
+        "AEB" => xetra::handelsplatz(d, isin)
+            .map(|_| ())
+            .map_err(|_| KONFLIKT),
+        "IBIS" | "IBIS2" => Ok(()),
+        _ => Err(KONFLIKT),
+    }
+}
+
 pub(super) fn schutzkontrakt(
     client: &Client,
     papier: &Bereich<Papier>,
@@ -315,7 +342,7 @@ pub(super) fn schutzkontrakt(
     {
         return Err(KONFLIKT);
     }
-    let lesen = |suche: &Contract, direkt: bool| {
+    let lesen = |suche: &Contract, smart: Option<&ContractDetails>| {
         let abo = client
             .contract_details_stream(suche)
             .subscribe()
@@ -325,18 +352,11 @@ pub(super) fn schutzkontrakt(
             |rest| abo.collect_to_end_within(rest),
             |teil| {
                 schutzkennung(teil, id, isin)?;
-                if direkt
-                    && teil
-                        .first()
-                        .is_none_or(|d| d.contract.exchange != suche.exchange)
-                {
-                    return Err(KONFLIKT);
-                }
-                Ok(())
+                handelsmerkmale(teil, isin, smart.map(|s| (s, suche.exchange.0.as_str())))
             },
         )
     };
-    let smart = lesen(&anfrage(id, isin), false)?
+    let smart = lesen(&anfrage(id, isin), None)?
         .into_iter()
         .next()
         .ok_or(AUSFALL)?;
@@ -345,7 +365,7 @@ pub(super) fn schutzkontrakt(
         let mut fehler = KONFLIKT;
         Some(
             xetra::nachweis(&smart, isin, |suche| {
-                let daten = lesen(suche, true).map_err(|e| {
+                let daten = lesen(suche, Some(&smart)).map_err(|e| {
                     fehler = e;
                 })?;
                 if daten.is_empty() {

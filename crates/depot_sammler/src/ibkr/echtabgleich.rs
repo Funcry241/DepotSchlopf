@@ -101,6 +101,18 @@ fn ausfuehrungen(
     versatz: i64,
     ende: Zeitpunkt,
 ) -> Result<Vec<Fuellung>, &'static str> {
+    fuellstand(konto, &antwort, versatz, Some(ende), true)
+}
+
+// Vor Streamende dürfen Gebühren noch auf die passende Ausführung warten.
+// Zuordnung und Widersprüche sind schon mit der ersten Zeile prüfbar.
+fn fuellstand(
+    konto: &str,
+    antwort: &[Executions],
+    versatz: i64,
+    ende: Option<Zeitpunkt>,
+    vollstaendig: bool,
+) -> Result<Vec<Fuellung>, &'static str> {
     let mut daten = BTreeMap::new();
     let mut kosten = BTreeMap::new();
     for zeile in antwort {
@@ -110,14 +122,14 @@ fn ausfuehrungen(
                     .filter(|c| g.currency == "EUR" && *c >= Cent::NULL)
                     .ok_or(DATEN)?;
                 if kosten
-                    .insert(g.execution_id, cent)
+                    .insert(g.execution_id.clone(), cent)
                     .is_some_and(|alt| alt != cent)
                 {
                     return Err(DATEN);
                 }
             }
             Executions::ExecutionData(d) => {
-                let e = d.execution;
+                let e = &d.execution;
                 if e.account_number != konto
                     || d.contract.currency.0 != "EUR"
                     || e.liquidation != 0
@@ -129,7 +141,7 @@ fn ausfuehrungen(
                     return Err(DATEN);
                 }
                 let f = Fuellung {
-                    referenz: e.order_reference,
+                    referenz: e.order_reference.clone(),
                     broker_id: u64::try_from(e.perm_id)
                         .ok()
                         .filter(|v| *v > 0)
@@ -144,9 +156,9 @@ fn ausfuehrungen(
                     },
                     beleg: Ausfuehrungsnachweis {
                         id: e.execution_id.clone(),
-                        platz: e.exchange,
+                        platz: e.exchange.clone(),
                         zeit: ausfuehrungszeit_mit_versatz(&e.time, Some(versatz))
-                            .filter(|z| *z <= ende)
+                            .filter(|z| ende.is_none_or(|bis| *z <= bis))
                             .ok_or(DATEN)?,
                         stueck: stueck(e.shares).ok().filter(|s| *s > 0).ok_or(DATEN)?,
                         kurs: eurocent(&e.price.to_string())
@@ -155,7 +167,7 @@ fn ausfuehrungen(
                         gebuehr: None,
                     },
                 };
-                if daten.insert(e.execution_id, f).is_some() {
+                if daten.insert(e.execution_id.clone(), f).is_some() {
                     return Err(DATEN);
                 }
             }
@@ -164,7 +176,7 @@ fn ausfuehrungen(
     for (id, f) in &mut daten {
         f.beleg.gebuehr = kosten.remove(id);
     }
-    if !kosten.is_empty() {
+    if vollstaendig && !kosten.is_empty() {
         return Err(DATEN);
     }
     Ok(daten.into_values().collect())
