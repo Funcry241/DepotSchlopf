@@ -18,13 +18,13 @@ fn metadaten(p: &Path) -> io::Result<Option<fs::Metadata>> {
         use std::os::windows::fs::MetadataExt;
         if m.file_attributes() & 0x400 != 0 {
             return Err(stopp(
-                "Verknüpfung erkannt. Prüfe den TEMP-Pfad und seine Unterordner.",
+                "Verknüpfung erkannt. Prüfe den Ablagepfad und seine Unterordner.",
             ));
         }
     }
     if !m.is_dir() && !m.is_file() {
         return Err(stopp(
-            "Sonderpfad erkannt. Prüfe den TEMP-Pfad und seine Unterordner.",
+            "Sonderpfad erkannt. Prüfe den Ablagepfad und seine Unterordner.",
         ));
     }
     Ok(Some(m))
@@ -35,7 +35,7 @@ fn vorhanden(p: &Path, ordner: bool) -> io::Result<bool> {
         None => Ok(false),
         Some(m) if m.is_dir() == ordner => Ok(true),
         Some(_) => Err(stopp(
-            "Falscher Typ erkannt. Prüfe den TEMP-Pfad und seine Unterordner.",
+            "Falscher Typ erkannt. Prüfe den Ablagepfad und seine Unterordner.",
         )),
     }
 }
@@ -134,7 +134,7 @@ fn schaden(bau: &Path, sperren: &mut Vec<Sperre>) -> io::Result<Option<&'static 
         let fehlt = hat_debug && fehlt_ausgabe(&debug.join("build"))?;
         let tag = kennung(&ziel)?;
         if tag != Some(true) && !cargo && !fehlt && fs::read_dir(&ziel)?.next().is_some() {
-            return Err(stopp("Inhalt nicht zuordenbar. Prüfe die TEMP-Ablage."));
+            return Err(stopp("Inhalt nicht zuordenbar. Prüfe die Update-Ablage."));
         }
         if fehlt {
             grund = Some("serde_core/out/private.rs fehlt");
@@ -169,10 +169,27 @@ pub(super) fn meldung(e: io::Error) -> String {
         .into_inner()
         .and_then(|e| e.downcast::<Hinweis>().ok())
         .map_or(
-            "Ziel nicht sicher nutzbar. Prüfe Inhalt und Zugriffsrechte der TEMP-Ablage.",
+            "Ziel nicht sicher nutzbar. Prüfe Inhalt und Zugriffsrechte der Update-Ablage.",
             |h| h.0,
         );
     format!("Bauordner: {text}")
+}
+
+pub(super) fn bauablage(temp: &Path, lokal: Option<&Path>) -> io::Result<std::path::PathBuf> {
+    if !cfg!(windows) {
+        return Ok(temp.to_owned());
+    }
+    lokales_ziel(temp, lokal)
+}
+
+fn lokales_ziel(temp: &Path, lokal: Option<&Path>) -> io::Result<std::path::PathBuf> {
+    let ort = lokal
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| stopp("LOCALAPPDATA fehlt oder ist relativ."))?;
+    let projekt = temp
+        .file_name()
+        .ok_or_else(|| stopp("Projektkennung fehlt."))?;
+    Ok(ort.join("DepotSchlopf").join(projekt))
 }
 
 mod ersatz;
@@ -211,6 +228,60 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn lokale_ablage_und_einmaliger_vorbau() -> io::Result<()> {
+        let p = Probe::neu()?;
+        let temp = p.0.join("temp/projekt");
+        assert!(lokales_ziel(&temp, None).is_err());
+        assert!(lokales_ziel(&temp, Some(Path::new("relativ"))).is_err());
+        assert_eq!(
+            lokales_ziel(&temp, Some(&p.0))?,
+            p.0.join("DepotSchlopf/projekt")
+        );
+        let bau = Bau::waehlen(&p.0)?
+            .vorbau(&p.0, |_| unreachable!(), |_| unreachable!())
+            .map_err(|e| io::Error::other(format!("{e:?}")))?;
+        p.cargo()?;
+        let bau = bau
+            .vorbau(&p.0, |_| Ok(true), |_| unreachable!())
+            .map_err(|e| io::Error::other(format!("{e:?}")))?;
+        assert_eq!(bau.ziel, p.ziel());
+        let neu = bau
+            .vorbau(&p.0, |_| Ok(false), |_| Ok(u64::MAX))
+            .map_err(|e| io::Error::other(format!("{e:?}")))?;
+        assert_eq!(neu.ziel, p.0.join("bau-update-neu"));
+        assert!(!neu.ziel.exists());
+        assert!(p.ziel().join("CACHEDIR.TAG").exists());
+        let neu = neu
+            .vorbau(&p.0, |_| unreachable!(), |_| unreachable!())
+            .map_err(|e| io::Error::other(format!("{e:?}")))?;
+        neu.vor_start()?;
+        Ok(())
+    }
+
+    #[test]
+    fn quellfehler_sperrt_den_folgelauf_nicht() -> io::Result<()> {
+        for (intakt, gleich) in [(true, true), (true, false), (false, true)] {
+            let p = Probe::neu()?;
+            p.cargo()?;
+            let neu = Bau::waehlen(&p.0)?
+                .vorbau(&p.0, |_| Ok(false), |_| Ok(u64::MAX))
+                .map_err(|e| io::Error::other(format!("{e:?}")))?;
+            let ziel = neu.ziel.clone();
+            fs::create_dir(&ziel)?;
+            if intakt {
+                fs::write(ziel.join("CACHEDIR.TAG"), TAG)?;
+            }
+            assert_eq!(neu.nach_ablehnung(Some(101), || gleich).is_ok(), intakt);
+            if intakt && gleich {
+                assert_eq!(Bau::waehlen(&p.0)?.ziel, ziel);
+            } else {
+                assert!(Bau::waehlen(&p.0).is_err());
+            }
+        }
+        Ok(())
     }
 
     #[test]
@@ -313,7 +384,12 @@ mod tests {
 
     #[test]
     fn abbruch_signal_oder_geaenderte_kopie_bestaetigen_nichts() -> io::Result<()> {
-        for (code, unveraendert) in [(Some(14), true), (None, true), (Some(1), false)] {
+        for (code, unveraendert) in [
+            (Some(101), true),
+            (Some(14), true),
+            (None, true),
+            (Some(1), false),
+        ] {
             let p = defekt()?;
             let bau = Bau::mit_platz(&p.0, |_| Ok(u64::MAX))?;
             fs::create_dir(&bau.ziel)?;
