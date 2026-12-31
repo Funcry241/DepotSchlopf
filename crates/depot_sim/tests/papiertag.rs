@@ -4632,7 +4632,7 @@ fn teilveto_mit_erwartung(erwartung: Option<i64>, kein_kauf: Option<&str>) -> Re
 }
 
 #[test]
-fn kernanlage_kauft_eunl_ohne_ki_und_bucht_den_anlagezweck() -> Result<(), String> {
+fn kernanlage_kauft_eunl_nach_ki_wahl_und_bucht_den_anlagezweck() -> Result<(), String> {
     let ort = Ort::neu()?;
     let mut j = ort.oeffnen()?;
     let isin = vorbedingung(Isin::neu("IE00B4L5Y983"), "ISIN EUNL")?;
@@ -4658,18 +4658,7 @@ fn kernanlage_kauft_eunl_ohne_ki_und_bucht_den_anlagezweck() -> Result<(), Strin
         },
     ]);
     let mut k = konto(&ort, &j)?;
-    let mut dachs = Drehbuch::default();
-    let mut maus = Drehbuch::default();
-    let aus = papiertag(
-        &mut j,
-        tag(5)?,
-        &liste,
-        &start()?,
-        &mut dachs,
-        &mut maus,
-        &mut k,
-    );
-    assert!(matches!(aus, Ok(Ausgang::Abgeschlossen { .. })), "{aus:?}");
+    kernaufbau(&mut j, &liste, &start()?, &mut k)?;
     let orders = j.stand().auftraege();
     assert_eq!(orders.len(), 2);
     for order in orders {
@@ -4683,17 +4672,19 @@ fn kernanlage_kauft_eunl_ohne_ki_und_bucht_den_anlagezweck() -> Result<(), Strin
         ));
     }
     pruefe_kernanlage_stoppvermerk(&j, &isin);
-    belege(
-        &mut j,
-        6,
-        &[
-            (&isin, "122.24", "122.24"),
-            (&sap, "100", "100"),
-            (&allianz, "100", "100"),
-        ],
-    )?;
-    let tag = tag(6)?;
+    let preise = [
+        (&isin, "122.24", "122.24"),
+        (&sap, "100", "100"),
+        (&allianz, "100", "100"),
+    ];
+    belege(&mut j, 6, &preise)?;
+    kernkauf_ausfuehren(&mut j, &liste, &start()?, &mut k)?;
+    belege(&mut j, 12, &preise)?;
+    // Fünf Xetra-Handelstage nach dem Aufbau darf die KI umschichten.
+    let tag = tag(12)?;
+    let (mut dachs, mut maus) = (Drehbuch::default(), Drehbuch::default());
     kernanlage_umschichtung(&mut dachs, &mut maus, tag, &sap, &allianz);
+    let mut dachs = Kernwahl(dachs, Some(0));
     let aus = papiertag(
         &mut j,
         tag,
@@ -4792,17 +4783,97 @@ fn kernanlage_umschichtung(
     );
 }
 
+fn kernaufbau(
+    j: &mut Journal,
+    liste: &Universum,
+    toepfe: &[Topf],
+    broker: &mut dyn depot_sim::Broker,
+) -> Result<(), String> {
+    let aus = papiertag(
+        j,
+        tag(5)?,
+        liste,
+        toepfe,
+        &mut kernstimme(),
+        &mut kernstimme(),
+        broker,
+    );
+    assert!(matches!(aus, Ok(Ausgang::Abgeschlossen { .. })), "{aus:?}");
+    Ok(())
+}
+
+fn kernkauf_ausfuehren(
+    j: &mut Journal,
+    liste: &Universum,
+    toepfe: &[Topf],
+    broker: &mut dyn depot_sim::Broker,
+) -> Result<(), String> {
+    let aus = vorbedingung(
+        papiertag(j, tag(6)?, liste, toepfe, &mut Stumm, &mut Stumm, broker),
+        "Kernkauf ausführen",
+    )?;
+    assert!(matches!(aus, Ausgang::Abgeschlossen { .. }), "{aus:?}");
+    assert_eq!(j.stand().auftraege().len(), 2);
+    assert!(
+        j.stand()
+            .auftraege()
+            .iter()
+            .all(|a| !a.ausfuehrungen.is_empty())
+    );
+    Ok(())
+}
+
+fn kernstimme() -> QuotenStimme {
+    QuotenStimme {
+        quote: Some(3500),
+        zweit: Some(3100),
+        sap: None,
+        antwort: None,
+        ausfall: false,
+    }
+}
+
+/// Nur die eigene Wahl ergänzen. Das Urteil über den anderen Topf bleibt unverändert.
+struct Kernwahl(Drehbuch, Option<i64>);
+
+impl depot_sim::Berater for Kernwahl {
+    fn vorschlagen(
+        &mut self,
+        e: depot_journal::AufrufErlaubnis,
+        l: &depot_sim::Lage<'_>,
+    ) -> Antwort {
+        self.0.vorschlagen(e, l)
+    }
+    fn quotenantwort(&mut self) -> Option<(i64, String)> {
+        self.1
+            .take()
+            .map(|bp| (bp, "Umschichtung | Kursdrift".into()))
+    }
+    fn pruefen(
+        &mut self,
+        e: depot_journal::AufrufErlaubnis,
+        l: &depot_sim::Lage<'_>,
+        v: &Vorschlag,
+    ) -> Urteil {
+        self.0.pruefen(e, l, v)
+    }
+}
+
 #[test]
 fn kernanlage_haelt_bei_kursdrift() -> Result<(), String> {
-    kernanlage_mit_drei_aktien(false)
+    kernanlage_mit_drei_aktien(None, None)
 }
 
 #[test]
-fn kernanlage_raeumt_fuer_vierte_aktie_aus_ersatzkauf() -> Result<(), String> {
-    kernanlage_mit_drei_aktien(true)
+fn kernanlage_macht_nur_nach_ki_wahl_platz_fuer_vierte_aktie() -> Result<(), String> {
+    // Mit und ohne Zweitmeinung darf die vierte Aktie EUNL nicht eigenmächtig verdrängen.
+    kernanlage_mit_drei_aktien(Some(false), None)?;
+    kernanlage_mit_drei_aktien(Some(true), None)?;
+    kernanlage_mit_drei_aktien(Some(false), Some(0))?;
+    kernanlage_mit_drei_aktien(Some(true), Some(0))
 }
 
-fn kernanlage_mit_drei_aktien(ersatzkauf: bool) -> Result<(), String> {
+fn kernanlage_mit_drei_aktien(zweitmeinung: Option<bool>, ziel: Option<i64>) -> Result<(), String> {
     let eunl = vorbedingung(Isin::neu("IE00B4L5Y983"), "ISIN EUNL")?;
     let basf = vorbedingung(Isin::neu("DE000BASF111"), "ISIN BASF")?;
     let telekom = vorbedingung(Isin::neu("DE0005557508"), "ISIN Telekom")?;
@@ -4837,18 +4908,7 @@ fn kernanlage_mit_drei_aktien(ersatzkauf: bool) -> Result<(), String> {
         .map(|isin| (isin, "100", if isin == &sap { "103" } else { "100" }))
         .collect();
     belege(&mut j, 5, &preise)?;
-    vorbedingung(
-        papiertag(
-            &mut j,
-            tag(5)?,
-            &liste,
-            &toepfe,
-            &mut Stumm,
-            &mut Stumm,
-            &mut broker,
-        ),
-        "Kernaufbau",
-    )?;
+    kernaufbau(&mut j, &liste, &toepfe, &mut broker)?;
     let kernkauf = some(
         j.stand()
             .auftraege()
@@ -4863,26 +4923,43 @@ fn kernanlage_mit_drei_aktien(ersatzkauf: bool) -> Result<(), String> {
         .map(|(isin, _, preis)| (isin, preis, preis))
         .collect();
     belege(&mut j, 6, &preise)?;
-    let (mut dachs, mut maus) = if ersatzkauf {
-        let (dachs, mut maus) = kaeufer(tag(6)?, &telekom);
+    kernkauf_ausfuehren(&mut j, &liste, &toepfe, &mut broker)?;
+    let drift: Vec<_> = preise
+        .into_iter()
+        .map(|(i, alt, neu)| {
+            (
+                i,
+                alt,
+                if i == &eunl && zweitmeinung.is_none() {
+                    "105"
+                } else {
+                    neu
+                },
+            )
+        })
+        .collect();
+    belege(&mut j, 12, &drift)?;
+    let (dachs, mut maus) = if let Some(verwertbar) = zweitmeinung {
+        let (dachs, mut maus) = kaeufer(tag(12)?, &telekom);
         for urteil in maus.urteile.values_mut() {
-            urteil.verwertbar = false;
+            urteil.verwertbar = verwertbar;
         }
         (dachs, maus)
     } else {
         (Drehbuch::default(), Drehbuch::default())
     };
+    let mut dachs = Kernwahl(dachs, ziel);
     vorbedingung(
         papiertag(
             &mut j,
-            tag(6)?,
+            tag(12)?,
             &liste,
             &toepfe,
             &mut dachs,
             &mut maus,
             &mut broker,
         ),
-        "Folgetag",
+        "Nach Haltefrist",
     )?;
     let neu: Vec<_> = j
         .stand()
@@ -4890,7 +4967,7 @@ fn kernanlage_mit_drei_aktien(ersatzkauf: bool) -> Result<(), String> {
         .iter()
         .filter(|a| a.beleg.topf == TopfId::A && a.beleg.nr > kernkauf)
         .collect();
-    if ersatzkauf {
+    if ziel == Some(0) && zweitmeinung == Some(true) {
         pruefe_kernverkauf(&j, &neu, &eunl, &telekom)?;
     } else {
         assert!(neu.is_empty(), "{neu:?}");
@@ -4905,7 +4982,7 @@ fn pruefe_kernverkauf(
     telekom: &Isin,
 ) -> Result<(), String> {
     let [verkauf, kauf] = neu else {
-        return Err(format!("Kernverkauf und Ersatzkauf erwartet: {neu:?}"));
+        return Err(format!("Kernverkauf und Aktienkauf erwartet: {neu:?}"));
     };
     assert_eq!(&verkauf.beleg.isin, eunl);
     assert_eq!(verkauf.beleg.richtung, depot_regelwerk::Richtung::Verkauf);
@@ -4915,7 +4992,8 @@ fn pruefe_kernverkauf(
     ));
     assert_eq!(&kauf.beleg.isin, telekom);
     assert_eq!(kauf.beleg.richtung, depot_regelwerk::Richtung::Kauf);
-    assert_eq!(kauf.beleg.stueck, 6);
+    assert_eq!(verkauf.beleg.stueck, 20);
+    assert_eq!(kauf.beleg.stueck, 13);
     assert_eq!(kauf.beleg.nach, [verkauf.beleg.nr]);
     Ok(())
 }
