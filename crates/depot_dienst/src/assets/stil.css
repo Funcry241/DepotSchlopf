@@ -616,19 +616,23 @@ main>form>section:where(:not(.meldung,.not-halt,.aktiver-bereich,.einstellungsgr
 .seitenkopf{container-type:inline-size;margin-bottom:16px}
 .kopfrahmen{
  --teilbreite:clamp(max(284px,15rem),24%,22rem);
+ --haltbreite:max(128px,8.5rem);
  --rand:clamp(12px,1.5vw,24px);
- display:grid;grid-template-columns:var(--teilbreite) minmax(0,1fr) minmax(max(122px,7rem),min-content);
+ display:grid;grid-template-columns:var(--teilbreite) minmax(0,1fr) minmax(var(--haltbreite),min-content);
  grid-template-areas:"marke werte stopp" "wahl werte stopp";gap:9px var(--rand);align-items:center;
  padding:18px var(--rand) 0;border:2px solid #101615;border-radius:2px;
- background:var(--schattierung),var(--lack),var(--platte);
+ background:var(--schattierung),var(--lack),var(--tafellack,var(--platte));
  box-shadow:inset 0 4px #ffffff1c,inset 0 5px #10151180,var(--guss)
 }
+html[data-betriebsprofil=papiergeld] .kopfrahmen{--tafellack:linear-gradient(#613f43,#503438 55%,#39272b)}
 .kopfrahmen:not(:has(.instrumente)){padding-bottom:16px}
 .nav-kopf{
- align-self:start;
+ --schlitz:linear-gradient(135deg,transparent 42%,#262d29 44% 54%,#fff9 56%,transparent 62%);
+ align-self:center;box-sizing:border-box;
  grid-area:marke;min-width:0;gap:0;justify-content:center;justify-self:center;width:100%;max-width:100%;
- padding:4px 19px 8px;border:1px solid #080f0e;border-radius:2px;
- background:var(--niet) left 7px center/7px 7px no-repeat,var(--niet) right 7px center/7px 7px no-repeat,
+ padding:1px 19px 6px;border:1px solid #080f0e;border-radius:2px;
+ background:var(--schlitz) left 9px center/6px 6px no-repeat,var(--schlitz) right 9px center/6px 6px no-repeat,
+   var(--niet) left 7px center/10px 10px no-repeat,var(--niet) right 7px center/10px 10px no-repeat,
    var(--lack),#17201f;
  box-shadow:inset 0 0 0 3px #17201f,inset 0 0 0 4px #c2c4b4,0 1px #ffffff40,0 2px 2px #0006
 }
@@ -656,7 +660,7 @@ main>form>section:where(:not(.meldung,.not-halt,.aktiver-bereich,.einstellungsgr
 .profilwahl::before{
  width:54px;height:54px;border-radius:50%;
  background:radial-gradient(circle,transparent 0 50%,#101312 51% 56%,transparent 57%),
-   conic-gradient(transparent 46deg,#fff8df 46deg 54deg,transparent 54deg 306deg,#fff8df 306deg 314deg,transparent 314deg),
+   conic-gradient(#fff8df 4deg,transparent 4deg 46deg,#fff8df 46deg 54deg,transparent 54deg 306deg,#fff8df 306deg 314deg,transparent 314deg 356deg,#fff8df 356deg),
    radial-gradient(circle,#262e2c 46%,#101413 48% 65%,#8d948f 66% 68%,#141918 69%);
  box-shadow:0 1px #fff4,0 2px 3px #0008,inset 0 1px 2px #000b
 }
@@ -669,33 +673,35 @@ main>form>section:where(:not(.meldung,.not-halt,.aktiver-bereich,.einstellungsgr
  box-shadow:inset 0 1px #adb2a5,0 2px 2px #000b,2px 3px 4px #000a;transform:rotate(-50deg)
 }
 html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
-.kopfrahmen .profilwahl>*{padding:4px 2px;border:0;border-radius:1px;color:#f8f2df;min-height:44px;display:grid;align-items:center}
+.kopfrahmen .profilwahl>*{box-sizing:border-box;padding:4px 2px;border:0;border-radius:1px;color:#f8f2df;min-height:44px;display:grid;align-items:center}
 .kopfrahmen .profilwahl>[aria-current=true],.gemeinsam-kopf{
  max-width:100%;border:1px solid #1f231d;border-radius:1px;padding:4px 3px;
  color:#171c19;background:var(--emaille);box-shadow:0 1px 2px #0008,inset 0 0 0 2px #edecdc,inset 0 0 0 3px #797a6f
 }
 .gemeinsam-kopf{justify-self:center;min-width:min(100%,11em);padding:5px 14px;text-align:center}
 .kopfrahmen .profilwahl>[aria-current=true]{width:100%;font-weight:700}
+.kopfrahmen .profilwahl a{border:1px solid #0006;box-shadow:0 1px #fff3,inset 0 1px 3px #0003}
 .kopfrahmen .profilwahl a::after{content:"";position:absolute;inset:0 auto 0 50%;width:54px;transform:translateX(-50%)}
 .profilkonto,.profilkopf>a{font-size:.84rem;text-align:center}
 .profilkonto{font-weight:500;color:#fff4e3}
 .frontwerte{
- grid-area:werte;display:grid;grid-template-columns:minmax(9.25rem,1fr) minmax(0,1.65fr);
+ grid-area:werte;display:grid;grid-template-columns:minmax(min(15.5rem,42%),1fr) minmax(0,1.65fr);
  gap:var(--rand);align-items:stretch;align-self:stretch
 }
 .betriebspaar,.otterlampe{
- border:2px solid #141a18;border-radius:2px;background:var(--lack),#27322f;
- box-shadow:inset 0 0 0 1px #ffffff25,0 1px #ffffff40,0 -1px #0004
+ border:2px solid #121816;border-radius:3px;
+ background:var(--lack),linear-gradient(#37413e,#2c3532 45%,#252d2b);
+ box-shadow:inset 0 1px #ffffff47,inset 0 -2px #121915,0 1px #ffffff40,0 -1px #0005
 }
-.betriebspaar{display:grid;padding:3px 14px}
+.betriebspaar{display:grid;grid-auto-rows:1fr;padding:3px 12px}
 .betriebspaar a[href="/papier/"]{--profilstrich:var(--papier-linie)}
 .betriebspaar a[href="/echt/"]{--profilstrich:var(--echt-linie)}
 .betriebspaar a{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;min-height:44px;color:#f5f2e5;font:600 1.03rem/1.4 var(--schmal);letter-spacing:.065em;text-transform:uppercase;text-decoration:none;
  padding:5px 0 5px 12px;text-shadow:0 -1px #000a;background:linear-gradient(var(--profilstrich),var(--profilstrich)) left center/3px calc(100% - 20px) no-repeat
 }
 .betriebspaar a+a{border-top:1px solid var(--linie)}
-.betriebspaar b{min-width:min(100%,6em);padding:6px 10px;text-shadow:none;text-align:center;
- border:3px solid #101411;box-shadow:0 1px #fff3,inset 0 2px 4px #22231755}
+.betriebspaar b{box-sizing:border-box;min-width:min(100%,6.25em);padding:5px;text-shadow:none;text-align:center;
+ border:3px solid #101411;box-shadow:0 1px #fff4,0 -1px #151b18,inset 0 2px 5px #22231766,inset 0 -1px #fff8}
 .betriebspaar [data-zustand=HALT] b{color:#791b10;background:#ffd4c8}
 .betriebspaar [data-zustand=OFFEN] b{color:#452904;background:#efd699}
 .otterlampe{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:10px 14px}
@@ -712,7 +718,10 @@ html[data-betriebsprofil=echtgeld] .profilwahl::after{transform:rotate(50deg)}
 .otterlampe b{display:block;color:var(--leise);margin-bottom:5px}
 .otterlampe.an b{color:#ffad98}
 .betriebspaar a:hover{color:#ffdc91}
-#not-halt{grid-area:stopp;background:none;padding:0;border:0;margin:0;text-align:center;align-self:center}
+/* Fester Einbauplatz auch dann, wenn das Formular am Fensterrand steht. */
+#not-halt{grid-area:stopp;padding:0;border:0;margin:0;text-align:center;
+ display:grid;align-content:center;align-self:stretch;min-height:max(160px,6rem + 64px);
+ background:linear-gradient(#0003,#0001);box-shadow:var(--mulde);border-radius:3px}
 #not-halt form{display:grid;justify-items:center;gap:5px;margin:0}
 #not-halt button{
  --taster:72px;white-space:nowrap;display:grid;gap:6px;place-items:center;letter-spacing:.08em;font-weight:800;
@@ -843,13 +852,13 @@ main .blaettern button:not(:disabled):hover{outline-color:#fff4c2}
    var(--emaille)
  }
 }
-@media(max-width:1147px){.kopfrahmen{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(max(112px,7rem),min-content);grid-template-areas:"marke wahl stopp" "werte werte werte"}}
-@container(max-width:68.75rem){.kopfrahmen{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(max(112px,7rem),min-content);grid-template-areas:"marke wahl stopp" "werte werte werte"}}
+@media(max-width:1147px){.kopfrahmen{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(var(--haltbreite),min-content);grid-template-areas:"marke wahl stopp" "werte werte werte"}}
+@container(max-width:68.75rem){.kopfrahmen{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(var(--haltbreite),min-content);grid-template-areas:"marke wahl stopp" "werte werte werte"}}
 @media(max-width:740px){
  main{padding:8px}
  /* Der Taster bleibt rechts neben dem Fabrikschild oder bei Platzmangel allein oben. */
  .kopfrahmen{--rand:12px;padding:16px var(--rand) 0;gap:10px;display:flex;flex-flow:row-reverse wrap;align-items:center;justify-content:center}
- #not-halt{order:-3;flex:1 0 min-content;min-width:min(100%,max(108px,7rem))}
+ #not-halt{min-height:calc(102px + 1.2rem);order:-3;flex:1 0 min-content;min-width:min(100%,max(108px,7rem))}
  .kopfrahmen .nav-kopf{order:-2;flex:3 1 min(100%,10.75rem);gap:3px;padding-inline:14px}
  .kopfrahmen .profilkopf{order:-1;flex-basis:100%;justify-content:center}
  .kopfrahmen :is(.frontwerte,.instrumente){flex-basis:100%}
@@ -1298,7 +1307,6 @@ body:has(#not-halt.abgesetzt,>.banner:not([hidden])):has(.frontwerte>[data-notha
  --haltplatz:clamp(174px,100vh - 3.5em,144px + 9em)
 }
 body:has(#not-halt.abgesetzt,>.banner:not([hidden])) main{padding-bottom:var(--haltplatz)}
-:is(#not-halt.abgesetzt,.banner:not([hidden])~main #not-halt){min-height:110px}
 :is(#not-halt.abgesetzt,.banner:not([hidden])~main #not-halt) form{
  position:fixed;right:10px;bottom:10px;padding:8px;border:1px solid #555;border-radius:5px;
  background:var(--platte);box-shadow:var(--guss);z-index:10;
@@ -1901,7 +1909,7 @@ main .lagezeile>p>a:is(:hover,:focus-visible){background:#354641}
 /* Die Zentrale bleibt am selben Platz. Der Not-Halt hat seine eigene Ebene. */
 .otterlampe[data-angebot]{
  grid-template-columns:3.5rem minmax(0,1fr) 2.8rem;gap:.65rem;
- min-block-size:9rem;padding:.55rem .72rem
+ box-sizing:border-box;min-block-size:9.5rem;padding:.5rem .65rem
 }
 .otterlampe .otter-verlauf{
  display:grid;justify-items:center;gap:.42rem;padding:.42rem 0;
@@ -1910,7 +1918,16 @@ main .lagezeile>p>a:is(:hover,:focus-visible){background:#354641}
  font:600 .78rem/1.2 var(--schrift)
 }
 .otterlampe .otter-verlauf .glas{width:30px;height:30px}
-.otterlampe[data-angebot] .meldungen{block-size:7.6rem;align-content:safe center;scrollbar-gutter:stable}
+.otterlampe[data-signal=ruhe] .meldungen b{letter-spacing:.13em}
+.otterlampe[data-angebot] .meldungen{
+ block-size:8.6rem;max-block-size:none;align-content:safe center;scrollbar-gutter:stable;
+ background:linear-gradient(164deg,#ffffff09,transparent 50%),var(--fenster);
+ border-radius:2px;box-shadow:var(--mulde)
+}
+@media(width > 34rem){
+ .otterlampe[data-angebot] .meldungen{padding-inline:.65rem;line-height:1.28}
+ .otterlampe[data-angebot]:not(:has(.blaettern:not([hidden]))) .meldungen{grid-column:2/-1}
+}
 .otterlampe[data-angebot] .blaettern:not([hidden]){grid-column:3;grid-template-columns:1fr;gap:6px}
 .otterlampe .otter-historie[hidden],.otter-karte[hidden],.otter-kurz[hidden]{display:none}
 :is(.otterlampe,.otter-karte,.otter-kurz)[data-signal=arbeit]{--signal:#96dcff}
@@ -2059,7 +2076,8 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 .kopfrahmen .neutral .profilwahl::after{transform:rotate(0)}
 .kopfrahmen .neutral .gemeinsam-kopf{grid-area:auto;display:block}
 .kopfrahmen .profilwahl a::after{content:none}
-.kopfrahmen .profilkopf{display:grid;grid-template-columns:1fr;justify-items:center;gap:3px;min-width:0}
+/* Kontokennung und Mittelstellung teilen eine Zeile, solange beide hineinpassen. */
+.kopfrahmen .profilkopf{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;min-width:0}
 .kopfrahmen .profilkopf .gemeinsam-kopf,.kopfrahmen .mittelstellung{
  margin:0;padding:2px 10px;min-width:0;font:600 .85rem/1.35 var(--schmal);letter-spacing:.065em;
  text-transform:uppercase;text-align:center;border-radius:2px
@@ -2067,8 +2085,9 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 .kopfrahmen .mittelstellung{color:#fff3d4;text-decoration:none;border:1px solid #ffffff52}
 .kopfrahmen .mittelstellung:hover{background:#ffffff1a}
 .kopfrahmen .profilwahl:focus-visible{outline:2px solid #ffdc7f}
-.kopfrahmen .profilkopf .profilkonto{line-height:1.2}
-@container (min-width:calc(13rem + 67px)){
+.kopfrahmen .profilkopf .profilkonto{line-height:1.2;overflow-wrap:anywhere}
+.kopfrahmen .profilkopf .profilwahl{flex-basis:100%}
+@container (width > calc(13rem + 66px)){
  .kopfrahmen .profilkopf{position:relative}
  .kopfrahmen .mittelstellung::before{content:"";position:absolute;top:0;left:50%;width:54px;height:54px;transform:translateX(-50%)}
 }
