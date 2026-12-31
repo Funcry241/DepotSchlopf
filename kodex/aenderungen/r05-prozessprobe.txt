@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: R05 prüft die Rücksicherung in zwei frischen Testprozessen und die Sperrmeldung des Dienstes.
+pfade:
+crates/depot_dienst/src/main.rs
+crates/depot_lauf/src/sicherung/schutztests.rs
