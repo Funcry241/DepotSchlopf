@@ -6,7 +6,7 @@ pub mod schatten;
 use std::collections::BTreeMap;
 
 use depot_journal::Stand;
-use depot_kern::{Cent, Isin, Topf, Vorschlag};
+use depot_kern::{Isin, Topf, Vorschlag};
 use depot_regelwerk::{Eingabe, Entscheidung, Richtung};
 
 pub const KERNANLAGE: &str = "Kernanlage";
@@ -94,40 +94,6 @@ pub(crate) fn wahre_positionsgrenze(
             false
         }
     });
-}
-
-fn kaufbedarf(e: &Eingabe<'_>, plan: &Entscheidung) -> Option<Cent> {
-    plan.kaeufe.iter().try_fold(Cent::NULL, |summe, kauf| {
-        let kauf = kauf.auftrag();
-        let volumen = kauf.limit.mal_stueck(kauf.stueck)?;
-        summe.checked_add(volumen.checked_add(e.grenzen.gebuehren().fuer(volumen)?)?)
-    })
-}
-
-fn verkaufsziel(e: &Eingabe<'_>, isin: &Isin, ist_bp: i64, fehlbetrag: Cent) -> Option<i64> {
-    if fehlbetrag <= Cent::NULL {
-        return Some(ist_bp);
-    }
-    let limit = e
-        .kurse
-        .kurs(isin)?
-        .mal_bp(10_000_i64.checked_sub(LIMIT_BP)?, depot_kern::Rundung::Ab)?;
-    let volumen = fehlbetrag
-        .checked_add(e.grenzen.gebuehren().fuer(fehlbetrag)?)?
-        .max(e.grenzen.min_order());
-    let je_stueck = limit.0;
-    let abgabe = volumen
-        .0
-        .checked_add(je_stueck.checked_sub(1)?)?
-        .checked_div(je_stueck)?;
-    let rest = e
-        .topf
-        .stueck(isin)
-        .saturating_sub(u64::try_from(abgabe).ok()?);
-    e.kurse
-        .kurs(isin)?
-        .mal_stueck_exakt(rest)?
-        .in_bp_von(e.topf.wert_exakt(e.kurse)?)
 }
 
 fn haltebestand(e: &Eingabe<'_>) -> Vorschlag {

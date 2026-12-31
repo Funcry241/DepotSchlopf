@@ -15,6 +15,7 @@
 //!
 //! Das optionale achte Feld enthält den Rohpreis in Cent der Handelswährung.
 //! Für USD folgt nach @ der EZB-Tageskurs in Millionsteln USD je EUR.
+//! Ohne Eröffnung steht für Tiingo nur `ezb@<Millionstel>` im achten Feld.
 //! Ältere USD-Eröffnungen ohne Referenz bleiben lesbar und unausgewertet.
 //!
 //! Der Kurs liegt nie nach dem Abruf, und die Abrufe im Journal fallen nie zurueck.
@@ -34,12 +35,7 @@ pub struct KursBeleg {
     roh: String,
     isin: Isin,
     kurs: Kurs,
-    eroeffnung: Option<Eroeffnung>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Eroeffnung {
-    roh: Preis,
+    eroeffnung: Option<Preis>,
     usd_je_eur: Option<Preis>,
 }
 
@@ -95,6 +91,7 @@ impl KursBeleg {
             isin,
             kurs,
             eroeffnung: None,
+            usd_je_eur: None,
         })
     }
 
@@ -105,18 +102,32 @@ impl KursBeleg {
             depot_kern::liste::QUELLE => None,
             _ => return None,
         };
-        self.eroeffnung = Some(Eroeffnung {
-            roh: preis,
-            usd_je_eur,
-        });
+        self.eroeffnung = Some(preis);
+        self.usd_je_eur = usd_je_eur;
         self.eroeffnung()?;
         Some(self)
     }
 
+    /// Bewahrt bei einem neuen Tiingo-Schluss ohne Eröffnung den zur Umrechnung
+    /// verwendeten EZB-Kurs. Kein Ersatz durch Nachbartage oder spätere Belege.
+    #[must_use]
+    pub fn mit_ezb_ohne_eroeffnung(mut self, devisen: &Devisen) -> Self {
+        if self.eroeffnung.is_none() && self.usd_je_eur.is_none() && self.ist_us_schluss() {
+            self.usd_je_eur = devisen.usd_je_eur(self.kurs.handelstag());
+        }
+        self
+    }
+
+    fn ist_us_schluss(&self) -> bool {
+        self.quelle == depot_kern::liste::QUELLE_US
+            && self.kurs.herkunft() == Herkunft::Quelle
+            && Boerse::Nyse.handelstag(self.kurs.handelstag())
+            && Boerse::Nyse.schluss(self.kurs.handelstag()) == Some(self.kurs.zeitpunkt())
+    }
+
     /// Tageskurs aus dem gespeicherten Tiingo-Beleg. Alte Belege ohne Kurs bleiben offen.
     pub fn usd_je_eur(&self) -> Option<Preis> {
-        (self.quelle == depot_kern::liste::QUELLE_US)
-            .then_some(self.eroeffnung.as_ref()?.usd_je_eur)?
+        (self.quelle == depot_kern::liste::QUELLE_US).then_some(self.usd_je_eur)?
     }
 
     /// Eröffnung stets in EUR, bei fehlender Umrechnung bleibt sie offen.
@@ -125,10 +136,10 @@ impl KursBeleg {
             .into_iter()
             .find(|b| depot_kern::liste::quelle(*b) == self.quelle)?;
         let tag = self.kurs.handelstag();
-        let open = self.eroeffnung.as_ref()?;
-        let preis = match (platz, open.usd_je_eur) {
-            (Boerse::Xetra, None) => open.roh,
-            (Boerse::Nyse, Some(kurs)) => Devisen::mit_referenzkurs(open.roh, kurs)?,
+        let open = self.eroeffnung?;
+        let preis = match (platz, self.usd_je_eur) {
+            (Boerse::Xetra, None) => open,
+            (Boerse::Nyse, Some(kurs)) => Devisen::mit_referenzkurs(open, kurs)?,
             _ => return None,
         };
         if preis.fein() <= 0
@@ -200,20 +211,22 @@ pub(crate) fn kursbeleg_text(b: &KursBeleg) -> String {
         b.kurs.preis().cent_text(),
         b.kurs.zeitpunkt()
     );
-    if let Some(p) = &b.eroeffnung {
+    if let Some(p) = b.eroeffnung {
         text.push(';');
-        text.push_str(&p.roh.cent_text());
-        if let Some(rate) = p.usd_je_eur {
-            text.push('@');
-            text.push_str(&rate.fein().to_string());
-        }
+        text.push_str(&p.cent_text());
+    } else if b.usd_je_eur.is_some() {
+        text.push_str(";ezb");
+    }
+    if let Some(rate) = b.usd_je_eur {
+        text.push('@');
+        text.push_str(&rate.fein().to_string());
     }
     text
 }
 
 pub(crate) fn lies_kursbeleg(inhalt: &str) -> Result<KursBeleg, String> {
     let teile: Vec<&str> = inhalt.split(';').collect();
-    let (felder, open) = match teile.as_slice() {
+    let (felder, zusatz) = match teile.as_slice() {
         [felder @ .., p] if felder.len() == 7 => (felder, Some(*p)),
         andere => (andere, None),
     };
@@ -230,7 +243,7 @@ pub(crate) fn lies_kursbeleg(inhalt: &str) -> Result<KursBeleg, String> {
         .map_err(|e| format!("Kurs von {isin}: {e:?}"))?;
     let mut beleg = KursBeleg::pruefe(quelle, abruf, (*roh).to_string(), isin, kurs)?;
     // Anbieter und Handelskalender können sich seit der Aufzeichnung geändert haben.
-    if let Some(feld) = open {
+    if let Some(feld) = zusatz {
         let (wert, usd_je_eur) = if let Some((wert, rate)) = feld.split_once('@') {
             let rate = rate
                 .parse::<i64>()
@@ -241,10 +254,20 @@ pub(crate) fn lies_kursbeleg(inhalt: &str) -> Result<KursBeleg, String> {
         } else {
             (feld, None)
         };
-        let roh = Preis::lies_cent_text(wert)
-            .filter(|p| p.fein() > 0)
-            .ok_or("Eröffnung ungültig")?;
-        beleg.eroeffnung = Some(Eroeffnung { roh, usd_je_eur });
+        beleg.usd_je_eur = usd_je_eur;
+        if wert == "ezb" {
+            // Den historischen Eintrag unabhängig vom heutigen Börsenkalender lesen.
+            // Ob der Zeitpunkt als Börsenschluss zählt, prüft die Auswertung.
+            if usd_je_eur.is_none() || *quelle != "tiingo" || herkunft != Herkunft::Quelle {
+                return Err("EZB-Kurs ohne passenden US-Schluss".into());
+            }
+        } else {
+            beleg.eroeffnung = Some(
+                Preis::lies_cent_text(wert)
+                    .filter(|p| p.fein() > 0)
+                    .ok_or("Eröffnung ungültig")?,
+            );
+        }
     }
     Ok(beleg)
 }
@@ -311,6 +334,24 @@ fn gleicher_dollarkurs_ergibt_gleichen_eurowert() -> Result<(), String> {
         assert!(lies_kursbeleg(&format!("{ohne}@{defekt}")).is_err());
     }
     let fx = reihe("2026-11-02")?;
+    assert_eq!(b.usd_je_eur(), None);
+    assert_eq!(
+        kursbeleg_text(&b.clone().mit_ezb_ohne_eroeffnung(&reihe("2026-10-30")?)),
+        alt
+    );
+    let nur_fx = b.clone().mit_ezb_ohne_eroeffnung(&fx);
+    let text = format!("{alt};ezb@1122400");
+    assert_eq!(kursbeleg_text(&nur_fx), text);
+    let gelesen = lies_kursbeleg(&text)?;
+    assert_eq!(gelesen, nur_fx);
+    assert_eq!(gelesen.usd_je_eur(), Preis::lies_euro("1.1224"));
+    assert_eq!(gelesen.eroeffnung(), None);
+    let vor = Zeitpunkt::lies("2026-11-02T14:29:59Z").ok_or("Anker")?;
+    assert_eq!(gelesen.einstieg(vor, gelesen.abruf()), None);
+    for feld in ["ezb", "ezb@0", "ezb@-1", "ezb@1@2", "ezb@", "@1122400"] {
+        assert!(lies_kursbeleg(&format!("{alt};{feld}")).is_err());
+    }
+    assert!(lies_kursbeleg(&text.replace("tiingo", "alphavantage")).is_err());
     let schluss = fx.in_euro(roh, b.kurs().handelstag()).ok_or("Tageskurs")?;
     let b = b.mit_eroeffnung(roh, &fx).ok_or("Open")?;
     assert_eq!(kursbeleg_text(&b), format!("{ohne}@1122400"));

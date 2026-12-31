@@ -671,3 +671,17 @@ fn tray_beenden_und_schreiben_sind_gegenseitig_gesperrt() -> Result<(), &'static
     los.send(()).map_err(|_| "Vorbereitung")?;
     bau.join().map_err(|_| "Baufaden")
 }
+
+#[test]
+fn r05_startmeldung_beachtet_die_ruecksicherung() -> std::io::Result<()> {
+    let ort = std::env::temp_dir().join(format!("r05-dienst-{}", std::process::id()));
+    std::fs::create_dir(&ort)?;
+    let echt = ort.join("daten/echt");
+    std::fs::create_dir_all(&echt)?;
+    let meldung = || startmeldung(pruefe_ruecksicherung(&ort), (false, "Bereit".into()));
+    assert_eq!(meldung(), (false, "Bereit".into()));
+    std::fs::write(echt.join("ruecksicherung.halt"), "Probe")?;
+    let (warnung, text) = meldung();
+    assert!(warnung && text.contains("Echtgeld gesperrt"));
+    std::fs::remove_dir_all(ort)
+}
