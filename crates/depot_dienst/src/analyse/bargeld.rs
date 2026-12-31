@@ -2,18 +2,12 @@
 //! bestimmt die Quote. So wird die heutige Kursbewegung nicht vorweggenommen.
 use super::Zeitraum;
 use depot_journal::Stand;
-use depot_kern::{Boerse, Cent, Datum, Isin, Preis, TopfId};
-use depot_lage::{depotverlauf::depotverlauf, papiervergleich::Messung, vergleich::rendite_bp};
+use depot_kern::{Boerse, Datum, Isin, TopfId};
+use depot_lage::{papiervergleich::Messung, vergleich::rendite_bp};
 use std::fmt::Write as _;
 mod schatten;
 
-#[derive(Clone, Copy)]
-struct Punkt {
-    wert: Cent,
-    bar: Cent,
-    basis: Cent,
-}
-
+use schatten::Punkt;
 fn zerlege(a: Punkt, b: Punkt) -> Option<(i64, i64, i64, i64)> {
     if b.basis.0 <= 0 {
         return None;
@@ -57,72 +51,29 @@ pub(crate) fn vergleich(m: &Messung, von: Datum) -> String {
     s
 }
 
-fn schluss(stand: &Stand, tag: Datum, isin: &Isin) -> Option<Preis> {
-    let belege = stand.schlussbeleg(tag)?;
-    let bezug = if stand
-        .wissensstichtag(tag)
-        .is_some_and(depot_kern::liste::morgenlauf)
-    {
-        Boerse::Xetra.bezugstag(tag)?
-    } else {
-        tag
-    };
-    stand
-        .kurse_bis_stichtag(tag)
-        .unwrap_or(belege.kurse)
-        .iter()
-        .rev()
-        .find(|b| {
-            b.isin() == isin
-                && b.kurs().handelstag() == bezug
-                && b.kurs().herkunft() == depot_kern::Herkunft::Quelle
-        })
-        .map(|b| b.kurs().preis())
-}
-
 pub(super) fn bericht(stand: &Stand, z: Zeitraum) -> String {
     let mut s = kopf("Papier A/B gegen EUNL");
-    let (Ok(liste), Ok(isin)) = (
-        depot_kern::liste::beobachtungsliste(),
-        Isin::neu("IE00B4L5Y983"),
-    ) else {
-        return s + "offen\n";
+    let Ok(isin) = Isin::neu("IE00B4L5Y983") else {
+        return s;
     };
-    let punkte = depotverlauf(stand, &liste);
     for (id, name) in [(TopfId::A, "A"), (TopfId::B, "B")] {
         let mut alt = None;
-        let mut reihe = Vec::new();
-        for p in punkte
-            .iter()
-            .filter(|p| p.tag <= z.bis && Boerse::Xetra.handelstag(p.tag))
-        {
-            let topf = stand.schlussbeleg(p.tag).and_then(|b| b.toepfe.get(&id));
-            let kurs = schluss(stand, p.tag, &isin);
-            let wert = p.topfwerte.get(&id).copied();
-            let neu = wert.zip(topf).map(|(wert, t)| Punkt {
-                wert,
-                bar: t.bargeld(),
-                basis: kurs.map_or(Cent::NULL, |k| Cent(k.fein())),
-            });
-            if p.tag >= z.von {
+        let reihe = schatten::reihe(stand, id, &isin, z.bis);
+        for &(tag, punkt) in &reihe {
+            let neu = punkt.map(|(n, _, _)| n);
+            if tag >= z.von {
                 zeile(
                     &mut s,
-                    p.tag,
+                    tag,
                     name,
-                    alt.filter(|(d, _)| Some(*d) == Boerse::Xetra.bezugstag(p.tag))
+                    alt.filter(|(d, _)| Some(*d) == Boerse::Xetra.bezugstag(tag))
                         .map(|(_, a)| a),
                     neu,
                 );
             }
-            alt = neu.map(|n| (p.tag, n));
-            reihe.push((
-                p.tag,
-                neu.zip(kurs)
-                    .zip(topf)
-                    .map(|((n, k), t)| (n, k, t.stueck(&isin))),
-            ));
+            alt = neu.map(|n| (tag, n));
         }
-        schatten::bericht(&mut s, stand, id, &isin, z.von, &reihe);
+        let _ = schatten::bericht(&mut s, stand, id, &isin, z.von, &reihe);
         if id == TopfId::A {
             s.push_str(&kopf("Papier B gegen EUNL"));
         }
@@ -187,6 +138,7 @@ fn beratung(s: &mut String, stand: &Stand, z: Zeitraum) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use depot_kern::Cent;
     #[test]
     fn vorquote_erklaert_beide_richtungen() {
         let a = Punkt {

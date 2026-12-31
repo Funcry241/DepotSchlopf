@@ -81,6 +81,11 @@ pub struct Urteil {
 /// Ein Berater. Jede Frage kostet eine `AufrufErlaubnis`; die gibt es nur, wenn das Journal die
 /// Hoechstkosten vorher gebucht hat (R8). Der Berater verbraucht sie.
 pub trait Berater {
+    fn quotenfrage(&mut self, _kontext: Option<String>) {}
+    fn quotenantwort(&mut self) -> Option<(i64, String)> {
+        None
+    }
+
     fn einstellung(&self) -> Option<depot_kern::modelle::BeraterEinstellung> {
         None
     }

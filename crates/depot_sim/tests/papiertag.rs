@@ -5005,3 +5005,102 @@ fn weltprognose_am_montagmorgen_behaelt_freitagskurs_und_entscheidungsdatum() ->
     );
     Ok(())
 }
+
+#[test]
+fn papierquote_mit_zwei_stimmen_und_ausfall() -> Result<(), String> {
+    struct Stimme {
+        eigen: i64,
+        zweit: Option<i64>,
+        antwort: Option<i64>,
+        anfragen: usize,
+    }
+    impl depot_sim::Berater for Stimme {
+        fn quotenantwort(&mut self) -> Option<(i64, String)> {
+            self.antwort
+                .take()
+                .map(|bp| (bp, "Trend | Rückgang".into()))
+        }
+        fn vorschlagen(
+            &mut self,
+            _: depot_journal::AufrufErlaubnis,
+            lage: &depot_sim::Lage<'_>,
+        ) -> Antwort {
+            self.antwort = Some(self.eigen);
+            self.anfragen = self.anfragen.saturating_add(1);
+            Antwort {
+                halten: std::collections::BTreeMap::new(),
+                prognose: None,
+                verwertbar: true,
+                einschaetzung: "Liquidität".into(),
+                vorschlag: Some(Vorschlag {
+                    berater: lage.topf.id().berater(),
+                    zielgewichte_bp: std::collections::BTreeMap::new(),
+                    erwartung_bp: std::collections::BTreeMap::new(),
+                    limit_bp: std::collections::BTreeMap::new(),
+                    stopp_bp: std::collections::BTreeMap::new(),
+                    begruendung: std::collections::BTreeMap::new(),
+                    belege: std::collections::BTreeMap::new(),
+                    park: None,
+                }),
+            }
+        }
+        fn pruefen(
+            &mut self,
+            _: depot_journal::AufrufErlaubnis,
+            _: &depot_sim::Lage<'_>,
+            _: &Vorschlag,
+        ) -> Urteil {
+            self.antwort = self.zweit;
+            self.anfragen = self.anfragen.saturating_add(1);
+            Urteil {
+                verwertbar: true,
+                zustimmung: true,
+                begruendung: "Ja".into(),
+                abgelehnt: None,
+            }
+        }
+    }
+    let ort = Ort::neu()?;
+    let mut j = ort.oeffnen()?;
+    let isin = vorbedingung(Isin::neu("IE00B4L5Y983"), "EUNL")?;
+    belege(&mut j, 5, &[(&isin, "100", "100")])?;
+    let liste = Universum::neu(vec![Instrument {
+        isin: isin.clone(),
+        name: "EUNL".into(),
+        art: InstrumentArt::EtfPhysischUcits,
+    }]);
+    let mut k = konto(&ort, &j)?;
+    let mut dachs = Stimme {
+        eigen: 9000,
+        zweit: None,
+        antwort: None,
+        anfragen: 0,
+    };
+    let mut maus = Stimme {
+        eigen: 9000,
+        zweit: Some(7000),
+        antwort: None,
+        anfragen: 0,
+    };
+    let aus = papiertag(
+        &mut j,
+        tag(5)?,
+        &liste,
+        &start()?,
+        &mut dachs,
+        &mut maus,
+        &mut k,
+    );
+    assert!(matches!(aus, Ok(Ausgang::Abgeschlossen { .. })), "{aus:?}");
+    assert_eq!((dachs.anfragen, maus.anfragen), (2, 2));
+    let orders = j.stand().auftraege();
+    assert_eq!(orders.len(), 1);
+    let order = orders.first().ok_or("Kernkauf fehlt")?;
+    assert_eq!(order.beleg.topf, TopfId::A);
+    assert_eq!(order.beleg.stueck, 35);
+    assert!(depot_sim::kernanlage::ist_kernauftrag(
+        j.stand(),
+        order.beleg.nr
+    ));
+    Ok(())
+}

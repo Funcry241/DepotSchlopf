@@ -690,12 +690,59 @@ fn berate_toepfe(
     gestoppt: &BTreeSet<TopfId>,
     b: &mut Beteiligte<'_, '_, '_>,
 ) -> Result<[TopfAntwort; 2], LaufFehler> {
+    use crate::kernanlage::quote;
     let lauf = schattenkandidaten::beginne(j, z)?;
+    let lokal = z.uhr.is_some() && b.konto.lokale_kernanlage();
+    let kontext = |id, zweit| {
+        lokal
+            .then(|| quote::frage(j.stand(), z, id, zweit))
+            .flatten()
+    };
+    let (a, bfrage, az, bz) = (
+        kontext(TopfId::A, false),
+        kontext(TopfId::B, false),
+        kontext(TopfId::A, true),
+        kontext(TopfId::B, true),
+    );
+    b.maus.quotenfrage(bfrage);
     let topf_b = frage_topf(j, z, TopfId::B, b.maus, gestoppt)?;
+    let eigen_b = b
+        .maus
+        .quotenantwort()
+        .filter(|_| topf_b.erstmeinung == Erstmeinung::Verwertbar);
+    b.dachs.quotenfrage(a);
     let topf_a = frage_topf(j, z, TopfId::A, b.dachs, gestoppt)?;
+    let eigen_a = b
+        .dachs
+        .quotenantwort()
+        .filter(|_| topf_a.erstmeinung == Erstmeinung::Verwertbar);
     let erste = [topf_a.clone(), topf_b.clone()];
+    b.dachs.quotenfrage(bz);
     let topf_b = zweite_meinung(j, z, topf_b, b.dachs)?;
+    let zweit_b = b.dachs.quotenantwort();
+    b.maus.quotenfrage(az);
     let topf_a = zweite_meinung(j, z, topf_a, b.maus)?;
+    let zweit_a = b.maus.quotenantwort();
+    if lokal {
+        quote::buche(
+            j,
+            z,
+            TopfId::A,
+            quote::Wahl {
+                eigene: eigen_a,
+                andere: zweit_a,
+            },
+        )?;
+        quote::buche(
+            j,
+            z,
+            TopfId::B,
+            quote::Wahl {
+                eigene: eigen_b,
+                andere: zweit_b,
+            },
+        )?;
+    }
     let mut antworten = crate::abstimmung::berate(j, z, erste, [topf_a, topf_b], b.dachs, b.maus)?;
     if b.dachs.kostensperre() || b.maus.kostensperre() {
         for antwort in &mut antworten {
@@ -2038,7 +2085,9 @@ fn mindesteinsatz(
         return Ok(());
     };
     // Nur den zum eigenen Vorschlag gehörenden Grund verwenden, ohne weitere KI-Anfrage.
-    let grund = berater.mindesteinsatz_begruendung(z.tag.datum);
+    let grund = berater
+        .mindesteinsatz_begruendung(z.tag.datum)
+        .or_else(|| crate::kernanlage::quote::grund(j.stand(), topf.id(), z.tag.datum));
     let beraten_bp = crate::mindesteinsatz::zielanteil(topf, eingabe.kurse, eingabe.vorschlag);
     let status = if eigener_einsatz_bp >= minimum_bp && beraten_bp < minimum_bp {
         let anteile =
@@ -2158,11 +2207,9 @@ fn topf_zyklus(
         pruefe_kosten_des_rests(j, z, t, v, &mut ent, None)?;
     }
     let kern_erlaubt = z.uhr.is_some() && konto.lokale_kernanlage();
-    let kernplan = if kern_erlaubt
-        && antwort.kernanlage_erlaubnis != KernanlageErlaubnis::Gesperrt
-        && z.gesperrt.is_empty()
-    {
-        plane_kernfolge(j, &eingabe, &ent, frei, &antwort, konto.tausch_moeglich())
+    let kernplan = if kern_erlaubt {
+        let flags = (konto.tausch_moeglich(), berater.kostensperre());
+        papierplan(j, z, &eingabe, &ent, frei, &antwort, flags)?
     } else {
         None
     };
@@ -2208,6 +2255,36 @@ fn topf_zyklus(
         kern.as_ref(),
     )?;
     fuehre_plan_aus(j, z, &antwort, &ent, auftragsziele, konto, kern.as_ref())
+}
+
+type Kernplan = (depot_regelwerk::Entscheidung, Option<Vorschlag>, Isin);
+fn papierplan(
+    j: &Journal,
+    z: &Zyklus<'_>,
+    eingabe: &Eingabe<'_>,
+    ent: &depot_regelwerk::Entscheidung,
+    frei: Cent,
+    antwort: &TopfAntwort,
+    (tausch, kostensperre): (bool, bool),
+) -> Result<Option<Kernplan>, LaufFehler> {
+    use crate::kernanlage::quote;
+    let offen =
+        antwort.kernanlage_erlaubnis != KernanlageErlaubnis::Gesperrt && z.gesperrt.is_empty();
+    if quote::aktiv(j.stand(), eingabe.topf.id()) {
+        let erlaubt = offen
+            && antwort.kernanlage_erlaubnis == KernanlageErlaubnis::Frei
+            && !antwort.ersatzkauf
+            && !kostensperre
+            && antwort.erstmeinung != Erstmeinung::Ruhetag;
+        return quote::plan(j, eingabe, z.tag.datum, frei, tausch, erlaubt)
+            .map(Some)
+            .ok_or_else(|| halt("EUNL-Kern nicht bewertbar"));
+    }
+    Ok(if offen {
+        plane_kernfolge(j, eingabe, ent, frei, antwort, tausch)
+    } else {
+        None
+    })
 }
 
 fn plane_kernfolge(
@@ -2474,7 +2551,7 @@ fn plane_topf(
 
 /// Kaufen und Verkaufen alle Aufträge an derselben Börse, also zum selben Schluss? Sonst
 /// lohnt kein Tausch: Der Kauf käme vor dem Erlös (#311 H1b).
-fn gleicher_schluss(ent: &depot_regelwerk::Entscheidung) -> bool {
+pub(crate) fn gleicher_schluss(ent: &depot_regelwerk::Entscheidung) -> bool {
     let mut boersen = ent
         .verkaeufe
         .iter()

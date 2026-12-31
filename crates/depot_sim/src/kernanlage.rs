@@ -1,4 +1,8 @@
 //! Die EUNL-Kernanlage ist eine zusätzliche Zielposition des Papierlaufs.
+pub mod bewertung;
+pub(crate) mod quote;
+pub mod schatten;
+
 use std::collections::BTreeMap;
 
 use depot_journal::Stand;

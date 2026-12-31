@@ -60,6 +60,23 @@ fn text_fuer(m: &Messung, kennung: &str, kapital: Cent) -> Result<String, &'stat
     Ok(s)
 }
 
+fn mit_stichtag(m: &Messung, stand: &Stand) -> Result<String, &'static str> {
+    let mut protokoll = text(m)?;
+    let Some((tag, _, _)) = stand
+        .begruendungen()
+        .iter()
+        .find(|(_, wer, _)| wer == "EUNL-Quote")
+    else {
+        return Ok(protokoll);
+    };
+    if let Some(t) = m.tage.iter().find(|t| t.tag >= *tag) {
+        let zeile = format!("\n{}\t", t.tag);
+        let pos = protokoll.find(&zeile).ok_or(BRUCH)?;
+        protokoll.insert_str(pos, &format!("\n# {tag}\tEUNL-Quote in der Papierberatung"));
+    }
+    Ok(protokoll)
+}
+
 fn lies(protokoll: &File) -> Result<String, &'static str> {
     if protokoll.metadata().map_err(|_| FEHLER)?.len() > 16 * 1024 * 1024 {
         return Err(FEHLER);
@@ -142,7 +159,7 @@ fn schreibe_rest(
     } else {
         wechsel::pruefe(wechsel, &alt)?
     };
-    let neu = text(&tagesstand(stand, start, jetzt)?.fest)?;
+    let neu = mit_stichtag(&tagesstand(stand, start, jetzt)?.fest, stand)?;
     let rest = neu.strip_prefix(&alt).ok_or(BRUCH)?;
     if !rest.is_empty() {
         protokoll
@@ -189,7 +206,7 @@ fn lesen(daten: &Path, stand: &Stand, jetzt: Zeitpunkt) -> Result<Tagesstand, &'
     })?;
     let alt = lies(&protokoll)?;
     let m = tagesstand(stand, wechsel::pruefe(wechsel, &alt)?, jetzt)?;
-    if text(&m.fest)? != alt {
+    if mit_stichtag(&m.fest, stand)? != alt {
         return Err(BRUCH);
     }
     Ok(m)
