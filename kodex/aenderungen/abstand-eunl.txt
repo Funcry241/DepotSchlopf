@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Anlagequote und Abstand zu EUNL je Topf und für R2 gegen R0 mit Schatten und Beratungszählung exportieren.
+pfade:
+crates/depot_dienst/src/analyse.rs
+crates/depot_dienst/src/analyse/bargeld.rs
+crates/depot_dienst/src/analyse/bargeld/schatten.rs
+crates/depot_dienst/src/papiervergleich.rs

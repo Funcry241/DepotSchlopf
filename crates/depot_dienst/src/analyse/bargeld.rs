@@ -59,13 +59,24 @@ pub(crate) fn vergleich(m: &Messung, von: Datum) -> String {
 
 fn schluss(stand: &Stand, tag: Datum, isin: &Isin) -> Option<Preis> {
     let belege = stand.schlussbeleg(tag)?;
-    let zeit = Boerse::Xetra.schluss(tag)?;
+    let bezug = if stand
+        .wissensstichtag(tag)
+        .is_some_and(depot_kern::liste::morgenlauf)
+    {
+        Boerse::Xetra.bezugstag(tag)?
+    } else {
+        tag
+    };
     stand
         .kurse_bis_stichtag(tag)
         .unwrap_or(belege.kurse)
         .iter()
         .rev()
-        .find(|b| b.isin() == isin && b.kurs().zeitpunkt() == zeit)
+        .find(|b| {
+            b.isin() == isin
+                && b.kurs().handelstag() == bezug
+                && b.kurs().herkunft() == depot_kern::Herkunft::Quelle
+        })
         .map(|b| b.kurs().preis())
 }
 
