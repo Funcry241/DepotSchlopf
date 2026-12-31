@@ -21,9 +21,9 @@ pub(in crate::lokal) fn lauf(daten: &Path, args: &[String]) -> ExitCode {
 
 fn freigabe(args: &[String]) -> Ergebnis<&str> {
     let [option, sha] = args else {
-        return Err("Aufruf mit --bestaetigt und unabhängig geprüftem SHA-256");
+        return Err("Aufruf mit --freigabe und unabhängig geprüftem SHA-256");
     };
-    if option != "--bestaetigt"
+    if option != "--freigabe"
         || sha.len() != 64
         || !sha.starts_with("2590105c1e3f")
         || !sha.bytes().all(|b| b.is_ascii_hexdigit())
@@ -101,10 +101,10 @@ fn vorbereiten(daten: &Path, args: &[String]) -> Ergebnis<()> {
 #[test]
 fn kein_abruf_ohne_freigabe_und_vollen_abdruck() {
     let sha = format!("2590105c1e3f{}", "a".repeat(52));
-    let args = ["--bestaetigt".to_owned(), sha.clone()];
+    let args = ["--freigabe".to_owned(), sha.clone()];
     assert_eq!(freigabe(&args), Ok(sha.as_str()));
 
     assert!(freigabe(&[sha]).is_err());
-    assert!(freigabe(&["--bestaetigt".into(), "2590105c1e3f".into()]).is_err());
+    assert!(freigabe(&["--freigabe".into(), "2590105c1e3f".into()]).is_err());
     assert!(freigabe(&[]).is_err());
 }

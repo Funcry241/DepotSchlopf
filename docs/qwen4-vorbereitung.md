@@ -52,7 +52,7 @@ Die Zeitprobe verwendet simulierte Zeiten für 80 Aufrufe und zwei Vorbereitunge
 Erst mit der Vorprüfung `qwen4-vorpruefung --manifest` den vollständigen SHA-256 ermitteln und unabhängig bestätigen. Nur mit Otters einmaliger Freigabe für das Testmodell ausführen. Die Platzprüfung gilt für Qwen 4 allein.
 
 ```text
-cargo run --locked -p depot_berater -- lokale-ki qwen4-download --bestaetigt <SHA256>
+cargo run --locked -p depot_berater -- lokale-ki qwen4-download --freigabe <SHA256>
 ```
 
 Der Befehl läuft unter Windows im selben Nachtfenster mit ruhendem Dienst und denselben Abbruchprüfungen. Für den Transfer ohne Modellstart gelten höchstens drei Stunden bis spätestens 05 Uhr. Beim ersten Abruf müssen mindestens 45 GB frei sein. Manifestbytes, Docker-Content-Digest und bestätigter Abdruck müssen übereinstimmen. Der eigene Ollama-Server lädt ausschließlich den festgelegten Kandidaten in den Ordner `daten/lokal/qwen4-messung/eingang`. Erst nach bestätigtem lokalen Abdruck und Serverende wird daraus `modelle`. Ein vorhandenes Ziel verhindert einen erneuten Abruf.

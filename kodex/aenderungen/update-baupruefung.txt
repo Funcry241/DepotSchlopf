@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Eindeutige Schäden und belegte Cargo-Ziele vor der Updateprüfung erkennen.
+pfade:
+crates/depot_lauf/src/update.rs
+crates/depot_lauf/src/update/bau.rs
