@@ -1,0 +1,4 @@
+klasse: TestOnly
+zweck: Chrome-Sandboxfehler ohne Rohdaten einordnen und den gleichen Start separat vor Last prüfen.
+pfade:
+crates/depot_dienst/tests/update.rs
