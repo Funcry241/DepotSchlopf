@@ -88,6 +88,19 @@ fn belege(
     versatz: i64,
     ende: Zeitpunkt,
 ) -> Result<Vec<Fuellung>, &'static str> {
+    let daten = ausfuehrungen(konto, antwort, versatz, ende)?;
+    if daten.iter().any(|f| f.beleg.gebuehr.is_none()) {
+        return Err(DATEN);
+    }
+    Ok(daten)
+}
+
+fn ausfuehrungen(
+    konto: &str,
+    antwort: Vec<Executions>,
+    versatz: i64,
+    ende: Zeitpunkt,
+) -> Result<Vec<Fuellung>, &'static str> {
     let mut daten = BTreeMap::new();
     let mut kosten = BTreeMap::new();
     for zeile in antwort {
@@ -149,7 +162,7 @@ fn belege(
         }
     }
     for (id, f) in &mut daten {
-        f.beleg.gebuehr = Some(kosten.remove(id).ok_or(DATEN)?);
+        f.beleg.gebuehr = kosten.remove(id);
     }
     if !kosten.is_empty() {
         return Err(DATEN);
@@ -559,6 +572,39 @@ mod tests {
         })
     }
     #[test]
+    fn fehlende_provision_verwirft_keine_der_beiden_fuellungen() -> Result<(), &'static str> {
+        let ende = Zeitpunkt::lies("2026-12-07T12:02:00Z").ok_or("Zeit")?;
+        for spaet in [false, true] {
+            let kauf = || order(ExecutionSide::Bought);
+            let Executions::ExecutionData(mut zweite) = kauf() else {
+                return Err("Kauf");
+            };
+            zweite.execution.execution_id = "test.2.01".into();
+            let mut antwort = vec![kauf(), gebuehr(0.50), Executions::ExecutionData(zweite)];
+            if spaet {
+                let Executions::CommissionReport(mut g) = gebuehr(1.69) else {
+                    return Err("Gebühr");
+                };
+                g.execution_id = "test.2.01".into();
+                antwort.push(Executions::CommissionReport(g));
+            }
+            let daten = ausfuehrungen("U61723", antwort, 0, ende)?;
+            let [a, b] = daten.as_slice() else {
+                return Err("Beide Füllungen erwartet");
+            };
+            assert_eq!(
+                (a.beleg.id.as_str(), a.beleg.gebuehr),
+                ("test.1.01", Some(Cent(50)))
+            );
+            assert_eq!(
+                (b.beleg.id.as_str(), b.beleg.gebuehr),
+                ("test.2.01", spaet.then_some(Cent(169)))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn zeitdiagnose_trennt_tag_und_ruecksprung() -> Result<(), String> {
         let start = Zeitpunkt::lies("2026-12-18T22:59:59Z").ok_or("Start")?;
         let ende = Zeitpunkt::lies("2026-12-18T23:00:00Z").ok_or("Ende")?;
@@ -612,6 +658,8 @@ mod tests {
             assert_eq!(f.beleg.stueck, 2);
         }
         let kauf = || order(ExecutionSide::Bought);
+        let offen = ausfuehrungen("U61723", vec![kauf()], 0, ende)?;
+        assert!(matches!(offen.as_slice(),[f] if f.beleg.gebuehr.is_none() && f.beleg.stueck==2));
         for zeilen in [
             vec![kauf()],
             vec![gebuehr(0.25)],

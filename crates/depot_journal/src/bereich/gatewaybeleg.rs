@@ -193,6 +193,21 @@ impl Bereich<Echt> {
 }
 
 impl Bereich<Echt> {
+    /// Vor dem ersten Diensttakt und vor jedem Schutzlauf frisch prüfen.
+    /// Auch ein noch vorhandener Belegordner sperrt bei verlorenem Marker.
+    pub fn ruecksicherung_offen(daten: &std::path::Path) -> Result<bool, BereichFehler> {
+        let echt = daten.join("echt");
+        super::pfad_pruefen(&echt)?;
+        for name in ["ruecksicherung.halt", "ruhend"] {
+            match std::fs::symlink_metadata(echt.join(name)) {
+                Ok(_) => return Ok(true),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(_) => return Err(BereichFehler::Halt),
+            }
+        }
+        Ok(false)
+    }
+
     /// Nur ein lesender Abruf, getrennt von jeder Handelsfreigabe.
     pub fn leseautomatik(&self) -> Result<bool, BereichFehler> {
         Ok(self.leseplan()?.unwrap_or(false))
@@ -200,6 +215,10 @@ impl Bereich<Echt> {
 
     /// Die Einrichtung unterscheidet einen fehlenden Plan von einem bewussten Stopp.
     pub fn leseplan(&self) -> Result<Option<bool>, BereichFehler> {
+        // Auch ein versehentlich zurückkopierter Leseplan bleibt unwirksam.
+        if Self::ruecksicherung_offen(&self.basis)? {
+            return Ok(Some(false));
+        }
         let Some(text) = lies(&self.daten.join("leseabgleich.txt"))? else {
             return Ok(None);
         };
@@ -226,6 +245,9 @@ impl Bereich<Echt> {
         let _sperre = einrichtung_sperren(&self.daten)?;
         if Self::laden(&self.basis)?.as_ref() != Some(self) {
             return Err(BereichFehler::Kontobeleg);
+        }
+        if an && Self::ruecksicherung_offen(&self.basis)? {
+            return Err(BereichFehler::Halt);
         }
         // Unter derselben Sperre wie der Stopp, auch bei zwei Browserfenstern.
         let vorher = self.leseplan();

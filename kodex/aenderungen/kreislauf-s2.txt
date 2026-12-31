@@ -1,0 +1,17 @@
+klasse: Funktion
+zweck: Kreislauf als getrennte Startansicht für Papier und Echt mit Rückweg und bestehender Teilversion
+pfade:
+crates/depot_dienst/src/analyse/instrumente.rs
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/aufgaben.rs
+crates/depot_dienst/src/gemeinsam.rs
+crates/depot_dienst/src/gemeinsam/kreis.rs
+crates/depot_dienst/src/schmuck.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/teilstand.rs
+crates/depot_dienst/tests/dienst/aufgaben.rs
+crates/depot_dienst/tests/dienst/live.rs
+crates/depot_dienst/src/lagezeile.rs
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_dienst/src/papiervergleich/urteil.rs

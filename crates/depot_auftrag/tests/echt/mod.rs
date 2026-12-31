@@ -159,13 +159,29 @@ impl Echtbroker for Testbroker {
         bereich: &Bereich<Echt>,
     ) -> Result<depot_journal::konto::Brokerdeckung<'_>, Brokerausfall> {
         if self.client.is_some() {
-            let aus = std::process::Command::new(
-                std::env::current_exe().map_err(|_| Brokerausfall::KeineAntwort)?,
-            )
-            .args(["--exact", "echt::zweiter_prozess", "--nocapture"])
-            .env("DEPOT_TEST_JOURNAL", bereich.daten().join("journal.txt"))
-            .output()
-            .map_err(|_| Brokerausfall::KeineAntwort)?;
+            // Diagnose #2320: Ursache eines Startfehlers sichtbar machen, Ergebnis unverändert.
+            let programm = std::env::current_exe().map_err(|e| {
+                eprintln!(
+                    "[Diagnose 2320] current_exe: {:?} os={:?} {e}",
+                    e.kind(),
+                    e.raw_os_error()
+                );
+                Brokerausfall::KeineAntwort
+            })?;
+            let aus = std::process::Command::new(&programm)
+                .args(["--exact", "echt::zweiter_prozess", "--nocapture"])
+                .env("DEPOT_TEST_JOURNAL", bereich.daten().join("journal.txt"))
+                .output()
+                .map_err(|e| {
+                    eprintln!(
+                        "[Diagnose 2320] Start {} vorhanden={}: {:?} os={:?} {e}",
+                        programm.display(),
+                        programm.exists(),
+                        e.kind(),
+                        e.raw_os_error()
+                    );
+                    Brokerausfall::KeineAntwort
+                })?;
             assert!(
                 aus.status.success()
                     && String::from_utf8_lossy(&aus.stdout).contains("Journal exklusiv belegt"),
@@ -512,10 +528,16 @@ fn pruefe_abbruch(
         [KONTO]
     );
     broker.client = Some(client);
-    assert!(matches!(
-        echtversand::auftragslauf(vor, broker, jetzt, |_,_,_|Err(Brokerausfall::KeineAntwort)),
-        Ok(echtversand::Ausgang::AbgleichOffen{nr,grund:Fehler::Unklar(_)}) if nr==vor.auftrag.auftrag().kennung.nr()
-    ));
+    let ist = echtversand::auftragslauf(vor, broker, jetzt, |_, _, _| {
+        Err(Brokerausfall::KeineAntwort)
+    });
+    assert!(
+        matches!(
+            &ist,
+            Ok(echtversand::Ausgang::AbgleichOffen{nr,grund:Fehler::Unklar(_)}) if *nr==vor.auftrag.auftrag().kennung.nr()
+        ),
+        "{ist:?}"
+    );
     let nachricht = netz.join().map_err(|_| io::Error::other("Testbroker"))??;
     let journal = Journal::oeffnen(pfad).map_err(|e| io::Error::other(format!("{e:?}")))?;
     let nr = vor.auftrag.auftrag().kennung.nr();

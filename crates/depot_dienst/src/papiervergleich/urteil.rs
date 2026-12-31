@@ -286,16 +286,30 @@ impl Probe {
     }
 }
 
-pub(super) fn kurz(m: &Messung) -> Option<(String, String)> {
+#[cfg(test)]
+fn kurz(m: &Messung) -> Option<(String, String)> {
+    mit_verlauf(m).map(|k| k.kurz)
+}
+
+pub(super) fn mit_verlauf(m: &Messung) -> Option<super::Anzeige> {
     let p = Probe::aus(m)?;
     let n = p.etf.differenzen.len();
     let t = m.tage.get(n.checked_sub(1)?)?;
     let differenz = p.netto.checked_sub(t.halten.netto)?;
     let e_wert = dezimal(p.etf.vorteil.e);
-    Some((
-        differenz.to_string(),
-        format!("Tag {n} von {N} · e = {e_wert}"),
-    ))
+    let verlauf = m
+        .tage
+        .iter()
+        .take(n)
+        .map(|t| t.forschung.netto.checked_sub(t.halten.netto).map(|d| d.0))
+        .collect::<Option<Vec<_>>>()?;
+    Some(super::Anzeige {
+        kurz: (
+            differenz.to_string(),
+            format!("Tag {n} von {N} · e = {e_wert}"),
+        ),
+        verlauf,
+    })
 }
 
 pub(super) fn auswertung(m: &Messung) -> (String, Option<String>) {

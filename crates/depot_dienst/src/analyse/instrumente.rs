@@ -328,6 +328,28 @@ pub(crate) struct Messung {
 }
 
 impl Messung {
+    pub(crate) fn kreiswert(&self) -> (String, String, String) {
+        let Ok((_, bp)) = self.wert else {
+            return ("0".into(), "–".into(), "–".into());
+        };
+        let stand = match self.letzter_stand {
+            Some(Hinweis::VorKi(t)) => {
+                return (
+                    "0".into(),
+                    "–".into(),
+                    format!("Stand {} · vor KI-Kosten", depot_lage::datum_text(t)),
+                );
+            }
+            Some(Hinweis::NettoVom(t, _)) => format!("Stand {}", depot_lage::datum_text(t)),
+            None => String::new(),
+        };
+        (
+            ausschlag(bp),
+            super::prozent(Some(bp)).trim_end_matches(" %").to_owned(),
+            stand,
+        )
+    }
+
     pub(crate) fn offen(grund: &'static str) -> Self {
         Self {
             papier_rendite: None,

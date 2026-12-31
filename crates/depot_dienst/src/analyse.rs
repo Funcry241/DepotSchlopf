@@ -18,6 +18,7 @@ use crate::{Dienst, Umwelt, gespraeche, http, protokoll::Schutz, schluessel, sei
 
 mod ablauf;
 pub(super) mod auswertung;
+pub(crate) mod beobachtung;
 pub(super) mod chronik;
 mod ciss;
 mod entscheidungsgrundlage;
@@ -977,6 +978,7 @@ fn journalpaket(
                     zeitraum.bis,
                     jetzt,
                 )
+                + &beobachtung::bericht(daten, stand, eintraege, zeitraum.bis)
                 + &depot_lage::lernbilanz::bericht(stand, zeitraum.von, zeitraum.bis)
                 + &kursgrundlage::bericht(daten, stand, zeitraum)
                 + &ciss::bericht(daten, stand, zeitraum, jetzt)

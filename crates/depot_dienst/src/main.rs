@@ -391,6 +391,31 @@ fn symbol(
     });
 }
 
+fn pruefe_ruecksicherung(wurzel: &std::path::Path) -> bool {
+    use depot_journal::bereich::{Bereich, Echt};
+    let offen = Bereich::<Echt>::ruecksicherung_offen(&wurzel.join("daten")) != Ok(false);
+    if offen {
+        eprintln!(
+            "[Dienst] Echtgeld nach Rücksicherung oder unklarem Status gesperrt. Offene Orders im Gateway prüfen."
+        );
+    }
+    offen
+}
+
+fn startmeldung(ruecksicherung: bool, meldung: (bool, String)) -> (bool, String) {
+    if ruecksicherung {
+        (
+            true,
+            format!(
+                "Echtgeld gesperrt. Rücksicherung und offene Orders im Gateway prüfen. {}",
+                meldung.1
+            ),
+        )
+    } else {
+        meldung
+    }
+}
+
 fn dienst_starten() -> ExitCode {
     let Some((ohne_browser, herkunft)) = startargumente(std::env::args().skip(1)) else {
         return ExitCode::FAILURE;
@@ -399,6 +424,7 @@ fn dienst_starten() -> ExitCode {
         eprintln!("[Dienst] FEHLER: Projektordner nicht gefunden. DepotSchlopf.cmd dort starten.");
         return ExitCode::FAILURE;
     };
+    let ruecksicherung = pruefe_ruecksicherung(&wurzel);
     if matches!(herkunft, Herkunft::Stand) {
         depot_dienst::waechter::offene_cpu_probe(&wurzel);
     }
@@ -442,7 +468,7 @@ fn dienst_starten() -> ExitCode {
         .mit_automatischer_updatesuche();
     dienst.version = version;
     let dienst = Arc::new(dienst);
-    dienst.sperre().programm_meldung = Some(meldung);
+    dienst.sperre().programm_meldung = Some(startmeldung(ruecksicherung, meldung));
     let probe = bestaetigen(&dienst);
     melde(&dienst.wurzel, "Schaltwarte bereit.");
     let vorbereitung = match herkunft {
