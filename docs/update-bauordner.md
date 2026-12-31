@@ -1,24 +1,60 @@
-# Update bricht bei serde_core ab
+# Update und beschädigte Bauordner
 
-Wenn Clippy im Update-Protokoll eine fehlende Datei unter
-`bau-update\debug\build\serde_core-…\out\private.rs` meldet, kann Cargo
-einen unvollständigen Bauordner weiterverwenden. Der abgelehnte Stand
-wurde nicht eingespielt.
+Der Updater verwendet eine temporäre Ablage je Projektpfad. Vor dem
+vollständigen Gate prüft er `bau-update` sowie die Unterziele
+`kodex-sonde` und `auftragsprobe`. Zwei Befunde lösen einen Wechsel aus.
 
-Warte, bis kein Update und keine Prüfung mehr läuft. Öffne PowerShell im
-Projektordner und übernimm den genauen Pfad **bis einschließlich bau-update**
-aus dem Fehler des aktuellen Laufs. Ersetze den Beispielpfad unten.
+- Unter `debug/build/serde_core-<16 Hexziffern>` liegen die Cargo-Belege
+  `output` und `root-output`, aber `out/private.rs` fehlt.
+- Eine Cargo-Sperrdatei im Debug-Profil belegt das Bauziel und die
+  Signatur von `CACHEDIR.TAG` fehlt oder stimmt nicht.
 
-```powershell
-$bau = 'C:\Beispiel\depotschlopf-0123456789abcdef\bau-update'
-if ((Split-Path -Leaf $bau) -ne 'bau-update' -or !(Test-Path -LiteralPath $bau -PathType Container)) {
-    throw 'Bitte den Bauordner aus dem Protokoll prüfen.'
-}
-cargo clean --target-dir "$bau" -p serde_core
-if ($LASTEXITCODE -eq 0) { .\run.cmd update }
-```
+Eine teilweise Bereinigung des temporären Verzeichnisses oder ein
+unterbrochener Bau kommt als Ursache infrage. Im Linux-Nachbau mit Cargo
+1.98 und serde_core 1.0.229 führte das Entfernen der erzeugten Datei nach
+`cargo check` bei Clippy zum Fehler. In einem schon angelegten Ziel fehlte
+auch nach erfolgreichem Bau die Kennung. Die Ursache des Windows-Vorfalls
+vom 31.12.2026 bleibt offen.
 
-Cargo entfernt nur die Bauprodukte dieses Pakets im angegebenen Ziel.
-Das Update führt die vollständige Prüfung erneut aus. Wenn der Fehler
-wiederkehrt, bewahre das neue Protokoll auf und prüfe, ob während des
-Baus ein anderes Programm den temporären Ordner bereinigt.
+## Einmaliger Neubau
+
+Bei eindeutigem Schaden bleibt der alte Ordner unverändert stehen.
+`bau-update-neu.status` reserviert exklusiv den einzigen Ersatz.
+Cargo selbst erzeugt das zuvor nicht vorhandene Ziel `bau-update-neu`.
+Beide Ziele liegen direkt neben der Prüfkopie, sodass der bestehende
+Abbruchvermerk auch beim Ersatz greift. Der Updater prüft vorher, ob
+mindestens die logische Größe des Altbaums plus 2 GiB frei ist, mindestens
+aber 8 GiB. Das ist eine Schätzung. Der Platz wird nicht reserviert.
+
+Das volle Gate läuft einmal. Erst nach Erfolg und unveränderter Kopie
+bestätigt der Updater das Bauziel in der Statusdatei. Die Bestätigung
+betrifft allein den Bauordner. Die Datenprobe folgt im selben Ziel.
+Sicherung, Freigaben, Frist, Git-Wechsel und Rückfall bleiben unverändert.
+Ein fehlgeschlagener Test oder ein erst während des Gates auftretender
+Schaden führt zum Abbruch. Es gibt keine automatische Testwiederholung.
+
+## Wenn das Update anhält
+
+- Bei belegten Sperren warte auf das Ende der beteiligten Prozesse.
+  Bei Verknüpfungen prüfe den TEMP-Pfad einschließlich seiner Vorfahren.
+  Der Updater lehnt auch Windows-Reparse-Points auf diesem Pfad ab.
+  Verwende für Updates ein lokales, nur dem Benutzer zugängliches
+  temporäres Verzeichnis. Pfadprüfungen und kooperierende Sperren können
+  einen Tausch durch einen fremden Prozess zwischen Prüfung und
+  Cargo-Start nicht vollständig ausschließen.
+- Bei zu wenig oder unbekanntem Platz bleibt der alte Ordner erhalten.
+  Prüfe das Laufwerk der protokollierten Ablage.
+- Bei unterbrochenem Neubau, fehlendem Status zum Ersatz oder erneutem
+  Schaden hält das Update an. Bewahre das Protokoll auf. Prüfe zuerst
+  die Ursache und kläre einen offenen Prozessabbruch gesondert.
+  Schreibe weder die Cargo-Kennung noch den Status von Hand.
+- Es gibt keine zeitgesteuerte Bereinigung. Nach bestätigtem Neubau kann
+  der alte Ordner separat archiviert werden. Soll die gesamte Bauablage
+  neu entstehen, verschiebe nach Prüfung ausschließlich die vorhandenen
+  Einträge `bau-update`, `bau-update-neu` und `bau-update-neu.status`
+  zusammen in einen eigenen freien Archivordner. Prüfe zuvor die exakte
+  Ablage aus dem aktuellen Protokoll, die Inhalte und mögliche Verknüpfungen.
+  Dazu müssen sämtliche Updates, Prüfungen und Cargo-Prozesse beendet
+  sein. Andere Einträge, insbesondere Abbruchvermerke, bleiben bestehen.
+
+Die Änderung wirkt erst, wenn der installierte Updater sie enthält.

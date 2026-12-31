@@ -137,13 +137,8 @@ fn schaden(bau: &Path, sperren: &mut Vec<File>) -> io::Result<Option<String>> {
     Ok(grund)
 }
 
-pub(super) fn pruefen(ablage: &Path) -> io::Result<()> {
-    pfad(ablage)?;
-    if let Some(grund) = schaden(&ablage.join("bau-update"), &mut Vec::new())? {
-        return Err(io::Error::other(grund));
-    }
-    Ok(())
-}
+mod ersatz;
+pub(super) use ersatz::Bau;
 
 #[cfg(test)]
 mod tests {
@@ -245,6 +240,103 @@ mod tests {
         p.cargo()?;
         std::os::unix::fs::symlink(&p.0, p.ziel().join("kodex-sonde"))?;
         assert!(schaden(&p.ziel(), &mut vec![]).is_err());
+        Ok(())
+    }
+
+    fn defekt() -> io::Result<Probe> {
+        let p = Probe::neu()?;
+        p.cargo()?;
+        fs::remove_file(p.ziel().join("CACHEDIR.TAG"))?;
+        Ok(p)
+    }
+
+    #[test]
+    fn platz_fehlt_oder_unbekannt() -> io::Result<()> {
+        let p = defekt()?;
+        for platz in [Ok(0), Err(io::Error::other("offline"))] {
+            assert!(Bau::mit_platz(&p.0, |_| platz).is_err());
+            assert_eq!(fs::read_dir(&p.0)?.count(), 1);
+        }
+        // Reale Plattformabfrage ohne Mindestanforderung an den Testrechner.
+        crate::update::update_dialog::frei(&p.0)?;
+        Ok(())
+    }
+
+    #[test]
+    fn unterbrechung_und_zielwechsel_sperren_weitere_versuche() -> io::Result<()> {
+        let p = defekt()?;
+        let bau = Bau::mit_platz(&p.0, |_| Ok(u64::MAX))?;
+        assert!(!bau.ziel.exists());
+        assert!(Bau::mit_platz(&p.0, |_| Ok(u64::MAX)).is_err());
+        fs::create_dir(&bau.ziel)?;
+        assert!(bau.vor_start().is_err());
+        drop(bau);
+        // Selbst eine gültige Kennung ersetzt kein bestandenes Gate.
+        fs::write(p.0.join("bau-update-neu/CACHEDIR.TAG"), TAG)?;
+        assert!(Bau::mit_platz(&p.0, |_| Ok(u64::MAX)).is_err());
+        assert_eq!(fs::read_dir(&p.0)?.count(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn echter_neubau_und_folgelauf_verwenden_dasselbe_ziel() -> io::Result<()> {
+        let p = defekt()?;
+        fs::write(p.ziel().join("beleg"), "unverändert")?;
+        let bau = Bau::mit_platz(&p.0, |_| Ok(u64::MAX))?;
+        let projekt = p.0.join("projekt");
+        fs::create_dir_all(projekt.join("src"))?;
+        fs::write(
+            projekt.join("Cargo.toml"),
+            "[workspace]\n[package]\nname='bauprobe'\nversion='0.1.0'\nedition='2024'\n",
+        )?;
+        fs::write(projekt.join("src/lib.rs"), "")?;
+        bau.vor_start()?;
+        let status = crate::abbild::cargo_befehl(&projekt, &bau.ziel)
+            .args(["check", "--offline", "--quiet"])
+            .status()?;
+        assert!(status.success());
+        let ziel = bau.nach_gate()?;
+        assert_eq!(ziel, p.0.join("bau-update-neu"));
+        assert_eq!(Bau::waehlen(&p.0)?.ziel, ziel);
+        assert_eq!(fs::read_to_string(p.ziel().join("beleg"))?, "unverändert");
+        assert!(!p.ziel().join("CACHEDIR.TAG").exists());
+        fs::write(ziel.join("CACHEDIR.TAG"), "defekt")?;
+        assert!(Bau::mit_platz(&p.0, |_| Ok(u64::MAX)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn intakt_ohne_platzabfrage_und_belegt_ohne_reservierung() -> io::Result<()> {
+        let p = Probe::neu()?;
+        p.cargo()?;
+        assert_eq!(
+            Bau::mit_platz(&p.0, |_| Err(io::Error::other("unerwartet")))?.ziel,
+            p.ziel()
+        );
+        fs::write(p.ziel().join("CACHEDIR.TAG"), "defekt")?;
+        let f = File::options()
+            .write(true)
+            .open(p.ziel().join("debug/.cargo-build-lock"))?;
+        f.try_lock().map_err(io::Error::other)?;
+        assert!(Bau::mit_platz(&p.0, |_| Ok(u64::MAX)).is_err());
+        assert_eq!(fs::read_dir(&p.0)?.count(), 1);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn junction_im_altbaum_blockiert() -> io::Result<()> {
+        let p = defekt()?;
+        let link = p.ziel().join("fremd");
+        fs::create_dir(p.0.join("ziel"))?;
+        let status = std::process::Command::new("cmd.exe")
+            .current_dir(&p.0)
+            .args(["/d", "/c", "mklink", "/J", r"bau-update\fremd", "ziel"])
+            .status()?;
+        assert!(status.success());
+        let ergebnis = Bau::mit_platz(&p.0, |_| Ok(u64::MAX));
+        fs::remove_dir(link)?;
+        assert!(ergebnis.is_err());
         Ok(())
     }
 }
