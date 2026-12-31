@@ -194,7 +194,7 @@ try {
             if ($anlass -ne 'STATUS') { Start-Seite 'http://127.0.0.1:47410/einrichtung#autostart' }
         } else {
             Senden 'STATUS'
-            $text = 'DepotSchlopf läuft weiter. ' + $wert + ' Bitte danach erneut beenden.'
+            $text = 'Beenden gerade nicht möglich. ' + $wert
             $null = [Windows.Forms.MessageBox]::Show($text, 'DepotSchlopf')
         }
     })
@@ -266,6 +266,7 @@ mod tests {
                 Start-Sleep -Milliseconds 20
             }
             if ($script:wartet -or !$auto.Checked -or !$ende.Enabled -or !$anzeige.Icon) { throw 'Menü' }
+            if ($leser.ReadLine() -cne 'Prüfung läuft') { throw 'UTF-8' }
             ",
         );
         let mut kind = super::super::tray_prozess(&std::env::temp_dir(), &probe)?;
@@ -283,9 +284,9 @@ mod tests {
         };
         assert_eq!(zeile?.as_deref(), Some("STATUS"));
         kind.stdin
-            .as_mut()
+            .take()
             .ok_or(io::ErrorKind::BrokenPipe)?
-            .write_all(b"AN\n")?;
+            .write_all("AN\nPrüfung läuft\n".as_bytes())?;
         assert!(kind.wait()?.success());
         Ok(())
     }
