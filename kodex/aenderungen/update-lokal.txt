@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Windows-Bauziel dauerhaft ablegen und nach Cargo-Baufehler einmal frisch bauen, ohne das Gate zu wiederholen.
+pfade:
+crates/depot_lauf/src/update.rs
+crates/depot_lauf/src/update/bau.rs
+crates/depot_lauf/src/update/bau/ersatz.rs
+docs/update-bauordner.md

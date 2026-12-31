@@ -1,6 +1,10 @@
 # Update und beschädigte Bauordner
 
-Der Updater verwendet eine temporäre Ablage je Projektpfad. Vor dem
+Unter Windows liegt der Bauordner je Projekt unter
+`%LOCALAPPDATA%\DepotSchlopf\depotschlopf-<Kennung>\bau-update`.
+Die Prüfkopie bleibt in TEMP. Der Updater prüft Abbruchvermerke an beiden
+Orten. Alte Bauordner in TEMP werden weder kopiert noch gelöscht.
+Auf anderen Systemen bleibt die temporäre Ablage erhalten. Vor dem
 vollständigen Gate prüft er `bau-update` sowie die Unterziele
 `kodex-sonde` und `auftragsprobe`. Zwei Befunde lösen einen Wechsel aus.
 
@@ -24,12 +28,17 @@ vom 31.12.2026 bleibt offen.
 Bei eindeutigem Schaden bleibt der alte Ordner unverändert stehen.
 `bau-update-neu.status` reserviert exklusiv den einzigen Ersatz.
 Cargo selbst erzeugt das zuvor nicht vorhandene Ziel `bau-update-neu`.
-Beide Ziele liegen direkt neben der Prüfkopie, sodass der bestehende
+Beide Ziele teilen sich einen Elternordner, sodass der bestehende
 Abbruchvermerk auch beim Ersatz greift. Der Updater prüft vorher, ob
 mindestens die logische Größe des Altbaums plus 2 GiB frei ist, mindestens
 aber 8 GiB. Das ist eine Schätzung. Der Platz wird nicht reserviert.
 
-Das volle Gate läuft einmal. Bei unveränderter Kopie kann der Updater
+Bei einem vorhandenen Primärziel baut Cargo zuerst nur depot_kodex.
+Scheitert dieser Bau mit Cargo-Code 101 bei unveränderter Kopie, startet
+cargo run einmal mit einem leeren Ersatz. Auch ein Quellfehler kann
+diesen Versuch auslösen. Abbruch, Signal und Fristablauf erlauben ihn nicht.
+Ein vorhandener Ersatz wird nie durch ein drittes Ziel ergänzt.
+Das volle Gate läuft höchstens einmal. Bei unveränderter Kopie kann der Updater
 das technisch intakte Ersatzziel auch nach einer regulären Ablehnung
 (Exitcode 1) für spätere Updates bestätigen. Der aktuelle Stand bleibt
 abgelehnt. Die Statusdatei bestätigt ausschließlich den Bauordner.
@@ -41,14 +50,14 @@ Schaden führt zum Abbruch. Es gibt keine automatische Testwiederholung.
 ## Wenn das Update anhält
 
 - Bei belegten Sperren warte auf das Ende der beteiligten Prozesse.
-  Bei Verknüpfungen prüfe den TEMP-Pfad einschließlich seiner Vorfahren.
+  Bei Verknüpfungen prüfe beide Ablagepfade einschließlich ihrer Vorfahren.
   Der Updater lehnt auch Windows-Reparse-Points auf diesem Pfad ab.
   Verwende für Updates ein lokales, nur dem Benutzer zugängliches
   temporäres Verzeichnis. Pfadprüfungen und kooperierende Sperren können
   einen Tausch durch einen fremden Prozess zwischen Prüfung und
   Cargo-Start nicht vollständig ausschließen.
 - Bei zu wenig oder unbekanntem Platz bleibt der alte Ordner erhalten.
-  Prüfe das Laufwerk der temporären Ablage.
+  Prüfe das Laufwerk der Bauablage.
 - Bei unterbrochenem Neubau, fehlendem Status zum Ersatz oder erneutem
   Schaden hält das Update an. Bewahre das Protokoll auf. Prüfe zuerst
   die Ursache und kläre einen offenen Prozessabbruch gesondert.
@@ -58,7 +67,7 @@ Schaden führt zum Abbruch. Es gibt keine automatische Testwiederholung.
   neu entstehen, verschiebe nach Prüfung ausschließlich die vorhandenen
   Einträge `bau-update`, `bau-update-neu` und `bau-update-neu.status`
   zusammen in einen eigenen freien Archivordner. Prüfe zuvor die exakte
-  projektbezogene TEMP-Ablage, die Inhalte und mögliche Verknüpfungen.
+  projektbezogene Bauablage, die Inhalte und mögliche Verknüpfungen.
   Dazu müssen sämtliche Updates, Prüfungen und Cargo-Prozesse beendet
   sein. Andere Einträge, insbesondere Abbruchvermerke, bleiben bestehen.
 
