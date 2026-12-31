@@ -1,4 +1,4 @@
 typ: Grenzfreigabe
-diff: a4ec391d6a419d92655aac7e131295e38f9f67b2ff238636d7e96e8bf00bbf72
+diff: d7709cb8d57f554db9b5c91a4e1a529e7524317c7b65a535936bf7e5ccedc83d
 festschreibung: 77de1ac3ea5561af86410c73c1dce2ae34f833fc8ac9b36ebba7957bd2ab6cb5
 erteilt: Wolfgang

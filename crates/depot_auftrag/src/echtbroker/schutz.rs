@@ -534,10 +534,28 @@ mod tests {
         j.setze_topf(&Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?)
             .map_err(|e| format!("{e:?}"))?;
         let halt = || bereichshalt::ist_bereichshalt(&dir, &dir).map_err(|_| DATEN);
-        for (brief, storno) in [(None, true), (Some(100.0), false)] {
-            let fehler = vorpruefung::kursprobe(101.0, brief)
+        let alt = depot_kern::Grenzen::standard()
+            .kurs_hoechstalter_s()
+            .checked_add(1)
+            .ok_or("Frist")?;
+        let fehlt = Brokerausfall::GeldOderBriefkursFehlt;
+        for (geld, brief, alter, verbunden, erwartet, storno) in [
+            (100.0, None, 0, true, fehlt, true),
+            (100.0, Some(100.0), alt, true, fehlt, true),
+            (
+                100.0,
+                Some(100.0),
+                0,
+                false,
+                Brokerausfall::KeineAntwort,
+                false,
+            ),
+            (101.0, Some(100.0), 0, true, DATEN, false),
+        ] {
+            let fehler = vorpruefung::kursprobe(geld, brief, alter, verbunden)
                 .err()
                 .ok_or("Kurs fehlt oder widerspricht")?;
+            assert_eq!(fehler, erwartet);
             let mut gesendet = false;
             let befund = restpruefung(&mut j, &dir, Some(Err(fehler)), halt, |_| {
                 gesendet = true;
@@ -545,8 +563,8 @@ mod tests {
             });
             let ergebnis = sichere_halt(&dir, befund, halt);
             assert_eq!(gesendet, storno);
-            assert_eq!(ergebnis, if storno { Ok(()) } else { Err(DATEN) });
-            assert_eq!(halt(), Ok(!storno));
+            assert_eq!(ergebnis, if storno { Ok(()) } else { Err(erwartet) });
+            assert_eq!(halt(), Ok(erwartet == DATEN));
         }
         drop(j);
         std::fs::remove_dir_all(dir).map_err(|e| e.to_string())

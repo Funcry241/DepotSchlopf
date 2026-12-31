@@ -245,14 +245,23 @@ fn echtkursabruf(
     if !verbunden {
         return Err(GATEWAY);
     }
-    if ende < beginn || !frisch(k.handelszeit, ende) {
+    if ende < beginn || k.handelszeit > ende {
         return Err(DATEN);
+    }
+    // Nach Ablauf der bestehenden Frist liegt kein aktueller Kurs vor.
+    if !frisch(k.handelszeit, ende) {
+        return Err(Brokerausfall::GeldOderBriefkursFehlt);
     }
     Ok((k, ende))
 }
 
 #[cfg(test)]
-pub(crate) fn kursprobe(geld: f64, brief: Option<f64>) -> Result<(), Brokerausfall> {
+pub(crate) fn kursprobe(
+    geld: f64,
+    brief: Option<f64>,
+    alter: i64,
+    verbunden: bool,
+) -> Result<(), Brokerausfall> {
     let zeit = Zeitpunkt::aus_sekunden(1_796_721_000).ok_or(DATEN)?;
     let stand = Schnappschuss {
         typ: Some(MarketDataType::Delayed),
@@ -262,7 +271,12 @@ pub(crate) fn kursprobe(geld: f64, brief: Option<f64>) -> Result<(), Brokerausfa
         letzter: Some(exakter_kurs(100.0)?),
         handelszeit: Some(zeit),
     };
-    echtkursabruf(stand.vollstaendig(), zeit, || Ok((zeit, true))).map(|_| ())
+    let ende = zeit
+        .sekunden()
+        .checked_add(alter)
+        .and_then(Zeitpunkt::aus_sekunden)
+        .ok_or(DATEN)?;
+    echtkursabruf(stand.vollstaendig(), ende, || Ok((ende, verbunden))).map(|_| ())
 }
 
 pub(crate) fn echtkurse(
