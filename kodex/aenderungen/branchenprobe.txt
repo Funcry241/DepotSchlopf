@@ -1,0 +1,4 @@
+klasse: DokuOnly
+zweck: Reproduzierbare lokale Branchenprobe mit Gegenbeleg und späterem Vergleich für #672 dokumentieren
+pfade:
+docs/befunde/branchenprobe.md
