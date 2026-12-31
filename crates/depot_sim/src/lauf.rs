@@ -3250,6 +3250,7 @@ mod tests {
         for (anzahl, satellit, bar, erwartet) in [
             (10, 0, 356_650, true),
             (8, 1, 370_985, false),
+            (8, 0, 315_370, false), // Neuntes Stück erreicht das Minimum exakt.
             (0, 10, 356_650, false),
         ] {
             let mut topf = Topf::neu(TopfId::A, Cent(bar)).map_err(|e| halt(format!("{e:?}")))?;
