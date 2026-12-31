@@ -73,6 +73,10 @@ pub(crate) fn frage(s: &Stand, z: &Zyklus<'_>, id: TopfId, zweit: bool) -> Optio
         letzte(s, id)
     }
     .map_or_else(|| "keine".into(), |(d, grund)| format!("{d} {grund}"));
+    // Ein belegter Nachteil ist ein Hinweis an beide KIs, keine feste Quote (Otter 31.12.).
+    let nachteil = rueckfall(s, id).map_or_else(String::new, |bp| {
+        format!(" Beleg: Eine feste Quote von {bp} bp lag nach Kosten mit e ≥ 20 vor eurer Wahl. Ob ihr daraus etwas ändert, entscheidet ihr.")
+    });
     let g = z.grenzen;
     let gesamt = s.toepfe().values().try_fold(Cent::NULL, |a, t| {
         a.checked_add(t.wert_gerundet(kurse, Rundung::Ab)?)
@@ -103,7 +107,7 @@ pub(crate) fn frage(s: &Stand, z: &Zyklus<'_>, id: TopfId, zweit: bool) -> Optio
     let trend = trend(s, z, &isin);
     Some(format!(
         r#"
-Nur Papier-Topf {id:?}. {rolle} Pflichtfeld zuerst im selben JSON: "eunl_quote":{{"ziel_bp":0,"begruendung":"Anlass | Gegenzeichen"}}. Ganze 0 bis 10000 bp gedeckt nach Kosten, Grund höchstens 300 Zeichen. Nur dieses Feld bestimmt EUNL, keine EUNL-Ziele oder EUNL-Parkwünsche. Die 40-%-Grenze gilt hier nicht für die Kernquote. Bargeld wird gegen EUNL gemessen. Satelliten bezahlt das Regelwerk aus EUNL (verkaufsziel). Ein EUNL-Zukauf lässt sich nicht an EUNL messen. Ist {ist} bp, deine letzte Quote {vorher}. In bp: {trend}, Abstand des Gesamtdepots zur Notbremse {bremse}, zum Tageshalt {halt}. Wechsel je 1.000 € etwa {kosten} inkl. Spread, mindestens 5 Handelstage Abstand."#
+Nur Papier-Topf {id:?}. {rolle} Pflichtfeld zuerst im selben JSON: "eunl_quote":{{"ziel_bp":0,"begruendung":"Anlass | Gegenzeichen"}}. Ganze 0 bis 10000 bp gedeckt nach Kosten, Grund höchstens 300 Zeichen. Nur dieses Feld bestimmt EUNL, keine EUNL-Ziele oder EUNL-Parkwünsche. Die 40-%-Grenze gilt hier nicht für die Kernquote. Bargeld wird gegen EUNL gemessen. Satelliten bezahlt das Regelwerk aus EUNL (verkaufsziel). Ein EUNL-Zukauf lässt sich nicht an EUNL messen. Ist {ist} bp, deine letzte Quote {vorher}.{nachteil} In bp: {trend}, Abstand des Gesamtdepots zur Notbremse {bremse}, zum Tageshalt {halt}. Wechsel je 1.000 € etwa {kosten} inkl. Spread, mindestens 5 Handelstage Abstand."#
     ))
 }
 
@@ -133,7 +137,7 @@ pub(crate) fn buche(
             j.begruende(
                 tag,
                 "EUNL-Rückfall",
-                &format!("{id:?} {bp} e ≥ 20 am {datum}, feste Quote gilt ab {tag}"),
+                &format!("{id:?} {bp} e ≥ 20 am {datum}. Hinweis an beide KIs, keine feste Quote"),
             )
             .map_err(journal)?;
         }
@@ -200,9 +204,6 @@ fn rueckfall(s: &Stand, id: TopfId) -> Option<i64> {
 }
 
 fn wahl(s: &Stand, id: TopfId, d: Datum, ist: i64) -> Option<i64> {
-    if let Some(bp) = rueckfall(s, id) {
-        return Some(bp);
-    }
     let anfang = format!("{id:?} ");
     let (_, _, t) = s.begruendungen().iter().rev().find(|(tag, w, t)| {
         *tag == d && (w == BELEG || w == "EUNL-Pause") && t.starts_with(&anfang)
@@ -315,4 +316,31 @@ fn richtung_bleibt_sache_der_topf_ki() {
     assert_eq!(ziel(3000, 9000, None), 3000);
     assert_eq!(ziel(3000, 9000, Some(0)), 3000);
     assert_eq!(ziel(9000, 0, None), 0);
+}
+
+/// Dachs zu #905 E2: Ein belegter Nachteil (e ≥ 20) setzt keine feste Quote. Die KIs
+/// entscheiden weiter selbst (Otter 31.12.2026: keine starre Regel).
+#[test]
+fn belegter_nachteil_setzt_keine_feste_quote() -> Result<(), String> {
+    let fehler = |e| format!("{e:?}");
+    let ordner = std::env::temp_dir().join(format!("depot-eunl-nachteil-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ordner);
+    std::fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let ergebnis = (|| {
+        let pfad = ordner.join("journal.txt");
+        Journal::einrichten(&pfad).map_err(fehler)?;
+        let mut j = Journal::oeffnen(&pfad).map_err(fehler)?;
+        let d = Datum::neu(2026, 12, 31).ok_or("Datum")?;
+        j.begruende(d, "EUNL-Rückfall", "A 0 e ≥ 20 am 2026-12-30")
+            .map_err(fehler)?;
+        j.begruende(d, BELEG, "A 9000 Trend | Rückgang")
+            .map_err(fehler)?;
+        j.begruende(d, ZWEIT, "A 7000 Trend | Rückgang")
+            .map_err(fehler)?;
+        assert_eq!(rueckfall(j.stand(), TopfId::A), Some(0));
+        assert_eq!(wahl(j.stand(), TopfId::A, d, 3000), Some(7000));
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&ordner);
+    ergebnis
 }

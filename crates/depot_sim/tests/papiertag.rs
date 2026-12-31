@@ -5107,6 +5107,7 @@ fn papierquote_mit_zwei_stimmen_und_ausfall() -> Result<(), String> {
 
 struct QuotenStimme {
     quote: Option<i64>,
+    zweit: Option<i64>,
     sap: Option<Isin>,
     antwort: Option<i64>,
     ausfall: bool,
@@ -5157,7 +5158,7 @@ impl depot_sim::Berater for QuotenStimme {
         _: &depot_sim::Lage<'_>,
         _: &Vorschlag,
     ) -> Urteil {
-        self.antwort = None;
+        self.antwort = self.zweit;
         Urteil {
             verwertbar: !self.ausfall,
             zustimmung: !self.ausfall,
@@ -5193,12 +5194,14 @@ fn ersatzkauf_bleibt_halb_auch_mit_papierquote() -> Result<(), String> {
         let mut k = konto(&ort, &j)?;
         let mut dachs = QuotenStimme {
             quote,
+            zweit: None,
             sap: Some(sap.clone()),
             antwort: None,
             ausfall: false,
         };
         let mut maus = QuotenStimme {
             quote: None,
+            zweit: None,
             sap: None,
             antwort: None,
             ausfall: true,

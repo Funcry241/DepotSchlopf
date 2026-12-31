@@ -649,6 +649,50 @@ mod tests {
     }
 
     #[test]
+    fn v3_markiert_nur_die_erste_ki_quote_nicht_den_statistikhinweis() -> Result<(), String> {
+        mit_journal("v3-hinweis", |ort, j| {
+            let lies = || fs::read_to_string(ort.join(DATEI)).map_err(|e| e.to_string());
+            j.begruende(tag(21)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
+            j.begruende(
+                tag(21)?,
+                "EUNL-Rückfall",
+                "A 0 e ≥ 20 am 2026-12-18. Hinweis an beide KIs, keine feste Quote",
+            )
+            .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 21, 12_200)?;
+            ergaenze(ort, j.stand(), zeit(22, 9)?)?;
+            let vorher = lies()?;
+            assert!(!vorher.contains("EUNL-Quote"));
+
+            j.begruende(tag(22)?, "EUNL-Quote", "A 7000 Trend | Rückgang")
+                .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 22, 12_300)?;
+            ergaenze(ort, j.stand(), zeit(22, 19)?)?;
+            assert_eq!(lies()?, vorher);
+            ergaenze(ort, j.stand(), zeit(23, 9)?)?;
+            let erste = lies()?;
+            assert!(erste.starts_with(&vorher));
+            assert!(erste.ends_with("# 2026-12-22\tEUNL-Quote in der Papierberatung\n"));
+
+            j.begruende(tag(23)?, "EUNL-Quote", "A 3000 Rückgang | Trend")
+                .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 23, 12_100)?;
+            let jetzt = zeit(24, 9)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let danach = lies()?;
+            assert!(danach.starts_with(&erste));
+            assert_eq!(
+                danach.matches("EUNL-Quote in der Papierberatung").count(),
+                1
+            );
+            assert_eq!(lesen(ort, j.stand(), jetzt)?.fest.tage.len(), 3);
+            Ok(())
+        })
+    }
+
+    #[test]
     fn auftrag_wechselt_einmal_und_erhaelt_die_alte_messung() -> Result<(), String> {
         mit_journal("auftrag-eunl", |ort, j| {
             let alt = ort.join("papier/vergleich-v1.tsv");

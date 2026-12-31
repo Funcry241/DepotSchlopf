@@ -257,7 +257,10 @@ pub fn bericht(
                 && let Some(bp) = beste(&modelle)
             {
                 rueckfall = Some((d, bp));
-                let _ = writeln!(s, "| {d} | Rückfall auf {bp} bp | | | e ≥ 20 |");
+                let _ = writeln!(
+                    s,
+                    "| {d} | Hinweis an die KIs: feste {bp} bp vorn | | | e ≥ 20 |"
+                );
             }
             if d >= von {
                 let e = if aktiv {
@@ -268,7 +271,7 @@ pub fn bericht(
                                 "{}{}",
                                 m.test.e,
                                 if m.test.e >= STOPP {
-                                    " Rückfallschwelle"
+                                    " Hinweisschwelle"
                                 } else {
                                     ""
                                 }
