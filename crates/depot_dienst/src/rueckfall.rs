@@ -96,7 +96,7 @@ fn git(wurzel: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&aus.stdout).trim().to_string())
 }
 
-fn kopf(wurzel: &Path) -> Result<String, String> {
+pub(crate) fn kopf(wurzel: &Path) -> Result<String, String> {
     git(wurzel, &["rev-parse", "--verify", "HEAD^{commit}"])
 }
 
