@@ -2159,7 +2159,8 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 }
 @media(max-width:740px){.kopfrahmen .instrumente{--abstand:2rem}}
 @media(min-width:72rem){
- .kopfrahmen{padding-top:10px;row-gap:5px}
+ .kopfrahmen{padding-top:10px;row-gap:5px;grid-template-rows:max-content 1fr}
+ .kopfrahmen .profilkopf{align-self:start}
  /* Bei offenem Vergleich bleiben Bereichswahl und Hauptnavigation erreichbar. */
  .kopfrahmen .instrumente{max-block-size:max(18rem,100dvh - 22.5rem);overflow:auto;grid-auto-rows:min-content}
  .instrumente .vumeter>summary>b{line-height:1.28}
