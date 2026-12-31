@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: Beschädigtes Update-Ziel vor dem einmaligen vollständigen Gate isolieren und auf ein frisches Ziel wechseln.
+pfade:
+crates/depot_lauf/src/update.rs
+crates/depot_lauf/src/update/bau.rs
+crates/depot_lauf/src/update/bau/ersatz.rs
+crates/depot_lauf/src/update/update_dialog.rs
+docs/update-bauordner.md
