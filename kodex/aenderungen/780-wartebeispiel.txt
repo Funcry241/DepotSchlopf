@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Bei ausgeschaltetem Echtgeld zwei beispielhafte EUNL-Spannen anzeigen (#780 G6)
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/front.rs
