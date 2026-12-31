@@ -629,6 +629,7 @@ pub(super) fn versuch(
         c.arg("serve")
             .env("CUDA_VISIBLE_DEVICES", id)
             .env("OLLAMA_HOST", "127.0.0.1:11436")
+            .env("OLLAMA_NOPRUNE", "1")
             .env(
                 "OLLAMA_MODELS",
                 ablage.canonicalize().map_err(|_| "Ablage")?,

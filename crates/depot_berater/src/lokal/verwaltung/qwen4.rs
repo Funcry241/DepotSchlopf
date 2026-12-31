@@ -45,7 +45,7 @@ pub(in crate::lokal) fn lauf(daten: &Path, args: &[String]) -> ExitCode {
     println!("Offen bleiben Speicherbedarf und Laufzeit unter GPUSchlopf.");
     if online {
         match abrufen(false) {
-            Ok((digest, bytes)) => {
+            Ok(Paket { digest, bytes, .. }) => {
                 println!("Manifest-SHA-256  {digest}");
                 println!("Summe der Paketbestandteile  {bytes} Byte");
                 if !digest.starts_with(KATALOG) {
@@ -80,7 +80,14 @@ fn speicher(messung: &str) -> String {
     format!("{name} · {mib} MiB frei · Paketgröße ist kein gemessener VRAM-Bedarf")
 }
 
-pub(in crate::lokal) fn abrufen(kopf_pflicht: bool) -> Result<(String, u64), &'static str> {
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::lokal) struct Paket {
+    pub(in crate::lokal) digest: String,
+    pub(in crate::lokal) bytes: u64,
+    pub(in crate::lokal) teile: Vec<(String, u64)>,
+}
+
+pub(in crate::lokal) fn abrufen(kopf_pflicht: bool) -> Result<Paket, &'static str> {
     let url = format!("https://registry.ollama.ai/v2/library/qwen4/manifests/{TAG}");
     let antwort = agent(Duration::from_secs(12))
         .get(url)
@@ -96,14 +103,14 @@ pub(in crate::lokal) fn abrufen(kopf_pflicht: bool) -> Result<(String, u64), &'s
 fn pruefen(
     antwort: ureq::http::Response<ureq::Body>,
     kopf_pflicht: bool,
-) -> Result<(String, u64), &'static str> {
+) -> Result<Paket, &'static str> {
     if kopf_pflicht && !antwort.headers().contains_key("Docker-Content-Digest") {
         return Err("Docker-Content-Digest fehlt");
     }
     auswerten(antwort)
 }
 
-fn auswerten(mut antwort: ureq::http::Response<ureq::Body>) -> Result<(String, u64), &'static str> {
+fn auswerten(mut antwort: ureq::http::Response<ureq::Body>) -> Result<Paket, &'static str> {
     if antwort.status().as_u16() != 200 {
         return Err("Ollama-Registry liefert kein Manifest");
     }
@@ -121,21 +128,29 @@ fn auswerten(mut antwort: ureq::http::Response<ureq::Body>) -> Result<(String, u
     {
         return Err("Abdruck und HTTP-Kopf widersprechen sich");
     }
-    let umfang = paketgroesse(&bytes).ok_or("unerwartetes Manifestformat")?;
-    Ok((digest, umfang))
+    let teile = bestandteile(&bytes).ok_or("unerwartetes Manifestformat")?;
+    let bytes = teile
+        .iter()
+        .try_fold(0_u64, |summe, (_, n)| summe.checked_add(*n))
+        .ok_or("Paket zu groß")?;
+    Ok(Paket {
+        digest,
+        bytes,
+        teile,
+    })
 }
 
-fn groesse(teil: &Json) -> Option<u64> {
+fn bestandteil(teil: &Json) -> Option<(String, u64)> {
     let hash = teil.feld("digest")?.text()?.strip_prefix("sha256:")?;
     let bytes = teil.feld("size")?.anzahl()?;
     (!teil.doppelte_felder()
         && bytes > 0
         && hash.len() == 64
         && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-    .then_some(bytes)
+    .then(|| (format!("sha256-{hash}"), bytes))
 }
 
-fn paketgroesse(bytes: &[u8]) -> Option<u64> {
+fn bestandteile(bytes: &[u8]) -> Option<Vec<(String, u64)>> {
     let j = json::lies(std::str::from_utf8(bytes).ok()?).ok()?;
     if j.doppelte_felder()
         || j.feld("schemaVersion")?.anzahl()? != 2
@@ -143,13 +158,13 @@ fn paketgroesse(bytes: &[u8]) -> Option<u64> {
     {
         return None;
     }
-    let mut summe = groesse(j.feld("config")?)?;
+    let mut teile = vec![bestandteil(j.feld("config")?)?];
     let mut modell = false;
     for schicht in j.feld("layers")?.liste()? {
         modell |= schicht.feld("mediaType")?.text()? == "application/vnd.ollama.image.model";
-        summe = summe.checked_add(groesse(schicht)?)?;
+        teile.push(bestandteil(schicht)?);
     }
-    modell.then_some(summe)
+    modell.then_some(teile)
 }
 
 #[cfg(test)]
@@ -177,7 +192,12 @@ mod tests {
         let korrekt = Response::builder()
             .header("Docker-Content-Digest", &kopf)
             .body(Body::builder().data(text))?;
-        assert!(pruefen(korrekt, true).is_ok());
+        let parameter = kopf.trim_start_matches("sha256:");
+        assert_eq!(
+            pruefen(korrekt, true).map(|p| p.digest),
+            Ok(parameter.to_owned())
+        );
+        assert_eq!(parameter.len(), 64);
         Ok(())
     }
 
@@ -191,7 +211,8 @@ mod tests {
                 .body(Body::builder().data(inhalt))
         };
         assert!(auswerten(antwort(format!("{text}\n"))?).is_err());
-        assert_eq!(auswerten(antwort(text)?), Ok((digest, 37_000_000_020)));
+        let paket = auswerten(antwort(text)?).map(|p| (p.digest, p.bytes));
+        assert_eq!(paket, Ok((digest, 37_000_000_020)));
         Ok(())
     }
 

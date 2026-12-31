@@ -4,8 +4,10 @@ pfade:
 crates/depot_berater/src/lokal.rs
 crates/depot_berater/src/lokal/messung.rs
 crates/depot_berater/src/lokal/messung/download.rs
+crates/depot_berater/src/lokal/messung/download/eingang.rs
 crates/depot_berater/src/lokal/messung/probe.rs
 crates/depot_berater/src/lokal/messung/schutz.rs
+crates/depot_berater/src/lokal/prozess.rs
 crates/depot_berater/src/lokal/verwaltung.rs
 crates/depot_berater/src/lokal/verwaltung/qwen4.rs
 crates/depot_berater/src/lokal/verwaltung/transfer.rs

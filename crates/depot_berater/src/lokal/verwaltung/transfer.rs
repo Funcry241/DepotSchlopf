@@ -74,6 +74,11 @@ pub(in crate::lokal) fn modell(quelle: impl Read) -> Result<(), &'static str> {
 mod tests {
     use super::*;
     #[test]
+    fn abgerissener_datenstrom_ohne_erfolg() {
+        let text = b"{\"status\":\"pulling\"}\n{\"status\":\"succ";
+        assert_eq!(modell(text.as_slice()), Err("format"));
+    }
+    #[test]
     fn fortschritt_ist_keine_quittung() {
         let teil = r#"{"status":"pulling","completed":8,"total":8}"#;
         let ok = r#"{"status":"success"}"#;
