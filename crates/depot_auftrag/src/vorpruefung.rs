@@ -212,7 +212,7 @@ fn frisch(zeit: Zeitpunkt, gateway: Zeitpunkt) -> bool {
 
 // Bei AEB gilt zusätzlich der in dieser Sitzung vom Sammler geprüfte
 // Xetra-Beleg. Kursabruf und Versand verwenden immer den SMART-Vertrag.
-type Kontraktpaar<'a> = (&'a ContractDetails, Option<&'a ContractDetails>);
+pub(crate) type Kontraktpaar<'a> = (&'a ContractDetails, Option<&'a ContractDetails>);
 
 fn platz_passt((smart, direkt): Kontraktpaar<'_>) -> bool {
     match (smart.contract.primary_exchange.0.as_str(), direkt) {

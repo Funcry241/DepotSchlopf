@@ -210,12 +210,12 @@ impl Sitzung<'_> {
         absicht: &Versandabsicht,
         auftrag: &AuftragsBeleg,
         (stueck, bargeld): (u64, Cent),
-        details: &depot_sammler::ibkr::kursprobe::Kontraktbeleg,
+        details: vorpruefung::Kontraktpaar<'_>,
     ) -> Result<(Datum, Cent), Brokerausfall> {
-        if u64::try_from(details.paar().0.contract.contract_id).ok() != absicht.kontrakt() {
+        if u64::try_from(details.0.contract.contract_id).ok() != absicht.kontrakt() {
             return Err(DATEN);
         }
-        let (markt, _) = vorpruefung::echtkurse(&self.client, details.paar())?;
+        let (markt, _) = vorpruefung::echtkurse(&self.client, details)?;
         if Some(markt.id) != absicht.kontrakt() || markt.isin != auftrag.isin {
             return Err(DATEN);
         }
@@ -311,7 +311,7 @@ impl Sitzung<'_> {
             None
         } else {
             Some(saldo.ok_or(Brokerausfall::KeineAntwort).and_then(|saldo| {
-                self.bewerte_rest(absicht, auftrag, saldo, &blick.schutzkontrakt()?)
+                self.bewerte_rest(absicht, auftrag, saldo, blick.schutzkontrakt()?.paar())
             }))
         };
         let kurs_fehlt = matches!(bewertung, Some(Err(e)) if fehlender_kurs(e));
