@@ -677,15 +677,8 @@ impl Orderblick<'_> {
         let ausfuehrungen = self.zuordnen(alle, true)?;
         let ist = lesen()?;
         let ende = gateway_uhr(client).map_err(|_| AUSFALL)?;
-        if ende < zeit || letzte.is_some_and(|t| t > ende) {
-            return Err(KONFLIKT);
-        }
-
-        if vorher != ist
-            || zeit.frankfurt_tag() != ende.frankfurt_tag()
-            || ende.frankfurt_tag() != crate::jetzt().and_then(Zeitpunkt::frankfurt_tag)
-            || !client.is_connected()
-        {
+        schutzzeit(zeit, ende, letzte, crate::jetzt(), client.is_connected())?;
+        if vorher != ist {
             return Err(AUSFALL);
         }
         let Self {
@@ -727,6 +720,26 @@ impl Orderblick<'_> {
         };
         Ok(order)
     }
+}
+
+fn schutzzeit(
+    zeit: Zeitpunkt,
+    ende: Zeitpunkt,
+    letzte: Option<Zeitpunkt>,
+    jetzt: Option<Zeitpunkt>,
+    verbunden: bool,
+) -> Result<(), Brokerausfall> {
+    if ende < zeit || letzte.is_some_and(|t| t > ende) {
+        return Err(KONFLIKT);
+    }
+
+    if zeit.frankfurt_tag() != ende.frankfurt_tag()
+        || ende.frankfurt_tag() != jetzt.and_then(Zeitpunkt::frankfurt_tag)
+        || !verbunden
+    {
+        return Err(AUSFALL);
+    }
+    Ok(())
 }
 
 fn eigene_fuellung(
@@ -800,6 +813,34 @@ mod tests {
             o.contract.currency = "EUR".into();
         }
         order
+    }
+
+    #[test]
+    fn zeit_und_verbindung_ohne_und_mit_widerspruch() -> Result<(), &'static str> {
+        let a = Zeitpunkt::aus_sekunden(1_793_613_600).ok_or("Tag")?;
+        let b = Zeitpunkt::aus_sekunden(1_793_700_000).ok_or("Folgetag")?;
+        assert_eq!(schutzzeit(a, a, None, Some(a), true), Ok(()));
+        assert_eq!(schutzzeit(a, a, None, Some(a), false), Err(AUSFALL));
+        assert_eq!(schutzzeit(a, b, None, Some(b), true), Err(AUSFALL));
+        assert_eq!(schutzzeit(a, a, None, Some(b), true), Err(AUSFALL));
+        assert_eq!(schutzzeit(a, a, None, None, true), Err(AUSFALL));
+        assert_eq!(schutzzeit(b, a, None, None, false), Err(KONFLIKT));
+        assert_eq!(schutzzeit(a, a, Some(b), None, false), Err(KONFLIKT));
+        Ok(())
+    }
+
+    #[test]
+    fn orderdaten_auch_ohne_status() {
+        assert!(matches!(
+            orderfund(
+                Ok(vec![roh("A")]),
+                |_| Ok(vec![]),
+                "A",
+                Some(4711),
+                |_| Ok(())
+            ),
+            Ok((_, KontoStatus::Offen))
+        ));
     }
 
     #[test]
@@ -1040,13 +1081,11 @@ mod tests {
                 Some(KONFLIKT)
             );
         }
-        let mut n = 6;
         assert_eq!(
             schutzpaar(
                 || {
                     let mut a = auszug("A")?;
-                    a.positionen.insert(123, n);
-                    n = 4;
+                    a.orders.clear();
                     Ok(a)
                 },
                 zustand,
@@ -1055,8 +1094,26 @@ mod tests {
                 Cent(0)
             )
             .err(),
-            Some(KONFLIKT)
+            Some(AUSFALL)
         );
+        for (mut n, danach, fehler) in [(4, 6, AUSFALL), (6, 4, KONFLIKT)] {
+            assert_eq!(
+                schutzpaar(
+                    || {
+                        let mut a = auszug("A")?;
+                        a.positionen.insert(123, n);
+                        n = danach;
+                        Ok(a)
+                    },
+                    zustand,
+                    &o,
+                    10,
+                    Cent(0)
+                )
+                .err(),
+                Some(fehler)
+            );
+        }
         assert!(schutzpaar(|| auszug("A"), zustand, &o, 10, Cent(0)).is_ok());
         assert!(matches!(
             schutzpaar(

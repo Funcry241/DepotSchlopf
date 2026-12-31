@@ -1,5 +1,5 @@
 klasse: FestschreibungAenderung
-zweck: #863 F1/F4 Kaufreserve und Halt bei Abriss sichern. R30 laut Forum #2702 nur für erneuten Kontoabruf mit Frist und Warnung bei Abruffehler sowie Reststorno bei fehlendem Kurs. Widerspruch bleibt Halt (#2711). Keine Handelsfreigabe.
+zweck: #863 F1/F4 Kaufreserve und Halt bei Abriss sichern. R30 laut Forum #2702 nur für erneuten Kontoabruf mit Frist und Warnung bei Abruffehler sowie Reststorno bei fehlendem Kurs. Widerspruch bleibt Halt (#2711). Otter 01.01.2027 zu #2836 erlaubt bei gebundenem Auftrag und gebundener Reserve Wiederholung mit Frist und Warnung für leere Kontenliste, leere Auftragsliste bei offenem Auftrag, noch abweichende plausible Abrufe, Verbindungsabbruch, falsche Gateway-Uhr oder Tageswechsel. Belegter Widerspruch hat immer Vorrang und hält sofort. Keine Handelsfreigabe.
 pfade:
 crates/depot_auftrag/src/echtbroker.rs
 crates/depot_auftrag/src/echtbroker/schutz.rs

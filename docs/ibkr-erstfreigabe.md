@@ -106,3 +106,22 @@ Für künftige geprüfte Sammelstände siehe [Technische v2-Abnahme nach dem Mer
 ### Offene Kaufreste im Dienst
 
 Zeitplan und Leseautomatik müssen aktiv sein. Vor dem Ausschalten offene Aufträge direkt bei IBKR kontrollieren. Die Abschaltung storniert keine Order. Ein laufender Auftrag kann weiter füllen. Der manuelle Abgleich liest nur. Der Dienst kann bei Halt den eindeutig eigenen Kaufrest stornieren. Weder ein Versuch noch eine ausbleibende Antwort bestätigen den Abschluss. Der Dienst garantiert keine Höchstfrist. Bei Ausfall oder unklarem Status sofort direkt bei IBKR prüfen. Keine ältere Programmversion auf ein Journal mit offenem Echtauftrag zurücksetzen.
+
+#### Ergänzungen zur Abnahmetabelle für #922 (Forum #2831 und #2836)
+
+Ein belegter Widerspruch führt sofort zum Halt, auch wenn der Abruf danach abbricht. Bei Wiederholung bleiben Auftrag und Reserve gebunden. Es gibt keinen erneuten Versand und keine Stornoerlaubnis aus einem abgebrochenen Abruf.
+
+| Quelle | Fehlender Beleg (F) oder Störung (T) ohne Widerspruch | Grenze und Gegenprobe |
+|---|---|---|
+| Kontenliste | Leer vor oder nach dem Kontoabo oder Abriss → wiederholen | Nichtleer falsch oder mehrdeutig → Halt. `schutzcash_unterscheidet_luecke_und_widerspruch` |
+| Kontoart | Keine Meldung → wiederholen | Andere Kontoart als CASH oder STKCASH → Halt, auch vor Abriss. Dieselbe Gegenprobe prüft die Entwertung des alten Belegs. |
+| Kasse | Kein EUR-Gesamtwert oder kein Streamende → wiederholen | Unter Reserve oder widersprüchliche Summen → Halt. `kasse_braucht_gesamtwert_und_streamende` |
+| Position | Ohne Ende wiederholen. Vollständig leere Liste bedeutet Bestand null. | Auch null gegen Grenzen und bisherigen Bestand prüfen. Sinkender Bestand → Halt. `leere_position_nach_ende_prueft_null`, `bestand_vor_zweitem_orderabruf` |
+| Offener Auftrag | Leere Auftragsliste trotz offenem Auftrag oder noch unterschiedliche, einzeln plausible Abrufe → wiederholen | Falsche Referenz → Halt. `schutzsaldo_stabil_falsche_referenz_ist_kein_abrufausfall` |
+| OrderStatus | Vollständig passende OrderData genügen auch ohne eigene Statusmeldung. | Widersprechender Status → Halt. `orderdaten_auch_ohne_status`, `folgeabruf_bindet_auch_status_vor_orderdaten` |
+| Kontrakt L3 | Null Antworten → wiederholen | Abweichendes agg_group oder primary_exchange genügt einzeln zum Halt. `keine_kontraktantwort_ist_ausfall`, `widerspruch_vor_xetra_streamende` |
+| Kurs | F nach vollständigem Abruf umfasst fehlendes Geld, Brief oder Vortagesschluss sowie veraltete Kurse. Nur dann greift der Kursfall aus R5. Bei T wiederholen. | Gekreuzter Kurs → Halt. `abrufausfall_ist_kein_verlust_und_kursausfall_schuetzt_den_rest`, `gekreuzte_kurse_sperren_statt_storno_ohne_halt` |
+| Zeit und Verbindung | Verbindungsabbruch, fehlende Uhr, falscher Gateway-Tag oder Tageswechsel → wiederholen | Rückläufige Zeit oder Ausführung nach der Endzeit → Halt. `zeit_und_verbindung_ohne_und_mit_widerspruch` |
+| Vollbeleg unter Halt (V) | Nur vollständige, widerspruchsfreie Buchung zulässig. Halt bleibt bestehen. | Separater Schutzstorno nur nach R5 bei eindeutig erneut belegtem Ziel und fehlendem Kurs oder Bereichshalt. `spur_vor_halt_bei_gebuehrenueberschreitung`, `offener_rest_storno_erst_nach_halt_und_abbruch_bleibt_gesperrt` |
+| Journalabriss | Unterbrochener Anhang bei offener Echtorder sperrt auch bei leerem Anhang. | `schutzabriss_im_prozess_bleibt_erkennbar` |
+| Dienstfrist | Warnung nach 5 Minuten ab Fälligkeit ohne Start, nach 3 Fehlern oder 15 Minuten seit dem ersten Fehler. | `faelligkeit_zaehlt_bis_zum_echten_start`, `ausfaelle_warten_und_melden_halt_weckt_sofort` |

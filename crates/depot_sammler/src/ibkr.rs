@@ -397,6 +397,50 @@ fn schutzposition(
     Ok(())
 }
 
+fn kassenabschluss(
+    gelesen: Result<(), Brokerausfall>,
+    saldo: Option<Salden>,
+) -> Result<Salden, Brokerausfall> {
+    gelesen?;
+    saldo.ok_or(AUSFALL)
+}
+
+fn positionsabschluss(
+    positionen: &BTreeMap<i32, u64>,
+    id: i32,
+    grenzen: impl FnOnce(u64) -> Result<(), Brokerausfall>,
+) -> Result<(), Brokerausfall> {
+    grenzen(positionen.get(&id).copied().unwrap_or_default())
+}
+
+#[test]
+fn kasse_braucht_gesamtwert_und_streamende() {
+    let saldo = Salden {
+        gesamt: Cent(5000),
+        abgerechnet: None,
+        verfuegbar: None,
+    };
+    assert_eq!(kassenabschluss(Ok(()), None), Err(AUSFALL));
+    assert_eq!(kassenabschluss(Err(AUSFALL), Some(saldo)), Err(AUSFALL));
+    assert_eq!(kassenabschluss(Err(KONFLIKT), None), Err(KONFLIKT));
+}
+
+#[test]
+fn leere_position_nach_ende_prueft_null() {
+    let leer = BTreeMap::new();
+    assert_eq!(
+        positionsabschluss(&leer, 123, |n| {
+            assert_eq!(n, 0);
+            Ok(())
+        }),
+        Ok(())
+    );
+    assert_eq!(
+        positionsabschluss(&leer, 123, |n| if n < 1 { Err(KONFLIKT) } else { Ok(()) }),
+        Err(KONFLIKT)
+    );
+}
+
 fn schutzkonto(
     client: &Client,
     konto: &str,
@@ -432,8 +476,7 @@ fn schutzkonto(
         false,
     );
     abo.cancel();
-    gelesen.map_err(|_| fehler)?;
-    let saldo = saldo.ok_or(AUSFALL)?;
+    let saldo = kassenabschluss(gelesen.map_err(|_| fehler), saldo)?;
     let abo = client.positions().map_err(|_| AUSFALL)?;
     let mut positionen = BTreeMap::new();
     let gelesen = lese_bis(
@@ -464,7 +507,7 @@ fn schutzkonto(
     );
     abo.cancel();
     gelesen.map_err(|_| fehler)?;
-    grenzen(positionen.get(&id).copied().unwrap_or_default())?;
+    positionsabschluss(&positionen, id, grenzen)?;
     positionen.retain(|_, n| *n != 0);
     Ok((saldo, positionen))
 }

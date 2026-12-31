@@ -324,6 +324,15 @@ fn handelsmerkmale(
     }
 }
 
+fn erster_kontrakt(daten: Vec<ContractDetails>) -> Result<ContractDetails, Brokerausfall> {
+    daten.into_iter().next().ok_or(AUSFALL)
+}
+
+#[test]
+fn keine_kontraktantwort_ist_ausfall() {
+    assert_eq!(erster_kontrakt(vec![]).err(), Some(AUSFALL));
+}
+
 pub(super) fn schutzkontrakt(
     client: &Client,
     papier: &Bereich<Papier>,
@@ -356,10 +365,7 @@ pub(super) fn schutzkontrakt(
             },
         )
     };
-    let smart = lesen(&anfrage(id, isin), None)?
-        .into_iter()
-        .next()
-        .ok_or(AUSFALL)?;
+    let smart = erster_kontrakt(lesen(&anfrage(id, isin), None)?)?;
     pruefe_handelskennung(&smart, isin).map_err(|_| AUSFALL)?;
     let direkt = if smart.contract.primary_exchange.0 == "AEB" {
         let mut fehler = KONFLIKT;
