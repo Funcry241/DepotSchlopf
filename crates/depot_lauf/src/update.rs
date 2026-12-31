@@ -20,6 +20,7 @@ use std::process::ExitCode;
 
 use crate::abbild;
 
+mod bau;
 pub(crate) mod update_dialog;
 use update_dialog::Freigabe;
 
@@ -597,6 +598,7 @@ fn pruefe_kopie(
             sperre.display()
         )));
     }
+    bau::pruefen(&ablage).map_err(|e| format!("Bauordner: {e}"))?;
     println!("[Update] Kopie von {} anlegen", kurz(&k.neu));
     let abbild = abbild::festhalten_commit(wurzel, &ablage, "update", &k.neu)?;
     let basis = format!("{}^1", k.neu);
