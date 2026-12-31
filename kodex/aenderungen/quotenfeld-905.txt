@@ -1,6 +1,7 @@
 klasse: Funktion
-zweck: Im Papierkern die EUNL-Wahl beim Verkauf achten und Aktienziele neben dem endgültigen EUNL-Ziel anteilig kürzen.
+zweck: Im Papierkern die EUNL-Wahl beim Verkauf achten und Aktienziele neben dem endgültigen EUNL-Ziel anteilig kürzen. Jeden Papierkern-Kauf mit Gebühr und Ausstiegsreserve des Papiermodells planen (Forum #2691).
 pfade:
+crates/depot_regelwerk/src/entscheidung.rs
 crates/depot_sim/src/kernanlage.rs
 crates/depot_sim/src/kernanlage/quote.rs
 crates/depot_sim/src/lauf.rs
