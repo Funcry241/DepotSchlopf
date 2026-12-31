@@ -1,0 +1,4 @@
+klasse: TestOnly
+zweck: Chrome-Layoutproben mit getrennten Profilen, begrenzten Renderern und sichtbarer Abbruchdiagnose prüfen
+pfade:
+crates/depot_dienst/tests/update.rs

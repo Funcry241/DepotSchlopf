@@ -4813,6 +4813,34 @@ test('Firefox hält Mehr, Lagezeile und Suchknopf bei 1257 und 1392 Pixeln ruhig
     }
   }finally{await ff.close();}
 });
+function chromeAusgabe(starte,melde,linux){
+  for(let versuch=1;versuch<=2;versuch++){
+    const r=starte(versuch);
+    if(!r.error && r.status===0)return r.stdout;
+    // Die Ursache steht meist vor dem Stacktrace. Ein DOM, eine Zeitüberschreitung
+    // oder ein regulärer Fehlercode dürfen niemals durch Wiederholen grün werden.
+    const log=String(r.stderr||'');
+    const grund='Chrome '+versuch+' Status '+r.status+' Signal '+r.signal+' '+(r.error||'')+'\n'+
+      (log.length>5000?log.slice(0,3500)+'\n…\n'+log.slice(-1500):log);
+    if(!linux || versuch!==1 || r.error || r.status!==null || r.signal!=='SIGABRT' || r.stdout)
+      assert.fail(grund);
+    melde(grund);
+  }
+}
+test('Chrome wiederholt nur einen Linux-Abbruch ohne DOM und ohne Prozessfehler',()=>{
+  const abbruch={status:null,signal:'SIGABRT',stdout:'',stderr:'Abbruch'};
+  const ok={status:0,stdout:'DOM'};
+  const meldungen=[];
+  assert.equal(chromeAusgabe(n=>n===1?abbruch:ok,m=>meldungen.push(m),true),'DOM');
+  assert.equal(meldungen.length,1);
+  assert.match(meldungen[0],/SIGABRT/);
+  for(const [r,linux] of [[abbruch,false],[{...abbruch,stdout:'Teil'},true],
+    [{...abbruch,error:Error('Timeout')},true],[{...abbruch,signal:'SIGSEGV'},true],
+    [{status:1},true]]){
+    assert.throws(()=>chromeAusgabe(n=>n===1?r:ok,()=>{},linux),/Chrome 1/);
+  }
+  assert.throws(()=>chromeAusgabe(()=>abbruch,()=>{},true),/Chrome 2/);
+});
 test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chrome',t=>{
   const fs=require('node:fs'),path=require('node:path');
   const {spawnSync}=require('node:child_process');
@@ -4825,6 +4853,19 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
     t.skip('Kein lokales Chrome');return;
   }
   const tmp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'depot-layout-'));
+  function pruefeChrome(name,fenster,zeit,url){
+    const linux=process.platform==='linux';
+    return chromeAusgabe(()=>{
+      const profil=fs.mkdtempSync(path.join(tmp,name+'-'));
+      // Auf dem Linux-Runner teilen sich die parallelen Tests die Ressourcen.
+      // Für die lokale Einzeldatei reichen wenige Renderer und privater Plattenplatz.
+      const optionen=linux?['--disable-dev-shm-usage','--renderer-process-limit=2']:[];
+      return spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
+        ...optionen,'--user-data-dir='+profil,'--window-size='+fenster,
+        '--virtual-time-budget='+zeit,'--dump-dom',url],
+        {encoding:'utf8',timeout:45000,maxBuffer:4000000});
+    },meldung=>t.diagnostic(name+' '+meldung),linux);
+  }
   try{
     const datei=path.join(tmp,'probe.html');
     fs.writeFileSync(datei,`<!doctype html><html lang="de"><head><meta charset="utf-8">
@@ -5408,12 +5449,8 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       },200);
       </script>`);
     for(const breite of [390,1344]){
-      const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
-        '--user-data-dir='+path.join(tmp,'suche'+breite),'--window-size='+breite+',666',
-        '--virtual-time-budget=9000','--dump-dom',require('node:url').pathToFileURL(suche).href],
-        {encoding:'utf8',timeout:45000,maxBuffer:4000000});
-      assert.equal(r.status,0,String(r.error||r.stderr).slice(-600));
-      assert.equal(r.stdout.match(/<title>([^<]*)<[/]title>/)?.[1],'Geprüft',breite+' px Updatesuche');
+      const dom=pruefeChrome('suche'+breite,breite+',666',9000,require('node:url').pathToFileURL(suche).href);
+      assert.equal(dom.match(/<title>([^<]*)<[/]title>/)?.[1],'Geprüft',breite+' px Updatesuche');
     }
     // Die ausgelieferte Navigation im kleinen Fenster, ohne Dienst und ohne Auftragsversand.
     for(const fall of ['bestaetigen','abschluss','neustart']){
@@ -5456,28 +5493,16 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
         }
       });
       </script>`);
-      const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
-        '--user-data-dir='+path.join(tmp,'profil-'+fall),'--window-size=390,540',
-        '--virtual-time-budget='+(fall==='abschluss'?5500:500),'--dump-dom',ziel.href],
-        {encoding:'utf8',timeout:45000,maxBuffer:4000000});
-      assert.equal(r.status,0,String(r.error||r.stderr).slice(-600));
-      assert.equal(r.stdout.match(/<title>([^<]*)<[/]title>/)?.[1],'Geprüft','Update: '+fall);
+      const dom=pruefeChrome('profil-'+fall,'390,540',fall==='abschluss'?5500:500,ziel.href);
+      assert.equal(dom.match(/<title>([^<]*)<[/]title>/)?.[1],'Geprüft','Update: '+fall);
     }
     for(const breite of [600,1280]){
-      const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
-        '--user-data-dir='+path.join(tmp,'licht'+breite),'--window-size='+breite+',960',
-        '--virtual-time-budget=2400','--dump-dom',require('node:url').pathToFileURL(sprung).href],
-        {encoding:'utf8',timeout:45000,maxBuffer:4000000});
-      assert.equal(r.status,0,String(r.error||r.stderr).slice(-600));
-      assert.equal(r.stdout.match(/<title>([^<]*)<[/]title>/)?.[1],'Geprüft',breite+' px Sprungziel');
+      const dom=pruefeChrome('licht'+breite,breite+',960',2400,require('node:url').pathToFileURL(sprung).href);
+      assert.equal(dom.match(/<title>([^<]*)<[/]title>/)?.[1],'Geprüft',breite+' px Sprungziel');
     }
     for(const breite of [390,1440]){
-      const r=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
-        '--user-data-dir='+path.join(tmp,'profil'+breite),'--window-size='+breite+',960',
-        '--virtual-time-budget=17500','--dump-dom',require('node:url').pathToFileURL(datei).href],
-        {encoding:'utf8',timeout:45000,maxBuffer:4000000});
-      assert.equal(r.status,0,String(r.error||r.stderr).slice(-600));
-      assert.equal(r.stdout.match(/<title>([^<]*)<[/]title>/)?.[1],'Stabil',breite+' px: '+r.stdout.match(/<title>[^<]*/)?.[0]);
+      const dom=pruefeChrome('profil'+breite,breite+',960',17500,require('node:url').pathToFileURL(datei).href);
+      assert.equal(dom.match(/<title>([^<]*)<[/]title>/)?.[1],'Stabil',breite+' px: '+dom.match(/<title>[^<]*/)?.[0]);
     }
   }finally{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3});}
 });
