@@ -1818,7 +1818,18 @@ fn taetigkeit(
             protokoll(a, true)
         );
         if a.protokoll.is_empty() {
-            s.push_str("<p>Der Lauf wird vorbereitet. Beim ersten Start kann das ein paar Minuten dauern.</p>");
+            let _ = write!(
+                s,
+                r#"<p>Der Lauf wird vorbereitet oder arbeitet ohne Ausgabe. Start <span data-zeit="{}" data-zeitart="alter">–</span>. Bitte abwarten. Fehlende Ausgaben allein belegen keine Blockade.</p>"#,
+                a.start.sekunden()
+            );
+        } else if let Some(t) = z.letzte_ausgabe(a.nr) {
+            let _ = write!(
+                s,
+                r#"<p class="leise">Letzte Ausgabe <span data-zeit="{}" data-zeitart="alter">–</span> · {}. Auch längere Rechenschritte können ohne Meldung laufen.</p>"#,
+                t.sekunden(),
+                maskiere(&zeit_text(t))
+            );
         }
         if let Some(h) = &a.hinweis {
             let _ = write!(
@@ -1947,7 +1958,7 @@ pub(crate) enum UpdateSperre {
     Probe,
     Unbestaetigt,
     NichtPruefbar,
-    BestaetigungFehlgeschlagen(crate::rueckfall::Offen),
+    BestaetigungFehlgeschlagen((crate::rueckfall::Offen, bool)),
 }
 
 impl UpdateSperre {
@@ -1959,7 +1970,7 @@ impl UpdateSperre {
             ),
             Self::Probe => (
                 "offen",
-                "Die neue Version läuft zur Probe. Die Bestätigung steht aus.",
+                "Die neue Version läuft zur Probe. Die Bestätigung steht aus. Ist das Journal belegt, wiederholt DepotSchlopf die Datenprüfung innerhalb der Probezeit.",
             ),
             Self::Unbestaetigt => ("offen", "Neustart noch nicht bestätigt."),
             Self::NichtPruefbar => ("halt", "Der offene Update-Stand lässt sich nicht prüfen."),
@@ -1970,7 +1981,7 @@ impl UpdateSperre {
         };
         let weiter = match self {
             Self::NichtPruefbar => {
-                "Prüfe die Update-Markierung von Hand. DepotSchlopf wartet auf einen verlässlichen Update-Stand."
+                "Prüfe die Update-Markierung von Hand. DepotSchlopf kann daten/update_offen.txt nicht zuverlässig lesen oder zuordnen. Prüfe Leserechte und Startprotokoll. Lass die Datei unverändert, damit die Prüfung möglich bleibt."
             }
             Self::BestaetigungFehlgeschlagen(_) => {
                 "Öffne per Rechtsklick auf das Symbol neben der Uhr das Startprotokoll (daten/start.log). Fehlt das Symbol auch im Überlauf, starte DepotSchlopf.cmd erneut."
@@ -1978,7 +1989,24 @@ impl UpdateSperre {
             _ => "Du musst nichts tun. Die Seite lädt sich nach dem Neustart von selbst neu.",
         };
         let mut html = format!("<p class=\"kopf {klasse}\">{grund} {weiter}</p>");
-        if let Self::BestaetigungFehlgeschlagen(offen) = self {
+        if let Self::BestaetigungFehlgeschlagen((offen, frist)) = self {
+            if *frist {
+                html.push_str("<p>Die Update-Markierung ist mindestens 3 Minuten alt. Die Bestätigung fehlt weiterhin. Das allein belegt keinen Stillstand.</p>");
+            }
+            if let Some((true, grund)) = &z.update_meldung {
+                let text = if grund.starts_with("Update nicht bestätigt: Journal war während der Datenprüfung durchgehend belegt.") {
+                    "Das Journal blieb bei allen Prüfversuchen belegt. Die Wiederholungen sind beendet. Prüfe, welcher Auftrag das Journal noch verwendet."
+                } else if grund.starts_with("Update nicht bestätigt: Papierdaten nicht verwendbar") {
+                    "Die Prüfung der Papierdaten ist fehlgeschlagen. Prüfe das Papierjournal und den letzten Abgleich."
+                } else if grund.starts_with("Update noch nicht bestätigt: update_offen.txt nicht löschbar") {
+                    "Die Abschlussmarkierung konnte nicht entfernt werden. Prüfe Schreibrechte und Dateisperren im Datenordner. Lösche die Markierung nicht selbst."
+                } else if grund.starts_with("Projektordner steht nicht auf dem eingespielten Stand") {
+                    "Der Projektordner weicht vom Update-Ziel ab. Vergleiche git rev-parse HEAD mit dem Ziel des offenen Updates."
+                } else {
+                    "Die Abschlussprüfung meldet einen Fehler. Prüfe den Update-Verlauf, bevor du erneut aktualisierst."
+                };
+                let _ = write!(html, "<p>{text}</p>");
+            }
             let _ = write!(
                 html,
                 "<p>Offenes Update: {:.7} → {:.7}.</p>",

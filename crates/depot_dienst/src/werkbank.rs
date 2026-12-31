@@ -475,6 +475,7 @@ struct AbgleichWiederanlauf {
 
 #[derive(Debug, Default)]
 struct Laufprotokoll {
+    letzte_ausgabe: Option<Zeitpunkt>,
     datei: Option<crate::protokoll::Datei>,
     fehler: Option<String>,
 }
@@ -585,6 +586,10 @@ impl Zustand {
         (self.neuro_abschnitt == Some(NeuroAbschnitt::Extern))
             .then_some(self.neuro_wer)
             .flatten()
+    }
+
+    pub(crate) fn letzte_ausgabe(&self, nr: u64) -> Option<Zeitpunkt> {
+        self.protokolle.get(&nr)?.letzte_ausgabe
     }
 
     pub(crate) fn aktive_auftraege(&self) -> impl Iterator<Item = &Auftrag> {
@@ -1413,6 +1418,7 @@ impl Dienst {
         z.protokolle.insert(
             a.nr,
             Laufprotokoll {
+                letzte_ausgabe: None,
                 datei,
                 fehler: None,
             },
@@ -1420,7 +1426,7 @@ impl Dienst {
     }
 
     fn protokoll_beenden(&self, z: &mut Zustand, a: &mut Auftrag) {
-        let Laufprotokoll { datei, fehler } = z.protokolle.remove(&a.nr).unwrap_or_default();
+        let Laufprotokoll { datei, fehler, .. } = z.protokolle.remove(&a.nr).unwrap_or_default();
         let schon_protokolliert = fehler.is_some();
         if let Some(fehler) = fehler
             && !a.protokoll.contains(&fehler)
@@ -2990,6 +2996,7 @@ impl Dienst {
             }
             return;
         }
+        let ausgabe = zeit.filter(|t| *t >= a.start);
         let zeit = zeit.unwrap_or(a.start);
         if let Some(h) = depot_kern::hinweis::lies(&zeile) {
             a.hinweis = Some(kuerze(h.to_string()));
@@ -3002,6 +3009,7 @@ impl Dienst {
             z.verlauf_hinweis = Some("Ein Lauf hat Zugangsdaten ausgegeben, Zeile entfernt. Bitte das Diagnoseprotokoll zur Prüfung öffnen.".into());
         }
         if let Some(log) = z.protokolle.get_mut(&nr) {
+            log.letzte_ausgabe = ausgabe;
             if crate::protokoll::letzter_fehler(std::slice::from_ref(&zeile)).is_some() {
                 log.fehler = Some(kuerze(zeile.clone()));
             }
@@ -3484,6 +3492,23 @@ mod tray_tests {
             assert_eq!(z.naechster_auftrag(&d.wurzel, t).map(|a| a.art), Some(art));
         }
         drop(z);
+        fertig(&d)
+    }
+
+    #[test]
+    fn ausgabe_gehoert_nur_zum_lauf() -> Result<(), String> {
+        let d = dienst()?;
+        let t = Zeitpunkt::aus_sekunden(1_800_000_000).ok_or("Startzeit")?;
+        let danach = Zeitpunkt::aus_sekunden(1_800_000_240).ok_or("Ausgabezeit")?;
+        d.einreihen(Art::Sicherung, Anlass::Hand)?;
+        let (nr, kind) = d.schritt(t).ok_or("Auftrag fehlt")?;
+        assert_eq!(d.sperre().letzte_ausgabe(nr), None);
+        d.protokolliere(nr, "Schritt", Some(danach));
+        assert_eq!(d.sperre().letzte_ausgabe(nr), Some(danach));
+        d.protokolliere(nr, "Zeit fehlt", None);
+        assert_eq!(d.sperre().letzte_ausgabe(nr), None);
+        d.verfolge(nr, kind, || Zeitpunkt::aus_sekunden(1_800_000_240));
+        assert_eq!(d.sperre().letzte_ausgabe(nr), None);
         fertig(&d)
     }
 
