@@ -181,6 +181,57 @@ impl Sitzung<'_> {
         )
     }
 
+    fn schutzjournal(
+        &self,
+        absicht: &Versandabsicht,
+        auftrag: &AuftragsBeleg,
+        id: u64,
+    ) -> Result<Journal, Brokerausfall> {
+        let bereich = self.bereich;
+        let journal = Journal::oeffnen(&bereich.daten().join("journal.txt")).map_err(|_| DATEN)?;
+        let stand = journal.stand();
+        if journal.echtversand_absicht(absicht.nr()).as_ref() != Some(absicht)
+            || stand
+                .auftrag(absicht.nr())
+                .is_none_or(|o| &o.beleg != auftrag || !o.zustand.beim_broker())
+            || stand
+                .echt_broker_id(absicht.nr())
+                .is_some_and(|alt| alt != id)
+        {
+            return Err(DATEN);
+        }
+        bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
+        self.gesund()?;
+        Ok(journal)
+    }
+
+    fn bewerte_rest(
+        &self,
+        absicht: &Versandabsicht,
+        auftrag: &AuftragsBeleg,
+        (stueck, bargeld): (u64, Cent),
+        details: &depot_sammler::ibkr::kursprobe::Kontraktbeleg,
+    ) -> Result<(Datum, Cent), Brokerausfall> {
+        if u64::try_from(details.paar().0.contract.contract_id).ok() != absicht.kontrakt() {
+            return Err(DATEN);
+        }
+        let (markt, _) = vorpruefung::echtkurse(&self.client, details.paar())?;
+        if Some(markt.id) != absicht.kontrakt() || markt.isin != auftrag.isin {
+            return Err(DATEN);
+        }
+        let jetzt = depot_sammler::jetzt().ok_or(Brokerausfall::KeineAntwort)?;
+        if !markt.markt_passt(jetzt) {
+            return Err(DATEN);
+        }
+        let wert = markt
+            .geld
+            .mal_stueck(1, Rundung::Ab)
+            .and_then(|g| g.mal_stueck(stueck))
+            .and_then(|v| v.checked_add(bargeld))
+            .ok_or(DATEN)?;
+        Ok((jetzt.frankfurt_tag().ok_or(DATEN)?, wert))
+    }
+
     fn pruefe_rest(
         &self,
         absicht: &Versandabsicht,
@@ -197,15 +248,9 @@ impl Sitzung<'_> {
             auftrag.limit,
             auftrag.stueck,
         )?;
-        let passt = |o: &OrderData| {
-            identitaet(
-                o,
-                &soll,
-                self.broker_id,
-                self.stand.echt_broker_id(absicht.nr()),
-            )
-            .map(|_| ())
-        };
+        let gebucht = self.stand.echt_broker_id(absicht.nr());
+        let kennung = |o: &OrderData| identitaet(o, &soll, self.broker_id, gebucht);
+        let passt = |o: &OrderData| kennung(o).map(|_| ());
         let blick = super::orderstand(
             &self.client,
             self.daten,
@@ -215,30 +260,11 @@ impl Sitzung<'_> {
             &self.stand,
             (self.broker_id, passt),
         )?;
-        let id = identitaet(
-            &blick.echo,
-            &soll,
-            self.broker_id,
-            self.stand.echt_broker_id(absicht.nr()),
-        )?;
+        let id = kennung(&blick.echo)?;
         if blick.zustand != KontoStatus::Offen {
             return Ok(());
         }
-        let mut journal =
-            Journal::oeffnen(&bereich.daten().join("journal.txt")).map_err(|_| DATEN)?;
-        let stand = journal.stand();
-        if journal.echtversand_absicht(absicht.nr()).as_ref() != Some(absicht)
-            || stand
-                .auftrag(absicht.nr())
-                .is_none_or(|o| &o.beleg != auftrag || !o.zustand.beim_broker())
-            || stand
-                .echt_broker_id(absicht.nr())
-                .is_some_and(|alt| alt != id)
-        {
-            return Err(DATEN);
-        }
-        bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
-        self.gesund()?;
+        let mut journal = self.schutzjournal(absicht, auftrag, id)?;
         let stornieren = |journal: &mut Journal, kurs_fehlt| {
             let api_id = versand::stornoziel(&blick.echo, self.client.client_id())?;
             self.storno(absicht, auftrag, journal, &soll, (id, api_id), kurs_fehlt)
@@ -281,29 +307,13 @@ impl Sitzung<'_> {
             return Err(DATEN);
         }
         let saldo = saldo?;
-        let pruefung = || -> Result<(Datum, Cent), Brokerausfall> {
-            let (stueck, bargeld) = saldo.ok_or(Brokerausfall::KeineAntwort)?;
-            let details = blick.schutzkontrakt()?;
-            if u64::try_from(details.paar().0.contract.contract_id).ok() != absicht.kontrakt() {
-                return Err(DATEN);
-            }
-            let (markt, _) = vorpruefung::echtkurse(&self.client, details.paar())?;
-            if Some(markt.id) != absicht.kontrakt() || markt.isin != auftrag.isin {
-                return Err(DATEN);
-            }
-            let jetzt = depot_sammler::jetzt().ok_or(Brokerausfall::KeineAntwort)?;
-            if !markt.markt_passt(jetzt) {
-                return Err(DATEN);
-            }
-            let wert = markt
-                .geld
-                .mal_stueck(1, Rundung::Ab)
-                .and_then(|g| g.mal_stueck(stueck))
-                .and_then(|v| v.checked_add(bargeld))
-                .ok_or(DATEN)?;
-            Ok((jetzt.frankfurt_tag().ok_or(DATEN)?, wert))
+        let bewertung = if self.halt()? {
+            None
+        } else {
+            Some(saldo.ok_or(Brokerausfall::KeineAntwort).and_then(|saldo| {
+                self.bewerte_rest(absicht, auftrag, saldo, &blick.schutzkontrakt()?)
+            }))
         };
-        let bewertung = if self.halt()? { None } else { Some(pruefung()) };
         let kurs_fehlt = matches!(bewertung, Some(Err(e)) if fehlender_kurs(e));
         restpruefung(
             &mut journal,
