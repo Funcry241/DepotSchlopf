@@ -1,0 +1,5 @@
+klasse: TestOnly
+zweck: Eigenen Linker-Ausgang der Dienstprobe und isolierte Chrome-Prozesse mit sichtbarer Abbruchdiagnose prüfen
+pfade:
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_dienst/tests/update.rs
