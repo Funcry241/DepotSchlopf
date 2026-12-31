@@ -1,0 +1,5 @@
+klasse: TestOnly
+zweck: Den inneren Loopback-Bau vom laufenden Prüfprogramm trennen und die Wiederherstellung eines unvollständigen Update-Bauordners beschreiben.
+pfade:
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+docs/update-bauordner.md
