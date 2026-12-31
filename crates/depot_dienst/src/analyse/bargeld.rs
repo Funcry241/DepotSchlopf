@@ -166,6 +166,7 @@ fn beratung(s: &mut String, stand: &Stand, z: Zeitraum) {
                 }
                 if let Some((isin, bp)) = rest
                     .split_once(" bp: ")
+                    .filter(|(_, grund)| *grund != "ausgelassen, unverändert gehalten")
                     .and_then(|(v, _)| v.split_once(' '))
                     && isin != "IE00B4L5Y983"
                     && Isin::neu(isin).is_ok()
