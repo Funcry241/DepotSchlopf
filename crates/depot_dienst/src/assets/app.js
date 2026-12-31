@@ -509,7 +509,7 @@ let pflanzenSchalten = null;
     });
     return function(gesperrt) {
       if (aktiv && gesperrt && !sperre) { verstummen(); }
-      if (aktiv && gesperrt && !sperre && feld.dataset.zustand === "gut") { klang(); }
+      // Den Sperrton steuert ausschließlich die Signalleuchte.
       sperre = gesperrt;
     };
   }

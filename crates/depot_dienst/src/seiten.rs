@@ -983,10 +983,10 @@ fn verlauf(profil: Option<Betriebsprofil>) -> String {
 fn messung(profil: Option<Betriebsprofil>) -> &'static str {
     match profil {
         Some(Betriebsprofil::Papiergeld) => {
-            r#"<div class="instrumente" data-teil="/teil/instrumente?profil=papier"><!--MESSUNG-papier--></div>"#
+            r#"<div class="instrumente" tabindex="0" aria-label="Instrumente" role="group" data-teil="/teil/instrumente?profil=papier"><!--MESSUNG-papier--></div>"#
         }
         Some(Betriebsprofil::Echtgeld) => {
-            r#"<div class="instrumente" data-teil="/teil/instrumente?profil=echt"><!--MESSUNG-echt--></div>"#
+            r#"<div class="instrumente" tabindex="0" aria-label="Instrumente" role="group" data-teil="/teil/instrumente?profil=echt"><!--MESSUNG-echt--></div>"#
         }
         None => "",
     }
