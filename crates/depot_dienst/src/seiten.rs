@@ -955,7 +955,7 @@ fn versionsanzeige(commit: Option<&str>) -> String {
     commit.map_or_else(
         || {
             format!(
-                "<span class=\"version leise\">Version {} · Commit unbekannt</span>",
+                "<span class=\"version leise\">Version {} · <a href=\"/einrichtung#update\" title=\"Grund und nächste Schritte\">Commit unbekannt</a></span>",
                 env!("CARGO_PKG_VERSION")
             )
         },

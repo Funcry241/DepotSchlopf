@@ -2212,12 +2212,22 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 .s2[data-zustand=halt]{--s2-z:#ff8a7a;--s2-zgrund:#3d1815}
 .s2[data-zustand=unbelegt]{--s2-z:#9aa19c;--s2-zgrund:#232826}
 
-/* Holzwangen (aus „richtig viel“) */
-.s2::before,.s2::after{content:"";position:absolute;top:0;bottom:0;width:clamp(0px,1.6vw,22px);
-  background:linear-gradient(90deg,#0006,transparent 40%,#ffffff14 70%,#0005),
-  repeating-linear-gradient(180deg,#5b3a23 0 7px,#6e4a2e 7px 11px,#4f321e 11px 19px,#66432a 19px 23px);
-  border-radius:4px}
-.s2::before{left:0}.s2::after{right:0}
+/* Brünierte Stahlwangen im vorhandenen Rand der Übersicht. */
+@media(min-width:768px){
+  .s2::before,.s2::after{
+    content:"";position:absolute;top:0;bottom:0;width:clamp(12px,1.3vw,16px);
+    pointer-events:none;border-radius:3px;
+    --schlitz:linear-gradient(145deg,transparent 37%,#101615 42% 54%,#a1aca580 59%,transparent 65%);
+    --schraube:radial-gradient(circle at 44% 38%,#77817e,#434d4a 48%,#151c1b 53% 66%,#72807a 70%,transparent 74%);
+    background:
+      var(--schlitz) center top 11px / 6px 6px no-repeat,
+      var(--schlitz) center bottom 11px / 6px 6px no-repeat,
+      var(--schraube) center top 9px / 10px 10px no-repeat,
+      var(--schraube) center bottom 9px / 10px 10px no-repeat,
+      linear-gradient(90deg,#121a19,#54615e 14%,#384542 24%,#293431 78%,#141c1b 94%,#0d1312);
+    box-shadow:inset 0 1px #ffffff38,inset 0 -2px #0008,0 1px 3px #0008}
+  .s2::before{left:0}.s2::after{right:0}
+}
 
 /* Bereichswahl */
 .s2-wahl{display:inline-flex;gap:var(--s2-a1);padding:var(--s2-a1);background:var(--s2-mulde);border-radius:10px;
