@@ -253,10 +253,16 @@ pub(crate) fn echtkurse(
     if !super::versand::handelskontrakt(&kon) {
         return Err(DATEN);
     }
-    let k = verzoegerte_kurse(client, &kon)?;
+    // Nur ein fehlender oder veralteter Kurs ist ein eigener Stornogrund.
+    // Verbindungsfehler und widersprüchliche Kontraktdaten getrennt halten.
+    let fehlt = Brokerausfall::GeldOderBriefkursFehlt;
+    let k = verzoegerte_kurse(client, &kon).map_err(|e| if e == GATEWAY { e } else { fehlt })?;
     let ende = gateway_uhr(client)?;
-    if ende < beginn || !frisch(k.handelszeit, ende) || !client.is_connected() {
-        return Err(DATEN);
+    if ende < beginn || !client.is_connected() {
+        return Err(GATEWAY);
+    }
+    if !frisch(k.handelszeit, ende) {
+        return Err(fehlt);
     }
     sitzungszeit(paar, ende).ok_or(DATEN)?;
     sitzungszeit(paar, k.handelszeit).ok_or(DATEN)?;
@@ -273,7 +279,7 @@ pub(crate) fn echtkurse(
         abruf: k.handelszeit,
     };
     if !beleg.markt_passt(ende) {
-        return Err(DATEN);
+        return Err(fehlt);
     }
     Ok((beleg, kon))
 }

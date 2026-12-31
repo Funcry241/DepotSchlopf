@@ -5,7 +5,7 @@ use depot_journal::{
     AuftragsBeleg, KontoStatus, Kontoauszug, Stand,
     bereich::{Bereich, Echt, Papier},
     echtversand::Versandabsicht,
-    ibkr_auftrag::Brokerorder,
+    ibkr_auftrag::{Brokerausfall, Brokerorder},
 };
 use depot_kern::{Cent, Isin, Zeitpunkt, messlatte::ibkr::LANGFRIST};
 use ibapi::{
@@ -236,16 +236,25 @@ pub fn orderstand<'a>(
     a: &'a Versandabsicht,
     auftrag: &'a AuftragsBeleg,
     stand: &'a Stand,
-) -> Result<Orderblick<'a>, &'static str> {
-    if auftrag.isin != isin()? || auftrag.nr != a.nr() {
-        return Err(DATEN);
+) -> Result<Orderblick<'a>, Brokerausfall> {
+    if auftrag.isin != isin().map_err(|_| Brokerausfall::Unvollstaendig)? || auftrag.nr != a.nr() {
+        return Err(Brokerausfall::Unvollstaendig);
     }
-    let (offen, erledigt) = pilotstand::orderlisten(client)?;
-    let (echo, zustand) = treffer(&offen, &erledigt, a.referenz())?;
+    let (offen, erledigt) =
+        pilotstand::orderlisten(client).map_err(|_| Brokerausfall::KeineAntwort)?;
+    if !offen
+        .iter()
+        .chain(&erledigt)
+        .any(|o| matches!(o,Orders::OrderData(d) if d.order.order_ref==a.referenz()))
+    {
+        return Err(Brokerausfall::KeineAntwort);
+    }
+    let (echo, zustand) =
+        treffer(&offen, &erledigt, a.referenz()).map_err(|_| Brokerausfall::Unvollstaendig)?;
     let id = echo.contract.contract_id;
-    let kontrakt = u64::try_from(id).map_err(|_| DATEN)?;
+    let kontrakt = u64::try_from(id).map_err(|_| Brokerausfall::Unvollstaendig)?;
     if echo.order.account != b.konto() || Some(kontrakt) != a.kontrakt() {
-        return Err(DATEN);
+        return Err(Brokerausfall::Unvollstaendig);
     }
     Ok(Orderblick {
         client,

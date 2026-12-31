@@ -1558,7 +1558,13 @@ impl Journal {
                 "Echtkonto passt nicht zum Journal".into(),
             ));
         }
-        self.sichere_kostenlage(bereich, nr, &order)?;
+        // Ausführungs-IDs auch bei einem später verworfenen Auszug sichern.
+        let kosten = self.sichere_kostenlage(bereich, nr, &order);
+        if let Err(fehler) = self.pruefe_schutzbestand(nr, &order) {
+            crate::bereichshalt::setzen(bereich.daten()).map_err(JournalFehler::Halt)?;
+            return Err(fehler);
+        }
+        kosten?;
         let beleg = match crate::ibkr_auftrag::Echtbeleg::neu(self.stand(), nr, order) {
             Err(fehler @ JournalFehler::Halt(_)) => {
                 let _sperre =
@@ -2472,3 +2478,5 @@ impl Kostenlage {
         })
     }
 }
+
+mod schutzbestand;

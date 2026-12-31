@@ -1298,3 +1298,103 @@ fn spur_vor_halt_bei_gebuehrenueberschreitung() -> io::Result<()> {
     }
     Ok(())
 }
+
+fn schutzpaar(b: &Bereich<Echt>, n: Option<u64>) -> io::Result<()> {
+    let mut j = Journal::oeffnen(&b.daten().join("journal.txt")).map_err(testfehler)?;
+    let a = j
+        .echtversand_absicht(1)
+        .ok_or_else(|| testfehler("Absicht"))?;
+    let ist = j
+        .schutzbestand(b, &a, 4711, || n.map(|s| (s, ())))
+        .map_err(testfehler)?;
+    assert_eq!(ist.is_some(), n.is_some());
+    Ok(())
+}
+
+#[test]
+fn schutzpaar_haelt_alten_storno_auch_nach_neustart_auf() -> io::Result<()> {
+    for vorab in [false, true] {
+        for status in [
+            KontoStatus::Storniert,
+            KontoStatus::Verfallen,
+            KontoStatus::Abgelehnt,
+        ] {
+            let daten = Testdaten::neu()?;
+            let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+            let (zeit, isin, mut alt) = if vorab {
+                vier_stueck(&b)?
+            } else {
+                vor_buchung(&b)?
+            };
+            for n in [Some(6), Some(6), None] {
+                schutzpaar(&b, n)?;
+            }
+            alt.zustand = status;
+            alt.auszug.offene.clear();
+            for _ in 0..3 {
+                assert!(echtversand::wiederanlauf(&b, |_, _| Ok(alt.clone())).is_err());
+                let j = Journal::oeffnen(&b.daten().join("journal.txt")).map_err(testfehler)?;
+                let a = j.stand().auftrag(1).ok_or_else(|| testfehler("Order"))?;
+                assert!(a.zustand.beim_broker());
+                assert_eq!(a.gefuellt(), if vorab { 4 } else { 0 });
+                let bar = j
+                    .stand()
+                    .toepfe()
+                    .get(&TopfId::A)
+                    .ok_or_else(|| testfehler("Topf"))?
+                    .bargeld();
+                assert_eq!(bar, if vorab { Cent(61550) } else { Cent(100_000) });
+                assert!(bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
+            }
+            alt.zustand = KontoStatus::Storniert;
+            gegenfuellung(&mut alt, &isin, zeit);
+            gebuehren(&mut alt, Some(50), Some(168))?;
+            alt.auszug.bargeld = Cent(42182);
+            if vorab {
+                alt.ausfuehrungen.reverse();
+            }
+            echtversand::wiederanlauf(&b, |_, _| Ok(alt)).map_err(testfehler)?;
+            pruefe_gegenfuellung(&b.daten().join("journal.txt"), &isin, 0, Cent(42182))?;
+            assert!(bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn schutzgrenze_sinkt_nicht_und_unterbrechung_sperrt() -> io::Result<()> {
+    for fall in ["abbruch", "rueckgang", "zu viel", "passend"] {
+        let daten = Testdaten::neu()?;
+        let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+        let (zeit, _, mut alt) = vier_stueck(&b)?;
+        schutzpaar(&b, Some(4))?;
+        match fall {
+            "abbruch" => {
+                let mut j = Journal::oeffnen(&b.daten().join("journal.txt")).map_err(testfehler)?;
+                let a = j
+                    .echtversand_absicht(1)
+                    .ok_or_else(|| testfehler("Absicht"))?;
+                j.beobachte(
+                    zeit.frankfurt_tag().ok_or_else(|| testfehler("Tag"))?,
+                    &format!("echt-bestand-v1;{};4711;Start", a.referenz()),
+                )
+                .map_err(testfehler)?;
+                drop(j);
+                assert!(schutzpaar(&b, Some(4)).is_err());
+            }
+            "rueckgang" => {
+                for n in [6, 6, 8] {
+                    schutzpaar(&b, Some(n))?;
+                }
+                assert!(schutzpaar(&b, Some(6)).is_err());
+            }
+            "zu viel" => assert!(schutzpaar(&b, Some(11)).is_err()),
+            _ => {}
+        }
+        alt.zustand = KontoStatus::Storniert;
+        alt.auszug.offene.clear();
+        let ergebnis = echtversand::wiederanlauf(&b, |_, _| Ok(alt));
+        assert_eq!(ergebnis.is_ok(), fall == "passend", "{fall}: {ergebnis:?}");
+    }
+    Ok(())
+}

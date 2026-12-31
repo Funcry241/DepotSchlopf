@@ -73,22 +73,23 @@ fn restpruefung(
 ) -> Result<(), Brokerausfall> {
     let p = journal.stand().echtprofil().ok_or(DATEN)?;
     if !halt()? {
-        let gesichert = match bewertung.ok_or(DATEN)? {
-            Ok((tag, w)) => wert(journal, pfad, tag, w).is_ok(),
-            // Keine belastbare Bewertung eines offenen Kaufs.
-            Err(_) => bereichshalt::setzen(pfad).is_ok(),
-        };
-        if !gesichert && !halt()? {
-            return Err(DATEN);
+        match bewertung.ok_or(DATEN)? {
+            Ok((tag, w)) => {
+                wert(journal, pfad, tag, w).map_err(|_| DATEN)?;
+            }
+            Err(Brokerausfall::GeldOderBriefkursFehlt) => {
+                return bei_stornorecht(p, || storno(journal));
+            }
+            Err(e) => return Err(e),
         }
     }
     if !halt()? {
         return Ok(());
     }
-    bei_halt(p, || storno(journal))
+    bei_stornorecht(p, || storno(journal))
 }
 
-fn bei_halt(
+fn bei_stornorecht(
     p: &Profil,
     storno: impl FnOnce() -> Result<(), Brokerausfall>,
 ) -> Result<(), Brokerausfall> {
@@ -111,7 +112,7 @@ impl Sitzung<'_> {
         auftrag: &AuftragsBeleg,
     ) -> Result<(), Brokerausfall> {
         let ergebnis = self.pruefe_rest(absicht, auftrag);
-        if ergebnis.is_err() && !self.halt()? {
+        if matches!(ergebnis, Err(Brokerausfall::Unvollstaendig)) && !self.halt()? {
             bereichshalt::setzen(self.bereich.daten()).map_err(|_| DATEN)?;
         }
         ergebnis
@@ -133,11 +134,7 @@ impl Sitzung<'_> {
             absicht,
             auftrag,
             &self.stand,
-        )
-        .map_err(|_| DATEN)?;
-        if blick.zustand != KontoStatus::Offen {
-            return Ok(());
-        }
+        )?;
         let soll = versand::limitorder(
             bereich.konto(),
             absicht.referenz(),
@@ -151,31 +148,9 @@ impl Sitzung<'_> {
             self.broker_id,
             self.stand.echt_broker_id(absicht.nr()),
         )?;
-        let pruefung = || -> Result<(Datum, Cent), Brokerausfall> {
-            let details =
-                super::eunl_kontrakt(&self.client, self.daten, bereich).map_err(|_| DATEN)?;
-            let (markt, _) = vorpruefung::echtkurse(&self.client, details.paar())?;
-            if Some(markt.id) != absicht.kontrakt() || markt.isin != auftrag.isin {
-                return Err(DATEN);
-            }
-            let saldo = blick.schutzsaldo().map_err(|_| DATEN)?;
-            let jetzt = depot_sammler::jetzt().ok_or(DATEN)?;
-            if !markt.markt_passt(jetzt) {
-                return Err(DATEN);
-            }
-            let stueck = saldo
-                .bestand
-                .get(&auftrag.isin)
-                .copied()
-                .unwrap_or_default();
-            let geld = markt.geld.mal_stueck(1, Rundung::Ab).ok_or(DATEN)?;
-            let wert = geld
-                .mal_stueck(stueck)
-                .and_then(|v| v.checked_add(saldo.bargeld))
-                .ok_or(DATEN)?;
-            Ok((jetzt.frankfurt_tag().ok_or(DATEN)?, wert))
-        };
-        let bewertung = if self.halt()? { None } else { Some(pruefung()) };
+        if blick.zustand != KontoStatus::Offen {
+            return Ok(());
+        }
         let mut journal =
             Journal::oeffnen(&bereich.daten().join("journal.txt")).map_err(|_| DATEN)?;
         if journal.echtversand_absicht(absicht.nr()).as_ref() != Some(absicht)
@@ -190,6 +165,47 @@ impl Sitzung<'_> {
         {
             return Err(DATEN);
         }
+        bereich
+            .pruefe_schutzlauf()
+            .map_err(|_| Brokerausfall::KeineAntwort)?;
+        self.gesund()?;
+        let saldo = journal
+            .schutzbestand(bereich, absicht, id, || {
+                let saldo = blick.schutzsaldo().ok()?;
+                let n = saldo
+                    .bestand
+                    .get(&auftrag.isin)
+                    .copied()
+                    .unwrap_or_default();
+                Some((n, (n, saldo.bargeld)))
+            })
+            .map_err(|_| DATEN)?;
+        let pruefung = || -> Result<(Datum, Cent), Brokerausfall> {
+            let (stueck, bargeld) = saldo.ok_or(Brokerausfall::KeineAntwort)?;
+            let details = super::eunl_kontrakt(&self.client, self.daten, bereich)
+                .map_err(|_| Brokerausfall::KeineAntwort)?;
+            if u64::try_from(details.paar().0.contract.contract_id).ok() != absicht.kontrakt() {
+                return Err(DATEN);
+            }
+            let fehlt = Brokerausfall::GeldOderBriefkursFehlt;
+            let (markt, _) = vorpruefung::echtkurse(&self.client, details.paar())?;
+            if Some(markt.id) != absicht.kontrakt() || markt.isin != auftrag.isin {
+                return Err(DATEN);
+            }
+            let jetzt = depot_sammler::jetzt().ok_or(Brokerausfall::KeineAntwort)?;
+            if !markt.markt_passt(jetzt) {
+                return Err(fehlt);
+            }
+            let wert = markt
+                .geld
+                .mal_stueck(1, Rundung::Ab)
+                .and_then(|g| g.mal_stueck(stueck))
+                .and_then(|v| v.checked_add(bargeld))
+                .ok_or(DATEN)?;
+            Ok((jetzt.frankfurt_tag().ok_or(DATEN)?, wert))
+        };
+        let bewertung = if self.halt()? { None } else { Some(pruefung()) };
+        let kurs_fehlt = matches!(bewertung, Some(Err(Brokerausfall::GeldOderBriefkursFehlt)));
         restpruefung(
             &mut journal,
             bereich.daten(),
@@ -197,7 +213,7 @@ impl Sitzung<'_> {
             || self.halt(),
             |journal| {
                 let api_id = versand::stornoziel(&blick.echo, self.client.client_id())?;
-                self.storno(absicht, auftrag, journal, &soll, (id, api_id))
+                self.storno(absicht, auftrag, journal, &soll, (id, api_id), kurs_fehlt)
             },
         )
     }
@@ -209,6 +225,7 @@ impl Sitzung<'_> {
         journal: &mut Journal,
         soll: &Order,
         (id, api_id): (u64, i32),
+        kurs_fehlt: bool,
     ) -> Result<(), Brokerausfall> {
         let bereich = self.bereich;
         bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
@@ -219,13 +236,13 @@ impl Sitzung<'_> {
             absicht,
             auftrag,
             journal.stand(),
-        )
-        .map_err(|_| DATEN)?;
+        )?;
         let ziel = zweitblick(neu.zustand, || {
             if versand::stornoziel(&neu.echo, self.client.client_id())? != api_id {
                 return Err(DATEN);
             }
-            neu.konto_pruefen().map_err(|_| DATEN)?;
+            neu.konto_pruefen()
+                .map_err(|_| Brokerausfall::KeineAntwort)?;
             self.gesund()?;
             bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
             identitaet(
@@ -234,7 +251,7 @@ impl Sitzung<'_> {
                 Some(id),
                 journal.stand().echt_broker_id(absicht.nr()),
             )?;
-            if !self.halt()? {
+            if !kurs_fehlt && !self.halt()? {
                 return Err(DATEN);
             }
             Ok(neu.echo)
@@ -248,10 +265,10 @@ impl Sitzung<'_> {
             // synchrone Journaloperation. Die Berechtigung erneut prüfen.
             bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
             self.gesund()?;
-            if !self.halt()? {
+            if !kurs_fehlt && !self.halt()? {
                 return Err(DATEN);
             }
-            versand::kaufrest(&self.client, &echo)?;
+            versand::kaufrest(&self.client, &echo).map_err(|_| Brokerausfall::KeineAntwort)?;
             self.gesund()
         })
     }
@@ -304,7 +321,7 @@ mod tests {
             for erlaubt in [false, true] {
                 p.schutz.notbremse_storniert_kauforders = erlaubt;
                 let mut aufgerufen = false;
-                let ergebnis = bei_halt(&p, || {
+                let ergebnis = bei_stornorecht(&p, || {
                     aufgerufen = true;
                     Ok(())
                 });
@@ -428,6 +445,38 @@ mod tests {
             std::fs::remove_dir_all(dir).map_err(|e| format!("{e:?}"))?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn abrufausfall_ist_kein_verlust_und_kursausfall_schuetzt_den_rest() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("restkurs-{}", std::process::id()));
+        std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        let pfad = dir.join("journal.txt");
+        Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        j.setze_topf(&Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?)
+            .map_err(|e| format!("{e:?}"))?;
+        for e in [
+            Brokerausfall::KeineAntwort,
+            Brokerausfall::GeldOderBriefkursFehlt,
+        ] {
+            let mut aufgerufen = false;
+            let befund = restpruefung(
+                &mut j,
+                &dir,
+                Some(Err(e)),
+                || Ok(false),
+                |_| {
+                    aufgerufen = true;
+                    Ok(())
+                },
+            );
+            assert_eq!(aufgerufen, e == Brokerausfall::GeldOderBriefkursFehlt);
+            assert_eq!(befund.is_ok(), aufgerufen);
+            assert!(!bereichshalt::ist_bereichshalt(&dir, &dir)?);
+        }
+        drop(j);
+        std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
     }
 
     #[test]

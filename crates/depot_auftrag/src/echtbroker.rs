@@ -348,6 +348,9 @@ fn ausfuehren(
     {
         return Err(STOP);
     }
+    if offen && schutzlauf {
+        b.pruefe_schutzlauf().map_err(|_| STOP)?;
+    }
     let (client, hinweise) =
         versand::echtverbindung(&b).map_err(|_| "Echt-Gateway nicht erreichbar.")?;
     let sitzung = Sitzung {
@@ -366,6 +369,9 @@ fn ausfuehren(
             sitzung.lese_order(a, l)
         }) {
             Ok(Some(z)) if !z.offen() => Ok("Auftrag nach Wiederanlauf abgeglichen."),
+            Ok(Some(_)) if schutzlauf => {
+                Ok("Echtauftrag noch offen. Abgleich erfolgt, Reserve bleibt gebunden.")
+            }
             _ => Err(OFFEN),
         };
     }
