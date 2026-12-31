@@ -417,6 +417,7 @@ pub(super) fn parallel(wurzel: &Path, teil: Option<Teil>) -> Result<bool, String
         .args(["--no-run", "--message-format=json"]);
     umgebung.anwenden(&mut cargo);
     let ausgabe = cargo.output().map_err(|e| e.to_string())?;
+    let bau_ms = start.elapsed().as_millis();
     eprint!("{}", String::from_utf8_lossy(&ausgabe.stderr));
     let meldungen = String::from_utf8(ausgabe.stdout).map_err(|e| e.to_string())?;
     if !ausgabe.status.success() {
@@ -441,6 +442,7 @@ pub(super) fn parallel(wurzel: &Path, teil: Option<Teil>) -> Result<bool, String
     let naechstes = AtomicUsize::new(0);
     let gemessen = Mutex::new(BTreeMap::new());
     let bloecke = Mutex::new(BTreeMap::new());
+    let laufstart = Instant::now();
     let binaries_ok = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..arbeiter)
             .map(|_| {
@@ -469,9 +471,21 @@ pub(super) fn parallel(wurzel: &Path, teil: Option<Teil>) -> Result<bool, String
         }
         alle_ok
     });
+    let lauf_ms = laufstart.elapsed().as_millis();
     // Nur eine Planungshilfe für den nächsten Lauf; ein Schreibfehler ändert kein Ergebnis.
     if let Ok(g) = gemessen.into_inner() {
-        let _ = std::fs::write(&dauerdatei, schreibe_dauern(&g));
+        let gespeichert = std::fs::write(&dauerdatei, schreibe_dauern(&g)).is_ok();
+        if teil.is_none() {
+            let bekannt = bau
+                .programme
+                .iter()
+                .filter(|p| alt.contains_key(&p.name))
+                .count();
+            println!(
+                "[Kodex] Vollmessung Bau {bau_ms} ms Programme {lauf_ms} ms Vorzeiten {bekannt}/{} gespeichert {gespeichert}",
+                bau.programme.len()
+            );
+        }
     }
     let bericht_ok = match teil {
         Some(t) => schreibe_teilbericht(t, &bau.programme, bloecke.into_inner().ok())?,

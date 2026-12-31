@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from pruefe_update_alt import phasen, phasenmessung
+from pruefe_update_alt import innen, phasen, phasenmessung
 
 
 def spur():
@@ -108,3 +108,34 @@ class UpdatePhasenTest(unittest.TestCase):
             self.assertEqual(aufrufe, [1])
             self.assertNotIn("GIT_TRACE2_EVENT", env)
             self.assertIn("nicht verfügbar", job.getvalue())
+
+
+class InnereZeitenTest(unittest.TestCase):
+    LOG = """Privater Text darf nicht erscheinen.
+[Kodex] cargo fmt --all --check · Dauer: 12 ms
+[Kodex] cargo clippy --workspace --all-targets -- -D warnings · Dauer: 30 ms
+[Kodex] Testprogramm crates/a/src/lib.rs · Exit 0 · 87 ms
+[Kodex] Testprogramm crates/b/tests/test.rs · Exit 0 · 97 ms
+[Kodex] Vollmessung Bau 240 ms Programme 100 ms Vorzeiten 1/2 gespeichert true
+[Kodex] Testprogramm Doc-tests · Exit 0 · 21 ms
+[Kodex] cargo test --workspace --no-fail-fast · Dauer: 370 ms
+"""
+
+    def test_keine_doppelzaehlung_oder_rohdaten(self):
+        bericht = innen(self.LOG)
+        self.assertIn("zusammen 412 ms", bericht)
+        self.assertIn("Programme parallel 100 ms | Doc-tests 21 ms | Rest 9 ms", bericht)
+        self.assertIn("Vorzeiten 1/2", bericht)
+        self.assertLess(bericht.index("test.rs"), bericht.index("lib.rs"))
+        self.assertNotIn("Privater", bericht)
+        self.assertIn("gespeichert: nein", innen(self.LOG.replace("true", "false")))
+
+    def test_fehlerhafte_messungen(self):
+        for alt, neu in [("370 ms", "350 ms"), ("1/2", "3/2"), ("1/2", "1/3"),
+                         ("97 ms", "110 ms"), ("crates/a/src/lib.rs", "crates/b/tests/test.rs"),
+                         ("lib.rs", "../privat.rs"), ("lib.rs", "x::warning::x.rs"),
+                         ("Exit 0", "Exit 1"), ("Vollmessung", "unbekannt")]:
+            with self.subTest(neu=neu), self.assertRaises(ValueError):
+                innen(self.LOG.replace(alt, neu))
+        with self.assertRaises(ValueError):
+            innen(self.LOG * 2)
