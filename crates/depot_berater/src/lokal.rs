@@ -7,6 +7,7 @@ use depot_kern::json::{self, Json, zitiere};
 
 mod lernfrage;
 mod meldungen;
+mod messung;
 mod prozess;
 mod verwaltung;
 
@@ -284,6 +285,11 @@ fn versionsprobe(erwartet: &str) -> Result<String, &'static str> {
 }
 
 pub(super) fn lauf(daten: &Path, args: &[String]) -> std::process::ExitCode {
+    if let Some((modus, rest)) = args.split_first()
+        && modus == "qwen4-messung"
+    {
+        return messung::lauf(daten, rest);
+    }
     if let [modus, rest @ ..] = args
         && modus == verwaltung::qwen4::BEFEHL
     {
