@@ -147,3 +147,34 @@ fn unklarer_kauf_bewahrt_den_anderen_und_seinen_kostenanteil() -> Result<(), Str
     assert_eq!(anteil(Cent(101), gruppe.len(), nr), Some(Cent(50)));
     Ok(())
 }
+
+#[test]
+fn b2_kursrueckgang_beguenstigt_spaetkauf_unabhaengig_von_ki_kosten() -> Result<(), String> {
+    let (k, etf, mut b, ende) = reihe()?;
+    let spaet = zieltag(&k.id, k.tag, 5).ok_or("Tag")?;
+    for ((tag, id), preis) in &mut b.preise {
+        if id == &k.id && *tag >= spaet {
+            *preis = Preis::aus_cent(Cent(9000)).ok_or("Preis")?;
+        }
+    }
+    // Sofort zehn Stück: −10400 Cent. Später elf: −410 Cent.
+    // −9990 / 100200 in Basispunkten, abgerundet. Beide nutzen denselben Rat.
+    for kosten in [None, Some(Cent(501))] {
+        let mut g = Gruppe::default();
+        g.erfasse(&k, &b, ende, &etf, None, kosten);
+        assert_eq!(g.zeit.daten(20), Some((-99800, None)));
+    }
+    Ok(())
+}
+
+#[test]
+fn b3_luecke_in_eunl_laesst_rangvergleich_unberuehrt() -> Result<(), String> {
+    let (k, etf, mut b, ende) = reihe()?;
+    b.preise.remove(&(ende, etf.clone())).ok_or("EUNL")?;
+    let mut g = Gruppe::default();
+    // Wählt R3 dieselbe Aktie, bleiben nur 501 Cent KI-Kosten auf 100200 Cent.
+    g.erfasse(&k, &b, ende, &etf, Some(&k.id), Some(Cent(501)));
+    assert!(g.etf.0.is_empty());
+    assert_eq!(g.rang.daten(20), Some((-5000, None)));
+    Ok(())
+}
