@@ -380,9 +380,40 @@ enum Kaufbudget {
     Tausch(Cent),
     /// Reine Gegenprobe. Kein offener Verkauf schafft Geld oder Platz.
     Fristschatten(Cent),
+    Papierkern(Cent, bool),
+}
+
+/// Nur der lokale Papierlauf ruft diesen Plan für den belegten Kern auf.
+/// Ein Vorschlagstext allein kann keine Ausnahme freischalten.
+pub fn papierkern(
+    e: &Eingabe<'_>,
+    vergabe: &mut Kennungsvergabe,
+    frei: Cent,
+    tausch: bool,
+    ersatzkauf: bool,
+    wiederholung: Option<&Wiederholung>,
+) -> Entscheidung {
+    // Halbe Größe bei technisch ausgefallener Zweitmeinung und die Morgenwiederholung
+    // gelten unverändert auch neben dem Papierkern.
+    let mut ent = entscheide_plan(
+        e,
+        vergabe,
+        Kaufbudget::Papierkern(frei, tausch),
+        ersatzkauf,
+        wiederholung,
+        None,
+    );
+    if tausch {
+        haenge_verkaeufe_an(&mut ent);
+    }
+    ent
 }
 
 impl Kaufbudget {
+    fn kern(self, isin: &Isin) -> bool {
+        matches!(self, Self::Papierkern(..)) && isin.als_str() == "IE00B4L5Y983"
+    }
+
     fn bedarf(self, g: &Grenzen, volumen: Cent) -> Option<Cent> {
         let gebuehr = g.gebuehren().fuer(volumen)?;
         let betrag = volumen.checked_add(gebuehr)?;
@@ -566,7 +597,7 @@ fn plane(
         }
         return Some((zwang, Vec::new()));
     };
-    abbau_anteil(e, tw, &mut zwang, &mut gesperrt, befunde)?;
+    abbau_anteil(e, kaufbudget, tw, &mut zwang, &mut gesperrt, befunde)?;
     abbau_positionen(e, &mut zwang, &mut gesperrt, befunde)?;
 
     let wiederholt = match wiederholung {
@@ -584,7 +615,7 @@ fn plane(
                 befunde.push(Befund::KeinVorschlag);
                 None
             }
-            Some(v) => match pruefe_vorschlag(e, v, befunde) {
+            Some(v) => match pruefe_vorschlag(e, v, kaufbudget, befunde) {
                 Err(grund) => {
                     befunde.push(Befund::VorschlagVerworfen(grund));
                     None
@@ -735,6 +766,7 @@ fn ausstieg_positivliste(
 /// hoechster Gebuehr. Zukauf ist gesperrt, unabhaengig von der Umschichtungsschwelle.
 fn abbau_anteil(
     e: &Eingabe<'_>,
+    budget: Kaufbudget,
     topfwert: Preis,
     zwang: &mut Vec<Kandidat>,
     gesperrt: &mut BTreeSet<Isin>,
@@ -743,7 +775,7 @@ fn abbau_anteil(
     let g = e.grenzen;
     let schwelle = g.max_anteil_bp().checked_add(g.bestand_toleranz_bp())?;
     for (isin, gehalten) in e.topf.positionen() {
-        if gesperrt.contains(isin) {
+        if budget.kern(isin) || gesperrt.contains(isin) {
             continue;
         }
         let kurs = e.kurse.kurs(isin)?;
@@ -846,6 +878,7 @@ fn abbau_positionen(
 fn pruefe_vorschlag(
     e: &Eingabe<'_>,
     v: &Vorschlag,
+    budget: Kaufbudget,
     befunde: &mut Vec<Befund>,
 ) -> Result<BTreeMap<Isin, i64>, VerwerfGrund> {
     let topf = e.topf.id();
@@ -882,7 +915,7 @@ fn pruefe_vorschlag(
         return Err(VerwerfGrund::SummeUeber100(summe));
     }
     for (isin, gewicht) in &mut ziele {
-        if *gewicht > e.grenzen.max_anteil_bp() {
+        if !budget.kern(isin) && *gewicht > e.grenzen.max_anteil_bp() {
             befunde.push(Befund::GewichtGekuerzt {
                 isin: isin.clone(),
                 von_bp: *gewicht,
@@ -1052,12 +1085,18 @@ fn kaufe(
     let g = e.grenzen;
     let mut budget = match kaufbudget {
         Kaufbudget::Bargeld => e.topf.bargeld(),
-        Kaufbudget::Frei(frei) | Kaufbudget::Tausch(frei) | Kaufbudget::Fristschatten(frei) => frei,
+        Kaufbudget::Papierkern(frei, _)
+        | Kaufbudget::Frei(frei)
+        | Kaufbudget::Tausch(frei)
+        | Kaufbudget::Fristschatten(frei) => frei,
     };
     let mut verlust = Cent::NULL;
     for k in verkaeufe {
         // Ein Verkauf erlöst mindestens sein Limit, abzüglich der höchsten Gebühr.
-        if matches!(kaufbudget, Kaufbudget::Bargeld | Kaufbudget::Tausch(_)) {
+        if matches!(
+            kaufbudget,
+            Kaufbudget::Bargeld | Kaufbudget::Tausch(_) | Kaufbudget::Papierkern(_, true)
+        ) {
             let erloes = k.volumen(g)?;
             budget = budget
                 .checked_add(erloes)?
@@ -1096,7 +1135,7 @@ fn kaufe(
         let limit = k.limit(g)?;
         let anteil_ok = groesste_passende(k.stueck, |s| {
             let nach = exakt(limit.mal_stueck(gehalten.checked_add(s)?)?)?;
-            Some(!ueber_anteil(nach, gesamt_min, g.max_anteil_bp())?)
+            Some(kaufbudget.kern(&k.isin) || !ueber_anteil(nach, gesamt_min, g.max_anteil_bp())?)
         })?;
         if anteil_ok < k.stueck {
             befunde.push(Befund::KaufgrenzeGekuerzt(k.isin.clone()));
@@ -1616,20 +1655,44 @@ mod wiederholung_tests {
             limit_bp: 100,
             stopp_bp: Some(500),
         };
-        Ok(entscheide_wiederholung(
-            &Eingabe {
-                grenzen: &Grenzen::standard(),
-                universum: &universum,
-                topf: &topf,
-                kurse: &kurse,
-                vorschlag: None,
-                halt,
-                vor_valuta: &[],
-            },
+        let eingabe = Eingabe {
+            grenzen: &Grenzen::standard(),
+            universum: &universum,
+            topf: &topf,
+            kurse: &kurse,
+            vorschlag: None,
+            halt,
+            vor_valuta: &[],
+        };
+        let normal =
+            entscheide_wiederholung(&eingabe, &mut Kennungsvergabe::nach(0), Cent(bargeld), &w);
+        let kern = papierkern(
+            &eingabe,
             &mut Kennungsvergabe::nach(0),
             Cent(bargeld),
-            &w,
-        ))
+            false,
+            false,
+            Some(&w),
+        );
+        let daten = |e: &Entscheidung| {
+            e.kaeufe
+                .iter()
+                .map(|k| {
+                    (
+                        k.auftrag().isin.clone(),
+                        k.auftrag().stueck,
+                        k.auftrag().limit,
+                        k.stopp_bp(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            daten(&normal),
+            daten(&kern),
+            "Morgenwiederholung im Papierkern"
+        );
+        Ok(normal)
     }
 
     /// Gleiche Stueckzahl, Limit 101,50 × 1,01 = 102,515 € abgerundet 102,51 €, Stopp uebernommen.
@@ -1770,6 +1833,30 @@ mod park_tests {
         park: Option<(&str, i64, i64)>,
         kaufbudget: Option<i64>,
     ) -> Result<Entscheidung, String> {
+        probe(bargeld, bestand, ziele, park, kaufbudget, false)
+    }
+    #[test]
+    fn nur_papierkern_darf_ueber_vierzig_prozent() -> Result<(), String> {
+        for (isin, ziel, kern, anzahl) in [
+            (ETF, 9000, true, 90),
+            (ETF, 9000, false, 39),
+            (SAP, 5000, true, 39),
+        ] {
+            let plan = probe(1_000_000, &[], &[(isin, ziel)], None, None, kern)?;
+            assert_eq!(kauf(&plan, isin)?, Some(anzahl));
+        }
+        let gehalten = probe(100_000, &[(ETF, 90)], &[(ETF, 9000)], None, None, true)?;
+        assert!(gehalten.verkaeufe.is_empty());
+        Ok(())
+    }
+    fn probe(
+        bargeld: i64,
+        bestand: &[(&str, u64)],
+        ziele: &[(&str, i64)],
+        park: Option<(&str, i64, i64)>,
+        kaufbudget: Option<i64>,
+        kern: bool,
+    ) -> Result<Entscheidung, String> {
         let tag = Datum::neu(2026, 11, 17).ok_or("Tag")?;
         let zeit = Zeitpunkt::neu(tag, 12, 0, 0).ok_or("Zeit")?;
         let alle = [SAP, ALV, BASF, BAYER, ETF];
@@ -1830,6 +1917,16 @@ mod park_tests {
             vor_valuta: &[],
         };
         let mut vergabe = Kennungsvergabe::nach(0);
+        if kern {
+            return Ok(papierkern(
+                &e,
+                &mut vergabe,
+                Cent(bargeld),
+                false,
+                false,
+                None,
+            ));
+        }
         Ok(match kaufbudget {
             Some(frei) => entscheide_mit_kaufbudget(&e, &mut vergabe, Cent(frei)),
             None => entscheide(&e, &mut vergabe),

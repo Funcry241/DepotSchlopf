@@ -141,6 +141,8 @@ pub fn anbieter_hinweis(
 pub enum Betrieb {
     /// Alles bereit; was offen ist, erledigen Zeitplan oder Knoepfe.
     Bereit,
+    /// Mindestens ein KI-Dienst war zuletzt nicht erreichbar.
+    Eingeschraenkt(Vec<String>),
     /// Laeuft, aber ohne mindestens eine KI. Ohne beide entstehen keine neuen Auftraege.
     OhneKi(Vec<String>),
     /// Wartet von selbst (Budget, Anbieterlimit), keine KI ist gerade frei.
@@ -153,6 +155,7 @@ impl Betrieb {
     pub fn titel(&self) -> &'static str {
         match self {
             Betrieb::Bereit => "Vollständig bereit",
+            Betrieb::Eingeschraenkt(_) => "Eingeschränkt",
             Betrieb::OhneKi(_) => "Läuft ohne KI",
             Betrieb::Pausiert(_) => "Pausiert",
             Betrieb::EingriffNoetig(_) => "Eingriff nötig",
@@ -162,7 +165,7 @@ impl Betrieb {
     pub fn klasse(&self) -> &'static str {
         match self {
             Betrieb::Bereit => "gut",
-            Betrieb::OhneKi(_) | Betrieb::Pausiert(_) => "offen",
+            Betrieb::Eingeschraenkt(_) | Betrieb::OhneKi(_) | Betrieb::Pausiert(_) => "offen",
             Betrieb::EingriffNoetig(_) => "halt",
         }
     }
@@ -170,7 +173,10 @@ impl Betrieb {
     pub fn gruende(&self) -> &[String] {
         match self {
             Betrieb::Bereit => &[],
-            Betrieb::OhneKi(g) | Betrieb::Pausiert(g) | Betrieb::EingriffNoetig(g) => g,
+            Betrieb::Eingeschraenkt(g)
+            | Betrieb::OhneKi(g)
+            | Betrieb::Pausiert(g)
+            | Betrieb::EingriffNoetig(g) => g,
         }
     }
 }
@@ -253,4 +259,48 @@ pub fn budget_status(budget: &[KiBudget], b: BeraterId) -> Option<BudgetStatus> 
         .iter()
         .find(|x| x.berater == b)
         .map(|x| x.status.clone())
+}
+
+/// Der letzte Versuch zählt auch bei Netzfehler. Anbieterlimits bleiben davon unabhängig.
+pub(crate) fn mit_kontakten(
+    status: Betrieb,
+    protokoll: &[Eintrag],
+    berater: &[(BeraterId, Hinterlegt)],
+) -> (Betrieb, Vec<String>) {
+    let mut kontakte = Vec::new();
+    let mut stoerungen = Vec::new();
+    for &(id, _) in berater {
+        let wer = wer_fuer(id);
+        let name = wer.anzeigename();
+        let Some(e) = protokoll
+            .iter()
+            .rev()
+            .find(|e| e.wer == wer && e.ergebnis != Ergebnis::Neu)
+        else {
+            kontakte.push(format!("{name}: kein Aufruf protokolliert."));
+            continue;
+        };
+        let ergebnis = match e.ergebnis {
+            Ergebnis::Ok => "Antwort erhalten",
+            Ergebnis::Netz => "nicht erreichbar",
+            Ergebnis::Limit => "Anbieterlimit erreicht",
+            Ergebnis::Guthaben => "Guthaben fehlt",
+            Ergebnis::Abgelehnt => "Schlüssel abgelehnt",
+            Ergebnis::Ueberlastet => "überlastet oder gestört",
+            Ergebnis::Fehler => "Anfrage abgelehnt",
+            Ergebnis::Unklar => "Antwort unklar",
+            Ergebnis::Kosten => "Kostengrenze überschritten",
+            Ergebnis::Neu => continue,
+        };
+        let text = format!("{name}: {ergebnis} ({}).", zeit_text(e.zeit));
+        if matches!(e.ergebnis, Ergebnis::Netz | Ergebnis::Ueberlastet) {
+            stoerungen.push(text.clone());
+        }
+        kontakte.push(text);
+    }
+    let status = match status {
+        Betrieb::Bereit if !stoerungen.is_empty() => Betrieb::Eingeschraenkt(stoerungen),
+        sonst => sonst,
+    };
+    (status, kontakte)
 }

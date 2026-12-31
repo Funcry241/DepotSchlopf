@@ -3,8 +3,7 @@
 //! ihren Erfolg ausdruecklich und endet sonst mit „Vorbedingung …“.
 
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::OnceLock;
 
 use depot_journal::{Art, Journal, KursBeleg, NachrichtBeleg};
 use depot_kern::{
@@ -74,7 +73,8 @@ fn sec_zaehlt_nur_in_der_auswahl_fuer_die_hauptfrage() -> Result<(), String> {
     Ok(())
 }
 
-static ZAEHLER: AtomicU32 = AtomicU32::new(0);
+mod hilfe;
+use hilfe::{Ort, Vorlage};
 
 fn vorbedingung<T, E: std::fmt::Debug>(r: Result<T, E>, was: &str) -> Result<T, String> {
     r.map_err(|e| format!("Vorbedingung {was}: {e:?}"))
@@ -82,39 +82,6 @@ fn vorbedingung<T, E: std::fmt::Debug>(r: Result<T, E>, was: &str) -> Result<T, 
 
 fn some<T>(o: Option<T>, was: &str) -> Result<T, String> {
     o.ok_or_else(|| format!("Vorbedingung {was}"))
-}
-
-struct Ort {
-    dir: PathBuf,
-    journal: PathBuf,
-    konto: PathBuf,
-}
-
-impl Ort {
-    fn neu() -> Result<Ort, String> {
-        let n = ZAEHLER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("depot_papier_{}_{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        vorbedingung(fs::create_dir_all(&dir), "Testverzeichnis")?;
-        let journal = dir.join("journal.txt");
-        vorbedingung(Journal::einrichten(&journal), "Einrichtung")?;
-        let konto = dir.join("papierkonto.txt");
-        Ok(Ort {
-            dir,
-            journal,
-            konto,
-        })
-    }
-
-    fn oeffnen(&self) -> Result<Journal, String> {
-        vorbedingung(Journal::oeffnen(&self.journal), "Journal oeffnen")
-    }
-}
-
-impl Drop for Ort {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-    }
 }
 
 fn tag(t: u8) -> Result<Datum, String> {
@@ -3626,7 +3593,52 @@ struct Stoppprobe {
     nr: u64,
 }
 
+struct PapierVorlage {
+    dateien: Vorlage,
+    auszug: depot_journal::Kontoauszug,
+}
+
+impl PapierVorlage {
+    fn lesen(ort: &Ort, j: Journal, k: &Papierdatei) -> Result<Self, String> {
+        assert_eq!(depot_sim::Broker::stoerung(k), None);
+        Ok(Self {
+            dateien: Vorlage::lesen(ort, j)?,
+            auszug: depot_journal::Konto::auszug(k),
+        })
+    }
+
+    fn kopie(&self) -> Result<(Ort, Journal, Papierdatei), String> {
+        let (ort, j) = self.dateien.kopie()?;
+        let k = konto(&ort, &j)?;
+        assert_eq!(depot_journal::Konto::auszug(&k), self.auszug);
+        Ok((ort, j, k))
+    }
+}
+
+struct StoppVorlage {
+    papier: PapierVorlage,
+    gehalten: u64,
+    nr: u64,
+}
+
 fn stoppprobe() -> Result<Stoppprobe, String> {
+    static MITTWOCH: OnceLock<Result<StoppVorlage, String>> = OnceLock::new();
+    let probe = MITTWOCH
+        .get_or_init(stopp_bis_mittwoch)
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let (ort, j, k) = probe.papier.kopie()?;
+    Ok(Stoppprobe {
+        _ort: ort,
+        j,
+        k,
+        isin: sap()?,
+        gehalten: probe.gehalten,
+        nr: probe.nr,
+    })
+}
+
+fn stopp_bis_mittwoch() -> Result<StoppVorlage, String> {
     use depot_regelwerk::Anlass;
 
     let ort = Ort::neu()?;
@@ -3711,11 +3723,8 @@ fn stoppprobe() -> Result<Stoppprobe, String> {
     assert_eq!(order.beleg.stueck, gehalten);
     assert_eq!(order.versand, Some(morgen(mittwoch)?));
     let nr = order.beleg.nr;
-    Ok(Stoppprobe {
-        _ort: ort,
-        j,
-        k,
-        isin,
+    Ok(StoppVorlage {
+        papier: PapierVorlage::lesen(&ort, j, &k)?,
         gehalten,
         nr,
     })
@@ -4137,64 +4146,79 @@ fn pruefe_haltethese(
     Ok(())
 }
 
+fn fristkauf(dauer: u8) -> Result<(PapierVorlage, Drehbuch, Drehbuch), String> {
+    let ort = Ort::neu()?;
+    let mut j = ort.oeffnen()?;
+    let isin = allianz()?;
+    let mut konto = konto(&ort, &j)?;
+    let montag = tag(16)?;
+    let dienstag = tag(17)?;
+    let (mut dachs, mut maus) = kaeufer(montag, &isin);
+    let these = format!("[Zahlen] [Ausstieg +800bp {dauer}] Testthese");
+    some(
+        dachs
+            .antworten
+            .get_mut(&montag)
+            .and_then(|a| a.vorschlag.as_mut()),
+        "Kaufvorschlag",
+    )?
+    .begruendung
+    .insert(isin.clone(), these);
+    let abruf = some(Zeitpunkt::frankfurt(montag, 7, 30, 0), "Abruf")?;
+    belege_sperrprobe(&mut j, &sap()?, &[(12, 25_000), (13, 25_000)], abruf)?;
+    belege_sperrprobe(&mut j, &isin, &[(12, 5_000), (13, 5_000)], abruf)?;
+    vorbedingung(
+        papiertag(
+            &mut j,
+            montag,
+            &universum()?,
+            &start()?,
+            &mut dachs,
+            &mut maus,
+            &mut konto,
+        ),
+        "Kaufauftrag",
+    )?;
+    let abruf = some(Zeitpunkt::frankfurt(dienstag, 7, 30, 0), "Abruf")?;
+    belege_sperrprobe(&mut j, &sap()?, &[(13, 25_000), (16, 25_000)], abruf)?;
+    belege_sperrprobe(&mut j, &isin, &[(13, 5_000), (16, 5_000)], abruf)?;
+    Ok((PapierVorlage::lesen(&ort, j, &konto)?, dachs, maus))
+}
+
 #[test]
 fn fristverkauf_nur_bei_faelligkeit_und_ohne_haltebegruendung() -> Result<(), String> {
     use depot_regelwerk::Anlass;
     let mut referenz = None;
-    for (dauer, grund, erwartet, mit_idee) in [
-        (1, None, true, false),
-        (1, None, true, true),
+    let eintag = fristkauf(1)?;
+    let zweitage = fristkauf(2)?;
+    let isin = allianz()?;
+    let dienstag = tag(17)?;
+    for ((papier, dachs, maus), grund, erwartet, mit_idee) in [
+        (&eintag, None, true, false),
+        (&eintag, None, true, true),
         (
-            1,
+            &eintag,
             Some("[Neu +150bp 3] Ausblick laut Termin bestätigt | Absatz sinkt"),
             false,
             false,
         ),
-        (1, Some("Ausblick laut Termin bestätigt"), false, false),
         (
-            1,
+            &eintag,
+            Some("Ausblick laut Termin bestätigt"),
+            false,
+            false,
+        ),
+        (
+            &eintag,
             Some("[Neu +150bp 0] Ausblick | Absatz sinkt"),
             false,
             false,
         ),
-        (1, Some("Ziel noch offen"), false, false),
-        (2, None, false, false),
+        (&eintag, Some("Ziel noch offen"), false, false),
+        (&zweitage, None, false, false),
     ] {
-        let ort = Ort::neu()?;
-        let mut j = ort.oeffnen()?;
-        let isin = allianz()?;
-        let mut konto = konto(&ort, &j)?;
-        let montag = tag(16)?;
-        let dienstag = tag(17)?;
-        let (mut dachs, mut maus) = kaeufer(montag, &isin);
-        let these = format!("[Zahlen] [Ausstieg +800bp {dauer}] Testthese");
-        some(
-            dachs
-                .antworten
-                .get_mut(&montag)
-                .and_then(|a| a.vorschlag.as_mut()),
-            "Kaufvorschlag",
-        )?
-        .begruendung
-        .insert(isin.clone(), these);
-        let abruf = some(Zeitpunkt::frankfurt(montag, 7, 30, 0), "Abruf")?;
-        belege_sperrprobe(&mut j, &sap()?, &[(12, 25_000), (13, 25_000)], abruf)?;
-        belege_sperrprobe(&mut j, &isin, &[(12, 5_000), (13, 5_000)], abruf)?;
-        vorbedingung(
-            papiertag(
-                &mut j,
-                montag,
-                &universum()?,
-                &start()?,
-                &mut dachs,
-                &mut maus,
-                &mut konto,
-            ),
-            "Kaufauftrag",
-        )?;
-        let abruf = some(Zeitpunkt::frankfurt(dienstag, 7, 30, 0), "Abruf")?;
-        belege_sperrprobe(&mut j, &sap()?, &[(13, 25_000), (16, 25_000)], abruf)?;
-        belege_sperrprobe(&mut j, &isin, &[(13, 5_000), (16, 5_000)], abruf)?;
+        let (_ort, mut j, mut konto) = papier.kopie()?;
+        let (mut dachs, mut maus) = (dachs.clone(), maus.clone());
         dachs
             .antworten
             .insert(dienstag, fristantwort(dienstag, &isin, grund, mit_idee)?);
@@ -4632,7 +4656,7 @@ fn teilveto_mit_erwartung(erwartung: Option<i64>, kein_kauf: Option<&str>) -> Re
 }
 
 #[test]
-fn kernanlage_kauft_eunl_ohne_ki_und_bucht_den_anlagezweck() -> Result<(), String> {
+fn kernanlage_kauft_eunl_nach_ki_wahl_und_bucht_den_anlagezweck() -> Result<(), String> {
     let ort = Ort::neu()?;
     let mut j = ort.oeffnen()?;
     let isin = vorbedingung(Isin::neu("IE00B4L5Y983"), "ISIN EUNL")?;
@@ -4658,18 +4682,7 @@ fn kernanlage_kauft_eunl_ohne_ki_und_bucht_den_anlagezweck() -> Result<(), Strin
         },
     ]);
     let mut k = konto(&ort, &j)?;
-    let mut dachs = Drehbuch::default();
-    let mut maus = Drehbuch::default();
-    let aus = papiertag(
-        &mut j,
-        tag(5)?,
-        &liste,
-        &start()?,
-        &mut dachs,
-        &mut maus,
-        &mut k,
-    );
-    assert!(matches!(aus, Ok(Ausgang::Abgeschlossen { .. })), "{aus:?}");
+    kernaufbau(&mut j, &liste, &start()?, &mut k)?;
     let orders = j.stand().auftraege();
     assert_eq!(orders.len(), 2);
     for order in orders {
@@ -4683,17 +4696,19 @@ fn kernanlage_kauft_eunl_ohne_ki_und_bucht_den_anlagezweck() -> Result<(), Strin
         ));
     }
     pruefe_kernanlage_stoppvermerk(&j, &isin);
-    belege(
-        &mut j,
-        6,
-        &[
-            (&isin, "122.24", "122.24"),
-            (&sap, "100", "100"),
-            (&allianz, "100", "100"),
-        ],
-    )?;
-    let tag = tag(6)?;
+    let preise = [
+        (&isin, "122.24", "122.24"),
+        (&sap, "100", "100"),
+        (&allianz, "100", "100"),
+    ];
+    belege(&mut j, 6, &preise)?;
+    kernkauf_ausfuehren(&mut j, &liste, &start()?, &mut k)?;
+    belege(&mut j, 12, &preise)?;
+    // Fünf Xetra-Handelstage nach dem Aufbau darf die KI umschichten.
+    let tag = tag(12)?;
+    let (mut dachs, mut maus) = (Drehbuch::default(), Drehbuch::default());
     kernanlage_umschichtung(&mut dachs, &mut maus, tag, &sap, &allianz);
+    let mut dachs = Kernwahl(dachs, Some(0));
     let aus = papiertag(
         &mut j,
         tag,
@@ -4792,17 +4807,97 @@ fn kernanlage_umschichtung(
     );
 }
 
+fn kernaufbau(
+    j: &mut Journal,
+    liste: &Universum,
+    toepfe: &[Topf],
+    broker: &mut dyn depot_sim::Broker,
+) -> Result<(), String> {
+    let aus = papiertag(
+        j,
+        tag(5)?,
+        liste,
+        toepfe,
+        &mut kernstimme(),
+        &mut kernstimme(),
+        broker,
+    );
+    assert!(matches!(aus, Ok(Ausgang::Abgeschlossen { .. })), "{aus:?}");
+    Ok(())
+}
+
+fn kernkauf_ausfuehren(
+    j: &mut Journal,
+    liste: &Universum,
+    toepfe: &[Topf],
+    broker: &mut dyn depot_sim::Broker,
+) -> Result<(), String> {
+    let aus = vorbedingung(
+        papiertag(j, tag(6)?, liste, toepfe, &mut Stumm, &mut Stumm, broker),
+        "Kernkauf ausführen",
+    )?;
+    assert!(matches!(aus, Ausgang::Abgeschlossen { .. }), "{aus:?}");
+    assert_eq!(j.stand().auftraege().len(), 2);
+    assert!(
+        j.stand()
+            .auftraege()
+            .iter()
+            .all(|a| !a.ausfuehrungen.is_empty())
+    );
+    Ok(())
+}
+
+fn kernstimme() -> QuotenStimme {
+    QuotenStimme {
+        quote: Some(3500),
+        zweit: Some(3100),
+        sap: None,
+        antwort: None,
+        ausfall: false,
+    }
+}
+
+/// Nur die eigene Wahl ergänzen. Das Urteil über den anderen Topf bleibt unverändert.
+struct Kernwahl(Drehbuch, Option<i64>);
+
+impl depot_sim::Berater for Kernwahl {
+    fn vorschlagen(
+        &mut self,
+        e: depot_journal::AufrufErlaubnis,
+        l: &depot_sim::Lage<'_>,
+    ) -> Antwort {
+        self.0.vorschlagen(e, l)
+    }
+    fn quotenantwort(&mut self) -> Option<(i64, String)> {
+        self.1
+            .take()
+            .map(|bp| (bp, "Umschichtung | Kursdrift".into()))
+    }
+    fn pruefen(
+        &mut self,
+        e: depot_journal::AufrufErlaubnis,
+        l: &depot_sim::Lage<'_>,
+        v: &Vorschlag,
+    ) -> Urteil {
+        self.0.pruefen(e, l, v)
+    }
+}
+
 #[test]
 fn kernanlage_haelt_bei_kursdrift() -> Result<(), String> {
-    kernanlage_mit_drei_aktien(false)
+    kernanlage_mit_drei_aktien(None, None)
 }
 
 #[test]
-fn kernanlage_raeumt_fuer_vierte_aktie_aus_ersatzkauf() -> Result<(), String> {
-    kernanlage_mit_drei_aktien(true)
+fn kernanlage_macht_nur_nach_ki_wahl_platz_fuer_vierte_aktie() -> Result<(), String> {
+    // Mit und ohne Zweitmeinung darf die vierte Aktie EUNL nicht eigenmächtig verdrängen.
+    kernanlage_mit_drei_aktien(Some(false), None)?;
+    kernanlage_mit_drei_aktien(Some(true), None)?;
+    kernanlage_mit_drei_aktien(Some(false), Some(0))?;
+    kernanlage_mit_drei_aktien(Some(true), Some(0))
 }
 
-fn kernanlage_mit_drei_aktien(ersatzkauf: bool) -> Result<(), String> {
+fn kernanlage_mit_drei_aktien(zweitmeinung: Option<bool>, ziel: Option<i64>) -> Result<(), String> {
     let eunl = vorbedingung(Isin::neu("IE00B4L5Y983"), "ISIN EUNL")?;
     let basf = vorbedingung(Isin::neu("DE000BASF111"), "ISIN BASF")?;
     let telekom = vorbedingung(Isin::neu("DE0005557508"), "ISIN Telekom")?;
@@ -4837,18 +4932,7 @@ fn kernanlage_mit_drei_aktien(ersatzkauf: bool) -> Result<(), String> {
         .map(|isin| (isin, "100", if isin == &sap { "103" } else { "100" }))
         .collect();
     belege(&mut j, 5, &preise)?;
-    vorbedingung(
-        papiertag(
-            &mut j,
-            tag(5)?,
-            &liste,
-            &toepfe,
-            &mut Stumm,
-            &mut Stumm,
-            &mut broker,
-        ),
-        "Kernaufbau",
-    )?;
+    kernaufbau(&mut j, &liste, &toepfe, &mut broker)?;
     let kernkauf = some(
         j.stand()
             .auftraege()
@@ -4863,26 +4947,43 @@ fn kernanlage_mit_drei_aktien(ersatzkauf: bool) -> Result<(), String> {
         .map(|(isin, _, preis)| (isin, preis, preis))
         .collect();
     belege(&mut j, 6, &preise)?;
-    let (mut dachs, mut maus) = if ersatzkauf {
-        let (dachs, mut maus) = kaeufer(tag(6)?, &telekom);
+    kernkauf_ausfuehren(&mut j, &liste, &toepfe, &mut broker)?;
+    let drift: Vec<_> = preise
+        .into_iter()
+        .map(|(i, alt, neu)| {
+            (
+                i,
+                alt,
+                if i == &eunl && zweitmeinung.is_none() {
+                    "105"
+                } else {
+                    neu
+                },
+            )
+        })
+        .collect();
+    belege(&mut j, 12, &drift)?;
+    let (dachs, mut maus) = if let Some(verwertbar) = zweitmeinung {
+        let (dachs, mut maus) = kaeufer(tag(12)?, &telekom);
         for urteil in maus.urteile.values_mut() {
-            urteil.verwertbar = false;
+            urteil.verwertbar = verwertbar;
         }
         (dachs, maus)
     } else {
         (Drehbuch::default(), Drehbuch::default())
     };
+    let mut dachs = Kernwahl(dachs, ziel);
     vorbedingung(
         papiertag(
             &mut j,
-            tag(6)?,
+            tag(12)?,
             &liste,
             &toepfe,
             &mut dachs,
             &mut maus,
             &mut broker,
         ),
-        "Folgetag",
+        "Nach Haltefrist",
     )?;
     let neu: Vec<_> = j
         .stand()
@@ -4890,7 +4991,7 @@ fn kernanlage_mit_drei_aktien(ersatzkauf: bool) -> Result<(), String> {
         .iter()
         .filter(|a| a.beleg.topf == TopfId::A && a.beleg.nr > kernkauf)
         .collect();
-    if ersatzkauf {
+    if ziel == Some(0) && zweitmeinung == Some(true) {
         pruefe_kernverkauf(&j, &neu, &eunl, &telekom)?;
     } else {
         assert!(neu.is_empty(), "{neu:?}");
@@ -4905,7 +5006,7 @@ fn pruefe_kernverkauf(
     telekom: &Isin,
 ) -> Result<(), String> {
     let [verkauf, kauf] = neu else {
-        return Err(format!("Kernverkauf und Ersatzkauf erwartet: {neu:?}"));
+        return Err(format!("Kernverkauf und Aktienkauf erwartet: {neu:?}"));
     };
     assert_eq!(&verkauf.beleg.isin, eunl);
     assert_eq!(verkauf.beleg.richtung, depot_regelwerk::Richtung::Verkauf);
@@ -4915,8 +5016,284 @@ fn pruefe_kernverkauf(
     ));
     assert_eq!(&kauf.beleg.isin, telekom);
     assert_eq!(kauf.beleg.richtung, depot_regelwerk::Richtung::Kauf);
-    assert_eq!(kauf.beleg.stueck, 6);
+    assert_eq!(verkauf.beleg.stueck, 20);
+    assert_eq!(kauf.beleg.stueck, 13);
     assert_eq!(kauf.beleg.nach, [verkauf.beleg.nr]);
+    Ok(())
+}
+
+#[test]
+fn papierquote_mit_zwei_stimmen_und_ausfall() -> Result<(), String> {
+    struct Stimme {
+        eigen: i64,
+        zweit: Option<i64>,
+        antwort: Option<i64>,
+        anfragen: usize,
+    }
+    impl depot_sim::Berater for Stimme {
+        fn quotenantwort(&mut self) -> Option<(i64, String)> {
+            self.antwort
+                .take()
+                .map(|bp| (bp, "Trend | Rückgang".into()))
+        }
+        fn vorschlagen(
+            &mut self,
+            _: depot_journal::AufrufErlaubnis,
+            lage: &depot_sim::Lage<'_>,
+        ) -> Antwort {
+            self.antwort = Some(self.eigen);
+            self.anfragen = self.anfragen.saturating_add(1);
+            Antwort {
+                halten: std::collections::BTreeMap::new(),
+                prognose: None,
+                verwertbar: true,
+                einschaetzung: "Liquidität".into(),
+                vorschlag: Some(Vorschlag {
+                    berater: lage.topf.id().berater(),
+                    zielgewichte_bp: std::collections::BTreeMap::new(),
+                    erwartung_bp: std::collections::BTreeMap::new(),
+                    limit_bp: std::collections::BTreeMap::new(),
+                    stopp_bp: std::collections::BTreeMap::new(),
+                    begruendung: std::collections::BTreeMap::new(),
+                    belege: std::collections::BTreeMap::new(),
+                    park: None,
+                }),
+            }
+        }
+        fn pruefen(
+            &mut self,
+            _: depot_journal::AufrufErlaubnis,
+            _: &depot_sim::Lage<'_>,
+            _: &Vorschlag,
+        ) -> Urteil {
+            self.antwort = self.zweit;
+            self.anfragen = self.anfragen.saturating_add(1);
+            Urteil {
+                verwertbar: true,
+                zustimmung: true,
+                begruendung: "Ja".into(),
+                abgelehnt: None,
+            }
+        }
+    }
+    let ort = Ort::neu()?;
+    let mut j = ort.oeffnen()?;
+    let isin = vorbedingung(Isin::neu("IE00B4L5Y983"), "EUNL")?;
+    belege(&mut j, 5, &[(&isin, "100", "100")])?;
+    let liste = Universum::neu(vec![Instrument {
+        isin: isin.clone(),
+        name: "EUNL".into(),
+        art: InstrumentArt::EtfPhysischUcits,
+    }]);
+    let mut k = konto(&ort, &j)?;
+    let mut dachs = Stimme {
+        eigen: 9000,
+        zweit: None,
+        antwort: None,
+        anfragen: 0,
+    };
+    let mut maus = Stimme {
+        eigen: 9000,
+        zweit: Some(7000),
+        antwort: None,
+        anfragen: 0,
+    };
+    let aus = papiertag(
+        &mut j,
+        tag(5)?,
+        &liste,
+        &start()?,
+        &mut dachs,
+        &mut maus,
+        &mut k,
+    );
+    assert!(matches!(aus, Ok(Ausgang::Abgeschlossen { .. })), "{aus:?}");
+    assert_eq!((dachs.anfragen, maus.anfragen), (2, 2));
+    let orders = j.stand().auftraege();
+    assert_eq!(orders.len(), 1);
+    let order = orders.first().ok_or("Kernkauf fehlt")?;
+    assert_eq!(order.beleg.topf, TopfId::A);
+    assert_eq!(order.beleg.stueck, 35);
+    assert!(depot_sim::kernanlage::ist_kernauftrag(
+        j.stand(),
+        order.beleg.nr
+    ));
+    Ok(())
+}
+
+struct QuotenStimme {
+    quote: Option<i64>,
+    zweit: Option<i64>,
+    sap: Option<Isin>,
+    antwort: Option<i64>,
+    ausfall: bool,
+}
+impl depot_sim::Berater for QuotenStimme {
+    fn quotenantwort(&mut self) -> Option<(i64, String)> {
+        self.antwort
+            .take()
+            .map(|bp| (bp, "Trend | Rückgang".into()))
+    }
+    fn zweitmeinung_technisch_ausgefallen(&self) -> bool {
+        self.ausfall
+    }
+    fn vorschlagen(
+        &mut self,
+        _: depot_journal::AufrufErlaubnis,
+        lage: &depot_sim::Lage<'_>,
+    ) -> Antwort {
+        self.antwort = self.quote;
+        let mut ziele = std::collections::BTreeMap::new();
+        let mut erwartung = std::collections::BTreeMap::new();
+        let mut grund = std::collections::BTreeMap::new();
+        if let Some(sap) = &self.sap {
+            ziele.insert(sap.clone(), 2000);
+            erwartung.insert(sap.clone(), Some(500));
+            grund.insert(sap.clone(), "Auftrag".into());
+        }
+        Antwort {
+            halten: std::collections::BTreeMap::new(),
+            prognose: None,
+            verwertbar: true,
+            einschaetzung: "Satellit".into(),
+            vorschlag: Some(Vorschlag {
+                berater: lage.topf.id().berater(),
+                zielgewichte_bp: ziele,
+                erwartung_bp: erwartung,
+                limit_bp: std::collections::BTreeMap::new(),
+                stopp_bp: std::collections::BTreeMap::new(),
+                begruendung: grund,
+                belege: std::collections::BTreeMap::new(),
+                park: None,
+            }),
+        }
+    }
+    fn pruefen(
+        &mut self,
+        _: depot_journal::AufrufErlaubnis,
+        _: &depot_sim::Lage<'_>,
+        _: &Vorschlag,
+    ) -> Urteil {
+        self.antwort = self.zweit;
+        Urteil {
+            verwertbar: !self.ausfall,
+            zustimmung: !self.ausfall,
+            begruendung: "Aus".into(),
+            abgelehnt: None,
+        }
+    }
+}
+
+/// Dachs zu #905: Fällt die Zweitmeinung technisch aus, gilt die halbe Positionsgröße
+/// (Otter 14.11.2026). Eine gültige EUNL-Quote darf daran nichts ändern.
+#[test]
+fn ersatzkauf_bleibt_halb_auch_mit_papierquote() -> Result<(), String> {
+    let eunl = vorbedingung(Isin::neu("IE00B4L5Y983"), "EUNL")?;
+    let sap = sap()?;
+    let liste = Universum::neu(vec![
+        Instrument {
+            isin: eunl.clone(),
+            name: "EUNL".into(),
+            art: InstrumentArt::EtfPhysischUcits,
+        },
+        Instrument {
+            isin: sap.clone(),
+            name: "SAP".into(),
+            art: InstrumentArt::Aktie,
+        },
+    ]);
+    let mut stueck = Vec::new();
+    for quote in [None, Some(3000)] {
+        let ort = Ort::neu()?;
+        let mut j = ort.oeffnen()?;
+        belege(&mut j, 5, &[(&eunl, "100", "100"), (&sap, "230", "231")])?;
+        let mut k = konto(&ort, &j)?;
+        let mut dachs = QuotenStimme {
+            quote,
+            zweit: None,
+            sap: Some(sap.clone()),
+            antwort: None,
+            ausfall: false,
+        };
+        let mut maus = QuotenStimme {
+            quote: None,
+            zweit: None,
+            sap: None,
+            antwort: None,
+            ausfall: true,
+        };
+        let aus = papiertag(
+            &mut j,
+            tag(5)?,
+            &liste,
+            &start()?,
+            &mut dachs,
+            &mut maus,
+            &mut k,
+        );
+        assert!(matches!(aus, Ok(Ausgang::Abgeschlossen { .. })), "{aus:?}");
+        let n: u64 = j
+            .stand()
+            .auftraege()
+            .iter()
+            .filter(|a| a.beleg.topf == TopfId::A && a.beleg.isin == sap)
+            .map(|a| a.beleg.stueck)
+            .sum();
+        stueck.push(n);
+    }
+    let [ohne, mit] = stueck.as_slice() else {
+        return Err(format!("{stueck:?}"));
+    };
+    assert_eq!(*ohne, 2, "{stueck:?}");
+    assert_eq!(ohne, mit, "ohne / mit Quote");
+    Ok(())
+}
+
+/// Leitmaus #2600: Gefragt, aber ohne gültige Erstquote, bleibt der Bestand. Das gilt auch,
+/// wenn es noch nie eine gültige Quote gab. Kein Rückfall auf die alte 30-%-Kernlogik.
+#[test]
+fn fehlende_erstquote_haelt_bestand_auch_beim_erststart() -> Result<(), String> {
+    let eunl = vorbedingung(Isin::neu("IE00B4L5Y983"), "EUNL")?;
+    let liste = Universum::neu(vec![Instrument {
+        isin: eunl.clone(),
+        name: "EUNL".into(),
+        art: InstrumentArt::EtfPhysischUcits,
+    }]);
+    let ort = Ort::neu()?;
+    let mut j = ort.oeffnen()?;
+    belege(&mut j, 5, &[(&eunl, "100", "100")])?;
+    let mut k = konto(&ort, &j)?;
+    let stimme = |quote| QuotenStimme {
+        quote,
+        zweit: None,
+        sap: None,
+        antwort: None,
+        ausfall: false,
+    };
+    // Topf A ungültig (10001 bp), Topf B ohne Quote.
+    let (mut dachs, mut maus) = (stimme(Some(10_001)), stimme(None));
+    let aus = papiertag(
+        &mut j,
+        tag(5)?,
+        &liste,
+        &start()?,
+        &mut dachs,
+        &mut maus,
+        &mut k,
+    );
+    assert!(matches!(aus, Ok(Ausgang::Abgeschlossen { .. })), "{aus:?}");
+    assert!(
+        j.stand().auftraege().is_empty(),
+        "{:?}",
+        j.stand().auftraege()
+    );
+    let pausen = j
+        .stand()
+        .begruendungen()
+        .iter()
+        .filter(|(_, w, _)| w == "EUNL-Pause")
+        .count();
+    assert_eq!(pausen, 2);
     Ok(())
 }
 

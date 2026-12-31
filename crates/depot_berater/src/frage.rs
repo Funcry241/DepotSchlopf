@@ -1827,3 +1827,39 @@ mod handelssystem_tests {
         }
     }
 }
+
+pub(crate) fn quote(text: &str) -> Option<(i64, String)> {
+    let w = erstes_objekt(text).ok()?;
+    let q = w.feld("eunl_quote")?;
+    if w.doppelte_felder() || q.doppelte_felder() {
+        return None;
+    }
+    let bp = q.feld("ziel_bp")?.ganz()?;
+    let grund = q.feld("begruendung")?.text()?;
+    let (a, b) = grund.split_once('|')?;
+    ((0..=10_000).contains(&bp)
+        && grund.chars().count() <= 300
+        && !grund.chars().any(char::is_control)
+        && !a.trim().is_empty()
+        && !b.trim().is_empty()
+        && !b.contains('|'))
+    .then(|| (bp, grund.to_owned()))
+}
+
+#[test]
+fn quote_braucht_anlass_und_gegenzeichen() {
+    for (bp, grund, ok) in [
+        ("0", "A | B", true),
+        ("10000", "A | B", true),
+        ("9000", "A | B", true),
+        ("-1", "A | B", false),
+        ("10001", "A | B", false),
+        ("1.2", "A | B", false),
+        ("100", "A | ", false),
+        ("100", "A", false),
+    ] {
+        let text = format!(r#"{{"eunl_quote":{{"ziel_bp":{bp},"begruendung":"{grund}"}}}}"#);
+        assert_eq!(quote(&text).is_some(), ok);
+    }
+    assert!(quote(r#"{"eunl_quote":{"ziel_bp":1,"ziel_bp":2,"begruendung":"a|b"}}"#).is_none());
+}

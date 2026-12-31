@@ -336,6 +336,7 @@ pub struct Lagebild {
     pub grenzen: Vec<Grenzwert>,
     /// Gesamtstatus: bereit, ohne KI, pausiert oder Eingriff noetig.
     pub betrieb: Betrieb,
+    pub ki_kontakte: Vec<String>,
     /// Stand jedes Schluessels.
     pub schluessel: Vec<(Wer, SchluesselStand)>,
     /// Die letzten Handelstage seit dem ersten Papiertag, neueste zuerst.
@@ -1185,7 +1186,8 @@ pub fn lagebild_mit_ki_einstellungen(
             budget: betrieb::budget_status(&budget, b),
         })
         .collect();
-    let betrieb = betrieb::betrieb(halt, &kis);
+    let (betrieb, ki_kontakte) =
+        betrieb::mit_kontakten(betrieb::betrieb(halt, &kis), &u.anbieter, &u.berater);
     Lagebild {
         jetzt: u.jetzt,
         gesamt,
@@ -1203,6 +1205,7 @@ pub fn lagebild_mit_ki_einstellungen(
         beratungsanlaesse,
         grenzen: grenzwerte(),
         betrieb,
+        ki_kontakte,
         schluessel,
         tage,
         vorbereitung,
