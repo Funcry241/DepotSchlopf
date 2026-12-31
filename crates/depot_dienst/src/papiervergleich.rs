@@ -71,7 +71,18 @@ fn mit_stichtag(m: &Messung, stand: &Stand) -> Result<String, &'static str> {
     };
     if let Some(t) = m.tage.iter().find(|t| t.tag >= *tag) {
         let zeile = format!("\n{}\t", t.tag);
-        let pos = protokoll.find(&zeile).ok_or(BRUCH)?;
+        // Eine bereits geschriebene Tageszeile bleibt unverändert, auch
+        // wenn die erste Quote erst nach dem Abschluss ins Journal kommt.
+        let beginn = protokoll
+            .find(&zeile)
+            .ok_or(BRUCH)?
+            .checked_add(1)
+            .ok_or(BRUCH)?;
+        let laenge = protokoll
+            .get(beginn..)
+            .and_then(|rest| rest.find('\n'))
+            .ok_or(BRUCH)?;
+        let pos = beginn.checked_add(laenge).ok_or(BRUCH)?;
         protokoll.insert_str(pos, &format!("\n# {tag}\tEUNL-Quote in der Papierberatung"));
     }
     Ok(protokoll)
@@ -612,6 +623,29 @@ mod tests {
         })();
         fs::remove_dir_all(ort).map_err(|e| e.to_string())?;
         pruefung
+    }
+
+    #[test]
+    fn spaete_quote_haengt_stichtag_einmal_an() -> Result<(), String> {
+        mit_journal("spaete-quote", |ort, j| {
+            j.begruende(tag(21)?, "Papiertag", WECHSEL)
+                .map_err(|e| format!("{e:?}"))?;
+            beleg(j, 21, 12_200)?;
+            let jetzt = zeit(22, 9)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            let lies = || fs::read_to_string(ort.join(DATEI)).map_err(|e| e.to_string());
+            let alt = lies()?;
+            j.begruende(tag(21)?, "EUNL-Quote", "A 7000 Trend | Rückgang")
+                .map_err(|e| format!("{e:?}"))?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            ergaenze(ort, j.stand(), jetzt)?;
+            assert_eq!(
+                lies()?,
+                format!("{alt}# 2026-12-21\tEUNL-Quote in der Papierberatung\n")
+            );
+            assert_eq!(lesen(ort, j.stand(), jetzt)?.fest.tage.len(), 1);
+            Ok(())
+        })
     }
 
     #[test]

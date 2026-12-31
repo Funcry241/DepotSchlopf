@@ -390,8 +390,19 @@ pub fn papierkern(
     vergabe: &mut Kennungsvergabe,
     frei: Cent,
     tausch: bool,
+    ersatzkauf: bool,
+    wiederholung: Option<&Wiederholung>,
 ) -> Entscheidung {
-    let mut ent = entscheide_intern(e, vergabe, Kaufbudget::Papierkern(frei, tausch), false);
+    // Halbe Größe bei technisch ausgefallener Zweitmeinung und die Morgenwiederholung
+    // gelten unverändert auch neben dem Papierkern.
+    let mut ent = entscheide_plan(
+        e,
+        vergabe,
+        Kaufbudget::Papierkern(frei, tausch),
+        ersatzkauf,
+        wiederholung,
+        None,
+    );
     if tausch {
         haenge_verkaeufe_an(&mut ent);
     }
@@ -1644,20 +1655,44 @@ mod wiederholung_tests {
             limit_bp: 100,
             stopp_bp: Some(500),
         };
-        Ok(entscheide_wiederholung(
-            &Eingabe {
-                grenzen: &Grenzen::standard(),
-                universum: &universum,
-                topf: &topf,
-                kurse: &kurse,
-                vorschlag: None,
-                halt,
-                vor_valuta: &[],
-            },
+        let eingabe = Eingabe {
+            grenzen: &Grenzen::standard(),
+            universum: &universum,
+            topf: &topf,
+            kurse: &kurse,
+            vorschlag: None,
+            halt,
+            vor_valuta: &[],
+        };
+        let normal =
+            entscheide_wiederholung(&eingabe, &mut Kennungsvergabe::nach(0), Cent(bargeld), &w);
+        let kern = papierkern(
+            &eingabe,
             &mut Kennungsvergabe::nach(0),
             Cent(bargeld),
-            &w,
-        ))
+            false,
+            false,
+            Some(&w),
+        );
+        let daten = |e: &Entscheidung| {
+            e.kaeufe
+                .iter()
+                .map(|k| {
+                    (
+                        k.auftrag().isin.clone(),
+                        k.auftrag().stueck,
+                        k.auftrag().limit,
+                        k.stopp_bp(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            daten(&normal),
+            daten(&kern),
+            "Morgenwiederholung im Papierkern"
+        );
+        Ok(normal)
     }
 
     /// Gleiche Stueckzahl, Limit 101,50 × 1,01 = 102,515 € abgerundet 102,51 €, Stopp uebernommen.
@@ -1883,7 +1918,14 @@ mod park_tests {
         };
         let mut vergabe = Kennungsvergabe::nach(0);
         if kern {
-            return Ok(papierkern(&e, &mut vergabe, Cent(bargeld), false));
+            return Ok(papierkern(
+                &e,
+                &mut vergabe,
+                Cent(bargeld),
+                false,
+                false,
+                None,
+            ));
         }
         Ok(match kaufbudget {
             Some(frei) => entscheide_mit_kaufbudget(&e, &mut vergabe, Cent(frei)),

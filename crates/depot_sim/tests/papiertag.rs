@@ -5104,3 +5104,128 @@ fn papierquote_mit_zwei_stimmen_und_ausfall() -> Result<(), String> {
     ));
     Ok(())
 }
+
+struct QuotenStimme {
+    quote: Option<i64>,
+    sap: Option<Isin>,
+    antwort: Option<i64>,
+    ausfall: bool,
+}
+impl depot_sim::Berater for QuotenStimme {
+    fn quotenantwort(&mut self) -> Option<(i64, String)> {
+        self.antwort
+            .take()
+            .map(|bp| (bp, "Trend | Rückgang".into()))
+    }
+    fn zweitmeinung_technisch_ausgefallen(&self) -> bool {
+        self.ausfall
+    }
+    fn vorschlagen(
+        &mut self,
+        _: depot_journal::AufrufErlaubnis,
+        lage: &depot_sim::Lage<'_>,
+    ) -> Antwort {
+        self.antwort = self.quote;
+        let mut ziele = std::collections::BTreeMap::new();
+        let mut erwartung = std::collections::BTreeMap::new();
+        let mut grund = std::collections::BTreeMap::new();
+        if let Some(sap) = &self.sap {
+            ziele.insert(sap.clone(), 2000);
+            erwartung.insert(sap.clone(), Some(500));
+            grund.insert(sap.clone(), "Auftrag".into());
+        }
+        Antwort {
+            halten: std::collections::BTreeMap::new(),
+            prognose: None,
+            verwertbar: true,
+            einschaetzung: "Satellit".into(),
+            vorschlag: Some(Vorschlag {
+                berater: lage.topf.id().berater(),
+                zielgewichte_bp: ziele,
+                erwartung_bp: erwartung,
+                limit_bp: std::collections::BTreeMap::new(),
+                stopp_bp: std::collections::BTreeMap::new(),
+                begruendung: grund,
+                belege: std::collections::BTreeMap::new(),
+                park: None,
+            }),
+        }
+    }
+    fn pruefen(
+        &mut self,
+        _: depot_journal::AufrufErlaubnis,
+        _: &depot_sim::Lage<'_>,
+        _: &Vorschlag,
+    ) -> Urteil {
+        self.antwort = None;
+        Urteil {
+            verwertbar: !self.ausfall,
+            zustimmung: !self.ausfall,
+            begruendung: "Aus".into(),
+            abgelehnt: None,
+        }
+    }
+}
+
+/// Dachs zu #905: Fällt die Zweitmeinung technisch aus, gilt die halbe Positionsgröße
+/// (Otter 14.11.2026). Eine gültige EUNL-Quote darf daran nichts ändern.
+#[test]
+fn ersatzkauf_bleibt_halb_auch_mit_papierquote() -> Result<(), String> {
+    let eunl = vorbedingung(Isin::neu("IE00B4L5Y983"), "EUNL")?;
+    let sap = sap()?;
+    let liste = Universum::neu(vec![
+        Instrument {
+            isin: eunl.clone(),
+            name: "EUNL".into(),
+            art: InstrumentArt::EtfPhysischUcits,
+        },
+        Instrument {
+            isin: sap.clone(),
+            name: "SAP".into(),
+            art: InstrumentArt::Aktie,
+        },
+    ]);
+    let mut stueck = Vec::new();
+    for quote in [None, Some(3000)] {
+        let ort = Ort::neu()?;
+        let mut j = ort.oeffnen()?;
+        belege(&mut j, 5, &[(&eunl, "100", "100"), (&sap, "230", "231")])?;
+        let mut k = konto(&ort, &j)?;
+        let mut dachs = QuotenStimme {
+            quote,
+            sap: Some(sap.clone()),
+            antwort: None,
+            ausfall: false,
+        };
+        let mut maus = QuotenStimme {
+            quote: None,
+            sap: None,
+            antwort: None,
+            ausfall: true,
+        };
+        let aus = papiertag(
+            &mut j,
+            tag(5)?,
+            &liste,
+            &start()?,
+            &mut dachs,
+            &mut maus,
+            &mut k,
+        );
+        assert!(matches!(aus, Ok(Ausgang::Abgeschlossen { .. })), "{aus:?}");
+        let n: u64 = j
+            .stand()
+            .auftraege()
+            .iter()
+            .filter(|a| a.beleg.topf == TopfId::A && a.beleg.isin == sap)
+            .map(|a| a.beleg.stueck)
+            .sum();
+        stueck.push(n);
+    }
+    let [ohne, mit] = stueck.as_slice() else {
+        return Err(format!("{stueck:?}"));
+    };
+    assert_eq!(*ohne, 2, "{stueck:?}");
+    assert_eq!(ohne, mit, "ohne / mit Quote");
+    Ok(())
+}

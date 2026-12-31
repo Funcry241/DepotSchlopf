@@ -4,11 +4,12 @@ use crate::lauf::{LaufFehler, Zyklus, journal};
 use depot_journal::{Journal, Stand};
 use depot_kern::{Boerse, Cent, Datum, Isin, Rundung, TopfId, Vorschlag};
 use depot_regelwerk::{
-    Eingabe, Entscheidung,
+    Eingabe, Entscheidung, Wiederholung,
     entscheidung::{PARK_MIN_TAGE, PARK_MIN_ZUKAUF, ist_gewicht_bp, papierkern},
 };
 
 const BELEG: &str = "EUNL-Quote";
+const ZWEIT: &str = "EUNL-Zweitquote";
 type Stimme = (i64, String);
 #[derive(Default)]
 pub(crate) struct Wahl {
@@ -17,11 +18,16 @@ pub(crate) struct Wahl {
 }
 
 fn letzte(s: &Stand, id: TopfId) -> Option<(Datum, &str)> {
+    letzte_von(s, id, BELEG)
+}
+
+fn letzte_von<'a>(s: &'a Stand, id: TopfId, wer: &str) -> Option<(Datum, &'a str)> {
     let prefix = format!("{id:?} ");
     s.begruendungen().iter().rev().find_map(|(d, w, t)| {
-        (w == BELEG)
+        (w == wer)
             .then(|| t.strip_prefix(&prefix).map(|t| (*d, t)))
             .flatten()
+            .filter(|(_, t)| !t.starts_with("offen"))
     })
 }
 
@@ -60,7 +66,13 @@ pub(crate) fn frage(s: &Stand, z: &Zyklus<'_>, id: TopfId, zweit: bool) -> Optio
     let t = s.toepfe().get(&id)?;
     let kurse = &z.tag.kurse;
     let ist = ist_gewicht_bp(t, kurse, &isin)?;
-    let vorher = letzte(s, id).map_or_else(|| "keine".into(), |(d, grund)| format!("{d} {grund}"));
+    // Die Zweitmeinung sieht nur ihre eigene frühere Quote, nie Wahl und Grund der Topf-KI.
+    let vorher = if zweit {
+        letzte_von(s, id, ZWEIT)
+    } else {
+        letzte(s, id)
+    }
+    .map_or_else(|| "keine".into(), |(d, grund)| format!("{d} {grund}"));
     let g = z.grenzen;
     let gesamt = s.toepfe().values().try_fold(Cent::NULL, |a, t| {
         a.checked_add(t.wert_gerundet(kurse, Rundung::Ab)?)
@@ -91,7 +103,7 @@ pub(crate) fn frage(s: &Stand, z: &Zyklus<'_>, id: TopfId, zweit: bool) -> Optio
     let trend = trend(s, z, &isin);
     Some(format!(
         r#"
-Nur Papier-Topf {id:?}. {rolle} Pflichtfeld zuerst im selben JSON: "eunl_quote":{{"ziel_bp":0,"begruendung":"Anlass | Gegenzeichen"}}. Ganze 0 bis 10000 bp gedeckt nach Kosten, Grund höchstens 300 Zeichen. Nur dieses Feld bestimmt EUNL, keine EUNL-Ziele oder EUNL-Parkwünsche. Die 40-%-Grenze gilt hier nicht für die Kernquote. Bargeld wird gegen EUNL gemessen. Satelliten bezahlt das Regelwerk aus EUNL (verkaufsziel). Ein EUNL-Zukauf lässt sich nicht an EUNL messen. Ist {ist} bp, letzte Topfwahl {vorher}. In bp: {trend}, Abstand des Gesamtdepots zur Notbremse {bremse}, zum Tageshalt {halt}. Wechsel je 1.000 € etwa {kosten} inkl. Spread, mindestens 5 Handelstage Abstand."#
+Nur Papier-Topf {id:?}. {rolle} Pflichtfeld zuerst im selben JSON: "eunl_quote":{{"ziel_bp":0,"begruendung":"Anlass | Gegenzeichen"}}. Ganze 0 bis 10000 bp gedeckt nach Kosten, Grund höchstens 300 Zeichen. Nur dieses Feld bestimmt EUNL, keine EUNL-Ziele oder EUNL-Parkwünsche. Die 40-%-Grenze gilt hier nicht für die Kernquote. Bargeld wird gegen EUNL gemessen. Satelliten bezahlt das Regelwerk aus EUNL (verkaufsziel). Ein EUNL-Zukauf lässt sich nicht an EUNL messen. Ist {ist} bp, deine letzte Quote {vorher}. In bp: {trend}, Abstand des Gesamtdepots zur Notbremse {bremse}, zum Tageshalt {halt}. Wechsel je 1.000 € etwa {kosten} inkl. Spread, mindestens 5 Handelstage Abstand."#
     ))
 }
 
@@ -121,7 +133,7 @@ pub(crate) fn buche(
             j.begruende(
                 tag,
                 "EUNL-Rückfall",
-                &format!("{id:?} {bp} Otter: e ≥ 20 am {datum}, feste Quote gilt ab {tag}"),
+                &format!("{id:?} {bp} e ≥ 20 am {datum}, feste Quote gilt ab {tag}"),
             )
             .map_err(journal)?;
         }
@@ -143,7 +155,7 @@ pub(crate) fn buche(
         .map_or_else(|| "offen".into(), |(b, g)| format!("{b} {g}"));
     j.begruende(tag, BELEG, &format!("{id:?} {bp} {grund}"))
         .map_err(journal)?;
-    j.begruende(tag, "EUNL-Zweitquote", &format!("{id:?} {andere}"))
+    j.begruende(tag, ZWEIT, &format!("{id:?} {andere}"))
         .map_err(journal)
 }
 
@@ -203,7 +215,7 @@ fn wahl(s: &Stand, id: TopfId, d: Datum, ist: i64) -> Option<i64> {
         .iter()
         .rev()
         .find_map(|(tag, w, t)| {
-            if *tag != d || w != "EUNL-Zweitquote" {
+            if *tag != d || w != ZWEIT {
                 return None;
             }
             t.strip_prefix(&prefix)?.split_whitespace().next()
@@ -219,6 +231,7 @@ pub(crate) fn plan(
     budget: Cent,
     tausch: bool,
     erlaubt: bool,
+    (ersatzkauf, wiederholung): (bool, Option<&Wiederholung>),
 ) -> Option<(Entscheidung, Option<Vorschlag>, Isin)> {
     let id = e.topf.id();
     let isin = Isin::neu(EUNL).ok()?;
@@ -256,6 +269,8 @@ pub(crate) fn plan(
             &mut j.kennungsvergabe(),
             budget.checked_add(wert)?,
             false,
+            ersatzkauf,
+            wiederholung,
         );
         let fehlt = super::kaufbedarf(e, &plan)?.checked_sub(budget)?;
         ziel = ziel.min(super::verkaufsziel(e, &isin, ist, fehlt)?);
@@ -277,9 +292,19 @@ pub(crate) fn plan(
         vorschlag: Some(&v),
         ..*e
     };
-    let mut plan = papierkern(&eingabe, &mut j.kennungsvergabe(), budget, tausch);
+    let kern = |tausch| {
+        papierkern(
+            &eingabe,
+            &mut j.kennungsvergabe(),
+            budget,
+            tausch,
+            ersatzkauf,
+            wiederholung,
+        )
+    };
+    let mut plan = kern(tausch);
     if tausch && !crate::lauf::gleicher_schluss(&plan) {
-        plan = papierkern(&eingabe, &mut j.kennungsvergabe(), budget, false);
+        plan = kern(false);
     }
     Some((plan, Some(v), isin))
 }

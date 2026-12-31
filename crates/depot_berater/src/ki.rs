@@ -494,6 +494,9 @@ Beispiele ersetzen. Je Text höchstens 180 Zeichen. Risiko aus Nachfrage, Zins, 
         } else {
             ""
         };
+        // Pflichtfeld und Systemhinweis vor der Platzprüfung für den optionalen Rückblick.
+        let system = self.quotensystem(system, erlaubnis);
+        let f = self.mit_quote(f, erlaubnis);
         let f = self.mit_rueckblick(f, zusatz, &system, erlaubnis);
         (system, f)
     }
@@ -1717,8 +1720,7 @@ impl<N: Netz> Berater for KiBerater<N> {
     ) -> Antwort {
         self.quote = None;
         let (system, f) = self.erstfrage(lage, bilanz, rueckblick, &erlaubnis);
-        let system = self.quotensystem(system, &erlaubnis);
-        let f = self.mit_quote(f, &erlaubnis);
+
         let (f, modell_gesendet) = if erlaubnis.ist_echt() {
             (f, None)
         } else {

@@ -2276,7 +2276,8 @@ fn papierplan(
             && !antwort.ersatzkauf
             && !kostensperre
             && antwort.erstmeinung != Erstmeinung::Ruhetag;
-        return quote::plan(j, eingabe, z.tag.datum, frei, tausch, erlaubt)
+        let regel = (antwort.ersatzkauf, antwort.wiederholung.as_ref());
+        return quote::plan(j, eingabe, z.tag.datum, frei, tausch, erlaubt, regel)
             .map(Some)
             .ok_or_else(|| halt("EUNL-Kern nicht bewertbar"));
     }
