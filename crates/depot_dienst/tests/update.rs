@@ -1810,6 +1810,26 @@ fn update_neustart_und_probe_zeigen_neutrales_warten() -> Result<(), String> {
     assert!(fehler.contains("Prüfe das Papierjournal"));
     assert!(!fehler.contains("vertraulich"));
     assert!(!fehler.contains("mindestens 3 Minuten"));
+    for (grund, hinweis) in [
+        (
+            "Projektordner steht nicht auf dem eingespielten Stand abc",
+            "git rev-parse HEAD",
+        ),
+        (
+            "Update noch nicht bestätigt: update_offen.txt nicht löschbar: privat",
+            "Schreibrechte",
+        ),
+        (
+            "Update nicht bestätigt: Journal war während der Datenprüfung durchgehend belegt.",
+            "allen Versuchen belegt",
+        ),
+        ("unbekannter Fehler privat", "Update-Verlauf"),
+    ] {
+        d.sperre().update_meldung = Some((true, grund.into()));
+        let html = get(&d, "/teil/update")?;
+        assert!(html.contains(hinweis));
+        assert!(!html.contains("privat"));
+    }
     assert!(probe.contains("Die neue Version läuft zur Probe."));
     Ok(())
 }

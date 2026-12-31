@@ -2,6 +2,7 @@ klasse: Funktion
 zweck: Letzte Ausgabe je Lauf und belegte Ursachen einer ausstehenden Update-Bestätigung anzeigen.
 pfade:
 crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/rueckfall.rs
 crates/depot_dienst/src/seiten.rs
 crates/depot_dienst/src/werkbank.rs
 crates/depot_dienst/tests/update.rs

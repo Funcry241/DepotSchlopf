@@ -1970,7 +1970,7 @@ impl UpdateSperre {
             ),
             Self::Probe => (
                 "offen",
-                "Die neue Version läuft zur Probe. Die Bestätigung steht aus. Ist das Journal belegt, wiederholt DepotSchlopf die Datenprüfung innerhalb der Probezeit.",
+                "Die neue Version läuft zur Probe. Bei belegtem Journal wiederholt DepotSchlopf die Datenprüfung.",
             ),
             Self::Unbestaetigt => ("offen", "Neustart noch nicht bestätigt."),
             Self::NichtPruefbar => ("halt", "Der offene Update-Stand lässt sich nicht prüfen."),
@@ -1981,7 +1981,7 @@ impl UpdateSperre {
         };
         let weiter = match self {
             Self::NichtPruefbar => {
-                "Prüfe die Update-Markierung von Hand. DepotSchlopf kann daten/update_offen.txt nicht zuverlässig lesen oder zuordnen. Prüfe Leserechte und Startprotokoll. Lass die Datei unverändert, damit die Prüfung möglich bleibt."
+                "Prüfe die Update-Markierung von Hand. Kontrolliere die Leserechte von daten/update_offen.txt, ohne die Datei zu ändern."
             }
             Self::BestaetigungFehlgeschlagen(_) => {
                 "Öffne per Rechtsklick auf das Symbol neben der Uhr das Startprotokoll (daten/start.log). Fehlt das Symbol auch im Überlauf, starte DepotSchlopf.cmd erneut."
@@ -1991,16 +1991,16 @@ impl UpdateSperre {
         let mut html = format!("<p class=\"kopf {klasse}\">{grund} {weiter}</p>");
         if let Self::BestaetigungFehlgeschlagen((offen, frist)) = self {
             if *frist {
-                html.push_str("<p>Die Update-Markierung ist mindestens 3 Minuten alt. Die Bestätigung fehlt weiterhin. Das allein belegt keinen Stillstand.</p>");
+                html.push_str("<p>Die Update-Markierung ist mindestens 3 Minuten alt. Das allein belegt keinen Stillstand.</p>");
             }
             if let Some((true, grund)) = &z.update_meldung {
-                let text = if grund.starts_with("Update nicht bestätigt: Journal war während der Datenprüfung durchgehend belegt.") {
-                    "Das Journal blieb bei allen Prüfversuchen belegt. Die Wiederholungen sind beendet. Prüfe, welcher Auftrag das Journal noch verwendet."
-                } else if grund.starts_with("Update nicht bestätigt: Papierdaten nicht verwendbar") {
-                    "Die Prüfung der Papierdaten ist fehlgeschlagen. Prüfe das Papierjournal und den letzten Abgleich."
-                } else if grund.starts_with("Update noch nicht bestätigt: update_offen.txt nicht löschbar") {
-                    "Die Abschlussmarkierung konnte nicht entfernt werden. Prüfe Schreibrechte und Dateisperren im Datenordner. Lösche die Markierung nicht selbst."
-                } else if grund.starts_with("Projektordner steht nicht auf dem eingespielten Stand") {
+                let text = if grund.starts_with(crate::rueckfall::JOURNAL_BELEGT) {
+                    "Journal bei allen Versuchen belegt. Prüfe laufende Aufträge."
+                } else if grund.starts_with(crate::rueckfall::PAPIER_UNGUELTIG) {
+                    "Papierdaten nicht verwendbar. Prüfe das Papierjournal und den letzten Abgleich."
+                } else if grund.starts_with(crate::rueckfall::MARKIERUNG_GESPERRT) {
+                    "Update-Markierung gesperrt oder nicht löschbar. Prüfe die Schreibrechte. Lösche die Markierung nicht selbst."
+                } else if grund.starts_with(crate::rueckfall::STAND_ABWEICHEND) {
                     "Der Projektordner weicht vom Update-Ziel ab. Vergleiche git rev-parse HEAD mit dem Ziel des offenen Updates."
                 } else {
                     "Die Abschlussprüfung meldet einen Fehler. Prüfe den Update-Verlauf, bevor du erneut aktualisierst."
