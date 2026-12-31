@@ -417,7 +417,7 @@ impl Kaufbudget {
     fn bedarf(self, g: &Grenzen, volumen: Cent) -> Option<Cent> {
         let gebuehr = g.gebuehren().fuer(volumen)?;
         let betrag = volumen.checked_add(gebuehr)?;
-        if matches!(self, Self::Fristschatten(_)) {
+        if matches!(self, Self::Fristschatten(_) | Self::Papierkern(..)) {
             // Der Papierlauf reserviert zusätzlich die Gebühr für den künftigen Ausstieg.
             betrag.checked_add(gebuehr)
         } else {
