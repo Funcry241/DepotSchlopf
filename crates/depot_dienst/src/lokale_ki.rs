@@ -405,7 +405,7 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     if let Some(text) = abschluss {
         let _ = write!(
             html,
-            "<p>Technischer Laufabschluss · {}</p>",
+            "<details id=\"technischer-laufabschluss\"><summary>Technischer Laufabschluss</summary><p>{}</p></details>",
             maskiere(&depot_kern::geheimnis::maskiere(&text))
         );
     }
@@ -616,9 +616,9 @@ fn rueckstand(ausgang: Option<&str>) -> String {
     };
     let einheit = if n == 1 { "Beleg" } else { "Belege" };
     let zusatz = if aus > 0 {
-        " · Übersprungen wegen Antwortformat oder Kontextgrenze."
+        format!(" · {aus} übersprungen.")
     } else {
-        ""
+        String::new()
     };
     format!("Noch offen: {n} {einheit} · Grund: {grund}{zusatz}")
 }
@@ -643,7 +643,7 @@ fn rueckstand_nur_aus_lesbarem_abschluss() {
     );
     let voll = rueckstand(Some(&text("gpubudget", 17, 2)));
     assert!(voll.starts_with("Noch offen: 17 Belege · Grund: GPUSchlopf meldet eine Budgetpause."));
-    assert!(voll.contains("Antwortformat oder Kontextgrenze"));
+    assert!(voll.ends_with("2 übersprungen."));
     assert!(rueckstand(Some(&text("zeitfenster", 1, 0))).starts_with("Noch offen: 1 Beleg ·"));
 }
 
