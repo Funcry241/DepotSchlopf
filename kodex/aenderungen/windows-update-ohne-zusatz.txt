@@ -1,0 +1,13 @@
+klasse: KodexAenderung
+zweck: Die nur mitlaufende Windows-Update-Gegenprobe entfällt (Otter 31.12.2026 17:18 UTC, „zu 2: ja“). Pflicht bleibt sie bei Update-relevanten Pfaden, main prüft nach dem Merge selbst. Der alte Updater startet vom installierten Stand 1b315cd (Otter 31.12.2026 17:17 UTC, DepotSchlopf läuft nur auf einem PC); die Phasenmessung liest dessen gebündelte Git-Aufrufe.
+pfade:
+.github/scripts/kodex_nachweis.py
+.github/scripts/pruefe_update_alt.py
+.github/scripts/test_kodex_nachweis.py
+.github/scripts/test_kodex_tor.py
+.github/scripts/test_update_phasen.py
+.github/scripts/test_windows_update.py
+.github/scripts/windows_update.py
+.github/workflows/kodex.yml
+kodex/festschreibung.txt
+kodex/freigaben/windows-update-ohne-zusatz.txt
