@@ -83,7 +83,7 @@ DepotSchlopf prüft jede neue Version technisch. Warte nach der Installation auf
 | Du hast die Automatik gestoppt und wieder eingeschaltet. | Bestätige erneut, wenn du den automatischen Handel fortsetzen möchtest. |
 | Der technische Nachweis fehlt oder ist beschädigt. | Folge dem Hinweis unter **Deine Aufgaben**. Die persönliche Bestätigung ersetzt die technische Prüfung nicht. |
 
-Der Geldabdruck umfasst alle Dateien in `crates/depot_auftrag/`, `crates/depot_journal/`, `crates/depot_regelwerk/`, `crates/depot_kern/` und `crates/depot_sammler/src/ibkr/`. Hinzu kommen `crates/depot_sammler/src/ibkr.rs`, `Cargo.lock` im Projektstamm, jede `Cargo.toml` und `kodex/festschreibung.txt`. Inhalt, Pfad und Git-Dateimodus zählen. Auch das Hinzufügen, Umbenennen und Löschen solcher Dateien verändert den Abdruck.
+Der Geldabdruck umfasst alle Dateien in `crates/depot_auftrag/`, `crates/depot_journal/`, `crates/depot_regelwerk/`, `crates/depot_kern/` und `crates/depot_sammler/src/ibkr/`. Hinzu kommen `crates/depot_sammler/src/ibkr.rs`, `crates/depot_dienst/src/werkbank.rs`, `crates/depot_dienst/src/werkbank/restschutz.rs`, `Cargo.lock` im Projektstamm, jede `Cargo.toml` und `kodex/festschreibung.txt`. Inhalt, Pfad und Git-Dateimodus zählen. Auch das Hinzufügen, Umbenennen und Löschen solcher Dateien verändert den Abdruck.
 
 Ältere Bestätigungen im Format v1 gelten ausschließlich für ihren ursprünglichen Stand. Bei der Umstellung auf v2 ist deshalb einmalig eine neue Bestätigung nötig.
 

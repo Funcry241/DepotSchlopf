@@ -1379,6 +1379,8 @@ fn schutzgrenze_sinkt_nicht_und_unterbrechung_sperrt() -> io::Result<()> {
                     &format!("echt-bestand-v1;{};4711;Start", a.referenz()),
                 )
                 .map_err(testfehler)?;
+                assert!(j.schutzabriss(&a, 4711).map_err(testfehler)?);
+                assert!(j.schutzabriss(&a, 4712).is_err());
                 drop(j);
                 assert!(schutzpaar(&b, Some(4)).is_err());
             }
@@ -1396,5 +1398,93 @@ fn schutzgrenze_sinkt_nicht_und_unterbrechung_sperrt() -> io::Result<()> {
         let ergebnis = echtversand::wiederanlauf(&b, |_, _| Ok(alt));
         assert_eq!(ergebnis.is_ok(), fall == "passend", "{fall}: {ergebnis:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn schutzjournal_waechst_nur_bei_wechseln() -> io::Result<()> {
+    let daten = Testdaten::neu()?;
+    let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let (_, _, mut alt) = vier_stueck(&b)?;
+    let pfad = b.daten().join("journal.txt");
+    let mut vorher = std::fs::read(&pfad)?;
+    for stand in [Some(4), Some(6), None, Some(6), Some(8)] {
+        schutzpaar(&b, stand)?;
+        let nachher = std::fs::read(&pfad)?;
+        assert!(nachher.len() > vorher.len() && nachher.starts_with(&vorher));
+        for _ in 0..3 {
+            schutzpaar(&b, stand)?;
+            assert!(
+                std::fs::read(&pfad)? == nachher,
+                "Doppelte Zeilen bei {stand:?}"
+            );
+        }
+        vorher = nachher;
+    }
+    assert!(schutzpaar(&b, Some(6)).is_err());
+    let rueckgang = std::fs::read(&pfad)?;
+    assert!(rueckgang.len() > vorher.len());
+    assert!(schutzpaar(&b, Some(6)).is_err());
+    assert_eq!(std::fs::read(&pfad)?, rueckgang);
+    alt.auszug.offene.clear();
+    alt.zustand = KontoStatus::Storniert;
+    assert!(echtversand::wiederanlauf(&b, |_, _| Ok(alt)).is_err());
+    Ok(())
+}
+
+#[test]
+fn schutzabriss_im_prozess_bleibt_erkennbar() -> io::Result<()> {
+    const KIND: &str = "DEPOT_TEST_SCHUTZABRISS";
+    if std::env::var_os(KIND).is_some() {
+        let daten = fs::canonicalize(std::env::current_dir()?)?;
+        assert_eq!(
+            daten.parent(),
+            Some(fs::canonicalize(std::env::temp_dir())?.as_path())
+        );
+        assert!(
+            daten
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("depot-auftrag-papier-test-"))
+        );
+        let b = Bereich::<Echt>::laden(&daten)
+            .map_err(testfehler)?
+            .ok_or_else(|| testfehler("Konto"))?;
+        assert_eq!(b.konto(), KONTO);
+        let mut j = Journal::oeffnen(&b.daten().join("journal.txt")).map_err(testfehler)?;
+        let a = j
+            .echtversand_absicht(1)
+            .ok_or_else(|| testfehler("Absicht"))?;
+        j.schutzbestand::<()>(&b, &a, 4711, || std::process::exit(42))
+            .map_err(testfehler)?;
+        return Err(testfehler("Abbruch fehlt"));
+    }
+    let daten = Testdaten::neu()?;
+    let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+    let (_, _, mut alt) = vier_stueck(&b)?;
+    schutzpaar(&b, Some(4))?;
+    let pfad = b.daten().join("journal.txt");
+    let vorher = fs::read(&pfad)?;
+    let aus = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "echt::auftragslauf::generalprobe::schutzabriss_im_prozess_bleibt_erkennbar",
+        ])
+        .env(KIND, "1")
+        .current_dir(&daten.0)
+        .output()?;
+    assert_eq!(aus.status.code(), Some(42), "{aus:?}");
+    assert_eq!(fs::read(&pfad)?, vorher);
+    let j = Journal::oeffnen(&pfad).map_err(testfehler)?;
+    let a = j
+        .echtversand_absicht(1)
+        .ok_or_else(|| testfehler("Absicht"))?;
+    assert!(j.schutzabriss(&a, 4711).map_err(testfehler)?);
+    assert!(j.schutzabriss(&a, 4712).is_err());
+    drop(j);
+    assert!(schutzpaar(&b, Some(4)).is_err());
+    alt.zustand = KontoStatus::Storniert;
+    alt.auszug.offene.clear();
+    assert!(echtversand::wiederanlauf(&b, |_, _| Ok(alt)).is_err());
     Ok(())
 }

@@ -8,6 +8,24 @@ use crate::{
     ibkr_auftrag::Brokerorder,
 };
 use depot_kern::TopfId;
+use std::{fs, io::Write};
+
+#[derive(Default)]
+struct Schutzstand {
+    hoch: Option<u64>,
+    zuletzt: Option<String>,
+    unterbrochen: bool,
+}
+
+impl Schutzstand {
+    fn vollstaendig(self) -> Result<Self, JournalFehler> {
+        if self.unterbrochen {
+            Err(unklar())
+        } else {
+            Ok(self)
+        }
+    }
+}
 
 fn unklar() -> JournalFehler {
     JournalFehler::Halt(
@@ -17,9 +35,9 @@ fn unklar() -> JournalFehler {
 }
 
 impl Journal {
-    fn schutzgrenze(&self, a: &Versandabsicht, id: u64) -> Result<Option<u64>, JournalFehler> {
+    fn schutzstand(&self, a: &Versandabsicht, id: u64) -> Result<Schutzstand, JournalFehler> {
         let prefix = format!("echt-bestand-v1;{};", a.referenz());
-        let mut hoch: Option<u64> = None;
+        let mut stand = Schutzstand::default();
         let mut begonnen = false;
         for text in self
             .stand()
@@ -33,19 +51,48 @@ impl Journal {
             }
             match (begonnen, wert) {
                 (false, "Start") => begonnen = true,
-                (true, "Ausfall") => begonnen = false,
+                (true, "Ausfall") => {
+                    stand.zuletzt = Some(wert.to_owned());
+                    begonnen = false;
+                }
                 (true, n) => {
                     let n = n.parse::<u64>().map_err(|_| unklar())?;
-                    hoch = Some(hoch.unwrap_or_default().max(n));
+                    stand.hoch = Some(stand.hoch.unwrap_or_default().max(n));
+                    stand.zuletzt = Some(wert.to_owned());
                     begonnen = false;
                 }
                 _ => return Err(unklar()),
             }
         }
-        if begonnen {
+        let marker = self.pfad.with_file_name("schutzabruf.txt");
+        super::kein_link_im_pfad(&marker)?;
+        if super::datei_da(&marker)? {
+            if fs::read_to_string(&marker).map_err(|_| unklar())? != format!("{prefix}{id};Start\n")
+            {
+                return Err(unklar());
+            }
+            begonnen = true;
+        }
+        stand.unterbrochen = begonnen;
+        Ok(stand)
+    }
+
+    /// Nur ein eindeutig zur Absicht und Broker-ID gehörender Abriss erlaubt
+    /// nach Setzen des Halts die erneute Identitätsprüfung für den Reststorno.
+    pub fn schutzabriss(&self, a: &Versandabsicht, id: u64) -> Result<bool, JournalFehler> {
+        if id == 0
+            || self.echtversand_absicht(a.nr()).as_ref() != Some(a)
+            || self
+                .stand()
+                .echt_broker_id(a.nr())
+                .is_some_and(|alt| alt != id)
+            || self.stand().auftrag(a.nr()).is_none_or(|l| {
+                !l.zustand.beim_broker() || l.beleg.richtung != depot_regelwerk::Richtung::Kauf
+            })
+        {
             return Err(unklar());
         }
-        Ok(hoch)
+        Ok(self.schutzstand(a, id)?.unterbrochen)
     }
 
     fn grenzen(&self, nr: u64) -> Result<(u64, u64), JournalFehler> {
@@ -86,20 +133,42 @@ impl Journal {
             return Err(unklar());
         }
         let (gebucht, maximum) = self.grenzen(nr)?;
-        let hoch = self.schutzgrenze(a, id)?.unwrap_or(gebucht).max(gebucht);
+        let stand = self.schutzstand(a, id)?.vollstaendig()?;
+        let hoch = stand.hoch.unwrap_or(gebucht).max(gebucht);
         let tag = a.zeit().frankfurt_tag().ok_or_else(unklar)?;
         let prefix = format!("echt-bestand-v1;{};{id};", a.referenz());
-        self.beobachte(tag, &format!("{prefix}Start"))?;
-        let Some((n, daten)) = lesen() else {
-            self.beobachte(tag, &format!("{prefix}Ausfall"))?;
-            return Ok(None);
-        };
-        self.beobachte(tag, &format!("{prefix}{n}"))?;
-        if n < hoch || n > maximum {
+        // Der Ausgang ist vor dem Lesen unbekannt. Nur der flüchtige
+        // Prüfvermerk muss bei jedem Abruf absturzfest gesetzt werden.
+        // Ein früherer Vermerk wird niemals überschrieben oder weggeräumt.
+        let marker = self.pfad.with_file_name("schutzabruf.txt");
+        let mut f = fs::File::create_new(&marker).map_err(|_| unklar())?;
+        writeln!(f, "{prefix}Start")
+            .and_then(|()| f.sync_all())
+            .map_err(|_| unklar())?;
+        drop(f);
+        super::verzeichnis_sync(&marker).map_err(JournalFehler::Halt)?;
+        let paar = lesen();
+        let wert = paar
+            .as_ref()
+            .map_or_else(|| "Ausfall".to_owned(), |(n, _)| n.to_string());
+        // Das bisherige Paarformat bleibt lesbar. Ein Wechsel zurück zum
+        // früheren Wert ist ein neuer Beleg, auch nach einem Abrufausfall.
+        if stand.zuletzt.as_ref() != Some(&wert) {
+            self.beobachte(tag, &format!("{prefix}Start"))?;
+            self.beobachte(tag, &format!("{prefix}{wert}"))?;
+        }
+        let widerspruch = paar
+            .as_ref()
+            .is_some_and(|(n, _)| *n < hoch || *n > maximum);
+        if widerspruch {
             crate::bereichshalt::setzen(b.daten()).map_err(JournalFehler::Halt)?;
+        }
+        fs::remove_file(&marker).map_err(|_| unklar())?;
+        super::verzeichnis_sync(&marker).map_err(JournalFehler::Halt)?;
+        if widerspruch {
             return Err(unklar());
         }
-        Ok(Some(daten))
+        Ok(paar.map(|(_, daten)| daten))
     }
 
     pub(super) fn pruefe_schutzbestand(
@@ -111,7 +180,7 @@ impl Journal {
             return Ok(());
         }
         let a = self.echtversand_absicht(nr).ok_or_else(unklar)?;
-        let Some(hoch) = self.schutzgrenze(&a, order.broker_id)? else {
+        let Some(hoch) = self.schutzstand(&a, order.broker_id)?.vollstaendig()?.hoch else {
             return Ok(());
         };
         let lage = self.stand().auftrag(nr).ok_or_else(unklar)?;

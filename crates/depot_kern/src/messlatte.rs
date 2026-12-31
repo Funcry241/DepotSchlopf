@@ -67,6 +67,23 @@ pub fn ausfall_bp(ausfaelle: usize, tage: usize) -> Option<i64> {
 /// Das in #357 freigegebene Profil für den Langfrist-Bereich am IBKR-Papierkonto
 /// und die spätere Echtgeldstufe. Der Kodex bindet diese Datei an die Festschreibung.
 pub mod ibkr {
+    /// F1/F4 für offene Echtkäufe. Bei ausbleibender Antwort erneut prüfen,
+    /// bei fehlendem Kurs den eigenen Rest mit Profilrecht stornieren.
+    /// Bei abgerissenem Bestandsabruf zuerst anhalten. Ein Storno setzt
+    /// immer eine erneute eindeutige Zuordnung voraus und löst keine Reserve.
+    pub const fn restschutz_abstand_s(fehler: u32) -> i64 {
+        match fehler {
+            0 | 1 => 60,
+            2 => 120,
+            3 => 240,
+            _ => 300,
+        }
+    }
+
+    pub const RESTSCHUTZ_FRIST_S: i64 = 300;
+    pub const RESTSCHUTZ_WARNUNG_FEHLER: u32 = 3;
+    pub const RESTSCHUTZ_WARNUNG_S: i64 = 900;
+
     use crate::Cent;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -277,6 +294,8 @@ pub mod ibkr {
                 | "Cargo.toml"
                 | "kodex/festschreibung.txt"
                 | "crates/depot_sammler/src/ibkr.rs"
+                | "crates/depot_dienst/src/werkbank.rs"
+                | "crates/depot_dienst/src/werkbank/restschutz.rs"
         ) || pfad.ends_with("/Cargo.toml")
             || [
                 "crates/depot_auftrag/",
@@ -389,6 +408,16 @@ pub mod ibkr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn geldabdruck_bindet_restschutz_und_aufruf() {
+        for pfad in [
+            "crates/depot_dienst/src/werkbank.rs",
+            "crates/depot_dienst/src/werkbank/restschutz.rs",
+        ] {
+            assert!(ibkr::geldrelevanter_pfad(pfad));
+        }
+    }
 
     #[test]
     fn ibkr_positivliste_deckt_nur_die_freigegebenen_xetra_werte_ab() -> Result<(), String> {

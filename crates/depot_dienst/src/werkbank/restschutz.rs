@@ -6,6 +6,7 @@ use depot_journal::{
     bereichshalt,
     echtversand::offene_absichten,
 };
+use depot_kern::messlatte::ibkr;
 
 #[derive(Debug, Default)]
 pub(super) struct Restschutz {
@@ -46,12 +47,7 @@ impl Restschutz {
     }
 
     fn abstand(&self) -> i64 {
-        match self.fehler {
-            0 | 1 => 60,
-            2 => 120,
-            3 => 240,
-            _ => 300,
-        }
+        ibkr::restschutz_abstand_s(self.fehler)
     }
 
     fn beobachte(&mut self, jetzt: Zeitpunkt, nr: u64, halt: bool) {
@@ -112,15 +108,15 @@ impl Restschutz {
         if self
             .faellig
             .and_then(|seit| t.sekunden_seit(seit))
-            .is_some_and(|s| s >= 300)
+            .is_some_and(|s| s >= ibkr::RESTSCHUTZ_FRIST_S)
         {
             return Some("Schutzlauf überfällig. Offenen Kauf im Broker prüfen.");
         }
-        if self.fehler >= 3
+        if self.fehler >= ibkr::RESTSCHUTZ_WARNUNG_FEHLER
             || self
                 .fehler_seit
                 .and_then(|seit| t.sekunden_seit(seit))
-                .is_some_and(|s| s >= 900)
+                .is_some_and(|s| s >= ibkr::RESTSCHUTZ_WARNUNG_S)
         {
             return Some("Echtauftrag ungeklärt. Kaufrest, Bestand und Gebühren im Broker prüfen.");
         }
@@ -186,7 +182,8 @@ impl Dienst {
         }
         s.warnung = if z.laufend.as_ref().is_some_and(|a| {
             a.art == Art::IbkrEchtWiederanlauf
-                && t.sekunden_seit(a.start).is_some_and(|sek| sek >= 300)
+                && t.sekunden_seit(a.start)
+                    .is_some_and(|sek| sek >= ibkr::RESTSCHUTZ_FRIST_S)
         }) {
             Some("Schutzlauf seit fünf Minuten ohne Abschluss. Offenen Kauf im Broker prüfen.")
         } else {

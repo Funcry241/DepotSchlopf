@@ -89,6 +89,18 @@ fn restpruefung(
     bei_stornorecht(p, || storno(journal))
 }
 
+fn abriss_storno(
+    journal: &mut Journal,
+    pfad: &Path,
+    storno: impl FnOnce(&mut Journal) -> Result<(), Brokerausfall>,
+) -> Result<(), Brokerausfall> {
+    let halt = || bereichshalt::ist_bereichshalt(pfad, pfad).map_err(|_| DATEN);
+    if !halt()? {
+        bereichshalt::setzen(pfad).map_err(|_| DATEN)?;
+    }
+    restpruefung(journal, pfad, None, halt, storno)
+}
+
 fn bei_stornorecht(
     p: &Profil,
     storno: impl FnOnce() -> Result<(), Brokerausfall>,
@@ -169,6 +181,13 @@ impl Sitzung<'_> {
             .pruefe_schutzlauf()
             .map_err(|_| Brokerausfall::KeineAntwort)?;
         self.gesund()?;
+        let stornieren = |journal: &mut Journal, kurs_fehlt| {
+            let api_id = versand::stornoziel(&blick.echo, self.client.client_id())?;
+            self.storno(absicht, auftrag, journal, &soll, (id, api_id), kurs_fehlt)
+        };
+        if journal.schutzabriss(absicht, id).map_err(|_| DATEN)? {
+            return abriss_storno(&mut journal, bereich.daten(), |j| stornieren(j, false));
+        }
         let saldo = journal
             .schutzbestand(bereich, absicht, id, || {
                 let saldo = blick.schutzsaldo().ok()?;
@@ -211,10 +230,7 @@ impl Sitzung<'_> {
             bereich.daten(),
             bewertung,
             || self.halt(),
-            |journal| {
-                let api_id = versand::stornoziel(&blick.echo, self.client.client_id())?;
-                self.storno(absicht, auftrag, journal, &soll, (id, api_id), kurs_fehlt)
-            },
+            |journal| stornieren(journal, kurs_fehlt),
         )
     }
 
@@ -475,6 +491,17 @@ mod tests {
             assert_eq!(befund.is_ok(), aufgerufen);
             assert!(!bereichshalt::ist_bereichshalt(&dir, &dir)?);
         }
+        let mut versuche = 0;
+        for antwort in [Err(Brokerausfall::KeineAntwort), Ok(())] {
+            let befund = abriss_storno(&mut j, &dir, |_| {
+                assert!(bereichshalt::ist_bereichshalt(&dir, &dir).map_err(|_| DATEN)?);
+                versuche += 1;
+                antwort
+            });
+            assert_eq!(befund, antwort);
+            assert!(bereichshalt::ist_bereichshalt(&dir, &dir)?);
+        }
+        assert_eq!(versuche, 2);
         drop(j);
         std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
     }
