@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: R06 · EZB-Tageskurs bei Tiingo-Schlusskursen auch ohne Eröffnung für belegte Bardividenden sichern
+pfade:
+crates/depot_journal/src/kursbeleg.rs
+crates/depot_lage/tests/ereignisfolge.rs
+crates/depot_sammler/src/sammeln.rs
+crates/depot_sammler/tests/tiingo.rs

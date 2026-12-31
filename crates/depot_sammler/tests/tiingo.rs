@@ -317,6 +317,16 @@ fn nyse_von_tiingo_in_euro() -> Result<(), String> {
     let j = vorbedingung(Journal::oeffnen(&journal), "erneut oeffnen")?;
     let k = j.stand().kurse();
     assert_eq!(k.len(), 2);
+    // Vier Spalten ohne Open. Nach erneutem Öffnen bleiben beide Tageskurse erhalten.
+    for (t, rate) in [(3, "1.25"), (4, "1.1224")] {
+        let datum = tag(11, t)?;
+        let beleg = k
+            .iter()
+            .find(|b| b.kurs().handelstag() == datum)
+            .ok_or("Tag fehlt")?;
+        assert_eq!(beleg.usd_je_eur(), Some(euro(rate)?));
+        assert_eq!(beleg.eroeffnung(), None);
+    }
     assert!(
         k.iter()
             .all(|b| b.quelle() == QUELLE_US && b.isin() == &aapl)
