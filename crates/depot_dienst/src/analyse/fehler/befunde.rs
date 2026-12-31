@@ -42,7 +42,7 @@ fn lesen(text: &str, jetzt: Zeitpunkt) -> Option<BTreeMap<String, Zeitpunkt>> {
         let id = felder.next()?;
         let bis = Zeitpunkt::lies(felder.next()?)?;
         let commit = felder.next()?;
-        let test = felder.next()?;
+        let testname = felder.next()?;
         let lauf = felder.next()?.strip_prefix("ci-gruen=")?;
         if !lauf.bytes().all(|b| b.is_ascii_digit()) {
             return None;
@@ -51,8 +51,8 @@ fn lesen(text: &str, jetzt: Zeitpunkt) -> Option<BTreeMap<String, Zeitpunkt>> {
         if !hex(id, 64)
             || bis > jetzt
             || !hex(commit, 40)
-            || test.is_empty()
-            || !test.split("::").all(|teil| {
+            || testname.is_empty()
+            || !testname.split("::").all(|teil| {
                 !teil.is_empty() && teil.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             })
             || lauf == 0
