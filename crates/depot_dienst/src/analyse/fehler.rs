@@ -16,6 +16,7 @@ use crate::werkbank::{Anlass, Art, Auftrag, Frueher};
 use super::{Zeitraum, ablauf::Ablauf, textdatei};
 
 pub(super) struct Belege {
+    abschluesse: BTreeMap<String, Zeitpunkt>,
     ereignisse: Vec<Ereignis>,
     aufrufzahlen: BTreeMap<Wer, (usize, usize)>,
     anbieter_unlesbar: Option<usize>,
@@ -79,6 +80,7 @@ impl Belege {
         }
         ereignisse.sort_by_key(|e| e.zeit);
         Self {
+            abschluesse: befunde::laden(daten, luecken),
             ereignisse,
             aufrufzahlen,
             anbieter_unlesbar,
@@ -148,7 +150,7 @@ impl Belege {
                 e.beleg
             );
         }
-        befunde::ergaenze(&mut aus, &ereignisse);
+        befunde::ergaenze(&mut aus, &ereignisse, &self.abschluesse);
         if !neue_netzfehler.is_empty() {
             let _ = writeln!(
                 aus,
@@ -394,6 +396,7 @@ mod tests {
         let zeit = Zeitpunkt::frankfurt(tag, 8, 0, 0).ok_or("Zeit")?;
         let eintrag = Eintrag::neu(zeit, Wer::Gemini, Ergebnis::Netz, None);
         let belege = Belege {
+            abschluesse: BTreeMap::new(),
             ereignisse: vec![anbieterfehler(&eintrag).ok_or("Netzfehler fehlt")?],
             aufrufzahlen: BTreeMap::from([(Wer::Gemini, (1, 1))]),
             anbieter_unlesbar: Some(0),
@@ -416,6 +419,7 @@ mod tests {
     fn fehlerampel_zeigt_anbieterluecken_bei_bestaetigtem_journal() {
         for anbieter_unlesbar in [None, Some(1)] {
             let belege = Belege {
+                abschluesse: BTreeMap::new(),
                 ereignisse: Vec::new(),
                 aufrufzahlen: BTreeMap::new(),
                 anbieter_unlesbar,
@@ -502,6 +506,97 @@ mod tests {
         Ok(())
     }
 
+    fn testdienst(wurzel: &Path) -> Dienst {
+        Dienst::neu(
+            wurzel.to_path_buf(),
+            "Testtoken".into(),
+            Box::new(|_, _| std::process::Command::new("beispielprogramm")),
+            Box::new(|_, jetzt| {
+                depot_lage::lagebild(&depot_lage::Umgebung {
+                    jetzt,
+                    journal: depot_lage::Zugang::NichtEingerichtet,
+                    kursquelle: depot_lage::Hinterlegt::Nein,
+                    kursquelle_us: depot_lage::Hinterlegt::Nein,
+                    berater: [
+                        (depot_kern::BeraterId::Dachs, depot_lage::Hinterlegt::Nein),
+                        (depot_kern::BeraterId::Maus, depot_lage::Hinterlegt::Nein),
+                    ],
+                    sperren: Vec::new(),
+                    anbieter: Vec::new(),
+                    anbieter_unlesbar: 0,
+                    ki_halt: None,
+                })
+            }),
+        )
+    }
+
+    #[test]
+    fn s5_abschluss_gilt_nur_bis_zum_letzten_behobenen_beleg() -> Result<(), String> {
+        let wurzel = std::env::temp_dir().join(format!("depot-s5-{}", crate::neues_token()));
+        let daten = wurzel.join("daten");
+        fs::create_dir_all(&daten).map_err(|e| e.to_string())?;
+        let dienst = testdienst(&wurzel);
+        let zeitraum = Zeitraum {
+            von: Datum::neu(2020, 1, 6).ok_or("Tag")?,
+            bis: Datum::neu(2020, 1, 10).ok_or("Tag")?,
+        };
+        let zeit = |tag, s| {
+            Zeitpunkt::frankfurt(Datum::neu(2020, 1, tag).ok_or("Tag")?, 12, 0, s).ok_or("Zeit")
+        };
+        let erfasse = |z| {
+            anbieter::anhaengen(
+                &daten.join(anbieter::DATEI),
+                &Eintrag::neu(z, Wer::Maus, Ergebnis::Guthaben, Some(429)),
+            )
+        };
+        let jetzt = zeit(10, 1)?;
+        let ablauf = Ablauf::laden(&dienst, zeitraum, jetzt, &mut String::new());
+        let bericht = || {
+            let mut luecken = String::new();
+            let belege = Belege::laden(&daten, &ablauf, zeitraum, &mut luecken);
+            (
+                belege.bericht(Some(&[]), zeitraum, &BTreeSet::new()),
+                luecken,
+            )
+        };
+        for tag in 6..=8 {
+            erfasse(zeit(tag, 0)?)?;
+        }
+        let (vorher, _) = bericht();
+        let id = vorher
+            .lines()
+            .find(|z| z.contains("| 3 | 3 |"))
+            .and_then(|z| z.trim_end_matches('|').rsplit('|').next())
+            .ok_or("S5 fehlt")?
+            .trim();
+        assert_eq!(id.len(), 64);
+        assert!(vorher.contains(&zeit(8, 0)?.to_string()));
+        let pfad = daten.join("s5-abschluesse.txt");
+        let zeile = format!("{id};{};{};probe;ci-gruen=42", zeit(8, 0)?, "a".repeat(40));
+        fs::write(&pfad, &zeile).map_err(|e| e.to_string())?;
+        let (nachher, _) = bericht();
+        assert!(!nachher.contains(id));
+        assert_eq!(nachher.matches("Guthaben oder Kontingent").count(), 3);
+        assert_eq!(bericht().0, nachher);
+        fs::write(&pfad, zeile.replace(id, &"b".repeat(64))).map_err(|e| e.to_string())?;
+        assert_eq!(bericht().0, vorher);
+        fs::write(&pfad, format!("{zeile}\nPrivater-Testtext")).map_err(|e| e.to_string())?;
+        let (offen, luecken) = bericht();
+        assert_eq!(offen, vorher);
+        assert!(luecken.contains("S5"));
+        assert!(!luecken.contains("Privater-Testtext"));
+        fs::write(&pfad, &zeile).map_err(|e| e.to_string())?;
+        erfasse(zeit(8, 1)?)?;
+        erfasse(zeit(9, 0)?)?;
+        assert!(!bericht().0.contains(id));
+        erfasse(zeit(10, 0)?)?;
+        let neu = bericht().0;
+        assert_eq!(neu.matches(id).count(), 1);
+        assert!(neu.contains("| 3 | 3 |"));
+        fs::remove_dir_all(wurzel).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     #[test]
     fn bericht_belegt_fehler_pausen_und_erneuten_abruf() -> Result<(), String> {
         use depot_lage::anbieter::{self, Eintrag, Ergebnis, Wer};
@@ -541,27 +636,7 @@ mod tests {
         )
         .map_err(|e| e.to_string())?;
         fs::write(daten.join("ki.halt"), "Privater-Diagnosetext").map_err(|e| e.to_string())?;
-        let dienst = Dienst::neu(
-            wurzel.clone(),
-            "Testtoken".into(),
-            Box::new(|_, _| std::process::Command::new("beispielprogramm")),
-            Box::new(|_, jetzt| {
-                depot_lage::lagebild(&depot_lage::Umgebung {
-                    jetzt,
-                    journal: depot_lage::Zugang::NichtEingerichtet,
-                    kursquelle: depot_lage::Hinterlegt::Nein,
-                    kursquelle_us: depot_lage::Hinterlegt::Nein,
-                    berater: [
-                        (depot_kern::BeraterId::Dachs, depot_lage::Hinterlegt::Nein),
-                        (depot_kern::BeraterId::Maus, depot_lage::Hinterlegt::Nein),
-                    ],
-                    sperren: Vec::new(),
-                    anbieter: Vec::new(),
-                    anbieter_unlesbar: 0,
-                    ki_halt: None,
-                })
-            }),
-        );
+        let dienst = testdienst(&wurzel);
         let zeitraum = Zeitraum { von: tag, bis: tag };
         let mut luecken = String::new();
         let ablauf = Ablauf::laden(&dienst, zeitraum, donnerstag(12, 0)?, &mut luecken);

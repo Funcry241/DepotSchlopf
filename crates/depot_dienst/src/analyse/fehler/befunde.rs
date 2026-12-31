@@ -12,23 +12,86 @@ fn abdruck(ort: &str, art: &str) -> String {
     depot_kern::abdruck::sha256_hex(schluessel.as_bytes())
 }
 
+// Lokale, manuell bestätigte Nachweise. Der Export fragt GitHub nicht ab.
+// Eine fehlerhafte Datei darf keinen Befund verbergen und keinen Freitext ausgeben.
+pub(super) fn laden(daten: &std::path::Path, luecken: &mut String) -> BTreeMap<String, Zeitpunkt> {
+    match super::textdatei(&daten.join("s5-abschluesse.txt")) {
+        Ok(None) => return BTreeMap::new(),
+        Ok(Some(text)) => {
+            if let Some(werte) = crate::jetzt().and_then(|jetzt| lesen(&text, jetzt)) {
+                return werte;
+            }
+        }
+        Err(_) => {}
+    }
+    luecken
+        .push_str("- S5-Abschlüsse unlesbar oder ungültig. Alle Befunde werden weiter gezählt.\n");
+    BTreeMap::new()
+}
+
+fn lesen(text: &str, jetzt: Zeitpunkt) -> Option<BTreeMap<String, Zeitpunkt>> {
+    let hex = |s: &str, n| {
+        s.len() == n
+            && s.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            && s.bytes().any(|b| b != b'0')
+    };
+    let mut werte = BTreeMap::<String, Zeitpunkt>::new();
+    for zeile in text.lines() {
+        let mut felder = zeile.split(';');
+        let id = felder.next()?;
+        let bis = Zeitpunkt::lies(felder.next()?)?;
+        let commit = felder.next()?;
+        let testname = felder.next()?;
+        let lauf = felder.next()?.strip_prefix("ci-gruen=")?;
+        if !lauf.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let lauf = lauf.parse::<u64>().ok()?;
+        if !hex(id, 64)
+            || bis > jetzt
+            || !hex(commit, 40)
+            || testname.is_empty()
+            || !testname.split("::").all(|teil| {
+                !teil.is_empty() && teil.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+            || lauf == 0
+            || felder.next().is_some()
+        {
+            return None;
+        }
+        let alt = werte.entry(id.to_owned()).or_insert(bis);
+        *alt = (*alt).max(bis);
+    }
+    Some(werte)
+}
+
 struct Gruppe {
+    bis: Option<Zeitpunkt>,
     tage: BTreeSet<Datum>,
     anzahl: usize,
     zuletzt: Zeitpunkt,
 }
 
-pub(super) fn ergaenze(aus: &mut String, ereignisse: &[&Ereignis]) {
+pub(super) fn ergaenze(
+    aus: &mut String,
+    ereignisse: &[&Ereignis],
+    abschluesse: &BTreeMap<String, Zeitpunkt>,
+) {
     let mut gruppen = BTreeMap::new();
     for e in ereignisse {
         let Some(tag) = e.zeit.frankfurt_tag() else {
             continue;
         };
         let gruppe = gruppen.entry((e.ort, e.ursache)).or_insert_with(|| Gruppe {
+            bis: abschluesse.get(&abdruck(e.ort, e.ursache)).copied(),
             tage: BTreeSet::new(),
             anzahl: 0,
             zuletzt: e.zeit,
         });
+        if gruppe.bis.is_some_and(|bis| e.zeit <= bis) {
+            continue;
+        }
         gruppe.tage.insert(tag);
         gruppe.anzahl = gruppe.anzahl.saturating_add(1);
         gruppe.zuletzt = gruppe.zuletzt.max(e.zeit);
@@ -44,17 +107,18 @@ pub(super) fn ergaenze(aus: &mut String, ereignisse: &[&Ereignis]) {
                 "\n### Wiederkehrende Störungen im Zeitraum\n\n",
                 "Gleicher Ort und gleiche Ursache an mindestens drei Frankfurter Kalendertagen. ",
                 "Mehrere Belege am selben Tag zählen als ein Tag.\n\n",
-                "| Ort | Ursache | Belege | Tage | Zuletzt | Fingerabdruck |\n",
-                "|---|---|---:|---:|---|---|\n",
+                "| Ort | Ursache | Belege | Tage | Zuletzt | Zuletzt (UTC) | Fingerabdruck |\n",
+                "|---|---|---:|---:|---|---|---|\n",
             ));
             titel = true;
         }
         let _ = writeln!(
             aus,
-            "| {ort} | {art} | {} | {} | {} | {} |",
+            "| {ort} | {art} | {} | {} | {} | {} | {} |",
             gruppe.anzahl,
             gruppe.tage.len(),
             zeit_text(gruppe.zuletzt),
+            gruppe.zuletzt,
             abdruck(ort, art)
         );
     }
@@ -62,7 +126,32 @@ pub(super) fn ergaenze(aus: &mut String, ereignisse: &[&Ereignis]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Ereignis, Zeitpunkt, ergaenze, zeit_text};
+    use super::{Ereignis, Zeitpunkt, zeit_text};
+    fn ergaenze(aus: &mut String, ereignisse: &[&Ereignis]) {
+        super::ergaenze(aus, ereignisse, &std::collections::BTreeMap::new());
+    }
+    #[test]
+    fn nur_vollstaendige_abschluesse_zaehlen() -> Result<(), String> {
+        let jetzt = Zeitpunkt::lies("2026-11-12T08:00:00Z").ok_or("Zeit")?;
+        let id = super::abdruck("Abruf", "Netz");
+        let commit = "a".repeat(40);
+        let zeile = format!("{id};{jetzt};{commit};probe;ci-gruen=42");
+        let alt = zeile.replace("08:00:00", "07:59:59");
+        let text = format!("{zeile}\r\n{alt}\r\n{zeile}\r\n");
+        let daten = super::lesen(&text, jetzt).ok_or("Abschluss")?;
+        assert_eq!(daten.get(&id), Some(&jetzt));
+        for falsch in [
+            zeile.replace("ci-gruen", "ci-rot"),
+            zeile.replace("=42", "=0"),
+            zeile.replace("probe", ""),
+            zeile.replace(&commit, "abc"),
+            zeile.replace("08:00:00", "08:00:01"),
+            format!("{zeile};Zusatz"),
+        ] {
+            assert!(super::lesen(&format!("{zeile}\n{falsch}"), jetzt).is_none());
+        }
+        Ok(())
+    }
 
     fn stoerung(utc: &str) -> Result<Ereignis, String> {
         Ok(Ereignis {
