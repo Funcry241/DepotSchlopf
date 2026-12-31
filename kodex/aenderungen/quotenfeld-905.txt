@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Im Papierkern die EUNL-Wahl beim Verkauf achten und Aktienziele neben dem endgültigen EUNL-Ziel anteilig kürzen.
+pfade:
+crates/depot_sim/src/kernanlage.rs
+crates/depot_sim/src/kernanlage/quote.rs
+crates/depot_sim/src/lauf.rs
+crates/depot_sim/tests/papiertag.rs

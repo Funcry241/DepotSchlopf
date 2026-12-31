@@ -5505,3 +5505,149 @@ fn erster_montag_2027_nutzt_je_boerse_den_letzten_schluss() -> Result<(), String
     assert!(vorbedingung(j.gleiche_ab(&k), "Abgleich")?.is_empty());
     Ok(())
 }
+
+#[test]
+fn satelliten_f1_erhoehung() -> Result<(), String> {
+    satellitenprobe(Some(9500), 3000, false, false, 0, 4)
+}
+
+#[test]
+fn satelliten_f2_pause() -> Result<(), String> {
+    satellitenprobe(None, 3000, false, false, 0, 4)
+}
+
+#[test]
+fn satelliten_f3_kleine_senkung() -> Result<(), String> {
+    satellitenprobe(Some(8000), 3000, false, false, 0, 4)
+}
+
+#[test]
+fn satelliten_ersatz_nach_kuerzung() -> Result<(), String> {
+    satellitenprobe(Some(6000), 3000, false, true, 0, 2)
+}
+
+#[test]
+fn satelliten_verkauf_nur_bis_zur_wahl() -> Result<(), String> {
+    satellitenprobe(Some(6000), 4000, false, false, 15, 19)?;
+    satellitenprobe(Some(6000), 5000, false, false, 15, 19)
+}
+
+#[test]
+fn satelliten_fuenf_tage_sperre() -> Result<(), String> {
+    satellitenprobe(Some(6000), 3000, true, false, 0, 4)
+}
+
+#[test]
+fn satelliten_passend_ohne_kuerzung() -> Result<(), String> {
+    satellitenprobe(None, 800, false, false, 0, 4)
+}
+
+fn satellitenprobe(
+    quote: Option<i64>,
+    ziel: i64,
+    sperre: bool,
+    ausfall: bool,
+    verkauf: u64,
+    kauf: u64,
+) -> Result<(), String> {
+    let ort = Ort::neu()?;
+    let mut j = ort.oeffnen()?;
+    let eunl = vorbedingung(Isin::neu("IE00B4L5Y983"), "EUNL")?;
+    let sap = sap()?;
+    let liste = Universum::neu(vec![
+        Instrument {
+            isin: eunl.clone(),
+            name: "EUNL".into(),
+            art: InstrumentArt::EtfPhysischUcits,
+        },
+        Instrument {
+            isin: sap.clone(),
+            name: "SAP".into(),
+            art: InstrumentArt::Aktie,
+        },
+    ]);
+    let mut topf_a = vorbedingung(Topf::neu(TopfId::A, Cent(50_000)), "Topf A")?;
+    topf_a.setze_bestand(eunl.clone(), 45);
+    let topf_b = vorbedingung(Topf::neu(TopfId::B, Cent(500_000)), "Topf B")?;
+    let toepfe = if sperre {
+        start()?
+    } else {
+        vec![topf_a, topf_b]
+    };
+    let mut k = Papierdatei::oeffnen(&ort.konto, false, &toepfe)?;
+    let preise = [(&eunl, "100", "100"), (&sap, "100", "100")];
+    belege(&mut j, 5, &preise)?;
+    let datum = if sperre {
+        let stimme = || QuotenStimme {
+            quote: Some(9000),
+            zweit: Some(9000),
+            ..kernstimme()
+        };
+        vorbedingung(
+            papiertag(
+                &mut j,
+                tag(5)?,
+                &liste,
+                &toepfe,
+                &mut stimme(),
+                &mut stimme(),
+                &mut k,
+            ),
+            "Aufbau",
+        )?;
+        belege(&mut j, 6, &preise)?;
+        kernkauf_ausfuehren(&mut j, &liste, &toepfe, &mut k)?;
+        belege(&mut j, 9, &preise)?;
+        tag(9)?
+    } else {
+        tag(5)?
+    };
+    let vorher = j.stand().auftraege().len();
+    let (mut buch, _) = kaeufer(datum, &sap);
+    let vorschlag = some(
+        buch.antworten
+            .get_mut(&datum)
+            .and_then(|a| a.vorschlag.as_mut()),
+        "Aktienvorschlag",
+    )?;
+    vorschlag.zielgewichte_bp.insert(sap.clone(), ziel);
+    vorschlag.erwartung_bp.insert(sap.clone(), Some(500));
+    let mut dachs = Kernwahl(buch, quote);
+    let mut maus = QuotenStimme {
+        quote: None,
+        zweit: quote,
+        ausfall,
+        ..kernstimme()
+    };
+    let aus = papiertag(
+        &mut j, datum, &liste, &toepfe, &mut dachs, &mut maus, &mut k,
+    );
+    assert!(matches!(aus, Ok(Ausgang::Abgeschlossen { .. })), "{aus:?}");
+    let orders = some(j.stand().auftraege().get(vorher..), "Neue Aufträge")?;
+    let menge = |isin: &Isin| {
+        orders
+            .iter()
+            .filter(|a| &a.beleg.isin == isin)
+            .map(|a| a.beleg.stueck)
+            .sum::<u64>()
+    };
+    assert_eq!(menge(&eunl), verkauf, "{orders:?}");
+    assert_eq!(menge(&sap), kauf, "{orders:?}");
+    let gekuerzt = j
+        .stand()
+        .begruendungen()
+        .iter()
+        .any(|(_, _, t)| t.contains("Satelliten auf"));
+    assert_eq!(gekuerzt, ziel > if verkauf == 0 { 1000 } else { 4000 });
+    if verkauf > 0 {
+        // Nach Versand und vor Ausführung beide Dateien neu öffnen.
+        assert_eq!(orders.len(), 2);
+        drop(k);
+        drop(j);
+        let mut j = ort.oeffnen()?;
+        let mut k = Papierdatei::oeffnen(&ort.konto, true, &toepfe)?;
+        belege(&mut j, 6, &preise)?;
+        kernkauf_ausfuehren(&mut j, &liste, &toepfe, &mut k)?;
+    }
+    Ok(())
+}

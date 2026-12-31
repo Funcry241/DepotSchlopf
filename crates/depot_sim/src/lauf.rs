@@ -2262,7 +2262,7 @@ fn topf_zyklus(
 
 type Kernplan = (depot_regelwerk::Entscheidung, Option<Vorschlag>, Isin);
 fn papierplan(
-    j: &Journal,
+    j: &mut Journal,
     z: &Zyklus<'_>,
     eingabe: &Eingabe<'_>,
     frei: Cent,
@@ -2278,6 +2278,27 @@ fn papierplan(
         && antwort.erstmeinung == Erstmeinung::Verwertbar;
     let regel = (antwort.ersatzkauf, antwort.wiederholung.as_ref());
     let plan = quote::plan(j, eingabe, z.tag.datum, frei, tausch, erlaubt, regel);
+    if let (Some(vorher), Some((_, Some(nachher), isin))) = (eingabe.vorschlag, &plan)
+        && vorher
+            .zielgewichte_bp
+            .iter()
+            .any(|(i, bp)| i != isin && nachher.zielgewichte_bp.get(i) != Some(bp))
+        && let Some(ziel) = nachher.zielgewichte_bp.get(isin)
+    {
+        let summe: i64 = nachher
+            .zielgewichte_bp
+            .iter()
+            .filter(|(i, _)| *i != isin)
+            .map(|(_, bp)| bp)
+            .sum();
+        let id = eingabe.topf.id();
+        j.begruende(
+            z.tag.datum,
+            REGELWERK,
+            &format!("Topf {id:?}: Satelliten auf {summe} bp gekürzt, EUNL hält {ziel} bp"),
+        )
+        .map_err(journal)?;
+    }
     // Ohne EUNL-Kurs und ohne EUNL-Bestand gibt es nichts zu halten: der Regelplan gilt.
     let ohne_kern = depot_kern::Isin::neu(crate::kernanlage::EUNL)
         .is_ok_and(|isin| eingabe.topf.stueck(&isin) == 0 && eingabe.kurse.kurs(&isin).is_none());
