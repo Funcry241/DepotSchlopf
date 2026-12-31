@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Bestehende V3-Hauptprüfung und Folgevorschläge aus #546 und #780 zusammenführen. Fehlende KI-Aufrufe in den Papiereinstellungen neutral kennzeichnen und die Bereitschaft am Montagmorgen prüfen.
+pfade:
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/einrichtung.rs
+crates/depot_lage/src/betrieb.rs
+docs/befunde/v3-hauptvergleich.md

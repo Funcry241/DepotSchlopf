@@ -2130,7 +2130,11 @@ fn gesamtstatus_teil(z: &Zustand, einrichtung: bool) -> String {
     if einrichtung && let Some(lage) = &z.lage {
         for kontakt in &lage.bild.ki_kontakte {
             if !b.gruende().contains(kontakt) {
-                let _ = write!(s, "<p>{}</p>", maskiere(kontakt));
+                if kontakt.ends_with(depot_lage::betrieb::KEIN_KI_AUFRUF) {
+                    let _ = write!(s, r#"<p class="ki-details">{}</p>"#, maskiere(kontakt));
+                } else {
+                    let _ = write!(s, "<p>{}</p>", maskiere(kontakt));
+                }
             }
         }
     }
