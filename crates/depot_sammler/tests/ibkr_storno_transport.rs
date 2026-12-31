@@ -13,6 +13,7 @@ use ibapi::{Client, Error, IncomingMessages, OutgoingMessages};
 mod ibkr_storno_journal;
 
 const FRIST: Duration = Duration::from_secs(5);
+const JOURNALFRIST: Duration = Duration::from_secs(30);
 const SCHRITT: Duration = Duration::from_millis(5);
 const CLIENT: i32 = 356;
 const ORDER: u8 = 41;
@@ -120,18 +121,19 @@ fn annehmen(listener: &TcpListener) -> io::Result<Option<TcpStream>> {
 
 #[test]
 fn verbindungsabbruch_nach_einzelnem_storno_beendet_abo_ohne_neue_verbindung() -> io::Result<()> {
-    pruefe_stornoabbruch(0, storno_an_fake)
+    pruefe_stornoabbruch(0, |adresse, _| storno_an_fake(adresse))
 }
 
 fn pruefe_stornoabbruch(
     kontoabrufe: usize,
-    arbeite: impl FnOnce(SocketAddr) -> Result<(), String> + Send + 'static,
+    arbeite: impl FnOnce(SocketAddr, mpsc::Sender<()>) -> Result<(), String> + Send + 'static,
 ) -> io::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;
     let adresse = listener.local_addr()?;
     let (sender, empfang) = mpsc::sync_channel(1);
-    let client = thread::spawn(move || sender.send(arbeite(adresse)));
+    let (beginn_abruf, abrufe) = mpsc::channel();
+    let client = thread::spawn(move || sender.send(arbeite(adresse, beginn_abruf)));
 
     let beginn = Instant::now();
     let mut strom = loop {
@@ -150,6 +152,11 @@ fn pruefe_stornoabbruch(
     strom.set_write_timeout(Some(FRIST))?;
     handschlag(&mut strom)?;
     for _ in 0..kontoabrufe {
+        // Zwischen den Abrufen prüft das Journal u. a. den Abdruck der laufenden Datei.
+        // Die TCP-Lesefrist gilt ab Abrufbeginn, nicht schon während dieser lokalen Arbeit.
+        abrufe.recv_timeout(JOURNALFRIST).map_err(|fehler| {
+            io::Error::other(format!("Kontoabruf nach Journalprüfung fehlt: {fehler}"))
+        })?;
         let abruf = rahmen_lesen(&mut strom)?;
         assert!(abruf.starts_with(&nachricht(
             OutgoingMessages::RequestManagedAccounts as i32,
