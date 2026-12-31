@@ -19,8 +19,7 @@
 
 use std::collections::VecDeque;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::OnceLock;
 
 use depot_journal::{Journal, JournalFehler, KursBeleg, vermerk_fuer};
 use depot_kern::{
@@ -30,7 +29,8 @@ use depot_kern::{
 use depot_sim::abstimmung::{AbstimmungsAntwort, AbstimmungsStand};
 use depot_sim::{Antwort, Drehbuch, Urteil, papiertag};
 
-static ZAEHLER: AtomicU32 = AtomicU32::new(0);
+mod hilfe;
+use hilfe::{Ort, Vorlage};
 
 const STARTWERTE: [u64; 3] = [0x5EED_0001, 0xD0C5_2026, 0x0DAC_115E];
 
@@ -60,35 +60,6 @@ fn vorbedingung<T, E: std::fmt::Debug>(r: Result<T, E>, was: &str) -> Result<T, 
 
 fn some<T>(o: Option<T>, was: &str) -> Result<T, String> {
     o.ok_or_else(|| format!("Vorbedingung {was}"))
-}
-
-struct Ort {
-    dir: PathBuf,
-    journal: PathBuf,
-    konto: PathBuf,
-}
-
-impl Ort {
-    fn neu() -> Result<Ort, String> {
-        let n = ZAEHLER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("depot_abstimmung_{}_{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        vorbedingung(fs::create_dir_all(&dir), "Testverzeichnis")?;
-        let journal = dir.join("journal.txt");
-        vorbedingung(Journal::einrichten(&journal), "Einrichtung")?;
-        let konto = dir.join("papierkonto.txt");
-        Ok(Ort {
-            dir,
-            journal,
-            konto,
-        })
-    }
-}
-
-impl Drop for Ort {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-    }
 }
 
 fn tag() -> Result<Datum, String> {
@@ -354,11 +325,19 @@ fn gesehen_fremd(s: &Spieler) -> Vec<Stand> {
 }
 
 fn pruefe(runden: &[(Zug, Zug)]) -> Result<Vec<String>, String> {
+    static KURSE: OnceLock<Result<Vorlage, String>> = OnceLock::new();
     let mut a = spieler(BeraterId::Dachs, runden.iter().map(|(a, _)| *a).collect())?;
     let mut b = spieler(BeraterId::Maus, runden.iter().map(|(_, b)| *b).collect())?;
-    let ort = Ort::neu()?;
-    let mut j = vorbedingung(Journal::oeffnen(&ort.journal), "Journal")?;
-    belege(&mut j)?;
+    let (ort, mut j) = KURSE
+        .get_or_init(|| {
+            let ort = Ort::neu()?;
+            let mut j = ort.oeffnen()?;
+            belege(&mut j)?;
+            Vorlage::lesen(&ort, j)
+        })
+        .as_ref()
+        .map_err(Clone::clone)?
+        .kopie()?;
     let mut k = depot_sim::Papierdatei::oeffnen(&ort.konto, false, &start()?)?;
     papiertag(
         &mut j,
@@ -454,7 +433,10 @@ fn abstimmung_fuehrt_nur_aus_was_beide_zuletzt_tragen() -> Result<(), String> {
             folgen.push(f);
         }
     }
-    let offen = pruefe_abstimmungsfolgen(&folgen, 4, pruefe)?;
+    // Unter Windows laufen bereits mehrere Testprogramme mit eigenen Journalen parallel.
+    // Die 220 Folgen hier nacheinander prüfen, die Parallelitätsgegenprobe bleibt separat.
+    let arbeiter = if cfg!(windows) { 1 } else { 4 };
+    let offen = pruefe_abstimmungsfolgen(&folgen, arbeiter, pruefe)?;
     if offen.is_empty() {
         Ok(())
     } else {

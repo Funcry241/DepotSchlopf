@@ -714,6 +714,17 @@ impl Zustand {
                  Einrichtung."
                     .into(),
             ]),
+            // Ein KI-Netzfehler ändert nichts am abgeschalteten Zeitplan: weiter „Pausiert“,
+            // der Fehler bleibt als Grund sichtbar. „Eingeschränkt“ selbst sperrt keinen Auftrag.
+            (Betrieb::Eingeschraenkt(mut g), None) if !self.zeitplan.an => {
+                g.insert(
+                    0,
+                    "Zeitplan aus. Die Updateprüfung bleibt aktiv. Einschalten unter \
+                     Einrichtung."
+                        .into(),
+                );
+                Betrieb::Pausiert(g)
+            }
             (b, None) => b,
         })
     }
