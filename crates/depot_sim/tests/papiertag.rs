@@ -5232,3 +5232,51 @@ fn ersatzkauf_bleibt_halb_auch_mit_papierquote() -> Result<(), String> {
     assert_eq!(ohne, mit, "ohne / mit Quote");
     Ok(())
 }
+
+/// Leitmaus #2600: Gefragt, aber ohne gültige Erstquote, bleibt der Bestand. Das gilt auch,
+/// wenn es noch nie eine gültige Quote gab. Kein Rückfall auf die alte 30-%-Kernlogik.
+#[test]
+fn fehlende_erstquote_haelt_bestand_auch_beim_erststart() -> Result<(), String> {
+    let eunl = vorbedingung(Isin::neu("IE00B4L5Y983"), "EUNL")?;
+    let liste = Universum::neu(vec![Instrument {
+        isin: eunl.clone(),
+        name: "EUNL".into(),
+        art: InstrumentArt::EtfPhysischUcits,
+    }]);
+    let ort = Ort::neu()?;
+    let mut j = ort.oeffnen()?;
+    belege(&mut j, 5, &[(&eunl, "100", "100")])?;
+    let mut k = konto(&ort, &j)?;
+    let stimme = |quote| QuotenStimme {
+        quote,
+        zweit: None,
+        sap: None,
+        antwort: None,
+        ausfall: false,
+    };
+    // Topf A ungültig (10001 bp), Topf B ohne Quote.
+    let (mut dachs, mut maus) = (stimme(Some(10_001)), stimme(None));
+    let aus = papiertag(
+        &mut j,
+        tag(5)?,
+        &liste,
+        &start()?,
+        &mut dachs,
+        &mut maus,
+        &mut k,
+    );
+    assert!(matches!(aus, Ok(Ausgang::Abgeschlossen { .. })), "{aus:?}");
+    assert!(
+        j.stand().auftraege().is_empty(),
+        "{:?}",
+        j.stand().auftraege()
+    );
+    let pausen = j
+        .stand()
+        .begruendungen()
+        .iter()
+        .filter(|(_, w, _)| w == "EUNL-Pause")
+        .count();
+    assert_eq!(pausen, 2);
+    Ok(())
+}

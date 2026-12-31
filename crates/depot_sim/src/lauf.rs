@@ -2270,16 +2270,24 @@ fn papierplan(
     use crate::kernanlage::quote;
     let offen =
         antwort.kernanlage_erlaubnis != KernanlageErlaubnis::Gesperrt && z.gesperrt.is_empty();
-    if quote::aktiv(j.stand(), eingabe.topf.id()) {
+    let id = eingabe.topf.id();
+    if quote::aktiv(j.stand(), id) || quote::heute_gefragt(j.stand(), id, z.tag.datum) {
         let erlaubt = offen
             && antwort.kernanlage_erlaubnis == KernanlageErlaubnis::Frei
             && !antwort.ersatzkauf
             && !kostensperre
             && antwort.erstmeinung != Erstmeinung::Ruhetag;
         let regel = (antwort.ersatzkauf, antwort.wiederholung.as_ref());
-        return quote::plan(j, eingabe, z.tag.datum, frei, tausch, erlaubt, regel)
-            .map(Some)
-            .ok_or_else(|| halt("EUNL-Kern nicht bewertbar"));
+        let plan = quote::plan(j, eingabe, z.tag.datum, frei, tausch, erlaubt, regel);
+        // Ohne EUNL-Kurs und ohne EUNL-Bestand gibt es nichts zu halten: der Regelplan gilt.
+        let ohne_kern = depot_kern::Isin::neu(crate::kernanlage::EUNL).is_ok_and(|isin| {
+            eingabe.topf.stueck(&isin) == 0 && eingabe.kurse.kurs(&isin).is_none()
+        });
+        return match plan {
+            Some(p) => Ok(Some(p)),
+            None if ohne_kern => Ok(None),
+            None => Err(halt("EUNL-Kern nicht bewertbar")),
+        };
     }
     Ok(if offen {
         plane_kernfolge(j, eingabe, ent, frei, antwort, tausch)

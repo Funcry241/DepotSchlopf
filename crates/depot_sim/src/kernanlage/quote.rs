@@ -10,6 +10,7 @@ use depot_regelwerk::{
 
 const BELEG: &str = "EUNL-Quote";
 const ZWEIT: &str = "EUNL-Zweitquote";
+const PAUSE: &str = "EUNL-Pause";
 type Stimme = (i64, String);
 #[derive(Default)]
 pub(crate) struct Wahl {
@@ -142,15 +143,11 @@ pub(crate) fn buche(
             .map_err(journal)?;
         }
     }
+    // Auch vor der ersten gültigen Quote: Gefragt, aber keine gültige Antwort heißt Bestand
+    // halten, kein Rückfall auf die alte 30-%-Kernlogik (Leitmaus #2600).
     let Some((bp, grund)) = wahl.eigene.filter(|(bp, _)| (0..=10_000).contains(bp)) else {
-        if aktiv(j.stand(), id) {
-            j.begruende(
-                tag,
-                "EUNL-Pause",
-                &format!("{id:?} keine gültige neue Quote"),
-            )
+        j.begruende(tag, PAUSE, &format!("{id:?} keine gültige neue Quote"))
             .map_err(journal)?;
-        }
         return Ok(());
     };
     let andere = wahl
@@ -186,6 +183,14 @@ pub(crate) fn aktiv(s: &Stand, id: TopfId) -> bool {
     letzte(s, id).is_some()
 }
 
+/// Wurde die Topf-KI heute nach der Quote gefragt? Dann gilt nur noch der Quotenweg.
+pub(crate) fn heute_gefragt(s: &Stand, id: TopfId, d: Datum) -> bool {
+    let anfang = format!("{id:?} ");
+    s.begruendungen()
+        .iter()
+        .any(|(tag, w, t)| *tag == d && (w == BELEG || w == PAUSE) && t.starts_with(&anfang))
+}
+
 fn rueckfall(s: &Stand, id: TopfId) -> Option<i64> {
     let prefix = format!("{id:?} ");
     s.begruendungen()
@@ -205,9 +210,10 @@ fn rueckfall(s: &Stand, id: TopfId) -> Option<i64> {
 
 fn wahl(s: &Stand, id: TopfId, d: Datum, ist: i64) -> Option<i64> {
     let anfang = format!("{id:?} ");
-    let (_, _, t) = s.begruendungen().iter().rev().find(|(tag, w, t)| {
-        *tag == d && (w == BELEG || w == "EUNL-Pause") && t.starts_with(&anfang)
-    })?;
+    let (_, _, t) =
+        s.begruendungen().iter().rev().find(|(tag, w, t)| {
+            *tag == d && (w == BELEG || w == PAUSE) && t.starts_with(&anfang)
+        })?;
     let t = t.strip_prefix(&anfang)?;
     let eigen = t.split_whitespace().next()?.parse().ok()?;
     let prefix = format!("{id:?} ");

@@ -10,7 +10,7 @@ use depot_kern::{Cent, Isin, Preis, Topf, Vorschlag};
 use depot_regelwerk::{Eingabe, Entscheidung, Richtung};
 
 pub const KERNANLAGE: &str = "Kernanlage";
-const EUNL: &str = "IE00B4L5Y983";
+pub(crate) const EUNL: &str = "IE00B4L5Y983";
 const ZIEL_BP: i64 = 3_000;
 pub(crate) const LIMIT_BP: i64 = 100;
 
