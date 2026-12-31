@@ -1,0 +1,47 @@
+name: G01-Cache messen
+on:
+  push:
+    branches: [gitmaus/g01-messung]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        runde: [1, 2, 3]
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Testprogramm und Abhängigkeiten vorbereiten
+        run: |
+          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/g01-bau"
+          "CARGO_TARGET_DIR=$env:CARGO_TARGET_DIR" >> $env:GITHUB_ENV
+          rustup toolchain install
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo fetch --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --offline --locked -p depot_kodex --test befunde_compiler --no-run
+      - name: Leerer Sondenbauordner
+        run: |
+          if (Test-Path "$env:CARGO_TARGET_DIR/kodex-sonde") { throw 'kein Kaltstart' }
+          cargo test --offline --locked -p depot_kodex --test befunde_compiler
+      - name: Nur Messcache dieses Laufs speichern
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        with:
+          path: ${{ runner.temp }}/g01-bau/kodex-sonde
+          key: messung-g01-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.runde }}
+      - name: Bisherigen Sondenbauordner beiseitelegen
+        run: Move-Item "$env:CARGO_TARGET_DIR/kodex-sonde" "$env:RUNNER_TEMP/sonde-vorher"
+      - name: Sondenbauordner wiederherstellen
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        with:
+          path: ${{ runner.temp }}/g01-bau/kodex-sonde
+          key: messung-g01-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.runde }}
+          fail-on-cache-miss: true
+      - name: Wiederhergestellter Sondenbauordner
+        run: cargo test --offline --locked -p depot_kodex --test befunde_compiler

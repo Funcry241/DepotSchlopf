@@ -1,0 +1,6 @@
+klasse: KodexAenderung
+zweck: Auf einem eigenen Messzweig die vollständige Compilerprobe G01 mit leerem und wiederhergestelltem Bauordner vergleichen. Eigene Messschlüssel ohne Bezug zu den Pflichtjobs.
+pfade:
+.github/workflows/g01-messung.yml
+kodex/festschreibung.txt
+kodex/freigaben/g01-messung.txt
