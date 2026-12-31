@@ -261,3 +261,134 @@ fn offene_echtorder_ueberlebt_sicherung_ruecksicherung_und_zwei_neustarts() -> R
     assert_eq!(lage(&pfad)?, vorher);
     Ok(())
 }
+
+#[cfg(test)]
+mod prozessprobe {
+    use super::{
+        Bereich, ECHT_JOURNAL, ECHT_KONTOART, ECHT_VERMERK, Echt, Journal, PROBEN, Path, archiv,
+        baum, bereichshalt, fs, gesperrt, mit_probekopie, quelle,
+    };
+    const RUHEND: [&str; 5] = [
+        "erstfreigabe-probe.txt",
+        "echt-abnahme-v1.txt",
+        "leseabgleich.txt",
+        "echt-schalter.txt",
+        "postausgang/offen.json",
+    ];
+
+    fn pruefe_prozessstand(p: &Path) -> Result<(), String> {
+        gesperrt(p)?;
+        assert!(bereichshalt::nothalt_aktiv(p)?);
+        assert!(p.join(baum::E3).is_file() && p.join(baum::SPERRE).is_file());
+        for name in RUHEND {
+            assert!(
+                !p.join("echt")
+                    .join(name)
+                    .try_exists()
+                    .map_err(|e| e.to_string())?
+            );
+            assert!(p.join("echt/ruhend").join(name).is_file());
+        }
+        let b = Bereich::<Echt>::laden(p)
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("Konto")?;
+        assert!(bereichshalt::ist_bereichshalt(p, b.daten())?);
+        let j = Journal::oeffnen(&b.daten().join("journal.txt")).map_err(|e| format!("{e:?}"))?;
+        let a = j.stand().auftrag(1).ok_or("Auftrag")?;
+        assert_eq!(
+            (
+                a.gefuellt(),
+                a.offen_stueck(),
+                j.stand().offene_auftraege().count()
+            ),
+            (4, 6, 1)
+        );
+        Ok(())
+    }
+
+    // Beide Kinder öffnen dieselbe temporäre Rücksicherung. Kein Dienst, kein Gateway.
+    #[test]
+    fn r05_zwei_prozesse() -> Result<(), String> {
+        const KIND: &str = "DEPOTSCHLOPF_R05_TESTKIND";
+        const BELEG: &str = "R05 Sperre und Rest geprüft";
+        let fehler = |e: std::io::Error| e.to_string();
+        if let Some(kennung) = std::env::var_os(KIND) {
+            let p = std::env::current_dir().map_err(fehler)?;
+            assert_eq!(p.file_name(), Some(kennung.as_os_str()));
+            assert!(p.join(baum::SPERRE).is_file());
+            pruefe_prozessstand(&p)?;
+            println!("{BELEG}");
+            return Ok(());
+        }
+
+        let _probe = PROBEN.lock().map_err(|e| e.to_string())?;
+        let ort = quelle()?;
+        let d = ort.projekt().join("daten");
+        let b = Bereich::<Echt>::laden(&d)
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("Konto")?;
+        for (name, wert) in [
+            ("journal.txt", ECHT_JOURNAL),
+            ("journal.vermerk", ECHT_VERMERK),
+            ("gateway-kontoart.txt", ECHT_KONTOART),
+        ] {
+            fs::write(b.daten().join(name), wert).map_err(fehler)?;
+        }
+        bereichshalt::setzen(b.daten())?;
+        bereichshalt::nothalt(&d)?;
+        fs::create_dir_all(d.join("echt/postausgang")).map_err(fehler)?;
+        for name in [
+            "erstfreigabe-probe.txt",
+            "echt-abnahme-v1.txt",
+            "postausgang/offen.json",
+        ] {
+            fs::write(d.join("echt").join(name), name).map_err(fehler)?;
+        }
+        let sicherung = archiv(&ort)?;
+        mit_probekopie(&sicherung, |p| {
+            for lauf in 1..=2 {
+                let aus = std::process::Command::new(std::env::current_exe().map_err(fehler)?)
+                    .args([
+                        "--exact",
+                        "sicherung::schutztests::prozessprobe::r05_zwei_prozesse",
+                        "--nocapture",
+                    ])
+                    .current_dir(p)
+                    .env(KIND, p.file_name().ok_or("Probe ohne Ordnernamen")?)
+                    .output()
+                    .map_err(fehler)?;
+                // Ein falscher Testfilter liefert auch bei null Tests Exitcode 0.
+                let text = String::from_utf8_lossy(&aus.stdout);
+                assert!(
+                    aus.status.success() && text.contains(BELEG),
+                    "Prozess {lauf}: {text} {}",
+                    String::from_utf8_lossy(&aus.stderr)
+                );
+                for name in [
+                    "journal.txt",
+                    "journal.vermerk",
+                    "not-halt",
+                    "halt-generation.txt",
+                    "echt/journal.txt",
+                    "echt/journal.vermerk",
+                ] {
+                    assert_eq!(
+                        fs::read(p.join(name)).map_err(fehler)?,
+                        fs::read(d.join(name)).map_err(fehler)?,
+                        "{name}"
+                    );
+                }
+                for name in RUHEND {
+                    assert_eq!(
+                        fs::read(p.join("echt/ruhend").join(name)).map_err(fehler)?,
+                        fs::read(d.join("echt").join(name)).map_err(fehler)?,
+                        "{name}"
+                    );
+                }
+            }
+            Ok(())
+        })?;
+        assert_eq!(Bereich::<Echt>::ruecksicherung_offen(&d), Ok(false));
+        Ok(())
+    }
+}

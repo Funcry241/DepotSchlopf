@@ -417,7 +417,7 @@ impl Kaufbudget {
     fn bedarf(self, g: &Grenzen, volumen: Cent) -> Option<Cent> {
         let gebuehr = g.gebuehren().fuer(volumen)?;
         let betrag = volumen.checked_add(gebuehr)?;
-        if matches!(self, Self::Fristschatten(_)) {
+        if matches!(self, Self::Fristschatten(_) | Self::Papierkern(..)) {
             // Der Papierlauf reserviert zusätzlich die Gebühr für den künftigen Ausstieg.
             betrag.checked_add(gebuehr)
         } else {
@@ -1834,6 +1834,35 @@ mod park_tests {
         kaufbudget: Option<i64>,
     ) -> Result<Entscheidung, String> {
         probe(bargeld, bestand, ziele, park, kaufbudget, false)
+    }
+    /// Dachs zu #2691: Der Papierkern plant jeden Kauf so, dass Volumen, Gebühr und die
+    /// Ausstiegsreserve des Papiermodells (dieselbe Gebühr noch einmal) ins Bargeld passen.
+    #[test]
+    fn papierkern_deckt_ausstiegsreserve() -> Result<(), String> {
+        let g = Grenzen::standard();
+        let voll: &[&[(&str, i64)]] = &[
+            &[(ETF, 10_000)],
+            &[(SAP, 2500), (ALV, 2500), (BASF, 2500), (BAYER, 2500)],
+        ];
+        for (bargeld, ziele) in (20_000..520_000)
+            .step_by(997)
+            .flat_map(|b| voll.iter().map(move |z| (b, *z)))
+        {
+            let plan = probe(bargeld, &[], ziele, None, None, true)?;
+            let mut gesamt = Cent::NULL;
+            for k in &plan.kaeufe {
+                let a = k.auftrag();
+                let volumen = a.limit.mal_stueck(a.stueck).ok_or("Volumen")?;
+                let gebuehr = g.gebuehren().fuer(volumen).ok_or("Gebühr")?;
+                gesamt = [volumen, gebuehr, gebuehr]
+                    .into_iter()
+                    .try_fold(gesamt, Cent::checked_add)
+                    .ok_or("Summe")?;
+            }
+            assert!(bargeld < 100_000 || !plan.kaeufe.is_empty(), "{bargeld}");
+            assert!(gesamt <= Cent(bargeld), "{bargeld}: {gesamt:?}");
+        }
+        Ok(())
     }
     #[test]
     fn nur_papierkern_darf_ueber_vierzig_prozent() -> Result<(), String> {

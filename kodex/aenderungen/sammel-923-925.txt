@@ -1,0 +1,14 @@
+klasse: Funktion
+zweck: R05 prüft die Rücksicherung in zwei frischen Testprozessen und die Sperrmeldung des Dienstes. R06 · EZB-Tageskurs bei Tiingo-Schlusskursen auch ohne Eröffnung für belegte Bardividenden sichern. Im Papierkern die EUNL-Wahl beim Verkauf achten und Aktienziele neben dem endgültigen EUNL-Ziel anteilig kürzen. Jeden Papierkern-Kauf mit Gebühr und Ausstiegsreserve des Papiermodells planen (Forum #2691).
+pfade:
+crates/depot_dienst/src/main.rs
+crates/depot_journal/src/kursbeleg.rs
+crates/depot_lage/tests/ereignisfolge.rs
+crates/depot_lauf/src/sicherung/schutztests.rs
+crates/depot_regelwerk/src/entscheidung.rs
+crates/depot_sammler/src/sammeln.rs
+crates/depot_sammler/tests/tiingo.rs
+crates/depot_sim/src/kernanlage.rs
+crates/depot_sim/src/kernanlage/quote.rs
+crates/depot_sim/src/lauf.rs
+crates/depot_sim/tests/papiertag.rs

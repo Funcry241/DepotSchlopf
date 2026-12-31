@@ -874,7 +874,7 @@ impl Gelesen {
             let beleg = preise
                 .get(&kurs.handelstag())
                 .and_then(|p| beleg.clone().mit_eroeffnung(*p, devisen))
-                .unwrap_or(beleg);
+                .unwrap_or_else(|| beleg.mit_ezb_ohne_eroeffnung(devisen));
             let historisch = vortag
                 .eintrag(&wert.isin)
                 .is_some_and(|v| kurs.handelstag() < v.handelstag());

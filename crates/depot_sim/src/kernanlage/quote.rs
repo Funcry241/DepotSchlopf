@@ -108,7 +108,7 @@ pub(crate) fn frage(s: &Stand, z: &Zyklus<'_>, id: TopfId, zweit: bool) -> Optio
     let trend = trend(s, z, &isin);
     Some(format!(
         r#"
-Nur Papier-Topf {id:?}. {rolle} Pflichtfeld zuerst im selben JSON: "eunl_quote":{{"ziel_bp":0,"begruendung":"Anlass | Gegenzeichen"}}. Ganze 0 bis 10000 bp gedeckt nach Kosten, Grund höchstens 300 Zeichen. Nur dieses Feld bestimmt EUNL, keine EUNL-Ziele oder EUNL-Parkwünsche. Die 40-%-Grenze gilt hier nicht für die Kernquote. Bargeld wird gegen EUNL gemessen. Satelliten bezahlt das Regelwerk aus EUNL (verkaufsziel). Ein EUNL-Zukauf lässt sich nicht an EUNL messen. Ist {ist} bp, deine letzte Quote {vorher}.{nachteil} In bp: {trend}, Abstand des Gesamtdepots zur Notbremse {bremse}, zum Tageshalt {halt}. Wechsel je 1.000 € etwa {kosten} inkl. Spread, mindestens 5 Handelstage Abstand."#
+Nur Papier-Topf {id:?}. {rolle} Pflichtfeld zuerst im selben JSON: "eunl_quote":{{"ziel_bp":0,"begruendung":"Anlass | Gegenzeichen"}}. Ganze 0 bis 10000 bp gedeckt nach Kosten, Grund höchstens 300 Zeichen. Nur dieses Feld bestimmt EUNL, keine EUNL-Ziele oder EUNL-Parkwünsche. Die 40-%-Grenze gilt hier nicht für die Kernquote. Bargeld wird gegen EUNL gemessen. Satelliten passen neben deine EUNL-Quote. Willst du mehr, senke die Quote. Ein EUNL-Zukauf lässt sich nicht an EUNL messen. Ist {ist} bp, deine letzte Quote {vorher}.{nachteil} In bp: {trend}, Abstand des Gesamtdepots zur Notbremse {bremse}, zum Tageshalt {halt}. Wechsel je 1.000 € etwa {kosten} inkl. Spread, mindestens 5 Handelstage Abstand."#
     ))
 }
 
@@ -223,6 +223,24 @@ fn wahl(s: &Stand, id: TopfId, d: Datum, ist: i64) -> Option<i64> {
     Some(ziel(ist, eigen, zweit))
 }
 
+fn kuerze_satelliten(
+    ziele: &mut std::collections::BTreeMap<Isin, i64>,
+    kern: &Isin,
+    andere: i64,
+    ziel: i64,
+) -> Option<()> {
+    let platz = 10_000_i64.checked_sub(ziel)?;
+    // Eigenständig ungültige Vorschläge bleiben der Prüfung im Regelwerk überlassen.
+    if andere > platz && andere <= 10_000 && ziele.values().all(|bp| *bp >= 0) {
+        for (i, bp) in ziele {
+            if i != kern {
+                *bp = bp.checked_mul(platz)?.checked_div(andere)?;
+            }
+        }
+    }
+    Some(())
+}
+
 pub(crate) fn plan(
     j: &Journal,
     e: &Eingabe<'_>,
@@ -249,30 +267,6 @@ pub(crate) fn plan(
     let rest = 10_000_i64.checked_sub(andere)?.max(0);
     if ziel > ist {
         ziel = ziel.min(rest).max(ist);
-    } else if ziel < ist {
-        ziel = ziel.min(rest);
-    }
-    // Nur eine gültige Entscheidung kann einen Verkauf zur Finanzierung auslösen.
-    if gewaehlt.is_some() && ziel < ist && rest < ist && tausch {
-        let mut probe = v.clone();
-        probe.zielgewichte_bp.insert(isin.clone(), 0);
-        let wert = e
-            .kurse
-            .kurs(&isin)?
-            .mal_stueck(e.topf.stueck(&isin), Rundung::Ab)?;
-        let plan = papierkern(
-            &Eingabe {
-                vorschlag: Some(&probe),
-                ..*e
-            },
-            &mut j.kennungsvergabe(),
-            budget.checked_add(wert)?,
-            false,
-            ersatzkauf,
-            wiederholung,
-        );
-        let fehlt = super::kaufbedarf(e, &plan)?.checked_sub(budget)?;
-        ziel = ziel.min(super::verkaufsziel(e, &isin, ist, fehlt)?);
     }
     let soll = e.topf.wert_exakt(e.kurse)?.mal_bp(ziel, Rundung::Ab)?;
     let vorhanden = e
@@ -283,6 +277,8 @@ pub(crate) fn plan(
     if !erlaubt || abstand < PARK_MIN_ZUKAUF || !frei(j.stand(), id, d) {
         ziel = ist;
     }
+    // Erst nach allen Haltegründen steht fest, wie viel Platz wirklich bleibt.
+    kuerze_satelliten(&mut v.zielgewichte_bp, &isin, andere, ziel)?;
     v.zielgewichte_bp.insert(isin.clone(), ziel);
     v.limit_bp.insert(isin.clone(), LIMIT_BP);
     v.stopp_bp.remove(&isin);
@@ -341,4 +337,18 @@ fn belegter_nachteil_setzt_keine_feste_quote() -> Result<(), String> {
     })();
     let _ = std::fs::remove_dir_all(&ordner);
     ergebnis
+}
+
+#[test]
+fn satelliten_anteilig_abrunden_oder_unveraendert_lassen() -> Result<(), String> {
+    let isin = |s: &str| Isin::neu(s).map_err(|e| format!("{e:?}"));
+    let (kern, a, b) = (isin(EUNL)?, isin("DE0007164600")?, isin("DE0008404005")?);
+    let vorher = std::collections::BTreeMap::from([(a.clone(), 2000), (b.clone(), 1000)]);
+    let mut ziele = vorher.clone();
+    kuerze_satelliten(&mut ziele, &kern, 3000, 7000).ok_or("Passend")?;
+    assert_eq!(ziele, vorher);
+    kuerze_satelliten(&mut ziele, &kern, 3000, 9000).ok_or("Kürzung")?;
+    assert_eq!(ziele.get(&a), Some(&666));
+    assert_eq!(ziele.get(&b), Some(&333));
+    Ok(())
 }
