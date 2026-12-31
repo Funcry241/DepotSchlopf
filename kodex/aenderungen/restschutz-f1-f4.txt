@@ -1,5 +1,5 @@
 klasse: FestschreibungAenderung
-zweck: F1/F4 Echtkaufreserve sichern, Abriss mit Halt und geprüftem Reststorno behandeln, Abruffehler wiederholen, fehlenden Kurs mit Reststorno behandeln und Schutzfristen sowie Geldabdruck binden (#863)
+zweck: #863 F1/F4 Kaufreserve und Halt bei Abriss sichern. R30 laut Forum #2702 nur für erneuten Kontoabruf mit Frist und Warnung bei Abruffehler sowie Reststorno bei fehlendem Kurs. Widerspruch bleibt Halt (#2711). Keine Handelsfreigabe.
 pfade:
 crates/depot_auftrag/src/echtbroker.rs
 crates/depot_auftrag/src/echtbroker/schutz.rs
@@ -16,3 +16,4 @@ crates/depot_kern/src/messlatte.rs
 crates/depot_sammler/src/ibkr/echtabgleich/handel.rs
 docs/ibkr-erstfreigabe.md
 kodex/festschreibung.txt
+kodex/freigaben/restschutz-f1-f4.txt

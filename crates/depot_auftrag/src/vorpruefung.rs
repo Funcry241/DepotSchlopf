@@ -153,12 +153,12 @@ impl Schnappschuss {
         if self.typ != Some(MarketDataType::Delayed) {
             return Err(DATEN);
         }
+        if matches!((self.geld, self.brief), (Some(geld), Some(brief)) if geld > brief) {
+            return Err(DATEN);
+        }
         let schluss = self.schluss.ok_or(Brokerausfall::VortagesschlussFehlt)?;
         let geld = self.geld.ok_or(Brokerausfall::GeldOderBriefkursFehlt)?;
         let brief = self.brief.ok_or(Brokerausfall::GeldOderBriefkursFehlt)?;
-        if geld > brief {
-            return Err(DATEN);
-        }
         Ok(Kurse {
             geld,
             brief,
@@ -234,6 +234,37 @@ fn sitzungszeit((smart, direkt): Kontraktpaar<'_>, zeit: Zeitpunkt) -> Option<()
     Some(())
 }
 
+fn echtkursabruf(
+    abruf: Result<Kurse, Brokerausfall>,
+    beginn: Zeitpunkt,
+    uhr: impl FnOnce() -> Result<(Zeitpunkt, bool), Brokerausfall>,
+) -> Result<(Kurse, Zeitpunkt), Brokerausfall> {
+    // Nur explizite Kurslücken erlauben später einen Storno ohne Halt.
+    let k = abruf?;
+    let (ende, verbunden) = uhr()?;
+    if !verbunden {
+        return Err(GATEWAY);
+    }
+    if ende < beginn || !frisch(k.handelszeit, ende) {
+        return Err(DATEN);
+    }
+    Ok((k, ende))
+}
+
+#[cfg(test)]
+pub(crate) fn kursprobe(geld: f64, brief: Option<f64>) -> Result<(), Brokerausfall> {
+    let zeit = Zeitpunkt::aus_sekunden(1_796_721_000).ok_or(DATEN)?;
+    let stand = Schnappschuss {
+        typ: Some(MarketDataType::Delayed),
+        geld: Some(exakter_kurs(geld)?),
+        brief: brief.map(exakter_kurs).transpose()?,
+        schluss: Some(exakter_kurs(100.0)?),
+        letzter: Some(exakter_kurs(100.0)?),
+        handelszeit: Some(zeit),
+    };
+    echtkursabruf(stand.vollstaendig(), zeit, || Ok((zeit, true))).map(|_| ())
+}
+
 pub(crate) fn echtkurse(
     client: &Client,
     paar: Kontraktpaar<'_>,
@@ -253,17 +284,9 @@ pub(crate) fn echtkurse(
     if !super::versand::handelskontrakt(&kon) {
         return Err(DATEN);
     }
-    // Nur ein fehlender oder veralteter Kurs ist ein eigener Stornogrund.
-    // Verbindungsfehler und widersprüchliche Kontraktdaten getrennt halten.
-    let fehlt = Brokerausfall::GeldOderBriefkursFehlt;
-    let k = verzoegerte_kurse(client, &kon).map_err(|e| if e == GATEWAY { e } else { fehlt })?;
-    let ende = gateway_uhr(client)?;
-    if ende < beginn || !client.is_connected() {
-        return Err(GATEWAY);
-    }
-    if !frisch(k.handelszeit, ende) {
-        return Err(fehlt);
-    }
+    let (k, ende) = echtkursabruf(verzoegerte_kurse(client, &kon), beginn, || {
+        Ok((gateway_uhr(client)?, client.is_connected()))
+    })?;
     sitzungszeit(paar, ende).ok_or(DATEN)?;
     sitzungszeit(paar, k.handelszeit).ok_or(DATEN)?;
     let beleg = Kontrakt {
@@ -279,7 +302,7 @@ pub(crate) fn echtkurse(
         abruf: k.handelszeit,
     };
     if !beleg.markt_passt(ende) {
-        return Err(fehlt);
+        return Err(DATEN);
     }
     Ok((beleg, kon))
 }
@@ -442,6 +465,18 @@ mod tests {
         for platz in ["IBIS", "IBIS2"] {
             assert!(boersenbefund(platz).contains("SMART"));
         }
+    }
+
+    #[test]
+    fn widerspruch_hat_vorrang_vor_fehlendem_schluss() -> Result<(), Brokerausfall> {
+        let stand = Schnappschuss {
+            typ: Some(MarketDataType::Delayed),
+            geld: Some(exakter_kurs(101.0)?),
+            brief: Some(exakter_kurs(100.0)?),
+            ..Schnappschuss::default()
+        };
+        assert_eq!(stand.vollstaendig(), Err(DATEN));
+        Ok(())
     }
 
     #[test]

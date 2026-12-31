@@ -64,6 +64,13 @@ pub(super) fn wert(
     Ok(halt)
 }
 
+fn fehlender_kurs(e: Brokerausfall) -> bool {
+    matches!(
+        e,
+        Brokerausfall::GeldOderBriefkursFehlt | Brokerausfall::VortagesschlussFehlt
+    )
+}
+
 fn restpruefung(
     journal: &mut Journal,
     pfad: &Path,
@@ -77,7 +84,7 @@ fn restpruefung(
             Ok((tag, w)) => {
                 wert(journal, pfad, tag, w).map_err(|_| DATEN)?;
             }
-            Err(Brokerausfall::GeldOderBriefkursFehlt) => {
+            Err(e) if fehlender_kurs(e) => {
                 return bei_stornorecht(p, || storno(journal));
             }
             Err(e) => return Err(e),
@@ -111,6 +118,17 @@ fn bei_stornorecht(
     storno()
 }
 
+fn sichere_halt(
+    pfad: &Path,
+    ergebnis: Result<(), Brokerausfall>,
+    halt: impl FnOnce() -> Result<bool, Brokerausfall>,
+) -> Result<(), Brokerausfall> {
+    if matches!(ergebnis, Err(Brokerausfall::Unvollstaendig)) && !halt()? {
+        bereichshalt::setzen(pfad).map_err(|_| DATEN)?;
+    }
+    ergebnis
+}
+
 impl Sitzung<'_> {
     fn halt(&self) -> Result<bool, Brokerausfall> {
         Ok(bereichshalt::nothalt_aktiv(self.daten).map_err(|_| DATEN)?
@@ -123,11 +141,11 @@ impl Sitzung<'_> {
         absicht: &Versandabsicht,
         auftrag: &AuftragsBeleg,
     ) -> Result<(), Brokerausfall> {
-        let ergebnis = self.pruefe_rest(absicht, auftrag);
-        if matches!(ergebnis, Err(Brokerausfall::Unvollstaendig)) && !self.halt()? {
-            bereichshalt::setzen(self.bereich.daten()).map_err(|_| DATEN)?;
-        }
-        ergebnis
+        sichere_halt(
+            self.bereich.daten(),
+            self.pruefe_rest(absicht, auftrag),
+            || self.halt(),
+        )
     }
 
     fn pruefe_rest(
@@ -206,14 +224,13 @@ impl Sitzung<'_> {
             if u64::try_from(details.paar().0.contract.contract_id).ok() != absicht.kontrakt() {
                 return Err(DATEN);
             }
-            let fehlt = Brokerausfall::GeldOderBriefkursFehlt;
             let (markt, _) = vorpruefung::echtkurse(&self.client, details.paar())?;
             if Some(markt.id) != absicht.kontrakt() || markt.isin != auftrag.isin {
                 return Err(DATEN);
             }
             let jetzt = depot_sammler::jetzt().ok_or(Brokerausfall::KeineAntwort)?;
             if !markt.markt_passt(jetzt) {
-                return Err(fehlt);
+                return Err(DATEN);
             }
             let wert = markt
                 .geld
@@ -224,7 +241,7 @@ impl Sitzung<'_> {
             Ok((jetzt.frankfurt_tag().ok_or(DATEN)?, wert))
         };
         let bewertung = if self.halt()? { None } else { Some(pruefung()) };
-        let kurs_fehlt = matches!(bewertung, Some(Err(Brokerausfall::GeldOderBriefkursFehlt)));
+        let kurs_fehlt = matches!(bewertung, Some(Err(e)) if fehlender_kurs(e));
         restpruefung(
             &mut journal,
             bereich.daten(),
@@ -475,6 +492,7 @@ mod tests {
         for e in [
             Brokerausfall::KeineAntwort,
             Brokerausfall::GeldOderBriefkursFehlt,
+            Brokerausfall::VortagesschlussFehlt,
         ] {
             let mut aufgerufen = false;
             let befund = restpruefung(
@@ -487,7 +505,7 @@ mod tests {
                     Ok(())
                 },
             );
-            assert_eq!(aufgerufen, e == Brokerausfall::GeldOderBriefkursFehlt);
+            assert_eq!(aufgerufen, e != Brokerausfall::KeineAntwort);
             assert_eq!(befund.is_ok(), aufgerufen);
             assert!(!bereichshalt::ist_bereichshalt(&dir, &dir)?);
         }
@@ -502,6 +520,34 @@ mod tests {
             assert!(bereichshalt::ist_bereichshalt(&dir, &dir)?);
         }
         assert_eq!(versuche, 2);
+        drop(j);
+        std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn gekreuzte_kurse_sperren_statt_storno_ohne_halt() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("restwiderspruch-{}", std::process::id()));
+        std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        let pfad = dir.join("journal.txt");
+        Journal::einrichten(&pfad).map_err(|e| format!("{e:?}"))?;
+        let mut j = Journal::oeffnen(&pfad).map_err(|e| format!("{e:?}"))?;
+        j.setze_topf(&Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?)
+            .map_err(|e| format!("{e:?}"))?;
+        let halt = || bereichshalt::ist_bereichshalt(&dir, &dir).map_err(|_| DATEN);
+        for (brief, storno) in [(None, true), (Some(100.0), false)] {
+            let fehler = vorpruefung::kursprobe(101.0, brief)
+                .err()
+                .ok_or("Kurs fehlt oder widerspricht")?;
+            let mut gesendet = false;
+            let befund = restpruefung(&mut j, &dir, Some(Err(fehler)), halt, |_| {
+                gesendet = true;
+                Ok(())
+            });
+            let ergebnis = sichere_halt(&dir, befund, halt);
+            assert_eq!(gesendet, storno);
+            assert_eq!(ergebnis, if storno { Ok(()) } else { Err(DATEN) });
+            assert_eq!(halt(), Ok(!storno));
+        }
         drop(j);
         std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
     }
