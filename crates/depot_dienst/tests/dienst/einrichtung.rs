@@ -862,6 +862,89 @@ fn papier_einrichtung_zeigt_letzten_ki_ausfall() -> Result<(), String> {
 }
 
 #[test]
+fn ki_ausfall_bleibt_bei_pause_und_aktivem_zeitplan_sichtbar() -> Result<(), String> {
+    let d = Dienst::neu(
+        ordner()?,
+        TOKEN.into(),
+        echo_starter(true),
+        lagebild_mit_schluesseln(true),
+    );
+    let t = donnerstag(12, 0)?;
+    assert!(d.schritt(t).is_none());
+    let fehler = "Maus (GPT): nicht erreichbar (12:00).".to_owned();
+    if let Some(lage) = d.sperre().lage.as_mut() {
+        lage.bild.ki_kontakte = vec![fehler.clone()];
+        lage.bild.betrieb = depot_lage::Betrieb::Eingeschraenkt(vec![fehler.clone()]);
+    }
+    // H1: Zeitplan aus bleibt „Pausiert“ (kein stilles „Eingeschränkt“), Fehler bleibt sichtbar.
+    assert!(!d.sperre().zeitplan.an);
+    let aus = d.sperre().gesamtstatus();
+    assert!(
+        matches!(&aus, Some(depot_lage::Betrieb::Pausiert(g))
+            if matches!(g.as_slice(), [z, f] if z.starts_with("Zeitplan aus") && *f == fehler)),
+        "{aus:?}"
+    );
+    // Zeitplan an: „Eingeschränkt“ ist kein Eingriff und keine Pause, kein Auftrag wird gesperrt.
+    d.sperre().zeitplan.an = true;
+    let an = d.sperre().gesamtstatus();
+    assert_eq!(
+        an,
+        Some(depot_lage::Betrieb::Eingeschraenkt(vec![fehler.clone()]))
+    );
+    // H2: auch die Startseite zeigt den Ausfall, nicht „Vollständig bereit“.
+    let live = seiten::live(TOKEN, "s", &d.sperre(), t);
+    assert!(
+        live.contains(">Eingeschränkt<") && live.contains(&fehler),
+        "{live}"
+    );
+    assert!(!live.contains("Vollständig bereit"), "{live}");
+    Ok(())
+}
+
+#[test]
+fn ki_ausfall_aendert_den_papierstart_am_montag_nicht() -> Result<(), String> {
+    fn morgen() -> Option<Zeitpunkt> {
+        Zeitpunkt::frankfurt(Datum::neu(2027, 1, 4)?, 7, 31, 0)
+    }
+    let t = some(morgen(), "Morgen")?;
+    for status in [
+        depot_lage::Betrieb::Bereit,
+        depot_lage::Betrieb::Eingeschraenkt(vec!["Maus: nicht erreichbar".into()]),
+    ] {
+        let rechner = lagebild_mit_schluesseln(true);
+        let d = Arc::new(Dienst::neu(
+            eingeschaltet(ordner()?)?,
+            TOKEN.into(),
+            echo_starter(true),
+            Box::new(move |pfad, jetzt| {
+                let mut bild = rechner(pfad, jetzt);
+                bild.betrieb = status.clone();
+                bild
+            }),
+        ));
+        d.sperre().boersen = vec![Boerse::Xetra, Boerse::Nyse];
+        for art in [
+            Art::Termine,
+            Art::KurseVon(Boerse::Xetra),
+            Art::KurseVon(Boerse::Nyse),
+        ] {
+            let (nr, kind) = some(d.schritt(t), "Zeitplan")?;
+            assert_eq!(d.sperre().laufend.as_ref().map(|a| a.art), Some(art));
+            d.verfolge(nr, kind, morgen);
+        }
+        assert_eq!(wartend(&d), vec![(Art::Papier, Anlass::Zeitplan)]);
+        let (nr, kind) = some(d.schritt(t), "Papiertag")?;
+        assert_eq!(
+            d.sperre().laufend.as_ref().map(|a| a.art),
+            Some(Art::Papier)
+        );
+        d.verfolge(nr, kind, morgen);
+        assert!(d.schritt(t).is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn gesamtstatus_ergaenzt_den_zeitplan() -> Result<(), String> {
     let mit = |als_bereit| {
         Ok::<_, String>(Arc::new(Dienst::neu(
