@@ -1,4 +1,4 @@
-"""Synthetische Git-Zeitmarken für den festgelegten Alt-Updater."""
+"""Git-Zeitmarken für den festgelegten Alt-Updater (seit #856 gebündelt)."""
 import contextlib
 from io import StringIO
 import json
@@ -21,14 +21,33 @@ def spur():
         ]
 
     def durchgang(t):
-        return aufruf(t, "cat-file", "blob", "a") + aufruf(t + 1, "cat-file", "blob", "b")
+        return aufruf(t, "cat-file", "--batch")
 
     return (aufruf(0, "rev-parse", "--verify", "neu^{tree}") +
-            aufruf(1, "reset", "-q", sid="1/kind") + durchgang(2) + aufruf(4, "reset", "-q") +
+            aufruf(1, "ls-tree", "-r", "-z", "--full-tree", "baum") +
+            aufruf(2, "worktree", "add", "-q", "--no-checkout", "--detach", "kopie", "neu") +
+            aufruf(2, "reset", "-q", sid="2/kind") + durchgang(3) + aufruf(4, "reset", "-q") +
             durchgang(20) + durchgang(30))
 
 
 class UpdatePhasenTest(unittest.TestCase):
+    def test_zeitmarken_aus_lokaler_git_spur(self):
+        # Trace2 vom 31.12.2026, reduzierte Aufrufe ohne Pfade und echte Sitzungskennungen.
+        spurwerte = [
+            ("25.895029", "25.897910", ["rev-parse", "--verify", "neu^{tree}"]),
+            ("25.947914", "26.206699", ["cat-file", "--batch"]),
+            ("26.208799", "26.255360", ["reset", "-q"]),
+            ("26.260007", "26.422899", ["cat-file", "--batch"]),
+            ("26.426919", "26.570741", ["cat-file", "--batch"]),
+        ]
+        zeilen = []
+        for i, (start, ende, args) in enumerate(spurwerte):
+            zeilen.append(json.dumps(dict(event="start", sid=str(i), time=f"2026-12-31T17:28:{start}Z",
+                                          argv=["git", "-C", "kopie", *args])))
+            zeilen.append(json.dumps(dict(event="exit", sid=str(i), time=f"2026-12-31T17:28:{ende}Z", code=0)))
+        self.assertEqual([z.split(" | ")[-1] for z in phasen(zeilen, "neu").splitlines()],
+                         ["0.360 s", "0.005 s", "0.163 s", "0.004 s", "0.144 s"])
+
     def test_zeitfenster_in_beiden_protokollen_ohne_rohdaten(self):
         with tempfile.TemporaryDirectory() as ordner, contextlib.redirect_stdout(StringIO()) as job:
             log = Path(ordner) / "gegenprobe.log"
@@ -43,13 +62,13 @@ class UpdatePhasenTest(unittest.TestCase):
             self.assertNotIn("privat", text)
             self.assertIn("10:00:00.000Z bis 2026-01-01T10:00:04.500Z", text)
             self.assertEqual([z.split(" | ")[-1] for z in text.splitlines()],
-                             ["4.500 s", "15.500 s", "1.500 s", "8.500 s", "1.500 s"])
+                             ["4.500 s", "15.500 s", "0.500 s", "9.500 s", "0.500 s"])
 
     def test_unvollstaendige_oder_widerspruechliche_spur(self):
         daten = spur()
         for fall in (daten[:-1], daten[:-2], daten + daten[-2:], daten + ["{"],
                      daten[:-1] + [daten[-1].replace('"code": 0', '"code": 1')],
-                     daten[:-2] + [daten[-2].replace('"b"', '"fremd"'), daten[-1]],
+                     daten[:-2] + [daten[-2].replace('"--batch"', '"--batch-check"'), daten[-1]],
                      [z.replace("10:00:20", "10:00:03") for z in daten]):
             with self.assertRaises(ValueError):
                 phasen(fall, "neu")
