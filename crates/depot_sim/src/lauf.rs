@@ -1971,14 +1971,33 @@ fn einsatzwert(
     Some((eingesetzt, gesamt))
 }
 
-/// Nur bei einem geplanten Kernkauf ist die kurze Stückrundung im Journal unauffällig.
+fn rundung(
+    j: &Journal,
+    e: &Eingabe<'_>,
+    plan: &depot_regelwerk::Entscheidung,
+    kern: Option<&Isin>,
+    minimum: i64,
+) -> bool {
+    kern.or_else(|| {
+        e.topf
+            .positionen()
+            .keys()
+            .find(|isin| crate::kernanlage::ist_kernposition(j.stand(), e.topf, isin))
+    })
+    .is_some_and(|isin| kernanlage_rundet_ab(e, plan, isin, minimum) == Some(true))
+}
+
+/// Auch am Folgetag zählt ein belegter Kernbestand, solange er nicht abgebaut wird.
 fn kernanlage_rundet_ab(
     eingabe: &Eingabe<'_>,
     plan: &depot_regelwerk::Entscheidung,
     kern: &Isin,
     minimum_bp: i64,
 ) -> Option<bool> {
-    if !plan.kaeufe.iter().any(|kauf| &kauf.auftrag().isin == kern) {
+    if plan.verkaeufe.iter().any(|v| &v.auftrag().isin == kern)
+        || (eingabe.topf.stueck(kern) == 0
+            && !plan.kaeufe.iter().any(|kauf| &kauf.auftrag().isin == kern))
+    {
         return Some(false);
     }
     let park = eingabe
@@ -2160,11 +2179,7 @@ fn topf_zyklus(
     if kern_erlaubt {
         crate::kernanlage::wahre_positionsgrenze(&eingabe, &mut ent, j.stand(), kern.is_some());
     }
-    if !ruhetag
-        && !kern.as_ref().is_some_and(|isin| {
-            kernanlage_rundet_ab(&eingabe, &ent, isin, minimum_bp) == Some(true)
-        })
-    {
+    if !(ruhetag || kern_erlaubt && rundung(j, &eingabe, &ent, kern.as_ref(), minimum_bp)) {
         mindesteinsatz(
             j,
             z,
@@ -3215,6 +3230,46 @@ mod tests {
         let plan = depot_regelwerk::Entscheidung::default();
         assert_eq!(geplanter_einsatz(&topf, &kurse, &plan, None), Some(4_000));
         assert_eq!(geplanter_einsatz(&topf, &kurse, &plan, Some(&etf)), Some(0));
+        Ok(())
+    }
+
+    #[test]
+    fn kernrundung_am_folgetag() -> Result<(), LaufFehler> {
+        let datum = depot_kern::Datum::neu(2026, 11, 6).ok_or_else(|| halt("Datum"))?;
+        let zeit = Zeitpunkt::neu(datum, 16, 35, 0).ok_or_else(|| halt("Zeit"))?;
+        let kern = Isin::neu("IE00B4L5Y983").map_err(|e| halt(format!("{e:?}")))?;
+        let sap = Isin::neu("DE0007164600").map_err(|e| halt(format!("{e:?}")))?;
+        let preis = depot_kern::Preis::lies_euro("143.35").ok_or_else(|| halt("Preis"))?;
+        let kurs = depot_kern::Kurs::exakt(preis, "EUR", datum, zeit, Herkunft::Quelle)
+            .map_err(|e| halt(format!("{e:?}")))?;
+        let kurse = Kurse::neu(
+            zeit,
+            vec![(kern.clone(), kurs.clone()), (sap.clone(), kurs)],
+        )
+        .map_err(|e| halt(format!("{e:?}")))?;
+        for (anzahl, satellit, bar, erwartet) in [
+            (10, 0, 356_650, true),
+            (8, 1, 370_985, false),
+            (8, 0, 315_370, false), // Neuntes Stück erreicht das Minimum exakt.
+            (0, 10, 356_650, false),
+        ] {
+            let mut topf = Topf::neu(TopfId::A, Cent(bar)).map_err(|e| halt(format!("{e:?}")))?;
+            topf.setze_bestand(kern.clone(), anzahl);
+            topf.setze_bestand(sap.clone(), satellit);
+            let e = Eingabe {
+                grenzen: &Grenzen::standard(),
+                universum: &Universum::default(),
+                topf: &topf,
+                kurse: &kurse,
+                vorschlag: None,
+                halt: false,
+                vor_valuta: &[],
+            };
+            assert_eq!(
+                kernanlage_rundet_ab(&e, &depot_regelwerk::Entscheidung::default(), &kern, 3000),
+                Some(erwartet)
+            );
+        }
         Ok(())
     }
 

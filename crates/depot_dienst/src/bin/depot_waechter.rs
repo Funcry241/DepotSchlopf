@@ -74,7 +74,7 @@ fn baue(wurzel: &Path) -> Option<PathBuf> {
 /// Wie der Dienst gestartet wird: aus dem gesicherten Stand oder frisch gebaut aus einem Baum.
 enum Quelle {
     Stand,
-    Gebaut(Option<String>),
+    Gebaut(Result<String, String>),
 }
 
 fn starte(wurzel: &Path, programm: &Path, ohne_browser: bool, quelle: &Quelle) -> Ausgang {
@@ -88,10 +88,12 @@ fn starte(wurzel: &Path, programm: &Path, ohne_browser: bool, quelle: &Quelle) -
         Quelle::Stand => {
             c.arg("--stand");
         }
-        Quelle::Gebaut(Some(baum)) => {
+        Quelle::Gebaut(Ok(baum)) => {
             c.args(["--baum", baum]);
         }
-        Quelle::Gebaut(None) => {}
+        Quelle::Gebaut(Err(grund)) => {
+            c.env(programmstand::BAUGRUND, grund);
+        }
     }
     match c.spawn() {
         Ok(mut kind) => begleite(&mut kind, &rueckfall::offen_pfad(wurzel), FRIST, TAKT),
@@ -224,7 +226,7 @@ fn main() -> ExitCode {
             Err(grund) => println!("[Wächter] Kein Start ohne Cargo: {grund}. Baue mit Cargo."),
         }
         // Der Baum vor dem Bau: Nur wenn er danach noch derselbe ist, wird gesichert.
-        let baum = programmstand::sauberer_baum(&wurzel).ok();
+        let baum = programmstand::sauberer_baum(&wurzel);
         let gebaut = baue(&wurzel).or_else(|| {
             zuruecksetzen(&wurzel, "Bau des neuen Stands gescheitert")
                 .then(|| baue(&wurzel))

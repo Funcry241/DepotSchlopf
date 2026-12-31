@@ -1,0 +1,13 @@
+klasse: Funktion
+zweck: Offene Belege und Wartegrund des letzten lokalen Abschlusses ohne weiteren Abruf anzeigen. Die Übersicht mit schmalen brünierten Stahlprofilen und versenkten Schlitzschrauben einfassen. Auf kleinen Bildschirmen entfallen die Profile. Beim kontrollierten Beenden den ersten konkreten Hinderungsgrund im Windows-Symbol nennen. Fehlende Commit-Zuordnung beim Start erklären und Git-Details vertraulich halten.
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/bin/depot_waechter.rs
+crates/depot_dienst/src/hinweis/tray.rs
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/main.rs
+crates/depot_dienst/src/programmstand.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/dienst/dienstbetrieb.rs
+crates/depot_dienst/tests/programmstand.rs

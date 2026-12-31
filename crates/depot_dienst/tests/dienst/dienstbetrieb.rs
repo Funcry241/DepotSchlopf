@@ -422,7 +422,10 @@ fn navigation_markiert_aktuelle_seite_und_zeigt_laufenden_stand() -> Result<(), 
         leeres_lagebild(),
     );
     let t = donnerstag(12, 0)?;
-    assert!(get(&d, "/", t).contains("Commit unbekannt"));
+    let start = get(&d, "/", t);
+    assert!(start.contains("Commit unbekannt"));
+    assert!(start.contains(r#"href="/einrichtung#update" title="Grund und nächste Schritte""#));
+    assert!(get(&d, "/einrichtung", t).contains(r#"id="update""#));
     let sha = "a".repeat(40);
     d.version = Some(sha.clone());
     for (pfad, titel) in [("/", "Übersicht"), ("/einrichtung", "Einrichtung")] {

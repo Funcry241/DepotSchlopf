@@ -67,6 +67,20 @@ fn als_geprueft(wurzel: &Path, baum: &str) -> Result<(), String> {
         .map_err(|e| format!("Vorbedingung geprueft: {e}"))
 }
 
+#[test]
+fn fehlender_commit_erklaert_zusaetze_ohne_dateinamen() -> Result<(), String> {
+    let (wurzel, _) = projekt()?;
+    fs::write(wurzel.join("vertraulich.txt"), "privat").map_err(|e| e.to_string())?;
+    let grund = sauberer_baum(&wurzel).err().ok_or("Zusatz übersehen")?;
+    let text = programmstand::fehlender_baunachweis(Some(&grund));
+    assert!(text.contains("nicht versionierte") && text.contains("??"));
+    assert!(!text.contains("vertraulich"));
+    assert!(!programmstand::fehlender_baunachweis(Some("vertraulich")).contains("vertraulich"));
+    fs::write(wurzel.join("a.txt"), "anders").map_err(|e| e.to_string())?;
+    assert!(sauberer_baum(&wurzel).is_err_and(|e| e.contains("lokale Änderungen und zusätzliche")));
+    fs::remove_dir_all(wurzel).map_err(|e| e.to_string())
+}
+
 /// Gesichert wird nur ein Baum, der das Gate bestanden hat, und nur aus einem sauberen
 /// Projektordner auf genau diesem Baum.
 #[test]

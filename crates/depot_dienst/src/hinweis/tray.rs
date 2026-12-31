@@ -16,23 +16,24 @@ fn zustand(wurzel: &Path) -> &'static str {
 
 /// Eine veraltete Menüanzeige darf weder eine andere Installation umstellen
 /// noch einen zwischenzeitlich geänderten Eintrag entfernen.
-fn befehl(wurzel: &Path, zeile: &str, beenden: &impl Fn() -> &'static str) -> &'static str {
+fn befehl(wurzel: &Path, zeile: &str, beenden: &impl Fn() -> String) -> String {
     match zeile {
         "STATUS" => zustand(wurzel),
         "AN" if zustand(wurzel) == "AUS" && autostart::einrichten(wurzel).is_ok() => {
             zustand(wurzel)
         }
         "AUS" if zustand(wurzel) == "AN" && autostart::entfernen(wurzel).is_ok() => zustand(wurzel),
-        "ENDE" => beenden(),
+        "ENDE" => return beenden(),
         _ => "PRUEFEN",
     }
+    .into()
 }
 
 fn bediene(
     wurzel: &Path,
     mut lesen: impl BufRead,
     mut schreiben: impl Write,
-    beenden: &impl Fn() -> &'static str,
+    beenden: &impl Fn() -> String,
 ) -> io::Result<()> {
     let mut eingabe = String::new();
     loop {
@@ -52,7 +53,7 @@ fn bediene(
 }
 
 #[cfg(windows)]
-fn lauf(wurzel: &Path, beenden: &impl Fn() -> &'static str) -> io::Result<()> {
+fn lauf(wurzel: &Path, beenden: &impl Fn() -> String) -> io::Result<()> {
     let mut kind = super::tray_prozess(wurzel, SKRIPT)?;
     let eingang = kind.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let ausgang = kind.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
@@ -64,7 +65,7 @@ fn lauf(wurzel: &Path, beenden: &impl Fn() -> &'static str) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-pub fn starten(wurzel: std::path::PathBuf, beenden: impl Fn() -> &'static str + Send + 'static) {
+pub fn starten(wurzel: std::path::PathBuf, beenden: impl Fn() -> String + Send + 'static) {
     std::thread::spawn(move || {
         for versuch in 0..3 {
             if versuch != 0 {
@@ -92,7 +93,7 @@ Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 $besitzer = [Diagnostics.Process]::GetProcessById([int]$env:DEPOTSCHLOPF_DIENST_PID)
 $null = $besitzer.Handle
-$leser = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::ASCII)
+$leser = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)
 $script:antwort = $null
 $anzeige = [Windows.Forms.NotifyIcon]::new()
 $kontext = [Windows.Forms.ContextMenuStrip]::new()
@@ -193,8 +194,7 @@ try {
             if ($anlass -ne 'STATUS') { Start-Seite 'http://127.0.0.1:47410/einrichtung#autostart' }
         } else {
             Senden 'STATUS'
-            $text = 'Es läuft oder wartet noch ein Auftrag, eine Prüfung oder ein Dialog. Bitte nach Abschluss erneut versuchen.'
-            if ($wert -eq 'START') { $text = 'Der Programmstand wird noch vorbereitet. Bitte nach Abschluss erneut versuchen.' }
+            $text = 'Beenden gerade nicht möglich. ' + $wert
             $null = [Windows.Forms.MessageBox]::Show($text, 'DepotSchlopf')
         }
     })
@@ -228,7 +228,7 @@ mod tests {
         let n = Cell::new(0_u32);
         let anfrage = || {
             n.set(n.get().saturating_add(1_u32));
-            "BELEGT"
+            "Prüfung".into()
         };
         let mut aus = Vec::new();
         bediene(
@@ -237,7 +237,7 @@ mod tests {
             &mut aus,
             &anfrage,
         )?;
-        assert_eq!(aus, b"PRUEFEN\nPRUEFEN\nBELEGT\n");
+        assert_eq!(aus, "PRUEFEN\nPRUEFEN\nPrüfung\n".as_bytes());
         assert!(bediene(Path::new("."), &b"ENDE"[..], &mut aus, &anfrage).is_err());
         assert!(
             bediene(
@@ -266,6 +266,7 @@ mod tests {
                 Start-Sleep -Milliseconds 20
             }
             if ($script:wartet -or !$auto.Checked -or !$ende.Enabled -or !$anzeige.Icon) { throw 'Menü' }
+            if ($leser.ReadLine() -cne 'Prüfung läuft') { throw 'UTF-8' }
             ",
         );
         let mut kind = super::super::tray_prozess(&std::env::temp_dir(), &probe)?;
@@ -283,9 +284,9 @@ mod tests {
         };
         assert_eq!(zeile?.as_deref(), Some("STATUS"));
         kind.stdin
-            .as_mut()
+            .take()
             .ok_or(io::ErrorKind::BrokenPipe)?
-            .write_all(b"AN\n")?;
+            .write_all("AN\nPrüfung läuft\n".as_bytes())?;
         assert!(kind.wait()?.success());
         Ok(())
     }

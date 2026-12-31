@@ -1,4 +1,4 @@
-//! Bestätigung eines Updates mit geändertem Cargo.lock am Windows-Desktop.
+//! Systemwerkzeuge für Update-Dialog, Platzprüfung und Prozessabbruch.
 
 #[cfg_attr(
     not(any(windows, test)),
@@ -53,6 +53,42 @@ fn systembefehl(wurzel: &std::path::Path, werkzeug: Werkzeug) -> Option<std::pro
 fn windowsbefehl(werkzeug: Werkzeug) -> Option<std::process::Command> {
     let wurzel = std::env::var_os("SystemRoot")?;
     systembefehl(std::path::Path::new(&wurzel), werkzeug)
+}
+
+pub(super) fn frei(p: &std::path::Path) -> std::io::Result<u64> {
+    use std::io;
+    #[cfg(not(windows))]
+    use std::process::Command;
+    #[cfg(windows)]
+    let aus = windowsbefehl(Werkzeug::Dialog)
+        .ok_or_else(|| io::Error::other("Windows-Pfad fehlt"))?
+        .env("DEPOT_BAUPFAD", p)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:DEPOT_BAUPFAD)).AvailableFreeSpace",
+        ])
+        .output()?;
+    #[cfg(not(windows))]
+    let aus = Command::new("/bin/df")
+        .env("LC_ALL", "C")
+        .arg("-Pk")
+        .arg(p)
+        .output()?;
+    let text = String::from_utf8_lossy(&aus.stdout);
+    #[cfg(windows)]
+    let bytes = text.trim().parse::<u64>().ok();
+    #[cfg(not(windows))]
+    let bytes = text
+        .lines()
+        .nth(1)
+        .and_then(|z| z.split_whitespace().nth(3))
+        .and_then(|s| s.parse::<u64>().ok())
+        .and_then(|n| n.checked_mul(1024));
+    bytes
+        .filter(|_| aus.status.success())
+        .ok_or_else(|| io::Error::other("Freier Speicherplatz unbekannt"))
 }
 
 #[cfg(windows)]
