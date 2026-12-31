@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Nur Test im bestehenden internen Testmodul zu #703 für S1 bis S4 mit künstlichen Tagespaaren, Wiederanlauf und Rückfall ohne Umschaltung
+pfade:
+crates/depot_dienst/src/analyse/beobachtung/paarprobe.rs
