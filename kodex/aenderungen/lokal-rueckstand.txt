@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Offene Belege und Wartegrund des letzten lokalen Abschlusses ohne weiteren Abruf anzeigen
+pfade:
+crates/depot_dienst/src/lokale_ki.rs

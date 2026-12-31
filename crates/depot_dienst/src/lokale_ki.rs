@@ -396,7 +396,13 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     } else {
         html.push_str("<p>Einstellungen nicht lesbar.</p>");
     }
-    if let Some(text) = speicher::ausgang(&daten) {
+    let abschluss = speicher::ausgang(&daten);
+    let _ = write!(
+        html,
+        "<p>Letzter Lauf · {}</p>",
+        maskiere(&rueckstand(abschluss.as_deref()))
+    );
+    if let Some(text) = abschluss {
         let _ = write!(
             html,
             "<p>Technischer Laufabschluss · {}</p>",
@@ -536,10 +542,8 @@ pub(crate) fn betriebsstand(d: &Dienst, jetzt: Zeitpunkt) -> String {
     s
 }
 
-fn laufabschluss(s: &mut String, ausgang: &str) {
-    // Nur bekannte Meldungen exportieren. Ein Abbaufehler kann zusätzlich
-    // zum ursprünglichen Analysefehler vorliegen.
-    let grund = [
+fn abschlussgrund(ausgang: &str) -> Option<&'static str> {
+    [
         "tentakel",
         "gpuwechsel",
         "gpubelegt",
@@ -580,7 +584,73 @@ fn laufabschluss(s: &mut String, ausgang: &str) {
     ]
     .into_iter()
     .map(fehlertext)
-    .find(|t| ausgang.contains(t));
+    .find(|t| ausgang.contains(t))
+}
+
+// Nur den letzten Abschluss auswerten. Der Durchsatz enthält keine Leerläufe
+// und kann deshalb einen älteren Rückstand zeigen.
+fn rueckstand(ausgang: Option<&str>) -> String {
+    let stand = ausgang.and_then(|text| {
+        let (kopf, zahlen) = text.split_once(" Schritt · ")?;
+        let (vorher, rest) = zahlen.split_once(" übersprungen. ")?;
+        let (schritt, anzahl) = vorher.split_once(" Belege ausgewertet, ")?;
+        schritt.rsplit_once(". ")?.1.parse::<usize>().ok()?;
+        let aus = anzahl.parse::<usize>().ok()?;
+        let (n, dauer) = rest.split_once(" offen. Laufzeit ")?;
+        dauer.split_once(" ms.")?.0.parse::<u64>().ok()?;
+        let grund = abschlussgrund(kopf).or_else(|| {
+            kopf.contains(fehlertext("abbau"))
+                .then(|| fehlertext("abbau"))
+        });
+        Some((n.parse::<usize>().ok()?, aus, grund))
+    });
+    let Some((n, aus, grund)) = stand else {
+        return "Noch offen: unbekannt · Grund: Kein lesbarer Laufabschluss.".into();
+    };
+    let grund = if n == 0 {
+        "Kein Rückstand beim letzten Abschluss."
+    } else {
+        grund
+            .filter(|g| *g != fehlertext("fertig"))
+            .unwrap_or("Wartegrund nicht belegt.")
+    };
+    let einheit = if n == 1 { "Beleg" } else { "Belege" };
+    let zusatz = if aus > 0 {
+        " · Übersprungen wegen Antwortformat oder Kontextgrenze."
+    } else {
+        ""
+    };
+    format!("Noch offen: {n} {einheit} · Grund: {grund}{zusatz}")
+}
+
+#[test]
+fn rueckstand_nur_aus_lesbarem_abschluss() {
+    for s in [None, Some(""), Some("Schaden <script> 0 offen.")] {
+        assert_eq!(
+            rueckstand(s),
+            "Noch offen: unbekannt · Grund: Kein lesbarer Laufabschluss."
+        );
+    }
+    let text = |code: &str, n: usize, aus: usize| {
+        format!(
+            "12:32 · {} Schritt · Modell entladen. 8 Belege ausgewertet, {aus} übersprungen. {n} offen. Laufzeit 45284 ms.",
+            fehlertext(code)
+        )
+    };
+    assert!(
+        rueckstand(Some(&text("fertig", 0, 0)))
+            .starts_with("Noch offen: 0 Belege · Grund: Kein Rückstand")
+    );
+    let voll = rueckstand(Some(&text("gpubudget", 17, 2)));
+    assert!(voll.starts_with("Noch offen: 17 Belege · Grund: GPUSchlopf meldet eine Budgetpause."));
+    assert!(voll.contains("Antwortformat oder Kontextgrenze"));
+    assert!(rueckstand(Some(&text("zeitfenster", 1, 0))).starts_with("Noch offen: 1 Beleg ·"));
+}
+
+fn laufabschluss(s: &mut String, ausgang: &str) {
+    // Nur bekannte Meldungen exportieren. Ein Abbaufehler kann zusätzlich
+    // zum ursprünglichen Analysefehler vorliegen.
+    let grund = abschlussgrund(ausgang);
     let abbau = fehlertext("abbau");
     let abbau = ausgang.contains(abbau).then_some(abbau);
     let _ = writeln!(
