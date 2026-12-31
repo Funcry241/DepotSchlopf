@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Stückrundung beim gehaltenen EUNL-Kern am Folgetag in der Ampel berücksichtigen.
+pfade:
+crates/depot_sim/src/lauf.rs
