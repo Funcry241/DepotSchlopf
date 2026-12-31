@@ -7,7 +7,10 @@ vollständigen Gate prüft er `bau-update` sowie die Unterziele
 - Unter `debug/build/serde_core-<16 Hexziffern>` liegen die Cargo-Belege
   `output` und `root-output`, aber `out/private.rs` fehlt.
 - Eine Cargo-Sperrdatei im Debug-Profil belegt das Bauziel und die
-  Signatur von `CACHEDIR.TAG` fehlt oder stimmt nicht.
+  vorhandene `CACHEDIR.TAG` hat eine ungültige Signatur.
+
+Fehlt die Kennung bei sonst intakten Cargo-Spuren, bleibt es bei einem
+Hinweis. Der Ersatz selbst braucht eine gültige Kennung.
 
 Eine teilweise Bereinigung des temporären Verzeichnisses oder ein
 unterbrochener Bau kommt als Ursache infrage. Im Linux-Nachbau mit Cargo
@@ -26,9 +29,11 @@ Abbruchvermerk auch beim Ersatz greift. Der Updater prüft vorher, ob
 mindestens die logische Größe des Altbaums plus 2 GiB frei ist, mindestens
 aber 8 GiB. Das ist eine Schätzung. Der Platz wird nicht reserviert.
 
-Das volle Gate läuft einmal. Erst nach Erfolg und unveränderter Kopie
-bestätigt der Updater das Bauziel in der Statusdatei. Die Bestätigung
-betrifft allein den Bauordner. Die Datenprobe folgt im selben Ziel.
+Das volle Gate läuft einmal. Bei unveränderter Kopie kann der Updater
+das technisch intakte Ersatzziel auch nach einer regulären Ablehnung
+(Exitcode 1) für spätere Updates bestätigen. Der aktuelle Stand bleibt
+abgelehnt. Die Statusdatei bestätigt ausschließlich den Bauordner.
+Nur nach bestandenem Gate folgt die Datenprobe im selben Ziel.
 Sicherung, Freigaben, Frist, Git-Wechsel und Rückfall bleiben unverändert.
 Ein fehlgeschlagener Test oder ein erst während des Gates auftretender
 Schaden führt zum Abbruch. Es gibt keine automatische Testwiederholung.
@@ -43,7 +48,7 @@ Schaden führt zum Abbruch. Es gibt keine automatische Testwiederholung.
   einen Tausch durch einen fremden Prozess zwischen Prüfung und
   Cargo-Start nicht vollständig ausschließen.
 - Bei zu wenig oder unbekanntem Platz bleibt der alte Ordner erhalten.
-  Prüfe das Laufwerk der protokollierten Ablage.
+  Prüfe das Laufwerk der temporären Ablage.
 - Bei unterbrochenem Neubau, fehlendem Status zum Ersatz oder erneutem
   Schaden hält das Update an. Bewahre das Protokoll auf. Prüfe zuerst
   die Ursache und kläre einen offenen Prozessabbruch gesondert.
@@ -53,7 +58,7 @@ Schaden führt zum Abbruch. Es gibt keine automatische Testwiederholung.
   neu entstehen, verschiebe nach Prüfung ausschließlich die vorhandenen
   Einträge `bau-update`, `bau-update-neu` und `bau-update-neu.status`
   zusammen in einen eigenen freien Archivordner. Prüfe zuvor die exakte
-  Ablage aus dem aktuellen Protokoll, die Inhalte und mögliche Verknüpfungen.
+  projektbezogene TEMP-Ablage, die Inhalte und mögliche Verknüpfungen.
   Dazu müssen sämtliche Updates, Prüfungen und Cargo-Prozesse beendet
   sein. Andere Einträge, insbesondere Abbruchvermerke, bleiben bestehen.
 

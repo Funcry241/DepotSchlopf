@@ -1,7 +1,7 @@
 //! Logische Isolation: der alte Baum wird weder bewegt noch bereinigt.
 //! Beide Ziele bleiben direkte Geschwister der Prüfkopie, damit auch beim
 //! Abbruch des Ersatzbaus ABBRUCH_OFFEN an derselben Stelle greift.
-use super::{kennung, metadaten, pfad, schaden, vorhanden};
+use super::{kennung, metadaten, pfad, schaden, stopp, vorhanden};
 use crate::update::update_dialog::frei;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -33,17 +33,12 @@ impl Bau {
         let status = ablage.join(BELEG);
         if vorhanden(&status, false)? || vorhanden(&neu, true)? {
             if !vorhanden(&status, false)? || !bestaetigt(&status)? {
-                return Err(io::Error::other(format!(
-                    "Ersatzbau unter {} unbestätigt oder unterbrochen. Bitte prüfen.",
-                    ablage.display()
-                )));
+                return Err(stopp(
+                    "Neubau unterbrochen oder unbestätigt. Prüfe den Ersatzordner.",
+                ));
             }
             Self::kontrolle(&neu)?;
-            println!(
-                "[Update] Bauordner: {} bleibt isoliert. Ersatz {}.",
-                alt.display(),
-                neu.display()
-            );
+            println!("[Update] Bauordner: bau-update bleibt isoliert. Ersatz bau-update-neu.");
             return Ok(Self {
                 ziel: neu,
                 reservierung: None,
@@ -59,11 +54,13 @@ impl Bau {
         println!("[Update] Bauordner: {grund}");
         // Nur im Schadensfall den ganzen Altbaum ausmessen.
         let bedarf = groesse(&alt)?.max(6 * GIB).saturating_add(2 * GIB);
-        let verfuegbar = platz(ablage)?;
+        let verfuegbar =
+            platz(ablage).map_err(|_| stopp("Freier Platz unbekannt. Prüfe das TEMP-Laufwerk."))?;
         if verfuegbar < bedarf {
-            return Err(io::Error::other(format!(
-                "Zu wenig Platz für den Neubau (frei {verfuegbar}, benötigt {bedarf} Bytes)."
-            )));
+            println!("[Update] Bauordner: frei {verfuegbar}, benötigt {bedarf} Bytes.");
+            return Err(stopp(
+                "Zu wenig Platz für den Neubau. Schaffe Platz auf dem TEMP-Laufwerk.",
+            ));
         }
         // Exklusive Reservierung unter der Updatesperre. Cargo muss das
         // eigentliche Ziel selbst erzeugen, sonst kann die TAG fehlen.
@@ -75,11 +72,7 @@ impl Bau {
             reservierung: Some(beleg),
         };
         bau.vor_start()?;
-        println!(
-            "[Update] Bauordner: {} isoliert. Einmaliger Neubau in {}.",
-            alt.display(),
-            bau.ziel.display()
-        );
+        println!("[Update] Bauordner: bau-update isoliert. Einmaliger Neubau in bau-update-neu.");
         Ok(bau)
     }
 
@@ -93,24 +86,30 @@ impl Bau {
 
     pub(in crate::update) fn kontrolle(ziel: &Path) -> io::Result<()> {
         pfad(ziel)?;
-        if !vorhanden(ziel, true)? || !kennung(ziel)? {
-            return Err(io::Error::other(format!(
-                "Cargo-Ziel ohne gültige Kennung: {}",
-                ziel.display()
-            )));
+        if !vorhanden(ziel, true)? || (ziel.ends_with(ERSATZ) && kennung(ziel)? != Some(true)) {
+            return Err(stopp(
+                "Bauziel fehlt oder Kennung ungültig. Prüfe den Ersatzordner.",
+            ));
         }
-        if let Some(grund) = schaden(ziel, &mut Vec::new())? {
-            return Err(io::Error::other(grund));
+        if schaden(ziel, &mut Vec::new())?.is_some() {
+            return Err(stopp("Bauziel unvollständig. Prüfe die Cargo-Ausgaben."));
         }
         Ok(())
     }
 
-    pub(in crate::update) fn nach_gate(self) -> io::Result<PathBuf> {
+    pub(in crate::update) fn nach_gate(self, bestanden: bool) -> io::Result<PathBuf> {
         if let Some(mut f) = self.reservierung {
             Self::kontrolle(&self.ziel)?;
             f.write_all(FERTIG)?;
             f.sync_all()?;
-            println!("[Update] Bauordner: Neubau und vollständiges Gate bestanden.");
+            if bestanden {
+                println!("[Update] Bauordner: Neubau und vollständiges Gate bestanden.");
+            } else {
+                println!("[Update] Bauordner: Ersatz technisch verwendbar. Gate abgelehnt.");
+            }
+            println!(
+                "[Update] Bauordner: bau-update bleibt erhalten und belegt weiter Speicherplatz."
+            );
         }
         Ok(self.ziel)
     }

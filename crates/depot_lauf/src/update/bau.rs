@@ -17,11 +17,15 @@ fn metadaten(p: &Path) -> io::Result<Option<fs::Metadata>> {
     {
         use std::os::windows::fs::MetadataExt;
         if m.file_attributes() & 0x400 != 0 {
-            return Err(io::Error::other(format!("Verknüpfung: {}", p.display())));
+            return Err(stopp(
+                "Verknüpfung erkannt. Prüfe den TEMP-Pfad und seine Unterordner.",
+            ));
         }
     }
     if !m.is_dir() && !m.is_file() {
-        return Err(io::Error::other(format!("Sonderpfad: {}", p.display())));
+        return Err(stopp(
+            "Sonderpfad erkannt. Prüfe den TEMP-Pfad und seine Unterordner.",
+        ));
     }
     Ok(Some(m))
 }
@@ -30,7 +34,9 @@ fn vorhanden(p: &Path, ordner: bool) -> io::Result<bool> {
     match metadaten(p)? {
         None => Ok(false),
         Some(m) if m.is_dir() == ordner => Ok(true),
-        Some(_) => Err(io::Error::other(format!("Falscher Typ: {}", p.display()))),
+        Some(_) => Err(stopp(
+            "Falscher Typ erkannt. Prüfe den TEMP-Pfad und seine Unterordner.",
+        )),
     }
 }
 
@@ -47,28 +53,39 @@ pub(super) fn pfad(p: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn kennung(ziel: &Path) -> io::Result<bool> {
+fn kennung(ziel: &Path) -> io::Result<Option<bool>> {
     let p = ziel.join("CACHEDIR.TAG");
     if !vorhanden(&p, false)? {
-        return Ok(false);
+        return Ok(None);
     }
     let mut signatur = [0; TAG.len()];
     match File::open(p)?.read_exact(&mut signatur) {
-        Ok(()) => Ok(signatur == TAG),
-        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        Ok(()) => Ok(Some(signatur == TAG)),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(Some(false)),
         Err(e) => Err(e),
     }
 }
 
-fn pruefe_sperren(debug: &Path, sperren: &mut Vec<File>) -> io::Result<bool> {
+struct Sperre(File);
+
+impl Drop for Sperre {
+    fn drop(&mut self) {
+        // Ein parallel gestarteter Prozess kann bis exec noch ein Duplikat
+        // halten. Die Freigabe nicht dem letzten close überlassen.
+        let _ = self.0.unlock();
+    }
+}
+
+fn pruefe_sperren(debug: &Path, sperren: &mut Vec<Sperre>) -> io::Result<bool> {
     let vorher = sperren.len();
     for name in SPERREN {
         let p = debug.join(name);
         if vorhanden(&p, false)? {
             let f = File::options().read(true).write(true).open(&p)?;
-            f.try_lock()
-                .map_err(|e| io::Error::other(format!("Belegt: {} ({e})", p.display())))?;
-            sperren.push(f);
+            f.try_lock().map_err(|_| {
+                stopp("Cargo ist belegt. Warte auf das Ende der laufenden Prüfung.")
+            })?;
+            sperren.push(Sperre(f));
         }
     }
     Ok(sperren.len() != vorher)
@@ -100,7 +117,7 @@ fn fehlt_ausgabe(build: &Path) -> io::Result<bool> {
     Ok(fehlt)
 }
 
-fn schaden(bau: &Path, sperren: &mut Vec<File>) -> io::Result<Option<String>> {
+fn schaden(bau: &Path, sperren: &mut Vec<Sperre>) -> io::Result<Option<&'static str>> {
     let mut grund = None;
     for name in ZIELE {
         let ziel = if name.is_empty() {
@@ -116,25 +133,46 @@ fn schaden(bau: &Path, sperren: &mut Vec<File>) -> io::Result<Option<String>> {
         let cargo = hat_debug && pruefe_sperren(&debug, sperren)?;
         let fehlt = hat_debug && fehlt_ausgabe(&debug.join("build"))?;
         let tag = kennung(&ziel)?;
-        if !tag && !cargo && !fehlt && fs::read_dir(&ziel)?.next().is_some() {
-            return Err(io::Error::other(format!(
-                "Unbekannter Inhalt in {}",
-                ziel.display()
-            )));
+        if tag != Some(true) && !cargo && !fehlt && fs::read_dir(&ziel)?.next().is_some() {
+            return Err(stopp("Inhalt nicht zuordenbar. Prüfe die TEMP-Ablage."));
         }
         if fehlt {
-            grund = Some(format!(
-                "serde_core/out/private.rs fehlt unter {}",
-                debug.display()
-            ));
-        } else if cargo && !tag && grund.is_none() {
-            grund = Some(format!(
-                "CACHEDIR.TAG fehlt oder ist ungültig in {}",
-                ziel.display()
-            ));
+            grund = Some("serde_core/out/private.rs fehlt");
+        } else if cargo && tag == Some(false) && grund.is_none() {
+            grund = Some("CACHEDIR.TAG ist ungültig");
+        } else if cargo && tag.is_none() {
+            println!(
+                "[Update] Bauordner: CACHEDIR.TAG fehlt. Allein kein Beleg für einen Bauschaden."
+            );
         }
     }
     Ok(grund)
+}
+
+/// Nur feste Texte an den Dienst geben. Auch Systemfehler können Pfade enthalten.
+#[derive(Debug)]
+struct Hinweis(&'static str);
+
+impl std::fmt::Display for Hinweis {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for Hinweis {}
+
+fn stopp(text: &'static str) -> io::Error {
+    io::Error::other(Hinweis(text))
+}
+
+pub(super) fn meldung(e: io::Error) -> String {
+    let text = e
+        .into_inner()
+        .and_then(|e| e.downcast::<Hinweis>().ok())
+        .map_or(
+            "Ziel nicht sicher nutzbar. Prüfe Inhalt und Zugriffsrechte der TEMP-Ablage.",
+            |h| h.0,
+        );
+    format!("Bauordner: {text}")
 }
 
 mod ersatz;
@@ -207,7 +245,9 @@ mod tests {
         p.cargo()?;
         let tag = p.ziel().join("CACHEDIR.TAG");
         fs::remove_file(&tag)?;
-        assert!(schaden(&p.ziel(), &mut vec![])?.is_some());
+        assert!(schaden(&p.ziel(), &mut vec![])?.is_none());
+        assert_eq!(Bau::waehlen(&p.0)?.ziel, p.ziel());
+        Bau::kontrolle(&p.ziel())?;
         fs::write(&tag, "Signature: falsch")?;
         assert!(schaden(&p.ziel(), &mut vec![])?.is_some());
         let f = File::options()
@@ -243,10 +283,42 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn dienst_erhaelt_keine_pfade_oder_fremden_zeilen() {
+        for grund in ["Belegt: ", "Sonderpfad: ", "System: "] {
+            let zeile = meldung(io::Error::other(format!(
+                "{grund}/home/privat\nFEHLER: fremd"
+            )));
+            assert!(zeile.starts_with("Bauordner: "));
+            assert_eq!(zeile.lines().count(), 1);
+            assert!(!zeile.contains("privat"));
+        }
+    }
+
+    #[test]
+    fn abgelehntes_gate_ist_keine_baufreigabe_fuer_defekten_ersatz() -> io::Result<()> {
+        for intakt in [false, true] {
+            let p = defekt()?;
+            let bau = Bau::mit_platz(&p.0, |_| Ok(u64::MAX))?;
+            let ziel = bau.ziel.clone();
+            fs::create_dir(&ziel)?;
+            if intakt {
+                fs::write(ziel.join("CACHEDIR.TAG"), TAG)?;
+            }
+            assert_eq!(bau.nach_gate(false).is_ok(), intakt);
+            assert_eq!(Bau::waehlen(&p.0).is_ok(), intakt);
+        }
+        Ok(())
+    }
+
     fn defekt() -> io::Result<Probe> {
         let p = Probe::neu()?;
         p.cargo()?;
         fs::remove_file(p.ziel().join("CACHEDIR.TAG"))?;
+        let paket = p.ziel().join("debug/build/serde_core-1234567890abcdef");
+        fs::create_dir_all(paket.join("out"))?;
+        fs::write(paket.join("output"), "")?;
+        fs::write(paket.join("root-output"), "")?;
         Ok(p)
     }
 
@@ -295,7 +367,7 @@ mod tests {
             .args(["check", "--offline", "--quiet"])
             .status()?;
         assert!(status.success());
-        let ziel = bau.nach_gate()?;
+        let ziel = bau.nach_gate(true)?;
         assert_eq!(ziel, p.0.join("bau-update-neu"));
         assert_eq!(Bau::waehlen(&p.0)?.ziel, ziel);
         assert_eq!(fs::read_to_string(p.ziel().join("beleg"))?, "unverändert");

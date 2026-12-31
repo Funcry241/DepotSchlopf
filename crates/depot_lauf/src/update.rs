@@ -598,7 +598,7 @@ fn pruefe_kopie(
             sperre.display()
         )));
     }
-    bau::pfad(&ablage).map_err(|e| format!("Bauordner: {e}"))?;
+    bau::pfad(&ablage).map_err(bau::meldung)?;
     println!("[Update] Kopie von {} anlegen", kurz(&k.neu));
     let abbild = abbild::festhalten_commit(wurzel, &ablage, "update", &k.neu)?;
     let basis = format!("{}^1", k.neu);
@@ -608,9 +608,9 @@ fn pruefe_kopie(
         args.join(" ")
     );
     frist()?;
-    let bau = bau::Bau::waehlen(&ablage).map_err(|e| format!("Bauordner: {e}"))?;
+    let bau = bau::Bau::waehlen(&ablage).map_err(bau::meldung)?;
     frist()?;
-    bau.vor_start().map_err(|e| format!("Bauordner: {e}"))?;
+    bau.vor_start().map_err(bau::meldung)?;
     let mut befehl = abbild::cargo_befehl(&abbild.kopie, &bau.ziel);
     befehl
         .args(["run", "--locked", "--quiet", "-p", "depot_kodex", "--"])
@@ -619,6 +619,14 @@ fn pruefe_kopie(
         abbild::prueflauf(&mut befehl, || frist().is_err())?.ok_or(EinspielFehler::Vertagt)?;
     frist()?;
     if !status.success() {
+        // Nur den Bauordner für künftige Updates bestätigen. Der aktuelle
+        // Kandidat bleibt abgelehnt. Kein zweiter Aufruf des Gates.
+        if status.code() == Some(1)
+            && abbild::vergleiche(wurzel, &abbild).is_empty()
+            && let Err(e) = bau.nach_gate(false)
+        {
+            eprintln!("[Update] {}", bau::meldung(e));
+        }
         return Err(EinspielFehler::Technik(
             "Das Gate hat den neuen Stand abgelehnt. Der alte Stand bleibt.".into(),
         ));
@@ -632,7 +640,7 @@ fn pruefe_kopie(
         )
         .into());
     }
-    let ziel = bau.nach_gate().map_err(|e| format!("Bauordner: {e}"))?;
+    let ziel = bau.nach_gate(true).map_err(bau::meldung)?;
     Ok((abbild, ziel))
 }
 
@@ -643,7 +651,7 @@ fn pruefe_datenkopie(
     probe: &Path,
     frist: &impl Fn() -> Result<(), EinspielFehler>,
 ) -> Result<(), EinspielFehler> {
-    bau::Bau::kontrolle(ziel).map_err(|e| format!("Bauordner: {e}"))?;
+    bau::Bau::kontrolle(ziel).map_err(bau::meldung)?;
     let mut befehl = abbild::cargo_befehl(&kopie.kopie, ziel);
     befehl
         .args([
