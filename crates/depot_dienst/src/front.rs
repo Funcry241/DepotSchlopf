@@ -325,7 +325,7 @@ fn betriebsart(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> &'static str {
 fn betriebspaar(p: &str, e: &str) -> String {
     // #780 G6: Beispiel für den geplanten EUNL-Anteil (9.700 € bei 5–7 % pro Jahr).
     let hinweis = if e == "AUS" {
-        "<small>EUNL-Beispiel (keine Prognose) · Annahme: 9.700 € zu 5 bis 7 % pro Jahr · Möglicher entgangener Ertrag ca. 40–57 €/Monat · Schlechtes Jahr −20 bis −40 %</small>"
+        "<small title=\"Annahme: 9.700 € zu 5 bis 7 % pro Jahr\">EUNL-Beispiel (keine Prognose) · Möglicher entgangener Ertrag ca. 40–57 €/Monat · Schlechtes Jahr −20 bis −40 %</small>"
     } else {
         ""
     };
@@ -337,9 +337,9 @@ fn betriebspaar(p: &str, e: &str) -> String {
 #[test]
 fn wartebeispiel_nur_bei_echtgeld_aus() {
     let bild = betriebspaar("AKTIV", "AUS");
-    assert!(bild.contains("Echtgeld <b>AUS</b></a><small>EUNL-Beispiel (keine Prognose) · Annahme: 9.700 € zu 5 bis 7 % pro Jahr · Möglicher entgangener Ertrag ca. 40–57 €/Monat · Schlechtes Jahr −20 bis −40 %</small></div>"));
+    assert!(bild.contains("Echtgeld <b>AUS</b></a><small title=\"Annahme: 9.700 € zu 5 bis 7 % pro Jahr\">EUNL-Beispiel (keine Prognose) · Möglicher entgangener Ertrag ca. 40–57 €/Monat · Schlechtes Jahr −20 bis −40 %</small></div>"));
     for echt in ["AKTIV", "HALT", "OFFEN", "PRÜFT", "GESPERRT", "WARTET"] {
-        assert!(!betriebspaar("AUS", echt).contains("<small>"));
+        assert!(!betriebspaar("AUS", echt).contains("<small"));
     }
 }
 
