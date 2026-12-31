@@ -2064,28 +2064,18 @@ fn dienst_verfolgt_isolierte_auftragsprobe_bis_zum_abschluss() -> Result<(), Str
     let starter: Starter = Box::new(|art, _| {
         assert_eq!(art, Art::Simulation);
         let mut cmd = Command::new(option_env!("CARGO").unwrap_or("cargo"));
-        // Ein zweites Linken im äußeren Bauordner ersetzt unter Linux das
-        // laufende loopback-Programm. Dessen current_exe() zeigt dann ins Leere.
-        let paket = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let bau = std::env::var_os("CARGO_TARGET_DIR")
-            .map(PathBuf::from)
-            .filter(|pfad| pfad.is_absolute())
-            .unwrap_or_else(|| paket.join("../../target"))
-            .join("dienst-loopback");
-        cmd.current_dir(paket)
-            .args(["test", "--target-dir"])
-            .arg(bau)
-            .args([
-                "--offline",
-                "--locked",
-                "-p",
-                "depot_auftrag",
-                "--test",
-                "loopback",
-                "--",
-                "echt::",
-                "--nocapture",
-            ]);
+        cmd.current_dir(env!("CARGO_MANIFEST_DIR")).args([
+            "test",
+            "--offline",
+            "--locked",
+            "-p",
+            "depot_auftrag",
+            "--test",
+            "loopback",
+            "--",
+            "echt::",
+            "--nocapture",
+        ]);
         cmd
     });
     let d = Arc::new(Dienst::neu(
