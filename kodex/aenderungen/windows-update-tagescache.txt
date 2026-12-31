@@ -1,0 +1,6 @@
+klasse: KodexAenderung
+zweck: Den Windows-Update-Bauordner auf main je UTC-Tag und kompatibler Bauumgebung speichern. Vollprüfung und Zugriff auf ältere passende Caches bleiben erhalten.
+pfade:
+.github/workflows/kodex.yml
+kodex/festschreibung.txt
+kodex/freigaben/windows-update-tagescache.txt
