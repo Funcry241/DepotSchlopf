@@ -1708,3 +1708,29 @@ fn ki_profile_halten_echtgeld_ohne_freigabe_bei_null() -> Result<(), String> {
     assert!(d.sperre().warteschlange.is_empty());
     Ok(())
 }
+
+#[test]
+fn montagmorgen_ohne_ki_kontakt_zeigt_neutralen_hinweis() -> Result<(), String> {
+    let d = Dienst::neu(
+        ordner()?,
+        TOKEN.into(),
+        echo_starter(true),
+        lagebild_mit_schluesseln(true),
+    );
+    let t = some(
+        Datum::neu(2027, 1, 4).and_then(|tag| Zeitpunkt::frankfurt(tag, 7, 31, 0)),
+        "Montagmorgen",
+    )?;
+    assert!(d.schritt(t).is_none());
+    d.sperre().zeitplan.an = true;
+    let html = get(&d, "/papier/einrichtung", t);
+    let abschnitt = some(html.split_once(r#"<section id="betrieb">"#), "Betrieb")?.1;
+    let abschnitt = some(abschnitt.split_once("</section>"), "Ende")?.0;
+    assert!(abschnitt.contains(">Papierbetrieb bereit<"), "{abschnitt}");
+    assert!(!abschnitt.contains("Eingeschränkt"));
+    for name in ["Dachs (Claude)", "Maus (GPT)"] {
+        let hinweis = format!(r#"<p class="ki-details">{name}: kein Aufruf protokolliert.</p>"#);
+        assert!(abschnitt.contains(&hinweis), "{abschnitt}");
+    }
+    Ok(())
+}
