@@ -2444,7 +2444,8 @@ test('Auge nur auf grünem Herz nach drei Klicks, auch per Tastatur abschaltbar'
   const herz={dataset:{zustand:'halt'},addEventListener:(k,f)=>events[k]=f,
     toggleAttribute:(k,v)=>attribute[k]=v,setAttribute:(k,v)=>attribute[k]=v};
   const code=script.slice(script.indexOf('function auge('),script.indexOf('var dienstBereit'));
-  vm.runInNewContext(code,{herz,document:{hidden:false},window:{AudioContext}});
+  const kontext={herz,document:{hidden:false},window:{AudioContext}};
+  vm.runInNewContext(code,kontext);
   for(let i=0;i<3;i++)events.click();
   assert.equal(ton,0);
   herz.dataset.zustand='gut';
@@ -2453,6 +2454,8 @@ test('Auge nur auf grünem Herz nach drei Klicks, auch per Tastatur abschaltbar'
   events.click();
   assert.equal(attribute['data-auge'],true);
   assert.equal(ton,1);
+  for(const gesperrt of [true,true,false,true])kontext.augensignal(gesperrt);
+  assert.equal(ton,1,'Kein zweiter Ton beim Sperrwechsel');
   for(let i=0;i<3;i++)events.keydown({key:'Enter',preventDefault(){}});
   assert.equal(attribute['aria-pressed'],'false');
   assert.equal(attribute['data-auge'],false);
@@ -5110,7 +5113,20 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       hinweis.textContent=vorher;
       const y=()=>document.querySelector('.betriebszeile').getBoundingClientRect().top;
       const offen='Papiergeld seit Start noch offen · Echtgeld seit Start noch offen';
-      for(const breite of [320,390,480,576,610,660,740,800,1024,1440]){
+      const kachel=lage.querySelector(':scope > a');
+      const weitere=[kachel.cloneNode(true),kachel.cloneNode(true)];
+      p.before(...weitere);
+      for(const breite of [320,390,480,576,610,660,740,800,910,960,1024,1440]){
+        lage.style.width=breite+'px';
+        const rechts=weitere[1].getBoundingClientRect();
+        const taste=link.getBoundingClientRect();
+        const spalte=rechts.width>taste.width+1?weitere[0].getBoundingClientRect():rechts;
+        if(Math.abs(spalte.left-taste.left)>1 || Math.abs(spalte.right-taste.right)>1){
+          document.title='Aufgabentaste außerhalb des Rasters bei '+breite+' px';return false;
+        }
+      }
+      weitere.forEach(e=>e.remove());
+      for(const breite of [320,390,480,576,610,660,740,800,910,960,1024,1440]){
         lage.style.width=breite+'px';
         link.textContent=original;
         const start=y();

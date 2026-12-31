@@ -311,3 +311,138 @@ fn journalwachstum_loest_keinen_zweiten_lauf_im_selben_fenster_aus() -> Result<(
         Ok(())
     })
 }
+
+#[test]
+fn s1_bis_s4_neustart_und_rueckfall_bleiben_rein_lesend() -> Result<(), String> {
+    for (name, verfahren, _) in WEGE {
+        probe(|daten| pruefe_wiederanlauf(daten, name, verfahren))?;
+    }
+    Ok(())
+}
+
+fn pruefe_wiederanlauf(daten: &Path, name: &str, verfahren: Verfahren) -> Result<(), String> {
+    let mut tag = Datum::neu(2026, 1, 5).ok_or("Tag")?;
+    let varianten = if verfahren == Verfahren::Ausfuehrung {
+        40
+    } else {
+        1
+    };
+    let start = Start {
+        tag,
+        verfahren,
+        versionen: (2, 3),
+        kapital: Cent(100),
+        lauf: 1,
+        varianten,
+        regeln: [1; 32],
+    };
+    let mut lauf = Folge::neu(start).ok_or("Start")?;
+    let mut paare = Vec::new();
+    let zeilen = |tag: Datum, text: String| {
+        [
+            (Art::Begruendung, format!("{tag};Bewaehrung-{name};{text}")),
+            (Art::Abschluss, format!("{tag};100;{}", "0".repeat(64))),
+        ]
+    };
+    let mut buch = zeilen(
+        tag,
+        format!(
+            "Start 1 {varianten} 2 3 100 {} {}",
+            "01".repeat(32),
+            lauf.abdruck()
+        ),
+    )
+    .to_vec();
+    let folgetag = |tag: Datum| {
+        (1..=10)
+            .filter_map(|n| tag.plus_tage(n))
+            .find(|t| Boerse::Xetra.handelstag(*t))
+            .ok_or("Folgetag")
+    };
+    // Künstlicher Sprung genau bis e = 20*K, danach flach bis zur Fallgrenze.
+    let spitze = if varianten == 40 { 159_900 } else { 3_900 };
+    let (tage, n, rang, feld) = match verfahren {
+        Verfahren::Quellen => (60_i32, 4, Some((1, 2)), "1:2"),
+        Verfahren::Urteil => (30, 1, None, "-"),
+        Verfahren::Ausfuehrung => (40, 1, None, "-"),
+        Verfahren::Lernteil => (60, 1, None, "-"),
+    };
+    for i in 1_i32..=tage.checked_add(10).ok_or("Tage")? {
+        let abstand = i.checked_sub(tage).ok_or("Abstand")?;
+        tag = folgetag(tag)?;
+        let neu = if i <= tage { spitze } else { 100 };
+        let paar = Abschluss {
+            tag,
+            alt: Cent(100),
+            neu: Cent(neu),
+            faelle: n,
+            rang,
+        };
+        let wechsel = lauf.buche(paar)?;
+        let erwartet = if i == tage {
+            Some((Phase::Uebernommen, 2, 3))
+        } else if abstand == 10 {
+            Some((Phase::Zurueck, 3, 2))
+        } else {
+            None
+        };
+        assert_eq!(
+            wechsel.map(|w| (w.phase, w.vorher, w.nachher)),
+            erwartet,
+            "{name} Tag {i}"
+        );
+        paare.push(paar);
+        buch.extend(zeilen(
+            tag,
+            format!("Netto 100 {neu} {n} {feld} {}", lauf.abdruck()),
+        ));
+        if matches!(abstand, -1..=1 | 9 | 10) {
+            lauf = Folge::fortsetzen(start, &paare, lauf.abdruck())?;
+            pruefe_export(daten, name, &buch, tag, i, abstand)?;
+        }
+    }
+    let ende = lauf.abdruck().to_owned();
+    let mut erneut = *paare.last().ok_or("Paar")?;
+    erneut.tag = folgetag(tag)?;
+    erneut.neu = Cent(spitze);
+    assert!(lauf.buche(erneut).is_err());
+    assert_eq!(lauf.abdruck(), ende);
+    Ok(())
+}
+
+fn pruefe_export(
+    daten: &Path,
+    name: &str,
+    buch: &[(Art, String)],
+    tag: Datum,
+    i: i32,
+    abstand: i32,
+) -> Result<(), String> {
+    let export = || bericht(daten, &Stand::default(), buch, tag);
+    let text = export();
+    assert_eq!(text, export());
+    let zeile = text
+        .lines()
+        .find(|z| z.starts_with(&format!("- {name} ")))
+        .ok_or("Verfahren")?;
+    assert!(
+        zeile.contains(&format!("Lauf 1 · 2 → 3 · {i} Tagespaare")),
+        "{zeile}"
+    );
+    assert_eq!(
+        zeile.matches("Schwelle erreicht am").count(),
+        usize::from(abstand >= 0)
+    );
+    assert_eq!(
+        zeile.matches("Rückfall am").count(),
+        usize::from(abstand == 10)
+    );
+    assert!(text.contains("Keine Freigabe, keine Umschaltung"));
+    assert!(
+        fs::read_dir(daten)
+            .map_err(|e| e.to_string())?
+            .next()
+            .is_none()
+    );
+    Ok(())
+}
