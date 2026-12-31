@@ -18,6 +18,7 @@ use crate::{Dienst, Umwelt, gespraeche, http, protokoll::Schutz, schluessel, sei
 
 mod ablauf;
 pub(super) mod auswertung;
+pub(crate) mod bargeld;
 pub(crate) mod beobachtung;
 pub(super) mod chronik;
 mod ciss;
@@ -971,6 +972,7 @@ fn journalpaket(
                 betrieb.fehler.ampel(true),
                 nachher.ampel(),
             ) + &leistung::bericht(stand, zeitraum, &historie.depotwerte)
+                + &bargeld::bericht(stand, zeitraum)
                 + &depot_lage::kandidatenschatten::fallbuch::bericht(
                     stand,
                     eintraege,

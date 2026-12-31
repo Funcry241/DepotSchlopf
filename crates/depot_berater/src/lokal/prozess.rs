@@ -9,6 +9,7 @@ enum WindowsProgramm {
     Tar,
     Nvidia,
     Netstat,
+    Platz,
     Taskkill,
 }
 
@@ -25,6 +26,7 @@ fn client(programm: WindowsProgramm) -> Option<Command> {
         WindowsProgramm::Ollama(pfad) => pfad,
         WindowsProgramm::Tar => system("System32/tar.exe")?,
         WindowsProgramm::Netstat => system("System32/netstat.exe")?,
+        WindowsProgramm::Platz => system("System32/WindowsPowerShell/v1.0/powershell.exe")?,
         WindowsProgramm::Taskkill => system("System32/taskkill.exe")?,
         WindowsProgramm::Nvidia => system("System32/nvidia-smi.exe")
             .filter(|pfad| pfad.is_file())
@@ -576,4 +578,82 @@ pub(super) fn messung() -> Result<String, &'static str> {
     }
     #[cfg(not(windows))]
     Err("plattform")
+}
+
+pub(super) fn platz(daten: &std::path::Path) -> Result<u64, &'static str> {
+    #[cfg(windows)]
+    {
+        let mut c = client(WindowsProgramm::Platz).ok_or("Plattenplatz")?;
+        let bytes=begrenzt(c.current_dir(daten).args(["-NoProfile","-NonInteractive","-Command","[IO.DriveInfo]::new([IO.Path]::GetPathRoot([Environment]::CurrentDirectory)).AvailableFreeSpace"]),std::time::Duration::from_secs(5))?;
+        String::from_utf8_lossy(&bytes)
+            .trim()
+            .parse()
+            .map_err(|_| "Plattenplatz")
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = daten;
+        Err("Windows erforderlich")
+    }
+}
+pub(super) fn anschluesse() -> Result<String, &'static str> {
+    #[cfg(windows)]
+    {
+        let mut c = client(WindowsProgramm::Netstat).ok_or("Netzstatus")?;
+        let bytes = begrenzt(c.args(["-ano"]), std::time::Duration::from_secs(2))?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+    #[cfg(not(windows))]
+    Err("plattform")
+}
+pub(super) fn versuch(
+    daten: &std::path::Path,
+    ablage: &std::path::Path,
+) -> Result<std::process::Child, &'static str> {
+    #[cfg(windows)]
+    {
+        use super::{Json, json, verwaltung};
+        let tag =
+            std::fs::read_to_string(daten.join("lokal/ollama/laufzeit")).map_err(|_| "Laufzeit")?;
+        let tag = tag.trim();
+        if verwaltung::version(tag) < Some((0, 40, 21)) {
+            return Err("Laufzeit zu alt");
+        }
+        let exe = verwaltung::geprueftes_programm(daten, tag)?;
+        let j = json::lies(&gpu()).map_err(|_| "GPU")?;
+        let id = j.feld("p40").and_then(Json::text).ok_or("P40 fehlt")?;
+        if j.feld("frei_mib").and_then(Json::anzahl) < Some(20480) {
+            return Err("GPU belegt");
+        }
+        let mut c = client(WindowsProgramm::Ollama(exe)).ok_or("Installation")?;
+        c.arg("serve")
+            .env("CUDA_VISIBLE_DEVICES", id)
+            .env("OLLAMA_HOST", "127.0.0.1:11436")
+            .env(
+                "OLLAMA_MODELS",
+                ablage.canonicalize().map_err(|_| "Ablage")?,
+            )
+            .env("OLLAMA_NO_CLOUD", "1")
+            .env("OLLAMA_NUM_PARALLEL", "1")
+            .env("OLLAMA_MAX_LOADED_MODELS", "1")
+            .env("OLLAMA_KEEP_ALIVE", "3m")
+            .spawn()
+            .map_err(|_| "Server")
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (daten, ablage);
+        Err("plattform")
+    }
+}
+pub(super) fn ende(kind: &mut std::process::Child) -> Result<(), &'static str> {
+    #[cfg(windows)]
+    {
+        ollama_beenden(kind)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = kind;
+        Err("plattform")
+    }
 }

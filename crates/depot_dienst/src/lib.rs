@@ -347,12 +347,12 @@ fn update_sperre(d: &Dienst, z: &werkbank::Zustand) -> Option<seiten::UpdateSper
         .and_then(|datei| datei.modified())
         .ok();
     if updatefrist_abgelaufen(geaendert) {
-        return Some(UpdateSperre::BestaetigungFehlgeschlagen(offen));
+        return Some(UpdateSperre::BestaetigungFehlgeschlagen((offen, true)));
     }
     if z.neustart || z.laufend.as_ref().is_some_and(|a| a.art == Art::Update) {
         Some(UpdateSperre::Neustart)
     } else if z.update_meldung.as_ref().is_some_and(|(fehler, _)| *fehler) {
-        Some(UpdateSperre::BestaetigungFehlgeschlagen(offen))
+        Some(UpdateSperre::BestaetigungFehlgeschlagen((offen, false)))
     } else if d.version.as_deref() == Some(offen.neu.as_str()) {
         Some(UpdateSperre::Probe)
     } else {

@@ -1799,7 +1799,38 @@ fn update_neustart_und_probe_zeigen_neutrales_warten() -> Result<(), String> {
 
     d.sperre().neustart = false;
     some(Arc::get_mut(&mut d), "Neuer Dienst")?.version = Some(neu);
-    assert!(get(&d, "/teil/update")?.contains("Die neue Version läuft zur Probe."));
+    let probe = get(&d, "/teil/update")?;
+    assert!(!probe.contains("mindestens 3 Minuten"));
+    assert!(probe.contains("wiederholt DepotSchlopf"));
+    d.sperre().update_meldung = Some((
+        true,
+        "Update nicht bestätigt: Papierdaten nicht verwendbar (vertraulich).".into(),
+    ));
+    let fehler = get(&d, "/teil/update")?;
+    assert!(fehler.contains("Prüfe das Papierjournal"));
+    assert!(!fehler.contains("vertraulich"));
+    assert!(!fehler.contains("mindestens 3 Minuten"));
+    for (grund, hinweis) in [
+        (
+            "Projektordner steht nicht auf dem eingespielten Stand abc",
+            "git rev-parse HEAD",
+        ),
+        (
+            "Update noch nicht bestätigt: update_offen.txt nicht löschbar: privat",
+            "Schreibrechte",
+        ),
+        (
+            "Update nicht bestätigt: Journal war während der Datenprüfung durchgehend belegt.",
+            "allen Versuchen belegt",
+        ),
+        ("unbekannter Fehler privat", "Update-Verlauf"),
+    ] {
+        d.sperre().update_meldung = Some((true, grund.into()));
+        let html = get(&d, "/teil/update")?;
+        assert!(html.contains(hinweis));
+        assert!(!html.contains("privat"));
+    }
+    assert!(probe.contains("Die neue Version läuft zur Probe."));
     Ok(())
 }
 
@@ -1821,6 +1852,8 @@ fn update_frist_zeigt_betroffene_commits_und_abhilfe() -> Result<(), String> {
     datei.set_modified(alt).map_err(|e| e.to_string())?;
     let html = get(&d, "/teil/update")?;
     assert!(html.contains("Der Start der neuen Version konnte nicht bestätigt werden."));
+    assert!(html.contains("mindestens 3 Minuten"));
+    assert!(html.contains("keinen Stillstand"));
     assert!(html.contains("Offenes Update: aaaaaaa → bbbbbbb."));
     assert!(html.contains("Rechtsklick auf das Symbol neben der Uhr"));
     assert!(html.contains("Startprotokoll (daten/start.log)"));

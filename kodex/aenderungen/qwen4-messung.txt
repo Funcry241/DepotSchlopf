@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Qwen 4 getrennt an unveränderten Papierbelegen messen und die Rückkehr zum bisherigen Modell prüfen
+pfade:
+crates/depot_berater/src/lokal.rs
+crates/depot_berater/src/lokal/messung.rs
+crates/depot_berater/src/lokal/messung/probe.rs
+crates/depot_berater/src/lokal/messung/schutz.rs
+crates/depot_berater/src/lokal/prozess.rs
+docs/qwen4-vorbereitung.md

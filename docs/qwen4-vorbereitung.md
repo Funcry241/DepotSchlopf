@@ -28,3 +28,21 @@ Die Anfrage enthält nur den fest vorgegebenen Modellpfad und technische HTTP-An
 4. **Rückkehr erproben.** Bei falschem Abdruck, fehlender GPU-Zusage, Zeitüberschreitung, Speicherfehler oder ungültiger Antwort bleibt der Versuch offen. Entladung und Prozessende bestätigen, anschließend den bisherigen Modellstand erneut prüfen. Eine Antwort der Reserve zählt nie als Qwen-4-Erfolg. Die [Papierprüfung](qwen-papierlernen.md) trennt Modellabdrücke und sperrt bei gemischten Stichproben den Bestätigungshinweis.
 
 Die Vorprüfung endet vor diesem Versuch. Ein späterer Wechsel braucht einen geprüften Modellabdruck sowie Messwerte für die konkrete Hardware. Aus dem Versuch entstehen keine Orders und keine bezahlten Ersatzanfragen.
+
+## Einmalige Nachtmessung mit Papierbelegen
+
+Unter Windows meldet `cargo run --locked -p depot_berater -- lokale-ki qwen4-messung` zunächst den freien Platz auf dem Datenlaufwerk. Vor einem **separaten** Download von rund 37 GB müssen mindestens 45 GB frei sein und Otter muss ihn einmalig bestätigen. Das Werkzeug hat keinen Downloadpfad. Die Messung setzt beide vollständigen lokalen GGUF-Modellstände unter `daten/lokal/qwen4-messung/modelle` voraus. Für die Kopie von Qwen 3.6 zusätzlich Platz einplanen. Keine Verknüpfungen auf die Dienstablage verwenden.
+
+Bei ruhendem Dienst und ruhender GPU zwischen 01 und 05 Uhr Frankfurter Zeit den unabhängig bestätigten vollständigen Abdruck einsetzen.
+
+```text
+cargo run --locked -p depot_berater -- lokale-ki qwen4-messung <SHA256>
+```
+
+Der Befehl liest einmal eine bis zehn Blindfragen ohne spätere Ergebnisse und ergänzt verschiedene Meldungstitel auf insgesamt 20 Eingaben. Bei einer Blindfrage genügen 19 verschiedene Titel. Ohne beide Arten bricht er ab. Je Modell startet ein eigener lokaler Server auf 127.0.0.1 Port 11436. Lauf eins beginnt mit leerem Modellspeicher, Lauf zwei direkt danach. Die Ladezeit zählt mit. Die Einzelzeiten enthalten die lokale HTTP-Anfrage. Der Speicheranteil stammt aus der Schnittstelle für `ollama ps` und misst keine Rechenlast. Gültig bedeutet eine vollständige Antwort im verlangten Format. Die inhaltliche Qualität wird damit nicht bewertet.
+
+Zum Abbrechen die Datei `daten/lokale-ki/qwen4-abbruch` anlegen. Ein aktiver Dienstport, ein geänderter Journalstand, fehlende Sensorwerte, Kartenwechsel oder die Kühlgrenze stoppen den Versuch. Die Messung hat einschließlich Vorbereitung höchstens 25 Minuten innerhalb des Nachtfensters bis zum Abbruch, danach bleibt Zeit zum Beenden. Zwischen Versuchen liegen mindestens 30 Minuten. Die Zeitmarke bleibt auch bei Abbruch bestehen. Es gibt keine automatische Wiederholung und keine Änderung am Dienst.
+
+Nur ein vollständiger Durchlauf erzeugt einen neuen Bericht unter `daten/lokale-ki/qwen4-<Zeit>.txt`. Er enthält keine Belegtexte. Qwen 4 muss kalt und warm jeweils mindestens gleich viele gültige Antworten wie Qwen 3.6 liefern und darf pro Beleg höchstens die 1,5-fache Zeit benötigen. Nach dem Beenden von Qwen 4 muss ein falscher Modellabdruck abgewiesen werden, der Start eines absichtlich fehlenden Testmodells lokal mit HTTP 404 scheitern und die erste Antwort des geprüften Qwen 3.6 gültig sein. Diese isolierte Rückfallprobe verändert keine produktiven Aliasnamen. Ohne Nachweis lautet das Ergebnis „verwerfen“. Auch ein bestandener Versuch aktiviert kein Modell.
+
+Die Zeitprobe verwendet simulierte Zeiten für 80 Aufrufe und zwei Vorbereitungen. Die tatsächliche Laufdauer, der Windows-Prozessschutz und die P40 mit CPU-Auslagerung sind noch nicht auf der Zielhardware erprobt. Das Zeitlimit des Dienstes bleibt unverändert.

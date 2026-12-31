@@ -20,6 +20,7 @@ use std::process::ExitCode;
 
 use crate::abbild;
 
+mod bau;
 pub(crate) mod update_dialog;
 use update_dialog::Freigabe;
 
@@ -586,7 +587,7 @@ fn pruefe_kopie(
     wurzel: &Path,
     k: &Kandidat,
     frist: &impl Fn() -> Result<(), EinspielFehler>,
-) -> Result<abbild::Abbild, EinspielFehler> {
+) -> Result<(abbild::Abbild, PathBuf), EinspielFehler> {
     pruefe_baumpfade(wurzel, &k.neu)?;
     pruefe_lock(wurzel, k)?;
     let ablage = abbild::ablage(wurzel);
@@ -597,6 +598,7 @@ fn pruefe_kopie(
             sperre.display()
         )));
     }
+    bau::pfad(&ablage).map_err(bau::meldung)?;
     println!("[Update] Kopie von {} anlegen", kurz(&k.neu));
     let abbild = abbild::festhalten_commit(wurzel, &ablage, "update", &k.neu)?;
     let basis = format!("{}^1", k.neu);
@@ -605,7 +607,11 @@ fn pruefe_kopie(
         "[Update] Gate im Prüfordner: cargo run --locked -p depot_kodex -- {}",
         args.join(" ")
     );
-    let mut befehl = abbild::cargo_befehl(&abbild.kopie, &ablage.join("bau-update"));
+    frist()?;
+    let bau = bau::Bau::waehlen(&ablage).map_err(bau::meldung)?;
+    frist()?;
+    bau.vor_start().map_err(bau::meldung)?;
+    let mut befehl = abbild::cargo_befehl(&abbild.kopie, &bau.ziel);
     befehl
         .args(["run", "--locked", "--quiet", "-p", "depot_kodex", "--"])
         .args(&args);
@@ -613,6 +619,13 @@ fn pruefe_kopie(
         abbild::prueflauf(&mut befehl, || frist().is_err())?.ok_or(EinspielFehler::Vertagt)?;
     frist()?;
     if !status.success() {
+        // Nur den Bauordner für künftige Updates bestätigen. Der aktuelle
+        // Kandidat bleibt abgelehnt. Kein zweiter Aufruf des Gates.
+        if let Err(e) = bau.nach_ablehnung(status.code(), || {
+            abbild::vergleiche(wurzel, &abbild).is_empty()
+        }) {
+            eprintln!("[Update] {}", bau::meldung(e));
+        }
         return Err(EinspielFehler::Technik(
             "Das Gate hat den neuen Stand abgelehnt. Der alte Stand bleibt.".into(),
         ));
@@ -626,16 +639,19 @@ fn pruefe_kopie(
         )
         .into());
     }
-    Ok(abbild)
+    let ziel = bau.nach_gate(true).map_err(bau::meldung)?;
+    Ok((abbild, ziel))
 }
 
 fn pruefe_datenkopie(
     wurzel: &Path,
     kopie: &abbild::Abbild,
+    ziel: &Path,
     probe: &Path,
     frist: &impl Fn() -> Result<(), EinspielFehler>,
 ) -> Result<(), EinspielFehler> {
-    let mut befehl = abbild::cargo_befehl(&kopie.kopie, &abbild::ablage(wurzel).join("bau-update"));
+    bau::Bau::kontrolle(ziel).map_err(bau::meldung)?;
+    let mut befehl = abbild::cargo_befehl(&kopie.kopie, ziel);
     befehl
         .args([
             "run",
@@ -839,7 +855,7 @@ fn einspielen_oder_melden(
     wurzel: &Path,
     k: &Kandidat,
     frist: impl Fn() -> Result<(), EinspielFehler>,
-    pruefung: impl FnOnce() -> Result<abbild::Abbild, EinspielFehler>,
+    pruefung: impl FnOnce() -> Result<(abbild::Abbild, PathBuf), EinspielFehler>,
 ) -> ExitCode {
     let daten = wurzel.join("daten");
     let ergebnis = (|| {
@@ -853,9 +869,9 @@ fn einspielen_oder_melden(
             );
         }
         frist()?;
-        pruefung().and_then(|kopie| {
+        pruefung().and_then(|(kopie, ziel)| {
             einspielen_mit_datenprobe(wurzel, k, &abbild::ablage(wurzel), &frist, |probe| {
-                pruefe_datenkopie(wurzel, &kopie, probe, &frist)
+                pruefe_datenkopie(wurzel, &kopie, &ziel, probe, &frist)
             })?;
             vermerke_geprueft(wurzel, &kopie.baum);
             Ok(())
@@ -1530,11 +1546,14 @@ mod tests {
             let frist = || pruefe_frist(Some(100), || Some(zeit.get()));
             let code = einspielen_oder_melden(&a.projekt, &k, frist, || {
                 zeit.set(ende);
-                Ok(abbild::Abbild {
-                    baum: String::new(),
-                    dateien: Vec::new(),
-                    kopie: a.andere.clone(),
-                })
+                Ok((
+                    abbild::Abbild {
+                        baum: String::new(),
+                        dateien: Vec::new(),
+                        kopie: a.andere.clone(),
+                    },
+                    a.andere.join("bau-update"),
+                ))
             });
             assert_eq!(zeit.get(), ende);
             assert_eq!(code, ExitCode::from(14));

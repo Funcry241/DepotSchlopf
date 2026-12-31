@@ -118,19 +118,44 @@ fn geldbeleg(wurzel: &Path, baum: &str) -> Result<Vec<u8>, String> {
         .ok_or_else(|| "Geldrelevante Programmteile nicht nachweisbar.".into())
 }
 
+/// Nur feste Texte vom Wächter übernehmen, niemals Pfade oder Git-Ausgaben.
+pub const BAUGRUND: &str = "DEPOT_BAUGRUND";
+const ZUSAETZE: &str = "Zusätzliche, nicht versionierte Dateien oder Ordner. Prüfe ?? in git status --short und verschiebe eigene Zusätze bei Bedarf.";
+const LOKAL: &str =
+    "Git meldet lokale Änderungen. Prüfe git status --short und sichere deine Änderungen.";
+const GEMISCHT: &str = "Git meldet lokale Änderungen und zusätzliche Dateien. Prüfe git status --short und sichere deine Änderungen.";
+const GIT: &str = "Git konnte den Projektstand nicht belegen. Prüfe im Projektordner git status und git rev-parse HEAD.";
+
+pub fn fehlender_baunachweis(grund: Option<&str>) -> String {
+    let grund = grund
+        .filter(|g| [ZUSAETZE, LOKAL, GEMISCHT, GIT].contains(g))
+        .unwrap_or("Der Dienst hat keinen Versionsnachweis vom Wächter erhalten.");
+    format!(
+        "Commit unbekannt, Stand nicht gesichert. {grund} Danach über DepotSchlopf.cmd neu starten."
+    )
+}
+
 /// Der Baum, auf dem der Projektordner steht, wenn er sauber ist.
 ///
 /// # Errors
 /// Git antwortet nicht, oder es gibt Aenderungen oder unbekannte Dateien ausserhalb von
 /// `.gitignore`: Dann ist nicht sicher, woraus gebaut wird.
 pub fn sauberer_baum(wurzel: &Path) -> Result<String, String> {
-    let status = git(wurzel, &["status", "--porcelain"])?;
+    let status = git(wurzel, &["status", "--porcelain"]).map_err(|_| GIT)?;
     if !status.is_empty() {
-        return Err("Projektordner hat lokale Änderungen".into());
+        let zusatz = |zeile: &str| zeile.starts_with("?? ");
+        return Err(
+            match (status.lines().any(zusatz), status.lines().all(zusatz)) {
+                (false, _) => LOKAL,
+                (true, true) => ZUSAETZE,
+                (true, false) => GEMISCHT,
+            }
+            .into(),
+        );
     }
-    let baum = git(wurzel, &["rev-parse", "--verify", "HEAD^{tree}"])?;
+    let baum = git(wurzel, &["rev-parse", "--verify", "HEAD^{tree}"]).map_err(|_| GIT)?;
     if !ist_baum(&baum) {
-        return Err("Git nennt keinen Baum".into());
+        return Err(GIT.into());
     }
     Ok(baum)
 }
@@ -150,7 +175,7 @@ pub fn neustart_meldung(wurzel: &Path, commit: Option<&str>, gesichert: &str) ->
     let Some(commit) = commit.filter(|c| ist_baum(c)) else {
         return (
             true,
-            "Der laufende Programmstand ist unbekannt. Bitte prüfe die Installation.".into(),
+            "Commit unbekannt. Git konnte den laufenden Quellstand nicht eindeutig dem aktuellen Commit zuordnen. Prüfe git status und git rev-parse HEAD vor dem Neustart.".into(),
         );
     };
     match git(
