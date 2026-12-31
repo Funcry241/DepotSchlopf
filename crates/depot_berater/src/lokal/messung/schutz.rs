@@ -73,6 +73,7 @@ pub(super) struct Wache<'a> {
     daten: &'a Path,
     anker: (u64, String),
     seit: Instant,
+    transfer: bool,
     karten: usize,
 }
 impl<'a> Wache<'a> {
@@ -82,6 +83,7 @@ impl<'a> Wache<'a> {
             anker: Journal::hintergrund_abdruck(&daten.join("journal.txt"))
                 .map_err(|_| "Journal")?,
             seit: Instant::now(),
+            transfer: false,
             karten: kuehl(&prozess::messung()?, true)?,
         };
         w.pruefen(None)?;
@@ -89,7 +91,12 @@ impl<'a> Wache<'a> {
     }
     pub(super) fn pruefen(&self, pid: Option<u32>) -> Ergebnis<bool> {
         let (_, stunde, _, _, _) = jetzt()?.in_frankfurt().ok_or("Uhr")?;
-        if !zeitfenster(self.seit.elapsed(), stunde) {
+        let erlaubt = if self.transfer {
+            (1..5).contains(&stunde) && self.seit.elapsed() < Duration::from_secs(10800)
+        } else {
+            zeitfenster(self.seit.elapsed(), stunde)
+        };
+        if !erlaubt {
             return Err("Zeitfenster");
         }
         if self
@@ -117,6 +124,23 @@ impl<'a> Wache<'a> {
         fragen: &[(&str, String)],
         bericht: &mut String,
     ) -> Ergebnis<([probe::Wert; 2], bool)> {
+        self.server(ablage, |flag| probe::messen(modell, fragen, bericht, flag))
+    }
+    pub(super) fn download(
+        mut self,
+        ablage: &Path,
+        arbeit: impl FnOnce(&AtomicBool) -> Ergebnis<()> + Send,
+    ) -> Ergebnis<()> {
+        self.transfer = true;
+        self.server(ablage, arbeit)?;
+        self.pruefen(None)?;
+        Ok(())
+    }
+    fn server<T: Send>(
+        &self,
+        ablage: &Path,
+        auftrag: impl FnOnce(&AtomicBool) -> Ergebnis<T> + Send,
+    ) -> Ergebnis<T> {
         self.pruefen(None)?;
         if kuehl(&prozess::messung()?, true)? != self.karten {
             return Err("Kartenwechsel");
@@ -137,7 +161,7 @@ impl<'a> Wache<'a> {
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                let arbeit = s.spawn(move || probe::messen(modell, fragen, bericht, flag));
+                let arbeit = s.spawn(move || auftrag(flag));
                 while !arbeit.is_finished() {
                     if !self.pruefen(Some(pid))?
                         || prozess.try_wait().map_err(|_| "Prozess")?.is_some()
