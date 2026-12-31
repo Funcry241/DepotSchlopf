@@ -1,0 +1,14 @@
+klasse: Funktion
+zweck: Letzte Ausgabe je Lauf und belegte Ursachen einer ausstehenden Update-Bestätigung anzeigen. Obere Schalttafel mit klar getrennten Anzeigen und drei Schalterstellungen gestalten. Der Einbauplatz des Not-Halts bleibt beim Scrollen erhalten. Stückrundung beim gehaltenen EUNL-Kern am Folgetag in der Ampel berücksichtigen. Anlagequote und Abstand zu EUNL je Topf und für R2 gegen R0 mit Schatten und Beratungszählung exportieren.
+pfade:
+crates/depot_dienst/src/analyse.rs
+crates/depot_dienst/src/analyse/bargeld.rs
+crates/depot_dienst/src/analyse/bargeld/schatten.rs
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/papiervergleich.rs
+crates/depot_dienst/src/rueckfall.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/tests/update.rs
+crates/depot_sim/src/lauf.rs

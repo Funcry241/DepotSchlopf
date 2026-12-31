@@ -462,6 +462,7 @@ pub(super) fn bericht(
     }
     let _ = writeln!(s, "Start {} · {}\n\n{MODELL}\n", m.start, standtext(&m));
     let (urteil, kosten) = urteil::auswertung(&m);
+    s.push_str(&crate::analyse::bargeld::vergleich(&m, von));
     let _ = writeln!(s, "{urteil}\n");
     let (details, mut t) = depot_lage::papiervergleich::messpaket::mit_tafel(stand, &m, jetzt);
     let verkauf = schatten::forschung(stand, &m, von, bis, jetzt, &mut t);

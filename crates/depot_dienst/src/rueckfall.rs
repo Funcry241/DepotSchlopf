@@ -114,6 +114,12 @@ pub fn bestaetige(wurzel: &Path) -> Result<Option<Offen>, String> {
     bestaetige_einmal(wurzel).map_err(|e| e.to_string())
 }
 
+pub(crate) const STAND_ABWEICHEND: &str = "Projektordner steht nicht auf dem eingespielten Stand";
+pub(crate) const MARKIERUNG_GESPERRT: &str =
+    "Update noch nicht bestätigt: update_offen.txt nicht löschbar";
+pub(crate) const PAPIER_UNGUELTIG: &str = "Update nicht bestätigt: Papierdaten nicht verwendbar";
+pub(crate) const JOURNAL_BELEGT: &str =
+    "Update nicht bestätigt: Journal war während der Datenprüfung durchgehend belegt.";
 /// Wiederholt die Bestätigung innerhalb der Probezeit ausschließlich bei belegtem Journal.
 pub fn bestaetige_mit_wiederholung(
     wurzel: &Path,
@@ -127,7 +133,7 @@ pub fn bestaetige_mit_wiederholung(
                 let rest = frist.saturating_sub(start.elapsed());
                 std::thread::sleep(pause.min(rest));
                 if start.elapsed() >= frist {
-                    return Err("Update nicht bestätigt: Journal war während der Datenprüfung durchgehend belegt.".into());
+                    return Err(JOURNAL_BELEGT.into());
                 }
             }
             anderes => return anderes.map_err(|e| e.to_string()),
@@ -141,16 +147,14 @@ fn bestaetige_einmal(wurzel: &Path) -> Result<Option<Offen>, DatenprobeFehler> {
     };
     if kopf(wurzel)? != o.neu {
         return Err(format!(
-            "Projektordner steht nicht auf dem eingespielten Stand {}; Update nicht bestätigt.",
+            "{STAND_ABWEICHEND} {}; Update nicht bestätigt.",
             kurz(&o.neu)
         )
         .into());
     }
     depot_lage::update_datenprobe(&wurzel.join("daten")).map_err(|e| match e {
         DatenprobeFehler::Belegt => DatenprobeFehler::Belegt,
-        DatenprobeFehler::Fehler(e) => {
-            format!("Update nicht bestätigt: Papierdaten nicht verwendbar ({e}).").into()
-        }
+        DatenprobeFehler::Fehler(e) => format!("{PAPIER_UNGUELTIG} ({e}).").into(),
     })?;
     crate::aktualisierung::vermerke(
         wurzel,
@@ -160,7 +164,7 @@ fn bestaetige_einmal(wurzel: &Path) -> Result<Option<Offen>, DatenprobeFehler> {
         None,
     )?;
     if let Err(e) = fs::remove_file(offen_pfad(wurzel)) {
-        let grund = format!("Update noch nicht bestätigt: update_offen.txt nicht löschbar: {e}");
+        let grund = format!("{MARKIERUNG_GESPERRT}: {e}");
         let _ = crate::aktualisierung::vermerke(
             wurzel,
             &o,
