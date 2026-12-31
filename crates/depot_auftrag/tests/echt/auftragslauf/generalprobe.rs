@@ -1275,7 +1275,10 @@ fn spur_vor_halt_bei_gebuehrenueberschreitung() -> io::Result<()> {
                 );
                 assert!(bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?);
                 assert_eq!(
-                    journal.stand().auftrag(1).map(|lage| lage.gefuellt()),
+                    journal
+                        .stand()
+                        .auftrag(1)
+                        .map(depot_journal::AuftragsLage::gefuellt),
                     Some(4)
                 );
             }
