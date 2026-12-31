@@ -598,7 +598,7 @@ fn pruefe_kopie(
             sperre.display()
         )));
     }
-    bau::pruefen(&ablage).map_err(|e| format!("Bauordner: {e}"))?;
+    bau::pruefen(&ablage).map_err(bau::meldung)?;
     println!("[Update] Kopie von {} anlegen", kurz(&k.neu));
     let abbild = abbild::festhalten_commit(wurzel, &ablage, "update", &k.neu)?;
     let basis = format!("{}^1", k.neu);
