@@ -232,3 +232,27 @@ fn dividenden_export_nur_mit_kompletter_liste_und_unveraenderter_kursreihe() -> 
     assert!(text.contains("| Auswahl gegen EUNL | 1 | +0 | +0 | +0 |"));
     Ok(())
 }
+
+#[test]
+fn b6_fristen_und_gegenlaeufige_filter_getrennt_abrechnen() -> Result<(), String> {
+    let tag = Datum::neu(2020, 1, 2).ok_or("Tag")?;
+    let s = Signale {
+        wahl: [Some(0), None, None],
+        daten: vec![Signal {
+            staerke: [Some(10), None, None],
+            trend: Some(true),
+        }],
+        markt: Some(false),
+    };
+    // 5, 20 und 60 Tage, je 30 Cent entsprechen einem Basispunkt.
+    let aktie = Verlauf::Fertig([Cent(-3000), Cent(1500), Cent(6000)]);
+    let etf = Verlauf::Fertig([Cent(1500), Cent(-1500), Cent(0)]);
+    let mut b = Bericht::default();
+    b.tag(tag, &s, &[aktie], etf).ok_or("Auswahl")?;
+    let r = b.reihen.first().ok_or("Reihe")?;
+    assert_eq!(r.gegen_etf.bp(1), Some([-150, 100, 200]));
+    assert_eq!(r.aktie.wirkung.bp(1), Some([0; 3]));
+    assert_eq!(r.markt.wirkung.bp(1), Some([100, -50, -200]));
+    assert_eq!(r.markt.gegen_etf.bp(1), Some([-50, 50, 0]));
+    Ok(())
+}
