@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Die Übersicht mit schmalen brünierten Stahlprofilen und versenkten Schlitzschrauben einfassen. Auf kleinen Bildschirmen entfallen die Profile.
+pfade:
+crates/depot_dienst/src/assets/stil.css
