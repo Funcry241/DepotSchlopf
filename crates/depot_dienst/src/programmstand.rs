@@ -120,9 +120,10 @@ fn geldbeleg(wurzel: &Path, baum: &str) -> Result<Vec<u8>, String> {
 
 /// Nur feste Texte vom Wächter übernehmen, niemals Pfade oder Git-Ausgaben.
 pub const BAUGRUND: &str = "DEPOT_BAUGRUND";
-const ZUSAETZE: &str = "Bei der Prüfung gab es zusätzliche, nicht versionierte Dateien oder Ordner im Projektordner. Prüfe mit git status --short die Einträge mit ?? und verschiebe eigene Zusatzdateien bei Bedarf aus dem Projekt.";
-const LOKAL: &str = "Bei der Prüfung gab es lokale Änderungen an versionierten Dateien. Prüfe sie mit git status --short und sichere eigene Änderungen.";
-const GEMISCHT: &str = "Bei der Prüfung gab es lokale Änderungen und zusätzliche, nicht versionierte Dateien oder Ordner. Prüfe beides mit git status --short und sichere eigene Änderungen.";
+const ZUSAETZE: &str = "Zusätzliche, nicht versionierte Dateien oder Ordner. Prüfe ?? in git status --short und verschiebe eigene Zusätze bei Bedarf.";
+const LOKAL: &str =
+    "Git meldet lokale Änderungen. Prüfe git status --short und sichere deine Änderungen.";
+const GEMISCHT: &str = "Git meldet lokale Änderungen und zusätzliche Dateien. Prüfe git status --short und sichere deine Änderungen.";
 const GIT: &str = "Git konnte den Projektstand nicht belegen. Prüfe im Projektordner git status und git rev-parse HEAD.";
 
 pub fn fehlender_baunachweis(grund: Option<&str>) -> String {
@@ -130,7 +131,7 @@ pub fn fehlender_baunachweis(grund: Option<&str>) -> String {
         .filter(|g| [ZUSAETZE, LOKAL, GEMISCHT, GIT].contains(g))
         .unwrap_or("Der Dienst hat keinen Versionsnachweis vom Wächter erhalten.");
     format!(
-        "Commit unbekannt. {grund} Dieser Bau wird nicht als Programmstand gesichert. Starte DepotSchlopf nach der Prüfung über DepotSchlopf.cmd neu."
+        "Commit unbekannt, Stand nicht gesichert. {grund} Danach über DepotSchlopf.cmd neu starten."
     )
 }
 
