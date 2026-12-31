@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: R10 · Tagespaare im Analyseexport ohne Umschaltung auf Bewährung und Rückfall prüfen
+pfade:
+crates/depot_dienst/src/analyse.rs
+crates/depot_dienst/src/analyse/beobachtung.rs
+crates/depot_dienst/src/analyse/beobachtung/tests.rs
+crates/depot_sim/src/kandidatenschatten/fallbuch.rs
+docs/BEWAEHRUNG_BEOBACHTUNG.md
