@@ -1510,7 +1510,7 @@ fn schutzbestand_sechs_vier_vier_storniert_trotz_halt() -> io::Result<()> {
                 &b,
                 &a,
                 4711,
-                || Some((n, n)),
+                || Ok((n, n)),
                 |_| {
                     assert!(matches!(
                         bereichshalt::ist_bereichshalt(&daten.0, b.daten()),
@@ -1542,6 +1542,57 @@ fn schutzbestand_sechs_vier_vier_storniert_trotz_halt() -> io::Result<()> {
         assert_eq!(
             bereichshalt::nothalt_aktiv(&daten.0).map_err(testfehler)?,
             nothalt
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn schutzsaldo_konflikt_sperrt_ohne_storno_auch_nach_neustart() -> io::Result<()> {
+    for fehler in [Brokerausfall::KeineAntwort, Brokerausfall::Unvollstaendig] {
+        let daten = Testdaten::neu()?;
+        let b = Bereich::<Echt>::einrichten(&daten.0, KONTO).map_err(testfehler)?;
+        vier_stueck(&b)?;
+        let pfad = b.daten().join("journal.txt");
+        let mut j = Journal::oeffnen(&pfad).map_err(testfehler)?;
+        let a = j
+            .echtversand_absicht(1)
+            .ok_or_else(|| testfehler("Absicht"))?;
+        assert_eq!(j.stand().echt_broker_id(1), Some(4711));
+        let mut storno = false;
+        let befund = depot_auftrag::echtbroker::bestandspruefung::<()>(
+            &mut j,
+            &b,
+            &a,
+            4711,
+            || Err(fehler),
+            |_| {
+                storno = true;
+                Ok(())
+            },
+        );
+        let konflikt = fehler == Brokerausfall::Unvollstaendig;
+        assert_eq!(befund, if konflikt { Err(fehler) } else { Ok(None) });
+        assert!(!storno);
+        drop(j);
+        assert_eq!(
+            bereichshalt::ist_bereichshalt(&daten.0, b.daten()).map_err(testfehler)?,
+            konflikt
+        );
+        let offen = offene_absichten(&b).map_err(testfehler)?;
+        assert_eq!(offen.len(), 1);
+        let j = Journal::oeffnen(&pfad).map_err(testfehler)?;
+        assert_eq!(j.echtversand_absicht(1), Some(a));
+        assert_eq!(
+            j.stand().auftrag(1).map(|o| (o.gefuellt(), o.zustand)),
+            Some((4, AuftragsZustand::Teilgefuellt))
+        );
+        assert_eq!(
+            j.stand()
+                .beobachtungen()
+                .iter()
+                .any(|(_, t)| t.ends_with(";4711;Ausfall")),
+            !konflikt
         );
     }
     Ok(())

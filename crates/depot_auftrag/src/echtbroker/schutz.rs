@@ -103,7 +103,7 @@ pub fn bestandspruefung<T>(
     bereich: &super::Bereich<super::Echt>,
     absicht: &Versandabsicht,
     id: u64,
-    lesen: impl FnOnce() -> Option<(u64, T)>,
+    lesen: impl FnOnce() -> Result<(u64, T), Brokerausfall>,
     storno: impl FnOnce(&mut Journal) -> Result<(), Brokerausfall>,
 ) -> Result<Option<T>, Brokerausfall> {
     use depot_journal::datei::Schutzbefund;
@@ -194,6 +194,7 @@ impl Sitzung<'_> {
             absicht,
             auftrag,
             &self.stand,
+            self.broker_id,
         )?;
         let soll = versand::limitorder(
             bereich.konto(),
@@ -241,13 +242,10 @@ impl Sitzung<'_> {
             absicht,
             id,
             || {
-                let saldo = blick.schutzsaldo().ok()?;
-                let n = saldo
-                    .bestand
-                    .get(&auftrag.isin)
-                    .copied()
-                    .unwrap_or_default();
-                Some((n, (n, saldo.bargeld)))
+                let saldo = blick.schutzsaldo()?;
+                let bestand = &saldo.bestand;
+                let n = bestand.get(&auftrag.isin).copied().unwrap_or_default();
+                Ok((n, (n, saldo.bargeld)))
             },
             |j| stornieren(j, false),
         )?;
@@ -303,6 +301,7 @@ impl Sitzung<'_> {
             absicht,
             auftrag,
             journal.stand(),
+            Some(id),
         )?;
         let ziel = zweitblick(neu.zustand, || {
             if versand::stornoziel(&neu.echo, self.client.client_id())? != api_id {

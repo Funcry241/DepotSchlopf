@@ -261,6 +261,9 @@ pub fn budget_status(budget: &[KiBudget], b: BeraterId) -> Option<BudgetStatus> 
         .map(|x| x.status.clone())
 }
 
+/// Neutraler Hinweis vor dem ersten protokollierten Versuch.
+pub const KEIN_KI_AUFRUF: &str = "kein Aufruf protokolliert.";
+
 /// Der letzte Versuch zählt auch bei Netzfehler. Anbieterlimits bleiben davon unabhängig.
 pub(crate) fn mit_kontakten(
     status: Betrieb,
@@ -277,7 +280,7 @@ pub(crate) fn mit_kontakten(
             .rev()
             .find(|e| e.wer == wer && e.ergebnis != Ergebnis::Neu)
         else {
-            kontakte.push(format!("{name}: kein Aufruf protokolliert."));
+            kontakte.push(format!("{name}: {KEIN_KI_AUFRUF}"));
             continue;
         };
         let ergebnis = match e.ergebnis {
@@ -303,4 +306,20 @@ pub(crate) fn mit_kontakten(
         sonst => sonst,
     };
     (status, kontakte)
+}
+
+#[test]
+fn ohne_ki_aufruf_bleibt_bereit() {
+    let berater = [
+        (BeraterId::Dachs, Hinterlegt::Ja),
+        (BeraterId::Maus, Hinterlegt::Ja),
+    ];
+    let (status, kontakte) = mit_kontakten(Betrieb::Bereit, &[], &berater);
+    assert_eq!(status, Betrieb::Bereit);
+    assert_eq!(kontakte.len(), 2);
+    assert!(
+        kontakte
+            .iter()
+            .all(|k| k.ends_with("kein Aufruf protokolliert."))
+    );
 }

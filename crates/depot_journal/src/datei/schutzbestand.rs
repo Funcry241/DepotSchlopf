@@ -5,7 +5,7 @@ use super::{Journal, JournalFehler};
 use crate::{
     bereich::{Bereich, Echt},
     echtversand::Versandabsicht,
-    ibkr_auftrag::Brokerorder,
+    ibkr_auftrag::{Brokerausfall, Brokerorder},
 };
 use depot_kern::TopfId;
 use std::{fs, io::Write};
@@ -126,7 +126,7 @@ impl Journal {
         id: u64,
         lesen: impl FnOnce() -> Option<(u64, T)>,
     ) -> Result<Option<T>, JournalFehler> {
-        match self.schutzbefund(b, a, id, lesen)? {
+        match self.schutzbefund(b, a, id, || lesen().ok_or(Brokerausfall::KeineAntwort))? {
             Schutzbefund::Abruf(wert) => Ok(wert),
             Schutzbefund::Widerspruch => Err(unklar()),
         }
@@ -138,7 +138,7 @@ impl Journal {
         b: &Bereich<Echt>,
         a: &Versandabsicht,
         id: u64,
-        lesen: impl FnOnce() -> Option<(u64, T)>,
+        lesen: impl FnOnce() -> Result<(u64, T), Brokerausfall>,
     ) -> Result<Schutzbefund<T>, JournalFehler> {
         let nr = a.nr();
         if self.pfad != b.daten().join("journal.txt")
@@ -169,7 +169,22 @@ impl Journal {
             .map_err(|_| unklar())?;
         drop(f);
         super::verzeichnis_sync(&marker).map_err(JournalFehler::Halt)?;
-        let paar = lesen();
+        let paar = match lesen() {
+            Ok(paar) => Some(paar),
+            Err(Brokerausfall::KeineAntwort) => None,
+            Err(_) => {
+                // Keine sichere Orderidentität: Halt vor Entfernen des
+                // Abrufvermerks. Niemals als Bestand oder Timeout behandeln.
+                if !crate::bereichshalt::ist_bereichshalt(b.daten(), b.daten())
+                    .map_err(JournalFehler::Halt)?
+                {
+                    crate::bereichshalt::setzen(b.daten()).map_err(JournalFehler::Halt)?;
+                }
+                fs::remove_file(&marker).map_err(|_| unklar())?;
+                super::verzeichnis_sync(&marker).map_err(JournalFehler::Halt)?;
+                return Err(unklar());
+            }
+        };
         let wert = paar
             .as_ref()
             .map_or_else(|| "Ausfall".to_owned(), |(n, _)| n.to_string());

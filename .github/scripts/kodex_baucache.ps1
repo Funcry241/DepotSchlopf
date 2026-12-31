@@ -16,3 +16,6 @@ $abdruck = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($byte
 $ablage = Join-Path $env:RUNNER_TEMP ('depotschlopf-' + $abdruck.Substring(0, 16))
 $pfad = Join-Path $ablage $bau
 "pfad=$pfad" >> $env:GITHUB_OUTPUT
+if ($Art -eq 'gate') {
+    "sonde=$(Join-Path $pfad 'kodex-sonde')" >> $env:GITHUB_OUTPUT
+}

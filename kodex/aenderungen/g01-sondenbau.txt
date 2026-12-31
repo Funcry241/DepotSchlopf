@@ -1,0 +1,7 @@
+klasse: KodexAenderung
+zweck: Windows-Teil 3 lädt den getrennten Bauordner der Compilerprobe und speichert ihn nur nach erfolgreicher Prüfung auf main. G01 prüft jedes Produktivziel weiterhin mit Clippy.
+pfade:
+.github/scripts/kodex_baucache.ps1
+.github/workflows/kodex.yml
+kodex/festschreibung.txt
+kodex/freigaben/g01-sondenbau.txt
