@@ -53,17 +53,6 @@ impl Sitzung<'_> {
         a: &Versandabsicht,
         auftrag: &AuftragsBeleg,
     ) -> Result<Brokerorder, Brokerausfall> {
-        let blick = orderstand(
-            &self.client,
-            self.daten,
-            self.bereich,
-            a,
-            auftrag,
-            &self.stand,
-            self.broker_id,
-        )
-        .map_err(|_| DATEN)?;
-        let echo = &blick.echo;
         let erwartet = versand::limitorder(
             self.bereich.konto(),
             a.referenz(),
@@ -71,6 +60,25 @@ impl Sitzung<'_> {
             auftrag.limit,
             auftrag.stueck,
         )?;
+        let blick = orderstand(
+            &self.client,
+            self.daten,
+            self.bereich,
+            a,
+            auftrag,
+            &self.stand,
+            (self.broker_id, |o| {
+                schutz::identitaet(
+                    o,
+                    &erwartet,
+                    self.broker_id,
+                    self.stand.echt_broker_id(a.nr()),
+                )
+                .map(|_| ())
+            }),
+        )
+        .map_err(|_| DATEN)?;
+        let echo = &blick.echo;
         let id = schutz::identitaet(
             echo,
             &erwartet,

@@ -76,6 +76,13 @@ fn lese_kontoart(
     konto: &str,
     naechster: impl FnMut(Duration) -> Option<Result<SubscriptionItem<AccountUpdate>, ibapi::Error>>,
 ) -> Result<Option<String>, &'static str> {
+    kontoart_lesen(konto, naechster, None)
+}
+fn kontoart_lesen(
+    konto: &str,
+    naechster: impl FnMut(Duration) -> Option<Result<SubscriptionItem<AccountUpdate>, ibapi::Error>>,
+    mut konflikt: Option<&mut bool>,
+) -> Result<Option<String>, &'static str> {
     let mut rohwert = None;
     super::lese_bis(
         naechster,
@@ -84,9 +91,18 @@ fn lese_kontoart(
             // daher vor und nach dem ausdrücklich kontogebundenen Abo passen.
             AccountUpdate::End => Ok(true),
             AccountUpdate::AccountValue(wert) if wert.key == KONTOART => {
-                if wert.account.as_deref() != Some(konto) || rohwert.replace(wert.value).is_some() {
+                if wert.account.as_deref() != Some(konto)
+                    || rohwert.is_some()
+                    || (konflikt.is_some()
+                        && wert.value != "STKCASH"
+                        && !wert.value.trim().eq_ignore_ascii_case("CASH"))
+                {
+                    if let Some(k) = konflikt.as_deref_mut() {
+                        *k = true;
+                    }
                     return Err(KONTOART_FEHLER);
                 }
+                rohwert = Some(wert.value);
                 Ok(false)
             }
             AccountUpdate::AccountValue(wert)
@@ -135,6 +151,48 @@ pub fn pruefe_cash_in_sitzung(
     let beginn = crate::jetzt().ok_or("Uhrzeit nicht verfügbar.")?;
     pruefe_frische_kontoart(daten, bereich, beginn, || {
         kontoart_in_sitzung(client, bereich)
+    })
+}
+
+pub(super) fn schutzcash(
+    client: &Client,
+    daten: &Path,
+    b: &Bereich<Echt>,
+) -> Result<(), super::Brokerausfall> {
+    use super::{AUSFALL, KONFLIKT};
+    let beginn = crate::jetzt().ok_or(AUSFALL)?;
+    let mut ausfall = false;
+    let mut konflikt = false;
+    let ergebnis = pruefe_frische_kontoart(daten, b, beginn, || {
+        let mut konten = || super::konten_lesen(client, false).inspect_err(|_| ausfall = true);
+        let vorher = konten()?;
+        if !matches!(vorher.as_slice(),[k] if k==b.konto()) {
+            return Ok((vorher, None));
+        }
+        let befund = super::diagnose::mit_kontoabo(client, b.konto(), false, |abo| {
+            kontoart_lesen(
+                b.konto(),
+                |rest| abo.next_timeout(rest),
+                Some(&mut konflikt),
+            )
+        });
+        if konflikt {
+            return Err(KONTOART_FEHLER);
+        }
+        let nachher = konten()?;
+        if nachher != vorher {
+            return Ok((nachher, None));
+        }
+        let wert = befund.ok().flatten();
+        ausfall = wert.is_none();
+        Ok((nachher, wert))
+    });
+    ergebnis.map_err(|_| {
+        if ausfall && !konflikt {
+            AUSFALL
+        } else {
+            KONFLIKT
+        }
     })
 }
 
@@ -307,6 +365,16 @@ mod tests {
                 ..AccountValue::default()
             })
         };
+        for (k, w, erwartet) in [
+            ("U12345", "STKMRGN", true),
+            ("U54321", "CASH", true),
+            ("U12345", "CASH", false),
+        ] {
+            let mut antwort = [Ok(SubscriptionItem::Data(zeile(k, w)))].into_iter();
+            let mut konflikt = false;
+            assert!(kontoart_lesen("U12345", |_| antwort.next(), Some(&mut konflikt)).is_err());
+            assert_eq!(konflikt, erwartet);
+        }
         let lesen = |antwort: Vec<AccountUpdate>| {
             let mut antwort = antwort.into_iter();
             lese_kontoart("U12345", |_| {

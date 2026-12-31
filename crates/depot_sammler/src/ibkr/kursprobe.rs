@@ -3,6 +3,7 @@
 mod rohdaten;
 mod xetra;
 
+use super::{AUSFALL, Brokerausfall, KONFLIKT, schutzliste};
 use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder};
 use std::io::ErrorKind;
@@ -246,15 +247,19 @@ fn identischer_kontrakt(antwort: &ContractDetails, id: i32, isin: &Isin) -> bool
         && gemeldete_isins(antwort).all(|kennung| kennung == isin.als_str())
 }
 
-fn kontraktdetails_lesen(client: &Client, id: i32, isin: &Isin) -> Result<ContractDetails, Befund> {
-    let suche = Contract {
+fn anfrage(id: i32, isin: &Isin) -> Contract {
+    Contract {
         contract_id: id,
         security_type: SecurityType::Stock,
         currency: "EUR".into(),
         security_id_type: Some(SecurityIdType::Isin),
         security_id: isin.als_str().to_owned(),
         ..Contract::default()
-    };
+    }
+}
+
+fn kontraktdetails_lesen(client: &Client, id: i32, isin: &Isin) -> Result<ContractDetails, Befund> {
+    let suche = anfrage(id, isin);
     let antworten = client
         .contract_details_stream(&suche)
         .subscribe()
@@ -283,6 +288,95 @@ impl Kontraktbeleg {
     pub fn paar(&self) -> (&ContractDetails, Option<&ContractDetails>) {
         (&self.smart, self.direkt.as_ref())
     }
+}
+
+fn schutzkennung(teil: &[ContractDetails], id: i32, isin: &Isin) -> Result<(), Brokerausfall> {
+    match teil {
+        [d] if identischer_kontrakt(d, id, isin) => Ok(()),
+        _ => Err(KONFLIKT),
+    }
+}
+
+pub(super) fn schutzkontrakt(
+    client: &Client,
+    papier: &Bereich<Papier>,
+    isin: &Isin,
+    soll: Option<u64>,
+) -> Result<Kontraktbeleg, Brokerausfall> {
+    let mut ids = konfigurierte_kontrakte(papier)
+        .map_err(|_| KONFLIKT)?
+        .into_iter()
+        .filter_map(|(id, wert)| (&wert == isin).then_some(id));
+    let id = ids.next().ok_or(KONFLIKT)?;
+    if id <= 0
+        || u64::try_from(id).ok() != soll
+        || ids.next().is_some()
+        || boerse_von(isin) != Some(Boerse::Xetra)
+    {
+        return Err(KONFLIKT);
+    }
+    let lesen = |suche: &Contract, direkt: bool| {
+        let abo = client
+            .contract_details_stream(suche)
+            .subscribe()
+            .map_err(|_| AUSFALL)?;
+        schutzliste(
+            |rest| abo.next_timeout(rest),
+            |rest| abo.collect_to_end_within(rest),
+            |teil| {
+                schutzkennung(teil, id, isin)?;
+                if direkt
+                    && teil
+                        .first()
+                        .is_none_or(|d| d.contract.exchange != suche.exchange)
+                {
+                    return Err(KONFLIKT);
+                }
+                Ok(())
+            },
+        )
+    };
+    let smart = lesen(&anfrage(id, isin), false)?
+        .into_iter()
+        .next()
+        .ok_or(AUSFALL)?;
+    pruefe_handelskennung(&smart, isin).map_err(|_| AUSFALL)?;
+    let direkt = if smart.contract.primary_exchange.0 == "AEB" {
+        let mut fehler = KONFLIKT;
+        Some(
+            xetra::nachweis(&smart, isin, |suche| {
+                let daten = lesen(suche, true).map_err(|e| {
+                    fehler = e;
+                })?;
+                if daten.is_empty() {
+                    fehler = AUSFALL;
+                }
+                Ok(daten)
+            })
+            .map_err(|_| fehler)?,
+        )
+    } else {
+        None
+    };
+    Ok(Kontraktbeleg { smart, direkt })
+}
+
+#[test]
+fn abweichende_isin_vor_streamende() -> Result<(), &'static str> {
+    let isin = Isin::neu(depot_kern::messlatte::ibkr::LANGFRIST.etf_isin).map_err(|_| "ISIN")?;
+    let mut d = ContractDetails {
+        contract: anfrage(123, &isin),
+        ..ContractDetails::default()
+    };
+    d.contract.security_id = "US0378331005".into();
+    let mut antwort = [Ok(SubscriptionItem::Data(d))].into_iter();
+    let r = schutzliste(
+        |_| antwort.next(),
+        |_| Err(ibapi::Error::Timeout),
+        |teil| schutzkennung(teil, 123, &isin),
+    );
+    assert_eq!(r.err(), Some(KONFLIKT));
+    Ok(())
 }
 
 /// Liest die Handelsmerkmale in der aktuellen Sitzung. Keine Order, kein Cache.

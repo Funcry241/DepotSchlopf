@@ -121,7 +121,11 @@ impl Schnappschuss {
             TickType::DelayedClose => merke_eindeutig(&mut self.schluss, exakter_kurs(preis)?),
             TickType::Bid | TickType::Ask | TickType::Last | TickType::Close => Err(DATEN),
             _ => Ok(()),
+        }?;
+        if matches!((self.geld,self.brief),(Some(g),Some(b)) if g>b) {
+            return Err(DATEN);
         }
+        Ok(())
     }
 
     fn melde(&mut self, tick: TickTypes) -> Result<(), Brokerausfall> {
@@ -242,11 +246,11 @@ fn echtkursabruf(
     // Nur explizite Kurslücken erlauben später einen Storno ohne Halt.
     let k = abruf?;
     let (ende, verbunden) = uhr()?;
-    if !verbunden {
-        return Err(GATEWAY);
-    }
     if ende < beginn || k.handelszeit > ende {
         return Err(DATEN);
+    }
+    if !verbunden {
+        return Err(GATEWAY);
     }
     // Nach Ablauf der bestehenden Frist liegt kein aktueller Kurs vor.
     if !frisch(k.handelszeit, ende) {
@@ -283,7 +287,6 @@ pub(crate) fn echtkurse(
     client: &Client,
     paar: Kontraktpaar<'_>,
 ) -> Result<(Kontrakt, Contract), Brokerausfall> {
-    let beginn = gateway_uhr(client)?;
     let details = paar.0;
     let mut kon = details.contract.clone();
     if !platz_passt(paar)
@@ -293,11 +296,12 @@ pub(crate) fn echtkurse(
     {
         return Err(DATEN);
     }
-    sitzungszeit(paar, beginn).ok_or(DATEN)?;
     kon.exchange = "SMART".into();
     if !super::versand::handelskontrakt(&kon) {
         return Err(DATEN);
     }
+    let beginn = gateway_uhr(client)?;
+    sitzungszeit(paar, beginn).ok_or(DATEN)?;
     let (k, ende) = echtkursabruf(verzoegerte_kurse(client, &kon), beginn, || {
         Ok((gateway_uhr(client)?, client.is_connected()))
     })?;
@@ -445,6 +449,15 @@ fn markt_mit_pruefung<T>(
         kontrakt,
         befund,
     ))
+}
+
+#[test]
+fn kurswiderspruch_vor_abriss() -> Result<(), Brokerausfall> {
+    let mut s = Schnappschuss::default();
+    s.preis(&TickType::DelayedAsk, 100.0)?;
+    assert_eq!(s.preis(&TickType::DelayedBid, 101.0), Err(DATEN));
+    assert_eq!(kursprobe(100.0, Some(100.0), -1, false), Err(DATEN));
+    Ok(())
 }
 
 #[cfg(test)]

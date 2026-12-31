@@ -78,6 +78,9 @@ fn restpruefung(
     halt: impl Fn() -> Result<bool, Brokerausfall>,
     storno: impl FnOnce(&mut Journal) -> Result<(), Brokerausfall>,
 ) -> Result<(), Brokerausfall> {
+    if matches!(bewertung, Some(Err(Brokerausfall::Unvollstaendig))) {
+        return Err(DATEN);
+    }
     let p = journal.stand().echtprofil().ok_or(DATEN)?;
     if !halt()? {
         match bewertung.ok_or(DATEN)? {
@@ -187,6 +190,22 @@ impl Sitzung<'_> {
         if auftrag.richtung != Richtung::Kauf {
             return Ok(());
         }
+        let soll = versand::limitorder(
+            bereich.konto(),
+            absicht.referenz(),
+            auftrag.richtung,
+            auftrag.limit,
+            auftrag.stueck,
+        )?;
+        let passt = |o: &OrderData| {
+            identitaet(
+                o,
+                &soll,
+                self.broker_id,
+                self.stand.echt_broker_id(absicht.nr()),
+            )
+            .map(|_| ())
+        };
         let blick = super::orderstand(
             &self.client,
             self.daten,
@@ -194,14 +213,7 @@ impl Sitzung<'_> {
             absicht,
             auftrag,
             &self.stand,
-            self.broker_id,
-        )?;
-        let soll = versand::limitorder(
-            bereich.konto(),
-            absicht.referenz(),
-            auftrag.richtung,
-            auftrag.limit,
-            auftrag.stueck,
+            (self.broker_id, passt),
         )?;
         let id = identitaet(
             &blick.echo,
@@ -225,9 +237,7 @@ impl Sitzung<'_> {
         {
             return Err(DATEN);
         }
-        bereich
-            .pruefe_schutzlauf()
-            .map_err(|_| Brokerausfall::KeineAntwort)?;
+        bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
         self.gesund()?;
         let stornieren = |journal: &mut Journal, kurs_fehlt| {
             let api_id = versand::stornoziel(&blick.echo, self.client.client_id())?;
@@ -236,23 +246,44 @@ impl Sitzung<'_> {
         if journal.schutzabriss(absicht, id).map_err(|_| DATEN)? {
             return abriss_storno(&mut journal, bereich.daten(), |j| stornieren(j, false));
         }
+        let grenzen = journal.schutzgrenzen(absicht, id).map_err(|_| DATEN)?;
+        let mut bestandskonflikt = false;
         let saldo = bestandspruefung(
             &mut journal,
             bereich,
             absicht,
             id,
             || {
-                let saldo = blick.schutzsaldo()?;
+                let saldo = blick.schutzsaldo(
+                    |n| {
+                        if !grenzen.contains(&n) {
+                            bestandskonflikt = true;
+                            return Err(DATEN);
+                        }
+                        Ok(())
+                    },
+                    passt,
+                )?;
                 let bestand = &saldo.bestand;
                 let n = bestand.get(&auftrag.isin).copied().unwrap_or_default();
                 Ok((n, (n, saldo.bargeld)))
             },
             |j| stornieren(j, false),
-        )?;
+        );
+        if bestandskonflikt {
+            // Der Einzelwert ist kein Paar. Erst nach Halt und erneutem
+            // Nachweis des Ziels den offenen Kaufrest zurückziehen.
+            if bereichshalt::ist_bereichshalt(bereich.daten(), bereich.daten())
+                .map_err(|_| DATEN)?
+            {
+                stornieren(&mut journal, false)?;
+            }
+            return Err(DATEN);
+        }
+        let saldo = saldo?;
         let pruefung = || -> Result<(Datum, Cent), Brokerausfall> {
             let (stueck, bargeld) = saldo.ok_or(Brokerausfall::KeineAntwort)?;
-            let details = super::eunl_kontrakt(&self.client, self.daten, bereich)
-                .map_err(|_| Brokerausfall::KeineAntwort)?;
+            let details = blick.schutzkontrakt()?;
             if u64::try_from(details.paar().0.contract.contract_id).ok() != absicht.kontrakt() {
                 return Err(DATEN);
             }
@@ -301,14 +332,29 @@ impl Sitzung<'_> {
             absicht,
             auftrag,
             journal.stand(),
-            Some(id),
+            (Some(id), |o| {
+                identitaet(
+                    o,
+                    soll,
+                    Some(id),
+                    journal.stand().echt_broker_id(absicht.nr()),
+                )?;
+                if matches!(
+                    o.order_state.status,
+                    ibapi::orders::OrderStatusKind::PreSubmitted
+                        | ibapi::orders::OrderStatusKind::Submitted
+                ) && versand::stornoziel(o, self.client.client_id())? != api_id
+                {
+                    return Err(DATEN);
+                }
+                Ok(())
+            }),
         )?;
         let ziel = zweitblick(neu.zustand, || {
             if versand::stornoziel(&neu.echo, self.client.client_id())? != api_id {
                 return Err(DATEN);
             }
-            neu.konto_pruefen()
-                .map_err(|_| Brokerausfall::KeineAntwort)?;
+            neu.konto_pruefen()?;
             self.gesund()?;
             bereich.pruefe_schutzlauf().map_err(|_| DATEN)?;
             identitaet(
@@ -334,7 +380,7 @@ impl Sitzung<'_> {
             if !kurs_fehlt && !self.halt()? {
                 return Err(DATEN);
             }
-            versand::kaufrest(&self.client, &echo).map_err(|_| Brokerausfall::KeineAntwort)?;
+            versand::kaufrest(&self.client, &echo)?;
             self.gesund()
         })
     }
@@ -567,6 +613,10 @@ mod tests {
         j.setze_topf(&Topf::neu(TopfId::A, Cent(100_000)).map_err(|e| format!("{e:?}"))?)
             .map_err(|e| format!("{e:?}"))?;
         let halt = || bereichshalt::ist_bereichshalt(&dir, &dir).map_err(|_| DATEN);
+        assert_eq!(
+            restpruefung(&mut j, &dir, Some(Err(DATEN)), || Ok(true), |_| Ok(())),
+            Err(DATEN)
+        );
         let alt = depot_kern::Grenzen::standard()
             .kurs_hoechstalter_s()
             .checked_add(1)

@@ -1,6 +1,8 @@
 //! Ausschließlich lesende Abfragen in der gebundenen Sitzung der Auftragsstelle.
 use super::{Auszug, DATEN, FRIST, Fuellung, SITZUNG, auszug, belege, gateway_uhr, vergleiche};
+use crate::ibkr::schutzliste;
 use crate::ibkr::{OffeneOrder, identitaet, kursprobe, pilotstand};
+use Brokerausfall::{KeineAntwort as AUSFALL, Unvollstaendig as KONFLIKT};
 use depot_journal::{
     AuftragsBeleg, KontoStatus, Kontoauszug, Stand,
     bereich::{Bereich, Echt, Papier},
@@ -253,25 +255,51 @@ fn pruefe_referenz(
     Ok(gefunden)
 }
 
-fn orderfund(
-    offen: Result<Vec<Orders>, &'static str>,
-    erledigt: impl FnOnce() -> Result<Vec<Orders>, &'static str>,
+fn pruefe_liste(
+    liste: &[Orders],
+    offen: bool,
     referenz: &str,
     bekannt: Option<u64>,
-) -> Result<(OrderData, KontoStatus), Brokerausfall> {
-    let offen = offen.map_err(|_| Brokerausfall::KeineAntwort)?;
-    // Erst die vollständige erste Liste prüfen. Ein späterer Timeout
-    // darf einen bereits belegten Widerspruch nicht verdecken.
-    let aktiv = pruefe_referenz(&offen, referenz, bekannt)?;
+    pruefen: &impl Fn(&OrderData) -> Result<(), Brokerausfall>,
+) -> Result<bool, Brokerausfall> {
+    let aktiv = pruefe_referenz(liste, referenz, bekannt)?;
     if aktiv {
-        treffer(&offen, &[], referenz).map_err(|_| Brokerausfall::Unvollstaendig)?;
+        let (echo, _) = if offen {
+            treffer(liste, &[], referenz)
+        } else {
+            treffer(&[], liste, referenz)
+        }
+        .map_err(|_| KONFLIKT)?;
+        pruefen(&echo)?;
     }
-    let erledigt = erledigt().map_err(|_| Brokerausfall::KeineAntwort)?;
-    let beendet = pruefe_referenz(&erledigt, referenz, bekannt)?;
+    Ok(aktiv)
+}
+
+fn orderfund(
+    offen: Result<Vec<Orders>, Brokerausfall>,
+    erledigt: impl FnOnce(&[Orders]) -> Result<Vec<Orders>, Brokerausfall>,
+    referenz: &str,
+    bekannt: Option<u64>,
+    pruefen: impl Fn(&OrderData) -> Result<(), Brokerausfall>,
+) -> Result<(OrderData, KontoStatus), Brokerausfall> {
+    let offen = offen?;
+    let aktiv = pruefe_liste(&offen, true, referenz, bekannt, &pruefen)?;
+    let erledigt = erledigt(&offen)?;
+    let beendet = pruefe_liste(&erledigt, false, referenz, bekannt, &pruefen)?;
     if !aktiv && !beendet {
-        return Err(Brokerausfall::KeineAntwort);
+        return Err(AUSFALL);
     }
-    treffer(&offen, &erledigt, referenz).map_err(|_| Brokerausfall::Unvollstaendig)
+    treffer(&offen, &erledigt, referenz).map_err(|_| KONFLIKT)
+}
+
+fn bindung(o: &OrderData, konto: &str, kontrakt: Option<u64>) -> Result<(), Brokerausfall> {
+    if o.order.account != konto
+        || o.contract.contract_id <= 0
+        || u64::try_from(o.contract.contract_id).ok() != kontrakt
+    {
+        return Err(KONFLIKT);
+    }
+    Ok(())
 }
 
 pub fn orderstand<'a>(
@@ -281,7 +309,10 @@ pub fn orderstand<'a>(
     a: &'a Versandabsicht,
     auftrag: &'a AuftragsBeleg,
     stand: &'a Stand,
-    gesendet: Option<u64>,
+    (gesendet, identisch): (
+        Option<u64>,
+        impl Fn(&OrderData) -> Result<(), Brokerausfall>,
+    ),
 ) -> Result<Orderblick<'a>, Brokerausfall> {
     if auftrag.isin != isin().map_err(|_| Brokerausfall::Unvollstaendig)? || auftrag.nr != a.nr() {
         return Err(Brokerausfall::Unvollstaendig);
@@ -290,17 +321,44 @@ pub fn orderstand<'a>(
     if bekannt.is_some() && gesendet.is_some() && bekannt != gesendet {
         return Err(Brokerausfall::Unvollstaendig);
     }
-    let (echo, zustand) = orderfund(
-        pilotstand::offene_orders(client),
-        || pilotstand::erledigte_orders(client),
-        a.referenz(),
-        bekannt.or(gesendet),
-    )?;
-    let id = echo.contract.contract_id;
-    let kontrakt = u64::try_from(id).map_err(|_| Brokerausfall::Unvollstaendig)?;
-    if echo.order.account != b.konto() || Some(kontrakt) != a.kontrakt() {
-        return Err(Brokerausfall::Unvollstaendig);
+    let id = bekannt.or(gesendet);
+    if id == Some(0)
+        || a.kontrakt()
+            .is_none_or(|k| k == 0 || i32::try_from(k).is_err())
+    {
+        return Err(KONFLIKT);
     }
+    let pruefen = |o: &OrderData| {
+        bindung(o, b.konto(), a.kontrakt())?;
+        identisch(o)
+    };
+    let offen = client.all_open_orders().map_err(|_| AUSFALL)?;
+    let liste = schutzliste(
+        |rest| offen.next_timeout(rest),
+        |rest| offen.collect_to_end_within(rest),
+        |teil| pruefe_liste(teil, true, a.referenz(), id, &pruefen).map(|_| ()),
+    )?;
+    drop(offen);
+    let (echo, zustand) = orderfund(
+        Ok(liste),
+        |erste| {
+            let abo = client.completed_orders(true).map_err(|_| AUSFALL)?;
+            schutzliste(
+                |rest| abo.next_timeout(rest),
+                |rest| abo.collect_to_end_within(rest),
+                |teil| {
+                    let fertig = pruefe_liste(teil, false, a.referenz(), id, &pruefen)?;
+                    if fertig || pruefe_referenz(erste, a.referenz(), id)? {
+                        treffer(erste, teil, a.referenz()).map_err(|_| KONFLIKT)?;
+                    }
+                    Ok(())
+                },
+            )
+        },
+        a.referenz(),
+        id,
+        pruefen,
+    )?;
     Ok(Orderblick {
         client,
         daten,
@@ -321,15 +379,46 @@ fn schutzorders(
     crate::ibkr::orders_aus_meldungen(roh, konto).map_err(|_| Brokerausfall::Unvollstaendig)
 }
 
-fn schutzauszug(client: &Client, konto: &str) -> Result<Auszug, Brokerausfall> {
-    use crate::ibkr::{positionen_lesen, summen_lesen};
+fn schutzauszug(
+    client: &Client,
+    konto: &str,
+    echo: &OrderData,
+    reserve: Cent,
+    grenzen: &mut impl FnMut(u64) -> Result<(), Brokerausfall>,
+    pruefen: &impl Fn(&OrderData) -> Result<(), Brokerausfall>,
+) -> Result<Auszug, Brokerausfall> {
+    let (salden, positionen) =
+        crate::ibkr::schutzkonto(client, konto, echo.contract.contract_id, reserve, grenzen)?;
+    let abo = client.all_open_orders().map_err(|_| AUSFALL)?;
+    let roh = schutzliste(
+        |rest| abo.next_timeout(rest),
+        |rest| abo.collect_to_end_within(rest),
+        |teil| {
+            if let Some(Orders::OrderData(o)) = teil.last() {
+                if o.order.perm_id != echo.order.perm_id
+                    || o.order.order_ref != echo.order.order_ref
+                    || o.contract.contract_id != echo.contract.contract_id
+                    || o.order_id != echo.order_id
+                    || o.order.client_id != echo.order.client_id
+                {
+                    return Err(KONFLIKT);
+                }
+                pruefen(o)?;
+            }
+            if pruefe_referenz(
+                teil,
+                &echo.order.order_ref,
+                Some(u64::try_from(echo.order.perm_id).map_err(|_| KONFLIKT)?),
+            )? {
+                treffer(teil, &[], &echo.order.order_ref).map_err(|_| KONFLIKT)?;
+            }
+            Ok(())
+        },
+    )?;
     Ok(Auszug {
-        salden: summen_lesen(client, konto, false, false)
-            .map_err(|_| Brokerausfall::KeineAntwort)?
-            .0,
-        positionen: positionen_lesen(client, konto, false)
-            .map_err(|_| Brokerausfall::KeineAntwort)?,
-        orders: schutzorders(pilotstand::offene_orders(client), konto)?,
+        salden,
+        positionen,
+        orders: schutzorders(Ok(roh), konto)?,
     })
 }
 
@@ -344,15 +433,27 @@ fn schutzpaar(
         let ist = lesen()?;
         // Ein positiver Identitätskonflikt bleibt auch bei einem späteren
         // Timeout oder einer zwischenzeitlichen Ausführung ein Widerspruch.
-        if ist.orders.iter().any(|o| {
-            (o.dauerhafte_id == echo.order.perm_id) != (o.referenz == echo.order.order_ref)
-        }) {
-            return Err(Brokerausfall::Unvollstaendig);
+        if !ist.orders.is_empty() {
+            pruefe_orders(&ist.orders, zustand, echo, stueck).map_err(|_| KONFLIKT)?;
         }
+        kontostand(&ist, echo.contract.contract_id, reserve).map_err(|_| KONFLIKT)?;
         Ok(ist)
     };
     let vorher = abruf()?;
     let ist = abruf()?;
+    if ist
+        .positionen
+        .get(&echo.contract.contract_id)
+        .copied()
+        .unwrap_or_default()
+        < vorher
+            .positionen
+            .get(&echo.contract.contract_id)
+            .copied()
+            .unwrap_or_default()
+    {
+        return Err(KONFLIKT);
+    }
     if vorher != ist || (ist.orders.is_empty() && zustand == KontoStatus::Offen) {
         return Err(Brokerausfall::KeineAntwort);
     }
@@ -366,10 +467,19 @@ impl std::fmt::Debug for Orderblick<'_> {
     }
 }
 impl Orderblick<'_> {
-    pub fn konto_pruefen(&self) -> Result<(), &'static str> {
-        identitaet::pruefe_cash_in_sitzung(self.client, self.daten, self.b).map_err(|_| SITZUNG)
+    pub fn schutzkontrakt(&self) -> Result<kursprobe::Kontraktbeleg, Brokerausfall> {
+        let papier = Bereich::<Papier>::laden(self.daten).map_err(|_| KONFLIKT)?;
+        self.konto_pruefen()?;
+        kursprobe::schutzkontrakt(self.client, &papier, &self.auftrag.isin, self.a.kontrakt())
     }
-    pub fn schutzsaldo(&self) -> Result<Kontoauszug, Brokerausfall> {
+    pub fn konto_pruefen(&self) -> Result<(), Brokerausfall> {
+        identitaet::schutzcash(self.client, self.daten, self.b)
+    }
+    pub fn schutzsaldo(
+        &self,
+        mut grenzen: impl FnMut(u64) -> Result<(), Brokerausfall>,
+        pruefen: impl Fn(&OrderData) -> Result<(), Brokerausfall>,
+    ) -> Result<Kontoauszug, Brokerausfall> {
         let konto = self.b.konto();
         let reserve = self
             .stand
@@ -378,7 +488,16 @@ impl Orderblick<'_> {
             .flatten()
             .ok_or(Brokerausfall::Unvollstaendig)?;
         schutzpaar(
-            || schutzauszug(self.client, konto),
+            || {
+                schutzauszug(
+                    self.client,
+                    konto,
+                    &self.echo,
+                    reserve,
+                    &mut grenzen,
+                    &pruefen,
+                )
+            },
             self.zustand,
             &self.echo,
             self.auftrag.stueck,
@@ -483,13 +602,13 @@ mod tests {
             (vec![], vec![fremd(OrderStatusKind::Filled)]),
         ] {
             assert!(matches!(
-                orderfund(Ok(offen), || Ok(erledigt), "A", Some(4711)),
+                orderfund(Ok(offen), |_| Ok(erledigt), "A", Some(4711), |_| Ok(())),
                 Err(Brokerausfall::Unvollstaendig)
             ));
         }
-        for offen in [Err("Timeout"), Ok(vec![])] {
+        for offen in [Err(AUSFALL), Ok(vec![])] {
             assert!(matches!(
-                orderfund(offen, || Ok(vec![]), "A", Some(4711)),
+                orderfund(offen, |_| Ok(vec![]), "A", Some(4711), |_| Ok(())),
                 Err(Brokerausfall::KeineAntwort)
             ));
         }
@@ -534,12 +653,13 @@ mod tests {
             let mut abgerufen = false;
             let befund = orderfund(
                 Ok(vec![roh(referenz)]),
-                || {
+                |_| {
                     abgerufen = true;
-                    Err("Timeout")
+                    Err(AUSFALL)
                 },
                 "A",
                 Some(4711),
+                |_| Ok(()),
             );
             assert_eq!(befund.err(), Some(erwartet));
             assert_eq!(abgerufen, referenz == "A");
@@ -547,12 +667,45 @@ mod tests {
     }
 
     #[test]
+    fn kontrakt_oder_konto_vor_timeout_der_zweiten_liste() {
+        for (konto, id) in [("U1", 124), ("U2", 123)] {
+            let mut gelesen = false;
+            let r = orderfund(
+                Ok(vec![roh("A")]),
+                |_| {
+                    gelesen = true;
+                    Err(AUSFALL)
+                },
+                "A",
+                Some(4711),
+                |o| bindung(o, konto, Some(id)),
+            );
+            assert_eq!(r.err(), Some(KONFLIKT));
+            assert!(!gelesen);
+        }
+    }
+    #[test]
+    fn widerspruch_im_teilabruf() {
+        let mut zeilen = [Ok(ibapi::subscriptions::SubscriptionItem::Data(roh("A")))].into_iter();
+        let r = schutzliste(
+            |_| zeilen.next(),
+            |_| Err(ibapi::Error::Timeout),
+            |teil| {
+                pruefe_liste(teil, true, "A", Some(4711), &|o| {
+                    bindung(o, "U1", Some(124))
+                })
+                .map(|_| ())
+            },
+        );
+        assert_eq!(r.err(), Some(KONFLIKT));
+    }
+    #[test]
     fn schutzsaldo_stabil_falsche_referenz_ist_kein_abrufausfall() -> Result<(), &'static str> {
         let (mut o, zustand) = treffer(&[echo("A", OrderStatusKind::Submitted)], &[], "A")?;
         o.order.perm_id = 4711;
         o.contract.contract_id = 123;
         o.order.action = ibapi::orders::Action::Buy;
-        let auszug = |referenz: &str| {
+        let auszug = |referenz: &str| -> Result<Auszug, Brokerausfall> {
             Ok(Auszug {
                 salden: crate::ibkr::Salden {
                     gesamt: Cent(5000),
@@ -573,6 +726,42 @@ mod tests {
             schutzpaar(|| auszug("B"), zustand, &o, 10, Cent(0)),
             Err(Brokerausfall::Unvollstaendig)
         ));
+        for fall in 0..6 {
+            let mut a = auszug("A").map_err(|_| "Auszug")?;
+            let o1 = a.orders.first_mut().ok_or("Order")?;
+            match fall {
+                0 => o1.kontrakt = 124,
+                1 => o1.richtung = "Verkauf",
+                2 => o1.stueck = 9,
+                3 => {
+                    a.positionen.insert(124, 1);
+                }
+                4 => a.salden.gesamt = Cent(-1),
+                _ => o1.referenz = "B".into(),
+            }
+            let mut einmal = Some(a);
+            assert_eq!(
+                schutzpaar(|| einmal.take().ok_or(AUSFALL), zustand, &o, 10, Cent(0)).err(),
+                Some(KONFLIKT)
+            );
+        }
+        let mut n = 6;
+        assert_eq!(
+            schutzpaar(
+                || {
+                    let mut a = auszug("A")?;
+                    a.positionen.insert(123, n);
+                    n = 4;
+                    Ok(a)
+                },
+                zustand,
+                &o,
+                10,
+                Cent(0)
+            )
+            .err(),
+            Some(KONFLIKT)
+        );
         assert!(schutzpaar(|| auszug("A"), zustand, &o, 10, Cent(0)).is_ok());
         assert!(matches!(
             schutzpaar(

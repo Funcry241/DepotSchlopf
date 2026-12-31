@@ -118,6 +118,23 @@ impl Journal {
         ))
     }
 
+    /// Auch ein einzelner Empfang außerhalb dieser Grenzen widerspricht
+    /// dem Journal. Ein Teilauszug darf die Grenzen niemals fortschreiben.
+    pub fn schutzgrenzen(
+        &self,
+        a: &Versandabsicht,
+        id: u64,
+    ) -> Result<std::ops::RangeInclusive<u64>, JournalFehler> {
+        let (gebucht, maximum) = self.grenzen(a.nr())?;
+        let hoch = self
+            .schutzstand(a, id)?
+            .vollstaendig()?
+            .hoch
+            .unwrap_or(gebucht)
+            .max(gebucht);
+        Ok(hoch..=maximum)
+    }
+
     /// Liest nur ein vollständig geprüftes Auszugspaar. Kein Messwert bei Abruffehler.
     pub fn schutzbestand<T>(
         &mut self,
