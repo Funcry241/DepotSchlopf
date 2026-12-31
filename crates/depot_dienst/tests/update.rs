@@ -2309,7 +2309,7 @@ fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
     let (inhalt, _) = some(mehr.split_once("</details><nav "), "Ende von Mehr")?;
     let mehrprobe = depot_kern::json::zitiere(inhalt);
     let code = format!(
-        "const mehrprobe = {mehrprobe};\nconst suchprobe = [{vorher},{wartet},{laeuft},{fertig},{angebot},{gesperrt},{gefunden}];\nconst aufgabenprobe = [{aufgaben},{pakete},{pruefung}];\nconst grundstil = {};\nconst script = {};\nconst css = {};\nconst tastzeichen = {};\nconst hal = {};\n{}",
+        "const mehrprobe = {mehrprobe};\nconst suchprobe = [{vorher},{wartet},{laeuft},{fertig},{angebot},{gesperrt},{gefunden}];\nconst aufgabenprobe = [{aufgaben},{pakete},{pruefung}];\nconst grundstil = {};\nconst script = {};\nconst css = {};\nconst tastzeichen = {};\nconst hal = {};\n{CHROME_START}\n{}",
         depot_kern::json::zitiere(depot_lage::html::STIL),
         depot_kern::json::zitiere(depot_dienst::seiten::APP_JS),
         depot_kern::json::zitiere(include_str!("../src/assets/stil.css")),
@@ -2338,6 +2338,74 @@ fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
         Err(e) => Err(format!("Browser-Verhalten in CI nicht prüfbar: {e}")),
     }
 }
+
+/// Einzeln und ohne weitere Testlast auf demselben Linux-Rechner ausführen:
+/// cargo test -p depot_dienst --test update chrome_startprobe -- --ignored --nocapture
+#[test]
+#[ignore = "Separate Vergleichsmessung vor der parallelen Prüfung"]
+fn chrome_startprobe() -> Result<(), String> {
+    let probe = r"
+const fs=require('node:fs'),path=require('node:path');
+const tmp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'depot-start-'));
+try{
+  const chrome=chromeFinden();
+  if(!chrome)throw Error('Kein startbares Chrome');
+  const datei=path.join(tmp,'probe.html');
+  fs.writeFileSync(datei,'<!doctype html><title>Startprobe</title>');
+  const r=chromeStart(chrome,tmp,'start','390,666',9000,require('node:url').pathToFileURL(datei).href);
+  console.log(chromeStand(chrome.version));
+  if(r.error || r.status!==0 || !r.stdout.includes('<title>Startprobe</title>'))
+    throw Error(sandboxFehler(r.stderr)?'Keine nutzbare Chrome-Sandbox':'Chrome-Startprobe fehlgeschlagen');
+}finally{fs.rmSync(tmp,{recursive:true,force:true});}
+";
+    let status = Command::new("node")
+        .args(["-e", &format!("{CHROME_START}\n{probe}")])
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Chrome-Startprobe fehlgeschlagen".into())
+    }
+}
+
+const CHROME_START: &str = r"
+function chromeFinden(){
+  const fs=require('node:fs'),path=require('node:path');
+  for(const exe of ['/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser',
+    path.join(process.env.ProgramFiles||'','Google/Chrome/Application/chrome.exe')]){
+    if(!path.isAbsolute(exe)||!fs.existsSync(exe))continue;
+    const r=require('node:child_process').spawnSync(exe,['--version'],{timeout:5000,encoding:'utf8'});
+    if(r.status===0)return {exe,version:r.stdout};
+  }
+}
+function chromeStart(chrome,tmp,name,fenster,zeit,url){
+  const profil=require('node:fs').mkdtempSync(require('node:path').join(tmp,name+'-'));
+  const optionen=process.platform==='linux'?['--disable-dev-shm-usage','--renderer-process-limit=2']:[];
+  return require('node:child_process').spawnSync(chrome.exe,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
+    ...optionen,'--user-data-dir='+profil,'--window-size='+fenster,
+    '--virtual-time-budget='+zeit,'--dump-dom',url],
+    {encoding:'utf8',timeout:45000,maxBuffer:4000000});
+}
+function sandboxFehler(log){return String(log||'').includes('No usable sandbox!');}
+// Nur feste Messfelder. Die Zähler gelten seit Einrichtung der cgroup, nicht je Probe.
+function chromeStand(version,lesen=p=>require('node:fs').readFileSync(p,'utf8')){
+  const fehlt='nicht verfügbar';
+  function wert(p,muster=/^([0-9]+)$/){
+    try{return lesen(p).trim().match(muster)?.[1]??fehlt;}catch{return fehlt;}
+  }
+  const gruppe='/sys/fs/cgroup/';
+  const v=String(version||'').match(/\b[0-9]+(?:\.[0-9]+){3}\b/)?.[0]??fehlt;
+  return [new Date().toISOString(),'Chrome '+v,
+    'AppArmor-Userns '+wert('/proc/sys/kernel/apparmor_restrict_unprivileged_userns'),
+    'Userns-Limit '+wert('/proc/sys/user/max_user_namespaces'),
+    'RAM verfügbar (KiB) '+wert('/proc/meminfo',/^MemAvailable:\s+([0-9]+)\s+kB$/m),
+    'Tasks '+wert(gruppe+'pids.current')+'/'+wert(gruppe+'pids.max',/^([0-9]+|max)$/),
+    'Tasklimit erreicht (gesamt) '+wert(gruppe+'pids.events',/^max ([0-9]+)$/m),
+    'OOM-Kills (gesamt) '+wert(gruppe+'memory.events',/^oom_kill ([0-9]+)$/m)
+  ].join(' · ');
+}
+";
 
 const BROWSER_TESTS: &str = r##"// Verhaltensprüfungen des ausgelieferten Skripts, ohne Browser-/Paketabhängigkeit.
 const {test}=require('node:test');
@@ -4846,15 +4914,20 @@ test('Firefox hält Mehr, Lagezeile und Suchknopf bei 1257 und 1392 Pixeln ruhig
     }
   }finally{await ff.close();}
 });
-function chromeAusgabe(starte,melde,linux){
+function chromeAusgabe(starte,melde,linux,diagnose){
   for(let versuch=1;versuch<=2;versuch++){
     const r=starte(versuch);
     if(!r.error && r.status===0)return r.stdout;
     // Die Ursache steht meist vor dem Stacktrace. Ein DOM, eine Zeitüberschreitung
     // oder ein regulärer Fehlercode dürfen niemals durch Wiederholen grün werden.
     const log=String(r.stderr||'');
-    const grund='Chrome '+versuch+' Status '+r.status+' Signal '+r.signal+' '+(r.error||'')+'\n'+
-      (log.length>5000?log.slice(0,3500)+'\n…\n'+log.slice(-1500):log);
+    let hinweis;
+    if(linux && sandboxFehler(log)){
+      hinweis='Keine nutzbare Chrome-Sandbox (No usable sandbox!). Layoutprüfung nicht gestartet.';
+      try{hinweis+=' '+diagnose();}catch{hinweis+=' Diagnose nicht verfügbar.';}
+    }
+    const grund='Chrome '+versuch+' Status '+r.status+' Signal '+r.signal+' '+(hinweis?'':r.error||'')+'\n'+
+      (hinweis??(log.length>5000?log.slice(0,3500)+'\n…\n'+log.slice(-1500):log));
     if(!linux || versuch!==1 || r.error || r.status!==null || r.signal!=='SIGABRT' || r.stdout)
       assert.fail(grund);
     melde(grund);
@@ -4874,13 +4947,36 @@ test('Chrome wiederholt nur einen Linux-Abbruch ohne DOM und ohne Prozessfehler'
   }
   assert.throws(()=>chromeAusgabe(()=>abbruch,()=>{},true),/Chrome 2/);
 });
+test('Chrome trennt fehlende Messwerte von null und schützt fremde Inhalte',()=>{
+  const text=chromeStand('Chrome 151.0.2.3 privat',p=>{
+    if(p.endsWith('pids.max'))return 'max\n';
+    if(p.endsWith('pids.current'))return '13';
+    if(p.endsWith('pids.events'))return 'max 0\n';
+    if(p.endsWith('memory.events'))return 'oom 4\noom_kill 2\n';
+    if(p.endsWith('meminfo'))return 'privat\nMemAvailable:  123 kB\n';
+    if(p.endsWith('max_user_namespaces'))return 'privat';
+    throw Error('privat');
+  });
+  for(const wert of ['Chrome 151.0.2.3','Tasks 13/max','(gesamt) 0','OOM-Kills (gesamt) 2',
+    'RAM verfügbar (KiB) 123','Userns-Limit nicht verfügbar','AppArmor-Userns nicht verfügbar'])
+    assert.ok(text.includes(wert),wert);
+  assert.ok(!text.includes('privat'));
+});
+test('Sandboxfehler bleibt trotz Diagnosefehler rot und ohne Rohdaten',()=>{
+  const meldungen=[];
+  const start=()=>({status:null,signal:'SIGABRT',stderr:'No usable sandbox! privat',stdout:''});
+  assert.throws(()=>chromeAusgabe(()=>({...start(),error:Error('privat')}),()=>{},true,()=> 'Messwert 0'),
+    e=>e.message.includes('Messwert 0') && !e.message.includes('privat'));
+  assert.throws(()=>chromeAusgabe(start,m=>meldungen.push(m),true,()=>{throw Error('privat');}),
+    e=>e.message.includes('Chrome 2') && e.message.includes('Keine nutzbare Chrome-Sandbox')
+       && e.message.includes('Diagnose nicht verfügbar') && !e.message.includes('privat'));
+  assert.equal(meldungen.length,1);
+  assert.match(meldungen[0],/Chrome 1.*SIGABRT/);
+  assert.ok(!meldungen[0].includes('privat'));
+});
 test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chrome',t=>{
   const fs=require('node:fs'),path=require('node:path');
-  const {spawnSync}=require('node:child_process');
-  // Das temporäre Dokument hat weder Zugangsdaten noch eine Verbindung zum Dienst.
-  const chrome=['/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser',
-    path.join(process.env.ProgramFiles||'','Google/Chrome/Application/chrome.exe')]
-    .find(p=>path.isAbsolute(p)&&fs.existsSync(p)&&spawnSync(p,['--version'],{timeout:5000}).status===0);
+  const chrome=chromeFinden();
   if(!chrome){
     assert.ok(!(process.env.GITHUB_ACTIONS && process.platform==='linux'),'Chrome auf Linux-CI fehlt');
     t.skip('Kein lokales Chrome');return;
@@ -4888,16 +4984,8 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
   const tmp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'depot-layout-'));
   function pruefeChrome(name,fenster,zeit,url){
     const linux=process.platform==='linux';
-    return chromeAusgabe(()=>{
-      const profil=fs.mkdtempSync(path.join(tmp,name+'-'));
-      // Auf dem Linux-Runner teilen sich die parallelen Tests die Ressourcen.
-      // Für die lokale Einzeldatei reichen wenige Renderer und privater Plattenplatz.
-      const optionen=linux?['--disable-dev-shm-usage','--renderer-process-limit=2']:[];
-      return spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
-        ...optionen,'--user-data-dir='+profil,'--window-size='+fenster,
-        '--virtual-time-budget='+zeit,'--dump-dom',url],
-        {encoding:'utf8',timeout:45000,maxBuffer:4000000});
-    },meldung=>t.diagnostic(name+' '+meldung),linux);
+    return chromeAusgabe(()=>chromeStart(chrome,tmp,name,fenster,zeit,url),
+      meldung=>t.diagnostic(name+' '+meldung),linux,()=>chromeStand(chrome.version));
   }
   try{
     const datei=path.join(tmp,'probe.html');
