@@ -352,6 +352,17 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
                 );
             }
         }
+        Some("qwen4-jetzt") if !aufgaben && felder.len() == 3 => {
+            if feld(felder, "lauf").is_none_or(|id| qwen4::sofort_id(&anzeige) != Some(id))
+                || !takt::frei(dienst)
+            {
+                return crate::seiten::gemeinsamer_fehler(
+                    409,
+                    "Dienst beschäftigt oder Vergleichsstatus geändert. Bitte öffne die Einrichtung erneut.",
+                );
+            }
+            nacht::starten(dienst, &mut anzeige, jetzt, true);
+        }
         Some("nacht-stopp") if !aufgaben && felder.len() == 3 => {
             anzeige.nacht.stoppen(&daten, feld(felder, "lauf"));
         }
@@ -379,7 +390,7 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
         umleitung("/aufgaben#lokale-ki-schalter")
     } else if matches!(
         feld(felder, "aktion"),
-        Some("qwen4-start" | "qwen4-stopp" | "nacht-plan" | "nacht-stopp")
+        Some("qwen4-jetzt" | "qwen4-start" | "qwen4-stopp" | "nacht-plan" | "nacht-stopp")
     ) {
         umleitung("/einrichtung#qwen4")
     } else {
@@ -739,9 +750,9 @@ mod tests {
                         cat >/dev/null
                         exit 1 ;;
                     qwen4-messung)
-                        test "$2" = "--nacht" || exit 3
+                        test "$2" = "--$MODUS" || exit 3
                         test "$(head -c5)" = START || exit 4
-                        echo nacht >> "$ORT/starts"
+                        echo "$MODUS" >> "$ORT/starts"
                         for modell in qwen4:35b-a3b-q4_K_M qwen3.6:27b-q4_K_M; do
                             for s in "GPU 77 P40 $modell" GPU-Fertig GPU-Ende; do
                                 echo "$s" >&2
@@ -805,6 +816,58 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn qwen4_jetzt_zieht_nacht_einmalig_vor() -> Result<(), String> {
+        let ort = std::env::temp_dir().join(crate::neues_token());
+        std::fs::create_dir_all(ort.join("daten/lokal/qwen4-messung/modelle"))
+            .map_err(|e| e.to_string())?;
+        let d = probedienst(&ort, "jetzt");
+        let uhr = |h| Zeitpunkt::neu(Datum::neu(2027, 1, 1).ok_or("Tag")?, h, 0, 0).ok_or("Zeit");
+        let zeit = uhr(13)?;
+        let klick = || {
+            [
+                ("t".into(), "lokal".into()),
+                ("aktion".into(), "qwen4-jetzt".into()),
+                (
+                    "lauf".into(),
+                    d.lokale_ki
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .nacht
+                        .status()
+                        .1
+                        .to_owned(),
+                ),
+            ]
+        };
+        let alt = klick();
+        post(
+            &d,
+            &[
+                ("t".into(), "lokal".into()),
+                ("aktion".into(), "nacht-plan".into()),
+            ],
+            zeit,
+            false,
+        );
+        assert!(einrichtung(&d).contains("Jetzt testen</button>"));
+        assert!(!inhalt(&d, zeit).contains("qwen4-jetzt"));
+        assert!(post(&d, &alt, zeit, false).starts_with(b"HTTP/1.1 409"));
+        let start = klick();
+        post(&d, &start, zeit, false);
+        assert!(post(&d, &start, zeit, false).starts_with(b"HTTP/1.1 409"));
+        warte_auf_ruhe(&d)?;
+        assert!(inhalt(&d, zeit).contains("20 % schneller"));
+        nacht::takt(&d, uhr(1)?);
+        warte_auf_ruhe(&d)?;
+        assert_eq!(
+            std::fs::read_to_string(ort.join("starts")).map_err(|e| e.to_string())?,
+            "jetzt\n"
+        );
+        std::fs::remove_dir_all(ort).map_err(|e| e.to_string())
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn qwen4_download_neustart_nacht_und_morgenergebnis() -> Result<(), String> {
         let ort = std::env::temp_dir().join(crate::neues_token());
         let d = probedienst(&ort, "nacht");
@@ -852,6 +915,7 @@ mod tests {
             ("aktion".into(), "qwen4-start".into()),
         ];
         assert!(einrichtung(&d).contains("qwen4-start"));
+        assert!(!einrichtung(&d).contains("qwen4-jetzt"));
         assert!(!inhalt(&d, zeit).contains("qwen4-start"));
         assert!(hinweis(&d).is_none());
         post(&d, &start, zeit, false);

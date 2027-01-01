@@ -9,7 +9,7 @@ use std::process::ChildStdin;
 
 const DATEI: &str = "lokale-ki/nachtvergleich-v1";
 const WARTET: &str = "Qwen 4 · Vergleich eingeplant. Der Rechner und der Dienst müssen nachts zwischen 1 und 5 Uhr laufen.";
-const UNTERBROCHEN: &str = "Qwen 4 · Nachtvergleich unterbrochen. Kein bestätigtes Ergebnis.";
+const UNTERBROCHEN: &str = "Qwen 4 · Vergleich unterbrochen. Kein bestätigtes Ergebnis.";
 
 #[derive(Default, Debug)]
 pub(super) struct Plan {
@@ -40,7 +40,6 @@ impl Plan {
                 {
                     plan.ab = Some(ab);
                     plan.text = text.into();
-                    plan.id = crate::neues_token();
                 } else {
                     plan.text = s;
                 }
@@ -62,6 +61,9 @@ impl Plan {
                 }
             }
             Err(_) => plan.text = "Nachtauftrag nicht lesbar.".into(),
+        }
+        if !plan.text.is_empty() {
+            plan.id = crate::neues_token();
         }
         plan
     }
@@ -87,7 +89,7 @@ impl Plan {
         }
         if self.laeuft {
             self.pipe = None;
-            self.text = "Nachtvergleich wird beendet …".into();
+            self.text = "Vergleich wird beendet …".into();
         } else if self.geplant() {
             self.speichern(daten, None, "Qwen 4 · Nachtvergleich abgewählt.".into());
         }
@@ -107,6 +109,11 @@ pub(super) fn takt(d: &Dienst, jetzt: Zeitpunkt) {
     if a.aktiv() || !a.nacht.faellig(jetzt) || !takt::frei(d) {
         return;
     }
+    starten(d, &mut a, jetzt, false);
+}
+
+pub(super) fn starten(d: &Dienst, a: &mut super::Anzeige, jetzt: Zeitpunkt, sofort: bool) {
+    let modus = if sofort { "--jetzt" } else { "--nacht" };
     let daten = d.wurzel.join("daten");
     let wiederholt = a.nacht.ab != Some(0);
     a.nacht.speichern(&daten, None, UNTERBROCHEN.into());
@@ -114,7 +121,7 @@ pub(super) fn takt(d: &Dienst, jetzt: Zeitpunkt) {
         return;
     }
     let start = d.lokale_ki_starter();
-    let Ok(mut kind) = start.starten("qwen4-messung", Some("--nacht"), true) else {
+    let Ok(mut kind) = start.starten("qwen4-messung", Some(modus), true) else {
         a.nacht.speichern(
             &daten,
             None,
@@ -172,7 +179,7 @@ fn begleiten(
                             a.nacht.pipe = None;
                         } else {
                             a.nacht.text = format!(
-                                "Qwen 4 · Nachtvergleich läuft · {} von 2 Modellen geprüft.",
+                                "Qwen 4 · Vergleich läuft · {} von 2 Modellen geprüft.",
                                 gpu.fertig
                             );
                         }
@@ -217,10 +224,7 @@ fn abschluss(
 ) -> (Option<i64>, String) {
     let datum = zeit_text(zeit);
     if abbruch {
-        return (
-            None,
-            format!("Qwen 4 · {datum} · Nachtvergleich abgebrochen."),
-        );
+        return (None, format!("Qwen 4 · {datum} · Vergleich abgebrochen."));
     }
     if let Some(text) = resultat {
         return (

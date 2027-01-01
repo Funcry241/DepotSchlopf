@@ -12,6 +12,12 @@ Der Balken zählt die gemeldeten Bytes aller Paketbestandteile zusammen. Die Res
 
 Ollama ab 0.40.21 ist erforderlich. Bei der Windows-Ablage von 0.40.21 prüft DepotSchlopf das Original unter `manifests-v2/ollama.com/library` und den zugehörigen Manifestblock in `blobs`. Der zusätzliche Eintrag unter `manifests/registry.ollama.ai/library` darf bei Qwen 4 nur das Original oder dessen Kompatibilitätsfassung mit dem passenden Manifestverweis enthalten. Für die Kopie von Qwen 3.6 hat ebenfalls das Original Vorrang. Ein falscher V2-Abdruck beendet den Versuch.
 
+## Sofort vergleichen
+
+Unter **Einrichtung → Qwen 4 → Jetzt testen** lässt sich der Vergleich nach dem Download auch tagsüber starten. Ein erfolgreicher Soforttest erledigt einen bereits eingeplanten Nachtvergleich. Ohne Klick bleibt der Nachtplan bestehen. Bei einem beschäftigten Dienst bleibt der Auftrag unverändert.
+
+Der Soforttest hat dieselben Schutzprüfungen, die gleiche Begrenzung auf 25 Minuten und dieselbe Kühlpause von 30 Minuten wie der Nachtvergleich. **Vergleich abbrechen** beendet den laufenden Versuch. Das Ergebnis erscheint in der Einrichtung und unter Lokale Analysen. Qwen 3.6 bleibt aktiv.
+
 ## Automatischer Nachtvergleich
 
 **Den PC eingeschaltet und wach lassen. Der Dienst bleibt geöffnet.** Das Browserfenster kann geschlossen werden. Ein erfolgreich abgeschlossener Download in der Schaltwarte hinterlegt den Auftrag in `daten/lokale-ki/nachtvergleich-v1`. Wer das Modell mit einer älteren Version geladen hat, kann unter **Einrichtung → Qwen 4 → Nachtvergleich einplanen** einmalig die vorhandenen Dateien verwenden. Dort lässt sich der Auftrag auch abbrechen.
