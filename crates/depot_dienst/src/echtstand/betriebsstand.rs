@@ -19,7 +19,7 @@ fn version(s: &str) -> &str {
 pub(crate) fn generalprobe(d: &Dienst, jetzt: Zeitpunkt) -> String {
     let version = version(d.version.as_deref().unwrap_or_default());
     let mut text = String::new();
-    echt(&mut text, d, jetzt);
+    let links = echt(&mut text, d, jetzt);
     text.push_str("\nPapierkonto\n");
     papier(&mut text, d);
     let schluessel = crate::hello::budgetstatus(d).map_or("nicht prüfbar", |b| {
@@ -34,7 +34,7 @@ pub(crate) fn generalprobe(d: &Dienst, jetzt: Zeitpunkt) -> String {
         text.push_str("\nLetzter Echtabgleich im Verlauf · keine aktuelle Bestätigung\n");
         abgleich(&mut text, d, version);
     }
-    super::generalprobe::karte(version, jetzt, &text)
+    super::generalprobe::karte(version, jetzt, &text, &links)
 }
 
 pub(crate) fn bericht(d: &Dienst, jetzt: Zeitpunkt) -> String {
@@ -77,11 +77,17 @@ pub(crate) fn bericht(d: &Dienst, jetzt: Zeitpunkt) -> String {
     s
 }
 
-fn echt(s: &mut String, d: &Dienst, jetzt: Zeitpunkt) {
+fn echt(s: &mut String, d: &Dienst, jetzt: Zeitpunkt) -> String {
     let b = match Bereich::<Echt>::laden(&d.wurzel.join("daten")) {
         Ok(Some(b)) => b,
-        Ok(None) => return s.push_str("Kein Echtkonto zugeordnet.\n"),
-        Err(_) => return s.push_str("Echtkonto nicht lesbar.\n"),
+        Ok(None) => {
+            s.push_str("Kein Echtkonto zugeordnet.\n");
+            return String::new();
+        }
+        Err(_) => {
+            s.push_str("Echtkonto nicht lesbar.\n");
+            return String::new();
+        }
     };
     let (stand, belege) = auswerten(d, &b, jetzt);
     let a = stand.status;
@@ -112,6 +118,7 @@ fn echt(s: &mut String, d: &Dienst, jetzt: Zeitpunkt) {
     nachweise(s, &belege, &a);
     s.push_str("Generalprobe · rein lokal, ohne Orderversand\n");
     s.push_str(&super::generalprobe::pruefen(&belege, &a, jetzt));
+    stand.papierlinks
 }
 
 fn nachweise(s: &mut String, b: &super::Belege, a: &super::Anzeige) {

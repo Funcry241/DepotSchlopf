@@ -68,11 +68,11 @@ pub(super) fn pruefen(b: &Belege, a: &Anzeige, jetzt: Zeitpunkt) -> String {
     s
 }
 
-pub(super) fn karte(stand: &str, zeit: Zeitpunkt, text: &str) -> String {
+pub(super) fn karte(stand: &str, zeit: Zeitpunkt, text: &str, papierlinks: &str) -> String {
     format!(
         r#"<details id="generalprobe"><summary>Generalprobe · nur lesen</summary>
     <p>Momentaufnahme beim Öffnen · {} · Version {}. Keine Order und keine Handelsfreigabe.</p>
-    <pre>{}</pre>
+    <pre>{}</pre>{papierlinks}
     <p>Der letzte EUNL-Befund ist historisch. Kontrakt, Livekurs, Deckung und Schutzgrenzen müssen vor einer Order erneut geprüft werden.</p>
     <p><a href="/aufgaben#echtweg">Startcheckliste</a> · <a href="/papier/einrichtung#echtgeld-nachweise">Papierproben</a> · <a href="/echt/einrichtung#echt-gateway">Gateway und Abgleich</a> · <a href="/aufgaben/erstfreigabe">Abnahme und Freigabe</a> · <a href="/echt/depot">Auftragsjournal</a></p></details>"#,
         depot_lage::zeit_text(zeit),

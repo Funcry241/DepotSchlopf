@@ -66,6 +66,7 @@ pub(crate) struct Stand {
     pub status: Anzeige,
     pub weg: String,
     depot: String,
+    papierlinks: String,
     pub kurz: Option<crate::depotseite::Kurz>,
 }
 
@@ -105,6 +106,7 @@ impl Stand {
                 r##"<div class="echtweg" id="echtweg"><h3>Weg zum Echtgeld</h3><p>Noch kein Echtkonto zugeordnet. <a href="#echtkonto">Echtkonto zuordnen</a></p></div>"##.into()
             },
             kurz: None,
+            papierlinks: String::new(),
             depot: format!(r#"<p>{grund} <a href="/aufgaben">Aufgaben ansehen</a></p>"#),
         }
     }
@@ -268,7 +270,7 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> (Stand, Belege)
         })
     });
     let status = belege.betrieb(freigabe, jetzt);
-    let weg = belege.weg(&status, || crate::ibkr_abgleich::papierlicht(d));
+    let (weg, papierlinks) = belege.weg_mit_nachweisen(d, &status);
     let titel = if freigabe == Freigabe::Gueltig {
         "Persönliche Freigabe für diesen Programmstand gültig."
     } else if status.offen() || status.fehler || belege.lauf != Dienstlauf::Leerlauf {
@@ -289,12 +291,26 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> (Stand, Belege)
         status,
         weg,
         depot,
+        papierlinks,
         kurz,
     };
     (stand, belege)
 }
 
 impl Belege {
+    fn weg_mit_nachweisen(&self, d: &Dienst, status: &Anzeige) -> (String, String) {
+        let mut zeilen = String::new();
+        let mut weg = self.weg(status, || {
+            let (licht, links) =
+                crate::ibkr_abgleich::papierhinweise(d, self.lauf == Dienstlauf::Leerlauf);
+            zeilen = links;
+            licht
+        });
+        let papierlinks = crate::ibkr_abgleich::sperrgruende::liste(&zeilen);
+        weg.push_str(&papierlinks);
+        (weg, papierlinks)
+    }
+
     fn freigabe(&self, pruefen: impl FnOnce() -> Freigabe) -> Freigabe {
         if self.fehler
             || self.gateway.halt
@@ -381,7 +397,7 @@ impl Belege {
         } else if !self.papier {
             (
                 "WARTET",
-                "Papierproben oder anschließender Papierabgleich noch offen.",
+                "Papiernachweise noch offen. Prüfe die einzelnen Schritte unter „Weg zum Echtgeld“.",
             )
         } else if self.technik == Technik::Offen {
             (
