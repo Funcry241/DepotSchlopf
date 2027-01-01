@@ -401,6 +401,57 @@ pub enum Brokerausfall {
     FuellprobeUngeklaert,
 }
 
+/// Lokale Grenzen direkt um die sekundengenaue Serverabfrage.
+/// Die Rohzeit bleibt für die Prüfung auf Rücklauf verfügbar.
+#[derive(Debug, Clone, Copy)]
+pub struct Uhrprobe {
+    pub vorher: Option<Zeitpunkt>,
+    pub gateway: Zeitpunkt,
+    pub nachher: Option<Zeitpunkt>,
+}
+
+impl Uhrprobe {
+    pub fn messen(
+        lokal: impl Fn() -> Option<Zeitpunkt>,
+        server: impl FnOnce() -> Result<Zeitpunkt, Brokerausfall>,
+    ) -> Result<Self, Brokerausfall> {
+        let vorher = lokal();
+        let gateway = server()?;
+        Ok(Self {
+            vorher,
+            gateway,
+            nachher: lokal(),
+        })
+    }
+
+    /// Rücklauf und ein nachweislich späterer Beleg gehen einem Abriss vor.
+    pub fn abschluss(
+        self,
+        beginn: Zeitpunkt,
+        letzte: Option<Zeitpunkt>,
+        verbunden: bool,
+    ) -> Result<Zeitpunkt, Brokerausfall> {
+        if self.gateway < beginn || letzte.is_some_and(|t| t > self.gateway) {
+            return Err(Brokerausfall::Unvollstaendig);
+        }
+        let lokal = self.bestaetigt()?;
+        if !verbunden || beginn.frankfurt_tag() != self.gateway.frankfurt_tag() {
+            return Err(Brokerausfall::KeineAntwort);
+        }
+        Ok(lokal)
+    }
+
+    pub fn bestaetigt(self) -> Result<Zeitpunkt, Brokerausfall> {
+        let von = self.vorher.ok_or(Brokerausfall::KeineAntwort)?;
+        let bis = self.nachher.ok_or(Brokerausfall::KeineAntwort)?;
+        let tag = von.frankfurt_tag().ok_or(Brokerausfall::KeineAntwort)?;
+        if !(von..=bis).contains(&self.gateway) || bis.frankfurt_tag() != Some(tag) {
+            return Err(Brokerausfall::KeineAntwort);
+        }
+        Ok(bis)
+    }
+}
+
 /// Identität einer aktiven Order in ihrer ursprünglichen Papier-Sendesitzung.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StornoKennung {

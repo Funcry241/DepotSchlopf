@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use depot_journal::bereich::{Bereich, Papier};
-use depot_journal::ibkr_auftrag::{Brokerausfall, Kontrakt, Vorpruefung};
+use depot_journal::ibkr_auftrag::{Brokerausfall, Kontrakt, Uhrprobe, Vorpruefung};
 use depot_journal::ibkr_kontobestaetigung;
 use depot_kern::messlatte::ibkr::LANGFRIST;
 use depot_kern::{Boerse, Datum, Grenzen, Isin, Preis, Zeitpunkt};
@@ -238,25 +238,49 @@ fn sitzungszeit((smart, direkt): Kontraktpaar<'_>, zeit: Zeitpunkt) -> Option<()
     Some(())
 }
 
+fn kursbeginn(paar: Kontraktpaar<'_>, probe: Uhrprobe) -> Result<Zeitpunkt, Brokerausfall> {
+    probe.bestaetigt()?;
+    sitzungszeit(paar, probe.gateway).ok_or(DATEN)?;
+    Ok(probe.gateway)
+}
+
 fn echtkursabruf(
     abruf: Result<Kurse, Brokerausfall>,
     beginn: Zeitpunkt,
-    uhr: impl FnOnce() -> Result<(Zeitpunkt, bool), Brokerausfall>,
+    uhr: impl FnOnce() -> Result<(Uhrprobe, bool), Brokerausfall>,
 ) -> Result<(Kurse, Zeitpunkt), Brokerausfall> {
-    // Nur explizite Kurslücken erlauben später einen Storno ohne Halt.
-    let k = abruf?;
-    let (ende, verbunden) = uhr()?;
-    if ende < beginn || k.handelszeit > ende {
-        return Err(DATEN);
+    // Nur eine abgeschlossene Kurslücke darf bis zur Stornoentscheidung gelangen.
+    match abruf {
+        Ok(_)
+        | Err(Brokerausfall::GeldOderBriefkursFehlt | Brokerausfall::VortagesschlussFehlt) => {}
+        Err(e) => return Err(e),
     }
-    if !verbunden {
+    let (probe, verbunden) = uhr()?;
+    let ende = probe.gateway;
+    let lokal = probe.abschluss(
+        beginn,
+        abruf.as_ref().ok().map(|k| k.handelszeit),
+        verbunden,
+    )?;
+    let k = abruf?;
+    let aktuell = frisch(k.handelszeit, ende);
+    if aktuell != frisch(k.handelszeit, lokal) {
         return Err(GATEWAY);
     }
     // Nach Ablauf der bestehenden Frist liegt kein aktueller Kurs vor.
-    if !frisch(k.handelszeit, ende) {
+    if !aktuell {
         return Err(Brokerausfall::GeldOderBriefkursFehlt);
     }
     Ok((k, ende))
+}
+
+#[cfg(test)]
+fn gleich(t: Zeitpunkt) -> Uhrprobe {
+    Uhrprobe {
+        vorher: Some(t),
+        nachher: Some(t),
+        gateway: t,
+    }
 }
 
 #[cfg(test)]
@@ -280,7 +304,7 @@ pub(crate) fn kursprobe(
         .checked_add(alter)
         .and_then(Zeitpunkt::aus_sekunden)
         .ok_or(DATEN)?;
-    echtkursabruf(stand.vollstaendig(), ende, || Ok((ende, verbunden))).map(|_| ())
+    echtkursabruf(stand.vollstaendig(), ende, || Ok((gleich(ende), verbunden))).map(|_| ())
 }
 
 pub(crate) fn echtkurse(
@@ -300,10 +324,14 @@ pub(crate) fn echtkurse(
     if !super::versand::handelskontrakt(&kon) {
         return Err(DATEN);
     }
-    let beginn = gateway_uhr(client)?;
-    sitzungszeit(paar, beginn).ok_or(DATEN)?;
+    let uhr = || {
+        Uhrprobe::messen(depot_sammler::jetzt, || {
+            gateway_uhr(client).map_err(|_| GATEWAY)
+        })
+    };
+    let beginn = kursbeginn(paar, uhr()?)?;
     let (k, ende) = echtkursabruf(verzoegerte_kurse(client, &kon), beginn, || {
-        Ok((gateway_uhr(client)?, client.is_connected()))
+        Ok((uhr()?, client.is_connected()))
     })?;
     sitzungszeit(paar, ende).ok_or(DATEN)?;
     sitzungszeit(paar, k.handelszeit).ok_or(DATEN)?;
@@ -601,6 +629,122 @@ mod tests {
                 handelszeit: Zeitpunkt::aus_sekunden(1_796_913_632).ok_or(DATEN)?,
             }))
         );
+        Ok(())
+    }
+
+    fn dez(tag: u8, h: u8, m: u8) -> Result<Zeitpunkt, Brokerausfall> {
+        Zeitpunkt::frankfurt(Datum::neu(2026, 12, tag).ok_or(DATEN)?, h, m, 0).ok_or(DATEN)
+    }
+
+    fn kurs(t: Zeitpunkt) -> Kurse {
+        let preis = Preis::aus_fein(100_000_000);
+        Kurse {
+            geld: preis,
+            brief: preis,
+            letzter: preis,
+            schluss: preis,
+            handelszeit: t,
+        }
+    }
+
+    #[test]
+    fn sonntag_statt_montag_vor_sitzungspruefung() -> Result<(), Brokerausfall> {
+        let montag = dez(7, 11, 0)?;
+        let details = ContractDetails {
+            time_zone_id: "MET".into(),
+            liquid_hours: vec![
+                "20261207:0900-20261207:1730".into(),
+                "20261208:0900-20261208:1730".into(),
+            ],
+            ..ContractDetails::default()
+        };
+        let start = |gateway| {
+            kursbeginn(
+                (&details, None),
+                Uhrprobe {
+                    gateway,
+                    ..gleich(montag)
+                },
+            )
+        };
+        assert_eq!(start(montag), Ok(montag));
+        assert_eq!(start(dez(6, 11, 0)?), Err(GATEWAY));
+        assert_eq!(start(dez(8, 11, 0)?), Err(GATEWAY));
+        assert_eq!(start(dez(7, 18, 0)?), Err(GATEWAY));
+        Ok(())
+    }
+
+    #[test]
+    fn dienstag_statt_montag_macht_frischen_kurs_nicht_alt() -> Result<(), Brokerausfall> {
+        let lokal = dez(7, 11, 0)?;
+        let falsch = dez(8, 11, 0)?;
+        let probe = Uhrprobe {
+            gateway: falsch,
+            ..gleich(lokal)
+        };
+        assert_eq!(
+            echtkursabruf(Ok(kurs(dez(7, 10, 50)?)), falsch, || Ok((probe, true))),
+            Err(GATEWAY)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn uhr_am_selben_tag_macht_frischen_kurs_nicht_alt() -> Result<(), Brokerausfall> {
+        let lokal = dez(7, 11, 0)?;
+        let probe = Uhrprobe {
+            gateway: dez(7, 11, 30)?,
+            ..gleich(lokal)
+        };
+        assert_eq!(
+            echtkursabruf(Ok(kurs(dez(7, 10, 50)?)), lokal, || Ok((probe, true))),
+            Err(GATEWAY)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn grenze_waehrend_der_endabfrage_ist_kein_stornogrund() -> Result<(), Brokerausfall> {
+        let t = dez(7, 11, 0)?;
+        let probe = Uhrprobe {
+            nachher: Some(dez(7, 11, 1)?),
+            ..gleich(t)
+        };
+        let pruefe = |zeit| echtkursabruf(Ok(kurs(zeit)), t, || Ok((probe, true)));
+        assert!(pruefe(dez(7, 10, 50)?).is_ok());
+        assert_eq!(pruefe(dez(7, 10, 40)?), Err(GATEWAY));
+        assert_eq!(
+            pruefe(dez(7, 10, 39)?),
+            Err(Brokerausfall::GeldOderBriefkursFehlt)
+        );
+        assert_eq!(pruefe(dez(7, 11, 1)?), Err(DATEN));
+        Ok(())
+    }
+
+    #[test]
+    fn kursluecke_braucht_bestaetigte_enduhr() -> Result<(), Brokerausfall> {
+        let t = dez(7, 11, 0)?;
+        for e in [
+            Brokerausfall::GeldOderBriefkursFehlt,
+            Brokerausfall::VortagesschlussFehlt,
+        ] {
+            let pruefe = |ende| echtkursabruf(Err(e), t, || ende);
+            assert_eq!(pruefe(Ok((gleich(t), true))), Err(e));
+            assert_eq!(pruefe(Err(GATEWAY)), Err(GATEWAY));
+            assert_eq!(pruefe(Ok((gleich(dez(8, 11, 0)?), true))), Err(GATEWAY));
+            assert_eq!(pruefe(Ok((gleich(t), false))), Err(GATEWAY));
+            assert_eq!(
+                pruefe(Ok((
+                    Uhrprobe {
+                        gateway: dez(7, 10, 59)?,
+                        ..gleich(t)
+                    },
+                    false
+                ))),
+                Err(DATEN)
+            );
+        }
+        assert_eq!(echtkursabruf(Err(DATEN), t, || Err(GATEWAY)), Err(DATEN));
         Ok(())
     }
 

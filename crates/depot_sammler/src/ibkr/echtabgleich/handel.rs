@@ -7,7 +7,7 @@ use depot_journal::{
     AuftragsBeleg, KontoStatus, Kontoauszug, Stand,
     bereich::{Bereich, Echt, Papier},
     echtversand::Versandabsicht,
-    ibkr_auftrag::{Brokerausfall, Brokerorder},
+    ibkr_auftrag::{Brokerausfall, Brokerorder, Uhrprobe},
 };
 use depot_kern::{Cent, Isin, Zeitpunkt, messlatte::ibkr::LANGFRIST};
 use ibapi::{
@@ -651,7 +651,8 @@ impl Orderblick<'_> {
             .map_err(|_| KONFLIKT)?
             .ok_or(KONFLIKT)?;
         self.konto_pruefen()?;
-        let zeit = gateway_uhr(client).map_err(|_| AUSFALL)?;
+        let uhr = || Uhrprobe::messen(crate::jetzt, || gateway_uhr(client).map_err(|_| AUSFALL));
+        let start = uhr()?;
         let versatz = super::gateway_versatz(client).map_err(|_| AUSFALL)?;
         let mut bestand = wachsender_bestand(|n| {
             if grenzen.contains(&n) {
@@ -676,8 +677,8 @@ impl Orderblick<'_> {
         let letzte = alle.iter().map(|f| f.beleg.zeit).max();
         let ausfuehrungen = self.zuordnen(alle, true)?;
         let ist = lesen()?;
-        let ende = gateway_uhr(client).map_err(|_| AUSFALL)?;
-        schutzzeit(zeit, ende, letzte, crate::jetzt(), client.is_connected())?;
+        let ende = uhr()?;
+        schutzzeit(start, ende, letzte, client.is_connected())?;
         if vorher != ist {
             return Err(AUSFALL);
         }
@@ -723,22 +724,13 @@ impl Orderblick<'_> {
 }
 
 fn schutzzeit(
-    zeit: Zeitpunkt,
-    ende: Zeitpunkt,
+    start: Uhrprobe,
+    ende: Uhrprobe,
     letzte: Option<Zeitpunkt>,
-    jetzt: Option<Zeitpunkt>,
     verbunden: bool,
 ) -> Result<(), Brokerausfall> {
-    if ende < zeit || letzte.is_some_and(|t| t > ende) {
-        return Err(KONFLIKT);
-    }
-
-    if zeit.frankfurt_tag() != ende.frankfurt_tag()
-        || ende.frankfurt_tag() != jetzt.and_then(Zeitpunkt::frankfurt_tag)
-        || !verbunden
-    {
-        return Err(AUSFALL);
-    }
+    ende.abschluss(start.gateway, letzte, verbunden)?;
+    start.bestaetigt()?;
     Ok(())
 }
 
@@ -819,13 +811,42 @@ mod tests {
     fn zeit_und_verbindung_ohne_und_mit_widerspruch() -> Result<(), &'static str> {
         let a = Zeitpunkt::aus_sekunden(1_793_613_600).ok_or("Tag")?;
         let b = Zeitpunkt::aus_sekunden(1_793_700_000).ok_or("Folgetag")?;
-        assert_eq!(schutzzeit(a, a, None, Some(a), true), Ok(()));
-        assert_eq!(schutzzeit(a, a, None, Some(a), false), Err(AUSFALL));
-        assert_eq!(schutzzeit(a, b, None, Some(b), true), Err(AUSFALL));
-        assert_eq!(schutzzeit(a, a, None, Some(b), true), Err(AUSFALL));
-        assert_eq!(schutzzeit(a, a, None, None, true), Err(AUSFALL));
-        assert_eq!(schutzzeit(b, a, None, None, false), Err(KONFLIKT));
-        assert_eq!(schutzzeit(a, a, Some(b), None, false), Err(KONFLIKT));
+        let probe = |gateway, lokal| Uhrprobe {
+            gateway,
+            vorher: lokal,
+            nachher: lokal,
+        };
+        let pruefe = |start, ende, letzte, lokal, verbunden| {
+            schutzzeit(
+                probe(start, Some(start)),
+                probe(ende, lokal),
+                letzte,
+                verbunden,
+            )
+        };
+        assert_eq!(pruefe(a, a, None, Some(a), true), Ok(()));
+        assert_eq!(pruefe(a, a, None, Some(a), false), Err(AUSFALL));
+        assert_eq!(pruefe(a, b, None, Some(b), true), Err(AUSFALL));
+        assert_eq!(pruefe(a, a, None, Some(b), true), Err(AUSFALL));
+        assert_eq!(pruefe(a, a, None, None, true), Err(AUSFALL));
+        assert_eq!(pruefe(b, a, None, None, false), Err(KONFLIKT));
+        assert_eq!(pruefe(a, a, Some(b), None, false), Err(KONFLIKT));
+        let spaeter = Zeitpunkt::aus_sekunden(1_793_614_200).ok_or("Später")?;
+        assert_eq!(pruefe(a, spaeter, None, Some(a), true), Err(AUSFALL));
+        assert_eq!(
+            pruefe(a, a, Some(spaeter), Some(spaeter), true),
+            Err(KONFLIKT)
+        );
+        assert_eq!(pruefe(a, a, Some(spaeter), Some(a), false), Err(KONFLIKT));
+        assert_eq!(
+            schutzzeit(
+                probe(a, Some(spaeter)),
+                probe(spaeter, Some(spaeter)),
+                None,
+                true
+            ),
+            Err(AUSFALL)
+        );
         Ok(())
     }
 
