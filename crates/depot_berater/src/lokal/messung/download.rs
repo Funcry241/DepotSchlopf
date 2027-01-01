@@ -57,11 +57,8 @@ fn vorbereiten(daten: &Path, args: &[String]) -> Ergebnis<()> {
     let eingang = ziel.join("eingang");
     let _sperre = eingang::sperren(&ziel)?;
     eingang::frei(&ziel)?;
-    let paket = qwen4::abrufen(true)?;
+    let paket = qwen4::abrufen(vorgabe.unwrap_or(super::SHA))?;
     let sha = paket.digest.as_str();
-    if vorgabe.unwrap_or(super::SHA) != sha {
-        return Err("Manifest weicht vom bestätigten Abdruck ab");
-    }
     eingang::binden(&ziel, sha)?;
     let (geladen, voll) = eingang::stand(&eingang, &paket)?;
     println!(
