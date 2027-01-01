@@ -1,9 +1,9 @@
 klasse: Funktion
 zweck: Offene Papiernachweise in Aufgaben und Generalprobe einzeln mit Sprungzielen anzeigen
 pfade:
-- crates/depot_dienst/src/echtstand.rs
-- crates/depot_dienst/src/echtstand/betriebsstand.rs
-- crates/depot_dienst/src/echtstand/generalprobe.rs
-- crates/depot_dienst/src/echtstand/tests.rs
-- crates/depot_dienst/src/ibkr_abgleich.rs
-- crates/depot_dienst/src/ibkr_abgleich/sperrgruende.rs
+crates/depot_dienst/src/echtstand.rs
+crates/depot_dienst/src/echtstand/betriebsstand.rs
+crates/depot_dienst/src/echtstand/generalprobe.rs
+crates/depot_dienst/src/echtstand/tests.rs
+crates/depot_dienst/src/ibkr_abgleich.rs
+crates/depot_dienst/src/ibkr_abgleich/sperrgruende.rs
