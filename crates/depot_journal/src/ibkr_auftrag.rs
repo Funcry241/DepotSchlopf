@@ -88,19 +88,38 @@ impl Kontrakt {
             && kursspanne_passt(self.geld, self.brief) == Some(true)
     }
 
+    /// Prüft nur bereits belegbare Widersprüche. Für die Freigabe bleibt
+    /// der vollständige Marktbeleg mit allen Kursen erforderlich.
+    pub fn teilkurse_passen(
+        geld: Option<Preis>,
+        brief: Option<Preis>,
+        letzter: Option<Preis>,
+        schluss: Option<Preis>,
+    ) -> bool {
+        geld.zip(brief)
+            .is_none_or(|(g, b)| kursspanne_passt(g, b) == Some(true))
+            && letzter
+                .zip(brief)
+                .is_none_or(|(k, b)| Self::brief_passt(k, b))
+            && letzter.zip(schluss).is_none_or(|(k, s)| {
+                kursabstand_passt(k, s, Grenzen::standard().max_kurssprung_bp()) == Some(true)
+            })
+    }
+
     /// Der Briefkurs liegt in der exakten Spanne und ist mit einem erlaubten Cent-Limit erreichbar.
     pub fn brief_im_limitkorridor(&self) -> bool {
+        Self::brief_passt(self.letzter_kurs, self.brief)
+    }
+
+    fn brief_passt(letzter: Preis, brief: Preis) -> bool {
         let Some(maximum) =
-            limitkorridor(self.letzter_kurs).and_then(|korridor| Preis::aus_cent(*korridor.end()))
+            limitkorridor(letzter).and_then(|korridor| Preis::aus_cent(*korridor.end()))
         else {
             return false;
         };
-        self.brief <= maximum
-            && kursabstand_passt(
-                self.brief,
-                self.letzter_kurs,
-                Grenzen::standard().limit_abstand_bp(),
-            ) == Some(true)
+        brief <= maximum
+            && kursabstand_passt(brief, letzter, Grenzen::standard().limit_abstand_bp())
+                == Some(true)
     }
 }
 

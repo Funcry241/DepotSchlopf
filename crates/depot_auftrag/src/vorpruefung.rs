@@ -153,6 +153,20 @@ impl Schnappschuss {
         }
     }
 
+    fn schutzteil(
+        &self,
+        lokal: Option<Zeitpunkt>,
+        paar: Kontraktpaar<'_>,
+    ) -> Result<(), Brokerausfall> {
+        if self.handelszeit.zip(lokal).is_some_and(|(zeit, jetzt)| {
+            zeit > jetzt || (frisch(zeit, jetzt) && sitzungszeit(paar, zeit).is_none())
+        }) || !Kontrakt::teilkurse_passen(self.geld, self.brief, self.letzter, self.schluss)
+        {
+            return Err(DATEN);
+        }
+        Ok(())
+    }
+
     fn vollstaendig(&self) -> Result<Kurse, Brokerausfall> {
         if self.typ != Some(MarketDataType::Delayed) {
             return Err(DATEN);
@@ -160,20 +174,27 @@ impl Schnappschuss {
         if matches!((self.geld, self.brief), (Some(geld), Some(brief)) if geld > brief) {
             return Err(DATEN);
         }
+        // Nur ein ansonsten vollständiger Snapshot kann einen Reststorno begründen.
+        let letzter = self.letzter.ok_or(DATEN)?;
+        let handelszeit = self.handelszeit.ok_or(DATEN)?;
         let schluss = self.schluss.ok_or(Brokerausfall::VortagesschlussFehlt)?;
         let geld = self.geld.ok_or(Brokerausfall::GeldOderBriefkursFehlt)?;
         let brief = self.brief.ok_or(Brokerausfall::GeldOderBriefkursFehlt)?;
         Ok(Kurse {
             geld,
             brief,
-            letzter: self.letzter.ok_or(DATEN)?,
+            letzter,
             schluss,
-            handelszeit: self.handelszeit.ok_or(DATEN)?,
+            handelszeit,
         })
     }
 }
 
-fn verzoegerte_kurse(client: &Client, kontrakt: &Contract) -> Result<Kurse, Brokerausfall> {
+fn verzoegerte_kurse(
+    client: &Client,
+    kontrakt: &Contract,
+    mut teil: impl FnMut(&Schnappschuss) -> Result<(), Brokerausfall>,
+) -> Result<Kurse, Brokerausfall> {
     client
         .switch_market_data_type(MarketDataType::Delayed)
         .map_err(|_| GATEWAY)?;
@@ -195,6 +216,7 @@ fn verzoegerte_kurse(client: &Client, kontrakt: &Contract) -> Result<Kurse, Brok
                 if let Some(kurse) = erfasst.verarbeite(tick)? {
                     return Ok(kurse);
                 }
+                teil(&erfasst)?;
             }
             Some(Ok(SubscriptionItem::Notice(hinweis))) if hinweis.code == 10_167 => {}
             Some(Ok(SubscriptionItem::Notice(_))) => return Err(DATEN),
@@ -245,12 +267,14 @@ fn kursbeginn(paar: Kontraktpaar<'_>, probe: Uhrprobe) -> Result<Zeitpunkt, Brok
 }
 
 fn echtkursabruf(
+    empfangen: Option<Zeitpunkt>,
     abruf: Result<Kurse, Brokerausfall>,
     beginn: Zeitpunkt,
     uhr: impl FnOnce() -> Result<(Uhrprobe, bool), Brokerausfall>,
 ) -> Result<(Kurse, Zeitpunkt), Brokerausfall> {
     // Nur eine abgeschlossene Kurslücke darf bis zur Stornoentscheidung gelangen.
     match abruf {
+        Err(GATEWAY) if empfangen.is_some() => {}
         Ok(_)
         | Err(Brokerausfall::GeldOderBriefkursFehlt | Brokerausfall::VortagesschlussFehlt) => {}
         Err(e) => return Err(e),
@@ -259,7 +283,7 @@ fn echtkursabruf(
     let ende = probe.gateway;
     let lokal = probe.abschluss(
         beginn,
-        abruf.as_ref().ok().map(|k| k.handelszeit),
+        empfangen.max(abruf.as_ref().ok().map(|k| k.handelszeit)),
         verbunden,
     )?;
     let k = abruf?;
@@ -304,7 +328,10 @@ pub(crate) fn kursprobe(
         .checked_add(alter)
         .and_then(Zeitpunkt::aus_sekunden)
         .ok_or(DATEN)?;
-    echtkursabruf(stand.vollstaendig(), ende, || Ok((gleich(ende), verbunden))).map(|_| ())
+    echtkursabruf(stand.handelszeit, stand.vollstaendig(), ende, || {
+        Ok((gleich(ende), verbunden))
+    })
+    .map(|_| ())
 }
 
 pub(crate) fn echtkurse(
@@ -330,7 +357,13 @@ pub(crate) fn echtkurse(
         })
     };
     let beginn = kursbeginn(paar, uhr()?)?;
-    let (k, ende) = echtkursabruf(verzoegerte_kurse(client, &kon), beginn, || {
+    // Der Zeitbeleg gehört zum Strom, auch ohne vollständiges Kurspaket.
+    let mut empfangen = None;
+    let abruf = verzoegerte_kurse(client, &kon, |teil| {
+        empfangen = teil.handelszeit;
+        teil.schutzteil(depot_sammler::jetzt(), paar)
+    });
+    let (k, ende) = echtkursabruf(empfangen, abruf, beginn, || {
         Ok((uhr()?, client.is_connected()))
     })?;
     sitzungszeit(paar, ende).ok_or(DATEN)?;
@@ -441,7 +474,7 @@ fn markt_mit_pruefung<T>(
     let mut kontrakt = kon.clone();
     kontrakt.exchange = "SMART".into();
     *schritt = "Verzögerte Kurse nicht vollständig belegt.";
-    let kurse = verzoegerte_kurse(client, &kontrakt)?;
+    let kurse = verzoegerte_kurse(client, &kontrakt, |_| Ok(()))?;
     // Der Sammler liefert feste Diagnosemeldungen ohne Kontodaten oder Broker-Freitext.
     let befund = pruefen(tag).map_err(|grund| {
         *schritt = grund;
@@ -648,6 +681,131 @@ mod tests {
     }
 
     #[test]
+    fn pflichtfelder_vor_stornofaehiger_kursluecke() -> Result<(), Brokerausfall> {
+        let preis = exakter_kurs(100.0)?;
+        let zeit = dez(7, 10, 50)?;
+        for (letzter, handelszeit) in [(None, Some(zeit)), (Some(preis), None), (None, None)] {
+            for (geld, brief, schluss) in [
+                (None, Some(preis), Some(preis)),
+                (Some(preis), None, Some(preis)),
+                (Some(preis), Some(preis), None),
+            ] {
+                let mut s = Schnappschuss {
+                    typ: Some(MarketDataType::Delayed),
+                    geld,
+                    brief,
+                    schluss,
+                    letzter,
+                    handelszeit,
+                };
+                assert_eq!(s.verarbeite(TickTypes::SnapshotEnd), Err(DATEN));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn zeit_bleibt_bei_fehlendem_geld_brief_oder_schluss() -> Result<(), Brokerausfall> {
+        let ende = dez(7, 11, 0)?;
+        let beginn = dez(7, 10, 59)?;
+        for (geld, brief, schluss, luecke) in [
+            (true, false, true, Brokerausfall::GeldOderBriefkursFehlt),
+            (false, true, true, Brokerausfall::GeldOderBriefkursFehlt),
+            (true, true, false, Brokerausfall::VortagesschlussFehlt),
+        ] {
+            for zeit in [dez(7, 10, 50)?, dez(7, 11, 1)?] {
+                let preis = exakter_kurs(100.0)?;
+                let mut s = Schnappschuss {
+                    typ: Some(MarketDataType::Delayed),
+                    geld: geld.then_some(preis),
+                    brief: brief.then_some(preis),
+                    schluss: schluss.then_some(preis),
+                    letzter: Some(preis),
+                    handelszeit: None,
+                };
+                s.melde(TickTypes::String(TickString {
+                    tick_type: TickType::DelayedLastTimestamp,
+                    value: zeit.sekunden().to_string(),
+                }))?;
+                let pruefe = |abruf, uhr| echtkursabruf(s.handelszeit, abruf, beginn, || uhr);
+                let uhr = Ok((gleich(ende), true));
+                assert_eq!(
+                    pruefe(s.vollstaendig(), uhr),
+                    Err(if zeit > ende { DATEN } else { luecke })
+                );
+                assert_eq!(
+                    pruefe(Err(GATEWAY), uhr),
+                    Err(if zeit > ende { DATEN } else { GATEWAY })
+                );
+                if zeit <= ende {
+                    assert_eq!(pruefe(s.vollstaendig(), Err(GATEWAY)), Err(GATEWAY));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn zukunft_vor_kursabriss() -> Result<(), Brokerausfall> {
+        let lokal = dez(7, 11, 0)?;
+        let details = ContractDetails {
+            time_zone_id: "MET".into(),
+            liquid_hours: vec!["20261207:0900-20261207:1730".into()],
+            ..ContractDetails::default()
+        };
+        for t in [lokal, dez(7, 11, 1)?] {
+            let s = Schnappschuss {
+                handelszeit: Some(t),
+                ..Schnappschuss::default()
+            };
+            assert_eq!(
+                s.schutzteil(Some(lokal), (&details, None))
+                    .and(Err::<(), _>(GATEWAY)),
+                Err(if t > lokal { DATEN } else { GATEWAY })
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn frischer_zeitstempel_ausserhalb_der_sitzung_vor_abriss() -> Result<(), Brokerausfall> {
+        let details = ContractDetails {
+            time_zone_id: "MET".into(),
+            liquid_hours: vec!["20261207:0900-20261207:1730".into()],
+            ..ContractDetails::default()
+        };
+        let lokal = dez(7, 9, 1)?;
+        for (h, m, erwartet) in [(8, 59, Err(DATEN)), (9, 0, Ok(())), (8, 30, Ok(()))] {
+            let s = Schnappschuss {
+                handelszeit: Some(dez(7, h, m)?),
+                ..Schnappschuss::default()
+            };
+            assert_eq!(s.schutzteil(Some(lokal), (&details, None)), erwartet);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn preisgrenzen_vor_luecke_oder_abriss() -> Result<(), Brokerausfall> {
+        use TickType::{DelayedAsk, DelayedBid, DelayedClose, DelayedLast};
+        let details = ContractDetails::default();
+        for (a, b, wert) in [
+            (DelayedBid, DelayedAsk, 101.0),
+            (DelayedLast, DelayedAsk, 102.0),
+            (DelayedLast, DelayedClose, 80.0),
+        ] {
+            for (links, x, rechts, y) in [(&a, 100.0, &b, wert), (&b, wert, &a, 100.0)] {
+                let mut s = Schnappschuss::default();
+                s.preis(links, x)?;
+                s.schutzteil(None, (&details, None))?;
+                s.preis(rechts, y)?;
+                assert_eq!(s.schutzteil(None, (&details, None)), Err(DATEN));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn sonntag_statt_montag_vor_sitzungspruefung() -> Result<(), Brokerausfall> {
         let montag = dez(7, 11, 0)?;
         let details = ContractDetails {
@@ -683,7 +841,9 @@ mod tests {
             ..gleich(lokal)
         };
         assert_eq!(
-            echtkursabruf(Ok(kurs(dez(7, 10, 50)?)), falsch, || Ok((probe, true))),
+            echtkursabruf(None, Ok(kurs(dez(7, 10, 50)?)), falsch, || Ok((
+                probe, true
+            ))),
             Err(GATEWAY)
         );
         Ok(())
@@ -697,7 +857,7 @@ mod tests {
             ..gleich(lokal)
         };
         assert_eq!(
-            echtkursabruf(Ok(kurs(dez(7, 10, 50)?)), lokal, || Ok((probe, true))),
+            echtkursabruf(None, Ok(kurs(dez(7, 10, 50)?)), lokal, || Ok((probe, true))),
             Err(GATEWAY)
         );
         Ok(())
@@ -710,7 +870,7 @@ mod tests {
             nachher: Some(dez(7, 11, 1)?),
             ..gleich(t)
         };
-        let pruefe = |zeit| echtkursabruf(Ok(kurs(zeit)), t, || Ok((probe, true)));
+        let pruefe = |zeit| echtkursabruf(None, Ok(kurs(zeit)), t, || Ok((probe, true)));
         assert!(pruefe(dez(7, 10, 50)?).is_ok());
         assert_eq!(pruefe(dez(7, 10, 40)?), Err(GATEWAY));
         assert_eq!(
@@ -728,7 +888,7 @@ mod tests {
             Brokerausfall::GeldOderBriefkursFehlt,
             Brokerausfall::VortagesschlussFehlt,
         ] {
-            let pruefe = |ende| echtkursabruf(Err(e), t, || ende);
+            let pruefe = |ende| echtkursabruf(None, Err(e), t, || ende);
             assert_eq!(pruefe(Ok((gleich(t), true))), Err(e));
             assert_eq!(pruefe(Err(GATEWAY)), Err(GATEWAY));
             assert_eq!(pruefe(Ok((gleich(dez(8, 11, 0)?), true))), Err(GATEWAY));
@@ -744,7 +904,10 @@ mod tests {
                 Err(DATEN)
             );
         }
-        assert_eq!(echtkursabruf(Err(DATEN), t, || Err(GATEWAY)), Err(DATEN));
+        assert_eq!(
+            echtkursabruf(None, Err(DATEN), t, || Err(GATEWAY)),
+            Err(DATEN)
+        );
         Ok(())
     }
 

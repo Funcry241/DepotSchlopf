@@ -616,8 +616,7 @@ impl Orderblick<'_> {
             |rest| abo.next_timeout(rest),
             |rest| abo.collect_to_end_within(rest),
             |teil| {
-                let daten =
-                    super::fuellstand(konto, teil, versatz, None, false).map_err(|_| KONFLIKT)?;
+                let daten = teilfuellungen(konto, teil, versatz, crate::jetzt())?;
                 let provision = match teil.last() {
                     Some(ibapi::orders::Executions::CommissionReport(g)) => Some((
                         g.execution_id.as_str(),
@@ -721,6 +720,15 @@ impl Orderblick<'_> {
         };
         Ok(order)
     }
+}
+
+fn teilfuellungen(
+    konto: &str,
+    teil: &[ibapi::orders::Executions],
+    versatz: i64,
+    empfang: Option<Zeitpunkt>,
+) -> Result<Vec<Fuellung>, Brokerausfall> {
+    super::fuellstand(konto, teil, versatz, empfang, false).map_err(|_| KONFLIKT)
 }
 
 fn schutzzeit(
@@ -1019,7 +1027,12 @@ mod tests {
         let Orders::OrderData(o) = roh("A") else {
             return Err("Echo");
         };
-        for referenz in ["A", "B"] {
+        let jetzt = Zeitpunkt::lies("2026-12-07T12:01:00Z").ok_or("Zeit")?;
+        for (referenz, zeit, erwartet) in [
+            ("A", "20261207-12:01:00", AUSFALL),
+            ("B", "20261207-12:01:00", KONFLIKT),
+            ("A", "20261207-12:01:01", KONFLIKT),
+        ] {
             let mut d = ExecutionData::default();
             d.contract.currency = "EUR".into();
             d.contract.contract_id = 123;
@@ -1028,7 +1041,7 @@ mod tests {
             e.execution_id = "test.1.01".into();
             e.order_reference = referenz.into();
             e.perm_id = 4711;
-            e.time = "20261207-12:01:00".into();
+            e.time = zeit.into();
             e.exchange = "IBIS".into();
             e.side = ExecutionSide::Bought;
             e.shares = 2.0;
@@ -1041,18 +1054,13 @@ mod tests {
                 |_| daten.next(),
                 |_| Err(ibapi::Error::Timeout),
                 |teil| {
-                    for f in super::super::fuellstand("U1", teil, 0, None, false)
-                        .map_err(|_| KONFLIKT)?
-                    {
+                    for f in teilfuellungen("U1", teil, 0, Some(jetzt))? {
                         eigene_fuellung(&f, &o, depot_regelwerk::Richtung::Kauf)?;
                     }
                     Ok(())
                 },
             );
-            assert_eq!(
-                r.err(),
-                Some(if referenz == "A" { AUSFALL } else { KONFLIKT })
-            );
+            assert_eq!(r.err(), Some(erwartet));
         }
         Ok(())
     }
