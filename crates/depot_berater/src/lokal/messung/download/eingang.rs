@@ -121,6 +121,15 @@ fn anker(original: &[u8], alt: &[u8], digest: &str) -> bool {
     erwartet == gefunden
 }
 
+// Go os.CreateTemp ersetzt den Stern durch eine dezimale uint32 ohne Füllzeichen.
+fn temporaer(pfad: &Path) -> bool {
+    pfad.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix(".gguf-metadata-"))
+        .and_then(|n| n.strip_suffix(".tmp"))
+        .is_some_and(|n| n.parse::<u32>().is_ok_and(|zahl| zahl.to_string() == n))
+}
+
 // /api/tags legt für GGUF-Modell und Projektor einen Cache an. Er ist
 // weder Nutzlast noch Nachweis für die Vollständigkeit des Downloads.
 fn metadaten(pfad: &Path, manifest: &[u8]) -> Ergebnis<()> {
@@ -224,7 +233,13 @@ pub(in crate::lokal::messung) fn stand(eingang: &Path, paket: &Paket) -> Ergebni
                 }
                 offen.push(pfad);
             } else if rel.parent() == Some(Path::new("metadata")) {
-                if m.len() > 4 * 1024 * 1024 || cache.len() >= paket.teile.len() {
+                if m.len() > 4 * 1024 * 1024 {
+                    return Err("Unerwartete Metadaten im Eingang");
+                }
+                if temporaer(&pfad) {
+                    continue;
+                }
+                if cache.len() >= paket.teile.len() {
                     return Err("Unerwartete Metadaten im Eingang");
                 }
                 cache.push(pfad);
@@ -406,6 +421,9 @@ mod tests {
             bytes: 8,
             teile: vec![(format!("sha256-{a}"), 4), (format!("sha256-{b}"), 4)],
         };
+        let rest = dir.join(".gguf-metadata-4294967295.tmp");
+        fs::write(&rest, b"{")?;
+        assert_eq!(stand(&p, &paket), Ok((0, false)));
         let json = r#"{"ollama_version":"0.40.21","kv":{"general.architecture":"llama"}}"#;
         for (name, _) in &paket.teile {
             fs::write(dir.join(format!("{name}.json")), json)?;
@@ -415,6 +433,30 @@ mod tests {
             fs::write(blobs.join(name), "GGUF")?;
         }
         assert_eq!(stand(&p, &paket), Ok((8, true)));
+        assert_eq!(fs::read(&rest)?, b"{");
+        let manifest = basis.join("35b-a3b-q4_K_M");
+        fs::write(&manifest, "falsch")?;
+        assert_eq!(stand(&p, &paket), Err("Fremdes Manifest im Eingang"));
+        fs::write(&manifest, &text)?;
+        fs::File::create(&rest)?.set_len(4 * 1024 * 1024 + 1)?;
+        assert!(stand(&p, &paket).is_err());
+        fs::remove_file(&rest)?;
+        for n in ["", "+1", "01", "4294967296", "a", "1.tmp"] {
+            let fremd = dir.join(format!(".gguf-metadata-{n}.tmp"));
+            fs::write(&fremd, "{}")?;
+            assert!(stand(&p, &paket).is_err());
+            assert_eq!(fs::read(&fremd)?, b"{}");
+            fs::remove_file(fremd)?;
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&manifest, &rest)?;
+            assert!(stand(&p, &paket).is_err());
+            fs::remove_file(&rest)?;
+            fs::hard_link(&manifest, &rest)?;
+            assert!(stand(&p, &paket).is_err());
+            fs::remove_file(&rest)?;
+        }
         let datei = dir.join(format!("sha256-{a}.json"));
         fs::write(&datei, "{}")?;
         assert!(stand(&p, &paket).is_err());
