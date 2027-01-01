@@ -10,6 +10,8 @@ Unter **NeuroSchlopf → Lokale Analysen → Qwen 4 herunterladen** startet der 
 
 Die Fortschrittsanzeige bezieht sich auf den jeweiligen Paketbestandteil. **Download abbrechen** öffnet die Rückfrage im Browser. Bei Bestätigung schließt der Dienst die Steuerleitung genau dieses Laufs. Während einer laufenden Prüfung kann der Abbruch kurz dauern. Das Schließen des Browserfensters beendet den Download nicht. Erneutes Klicken auf den Startknopf verwendet den vorhandenen Eingang mit demselben Manifest weiter.
 
+Ollama ab 0.40.21 ist erforderlich. Bei der Windows-Ablage von 0.40.21 prüft DepotSchlopf das Original unter `manifests-v2/ollama.com/library` und den zugehörigen Manifestblock in `blobs`. Der zusätzliche Eintrag unter `manifests/registry.ollama.ai/library` darf bei Qwen 4 nur das Original oder dessen Kompatibilitätsfassung mit dem passenden Manifestverweis enthalten. Für die Kopie von Qwen 3.6 hat ebenfalls das Original Vorrang. Ein falscher V2-Abdruck beendet den Versuch.
+
 ## Automatischer Nachtvergleich
 
 **Den PC eingeschaltet und wach lassen. Der Dienst bleibt geöffnet.** Das Browserfenster kann geschlossen werden. Ein erfolgreich abgeschlossener Download in der Schaltwarte hinterlegt den Auftrag in `daten/lokale-ki/nachtvergleich-v1`. Wer das Modell mit einer älteren Version geladen hat, kann unter **NeuroSchlopf → Lokale Analysen → Nachtvergleich einplanen** einmalig die vorhandenen Dateien verwenden. Dort lässt sich der Auftrag auch abbrechen.

@@ -93,13 +93,47 @@ pub(super) fn platz(frei: u64, geladen: u64, bytes: u64) -> Ergebnis<()> {
     Ok(())
 }
 
+pub(in crate::lokal::messung) const ALT_PFAD: &str = "manifests/registry.ollama.ai/library";
+pub(in crate::lokal::messung) const V2_PFAD: &str = "manifests-v2/ollama.com/library";
+
+// Ollama 0.40.21 schreibt unter Windows das Original als V2-Datei und als Blob.
+// Der alte Name darf zusätzlich genau auf dieses Manifest als letzte Schicht verweisen.
+fn anker(original: &[u8], alt: &[u8], digest: &str) -> bool {
+    use depot_kern::json::{self, Json};
+    let lesen = |b: &[u8]| std::str::from_utf8(b).ok().and_then(|s| json::lies(s).ok());
+    let (Some(mut erwartet), Some(gefunden)) = (lesen(original), lesen(alt)) else {
+        return false;
+    };
+    let Json::Objekt(felder) = &mut erwartet else {
+        return false;
+    };
+    let Some((_, Json::Liste(teile))) = felder.iter_mut().find(|(k, _)| k == "layers") else {
+        return false;
+    };
+    let schicht = format!(
+        r#"{{"mediaType":"application/vnd.docker.distribution.manifest.v2+json","digest":"sha256:{digest}","size":{}}}"#,
+        original.len()
+    );
+    let Ok(eintrag) = json::lies(&schicht) else {
+        return false;
+    };
+    teile.push(eintrag);
+    erwartet == gefunden
+}
+
 pub(in crate::lokal::messung) fn stand(eingang: &Path, paket: &Paket) -> Ergebnis<(u64, bool)> {
     if !meta(eingang)?.is_some_and(|m| m.is_dir()) {
         return Err("Eingang fehlt");
     }
     let mut offen = vec![eingang.to_owned()];
     let mut geladen = 0_u64;
-    let mut manifest = false;
+    let name = super::super::NEU.replace(':', "/");
+    let alt = Path::new(ALT_PFAD).join(&name);
+    let neu = Path::new(V2_PFAD).join(name);
+    let blob = Path::new("blobs").join(format!("sha256-{}", paket.digest));
+    let mut original = None;
+    let mut legacy = None;
+    let mut manifest_blob = false;
     let mut ganz = 0_usize;
     while let Some(dir) = offen.pop() {
         for eintrag in fs::read_dir(&dir).map_err(|_| "Eingang nicht lesbar")? {
@@ -107,21 +141,27 @@ pub(in crate::lokal::messung) fn stand(eingang: &Path, paket: &Paket) -> Ergebni
             let m = meta(&pfad)?.ok_or("Eingang geändert")?;
             let rel = pfad.strip_prefix(eingang).map_err(|_| "Fremdpfad")?;
             if m.is_dir() {
-                if rel.components().count() > 5
-                    || !(rel.starts_with("manifests") || rel == Path::new("blobs"))
+                if !(alt.starts_with(rel) && alt != rel
+                    || neu.starts_with(rel) && neu != rel
+                    || rel == Path::new("blobs"))
                 {
                     return Err("Fremdordner im Eingang");
                 }
                 offen.push(pfad);
-            } else if rel.starts_with("manifests") {
-                if manifest
-                    || m.len() > 65536
-                    || depot_kern::abdruck::sha256_hex(&fs::read(&pfad).map_err(|_| "Manifest")?)
-                        != paket.digest
-                {
-                    return Err("Fremdes Manifest im Eingang");
+            } else if rel == alt || rel == neu || rel == blob {
+                if m.len() > 65536 {
+                    return Err("Manifest zu groß");
                 }
-                manifest = true;
+                let bytes = fs::read(&pfad).map_err(|_| "Manifest")?;
+                if rel == alt {
+                    legacy = Some(bytes);
+                } else if depot_kern::abdruck::sha256_hex(&bytes) != paket.digest {
+                    return Err("Fremdes Manifest im Eingang");
+                } else if rel == neu {
+                    original = Some(bytes);
+                } else {
+                    manifest_blob = true;
+                }
             } else if rel.parent() == Some(Path::new("blobs")) {
                 let name = rel
                     .file_name()
@@ -154,6 +194,24 @@ pub(in crate::lokal::messung) fn stand(eingang: &Path, paket: &Paket) -> Ergebni
             }
         }
     }
+    let manifest = match (original, legacy) {
+        (Some(bytes), alt) => {
+            if let Some(a) = alt
+                && a != bytes
+                && !anker(&bytes, &a, &paket.digest)
+            {
+                return Err("Fremder Kompatibilitätsvermerk");
+            }
+            manifest_blob
+        }
+        (None, Some(a)) => {
+            if depot_kern::abdruck::sha256_hex(&a) != paket.digest {
+                return Err("Fremdes Manifest im Eingang");
+            }
+            true
+        }
+        (None, None) => false,
+    };
     if geladen > paket.bytes {
         return Err("Eingang größer als Paket");
     }
@@ -204,15 +262,57 @@ mod tests {
         fs::write(&teil, b"komplett")?;
         fs::rename(&teil, blobs.join("sha256-abc"))?;
         assert_eq!(stand(&p, &paket), Ok((8, false)));
-        fs::create_dir(p.join("manifests"))?;
-        fs::write(p.join("manifests/tag"), b"Manifest")?;
+        let alt = p
+            .join(ALT_PFAD)
+            .join(super::super::super::NEU.replace(':', "/"));
+        fs::create_dir_all(alt.parent().ok_or_else(|| Error::other("Pfad"))?)?;
+        fs::write(&alt, b"Manifest")?;
         assert_eq!(stand(&p, &paket), Ok((8, true)));
-        fs::write(p.join("manifests/tag"), b"fremd")?;
+        fs::write(&alt, b"fremd")?;
         assert!(stand(&p, &paket).is_err());
         fs::create_dir(ziel.join("modelle"))?;
         assert!(frei(&ziel).is_err());
         drop(lock);
         fs::remove_dir_all(ziel)
+    }
+    #[test]
+    fn windows_v2_original_blob_und_kompatibilitaet() -> io::Result<()> {
+        let p = std::env::temp_dir().join(format!("qwen4-v2-{}", std::process::id()));
+        fs::create_dir(&p)?;
+        let name = super::super::super::NEU.replace(':', "/");
+        let alt = p.join(ALT_PFAD).join(&name);
+        let neu = p.join(V2_PFAD).join(&name);
+        for basis in [ALT_PFAD, V2_PFAD] {
+            fs::create_dir_all(p.join(basis).join("qwen4"))?;
+        }
+        let text = r#"{"schemaVersion":2,"layers":[{"size":4}],"format":"gguf"}"#;
+        let digest = depot_kern::abdruck::sha256_hex(text.as_bytes());
+        let vermerk = format!(
+            r#"{{"schemaVersion":2,"layers":[{{"size":4}},{{"mediaType":"application/vnd.docker.distribution.manifest.v2+json","digest":"sha256:{digest}","size":{}}}],"format":"gguf"}}"#,
+            text.len()
+        );
+        let blob = p.join(format!("blobs/sha256-{digest}"));
+        let paket = Paket {
+            digest,
+            bytes: 4,
+            teile: vec![("sha256-abc".to_owned(), 4)],
+        };
+        fs::create_dir(p.join("blobs"))?;
+        fs::write(p.join("blobs/sha256-abc"), "gguf")?;
+        fs::write(&neu, text)?;
+        fs::write(&alt, &vermerk)?;
+        assert_eq!(stand(&p, &paket), Ok((4, false)));
+        fs::write(&blob, text)?;
+        assert_eq!(stand(&p, &paket), Ok((4, true)));
+        fs::write(&alt, vermerk.replace("gguf", "fremd"))?;
+        assert!(stand(&p, &paket).is_err());
+        fs::write(&alt, text)?;
+        fs::write(&neu, "falsch")?;
+        assert!(stand(&p, &paket).is_err());
+        fs::write(&neu, text)?;
+        fs::write(&blob, "falsch")?;
+        assert!(stand(&p, &paket).is_err());
+        fs::remove_dir_all(p)
     }
     #[cfg(unix)]
     #[test]
