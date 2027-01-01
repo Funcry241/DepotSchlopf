@@ -13,12 +13,52 @@ const RESERVE: u64 = 5_000_000_000;
 const BASIS: &str = "manifests/registry.ollama.ai/library";
 
 pub(super) fn bereit(daten: &Path, ziel: &Path, wache: &schutz::Wache<'_>) -> Ergebnis<()> {
+    geprueft(daten, ziel, wache, ALT)
+}
+
+pub(super) fn kandidat(
+    daten: &Path,
+    ziel: &Path,
+    wache: &schutz::Wache<'_>,
+    eingang: bool,
+) -> Ergebnis<()> {
+    geprueft(daten, ziel, wache, (super::NEU, super::SHA))?;
+    if eingang {
+        let pfad = ziel.join(BASIS).join(super::NEU.replace(':', "/"));
+        let bytes = fs::read(pfad).map_err(|_| "Qwen-4-Manifest fehlt")?;
+        if sha256_hex(&bytes) != super::SHA {
+            return Err("Qwen-4-Abdruck");
+        }
+        let teile = bestandteile(&bytes).ok_or("Manifest")?;
+        let bytes = teile
+            .iter()
+            .try_fold(0_u64, |summe, (_, n)| summe.checked_add(*n))
+            .ok_or("Paketgröße")?;
+        let paket = super::super::verwaltung::qwen4::Paket {
+            digest: super::SHA.into(),
+            bytes,
+            teile,
+        };
+        if !super::download::eingang::stand(ziel, &paket)?.1 {
+            return Err("Download unvollständig");
+        }
+    }
+    wache.pruefen(None)?;
+    Ok(())
+}
+
+fn geprueft(
+    daten: &Path,
+    ziel: &Path,
+    wache: &schutz::Wache<'_>,
+    modell: (&str, &str),
+) -> Ergebnis<()> {
     let mut zuletzt = Instant::now();
     let stopp = daten.join("lokale-ki/qwen4-abbruch");
     kopieren(
         &daten.join("lokal/modelle"),
         ziel,
-        ALT,
+        modell,
         prozess::platz(daten)?,
         &mut || {
             if stopp.try_exists().unwrap_or(true) {
@@ -62,6 +102,9 @@ fn kopieren(
         verzeichnis(&pfad.join(name))?;
         vorhanden = meta(&manifest)?.is_some();
     }
+    if modell.0 == super::NEU && !vorhanden {
+        return Err("Qwen-4-Manifest fehlt");
+    }
     let alt = if vorhanden { ziel } else { quelle };
     verzeichnis(alt)?;
     verzeichnis(&alt.join("blobs"))?;
@@ -71,11 +114,11 @@ fn kopieren(
         vorlage.push(teil);
     }
     if !meta(&vorlage)?.is_some_and(|m| m.is_file() && m.len() <= 65536) {
-        return Err("Qwen-3.6-Manifest fehlt oder ist ungültig");
+        return Err("Modellmanifest fehlt oder ist ungültig");
     }
     let bytes = fs::read(&vorlage).map_err(|_| "Manifest nicht lesbar")?;
     if sha256_hex(&bytes) != modell.1 {
-        return Err("Falscher Qwen-3.6-Modellstand");
+        return Err("Falscher Modellstand");
     }
     let teile = bestandteile(&bytes).ok_or("Ungültiges Manifest")?;
     let mut bedarf = if vorhanden { 0 } else { bytes.len() as u64 };
@@ -253,10 +296,7 @@ mod tests {
         assert_eq!(fs::read_dir(z.join("blobs"))?.count(), 1);
         assert!(!z.join(&m).exists());
         fs::write(q.join(&m), "falsch")?;
-        assert_eq!(
-            versuch(u64::MAX, &mut ok),
-            Err("Falscher Qwen-3.6-Modellstand")
-        );
+        assert_eq!(versuch(u64::MAX, &mut ok), Err("Falscher Modellstand"));
         fs::write(q.join(&m), &text)?;
         fs::write(q.join(&blob), "oops")?;
         assert_eq!(

@@ -70,9 +70,9 @@ fn frei(pfad: &Path) -> Ergebnis<()> {
 }
 
 enum Quelle {
-    Nacht((u64, String)),
+    Nacht((u64, String), Option<std::sync::mpsc::Receiver<u64>>),
     // Der Dienst hält die Leitung nur für diesen einzelnen Download offen.
-    Direkt(std::sync::mpsc::Receiver<()>),
+    Direkt(std::sync::mpsc::Receiver<u64>),
 }
 
 pub(super) struct Wache<'a> {
@@ -84,10 +84,19 @@ pub(super) struct Wache<'a> {
 }
 impl<'a> Wache<'a> {
     pub(super) fn neu(daten: &'a Path) -> Ergebnis<Self> {
+        Self::nacht(daten, false)
+    }
+    pub(super) fn nacht(daten: &'a Path, automatisch: bool) -> Ergebnis<Self> {
+        let leitung = if automatisch {
+            Some(Self::leitung()?)
+        } else {
+            None
+        };
         let w = Self {
             daten,
             quelle: Quelle::Nacht(
                 Journal::hintergrund_abdruck(&daten.join("journal.txt")).map_err(|_| "Journal")?,
+                leitung,
             ),
             seit: Instant::now(),
             transfer: false,
@@ -97,6 +106,17 @@ impl<'a> Wache<'a> {
         Ok(w)
     }
     pub(super) fn direkt(daten: &'a Path) -> Ergebnis<Self> {
+        let w = Self {
+            daten,
+            quelle: Quelle::Direkt(Self::leitung()?),
+            seit: Instant::now(),
+            transfer: true,
+            karten: kuehl(&prozess::messung()?, true)?,
+        };
+        w.pruefen(None)?;
+        Ok(w)
+    }
+    fn leitung() -> Ergebnis<std::sync::mpsc::Receiver<u64>> {
         use std::io::Read as _;
         let mut start = [0; 5];
         std::io::stdin()
@@ -105,28 +125,33 @@ impl<'a> Wache<'a> {
         if &start != b"START" {
             return Err("Freigabe fehlt");
         }
-        let (sender, ende) = std::sync::mpsc::channel::<()>();
+        let (sender, ende) = std::sync::mpsc::sync_channel::<u64>(1);
         std::thread::Builder::new()
             .spawn(move || {
-                let _ = std::io::stdin().read_exact(&mut [0]);
-                drop(sender);
+                let mut bytes = [0; 8];
+                while std::io::stdin().read_exact(&mut bytes).is_ok() {
+                    if sender.send(u64::from_le_bytes(bytes)).is_err() {
+                        break;
+                    }
+                }
             })
             .map_err(|_| "Abbruchleitung")?;
-        let w = Self {
-            daten,
-            quelle: Quelle::Direkt(ende),
-            seit: Instant::now(),
-            transfer: true,
-            karten: kuehl(&prozess::messung()?, true)?,
+        Ok(ende)
+    }
+    fn antwort(&self) -> Ergebnis<u64> {
+        let Quelle::Nacht(_, Some(rx)) = &self.quelle else {
+            return Err("Dienstleitung fehlt");
         };
-        w.pruefen(None)?;
-        Ok(w)
+        rx.recv_timeout(Duration::from_secs(12))
+            .map_err(|_| "GPU-Zusage fehlt")
     }
     fn frist(&self) -> Ergebnis<()> {
-        if let Quelle::Direkt(ende) = &self.quelle {
-            if ende.try_recv() != Err(std::sync::mpsc::TryRecvError::Empty) {
-                return Err("Abbruch");
-            }
+        if let Quelle::Direkt(ende) | Quelle::Nacht(_, Some(ende)) = &self.quelle
+            && ende.try_recv() != Err(std::sync::mpsc::TryRecvError::Empty)
+        {
+            return Err("Abbruch");
+        }
+        if matches!(self.quelle, Quelle::Direkt(_)) {
             return if self.seit.elapsed() < Duration::from_secs(10800) {
                 Ok(())
             } else {
@@ -154,7 +179,7 @@ impl<'a> Wache<'a> {
         {
             return Err("Abbruch");
         }
-        if let Quelle::Nacht(anker) = &self.quelle {
+        if let Quelle::Nacht(anker, _) = &self.quelle {
             frei(&self.daten.join("journal.txt"))?;
             if Journal::hintergrund_abdruck(&self.daten.join("journal.txt"))
                 .ok()
@@ -167,7 +192,7 @@ impl<'a> Wache<'a> {
         ports(
             &prozess::anschluesse()?,
             pid,
-            matches!(self.quelle, Quelle::Direkt(_)),
+            !matches!(self.quelle, Quelle::Nacht(_, None)),
         )
     }
     pub(super) fn modell(
@@ -177,7 +202,9 @@ impl<'a> Wache<'a> {
         fragen: &[(&str, String)],
         bericht: &mut String,
     ) -> Ergebnis<([probe::Wert; 2], bool)> {
-        self.server(ablage, |flag| probe::messen(modell, fragen, bericht, flag))
+        self.server(ablage, modell.0, |flag| {
+            probe::messen(modell, fragen, bericht, flag)
+        })
     }
     pub(super) fn download(
         mut self,
@@ -185,21 +212,23 @@ impl<'a> Wache<'a> {
         arbeit: impl FnOnce(&AtomicBool) -> Ergebnis<()> + Send,
     ) -> Ergebnis<()> {
         self.transfer = true;
-        self.server(ablage, arbeit)?;
+        self.server(ablage, "", arbeit)?;
         self.pruefen(None)?;
         Ok(())
     }
     fn server<T: Send>(
         &self,
         ablage: &Path,
+        modell: &str,
         auftrag: impl FnOnce(&AtomicBool) -> Ergebnis<T> + Send,
     ) -> Ergebnis<T> {
         self.pruefen(None)?;
         if kuehl(&prozess::messung()?, true)? != self.karten {
             return Err("Kartenwechsel");
         }
-        let mut kind = prozess::versuch(self.daten, ablage)?;
+        let (mut kind, karte) = prozess::versuch(self.daten, ablage)?;
         let pid = kind.id();
+        let begleitet = matches!(self.quelle, Quelle::Nacht(_, Some(_)));
         let aktiv = AtomicBool::new(true);
         std::thread::scope(|s| {
             let start = Instant::now();
@@ -214,6 +243,24 @@ impl<'a> Wache<'a> {
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }
+                let bis = if begleitet {
+                    let jetzt = Instant::now();
+                    eprintln!("GPU {pid} {karte} {modell}");
+                    match self.antwort()? {
+                        0 => None,
+                        ms @ 1..=180_000 => Some(
+                            jetzt
+                                .checked_add(Duration::from_millis(ms))
+                                .ok_or("GPU-Frist")?,
+                        ),
+                        _ => return Err("GPU-Zusage ungültig"),
+                    }
+                } else {
+                    None
+                };
+                if bis.is_some_and(|b| Instant::now() >= b) {
+                    return Err("GPU-Zeitfenster");
+                }
                 let arbeit = s.spawn(move || auftrag(flag));
                 while !arbeit.is_finished() {
                     if !self.pruefen(Some(pid))?
@@ -225,16 +272,32 @@ impl<'a> Wache<'a> {
                         return Err("Kartenwechsel");
                     }
                     for _ in 0..10 {
+                        if bis.is_some_and(|b| Instant::now() >= b) {
+                            return Err("GPU-Zeitfenster");
+                        }
                         if arbeit.is_finished() {
                             break;
                         }
                         std::thread::sleep(Duration::from_millis(100));
                     }
                 }
-                arbeit.join().map_err(|_| "Messlauf")?
+                let wert = arbeit.join().map_err(|_| "Messlauf")??;
+                if begleitet {
+                    eprintln!("GPU-Fertig");
+                    if self.antwort()? != 0 {
+                        return Err("GPU-Abschluss");
+                    }
+                }
+                Ok(wert)
             })();
             aktiv.store(false, Ordering::Release);
             prozess::ende(&mut kind)?;
+            if begleitet && ergebnis.is_ok() {
+                eprintln!("GPU-Ende");
+                if self.antwort()? != 0 {
+                    return Err("GPU-Freigabe");
+                }
+            }
             ergebnis
         })
     }

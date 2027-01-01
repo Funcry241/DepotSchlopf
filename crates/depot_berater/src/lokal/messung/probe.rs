@@ -6,6 +6,10 @@ pub(super) struct Wert {
     gueltig: usize,
     us: u128,
 }
+pub(super) fn kurz([kalt, warm]: &[Wert; 2]) -> String {
+    let lauf = |w: &Wert| format!("{}/{N} gültig, Ø {} ms/Beleg", w.gueltig, w.us / 20_000);
+    format!("kalt {}, warm {}", lauf(kalt), lauf(warm))
+}
 impl Wert {
     pub(super) fn passt(&self, neu: &Self) -> bool {
         self.gueltig > 0

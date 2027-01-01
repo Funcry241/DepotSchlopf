@@ -50,6 +50,14 @@ impl Steuerung {
     }
 
     pub(crate) fn reservieren(&self, mib: u64, ziel: &mut Option<String>) -> Resultat<()> {
+        self.reserviere_modell(mib, ziel, 0x4445_504f_0000_0000 | mib)
+    }
+    pub(crate) fn reserviere_modell(
+        &self,
+        mib: u64,
+        ziel: &mut Option<String>,
+        kennung: u64,
+    ) -> Resultat<()> {
         let mut slot = self.arbeit.lock().map_err(|_| FEHLER)?;
         if slot.is_some() || self.klaeren().is_err() {
             self.zeige(Licht::Offen);
@@ -69,7 +77,7 @@ impl Steuerung {
         }
         self.sichern("gpu-offen", &format!("{c} {a} {} 3", leitung.sitzung))?;
         self.zeige(Licht::Offen);
-        let antwort = leitung.ruf([21, c, a, 0x4445_504f_0000_0000 | mib, mib, 0, 0, 0])?;
+        let antwort = leitung.ruf([21, c, a, kennung, mib, 0, 0, 0])?;
         if matches!(antwort, [2 | 4, 0, 0, 0, 0, 0, 0, 0]) {
             self.klaeren()?;
             self.zeige(Licht::Warten);

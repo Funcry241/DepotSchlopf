@@ -906,7 +906,10 @@ impl LokaleKiStart {
             .args(argument)
             .stdout(Stdio::piped())
             .stderr(
-                if matches!(modus, "laufzeit" | "modellholen" | "qwen4-download") {
+                if matches!(
+                    modus,
+                    "laufzeit" | "modellholen" | "qwen4-download" | "qwen4-messung"
+                ) {
                     Stdio::piped()
                 } else {
                     Stdio::null()
@@ -1298,6 +1301,7 @@ impl Dienst {
         let letzte_updatesuche = letzte_updatesuche(&verlauf);
         let daten = wurzel.join("daten");
         Dienst {
+            lokale_ki: std::sync::Arc::new(Mutex::new(crate::lokale_ki::Anzeige::laden(&daten))),
             tentakel: crate::lokale_ki::tentakel::Steuerung::laden(&wurzel),
             hinweise: Hinweise::laden(&wurzel),
             chronik_schluessel: crate::analyse::chronik::schluessel(&wurzel),
@@ -1364,7 +1368,6 @@ impl Dienst {
             neuro: Mutex::default(),
             neuro_lauf: Mutex::new(()),
             neuro_planung: Mutex::new(()),
-            lokale_ki: std::sync::Arc::default(),
             protokoll_schutz: Mutex::new(protokoll_schutz),
             starter: std::sync::Arc::new(starter),
             lagerechner,
