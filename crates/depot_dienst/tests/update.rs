@@ -2448,6 +2448,7 @@ test('Auge nur auf grünem Herz nach drei Klicks, auch per Tastatur abschaltbar'
   vm.runInNewContext(code,kontext);
   for(let i=0;i<3;i++)events.click();
   assert.equal(ton,0);
+  kontext.halTonSchalten(true);
   herz.dataset.zustand='gut';
   events.click();events.click();
   assert.equal(attribute['data-auge'],undefined);
@@ -2488,8 +2489,10 @@ test('HAL spricht erst nach dem Einschalten, in der Browsersprache, ohne Wiederh
     SpeechSynthesisUtterance:class {constructor(t){this.text=t;}}
   };
   const code=script.slice(script.indexOf('function auge('),script.indexOf('var dienstBereit'));
-  vm.runInNewContext(code,{herz,window,setTimeout:f=>wartend.push(f),clearTimeout(){},
-    document:{hidden:false,documentElement:{toggleAttribute:(k,v)=>wurzel[k]=v}}});
+  const kontext={herz,window,setTimeout:f=>wartend.push(f),clearTimeout(){},
+    document:{hidden:false,documentElement:{toggleAttribute:(k,v)=>wurzel[k]=v}}};
+  vm.runInNewContext(code,kontext);
+  kontext.halTonSchalten(true);
   assert.equal(geladen,0);
   const umschalten=async()=>{for(let i=0;i<3;i++)events.click();await new Promise(r=>setImmediate(r));wartend.splice(0).forEach(f=>f());};
   const satzliste=JSON.parse(hal).saetze.de;
@@ -2534,6 +2537,10 @@ test('HAL synchronisiert neue Logos und bleibt bei Sperre, Abbruch oder fehlende
   const kontext={herz,document,window,setTimeout:(f,ms)=>{assert.equal(ms,700);timer.set(f,f);return f;},clearTimeout:f=>timer.delete(f)};
   vm.runInNewContext(code,kontext);
   const weiter=async()=>{await new Promise(r=>setImmediate(r));for(const f of timer.keys()){timer.delete(f);f();}};
+  umschalten();assert.equal(abrufe,0);assert.equal(attribute['data-auge'],true);
+  kontext.halTonSchalten(true);
+  assert.equal(abrufe,0,'Kein Nachspielen beim Einschalten');
+  umschalten();
   kontext.augensignal(true);
   umschalten();assert.equal(abrufe,0);umschalten();
   kontext.augensignal(false);
@@ -2554,9 +2561,39 @@ test('HAL synchronisiert neue Logos und bleibt bei Sperre, Abbruch oder fehlende
   animationen.push({animationName:'halglut'});
   anzeigen.animationstart({animationName:'halglut'});
   assert.deepEqual(animationen.map(a=>a.startTime),[42,11,42]);
-  document.hidden=true;anzeigen.visibilitychange();
+  kontext.halTonSchalten(false);
   assert.equal(stopp,1);assert.equal(attribute['data-spricht'],undefined);
+  assert.equal(attribute['data-auge'],true);
+  kontext.halTonSchalten(true);
+  umschalten();umschalten();await weiter();
+  document.hidden=true;anzeigen.visibilitychange();
+  assert.equal(stopp,2);assert.equal(attribute['data-spricht'],undefined);
   umschalten();assert.equal(anzeigen.animationstart,undefined);
+});
+test('Ton aus schließt HAL sofort und lässt Dreifachklick und Herz aktiv',()=>{
+  let klick,herzklick,starts=0,stopps=0,auge,storage;
+  const knopf={setAttribute(){},querySelector:()=>({})};
+  const feld={dataset:{signalart:''},querySelector:()=>knopf};
+  const panel={dataset:{teil:'probe'},querySelector:s=>s==='#signalton'?knopf:feld,addEventListener(k,f){klick=f;}};
+  const herz={dataset:{zustand:'gut'},addEventListener(k,f){if(k==='click')herzklick=f;},
+    toggleAttribute(k,v){if(k==='data-auge')auge=v;},setAttribute(){}};
+  const document={hidden:false,getElementById:()=>panel,addEventListener(){}};
+  const window={addEventListener(k,f){if(k==='storage')storage=f;},AudioContext:class {
+    constructor(){starts++;}
+    async close(){stopps++;}
+  }};
+  const kontext={herz,document,window,localStorage:{getItem:()=>'aus',setItem(){}},
+    MutationObserver:class {observe(){}}};
+  vm.runInNewContext('let halTonSchalten=null;'+script.slice(script.indexOf('function auge('),script.indexOf('var dienstBereit'))+
+    script.slice(script.indexOf('(function signalleuchte()'),script.indexOf('(function ruhegarten()')),kontext);
+  const dreimal=()=>{herzklick();herzklick();herzklick();};
+  const ton=()=>klick({target:{closest:()=>knopf},isTrusted:true});
+  dreimal();assert.equal(auge,true);assert.equal(starts,0);
+  ton();assert.equal(starts,0);
+  dreimal();dreimal();assert.equal(starts,1);
+  ton();assert.equal(stopps,1);assert.equal(auge,true);
+  ton();dreimal();dreimal();storage({key:'depot.signal.ton',newValue:'aus'});
+  assert.equal(stopps,2);dreimal();assert.equal(auge,false);
 });
 test('Signalton verlangt einen Klick und bleibt bei Wiederholung und im Hintergrund stumm',()=>{
   const speicher=new Map();
@@ -2564,9 +2601,9 @@ test('Signalton verlangt einen Klick und bleibt bei Wiederholung und im Hintergr
   const knopf={setAttribute(k,v){aktiv=v;},querySelector:()=>({})};
   const feld={dataset:{get signalart(){return art;}},getClientRects:()=>[{}],
     querySelector:k=>k==='button'?knopf:{textContent:'Test'}};
-  const panel={dataset:{teil:'papier'},querySelector:()=>feld,addEventListener(k,f){klick=f;}};
+  const panel={dataset:{teil:'papier'},querySelector:s=>s==='#signalton'?knopf:feld,addEventListener(k,f){klick=f;}};
   const document={hidden:false,getElementById:()=>panel,addEventListener(){}};
-  const kontext={document,window:{addEventListener(){},speechSynthesis:{
+  const kontext={document,halTonSchalten:null,window:{addEventListener(){},speechSynthesis:{
     getVoices:()=>[{lang:'en-US',localService:true}],speak(){sprache++;},cancel(){}}},
     SpeechSynthesisUtterance:class {},AudioContext:class {constructor(){ton++;throw Error('kein Gerät');}},
     MutationObserver:class {constructor(f){wechsel=f;}observe(){}},

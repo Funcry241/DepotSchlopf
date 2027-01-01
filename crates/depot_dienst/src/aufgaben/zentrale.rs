@@ -14,6 +14,7 @@ const LAUF: &str = "/papier/#taetigkeit";
 
 #[derive(Default)]
 pub(super) struct Anzeige {
+    pub schritt: String,
     pub links: String,
     pub anzahl: usize,
     pub verlauf: String,
@@ -140,7 +141,37 @@ fn ergebnis(z: &Zustand, a: &Auftrag) -> (&'static str, &'static str) {
     }
 }
 
-pub(super) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> Anzeige {
+// Nur den Börsenplan aus dem vorhandenen Stand lesen. Kein zusätzlicher Journalabruf.
+fn schritt(z: &Zustand, jetzt: Zeitpunkt) -> String {
+    if let Some(a) = z.aktive_auftraege().next() {
+        return format!("Läuft · {}", a.art.name());
+    }
+    if let Some(a) = z.warteschlange.front() {
+        return format!("Vorgemerkt · {}", a.art.name());
+    }
+    if z.neuro_wartet().is_some() {
+        return "Warte auf die Antwort des Beraters".into();
+    }
+    if !z.zeitplan.an {
+        return "Zeitplan aus".into();
+    }
+    if let Some((tag, h, m, ..)) = crate::ortszeit(jetzt)
+        && let Some((art, datum, uhr)) =
+            crate::betriebskopf::naechste_laeufe(z, tag, Some((h, m)), None)
+                .first()
+                .copied()
+    {
+        return format!(
+            "Börsenplan · {} · {} um {} Uhr",
+            art.name(),
+            depot_lage::datum_text(datum),
+            crate::zeitplan::uhrzeit_text(uhr)
+        );
+    }
+    "Nächster Termin offen".into()
+}
+
+pub(super) fn lesen(d: &Dienst, jetzt: Zeitpunkt, frei: bool) -> Anzeige {
     let mut b = Anzeige::default();
     if crate::desktopdialog::wartet(d) {
         b.melde(
@@ -217,6 +248,9 @@ pub(super) fn lesen(d: &Dienst, jetzt: Zeitpunkt) -> Anzeige {
             zeit_text(zeit),
             maskiere(a.art.name())
         );
+    }
+    if frei && b.anzahl == 0 {
+        b.schritt = schritt(&z, jetzt);
     }
     b
 }
