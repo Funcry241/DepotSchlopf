@@ -47,16 +47,16 @@ fn auswahl(text: &str, lage: &str) -> Option<String> {
 
 pub(super) fn status(daten: &Path, tag: Datum) -> &'static str {
     if aktiv(daten).is_none() {
-        return "S4 ausgeschaltet";
+        return "Vergleich dreier Lerntexte (S4) · ausgeschaltet";
     }
     let dir = speicher::ordner(daten);
     if dir.join(format!("s4-{tag}.txt")).is_file() {
-        return "S4 heute vollständig gespeichert";
+        return "Vergleich dreier Lerntexte (S4) · heute vollständig gespeichert";
     }
     if dir.join(format!("s4-{tag}.start")).is_file() {
-        return "S4 heute begonnen, noch kein vollständiges Ergebnis";
+        return "Vergleich dreier Lerntexte (S4) · heute begonnen, noch kein vollständiges Ergebnis";
     }
-    "S4 eingeschaltet, heute noch keine Probe"
+    "Vergleich dreier Lerntexte (S4) · eingeschaltet, heute noch keine Probe"
 }
 
 fn erstfrage(daten: &Path, tag: Datum, ab: Zeitpunkt) -> Option<Gespraech> {

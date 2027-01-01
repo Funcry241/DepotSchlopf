@@ -213,7 +213,7 @@ $n.Dispose()
 pub mod tray;
 
 #[cfg(windows)]
-fn powershell(skript: &str) -> std::io::Result<std::process::Command> {
+pub(crate) fn powershell(skript: &str) -> std::io::Result<std::process::Command> {
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
     use std::process::Command;

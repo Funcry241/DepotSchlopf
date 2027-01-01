@@ -1,10 +1,9 @@
 //! Ein einmaliger, lokal gespeicherter Vergleich. Keine Änderung der Modellwahl.
 use super::{
-    Dienst, Instant, Path, PoisonError, Zeitpunkt, auftrag, maskiere, speicher, takt, tentakel,
-    zeit_text,
+    Dienst, Instant, Path, PoisonError, Zeitpunkt, auftrag, speicher, takt, tentakel, zeit_text,
 };
 use crate::werkbank::schreibe_ganz;
-use std::fmt::Write as _;
+
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::ChildStdin;
 
@@ -48,7 +47,16 @@ impl Plan {
             }
             Ok(None) => {
                 let test = daten.join("lokal/qwen4-messung");
-                if test.join("modelle").is_dir() || test.join("eingang/manifests").is_dir() {
+                if test.join("modelle").is_dir()
+                    || ["manifests/registry.ollama.ai", "manifests-v2/ollama.com"]
+                        .iter()
+                        .any(|basis| {
+                            test.join("eingang")
+                                .join(basis)
+                                .join("library/qwen4/35b-a3b-q4_K_M")
+                                .is_file()
+                        })
+                {
                     plan.text =
                         "Qwen 4 · Testdateien vorhanden. Vergleich kann eingeplant werden.".into();
                 }
@@ -83,29 +91,6 @@ impl Plan {
         } else if self.geplant() {
             self.speichern(daten, None, "Qwen 4 · Nachtvergleich abgewählt.".into());
         }
-    }
-    pub(super) fn html(&self, token: Option<&str>) -> String {
-        if self.text.is_empty() {
-            return String::new();
-        }
-        let mut html = format!("<p role=\"status\">{}</p>", maskiere(&self.text));
-        if let Some(t) = token {
-            let knopf = if self.laeuft || self.geplant() {
-                format!(
-                    r#"<input type="hidden" name="lauf" value="{}"><button name="aktion" value="nacht-stopp">Nachtvergleich abbrechen</button>"#,
-                    self.id
-                )
-            } else {
-                r#"<button name="aktion" value="nacht-plan">Nachtvergleich einplanen</button>"#
-                    .into()
-            };
-            let _ = write!(
-                html,
-                r#"<form method="post" action="/neuroschlopf/lokal"><input type="hidden" name="t" value="{}">{knopf}</form>"#,
-                maskiere(t)
-            );
-        }
-        html
     }
     fn faellig(&self, jetzt: Zeitpunkt) -> bool {
         self.ab.is_some_and(|ab| jetzt.sekunden() >= ab)
