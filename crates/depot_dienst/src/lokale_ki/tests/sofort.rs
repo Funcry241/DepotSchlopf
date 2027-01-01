@@ -108,15 +108,15 @@ fn ohne_plan_und_nach_abwahl_kein_neuer_auftrag() -> Result<(), String> {
 fn sofortversuch_verbraucht_keinen_nachtversuch() -> Result<(), String> {
     let ort = std::env::temp_dir().join(crate::neues_token());
     let daten = ort.join("daten");
-    let datei = daten.join("lokale-ki/nachtvergleich-v1");
-    crate::werkbank::schreibe_ganz(&datei, "0\nWartet")?;
+    let planpfad = daten.join("lokale-ki/nachtvergleich-v1");
+    crate::werkbank::schreibe_ganz(&planpfad, "0\nWartet")?;
     fs::write(ort.join("grund"), "Papierjournal geändert").map_err(|e| e.to_string())?;
     let zeit = Zeitpunkt::neu(Datum::neu(2027, 1, 1).ok_or("Tag")?, 1, 0, 0).ok_or("Zeit")?;
     let d = probedienst(&ort, "jetzt");
     post(&d, &aktion(&d, "qwen4-jetzt"), zeit, false);
     warte_auf_ruhe(&d)?;
     assert!(
-        fs::read_to_string(&datei)
+        fs::read_to_string(&planpfad)
             .map_err(|e| e.to_string())?
             .starts_with("0\n")
     );
@@ -124,7 +124,7 @@ fn sofortversuch_verbraucht_keinen_nachtversuch() -> Result<(), String> {
     let nacht = probedienst(&ort, "nacht");
     nacht::takt(&nacht, zeit);
     warte_auf_ruhe(&nacht)?;
-    let status = fs::read_to_string(&datei).map_err(|e| e.to_string())?;
+    let status = fs::read_to_string(&planpfad).map_err(|e| e.to_string())?;
     assert!(status.contains("Ein weiterer Versuch"));
     let spaeter = Zeitpunkt::neu(
         crate::jetzt()
