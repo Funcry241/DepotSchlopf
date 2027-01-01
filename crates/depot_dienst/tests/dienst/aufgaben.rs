@@ -127,9 +127,13 @@ fn einrichtung_zeigt_nur_faellige_schritte_und_keine_entwarnung_bei_lesefehlern(
     assert!(get(&d, "/aufgaben", t).contains("/papier/einrichtung#ibkr-kontobestaetigung"));
     let papier = depot_journal::bereich::Bereich::<depot_journal::bereich::Papier>::laden(&daten)
         .map_err(|_| "Papierkonto")?;
+    // In der doppelten Frankfurter Stunde liefert die Anzeige kein Tagesdatum.
+    let unklar = Datum::neu(2026, 10, 25)
+        .and_then(|tag| Zeitpunkt::neu(tag, 1, 30, 0))
+        .ok_or("Zeit")?;
     depot_journal::ibkr_kontobestaetigung::speichern(
         &papier,
-        t.frankfurt_tag().ok_or("Datum")?,
+        unklar.frankfurt_tag().ok_or("Datum")?,
         depot_journal::ibkr_kontobestaetigung::Kontomerkmale {
             eur: true,
             tiered: true,
@@ -147,7 +151,26 @@ fn einrichtung_zeigt_nur_faellige_schritte_und_keine_entwarnung_bei_lesefehlern(
     let seite = get(&d, "/einrichtung", t);
     assert!(seite.contains("Die Bestätigung der Installation ist nicht lesbar."));
     assert!(!seite.contains("App ist installiert</button>"));
-    assert!(get(&d, "/teil/front", t).contains("Keine fällige Aufgabe"));
+    {
+        let mut z = d.sperre();
+        z.zeitplan = Zeitplan {
+            an: true,
+            ..morgenplan_test()
+        };
+        z.boersen = vec![Boerse::Xetra];
+    }
+    let front = get(&d, "/teil/front", donnerstag(6, 0)?);
+    assert!(!front.contains("Keine fällige Aufgabe"));
+    assert!(
+        front.contains("Börsenplan · Termine abrufen · 05.11.2026 um 07:20 Uhr"),
+        "{front}"
+    );
+    let seite = get(&d, "/aufgaben", unklar);
+    let (_, export) = seite.split_once("id=\"exporte\"").ok_or("Exporte fehlen")?;
+    assert!(export.contains("/aufgaben/betriebsstand.txt"));
+    assert!(export.contains("Für die ZIP-Analyse fehlt das Tagesdatum."));
+    assert!(!export.contains("Beide Dateien") && !export.contains("data-download"));
+    assert!(get(&d, "/teil/front", unklar).contains("Nächster Termin offen"));
     // Ein echter Lesefehler in einer Aufgabenquelle bleibt dagegen sichtbar.
     fs::write(daten.join("anbieter.txt"), [0xff]).map_err(|e| e.to_string())?;
     for ziel in [

@@ -933,7 +933,11 @@ impl Aufgabenstand {
         bedienplatte(
             &self.liste,
             &self.hinweise,
-            &zentrale::lesen(d, jetzt),
+            &zentrale::lesen(
+                d,
+                jetzt,
+                self.hinweise.is_empty() && anzahl(&self.liste) == 0,
+            ),
             self.kennung(),
         )
     }
@@ -1001,8 +1005,10 @@ fn bedienplatte(
             hinweistitel(hinweise)
         );
     } else if n == 0 && anzeige.anzahl == 0 {
-        html.push_str(
-            r#"<a id="tafel-alle" href="/aufgaben"><b>Otter</b>Keine fällige Aufgabe</a>"#,
+        let _ = write!(
+            html,
+            r#"<a id="tafel-alle" href="/aufgaben"><b>Otter</b><span>{}</span></a>"#,
+            maskiere(&anzeige.schritt)
         );
     }
     for (i, a) in faellig.iter().enumerate() {
@@ -1187,10 +1193,15 @@ fn etf_schwelle_vor_rundung() {
 fn seite(d: &Dienst, u: &dyn crate::Umwelt, jetzt: Zeitpunkt, abfrage: &str) -> Vec<u8> {
     let analyse = crate::analyse::formular(d, crate::heute(jetzt));
     let etf = etf_zeile(None);
+    let hinweis = if analyse.is_empty() {
+        "Für die ZIP-Analyse fehlt das Tagesdatum."
+    } else {
+        "ZIP · Analyse des Papierhandels. Beide Dateien bleiben bei dir."
+    };
     let export = format!(
         r#"{etf}<section id="exporte"><h2>Exporte für Maus und Dachs</h2>
     <div class="exportwahl"><a class="aktion" href="/aufgaben/betriebsstand.txt" download="DepotSchlopf-Betriebsstand.txt">Betriebsstand exportieren</a>{analyse}</div>
-    <small>TXT · Stand, Abgleiche und lokale KI ohne Kontonummern. ZIP · Analyse des Papierhandels. Beide Dateien bleiben bei dir.</small></section>"#
+    <small>TXT · Stand, Abgleiche und lokale KI ohne Kontonummern. {hinweis}</small></section>"#
     );
     let html = seiten::gemeinsamer_rahmen(
         "/aufgaben",

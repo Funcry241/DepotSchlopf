@@ -1,5 +1,6 @@
 "use strict";
 let pflanzenSchalten = null;
+let halTonSchalten = null;
 (function () {
   // Änderungen bleiben im Formular; insbesondere kein Schlüssel in Browser-Speichern.
   try {
@@ -389,6 +390,15 @@ let pflanzenSchalten = null;
     var klicks = 0, anfang = 0, ton = null, aktiv = false, sperre = false;
     var wurzel = document.documentElement, basis = null, runde = 0, beutelstand = {};
     var saetze = null, stimme = null, warten = null;
+    var tonAn = false;
+    function stumm() {
+      verstummen();
+      ton?.close().catch(() => {}); ton = null;
+    }
+    halTonSchalten = an => {
+      tonAn = an;
+      if (!an) { stumm(); }
+    };
     function klang() {
       if (document.hidden || !window.AudioContext) { return; }
       try {
@@ -456,7 +466,7 @@ let pflanzenSchalten = null;
     function sprechen() {
       var nummer = runde;
       function bereit() {
-        return nummer === runde && aktiv && !sperre && !document.hidden && feld.dataset.zustand === "gut";
+        return tonAn && nummer === runde && aktiv && !sperre && !document.hidden && feld.dataset.zustand === "gut";
       }
       if (!bereit() || !window.speechSynthesis || !window.SpeechSynthesisUtterance || !window.fetch) { return; }
       saetze = saetze || window.fetch("/hal.json").then(a => a.ok ? a.json() : null).catch(() => null);
@@ -494,11 +504,10 @@ let pflanzenSchalten = null;
         // Nur neu gestartete Animationen synchronisieren, keine DOM-Überwachung.
         document.addEventListener?.("animationstart", takt);
         window.requestAnimationFrame?.(() => takt());
-        klang(); sprechen();
+        if (tonAn) { klang(); sprechen(); }
       } else {
         document.removeEventListener?.("animationstart", takt); basis = null;
-        verstummen();
-        ton?.close().catch(() => {}); ton = null;
+        stumm();
       }
     }
     feld.addEventListener("click", druck);
@@ -507,8 +516,7 @@ let pflanzenSchalten = null;
     });
     document.addEventListener?.("visibilitychange", () => {
       if (aktiv && document.hidden) {
-        verstummen();
-        ton?.close().catch(() => {}); ton = null;
+        stumm();
       }
     });
     return function(gesperrt) {
@@ -3222,6 +3230,7 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
     an = localStorage.getItem(ton) === "an";
     zuletzt = localStorage.getItem(stand) || "";
   } catch {}
+  halTonSchalten?.(an);
   function aus() {
     if (klang) { void klang.close().catch(()=>{}); klang = null; }
     if (stimme) { window.speechSynthesis.cancel(); stimme = null; }
@@ -3271,10 +3280,18 @@ function kiBudgetNachweis(daten, art, verfahren, kennung = null) {
   panel.addEventListener("click", e=>{
     const knopf = e.target.closest("#signalton");
     if (!knopf || !e.isTrusted) { return; }
-    an = !an;
+    schalten(!an);
     try { localStorage.setItem(ton,an ? "an" : "aus"); } catch {}
-    anzeigen(knopf);
+  });
+  function schalten(wert) {
+    an = wert;
+    halTonSchalten?.(an);
     if (!an) { aus(); }
+    const knopf = panel.querySelector("#signalton");
+    if (knopf) { anzeigen(knopf); }
+  }
+  window.addEventListener("storage", e=>{
+    if (e.key === ton || e.key === null) { schalten(e.newValue === "an"); }
   });
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) { aus(); } });
   window.addEventListener("pagehide",aus);
