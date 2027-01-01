@@ -12,6 +12,7 @@ mod muster;
 mod ollama;
 mod papierlernen;
 pub(crate) use papierlernen::widerspruch;
+mod qwen4;
 mod speicher;
 mod takt;
 mod tempo;
@@ -44,6 +45,7 @@ const FEHLER: &str = "Die lokale Analyse konnte nicht abgeschlossen werden.";
 
 #[derive(Debug, Default)]
 pub(crate) struct Anzeige {
+    qwen: qwen4::Stand,
     gpu: kuehlung::Anzeige,
     transfer: Option<download::Transfer>,
     vorrang: bool,
@@ -57,6 +59,7 @@ pub(crate) struct Anzeige {
 impl Anzeige {
     pub(crate) fn stand(&self) -> impl std::hash::Hash + '_ {
         (
+            self.qwen.status(),
             self.betrieb,
             self.geprueft,
             self.schritt,
@@ -67,7 +70,7 @@ impl Anzeige {
     }
 
     pub(crate) fn aktiv(&self) -> bool {
-        self.betrieb != Betrieb::Ruhe
+        self.betrieb != Betrieb::Ruhe || self.qwen.aktiv()
     }
 }
 
@@ -336,7 +339,19 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
                 );
             }
         }
-        Some("starten") if anzeige.betrieb == Betrieb::Ruhe && !dienst.update_offen() => {
+        Some("qwen4-start") if !aufgaben && felder.len() == 2 => {
+            if anzeige.aktiv() || !takt::frei(dienst) {
+                return crate::seiten::gemeinsamer_fehler(
+                    409,
+                    "Dienst beschäftigt. Bitte nach dem laufenden Auftrag erneut starten.",
+                );
+            }
+            qwen4::start(dienst, &mut anzeige);
+        }
+        Some("qwen4-stopp") if !aufgaben && felder.len() == 3 => {
+            anzeige.qwen.abbrechen(feld(felder, "lauf"));
+        }
+        Some("starten") if !anzeige.aktiv() && !dienst.update_offen() => {
             manuell(dienst, &mut anzeige, jetzt);
         }
         _ => {}
@@ -358,6 +373,13 @@ pub(crate) fn abschnitt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
 pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     let daten = dienst.wurzel.join("daten");
     let mut html = dienst.tentakel.lampe();
+    {
+        let a = dienst
+            .lokale_ki
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        html.push_str(&a.qwen.html(&dienst.token, a.transfer.as_ref()));
+    }
     if let Some(plan) = Steuerung::laden(&daten) {
         html.push_str(&lokalstatus(&plan));
         if let Some(tag) = jetzt.frankfurt_tag() {
@@ -683,6 +705,12 @@ mod tests {
                 "-c",
                 r#"
                 case "$1" in
+                    qwen4-download)
+                        test "$2" = "--schaltwarte" || exit 3
+                        test "$(head -c5)" = START || exit 4
+                        echo "Transfer 2 5 1" >&2
+                        cat >/dev/null
+                        exit 1 ;;
                     temperatur)
                         grad=51
                         if [ -f "$ORT/heiss" ]; then grad=70; fi
@@ -735,6 +763,55 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn qwen4_klick_fortschritt_und_abbruch_nur_fuer_diesen_lauf() -> Result<(), String> {
+        let ort = std::env::temp_dir().join(crate::neues_token());
+        let d = probedienst(&ort, "ok");
+        let zeit = Zeitpunkt::aus_sekunden(1_800_000_000).ok_or("Zeit")?;
+        let start = vec![
+            ("t".into(), "lokal".into()),
+            ("aktion".into(), "qwen4-start".into()),
+        ];
+        assert!(inhalt(&d, zeit).contains("qwen4-start"));
+        post(&d, &start, zeit, false);
+        let seit = Instant::now();
+        while !inhalt(&d, zeit).contains("MiB/s") {
+            if seit.elapsed() > Duration::from_secs(5) {
+                return Err("Fortschritt fehlt".into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let id = d
+            .lokale_ki
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .qwen
+            .status()
+            .0
+            .ok_or("Lauf")?
+            .to_owned();
+        assert!(post(&d, &start, zeit, false).starts_with(b"HTTP/1.1 409"));
+        let stopp = |lauf: &str| {
+            post(
+                &d,
+                &[
+                    ("t".into(), "lokal".into()),
+                    ("aktion".into(), "qwen4-stopp".into()),
+                    ("lauf".into(), lauf.into()),
+                ],
+                zeit,
+                false,
+            )
+        };
+        stopp("alt");
+        assert!(inhalt(&d, zeit).contains("data-qwen-stopp"));
+        stopp(&id);
+        warte_auf_ruhe(&d)?;
+        assert!(inhalt(&d, zeit).contains("Download abgebrochen"));
+        std::fs::remove_dir_all(ort).map_err(|e| e.to_string())
     }
 
     #[cfg(unix)]

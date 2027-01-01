@@ -39,8 +39,11 @@ fn vorbereiten(daten: &Path, args: &[String]) -> Ergebnis<()> {
     println!(
         "{frei} Byte frei · 45 GB einschließlich vorhandener Daten erforderlich · {NEU} rund 37 GB"
     );
-    let sha = freigabe(args)?;
-    let wache = schutz::Wache::neu(daten)?;
+    let (vorgabe, wache) = if args == ["--schaltwarte"] {
+        (None, schutz::Wache::direkt(daten)?)
+    } else {
+        (Some(freigabe(args)?), schutz::Wache::neu(daten)?)
+    };
     let root = daten.canonicalize().map_err(|_| "Datenordner")?;
     let mut ziel = root;
     for teil in ["lokal", "qwen4-messung"] {
@@ -55,7 +58,8 @@ fn vorbereiten(daten: &Path, args: &[String]) -> Ergebnis<()> {
     let _sperre = eingang::sperren(&ziel)?;
     eingang::frei(&ziel)?;
     let paket = qwen4::abrufen(true)?;
-    if paket.digest != sha {
+    let sha = paket.digest.as_str();
+    if !sha.starts_with("2590105c1e3f") || vorgabe.is_some_and(|wert| wert != sha) {
         return Err("Manifest weicht vom bestätigten Abdruck ab");
     }
     eingang::binden(&ziel, sha)?;
@@ -92,6 +96,11 @@ fn vorbereiten(daten: &Path, args: &[String]) -> Ergebnis<()> {
     eingang::frei(&ziel)?;
     if !eingang::stand(&eingang, &paket)?.1 {
         return Err("Testablage unvollständig");
+    }
+    // Der Registry-Abdruck allein erteilt keine Freigabe für die Messung.
+    if vorgabe.is_none() {
+        println!("Download vollständig im Eingang · {sha} · keine Aktivierung");
+        return Ok(());
     }
     fs::rename(eingang, fertig).map_err(|_| "Testablage")?;
     println!("Testmodell geprüft · {sha} · keine Aktivierung");

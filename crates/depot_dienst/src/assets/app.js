@@ -311,6 +311,10 @@ let pflanzenSchalten = null;
     }
     if (e.target.dataset.pilz !== undefined) { e.preventDefault(); void nothalt(e.target); return; }
     if (e.target.dataset.kiBudget !== undefined || e.target.dataset.jahresrahmenForm !== undefined) { return; }
+    if (e.target.dataset.qwenStopp !== undefined &&
+        !window.confirm("Qwen-4-Download abbrechen? Bereits geladene Teile bleiben für die Fortsetzung erhalten.")) {
+      e.preventDefault(); return;
+    }
     if (andererStart) { e.preventDefault(); return; }
     if (e.target.matches?.('.updatesuche > form[action="/ausfuehren"]')) {
       if (e.defaultPrevented) { return; }
