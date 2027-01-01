@@ -334,7 +334,7 @@ fn generalprobe_bleibt_ohne_order_und_trennt_freigaben() -> Result<(), String> {
     ] {
         assert!(s.contains(punkt), "{punkt}");
     }
-    let html = generalprobe::karte("unbekannt", t, "<form><script>");
+    let html = generalprobe::karte("unbekannt", t, "<form><script>", "");
     assert!(!html.contains("<form") && !html.contains("<script"));
     assert!(html.contains("Keine Order und keine Handelsfreigabe"));
     Ok(())

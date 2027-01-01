@@ -20,6 +20,7 @@ use crate::werkbank::{Anlass, Art, Dienst, Frueher, Zustand, lies_falls_da, schr
 use crate::zeitplan::{lies_uhrzeit, uhrzeit_text};
 
 mod praxisproben;
+pub(super) mod sperrgruende;
 pub(super) use praxisproben::Probenstand;
 
 pub(super) const JOURNAL_BELEGT: &str = "Papierjournal ist in Arbeit.";
@@ -762,6 +763,7 @@ fn weg_zum_echtgeld(
          <h4>Offene Schritte</h4><dl>",
     );
     proben.schritte(s);
+    s.push_str(r#"<dt id="papierpraxis">Praxis im Papierhandel</dt><dd>Fünf aufeinanderfolgende Xetra-Handelstage ohne Halt sind gesondert nachzuweisen. Ein Tagesabgleich allein belegt diese Reihe nicht.</dd>"#);
     let technisch = if abnahme.is_some() {
         "Belegt"
     } else {
@@ -784,6 +786,15 @@ fn weg_zum_echtgeld(
         nachweisdetails(n, jetzt, s);
     }
     s.push_str("</details></section>");
+}
+
+#[test]
+fn papierziele_liegen_in_den_nachweisen() {
+    let html =
+        proben_details_fuer_test(Probenstand::Gelesen(Praxisprobe::Offen, Praxisprobe::Offen));
+    for id in ["ibkr-abgleich-details", "papierpraxis"] {
+        assert_eq!(html.matches(&format!(r#"id="{id}""#)).count(), 1);
+    }
 }
 
 #[cfg(test)]
@@ -1374,7 +1385,7 @@ pub(super) fn anzeigestand(d: &Dienst) -> Anzeigenstand {
     befund.anzeigen(&d.sperre()).0
 }
 
-pub(super) fn papierlicht(d: &Dienst) -> (&'static str, String) {
+pub(super) fn papierhinweise(d: &Dienst, frei: bool) -> ((&'static str, String), String) {
     let befund = Abgleichbefund::lesen(d);
     let letzter = befund
         .journal
@@ -1382,7 +1393,11 @@ pub(super) fn papierlicht(d: &Dienst) -> (&'static str, String) {
         .ok()
         .and_then(|(n, _)| n.letzter_erfolg);
     let stand = befund.anzeigen(&d.sperre()).0;
-    papierhinweis(&stand, befund.probenstand(), letzter)
+    let proben = befund.probenstand();
+    (
+        papierhinweis(&stand, proben, letzter),
+        sperrgruende::links(&stand, proben, frei),
+    )
 }
 
 fn papierhinweis(
