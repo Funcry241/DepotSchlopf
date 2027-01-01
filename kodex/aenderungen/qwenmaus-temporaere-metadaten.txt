@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Kleine temporäre GGUF-Dateien von Ollama im Qwen-4-Eingang beim Prüfen auslassen
+pfade:
+crates/depot_berater/src/lokal/messung/download/eingang.rs
