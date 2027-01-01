@@ -2168,6 +2168,32 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  .instrumente .vumeter>summary>b{line-height:1.28}
 }
 
+/* #757: Zahlenbereiche im EUNL-Hinweis bleiben zusammen. */
+.betriebspaar .zahl{white-space:nowrap}
+/* #757 (Nachfolge #939): Auf der breiten Frontplatte bekommen Typenschild,
+   Betriebsschalter, Ruheanzeige und Not-Halt mehr Gewicht, ohne dass der
+   Kopf höher wird als vorher. Die schmale Ansicht bleibt unverändert. */
+@container(min-width:75rem){
+ .kopfrahmen{--teilbreite:clamp(18rem,25%,23rem);--haltbreite:clamp(9.5rem,13.5%,11.5rem)}
+ .kopfrahmen .frontwerte{grid-template-columns:minmax(20.5rem,46fr) minmax(0,54fr)}
+ .kopfrahmen .nav-logo svg{max-width:15rem}
+ .kopfrahmen .nav-status{font-size:.8125rem}
+ .kopfrahmen .profilkopf .profilwahl{font-size:clamp(1rem,5cqi,1.0625rem)}
+ .kopfrahmen .betriebspaar{padding-inline:14px}
+ .kopfrahmen .betriebspaar a{min-height:42px;padding-block:3px;letter-spacing:.035em;font-size:1.0625rem}
+ .kopfrahmen .betriebspaar b{font-size:1.0625rem}
+ .kopfrahmen .betriebspaar>small{line-height:1.28;text-wrap:pretty}
+ .kopfrahmen .otterlampe[data-angebot]{grid-template-columns:4.25rem minmax(0,1fr) 2.8rem;gap:.8rem}
+ .kopfrahmen .otter-verlauf{padding-block:.65rem;font-size:.875rem}
+ .kopfrahmen .otter-verlauf .glas{width:34px;height:34px}
+ .kopfrahmen .otterlampe[data-angebot] .meldungen{padding-inline:1rem}
+ .kopfrahmen .meldungen #tafel-alle:not([data-meldung]){font-size:clamp(1.0625rem,1.5cqi,1.25rem);font-weight:600;text-wrap:balance}
+ .kopfrahmen .meldungen #tafel-alle:not([data-meldung]) b{font-size:1.125rem}
+ .kopfrahmen .meldungen a>span{text-wrap:balance}
+ .kopfrahmen #not-halt:not(.abgesetzt){min-height:0;padding-block:4px}
+ .kopfrahmen #not-halt small{max-width:19ch;justify-self:center;font-size:.8125rem;line-height:1.18;text-wrap:balance}
+}
+
 .otterlampe[data-vorrang=rot][data-signal] .otter-verlauf .glas{
  --kern:#fffce6;--glas:#ff4a3d;--licht:#ff332299
 }
