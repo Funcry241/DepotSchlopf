@@ -1,0 +1,5 @@
+klasse: Funktion
+zweck: Breite Frontplatte ausgewogener gestalten, ohne den Kopf zu erhöhen, und Zahlenbereiche im EUNL-Hinweis zusammenhalten (#757)
+pfade:
+crates/depot_dienst/src/assets/stil.css
+crates/depot_dienst/src/front.rs
