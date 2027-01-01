@@ -366,7 +366,13 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
         Some("nacht-stopp") if !aufgaben && felder.len() == 3 => {
             anzeige.nacht.stoppen(&daten, feld(felder, "lauf"));
         }
-        Some("nacht-plan") if !aufgaben && felder.len() == 2 && !anzeige.aktiv() => {
+        Some("nacht-plan") if !aufgaben && felder.len() == 3 => {
+            if feld(felder, "lauf").is_none_or(|id| qwen4::sofort_id(&anzeige) != Some(id)) {
+                return crate::seiten::gemeinsamer_fehler(
+                    409,
+                    "Vergleichsstatus geändert. Bitte öffne die Einrichtung erneut.",
+                );
+            }
             anzeige.nacht.planen(&daten);
         }
         Some("qwen4-start") if !aufgaben && felder.len() == 2 => {
@@ -730,6 +736,8 @@ fn laufabschluss(s: &mut String, ausgang: &str) {
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]
+    mod sofort;
+    #[cfg(unix)]
     use super::*;
     #[cfg(unix)]
     use std::process::Command;
@@ -737,6 +745,9 @@ mod tests {
     #[cfg(unix)]
     fn probedienst(wurzel: &Path, modus: &'static str) -> Dienst {
         let start: crate::werkbank::Starter = Box::new(move |_, ort| {
+            if modus == "startfehler" {
+                return Command::new(ort.join("fehlt"));
+            }
             let mut c = Command::new("sh");
             c.env("ORT", ort).env("MODUS", modus).args([
                 "-c",
@@ -753,6 +764,14 @@ mod tests {
                         test "$2" = "--$MODUS" || exit 3
                         test "$(head -c5)" = START || exit 4
                         echo "$MODUS" >> "$ORT/starts"
+                        if [ -f "$ORT/stopp" ]; then
+                            cat >/dev/null
+                            exit 1
+                        fi
+                        if [ -f "$ORT/grund" ]; then
+                            echo "Qwen-Messung gestoppt · $(cat "$ORT/grund")" >&2
+                            exit 1
+                        fi
                         for modell in qwen4:35b-a3b-q4_K_M qwen3.6:27b-q4_K_M; do
                             for s in "GPU 77 P40 $modell" GPU-Fertig GPU-Ende; do
                                 echo "$s" >&2
@@ -845,6 +864,7 @@ mod tests {
             &[
                 ("t".into(), "lokal".into()),
                 ("aktion".into(), "nacht-plan".into()),
+                alt[2].clone(),
             ],
             zeit,
             false,
@@ -936,6 +956,7 @@ mod tests {
             .ok_or("Lauf")?
             .to_owned();
         assert!(post(&d, &start, zeit, false).starts_with(b"HTTP/1.1 409"));
+        assert!(!einrichtung(&d).contains("qwen4-jetzt"));
         let stopp = |lauf: &str| {
             post(
                 &d,

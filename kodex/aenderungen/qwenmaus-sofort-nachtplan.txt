@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: Vor der Handelspause der lokalen Zuarbeit warnen und den Nachtplan bei gescheitertem Soforttest erhalten
+pfade:
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/lokale_ki/nacht.rs
+crates/depot_dienst/src/lokale_ki/qwen4.rs
+crates/depot_dienst/src/lokale_ki/tests/sofort.rs
+docs/qwen4-vorbereitung.md

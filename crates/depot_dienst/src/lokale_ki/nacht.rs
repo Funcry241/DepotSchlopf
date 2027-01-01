@@ -115,8 +115,11 @@ pub(super) fn takt(d: &Dienst, jetzt: Zeitpunkt) {
 pub(super) fn starten(d: &Dienst, a: &mut super::Anzeige, jetzt: Zeitpunkt, sofort: bool) {
     let modus = if sofort { "--jetzt" } else { "--nacht" };
     let daten = d.wurzel.join("daten");
-    let wiederholt = a.nacht.ab != Some(0);
-    a.nacht.speichern(&daten, None, UNTERBROCHEN.into());
+    // Nur ein automatischer Start verbraucht einen Nachtversuch. Auch bei
+    // Dienstende bleibt die ursprüngliche Frist (0 = erster Versuch) erhalten.
+    let behalten = if sofort { a.nacht.ab } else { None };
+    let wiederholen = !sofort && a.nacht.ab == Some(0);
+    a.nacht.speichern(&daten, behalten, UNTERBROCHEN.into());
     if a.nacht.id.is_empty() {
         return;
     }
@@ -124,7 +127,7 @@ pub(super) fn starten(d: &Dienst, a: &mut super::Anzeige, jetzt: Zeitpunkt, sofo
     let Ok(mut kind) = start.starten("qwen4-messung", Some(modus), true) else {
         a.nacht.speichern(
             &daten,
-            None,
+            behalten,
             "Qwen 4 · Messprogramm konnte nicht starten.".into(),
         );
         return;
@@ -145,11 +148,11 @@ pub(super) fn starten(d: &Dienst, a: &mut super::Anzeige, jetzt: Zeitpunkt, sofo
     let ort = daten.clone();
     if std::thread::Builder::new()
         .spawn(move || {
-            begleiten(&start, &ort, &mut kind, lesen, jetzt, wiederholt);
+            begleiten(&start, &ort, &mut kind, lesen, jetzt, wiederholen);
         })
         .is_err()
     {
-        a.nacht.speichern(&daten, None, UNTERBROCHEN.into());
+        a.nacht.speichern(&daten, behalten, UNTERBROCHEN.into());
     }
 }
 
@@ -159,7 +162,7 @@ fn begleiten(
     kind: &mut std::process::Child,
     lesen: std::process::ChildStderr,
     jetzt: Zeitpunkt,
-    wiederholt: bool,
+    wiederholen: bool,
 ) {
     let mut gpu = Freigabe::default();
     let mut grund = String::new();
@@ -205,14 +208,16 @@ fn begleiten(
     let ende = crate::jetzt().unwrap_or(jetzt);
     let abbruch = a.nacht.pipe.is_none() && fehler.is_none();
     let erfolg = ok && !abbruch && fehler.is_none() && gpu.fertig == 2 && !gpu.offen;
+    let bericht = resultat.filter(|s| erfolg && !s.trim().is_empty());
+    let behalten = if bericht.is_none() { a.nacht.ab } else { None };
     let (ab, text) = abschluss(
         ende,
-        wiederholt,
+        !wiederholen,
         abbruch,
         fehler.unwrap_or(&grund),
-        resultat.filter(|_| erfolg),
+        bericht,
     );
-    a.nacht.speichern(ort, ab, text);
+    a.nacht.speichern(ort, behalten.or(ab), text);
 }
 
 fn abschluss(
