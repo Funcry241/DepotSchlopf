@@ -260,7 +260,6 @@ pub(super) fn zustand(a: &Anzeige) -> Ansicht<'_> {
             bild.knopf = Some(("nacht-stopp", "Nachtvergleich abbrechen", Some(id)));
         }
     } else if !nacht.is_empty() && q.meldung.is_empty() {
-        bild.knopf = Some(("nacht-plan", NACHT, None));
         if let Some(satz) = ergebnis(nacht) {
             bild.text = satz;
             bild.technik = nacht;
@@ -276,6 +275,12 @@ pub(super) fn zustand(a: &Anzeige) -> Ansicht<'_> {
                 format!("Nachtvergleich abgebrochen. {}", hilfe(nacht, true))
             };
         }
+        let titel = if bild.noetig {
+            NACHT
+        } else {
+            "Vergleich wiederholen"
+        };
+        bild.knopf = Some(("nacht-plan", titel, None));
     } else {
         let weiter = q.vorhanden > 0;
         bild.knopf = Some(("qwen4-start", if weiter { WEITER } else { NEU }, None));
@@ -301,7 +306,7 @@ fn hilfe(grund: &str, nacht: bool) -> &'static str {
     } else if g.contains("laufzeit") || g.contains("installation") {
         "Prüfe, ob Ollama ab Version 0.40.21 installiert ist."
     } else if g.contains("abdruck") || g.contains("manifest") || g.contains("prüfsumme") {
-        "Lass die Modelldateien anhand der technischen Details prüfen."
+        "Details kopieren und an uns geben."
     } else if g.contains("registry") || g.contains("abruf") {
         "Prüfe die Internetverbindung und versuche es erneut."
     } else if g.contains("gpu") || g.contains("p40") {
@@ -399,7 +404,16 @@ pub(crate) fn einrichtung(d: &Dienst) -> String {
 #[cfg(windows)]
 fn platz(daten: &Path) -> Option<u64> {
     use std::process::Stdio;
-    let mut kind=crate::hinweis::powershell("[IO.DriveInfo]::new([IO.Path]::GetPathRoot([Environment]::CurrentDirectory)).AvailableFreeSpace").ok()?.current_dir(daten).stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().ok()?;
+    let mut kind = crate::hinweis::powershell(
+        "[IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:DEPOT_QWEN_PFAD)).AvailableFreeSpace",
+    )
+    .ok()?
+    .env("DEPOT_QWEN_PFAD", daten)
+    .stdin(Stdio::null())
+    .stderr(Stdio::null())
+    .stdout(Stdio::piped())
+    .spawn()
+    .ok()?;
     for _ in 0..50 {
         if kind.try_wait().ok().flatten().is_some() {
             let aus = kind.wait_with_output().ok()?;
