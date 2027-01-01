@@ -82,7 +82,7 @@ fn vorbereiten(daten: &Path, args: &[String]) -> Ergebnis<()> {
             if r.status().as_u16() != 200 {
                 return Err("Abruf abgelehnt");
             }
-            transfer::modell(r.into_body().into_reader())?;
+            transfer::paket(r.into_body().into_reader(), &paket, &eingang)?;
         }
         if !aktiv.load(Ordering::Acquire) {
             return Err("Abbruch");

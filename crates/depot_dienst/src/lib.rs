@@ -557,9 +557,15 @@ fn gemeinsamer_zusatz(
     tag: Option<depot_kern::Datum>,
     gemini_stand: depot_lage::SchluesselStand,
 ) -> String {
+    use std::fmt::Write as _;
     let mut html = gemini::einrichtung(d, gemini_stand, tag, &a.abfrage);
     html.push_str(&aufgaben::app_einrichtung(d));
     html.push_str(&d.tentakel.formular(&d.token));
+    let _ = write!(
+        html,
+        r#"<section id="qwen4"><h2>Qwen 4 · Lokaler Vergleich</h2><div data-teil="/teil/qwen4">{}</div></section>"#,
+        lokale_ki::einrichtung(d)
+    );
     html.push_str(&sicherung::formular(
         &d.token,
         &sicherung::ziel(&d.wurzel),
@@ -802,6 +808,7 @@ fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt, pfad: &str) ->
             seiten::papierdiagnose_teil(&d.token, &d.sperre()).as_bytes(),
         ),
         "/teil/live" => antwort(200, HTML, live_inhalt(d, jetzt).as_bytes()),
+        "/teil/qwen4" => antwort(200, HTML, lokale_ki::einrichtung(d).as_bytes()),
         "/teil/neuroschlopf-lokal" => antwort(200, HTML, lokale_ki::inhalt(d, jetzt).as_bytes()),
         "/teil/neuroschlopf-aktivitaet" => {
             antwort(200, HTML, neuroschlopf::aktivitaetsfragment(d).as_bytes())

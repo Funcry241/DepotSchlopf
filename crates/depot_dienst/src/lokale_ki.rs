@@ -14,6 +14,7 @@ mod ollama;
 mod papierlernen;
 pub(crate) use papierlernen::widerspruch;
 mod qwen4;
+pub(crate) use qwen4::{einrichtung, hinweis};
 mod speicher;
 mod takt;
 mod tempo;
@@ -62,6 +63,7 @@ impl Anzeige {
     pub(crate) fn laden(daten: &Path) -> Self {
         Self {
             nacht: nacht::Plan::laden(daten),
+            qwen: qwen4::Stand::laden(daten),
             ..Self::default()
         }
     }
@@ -375,6 +377,11 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
     }
     if aufgaben {
         umleitung("/aufgaben#lokale-ki-schalter")
+    } else if matches!(
+        feld(felder, "aktion"),
+        Some("qwen4-start" | "qwen4-stopp" | "nacht-plan" | "nacht-stopp")
+    ) {
+        umleitung("/einrichtung#qwen4")
     } else {
         umleitung(ZIEL)
     }
@@ -395,15 +402,7 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
             .lokale_ki
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if !a.nacht.geplant()
-            && !a.nacht.aktiv()
-            && !daten.join("lokal/qwen4-messung/modelle").is_dir()
-        {
-            html.push_str(&a.qwen.html(&dienst.token, a.transfer.as_ref()));
-        }
-        if !a.qwen.aktiv() {
-            html.push_str(&a.nacht.html(Some(&dienst.token)));
-        }
+        html.push_str(&qwen4::zustand(&a).link());
     }
     if let Some(plan) = Steuerung::laden(&daten) {
         html.push_str(&lokalstatus(&plan));
@@ -459,6 +458,7 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     muster::anzeigen(&daten, &mut html);
     papierlernen::anzeigen(&daten, &mut html);
     vorbereitung::anzeigen(&daten, jetzt, &mut html);
+    html.push_str(r#"<details id="laufzahlen"><summary>Laufzeiten und Stromverbrauch</summary>"#);
     if let Some(text) = messung::bericht(&daten, jetzt) {
         let _ = write!(html, "<p>{}</p>", maskiere(&text));
     }
@@ -474,6 +474,7 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     } else {
         fortschritt::anzeigen(&daten, &mut html);
     }
+    html.push_str("</details>");
     let berichte = speicher::letzte(&daten, PAKETE);
     if berichte.is_empty() {
         html.push_str("<p>Noch keine lokale Analyse verfügbar.</p>");
@@ -518,9 +519,9 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
         ("an", "Lokale KI einschalten")
     };
     let (s4, titel_s4) = if lernprobe::aktiv(&dienst.wurzel.join("daten")).is_some() {
-        ("s4-aus", "S4 ausschalten")
+        ("s4-aus", "Lerntextvergleich ausschalten")
     } else {
-        ("s4-an", "S4 einschalten")
+        ("s4-an", "Lerntextvergleich einschalten")
     };
     let (modus, wechsel) = if plan.nur_abends {
         ("takt", "Bei offenen Belegen regelmäßig prüfen")
@@ -528,17 +529,8 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
         ("abend", "Nur abends prüfen")
     };
     format!(
-        "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button> <button name=\"aktion\" value=\"{s4}\">{titel_s4}</button></form><p>S4 vergleicht ab der nächsten Papier-Erstfrage drei Lerntexte im lokalen Abendlauf. Nur mit laufender lokaler KI und großem Modell. Bei Zeitmangel bleibt der Tag offen. Keine Orders.</p>{kosten}",
-        format_args!(
-            "{}{}{}",
-            dienst.tentakel.lampe(),
-            lokalstatus(&plan),
-            dienst
-                .lokale_ki
-                .try_lock()
-                .map(|a| a.nacht.html(None))
-                .unwrap_or_default()
-        )
+        "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button> <button name=\"aktion\" value=\"{s4}\">{titel_s4}</button></form><p>Der Lerntextvergleich (S4) vergleicht ab der nächsten Papier-Erstfrage drei Lerntexte im lokalen Abendlauf. Nur mit laufender lokaler KI und großem Modell. Bei Zeitmangel bleibt der Tag offen. Keine Orders.</p>{kosten}",
+        format_args!("{}{}", dienst.tentakel.lampe(), lokalstatus(&plan))
     )
 }
 
@@ -743,7 +735,7 @@ mod tests {
                         test "$2" = "--schaltwarte" || exit 3
                         test "$(head -c5)" = START || exit 4
                         if [ "$MODUS" = nacht ]; then exit 0; fi
-                        echo "Transfer 2 5 1" >&2
+                        echo "Transfer 2000000000 5000000000 10000000" >&2
                         cat >/dev/null
                         exit 1 ;;
                     qwen4-messung)
@@ -756,7 +748,7 @@ mod tests {
                                 test "$(head -c8 | wc -c)" -eq 8 || exit 6
                             done
                         done
-                        echo "Ergebnis Technische Kriterien erfüllt · 20/20 gültig" >&2 ;;
+                        echo "Ergebnis Technische Kriterien erfüllt · Rückfall bestätigt · Qwen 4 kalt 20/20 gültig, Ø 900 ms/Beleg, warm 20/20 gültig, Ø 700 ms/Beleg · Qwen 3.6 kalt 20/20 gültig, Ø 1200 ms/Beleg, warm 20/20 gültig, Ø 800 ms/Beleg" >&2 ;;
                     temperatur)
                         grad=51
                         if [ -f "$ORT/heiss" ]; then grad=70; fi
@@ -829,7 +821,8 @@ mod tests {
         warte_auf_ruhe(&d)?;
         drop(d);
         let d = probedienst(&ort, "nacht");
-        assert!(inhalt(&d, uhr(13)?).contains("Vergleich eingeplant"));
+        assert!(inhalt(&d, uhr(13)?).contains("Vergleich heute Nacht"));
+        assert!(hinweis(&d).is_none());
         nacht::takt(&d, uhr(13)?);
         assert!(!ort.join("starts").exists());
         nacht::takt(&d, uhr(1)?);
@@ -838,8 +831,9 @@ mod tests {
         drop(d);
         let d = probedienst(&ort, "nacht");
         nacht::takt(&d, uhr(2)?);
-        assert!(aufgabenschalter(&d).contains("20/20 gültig"));
-        assert!(inhalt(&d, uhr(9)?).contains("Modellwahl unverändert"));
+        assert!(hinweis(&d).is_none());
+        assert!(inhalt(&d, uhr(9)?).contains("20 % schneller"));
+        assert!(einrichtung(&d).contains("20/20 gültig"));
         assert_eq!(
             std::fs::read_to_string(ort.join("starts")).map_err(|e| e.to_string())?,
             "nacht\n"
@@ -857,10 +851,12 @@ mod tests {
             ("t".into(), "lokal".into()),
             ("aktion".into(), "qwen4-start".into()),
         ];
-        assert!(inhalt(&d, zeit).contains("qwen4-start"));
+        assert!(einrichtung(&d).contains("qwen4-start"));
+        assert!(!inhalt(&d, zeit).contains("qwen4-start"));
+        assert!(hinweis(&d).is_none());
         post(&d, &start, zeit, false);
         let seit = Instant::now();
-        while !inhalt(&d, zeit).contains("MiB/s") {
+        while !einrichtung(&d).contains("noch etwa 5 Min.") {
             if seit.elapsed() > Duration::from_secs(5) {
                 return Err("Fortschritt fehlt".into());
             }
@@ -889,10 +885,15 @@ mod tests {
             )
         };
         stopp("alt");
-        assert!(inhalt(&d, zeit).contains("data-qwen-stopp"));
+        assert!(d.bei_tray_leerlauf(|| ()).is_none());
+        assert!(einrichtung(&d).contains("data-qwen-stopp"));
+        assert!(einrichtung(&d).contains("2,0 von 5,0 GB"));
+        assert!(!inhalt(&d, zeit).contains("data-qwen-stopp"));
+        assert!(hinweis(&d).is_none());
         stopp(&id);
         warte_auf_ruhe(&d)?;
         assert!(inhalt(&d, zeit).contains("Download abgebrochen"));
+        assert!(hinweis(&d).is_some_and(|h| h.contains("/einrichtung#qwen4")));
         std::fs::remove_dir_all(ort).map_err(|e| e.to_string())
     }
 

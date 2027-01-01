@@ -36,6 +36,47 @@ impl Stand {
 // Ollama meldet pro Schicht einen eigenen Gesamtumfang. Nur ein abschließendes
 // success zählt. Der Aufrufer prüft anschließend nochmals den Modell-Digest.
 pub(in crate::lokal) fn modell(quelle: impl Read) -> Result<(), &'static str> {
+    datenstrom(quelle, |_, b, g| Some((b, g)))
+}
+
+// Nur Qwen 4 kennt vor dem Transfer das vollständige freigegebene Manifest.
+pub(in crate::lokal) fn paket(
+    quelle: impl Read,
+    paket: &super::qwen4::Paket,
+    eingang: &std::path::Path,
+) -> Result<(), &'static str> {
+    let mut werte = paket
+        .teile
+        .iter()
+        .map(|(name, n)| {
+            let datei = eingang.join("blobs").join(name);
+            let da = std::fs::symlink_metadata(datei).is_ok_and(|m| m.is_file() && m.len() == *n);
+            if da { *n } else { 0 }
+        })
+        .collect::<Vec<_>>();
+    datenstrom(quelle, |j, b, g| {
+        let digest = j.feld("digest")?.text()?.strip_prefix("sha256:")?;
+        let i = paket
+            .teile
+            .iter()
+            .position(|(name, n)| name.strip_prefix("sha256-") == Some(digest) && *n == g)?;
+        gesamt(&mut werte, i, b, g, paket.bytes)
+    })
+}
+
+fn gesamt(werte: &mut [u64], i: usize, b: u64, g: u64, summe: u64) -> Option<(u64, u64)> {
+    if b > g {
+        return None;
+    }
+    let v = werte.get_mut(i)?;
+    *v = (*v).max(b);
+    Some((werte.iter().copied().sum(), summe))
+}
+
+fn datenstrom(
+    quelle: impl Read,
+    mut wert: impl FnMut(&Json, u64, u64) -> Option<(u64, u64)>,
+) -> Result<(), &'static str> {
     let mut r = BufReader::new(quelle);
     let mut zeile = String::new();
     let mut stand = Stand::default();
@@ -63,8 +104,9 @@ pub(in crate::lokal) fn modell(quelle: impl Read) -> Result<(), &'static str> {
         if let (Some(b), Some(g)) = (
             j.feld("completed").and_then(Json::anzahl),
             j.feld("total").and_then(Json::anzahl),
-        ) {
-            stand.melden(b, g);
+        ) && let Some((bytes, gesamt)) = wert(&j, b, g)
+        {
+            stand.melden(bytes, gesamt);
         }
     }
     if fertig { Ok(()) } else { Err("laden") }
@@ -73,6 +115,14 @@ pub(in crate::lokal) fn modell(quelle: impl Read) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paketfortschritt_zaehlt_jede_schicht_nur_einmal() {
+        let mut werte = [2, 0, 0];
+        assert_eq!(gesamt(&mut werte, 1, 3, 5, 10), Some((5, 10)));
+        assert_eq!(gesamt(&mut werte, 1, 1, 5, 10), Some((5, 10)));
+        assert_eq!(gesamt(&mut werte, 2, 3, 3, 10), Some((8, 10)));
+        assert_eq!(gesamt(&mut werte, 1, 5, 5, 10), Some((10, 10)));
+    }
     #[test]
     fn abgerissener_datenstrom_ohne_erfolg() {
         let text = b"{\"status\":\"pulling\"}\n{\"status\":\"succ";

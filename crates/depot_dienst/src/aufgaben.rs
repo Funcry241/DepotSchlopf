@@ -712,6 +712,15 @@ fn sammeln(
     echtstand: &crate::echtstand::Stand,
 ) -> Aufgabenstand {
     let mut aufgaben = Vec::new();
+    if let Some(link) = crate::lokale_ki::hinweis(d) {
+        aufgaben.push(Aufgabe::neu(
+            "qwen4-hinweis",
+            "Qwen 4",
+            "Lokale Analysen",
+            "",
+            link,
+        ));
+    }
     aufgaben.push(
         Aufgabe::neu(
             "lokale-ki-schalter",
