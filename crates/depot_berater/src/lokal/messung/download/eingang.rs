@@ -121,6 +121,79 @@ fn anker(original: &[u8], alt: &[u8], digest: &str) -> bool {
     erwartet == gefunden
 }
 
+// /api/tags legt für GGUF-Modell und Projektor einen Cache an. Er ist
+// weder Nutzlast noch Nachweis für die Vollständigkeit des Downloads.
+fn metadaten(pfad: &Path, manifest: &[u8]) -> Ergebnis<()> {
+    use depot_kern::json::{self, Json};
+    let fehler = "Fremde Metadaten im Eingang";
+    let name = pfad
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix("sha256-"))
+        .and_then(|n| n.strip_suffix(".json"))
+        .ok_or(fehler)?;
+    let digest = format!("sha256:{name}");
+    let m = json::lies(std::str::from_utf8(manifest).map_err(|_| fehler)?).map_err(|_| fehler)?;
+    let schichten = m.feld("layers").and_then(Json::liste).ok_or(fehler)?;
+    if !schichten.iter().any(|teil| {
+        matches!(
+            teil.feld("mediaType").and_then(Json::text),
+            Some("application/vnd.ollama.image.model" | "application/vnd.ollama.image.projector")
+        ) && teil.feld("digest").and_then(Json::text) == Some(digest.as_str())
+    }) {
+        return Err(fehler);
+    }
+    let text = fs::read_to_string(pfad).map_err(|_| fehler)?;
+    let cache = json::lies(&text).map_err(|_| fehler)?;
+    let Json::Objekt(felder) = &cache else {
+        return Err(fehler);
+    };
+    if felder.len() > 3 || cache.feld("kv").is_none() || cache.doppelte_felder() {
+        return Err(fehler);
+    }
+    for (k, v) in felder {
+        match (k.as_str(), v) {
+            ("kv", Json::Objekt(_))
+            | ("ollama_version", Json::Text(_))
+            | ("omitted", Json::Liste(_)) => {}
+            _ => return Err(fehler),
+        }
+    }
+    Ok(())
+}
+
+fn manifeststand(
+    original: Option<&[u8]>,
+    legacy: Option<&[u8]>,
+    manifest_blob: bool,
+    digest: &str,
+    cache: &[std::path::PathBuf],
+) -> Ergebnis<bool> {
+    let manifest = match (original, legacy) {
+        (Some(bytes), alt) => {
+            if let Some(a) = alt
+                && a != bytes
+                && !anker(bytes, a, digest)
+            {
+                return Err("Fremder Kompatibilitätsvermerk");
+            }
+            manifest_blob
+        }
+        (None, Some(a)) => {
+            if depot_kern::abdruck::sha256_hex(a) != digest {
+                return Err("Fremdes Manifest im Eingang");
+            }
+            true
+        }
+        (None, None) => false,
+    };
+    for pfad in cache {
+        let bytes = original.or(legacy).ok_or("Metadaten ohne Manifest")?;
+        metadaten(pfad, bytes)?;
+    }
+    Ok(manifest)
+}
+
 pub(in crate::lokal::messung) fn stand(eingang: &Path, paket: &Paket) -> Ergebnis<(u64, bool)> {
     if !meta(eingang)?.is_some_and(|m| m.is_dir()) {
         return Err("Eingang fehlt");
@@ -134,6 +207,7 @@ pub(in crate::lokal::messung) fn stand(eingang: &Path, paket: &Paket) -> Ergebni
     let mut original = None;
     let mut legacy = None;
     let mut manifest_blob = false;
+    let mut cache = Vec::new();
     let mut ganz = 0_usize;
     while let Some(dir) = offen.pop() {
         for eintrag in fs::read_dir(&dir).map_err(|_| "Eingang nicht lesbar")? {
@@ -143,11 +217,17 @@ pub(in crate::lokal::messung) fn stand(eingang: &Path, paket: &Paket) -> Ergebni
             if m.is_dir() {
                 if !(alt.starts_with(rel) && alt != rel
                     || neu.starts_with(rel) && neu != rel
+                    || rel == Path::new("metadata")
                     || rel == Path::new("blobs"))
                 {
                     return Err("Fremdordner im Eingang");
                 }
                 offen.push(pfad);
+            } else if rel.parent() == Some(Path::new("metadata")) {
+                if m.len() > 4 * 1024 * 1024 || cache.len() >= paket.teile.len() {
+                    return Err("Unerwartete Metadaten im Eingang");
+                }
+                cache.push(pfad);
             } else if rel == alt || rel == neu || rel == blob {
                 if m.len() > 65536 {
                     return Err("Manifest zu groß");
@@ -194,24 +274,13 @@ pub(in crate::lokal::messung) fn stand(eingang: &Path, paket: &Paket) -> Ergebni
             }
         }
     }
-    let manifest = match (original, legacy) {
-        (Some(bytes), alt) => {
-            if let Some(a) = alt
-                && a != bytes
-                && !anker(&bytes, &a, &paket.digest)
-            {
-                return Err("Fremder Kompatibilitätsvermerk");
-            }
-            manifest_blob
-        }
-        (None, Some(a)) => {
-            if depot_kern::abdruck::sha256_hex(&a) != paket.digest {
-                return Err("Fremdes Manifest im Eingang");
-            }
-            true
-        }
-        (None, None) => false,
-    };
+    let manifest = manifeststand(
+        original.as_deref(),
+        legacy.as_deref(),
+        manifest_blob,
+        &paket.digest,
+        &cache,
+    )?;
     if geladen > paket.bytes {
         return Err("Eingang größer als Paket");
     }
@@ -312,6 +381,50 @@ mod tests {
         fs::write(&neu, text)?;
         fs::write(&blob, "falsch")?;
         assert!(stand(&p, &paket).is_err());
+        fs::remove_dir_all(p)
+    }
+    #[test]
+    fn ollama_cache_nur_fuer_modell_und_projektor_ohne_nutzbytes() -> io::Result<()> {
+        let p = std::env::temp_dir().join(format!("qwen4-metadata-{}", std::process::id()));
+        fs::create_dir(&p)?;
+        let dir = p.join("metadata");
+        fs::create_dir(&dir)?;
+        let basis = p.join(V2_PFAD).join("qwen4");
+        fs::create_dir_all(&basis)?;
+        let blobs = p.join("blobs");
+        fs::create_dir(&blobs)?;
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let text = format!(
+            r#"{{"layers":[{{"mediaType":"application/vnd.ollama.image.model","digest":"sha256:{a}"}},{{"mediaType":"application/vnd.ollama.image.projector","digest":"sha256:{b}"}}]}}"#
+        );
+        let digest = depot_kern::abdruck::sha256_hex(text.as_bytes());
+        fs::write(basis.join("35b-a3b-q4_K_M"), &text)?;
+        fs::write(blobs.join(format!("sha256-{digest}")), &text)?;
+        let paket = Paket {
+            digest,
+            bytes: 8,
+            teile: vec![(format!("sha256-{a}"), 4), (format!("sha256-{b}"), 4)],
+        };
+        let json = r#"{"ollama_version":"0.40.21","kv":{"general.architecture":"llama"}}"#;
+        for (name, _) in &paket.teile {
+            fs::write(dir.join(format!("{name}.json")), json)?;
+        }
+        assert_eq!(stand(&p, &paket), Ok((0, false)));
+        for (name, _) in &paket.teile {
+            fs::write(blobs.join(name), "GGUF")?;
+        }
+        assert_eq!(stand(&p, &paket), Ok((8, true)));
+        let datei = dir.join(format!("sha256-{a}.json"));
+        fs::write(&datei, "{}")?;
+        assert!(stand(&p, &paket).is_err());
+        fs::remove_file(datei)?;
+        let fremd = dir.join(format!("sha256-{}.json", "c".repeat(64)));
+        fs::write(&fremd, json)?;
+        assert!(stand(&p, &paket).is_err());
+        fs::remove_file(fremd)?;
+        fs::create_dir(dir.join("fremd"))?;
+        assert_eq!(stand(&p, &paket), Err("Fremdordner im Eingang"));
         fs::remove_dir_all(p)
     }
     #[cfg(unix)]
