@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Not-Halt-Platte und Text im breiten Kopf senkrecht mittig setzen (#757)
+pfade:
+crates/depot_dienst/src/assets/stil.css
