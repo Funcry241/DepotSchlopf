@@ -179,8 +179,9 @@ impl Ansicht<'_> {
             }
         }
         if let Some(id) = sofort_id(a) {
+            html.push_str("<p>Während des Handels kann die lokale Zuarbeit bis zu 25 Minuten pausieren. Jede Änderung am Papierjournal bricht den Test ab.</p>");
             if a.nacht.geplant() {
-                html.push_str("<p>Mit „Jetzt testen“ ziehst du den geplanten Vergleich vor.</p>");
+                html.push_str("<p>Nur ein erfolgreicher Soforttest erledigt den Nachtauftrag. Bei Abbruch oder Fehler bleibt er eingeplant.</p>");
             }
             let _ = write!(
                 html,
@@ -266,6 +267,13 @@ pub(super) fn zustand(a: &Anzeige) -> Ansicht<'_> {
     } else if aktiv || a.nacht.geplant() {
         bild.text = if aktiv {
             nacht.trim_start_matches("Qwen 4 · ").to_owned()
+        } else if nacht.contains("unterbrochen")
+            || nacht.contains("abgebrochen")
+            || nacht.contains("nicht abgeschlossen")
+            || nacht.contains("nicht starten")
+        {
+            bild.technik = nacht;
+            "Soforttest nicht abgeschlossen. Der Nachtvergleich bleibt eingeplant. Lass Rechner und Dienst zwischen 1 und 5 Uhr laufen.".into()
         } else if nacht.contains("weiterer Versuch") {
             bild.technik = nacht;
             "Vergleich pausiert. Ein weiterer Versuch folgt nach mindestens 30 Minuten zwischen 1 und 5 Uhr. PC anlassen.".into()
@@ -304,7 +312,7 @@ pub(super) fn zustand(a: &Anzeige) -> Ansicht<'_> {
         } else {
             "Vergleich wiederholen (heute Nacht)"
         };
-        bild.knopf = Some(("nacht-plan", titel, None));
+        bild.knopf = Some(("nacht-plan", titel, Some(id)));
     } else {
         let weiter = q.vorhanden > 0;
         bild.knopf = Some(("qwen4-start", if weiter { WEITER } else { NEU }, None));

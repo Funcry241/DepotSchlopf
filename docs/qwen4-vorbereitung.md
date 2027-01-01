@@ -14,7 +14,7 @@ Ollama ab 0.40.21 ist erforderlich. Bei der Windows-Ablage von 0.40.21 prüft De
 
 ## Sofort vergleichen
 
-Unter **Einrichtung → Qwen 4 → Jetzt testen** lässt sich der Vergleich nach dem Download auch tagsüber starten. Ein erfolgreicher Soforttest erledigt einen bereits eingeplanten Nachtvergleich. Ohne Klick bleibt der Nachtplan bestehen. Bei einem beschäftigten Dienst bleibt der Auftrag unverändert.
+Unter **Einrichtung → Qwen 4 → Jetzt testen** lässt sich der Vergleich nach dem Download auch tagsüber starten. Ein erfolgreicher Soforttest erledigt einen bereits eingeplanten Nachtvergleich. Bei Startfehler, Abbruch, Dienstneustart oder fehlendem Ergebnis bleibt der bisherige Nachtauftrag mit derselben Frist und den verbleibenden Versuchen erhalten. Ohne Auftrag entsteht keiner. Eine Änderung am Papierjournal bricht den Test ab. Während des Tests pausiert die lokale Zuarbeit bis zu 25 Minuten. Bei einem beschäftigten Dienst bleibt der Auftrag unverändert.
 
 Der Soforttest hat dieselben Schutzprüfungen, die gleiche Begrenzung auf 25 Minuten und dieselbe Kühlpause von 30 Minuten wie der Nachtvergleich. **Vergleich abbrechen** beendet den laufenden Versuch. Das Ergebnis erscheint in der Einrichtung und unter Lokale Analysen. Qwen 3.6 bleibt aktiv.
 
