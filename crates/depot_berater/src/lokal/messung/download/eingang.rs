@@ -2,7 +2,7 @@
 use super::{Ergebnis, MINIMUM, Path, fs, qwen4::Paket};
 use std::io::{ErrorKind, Write as _};
 
-fn meta(p: &Path) -> Ergebnis<Option<fs::Metadata>> {
+pub(in crate::lokal::messung) fn meta(p: &Path) -> Ergebnis<Option<fs::Metadata>> {
     let m = match fs::symlink_metadata(p) {
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -28,7 +28,7 @@ fn meta(p: &Path) -> Ergebnis<Option<fs::Metadata>> {
     Ok(Some(m))
 }
 
-pub(super) fn ordner(p: &Path) -> Ergebnis<()> {
+pub(in crate::lokal::messung) fn ordner(p: &Path) -> Ergebnis<()> {
     match meta(p)? {
         Some(m) if m.is_dir() => Ok(()),
         Some(_) => Err("Testordner belegt"),
@@ -43,7 +43,7 @@ pub(super) fn frei(ziel: &Path) -> Ergebnis<()> {
     Ok(())
 }
 
-pub(super) fn sperren(ziel: &Path) -> Ergebnis<fs::File> {
+pub(in crate::lokal::messung) fn sperren(ziel: &Path) -> Ergebnis<fs::File> {
     let pfad = ziel.join("download.lock");
     if meta(&pfad)?.is_some_and(|m| !m.is_file()) {
         return Err("Sperrdatei");

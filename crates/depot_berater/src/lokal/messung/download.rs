@@ -6,7 +6,7 @@ use super::super::{
 use super::{Duration, Ergebnis, ExitCode, Json, NEU, Path, fs, probe, prozess, schutz};
 use std::sync::atomic::Ordering;
 
-mod eingang;
+pub(super) mod eingang;
 const MINIMUM: u64 = 45_000_000_000;
 
 pub(in crate::lokal) fn lauf(daten: &Path, args: &[String]) -> ExitCode {

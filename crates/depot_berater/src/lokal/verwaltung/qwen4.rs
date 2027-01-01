@@ -150,7 +150,7 @@ fn bestandteil(teil: &Json) -> Option<(String, u64)> {
     .then(|| (format!("sha256-{hash}"), bytes))
 }
 
-fn bestandteile(bytes: &[u8]) -> Option<Vec<(String, u64)>> {
+pub(in crate::lokal) fn bestandteile(bytes: &[u8]) -> Option<Vec<(String, u64)>> {
     let j = json::lies(std::str::from_utf8(bytes).ok()?).ok()?;
     if j.doppelte_felder()
         || j.feld("schemaVersion")?.anzahl()? != 2
