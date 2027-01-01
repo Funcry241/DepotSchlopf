@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Proportionen und Lesbarkeit der breiten Frontplatte verbessern (#757)
+pfade:
+crates/depot_dienst/src/assets/stil.css
