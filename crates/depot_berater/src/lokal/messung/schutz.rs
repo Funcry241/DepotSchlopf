@@ -4,6 +4,7 @@ use super::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[derive(Clone, Copy)]
 pub(super) enum Start {
     Hand,
     Nacht,
@@ -94,10 +95,9 @@ impl<'a> Wache<'a> {
         Self::vergleich(daten, Start::Hand)
     }
     pub(super) fn vergleich(daten: &'a Path, art: Start) -> Ergebnis<Self> {
-        let leitung = if !matches!(art, Start::Hand) {
-            Some(Self::leitung()?)
-        } else {
-            None
+        let leitung = match art {
+            Start::Hand => None,
+            Start::Jetzt | Start::Nacht => Some(Self::leitung()?),
         };
         let w = Self {
             daten,
