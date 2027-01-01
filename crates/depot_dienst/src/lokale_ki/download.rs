@@ -96,7 +96,7 @@ pub(super) struct Transfer {
 }
 
 impl Transfer {
-    fn lesen(s: &str) -> Option<Self> {
+    pub(super) fn lesen(s: &str) -> Option<Self> {
         let mut zahlen = s.strip_prefix("Transfer ")?.split_whitespace();
         let bytes = zahlen.next()?.parse().ok()?;
         let gesamt = zahlen.next()?.parse().ok()?;

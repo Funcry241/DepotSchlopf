@@ -4,6 +4,14 @@
 
 Der Dienst behält `qwen3.6:27b-q4_K_M` und `qwen3:8b-q4_K_M`. Eine gespeicherte Reserve zählt nur, wenn Klasse, Quelle und vollständiger SHA-256-Wert zur aktuellen Vorgabe passen und Ollama den lokalen Alias eindeutig bestätigt. Bei fehlendem großen Modell darf weiterhin das geprüfte kleine einspringen. Ältere oder fremde Modellstände können dadurch als Reserve entfallen. Die Wahl der externen Berater bleibt unverändert.
 
+## Direkt aus der Schaltwarte herunterladen
+
+Unter **NeuroSchlopf → Lokale Analysen → Qwen 4 herunterladen** startet der Abruf unter Windows auch tagsüber. Der Klick gilt für diesen Download. Dafür müssen Dienst und lokale Analyse frei sein. Die Schaltwarte bleibt geöffnet. Der Download benötigt beim ersten Mal mindestens 45 GB freien Platz, eine geeignete lokale Ollama-Installation und die freie P40. Er dauert höchstens drei Stunden. Währenddessen pausieren lokale Analysen.
+
+Die Fortschrittsanzeige bezieht sich auf den jeweiligen Paketbestandteil. **Download abbrechen** öffnet die Rückfrage im Browser. Bei Bestätigung schließt der Dienst die Steuerleitung genau dieses Laufs. Während einer laufenden Prüfung kann der Abbruch kurz dauern. Das Schließen des Browserfensters beendet den Download nicht. Erneutes Klicken auf den Startknopf verwendet den vorhandenen Eingang mit demselben Manifest weiter.
+
+Die Schaltwarte prüft die Katalogkennung, den vollständigen Manifestabdruck gegen den HTTP-Kopf und den lokalen Modellabdruck. Der Abruf bleibt in `daten/lokal/qwen4-messung/eingang`. Es gibt keine automatische Messung oder Aktivierung. Erst der unten beschriebene Nachtbefehl mit unabhängig bestätigtem SHA-256 übernimmt den vollständigen Eingang ohne erneuten Paketdownload nach `modelle`. Das Nachtfenster und die Journalprüfung für die Messung bleiben bestehen.
+
 ## Vorprüfung im Projektordner
 
 ```text

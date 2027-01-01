@@ -69,9 +69,15 @@ fn frei(pfad: &Path) -> Ergebnis<()> {
     journal.try_lock_shared().map_err(|_| "Papierlauf aktiv")
 }
 
+enum Quelle {
+    Nacht((u64, String)),
+    // Der Dienst hält die Leitung nur für diesen einzelnen Download offen.
+    Direkt(std::sync::mpsc::Receiver<()>),
+}
+
 pub(super) struct Wache<'a> {
     daten: &'a Path,
-    anker: (u64, String),
+    quelle: Quelle,
     seit: Instant,
     transfer: bool,
     karten: usize,
@@ -80,8 +86,9 @@ impl<'a> Wache<'a> {
     pub(super) fn neu(daten: &'a Path) -> Ergebnis<Self> {
         let w = Self {
             daten,
-            anker: Journal::hintergrund_abdruck(&daten.join("journal.txt"))
-                .map_err(|_| "Journal")?,
+            quelle: Quelle::Nacht(
+                Journal::hintergrund_abdruck(&daten.join("journal.txt")).map_err(|_| "Journal")?,
+            ),
             seit: Instant::now(),
             transfer: false,
             karten: kuehl(&prozess::messung()?, true)?,
@@ -89,7 +96,43 @@ impl<'a> Wache<'a> {
         w.pruefen(None)?;
         Ok(w)
     }
-    pub(super) fn pruefen(&self, pid: Option<u32>) -> Ergebnis<bool> {
+    pub(super) fn direkt(daten: &'a Path) -> Ergebnis<Self> {
+        use std::io::Read as _;
+        let mut start = [0; 5];
+        std::io::stdin()
+            .read_exact(&mut start)
+            .map_err(|_| "Freigabe fehlt")?;
+        if &start != b"START" {
+            return Err("Freigabe fehlt");
+        }
+        let (sender, ende) = std::sync::mpsc::channel::<()>();
+        std::thread::Builder::new()
+            .spawn(move || {
+                let _ = std::io::stdin().read_exact(&mut [0]);
+                drop(sender);
+            })
+            .map_err(|_| "Abbruchleitung")?;
+        let w = Self {
+            daten,
+            quelle: Quelle::Direkt(ende),
+            seit: Instant::now(),
+            transfer: true,
+            karten: kuehl(&prozess::messung()?, true)?,
+        };
+        w.pruefen(None)?;
+        Ok(w)
+    }
+    fn frist(&self) -> Ergebnis<()> {
+        if let Quelle::Direkt(ende) = &self.quelle {
+            if ende.try_recv() != Err(std::sync::mpsc::TryRecvError::Empty) {
+                return Err("Abbruch");
+            }
+            return if self.seit.elapsed() < Duration::from_secs(10800) {
+                Ok(())
+            } else {
+                Err("Zeitfenster")
+            };
+        }
         let (_, stunde, _, _, _) = jetzt()?.in_frankfurt().ok_or("Uhr")?;
         let erlaubt = if self.transfer {
             (1..5).contains(&stunde) && self.seit.elapsed() < Duration::from_secs(10800)
@@ -99,6 +142,10 @@ impl<'a> Wache<'a> {
         if !erlaubt {
             return Err("Zeitfenster");
         }
+        Ok(())
+    }
+    pub(super) fn pruefen(&self, pid: Option<u32>) -> Ergebnis<bool> {
+        self.frist()?;
         if self
             .daten
             .join("lokale-ki/qwen4-abbruch")
@@ -107,15 +154,21 @@ impl<'a> Wache<'a> {
         {
             return Err("Abbruch");
         }
-        frei(&self.daten.join("journal.txt"))?;
-        if Journal::hintergrund_abdruck(&self.daten.join("journal.txt"))
-            .ok()
-            .as_ref()
-            != Some(&self.anker)
-        {
-            return Err("Papierjournal geändert");
+        if let Quelle::Nacht(anker) = &self.quelle {
+            frei(&self.daten.join("journal.txt"))?;
+            if Journal::hintergrund_abdruck(&self.daten.join("journal.txt"))
+                .ok()
+                .as_ref()
+                != Some(anker)
+            {
+                return Err("Papierjournal geändert");
+            }
         }
-        ports(&prozess::anschluesse()?, pid)
+        ports(
+            &prozess::anschluesse()?,
+            pid,
+            matches!(self.quelle, Quelle::Direkt(_)),
+        )
     }
     pub(super) fn modell(
         &self,
@@ -187,7 +240,7 @@ impl<'a> Wache<'a> {
     }
 }
 
-fn ports(tabelle: &str, pid: Option<u32>) -> Ergebnis<bool> {
+fn ports(tabelle: &str, pid: Option<u32>, direkt: bool) -> Ergebnis<bool> {
     let mut bereit = false;
     let mut tcp = false;
     for zeile in tabelle.lines() {
@@ -198,6 +251,7 @@ fn ports(tabelle: &str, pid: Option<u32>) -> Ergebnis<bool> {
         tcp = true;
         let adresse = f.next().ok_or("Netzstatus")?;
         match adresse.rsplit(':').next() {
+            Some("47410") if direkt => {}
             Some("47410" | "11435") => return Err("Dienst aktiv"),
             Some("11436")
                 if !adresse.starts_with("127.0.0.1:") || f.clone().next() == Some("0.0.0.0:0") =>
@@ -221,6 +275,29 @@ fn ports(tabelle: &str, pid: Option<u32>) -> Ergebnis<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn direkt_nur_dienst_und_eigener_testport() {
+        let t = " TCP 127.0.0.1:47410 0.0.0.0:0 LISTENING 42";
+        assert_eq!(ports(t, None, true), Ok(false));
+        assert!(ports(t, None, false).is_err());
+        for port in ["11435", "11436"] {
+            assert!(ports(&t.replace("47410", port), None, true).is_err());
+        }
+    }
+    #[test]
+    fn leitung_geschlossen_stoppt_direktabruf() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let w = Wache {
+            daten: Path::new("."),
+            quelle: Quelle::Direkt(rx),
+            seit: Instant::now(),
+            transfer: true,
+            karten: 1,
+        };
+        assert_eq!(w.frist(), Ok(()));
+        drop(tx);
+        assert_eq!(w.frist(), Err("Abbruch"));
+    }
     #[test]
     fn budget_fuer_vier_laeufe_bleibt_in_der_nacht() {
         // 40 Antworten zu 5 s, 40 zu 7,5 s und zweimal 60 s Vorbereitung.
@@ -251,10 +328,10 @@ mod tests {
     #[test]
     fn fremder_server() {
         let tab = "TCP 127.0.0.1:11436 0.0.0.0:0 LISTEN 54";
-        assert_eq!(ports(tab, Some(54)), Ok(true));
-        assert!(ports(tab, Some(55)).is_err());
-        assert!(ports(&tab.replace("11436", "47410"), None).is_err());
-        assert!(ports("", None).is_err());
+        assert_eq!(ports(tab, Some(54), false), Ok(true));
+        assert!(ports(tab, Some(55), false).is_err());
+        assert!(ports(&tab.replace("11436", "47410"), None, false).is_err());
+        assert!(ports("", None, false).is_err());
     }
     #[test]
     fn grenzen() {
