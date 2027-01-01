@@ -2191,7 +2191,14 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  .kopfrahmen .meldungen #tafel-alle:not([data-meldung]) b{font-size:1.125rem}
  .kopfrahmen .meldungen a>span{text-wrap:balance}
  .kopfrahmen #not-halt:not(.abgesetzt){min-height:0;padding-block:4px}
- .kopfrahmen #not-halt small{max-width:19ch;justify-self:center;font-size:.8125rem;line-height:1.18;text-wrap:balance}
+ /* Platte und Text sitzen als Gruppe mittig. Die leere Haltmeldung
+    bekommt keinen Abstand, sonst steht unten mehr Luft als oben. */
+ .kopfrahmen #not-halt:not(.abgesetzt) form{gap:0}
+ .kopfrahmen #not-halt:not(.abgesetzt) button{padding-top:4px;gap:4px}
+ .kopfrahmen #not-halt:not(.abgesetzt) small{margin-top:5px}
+ .kopfrahmen #not-halt:not(.abgesetzt) .haltmeldung:has(output:not(:empty)),
+ body:not([data-ungeklaert]) .kopfrahmen:has(.frontwerte>[data-nothalt=gesetzt])>#not-halt:not(.abgesetzt) .haltmeldung{margin-top:5px}
+ .kopfrahmen #not-halt small{max-width:19ch;justify-self:center;font-size:.8125rem;line-height:1.12;text-wrap:balance}
 }
 
 .otterlampe[data-vorrang=rot][data-signal] .otter-verlauf .glas{
