@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Ollamas GGUF-Metadaten für das bestätigte Qwen-4-Paket im Testeingang erkennen
+pfade:
+crates/depot_berater/src/lokal/messung/download/eingang.rs
