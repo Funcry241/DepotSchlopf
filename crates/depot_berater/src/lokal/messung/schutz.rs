@@ -4,8 +4,15 @@ use super::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
-fn zeitfenster(dauer: Duration, stunde: u8) -> bool {
-    (1..5).contains(&stunde) && dauer < Duration::from_secs(1500)
+#[derive(Clone, Copy)]
+pub(super) enum Start {
+    Hand,
+    Nacht,
+    Jetzt,
+}
+
+fn zeitfenster(dauer: Duration, stunde: u8, sofort: bool) -> bool {
+    (sofort || (1..5).contains(&stunde)) && dauer < Duration::from_secs(1500)
 }
 
 pub(super) fn jetzt() -> Ergebnis<Zeitpunkt> {
@@ -79,18 +86,18 @@ pub(super) struct Wache<'a> {
     daten: &'a Path,
     quelle: Quelle,
     seit: Instant,
+    sofort: bool,
     transfer: bool,
     karten: usize,
 }
 impl<'a> Wache<'a> {
     pub(super) fn neu(daten: &'a Path) -> Ergebnis<Self> {
-        Self::nacht(daten, false)
+        Self::vergleich(daten, Start::Hand)
     }
-    pub(super) fn nacht(daten: &'a Path, automatisch: bool) -> Ergebnis<Self> {
-        let leitung = if automatisch {
-            Some(Self::leitung()?)
-        } else {
-            None
+    pub(super) fn vergleich(daten: &'a Path, art: Start) -> Ergebnis<Self> {
+        let leitung = match art {
+            Start::Hand => None,
+            Start::Jetzt | Start::Nacht => Some(Self::leitung()?),
         };
         let w = Self {
             daten,
@@ -99,6 +106,7 @@ impl<'a> Wache<'a> {
                 leitung,
             ),
             seit: Instant::now(),
+            sofort: matches!(art, Start::Jetzt),
             transfer: false,
             karten: kuehl(&prozess::messung()?, true)?,
         };
@@ -110,6 +118,7 @@ impl<'a> Wache<'a> {
             daten,
             quelle: Quelle::Direkt(Self::leitung()?),
             seit: Instant::now(),
+            sofort: false,
             transfer: true,
             karten: kuehl(&prozess::messung()?, true)?,
         };
@@ -162,7 +171,7 @@ impl<'a> Wache<'a> {
         let erlaubt = if self.transfer {
             (1..5).contains(&stunde) && self.seit.elapsed() < Duration::from_secs(10800)
         } else {
-            zeitfenster(self.seit.elapsed(), stunde)
+            zeitfenster(self.seit.elapsed(), stunde, self.sofort)
         };
         if !erlaubt {
             return Err("Zeitfenster");
@@ -354,6 +363,7 @@ mod tests {
             daten: Path::new("."),
             quelle: Quelle::Direkt(rx),
             seit: Instant::now(),
+            sofort: false,
             transfer: true,
             karten: 1,
         };
@@ -365,11 +375,14 @@ mod tests {
     fn budget_fuer_vier_laeufe_bleibt_in_der_nacht() {
         // 40 Antworten zu 5 s, 40 zu 7,5 s und zweimal 60 s Vorbereitung.
         let dauer = Duration::from_secs(620);
-        assert!(zeitfenster(dauer, 1));
-        assert!(zeitfenster(Duration::from_secs(1499), 4));
-        assert!(!zeitfenster(Duration::from_secs(1500), 2));
-        assert!(!zeitfenster(dauer, 5));
-        assert!(!zeitfenster(Duration::ZERO, 0));
+        assert!(!zeitfenster(dauer, 13, false));
+        assert!(zeitfenster(dauer, 13, true));
+        assert!(!zeitfenster(Duration::from_secs(1500), 13, true));
+        assert!(zeitfenster(dauer, 1, false));
+        assert!(zeitfenster(Duration::from_secs(1499), 4, false));
+        assert!(!zeitfenster(Duration::from_secs(1500), 2, false));
+        assert!(!zeitfenster(dauer, 5, false));
+        assert!(!zeitfenster(Duration::ZERO, 0, false));
     }
     #[test]
     fn schreiber_und_pause_sperren_die_messung() -> std::io::Result<()> {

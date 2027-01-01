@@ -1,0 +1,9 @@
+klasse: Funktion
+zweck: Qwen 4 nach dem Download auf ausdrücklichen Klick sofort vergleichen
+pfade:
+crates/depot_berater/src/lokal/messung.rs
+crates/depot_berater/src/lokal/messung/schutz.rs
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/lokale_ki/nacht.rs
+crates/depot_dienst/src/lokale_ki/qwen4.rs
+docs/qwen4-vorbereitung.md

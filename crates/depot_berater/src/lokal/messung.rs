@@ -124,8 +124,13 @@ fn ausfuehren(daten: &Path, args: &[String]) -> Ergebnis<()> {
     let [digest] = args else {
         return Err("Aufruf mit unabhängig bestätigtem SHA-256 von Qwen 4");
     };
-    let automatisch = digest == "--nacht";
-    let digest = if automatisch { SHA } else { digest.as_str() };
+    let art = match digest.as_str() {
+        "--nacht" => schutz::Start::Nacht,
+        "--jetzt" => schutz::Start::Jetzt,
+        _ => schutz::Start::Hand,
+    };
+    let begleitet = !matches!(art, schutz::Start::Hand);
+    let digest = if begleitet { SHA } else { digest.as_str() };
     if digest.len() != 64
         || !digest.starts_with("2590105c1e3f")
         || !digest.bytes().all(|b| b.is_ascii_hexdigit())
@@ -144,7 +149,7 @@ fn ausfuehren(daten: &Path, args: &[String]) -> Ergebnis<()> {
     {
         return Err("Berichtsordner");
     }
-    let schutz = schutz::Wache::nacht(daten, automatisch)?;
+    let schutz = schutz::Wache::vergleich(daten, art)?;
     let fragen = stichprobe(daten, schutz::jetzt()?)?;
     let hash = depot_kern::abdruck::sha256_hex(format!("{fragen:?}").as_bytes());
     let mut bericht = format!(
@@ -153,7 +158,7 @@ fn ausfuehren(daten: &Path, args: &[String]) -> Ergebnis<()> {
     );
     let _sperre = schutz::pause(&ordner)?;
     let _ablage_sperre = download::eingang::sperren(&daten.join("lokal/qwen4-messung"))?;
-    if automatisch {
+    if begleitet {
         let eingang = test.join("eingang");
         if download::eingang::meta(&ablage)?.is_none() {
             if eingang.canonicalize().ok() != Some(wurzel.join("lokal/qwen4-messung/eingang")) {
@@ -183,7 +188,7 @@ fn ausfuehren(daten: &Path, args: &[String]) -> Ergebnis<()> {
     write!(bericht,"Je Lauf gültig Qwen 4 ≥ 3.6 und Zeit je Beleg ≤ 1,5 × 3.6. Rückfall nach Fehlstart (#851, falscher Abdruck und fehlendes Modell, danach gültige Erstantwort 3.6) · {rueckfall}\n{} · keine Umschaltung\n",if passt{"zur Prüfung"}else{"verwerfen"}).map_err(|_|"Bericht")?;
     schutz.pruefen(None)?;
     speichern(&ordner, &bericht, &schutz)?;
-    if automatisch {
+    if begleitet {
         let urteil = if passt {
             "Technische Kriterien erfüllt"
         } else {

@@ -140,6 +140,11 @@ pub(super) struct Ansicht<'a> {
     noetig: bool,
 }
 
+pub(super) fn sofort_id(a: &Anzeige) -> Option<&str> {
+    let (text, id, ..) = a.nacht.status();
+    (!a.aktiv() && !text.is_empty() && !id.is_empty() && a.qwen.meldung.is_empty()).then_some(id)
+}
+
 impl Ansicht<'_> {
     pub(super) fn link(&self) -> String {
         format!("<p>Qwen 4 · {} {LINK}</p>", maskiere(&self.text))
@@ -172,6 +177,17 @@ impl Ansicht<'_> {
             } else {
                 html.push_str(r#"<progress aria-label="Download vorbereiten"></progress>"#);
             }
+        }
+        if let Some(id) = sofort_id(a) {
+            if a.nacht.geplant() {
+                html.push_str("<p>Mit „Jetzt testen“ ziehst du den geplanten Vergleich vor.</p>");
+            }
+            let _ = write!(
+                html,
+                r#"<form method="post" action="/neuroschlopf/lokal"><input type="hidden" name="t" value="{}"><input type="hidden" name="lauf" value="{}"><button name="aktion" value="qwen4-jetzt">Jetzt testen</button></form>"#,
+                maskiere(token),
+                maskiere(id)
+            );
         }
         if let Some((aktion, titel, id)) = self.knopf {
             if aktion == "qwen4-start" {
@@ -257,7 +273,15 @@ pub(super) fn zustand(a: &Anzeige) -> Ansicht<'_> {
             PLAN.into()
         };
         if !aktiv || pipe {
-            bild.knopf = Some(("nacht-stopp", "Nachtvergleich abbrechen", Some(id)));
+            bild.knopf = Some((
+                "nacht-stopp",
+                if aktiv {
+                    "Vergleich abbrechen"
+                } else {
+                    "Nachtvergleich abbrechen"
+                },
+                Some(id),
+            ));
         }
     } else if !nacht.is_empty() && q.meldung.is_empty() {
         if let Some(satz) = ergebnis(nacht) {
@@ -269,16 +293,16 @@ pub(super) fn zustand(a: &Anzeige) -> Ansicht<'_> {
         } else {
             bild.noetig = true;
             bild.text = if nacht.contains("Testdateien vorhanden") {
-                "Download vorhanden. Plane den Nachtvergleich ein.".into()
+                "Download vorhanden. Teste jetzt oder plane den Nachtvergleich ein.".into()
             } else {
                 bild.technik = nacht;
-                format!("Nachtvergleich abgebrochen. {}", hilfe(nacht, true))
+                format!("Vergleich abgebrochen. {}", hilfe(nacht, true))
             };
         }
         let titel = if bild.noetig {
             NACHT
         } else {
-            "Vergleich wiederholen"
+            "Vergleich wiederholen (heute Nacht)"
         };
         bild.knopf = Some(("nacht-plan", titel, None));
     } else {
@@ -309,6 +333,8 @@ fn hilfe(grund: &str, nacht: bool) -> &'static str {
         "Details kopieren und an uns geben."
     } else if g.contains("registry") || g.contains("abruf") {
         "Prüfe die Internetverbindung und versuche es erneut."
+    } else if g.contains("kühlpause") {
+        "Warte nach dem letzten Test 30 Minuten und versuche es erneut."
     } else if g.contains("gpu") || g.contains("p40") {
         "Beende andere GPU-Aufgaben und versuche es erneut."
     } else if nacht {
