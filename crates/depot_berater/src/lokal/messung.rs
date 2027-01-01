@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 pub(super) mod download;
+mod kopie;
 mod probe;
 mod schutz;
 type Ergebnis<T> = Result<T, &'static str>;
@@ -148,6 +149,12 @@ fn ausfuehren(daten: &Path, args: &[String]) -> Ergebnis<()> {
         fragen.iter().filter(|(art, _)| *art == BLIND).count()
     );
     let _sperre = schutz::pause(&ordner)?;
+    let _ablage_sperre = download::eingang::sperren(&daten.join("lokal/qwen4-messung"))?;
+    println!("Qwen 3.6 · Testkopie vorbereiten und prüfen");
+    kopie::bereit(daten, &ablage, &schutz).map_err(|grund| {
+        eprintln!("Qwen 3.6 · Testkopie nicht bereit · {grund}");
+        "Keine Messung gestartet"
+    })?;
     let (neu, _) = schutz.modell(&ablage, (NEU, digest), &fragen, &mut bericht)?;
     let (alt, rueckfall) = schutz.modell(&ablage, ALT, &fragen, &mut bericht)?;
     let passt = rueckfall && alt.iter().zip(&neu).all(|(a, b)| a.passt(b));
