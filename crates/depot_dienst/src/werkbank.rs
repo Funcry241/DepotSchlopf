@@ -409,6 +409,33 @@ impl UpdateBeobachtung {
     }
 }
 
+mod restschutz;
+impl Zustand {
+    fn handelsende(&mut self, a: &Auftrag, erfolg: bool) {
+        // Nach einem eventuell gesendeten Kauf unmittelbar den Journalstand
+        // prüfen. Die 900-Sekunden-Grenze für Neukäufe bleibt unverändert.
+        if a.art == Art::IbkrEchtWiederanlauf {
+            self.restschutz.beendet(a.ende.unwrap_or(a.start), erfolg);
+        }
+        if a.art == Art::IbkrEchthandel {
+            self.restschutz.wecken();
+            self.letzter_handelsblick = None;
+        }
+    }
+    fn laufbeginn(&mut self, auftrag: Auftrag) {
+        let art = auftrag.art;
+        let jetzt = auftrag.start;
+        if art == Art::IbkrEchtWiederanlauf {
+            self.restschutz.gestartet(jetzt);
+        }
+        if art == Art::Gemini {
+            self.gemini_laufend = Some(auftrag);
+        } else {
+            self.laufend = Some(auftrag);
+        }
+    }
+}
+
 /// Der veraenderliche Zustand.
 #[derive(Debug)]
 pub struct Zustand {
@@ -416,6 +443,7 @@ pub struct Zustand {
     pub(crate) ibkr_pruefung_ab_nr: u64,
     abgleich_wiederanlauf: Option<AbgleichWiederanlauf>,
     letzter_handelsblick: Option<Zeitpunkt>,
+    restschutz: restschutz::Restschutz,
     pub(crate) echt_lesefenster: Option<Zeitpunkt>,
     pub laufend: Option<Auftrag>,
     gemini_laufend: Option<Auftrag>,
@@ -1054,6 +1082,9 @@ fn hinweis_gruende(z: &Zustand, jetzt: Zeitpunkt) -> Vec<String> {
         Some(Betrieb::EingriffNoetig(g)) => g,
         _ => Vec::new(),
     };
+    if let Some(warnung) = z.restwarnung() {
+        g.push(warnung.into());
+    }
     if let Some(tag) = ortszeit(jetzt).map(|(tag, ..)| tag)
         && z.verlauf.iter().any(|a| {
             a.art == Art::PapierAusgelassen && ortszeit(a.start).is_some_and(|(d, ..)| d == tag)
@@ -1278,6 +1309,7 @@ impl Dienst {
                 ibkr_pruefung_ab_nr: naechste_nr,
                 abgleich_wiederanlauf: None,
                 letzter_handelsblick: None,
+                restschutz: restschutz::Restschutz::default(),
                 echt_lesefenster: None,
                 laufend: None,
                 gemini_laufend: None,
@@ -2016,6 +2048,7 @@ impl Dienst {
         z.update_beobachtung
             .frei(self.update_offen())
             .then_some(())?;
+        self.resttakt(&mut z, jetzt);
         self.vermerke_ausgelassen(&mut z, jetzt);
         let schutz = self.zeitplaene_pruefen(&mut z, jetzt, vorbereitet);
         if z.neuro_abschnitt == Some(NeuroAbschnitt::Journal) {
@@ -2087,11 +2120,7 @@ impl Dienst {
                 anlass,
             ) {
                 Ok(kind) => {
-                    if art == Art::Gemini {
-                        z.gemini_laufend = Some(auftrag);
-                    } else {
-                        z.laufend = Some(auftrag);
-                    }
+                    z.laufbeginn(auftrag);
                     return Some((nr, kind));
                 }
                 Err(e) => {
@@ -2256,6 +2285,9 @@ impl Dienst {
         jetzt: Zeitpunkt,
         fehler: &std::io::Error,
     ) {
+        if auftrag.art == Art::IbkrEchtWiederanlauf {
+            z.restschutz.startfehler(jetzt);
+        }
         auftrag
             .protokoll
             .push(format!("Start fehlgeschlagen: {fehler}"));
@@ -2501,6 +2533,9 @@ impl Dienst {
     }
 
     fn handelsplan(&self, z: &mut Zustand, jetzt: Zeitpunkt) -> Option<WartenderAuftrag> {
+        if z.restschutz.warten(jetzt) {
+            return None;
+        }
         Self::plane_handelsblick(z, jetzt, || self.handelsart(jetzt))
     }
 
@@ -2793,11 +2828,7 @@ impl Dienst {
             a.update_pause = UpdatePause::aus_exitcode(code);
         }
         let ende = a.ende;
-        // Nach einem eventuell gesendeten Kauf unmittelbar den Journalstand
-        // prüfen. Die 900-Sekunden-Grenze für Neukäufe bleibt unverändert.
-        if a.art == Art::IbkrEchthandel {
-            z.letzter_handelsblick = None;
-        }
+        z.handelsende(&a, erfolg);
         if a.art == Art::IbkrPapierproben && erfolg && z.zeitplan.an {
             let _ = einreihen(&mut z, Art::IbkrAbgleich, Anlass::Zeitplan, None);
         }

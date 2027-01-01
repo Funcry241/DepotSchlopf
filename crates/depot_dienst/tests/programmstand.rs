@@ -376,6 +376,8 @@ fn geldstand_bindet_genau_die_festgelegten_pfade() -> Result<(), String> {
         "crates/depot_kern/src/messlatte.rs",
         "crates/depot_sammler/src/ibkr/echtabgleich/handel.rs",
         "crates/depot_sammler/src/ibkr.rs",
+        "crates/depot_dienst/src/werkbank.rs",
+        "crates/depot_dienst/src/werkbank/restschutz.rs",
         "crates/depot_dienst/Cargo.toml",
         "extern/tief/Cargo.toml",
         "Cargo.toml",

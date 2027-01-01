@@ -88,19 +88,38 @@ impl Kontrakt {
             && kursspanne_passt(self.geld, self.brief) == Some(true)
     }
 
+    /// Prüft nur bereits belegbare Widersprüche. Für die Freigabe bleibt
+    /// der vollständige Marktbeleg mit allen Kursen erforderlich.
+    pub fn teilkurse_passen(
+        geld: Option<Preis>,
+        brief: Option<Preis>,
+        letzter: Option<Preis>,
+        schluss: Option<Preis>,
+    ) -> bool {
+        geld.zip(brief)
+            .is_none_or(|(g, b)| kursspanne_passt(g, b) == Some(true))
+            && letzter
+                .zip(brief)
+                .is_none_or(|(k, b)| Self::brief_passt(k, b))
+            && letzter.zip(schluss).is_none_or(|(k, s)| {
+                kursabstand_passt(k, s, Grenzen::standard().max_kurssprung_bp()) == Some(true)
+            })
+    }
+
     /// Der Briefkurs liegt in der exakten Spanne und ist mit einem erlaubten Cent-Limit erreichbar.
     pub fn brief_im_limitkorridor(&self) -> bool {
+        Self::brief_passt(self.letzter_kurs, self.brief)
+    }
+
+    fn brief_passt(letzter: Preis, brief: Preis) -> bool {
         let Some(maximum) =
-            limitkorridor(self.letzter_kurs).and_then(|korridor| Preis::aus_cent(*korridor.end()))
+            limitkorridor(letzter).and_then(|korridor| Preis::aus_cent(*korridor.end()))
         else {
             return false;
         };
-        self.brief <= maximum
-            && kursabstand_passt(
-                self.brief,
-                self.letzter_kurs,
-                Grenzen::standard().limit_abstand_bp(),
-            ) == Some(true)
+        brief <= maximum
+            && kursabstand_passt(brief, letzter, Grenzen::standard().limit_abstand_bp())
+                == Some(true)
     }
 }
 
@@ -399,6 +418,57 @@ pub enum Brokerausfall {
     BriefkursAusserhalbLimit,
     KeinStornolimitUnterGeldkurs,
     FuellprobeUngeklaert,
+}
+
+/// Lokale Grenzen direkt um die sekundengenaue Serverabfrage.
+/// Die Rohzeit bleibt für die Prüfung auf Rücklauf verfügbar.
+#[derive(Debug, Clone, Copy)]
+pub struct Uhrprobe {
+    pub vorher: Option<Zeitpunkt>,
+    pub gateway: Zeitpunkt,
+    pub nachher: Option<Zeitpunkt>,
+}
+
+impl Uhrprobe {
+    pub fn messen(
+        lokal: impl Fn() -> Option<Zeitpunkt>,
+        server: impl FnOnce() -> Result<Zeitpunkt, Brokerausfall>,
+    ) -> Result<Self, Brokerausfall> {
+        let vorher = lokal();
+        let gateway = server()?;
+        Ok(Self {
+            vorher,
+            gateway,
+            nachher: lokal(),
+        })
+    }
+
+    /// Rücklauf und ein nachweislich späterer Beleg gehen einem Abriss vor.
+    pub fn abschluss(
+        self,
+        beginn: Zeitpunkt,
+        letzte: Option<Zeitpunkt>,
+        verbunden: bool,
+    ) -> Result<Zeitpunkt, Brokerausfall> {
+        if self.gateway < beginn || letzte.is_some_and(|t| t > self.gateway) {
+            return Err(Brokerausfall::Unvollstaendig);
+        }
+        let lokal = self.bestaetigt()?;
+        if !verbunden || beginn.frankfurt_tag() != self.gateway.frankfurt_tag() {
+            return Err(Brokerausfall::KeineAntwort);
+        }
+        Ok(lokal)
+    }
+
+    pub fn bestaetigt(self) -> Result<Zeitpunkt, Brokerausfall> {
+        let von = self.vorher.ok_or(Brokerausfall::KeineAntwort)?;
+        let bis = self.nachher.ok_or(Brokerausfall::KeineAntwort)?;
+        let tag = von.frankfurt_tag().ok_or(Brokerausfall::KeineAntwort)?;
+        if !(von..=bis).contains(&self.gateway) || bis.frankfurt_tag() != Some(tag) {
+            return Err(Brokerausfall::KeineAntwort);
+        }
+        Ok(bis)
+    }
 }
 
 /// Identität einer aktiven Order in ihrer ursprünglichen Papier-Sendesitzung.

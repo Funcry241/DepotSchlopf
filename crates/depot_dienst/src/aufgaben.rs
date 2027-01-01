@@ -723,6 +723,15 @@ fn sammeln(
         .als(StandDerAufgabe::Jederzeit),
     );
     let daten = d.wurzel.join("daten");
+    if let Some(warnung) = d.sperre().restwarnung() {
+        aufgaben.push(Aufgabe::neu(
+            "restschutz",
+            warnung,
+            "Echtgeld",
+            "Keine Order erneut senden. Journal und Brokerstand abgleichen.",
+            String::new(),
+        ));
+    }
     let verwechselt = depot_journal::bereichshalt::ist_kontoverwechslung(&daten);
     let mut hinweise = Vec::new();
     if verwechselt.is_err() {

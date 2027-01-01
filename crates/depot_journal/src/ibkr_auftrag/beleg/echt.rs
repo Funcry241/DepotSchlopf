@@ -392,6 +392,20 @@ impl Stand {
         richtung: depot_regelwerk::Richtung,
         fund: &crate::ibkr_auftrag::Ausfuehrungsnachweis,
     ) -> bool {
+        fund.gebuehr.is_some()
+            && self.echtteil_passt(konto, referenz, broker_id, kontrakt, richtung, fund)
+    }
+
+    /// Nur zur Widerspruchsprüfung während des Empfangs, nie zur Buchung.
+    pub fn echtteil_passt(
+        &self,
+        konto: &str,
+        referenz: &str,
+        broker_id: u64,
+        kontrakt: u64,
+        richtung: depot_regelwerk::Richtung,
+        fund: &crate::ibkr_auftrag::Ausfuehrungsnachweis,
+    ) -> bool {
         self.echt_abgleiche.iter().any(|(&nr, alt)| {
             let Some(a) = self.echt_absichten.get(&nr) else {
                 return false;
@@ -409,9 +423,44 @@ impl Stand {
                         && b.zeit == fund.zeit
                         && b.stueck == fund.stueck
                         && b.kurs == fund.kurs
-                        && Some(b.gebuehr) == fund.gebuehr
+                        && fund.gebuehr.is_none_or(|g| g == b.gebuehr)
                 })
         })
+    }
+
+    pub(crate) fn gebuchte_teile(&self, nr: u64) -> impl Iterator<Item = (&str, u64, Cent)> {
+        self.echt_abgleiche.get(&nr).into_iter().flat_map(|alt| {
+            alt.daten
+                .ausfuehrungen
+                .iter()
+                .map(|(id, f)| (id.as_str(), f.stueck, f.gebuehr))
+        })
+    }
+
+    pub(crate) fn pruefe_teilids(
+        &self,
+        nr: u64,
+        broker: u64,
+        ids: &std::collections::BTreeSet<&str>,
+        ende: bool,
+    ) -> bool {
+        !korrektur_ids(ids.iter().copied())
+            && self.echt_abgleiche.iter().all(|(&n, alt)| {
+                if n != nr {
+                    return alt.daten.broker_id != broker
+                        && alt
+                            .daten
+                            .ausfuehrungen
+                            .keys()
+                            .all(|id| !ids.contains(id.as_str()));
+                }
+                alt.daten.broker_id == broker
+                    && alt
+                        .daten
+                        .ausfuehrungen
+                        .keys()
+                        .all(|id| !ende || ids.contains(id.as_str()))
+            })
     }
 
     /// Eine neue Teilfüllung darf auf den vollständigen Orderbeleg warten.

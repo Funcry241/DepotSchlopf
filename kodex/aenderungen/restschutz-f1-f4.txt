@@ -1,0 +1,27 @@
+klasse: FestschreibungAenderung
+zweck: #863 F1/F4 Kaufreserve und Halt bei Abriss sichern. R30 laut Forum #2702 nur für erneuten Kontoabruf mit Frist und Warnung bei Abruffehler sowie Reststorno bei fehlendem Kurs. Widerspruch bleibt Halt (#2711). Otter 01.01.2027 zu #2836 erlaubt bei gebundenem Auftrag und gebundener Reserve Wiederholung mit Frist und Warnung für leere Kontenliste, leere Auftragsliste bei offenem Auftrag, noch abweichende plausible Abrufe, Verbindungsabbruch, falsche Gateway-Uhr oder Tageswechsel. Belegter Widerspruch hat immer Vorrang und hält sofort. Keine Handelsfreigabe.
+pfade:
+crates/depot_auftrag/src/echtbroker.rs
+crates/depot_auftrag/src/echtbroker/schutz.rs
+crates/depot_auftrag/src/vorpruefung.rs
+crates/depot_auftrag/tests/echt/auftragslauf/generalprobe.rs
+crates/depot_dienst/src/anzeige.rs
+crates/depot_dienst/src/aufgaben.rs
+crates/depot_dienst/src/werkbank.rs
+crates/depot_dienst/src/werkbank/restschutz.rs
+crates/depot_dienst/tests/programmstand.rs
+crates/depot_journal/src/datei.rs
+crates/depot_journal/src/datei/schutzbestand.rs
+crates/depot_journal/src/ibkr_auftrag.rs
+crates/depot_journal/src/ibkr_auftrag/beleg/echt.rs
+crates/depot_kern/src/messlatte.rs
+crates/depot_sammler/src/ibkr.rs
+crates/depot_sammler/src/ibkr/echtabgleich.rs
+crates/depot_sammler/src/ibkr/echtabgleich/handel.rs
+crates/depot_sammler/src/ibkr/identitaet.rs
+crates/depot_sammler/src/ibkr/kursprobe.rs
+crates/depot_sammler/src/ibkr/kursprobe/xetra.rs
+crates/depot_sammler/src/ibkr/pilotstand.rs
+docs/ibkr-erstfreigabe.md
+kodex/festschreibung.txt
+kodex/freigaben/restschutz-f1-f4.txt

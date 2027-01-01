@@ -16,7 +16,42 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use depot_journal::Kontoauszug;
+use Brokerausfall::{KeineAntwort as AUSFALL, Unvollstaendig as KONFLIKT};
+use depot_journal::{Kontoauszug, ibkr_auftrag::Brokerausfall};
+
+// Bei endlichen IB-Streams verwirft collect_to_end_within im Fehlerfall
+// alle Zeilen. Vorher jede Zeile prüfen, auch wenn der Endmarker ausbleibt.
+// None allein ist kein Endbeleg. Nur ibapi darf den nativen Abschluss bestätigen.
+fn schutzliste<T>(
+    mut lesen: impl FnMut(Duration) -> Option<Result<SubscriptionItem<T>, ibapi::Error>>,
+    ende: impl FnOnce(Duration) -> Result<Vec<T>, ibapi::Error>,
+    mut pruefen: impl FnMut(&[T]) -> Result<(), Brokerausfall>,
+) -> Result<Vec<T>, Brokerausfall> {
+    let start = Instant::now();
+    let mut liste = Vec::new();
+    loop {
+        let rest = FRIST.saturating_sub(start.elapsed());
+        if rest.is_zero() {
+            return Err(AUSFALL);
+        }
+        match lesen(rest) {
+            Some(Ok(SubscriptionItem::Data(d))) => {
+                liste.push(d);
+                pruefen(&liste)?;
+            }
+            Some(Ok(SubscriptionItem::Notice(_))) => {}
+            Some(Err(_)) => return Err(AUSFALL),
+            None => {
+                let rest = FRIST.saturating_sub(start.elapsed());
+                if rest.is_zero() || !ende(rest).map_err(|_| AUSFALL)?.is_empty() {
+                    return Err(AUSFALL);
+                }
+                return Ok(liste);
+            }
+        }
+    }
+}
+
 use depot_journal::bereich::{Bereich, BereichFehler, Papier};
 use depot_kern::{Cent, Datum};
 use ibapi::Client;
@@ -131,6 +166,16 @@ fn lese_bis<T>(
 }
 
 fn salden(zeilen: &[AccountSummary], konto: &str) -> Result<Salden, &'static str> {
+    let (eur, saldo) = teilstand(zeilen, konto)?;
+    if !eur {
+        return Err(EUR_FEHLT);
+    }
+    saldo.ok_or("Gesamtbargeld (TotalCashValue) fehlt in der Gateway-Antwort.")
+}
+fn teilstand(
+    zeilen: &[AccountSummary],
+    konto: &str,
+) -> Result<(bool, Option<Salden>), &'static str> {
     let mut summen = BTreeMap::new();
     let mut waehrungen = BTreeSet::new();
     for a in zeilen {
@@ -172,17 +217,16 @@ fn salden(zeilen: &[AccountSummary], konto: &str) -> Result<Salden, &'static str
             }
         }
     }
-    if !waehrungen.contains("EUR") {
-        return Err(EUR_FEHLT);
-    }
-    Ok(Salden {
-        gesamt: summen
+    Ok((
+        waehrungen.contains("EUR"),
+        summen
             .get(AccountSummaryTags::TOTAL_CASH_VALUE)
-            .copied()
-            .ok_or("Gesamtbargeld (TotalCashValue) fehlt in der Gateway-Antwort.")?,
-        abgerechnet: summen.get(AccountSummaryTags::SETTLED_CASH).copied(),
-        verfuegbar: summen.get(AccountSummaryTags::AVAILABLE_FUNDS).copied(),
-    })
+            .map(|&gesamt| Salden {
+                gesamt,
+                abgerechnet: summen.get(AccountSummaryTags::SETTLED_CASH).copied(),
+                verfuegbar: summen.get(AccountSummaryTags::AVAILABLE_FUNDS).copied(),
+            }),
+    ))
 }
 
 fn stueck(menge: f64) -> Result<u64, &'static str> {
@@ -325,6 +369,149 @@ fn kontostruktur(zeilen: &[AccountSummary], konto: &str) -> Result<&'static str,
     Ok(kontostruktur_text(&struktur.value))
 }
 
+fn schutzsummen(
+    zeilen: &[AccountSummary],
+    konto: &str,
+    reserve: Cent,
+) -> Result<Option<Salden>, Brokerausfall> {
+    let (eur, saldo) = teilstand(zeilen, konto).map_err(|_| KONFLIKT)?;
+    if reserve < Cent::NULL || saldo.as_ref().is_some_and(|s| s.gesamt < reserve) {
+        return Err(KONFLIKT);
+    }
+    Ok(if eur { saldo } else { None })
+}
+
+fn schutzposition(
+    positionen: &mut BTreeMap<i32, u64>,
+    id: i32,
+    anzahl: u64,
+    soll: i32,
+    grenzen: &mut impl FnMut(u64) -> Result<(), Brokerausfall>,
+) -> Result<(), Brokerausfall> {
+    if positionen.insert(id, anzahl).is_some() || (id != soll && anzahl != 0) {
+        return Err(KONFLIKT);
+    }
+    if id == soll {
+        grenzen(anzahl)?;
+    }
+    Ok(())
+}
+
+fn kassenabschluss(
+    gelesen: Result<(), Brokerausfall>,
+    saldo: Option<Salden>,
+) -> Result<Salden, Brokerausfall> {
+    gelesen?;
+    saldo.ok_or(AUSFALL)
+}
+
+fn positionsabschluss(
+    positionen: &BTreeMap<i32, u64>,
+    id: i32,
+    grenzen: impl FnOnce(u64) -> Result<(), Brokerausfall>,
+) -> Result<(), Brokerausfall> {
+    grenzen(positionen.get(&id).copied().unwrap_or_default())
+}
+
+#[test]
+fn kasse_braucht_gesamtwert_und_streamende() {
+    let saldo = Salden {
+        gesamt: Cent(5000),
+        abgerechnet: None,
+        verfuegbar: None,
+    };
+    assert_eq!(kassenabschluss(Ok(()), None), Err(AUSFALL));
+    assert_eq!(kassenabschluss(Err(AUSFALL), Some(saldo)), Err(AUSFALL));
+    assert_eq!(kassenabschluss(Err(KONFLIKT), None), Err(KONFLIKT));
+}
+
+#[test]
+fn leere_position_nach_ende_prueft_null() {
+    let leer = BTreeMap::new();
+    assert_eq!(
+        positionsabschluss(&leer, 123, |n| {
+            assert_eq!(n, 0);
+            Ok(())
+        }),
+        Ok(())
+    );
+    assert_eq!(
+        positionsabschluss(&leer, 123, |n| if n < 1 { Err(KONFLIKT) } else { Ok(()) }),
+        Err(KONFLIKT)
+    );
+}
+
+fn schutzkonto(
+    client: &Client,
+    konto: &str,
+    id: i32,
+    reserve: Cent,
+    grenzen: &mut impl FnMut(u64) -> Result<(), Brokerausfall>,
+) -> Result<(Salden, BTreeMap<i32, u64>), Brokerausfall> {
+    let tags = [
+        AccountSummaryTags::TOTAL_CASH_VALUE,
+        AccountSummaryTags::SETTLED_CASH,
+        AccountSummaryTags::AVAILABLE_FUNDS,
+        AccountSummaryTags::LEDGER_ALL,
+    ];
+    let abo = client
+        .account_summary(&AccountGroup("All".into()), &tags)
+        .map_err(|_| AUSFALL)?;
+    let mut zeilen = Vec::new();
+    let mut saldo = None;
+    let mut fehler = AUSFALL;
+    let gelesen = lese_bis(
+        |rest| abo.next_timeout(rest),
+        |meldung| match meldung {
+            AccountSummaryResult::End => Ok(true),
+            AccountSummaryResult::Summary(a) => {
+                zeilen.push(a);
+                saldo = schutzsummen(&zeilen, konto, reserve).map_err(|e| {
+                    fehler = e;
+                    "Kontosummen widersprüchlich"
+                })?;
+                Ok(false)
+            }
+        },
+        false,
+    );
+    abo.cancel();
+    let saldo = kassenabschluss(gelesen.map_err(|_| fehler), saldo)?;
+    let abo = client.positions().map_err(|_| AUSFALL)?;
+    let mut positionen = BTreeMap::new();
+    let gelesen = lese_bis(
+        |rest| abo.next_timeout(rest),
+        |meldung| match meldung {
+            PositionUpdate::PositionEnd => Ok(true),
+            PositionUpdate::Position(p) => {
+                fehler = KONFLIKT;
+                if p.account != konto
+                    || p.contract.currency.0 != "EUR"
+                    || p.contract.contract_id <= 0
+                {
+                    return Err("Position nicht zugeordnet");
+                }
+                schutzposition(
+                    &mut positionen,
+                    p.contract.contract_id,
+                    stueck(p.position)?,
+                    id,
+                    grenzen,
+                )
+                .map_err(|_| "Position widersprüchlich")?;
+                fehler = AUSFALL;
+                Ok(false)
+            }
+        },
+        false,
+    );
+    abo.cancel();
+    gelesen.map_err(|_| fehler)?;
+    positionsabschluss(&positionen, id, grenzen)?;
+    positionen.retain(|_, n| *n != 0);
+    Ok((saldo, positionen))
+}
+
 fn positionen_lesen(
     client: &Client,
     konto: &str,
@@ -378,16 +565,23 @@ fn orders_lesen(
     konto: &str,
     diagnose_aktiv: bool,
 ) -> Result<Vec<OffeneOrder>, &'static str> {
-    let mut orders = Vec::new();
-    let mut ids = BTreeSet::new();
-    for meldung in client
+    let meldungen = client
         .all_open_orders()
         .and_then(|sub| sub.collect_to_end_within(FRIST))
         .map_err(|e| {
             diagnose::fehler(diagnose_aktiv, &e);
             "Offene Orders wurden nicht vollständig gelesen."
-        })?
-    {
+        })?;
+    orders_aus_meldungen(meldungen, konto)
+}
+
+fn orders_aus_meldungen(
+    meldungen: Vec<Orders>,
+    konto: &str,
+) -> Result<Vec<OffeneOrder>, &'static str> {
+    let mut orders = Vec::new();
+    let mut ids = BTreeSet::new();
+    for meldung in meldungen {
         let Orders::OrderData(o) = meldung else {
             continue;
         };
@@ -1043,5 +1237,79 @@ mod tests {
         assert!(!kontonummer_gueltig("DURR1234"));
         assert!(!kontonummer_gueltig("DUR123456789012345678901"));
         assert!(!kontonummer_gueltig("DU123\nU456"));
+    }
+}
+
+#[cfg(test)]
+mod schutztests {
+    use super::*;
+    fn summe(konto: &str, wert: &str) -> AccountSummary {
+        AccountSummary {
+            account: konto.into(),
+            currency: "EUR".into(),
+            tag: AccountSummaryTags::TOTAL_CASH_VALUE.into(),
+            value: wert.into(),
+        }
+    }
+    #[test]
+    fn fremdkonto_vor_abriss() {
+        assert_eq!(
+            schutzsummen(&[summe("U2", "100")], "U1", Cent(0)),
+            Err(KONFLIKT)
+        );
+    }
+    #[test]
+    fn widerspruch_vor_ledger_und_timeout() {
+        assert_eq!(
+            schutzsummen(&[summe("U1", "100"), summe("U1", "101")], "U1", Cent(0)),
+            Err(KONFLIKT)
+        );
+    }
+    #[test]
+    fn reserve_vor_positionstimeout() {
+        assert_eq!(
+            schutzsummen(&[summe("U1", "1")], "U1", Cent(101)),
+            Err(KONFLIKT)
+        );
+    }
+    #[test]
+    fn doppelte_position_vor_abriss() {
+        let mut p = BTreeMap::from([(123, 4)]);
+        assert_eq!(
+            schutzposition(&mut p, 123, 4, 123, &mut |_| Ok(())),
+            Err(KONFLIKT)
+        );
+    }
+    #[test]
+    fn fremde_oder_unmoegliche_position_vor_orderabruf() {
+        for (id, n) in [(124, 1), (123, 2), (123, 11)] {
+            assert_eq!(
+                schutzposition(
+                    &mut BTreeMap::new(),
+                    id,
+                    n,
+                    123,
+                    &mut |n| if (3..=10).contains(&n) {
+                        Ok(())
+                    } else {
+                        Err(KONFLIKT)
+                    }
+                ),
+                Err(KONFLIKT)
+            );
+        }
+    }
+    #[test]
+    fn teilantwort_braucht_ende() {
+        let mut zeilen = [Ok(SubscriptionItem::Data(1))].into_iter();
+        assert_eq!(
+            schutzliste(
+                |_| zeilen.next(),
+                |_| Err(ibapi::Error::Timeout),
+                |_| Ok(())
+            ),
+            Err(AUSFALL)
+        );
+        assert_eq!(schutzsummen(&[summe("U1", "100")], "U1", Cent(0)), Ok(None));
     }
 }

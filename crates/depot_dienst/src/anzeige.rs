@@ -239,6 +239,7 @@ fn quellen(d: &Dienst, jetzt: Zeitpunkt) -> Quellen {
             z.verlauf.front().map(|a| a.nr),
             z.warteschlange.len(),
             &z.update_meldung,
+            z.restwarnung(),
         )
             .hash(&mut p);
     }
