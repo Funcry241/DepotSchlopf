@@ -2191,7 +2191,6 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  .kopfrahmen .meldungen #tafel-alle:not([data-meldung]) b{font-size:1.125rem}
  .kopfrahmen .meldungen a>span{text-wrap:balance}
  .kopfrahmen #not-halt:not(.abgesetzt){min-height:0;padding-block:4px}
- .kopfrahmen #not-halt:not(.abgesetzt) button{--taster:74px}
  .kopfrahmen #not-halt small{max-width:19ch;justify-self:center;font-size:.8125rem;line-height:1.18;text-wrap:balance}
 }
 
