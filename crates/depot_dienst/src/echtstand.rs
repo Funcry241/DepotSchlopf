@@ -270,15 +270,7 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> (Stand, Belege)
         })
     });
     let status = belege.betrieb(freigabe, jetzt);
-    let mut zeilen = String::new();
-    let mut weg = belege.weg(&status, || {
-        let (licht, links) =
-            crate::ibkr_abgleich::papierhinweise(d, belege.lauf == Dienstlauf::Leerlauf);
-        zeilen = links;
-        licht
-    });
-    let papierlinks = crate::ibkr_abgleich::sperrgruende::liste(&zeilen);
-    weg.push_str(&papierlinks);
+    let (weg, papierlinks) = belege.weg_mit_nachweisen(d, &status);
     let titel = if freigabe == Freigabe::Gueltig {
         "Persönliche Freigabe für diesen Programmstand gültig."
     } else if status.offen() || status.fehler || belege.lauf != Dienstlauf::Leerlauf {
@@ -298,14 +290,27 @@ fn auswerten(d: &Dienst, b: &Bereich<Echt>, jetzt: Zeitpunkt) -> (Stand, Belege)
     let stand = Stand {
         status,
         weg,
-        papierlinks,
         depot,
+        papierlinks,
         kurz,
     };
     (stand, belege)
 }
 
 impl Belege {
+    fn weg_mit_nachweisen(&self, d: &Dienst, status: &Anzeige) -> (String, String) {
+        let mut zeilen = String::new();
+        let mut weg = self.weg(status, || {
+            let (licht, links) =
+                crate::ibkr_abgleich::papierhinweise(d, self.lauf == Dienstlauf::Leerlauf);
+            zeilen = links;
+            licht
+        });
+        let papierlinks = crate::ibkr_abgleich::sperrgruende::liste(&zeilen);
+        weg.push_str(&papierlinks);
+        (weg, papierlinks)
+    }
+
     fn freigabe(&self, pruefen: impl FnOnce() -> Freigabe) -> Freigabe {
         if self.fehler
             || self.gateway.halt
