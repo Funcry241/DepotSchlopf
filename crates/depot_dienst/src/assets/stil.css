@@ -2168,6 +2168,32 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
  .instrumente .vumeter>summary>b{line-height:1.28}
 }
 
+/* Vier Baugruppen auf der breiten Frontplatte. Die schmale Ansicht
+   und der beim Scrollen abgesetzte Not-Halt behalten ihre Maße. */
+@container(min-width:75rem){
+ .kopfrahmen{
+  --rand:clamp(10px,1cqi,16px);
+  --teilbreite:26%;
+  --haltbreite:15%
+ }
+ .kopfrahmen .frontwerte{grid-template-columns:minmax(16rem,39fr) minmax(0,61fr)}
+ .kopfrahmen .nav-kopf{padding-bottom:4px}
+ .kopfrahmen .nav-logo svg{max-width:15rem}
+ .kopfrahmen .nav-status{font-size:.8125rem}
+ .kopfrahmen .profilkopf .profilwahl{font-size:clamp(1rem,5cqi,1.125rem)}
+ .kopfrahmen .profilwahl>*{min-height:48px}
+ .kopfrahmen .betriebspaar a{letter-spacing:.035em;font-size:clamp(1rem,1.3cqi,1.125rem)}
+ .kopfrahmen .betriebspaar b{font-size:1.0625rem}
+ .kopfrahmen .otterlampe[data-angebot]{grid-template-columns:4.25rem minmax(0,1fr) 2.8rem;gap:.8rem}
+ .kopfrahmen .otter-verlauf{padding-block:.65rem;font-size:.875rem}
+ .kopfrahmen .otter-verlauf .glas{width:34px;height:34px}
+ .kopfrahmen .otterlampe[data-angebot] .meldungen{padding-inline:1rem}
+ .kopfrahmen .meldungen #tafel-alle:not([data-meldung]){font-size:1.35rem;font-weight:600}
+ .kopfrahmen .meldungen #tafel-alle:not([data-meldung]) b{font-size:1.2rem}
+ .kopfrahmen #not-halt small{max-width:19ch;justify-self:center;font-size:.875rem;text-wrap:balance}
+}
+
+
 .otterlampe[data-vorrang=rot][data-signal] .otter-verlauf .glas{
  --kern:#fffce6;--glas:#ff4a3d;--licht:#ff332299
 }
