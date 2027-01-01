@@ -6,13 +6,21 @@ Der Dienst behält `qwen3.6:27b-q4_K_M` und `qwen3:8b-q4_K_M`. Eine gespeicherte
 
 ## Direkt aus der Schaltwarte herunterladen
 
-Unter **NeuroSchlopf → Lokale Analysen → Qwen 4 herunterladen** startet der Abruf unter Windows auch tagsüber. Der Klick gilt für diesen Download. Dafür müssen Dienst und lokale Analyse frei sein. Die Schaltwarte bleibt geöffnet. Der Download benötigt beim ersten Mal mindestens 45 GB freien Platz, eine geeignete lokale Ollama-Installation und die freie P40. Er dauert höchstens drei Stunden. Währenddessen pausieren lokale Analysen.
+Unter **NeuroSchlopf → Lokale Analysen → Qwen 4 herunterladen** startet der Abruf unter Windows auch tagsüber. Der Klick startet den Download und plant nach erfolgreichem Abschluss einen einmaligen Nachtvergleich. Dafür müssen Dienst und lokale Analyse frei sein. Die Schaltwarte bleibt geöffnet. Der Download benötigt beim ersten Mal mindestens 45 GB freien Platz, eine geeignete lokale Ollama-Installation und die freie P40. Er dauert höchstens drei Stunden. Währenddessen pausieren lokale Analysen.
 
 Die Fortschrittsanzeige bezieht sich auf den jeweiligen Paketbestandteil. **Download abbrechen** öffnet die Rückfrage im Browser. Bei Bestätigung schließt der Dienst die Steuerleitung genau dieses Laufs. Während einer laufenden Prüfung kann der Abbruch kurz dauern. Das Schließen des Browserfensters beendet den Download nicht. Erneutes Klicken auf den Startknopf verwendet den vorhandenen Eingang mit demselben Manifest weiter.
 
-Die Schaltwarte prüft die Katalogkennung, den vollständigen Manifestabdruck gegen den HTTP-Kopf und den lokalen Modellabdruck. Der Abruf bleibt in `daten/lokal/qwen4-messung/eingang`. Es gibt keine automatische Messung oder Aktivierung. Erst der unten beschriebene Nachtbefehl mit unabhängig bestätigtem SHA-256 übernimmt den vollständigen Eingang ohne erneuten Paketdownload nach `modelle`. Das Nachtfenster und die Journalprüfung für die Messung bleiben bestehen.
+## Automatischer Nachtvergleich
 
-## Vorprüfung im Projektordner
+**Den PC eingeschaltet und wach lassen. Der Dienst bleibt geöffnet.** Das Browserfenster kann geschlossen werden. Ein erfolgreich abgeschlossener Download in der Schaltwarte hinterlegt den Auftrag in `daten/lokale-ki/nachtvergleich-v1`. Wer das Modell mit einer älteren Version geladen hat, kann unter **NeuroSchlopf → Lokale Analysen → Nachtvergleich einplanen** einmalig die vorhandenen Dateien verwenden. Dort lässt sich der Auftrag auch abbrechen.
+
+Der Dienst startet bei Leerlauf ab 01:00 Uhr und vor 04:35 Uhr Frankfurter Zeit. Damit bleiben vor 05:00 Uhr mindestens 25 Minuten. Die Messung läuft in einem getrennten Prozess. Der Dienst bleibt erreichbar. Produktive lokale Analysen warten. Für beide Modelle gelten die Kühlgrenzen, die Kontrolle des Papierjournals und bei aktivem TENTAKEL die GPU-Zusage für den jeweiligen Serverprozess. Ein Abbruch der Steuerleitung beendet den Versuch. Bei einer vorübergehenden Sperre oder Überschreitung der 25 Minuten folgt höchstens ein weiterer Versuch nach mindestens 30 Minuten im nächsten verfügbaren Nachtfenster. Wird der Dienst während der Messung beendet, erscheint der Lauf als unterbrochen.
+
+Der automatische Vergleich prüft das lokale Paket gegen den in [PR #943](https://github.com/Funcry241/DepotSchlopf/pull/943) unabhängig bestätigten Manifestabdruck `2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd` und die einzelnen Dateien gegen das Manifest. Er übernimmt den vollständigen Eingang ohne erneuten Download und bereitet die Testkopie von Qwen 3.6 vor. Für fehlende Dateien muss zusätzlich zu ihrer Größe eine Reserve von 5 GB frei bleiben.
+
+**Aufgaben** und **NeuroSchlopf → Lokale Analysen** zeigen das Ergebnis mit Zeitpunkt, gültigen Antworten, durchschnittlicher Laufzeit pro Beleg bei Kaltstart und Folgelauf sowie Rückfallprobe. Bei einem Abbruch steht dort der Grund. Das Ergebnis bewertet die technische Eignung. Die inhaltliche Richtigkeit muss separat geprüft werden. Der ausführliche Bericht liegt nach erfolgreichem Lauf unter `daten/lokale-ki/qwen4-<Zeit>.txt`. Die produktive Modellwahl bleibt unverändert.
+
+## Optionale manuelle Vorprüfung im Projektordner
 
 ```text
 cargo run --locked -p depot_berater -- lokale-ki qwen4-vorpruefung
@@ -37,7 +45,7 @@ Die Anfrage enthält nur den fest vorgegebenen Modellpfad und technische HTTP-An
 
 Die Vorprüfung endet vor diesem Versuch. Ein späterer Wechsel braucht einen geprüften Modellabdruck sowie Messwerte für die konkrete Hardware. Aus dem Versuch entstehen keine Orders und keine bezahlten Ersatzanfragen.
 
-## Einmalige Nachtmessung mit Papierbelegen
+## Alternative für die manuelle Nachtmessung mit Papierbelegen
 
 Unter Windows meldet `cargo run --locked -p depot_berater -- lokale-ki qwen4-messung` zunächst den freien Platz auf dem Datenlaufwerk. Vor einem **separaten** Download von rund 37 GB müssen mindestens 45 GB frei sein und Otter muss ihn einmalig bestätigen. Die Messung selbst lädt nichts herunter. Qwen 4 muss unter `daten/lokal/qwen4-messung/modelle` bereitstehen. Vor dem ersten Modellstart kopiert die Messung Qwen 3.6 aus `daten/lokal/modelle` selbst. Sie prüft Manifest und Dateien per SHA-256 und benötigt für fehlende Dateien zusätzlich 5 GB Reserve. Bereits vorhandene Dateien werden geprüft und nicht überschrieben. Bei Abbruch können fertig geprüfte Bestandteile im Testordner bleiben. Das Manifest wird zuletzt übernommen. Die aktive Modellwahl bleibt unverändert.
 
@@ -49,7 +57,7 @@ cargo run --locked -p depot_berater -- lokale-ki qwen4-messung <SHA256>
 
 Der Befehl liest einmal eine bis zehn Blindfragen ohne spätere Ergebnisse und ergänzt verschiedene Meldungstitel auf insgesamt 20 Eingaben. Bei einer Blindfrage genügen 19 verschiedene Titel. Ohne beide Arten bricht er ab. Je Modell startet ein eigener lokaler Server auf 127.0.0.1 Port 11436. Lauf eins beginnt mit leerem Modellspeicher, Lauf zwei direkt danach. Die Ladezeit zählt mit. Die Einzelzeiten enthalten die lokale HTTP-Anfrage. Der Speicheranteil stammt aus der Schnittstelle für `ollama ps` und misst keine Rechenlast. Gültig bedeutet eine vollständige Antwort im verlangten Format. Die inhaltliche Qualität wird damit nicht bewertet.
 
-Zum Abbrechen die Datei `daten/lokale-ki/qwen4-abbruch` anlegen. Ein aktiver Dienstport, ein geänderter Journalstand, fehlende Sensorwerte, Kartenwechsel oder die Kühlgrenze stoppen den Versuch. Die Messung hat einschließlich Vorbereitung höchstens 25 Minuten innerhalb des Nachtfensters bis zum Abbruch, danach bleibt Zeit zum Beenden. Zwischen Versuchen liegen mindestens 30 Minuten. Die Zeitmarke bleibt auch bei Abbruch bestehen. Es gibt keine automatische Wiederholung und keine Änderung am Dienst.
+Zum Abbrechen die Datei `daten/lokale-ki/qwen4-abbruch` anlegen. Ein aktiver Dienstport, ein geänderter Journalstand, fehlende Sensorwerte, Kartenwechsel oder die Kühlgrenze stoppen den Versuch. Die Messung hat einschließlich Vorbereitung höchstens 25 Minuten innerhalb des Nachtfensters bis zum Abbruch, danach bleibt Zeit zum Beenden. Zwischen Versuchen liegen mindestens 30 Minuten. Die Zeitmarke bleibt auch bei Abbruch bestehen. Bei manueller Ausführung gibt es keine automatische Wiederholung.
 
 Nur ein vollständiger Durchlauf erzeugt einen neuen Bericht unter `daten/lokale-ki/qwen4-<Zeit>.txt`. Er enthält keine Belegtexte. Qwen 4 muss kalt und warm jeweils mindestens gleich viele gültige Antworten wie Qwen 3.6 liefern und darf pro Beleg höchstens die 1,5-fache Zeit benötigen. Nach dem Beenden von Qwen 4 muss ein falscher Modellabdruck abgewiesen werden, der Start eines absichtlich fehlenden Testmodells lokal mit HTTP 404 scheitern und die erste Antwort des geprüften Qwen 3.6 gültig sein. Diese isolierte Rückfallprobe verändert keine produktiven Aliasnamen. Ohne Nachweis lautet das Ergebnis „verwerfen“. Auch ein bestandener Versuch aktiviert kein Modell.
 

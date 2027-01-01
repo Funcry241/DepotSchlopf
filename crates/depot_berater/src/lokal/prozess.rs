@@ -609,7 +609,7 @@ pub(super) fn anschluesse() -> Result<String, &'static str> {
 pub(super) fn versuch(
     daten: &std::path::Path,
     ablage: &std::path::Path,
-) -> Result<std::process::Child, &'static str> {
+) -> Result<(std::process::Child, String), &'static str> {
     #[cfg(windows)]
     {
         use super::{Json, json, verwaltung};
@@ -639,6 +639,7 @@ pub(super) fn versuch(
             .env("OLLAMA_MAX_LOADED_MODELS", "1")
             .env("OLLAMA_KEEP_ALIVE", "3m")
             .spawn()
+            .map(|kind| (kind, id.to_owned()))
             .map_err(|_| "Server")
     }
     #[cfg(not(windows))]

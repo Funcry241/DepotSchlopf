@@ -59,7 +59,7 @@ fn vorbereiten(daten: &Path, args: &[String]) -> Ergebnis<()> {
     eingang::frei(&ziel)?;
     let paket = qwen4::abrufen(true)?;
     let sha = paket.digest.as_str();
-    if !sha.starts_with("2590105c1e3f") || vorgabe.is_some_and(|wert| wert != sha) {
+    if vorgabe.unwrap_or(super::SHA) != sha {
         return Err("Manifest weicht vom bestätigten Abdruck ab");
     }
     eingang::binden(&ziel, sha)?;

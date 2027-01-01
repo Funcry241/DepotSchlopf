@@ -1,4 +1,4 @@
-//! Ein Klick startet nur den Transfer in den getrennten Eingang.
+//! Erst ein erfolgreicher Transfer plant den Nachtvergleich ein.
 use super::{Anzeige, Dienst, PoisonError, download, maskiere};
 use std::io::Write as _;
 use std::process::ChildStdin;
@@ -42,13 +42,14 @@ impl Stand {
             None => (maskiere(&self.meldung), "Qwen 4 herunterladen"),
         };
         format!(
-            r#"<form method="post" action="/neuroschlopf/lokal"><input type="hidden" name="t" value="{token}"><p role="status">{zusatz}</p><button name="aktion" value="qwen4-start">{aktion}</button> · rund 37 GB · getrennte Testablage, keine Aktivierung</form>"#
+            r#"<form method="post" action="/neuroschlopf/lokal"><input type="hidden" name="t" value="{token}"><p role="status">{zusatz}</p><button name="aktion" value="qwen4-start">{aktion}</button> · rund 37 GB · automatischer Nachtvergleich von 1 bis 5 Uhr · keine Aktivierung</form>"#
         )
     }
 }
 
 pub(super) fn start(d: &Dienst, a: &mut Anzeige) {
     let auftrag = d.lokale_ki_starter();
+    let daten = d.wurzel.join("daten");
     let mut fehler = Stand {
         meldung: "Qwen-4-Download konnte nicht gestartet werden.".into(),
         ..Stand::default()
@@ -95,8 +96,9 @@ pub(super) fn start(d: &Dienst, a: &mut Anzeige) {
                 .messung
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            let meldung = if ok {
-                "Qwen 4 vollständig im Testeingang. Modellwahl unverändert.".into()
+            let meldung = if ok && a.qwen.leitung.is_some() {
+                a.nacht.planen(&daten);
+                String::new()
             } else if a.qwen.leitung.is_none() {
                 "Download abgebrochen. Erneut klicken, um fortzusetzen.".into()
             } else if grund.is_empty() {

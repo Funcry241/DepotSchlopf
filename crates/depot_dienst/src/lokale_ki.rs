@@ -9,6 +9,7 @@ mod kuehlung;
 mod lernprobe;
 mod messung;
 mod muster;
+mod nacht;
 mod ollama;
 mod papierlernen;
 pub(crate) use papierlernen::widerspruch;
@@ -46,6 +47,7 @@ const FEHLER: &str = "Die lokale Analyse konnte nicht abgeschlossen werden.";
 #[derive(Debug, Default)]
 pub(crate) struct Anzeige {
     qwen: qwen4::Stand,
+    nacht: nacht::Plan,
     gpu: kuehlung::Anzeige,
     transfer: Option<download::Transfer>,
     vorrang: bool,
@@ -57,9 +59,17 @@ pub(crate) struct Anzeige {
 }
 
 impl Anzeige {
+    pub(crate) fn laden(daten: &Path) -> Self {
+        Self {
+            nacht: nacht::Plan::laden(daten),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn stand(&self) -> impl std::hash::Hash + '_ {
         (
             self.qwen.status(),
+            self.nacht.status(),
             self.betrieb,
             self.geprueft,
             self.schritt,
@@ -70,7 +80,7 @@ impl Anzeige {
     }
 
     pub(crate) fn aktiv(&self) -> bool {
-        self.betrieb != Betrieb::Ruhe || self.qwen.aktiv()
+        self.betrieb != Betrieb::Ruhe || self.qwen.aktiv() || self.nacht.aktiv()
     }
 }
 
@@ -266,6 +276,7 @@ pub(crate) fn arbeite(dienst: &Dienst) {
             && let Some(jetzt) = crate::jetzt()
         {
             zuletzt = seit.elapsed();
+            nacht::takt(dienst, jetzt);
             takt::automatisch(dienst, jetzt);
         }
         takt::vorrang(dienst);
@@ -339,8 +350,14 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
                 );
             }
         }
+        Some("nacht-stopp") if !aufgaben && felder.len() == 3 => {
+            anzeige.nacht.stoppen(&daten, feld(felder, "lauf"));
+        }
+        Some("nacht-plan") if !aufgaben && felder.len() == 2 && !anzeige.aktiv() => {
+            anzeige.nacht.planen(&daten);
+        }
         Some("qwen4-start") if !aufgaben && felder.len() == 2 => {
-            if anzeige.aktiv() || !takt::frei(dienst) {
+            if anzeige.aktiv() || anzeige.nacht.geplant() || !takt::frei(dienst) {
                 return crate::seiten::gemeinsamer_fehler(
                     409,
                     "Dienst beschäftigt. Bitte nach dem laufenden Auftrag erneut starten.",
@@ -378,7 +395,15 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
             .lokale_ki
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        html.push_str(&a.qwen.html(&dienst.token, a.transfer.as_ref()));
+        if !a.nacht.geplant()
+            && !a.nacht.aktiv()
+            && !daten.join("lokal/qwen4-messung/modelle").is_dir()
+        {
+            html.push_str(&a.qwen.html(&dienst.token, a.transfer.as_ref()));
+        }
+        if !a.qwen.aktiv() {
+            html.push_str(&a.nacht.html(Some(&dienst.token)));
+        }
     }
     if let Some(plan) = Steuerung::laden(&daten) {
         html.push_str(&lokalstatus(&plan));
@@ -504,7 +529,16 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
     };
     format!(
         "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button> <button name=\"aktion\" value=\"{s4}\">{titel_s4}</button></form><p>S4 vergleicht ab der nächsten Papier-Erstfrage drei Lerntexte im lokalen Abendlauf. Nur mit laufender lokaler KI und großem Modell. Bei Zeitmangel bleibt der Tag offen. Keine Orders.</p>{kosten}",
-        format_args!("{}{}", dienst.tentakel.lampe(), lokalstatus(&plan))
+        format_args!(
+            "{}{}{}",
+            dienst.tentakel.lampe(),
+            lokalstatus(&plan),
+            dienst
+                .lokale_ki
+                .try_lock()
+                .map(|a| a.nacht.html(None))
+                .unwrap_or_default()
+        )
     )
 }
 
@@ -708,9 +742,21 @@ mod tests {
                     qwen4-download)
                         test "$2" = "--schaltwarte" || exit 3
                         test "$(head -c5)" = START || exit 4
+                        if [ "$MODUS" = nacht ]; then exit 0; fi
                         echo "Transfer 2 5 1" >&2
                         cat >/dev/null
                         exit 1 ;;
+                    qwen4-messung)
+                        test "$2" = "--nacht" || exit 3
+                        test "$(head -c5)" = START || exit 4
+                        echo nacht >> "$ORT/starts"
+                        for modell in qwen4:35b-a3b-q4_K_M qwen3.6:27b-q4_K_M; do
+                            for s in "GPU 77 P40 $modell" GPU-Fertig GPU-Ende; do
+                                echo "$s" >&2
+                                test "$(head -c8 | wc -c)" -eq 8 || exit 6
+                            done
+                        done
+                        echo "Ergebnis Technische Kriterien erfüllt · 20/20 gültig" >&2 ;;
                     temperatur)
                         grad=51
                         if [ -f "$ORT/heiss" ]; then grad=70; fi
@@ -763,6 +809,42 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn qwen4_download_neustart_nacht_und_morgenergebnis() -> Result<(), String> {
+        let ort = std::env::temp_dir().join(crate::neues_token());
+        let d = probedienst(&ort, "nacht");
+        let uhr = |h| Zeitpunkt::neu(Datum::neu(2027, 1, 1).ok_or("Tag")?, h, 0, 0).ok_or("Zeit");
+        post(
+            &d,
+            &[
+                ("t".into(), "lokal".into()),
+                ("aktion".into(), "qwen4-start".into()),
+            ],
+            uhr(13)?,
+            false,
+        );
+        warte_auf_ruhe(&d)?;
+        drop(d);
+        let d = probedienst(&ort, "nacht");
+        assert!(inhalt(&d, uhr(13)?).contains("Vergleich eingeplant"));
+        nacht::takt(&d, uhr(13)?);
+        assert!(!ort.join("starts").exists());
+        nacht::takt(&d, uhr(1)?);
+        nacht::takt(&d, uhr(1)?);
+        warte_auf_ruhe(&d)?;
+        drop(d);
+        let d = probedienst(&ort, "nacht");
+        nacht::takt(&d, uhr(2)?);
+        assert!(aufgabenschalter(&d).contains("20/20 gültig"));
+        assert!(inhalt(&d, uhr(9)?).contains("Modellwahl unverändert"));
+        assert_eq!(
+            std::fs::read_to_string(ort.join("starts")).map_err(|e| e.to_string())?,
+            "nacht\n"
+        );
+        std::fs::remove_dir_all(ort).map_err(|e| e.to_string())
     }
 
     #[cfg(unix)]

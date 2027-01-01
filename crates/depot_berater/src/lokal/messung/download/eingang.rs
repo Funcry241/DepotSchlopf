@@ -93,7 +93,7 @@ pub(super) fn platz(frei: u64, geladen: u64, bytes: u64) -> Ergebnis<()> {
     Ok(())
 }
 
-pub(super) fn stand(eingang: &Path, paket: &Paket) -> Ergebnis<(u64, bool)> {
+pub(in crate::lokal::messung) fn stand(eingang: &Path, paket: &Paket) -> Ergebnis<(u64, bool)> {
     if !meta(eingang)?.is_some_and(|m| m.is_dir()) {
         return Err("Eingang fehlt");
     }
