@@ -2,7 +2,7 @@
 use super::super::verwaltung::qwen4::bestandteile;
 use super::{
     ALT, Ergebnis, Path,
-    download::eingang::{meta, ordner},
+    download::eingang::{ALT_PFAD as BASIS, V2_PFAD, meta, ordner},
     fs, prozess, schutz,
 };
 use depot_kern::abdruck::{Sha256Abdruck, sha256_hex};
@@ -10,7 +10,6 @@ use std::io::{Read as _, Write as _};
 use std::time::{Duration, Instant};
 
 const RESERVE: u64 = 5_000_000_000;
-const BASIS: &str = "manifests/registry.ollama.ai/library";
 
 pub(super) fn bereit(daten: &Path, ziel: &Path, wache: &schutz::Wache<'_>) -> Ergebnis<()> {
     geprueft(daten, ziel, wache, ALT)
@@ -24,7 +23,7 @@ pub(super) fn kandidat(
 ) -> Ergebnis<()> {
     geprueft(daten, ziel, wache, (super::NEU, super::SHA))?;
     if eingang {
-        let pfad = ziel.join(BASIS).join(super::NEU.replace(':', "/"));
+        let pfad = vorlage(ziel, super::NEU)?.ok_or("Qwen-4-Manifest fehlt")?;
         let bytes = fs::read(pfad).map_err(|_| "Qwen-4-Manifest fehlt")?;
         if sha256_hex(&bytes) != super::SHA {
             return Err("Qwen-4-Abdruck");
@@ -82,6 +81,29 @@ fn verzeichnis(p: &Path) -> Ergebnis<()> {
     Ok(())
 }
 
+// Wie Ollama zuerst V2 verwenden. Bei einer falschen V2-Datei nie auf den alten Namen ausweichen.
+fn vorlage(root: &Path, modell: &str) -> Ergebnis<Option<std::path::PathBuf>> {
+    let (name, tag) = modell.split_once(':').ok_or("Modellkennung")?;
+    'baum: for basis in [V2_PFAD, BASIS] {
+        let mut p = root.to_owned();
+        for teil in basis.split('/').chain([name]) {
+            p.push(teil);
+            let Some(m) = meta(&p)? else { continue 'baum };
+            if !m.is_dir() {
+                return Err("Modellordner fehlt");
+            }
+        }
+        p.push(tag);
+        if let Some(m) = meta(&p)? {
+            if !m.is_file() || m.len() > 65536 {
+                return Err("Modellmanifest ungültig");
+            }
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
+}
+
 fn kopieren(
     quelle: &Path,
     ziel: &Path,
@@ -90,32 +112,22 @@ fn kopieren(
     pruefen: &mut impl FnMut() -> Ergebnis<()>,
 ) -> Ergebnis<()> {
     let (name, tag) = modell.0.split_once(':').ok_or("Modellkennung")?;
-    let mut pfad = ziel.to_owned();
-    for teil in BASIS.split('/') {
-        pfad.push(teil);
-        verzeichnis(&pfad)?;
-    }
     verzeichnis(&ziel.join("blobs"))?;
-    let manifest = pfad.join(name).join(tag);
-    let mut vorhanden = false;
-    if meta(&pfad.join(name))?.is_some() {
-        verzeichnis(&pfad.join(name))?;
-        vorhanden = meta(&manifest)?.is_some();
-    }
-    if modell.0 == super::NEU && !vorhanden {
-        return Err("Qwen-4-Manifest fehlt");
-    }
-    let alt = if vorhanden { ziel } else { quelle };
-    verzeichnis(alt)?;
-    verzeichnis(&alt.join("blobs"))?;
-    let mut vorlage = alt.join("manifests");
-    for teil in ["registry.ollama.ai", "library", name, tag] {
-        verzeichnis(&vorlage)?;
-        vorlage.push(teil);
-    }
-    if !meta(&vorlage)?.is_some_and(|m| m.is_file() && m.len() <= 65536) {
-        return Err("Modellmanifest fehlt oder ist ungültig");
-    }
+    let bestehend = vorlage(ziel, modell.0)?;
+    let vorhanden = bestehend.is_some();
+    let (alt, vorlage) = if let Some(p) = bestehend {
+        (ziel, p)
+    } else {
+        if modell.0 == super::NEU {
+            return Err("Qwen-4-Manifest fehlt");
+        }
+        verzeichnis(quelle)?;
+        verzeichnis(&quelle.join("blobs"))?;
+        (
+            quelle,
+            vorlage(quelle, modell.0)?.ok_or("Modellmanifest fehlt oder ist ungültig")?,
+        )
+    };
     let bytes = fs::read(&vorlage).map_err(|_| "Manifest nicht lesbar")?;
     if sha256_hex(&bytes) != modell.1 {
         return Err("Falscher Modellstand");
@@ -151,7 +163,12 @@ fn kopieren(
     }
     pruefen()?;
     if !vorhanden {
-        ordner(&pfad.join(name))?;
+        let mut pfad = ziel.to_owned();
+        for teil in BASIS.split('/').chain([name]) {
+            pfad.push(teil);
+            ordner(&pfad)?;
+        }
+        let manifest = pfad.join(tag);
         datei_kopieren(
             &temp,
             &vorlage,
@@ -305,6 +322,13 @@ mod tests {
         );
         assert!(!z.join(&m).exists());
         fs::write(q.join(&blob), "gguf")?;
+        let v2 = q.join(V2_PFAD).join("qwen3.6");
+        fs::create_dir_all(&v2)?;
+        let original = v2.join("27b-q4_K_M");
+        fs::write(&original, "falsch")?;
+        assert_eq!(versuch(u64::MAX, &mut ok), Err("Falscher Modellstand"));
+        fs::write(&original, &text)?;
+        fs::write(q.join(&m), "Kompatibilitätsvermerk")?;
         assert_eq!(versuch(u64::MAX, &mut ok), Ok(()));
         assert_eq!(fs::read_to_string(z.join(&m))?, text);
         assert_eq!(versuch(0, &mut ok), Ok(()));
@@ -313,7 +337,8 @@ mod tests {
         assert_eq!(fs::read(z.join(&blob))?, b"alt!");
         assert_eq!(fs::read(q.join(&blob))?, b"gguf");
         assert_eq!(fs::read(z.join(gemeinsam))?, b"cfg");
-        assert_eq!(fs::read_to_string(q.join(m))?, text);
+        assert_eq!(fs::read_to_string(q.join(m))?, "Kompatibilitätsvermerk");
+        assert_eq!(fs::read_to_string(original)?, text);
         fs::remove_dir_all(root)
     }
 }

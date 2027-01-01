@@ -44,7 +44,7 @@ pub(in crate::lokal) fn lauf(daten: &Path, args: &[String]) -> ExitCode {
     println!("{}", speicher(&prozess::gpu()));
     println!("Offen bleiben Speicherbedarf und Laufzeit unter GPUSchlopf.");
     if online {
-        match abrufen(false) {
+        match anfordern().and_then(auswerten) {
             Ok(Paket { digest, bytes, .. }) => {
                 println!("Manifest-SHA-256  {digest}");
                 println!("Summe der Paketbestandteile  {bytes} Byte");
@@ -87,27 +87,31 @@ pub(in crate::lokal) struct Paket {
     pub(in crate::lokal) teile: Vec<(String, u64)>,
 }
 
-pub(in crate::lokal) fn abrufen(kopf_pflicht: bool) -> Result<Paket, &'static str> {
+fn anfordern() -> Result<ureq::http::Response<ureq::Body>, &'static str> {
     let url = format!("https://registry.ollama.ai/v2/library/qwen4/manifests/{TAG}");
-    let antwort = agent(Duration::from_secs(12))
+    agent(Duration::from_secs(12))
         .get(url)
         .header(
             "Accept",
             "application/vnd.docker.distribution.manifest.v2+json",
         )
         .call()
-        .map_err(|_| "Ollama-Registry nicht erreichbar")?;
-    pruefen(antwort, kopf_pflicht)
+        .map_err(|_| "Ollama-Registry nicht erreichbar")
+}
+
+pub(in crate::lokal) fn abrufen(vorgabe: &str) -> Result<Paket, &'static str> {
+    pruefen(anfordern()?, vorgabe)
 }
 
 fn pruefen(
     antwort: ureq::http::Response<ureq::Body>,
-    kopf_pflicht: bool,
+    vorgabe: &str,
 ) -> Result<Paket, &'static str> {
-    if kopf_pflicht && !antwort.headers().contains_key("Docker-Content-Digest") {
-        return Err("Docker-Content-Digest fehlt");
+    let paket = auswerten(antwort)?;
+    if paket.digest != vorgabe {
+        return Err("Manifest weicht vom bestätigten Abdruck ab");
     }
-    auswerten(antwort)
+    Ok(paket)
 }
 
 fn auswerten(mut antwort: ureq::http::Response<ureq::Body>) -> Result<Paket, &'static str> {
@@ -180,24 +184,34 @@ mod tests {
     }
 
     #[test]
-    fn download_erfordert_genau_einen_abdruck() -> Result<(), ureq::http::Error> {
+    fn download_ohne_kopf_nur_mit_vollstaendiger_freigabe() {
         let text = muster();
-        let kopf = format!("sha256:{}", sha256_hex(text.as_bytes()));
-        assert!(pruefen(Response::new(Body::builder().data(text.clone())), true).is_err());
+        let digest = sha256_hex(text.as_bytes());
+        let ohne = |s: &str| Response::new(Body::builder().data(s.to_owned()));
+        assert!(pruefen(ohne(&text), &digest).is_ok());
+        assert!(pruefen(ohne(&text), &digest[..12]).is_err());
+        assert!(pruefen(ohne(&format!("{text}\n")), &digest).is_err());
+    }
+
+    #[test]
+    fn download_prueft_kopf_und_freigabe_getrennt() -> Result<(), ureq::http::Error> {
+        let text = muster();
+        let digest = sha256_hex(text.as_bytes());
+        let kopf = format!("sha256:{digest}");
+        let mit = |wert: &str| {
+            Response::builder()
+                .header("Docker-Content-Digest", wert)
+                .body(Body::builder().data(text.clone()))
+        };
         let doppelt = Response::builder()
             .header("Docker-Content-Digest", &kopf)
             .header("Docker-Content-Digest", &kopf)
             .body(Body::builder().data(text.clone()))?;
-        assert!(pruefen(doppelt, true).is_err());
-        let korrekt = Response::builder()
-            .header("Docker-Content-Digest", &kopf)
-            .body(Body::builder().data(text))?;
-        let parameter = kopf.trim_start_matches("sha256:");
-        assert_eq!(
-            pruefen(korrekt, true).map(|p| p.digest),
-            Ok(parameter.to_owned())
-        );
-        assert_eq!(parameter.len(), 64);
+        assert!(pruefen(doppelt, &digest).is_err());
+        let falsch = "0".repeat(64);
+        assert!(pruefen(mit(&format!("sha256:{falsch}"))?, &digest).is_err());
+        assert!(pruefen(mit(&kopf)?, &falsch).is_err());
+        assert!(pruefen(mit(&kopf)?, &digest).is_ok());
         Ok(())
     }
 

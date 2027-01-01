@@ -1,0 +1,8 @@
+klasse: Funktion
+zweck: Qwen-4-Manifest auch ohne HTTP-Abdruck gegen den vollständigen freigegebenen SHA-256 prüfen
+pfade:
+crates/depot_berater/src/lokal/messung/download/eingang.rs
+crates/depot_berater/src/lokal/messung/kopie.rs
+crates/depot_berater/src/lokal/messung/download.rs
+crates/depot_berater/src/lokal/verwaltung/qwen4.rs
+docs/qwen4-vorbereitung.md
