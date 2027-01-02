@@ -727,7 +727,7 @@ fn sammeln(
             "Lokale KI",
             "Papiergeld",
             "",
-            crate::lokale_ki::aufgabenschalter(d),
+            crate::lokale_ki::aufgabenstatus(d),
         )
         .als(StandDerAufgabe::Jederzeit),
     );

@@ -340,7 +340,7 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
             if lernprobe::schalten(&daten, (aktion == "s4-an").then_some(jetzt)).is_err() {
                 return crate::seiten::gemeinsamer_fehler(
                     409,
-                    "S4-Einstellung konnte nicht gespeichert werden.",
+                    "Der Lerntextvergleich konnte nicht gespeichert werden.",
                 );
             }
         }
@@ -404,7 +404,7 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
         _ => {}
     }
     if aufgaben {
-        umleitung("/aufgaben#lokale-ki-schalter")
+        umleitung("/einrichtung#ki-betrieb")
     } else if matches!(
         feld(felder, "aktion"),
         Some("qwen4-jetzt" | "qwen4-start" | "qwen4-stopp" | "nacht-plan" | "nacht-stopp")
@@ -436,7 +436,11 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     if let Some(plan) = Steuerung::laden(&daten) {
         html.push_str(&lokalstatus(&plan));
         if let Some(tag) = jetzt.frankfurt_tag() {
-            let _ = write!(html, "<p>{}</p>", lernprobe::status(&daten, tag));
+            let _ = write!(
+                html,
+                r#"<p>{} · <a href="/einrichtung#ki-betrieb">Einstellungen</a></p>"#,
+                lernprobe::status(&daten, tag)
+            );
         }
         let a = dienst
             .lokale_ki
@@ -536,7 +540,23 @@ fn lokalstatus(p: &Steuerung) -> String {
     )
 }
 
-pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
+pub(crate) fn aufgabenstatus(dienst: &Dienst) -> String {
+    let daten = dienst.wurzel.join("daten");
+    let status = Steuerung::laden(&daten).as_ref().map_or_else(
+        || "<p>Einstellungen nicht lesbar.</p>".to_owned(),
+        lokalstatus,
+    );
+    let lerntext = if lernprobe::aktiv(&daten).is_some() {
+        "eingeschaltet"
+    } else {
+        "ausgeschaltet"
+    };
+    format!(
+        r#"{status}<p>Lerntextvergleich · {lerntext} · <a href="/einrichtung#ki-betrieb">Lokale KI einstellen</a></p>"#
+    )
+}
+
+pub(crate) fn betriebseinstellungen(dienst: &Dienst) -> String {
     let Some(plan) = Steuerung::laden(&dienst.wurzel.join("daten")) else {
         return "<p>Einstellungen nicht lesbar.</p>".into();
     };
@@ -558,8 +578,8 @@ pub(crate) fn aufgabenschalter(dienst: &Dienst) -> String {
         ("abend", "Nur abends prüfen")
     };
     format!(
-        "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button> <button name=\"aktion\" value=\"{s4}\">{titel_s4}</button></form><p>Der Lerntextvergleich (S4) vergleicht ab der nächsten Papier-Erstfrage drei Lerntexte im lokalen Abendlauf. Nur mit laufender lokaler KI und großem Modell. Bei Zeitmangel bleibt der Tag offen. Keine Orders.</p>{kosten}",
-        format_args!("{}{}", dienst.tentakel.lampe(), lokalstatus(&plan))
+        "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button> <button name=\"aktion\" value=\"{s4}\">{titel_s4}</button></form><p>Der Lerntextvergleich (S4) stellt ab der nächsten Papier-Erstfrage dieselbe Frage ohne Zusatz, mit Terminhinweis und mit Hinweis zu Gewinnwarnungen. Er läuft abends mit einem großen lokalen Modell. Bei Zeitmangel bleibt der Tag offen. Keine Orders.</p>{kosten}",
+        lokalstatus(&plan)
     )
 }
 

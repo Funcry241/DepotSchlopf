@@ -19,7 +19,31 @@ fn lokale_ki_startet_beim_lesen_und_mit_fremdem_token_nichts() -> Result<(), Str
     let zeit = donnerstag(10, 0)?;
     assert!(!get(&d, "/neuroschlopf", zeit).contains("Lokale KI einschalten"));
     let aufgaben = get(&d, "/aufgaben", zeit);
-    assert!(aufgaben.contains(if cfg!(windows) {
+    assert!(aufgaben.contains("/einrichtung#ki-betrieb"));
+    assert!(!aufgaben.contains(r#"action="/aufgaben/lokale-ki""#));
+    let einrichtung = get(&d, "/einrichtung", zeit);
+    assert_eq!(
+        einrichtung
+            .matches(r#"action="/aufgaben/lokale-ki""#)
+            .count(),
+        2
+    );
+    for formular in einrichtung.split(r#"action="/aufgaben/lokale-ki""#).skip(1) {
+        let (felder, _) = formular.split_once("</form>").ok_or("Formularende fehlt")?;
+        assert!(felder.contains(&format!(r#"name="t" value="{TOKEN}""#)));
+        if felder.contains(r#"name="strompreis""#) {
+            assert!(felder.contains(r#"name="aktion" value="strompreis""#));
+        } else {
+            assert!(felder.contains(r#"name="aktion" value="s4-an""#));
+            assert!(felder.contains(r#"name="aktion" value="abend""#));
+            assert!(felder.contains(if cfg!(windows) {
+                r#"name="aktion" value="aus""#
+            } else {
+                r#"name="aktion" value="an""#
+            }));
+        }
+    }
+    assert!(einrichtung.contains(if cfg!(windows) {
         "Lokale KI ausschalten"
     } else {
         "Lokale KI einschalten"
@@ -577,9 +601,9 @@ fn strompreis_ist_nur_eine_lokale_rechengroesse() -> Result<(), String> {
         text(&behandle(&d, &Attrappe::default(), &a, zeit))
     };
     assert!(anfrage("33%2C75").starts_with("HTTP/1.1 303"));
-    assert!(get(&d, "/aufgaben", zeit).contains(r#"value="33,75""#));
+    assert!(get(&d, "/einrichtung", zeit).contains(r#"value="33,75""#));
     assert!(anfrage("12.345").starts_with("HTTP/1.1 409"));
-    assert!(get(&d, "/aufgaben", zeit).contains(r#"value="33,75""#));
+    assert!(get(&d, "/einrichtung", zeit).contains(r#"value="33,75""#));
     assert!(anfrage("").starts_with("HTTP/1.1 303"));
     assert!(!wurzel.join("daten/lokale-ki/steuerung.json").exists());
     Ok(())
