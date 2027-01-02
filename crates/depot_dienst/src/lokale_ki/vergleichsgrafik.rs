@@ -32,12 +32,12 @@ pub(super) fn grafik(text: &str) -> String {
         return format!("<p>Zu wenig Läufe · {anzahl} von 4 Messwerten verfügbar.</p>");
     };
     if n != m || n != o || n != p {
-        return "<p>4 Läufe · Unterschiedliche Stichprobenumfänge. Kein direkter Vergleich.</p>"
+        return "<p>Einzelmessungen · Unterschiedliche Stichprobenumfänge. Kein direkter Vergleich.</p>"
             .into();
     }
     let max = kalt.max(warm).max(alt).max(folge).max(1);
     let mut html = format!(
-        r#"<figure><figcaption>4 Läufe · je {n} Belege · Zeit pro Beleg in Millisekunden. Kürzer ist schneller.</figcaption><svg viewBox="0 0 480 148" width="100%" role="img" aria-label="Kaltstart und Folgelauf im Vergleich" fill="currentColor" font-size="14">"#
+        r#"<figure><figcaption>Je Modell ein Kalt- und ein Warmlauf · Einzelmessung mit je {n} Belegen · Zeit pro Beleg in Millisekunden. Kürzer ist schneller.</figcaption><svg viewBox="0 0 480 148" width="100%" role="img" aria-label="Kaltstart und Folgelauf im Vergleich" fill="currentColor" font-size="14">"#
     );
     for (titel, y, ms, farbe) in [
         ("Kalt · Qwen 4", 20, kalt, "#9acdb5"),
@@ -66,6 +66,7 @@ fn nur_vollstaendige_vergleiche_zeichnen() {
     let alle = format!(
         "{kalt}, warm 20/20 gültig, Ø 449 ms/Beleg · Qwen 3.6 kalt 20/20 gültig, Ø 1990 ms/Beleg, warm 20/20 gültig, Ø 1152 ms/Beleg"
     );
+    assert!(grafik(&alle).contains("Je Modell ein Kalt- und ein Warmlauf · Einzelmessung"));
     assert_eq!(grafik(&alle).matches("<rect ").count(), 4);
     assert!(!grafik(&alle.replacen("20/20", "9/10", 1)).contains("<svg"));
 }

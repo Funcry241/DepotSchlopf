@@ -446,3 +446,39 @@ fn pruefe_export(
     );
     Ok(())
 }
+
+#[test]
+fn lernstand_liest_alle_vier_verfahren_ohne_umschaltung() -> Result<(), String> {
+    probe(|daten| {
+        let tag = Datum::neu(2026, 1, 5).ok_or("Tag")?;
+        let stand = Stand::default();
+        let buch = [(Art::Abschluss, format!("{tag};100;{}", "0".repeat(64)))];
+        for (name, _, _) in WEGE {
+            let pfad = daten.join("papier/bewaehrung").join(name);
+            fs::create_dir_all(&pfad).map_err(|e| e.to_string())?;
+            fs::write(
+                pfad.join("start.in"),
+                format!("{name} {tag} Start 1 40 2 3 100 {}\n", "01".repeat(32)),
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let mut schreiber = Schreiber::default();
+        schreiber.aktualisiere(daten, &stand, &[], zeit(tag, 8)?);
+        schreiber.aktualisiere(daten, &stand, &buch, zeit(tag, 19)?);
+        for (name, verfahren, _) in WEGE {
+            assert_eq!(
+                schreiber::mit_phase(daten, &stand, &buch, tag, name, verfahren)?.1,
+                Phase::Schatten
+            );
+        }
+        let beginn = std::time::Instant::now();
+        for _ in 0..100 {
+            assert!(lernstand(daten, &stand, &buch, tag).is_empty());
+        }
+        println!(
+            "Lernstand S1 bis S4, 100 Auswertungen mit je einem abgeschlossenen Tag in {:?}",
+            beginn.elapsed()
+        );
+        Ok(())
+    })
+}
