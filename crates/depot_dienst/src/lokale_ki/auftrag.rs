@@ -178,6 +178,16 @@ impl Auftrag {
             return Err("abbruch");
         }
         let klasse = self.klasse()?;
+        self.modellstart(klasse, &versionen, uhr)
+            .map_err(|grund| startfehler(klasse, grund, &self.a, &self.daten))
+    }
+
+    fn modellstart(
+        &mut self,
+        klasse: &str,
+        versionen: &Json,
+        uhr: &mut super::download::Uhr,
+    ) -> Result<ollama::Server, &'static str> {
         let mib = if klasse == "klein" {
             KLEIN_MIB
         } else {
@@ -208,29 +218,7 @@ impl Auftrag {
                 quelle,
                 gross,
             },
-        ) = match ollama::Server::vorbereiten(start, klasse, &self.abbruch, &versionen, uhr) {
-            Err(grund)
-                if klasse == "vier"
-                    && matches!(
-                        grund,
-                        "modell"
-                            | "integritaet"
-                            | "speicher"
-                            | "probefrist"
-                            | "laden"
-                            | "kopierfrist"
-                            | "downloadfrist"
-                    ) =>
-            {
-                // Keine Arbeit für die Reserve unter der Zusage von Qwen 4.
-                let reserve = super::wahl::Wahl::Reserve;
-                let mut a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
-                a.wahl = reserve;
-                reserve.speichern(&self.daten).map_err(|_| "ablage")?;
-                return Err(grund);
-            }
-            sonst => sonst?,
-        };
+        ) = ollama::Server::vorbereiten(start, klasse, &self.abbruch, versionen, uhr)?;
         if !aufraeumen(&aktiver_start, &self.daten) {
             server.stoppen().map_err(|_| "abbau")?;
             return Err("entladung");
@@ -725,6 +713,54 @@ fn pakettempo_und_abendbudget() {
     assert_eq!(anpassen(3, 3, s(10), true), 3);
     assert_eq!(anpassen(1, 1, s(60), false), 1);
 }
+
+// Erst im nächsten Auftrag mit eigener GPU-Zusage auf Qwen 3.6 zurückfallen.
+fn startfehler(
+    klasse: &str,
+    grund: &'static str,
+    zustand: &Zustand,
+    daten: &std::path::Path,
+) -> &'static str {
+    if klasse == "vier" && grund != "abbruch" {
+        let reserve = super::wahl::Wahl::Reserve;
+        zustand.lock().unwrap_or_else(PoisonError::into_inner).wahl = reserve;
+        // Ein ungeklärtes Prozessende muss die GPU-Freigabe weiter sperren.
+        if reserve.speichern(daten).is_err() && grund != "abbau" {
+            return "ablage";
+        }
+    }
+    grund
+}
+
+#[test]
+fn qwen4_startfehler_merkt_reserve_auch_nach_neustart_vor() -> Result<(), String> {
+    use super::wahl::Wahl;
+    let daten = std::env::temp_dir().join(crate::neues_token());
+    let zustand = Zustand::default();
+    let wahl = || zustand.lock().unwrap_or_else(PoisonError::into_inner).wahl;
+    for grund in [
+        "tentakel",
+        "installation",
+        "offline",
+        "port",
+        "modell",
+        "unbekannt",
+    ] {
+        zustand.lock().unwrap_or_else(PoisonError::into_inner).wahl = Wahl::Vier;
+        Wahl::Vier.speichern(&daten)?;
+        assert_eq!(startfehler("vier", "abbruch", &zustand, &daten), "abbruch");
+        assert_eq!(startfehler("klein", grund, &zustand, &daten), grund);
+        assert_eq!(wahl(), Wahl::Vier);
+        assert_eq!(Wahl::laden(&daten, ""), Wahl::Vier);
+        assert_eq!(startfehler("vier", grund, &zustand, &daten), grund);
+        assert_eq!(wahl(), Wahl::Reserve);
+        let nach_neustart = Wahl::laden(&daten, "");
+        assert_eq!(nach_neustart, Wahl::Reserve);
+        assert_eq!(nach_neustart.klasse("gross", true), "gross");
+    }
+    std::fs::remove_dir_all(daten).map_err(|e| e.to_string())
+}
+
 fn modellklasse(frei_mib: u64) -> Option<&'static str> {
     match frei_mib {
         GROSS_MIB.. => Some("gross"),
