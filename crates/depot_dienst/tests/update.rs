@@ -5188,7 +5188,8 @@ test('Chrome · CPU für Wertwechsel bleibt unter zwei Prozent eines Kerns',asyn
     const {sessionId}=await senden('Target.attachToTarget',{targetId,flatten:true});
     const cdp=(m,p)=>senden(m,p,sessionId);
     const js=async expression=>(await cdp('Runtime.evaluate',{expression,returnByValue:true})).result.value;
-    await cdp('Performance.enable');
+    const hz=Number(require('node:child_process').execFileSync('getconf',['CLK_TCK'],{encoding:'utf8'}));
+    assert.ok(Number.isSafeInteger(hz) && hz>0,'Ungültige Linux-Taktfrequenz');
     await js(`document.head.innerHTML='<style></style>';
       document.head.firstChild.textContent=${JSON.stringify(css)};
       document.body.innerHTML='<main><div id="probe"></div></main>';
@@ -5200,11 +5201,29 @@ test('Chrome · CPU für Wertwechsel bleibt unter zwei Prozent eines Kerns',asyn
           const wert=i===0?n:i;
           return '<span data-schluessel="feld-'+i+'" data-roh="'+wert+'">'+wert+' € </span>';
         }).join(''),true);
+        if(!ziel.getBoundingClientRect().height)throw Error('Unsichtbare Messfläche');
         return ziel.querySelectorAll('[data-wechsel]').length;
       }
       stand(1);`);
     const pause=ms=>new Promise(ok=>setTimeout(ok,ms));
-    const messen=async()=>Object.fromEntries((await cdp('Performance.getMetrics')).metrics.map(m=>[m.name,m.value]));
+    // Chromium liefert nicht in jedem Build ProcessTime. Für sämtliche Renderer
+    // dieser Testinstanz Benutzer- und Systemzeit direkt vom Linux-Kernel lesen.
+    async function messen(){
+      const {processInfo}=await senden('SystemInfo.getProcessInfo');
+      const werte=new Map();
+      for(const {id,type} of processInfo){
+        if(type!=='renderer')continue;
+        assert.ok(Number.isSafeInteger(id) && id>0);
+        const stat=fs.readFileSync('/proc/'+id+'/stat','utf8');
+        // Nach dem geklammerten Namen beginnt Feld 3. utime und stime sind 14 und 15.
+        const felder=stat.slice(stat.lastIndexOf(')')+2).trim().split(/\s+/);
+        const ticks=Number(felder[11])+Number(felder[12]);
+        assert.ok(Number.isSafeInteger(ticks) && ticks>=0);
+        werte.set(id,ticks);
+      }
+      assert.ok(werte.size>0,'Kein Chrome-Renderer gemessen');
+      return {zeit:process.hrtime.bigint(),werte};
+    }
     await pause(2000);
     assert.equal(await js('document.visibilityState'),'visible');
     const a=await messen();
@@ -5213,8 +5232,15 @@ test('Chrome · CPU für Wertwechsel bleibt unter zwei Prozent eines Kerns',asyn
       await pause(2000);
     }
     const b=await messen();
-    const sek=b.Timestamp-a.Timestamp,cpu=b.ProcessTime-a.ProcessTime;
-    assert.ok(sek>=9.9 && cpu>0 && b.LayoutCount>a.LayoutCount,'Unvollständige CPU-Messung');
+    const sek=Number(b.zeit-a.zeit)/1e9;
+    assert.deepEqual([...a.werte.keys()].sort(),[...b.werte.keys()].sort(),'Rendererwechsel während Messung');
+    let ticks=0;
+    for(const [id,wert] of b.werte){
+      assert.ok(wert>=a.werte.get(id));
+      ticks+=wert-a.werte.get(id);
+    }
+    const cpu=ticks/hz;
+    assert.ok(sek>=9.9 && cpu>0,'Messzeit '+sek+' s, CPU-Takte '+ticks+' bei '+hz+' Hz');
     const prozent=100*cpu/sek;
     const zeile='Chrome-CPU Renderer '+prozent.toFixed(3)+' % eines Kerns ('+cpu.toFixed(4)+' s / '+sek.toFixed(3)+' s), 100 Felder, 5 Aktualisierungen, 1 Wechsel';
     t.diagnostic(zeile);
