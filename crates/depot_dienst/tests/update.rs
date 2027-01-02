@@ -2411,14 +2411,37 @@ const BROWSER_TESTS: &str = r##"// Verhaltensprüfungen des ausgelieferten Skrip
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
+function gesehenModul(){
+  return ausschnittVon('var gesehen = (function', '// Nur eine echte Bedienung');
+}
+test('Neue Fachstände bleiben bis zur Quittung je Bereich erhalten',()=>{
+  const speicher=new Map();
+  const neu=()=>vm.runInNewContext(gesehenModul()+'gesehen',{localStorage:{
+    getItem:k=>speicher.get(k)??null,setItem:(k,v)=>speicher.set(k,v)}});
+  let g=neu();
+  const t={parentElement:{open:false},dataset:{fach:'papier/depot'},toggleAttribute:(_,v)=>t.neu=v};
+  function pruefe(n,markiert,lesen=false) {
+    t.dataset.stand=String(n);
+    g.fach(t,lesen);
+    assert.equal(t.neu,markiert);
+  }
+  pruefe(2,false);pruefe(3,true);g=neu();pruefe(3,true);
+  t.parentElement.open=true;pruefe(3,false);
+  t.parentElement.open=false;pruefe(3,true);pruefe(3,false,true);
+  g=neu();pruefe(3,false);pruefe(4,true);
+  for(const fach of ['echt/depot','gemeinsam/depot']){
+    t.dataset.fach=fach;pruefe(5,false);pruefe(6,true);pruefe(6,false,true);
+  }
+  t.dataset.fach='papier/depot';pruefe(4,true);
+});
 test('Automatischer Neustart bewahrt den Besuch und die Einzahl',()=>{
   const speicher=new Map(), tab=new Map();
   const storage=m=>({getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)});
-  const code=script.slice(script.indexOf('var besuchVorNeustart'),script.indexOf('function auge('));
+  const code=gesehenModul()+script.slice(script.indexOf('var besuchVorNeustart'),script.indexOf('function auge('));
   const oeffnen=zeit=>{
     const titel={}, zeile={dataset:{ende:'150'},prepend(w){this.neu=w;}};
     const feld={dataset:{besuch:String(zeit)},querySelector:()=>titel,querySelectorAll:()=>[zeile]};
-    const kontext={document:{querySelector:()=>feld},localStorage:storage(speicher),sessionStorage:storage(tab)};
+    const kontext={document:{querySelector:()=>feld,querySelectorAll:()=>[]},localStorage:storage(speicher),sessionStorage:storage(tab)};
     vm.runInNewContext(code,kontext);
     return {titel,zeile,kontext};
   };
@@ -4623,7 +4646,7 @@ test('Sammelabruf bleibt auch mit Lagezeile auf zwölf Felder begrenzt',async()=
 });
 test('Zuletzt gültige Werte nur bei Lücken und einmal je Bereich suchen',()=>{
   const ctx={document:{createElement:()=>({})}};
-  vm.runInNewContext(ausschnittVon('function messwerteBehalten(', 'function teilErneuern('),ctx);
+  vm.runInNewContext(gesehenModul()+ausschnittVon('function messwerteBehalten(', 'function teilErneuern('),ctx);
   let lesen=0;
   const dt=(textContent,wert)=>({textContent,nextElementSibling:{textContent:wert,dataset:{},matches:()=>false,append(){}}});
   const alt={dataset:{ablesung:'10:00'},querySelector:s=>s==='#blick-papier .depotwerte'?
@@ -5352,6 +5375,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       return true;
     }
     var generation=0;
+    ${gesehenModul()}
     ${ausschnittVon('function passt(alt, neu)', 'function lesemarke(')}
     function monatswerteStabil(feld){
       const zahl=gross=>'<b data-walzen="Mehrwert"><span><span>'+(gross?'−<i>1</i>.</span><span>':'')+

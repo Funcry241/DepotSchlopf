@@ -2412,3 +2412,4 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 [data-differenz]{position:relative}
 [data-differenz]::after{content:attr(data-differenz);position:absolute;inset:auto 0 100% auto;z-index:2;background:#283a35;color:#fff4d1;padding:.12rem .32rem;font-size:.85rem;white-space:nowrap;pointer-events:none}
 @media (forced-colors:active){[data-wechsel]{outline:2px solid Highlight;outline-offset:1px}}
+summary[data-fach][data-neu]::after{content:"Neu";display:inline-block;margin-inline-start:.6em;padding-inline:.35em;border:1px solid currentColor;border-radius:.2em;color:#fff4d1;font-size:.85em;line-height:1.1}

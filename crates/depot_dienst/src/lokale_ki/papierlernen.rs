@@ -330,10 +330,15 @@ pub(super) fn plan(daten: &Path, s: &Stand, jetzt: Zeitpunkt) -> Option<Frage> {
 
 pub(super) fn anzeigen(daten: &Path, html: &mut String) {
     if let Ok(Some(text)) = speicher::datei(&speicher::ordner(daten).join(DATEI), 4_000_000) {
+        let stand = text
+            .strip_prefix("Stand ")
+            .and_then(|s| s.split_once(" · "))
+            .and_then(|(zeit, _)| depot_kern::Zeitpunkt::lies(zeit))
+            .map_or(0, |zeit| zeit.sekunden());
         let auszug = text.lines().take(80).collect::<Vec<_>>().join("\n");
         let _ = write!(
             html,
-            "<details><summary>Papierentscheidungen · Qwen und entgangene Käufe</summary><p>Nur Forschung · bis zu 80 Zeilen. Vollständig unter daten/lokale-ki/papierlernen.txt</p><pre>{}</pre></details>",
+            "<details id=\"lern-papier\"><summary data-fach=\"papier/entscheidungen\" data-stand=\"{stand}\">Papierentscheidungen · Qwen und entgangene Käufe</summary><p>Nur Forschung · bis zu 80 Zeilen. Vollständig unter daten/lokale-ki/papierlernen.txt</p><pre>{}</pre></details>",
             maskiere(&auszug)
         );
     }

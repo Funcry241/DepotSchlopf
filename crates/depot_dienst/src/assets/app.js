@@ -354,6 +354,64 @@ let halTonSchalten = null;
   var banner = document.getElementById("getrennt");
   var herz = document.getElementById("herz");
   // Nur die Zeit der letzten Übersicht bleibt lokal. Keine Kontodaten oder Protokolle.
+  // Gemeinsamer Lesestand. Nur Nummern und Zeitpunkte speichern, nie Depotwerte.
+  var gesehen = (function () {
+    var lokal = new Map();
+    function stand(key, bis) {
+      var alt = Number(localStorage.getItem(key));
+      if (!Number.isSafeInteger(alt) || alt < 0) { alt = 0; }
+      if (Number.isSafeInteger(bis) && bis > alt) {
+        localStorage.setItem(key, String(bis));
+        return bis;
+      }
+      return alt;
+    }
+    function fach(titel, quittieren) {
+      var name = titel.dataset.fach, nr = Number(titel.dataset.stand);
+      if (!/^(papier|echt|gemeinsam)\/[a-z0-9-]+$/.test(name) || !Number.isSafeInteger(nr) || nr < 0) { return; }
+      var key = "depot.gesehen/" + name;
+      var alt = lokal.get(key);
+      try {
+        if (localStorage.getItem(key) !== null) { alt = stand(key); }
+        if (alt === undefined || quittieren) {
+          localStorage.setItem(key, String(Math.max(alt || 0, nr)));
+        }
+      } catch (_) { /* Die Sitzung bleibt auch ohne Browserspeicher nutzbar. */ }
+      if (alt === undefined || quittieren) { alt = Math.max(alt || 0, nr); }
+      lokal.set(key, alt);
+      titel.toggleAttribute("data-neu", nr > alt && !titel.parentElement.open);
+    }
+    function pruefen(teil) {
+      teil.querySelectorAll("details > summary[data-fach][data-stand]").forEach(t => fach(t, false));
+    }
+    function zaehler(tabelle) {
+      var werte = new Map();
+      for (var dt of tabelle.querySelectorAll("dt")) {
+        var name = dt.textContent;
+        if (!werte.has(name)) { werte.set(name, dt.nextElementSibling); }
+      }
+      return werte;
+    }
+    return {stand, fach, pruefen, zaehler};
+  })();
+  // Nur eine echte Bedienung quittiert. Die Wiederherstellung von details.open
+  // beim Fragmentwechsel löst ebenfalls toggle aus, aber keinen Klick.
+  document.addEventListener("click", function (e) {
+    var titel = e.target.closest?.("summary[data-fach][data-stand]");
+    if (!e.isTrusted || !titel || titel.parentElement.open) { return; }
+    var vorher = titel.dataset.stand;
+    requestAnimationFrame(function () {
+      if (titel.isConnected && titel.parentElement.open && titel.dataset.stand === vorher) {
+        gesehen.fach(titel, true);
+      }
+    });
+  });
+  document.addEventListener("toggle", function (e) {
+    if (e.target.localName === "details" && !e.target.open) {
+      var titel = e.target.querySelector(":scope > summary[data-fach][data-stand]");
+      if (titel) { gesehen.fach(titel, false); }
+    }
+  }, true);
   var besuchVorNeustart = null;
   function besuchMerken() {
     if (besuchVorNeustart === null) { return; }
@@ -364,14 +422,14 @@ let halTonSchalten = null;
     if (!feld?.dataset?.besuch) { return; }
     var jetzt = Number(feld.dataset.besuch), alt = 0;
     try {
-      alt = Number(localStorage.getItem("depot.uebersicht.seit"));
+      alt = gesehen.stand("depot.uebersicht.seit");
       var bisher = null;
       try {
         bisher = sessionStorage.getItem("depot.uebersicht.neustart");
         sessionStorage.removeItem("depot.uebersicht.neustart");
       } catch (_) {}
       if (bisher != null) { alt = Number(bisher); }
-      else { localStorage.setItem("depot.uebersicht.seit", String(jetzt)); }
+      else { gesehen.stand("depot.uebersicht.seit", jetzt); }
       besuchVorNeustart = alt;
     } catch (_) { return; }
     if (!(alt > 0 && alt <= jetzt)) { return; }
@@ -382,6 +440,7 @@ let halTonSchalten = null;
     neu.forEach(li => { li.prepend("Neu · "); });
   }
   besuchsbericht();
+  gesehen.pruefen(document);
 
   // Versteckte, rein lokale Anzeige. Verbindungswarnungen gehen immer vor.
   // Auge und Logo pulsieren im selben Takt; beim Einschalten spricht HAL einen Satz.
@@ -1590,14 +1649,6 @@ let halTonSchalten = null;
     }
     // Nur bei einer Lücke nachschlagen. Pro Tabelle einmal indizieren,
     // bei gleichen Namen wie bisher den ersten Treffer nehmen.
-    function alteWerte(tabelle) {
-      var werte = new Map();
-      for (var dt of tabelle.querySelectorAll("dt")) {
-        var name = dt.textContent;
-        if (!werte.has(name)) { werte.set(name, dt.nextElementSibling); }
-      }
-      return werte;
-    }
     for (var tafel of neu.querySelectorAll(".zaehlwerk")) {
       var bereich = tafel.closest(".depotblick")?.id;
       var altTafel = ziel.querySelector((bereich ? "#" + CSS.escape(bereich) + " " : "") + ".zaehlwerk");
@@ -1607,7 +1658,7 @@ let halTonSchalten = null;
       for (var fach of tafel.querySelectorAll("dt")) {
         var fachwert = fach.nextElementSibling;
         if (fachwert?.textContent !== "OFFEN") { continue; }
-        zaehler ??= alteWerte(altTafel);
+        zaehler ??= gesehen.zaehler(altTafel);
         var vorheriges = zaehler.get(fach.textContent);
         if (vorheriges?.querySelector("[data-walzen]")) {
           var kopie = vorheriges.cloneNode(true);
@@ -1638,7 +1689,7 @@ let halTonSchalten = null;
         for (var zeile of jetzt.querySelectorAll("dt")) {
           var feld = zeile.nextElementSibling;
           if (!feld || !/^(OFFEN|–)$/.test(feld.textContent.trim())) { continue; }
-          depotwerte ??= alteWerte(bisher);
+          depotwerte ??= gesehen.zaehler(bisher);
           historisch(depotwerte.get(zeile.textContent), feld);
         }
       }
@@ -1674,11 +1725,9 @@ let halTonSchalten = null;
     var meldung = band.querySelector("output");
     var key = "chronik/" + band.dataset.streifen;
     try {
-      var marke = Number(localStorage.getItem(key));
-      if (!Number.isSafeInteger(marke) || marke < 0) { marke = 0; }
+      var marke = gesehen.stand(key);
       if (bis && Number.isSafeInteger(bis) && bis <= Number(band.dataset.bis)) {
-        marke = Math.max(bis, marke);
-        localStorage.setItem(key, String(marke));
+        marke = gesehen.stand(key, bis);
       }
       var kante = false;
       band.querySelectorAll("li[data-nr]").forEach(function (z) {
@@ -1716,6 +1765,7 @@ let halTonSchalten = null;
     finally { knopf.disabled = false; }
   });
   window.addEventListener("storage", function (e) {
+    if (e.key?.startsWith("depot.gesehen/")) { gesehen.pruefen(document); }
     if (e.key?.startsWith("chronik/")) { lesemarke(document.querySelector("[data-streifen]")); }
   });
   // Die drei Bereichszähler bleiben für ältere Dienste und nicht separat
@@ -1937,6 +1987,7 @@ let halTonSchalten = null;
             if (vorher && d.open !== vorher.offen) { d.open = vorher.offen; }
             if (!d.dataset.konsoleGeoeffnet && (d.open || (vorher && vorher.geoeffnet))) { d.dataset.konsoleGeoeffnet = "ja"; }
           });
+          if (klappen.length || ziel.querySelector("summary[data-fach]")) { gesehen.pruefen(ziel); }
           konsolenSetzen(klappen, protokolle);
           if ((fokusId || haltlampe || gatewayFokus >= 0) && document.activeElement === document.body) {
             var ersatz = fokusId ? document.getElementById(fokusId) : null;
