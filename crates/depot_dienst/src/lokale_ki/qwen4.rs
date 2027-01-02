@@ -147,7 +147,7 @@ pub(super) fn sofort_id(a: &Anzeige) -> Option<&str> {
 
 impl Ansicht<'_> {
     pub(super) fn link(&self) -> String {
-        format!("<p>Qwen 4 · {} {LINK}</p>", maskiere(&self.text))
+        format!("<p>Vergleich · {} {LINK}</p>", maskiere(&self.text))
     }
     fn formular(&self, a: &Anzeige, token: &str) -> String {
         use std::fmt::Write as _;
@@ -236,7 +236,6 @@ impl Ansicht<'_> {
                 maskiere(&depot_kern::geheimnis::maskiere(self.technik))
             );
         }
-        html.push_str("<p>Qwen 3.6 bleibt aktiv.</p>");
         html
     }
 }
@@ -361,9 +360,11 @@ fn ergebnis(text: &str) -> Option<String> {
             .split("Ø ")
             .skip(1)
             .map(|t| t.split_once(" ms/Beleg")?.0.parse::<u64>().ok());
-        w.next()??.checked_add(w.next()??)
+        let kalt = w.next()??;
+        let warm = w.next()??;
+        Some((kalt.checked_add(warm)?, kalt, warm))
     };
-    let (n, a) = (zeit(neu)?, zeit(alt)?);
+    let ((n, nk, nw), (a, ak, aw)) = (zeit(neu)?, zeit(alt)?);
     let tempo = if a == 0 && n > 0 {
         "benötigte mehr Zeit als Qwen 3.6".into()
     } else if n == a {
@@ -384,14 +385,14 @@ fn ergebnis(text: &str) -> Option<String> {
             if n < a { "schneller" } else { "langsamer" }
         )
     };
-    let rat = if !urteil.contains("Technische Kriterien erfüllt") {
-        "Qwen 3.6 ist technisch die bessere Wahl und sollte aktiv bleiben"
-    } else if n < a {
-        "wir empfehlen, Qwen 4 jetzt inhaltlich zu prüfen"
+    let urteil = if urteil.contains("Technische Kriterien erfüllt") {
+        "Technische Kriterien erfüllt"
     } else {
-        "wir empfehlen, vorerst bei Qwen 3.6 zu bleiben"
+        "Technische Kriterien nicht erfüllt"
     };
-    Some(format!("Qwen 4 {tempo} – {rat}."))
+    Some(format!(
+        "Qwen 4 {tempo}. Kaltstart {nk} gegenüber {ak} ms, Folgelauf {nw} gegenüber {aw} ms je Beleg. {urteil}."
+    ))
 }
 
 pub(crate) fn hinweis(d: &Dienst) -> Option<String> {
@@ -432,7 +433,9 @@ pub(crate) fn einrichtung(d: &Dienst) -> String {
             }
         }
     }
-    zustand(&a).formular(&a, &d.token)
+    let mut html = super::wahl::formular(&a, &d.token);
+    html.push_str(&zustand(&a).formular(&a, &d.token));
+    html
 }
 
 #[cfg(windows)]
@@ -482,7 +485,7 @@ mod tests {
     fn schneller_allein_genuegt_nicht() {
         let text = "Technische Kriterien nicht erfüllt · Rückfall fehlgeschlagen · Qwen 4 kalt 18/20 gültig, Ø 600 ms/Beleg, warm 20/20 gültig, Ø 400 ms/Beleg · Qwen 3.6 kalt 20/20 gültig, Ø 1100 ms/Beleg, warm 20/20 gültig, Ø 900 ms/Beleg";
         let s = ergebnis(text).unwrap_or_default();
-        assert!(s.contains("50 % schneller") && s.contains("3.6 ist technisch die bessere Wahl"));
+        assert!(s.contains("50 % schneller") && s.contains("Technische Kriterien nicht erfüllt"));
         assert!(ergebnis("Kein Messwert").is_none());
     }
 }

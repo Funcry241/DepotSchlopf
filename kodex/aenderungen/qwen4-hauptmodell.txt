@@ -1,0 +1,15 @@
+klasse: Funktion
+zweck: Qwen 4 nach bestandenem Vergleich als lokales Hauptmodell nutzen und die Modellwahl mit Rückfall in der Einrichtung anbieten
+pfade:
+crates/depot_berater/src/lokal.rs
+crates/depot_berater/src/lokal/messung.rs
+crates/depot_berater/src/lokal/prozess.rs
+crates/depot_berater/src/lokal/verwaltung.rs
+crates/depot_berater/src/lokal/verwaltung/qwen4.rs
+crates/depot_dienst/src/lib.rs
+crates/depot_dienst/src/lokale_ki.rs
+crates/depot_dienst/src/lokale_ki/auftrag.rs
+crates/depot_dienst/src/lokale_ki/ollama.rs
+crates/depot_dienst/src/lokale_ki/qwen4.rs
+crates/depot_dienst/src/lokale_ki/wahl.rs
+crates/depot_dienst/src/werkbank.rs

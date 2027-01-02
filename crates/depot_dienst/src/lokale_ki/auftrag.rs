@@ -164,7 +164,9 @@ impl Auftrag {
             Some(v) => Some(v.text().ok_or("gpu")?.to_owned()),
         };
         let platz = gpu.feld("frei_mib").and_then(Json::anzahl).ok_or("gpu")?;
-        modellklasse(platz).ok_or("gpu")
+        let klasse = modellklasse(platz).ok_or("gpu")?;
+        let wahl = self.a.lock().unwrap_or_else(PoisonError::into_inner).wahl;
+        Ok(wahl.klasse(klasse, self.start.p40.is_some()))
     }
 
     fn vorbereiten(
@@ -176,12 +178,26 @@ impl Auftrag {
             return Err("abbruch");
         }
         let klasse = self.klasse()?;
-        let mib = if klasse == "gross" {
+        let mib = if klasse != "klein" {
             GROSS_MIB
         } else {
             KLEIN_MIB
         };
-        self.start.tentakel.reservieren(mib, &mut self.start.p40)?;
+        if klasse == "vier" {
+            // Dieselbe Modellkennung wie beim Vergleich, damit das Zeitbudget geteilt bleibt.
+            self.start
+                .tentakel
+                .reserviere_modell(mib, &mut self.start.p40, 0x4453_5157_3400_0000 | mib)
+                .map_err(|e| {
+                    if e.starts_with("TENTAKEL ") {
+                        "tentakel"
+                    } else {
+                        e
+                    }
+                })?;
+        } else {
+            self.start.tentakel.reservieren(mib, &mut self.start.p40)?;
+        }
         let start = &self.start;
         self.schritt("Ollama und Modell vorbereiten");
         let (
@@ -192,7 +208,29 @@ impl Auftrag {
                 quelle,
                 gross,
             },
-        ) = ollama::Server::vorbereiten(start, klasse, &self.abbruch, &versionen, uhr)?;
+        ) = match ollama::Server::vorbereiten(start, klasse, &self.abbruch, &versionen, uhr) {
+            Err(grund)
+                if klasse == "vier"
+                    && matches!(
+                        grund,
+                        "modell"
+                            | "integritaet"
+                            | "speicher"
+                            | "probefrist"
+                            | "laden"
+                            | "kopierfrist"
+                            | "downloadfrist"
+                    ) =>
+            {
+                // Keine Arbeit für die Reserve unter der Zusage von Qwen 4.
+                let reserve = super::wahl::Wahl::Reserve;
+                let mut a = self.a.lock().unwrap_or_else(PoisonError::into_inner);
+                a.wahl = reserve;
+                reserve.speichern(&self.daten).map_err(|_| "ablage")?;
+                return Err(grund);
+            }
+            sonst => sonst?,
+        };
         if !aufraeumen(&aktiver_start, &self.daten) {
             server.stoppen().map_err(|_| "abbau")?;
             return Err("entladung");
@@ -202,7 +240,11 @@ impl Auftrag {
             return Err("ablage");
         }
         self.start = aktiver_start;
-        self.gross = klasse == "gross" && gross;
+        self.gross = klasse != "klein" && gross;
+        self.a
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .zuletzt = Some(quelle.clone());
         self.alias = alias;
         self.quelle = quelle;
         Ok(server)

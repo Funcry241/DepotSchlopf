@@ -897,7 +897,7 @@ impl LokaleKiStart {
             c.env("DEPOTSCHLOPF_OLLAMA_VERSION", version);
         }
         c.env_remove("DEPOTSCHLOPF_P40");
-        if modus == "server"
+        if matches!(modus, "server" | "server-vier")
             && let Some(id) = &self.p40
         {
             c.env("DEPOTSCHLOPF_P40", id);

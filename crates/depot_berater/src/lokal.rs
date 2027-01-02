@@ -301,10 +301,10 @@ pub(super) fn lauf(daten: &Path, args: &[String]) -> std::process::ExitCode {
         return verwaltung::qwen4::lauf(daten, rest);
     }
     if let [modus, tag] = args
-        && modus == "server"
+        && matches!(modus.as_str(), "server" | "server-vier")
     {
         use std::io::Write as _;
-        return match prozess::server(daten, tag) {
+        return match prozess::server(daten, tag, modus == "server-vier") {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(code) => {
                 let _ = writeln!(std::io::stdout().lock(), "{{\"fehler\":\"{code}\"}}");

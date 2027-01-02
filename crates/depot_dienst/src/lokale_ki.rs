@@ -20,6 +20,7 @@ mod takt;
 mod tempo;
 pub(crate) mod tentakel;
 mod vorbereitung;
+mod wahl;
 pub(crate) use vorbereitung::nicht_begonnen;
 
 use std::fmt::Write as _;
@@ -47,6 +48,8 @@ const FEHLER: &str = "Die lokale Analyse konnte nicht abgeschlossen werden.";
 
 #[derive(Debug, Default)]
 pub(crate) struct Anzeige {
+    wahl: wahl::Wahl,
+    zuletzt: Option<String>,
     qwen: qwen4::Stand,
     nacht: nacht::Plan,
     gpu: kuehlung::Anzeige,
@@ -61,8 +64,10 @@ pub(crate) struct Anzeige {
 
 impl Anzeige {
     pub(crate) fn laden(daten: &Path) -> Self {
+        let nacht = nacht::Plan::laden(daten);
         Self {
-            nacht: nacht::Plan::laden(daten),
+            wahl: wahl::Wahl::laden(daten, nacht.status().0),
+            nacht,
             qwen: qwen4::Stand::laden(daten),
             ..Self::default()
         }
@@ -70,6 +75,8 @@ impl Anzeige {
 
     pub(crate) fn stand(&self) -> impl std::hash::Hash + '_ {
         (
+            self.wahl,
+            self.zuletzt.as_deref(),
             self.qwen.status(),
             self.nacht.status(),
             self.betrieb,
@@ -352,6 +359,23 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
                 );
             }
         }
+        Some("hauptmodell") if !aufgaben => {
+            if felder.len() != 3
+                || anzeige.aktiv()
+                || dienst.update_offen()
+                || wahl::setzen(
+                    &mut anzeige,
+                    &daten,
+                    feld(felder, "modell").unwrap_or_default(),
+                )
+                .is_err()
+            {
+                return crate::seiten::gemeinsamer_fehler(
+                    409,
+                    "Modellwahl nicht gespeichert. Bitte laufenden Auftrag abwarten und Modell prüfen.",
+                );
+            }
+        }
         Some("qwen4-jetzt") if !aufgaben && felder.len() == 3 => {
             if feld(felder, "lauf").is_none_or(|id| qwen4::sofort_id(&anzeige) != Some(id))
                 || !takt::frei(dienst)
@@ -396,7 +420,14 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
         umleitung("/aufgaben#lokale-ki-schalter")
     } else if matches!(
         feld(felder, "aktion"),
-        Some("qwen4-jetzt" | "qwen4-start" | "qwen4-stopp" | "nacht-plan" | "nacht-stopp")
+        Some(
+            "hauptmodell"
+                | "qwen4-jetzt"
+                | "qwen4-start"
+                | "qwen4-stopp"
+                | "nacht-plan"
+                | "nacht-stopp"
+        )
     ) {
         umleitung("/einrichtung#qwen4")
     } else {
@@ -419,6 +450,7 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
             .lokale_ki
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        html.push_str(&wahl::status(&a));
         html.push_str(&qwen4::zustand(&a).link());
     }
     if let Some(plan) = Steuerung::laden(&daten) {
@@ -917,6 +949,20 @@ mod tests {
         assert!(hinweis(&d).is_none());
         assert!(inhalt(&d, uhr(9)?).contains("20 % schneller"));
         assert!(einrichtung(&d).contains("20/20 gültig"));
+        assert!(einrichtung(&d).contains("Hauptmodell · <strong>Qwen 4"));
+        for modell in ["gross", "klein", "vier"] {
+            let felder = [
+                ("t".into(), "lokal".into()),
+                ("aktion".into(), "hauptmodell".into()),
+                ("modell".into(), modell.into()),
+            ];
+            let antwort = post(&d, &felder, uhr(9)?, false);
+            assert!(antwort.starts_with(b"HTTP/1.1 30"));
+            let neu = probedienst(&ort, "nacht");
+            assert!(
+                einrichtung(&neu).contains(&format!(r#"value="{modell}" aria-pressed="true""#))
+            );
+        }
         assert_eq!(
             std::fs::read_to_string(ort.join("starts")).map_err(|e| e.to_string())?,
             "nacht\n"

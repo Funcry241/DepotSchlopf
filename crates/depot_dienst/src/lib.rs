@@ -563,7 +563,7 @@ fn gemeinsamer_zusatz(
     html.push_str(&d.tentakel.formular(&d.token));
     let _ = write!(
         html,
-        r#"<section id="qwen4"><h2>Qwen 4 · Lokaler Vergleich</h2><div data-teil="/teil/qwen4">{}</div></section>"#,
+        r#"<section id="qwen4"><h2>Lokale KI · Modellwahl und Vergleich</h2><div data-teil="/teil/qwen4">{}</div></section>"#,
         lokale_ki::einrichtung(d)
     );
     html.push_str(&sicherung::formular(
