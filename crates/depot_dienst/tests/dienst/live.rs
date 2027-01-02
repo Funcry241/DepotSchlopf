@@ -1328,7 +1328,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
 fn app_js_rettet_scrollstand() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let js = get(&d, "/app.js", donnerstag(12, 0)?);
-    let (vorher, nachher) = some(js.split_once("teilErneuern(ziel, t);"), "Auffrischung")?;
+    let (vorher, nachher) = some(js.split_once("teilErneuern(ziel, t,"), "Auffrischung")?;
     assert!(vorher.contains("pre.konsole"));
     assert!(vorher.contains("pre.scrollHeight - pre.scrollTop - pre.clientHeight < 20"));
     assert!(nachher.contains("konsolePosition(d, vorher && vorher.position)"));
