@@ -69,7 +69,10 @@ fn lokale_ki_startet_beim_lesen_und_mit_fremdem_token_nichts() -> Result<(), Str
         "Lokale KI einschalten"
     }));
     assert!(!aufgaben.contains("Lokales KI-Modell einrichten"));
-    assert!(get(&d, TEIL, zeit).contains("Noch keine lokale Analyse verfügbar."));
+    let status = get(&d, TEIL, zeit);
+    assert!(status.contains("Noch keine lokale Analyse verfügbar."));
+    assert!(status.contains("Lerntextvergleich · ausgeschaltet"));
+    assert!(!status.contains("(S4)"));
     let falsch = formular_post(AKTION, "t=fremd&aktion=analyse");
     assert!(text(&behandle(&d, &Attrappe::default(), &falsch, zeit)).starts_with("HTTP/1.1 403"));
     assert_eq!(aufrufe.load(Ordering::SeqCst), 0);
