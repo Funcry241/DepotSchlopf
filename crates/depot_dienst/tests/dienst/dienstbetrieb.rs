@@ -1944,7 +1944,7 @@ fn startgeld_gleich_fuer_kennzahl_und_diagramm() -> Result<(), String> {
     drop(j);
     let html = get(&dienst(wurzel, true), "/papier/depot", jetzt);
     assert!(html.contains(
-        "Seit Start <span data-schluessel=\"depot-start\" data-wert=\"-150\">-1,50 €</span>"
+        "Seit Start <span data-roh=\"-150\" data-schluessel=\"depot-start\" data-wert=\"-150\">-1,50 €</span>"
     ));
     assert!(
         html.contains("Startgeld 10.000,00 € (dünn gestrichelt)"),

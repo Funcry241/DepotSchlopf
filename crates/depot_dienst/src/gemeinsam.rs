@@ -295,6 +295,7 @@ fn inhalt(d: &Dienst, u: &dyn Umwelt, jetzt: Zeitpunkt) -> String {
 fn rueckblick(d: &Dienst, jetzt: Zeitpunkt) -> String {
     use std::fmt::Write as _;
     let mut liste = String::new();
+    let mut stand = 0;
     let z = d.sperre();
     for a in z
         .verlauf
@@ -303,6 +304,7 @@ fn rueckblick(d: &Dienst, jetzt: Zeitpunkt) -> String {
         .take(20)
     {
         if let (Some(t), Some(ok)) = (a.ende, a.erfolg) {
+            stand = stand.max(t.sekunden());
             let _ = write!(
                 liste,
                 r#"<li data-ende="{}">{} · {} · {}</li>"#,
@@ -314,7 +316,7 @@ fn rueckblick(d: &Dienst, jetzt: Zeitpunkt) -> String {
         }
     }
     format!(
-        r#"<details class="besuchsbericht" data-besuch="{}"><summary>Letzte abgeschlossene Läufe</summary><p>Stand beim Öffnen · {} · höchstens 20 Läufe, erfolgreiche Updatesuchen ausgeblendet</p><ul>{liste}</ul></details>"#,
+        r#"<details class="besuchsbericht" data-besuch="{}"><summary data-fach="gemeinsam/laeufe" data-stand="{stand}">Letzte abgeschlossene Läufe</summary><p>Stand beim Öffnen · {} · höchstens 20 Läufe, erfolgreiche Updatesuchen ausgeblendet</p><ul>{liste}</ul></details>"#,
         jetzt.sekunden(),
         depot_lage::zeit_text(jetzt)
     )

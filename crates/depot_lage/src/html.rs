@@ -44,7 +44,8 @@ pub fn geldwechsel(schluessel: &str, wert: Option<Cent>) -> String {
         || "–".into(),
         |cent| {
             format!(
-                "<span data-schluessel=\"{}\" data-wert=\"{}\">{}</span>",
+                "<span data-roh=\"{}\" data-schluessel=\"{}\" data-wert=\"{}\">{}</span>",
+                cent.0,
                 maskiere(schluessel),
                 cent.0,
                 euro(cent)
@@ -823,7 +824,7 @@ mod geld_tests {
     fn geldwechsel_markiert_cent_mit_stabilem_schluessel() {
         assert_eq!(
             geldwechsel("saldo", Some(Cent(1_234))),
-            "<span data-schluessel=\"saldo\" data-wert=\"1234\">12,34 €</span>"
+            "<span data-roh=\"1234\" data-schluessel=\"saldo\" data-wert=\"1234\">12,34 €</span>"
         );
         assert!(
             geldwechsel("saldo", Some(Cent(-800)))

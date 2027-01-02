@@ -43,6 +43,19 @@ fn anteil(wert: Option<Cent>, gesamt: Option<Cent>) -> String {
     )
 }
 
+fn gesamtwert(schluessel: &str, lage: &DepotLage) -> String {
+    let html = geldwechsel(schluessel, lage.gesamt);
+    if let Tagesergebnis::Belegt { betrag, .. } = lage.tagesergebnis {
+        html.replacen(
+            "<span ",
+            &format!(r#"<span data-tagesdelta="{}" "#, betrag.0),
+            1,
+        )
+    } else {
+        html
+    }
+}
+
 fn kennzahlen(d: &DepotLage, jetzt: Zeitpunkt, text: &mut String) {
     let tag = match d.tagesergebnis {
         Tagesergebnis::OhneKurstag => "Kursdatum fehlt".into(),
@@ -60,7 +73,7 @@ fn kennzahlen(d: &DepotLage, jetzt: Zeitpunkt, text: &mut String) {
         text,
         "<section class=\"papierblick\"><h2>Auf einen Blick</h2><p>Gesamtwert <strong class=\"gross\">{}</strong></p>\
         <p>Tagesergebnis {tag}</p><p class=\"leise\">{kurstag}</p></section>",
-        geldwechsel("depot-gesamt", d.gesamt)
+        gesamtwert("depot-gesamt", d)
     );
 }
 
@@ -147,7 +160,10 @@ fn kurz(
             |c| geldwechsel(&format!("{profil}-{feld}"), Some(c)),
         )
     };
-    let gesamt = betrag("gesamt", lage.gesamt);
+    let gesamt = lage.gesamt.map_or_else(
+        || "OFFEN".to_owned(),
+        |_| gesamtwert(&format!("{profil}-gesamt"), lage),
+    );
     let bar = betrag("bargeld", bargeld(lage));
     let datum = if lage.gesamt.is_some()
         && lage.kurse_vom.is_none()
@@ -203,6 +219,8 @@ pub(crate) fn rendite(lage: &DepotLage, startgeld: Option<Cent>) -> Option<(i64,
     })
 }
 
+const PAPIERPROFIL: &str = "papier";
+
 pub(crate) fn papier_kurz(d: &crate::Dienst, jetzt: Zeitpunkt) -> Option<Kurz> {
     let mut cache = d
         .depot_lesecache
@@ -226,7 +244,7 @@ pub(crate) fn papier_kurz(d: &crate::Dienst, jetzt: Zeitpunkt) -> Option<Kurz> {
         Some(kurz(
             &lage,
             jetzt,
-            "papier",
+            PAPIERPROFIL,
             &auftrag,
             depot_lage::startgeld(s),
         ))
@@ -273,7 +291,39 @@ fn positionsergebnis(p: &depot_lage::Position) -> Option<(Preis, Preis)> {
     Some((wert.checked_sub(einstand)?, einstand))
 }
 
+fn kursvergleich(p: &depot_lage::Position, verlauf: &[Tagespunkt]) -> Option<String> {
+    let [.., vor, jetzt] = verlauf else {
+        return None;
+    };
+    let isin = depot_kern::Isin::neu(&p.isin).ok()?;
+    let kurs = |punkt: &Tagespunkt| {
+        punkt.gesamt?;
+        if punkt.ersatz.contains(&isin) {
+            return None;
+        }
+        let k = punkt.belege.get(&isin)?.kurs();
+        Some((k.handelstag(), k.preis()))
+    };
+    let (tag, preis) = kurs(jetzt)?;
+    let (basis, alt) = kurs(vor)?;
+    if tag <= basis || preis != p.kurs? {
+        return None;
+    }
+    let delta = preis.checked_sub(alt)?;
+    let richtung = match delta.fein().cmp(&0) {
+        std::cmp::Ordering::Less => "↓",
+        std::cmp::Ordering::Greater => "↑",
+        std::cmp::Ordering::Equal => "→",
+    };
+    Some(format!(
+        r#" data-kursdelta="{richtung} {} € ggü. {}""#,
+        delta.abs()?.euro_text(),
+        datum_text(basis)
+    ))
+}
+
 fn positionen(
+    verlauf: &[Tagespunkt],
     d: &DepotLage,
     bar: Option<Cent>,
     startgeld: Option<Cent>,
@@ -342,7 +392,7 @@ fn positionen(
         <th>Einstand</th><th>Gewinn/Verlust</th></tr></thead><tbody>",
     );
     for (id, p, ergebnis) in zeilen {
-        positionszeile(id, p, ergebnis, d.gesamt, stand, text);
+        positionszeile(id, p, ergebnis, d.gesamt, stand, verlauf, text);
     }
     positionsfuss(
         d.gesamt,
@@ -361,11 +411,20 @@ fn positionszeile(
     ergebnis: Option<(Preis, Preis)>,
     gesamt: Option<Cent>,
     stand: Option<&depot_journal::Stand>,
+    verlauf: &[Tagespunkt],
     text: &mut String,
 ) {
     let kurs = p
         .kurs
         .map_or_else(|| "–".into(), |kurs| format!("{} €", kurs.euro_text()));
+    let kursinfo = p.kurs.map_or_else(String::new, |k| {
+        let zusatz = kursvergleich(p, verlauf).unwrap_or_default();
+        format!(
+            r#" data-schluessel="{PAPIERPROFIL}/kurs/{id:?}/{}" data-roh="{}"{zusatz}"#,
+            maskiere(&p.isin),
+            k.fein()
+        )
+    });
     let einstand = p
         .einstand
         .map_or_else(|| "nicht belegt".into(), |einstand| geld(Some(einstand)));
@@ -393,7 +452,7 @@ fn positionszeile(
         .map_or("", |_| " · Kernanlage");
     let _ = write!(
         text,
-        "<tr><td title=\"{}\">{}</td><td>{}</td><td>{}</td><td>{kurs}</td>\
+        "<tr><td title=\"{}\">{}</td><td>{}</td><td>{}</td><td{kursinfo}>{kurs}</td>\
         <td>{}</td><td>{}</td><td>{einstand}</td><td>{gv}</td></tr>",
         maskiere(&p.isin),
         format_args!(
@@ -735,13 +794,26 @@ pub fn inhalt(d: &crate::Dienst, jetzt: Zeitpunkt, zeitraum: Zeitraum) -> (Strin
         kennzahlen(&lage, jetzt, &mut text);
         depot_lage::html::splitbewertung(&lage, &mut text);
         let bar = cash(&lage, &mut text);
-        positionen(&lage, bar, startgeld, Some(stand), &mut text);
+        let verlauf = depotverlauf(stand, &werte);
+        positionen(&verlauf, &lage, bar, startgeld, Some(stand), &mut text);
         orders(stand, &werte, &mut text);
         depot_lage::html::ausfuehrungsbilanz(&lage, &mut text);
-        let verlauf = depotverlauf(stand, &werte);
         let ab = jetzt.frankfurt_tag().and_then(|heute| zeitraum.ab(heute));
-        text.push_str(
-            r#"<details id="depot-rueckblick"><summary>Entwicklung und Handelsbilanz</summary>"#,
+        let stand_tag = verlauf
+            .iter()
+            .map(|p| p.tag)
+            .max()
+            .map_or_else(String::new, |tag| {
+                format!(
+                    r#" data-fach="papier/depot" data-stand="{}{:02}{:02}""#,
+                    tag.jahr(),
+                    tag.monat(),
+                    tag.tag()
+                )
+            });
+        let _ = write!(
+            text,
+            r#"<details id="depot-rueckblick"><summary{stand_tag}>Entwicklung und Handelsbilanz</summary>"#
         );
         entwicklung(im_zeitraum(&verlauf, ab), startgeld, zeitraum, &mut text);
         if let Some(heute) = jetzt.frankfurt_tag() {
@@ -829,7 +901,7 @@ mod tests {
     #[test]
     fn depot_maskiert() {
         let mut html = String::new();
-        positionen(&lage(), None, None, None, &mut html);
+        positionen(&[], &lage(), None, None, None, &mut html);
         assert!(html.contains("&lt;b&gt;X&amp;Y&lt;/b&gt;"));
         assert!(!html.contains("<b>X&Y</b>"));
         assert_eq!(html.matches("DE0007164600").count(), 1);
@@ -866,6 +938,7 @@ mod tests {
             &mut html,
         );
         positionen(
+            &[],
             &depot,
             Some(Cent(500_000)),
             Some(Cent(500_000)),
@@ -887,7 +960,7 @@ mod tests {
     -> Result<(), String> {
         let mut depot = lage();
         let mut html = String::new();
-        positionen(&depot, Some(Cent(500_000)), None, None, &mut html);
+        positionen(&[], &depot, Some(Cent(500_000)), None, None, &mut html);
         assert!(html.contains("kein Kurs für 1 Position"));
         assert!(html.contains("Offen gesamt –"));
         assert!(!html.contains("Depot gesamt</th>"));
@@ -897,7 +970,7 @@ mod tests {
         topf.positionen
             .push(bewertete_position(muster, "10.01", 1_000));
         html.clear();
-        positionen(&depot, Some(Cent(500_000)), None, None, &mut html);
+        positionen(&[], &depot, Some(Cent(500_000)), None, None, &mut html);
         assert!(html.contains("kein Kurs für 1 Position"));
         assert!(html.contains("data-schluessel=\"depot-offen-gesamt\" data-wert=\"1\""));
         assert!(html.contains("Teilbewertung"));
@@ -912,6 +985,7 @@ mod tests {
         depot.gesamt = Some(Cent(500_000));
         html.clear();
         positionen(
+            &[],
             &depot,
             Some(Cent(500_000)),
             Some(Cent(500_000)),

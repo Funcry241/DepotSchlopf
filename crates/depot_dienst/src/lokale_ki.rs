@@ -487,7 +487,12 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     muster::anzeigen(&daten, &mut html);
     papierlernen::anzeigen(&daten, &mut html);
     vorbereitung::anzeigen(&daten, jetzt, &mut html);
-    html.push_str(r#"<details id="laufzahlen"><summary>Laufzeiten und Stromverbrauch</summary>"#);
+    let berichte = speicher::letzte(&daten, PAKETE);
+    let stand = paketstand(&berichte);
+    let _ = write!(
+        html,
+        r#"<details id="laufzahlen"><summary data-fach="papier/laufzahlen" data-stand="{stand}">Laufzeiten und Stromverbrauch</summary>"#
+    );
     if let Some(text) = messung::bericht(&daten, jetzt) {
         let _ = write!(html, "<p>{}</p>", maskiere(&text));
     }
@@ -504,7 +509,6 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
         fortschritt::anzeigen(&daten, &mut html);
     }
     html.push_str("</details>");
-    let berichte = speicher::letzte(&daten, PAKETE);
     if berichte.is_empty() {
         html.push_str("<p>Noch keine lokale Analyse verfügbar.</p>");
     }
@@ -518,6 +522,20 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
         );
     }
     html
+}
+
+fn paketstand(berichte: &[(String, String, String)]) -> u64 {
+    berichte
+        .iter()
+        .filter_map(|(name, _, _)| {
+            name.strip_prefix("paket-")?
+                .split_once('-')?
+                .0
+                .parse::<u64>()
+                .ok()
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 fn lokalstatus(p: &Steuerung) -> String {

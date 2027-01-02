@@ -100,7 +100,11 @@ fn setzen(a: &mut Anzeige, daten: &Path, wert: &str) -> Result<(), String> {
 }
 
 pub(super) fn status(a: &Anzeige) -> String {
-    let mut html = format!("<p>Hauptmodell · <strong>{}</strong></p>", a.wahl.name());
+    let mut html = format!(
+        r#"<p data-schluessel="papier/hauptmodell" data-roh="{}">Hauptmodell · <strong>{}</strong></p>"#,
+        a.wahl.wert(),
+        a.wahl.name()
+    );
     if let Some(quelle) = &a.zuletzt {
         let _ = write!(html, "<p>Zuletzt bereitgestellt · {}</p>", maskiere(quelle));
     }
