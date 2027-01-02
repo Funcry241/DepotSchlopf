@@ -36,6 +36,16 @@ pub(super) fn dauer(antwort: super::Satz, wunsch: u64) -> Resultat<u64> {
         _ => Err(FEHLER),
     }
 }
+// Nur der Modellvergleich zeigt technische Details. Der normale Auftrag
+// wertet weiterhin die bisherigen Steuerkennungen aus.
+fn steuergrund(grund: &'static str) -> &'static str {
+    if grund.starts_with("TENTAKEL ") {
+        FEHLER
+    } else {
+        grund
+    }
+}
+
 impl Steuerung {
     pub(crate) fn folge_moeglich(&self) -> bool {
         self.aktiv()
@@ -51,6 +61,7 @@ impl Steuerung {
 
     pub(crate) fn reservieren(&self, mib: u64, ziel: &mut Option<String>) -> Resultat<()> {
         self.reserviere_modell(mib, ziel, 0x4445_504f_0000_0000 | mib)
+            .map_err(steuergrund)
     }
     pub(crate) fn reserviere_modell(
         &self,
@@ -61,7 +72,7 @@ impl Steuerung {
         let mut slot = self.arbeit.lock().map_err(|_| FEHLER)?;
         if slot.is_some() || self.klaeren().is_err() {
             self.zeige(Licht::Offen);
-            return Err(FEHLER);
+            return Err("TENTAKEL 21 · vorheriger Auftrag ungeklärt");
         }
         if !self.aktiv() {
             return Ok(());
@@ -70,14 +81,18 @@ impl Steuerung {
         let wechsel = self.generation.load(Ordering::Acquire);
         let c = self.client()?;
         let a = nummer()?;
-        let mut leitung = (self.verbinden)(false).inspect_err(|_| self.zeige(Licht::Fehler))?;
+        let mut leitung = (self.verbinden)(false)
+            .inspect_err(|_| self.zeige(Licht::Fehler))
+            .map_err(|_| "TENTAKEL 21 · Verbindung oder Begrüßung fehlgeschlagen")?;
         if !self.aktiv() || wechsel != self.generation.load(Ordering::Acquire) {
             self.zeige(Licht::Aus);
             return Err(WARTEN);
         }
         self.sichern("gpu-offen", &format!("{c} {a} {} 3", leitung.sitzung))?;
         self.zeige(Licht::Offen);
-        let antwort = leitung.ruf([21, c, a, kennung, mib, 0, 0, 0])?;
+        let antwort = leitung
+            .ruf([21, c, a, kennung, mib, 0, 0, 0])
+            .map_err(|_| "TENTAKEL 21 · keine Antwort auf Reservierung")?;
         if matches!(antwort, [2 | 4, 0, 0, 0, 0, 0, 0, 0]) {
             self.klaeren()?;
             self.zeige(Licht::Warten);
@@ -87,7 +102,11 @@ impl Steuerung {
                 "gpuvorrang"
             });
         }
-        let id = karte(antwort, mib)?;
+        let id = karte(antwort, mib).map_err(|_| match antwort {
+            [1, 0, 0, 0, 0, 0, 0, 0] => "TENTAKEL 21 · Reservierung abgelehnt (Code 1)",
+            [5, 0, 0, 0, 0, 0, 0, 0] => "TENTAKEL 21 · Auftragskonflikt (Code 5)",
+            _ => "TENTAKEL 21 · ungültige Kartenantwort",
+        })?;
         *slot = Some(Lauf {
             c,
             a,
@@ -99,25 +118,41 @@ impl Steuerung {
             wechsel,
             pause: Duration::ZERO,
         });
-        if ziel.as_ref().is_some_and(|s| !s.eq_ignore_ascii_case(&id)) || !self.aktiv() {
-            return Err(FEHLER);
+        if ziel.as_ref().is_some_and(|s| !s.eq_ignore_ascii_case(&id)) {
+            return Err("TENTAKEL 21 · reservierte Karte weicht von der angeforderten GPU ab");
+        }
+        if !self.aktiv() {
+            return Err("TENTAKEL 21 · nach Reservierung ausgeschaltet");
         }
         *ziel = Some(id);
         self.zeige(Licht::Reserviert);
         Ok(())
     }
     pub(crate) fn anmelden(&self, pid: Option<u32>) -> Resultat<()> {
+        self.prozess_anmelden(pid).map_err(steuergrund)
+    }
+
+    pub(crate) fn prozess_anmelden(&self, pid: Option<u32>) -> Resultat<()> {
         let mut slot = self.arbeit.lock().map_err(|_| FEHLER)?;
         let Some(l) = slot.as_mut() else {
             return Ok(());
         };
         let pid = u64::from(pid.filter(|p| *p > 0).ok_or(FEHLER)?);
         l.angemeldet = false;
-        if !matches!(
-            l.leitung.ruf([22, l.c, l.a, pid, 0, 0, 0, 0])?,
-            [0, 1..=u64::MAX, 0, 0, 0, 0, 0, 0]
-        ) {
-            return Err(FEHLER);
+        let antwort = l
+            .leitung
+            .ruf([22, l.c, l.a, pid, 0, 0, 0, 0])
+            .map_err(|_| "TENTAKEL 22 · keine Antwort auf Prozessanmeldung")?;
+        match antwort {
+            [0, 1..=u64::MAX, 0, 0, 0, 0, 0, 0] => {}
+            [1, 0, 0, 0, 0, 0, 0, 0] => {
+                return Err("TENTAKEL 22 · Prozessanmeldung abgelehnt (Code 1)");
+            }
+            [4, 0, 0, 0, 0, 0, 0, 0] => return Err("TENTAKEL 22 · Karte nicht bereit (Code 4)"),
+            [5, 0, 0, 0, 0, 0, 0, 0] => {
+                return Err("TENTAKEL 22 · Auftrag nicht zugeordnet (Code 5)");
+            }
+            _ => return Err("TENTAKEL 22 · ungültige Anmeldeantwort"),
         }
         l.angemeldet = true;
         Ok(())
