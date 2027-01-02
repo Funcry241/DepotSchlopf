@@ -49,16 +49,30 @@ pub(super) fn offen(daten: &Path, s: &depot_journal::Stand, jetzt: Zeitpunkt) ->
     Some(anzahl)
 }
 
+/// Der technische Kopf ist bereits entfernt. Die erste Berichtszeile
+/// enthält die Zeit der Neuberechnung, nur der Folgetext ist maßgeblich.
+pub(super) fn ergebnisstand(bericht: &str) -> String {
+    let ergebnis = bericht.split_once('\n').map_or(bericht, |(_, rest)| rest);
+    depot_kern::abdruck::sha256_hex(ergebnis.as_bytes())
+        .chars()
+        .take(12)
+        .collect()
+}
+
+#[test]
+fn nur_ein_neues_ergebnis_aendert_den_stand() {
+    let alt = ergebnisstand("Stand 10 Uhr · 4 Fälle\n3 Treffer");
+    assert_eq!(alt.len(), 12);
+    assert_eq!(alt, ergebnisstand("Stand 12 Uhr · 4 Fälle\n3 Treffer"));
+    assert_ne!(alt, ergebnisstand("Stand 10 Uhr · 4 Fälle\n4 Treffer"));
+}
+
 pub(super) fn anzeigen(daten: &Path, html: &mut String) {
     let Ok(Some(text)) = datei(&ordner(daten).join(DATEI), MAX) else {
         return;
     };
-    if let Some((kopf, bericht)) = text.split_once('\n') {
-        let stand = kopf
-            .strip_prefix(KOPF)
-            .and_then(|s| s.split_once(' '))
-            .and_then(|(n, _)| n.parse::<u64>().ok())
-            .unwrap_or(0);
+    if let Some((_, bericht)) = text.split_once('\n') {
+        let stand = ergebnisstand(bericht);
         let _ = write!(
             html,
             "<details id=\"lern-muster\"><summary data-fach=\"papier/muster\" data-stand=\"{stand}\">Langzeitlernen · Muster auf andere Werte übertragen</summary><p>Chance auf eine höhere Kursrendite als EUNL. Jede andere ISIN zählt mit ihrem jüngsten passenden Abschluss einmal. Mindestens drei Werte und zwei Starttage. Je ein zusätzlicher gedachter Erfolg und Misserfolg dämpfen kleine Stichproben. Zuerst zählt das gleiche Risiko mit gleichem Plan und Gegenplan. Reichen die Fälle nicht aus, zählt nur das Risiko. Die Risikogruppen stammen aus den ersten Papierthesen. Ein Branchenwechsel und eine Ursache sind damit nicht belegt. Keine Order.</p><pre>{}</pre></details>",
