@@ -2,13 +2,13 @@
 let pflanzenSchalten = null;
 let halTonSchalten = null;
 (function () {
-  // Änderungen bleiben im Formular; insbesondere kein Schlüssel in Browser-Speichern.
+  // Nur die Ansichtspräferenz. Der Dienst wählt beim ersten GET den richtigen Inhalt.
   try {
     if (location.pathname === "/") {
       const wahl = new URLSearchParams(location.search).get("startseite");
-      if (wahl === "klassisch" || wahl === "kreislauf") localStorage.setItem("depot.startseite", wahl);
-      else if (!location.search && localStorage.getItem("depot.startseite") === "klassisch") {
-        location.replace("/?startseite=klassisch"); return;
+      if (wahl === "klassisch" || wahl === "kreislauf") {
+        const dauer = wahl === "kreislauf" ? 31536000 : 0;
+        document.cookie = "depot_startseite_47410=kreislauf; Path=/; SameSite=Strict; Max-Age=" + dauer;
       }
     }
   } catch (_) {}

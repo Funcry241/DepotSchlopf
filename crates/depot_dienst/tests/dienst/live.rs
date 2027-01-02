@@ -1319,7 +1319,7 @@ fn app_js_liefert_die_gepruefte_fassung() -> Result<(), String> {
     // SHA-256 des mit den Browser-Verhaltensproben geprüften Skripts.
     assert_eq!(
         depot_kern::abdruck::sha256_hex(js.as_bytes()),
-        "5165f5eb66fd2cdcc3d33b52b338f40ba6837fd5db2ee70c1a4be41991a1ed15"
+        "e8ccba5da0d6763028bb73d78d91af419dd5e866c1340050fbf6a4ed485eed48"
     );
     Ok(())
 }
@@ -2316,7 +2316,11 @@ fn kreislauf_getrennt_mit_klassischem_rueckweg() -> Result<(), String> {
     let d = dienst(ordner()?, true);
     let t = donnerstag(12, 0)?;
     let vorher = dateien(&d.wurzel)?;
-    for (weg, profil) in [("/", "papier"), ("/?bereich=echt", "echt")] {
+    for (weg, profil) in [
+        ("/?startseite=kreislauf", "papier"),
+        ("/?bereich=papier", "papier"),
+        ("/?bereich=echt", "echt"),
+    ] {
         let seite = get(&d, weg, t);
         assert_eq!(seite.matches(r#"action="/not-halt""#).count(), 1);
         assert!(seite.contains(&format!(r#"id="kreislauf" data-bereich="{profil}""#)));
@@ -2325,7 +2329,27 @@ fn kreislauf_getrennt_mit_klassischem_rueckweg() -> Result<(), String> {
         assert!(seite.contains(fragment));
         assert!(!fragment.contains("23/125") && !fragment.contains("17:45."));
     }
-    assert!(get(&d, "/?startseite=klassisch", t).contains("blick-papier"));
+    for weg in ["/", "/?startseite=klassisch"] {
+        let klassisch = get(&d, weg, t);
+        assert!(klassisch.contains("blick-papier"));
+        assert!(!klassisch.contains(r#"id="kreislauf""#));
+        assert_eq!(klassisch.matches(r#"action="/not-halt""#).count(), 1);
+    }
+    let mit_wahl = |ziel, cookie| {
+        text(&behandle(
+            &d,
+            &Attrappe::default(),
+            &anfrage("GET", ziel, &[("Host", HOST), ("Cookie", cookie)], ""),
+            t,
+        ))
+    };
+    let wahl = "sonst=1; depot_startseite_47410=kreislauf";
+    let kreis = mit_wahl("/", wahl);
+    assert!(kreis.contains(r#"id="kreislauf""#));
+    assert!(!kreis.contains("blick-papier"));
+    assert!(mit_wahl("/?startseite=klassisch", wahl).contains("blick-papier"));
+    assert!(mit_wahl("/", "depot_startseite_47410=kreislaufX").contains("blick-papier"));
+    assert!(!get(&d, "/app.js", t).contains(r#"location.replace("/?startseite="#));
     assert_eq!(vorher, dateien(&d.wurzel)?);
     assert!(wartend(&d).is_empty());
     Ok(())
