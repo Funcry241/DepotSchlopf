@@ -178,10 +178,10 @@ impl Auftrag {
             return Err("abbruch");
         }
         let klasse = self.klasse()?;
-        let mib = if klasse != "klein" {
-            GROSS_MIB
-        } else {
+        let mib = if klasse == "klein" {
             KLEIN_MIB
+        } else {
+            GROSS_MIB
         };
         if klasse == "vier" {
             // Dieselbe Modellkennung wie beim Vergleich, damit das Zeitbudget geteilt bleibt.

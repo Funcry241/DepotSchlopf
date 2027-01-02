@@ -309,6 +309,10 @@ pub(crate) fn route(
         {
             d.tentakel.schalten(feld(&f, "aktion").unwrap_or_default())
         }
+        Ok(f) if !aufgaben && feld(&f, "aktion") == Some("hauptmodell") => {
+            let mut a = d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner);
+            wahl::wechseln(d, &mut a, &f)
+        }
         Ok(f) => post(d, &f, jetzt, aufgaben),
         Err((status, grund)) => crate::seiten::gemeinsamer_fehler(status, grund),
     }
@@ -359,23 +363,6 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
                 );
             }
         }
-        Some("hauptmodell") if !aufgaben => {
-            if felder.len() != 3
-                || anzeige.aktiv()
-                || dienst.update_offen()
-                || wahl::setzen(
-                    &mut anzeige,
-                    &daten,
-                    feld(felder, "modell").unwrap_or_default(),
-                )
-                .is_err()
-            {
-                return crate::seiten::gemeinsamer_fehler(
-                    409,
-                    "Modellwahl nicht gespeichert. Bitte laufenden Auftrag abwarten und Modell prüfen.",
-                );
-            }
-        }
         Some("qwen4-jetzt") if !aufgaben && felder.len() == 3 => {
             if feld(felder, "lauf").is_none_or(|id| qwen4::sofort_id(&anzeige) != Some(id))
                 || !takt::frei(dienst)
@@ -420,14 +407,7 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
         umleitung("/aufgaben#lokale-ki-schalter")
     } else if matches!(
         feld(felder, "aktion"),
-        Some(
-            "hauptmodell"
-                | "qwen4-jetzt"
-                | "qwen4-start"
-                | "qwen4-stopp"
-                | "nacht-plan"
-                | "nacht-stopp"
-        )
+        Some("qwen4-jetzt" | "qwen4-start" | "qwen4-stopp" | "nacht-plan" | "nacht-stopp")
     ) {
         umleitung("/einrichtung#qwen4")
     } else {
@@ -956,7 +936,11 @@ mod tests {
                 ("aktion".into(), "hauptmodell".into()),
                 ("modell".into(), modell.into()),
             ];
-            let antwort = post(&d, &felder, uhr(9)?, false);
+            let antwort = wahl::wechseln(
+                &d,
+                &mut d.lokale_ki.lock().unwrap_or_else(PoisonError::into_inner),
+                &felder,
+            );
             assert!(antwort.starts_with(b"HTTP/1.1 30"));
             let neu = probedienst(&ort, "nacht");
             assert!(

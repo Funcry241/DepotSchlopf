@@ -64,7 +64,30 @@ impl Wahl {
     }
 }
 
-pub(super) fn setzen(a: &mut Anzeige, daten: &Path, wert: &str) -> Result<(), String> {
+pub(super) fn wechseln(
+    dienst: &super::Dienst,
+    a: &mut Anzeige,
+    felder: &[(String, String)],
+) -> Vec<u8> {
+    if felder.len() != 3
+        || a.aktiv()
+        || dienst.update_offen()
+        || setzen(
+            a,
+            &dienst.wurzel.join("daten"),
+            super::feld(felder, "modell").unwrap_or_default(),
+        )
+        .is_err()
+    {
+        return crate::seiten::gemeinsamer_fehler(
+            409,
+            "Modellwahl nicht gespeichert. Bitte laufenden Auftrag abwarten und Modell prüfen.",
+        );
+    }
+    super::umleitung("/einrichtung#qwen4")
+}
+
+fn setzen(a: &mut Anzeige, daten: &Path, wert: &str) -> Result<(), String> {
     let neu = match wert {
         "vier" if bestanden(a.nacht.status().0) => Wahl::Vier,
         "gross" => Wahl::Gross,
