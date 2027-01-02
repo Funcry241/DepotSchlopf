@@ -28,8 +28,21 @@ fn lokale_ki_startet_beim_lesen_und_mit_fremdem_token_nichts() -> Result<(), Str
             .count(),
         2
     );
-    for formular in einrichtung.split(r#"action="/aufgaben/lokale-ki""#).skip(1) {
+    assert!(!einrichtung.contains("Lerntextvergleich (S4)"));
+    // Vertrag der bisherigen Aufgabenformulare, einschließlich Reihenfolge und Token.
+    let mut namen = Vec::new();
+    for formular in einrichtung
+        .split(r#"<form method="post" action="/aufgaben/lokale-ki">"#)
+        .skip(1)
+    {
         let (felder, _) = formular.split_once("</form>").ok_or("Formularende fehlt")?;
+        namen.push(
+            felder
+                .split(r#" name=""#)
+                .skip(1)
+                .filter_map(|s| s.split_once('"').map(|(name, _)| name))
+                .collect::<Vec<_>>(),
+        );
         assert!(felder.contains(&format!(r#"name="t" value="{TOKEN}""#)));
         if felder.contains(r#"name="strompreis""#) {
             assert!(felder.contains(r#"name="aktion" value="strompreis""#));
@@ -43,6 +56,13 @@ fn lokale_ki_startet_beim_lesen_und_mit_fremdem_token_nichts() -> Result<(), Str
             }));
         }
     }
+    assert_eq!(
+        namen,
+        [
+            vec!["t", "aktion", "aktion", "aktion"],
+            vec!["t", "strompreis", "aktion"]
+        ]
+    );
     assert!(einrichtung.contains(if cfg!(windows) {
         "Lokale KI ausschalten"
     } else {
@@ -340,7 +360,7 @@ fn lokale_ki_nutzt_rueckfall_und_haelt_timeout_offen() -> Result<(), String> {
 }
 
 #[test]
-fn lokale_ki_takt_uebernimmt_aus_und_wechselt_nur_ueber_aufgaben() -> Result<(), String> {
+fn lokale_ki_takt_uebernimmt_aus_und_bewahrt_den_post_vertrag() -> Result<(), String> {
     let wurzel = ordner()?;
     let ordner = wurzel.join("daten/lokale-ki");
     std::fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
@@ -365,7 +385,9 @@ fn lokale_ki_takt_uebernimmt_aus_und_wechselt_nur_ueber_aufgaben() -> Result<(),
     assert!(senden("/aufgaben/lokale-ki", "falsch", "abend").contains("403"));
     assert!(senden(AKTION, TOKEN, "abend").contains("303"));
     assert_eq!(lesen()?, alt);
-    assert!(senden("/aufgaben/lokale-ki", TOKEN, "abend").contains("303"));
+    let antwort = senden("/aufgaben/lokale-ki", TOKEN, "abend");
+    assert!(antwort.contains("303") && antwort.contains("/einrichtung#ki-betrieb"));
+    assert!(get(&d, "/einrichtung", zeit).contains(r#"name="aktion" value="takt""#));
     assert!(get(&d, TEIL, zeit).contains("Einmal nach Börsenschluss"));
     assert!(senden("/aufgaben/lokale-ki", TOKEN, "takt").contains("303"));
     let neu = lesen()?;
@@ -378,6 +400,10 @@ fn lokale_ki_takt_uebernimmt_aus_und_wechselt_nur_ueber_aufgaben() -> Result<(),
     ] {
         assert!(neu.contains(feld), "{neu}");
     }
+    std::fs::write(&pfad, "defekt").map_err(|e| e.to_string())?;
+    let fehler = get(&d, "/einrichtung", zeit);
+    assert!(fehler.contains("steuerung.json und Leserechte prüfen"));
+    assert!(!fehler.contains(r#"action="/aufgaben/lokale-ki""#));
     Ok(())
 }
 

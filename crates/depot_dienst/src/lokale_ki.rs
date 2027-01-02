@@ -347,7 +347,10 @@ fn post(dienst: &Dienst, felder: &[(String, String)], jetzt: Zeitpunkt, aufgaben
         }
         Some(aktion @ ("an" | "aus" | "abend" | "takt")) if aufgaben => {
             let Some(mut plan) = Steuerung::laden(&daten) else {
-                return crate::seiten::gemeinsamer_fehler(409, "Einstellungen nicht lesbar.");
+                return crate::seiten::gemeinsamer_fehler(
+                    409,
+                    "Einstellungen der lokalen KI nicht lesbar. Bitte Datei daten/lokale-ki/steuerung.json und Leserechte prüfen.",
+                );
             };
             match aktion {
                 "an" | "aus" => plan.an = aktion == "an",
@@ -474,7 +477,7 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
             Betrieb::Ruhe => {}
         }
     } else {
-        html.push_str("<p>Einstellungen nicht lesbar.</p>");
+        html.push_str("<p>Einstellungen der lokalen KI nicht lesbar. Bitte Datei daten/lokale-ki/steuerung.json und Leserechte prüfen.</p>");
     }
     let abschluss = speicher::ausgang(&daten);
     let _ = write!(
@@ -545,7 +548,7 @@ fn lokalstatus(p: &Steuerung) -> String {
 pub(crate) fn aufgabenstatus(dienst: &Dienst) -> String {
     let daten = dienst.wurzel.join("daten");
     let status = Steuerung::laden(&daten).as_ref().map_or_else(
-        || "<p>Einstellungen nicht lesbar.</p>".to_owned(),
+        || "<p>Einstellungen der lokalen KI nicht lesbar. Bitte Datei daten/lokale-ki/steuerung.json und Leserechte prüfen.</p>".to_owned(),
         lokalstatus,
     );
     let lerntext = if lernprobe::aktiv(&daten).is_some() {
@@ -560,7 +563,7 @@ pub(crate) fn aufgabenstatus(dienst: &Dienst) -> String {
 
 pub(crate) fn betriebseinstellungen(dienst: &Dienst) -> String {
     let Some(plan) = Steuerung::laden(&dienst.wurzel.join("daten")) else {
-        return "<p>Einstellungen nicht lesbar.</p>".into();
+        return "<p>Einstellungen der lokalen KI nicht lesbar. Bitte Datei daten/lokale-ki/steuerung.json und Leserechte prüfen.</p>".into();
     };
     let token = maskiere(&dienst.token);
     let kosten = messung::formular(&dienst.wurzel.join("daten"), &token);
@@ -580,7 +583,7 @@ pub(crate) fn betriebseinstellungen(dienst: &Dienst) -> String {
         ("abend", "Nur abends prüfen")
     };
     format!(
-        "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button> <button name=\"aktion\" value=\"{s4}\">{titel_s4}</button></form><p>Der Lerntextvergleich (S4) stellt ab der nächsten Papier-Erstfrage dieselbe Frage ohne Zusatz, mit Terminhinweis und mit Hinweis zu Gewinnwarnungen. Er läuft abends mit einem großen lokalen Modell. Bei Zeitmangel bleibt der Tag offen. Keine Orders.</p>{kosten}",
+        "{}<form method=\"post\" action=\"/aufgaben/lokale-ki\"><input type=\"hidden\" name=\"t\" value=\"{token}\"><button name=\"aktion\" value=\"{aktion}\">{titel}</button> <button name=\"aktion\" value=\"{modus}\">{wechsel}</button> <button name=\"aktion\" value=\"{s4}\">{titel_s4}</button></form><p>Der Lerntextvergleich stellt ab der nächsten Papier-Erstfrage dieselbe Frage ohne Zusatz, mit Terminhinweis und mit Hinweis zu Gewinnwarnungen. Er läuft abends mit einem großen lokalen Modell. Bei Zeitmangel bleibt der Tag offen. Keine Orders.</p>{kosten}",
         lokalstatus(&plan)
     )
 }
