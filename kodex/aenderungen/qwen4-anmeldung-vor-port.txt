@@ -1,0 +1,4 @@
+klasse: Funktion
+zweck: Ollama beim begleiteten Qwen-Vergleich vor der ersten Portprüfung an TENTAKEL melden und die Reihenfolge testen
+pfade:
+crates/depot_berater/src/lokal/messung/schutz.rs
