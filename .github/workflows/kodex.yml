@@ -182,7 +182,7 @@ jobs:
     outputs:
       wiederverwendet: ${{ steps.ergebnis.outputs.wiederverwendet }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Geprüften Export für identischen Baum suchen
@@ -217,7 +217,7 @@ jobs:
     outputs:
       update: ${{ steps.filter.outputs.update }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Gegenproben für Kodex-Tor und Windows-Update-Filter
@@ -249,7 +249,7 @@ jobs:
       matrix:
         teil: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Rust-Werkzeugkette aus rust-toolchain.toml
@@ -290,7 +290,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Rust-Werkzeugkette aus rust-toolchain.toml
@@ -349,7 +349,7 @@ jobs:
       - name: Identischen grünen PR-Lauf übernehmen
         if: needs.kodex-nachweis.outputs.wiederverwendet == 'ja'
         run: echo "Linux-Prüfungen aus vollständig grünem PR-Lauf übernommen."
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.kodex-nachweis.outputs.wiederverwendet != 'ja'
       - name: Teilberichte laden
         if: needs.kodex-nachweis.outputs.wiederverwendet != 'ja'
@@ -394,7 +394,7 @@ jobs:
           Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" -ErrorAction SilentlyContinue
       - name: Zeilenenden beim Checkout festlegen
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Rust-Werkzeugkette aus rust-toolchain.toml
@@ -506,7 +506,7 @@ jobs:
           Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" -ErrorAction SilentlyContinue
       - name: Zeilenenden beim Checkout festlegen
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Rust-Werkzeugkette aus rust-toolchain.toml
@@ -592,7 +592,7 @@ jobs:
       - name: Identischen grünen PR-Lauf übernehmen
         if: needs.kodex-nachweis.outputs.wiederverwendet == 'ja'
         run: echo "Windows-Prüfungen aus vollständig grünem PR-Lauf übernommen."
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.kodex-nachweis.outputs.wiederverwendet != 'ja'
       - name: Teilberichte laden
         if: needs.kodex-nachweis.outputs.wiederverwendet != 'ja'
@@ -618,7 +618,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: Geprüften Baum und seine Vergleichsbasis binden
