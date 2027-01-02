@@ -1,0 +1,9 @@
+klasse: KodexAenderung
+zweck: GitHub Actions auf geprüfte Commits festlegen und wöchentliche Aktualisierungsvorschläge zulassen. Handelsregeln bleiben unverändert.
+pfade:
+.github/dependabot.yml
+.github/workflows/abnahme-v2.yml
+.github/workflows/kodex-basis.yml
+.github/workflows/kodex.yml
+kodex/festschreibung.txt
+kodex/freigaben/actions-sha.txt
