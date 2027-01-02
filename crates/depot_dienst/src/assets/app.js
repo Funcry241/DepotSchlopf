@@ -1220,6 +1220,7 @@ let halTonSchalten = null;
         if (neu !== kanal || pausiert || neuladen) { return; }
         try { neu.quelle = new EventSource("/teil/ereignisse"); }
         catch (_) { ausfall(); return; }
+        neu.quelle.onopen = function () { if (neu === kanal) { wertKanal += 1; } };
         neu.quelle.onmessage = function (e) {
           if (neu !== kanal) { return; }
           neu.funk.postMessage(e.data);
@@ -1405,7 +1406,54 @@ let halTonSchalten = null;
     }
     return 0;
   }
-  function angleichen(ziel, quelle) {
+  // Nur bekannte Fachwerte vergleichen. Ein neuer Kanal oder eine neue
+  // Seitengeneration braucht je Teil zuerst wieder einen Ausgangsstand.
+  var wertKanal = 0, wertStaende = new WeakMap(), letzteKurse = new WeakMap();
+  var statisch = new Map(), statikTimer;
+  function statikEnde() {
+    var jetzt = performance.now(), bis = Infinity;
+    statisch.forEach(function (ende, feld) {
+      if (!feld.isConnected || ende <= jetzt) {
+        statisch.delete(feld);
+        markeEntfernen(feld);
+      } else { bis = Math.min(bis, ende); }
+    });
+    statikTimer = bis === Infinity ? undefined : setTimeout(statikEnde, Math.ceil(bis - jetzt));
+  }
+  function markeEntfernen(feld) {
+    delete feld.dataset.wechsel;
+    delete feld.dataset.differenz;
+  }
+  function animationFertig(e) {
+    if (e.animationName === "wertwechsel" && e.target.dataset.wechsel === "kurz") { markeEntfernen(e.target); }
+  }
+  document.addEventListener("animationend", animationFertig);
+  document.addEventListener("animationcancel", animationFertig);
+  function aenderung(alt, neu) {
+    var a = alt.dataset, b = neu.dataset;
+    if (b?.roh == null || a?.roh == null || a.roh === b.roh || document.hidden) { return; }
+    var id = a.schluessel || a.wert;
+    if (!id || id !== (b.schluessel || b.wert) ||
+        alt.closest("table,form,button,.halt,.offen,.warnung,[role=alert],.statuslampe,.otterlampe,[data-nothalt],#offene-aufgaben,.aufgabenbefund,#technischer-laufabschluss,[data-frueherer-wert]") ||
+        neu.closest(".halt,.offen,.warnung,[role=alert],[data-frueherer-wert]")) { return; }
+    if (b.kursMinimum != null) {
+      var jetzt = performance.now(), grenze = Number(b.kursMinimum);
+      if (!(grenze > 0 && Math.abs(Number(b.roh) - Number(a.roh)) >= grenze) ||
+          jetzt - (letzteKurse.get(alt) ?? -Infinity) < 60000) { return; }
+      letzteKurse.set(alt, jetzt);
+    }
+    var delta = Number(b.tagesdelta);
+    if (Number.isSafeInteger(delta) && delta !== 0) {
+      var betrag = (Math.abs(delta) / 100).toLocaleString("de-DE", {minimumFractionDigits:2, maximumFractionDigits:2});
+      neu.dataset.differenz = (delta > 0 ? "↑ " : "↓ ") + betrag + " € zum Vortag";
+    }
+    if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      neu.dataset.wechsel = "fest";
+      statisch.set(alt, performance.now() + 5000);
+      if (statikTimer === undefined) { statikTimer = setTimeout(statikEnde, 5000); }
+    } else { neu.dataset.wechsel = "kurz"; }
+  }
+  function angleichen(ziel, quelle, vergleichen) {
     var alt = ziel.firstChild;
     var neu = quelle.firstChild;
     // Bei komplett neuen Listen nicht für jede Zeile erneut vorausschauen.
@@ -1460,6 +1508,12 @@ let halTonSchalten = null;
       } else if (alt.nodeType !== 1) {
         alt.nodeValue = neu.nodeValue;
       } else {
+        if (vergleichen && neu.dataset?.roh != null) {
+          if (alt.dataset.wechsel && alt.dataset.roh === neu.dataset.roh && alt.dataset.wert === neu.dataset.wert) {
+            neu.dataset.wechsel = alt.dataset.wechsel;
+            if (alt.dataset.differenz) { neu.dataset.differenz = alt.dataset.differenz; }
+          } else { aenderung(alt, neu); }
+        }
         var klappe = alt.localName === "details";
         for (var a of Array.from(alt.attributes)) {
           if (klappe && (a.name === "open" || a.name === "data-konsole-geoeffnet")) { continue; }
@@ -1471,7 +1525,7 @@ let halTonSchalten = null;
             alt.setAttributeNS(b.namespaceURI, b.name, b.value);
           }
         }
-        angleichen(alt, neu);
+        angleichen(alt, neu, vergleichen);
       }
       neu = danach;
       alt = weiter;
@@ -1594,6 +1648,9 @@ let halTonSchalten = null;
     var vorlage = document.createElement("template");
     vorlage.innerHTML = html;
     messwerteBehalten(ziel, vorlage.content);
+    var stand = generation + "/" + wertKanal;
+    var vergleichen = wertStaende.get(ziel) === stand;
+    wertStaende.set(ziel, stand);
     if (!ziel.firstChild) { ziel.appendChild(vorlage.content); return; }
     // Bei einer Leselücke dürfen ausfallende Aufgaben den nächsten Knopf
     // nicht nach oben ziehen. Nur die Höhe übernehmen, nie alte Aktionen.
@@ -1604,7 +1661,7 @@ let halTonSchalten = null;
     if (ziel.dataset?.teil === "/teil/aufgabenliste" && ziel.style?.minBlockSize) {
       ziel.style.removeProperty("min-block-size");
     }
-    angleichen(ziel, vorlage.content);
+    angleichen(ziel, vorlage.content, vergleichen);
     if (hoehe) {
       var befund = ziel.querySelector(".aufgabenbefund");
       if (befund) {
