@@ -193,7 +193,7 @@ jobs:
       - name: Geprüften Assistenten-Export übernehmen
         id: export
         if: steps.suche.outputs.lauf != ''
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: assistant_export_latest
           path: ${{ runner.temp }}/kodex-export/assistant_export_latest.zip
@@ -269,7 +269,7 @@ jobs:
           fi
           cargo run --locked -p depot_lauf -- alles --basis "$BASIS"
       - name: Teilbericht für die Nachzählung bereitstellen
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kodex-teil-linux-${{ matrix.teil }}
           path: ${{ runner.temp }}/kodex-teil.txt
@@ -277,7 +277,7 @@ jobs:
           retention-days: 7
       - name: Assistenten-Export bereitstellen
         if: ${{ always() && matrix.teil == 1 }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: assistant_export_latest
           path: assistant_export_latest.zip
@@ -325,7 +325,7 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Protokoll der Updater-Gegenprobe bereitstellen
         if: failure()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gegenprobe-update-linux
           path: ${{ runner.temp }}/depot-update-alt/gegenprobe.log
@@ -470,7 +470,7 @@ jobs:
           path: ${{ steps.bauordner.outputs.pfad }}/kodex-testdauern-${{ matrix.teil }}-von-4.txt
           key: kodex-zeiten-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.teil }}-von-4-${{ github.sha }}
       - name: Teilbericht für die Nachzählung bereitstellen
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kodex-teil-windows-${{ matrix.teil }}
           path: ${{ runner.temp }}/kodex-teil.txt
@@ -478,7 +478,7 @@ jobs:
           retention-days: 7
       - name: Windows-Assistenten-Export bereitstellen
         if: ${{ always() && matrix.teil == 1 }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: assistant_export_windows
           path: assistant_export_latest.zip
@@ -568,7 +568,7 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Protokoll der Updater-Gegenprobe bereitstellen
         if: failure()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gegenprobe-update-windows
           path: ${{ runner.temp }}/depot-update-alt/gegenprobe.log
@@ -626,7 +626,7 @@ jobs:
         run: python -B .github/scripts/kodex_nachweis.py beleg
       - name: Geprüften Baum vermerken
         if: steps.nachweis.outputs.name != ''
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.nachweis.outputs.name }}
           path: ${{ runner.temp }}/kodex-nachweis.txt
