@@ -38,6 +38,7 @@ pub(super) struct Auftrag {
 }
 
 struct Verlauf {
+    ausweichgrund: String,
     bearbeitet: usize,
     erfolgreich: usize,
     sparsam: bool,
@@ -154,7 +155,7 @@ impl Auftrag {
         Ok(antwort)
     }
 
-    fn klasse(&mut self) -> Result<&'static str, &'static str> {
+    fn klasse(&mut self, v: &mut Verlauf) -> Result<&'static str, &'static str> {
         let gpu = ollama::aufrufen(&self.start, "gpu", None, None, Some(&self.abbruch))?;
         if gpu.doppelte_felder() {
             return Err("gpu");
@@ -166,20 +167,35 @@ impl Auftrag {
         let platz = gpu.feld("frei_mib").and_then(Json::anzahl).ok_or("gpu")?;
         let klasse = modellklasse(platz).ok_or("gpu")?;
         let wahl = self.a.lock().unwrap_or_else(PoisonError::into_inner).wahl;
-        Ok(wahl.klasse(klasse, self.start.p40.is_some()))
+        let klasse = wahl.klasse(klasse, self.start.p40.is_some());
+        let vorher = (wahl == super::wahl::Wahl::Reserve)
+            .then(|| speicher::ausgang(&self.daten))
+            .flatten();
+        v.ausweichgrund = super::nutzung::auswahl(wahl, klasse, vorher.as_deref());
+        Ok(klasse)
     }
 
     fn vorbereiten(
         &mut self,
+        v: &mut Verlauf,
         uhr: &mut super::download::Uhr,
     ) -> Result<ollama::Server, &'static str> {
         let versionen = uhr.holen(&self.start, None, &self.abbruch)?;
         if self.abbruch.load(Ordering::Acquire) {
             return Err("abbruch");
         }
-        let klasse = self.klasse()?;
-        self.modellstart(klasse, &versionen, uhr)
-            .map_err(|grund| startfehler(klasse, grund, &self.a, &self.daten))
+        let klasse = self.klasse(v)?;
+        self.modellstart(klasse, &versionen, uhr).map_err(|grund| {
+            if klasse == "vier" && grund != "abbruch" {
+                let schritt = self
+                    .a
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .schritt;
+                v.ausweichgrund = super::nutzung::fehler(schritt, grund);
+            }
+            startfehler(klasse, grund, &self.a, &self.daten)
+        })
     }
 
     fn modellstart(
@@ -411,6 +427,7 @@ impl Auftrag {
         let mut uhr = super::download::Uhr::neu(&self.a, Arc::clone(&self.abbruch), FRIST);
         let (breite, vorher_leer) = bilanz::start(&self.daten, self.zeit, JE_PAKET);
         let mut v = Verlauf {
+            ausweichgrund: String::new(),
             breite,
             vorher_leer,
             bearbeitet: 0,
@@ -485,7 +502,7 @@ impl Auftrag {
     }
 
     fn modelllauf(&mut self, uhr: &mut super::download::Uhr, v: &mut Verlauf) -> (bool, bool) {
-        match self.vorbereiten(uhr) {
+        match self.vorbereiten(v, uhr) {
             Ok(server) => {
                 let seit = uhr.start;
                 let vorbereitung_offen = self.vorlage.vorbereitung.as_ref().is_some_and(|frage| {
@@ -653,8 +670,9 @@ impl Auftrag {
             Some(fehler) => fehler.text(),
             None => "",
         };
+        let beleg = super::nutzung::beleg(&self.quelle, v.erfolgreich, &v.ausweichgrund);
         let text = format!(
-            "{ursache}{}{diagnose} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{zusatz}{fehler}{hinweis}",
+            "{ursache}{}{diagnose} Schritt · {}. {} Belege ausgewertet, {} übersprungen. {rest} offen. Laufzeit {} ms. {modell}{zusatz}{fehler}{hinweis}{beleg}",
             fehlertext(grund),
             a.schritt,
             v.erfolgreich,
@@ -954,6 +972,7 @@ fn nur_nachgewiesenes_baumende_erlaubt_fruehere_pruefung() {
         (Frist, true, "gpubudget", Some(s(420)), None),
     ] {
         let mut v = Verlauf {
+            ausweichgrund: String::new(),
             bearbeitet: 5,
             erfolgreich: 5,
             sparsam: false,

@@ -10,6 +10,7 @@ mod lernprobe;
 mod messung;
 mod muster;
 mod nacht;
+mod nutzung;
 mod ollama;
 mod papierlernen;
 pub(crate) use papierlernen::widerspruch;
@@ -424,6 +425,7 @@ pub(crate) fn abschnitt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
 
 pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     let daten = dienst.wurzel.join("daten");
+    let abschluss = speicher::ausgang(&daten);
     let mut html = dienst.tentakel.lampe();
     {
         let a = dienst
@@ -431,6 +433,7 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         html.push_str(&wahl::status(&a));
+        html.push_str(&nutzung::anzeigen(abschluss.as_deref()));
         html.push_str(&qwen4::zustand(&a).link());
     }
     if let Some(plan) = Steuerung::laden(&daten) {
@@ -471,7 +474,6 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
     } else {
         html.push_str("<p>Einstellungen nicht lesbar.</p>");
     }
-    let abschluss = speicher::ausgang(&daten);
     let _ = write!(
         html,
         "<p>Letzter Lauf · {}</p>",
@@ -725,6 +727,9 @@ fn rueckstand_nur_aus_lesbarem_abschluss() {
 }
 
 fn laufabschluss(s: &mut String, ausgang: &str) {
+    let ausgang = ausgang
+        .split_once(nutzung::MARKE)
+        .map_or(ausgang, |(lauf, _)| lauf);
     // Nur bekannte Meldungen exportieren. Ein Abbaufehler kann zusätzlich
     // zum ursprünglichen Analysefehler vorliegen.
     let grund = abschlussgrund(ausgang);
