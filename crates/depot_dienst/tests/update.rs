@@ -2326,7 +2326,15 @@ fn browser_verhalten_bei_update_und_neustart() -> Result<(), String> {
                 String::from_utf8_lossy(&a.stdout),
                 String::from_utf8_lossy(&a.stderr)
             );
-            println!("{}", String::from_utf8_lossy(&a.stdout));
+            let ausgabe = String::from_utf8_lossy(&a.stdout);
+            for zeile in ausgabe
+                .lines()
+                .filter(|z| z.contains("Chrome-CPU Renderer"))
+            {
+                use std::io::Write as _;
+                writeln!(std::io::stdout(), "{zeile}").map_err(|e| e.to_string())?;
+            }
+            println!("{ausgabe}");
             Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::env::var_os("CI").is_none() => {
@@ -2657,7 +2665,7 @@ test('Pflanzenbewuchs aus verhindert den Atlasabruf und beendet laufende Abrufe'
 });
 const reply=t=>Promise.resolve({ok:true,text:()=>Promise.resolve(t)});
 const health=(start='alt',bereit=true)=>`<span data-start="${start}"></span><span data-bereit="${bereit?'ja':'nein'}"></span>`;
-function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():{},timeOrigin=0,erststand=null,erstinhalt=[],teilversionen=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,mehr=null,fach=null,sprung=null}={}) {
+function browser({vergleiche=null,auftrag=null,EventSource,verbund=EventSource?fensterverbund():{},timeOrigin=0,erststand=null,erstinhalt=[],teilversionen=null,takt=false,parts=0,response=()=>reply(health()),href='http://127.0.0.1:47410/einrichtung?m=update#update',known='alt',urls=['/teil/status','/teil/update','/teil/journal'],forms=[],confirm=()=>false,bewegungReduziert=false,blind=false,geldbewegung=null,budget=null,tafel=null,haltausgabe=null,mehr=null,fach=null,sprung=null}={}) {
   let now=0, nr=0, timers=new Map(), requests=[], navigations=[], events={},docEvents={};
   const haltKlassen=new Set(), hinweis={}, beobachter=[];
   const pilz={classList:{toggle(name,an){if(an)haltKlassen.add(name);else haltKlassen.delete(name);}}};
@@ -2734,7 +2742,9 @@ function browser({auftrag=null,EventSource,verbund=EventSource?fensterverbund():
     }
     return known?{getAttribute:()=>known}:null;
   },querySelectorAll:s=>s==='[data-teil]'?elements:s==='form[data-aenderungen]'?forms:[]};
-  vm.runInNewContext(script,{EventSource,BroadcastChannel:verbund.BroadcastChannel,document,IntersectionObserver,navigator:{locks:verbund.locks,credentials:budget?.credentials},URL,URLSearchParams,AbortController,Set,Date:{now:()=>now},
+  const code=vergleiche?script.replace('function teilErneuern(ziel, html, vergleichen) {',
+    'function teilErneuern(ziel, html, vergleichen) { vergleiche.push(vergleichen);'):script;
+  vm.runInNewContext(code,{vergleiche,EventSource,BroadcastChannel:verbund.BroadcastChannel,document,IntersectionObserver,navigator:{locks:verbund.locks,credentials:budget?.credentials},URL,URLSearchParams,AbortController,Set,Date:{now:()=>now},
     FormData:function(form){return Object.entries(form.elements).map(([name,field])=>[name,field.value]);},
     getComputedStyle:el=>({position:el.position}),
     window:{history:{replaceState:(_,t,u)=>navigations.push(u)},confirm,matchMedia:()=>({matches:bewegungReduziert}),addEventListener:(n,f)=>events[n]=f,
@@ -2938,6 +2948,24 @@ test('Änderung während des Seitenaufbaus schon mit dem ersten Ereignis überne
   assert.deepEqual(b.requests.map(r=>r.url),['/teil/staende']);
   assert.deepEqual(b.elements.map(e=>e.html),['alt','alt','neu']);
   assert.equal(b.requests[0].options.headers['X-Teile'],urls.map(u=>u+':'+ 'a'.repeat(64)).join(','));
+});
+test('Erststand, echte Änderung und Wiederanschluss mit und ohne Versionslücke',async()=>{
+  for(const [erst,weiter,soll] of [[7,9,[true,true]],[7,10,[true,false]],[6,9,[false,true]]]){
+    let kanal,n=7;
+    const vergleiche=[];
+    class Quelle {constructor(){kanal=this;}close(){}}
+    const takt=()=>health()+'<i data-version="1-1-1" data-teilversionen="live:'+n+'"></i>';
+    const b=browser({vergleiche,href:'http://127.0.0.1:47410/papier/',EventSource:Quelle,erststand:'1-1-1',teilversionen:'live:'+erst,
+      takt:true,parts:1,urls:['/teil/live'],response:u=>u==='/teil/takt'?reply(takt()):
+        reply(JSON.stringify({'/teil/live':['b'.repeat(64),health()+'Wert '+n]}))});
+    if(erst===7){
+      kanal.onmessage({data:takt()});await b.advance(0);
+      assert.deepEqual(vergleiche,[]);
+    }
+    n=8;kanal.onmessage({data:takt()});await b.advance(0);
+    n=weiter;kanal.onerror();await b.advance(0);
+    assert.deepEqual(vergleiche,soll);
+  }
 });
 test('100 unveränderte Takte sparen Abrufe, eine Budgetänderung lädt nur Live',async()=>{
   let kanal;
@@ -4650,6 +4678,39 @@ test('Mehrere gleichzeitige Kopfänderungen werden gemeinsam gezeichnet',async()
   ctx.kopfVormerken();ctx.pausiert=true;await Promise.resolve();
   assert.deepEqual(folge,['Aufgaben','Kopf']);
 });
+test('Nur echte Wertwechsel markieren, Kurstabellen und Warnungen ausnehmen',()=>{
+  let zeit=0, abrufe=0, timer=0, reduziert=false;
+  const ctx={document:{hidden:false},performance:{now:()=>zeit},fetch:()=>abrufe++,
+    matchMedia:()=>({matches:reduziert}),setTimeout:()=>++timer};
+  vm.runInNewContext(ausschnittVon('function passt(', 'function teilErneuern('),ctx);
+  const feld=(roh,art='')=>({dataset:{schluessel:'papier/gesamt',roh},closest:s=>art && s.includes(art)});
+  const alt=feld('1');
+  for(const art of ['table','.halt','.warnung','[data-nothalt]','#technischer-laufabschluss','.aufgabenbefund']){
+    const neu=feld('2');
+    ctx.aenderung(feld('1',art),neu);
+    assert.equal(neu.dataset.wechsel,undefined);
+  }
+  for(let i=0;i<100;i++){
+    const neu=feld(String(10+i));
+    ctx.aenderung(feld('1','table'),neu);
+    assert.equal(neu.dataset.wechsel,undefined);
+    zeit+=590;
+  }
+  const ohne=feld('2');
+  ctx.aenderung({dataset:{wert:'papier/gesamt',roh:'1'}},ohne);
+  assert.equal(ohne.dataset.wechsel,undefined);
+  assert.equal(ctx.wertFolgt(undefined,'t1'),false);
+  assert.equal(ctx.wertFolgt('t1',undefined),false);
+  assert.equal(ctx.wertFolgt('t9007199254740992','t9007199254740993'),true);
+  reduziert=true;
+  const neu=feld('5');
+  neu.dataset.tagesdelta='-150';
+  ctx.aenderung(alt,neu);
+  assert.equal(neu.dataset.wechsel,'fest');
+  assert.match(neu.dataset.differenz,/↓ 1,50 € zum Vortag/);
+  assert.equal(timer,1);
+  assert.equal(abrufe,0);
+});
 test('Gleiche Teilbäume brauchen keinen Schlüsselvergleich',()=>{
   const umgebung={};
   vm.runInNewContext(ausschnittVon('function passt(', 'function teilErneuern('),umgebung);
@@ -5056,6 +5117,107 @@ test('Sandboxfehler bleibt trotz Diagnosefehler rot und ohne Rohdaten',()=>{
   assert.match(meldungen[0],/Chrome 1.*SIGABRT/);
   assert.ok(!meldungen[0].includes('privat'));
 });
+test('Chrome · CPU für Wertwechsel bleibt unter zwei Prozent eines Kerns',async t=>{
+  if(process.platform!=='linux'){t.skip('Linux-Messung');return;}
+  const chrome=chromeFinden();
+  if(!chrome){assert.ok(!process.env.GITHUB_ACTIONS,'Chrome fehlt');t.skip('Kein lokales Chrome');return;}
+  const fs=require('node:fs'),path=require('node:path');
+  const tmp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'depot-cpu-'));
+  // Nur die lokale Testseite, keine offene Debugging-Schnittstelle. Echte Uhr,
+  // inklusive Style, Layout und Animation des Renderers, ohne Browserstart.
+  const kind=require('node:child_process').spawn(chrome.exe,['--headless','--disable-gpu',
+    '--disable-dev-shm-usage','--disable-background-networking','--no-first-run',
+    '--user-data-dir='+tmp,'--remote-debugging-pipe','about:blank'],
+    {stdio:['ignore','ignore','ignore','pipe','pipe']});
+  let nr=0,puffer='';
+  const offen=new Map();
+  kind.stdio[4].setEncoding('utf8').on('data',s=>{
+    const nachrichten=(puffer+s).split('\0');
+    puffer=nachrichten.pop();
+    for(const text of nachrichten){
+      const m=JSON.parse(text);
+      if(m.id)offen.get(m.id)?.(m);
+    }
+  });
+  const senden=(method,params={},sessionId)=>new Promise((ok,fehler)=>{
+    const id=++nr;
+    const uhr=setTimeout(()=>{offen.delete(id);fehler(Error('Zeitüberschreitung '+method));},15000);
+    offen.set(id,m=>{
+      clearTimeout(uhr);offen.delete(id);
+      if(m.error || m.result?.exceptionDetails)fehler(Error('Chrome-Fehler '+method));
+      else ok(m.result);
+    });
+    kind.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
+  });
+  const ende=new Promise(ok=>kind.once('close',ok));
+  try{
+    const {targetId}=await senden('Target.createTarget',{url:'about:blank'});
+    const {sessionId}=await senden('Target.attachToTarget',{targetId,flatten:true});
+    const cdp=(m,p)=>senden(m,p,sessionId);
+    const js=async expression=>(await cdp('Runtime.evaluate',{expression,returnByValue:true})).result.value;
+    const hz=Number(require('node:child_process').execFileSync('getconf',['CLK_TCK'],{encoding:'utf8'}));
+    assert.ok(Number.isSafeInteger(hz) && hz>0,'Ungültige Linux-Taktfrequenz');
+    await js(`document.head.innerHTML='<style></style>';
+      document.head.firstChild.textContent=${JSON.stringify(css)};
+      document.body.innerHTML='<main><div id="probe"></div></main>';
+      ${ausschnittVon('function passt(alt, neu)', 'function lesemarke(')}
+      document.addEventListener('animationend',animationFertig);
+      function stand(n){
+        const ziel=document.getElementById('probe');
+        teilErneuern(ziel,Array.from({length:100},(_,i)=>{
+          const wert=i===0?n:i;
+          return '<span data-schluessel="feld-'+i+'" data-roh="'+wert+'">'+wert+' € </span>';
+        }).join(''),true);
+        if(!ziel.getBoundingClientRect().height)throw Error('Unsichtbare Messfläche');
+        return ziel.querySelectorAll('[data-wechsel]').length;
+      }
+      stand(1);`);
+    const pause=ms=>new Promise(ok=>setTimeout(ok,ms));
+    // Chromium liefert nicht in jedem Build ProcessTime. Für sämtliche Renderer
+    // dieser Testinstanz Benutzer- und Systemzeit direkt vom Linux-Kernel lesen.
+    async function messen(){
+      const {processInfo}=await senden('SystemInfo.getProcessInfo');
+      const werte=new Map();
+      for(const {id,type} of processInfo){
+        if(type!=='renderer')continue;
+        assert.ok(Number.isSafeInteger(id) && id>0);
+        const stat=fs.readFileSync('/proc/'+id+'/stat','utf8');
+        // Nach dem geklammerten Namen beginnt Feld 3. utime und stime sind 14 und 15.
+        const felder=stat.slice(stat.lastIndexOf(')')+2).trim().split(/\s+/);
+        const ticks=Number(felder[11])+Number(felder[12]);
+        assert.ok(Number.isSafeInteger(ticks) && ticks>=0);
+        werte.set(id,ticks);
+      }
+      assert.ok(werte.size>0,'Kein Chrome-Renderer gemessen');
+      return {zeit:process.hrtime.bigint(),werte};
+    }
+    await pause(2000);
+    assert.equal(await js('document.visibilityState'),'visible');
+    const a=await messen();
+    for(let i=0;i<5;i++){
+      assert.equal(await js('stand('+(i<2?1:2)+')'),i===2?1:0);
+      await pause(2000);
+    }
+    const b=await messen();
+    const sek=Number(b.zeit-a.zeit)/1e9;
+    assert.deepEqual([...a.werte.keys()].sort(),[...b.werte.keys()].sort(),'Rendererwechsel während Messung');
+    let ticks=0;
+    for(const [id,wert] of b.werte){
+      assert.ok(wert>=a.werte.get(id));
+      ticks+=wert-a.werte.get(id);
+    }
+    const cpu=ticks/hz;
+    assert.ok(sek>=9.9 && cpu>0,'Messzeit '+sek+' s, CPU-Takte '+ticks+' bei '+hz+' Hz');
+    const prozent=100*cpu/sek;
+    const zeile='Chrome-CPU Renderer '+prozent.toFixed(3)+' % eines Kerns ('+cpu.toFixed(4)+' s / '+sek.toFixed(3)+' s), 100 Felder, 5 Aktualisierungen, 1 Wechsel';
+    t.diagnostic(zeile);
+    if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,zeile+'\n');
+    assert.ok(prozent<2,zeile);
+  }finally{
+    kind.kill();await ende;
+    fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3});
+  }
+});
 test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chrome',t=>{
   const fs=require('node:fs'),path=require('node:path');
   const chrome=chromeFinden();
@@ -5321,6 +5483,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       }
       return true;
     }
+    var generation=0;
     ${ausschnittVon('function passt(alt, neu)', 'function lesemarke(')}
     function monatswerteStabil(feld){
       const zahl=gross=>'<b data-walzen="Mehrwert"><span><span>'+(gross?'−<i>1</i>.</span><span>':'')+
@@ -5383,6 +5546,23 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       return true;
     }
     function anzeigenStabil(){
+      const probe=document.createElement('div');
+      document.querySelector('main').append(probe);
+      const html=(wert,text)=>'<span data-schluessel="test" data-roh="'+wert+'" data-tagesdelta="100">'+text+'</span><button>Weiter</button>';
+      probe.innerHTML=html(1,'1,00');
+      const position=()=>probe.lastElementChild.getBoundingClientRect().top;
+      const start=position();
+      function wechsel(alt,neu,wert,text){
+        teilErneuern(probe,html(wert,text),wertFolgt(alt,neu));
+        if(Math.abs(position()-start)>=4)return -1;
+        return probe.querySelectorAll('[data-wechsel]').length;
+      }
+      if(wechsel('t1','t1',1,'1,00') || wechsel('t1','t2',2,'2,00')!==1 ||
+         !probe.querySelector('[data-differenz]') || wechsel('t2','t4',3,'3,00') ||
+         wechsel('t4','t5',4,'4,00')!==1 || wechsel('t5',undefined,5,'5,00')){
+        document.title='Wertwechsel oder Layoutsprung';return false;
+      }
+      probe.remove();
       const feld=document.createElement('div');
       feld.style.cssText='position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;container-type:inline-size';
       feld.dataset.teil='/teil/probe';

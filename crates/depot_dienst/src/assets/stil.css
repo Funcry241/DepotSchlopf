@@ -2403,3 +2403,12 @@ body:not([data-ungeklaert]):has(#not-halt.abgesetzt) .otter-kurz:not([hidden]){d
 .s2 .s2-titel{background:none;box-shadow:none;border:0;text-shadow:none;color:var(--s2-leise);padding:0}
 .s2 .s2-jetzt a{color:var(--s2-text)}
 .s2 .s2-rueckweg{background:var(--s2-mulde);padding:8px 12px;border-radius:6px;align-self:flex-end}
+
+/* Werte ändern sich ohne Verschieben der Nachbarfelder. */
+[data-kursdelta]::after{content:attr(data-kursdelta);display:block;font-size:.86em;white-space:nowrap}
+@keyframes wertwechsel{0%,55%{background-color:rgba(255,244,197,.32)}100%{background-color:transparent}}
+[data-wechsel="kurz"]{animation:wertwechsel 1.2s ease-out}
+[data-wechsel="fest"]{background-color:rgba(255,244,197,.27)}
+[data-differenz]{position:relative}
+[data-differenz]::after{content:attr(data-differenz);position:absolute;inset:auto 0 100% auto;z-index:2;background:#283a35;color:#fff4d1;padding:.12rem .32rem;font-size:.85rem;white-space:nowrap;pointer-events:none}
+@media (forced-colors:active){[data-wechsel]{outline:2px solid Highlight;outline-offset:1px}}

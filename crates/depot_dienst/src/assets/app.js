@@ -1390,6 +1390,8 @@ let halTonSchalten = null;
   }, true);
   // Nur geänderte Knoten anfassen. Der Browser behält dadurch Fokus,
   // Textauswahl, Scrollposition und laufende Animationen der übrigen Anzeige.
+  document.addEventListener("animationend", animationFertig);
+  document.addEventListener("animationcancel", animationFertig);
   function passt(alt, neu) {
     return alt && neu && alt.nodeName === neu.nodeName && alt.namespaceURI === neu.namespaceURI &&
       alt.id === neu.id && alt.dataset?.schluessel === neu.dataset?.schluessel &&
@@ -1405,7 +1407,48 @@ let halTonSchalten = null;
     }
     return 0;
   }
-  function angleichen(ziel, quelle) {
+  // Erst ein bestätigter Teilstand darf den Ausgangswert liefern. Auch nach
+  // einem Kanalwechsel entscheidet die Lückenlosigkeit, nicht die Verbindung.
+  function wertFolgt(alt, neu) {
+    return !!alt && !!neu && alt !== neu && BigInt(neu.slice(1)) === BigInt(alt.slice(1)) + 1n;
+  }
+  var statisch = new Map(), statikTimer;
+  function statikEnde() {
+    var jetzt = performance.now(), bis = Infinity;
+    statisch.forEach(function (ende, feld) {
+      if (!feld.isConnected || ende <= jetzt) {
+        statisch.delete(feld);
+        markeEntfernen(feld);
+      } else { bis = Math.min(bis, ende); }
+    });
+    statikTimer = bis === Infinity ? undefined : setTimeout(statikEnde, Math.ceil(bis - jetzt));
+  }
+  function markeEntfernen(feld) {
+    delete feld.dataset.wechsel;
+    delete feld.dataset.differenz;
+  }
+  function animationFertig(e) {
+    if (e.animationName === "wertwechsel" && e.target.dataset.wechsel === "kurz") { markeEntfernen(e.target); }
+  }
+  function aenderung(alt, neu) {
+    var a = alt.dataset, b = neu.dataset;
+    if (b?.roh == null || a?.roh == null || a.roh === b.roh || document.hidden) { return; }
+    var id = a.schluessel;
+    if (!id || id !== b.schluessel ||
+        alt.closest("table,form,button,.halt,.offen,.warnung,[role=alert],.statuslampe,.otterlampe,[data-nothalt],#offene-aufgaben,.aufgabenbefund,#technischer-laufabschluss,[data-frueherer-wert]") ||
+        neu.closest(".halt,.offen,.warnung,[role=alert],[data-frueherer-wert]")) { return; }
+    var delta = Number(b.tagesdelta);
+    if (Number.isSafeInteger(delta) && delta !== 0) {
+      var betrag = (Math.abs(delta) / 100).toLocaleString("de-DE", {minimumFractionDigits:2, maximumFractionDigits:2});
+      neu.dataset.differenz = (delta > 0 ? "↑ " : "↓ ") + betrag + " € zum Vortag";
+    }
+    if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      neu.dataset.wechsel = "fest";
+      statisch.set(alt, performance.now() + 5000);
+      if (statikTimer === undefined) { statikTimer = setTimeout(statikEnde, 5000); }
+    } else { neu.dataset.wechsel = "kurz"; }
+  }
+  function angleichen(ziel, quelle, vergleichen) {
     var alt = ziel.firstChild;
     var neu = quelle.firstChild;
     // Bei komplett neuen Listen nicht für jede Zeile erneut vorausschauen.
@@ -1460,6 +1503,12 @@ let halTonSchalten = null;
       } else if (alt.nodeType !== 1) {
         alt.nodeValue = neu.nodeValue;
       } else {
+        if (vergleichen && neu.dataset?.roh != null) {
+          if (alt.dataset.wechsel && alt.dataset.roh === neu.dataset.roh && alt.dataset.schluessel === neu.dataset.schluessel) {
+            neu.dataset.wechsel = alt.dataset.wechsel;
+            if (alt.dataset.differenz) { neu.dataset.differenz = alt.dataset.differenz; }
+          } else { aenderung(alt, neu); }
+        }
         var klappe = alt.localName === "details";
         for (var a of Array.from(alt.attributes)) {
           if (klappe && (a.name === "open" || a.name === "data-konsole-geoeffnet")) { continue; }
@@ -1471,7 +1520,7 @@ let halTonSchalten = null;
             alt.setAttributeNS(b.namespaceURI, b.name, b.value);
           }
         }
-        angleichen(alt, neu);
+        angleichen(alt, neu, vergleichen);
       }
       neu = danach;
       alt = weiter;
@@ -1590,7 +1639,7 @@ let halTonSchalten = null;
       }
     }
   }
-  function teilErneuern(ziel, html) {
+  function teilErneuern(ziel, html, vergleichen) {
     var vorlage = document.createElement("template");
     vorlage.innerHTML = html;
     messwerteBehalten(ziel, vorlage.content);
@@ -1604,7 +1653,7 @@ let halTonSchalten = null;
     if (ziel.dataset?.teil === "/teil/aufgabenliste" && ziel.style?.minBlockSize) {
       ziel.style.removeProperty("min-block-size");
     }
-    angleichen(ziel, vorlage.content);
+    angleichen(ziel, vorlage.content, vergleichen);
     if (hoehe) {
       var befund = ziel.querySelector(".aufgabenbefund");
       if (befund) {
@@ -1728,6 +1777,7 @@ let halTonSchalten = null;
         if (uebersicht) { aufgabenGeaendert(); }
       }
       letzteVersion = null;
+      wertStand = undefined;
     }
     function bestaetigt() {
       if (!messfeld || !ziel.dataset) { return; }
@@ -1750,6 +1800,15 @@ let halTonSchalten = null;
     var name = url.startsWith("/teil/kreislauf?") ? "gemeinsam" : lage ? "lage" : url.slice("/teil/".length);
     var index = statuspanel && url.endsWith("=papier") ? 1 : statuspanel && url.endsWith("=echt") ? 2 : 3;
     var letzteVersion = bereit ? "0/0/0/0/" + (ersteTeile?.get(name) || erststand[index - 1]) : null;
+    var wertStand, wertGeneration;
+    function belegt(nummer) {
+      wertStand = nummer;
+      wertGeneration = generation;
+    }
+    function nummer(v) {
+      if (depot && v?.depot) { return "t" + v.depot; }
+      return v?.teile?.get(name);
+    }
     var klappenFeld = mitTakt && (fach || statuspanel || url === "/teil/klappe");
     var laufend = null;
     if (klappenFeld) { klappenFelder.push({fach, hole}); }
@@ -1765,7 +1824,7 @@ let halTonSchalten = null;
         version += "/" + v.depot;
       }
       var suche = suchauftrag?.ziel === ziel ? suchauftrag : null;
-      if (!suche && version && letzteVersion === version) { return true; }
+      if (!suche && version && letzteVersion === version) { belegt(nummer(v)); return true; }
       // Treffen Öffnung und Takt zusammen, teilen sie sich denselben Abruf.
       if (laufend && laufend.version === version) { return laufend.abruf; }
       // Nach einer Pause, einer Gegenprobe oder einem gemischten Aufgabenstand
@@ -1783,7 +1842,7 @@ let halTonSchalten = null;
         var abfrage = url;
         if (depot) {
           var stand = ziel.querySelector("[data-depot-stand]");
-          if (stand && v?.depot && stand.dataset.depotStand === v.depot) { letzteVersion = version; bestaetigt(); return true; }
+          if (stand && v?.depot && stand.dataset.depotStand === v.depot) { letzteVersion = version; belegt(nummer(v)); bestaetigt(); return true; }
           if (stand) { abfrage += "&stand=" + encodeURIComponent(stand.dataset.depotStand); }
         }
         var gegenprobe = front && haltLeseprobe;
@@ -1793,7 +1852,7 @@ let halTonSchalten = null;
         if ((gruppe || (erststand && lage)) && v) {
           daten = (await sammle(url, vorher))[url];
           if (!daten && vorher) {
-            if (g === generation && folge === standFolge && nr === abrufNr) { letzteVersion = version; bestaetigt(); }
+            if (g === generation && folge === standFolge && nr === abrufNr) { letzteVersion = version; belegt(nummer(v)); bestaetigt(); }
             return true;
           }
         }
@@ -1864,7 +1923,7 @@ let halTonSchalten = null;
               } : null
             });
           });
-          teilErneuern(ziel, t);
+          teilErneuern(ziel, t, wertGeneration === generation && wertFolgt(wertStand, nummer(v)));
           if (url === "/teil/klappe" || url === "/teil/sicherung") { zeitfelderEinlesen(); }
           if (suche) { suchauftrag = null; }
           if (url === "/teil/update") { auftragZeigen(); }
@@ -1907,6 +1966,7 @@ let halTonSchalten = null;
         bestaetigt();
         abdruck = daten ? daten[0] : "";
         letzteVersion = version;
+        belegt(nummer(v));
         return true;
       } catch (ursache) {
         if (ursache === teilwechsel) { return teilwechsel; }
