@@ -303,7 +303,7 @@ jobs:
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - name: Alten Updater aus Cache laden
         id: cache
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/update-alt-bau/debug/depotschlopf
           key: update-alt-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.alt.outputs.commit }}-${{ hashFiles('rust-toolchain.toml') }}
@@ -409,7 +409,7 @@ jobs:
         id: gate-baucache
         if: ${{ steps.bauordner.outputs.pfad != '' }}
         continue-on-error: true
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.bauordner.outputs.pfad }}
           key: kodex-bau-v1-gate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
@@ -419,7 +419,7 @@ jobs:
         id: teilzeiten
         if: ${{ matrix.teil != 1 && steps.bauordner.outputs.pfad != '' }}
         continue-on-error: true
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.bauordner.outputs.pfad }}/kodex-testdauern-${{ matrix.teil }}-von-4.txt
           key: kodex-zeiten-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.teil }}-von-4-${{ github.sha }}
@@ -429,7 +429,7 @@ jobs:
         id: sonde
         if: ${{ matrix.teil == 3 && steps.bauordner.outputs.sonde != '' }}
         continue-on-error: true
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.bauordner.outputs.sonde }}
           key: kodex-sonde-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
@@ -524,7 +524,7 @@ jobs:
         id: gate-baucache
         if: ${{ steps.bauordner.outputs.pfad != '' }}
         continue-on-error: true
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.bauordner.outputs.pfad }}
           key: kodex-bau-v1-update-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-tag-${{ steps.bauordner.outputs.tag }}
@@ -538,7 +538,7 @@ jobs:
           "commit=$commit" >> $env:GITHUB_OUTPUT
       - name: Alten Updater aus Cache laden
         id: cache
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/update-alt-bau/debug/depotschlopf.exe
           key: update-alt-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.alt.outputs.commit }}-${{ hashFiles('rust-toolchain.toml') }}
