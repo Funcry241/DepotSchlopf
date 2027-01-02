@@ -189,7 +189,16 @@ fn begleiten(
                     }
                 }
                 Err(e) => {
-                    fehler = Some(e);
+                    fehler = Some(if e.starts_with("TENTAKEL ") {
+                        let modell = if gpu.fertig == 0 {
+                            "Qwen 4"
+                        } else {
+                            "Qwen 3.6"
+                        };
+                        format!("{modell} · {e}")
+                    } else {
+                        e.to_owned()
+                    });
                     start
                         .messung
                         .lock()
@@ -214,7 +223,7 @@ fn begleiten(
         ende,
         !wiederholen,
         abbruch,
-        fehler.unwrap_or(&grund),
+        fehler.as_deref().unwrap_or(&grund),
         bericht,
     );
     a.nacht.speichern(ort, behalten.or(ab), text);
@@ -282,11 +291,18 @@ struct Freigabe {
     quittiert: bool,
 }
 
+// Nur den Sammelfehler ersetzen. Die Wiederholungslogik braucht die
+// ursprünglichen Gründe für belegte Karten, Vorrang und Zeitbudget.
+fn schrittfehler(schritt: &'static str) -> impl FnOnce(&'static str) -> &'static str {
+    move |grund| if grund == "tentakel" { schritt } else { grund }
+}
+
 impl Freigabe {
     fn schritt(&mut self, gpu: &tentakel::Steuerung, s: &str) -> Result<u64, &'static str> {
         if s == "GPU-Fertig" && self.offen && !self.quittiert {
             if let Some(bis) = self.bis.take() {
-                gpu.fertig(bis)?;
+                gpu.fertig(bis)
+                    .map_err(schrittfehler("TENTAKEL 25 · Schrittende fehlgeschlagen"))?;
             }
             self.quittiert = true;
             return Ok(0);
@@ -294,7 +310,9 @@ impl Freigabe {
         if s == "GPU-Ende" && self.offen && self.quittiert {
             self.quittiert = false;
             self.offen = false;
-            gpu.beenden(true, false)?;
+            gpu.beenden(true, false).map_err(schrittfehler(
+                "TENTAKEL 26 · Abschluss und Freigabe fehlgeschlagen",
+            ))?;
             self.fertig = self.fertig.saturating_add(1);
             return Ok(0);
         }
@@ -318,11 +336,18 @@ impl Freigabe {
             return Err("GPU-Protokoll");
         }
         self.offen = true;
-        gpu.reserviere_modell(mib, &mut karte, kennung)?;
-        gpu.anmelden(Some(pid))?;
-        self.bis = gpu.fenster("modellpruefen", || Ok(()))?;
+        gpu.reserviere_modell(mib, &mut karte, kennung)
+            .map_err(schrittfehler("TENTAKEL 21 · Reservierung fehlgeschlagen"))?;
+        gpu.prozess_anmelden(Some(pid)).map_err(schrittfehler(
+            "TENTAKEL 22 · Prozessanmeldung fehlgeschlagen",
+        ))?;
+        self.bis = gpu
+            .fenster("modellpruefen", || Ok(()))
+            .map_err(schrittfehler("TENTAKEL 23 · Zeitfenster fehlgeschlagen"))?;
         if let Some(bis) = self.bis {
-            gpu.gestartet(bis)?;
+            gpu.gestartet(bis).map_err(schrittfehler(
+                "TENTAKEL 24 · Startbestätigung fehlgeschlagen",
+            ))?;
             return u64::try_from(bis.saturating_duration_since(Instant::now()).as_millis())
                 .ok()
                 .filter(|n| *n > 0)
@@ -336,6 +361,14 @@ impl Freigabe {
 mod tests {
     use super::*;
     use depot_kern::Datum;
+
+    #[test]
+    fn diagnose_bewahrt_wiederholungsgruende() {
+        for grund in ["gpubelegt", "gpubudget", "gpuvorrang", "gpuwechsel"] {
+            assert_eq!(schrittfehler("Zeitfenster")(grund), grund);
+        }
+        assert_eq!(schrittfehler("Zeitfenster")("tentakel"), "Zeitfenster");
+    }
 
     #[test]
     fn fenster_pause_abbruch_und_neustart() -> Result<(), String> {
