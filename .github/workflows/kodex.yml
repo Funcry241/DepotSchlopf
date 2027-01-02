@@ -319,7 +319,7 @@ jobs:
           python .github/scripts/pruefe_update_alt.py --isolierte-pruefmaschine --arbeit "$RUNNER_TEMP/depot-update-alt" --alt-bau "$RUNNER_TEMP/update-alt-bau" "${optionen[@]}"
       - name: Geprüften alten Updater für Folgeläufe speichern
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/update-alt-bau/debug/depotschlopf
           key: ${{ steps.cache.outputs.cache-primary-key }}
@@ -451,21 +451,21 @@ jobs:
       - name: Geprüften Bauordner für Folgeläufe speichern
         if: ${{ success() && matrix.teil == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bauordner.outputs.pfad != '' && steps.gate-baucache.outputs.cache-hit != 'true' }}
         continue-on-error: true
-        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.bauordner.outputs.pfad }}
           key: kodex-bau-v1-gate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
       - name: Geprüften Bauordner der Compilerprobe speichern
         if: ${{ success() && matrix.teil == 3 && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bauordner.outputs.sonde != '' && steps.sonde.outputs.cache-primary-key != '' && steps.sonde.outputs.cache-hit != 'true' }}
         continue-on-error: true
-        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.bauordner.outputs.sonde }}
           key: ${{ steps.sonde.outputs.cache-primary-key }}
       - name: Eigene Testzeiten speichern
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.teilzeiten.outputs.cache-hit != 'true' && matrix.teil != 1 && steps.bauordner.outputs.pfad != '' }}
         continue-on-error: true
-        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.bauordner.outputs.pfad }}/kodex-testdauern-${{ matrix.teil }}-von-4.txt
           key: kodex-zeiten-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.teil }}-von-4-${{ github.sha }}
@@ -556,13 +556,13 @@ jobs:
       - name: Geprüften Bauordner für Folgeläufe speichern
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bauordner.outputs.pfad != '' && steps.gate-baucache.outputs.cache-primary-key != '' && steps.gate-baucache.outputs.cache-hit != 'true' }}
         continue-on-error: true
-        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.bauordner.outputs.pfad }}
           key: ${{ steps.gate-baucache.outputs.cache-primary-key }}
       - name: Geprüften alten Updater für Folgeläufe speichern
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/update-alt-bau/debug/depotschlopf.exe
           key: ${{ steps.cache.outputs.cache-primary-key }}
