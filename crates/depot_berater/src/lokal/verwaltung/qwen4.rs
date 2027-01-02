@@ -1,4 +1,4 @@
-//! Manuelle Bestandsaufnahme. Der reguläre Modellpfad kennt nur seine beiden Vorgaben.
+//! Manuelle Bestandsaufnahme. Die Auswahl des Hauptmodells erfolgt in der Einrichtung.
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -26,13 +26,13 @@ pub(in crate::lokal) fn lauf(daten: &Path, args: &[String]) -> ExitCode {
     };
     println!("Qwen 4 · Vorprüfung · keine Aktivierung");
     println!("Kandidat  qwen4:{TAG} · rund 37 GB laut Ollama");
-    println!("Vorgaben  {} und {}", GROSS.0, KLEIN.0);
+    println!("Vorgaben  {}, {} und {}", super::VIER.0, GROSS.0, KLEIN.0);
     let marker = lesen(daten, "aktives-modell");
     let quelle = marker
         .as_deref()
         .and_then(Modellstand::lies)
         .map_or("fehlt oder passt zu keiner Vorgabe", |m| m.quelle);
-    println!("Gespeicherte Modellwahl  {quelle}");
+    println!("Stand der Standardablage  {quelle}");
     let tag = bekannte_laufzeit(daten, AKTUELL);
     let stand = tag.as_deref().unwrap_or("unbekannt");
     let hinweis = match version(stand) {
@@ -260,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn kandidat_ist_keine_modellklasse() {
+    fn freie_modellnamen_sind_keine_modellklasse() {
         let tag = format!("qwen4:{TAG}");
         assert_ne!(GROSS.0, tag);
         assert_ne!(KLEIN.0, tag);

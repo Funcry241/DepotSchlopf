@@ -274,6 +274,7 @@ impl Stoppfehler {
 impl Server {
     fn starten(
         &mut self,
+        vier: bool,
         start: &LokaleKiStart,
         tag: &str,
         flag: &AtomicBool,
@@ -288,7 +289,7 @@ impl Server {
         drop(port);
         self.0 = Some(
             start
-                .starten("server", Some(tag), true)
+                .starten(if vier { "server-vier" } else { "server" }, Some(tag), true)
                 .map_err(|_| "installation")?,
         );
         let frist = Instant::now();
@@ -404,7 +405,7 @@ impl Server {
         flag: &AtomicBool,
         uhr: &mut super::download::Uhr,
     ) -> Result<(LokaleKiStart, Modell), &'static str> {
-        let aktiv = self.starten(start, tag, flag)?;
+        let aktiv = self.starten(klasse == "vier", start, tag, flag)?;
         // Der Transfer hat eine eigene Frist und zählt nicht zum Analysefenster.
         let bestand = uhr.holen(&aktiv, Some(klasse), flag)?;
         if flag.load(Ordering::Acquire) {
@@ -521,7 +522,7 @@ mod tests {
         )
         .lokale_ki_starter();
         let mut server = Server::default();
-        let ergebnis = server.starten(&start, "v1.2.3", &AtomicBool::new(false));
+        let ergebnis = server.starten(false, &start, "v1.2.3", &AtomicBool::new(false));
         assert_eq!(ergebnis.err(), Some("port"));
         assert!(server.0.is_none());
         // Der fremde Dienst hält den Port weiter.

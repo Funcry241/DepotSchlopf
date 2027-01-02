@@ -1,3 +1,4 @@
+use super::messung::VIER;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -229,16 +230,27 @@ fn lokaler_digest(name: &str) -> Result<Option<String>, &'static str> {
 
 fn vorgabe(klasse: &str) -> Result<(&'static str, &'static str), &'static str> {
     match klasse {
+        "vier" => Ok(VIER),
         "gross" => Ok(GROSS),
         "klein" => Ok(KLEIN),
         _ => Err("modell"),
     }
 }
 
+// Die geprüfte Vergleichsablage hat eigene Aliase. Der zuletzt geprüfte
+// Stand in der normalen Ablage bleibt für den Rückfall erhalten.
+fn modellstand(klasse: &str) -> &'static str {
+    if klasse == "vier" {
+        "aktives-modell-vier"
+    } else {
+        "aktives-modell"
+    }
+}
+
 /// Lädt ein fehlendes Modell nur auf die Platte. Rechnet nicht auf der Karte.
 pub(super) fn modell_holen(daten: &Path, klasse: &str) -> Result<String, &'static str> {
     let (quelle, digest) = vorgabe(klasse)?;
-    let bestand = lesen(daten, "aktives-modell");
+    let bestand = lesen(daten, modellstand(klasse));
     if let Some(m) = bestand.as_deref().and_then(Modellstand::lies)
         && m.klasse == klasse
         && lokaler_digest(m.alias)?.as_deref() == Some(digest)
@@ -251,10 +263,17 @@ pub(super) fn modell_holen(daten: &Path, klasse: &str) -> Result<String, &'stati
         }
         return Ok("{}".into());
     }
+    if klasse == "vier" {
+        // Kein automatischer Transfer in die Vergleichsablage.
+        if lokaler_digest(quelle)?.as_deref() != Some(digest) {
+            return Err("integritaet");
+        }
+        return Ok("{}".into());
+    }
     if let Err(fehler) = herunterladen(daten, quelle, digest) {
         // Nur eine bereits verifizierte, passende Reserve darf die Kurzprobe erreichen.
         if !matches!(bestand.as_deref().and_then(Modellstand::lies), Some(m)
-            if (klasse == "gross" || m.klasse == "klein")
+            if klasse != "vier" && m.klasse != "vier" && (klasse == "gross" || m.klasse == "klein")
                 && lokaler_digest(m.alias)?.as_deref() == Some(m.digest))
         {
             return Err(fehler);
@@ -266,7 +285,7 @@ pub(super) fn modell_holen(daten: &Path, klasse: &str) -> Result<String, &'stati
 /// Prüft und aktiviert ein bereits geladenes Modell. Lädt selbst nichts herunter.
 pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str> {
     let (quelle, digest) = vorgabe(klasse)?;
-    let bestand = lesen(daten, "aktives-modell");
+    let bestand = lesen(daten, modellstand(klasse));
     // Eine fehlgeschlagene Abfrage belegt kein fehlendes Modell.
     let alt = match bestand.as_deref().and_then(Modellstand::lies) {
         Some(m) if lokaler_digest(m.alias)?.as_deref() == Some(m.digest) => Some(m),
@@ -297,6 +316,8 @@ pub(super) fn modell(daten: &Path, klasse: &str) -> Result<String, &'static str>
         Ok(()) => Ok(antwort(kandidat.alias, quelle)),
         Err(fehler) => {
             if let Some(modell) = alt
+                && klasse != "vier"
+                && modell.klasse != "vier"
                 && (klasse == "gross" || modell.klasse == "klein")
             {
                 kurzprobe(&modell)?;
@@ -313,7 +334,7 @@ fn antwort(alias: &str, quelle: &str) -> String {
         r#"{{"modell":{},"quelle":{},"gross":{}}}"#,
         zitiere(alias),
         zitiere(quelle),
-        quelle == GROSS.0
+        quelle == GROSS.0 || quelle == VIER.0
     )
 }
 
@@ -363,7 +384,7 @@ fn modell_bereitstellen(daten: &Path, kandidat: &Modellstand<'_>) -> Result<(), 
         return Err("modell");
     }
     kurzprobe(kandidat)?;
-    speichern(daten, "aktives-modell", &kandidat.text()).map_err(|_| "installation")?;
+    speichern(daten, modellstand(kandidat.klasse), &kandidat.text()).map_err(|_| "installation")?;
     Ok(())
 }
 
@@ -398,6 +419,16 @@ fn kurzprobe(modell: &Modellstand<'_>) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vier_hat_einen_eigenen_geprueften_stand() {
+        let alt = format!("{ALIAS_A};{};gross;{}", GROSS.1, GROSS.0);
+        let neu = format!("{ALIAS_B};{};vier;{}", VIER.1, VIER.0);
+        assert!(Modellstand::lies(&alt).is_some());
+        assert!(Modellstand::lies(&neu).is_some());
+        assert!(Modellstand::lies(&neu.replace(VIER.1, GROSS.1)).is_none());
+        assert_ne!(modellstand("vier"), modellstand("gross"));
+        assert!(antwort(ALIAS_B, VIER.0).contains(r#""gross":true"#));
+    }
     #[test]
     fn versionen_sind_strikte_lokale_namen() {
         assert_eq!(version("v0.40.21"), Some((0, 40, 21)));

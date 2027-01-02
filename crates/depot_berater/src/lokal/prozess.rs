@@ -179,7 +179,7 @@ fn beaufsichtigen(
     ollama_beenden(&mut kind)
 }
 
-pub(super) fn server(daten: &std::path::Path, tag: &str) -> Result<(), &'static str> {
+pub(super) fn server(daten: &std::path::Path, tag: &str, vier: bool) -> Result<(), &'static str> {
     #[cfg(windows)]
     {
         use std::io::Write as _;
@@ -199,12 +199,21 @@ pub(super) fn server(daten: &std::path::Path, tag: &str) -> Result<(), &'static 
             c.env("CUDA_VISIBLE_DEVICES", ziel)
                 .env_remove("DEPOTSCHLOPF_P40");
         }
+        let mut modelle = root.parent().ok_or("installation")?.join("modelle");
+        if vier {
+            if super::verwaltung::version(tag) < Some((0, 40, 21)) {
+                return Err("installation");
+            }
+            let basis = daten.canonicalize().map_err(|_| "integritaet")?;
+            modelle = basis.join("lokal/qwen4-messung/modelle");
+            if modelle.canonicalize().ok().as_ref() != Some(&modelle) || !modelle.is_dir() {
+                return Err("integritaet");
+            }
+            c.env("OLLAMA_NOPRUNE", "1");
+        }
         c.arg("serve")
             .env("OLLAMA_HOST", format!("127.0.0.1:{port}"))
-            .env(
-                "OLLAMA_MODELS",
-                root.parent().ok_or("installation")?.join("modelle"),
-            )
+            .env("OLLAMA_MODELS", modelle)
             .env("OLLAMA_NO_CLOUD", "1")
             .env("OLLAMA_KEEP_ALIVE", "45s")
             .env("OLLAMA_NUM_PARALLEL", "1")
@@ -217,7 +226,7 @@ pub(super) fn server(daten: &std::path::Path, tag: &str) -> Result<(), &'static 
     }
     #[cfg(not(windows))]
     {
-        let _ = (daten, tag);
+        let _ = (daten, tag, vier);
         Err("plattform")
     }
 }
