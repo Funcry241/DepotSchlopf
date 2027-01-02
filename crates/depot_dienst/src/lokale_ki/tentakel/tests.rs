@@ -48,10 +48,13 @@ impl Write for Probe {
                         [0, 1, 7168, 0, 1, 2, 8000, u64::from(self.falsch)]
                     }
                     [22, _, _, 77, 0, 0, 0, 0] => [0, 7, 0, 0, 0, 0, 0, 0],
+                    [22, _, _, 78, 0, 0, 0, 0] => [1, 0, 0, 0, 0, 0, 0, 0],
                     [23, _, _, 1, 96_000, 21_000, 0, 0] => [0, 90_000, 125_000, 0, 0, 0, 0, 0],
                     [23, _, _, 2, 20_000, 20_000, 0, 0] => [0, 20_000, 0, 0, 0, 0, 0, 0],
                     [23, _, _, 2, 96_000, 21_000, 0, 0] => [3, 540_000, 0, 0, 0, 0, 0, 0],
-                    [24, _, _, 1 | 2, 0, 0, 0, 0] | [26, _, _, 2, 8, 0, 0, 0] => [0; 8],
+                    [22, _, _, 79, 0, 0, 0, 0]
+                    | [24, _, _, 1 | 2, 0, 0, 0, 0]
+                    | [26, _, _, 2, 8, 0, 0, 0] => [0; 8],
                     [25, _, _, 1 | 2, 0, 0, 0, 0] => [0, 8, 0, 0, 0, 0, 0, 0],
                     _ => return Err(io::Error::other("Felder")),
                 }
@@ -589,4 +592,32 @@ fn gespeichertes_ergebnis_wartet_nur_auf_passende_freigabe() -> Resultat<()> {
         PLAN.with_borrow(|p| assert!(p.is_empty()));
     }
     std::fs::remove_dir_all(ort).map_err(|_| FEHLER)
+}
+
+#[test]
+fn vergleich_trennt_kartenwechsel_und_prozessfehler() -> Resultat<()> {
+    let ort = std::env::temp_dir().join(crate::neues_token());
+    let t = probe(&ort)?;
+    let mut ziel = Some("andere Karte".to_owned());
+    assert_eq!(
+        t.reserviere_modell(7168, &mut ziel, 42),
+        Err("TENTAKEL 21 · reservierte Karte weicht von der angeforderten GPU ab")
+    );
+    assert_eq!(ziel.as_deref(), Some("andere Karte"));
+    assert!(t.lesen("gpu-offen")?.is_some());
+    std::fs::remove_dir_all(ort).map_err(|_| FEHLER)?;
+
+    for (pid, grund) in [
+        (78, "TENTAKEL 22 · Prozessanmeldung abgelehnt (Code 1)"),
+        (79, "TENTAKEL 22 · ungültige Anmeldeantwort"),
+        (80, "TENTAKEL 22 · keine Antwort auf Prozessanmeldung"),
+    ] {
+        let ort = std::env::temp_dir().join(crate::neues_token());
+        let t = probe(&ort)?;
+        t.reserviere_modell(7168, &mut None, 42)?;
+        assert_eq!(t.prozess_anmelden(Some(pid)), Err(grund));
+        assert!(t.lesen("gpu-offen")?.is_some());
+        std::fs::remove_dir_all(ort).map_err(|_| FEHLER)?;
+    }
+    Ok(())
 }
