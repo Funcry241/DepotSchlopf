@@ -814,7 +814,7 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>
         if let Some(cent) = wert {
             let _ = write!(
                 html,
-                r#"<div><dt>{name}</dt><dd data-wert="{profil}/monat/{heute_jahr}-{monat}/{name}" data-roh="{}">"#,
+                r#"<div><dt>{name}</dt><dd data-schluessel="{profil}/monat/{heute_jahr}-{monat:02}/{name}" data-roh="{}">"#,
                 cent.0,
                 heute_jahr = heute.jahr(),
                 monat = heute.monat()

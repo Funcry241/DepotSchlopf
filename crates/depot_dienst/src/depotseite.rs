@@ -219,6 +219,8 @@ pub(crate) fn rendite(lage: &DepotLage, startgeld: Option<Cent>) -> Option<(i64,
     })
 }
 
+const PAPIERPROFIL: &str = "papier";
+
 pub(crate) fn papier_kurz(d: &crate::Dienst, jetzt: Zeitpunkt) -> Option<Kurz> {
     let mut cache = d
         .depot_lesecache
@@ -242,7 +244,7 @@ pub(crate) fn papier_kurz(d: &crate::Dienst, jetzt: Zeitpunkt) -> Option<Kurz> {
         Some(kurz(
             &lage,
             jetzt,
-            "papier",
+            PAPIERPROFIL,
             &auftrag,
             depot_lage::startgeld(s),
         ))
@@ -418,7 +420,7 @@ fn positionszeile(
     let kursinfo = p.kurs.map_or_else(String::new, |k| {
         let zusatz = kursvergleich(p, verlauf).unwrap_or_default();
         format!(
-            r#" data-wert="papier/kurs/{id:?}/{}" data-roh="{}"{zusatz}"#,
+            r#" data-schluessel="{PAPIERPROFIL}/kurs/{id:?}/{}" data-roh="{}"{zusatz}"#,
             maskiere(&p.isin),
             k.fein()
         )

@@ -1801,16 +1801,44 @@ fn uebersicht_zeigt_die_betraege_des_internen_papierdepots() -> Result<(), Strin
     let d = depot_mit_positionen()?;
     let t = donnerstag(18, 0)?;
     let teil = get(&d, "/teil/gemeinsam", t);
-    let mut ids = std::collections::BTreeSet::new();
-    for feld in teil
-        .split("<span data-")
-        .filter(|s| s.starts_with("roh=") || s.starts_with("tagesdelta="))
-    {
-        let (_, rest) = some(feld.split_once(r#"data-schluessel=""#), "Kennung fehlt")?;
-        let (id, _) = some(rest.split_once('"'), "Kennung unvollständig")?;
-        assert!(ids.insert(id), "Doppelte Kennung {id}");
+    for pfad in [
+        "/",
+        "/?startseite=kreislauf",
+        "/papier/",
+        "/echt/",
+        "/papier/depot",
+        "/echt/depot",
+        "/neuroschlopf",
+        "/einrichtung",
+        "/teil/gemeinsam",
+    ] {
+        let html = get(&d, pfad, t);
+        let mut ids = std::collections::BTreeSet::new();
+        for tag in html
+            .split('<')
+            .filter_map(|s| s.split_once('>').map(|(tag, _)| tag))
+        {
+            if !tag.contains(" data-roh=") {
+                continue;
+            }
+            let (_, rest) = some(tag.split_once(r#" data-schluessel=""#), "Kennung fehlt")?;
+            let (id, _) = some(rest.split_once('"'), "Kennung unvollständig")?;
+            assert!(!id.is_empty() && ids.insert(id), "{pfad} · Kennung {id}");
+            if let Some((_, rest)) = tag.split_once(r#" data-wert=""#) {
+                let (betrag, _) = some(rest.split_once('"'), "Betrag fehlt")?;
+                assert!(
+                    betrag.parse::<i64>().is_ok()
+                        && tag.contains(&format!(r#" data-roh="{betrag}""#))
+                );
+            }
+        }
+        if matches!(pfad, "/" | "/teil/gemeinsam") {
+            assert!(ids.contains("papier-gesamt"), "{pfad}");
+        }
+        if pfad == "/papier/depot" {
+            assert!(ids.contains("depot-gesamt"));
+        }
     }
-    assert!(ids.contains("papier-gesamt"));
     let (echt, papier) = some(teil.split_once("id=\"blick-papier\""), "Papier")?;
     let details = get(&d, "/papier/depot", t);
     for feld in ["gesamt", "bargeld", "start"] {
