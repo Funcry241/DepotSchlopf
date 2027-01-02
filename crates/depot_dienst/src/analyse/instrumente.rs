@@ -545,7 +545,7 @@ fn werte(d: &Dienst, jetzt: Zeitpunkt, echt: bool) -> Option<Messung> {
     let mut html = vergleichstext(d, heute, jetzt, echt, &gesamt);
     html.push_str(&papier);
     let mut zaehlwerk = String::new();
-    zaehler(&mut zaehlwerk, &kosten, heute, monatsgrund);
+    zaehler(&mut zaehlwerk, &kosten, heute, monatsgrund, echt);
     Some(Messung {
         papier_rendite,
         letzter_stand,
@@ -795,7 +795,7 @@ fn ziffern(html: &mut String, zahl: &str) {
     }
 }
 
-fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>) {
+fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>, echt: bool) {
     let _ = write!(
         html,
         r#"<div class="zaehlwerk"><small class="monatskopf"><span>Monat · {:02}/{}</span> <span>KI-Buchungen und offene Beträge nach Reservierungstag · Ordergebühren nach Ausführungstag</span></small><dl>"#,
@@ -810,7 +810,18 @@ fn zaehler(html: &mut String, m: &Monat, heute: Datum, monatsgrund: Option<&str>
         ("Mehrwert", m.mehrwert),
         ("KI je Beschluss", je_beschluss(m.ki, m.beschluesse)),
     ] {
-        let _ = write!(html, "<div><dt>{name}</dt><dd>");
+        let profil = if echt { "echt" } else { "papier" };
+        if let Some(cent) = wert {
+            let _ = write!(
+                html,
+                r#"<div><dt>{name}</dt><dd data-wert="{profil}/monat/{heute_jahr}-{monat}/{name}" data-roh="{}">"#,
+                cent.0,
+                heute_jahr = heute.jahr(),
+                monat = heute.monat()
+            );
+        } else {
+            let _ = write!(html, "<div><dt>{name}</dt><dd>");
+        }
         walzen(html, name, wert);
         if name == "Mehrwert"
             && let Some(tag) = m.mehrwert_vom
@@ -1012,7 +1023,7 @@ mod tests {
             ..Monat::default()
         };
         let mut html = String::new();
-        zaehler(&mut html, &monat, tag, Some("Abschluss fehlt."));
+        zaehler(&mut html, &monat, tag, Some("Abschluss fehlt."), false);
         assert!(html.contains("Stand 17.12.2026"));
         assert!(html.contains("Monatsvergleich · Abschluss fehlt."));
         assert!(html.contains("12,34 €"));
@@ -1028,7 +1039,7 @@ mod tests {
     fn monatsanzeige_unterscheidet_reservierungs_und_ausfuehrungstag() -> Result<(), String> {
         let mut html = String::new();
         let erster = Datum::neu(2026, 4, 1).ok_or("Monatsanfang")?;
-        zaehler(&mut html, &Monat::default(), erster, None);
+        zaehler(&mut html, &Monat::default(), erster, None, false);
         assert!(html.contains("<span>Monat · 04/2026</span>"));
         assert!(html.contains("KI-Buchungen und offene Beträge nach Reservierungstag"));
         assert_eq!(html.matches("<div><dt>").count(), 6);

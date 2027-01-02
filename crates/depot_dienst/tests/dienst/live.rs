@@ -1801,6 +1801,16 @@ fn uebersicht_zeigt_die_betraege_des_internen_papierdepots() -> Result<(), Strin
     let d = depot_mit_positionen()?;
     let t = donnerstag(18, 0)?;
     let teil = get(&d, "/teil/gemeinsam", t);
+    let mut ids = std::collections::BTreeSet::new();
+    for feld in teil
+        .split("<span data-")
+        .filter(|s| s.starts_with("roh=") || s.starts_with("tagesdelta="))
+    {
+        let (_, rest) = some(feld.split_once(r#"data-schluessel=""#), "Kennung fehlt")?;
+        let (id, _) = some(rest.split_once('"'), "Kennung unvollständig")?;
+        assert!(ids.insert(id), "Doppelte Kennung {id}");
+    }
+    assert!(ids.contains("papier-gesamt"));
     let (echt, papier) = some(teil.split_once("id=\"blick-papier\""), "Papier")?;
     let details = get(&d, "/papier/depot", t);
     for feld in ["gesamt", "bargeld", "start"] {
