@@ -14,12 +14,30 @@ use crate::{
     ibkr_papier, seiten, update_leiste,
 };
 
+// Die Ansicht vor dem ersten Seitenaufbau bestimmen. Eine direkte
+// Bereichswahl führt weiterhin in den jeweiligen Kreislauf.
+fn kreislauf(a: &Anfrage) -> bool {
+    let mut bereich = false;
+    for teil in a.abfrage.split('&') {
+        match teil {
+            "startseite=klassisch" => return false,
+            "startseite=kreislauf" => return true,
+            "bereich=papier" | "bereich=echt" => bereich = true,
+            _ => {}
+        }
+    }
+    bereich
+        || a.kopf("Cookie").is_some_and(|werte| {
+            werte
+                .split(';')
+                .any(|wert| wert.trim() == "depot_startseite_47410=kreislauf")
+        })
+}
+
 pub(super) fn get(d: &Dienst, u: &dyn Umwelt, a: &Anfrage, jetzt: Zeitpunkt) -> Option<Vec<u8>> {
     match a.pfad.as_str() {
-        "/" if a.abfrage.split('&').any(|p| p == "startseite=klassisch") => {
-            Some(startseite(d, u, &a.abfrage, jetzt))
-        }
-        "/" => Some(kreis::seite(d, u, &a.abfrage, jetzt)),
+        "/" if kreislauf(a) => Some(kreis::seite(d, u, &a.abfrage, jetzt)),
+        "/" => Some(startseite(d, u, &a.abfrage, jetzt)),
         "/teil/kreislauf" if matches!(a.abfrage.as_str(), "bereich=papier" | "bereich=echt") => {
             anzeige::vor_abruf(d, u, jetzt);
             Some(antwort(

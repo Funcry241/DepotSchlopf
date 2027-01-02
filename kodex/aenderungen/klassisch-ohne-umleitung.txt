@@ -1,0 +1,7 @@
+klasse: Funktion
+zweck: Die klassische Übersicht als Standard direkt aufbauen und die gewählte Startansicht ohne zweiten Seitenabruf anzeigen
+pfade:
+crates/depot_dienst/src/assets/app.js
+crates/depot_dienst/src/gemeinsam.rs
+crates/depot_dienst/src/seiten.rs
+crates/depot_dienst/tests/dienst/live.rs
