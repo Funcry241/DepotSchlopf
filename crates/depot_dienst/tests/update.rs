@@ -4650,6 +4650,36 @@ test('Mehrere gleichzeitige Kopfänderungen werden gemeinsam gezeichnet',async()
   ctx.kopfVormerken();ctx.pausiert=true;await Promise.resolve();
   assert.deepEqual(folge,['Aufgaben','Kopf']);
 });
+test('Nur echte Wertwechsel markieren, Kurse drosseln und Warnungen ausnehmen',()=>{
+  let zeit=0, abrufe=0, timer=0, reduziert=false;
+  const ctx={document:{hidden:false},performance:{now:()=>zeit},fetch:()=>abrufe++,
+    matchMedia:()=>({matches:reduziert}),setTimeout:()=>++timer};
+  vm.runInNewContext(ausschnittVon('function passt(', 'function teilErneuern('),ctx);
+  const feld=(roh,art='')=>({dataset:{wert:'papier/kurs',roh},closest:s=>art && s.includes(art)});
+  const alt=feld('1');
+  for(const art of ['table','.halt','.warnung','[data-nothalt]','#technischer-laufabschluss','.aufgabenbefund']){
+    const neu=feld('2');
+    ctx.aenderung(feld('1',art),neu);
+    assert.equal(neu.dataset.wechsel,undefined);
+  }
+  let anzahl=0;
+  for(let i=0;i<100;i++){
+    const neu=feld(String(10+i));
+    neu.dataset.kursMinimum='2';
+    ctx.aenderung(alt,neu);
+    if(neu.dataset.wechsel)anzahl++;
+    zeit+=590;
+  }
+  assert.equal(anzahl,1);
+  reduziert=true;
+  const neu=feld('5');
+  neu.dataset.tagesdelta='-150';
+  ctx.aenderung(alt,neu);
+  assert.equal(neu.dataset.wechsel,'fest');
+  assert.match(neu.dataset.differenz,/↓ 1,50 € zum Vortag/);
+  assert.equal(timer,1);
+  assert.equal(abrufe,0);
+});
 test('Gleiche Teilbäume brauchen keinen Schlüsselvergleich',()=>{
   const umgebung={};
   vm.runInNewContext(ausschnittVon('function passt(', 'function teilErneuern('),umgebung);
@@ -5321,6 +5351,7 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       }
       return true;
     }
+    var generation=0;
     ${ausschnittVon('function passt(alt, neu)', 'function lesemarke(')}
     function monatswerteStabil(feld){
       const zahl=gross=>'<b data-walzen="Mehrwert"><span><span>'+(gross?'−<i>1</i>.</span><span>':'')+
@@ -5383,6 +5414,16 @@ test('Schaltwarte hält die Positionen bei Text- und Verbindungswechseln in Chro
       return true;
     }
     function anzeigenStabil(){
+      const probe=document.createElement('div');
+      function wechsel(wert,text){
+        teilErneuern(probe,'<span data-wert="test" data-roh="'+wert+'">'+text+'</span><span data-wert="fest" data-roh="4">4</span>');
+        return probe.querySelectorAll('[data-wechsel]').length;
+      }
+      if(wechsel(1,'1') || wechsel(1,'1,00') || wechsel(2,'2')!==1){document.title='Wertwechsel';return false;}
+      generation++;
+      if(wechsel(3,'3')){document.title='Generation';return false;}
+      wertKanal++;
+      if(wechsel(4,'4')){document.title='Verbindung';return false;}
       const feld=document.createElement('div');
       feld.style.cssText='position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;container-type:inline-size';
       feld.dataset.teil='/teil/probe';

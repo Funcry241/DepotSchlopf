@@ -1391,6 +1391,8 @@ let halTonSchalten = null;
   }, true);
   // Nur geänderte Knoten anfassen. Der Browser behält dadurch Fokus,
   // Textauswahl, Scrollposition und laufende Animationen der übrigen Anzeige.
+  document.addEventListener("animationend", animationFertig);
+  document.addEventListener("animationcancel", animationFertig);
   function passt(alt, neu) {
     return alt && neu && alt.nodeName === neu.nodeName && alt.namespaceURI === neu.namespaceURI &&
       alt.id === neu.id && alt.dataset?.schluessel === neu.dataset?.schluessel &&
@@ -1427,8 +1429,6 @@ let halTonSchalten = null;
   function animationFertig(e) {
     if (e.animationName === "wertwechsel" && e.target.dataset.wechsel === "kurz") { markeEntfernen(e.target); }
   }
-  document.addEventListener("animationend", animationFertig);
-  document.addEventListener("animationcancel", animationFertig);
   function aenderung(alt, neu) {
     var a = alt.dataset, b = neu.dataset;
     if (b?.roh == null || a?.roh == null || a.roh === b.roh || document.hidden) { return; }
