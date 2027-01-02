@@ -19,6 +19,7 @@ mod speicher;
 mod takt;
 mod tempo;
 pub(crate) mod tentakel;
+mod vergleichsgrafik;
 mod vorbereitung;
 mod wahl;
 pub(crate) use vorbereitung::nicht_begonnen;
@@ -488,8 +489,9 @@ pub(crate) fn inhalt(dienst: &Dienst, jetzt: Zeitpunkt) -> String {
             maskiere(&depot_kern::geheimnis::maskiere(&text))
         );
     }
-    muster::anzeigen(&daten, &mut html);
+    html.push_str("<h4>Entscheidungen und Lernerfolg</h4>");
     papierlernen::anzeigen(&daten, &mut html);
+    muster::anzeigen(&daten, &mut html);
     vorbereitung::anzeigen(&daten, jetzt, &mut html);
     html.push_str(r#"<details id="laufzahlen"><summary>Laufzeiten und Stromverbrauch</summary>"#);
     if let Some(text) = messung::bericht(&daten, jetzt) {
@@ -908,7 +910,8 @@ mod tests {
         post(&d, &start, zeit, false);
         assert!(post(&d, &start, zeit, false).starts_with(b"HTTP/1.1 409"));
         warte_auf_ruhe(&d)?;
-        assert!(inhalt(&d, zeit).contains("20 % schneller"));
+        assert!(einrichtung(&d).contains("20 % schneller"));
+        assert!(!inhalt(&d, zeit).contains("20 % schneller"));
         nacht::takt(&d, uhr(1)?);
         warte_auf_ruhe(&d)?;
         assert_eq!(
@@ -947,7 +950,8 @@ mod tests {
         let d = probedienst(&ort, "nacht");
         nacht::takt(&d, uhr(2)?);
         assert!(hinweis(&d).is_none());
-        assert!(inhalt(&d, uhr(9)?).contains("20 % schneller"));
+        assert!(einrichtung(&d).contains("20 % schneller"));
+        assert!(inhalt(&d, uhr(9)?).contains("Vergleich abgeschlossen"));
         assert!(einrichtung(&d).contains("20/20 gültig"));
         assert!(einrichtung(&d).contains("Hauptmodell · <strong>Qwen 4"));
         for modell in ["gross", "klein", "vier"] {

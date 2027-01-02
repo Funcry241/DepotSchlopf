@@ -247,9 +247,20 @@ pub(super) fn lesen(
     name: &str,
     art: Verfahren,
 ) -> Ergebnis<String> {
+    mit_phase(daten, stand, eintraege, bis, name, art).map(|(text, _)| text)
+}
+
+pub(super) fn mit_phase(
+    daten: &Path,
+    stand: &Stand,
+    eintraege: &[(Art, String)],
+    bis: Datum,
+    name: &str,
+    art: Verfahren,
+) -> Ergebnis<(String, Phase)> {
     let pfad = daten.join("papier/bewaehrung").join(name);
     if !pfad.try_exists().map_err(|_| FEHLER)? {
-        return super::auswerten(eintraege, bis, name, art);
+        return super::befund(eintraege, bis, name, art);
     }
     let quelle = format!("Bewaehrung-{name}");
     if eintraege
@@ -268,7 +279,7 @@ pub(super) fn lesen(
         name,
         art,
     };
-    super::auswerten(&lauf.folge()?, bis, name, art)
+    super::befund(&lauf.folge()?, bis, name, art)
 }
 
 #[derive(Default)]

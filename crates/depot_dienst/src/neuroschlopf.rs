@@ -455,15 +455,17 @@ pub(crate) fn aktivitaetsfragment(d: &Dienst) -> String {
 fn papierlernen_html(html: &mut String, daten: &Path, jetzt: Zeitpunkt) {
     html.push_str(
         "<section class=\"papierlernen\"><div class=\"lernvergleich\"><div><h3>Selbstlernen im Papierdepot</h3>\
-        <p>Je Quelle oder Kaufanlass lernt DepotSchlopf aus acht abgeschlossenen Käufen. \
+        <details><summary>Wie funktioniert das Selbstlernen?</summary><p>Je Quelle oder Kaufanlass lernt DepotSchlopf aus acht abgeschlossenen Käufen. \
         Danach prüft es vorab, welche Käufe es auslassen würde. Erst wenn das in mindestens \
         zehn von zwölf Gegenproben besser war und der Nettovorteil stabil bleibt, darf es \
         einen Aktienkauf im lokalen Papierdepot auslassen. Fällt der Vorteil weg, gilt wieder \
-        die bisherige Strategie. Verkäufe und Echtgeld bleiben unverändert.</p>",
+        die bisherige Strategie. Verkäufe und Echtgeld bleiben unverändert.</p></details>",
     );
     let mut quellen = String::new();
-    let belege =
-        Journal::pruefe_lesend_begrenzt(&daten.join("journal.txt"), JOURNAL_MAX, |stand| {
+    let belege = Journal::pruefe_lesend_mit_eintraegen(
+        &daten.join("journal.txt"),
+        JOURNAL_MAX,
+        |stand, eintraege, _| {
             let zeilen = stand
                 .begruendungen()
                 .iter()
@@ -476,6 +478,11 @@ fn papierlernen_html(html: &mut String, daten: &Path, jetzt: Zeitpunkt) {
                 .take(6)
                 .collect::<Vec<_>>();
             let tage = stand.tagesschluesse();
+            if let Some((bis, _)) = tage.last() {
+                html.push_str(&crate::analyse::beobachtung::lernstand(
+                    daten, stand, eintraege, *bis,
+                ));
+            }
             let tabelle = tage
                 .last()
                 .and_then(|(bis, _)| depot_lage::lernbilanz::quellentabelle(stand, *bis));
@@ -496,7 +503,8 @@ fn papierlernen_html(html: &mut String, daten: &Path, jetzt: Zeitpunkt) {
                 bilanz,
                 crate::analyse::handelsvolumen::html(daten, stand, jetzt),
             )
-        });
+        },
+    );
     html.push_str("</div><div><h4>Was hat das Auslassen seit Beginn gebracht?</h4>");
     match belege {
         Err(_) => html.push_str("<p>Das Papierjournal ist gerade nicht lesbar.</p></div></div>"),
@@ -571,14 +579,33 @@ fn quellengewinn_html(html: &mut String, tabelle: Option<&depot_lage::lernbilanz
         html.push_str("<p>Noch keine auswertbare Quellenbilanz vor einer Papierberatung. Die Reihenfolge bleibt neutral.</p>");
         return;
     };
-    let _ = write!(html, "<p>{}</p><p>{ERKLAERUNG}</p>", maskiere(&t.stand));
-    tabellenzeilen(html, KOPF, &t.zeilen);
+    let _ = write!(
+        html,
+        "<p>{}</p><details><summary>Wie werden Quellen zugeordnet?</summary><p>{ERKLAERUNG}</p><p>{RANG}</p></details>",
+        maskiere(&t.stand)
+    );
+    if t.zeilen.iter().all(|[_, kurz, lang, gesamt, _, offen, _]| {
+        kurz == "–" && lang == "–" && gesamt == "–" && offen == "0 / 0 (0 aktiv)"
+    }) {
+        html.push_str(
+            "<p>Noch keine abgeschlossenen Positionen mit auswertbarem Quellenergebnis.</p>",
+        );
+    } else {
+        tabellenzeilen(html, KOPF, &t.zeilen);
+    }
     ohne_quelle_html(html, t);
     let _ = write!(
         html,
-        "<p>{RANG}</p><details><summary>Modellvergleich nach 1, 5 und 20 Handelstagen</summary><p>{MODELLTEXT}</p>"
+        "<details><summary>Modellvergleich nach 1, 5 und 20 Handelstagen</summary><p>{MODELLTEXT}</p>"
     );
-    tabellenzeilen(html, MODELL, &t.modelle);
+    if t.modelle
+        .iter()
+        .all(|[_, a, b, c]| a == "–" && b == "–" && c == "–")
+    {
+        html.push_str("<p>Noch keine auswertbaren Modellwerte.</p>");
+    } else {
+        tabellenzeilen(html, MODELL, &t.modelle);
+    }
     html.push_str("</details>");
 }
 
@@ -587,9 +614,9 @@ fn vergleichskopf(d: &Dienst, daten: &Path, jetzt: Zeitpunkt) -> String {
         "<section id=\"neuroschlopf-vergleich\"><h2>NeuroSchlopf · Belegvergleich</h2>\
         <p>Datenbasis: Papiergeld</p>",
     );
+    html.push_str(&crate::lokale_ki::abschnitt(d, jetzt));
     papierlernen_html(&mut html, daten, jetzt);
     html.push_str("<div class=\"neurofelder\">");
-    html.push_str(&crate::lokale_ki::abschnitt(d, jetzt));
     modellansicht::html(&mut html, daten, jetzt.frankfurt_tag());
     let _ = write!(
         html,

@@ -65,19 +65,29 @@ fn paar(tag: Datum, felder: &[&str]) -> Option<Abschluss> {
     })
 }
 
+#[cfg(test)]
 fn auswerten(
     eintraege: &[(Art, String)],
     bis: Datum,
     name: &str,
     verfahren: Verfahren,
 ) -> Result<String, &'static str> {
+    befund(eintraege, bis, name, verfahren).map(|(text, _)| text)
+}
+
+fn befund(
+    eintraege: &[(Art, String)],
+    bis: Datum,
+    name: &str,
+    verfahren: Verfahren,
+) -> Result<(String, Phase), &'static str> {
     let quelle = format!("Bewaehrung-{name}");
     let mut start = None;
     let mut serie = None;
     let mut tage = 0_usize;
     let mut letzter = None;
     let mut wechsel = String::new();
-    let mut beendet = false;
+    let mut phase = Phase::Schatten;
     let mut zahl = 0_u64;
     let mut vorgemerkt = None;
     for (art, wert) in eintraege {
@@ -91,7 +101,8 @@ fn auswerten(
             if tag > bis {
                 continue;
             }
-            if beendet || vorgemerkt.is_some() || letzter.is_some_and(|d| tag <= d) {
+            if phase == Phase::Zurueck || vorgemerkt.is_some() || letzter.is_some_and(|d| tag <= d)
+            {
                 return Err("doppelter oder verspäteter Beleg");
             }
             vorgemerkt = Some((tag, teile.next().ok_or("Beleg fehlt")?));
@@ -112,7 +123,7 @@ fn auswerten(
             continue;
         }
         let Some((datum, zeile)) = vorgemerkt.take() else {
-            if start.is_some() && !beendet {
+            if start.is_some() && phase != Phase::Zurueck {
                 return Err("Tagespaar fehlt");
             }
             continue;
@@ -131,8 +142,8 @@ fn auswerten(
         let beleg = paar(tag, &felder).ok_or("Nettopaar ungültig")?;
         let folge = serie.as_mut().ok_or("Start fehlt")?;
         if let Some(w) = folge.buche(beleg)? {
-            beendet = w.phase == Phase::Zurueck;
-            let art = if beendet {
+            phase = w.phase;
+            let art = if phase == Phase::Zurueck {
                 "Rückfall"
             } else {
                 "Schwelle erreicht"
@@ -153,14 +164,55 @@ fn auswerten(
     let plan = start.ok_or("kein belegter Start")?;
     let folge = serie.ok_or("Start fehlt")?;
     let marke = u64::from(plan.varianten).saturating_mul(20);
-    Ok(format!(
-        "Lauf {} · {} → {} · {} Tagespaare · {zahl} Fälle · e-Schwelle {marke}{wechsel} · {}",
-        plan.lauf,
-        plan.versionen.0,
-        plan.versionen.1,
-        tage,
-        folge.reichweite()
+    Ok((
+        format!(
+            "Lauf {} · {} → {} · {} Tagespaare · {zahl} Fälle · e-Schwelle {marke}{wechsel} · {}",
+            plan.lauf,
+            plan.versionen.0,
+            plan.versionen.1,
+            tage,
+            folge.reichweite()
+        ),
+        phase,
     ))
+}
+
+/// Nur die bestätigte Phase hervorheben. Keine Entscheidung aus Ausgabetext ableiten.
+pub(crate) fn lernstand(
+    daten: &std::path::Path,
+    stand: &Stand,
+    eintraege: &[(Art, String)],
+    bis: Datum,
+) -> String {
+    let mut html = String::new();
+    for (name, verfahren, _) in WEGE {
+        let titel = match verfahren {
+            Verfahren::Quellen => "Quellenrang",
+            Verfahren::Urteil => "Urteile",
+            Verfahren::Ausfuehrung => "Ausführung",
+            Verfahren::Lernteil => "Lerntextvergleich",
+        };
+        match schreiber::mit_phase(daten, stand, eintraege, bis, name, verfahren) {
+            Ok((_, Phase::Uebernommen)) => {
+                let _ = write!(
+                    html,
+                    "<p><strong>{titel} · Bewährungsschwelle im Papiervergleich erreicht</strong> · Keine Umschaltung.</p>"
+                );
+            }
+            Ok((_, Phase::Zurueck)) => {
+                let _ = write!(html, "<p>{titel} · Rückfall im Papiervergleich.</p>");
+            }
+            Ok((_, Phase::Schatten)) | Err("kein belegter Start") => {}
+            Err(grund) => {
+                let _ = write!(
+                    html,
+                    "<p>{titel} · Prüfung offen · {}</p>",
+                    depot_lage::html::maskiere(grund)
+                );
+            }
+        }
+    }
+    html
 }
 
 pub(crate) fn bericht(

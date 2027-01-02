@@ -147,11 +147,18 @@ pub(super) fn sofort_id(a: &Anzeige) -> Option<&str> {
 
 impl Ansicht<'_> {
     pub(super) fn link(&self) -> String {
+        if self.technik.contains("Technische Kriterien erfüllt") && ergebnis(self.technik).is_some()
+        {
+            return format!("<p>Vergleich abgeschlossen · {LINK}</p>");
+        }
         format!("<p>Vergleich · {} {LINK}</p>", maskiere(&self.text))
     }
     fn formular(&self, a: &Anzeige, token: &str) -> String {
         use std::fmt::Write as _;
         let mut html = format!(r#"<p role="status">{}</p>"#, maskiere(&self.text));
+        if self.technik.contains("Qwen 4 kalt ") || self.technik.contains("Nur Antwortformat") {
+            html.push_str(&super::vergleichsgrafik::grafik(self.technik));
+        }
         if a.qwen.aktiv() {
             if let Some(t) = &a.transfer {
                 let rest = if t.bytes == t.gesamt {

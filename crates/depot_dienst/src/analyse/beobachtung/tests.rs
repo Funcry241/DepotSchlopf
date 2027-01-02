@@ -48,6 +48,14 @@ fn export_wiederholt_identisch_und_meldet_nur_simulierten_rueckfall() -> Result<
             tag,
             &format!("Netto 100 {neu} {n} - {}", folge.abdruck()),
         ));
+        assert_eq!(
+            befund(&daten, tag, "S2", Verfahren::Urteil)?.1,
+            if i == 10 {
+                Phase::Zurueck
+            } else {
+                Phase::Uebernommen
+            }
+        );
         assert_eq!(pruefe(&daten, tag)?.contains("Rückfall am"), i == 10);
     }
     let text = pruefe(&daten, tag)?;
