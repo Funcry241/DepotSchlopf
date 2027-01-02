@@ -3888,7 +3888,7 @@ pub(crate) fn gemeinsame_einrichtung(
     let mut s = String::from(
         r##"<section><div class="einrichtungskopf"><h2>Gemeinsame Einrichtung</h2>
         <a id="ibkr-papier" href="#bereichswahl">Kontobereich oben wählen</a></div>
-        <p id="startseite">Startseite · <a class="aktion" href="/?startseite=kreislauf">Kreislauf</a> <a class="aktion" href="/?startseite=klassisch">Klassisch</a></p>
+        <p id="startseite">Startseite · <a class="aktion" href="/?startseite=klassisch">Klassisch (Standard)</a> <a class="aktion" href="/?startseite=kreislauf">Kreislauf</a></p>
         <div class="einstellungsziele">
         <a id="journal" href="/papier/einrichtung#journal">Journal</a>
         <a id="zeitplan" href="/papier/einrichtung#zeitplan">Zeitplan</a>
