@@ -240,36 +240,23 @@ impl<'a> Wache<'a> {
         let begleitet = matches!(self.quelle, Quelle::Nacht(_, Some(_)));
         let aktiv = AtomicBool::new(true);
         std::thread::scope(|s| {
-            let start = Instant::now();
             let prozess = &mut kind;
             let flag = &aktiv;
             let ergebnis = (move || {
-                while !self.pruefen(Some(pid))? {
-                    if start.elapsed() > Duration::from_secs(8)
-                        || prozess.try_wait().map_err(|_| "Prozess")?.is_some()
-                    {
-                        return Err("Serverstart");
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                let bis = if begleitet {
-                    let jetzt = Instant::now();
-                    eprintln!("GPU {pid} {karte} {modell}");
-                    match self.antwort()? {
-                        0 => None,
-                        ms @ 1..=180_000 => Some(
-                            jetzt
-                                .checked_add(Duration::from_millis(ms))
-                                .ok_or("GPU-Frist")?,
-                        ),
-                        _ => return Err("GPU-Zusage ungültig"),
-                    }
-                } else {
-                    None
-                };
-                if bis.is_some_and(|b| Instant::now() >= b) {
-                    return Err("GPU-Zeitfenster");
-                }
+                let bis = serverstart(
+                    begleitet,
+                    || {
+                        eprintln!("GPU {pid} {karte} {modell}");
+                        self.antwort()
+                    },
+                    || self.pruefen(Some(pid)),
+                    || {
+                        prozess
+                            .try_wait()
+                            .map(|status| status.is_some())
+                            .map_err(|_| "Prozess")
+                    },
+                )?;
                 let arbeit = s.spawn(move || auftrag(flag));
                 while !arbeit.is_finished() {
                     if !self.pruefen(Some(pid))?
@@ -309,6 +296,43 @@ impl<'a> Wache<'a> {
             }
             ergebnis
         })
+    }
+}
+
+// Ollama kann schon beim Öffnen des Ports Kinder starten. Die PID daher
+// sofort an TENTAKEL melden, damit der Server früh an den Windows-Job gebunden wird.
+fn serverstart(
+    begleitet: bool,
+    anmelden: impl FnOnce() -> Ergebnis<u64>,
+    mut bereit: impl FnMut() -> Ergebnis<bool>,
+    mut beendet: impl FnMut() -> Ergebnis<bool>,
+) -> Ergebnis<Option<Instant>> {
+    let start = Instant::now();
+    let bis = if begleitet {
+        match anmelden()? {
+            0 => None,
+            ms @ 1..=180_000 => Some(
+                start
+                    .checked_add(Duration::from_millis(ms))
+                    .ok_or("GPU-Frist")?,
+            ),
+            _ => return Err("GPU-Zusage ungültig"),
+        }
+    } else {
+        None
+    };
+    loop {
+        let offen = bereit()?;
+        if bis.is_some_and(|b| Instant::now() >= b) {
+            return Err("GPU-Zeitfenster");
+        }
+        if offen {
+            return Ok(bis);
+        }
+        if start.elapsed() > Duration::from_secs(8) || beendet()? {
+            return Err("Serverstart");
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -399,6 +423,33 @@ mod tests {
         drop(marke);
         assert!(pause(&dir).is_err());
         fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn prozessanmeldung_vor_der_ersten_portpruefung() {
+        let schritt = std::cell::Cell::new("Start");
+        let bis = serverstart(
+            true,
+            || {
+                assert_eq!(schritt.replace("Anmeldung"), "Start");
+                Ok(90_000)
+            },
+            || {
+                assert_eq!(schritt.replace("Port"), "Anmeldung");
+                Ok(true)
+            },
+            || Err("unerwartete Prozessprüfung"),
+        );
+        assert!(matches!(bis, Ok(Some(_))));
+        assert_eq!(schritt.get(), "Port");
+        assert_eq!(
+            serverstart(true, || Err("abgelehnt"), || Err("Port"), || Ok(false)),
+            Err("abgelehnt")
+        );
+        assert_eq!(
+            serverstart(false, || Err("Anmeldung"), || Ok(true), || Ok(false)),
+            Ok(None)
+        );
     }
 
     #[test]
